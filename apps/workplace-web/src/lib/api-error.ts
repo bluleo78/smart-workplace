@@ -168,6 +168,15 @@ export function isNotFoundError(error: unknown): boolean {
   return axios.isAxiosError(error) && error.response?.status === 404;
 }
 
+/**
+ * 대상이 없어졌거나 볼 수 없는가(WP-2569) — HTTP 404(삭제·없음) 또는 403(권한 없음).
+ * 왜: 드라이브 폴더처럼 서버가 「지워짐」과 「권한 없음」을 같은 안내로 다루는 화면이 다시 시도해도 같은 4xx 를 한 번에 가르는 데 쓴다.
+ */
+export function isNotFoundOrForbiddenError(error: unknown): boolean {
+  const status = apiErrorStatus(error);
+  return status === 404 || status === 403;
+}
+
 /** HTTP 409(충돌 — 동시에 같은 이름이 생김·낙관적 잠금 등)인지 — 호출부가 상황에 맞는 문구로 바꿔 보일 때 쓴다. */
 export function isConflictError(error: unknown): boolean {
   return axios.isAxiosError(error) && error.response?.status === 409;

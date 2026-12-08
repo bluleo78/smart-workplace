@@ -1070,6 +1070,7 @@ describe('휴지통', () => {
     await user.click(screen.getByTestId('trash-toggle'))
     expect(await screen.findByTestId('drive-new-folder')).toBeInTheDocument()
     expect(screen.getByTestId('drive-upload')).toBeInTheDocument()
+    expect(screen.getByTestId('copy-link-button')).toBeInTheDocument()
   })
 
   // WP-1082: 휴지통 뷰에 파일을 놓아도 올리지 않는다. 먼저 휴지통에 놓고, 드라이브로 돌아가 다시 놓으면 그 한 번만 올라간다.
@@ -1856,6 +1857,133 @@ describe('목록 조회 실패 (WP-2567)', () => {
     await queryClient.invalidateQueries({ queryKey: ['drive', 'items'] })
     await waitFor(() => expect(failedCalls).toBeGreaterThan(0))
     expect(screen.getByText('남는폴더')).toBeInTheDocument()
+    expect(screen.queryByTestId('drive-items-error')).toBeNull()
+  })
+})
+
+describe('폴더를 찾을 수 없음 (WP-2569)', () => {
+  const itemsUrl = `${API}/spaces/${SPACE_ID}/items`
+  const rootItems = { folders: [createFolder({ id: 10, name: '문서' })], files: [] }
+
+  /** 하위 폴더(parentId)만 status 로 실패하고 루트는 정상인 핸들러 */
+  function subfolderFails(status: number) {
+    return [
+      http.get(itemsUrl, async ({ request }) => {
+        if (!new URL(request.url).searchParams.get('parentId')) return HttpResponse.json(rootItems)
+        return HttpResponse.json({ message: 'x' }, { status })
+      }),
+      http.get(`${API}/folders/10/path`, () => HttpResponse.json({ message: 'x' }, { status })),
+    ]
+  }
+
+  /** 하위 폴더가 status 로 실패하는 드라이브를 열고 그 폴더로 들어가 찾을 수 없음 안내가 뜰 때까지 기다린다 */
+  async function openGoneSubfolder(status: number) {
+    const page = await openDrive({ folders: [], files: [] }, { handlers: subfolderFails(status) })
+    await screen.findByText('문서', {}, { timeout: PAGE_LOAD_TIMEOUT })
+    await page.user.click(screen.getByRole('button', { name: '문서' }))
+    const gone = await screen.findByTestId('drive-folder-not-found', {}, { timeout: PAGE_LOAD_TIMEOUT })
+    return { ...page, gone }
+  }
+
+  test('하위 폴더 목록이 404 면 찾을 수 없음 안내와 「공간 처음으로」가 보이고, 누르면 공간 처음 목록으로 간다', async () => {
+    const { user, location, gone } = await openGoneSubfolder(404)
+    expect(within(gone).getByText('폴더를 찾을 수 없습니다')).toBeInTheDocument()
+    expect(within(gone).getByText('폴더가 지워졌거나 볼 수 있는 권한이 없습니다.')).toBeInTheDocument()
+    expect(screen.queryByTestId('drive-items-error')).toBeNull()
+    expect(screen.queryByRole('button', { name: '다시 시도' })).toBeNull()
+    // WP-2569 없는 폴더엔 넣을 곳이 없다 — 새 폴더·업로드·링크 복사 단추가 숨는다
+    expect(screen.queryByTestId('drive-new-folder')).toBeNull()
+    expect(screen.queryByTestId('drive-upload')).toBeNull()
+    expect(screen.queryByTestId('copy-link-button')).toBeNull()
+    await user.click(within(gone).getByRole('button', { name: '공간 처음으로' }))
+    expect(await screen.findByText('문서')).toBeInTheDocument()
+    // 공간 처음 목록이 성공하면 단추가 다시 보인다
+    expect(await screen.findByTestId('drive-new-folder')).toBeInTheDocument()
+    expect(screen.getByTestId('drive-upload')).toBeInTheDocument()
+    await waitFor(() => expect(screen.queryByTestId('drive-folder-not-found')).toBeNull())
+    expect(location()).not.toMatch(/folderId/)
+  })
+
+  test('찾을 수 없는 폴더에 파일을 끌어 오면 휴지통 문구가 아니라 찾을 수 없는 폴더라고 알린다', async () => {
+    await openGoneSubfolder(404)
+    fireEvent.dragOver(screen.getByTestId('drive-dropzone'), { dataTransfer: { dropEffect: 'copy' } })
+    expect(screen.getByTestId('drive-dropzone').style.outline).toBe('')
+    expect(await screen.findByText('찾을 수 없는 폴더에는 올리거나 만들 수 없어요.')).toBeInTheDocument()
+    expect(screen.queryByText('휴지통 화면에서는 올리거나 만들 수 없어요. 폴더 보기로 돌아가 주세요.')).toBeNull()
+  })
+
+  test('보던 폴더를 다시 불러오다 404 가 나도 목록이 남아 있으면 넣기 단추도 그대로 둔다', async () => {
+    // 데이터가 있는 재조회 실패는 목록을 그대로 보이므로(WP-2567) 찾을 수 없음으로 보지 않는다 — 단추만 사라지는 어긋남 방지
+    let subCalls = 0
+    const { user, queryClient } = await openDrive({ folders: [], files: [] }, {
+      handlers: [
+        http.get(itemsUrl, ({ request }) => {
+          if (!new URL(request.url).searchParams.get('parentId')) return HttpResponse.json(rootItems)
+          subCalls += 1
+          if (subCalls === 1) return HttpResponse.json({ folders: [], files: [createFile({ id: 21, name: '안쪽.txt' })] })
+          return HttpResponse.json({ message: 'x' }, { status: 404 })
+        }),
+        http.get(`${API}/folders/10/path`, () => HttpResponse.json([{ id: 10, name: '문서' }])),
+      ],
+    })
+    await screen.findByText('문서', {}, { timeout: PAGE_LOAD_TIMEOUT })
+    await user.click(screen.getByRole('button', { name: '문서' }))
+    expect(await screen.findByText('안쪽.txt')).toBeInTheDocument()
+    void queryClient.invalidateQueries({ queryKey: ['drive', 'items'] })
+    await waitFor(() => expect(subCalls).toBeGreaterThan(1))
+    await waitFor(() => expect(queryClient.isFetching({ queryKey: ['drive', 'items'] })).toBe(0))
+    expect(screen.getByText('안쪽.txt')).toBeInTheDocument()
+    expect(screen.queryByTestId('drive-folder-not-found')).toBeNull()
+    expect(screen.getByTestId('drive-new-folder')).toBeInTheDocument()
+    expect(screen.getByTestId('drive-upload')).toBeInTheDocument()
+  })
+
+  test('하위 폴더 목록이 403 이어도 같은 안내가 보인다', async () => {
+    const { gone } = await openGoneSubfolder(403)
+    expect(within(gone).getByText('폴더를 찾을 수 없습니다')).toBeInTheDocument()
+    expect(screen.queryByTestId('drive-items-error')).toBeNull()
+  })
+
+  test('공간 처음 목록이 404 면 「드라이브로」를 누르면 /drive 로 간다', async () => {
+    const { user, location } = await openDrive({ folders: [], files: [] }, {
+      handlers: [http.get(itemsUrl, () => HttpResponse.json({ message: 'x' }, { status: 404 }))],
+    })
+    const gone = await screen.findByTestId('drive-folder-not-found', {}, { timeout: PAGE_LOAD_TIMEOUT })
+    await user.click(within(gone).getByRole('button', { name: '드라이브로' }))
+    await waitFor(() => expect(location()).toBe('/drive'))
+  })
+
+  test('찾을 수 없는 폴더를 다시 부르는 동안에도 안내가 바뀌지 않는다', async () => {
+    const held = gate()
+    let calls = 0
+    // 붙잡았던 두 번째 응답이 실제로 끝난 횟수 — 해제 뒤 화면 단언이 응답 처리를 지나서 하게 한다
+    let settled = 0
+    const { user, queryClient } = await openDrive({ folders: [], files: [] }, {
+      handlers: [
+        http.get(itemsUrl, async ({ request }) => {
+          if (!new URL(request.url).searchParams.get('parentId')) return HttpResponse.json(rootItems)
+          calls += 1
+          if (calls > 1) {
+            await held.promise
+            settled += 1
+          }
+          return HttpResponse.json({ message: 'x' }, { status: 404 })
+        }),
+        http.get(`${API}/folders/10/path`, () => HttpResponse.json({ message: 'x' }, { status: 404 })),
+      ],
+    })
+    await screen.findByText('문서', {}, { timeout: PAGE_LOAD_TIMEOUT })
+    await user.click(screen.getByRole('button', { name: '문서' }))
+    await screen.findByTestId('drive-folder-not-found', {}, { timeout: PAGE_LOAD_TIMEOUT })
+    void queryClient.invalidateQueries({ queryKey: ['drive', 'items'] })
+    await waitFor(() => expect(calls).toBeGreaterThan(1))
+    expect(screen.getByTestId('drive-folder-not-found')).toBeInTheDocument()
+    expect(screen.queryByTestId('drive-items-error')).toBeNull()
+    held.release()
+    await waitFor(() => expect(settled).toBe(1))
+    // 해당 items 쿼리가 다시 쉬는 상태가 된 뒤에도 안내가 그대로고 오류 안내로 바뀌지 않는다
+    await waitFor(() => expect(queryClient.isFetching({ queryKey: ['drive', 'items'] })).toBe(0))
+    expect(screen.getByTestId('drive-folder-not-found')).toBeInTheDocument()
     expect(screen.queryByTestId('drive-items-error')).toBeNull()
   })
 })
