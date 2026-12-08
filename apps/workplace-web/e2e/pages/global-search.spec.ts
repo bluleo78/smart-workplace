@@ -75,3 +75,110 @@ test('다른 입력칸에 글을 쓰는 중의 「/」 는 팔레트를 열지 �
   await expect(page.locator('#probe-input')).toHaveValue('/')
   await expect(page.getByTestId('global-search')).toHaveCount(0)
 })
+
+test(
+  'globalSearch_nonModal_toggleKeepsInputFocus_backdropClickCloses — 열린 채 트리거를 눌러도 입력 포커스·값이 유지되고 딤 배경 클릭은 닫기만 한다',
+  { tag: '@input' },
+  async ({ authenticatedPage: page }) => {
+    // WP-2534 — 팔레트를 modal={false} 로 열어도(문서 전체 스타일 재계산을 피하려는 것) 사용자가 보는 동작은 modal 과 같아야 한다.
+    // 포커스 이동·실제 마우스 누름은 happy-dom 같은 DOM 에뮬레이션(vitest dom 프로젝트)이 재현하지 못하므로 브라우저로 본다.
+    await page.setViewportSize({ width: 1440, height: 900 })
+    await page.goto('/')
+    const toggle = page.getByTestId('global-search-toggle')
+    await expect(toggle).toBeVisible()
+
+    // 딤 배경 아래 화면이 눌렸는지 보려고 뷰포트 오른쪽 아래 모서리(왼쪽 레일·가운데 팔레트·상단 트리거와 먼 곳)에 눌림 횟수를 세는 단추를 심는다.
+    // z-index 40 은 딤 배경(z-50)보다 낮고 일반 화면보다 높아, 딤 배경이 가로채면 세지 않고 배경이 새면 센다.
+    // 심은 자리는 뷰포트(1440x900) 안에서 PROBE_X·PROBE_Y 를 덮는다.
+    const PROBE_X = 1400
+    const PROBE_Y = 860
+    await page.evaluate(() => {
+      const probe = document.createElement('button')
+      probe.id = 'under-backdrop-probe'
+      probe.dataset.clicks = '0'
+      probe.style.cssText = 'position:fixed;right:0;bottom:0;width:120px;height:120px;z-index:40'
+      probe.addEventListener('click', () => {
+        probe.dataset.clicks = String(Number(probe.dataset.clicks) + 1)
+      })
+      document.body.appendChild(probe)
+    })
+    // 프로브가 스스로 검증되게 한다 — 팔레트를 열기 전에는 클릭 좌표의 맨 위 요소가 프로브다(다른 요소가 덮고 있으면
+    // 「눌리지 않았다」 단언이 헛통과한다). 따라서 딤 배경이 없거나 클릭을 통과시키면 같은 클릭이 프로브에 닿는다.
+    await expect
+      .poll(() => page.evaluate(([x, y]) => document.elementFromPoint(x, y)?.id, [PROBE_X, PROBE_Y]))
+      .toBe('under-backdrop-probe')
+
+    // ① 열면 입력이 포커스를 갖고 글자가 들어간다.
+    await toggle.click()
+    const palette = page.getByTestId('global-search')
+    const input = page.getByTestId('global-search-input')
+    await expect(palette).toBeVisible()
+    await expect(input).toBeFocused()
+    await page.keyboard.type('ab')
+    await expect(input).toHaveValue('ab')
+
+    // ④ 열려 있는 동안 body 에 pointer-events:none 이 없다 — modal 이면 Radix 가 달아 문서 전체를 다시 계산하게 만든다.
+    await expect.poll(() => page.evaluate(() => document.body.style.pointerEvents)).not.toBe('none')
+
+    // ② 열린 채 트리거를 한 번 더 눌러도 팔레트가 열려 있고, 포커스(입력)·값이 유지되며 이어 친 글자가 입력에 들어간다.
+    await toggle.click()
+    await expect(palette).toBeVisible()
+    await expect(input).toBeFocused()
+    await expect(input).toHaveValue('ab')
+    await page.keyboard.type('cd')
+    await expect(input).toHaveValue('abcd')
+
+    // ③ 딤 배경(오른쪽 아래 모서리)을 실제 마우스로 누르면 팔레트가 닫히고, 아래 화면의 단추는 눌리지 않았으며 주소도 그대로다.
+    // 열려 있는 동안 그 좌표의 맨 위 요소는 딤 배경이어야 한다(배경이 없으면 이 단언이 실패한다).
+    await expect
+      .poll(() => page.evaluate(([x, y]) => document.elementFromPoint(x, y)?.getAttribute('data-slot'), [PROBE_X, PROBE_Y]))
+      .toBe('dialog-overlay')
+    const urlBefore = page.url()
+    await page.mouse.click(PROBE_X, PROBE_Y)
+    await expect(palette).toHaveCount(0)
+    await expect(page.locator('#under-backdrop-probe')).toHaveAttribute('data-clicks', '0')
+    expect(page.url()).toBe(urlBefore)
+  },
+)
+
+test(
+  'globalSearch_nonModal_pageInert_shiftTabFromContainerStaysOutOfPage — 팔레트가 열린 동안 페이지 영역은 inert 라 Shift+Tab·Tab 이 딤 뒤 페이지로 새지 않는다',
+  { tag: '@input' },
+  async ({ authenticatedPage: page }) => {
+    // WP-2534 리뷰 수정 — modal={false} 로 Radix 의 포커스 가두기·바깥 숨기기가 없어진 만큼 페이지 영역을 inert 로 막는다.
+    // 포커스 이동·실제 키 입력은 DOM 에뮬레이션이 재현하지 못하므로 브라우저로 본다.
+    await page.setViewportSize({ width: 1440, height: 900 })
+    await page.goto('/')
+    await expect(page.getByTestId('global-search-toggle')).toBeVisible()
+    const rootInert = () =>
+      page.evaluate(() => {
+        const root = document.querySelector('[data-ai-page-root]')
+        // 오른쪽 도킹 칸(data-ai-dock)은 AI 패널이 늦게 그려져 칸 자체는 막지 않고 안으로 내려간다(inertPageArea) — 레일·본문·건너뛰기 링크만 본다.
+        return root ? Array.from(root.children).filter((el) => !el.matches('[data-ai-dock]')).map((el) => (el as HTMLElement).inert) : []
+      })
+    // 열기 전에는 막히지 않는다.
+    expect((await rootInert()).length).toBeGreaterThan(0)
+    expect((await rootInert()).every((v) => v === false)).toBe(true)
+
+    await page.getByTestId('global-search-toggle').click()
+    const palette = page.getByTestId('global-search')
+    await expect(palette).toBeVisible()
+    await expect(page.getByTestId('global-search-input')).toBeFocused()
+    // 열린 동안 페이지 영역(레일·본문)은 모두 inert.
+    await expect.poll(async () => (await rootInert()).every((v) => v === true)).toBe(true)
+
+    // 리뷰가 지적한 경로 — 팔레트 안 빈 곳(컨테이너)에 포커스가 간 뒤 Shift+Tab/Tab 을 눌러도 페이지 영역으로 가지 않는다.
+    await palette.focus()
+    // 앞쪽 body 직속 단추(상단 틀)를 지나서도 페이지 안으로 들어가지 않는지 보도록 충분히 누른다.
+    for (const key of [...Array(12).fill('Shift+Tab'), ...Array(12).fill('Tab')]) {
+      await page.keyboard.press(key)
+      const inPage = await page.evaluate(() => !!document.activeElement?.closest('[data-ai-page-root]'))
+      expect(inPage, `${key} 뒤 포커스가 페이지 영역 안이면 안 된다`).toBe(false)
+    }
+
+    // 닫으면 풀린다.
+    await page.keyboard.press('Escape')
+    await expect(palette).toHaveCount(0)
+    await expect.poll(async () => (await rootInert()).every((v) => v === false)).toBe(true)
+  },
+)

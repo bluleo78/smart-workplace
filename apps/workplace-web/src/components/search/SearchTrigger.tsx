@@ -22,6 +22,11 @@ export function SearchTrigger() {
         onPointerDown={(e) => {
           if (open) e.stopPropagation()
         }}
+        // non-modal 팔레트는 포커스 트랩이 없다 — 열린 채 버튼을 누르면 mousedown 기본 동작이 포커스를 입력에서 버튼으로 옮겨
+        // 이어 치던 글자를 잃는다(WP-2534 — SearchPalette 의 modal={false} 보완, 위 onPointerDown 과 짝). 열려 있을 때만 막아, 닫혀 있을 땐 평소처럼 버튼이 포커스를 받는다.
+        onMouseDown={(e) => {
+          if (open) e.preventDefault()
+        }}
         onClick={() => setOpen(true)}
         className={TOP_CENTER_ROUND_BUTTON}
       >

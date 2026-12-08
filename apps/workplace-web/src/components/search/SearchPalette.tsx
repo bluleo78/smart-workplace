@@ -11,8 +11,9 @@ import { type KeyboardEvent, useContext, useEffect, useId, useLayoutEffect, useR
 import { useLocation, useNavigate } from 'react-router-dom'
 
 import { useOptionalAssistant } from '@/components/ai/AIAssistantContext'
+import { inertPageArea } from '@/components/ai/aiPanelSurface'
 import { RawSheetContent, RawSheetRoot } from '@/components/mobile/RawSheetContent'
-import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog'
+import { Dialog, DialogContent, DialogDescription, DialogPortal, DialogTitle } from '@/components/ui/dialog'
 import { ChatSessionContext } from '@/hooks/chat-session-context'
 import { useAiAvailable } from '@/hooks/useAiAvailable'
 import { useDebounceValue } from '@/hooks/useDebounceValue'
@@ -47,9 +48,33 @@ interface Props {
   afterClose?: (fn: () => void) => void
 }
 
-/** 팔레트 껍데기 — 대화상자(배경·포커스 가두기·Esc)만 맡고 상태는 열릴 때마다 새로 만드는 본문에 둔다. 휴대폰은 전체 화면 껍데기. */
+/**
+ * 팔레트 껍데기 — 대화상자(배경·Esc·포커스 순환)만 맡고 상태는 열릴 때마다 새로 만드는 본문에 둔다. 휴대폰은 전체 화면 껍데기.
+ * non-modal 이라 Radix 가 포커스를 가두지(trapped)·바깥을 숨기지(aria-hidden) 않는다 — 대신 열린 동안 페이지 영역을 inert 로 만들어(아래 effect) Tab·보조기기가 딤 뒤로 새지 않게 한다.
+ */
 export function SearchPalette({ open, onOpenChange, session, afterClose }: Props) {
   const isMobile = useIsMobile()
+  // 데스크톱 팔레트가 열린 동안 페이지 영역(AppRail·main)을 inert — non-modal 이라 Radix 가 해 주지 않는 포커스 가두기·바깥 숨기기를 대신한다(WP-2534).
+  // Tab/Shift+Tab 이 흐린 페이지로 새거나 화면 낭독기가 딤 뒤를 읽고 누르는 것을 막는다. 포털(팔레트·딤 배경)·body 직속 상단 틀은 대상이 아니다.
+  // 선례: useAiPanelAwareDialog·MailComposeDock. 닫힘·언마운트·휴대폰 전환 때 cleanup 으로 해제한다(셸이 바뀌면 새 셸 DOM 에 다시 건다).
+  // 휴대폰은 화면 전체를 덮는 시트(RawSheetRoot)라 대상이 아니다.
+  // 첫 그리기 뒤(rAF → 다음 태스크)로 미룬다 — 열기 클릭 안에서 걸면 inert 가 페이지 영역 전체의 스타일·접근성 트리를 다시 계산해 첫 열기가 ~55ms 느려졌다(운영 빌드·CPU 4x 측정).
+  // 그 한 프레임 동안은 입력칸이 이미 포커스를 가진 채라 키 입력이 페이지로 새지 않는다. 그 전에 닫히면 거는 일 없이 정리만 한다.
+  useEffect(() => {
+    if (!open || isMobile) return
+    let release: (() => void) | undefined
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const frame = requestAnimationFrame(() => {
+      timer = setTimeout(() => {
+        release = inertPageArea()
+      }, 0)
+    })
+    return () => {
+      cancelAnimationFrame(frame)
+      clearTimeout(timer)
+      release?.()
+    }
+  }, [open, isMobile])
   // Esc — AI 패널의 전역 Esc 처리까지 닿지 않게 기본 동작을 막고(defaultPrevented) 검색만 닫는다. 조합 중 Esc 는 조합 취소 몫.
   const onEscapeKeyDown = (e: globalThis.KeyboardEvent) => {
     e.preventDefault()
@@ -88,10 +113,20 @@ export function SearchPalette({ open, onOpenChange, session, afterClose }: Props
     )
   }
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
+    // modal={false} — modal 이면 Radix 가 열 때 body 에 pointer-events:none·스크롤 잠금 style·형제 aria-hidden 을 달아 문서 전체의
+    // 스타일 재계산을 강제해 열기 클릭이 느렸다(INP ~280ms@4x, WP-2534). IssueSortMenu·AuditResultFilter(WP-2072)와 같은 원인·같은 수정이다.
+    // modal 이 해 주던 것은 직접 채운다 — 딤 배경은 PaletteBackdrop, 스크린리더 모달 안내는 aria-modal="true",
+    // 포커스·화면 낭독기가 딤 뒤 페이지로 새지 않게 하는 것은 위 effect 의 페이지 영역 inert, 바깥 누름 닫기는 non-modal 에서도 되는 Radix 기본 동작(딤 배경 pointerdown),
+    // 포커스가 트리거로 새지 않게 하는 것은 onFocusOutside 차단과 SearchTrigger 의 mousedown 막기가 맡는다. (이 modal={false} 를 지우지 말 것 — 열기 비용 회귀.)
+    <Dialog open={open} onOpenChange={onOpenChange} modal={false}>
+      <PaletteBackdrop open={open} />
       <DialogContent
         data-testid="global-search"
         showCloseButton={false}
+        // non-modal 은 Dialog 가 aria-modal 을 달지 않는다 — 호출부에서 직접 모달로 알린다.
+        aria-modal="true"
+        // 포커스가 바깥으로 옮겨 가도(트리거·딤 배경 등) 「바깥 상호작용」으로 닫지 않는다 — 포커스 트랩이 없는 대신 입력 포커스를 지킨다.
+        onFocusOutside={(e) => e.preventDefault()}
         // 화면 가운데·폭 min(680px, 100vw-32px)·높이 약 60vh(내부 스크롤).
         className="flex h-[60vh] w-[min(680px,calc(100vw-2rem))] max-w-none flex-col gap-0 overflow-hidden p-0 sm:max-w-none"
         onEscapeKeyDown={onEscapeKeyDown}
@@ -99,6 +134,26 @@ export function SearchPalette({ open, onOpenChange, session, afterClose }: Props
         {body}
       </DialogContent>
     </Dialog>
+  )
+}
+
+/**
+ * 데스크톱 팔레트의 딤 배경 — non-modal Dialog 는 DialogContent 가 오버레이를 그리지 않아 직접 그린다(WP-2534).
+ * ui/dialog.tsx 의 DialogOverlay 와 같은 클래스·data-slot 이다 — 딤 색·애니메이션을 바꾸면 그쪽과 함께 고친다(ui/dialog 는 수정 금지라 복사해 둔다).
+ * Radix Overlay 는 modal 일 때만 렌더돼 쓸 수 없어 일반 div 로 둔다. 같은 방식의 선례: components/ai/useAiPanelAwareDialog.tsx 의 non-modal 오버레이.
+ * (전역 Radix 패치 WP-2531 이 들어오면 이 보정 묶음 — PaletteBackdrop·aria-modal·onFocusOutside·SearchTrigger mousedown — 을 걷어낼 수 있다.)
+ * DialogPortal 이 열림에 맞춰 마운트하고 퇴장 애니메이션이 끝난 뒤 해제한다(data-state 는 Presence 가 읽는 값과 맞춘다).
+ */
+function PaletteBackdrop({ open }: { open: boolean }) {
+  return (
+    <DialogPortal>
+      <div
+        data-slot="dialog-overlay"
+        data-state={open ? 'open' : 'closed'}
+        aria-hidden
+        className="data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0 fixed inset-0 z-50 bg-black/50"
+      />
+    </DialogPortal>
   )
 }
 
