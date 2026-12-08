@@ -40,8 +40,9 @@ export function CalendarCreateEventDialog({
   const [open, setOpen] = useState(false)
   // 열 때 함께 정하는 기본값 — 한 번의 setState 로 바꾼다(클릭 처리 안의 상태 갱신을 줄인다).
   const [defaults, setDefaults] = useState<{ start?: Date; end?: Date; attendees?: SelectedMember[] }>({})
-  // 참석자 찾기 차례표 — 열거나 닫을 때마다 올려, 늦게 도착한 결과가 다른 창에 붙지 않게 한다.
-  const attendeeLookupRef = useRef(0)
+  // 창 차례표 — 열거나 닫을 때마다 올린다. 늦게 도착한 참석자 찾기 결과가 다른 창에 붙지 않게 하고(WP-2544),
+  // 저장이 늦는 사이 닫고 다시 연 창을 앞 저장의 성공이 닫지 않게 한다(WP-2558). 둘 다 이 번호로 창을 가리므로 올리는 곳(open·close)을 줄이지 않는다.
+  const sessionRef = useRef(0)
 
   const create = useCreateEvent()
   const linkNote = useLinkEventNote()
@@ -58,9 +59,9 @@ export function CalendarCreateEventDialog({
     onOpenChangeRef.current?.(open)
   }, [open, onOpenChangeRef])
 
-  // 닫기 — 진행 중인 참석자 찾기 결과를 버린다(차례표를 올린다). 핸들·EventDialog·저장 성공이 함께 쓴다.
+  // 닫기 — 진행 중인 참석자 찾기 결과를 버린다(차례표를 올린다). 핸들·EventDialog·저장 성공(그 저장을 낸 창일 때만)이 함께 쓴다.
   function close() {
-    attendeeLookupRef.current += 1
+    sessionRef.current += 1
     setOpen(false)
   }
 
@@ -68,12 +69,12 @@ export function CalendarCreateEventDialog({
   useImperativeHandle(ref, () => ({
     open: (start, end) => {
       setDefaults({ start, end })
-      attendeeLookupRef.current += 1
+      sessionRef.current += 1
       setOpen(true)
-      return attendeeLookupRef.current
+      return sessionRef.current
     },
     addAttendee: (token, member) => {
-      if (token !== attendeeLookupRef.current) return
+      if (token !== sessionRef.current) return
       setDefaults((d) => ({ ...d, attendees: [member] }))
     },
     close,
@@ -115,14 +116,17 @@ export function CalendarCreateEventDialog({
     await meetingNote.linkAndNotify(draft.spaceId, pageId, () => linkCreatedEvent(created, pageId))
   }
 
-  // 새 일정 저장 — 성공하면 닫고, 저장 전 고른 노트·회의록을 만든 일정 id 로 잇는다(이것만 실패해도 일정은 그대로).
+  // 새 일정 저장 — 성공하면 그 저장을 낸 창만 닫고, 저장 전 고른 노트·회의록을 만든 일정 id 로 잇는다(이것만 실패해도 일정은 그대로).
   const submit = (
     body: CalendarEventRequest,
     extras?: { pendingNote?: WikiSearchResult | null; pendingCreate?: MeetingNoteDraft | null },
   ) => {
+    // 저장을 낸 창의 차례 번호 — 저장이 늦는 사이 닫고 다시 열면 번호가 올라가 있다(WP-2558).
+    const token = sessionRef.current
     create.mutate(body, {
       onSuccess: (created) => {
-        close()
+        // 그사이 닫고 다시 연 창(입력 중)을 앞 저장의 성공이 닫지 않게 한다 — 번호가 같을 때만 닫는다.
+        if (token === sessionRef.current) close()
         if (extras?.pendingNote) void linkPendingNote(created, extras.pendingNote)
         if (extras?.pendingCreate) void createPendingMeetingNote(created, extras.pendingCreate)
       },
