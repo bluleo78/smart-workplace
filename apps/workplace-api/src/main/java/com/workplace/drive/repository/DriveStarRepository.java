@@ -128,7 +128,7 @@ public class DriveStarRepository {
    *   <li>그 공간의 실효 멤버(직접 행 또는 멤버 부서, {@link DriveSpaceMembership#spaceIdsOf}) — 공간 화면 권한과 같은 규칙 하나를
    *       쓴다. 내가 멤버인 공간 id 는 바깥 행을 참조하지 않는 부분 질의라 한 번만 계산된다(행마다 부서 재귀 질의를 다시 돌리지 않는다).
    *   <li>항목 자신이 휴지통에 없음 — 폴더를 휴지통에 보내면 하위 폴더·파일에도 trashed_at 이 찍히므로({@link
-   *       DriveFolderRepository#markSubtreeTrashed}) 항목 자신만 보면 된다.
+   *       DriveFolderRepository#markSubtreeFoldersTrashed}) 항목 자신만 보면 된다.
    * </ul>
    *
    * 영구 삭제·공간 삭제는 CASCADE 로 별표 행이 함께 지워진다. 다른 워크스페이스 행은 RLS 가 막는다. 더 있는지는 호출자가 limit+1 로 확인한다.

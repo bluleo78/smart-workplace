@@ -19,6 +19,7 @@ import com.workplace.global.util.SafeFileNames;
 import java.io.IOException;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.Deque;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -143,8 +144,25 @@ public class DriveFolderService {
     long spaceId =
         folders.findSpaceId(folderId).orElseThrow(() -> new DriveFolderNotFoundException(folderId));
     long opId = dsl.nextval(com.workplace.jooq.Sequences.DRIVE_TRASH_OP_SEQ);
-    folders.markSubtreeTrashed(folderId, opId);
+    DriveFolderRepository.TrashedSubtree subtree =
+        folders.markSubtreeFoldersTrashed(folderId, opId);
+    trashSubtreeFiles(List.of(subtree), List.of());
     notifier.itemsChanged(OP_DELETED, spaceId, List.of(folderId), callerId);
+  }
+
+  /**
+   * 삭제의 파일 단계 — 삭제 잠금 순서 규칙이 있는 단 한 곳(WP-2532). 호출자는 먼저 폴더 행을 휴지통 표시({@code
+   * markSubtreeFoldersTrashed})해야 한다. 순서는 폴더 행 → 영향 파일 행 id 오름차순(표시한 서브트리 파일 + extraFileIds 를 한
+   * 쿼리로) → 파일 표시다. 일반 이동·동명 업로드(대상 폴더 → 파일)와 벌크 이동·되돌리기(파일 id 순) 어느 쪽과도 반대 순서로 기다리지 않아 교착하지 않는다.
+   *
+   * @param subtrees 폴더 표시를 마친 서브트리들(각자 op id 를 가짐)
+   * @param extraFileIds 서브트리 밖에서 함께 지울 파일 id(없으면 빈 목록)
+   */
+  void trashSubtreeFiles(
+      List<DriveFolderRepository.TrashedSubtree> subtrees, Collection<Long> extraFileIds) {
+    files.lockLiveRowsByIdsOrFolders(
+        extraFileIds, subtrees.stream().flatMap(s -> s.folderIds().stream()).toList());
+    subtrees.forEach(folders::markSubtreeFilesTrashed);
   }
 
   @Transactional(readOnly = true)

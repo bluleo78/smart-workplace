@@ -167,6 +167,26 @@ public class DriveFileRepository {
     return toRow(activeRowQuery(driveFileId).forUpdate().fetchOne());
   }
 
+  /**
+   * 지정 파일 id 들과 지정 폴더들 바로 아래의 살아 있는 파일 행을 한 쿼리로 id 오름차순 잠그고 잠근 id 를 돌려준다(WP-2532). 두 집합을 따로 잠그면 전체가
+   * 한 순서가 못 되어 교착하므로 합쳐 잠근다. 호출 순서 규칙은 {@code DriveFolderService#trashSubtreeFiles} 참조. null·빈 목록은
+   * 빈 것으로 보며 둘 다 비면 빈 목록(반환값은 테스트가 단언).
+   */
+  public List<Long> lockLiveRowsByIdsOrFolders(
+      Collection<Long> driveFileIds, Collection<Long> folderIds) {
+    Collection<Long> ids = driveFileIds == null ? List.of() : driveFileIds;
+    Collection<Long> parents = folderIds == null ? List.of() : folderIds;
+    if (ids.isEmpty() && parents.isEmpty()) return List.of();
+    // jOOQ 의 빈 IN 은 false 로 렌더링되므로 한쪽만 비어도 그대로 OR 로 묶는다.
+    return dsl.select(DRIVE_FILE.ID)
+        .from(DRIVE_FILE)
+        .where(DRIVE_FILE.ID.in(ids).or(DRIVE_FILE.FOLDER_ID.in(parents)))
+        .and(DRIVE_FILE.TRASHED_AT.isNull())
+        .orderBy(DRIVE_FILE.ID)
+        .forUpdate()
+        .fetch(DRIVE_FILE.ID);
+  }
+
   /** findRow·lockActiveRow 가 같이 쓰는 "살아 있는 파일 한 행" 조회. */
   private SelectConditionStep<Record5<Long, Long, Long, String, Long>> activeRowQuery(
       long driveFileId) {
