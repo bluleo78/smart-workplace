@@ -1272,6 +1272,22 @@ describe('노트 트리 「더 보기」(WP-2526)', () => {
     expect(screen.queryByTestId('wiki-tree-more-1')).toBeNull()
   })
 
+  // 리뷰 후속 — 눌린 단추가 사라지거나 옮겨 가도 키보드 포커스가 body 로 떨어지지 않는다.
+  test('마지막 「더 보기」를 누르면 포커스가 새로 보인 첫 자식 행으로 간다', async () => {
+    const { user } = open({ tree: withKids(28) })
+    await user.click(await screen.findByTestId('wiki-tree-more-1'))
+    // 처음 10개(자식 1~10) 다음 새로 보이는 첫 자식 = 자식 11(id 110)
+    await waitFor(() => expect(screen.getByTestId('wiki-tree-open-110')).toHaveFocus())
+    expect(screen.queryByTestId('wiki-tree-more-1')).toBeNull()
+  })
+
+  test('「더 보기」가 남아 있으면 포커스가 그 단추에 머문다', async () => {
+    const { user } = open({ tree: withKids(50) })
+    await user.click(await screen.findByTestId('wiki-tree-more-1'))
+    await waitFor(() => expect(kidRows()).toHaveLength(30))
+    await waitFor(() => expect(screen.getByTestId('wiki-tree-more-1')).toHaveFocus())
+  })
+
   test('열린 페이지가 25번째 자식이면 거기까지 보이고 선택 표시되며 나머지만 센다', async () => {
     open({ path: '/wiki/spaces/1/pages/124', tree: withKids(28) })
     expect(await screen.findByTestId('wiki-tree-more-1')).toHaveTextContent('3개 더 보기')
