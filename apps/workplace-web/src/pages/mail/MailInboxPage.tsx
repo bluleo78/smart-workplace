@@ -53,6 +53,7 @@ import { hasOpenMark, parseId } from '@/lib/historyParam'
 import { forwardAttachments } from '@/lib/mailComposeAttachments'
 import { confidentialDisplaySubject, mailDisplaySubject } from '@/lib/mailConfidentialSubject'
 import { formatMailHeaderTime } from '@/lib/mailDetailTime'
+import { mailDragEnabled, mailDragItemsFor } from '@/lib/mailDnd'
 import { folderRangeDays } from '@/lib/mailFolders'
 import { markSeenInKept, mergeKeptRows, withOpenRow } from '@/lib/mailKeepRows'
 import { serverOlderFolder } from '@/lib/mailListPages'
@@ -79,6 +80,7 @@ import { MailCalendarInviteCard } from '../../components/mail/MailCalendarInvite
 import { MailCategoryMenu, MailCategorySheet, type MailCategoryState } from '../../components/mail/MailCategoryMenu'
 import { type ComposeDraft, useMailCompose, useMailComposeLayout } from '../../components/mail/MailComposeContext'
 import { MailComposePaneSlot } from '../../components/mail/MailComposePaneSlot'
+import { useMailDragSource, useMailRowDrag } from '../../components/mail/MailDnd'
 import { MailMarkAllReadDialog } from '../../components/mail/MailMarkAllReadDialog'
 import { MailMoveMenu, MailMoveTargetSheet } from '../../components/mail/MailMoveMenu'
 import { MailRowContextMenu, type MailRowMenuHandlers } from '../../components/mail/MailRowContextMenu'
@@ -301,6 +303,8 @@ function MessageRow({
 }) {
   const navigate = useNavigate()
   const [menuAt, setMenuAt] = useState<RowLinkMenuAnchor | null>(null)
+  // WP-2542 끌어 옮기기 — 끌기가 켜진 보기(데스크톱·옮길 곳 있는 보기)에서만 포인터 리스너가 붙는다. 끌기 중 원본 행은 흐려진다.
+  const { setNodeRef: setDragRef, dragListeners, dragClass } = useMailRowDrag({ id: m.id, subject: mailDisplaySubject(m) })
   // WP-146: 회신필요 판정은 행마다 한 번만 계산. 서버 메일함 보기에서는 AI 배지를 모두 끈다(WP-961).
   const needsReply = aiSignalsVisible && isNeedsReply(m)
   const aiCategory = aiSignalsVisible ? m.aiCategory : null
@@ -313,6 +317,8 @@ function MessageRow({
     // (옛 #577: 바깥을 <button> 으로 감싸면 버튼 중첩이 되어 카드형 클릭 영역으로 전환했던 것의 후속.)
     <>
       <div
+        ref={setDragRef}
+        {...dragListeners}
         data-testid={`mail-row-${m.id}`}
         // WP-187: 길게 누르기 등 행 단위 위임 처리에서 메시지 id 를 찾기 위한 표식.
         data-message-id={m.id}
@@ -343,6 +349,7 @@ function MessageRow({
           'has-[[data-row-open]:focus-visible]:outline-2 has-[[data-row-open]:focus-visible]:-outline-offset-2 has-[[data-row-open]:focus-visible]:outline-ring/50',
           // 선택은 배경만 — 막대는 안 읽음 표시(아래, 같은 자리·같은 색)와 겹치고, 굵기도 안 읽음 표시라 둘 다 쓰지 않는다.
           open || sheetTarget || checked ? SELECTED_BG_CLASS : 'hover:bg-accent/50',
+          dragClass,
         )}
       >
         {/* WP-155: 안 읽음은 굵기만으로는 훑어볼 때 잘 안 보여 왼쪽 primary 막대로 보강.
@@ -1934,6 +1941,32 @@ function MailInbox() {
     [selState, keepKey, visibleOrder, selectable],
   )
   const selectedSet = useMemo(() => new Set(liveSel.ids), [liveSel])
+  // ===== WP-2542 끌어 옮기기 =====
+  // 끌기 원천 등록 — 데스크톱·별표 아님(selectable)이고 이 보기에 보관·옮기기·삭제가 있을 때만(되살리기뿐인 휴지통 보기 등은 끔).
+  // 끌 묶음 = 선택된 행을 잡았으면 선택 전체, 아니면 그 한 통(잡은 메일이 맨 앞). 놓기(onDrop)는 선택 막대와 같게 100통 상한을 확인한 뒤 startMove 로 예약한다.
+  // startMove 는 렌더마다 새로 만들어지므로 ref 로 최신을 잡아 dragSource 메모가 매 렌더 깨지지 않게 한다(놓을 때만 읽는다).
+  const startMoveRef = useLatest(startMove)
+  const dragSource = useMemo(
+    () =>
+      selectable && mailDragEnabled(view, folders)
+        ? {
+            view,
+            folders,
+            resolveItems: (lead: { id: number; subject: string | null }) =>
+              mailDragItemsFor(
+                lead,
+                (messages ?? []).filter((m) => selectedSet.has(m.id)).map((m) => ({ id: m.id, subject: mailDisplaySubject(m) })),
+              ),
+            onDrop: (ids: number[], target: MailMoveTarget) => {
+              // 선택 막대와 같은 상한 — 넘으면 오류 토스트만, 요청·숨김·선택 변화 없음.
+              if (bulkOverLimit(ids.length)) toast.error(MAIL_BULK_LIMIT_MESSAGE)
+              else startMoveRef.current(ids, target)
+            },
+          }
+        : null,
+    [selectable, view, folders, messages, selectedSet, startMoveRef],
+  )
+  useMailDragSource(dragSource)
   const clearSelection = () => setSelState({ key: keepKey, sel: EMPTY_MAIL_SELECTION })
   // 막대 안 단추·메뉴로 막대가 사라지면 초점을 잃은 채 body 로 떨어진다 — 목록 영역으로 옮겨 키보드 사용자가 이어 쓰게 한다.
   // 막대가 지워진 뒤(다음 프레임)에 옮긴다. 마우스 사용자에게 링이 보이지 않게 목록 영역은 outline-none.

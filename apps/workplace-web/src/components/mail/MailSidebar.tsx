@@ -1,5 +1,5 @@
 import { Archive, Check, ChevronDown, Clock, FilePen, Inbox, ListTodo, Mail, PenSquare, Send, Settings, Star, Tag, Trash2 } from 'lucide-react'
-import { useMemo } from 'react'
+import { type ComponentProps, useMemo } from 'react'
 import { Link, useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 
 import { sidebarTitleClass } from '@/components/layout/sidebar-link'
@@ -11,12 +11,14 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from '@/components/overlay/dropdown-menu'
+import { DROP_TARGET_CLASS } from '@/lib/dndDropClass'
 import { hasOpenMark } from '@/lib/historyParam'
 import { buildMailFolderTree, TRASH_LABEL } from '@/lib/mailFolders'
 import { FLAGGED_LABEL, mailClassificationActive, mailViewHref, resolveMailView } from '@/lib/mailView'
 import { failedWithoutData } from '@/lib/queryFailure'
 import { SELECTED_NAV_CLASS } from '@/lib/selectionStyles'
 import { cn } from '@/lib/utils'
+import type { MailMoveTarget } from '@/types/mailFolder'
 import { MAIL_CATEGORIES } from '@/types/mailMessage'
 
 import { useMailAccounts } from '../../hooks/queries/useMailAccounts'
@@ -24,6 +26,7 @@ import { useMailDraftCount } from '../../hooks/queries/useMailDrafts'
 import { useMailFolders, useUnreadCounts } from '../../hooks/queries/useMailMessages'
 import { useMailTodos } from '../../hooks/queries/useMailTodos'
 import { useMailCompose } from './MailComposeContext'
+import { useMailDragActive, useMailDropTarget } from './MailDnd'
 import { MailFolderTree } from './MailFolderTree'
 
 /**
@@ -44,6 +47,9 @@ export function MailSidebar() {
   const { openCompose } = useMailCompose()
   // 계정 전환 메뉴 항목은 링크가 아니라 시트가 자동으로 닫히지 않는다 — 메뉴가 닫힌 뒤 시트를 닫는다(WP-578).
   const accountMenu = useCloseSheetAfterMenu()
+  // WP-2542 메일을 끄는 동안 놓을 수 없는 항목(분류·할 일 제안·별표·보낸·임시보관·예약됨·회신필요)은 흐리게 한다.
+  const dragging = useMailDragActive()
+  const dimClass = dragging ? DROP_TARGET_CLASS.dimmed : ''
 
   // 현재 계정: URL 파라미터 우선, 없으면 첫 계정(페이지의 /mail → 첫 계정 리다이렉트와 일치).
   const current = accounts?.find((a) => String(a.id) === accountId) ?? accounts?.[0] ?? null
@@ -179,7 +185,9 @@ export function MailSidebar() {
             {/* 폴더 nav — 받은편지함/보낸편지함(현재 계정 기준, URL ?folder 로 active) */}
             <nav aria-label="메일함" className="mt-4 space-y-1" data-testid="mail-folder-toggle">
               {/* 받은편지함 = 전체 보기(하위 분류와 상호배타로 active) */}
-              <Link
+              <SidebarDropLink
+                dropTarget={{ kind: 'INBOX' }}
+                name="받은편지함"
                 to={mailViewHref(current!.id, 'all', view.unreadOnly)}
                 data-testid="mail-folder-inbox"
                 aria-current={view.kind === 'all' ? 'page' : undefined}
@@ -187,7 +195,7 @@ export function MailSidebar() {
               >
                 <Inbox className="h-4 w-4 shrink-0" /> 받은편지함
                 {count(counts?.inbox, 'mail-count-inbox', view.kind === 'all')}
-              </Link>
+              </SidebarDropLink>
               {classificationActive && (
                 // WP-186: 분류는 받은편지함의 하위 보기 — 들여 쓰고 안 읽은 수를 붙인다. 업무 = 업무 + 미분류(기본 보기).
                 <div className="space-y-1" data-testid="mail-inbox-categories">
@@ -199,7 +207,7 @@ export function MailSidebar() {
                         to={mailViewHref(current!.id, cat, view.unreadOnly)}
                         data-testid={`mail-filter-category-${cat}`}
                         aria-current={active ? 'page' : undefined}
-                        className={cn(folderClass(active), 'pl-9')}
+                        className={cn(folderClass(active), 'pl-9', dimClass)}
                       >
                         <Tag className="h-4 w-4 shrink-0" /> {cat}
                         {count(counts?.byCategory[cat], `mail-count-category-${cat}`, active)}
@@ -213,7 +221,7 @@ export function MailSidebar() {
                 to={`/mail/${current!.id}?folder=todos`}
                 data-testid="mail-folder-todos"
                 aria-current={view.kind === 'todos' ? 'page' : undefined}
-                className={folderClass(view.kind === 'todos')}
+                className={cn(folderClass(view.kind === 'todos'), dimClass)}
               >
                 <ListTodo className="h-4 w-4 shrink-0" /> 할 일 제안
                 {count(todos?.suggestedCount, 'mail-count-todos', view.kind === 'todos', `할 일 제안 ${todos?.suggestedCount}개`)}
@@ -224,7 +232,7 @@ export function MailSidebar() {
                 to={mailViewHref(current!.id, 'flagged', view.unreadOnly)}
                 data-testid="mail-folder-flagged"
                 aria-current={view.kind === 'flagged' ? 'page' : undefined}
-                className={folderClass(view.kind === 'flagged')}
+                className={cn(folderClass(view.kind === 'flagged'), dimClass)}
               >
                 <Star className="h-4 w-4 shrink-0" /> {FLAGGED_LABEL}
                 {count(counts?.flagged, 'mail-count-flagged', view.kind === 'flagged', `별표한 메일 ${counts?.flagged}개`)}
@@ -233,7 +241,7 @@ export function MailSidebar() {
                 to={`/mail/${current!.id}?folder=sent`}
                 data-testid="mail-folder-sent"
                 aria-current={view.kind === 'sent' ? 'page' : undefined}
-                className={folderClass(view.kind === 'sent')}
+                className={cn(folderClass(view.kind === 'sent'), dimClass)}
               >
                 <Send className="h-4 w-4 shrink-0" /> 보낸편지함
               </Link>
@@ -242,7 +250,7 @@ export function MailSidebar() {
                 to={`/mail/${current!.id}?folder=drafts`}
                 data-testid="mail-folder-drafts"
                 aria-current={view.kind === 'drafts' ? 'page' : undefined}
-                className={folderClass(view.kind === 'drafts')}
+                className={cn(folderClass(view.kind === 'drafts'), dimClass)}
               >
                 <FilePen className="h-4 w-4 shrink-0" /> 임시보관함
                 {count(draftCount?.count, 'mail-count-drafts', view.kind === 'drafts', `임시저장 ${draftCount?.count}개`)}
@@ -252,14 +260,16 @@ export function MailSidebar() {
                 to={`/mail/${current!.id}?folder=scheduled`}
                 data-testid="mail-folder-scheduled"
                 aria-current={view.kind === 'scheduled' ? 'page' : undefined}
-                className={folderClass(view.kind === 'scheduled')}
+                className={cn(folderClass(view.kind === 'scheduled'), dimClass)}
               >
                 <Clock className="h-4 w-4 shrink-0" /> 예약됨
                 {count(draftCount?.scheduled, 'mail-count-scheduled', view.kind === 'scheduled', `예약 ${draftCount?.scheduled}개`)}
               </Link>
               {/* WP-961 보관 — 서버에 보관 메일함이 있을 때만. 이름은 서버 이름(Archive 등)과 무관하게 「보관」. */}
               {archive && (
-                <Link
+                <SidebarDropLink
+                  dropTarget={{ kind: 'ARCHIVE' }}
+                  name="보관"
                   to={mailViewHref(current!.id, { folderId: archive.id }, view.unreadOnly)}
                   data-testid="mail-folder-archive"
                   aria-current={view.folderId === archive.id ? 'page' : undefined}
@@ -267,19 +277,21 @@ export function MailSidebar() {
                 >
                   <Archive className="h-4 w-4 shrink-0" /> 보관
                   {count(archive.unreadCount ?? undefined, 'mail-count-archive', view.folderId === archive.id)}
-                </Link>
+                </SidebarDropLink>
               )}
               {/* WP-1681 휴지통 — 이름은 서버 이름(Trash·Deleted Items 등)과 무관하게 「휴지통」. 지운 메일이라 안 읽은 수는 보이지 않는다.
                   안 읽음 거르기도 이어 가지 않는다 — 지운 메일을 찾으러 가는 곳이라 늘 거르지 않은 목록으로 연다. */}
               {trash && (
-                <Link
+                <SidebarDropLink
+                  dropTarget={{ kind: 'TRASH' }}
+                  name={TRASH_LABEL}
                   to={mailViewHref(current!.id, { folderId: trash.id }, false)}
                   data-testid="mail-folder-trash"
                   aria-current={view.folderId === trash.id ? 'page' : undefined}
                   className={folderClass(view.folderId === trash.id)}
                 >
                   <Trash2 className="h-4 w-4 shrink-0" /> {TRASH_LABEL}
-                </Link>
+                </SidebarDropLink>
               )}
             </nav>
 
@@ -308,7 +320,7 @@ export function MailSidebar() {
                     // WP-146: 열면 빠진다는 규칙을 호버로 안내
                     title="안 읽은 메일 중 AI가 회신이 필요하다고 본 메일 (열면 빠져요)"
                     aria-current={view.kind === 'needsReply' ? 'page' : undefined}
-                    className={folderClass(view.kind === 'needsReply')}
+                    className={cn(folderClass(view.kind === 'needsReply'), dimClass)}
                   >
                     {/* 회신필요 강조 점 — primary 색상 */}
                     <span className="text-primary">●</span> 회신필요
@@ -330,5 +342,24 @@ export function MailSidebar() {
         </Link>
       </div>
     </aside>
+  )
+}
+
+/**
+ * WP-2542 끌어 놓을 수 있는 사이드바 링크 — 받은편지함·보관·휴지통. 드롭 대상 훅은 조건부 렌더 안에서 부를 수 없어 작은 컴포넌트로 뺐다.
+ * 클릭은 그대로 보기 이동이고, 메일을 끄는 동안에만 점선·진한 테두리·흐림(공용 DROP_TARGET_CLASS)이 붙는다.
+ */
+function SidebarDropLink({
+  dropTarget,
+  name,
+  className,
+  children,
+  ...linkProps
+}: { dropTarget: MailMoveTarget; name: string } & ComponentProps<typeof Link>) {
+  const { setNodeRef, dropAttrs, dropClass } = useMailDropTarget(dropTarget, name)
+  return (
+    <Link ref={setNodeRef} {...linkProps} {...dropAttrs} className={cn(className, dropClass)}>
+      {children}
+    </Link>
   )
 }

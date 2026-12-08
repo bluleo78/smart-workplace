@@ -2,6 +2,7 @@ import { ChevronDown, ChevronRight, Folder } from 'lucide-react'
 import { type ReactNode, useMemo, useState } from 'react'
 import { Link } from 'react-router-dom'
 
+import { useHoverExpand, useMailDragActive, useMailDropTarget } from '@/components/mail/MailDnd'
 import {
   buildMailFolderTree,
   folderAncestorIds,
@@ -61,7 +62,18 @@ export function MailFolderTree({
     const next = withoutAncestors(collapsed, folders, activeFolderId)
     if (next !== collapsed) setCollapsed(next)
   }
-  const rows = useMemo(() => visibleFolderRows(tree, collapsed), [tree, collapsed])
+  // 끌다가 hover 로 펼친 메일함 — 저장하지 않는 임시 펼침. 끌기가 끝나면(놓기·취소) 비워 원래 접힘으로 돌아간다.
+  const [hoverOpened, setHoverOpened] = useState<ReadonlySet<number>>(() => new Set())
+  const dragActive = useMailDragActive()
+  if (!dragActive && hoverOpened.size > 0) setHoverOpened(new Set())
+  // 화면에 그릴 접힘 = 저장된 접힘 - 임시 펼침. 저장값(collapsed)은 건드리지 않는다.
+  const shownCollapsed = useMemo(() => {
+    if (hoverOpened.size === 0) return collapsed
+    const next = new Set(collapsed)
+    hoverOpened.forEach((id) => next.delete(id))
+    return next
+  }, [collapsed, hoverOpened])
+  const rows = useMemo(() => visibleFolderRows(tree, shownCollapsed), [tree, shownCollapsed])
 
   if (tree.length === 0) return null
 
@@ -84,6 +96,7 @@ export function MailFolderTree({
             active={row.folder.id === activeFolderId}
             href={mailViewHref(accountId, { folderId: row.folder.id }, unreadOnly)}
             onToggle={() => toggle(row.folder.id)}
+            onHoverExpand={() => setHoverOpened((prev) => new Set(prev).add(row.folder.id))}
             pill={countPill(row.folder.unreadCount ?? undefined, `mail-count-box-${row.folder.id}`, row.folder.id === activeFolderId)}
           />
         ))}
@@ -98,16 +111,23 @@ function FolderRow({
   active,
   href,
   onToggle,
+  onHoverExpand,
   pill,
 }: {
   row: MailFolderRow
   active: boolean
   href: string
   onToggle: () => void
+  /** 끌다가 접힌 메일함 위에 머물 때 — 저장하지 않는 임시 펼침. */
+  onHoverExpand: () => void
   pill: ReactNode
 }) {
   const { folder, hasChildren, expanded } = row
   const name = folder.displayName
+  // WP-2542 끌어 놓을 대상 — 막힌 메일함도 포인터 위 판정은 받아 접힌 메일함 hover 펼침에 쓴다.
+  const { setNodeRef, dropAttrs, dropClass, hovering } = useMailDropTarget({ kind: 'FOLDER', folderId: folder.id }, name)
+  // 접힌 메일함 위에 머물면 임시로만 펼친다(저장 안 함) — 지나가기만 해도 접힘 설정이 영구히 바뀌지 않게. 끌기가 끝나면 부모가 접는다.
+  useHoverExpand(hovering && hasChildren && !expanded, onHoverExpand)
   const chevron = expanded ? <ChevronDown className="h-3.5 w-3.5" /> : <ChevronRight className="h-3.5 w-3.5" />
   // 폴더 아이콘·이름·pill — 링크와 묶음 버튼이 같은 모양을 쓴다. 긴 이름은 말줄임, 전체 이름은 title.
   const body = (
@@ -119,10 +139,13 @@ function FolderRow({
   )
   return (
     <div
+      ref={setNodeRef}
       data-testid={`mail-box-row-${folder.id}`}
+      {...dropAttrs}
       className={cn(
         'flex items-center gap-1.5 rounded-md pr-3 text-sm font-medium transition-colors',
         active ? SELECTED_ROW_CLASS : 'text-muted-foreground hover:bg-accent/50',
+        dropClass,
       )}
       style={{ paddingLeft: folderIndentPx(row.depth) }}
     >
