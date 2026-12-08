@@ -5,7 +5,7 @@
 // Phase 5: hover toolbar 에 이모지 피커 + 답글 버튼 추가. body 아래 ReactionBar + 답글수 링크.
 // Task 5(대화 Phase A): 그룹핑(Slack 패턴) — 같은 작성자·5분 이내 연속 메시지는 한 묶음.
 // #884: 좌/우 분리 — 행 렌더는 MessageRow. 이 목록은 그룹핑·구분선·편집 상태·뮤테이션·읽음 처리를 맡는다.
-import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { type ComponentProps, Fragment, memo, type Ref, type RefObject, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 
 import { ChatAttachmentViewerHost } from '@/components/chat/ChatAttachmentViewer'
 import { DateDivider } from '@/components/chat/DateDivider'
@@ -28,16 +28,143 @@ import { useIsTouchShell } from '@/hooks/useIsTouchShell'
 import { useListFocusRescue } from '@/hooks/useListFocusRescue'
 import { useMessageListLongPress } from '@/hooks/useMessageListLongPress'
 import { useMessageSheet } from '@/hooks/useMessageSheet'
-import { useToolbarReveal } from '@/hooks/useToolbarReveal'
+import { type ToolbarRowProps, useToolbarReveal } from '@/hooks/useToolbarReveal'
 import { CATCHUP_TOP_ANCHOR_ID } from '@/lib/chatEntryAnchor'
 import { deleteMessageWithUndo } from '@/lib/deleteWithUndo'
 import { shouldStartNewGroup, startsNewDay } from '@/lib/messageGrouping'
 import { messageShareTarget } from '@/lib/messageLinkJump'
 import { readersByMessage } from '@/lib/readReceipts'
+import type { ShareTarget } from '@/lib/shareTarget'
 import type { ChannelReadState, MessageResponse } from '@/types/messaging'
 
 /** 팀 채팅 첨부 뷰어 열림 router state 키(WP-279) — 이슈 채팅·메인 AI 채팅 키와 나눠 서로의 열림을 자기 것으로 읽지 않게. */
 const TEAM_CHAT_PREVIEW_KEY = 'teamChatPreview'
+
+// 행 하나가 부르는 목록 단위 동작 — 정체(identity)가 렌더마다 바뀌지 않는 함수 묶음이다(WP-2543).
+// 최신 렌더의 동작을 ref 로 불러 낡은 값을 잡지 않으므로, 행(ListRow)이 memo 로 건너뛰어도 눌렀을 때는 늘 최신 상태로 동작한다.
+interface RowHandlers {
+  openThread: (messageId: number) => void
+  startEdit: (messageId: number) => void
+  cancelEdit: () => void
+  saveEdit: (m: MessageResponse, next: string, keepFileIds?: number[]) => void
+  remove: (m: MessageResponse) => void
+  dismissPreviews: (m: MessageResponse) => void
+  toggleReaction: (m: MessageResponse, emoji: string) => void
+  openReactors: (messageId: number, emoji: string) => void
+  confirmProposal: (proposalId: number, arg: ProposalConfirmArg) => void
+  rejectProposal: (proposalId: number) => void
+  showSheet: (messageId: number) => void
+  linkTarget: (m: MessageResponse) => ShareTarget
+}
+
+// 제안 승인 인자 — MessageRow 가 받는 모양을 그대로 따른다.
+type ProposalConfirmArg = Parameters<ComponentProps<typeof MessageRow>['onConfirmProposal']>[1]
+
+interface ListRowProps {
+  m: MessageResponse
+  channelId: number
+  currentUserId: number
+  members: MentionCandidate[]
+  startsGroup: boolean
+  isEditing: boolean
+  // 마지막(최신) 행이면 읽음 관찰 ref 를 단다.
+  lastRef: Ref<HTMLDivElement> | undefined
+  toolbarRowProps: (id: number) => ToolbarRowProps
+  // 스크린리더용 "메시지 작업" 버튼을 둘 행인지(터치 셸 + 시트를 열 수 있는 행).
+  actionable: boolean
+  // 스레드 패널 안 목록이 아니면 true — 스레드 열기 동작을 행에 넘긴다.
+  hasThread: boolean
+  readOnly: boolean
+  proposalBusy: boolean
+  readers: ChannelReadState[] | undefined
+  // 메시지 링크를 따는 목록이면(WP-1236) 행에 링크 대상 만들기를 넘긴다 — 메뉴를 열 때만 부른다.
+  hasLinkTarget: boolean
+  // 최신 행 동작을 든 고정 ref(.current 는 이벤트 처리기에서만 읽는다)
+  handlers: RefObject<RowHandlers>
+}
+
+/** 읽은 사람 목록이 내용으로 같은지 — 목록이 다시 그려질 때마다 읽음 계산이 새 배열을 만들어도 같은 사람·같은 시각이면 같은 것으로 본다. */
+function sameReaders(a: ChannelReadState[] | undefined, b: ChannelReadState[] | undefined): boolean {
+  if (a === b) return true
+  if (!a || !b || a.length !== b.length) return false
+  return a.every((r, i) => r.userId === b[i].userId && r.readAt === b[i].readAt && r.name === b[i].name)
+}
+
+/** 행 입력 비교 — 얕은 비교(Object.is)에 읽은 사람 목록만 내용 비교를 더한다. */
+function sameRowProps(prev: ListRowProps, next: ListRowProps): boolean {
+  return (
+    sameReaders(prev.readers, next.readers) &&
+    (Object.keys(next) as (keyof ListRowProps)[]).every((key) => key === 'readers' || Object.is(prev[key], next[key]))
+  )
+}
+
+/**
+ * 메시지 한 행(MessageRow)을 감싸는 memo — 목록이 다시 그려져도 이 행의 입력이 그대로면 건너뛴다(WP-2543).
+ * 대화를 열면 메시지·상세·읽음 위치·미읽음 경계가 차례로 도착해 목록이 3~6번 다시 그려졌고, 그때마다 50행을 전부 다시 그려
+ * 첫 표시가 2초, 메인 스레드가 1초 가까이 멈췄다. 행 입력은 원시값·안정된 참조(메시지·묶음 핸들러)와 읽은 사람 목록뿐이다.
+ * 터치 탭으로 펼친 행이 바뀌면(toolbarRowProps 정체가 바뀐다) 행 전체가 한 번 다시 그려진다 — 터치 전용이고 탭마다 한 번이라 둔다.
+ */
+const ListRow = memo(function ListRow({
+  m,
+  channelId,
+  currentUserId,
+  members,
+  startsGroup,
+  isEditing,
+  lastRef,
+  toolbarRowProps,
+  actionable,
+  hasThread,
+  readOnly,
+  proposalBusy,
+  readers,
+  hasLinkTarget,
+  handlers,
+}: ListRowProps) {
+  return (
+    <MessageRow
+      message={m}
+      channelId={channelId}
+      currentUserId={currentUserId}
+      members={members}
+      startsGroup={startsGroup}
+      isEditing={isEditing}
+      rowRef={lastRef}
+      rowProps={toolbarRowProps(m.id)}
+      // 스크린리더용 "메시지 작업" 버튼(A1) — 길게 누르기와 같은 조건일 때만.
+      onOpenActions={actionable ? () => handlers.current.showSheet(m.id) : undefined}
+      onOpenThread={hasThread ? (messageId) => handlers.current.openThread(messageId) : undefined}
+      onStartEdit={() => handlers.current.startEdit(m.id)}
+      onCancelEdit={() => handlers.current.cancelEdit()}
+      // #124 수정: 성공 시에만 에디터 닫기(목록의 saveEdit). 실패 시 에디터는 입력 내용을 유지한 채 열려 있다.
+      // keepFileIds(WP-1679): 에디터가 칩 × 결과로 넘긴 남길 첨부 — 없으면 본문만 수정.
+      onSaveEdit={(next, keepFileIds) => handlers.current.saveEdit(m, next, keepFileIds)}
+      onDelete={() => handlers.current.remove(m)}
+      onDismissPreviews={() => handlers.current.dismissPreviews(m)}
+      onToggleReaction={(emoji) => handlers.current.toggleReaction(m, emoji)}
+      onOpenReactors={(emoji) => handlers.current.openReactors(m.id, emoji)}
+      proposalBusy={proposalBusy}
+      onConfirmProposal={(proposalId, arg) => handlers.current.confirmProposal(proposalId, arg)}
+      onRejectProposal={(proposalId) => handlers.current.rejectProposal(proposalId)}
+      readOnly={readOnly}
+      readers={readers}
+      // 대상은 메뉴를 열 때 만든다(MessageRow) — 렌더마다 행 50개의 본문을 풀지 않게.
+      linkTarget={hasLinkTarget ? () => handlers.current.linkTarget(m) : undefined}
+    />
+  )
+}, sameRowProps)
+
+/**
+ * 최신 렌더의 동작 묶음을 담은 고정 ref — 행(ListRow)이 memo 로 건너뛰어도 눌렀을 때는 이 렌더의 최신 상태로 동작하게 한다.
+ * ref 는 커밋 직후(레이아웃 효과)에 맞추므로 동작은 이벤트 처리기에서만 부를 것 — 렌더 중이나 같은 커밋의 레이아웃 효과·ref 콜백에서 부르면 앞 렌더의 동작이 불린다.
+ */
+function useLatestRef<T>(latest: T) {
+  const ref = useRef(latest)
+  useLayoutEffect(() => {
+    ref.current = latest
+  })
+  return ref
+}
 
 interface MessageListProps {
   messages: MessageResponse[]
@@ -182,6 +309,25 @@ export function MessageList({ messages, channelId, currentUserId, members, onOpe
     [messages, readStates, currentUserId],
   )
 
+  // 행 동작 묶음(정체 고정) — 행이 memo 로 건너뛰어도 눌렀을 때는 이 렌더의 최신 상태로 동작한다(WP-2543).
+  const rowHandlers = useLatestRef<RowHandlers>({
+    openThread: (messageId) => onOpenThread?.(messageId),
+    startEdit: (messageId) => setEditingId(messageId),
+    cancelEdit: () => setEditingId(null),
+    // #124 수정: 성공 시에만 에디터 닫기. 실패 시 에디터는 입력 내용을 유지한 채 열려 있다.
+    saveEdit: (m, next, keepFileIds) =>
+      update.mutate({ messageId: m.id, body: next, keepFileIds }, { onSuccess: () => setEditingId(null) }),
+    remove: startDelete,
+    dismissPreviews: (m) => dismissPreviews.mutate(m),
+    toggleReaction: toggle,
+    openReactors,
+    confirmProposal: (proposalId, arg) => proposalActions.confirm.mutate({ proposalId, arg }),
+    rejectProposal: (proposalId) => proposalActions.reject.mutate(proposalId),
+    showSheet: (messageId) => sheet.show(messageId),
+    linkTarget: (m) => linkTargetFor!(m),
+  })
+  const proposalBusy = proposalActions.confirm.isPending || proposalActions.reject.isPending
+
   return (
     // WP-279: 첨부 썸네일·카드 → 통합 뷰어. 호스트가 목록 div 바깥(형제)에 뷰어를 그려 길게 누르기 위임 핸들러로 이벤트가 새지 않는다.
     // 채널·DM·스레드 패널(두 목록)이 같은 키를 읽어도 클릭한 목록의 호스트만 묶음을 들고 있어 뷰어는 하나다.
@@ -211,36 +357,22 @@ export function MessageList({ messages, channelId, currentUserId, members, onOpe
                   {catchupSlot}
                 </>
               )}
-              <MessageRow
-                message={m}
+              <ListRow
+                m={m}
                 channelId={channelId}
                 currentUserId={currentUserId}
                 members={members}
                 startsGroup={startsGroup}
                 isEditing={editingId === m.id}
-                rowRef={isLast ? lastRef : undefined}
-                rowProps={toolbarRowProps(m.id)}
-                // 스크린리더용 "메시지 작업" 버튼(A1) — 길게 누르기와 같은 조건일 때만.
-                onOpenActions={touchShell && sheetOpenable(m) ? () => sheet.show(m.id) : undefined}
-                onOpenThread={onOpenThread}
-                onStartEdit={() => setEditingId(m.id)}
-                onCancelEdit={() => setEditingId(null)}
-                // #124 수정: 성공 시에만 에디터 닫기. 실패 시 에디터는 입력 내용을 유지한 채 열려 있다.
-                // keepFileIds(WP-1679): 에디터가 칩 × 결과로 넘긴 남길 첨부 — 없으면 본문만 수정.
-                onSaveEdit={(next, keepFileIds) =>
-                  update.mutate({ messageId: m.id, body: next, keepFileIds }, { onSuccess: () => setEditingId(null) })
-                }
-                onDelete={() => startDelete(m)}
-                onDismissPreviews={() => dismissPreviews.mutate(m)}
-                onToggleReaction={(emoji) => toggle(m, emoji)}
-                onOpenReactors={(emoji) => openReactors(m.id, emoji)}
-                proposalBusy={proposalActions.confirm.isPending || proposalActions.reject.isPending}
-                onConfirmProposal={(proposalId, arg) => proposalActions.confirm.mutate({ proposalId, arg })}
-                onRejectProposal={(proposalId) => proposalActions.reject.mutate(proposalId)}
+                lastRef={isLast ? lastRef : undefined}
+                toolbarRowProps={toolbarRowProps}
+                actionable={touchShell && sheetOpenable(m)}
+                hasThread={onOpenThread != null}
                 readOnly={readOnly}
+                proposalBusy={proposalBusy}
                 readers={readers?.get(m.id)}
-                // 대상은 메뉴를 열 때 만든다(MessageRow) — 렌더마다 행 50개의 본문을 풀지 않게.
-                linkTarget={linkTargetFor && (() => linkTargetFor(m))}
+                hasLinkTarget={linkTargetFor != null}
+                handlers={rowHandlers}
               />
             </Fragment>
           )

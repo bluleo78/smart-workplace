@@ -101,14 +101,19 @@ export default function ChannelPage() {
   useDocumentTitle([detail.data && `# ${detail.data.name}`, '대화'])
   const messagesQuery = useChannelMessages(channelId)
   const { data } = messagesQuery
-  const messages = data?.pages.flatMap((p) => p.items) ?? []
+  // useMemo — 같은 조회 결과면 같은 배열(WP-2543): 목록 훅이 이 화면이 다시 그려질 때마다 새로 돌지 않게.
+  const messages = useMemo(() => data?.pages.flatMap((p) => p.items) ?? [], [data])
   // 메시지 링크(?message) — 그 메시지까지 거슬러 올라가 강조한다(WP-1236). 스레드 답글이 아니면 진입 앵커도 그 메시지다.
   const messageAnchor = useConversationLinkJump(messagesQuery)
   const { data: channelMembers } = useChannelMembers(channelId)
   const { data: agentCandidates } = useMentionAgents()
   const aiAvailable = useAiAvailable()
   // @멘션 후보 = 채널 멤버 ∪ 워크스페이스 AGENT, 비서 비가용이면 AGENT 제외(게이트).
-  const mentionMembers: MentionCandidate[] = channelMentionCandidates(channelMembers, agentCandidates, aiAvailable)
+  // useMemo — 같은 멤버·가용 여부면 같은 배열을 넘겨, 메시지 행(memo)이 이 화면이 다시 그려질 때마다 다시 그려지지 않게 한다(WP-2543).
+  const mentionMembers: MentionCandidate[] = useMemo(
+    () => channelMentionCandidates(channelMembers, agentCandidates, aiAvailable),
+    [channelMembers, agentCandidates, aiAvailable],
+  )
   const [membersOpen, setMembersOpen] = useState(false)
   // 빈 채널의 「첫 메시지 보내기」가 입력 칸으로 초점을 주기 위한 감싸개 ref.
   const { composerRef, focusComposer } = useComposerFocus()

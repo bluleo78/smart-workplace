@@ -99,7 +99,8 @@ export default function DmPage() {
   const departing = useDepartingDm(dmId)
   const messagesQuery = useChannelMessages(dmId)
   const { data } = messagesQuery
-  const messages = data?.pages.flatMap((p) => p.items) ?? []
+  // useMemo — 같은 조회 결과면 같은 배열(WP-2543): 읽음 표시 계산·목록 훅이 이 화면이 다시 그려질 때마다 새로 돌지 않게.
+  const messages = useMemo(() => data?.pages.flatMap((p) => p.items) ?? [], [data])
   // 메시지 링크(?message) — 그 메시지까지 거슬러 올라가 강조한다(WP-1236). 스레드 답글이 아니면 진입 앵커도 그 메시지다.
   const messageAnchor = useConversationLinkJump(messagesQuery)
 
@@ -191,7 +192,12 @@ export default function DmPage() {
   const aiAvailable = useAiAvailable()
   // @멘션 후보 = DM 참여자(채널과 같은 조립 규칙 — 비멤버 AGENT 추가는 없음).
   // 비서 비가용(aiAvailable=false)이면 AGENT 후보 제외 — AI 와의 DM 자체는 유지, 멘션만 게이트.
-  const mentionMembers: MentionCandidate[] = channelMentionCandidates(dm?.participants, undefined, aiAvailable)
+  // useMemo — 같은 참여자·가용 여부면 같은 배열을 넘겨, 메시지 행(memo)이 이 화면이 다시 그려질 때마다 다시 그려지지 않게 한다(WP-2543).
+  const dmParticipants = dm?.participants
+  const mentionMembers: MentionCandidate[] = useMemo(
+    () => channelMentionCandidates(dmParticipants, undefined, aiAvailable),
+    [dmParticipants, aiAvailable],
+  )
 
   // DM 목록 API 오류 — 로드 실패와 실제 미존재를 구분해 사용자 오해 방지.
   if (isError) {
