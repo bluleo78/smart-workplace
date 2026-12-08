@@ -99,12 +99,18 @@ class CycleReviewEndpointTest extends IntegrationTestBase {
     ProjectResponse p = newProject(uid, "CRC");
     long s1 = cycle(uid, p, "S1", S1_START, S1_END, "COMPLETED", "2026-12-01T00:00:00Z");
     long s2 =
-        cycle(uid, p, "S2", LocalDate.of(2026, 12, 1), LocalDate.of(2026, 12, 14), "ACTIVE", null);
-    long s3 =
         cycle(
-            uid, p, "S3", LocalDate.of(2026, 12, 15), LocalDate.of(2026, 12, 28), "PLANNED", null);
+            uid,
+            p,
+            "S2",
+            LocalDate.of(2026, 12, 1),
+            LocalDate.of(2026, 12, 14),
+            "COMPLETED",
+            "2026-12-15T00:00:00Z");
+    long s3 =
+        cycle(uid, p, "S3", LocalDate.of(2026, 12, 15), LocalDate.of(2026, 12, 28), "ACTIVE", null);
     issue(p, 1, uid, "TODO", null, s1, s2); // X
-    issue(p, 2, uid, "DONE", "2026-12-10T00:00:00Z", s1, s2, s3); // Y
+    issue(p, 2, uid, "DONE", "2026-12-20T00:00:00Z", s1, s2, s3); // Y — S2 완료 처리 뒤, 진행 중인 S3 에서 끝냄
     issue(p, 3, uid, "TODO", null, s1); // Z
 
     review(uid, p.key(), s1)
@@ -347,7 +353,10 @@ class CycleReviewEndpointTest extends IntegrationTestBase {
         .andExpect(jsonPath("$.rest[0].targetCycle.name").value("S2"));
   }
 
-  /** 시작일이 같은 늦은 사이클이 둘이면 넘긴 곳은 id 가 작은 쪽, 끝낸 곳은 id 가 큰 쪽이다. */
+  /**
+   * 시작일이 같은 늦은 사이클이 둘이면 id 로 순서를 정한다 — 넘긴 곳은 id 가 작은 쪽. 끝낸 곳은 끝낸 때 열려 있던 쪽이라, id 가 작은 쪽이 먼저 완료
+   * 처리됐으면 id 가 큰 쪽이다.
+   */
   @Test
   void equal_start_dates_break_ties_by_id() throws Exception {
     long uid = createUser();
@@ -355,8 +364,10 @@ class CycleReviewEndpointTest extends IntegrationTestBase {
     long s1 = cycle(uid, p, "S1", S1_START, S1_END, "COMPLETED", "2026-12-01T00:00:00Z");
     LocalDate start = LocalDate.of(2026, 12, 1);
     LocalDate end = LocalDate.of(2026, 12, 14);
-    long a = cycle(uid, p, "Zeta", start, end, "ACTIVE", null);
-    long b = cycle(uid, p, "Alpha", start, end, "PLANNED", null);
+    long a =
+        cycle(
+            uid, p, "Zeta", start, LocalDate.of(2026, 12, 4), "COMPLETED", "2026-12-05T00:00:00Z");
+    long b = cycle(uid, p, "Alpha", start, end, "ACTIVE", null);
     issue(p, 1, uid, "TODO", null, s1, b, a);
     issue(p, 2, uid, "DONE", "2026-12-10T00:00:00Z", s1, a, b);
 
@@ -404,6 +415,155 @@ class CycleReviewEndpointTest extends IntegrationTestBase {
         .andExpect(jsonPath("$.rest[0].number").value(2))
         .andExpect(jsonPath("$.rest[0].outcome").value("DONE_LATER"))
         .andExpect(jsonPath("$.rest[0].targetCycle.name").value("S2"));
+  }
+
+  /**
+   * 이월 뒤 끝낸 이슈가 아직 시작하지 않은 미래 사이클(시작일 없는 예정 포함)에도 붙어 있으면, 끝낸 곳은 끝낸 날 이미 시작한 사이클이다 — carriedTo 도 같은
+   * 곳으로 센다.
+   */
+  @Test
+  void done_later_ignores_future_cycles_not_started_at_close() throws Exception {
+    long uid = createUser();
+    ProjectResponse p = newProject(uid, "CRW");
+    long s1 = cycle(uid, p, "S1", S1_START, S1_END, "COMPLETED", "2026-12-01T00:00:00Z");
+    long s2 =
+        cycle(uid, p, "S2", LocalDate.of(2026, 12, 1), LocalDate.of(2026, 12, 14), "ACTIVE", null);
+    long s3 =
+        cycle(
+            uid, p, "S3", LocalDate.of(2026, 12, 15), LocalDate.of(2026, 12, 28), "PLANNED", null);
+    long undated = cycle(uid, p, "Someday", null, null, "PLANNED", null);
+    issue(p, 1, uid, "DONE", "2026-12-10T00:00:00Z", s1, s2, s3, undated);
+
+    review(uid, p.key(), s1)
+        .andExpect(jsonPath("$.rest[0].outcome").value("DONE_LATER"))
+        .andExpect(jsonPath("$.rest[0].targetCycle.name").value("S2"))
+        .andExpect(jsonPath("$.summary.carriedTo.length()").value(1))
+        .andExpect(jsonPath("$.summary.carriedTo[0].cycle.name").value("S2"));
+  }
+
+  /** 늦은 사이클이 모두 끝낸 날보다 늦게 시작하면 끝낸 곳은 넘긴 곳(가장 이른 늦은 사이클)이다. */
+  @Test
+  void done_later_falls_back_to_earliest_when_none_started() throws Exception {
+    long uid = createUser();
+    ProjectResponse p = newProject(uid, "CRX");
+    long s1 = cycle(uid, p, "S1", S1_START, S1_END, "COMPLETED", "2026-11-20T00:00:00Z");
+    long s2 =
+        cycle(uid, p, "S2", LocalDate.of(2026, 12, 1), LocalDate.of(2026, 12, 14), "PLANNED", null);
+    long s3 =
+        cycle(
+            uid, p, "S3", LocalDate.of(2026, 12, 15), LocalDate.of(2026, 12, 28), "PLANNED", null);
+    issue(p, 1, uid, "DONE", "2026-11-25T00:00:00Z", s1, s3, s2);
+
+    review(uid, p.key(), s1)
+        .andExpect(jsonPath("$.rest[0].outcome").value("DONE_LATER"))
+        .andExpect(jsonPath("$.rest[0].targetCycle.name").value("S2"));
+  }
+
+  /** 사이클이 겹치거나 늦게 완료 처리됐으면 끝낸 곳은 끝낸 때 아직 열려 있던(기준 시각 안) 가장 이른 사이클이다 — 그 사이클 자신의 결과와 맞는다. */
+  @Test
+  void done_later_prefers_cycle_still_open_at_close() throws Exception {
+    long uid = createUser();
+    ProjectResponse p = newProject(uid, "CRY");
+    long s1 = cycle(uid, p, "S1", S1_START, S1_END, "COMPLETED", "2026-12-01T00:00:00Z");
+    long s2 =
+        cycle(
+            uid,
+            p,
+            "S2",
+            LocalDate.of(2026, 12, 1),
+            LocalDate.of(2026, 12, 14),
+            "COMPLETED",
+            "2026-12-16T00:00:00Z");
+    long s3 =
+        cycle(uid, p, "S3", LocalDate.of(2026, 12, 15), LocalDate.of(2026, 12, 28), "ACTIVE", null);
+    issue(p, 1, uid, "DONE", "2026-12-15T03:00:00Z", s1, s2, s3); // S2 완료 처리 전에 끝냄
+    issue(p, 2, uid, "DONE", "2026-12-14T00:00:00Z", s1, s2, s3); // S2 마지막 날(서울 09:00)
+
+    review(uid, p.key(), s1)
+        .andExpect(jsonPath("$.rest[0].targetCycle.name").value("S2"))
+        .andExpect(jsonPath("$.rest[1].targetCycle.name").value("S2"));
+    review(uid, p.key(), s2).andExpect(jsonPath("$.completed.length()").value(2));
+  }
+
+  /** 시작일이 지났어도 아직 예정 상태인 사이클은 시작하지 않은 것으로 본다 — 그보다 늦게 시작한 진행 중 사이클이 끝낸 곳이다. */
+  @Test
+  void done_later_skips_planned_cycle_with_past_start() throws Exception {
+    long uid = createUser();
+    ProjectResponse p = newProject(uid, "CRZ");
+    long s1 = cycle(uid, p, "S1", S1_START, S1_END, "COMPLETED", "2026-12-01T00:00:00Z");
+    long stale =
+        cycle(
+            uid,
+            p,
+            "Stale",
+            LocalDate.of(2026, 11, 25),
+            LocalDate.of(2026, 12, 20),
+            "PLANNED",
+            null);
+    long s2 =
+        cycle(uid, p, "S2", LocalDate.of(2026, 12, 1), LocalDate.of(2026, 12, 14), "ACTIVE", null);
+    issue(p, 1, uid, "DONE", "2026-12-10T00:00:00Z", s1, stale, s2);
+
+    review(uid, p.key(), s1).andExpect(jsonPath("$.rest[0].targetCycle.name").value("S2"));
+  }
+
+  /**
+   * 넘긴 사이클을 일찍 완료 처리해 다음 사이클로 또 넘긴 뒤(그 다음 사이클 시작 전) 끝냈으면, 앞 사이클 결과와 넘긴 사이클 결과가 같은 곳(다음 사이클)을 끝낸 곳으로
+   * 가리킨다(리뷰 #2348).
+   */
+  @Test
+  void done_later_matches_carried_cycle_result_after_early_completion() throws Exception {
+    long uid = createUser();
+    ProjectResponse p = newProject(uid, "CRQ");
+    long s1 = cycle(uid, p, "S1", S1_START, S1_END, "COMPLETED", "2026-12-01T00:00:00Z");
+    long s2 =
+        cycle(
+            uid,
+            p,
+            "S2",
+            LocalDate.of(2026, 12, 1),
+            LocalDate.of(2026, 12, 14),
+            "COMPLETED",
+            "2026-12-10T00:00:00Z");
+    long s3 =
+        cycle(uid, p, "S3", LocalDate.of(2026, 12, 15), LocalDate.of(2026, 12, 28), "ACTIVE", null);
+    issue(p, 1, uid, "DONE", "2026-12-12T00:00:00Z", s1, s2, s3);
+
+    review(uid, p.key(), s1)
+        .andExpect(jsonPath("$.rest[0].outcome").value("DONE_LATER"))
+        .andExpect(jsonPath("$.rest[0].targetCycle.name").value("S3"))
+        .andExpect(jsonPath("$.summary.carriedTo[0].cycle.name").value("S3"));
+    review(uid, p.key(), s2)
+        .andExpect(jsonPath("$.completed.length()").value(0))
+        .andExpect(jsonPath("$.rest[0].outcome").value("DONE_LATER"))
+        .andExpect(jsonPath("$.rest[0].targetCycle.name").value("S3"));
+  }
+
+  /**
+   * 시작한 늦은 사이클이 모두 닫힌 뒤 끝냈으면 마지막으로 닫힌 사이클이 넘긴 곳(다음 사이클 — 아직 예정이어도)이 끝낸 곳이다. 그 닫힌 사이클 자신의 결과도 같은 곳을
+   * 가리킨다.
+   */
+  @Test
+  void done_later_after_all_started_closed_points_to_next_cycle() throws Exception {
+    long uid = createUser();
+    ProjectResponse p = newProject(uid, "CRP");
+    long s1 = cycle(uid, p, "S1", S1_START, S1_END, "COMPLETED", "2026-12-01T00:00:00Z");
+    long s2 =
+        cycle(
+            uid,
+            p,
+            "S2",
+            LocalDate.of(2026, 12, 1),
+            LocalDate.of(2026, 12, 7),
+            "COMPLETED",
+            "2026-12-08T00:00:00Z");
+    long s3 =
+        cycle(
+            uid, p, "S3", LocalDate.of(2026, 12, 15), LocalDate.of(2026, 12, 28), "PLANNED", null);
+    issue(p, 1, uid, "DONE", "2026-12-10T00:00:00Z", s1, s2, s3);
+
+    review(uid, p.key(), s1).andExpect(jsonPath("$.rest[0].targetCycle.name").value("S3"));
+    review(uid, p.key(), s2).andExpect(jsonPath("$.rest[0].targetCycle.name").value("S3"));
   }
 
   /** 프로젝트 카드 집계에서 그 사이클의 행. */
