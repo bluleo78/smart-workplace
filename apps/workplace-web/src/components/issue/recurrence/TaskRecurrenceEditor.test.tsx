@@ -16,6 +16,14 @@ const agents = vi.hoisted(() => ({
   enabledCalls: [] as boolean[],
   loading: false,
 }))
+// 프로젝트 유형(WP-2563) — 개인 프로젝트면 후보 없음 안내가 어시스턴트 안내로 바뀐다.
+const project = vi.hoisted(() => ({ type: 'TEAM' as 'TEAM' | 'PERSONAL' }))
+vi.mock('@/hooks/queries/useProjects', () => ({
+  useProject: () => ({ data: { type: project.type } }),
+}))
+beforeEach(() => {
+  project.type = 'TEAM'
+})
 vi.mock('@/hooks/queries/useIssueRecurrence', () => ({
   useSaveIssueRecurrence: () => ({
     isPending: false,
@@ -128,10 +136,45 @@ describe('TaskRecurrenceEditor 담당 AI(WP-1314)', () => {
 
   it('후보가 없으면 안내를 보이고 저장을 막는다', async () => {
     agents.options = []
-    renderWithProviders(<TaskRecurrenceEditor projectKey="TM" number={3} recurrence={null} onDone={vi.fn()} />)
+    renderWithProviders(<TaskRecurrenceEditor projectKey="TM" number={3} recurrence={null} onDone={vi.fn()} />, { isAdmin: true })
     expect(screen.getByTestId('task-recurrence-no-agent')).toHaveTextContent('맡길 수 있는 AI 가 없어요')
+    // WP-2563: 세 조건을 모두 알리고 에이전트 설정으로 안내한다.
+    const notice = screen.getByTestId('task-recurrence-no-agent')
+    expect(notice).toHaveTextContent('서버가 실행하는 AI 가 아래 조건을 모두 갖췄는지 확인해 주세요')
+    expect(notice).toHaveTextContent('이 프로젝트의 구성원으로 들어 있음')
+    expect(notice).toHaveTextContent('실행 방식이 내부(서버 실행)이고 활성 상태')
+    expect(notice).toHaveTextContent('에이전트에 서버가 쓸 수 있는 AI 계정(키)이 연결되어 있음')
+    const link = screen.getByTestId('task-recurrence-no-agent-link')
+    expect(link).toHaveAttribute('href', '/settings/agents')
+    // 편집기를 떠나 입력이 사라지지 않게 새 탭으로 연다.
+    expect(link).toHaveAttribute('target', '_blank')
+    expect(link).toHaveAttribute('rel', 'noopener noreferrer')
+    expect(notice).toHaveTextContent('다른 사람의 개인 AI 비서는 후보가 아니라 고를 수 없습니다')
     await userEvent.click(screen.getByRole('button', { name: '매일' }))
     expect(screen.getByRole('button', { name: '저장' })).toBeDisabled()
+  })
+
+  it('관리자가 아니면 후보가 없을 때 링크 대신 관리자에게 요청하라는 문구를 보인다 (WP-2563)', () => {
+    agents.options = []
+    renderWithProviders(<TaskRecurrenceEditor projectKey="TM" number={3} recurrence={null} onDone={vi.fn()} />)
+    expect(screen.getByTestId('task-recurrence-no-agent')).toHaveTextContent('이 프로젝트의 구성원으로 들어 있음')
+    expect(screen.queryByTestId('task-recurrence-no-agent-link')).toBeNull()
+    expect(screen.getByTestId('task-recurrence-no-agent-ask-admin')).toHaveTextContent('워크스페이스 관리자에게 에이전트 설정(실행 방식·계정 연결)을 요청하세요.')
+  })
+
+  it('개인 프로젝트에서 후보가 없으면 구성원·관리자 요청 문구 없이 어시스턴트 링크(새 탭)를 안내한다 (WP-2563)', () => {
+    agents.options = []
+    project.type = 'PERSONAL'
+    renderWithProviders(<TaskRecurrenceEditor projectKey="ME" number={3} recurrence={null} onDone={vi.fn()} />)
+    const notice = screen.getByTestId('task-recurrence-no-agent')
+    expect(notice).toHaveTextContent('내 AI 비서를 만들어 주세요')
+    expect(notice).not.toHaveTextContent('구성원')
+    expect(notice).not.toHaveTextContent('관리자')
+    const link = screen.getByTestId('task-recurrence-no-agent-link')
+    expect(link).toHaveAttribute('href', '/settings/assistant')
+    expect(link).toHaveAttribute('target', '_blank')
+    expect(link).toHaveAttribute('rel', 'noopener noreferrer')
+    expect(screen.queryByTestId('task-recurrence-no-agent-ask-admin')).toBeNull()
   })
 
   it('남의 개인 비서 일정은 읽기 전용 — 안내, 입력 잠금, 저장·끄기 없음, 후보도 받지 않는다', () => {

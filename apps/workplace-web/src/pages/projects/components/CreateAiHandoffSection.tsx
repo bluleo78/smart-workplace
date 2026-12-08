@@ -5,6 +5,7 @@
 // 사람의 반복 할 일처럼 보이지 않게 「반복」 대신 「실행 일정」이라 부른다(설계 §4).
 import { Bot, ChevronDown, ChevronRight } from 'lucide-react';
 
+import { NoRecurrenceAgentNotice } from '@/components/issue/recurrence/NoRecurrenceAgentNotice';
 import { TaskRecurrenceScheduleFields } from '@/components/issue/recurrence/TaskRecurrenceScheduleFields';
 import {
   Select,
@@ -59,9 +60,7 @@ export function CreateAiHandoffSection({ ai, disabled = false }: { ai: CreateAiH
                   </p>
                 )}
                 {noAgent ? (
-                  <p className="text-xs text-muted-foreground" data-testid="create-ai-handoff-no-agent">
-                    맡길 수 있는 AI 가 없습니다. 서버가 실행하는 AI 를 프로젝트 구성원으로 넣어 주세요.
-                  </p>
+                  <NoRecurrenceAgentNotice lead="맡길 수 있는 AI 가 없습니다." testId="create-ai-handoff-no-agent" personal={ai.personal} />
                 ) : (
                   <Select
                     value={ai.agentId == null ? '' : String(ai.agentId)}
