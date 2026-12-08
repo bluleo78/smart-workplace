@@ -437,32 +437,34 @@ export function buildWikiTools(client: WikiToolClient): SharedTool[] {
       inputSchema: getWikiPageDetailInput,
       async handler(args) {
         const { pageId, includeSummary, includeRevisions, includeSource, outline, section, offset, limit, ifVersion } = getWikiPageDetailInput.parse(args);
+        const partial = outline || section !== undefined || offset !== undefined || limit !== undefined;
         // 옵션이 꺼져 있으면 추가 요청이 없다. 요약은 저장된 값을 읽기만 한다(GET — 생성은 POST 라 AI 호출이 없다).
+        // 부분 읽기(outline·section·offset/limit)는 요약·판 기록을 싣지 않으므로 읽지 않는다 — 버려질 요청이고 그 실패가 부분 읽기를 깨뜨린다.
         const fetchExtras = () => Promise.all([
-          includeSummary ? client.getWikiPageSummary(pageId) : undefined,
-          includeRevisions ? client.listWikiRevisions(pageId) : undefined,
+          includeSummary && !partial ? client.getWikiPageSummary(pageId) : undefined,
+          includeRevisions && !partial ? client.listWikiRevisions(pageId) : undefined,
         ]);
         // WP-2506: ifVersion 을 준 읽기만 페이지를 먼저 읽어, 이미 가진 판이면 요약·판 기록 요청 없이 알리기만 한다. 안 준 읽기는 예전처럼 한꺼번에 읽어 왕복을 늘리지 않는다.
         const [page, early] = ifVersion !== undefined ? [await client.getWikiPage(pageId), undefined] : await Promise.all([client.getWikiPage(pageId), fetchExtras()]);
         const raw = page as Record<string, unknown>;
         if (ifVersion !== undefined && raw.version === ifVersion) return JSON.stringify({ unchanged: true, version: ifVersion });
-        const partial = outline || section !== undefined || offset !== undefined || limit !== undefined;
         if (partial && raw.kind === 'HTML') throw new Error(HTML_PAGE_EDIT_ERROR);
+        // ifVersion 을 준 읽기는 위에서 아직 안 읽었으니 여기서 읽는다(부분 읽기면 fetchExtras 가 빈 값을 돌려준다).
+        const [summary, revisions] = early ?? (await fetchExtras());
         const view = toWikiPageView(raw, { includeSource });
         const text = typeof view.body === 'string' ? view.body : '';
         if (outline) {
           return JSON.stringify({ pageId, title: view.title, version: view.version, url: view.url, ...buildOutline(text) });
         }
-        const [summary, revisions] = early ?? (await fetchExtras());
         // 부분 읽기 응답은 bodyFormat(형식·편집 규칙)을 싣지 않는다 — 일부만 본 글을 통째로 고치는 길로 이끌지 않는다.
         if (section !== undefined) {
           const { startLine, endLine, text: part } = readSection(text, section);
-          return JSON.stringify({ ...view, body: part, section: { startLine, endLine }, totalLines: buildOutline(text).totalLines, ...(includeSummary && toSummaryView(summary)), ...(includeRevisions && toRevisionsView(revisions)) });
+          return JSON.stringify({ ...view, body: part, section: { startLine, endLine }, totalLines: buildOutline(text).totalLines });
         }
         if (offset !== undefined || limit !== undefined) {
           const { totalLines, startLine, endLine, text: part } = readLineRange(text, offset ?? 1, limit ?? 200);
-          // offset 이 본문 끝을 넘으면 빈 본문이 「빈 노트」로 읽히지 않게 beyondEnd 로 알린다.
-          return JSON.stringify({ ...view, body: part, range: { startLine, endLine }, totalLines, ...(startLine > totalLines && { beyondEnd: true }), ...(includeSummary && toSummaryView(summary)), ...(includeRevisions && toRevisionsView(revisions)) });
+          // offset 이 본문 끝을 넘으면 빈 본문이 「빈 노트」로 읽히지 않게 beyondEnd 로 알린다(빈 노트는 totalLines 0 이 이미 알려 주므로 붙이지 않는다).
+          return JSON.stringify({ ...view, body: part, range: { startLine, endLine }, totalLines, ...(totalLines > 0 && startLine > totalLines && { beyondEnd: true }) });
         }
         return JSON.stringify({
           ...view,

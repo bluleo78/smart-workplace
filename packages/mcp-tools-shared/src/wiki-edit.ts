@@ -139,7 +139,7 @@ export function readSection(body: string, section: string): { startLine: number;
     throw new Error(`제목 '${section}' 이 ${found.length}곳에 있습니다(줄 ${found.map((h) => h.line).join(', ')}) — '## 제목' 처럼 단계를 붙이거나 줄 범위로 읽으세요.`);
   }
   const [start, end] = sectionRange(lines, headings, found[0]);
-  return { startLine: start + 1, endLine: end, text: lines.slice(start, end).join('\n') };
+  return { startLine: start + 1, endLine: end, text: stripCr(lines.slice(start, end)).join('\n') };
 }
 
 /** 줄 범위를 읽는다 — offset(1부터)에서 limit 줄. 끝을 넘으면 끝까지, 시작이 본문 밖이면 text 는 빈 문자열이다(endLine 은 startLine-1). */
@@ -147,7 +147,12 @@ export function readLineRange(body: string, offset: number, limit: number): { to
   const totalLines = countLines(body);
   if (totalLines === 0 || offset > totalLines || limit < 1) return { totalLines, startLine: offset, endLine: offset - 1, text: '' };
   const endLine = Math.min(totalLines, offset + limit - 1);
-  return { totalLines, startLine: offset, endLine, text: body.split('\n').slice(offset - 1, endLine).join('\n') };
+  return { totalLines, startLine: offset, endLine, text: stripCr(body.split('\n').slice(offset - 1, endLine)).join('\n') };
+}
+
+/** 돌려주는 줄 끝의 \r(CRLF 본문)을 지운다 — 줄 단위로 읽은 글에 \r 이 남아 모델이 보는 글과 어긋나지 않게 한다. */
+function stripCr(lines: string[]): string[] {
+  return lines.map((l) => l.replace(/\r$/, ''));
 }
 
 /** needle 이 나오는 첫 위치와 겹치는 일치까지 센 개수를 구한다(없으면 at -1). */
@@ -169,11 +174,16 @@ export function applyWikiEdits(body: string, edits: readonly WikiEdit[]): string
     const label = `edits[${i}]`;
     if ('oldText' in edit) {
       if (edit.oldText === '') throw new Error(`${label}: oldText 가 비어 있습니다 — 바꿀 글을 넣으세요.`);
-      const { at, count: n } = findOccurrences(text, edit.oldText);
+      // CRLF 본문이면 oldText·newText 의 줄바꿈을 본문에 맞춘다 — 부분 읽기는 \r 을 뺀 글을 돌려주므로(stripCr) 받은 여러 줄 글을 그대로 보내도 찾아야 한다.
+      const crlf = text.includes('\r\n');
+      const fit = (s: string) => (crlf ? s.replace(/\r?\n/g, '\r\n') : s);
+      const oldText = fit(edit.oldText);
+      const newText = fit(edit.newText);
+      const { at, count: n } = findOccurrences(text, oldText);
       if (n === 0) throw new Error(`${label}: oldText 를 본문에서 찾지 못했습니다(그사이 다른 사람이 고쳤을 수 있습니다) — get_wiki_page 로 다시 읽고 맞춰 보세요. 저장하지 않았습니다.`);
       if (n > 1) throw new Error(`${label}: oldText 가 ${n}번 나옵니다 — 앞뒤 글을 더 넣어 한 곳만 맞게 하세요. 저장하지 않았습니다.`);
       // 문자열 이어 붙이기로 바꾼다 — String.replace 는 newText 의 $& 같은 패턴을 풀어 버린다.
-      text = text.slice(0, at) + edit.newText + text.slice(at + edit.oldText.length);
+      text = text.slice(0, at) + newText + text.slice(at + oldText.length);
       return;
     }
     const lines = text.split('\n');
