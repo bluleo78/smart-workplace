@@ -814,7 +814,11 @@ public class DriveFileService {
   public void delete(long callerId, long driveFileId) {
     DriveFileRepository.DriveFileRow row = checkDeletable(callerId, driveFileId);
     long opId = dsl.nextval(com.workplace.jooq.Sequences.DRIVE_TRASH_OP_SEQ);
-    files.markTrashed(driveFileId, opId);
+    // 행 잠금을 기다리는 사이 동시 삭제가 먼저 휴지통으로 보냈으면 0행 — 감사·알림을 중복으로 남기지 않고
+    // 404 로 끝낸다(트랜잭션 롤백, WP-2539). 잠그기 전에 읽은 row 의 살아 있음을 믿지 않는다.
+    if (files.markTrashed(driveFileId, opId) == 0) {
+      throw new DriveFileNotFoundException(driveFileId);
+    }
     // 감사 로그 — FILE_DELETE(#81), 같은 @Transactional 안에서 기록.
     auditLogService.log(
         callerId,

@@ -157,8 +157,12 @@ public class DriveBulkService {
               fileOpId));
     }
     // 파일 알림은 실제로 지워진 파일만 — 고른 파일이 모두 동시에 지워졌고 고른 폴더도 없으면 내지 않는다.
-    // 고른 폴더는 이 요청이 표시했는지와 상관없이 알린다(범위 밖 — 기존 동작 그대로).
-    List<Long> notified = union(notifiedFileIds, folderIds);
+    // 고른 폴더는 이 요청이 표시한 것만 알린다(WP-2539) — 동시 요청이 먼저 휴지통으로 보낸 폴더는 이 요청이 지운 것이 아니다.
+    Set<Long> markedFolders = new HashSet<>();
+    trashedSubtrees.forEach(s -> markedFolders.addAll(s.markedFolderIds()));
+    List<Long> notifiedFolderIds =
+        folderIds == null ? List.of() : folderIds.stream().filter(markedFolders::contains).toList();
+    List<Long> notified = union(notifiedFileIds, notifiedFolderIds);
     if (!notified.isEmpty()) {
       notifier.itemsChanged(OP_DELETED, spaceId, notified, callerId);
     }
