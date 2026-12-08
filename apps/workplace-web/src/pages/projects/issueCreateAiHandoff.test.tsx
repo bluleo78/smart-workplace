@@ -9,6 +9,7 @@ import { renderCreateDialog } from '@/test/kits/projects/issueCreateDialogScreen
 import { SCREEN_LOAD_TIMEOUT } from '@/test/kits/projects/routeScreen'
 
 import { createIssue } from '../../../e2e/factories/issue.factory'
+import { createProject } from '../../../e2e/factories/project.factory'
 
 const KEY = 'WP'
 const AGENTS = [
@@ -27,9 +28,13 @@ async function openCreate({
   putStatus = 200,
   agents = AGENTS,
   agentsGate,
-}: { putStatus?: number; agents?: typeof AGENTS; agentsGate?: Promise<void> } = {}) {
+  admin = true,
+  personal = false,
+}: { putStatus?: number; agents?: typeof AGENTS; agentsGate?: Promise<void>; admin?: boolean; personal?: boolean } = {}) {
   const sent: Sent[] = []
   const view = renderCreateDialog(KEY, [
+    // 개인 프로젝트(WP-2563) — 기본 핸들러(TEAM)보다 먼저 잡혀 프로젝트 유형이 PERSONAL 이 된다.
+    ...(personal ? [http.get(`/api/v1/projects/${KEY}`, () => HttpResponse.json(createProject({ key: KEY, type: 'PERSONAL' })))] : []),
     http.get(`/api/v1/projects/${KEY}/recurrence-agents`, async () => {
       sent.push({ call: 'GET agents', body: null })
       if (agentsGate) await agentsGate
@@ -50,7 +55,7 @@ async function openCreate({
       sent.push({ call: 'POST test-run', body: null })
       return new HttpResponse(null, { status: 202 })
     }),
-  ])
+  ], { isAdmin: admin })
   await view.user.click(await screen.findByRole('button', { name: '+ 새 이슈' }, { timeout: SCREEN_LOAD_TIMEOUT }))
   const dialog = await screen.findByRole('dialog', { name: '새 이슈' })
   await view.user.type(within(dialog).getByLabelText(/^제목/), '회의록 정리')
@@ -178,11 +183,63 @@ describe('새 이슈 대화상자 — AI 에게 맡기기 (WP-1315)', () => {
     const { user, sent, dialog } = await openCreate({ agents: [] })
     await user.click(within(dialog).getByTestId('create-ai-handoff-toggle'))
     expect(await within(dialog).findByTestId('create-ai-handoff-no-agent')).toHaveTextContent('맡길 수 있는 AI 가 없습니다')
+    // WP-2563: 세 조건을 모두 알리고 에이전트 설정으로 안내한다.
+    const notice = within(dialog).getByTestId('create-ai-handoff-no-agent')
+    expect(notice).toHaveTextContent('서버가 실행하는 AI 가 아래 조건을 모두 갖췄는지 확인해 주세요')
+    expect(notice).toHaveTextContent('이 프로젝트의 구성원으로 들어 있음')
+    expect(notice).toHaveTextContent('실행 방식이 내부(서버 실행)이고 활성 상태')
+    expect(notice).toHaveTextContent('에이전트에 서버가 쓸 수 있는 AI 계정(키)이 연결되어 있음')
+    expect(within(dialog).getByTestId('create-ai-handoff-no-agent-link')).toHaveAttribute('href', '/settings/agents')
+    // WP-2563: 세 조건을 채워도 다른 사람의 개인 AI 비서는 후보가 아니다.
+    expect(notice).toHaveTextContent('다른 사람의 개인 AI 비서는 후보가 아니라 고를 수 없습니다')
     expect(within(dialog).getByTestId('create-ai-handoff-summary')).toHaveTextContent('안 함')
     expect(within(dialog).queryByRole('button', { name: '만들고 지금 실행' })).toBeNull()
     await user.click(within(dialog).getByRole('button', { name: '생성' }))
     await waitFor(() => expect(screen.queryByRole('dialog', { name: '새 이슈' })).toBeNull())
     expect(sent.map((s) => s.call).filter((c) => c !== 'GET agents')).toEqual(['POST issue'])
+  })
+
+  test('관리자가 아니면 후보가 없을 때 링크 대신 관리자에게 요청하라는 문구를 보인다 (WP-2563)', async () => {
+    const { user, dialog } = await openCreate({ agents: [], admin: false })
+    await user.click(within(dialog).getByTestId('create-ai-handoff-toggle'))
+    const notice = await within(dialog).findByTestId('create-ai-handoff-no-agent')
+    expect(notice).toHaveTextContent('이 프로젝트의 구성원으로 들어 있음')
+    expect(within(dialog).queryByTestId('create-ai-handoff-no-agent-link')).toBeNull()
+    expect(within(notice).getByTestId('create-ai-handoff-no-agent-ask-admin')).toHaveTextContent('워크스페이스 관리자에게 에이전트 설정(실행 방식·계정 연결)을 요청하세요.')
+    expect(notice).not.toHaveTextContent('이미 구성원으로 넣었다면')
+  })
+
+  test('에이전트 링크는 새 탭으로 열려 누른 뒤에도 입력 중인 제목이 그대로다 (WP-2563)', async () => {
+    const { user, dialog, location } = await openCreate({ agents: [] })
+    await user.click(within(dialog).getByTestId('create-ai-handoff-toggle'))
+    const link = await within(dialog).findByTestId('create-ai-handoff-no-agent-link')
+    expect(link).toHaveAttribute('target', '_blank')
+    expect(link).toHaveAttribute('rel', 'noopener noreferrer')
+    expect(link).toHaveTextContent('새 탭')
+    const before = location()
+    // jsdom 이 새 탭 이동을 실제 요청으로 흘리지 않게 기본 동작만 막는다(새 탭이라 현재 화면은 그대로여야 한다).
+    const stop = (e: Event) => e.preventDefault()
+    document.addEventListener('click', stop)
+    await user.click(link)
+    document.removeEventListener('click', stop)
+    // 같은 탭으로 이동하지 않는다 — 대화상자와 제목 입력이 그대로.
+    expect(location()).toBe(before)
+    expect(within(dialog).getByLabelText(/^제목/)).toHaveValue('회의록 정리')
+  })
+
+  test('개인 프로젝트에서 후보가 비면 구성원·관리자 요청 문구 없이 내 AI 비서 만들기와 어시스턴트 링크(새 탭)를 안내한다 (WP-2563)', async () => {
+    const { user, dialog } = await openCreate({ agents: [], admin: false, personal: true })
+    await user.click(within(dialog).getByTestId('create-ai-handoff-toggle'))
+    const notice = await within(dialog).findByTestId('create-ai-handoff-no-agent')
+    await waitFor(() => expect(notice).toHaveTextContent('내 AI 비서를 만들어 주세요'))
+    const link = within(notice).getByTestId('create-ai-handoff-no-agent-link')
+    expect(link).toHaveAttribute('href', '/settings/assistant')
+    expect(link).toHaveAttribute('target', '_blank')
+    expect(link).toHaveAttribute('rel', 'noopener noreferrer')
+    expect(notice).not.toHaveTextContent('구성원')
+    expect(notice).not.toHaveTextContent('관리자')
+    expect(notice).not.toHaveTextContent('다른 사람의 개인 AI 비서')
+    expect(within(notice).queryByTestId('create-ai-handoff-no-agent-ask-admin')).toBeNull()
   })
 
   test('담당 AI 후보를 받는 동안은 두 버튼을 잠그고 Enter 로도 만들지 않는다 — 받으면 풀린다', async () => {

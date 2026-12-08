@@ -5,6 +5,7 @@ import { toast } from 'sonner';
 import { postIssueRecurrenceTestRun, putIssueRecurrence } from '../../../api/issueRecurrence';
 import { useProjectRecurrenceAgents } from '../../../hooks/queries/useIssueRecurrence';
 import { issueKeys } from '../../../hooks/queries/useIssues';
+import { useProject } from '../../../hooks/queries/useProjects';
 import { extractApiError } from '../../../lib/api-error';
 import {
   buildTaskRRule,
@@ -49,6 +50,8 @@ export function useCreateAiHandoff(projectKey: string, open: boolean, initialAge
   const [touched, setTouched] = useState(false);
   // 켜져 있는 동안 받는다 — 받는 사이 줄을 접어도 요청이 끊기지 않고, 접은 뒤에도 요약에 고른 AI 가 남는다.
   const agents = useProjectRecurrenceAgents(projectKey, open && on);
+  // 개인 프로젝트 여부 — 후보가 비었을 때 안내 문구가 갈린다(개인은 구성원 조건 없이 내 AI 비서만 후보, WP-2563).
+  const personal = useProject(projectKey).data?.type === 'PERSONAL';
   const options = agents.data ?? [];
   const pickedInOptions = pickedAgentId != null && options.some((o) => o.id === pickedAgentId);
   // 미리 채운 AI 를 아직 고른 채인데 후보에 없으면 첫 후보로 대신하지 않는다(받는 중이거나 멤버가 아님).
@@ -143,7 +146,7 @@ export function useCreateAiHandoff(projectKey: string, open: boolean, initialAge
 
   return {
     expanded, toggle, turnOff, form, patch, agents, options, agentId, agent, setAgentId: setPickedAgentId,
-    active, loading, notMember, manual, error: touched ? error : null, check, afterCreate,
+    active, loading, notMember, manual, personal, error: touched ? error : null, check, afterCreate,
   };
 }
 

@@ -207,7 +207,8 @@ describe('모바일 이슈 생성 시트 — AI 에게 맡기기(WP-1315)', () =
   async function openPersonal({
     agents = [{ id: 5, username: 'my-ai', name: '도우미', personalAssistant: true }],
     agentsGate,
-  }: { agents?: { id: number; username: string; name: string; personalAssistant: boolean }[]; agentsGate?: Promise<void> } = {}) {
+    admin = true,
+  }: { agents?: { id: number; username: string; name: string; personalAssistant: boolean }[]; agentsGate?: Promise<void>; admin?: boolean } = {}) {
     const PKEY = 'PME'
     const api = projectApi(PKEY, createProject({ id: 7, key: PKEY, name: '개인 작업', type: 'PERSONAL', isDefault: true }), [])
     const sent: string[] = []
@@ -228,7 +229,7 @@ describe('모바일 이슈 생성 시트 — AI 에게 맡기기(WP-1315)', () =
       }),
       ...api.handlers,
     ]
-    const page = renderMobileRoute('/projects/:key', <ProjectIssuesTab />, { path: `/projects/${PKEY}`, handlers })
+    const page = renderMobileRoute('/projects/:key', <ProjectIssuesTab />, { path: `/projects/${PKEY}`, handlers, auth: { isAdmin: admin } })
     const header = await screen.findByTestId('page-header')
     await page.user.click(await within(header).findByRole('button', { name: '빠른 추가' }))
     const sheet = await screen.findByTestId('issue-create-sheet')
@@ -282,11 +283,38 @@ describe('모바일 이슈 생성 시트 — AI 에게 맡기기(WP-1315)', () =
     expect(within(sheet).getByTestId('create-only')).toBeEnabled()
   })
 
+  test('개인 프로젝트에서 관리자가 아니어도 후보가 없으면 관리자 요청 대신 어시스턴트 안내를 보인다 (WP-2563)', async () => {
+    const { user, sheet } = await openPersonal({ agents: [], admin: false })
+    fireEvent.change(screen.getByTestId('issue-create-title'), { target: { value: '회의록 정리' } })
+    await user.click(within(sheet).getByTestId('create-ai-handoff-toggle'))
+    // 개인 프로젝트는 관리자 여부와 상관없이 구성원·관리자 요청 문구 없이 어시스턴트 안내(WP-2563).
+    const notice = await within(sheet).findByTestId('create-ai-handoff-no-agent')
+    expect(notice).toHaveTextContent('내 AI 비서를 만들어 주세요')
+    expect(notice).not.toHaveTextContent('관리자')
+    expect(notice).not.toHaveTextContent('구성원')
+    expect(within(sheet).queryByTestId('create-ai-handoff-no-agent-ask-admin')).toBeNull()
+    expect(within(sheet).getByTestId('create-ai-handoff-no-agent-link')).toHaveAttribute('href', '/settings/assistant')
+  })
+
   test('맡길 수 있는 AI 가 없으면 안내를 보이고 헤더는 「생성」 — 「만들기만」은 없다', async () => {
     const { user, sheet } = await openPersonal({ agents: [] })
     fireEvent.change(screen.getByTestId('issue-create-title'), { target: { value: '회의록 정리' } })
     await user.click(within(sheet).getByTestId('create-ai-handoff-toggle'))
     expect(await within(sheet).findByTestId('create-ai-handoff-no-agent')).toHaveTextContent('맡길 수 있는 AI 가 없습니다')
+    // WP-2563: 개인 프로젝트 — 구성원 조건 없이 내 AI 비서 만들기와 어시스턴트 링크(새 탭, 입력 중인 시트를 떠나지 않게).
+    const notice = within(sheet).getByTestId('create-ai-handoff-no-agent')
+    expect(notice).toHaveTextContent('내 AI 비서를 만들어 주세요')
+    expect(notice).not.toHaveTextContent('구성원')
+    const link = within(sheet).getByTestId('create-ai-handoff-no-agent-link')
+    expect(link).toHaveAttribute('href', '/settings/assistant')
+    expect(link).toHaveAttribute('target', '_blank')
+    expect(link).toHaveAttribute('rel', 'noopener noreferrer')
+    // jsdom 이 새 탭 이동을 실제 요청으로 흘리지 않게 기본 동작만 막는다(새 탭이라 현재 화면은 그대로여야 한다).
+    const stop = (e: Event) => e.preventDefault()
+    document.addEventListener('click', stop)
+    await user.click(link)
+    document.removeEventListener('click', stop)
+    expect(screen.getByTestId('issue-create-title')).toHaveValue('회의록 정리')
     expect(screen.getByTestId('issue-create-submit')).toHaveTextContent('생성')
     expect(screen.getByTestId('issue-create-submit')).toBeEnabled()
     expect(within(sheet).queryByTestId('create-only')).toBeNull()

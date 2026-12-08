@@ -5,6 +5,7 @@ import { http, HttpResponse, type RequestHandler } from 'msw'
 import { useState } from 'react'
 
 import { Button } from '@/components/ui/button'
+import type { AuthContextValue } from '@/hooks/auth-context-value'
 import { IssueCreateDialog } from '@/pages/projects/components/IssueCreateDialog'
 import { renderScreen } from '@/test/renderScreen'
 
@@ -26,9 +27,10 @@ function CreateDialogHarness({ projectKey }: { projectKey: string }) {
  * 대화상자를 띄울 준비를 한다(아직 닫힘) — 프로젝트(TEAM)·유형(시스템 유형)과 대화상자가 부르는 나머지 프로젝트 하위 목록(멤버·라벨·
  * 마일스톤 등)은 빈 목록으로 깐다. handlers 가 먼저 잡는다(생성 POST 등).
  */
-export function renderCreateDialog(projectKey: string, handlers: RequestHandler[] = []) {
+export function renderCreateDialog(projectKey: string, handlers: RequestHandler[] = [], auth?: Partial<AuthContextValue>) {
   return renderScreen(<CreateDialogHarness projectKey={projectKey} />, {
     path: `/projects/${projectKey}`,
+    auth,
     handlers: [
       ...handlers,
       http.get(`/api/v1/projects/${projectKey}`, () => HttpResponse.json(createProject({ key: projectKey }))),

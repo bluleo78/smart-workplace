@@ -7,6 +7,7 @@
 // 409(쓸 수 있는 AI 없음·완료된 작업 등)·403 은 훅의 handleApiError 가 토스트로 보인다.
 import { useState } from 'react';
 
+import { NoRecurrenceAgentNotice } from '@/components/issue/recurrence/NoRecurrenceAgentNotice';
 import {
   Select,
   SelectContent,
@@ -20,6 +21,7 @@ import {
   useIssueRecurrenceAgents,
   useSaveIssueRecurrence,
 } from '@/hooks/queries/useIssueRecurrence';
+import { useProject } from '@/hooks/queries/useProjects';
 import {
   agentOptionLabel,
   buildTaskRRule,
@@ -85,6 +87,8 @@ export function TaskRecurrenceEditor({
       : []),
     ...options.map((o) => ({ id: o.id, label: agentOptionLabel(o) })),
   ];
+  // 개인 프로젝트 여부(WP-2563) — 후보가 비었을 때 안내가 갈린다.
+  const personal = useProject(projectKey).data?.type === 'PERSONAL';
   const noAgent = editable && agents.isSuccess && agentChoices.length === 0;
   // 후보를 불러오는 중에는 저장하지 않는다 — 고른 AI 없이 보내면 서버 기본값이 화면에 보이지 않던 AI 로 정해진다.
   const agentPending = editable && agents.isLoading;
@@ -132,9 +136,7 @@ export function TaskRecurrenceEditor({
             맡길 수 있는 AI 를 불러오지 못했어요
           </p>
         ) : noAgent ? (
-          <p className="text-xs text-muted-foreground" data-testid="task-recurrence-no-agent">
-            맡길 수 있는 AI 가 없어요. 서버가 실행하는 AI 를 프로젝트 구성원으로 넣어 주세요.
-          </p>
+          <NoRecurrenceAgentNotice lead="맡길 수 있는 AI 가 없어요." testId="task-recurrence-no-agent" personal={personal} />
         ) : (
           <Select
             value={agentId == null ? undefined : String(agentId)}

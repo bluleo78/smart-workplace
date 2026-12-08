@@ -51,7 +51,7 @@ export const testAuthValue: AuthContextValue = {
 }
 
 /** QueryClient(재시도 끔) + MemoryRouter + AuthContext + TooltipProvider 로 감싸 렌더한다. */
-export function renderWithProviders(ui: ReactElement) {
+export function renderWithProviders(ui: ReactElement, auth: Partial<typeof testAuthValue> = {}) {
   // 테스트마다 새 QueryClient — 캐시가 테스트 사이에 새지 않게.
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
@@ -59,7 +59,7 @@ export function renderWithProviders(ui: ReactElement) {
   function Wrapper({ children }: { children: ReactNode }) {
     return (
       <QueryClientProvider client={queryClient}>
-        <AuthContext.Provider value={testAuthValue}>
+        <AuthContext.Provider value={{ ...testAuthValue, ...auth }}>
           <MemoryRouter>
             <TooltipProvider>{children}</TooltipProvider>
           </MemoryRouter>
