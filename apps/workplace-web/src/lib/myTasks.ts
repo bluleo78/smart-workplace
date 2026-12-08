@@ -60,6 +60,8 @@ export function buildMyTaskRows(
   watched: IssueResponse[],
   limit: number,
   now: Date,
+  // 「오늘 변동」(updatedAt 의 로컬 날짜) 판정 기준 시각 — 마감 분류는 서버 기준일(now)을 쓰더라도 updatedAt 은 브라우저 로컬 시각이라 실제 지금과 비교해야 어긋나지 않는다(WP-2564). 기본은 now.
+  changedNow: Date = now,
 ): MyTaskResult {
   const dueLimit = tomorrowKey(now)
   const active = assigned.filter((i) => i.status !== 'DONE' && i.status !== 'CANCELED')
@@ -91,8 +93,8 @@ export function buildMyTaskRows(
   ]
   const waitingCount = assignedRows.length
 
-  const todayKey = dateKeyLocal(now)
-  const watchedToday = watched.filter((i) => dateKeyLocal(new Date(i.updatedAt)) === todayKey).length
+  const changedKey = dateKeyLocal(changedNow)
+  const watchedToday = watched.filter((i) => dateKeyLocal(new Date(i.updatedAt)) === changedKey).length
 
   if (waitingCount === 0) {
     return { rows: [], waitingCount: 0, isEmpty: true, watchedTotal: watched.length, watchedToday }

@@ -3,8 +3,8 @@
 import { formatClosedSpan, resolveClosedRange } from '../../lib/closedRange'
 import { parseFilters } from '../../lib/issueFilters'
 
-// yyyy-MM-dd(로컬) — 마감일(LocalDate) 비교용. 홈 합성 레이어의 '오늘 마감' 카운트와 동일 정의를 써야
-// 카운트와 필터된 목록이 UTC/로컬 경계에서 어긋나지 않는다.
+// yyyy-MM-dd(로컬) — dueDate=today(북마크용 상대 표현)를 푸는 기준. 홈 요약 「오늘 마감」 링크는 서버(워크스페이스) 오늘을
+// dueFrom=dueTo 로 직접 실어 보내므로(WP-2564) 이 로컬 해석을 거치지 않는다.
 function localDateKey(d: Date): string {
   const y = d.getFullYear()
   const m = String(d.getMonth() + 1).padStart(2, '0')

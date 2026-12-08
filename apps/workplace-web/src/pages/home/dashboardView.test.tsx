@@ -24,6 +24,12 @@ function todayKey(): string {
 /** 내 작업·합성이 같이 쓰는 /me/issues 를 주어진 이슈로. */
 const myIssues = (list: ReturnType<typeof createIssue>[]) => http.get('/api/v1/me/issues', () => HttpResponse.json(createIssueSearchResponse(list)))
 
+/** 서버(워크스페이스) 「오늘」 — 요약의 「오늘 마감」은 이 값을 기준으로 센다(WP-2564). 이 파일의 로컬 오늘 키와 같게 줘 날짜가 어긋나지 않는 환경을 흉내 낸다. */
+const meToday = () =>
+  http.get('/api/v1/me/overview/today', () =>
+    HttpResponse.json({ yesterday: '2000-01-01', yesterdayCompleted: 0, yesterdayCompletedWithAi: 0, yesterdayCompletedOnTime: 0, yesterdayCreated: 0, today: todayKey(), overdue: 0, oldestOverdueDays: null, dueToday: 0, waiting: 0 }),
+  )
+
 /** 멘션 — 안 읽은 코멘트 멘션 1건(일반 댓글 COMMENTED 는 멘션이 아니다, WP-1092). */
 const commented = http.get('/api/v1/notifications', () =>
   HttpResponse.json([notification({ id: 5, type: 'ISSUE_COMMENT_MENTION', issueTitle: '코멘트 달린 이슈', commentId: 9 })]),
@@ -146,15 +152,15 @@ test('알림 위젯 헤더를 누르면 라우팅 대신 인박스 패널이 열
 
 test('합성 — 카운트 스트립이 메일·일정·멘션·오늘 마감 수를 보이고 각 셀이 모듈로 딥링크된다 (#275)', async () => {
   await renderDashboard(layout(['synthesis', 'my_tasks']), {
-    handlers: [myIssues([createIssue({ id: 1, projectKey: 'WP', number: 7, title: '오늘 마감 이슈', dueDate: todayKey() })]), commented],
+    handlers: [myIssues([createIssue({ id: 1, projectKey: 'WP', number: 7, title: '오늘 마감 이슈', dueDate: todayKey() })]), commented, meToday()],
   })
   const counts = await screen.findByTestId('dashboard-counts')
   expect(await within(counts).findByRole('link', { name: '안 읽음 2건' })).toHaveAttribute('href', '/mail')
   expect(await within(counts).findByRole('link', { name: '오늘 일정 1건' })).toHaveAttribute('href', '/calendar')
   // 멘션 셀은 링크가 아니라 패널을 여는 버튼(#273).
   expect(await within(counts).findByRole('button', { name: '멘션 1건' })).toBeInTheDocument()
-  // 오늘 마감은 전체 할당 목록이 아니라 dueDate=today 필터(#275).
-  expect(await within(counts).findByRole('link', { name: '오늘 마감 1건' })).toHaveAttribute('href', '/me/tasks/assigned?dueDate=today')
+  // 오늘 마감은 전체 할당 목록이 아니라 서버 오늘 하루 범위(dueFrom=dueTo) 필터(#275·WP-2564).
+  expect(await within(counts).findByRole('link', { name: '오늘 마감 1건' })).toHaveAttribute('href', `/me/tasks/assigned?dueFrom=${todayKey()}&dueTo=${todayKey()}`)
 })
 
 // WP-675 — 완료·취소된 이슈는 오늘 마감 수에도, 주의 필요 목록에도 들지 않는다.
@@ -168,6 +174,7 @@ test('합성 — 완료·취소된 이슈는 오늘 마감 수와 주의 필요 
         createIssue({ id: 4, number: 4, title: '어제마감-TODO', status: 'TODO', dueDate: '2020-01-01' }),
         createIssue({ id: 5, number: 5, title: '어제마감-DONE', status: 'DONE', dueDate: '2020-01-01' }),
       ]),
+      meToday(),
     ],
   })
   expect(await within(await screen.findByTestId('dashboard-counts')).findByRole('link', { name: '오늘 마감 1건' })).toBeInTheDocument()

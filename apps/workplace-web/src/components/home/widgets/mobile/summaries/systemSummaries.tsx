@@ -1,7 +1,9 @@
 // 시스템 위젯 모바일 요약 한 줄(WP-142) — 각 본문이 이미 쓰는 쿼리 훅을 같은 인자(=같은 쿼리 키)로 다시 불러
 // 추가 요청 없이 접힘·타일 한 줄을 만든다. 무엇을 고를지는 summaryLogic(vitest)에 있다.
 import { notifLabel } from '@/components/home/notifTarget'
+import { dateFromKey } from '@/components/home/synthesis/synthesisDates'
 import { useSynthesisCounts } from '@/components/home/synthesis/useSynthesisCounts'
+import { useSynthesisToday } from '@/components/home/synthesis/useSynthesisToday'
 import { MailConfidentialPrefix } from '@/components/mail/MailConfidentialBadge'
 import { useMyIssues, useWatchedIssues } from '@/hooks/queries/useHomeQueries'
 import { useMailSummary } from '@/hooks/queries/useMailSummary'
@@ -48,8 +50,10 @@ export function SynthesisSummary({ render }: MobileSummaryProps) {
 export function MyTasksSummary({ render }: MobileSummaryProps) {
   const assigned = useMyIssues({ assignee: 'me', size: 50 })
   const watched = useWatchedIssues()
-  return summarize(render, [assigned, watched], () => {
-    const now = new Date()
+  // 요약·내 작업 본문과 같은 서버 기준 「오늘」(WP-2564) — 확정 전에는 로딩.
+  const { todayKey, ready } = useSynthesisToday()
+  return summarize(render, [assigned, watched, { isLoading: !ready, isError: false }], () => {
+    const now = dateFromKey(todayKey)
     const result = buildMyTaskRows(assigned.data?.items ?? [], watched.data?.items ?? [], 1, now)
     const top = result.rows[0]
     if (result.isEmpty || !top) return { status: 'ready', text: <Muted>지금 손댈 일이 없어요</Muted> }

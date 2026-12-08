@@ -31,7 +31,8 @@ import type { NotificationResponse } from '@/types/notification'
 
 import { attentionDescribedBy, buildAttentionRows } from './buildAttentionRows'
 import { computeSynthesisCounts } from './computeSynthesisCounts'
-import { dueQueryFrom, localDateKey } from './synthesisDates'
+import { dueQueryFrom, dueQueryTo } from './synthesisDates'
+import { useSynthesisToday } from './useSynthesisToday'
 
 // 위젯 추가 모달 프리뷰 전용(#브레인스토밍 2026-07-03) — 6개 하위 훅 각각의 응답을 그대로 미러링한
 // 목데이터 뭉치. previewData 가 있으면 6개 훅 전부 enabled:false 로 끄고 이 값으로만 렌더한다.
@@ -126,12 +127,13 @@ export function SynthesisLayer({ previewData }: { previewData?: SynthesisPreview
     localStorage.setItem('home.mailCta.dismissed', '1')
     setCtaDismissed(true)
   }
-  const today = new Date()
-  const todayKey = localDateKey(today)
+  // 「오늘」 은 내 작업 위젯과 같은 서버(워크스페이스) 날짜(WP-2564). 미리보기·로딩·실패면 로컬 날짜.
+  const { todayKey, localNow: today, ready: todayReady } = useSynthesisToday(!previewData)
   const { from, to } = todayRange()
 
   // 마감 이슈 — 1년 전~오늘로 한 번에 조회해 '오늘 마감' 카운트와 '지남+오늘' 주의 행을 분리 산출.
-  const dues = useMyIssueDues(dueQueryFrom(today), to, { enabled: !previewData })
+  // 기준일(서버 오늘)이 확정되기 전에는 조회하지 않는다 — 로컬 날짜로 먼저 세면 서버 날짜가 오며 조회 키·수가 바뀐다.
+  const dues = useMyIssueDues(dueQueryFrom(today), dueQueryTo(todayKey, to), { enabled: !previewData && todayReady })
 
   // 멘션(코멘트 프록시) — 알림 목록 재사용(위젯과 동일 키 → dedupe).
   const notifs = useNotifications(!previewData)
@@ -194,12 +196,14 @@ export function SynthesisLayer({ previewData }: { previewData?: SynthesisPreview
   // 다시 부르는 동안(pending)에도 실패로 둔다 — 안내가 「다 확인했습니다」로 바뀌면 다시 시도의 초점이 사라진다(WP-881).
   // 행을 만드는 소스 넷 — 실패 판정(WP-865)과 스켈레톤 게이트(WP-2076)가 같은 집합을 쓰도록 한 곳에서 모은다.
   const attentionSources = [dues, notifs, mail, messaging]
+  // 기준일 확정 전(마감 조회 보류)에는 마감 의존분도 로딩으로 본다.
+  const dueLoading = !previewData && (!todayReady || dues.isLoading)
   const failedSources = previewData ? [] : attentionSources.filter(showsLoadError)
 
   // WP-2076 — 행을 만드는 소스 중 아직 응답이 없는 게 하나라도 있고, 실패 소스가 없으며(실패 안내를 스켈레톤이 가리지 않게),
   // 아직 행을 못 만들었으면 = 아무것도 확인 못 한 상태 → 실제와 같은 자리 수의 스켈레톤으로 자리를 채운다.
   const showAttentionSkeleton =
-    !previewData && top.length === 0 && failedSources.length === 0 && attentionSources.some((q) => q.isLoading)
+    !previewData && top.length === 0 && failedSources.length === 0 && (dueLoading || attentionSources.some((q) => q.isLoading))
 
   // WP-2076 리뷰 후속 ③ — 240px 하한은 로딩 스켈레톤과 데이터(부분 오류 배너 226/234 포함) 분기에만 넣는다.
   // 미리 보기(previewData)에는 넣지 않고, 로딩이 끝난 빈 상태(46px)·오류(94px) 분기는 자연 높이를 그대로 둬
@@ -220,7 +224,7 @@ export function SynthesisLayer({ previewData }: { previewData?: SynthesisPreview
     ai?: boolean
     testId?: string
   }[] = [
-    { label: '오늘 마감', count: counts.dueToday, to: '/me/tasks/assigned?dueDate=today', q: previewData ? noQuery : dues },
+    { label: '오늘 마감', count: counts.dueToday, to: `/me/tasks/assigned?dueFrom=${todayKey}&dueTo=${todayKey}`, q: previewData ? noQuery : { isLoading: dueLoading, isError: dues.isError } },
     // 멘션: 전용 페이지가 없어 라우팅 대신 알림 인박스 패널을 연다(#273).
     { label: '멘션', count: counts.mention, onClick: () => openInbox(), q: previewData ? noQuery : notifs },
     // 메일 KPI 스왑: 분류 활성 시 "회신 필요 N"(AiIcon), 비활성 시 "안 읽음 N".

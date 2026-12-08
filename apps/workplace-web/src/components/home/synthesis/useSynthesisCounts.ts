@@ -8,7 +8,8 @@ import { useVisibleCalendarEvents } from '@/hooks/queries/useVisibleCalendarEven
 import { onTodayEvents, todayRange } from '@/lib/calendarRange'
 
 import { computeSynthesisCounts } from './computeSynthesisCounts'
-import { dueQueryFrom, localDateKey } from './synthesisDates'
+import { dueQueryFrom, dueQueryTo } from './synthesisDates'
+import { useSynthesisToday } from './useSynthesisToday'
 
 /** KPI 한 칸 — short 는 접힘 한 줄용 짧은 라벨, error 면 숫자 대신 '–'. */
 export interface SynthesisCountCell {
@@ -20,17 +21,18 @@ export interface SynthesisCountCell {
 
 /** KPI 5종 건수. 하나라도 로딩 중이면 loading(한 줄 스켈레톤), 실패한 칸만 error. */
 export function useSynthesisCounts(): { loading: boolean; cells: SynthesisCountCell[] } {
-  const today = new Date()
-  const todayKey = localDateKey(today)
+  // 「오늘」 은 내 작업 위젯과 같은 서버(워크스페이스) 날짜(WP-2564). 값이 없으면 로컬 날짜.
+  const { todayKey, localNow: today, ready: todayReady } = useSynthesisToday()
   const { from, to } = todayRange()
   // SynthesisLayer 와 같은 날짜 헬퍼(synthesisDates)로 1년 전~오늘 범위를 만들어 같은 쿼리 키로 합쳐진다.
-  const dues = useMyIssueDues(dueQueryFrom(today), to)
+  const dues = useMyIssueDues(dueQueryFrom(today), dueQueryTo(todayKey, to), { enabled: todayReady })
   const notifs = useNotifications(true)
   const mail = useMailSummary()
   const events = useVisibleCalendarEvents(from, to)
   const messaging = useMessagingSummary()
 
-  const loading = [dues, notifs, mail, events, messaging].some((q) => q.isLoading)
+  // 기준일(서버 오늘)이 확정되기 전에는 마감 조회를 보류하므로 로딩으로 둔다 — 로컬 날짜로 센 값이 바뀌는 점프 방지.
+  const loading = !todayReady || [dues, notifs, mail, events, messaging].some((q) => q.isLoading)
   const counts = computeSynthesisCounts({
     dues: dues.data ?? [],
     notifications: flattenNotificationPages(notifs.data?.pages),

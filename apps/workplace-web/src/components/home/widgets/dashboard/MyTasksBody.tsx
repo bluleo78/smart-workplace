@@ -2,6 +2,8 @@ import { CheckCircle2 } from 'lucide-react'
 import { useId } from 'react'
 import { Link } from 'react-router-dom'
 
+import { dateFromKey } from '@/components/home/synthesis/synthesisDates'
+import { useSynthesisToday } from '@/components/home/synthesis/useSynthesisToday'
 import { Skeleton } from '@/components/ui/skeleton'
 import { useMyIssues, useWatchedIssues } from '@/hooks/queries/useHomeQueries'
 import { useMeToday } from '@/hooks/queries/useMeOverview'
@@ -52,7 +54,9 @@ export default function MyTasksBody({
   const watched = useWatchedIssues({ enabled: !previewData })
   // 어제/오늘 한 줄(WP-1484) — 개요 탭과 같은 요약. 미리보기(카탈로그)에선 부르지 않고, 실패하면 이 줄만 숨긴다(목록은 그대로).
   const today = useMeToday({ enabled: !previewData })
-  const loading = !previewData && (assigned.isLoading || watched.isLoading)
+  // 「오늘」 은 요약과 같은 서버(워크스페이스) 날짜(WP-2564) — 확정(ready) 전에는 로딩으로 둬 지남/오늘 분류가 중간에 바뀌지 않게 한다.
+  const { todayKey, ready: todayReady } = useSynthesisToday(!previewData)
+  const loading = !previewData && (assigned.isLoading || watched.isLoading || !todayReady)
   // 둘 중 하나라도 실패하면 분류가 거짓이 되므로 전체를 에러 처리(#205).
   const isError = !previewData && (showsLoadError(assigned) || showsLoadError(watched))
   // 본문 최소 높이 — 아래 `loading` 분기에서만 읽는다(WP-2076 리뷰 후속 ①②). 그 분기는 `!previewData &&`
@@ -84,12 +88,15 @@ export default function MyTasksBody({
       </div>
     )
 
-  const now = new Date()
+  // 서버 기준일의 로컬 정오 — buildMyTaskRows·dueLabel·마감 링크가 요약 주의 행과 같은 「오늘」 로 분류한다.
+  const now = dateFromKey(todayKey)
   const result = buildMyTaskRows(
     previewData ? previewData.assigned.items : (assigned.data?.items ?? []),
     previewData ? previewData.watched.items : (watched.data?.items ?? []),
     limit,
     now,
+    // 구독 이슈 「오늘 변동」은 updatedAt(브라우저 로컬 시각)과 실제 지금을 비교한다 — 서버 기준일과 섞으면 날짜가 어긋난 동안 0건이 된다.
+    new Date(),
   )
 
   // due 버킷 필터용 상한 = 오늘+1(YYYY-MM-DD) — buildMyTaskRows 의 임박 기준과 동일.

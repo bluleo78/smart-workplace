@@ -15,7 +15,7 @@ export interface SynthesisCountsInput {
   mail: MailSummary | undefined
   events: CalendarEvent[]
   messaging: MessagingSummary | undefined
-  /** 오늘 날짜 키(yyyy-MM-dd, 로컬) — '오늘 마감' 판정 기준. */
+  /** 오늘 날짜 키(yyyy-MM-dd, 서버(워크스페이스) 날짜 — 없으면 로컬) — '오늘 마감' 판정 기준. */
   todayKey: string
 }
 
