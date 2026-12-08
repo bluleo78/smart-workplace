@@ -29,6 +29,7 @@ export function MessageComposer({
   disabled = false,
   archived = false,
   blockedNotice,
+  ariaLabel = '채팅 메시지 작성',
 }: {
   // 첨부 사전 업로드 대상 채널.
   channelId: number
@@ -46,6 +47,8 @@ export function MessageComposer({
   archived?: boolean
   // 보낼 수 없는 대화의 안내 문구 — 있으면 입력기 대신 이 문구만 보인다(예: 받는 사람이 모두 정지된 DM, WP-723).
   blockedNotice?: string
+  // 입력칸의 접근 가능한 이름 — 같은 화면에 작성기가 둘(본문·스레드 답글)일 때 구분하려 호출처가 넘긴다(WP-2518).
+  ariaLabel?: string
 }) {
   // 첨부 초안 상태 — 파일 사전 업로드(pending) + 드라이브 링크(pendingDrive) + 개인 스페이스(드라이브 피커 시작 위치).
   // uploadFn 으로 팀 채팅 업로드 API 주입 (#358 공유 훅).
@@ -107,7 +110,7 @@ export function MessageComposer({
       />
       {/* 첨부/드라이브 링크가 있으면 본문이 비어도 전송 허용(allowEmptySubmit). */}
       <RichInput
-        ariaLabel="채팅 메시지 작성"
+        ariaLabel={ariaLabel}
         members={members}
         onSubmit={handleSubmit}
         clearOnSubmit

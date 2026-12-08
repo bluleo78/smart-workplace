@@ -1,6 +1,7 @@
 // WP-1470(그룹 DM 스레드 미읽음 배지 잔존) 회귀 테스트 — 열려 둔 패널에 답글이 "표시"되면 스레드 읽음 처리가 다시 발화해야 한다.
 // 수정 전 코드는 읽음 효과 deps 가 [parent.id] 뿐이라 답글 도착이 트리거가 아니었다(수정 본체는 Task 2 소유 — 이 파일은 계약을 고정만 한다).
 // 데이터 훅은 vi.mock 으로 끊고, 이중(double)은 실제 훅 계약(미읽음 ≤0 이면 생략)을 미러링해 "유효 발화"만 기록한다.
+import { screen } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type { MentionCandidate } from '@/components/mentions/types'
@@ -38,7 +39,7 @@ vi.mock('@/hooks/queries/useCreateReply', () => ({
 // 패널이 그리는 자식은 관심사가 아니다 — 답글 "표시 수"는 성분이 계산해 효과에 넣으므로, 프로바이더 무거운 실제
 // 컴포넌트 대신 named export 이중으로 렌더를 가볍게 유지한다.
 vi.mock('@/components/chat/MessageList', () => ({ MessageList: () => null }))
-vi.mock('@/components/chat/MessageComposer', () => ({ MessageComposer: () => null }))
+vi.mock('@/components/chat/MessageComposer', () => ({ MessageComposer: ({ ariaLabel }: { ariaLabel?: string }) => <textarea aria-label={ariaLabel} /> }))
 
 function makeParent(overrides: { id?: number; unreadReplyCount?: number } = {}) {
   return {
@@ -90,6 +91,29 @@ function panelElement({ parent, canMarkRead }: { parent?: MessageResponse; canMa
 function renderPanel(overrides: { parent?: MessageResponse; canMarkRead?: boolean } = {}) {
   return renderWithProviders(panelElement(overrides))
 }
+
+describe('ThreadPanel — 화면 낭독기 식별(WP-2518)', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    mocks.replies = []
+  })
+
+  it('이름 있는 영역(complementary)으로 노출한다', () => {
+    renderPanel()
+    expect(screen.getByRole('complementary', { name: '스레드' })).toBeTruthy()
+  })
+
+  it('데스크톱 소제목이 h2 제목이다', () => {
+    renderPanel()
+    expect(screen.getByRole('heading', { level: 2, name: '스레드' })).toBeTruthy()
+  })
+
+  it('답글 입력칸 이름이 본문 작성기와 구분된다', () => {
+    renderPanel()
+    expect(screen.getByRole('textbox', { name: '스레드 답글 작성' })).toBeTruthy()
+    expect(screen.queryByRole('textbox', { name: '채팅 메시지 작성' })).toBeNull()
+  })
+})
 
 describe('ThreadPanel — 열린 채 답글 도착 시 스레드 읽음 처리(WP-1470)', () => {
   beforeEach(() => {
