@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, within } from '@testing-library/react'
+import { fireEvent, render, screen } from '@testing-library/react'
 import { expect, it } from 'vitest'
 
 import { WorkflowYamlEditor } from './WorkflowYamlEditor'
@@ -12,11 +12,39 @@ it('workflowYamlEditor_showsLineNumbers_andHighlightsProblemLines', () => {
     readOnly={false}
   />)
   const gutter = screen.getByTestId('workflow-yaml-gutter')
-  expect(within(gutter).getByText('1')).toBeVisible()
-  expect(within(gutter).getByText('2')).toBeVisible()
-  expect(within(gutter).getByText('3')).toBeVisible()
+  expect(gutter.textContent).toBe('1\n2\n3')
   expect(screen.getByTestId('workflow-yaml-line-3')).toHaveClass('decoration-wavy')
   const editor = screen.getByRole('textbox', { name: '워크플로우 YAML' })
   fireEvent.scroll(editor, { target: { scrollTop: 24 } })
   expect(gutter.scrollTop).toBe(24)
+})
+
+/** 줄 수가 늘어도 줄 번호 층의 노드 수가 늘지 않는다 — 줄마다 div 를 두던 때는 1000줄에 1000노드였다 */
+it('workflowYamlEditor_gutterNodeCount_doesNotGrowWithLines', () => {
+  const yaml = Array.from({ length: 1000 }, (_, i) => 'k' + i + ': v').join('\n')
+  render(<WorkflowYamlEditor yaml={yaml} problems={[]} textareaRef={null} onChange={() => {}} readOnly={false} />)
+  const gutter = screen.getByTestId('workflow-yaml-gutter')
+  expect(gutter.querySelectorAll('*').length).toBeLessThanOrEqual(5)
+  expect(gutter.textContent?.split('\n')).toHaveLength(1000)
+})
+
+/** 1000줄에 문제 2개 — 밑줄 층 노드 수가 줄 수가 아닌 문제 수에 비례한다 */
+it('workflowYamlEditor_underlineNodeCount_proportionalToProblems', () => {
+  const yaml = Array.from({ length: 1000 }, (_, i) => (i === 5 ? '' : 'k' + i + ': v')).join('\n')
+  const problems = [
+    { severity: 'ERROR' as const, code: 'A', message: 'a', line: 3, column: 1, nodeKey: null },
+    { severity: 'WARNING' as const, code: 'B', message: 'b', line: 900, column: 1, nodeKey: null },
+  ]
+  render(<WorkflowYamlEditor yaml={yaml} problems={problems} textareaRef={null} onChange={() => {}} readOnly={false} />)
+  const pre = screen.getByTestId('workflow-yaml-editor').querySelector('pre')!
+  expect(pre.querySelectorAll('*').length).toBeLessThanOrEqual(10)
+  expect(screen.getByTestId('workflow-yaml-line-3')).toHaveClass('decoration-wavy')
+  expect(screen.getByTestId('workflow-yaml-line-900')).toHaveClass('decoration-wavy')
+  expect(screen.queryByTestId('workflow-yaml-line-4')).toBeNull()
+  // 문제 줄은 글자 한 줄, 문제 없는 구간은 줄 수 × 1.5rem 높이 — 합이 입력 줄 수와 같아야 줄이 어긋나지 않는다
+  const total = Array.from(pre.children).reduce((sum, el) => {
+    const height = (el as HTMLElement).style.height
+    return sum + (height ? parseFloat(height) / 1.5 : 1)
+  }, 0)
+  expect(total).toBe(1000)
 })

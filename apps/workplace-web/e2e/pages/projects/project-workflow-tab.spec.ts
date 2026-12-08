@@ -58,7 +58,8 @@ test('workflowTab_desktopShowsProblemsBesideEditor_mobileStacksProblems', { tag:
   const editor = page.getByRole('textbox', { name: '워크플로우 YAML' })
   const gutter = page.getByTestId('workflow-yaml-gutter')
   const problems = page.getByRole('region', { name: '문제' })
-  await expect(gutter.getByText('3')).toBeVisible()
+  // WP-2546: 줄 번호가 한 덩이 텍스트라 getByText('3') 는 13·23 줄에도 맞는다 — 1·2·3 줄이 차례로 있는지 본다
+  await expect(gutter).toHaveText(/^1\s+2\s+3\b/)
   const editorBox = await editor.boundingBox()
   const problemBox = await problems.boundingBox()
   expect(problemBox!.x).toBeGreaterThanOrEqual(editorBox!.x + editorBox!.width)
