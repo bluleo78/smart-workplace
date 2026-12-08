@@ -4,7 +4,7 @@
 // 버킷 순서·중복 제거 규칙은 lib/myTasks.test.ts(buildMyTaskRows) 몫이다.
 import { cleanup, screen, within } from '@testing-library/react'
 import { delay, http, HttpResponse } from 'msw'
-import { expect, test } from 'vitest'
+import { afterEach, expect, test, vi } from 'vitest'
 
 import { renderScreen } from '@/test/renderScreen'
 import type { IssueSearchResponse } from '@/types/issue'
@@ -15,6 +15,12 @@ import MyTasksBody from './MyTasksBody'
 
 type Issue = ReturnType<typeof createIssue>
 
+/** 브라우저 로컬 오늘 yyyy-MM-dd — 서버 「오늘」 이 로컬과 같은 환경을 기본으로 둔다(날짜가 어긋난 사례는 WP-2564 테스트가 따로 만든다). */
+function localToday(): string {
+  const d = new Date()
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
+}
+
 /** 어제/오늘 요약(WP-1484) — 위젯 맨 위 한 줄. */
 const TODAY: MeDaySummary = {
   yesterday: '2026-11-10',
@@ -22,7 +28,7 @@ const TODAY: MeDaySummary = {
   yesterdayCompletedWithAi: 4,
   yesterdayCompletedOnTime: 5,
   yesterdayCreated: 2,
-  today: '2026-11-11',
+  today: localToday(),
   overdue: 3,
   oldestOverdueDays: 6,
   dueToday: 2,
@@ -181,4 +187,49 @@ test('최소 높이는 로딩 스켈레톤에만 걸리고 데이터·오류·�
     handlers: [],
   })
   expect((await screen.findByTestId('dash-mytasks') as HTMLElement).style.minHeight).toBe('')
+})
+
+// WP-2564 — 요약의 「오늘 마감」과 같은 서버(워크스페이스) 「오늘」 로 분류한다. 로컬 12-08 정오·서버 오늘 12-09.
+afterEach(() => vi.useRealTimers())
+
+/** 로컬은 12-08, 서버 오늘은 12-09 — 12-08 마감 이슈는 서버 기준 「지남」이다. todayDelay 는 서버 오늘 응답 지연(ms). */
+function renderSkewed(todayDelay = 0, watchedItems: ReturnType<typeof createIssue>[] = [], assignedItems?: ReturnType<typeof createIssue>[]) {
+  vi.useFakeTimers({ toFake: ['Date'] })
+  vi.setSystemTime(new Date(2026, 11, 8, 12, 0, 0))
+  return renderScreen(<MyTasksBody count={5} />, {
+    path: '/',
+    handlers: [
+      http.get('/api/v1/me/overview/today', async () => {
+        if (todayDelay > 0) await delay(todayDelay)
+        return HttpResponse.json({ ...TODAY, yesterday: '2026-12-08', today: '2026-12-09' })
+      }),
+      http.get('/api/v1/me/issues', () => HttpResponse.json(createIssueSearchResponse(assignedItems ?? [createIssue({ id: 1, number: 1, title: '어제 마감', dueDate: '2026-12-08', status: 'TODO' })]))),
+      http.get('/api/v1/me/watched-issues', () => HttpResponse.json(createIssueSearchResponse(watchedItems))),
+    ],
+  })
+}
+
+test('서버 오늘(12-09)이 로컬(12-08)보다 앞서면 12-08 마감 행은 「지남」이고 마감 그룹 링크 상한은 서버 오늘+1 이다', async () => {
+  const { user, location } = renderSkewed()
+  const link = await screen.findByRole('link', { name: '이슈 열기: 어제 마감' })
+  // 로컬 기준이면 「오늘」 — 요약 주의 행의 「마감 지남」과 같은 분류여야 한다.
+  expect(link).toHaveAccessibleDescription(/지남/)
+  await user.click(screen.getByRole('link', { name: '마감 임박 →' }))
+  expect(location()).toBe('/me/tasks/assigned?dueTo=2026-12-10')
+})
+
+test('서버 오늘이 로컬보다 앞서도 구독 이슈의 「오늘 변동」은 로컬 오늘(12-08) 갱신분으로 센다', async () => {
+  // 담당 0건 → 빈 상태 CTA 가 「구독 중 오늘 N건 변동」이어야 한다(서버 기준일 12-09 와 섞어 비교하면 0건이 돼 「새 이슈」가 된다).
+  renderSkewed(0, [createIssue({ id: 7, number: 7, title: '구독 이슈', status: 'IN_PROGRESS', updatedAt: new Date(2026, 11, 8, 9, 0, 0).toISOString() })], [])
+  expect(await screen.findByRole('link', { name: /구독 중 오늘 1건 변동/ })).toBeInTheDocument()
+})
+
+test('서버 오늘 응답 전에는 로컬 날짜로 행을 먼저 그리지 않고 로딩을 보인다(값 점프 없음)', async () => {
+  renderSkewed(300)
+  expect(await screen.findByRole('status', { name: '불러오는 중' })).toBeInTheDocument()
+  // 이슈 응답은 이미 왔어도 서버 오늘이 올 때까지 행(로컬 기준 「오늘」)이 보이지 않는다.
+  await new Promise((r) => setTimeout(r, 100))
+  expect(screen.queryByRole('link', { name: '이슈 열기: 어제 마감' })).toBeNull()
+  const link = await screen.findByRole('link', { name: '이슈 열기: 어제 마감' })
+  expect(link).toHaveAccessibleDescription(/지남/)
 })

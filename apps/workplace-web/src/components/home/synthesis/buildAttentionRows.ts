@@ -43,7 +43,7 @@ export interface AttentionRowsInput {
   messagingRecent: MessagingSummary['recent']
   /** AI 우선순위 점수(15분 배치) — sourceType+sourceId 로 매칭해 정렬 키로 쓴다. */
   priorityItems: PriorityItem[]
-  /** 오늘 날짜 키(yyyy-MM-dd, 로컬) — 마감 지남/오늘 판정 기준. */
+  /** 오늘 날짜 키(yyyy-MM-dd, 서버(워크스페이스) 날짜 — 없으면 로컬) — 마감 지남/오늘 판정 기준. */
   todayKey: string
 }
 

@@ -3,11 +3,12 @@ import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tansta
 
 import { analyzeWorkProfile, fetchMeOverview, fetchMeToday, fetchWorkProfile } from '../../api/meOverview'
 import type { MeOverviewPeriod, MetricsGranularity } from '../../types/meOverview'
+import { useLocalDateKey } from '../useLocalDateKey'
 
 export const meOverviewKeys = {
   all: ['me-overview'] as const,
   overview: (period: MeOverviewPeriod, granularity: MetricsGranularity) => [...meOverviewKeys.all, period, granularity] as const,
-  today: () => [...meOverviewKeys.all, 'today'] as const,
+  today: (localDate?: string) => [...meOverviewKeys.all, 'today', ...(localDate ? [localDate] : [])] as const,
   workProfile: (period: MeOverviewPeriod) => [...meOverviewKeys.all, 'work-profile', period] as const,
 }
 
@@ -24,11 +25,17 @@ export function useMeOverview(period: MeOverviewPeriod, granularity: MetricsGran
   })
 }
 
-/** 어제/오늘 요약 — 홈 「내 작업」 위젯 한 줄. 미리보기(카탈로그)에서는 부르지 않는다. */
+/**
+ * 어제/오늘 요약 — 홈 「내 작업」 위젯 한 줄·요약의 서버(워크스페이스) 「오늘」. 미리보기(카탈로그)에서는 부르지 않는다.
+ * 쿼리 키에 로컬 날짜를 넣어(WP-2564) 자정을 넘겨 열어 둔 홈이 어제 날짜 캐시를 들고 있지 않고 다시 받는다 —
+ * 공용 훅 한 곳이라 요약·내 작업 위젯의 키가 어긋나지 않는다. 키가 바뀌는 동안은 앞 값을 그대로 둬 스켈레톤·값 점프가 없다.
+ */
 export function useMeToday(options?: { enabled?: boolean }) {
+  const localDate = useLocalDateKey()
   return useQuery({
-    queryKey: meOverviewKeys.today(),
+    queryKey: meOverviewKeys.today(localDate),
     queryFn: fetchMeToday,
+    placeholderData: keepPreviousData,
     retry: false,
     enabled: options?.enabled ?? true,
   })
