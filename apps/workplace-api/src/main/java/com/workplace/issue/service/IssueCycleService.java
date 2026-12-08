@@ -257,11 +257,12 @@ public class IssueCycleService {
         new HashSet<>(issueCycleRepository.findLinkedOtherCycleIds(preIds, cycle.id()));
     cycleRepository.findInProjectForShare(project.id(), lockedCycleIds);
     // 3) 이슈 행을 id 오름차순으로 잠근다 — 이슈 수정·이동과 같은 잠금 종류.
-    issueRepository.lockActiveByNumbers(
-        project.id(),
-        preRows.stream().map(IssueCycleRepository.CompleteCandidateRow::number).toList());
-    // 4) 잠근 뒤 후보 조건으로 다시 읽어 그새 바뀐 이슈를 걸러낸다.
-    var rows = findCandidates(project, cycle, distinct, COMPLETE_CANDIDATE_LIMIT);
+    var preNumbers =
+        preRows.stream().map(IssueCycleRepository.CompleteCandidateRow::number).toList();
+    issueRepository.lockActiveByNumbers(project.id(), preNumbers);
+    // 4) 3)에서 잠근 번호로만 다시 읽어 그새 바뀐 이슈를 걸러낸다 — 1) 뒤에 새로 후보가 된 이슈는 잠그지 않았으니 넣지 않고, 상한도 잠근 이슈를
+    // 밀어내지 못한다.
+    var rows = findCandidates(project, cycle, preNumbers, COMPLETE_CANDIDATE_LIMIT);
     if (rows.isEmpty()) return 0;
     var ids = rows.stream().map(IssueCycleRepository.CompleteCandidateRow::issueId).toList();
     // 드물게 2)~3) 사이에 이슈가 다른 사이클에 새로 붙었을 수 있다 — 그 사이클도 지우기 전에 FOR SHARE 로 잠근다(잠금 순서상 이슈 뒤라 이
