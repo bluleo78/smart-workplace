@@ -359,15 +359,18 @@ class WikiCollabSaveIntegrationTest extends ExternalClientMockedTestBase {
     verifyNoInteractions(collab);
   }
 
-  /** 기준본이 만료됐어도 그 판이 판 기록(wiki_revision)에 있으면 409 없이 판 기록 본문을 기준으로 병합한다(WP-2507). */
+  /**
+   * 기준본 행이 만료됐어도 그 판이 판 기록(wiki_revision)에 있으면 409 없이 저장한다 — 이때 기준은 판 기록 본문이 아니라 만료된 행의 본문이다(행이 있으면
+   * 그 제출 본문 후보까지 그대로 쓴다). 두 본문을 다르게 두어 어느 경로를 탔는지 가른다(WP-2507).
+   */
   @Test
-  void expiredBaseWithRevisionRecordSavesInsteadOfConflict() {
+  void expiredBaseRowWithRevisionSavesUsingTheRowBodyNotTheRevisionBody() {
     long pageId = seedPage("본문");
     tenant1();
     pageService.read(userId, pageId, true);
     ageBase(pageId, 1, Duration.ofHours(2));
     advancePage(pageId, 3, "새 본문");
-    insertRevision(pageId, 1, "본문", null);
+    insertRevision(pageId, 1, "판 기록 본문", null);
     when(collab.applyMarkdown(
             anyLong(),
             anyLong(),
