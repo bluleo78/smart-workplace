@@ -3,6 +3,9 @@ import { type Ref, useRef } from 'react'
 import { cn } from '@/lib/utils'
 import type { WorkflowProblem } from '@/lib/workflows'
 
+import { splitUnderlineSegments } from './workflowYamlSegments'
+
+// leading-6(=1.5rem)는 아래 밑줄 층의 빈 칸 높이(줄 수 × 1.5rem)와 같아야 한다 — 바꾸면 빈 칸 높이도 함께 바꾼다(WP-2546)
 const codeClass = 'm-0 px-3 py-2 font-mono text-sm leading-6 whitespace-pre [tab-size:2]'
 
 /**
@@ -23,6 +26,7 @@ export function WorkflowYamlEditor({
 }) {
   const gutter = useRef<HTMLDivElement>(null)
   const underlineLayer = useRef<HTMLDivElement>(null)
+  const underlinePre = useRef<HTMLPreElement>(null)
   const lines = yaml.split('\n')
   const severityByLine = new Map<number, WorkflowProblem['severity']>()
   for (const problem of problems) {
@@ -42,29 +46,32 @@ export function WorkflowYamlEditor({
         style={{ width: 'calc(' + String(lines.length).length + 'ch + 1.5rem)' }}
       >
         <div className={cn(codeClass, 'absolute inset-x-0 top-0 pb-8 tabular-nums')}>
-          {lines.map((_, index) => <div key={index}>{index + 1}</div>)}
+          {/* WP-2546: 줄마다 div 를 두면 긴 YAML 에서 노드 수가 줄 수만큼 늘어 탭 진입이 느려진다 — 줄 번호를 개행으로 이은 텍스트 한 덩이로 그린다(whitespace-pre + leading-6 이라 줄 높이 24px 은 그대로). */}
+          {lines.map((_, index) => index + 1).join('\n')}
         </div>
       </div>
       <div className="relative min-w-0">
         <div ref={underlineLayer} aria-hidden="true" className="pointer-events-none absolute inset-0 overflow-hidden">
-          <pre className={cn(codeClass, 'min-w-max pb-8 text-transparent')}>
-            {lines.map((line, index) => {
-              const severity = severityByLine.get(index + 1)
-              return (
+          <pre ref={underlinePre} className={cn(codeClass, 'min-w-max pb-8 text-transparent')}>
+            {/* WP-2546: 이 층의 글자는 투명이라 밑줄이 필요한 줄 말고는 높이만 맞추면 된다. 모든 줄 글자를 다시 배치하면(textarea 와 같은 글자를 두 번 배치) 긴 YAML 에서 탭 진입이 1초 가까이 막힌다.
+                문제 줄은 글자와 밑줄을 그리고, 문제 없는 연속 줄은 글자 없이 줄 수 × 1.5rem(leading-6) 높이의 빈 칸으로 채운다. */}
+            {splitUnderlineSegments(lines, severityByLine).map(({ start, lines: segmentLines, severity }) => (
+              severity ? (
                 <span
-                  key={index}
-                  data-testid={severity ? 'workflow-yaml-line-' + (index + 1) : undefined}
+                  key={start}
+                  data-testid={'workflow-yaml-line-' + start}
                   className={cn(
-                    'block min-h-6',
-                    severity && 'underline decoration-wavy underline-offset-2',
+                    'block min-h-6 underline decoration-wavy underline-offset-2',
                     severity === 'ERROR' && 'decoration-destructive',
                     severity === 'WARNING' && 'decoration-warning-text',
                   )}
                 >
-                  {line || '\u00a0'}
+                  {segmentLines[0] || '\u00a0'}
                 </span>
+              ) : (
+                <span key={start} className="block" style={{ height: segmentLines.length * 1.5 + 'rem' }} />
               )
-            })}
+            ))}
           </pre>
         </div>
         <textarea
@@ -79,10 +86,9 @@ export function WorkflowYamlEditor({
           onChange={(event) => onChange(event.target.value)}
           onScroll={({ currentTarget }) => {
             if (gutter.current) gutter.current.scrollTop = currentTarget.scrollTop
-            if (underlineLayer.current) {
-              underlineLayer.current.scrollTop = currentTarget.scrollTop
-              underlineLayer.current.scrollLeft = currentTarget.scrollLeft
-            }
+            // 가로는 scrollLeft 대신 옮겨 그린다 — 글자 없는 빈 칸 때문에 이 층의 가로 폭이 textarea 보다 좁을 수 있어 scrollLeft 는 그 폭에서 잘린다
+            if (underlineLayer.current) underlineLayer.current.scrollTop = currentTarget.scrollTop
+            if (underlinePre.current) underlinePre.current.style.transform = 'translateX(' + -currentTarget.scrollLeft + 'px)'
           }}
           className={cn(codeClass, 'relative block h-full w-full resize-none overflow-auto bg-transparent outline-none')}
         />
