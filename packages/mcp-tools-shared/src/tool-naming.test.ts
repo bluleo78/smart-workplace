@@ -78,8 +78,10 @@ import { AGENT_TOOL_NAME_MAX_LENGTH, PLUGIN_TOOL_PREFIX, SHARED_TOOL_NAME_MAX_LE
  *   WP-2444(22,150)와 같은 날 나란히 올라와 검토자가 손 머지하며 두 증가분을 합친 측정 22,545 에서 50 단위로 올렸다. 다른 도구 설명은 줄이지 않았다(무인 세션 결정 — 검토 때 dh.yang 확인 요청).
  * 22,550 → 22,700: 2026-12-08 WP-2503 사이클 결과 조회 도구 get_cycle_review 1종으로 늘었다(22,652, 설명은 한 줄로 줄인 뒤에도 입력 스키마 몫으로 약 +100).
  *   다른 도구 설명은 줄이지 않았다(무인 세션 결정 — 검토 때 확인 요청).
+ * 22,700 → 23,050: 2026-12-07 WP-2505 노트 부분 수정 도구 edit_wiki_page 가 더해지고 update_wiki_page 설명이 줄인 응답(returnBody)·mergedWithOthers 한 구절만큼 늘었다(WP-2505 브랜치 단독 측정 22,545 → 22,902, 약 +357).
+ *   WP-2503(22,700)과 나란히 올라와 검토자가 손 머지하며 두 증가분을 합친 값(22,652 + 357 ≈ 23,009)에서 50 단위로 올렸다. 다른 도구 설명은 줄이지 않았다(무인 세션 결정 — 검토 때 dh.yang 확인 요청).
  */
-const DEFINITION_TOKEN_CAP = 22_700;
+const DEFINITION_TOKEN_CAP = 23_050;
 /**
  * 앱당 도구 수 상한. 사용자 결정(2026-10-13). 15 → 16: WP-800(2026-10-22 사용자 승인). 16 → 18: WP-887 관계 도구 2종(2026-10-24 사용자 승인).
  * 18 → 19: WP-719 add_issue_chat(2026-10-27 사용자 승인).
@@ -104,7 +106,9 @@ const names = tools.map((t) => t.name);
  * 지금은 이 테스트가 규칙을 전면 강제한다. 새 예외는 여기에 이유와 바꿀 이슈를 주석으로 적어 넣는다(메커니즘은 유지).
  * `get_` 이 여러 건을 돌려주는 도구는 기계로 가릴 수 없어 손으로 적는다(규칙: 여러 건은 `list_`, 한 건만 `get_`).
  */
-const SHARED_NAMING_EXCEPTIONS: string[] = [];
+// edit_wiki_page(WP-2505): 승인된 기획안(WP-2498)이 Notion·Claude str_replace 와 같은 「찾아 바꾸기」 도구 이름으로 정했고, 외부 MCP 클라이언트·모델이 이름만 보고 부분 수정임을 알게 하려는 것이다.
+// 규칙(`edit_` 금지)과 부딪히므로 이름을 바꿀지는 검토 때 정한다(바꾸면 이 예외를 지우고 이름만 고치면 된다) — 내가 정한 것.
+const SHARED_NAMING_EXCEPTIONS: string[] = ['edit_wiki_page'];
 
 describe('공유 도구 명명 규칙 (WP-347)', () => {
   it(`예외 목록 밖의 공유 도구 이름은 규칙(snake_case·${SHARED_TOOL_NAME_MAX_LENGTH}자 이하·edit_/save_/set_ 금지)을 지킨다`, () => {

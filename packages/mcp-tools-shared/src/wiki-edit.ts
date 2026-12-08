@@ -1,0 +1,233 @@
+// src/wiki-edit.ts — 노트 마크다운 부분 읽기·수정용 순수 함수(WP-2505). 줄 단위 제목 해석기·찾아 바꾸기/섹션 교체 적용기·줄 차이 계산.
+// 의존성 없이 줄 단위로만 다룬다(제목은 코드 펜스 밖의 ATX 제목 `#`~`######` 줄만 본다). 하위 「목차·섹션·줄 범위 읽기」(WP-2506)도 같은 해석기를 쓴다.
+
+/** 한 번의 edit — 찾아 바꾸기(oldText→newText) 또는 섹션 통째 교체(section→content). */
+export type WikiEdit = { oldText: string; newText: string } | { section: string; content: string };
+
+/** 본문에서 찾은 제목 한 줄 — line 은 1부터 센 줄 번호다. */
+export interface WikiHeading {
+  level: number;
+  title: string;
+  line: number;
+}
+
+/** 코드 펜스 여는 줄(``` 또는 ~~~ 3개 이상, 앞 공백 3칸까지) — 닫는 줄은 같은 글자를 같거나 더 많이 쓴 줄이다. */
+const FENCE_OPEN = /^ {0,3}(`{3,}|~{3,})/;
+/** ATX 제목 — 공백 3칸까지 들여쓰기, # 1~6개, 공백, 제목 글자(끝의 닫는 # 은 뺀다). */
+// 제목 글자가 없는 빈 제목(`##` 만 있는 줄)도 경계다. `#태그` 처럼 # 뒤에 바로 글자가 오면 제목이 아니다.
+const ATX_HEADING = /^ {0,3}(#{1,6})(?:[ \t]+(.*?)(?:[ \t]+#+)?)?[ \t]*$/;
+/** setext 제목의 밑줄 줄(`===`·`---`) — 바로 위가 일반 문단 줄일 때만 제목 표시다. */
+const SETEXT_UNDERLINE = /^ {0,3}(=+|-+)[ \t]*$/;
+/** 문단이 될 수 없는 줄(목록·인용·표·들여쓴 코드·가로줄) — setext 제목의 글이 못 된다. */
+const NOT_PARAGRAPH = /^(?: {4,}|\t|\s*(?:[-*+]|\d+[.)])(?:[ \t]|$)|\s*>|\s*\||\s*(?:[-*_][ \t]*){3,}$)/;
+
+/** 줄 목록에서 코드 펜스 밖의 ATX 제목을 모두 찾는다(줄 번호는 1부터). */
+export function parseHeadings(lines: readonly string[]): WikiHeading[] {
+  const headings: WikiHeading[] = [];
+  let fence: { char: string; len: number } | null = null;
+  let paragraph: string | null = null; // 바로 위 줄이 일반 문단 줄이면 그 글(setext 제목 후보)
+  lines.forEach((rawText, i) => {
+    const text = rawText.replace(/\r$/, ''); // CRLF 본문도 같은 규칙으로 본다
+    const open = FENCE_OPEN.exec(text);
+    if (fence) {
+      // 닫는 펜스: 같은 글자 3개 이상 + 열 때보다 짧지 않고 뒤에 글자가 없다.
+      const close = /^ {0,3}(`{3,}|~{3,})[ \t]*$/.exec(text);
+      if (close && close[1][0] === fence.char && close[1].length >= fence.len) fence = null;
+      return;
+    }
+    if (open) {
+      fence = { char: open[1][0], len: open[1].length };
+      paragraph = null;
+      return;
+    }
+    const m = ATX_HEADING.exec(text);
+    if (m) {
+      headings.push({ level: m[1].length, title: m[2] ?? '', line: i + 1 });
+      paragraph = null;
+      return;
+    }
+    const underline = SETEXT_UNDERLINE.exec(text);
+    if (underline && paragraph !== null) {
+      // setext 제목 — 제목 글이 있는 줄(바로 위)이 제목 줄이다.
+      headings.push({ level: underline[1][0] === '=' ? 1 : 2, title: paragraph, line: i });
+      paragraph = null;
+      return;
+    }
+    paragraph = text.trim() === '' || NOT_PARAGRAPH.test(text) ? null : text.trim();
+  });
+  return headings;
+}
+
+/** 줄 목록에서 제목 하나가 차지하는 구간 [start, end) (0부터, end 는 같은 단계 이하 다음 제목 줄 또는 끝). */
+export function sectionRange(lines: readonly string[], headings: readonly WikiHeading[], heading: WikiHeading): [number, number] {
+  const next = headings.find((h) => h.line > heading.line && h.level <= heading.level);
+  return [heading.line - 1, next ? next.line - 1 : lines.length];
+}
+
+/** edits 로 받은 section 값(`## 일정` 또는 `일정`)에 맞는 제목을 모두 찾는다 — 단계(#)를 적었으면 단계까지, 안 적었으면 제목 글자만 본다. */
+function findSectionHeadings(headings: readonly WikiHeading[], section: string): WikiHeading[] {
+  const wanted = section.trim();
+  // 요청 값 끝의 닫는 # 은 걷어 낸다(`## 일정 ##` 도 `## 일정` 제목에 맞는다).
+  const m = /^(#{1,6})(?:[ \t]+(.*))?$/.exec(wanted);
+  const strip = (s: string) => s.replace(/[ \t]+#+$/, '').trim();
+  return m
+    ? headings.filter((h) => h.level === m[1].length && h.title === strip(m[2] ?? ''))
+    : headings.filter((h) => h.title === strip(wanted));
+}
+
+/** needle 이 나오는 첫 위치와 겹치지 않게 센 개수를 한 번 훑어 구한다(없으면 at -1). */
+function findOccurrences(text: string, needle: string): { at: number; count: number } {
+  const at = text.indexOf(needle);
+  let count = 0;
+  // 겹치는 일치도 센다(i+1 부터 다시 찾는다) — 'ab ab ab' 에서 'ab ab' 는 두 번이라 모호하다.
+  for (let i = at; i !== -1; i = text.indexOf(needle, i + 1)) count++;
+  return { at, count };
+}
+
+/**
+ * edits 를 앞에서부터 차례로 적용한다 — 앞 edit 이 만든 글을 뒤 edit 이 찾을 수 있다. 하나라도 실패하면 던진다(호출자는 아무것도 저장하지 않는다).
+ * oldText 는 그 시점 본문에서 정확히 한 번 나와야 하고, section 은 정확히 한 제목에만 맞아야 한다.
+ */
+export function applyWikiEdits(body: string, edits: readonly WikiEdit[]): string {
+  let text = body;
+  edits.forEach((edit, i) => {
+    const label = `edits[${i}]`;
+    if ('oldText' in edit) {
+      if (edit.oldText === '') throw new Error(`${label}: oldText 가 비어 있습니다 — 바꿀 글을 넣으세요.`);
+      const { at, count: n } = findOccurrences(text, edit.oldText);
+      if (n === 0) throw new Error(`${label}: oldText 를 본문에서 찾지 못했습니다(그사이 다른 사람이 고쳤을 수 있습니다) — get_wiki_page 로 다시 읽고 맞춰 보세요. 저장하지 않았습니다.`);
+      if (n > 1) throw new Error(`${label}: oldText 가 ${n}번 나옵니다 — 앞뒤 글을 더 넣어 한 곳만 맞게 하세요. 저장하지 않았습니다.`);
+      // 문자열 이어 붙이기로 바꾼다 — String.replace 는 newText 의 $& 같은 패턴을 풀어 버린다.
+      text = text.slice(0, at) + edit.newText + text.slice(at + edit.oldText.length);
+      return;
+    }
+    const lines = text.split('\n');
+    const headings = parseHeadings(lines);
+    const found = findSectionHeadings(headings, edit.section);
+    if (found.length === 0) {
+      throw new Error(`${label}: 제목 '${edit.section}' 을 찾지 못했습니다 — get_wiki_page 로 본문을 다시 읽고 제목 줄을 그대로 옮기세요. 저장하지 않았습니다.`);
+    }
+    if (found.length > 1) {
+      throw new Error(
+        `${label}: 제목 '${edit.section}' 이 ${found.length}곳에 있습니다(줄 ${found.map((h) => h.line).join(', ')}) — '## 제목' 처럼 단계를 붙이거나 oldText 로 고치세요. 저장하지 않았습니다.`,
+      );
+    }
+    const [start, end] = sectionRange(lines, headings, found[0]);
+    // 구간 끝의 빈 줄(다음 제목 앞 간격)은 섹션 내용이 아니라 구분이라 남긴다.
+    let contentEnd = end;
+    while (contentEnd > start + 1 && lines[contentEnd - 1].trim() === '') contentEnd--;
+    // 새 내용 끝의 줄바꿈 한 개는 줄 구분이라 뺀다. 본문이 CRLF 면 새 줄도 \r 을 붙여 줄 끝을 맞춘다.
+    // content 가 비면 섹션 내용만 지운다.
+    const eol = lines[start].endsWith('\r') ? '\r' : '';
+    const replacement = edit.content === '' ? [] : edit.content.replace(/\r?\n$/, '').split(/\r?\n/).map((l) => l + eol);
+    text = [...lines.slice(0, start), ...replacement, ...lines.slice(contentEnd)].join('\n');
+  });
+  return text;
+}
+
+/** 줄 차이 한 덩어리 — before[beforeStart, beforeEnd) 가 after[afterStart, afterEnd) 로 바뀌었다(0부터). */
+export interface LineHunk {
+  beforeStart: number;
+  beforeEnd: number;
+  afterStart: number;
+  afterEnd: number;
+}
+
+/** 앞뒤 같은 줄을 뺀 가운데에서 최장 공통 부분열을 구하는 칸 수 상한 — 넘으면 가운데 전체를 한 덩어리로 본다(수천 줄 노트에서 계산이 폭주하지 않게). */
+const LCS_CELL_CAP = 4_000_000;
+
+/** 두 줄 목록의 차이를 덩어리로 돌려준다. 앞·뒤의 같은 줄을 먼저 걷어 내고 가운데만 LCS 로 맞춘다. */
+export function diffLines(before: readonly string[], after: readonly string[]): LineHunk[] {
+  let head = 0;
+  while (head < before.length && head < after.length && before[head] === after[head]) head++;
+  let tail = 0;
+  while (tail < before.length - head && tail < after.length - head && before[before.length - 1 - tail] === after[after.length - 1 - tail]) tail++;
+  const bEnd = before.length - tail;
+  const aEnd = after.length - tail;
+  const n = bEnd - head;
+  const m = aEnd - head;
+  if (n === 0 && m === 0) return [];
+  if (n === 0 || m === 0 || n * m > LCS_CELL_CAP) return [{ beforeStart: head, beforeEnd: bEnd, afterStart: head, afterEnd: aEnd }];
+  // lcs[i][j] = before[head+i..] 와 after[head+j..] 의 공통 부분열 길이.
+  const width = m + 1;
+  const lcs = new Uint32Array((n + 1) * width);
+  for (let i = n - 1; i >= 0; i--) {
+    for (let j = m - 1; j >= 0; j--) {
+      lcs[i * width + j] =
+        before[head + i] === after[head + j] ? lcs[(i + 1) * width + j + 1] + 1 : Math.max(lcs[(i + 1) * width + j], lcs[i * width + j + 1]);
+    }
+  }
+  const hunks: LineHunk[] = [];
+  let i = 0;
+  let j = 0;
+  let open: LineHunk | null = null;
+  const close = () => {
+    if (open) hunks.push(open);
+    open = null;
+  };
+  while (i < n || j < m) {
+    if (i < n && j < m && before[head + i] === after[head + j]) {
+      close();
+      i++;
+      j++;
+    } else {
+      open ??= { beforeStart: head + i, beforeEnd: head + i, afterStart: head + j, afterEnd: head + j };
+      if (j < m && (i === n || lcs[i * width + j + 1] >= lcs[(i + 1) * width + j])) {
+        j++;
+        open.afterEnd = head + j;
+      } else {
+        i++;
+        open.beforeEnd = head + i;
+      }
+    }
+  }
+  close();
+  return hunks;
+}
+
+/** 바뀐 줄 수 — 덩어리마다 지운 줄과 더한 줄 중 큰 쪽을 센다(한 줄을 고치면 1). 같으면 0. */
+export function countChangedLines(before: string, after: string): number {
+  if (before === after) return 0;
+  return diffLines(before.split('\n'), after.split('\n')).reduce((sum, h) => sum + Math.max(h.beforeEnd - h.beforeStart, h.afterEnd - h.afterStart), 0);
+}
+
+/** mergeDiff 가 앞뒤로 함께 싣는 줄 수와 글자 수 상한(WP-2498 「결정과 이유」). */
+export const MERGE_DIFF_CONTEXT_LINES = 2;
+export const MERGE_DIFF_MAX_CHARS = 4000;
+
+/**
+ * 남의 수정이 섞였을 때 알리는 참고용 차이 — 보낸 본문(submitted)과 저장 응답 본문(saved)의 줄 차이에서, 내가 바꾼 줄(original→submitted 의 바뀐 곳)에만
+ * 닿는 덩어리를 뺀다. 덩어리마다 `@@ 줄 N @@` 머리 아래 앞뒤 2줄과 `-`(보낸 쪽)·`+`(저장된 쪽) 줄을 싣고 4,000자에서 자른다.
+ * 저장 뒤 표기(목록 기호·빈 줄·이스케이프) 차이가 섞일 수 있는 참고용이다.
+ */
+export function buildMergeDiff(original: string | undefined, submitted: string, saved: string): string {
+  const submittedLines = submitted.split('\n');
+  const savedLines = saved.split('\n');
+  const mine = new Set<number>();
+  if (original !== undefined) {
+    for (const h of diffLines(original.split('\n'), submittedLines)) {
+      for (let k = h.afterStart; k < h.afterEnd; k++) mine.add(k);
+      // 줄을 지우기만 한 자리(보낸 쪽 afterStart==afterEnd)는 그 자리 앞뒤 줄을 내 줄로 본다.
+      if (h.afterStart === h.afterEnd) {
+        mine.add(h.afterStart - 1);
+        mine.add(h.afterStart);
+      }
+    }
+  }
+  const parts: string[] = [];
+  for (const h of diffLines(submittedLines, savedLines)) {
+    let touchesOthers = h.beforeEnd === h.beforeStart; // 저장본이 줄을 더하기만 한 덩어리는 남의 것
+    for (let k = h.beforeStart; k < h.beforeEnd; k++) if (!mine.has(k)) touchesOthers = true;
+    if (!touchesOthers) continue;
+    const from = Math.max(0, h.afterStart - MERGE_DIFF_CONTEXT_LINES);
+    const to = Math.min(savedLines.length, h.afterEnd + MERGE_DIFF_CONTEXT_LINES);
+    const lines = [`@@ 줄 ${h.afterStart + 1} @@`];
+    for (let k = from; k < h.afterStart; k++) lines.push(`  ${savedLines[k]}`);
+    for (let k = h.beforeStart; k < h.beforeEnd; k++) lines.push(`- ${submittedLines[k]}`);
+    for (let k = h.afterStart; k < h.afterEnd; k++) lines.push(`+ ${savedLines[k]}`);
+    for (let k = h.afterEnd; k < to; k++) lines.push(`  ${savedLines[k]}`);
+    parts.push(lines.join('\n'));
+  }
+  const text = parts.join('\n');
+  return text.length > MERGE_DIFF_MAX_CHARS ? `${text.slice(0, MERGE_DIFF_MAX_CHARS)}\n… (잘림)` : text;
+}

@@ -394,7 +394,7 @@ export const RECURRING_RUN_WRITE_TOOLS: readonly string[] = [
   'add_comment', 'update_comment', 'create_issue', 'update_issue', 'link_issues', 'add_issue_relation', 'remove_issue_relation',
   'watch_issue', 'update_project', 'create_project_meta', 'update_project_meta', 'create_project', 'add_project_member',
   // 노트
-  'create_wiki_page', 'update_wiki_page', 'restore_wiki_revision', 'move_wiki_page',
+  'create_wiki_page', 'update_wiki_page', 'edit_wiki_page', 'restore_wiki_revision', 'move_wiki_page',
   // 캘린더
   'create_event', 'update_event', 'rsvp_event', 'link_event_note', 'unlink_event_note', // WP-1704: 일정 회의록 노트 잇기·끊기
   // 메일 — 발송은 RECURRING_RUN_DIRECT_ACTIONS 의 send_mail
@@ -1431,6 +1431,7 @@ export function buildTools(
       sharedTool('list_my_wiki_pages'),      // WP-1766: 내 최근·즐겨찾기 노트
       sharedTool('create_wiki_page'),        // #333 M3: 위키 쓰기(내부)
       sharedTool('update_wiki_page'),        // #333 M3: 위키 쓰기(내부)
+      sharedTool('edit_wiki_page'),          // WP-2505: 한 곳만 고칠 때 — 찾아 바꾸기·섹션 교체(본문 전체를 주고받지 않는다)
       sharedTool('restore_wiki_revision'),   // WP-357: 이전 판 복원 — 확인 카드가 없어 직접 실행(wiki-agent)
       sharedTool('add_comment'),
       sharedTool('update_comment'),

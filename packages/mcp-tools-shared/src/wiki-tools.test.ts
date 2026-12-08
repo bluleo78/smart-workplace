@@ -37,10 +37,11 @@ function mockClient(): WikiToolClient {
 const tool = (c: WikiToolClient, name: string) => buildWikiTools(c).find((x) => x.name === name)!;
 
 describe('buildWikiTools', () => {
-  it('정확히 10종을 반환한다', () => {
+  it('정확히 11종을 반환한다', () => {
     expect(buildWikiTools(mockClient()).map((t) => t.name).sort()).toEqual(
       [
         'create_wiki_page',
+        'edit_wiki_page',
         'list_wiki_backlinks',
         'get_wiki_page',
         'list_wiki_pages',
@@ -398,7 +399,7 @@ describe('buildWikiTools', () => {
     ]);
     vi.mocked(c.updateWikiPage).mockResolvedValue({ id: 1, version: 4 });
     const out = JSON.parse(resultText(await tool(c, 'update_wiki_page').handler({ pageId: 1, version: 3, body: 'x', fileIds: [9] })));
-    expect(out).toMatchObject({ id: 1, version: 4, images: [{ fileId: 9, url: '/api/v1/wiki/pages/1/attachments/9/content' }] });
+    expect(out).toMatchObject({ pageId: 1, version: 4, images: [{ fileId: 9, url: '/api/v1/wiki/pages/1/attachments/9/content' }] });
     expect(out.images[0]).toStrictEqual({ fileId: 9, url: '/api/v1/wiki/pages/1/attachments/9/content' });
   });
 
@@ -612,5 +613,177 @@ describe('list_my_wiki_pages', () => {
 
   it('잘못된 view 는 거절한다', async () => {
     await expect(tool(mockClient(), 'list_my_wiki_pages').handler({ view: 'trash' })).rejects.toThrow();
+  });
+});
+
+// WP-2505: edit_wiki_page(찾아 바꾸기·섹션 교체) · 줄인 저장 응답 · 판 번호 판정
+describe('edit_wiki_page (WP-2505)', () => {
+  const page = (body: string, version = 5, extra: Record<string, unknown> = {}) => ({ id: 7, title: 'T', body, version, kind: 'NOTE', updatedAt: 't', ...extra });
+
+  it('현재 본문에 적용한 결과를 읽은 판 번호로 저장하고, 응답에 본문이 없다', async () => {
+    const c = mockClient();
+    const long = Array.from({ length: 3000 }, (_, i) => `줄 ${i}`).concat('계약 기간은 1년').join('\n');
+    vi.mocked(c.getWikiPage).mockResolvedValue(page(long));
+    vi.mocked(c.updateWikiPage).mockResolvedValue(page(long.replace('1년', '2년'), 6));
+    const out = JSON.parse(resultText(await tool(c, 'edit_wiki_page').handler({ pageId: 7, edits: [{ oldText: '계약 기간은 1년', newText: '계약 기간은 2년' }] })));
+    expect(vi.mocked(c.updateWikiPage).mock.calls[0]).toStrictEqual([7, { version: 5, body: long.replace('1년', '2년') }]);
+    expect(out).toStrictEqual({ pageId: 7, version: 6, changedLines: 1 });
+  });
+
+  it('찾지 못함·여러 번 나옴이면 저장하지 않는다(같은 호출의 다른 edit 도)', async () => {
+    const c = mockClient();
+    vi.mocked(c.getWikiPage).mockResolvedValue(page('가 나 가'));
+    await expect(
+      tool(c, 'edit_wiki_page').handler({ pageId: 7, edits: [{ oldText: '나', newText: 'N' }, { oldText: '가', newText: 'G' }] }),
+    ).rejects.toThrow('2번 나옵니다');
+    await expect(tool(c, 'edit_wiki_page').handler({ pageId: 7, edits: [{ oldText: '없음', newText: 'x' }] })).rejects.toThrow('찾지 못했습니다');
+    expect(c.updateWikiPage).not.toHaveBeenCalled();
+  });
+
+  it('결과가 원래와 같으면 저장하지 않고 changedLines 0 을 돌려준다', async () => {
+    const c = mockClient();
+    vi.mocked(c.getWikiPage).mockResolvedValue(page('abc'));
+    const out = JSON.parse(resultText(await tool(c, 'edit_wiki_page').handler({ pageId: 7, edits: [{ oldText: 'abc', newText: 'abc' }] })));
+    expect(out).toStrictEqual({ pageId: 7, version: 5, changedLines: 0 });
+    expect(c.updateWikiPage).not.toHaveBeenCalled();
+  });
+
+  it('섹션 교체를 저장한다', async () => {
+    const c = mockClient();
+    vi.mocked(c.getWikiPage).mockResolvedValue(page('## 일정\n- 1일\n## 비용\n- 3원'));
+    vi.mocked(c.updateWikiPage).mockResolvedValue(page('x', 6));
+    await tool(c, 'edit_wiki_page').handler({ pageId: 7, edits: [{ section: '## 일정', content: '## 일정\n- 12월 15일 오픈' }] });
+    expect(vi.mocked(c.updateWikiPage).mock.calls[0][1]).toStrictEqual({ version: 5, body: '## 일정\n- 12월 15일 오픈\n## 비용\n- 3원' });
+  });
+
+  it('혼자 고친 저장(응답 판 V+1)은 본문 표기가 달라도 mergedWithOthers·mergeDiff 가 없다 (5-1)', async () => {
+    const c = mockClient();
+    vi.mocked(c.getWikiPage).mockResolvedValue(page('* 하나\n* 둘'));
+    // 동기화 서버가 목록 기호를 - 로 다시 직렬화한 응답
+    vi.mocked(c.updateWikiPage).mockResolvedValue(page('- 하나\n- 셋', 6));
+    const out = JSON.parse(resultText(await tool(c, 'edit_wiki_page').handler({ pageId: 7, edits: [{ oldText: '둘', newText: '셋' }] })));
+    expect(out).not.toHaveProperty('mergedWithOthers');
+    expect(out).not.toHaveProperty('mergeDiff');
+  });
+
+  it('응답 판이 V+2 이상이면 mergedWithOthers·mergeDiff(남이 바꾼 줄)를 준다 (5)', async () => {
+    const c = mockClient();
+    vi.mocked(c.getWikiPage).mockResolvedValue(page('a\nb\nc\nd\ne'));
+    vi.mocked(c.updateWikiPage).mockResolvedValue(page('a\nB\nc\nd\nE', 7));
+    const out = JSON.parse(resultText(await tool(c, 'edit_wiki_page').handler({ pageId: 7, edits: [{ oldText: 'b', newText: 'B' }] })));
+    expect(out).toMatchObject({ pageId: 7, version: 7, mergedWithOthers: true });
+    expect(out.mergeDiff).toContain('+ E');
+    expect(out.mergeDiff).not.toContain('+ B');
+  });
+
+  it('version 이 현재 판과 다르면 baseChanged 만 알리고 현재 본문에 적용한다 (6)', async () => {
+    const c = mockClient();
+    vi.mocked(c.getWikiPage).mockResolvedValue(page('abc', 9));
+    vi.mocked(c.updateWikiPage).mockResolvedValue(page('abd', 10));
+    const out = JSON.parse(resultText(await tool(c, 'edit_wiki_page').handler({ pageId: 7, version: 2, edits: [{ oldText: 'abc', newText: 'abd' }] })));
+    expect(vi.mocked(c.updateWikiPage).mock.calls[0][1]).toStrictEqual({ version: 9, body: 'abd' });
+    expect(out).toMatchObject({ version: 10, baseChanged: true });
+  });
+
+  it('returnBody 면 페이지 상세를 함께 준다', async () => {
+    const c = mockClient();
+    vi.mocked(c.getWikiPage).mockResolvedValue(page('abc'));
+    vi.mocked(c.updateWikiPage).mockResolvedValue(page('abd', 6, { updatedBy: 9 }));
+    const out = JSON.parse(resultText(await tool(c, 'edit_wiki_page').handler({ pageId: 7, returnBody: true, edits: [{ oldText: 'abc', newText: 'abd' }] })));
+    expect(out).toMatchObject({ pageId: 7, version: 6, body: 'abd', title: 'T' });
+    expect(out).not.toHaveProperty('updatedBy');
+  });
+
+  it('HTML 노트는 오류로 거절하고 저장하지 않는다 (9)', async () => {
+    const c = mockClient();
+    vi.mocked(c.getWikiPage).mockResolvedValue(page('글자', 2, { kind: 'HTML' }));
+    await expect(tool(c, 'edit_wiki_page').handler({ pageId: 7, edits: [{ oldText: '글', newText: '말' }] })).rejects.toThrow('HTML 노트는 update_wiki_page 의 html 로 고친다');
+    expect(c.updateWikiPage).not.toHaveBeenCalled();
+  });
+
+  it('입력 검사: edits 는 1~50개, 한 edit 은 한 쌍만', async () => {
+    const c = mockClient();
+    const t = tool(c, 'edit_wiki_page');
+    await expect(t.handler({ pageId: 7, edits: [] })).rejects.toThrow();
+    await expect(t.handler({ pageId: 7, edits: Array.from({ length: 51 }, () => ({ oldText: 'a', newText: 'b' })) })).rejects.toThrow();
+    await expect(t.handler({ pageId: 7, edits: [{ oldText: 'a' }] })).rejects.toThrow('oldText 와 newText');
+    await expect(t.handler({ pageId: 7, edits: [{ section: 's' }] })).rejects.toThrow('section 과 content');
+    await expect(t.handler({ pageId: 7, edits: [{ oldText: 'a', newText: 'b', section: 's', content: 'c' }] })).rejects.toThrow('하나만');
+    await expect(t.handler({ pageId: 7, edits: [{}] })).rejects.toThrow('하나만');
+  });
+});
+
+describe('update_wiki_page 줄인 응답 (WP-2505)', () => {
+  it('기본 응답은 {pageId, version, changedLines} 만이고 본문이 없다 (7)', async () => {
+    const c = mockClient();
+    vi.mocked(c.getWikiPage).mockResolvedValue({ id: 1, body: 'a\nb', version: 3 });
+    vi.mocked(c.updateWikiPage).mockResolvedValue({ id: 1, body: 'a\nB', title: 'T', version: 4, updatedAt: 't' });
+    const out = JSON.parse(resultText(await tool(c, 'update_wiki_page').handler({ pageId: 1, version: 3, body: 'a\nB' })));
+    expect(out).toStrictEqual({ pageId: 1, version: 4, changedLines: 1 });
+  });
+
+  it('returnBody: true 면 지금처럼 본문이 온다', async () => {
+    const c = mockClient();
+    vi.mocked(c.getWikiPage).mockResolvedValue({ id: 1, body: 'a', version: 3 });
+    vi.mocked(c.updateWikiPage).mockResolvedValue({ id: 1, body: 'b', title: 'T', version: 4 });
+    const out = JSON.parse(resultText(await tool(c, 'update_wiki_page').handler({ pageId: 1, version: 3, body: 'b', returnBody: true })));
+    expect(out).toMatchObject({ pageId: 1, version: 4, body: 'b', title: 'T', changedLines: 1 });
+  });
+
+  it('version 을 준 저장에서 그사이 남의 저장이 있었으면(응답 판 > V+1) mergedWithOthers: true', async () => {
+    const c = mockClient();
+    vi.mocked(c.getWikiPage).mockResolvedValue({ id: 1, body: 'a\nb', version: 3 });
+    vi.mocked(c.updateWikiPage).mockResolvedValue({ id: 1, body: 'a\nB\nz', version: 6 });
+    const out = JSON.parse(resultText(await tool(c, 'update_wiki_page').handler({ pageId: 1, version: 3, body: 'a\nB' })));
+    expect(out).toMatchObject({ version: 6, mergedWithOthers: true });
+    expect(out.mergeDiff).toContain('+ z');
+  });
+
+  it('제목만 고치면 changedLines 도 현재 본문 읽기도 없다', async () => {
+    const c = mockClient();
+    vi.mocked(c.updateWikiPage).mockResolvedValue({ id: 1, version: 4 });
+    const out = JSON.parse(resultText(await tool(c, 'update_wiki_page').handler({ pageId: 1, version: 3, title: '제목' })));
+    expect(out).toStrictEqual({ pageId: 1, version: 4 });
+    expect(c.getWikiPage).not.toHaveBeenCalled();
+  });
+
+  it('현재 본문을 못 읽어도 저장은 하고 changedLines 만 빠진다', async () => {
+    const c = mockClient();
+    vi.mocked(c.getWikiPage).mockRejectedValue(new Error('x'));
+    vi.mocked(c.updateWikiPage).mockResolvedValue({ id: 1, body: 'b', version: 4 });
+    const out = JSON.parse(resultText(await tool(c, 'update_wiki_page').handler({ pageId: 1, version: 3, body: 'b' })));
+    expect(out).toStrictEqual({ pageId: 1, version: 4 });
+  });
+
+  it('HTML 문서 저장도 본문 없는 줄인 응답이다', async () => {
+    const c = mockClient();
+    vi.mocked(c.saveWikiHtml).mockResolvedValue({ id: 8, version: 3, body: '글자', html: '<p>글자</p>' });
+    const out = JSON.parse(resultText(await tool(c, 'update_wiki_page').handler({ pageId: 8, version: 2, html: '<p>글자</p>' })));
+    expect(out).toStrictEqual({ pageId: 8, version: 3 });
+  });
+});
+
+describe('리뷰 반영 — update_wiki_page 기준 판·읽기 (WP-2505)', () => {
+  it('changedLines 용 읽기는 병합 기준을 남기지 않는다(base:false)', async () => {
+    const c = mockClient();
+    vi.mocked(c.getWikiPage).mockResolvedValue({ id: 1, body: 'a', version: 3 });
+    vi.mocked(c.updateWikiPage).mockResolvedValue({ id: 1, body: 'b', version: 4 });
+    await tool(c, 'update_wiki_page').handler({ pageId: 1, version: 3, body: 'b' });
+    expect(vi.mocked(c.getWikiPage).mock.calls[0]).toStrictEqual([1, { base: false }]);
+  });
+
+  it('읽은 판이 보낸 기준 판 V 와 다르면(남의 수정이 섞였다) changedLines·mergeDiff 를 빼고 mergedWithOthers 만 알린다', async () => {
+    const c = mockClient();
+    vi.mocked(c.getWikiPage).mockResolvedValue({ id: 1, body: 'a\nb\nX', version: 5 });
+    vi.mocked(c.updateWikiPage).mockResolvedValue({ id: 1, body: 'a\nB\nX', version: 6 });
+    const out = JSON.parse(resultText(await tool(c, 'update_wiki_page').handler({ pageId: 1, version: 3, body: 'a\nB' })));
+    expect(out).toStrictEqual({ pageId: 1, version: 6, mergedWithOthers: true });
+  });
+
+  it('edit_wiki_page 변경 없음 응답도 같은 모양이고 returnBody 를 따른다', async () => {
+    const c = mockClient();
+    vi.mocked(c.getWikiPage).mockResolvedValue({ id: 7, title: 'T', body: 'abc', version: 5, kind: 'NOTE', url: 'https://x/7' });
+    const out = JSON.parse(resultText(await tool(c, 'edit_wiki_page').handler({ pageId: 7, version: 4, edits: [{ oldText: 'abc', newText: 'abc' }] })));
+    expect(out).toStrictEqual({ pageId: 7, version: 5, url: 'https://x/7', changedLines: 0, baseChanged: true });
   });
 });

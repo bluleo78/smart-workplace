@@ -6,6 +6,7 @@ import { z } from 'zod';
 import { nullAsOmitted } from './tool-definitions.js';
 import { cursorPageView, dropEmpty, omitKeys, truncatedView } from './compact.js';
 import { htmlToText } from './html-text.js';
+import { applyWikiEdits, buildMergeDiff, countChangedLines } from './wiki-edit.js';
 import { toSeoulIso } from './issue-view.js';
 import type { SharedTool } from './mcp-tool.js';
 import type { WikiClaimedAttachment, WikiPageRow, WikiPageRowBase, WikiToolClient } from './tool-client.js';
@@ -100,6 +101,40 @@ export const updateWikiPageInput = z.object({
   html: z.string().optional(),
   // WP-424: upload_file 로 스테이징한 파일 — 저장 전에 이 페이지 첨부로 묶고, 응답 files(이미지는 images 에도)의 url 을 본문에 쓴다(WP-1545).
   fileIds: z.array(z.number().int().positive()).max(10).optional(),
+  // WP-2505: 저장 응답은 {pageId, version, changedLines…} 만 준다 — 본문까지 돌려받으려면 true(토큰 절감).
+  returnBody: z.boolean().optional(),
+});
+
+/** edit_wiki_page 의 edits 상한(WP-2498 「내가 정한 것」). */
+export const EDIT_WIKI_PAGE_MAX_EDITS = 50;
+/**
+ * edit_wiki_page 의 edit 한 개 — 찾아 바꾸기(oldText+newText) 또는 섹션 교체(section+content) 중 하나만. 두 모양을 z.union 으로 두면 외부 MCP 클라이언트가
+ * 싫어하는 anyOf 가 되고 정의 크기도 커져, 선택 칸 네 개를 한 객체에 두고 한 쌍만 채웠는지 검사한다.
+ */
+const wikiEditItem = z
+  .object({
+    oldText: z.string().optional(),
+    newText: z.string().optional(),
+    section: z.string().optional(),
+    content: z.string().optional(),
+  })
+  .superRefine((e, ctx) => {
+    const replace = e.oldText !== undefined || e.newText !== undefined;
+    const section = e.section !== undefined || e.content !== undefined;
+    if (replace === section) {
+      ctx.addIssue({ code: 'custom', message: '한 edit 은 {oldText,newText} 또는 {section,content} 중 하나만 채웁니다.' });
+    } else if (replace && (e.oldText === undefined || e.newText === undefined)) {
+      ctx.addIssue({ code: 'custom', message: 'oldText 와 newText 를 함께 넣습니다.' });
+    } else if (section && (e.section === undefined || e.content === undefined)) {
+      ctx.addIssue({ code: 'custom', message: 'section 과 content 를 함께 넣습니다.' });
+    }
+  });
+// version 은 선택 — 현재 판과 다르면 응답에 baseChanged 만 알린다(적용은 늘 현재 본문 기준이라 기준본 만료와 무관).
+export const editWikiPageInput = z.object({
+  pageId: z.number().int().positive(),
+  version: z.number().int().min(1).optional(),
+  edits: z.array(wikiEditItem).min(1).max(EDIT_WIKI_PAGE_MAX_EDITS),
+  returnBody: z.boolean().optional(),
 });
 
 // parentId 는 생략이 아닌 명시(null=최상위)로 받는다 — 생략을 루트로 해석하면 위치만 바꾸려던 호출이 페이지를 루트로 끌어올린다.
@@ -252,6 +287,49 @@ export function toWikiPageView(page: Record<string, unknown>, opts: { includeSou
 }
 
 type Raw = Record<string, unknown>;
+
+/** 현재 본문(마크다운)을 읽는다 — 못 읽거나 본문이 글이 아니면 undefined. */
+async function readBodyOrUndefined(client: WikiToolClient, pageId: number, wantVersion: number): Promise<string | undefined> {
+  try {
+    // 병합 기준 행을 남기지 않는 읽기(base:false) — changedLines 계산용 읽기가 서버 3-way 병합 기준을 어지럽히지 않게.
+    const page = (await client.getWikiPage(pageId, { base: false })) as Raw;
+    // 읽은 판이 호출자가 보낸 기준 판 V 일 때만 쓴다 — 아니면 그 사이 남의 수정이 「내 수정」으로 섞여 차이가 틀어진다.
+    return typeof page.body === 'string' && page.version === wantVersion ? page.body : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * 저장 응답 → 줄인 LLM 뷰(WP-2505): {pageId, version, url?, changedLines?} 만. 본문은 returnBody 일 때만.
+ * url 은 서버 응답에 있을 때만 싣는다(MCP 는 주소를 만들지 않는다 — 노트 상세 응답에는 아직 url 이 없다).
+ * 남의 수정이 섞였는지는 본문이 아니라 **판 번호**로 정한다 — 기준 판 V 에서 저장하면 응답 판은 V+1 이고, 그보다 크면 그사이 남의 저장이 있었다
+ * (본문 비교는 동기화 서버가 블록으로 다시 직렬화한 표기 차이 때문에 혼자 고쳐도 거의 매번 달라진다).
+ * baseVersion 을 모르면(update_wiki_page 에 version 이 없을 수 없지만 방어) 판정하지 않는다.
+ */
+function savedView(
+  saved: Raw,
+  opts: { baseVersion?: number; original?: string; submitted?: string; changedLines?: number; returnBody?: boolean; baseChanged?: boolean },
+) {
+  const version = saved.version as number;
+  const merged = opts.baseVersion !== undefined && typeof version === 'number' && version > opts.baseVersion + 1;
+  const savedBody = typeof saved.body === 'string' ? saved.body : undefined;
+  const mergeDiff = merged && opts.original !== undefined && opts.submitted !== undefined && savedBody !== undefined ? buildMergeDiff(opts.original, opts.submitted, savedBody) : undefined;
+  return {
+    // returnBody 면 지금처럼 페이지 상세 전체(본문 포함)를 먼저 깔고, 아래 줄인 필드가 덮는다.
+    ...(opts.returnBody && toWikiPageView(saved)),
+    pageId: saved.id,
+    version,
+    ...(typeof saved.url === 'string' && { url: saved.url }),
+    ...(opts.changedLines !== undefined && { changedLines: opts.changedLines }),
+    ...(opts.baseChanged && { baseChanged: true }),
+    ...(merged && { mergedWithOthers: true }),
+    ...(mergeDiff ? { mergeDiff } : {}),
+  };
+}
+
+/** HTML 문서(kind HTML) 노트에 부분 읽기·수정을 쓸 때의 오류 — 첫 판은 HTML 문서를 지원하지 않는다(WP-2498). */
+export const HTML_PAGE_EDIT_ERROR = 'HTML 노트는 update_wiki_page 의 html 로 고친다 — 부분 수정·부분 읽기는 노트(마크다운)만 됩니다.';
 
 /** 서버 Person{id,name} 목록 → 이름 목록. 숫자 사용자 ID(id)는 내보내지 않는다(#833) — 이름이 없으면 그 사람은 뺀다. */
 function personNames(people: unknown): string[] {
@@ -446,28 +524,74 @@ export function buildWikiTools(client: WikiToolClient): SharedTool[] {
       // 본문 전체 대체(3-way 병합). AI 적용은 매번 이전 판 스냅샷을 남기고, 기준본이 만료되면 409 라 멱등으로 보지 않는다.
       hints: { destructive: true, idempotent: false },
       description:
-        'Saves a wiki page title and/or body; omitted fields stay. body replaces the whole Markdown document: ' +
-        'for a partial edit send it all, copying untouched blocks and HTML byte-for-byte from get_wiki_page (no rewording; ' +
-        'see its bodyFormat). version: from ' +
+        'Saves a wiki page title and/or body; omitted fields stay. body replaces the whole Markdown document ' +
+        '(for a few spots use edit_wiki_page): send it all, copying untouched blocks and HTML byte-for-byte from get_wiki_page (no rewording; ' +
+        'see its bodyFormat). Returns {version,changedLines} (+mergedWithOthers/mergeDiff if others saved meanwhile); returnBody:true for the page. version: from ' +
         "get_wiki_page or the last save; others' later edits merge in (this request wins on overlap). 409: version unusable (over 1h " +
         'old, unknown or newer): re-read and reapply. fileIds: files staged by upload_file; put each result url in body: ' +
         'images ![alt](url), others [file name](url) (files[].isImage).' +
         LINK_RULE_WIKI,
       inputSchema: updateWikiPageInput,
       async handler(args) {
-        const { pageId, fileIds, html, ...body } = updateWikiPageInput.parse(args);
+        const { pageId, fileIds, html, returnBody, ...body } = updateWikiPageInput.parse(args);
         // WP-1307: HTML 문서는 원본을 통째로 바꾼다 — 마크다운 본문·이미지 첨부와 섞지 않는다.
         if (html !== undefined) {
           if (body.body !== undefined || fileIds?.length) {
             throw new Error('html 은 body·fileIds 와 함께 줄 수 없습니다. HTML 문서는 html 하나로 원본 전체를 바꿉니다.');
           }
-          return JSON.stringify(toWikiPageView((await client.saveWikiHtml(pageId, { version: body.version, ...(body.title !== undefined && { title: body.title }), html })) as Record<string, unknown>));
+          const savedHtml = (await client.saveWikiHtml(pageId, { version: body.version, ...(body.title !== undefined && { title: body.title }), html })) as Raw;
+          return JSON.stringify(savedView(savedHtml, { returnBody }));
         }
         // WP-424: 첨부는 본문 저장 전에 묶는다 — 본문 저장이 참조된 첨부를 영구화하므로 순서가 바뀌면 첨부가 만료로 지워진다.
         // 클레임이 실패하면(만료·크기 초과 등) 본문을 저장하지 않고 오류를 그대로 전한다.
-        const claimed = fileIds?.length ? await client.claimWikiImages(pageId, fileIds) : undefined;
-        const saved = toWikiPageView((await client.updateWikiPage(pageId, body)) as Record<string, unknown>);
-        return JSON.stringify(claimed ? { ...saved, ...toClaimedAttachmentsView(claimed) } : saved);
+        // 본문 읽기(changedLines 용)는 부작용이 없어 첨부 묶기와 동시에 한다 — 읽기 실패는 undefined 라 저장을 막지 않는다.
+        const [claimed, original] = await Promise.all([
+          fileIds?.length ? client.claimWikiImages(pageId, fileIds) : undefined,
+          body.body === undefined || body.version === undefined ? undefined : readBodyOrUndefined(client, pageId, body.version),
+        ]);
+        const saved = (await client.updateWikiPage(pageId, body)) as Raw;
+        const view = savedView(saved, {
+          baseVersion: body.version,
+          original,
+          submitted: body.body,
+          changedLines: original !== undefined && body.body !== undefined ? countChangedLines(original, body.body) : undefined,
+          returnBody,
+        });
+        return JSON.stringify(claimed ? { ...view, ...toClaimedAttachmentsView(claimed) } : view);
+      },
+    },
+    {
+      name: 'edit_wiki_page',
+      app: 'wiki',
+      kind: 'write',
+      // 같은 edits 를 다시 보내면 oldText 가 이미 바뀌어 찾지 못함 오류가 나므로 멱등은 아니다. 본문을 덮어쓰지는 않고 바꿀 글만 바꾼다.
+      hints: { destructive: true, idempotent: false },
+      description:
+        'Edits part of a wiki page: for one spot prefer this to update_wiki_page (no whole body sent or returned). ' +
+        'edits (max 50) apply in order to the current body, all-or-nothing: {oldText,newText} must match exactly once ' +
+        '(else add context); {section:"## Title",content} replaces that heading through the next same-or-higher heading. ' +
+        'Returns {version,changedLines}; mergedWithOthers+mergeDiff if others saved meanwhile; baseChanged if version differs; ' +
+        'returnBody:true for the page. Notes only (HTML docs: update_wiki_page html).' +
+        LINK_RULE_WIKI,
+      inputSchema: editWikiPageInput,
+      async handler(args) {
+        const { pageId, version, edits, returnBody } = editWikiPageInput.parse(args);
+        const page = (await client.getWikiPage(pageId)) as Raw;
+        if (page.kind === 'HTML') throw new Error(HTML_PAGE_EDIT_ERROR);
+        if (typeof page.body !== 'string') throw new Error('노트 본문을 읽지 못했습니다 — 잠시 뒤 다시 시도하세요. 저장하지 않았습니다.');
+        const original = page.body;
+        const readVersion = page.version as number;
+        const baseChanged = version !== undefined && version !== readVersion;
+        const submitted = applyWikiEdits(original, edits as Parameters<typeof applyWikiEdits>[1]) /* superRefine 이 한 쌍만 채워짐을 보장한다 — zod transform 은 JSON 스키마가 되지 않아 캐스트로 좁힌다 */;
+        // 결과가 같으면 저장하지 않는다 — 판을 올리지 않고 changedLines 0 으로 알린다.
+        if (submitted === original) {
+          return JSON.stringify(savedView(page, { changedLines: 0, returnBody, baseChanged }));
+        }
+        // 현재 본문에 적용한 결과를 읽은 판 번호로 기존 저장(3-way 병합)에 넘긴다 — 그사이 들어온 다른 곳 수정은 서버가 합친다.
+        const saved = (await client.updateWikiPage(pageId, { version: readVersion, body: submitted })) as Raw;
+        return JSON.stringify(
+          savedView(saved, { baseVersion: readVersion, original, submitted, changedLines: countChangedLines(original, submitted), returnBody, baseChanged }),
+        );
       },
     },
     {
