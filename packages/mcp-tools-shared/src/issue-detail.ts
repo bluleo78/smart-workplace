@@ -38,6 +38,9 @@ export const ISSUE_DETAIL_COMMENT_LIMIT = 30;
  */
 export const ISSUE_DETAIL_COMMENT_HARD_LIMIT = 200;
 
+/** get_issue_detail 의 initiative.epics 에 싣는 에픽 수 상한(WP-2512 리뷰) — 넘으면 앞에서부터 이만큼만 싣고 epicsOmitted 로 나머지 수를 알린다. */
+export const INITIATIVE_EPIC_LIMIT = 50;
+
 /**
  * 의존성 링크 요약 — 백엔드 IssueLinkSummary(number,title,status,type,projectKey,hidden) 중 LLM 필요분만. 이슈는 어디서나 issueKey 로 가리킨다(WP-353).
  * WP-2508: 다른 프로젝트 이슈와도 걸 수 있고, 읽을 수 없는 상대는 키·제목 없이 상태만 담긴 {hidden:true, status} 로 온다.
@@ -400,9 +403,11 @@ export function toDevelopmentView(dev: Raw | null | undefined): { development?: 
 /**
  * GET .../initiative-summary 응답 → get_issue_detail 의 `initiative` 뷰(WP-2512).
  * 진행은 {total, done}(done 은 완료·취소 — 서버 childDone 과 같다), status 는 사람이 읽는 statusName(없으면 상태 코드). null 날짜·0 인 hiddenEpicCount 는 키를 뺀다.
- * 볼 수 없는 에픽은 epics 에 없고 hiddenEpicCount 로만 알린다.
+ * 볼 수 없는 에픽은 epics 에 없고 hiddenEpicCount 로만 알린다 — 전체 progress·openCount·기간은 볼 수 없는 에픽까지 넣은 값이다.
  */
 export function toInitiativeView(s: InitiativeSummaryApi): Raw {
+  // 에픽이 아주 많아도 응답이 커지지 않게 앞 INITIATIVE_EPIC_LIMIT 개만 싣고, 나머지 수는 epicsOmitted 로 알린다(WP-2512 리뷰).
+  const epicsOmitted = s.epics.length - INITIATIVE_EPIC_LIMIT;
   return {
     epicCount: s.epicCount,
     ...(s.hiddenEpicCount > 0 && { hiddenEpicCount: s.hiddenEpicCount }),
@@ -410,7 +415,7 @@ export function toInitiativeView(s: InitiativeSummaryApi): Raw {
     openCount: s.openCount,
     ...(s.startDate && { startDate: s.startDate }),
     ...(s.dueDate && { dueDate: s.dueDate }),
-    epics: s.epics.map((e) => ({
+    epics: s.epics.slice(0, INITIATIVE_EPIC_LIMIT).map((e) => ({
       key: e.key,
       title: e.title,
       status: e.statusName ?? e.status,
@@ -419,5 +424,6 @@ export function toInitiativeView(s: InitiativeSummaryApi): Raw {
       progress: { total: e.childTotal, done: e.childDone },
       openCount: e.openCount,
     })),
+    ...(epicsOmitted > 0 && { epicsOmitted }),
   };
 }
