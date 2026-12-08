@@ -2,7 +2,7 @@ import { ChevronDown, ChevronRight, Folder } from 'lucide-react'
 import { type ReactNode, useMemo, useState } from 'react'
 import { Link } from 'react-router-dom'
 
-import { useHoverExpand, useMailDragActive, useMailDropTarget } from '@/components/mail/MailDnd'
+import { useHoverExpand, useMailDragActive, useMailDroppedFolderId, useMailDropTarget } from '@/components/mail/MailDnd'
 import {
   buildMailFolderTree,
   folderAncestorIds,
@@ -65,7 +65,14 @@ export function MailFolderTree({
   // 끌다가 hover 로 펼친 메일함 — 저장하지 않는 임시 펼침. 끌기가 끝나면(놓기·취소) 비워 원래 접힘으로 돌아간다.
   const [hoverOpened, setHoverOpened] = useState<ReadonlySet<number>>(() => new Set())
   const dragActive = useMailDragActive()
-  if (!dragActive && hoverOpened.size > 0) setHoverOpened(new Set())
+  // 끝난 뒤: 허용된 놓기였다면 대상 메일함의 조상은 펼친 채 둔다(방금 옮긴 메일함이 사이드바에서 사라지지 않게). 나머지는 비워 원복.
+  // 이미 그 집합이면 갱신하지 않아 렌더 중 setState 가 반복되지 않는다.
+  const droppedFolderId = useMailDroppedFolderId()
+  if (!dragActive && hoverOpened.size > 0) {
+    const keepIds = droppedFolderId == null ? [] : folderAncestorIds(folders, droppedFolderId)
+    const keep = new Set([...hoverOpened].filter((id) => keepIds.includes(id)))
+    if (keep.size !== hoverOpened.size) setHoverOpened(keep)
+  }
   // 화면에 그릴 접힘 = 저장된 접힘 - 임시 펼침. 저장값(collapsed)은 건드리지 않는다.
   const shownCollapsed = useMemo(() => {
     if (hoverOpened.size === 0) return collapsed
@@ -78,6 +85,13 @@ export function MailFolderTree({
   if (tree.length === 0) return null
 
   const toggle = (id: number) => {
+    // 임시 펼침으로 보이는 메일함을 누르면 사용자가 보는 상태(펼침)의 반대, 즉 접기다 — 임시 펼침만 거두고 저장된 접힘은 그대로 둔다.
+    if (hoverOpened.has(id)) {
+      const rest = new Set(hoverOpened)
+      rest.delete(id)
+      setHoverOpened(rest)
+      return
+    }
     const next = new Set(collapsed)
     if (next.has(id)) next.delete(id)
     else next.add(id)

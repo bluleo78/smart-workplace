@@ -23,6 +23,7 @@ import {
   type MailDropState,
   mailDropState,
 } from '@/lib/mailDnd'
+import { bulkOverLimit } from '@/lib/mailSelection'
 import type { MailView } from '@/lib/mailView'
 import { cn } from '@/lib/utils'
 import type { MailMoveTarget, MailServerFolder } from '@/types/mailFolder'
@@ -76,6 +77,8 @@ type MailDndState = {
   registered: Registered | null
   /** 진행 중인 끌기 묶음(없으면 null). */
   active: MailActiveDrag | null
+  /** 방금 끝난 끌기에서 실제 이동이 시작된 내 메일함 id(허용된 놓기가 아니거나 다음 끌기가 시작되면 null) — 사이드바가 그 조상을 펼친 채 두는 데 쓴다. */
+  droppedFolderId: number | null
   setRegistered: (r: Registered | null) => void
   fnsRef: MutableRefObject<SourceFns | null>
 }
@@ -83,6 +86,7 @@ type MailDndState = {
 const MailDndCtx = createContext<MailDndState>({
   registered: null,
   active: null,
+  droppedFolderId: null,
   setRegistered: () => {},
   fnsRef: { current: null },
 })
@@ -90,6 +94,7 @@ const MailDndCtx = createContext<MailDndState>({
 export function MailDndProvider({ children }: { children: ReactNode }) {
   const [active, setActive] = useState<MailActiveDrag | null>(null)
   const [registered, setRegistered] = useState<Registered | null>(null)
+  const [droppedFolderId, setDroppedFolderId] = useState<number | null>(null)
   const fnsRef = useRef<SourceFns | null>(null)
   const sensors = useSensors(useSensor(MailPointerSensor, POINTER_OPTIONS))
   // 스크린리더 안내는 한국어(dnd-kit 기본은 영어 + 원시 id). 포커스 복원은 끈다 — 옮긴 행은 곧 목록에서 빠진다.
@@ -109,7 +114,11 @@ export function MailDndProvider({ children }: { children: ReactNode }) {
         // eslint-disable-next-line react-hooks/refs -- 이벤트 시점에만 읽는 getter
         (overData) => {
           const reg = registeredRef.current
-          return reg != null && isMailDropData(overData) && mailDropState(true, overData.target, reg.view, reg.folders) === 'allowed'
+          // 묶음이 100통 상한을 넘으면 놓기 처리(MailInboxPage onDrop)가 아무것도 옮기지 않으므로 낭독도 「옮기지 않았습니다」다.
+          const size = bundleRef.current?.length ?? 0
+          return (
+            reg != null && !bulkOverLimit(size) && isMailDropData(overData) && mailDropState(true, overData.target, reg.view, reg.folders) === 'allowed'
+          )
         },
       ),
       restoreFocus: false,
@@ -130,6 +139,7 @@ export function MailDndProvider({ children }: { children: ReactNode }) {
     const lead = e.active.data.current as MailDragItem | undefined
     const fns = fnsRef.current
     bundleRef.current = null
+    setDroppedFolderId(null)
     if (lead && fns) {
       const items = fns.resolveItems(lead)
       bundleRef.current = items
@@ -148,9 +158,11 @@ export function MailDndProvider({ children }: { children: ReactNode }) {
     if (!drag || !fns || !registered || !isMailDropData(dst)) return
     if (mailDropState(true, dst.target, registered.view, registered.folders) !== 'allowed') return
     fns.onDrop(drag.map((i) => i.id), dst.target)
+    // 상한 초과는 onDrop 이 거절하므로 임시 펼침을 유지할 이유가 없다 — 실제 이동이 시작된 놓기만 대상 메일함을 알린다.
+    if (dst.target.kind === 'FOLDER' && !bulkOverLimit(drag.length)) setDroppedFolderId(dst.target.folderId ?? null)
   }
 
-  const value = useMemo(() => ({ registered, active, setRegistered, fnsRef }), [registered, active])
+  const value = useMemo(() => ({ registered, active, droppedFolderId, setRegistered, fnsRef }), [registered, active, droppedFolderId])
 
   return (
     <MailDndCtx.Provider value={value}>
@@ -237,6 +249,12 @@ export function useMailRowDrag(item: MailDragItem) {
     // 끄는 동안 행이 포인터를 받지 않게 해 hover 단추가 어지럽히지 않게 하고, 끄는 묶음 전체는 흐리게.
     dragClass: cn(active != null && 'pointer-events-none', dragged && 'opacity-40'),
   }
+}
+
+/** 방금 끝난 끌기에서 이동이 시작된 내 메일함 id — 사이드바가 임시 펼침을 거기까지 유지하는 데 쓴다. */
+// eslint-disable-next-line react-refresh/only-export-components -- 훅은 이 provider 와 한 쌍이라 같은 파일에 둔다(MailComposeContext 와 같은 방식)
+export function useMailDroppedFolderId(): number | null {
+  return useContext(MailDndCtx).droppedFolderId
 }
 
 /** 지금 끄는 중인가 — 사이드바가 놓을 수 없는 항목을 흐리게 하는 데 쓴다. */
