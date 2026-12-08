@@ -366,6 +366,10 @@ export function createSharedToolClient(http: HttpLike): SharedToolClient {
         return null;
       }
     },
+    async getInitiativeSummary(issueKey) {
+      // WP-2512: 이니셔티브에 담긴 에픽 요약 — 서버 응답을 그대로 돌려준다(뷰 변환은 issue-detail).
+      return (await http.get(`${issue(issueKey)}/initiative-summary`)).data;
+    },
     async updateIssueFields(issueKey, values) {
       return (await http.put(`${issue(issueKey)}/fields`, { values })).data;
     },

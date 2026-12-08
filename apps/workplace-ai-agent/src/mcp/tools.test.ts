@@ -64,6 +64,7 @@ function sharedMock(): MockedShared {
     getIssueWatchers: vi.fn().mockResolvedValue([]),
     getIssueDriveLinks: vi.fn().mockResolvedValue([]),
     getIssueDevelopment: vi.fn().mockResolvedValue(null),
+    getInitiativeSummary: vi.fn().mockRejectedValue(new Error('not initiative')),
     updateIssueFields: vi.fn().mockResolvedValue({}),
     addIssueDriveLink: vi.fn().mockResolvedValue(undefined),
     claimIssueAttachments: vi.fn().mockResolvedValue([]),

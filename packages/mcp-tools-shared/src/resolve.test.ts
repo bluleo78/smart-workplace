@@ -82,6 +82,11 @@ describe('resolveTypeId', () => {
     await expect(resolveTypeId(client(), 'WP', '버그')).resolves.toBe(2);
     await expect(resolveTypeId(client(), 'WP', ' bug ')).resolves.toBe(2);
   });
+  it('이니셔티브 유형은 화면 이름·소문자 코드로 찾는다(WP-2512)', async () => {
+    const c = { getProjectTypes: vi.fn().mockResolvedValue([{ id: 1, name: 'TASK' }, { id: 9, name: 'INITIATIVE' }]) };
+    await expect(resolveTypeId(c, 'WP', '이니셔티브')).resolves.toBe(9);
+    await expect(resolveTypeId(c, 'WP', 'initiative')).resolves.toBe(9);
+  });
   it('사용자 유형은 대소문자까지 정확히 — 프로토타입 키 같은 값도 목록 오류로', async () => {
     const c = { getProjectTypes: vi.fn().mockResolvedValue([{ id: 1, name: 'TASK' }, { id: 7, name: 'Design' }]) };
     await expect(resolveTypeId(c, 'WP', 'design')).rejects.toThrow('사용 가능: TASK, Design');

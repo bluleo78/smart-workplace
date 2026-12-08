@@ -304,6 +304,11 @@ export interface IssueToolClient
    * 404·조회 실패는 null — 개발 정보는 부가 정보라 상세 조회를 막지 않는다.
    */
   getIssueDevelopment(issueKey: string): Promise<Record<string, unknown> | null>;
+  /**
+   * GET .../initiative-summary — 이니셔티브에 담긴 에픽 요약(WP-2512, InitiativeSummaryResponse raw).
+   * get_issue_detail 이 INITIATIVE 일 때만 부른다. 실패는 호출 쪽이 흡수한다.
+   */
+  getInitiativeSummary(issueKey: string): Promise<InitiativeSummaryApi>;
   /** PUT .../fields — 준 필드만 바꾼다(value null = 비우기). 응답은 갱신된 상세(WP-356). */
   updateIssueFields(issueKey: string, values: { defId: number; value: unknown }[]): Promise<unknown>;
   /** POST .../drive-links — 이미 연결돼 있으면 서버가 무시한다(멱등). 드라이브 스페이스 VIEWER 이상 필요(WP-356). */
@@ -1441,4 +1446,32 @@ export interface WorkflowToolClient {
   readStagedTextFile(fileId: number): Promise<{ name: string; content: string }>;
   /** POST /workflows/{id}/publish — expectedDraftUpdatedAt 을 주면 그사이 초안이 바뀐 경우 409 WORKFLOW_DRAFT_CONFLICT. */
   publishWorkflow(workflowId: number, expectedDraftUpdatedAt?: string): Promise<{ versionNo: number; runningRunsOnOlderVersions: number }>;
+}
+
+/** 이니셔티브 에픽 요약 한 줄(서버 InitiativeSummaryResponse.EpicRow 그대로, WP-2512). */
+export interface InitiativeEpicApi {
+  key: string;
+  projectKey: string;
+  number: number;
+  title: string;
+  status: string;
+  statusName: string;
+  statusColor: string | null;
+  startDate: string | null;
+  dueDate: string | null;
+  childTotal: number;
+  childDone: number;
+  openCount: number;
+}
+
+/** GET .../initiative-summary 응답(서버 DTO 그대로, WP-2512). */
+export interface InitiativeSummaryApi {
+  epicCount: number;
+  hiddenEpicCount: number;
+  childTotal: number;
+  childDone: number;
+  openCount: number;
+  startDate: string | null;
+  dueDate: string | null;
+  epics: InitiativeEpicApi[];
 }

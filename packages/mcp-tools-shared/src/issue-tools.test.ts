@@ -74,6 +74,7 @@ function mockClient(): IssueToolClient {
     getIssueWatchers: vi.fn().mockResolvedValue([]),
     getIssueDriveLinks: vi.fn().mockResolvedValue([]),
     getIssueDevelopment: vi.fn().mockResolvedValue(null),
+    getInitiativeSummary: vi.fn().mockRejectedValue(new Error('not initiative')),
     getIssueChatThreadId: vi.fn().mockResolvedValue(55),
     getIssueChatThread: vi.fn().mockResolvedValue({ threadId: 55, members: [] }),
     addIssueChatMessage: vi.fn().mockResolvedValue(undefined),
@@ -510,6 +511,57 @@ describe('buildSharedIssueTools', () => {
     const out = await detailOut(c);
     expect(out.issueKey).toBe('WP-12');
     expect(out).not.toHaveProperty('development');
+  });
+
+  describe('WP-2512: 이니셔티브 담긴 에픽 요약', () => {
+    const epicRow = (n: number) => ({
+      key: `CLA-${2804 + n}`, projectKey: 'CLA', number: 2804 + n, title: `에픽 ${n}`, status: 'IN_PROGRESS', statusName: '진행 중', statusColor: '#fff',
+      startDate: n === 1 ? '2026-12-01' : null, dueDate: null, childTotal: 5, childDone: 2, openCount: 3,
+    });
+    const summary = (over: Record<string, unknown> = {}) => ({
+      epicCount: 3, hiddenEpicCount: 1, childTotal: 10, childDone: 4, openCount: 6, startDate: '2026-12-01', dueDate: '2027-01-31', epics: [epicRow(1), epicRow(2)], ...over,
+    });
+    const initOut = async (c: ReturnType<typeof mockClient>, type: string) => {
+      vi.mocked(c.getIssueDetail).mockResolvedValue({ issueKey: 'WP-12', summary: { title: 'T', type: { name: type } }, comments: [] });
+      return JSON.parse(resultText(await buildSharedIssueTools(c).find((t) => t.name === 'get_issue_detail')!.handler({ issueKey: 'WP-12' })));
+    };
+
+    it('INITIATIVE 면 initiative 뷰를 싣는다', async () => {
+      const c = mockClient();
+      vi.mocked(c.getInitiativeSummary).mockResolvedValue(summary());
+      const out = await initOut(c, 'INITIATIVE');
+      expect(out.initiative).toEqual({
+        epicCount: 3, hiddenEpicCount: 1, progress: { total: 10, done: 4 }, openCount: 6, startDate: '2026-12-01', dueDate: '2027-01-31',
+        epics: [
+          { key: 'CLA-2805', title: '에픽 1', status: '진행 중', startDate: '2026-12-01', progress: { total: 5, done: 2 }, openCount: 3 },
+          { key: 'CLA-2806', title: '에픽 2', status: '진행 중', progress: { total: 5, done: 2 }, openCount: 3 },
+        ],
+      });
+    });
+
+    it('볼 수 없는 에픽만이면 epics 빈 배열 + hiddenEpicCount', async () => {
+      const c = mockClient();
+      vi.mocked(c.getInitiativeSummary).mockResolvedValue(summary({ epicCount: 2, hiddenEpicCount: 2, epics: [], startDate: null, dueDate: null }));
+      const out = await initOut(c, 'INITIATIVE');
+      expect(out.initiative.epics).toEqual([]);
+      expect(out.initiative.hiddenEpicCount).toBe(2);
+      expect(out.initiative).not.toHaveProperty('startDate');
+    });
+
+    it('요약이 reject 돼도 상세는 성공하고 initiative 만 없다', async () => {
+      const c = mockClient();
+      vi.mocked(c.getInitiativeSummary).mockRejectedValue(new Error('boom'));
+      const out = await initOut(c, 'INITIATIVE');
+      expect(out.issueKey).toBe('WP-12');
+      expect(out).not.toHaveProperty('initiative');
+    });
+
+    it('TASK 는 요약을 부르지 않는다', async () => {
+      const c = mockClient();
+      const out = await initOut(c, 'TASK');
+      expect(c.getInitiativeSummary).not.toHaveBeenCalled();
+      expect(out).not.toHaveProperty('initiative');
+    });
   });
 
   it('WP-356: create_issue 는 labels·milestone·cycles 이름을 id 로 바꿔 생성 요청 한 번에 싣는다', async () => {
@@ -1214,6 +1266,9 @@ describe('buildSharedIssueTools', () => {
     expect(c.setIssueParent).toHaveBeenLastCalledWith('WP-12', null);
     await t.handler({ issueKey: 'WP-12', parent: 'AB-3' });
     expect(c.setIssueParent).toHaveBeenLastCalledWith('WP-12', 'AB-3');
+    // WP-2512: 다른 프로젝트 이니셔티브도 키 문자열 그대로 보낸다(회귀 보호).
+    await t.handler({ issueKey: 'CLA-2805', parent: 'PLN-1' });
+    expect(c.setIssueParent).toHaveBeenLastCalledWith('CLA-2805', 'PLN-1');
     // 유형과 함께 바꾸면 유형 요청 하나에 다른 프로젝트 키를 싣는다.
     await t.handler({ issueKey: 'WP-12', type: 'BUG', parent: 'AB-3' });
     expect(c.setIssueType).toHaveBeenLastCalledWith('WP-12', 2, 'AB-3');

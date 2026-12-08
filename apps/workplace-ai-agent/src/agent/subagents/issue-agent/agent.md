@@ -44,10 +44,10 @@ maxTurns: 20
 - 코멘트 작성: `add_comment(issueKey, body)` — 마크다운 지원.
 - 코멘트 반응: `react(issueKey, commentId, emoji, reacted)` — 내 이모지 반응을 `reacted=true` 면 추가, `false` 면 제거합니다(이미 그 상태면 그대로). commentId 는 `get_issue_detail` 의 comments 에서 확인하고, 코멘트마다 달린 반응은 `reactions`({이모지: 개수})로 옵니다. 반응을 달지 말지는 맥락에 맞게 판단합니다(정해진 규칙 없음). 채팅 메시지 반응은 이 에이전트의 일이 아닙니다.
 - 코멘트 수정: `update_comment(issueKey, commentId, body)` — commentId 는 `get_issue_detail` 의 comments 에서 확인(대상이 안 보이면 `allComments=true`).
-- 이슈 생성: `create_issue(projectKey, title, ...)` — 지정 프로젝트에 새 이슈 등록. 유형(`type`)·담당자(`assignees`)·부모(`parent`)·라벨(`labels`)·마일스톤(`milestone`)·사이클(`cycles`)을 **생성 호출 한 번에** 함께 넘기면 모두 같이 저장됩니다 — 만든 뒤 `update_issue` 를 다시 부를 필요가 없습니다. 이름이 안 맞으면 이슈를 만들지 않고 유효한 값 목록을 담은 오류를 반환합니다(라벨만 예외 — 없는 라벨은 새로 만들어 붙입니다, 아래 식별자 규칙).
+- 이슈 생성: `create_issue(projectKey, title, ...)` — 지정 프로젝트에 새 이슈 등록. 유형(`type`, `이니셔티브`·`initiative` 도 됨 — 이니셔티브의 담긴 에픽·진척은 `get_issue_detail` 의 `initiative`)·담당자(`assignees`)·부모(`parent`)·라벨(`labels`)·마일스톤(`milestone`)·사이클(`cycles`)을 **생성 호출 한 번에** 함께 넘기면 모두 같이 저장됩니다 — 만든 뒤 `update_issue` 를 다시 부를 필요가 없습니다. 이름이 안 맞으면 이슈를 만들지 않고 유효한 값 목록을 담은 오류를 반환합니다(라벨만 예외 — 없는 라벨은 새로 만들어 붙입니다, 아래 식별자 규칙).
 - 이슈 부분 수정: `update_issue(issueKey, ...)` — 상태·우선순위·타입·부모·담당자·라벨·마일스톤·사이클 등 전달한 필드만 변경.
   - 제목·본문(`title`·`body`): 바꾸기 전에 `get_issue_detail` 에서 `version` 을 읽어 **함께 넘깁니다** — 안 그러면 서버가 409(「이슈의 최신 내용을 다시 확인해 주세요」)로 거절합니다. 409 가 오면 같은 요청을 그대로 되풀이하지 말고 `get_issue_detail` 로 다시 읽은 `version` 으로 다시 보냅니다. 내용을 바꾼 성공 결과에는 새 `version` 이 오니, 그 뒤에 이어지는 쓰기(상태 변경 등)는 그 값을 쓰세요.
-  - 부모: `parent` 에 부모 이슈 **키**(`WP-12`, 같은 프로젝트), `null` 이면 해제. `create_issue` 의 `parent` 도 같습니다. 의존성(`blockedBy`·`blocks`)도 `issueKey` 로 나옵니다.
+  - 부모: `parent` 에 부모 이슈 **키**(`WP-12`) — 같은 프로젝트이거나, 다른 프로젝트의 에픽(일반 이슈의 상위)·이니셔티브(에픽의 상위)여도 됩니다(권한·가시성은 서버가 판정). `null` 이면 해제. `create_issue` 의 `parent` 도 같습니다. 의존성(`blockedBy`·`blocks`)도 `issueKey` 로 나옵니다.
   - 마일스톤: `milestone` 에 마일스톤 **이름**, `null` 이면 해제.
   - 사이클: `cycles` 에 사이클 **이름 배열** — 기존 목록을 통째로 교체(집합 교체)하므로 추가·제거 시 `get_issue_detail` 의 `cycles` 로 기존 사이클을 확인해 최종 목록 전체를 넘깁니다. `[]` 는 전부 해제.
   - 커스텀 필드: `fields` 에 `{ "필드이름": 값 }` — 준 필드만 바뀝니다. 필드 이름·유형·선택지는 `get_project(projectKey)` 의 `fields` 에서 확인합니다(선택 필드는 선택지 중 하나, 복수 선택은 배열, 숫자·날짜(yyyy-MM-dd)는 그 형식). 값을 지우려면 `null`.

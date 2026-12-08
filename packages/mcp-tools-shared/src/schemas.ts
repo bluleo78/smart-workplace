@@ -112,7 +112,7 @@ export const createIssueInput = z.object({
   // WP-2312: 이슈 템플릿 이름 — 그 유형의 템플릿(get_project 의 issueTemplates)이 주지 않은 본문·라벨·우선순위를 채운다. type 과 함께 줘야 한다.
   template: z.string().min(1).optional(),
   assignees: z.array(z.string()).optional(), // username[] → assigneeIds 리졸브
-  parent: z.string().min(1).describe('Parent issue key (same project, or an EPIC in another project)').optional(), // 부모 이슈 키(WP-12) — 같은 프로젝트면 번호로, 다른 프로젝트 에픽이면 키로 서버에 보낸다(#833, WP-353, WP-1038)
+  parent: z.string().min(1).describe('Parent issue key (same project, or an EPIC/INITIATIVE in another project)').optional(), // 부모 이슈 키(WP-12) — 같은 프로젝트면 번호로, 다른 프로젝트 에픽·이니셔티브면 키로 서버에 보낸다(#833, WP-353, WP-1038)
   // WP-356: 라벨·마일스톤·사이클 이름 → id. 서버가 생성과 같은 트랜잭션에서 붙인다(생성 후 update_issue 를 따로 부를 필요 없음).
   labels: z.array(z.string()).optional(),
   components: z.array(z.string()).optional(), // WP-933: 구성요소 이름[] → componentIds (없는 이름은 만들지 않고 실패)
@@ -139,7 +139,7 @@ export const updateIssueInput = z.object({
   clearDueDate: z.boolean().optional(),
   clearStartDate: z.boolean().optional(),
   type: z.string().optional(), // 유형 이름 → typeId
-  parent: z.string().min(1).nullable().describe('Parent issue key (same project, or an EPIC in another project); null clears').optional(), // 이슈 키(WP-12)=설정, null=해제, 생략=변경없음. 다른 프로젝트는 에픽만(WP-1038)
+  parent: z.string().min(1).nullable().describe('Parent issue key (same project, or an EPIC/INITIATIVE in another project); null clears').optional(), // 이슈 키(WP-12)=설정, null=해제, 생략=변경없음. 다른 프로젝트는 에픽·이니셔티브만(WP-1038, WP-2512)
   // WP-2097: 유형 변경으로 상위가 풀릴 때 옛 상위와의 관련 관계 남기기 — 생략하면 끄기(서버 기본과 같다).
   // 리뷰 후속 ② — type 없이 오거나 parent 로 상위를 따로 비우면 유형 요청에 실 수 없어 말없이 무시된다.
   // 핸들러가 값이 참일 때 쓰기 전에 에러로 돌려주므로 그 한정을 설명에도 적는다.

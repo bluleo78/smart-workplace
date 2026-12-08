@@ -550,6 +550,10 @@ describe('createSharedToolClient 경로 매핑', () => {
     expect(await client.getIssueDevelopment('WP-3')).toBeNull();
     http.get.mockResolvedValueOnce({ data: null });
     expect(await client.getIssueDevelopment('WP-3')).toBeNull();
+    // WP-2512: 이니셔티브 담긴 에픽 요약.
+    http.get.mockResolvedValueOnce({ data: { epicCount: 0 } });
+    expect(await client.getInitiativeSummary('PLN-1')).toEqual({ epicCount: 0 });
+    expect(http.get).toHaveBeenCalledWith('/projects/PLN/issues/1/initiative-summary');
     expect(await client.getProjectFields('WP')).toEqual([]);
     expect(http.get).toHaveBeenCalledWith('/projects/WP/fields');
     // WP-807: 프로젝트 상태 목록
