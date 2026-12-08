@@ -215,7 +215,7 @@ export function buildSharedIssueTools(client: IssueToolClient): SharedTool[] {
       description:
         'One issue (이슈) by issueKey: Markdown body, all fields, cycles, parent, children, blockedBy/blocks, ' +
         'relations/externalLinks (ids for remove_issue_relation), ' +
-        `custom fields, watchers, driveLinks, development (GitLab MR/branches/commits, up to 10 each + totals; absent if none), initiative (INITIATIVE epic summary), attachments (attachmentId for read_file), latest ${ISSUE_DETAIL_COMMENT_LIMIT} comments/` +
+        `custom fields, watchers, driveLinks, development (GitLab MR/branches/commits, up to 10 each + totals; absent if none), initiative (INITIATIVE epics, totals incl. hidden; epicsOmitted/initiativeUnavailable), attachments (attachmentId for read_file), latest ${ISSUE_DETAIL_COMMENT_LIMIT} comments/` +
         `${ISSUE_DETAIL_HISTORY_LIMIT} history; commentsOmitted/historyOmitted count older (absent = complete). ` +
         `allComments:true: up to ${ISSUE_DETAIL_COMMENT_HARD_LIMIT} comments; comments:N latest (max ${ISSUE_DETAIL_COMMENT_HARD_LIMIT}, 0 none; wins); ` +
         'history:false (historyTotal); bodyMaxChars:N (bodyTruncated, bodyLength). closedAt: DONE/CANCELED time. People ' +
@@ -233,7 +233,8 @@ export function buildSharedIssueTools(client: IssueToolClient): SharedTool[] {
           client.getIssueDriveLinks(issueKey),
           client.getIssueDevelopment(issueKey).catch(() => null),
         ]);
-        // WP-2512: 이니셔티브면 담긴 에픽 요약을 함께 — 부가 정보라 실패해도 null 로 흡수하고, 다른 유형은 호출하지 않는다.
+        // WP-2512: 이니셔티브면 담긴 에픽 요약을 함께 — 부가 정보라 실패해도 상세는 성공시키되, 「에픽이 없음」과 헷갈리지 않게
+        // initiativeUnavailable: true 로 알린다(리뷰 후속). 다른 유형은 호출하지 않는다.
         // 유형은 상세를 받아야 알 수 있어, 그 뒤 관계 유형 이름 조회와 나란히 부른다.
         const isInitiative = typeName((raw as { summary?: { type?: unknown } } | null)?.summary?.type) === 'INITIATIVE';
         const [relationTypeNames, initiative] = await Promise.all([
@@ -243,7 +244,7 @@ export function buildSharedIssueTools(client: IssueToolClient): SharedTool[] {
         const detail = normalizeIssueDetail(raw, { ...sizeOptions, relationTypeNames });
         return JSON.stringify({
           ...detail,
-          ...(initiative && { initiative: toInitiativeView(initiative) }),
+          ...(isInitiative && (initiative ? { initiative: toInitiativeView(initiative) } : { initiativeUnavailable: true })),
           cycles: cycles.map(({ name, status }) => ({ name, status })),
           // 숫자 userId 는 빼고 사람을 username 으로만 가리킨다(#833).
           watchers: watchers.map(({ username, name }) => ({ username, name })),

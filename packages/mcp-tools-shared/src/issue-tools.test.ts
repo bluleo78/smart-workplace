@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { z } from 'zod';
 import { buildSharedIssueTools } from './issue-tools.js';
+import { INITIATIVE_EPIC_LIMIT } from './issue-detail.js';
 import type { IssueToolClient } from './tool-client.js';
 import { resultText } from './mcp-content.js';
 import { updateIssueInput } from './schemas.js';
@@ -548,19 +549,41 @@ describe('buildSharedIssueTools', () => {
       expect(out.initiative).not.toHaveProperty('startDate');
     });
 
-    it('요약이 reject 돼도 상세는 성공하고 initiative 만 없다', async () => {
+    it('요약이 reject 돼도 상세는 성공하고 initiative 대신 initiativeUnavailable 을 싣는다(리뷰 후속)', async () => {
       const c = mockClient();
       vi.mocked(c.getInitiativeSummary).mockRejectedValue(new Error('boom'));
       const out = await initOut(c, 'INITIATIVE');
       expect(out.issueKey).toBe('WP-12');
       expect(out).not.toHaveProperty('initiative');
+      expect(out.initiativeUnavailable).toBe(true);
     });
 
-    it('TASK 는 요약을 부르지 않는다', async () => {
+    it('에픽이 상한을 넘으면 앞 INITIATIVE_EPIC_LIMIT 개만 싣고 epicsOmitted 로 나머지 수를 알린다(리뷰 후속)', async () => {
+      const c = mockClient();
+      const epics = Array.from({ length: INITIATIVE_EPIC_LIMIT + 3 }, (_, i) => epicRow(i + 1));
+      vi.mocked(c.getInitiativeSummary).mockResolvedValue(summary({ epicCount: epics.length, hiddenEpicCount: 0, epics }));
+      const out = await initOut(c, 'INITIATIVE');
+      expect(out.initiative.epics).toHaveLength(INITIATIVE_EPIC_LIMIT);
+      expect(out.initiative.epics[0].key).toBe('CLA-2805');
+      expect(out.initiative.epicsOmitted).toBe(3);
+      expect(out.initiative.epicCount).toBe(INITIATIVE_EPIC_LIMIT + 3);
+    });
+
+    it('에픽이 상한 이하면 epicsOmitted 를 싣지 않는다', async () => {
+      const c = mockClient();
+      const epics = Array.from({ length: INITIATIVE_EPIC_LIMIT }, (_, i) => epicRow(i + 1));
+      vi.mocked(c.getInitiativeSummary).mockResolvedValue(summary({ epicCount: epics.length, hiddenEpicCount: 0, epics }));
+      const out = await initOut(c, 'INITIATIVE');
+      expect(out.initiative.epics).toHaveLength(INITIATIVE_EPIC_LIMIT);
+      expect(out.initiative).not.toHaveProperty('epicsOmitted');
+    });
+
+    it('TASK 는 요약을 부르지 않고 initiativeUnavailable 도 싣지 않는다', async () => {
       const c = mockClient();
       const out = await initOut(c, 'TASK');
       expect(c.getInitiativeSummary).not.toHaveBeenCalled();
       expect(out).not.toHaveProperty('initiative');
+      expect(out).not.toHaveProperty('initiativeUnavailable');
     });
   });
 
