@@ -7,6 +7,7 @@ import {
   Circle,
   CornerDownRight,
   Flag,
+  Layers,
   type LucideIcon,
   Star,
   Target,
@@ -27,4 +28,6 @@ export const ISSUE_TYPE_ICONS: Record<IconName, LucideIcon> = {
   Target,
   // SUBTASK 전용 — 하위 트리 표시용 (Phase 4a).
   CornerDownRight,
+  // INITIATIVE 전용 — 에픽을 묶는 상위 단계 표시용 (WP-2511).
+  Layers,
 };

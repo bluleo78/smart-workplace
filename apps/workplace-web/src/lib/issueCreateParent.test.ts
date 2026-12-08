@@ -4,7 +4,7 @@ import { describe, expect, it } from 'vitest'
 
 import { resolveCreateParent } from './issueCreateParent'
 
-const base = { isSubtask: false, isEpic: false, formParentNumber: undefined, projectKey: 'WP' }
+const base = { isSubtask: false, isContainer: false, formParentNumber: undefined, projectKey: 'WP' }
 
 describe('resolveCreateParent', () => {
   it('일반 이슈는 고른 에픽 번호를 부모로', () => {
@@ -15,7 +15,7 @@ describe('resolveCreateParent', () => {
     expect(resolveCreateParent({ ...base, epic: { projectKey: 'PLAN', number: 3, title: '분기 계획' } })).toEqual({ parentKey: 'PLAN-3' })
   })
   it('에픽을 고른 뒤 유형을 에픽으로 바꾸면 부모를 보내지 않는다', () => {
-    expect(resolveCreateParent({ ...base, isEpic: true, epic: { number: 50 } })).toEqual({})
+    expect(resolveCreateParent({ ...base, isContainer: true, epic: { number: 50 } })).toEqual({})
   })
   it('SUBTASK 는 에픽 칩이 아니라 폼의 부모 번호를 쓴다', () => {
     expect(resolveCreateParent({ ...base, isSubtask: true, formParentNumber: 7, epic: { projectKey: 'PLAN', number: 3 } })).toEqual({ parentNumber: 7 })

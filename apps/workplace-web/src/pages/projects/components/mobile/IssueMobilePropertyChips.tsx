@@ -1,6 +1,6 @@
 // 모바일 이슈 상세 속성 칩 줄(WP-196) — 데스크톱은 우측 레일에 있는 속성이 모바일에선 맨 아래(활동 뒤)라 첫 화면에 안 보였다.
 // 제목 바로 아래 칩(상태·담당자·우선순위·마감·에픽·＋ 속성)으로 올리고, 탭하면 해당 선택 시트를 연다.
-// 에픽 칩은 EPIC(부모 불가)·SUBTASK(부모가 태스크) 이슈에선 숨긴다 — SUBTASK 부모는 「＋ 속성」 시트에서 편집.
+// 에픽 칩은 EPIC(부모 불가)·INITIATIVE(상위 없음 — 서버가 400)·SUBTASK(부모가 태스크) 이슈에선 숨긴다 — SUBTASK 부모는 「＋ 속성」 시트에서 편집.
 // 개인 작업(WP-221)은 fields 로 [상태·우선순위·마감·담당자·반복·라벨] 구성, 「＋ 속성」 없음. 반복 칩(WP-989)은 개인 작업만 쓴다.
 import { Bot, CalendarDays, Clock, Diamond, Flag, Plus, Tag, User } from 'lucide-react';
 import { Fragment, useState } from 'react';
@@ -29,6 +29,7 @@ import { useUpdateIssueParent } from '../../../../hooks/queries/useUpdateIssuePa
 import { formatDateMonthDay, parseValidDateKey } from '../../../../lib/formatters';
 import { ISSUE_PRIORITY_LABEL, ISSUE_PRIORITY_OPTIONS } from '../../../../lib/issueGrouping';
 import { isOverdue } from '../../../../lib/issueOverdue';
+import { typeLevel } from '../../../../lib/issueTypeParentLink';
 import { labelWithValue } from '../../../../lib/labelWithValue';
 import { findStatus, needsDoneConfirm } from '../../../../lib/projectStatuses';
 import { peopleSummary } from '../../../../lib/userStatus';
@@ -77,7 +78,7 @@ export function IssueMobilePropertyChips({
   const statuses = useProjectStatusList(projectKey);
   const typeName = issue.type?.name;
   // 에픽 칩이 구성에 없으면(개인 작업) 에픽 목록도 조회하지 않는다.
-  const showEpic = fields.includes('epic') && typeName !== 'EPIC' && typeName !== 'SUBTASK';
+  const showEpic = fields.includes('epic') && typeLevel(typeName ?? '') === 'NORMAL';
   const members = useProjectMembers(projectKey);
   // 에픽 목록은 에픽 칩을 처음 누를 때(pointerdown — 시트가 열리기 전에 응답이 오도록) 조회를 시작한다(이후 유지) — 칩 라벨은 이슈의 parent 제목이라 목록이 필요 없다.
   const [epicsWanted, setEpicsWanted] = useState(false);
@@ -165,7 +166,7 @@ export function IssueMobilePropertyChips({
       case 'time':
         return time && <TimePropChip projectKey={projectKey} detail={time.detail} canLog={time.canLog} />;
       case 'epic':
-        // EPIC·SUBTASK 이슈(또는 구성에 에픽이 없을 때)는 칩을 그리지 않는다.
+        // EPIC·INITIATIVE·SUBTASK 이슈(또는 구성에 에픽이 없을 때)는 칩을 그리지 않는다.
         return (
           showEpic &&
           chip(

@@ -212,6 +212,16 @@ describe('속성 칩 — 문구·조건부 렌더', () => {
     expect(screen.queryByTestId('mobile-prop-epic')).not.toBeInTheDocument()
   })
 
+  test('이니셔티브 이슈에는 에픽 칩이 없다 (상위 칸 숨김, WP-2511)', async () => {
+    // 이니셔티브 상세는 담긴 에픽 요약을 부른다 — 빈 요약으로 받는다.
+    const summary = http.get(`/api/v1/projects/${KEY}/issues/7/initiative-summary`, () =>
+      HttpResponse.json({ epicCount: 0, hiddenEpicCount: 0, childTotal: 0, childDone: 0, openCount: 0, startDate: null, dueDate: null, epics: [] }),
+    )
+    await open({ over: { type: { ...makeEpicType(), name: 'INITIATIVE' } }, extra: [summary] })
+    expect(screen.getByTestId('mobile-prop-status')).toBeInTheDocument()
+    expect(screen.queryByTestId('mobile-prop-epic')).not.toBeInTheDocument()
+  })
+
   test('서브태스크 이슈에는 에픽 칩이 없다', async () => {
     await open({ over: { type: makeSubtaskType(), parent: { number: 3, title: '부모 태스크', type: makeTaskType() } } })
     expect(screen.getByTestId('mobile-prop-status')).toBeInTheDocument()

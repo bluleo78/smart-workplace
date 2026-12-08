@@ -22,6 +22,7 @@ import { useProjectEpics } from '../../../hooks/queries/useProjectEpics';
 import { useUpdateIssueParent } from '../../../hooks/queries/useUpdateIssueParent';
 import { matchEpicCandidates, parseIssueNumberQuery } from '../../../lib/epicCandidates';
 import { formatIssueKey } from '../../../lib/issueKey';
+import { PARENT_COPY } from '../../../lib/issueParentCopy';
 import {
   isHiddenParent,
   isSameParent,
@@ -54,6 +55,7 @@ export function IssueParentPicker({
   issueNumber,
   currentParent,
   isSubtask = false,
+  isEpic = false,
   onClose,
 }: {
   projectKey: string;
@@ -62,9 +64,14 @@ export function IssueParentPicker({
   currentParent: ParentRef | null;
   /** SUBTASK 면 부모 해제(빈 값 저장)를 막는다 — 서버도 400 으로 거절한다. */
   isSubtask?: boolean;
+  /** 에픽이면 후보가 INITIATIVE(WP-2511) — 문구도 「이니셔티브」로. */
+  isEpic?: boolean;
   onClose: () => void;
 }) {
   // 지금 부모를 넘겨 다른 프로젝트 에픽에서 옮길 때 그 에픽의 진행률·하위 목록도 갱신한다(WP-1039).
+  const candidateType = isEpic ? 'INITIATIVE' : 'EPIC';
+  const copy = PARENT_COPY[candidateType];
+  const noun = copy.noun;
   const update = useUpdateIssueParent(projectKey, issueNumber, currentParent);
   // 연 순간의 입력값 — 입력을 고치기 전까지만 「현재」 항목을 맨 위에 둔다.
   const [initialText] = useState(() => initialValue(currentParent, projectKey));
@@ -72,7 +79,7 @@ export function IssueParentPicker({
   // 지금 부모와 같은 대상인가 — 후보에서 빼고, 골라도 요청하지 않는다.
   const isCurrent = (target: ParentTargetInput | null) => isSameParent(currentParent, target, projectKey);
   // 에픽 후보 — 행 메뉴·모바일 에픽 시트와 같은 목록(열린 에픽, 캐시 공유). SUBTASK 부모 편집에서는 부르지 않는다(빈 목록).
-  const { epics, loading } = useProjectEpics(projectKey, !isSubtask);
+  const { epics, loading } = useProjectEpics(projectKey, !isSubtask, candidateType);
   // 지금 부모는 상한(20건)으로 자르기 전에 뺀다 — 자른 뒤 빼면 지금 부모가 앞에 있을 때 후보가 하나 모자란다.
   const candidates = matchEpicCandidates(
     epics.filter((e) => !isCurrent(e)),
@@ -80,7 +87,7 @@ export function IssueParentPicker({
   );
   // 다른 프로젝트 에픽(WP-1039) — 친 키·제목으로 찾는다(번호만 친 입력은 묻지 않는다). SUBTASK 부모는 같은 프로젝트만이라 찾지 않는다.
   // 연 순간 채워 둔 값(지금 다른 프로젝트 부모의 키)은 그 부모뿐이라 묻지 않는다 — 입력을 고친 뒤부터 찾는다.
-  const others = useOtherProjectEpics(value, projectKey, !isSubtask && value !== initialText);
+  const others = useOtherProjectEpics(value, projectKey, !isSubtask && value !== initialText, candidateType);
   const otherEpics = others.epics.filter((e) => !isCurrent(e));
   const trimmed = value.trim();
   const parsed = parseIssueNumberQuery(value);
@@ -93,7 +100,7 @@ export function IssueParentPicker({
     parsed != null && !candidates.some((e) => e.number === parsed) && !isCurrent({ number: parsed })
       ? { target: { number: parsed }, label: `#${parsed} 로 연결` }
       : trimmed === '' && currentParent != null
-        ? { target: null, label: '상위 에픽 해제' }
+        ? { target: null, label: `상위 ${noun} 해제` }
         : null;
 
   // 저장 — null 이면 해제, { number } 면 같은 프로젝트 그 번호로, { projectKey, number } 면 그 (다른 프로젝트) 에픽으로 연결.
@@ -144,19 +151,19 @@ export function IssueParentPicker({
         <>
           {/* cmdk 가 입력 id 를 스스로 정해 htmlFor 로 이을 수 없다 — 읽기용 이름은 Command 의 label 이 맡는다. */}
           <p className="text-sm font-medium" aria-hidden>
-            에픽 번호 또는 제목
+            {noun} 번호 또는 제목
           </p>
           {/* 서버 검색 대신 받아 둔 에픽 목록을 직접 거른다(shouldFilter=false) — cmdk 는 위·아래·Enter 고르기만 맡는다. */}
-          <Command shouldFilter={false} label="에픽 번호 또는 제목" className="rounded-md border">
+          <Command shouldFilter={false} label={`${noun} 번호 또는 제목`} className="rounded-md border">
             <CommandInput
               value={value}
               onValueChange={setValue}
-              placeholder="예: 12, v1.7 또는 PLAN-3 (비우면 해제)"
+              placeholder={copy.placeholder}
               data-testid="parent-number-input"
             />
-            <CommandList className="max-h-56" label="에픽 후보" data-testid="parent-epic-candidates">
+            <CommandList className="max-h-56" label={`${noun} 후보`} data-testid="parent-epic-candidates">
               <CommandEmpty className="text-muted-foreground px-3 py-2 text-sm">
-                {loading || others.searching ? '에픽을 불러오는 중…' : '맞는 에픽이 없습니다'}
+                {loading || others.searching ? `${noun} 불러오는 중…` : copy.emptyText}
               </CommandEmpty>
               {showCurrent && currentParent && (
                 <CommandItem

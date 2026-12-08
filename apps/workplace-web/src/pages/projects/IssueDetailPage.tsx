@@ -70,6 +70,7 @@ import type { UpdateIssueRequest } from '../../types/issue';
 import { IssueChatButton } from './components/chat/IssueChatButton';
 import { IssueChatDrawer } from './components/chat/IssueChatDrawer';
 import { useIssueChatDrawerParam } from './components/chat/useIssueChatDrawerParam';
+import { InitiativeEpicsSection } from './components/InitiativeEpicsSection';
 import { InlineEditableTitle } from './components/InlineEditableTitle';
 import { IssueAttachmentStrip } from './components/IssueAttachmentStrip';
 import { IssueBodyTabs } from './components/IssueBodyTabs';
@@ -285,6 +286,8 @@ export default function IssueDetailPage() {
   const isSubtask = summary.type?.name === 'SUBTASK';
   // EPIC 여부 — 부모 슬롯 숨김(EPIC 은 부모를 가질 수 없음) 분기에 사용 (EPIC 계층 확장).
   const isEpic = summary.type?.name === 'EPIC';
+  // 이니셔티브(WP-2511) — 상위를 두지 않고, 하위 이슈 대신 담긴 에픽 영역을 보인다.
+  const isInitiative = summary.type?.name === 'INITIATIVE';
   // WP-2097 — 「상위 연결 변경」 확인 창용 지금 상위 요약. 부모가 보이면 상위 정보를 넘기고,
   // 부모가 가려졌으면(다른 프로젝트 부모를 읽을 수 없음) 키·제목 없이 { hidden: true } 만 넘겨 「권한 없음」 안내 창을 띄운다(WP-2131).
   // 보이는 부모의 제목·유형이 응답에서 비어도 창은 띄운다(WP-2131) — 제목은 '(제목 없음)', 유형이 없으면 parentTypeName 이 undefined 이고
@@ -483,6 +486,7 @@ export default function IssueDetailPage() {
               issueNumber={issueNumber}
               isSubtask={isSubtask}
               isEpic={isEpic}
+              isInitiative={isInitiative}
               epicColor={summary.epicColor}
               epicFallbackColor={summary.type?.colorToken}
               parent={summary.parent}
@@ -727,7 +731,18 @@ export default function IssueDetailPage() {
               <Separator />
 
               {/* 하위 태스크 — 비SUBTASK 만(#343 Phase 4a). 뒤에 구분 바를 함께 묶어 subtask 일 때 dangling 바 방지. */}
-              {!isSubtask && (
+              {isInitiative && (
+                <>
+                  <InitiativeEpicsSection
+                    projectKey={key}
+                    issueNumber={issueNumber}
+                    // 에픽 담기·빼기는 에픽의 상위를 바꾸는 일이라 상위 칸과 같은 워크플로 편집 권한(WP-481)을 따른다(서버는 멤버 여부).
+                    disabled={!canEditWorkflow}
+                  />
+                  <Separator />
+                </>
+              )}
+              {!isInitiative && !isSubtask && (
                 <>
                   <IssueChildrenSection
                     projectKey={key}

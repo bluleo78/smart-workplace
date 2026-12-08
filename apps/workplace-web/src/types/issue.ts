@@ -65,7 +65,8 @@ export interface IssueLinkSummary {
   // hidden(조회자가 상대 프로젝트를 읽을 수 없음)이면 서버가 제목을 싣지 않아 null (WP-2509).
   title: string | null;
   status: string;
-  type: IssueTypeSummary;
+  // hidden 이면 서버가 유형도 싣지 않아 null (WP-2509 리뷰 후속) — 읽기 전에 null 을 확인한다.
+  type: IssueTypeSummary | null;
   // 선행 이슈의 마감일 — 후행 이슈 날짜 선택 시 모순(선행보다 이른 날짜) 판정용 (#669, soft 경고 정책).
   dueDate: string | null;
   // 링크된 이슈의 프로젝트 상태 id·이름·색(WP-869) — 구 서버 응답엔 없어 선택.
@@ -693,3 +694,51 @@ export interface IssueFilterOptions {
 
 // URL group 파라미터 원값 — 'none' 은 "그룹 없음" 명시(#878). 부재(null)는 화면별 기본값에 맡긴다.
 export type IssueGroupParam = IssueGroupBy | 'none';
+
+// ── 이니셔티브(WP-2511) — 서버 initiative-summary / initiative-open-issues 응답 ──
+
+/** 이니셔티브에 담긴 에픽 한 줄 — 진척(childDone/childTotal)·기간·미완료 수는 그 에픽 하위 기준. */
+export interface InitiativeEpicRow {
+  key: string;
+  projectKey: string;
+  number: number;
+  title: string;
+  status: string;
+  statusName: string;
+  statusColor: string;
+  startDate: string | null;
+  dueDate: string | null;
+  childTotal: number;
+  childDone: number;
+  openCount: number;
+}
+
+/** 이니셔티브 요약 — 담긴 에픽 수·가려진 에픽 수·전체 진척·기간·미완료 수와 에픽 목록. */
+export interface InitiativeSummaryResponse {
+  epicCount: number;
+  hiddenEpicCount: number;
+  childTotal: number;
+  childDone: number;
+  openCount: number;
+  startDate: string | null;
+  dueDate: string | null;
+  epics: InitiativeEpicRow[];
+}
+
+/** 담긴 에픽들의 미완료 하위 이슈 한 건. */
+export interface InitiativeOpenIssue {
+  key: string;
+  projectKey: string;
+  number: number;
+  title: string;
+  status: string;
+  statusName: string;
+  statusColor: string;
+  epicKey: string;
+}
+
+/** 미완료 이슈 한 페이지(커서). */
+export interface InitiativeOpenIssuesResponse {
+  items: InitiativeOpenIssue[];
+  nextCursor: string | null;
+}

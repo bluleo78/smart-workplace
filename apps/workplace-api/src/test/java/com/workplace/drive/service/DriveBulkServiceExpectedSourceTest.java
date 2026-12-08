@@ -13,14 +13,26 @@ import com.workplace.drive.exception.DriveFolderNotFoundException;
 import com.workplace.drive.exception.DriveMoveSourceChangedException;
 import com.workplace.global.tenant.TenantContext;
 import com.workplace.support.IntegrationTestBase;
+import com.workplace.support.PostgresTestContainer;
+import com.workplace.support.RowLockWaits;
+import java.sql.Connection;
+import java.sql.DriverManager;
+import java.sql.PreparedStatement;
+import java.sql.ResultSet;
 import java.time.OffsetDateTime;
 import java.util.List;
 import java.util.UUID;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
 import org.jooq.DSLContext;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.transaction.support.TransactionTemplate;
 
 /**
  * 벌크 이동 기대 출발 폴더 검사(WP-2522). 클래스 레벨 트랜잭션 없이 실행해 409 시 아무것도 옮기지 않았음을 DB 에서 직접 확인하고, 만든 행은
@@ -208,5 +220,104 @@ class DriveBulkServiceExpectedSourceTest extends IntegrationTestBase {
     bulkService.bulkMove(ownerId, spaceId, List.of(), List.of(x), c, null);
 
     assertThat(parentOf(x)).isEqualTo(c);
+  }
+
+  @Test
+  void 폴더_이동_오류보다_파일의_출발폴더_변경_409가_먼저() {
+    long a = folder(null, "A_es");
+    long b = folder(null, "B_es");
+    long x = folder(a, "X_es");
+    folder(b, "X_es"); // 대상에 같은 이름 — 폴더를 먼저 옮기면 이름 충돌이 난다
+    long f = file(b); // 기대 출발(a)이 아닌 곳에 있는 파일
+
+    assertThatThrownBy(
+            () ->
+                bulkService.bulkMove(
+                    ownerId, spaceId, List.of(f), List.of(x), b, new ExpectedSource(a)))
+        .isInstanceOf(DriveMoveSourceChangedException.class);
+
+    assertThat(parentOf(x)).isEqualTo(a);
+    assertThat(fileFolder(f)).isEqualTo(b);
+  }
+
+  /**
+   * 잠금 순서(WP-2522 리뷰 후속) — 파일만 되돌릴 때도 대상 폴더를 파일 행보다 먼저 잠가야 한다. 삭제(markSubtreeTrashed)는 「폴더 → 파일」
+   * 순으로 잠그므로, 되돌리기가 파일 행을 먼저 잡으면 대상 폴더를 지우는 요청과 교착(40P01)한다. 다른 트랜잭션이 대상 폴더 행을 쥔 동안 되돌리기가 그 잠금에서
+   * 기다리게 하고, 그때 파일 행은 아직 잠기지 않았음(NOWAIT 로 잠글 수 있음)을 풀 밖 커넥션으로 확인한다.
+   */
+  @Test
+  void 파일만_되돌릴때_대상폴더를_파일행보다_먼저_잠근다() throws Exception {
+    long a = folder(null, "A_es");
+    long b = folder(a, "B_es");
+    long f = file(b);
+    CountDownLatch folderLocked = new CountDownLatch(1);
+    CountDownLatch release = new CountDownLatch(1);
+    ExecutorService pool = Executors.newFixedThreadPool(2);
+    try {
+      // 삭제 쪽 흉내: 대상 폴더 a 행을 배타 잠금한 채 커밋 전에 멈춘다.
+      Future<?> holder =
+          pool.submit(
+              () -> {
+                TenantContext.set(1L);
+                try {
+                  new TransactionTemplate(txManager)
+                      .executeWithoutResult(
+                          s -> {
+                            dsl.select(DRIVE_FOLDER.ID)
+                                .from(DRIVE_FOLDER)
+                                .where(DRIVE_FOLDER.ID.eq(a))
+                                .forUpdate()
+                                .fetch();
+                            folderLocked.countDown();
+                            RowLockWaits.awaitQuietly(release);
+                          });
+                } finally {
+                  TenantContext.clear();
+                }
+              });
+      if (!folderLocked.await(10, TimeUnit.SECONDS)) {
+        if (holder.isDone()) holder.get();
+        throw new AssertionError("대상 폴더를 잠그지 못했다");
+      }
+      // 되돌리기: f 를 b → a 로(기대 출발 b). a 잠금에서 기다려야 한다.
+      Future<Object> undo =
+          pool.submit(
+              () -> {
+                TenantContext.set(1L);
+                try {
+                  bulkService.bulkMove(
+                      ownerId, spaceId, List.of(f), List.of(), a, new ExpectedSource(b));
+                  return null;
+                } finally {
+                  TenantContext.clear();
+                }
+              });
+      RowLockWaits.awaitLockWaiter(undo);
+
+      // 이때 파일 행은 아직 아무도 잠그지 않았어야 한다 — 되돌리기가 먼저 잠갔다면 NOWAIT 가 55P03 으로 실패한다.
+      var db = PostgresTestContainer.INSTANCE;
+      try (Connection c =
+          DriverManager.getConnection(db.getJdbcUrl(), db.getUsername(), db.getPassword())) {
+        c.setAutoCommit(false);
+        try (PreparedStatement ps =
+            c.prepareStatement("select id from drive_file where id = ? for update nowait")) {
+          ps.setLong(1, f);
+          try (ResultSet rs = ps.executeQuery()) {
+            assertThat(rs.next()).isTrue();
+          }
+        } finally {
+          c.rollback();
+        }
+      }
+
+      release.countDown();
+      holder.get(20, TimeUnit.SECONDS);
+      undo.get(20, TimeUnit.SECONDS);
+    } finally {
+      release.countDown();
+      pool.shutdownNow();
+      pool.awaitTermination(30, TimeUnit.SECONDS);
+    }
+    assertThat(fileFolder(f)).isEqualTo(a);
   }
 }

@@ -10,6 +10,7 @@ import { Button } from '@/components/ui/button';
 import { IssueStatusIcon } from '../../../components/issues/IssueStatusIcon';
 import { ParentBadge } from '../../../components/issues/ParentBadge';
 import { statusLabel } from '../../../lib/issueGrouping';
+import { PARENT_COPY } from '../../../lib/issueParentCopy';
 import type { ParentRef } from '../../../types/issue';
 import { IssueParentPicker } from './IssueParentPicker';
 
@@ -18,17 +19,22 @@ export function IssueParentSlot({
   issueNumber,
   parent,
   isSubtask,
+  isEpic = false,
   disabled = false,
 }: {
   projectKey: string;
   issueNumber: number;
   parent: ParentRef | null;
   isSubtask: boolean;
+  /** 에픽이면 상위는 이니셔티브(WP-2511) — 라벨·문구·후보가 이니셔티브로 바뀐다. */
+  isEpic?: boolean;
   /** 워크플로 편집 권한이 없으면 「에픽 연결」·「변경」을 비활성(WP-481 — 저장하면 403 이었다). */
   disabled?: boolean;
 }) {
   const [editing, setEditing] = useState(false);
-  const label = isSubtask ? '부모' : '상위 에픽';
+  // 에픽이면 상위 후보가 이니셔티브 — 문구 한 벌을 모드로 고른다.
+  const copy = PARENT_COPY[isEpic ? 'INITIATIVE' : 'EPIC'];
+  const label = isSubtask ? '부모' : copy.slotLabel;
 
   return (
     <section
@@ -45,7 +51,7 @@ export function IssueParentSlot({
           disabled={disabled}
           data-testid="issue-parent-edit"
         >
-          {parent ? '변경' : isSubtask ? '부모 설정' : '에픽 연결'}
+          {parent ? '변경' : isSubtask ? '부모 설정' : copy.connect}
         </Button>
       </div>
       {editing && !disabled ? (
@@ -54,6 +60,7 @@ export function IssueParentSlot({
           issueNumber={issueNumber}
           currentParent={parent}
           isSubtask={isSubtask}
+          isEpic={isEpic}
           onClose={() => setEditing(false)}
         />
       ) : parent ? (
@@ -81,7 +88,7 @@ export function IssueParentSlot({
         </p>
       ) : (
         <p className="text-xs text-muted-foreground" data-testid="epic-parent-empty">
-          연결된 에픽 없음
+          {copy.none}
         </p>
       )}
     </section>

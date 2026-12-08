@@ -6,6 +6,7 @@ import {
   parentLinkChangeChoices,
   releasesParentType,
   shouldShowParentLinkChange,
+  typeLevel,
 } from './issueTypeParentLink'
 
 describe('releasesParentType', () => {
@@ -61,10 +62,41 @@ describe('parentLinkChangeChoices', () => {
   it('신규 유형 EPIC 은 DONE 에픽이어도 detach 만이고 moveBlocked 없음', () => {
     expect(parentLinkChangeChoices({ ...done, newTypeName: 'EPIC', grandparentStatus: 'DONE', issueStatus: 'TODO' })).toEqual({ choice: 'detach' })
   })
-  // 완료 기준 7 — 대상이 EPIC 이면 에픽은 상위를 둘 수 없어 할아버지 에픽이 있어도 이동 선택지를 못 만든다.
+  // 완료 기준 7 — 대상이 EPIC 이면 에픽 아래로는 옮길 수 없어 할아버지 에픽이 있어도 이동 선택지를 못 만든다.
   // (그래야 parentKey 없는 payload 가 나가 서버 400(EpicCannotHaveParent) 대신 정상 해제된다)
   it('신규 유형이 EPIC 이면 할아버지 에픽이 있어도 상위 없이 변경만 있다', () => {
     expect(parentLinkChangeChoices({ newTypeName: 'EPIC', grandparentTypeName: 'EPIC', grandparentKey: 'WP-9', grandparentTitle: '기능' }))
       .toEqual({ choice: 'detach' })
+  })
+})
+
+describe('typeLevel · releasesParentType 단계 표 (WP-2511)', () => {
+  it.each([
+    ['SUBTASK', 'TASK', true],
+    ['TASK', 'EPIC', true],
+    ['EPIC', 'TASK', true],
+    ['TASK', 'INITIATIVE', true],
+    ['EPIC', 'INITIATIVE', true],
+    ['INITIATIVE', 'EPIC', true],
+    ['TASK', 'BUG', false],
+    ['TASK', 'SUBTASK', false],
+    ['EPIC', 'EPIC', false],
+    ['CUSTOM_X', 'TASK', false],
+  ])('%s → %s = %s', (o, n, expected) => expect(releasesParentType(o, n)).toBe(expected))
+
+  it('typeLevel: 시스템 3종 외에는 NORMAL', () => {
+    expect(typeLevel('INITIATIVE')).toBe('INITIATIVE')
+    expect(typeLevel('CUSTOM_X')).toBe('NORMAL')
+  })
+
+  it('새 유형이 INITIATIVE 면 할아버지가 에픽이어도 move 선택이 없다', () => {
+    expect(
+      parentLinkChangeChoices({
+        newTypeName: 'INITIATIVE',
+        grandparentTypeName: 'EPIC',
+        grandparentKey: 'WP-1',
+        grandparentTitle: 'e',
+      }).choice,
+    ).toBe('detach')
   })
 })

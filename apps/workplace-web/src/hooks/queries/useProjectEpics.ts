@@ -8,6 +8,9 @@ import { remainingPagesFailed, useFetchAllPages } from './useFetchAllPages';
 import { useIssueSearch } from './useIssueSearch';
 import { useIssueTypes } from './useIssueTypes';
 
+/** 상위 후보로 고르는 유형 — 일반 이슈의 상위는 EPIC, 에픽 상세의 상위(WP-2511)는 INITIATIVE. */
+export type ParentCandidateType = 'EPIC' | 'INITIATIVE';
+
 // 종료된 에픽 — 패널·모바일 시트의 접힌 「종료된 에픽」 구역 조회(WP-245).
 const CLOSED_EPIC_STATUSES = ['DONE', 'CANCELED'];
 
@@ -44,9 +47,16 @@ function epicListFilters(epicTypeId: number, statuses: string[], activeCycleOnly
 }
 
 // 상태 목록별 에픽 검색 — 필터가 다르면 쿼리 키도 달라 진행 중·종료 캐시가 자동으로 나뉜다.
-function useEpicList(projectKey: string, statuses: string[], enabled: boolean, activeCycleOnly = false) {
+// typeName: 기본 EPIC, 에픽 상세의 상위 이니셔티브 고르기(WP-2511)는 INITIATIVE — 같은 검색을 유형만 바꿔 쓴다.
+function useEpicList(
+  projectKey: string,
+  statuses: string[],
+  enabled: boolean,
+  activeCycleOnly = false,
+  typeName: ParentCandidateType = 'EPIC',
+) {
   const types = useIssueTypes(projectKey);
-  const epicType = types.data?.find((t) => t.name === 'EPIC');
+  const epicType = types.data?.find((t) => t.name === typeName);
   // 훅 순서 고정 — epicType 미확정 시 typeIds:[-1] 자리채움 + enabled=false 로 요청만 막는다.
   const epicSearch = useIssueSearch(projectKey, epicListFilters(epicType?.id ?? -1, statuses, activeCycleOnly), 100, enabled && !!epicType);
   const epics = epicSearch.data?.pages.flatMap((p) => p.items ?? []) ?? [];
@@ -58,16 +68,16 @@ function useEpicList(projectKey: string, statuses: string[], enabled: boolean, a
 // 에픽 패널·모바일 에픽 시트의 위쪽 목록(WP-389) — 진행 중 에픽 + 진행 중 사이클에 할당된 종료 에픽.
 // 상태 필터 없이 hideInactiveClosed 만 걸면 미종료는 그대로 통과하고 종료는 ACTIVE 사이클 소속만 남아 한 번의 조회로 끝난다.
 // 사이클이 끝나면(COMPLETED) 조건에서 빠져 「종료된 에픽」 구역으로 내려간다. 진행 중 에픽을 먼저, 종료 에픽을 뒤에 둔다.
-export function usePanelEpics(projectKey: string, enabled = true) {
-  const { epicType, epics, loading } = useEpicList(projectKey, [], enabled, true);
+export function usePanelEpics(projectKey: string, enabled = true, typeName: ParentCandidateType = 'EPIC') {
+  const { epicType, epics, loading } = useEpicList(projectKey, [], enabled, true, typeName);
   const ordered = [...epics.filter((e) => !isClosedStatus(e.status)), ...epics.filter((e) => isClosedStatus(e.status))];
   return { epicType, epics: ordered, loading };
 }
 
 // 진행 중 에픽 — 선택 칩·이동 메뉴·생성 시 부모 선택(WP-246). 위쪽 목록 조회에서 종료 에픽만 걸러 같은 캐시를 쓴다
 // (상태는 할 일·진행 중·완료·취소 넷뿐이라 「종료 아님」 = 할 일·진행 중).
-export function useProjectEpics(projectKey: string, enabled = true) {
-  const { epicType, epics, loading } = usePanelEpics(projectKey, enabled);
+export function useProjectEpics(projectKey: string, enabled = true, typeName: ParentCandidateType = 'EPIC') {
+  const { epicType, epics, loading } = usePanelEpics(projectKey, enabled, typeName);
   return { epicType, epics: epics.filter((e) => !isClosedStatus(e.status)), loading };
 }
 

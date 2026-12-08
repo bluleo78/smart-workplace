@@ -89,7 +89,7 @@ describe('IssueLinkRow — 볼 수 없는 이슈', () => {
   it('문구와 상태만 보이고 링크·제거 단추가 없다(onRemove 가 있어도)', () => {
     coarse.value = false
     renderWithProviders(
-      <IssueLinkRow projectKey="WP" link={{ ...link, number: 0, title: null, hidden: true }} onRemove={() => {}} />,
+      <IssueLinkRow projectKey="WP" link={{ ...link, number: 0, title: null, type: null, hidden: true }} onRemove={() => {}} />,
     )
     const row = screen.getByTestId('issue-link-hidden')
     expect(row).toHaveTextContent('볼 수 없는 이슈')

@@ -21,9 +21,23 @@ export const issueKeys = {
     [...issueKeys.details(projectKey), number] as const,
   // 이슈 하나의 하위 목록 접두사(WP-1039) — search 접두 아래라 프로젝트 검색 무효화에 함께 갱신된다. 화면은 에픽/하위 태스크 구분을 덧붙인다.
   children: (projectKey: string, number: number) => [...issueKeys.search(projectKey), 'children', number] as const,
+  // 이니셔티브 요약·미완료 이슈(WP-2511) — search 접두 아래라 프로젝트 검색 무효화에 함께 갱신된다.
+  initiativeSummary: (projectKey: string, number: number) =>
+    [...issueKeys.search(projectKey), 'initiative-summary', number] as const,
+  initiativeOpenIssues: (projectKey: string, number: number) =>
+    [...issueKeys.search(projectKey), 'initiative-open', number] as const,
   // 코멘트 하나의 반응자 목록 접두사(WP-504) — useReactors 가 이모지를 덧붙인다. 토글·SSE 가 이 접두사로 무효화.
   commentReactors: (commentId: number) => [...issueKeys.all, 'comment-reactors', commentId] as const,
 };
+
+/**
+ * 이니셔티브 요약·미완료 이슈 쿼리 키인지(WP-2511) — 키가 search(프로젝트) 접두 뒤에 'initiative-…' 이름 칸이 오는 꼴이라
+ * 그 칸 위치를 search 접두 길이로 구한다(숫자 인덱스를 박지 않으려고). 프로젝트와 무관하게 모든 이니셔티브를 가릴 때 쓴다.
+ */
+export function isInitiativeQueryKey(key: readonly unknown[]): boolean {
+  const name = key[issueKeys.search('').length];
+  return name === 'initiative-summary' || name === 'initiative-open';
+}
 
 export function useCreateIssue(projectKey: string) {
   const qc = useQueryClient();
