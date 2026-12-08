@@ -64,7 +64,14 @@ import { useSingleLineEnter } from '@/hooks/useSingleLineEnter'
 import { buildDriveContext } from '@/lib/aiScreenContext/builders/drive'
 import { extractApiError, handleApiError } from '@/lib/api-error'
 import { appUrl, driveFolderPath } from '@/lib/appUrl'
-import { dragItemsFor, type DriveDragItem, driveDragItem, type DriveDropData, moveToastMessage } from '@/lib/driveDnd'
+import {
+  DRAG_MOVE_TOAST_ID,
+  dragItemsFor,
+  type DriveDragItem,
+  driveDragItem,
+  type DriveDropData,
+  moveToastMessage,
+} from '@/lib/driveDnd'
 import {
   DRIVE_MISSING_ORIGINAL_MESSAGE,
   driveFileActionDisabled,
@@ -141,8 +148,6 @@ const ROW_INLINE_ACTIONS: Record<RowTarget['kind'], { key: string; label: string
   ],
 }
 
-// WP-364: 끌어 옮기기 완료 토스트 id — 이동마다 같은 자리를 갈아 끼워 되돌리기는 늘 마지막 이동만 가리킨다.
-const DRAG_MOVE_TOAST_ID = 'drive-drag-move'
 // 「드라이브 전체에서 찾기」를 보일 거르기 글자 수(앞뒤 공백 제외) — 상단 검색 드라이브 탭이 이보다 짧으면 찾지 않는다(WP-1356).
 const MIN_SEARCH_ALL_LEN = 2
 
@@ -911,6 +916,9 @@ export function DrivePage({ spaceId: spaceIdProp }: { spaceId?: number } = {}) {
         if (mode === 'move') await driveApi.moveFolder(id, targetId)
         else await driveApi.copyFolder(id, targetId)
       }
+      // WP-2519: 창으로 옮겼으면 남은 끌어 옮기기 토스트를 닫는다(이유는 DRAG_MOVE_TOAST_ID 주석). 복사는 원본이 그대로라
+      // 되돌리기가 여전히 맞아 닫지 않고, 실패하면 항목이 그대로라 catch 로 가 여기까지 오지 않는다.
+      if (mode === 'move') toast.dismiss(DRAG_MOVE_TOAST_ID)
     } catch (e) {
       // 표준 토스트로 통일(기존 window.alert 대체) — 다른 mutation 과 피드백 일관성 확보.
       handleApiError(e, '이동/복사할 수 없는 위치입니다.')
@@ -970,7 +978,8 @@ export function DrivePage({ spaceId: spaceIdProp }: { spaceId?: number } = {}) {
   }
 
   async function onBulkMoveTarget(targetId: number | null) {
-    await moveItems(selectionBody(), targetId)
+    // WP-2519: 일괄 이동이 성공하면 남은 끌어 옮기기 토스트를 닫는다(이유는 DRAG_MOVE_TOAST_ID 주석). 실패하면 그대로 둔다.
+    if (await moveItems(selectionBody(), targetId)) toast.dismiss(DRAG_MOVE_TOAST_ID)
     setBulkPicker(false)
     await reloadAndClear()
   }
