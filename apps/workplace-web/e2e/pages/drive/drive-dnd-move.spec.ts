@@ -20,10 +20,10 @@ const REFS = 12
 const SPEC = 21
 const DESIGN = 22
 
-type MoveBody = { fileIds: number[]; folderIds: number[]; targetFolderId: number | null }
+type MoveBody = { fileIds: number[]; folderIds: number[]; targetFolderId: number | null; expectedSource?: { folderId: number | null } }
 
 // 공간·경로·목록·이동 API 를 모킹한다. 목록은 이동 요청을 반영하는 가변 상태(옮겨진 항목은 기획 폴더에서 빠진다).
-async function setup(page: Page, opts: { moveStatus?: number } = {}) {
+async function setup(page: Page, opts: { moveStatus?: number; undoStatus?: number } = {}) {
   const state: { folders: DriveFolder[]; files: DriveFile[] } = {
     folders: [
       createFolder({ id: MEETING, parentId: PLAN, name: '회의록' }),
@@ -62,6 +62,10 @@ async function setup(page: Page, opts: { moveStatus?: number } = {}) {
       }
       const body = route.request().postDataJSON() as MoveBody
       if (body.targetFolderId === PLAN) {
+        // WP-2522: 그사이 다른 곳으로 옮겨진 항목이 있어 서버가 되돌리기를 거절하는 경우.
+        if (opts.undoStatus) {
+          return route.fulfill(json({ message: '그사이 다른 곳으로 옮겨진 항목이 있어 옮기지 않았습니다.', errors: { code: 'DRIVE_MOVE_SOURCE_CHANGED' } }, opts.undoStatus))
+        }
         // 되돌리기 — 보관소에서 기획 폴더로 복귀.
         state.folders.push(...moved.folders.filter((f) => body.folderIds.includes(f.id)))
         state.files.push(...moved.files.filter((f) => body.fileIds.includes(f.id)))
@@ -115,7 +119,7 @@ test.describe('드라이브 끌어 옮기기', () => {
     await expect(page.getByTestId(`drive-row-file-${SPEC}`)).toHaveCount(0)
     await page.getByRole('button', { name: '되돌리기' }).click()
     await moves.waitFor(2)
-    expect(moves.lastBody<MoveBody>()).toEqual({ fileIds: [SPEC], folderIds: [], targetFolderId: PLAN })
+    expect(moves.lastBody<MoveBody>()).toEqual({ fileIds: [SPEC], folderIds: [], targetFolderId: PLAN, expectedSource: { folderId: MEETING } })
     await expect(page.getByText('되돌렸습니다')).toBeVisible()
     await expect(page.getByTestId(`drive-row-file-${SPEC}`)).toBeVisible()
   })
@@ -202,7 +206,18 @@ test.describe('드라이브 끌어 옮기기', () => {
     await expect(page.getByRole('button', { name: '되돌리기' })).toHaveCount(1)
     await page.getByRole('button', { name: '되돌리기' }).click()
     await moves.waitFor(3)
-    expect(moves.lastBody<MoveBody>()).toEqual({ fileIds: [DESIGN], folderIds: [], targetFolderId: PLAN })
+    expect(moves.lastBody<MoveBody>()).toEqual({ fileIds: [DESIGN], folderIds: [], targetFolderId: PLAN, expectedSource: { folderId: REFS } })
+  })
+
+  test('그사이 다른 곳으로 옮겨진 항목은 되돌리지 않고 그 사실을 알린다', { tag: '@input' }, async ({ authenticatedPage: page }) => {
+    const { moves } = await setup(page, { undoStatus: 409 })
+    await dragTo(page, `drive-row-file-${SPEC}`, `drive-row-folder-${MEETING}`)
+    await expect(page.getByTestId(`drive-row-file-${SPEC}`)).toHaveCount(0)
+    await page.getByRole('button', { name: '되돌리기' }).click()
+    await moves.waitFor(2)
+    await expect(page.getByText('그사이 다른 곳으로 옮겨져 되돌리지 않았습니다')).toBeVisible()
+    await expect(page.getByText('되돌렸습니다')).toHaveCount(0)
+    await expect(page.getByTestId(`drive-row-file-${SPEC}`)).toHaveCount(0)
   })
 
   test('서버가 거부하면 사유를 오류 토스트로 보이고 목록은 그대로다', { tag: '@input' }, async ({ authenticatedPage: page }) => {

@@ -304,6 +304,8 @@ export interface BulkSelection {
 // #82: 벌크 이동 — 선택 항목을 targetFolderId(null=루트) 로 이동.
 export interface BulkMoveBody extends BulkSelection {
   targetFolderId: number | null
+  // WP-2522: 되돌리기처럼 「항목이 아직 이 폴더에 있어야」 옮길 때 보낸다(null=루트). 하나라도 다르면 서버가 409 로 거절한다.
+  expectedSource?: { folderId: number | null }
 }
 
 /**

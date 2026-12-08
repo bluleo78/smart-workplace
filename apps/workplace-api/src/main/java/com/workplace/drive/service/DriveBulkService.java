@@ -4,9 +4,12 @@ import static com.workplace.global.realtime.ResourceChangedEvent.OP_DELETED;
 import static com.workplace.global.realtime.ResourceChangedEvent.OP_UPDATED;
 
 import com.workplace.audit.service.AuditLogService;
+import com.workplace.drive.dto.BulkMoveRequest;
+import com.workplace.drive.dto.DriveFolderResponse;
 import com.workplace.drive.exception.DriveFileNotFoundException;
 import com.workplace.drive.exception.DriveFolderNotFoundException;
 import com.workplace.drive.exception.DriveInvalidTargetException;
+import com.workplace.drive.exception.DriveMoveSourceChangedException;
 import com.workplace.drive.outbound.DriveChangeNotifier;
 import com.workplace.drive.repository.DriveFileRepository;
 import com.workplace.drive.repository.DriveFolderRepository;
@@ -16,6 +19,7 @@ import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
@@ -139,11 +143,29 @@ public class DriveBulkService {
   @Transactional
   public void bulkMove(
       long callerId, long spaceId, List<Long> fileIds, List<Long> folderIds, Long targetFolderId) {
+    bulkMove(callerId, spaceId, fileIds, folderIds, targetFolderId, null);
+  }
+
+  /**
+   * 벌크 이동 + 기대 출발 폴더 검사(WP-2522). expectedSource 가 있으면 모든 항목의 현재 부모가 그 폴더(null=루트)일 때만 옮기고, 하나라도
+   * 다르면 아무것도 옮기지 않고 DriveMoveSourceChangedException(409)을 던진다. 되돌리기가 그사이 다른 곳으로 옮겨진 항목을 덮지 않게 한다.
+   */
+  @Transactional
+  public void bulkMove(
+      long callerId,
+      long spaceId,
+      List<Long> fileIds,
+      List<Long> folderIds,
+      Long targetFolderId,
+      BulkMoveRequest.ExpectedSource expectedSource) {
     perms.requireRole(spaceId, callerId, "EDITOR");
     // 같은 id 반복은 한 번만, 개수는 상한까지(WP-795) — 같은 id 2만 개로 요청 하나가 16초 걸렸다.
     DriveBulkSelection selection = DriveBulkSelection.of(fileIds, folderIds);
     fileIds = selection.fileIds();
     folderIds = selection.folderIds();
+    if (expectedSource != null) {
+      requireExpectedSource(spaceId, folderIds, fileIds, expectedSource.folderId());
+    }
     // 항목별 단건 move 는 각자의 공간에서 검증되므로, 통지는 실제 이동된 항목의 공간별로 묶는다.
     // 단건 move 가 해결한 공간 id 를 반환하므로 항목마다 공간을 사전 조회하지 않는다(없는 항목은 move 가 404 를 던진다).
     Map<Long, List<Long>> idsBySpace = new LinkedHashMap<>();
@@ -161,6 +183,42 @@ public class DriveBulkService {
     }
     // 단건 move 는 notify=false 로 발행을 껐으므로 여기서 공간당 1건으로 묶어 발행한다(같은 공간이면 1건).
     idsBySpace.forEach((sid, ids) -> notifier.itemsChanged(OP_UPDATED, sid, ids, callerId));
+  }
+
+  /**
+   * 기대 출발 폴더 검사(WP-2522) — 모든 항목의 지금 부모가 expectedParentId(null=루트)여야 한다. 하나라도 다르면 아무것도 옮기기 전에
+   * DriveMoveSourceChangedException(409). 다른 공간 항목은 부모 비교 전에 '없음'으로 거절한다 — 409/403 차이로 타 공간 구조를 엿보지
+   * 못하게 한다. 목록은 DriveBulkSelection 이 정리한 것이라 null 이 아니다.
+   */
+  private void requireExpectedSource(
+      long spaceId, List<Long> folderIds, List<Long> fileIds, Long expectedParentId) {
+    if (!folderIds.isEmpty()) {
+      // 검사 뒤 이동 사이에 다른 폴더 이동이 끼어들지 못하게 공간 폴더 구조를 잠근 뒤 판정한다(파일만이면 잡지 않는다).
+      folders.lockSpaceTree(spaceId);
+    }
+    for (Long folderId : folderIds) {
+      if (!Objects.equals(folders.findSpaceId(folderId).orElse(null), spaceId)) {
+        throw new DriveFolderNotFoundException(folderId);
+      }
+      DriveFolderResponse f =
+          folders.findById(folderId).orElseThrow(() -> new DriveFolderNotFoundException(folderId));
+      if (!Objects.equals(f.parentId(), expectedParentId)) {
+        throw new DriveMoveSourceChangedException();
+      }
+    }
+    // 파일 단건 이동은 공간 트리 잠금을 잡지 않으므로 파일 행을 잠가(SELECT … FOR UPDATE) 읽는다 — 검사 뒤 이동 사이에 다른 이동이
+    // 커밋돼 덮이지 않게 한다. 겹치는 되돌리기끼리 교착하지 않도록 id 오름차순으로 잠근다. 이 경로는 테넌트 advisory lock 을 기다리지
+    // 않으므로 lockActiveRow 의 「advisory → 행」 순서(업로드 쪽)와 순환하지 않는다.
+    for (Long fileId : fileIds.stream().sorted().toList()) {
+      DriveFileRepository.DriveFileRow row =
+          files.lockActiveRow(fileId).orElseThrow(() -> new DriveFileNotFoundException(fileId));
+      if (row.spaceId() != spaceId) {
+        throw new DriveFileNotFoundException(fileId);
+      }
+      if (!Objects.equals(row.folderId(), expectedParentId)) {
+        throw new DriveMoveSourceChangedException();
+      }
+    }
   }
 
   /** null 허용 두 id 목록의 합집합(이벤트 ids 용). */

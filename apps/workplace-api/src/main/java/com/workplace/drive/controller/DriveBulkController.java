@@ -53,7 +53,14 @@ public class DriveBulkController {
       @AuthenticationPrincipal Long callerId,
       @PathVariable("id") long spaceId,
       @Valid @RequestBody BulkMoveRequest req) {
-    bulkService.bulkMove(callerId, spaceId, req.fileIds(), req.folderIds(), req.targetFolderId());
+    // expectedSource 가 null 이면 서비스가 검사 없이 기존대로 옮긴다(WP-2522).
+    bulkService.bulkMove(
+        callerId,
+        spaceId,
+        req.fileIds(),
+        req.folderIds(),
+        req.targetFolderId(),
+        req.expectedSource());
     return ResponseEntity.noContent().build();
   }
 

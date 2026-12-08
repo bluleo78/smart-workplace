@@ -83,7 +83,44 @@ class DriveBulkControllerTest extends WebMvcSliceTestBase {
                 .contentType("application/json")
                 .content("{\"fileIds\":[1],\"folderIds\":[],\"targetFolderId\":5}"))
         .andExpect(status().isNoContent());
-    verify(bulkService).bulkMove(1L, 9L, List.of(1L), List.of(), 5L);
+    verify(bulkService).bulkMove(1L, 9L, List.of(1L), List.of(), 5L, null);
+  }
+
+  @Test
+  void 벌크이동_expectedSource_전달() throws Exception {
+    mockMvc
+        .perform(
+            patch("/api/v1/drive/spaces/9/items/move")
+                .header("Authorization", "Bearer test-token")
+                .contentType("application/json")
+                .content(
+                    "{\"fileIds\":[1],\"folderIds\":[],\"targetFolderId\":5,\"expectedSource\":{\"folderId\":7}}"))
+        .andExpect(status().isNoContent());
+    verify(bulkService)
+        .bulkMove(
+            1L,
+            9L,
+            List.of(1L),
+            List.of(),
+            5L,
+            new com.workplace.drive.dto.BulkMoveRequest.ExpectedSource(7L));
+  }
+
+  @Test
+  void 벌크이동_출발폴더가_바뀌었으면_409_코드() throws Exception {
+    org.mockito.Mockito.doThrow(new com.workplace.drive.exception.DriveMoveSourceChangedException())
+        .when(bulkService)
+        .bulkMove(anyLong(), anyLong(), any(), any(), any(), any());
+    mockMvc
+        .perform(
+            patch("/api/v1/drive/spaces/9/items/move")
+                .header("Authorization", "Bearer test-token")
+                .contentType("application/json")
+                .content(
+                    "{\"fileIds\":[1],\"folderIds\":[],\"targetFolderId\":5,\"expectedSource\":{\"folderId\":7}}"))
+        .andExpect(status().isConflict())
+        .andExpect(jsonPath("$.errors.code").value("DRIVE_MOVE_SOURCE_CHANGED"))
+        .andExpect(jsonPath("$.message").value("그사이 다른 곳으로 옮겨진 항목이 있어 옮기지 않았습니다."));
   }
 
   @Test
