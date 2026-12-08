@@ -23,6 +23,10 @@ describe('countCascadedChildren (WP-482)', () => {
     const epic = { ...issue(5, 4), type: { id: 2, name: 'EPIC' } } as unknown as IssueResponse;
     expect(countCascadedChildren([epic, issue(1, 2)])).toBe(2);
   });
+  it('이니셔티브의 담긴 에픽도 지워지지 않으므로 세지 않는다 (WP-2510)', () => {
+    const initiative = { ...issue(6, 3), type: { id: 3, name: 'INITIATIVE' } } as unknown as IssueResponse;
+    expect(countCascadedChildren([initiative, issue(1, 2)])).toBe(2);
+  });
   it('캐시에 없는 이슈는 0 으로 본다', () => {
     expect(countCascadedChildren([undefined, issue(2, 3)])).toBe(3);
   });

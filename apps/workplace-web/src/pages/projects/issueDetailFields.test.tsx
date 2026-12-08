@@ -372,7 +372,8 @@ describe('에픽 계층', () => {
       ],
     })
     expect(await screen.findByTestId('issue-children-section')).toBeInTheDocument()
-    expect(screen.queryByTestId('issue-parent-slot')).not.toBeInTheDocument()
+    // 에픽은 상위 이니셔티브 칸을 가진다(WP-2511) — 「상위 에픽」 칸은 아니다.
+    expect(screen.getByTestId('issue-parent-slot')).toHaveTextContent('상위 이니셔티브')
     expect(screen.getByRole('heading', { name: '하위 이슈', level: 3 })).toBeInTheDocument()
     await waitFor(() => expect(screen.getByTestId('epic-child-type-select')).toHaveTextContent('태스크'))
 

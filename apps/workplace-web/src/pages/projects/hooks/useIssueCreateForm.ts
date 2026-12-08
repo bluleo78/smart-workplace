@@ -22,6 +22,7 @@ import { hasActiveComponents } from '../../../lib/issueComponents';
 import { type CreateEpicChoice, resolveCreateParent } from '../../../lib/issueCreateParent';
 import { hasIssueDraftContent } from '../../../lib/issueDraft';
 import { defaultTemplateOf, isBodyReplaceable, planTemplateFill } from '../../../lib/issueTemplateFill';
+import { isContainerType } from '../../../lib/issueTypeParentLink';
 import { isIntakeOnly } from '../../../lib/projectPermissions';
 import { defaultStatusOf } from '../../../lib/projectStatuses';
 import { type CreateIssueFormData, createIssueSchema } from '../../../lib/validations/issue';
@@ -453,12 +454,13 @@ export function useIssueCreateForm({
   // 선택된 유형이 SUBTASK 인지 — parentNumber 입력 동적 노출 + 송신 분기에 사용 (Phase 4a).
   const selectedType = (types.data ?? []).find((t) => t.id === currentTypeId);
   const isSubtaskSelected = selectedType?.name === 'SUBTASK';
-  const isEpicSelected = selectedType?.name === 'EPIC';
+  // 에픽·이니셔티브(WP-2511)는 에픽 칩의 에픽을 상위로 둘 수 없다 — 서버가 400. 둘을 한 플래그로 다룬다.
+  const isContainerSelected = isContainerType(selectedType?.name);
 
-  // 유형이 EPIC/SUBTASK 로 바뀌면 에픽 해제 — 남은 값이 parentNumber 로 새면 백엔드가 400.
+  // 유형이 EPIC/INITIATIVE/SUBTASK 로 바뀌면 에픽 해제 — 남은 값이 parentNumber 로 새면 백엔드가 400.
   useEffect(() => {
-    if (isEpicSelected || isSubtaskSelected) setEpic(null);
-  }, [isEpicSelected, isSubtaskSelected]);
+    if (isContainerSelected || isSubtaskSelected) setEpic(null);
+  }, [isContainerSelected, isSubtaskSelected]);
 
   // 새로고침 시 입력값 유실 방지 (#620) — 모달이 열려 있고 제목/본문 중 하나라도
   // 입력되어 있으면 beforeunload 확인 다이얼로그를 띄운다.
@@ -538,7 +540,8 @@ export function useIssueCreateForm({
       // 결과에 parentNumber 가 늘 있어 폼 값(...data)을 덮어쓴다.
       ...resolveCreateParent({
         isSubtask: isSubtaskSelected,
-        isEpic: isEpicSelected,
+        // 에픽·이니셔티브는 에픽 칩의 상위를 보내지 않는다.
+        isContainer: isContainerSelected,
         formParentNumber: data.parentNumber,
         epic,
         projectKey,
@@ -576,7 +579,7 @@ export function useIssueCreateForm({
     // 할 일이 아닌 처음 상태면 다이얼로그에 「상태: 진행 중」처럼 보인다(접수 전용은 상태를 보내지 않으므로 없음).
     // 할 일 범주의 기본 상태(새 이슈 기본값)면 안내하지 않는다 — 「검토 중」처럼 다른 상태에서 연 경우만.
     statusNote: !intakeOnly && initialStatus && initialStatus.id !== defaultStatusOf(statuses, 'TODO')?.id ? initialStatus.name : null,
-    form, types, intakeOnly, selectedType, isSubtaskSelected, isEpicSelected,
+    form, types, intakeOnly, selectedType, isSubtaskSelected, isContainerSelected,
     classify, classifyReason, handleClassify,
     // 본문 칸(본문 모드 RichInput)에 넘길 것 — 두 화면이 같이 쓴다. bodyMode·imageUpload·두 콜백은 렌더마다 같은 참조.
     // key·initialBody·initialMentions — 프로젝트가 바뀌면 칸을 새 프로젝트 설정으로 다시 마운트하고 지금 본문·멘션 이름을 잇는다(WP-1768).

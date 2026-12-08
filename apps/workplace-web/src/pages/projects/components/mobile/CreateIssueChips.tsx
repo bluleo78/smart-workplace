@@ -41,7 +41,7 @@ export function CreateIssueChips({
   /** ⋯ → 「상위 이슈 번호」 — 본문 영역의 (항상 보이는) 인라인 입력으로 포커스를 옮긴다(시트 안 입력칸은 원칙 ③ 위반이라 두지 않음). */
   onFocusParent: () => void;
 }) {
-  const { form, types, selectedType, isEpicSelected, isSubtaskSelected, classify, handleClassify, epic: epicChoice, setEpic } = f;
+  const { form, types, selectedType, isContainerSelected, isSubtaskSelected, classify, handleClassify, epic: epicChoice, setEpic } = f;
   // 구성요소(WP-933) — 구성원이고 사용 중 구성요소가 있을 때만 칩을 둔다.
   const { showComponents, componentList, componentIds, setComponentIds } = f;
   // 라벨(WP-2311) — 접수 전용이 아니면(이 칩 줄은 접수 전용에 안 그려진다) 개인 프로젝트도 칩을 둔다.
@@ -50,7 +50,7 @@ export function CreateIssueChips({
   const [sheet, setSheet] = useState<Sheet>(null);
   // ⋯ 시트에서 액션을 골랐는지 — 액션 없이 닫혔을 때만 포커스를 복귀한다.
   const moreActed = useRef(false);
-  const showEpic = !personal && !isEpicSelected && !isSubtaskSelected;
+  const showEpic = !personal && !isContainerSelected && !isSubtaskSelected;
   const members = useProjectMembers(projectKey);
   // 에픽 목록은 에픽 칩을 처음 누를 때(pointerdown — 시트가 열리기 전에 응답이 오도록) 조회를 시작한다(이후 유지) — 고른 에픽의 칩 라벨도 이 목록에서 찾으므로 한 번 켜면 끄지 않는다.
   // 에픽은 시트를 열어야만 고를 수 있어, 선택값이 있으면 목록도 이미 조회돼 있다.
