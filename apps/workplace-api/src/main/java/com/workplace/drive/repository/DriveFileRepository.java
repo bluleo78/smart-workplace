@@ -217,15 +217,35 @@ public class DriveFileRepository {
     dsl.deleteFrom(DRIVE_FILE).where(DRIVE_FILE.ID.eq(driveFileId)).execute();
   }
 
-  /** 파일을 휴지통으로(soft). 살아있을 때만 마킹, trash_root=true(leaf). */
-  public void markTrashed(long driveFileId, long opId) {
-    dsl.update(DRIVE_FILE)
+  /**
+   * 파일을 휴지통으로(soft). 살아있을 때만 마킹, trash_root=true(leaf).
+   *
+   * @return 바꾼 행 수 — 살아 있던 행이면 1, 이미 휴지통이거나 없으면 0
+   */
+  public int markTrashed(long driveFileId, long opId) {
+    return dsl.update(DRIVE_FILE)
         .set(DRIVE_FILE.TRASHED_AT, OffsetDateTime.now(ZoneOffset.UTC))
         .set(DRIVE_FILE.TRASH_OP_ID, opId)
         .set(DRIVE_FILE.TRASH_ROOT, true)
         .where(DRIVE_FILE.ID.eq(driveFileId))
         .and(DRIVE_FILE.TRASHED_AT.isNull())
         .execute();
+  }
+
+  /**
+   * 고른 파일 행의 휴지통 op id 를 읽는다 — 일괄 삭제가 잠근 뒤 결과를 판정하는 데 쓴다(WP-2535).
+   *
+   * <p>있는 행마다 id → trash_op_id 이고, 살아 있으면 값이 null 이다. 없는(영구 삭제된) id 는 키가 없다. null·빈 입력은 쿼리 없이 빈 맵.
+   * 행을 잠그지 않으므로 호출자가 먼저 행을 잠가야 값이 더 바뀌지 않는다.
+   */
+  public Map<Long, Long> findTrashOpIds(Collection<Long> driveFileIds) {
+    if (driveFileIds == null || driveFileIds.isEmpty()) {
+      return Map.of();
+    }
+    return dsl.select(DRIVE_FILE.ID, DRIVE_FILE.TRASH_OP_ID)
+        .from(DRIVE_FILE)
+        .where(DRIVE_FILE.ID.in(driveFileIds))
+        .fetchMap(DRIVE_FILE.ID, DRIVE_FILE.TRASH_OP_ID);
   }
 
   /** 이동 — 소속 폴더 변경(null = 공간 루트). */
