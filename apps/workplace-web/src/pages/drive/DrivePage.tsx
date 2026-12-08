@@ -45,22 +45,12 @@ import {
   AlertDialogTitle,
 } from '@/components/ui/alert-dialog'
 import { Button } from '@/components/ui/button'
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from '@/components/ui/dialog'
-import { Input } from '@/components/ui/input'
 import { RenameDialog } from '@/components/ui/rename-dialog'
 import { StatusBadge } from '@/components/ui/status-badge'
 import { useDocumentTitle } from '@/hooks/useDocumentTitle'
 import { useHistoryParam } from '@/hooks/useHistoryParam'
 import { useIsCoarsePointer } from '@/hooks/useIsCoarsePointer'
 import { useIsMobile } from '@/hooks/useIsMobile'
-import { useSingleLineEnter } from '@/hooks/useSingleLineEnter'
 import { buildDriveContext } from '@/lib/aiScreenContext/builders/drive'
 import { extractApiError, extractApiErrorCode, handleApiError } from '@/lib/api-error'
 import { appUrl, driveFolderPath } from '@/lib/appUrl'
@@ -93,6 +83,7 @@ import { cn } from '@/lib/utils'
 
 import { driveApi, type ShareTargetRef } from '../../api/drive'
 import { DriveCrumbCurrent, DriveCrumbDropButton, DriveDndProvider } from '../../components/drive/DriveDnd'
+import { DriveFolderNameDialog, type DriveFolderNameDialogHandle } from '../../components/drive/DriveFolderNameDialog'
 import { DrivePressRow } from '../../components/drive/DrivePressRow'
 import { DriveThumbnail } from '../../components/drive/DriveThumbnail'
 import { FolderPickerModal } from '../../components/drive/FolderPickerModal'
@@ -220,6 +211,11 @@ function useDriveScreenContext(input: {
   useRegisterAiScreenContext(ctx)
 }
 
+// 목록 행(폴더·파일 공통)의 화면 밖 건너뛰기 — 화면 밖 행의 스타일·레이아웃·페인트 생략(모달이 열릴 때 문서 전체 계산에서 제외, WP-2533 선례).
+// 추정 높이는 padding·border 를 뺀 내용 높이다(py-2 16px 은 따로 더해짐 — 데스크톱 아이콘 32px, 모바일 min-h-14 56px 에서 40px) — 크게 잡으면 그린 행이 줄어 「드라이브에서 열기」 스크롤 목표가 어긋난다(WP-1732). 포커스 윤곽이 잘리지 않게 clip 여유 4px.
+const DRIVE_ROW_VISIBILITY_CLASS =
+  '[content-visibility:auto] [contain-intrinsic-size:auto_32px] max-lg:[contain-intrinsic-size:auto_40px] [overflow-clip-margin:4px]'
+
 /** 폴더 브라우저 — 브레드크럼 + 이 폴더 거르기(WP-1356) + 폴더·파일 목록 + 업로드/새폴더/이름변경/삭제/미리보기/다운로드.
  *  spaceId prop 이 오면 임베드(드로워) 모드 — 폴더 탐색은 드로워 안 `?filesFolder` 키(풀페이지 folderId 와 별도, push)로 보관한다(WP-207).
  *  미지정 시 URL(useParams/useSearchParams) 로 구동하는 풀페이지 모드. */
@@ -299,35 +295,9 @@ export function DrivePage({ spaceId: spaceIdProp }: { spaceId?: number } = {}) {
   const canCreateHere = !readOnlyRole && canAddHere
   const canDropHere = !readOnly && canAddHere
 
-  // 폴더 이름 입력 다이얼로그 — 새 폴더 생성(create) / 이름 변경(rename). window.prompt 대체 (#135).
-  const [nameDialog, setNameDialog] = useState<{
-    mode: 'create' | 'rename'
-    folderId?: number
-  } | null>(null)
-  const [nameInput, setNameInput] = useState('')
-  // 빈값 확인 클릭 시 에러 메시지 — 무음 실패 대신 인라인 안내 (#360).
-  const [nameError, setNameError] = useState('')
-  // WP-1389: 폴더 이름 요청 진행 중 여부 — 확인 버튼을 잠근다.
-  const [nameSubmitting, setNameSubmitting] = useState(false)
-  // WP-1389: 대화상자를 열고 닫을 때마다 바뀌는 회차 — 요청이 끝났을 때 회차가 다르면(그 사이 닫았거나 다른 대화상자를 열었으면)
-  // 결과로 지금 대화상자를 닫거나 오류를 띄우지 않는다. 같은 회차의 재제출(버튼·Enter 연타)은 ref 로 막는다 — state 는 다음 렌더 전까지 낡았다.
-  const nameRoundRef = useRef(0)
-  const nameInFlightRef = useRef(false)
-  // 대화상자를 열고 닫을 때마다(nameDialog 가 새 값이 될 때마다) 회차를 바꾸고 재진입 잠금을 푼다 — 진행 중 요청의 결과는 회차 비교로 버려진다.
-  // ref 는 렌더 경로(행 메뉴가 만드는 핸들러)에서 만지지 않도록 효과에서만 바꾼다(React 컴파일러 규칙).
-  useEffect(() => {
-    nameRoundRef.current++
-    nameInFlightRef.current = false
-  }, [nameDialog])
-  // 대화상자 열기·닫기 — 입력·오류·잠금 표시를 비운다.
-  function resetNameDialog(next: { mode: 'create' | 'rename'; folderId?: number } | null, input = '') {
-    setNameSubmitting(false)
-    setNameInput(input)
-    setNameError('')
-    setNameDialog(next)
-  }
-  // 폴더 이름 Enter 저장 — 한글 조합 Enter·macOS Chrome 확정 직후 꼬리 Enter 는 저장으로 보지 않는다(WP-331, WP-335 에서 함께 적용).
-  const folderNameEnter = useSingleLineEnter()
+  // 폴더 이름 입력 다이얼로그 핸들 — 상태는 DriveFolderNameDialog 안에 있다(WP-2537).
+  // useRef 대신 콜백 ref + state — 행 메뉴 빌더가 렌더 중 불려 ref.current 접근이 React 컴파일러 규칙(react-hooks/refs)에 걸린다. 핸들은 마운트 때 한 번만 채워진다.
+  const [nameDialogHandle, setNameDialogHandle] = useState<DriveFolderNameDialogHandle | null>(null)
 
   // WP-1534: 큐·패널은 앱 전역(DriveUploadProvider·셸 호스트), 이 화면은 구독만 한다.
   // 다른 메뉴로 갔다 돌아와도 진행 중 배치가 이어 보이고, 끝난 뒤 캐시 무효화는 Provider 의 onSettled 가 한다.
@@ -606,41 +576,6 @@ export function DrivePage({ spaceId: spaceIdProp }: { spaceId?: number } = {}) {
     folderNav.goRoot()
   }
 
-  // 폴더 이름 다이얼로그 확인 — 생성/이름변경 API 호출 후 목록 갱신.
-  // trim 없이 raw 값을 전송 — 공백만 입력 시 서버 @NotBlank 400 사유를 대화상자 인라인 오류로 보인다(#116).
-  // 완전 빈값(empty string)은 요청 없이 인라인 에러로 안내 — 무음 실패 방지 (#360).
-  // WP-1389: 요청이 실패하면(이름 거절 400·409, 그 밖의 오류도) 대화상자를 닫지 않고 입력을 유지한 채 인라인 오류로 알린다
-  // (새 프로젝트·채널 만들기·파일 이름 변경 RenameDialog 와 같은 동작). 성공했을 때만 닫고 목록을 다시 불러온다.
-  // 진행 중에는 nameInFlightRef 로 재진입을 막아 버튼·Enter 연타로 요청이 겹치지 않게 한다.
-  async function submitNameDialog() {
-    if (!nameDialog || nameInFlightRef.current) return
-    if (!nameInput) {
-      setNameError('폴더 이름을 입력해주세요.')
-      return
-    }
-    const dialog = nameDialog
-    const round = nameRoundRef.current
-    nameInFlightRef.current = true
-    setNameSubmitting(true)
-    try {
-      if (dialog.mode === 'create') {
-        await driveApi.createFolder(sid, folderId, nameInput)
-      } else if (dialog.folderId != null) {
-        await driveApi.renameFolder(dialog.folderId, nameInput)
-      }
-    } catch (e) {
-      if (round !== nameRoundRef.current) return
-      nameInFlightRef.current = false
-      setNameSubmitting(false)
-      setNameError(extractApiError(e, dialog.mode === 'create' ? '폴더를 만들지 못했습니다.' : '폴더 이름을 변경하지 못했습니다.'))
-      return
-    }
-    // 만들기·이름 변경은 이미 끝났으니 목록은 늘 다시 불러온다. 대화상자는 같은 회차일 때만 닫는다.
-    if (round === nameRoundRef.current) resetNameDialog(null)
-    void reloadAndClear()
-  }
-
-
   // 올리는 중에 또 올리려 하면 — 첫 배치의 컨트롤러를 덮어쓰지 않도록 막고 끝난 뒤 다시 하라고 알린다(Review Focus 1).
   // 끌고 있는 동안 여러 번 와도 토스트는 하나만 남게 id 를 고정한다.
   function notifyUploadBusy() {
@@ -677,7 +612,7 @@ export function DrivePage({ spaceId: spaceIdProp }: { spaceId?: number } = {}) {
 
   function onNewFolder() {
     if (!guardAddHere()) return
-    resetNameDialog({ mode: 'create' })
+    nameDialogHandle?.open({ mode: 'create' })
   }
   // 업로드 파일 고르기 — 머리·빈 폴더 단추가 함께 쓴다.
   function openUploadPicker() {
@@ -876,7 +811,7 @@ export function DrivePage({ spaceId: spaceIdProp }: { spaceId?: number } = {}) {
   }
 
   function onRenameFolder(id: number, current: string) {
-    resetNameDialog({ mode: 'rename', folderId: id }, current)
+    nameDialogHandle?.open({ mode: 'rename', folderId: id }, current)
   }
   function onDeleteFolder(id: number) {
     setConfirmDialog({
@@ -1577,6 +1512,7 @@ export function DrivePage({ spaceId: spaceIdProp }: { spaceId?: number } = {}) {
                 className={cn(
                   // 파일 행·열 헤더(px-1)와 같은 안쪽 여백 — 이름 칸이 같은 x 에서 시작하고 모바일 아이콘·⋮ 세로줄도 맞는다.
                   'group flex items-center gap-2 px-1 py-2 max-lg:min-h-14',
+                  DRIVE_ROW_VISIBILITY_CLASS,
                   rowSelectedClass('folder', f.id),
                 )}
               >
@@ -1617,6 +1553,7 @@ export function DrivePage({ spaceId: spaceIdProp }: { spaceId?: number } = {}) {
                 data-highlighted={highlightedFileId === f.id ? 'true' : undefined}
                 className={cn(
                   'group flex items-center gap-2 rounded px-1 py-2 hover:bg-accent/40 max-lg:min-h-14',
+                  DRIVE_ROW_VISIBILITY_CLASS,
                   // 도착 강조(WP-1732) — data-highlighted="true" 동안만 켜지는 키프레임(움직임 줄이기면 고정 배경).
                   DRIVE_ROW_HIGHLIGHT_CLASS,
                   rowSelectedClass('file', f.id),
@@ -1804,56 +1741,8 @@ export function DrivePage({ spaceId: spaceIdProp }: { spaceId?: number } = {}) {
       </DriveDndProvider>
       {renderMobileBulkBar()}
 
-      {/* 폴더 이름 입력 다이얼로그 — 새 폴더 생성 / 이름 변경. window.prompt 대체 (#135). */}
-      <Dialog
-        open={nameDialog != null}
-        onOpenChange={(open) => {
-          if (!open) resetNameDialog(null)
-        }}
-      >
-        <DialogContent>
-          <DialogHeader>
-            <DialogTitle>{nameDialog?.mode === 'create' ? '새 폴더' : '폴더 이름 변경'}</DialogTitle>
-            {/* 스크린 리더용 다이얼로그 설명 — Radix UI 접근성 경고 해소 (#361) */}
-            <DialogDescription className="sr-only">
-              {nameDialog?.mode === 'create' ? '새 폴더 이름을 입력하세요' : '폴더의 새 이름을 입력하세요'}
-            </DialogDescription>
-          </DialogHeader>
-          <Input
-            value={nameInput}
-            onChange={(e) => {
-              setNameInput(e.target.value)
-              // 입력 시 에러 메시지 즉시 제거 — 피드백 루프 개선 (#360)
-              if (nameError) setNameError('')
-            }}
-            onCompositionEnd={folderNameEnter.onCompositionEnd}
-            onKeyDown={(e) => folderNameEnter.handleEnter(e, () => void submitNameDialog())}
-            placeholder="폴더 이름"
-            autoFocus
-            aria-invalid={nameError ? 'true' : undefined}
-            data-testid="folder-name-input"
-          />
-          {/* 빈값 제출 시 인라인 에러 메시지 — 무음 실패 대신 안내 (#360) */}
-          {nameError && (
-            <p className="text-sm text-destructive" role="alert" data-testid="folder-name-error">
-              {nameError}
-            </p>
-          )}
-          <DialogFooter>
-            <Button
-              variant="outline"
-              onClick={() => resetNameDialog(null)}
-              data-testid="folder-name-cancel"
-            >
-              취소
-            </Button>
-            <Button onClick={() => void submitNameDialog()} disabled={nameSubmitting} data-testid="folder-name-confirm">
-              {/* 동사+명사 버튼 라벨 컨벤션 — 모드별로 실제 동작을 명시 (#635) */}
-              {nameDialog?.mode === 'create' ? '만들기' : '이름 변경'}
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
+      {/* 폴더 이름 입력 다이얼로그 — 상태는 컴포넌트 안에 둔다(WP-2537: 열고 입력할 때 목록을 다시 그리지 않게). */}
+      <DriveFolderNameDialog ref={setNameDialogHandle} sid={sid} folderId={folderId} onDone={() => void reloadAndClear()} />
 
       {/* 파괴적 작업 확인 AlertDialog — 삭제/영구삭제/휴지통 비우기. window.confirm 대체 (#135). */}
       <AlertDialog

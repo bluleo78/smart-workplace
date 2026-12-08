@@ -1,0 +1,152 @@
+// 드라이브 폴더 이름 입력 다이얼로그 — 새 폴더(create) / 이름 변경(rename). window.prompt 대체 (#135).
+// WP-2537: 열림·입력 상태를 DrivePage 가 들고 있으면 열기·키 입력마다 페이지 전체(행 수십~백여 개)가 다시 그려져 열림이 느렸다.
+// 상태·요청·JSX 를 이 컴포넌트로 옮기고 페이지는 ref 핸들(open)만 부른다 — 다이얼로그 상태가 바뀌어도 페이지·목록은 다시 그려지지 않는다.
+import { type Ref, useEffect, useImperativeHandle, useRef, useState } from 'react'
+
+import { Button } from '@/components/ui/button'
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from '@/components/ui/dialog'
+import { Input } from '@/components/ui/input'
+import { useSingleLineEnter } from '@/hooks/useSingleLineEnter'
+import { extractApiError } from '@/lib/api-error'
+
+import { driveApi } from '../../api/drive'
+
+type NameDialogState = { mode: 'create' | 'rename'; folderId?: number }
+
+/** 페이지가 다이얼로그를 여는 핸들 — input 은 입력칸 초기값(이름 변경 시 현재 폴더 이름). */
+export interface DriveFolderNameDialogHandle {
+  open(next: NameDialogState, input?: string): void
+}
+
+export function DriveFolderNameDialog({
+  ref,
+  sid,
+  folderId,
+  onDone,
+}: {
+  ref: Ref<DriveFolderNameDialogHandle>
+  sid: number
+  folderId: number | null | undefined
+  /** 만들기·이름 변경 요청이 성공하면(닫혔든 아니든) 부른다 — 페이지는 목록 재조회를 넘긴다. */
+  onDone: () => void
+}) {
+  const [nameDialog, setNameDialog] = useState<NameDialogState | null>(null)
+  const [nameInput, setNameInput] = useState('')
+  // 빈값 확인 클릭 시 에러 메시지 — 무음 실패 대신 인라인 안내 (#360).
+  const [nameError, setNameError] = useState('')
+  // WP-1389: 폴더 이름 요청 진행 중 여부 — 확인 버튼을 잠근다.
+  const [nameSubmitting, setNameSubmitting] = useState(false)
+  // WP-1389: 대화상자를 열고 닫을 때마다 바뀌는 회차 — 요청이 끝났을 때 회차가 다르면(그 사이 닫았거나 다른 대화상자를 열었으면)
+  // 결과로 지금 대화상자를 닫거나 오류를 띄우지 않는다. 같은 회차의 재제출(버튼·Enter 연타)은 ref 로 막는다 — state 는 다음 렌더 전까지 낡았다.
+  const nameRoundRef = useRef(0)
+  const nameInFlightRef = useRef(false)
+  // 대화상자를 열고 닫을 때마다(nameDialog 가 새 값이 될 때마다) 회차를 바꾸고 재진입 잠금을 푼다 — 진행 중 요청의 결과는 회차 비교로 버려진다.
+  // ref 는 렌더 경로에서 만지지 않도록 효과에서만 바꾼다(React 컴파일러 규칙).
+  useEffect(() => {
+    nameRoundRef.current++
+    nameInFlightRef.current = false
+  }, [nameDialog])
+  // 폴더 이름 Enter 저장 — 한글 조합 Enter·macOS Chrome 확정 직후 꼬리 Enter 는 저장으로 보지 않는다(WP-331, WP-335 에서 함께 적용).
+  const folderNameEnter = useSingleLineEnter()
+
+  // 대화상자 열기·닫기 — 입력·오류·잠금 표시를 비운다.
+  function resetNameDialog(next: NameDialogState | null, input = '') {
+    setNameSubmitting(false)
+    setNameInput(input)
+    setNameError('')
+    setNameDialog(next)
+  }
+
+  // 핸들은 한 번만 만든다(deps []) — open 은 setState 만 쓰므로 낡을 값이 없다. 매 렌더 다시 만들면 페이지의 콜백 ref(state 세터)가 매번 불려 무한 갱신이 된다.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  useImperativeHandle(ref, () => ({ open: (next, input = '') => resetNameDialog(next, input) }), [])
+
+  // 폴더 이름 다이얼로그 확인 — 생성/이름변경 API 호출 후 목록 갱신.
+  // trim 없이 raw 값을 전송 — 공백만 입력 시 서버 @NotBlank 400 사유를 대화상자 인라인 오류로 보인다(#116).
+  // 완전 빈값(empty string)은 요청 없이 인라인 에러로 안내 — 무음 실패 방지 (#360).
+  // WP-1389: 요청이 실패하면(이름 거절 400·409, 그 밖의 오류도) 대화상자를 닫지 않고 입력을 유지한 채 인라인 오류로 알린다
+  // (새 프로젝트·채널 만들기·파일 이름 변경 RenameDialog 와 같은 동작). 성공했을 때만 닫고 목록을 다시 불러온다.
+  // 진행 중에는 nameInFlightRef 로 재진입을 막아 버튼·Enter 연타로 요청이 겹치지 않게 한다.
+  async function submitNameDialog() {
+    if (!nameDialog || nameInFlightRef.current) return
+    if (!nameInput) {
+      setNameError('폴더 이름을 입력해주세요.')
+      return
+    }
+    const dialog = nameDialog
+    const round = nameRoundRef.current
+    nameInFlightRef.current = true
+    setNameSubmitting(true)
+    try {
+      if (dialog.mode === 'create') {
+        await driveApi.createFolder(sid, folderId ?? null, nameInput)
+      } else if (dialog.folderId != null) {
+        await driveApi.renameFolder(dialog.folderId, nameInput)
+      }
+    } catch (e) {
+      if (round !== nameRoundRef.current) return
+      nameInFlightRef.current = false
+      setNameSubmitting(false)
+      setNameError(extractApiError(e, dialog.mode === 'create' ? '폴더를 만들지 못했습니다.' : '폴더 이름을 변경하지 못했습니다.'))
+      return
+    }
+    // 만들기·이름 변경은 이미 끝났으니 목록은 늘 다시 불러온다. 대화상자는 같은 회차일 때만 닫는다.
+    if (round === nameRoundRef.current) resetNameDialog(null)
+    onDone()
+  }
+
+  return (
+    <Dialog
+      open={nameDialog != null}
+      onOpenChange={(open) => {
+        if (!open) resetNameDialog(null)
+      }}
+    >
+      <DialogContent>
+        <DialogHeader>
+          <DialogTitle>{nameDialog?.mode === 'create' ? '새 폴더' : '폴더 이름 변경'}</DialogTitle>
+          {/* 스크린 리더용 다이얼로그 설명 — Radix UI 접근성 경고 해소 (#361) */}
+          <DialogDescription className="sr-only">
+            {nameDialog?.mode === 'create' ? '새 폴더 이름을 입력하세요' : '폴더의 새 이름을 입력하세요'}
+          </DialogDescription>
+        </DialogHeader>
+        <Input
+          value={nameInput}
+          onChange={(e) => {
+            setNameInput(e.target.value)
+            // 입력 시 에러 메시지 즉시 제거 — 피드백 루프 개선 (#360)
+            if (nameError) setNameError('')
+          }}
+          onCompositionEnd={folderNameEnter.onCompositionEnd}
+          onKeyDown={(e) => folderNameEnter.handleEnter(e, () => void submitNameDialog())}
+          placeholder="폴더 이름"
+          autoFocus
+          aria-invalid={nameError ? 'true' : undefined}
+          data-testid="folder-name-input"
+        />
+        {/* 빈값 제출 시 인라인 에러 메시지 — 무음 실패 대신 안내 (#360) */}
+        {nameError && (
+          <p className="text-sm text-destructive" role="alert" data-testid="folder-name-error">
+            {nameError}
+          </p>
+        )}
+        <DialogFooter>
+          <Button variant="outline" onClick={() => resetNameDialog(null)} data-testid="folder-name-cancel">
+            취소
+          </Button>
+          <Button onClick={() => void submitNameDialog()} disabled={nameSubmitting} data-testid="folder-name-confirm">
+            {/* 동사+명사 버튼 라벨 컨벤션 — 모드별로 실제 동작을 명시 (#635) */}
+            {nameDialog?.mode === 'create' ? '만들기' : '이름 변경'}
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  )
+}
