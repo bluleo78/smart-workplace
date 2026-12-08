@@ -1,4 +1,4 @@
-import { type Ref, useRef } from 'react'
+import { type Ref, useLayoutEffect, useRef } from 'react'
 
 import { cn } from '@/lib/utils'
 import type { WorkflowProblem } from '@/lib/workflows'
@@ -27,6 +27,12 @@ export function WorkflowYamlEditor({
   const gutter = useRef<HTMLDivElement>(null)
   const underlineLayer = useRef<HTMLDivElement>(null)
   const underlinePre = useRef<HTMLPreElement>(null)
+  // 긴 줄을 지워 scrollLeft 가 scroll 이벤트 없이 줄어들 수 있다 — 문서가 바뀔 때마다 밑줄 층 이동값을 textarea 의 실제 scrollLeft 에 다시 맞춘다(WP-2546 리뷰 후속)
+  useLayoutEffect(() => {
+    // textareaRef 는 바깥이 준 것이라 이 층의 형제 textarea 를 DOM 에서 찾는다
+    const input = underlineLayer.current?.parentElement?.querySelector('textarea')
+    if (underlinePre.current && input) underlinePre.current.style.transform = 'translateX(' + -input.scrollLeft + 'px)'
+  }, [yaml])
   const lines = yaml.split('\n')
   const severityByLine = new Map<number, WorkflowProblem['severity']>()
   for (const problem of problems) {
