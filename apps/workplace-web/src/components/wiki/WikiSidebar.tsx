@@ -17,7 +17,7 @@ import {
   verticalListSortingStrategy,
 } from '@dnd-kit/sortable'
 import { BookOpen, ChevronDown, ClipboardPaste, Clock, FileCode, FilePlus, FileText, FileUp, MoreHorizontal, Star } from 'lucide-react'
-import { Fragment, useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { NavLink, useLocation, useNavigate, useParams } from 'react-router-dom'
 import { toast } from 'sonner'
 
@@ -50,7 +50,7 @@ import { cn } from '@/lib/utils'
 import { readWikiLastVisited } from '@/lib/wikiLastVisited'
 import { groupWikiSpaces, isProjectWikiSpace } from '@/lib/wikiSpaceGroups'
 import { canDeleteWikiSpace, canRenameWikiSpace } from '@/lib/wikiSpaces'
-import { childrenByParent, INITIAL_VISIBLE_CHILDREN, SHOW_MORE_STEP, visibleChildLimit } from '@/lib/wikiTree'
+import { childrenByParent, groupDateChildren, INITIAL_VISIBLE_CHILDREN, SHOW_MORE_STEP, visibleChildLimit } from '@/lib/wikiTree'
 
 import { useDeletePage, useDeleteSpace, useMovePage } from '../../hooks/queries/useWikiMutations'
 import { useWikiSpaces } from '../../hooks/queries/useWikiSpaces'
@@ -63,6 +63,9 @@ import { useWikiCreateSpaceDialog } from './useWikiCreateSpaceDialog'
 import { WikiDeletePageDialog } from './WikiDeletePageDialog'
 import { WikiDeleteSpaceDialog } from './WikiDeleteSpaceDialog'
 import { WIKI_DND_SCREEN_READER_INSTRUCTIONS, wikiDndAnnouncements } from './wikiDndAnnouncements'
+import { dragMovePosition } from './wikiDragPosition'
+import { dragPreviewDepth } from './wikiDragPreviewDepth'
+import { WikiGroupRow } from './WikiGroupRow'
 import { WikiHtmlFileInput } from './WikiHtmlFileInput'
 import { WikiMoreRow } from './WikiMoreRow'
 import { WikiMovePageDialog } from './WikiMovePageDialog'
@@ -102,7 +105,10 @@ const PROJECT_SPACE_RENAME_REASON = '프로젝트 이름을 따라갑니다 — 
 interface FlatItem {
   id: number
   parentId: number | null
+  // 논리 depth — 묶이지 않은 형제와 같다. getProjection·position 계산은 이것만 본다.
   depth: number
+  // 화면 들여쓰기 depth(WP-2527) — 날짜 묶음 안 페이지는 논리 depth + 2(연·월 단계만큼), 아니면 depth 와 같다.
+  displayDepth: number
   title: string
   hasChildren: boolean
   // #736: AI 생성 attribution 존재 여부 — 사이드바 배지 판단용.
@@ -111,80 +117,122 @@ interface FlatItem {
   html: boolean
 }
 
-// 「더 보기」 행 정보(WP-2526) — 잘린 형제의 부모·깊이·이번에 펼칠 개수·현재 보이는 한도.
-interface MoreRowInfo {
-  parentId: number
-  depth: number
-  count: number
-  limit: number
+// 트리에 그리는 행(WP-2527) — 페이지 · 날짜 묶음(연/월) · 「N개 더 보기」. DnD 항목은 page 행만이다.
+type TreeRow =
+  | { kind: 'page'; item: FlatItem }
+  | { kind: 'group'; key: string; label: string; count: number; open: boolean; displayDepth: number }
+  | {
+      kind: 'more'
+      // 한도 상태 키 — 부모의 (나머지) 자식은 'p:<id>', 월 묶음은 그 묶음 key.
+      key: string
+      // 페이지 부모의 더 보기면 그 id, 월 묶음의 더 보기면 null.
+      parentId: number | null
+      displayDepth: number
+      count: number
+      limit: number
+      // 이번에 새로 보일 첫 항목 id(포커스 이동용).
+      nextId: number | null
+    }
+
+// 행의 화면 depth.
+function rowDepth(row: TreeRow): number {
+  return row.kind === 'page' ? row.item.displayDepth : row.displayDepth
 }
 
-// 평면 목록 → depth-first 평면 배열. 형제는 position 순서 유지.
-// collapsed 집합에 포함된 노드의 자손은 렌더에서 제외(DnD 도 보이는 항목만 대상).
+// 묶음 펼침 명시 토글 — atActive 는 토글한 시점의 열린 페이지. 지금 열린 페이지와 다르면 무시한다(페이지를 옮기면 기본값으로 돌아가 열린 페이지가 숨지 않는다).
+type GroupToggle = { open: boolean; atActive: number | null }
+
+// 평면 목록 → depth-first 행 배열(rows) + DnD 용 페이지 항목(items). 형제는 position 순서 유지.
+// collapsed 집합에 포함된 노드의 자손(묶음 포함)은 제외(렌더·DnD 모두 보이는 항목만 대상).
 // parentId 가 목록에 없는(고아) 페이지는 루트로 취급한다.
-// WP-2526: 최상위가 아닌 부모의 자식은 shownLimit(없으면 처음 10개)까지만 내고, 숨긴 뒤쪽 접미 개수는
-// moreAfter 로 돌려준다(키 = 마지막 보이는 자식의 하위 트리 끝 항목 id). 열린 페이지와 그 조상 사슬은 늘 보이게 한다.
+// WP-2526: 최상위가 아닌 부모의 자식은 shownLimit(없으면 처음 10개)까지만 내고 뒤쪽은 「더 보기」 행으로 남긴다.
+// 열린 페이지와 그 조상 사슬은 늘 보이게 한다.
+// WP-2527: 날짜 제목 자식이 대부분인 부모는 연 → 월 묶음으로 보인다(논리 depth·parentId 는 그대로, 화면 depth 만 +2).
+// groupedParents 는 자식이 묶여 보이는 부모 id — 같은 부모 안 재정렬(드롭)을 막는 데 쓴다.
 function flattenTree(
   pages: WikiPageSummary[],
   collapsed: Set<number>,
-  shownLimit: Map<number, number>,
+  shownLimit: Map<string, number>,
   activePageId: number | null,
-): { items: FlatItem[]; moreAfter: Map<number, MoreRowInfo[]> } {
+  groupToggle: Map<string, GroupToggle>,
+): { items: FlatItem[]; rows: TreeRow[]; groupedParents: Set<number> } {
   const byParent = childrenByParent(pages)
 
-  // 열린 페이지부터 위로 올라가는 사슬이 각 부모 아래에서 필요로 하는 자식 수(최대 index+1).
-  const required = new Map<number | null, number>()
+  // 열린 페이지부터 위로 올라가는 사슬 — 각 부모 아래에서 사슬에 놓인 자식 id(그 자식까지는 반드시 보여야 한다).
+  const chain = new Map<number | null, number>()
   const byId = new Map(pages.map((p) => [p.id, p]))
   const seen = new Set<number>()
   for (let cur = activePageId != null ? byId.get(activePageId) : undefined; cur && !seen.has(cur.id); ) {
     seen.add(cur.id)
     const key = cur.parentId != null && byId.has(cur.parentId) ? cur.parentId : null
-    const idx = (byParent.get(key) ?? []).findIndex((c) => c.id === cur!.id)
-    required.set(key, Math.max(required.get(key) ?? 0, idx + 1))
+    chain.set(key, cur.id)
     cur = key != null ? byId.get(key) : undefined
   }
 
-  const result: FlatItem[] = []
-  const moreAfter = new Map<number, MoreRowInfo[]>()
-  const walk = (parentId: number | null, depth: number) => {
+  // 묶음 열림 — 명시 토글이 지금 열린 페이지에서 한 것일 때만 기본값을 덮는다.
+  const isOpen = (key: string, def: boolean) => {
+    const t = groupToggle.get(key)
+    return t && t.atActive === activePageId ? t.open : def
+  }
+
+  const items: FlatItem[] = []
+  const rows: TreeRow[] = []
+  const groupedParents = new Set<number>()
+  const walk = (parentId: number | null, depth: number, dd: number) => {
     const siblings = byParent.get(parentId) ?? []
-    let visible = siblings
-    let hidden: { count: number; limit: number } | null = null
-    if (parentId != null) {
-      const { limit, hiddenCount, moreCount } = visibleChildLimit(
-        siblings.length,
-        shownLimit.get(parentId),
-        required.get(parentId) ?? 0,
-      )
-      if (hiddenCount > 0) {
-        visible = siblings.slice(0, limit)
-        hidden = { count: moreCount, limit }
-      }
-    }
-    for (const c of visible) {
-      const hasChildren = (byParent.get(c.id) ?? []).length > 0
-      result.push({
+    const grouped = parentId != null ? groupDateChildren(parentId, siblings) : null
+    const chainId = chain.get(parentId)
+
+    const pushPage = (c: WikiPageSummary, pageDd: number) => {
+      const item: FlatItem = {
         id: c.id,
         parentId,
         depth,
+        displayDepth: pageDd,
         title: c.title,
-        hasChildren,
+        hasChildren: (byParent.get(c.id) ?? []).length > 0,
         aiLastUsedAt: c.aiLastUsedAt,
         html: isHtmlPage(c),
-      })
+      }
+      items.push(item)
+      rows.push({ kind: 'page', item })
       // 접힌 노드의 자손은 평면화에서 제외(렌더·DnD 모두 보이는 항목만 대상).
-      if (!collapsed.has(c.id)) walk(c.id, depth + 1)
+      if (!collapsed.has(c.id)) walk(c.id, depth + 1, pageDd + 1)
     }
-    // 더 보기 행은 마지막 보이는 자식의 하위 트리가 끝난 자리(= 지금까지 낸 마지막 항목) 뒤에 놓는다.
-    if (hidden && parentId != null && result.length > 0) {
-      const key = result[result.length - 1].id
-      const list = moreAfter.get(key) ?? []
-      list.push({ parentId, depth, count: hidden.count, limit: hidden.limit })
-      moreAfter.set(key, list)
+    // 한 목록을 한도(shownLimit/열린 페이지 필요 개수)까지 내고, 잘린 뒤쪽은 「더 보기」 행으로 남긴다.
+    const pushLimited = (list: WikiPageSummary[], key: string, pageDd: number, moreParent: number | null) => {
+      const required = chainId != null ? list.findIndex((c) => c.id === chainId) + 1 : 0
+      const { limit, hiddenCount, moreCount } = visibleChildLimit(list.length, shownLimit.get(key), required)
+      for (const c of list.slice(0, limit)) pushPage(c, pageDd)
+      if (hiddenCount > 0) {
+        rows.push({ kind: 'more', key, parentId: moreParent, displayDepth: pageDd, count: moreCount, limit, nextId: list[limit]?.id ?? null })
+      }
     }
+
+    if (!grouped) {
+      if (parentId == null) for (const c of siblings) pushPage(c, dd)
+      else pushLimited(siblings, `p:${parentId}`, dd, parentId)
+      return
+    }
+
+    groupedParents.add(parentId as number)
+    // 날짜가 아닌 자식은 묶음 위에 원래 순서로(한도 적용).
+    pushLimited(grouped.rest, `p:${parentId}`, dd, parentId)
+    grouped.years.forEach((y, yi) => {
+      const yearHasActive = chainId != null && y.months.some((m) => m.pages.some((p) => p.id === chainId))
+      const yearOpen = isOpen(y.key, yi === 0 || yearHasActive)
+      rows.push({ kind: 'group', key: y.key, label: `${y.year}년`, count: y.count, open: yearOpen, displayDepth: dd })
+      if (!yearOpen) return
+      y.months.forEach((m, mi) => {
+        const monthHasActive = chainId != null && m.pages.some((p) => p.id === chainId)
+        const monthOpen = isOpen(m.key, (yi === 0 && mi === 0) || monthHasActive)
+        rows.push({ kind: 'group', key: m.key, label: `${m.month}월`, count: m.pages.length, open: monthOpen, displayDepth: dd + 1 })
+        if (monthOpen) pushLimited(m.pages, m.key, dd + 2, null)
+      })
+    })
   }
-  walk(null, 0)
-  return { items: result, moreAfter }
+  walk(null, 0, 0)
+  return { items, rows, groupedParents }
 }
 
 // #760 드래그 중인 노드의 후손을 평면 배열에서 제거한다(dnd-kit SortableTree 예제의 removeChildrenOf).
@@ -337,26 +385,32 @@ export function WikiSidebar({
   // 「이동…」 위치 고르기 대상 pageId(없으면 닫힘, WP-839).
   const [moveTarget, setMoveTarget] = useState<number | null>(null)
 
-  // 「더 보기」로 늘린 부모별 보일 자식 수 — 영속화하지 않는다(WP-2526). 없으면 처음 10개.
-  const [shownLimit, setShownLimit] = useState<Map<number, number>>(new Map())
-  // 「더 보기」를 누른 직후 포커스를 옮길 목표(부모와 새로 보일 첫 자식) — 다시 그린 뒤 effect 가 소비한다.
+  // 「더 보기」로 늘린 보일 항목 수 — 키는 부모의 (나머지) 자식 'p:<id>' 또는 월 묶음 key. 영속화하지 않는다(WP-2526). 없으면 처음 10개.
+  const [shownLimit, setShownLimit] = useState<Map<string, number>>(new Map())
+  // 날짜 묶음(연·월) 펼침 명시 토글(WP-2527) — 기본값(최신 연·월 + 열린 페이지가 든 연·월)을 덮는다. 열린 페이지가 바뀌면 무시된다.
+  const [groupToggle, setGroupToggle] = useState<Map<string, GroupToggle>>(new Map())
+  // 「더 보기」를 누른 직후 포커스를 옮길 목표(더 보기 key 와 새로 보일 첫 항목) — 다시 그린 뒤 effect 가 소비한다.
   const treeNavRef = useRef<HTMLElement>(null)
-  const pendingMoreFocus = useRef<{ parentId: number; firstNewId: number | null } | null>(null)
-  // 평면화된 트리 — DnD SortableContext 의 항목 순서. 숨겨진 형제는 늘 뒤쪽 접미라 position 계산은 그대로다.
+  const pendingMoreFocus = useRef<{ key: string; firstNewId: number | null } | null>(null)
+  // 행 목록(페이지·묶음·더 보기)과 DnD 용 페이지 항목. 숨겨진 형제는 늘 뒤쪽 접미라 position 계산은 그대로다.
   const flat = useMemo(
-    () => flattenTree(pages ?? [], collapsed, shownLimit, activePageId),
-    [pages, collapsed, shownLimit, activePageId],
+    () => flattenTree(pages ?? [], collapsed, shownLimit, activePageId, groupToggle),
+    [pages, collapsed, shownLimit, activePageId, groupToggle],
   )
   const flatItems = flat.items
-  // 그 부모의 한도를 한 번에 SHOW_MORE_STEP 만큼 올린다(현재 보이는 limit 기준).
-  const showMore = (parentId: number) => {
-    const info = [...flat.moreAfter.values()].flat().find((m) => m.parentId === parentId)
-    const base = info?.limit ?? INITIAL_VISIBLE_CHILDREN
-    // 눌린 단추는 다시 그릴 때 사라지거나 다른 자리로 옮겨 포커스가 body 로 떨어진다 — 새로 보일 첫 자식을 기억해 두었다가 아래 effect 가 포커스를 옮긴다.
-    pendingMoreFocus.current = { parentId, firstNewId: childrenByParent(pages ?? []).get(parentId)?.[base]?.id ?? null }
-    setShownLimit((prev) => new Map(prev).set(parentId, base + SHOW_MORE_STEP))
+  // 그 더 보기 행의 한도를 한 번에 SHOW_MORE_STEP 만큼 올린다(현재 보이는 limit 기준).
+  const showMore = (key: string) => {
+    const info = flat.rows.find((r) => r.kind === 'more' && r.key === key)
+    const more = info?.kind === 'more' ? info : null
+    const base = more?.limit ?? INITIAL_VISIBLE_CHILDREN
+    // 눌린 단추는 다시 그릴 때 사라지거나 다른 자리로 옮겨 포커스가 body 로 떨어진다 — 새로 보일 첫 항목을 기억해 두었다가 아래 effect 가 포커스를 옮긴다.
+    pendingMoreFocus.current = { key, firstNewId: more?.nextId ?? null }
+    setShownLimit((prev) => new Map(prev).set(key, base + SHOW_MORE_STEP))
   }
-  // 「더 보기」를 누른 뒤 포커스 — 남은 「더 보기」가 있으면 그 단추, 없으면 새로 보인 첫 자식 행의 열기 단추(WP-2526 리뷰 후속).
+  // 날짜 묶음 접기/펴기 — 지금 상태의 반대를 지금 열린 페이지와 함께 기억한다.
+  const toggleGroup = (key: string, open: boolean) =>
+    setGroupToggle((prev) => new Map(prev).set(key, { open: !open, atActive: activePageId }))
+  // 「더 보기」를 누른 뒤 포커스 — 남은 「더 보기」가 있으면 그 단추, 없으면 새로 보인 첫 항목 행의 열기 단추(WP-2526 리뷰 후속).
   // 키보드·스크린리더 사용자가 누른 자리에서 길을 잃지 않게 한다.
   useEffect(() => {
     const pending = pendingMoreFocus.current
@@ -365,7 +419,7 @@ export function WikiSidebar({
     // 이 사이드바의 트리 영역 안에서만 찾는다 — 사이드바가 둘 그려져도 다른 쪽으로 새지 않고, 터치 행 ⋯ 메뉴와도 섞이지 않는다.
     const nav = treeNavRef.current
     const target =
-      nav?.querySelector<HTMLElement>(`[data-more-parent="${pending.parentId}"]`) ??
+      nav?.querySelector<HTMLElement>(`[data-more-key="${pending.key}"]`) ??
       (pending.firstNewId != null
         ? nav?.querySelector<HTMLElement>(`[data-open-page="${pending.firstNewId}"]`)
         : null)
@@ -393,6 +447,19 @@ export function WikiSidebar({
     () => (activeId != null ? removeDescendantsOf(flatItems, activeId) : flatItems),
     [flatItems, activeId],
   )
+
+  // 그릴 행 — 드래그 중에는 active 의 후손 행(화면 depth 가 더 깊은 연속 구간, 묶음 행 포함)과 「더 보기」·연/월 묶음 행을 뺀다.
+  // dndItems(후손 제외)와 같은 집합의 페이지 행을 그리므로 SortableContext 항목과 어긋나지 않는다.
+  const visibleRows = useMemo(() => {
+    if (activeId == null) return flat.rows
+    const activeIdx = flat.rows.findIndex((r) => r.kind === 'page' && r.item.id === activeId)
+    if (activeIdx < 0) return flat.rows.filter((r) => r.kind === 'page')
+    const activeDepth = rowDepth(flat.rows[activeIdx])
+    let end = activeIdx + 1
+    while (end < flat.rows.length && rowDepth(flat.rows[end]) > activeDepth) end++
+    // 연·월 묶음 행은 sortable 이 아니라 translate 된 형제와 겹치거나 틈이 생기므로 함께 숨긴다(페이지 행은 displayDepth 그대로).
+    return flat.rows.filter((r, i) => r.kind === 'page' && !(i > activeIdx && i < end))
+  }, [flat.rows, activeId])
 
   // 드래그 중 active 행에 적용할 투영(depth/parentId). 정지 시 null.
   const projected = useMemo(() => {
@@ -536,8 +603,19 @@ export function WikiSidebar({
       .slice(0, activeIdx)
       .filter((i) => i.parentId === current.parentId).length
     if (parentId === current.parentId && position === currentSiblingsBefore) return
+    // 날짜 묶음 부모(자식이 연·월로 묶여 보임, WP-2527) 안의 재정렬은 요청하지 않는다 — 화면 순서가 position 순서가 아니라
+    // 어느 자리에 놓든 position 으로 옮길 수 없다. 다른 페이지 아래로(부모가 바뀌는) 이동만 보낸다.
+    if (parentId === current.parentId && current.parentId != null && flat.groupedParents.has(current.parentId)) return
 
-    requestMove({ pageId: aId, parentId, position }, current.title)
+    // 묶음 부모 아래로 옮길 때는 화면에서 센 index 가 서버 형제 index 가 아니므로 맨 끝으로 보낸다.
+    const sendPosition = dragMovePosition({
+      parentId,
+      currentParentId: current.parentId,
+      countedPosition: position,
+      groupedParents: flat.groupedParents,
+      moveToEnd: MOVE_TO_END,
+    })
+    requestMove({ pageId: aId, parentId, position: sendPosition }, current.title)
   }
 
   // 끌어 놓기와 「이동…」이 함께 쓰는 옮기기 — 공유 범위는 지금 위치로 정해진다. 하위 포함 공유에서 빠지거나 새로 들어가면
@@ -838,33 +916,56 @@ export function WikiSidebar({
               items={dndItems.map((i) => i.id)}
               strategy={verticalListSortingStrategy}
             >
-              {dndItems.map((item) => (
-                <Fragment key={item.id}>
-                <WikiTreeRow
-                  id={item.id}
-                  title={item.title}
-                  aiAttributed={item.aiLastUsedAt != null}
-                  htmlDocument={item.html}
-                  shareMark={shareMarks.get(item.id)}
-                  depth={activeId === item.id && projected ? projected.depth : item.depth}
-                  hasChildren={item.hasChildren}
-                  collapsed={collapsed.has(item.id)}
-                  selected={item.id === activePageId}
-                  onToggle={toggleCollapse}
-                  onOpen={openPage}
-                  onAddChild={addSubPage}
-                  onRequestDelete={setDeleteTarget}
-                  onRequestMove={setMoveTarget}
-                  onImportHtmlChild={pickHtmlFile}
-                  canEdit={canEdit}
-                />
-                {/* 잘린 형제 뒤 「N개 더 보기」(WP-2526) — 드래그 중에는 그리지 않는다. */}
-                {activeId == null &&
-                  flat.moreAfter.get(item.id)?.map((m) => (
-                    <WikiMoreRow key={`more-${m.parentId}`} parentId={m.parentId} depth={m.depth} count={m.count} onClick={showMore} />
-                  ))}
-                </Fragment>
-              ))}
+              {visibleRows.map((row) => {
+                if (row.kind === 'group') {
+                  return (
+                    <WikiGroupRow
+                      key={`group-${row.key}`}
+                      groupKey={row.key}
+                      label={row.label}
+                      count={row.count}
+                      open={row.open}
+                      depth={row.displayDepth}
+                      onToggle={toggleGroup}
+                    />
+                  )
+                }
+                if (row.kind === 'more') {
+                  return (
+                    <WikiMoreRow
+                      key={`more-${row.key}`}
+                      moreKey={row.key}
+                      parentId={row.parentId}
+                      depth={row.displayDepth}
+                      count={row.count}
+                      onClick={showMore}
+                    />
+                  )
+                }
+                const item = row.item
+                return (
+                  <WikiTreeRow
+                    key={item.id}
+                    id={item.id}
+                    title={item.title}
+                    aiAttributed={item.aiLastUsedAt != null}
+                    htmlDocument={item.html}
+                    shareMark={shareMarks.get(item.id)}
+                    // 드래그 중 active 는 투영 부모가 같으면 제자리 화면 depth, 다르면 투영 부모의 화면 depth 기준으로 그린다.
+                    depth={activeId === item.id ? dragPreviewDepth(item, projected, flat.items, flat.groupedParents) : item.displayDepth}
+                    hasChildren={item.hasChildren}
+                    collapsed={collapsed.has(item.id)}
+                    selected={item.id === activePageId}
+                    onToggle={toggleCollapse}
+                    onOpen={openPage}
+                    onAddChild={addSubPage}
+                    onRequestDelete={setDeleteTarget}
+                    onRequestMove={setMoveTarget}
+                    onImportHtmlChild={pickHtmlFile}
+                    canEdit={canEdit}
+                  />
+                )
+              })}
             </SortableContext>
           </DndContext>
         </nav>

@@ -297,3 +297,66 @@ test.describe('위키 사이드바 — 키보드 정렬 스크린리더 안내 (
     expect(moves.count()).toBe(0)
   })
 })
+
+// WP-2527 날짜 제목 자식은 사이드바에서 연·월 묶음으로 보이지만 논리 부모는 그대로다 —
+// 묶음 안 페이지를 같은 부모의 다른 자리(묶음 안)에 놓으면 요청을 보내지 않고, 다른 페이지 아래로 놓으면 그 페이지가 새 부모가 되는 move 가 나간다.
+test('위키 사이드바 — 날짜 묶음 안 페이지: 같은 부모 안 재정렬은 요청이 없고, 다른 페이지 아래로 끌면 move 가 나간다', { tag: '@input' }, async ({
+  authenticatedPage: page,
+}) => {
+  await page.route(
+    (url) => url.pathname === '/api/v1/wiki/spaces',
+    (route) =>
+      route.request().method() === 'GET'
+        ? route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify([personalSpace()]) })
+        : route.fallback(),
+  )
+  // 일기(10) 아래 2026-12-01..08 (id 101..108, 8개 — 묶음 최소 개수) + 최상위 형제 「다른 페이지」(11). 최신 월(12월)은 기본 펼침.
+  const tree: WikiPageSummary[] = [
+    { id: 10, parentId: null, title: '일기', position: 0, aiLastUsedAt: null },
+    ...Array.from({ length: 8 }, (_, i) => ({
+      id: 101 + i,
+      parentId: 10,
+      title: `2026-12-0${i + 1}`,
+      position: i,
+      aiLastUsedAt: null,
+    })),
+    { id: 11, parentId: null, title: '다른 페이지', position: 1, aiLastUsedAt: null },
+  ]
+  await page.route(
+    (url) => url.pathname === `/api/v1/wiki/spaces/${SPACE_ID}/pages`,
+    (route) =>
+      route.request().method() === 'GET'
+        ? route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(tree) })
+        : route.fallback(),
+  )
+  const movePatches = trackRequests(page, 'PATCH', /\/api\/v1\/wiki\/pages\/\d+\/move$/)
+  await page.route(
+    (url) => /\/api\/v1\/wiki\/pages\/\d+\/move$/.test(url.pathname),
+    (route) => (route.request().method() === 'PATCH' ? route.fulfill({ status: 204, body: '' }) : route.fallback()),
+  )
+
+  await page.goto(`/wiki/spaces/${SPACE_ID}`)
+  await expect(page.getByTestId('wiki-tree-group-m:10:2026-12')).toBeVisible()
+  await expect(page.getByRole('button', { name: '2026-12-08', exact: true })).toBeVisible()
+
+  // 드래그 중에는 연·월 묶음 행이 사라진다(sortable 형제와 겹침·틈 방지) — 마우스를 누르고 움직인 상태에서 확인하고, 취소(Esc)하면 돌아온다.
+  const dateRow = page.getByRole('button', { name: '2026-12-08', exact: true })
+  const dateBox = await dateRow.boundingBox()
+  if (!dateBox) throw new Error('2026-12-08 bounding box 없음')
+  await dateRow.hover()
+  await page.mouse.down()
+  await page.mouse.move(dateBox.x + dateBox.width / 2, dateBox.y + dateBox.height / 2 - 40, { steps: 8 })
+  await expect(page.locator('[data-testid^="wiki-tree-group-"]')).toHaveCount(0)
+  await page.keyboard.press('Escape')
+  await page.mouse.up()
+  await expect(page.getByTestId('wiki-tree-group-m:10:2026-12')).toBeVisible()
+
+  // (2) 같은 부모(일기) 안의 다른 자리로 — 묶음은 화면뿐이라 서버 순서를 바꾸지 않는다. 요청이 없어야 한다.
+  await dragRowTo(page, '2026-12-08', '2026-12-04')
+  // (1) 다른 페이지 아래로 끌면 그 페이지가 새 부모 — move 가 나간다. 이 요청이 첫(유일한) 요청이면 (2) 에서는 아무것도 나가지 않은 것이다.
+  await dragRowTo(page, '2026-12-08', '다른 페이지', 24)
+  await movePatches.waitFor()
+  expect(
+    movePatches.requests().map((r) => ({ url: new URL(r.url()).pathname, body: bodyOf(r) })),
+  ).toEqual([{ url: '/api/v1/wiki/pages/108/move', body: { parentId: 11, position: 0 } }])
+})
