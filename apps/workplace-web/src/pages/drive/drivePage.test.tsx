@@ -14,12 +14,12 @@ import { afterEach, describe, expect, test, vi } from 'vitest'
 import { DriveSidebar } from '@/components/drive/DriveSidebar'
 import { DriveUploadPanelHost } from '@/components/drive/upload/DriveUploadPanelHost'
 import { closeSearchPalette, searchPaletteSession } from '@/components/search/searchPaletteStore'
-import { DRAG_MOVE_TOAST_ID } from '@/lib/driveDnd'
+import { DRAG_MOVE_TOAST_ID, forgetDragMove, rememberDragMove } from '@/lib/driveDnd'
 import { DRIVE_ROW_HIGHLIGHT_MS } from '@/pages/drive/useDriveRowHighlight'
 import { API, driveBaseHandlers, fileSideHandlers, manyMeetingNotes, renderDrivePage, spyScrollIntoView } from '@/test/kits/drive/testkit-b6'
 import { PAGE_LOAD_TIMEOUT } from '@/test/renderPage'
 import type { renderScreen } from '@/test/renderScreen'
-import type { DriveFile, DriveFolder } from '@/types/drive'
+import type { BulkSelection, DriveFile, DriveFolder } from '@/types/drive'
 
 import { createFile, createFolder, createSpace, makeTrashList } from '../../../e2e/factories/drive.factory'
 
@@ -1193,8 +1193,18 @@ describe('이동 창', () => {
   // 「문서」(10) 안은 비어 있고 루트에는 state 가 있다.
   const listOf = (state: Items) => (url: URL) => (url.searchParams.get('parentId') === '10' ? { folders: [], files: [] } : state)
 
-  /** 끌어 옮기기가 띄우는 것과 같은 id·되돌리기 단추의 토스트를 띄운다 — duration 무한: 기본 4초면 닫는 코드가 없어도 사라져 거짓으로 통과한다. */
-  async function showDragMoveToast() {
+  // duration 무한 토스트와 마지막 끌기 묶음 기억이 다음 테스트로 새지 않게 정리한다.
+  afterEach(() => {
+    toast.dismiss(DRAG_MOVE_TOAST_ID)
+    forgetDragMove()
+  })
+
+  /**
+   * 끌어 옮기기가 띄우는 것과 같은 id·되돌리기 단추의 토스트를 띄운다 — duration 무한: 기본 4초면 닫는 코드가 없어도 사라져 거짓으로 통과한다.
+   * 끌기가 가리킨 항목(items, 기본 memo.txt)도 실제 끌기처럼 기억시킨다 — 창 이동이 겹칠 때만 닫는지 가르려면 필요하다.
+   */
+  async function showDragMoveToast(items: BulkSelection = { fileIds: [20], folderIds: [] }) {
+    rememberDragMove(items)
     act(() => {
       toast.success('1개 항목을 「문서」로 옮겼습니다', { id: DRAG_MOVE_TOAST_ID, duration: Infinity, action: { label: '되돌리기', onClick: () => {} } })
     })
@@ -1350,6 +1360,44 @@ describe('이동 창', () => {
     })
     await showDragMoveToast()
     await pickFileTarget(user, '이동')
+    await waitFor(() => expect(screen.queryByText('되돌리기')).not.toBeInTheDocument())
+  })
+
+  test('관련 없는 항목을 창으로 옮기면 끌어 옮기기 토스트는 그대로 둔다', async () => {
+    const state = oneFileState()
+    const { user } = await openDrive(listOf(state), {
+      handlers: [
+        http.patch(`${API}/files/20/move`, () => {
+          state.files = []
+          return new HttpResponse(null, { status: 204 })
+        }),
+      ],
+    })
+    // 끌기는 다른 파일(99)을 옮긴 것 — memo.txt 이동은 그 되돌리기와 겹치지 않는다
+    await showDragMoveToast({ fileIds: [99], folderIds: [] })
+    await pickFileTarget(user, '이동')
+    await waitFor(() => expect(screen.queryByText('memo.txt')).not.toBeInTheDocument())
+    // 닫힌 토스트는 사라지는 애니메이션(sonner 200ms) 뒤에야 DOM 에서 빠진다 — 그만큼 흘려 보낸 뒤에도 남아 있어야 거짓 통과가 아니다.
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 400))
+    })
+    await expectDragToastKept()
+  })
+
+  test('폴더를 창으로 옮겨 끌기 묶음과 겹치면 끌어 옮기기 토스트를 닫는다', async () => {
+    const state: Items = { folders: [createFolder({ id: 10, name: '문서' }), createFolder({ id: 11, name: '자료' })], files: [] }
+    const { user } = await openDrive(listOf(state), {
+      handlers: [
+        http.patch(`${API}/folders/11/move`, () => {
+          state.folders = state.folders.filter((f) => f.id !== 11)
+          return new HttpResponse(null, { status: 204 })
+        }),
+      ],
+    })
+    await showDragMoveToast({ fileIds: [], folderIds: [11] })
+    // 폴더 행은 ⋯ 메뉴 없이 「<이름> 이동」 단추를 둔다
+    await user.click(within(await rowOf('자료')).getByRole('button', { name: '자료 이동' }))
+    await confirmPickerAtDocs(user)
     await waitFor(() => expect(screen.queryByText('되돌리기')).not.toBeInTheDocument())
   })
 

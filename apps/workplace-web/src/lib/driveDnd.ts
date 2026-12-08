@@ -10,6 +10,8 @@ import {
   pointerWithin,
 } from '@dnd-kit/core'
 
+import type { BulkSelection } from '@/types/drive'
+
 import { euroRo } from './utils'
 
 // 끄는 항목 하나 — 이름은 칩·안내 문구용.
@@ -197,6 +199,28 @@ export const DRIVE_DND_SCREEN_READER_INSTRUCTIONS = {
 }
 
 // WP-364: 끌어 옮기기 완료 토스트 id — 이동마다 같은 자리를 갈아 끼워 되돌리기는 늘 마지막 이동만 가리킨다.
-// WP-2519: 이동·일괄 이동 창의 성공도 이 id 로 그 토스트를 닫는다 — 옛 되돌리기가 나중 이동을 옛 출발 폴더로 되돌려 말없이 잃는 것을 막는다.
-// 마지막 끌기 항목을 따로 기억하지 않아 다른 항목의 되돌리기까지 닫히지만, 곧 사라지는 토스트라 단순함을 택했다.
+// WP-2519: 이동·일괄 이동 창이 그 토스트가 가리키는 항목을 옮기면 이 id 로 토스트를 닫는다 — 옛 되돌리기가 나중 이동을 옛 출발 폴더로
+// 되돌려 말없이 잃는 것을 막는다. 관련 없는 항목의 이동은 닫지 않는다(아래 마지막 끌기 묶음 기억).
 export const DRAG_MOVE_TOAST_ID = 'drive-drag-move'
+
+// 지금 떠 있는 끌어 옮기기 토스트(되돌리기)가 가리키는 마지막 끌기 묶음. 토스트가 하나(고정 id)뿐이고 화면이 바뀌어도 토스트가 남으므로
+// (페이지 상태가 아니라) 모듈에서 하나만 기억한다. 토스트가 저절로 사라져도 비우지 않는다 — 남은 기억은 이미 없는 토스트를 닫는 무해한 호출뿐이다.
+// 묶음 일부만 창으로 옮겨도(겹침) 토스트 전체를 닫는다 — 남은 항목의 되돌리기까지 사라지지만, 일부만 되돌리는 토스트를 다시 만들지 않는 단순함을 택했다.
+let lastDragMove: BulkSelection | null = null
+
+/** 끌어 옮기기가 성공해 되돌리기 토스트를 띄울 때 그 묶음을 기억한다. */
+export function rememberDragMove(items: BulkSelection): void {
+  lastDragMove = items
+}
+
+/** 기억한 끌기 묶음을 비운다(테스트 정리). */
+export function forgetDragMove(): void {
+  lastDragMove = null
+}
+
+/** items 가 마지막 끌기 묶음과 파일·폴더 id 가 하나라도 겹치는지 — 겹치면 그 토스트의 되돌리기가 이번 이동을 덮을 수 있다. */
+export function dragMoveOverlaps(items: BulkSelection): boolean {
+  if (!lastDragMove) return false
+  const last = lastDragMove
+  return items.fileIds.some((id) => last.fileIds.includes(id)) || items.folderIds.some((id) => last.folderIds.includes(id))
+}

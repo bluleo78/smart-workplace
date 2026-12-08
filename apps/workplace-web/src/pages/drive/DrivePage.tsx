@@ -68,10 +68,12 @@ import {
   copyToastMessage,
   DRAG_MOVE_TOAST_ID,
   dragItemsFor,
+  dragMoveOverlaps,
   type DriveDragItem,
   driveDragItem,
   type DriveDropData,
   moveToastMessage,
+  rememberDragMove,
 } from '@/lib/driveDnd'
 import {
   DRIVE_MISSING_ORIGINAL_MESSAGE,
@@ -944,9 +946,11 @@ export function DrivePage({ spaceId: spaceIdProp }: { spaceId?: number } = {}) {
         else await driveApi.copyFolder(id, targetId)
       }
       ok = true
-      // WP-2519: 창으로 옮겼으면 남은 끌어 옮기기 토스트를 닫는다(이유는 DRAG_MOVE_TOAST_ID 주석). 복사는 원본이 그대로라
-      // 되돌리기가 여전히 맞아 닫지 않고, 실패하면 항목이 그대로라 catch 로 가 여기까지 오지 않는다.
-      if (mode === 'move') toast.dismiss(DRAG_MOVE_TOAST_ID)
+      // WP-2519: 창으로 옮긴 항목이 남은 끌어 옮기기 토스트의 항목과 겹치면 그 토스트를 닫는다(이유는 DRAG_MOVE_TOAST_ID 주석).
+      // 복사는 원본이 그대로라 되돌리기가 여전히 맞아 닫지 않고, 실패하면 항목이 그대로라 catch 로 가 여기까지 오지 않는다.
+      if (mode === 'move' && dragMoveOverlaps({ fileIds: kind === 'file' ? [id] : [], folderIds: kind === 'folder' ? [id] : [] })) {
+        toast.dismiss(DRAG_MOVE_TOAST_ID)
+      }
       // 재조회를 기다리지 않고 바로 알린다 — 느리거나 실패한 재조회가 성공 안내를 늦추거나 삼키지 않게(끌어 옮기기와 같다).
       // 성공했을 때만 완료를 상태 영역(토스트)에 알린다 — 실패는 아래에서 오류 토스트로 알린다.
       const name = pickedTargetName(path)
@@ -1016,11 +1020,12 @@ export function DrivePage({ spaceId: spaceIdProp }: { spaceId?: number } = {}) {
   async function onBulkMoveTarget(targetId: number | null, _spaceId: number, path: string[]) {
     // 개수는 호출 시점 선택 수 — 재조회 뒤엔 옮겨진 항목이 선택에서 빠져 0 이 된다.
     const count = selCount
-    const ok = await moveItems(selectionBody(), targetId)
+    const body = selectionBody()
+    const ok = await moveItems(body, targetId)
     // 재조회를 기다리지 않고 바로 알린다(단건·끌어 옮기기와 같다).
-    // WP-2519: 일괄 이동이 성공하면 남은 끌어 옮기기 토스트를 닫는다(이유는 DRAG_MOVE_TOAST_ID 주석). 실패하면 그대로 둔다.
+    // WP-2519: 일괄 이동한 항목이 남은 끌어 옮기기 토스트의 항목과 겹치면 그 토스트를 닫는다(이유는 DRAG_MOVE_TOAST_ID 주석). 실패하면 그대로 둔다.
     if (ok) {
-      toast.dismiss(DRAG_MOVE_TOAST_ID)
+      if (dragMoveOverlaps(body)) toast.dismiss(DRAG_MOVE_TOAST_ID)
       toast.success(moveToastMessage(count, pickedTargetName(path)))
     }
     setBulkPicker(false)
@@ -1050,6 +1055,8 @@ export function DrivePage({ spaceId: spaceIdProp }: { spaceId?: number } = {}) {
     const from = folderId ?? null
     setDragMoving(true)
     if (await moveItems(body, target.folderId)) {
+      // WP-2519: 이 토스트가 가리키는 묶음을 기억해 창·일괄 이동이 겹치는 항목을 옮길 때만 닫게 한다.
+      rememberDragMove(body)
       // 재조회를 기다리지 않고 바로 알린다 — 느린 재조회 동안 결과·되돌리기가 늦게 뜨지 않게.
       toast.success(moveToastMessage(dragged.length, target.name), {
         // 고정 id — 새 이동 토스트가 이전 것을 대체한다. 이전 토스트의 되돌리기가 남아 있으면 그 뒤에 다시 옮긴 항목을

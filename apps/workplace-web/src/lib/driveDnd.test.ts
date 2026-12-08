@@ -2,12 +2,13 @@
 // 드라이브 끌어 옮기기(WP-364) 순수 규칙 테스트 — 옮길 묶음·드롭 상태·라벨/토스트 문구·충돌 판정·키보드 좌표·스크린리더 안내.
 // (키보드 좌표가 DOM 노드 사각형·스크롤을 다루므로 jsdom 환경)
 import type { ClientRect, DroppableContainer, UniqueIdentifier } from '@dnd-kit/core'
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it } from 'vitest'
 
 import {
   copyToastMessage,
   dragItemsFor,
   dragLabel,
+  dragMoveOverlaps,
   type DriveActiveDrag,
   driveCollision,
   driveDndAnnouncements,
@@ -15,9 +16,11 @@ import {
   driveDropId,
   driveDropState,
   driveKeyboardCoordinates,
+  forgetDragMove,
   isDragged,
   isDriveDropData,
   moveToastMessage,
+  rememberDragMove,
 } from './driveDnd'
 
 const file = (id: number, name = `f${id}.txt`): DriveDragItem => ({ kind: 'file', id, name })
@@ -199,5 +202,25 @@ describe('driveDndAnnouncements', () => {
     )
     expect(ann.onDragEnd({ active: activeArg, over: null })).toBe('「a.pdf」 외 1개 항목을 놓았습니다. 변경 사항이 없습니다.')
     expect(ann.onDragCancel!({ active: activeArg, over: null })).toBe('「a.pdf」 외 1개 항목 이동을 취소했습니다.')
+  })
+})
+
+describe('끌어 옮기기 묶음 기억 (WP-2519)', () => {
+  afterEach(() => forgetDragMove())
+
+  it('기억한 묶음이 없으면 겹치지 않는다', () => {
+    expect(dragMoveOverlaps({ fileIds: [1], folderIds: [] })).toBe(false)
+  })
+
+  it('파일 또는 폴더 id 가 하나라도 겹치면 true 다', () => {
+    rememberDragMove({ fileIds: [1, 2], folderIds: [7] })
+    expect(dragMoveOverlaps({ fileIds: [2], folderIds: [] })).toBe(true)
+    expect(dragMoveOverlaps({ fileIds: [], folderIds: [7] })).toBe(true)
+  })
+
+  it('겹치지 않으면 false 다 — 같은 번호라도 파일과 폴더는 다른 항목이다', () => {
+    rememberDragMove({ fileIds: [1], folderIds: [7] })
+    expect(dragMoveOverlaps({ fileIds: [2], folderIds: [8] })).toBe(false)
+    expect(dragMoveOverlaps({ fileIds: [7], folderIds: [1] })).toBe(false)
   })
 })
