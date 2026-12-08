@@ -6,6 +6,8 @@ import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 
 import MyTasksBody from '@/components/home/widgets/dashboard/MyTasksBody'
 import { InboxProvider } from '@/components/layout/InboxContext'
+import { meOverviewKeys } from '@/hooks/queries/useMeOverview'
+import { gate } from '@/test/loadErrorRetry'
 import { renderScreen } from '@/test/renderScreen'
 import type { MeDaySummary } from '@/types/meOverview'
 
@@ -28,12 +30,19 @@ const TODAY: MeDaySummary = {
   waiting: 0,
 }
 
+/** 이 파일의 테스트가 만든 응답 문 — afterEach 가 남은 것을 푼다. */
+const openGates: { release: () => void }[] = []
+
 beforeEach(() => {
   vi.useFakeTimers({ toFake: ['Date'] })
   // 브라우저 로컬 「지금」 = 2026-12-08 정오(로컬) — 서버 오늘(12-09)보다 하루 이르다.
   vi.setSystemTime(new Date(2026, 11, 8, 12, 0, 0))
 })
-afterEach(() => vi.useRealTimers())
+afterEach(() => {
+  // 단언이 gate.release() 전에 실패해도 붙잡힌 요청이 다음 테스트로 새지 않게 모두 푼다.
+  for (const gate of openGates.splice(0)) gate.release()
+  vi.useRealTimers()
+})
 
 /** 마감 칸(건수·오류 여부)만 그리는 프로브 — 모바일 접힘 한 줄과 같은 훅을 쓴다. */
 function Probe() {
@@ -52,13 +61,22 @@ function makeDueIssues() {
 }
 
 /** 요약·내 작업이 부르는 API 공통 응답. 요약 마감 조회(dueTo 있음)의 상한을 dueQueries 에 모은다. */
-function makeHandlers(today: MeDaySummary | 'fail', dueQueries: string[], todayDelayMs = 0, onToday?: () => number | void) {
+function makeHandlers(
+  today: MeDaySummary | 'fail' | ((call: number) => MeDaySummary | 'fail'),
+  dueQueries: string[],
+  todayDelayMs = 0,
+  onToday?: (call: number) => Promise<void> | void,
+) {
   const dueIssues = makeDueIssues()
+  let calls = 0
   return [
     http.get('/api/v1/me/overview/today', async () => {
-      const extra = onToday?.() ?? todayDelayMs
-      if (extra > 0) await delay(extra)
-      return today === 'fail' ? HttpResponse.json({}, { status: 500 }) : HttpResponse.json(today)
+      calls += 1
+      if (todayDelayMs > 0) await delay(todayDelayMs)
+      // 호출 번호별로 응답을 붙잡아 두는 자리 — 테스트가 상태를 단언한 뒤 직접 풀어 준다(실시간 지연에 기대지 않는다).
+      await onToday?.(calls)
+      const body = typeof today === 'function' ? today(calls) : today
+      return body === 'fail' ? HttpResponse.json({}, { status: 500 }) : HttpResponse.json(body)
     }),
     http.get('/api/v1/me/issues', ({ request }) => {
       const dueTo = new URL(request.url).searchParams.get('dueTo')
@@ -153,20 +171,99 @@ test('서버 오늘 조회가 실패하면 로딩을 끝내고 로컬 날짜로 
   await waitFor(() => expect(screen.getByTestId('due').textContent).toBe('2'))
 })
 
-test('자정을 넘겨 열어 둔 홈은 탭이 다시 보일 때 서버 오늘을 다시 받고, 그동안 로딩으로 깜빡이지 않는다', async () => {
-  let calls = 0
-  renderScreen(<Probe />, { path: '/', handlers: makeHandlers(TODAY, [], 0, () => {
-      calls += 1
-      // 두 번째(자정 뒤) 응답은 늦게 — 그동안 앞 값이 유지돼야 한다.
-      return calls > 1 ? 400 : 0
-    }) })
-  await waitFor(() => expect(screen.getByTestId('due').textContent).toBe('1'))
-  expect(calls).toBe(1)
-  // 로컬 시계가 12-09 00:30 으로 넘어간 뒤 탭이 다시 보인다.
+/** 로컬 시계를 12-09 00:30 으로 넘기고 탭이 다시 보였다고 알린다 — 새 날짜 키로 서버 오늘 조회가 시작된다. */
+function crossMidnight() {
   vi.setSystemTime(new Date(2026, 11, 9, 0, 30, 0))
   document.dispatchEvent(new Event('visibilitychange'))
+}
+
+/** 공용 gate(손으로 풀어 주는 응답 문)를 만들어 afterEach 정리 목록에 올린다 — 풀기 전까지 응답을 붙잡아 「아직 응답 전」 상태를 시간 여유 없이 단언한다. */
+function createGate() {
+  const g = gate()
+  openGates.push(g)
+  return g
+}
+
+/** 자정 전 서버 오늘(12-08, 로컬과 같음) 응답 — 어제 완료 값은 시나리오마다 덧씌운다. */
+const BEFORE_MIDNIGHT: MeDaySummary = { ...TODAY, yesterday: '2026-12-07', today: '2026-12-08', overdue: 0, dueToday: 2 }
+
+test('자정을 넘겨 열어 둔 홈은 새 날짜 응답을 기다리는 동안 어제 서버 날짜가 아니라 로컬 날짜로 세고, 응답이 오면 새 값으로 확정한다', async () => {
+  const gate = createGate()
+  let calls = 0
+  // 두 번째(자정 뒤) 응답은 gate 가 풀릴 때까지 붙잡아 둔다.
+  const { queryClient } = renderScreen(<Probe />, {
+    path: '/',
+    handlers: makeHandlers((n) => (n === 1 ? BEFORE_MIDNIGHT : TODAY), [], 0, (n) => {
+      calls = n
+      if (n > 1) return gate.promise
+    }),
+  })
+  // 자정 전: 서버 오늘 12-08 기준 「오늘 마감」 2건(12-08 마감 이슈).
+  await waitFor(() => expect(screen.getByTestId('due').textContent).toBe('2'))
+  crossMidnight()
   await waitFor(() => expect(calls).toBe(2))
-  // 새 조회 키의 응답을 기다리는 동안에도 앞 값을 유지해 스켈레톤으로 돌아가지 않는다.
-  await new Promise((r) => setTimeout(r, 100))
+  // 응답을 기다리는 동안 앞 키의 서버 날짜(어제 12-08)는 자리 데이터라 기준일로 쓰지 않는다(WP-2571) — 로컬 오늘 12-09 기준 1건.
+  await waitFor(() => expect(screen.getByTestId('due').textContent).toBe('1'))
+  const todayStates = () => queryClient.getQueryCache().findAll({ queryKey: meOverviewKeys.today() })
+  const hasServerSummary = () => todayStates().some((q) => (q.state.data as MeDaySummary | undefined)?.yesterday === '2026-12-08')
+  expect(hasServerSummary()).toBe(false)
+  // 새 날짜 응답이 오면 그 값(서버 오늘 12-09)으로 확정한다 — 마감 수는 그대로 1.
+  gate.release()
+  await waitFor(() => expect(hasServerSummary()).toBe(true))
   expect(screen.getByTestId('due').textContent).toBe('1')
+})
+
+test('자정을 넘긴 뒤 새 날짜 조회가 실패하면 어제 서버 날짜·요약을 쓰지 않고 로컬 날짜로 확정하며 요약 줄은 숨긴다', async () => {
+  let calls = 0
+  renderScreen(
+    <>
+      <Probe />
+      <MyTasksBody count={5} />
+    </>,
+    { path: '/', handlers: makeHandlers((n) => (n === 1 ? BEFORE_MIDNIGHT : 'fail'), [], 0, (n) => { calls = n }) },
+  )
+  // 자정 전: 서버 오늘 12-08 기준 「오늘 마감」 2건(12-08 마감 이슈)·내 작업 요약 줄이 보인다.
+  await waitFor(() => expect(screen.getByTestId('due').textContent).toBe('2'))
+  expect(await screen.findByTestId('dash-mytasks-today')).toBeInTheDocument()
+  // 자정을 넘긴 뒤 새 날짜 키 조회가 500 으로 실패한다.
+  crossMidnight()
+  await waitFor(() => expect(calls).toBe(2))
+  // 실패 뒤: 로컬 오늘 12-09 로 확정 — 12-09 마감 1건만 「오늘 마감」, 어제(12-08) 요약 줄은 사라진다.
+  await waitFor(() => expect(screen.getByTestId('due').textContent).toBe('1'))
+  expect(screen.queryByTestId('dash-mytasks-today')).not.toBeInTheDocument()
+})
+
+test('같은 키 재조회가 실패해도 이미 받은 서버 오늘을 기준일로 유지한다 — 로컬 날짜(12-08)로 뒤집히지 않는다', async () => {
+  // 첫 응답은 서버 오늘 12-09(로컬 12-08 보다 하루 앞), 같은 키 재조회(두 번째)는 500.
+  const { queryClient } = renderScreen(<Probe />, { path: '/', handlers: makeHandlers((n) => (n === 1 ? TODAY : 'fail'), []) })
+  // 서버 기준 오늘 마감은 12-09 이슈 1건 — 로컬(12-08) 기준이면 2건이다.
+  await waitFor(() => expect(screen.getByTestId('due').textContent).toBe('1'))
+  // 같은 키 배경 재조회가 실패한다(status='error' 이면서 이전 data 는 남는다).
+  await queryClient.invalidateQueries({ queryKey: meOverviewKeys.today() })
+  await waitFor(() => expect(queryClient.getQueryCache().findAll({ queryKey: meOverviewKeys.today() }).map((q) => q.state.status)).toEqual(['error']))
+  // 이미 받은 서버 오늘을 계속 기준일로 쓴다.
+  expect(screen.getByTestId('due').textContent).toBe('1')
+})
+
+test('자정을 넘긴 뒤 새 날짜 응답을 기다리는 동안 내 작업 위젯은 어제 요약 줄만 숨기고 목록은 그대로 두며, 응답이 오면 새 요약 줄을 보인다', async () => {
+  const gate = createGate()
+  let calls = 0
+  renderScreen(<MyTasksBody count={5} />, {
+    path: '/',
+    handlers: makeHandlers((n) => (n === 1 ? { ...BEFORE_MIDNIGHT, yesterdayCompleted: 7 } : { ...TODAY, yesterdayCompleted: 3 }), [], 0, (n) => {
+      calls = n
+      if (n > 1) return gate.promise
+    }),
+  })
+  // 자정 전: 서버 오늘 12-08 기준 어제(12-07) 요약 줄 — 어제 완료 7.
+  expect(await screen.findByTestId('dash-mytasks-today')).toHaveTextContent('어제 완료 7')
+  // 자정을 넘기면 새 날짜 키 조회가 시작되고 응답은 붙잡힌다.
+  crossMidnight()
+  await waitFor(() => expect(calls).toBe(2))
+  // 응답을 기다리는 동안 앞 키의 어제 요약(어제 완료 7)을 남기지 않는다(WP-2571) — 목록(이슈 행)은 스켈레톤 없이 그대로다.
+  await waitFor(() => expect(screen.queryByTestId('dash-mytasks-today')).not.toBeInTheDocument())
+  expect(screen.getAllByText('어제 마감 1').length).toBeGreaterThan(0)
+  // 응답이 오면 새 요약 줄(어제 완료 3)을 보인다.
+  gate.release()
+  await waitFor(() => expect(screen.getByTestId('dash-mytasks-today')).toHaveTextContent('어제 완료 3'))
 })

@@ -53,6 +53,7 @@ export default function MyTasksBody({
   const assigned = useMyIssues({ assignee: 'me', size: 50 }, { enabled: !previewData })
   const watched = useWatchedIssues({ enabled: !previewData })
   // 어제/오늘 한 줄(WP-1484) — 개요 탭과 같은 요약. 미리보기(카탈로그)에선 부르지 않고, 실패하면 이 줄만 숨긴다(목록은 그대로).
+  // 자정을 넘겨 새 날짜 응답을 기다리는 동안의 자리 데이터(어제 요약, WP-2571)도 이 줄만 숨긴다 — 목록은 그대로 보인다.
   const today = useMeToday({ enabled: !previewData })
   // 「오늘」 은 요약과 같은 서버(워크스페이스) 날짜(WP-2564) — 확정(ready) 전에는 로딩으로 둬 지남/오늘 분류가 중간에 바뀌지 않게 한다.
   const { todayKey, ready: todayReady } = useSynthesisToday(!previewData)
@@ -152,7 +153,7 @@ export default function MyTasksBody({
     // WP-2076 리뷰 후속: 최소 높이를 넣지 않는다 — 데이터 도착 뒤에는 실제 콘텐츠 높이가 곧 높이여야
     // count 10 처럼 항목이 적을 때 빈 자리가 남지 않는다(로딩 자리는 위 스켈레톤 분기가 잡는다).
     <div data-testid="dash-mytasks">
-      {today.data && (
+      {today.data && !today.isPlaceholderData && (
         // 누르면 내 작업 개요 탭 — 어제 한 일·오늘 할 일을 자세히 본다.
         <Link
           to="/me/tasks/overview"
