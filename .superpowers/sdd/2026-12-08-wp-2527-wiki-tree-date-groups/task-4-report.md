@@ -1,1 +1,0 @@
-Task 4 DONE. Added 3 paragraphs after the 더 보기 paragraph in docs/manual/user/10-wiki.md. Ran from repo root (scripts live in root package.json, not apps/workplace-web): pnpm manual:check OK, pnpm manual:prose OK (no flags on new lines). Commit: bd322d09e docs(manual): 위키 나무의 날짜 제목 하위 페이지 연·월 묶음을 설명한다 (WP-2527)
