@@ -91,6 +91,13 @@ public class DriveBulkService {
     // 최상위 폴더마다 표시한 서브트리(op id 포함) — 파일 잠금·표시가 이를 다시 조회하지 않고 그대로 쓴다(WP-2532).
     List<DriveFolderRepository.TrashedSubtree> trashedSubtrees = new ArrayList<>();
     if (folderIds != null) {
+      if (!folderIds.isEmpty()) {
+        // 고른 폴더가 있으면 공간 구조 잠금(advisory)을 먼저 잡는다(WP-2545) — 겹치는 서브트리를 지우는 다른 삭제·이동·복사와 차례를 정해
+        // 폴더 행 잠금 순서가 어긋나 생기는 교착(40P01)을 막는다. 파일만 고른 일괄 삭제는 폴더 구조를 건드리지 않아 잡지 않는다.
+        // 이 잠금보다 앞선 검증(findSpaceId·findRow)은 행을 잠그지 않는 일반 조회여야 한다 — 행을 먼저 잡으면 공간 잠금과 순서가 뒤집혀 다시
+        // 교착한다.
+        folders.lockSpaceTree(spaceId);
+      }
       for (Long folderId : folderIds) {
         for (Long sub : folders.findSubtreeFolderIds(folderId)) {
           if (!sub.equals(folderId)) nested.add(sub);
