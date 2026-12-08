@@ -48,3 +48,17 @@ it('workflowYamlEditor_underlineNodeCount_proportionalToProblems', () => {
   }, 0)
   expect(total).toBe(1000)
 })
+
+/** scroll 이벤트 없이 textarea 의 scrollLeft 가 줄어들어도(긴 줄이 지워지는 문서 교체) 밑줄 층 이동값이 다시 맞춰진다 */
+it('workflowYamlEditor_underlineShift_resyncsWhenYamlChangesWithoutScrollEvent', () => {
+  const props = { problems: [], textareaRef: null, onChange: () => {}, readOnly: false }
+  const { rerender } = render(<WorkflowYamlEditor yaml={'a: ' + 'x'.repeat(300)} {...props} />)
+  const editor = screen.getByRole('textbox', { name: '워크플로우 YAML' })
+  const pre = screen.getByTestId('workflow-yaml-editor').querySelector('pre')!
+  fireEvent.scroll(editor, { target: { scrollLeft: 120 } })
+  expect(pre.style.transform).toBe('translateX(-120px)')
+  // 브라우저가 짧은 문서에 맞춰 scrollLeft 를 0 으로 줄이지만 scroll 이벤트는 오지 않는 경우를 흉내 낸다
+  editor.scrollLeft = 0
+  rerender(<WorkflowYamlEditor yaml="a: 1" {...props} />)
+  expect(pre.style.transform).toBe('translateX(0px)')
+})
