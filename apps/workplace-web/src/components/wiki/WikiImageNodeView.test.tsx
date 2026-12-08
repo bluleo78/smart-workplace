@@ -309,8 +309,36 @@ describe('WikiImageNodeView 정렬별 끌기', () => {
     expect(screen.getByTestId('wiki-image-handle-right')).toBeTruthy()
     expect(screen.queryByTestId('wiki-image-handle-left')).toBeNull()
     expect(screen.getByTestId('wiki-image-width-label').className).toContain('right-1')
+    // 정렬이 바뀐 뒤에도 배율이 시작 때(1배)로 얼어 있어야 한다 — 풀렸다면 -1배로 400-96 → 38% 가 된다.
+    fireEvent.pointerMove(screen.getByTestId('wiki-image-handle-right'), { clientX: 196, pointerId: 1 })
+    expect(screen.getByTestId('wiki-image-width-label')).toHaveTextContent('62%')
     fireEvent.pointerUp(screen.getByTestId('wiki-image-handle-right'), { clientX: 196, pointerId: 1 })
+    expect(imageWidth(ed)).toBe(62)
     expect(screen.getByTestId('wiki-image-handle-left')).toBeTruthy()
+  })
+
+  it('getPos 가 범위 밖 위치를 주어도 던지지 않고 기본(오른쪽) 손잡이를 그린다', async () => {
+    const ed = await mount(IMG_50)
+    select(ed)
+    // 낡은 위치에서 resolve 가 RangeError 를 던지는 상황 — 손잡이의 정렬 구독(parentAlign)이 부른 호출만 던지게 하고 나머지(선택 매핑 등)는 원래대로 둔다.
+    const proto = Object.getPrototypeOf(ed.state.doc)
+    const original = proto.resolve
+    const pos = imagePos(ed)
+    const resolve = vi.spyOn(proto, 'resolve').mockImplementation(function (this: unknown, ...args: unknown[]) {
+      const p = args[0]
+      if (p === pos && new Error().stack?.includes('parentAlign')) throw new RangeError('stale pos')
+      return original.call(this, ...args)
+    })
+    try {
+      expect(() => {
+        act(() => {
+          ed.view.dispatch(ed.state.tr.setMeta('stale', true))
+        })
+      }).not.toThrow()
+    } finally {
+      resolve.mockRestore()
+    }
+    expect(screen.getByTestId('wiki-image-handle-right')).toBeTruthy()
   })
 
   it('오른쪽 정렬이면 끄는 중 라벨도 왼쪽에 놓인다', async () => {
