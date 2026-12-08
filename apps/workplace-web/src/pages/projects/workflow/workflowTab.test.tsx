@@ -8,7 +8,7 @@ import { DISABLED_REASON_WRAPPER_ATTR } from '@/hooks/useDialogFocusRestore'
 import { clearWorkflowDraftSessions } from '@/lib/workflowDraftSessions'
 import { stubChartResize } from '@/test/kits/chartResize'
 import { mkModel } from '@/test/kits/projects/workflowRunFixtures'
-import { draftTime, nextDraftTime, originalYaml, readWorkflowYaml, renderWorkflow, typeWorkflowYaml, workflowDetail, workflowProblem, workflowYamlBox } from '@/test/kits/projects/workflowTestSupport'
+import { draftTime, nextDraftTime, originalYaml, readWorkflowYaml, readWorkflowYamlCursor, renderWorkflow, typeWorkflowYaml, workflowDetail, workflowProblem, workflowYamlBox } from '@/test/kits/projects/workflowTestSupport'
 import { gate } from '@/test/loadErrorRetry'
 import { server } from '@/test/msw/server'
 
@@ -1316,9 +1316,32 @@ it('workflowTab_problemClickBeforeEditor_appliesWhenEditorMounts', async () => {
   act(() => { fireEvent.mouseDown(tab, { button: 0, ctrlKey: false }) })
   expect(screen.getByTestId('workflow-yaml-editor-placeholder')).toBeInTheDocument()
   fireEvent.click(within(screen.getByRole('region', { name: '문제' })).getByRole('button', { name: /3행 3열/ }))
-  const yaml = await screen.findByRole<HTMLTextAreaElement>('textbox', { name: '워크플로우 YAML' })
+  const yaml = await workflowYamlBox()
   await waitFor(() => expect(yaml).toHaveFocus())
-  expect(yaml.selectionStart).toBe('name: 정리\nnodes:\n  '.length)
+  expect(readWorkflowYamlCursor()).toBe('name: 정리\nnodes:\n  '.length)
+})
+
+// WP-2565 리뷰 후속 — 편집기가 붙기 전에 문제 줄을 누르고 곧바로 그래프로 떠나면 맡긴 초점 이동은 버려진다:
+// 나중에 YAML 탭을 다시 열어도 편집기가 초점을 빼앗거나 옛 문제 줄로 커서를 옮기지 않는다
+it('workflowTab_problemClickBeforeEditor_leaveYaml_dropsPendingFocus', async () => {
+  renderWorkflow({ search: '?view=graph' })
+  server.use(http.get('/api/v1/workflows/42', () => HttpResponse.json({ ...workflowDetail, draftProblems: [workflowProblem] })))
+  const yamlTab = await screen.findByRole('tab', { name: 'YAML' })
+  const graphTab = screen.getByRole('tab', { name: '그래프' })
+  await screen.findByRole('button', { name: '검사 결과 오류 1' })
+  act(() => { fireEvent.mouseDown(yamlTab, { button: 0, ctrlKey: false }) })
+  expect(screen.getByTestId('workflow-yaml-editor-placeholder')).toBeInTheDocument()
+  fireEvent.click(within(screen.getByRole('region', { name: '문제' })).getByRole('button', { name: /3행 3열/ }))
+  // 편집기가 붙기 전에 그래프로 돌아간다
+  act(() => { fireEvent.mouseDown(graphTab, { button: 0, ctrlKey: false }) })
+  await waitFor(() => expect(graphTab).toHaveAttribute('aria-selected', 'true'))
+  await userEvent.click(yamlTab)
+  const yaml = await workflowYamlBox()
+  // 편집기가 붙은 뒤 한 틱 더 기다려도 초점은 탭에 남고 커서는 옛 문제 줄로 가지 않는다 — 맡긴 동작이 다음 틱으로 밀려도
+  // 거짓 통과하지 않게 부재 확인을 위해 짧게 기다린다(jsdom 의 "일어나지 않음" 확인)
+  await new Promise((resolve) => setTimeout(resolve, 50))
+  expect(yaml).not.toHaveFocus()
+  expect(readWorkflowYamlCursor()).toBe(0)
 })
 
 // WP-2091 — YAML 보기에서는 배지가 그대로 팝오버로 목록을 보인다

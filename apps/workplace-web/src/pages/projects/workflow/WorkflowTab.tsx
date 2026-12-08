@@ -363,7 +363,9 @@ function SelectedWorkflow({ renderPicker, detail, canManage, isLoggingOut, draft
     }, { replace: true })
   }, [setSearchParams])
   // WP-2565: YAML 편집기(CodeMirror) 생성은 첫 회 CPU 4배 기준 175ms 가 든다 — 탭 전환 렌더와 한 작업에 묶이지 않게 첫 페인트 뒤에 붙여 가장 긴 작업을 200ms 아래로 나눈다.
-  const yamlEditorReady = useMountAfterPaint(view === 'yaml')
+  // 관리자의 YAML 편집 보기일 때만 — 읽기 전용 보기는 PublishedWorkflow 가 자기 훅으로 늦게 붙인다.
+  const yamlEditing = canManage && view === 'yaml'
+  const yamlEditorReady = useMountAfterPaint(yamlEditing)
   const [publishConfirmation, setPublishConfirmation] = useState<PublishConfirmation | null>(null)
   // 그래프 편집기의 서랍(노드 설정·워크플로우 개요, WP-2091) — 탭 머리 검사 배지도 열므로 여기서 든다.
   // 그래프 보기를 떠나도 지우지 않는다 — 돌아오면 보던 서랍이 그대로 있다(정의를 바꾸면 이 컴포넌트가 key 로 새로 그려져 비워진다).
@@ -388,6 +390,11 @@ function SelectedWorkflow({ renderPicker, detail, canManage, isLoggingOut, draft
     if (editor.current) action(editor.current)
     else onEditorMount.current = action
   }
+  // 편집기가 붙기 전에 맡긴 초점 이동은 YAML 보기를 떠나면 버린다 — 남겨 두면 나중에 YAML 탭을 다시 열 때 편집기가 초점을 빼앗고 옛 문제 줄로 커서를 옮긴다.
+  // 관리 권한을 잃어 읽기 전용 게시본으로 바뀔 때도 같다 — 초안의 문제 줄이 게시본 줄과 다를 수 있다.
+  useEffect(() => {
+    if (!yamlEditing) onEditorMount.current = null
+  }, [yamlEditing])
   const queryClient = useQueryClient()
   const { project } = useProjectTabs()
   const { user } = useAuth()
