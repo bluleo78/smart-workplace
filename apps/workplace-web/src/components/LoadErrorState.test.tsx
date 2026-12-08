@@ -32,23 +32,44 @@ describe('LoadErrorState', () => {
   })
 
   // 표 행 안의 안내처럼 안내가 놓인 자리째 사라져도 부르는 쪽이 고른 요소로 초점이 간다(WP-2573)
-  it('안내가 놓인 자리째 사라지면 focusAfterRetry 가 고른 요소로 초점을 옮긴다', async () => {
-    function Harness({ failed }: { failed: boolean }) {
-      return (
-        <div>
-          <button type="button">목표</button>
-          {failed && (
-            <div>
-              <LoadErrorState variant="inline" title="실패" onRetry={() => {}} testId="err"
-                focusAfterRetry={() => screen.getByRole('button', { name: '목표' })} />
-            </div>
-          )}
-        </div>
-      )
-    }
-    const { rerender } = render(<Harness failed />)
+  function DetachHarness({ failed, retrying }: { failed: boolean; retrying: boolean }) {
+    return (
+      <div>
+        <button type="button">목표</button>
+        {failed && (
+          <div>
+            <LoadErrorState variant="inline" title="실패" onRetry={() => {}} retrying={retrying} testId="err"
+              focusAfterRetry={() => screen.getByRole('button', { name: '목표' })} />
+          </div>
+        )}
+      </div>
+    )
+  }
+
+  it('다시 부르던 중에 안내가 놓인 자리째 사라지면 focusAfterRetry 가 고른 요소로 초점을 옮긴다', async () => {
+    const { rerender } = render(<DetachHarness failed retrying={false} />)
     screen.getByRole('button', { name: '다시 시도' }).focus()
-    rerender(<Harness failed={false} />)
+    rerender(<DetachHarness failed retrying />)
+    rerender(<DetachHarness failed={false} retrying={false} />)
     await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('button', { name: '목표' })))
+  })
+
+  it('다시 부르던 중이 아닌데 자리째 사라지면(경로 이동 등) 초점을 옮기지 않는다', async () => {
+    const { rerender } = render(<DetachHarness failed retrying={false} />)
+    screen.getByRole('button', { name: '다시 시도' }).focus()
+    rerender(<DetachHarness failed={false} retrying={false} />)
+    // 옮긴다면 다음 프레임이다 — 두 프레임을 기다린 뒤 부재를 본다
+    await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))
+    expect(document.activeElement).toBe(document.body)
+  })
+
+  it('다시 부르던 중이어도 그사이 주소가 바뀌어 자리째 사라지면(뒤로 가기 등) 초점을 옮기지 않는다', async () => {
+    const { rerender } = render(<DetachHarness failed retrying={false} />)
+    screen.getByRole('button', { name: '다시 시도' }).focus()
+    rerender(<DetachHarness failed retrying />)
+    window.history.pushState({}, '', '/elsewhere-wp2573')
+    rerender(<DetachHarness failed={false} retrying={false} />)
+    await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))
+    expect(document.activeElement).toBe(document.body)
   })
 })

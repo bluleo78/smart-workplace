@@ -49,7 +49,9 @@ export function LoadErrorState({
   /**
    * 다시 불러 성공해 안내가 사라질 때 초점을 받을 요소를 고른다(새 내용이 그려진 뒤 부른다) — 아래 기본 순서의 2)·3) 대신 쓴다(같은 자리에 아직 실패 안내가 있으면 그 다시 시도가 먼저다).
    * 불러온 것이 안내 앞(같은 목록 안)에 이어 붙는 자리(기록 다음 묶음 등)에서, 기본 순서가 목록 맨 위로 초점을 보내 스크롤을 잃지 않게 한다(WP-1820).
-   * null 이면(고를 요소가 없으면) 기본 순서의 2)·3) 으로 내려간다 — 다시 시도 단추는 이미 사라져, 옮기지 않으면 초점이 body 로 빠진다.
+   * 안내가 놓인 자리가 남아 있으면, null 일 때(고를 요소가 없으면) 기본 순서의 2)·3) 으로 내려간다 — 다시 시도 단추는 이미 사라져, 옮기지 않으면 초점이 body 로 빠진다.
+   * 안내가 놓인 자리째 사라진 경우(표 행 안의 안내가 목록 행으로 바뀜 등)는 2)·3) 을 찾을 자리가 없어, 다시 부르던 중에 사라졌을 때만
+   * 이 함수를 부르고 null 이면 옮기지 않는다(초점이 body 에 남는다) — 고르는 쪽이 늘 대체 대상을 돌려주게 한다. 그사이 주소가 바뀌었으면(뒤로 가기 등) 부르지 않는다(WP-2573).
    */
   focusAfterRetry?: () => HTMLElement | null
   testId: string
@@ -59,8 +61,14 @@ export function LoadErrorState({
   const retryRef = useRef<HTMLButtonElement>(null)
   // 정리 함수가 마지막 렌더의 고르기 함수를 읽게 ref 로 둔다(정리 효과를 testId 로만 다시 걸기 위해)
   const focusAfterRetryRef = useRef(focusAfterRetry)
+  // 마지막 렌더에 다시 부르는 중이었는지 — 안내가 사라진 까닭이 다시 시도 성공인지(경로 이동·상세 닫힘이 아닌지) 가른다(WP-2573)
+  const retryingRef = useRef(retrying)
+  // 마지막 렌더 때의 주소 — 다시 부르는 중에 뒤로 가기 등으로 자리째 사라진 것을 성공과 가른다
+  const hrefRef = useRef('')
   useLayoutEffect(() => {
     focusAfterRetryRef.current = focusAfterRetry
+    retryingRef.current = retrying
+    hrefRef.current = window.location.href
   })
   useLayoutEffect(() => {
     const button = retryRef.current
@@ -75,8 +83,12 @@ export function LoadErrorState({
       // 2) 안내가 있던 자리 뒤의 첫 조작 요소 — 머리말 버튼(＋ 등)보다 불러온 목록이 먼저다.
       // 3) 그 자리의 첫 조작 요소. 보이지 않는 요소(display:none 등)는 건너뛴다. 없으면 옮기지 않는다.
       const pick = focusAfterRetryRef.current
+      // 다시 부르던 중이었고 주소가 그대로일 때만 「다시 시도 성공으로 사라짐」으로 본다
+      const wasRetrying = retryingRef.current && hrefRef.current === window.location.href
       requestAnimationFrame(() => {
         if (!area.isConnected) {
+          // 다시 부르던 중이 아니었으면(경로 이동·상세 닫힘 등으로 자리째 사라짐) 초점을 건드리지 않는다
+          if (!wasRetrying) return
           // 안내가 놓인 자리째 사라졌으면(표 행 안의 안내가 목록 행으로 바뀜 등) 부르는 쪽이 고른 요소로만 옮긴다 —
           // 초점이 떼어진 단추와 함께 body 로 빠졌을 때만(그사이 사용자가 옮긴 초점은 두고)(WP-2573)
           const active = document.activeElement
