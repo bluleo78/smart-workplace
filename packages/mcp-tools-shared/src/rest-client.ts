@@ -456,8 +456,9 @@ export function createSharedToolClient(http: HttpLike): SharedToolClient {
     async searchWikiPages(query, spaceId) {
       return (await http.get('/wiki/search', { params: { q: query, ...(spaceId !== undefined && { spaceId }) } })).data ?? [];
     },
-    async getWikiPage(pageId) {
-      return (await http.get(`/wiki/pages/${pageId}`)).data;
+    async getWikiPage(pageId, opts) {
+      // base:false 면 서버가 AI 병합 기준본을 남기지 않는다(읽기만 하고 저장 기준으로 쓰지 않을 때).
+      return (await http.get(`/wiki/pages/${pageId}`, opts?.base === false ? { params: { base: false } } : undefined)).data;
     },
     async getWikiPageSummary(pageId) {
       return (await http.get(`/wiki/pages/${pageId}/summary`)).data;

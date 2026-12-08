@@ -762,3 +762,28 @@ describe('update_wiki_page 줄인 응답 (WP-2505)', () => {
     expect(out).toStrictEqual({ pageId: 8, version: 3 });
   });
 });
+
+describe('리뷰 반영 — update_wiki_page 기준 판·읽기 (WP-2505)', () => {
+  it('changedLines 용 읽기는 병합 기준을 남기지 않는다(base:false)', async () => {
+    const c = mockClient();
+    vi.mocked(c.getWikiPage).mockResolvedValue({ id: 1, body: 'a', version: 3 });
+    vi.mocked(c.updateWikiPage).mockResolvedValue({ id: 1, body: 'b', version: 4 });
+    await tool(c, 'update_wiki_page').handler({ pageId: 1, version: 3, body: 'b' });
+    expect(vi.mocked(c.getWikiPage).mock.calls[0]).toStrictEqual([1, { base: false }]);
+  });
+
+  it('읽은 판이 보낸 기준 판 V 와 다르면(남의 수정이 섞였다) changedLines·mergeDiff 를 빼고 mergedWithOthers 만 알린다', async () => {
+    const c = mockClient();
+    vi.mocked(c.getWikiPage).mockResolvedValue({ id: 1, body: 'a\nb\nX', version: 5 });
+    vi.mocked(c.updateWikiPage).mockResolvedValue({ id: 1, body: 'a\nB\nX', version: 6 });
+    const out = JSON.parse(resultText(await tool(c, 'update_wiki_page').handler({ pageId: 1, version: 3, body: 'a\nB' })));
+    expect(out).toStrictEqual({ pageId: 1, version: 6, mergedWithOthers: true });
+  });
+
+  it('edit_wiki_page 변경 없음 응답도 같은 모양이고 returnBody 를 따른다', async () => {
+    const c = mockClient();
+    vi.mocked(c.getWikiPage).mockResolvedValue({ id: 7, title: 'T', body: 'abc', version: 5, kind: 'NOTE', url: 'https://x/7' });
+    const out = JSON.parse(resultText(await tool(c, 'edit_wiki_page').handler({ pageId: 7, version: 4, edits: [{ oldText: 'abc', newText: 'abc' }] })));
+    expect(out).toStrictEqual({ pageId: 7, version: 5, url: 'https://x/7', changedLines: 0, baseChanged: true });
+  });
+});

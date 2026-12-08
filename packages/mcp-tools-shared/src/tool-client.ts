@@ -372,7 +372,8 @@ export interface WikiToolClient {
   listWikiSpaces(): Promise<unknown>;
   /** GET /wiki/search — 서버가 최근 수정순 최대 50건으로 자른다(상한을 알리는 일은 핸들러). 배열 원형. spaceId 가 있으면 그 스페이스만(WP-357). */
   searchWikiPages(query: string, spaceId?: number): Promise<unknown>;
-  getWikiPage(pageId: number): Promise<unknown>;
+  /** GET /wiki/pages/{id}. opts.base=false 면 서버가 병합 기준본을 남기지 않는다(WP-2505 — 저장 기준으로 안 쓰는 읽기). */
+  getWikiPage(pageId: number, opts?: { base?: boolean }): Promise<unknown>;
   /** GET /wiki/pages/{id}/summary — 저장된 AI 요약과 상태만 읽는다(WP-357). 생성은 POST 라 부르지 않는다(AI 호출 없음). */
   getWikiPageSummary(pageId: number): Promise<unknown>;
   /** GET /wiki/pages/{id}/revisions — 현재 판 + 저장된 판 최신순(서버 상한 200). 원형 그대로(가공은 핸들러, WP-357). */

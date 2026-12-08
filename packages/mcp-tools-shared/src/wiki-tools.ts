@@ -289,10 +289,12 @@ export function toWikiPageView(page: Record<string, unknown>, opts: { includeSou
 type Raw = Record<string, unknown>;
 
 /** 현재 본문(마크다운)을 읽는다 — 못 읽거나 본문이 글이 아니면 undefined. */
-async function readBodyOrUndefined(client: WikiToolClient, pageId: number): Promise<string | undefined> {
+async function readBodyOrUndefined(client: WikiToolClient, pageId: number, wantVersion: number): Promise<string | undefined> {
   try {
-    const page = (await client.getWikiPage(pageId)) as Raw;
-    return typeof page.body === 'string' ? page.body : undefined;
+    // 병합 기준 행을 남기지 않는 읽기(base:false) — changedLines 계산용 읽기가 서버 3-way 병합 기준을 어지럽히지 않게.
+    const page = (await client.getWikiPage(pageId, { base: false })) as Raw;
+    // 읽은 판이 호출자가 보낸 기준 판 V 일 때만 쓴다 — 아니면 그 사이 남의 수정이 「내 수정」으로 섞여 차이가 틀어진다.
+    return typeof page.body === 'string' && page.version === wantVersion ? page.body : undefined;
   } catch {
     return undefined;
   }
@@ -312,7 +314,7 @@ function savedView(
   const version = saved.version as number;
   const merged = opts.baseVersion !== undefined && typeof version === 'number' && version > opts.baseVersion + 1;
   const savedBody = typeof saved.body === 'string' ? saved.body : undefined;
-  const mergeDiff = merged && opts.submitted !== undefined && savedBody !== undefined ? buildMergeDiff(opts.original, opts.submitted, savedBody) : undefined;
+  const mergeDiff = merged && opts.original !== undefined && opts.submitted !== undefined && savedBody !== undefined ? buildMergeDiff(opts.original, opts.submitted, savedBody) : undefined;
   return {
     // returnBody 면 지금처럼 페이지 상세 전체(본문 포함)를 먼저 깔고, 아래 줄인 필드가 덮는다.
     ...(opts.returnBody && toWikiPageView(saved)),
@@ -545,7 +547,7 @@ export function buildWikiTools(client: WikiToolClient): SharedTool[] {
         // 본문 읽기(changedLines 용)는 부작용이 없어 첨부 묶기와 동시에 한다 — 읽기 실패는 undefined 라 저장을 막지 않는다.
         const [claimed, original] = await Promise.all([
           fileIds?.length ? client.claimWikiImages(pageId, fileIds) : undefined,
-          body.body === undefined ? undefined : readBodyOrUndefined(client, pageId),
+          body.body === undefined || body.version === undefined ? undefined : readBodyOrUndefined(client, pageId, body.version),
         ]);
         const saved = (await client.updateWikiPage(pageId, body)) as Raw;
         const view = savedView(saved, {
@@ -583,7 +585,7 @@ export function buildWikiTools(client: WikiToolClient): SharedTool[] {
         const submitted = applyWikiEdits(original, edits as Parameters<typeof applyWikiEdits>[1]) /* superRefine 이 한 쌍만 채워짐을 보장한다 — zod transform 은 JSON 스키마가 되지 않아 캐스트로 좁힌다 */;
         // 결과가 같으면 저장하지 않는다 — 판을 올리지 않고 changedLines 0 으로 알린다.
         if (submitted === original) {
-          return JSON.stringify({ pageId, version: readVersion, changedLines: 0, ...(baseChanged && { baseChanged: true }), ...(returnBody && toWikiPageView(page)) });
+          return JSON.stringify(savedView(page, { changedLines: 0, returnBody, baseChanged }));
         }
         // 현재 본문에 적용한 결과를 읽은 판 번호로 기존 저장(3-way 병합)에 넘긴다 — 그사이 들어온 다른 곳 수정은 서버가 합친다.
         const saved = (await client.updateWikiPage(pageId, { version: readVersion, body: submitted })) as Raw;

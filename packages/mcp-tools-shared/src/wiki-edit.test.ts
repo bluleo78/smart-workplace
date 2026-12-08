@@ -72,7 +72,7 @@ describe('applyWikiEdits (WP-2505)', () => {
 
   it('섹션 교체: content 가 비면 섹션을 지우고, CRLF 본문도 제목을 찾는다', () => {
     expect(applyWikiEdits('# A\n## 비용\n- 3원\n## 끝', [{ section: '## 비용', content: '' }])).toBe('# A\n## 끝');
-    expect(applyWikiEdits('# A\r\n## 일정\r\nx\r\n## 끝', [{ section: '일정', content: '## 일정\ny' }])).toBe('# A\r\n## 일정\ny\n## 끝');
+    expect(applyWikiEdits('# A\r\n## 일정\r\nx\r\n## 끝', [{ section: '일정', content: '## 일정\ny' }])).toBe('# A\r\n## 일정\r\ny\r\n## 끝');
   });
 
   it('섹션 교체: 코드 펜스 안의 # 줄은 제목이 아니다', () => {
@@ -126,5 +126,37 @@ describe('buildMergeDiff', () => {
     const diff = buildMergeDiff(big, big, changed);
     expect(diff.length).toBeLessThanOrEqual(4000 + 20);
     expect(diff).toContain('(잘림)');
+  });
+});
+
+describe('리뷰 반영 (WP-2505)', () => {
+  it('겹치는 일치도 센다 — \'ab ab ab\' 의 \'ab ab\' 는 두 번이라 거절한다', () => {
+    expect(() => applyWikiEdits('ab ab ab', [{ oldText: 'ab ab', newText: 'x' }])).toThrow('2번 나옵니다');
+  });
+
+  it('섹션 교체는 다음 제목 앞 빈 줄을 남긴다(CRLF 본문은 줄 끝도 맞춘다)', () => {
+    expect(applyWikiEdits('## A\n- 1\n\n## B\n- 2', [{ section: '## A', content: '## A\n- 9' }])).toBe('## A\n- 9\n\n## B\n- 2');
+    expect(applyWikiEdits('## A\r\n- 1\r\n\r\n## B', [{ section: '## A', content: '## A\n- 9\n' }])).toBe('## A\r\n- 9\r\n\r\n## B');
+  });
+
+  it('닫는 # 이 붙은 제목을 section 으로 줘도 찾고, 본문 제목에 닫는 # 이 있어도 찾는다', () => {
+    expect(applyWikiEdits('## 일정 ##\nx\n## 끝', [{ section: '## 일정 ##', content: '## 일정\ny' }])).toBe('## 일정\ny\n## 끝');
+    expect(applyWikiEdits('## 일정\nx\n## 끝', [{ section: '## 일정 ##', content: '## 일정\ny' }])).toBe('## 일정\ny\n## 끝');
+  });
+
+  it('빈 ATX 제목도 구간 경계이고 #태그 는 제목이 아니다', () => {
+    expect(parseHeadings(['## A', 'x', '##', 'y', '#태그']).map((h) => [h.level, h.title, h.line])).toEqual([
+      [2, 'A', 1],
+      [2, '', 3],
+    ]);
+    expect(applyWikiEdits('## A\nx\n##\ny', [{ section: '## A', content: '## A\nz' }])).toBe('## A\nz\n##\ny');
+  });
+
+  it('setext 제목(===·---)을 제목으로 읽고 구간 경계로 본다 — 목록·가로줄은 아니다', () => {
+    expect(parseHeadings(['일정', '===', 'x', '비용', '---', '- 목록', '---', '', '글', '']).map((h) => [h.level, h.title, h.line])).toEqual([
+      [1, '일정', 1],
+      [2, '비용', 4],
+    ]);
+    expect(applyWikiEdits('## 일정\nx\n비용\n---\ny', [{ section: '## 일정', content: '## 일정\nz' }])).toBe('## 일정\nz\n비용\n---\ny');
   });
 });

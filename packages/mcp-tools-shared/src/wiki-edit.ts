@@ -14,12 +14,18 @@ export interface WikiHeading {
 /** 코드 펜스 여는 줄(``` 또는 ~~~ 3개 이상, 앞 공백 3칸까지) — 닫는 줄은 같은 글자를 같거나 더 많이 쓴 줄이다. */
 const FENCE_OPEN = /^ {0,3}(`{3,}|~{3,})/;
 /** ATX 제목 — 공백 3칸까지 들여쓰기, # 1~6개, 공백, 제목 글자(끝의 닫는 # 은 뺀다). */
-const ATX_HEADING = /^ {0,3}(#{1,6})[ \t]+(.*?)(?:[ \t]+#+)?[ \t]*$/;
+// 제목 글자가 없는 빈 제목(`##` 만 있는 줄)도 경계다. `#태그` 처럼 # 뒤에 바로 글자가 오면 제목이 아니다.
+const ATX_HEADING = /^ {0,3}(#{1,6})(?:[ \t]+(.*?)(?:[ \t]+#+)?)?[ \t]*$/;
+/** setext 제목의 밑줄 줄(`===`·`---`) — 바로 위가 일반 문단 줄일 때만 제목 표시다. */
+const SETEXT_UNDERLINE = /^ {0,3}(=+|-+)[ \t]*$/;
+/** 문단이 될 수 없는 줄(목록·인용·표·들여쓴 코드·가로줄) — setext 제목의 글이 못 된다. */
+const NOT_PARAGRAPH = /^(?: {4,}|\t|\s*(?:[-*+]|\d+[.)])(?:[ \t]|$)|\s*>|\s*\||\s*(?:[-*_][ \t]*){3,}$)/;
 
 /** 줄 목록에서 코드 펜스 밖의 ATX 제목을 모두 찾는다(줄 번호는 1부터). */
 export function parseHeadings(lines: readonly string[]): WikiHeading[] {
   const headings: WikiHeading[] = [];
   let fence: { char: string; len: number } | null = null;
+  let paragraph: string | null = null; // 바로 위 줄이 일반 문단 줄이면 그 글(setext 제목 후보)
   lines.forEach((rawText, i) => {
     const text = rawText.replace(/\r$/, ''); // CRLF 본문도 같은 규칙으로 본다
     const open = FENCE_OPEN.exec(text);
@@ -31,10 +37,23 @@ export function parseHeadings(lines: readonly string[]): WikiHeading[] {
     }
     if (open) {
       fence = { char: open[1][0], len: open[1].length };
+      paragraph = null;
       return;
     }
     const m = ATX_HEADING.exec(text);
-    if (m) headings.push({ level: m[1].length, title: m[2], line: i + 1 });
+    if (m) {
+      headings.push({ level: m[1].length, title: m[2] ?? '', line: i + 1 });
+      paragraph = null;
+      return;
+    }
+    const underline = SETEXT_UNDERLINE.exec(text);
+    if (underline && paragraph !== null) {
+      // setext 제목 — 제목 글이 있는 줄(바로 위)이 제목 줄이다.
+      headings.push({ level: underline[1][0] === '=' ? 1 : 2, title: paragraph, line: i });
+      paragraph = null;
+      return;
+    }
+    paragraph = text.trim() === '' || NOT_PARAGRAPH.test(text) ? null : text.trim();
   });
   return headings;
 }
@@ -48,17 +67,20 @@ export function sectionRange(lines: readonly string[], headings: readonly WikiHe
 /** edits 로 받은 section 값(`## 일정` 또는 `일정`)에 맞는 제목을 모두 찾는다 — 단계(#)를 적었으면 단계까지, 안 적었으면 제목 글자만 본다. */
 function findSectionHeadings(headings: readonly WikiHeading[], section: string): WikiHeading[] {
   const wanted = section.trim();
-  const m = /^(#{1,6})[ \t]+(.*)$/.exec(wanted);
+  // 요청 값 끝의 닫는 # 은 걷어 낸다(`## 일정 ##` 도 `## 일정` 제목에 맞는다).
+  const m = /^(#{1,6})(?:[ \t]+(.*))?$/.exec(wanted);
+  const strip = (s: string) => s.replace(/[ \t]+#+$/, '').trim();
   return m
-    ? headings.filter((h) => h.level === m[1].length && h.title === m[2].trim())
-    : headings.filter((h) => h.title === wanted);
+    ? headings.filter((h) => h.level === m[1].length && h.title === strip(m[2] ?? ''))
+    : headings.filter((h) => h.title === strip(wanted));
 }
 
 /** needle 이 나오는 첫 위치와 겹치지 않게 센 개수를 한 번 훑어 구한다(없으면 at -1). */
 function findOccurrences(text: string, needle: string): { at: number; count: number } {
   const at = text.indexOf(needle);
   let count = 0;
-  for (let i = at; i !== -1; i = text.indexOf(needle, i + needle.length)) count++;
+  // 겹치는 일치도 센다(i+1 부터 다시 찾는다) — 'ab ab ab' 에서 'ab ab' 는 두 번이라 모호하다.
+  for (let i = at; i !== -1; i = text.indexOf(needle, i + 1)) count++;
   return { at, count };
 }
 
@@ -91,10 +113,14 @@ export function applyWikiEdits(body: string, edits: readonly WikiEdit[]): string
       );
     }
     const [start, end] = sectionRange(lines, headings, found[0]);
-    // 새 내용 끝의 줄바꿈 한 개는 줄 구분이라 뺀다 — 구간 바로 뒤 줄(다음 제목)과 붙지 않게 줄 단위로 끼운다.
-    // content 가 비면 섹션을 지운다(빈 줄 한 개를 남기지 않는다).
-    const replacement = edit.content === '' ? [] : edit.content.replace(/\n$/, '').split('\n');
-    text = [...lines.slice(0, start), ...replacement, ...lines.slice(end)].join('\n');
+    // 구간 끝의 빈 줄(다음 제목 앞 간격)은 섹션 내용이 아니라 구분이라 남긴다.
+    let contentEnd = end;
+    while (contentEnd > start + 1 && lines[contentEnd - 1].trim() === '') contentEnd--;
+    // 새 내용 끝의 줄바꿈 한 개는 줄 구분이라 뺀다. 본문이 CRLF 면 새 줄도 \r 을 붙여 줄 끝을 맞춘다.
+    // content 가 비면 섹션 내용만 지운다.
+    const eol = lines[start].endsWith('\r') ? '\r' : '';
+    const replacement = edit.content === '' ? [] : edit.content.replace(/\r?\n$/, '').split(/\r?\n/).map((l) => l + eol);
+    text = [...lines.slice(0, start), ...replacement, ...lines.slice(contentEnd)].join('\n');
   });
   return text;
 }
