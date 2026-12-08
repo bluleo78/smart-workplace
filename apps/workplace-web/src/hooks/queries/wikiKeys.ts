@@ -18,6 +18,8 @@ export const wikiKeys = {
   sharedPage: (pageId: number, token: string) => ['wiki', 'page', pageId, token] as const,
   // 프로젝트 노트 공간 요약(WP-1480) — 프로젝트 설정의 「노트 공간」 영역.
   projectSpace: (projectKey: string) => ['wiki', 'projectSpace', projectKey] as const,
+  // 프로젝트 노트 공간 요약 전체(접두) — 이름 변경 같은 공간 이벤트로 열린 설정의 노트 공간 링크를 한꺼번에 다시 받을 때(WP-2559).
+  projectSpaces: () => ['wiki', 'projectSpace'] as const,
   members: (spaceId: number) => ['wiki', 'members', spaceId] as const,
   // 멤버인 조직도 부서(WP-1052) — members 와 따로 둔다(members 접두가 아니라 멤버 무효화가 부서 목록까지 다시 받지 않게).
   memberGroups: (spaceId: number) => ['wiki', 'member-groups', spaceId] as const,

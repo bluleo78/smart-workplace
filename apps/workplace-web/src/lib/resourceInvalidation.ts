@@ -293,10 +293,13 @@ const RULES: Record<string, Rule> = {
       { queryKey: calendarKeys.all },
     ];
   },
-  // 삭제(WP-580)는 목록만 — 지운 스페이스의 트리·멤버를 다시 받으면 404 만 난다. 그 스페이스를 보던 멤버는 목록에서 빠진 것으로
+  // 삭제(WP-580)는 목록·프로젝트 공간 요약만 — 지운 스페이스의 트리·멤버를 다시 받으면 404 만 난다. 그 스페이스를 보던 멤버는 목록에서 빠진 것으로
   // "볼 수 없는 공간" 안내(WP-559)를 본다.
   'wiki-space': (p) => [
     { queryKey: wikiKeys.spaces() },
+    // 프로젝트 이름 변경(WP-2559) — 서버가 프로젝트에 묶인 노트 공간 이름도 바꾸며 이 이벤트를 보낸다. 열어 둔 프로젝트 설정의
+    // 노트 공간 링크(['wiki','projectSpace', ...])가 옛 이름에 남던 결함이라 접두로 무효화한다. 삭제에도 목록과 함께 갱신.
+    { queryKey: wikiKeys.projectSpaces() },
     ...(p.spaceId != null && p.op !== 'deleted'
       ? [
           { queryKey: wikiKeys.members(p.spaceId) },

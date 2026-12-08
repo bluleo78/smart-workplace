@@ -483,6 +483,7 @@ describe('규칙 키 값 고정', () => {
   it('wiki-space·wiki-attachment → 스페이스 목록·멤버·트리 / 페이지', () => {
     expect(keys({ resource: 'wiki-space', op: 'updated', spaceId: 2 })).toEqual([
       { queryKey: ['wiki', 'spaces'] },
+      { queryKey: ['wiki', 'projectSpace'] },
       { queryKey: ['wiki', 'members', 2] },
       { queryKey: ['wiki', 'member-groups', 2] },
       { queryKey: ['wiki', 'tree', 2] },
@@ -494,11 +495,23 @@ describe('규칙 키 값 고정', () => {
       { queryKey: ['wiki', 'allShares'] },
       { queryKey: ['wiki', 'backlinks'] },
     ]);
-    // 삭제(WP-580)는 목록만 — 지운 스페이스의 트리·멤버를 다시 받지 않는다.
-    expect(keys({ resource: 'wiki-space', op: 'deleted', spaceId: 2 })).toEqual([{ queryKey: ['wiki', 'spaces'] }]);
+    // 삭제(WP-580)는 목록·프로젝트 공간 요약만 — 지운 스페이스의 트리·멤버를 다시 받지 않는다.
+    expect(keys({ resource: 'wiki-space', op: 'deleted', spaceId: 2 })).toEqual([
+      { queryKey: ['wiki', 'spaces'] },
+      { queryKey: ['wiki', 'projectSpace'] },
+    ]);
     expect(keys({ resource: 'wiki-attachment', op: 'created', spaceId: 2, pageId: 8 })).toEqual([
       { queryKey: ['wiki', 'page', 8] },
     ]);
+  });
+
+  it('wikiSpace_updated_invalidatesProjectSpaceQueries', () => {
+    // WP-2559: 프로젝트 이름 변경이 노트 공간 이름을 바꾸는 이벤트 — 열린 프로젝트 설정의 노트 공간 링크 쿼리도 다시 받는다.
+    for (const op of ['updated', 'deleted'] as const) {
+      const k = keys({ resource: 'wiki-space', op, spaceId: 7 });
+      expect(k).toContainEqual({ queryKey: ['wiki', 'projectSpace'] });
+      expect(k).toContainEqual({ queryKey: ['wiki', 'spaces'] });
+    }
   });
 
   it('chat-thread → 스레드 응답만', () => {
