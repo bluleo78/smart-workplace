@@ -32,3 +32,21 @@ export function dateFromKey(key: string): Date {
   const [y, m, d] = key.split('-').map(Number)
   return new Date(y, m - 1, d, 12)
 }
+
+/** yyyy-MM-dd 키를 「M월 d일」로, 기준 연도(refYear)와 다른 해면 「yyyy년 M월 d일」로 — 시간대 변환 없이 키의 숫자만 쓴다. */
+function monthDayLabel(key: string, refYear: number): string {
+  const [y, m, d] = key.split('-').map(Number)
+  return y === refYear ? `${m}월 ${d}일` : `${y}년 ${m}월 ${d}일`
+}
+
+/**
+ * 요약 카드 기준일 한 줄 문구(WP-2574) — 마감은 서버(한국 시간) 오늘, 일정은 이 기기 오늘로 세므로 두 날짜가 다르면 둘을 풀어 쓴다.
+ * 서버 값이 없거나(serverKey null — 미리보기·조회 실패·응답 전) 두 날짜가 같으면 null — 굳이 보일 필요가 없다.
+ * 「올해」는 비교에 쓴 기기 날짜 키의 연도다 — formatDateOnlyMonthDay 처럼 기준 시각을 한국 날짜로 바꿔 판정하면
+ * 한국보다 서쪽 기기의 연말(기기 12-31, 한국 01-01)에 기기 날짜 쪽에 연도가 붙고 한국 날짜 쪽에는 빠진다.
+ */
+export function basisDateLabel(serverKey: string | null, localKey: string): string | null {
+  if (serverKey == null || serverKey === localKey) return null
+  const refYear = Number(localKey.slice(0, 4))
+  return `기준일 · 마감 ${monthDayLabel(serverKey, refYear)}(한국 시간) · 일정 ${monthDayLabel(localKey, refYear)}(이 기기 시간)`
+}

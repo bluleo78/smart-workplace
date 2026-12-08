@@ -37,7 +37,14 @@ const TODAY_REFETCH_MS = 5 * 60_000
  * 기준일을 로컬로 확정하는 대기 상한·고정은 useSynthesisToday 몫이다(조회와 기준일 확정을 떼어 둔다).
  */
 export function useMeToday(options?: { enabled?: boolean }) {
-  const localDate = useLocalDateKey()
+  return useMeTodayQuery(useLocalDateKey(), options)
+}
+
+/**
+ * useMeToday 의 조회 본체 — 키에 쓸 로컬 날짜를 호출부가 준다. 그 날짜로 서버 값과 비교해야 하는 호출부(WP-2574 기준일 줄)가
+ * 날짜 구독(useLocalDateKey)을 하나만 두고 같은 키를 쓰게 한다.
+ */
+export function useMeTodayQuery(localDate: string, options?: { enabled?: boolean }) {
   return useQuery({
     queryKey: meOverviewKeys.today(localDate),
     queryFn: fetchMeToday,

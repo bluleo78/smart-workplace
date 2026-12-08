@@ -38,9 +38,14 @@ export function resolveCalendarRange(params?: Record<string, unknown> | null): {
  * 오늘 00:00~내일 00:00(로컬) ISO 범위 — 오늘 일정 본문(CalendarTodayBody)·요약 위젯(SynthesisLayer·useSynthesisCounts)·
  * 모바일 오늘 일정 요약이 모두 이 범위로 캘린더를 조회한다. 쿼리 키(from/to)가 어긋나면 TanStack Query 가 요청을
  * 합치지 못하므로 복제하지 않고 인자 없는 resolveCalendarRange(=오늘 하루)에 위임해 단일 출처로 둔다(WP-142).
+ * dayKey — 「오늘」로 쓸 기기 날짜 키(WP-2574). 요약 위젯은 서버 오늘 조회 키에 쓴 날짜를 넘겨, 자정 직후 날짜 확인(최대 60초) 전에
+ * 다시 그려져도 기준일 줄의 일정 날짜와 조회 범위가 어긋나지 않게 한다. 평소에는 인자 없는 호출과 같은 범위(같은 쿼리 키)다.
  */
-export function todayRange(): { from: string; to: string } {
-  return resolveCalendarRange()
+export function todayRange(dayKey?: string): { from: string; to: string } {
+  if (!dayKey) return resolveCalendarRange()
+  // 기기 날짜 키(yyyy-MM-dd)의 로컬 00:00 — 'yyyy-MM-dd' 를 new Date 로 바로 읽으면 UTC 자정이라 서쪽 기기에서 하루 앞이 된다.
+  const [y, m, d] = dayKey.split('-').map(Number)
+  return resolveCalendarRange({ from: new Date(y, m - 1, d).toISOString() })
 }
 
 // 시작한 날 하루 구간 [키, 키] — eventDayKeyRange 가 null 인 일정의 대체 구간(WP-2200).

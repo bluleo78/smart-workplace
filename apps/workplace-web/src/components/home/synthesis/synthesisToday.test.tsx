@@ -1,6 +1,6 @@
 // 요약 위젯 「오늘」 기준일 통일(WP-2564) — 요약 「오늘 마감」과 내 작업 「마감 지남」이 같은 서버(워크스페이스) 오늘로 센다.
 // 브라우저 로컬 날짜(2026-12-08)가 서버 오늘(2026-12-09)보다 하루 늦은 상황을 만들어, 같은 이슈가 두 분류에 잡히지 않는지 본다.
-import { screen, waitFor, within } from '@testing-library/react'
+import { act, screen, waitFor, within } from '@testing-library/react'
 import { delay, http, HttpResponse } from 'msw'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 
@@ -12,7 +12,7 @@ import { renderScreen } from '@/test/renderScreen'
 import type { MeDaySummary } from '@/types/meOverview'
 
 import { createIssue, createIssueSearchResponse } from '../../../../e2e/factories/issue.factory'
-import { dueQueryTo } from './synthesisDates'
+import { basisDateLabel, dueQueryTo } from './synthesisDates'
 import { SynthesisLayer } from './SynthesisLayer'
 import { useSynthesisCounts } from './useSynthesisCounts'
 
@@ -371,4 +371,156 @@ test('기준일 확정 전에는 메일·멘션 행도 먼저 보이지 않고 �
   expect(screen.getByTestId('dashboard-attention-skeleton')).toBeInTheDocument()
   // 확정 뒤에는 마감 지남 행과 함께 한 번에 보인다.
   await waitFor(() => expect(within(screen.getByTestId('dashboard-attention')).getAllByText('마감 지남')).toHaveLength(2))
+})
+
+// ── WP-2574 기준일 한 줄 ─────────────────────────────────────────────
+
+const BASIS_TEXT = '기준일 · 마감 12월 9일(한국 시간) · 일정 12월 8일(이 기기 시간)'
+
+test('basisDateLabel — 서버 키와 기기 키가 다르면 두 기준을 풀어 쓴 문구, 같거나 서버 값이 아니면 null', () => {
+  expect(basisDateLabel('2026-12-09', '2026-12-08')).toBe(BASIS_TEXT)
+  expect(basisDateLabel('2026-12-08', '2026-12-09')).toBe('기준일 · 마감 12월 8일(한국 시간) · 일정 12월 9일(이 기기 시간)')
+  expect(basisDateLabel('2026-12-09', '2026-12-09')).toBeNull()
+  expect(basisDateLabel(null, '2026-12-08')).toBeNull()
+})
+
+test('basisDateLabel — 해를 넘기면 기기 날짜의 해가 「올해」라 다른 해(한국 날짜) 쪽에만 연도가 붙는다', () => {
+  // 한국보다 서쪽 기기의 연말 — 기기 12-31, 한국 01-01. 한국 날짜로 올해를 정하면 연도가 반대쪽(기기 날짜)에 붙는다.
+  expect(basisDateLabel('2027-01-01', '2026-12-31')).toBe('기준일 · 마감 2027년 1월 1일(한국 시간) · 일정 12월 31일(이 기기 시간)')
+  // 한국보다 동쪽 기기의 새해 — 기기 01-01, 한국 12-31.
+  expect(basisDateLabel('2026-12-31', '2027-01-01')).toBe('기준일 · 마감 2026년 12월 31일(한국 시간) · 일정 1월 1일(이 기기 시간)')
+})
+
+function renderLayer(today: MeDaySummary | 'fail', delayMs = 0) {
+  return renderScreen(
+    <InboxProvider>
+      <SynthesisLayer />
+    </InboxProvider>,
+    { path: '/', handlers: makeHandlers(today, [], delayMs) },
+  )
+}
+
+test('날짜가 넘어간 뒤 새 오늘 조회가 끝나기 전에는 이전 서버 날짜로 기준일 줄이 보이지 않는다', async () => {
+  const gate = createGate()
+  let calls = 0
+  renderScreen(
+    <InboxProvider>
+      <SynthesisLayer />
+    </InboxProvider>,
+    {
+      path: '/',
+      // 두 번째(자정 뒤) 응답은 gate 가 풀릴 때까지 붙잡는다 — 그동안 앞 값(자리 데이터)이 남는다. 서버는 이제 12-10 을 돌려준다.
+      handlers: makeHandlers((n) => (n > 1 ? { ...TODAY, today: '2026-12-10' } : TODAY), [], 0, (n) => {
+        calls = n
+        if (n > 1) return gate.promise
+      }),
+    },
+  )
+  expect(await screen.findByTestId('dashboard-basis-date')).toBeInTheDocument()
+  // 로컬 시계가 12-10 00:30 으로 넘어간 뒤 탭이 다시 보인다.
+  vi.setSystemTime(new Date(2026, 11, 10, 0, 30, 0))
+  document.dispatchEvent(new Event('visibilitychange'))
+  await waitFor(() => expect(calls).toBe(2))
+  // 응답 전: 앞 서버 값(12-09, 자리 데이터)을 새 로컬 날짜(12-10)와 비교해 잘못된 줄을 그리면 안 된다.
+  expect(screen.queryByTestId('dashboard-basis-date')).toBeNull()
+  // 응답(12-10)이 오면 서버·기기 날짜가 같아 줄은 계속 없다.
+  gate.release()
+  await waitFor(() => expect(screen.getByRole('link', { name: /오늘 마감/ })).toHaveAttribute('href', expect.stringContaining('dueTo=2026-12-10')))
+  expect(screen.queryByTestId('dashboard-basis-date')).toBeNull()
+})
+
+test('자정 직후 날짜 확인(최대 60초) 전에 다른 데이터로 다시 그려져도 앞 날짜 서버 값과 새 기기 날짜를 비교하지 않고, 일정 범위도 같은 날짜로 둔다', async () => {
+  // 한국 시간 기기처럼 서버·기기 날짜가 같다(12-08) — 줄이 없어야 한다. 오늘 일정 조회의 from 을 모은다.
+  const eventFroms: string[] = []
+  const { queryClient } = renderScreen(
+    <InboxProvider>
+      <SynthesisLayer />
+    </InboxProvider>,
+    {
+      path: '/',
+      handlers: [
+        http.get('/api/v1/calendar/events', ({ request }) => {
+          eventFroms.push(new URL(request.url).searchParams.get('from') ?? '')
+          return HttpResponse.json([])
+        }),
+        ...makeHandlers({ ...TODAY, today: '2026-12-08' }, []),
+      ],
+    },
+  )
+  const dueCell = await screen.findByRole('link', { name: /오늘 마감/ })
+  await waitFor(() => expect(dueCell).toHaveAttribute('href', '/me/tasks/assigned?dueFrom=2026-12-08&dueTo=2026-12-08'))
+  // 기기 시계만 12-09 00:00:10 으로 넘어가고(날짜 확인 이벤트 없음) 메일 요약이 바뀌어 요약이 다시 그려진다.
+  vi.setSystemTime(new Date(2026, 11, 9, 0, 0, 10))
+  act(() => {
+    queryClient.setQueryData(['mail-summary'], { unreadCount: 3, needsReplyCount: 0, classificationActive: false, recent: [] })
+  })
+  await waitFor(() => expect(screen.getByRole('link', { name: /안 읽음 3건/ })).toBeInTheDocument())
+  // 조회 키의 기기 날짜(12-08)와 비교하므로 「마감 12월 8일 · 일정 12월 9일」 같은 틀린 줄이 생기지 않는다.
+  expect(screen.queryByTestId('dashboard-basis-date')).toBeNull()
+  // 오늘 일정 범위도 그 날짜(12-08) 하루 그대로다 — 렌더 시각(12-09)으로 다시 재면 줄의 일정 날짜와 목록이 어긋난다.
+  expect(eventFroms.length).toBeGreaterThan(0)
+  expect(new Set(eventFroms)).toEqual(new Set([new Date(2026, 11, 8).toISOString()]))
+})
+
+test('서버·기기 날짜가 다르면 카운트 스트립 뒤·지금 신경 쓸 일 앞에 기준일 한 줄을 그린다', async () => {
+  renderLayer(TODAY)
+  const line = await screen.findByTestId('dashboard-basis-date')
+  expect(line).toHaveTextContent(BASIS_TEXT)
+  const counts = screen.getByTestId('dashboard-counts')
+  const attention = screen.getByTestId('dashboard-attention')
+  expect(counts.compareDocumentPosition(line) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+  expect(line.compareDocumentPosition(attention) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+})
+
+test('서버·기기 날짜가 같으면 기준일 줄이 없다', async () => {
+  renderLayer({ ...TODAY, today: '2026-12-08' })
+  const dueCell = await screen.findByRole('link', { name: /오늘 마감/ })
+  await waitFor(() => expect(dueCell).toHaveAttribute('href', '/me/tasks/assigned?dueFrom=2026-12-08&dueTo=2026-12-08'))
+  expect(screen.queryByTestId('dashboard-basis-date')).toBeNull()
+})
+
+test('서버 오늘 조회가 실패해 기기 날짜로 확정되면 기준일 줄이 없다', async () => {
+  renderLayer('fail')
+  const dueCell = await screen.findByRole('link', { name: /오늘 마감/ })
+  await waitFor(() => expect(dueCell).toHaveTextContent('2'))
+  expect(screen.queryByTestId('dashboard-basis-date')).toBeNull()
+})
+
+test('서버 응답 전에는 기준일 줄이 없다가 도착 뒤에 나타난다', async () => {
+  renderLayer(TODAY, 300)
+  expect(screen.queryByTestId('dashboard-basis-date')).toBeNull()
+  await new Promise((r) => setTimeout(r, 100))
+  expect(screen.queryByTestId('dashboard-basis-date')).toBeNull()
+  expect(await screen.findByTestId('dashboard-basis-date')).toHaveTextContent(BASIS_TEXT)
+})
+
+test('카탈로그 미리보기(previewData)는 서버 오늘을 묻지 않고 기준일 줄도 없다', async () => {
+  let calls = 0
+  renderScreen(
+    <InboxProvider>
+      <SynthesisLayer
+        previewData={{
+          dues: [],
+          notifications: [],
+          mail: { unreadCount: 0, needsReplyCount: 0, classificationActive: false, recent: [] },
+          events: [],
+          messaging: { unreadConversationCount: 0, needsReplyCount: 0, aiAttentionCount: 0, attentionCount: 0, recent: [] },
+          priorityItems: [],
+        }}
+      />
+    </InboxProvider>,
+    {
+      path: '/',
+      handlers: [
+        http.get('/api/v1/me/overview/today', () => {
+          calls += 1
+          return HttpResponse.json(TODAY)
+        }),
+      ],
+    },
+  )
+  await screen.findByTestId('dashboard-counts')
+  await new Promise((r) => setTimeout(r, 100))
+  expect(screen.queryByTestId('dashboard-basis-date')).toBeNull()
+  expect(calls).toBe(0)
 })

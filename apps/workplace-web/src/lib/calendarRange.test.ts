@@ -24,6 +24,11 @@ describe('resolveCalendarRange', () => {
     expect(todayRange()).toEqual({ from: '2026-09-30T15:00:00.000Z', to: '2026-10-01T15:00:00.000Z' })
   })
 
+  it('todayRange(dayKey) 는 그 기기 날짜 하루 — 지금 시각과 상관없이 키의 날짜로, 키가 오늘이면 인자 없는 범위와 같다(WP-2574)', () => {
+    expect(todayRange('2026-10-01')).toEqual(todayRange())
+    expect(todayRange('2026-09-30')).toEqual({ from: '2026-09-29T15:00:00.000Z', to: '2026-09-30T15:00:00.000Z' })
+  })
+
   it('range=week 면 오늘부터 7일(종료 exclusive)', () => {
     expect(resolveCalendarRange({ range: 'week' }).to).toBe('2026-10-07T15:00:00.000Z')
   })
