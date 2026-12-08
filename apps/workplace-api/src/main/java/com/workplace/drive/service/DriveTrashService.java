@@ -317,8 +317,9 @@ public class DriveTrashService {
   }
 
   /**
-   * 항목 하나를 자기 트랜잭션에서 공간 잠금을 먼저 잡은 뒤 지운다. 잠금 대기 시간 초과 등 DB 오류는 그 항목만 롤백하고 경고 로그 뒤 다음 회차로 미룬다(다른 항목을
-   * 막지 않는다). 호출자 트랜잭션에 합류한 경우는 삼키면 바깥 트랜잭션이 rollback-only 가 되므로 그대로 던진다.
+   * 항목 하나를 자기 트랜잭션에서 공간 잠금을 먼저 잡은 뒤 지운다. 실패하면(잠금 대기 시간 초과 같은 DB 오류뿐 아니라 파일 만료 처리의 예외·트랜잭션을 열지 못함 등
+   * 모든 런타임 예외) 그 항목만 롤백하고 경고 로그 뒤 다음 회차로 미룬다 — 한 항목 때문에 테넌트의 나머지 만료 항목이 매 회차 건너뛰어지지 않게(WP-2551 리뷰
+   * 후속). 호출자 트랜잭션에 합류한 경우는 삼키면 바깥 트랜잭션이 rollback-only 가 되므로 그대로 던진다.
    */
   private void purgeOne(String kind, ExpiredTrashRoot root, Runnable body) {
     try {
@@ -327,9 +328,14 @@ public class DriveTrashService {
             folders.lockSpaceTree(root.spaceId());
             body.run();
           });
-    } catch (DataAccessException e) {
+    } catch (RuntimeException e) {
       if (TransactionSynchronizationManager.isActualTransactionActive()) throw e;
-      log.warn("휴지통 만료 정리 건너뜀 — 다음 회차에 재시도({} {})", kind, root.id(), e);
+      // 잠금 대기 같은 DB 오류는 다음 회차에 풀릴 수 있어 경고로, 그 밖의 예외는 코드 결함일 수 있어 매 회차 되풀이되면 눈에 띄게 오류로 남긴다.
+      if (e instanceof DataAccessException) {
+        log.warn("휴지통 만료 정리 건너뜀 — 다음 회차에 재시도({} {})", kind, root.id(), e);
+      } else {
+        log.error("휴지통 만료 정리 실패 — 그 항목만 건너뜀({} {})", kind, root.id(), e);
+      }
     }
   }
 
