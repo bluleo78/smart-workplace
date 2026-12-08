@@ -1895,8 +1895,12 @@ describe('폴더를 찾을 수 없음 (WP-2569)', () => {
     expect(screen.queryByTestId('drive-new-folder')).toBeNull()
     expect(screen.queryByTestId('drive-upload')).toBeNull()
     expect(screen.queryByTestId('copy-link-button')).toBeNull()
+    // 고를 항목도 열도 없으니 전체 선택·열 머리를 그리지 않는다
+    expect(screen.queryByTestId('select-all')).toBeNull()
+    expect(screen.queryByTestId('drive-column-header')).toBeNull()
     await user.click(within(gone).getByRole('button', { name: '공간 처음으로' }))
     expect(await screen.findByText('문서')).toBeInTheDocument()
+    expect(await screen.findByTestId('drive-column-header')).toBeInTheDocument()
     // 공간 처음 목록이 성공하면 단추가 다시 보인다
     expect(await screen.findByTestId('drive-new-folder')).toBeInTheDocument()
     expect(screen.getByTestId('drive-upload')).toBeInTheDocument()
