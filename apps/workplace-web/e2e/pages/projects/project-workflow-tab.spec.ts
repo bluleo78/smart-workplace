@@ -251,10 +251,29 @@ test('workflowGraph_keyboardFocusNode_outlineShown_mouseClickNone', { tag: '@inp
   await expect(node).toBeFocused()
   await expect(node).toHaveCSS('outline-style', 'solid')
   await expect(node).toHaveCSS('outline-width', '2px')
-  // 마우스 클릭으로 포커스하면 :focus-visible 이 아니라 outline 이 없다
-  await page.getByTestId('workflow-graph-canvas').click({ position: { x: 5, y: 5 } })
-  await node.click()
+  // 마우스로 포커스하면 :focus-visible 이 아니라 outline 이 없다.
+  // 키보드로 이미 포커스된 노드는 눌러도 포커스가 안 바뀌어 :focus-visible 이 남으므로, 먼저 비어 있는 캔버스(.react-flow__pane) 한 곳을 눌러 포커스를 푼다.
+  // 노드를 끝까지 클릭하면 노드 서랍이 열려 포커스가 서랍으로 가므로(그러면 outline 없음 단언이 헛통과), 누른 채로(mouse down) 포커스·outline 을 본다.
+  const emptyPoint = await page.locator('.react-flow__pane').evaluate((pane) => {
+    const box = pane.getBoundingClientRect()
+    for (let fy = 0.5; fy < 1; fy += 0.1) {
+      for (let fx = 0.5; fx < 1; fx += 0.1) {
+        const x = box.left + box.width * fx
+        const y = box.top + box.height * fy
+        if (document.elementFromPoint(x, y) === pane) return { x, y }
+      }
+    }
+    return null
+  })
+  expect(emptyPoint, '캔버스에 비어 있는 곳이 있어야 한다').not.toBeNull()
+  await page.mouse.click(emptyPoint!.x, emptyPoint!.y)
+  await expect(node).not.toBeFocused()
+  const nodeBox = (await node.boundingBox())!
+  await page.mouse.move(nodeBox.x + nodeBox.width / 2, nodeBox.y + nodeBox.height / 2)
+  await page.mouse.down()
+  await expect(node).toBeFocused()
   await expect(node).toHaveCSS('outline-style', 'none')
+  await page.mouse.up()
 })
 
 test('workflowGraph_drawerBesideCanvasOnWide_bottomSheetOnNarrow', { tag: '@layout' }, async ({ authenticatedPage: page }) => {
