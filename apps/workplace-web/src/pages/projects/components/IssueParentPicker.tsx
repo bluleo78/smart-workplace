@@ -163,7 +163,7 @@ export function IssueParentPicker({
             />
             <CommandList className="max-h-56" label={`${noun} 후보`} data-testid="parent-epic-candidates">
               <CommandEmpty className="text-muted-foreground px-3 py-2 text-sm">
-                {loading || others.searching ? `${noun} 불러오는 중…` : copy.emptyText}
+                {loading || others.searching ? copy.loadingText : copy.emptyText}
               </CommandEmpty>
               {showCurrent && currentParent && (
                 <CommandItem
@@ -203,7 +203,8 @@ export function IssueParentPicker({
                   onSelect={() => void save({ number: epic.number })}
                   data-testid={`parent-epic-option-${epic.number}`}
                 >
-                  <EpicColorDot epic={epic} />
+                  {/* 색 점은 에픽 색이라 에픽 후보에만 — 이니셔티브는 색이 없다(WP-2511 리뷰 후속). */}
+                  {candidateType === 'EPIC' && <EpicColorDot epic={epic} />}
                   <span className="text-muted-foreground shrink-0 tabular-nums">#{epic.number}</span>
                   <span className="truncate">{epic.title}</span>
                 </CommandItem>

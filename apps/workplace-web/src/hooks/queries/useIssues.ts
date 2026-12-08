@@ -6,7 +6,7 @@ import { toast } from 'sonner';
 
 import { issuesApi } from '../../api/issues';
 import { handleApiError } from '../../lib/api-error';
-import type { CreateIssueRequest } from '../../types/issue';
+import type { CreateIssueRequest, IssueDetailResponse } from '../../types/issue';
 import { invalidateParentDetail } from './parentDetailInvalidation';
 import { issueReporterKeys } from './useIssueReporterOptions';
 import { projectOverviewKey } from './useProjectOverview';
@@ -37,6 +37,13 @@ export const issueKeys = {
 export function isInitiativeQueryKey(key: readonly unknown[]): boolean {
   const name = key[issueKeys.search('').length];
   return name === 'initiative-summary' || name === 'initiative-open';
+}
+
+/** 이니셔티브 이슈 상세 캐시인지(WP-2511) — 키가 issueKeys.detail 꼴이고 받아 둔 상세의 유형이 INITIATIVE 다. */
+export function isInitiativeDetailQuery(key: readonly unknown[], data: unknown): boolean {
+  const prefix = issueKeys.details('');
+  const isDetailKey = key.length === prefix.length + 1 && key[0] === prefix[0] && key[2] === prefix[2];
+  return isDetailKey && (data as IssueDetailResponse | undefined)?.summary?.type?.name === 'INITIATIVE';
 }
 
 export function useCreateIssue(projectKey: string) {
