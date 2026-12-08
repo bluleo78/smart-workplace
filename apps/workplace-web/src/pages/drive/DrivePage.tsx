@@ -62,7 +62,7 @@ import { useIsCoarsePointer } from '@/hooks/useIsCoarsePointer'
 import { useIsMobile } from '@/hooks/useIsMobile'
 import { useSingleLineEnter } from '@/hooks/useSingleLineEnter'
 import { buildDriveContext } from '@/lib/aiScreenContext/builders/drive'
-import { extractApiError, handleApiError } from '@/lib/api-error'
+import { extractApiError, extractApiErrorCode, handleApiError } from '@/lib/api-error'
 import { appUrl, driveFolderPath } from '@/lib/appUrl'
 import {
   copyToastMessage,
@@ -148,6 +148,9 @@ const ROW_INLINE_ACTIONS: Record<RowTarget['kind'], { key: string; label: string
     { key: 'share', label: '공유', testId: 'share-link-btn' },
   ],
 }
+
+// WP-2522: 되돌리기 때 서버가 「그사이 항목이 다른 곳으로 옮겨짐」으로 거절하는 오류 코드.
+const DRIVE_MOVE_SOURCE_CHANGED = 'DRIVE_MOVE_SOURCE_CHANGED'
 
 // 「드라이브 전체에서 찾기」를 보일 거르기 글자 수(앞뒤 공백 제외) — 상단 검색 드라이브 탭이 이보다 짧으면 찾지 않는다(WP-1356).
 const MIN_SEARCH_ALL_LEN = 2
@@ -993,16 +996,19 @@ export function DrivePage({ spaceId: spaceIdProp }: { spaceId?: number } = {}) {
 
   // 일괄 이동 공통 — 벌크 picker·끌어 옮기기·되돌리기가 함께 쓴다. 실패는 표준 토스트로 알리고 false.
   // 목록 재조회는 호출측이 정한다(picker 는 선택 해제까지, 끌기는 토스트 먼저).
+  // expectedSource(WP-2522)를 주면 서버가 항목이 아직 그 폴더에 있을 때만 옮기고, 아니면 거절 사유를 따로 알린다.
   async function moveItems(
     body: { fileIds: number[]; folderIds: number[] },
     targetFolderId: number | null,
     errorMessage = '이동할 수 없는 위치입니다.',
+    expectedSource?: { folderId: number | null },
   ): Promise<boolean> {
     try {
-      await driveApi.bulkMove(sid, { ...body, targetFolderId })
+      await driveApi.bulkMove(sid, { ...body, targetFolderId, expectedSource })
       return true
     } catch (e) {
-      handleApiError(e, errorMessage)
+      if (extractApiErrorCode(e) === DRIVE_MOVE_SOURCE_CHANGED) toast.error('그사이 다른 곳으로 옮겨져 되돌리지 않았습니다')
+      else handleApiError(e, errorMessage)
       return false
     }
   }
@@ -1052,7 +1058,8 @@ export function DrivePage({ spaceId: spaceIdProp }: { spaceId?: number } = {}) {
         action: {
           label: '되돌리기',
           onClick: () => {
-            void moveItems(body, from, '되돌리지 못했습니다.').then((ok) => {
+            // WP-2522: 옮긴 뒤 다른 곳으로 또 옮겨진 항목을 옛 폴더로 덮어쓰지 않도록 「아직 target 에 있어야」 한다는 기대를 보낸다.
+            void moveItems(body, from, '되돌리지 못했습니다.', { folderId: target.folderId }).then((ok) => {
               if (ok) toast.success('되돌렸습니다')
               return reload()
             })
