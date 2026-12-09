@@ -308,6 +308,12 @@ describe('노트 헤더', () => {
     expect(screen.getByTestId('wiki-menu-delete')).toBeInTheDocument()
   })
 
+  test('페이지 편집 화면의 제목 입력란은 「페이지 제목」이라는 접근 이름을 갖는다', async () => {
+    open({ path: '/wiki/spaces/1/pages/1', tree: () => HEADER_TREE, detail: headerDetail() })
+    await screen.findByTestId('wiki-page-header')
+    expect(screen.getByRole('textbox', { name: '페이지 제목' })).toHaveValue('제품 문서')
+  })
+
   test('VIEWER 는 ⋯ 에 버전 기록·마크다운 소스가 있고 삭제는 없다(WP-602·#753)', async () => {
     const { user } = open({
       path: '/wiki/spaces/1/pages/1',
@@ -315,6 +321,9 @@ describe('노트 헤더', () => {
       tree: () => HEADER_TREE,
       detail: headerDetail(),
     })
+    const title = await screen.findByRole('textbox', { name: '페이지 제목' })
+    expect(title).toHaveAttribute('readonly')
+    expect(title).toHaveValue('제품 문서')
     await openPageMenu(user)
     expect(await screen.findByTestId('wiki-menu-history')).toBeInTheDocument()
     expect(screen.getByTestId('wiki-menu-source')).toBeInTheDocument()

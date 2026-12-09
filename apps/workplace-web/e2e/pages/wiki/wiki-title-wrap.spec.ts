@@ -63,6 +63,7 @@ test.describe('데스크톱 1440', () => {
     await openNote(page, LONG_TITLE)
     await expect(page.getByTestId('mobile-shell')).toHaveCount(0)
     await expectWrappedWhole(page)
+    await expect(titleField(page)).toHaveAccessibleName('페이지 제목')
   })
 
   test('붙여넣은 개행은 공백 하나가 되고 커서는 붙여넣은 자리 뒤에 남으며 한 줄 제목으로 저장된다', { tag: '@input' }, async ({

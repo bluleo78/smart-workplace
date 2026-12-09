@@ -406,7 +406,7 @@ export function WikiHtmlDocumentView({ page, spaceId, share }: { page: WikiPageD
               onCompositionEnd={titleEnter.onCompositionEnd}
               onKeyDown={(e) => titleEnter.handleEnter(e, () => e.currentTarget.blur())}
               placeholder="제목 없음"
-              aria-label="제목"
+              aria-label="페이지 제목"
               maxLength={255}
               data-testid="wiki-html-title"
               className="min-w-0 flex-1 border-0 bg-transparent p-0 text-lg font-semibold outline-none placeholder:text-muted-foreground"
