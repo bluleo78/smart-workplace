@@ -108,7 +108,7 @@ describe('라벨 — 설정 화면', () => {
 
     await user.click(within(form).getByLabelText('이름'))
     await user.paste('새라벨')
-    await user.click(within(form).getByRole('button', { name: '추가' }))
+    await user.click(within(form).getByRole('button', { name: '라벨 추가' }))
     await waitFor(() => expect(api.calls.map((c) => c.body)).toEqual([{ name: '새라벨', colorToken: 'GRAY' }]))
     expect(await screen.findByRole('button', { name: '새라벨 삭제' })).toBeInTheDocument()
   })
@@ -162,7 +162,7 @@ describe('라벨 — 설정 화면', () => {
     await user.paste('a,b')
     expect(within(form).getByRole('alert')).toHaveTextContent('라벨 이름에는 쉼표(,)를 쓸 수 없습니다')
     expect(input).toHaveAttribute('aria-invalid', 'true')
-    expect(within(form).getByRole('button', { name: '추가' })).toBeDisabled()
+    expect(within(form).getByRole('button', { name: '라벨 추가' })).toBeDisabled()
     // Enter 로 제출해도 보내지 않는다.
     await user.keyboard('{Enter}')
     expect(api.calls).toEqual([])
@@ -171,7 +171,7 @@ describe('라벨 — 설정 화면', () => {
     await user.clear(input)
     await user.paste('a-b')
     expect(within(form).queryByRole('alert')).not.toBeInTheDocument()
-    await user.click(within(form).getByRole('button', { name: '추가' }))
+    await user.click(within(form).getByRole('button', { name: '라벨 추가' }))
     await waitFor(() => expect(api.calls.map((c) => c.body)).toEqual([{ name: 'a-b', colorToken: 'GRAY' }]))
   })
 
@@ -183,7 +183,9 @@ describe('라벨 — 설정 화면', () => {
     const input = within(form).getByLabelText('이름')
     await user.click(input)
     await user.paste('   ')
-    const add = within(form).getByRole('button', { name: '추가' })
+    const add = within(form).getByRole('button', { name: '라벨 추가' })
+    // 보이는 글자 「추가」만으로는 이 단추를 찾을 수 없어야 한다(접근 이름이 섹션 이름을 담는다).
+    expect(within(form).queryByRole('button', { name: '추가' })).toBeNull()
     // 빈 이름 때문에 단추를 막지 않는다 — 눌러야 안내가 보인다.
     expect(add).toBeEnabled()
     await user.click(add)

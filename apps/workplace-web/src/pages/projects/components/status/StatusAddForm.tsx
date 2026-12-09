@@ -74,7 +74,8 @@ export function StatusAddForm({
           <Button type="button" variant="ghost" size="sm" onClick={onDone}>
             취소
           </Button>
-          <Button type="submit" size="sm" disabled={!form.value.trim() || form.saving}>
+          {/* 접근 이름에 「상태」를 담아 같은 설정 화면의 라벨·이슈 유형·프로젝트 필드 「추가」와 구분한다(WP-2599). */}
+          <Button type="submit" size="sm" aria-label="상태 추가" disabled={!form.value.trim() || form.saving}>
             추가
           </Button>
         </div>
