@@ -1,5 +1,6 @@
 package com.workplace.issue.workflow;
 
+import static com.workplace.jooq.Tables.AGENT_CONNECTION;
 import static com.workplace.jooq.Tables.AGENT_RUNTIME_SETTING;
 import static com.workplace.jooq.Tables.AGENT_WORK;
 import static com.workplace.jooq.Tables.ISSUE;
@@ -42,6 +43,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import org.jooq.DSLContext;
+import org.jooq.impl.DSL;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -387,86 +389,6 @@ class WorkflowUnresponsiveTest extends IntegrationTestBase {
   }
 
   @Test
-  @DisplayName("managed AI 가 이 이슈의 하위 키만 들고 있으면 다른 일로 세지 않아 PICKUP 으로 멈춘다 (WP-2410)")
-  void managedHoldsOnlyDescendantKey_notBusy() {
-    long bot = agent("EXTERNAL");
-    long issue = started(agentYaml(bot, "", ""));
-    Instant entered = enteredAt(issue, "work");
-    long child = createIssue();
-    long grandChild = createIssue();
-    dsl.update(ISSUE).set(ISSUE.PARENT_ISSUE_ID, issue).where(ISSUE.ID.eq(child)).execute();
-    dsl.update(ISSUE).set(ISSUE.PARENT_ISSUE_ID, child).where(ISSUE.ID.eq(grandChild)).execute();
-    agentConnectionRepository.touch(List.of(bot));
-    manage(bot, issueKeyOf(grandChild));
-
-    runDue(entered.plus(Duration.ofMinutes(31)));
-
-    assertThat(runStatus(issue)).isEqualTo("SUSPENDED");
-    JsonNode p = events(issue).getFirst();
-    assertThat(p.get("rule").asString()).isEqualTo("PICKUP");
-    assertThat(p.get("thresholdMinutes").asLong()).isEqualTo(30);
-    assertThat(p.get("message").asString())
-        .doesNotContain("다른 일")
-        .doesNotContain(issueKeyOf(grandChild));
-    assertThat(p.get("agents").get(0).get("busyKeys").size()).isZero();
-  }
-
-  @Test
-  @DisplayName("managed AI 가 이 이슈 키와 하위 키를 함께 들고 있어도 하위 키를 다른 일로 세지 않는다 (WP-2410)")
-  void managedHoldsThisAndDescendantKey_notBusy() {
-    long bot = agent("EXTERNAL");
-    long issue = started(agentYaml(bot, "", ""));
-    Instant entered = enteredAt(issue, "work");
-    long child = createIssue();
-    long grandChild = createIssue();
-    dsl.update(ISSUE).set(ISSUE.PARENT_ISSUE_ID, issue).where(ISSUE.ID.eq(child)).execute();
-    dsl.update(ISSUE).set(ISSUE.PARENT_ISSUE_ID, child).where(ISSUE.ID.eq(grandChild)).execute();
-    agentConnectionRepository.touch(List.of(bot));
-    manage(bot, issueKeyOf(issue), issueKeyOf(child), issueKeyOf(grandChild));
-
-    runDue(entered.plus(Duration.ofMinutes(31)));
-
-    assertThat(runStatus(issue)).isEqualTo("SUSPENDED");
-    JsonNode p = events(issue).getFirst();
-    assertThat(p.get("rule").asString()).isEqualTo("PICKUP");
-    assertThat(p.get("thresholdMinutes").asLong()).isEqualTo(30);
-    assertThat(p.get("message").asString())
-        .doesNotContain("다른 일")
-        .doesNotContain(issueKeyOf(child))
-        .doesNotContain(issueKeyOf(grandChild));
-    assertThat(p.get("agents").get(0).get("busyKeys").size()).isZero();
-  }
-
-  @Test
-  @DisplayName("managed AI 가 하위 키와 무관한 키를 함께 들고 있으면 무관한 키만 다른 일로 센다 (WP-2410)")
-  void managedHoldsDescendantAndUnrelatedKey_busyByUnrelatedOnly() {
-    long bot = agent("EXTERNAL");
-    long issue = started(agentYaml(bot, "", ""));
-    Instant entered = enteredAt(issue, "work");
-    long child = createIssue();
-    long unrelated = createIssue();
-    dsl.update(ISSUE).set(ISSUE.PARENT_ISSUE_ID, issue).where(ISSUE.ID.eq(child)).execute();
-    agentConnectionRepository.touch(List.of(bot));
-    manage(bot, issueKeyOf(child), issueKeyOf(unrelated));
-
-    // 다른 일을 들고 있어 30분에는 멈추지 않는다.
-    runDue(entered.plus(Duration.ofMinutes(31)));
-    assertThat(runStatus(issue)).isEqualTo("RUNNING");
-    assertThat(events(issue)).isEmpty();
-
-    runDue(entered.plus(Duration.ofHours(3).plusMinutes(1)));
-    assertThat(runStatus(issue)).isEqualTo("SUSPENDED");
-    JsonNode p = events(issue).getFirst();
-    assertThat(p.get("rule").asString()).isEqualTo("PICKUP_BUSY");
-    assertThat(visit(issue, "work").getError())
-        .contains("다른 일(" + issueKeyOf(unrelated) + ") 중이라")
-        .doesNotContain(issueKeyOf(child));
-    JsonNode busy = p.get("agents").get(0).get("busyKeys");
-    assertThat(busy.size()).isEqualTo(1);
-    assertThat(busy.get(0).asString()).isEqualTo(issueKeyOf(unrelated));
-  }
-
-  @Test
   @DisplayName("행의 heartbeat_at 이 최근이면 마지막 소식으로 세어 SILENCE 로 멈추지 않는다 (WP-2352)")
   void heartbeat_countsAsNews() {
     long bot = agent("EXTERNAL");
@@ -507,130 +429,6 @@ class WorkflowUnresponsiveTest extends IntegrationTestBase {
     assertThat(Instant.parse(agent.get("heartbeatAt").asString())).isEqualTo(beat);
   }
 
-  @Test
-  @DisplayName("다른 이슈 행이 WAITING(리뷰·CI 대기)이면 바쁨 — 31분엔 그대로, 3시간 1분에 「다른 일(키)」 문구로 멈춘다 (WP-2404)")
-  void otherIssueWaiting_busy_notSuspendedAt31min_suspendedAfter3h() {
-    assertBusyUntil3h("WAITING");
-  }
-
-  @Test
-  @DisplayName("다른 이슈 행이 SCHEDULED(예약)여도 WAITING 과 같이 바쁨으로 본다 (WP-2404)")
-  void otherIssueScheduled_sameAsWaiting() {
-    assertBusyUntil3h("SCHEDULED");
-  }
-
-  @Test
-  @DisplayName(
-      "다른 이슈 행이 SUBMITTED·INPUT_REQUIRED 면 바쁨이 아니다 — 30분 기준 그대로 31분에 멈추고 문구에 「다른 일」이 없다 (WP-2404)")
-  void otherIssueSubmittedOrInputRequired_notBusy() {
-    for (String state : List.of("SUBMITTED", "INPUT_REQUIRED")) {
-      long bot = agent("INTERNAL");
-      long issue = started(agentYaml(bot, "", ""));
-      long other = createIssue();
-      insertOtherWork(bot, other, state);
-
-      runDue(enteredAt(issue, "work").plus(Duration.ofMinutes(31)));
-
-      assertThat(runStatus(issue)).as("다른 이슈 행 %s", state).isEqualTo("SUSPENDED");
-      JsonNode p = events(issue).getFirst();
-      assertThat(p.get("rule").asString()).as("다른 이슈 행 %s", state).isEqualTo("PICKUP");
-      assertThat(p.get("thresholdMinutes").asLong()).isEqualTo(30);
-      assertThat(p.get("message").asString()).doesNotContain("다른 일");
-      assertThat(p.get("agents").get(0).get("busyKeys")).isEmpty();
-    }
-  }
-
-  @Test
-  @DisplayName("하위 이슈(손자 포함)의 WAITING 행은 이 이슈 일의 일부라 바쁨이 아니다 — 31분에 PICKUP 으로 멈춘다 (WP-2404)")
-  void descendantIssueWaiting_notBusy() {
-    long bot = agent("INTERNAL");
-    long issue = started(agentYaml(bot, "", ""));
-    long child = createIssue();
-    long grandChild = createIssue();
-    dsl.update(ISSUE).set(ISSUE.PARENT_ISSUE_ID, issue).where(ISSUE.ID.eq(child)).execute();
-    dsl.update(ISSUE).set(ISSUE.PARENT_ISSUE_ID, child).where(ISSUE.ID.eq(grandChild)).execute();
-    insertOtherWork(bot, child, "WAITING");
-    insertOtherWork(bot, grandChild, "SCHEDULED");
-
-    runDue(enteredAt(issue, "work").plus(Duration.ofMinutes(31)));
-
-    assertThat(runStatus(issue)).isEqualTo("SUSPENDED");
-    JsonNode p = events(issue).getFirst();
-    assertThat(p.get("rule").asString()).isEqualTo("PICKUP");
-    assertThat(p.get("message").asString()).doesNotContain("다른 일");
-    assertThat(p.get("agents").get(0).get("busyKeys")).isEmpty();
-  }
-
-  @Test
-  @DisplayName(
-      "다른 이슈 행이 WORKING 이어도 마지막 소식이 오래돼 무소식(stale)이면 버려진 일이라 바쁨이 아니다 — 31분에 PICKUP 으로 멈춘다 (WP-2404 후속)")
-  void otherIssueStaleWorking_notBusy() {
-    long bot = agent("INTERNAL");
-    long issue = started(agentYaml(bot, "", ""));
-    long other = createIssue();
-    insertOtherWork(bot, other, "WORKING");
-    // 마지막 보고를 3시간 전으로 돌린다 — 무소식 기준(2시간)을 DB 시계로 넘긴다. 하트비트는 비워 둔다.
-    dsl.update(AGENT_WORK)
-        .set(
-            AGENT_WORK.UPDATED_AT,
-            Instant.now().minus(Duration.ofHours(3)).atOffset(ZoneOffset.UTC))
-        .where(AGENT_WORK.ISSUE_ID.eq(other).and(AGENT_WORK.WORKER_ID.eq(bot)))
-        .execute();
-
-    runDue(enteredAt(issue, "work").plus(Duration.ofMinutes(31)));
-
-    assertThat(runStatus(issue)).isEqualTo("SUSPENDED");
-    JsonNode p = events(issue).getFirst();
-    assertThat(p.get("rule").asString()).isEqualTo("PICKUP");
-    assertThat(p.get("thresholdMinutes").asLong()).isEqualTo(30);
-    assertThat(p.get("message").asString()).doesNotContain("다른 일");
-    assertThat(p.get("agents").get(0).get("busyKeys")).isEmpty();
-  }
-
-  @Test
-  @DisplayName("다른 이슈 행이 방금 보고한 WORKING 이면 바쁨이다 — stale 제외가 살아 있는 일까지 빼지 않는다 (WP-2404 후속)")
-  void otherIssueFreshWorking_busy() {
-    assertBusyUntil3h("WORKING");
-  }
-
-  /**
-   * 담당 AI(내부 — 접속 창과 무관하게 접속 중으로 본다)가 다른 이슈에 state 진행 행을 가지면 바쁨 — 이 이슈를 깨운 뒤 31분엔 멈추지 않고(pickup 30분
-   * 기준이 아니라 바쁨 기준 3시간) 3시간 1분에 PICKUP_BUSY 로 멈추며 문구·이벤트에 다른 이슈 키가 실린다.
-   */
-  private void assertBusyUntil3h(String state) {
-    long bot = agent("INTERNAL");
-    long issue = started(agentYaml(bot, "", ""));
-    long other = createIssue();
-    String otherKey = issueKeyOf(other);
-    insertOtherWork(bot, other, state);
-    Instant entered = enteredAt(issue, "work");
-
-    runDue(entered.plus(Duration.ofMinutes(31)));
-    assertThat(runStatus(issue)).isEqualTo("RUNNING");
-    assertThat(events(issue)).isEmpty();
-
-    runDue(entered.plus(Duration.ofHours(3)).plus(Duration.ofMinutes(1)));
-
-    assertThat(runStatus(issue)).isEqualTo("SUSPENDED");
-    assertThat(visit(issue, "work").getError())
-        .contains("다른 일(" + otherKey + ") 중이라")
-        .contains("3시간 1분째");
-    JsonNode p = events(issue).getFirst();
-    assertThat(p.get("rule").asString()).isEqualTo("PICKUP_BUSY");
-    JsonNode busyKeys = p.get("agents").get(0).get("busyKeys");
-    assertThat(busyKeys).hasSize(1);
-    assertThat(busyKeys.get(0).asString()).isEqualTo(otherKey);
-  }
-
-  /** bot 에게 다른 이슈(other)의 진행 행을 state 로 만든다(진행 상태라 ended_at 은 비워 둔다). */
-  private void insertOtherWork(long bot, long other, String state) {
-    dsl.insertInto(AGENT_WORK)
-        .set(AGENT_WORK.ISSUE_ID, other)
-        .set(AGENT_WORK.WORKER_ID, bot)
-        .set(AGENT_WORK.STATE, state)
-        .execute();
-  }
-
   /**
    * bot 을 managed 로 만든다(실행 설정 행, 첫 키 = AGENT_ISSUE_KEY, 전부 = AGENT_ISSUE_KEYS) — agent_work 행은 건드리지
    * 않는다.
@@ -643,6 +441,17 @@ class WorkflowUnresponsiveTest extends IntegrationTestBase {
         // 단일 키 칸과 첫 키가 같아야 배열을 믿는다(visibleIssueKeys 규칙).
         .set(AGENT_RUNTIME_SETTING.AGENT_ISSUE_KEY, heldKeys[0])
         .set(AGENT_RUNTIME_SETTING.AGENT_ISSUE_KEYS, heldKeys)
+        .execute();
+  }
+
+  /** bot 을 managed 로 만들되 원하는 상태·관찰 단계를 정한다 — RUN·RUNNING 이면 요약의 running(살아 있음)이 된다(WP-2596). */
+  private void manageWith(long bot, String desired, String phase) {
+    dsl.insertInto(AGENT_RUNTIME_SETTING)
+        .set(AGENT_RUNTIME_SETTING.AGENT_USER_ID, bot)
+        .set(AGENT_RUNTIME_SETTING.TEMPLATE_NAME, "claude-code")
+        .set(AGENT_RUNTIME_SETTING.TEMPLATE_VERSION, "1")
+        .set(AGENT_RUNTIME_SETTING.DESIRED, desired)
+        .set(AGENT_RUNTIME_SETTING.PHASE, phase)
         .execute();
   }
 
@@ -695,8 +504,8 @@ class WorkflowUnresponsiveTest extends IntegrationTestBase {
   }
 
   @Test
-  @DisplayName("내부 AI 라도 진행 행이 시작되지 않은 채 30분이 지나면 PICKUP 으로 멈춘다(마지막 접속 없음 표기)")
-  void internalAgent_neverStarted_pickup() {
+  @DisplayName("내부 AI 는 진행 행이 시작되지 않은 채 10시간이 지나도 멈추지 않는다 — 늘 살아 있다 (WP-2596)")
+  void internalAgent_notStarted_neverSuspended() {
     long bot = agent("INTERNAL");
     long issue = started(agentYaml(bot, "", ""));
     Instant entered = enteredAt(issue, "work");
@@ -704,13 +513,91 @@ class WorkflowUnresponsiveTest extends IntegrationTestBase {
         .where(AGENT_WORK.ISSUE_ID.eq(issue).and(AGENT_WORK.WORKER_ID.eq(bot)))
         .execute();
 
-    runDue(entered.plus(Duration.ofMinutes(29)));
-    assertThat(runStatus(issue)).isEqualTo("RUNNING");
+    runDue(entered.plus(Duration.ofHours(10)));
 
-    runDue(entered.plus(Duration.ofMinutes(31)));
+    assertUntouched(issue);
+    assertThat(runStatus(issue)).isEqualTo("RUNNING");
+  }
+
+  @Test
+  @DisplayName("접속 중인 외부 AI 는 다른 이슈 일을 하느라 아직 시작하지 않아도 10시간 뒤까지 멈추지 않고 이벤트·알림도 없다 (WP-2596)")
+  void onlineExternal_notStarted_neverSuspended() {
+    long bot = agent("EXTERNAL");
+    long issue = started(agentYaml(bot, "", ""));
+    long other = createIssue();
+    agentConnectionRepository.touch(List.of(bot));
+    // 다른 이슈에서 일하는 중 — 예전엔 바쁨(3시간)으로 멈췄다.
+    dsl.insertInto(AGENT_WORK)
+        .set(AGENT_WORK.ISSUE_ID, other)
+        .set(AGENT_WORK.WORKER_ID, bot)
+        .set(AGENT_WORK.STATE, "WORKING")
+        .execute();
+
+    runDue(enteredAt(issue, "work").plus(Duration.ofHours(10)));
+
+    assertUntouched(issue);
+    assertThat(runStatus(issue)).isEqualTo("RUNNING");
+  }
+
+  @Test
+  @DisplayName("실행 중(RUN·RUNNING)인 managed AI 는 아직 시작하지 않아도 10시간 뒤까지 멈추지 않는다 (WP-2596)")
+  void runningManaged_notStarted_neverSuspended() {
+    long bot = agent("EXTERNAL");
+    long issue = started(agentYaml(bot, "", ""));
+    agentConnectionRepository.touch(List.of(bot));
+    manageWith(bot, "RUN", "RUNNING");
+
+    runDue(enteredAt(issue, "work").plus(Duration.ofHours(10)));
+
+    assertUntouched(issue);
+    assertThat(runStatus(issue)).isEqualTo("RUNNING");
+  }
+
+  @Test
+  @DisplayName(
+      "접속은 있어도 실행이 꺼진(STOP) managed AI 는 살아 있지 않아 31분에 PICKUP 으로 멈춘다 — busyKeys 는 빈 배열 (WP-2596)")
+  void notRunningManaged_pickup() {
+    long bot = agent("EXTERNAL");
+    long issue = started(agentYaml(bot, "", ""));
+    agentConnectionRepository.touch(List.of(bot));
+    manageWith(bot, "STOP", "STOPPED");
+
+    runDue(enteredAt(issue, "work").plus(Duration.ofMinutes(31)));
+
     assertThat(runStatus(issue)).isEqualTo("SUSPENDED");
-    assertThat(events(issue).getFirst().get("message").asString())
-        .isEqualTo("담당 AI " + name(bot) + " 깨운 뒤 31분 동안 시작 안 함 · 마지막 접속 없음");
+    JsonNode p = events(issue).getFirst();
+    assertThat(p.get("rule").asString()).isEqualTo("PICKUP");
+    assertThat(p.get("thresholdMinutes").asLong()).isEqualTo(30);
+    assertThat(p.get("agents").get(0).get("busyKeys").isArray()).isTrue();
+    assertThat(p.get("agents").get(0).get("busyKeys")).isEmpty();
+  }
+
+  @Test
+  @DisplayName(
+      "접속이 15분 창을 넘어 끊긴 외부 AI 는 다른 이슈 WORKING 행이 있어도 31분에 PICKUP 으로 멈춘다 — 「다른 일」 문구 없음 (WP-2596)")
+  void externalDisconnected_pickup() {
+    long bot = agent("EXTERNAL");
+    long issue = started(agentYaml(bot, "", ""));
+    long other = createIssue();
+    dsl.insertInto(AGENT_CONNECTION)
+        .set(AGENT_CONNECTION.USER_ID, bot)
+        .set(
+            AGENT_CONNECTION.LAST_SEEN_AT,
+            DSL.field("now() - make_interval(mins => {0})", OffsetDateTime.class, 20))
+        .execute();
+    dsl.insertInto(AGENT_WORK)
+        .set(AGENT_WORK.ISSUE_ID, other)
+        .set(AGENT_WORK.WORKER_ID, bot)
+        .set(AGENT_WORK.STATE, "WORKING")
+        .execute();
+
+    runDue(enteredAt(issue, "work").plus(Duration.ofMinutes(31)));
+
+    assertThat(runStatus(issue)).isEqualTo("SUSPENDED");
+    JsonNode p = events(issue).getFirst();
+    assertThat(p.get("rule").asString()).isEqualTo("PICKUP");
+    assertThat(p.get("message").asString()).doesNotContain("다른 일");
+    assertThat(p.get("agents").get(0).get("busyKeys")).isEmpty();
   }
 
   // ───────────────────────── 시험 도우미 ─────────────────────────

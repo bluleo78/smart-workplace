@@ -24,6 +24,7 @@ import com.workplace.agentaccount.usage.AgentAccountUsageRepository;
 import com.workplace.agentaccount.usage.UsageSnapshot;
 import com.workplace.agentaccount.usage.UsageWindow;
 import com.workplace.global.ai.AgentAccountLimits;
+import com.workplace.global.realtime.AgentConnectionRepository;
 import com.workplace.global.security.JwtTokenProvider;
 import com.workplace.global.tenant.TenantContext;
 import com.workplace.issue.outbound.WorkflowRunEvents.WorkflowNodeUnresponsive;
@@ -96,6 +97,7 @@ class WorkflowUnresponsiveLimitTest extends IntegrationTestBase {
   @Autowired ApplicationEvents appEvents;
   @Autowired WorkflowAgentWorkBridge bridge;
   @Autowired WorkflowRunRepository runRepository;
+  @Autowired AgentConnectionRepository agentConnectionRepository;
 
   /** 계정 한도 포트 — 즉시 조회(requestCheck)만 막는다. */
   @MockitoSpyBean AgentAccountLimits limits;
@@ -323,6 +325,39 @@ class WorkflowUnresponsiveLimitTest extends IntegrationTestBase {
     assertThat(clears.getFirst().get("via").asString()).isEqualTo("alive");
     assertThat(wakes(issue)).isEmpty();
     assertThat(rowState(issue, bot)).isEqualTo("WORKING");
+    assertThat(runStatus(issue)).isEqualTo("RUNNING");
+  }
+
+  @Test
+  @DisplayName("접속 중(살아 있음)이지만 시작 전인 AI 도 한도에 닿으면 한도 대기를 남기고, 한도가 남은 동안 풀리지 않으며, 풀리면 깨운다(WP-2596)")
+  void aliveNotStartedAgentEntersLimitWaitAndIsNotClearedWhileLimited() {
+    long bot = agent("EXTERNAL");
+    agentConnectionRepository.touch(List.of(bot));
+    long issue = started(agentYaml(bot));
+    Instant entered = enteredAt(issue);
+    Instant resetsAt = entered.plus(Duration.ofHours(2));
+    bindLimited(bot, "한도계정L", resetsAt);
+
+    // pickup 전에는 아무것도 없고, 지나면 멈추지 않고 한도 대기가 한 번 남는다.
+    runDue(entered.plus(Duration.ofMinutes(29)));
+    assertThat(events(issue, "NODE_LIMIT_WAIT")).isEmpty();
+    runDue(entered.plus(Duration.ofMinutes(31)));
+    assertThat(events(issue, "NODE_LIMIT_WAIT")).hasSize(1);
+    assertThat(events(issue, "NODE_UNRESPONSIVE")).isEmpty();
+    assertThat(runStatus(issue)).isEqualTo("RUNNING");
+
+    // 아직 한도이고 시작도 안 했으면 풀림(alive)이 남지 않는다.
+    appEvents.clear();
+    runDue(entered.plus(Duration.ofMinutes(40)));
+    assertThat(events(issue, "NODE_LIMIT_CLEARED")).isEmpty();
+    assertThat(wakes(issue)).isEmpty();
+
+    // 한도가 풀리면 reset 으로 풀리고 다시 깨운다.
+    runDue(resetsAt.plus(Duration.ofMinutes(1)));
+    List<JsonNode> clears = events(issue, "NODE_LIMIT_CLEARED");
+    assertThat(clears).hasSize(1);
+    assertThat(clears.getFirst().get("via").asString()).isEqualTo("reset");
+    assertThat(wakes(issue)).hasSize(1);
     assertThat(runStatus(issue)).isEqualTo("RUNNING");
   }
 
