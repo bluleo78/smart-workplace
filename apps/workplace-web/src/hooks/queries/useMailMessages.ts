@@ -9,7 +9,7 @@ import { cancelMailSend, coachDraft, fetchMailAttachmentDataUri, fetchOlderMail,
 import { handleApiError, isConflictError, isNotFoundError } from '../../lib/api-error';
 import { replaceCidRefs, resolveCidTargets } from '../../lib/mailInlineImages';
 import { MAIL_PAGE_SIZE, type MailListCache, mapMailListCache, nextMailCursor } from '../../lib/mailListPages';
-import { beginOwnMailRead, endOwnMailRead } from '../../lib/mailOwnReadEcho';
+import { beginOwnMailMarkAll, beginOwnMailRead, endOwnMailMarkAll, endOwnMailRead } from '../../lib/mailOwnReadEcho';
 import { formatScheduleLabel } from '../../lib/mailSchedule';
 import type { MailDraftDetail } from '../../types/mailDraft';
 import type { CalendarInvite, DraftCoachingRequest, EmailAttachmentMeta, EmailMessageDetail, EmailMessageSummary, InviteResponseRequest, MailFolder, MailListCursor, MailOlderResult, MailSendRequest, PromoteToIssuePayload } from '../../types/mailMessage';
@@ -273,6 +273,9 @@ export function useBulkMarkRead() {
       return failed;
     },
     onMutate: async (ids) => {
+      // WP-2617: 서버가 일괄 읽음을 메일마다 mailChanged 반향으로 내 세션에도 되돌려 보낸다 — onSettled 가 직접 다시 받는 수 키를
+      // 그 반향이 또 받지 않게 메일 id 마다 표시한다(요청을 청크로 나눠 보내므로 아직 안 보낸 메일의 반향도 시작 때 함께 등록한다).
+      ids.forEach((id) => beginOwnMailRead(id));
       pendingToggles += 1;
       if (qc.isFetching({ queryKey: ['mail-messages'] }) > 0) listsNeedRefresh = true;
       await qc.cancelQueries({ queryKey: ['mail-messages'], predicate: (q) => q.state.data !== undefined });
@@ -290,7 +293,9 @@ export function useBulkMarkRead() {
       revert(new Set(ids));
       handleApiError(e, '읽음 상태를 바꾸지 못했어요');
     },
-    onSettled: () => {
+    onSettled: (_data, _error, ids) => {
+      // WP-2617: 성공·일부 실패·예외 무관하게 시작 때 등록한 메일 id 를 모두 마감한다 — 한 전환에서 id 마다 정확히 한 번(begin 과 짝).
+      ids.forEach((id) => endOwnMailRead(id));
       pendingToggles -= 1;
       invalidateMailCounts(qc);
       void refreshListsAfterToggle(qc);
@@ -384,9 +389,23 @@ export function useMarkAllRead(accountId: number | undefined) {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: (body: MailViewScope & { asOf: string }) => markAllRead(accountId as number, body),
+    // WP-2617: 서버가 모두 읽음을 계정당 하나(messageId 없음)의 mailChanged 반향으로 내 세션에도 되돌려 보낸다 — 성공 시 직접 다시 받는
+    // 수 키를 그 반향이 또 받지 않게 계정 단위로 표시하고, 성공·실패 무관하게 onSettled 에서 마감한다(짝).
+    // 마감할 계정은 onMutate 가 context 로 돌려준 값을 쓴다 — 진행 중 mutation 에도 새 옵션(클로저)이 덮어써져 요청 중에 화면 계정이
+    // 바뀌면 클로저의 accountId 로 마감하다 원래 계정의 표지가 영구히 남아 그 계정의 다른 기기 반향을 계속 거르게 된다.
+    onMutate: () => {
+      if (accountId == null) return undefined;
+      beginOwnMailMarkAll(accountId);
+      return accountId;
+    },
+    // 수 키 직접 무효화는 성공·실패 모두 한다 — 서버가 모두 읽음을 커밋한 뒤 응답 유실·프록시 타임아웃 등으로 오류를 받으면 표지가 진행 중이라
+    // 반향의 수 키 무효화는 걸러지고, 직접 다시 받는 것도 없으면 수가 주기 재조회(60초)까지 낡는다(일괄·한 건 읽음과 같다). 마감을 먼저 한다.
+    onSettled: (_data, _error, _vars, startedAccountId) => {
+      if (startedAccountId != null) endOwnMailMarkAll(startedAccountId);
+      invalidateMailCounts(qc);
+    },
     onSuccess: (updated) => {
       qc.invalidateQueries({ queryKey: ['mail-messages', accountId] });
-      invalidateMailCounts(qc);
       toast.success(`${updated}통 읽음 처리`);
     },
     onError: (e) => handleApiError(e, '모두 읽음 처리하지 못했어요'),

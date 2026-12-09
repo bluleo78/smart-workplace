@@ -2,7 +2,13 @@
 // 모듈 수준 상태(등록 맵)를 쓰므로 테스트마다 고유한 messageId 를 써 서로 섞이지 않게 한다.
 import { describe, expect, it } from 'vitest'
 
-import { beginOwnMailRead, endOwnMailRead, withoutOwnReadEchoCounts } from './mailOwnReadEcho'
+import {
+  beginOwnMailMarkAll,
+  beginOwnMailRead,
+  endOwnMailMarkAll,
+  endOwnMailRead,
+  withoutOwnReadEchoCounts,
+} from './mailOwnReadEcho'
 import { invalidationTargets, type ResourceChangedPayload } from './resourceInvalidation'
 
 /** 메일 updated 이벤트와 그 규칙이 푼 무효화 대상 — 수 키 3개·상세·연결 이슈·목록이 든다. 내 읽음 전환의 반향은 늘 actorId 가 있다. */
@@ -75,5 +81,90 @@ describe('mailOwnReadEcho', () => {
     // 107 은 끝난 뒤 3초 안에서만 거른다.
     expect(withoutOwnReadEchoCounts(b.p, b.targets, 3000)).not.toBe(b.targets)
     expect(withoutOwnReadEchoCounts(b.p, b.targets, 4500)).toBe(b.targets)
+  })
+})
+
+// WP-2617 일괄·모두 읽음 — 겹친 전환은 참조 계수로, 계정 단위 반향(messageId 없음)은 계정 표지로 거른다.
+/** 모두 읽음의 계정 단위 반향 — messageId 없이 accountId·actorId 만 있다(서버 mailChanged(userId, accountId, null, userId)). */
+function accountEvent(accountId: number, actorId: number | null | undefined = 9) {
+  const p: ResourceChangedPayload = { resource: 'mail', op: 'updated', accountId, actorId }
+  return { p, targets: invalidationTargets(p) }
+}
+
+describe('mailOwnReadEcho 참조 계수·계정 표지 (WP-2617)', () => {
+  it('겹친 두 전환 중 먼저 끝나도 뒤 전환이 진행 중이면 계속 거른다', () => {
+    const { p, targets } = mailEvent(201)
+    beginOwnMailRead(201)
+    beginOwnMailRead(201)
+    endOwnMailRead(201, 1000)
+    expect(withoutOwnReadEchoCounts(p, targets, 1_000_000)).not.toBe(targets)
+    endOwnMailRead(201, 2000)
+    expect(withoutOwnReadEchoCounts(p, targets, 4999)).not.toBe(targets)
+    expect(withoutOwnReadEchoCounts(p, targets, 5001)).toBe(targets)
+  })
+
+  it('계정 단위 표지: messageId 없는 내 반향의 수 키만 거른다', () => {
+    const { p, targets } = accountEvent(7)
+    beginOwnMailMarkAll(7)
+    const result = withoutOwnReadEchoCounts(p, targets)
+    expect(result).not.toBe(targets)
+    expect(keysOf(result)).toEqual([['mail-messages', 7]])
+    expect(keysOf(targets).length).toBeGreaterThan(1)
+  })
+
+  it('계정 단위 표지는 다른 계정·actorId 없음·messageId 있는 반향을 거르지 않는다', () => {
+    beginOwnMailMarkAll(21)
+    const other = accountEvent(8)
+    expect(withoutOwnReadEchoCounts(other.p, other.targets)).toBe(other.targets)
+    const sys = accountEvent(21, null)
+    expect(withoutOwnReadEchoCounts(sys.p, sys.targets)).toBe(sys.targets)
+    const withId = mailEvent(222) // accountId 5 — 계정 21 표지와도, 메일 id 등록과도 무관
+    expect(withoutOwnReadEchoCounts(withId.p, withId.targets)).toBe(withId.targets)
+    const pOnAcct: ResourceChangedPayload = { resource: 'mail', op: 'updated', accountId: 21, messageId: 223, actorId: 9 }
+    const tOnAcct = invalidationTargets(pOnAcct)
+    expect(withoutOwnReadEchoCounts(pOnAcct, tOnAcct)).toBe(tOnAcct)
+  })
+
+  it('메일 id 키와 계정 키는 섞이지 않는다', () => {
+    // 앞 테스트가 계정 7 표지를 열어 둔 채라 다른 id(41·42)를 쓴다 — 모듈 수준 상태가 섞이지 않게.
+    beginOwnMailRead(41)
+    const acct = accountEvent(41)
+    expect(withoutOwnReadEchoCounts(acct.p, acct.targets)).toBe(acct.targets)
+    beginOwnMailMarkAll(42)
+    const msg = mailEvent(42)
+    expect(withoutOwnReadEchoCounts(msg.p, msg.targets)).toBe(msg.targets)
+  })
+
+  it('계정 표지도 끝난 뒤 3초 안에서만 거르고 겹친 두 번째가 진행 중이면 계속 거른다', () => {
+    const a = accountEvent(31)
+    beginOwnMailMarkAll(31)
+    endOwnMailMarkAll(31, 1000)
+    expect(withoutOwnReadEchoCounts(a.p, a.targets, 3999)).not.toBe(a.targets)
+    expect(withoutOwnReadEchoCounts(a.p, a.targets, 4001)).toBe(a.targets)
+
+    const b = accountEvent(32)
+    beginOwnMailMarkAll(32)
+    beginOwnMailMarkAll(32)
+    endOwnMailMarkAll(32, 1000)
+    expect(withoutOwnReadEchoCounts(b.p, b.targets, 1_000_000)).not.toBe(b.targets)
+    endOwnMailMarkAll(32, 2000)
+    expect(withoutOwnReadEchoCounts(b.p, b.targets, 4999)).not.toBe(b.targets)
+    expect(withoutOwnReadEchoCounts(b.p, b.targets, 5001)).toBe(b.targets)
+  })
+
+  it('슬롯이 많이 쌓이면 begin 에서 만료된 슬롯만 쓸어내고 진행 중인 슬롯은 남긴다', () => {
+    // 반향이 오지 않은 채 유예가 지난 슬롯 250개(시각 1000 에 끝남 — 실제 시각보다 훨씬 이전) + 진행 중 슬롯 1개.
+    beginOwnMailRead(6999)
+    for (let i = 0; i < 250; i++) {
+      beginOwnMailRead(7000 + i)
+      endOwnMailRead(7000 + i, 1000)
+    }
+    // 문턱을 넘은 begin 이 만료 슬롯을 지운다 — 시각 1500 은 슬롯이 남았다면 유예(4000) 안이라 걸렀을 텐데 더는 거르지 않는다.
+    const old = mailEvent(7000)
+    beginOwnMailRead(9000)
+    expect(withoutOwnReadEchoCounts(old.p, old.targets, 1500)).toBe(old.targets)
+    // 진행 중 슬롯은 남는다.
+    const live = mailEvent(6999)
+    expect(withoutOwnReadEchoCounts(live.p, live.targets, Date.now() + 3600_000)).not.toBe(live.targets)
   })
 })
