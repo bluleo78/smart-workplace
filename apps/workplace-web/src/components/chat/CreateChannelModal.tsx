@@ -19,6 +19,7 @@ import { useCreateChannel } from '@/hooks/queries/useChannelMutations'
 import { useFieldHint } from '@/hooks/useFieldHint'
 import { useSingleLineEnter } from '@/hooks/useSingleLineEnter'
 import { extractApiError } from '@/lib/api-error'
+import { normalizeSingleLine } from '@/lib/visibleText'
 import type { ChannelVisibility } from '@/types/messaging'
 
 import { isChannelNameTooLong } from './channelNameLimit'
@@ -45,10 +46,12 @@ export function CreateChannelModal({
   // 80자 초과는 maxLength 로 자르지 않고 안내를 보이며 저장만 막는다(WP-2582) — 붙여넣은 값이 조용히 잘리지 않게.
   const tooLong = isChannelNameTooLong(name)
   const limitHint = useFieldHint(tooLong)
-  const canSubmit = name.trim() !== '' && !tooLong && !create.isPending
+  // 서버가 저장할 값(한 줄 정규화) 기준으로 빈 이름을 가른다 — 제로폭 문자만 든 이름이 활성으로 보이지 않게(WP-2582 후속).
+  const normalizedName = normalizeSingleLine(name)
+  const canSubmit = normalizedName !== '' && !tooLong && !create.isPending
 
   const submit = async () => {
-    const trimmed = name.trim()
+    const trimmed = normalizedName
     if (!trimmed || tooLong || inFlightRef.current) return
     inFlightRef.current = true
     setNameError(null)
@@ -101,10 +104,14 @@ export function CreateChannelModal({
               placeholder="예: 마케팅"
               // 서버 오류와 길이 초과 중 하나라도 있으면 오류 칸으로 표시한다.
               aria-invalid={!!nameError || tooLong}
-              aria-describedby={limitHint.inputProps['aria-describedby']}
+              // 활성인 안내만 잇는다 — 길이 안내·서버 오류 둘 다 있으면 함께(없는 id 를 가리키지 않게).
+              aria-describedby={
+                [tooLong ? limitHint.id : null, nameError ? 'create-channel-name-error' : null].filter(Boolean).join(' ') ||
+                undefined
+              }
             />
             <ChannelNameLimitHint name={name} id={limitHint.id} testIdPrefix="create-channel-name" />
-            <FormError data-testid="create-channel-name-error">{nameError}</FormError>
+            <FormError id="create-channel-name-error" data-testid="create-channel-name-error">{nameError}</FormError>
           </div>
           <div className="flex items-center justify-between">
             <Label htmlFor="create-channel-visibility-private">비공개 채널</Label>
