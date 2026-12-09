@@ -346,6 +346,7 @@ function MoreEvents({
         <button
           type="button"
           data-testid={`calendar-more-${dateLabel}`}
+          data-more-trigger={dateLabel}
           aria-label={moreLabel}
           onClick={(ev) => ev.stopPropagation()}
           className="w-full rounded px-1 text-left text-xs text-muted-foreground hover:bg-accent hover:text-foreground"
@@ -359,6 +360,7 @@ function MoreEvents({
         collisionPadding={16}
         className="w-64 max-w-[calc(100vw-2rem)] p-2"
         data-testid={`calendar-more-popover-${dateLabel}`}
+        data-more-popover={dateLabel}
         onClick={(ev) => ev.stopPropagation()}
       >
         <p className="mb-2 px-1 text-xs font-medium text-muted-foreground">{dayLabel} {headerLabel}</p>
