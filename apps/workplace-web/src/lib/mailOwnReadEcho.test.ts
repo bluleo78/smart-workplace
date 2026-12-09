@@ -5,8 +5,10 @@ import { describe, expect, it } from 'vitest'
 import {
   beginOwnMailMarkAll,
   beginOwnMailRead,
+  beginOwnMailReads,
   endOwnMailMarkAll,
   endOwnMailRead,
+  endOwnMailReads,
   withoutOwnReadEchoCounts,
 } from './mailOwnReadEcho'
 import { invalidationTargets, type ResourceChangedPayload } from './resourceInvalidation'
@@ -56,11 +58,17 @@ describe('mailOwnReadEcho', () => {
     const { p, targets } = mailEvent(104)
     beginOwnMailRead(104)
     endOwnMailRead(104, 1000)
-    expect(withoutOwnReadEchoCounts(p, targets, 3999)).not.toBe(targets)
-    expect(keysOf(withoutOwnReadEchoCounts(p, targets, 3999))).toHaveLength(3)
-    expect(withoutOwnReadEchoCounts(p, targets, 4001)).toBe(targets)
+    const result = withoutOwnReadEchoCounts(p, targets, 3999)
+    expect(result).not.toBe(targets)
+    expect(keysOf(result)).toHaveLength(3)
+
+    // 같은 구성의 다른 메일 — 반향이 끝내 3초 안에 오지 않으면 걸러지지 않고, 슬롯도 잊는다.
+    const late = mailEvent(109)
+    beginOwnMailRead(109)
+    endOwnMailRead(109, 1000)
+    expect(withoutOwnReadEchoCounts(late.p, late.targets, 4001)).toBe(late.targets)
     // 만료로 지워졌으므로 시각을 되돌려도 다시 걸러지지 않는다.
-    expect(withoutOwnReadEchoCounts(p, targets, 1500)).toBe(targets)
+    expect(withoutOwnReadEchoCounts(late.p, late.targets, 1500)).toBe(late.targets)
   })
 
   it('진행 중(끝나기 전)에는 시간이 지나도 계속 거른다', () => {
@@ -75,6 +83,7 @@ describe('mailOwnReadEcho', () => {
     const a = mailEvent(106)
     const b = mailEvent(107)
     beginOwnMailRead(106)
+    beginOwnMailRead(107)
     endOwnMailRead(107, 1000)
     // 106 은 진행 중이라 먼 훗날에도 거른다.
     expect(withoutOwnReadEchoCounts(a.p, a.targets, 1_000_000)).not.toBe(a.targets)
@@ -93,6 +102,74 @@ function accountEvent(accountId: number, actorId: number | null | undefined = 9,
   const p: ResourceChangedPayload = { resource: 'mail', op: 'updated', accountId, actorId, ...(change != null ? { change } : {}) }
   return { p, targets: invalidationTargets(p) }
 }
+
+// WP-2615 후속 — 반향은 내 전환 수만큼만 거르고, 그 밖의 같은 메일 변경(다른 탭·기기·AI)은 통과시킨다.
+describe('mailOwnReadEcho 반향 개수 세기 (WP-2615 후속)', () => {
+  it('일괄 등록은 같은 id 가 겹쳐도 표를 하나만 받는다', () => {
+    const { p, targets } = mailEvent(307)
+    beginOwnMailReads([307, 307])
+    expect(withoutOwnReadEchoCounts(p, targets)).not.toBe(targets)
+    expect(withoutOwnReadEchoCounts(p, targets)).toBe(targets)
+    endOwnMailReads([307, 307])
+    // 표를 모두 썼으니 끝난 뒤 유예 없이 슬롯이 지워진다.
+    expect(withoutOwnReadEchoCounts(p, targets)).toBe(targets)
+  })
+
+  it('전환 하나는 일치하는 반향 하나만 거르고 같은 메일의 다음 변경은 통과한다', () => {
+    const { p, targets } = mailEvent(301)
+    beginOwnMailRead(301)
+    expect(withoutOwnReadEchoCounts(p, targets)).not.toBe(targets)
+    // 내 반향은 이미 왔다 — 진행 중이어도 같은 메일의 두 번째 반향(다른 탭의 읽음 되돌림 등)은 수 키를 그대로 다시 받는다.
+    expect(withoutOwnReadEchoCounts(p, targets)).toBe(targets)
+  })
+
+  it('겹친 전환 둘이면 반향 둘을 거르고 셋째는 통과한다', () => {
+    const { p, targets } = mailEvent(302)
+    beginOwnMailRead(302)
+    beginOwnMailRead(302)
+    expect(withoutOwnReadEchoCounts(p, targets)).not.toBe(targets)
+    expect(withoutOwnReadEchoCounts(p, targets)).not.toBe(targets)
+    expect(withoutOwnReadEchoCounts(p, targets)).toBe(targets)
+  })
+
+  it('내 반향이 응답보다 먼저 왔으면 끝난 뒤 유예 안의 다음 반향은 통과한다(남은 표 없음)', () => {
+    const { p, targets } = mailEvent(303)
+    beginOwnMailRead(303)
+    expect(withoutOwnReadEchoCounts(p, targets, 500)).not.toBe(targets)
+    endOwnMailRead(303, 1000)
+    expect(withoutOwnReadEchoCounts(p, targets, 1500)).toBe(targets)
+  })
+
+  it('반향이 끝난 뒤에 와도 유예 안에서 하나만 거르고 그 뒤 반향은 통과한다', () => {
+    const { p, targets } = mailEvent(304)
+    beginOwnMailRead(304)
+    endOwnMailRead(304, 1000)
+    expect(withoutOwnReadEchoCounts(p, targets, 2000)).not.toBe(targets)
+    expect(withoutOwnReadEchoCounts(p, targets, 2500)).toBe(targets)
+  })
+
+  it('시작 없이 끝만 불려도 표지를 만들지 않는다', () => {
+    const { p, targets } = mailEvent(305)
+    endOwnMailRead(305, 1000)
+    expect(withoutOwnReadEchoCounts(p, targets, 1500)).toBe(targets)
+  })
+
+  it('옛 전환이 남긴 오지 않은 표는 유예가 지난 뒤 새 전환에 이어지지 않는다', () => {
+    const { p, targets } = mailEvent(306)
+    beginOwnMailRead(306, 500)
+    endOwnMailRead(306, 1000) // 반향이 오지 않은 채 유예(4000)가 지났다
+    beginOwnMailRead(306, 5000) // 새 전환 — 표는 하나뿐이어야 한다
+    expect(withoutOwnReadEchoCounts(p, targets, 5100)).not.toBe(targets)
+    expect(withoutOwnReadEchoCounts(p, targets, 5200)).toBe(targets)
+  })
+
+  it('계정 표지도 모두 읽음 하나에 반향 하나만 거른다', () => {
+    const { p, targets } = accountEvent(61)
+    beginOwnMailMarkAll(61)
+    expect(withoutOwnReadEchoCounts(p, targets)).not.toBe(targets)
+    expect(withoutOwnReadEchoCounts(p, targets)).toBe(targets)
+  })
+})
 
 describe('mailOwnReadEcho 참조 계수·계정 표지 (WP-2617)', () => {
   it('겹친 두 전환 중 먼저 끝나도 뒤 전환이 진행 중이면 계속 거른다', () => {

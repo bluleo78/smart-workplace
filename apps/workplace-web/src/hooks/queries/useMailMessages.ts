@@ -9,7 +9,14 @@ import { cancelMailSend, coachDraft, fetchMailAttachmentDataUri, fetchOlderMail,
 import { handleApiError, isConflictError, isNotFoundError } from '../../lib/api-error';
 import { replaceCidRefs, resolveCidTargets } from '../../lib/mailInlineImages';
 import { MAIL_PAGE_SIZE, type MailListCache, mapMailListCache, nextMailCursor } from '../../lib/mailListPages';
-import { beginOwnMailMarkAll, beginOwnMailRead, endOwnMailMarkAll, endOwnMailRead } from '../../lib/mailOwnReadEcho';
+import {
+  beginOwnMailMarkAll,
+  beginOwnMailRead,
+  beginOwnMailReads,
+  endOwnMailMarkAll,
+  endOwnMailRead,
+  endOwnMailReads,
+} from '../../lib/mailOwnReadEcho';
 import { formatScheduleLabel } from '../../lib/mailSchedule';
 import type { MailDraftDetail } from '../../types/mailDraft';
 import type { CalendarInvite, DraftCoachingRequest, EmailAttachmentMeta, EmailMessageDetail, EmailMessageSummary, InviteResponseRequest, MailFolder, MailListCursor, MailOlderResult, MailSendRequest, PromoteToIssuePayload } from '../../types/mailMessage';
@@ -275,7 +282,7 @@ export function useBulkMarkRead() {
     onMutate: async (ids) => {
       // WP-2617: 서버가 일괄 읽음을 메일마다 mailChanged 반향으로 내 세션에도 되돌려 보낸다 — onSettled 가 직접 다시 받는 수 키를
       // 그 반향이 또 받지 않게 메일 id 마다 표시한다(요청을 청크로 나눠 보내므로 아직 안 보낸 메일의 반향도 시작 때 함께 등록한다).
-      ids.forEach((id) => beginOwnMailRead(id));
+      beginOwnMailReads(ids);
       pendingToggles += 1;
       if (qc.isFetching({ queryKey: ['mail-messages'] }) > 0) listsNeedRefresh = true;
       await qc.cancelQueries({ queryKey: ['mail-messages'], predicate: (q) => q.state.data !== undefined });
@@ -295,7 +302,7 @@ export function useBulkMarkRead() {
     },
     onSettled: (_data, _error, ids) => {
       // WP-2617: 성공·일부 실패·예외 무관하게 시작 때 등록한 메일 id 를 모두 마감한다 — 한 전환에서 id 마다 정확히 한 번(begin 과 짝).
-      ids.forEach((id) => endOwnMailRead(id));
+      endOwnMailReads(ids);
       pendingToggles -= 1;
       invalidateMailCounts(qc);
       void refreshListsAfterToggle(qc);
