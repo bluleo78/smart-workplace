@@ -40,6 +40,17 @@ export default function NotificationSettingsPage() {
   const busy = enablePush.isPending || disablePush.isPending
   // 이번 요청이 거부/닫힘으로 끝났는지 — 창을 닫기만 하면 permission 이 'default' 로 남으므로 결과로도 판단한다.
   const deniedNow = enablePush.error instanceof Error && enablePush.error.message === 'PERMISSION_DENIED'
+  // 거부 안내를 보일지 — 이미 거부된 상태이거나 방금 요청이 거부로 끝난 경우.
+  const showDenied = support === 'denied' || deniedNow
+  // 스위치 설명으로 읽힐 보이는 안내 id 들 — 렌더되는 문단만 공백으로 잇고, 하나도 없으면 속성을 생략한다(빈 문자열 금지).
+  const describedBy =
+    [
+      support === 'ios-needs-install' && 'push-ios-install-guide',
+      showDenied && 'push-denied-guide',
+      support === 'unsupported' && 'push-unsupported',
+    ]
+      .filter(Boolean)
+      .join(' ') || undefined
 
   // 토글 클릭 — 권한 요청을 이 핸들러에서 동기 호출(사용자 제스처 유지)하고 Promise 를 넘긴다.
   const onToggleDevice = (next: boolean) => {
@@ -84,6 +95,11 @@ export default function NotificationSettingsPage() {
 
       {enabled && (
         <SettingsSection data-help="notifications.device" title="이 기기" description="앱을 닫아도 이 기기로 알림을 받아요.">
+          {/* 켜기 실패 공지용 sr-only 알림 영역 — 거부로 끝난 때(deniedNow)만 채우고, 시도마다 바뀌는 submittedAt 을 key 로 단
+              span 을 새로 넣어 매번 알린다. space-y 가 마지막 자식에 여백을 빼므로 보이는 마지막 요소가 되지 않게 맨 앞에 둔다(WP-2608). */}
+          <p className="sr-only" role="alert" data-testid="push-denied-live">
+            {deniedNow && <span key={enablePush.submittedAt}>{PUSH_DENIED_GUIDE}</span>}
+          </p>
           <SettingsToggleRow
             label="이 기기에서 푸시 받기"
             control={
@@ -94,22 +110,24 @@ export default function NotificationSettingsPage() {
                 busy={busy}
                 onCheckedChange={onToggleDevice}
                 aria-label="이 기기에서 푸시 받기"
+                // 보이는 안내를 스위치 설명으로 연결해 스크린리더가 초점 때 함께 읽게 한다(WP-2608).
+                aria-describedby={describedBy}
               />
             }
           />
           {support === 'ios-needs-install' && (
-            <p className="rounded-md bg-muted p-3 text-sm" data-testid="push-ios-install-guide">
+            <p className="rounded-md bg-muted p-3 text-sm" id="push-ios-install-guide" data-testid="push-ios-install-guide">
               iPhone·iPad 에서는 홈 화면에 추가한 앱에서만 알림을 받을 수 있습니다. Safari 의 공유 버튼 → “홈 화면에 추가”를 누른
               뒤, 홈 화면의 Gen:iA 앱에서 다시 켜 주세요.
             </p>
           )}
-          {(support === 'denied' || deniedNow) && (
-            <p className="rounded-md bg-muted p-3 text-sm" data-testid="push-denied-guide">
+          {showDenied && (
+            <p className="rounded-md bg-muted p-3 text-sm" id="push-denied-guide" data-testid="push-denied-guide">
               {PUSH_DENIED_GUIDE}
             </p>
           )}
           {support === 'unsupported' && (
-            <p className="text-sm text-muted-foreground" data-testid="push-unsupported">
+            <p className="text-sm text-muted-foreground" id="push-unsupported" data-testid="push-unsupported">
               이 브라우저는 푸시 알림을 지원하지 않습니다.
             </p>
           )}
