@@ -484,7 +484,8 @@ export function InboxList({
                     {/* WP-1844: 안 읽음을 파란 점(색)으로만 알리면 스크린 리더가 구분하지 못한다 —
                         행 이름 맨 앞에 보이지 않는 「읽지 않음, 」을 넣는다(읽은 행은 넣지 않는다). */}
                     {!n.read && <span className="sr-only">읽지 않음, </span>}
-                    <span className="min-w-0 flex-1">
+                    {/* WP-2585: 긴 무공백 앱 이름·URL·행위자 이름이 행 폭을 넘어 목록이 가로로 넘치고 상대 시각과 겹치던 것을, 모든 갈래의 첫 줄에 한 번에 break-words 로 줄바꿈한다(각 span.font-medium 에는 더하지 않는다). */}
+                    <span className="min-w-0 flex-1 break-words">
                       {n.type === "REMINDER" ? (
                         // 일정 리마인더 — 액터 없이 일정 제목 + 시작 시각 표시.
                         <>
