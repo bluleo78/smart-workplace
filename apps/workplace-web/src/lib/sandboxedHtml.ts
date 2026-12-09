@@ -252,7 +252,8 @@ export function buildSandboxDoc(
     return withSandboxHead(html + withScriptNonce(own.script ?? '', own.nonce), head)
   }
   const body = html + (allowScripts ? (own?.script ?? '') : '')
-  return withSandboxHead(allowScripts ? body : rewriteInPageLinks(body), allowScripts ? base + IN_PAGE_LINK_SCRIPT : base)
+  // 스크립트 꺼짐(메일·업로드 미리보기, WP-2605) — 머리말 맨 앞에 하위 프레임 차단 CSP 를 둔다(NO_SUBFRAME_CSP).
+  return withSandboxHead(allowScripts ? body : rewriteInPageLinks(body), allowScripts ? base + IN_PAGE_LINK_SCRIPT : NO_SUBFRAME_CSP + base)
 }
 
 /**
@@ -266,6 +267,14 @@ export interface OwnScripts {
   script?: string
   nonce?: string
 }
+
+/**
+ * 스크립트 꺼짐 문서의 하위 프레임 차단 CSP(meta, WP-2605) — 문서 맨 앞에 와야 그 뒤 본문 태그에 걸린다.
+ * 격리 iframe 에 allow-downloads 를 주면(메일 본문의 파일 링크가 받아지게) 본문 안 `<iframe src=첨부>`·`<object data>`·`<embed src>` 가
+ * 사용자 클릭 없이 바로 다운로드되는 경로가 함께 열린다(메일 본문은 서버가 정화하지 않는다) — 하위 프레임·object·embed 를 막아 이를 닫는다.
+ * 대가: 본문 안 iframe 은 그려지지 않는다 — 어차피 sandbox 를 물려받아 스크립트 꺼진 채라 쓸모가 적다. 링크 클릭 다운로드는 영향이 없다.
+ */
+export const NO_SUBFRAME_CSP = `<meta http-equiv="Content-Security-Policy" content="frame-src 'none'; object-src 'none'; child-src 'none'">`
 
 /** 우리 스크립트만 돌리는 CSP(meta) — 문서 맨 앞(머리말 첫 자리)에 와야 그 뒤 문서 스크립트에 걸린다. */
 export function ownScriptsCsp(nonce: string): string {

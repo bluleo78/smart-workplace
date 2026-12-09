@@ -6,7 +6,8 @@ import { buildSandboxDoc, newScriptNonce } from '../lib/sandboxedHtml'
  * 신뢰할 수 없는 HTML(메일 원문·업로드 파일·LLM 생성물)을 렌더하는 공용 격리 iframe(WP-275).
  *
  * - sandbox 고정: 스크립트·폼·same-origin 을 차단한다(#486 XSS 패턴). 호출부가 바꿀 수 없다.
- *   팝업만 허용하고(allow-popups) 새 창은 sandbox 를 벗어나게 한다(allow-popups-to-escape-sandbox) —
+ *   팝업(allow-popups)과 다운로드(allow-downloads, WP-2605 — 본문의 파일 링크가 받아지게)만 허용하고
+ *   새 창은 sandbox 를 벗어나게 한다(allow-popups-to-escape-sandbox) —
  *   srcDoc 의 `<base target="_blank">` 와 함께 링크를 새 탭에서 연다(WP-427). 빈 sandbox 는 iframe 자체 이동을
  *   막지 못해, 링크가 iframe 안에서 열리고 SharePoint 등 프레임 표시를 거부하는 사이트는 '연결할 수 없음'이 됐다.
  *   새 탭은 opener 없이 열린다(target=_blank 는 표준상 noopener 를 함축 — 링크를 연 사이트가 본문 프레임을 조작하지 못한다).
@@ -75,8 +76,12 @@ export function SandboxedHtmlFrame({
   return <iframe key={`${frame.generation}-${allowScripts}-${ownOnly}`} {...props} sandbox={allowScripts ? SCRIPT_SANDBOX : INERT_SANDBOX} srcDoc={doc} />
 }
 
-/** 기본 격리 — 스크립트·폼·same-origin 차단, 링크 팝업만(WP-427). */
-const INERT_SANDBOX = 'allow-popups allow-popups-to-escape-sandbox'
+/** 기본 격리 — 스크립트·폼·same-origin 차단, 링크 팝업과 다운로드만(WP-427, WP-2605).
+ * allow-downloads: Chrome 은 sandbox 프레임이 시작한 다운로드를 막는다 — 메일 본문의 대용량 첨부 링크(파일 공유 링크 등)가
+ * 눌러도 받아지지 않았다. 다운로드만 열고 스크립트·폼·same-origin 은 계속 막는다.
+ * 대가로 열리는 클릭 없는 자동 다운로드(본문 안 iframe·object·embed 의 src 가 첨부 파일)는 srcDoc 맨 앞 CSP
+ * (buildSandboxDoc 의 NO_SUBFRAME_CSP — frame-src·object-src·child-src 'none')가 막는다. img·CSS·prefetch·meta refresh 는 자동 다운로드가 없다. */
+const INERT_SANDBOX = 'allow-popups allow-popups-to-escape-sandbox allow-downloads'
 
 /** 스크립트 허용 격리(WP-1242) — allow-same-origin(있으면 스크립트가 앱 출처로 돈다)·allow-modals(대화상자로 탭 잠금)는 없다.
  * allow-popups-to-escape-sandbox 도 없다(WP-1290) — 스크립트가 연 새 창도 같은 격리를 물려받아, 블록 밖에서 격리 없이 도는 가짜 화면을 띄우지 못한다.

@@ -184,7 +184,7 @@ describe('형식별 본문', () => {
     expect(notice).toHaveTextContent('이 문서에는 스크립트가 있어요')
     const frame = within(body).getByTestId('html-document')
     // 기본은 스크립트 차단(링크 팝업만).
-    expect(frame).toHaveAttribute('sandbox', 'allow-popups allow-popups-to-escape-sandbox')
+    expect(frame).toHaveAttribute('sandbox', 'allow-popups allow-popups-to-escape-sandbox allow-downloads')
     // 자르지 않음 — 끝의 스크립트까지 들어 있다.
     expect(frame.getAttribute('srcdoc')).toContain('<script>fit()</script></body></html>')
 
@@ -204,7 +204,7 @@ describe('형식별 본문', () => {
     const { user } = renderPreview([{ file: textFile(75, 'plain.html', 'text/html'), body: '<!doctype html><html><body><h1>안녕 HTML</h1></body></html>' }])
     const body = await openPreview(user, 'plain.html')
     const frame = await within(body).findByTestId('html-document')
-    expect(frame).toHaveAttribute('sandbox', 'allow-popups allow-popups-to-escape-sandbox')
+    expect(frame).toHaveAttribute('sandbox', 'allow-popups allow-popups-to-escape-sandbox allow-downloads')
     expect(screen.queryByTestId('html-script-notice')).not.toBeInTheDocument()
     expect(screen.getByTestId('viewer-toolbar-slot')).toBeEmptyDOMElement()
   })
