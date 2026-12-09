@@ -36,7 +36,7 @@ import { findGroupPath, findNode, parseGroupId } from '../../components/contacts
 import type { ContactSelection } from '../../hooks/queries/useContactDetail'
 import { useContactDetail } from '../../hooks/queries/useContactDetail'
 import { useContacts } from '../../hooks/queries/useContacts'
-import { useToggleFavorite } from '../../hooks/queries/useFavoriteMutations'
+import { useFavoritePending, useToggleFavorite } from '../../hooks/queries/useFavoriteMutations'
 import { useGroupMemberSearch } from '../../hooks/queries/useGroupMemberSearch'
 import { useUserGroups } from '../../hooks/queries/useUserGroups'
 import type { ContactSummary, ContactTypeFilter } from '../../types/contact'
@@ -55,6 +55,7 @@ const ContactRow = memo(function ContactRow({
   onSelect: (sel: ContactSelection) => void
 }) {
   const toggle = useToggleFavorite()
+  const favoritePending = useFavoritePending(c.type, c.id)
   return (
     <div
       data-testid={`contact-row-${c.type}-${c.id}`}
@@ -95,7 +96,10 @@ const ContactRow = memo(function ContactRow({
         // 행마다 반복되는 버튼이라 연락처 이름을 넣는다(WP-923). 상태는 aria-pressed 와 문구가 함께 전한다.
         aria-label={`${c.name} ${c.isFavorite ? '즐겨찾기 해제' : '즐겨찾기 추가'}`}
         aria-pressed={c.isFavorite}
-        onClick={() => toggle.mutate({ targetType: c.type, targetId: c.id, isFavorite: c.isFavorite })}
+        aria-disabled={favoritePending}
+        onClick={() => {
+          if (!favoritePending) toggle.mutate({ targetType: c.type, targetId: c.id, isFavorite: c.isFavorite })
+        }}
         className={cn(
           'shrink-0 rounded p-1 transition-opacity',
           // 행 안 키보드 초점(group-kbd)에서도 보인다 — 투명한 채 초점만 가 있으면 어디 있는지 알 수 없다(WP-844). 그룹 트리와 같은 규칙.

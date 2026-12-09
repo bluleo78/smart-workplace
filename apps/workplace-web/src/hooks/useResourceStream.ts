@@ -3,6 +3,7 @@
 
 import type { QueryClient } from '@tanstack/react-query';
 
+import { getContactFavoriteOriginId } from '../lib/contactFavoriteEvents';
 import { withoutOwnReadEchoCounts } from '../lib/mailOwnReadEcho';
 import { isOwnNotificationEcho } from '../lib/notificationOwnChangeEcho';
 import {
@@ -19,6 +20,10 @@ export function handleResourceEvent(qc: QueryClient, data: unknown) {
   if (!p?.resource) return;
   // 내가 건 알림 읽음·보관 변경의 반향은 그 훅이 직접 다시 받으므로 중복 무효화를 건너뛴다(WP-2619).
   if (isOwnNotificationEcho(p)) return;
+  if (p.resource === 'contact') {
+    // 요청을 보낸 탭은 HTTP 성공 콜백이 조회한다 — 동일 변경의 SSE 반향을 건너뛴다(WP-2618).
+    if (p.favorite && p.favoriteOriginId === getContactFavoriteOriginId()) return;
+  }
   let b = batchers.get(qc);
   if (!b) {
     b = createInvalidationBatcher(qc);

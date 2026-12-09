@@ -43,10 +43,10 @@ export const contactsApi = {
   deleteExternal: (id: number) => client.delete<void>(`/contacts/external/${id}`),
 
   // 즐겨찾기 추가 — 201/204.
-  addFavorite: (body: { targetType: ContactType; targetId: number }) =>
+  addFavorite: (body: { targetType: ContactType; targetId: number; originId?: string }) =>
     client.post<void>('/contacts/favorites', body),
 
   // 즐겨찾기 해제 — 204. axios delete 바디는 { data } 옵션으로 전달.
-  removeFavorite: (body: { targetType: ContactType; targetId: number }) =>
+  removeFavorite: (body: { targetType: ContactType; targetId: number; originId?: string }) =>
     client.delete<void>('/contacts/favorites', { data: body }),
 }

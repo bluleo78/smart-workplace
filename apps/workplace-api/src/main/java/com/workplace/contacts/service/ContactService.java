@@ -211,7 +211,12 @@ public class ContactService {
     if ("EXTERNAL".equals(req.targetType())) repo.lockExternal(req.targetId());
     requireVisibleTarget(callerId, req.targetType(), req.targetId());
     favoriteRepo.add(callerId, req.targetType(), req.targetId());
-    notifier.favoriteChanged(ResourceChangedEvent.OP_UPDATED, callerId);
+    notifier.favoriteChanged(
+        ResourceChangedEvent.OP_UPDATED,
+        callerId,
+        req.targetType(),
+        req.targetId(),
+        req.originId());
   }
 
   /**
@@ -228,7 +233,12 @@ public class ContactService {
   @Transactional
   public void removeFavorite(long callerId, FavoriteRequest req) {
     favoriteRepo.remove(callerId, req.targetType(), req.targetId());
-    notifier.favoriteChanged(ResourceChangedEvent.OP_UPDATED, callerId);
+    notifier.favoriteChanged(
+        ResourceChangedEvent.OP_UPDATED,
+        callerId,
+        req.targetType(),
+        req.targetId(),
+        req.originId());
   }
 
   /** 즐겨찾기 타깃이 호출자에게 보이는지 검증. MEMBER=현재 테넌트 활성 멤버, EXTERNAL=가시(SHARED|owner|ADMIN). 아니면 404. */
