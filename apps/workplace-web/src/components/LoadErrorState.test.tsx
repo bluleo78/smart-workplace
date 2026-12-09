@@ -205,17 +205,22 @@ describe('LoadErrorState', () => {
     footer = false,
     pick,
     headerKey = 'h',
+    top,
   }: {
     phase: 'failed' | 'pending' | 'empty' | 'failed2' | 'loaded' | 'text'
     footer?: boolean
     pick?: () => HTMLElement | null
     /** 바꾸면 머리말 단추가 새 DOM 으로 다시 그려진다(앞쪽 요소가 다시 만들어지는 경우) */
     headerKey?: string
+    /** 안내 자리 앞(머리말 앞)에 더해지는 요소 — 자리 앞 다른 위젯의 실패 안내·새 단추 */
+    top?: 'notice' | 'button'
   }) {
     return (
       <div>
         <input aria-label="바깥 입력" />
         <div data-testid="pending-area">
+          {top === 'notice' && <LoadErrorState variant="inline" title="위 위젯 실패" onRetry={() => {}} retrying={false} testId="err-top" />}
+          {top === 'button' && <button type="button">위 새 단추</button>}
           <button type="button" key={headerKey}>머리말</button>
           {phase === 'failed' && <LoadErrorState variant="inline" title="실패" onRetry={() => {}} retrying={false} testId="err" focusAfterRetry={pick} />}
           {phase === 'pending' && <div data-testid="skeleton" />}
@@ -313,13 +318,39 @@ describe('LoadErrorState', () => {
     await waitFor(retryFocused)
   })
 
-  it('낡은 focusAfterRetry 가 이미 있던 요소를 돌려줘 거기 두었어도 새 내용이 그려지면 첫 항목으로 옮긴다(WP-2587 리뷰 후속)', async () => {
-    const pick = () => document.querySelector<HTMLElement>('a[href="#more"]')
-    const view = press({ footer: true, pick })
-    view.rerender(<PendingHarness phase="pending" footer pick={pick} />)
+  // 3차 수정 요청 — 안내 자리 뒤 기존 내용에 두었으면 재조회로 행이 더해져도 맨 아래 새 행으로 튀지 않는다(#2480 은 처음 둔 곳에 남았다).
+  it('안내 자리 뒤 기존 내용(바닥 링크)에 두었으면 새 행이 더해져도 거기 남는다(WP-2587 3차 수정 요청)', async () => {
+    const view = press({ footer: true })
+    view.rerender(<PendingHarness phase="empty" footer />)
     await twoFrames()
-    view.rerender(<PendingHarness phase="loaded" footer pick={pick} />)
-    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('button', { name: '첫 항목' })))
+    const footer = screen.getByRole('link', { name: '바닥 링크' })
+    expect(document.activeElement).toBe(footer)
+    view.rerender(<PendingHarness phase="loaded" footer />)
+    await twoFrames()
+    expect(document.activeElement).toBe(footer)
+  })
+
+  it('안내 자리 앞 다른 위젯이 그사이 실패해 새 안내가 떠도 초점을 끌어가지 않는다(WP-2587 3차 수정 요청)', async () => {
+    const view = press()
+    view.rerender(<PendingHarness phase="pending" />)
+    await twoFrames()
+    const header = screen.getByRole('button', { name: '머리말' })
+    expect(document.activeElement).toBe(header)
+    view.rerender(<PendingHarness phase="pending" top="notice" />)
+    await twoFrames()
+    expect(document.activeElement).toBe(header)
+  })
+
+  it('focusAfterRetry 가 안내 자리 앞 새 요소를 돌려줘도 지켜보는 중에는 따르지 않는다(WP-2587 3차 수정 요청)', async () => {
+    const pick = () => screen.queryByRole('button', { name: '위 새 단추' })
+    const view = press({ pick })
+    view.rerender(<PendingHarness phase="pending" pick={pick} />)
+    await twoFrames()
+    const header = screen.getByRole('button', { name: '머리말' })
+    expect(document.activeElement).toBe(header)
+    view.rerender(<PendingHarness phase="pending" pick={pick} top="button" />)
+    await twoFrames()
+    expect(document.activeElement).toBe(header)
   })
 
   it('낡은 focusAfterRetry 가 옛 요소에 두었어도 다시 실패해 새 안내가 뜨면 그 다시 시도로 옮긴다(WP-2587 2차 수정 요청)', async () => {

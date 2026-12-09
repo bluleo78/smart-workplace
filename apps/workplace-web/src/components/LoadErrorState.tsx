@@ -79,7 +79,7 @@ export function LoadErrorState({
    * 불러온 것이 안내 앞(같은 목록 안)에 이어 붙는 자리(기록 다음 묶음 등)에서, 기본 순서가 목록 맨 위로 초점을 보내 스크롤을 잃지 않게 한다(WP-1820).
    * 안내가 놓인 자리가 남아 있어도 다시 부르던 중(또는 다시 시도를 누른 뒤)에 사라졌을 때만 옮긴다 — 그사이 주소가 바뀌었거나(뒤로 가기 등) 다시 부르던 중이 아니었으면 아무것도 하지 않는다(WP-2580).
    * 다만 같은 자리에 아직 실패 안내가 남아 있으면 다시 시도 성공이 아니어도, 초점이 body 로 빠졌을 때 그 다시 시도로 옮긴다(WP-2580 후속).
-   * 다시 시도를 누르자마자 안내가 떼어진 경우(스켈레톤)는 새 내용이 그려질 때까지 지켜보며 이 함수를 여러 번 부를 수 있다 — 먼저 곧바로 한 곳(이 함수가 고른 요소·없으면 기본 순서)에 두고, 이후 지켜보는 동안에는 떼어진 요소와 안내를 떼기 전부터 있던 요소는 무시한 채 새로 더해진 요소만 받아 옮긴다(WP-2587).
+   * 다시 시도를 누르자마자 안내가 떼어진 경우(스켈레톤)는 새 내용이 그려질 때까지 지켜보며 이 함수를 여러 번 부를 수 있다 — 먼저 곧바로 한 곳(이 함수가 고른 요소·없으면 기본 순서)에 두고, 이후 지켜보는 동안에는 떼어진 요소·안내를 떼기 전부터 있던 요소·area 밖이나 안내 자리 앞 요소는 무시한 채 새로 더해진 요소만 받아 옮긴다. 이미 안내 자리 뒤 내용에 두었으면 새 행으로는 옮기지 않고 새 실패 안내만 따른다(WP-2587).
    * 안내가 놓인 자리가 남아 있으면, null 일 때(고를 요소가 없으면) 기본 순서의 2)·3) 으로 내려간다 — 다시 시도 단추는 이미 사라져, 옮기지 않으면 초점이 body 로 빠진다.
    * 안내가 놓인 자리째 사라진 경우(표 행 안의 안내가 목록 행으로 바뀜 등)는 2)·3) 을 찾을 자리가 없어, 다시 부르던 중에 사라졌을 때만
    * 이 함수를 부르고 null 이면 옮기지 않는다(초점이 body 에 남는다) — 고르는 쪽이 늘 대체 대상을 돌려주게 한다. 그사이 주소가 바뀌었으면(뒤로 가기 등) 부르지 않는다(WP-2573).
@@ -141,20 +141,23 @@ export function LoadErrorState({
         while (top.parentElement && top.parentElement !== area) top = top.parentElement
         return Array.prototype.indexOf.call(area.children, top) >= slotIndex
       }
+      // 지켜보는 중 새로 뜬 실패 안내의 다시 시도 단추 — 떼기 전부터 있던 것과 안내 자리 앞의 것은 뺀다.
+      const freshNotice = (): HTMLElement | undefined =>
+        Array.from(area.querySelectorAll<HTMLElement>('[data-load-error-retry]')).find((el) => !existing?.has(el) && inSlotAfter(el) && visible(el))
       // 초점을 옮길 대상 고르기 — 다음 프레임 처리와 지켜보기가 함께 쓴다.
       // fallbackFirst: 안내 자리 뒤 요소가 없을 때 area 의 첫 조작 요소로 내려갈지(지켜보며 새 요소를 찾을 때는 내려가지 않는다)
       // fresh: 지켜보는 중 — 떼기 전부터 있던 요소(existing)는 고르지 않고 새로 더해진 보이는 첫 조작 요소만 받는다.
       const choose = (fallbackFirst: boolean, fresh = false): HTMLElement | undefined => {
-        // 지켜보는 중에는 떼기 전부터 있던 다른 실패 안내(같은 area 의 다른 구역)로 가지 않는다 — 새로 뜬 안내만
-        const stillFailing = Array.from(area.querySelectorAll<HTMLElement>('[data-load-error-retry]')).find(
-          (el) => !(fresh && existing?.has(el)) && visible(el),
-        )
+        // 지켜보는 중에는 떼기 전부터 있던 다른 실패 안내(같은 area 의 다른 구역)나 안내 자리 앞 위젯의 실패로 가지 않는다 — 안내 자리에 새로 뜬 안내만
+        const stillFailing = fresh
+          ? freshNotice()
+          : Array.from(area.querySelectorAll<HTMLElement>('[data-load-error-retry]')).find(visible)
         if (stillFailing) return stillFailing
         // 부르는 쪽이 고른 요소(focusAfterRetry)가 있으면 아래 2)·3) 대신 쓴다 — 고르지 못했으면(null) 2)·3) 으로 내려간다
         // 지켜보는 동안 부르는 쪽 함수가 낡은(이미 떼어진) 요소를 줄 수 있어 연결된 요소만 받는다 — 아니면 계속 지켜본다(WP-2587)
         const picked = pick?.()
-        // 지켜보는 중에는 area 밖 요소(포털·사이드바 등)를 받지 않는다 — area 안 변화에 초점이 밖으로 끌려 나가지 않게
-        if (picked?.isConnected && !(fresh && (existing?.has(picked) || !area.contains(picked)))) return picked
+        // 지켜보는 중에는 area 밖(포털·사이드바 등)·안내 자리 앞 요소를 받지 않는다 — area 안 변화에 초점이 엉뚱한 데로 끌려가지 않게
+        if (picked?.isConnected && !(fresh && (existing?.has(picked) || !area.contains(picked) || !inSlotAfter(picked)))) return picked
         const candidates = Array.from(area.querySelectorAll<HTMLElement>(FOCUSABLE))
         // 보이는 첫 요소에서 멈춘다 — 후보 전부에 레이아웃 조회를 하지 않게
         const firstVisible = (match: (el: HTMLElement) => unknown) => candidates.find((el) => match(el) && visible(el))
@@ -184,8 +187,12 @@ export function LoadErrorState({
         }
         // 지금 초점을 둔 요소
         let placed: HTMLElement | undefined
+        // 새 내용(안내 자리 뒤 첫 조작 요소)을 따라 옮길지 — 이미 안내 자리 뒤 내용(남아 있던 첫 항목·바닥 링크 등)에 두었으면 거기 두고,
+        // 재조회로 행이 더해져도 맨 아래 새 행으로 튀지 않게 새 실패 안내만 따른다. 머리말처럼 자리 앞이거나 못 골랐으면 새 내용을 따른다.
+        let followContent = true
         const place = () => {
           placed = choose(true)
+          followContent = !placed || !inSlotAfter(placed)
           placed?.focus()
           // 같은 area 의 다른 실패 안내 단추에 두었으면 그 안내가 이어받는다 — 이쪽 지켜보기는 끝낸다(둘이 번갈아 초점을 옮기지 않게)
           if (placed?.matches('[data-load-error-retry]')) stop()
@@ -201,8 +208,8 @@ export function LoadErrorState({
             stop()
             return
           }
-          // 떼기 전부터 있던 요소는 빼고 새로 더해진 것만 — 새 실패 안내가 먼저, 없으면 안내 자리 뒤 첫 조작 요소
-          const target = choose(false, true)
+          // 떼기 전부터 있던 요소는 빼고 새로 더해진 것만 — 새 실패 안내가 먼저, 없으면(새 내용을 따를 때만) 안내 자리 뒤 첫 조작 요소
+          const target = followContent ? choose(false, true) : freshNotice()
           if (target) {
             if (target !== active) target.focus()
             stop()
