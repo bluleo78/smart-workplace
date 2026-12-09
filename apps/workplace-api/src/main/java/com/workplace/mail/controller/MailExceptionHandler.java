@@ -203,8 +203,14 @@ public class MailExceptionHandler {
   @ExceptionHandler(MailCredentialUnreadableException.class)
   public ResponseEntity<ErrorResponse> handleCredentialUnreadable(
       MailCredentialUnreadableException e, HttpServletRequest request) {
-    // 공용 처리기가 5xx 를 warn 으로 남기던 것을 잇는다 — 키 교체·손상처럼 운영자가 알아야 할 실패라서(암호문·키는 메시지에 없다).
-    log.warn("메일 자격증명 복호화 실패(502): {} {}", request.getRequestURI(), e.toString());
+    // 공용 처리기가 5xx 를 warn 으로 남기던 것을 잇는다 — 키 교체·손상처럼 운영자가 알아야 할 실패라서. 원인(키 불일치·암호문 손상·
+    // 토큰 없음)은 클래스 이름만 남긴다(WP-2578 리뷰 후속) — 원인 메시지(예: Base64 오류)에 저장값 일부가 섞일 수 있고, 요청마다
+    // 스택을 남기면 로그가 넘친다. 서비스 쪽 로그도 같은 까닭으로 클래스 이름만 남긴다.
+    Throwable cause = e.getCause();
+    log.warn(
+        "메일 자격증명 복호화 실패(502): {} 원인={}",
+        request.getRequestURI(),
+        cause == null ? "-" : cause.getClass().getName());
     return error(
         HttpStatus.BAD_GATEWAY,
         e.getMessage(),

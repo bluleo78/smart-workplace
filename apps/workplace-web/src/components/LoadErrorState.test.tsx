@@ -1,5 +1,5 @@
 // 불러오기 실패 상태(WP-865) — 세 배치 모두 안내를 alert 로 알리고, 다시 시도는 다시 부르는 동안 잠긴다(초점은 남김, WP-881).
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
 
 import { LoadErrorState } from './LoadErrorState'
@@ -110,5 +110,23 @@ describe('LoadErrorState', () => {
     const link = screen.getByRole('link', { name: '메일 계정 설정' })
     const retry = screen.getByTestId('x-retry')
     expect(link.compareDocumentPosition(retry) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+  })
+
+  // WP-2578 리뷰 후속: 좁은 폭에서 단추 묶음이 다음 줄로 내려가게 — 해결 단추가 있는 배너만 줄바꿈을 허용하고 해결 단추·다시 시도를 한 묶음으로 둔다
+  // (jsdom 은 배치를 재지 않으므로 줄바꿈 클래스와 묶음 구조를 본다. 실제 폭은 라이브 캡처로 확인).
+  it('해결 단추가 있는 banner 는 줄바꿈을 허용하고 해결 단추와 다시 시도를 한 묶음으로 둔다', () => {
+    render(<LoadErrorState variant="banner" title="t" action={<a href="/settings/mail">메일 계정 설정</a>} onRetry={() => {}} testId="x" />)
+    expect(screen.getByTestId('x')).toHaveClass('flex-wrap')
+    const actions = screen.getByTestId('x-actions')
+    expect(within(actions).getByRole('link', { name: '메일 계정 설정' })).toBeInTheDocument()
+    expect(within(actions).getByTestId('x-retry')).toBeInTheDocument()
+  })
+
+  // 해결 단추가 없는 배너(내 할 일·사이클 등)는 한 줄 배치 그대로 — 줄바꿈·단추 묶음을 만들지 않는다(WP-2076 한 줄 높이 유지).
+  it('해결 단추가 없는 banner 는 줄바꿈 없이 한 줄 배치를 지킨다', () => {
+    render(<LoadErrorState variant="banner" title="t" onRetry={() => {}} testId="x" />)
+    expect(screen.getByTestId('x')).not.toHaveClass('flex-wrap')
+    expect(screen.queryByTestId('x-actions')).not.toBeInTheDocument()
+    expect(screen.getByTestId('x-retry')).toBeInTheDocument()
   })
 })

@@ -147,19 +147,32 @@ export function LoadErrorState({
     </Button>
   )
   if (variant === 'banner') {
+    // 해결 단추(action)가 있는 배너만 줄바꿈을 허용한다 — 좁은 폭(모바일 목록·상세)에서 단추 묶음이 다음 줄로 내려가
+    // 제목·서버 사유가 한 낱말씩 접히지 않게(WP-2578 리뷰 후속). action 이 없는 배너(내 할 일·사이클 등)는 한 줄 배치 그대로다.
+    const wrap = action != null
     return (
       <div
         role="alert"
-        className={cn('flex shrink-0 items-center gap-3 border-b bg-destructive/5 px-4 py-2 text-sm', className)}
+        className={cn(
+          'flex shrink-0 items-center gap-3 border-b bg-destructive/5 px-4 py-2 text-sm',
+          wrap && 'flex-wrap gap-y-2',
+          className,
+        )}
         data-testid={testId}
       >
         <AlertTriangle className="h-4 w-4 shrink-0 text-destructive" aria-hidden="true" />
-        <span className="min-w-0 flex-1 text-destructive">
+        <span className={cn('flex-1 text-destructive', wrap ? 'min-w-[10rem] [overflow-wrap:anywhere]' : 'min-w-0')}>
           {title}
           {serverMessage && <span className="block text-xs text-muted-foreground">{serverMessage}</span>}
         </span>
-        {action}
-        {retry}
+        {wrap ? (
+          <div className="ml-auto flex shrink-0 items-center gap-2" data-testid={`${testId}-actions`}>
+            {action}
+            {retry}
+          </div>
+        ) : (
+          retry
+        )}
       </div>
     )
   }
