@@ -209,9 +209,10 @@ export default function RoleListPage() {
           <TableHeader>
             <TableRow>
               <TableHead>이름</TableHead>
-              {/* 좁은 화면은 유형·설명 열을 숨기고 이름 아래 줄로 모은다 — 설명 길이만큼 표가 넓어져 삭제 버튼이 화면 밖에 있었다(WP-686) */}
+              {/* 좁은 화면은 유형·설명 열을 숨기고 이름 아래 줄로 모은다 — 설명 길이만큼 표가 넓어져 삭제 버튼이 화면 밖에 있었다(WP-686).
+                  데스크톱도 같은 문제라 설명 열이 남는 폭만 받고 넘치면 …로 자른다(WP-2592, UserListPage 와 같은 방식: 헤더 w-full + 셀 max-w-0 truncate) */}
               <TableHead className="hidden md:table-cell">유형</TableHead>
-              <TableHead className="hidden md:table-cell">설명</TableHead>
+              <TableHead className="hidden w-full md:table-cell">설명</TableHead>
               <TableHead className="w-[60px]" />
             </TableRow>
           </TableHeader>
@@ -270,7 +271,10 @@ export default function RoleListPage() {
                   <TableCell className="hidden md:table-cell">
                     <RoleKindBadge isSystem={role.isSystem} />
                   </TableCell>
-                  <TableCell className="hidden md:table-cell">{role.description ?? '-'}</TableCell>
+                  {/* WP-2592: max-w-0 truncate — 설명 길이가 표 폭을 늘리지 않게 자르고, 전문은 title 로 남긴다 */}
+                  <TableCell className="hidden max-w-0 truncate md:table-cell" title={role.description ?? undefined}>
+                    {role.description ?? '-'}
+                  </TableCell>
                   <TableCell>
                     {!role.isSystem && (
                       <DeleteConfirmDialog
