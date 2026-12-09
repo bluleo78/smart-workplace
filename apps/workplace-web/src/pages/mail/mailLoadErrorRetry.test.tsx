@@ -391,3 +391,52 @@ test('보기 A 복귀 뒤 재조회가 도는 동안 다음 페이지 실패 배
   expect(screen.queryByTestId('mail-list-error')).toBeNull()
   expect(screen.getByTestId('mail-row-5000')).toBeInTheDocument()
 })
+
+// WP-2578: 서버 사유·메일 계정 설정 링크.
+const CRED_MSG = '메일 계정 비밀번호를 읽지 못했습니다 — 메일 계정 설정에서 비밀번호를 다시 입력해 주세요'
+const credBody = { message: CRED_MSG, errors: { code: 'MAIL_CREDENTIAL_UNREADABLE' } }
+
+test('상세 첫 조회가 자격증명 오류면 서버 문구와 「메일 계정 설정」 링크를 보인다(WP-2578)', async () => {
+  const handler = http.get('/api/v1/mail/messages/100', () => HttpResponse.json(credBody, { status: 502 }))
+  renderMail('/mail/1?messageId=100', { messages: [summary({ id: 100, subject: '월간 보고서' })], handlers: [handler] })
+  const err = await screen.findByTestId('mail-detail-error')
+  expect(err).toHaveTextContent(CRED_MSG)
+  expect(within(err).getByRole('link', { name: '메일 계정 설정' })).toHaveAttribute('href', '/settings/mail')
+  expect(within(err).getByRole('button', { name: /다시 시도/ })).toBeInTheDocument()
+})
+
+test('목록 첫 조회가 자격증명 오류면 같은 안내(WP-2578)', async () => {
+  const handler = http.get('/api/v1/mail/accounts/1/messages', () => HttpResponse.json(credBody, { status: 502 }))
+  renderMail('/mail/1', { handlers: [handler] })
+  const err = await screen.findByTestId('mail-list-error')
+  expect(err).toHaveTextContent(CRED_MSG)
+  expect(within(err).getByRole('link', { name: '메일 계정 설정' })).toHaveAttribute('href', '/settings/mail')
+})
+
+test('코드 없는 502(연결 실패)면 서버 문구만, 설정 링크 없음(WP-2578)', async () => {
+  const handler = http.get('/api/v1/mail/accounts/1/messages', () =>
+    HttpResponse.json({ message: '메일 서버에 연결하지 못했습니다' }, { status: 502 }))
+  renderMail('/mail/1', { handlers: [handler] })
+  const err = await screen.findByTestId('mail-list-error')
+  expect(err).toHaveTextContent('메일 서버에 연결하지 못했습니다')
+  expect(within(err).queryByRole('link', { name: '메일 계정 설정' })).toBeNull()
+})
+
+test('자격증명 오류 상세를 다시 시도하는 동안에도 서버 문구와 설정 링크가 남는다(WP-2578)', async () => {
+  const { promise, release } = gate()
+  let calls = 0
+  const handler = http.get('/api/v1/mail/messages/100', async () => {
+    calls += 1
+    if (calls === 1) return HttpResponse.json(credBody, { status: 502 })
+    await promise
+    return HttpResponse.json(credBody, { status: 502 })
+  })
+  const { user } = renderMail('/mail/1?messageId=100', { messages: [summary({ id: 100, subject: '월간 보고서' })], handlers: [handler] })
+  const err = await screen.findByTestId('mail-detail-error')
+  await user.click(within(err).getByTestId('mail-detail-error-retry'))
+  await waitFor(() => expect(calls).toBe(2))
+  const during = screen.getByTestId('mail-detail-error')
+  expect(during).toHaveTextContent(CRED_MSG)
+  expect(within(during).getByRole('link', { name: '메일 계정 설정' })).toBeInTheDocument()
+  release()
+})

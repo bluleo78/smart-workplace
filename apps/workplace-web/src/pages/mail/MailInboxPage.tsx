@@ -18,6 +18,7 @@ import { ResourceErrorState } from '@/components/layout/ResourceErrorState'
 import { LoadErrorState } from '@/components/LoadErrorState'
 import { GeniaWorksSenderMark } from '@/components/mail/GeniaWorksSenderMark'
 import { MailConfidentialBadge } from '@/components/mail/MailConfidentialBadge'
+import { useMailLoadErrorProps } from '@/components/mail/mailLoadError'
 import { useHideTabBar } from '@/components/mobile/MobileChromeContext'
 import { MobileEmptyState } from '@/components/mobile/MobileEmptyState'
 import { ResultStatus } from '@/components/ResultStatus'
@@ -768,6 +769,8 @@ function MessageDetailPanel({
 }) {
   // WP-1908: 쿼리 결과를 통째로 받는다 — LoadErrorState 가 다시 시도·잠금을 꺼내고, 실패 판정은 다시 부르는 중에도 유지돼야 한다.
   const messageQuery = useMailMessage(messageId)
+  // 다시 시도 중에도 서버 사유·설정 단추를 잇는다(WP-2578) — 조기 return 앞에서 부른다.
+  const messageErrorProps = useMailLoadErrorProps(messageQuery, messageId)
   const { data: detail, isLoading } = messageQuery
   // 실패 안내 판정 — 첨부 뷰어 판정과 오류 분기가 같은 값을 쓴다(WP-1908).
   const loadFailed = showsLoadError(messageQuery)
@@ -883,6 +886,7 @@ function MessageDetailPanel({
           <LoadErrorState
             title="메일을 불러오지 못했습니다"
             queries={[messageQuery]}
+            {...messageErrorProps}
             testId="mail-detail-error"
             className="px-6"
             // 성공 뒤 초점이 상단바 뒤로 단추로 떨어지지 않게 상세 첫 조작 요소로 넘긴다(리뷰 반려 — E2E 로 고정).
@@ -901,6 +905,7 @@ function MessageDetailPanel({
     <LoadErrorState
       title="메일을 다시 불러오지 못했습니다"
       queries={[messageQuery]}
+      {...messageErrorProps}
       testId="mail-detail-error"
       variant="banner"
       className="px-4 py-3"
@@ -1425,6 +1430,9 @@ function MailInbox() {
   const location = useLocation()
   // WP-961 서버 메일함(보관·내 메일함) — ?box 보기의 제목·경로·안 읽은 수·가져온 시각.
   const foldersQuery = useMailFolders(accountIdNum)
+  // 다시 시도 중에도 서버 사유·설정 단추를 잇는다(WP-2578) — 계정·메일함 목록 안내용.
+  const accountsErrorProps = useMailLoadErrorProps(accountsQuery, 'mail-accounts')
+  const foldersErrorProps = useMailLoadErrorProps(foldersQuery, accountIdNum)
   const { data: folders } = foldersQuery
   const view = resolveMailView(params, classificationActive, { inAppSelection: hasOpenMark(location.state, 'messageId'), folders })
   const crumbItems = mailBreadcrumbItems(view, Number(accountId), params, search !== '')
@@ -1448,6 +1456,8 @@ function MailInbox() {
     () => mailMessageKeys.list(accountIdNum ?? 0, folderParam, search, view.unreadOnly, view.apiCategory, view.kind === 'needsReply', view.folderId, flaggedView),
     [accountIdNum, folderParam, search, view.unreadOnly, view.apiCategory, view.kind, view.folderId, flaggedView],
   )
+  // 목록 안내용 — 목록 키가 바뀌면 이전 보기의 오류를 잇지 않는다(WP-2578).
+  const listErrorProps = useMailLoadErrorProps(messagesQuery, mailListQueryKey)
   const {
     data: fetchedMessages, isLoading, isPending: listPending,
     fetchNextPage, hasNextPage, isFetchingNextPage, isFetchNextPageError, isFetching: listFetching, dataUpdatedAt: listUpdatedAt,
@@ -2274,6 +2284,7 @@ function MailInbox() {
         <LoadErrorState
           title="메일 계정을 불러오지 못했습니다"
           queries={[accountsQuery]}
+          {...accountsErrorProps}
           testId="mail-accounts-error"
           className="flex-1"
         />
@@ -2440,6 +2451,7 @@ function MailInbox() {
             <LoadErrorState
               title="메일함 목록을 불러오지 못했습니다"
               queries={[foldersQuery]}
+              {...foldersErrorProps}
               testId="mail-box-folders-error"
               variant="inline"
               className="px-4 py-3"
@@ -2449,7 +2461,7 @@ function MailInbox() {
             <div className="p-6 text-sm text-muted-foreground">불러오는 중…</div>
           ) : !folderEmpty && failedWithoutData(messagesQuery) ? (
             // 데이터 없이 첫 조회에 실패했을 때만 본문 자리 block 안내 — 다시 부르는 중에도 안내·초점을 유지한다(WP-1908).
-            <LoadErrorState title="목록을 불러오지 못했습니다" queries={[messagesQuery]} testId="mail-list-error" />
+            <LoadErrorState title="목록을 불러오지 못했습니다" queries={[messagesQuery]} {...listErrorProps} testId="mail-list-error" />
           ) : (
             <>
               {/* WP-1911 데이터 있는 재조회 실패 — 행을 지우지 않고 목록 위 배너 한 줄로만 알린다.
@@ -2461,6 +2473,7 @@ function MailInbox() {
                 <LoadErrorState
                   title={failedWithoutData(messagesQuery) ? '목록을 불러오지 못했습니다' : '목록을 다시 불러오지 못했습니다'}
                   queries={[messagesQuery]}
+                  {...listErrorProps}
                   testId="mail-list-error"
                   variant="banner"
                   className="px-4 py-3"

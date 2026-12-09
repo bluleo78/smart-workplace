@@ -58,6 +58,15 @@ export function userFacingServerMessage(error: unknown): string | null {
 }
 
 /**
+ * 서버가 쓴 한국어 안내만 — userFacingServerMessage 에서 상태와 상관없이 한글 없는 문구(4xx 의 「Access Denied」 같은
+ * 프레임워크 기본 문구)도 버린다. 화면 안내 자리에 서버 사유를 그대로 둘 때 쓴다(LoadErrorState, WP-2578).
+ */
+export function koreanServerMessage(error: unknown): string | null {
+  const message = userFacingServerMessage(error);
+  return message && HANGUL.test(message) ? message : null;
+}
+
+/**
  * Axios 에러의 백엔드 ErrorResponse 본문 — Axios 에러가 아니거나 본문이 없으면 null.
  * responseType: 'blob' 요청의 에러 응답은 Blob 형태로 오는데, 동기 콘텍스트에서는 읽을 수 없어 null 이다(비동기 변환은 extractApiErrorAsync).
  */

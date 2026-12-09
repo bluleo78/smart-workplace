@@ -4,6 +4,7 @@ import { fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { http, HttpResponse } from 'msw'
 import { expect, test } from 'vitest'
 
+import { gate } from '@/test/loadErrorRetry'
 import { renderScreen } from '@/test/renderScreen'
 import type { PageResponse } from '@/types/common'
 import type { MailTodoList, MailTodoSuggestion } from '@/types/mailTodo'
@@ -787,4 +788,30 @@ test('keep-open 409 → 실패 토스트 「되돌리지 못했습니다」와 �
   await user.click(screen.getByTestId('mail-todo-keep-21'))
   expect(await screen.findByText('되돌리지 못했습니다')).toBeInTheDocument()
   await waitFor(() => expect(gets).toBeGreaterThan(before))
+})
+
+test('자격증명 오류를 다시 시도하는 동안에도 안내·서버 문구·설정 링크가 남는다(WP-2578)', async () => {
+  // 다시 부르면 데이터 없는 쿼리가 pending 으로 돌아가 스켈레톤으로 바뀌던 것 — 두 번째 요청을 붙잡아 응답 전 화면을 본다.
+  const CRED_MSG = '메일 계정 비밀번호를 읽지 못했습니다 — 메일 계정 설정에서 비밀번호를 다시 입력해 주세요'
+  let calls = 0
+  const { promise: held, release } = gate()
+  const { user } = renderScreen(<MailTodoPage />, {
+    path: '/mail/1?folder=todos',
+    handlers: [
+      http.get(`${API}/mail/todo-suggestions`, async () => {
+        calls += 1
+        if (calls > 1) await held
+        return HttpResponse.json({ message: CRED_MSG, errors: { code: 'MAIL_CREDENTIAL_UNREADABLE' } }, { status: 502 })
+      }),
+    ],
+  })
+  const err = await screen.findByTestId('mail-todo-error', {}, { timeout: 5000 })
+  const before = calls
+  await user.click(within(err).getByTestId('mail-todo-error-retry'))
+  await waitFor(() => expect(calls).toBeGreaterThan(before))
+  const during = screen.getByTestId('mail-todo-error')
+  expect(during).toHaveTextContent(CRED_MSG)
+  expect(within(during).getByRole('link', { name: '메일 계정 설정' })).toHaveAttribute('href', '/settings/mail')
+  expect(screen.queryByTestId('mail-todo-loading')).not.toBeInTheDocument()
+  release()
 })
