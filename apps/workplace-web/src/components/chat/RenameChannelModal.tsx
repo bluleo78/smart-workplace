@@ -18,6 +18,7 @@ import { useRenameChannel, useUnarchiveChannel } from '@/hooks/queries/useChanne
 import { useFieldHint } from '@/hooks/useFieldHint'
 import { useSingleLineEnter } from '@/hooks/useSingleLineEnter'
 import { extractApiError } from '@/lib/api-error'
+import { normalizeSingleLine } from '@/lib/visibleText'
 
 import { isChannelNameTooLong } from './channelNameLimit'
 import { ChannelNameLimitHint } from './ChannelNameLimitHint'
@@ -49,7 +50,7 @@ export function RenameChannelModal({
   // - 이름 변경: 열자마자 Enter 로 아무것도 안 바뀐 PATCH(이름 변경 이벤트 발행)가 가지 않게 막되,
   //   대소문자만 바꾸는 변경(general → General)은 서버가 받아 주므로 대소문자는 구분해 비교한다.
   const sameName = (a: string) => {
-    const n = a.trim().normalize('NFC')
+    const n = normalizeSingleLine(a)
     return isUnarchive ? n.toLowerCase() : n
   }
   const unchanged = sameName(name) === sameName(currentName ?? '')
@@ -57,7 +58,7 @@ export function RenameChannelModal({
   // 80자 초과는 maxLength 로 자르지 않고 안내를 보이며 저장만 막는다(WP-2582) — 이름 바꾸기·보관 해제 공통.
   const tooLong = isChannelNameTooLong(name)
   const limitHint = useFieldHint(tooLong)
-  const canSubmit = !!name.trim() && !unchanged && !tooLong && !pending
+  const canSubmit = !!normalizeSingleLine(name) && !unchanged && !tooLong && !pending
   // 요청 진행 중 표시 — pending 은 다음 렌더에야 바뀌므로, 같은 틱에 두 번 제출(Enter 자동 반복·Enter 뒤 클릭)되면
   // 둘 다 canSubmit 을 통과한다. ref 는 즉시 바뀌어 두 번째 제출을 막는다.
   const inFlight = useRef(false)
@@ -76,7 +77,7 @@ export function RenameChannelModal({
     // Enter 로 저장할 때도 단추와 같은 조건을 지킨다 — 처리 중 Enter 연타·Enter 뒤 클릭으로 요청이 두 번 가지 않게 맨 앞에서 막는다.
     if (!canSubmit || inFlight.current) return
     inFlight.current = true
-    const trimmed = name.trim()
+    const trimmed = normalizeSingleLine(name)
     setNameError(null)
     try {
       if (isUnarchive) await unarchive.mutateAsync(trimmed)

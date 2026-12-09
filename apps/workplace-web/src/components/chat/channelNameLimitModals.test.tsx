@@ -65,6 +65,40 @@ describe('채널 만들기', () => {
   })
 })
 
+describe('채널 만들기 — 리뷰 후속', () => {
+  test('서버 정규화 기준으로 세므로 NFD 한글 80자는 막지 않는다', async () => {
+    renderScreen(<CreateChannelModal open onOpenChange={() => {}} />, { path: '/chat', handlers: [] })
+    await screen.findByTestId('create-channel-modal')
+    setValue('create-channel-name', '가'.normalize('NFD').repeat(80))
+    expect(screen.getByTestId('create-channel-name-count')).toHaveTextContent('80/80')
+    expect(screen.getByTestId('create-channel-submit')).toBeEnabled()
+  })
+
+  test('제로폭 문자만 든 이름은 만들기가 비활성이다(서버 정규화 기준 빈 이름)', async () => {
+    renderScreen(<CreateChannelModal open onOpenChange={() => {}} />, { path: '/chat', handlers: [] })
+    await screen.findByTestId('create-channel-modal')
+    setValue('create-channel-name', '\u200B\u2800')
+    expect(screen.getByTestId('create-channel-submit')).toBeDisabled()
+  })
+
+  test('서버 오류(409)가 나면 입력칸이 그 오류 문구를 aria-describedby 로 가리킨다', async () => {
+    const { user } = renderScreen(<CreateChannelModal open onOpenChange={() => {}} />, {
+      path: '/chat',
+      handlers: [
+        http.post('/api/v1/messaging/channels', () =>
+          HttpResponse.json({ message: '같은 이름의 채널이 있습니다' }, { status: 409 }),
+        ),
+      ],
+    })
+    await screen.findByTestId('create-channel-modal')
+    setValue('create-channel-name', '마케팅')
+    await user.click(screen.getByTestId('create-channel-submit'))
+    const err = await screen.findByTestId('create-channel-name-error')
+    expect(screen.getByTestId('create-channel-name')).toHaveAttribute('aria-describedby', err.id)
+    expect(err.id).toBe('create-channel-name-error')
+  })
+})
+
 describe.each(['rename', 'unarchive'] as const)('이름 바꾸기 모달 (%s)', (mode) => {
   test('85자면 안내가 보이고 저장이 막히며, 80자로 줄이면 활성이 된다', async () => {
     const bodies: { name: string }[] = []
