@@ -238,6 +238,15 @@ class ChannelServiceTest extends IntegrationTestBase {
         .hasMessage("채널 이름을 입력해 주세요");
   }
 
+  /** WP-2583 — 앞쪽 `#`·유니코드 공백(NBSP·전각 공백)을 떼 저장하고, 가운데 `#` 은 둔다. */
+  @Test
+  void create_stripsLeadingHashAndUnicodeSpaces() {
+    long u = seedUser();
+    assertThat(channelService.create(u, "# 공지", "PUBLIC").name()).isEqualTo("공지");
+    assertThat(channelService.create(u, "#\u00A0\u3000팀", "PUBLIC").name()).isEqualTo("팀");
+    assertThat(channelService.create(u, "C#스터디", "PUBLIC").name()).isEqualTo("C#스터디");
+  }
+
   /** WP-592 — 이름 변경도 앞뒤 공백을 다듬고, 공백만 덧붙인 다른 채널 이름으로는 바꿀 수 없다. */
   @Test
   void rename_trimsName_andRejectsPaddedDuplicate() {
@@ -302,5 +311,64 @@ class ChannelServiceTest extends IntegrationTestBase {
         .isInstanceOf(ChannelNameDuplicatedException.class);
     assertThatThrownBy(() -> channelService.create(fourth, "인사비밀", "PRIVATE"))
         .isInstanceOf(ChannelNameDuplicatedException.class);
+  }
+
+  /** WP-2583 — 채널 이름 앞쪽의 `#`·공백은 표시용 접두라 저장 때 떼어, 화면이 `##이름` 으로 겹쳐 보이지 않게 한다. */
+  @Test
+  void 만들기는_앞쪽_샵과_공백을_떼고_저장한다() {
+    long u = seedUser();
+    assertThat(channelService.create(u, "#팀", "PUBLIC").name()).isEqualTo("팀");
+    assertThat(channelService.create(u, "##팀2", "PUBLIC").name()).isEqualTo("팀2");
+    assertThat(channelService.create(u, "# 팀3", "PUBLIC").name()).isEqualTo("팀3");
+  }
+
+  /** WP-2583 — `#` 와 공백만 있으면 뗀 뒤 비므로 400. */
+  @Test
+  void 샵만_있는_이름은_400() {
+    long u = seedUser();
+    assertThatThrownBy(() -> channelService.create(u, "#", "PUBLIC"))
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessage("채널 이름을 입력해 주세요");
+    assertThatThrownBy(() -> channelService.create(u, "# ", "PUBLIC"))
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessage("채널 이름을 입력해 주세요");
+  }
+
+  /** WP-2583 — 중복 검사는 뗀 이름 기준이라 `#공지` 도 「공지」와 충돌하고 메시지에 `#` 이 없다. */
+  @Test
+  void 뗀_이름이_겹치면_409() {
+    long u = seedUser();
+    channelService.create(u, "공지", "PUBLIC");
+    assertThatThrownBy(() -> channelService.create(u, "#공지", "PUBLIC"))
+        .isInstanceOf(ChannelNameDuplicatedException.class)
+        .hasMessageContaining("공지")
+        .hasMessageNotContaining("#");
+  }
+
+  /** WP-2583 — 앞쪽만 뗀다. 가운데 `#` 은 이름의 일부다. */
+  @Test
+  void 가운데_샵은_그대로() {
+    long u = seedUser();
+    assertThat(channelService.create(u, "C#스터디", "PUBLIC").name()).isEqualTo("C#스터디");
+  }
+
+  /** WP-2583 — 이름 바꾸기도 같은 정규화를 지난다. */
+  @Test
+  void 이름_바꾸기도_앞쪽_샵을_뗀다() {
+    long u = seedUser();
+    ChannelResponse ch = channelService.create(u, "옛이름", "PUBLIC");
+    assertThat(channelService.rename(u, ch.id(), "#새이름").name()).isEqualTo("새이름");
+  }
+
+  /** WP-2583 — 새 이름으로 보관 해제하는 경로도 같은 정규화를 지난다. */
+  @Test
+  void 새_이름으로_보관_해제도_앞쪽_샵을_뗀다() {
+    long owner = seedUser();
+    ChannelResponse old = channelService.create(owner, "보관채널", "PUBLIC");
+    channelService.archive(owner, old.id());
+
+    channelService.unarchive(owner, old.id(), "#복귀");
+
+    assertThat(channelService.getDetail(owner, old.id()).name()).isEqualTo("복귀");
   }
 }

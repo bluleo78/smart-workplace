@@ -2,6 +2,7 @@
 // mode='unarchive' 면 같은 이름의 공개 채널 때문에 거절된 보관 해제를 새 이름으로 다시 한다(WP-1084) — 이름 바꾸기와 해제를 한 요청으로.
 import { useEffect, useRef, useState } from 'react'
 
+import { ChannelNameInput } from '@/components/chat/ChannelNameInput'
 import { Button } from '@/components/ui/button'
 import {
   Dialog,
@@ -12,12 +13,12 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog'
 import { FormError } from '@/components/ui/form-field'
-import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { useRenameChannel, useUnarchiveChannel } from '@/hooks/queries/useChannelMutations'
 import { useFieldHint } from '@/hooks/useFieldHint'
 import { useSingleLineEnter } from '@/hooks/useSingleLineEnter'
 import { extractApiError } from '@/lib/api-error'
+import { stripChannelNamePrefix } from '@/lib/channelNameInput'
 import { normalizeSingleLine } from '@/lib/visibleText'
 
 import { isChannelNameTooLong } from './channelNameLimit'
@@ -38,7 +39,8 @@ export function RenameChannelModal({
   open: boolean
   onOpenChange: (v: boolean) => void
 }) {
-  const [name, setName] = useState(currentName ?? '')
+  // 현재 이름 — 옛 데이터에 앞쪽 #이 남아 있어도 입력칸 앞의 고정 # 과 겹쳐 보이지 않게 뗀 값으로 다룬다(WP-2583).
+  const [name, setName] = useState(() => stripChannelNamePrefix(currentName ?? ''))
   // 이름 중복(409) 인라인 에러 — 컨테이너류 이름 하드 차단 정책(#688/#696/#803).
   const [nameError, setNameError] = useState<string | null>(null)
   const rename = useRenameChannel(channelId)
@@ -53,6 +55,7 @@ export function RenameChannelModal({
     const n = normalizeSingleLine(a)
     return isUnarchive ? n.toLowerCase() : n
   }
+  // 비교는 칸에 채운 뗀 값이 아니라 저장된 이름 그대로와 한다 — 이전(V385)이 건너뛴 옛 「#휴지」를 「휴지」로 고칠 수 있게(WP-2583).
   const unchanged = sameName(name) === sameName(currentName ?? '')
   // 「저장」 단추의 활성 조건과 Enter 저장의 허용 조건을 한 곳에 둔다 — Enter 가 빈 이름·같은 이름·처리 중 막기를 우회하지 않게(WP-1615).
   // 80자 초과는 maxLength 로 자르지 않고 안내를 보이며 저장만 막는다(WP-2582) — 이름 바꾸기·보관 해제 공통.
@@ -68,7 +71,7 @@ export function RenameChannelModal({
   // 모달 열릴 때 현재 이름으로 초기화 + 이전 에러 초기화.
   useEffect(() => {
     if (open) {
-      setName(currentName ?? '')
+      setName(stripChannelNamePrefix(currentName ?? ''))
       setNameError(null)
     }
   }, [open, currentName])
@@ -114,12 +117,11 @@ export function RenameChannelModal({
         {/* 빈 FieldError(sr-only)가 마지막 자식이 되어 space-y 여백이 붙지 않게 flex gap 으로 둔다(WP-1934). */}
         <div className="flex flex-col gap-1.5">
           <Label htmlFor="rename-channel-name">채널 이름</Label>
-          <Input
+          <ChannelNameInput
             id="rename-channel-name"
-            data-testid="rename-channel-name"
             value={name}
-            onChange={(e) => {
-              setName(e.target.value)
+            onValueChange={(v) => {
+              setName(v)
               setNameError(null)
             }}
             // Enter 로도 저장한다(WP-1615) — 한글 조합을 확정하는 Enter 는 저장으로 이어지지 않게 공용 훅이 거른다.

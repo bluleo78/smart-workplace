@@ -17,6 +17,7 @@ import com.workplace.messaging.repository.ChannelRepository;
 import java.time.Instant;
 import java.util.List;
 import java.util.Set;
+import java.util.regex.Pattern;
 import lombok.RequiredArgsConstructor;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.dao.DuplicateKeyException;
@@ -27,6 +28,10 @@ import org.springframework.transaction.annotation.Transactional;
 @Service
 @RequiredArgsConstructor
 public class ChannelService {
+
+  /** 이름 맨 앞에 이어진 `#`·공백 덩어리(WP-2583). UNICODE_CHARACTER_CLASS 로 NBSP·전각 공백(U+3000)도 공백으로 본다. */
+  private static final Pattern LEADING_HASH =
+      Pattern.compile("^[#\\s]+", Pattern.UNICODE_CHARACTER_CLASS);
 
   private final ChannelRepository channelRepo;
   private final ChannelMemberRepository memberRepo;
@@ -240,6 +245,9 @@ public class ChannelService {
    */
   private static String normalizeName(String raw) {
     String name = raw == null ? "" : UnicodeNames.toNfc(raw.strip());
+    // WP-2583: 앞쪽 `#`·공백을 떼 저장한다 — `#` 은 화면이 붙이는 표시용 접두라 이름에 섞이면 `##이름` 이 되고,
+    // 「공지」와 「#공지」가 서로 다른 이름으로 중복 검사를 빠져나간다. 가운데·뒤 `#`(C#스터디)은 이름의 일부라 둔다.
+    name = LEADING_HASH.matcher(name).replaceFirst("");
     if (name.isEmpty()) throw new IllegalArgumentException("채널 이름을 입력해 주세요");
     return name;
   }
