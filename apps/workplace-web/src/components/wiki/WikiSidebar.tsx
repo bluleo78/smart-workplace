@@ -717,6 +717,11 @@ export function WikiSidebar({
           {!embedded && (
             <Select
               value={String(spaceId ?? '')}
+              onOpenChange={(o) => {
+                // 목록을 열 때 플래그를 초기화 — 닫힌 트리거에서 글자 입력으로 생성 항목이 골라지면 목록이 열리지 않아
+                // onCloseAutoFocus 가 안 불리고 플래그가 남아, 다음 일반 선택의 포커스 복귀를 막기 때문.
+                if (o) openingCreateSpaceRef.current = false
+              }}
               onValueChange={(v) => {
                 // 생성 항목은 이동 대신 다이얼로그를 연다.
                 if (v === CREATE_SENTINEL) {

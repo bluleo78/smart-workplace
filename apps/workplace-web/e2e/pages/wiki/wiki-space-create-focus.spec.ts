@@ -50,6 +50,11 @@ test.describe('새 노트 스페이스 다이얼로그 포커스 (WP-2602)', () 
     await page.keyboard.press('Escape')
     await expect(dialog).toBeHidden()
     await expect(trigger).toBeFocused()
+
+    // 새 스페이스 흐름 뒤에도 일반 스페이스 선택의 포커스 복귀가 막히지 않는다(ref 플래그가 남지 않음).
+    await trigger.click()
+    await page.getByRole('option').filter({ hasNotText: '새 스페이스' }).filter({ hasNotText: '개발' }).first().click()
+    await expect(trigger).toBeFocused()
   })
 
   test('일반 스페이스를 고르면 포커스가 트리거로 돌아온다', { tag: '@input' }, async ({ authenticatedPage: page }) => {
