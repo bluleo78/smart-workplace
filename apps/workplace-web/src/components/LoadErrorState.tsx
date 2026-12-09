@@ -6,7 +6,8 @@
 // 다시 부르는 동안은 버튼을 잠그고 돌린다 — 연타가 진행 중 요청을 끊고 다시 보내지 않게.
 // 잠금은 disabled 대신 aria-disabled·aria-busy + 누름 무시로 한다 — disabled 로 꺼지면 키보드 초점이 body 로 사라졌다(WP-881, WP-847 과 같은 기준).
 // 다시 불러 성공해 안내가 사라질 때 초점이 다시 시도에 있었으면, 안내가 있던 자리 뒤(불러온 목록)의 첫 조작 요소로 옮긴다.
-// 이 정리가 성공일 때만 돌도록, 쓰는 화면은 다시 부르는 동안에도 안내를 그대로 둔다(lib/queryFailure).
+// 「다시 부르던 중에 사라졌다」는 retrying 렌더로만 알 수 없다 — 데이터 없이 실패한 화면은 다시 부르는 순간 안내를 떼어(TanStack 이 pending 으로 되돌림)
+// retrying 렌더 없이 사라지므로, 다시 시도를 눌렀다는 사실(retriedRef)도 함께 본다(WP-2580).
 // 쿼리를 넘기면(queries) 다시 시도·잠금을 거기서 꺼낸다 — 실패한 쿼리들을 모두 다시 부르고, 하나라도 부르는 중이면 잠근다.
 
 import { AlertTriangle, RefreshCw } from 'lucide-react'
@@ -59,6 +60,7 @@ export function LoadErrorState({
   /**
    * 다시 불러 성공해 안내가 사라질 때 초점을 받을 요소를 고른다(새 내용이 그려진 뒤 부른다) — 아래 기본 순서의 2)·3) 대신 쓴다(같은 자리에 아직 실패 안내가 있으면 그 다시 시도가 먼저다).
    * 불러온 것이 안내 앞(같은 목록 안)에 이어 붙는 자리(기록 다음 묶음 등)에서, 기본 순서가 목록 맨 위로 초점을 보내 스크롤을 잃지 않게 한다(WP-1820).
+   * 안내가 놓인 자리가 남아 있어도 다시 부르던 중(또는 다시 시도를 누른 뒤)에 사라졌을 때만 옮긴다 — 그사이 주소가 바뀌었거나(뒤로 가기 등) 다시 부르던 중이 아니었으면 아무것도 하지 않는다(WP-2580).
    * 안내가 놓인 자리가 남아 있으면, null 일 때(고를 요소가 없으면) 기본 순서의 2)·3) 으로 내려간다 — 다시 시도 단추는 이미 사라져, 옮기지 않으면 초점이 body 로 빠진다.
    * 안내가 놓인 자리째 사라진 경우(표 행 안의 안내가 목록 행으로 바뀜 등)는 2)·3) 을 찾을 자리가 없어, 다시 부르던 중에 사라졌을 때만
    * 이 함수를 부르고 null 이면 옮기지 않는다(초점이 body 에 남는다) — 고르는 쪽이 늘 대체 대상을 돌려주게 한다. 그사이 주소가 바뀌었으면(뒤로 가기 등) 부르지 않는다(WP-2573).
@@ -77,7 +79,12 @@ export function LoadErrorState({
   const retryingRef = useRef(retrying)
   // 마지막 렌더 때의 주소 — 다시 부르는 중에 뒤로 가기 등으로 자리째 사라진 것을 성공과 가른다
   const hrefRef = useRef('')
+  // 다시 시도를 눌렀는지 — 호출처가 누르는 순간 안내를 떼어 retrying 렌더가 그려지지 않아도 「다시 부르던 중」으로 본다.
+  // 다시 부르기가 끝나고도 안내가 남으면(다시 실패) 내린다 — 그 뒤 안내만 사라지는 건(뒤로 가기 등) 성공이 아니다(WP-2580)
+  const retriedRef = useRef(false)
   useLayoutEffect(() => {
+    // retryingRef 는 직전 렌더 값 — 부르는 중(true)에서 끝남(false)으로 바뀌고 안내가 아직 붙어 있으면 다시 실패한 것
+    if (retryingRef.current && !retrying) retriedRef.current = false
     focusAfterRetryRef.current = focusAfterRetry
     retryingRef.current = retrying
     hrefRef.current = window.location.href
@@ -95,12 +102,12 @@ export function LoadErrorState({
       // 2) 안내가 있던 자리 뒤의 첫 조작 요소 — 머리말 버튼(＋ 등)보다 불러온 목록이 먼저다.
       // 3) 그 자리의 첫 조작 요소. 보이지 않는 요소(display:none 등)는 건너뛴다. 없으면 옮기지 않는다.
       const pick = focusAfterRetryRef.current
-      // 다시 부르던 중이었고 주소가 그대로일 때만 「다시 시도 성공으로 사라짐」으로 본다
-      const wasRetrying = retryingRef.current && hrefRef.current === window.location.href
+      // 다시 부르던 중(또는 다시 시도를 누른 뒤)이었고 주소가 그대로일 때만 「다시 시도 성공으로 사라짐」으로 본다.
+      // 아니면(경로 이동·상세 닫힘·뒤로 가기 등) 자리가 남든 자리째 사라지든 초점 처리는 화면 전환 쪽에 맡기고 건드리지 않는다(WP-2580).
+      const wasRetrying = (retryingRef.current || retriedRef.current) && hrefRef.current === window.location.href
+      if (!wasRetrying) return
       requestAnimationFrame(() => {
         if (!area.isConnected) {
-          // 다시 부르던 중이 아니었으면(경로 이동·상세 닫힘 등으로 자리째 사라짐) 초점을 건드리지 않는다
-          if (!wasRetrying) return
           // 안내가 놓인 자리째 사라졌으면(표 행 안의 안내가 목록 행으로 바뀜 등) 부르는 쪽이 고른 요소로만 옮긴다 —
           // 초점이 떼어진 단추와 함께 body 로 빠졌을 때만(그사이 사용자가 옮긴 초점은 두고)(WP-2573)
           const active = document.activeElement
@@ -135,7 +142,12 @@ export function LoadErrorState({
       type="button"
       variant="outline"
       size="sm"
-      onClick={() => { if (!retrying) onRetry() }}
+      onClick={() => {
+        if (retrying) return
+        // 호출처가 곧바로 안내를 떼어도 성공으로 사라진 것을 알아보게 누름을 기억한다(WP-2580)
+        retriedRef.current = true
+        onRetry()
+      }}
       aria-disabled={retrying || undefined}
       aria-busy={retrying || undefined}
       className={cn(retryClassName, retrying && 'cursor-progress opacity-50')}
