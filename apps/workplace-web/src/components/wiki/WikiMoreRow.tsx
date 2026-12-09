@@ -24,7 +24,8 @@ export function WikiMoreRow({
   onClick: (moreKey: string) => void
 }) {
   return (
-    <div className="flex items-center" style={{ paddingLeft: depth * INDENT }}>
+    // WP-2601: 스크린리더가 목록 항목·화면 단계(aria-level)로 읽도록 바깥 div 에 role 을 단다.
+    <div role="listitem" aria-level={depth + 1} className="flex items-center" style={{ paddingLeft: depth * INDENT }}>
       <span className="h-6 w-6 shrink-0" />
       <button
         type="button"

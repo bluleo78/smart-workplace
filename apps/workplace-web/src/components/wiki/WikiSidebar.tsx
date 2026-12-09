@@ -924,56 +924,60 @@ export function WikiSidebar({
               items={dndItems.map((i) => i.id)}
               strategy={verticalListSortingStrategy}
             >
-              {visibleRows.map((row) => {
-                if (row.kind === 'group') {
+              {/* 행 평면 배열을 목록으로 묶는다(WP-2601) — 행이 listitem 이라 부모 list 가 필요하다. DndContext 의 live region(status)이
+                  이 div 밖에 남도록 SortableContext 의 자식으로 둔다. 행이 없으면 빈 list 를 내지 않는다. */}
+              <div role={dndItems.length > 0 ? 'list' : undefined} data-testid="wiki-tree-list">
+                {visibleRows.map((row) => {
+                  if (row.kind === 'group') {
+                    return (
+                      <WikiGroupRow
+                        key={`group-${row.key}`}
+                        groupKey={row.key}
+                        label={row.label}
+                        count={row.count}
+                        open={row.open}
+                        depth={row.displayDepth}
+                        onToggle={toggleGroup}
+                      />
+                    )
+                  }
+                  if (row.kind === 'more') {
+                    return (
+                      <WikiMoreRow
+                        key={`more-${row.key}`}
+                        moreKey={row.key}
+                        parentId={row.parentId}
+                        depth={row.displayDepth}
+                        count={row.count}
+                        onClick={showMore}
+                      />
+                    )
+                  }
+                  const item = row.item
                   return (
-                    <WikiGroupRow
-                      key={`group-${row.key}`}
-                      groupKey={row.key}
-                      label={row.label}
-                      count={row.count}
-                      open={row.open}
-                      depth={row.displayDepth}
-                      onToggle={toggleGroup}
+                    <WikiTreeRow
+                      key={item.id}
+                      id={item.id}
+                      title={item.title}
+                      aiAttributed={item.aiLastUsedAt != null}
+                      htmlDocument={item.html}
+                      shareMark={shareMarks.get(item.id)}
+                      // 드래그 중 active 는 투영 부모가 같으면 제자리 화면 depth, 다르면 투영 부모의 화면 depth 기준으로 그린다.
+                      depth={activeId === item.id ? dragPreviewDepth(item, projected, flat.items, flat.groupedParents) : item.displayDepth}
+                      hasChildren={item.hasChildren}
+                      collapsed={collapsed.has(item.id)}
+                      selected={item.id === activePageId}
+                      onToggle={toggleCollapse}
+                      onOpen={openPage}
+                      onAddChild={addSubPage}
+                      onRequestDelete={setDeleteTarget}
+                      onRequestMove={setMoveTarget}
+                      onImportHtmlChild={pickHtmlFile}
+                      canEdit={canEdit}
                     />
                   )
-                }
-                if (row.kind === 'more') {
-                  return (
-                    <WikiMoreRow
-                      key={`more-${row.key}`}
-                      moreKey={row.key}
-                      parentId={row.parentId}
-                      depth={row.displayDepth}
-                      count={row.count}
-                      onClick={showMore}
-                    />
-                  )
-                }
-                const item = row.item
-                return (
-                  <WikiTreeRow
-                    key={item.id}
-                    id={item.id}
-                    title={item.title}
-                    aiAttributed={item.aiLastUsedAt != null}
-                    htmlDocument={item.html}
-                    shareMark={shareMarks.get(item.id)}
-                    // 드래그 중 active 는 투영 부모가 같으면 제자리 화면 depth, 다르면 투영 부모의 화면 depth 기준으로 그린다.
-                    depth={activeId === item.id ? dragPreviewDepth(item, projected, flat.items, flat.groupedParents) : item.displayDepth}
-                    hasChildren={item.hasChildren}
-                    collapsed={collapsed.has(item.id)}
-                    selected={item.id === activePageId}
-                    onToggle={toggleCollapse}
-                    onOpen={openPage}
-                    onAddChild={addSubPage}
-                    onRequestDelete={setDeleteTarget}
-                    onRequestMove={setMoveTarget}
-                    onImportHtmlChild={pickHtmlFile}
-                    canEdit={canEdit}
-                  />
-                )
-              })}
+                })}
+              </div>
             </SortableContext>
           </DndContext>
         </nav>

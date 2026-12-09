@@ -685,13 +685,39 @@ test('부모의 접기/펼치기는 자손을 숨기고 다시 보이며 aria-ex
   expect(await screen.findByTestId('wiki-tree-row-2')).toBeInTheDocument()
 })
 
-test('트리 행은 role=group 이고 열기 버튼 이름은 제목 그대로다(#801)', async () => {
+test('트리 행은 role=listitem 이고 열기 버튼 이름은 제목 그대로다(#801·WP-2601)', async () => {
   open({ tree: () => [wikiPageSummary({ id: 1, title: '제품 문서' })] })
   const row = await screen.findByTestId('wiki-tree-row-1')
-  expect(row).toHaveAttribute('role', 'group')
+  expect(row).toHaveAttribute('role', 'listitem')
+  expect(row).toHaveAttribute('aria-level', '1')
   // 끌어 옮길 수 있는 행의 스크린리더 설명은 dnd-kit 기본 영어 「sortable」이 아니라 한국어(WP-1549).
   expect(row).toHaveAttribute('aria-roledescription', DRAGGABLE_PAGE_ROLE_DESCRIPTION)
   expect(within(row).getByRole('button', { name: '제품 문서' })).toBeInTheDocument()
+})
+
+test('트리 행은 목록 안의 항목이고 화면 들여쓰기 단계를 aria-level 로 알린다(WP-2601)', async () => {
+  const { user } = open({
+    tree: () => [
+      wikiPageSummary({ id: 1, title: '제품 문서' }),
+      wikiPageSummary({ id: 2, parentId: 1, title: '기획' }),
+      wikiPageSummary({ id: 3, parentId: 2, title: '세부' }),
+      wikiPageSummary({ id: 4, title: '회의록' }),
+    ],
+  })
+  // 트리 응답 전에는 행이 없어 list 역할도 없다 — 역할이 붙을 때까지 기다린다.
+  const list = await screen.findByRole('list')
+  expect(list).toHaveAttribute('data-testid', 'wiki-tree-list')
+  const levels = () => within(list).getAllByRole('listitem').map((el) => [el.getAttribute('aria-label'), el.getAttribute('aria-level')])
+  expect(levels()).toEqual([['제품 문서', '1'], ['기획', '2'], ['세부', '3'], ['회의록', '1']])
+  await user.click(screen.getByRole('button', { name: '제품 문서 접기' }))
+  await waitFor(() => expect(levels()).toEqual([['제품 문서', '1'], ['회의록', '1']]))
+})
+
+test('페이지가 0개면 빈 목록(role=list)을 그리지 않는다(WP-2601)', async () => {
+  const { queryClient } = open({ tree: () => [] })
+  await screen.findByTestId('wiki-tree-nav')
+  await waitFor(() => expect(queryClient.getQueryState(wikiKeys.tree(1))?.status).toBe('success'))
+  expect(screen.queryByRole('list')).toBeNull()
 })
 
 /** WP-1779 용 트리 — 부모(1) 아래 자식(2). */
@@ -848,7 +874,8 @@ test('팀 노트 VIEWER 에게는 새 페이지·하위 페이지·행 메뉴가
   expect(within(row).queryByRole('button', { name: /하위 페이지 추가$/ })).not.toBeInTheDocument()
   expect(within(row).queryByRole('button', { name: /페이지 메뉴$/ })).not.toBeInTheDocument()
   // 끌 수 없을 뿐 페이지는 열 수 있다 — dnd-kit 의 aria-disabled 가 행·열기 버튼을 「사용 불가」로 만들지 않는다.
-  expect(row).toHaveAttribute('role', 'group')
+  expect(row).toHaveAttribute('role', 'listitem')
+  expect(row).toHaveAttribute('aria-level', '1')
   expect(row).not.toHaveAttribute('aria-disabled')
   expect(within(row).getByRole('button', { name: '문서' })).toBeEnabled()
 })
