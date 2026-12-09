@@ -375,13 +375,49 @@ it('nodeDrawer_deleteNode', async () => {
   expect(doc(onYaml.mock.lastCall![0]).nodes.dev).toBeUndefined()
 })
 
-// WP-2091 리뷰 — 서랍에서 노드를 지우면 포커스는 사라진 노드 대신 캔버스로 돌아간다
-it('nodeDrawer_deleteNode_returnsFocusToCanvas', async () => {
+// WP-2091 리뷰·WP-2610 — 서랍에서 노드를 지우면 포커스는 사라진 노드 대신 캔버스의 첫 노드로 돌아간다(.react-flow 루트는 tabindex 가 없다)
+it('nodeDrawer_deleteNode_returnsFocusToFirstNode', async () => {
   renderWithProviders(<Harness initial={FIXTURE} />)
   fireEvent.click(screen.getByText('개발'))
   await chooseNodeMenu('노드 삭제')
   await waitFor(() => expect(flowNode('dev')).toBeNull())
-  await waitFor(() => expect(screen.getByRole('application', { name: '워크플로우 그래프 편집' })).toHaveFocus())
+  await waitFor(() => expect(document.querySelector<HTMLElement>('.react-flow__node')).toHaveFocus())
+})
+
+// WP-2610 — 실제 브라우저처럼 노드를 눌러(초점이 노드 요소로 간다) 연 노드 서랍에서 그 노드를 지워도, 지워질 노드가 아니라 첫 노드가 초점을 받는다.
+// 캔버스 안 요소는 「연 요소」로 기억하지 않는다 — 기억하면 곧 사라질 노드에 focus() 가 성공한 뒤 노드가 지워져 초점이 body 로 떨어진다.
+it('nodeDrawer_deleteNodeOpenedByClick_focusesFirstNodeNotDeletedOne', async () => {
+  renderWithProviders(<Harness initial={FIXTURE} />)
+  const dev = flowNode('dev')!
+  // userEvent.click 은 d3-drag 의 mousedown 처리가 이 환경에서 터지므로, 브라우저가 눌린 노드에 초점을 주는 것을 focus() 로 흉내 낸다
+  dev.focus()
+  fireEvent.click(screen.getByText('개발'))
+  await screen.findByRole('complementary', { name: '노드 설정' })
+  expect(dev).toHaveFocus()
+  await chooseNodeMenu('노드 삭제')
+  await waitFor(() => expect(flowNode('dev')).toBeNull())
+  expect(dev.isConnected).toBe(false)
+  const first = document.querySelector<HTMLElement>('.react-flow__node')!
+  await waitFor(() => expect(first).toHaveFocus())
+  expect(document.body).not.toHaveFocus()
+})
+
+// WP-2610 최종 리뷰 — 지운 노드가 캔버스의 첫 노드여도 초점은 곧 사라질 그 노드가 아니라 남은 첫 노드로 간다
+// (시작 노드가 없는 초안: 분류 노드가 첫 노드. 지운 노드의 요소는 스토어 동기가 뒤에 와서 복귀 effect 가 도는 순간 아직 문서에 있다)
+it('nodeDrawer_deleteFirstNode_focusesRemainingFirstNode', async () => {
+  const noStart = FIXTURE.replace('  start: { type: start }\n\n', '').replace(/\nstart:\n( {2}- .*\n)+/, '\n')
+  renderWithProviders(<Harness initial={noStart} />)
+  const triage = document.querySelector<HTMLElement>('.react-flow__node')!
+  expect(triage.getAttribute('data-id')).toBe('triage')
+  triage.focus()
+  fireEvent.click(screen.getByText('분류'))
+  await screen.findByRole('complementary', { name: '노드 설정' })
+  await chooseNodeMenu('노드 삭제')
+  await waitFor(() => expect(flowNode('triage')).toBeNull())
+  expect(triage.isConnected).toBe(false)
+  const first = document.querySelector<HTMLElement>('.react-flow__node')!
+  expect(first.getAttribute('data-id')).not.toBe('triage')
+  await waitFor(() => expect(first).toHaveFocus())
 })
 
 it('graphEditor_invalidYaml_showsHint', () => {
@@ -1722,13 +1758,63 @@ it('drawer_escapeWhileComposing_keepsOpen', async () => {
   expect(screen.getByRole('complementary', { name: '노드 설정' })).toBeInTheDocument()
 })
 
-// WP-2091 — 개요 서랍을 닫으면 포커스가 캔버스(ReactFlow 루트)로 돌아간다
-it('drawer_closeOverview_returnsFocusToCanvas', async () => {
+// WP-2091·WP-2610 — 빈 캔버스를 눌러 연 개요 서랍(연 요소 없음)을 닫으면 포커스가 캔버스의 첫 노드로 돌아간다.
+// 캔버스 루트(.react-flow)는 tabindex 가 없어 실제 브라우저에서는 focus() 가 body 로 떨어진다 — jsdom 은 tabindex 없는 요소에도 초점을 주므로
+// 루트가 아니라 노드(Tab 정지 지점)가 초점을 받는지로 지킨다.
+it('drawer_closeOverview_afterPaneOpen_fallsBackToFirstNode', async () => {
   renderWithProviders(<Harness initial={FIXTURE} />)
   const drawer = await openOverview()
   fireEvent.click(within(drawer).getByRole('button', { name: '서랍 닫기' }))
   await waitFor(() => expect(screen.queryByRole('complementary', { name: '워크플로우 개요' })).toBeNull())
-  await waitFor(() => expect(screen.getByRole('application', { name: '워크플로우 그래프 편집' })).toHaveFocus())
+  const first = document.querySelector<HTMLElement>('.react-flow__node')!
+  await waitFor(() => expect(first).toHaveFocus())
+  expect(screen.getByRole('application', { name: '워크플로우 그래프 편집' })).not.toHaveFocus()
+})
+
+// WP-2610 — 편집기 밖 단추(검사 배지)로 연 개요 서랍을 Esc 로 닫으면 초점이 그 단추로 돌아온다
+it('drawer_closeOverview_returnsFocusToOpener', async () => {
+  renderWithProviders(<Harness initial={FIXTURE} withBadge />)
+  await userEvent.click(screen.getByRole('button', { name: '검사 배지' }))
+  expect(await screen.findByRole('complementary', { name: '워크플로우 개요' })).toHaveFocus()
+  await userEvent.keyboard('{Escape}')
+  await waitFor(() => expect(screen.queryByRole('complementary', { name: '워크플로우 개요' })).toBeNull())
+  await waitFor(() => expect(screen.getByRole('button', { name: '검사 배지' })).toHaveFocus())
+})
+
+// WP-2610 — 「서랍 닫기」 단추로 닫아도 같다
+it('drawer_closeOverviewByButton_returnsFocusToOpener', async () => {
+  renderWithProviders(<Harness initial={FIXTURE} withBadge />)
+  await userEvent.click(screen.getByRole('button', { name: '검사 배지' }))
+  const drawer = await screen.findByRole('complementary', { name: '워크플로우 개요' })
+  await userEvent.click(within(drawer).getByRole('button', { name: '서랍 닫기' }))
+  await waitFor(() => expect(screen.queryByRole('complementary', { name: '워크플로우 개요' })).toBeNull())
+  await waitFor(() => expect(screen.getByRole('button', { name: '검사 배지' })).toHaveFocus())
+})
+
+// WP-2610 — 연 요소가 비활성으로 바뀌어 초점을 못 받으면 캔버스의 첫 노드로 돌아간다
+it('drawer_closeOverview_openerDisabled_fallsBackToFirstNode', async () => {
+  renderWithProviders(<Harness initial={FIXTURE} withBadge />)
+  const badge = screen.getByRole<HTMLButtonElement>('button', { name: '검사 배지' })
+  await userEvent.click(badge)
+  const drawer = await screen.findByRole('complementary', { name: '워크플로우 개요' })
+  act(() => { badge.disabled = true })
+  fireEvent.click(within(drawer).getByRole('button', { name: '서랍 닫기' }))
+  await waitFor(() => expect(screen.queryByRole('complementary', { name: '워크플로우 개요' })).toBeNull())
+  const first = document.querySelector<HTMLElement>('.react-flow__node')!
+  await waitFor(() => expect(first).toHaveFocus())
+})
+
+// WP-2610 — 연 요소가 문서에서 사라졌으면 캔버스의 첫 노드로 돌아간다
+it('drawer_closeOverview_openerGone_fallsBackToFirstNode', async () => {
+  renderWithProviders(<Harness initial={FIXTURE} withBadge />)
+  const badge = screen.getByRole('button', { name: '검사 배지' })
+  await userEvent.click(badge)
+  const drawer = await screen.findByRole('complementary', { name: '워크플로우 개요' })
+  act(() => { badge.remove() })
+  fireEvent.click(within(drawer).getByRole('button', { name: '서랍 닫기' }))
+  await waitFor(() => expect(screen.queryByRole('complementary', { name: '워크플로우 개요' })).toBeNull())
+  const first = document.querySelector<HTMLElement>('.react-flow__node')!
+  await waitFor(() => expect(first).toHaveFocus())
 })
 
 // WP-2091 — 캔버스에 포커스가 있을 때 Esc 는 열린 서랍을 닫는다

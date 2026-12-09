@@ -1061,6 +1061,49 @@ test('workflowGraph_panCanvas_doesNotOpenOverview', { tag: '@input' }, async ({ 
   }).toPass({ timeout: 10000 })
 })
 
+// WP-2610 — 개요 서랍을 Esc·「서랍 닫기」로 닫으면 초점이 문서 body 로 떨어지지 않는다. 캔버스 루트(.react-flow)는 tabindex 가 없어
+// jsdom 은 거기에 초점을 주지만 실제 브라우저는 주지 않으므로 실제 브라우저로만 판정된다.
+test('workflowGraph_closeOverview_returnsFocusToOpener', { tag: '@input' }, async ({ authenticatedPage: page }) => {
+  await mockWorkflow(page)
+  // 서버가 준 초안 검사 결과가 있어야 탭 머리에 「검사 결과」 배지가 보인다(나중에 등록한 라우트가 우선)
+  await page.route('**/api/v1/workflows/42', (route) => route.fulfill({
+    json: {
+      id: 42, projectId: 7, name: '작업 정리', enabled: false, activeVersion: null,
+      draftYaml: 'name: 작업 정리\nnodes:\n  review:\n    type: agent_task', draftUpdatedAt: '2026-11-22T10:00:00Z',
+      draftProblems: [{ severity: 'WARNING', code: 'REVIEW', message: '검토 단계를 확인하세요.', line: 3, column: 3, nodeKey: 'review' }],
+    } satisfies WorkflowDetail,
+  }))
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await page.goto('/projects/WP/workflow')
+  const badge = page.getByRole('button', { name: /검사 결과/ })
+  const overview = page.getByRole('complementary', { name: '워크플로우 개요' })
+  await expect(badge).toBeVisible()
+  // 배지로 열고 Esc — 열기 전 자리(배지)로 돌아온다
+  await badge.click()
+  await expect(overview).toBeFocused()
+  await page.keyboard.press('Escape')
+  await expect(overview).toHaveCount(0)
+  await expect(badge).toBeFocused()
+  // 같은 배지를 키보드(Enter)로 열고 「서랍 닫기」 단추로 닫아도 같다
+  await badge.press('Enter')
+  await expect(overview).toBeFocused()
+  await overview.getByRole('button', { name: '서랍 닫기' }).click()
+  await expect(overview).toHaveCount(0)
+  await expect(badge).toBeFocused()
+  // 빈 캔버스를 눌러 연 서랍도 닫으면 초점이 body 로 떨어지지 않는다 — 초점이 있던 곳(앱 본문 영역)이나 없으면 캔버스의 첫 노드로 돌아간다
+  // (연 요소가 없을 때 첫 노드로 가는 분기는 vitest drawer_closeOverview_afterPaneOpen_fallsBackToFirstNode 가 덮는다)
+  await expect(page.locator('.react-flow__node').first()).toBeVisible()
+  const pane = page.locator('.react-flow__pane')
+  const box = (await pane.boundingBox())!
+  await expect(async () => {
+    await page.mouse.click(box.x + box.width * 0.85, box.y + box.height * 0.35)
+    await expect(overview).toBeVisible({ timeout: 1000 })
+  }).toPass({ timeout: 10000 })
+  await page.keyboard.press('Escape')
+  await expect(overview).toHaveCount(0)
+  await expect(page.locator('body')).not.toBeFocused()
+})
+
 /** 게시본이 있고 초안 원문 = 게시본 원문이라 변경 0 이 되도록 응답을 덧씌운다(나중에 등록한 라우트가 우선). */
 async function mockUnchangedPublished(page: Page, yaml: string) {
   await mockWorkflow(page, yaml)
