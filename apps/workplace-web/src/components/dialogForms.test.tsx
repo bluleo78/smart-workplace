@@ -398,6 +398,62 @@ describe('채널 만들기 — Enter 로 만들기 (WP-1614)', () => {
   })
 })
 
+// 채널 이름 칸 — 앞에 `#` 을 고정 글자로 보이고, 입력·붙여넣기로 들어온 앞쪽 `#` 은 떼어 낸다(WP-2583).
+describe('채널 이름 칸 — 앞쪽 # 처리 (WP-2583)', () => {
+  test('채널 만들기 — # 고정 글자가 보이고, #팀 을 붙여넣으면 칸 값 팀, payload name 도 팀', async () => {
+    const bodies: unknown[] = []
+    const created = createChannel({ id: 31, name: '팀', visibility: 'PUBLIC', role: 'OWNER' })
+    const { user } = renderScreen(<CreateChannelModal open onOpenChange={() => {}} />, {
+      path: '/chat',
+      handlers: [
+        http.post('/api/v1/messaging/channels', async ({ request }) => {
+          bodies.push(await request.json())
+          return HttpResponse.json(created, { status: 201 })
+        }),
+      ],
+    })
+    expect(await screen.findByTestId('create-channel-name-prefix')).toHaveTextContent('#')
+    const input = screen.getByTestId('create-channel-name')
+    await user.click(input)
+    await user.paste('#팀')
+    expect(input).toHaveValue('팀')
+    await user.click(screen.getByTestId('create-channel-submit'))
+    await waitFor(() => expect(bodies).toEqual([{ name: '팀', visibility: 'PUBLIC' }]))
+  })
+
+  test('채널 만들기 — # 뒤 80자를 붙여넣으면 # 만 떼고 80자가 그대로 남아 만들 수 있다(길이는 뗀 값으로 센다)', async () => {
+    const { user } = renderScreen(<CreateChannelModal open onOpenChange={() => {}} />, { path: '/chat' })
+    const input = await screen.findByTestId('create-channel-name')
+    await user.click(input)
+    await user.paste('#' + 'a'.repeat(80))
+    expect((input as HTMLInputElement).value).toBe('a'.repeat(80))
+    expect(screen.getByTestId('create-channel-submit')).toBeEnabled()
+  })
+
+  test('채널 이름 변경 — 옛 #공지 로 열면 칸 값 공지, 그대로 저장할 수 있다(# 를 떼는 변경), #새이름 입력 시 payload 새이름', async () => {
+    const bodies: unknown[] = []
+    const ch = createChannel({ id: 5, name: '공지', visibility: 'PUBLIC', role: 'OWNER', member: true })
+    const { user } = renderScreen(<RenameChannelModal channelId={5} currentName="#공지" open onOpenChange={() => {}} />, {
+      handlers: [
+        http.patch('/api/v1/messaging/channels/5', async ({ request }) => {
+          bodies.push(await request.json())
+          return HttpResponse.json({ ...ch, name: '새이름' })
+        }),
+      ],
+    })
+    expect(await screen.findByTestId('rename-channel-name-prefix')).toHaveTextContent('#')
+    const input = screen.getByTestId('rename-channel-name')
+    expect(input).toHaveValue('공지')
+    // 저장된 이름(#공지)과 칸 값(공지)이 달라 저장 단추가 켜진다 — 이전(V385)이 건너뛴 옛 이름을 고칠 수 있게.
+    expect(screen.getByTestId('rename-channel-submit')).toBeEnabled()
+    await user.clear(input)
+    await user.paste('#새이름')
+    expect(input).toHaveValue('새이름')
+    await user.click(screen.getByTestId('rename-channel-submit'))
+    await waitFor(() => expect(bodies).toEqual([expect.objectContaining({ name: '새이름' })]))
+  })
+})
+
 // 캘린더 추가·편집 창 — 이름 칸 Enter 가 「추가/저장」 단추와 같다(WP-1623).
 // 제출은 화면(CalendarPage)이 mutation 으로 하고 그 Promise 를 돌려주며 isPending 을 내려 준다 — 같은 모양의 작은 틀로 띄운다:
 // 제출하면 처리 중이 되고, succeed()·fail() 로 요청을 끝낸다. 틀은 성공해도 창을 닫지 않아(닫히는 애니메이션 동안과 같다)

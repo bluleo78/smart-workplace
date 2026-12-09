@@ -2,6 +2,7 @@
 import { useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 
+import { ChannelNameInput } from '@/components/chat/ChannelNameInput'
 import { Button } from '@/components/ui/button'
 import {
   Dialog,
@@ -12,7 +13,6 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog'
 import { FormError } from '@/components/ui/form-field'
-import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Switch } from '@/components/ui/switch'
 import { useCreateChannel } from '@/hooks/queries/useChannelMutations'
@@ -88,12 +88,11 @@ export function CreateChannelModal({
           {/* 빈 FieldError(sr-only)가 마지막 자식이 되어 space-y 여백이 붙지 않게 flex gap 으로 둔다(WP-1934). */}
           <div className="flex flex-col gap-1.5">
             <Label htmlFor="create-channel-name">이름</Label>
-            <Input
+            <ChannelNameInput
               id="create-channel-name"
-              data-testid="create-channel-name"
               value={name}
-              onChange={(e) => {
-                setName(e.target.value)
+              onValueChange={(v) => {
+                setName(v)
                 setNameError(null)
               }}
               onCompositionEnd={enterKey.onCompositionEnd}
