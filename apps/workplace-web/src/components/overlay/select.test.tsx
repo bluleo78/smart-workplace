@@ -58,9 +58,9 @@ describe('Select 배치 고정', () => {
   })
 })
 
-// 선택 칸 래퍼 — 값 칸 말줄임 클래스(WP-2575)를 더하고 호출부 className·나머지 props 는 그대로 넘긴다. 실제 잘림(폭)은 wiki-space-select-ellipsis E2E 가 잰다.
+// 선택 칸 래퍼 — 값 칸 말줄임 클래스(WP-2575·WP-2579)를 더하고 호출부 className·나머지 props 는 그대로 넘긴다. 실제 잘림(폭)은 wiki-space-select-ellipsis E2E 가 잰다.
 describe('SelectTrigger 값 칸 말줄임 클래스', () => {
-  it('값 칸에 block truncate 와 요소 자식 값용 has-[*]:flex 를 주고 호출부 className 은 그대로 둔다', () => {
+  it('값 칸에 block truncate 와 요소 자식용 inline-block·간격 클래스와 .truncate 직접 자식일 때만 flex 클래스를 주고 호출부 className 은 그대로 둔다', () => {
     render(
       <Select defaultValue="a">
         <SelectTrigger aria-label="선택" className="w-full min-w-0" data-testid="trigger">
@@ -75,8 +75,10 @@ describe('SelectTrigger 값 칸 말줄임 클래스', () => {
     const cls = trigger.className
     expect(cls).toContain('*:data-[slot=select-value]:block')
     expect(cls).toContain('*:data-[slot=select-value]:truncate')
-    expect(cls).toContain('*:data-[slot=select-value]:has-[*]:flex')
-    // ui 쪽의 같은 변형 flex(값 칸을 항상 flex 로 만들던 것)는 twMerge 가 지운다 — has-[*]:flex 만 남는다.
+    expect(cls).toContain('*:data-[slot=select-value]:[&:not(:has(>.truncate))>*:not(:last-child)]:mr-2')
+    expect(cls).toContain('*:data-[slot=select-value]:has-[>.truncate]:flex')
+    expect(cls).not.toContain('has-[*]:flex')
+    // ui 쪽의 같은 변형 flex(값 칸을 항상 flex 로 만들던 것)는 twMerge 가 지운다 — 값 칸은 block 이다.
     expect(cls).not.toMatch(/(^|\s)\*:data-\[slot=select-value\]:flex(\s|$)/)
     expect(cls).toContain('w-full')
     expect(cls).toContain('min-w-0')

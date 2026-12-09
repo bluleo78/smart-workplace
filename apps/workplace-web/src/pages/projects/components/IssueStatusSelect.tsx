@@ -134,7 +134,8 @@ export function IssueStatusSelect({
       <Select value={String(value)} onValueChange={handleChange} disabled={disabled}>
         <SelectTrigger ref={triggerRef} className="w-full" aria-label="상태" title={triggerName} data-testid="issue-status-select">
           {/* 목록에서 현재 상태를 찾으면 Radix 가 그 항목을 그리고, 못 찾으면(로딩 중 등) 응답의 이름을 그대로 보인다.
-              이름은 min-w-0 truncate span 으로 감싼다 — 요소 자식이 든 값 영역은 공용 Select 가 flex 로 두므로(has-[*]:flex) 텍스트 노드만으론 말줄임표가 생기지 않는다. */}
+              이름은 min-w-0 truncate span 으로 감싼다 — 공용 Select 값 칸은 직접 자식에 .truncate 가 있으면 flex(정렬·간격은 gap-2)로 두어
+              이 span 이 아이콘을 뺀 남은 폭에서 자기 …로 잘린다(WP-2579). 이름만 있을 때는 flex 라도 span 하나라 뒤에 여백이 생기지 않는다. */}
           <SelectValue>{current ? undefined : currentName && <span className="min-w-0 truncate">{currentName}</span>}</SelectValue>
         </SelectTrigger>
         {/* popper + collisionPadding — 내용 폭만큼 커지는 item-aligned 는 화면 경계를 무시해 30자 이름이면 오른쪽으로 넘쳤다.

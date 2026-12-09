@@ -145,10 +145,11 @@ export function IssueDraftFields(props: IssueDraftFieldsProps) {
                 {/* 비활성 구성원은 담당자 후보에서 뺀다(WP-487). */}
                 {assigneeCandidates(members).map((m) => (
                   <SelectItem key={m.userId} value={String(m.userId)}>
+                    {/* 이름은 min-w-0 truncate span 으로 감싼다 — 선택 칸 값으로 옮겨질 때 flex 안의 맨 글자는 …로 잘리지 않는다(WP-2579). */}
                     <span className="inline-flex items-center gap-1">
-                      {m.name}
+                      <span className="min-w-0 truncate">{m.name}</span>
                       {m.kind === 'AGENT' && (
-                        <Bot className="h-3 w-3" aria-label="에이전트" />
+                        <Bot className="h-3 w-3 shrink-0" aria-label="에이전트" />
                       )}
                     </span>
                   </SelectItem>

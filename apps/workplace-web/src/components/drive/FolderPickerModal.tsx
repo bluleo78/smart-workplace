@@ -97,7 +97,7 @@ function SaveSpaceSelect({
             data-testid="folder-picker-space-select"
           >
             {/* 공간 이름은 왼쪽에 이미 보이므로 ▾ 안의 값은 화면 읽기 프로그램에만 읽힌다.
-                SelectValue 에 직접 sr-only 를 주면 트리거의 값 칸 클래스(기본 block truncate, 요소 자식이 든 값은 has-[*]:flex)가 display 를 덮어 보이게 되어 span 으로 감싼다. */}
+                SelectValue 에 직접 sr-only 를 주면 트리거의 값 칸 클래스(block truncate)가 display 를 덮어 보이게 되어 span 으로 감싼다. */}
             <span className="sr-only">
               <SelectValue />
             </span>
