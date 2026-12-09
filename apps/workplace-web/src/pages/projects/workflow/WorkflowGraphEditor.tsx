@@ -366,7 +366,27 @@ function Canvas({ yaml, readOnly, onChange, graph, drawer, onDrawerChange, probl
   // 노드 wrapper 의 keydown 은 ReactFlow 루트로 버블링되므로 여기서 받아 눌린 곳의 노드(data-id)를 찾는다.
   function onKeyDown(e: KeyboardEvent<HTMLDivElement>) {
     const target = e.target as HTMLElement
+    if (closeDrawerOnEscape(e)) return
     const nodeId = target.closest('.react-flow__node')?.getAttribute('data-id') ?? null
+    const action = panelActionFromKeyDown(e.key, nodeId, realKeys)
+    // 닫는 키(close)는 위에서 처리했다 — 여기는 열기·기본 동작 막기만
+    if (!action || 'close' in action) return
+    // Space 의 기본 동작(페이지 스크롤)을 막는다 — 노드를 고르는 키로 쓰기 때문이다
+    e.preventDefault()
+    if ('open' in action) openNode(action.open)
+  }
+  /**
+   * 노드에 초점이 있을 때의 Esc(WP-2611) — React Flow 의 노드 keydown 보다 먼저(캡처 단계) 서랍을 닫고 그 처리기가 못 돌게 막는다.
+   * React Flow 는 노드 위 Esc 에서 requestAnimationFrame 으로 노드를 blur() 한다(@xyflow/react 13.0.3 dist/index.js 의 노드 클릭 처리 함수: unselectNodesAndEdges 뒤 requestAnimationFrame(() => nodeRef.current.blur())). 우리 복귀 effect(노드로 초점)는 그보다 먼저 돌아
+   * 초점이 노드에 갔다가 곧 body 로 빠졌다. 선택 표시는 서랍 상태에서 파생(selected)되므로 React Flow 가 선택을 푸는 일은 필요 없다 —
+   * 처리기를 막으면 blur 가 예약되지 않아 타이머 순서에 기대지 않고 초점이 노드에 남는다. 노드 밖(빈 캔버스 등)의 Esc 는 기존대로 onKeyDown 이 받는다.
+   */
+  function onKeyDownCapture(e: KeyboardEvent<HTMLDivElement>) {
+    if ((e.target as HTMLElement).closest('.react-flow__node') && closeDrawerOnEscape(e)) e.stopPropagation()
+  }
+  /** Esc 로 열린 서랍을 닫았으면 true — 캔버스 안(노드·빈 곳) Esc 의 공통 처리 */
+  function closeDrawerOnEscape(e: KeyboardEvent<HTMLDivElement>): boolean {
+    const target = e.target as HTMLElement
     // Esc 는 캔버스 어디에서 눌렀든(노드 위·빈 곳) 열린 서랍을 닫는다(WP-2091) — React Flow 가 노드 위 Esc 로 선택을 풀므로 서랍도 닫아 둘이 어긋나지 않게 한다.
     // 포털로 뜬 메뉴(+ 노드)의 Esc 는 React 트리로는 여기까지 올라오지만 DOM 으로는 캔버스 밖이라 거른다 — 메뉴만 닫히고 서랍은 남게.
     // 서랍을 실제로 닫을 때만 막는다 — 안 막으면 앱 전역 Esc 가 AI 패널까지 함께 닫는다(서랍이 없으면 그대로 두어 AI 패널이 닫히게)
@@ -375,14 +395,9 @@ function Canvas({ yaml, readOnly, onChange, graph, drawer, onDrawerChange, probl
     if (e.key === 'Escape' && drawer !== null && !e.defaultPrevented && !isEditableTarget(target) && canvasRef.current?.contains(target)) {
       e.preventDefault()
       closeDrawer()
-      return
+      return true
     }
-    const action = panelActionFromKeyDown(e.key, nodeId, realKeys)
-    // 닫는 키(close)는 위에서 처리했다 — 여기는 열기·기본 동작 막기만
-    if (!action || 'close' in action) return
-    // Space 의 기본 동작(페이지 스크롤)을 막는다 — 노드를 고르는 키로 쓰기 때문이다
-    e.preventDefault()
-    if ('open' in action) openNode(action.open)
+    return false
   }
   // 노드 자리를 YAML 에 쓰는 곳은 여기 한 곳이다. React Flow 는 마우스 드래그가 끝날 때와 키보드(화살표)로 옮길 때 모두
   // onNodesChange 로 position 변경(dragging:false)을 보낸다 — 키보드 이동은 onNodeDragStop 을 부르지 않으므로 거기서 쓰면
@@ -435,6 +450,7 @@ function Canvas({ yaml, readOnly, onChange, graph, drawer, onDrawerChange, probl
             aria-label={GRAPH_EDITOR_ARIA_LABEL}
             ariaLabelConfig={readOnly ? GRAPH_ARIA_LABEL_CONFIG_READONLY : GRAPH_ARIA_LABEL_CONFIG}
             onKeyDown={onKeyDown}
+            onKeyDownCapture={onKeyDownCapture}
             nodeTypes={nodeTypes}
             edgeTypes={edgeTypes}
             fitView

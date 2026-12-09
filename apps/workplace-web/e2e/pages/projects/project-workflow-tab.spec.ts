@@ -1741,3 +1741,88 @@ test.describe('YAML 편집기 찾기 창 터치 글자 크기(거친 포인터)'
     for (const size of sizes) expect(size).toBeGreaterThanOrEqual(16)
   })
 })
+
+// WP-2611 — 노드에 키보드 초점을 둔 채 Enter 로 연 노드 서랍을 Esc 로 닫아도 초점이 노드로 돌아온다(「서랍 닫기」 단추와 같은 자리).
+// jsdom 은 실제 초점 이동(React Flow 의 Esc 처리·effect 순서)을 못 재므로 브라우저로 본다.
+async function openNodeDrawerByKeyboard(page: Page, width = 1440, height = 900) {
+  await mockWorkflow(page)
+  await page.setViewportSize({ width, height })
+  await page.goto('/projects/WP/workflow')
+  const node = page.locator('.react-flow__node').filter({ hasText: 'review' })
+  await expect(node).toBeVisible()
+  await page.getByRole('tab', { name: '그래프' }).focus()
+  for (let i = 0; i < 30 && !(await node.evaluate((el) => el === document.activeElement)); i++) await page.keyboard.press('Tab')
+  await expect(node).toBeFocused()
+  await page.keyboard.press('Enter')
+  // 넓은 폭은 aside(complementary), 좁은 폭은 아래 시트(dialog)다
+  const drawer = width >= 1024 ? page.getByRole('complementary', { name: '노드 설정' }) : page.getByRole('dialog', { name: '노드 설정' })
+  await expect(drawer).toBeVisible()
+  return { node, drawer }
+}
+
+test('workflowGraph_nodeDrawer_escClose_returnsFocusToNode', { tag: '@input' }, async ({ authenticatedPage: page }) => {
+  const { node, drawer } = await openNodeDrawerByKeyboard(page)
+  // Enter 로 열어도 초점은 노드에 남는다 — 그 상태에서 Esc
+  await expect(node).toBeFocused()
+  await page.keyboard.press('Escape')
+  await expect(drawer).toBeHidden()
+  await expect(node).toBeFocused()
+})
+
+test('workflowGraph_nodeDrawer_closeButton_returnsFocusToNode', { tag: '@input' }, async ({ authenticatedPage: page }) => {
+  const { node, drawer } = await openNodeDrawerByKeyboard(page)
+  await drawer.getByRole('button', { name: '서랍 닫기' }).click()
+  await expect(drawer).toBeHidden()
+  await expect(node).toBeFocused()
+})
+
+test('workflowGraph_nodeDrawer_escInField_keepsDrawerThenSecondEscReturnsToNode', { tag: '@input' }, async ({ authenticatedPage: page }) => {
+  const { node, drawer } = await openNodeDrawerByKeyboard(page)
+  await drawer.getByRole('button', { name: '이름 고치기' }).click()
+  const nameInput = drawer.getByRole('textbox', { name: '노드 이름' })
+  await expect(nameInput).toBeFocused()
+  await page.keyboard.press('Escape')
+  // 입력 칸의 Esc 는 칸 초점만 풀고(서랍 영역으로) 서랍은 남는다
+  await expect(nameInput).toBeHidden()
+  await expect(drawer).toBeVisible()
+  await expect(drawer).toBeFocused()
+  await page.keyboard.press('Escape')
+  await expect(drawer).toBeHidden()
+  await expect(node).toBeFocused()
+})
+
+test('workflowGraph_nodeDrawer_narrowSheet_escReturnsFocusToNode', { tag: '@input' }, async ({ authenticatedPage: page }) => {
+  const { node, drawer } = await openNodeDrawerByKeyboard(page, 390, 844)
+  await page.keyboard.press('Escape')
+  await expect(drawer).toBeHidden()
+  await expect(node).toBeFocused()
+})
+
+// WP-2611 — 캔버스 안이지만 노드가 아닌 곳(「+ 노드」 단추)에서 누른 Esc 는 기존 onKeyDown 경로가 서랍을 닫고, 초점은 body 가 아니라 노드로 간다.
+test('workflowGraph_nodeDrawer_escFromCanvasTool_closesAndFocusesNode', { tag: '@input' }, async ({ authenticatedPage: page }) => {
+  const { node, drawer } = await openNodeDrawerByKeyboard(page)
+  const tool = page.getByRole('button', { name: '+ 노드' })
+  await tool.focus()
+  await expect(tool).toBeFocused()
+  await page.keyboard.press('Escape')
+  await expect(drawer).toBeHidden()
+  await expect(node).toBeFocused()
+})
+
+// WP-2611 — 앱 전역 Esc(AI 패널 닫기, window 버블 리스너)와의 연동: 서랍이 열린 노드에서는 서랍만 닫히고, 서랍이 없을 때의 Esc 는 AI 패널을 닫는다.
+test('workflowGraph_nodeDrawer_esc_closesDrawerOnlyThenAiPanel', { tag: '@input' }, async ({ authenticatedPage: page }) => {
+  const { node, drawer } = await openNodeDrawerByKeyboard(page, 1600, 900)
+  await page.getByTestId('chat-launcher').click()
+  const ai = page.getByTestId('ai-side-panel')
+  await expect(ai).toBeVisible()
+  // 서랍이 열린 채 노드에 초점을 두고 Esc — 서랍만 닫힌다
+  await node.focus()
+  await expect(node).toBeFocused()
+  await page.keyboard.press('Escape')
+  await expect(drawer).toBeHidden()
+  await expect(ai).toBeVisible()
+  await expect(node).toBeFocused()
+  // 서랍이 없으면 같은 Esc 가 전역 리스너까지 전파돼 AI 패널이 닫힌다
+  await page.keyboard.press('Escape')
+  await expect(ai).toBeHidden()
+})
