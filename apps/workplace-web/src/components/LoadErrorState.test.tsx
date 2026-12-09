@@ -136,6 +136,48 @@ describe('LoadErrorState', () => {
     expect(pick).not.toHaveBeenCalled()
   })
 
+  it('누른 뒤 retrying 렌더 없이 다음 렌더가 와(오프라인으로 멈춤 등) 안내가 남았다가 사라지면 옮기지 않는다(WP-2580 후속)', async () => {
+    const pick = vi.fn(pickFirst)
+    const { rerender } = render(<KeepAreaHarness failed retrying={false} pick={pick} />)
+    const retry = screen.getByRole('button', { name: '다시 시도' })
+    retry.focus()
+    fireEvent.click(retry)
+    // 다시 부르기가 멈춰 retrying 이 한 번도 true 가 되지 않은 채 다음 렌더가 온다 — 누름 기억이 내려가야 한다
+    rerender(<KeepAreaHarness failed retrying={false} pick={pick} />)
+    rerender(<KeepAreaHarness failed={false} retrying={false} pick={pick} />)
+    await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))
+    expect(document.activeElement).toBe(document.body)
+    expect(pick).not.toHaveBeenCalled()
+  })
+
+  // 같은 자리에 다른 실패 안내가 남는 모양 — 다시 시도와 상관없이 사라져도 초점이 body 로 빠지지 않고 남은 안내의 다시 시도로 간다(WP-2580 후속)
+  function TwoNoticesHarness({ first }: { first: boolean }) {
+    return (
+      <div data-testid="area">
+        {first && <LoadErrorState variant="inline" title="첫째 실패" onRetry={() => {}} testId="err-a" />}
+        <LoadErrorState variant="inline" title="둘째 실패" onRetry={() => {}} testId="err-b" />
+        <input aria-label="전환 대상" />
+      </div>
+    )
+  }
+
+  it('다시 시도 없이 안내가 사라져도 같은 자리에 남은 다른 안내의 다시 시도로 초점을 옮긴다(WP-2580 후속)', async () => {
+    const { rerender } = render(<TwoNoticesHarness first />)
+    screen.getByTestId('err-a-retry').focus()
+    rerender(<TwoNoticesHarness first={false} />)
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByTestId('err-b-retry')))
+  })
+
+  it('다시 시도 없이 안내가 사라진 사이 화면 전환이 초점을 가져갔으면 남은 안내로 빼앗아 옮기지 않는다(WP-2580 후속)', async () => {
+    const { rerender } = render(<TwoNoticesHarness first />)
+    screen.getByTestId('err-a-retry').focus()
+    rerender(<TwoNoticesHarness first={false} />)
+    // 다음 프레임 전에 전환 쪽이 초점을 가져간다
+    screen.getByLabelText('전환 대상').focus()
+    await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))
+    expect(document.activeElement).toBe(screen.getByLabelText('전환 대상'))
+  })
+
   it('다시 부르던 중이어도 그사이 주소가 바뀌면(뒤로 가기 등) 안내만 사라져도 옮기지 않는다(WP-2580)', async () => {
     const pick = vi.fn(pickFirst)
     const { rerender } = render(<KeepAreaHarness failed retrying={false} pick={pick} />)
