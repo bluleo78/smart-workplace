@@ -1,5 +1,6 @@
 package com.workplace.notify.push;
 
+import com.workplace.global.util.ChannelNames;
 import com.workplace.global.util.Texts;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -51,7 +52,8 @@ public class PushDispatcher {
     boolean isDm = "DM".equals(e.channelKind());
     // channelName 이 null 이면(레이스로 채널이 지워졌거나 조회 실패) "#null · 작성자" 로 새지 않도록 대체 문구.
     String channelName = e.channelName() != null ? e.channelName() : "채널";
-    String title = isDm ? e.authorName() : "#" + channelName + " · " + e.authorName();
+    String title =
+        isDm ? e.authorName() : ChannelNames.hashName(channelName) + " · " + e.authorName();
     // 스레드 답글이면 ?thread 로 그 스레드 칸을 연다 — DM 화면도 스레드를 연다(WP-1083).
     String thread = e.parentMessageId() != null ? "?thread=" + e.parentMessageId() : "";
     String url = (isDm ? "/chat/dms/" : "/chat/channels/") + e.channelId() + thread;

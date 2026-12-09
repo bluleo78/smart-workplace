@@ -55,6 +55,8 @@ describe('parseIssueKeyQuery', () => {
 describe('destinationLabel', () => {
   it('채널은 #, 이슈는 키와 제목', () => {
     expect(destinationLabel(general)).toBe('#일반')
+    // 이름이 이미 # 으로 시작하면 덧붙이지 않는다(WP-2581)
+    expect(destinationLabel({ ...general, name: '#공지' })).toBe('#공지')
     expect(destinationLabel(bob)).toBe('밥')
     expect(destinationLabel(issue)).toBe('WP-12 로그인 오류')
   })

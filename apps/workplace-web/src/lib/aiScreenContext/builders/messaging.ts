@@ -2,6 +2,7 @@
 // WP-379: app 은 홈 채팅 메모리 범위 선택용(서버로 보내는 screenContext 에선 빠진다).
 import type { AiScreenContext } from '@/types/aiScreenContext';
 
+import { channelHashName } from '../../channelHashName';
 import { buildFacts, buildRefs, clip, LIMITS, withListState } from '../common';
 
 /** 채널 화면 — 채널 scope + (열린 경우) 스레드 focus. */
@@ -16,7 +17,7 @@ export function buildChannelContext(input: {
     view: '채널',
     app: 'MESSAGING',
     scope: {
-      label: clip(`채널 #${input.name}`, LIMITS.label),
+      label: clip(`채널 ${channelHashName(input.name)}`, LIMITS.label),
       refs: buildRefs({ channelId: input.channelId }),
       facts: buildFacts([['멤버', input.memberCount], ['보관됨', input.archived]]),
     },

@@ -71,4 +71,16 @@ class PushDispatcherMessageTest {
     assertThat(m.getValue().title()).isEqualTo("#backend · 박민수");
     assertThat(m.getValue().url()).isEqualTo("/chat/channels/5?thread=3");
   }
+
+  /** WP-2581: 채널 이름이 이미 # 으로 시작하면 제목에 # 을 덧붙이지 않는다. */
+  @Test
+  void channel_hashPrefixedName_titleHasSingleHash() {
+    dispatcher.dispatchMessage(
+        new MessagePushRequest(
+            1L, 5L, "CHANNEL", "#공지", 10L, null, 7L, "박민수", "리뷰", List.of(), List.of(9L)));
+
+    ArgumentCaptor<PushMessage> m = ArgumentCaptor.forClass(PushMessage.class);
+    verify(sender).send(eq(List.of(9L)), m.capture());
+    assertThat(m.getValue().title()).isEqualTo("#공지 · 박민수");
+  }
 }

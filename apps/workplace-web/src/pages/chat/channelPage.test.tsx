@@ -958,6 +958,17 @@ describe('빈 상태', () => {
     expect(await screen.findByTestId('chat-empty-state')).toHaveTextContent('이것은 #테스트채널 채널의 시작입니다.')
   })
 
+  test('#으로 시작하는 채널 이름은 시작 안내에 #을 한 번만 붙인다(WP-2581)', async () => {
+    openChannel(createChannel({ id: 800, name: '#테스트해시', memberCount: 1 }))
+    const empty = await screen.findByTestId('chat-empty-state')
+    expect(empty).toHaveTextContent('이것은 #테스트해시 채널의 시작입니다.')
+    expect(screen.getAllByText('#테스트해시').length).toBeGreaterThan(0)
+    expect(screen.queryByText(/##테스트해시/)).not.toBeInTheDocument()
+    // 탭 제목도 「# 」를 덧붙이지 않는다
+    await waitFor(() => expect(document.title).toContain('#테스트해시 · 대화'))
+    expect(document.title).not.toContain('# #테스트해시')
+  })
+
   // WP-1859: 초대 권한(OWNER)이 있으면 「멤버 초대」 — 누르면 멤버 패널이 열린다.
   test('OWNER 의 빈 채널은 「멤버 초대」 버튼이 멤버 패널을 연다', async () => {
     const { user } = openChannel(createChannel({ id: 800, name: '테스트채널', memberCount: 1, role: 'OWNER' }))

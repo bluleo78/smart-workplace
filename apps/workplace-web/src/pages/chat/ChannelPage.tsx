@@ -45,6 +45,7 @@ import { buildChannelContext } from '@/lib/aiScreenContext/builders/messaging'
 import { shouldAutoShowCatchup } from '@/lib/catchupGate'
 import { catchupWatermark } from '@/lib/catchupWatermark'
 import { useChannelDetailView } from '@/lib/channelDetailState'
+import { channelHashName } from '@/lib/channelHashName'
 import { channelEmptyAction } from '@/lib/chatEmptyAction'
 import { chatEntryAnchor } from '@/lib/chatEntryAnchor'
 import { channelMentionCandidates } from '@/lib/mentionCandidates'
@@ -98,7 +99,7 @@ export default function ChannelPage() {
   // 받아 둔 상세 + 일시 오류는 화면 유지(WP-2455). 훅이라 조기 return 보다 위에 둔다.
   const view = useChannelDetailView(detail, validChannelId, channelId)
   // 탭 제목 — 「# {채널} · 대화」(WP-814).
-  useDocumentTitle([detail.data && `# ${detail.data.name}`, '대화'])
+  useDocumentTitle([detail.data && channelHashName(detail.data.name, ' '), '대화'])
   const messagesQuery = useChannelMessages(channelId)
   const { data } = messagesQuery
   // useMemo — 같은 조회 결과면 같은 배열(WP-2543): 목록 훅이 이 화면이 다시 그려질 때마다 새로 돌지 않게.
@@ -287,8 +288,8 @@ export default function ChannelPage() {
                 data ? (
                   <ChatEmptyState
                     icon={<Hash className={emptyStateIconClass} />}
-                    title={`#${channel.name}`}
-                    description={`이것은 #${channel.name} 채널의 시작입니다.`}
+                    title={channelHashName(channel.name)}
+                    description={`이것은 ${channelHashName(channel.name)} 채널의 시작입니다.`}
                     action={
                       emptyAction && (
                         <ChatEmptyActionButton
