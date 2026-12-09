@@ -8,6 +8,8 @@
 // 다시 불러 성공해 안내가 사라질 때 초점이 다시 시도에 있었으면, 안내가 있던 자리 뒤(불러온 목록)의 첫 조작 요소로 옮긴다.
 // 「다시 부르던 중에 사라졌다」는 retrying 렌더로만 알 수 없다 — 데이터 없이 실패한 화면은 다시 부르는 순간 안내를 떼어(TanStack 이 pending 으로 되돌림)
 // retrying 렌더 없이 사라지므로, 다시 시도를 눌렀다는 사실(retriedRef)도 함께 본다(WP-2580).
+// 누르자마자 떼어져 스켈레톤이 된 경우는 새 내용이 그려질 때까지(또 실패하면 새 안내가 뜰 때까지) 기다려 옮긴다 —
+// 지금 첫 조작 요소(머리말 단추)로 옮기면 새 안내가 떠도 거기 남는다(WP-2587).
 // 쿼리를 넘기면(queries) 다시 시도·잠금을 거기서 꺼낸다 — 실패한 쿼리들을 모두 다시 부르고, 하나라도 부르는 중이면 잠근다.
 
 import { AlertTriangle, RefreshCw } from 'lucide-react'
@@ -19,6 +21,21 @@ import { cn } from '@/lib/utils'
 
 /** 안내가 사라진 뒤 초점을 받을 수 있는 요소. */
 const FOCUSABLE = 'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'
+
+/** 누름 직후 떼어진 안내가 새 내용·새 안내를 기다리는 최대 시간(ms) — 넘으면 관찰을 끝낸다(WP-2587). */
+const WAIT_MS = 10_000
+
+/** 렌더된(display:none 등이 아닌) 요소인지 */
+const visible = (el: HTMLElement) => el.getClientRects().length > 0
+
+/**
+ * 초점을 잃었는지 — 초점이 없거나 body·떼어진 요소에 있다.
+ * area 를 주면 area 를 품은 요소(대화상자의 초점 가두기가 body 로 빠진 초점을 되돌려 놓는 대화상자 자신 등)도 「아직 아무 데도 없음」으로 본다.
+ */
+function focusLost(area?: Element): boolean {
+  const active = document.activeElement
+  return !active || active === document.body || !active.isConnected || (area !== undefined && active.contains(area))
+}
 
 /** 다시 부를 쿼리 — useQuery 결과 그대로 넘긴다. 안내를 감싸 쓰는 컴포넌트(일정 회의록 줄 등)도 같은 모양으로 받는다. */
 export type RetryableQuery = { isFetching: boolean; refetch: () => unknown }
@@ -61,7 +78,8 @@ export function LoadErrorState({
    * 다시 불러 성공해 안내가 사라질 때 초점을 받을 요소를 고른다(새 내용이 그려진 뒤 부른다) — 아래 기본 순서의 2)·3) 대신 쓴다(같은 자리에 아직 실패 안내가 있으면 그 다시 시도가 먼저다).
    * 불러온 것이 안내 앞(같은 목록 안)에 이어 붙는 자리(기록 다음 묶음 등)에서, 기본 순서가 목록 맨 위로 초점을 보내 스크롤을 잃지 않게 한다(WP-1820).
    * 안내가 놓인 자리가 남아 있어도 다시 부르던 중(또는 다시 시도를 누른 뒤)에 사라졌을 때만 옮긴다 — 그사이 주소가 바뀌었거나(뒤로 가기 등) 다시 부르던 중이 아니었으면 아무것도 하지 않는다(WP-2580).
-   * 다만 같은 자리에 아직 실패 안내가 남아 있으면 다시 시도 성공이 아니어도, 초점이 body 로 빠졌을 때 그 다시 시도로 옮긴다.
+   * 다만 같은 자리에 아직 실패 안내가 남아 있으면 다시 시도 성공이 아니어도, 초점이 body 로 빠졌을 때 그 다시 시도로 옮긴다(WP-2580 후속).
+   * 다시 시도를 누르자마자 안내가 떼어진 경우(스켈레톤)는 새 내용이 그려질 때까지 기다리며 이 함수를 여러 번 부를 수 있다 — 떼어진 요소는 무시된다(WP-2587).
    * 안내가 놓인 자리가 남아 있으면, null 일 때(고를 요소가 없으면) 기본 순서의 2)·3) 으로 내려간다 — 다시 시도 단추는 이미 사라져, 옮기지 않으면 초점이 body 로 빠진다.
    * 안내가 놓인 자리째 사라진 경우(표 행 안의 안내가 목록 행으로 바뀜 등)는 2)·3) 을 찾을 자리가 없어, 다시 부르던 중에 사라졌을 때만
    * 이 함수를 부르고 null 이면 옮기지 않는다(초점이 body 에 남는다) — 고르는 쪽이 늘 대체 대상을 돌려주게 한다. 그사이 주소가 바뀌었으면(뒤로 가기 등) 부르지 않는다(WP-2573).
@@ -108,37 +126,89 @@ export function LoadErrorState({
       // 다시 부르던 중(또는 다시 시도를 누른 뒤)이었고 주소가 그대로일 때만 「다시 시도 성공으로 사라짐」으로 본다.
       // 아니면(경로 이동·상세 닫힘·뒤로 가기 등) 2)·3)·focusAfterRetry 는 건드리지 않고 초점 처리를 화면 전환 쪽에 맡긴다(WP-2580).
       const wasRetrying = (retryingRef.current || retriedRef.current) && hrefRef.current === window.location.href
+      // 누름만으로 wasRetrying 인지(retrying 렌더 없이 안내가 떼어짐) — 새 내용이 아직 없어 기다려야 한다(WP-2587)
+      const pressedOnly = !retryingRef.current
+      // 초점을 옮길 대상 고르기 — 다음 프레임 처리와 기다림 관찰이 함께 쓴다.
+      // fallbackFirst: 안내 자리 뒤 요소가 없을 때 area 의 첫 조작 요소로 내려갈지(기다리는 중에는 머리말 단추로 가 버리므로 내려가지 않는다)
+      const choose = (fallbackFirst: boolean): HTMLElement | undefined => {
+        const stillFailing = area.querySelector<HTMLElement>('[data-load-error-retry]')
+        if (stillFailing && visible(stillFailing)) return stillFailing
+        // 부르는 쪽이 고른 요소(focusAfterRetry)가 있으면 아래 2)·3) 대신 쓴다 — 고르지 못했으면(null) 2)·3) 으로 내려간다
+        // 기다리는 동안 부르는 쪽 함수가 낡은(이미 떼어진) 요소를 줄 수 있어 연결된 요소만 받는다 — 아니면 계속 기다린다(WP-2587)
+        const picked = pick?.()
+        if (picked?.isConnected) return picked
+        const candidates = Array.from(area.querySelectorAll<HTMLElement>(FOCUSABLE))
+        // 보이는 첫 요소에서 멈춘다 — 후보 전부에 레이아웃 조회를 하지 않게
+        const firstVisible = (match: (el: HTMLElement) => unknown) => candidates.find((el) => visible(el) && match(el))
+        // 안내 앞에 아무것도 없었으면(안내가 area 의 첫 자식) area 의 모든 요소가 안내 자리 뒤다 — 첫 조작 요소가 곧 「뒤의 첫 요소」(WP-2587)
+        const after = before === null
+          ? firstVisible(() => true)
+          : before.isConnected
+            ? firstVisible((el) => !before.contains(el) && before.compareDocumentPosition(el) & Node.DOCUMENT_POSITION_FOLLOWING)
+            : undefined
+        return after ?? (fallbackFirst ? firstVisible(() => true) : undefined)
+      }
+      // 누름만으로 떼어진 경우(retrying 렌더 없음)의 기다림 — 대상이 생길 때마다(area 안 변화) 같은 선택을 다시 해 본다.
+      // 옮겼거나 / 사용자가 초점을 옮겼거나 / area 가 떼어졌거나 / 주소가 바뀌었거나 / 10초가 지나면 관찰을 끝낸다
+      const waitAndFocus = () => {
+        // 관찰·타이머 — 첫 시도가 끝낼 때는 아직 만들기 전이라 비어 있다
+        const handles: { observer?: MutationObserver; timer?: ReturnType<typeof setTimeout> } = {}
+        const stop = () => {
+          handles.observer?.disconnect()
+          clearTimeout(handles.timer)
+        }
+        // 끝냈으면 true
+        const attempt = (): boolean => {
+          if (!area.isConnected || hrefRef.current !== window.location.href) {
+            stop()
+            return true
+          }
+          // 초점이 body 가 아닌 다른 연결된 요소에 있으면 사용자가 옮긴 것 — 건드리지 않는다(area 를 품은 요소는 「아직 아무 데도 없음」)
+          if (!focusLost(area)) {
+            stop()
+            return true
+          }
+          const target = choose(false)
+          if (!target) return false
+          target.focus()
+          stop()
+          return true
+        }
+        if (attempt()) return
+        handles.observer = new MutationObserver(attempt)
+        handles.observer.observe(area, { childList: true, subtree: true })
+        // 상한에 닿으면 마지막으로 한 번 — 초점이 아직 body 이고 같은 자리·같은 주소면 첫 조작 요소로 내려간다
+        // (안내 앞 요소가 바뀌어 자리를 못 찾았거나 불러온 내용에 조작 요소가 없는 경우, 초점이 body 에 남지 않게)
+        // area 가 떼어졌으면 area 안 변화가 없어 관찰이 오지 않으므로 이 상한이 관찰을 끝낸다
+        handles.timer = setTimeout(() => {
+          if (area.isConnected && hrefRef.current === window.location.href && focusLost(area)) choose(true)?.focus()
+          stop()
+        }, WAIT_MS)
+      }
       requestAnimationFrame(() => {
         if (!area.isConnected) {
           if (!wasRetrying) return
           // 안내가 놓인 자리째 사라졌으면(표 행 안의 안내가 목록 행으로 바뀜 등) 부르는 쪽이 고른 요소로만 옮긴다 —
           // 초점이 떼어진 단추와 함께 body 로 빠졌을 때만(그사이 사용자가 옮긴 초점은 두고)(WP-2573)
-          const active = document.activeElement
-          if (active && active !== document.body && active.isConnected) return
+          if (!focusLost()) return
           pick?.()?.focus()
           return
         }
-        const visible = (el: HTMLElement) => el.getClientRects().length > 0
-        const stillFailing = area.querySelector<HTMLElement>('[data-load-error-retry]')
-        // 다시 시도 성공이 아니어도 초점이 body 로 빠졌을 때는 남은 안내로 옮긴다 — 그사이 화면 전환이 초점을 가져갔으면 두고(WP-2580 후속)
-        const active = document.activeElement
-        const focusLost = !active || active === document.body || !active.isConnected
-        if (stillFailing && visible(stillFailing) && (wasRetrying || focusLost)) {
-          stillFailing.focus()
+        // 다시 시도 성공이 아니면(경로 이동·상세 닫힘·뒤로 가기 등) 초점 처리를 화면 전환 쪽에 맡긴다 — 다만 초점이 body 로 빠졌고
+        // 같은 자리에 아직 실패 안내가 있으면 그 다시 시도로 옮긴다(그사이 화면 전환이 초점을 가져갔으면 두고, WP-2580 후속)
+        if (!wasRetrying) {
+          const stillFailing = area.querySelector<HTMLElement>('[data-load-error-retry]')
+          if (stillFailing && visible(stillFailing) && focusLost()) stillFailing.focus()
           return
         }
-        if (!wasRetrying) return
-        // 부르는 쪽이 고른 요소(focusAfterRetry)가 있으면 아래 2)·3) 대신 쓴다 — 고르지 못했으면(null) 2)·3) 으로 내려간다
-        const picked = pick?.()
-        if (picked) {
-          picked.focus()
+        if (!pressedOnly) {
+          // 다시 부르는 렌더가 있었다 — 새 내용이 이미 그려진 때다. 못 고르면 첫 조작 요소까지 내려간다
+          choose(true)?.focus()
           return
         }
-        const candidates = Array.from(area.querySelectorAll<HTMLElement>(FOCUSABLE)).filter(visible)
-        const after = before?.isConnected
-          ? candidates.find((el) => !before.contains(el) && before.compareDocumentPosition(el) & Node.DOCUMENT_POSITION_FOLLOWING)
-          : undefined
-        ;(after ?? candidates[0])?.focus()
+        // 누름만 있었다 — 안내가 떼어져 스켈레톤이 된 직후라 아직 그려질 내용이 없다. 지금 머리말 단추 등으로 옮기면
+        // 다시 실패해 새 안내가 떠도 거기 남으므로, 안내 자리 뒤 대상(또는 새 안내)이 생길 때까지 기다린다(WP-2587)
+        waitAndFocus()
       })
     }
   }, [testId])

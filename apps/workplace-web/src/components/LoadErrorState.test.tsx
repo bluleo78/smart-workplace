@@ -196,6 +196,85 @@ describe('LoadErrorState', () => {
     }
   })
 
+  // 누르자마자 안내가 떼어져 스켈레톤이 되는 호출처(데이터 없이 실패한 화면) — 머리말 단추로 먼저 옮기면 새 안내가 떠도 거기 남는다(WP-2587).
+  // 부모 area 안에 [머리말 단추, 본문]. 본문은 failed(안내) → pending(조작 요소 없는 스켈레톤) → failed2(새 안내) 또는 loaded(첫 항목).
+  function PendingHarness({ phase }: { phase: 'failed' | 'pending' | 'failed2' | 'loaded' }) {
+    return (
+      <div>
+        <input aria-label="바깥 입력" />
+        <div data-testid="pending-area">
+          <button type="button">머리말</button>
+          {phase === 'failed' && <LoadErrorState variant="inline" title="실패" onRetry={() => {}} retrying={false} testId="err" />}
+          {phase === 'pending' && <div data-testid="skeleton" />}
+          {phase === 'failed2' && <LoadErrorState variant="inline" title="또 실패" onRetry={() => {}} retrying={false} testId="err" />}
+          {phase === 'loaded' && <button type="button">첫 항목</button>}
+        </div>
+      </div>
+    )
+  }
+  const twoFrames = () => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))
+  /** 다시 시도에 초점을 두고 누른 뒤 곧바로 스켈레톤으로 바꾼다. */
+  const pressThenPending = () => {
+    const view = render(<PendingHarness phase="failed" />)
+    const retry = screen.getByRole('button', { name: '다시 시도' })
+    retry.focus()
+    fireEvent.click(retry)
+    view.rerender(<PendingHarness phase="pending" />)
+    return view
+  }
+
+  it('누른 직후 스켈레톤이 되면 머리말로 옮기지 않고, 새 안내가 뜨면 그 다시 시도로 옮긴다(WP-2587)', async () => {
+    const { rerender } = pressThenPending()
+    await twoFrames()
+    expect(document.activeElement).toBe(document.body)
+    rerender(<PendingHarness phase="failed2" />)
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('button', { name: '다시 시도' })))
+  })
+
+  it('누른 직후 스켈레톤이 되었다가 내용이 그려지면 안내 자리 뒤 첫 조작 요소(첫 항목)로 옮긴다(WP-2587)', async () => {
+    const { rerender } = pressThenPending()
+    await twoFrames()
+    expect(document.activeElement).toBe(document.body)
+    rerender(<PendingHarness phase="loaded" />)
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('button', { name: '첫 항목' })))
+  })
+
+  it('기다리는 동안 사용자가 초점을 옮겼으면(입력 칸 focus) 내용이 그려져도 건드리지 않는다(WP-2587)', async () => {
+    const { rerender } = pressThenPending()
+    await twoFrames()
+    const input = screen.getByLabelText('바깥 입력')
+    input.focus()
+    rerender(<PendingHarness phase="loaded" />)
+    await twoFrames()
+    expect(document.activeElement).toBe(input)
+  })
+
+  it('기다리는 동안 area 가 사라지면(언마운트) 상한이 지나도 아무 일도 없다(WP-2587)', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    try {
+      const { unmount } = pressThenPending()
+      await twoFrames()
+      unmount()
+      vi.advanceTimersByTime(10_000)
+      expect(document.activeElement).toBe(document.body)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('10초 안에 내용도 새 안내도 안 오면 초점이 body 에 남지 않게 마지막으로 area 의 첫 조작 요소로 내려간다(WP-2587)', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    try {
+      pressThenPending()
+      await twoFrames()
+      expect(document.activeElement).toBe(document.body)
+      vi.advanceTimersByTime(10_000)
+      expect(document.activeElement).toBe(screen.getByRole('button', { name: '머리말' }))
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   // axios 오류 모양 — userFacingServerMessage 가 읽는 최소 형태.
   const serverError = (status: number, message: string) =>
     Object.assign(new Error('x'), { isAxiosError: true, response: { status, data: { message } } })
