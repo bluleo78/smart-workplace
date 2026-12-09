@@ -4,11 +4,19 @@
 // 왜: Select 가 닫히며 트리거로 포커스를 되돌리는 시점이 다이얼로그 자동 포커스를 덮어써 Tab 이 모달 뒤 화면으로 나갔다.
 //     jsdom 은 Radix 의 포커스 이동 순서를 못 재므로 실제 브라우저 입력(@input)으로만 판정한다.
 import { expect, test } from '../../fixtures/auth.fixture'
-import { mockNoteInTeamSpace } from '../../fixtures/wiki-mock'
+import { mockNoteInTeamSpace, mockWikiNoSpaces } from '../../fixtures/wiki-mock'
 
 test.use({ viewport: { width: 1440, height: 900 } })
 
 const TEAM_SPACE_ID = 7
+
+test('공간이 없는 빈 상태의 「공간 만들기」로 열어도 포커스가 입력으로 들어간다', { tag: '@input' }, async ({ authenticatedPage: page }) => {
+  await mockWikiNoSpaces(page, 5)
+  await page.goto('/wiki')
+  await page.getByTestId('wiki-no-spaces-create').click()
+  await expect(page.getByTestId('wiki-space-create-dialog')).toBeVisible()
+  await expect(page.getByTestId('wiki-space-create-input')).toBeFocused()
+})
 
 test.describe('새 노트 스페이스 다이얼로그 포커스 (WP-2602)', () => {
   test.beforeEach(async ({ authenticatedPage: page }) => {

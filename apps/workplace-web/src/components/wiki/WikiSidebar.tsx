@@ -375,9 +375,9 @@ export function WikiSidebar({
       navigate('/wiki', { replace: true })
     },
   })
-  // 스페이스 생성 다이얼로그(선택 상자 "＋ 새 스페이스"·공간 0개 빈 상태의 [공간 만들기]가 함께 연다).
   // 스페이스 Select 트리거 — 새 스페이스 다이얼로그를 닫을 때 포커스를 돌려줄 곳(WP-2602).
   const spaceTriggerRef = useRef<HTMLButtonElement>(null)
+  // 스페이스 생성 다이얼로그(선택 상자 "＋ 새 스페이스"·공간 0개 빈 상태의 [공간 만들기]가 함께 연다).
   const { openCreateSpace, dialog: createSpaceDialog } = useWikiCreateSpaceDialog(spaceTriggerRef)
   const isMobile = useIsMobile()
   // 접힌 노드 id 집합 — 영속화하지 않음(새로고침 시 전부 펼침).
@@ -398,7 +398,8 @@ export function WikiSidebar({
   // Select 는 닫힐 때 트리거로 포커스를 되돌리는데(onCloseAutoFocus), 그 시점이 다이얼로그의 열림 자동 포커스 뒤에 와
   // 입력에 간 포커스를 덮어쓴다 → Tab 이 모달 뒤 화면으로 나간다. 타이머로 순서를 맞추는 대신(B안: 취약)·다이얼로그 쪽에서
   // 다시 포커스를 주는 대신(C안: Select 복귀가 더 늦으면 여전히 덮임) Select 의 복귀 자체를 이때만 막는다(A안) — 순서에 의존하지 않는다.
-  // 다이얼로그를 닫을 때의 트리거 복귀는 Radix Dialog 가 열기 직전 포커스(트리거)로 되돌려 준다.
+  // 다이얼로그를 닫을 때의 트리거 복귀는 Radix Dialog 기본(열기 직전 포커스)에 맡길 수 없다 — 그 포커스였던 Select 항목이
+  // 이미 사라져 body 로 떨어진다. 그래서 returnFocusRef(spaceTriggerRef)로 트리거에 직접 복귀시킨다.
   const openingCreateSpaceRef = useRef(false)
   // 행 목록(페이지·묶음·더 보기)과 DnD 용 페이지 항목. 숨겨진 형제는 늘 뒤쪽 접미라 position 계산은 그대로다.
   const flat = useMemo(
