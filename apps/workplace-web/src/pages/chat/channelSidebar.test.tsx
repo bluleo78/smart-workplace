@@ -131,6 +131,21 @@ describe('채널 탐색·목록', () => {
     expect(screen.getByTestId('channel-link-9')).toHaveTextContent('비공개방')
   })
 
+  // WP-2581 리뷰 후속: # 아이콘 옆 공개 채널 이름은 앞 # 을 떼 「##공지」 처럼 읽히지 않게 — 자물쇠 옆 비공개 이름은 그대로.
+  test('# 으로 시작하는 공개 채널 이름은 # 을 떼고, 비공개 채널 이름은 그대로 보인다', async () => {
+    renderChat('/chat', {
+      auth,
+      channels: [
+        createChannel({ id: 11, name: '#공지', visibility: 'PUBLIC', member: true }),
+        createChannel({ id: 12, name: '#비밀', visibility: 'PRIVATE', member: true }),
+      ],
+    })
+    const pub = await screen.findByTestId('channel-link-11')
+    expect(within(pub).getByText('공지', { exact: true })).toBeInTheDocument()
+    expect(pub).not.toHaveTextContent('#공지')
+    expect(screen.getByTestId('channel-link-12')).toHaveTextContent('#비밀')
+  })
+
   // #98: 표준 LNB — 레일과 같은 「대화」 제목 헤더. #297: 채널·셀프 DM 링크는 hover 전환(transition-colors). WP-135: 미리보기 행은 모바일 전용.
   test('표준 「대화」 제목 헤더, 링크 전환 클래스, 데스크톱엔 미리보기 행이 없다', async () => {
     renderChat('/chat', { auth, channels: [createChannel({ id: 1, member: true })] })

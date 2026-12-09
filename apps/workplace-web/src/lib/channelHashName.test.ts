@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'vitest'
 
-import { channelHashName } from './channelHashName'
+import { channelBareName, channelHashName } from './channelHashName'
 
 describe('channelHashName', () => {
   test('# 으로 시작하지 않으면 # 을 붙인다', () => {
@@ -19,5 +19,26 @@ describe('channelHashName', () => {
     expect(channelHashName('')).toBe('#')
     expect(channelHashName(null)).toBe('#')
     expect(channelHashName(undefined, ' ')).toBe('# ')
+  })
+})
+
+// WP-2581 리뷰 후속: # 아이콘 옆 이름 — 앞 # 하나만 뗀다.
+describe('channelBareName', () => {
+  test('# 으로 시작하면 앞 # 하나를 뗀다', () => {
+    expect(channelBareName('#공지')).toBe('공지')
+    expect(channelBareName('##이중')).toBe('#이중')
+  })
+  test('# 뒤 공백도 함께 뗀다', () => {
+    expect(channelBareName('# 공지')).toBe('공지')
+    expect(channelBareName('#  제품-일반')).toBe('제품-일반')
+  })
+  test('# 으로 시작하지 않으면 그대로 둔다', () => {
+    expect(channelBareName('일반')).toBe('일반')
+  })
+  test('# 하나·빈 이름·null 은 비우지 않고 원래대로 둔다', () => {
+    expect(channelBareName('#')).toBe('#')
+    expect(channelBareName('# ')).toBe('# ')
+    expect(channelBareName('')).toBe('')
+    expect(channelBareName(null)).toBe('')
   })
 })

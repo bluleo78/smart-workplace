@@ -14,6 +14,7 @@ import { useMyDms } from '@/hooks/queries/useMyDms'
 import { useThreadsInboxUnreadCount } from '@/hooks/queries/useThreadsInboxUnreadCount'
 import { useAuth } from '@/hooks/useAuth'
 import { useIsMobile } from '@/hooks/useIsMobile'
+import { channelBareName } from '@/lib/channelHashName'
 import { previewLine } from '@/lib/conversationPreview'
 import { dmAvatarPeople, dmDisplayName, isSelfDm } from '@/lib/dm'
 import { failedWithoutData } from '@/lib/queryFailure'
@@ -157,7 +158,7 @@ export function ChannelSidebar() {
                       )}
                     </span>
                   }
-                  name={c.name}
+                  name={c.visibility === 'PRIVATE' ? c.name : channelBareName(c.name)}
                   preview={previewLine(c.lastMessage, { meId: myId, isOneToOneDm: false })}
                   empty={!c.lastMessage}
                   at={c.lastMessage?.createdAt}
@@ -192,7 +193,7 @@ export function ChannelSidebar() {
                 ) : (
                   <Hash className="h-4 w-4 shrink-0" />
                 )}
-                <span className="truncate">{c.name}</span>
+                <span className="truncate">{c.visibility === 'PRIVATE' ? c.name : channelBareName(c.name)}</span>
                 {c.unreadCount > 0 && <UnreadBadge testId={`channel-unread-${c.id}`} count={c.unreadCount} />}
                 {/* 채널 미읽음 없고 팔로우 중인 미읽음 스레드가 있으면 점 표시(숫자 뱃지보다 낮은 우선순위). */}
                 {c.unreadCount === 0 && c.hasUnreadThreads && (

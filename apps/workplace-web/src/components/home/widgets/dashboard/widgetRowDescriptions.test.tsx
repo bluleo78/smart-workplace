@@ -176,3 +176,14 @@ test('첨부가 있는 메일 행은 설명 끝에 「첨부 있음」을 담는
   const link = screen.getByRole('link', { name: '메일 열기: 3분기 예산안' })
   expect(link).toHaveAccessibleDescription(/초안을 보내드립니다.*첨부 있음$/)
 })
+
+// WP-2581 리뷰 후속: # 아이콘 옆 채널 이름은 앞 # 하나를 떼 「##공지」 처럼 읽히지 않게 — DM 이름은 그대로.
+test('# 으로 시작하는 채널 이름은 # 아이콘 옆에서 앞 # 을 떼고 보인다', () => {
+  renderScreen(
+    <ConversationsBody previewData={[conv({ label: '#공지' }), conv({ kind: 'DM', conversationId: 6, label: '#별명' })]} />,
+    { path: '/' },
+  )
+  expect(screen.getByText('공지')).toBeInTheDocument()
+  expect(screen.queryByText('#공지')).not.toBeInTheDocument()
+  expect(screen.getByText('#별명')).toBeInTheDocument()
+})
