@@ -602,36 +602,50 @@ test('데스크톱 — 요약 KPI 5칸 한 줄·안쪽 카드 테두리 유지(W
 })
 
 // WP-2586: 둘째 줄 flex 에서 이름·메타가 함께 줄어 긴 행위자 이름이 「n건 · 시각」 메타를 ~53px 로 눌렀다.
-// 이름이 먼저 양보(말줄임)하고 메타는 최후에 말줄임이라, 줄 안에 들어와야 한다. 폭 기하는 jsdom 이 못 재므로 E2E.
-test('알림 위젯 — 행위자 이름이 길어도 「n건 · 시각」 메타가 잘리지 않고 이름이 잘린다 (WP-2586)', { tag: '@layout' }, async ({
-  authenticatedPage: page,
-}) => {
-  await mockWidgets(page)
-  const longName = '가나다라마바사아자차카타파하'.repeat(4).slice(0, 50)
-  await mockApi(page, 'GET', '/api/v1/notifications', [{ ...notifications()[0], actorName: longName }])
-  await mockApi(page, 'GET', '/api/v1/me/dashboard', layout(['notifications']))
-  await page.goto('/')
-  const meta = page.getByTestId('dash-notif-meta').first()
-  const actor = page.getByTestId('dash-notif-actor').first()
-  await expect(meta).toContainText('·')
-  // 말줄임된 이름 전체를 호버로 보게 title 이 이름과 같아야 한다(제목 줄 WP-2468 과 같음).
-  await expect(actor).toHaveAttribute('title', longName)
-  for (const width of [1440, 390]) {
-    await resizeAndSettle(page, { width, height: 900 })
-    // 조건 대기 — 리사이즈 뒤 레이아웃이 안정될 때까지 폴링으로 판정한다.
-    // scrollWidth<=clientWidth 는 truncate 요소에서 늘 참이라 쓰지 않고, 메타 오른쪽 끝이 둘째 줄(부모) 안인지 잰다.
-    await expect
-      .poll(() => meta.evaluate((el) => el.getBoundingClientRect().right <= el.parentElement!.getBoundingClientRect().right + 0.5), { message: `${width}px 메타가 줄 안` })
-      .toBe(true)
-    // 메타가 truncate 라 오른쪽 끝은 항상 줄 안이므로 위 판정만으론 눌림을 못 잡는다 — 눌려 잘리면 scrollWidth > clientWidth 가 되므로 이것이 눌림 회귀를 잡는 판정이다.
-    await expect
-      .poll(() => meta.evaluate((el) => el.scrollWidth <= el.clientWidth), { message: `${width}px 메타 안 잘림` })
-      .toBe(true)
-    await expect
-      .poll(() => actor.evaluate((el) => el.scrollWidth > el.clientWidth), { message: `${width}px 이름 잘림` })
-      .toBe(true)
-  }
-})
+// 이름이 먼저 양보(말줄임)하고 메타는 줄지 않아야 한다. 에이전트 배지가 붙는 행이 가장 빠듯하니 함께 본다.
+// 폭 기하는 jsdom 이 못 재므로 E2E.
+for (const withAgent of [false, true]) {
+  test(`알림 위젯 — 행위자 이름이 길어도 「n건 · 시각」 메타가 잘리지 않고 이름이 잘린다${withAgent ? ' (에이전트 배지)' : ''} (WP-2586)`, { tag: '@layout' }, async ({
+    authenticatedPage: page,
+  }) => {
+    await mockWidgets(page)
+    const longName = '가나다라마바사아자차카타파하'.repeat(4).slice(0, 50)
+    // 배지는 그룹에 actorKind AGENT 행이 있을 때 붙는다(notifGrouping hasAgent).
+    await mockApi(page, 'GET', '/api/v1/notifications', [
+      { ...notifications()[0], actorName: longName, actorKind: withAgent ? 'AGENT' : 'HUMAN' },
+    ])
+    await mockApi(page, 'GET', '/api/v1/me/dashboard', layout(['notifications']))
+    await page.goto('/')
+    const meta = page.getByTestId('dash-notif-meta').first()
+    const actor = page.getByTestId('dash-notif-actor').first()
+    await expect(meta).toContainText('·')
+    // 말줄임된 이름 전체를 호버로 보게 title 이 이름과 같아야 한다(제목 줄 WP-2468 과 같음).
+    await expect(actor).toHaveAttribute('title', longName)
+    for (const width of [1440, 390, 360]) {
+      await resizeAndSettle(page, { width, height: 900 })
+      // 조건 대기 — 리사이즈 뒤 레이아웃이 안정될 때까지 폴링으로 판정한다.
+      await expect
+        .poll(() => meta.evaluate((el) => el.getBoundingClientRect().right <= el.parentElement!.getBoundingClientRect().right + 0.5), { message: `${width}px 메타가 줄 안` })
+        .toBe(true)
+      // 글자 폭이 칸보다 0.05px 만 커도 truncate 는 말줄임표를 그린다. scrollWidth/clientWidth 는 정수로 반올림돼 이를 못 잡으므로
+      // 글자 범위의 실제 폭을 소수점까지 칸 폭과 비교한다.
+      await expect
+        .poll(
+          () =>
+            meta.evaluate((el) => {
+              const r = document.createRange()
+              r.selectNodeContents(el)
+              return r.getBoundingClientRect().width <= el.getBoundingClientRect().width + 0.01
+            }),
+          { message: `${width}px 메타 안 잘림` },
+        )
+        .toBe(true)
+      await expect
+        .poll(() => actor.evaluate((el) => el.scrollWidth > el.clientWidth), { message: `${width}px 이름 잘림` })
+        .toBe(true)
+    }
+  })
+}
 
 // WP-237: ≥1024 터치 태블릿 — 숨은(opacity 0) 「읽음」 버튼은 탭이 닿지 않는다. 행 열기(=읽음)·「모두 읽음」이 대체 경로.
 test.describe('알림 위젯 — 터치 태블릿(≥1024px) 오터치 방지', { tag: '@input' }, () => {
