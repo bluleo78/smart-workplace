@@ -24,6 +24,7 @@ import { Link } from "react-router-dom";
 
 import { AgentActorBadge } from "@/components/users/AgentBadge";
 import { formatRelativeTime } from "@/lib/formatters";
+import { actorNameMinWidthEm } from "@/lib/notifActorMinWidth";
 import type { NotifGroup } from "@/lib/notifGrouping";
 import type { NotificationResponse } from "@/types/notification";
 
@@ -113,10 +114,14 @@ export function NotificationGroupRow({
           id={descId}
           className="mt-0.5 flex items-center gap-1 truncate text-xs text-muted-foreground"
         >
-          {/* WP-2586: 줄어드는 순서 — 이름이 먼저 말줄임(shrink-[999]), 메타는 shrink-0 로 안 줄고 줄 폭보다 넓을 때만 max-w-full+truncate 로 최후에 말줄임.
-              메타를 같이 줄게 두면 flex 가 비율대로 0.05px 쯤 줄여 말줄임표가 그려진다. title 은 잘린 이름을 호버로 읽게 한다(제목 WP-2468 과 같음). */}
+          {/* WP-2586: 줄어드는 순서 — 이름이 먼저 말줄임(shrink-[1000000] — flex 는 shrink×원래폭 비율로 줄이므로 메타 몫을 0.005px 아래로 눌러
+              말줄임표가 안 그리게), 이름이 최소 폭(actorNameMinWidthEm)에 닿으면 flex 가 그 항목을 얼리고 남은 부족분을 메타(min-w-0 truncate)가
+              정확히 받아 말줄임된다. 메타 shrink 를 0 이나 0.001 로 두면 flex 가 부족분을 그 합(<1)만큼만 나눠 줄 밖으로 잘린다. 이름 최소 폭은 사라짐 방지, title 은 잘린 이름을 호버로 읽게 한다(제목 WP-2468 과 같음). */}
           {group.actorName && (
-            <span data-testid="dash-notif-actor" title={group.actorName} className="min-w-0 shrink-[999] truncate">
+            <span data-testid="dash-notif-actor" title={group.actorName}
+              style={{ minWidth: `${actorNameMinWidthEm(group.actorName)}em` }}
+              className="shrink-[1000000] truncate"
+            >
               {group.actorName}
             </span>
           )}
@@ -124,7 +129,7 @@ export function NotificationGroupRow({
           {/* 에이전트 배지 — 인박스와 같은 공용 AgentActorBadge(Bot+「에이전트」, WP-935). 그룹에 AGENT 행위자가 있으면 붙는다. */}
           <AgentActorBadge kind={group.hasAgent ? "AGENT" : null} />
           {" "}
-          <span data-testid="dash-notif-meta" className="max-w-full shrink-0 truncate">
+          <span data-testid="dash-notif-meta" className="min-w-0 truncate">
             {group.deltaSummary} · {formatRelativeTime(group.latestAt)}
           </span>
         </span>
