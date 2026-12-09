@@ -16,6 +16,19 @@ import { createMember } from '../../../e2e/factories/auth.factory'
 import { createPageResponse } from '../../../e2e/fixtures/api-mock'
 import UserListPage from './UserListPage'
 
+// 행마다 달린 UserAvatar 의 렌더 횟수를 센다 — 실제 컴포넌트를 그대로 그리되 호출 수만 센다(WP-2622).
+const { avatarRenders } = vi.hoisted(() => ({ avatarRenders: vi.fn() }))
+vi.mock('@/components/users/UserAvatar', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/components/users/UserAvatar')>()
+  return {
+    ...actual,
+    UserAvatar: (props: React.ComponentProps<typeof actual.UserAvatar>) => {
+      avatarRenders()
+      return actual.UserAvatar(props)
+    },
+  }
+})
+
 const sso = (enabled: boolean) => ({ available: true, enabled, adminConsentUrl: null, passwordlessMemberCount: 0 })
 
 const created = (n: number) => ({
@@ -223,6 +236,24 @@ test('아이디는 이름 아래 보조 줄에 보이고, 이메일은 아이디
   expect(within(same).getByTestId('user-list-username')).toHaveTextContent(/^same@example\.com$/)
   const diff = screen.getByRole('link', { name: '다른값' }).closest('tr')!
   expect(within(diff).getByTestId('user-list-username')).toHaveTextContent('diff · diff@example.com')
+})
+
+// 다이얼로그 열림 상태를 페이지가 들면 「구성원 추가」 클릭이 행 전체(행마다 UserAvatar)를 다시 그려 행 수에 비례해 느려진다(WP-2622).
+// 상태를 작은 컴포넌트가 들어 목록 행은 그대로 둔다.
+test('userList_openAddMemberDialog_doesNotRerenderRows — 구성원 추가를 눌러 다이얼로그를 열어도 목록 행을 다시 그리지 않는다 (WP-2622)', async () => {
+  const { user } = renderScreen(<UserListPage />, {
+    path: '/settings/users',
+    handlers: [...twoMembers(), http.get('/api/v1/admin/sso', () => HttpResponse.json(sso(false)))],
+  })
+  await screen.findByRole('link', { name: '같은값' })
+  // 첫 조회가 끝나 총 인원이 보일 때까지 기다린 뒤 센다
+  await screen.findByTestId('user-list-total')
+  avatarRenders.mockClear()
+
+  await user.click(screen.getByRole('button', { name: '구성원 추가' }))
+  await screen.findByTestId('add-member-submit')
+
+  expect(avatarRenders).not.toHaveBeenCalled()
 })
 
 test('구성원 이름이 상세 링크이고 행에는 tabindex·aria-label 이 없다 (WP-2529)', async () => {

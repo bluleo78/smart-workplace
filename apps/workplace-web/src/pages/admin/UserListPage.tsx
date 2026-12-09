@@ -27,11 +27,27 @@ import {
 } from '../../components/ui/table';
 import { useInfiniteMembers } from '../../hooks/queries/useMembers';
 
+/**
+ * 「구성원 추가」 단추와 다이얼로그 — 열림 상태를 이 컴포넌트가 들고 있다.
+ * 상태를 페이지(UserListPage)가 들면 단추를 누를 때마다 목록 전체(행마다 UserAvatar)가 다시 그려져
+ * 행 수에 비례해 클릭이 느려진다(WP-2622). 상태를 여기에 두어 클릭이 목록 행을 건드리지 않게 한다.
+ */
+function AddMemberAction() {
+  const [open, setOpen] = useState(false);
+  return (
+    <>
+      <Button data-testid="add-member-button" onClick={() => setOpen(true)}>
+        구성원 추가
+      </Button>
+      <AddMemberDialog open={open} onOpenChange={setOpen} />
+    </>
+  );
+}
+
 export default function UserListPage() {
   const navigate = useNavigate();
   const [search, setSearch] = useState('');
   const debouncedSearch = useDebounceValue(search, 300);
-  const [addOpen, setAddOpen] = useState(false);
 
   // #833: 계정 관리 API(/users, ADMIN 전용) 대신 구성원 디렉터리(/members)를 읽는다.
   // 이 화면이 답하는 질문은 "우리 워크스페이스에 누가 있는가"이고, 계정 생성·역할변경 같은 관리
@@ -60,11 +76,7 @@ export default function UserListPage() {
   return (
     <SettingsPage
       title="구성원"
-      actions={
-        <Button data-testid="add-member-button" onClick={() => setAddOpen(true)}>
-          구성원 추가
-        </Button>
-      }
+      actions={<AddMemberAction />}
     >
       <ResultStatus conditionKey={resultKey} ready={resultReady} text={resultText} testId="user-list-result-status" />
       <div className="flex items-center gap-4">
@@ -151,8 +163,6 @@ export default function UserListPage() {
       </div>
 
       <LoadMoreFooter query={membersQuery} root={scrollRoot} data-testid="user-list-load-more" />
-
-      <AddMemberDialog open={addOpen} onOpenChange={setAddOpen} />
     </SettingsPage>
   );
 }

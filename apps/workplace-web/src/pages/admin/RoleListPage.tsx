@@ -1,34 +1,21 @@
-import { zodResolver } from '@hookform/resolvers/zod';
-import { Plus, Trash2 } from 'lucide-react';
+import { Trash2 } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { useForm } from 'react-hook-form';
 import { Link, useNavigate } from 'react-router-dom';
 import { toast } from 'sonner';
 
 import { SettingsPage } from '@/components/layout/SettingsPage';
 import { LoadErrorState } from '@/components/LoadErrorState';
 import { DeleteConfirmDialog } from '@/components/ui/delete-confirm-dialog';
-import { FormField } from '@/components/ui/form-field';
 import { TableEmptyRow } from '@/components/ui/table-empty';
 import { TableSkeletonRows } from '@/components/ui/table-skeleton';
-import { useClearOnFormChange } from '@/hooks/useClearOnFormChange';
 import { useListFocusRescue } from '@/hooks/useListFocusRescue';
-import { extractApiError, handleApiError } from '@/lib/api-error';
+import { handleApiError } from '@/lib/api-error';
 import { ROW_ENTRY_LINK_CLASS } from '@/lib/rowEntryLink';
 import { iGa } from '@/lib/utils';
 
 import { rolesApi } from '../../api/roles';
 import { Badge } from '../../components/ui/badge';
 import { Button } from '../../components/ui/button';
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogHeader,
-  DialogTitle,
-  DialogTrigger,
-} from '../../components/ui/dialog';
-import { Input } from '../../components/ui/input';
 import {
   Table,
   TableBody,
@@ -37,9 +24,8 @@ import {
   TableHeader,
   TableRow,
 } from '../../components/ui/table';
-import type { CreateRoleFormData } from '../../lib/validations/role';
-import { createRoleSchema } from '../../lib/validations/role';
 import type { RoleResponse } from '../../types/role';
+import { CreateRoleDialog } from './CreateRoleDialog';
 
 /** 목록 조회 실패 토스트 id — 실패가 겹쳐도 하나만 띄우고, 성공하면 같은 id 로 닫는다(WP-2573) */
 const ROLE_LIST_LOAD_ERROR_TOAST_ID = 'role-list-load-error';
@@ -70,19 +56,6 @@ export default function RoleListPage() {
     [],
   );
   const bodyRef = useListFocusRescue(roles, focusFirstEntry, ROLE_ROW_SELECTOR, rowNameLink);
-  const [dialogOpen, setDialogOpen] = useState(false);
-  const [createError, setCreateError] = useState('');
-
-  const form = useForm<CreateRoleFormData>({
-    resolver: zodResolver(createRoleSchema),
-    defaultValues: {
-      name: '',
-      description: '',
-    },
-  });
-  // 입력이 바뀌면 옛 서버 오류(「이미 존재하는 역할 이름입니다」 등)를 지운다 — 클라이언트 검증이 막아 제출 함수가 불리지 않아도
-  // 지금 입력과 모순된 문구가 남지 않게(WP-1558).
-  useClearOnFormChange(form, () => setCreateError(''));
 
   const fetchRoles = useCallback(async () => {
     const seq = ++fetchSeqRef.current;
@@ -109,37 +82,18 @@ export default function RoleListPage() {
     fetchRoles();
   }, [fetchRoles]);
 
-  // dialog가 열릴 때 폼 상태 및 에러 초기화 — 닫혀있는 동안 react-hook-form 상태가 유지되므로 재열기 시 reset 필요.
-  useEffect(() => {
-    if (!dialogOpen) return;
-    form.reset();
-    setCreateError('');
-  }, [dialogOpen, form]);
-
-  const onCreateSubmit = async (data: CreateRoleFormData) => {
-    try {
-      setCreateError('');
-      const { data: created } = await rolesApi.createRole({
-        name: data.name,
-        description: data.description || undefined,
-      });
-      // 만든 역할을 곧바로 목록에 더한다 — 느린 망에서 다시 불러오기가 끝날 때까지 새 역할이 안 보이면
-      // 실패로 오인해 다시 만들다 이름 중복 오류가 난다(WP-2577 리뷰 후속). 다시 불러온 목록이 오면 그것으로 바뀐다.
-      // 보이는 목록이 있을 때만 더한다 — 첫 조회 중(스켈레톤)·첫 조회 실패(표 안 오류 안내)에 더하면 새 역할 하나만 있는
-      // 목록이 전체처럼 보이고 오류 안내가 사라진다(시스템 역할이 늘 있어 성공한 목록은 비지 않는다).
-      // 끝에 붙인다 — 서버 목록이 id 오름차순(RoleRepository)이라 새 역할은 다시 불러와도 맨 끝이다.
-      if (created?.id != null) {
-        setRoles((prev) =>
-          prev.length === 0 || prev.some((r) => r.id === created.id) ? prev : [...prev, created],
-        );
-      }
-      toast.success('역할이 생성되었습니다.');
-      setDialogOpen(false);
-      form.reset();
-      fetchRoles();
-    } catch (error) {
-      setCreateError(extractApiError(error, '역할 생성에 실패했습니다.'));
+  // 만든 역할을 곧바로 목록에 더한다 — 느린 망에서 다시 불러오기가 끝날 때까지 새 역할이 안 보이면
+  // 실패로 오인해 다시 만들다 이름 중복 오류가 난다(WP-2577 리뷰 후속). 다시 불러온 목록이 오면 그것으로 바뀐다.
+  // 보이는 목록이 있을 때만 더한다 — 첫 조회 중(스켈레톤)·첫 조회 실패(표 안 오류 안내)에 더하면 새 역할 하나만 있는
+  // 목록이 전체처럼 보이고 오류 안내가 사라진다(시스템 역할이 늘 있어 성공한 목록은 비지 않는다).
+  // 끝에 붙인다 — 서버 목록이 id 오름차순(RoleRepository)이라 새 역할은 다시 불러와도 맨 끝이다.
+  const handleCreated = (created: RoleResponse | undefined) => {
+    if (created?.id != null) {
+      setRoles((prev) =>
+        prev.length === 0 || prev.some((r) => r.id === created.id) ? prev : [...prev, created],
+      );
     }
+    fetchRoles();
   };
 
   const handleDelete = async (role: RoleResponse) => {
@@ -157,51 +111,7 @@ export default function RoleListPage() {
   return (
     <SettingsPage
       title="역할"
-      actions={
-        <Dialog open={dialogOpen} onOpenChange={setDialogOpen}>
-          <DialogTrigger asChild>
-            <Button ref={createButtonRef}>
-              <Plus className="h-4 w-4" />
-              역할 추가
-            </Button>
-          </DialogTrigger>
-          <DialogContent>
-            <DialogHeader>
-              <DialogTitle>새 역할 생성</DialogTitle>
-              <DialogDescription className="sr-only">새로운 사용자 역할을 생성합니다.</DialogDescription>
-            </DialogHeader>
-            {/* 제출 때 handleSubmit 을 감싸 부른다 — 렌더 중에 넘기면 조회 순번 ref 를 읽는 fetchRoles 까지 렌더 접근으로 본다(react-hooks/refs) */}
-            <form onSubmit={(e) => form.handleSubmit(onCreateSubmit)(e)} className="space-y-4">
-              <FormField
-                label="역할 이름"
-                htmlFor="role-name"
-                error={form.formState.errors.name?.message}
-              >
-                <Input
-                  id="role-name"
-                  {...form.register('name')}
-                />
-              </FormField>
-              <FormField
-                label="설명 (선택)"
-                htmlFor="role-description"
-                error={form.formState.errors.description?.message}
-              >
-                <Input
-                  id="role-description"
-                  {...form.register('description')}
-                />
-              </FormField>
-              {createError && (
-                <p role="alert" className="text-sm text-destructive">{createError}</p>
-              )}
-              <Button type="submit" className="w-full" disabled={form.formState.isSubmitting}>
-                {form.formState.isSubmitting ? '생성 중...' : '생성'}
-              </Button>
-            </form>
-          </DialogContent>
-        </Dialog>
-      }
+      actions={<CreateRoleDialog triggerRef={createButtonRef} onCreated={handleCreated} />}
     >
       <div className="rounded-md border">
         {/* 보이는 목록을 둔 채 다시 불러오는 동안은 표를 aria-busy 로 표시한다 — 스켈레톤을 그리지 않으니 진행 중임을 보조 기술에 알린다(WP-2577 리뷰 후속) */}
