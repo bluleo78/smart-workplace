@@ -129,6 +129,13 @@ test('보기 전용(VIEWER)에게는 편집·다시 올리기가 없고 소스(�
   expect(screen.getByTestId('wiki-html-title').tagName).toBe('P')
 })
 
+test('편집 중 HTML 문서의 제목 입력란은 「페이지 제목」이라는 접근 이름을 갖는다', async () => {
+  const { user } = open()
+  await user.click(await screen.findByTestId('wiki-html-mode-edit'))
+  await screen.findByTestId('wiki-html-visual-frame')
+  expect(screen.getByRole('textbox', { name: '페이지 제목' })).toHaveValue('분기 대시보드')
+})
+
 test('편집 → 고쳐 저장하면 잠금을 얻고, 고치기 시작한 version 으로 {html, version} 을 PUT 하고 보기로 돌아와 새 원본을 그린다', async () => {
   const saves: unknown[] = []
   let current = wikiHtmlPageDetail({ id: PAGE_ID, version: 3 })

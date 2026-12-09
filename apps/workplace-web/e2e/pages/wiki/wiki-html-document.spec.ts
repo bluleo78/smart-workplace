@@ -176,6 +176,7 @@ test('「편집」에서 글자를 눌러 고치고, 서식 도구로 굵게·�
   // 스크립트를 켠 채 편집한다(WP-1290) — 스크립트가 그린 런타임 DOM 이 원본에 섞이지 않는지 본다(멈춘 채 편집은 우리 스크립트만 — 블록 E2E 가 본다).
   await turnOnNoteScripts(page)
   await page.getByTestId('wiki-html-mode-edit').click()
+  await expect(page.getByTestId('wiki-html-title')).toHaveAccessibleName('페이지 제목')
   const frame = page.frameLocator('[data-testid="wiki-html-visual-frame"]')
   await expect(frame.locator('#rt')).toHaveText('스크립트가 그림')
   const boxes = frame.locator('[data-wp-html-edit-layer] > div')

@@ -229,6 +229,7 @@ test.describe('노트 동시 편집', { tag: '@platform' }, () => {
     await mockWikiPageEditor(a, { spaceId: SPACE_ID, pageId: 13, title: '노트', body: '본문', role: 'VIEWER' })
     await openWikiEditor(a, { spaceId: SPACE_ID, pageId: 13, readOnly: true })
     await expect(syncStatus(a)).toHaveText('읽기 전용')
+    await expect(a.getByRole('textbox', { name: '페이지 제목' })).toHaveAccessibleName('페이지 제목')
     const editor = a.locator('.ProseMirror')
     await editor.getByText('본문').click()
     await a.keyboard.type('입력 시도')
