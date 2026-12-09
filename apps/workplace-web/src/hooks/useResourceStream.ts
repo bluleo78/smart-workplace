@@ -19,8 +19,6 @@ export function handleResourceEvent(qc: QueryClient, data: unknown) {
   if (p.resource === 'contact') {
     // 요청을 보낸 탭은 HTTP 성공 콜백이 조회한다 — 동일 변경의 SSE 반향을 건너뛴다.
     if (p.favorite && p.favoriteOriginId === getContactFavoriteOriginId()) return;
-    // 첫 목록·상세 GET 이 진행 중이면 배치 무효화가 그 응답을 재사용할 수 있어 먼저 취소한다 — 뒤의 배치가 active 쿼리를 새로 받는다.
-    void qc.cancelQueries({ queryKey: ['contacts'] });
   }
   let b = batchers.get(qc);
   if (!b) {

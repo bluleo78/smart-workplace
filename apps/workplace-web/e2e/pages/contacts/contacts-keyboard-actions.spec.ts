@@ -104,6 +104,7 @@ test('연락처 목록 — ☆ 는 키보드 초점을 받으면 보이고 Enter
   await page.keyboard.press('Enter')
   await posts.waitFor()
   expect(posts.lastBody()).toMatchObject({ targetType: 'EXTERNAL', targetId: 100 })
+  await expect(fav).toBeFocused()
 })
 
 // WP-1085 — 저장 중 「저장」을 disabled 로 끄면 초점이 body 로 빠져, 이어 뜬 중복 경고를 닫거나 강행 저장이 실패한 뒤 돌아올 곳이 없었다.

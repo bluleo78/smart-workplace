@@ -127,8 +127,10 @@ export function ContactDetailPanel({
             data-testid="contact-detail-fav"
             aria-label={m.isFavorite ? '즐겨찾기 해제' : '즐겨찾기 추가'}
             aria-pressed={m.isFavorite}
-            disabled={favoritePending}
-            onClick={() => toggle.mutate({ targetType: selected.type, targetId: selected.id, isFavorite: m.isFavorite })}
+            aria-disabled={favoritePending}
+            onClick={() => {
+              if (!favoritePending) toggle.mutate({ targetType: selected.type, targetId: selected.id, isFavorite: m.isFavorite })
+            }}
             className="rounded p-1 hover:bg-accent"
           >
             <Star className={cn('h-5 w-5', m.isFavorite && 'fill-yellow-400 text-yellow-400')} />
@@ -160,8 +162,10 @@ export function ContactDetailPanel({
               data-testid="contact-detail-fav"
               aria-label={e.isFavorite ? '즐겨찾기 해제' : '즐겨찾기 추가'}
               aria-pressed={e.isFavorite}
-              disabled={favoritePending}
-              onClick={() => toggle.mutate({ targetType: selected.type, targetId: selected.id, isFavorite: e.isFavorite })}
+              aria-disabled={favoritePending}
+              onClick={() => {
+                if (!favoritePending) toggle.mutate({ targetType: selected.type, targetId: selected.id, isFavorite: e.isFavorite })
+              }}
               className="rounded p-1 hover:bg-accent"
             >
               <Star className={cn('h-5 w-5', e.isFavorite && 'fill-yellow-400 text-yellow-400')} />

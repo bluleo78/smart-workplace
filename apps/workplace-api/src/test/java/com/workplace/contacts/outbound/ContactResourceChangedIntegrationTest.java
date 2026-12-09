@@ -148,4 +148,25 @@ class ContactResourceChangedIntegrationTest extends ExternalClientMockedTestBase
         .containsEntry("favoriteOriginId", "tab-123")
         .containsEntry("ids", List.of(id));
   }
+
+  @Test
+  @DisplayName("멤버 즐겨찾기 이벤트는 사용자 ID를 연락처 ID 목록에 섞지 않는다")
+  void memberFavorite_doesNotPublishUserIdAsContactId() {
+    clearInvocations(registry);
+    service.addFavorite(colleague, new FavoriteRequest("MEMBER", owner, "tab-456"));
+    var event =
+        ResourceChangedCapture.capture(
+            registry,
+            payload ->
+                "contact".equals(payload.get("resource"))
+                    && "updated".equals(payload.get("op"))
+                    && Boolean.TRUE.equals(payload.get("favorite")),
+            "member favorite updated");
+    assertThat(event.recipients()).containsExactly(colleague);
+    assertThat(event.payload())
+        .containsEntry("favoriteTargetType", "MEMBER")
+        .containsEntry("favoriteTargetId", owner)
+        .containsEntry("favoriteOriginId", "tab-456")
+        .containsEntry("ids", List.of());
+  }
 }

@@ -34,10 +34,9 @@ export function useToggleFavorite() {
       isFavorite
         ? contactsApi.removeFavorite({ targetType, targetId, originId: getContactFavoriteOriginId() }).then((r) => r.data)
         : contactsApi.addFavorite({ targetType, targetId, originId: getContactFavoriteOriginId() }).then((r) => r.data),
-    onSuccess: async () => {
+    onSuccess: () => {
       // SSE 의 자기 이벤트는 작성 탭에서 건너뛰므로 이 성공 경로가 active 연락처 조회를 한 번 맡는다.
-      await qc.cancelQueries({ queryKey: contactKeys.all })
-      await qc.invalidateQueries({ queryKey: contactKeys.all, refetchType: 'active' })
+      void qc.invalidateQueries({ queryKey: contactKeys.all, refetchType: 'active' })
     },
     onError: (e) => {
       // 실패 응답이 모호할 수 있어 연결 상태와 무관하게 서버 상태를 확인한다.

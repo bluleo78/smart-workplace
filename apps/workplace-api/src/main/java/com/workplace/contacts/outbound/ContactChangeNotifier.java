@@ -57,7 +57,7 @@ public class ContactChangeNotifier {
             op,
             UserAudienceResolver.SCOPE,
             callerId,
-            List.of(targetId),
+            "EXTERNAL".equals(targetType) ? List.of(targetId) : List.of(),
             attrs,
             callerId));
   }

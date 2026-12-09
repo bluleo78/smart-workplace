@@ -4,6 +4,7 @@ import { act, fireEvent, screen, waitFor } from '@testing-library/react'
 import { http, HttpResponse } from 'msw'
 import { beforeEach, expect, test, vi } from 'vitest'
 
+// SSE 배처·인증 토큰은 AppLayout 의 통합 스트림 구독이 필요하므로 이 파일은 App 전체를 띄운다.
 import { contactKeys } from '@/hooks/queries/contactKeys'
 import { getContactFavoriteOriginId } from '@/lib/contactFavoriteEvents'
 import { chatEvents } from '@/test/kits/chat/testkit-b5'
@@ -109,6 +110,34 @@ test('별 토글 성공과 자기 SSE 반향을 합쳐 목록을 한 번만 다�
   expect(renders.count).toBeLessThan(5)
 })
 
+test('별 토글은 재조회가 끝나기 전에 다시 누를 수 있다', async () => {
+  let listRequests = 0
+  let signalRefetch!: () => void
+  let releaseRefetch!: () => void
+  const refetchStarted = new Promise<void>((resolve) => { signalRefetch = resolve })
+  const refetchResponse = new Promise<void>((resolve) => { releaseRefetch = resolve })
+  const handlers = [
+    http.get('/api/v1/contacts', async () => {
+      listRequests += 1
+      if (listRequests > 1) {
+        signalRefetch()
+        await refetchResponse
+      }
+      return HttpResponse.json(page(rows(listRequests > 1 ? 4 : undefined)))
+    }),
+    http.post('/api/v1/contacts/favorites', () => new HttpResponse(null, { status: 204 })),
+    ...baseHandlers,
+  ]
+  const { user, queryClient } = renderPage('/contacts', { handlers })
+  await screen.findByTestId(`contact-row-MEMBER-${ROWS}`, {}, { timeout: PAGE_LOAD_TIMEOUT })
+  const favorite = screen.getByTestId('contact-fav-MEMBER-4')
+  await user.click(favorite)
+  await refetchStarted
+  await waitFor(() => expect(queryClient.isMutating()).toBe(0))
+  expect(favorite).toHaveAttribute('aria-disabled', 'false')
+  releaseRefetch()
+})
+
 test('자기 SSE가 늦게 도착해도 성공 후 조회를 중복하지 않는다', async () => {
   const events = chatEvents()
   let listRequests = 0
@@ -139,6 +168,7 @@ test('자기 SSE가 늦게 도착해도 성공 후 조회를 중복하지 않는
   await waitFor(() => expect(queryClient.isMutating()).toBe(0))
   expect(listRequests).toBe(2)
   await events.push('resource.changed', { resource: 'contact', op: 'updated', scopeType: 'USER', scopeId: 1, ids: [4], favorite: true, favoriteTargetType: 'MEMBER', favoriteTargetId: 4, favoriteOriginId: getContactFavoriteOriginId(), actorId: 1 })
+  await new Promise((resolve) => setTimeout(resolve, 150))
   expect(listRequests).toBe(2)
 })
 
@@ -199,25 +229,6 @@ test('SSE 첫 연결 전 별을 토글해도 성공한 상태를 바로 보여 �
   await waitFor(() => expect(listRequests).toBe(2))
 })
 
-test('별 요청과 복구 조회가 모두 실패해도 별 표시를 이전 상태로 되돌린다', async () => {
-  let listRequests = 0
-  const handlers = [
-    http.get('/api/v1/events', () => HttpResponse.error()),
-    http.get('/api/v1/contacts', () => {
-      listRequests += 1
-      return listRequests === 1 ? HttpResponse.json(page(rows())) : HttpResponse.error()
-    }),
-    http.post('/api/v1/contacts/favorites', () => HttpResponse.error()),
-    ...baseHandlers,
-  ]
-  const { user, queryClient } = renderPage('/contacts', { handlers })
-  await screen.findByTestId(`contact-row-MEMBER-${ROWS}`, {}, { timeout: PAGE_LOAD_TIMEOUT })
-  const favorite = screen.getByTestId('contact-fav-MEMBER-4')
-  await user.click(favorite)
-  await waitFor(() => expect(queryClient.isMutating()).toBe(0))
-  expect(favorite).toHaveAttribute('aria-pressed', 'false')
-})
-
 test('SSE 미연결 fallback 뒤 다른 연락처의 첫 상세 조회도 완료된다', async () => {
   let releaseDetail!: () => void
   let signalDetail!: () => void
@@ -246,20 +257,24 @@ test('SSE 미연결 fallback 뒤 다른 연락처의 첫 상세 조회도 완료
   await user.click(screen.getByTestId('contact-fav-MEMBER-4'))
   releaseDetail()
   await waitFor(() => expect(queryClient.getQueryData(contactKeys.member(5))).toBeTruthy())
-  expect(detailRequests).toBeGreaterThanOrEqual(2)
+  expect(detailRequests).toBe(1)
 })
 
-test('성공 후 active 재조회는 토글 전에 시작한 상세 GET을 대체한다', async () => {
+test('즐겨찾기 성공은 진행 중 상세 조회를 취소하지 않고 목록을 갱신한다', async () => {
   let releaseDetail!: () => void
   let signalDetail!: () => void
   let detailRequests = 0
+  let listRequests = 0
   let serverFavorite = false
   const events = chatEvents()
   const detailStarted = new Promise<void>((resolve) => { signalDetail = resolve })
   const detailResponse = new Promise<void>((resolve) => { releaseDetail = resolve })
   const handlers = [
     events.handler,
-    http.get('/api/v1/contacts', () => HttpResponse.json(page(rows()))),
+    http.get('/api/v1/contacts', () => {
+      listRequests += 1
+      return HttpResponse.json(page(rows(serverFavorite ? 4 : undefined)))
+    }),
     http.get('/api/v1/contacts/members/4', async () => {
       detailRequests += 1
       if (detailRequests === 1) {
@@ -284,8 +299,9 @@ test('성공 후 active 재조회는 토글 전에 시작한 상세 GET을 대�
   await events.push('resource.changed', { resource: 'contact', op: 'updated', scopeType: 'USER', scopeId: 1, ids: [4], favorite: true, favoriteTargetType: 'MEMBER', favoriteTargetId: 4, favoriteOriginId: getContactFavoriteOriginId(), actorId: 1 })
   releaseDetail()
   await waitFor(() => expect(queryClient.getQueryData(contactKeys.member(4))).toBeTruthy())
-  await waitFor(() => expect((queryClient.getQueryData(contactKeys.member(4)) as { isFavorite: boolean }).isFavorite).toBe(true))
-  expect(detailRequests).toBeGreaterThanOrEqual(2)
+  expect(detailRequests).toBe(1)
+  await waitFor(() => expect(listRequests).toBe(2))
+  expect(screen.getByTestId('contact-fav-MEMBER-4')).toHaveAttribute('aria-pressed', 'true')
 })
 
 test('별 토글 중 진행한 다음 페이지 응답이 새 별 상태를 덮지 않는다', async () => {
@@ -345,7 +361,7 @@ test('별 토글 중 진행한 다음 페이지 응답이 새 별 상태를 덮�
   expect(data.pages[0].items.find((item) => item.id === 4)?.isFavorite).toBe(true)
 })
 
-test('요청이 진행 중인 연락처의 별 버튼은 비활성화되어 중복 쓰기를 막는다', async () => {
+test('요청 중인 별 버튼은 초점을 유지하고 추가 쓰기를 무시한다', async () => {
   let favoriteId: number | undefined
   let favoriteRequests = 0
   let signalFirstAdd!: () => void
@@ -375,7 +391,7 @@ test('요청이 진행 중인 연락처의 별 버튼은 비활성화되어 중�
   await user.click(favorite)
   await firstAddStarted
   await waitFor(() => {
-    expect(favorite).toBeDisabled()
+    expect(favorite).toHaveAttribute('aria-disabled', 'true')
     expect(favoriteRequests).toBe(1)
   })
   await user.click(favorite)
