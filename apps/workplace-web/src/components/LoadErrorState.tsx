@@ -196,7 +196,7 @@ export function LoadErrorState({
           }
           // 자리표시가 모두 떼어졌는데(불러오기 끝) 새로 더해진 조작 요소가 없다 — 불러온 내용이 글자뿐인 경우다.
           // 10초를 기다리지 않고 안내 자리 뒤 요소(바닥 링크 등)부터 위치 기준으로 고른다.
-          if (placeholders.every((el) => !el.isConnected)) {
+          if (placeholders.length > 0 && placeholders.every((el) => !el.isConnected)) {
             choose(true)?.focus()
             stop()
             return true
@@ -240,9 +240,14 @@ export function LoadErrorState({
         // 단 자리표시가 더해지지 않았으면(내용이 이미 있는 채 안내만 사라짐) 기다릴 것이 없다 — 그대로 고른다.
         // 자리표시 = 떼기 전에 없던, 안내 자리 뒤의 요소(앞쪽 머리말이 다시 그려진 것은 세지 않는다).
         const placeholders = Array.from(area.querySelectorAll('*')).filter((el) => !existing?.has(el) && inSlotAfter(el))
+        // 자리표시가 없으면(불러오는 동안 아무것도 안 그리거나, 내용이 이미 있는 채 안내만 사라짐) 안내 자리 뒤 요소가 있을 때만 곧바로 고른다.
+        // 없다고 머리말 단추로 내려가면 다시 실패해 새 안내가 떠도 거기 남으므로 새 요소가 생길 때까지 기다린다(WP-2587 수정 요청).
         if (placeholders.length === 0) {
-          choose(true)?.focus()
-          return
+          const target = choose(false)
+          if (target) {
+            target.focus()
+            return
+          }
         }
         waitAndFocus(placeholders)
       })

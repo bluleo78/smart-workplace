@@ -205,7 +205,7 @@ describe('LoadErrorState', () => {
     pick,
     headerKey = 'h',
   }: {
-    phase: 'failed' | 'pending' | 'failed2' | 'loaded' | 'text'
+    phase: 'failed' | 'pending' | 'empty' | 'failed2' | 'loaded' | 'text'
     footer?: boolean
     pick?: () => HTMLElement | null
     /** 바꾸면 머리말 단추가 새 DOM 으로 다시 그려진다(앞쪽 요소가 다시 만들어지는 경우) */
@@ -218,6 +218,7 @@ describe('LoadErrorState', () => {
           <button type="button" key={headerKey}>머리말</button>
           {phase === 'failed' && <LoadErrorState variant="inline" title="실패" onRetry={() => {}} retrying={false} testId="err" focusAfterRetry={pick} />}
           {phase === 'pending' && <div data-testid="skeleton" />}
+          {/* empty: 불러오는 동안 아무것도 그리지 않는 호출처({isError && !isFetching && <Err/>}) */}
           {phase === 'failed2' && <LoadErrorState variant="inline" title="또 실패" onRetry={() => {}} retrying={false} testId="err" />}
           {phase === 'loaded' && <button type="button">첫 항목</button>}
           {phase === 'text' && <p>조작 요소 없는 글자 행</p>}
@@ -280,6 +281,31 @@ describe('LoadErrorState', () => {
     expect(document.activeElement).toBe(document.body)
     rerender(<PendingHarness phase="text" footer />)
     await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('link', { name: '바닥 링크' })), { timeout: 2000 })
+  })
+
+  // 팀장 수정 요청: 불러오는 동안 아무것도 그리지 않으면(자리표시 없음) 자리 뒤 요소도 없어 머리말로 바로 내려가면 안 된다.
+  it('불러오는 동안 아무것도 그리지 않아도 머리말로 옮기지 않고, 다시 실패해 새 안내가 뜨면 그 다시 시도로 옮긴다(WP-2587 수정 요청)', async () => {
+    const view = render(<PendingHarness phase="failed" />)
+    const retry = screen.getByRole('button', { name: '다시 시도' })
+    retry.focus()
+    fireEvent.click(retry)
+    view.rerender(<PendingHarness phase="empty" />)
+    await twoFrames()
+    expect(document.activeElement).toBe(document.body)
+    view.rerender(<PendingHarness phase="failed2" />)
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('button', { name: '다시 시도' })))
+  })
+
+  it('불러오는 동안 아무것도 그리지 않다가 내용이 그려지면 안내 자리 뒤 첫 조작 요소(첫 항목)로 옮긴다(WP-2587 수정 요청)', async () => {
+    const view = render(<PendingHarness phase="failed" />)
+    const retry = screen.getByRole('button', { name: '다시 시도' })
+    retry.focus()
+    fireEvent.click(retry)
+    view.rerender(<PendingHarness phase="empty" />)
+    await twoFrames()
+    expect(document.activeElement).toBe(document.body)
+    view.rerender(<PendingHarness phase="loaded" />)
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('button', { name: '첫 항목' })))
   })
 
   it('낡은 focusAfterRetry 가 이미 있던 요소를 돌려줘도 고르지 않고 기다린다(WP-2587 리뷰 후속)', async () => {
