@@ -23,6 +23,13 @@ public class MailChangeNotifier {
 
   public static final String RESOURCE_MAIL_ACCOUNT = "mail-account";
 
+  /**
+   * WP-2617 후속: 메일 변경 이벤트 attrs 의 change 값 — 「모두 읽음」이 낸 계정 단위 변경임을 뜻한다. 이동·휴지통·비우기도 같은 (계정 단위,
+   * messageId 없음, 행위자 있음) 형태로 나가 payload 만으로는 구분이 안 되므로, 웹이 자기 모두 읽음의 반향만 알아보고 안 읽은 수 재조회를 거를 수 있게
+   * 종류를 싣는다. 웹의 실시간 규칙이 이 글자를 그대로 비교하므로 바꾸면 웹과 함께 고쳐야 한다.
+   */
+  public static final String CHANGE_READ_ALL = "read-all";
+
   private final ApplicationEventPublisher publisher;
 
   /**
@@ -30,9 +37,21 @@ public class MailChangeNotifier {
    * 발화(동기화). Map.of 는 null 값을 거부하므로 HashMap 으로 attrs 를 조립한다.
    */
   public void mailChanged(long ownerId, long accountId, Long messageId, Long actorId) {
+    publishMail(ownerId, accountId, messageId, actorId, null);
+  }
+
+  /** 「모두 읽음」이 바꾼 계정 단위 변경(messageId 없음) — mailChanged 와 같은 이벤트에 change="read-all" 을 더 싣는다. */
+  public void mailReadAllChanged(long ownerId, long accountId, Long actorId) {
+    publishMail(ownerId, accountId, null, actorId, CHANGE_READ_ALL);
+  }
+
+  /** 메일 이벤트 발행 공통부 — change 가 null 이면 싣지 않는다(HashMap: Map.of 는 null 값을 거부). */
+  private void publishMail(
+      long ownerId, long accountId, Long messageId, Long actorId, String change) {
     Map<String, Object> attrs = new HashMap<>();
     attrs.put("accountId", accountId);
     if (messageId != null) attrs.put("messageId", messageId);
+    if (change != null) attrs.put("change", change);
     publisher.publishEvent(
         ResourceChangedEvent.of(
             RESOURCE_MAIL,

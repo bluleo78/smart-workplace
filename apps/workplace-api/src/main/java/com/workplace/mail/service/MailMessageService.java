@@ -508,7 +508,8 @@ public class MailMessageService {
                           accountId, req.category(), req.needsReply(), req.query(), asOf);
               folderRepo.adjustServerUnread(changed, -1);
               if (!changed.isEmpty()) {
-                notifier.mailChanged(userId, accountId, null, userId);
+                // 이동·휴지통 등 다른 계정 단위 변경과 구분되게 종류(read-all)를 싣는다 — 웹이 자기 모두 읽음 반향만 거른다.
+                notifier.mailReadAllChanged(userId, accountId, userId);
               }
               return changed;
             });

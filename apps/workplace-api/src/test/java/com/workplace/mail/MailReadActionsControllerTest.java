@@ -240,6 +240,8 @@ class MailReadActionsControllerTest extends ExternalClientMockedTestBase {
     assertThat(mailChanges().get(0).attrs()).containsEntry("accountId", box[1]);
     // WP-214: 상세 조회가 더는 읽음 처리하지 않으므로 messageId 를 실어도 된다 — 열린 상세가 새 상태로 다시 받는다
     assertThat(mailChanges().get(0).attrs()).containsEntry("messageId", id);
+    // 한 건 전환은 모두 읽음 종류(change)를 싣지 않는다
+    assertThat(mailChanges().get(0).attrs()).doesNotContainKey("change");
 
     // 이미 안 읽음 — 멱등이므로 추가 이벤트·알림 없음
     mvc.perform(post("/api/v1/mail/messages/{m}/unread", id).header("Authorization", token(box[0])))
@@ -268,6 +270,9 @@ class MailReadActionsControllerTest extends ExternalClientMockedTestBase {
     assertThat(seenEvents().get(0).messageIds()).containsExactlyInAnyOrder(a, b);
     assertThat(mailChanges()).hasSize(1);
     assertThat(mailChanges().get(0).attrs()).containsEntry("accountId", box[1]);
+    // WP-2617 후속: 계정 단위 반향에 모두 읽음 종류를 싣는다(이동·휴지통 반향과 구분) — 웹은 이 글자로 자기 모두 읽음의 반향만 알아본다
+    assertThat(mailChanges().get(0).attrs()).containsEntry("change", "read-all");
+    assertThat(mailChanges().get(0).attrs()).doesNotContainKey("messageId");
 
     // 대상 0건 — 이벤트·알림 모두 추가 발행 없음
     mvc.perform(

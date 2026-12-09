@@ -85,9 +85,12 @@ describe('mailOwnReadEcho', () => {
 })
 
 // WP-2617 일괄·모두 읽음 — 겹친 전환은 참조 계수로, 계정 단위 반향(messageId 없음)은 계정 표지로 거른다.
-/** 모두 읽음의 계정 단위 반향 — messageId 없이 accountId·actorId 만 있다(서버 mailChanged(userId, accountId, null, userId)). */
-function accountEvent(accountId: number, actorId: number | null | undefined = 9) {
-  const p: ResourceChangedPayload = { resource: 'mail', op: 'updated', accountId, actorId }
+/**
+ * 모두 읽음의 계정 단위 반향 — messageId 없이 accountId·actorId 와 change="read-all" 이 있다(서버 mailReadAllChanged). 이동·휴지통의 계정 단위
+ * 반향은 change 가 없다(change 인자에 null).
+ */
+function accountEvent(accountId: number, actorId: number | null | undefined = 9, change: string | null = 'read-all') {
+  const p: ResourceChangedPayload = { resource: 'mail', op: 'updated', accountId, actorId, ...(change != null ? { change } : {}) }
   return { p, targets: invalidationTargets(p) }
 }
 
@@ -103,13 +106,29 @@ describe('mailOwnReadEcho 참조 계수·계정 표지 (WP-2617)', () => {
     expect(withoutOwnReadEchoCounts(p, targets, 5001)).toBe(targets)
   })
 
-  it('계정 단위 표지: messageId 없는 내 반향의 수 키만 거른다', () => {
+  it('계정 단위 표지: 내 모두 읽음 반향의 수 키와 목록 키를 거른다', () => {
     const { p, targets } = accountEvent(7)
     beginOwnMailMarkAll(7)
     const result = withoutOwnReadEchoCounts(p, targets)
     expect(result).not.toBe(targets)
-    expect(keysOf(result)).toEqual([['mail-messages', 7]])
+    // 목록(`['mail-messages', 7]`)도 뺀다 — 모두 읽음이 끝나며 직접 다시 받는다.
+    expect(keysOf(result)).toEqual([])
+    expect(keysOf(targets)).toContainEqual(['mail-messages', 7])
     expect(keysOf(targets).length).toBeGreaterThan(1)
+  })
+
+  it('계정 단위 표지가 있어도 change 가 없는(이동·휴지통 등) 계정 단위 반향은 거르지 않는다', () => {
+    beginOwnMailMarkAll(51)
+    const moved = accountEvent(51, 9, null)
+    expect(withoutOwnReadEchoCounts(moved.p, moved.targets)).toBe(moved.targets)
+    const other = accountEvent(51, 9, 'notify-mode')
+    expect(withoutOwnReadEchoCounts(other.p, other.targets)).toBe(other.targets)
+  })
+
+  it('메일 id 표지의 반향은 목록 키를 남긴다(수 키만 거른다)', () => {
+    const { p, targets } = mailEvent(52)
+    beginOwnMailRead(52)
+    expect(keysOf(withoutOwnReadEchoCounts(p, targets))).toContainEqual(['mail-messages', 5])
   })
 
   it('계정 단위 표지는 다른 계정·actorId 없음·messageId 있는 반향을 거르지 않는다', () => {

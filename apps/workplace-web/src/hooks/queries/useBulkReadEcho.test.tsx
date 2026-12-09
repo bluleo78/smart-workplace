@@ -14,7 +14,7 @@ import { server } from '@/test/msw/server'
 import type { MailUnreadCounts } from '@/types/mailMessage'
 
 import { handleResourceEvent } from '../useResourceStream'
-import { useBulkMarkRead, useMarkAllRead, useUnreadCounts, useUnreadSummary } from './useMailMessages'
+import { useBulkMarkRead, useMailMessages, useMarkAllRead, useUnreadCounts, useUnreadSummary } from './useMailMessages'
 
 const ACCOUNT = 5
 /** 배처 지연(기본 100ms)보다 넉넉히 — 반향이 만든 무효화가 재조회까지 닿을 시간. */
@@ -28,6 +28,9 @@ const counts: MailUnreadCounts = {
   byCategory: {} as MailUnreadCounts['byCategory'],
   needsReply: 0,
 }
+
+/** 메일 목록(`['mail-messages', 계정, …]`) GET 횟수 — 안 읽은 수 쪽 카운터(n)와 따로 센다(모두 읽음 때만 단언). */
+const list = { n: 0 }
 
 const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
 
@@ -48,6 +51,7 @@ function mockMail(
   const n = { counts: 0, summary: 0 }
   server.use(
     http.get('/api/v1/mail/accounts/:accountId/unread-counts', () => { n.counts += 1; return HttpResponse.json(counts) }),
+    http.get('/api/v1/mail/accounts/:accountId/messages', () => { list.n += 1; return HttpResponse.json([]) }),
     http.get('/api/v1/mail/unread-summary', () => { n.summary += 1; return HttpResponse.json({ workUnread: 2 }) }),
     http.post('/api/v1/mail/messages/:id/read', ({ params }) =>
       (readHandler ? readHandler(Number(params.id)) : new HttpResponse(null, { status: 204 }))),
@@ -67,6 +71,7 @@ async function setup(n: { counts: number; summary: number }, account = ACCOUNT) 
     ({ allAccount }: { allAccount: number }) => ({
       counts: useUnreadCounts(account),
       summary: useUnreadSummary(true),
+      list: useMailMessages(account, 'INBOX', ''),
       bulk: useBulkMarkRead(),
       all: useMarkAllRead(allAccount),
     }),
@@ -75,15 +80,33 @@ async function setup(n: { counts: number; summary: number }, account = ACCOUNT) 
   await waitFor(() => {
     expect(hook.result.current.counts.data).toBeDefined()
     expect(hook.result.current.summary.data).toBeDefined()
+    expect(hook.result.current.list.isSuccess).toBe(true)
   })
   n.counts = 0
   n.summary = 0
+  list.n = 0
   return { qc, ...hook }
 }
 
-/** 서버 반향 — 일괄 읽음은 메일 id 가 있고, 모두 읽음은 messageId 없이 계정만 있다. 행위자(actorId)는 내 변경이면 있고 시스템 변경이면 null. */
-const echo = (qc: QueryClient, messageId?: number, accountId = ACCOUNT, actorId: number | null = 7) =>
-  handleResourceEvent(qc, { resource: 'mail', op: 'updated', accountId, ...(messageId != null ? { messageId } : {}), actorId })
+/**
+ * 서버 반향 — 일괄 읽음은 메일 id 가 있고, 모두 읽음은 messageId 없이 계정만 있으며 change="read-all" 을 싣는다(이동·휴지통 같은 다른 계정 단위
+ * 변경은 change 가 없다). 행위자(actorId)는 내 변경이면 있고 시스템 변경이면 null.
+ */
+const echo = (
+  qc: QueryClient,
+  messageId?: number,
+  accountId = ACCOUNT,
+  actorId: number | null = 7,
+  change: string | null = messageId == null ? 'read-all' : null,
+) =>
+  handleResourceEvent(qc, {
+    resource: 'mail',
+    op: 'updated',
+    accountId,
+    ...(messageId != null ? { messageId } : {}),
+    ...(change != null ? { change } : {}),
+    actorId,
+  })
 
 beforeEach(() => vi.restoreAllMocks())
 afterEach(() => vi.restoreAllMocks())
@@ -141,9 +164,25 @@ describe('useMarkAllRead 반향 중복 조회 거르기 (WP-2617)', () => {
     result.current.all.mutate(ALL_BODY)
     await waitFor(() => expect(result.current.all.isSuccess).toBe(true))
     await waitFor(() => expect(n).toEqual({ counts: 1, summary: 1 }))
+    // 목록도 끝날 때 한 번 직접 다시 받는다(onSettled — 시작 계정 기준). 반향은 목록 키도 걸러 두 번째 조회가 없다.
+    await waitFor(() => expect(list.n).toBe(1))
     echo(qc, undefined, 21)
     await wait(BATCH_WAIT_MS)
     expect(n).toEqual({ counts: 1, summary: 1 })
+    expect(list.n).toBe(1)
+  })
+
+  it('change 가 없는 계정 단위 반향(이동·휴지통 등)은 모두 읽음 진행 중·직후에도 수 키·목록을 그대로 다시 받는다', async () => {
+    const n = mockMail()
+    const { qc, result } = await setup(n, 29)
+    result.current.all.mutate(ALL_BODY)
+    await waitFor(() => expect(result.current.all.isSuccess).toBe(true))
+    await waitFor(() => expect(n).toEqual({ counts: 1, summary: 1 }))
+    await waitFor(() => expect(list.n).toBe(1))
+    // 유예(3초) 안이지만 모두 읽음 종류가 아니라 걸러지지 않는다 — 다른 기기의 이동·삭제는 그대로 반영.
+    echo(qc, undefined, 29, 7, null)
+    await waitFor(() => expect(n).toEqual({ counts: 2, summary: 2 }))
+    await waitFor(() => expect(list.n).toBe(2))
   })
 
   it('응답보다 반향이 먼저 와도 한 번씩만 다시 받는다', async () => {
@@ -205,6 +244,8 @@ describe('useMarkAllRead 반향 중복 조회 거르기 (WP-2617)', () => {
     await wait(BATCH_WAIT_MS)
     const before = { ...n }
     // 원래 계정(25)의 표지가 마감됐다면 유예(3초)가 지난 뒤의 다른 기기 반향은 수 키를 다시 받는다.
+    // 목록 무효화도 시작 계정(25) 기준이다 — 새 옵션(클로저)의 계정(28)이면 화면의 25 목록은 다시 받지 않는다.
+    expect(list.n).toBe(1)
     const real = Date.now()
     vi.spyOn(Date, 'now').mockReturnValue(real + 3100)
     echo(qc, undefined, 25)

@@ -12,6 +12,14 @@ import type { InvalidationTarget, ResourceChangedPayload } from './resourceInval
 const UNREAD_COUNTS_ROOT = mailMessageKeys.unreadCountsAll()[0];
 const UNREAD_SUMMARY_ROOT = mailMessageKeys.unreadSummary()[0];
 const SUMMARY_ROOT = mailMessageKeys.summary(0)[0];
+// 메일 목록 키 루트 — 모두 읽음 반향에서만 뺀다(모두 읽음이 끝나며 직접 다시 받으므로).
+const LIST_ROOT = mailMessageKeys.list(0, 'INBOX', '')[0];
+
+/**
+ * 서버가 「모두 읽음」 반향에 싣는 change 값(MailChangeNotifier.CHANGE_READ_ALL) — 이동·휴지통 비우기 같은 다른 계정 단위 변경도 messageId 없이
+ * 같은 모양으로 나가므로 이 글자로만 자기 모두 읽음의 반향을 알아본다(WP-2617 후속).
+ */
+const CHANGE_READ_ALL = 'read-all';
 
 /** 응답 뒤 반향이 늦게 와도 걸러 줄 시간(ms) — 마지막 진행 중 전환이 끝난 뒤에만 센다(응답 전에는 만료 없이 대기). */
 const ECHO_GRACE_MS = 3000;
@@ -95,9 +103,15 @@ function isMailCountTarget(t: InvalidationTarget): boolean {
   return root === UNREAD_COUNTS_ROOT || root === UNREAD_SUMMARY_ROOT || (root === SUMMARY_ROOT && t.exact === true);
 }
 
+/** 메일 목록 키 — 모두 읽음은 끝날 때(onSettled) 목록도 직접 다시 받아 반향이 또 받을 필요가 없다. */
+function isMailListTarget(t: InvalidationTarget): boolean {
+  return (t.queryKey as unknown[])[0] === LIST_ROOT;
+}
+
 /**
  * resource.changed 무효화 대상에서 내 읽음 전환의 반향이 겹치는 수 키를 뺀다. 메일 이벤트가 아니거나 내가 읽음 전환한 메일 id·
- * 모두 읽음한 계정이 아니면 그대로 돌려준다. 메일 id 가 있는 반향은 메일 키로, messageId 없이 accountId 만 있는 반향(모두 읽음)은 계정 키로 판정한다.
+ * 모두 읽음한 계정이 아니면 그대로 돌려준다. 메일 id 가 있는 반향은 메일 키로 판정하고 수 키만 뺀다. messageId 없이 accountId 만 있는 반향은
+ * 서버가 change="read-all" 을 실은 것(모두 읽음)만 계정 키로 판정해 수 키와 목록 키를 뺀다 — 이동·휴지통 같은 다른 계정 단위 변경은 거르지 않는다.
  */
 export function withoutOwnReadEchoCounts(
   p: ResourceChangedPayload,
@@ -107,7 +121,12 @@ export function withoutOwnReadEchoCounts(
   // 내 읽음 전환의 반향은 늘 행위자(actorId)가 있다 — MailAnalysisService 의 분류 같은 시스템 변경(actorId 없음)은 같은 messageId 로 와도
   // 분류별 안 읽은 수·회신 필요·홈 요약을 바꾸므로 거르지 않는다(걸러 버리면 주기 재조회까지 최대 60초 낡는다).
   if (p.resource !== 'mail' || p.actorId == null) return targets;
-  const key = p.messageId != null ? msgKey(p.messageId) : p.accountId != null ? acctKey(p.accountId) : null;
+  // 메일 id 가 있으면 메일 키, 없으면 모두 읽음 종류(change)의 계정 키만 — 그 밖의 계정 단위 변경(이동·휴지통 등)은 키가 없어 거르지 않는다.
+  const key =
+    p.messageId != null ? msgKey(p.messageId) : p.accountId != null && p.change === CHANGE_READ_ALL ? acctKey(p.accountId) : null;
   if (key === null || !isOwnEcho(key, now)) return targets;
-  return targets.filter((t) => !isMailCountTarget(t));
+  // 목록 키는 모두 읽음 반향에서만 뺀다 — 모두 읽음은 끝날 때(onSettled) 목록을 직접 다시 받는다. 일괄·한 건 읽음 경로의 목록은 반향이 다시 받는
+  // 것으로 둔다(범위 밖: 그 경로의 목록 중복 재조회).
+  const dropList = p.messageId == null;
+  return targets.filter((t) => !isMailCountTarget(t) && !(dropList && isMailListTarget(t)));
 }

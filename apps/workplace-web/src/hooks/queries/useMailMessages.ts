@@ -400,12 +400,16 @@ export function useMarkAllRead(accountId: number | undefined) {
     },
     // 수 키 직접 무효화는 성공·실패 모두 한다 — 서버가 모두 읽음을 커밋한 뒤 응답 유실·프록시 타임아웃 등으로 오류를 받으면 표지가 진행 중이라
     // 반향의 수 키 무효화는 걸러지고, 직접 다시 받는 것도 없으면 수가 주기 재조회(60초)까지 낡는다(일괄·한 건 읽음과 같다). 마감을 먼저 한다.
+    // 목록도 같은 자리에서 다시 받는다 — 서버 반향의 목록 무효화는 걸러지므로(한 번만 받게) 직접 받고, 시작한 계정(context)을 쓰므로 요청 중에
+    // 화면 계정이 바뀌어도 다른 계정을 무효화하지 않는다(WP-2617 후속). 실패해도 받는다 — 서버가 커밋한 뒤 응답만 잃었을 수 있고 그때 반향은 걸러진다.
     onSettled: (_data, _error, _vars, startedAccountId) => {
-      if (startedAccountId != null) endOwnMailMarkAll(startedAccountId);
+      if (startedAccountId != null) {
+        endOwnMailMarkAll(startedAccountId);
+        qc.invalidateQueries({ queryKey: ['mail-messages', startedAccountId] });
+      }
       invalidateMailCounts(qc);
     },
     onSuccess: (updated) => {
-      qc.invalidateQueries({ queryKey: ['mail-messages', accountId] });
       toast.success(`${updated}통 읽음 처리`);
     },
     onError: (e) => handleApiError(e, '모두 읽음 처리하지 못했어요'),
