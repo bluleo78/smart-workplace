@@ -49,6 +49,7 @@ import { useCalendars, useDefaultCalendarId } from '@/hooks/queries/useCalendars
 import { useCreateMeetingNote } from '@/hooks/queries/useCreateMeetingNote'
 import { useEventNote, useLinkEventNote, useUnlinkEventNote } from '@/hooks/queries/useEventNote'
 import { useAuth } from '@/hooks/useAuth'
+import { noOtherDialogCovers } from '@/hooks/useDialogFocusRestore'
 import { useMountAfterPaint } from '@/hooks/useMountAfterPaint'
 import { editOutlookGuard, hasWritableOutlook, INVITED_CALENDAR_LABEL, isOutlookCalendar, recurrenceCalendarSwitch, worksCalendarId } from '@/lib/calendar'
 // 폼 스키마·요청 조립·편집 가능 판정은 @/lib/calendarEventForm 의 순수 함수(WP-412)
@@ -125,6 +126,12 @@ interface EventDialogProps {
   onDelete?: () => void
   /** API 요청 진행 중 여부 — true 이면 저장 버튼 비활성화 + 로딩 텍스트 표시 (이슈 #130) */
   isPending?: boolean
+  /**
+   * 최종 닫힘 때 초점을 돌려줄 요소를 담은 ref (WP-2604) — 호출부가 「창을 연 요소」를 기억해 두었다가 읽어 준다.
+   * 삭제 확인·범위 선택을 거치면 호출부가 이 창을 숨겼다 다시 띄워(open=false→true) 열림 세션이 새로 시작되고,
+   * 그 세션의 복원 대상은 다시 열린 순간의 초점(body)이 되어 닫을 때 초점이 칩으로 돌아가지 못한다. 이 대상이 그것을 바로잡는다.
+   */
+  restoreFocusTo?: React.RefObject<HTMLElement | null>
 }
 
 // ────────────────────────────────────────────────────────────
@@ -140,6 +147,7 @@ export function EventDialog({
   onSubmit,
   onDelete,
   isPending = false,
+  restoreFocusTo,
 }: EventDialogProps) {
   const isEdit = !!event
   // 새 일정 창은 제목·저장 단추까지 먼저 그리고 그 아래 칸은 첫 페인트 뒤에 마운트한다(WP-2544) —
@@ -235,7 +243,31 @@ export function EventDialog({
 
   // WP-54: AI 사이드 패널과 공존하는 다이얼로그 props(side 모드면 non-modal + 페이지 영역 dim).
   // 폼은 한 단계 넓은 폭(form) — 기본 폭으로 덮이면 사이드 패널을 연 데스크톱에서 시작·종료가 한 줄에 안 들어갔다(WP-801).
-  const aiAware = useAiPanelAwareDialog({ open, size: showDetail ? 'default' : 'form' })
+  // 닫힘 자동 포커스 보정(WP-2604) — 공용 처리(세션 첫 열림 때 캡처한 요소로 복원)가 포커스를 이미 돌려 막지 않았다면(기본 동작이 안 막힘),
+  // 호출부가 기억해 둔 연 요소가 아직 화면에 있을 때 그리로 돌려준다. 안정 참조는 React Compiler 가 맡는다 —
+  // useCallback 으로 감싸면 ref.current 접근과 deps 가 달라 컴파일러가 이 컴포넌트 최적화를 건너뛴다(lint: preserve-manual-memoization).
+  // 닫히는 순간의 연 요소를 잡아 둔다 — Radix 는 닫힘 초점을 언마운트 뒤 늦게(퇴장 애니메이션 뒤) 부르는데, 그때엔 호출부가
+  // 최종 닫힘(주소에서 일정이 빠짐)을 보고 이미 기억을 비웠을 수 있다. 자식 효과가 부모 효과보다 먼저 돌아 비우기 전 값을 읽는다.
+  const closingTarget = useRef<HTMLElement | null>(null)
+  useEffect(() => {
+    if (!open) closingTarget.current = restoreFocusTo?.current ?? null
+  }, [open, restoreFocusTo])
+  const onCloseAutoFocus = (e: Event) => {
+    const el = closingTarget.current
+    // 아직 열린 채 내용만 바뀐 재마운트(AI 패널 모드 전환)는 닫힘이 아니다.
+    if (!el || open) return
+    // 삭제 확인·범위 선택이 위에 떠 있으면 창을 잠시 숨긴 것이지 최종 닫힘이 아니다 — 초점을 그 대화상자에서 빼지 않는다.
+    // (공용 복원이 쓰는 noOtherDialogCovers 와 같은 판정.) 잡아 둔 요소는 최종 닫힘에서 쓰도록 남긴다.
+    if (!noOtherDialogCovers(el)) return
+    // 최종 닫힘 — 한 번 쓰면 비운다.
+    closingTarget.current = null
+    if (e.defaultPrevented || !el.isConnected) return
+    // 마우스로 닫아도 스크롤이 튀지 않게 한다(공용 복원 focusNearest 와 같은 이유).
+    el.focus({ preventScroll: true })
+    // 초점을 받지 못했으면(숨은·막힌 칩) 기본 동작(공용 대체)에 맡긴다.
+    if (document.activeElement === el) e.preventDefault()
+  }
+  const aiAware = useAiPanelAwareDialog({ open, size: showDetail ? 'default' : 'form', handlers: { onCloseAutoFocus } })
   const form = useForm<FormValues>({
     resolver: zodResolver(eventFormSchema),
     defaultValues: {

@@ -7,7 +7,7 @@
 //   (규칙 자체는 lib/calendarEventForm.test·recurrence.test 가 지키고, 여기선 폼 입력 → 요청 연결을 본다)
 // 본문·사이드바는 calendarPage.test.tsx 가 본다. 상세가 오기 전 참석자 줄 자리 잡기(높이)는 calendar.spec.ts 의 E2E(@layout)가 지킨다.
 // 저장 요청·대화상자 전환까지 보려고 CalendarPage 를 renderScreen 으로 띄운다(calendarPageKit). 지금 = 2026-06-10 12:00 KST.
-import { act, fireEvent, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import type { UserEvent } from '@testing-library/user-event'
 import { http, HttpResponse } from 'msw'
 import { describe, expect, test } from 'vitest'
@@ -108,6 +108,114 @@ describe('일정 만들기·수정·삭제', () => {
     await waitFor(() => expect(screen.queryByTestId('calendar-confirm-delete-dialog')).not.toBeInTheDocument())
     expect(requests.deletes).toHaveLength(0)
     expect(screen.getAllByTestId('calendar-event-1').length).toBeGreaterThan(0)
+  })
+
+  // WP-2604 — 삭제 확인(또는 범위 선택)을 거치는 동안 일정 창이 숨었다 다시 열려 열림 세션이 새로 시작된다.
+  // 새 세션의 복원 대상은 다시 열린 순간의 초점(body)이라, 취소 후 창을 닫으면 초점이 칩으로 못 돌아갔다.
+  test('삭제 확인에서 취소한 뒤 Esc 로 닫으면 초점이 연 일정 칩으로 돌아간다 (WP-2604)', async () => {
+    const { user } = await renderCalendar({ events: [calendarEvent({ id: 1 })] })
+    const chip = (await screen.findAllByTestId('calendar-event-1'))[0]
+    await user.click(chip)
+    await screen.findByTestId('calendar-event-dialog')
+    await user.click(screen.getByTestId('calendar-form-delete'))
+    await user.click(await screen.findByTestId('calendar-confirm-delete-cancel'))
+    await waitFor(() => expect(screen.queryByTestId('calendar-confirm-delete-dialog')).not.toBeInTheDocument())
+    await screen.findByTestId('calendar-event-dialog')
+
+    await user.keyboard('{Escape}')
+    await waitFor(() => expect(screen.queryByTestId('calendar-event-dialog')).not.toBeInTheDocument())
+    await waitFor(() => expect(chip).toHaveFocus())
+  })
+
+  test('반복 회차의 범위 선택에서 취소한 뒤 Esc 로 닫으면 초점이 연 회차 칩으로 돌아간다 (WP-2604)', async () => {
+    const { user } = await renderCalendar({ events: recurringCalendarEvent(MASTER_ID, OCC_DATES) })
+    const chip = (await screen.findAllByTestId(occTestId(OCC_DATES[0])))[0]
+    await user.click(chip)
+    await screen.findByTestId('calendar-event-dialog')
+    await user.click(screen.getByTestId('calendar-form-delete'))
+    const scope = await screen.findByTestId('calendar-recurrence-scope-dialog')
+    await user.click(within(scope).getByRole('button', { name: '취소' }))
+    await waitFor(() => expect(screen.queryByTestId('calendar-recurrence-scope-dialog')).not.toBeInTheDocument())
+    await screen.findByTestId('calendar-event-dialog')
+
+    await user.keyboard('{Escape}')
+    await waitFor(() => expect(screen.queryByTestId('calendar-event-dialog')).not.toBeInTheDocument())
+    await waitFor(() => expect(chip).toHaveFocus())
+  })
+
+  test('삭제 없이 Esc 로 닫아도 초점이 연 일정 칩으로 돌아간다 — 회귀 (WP-2604)', async () => {
+    const { user } = await renderCalendar({ events: [calendarEvent({ id: 1 })] })
+    const chip = (await screen.findAllByTestId('calendar-event-1'))[0]
+    await user.click(chip)
+    await screen.findByTestId('calendar-event-dialog')
+
+    await user.keyboard('{Escape}')
+    await waitFor(() => expect(screen.queryByTestId('calendar-event-dialog')).not.toBeInTheDocument())
+    await waitFor(() => expect(chip).toHaveFocus())
+  })
+
+  // 수정 요청(#2490) — 취소로 돌아온 창에서 「삭제」를 다시 누르면 창이 또 숨는데, 그때 늦게 도는 닫힘 초점 보정이 떠 있는 확인창에서 초점을 빼면 안 된다.
+  test('삭제 → 취소 → 다시 삭제하면 초점이 확인창에 머문다 — 칩으로 빼내지 않는다 (WP-2604)', async () => {
+    const { user } = await renderCalendar({ events: [calendarEvent({ id: 1 })] })
+    const chip = (await screen.findAllByTestId('calendar-event-1'))[0]
+    await user.click(chip)
+    await screen.findByTestId('calendar-event-dialog')
+    await user.click(screen.getByTestId('calendar-form-delete'))
+    await user.click(await screen.findByTestId('calendar-confirm-delete-cancel'))
+    await waitFor(() => expect(screen.queryByTestId('calendar-confirm-delete-dialog')).not.toBeInTheDocument())
+    await screen.findByTestId('calendar-event-dialog')
+
+    await user.click(screen.getByTestId('calendar-form-delete'))
+    const confirm = await screen.findByTestId('calendar-confirm-delete-dialog')
+    // Radix 가 언마운트 뒤 setTimeout 으로 닫힘 초점을 부른다 — 지나갈 시간을 준 뒤에도 확인창 안에 있어야 한다.
+    await new Promise((r) => setTimeout(r, 50))
+    expect(confirm).toContainElement(document.activeElement as HTMLElement)
+    expect(chip).not.toHaveFocus()
+  })
+
+  // 수정 요청(#2490) — 기억은 한 열림 동안만. 닫은 뒤 뒤로·앞으로 가기(주소만 바뀜, 칩을 누르지 않음)로 같은 일정을 다시 열어 닫으면 예전 칩으로 가지 않는다.
+  test('칩으로 연 일정을 닫은 뒤 같은 일정 주소로 다시 열어 닫아도 초점이 예전 칩으로 가지 않는다 (WP-2604)', async () => {
+    const { user } = await renderCalendar({ events: [calendarEvent({ id: 1 })] })
+    const chip = (await screen.findAllByTestId('calendar-event-1'))[0]
+    await user.click(chip)
+    await screen.findByTestId('calendar-event-dialog')
+    await user.keyboard('{Escape}')
+    await waitFor(() => expect(screen.queryByTestId('calendar-event-dialog')).not.toBeInTheDocument())
+    await waitFor(() => expect(chip).toHaveFocus())
+    chip.blur()
+
+    act(() => {
+      window.history.pushState({}, '', '/calendar?eventId=1')
+      window.dispatchEvent(new PopStateEvent('popstate'))
+    })
+    await screen.findByTestId('calendar-event-dialog')
+    await user.keyboard('{Escape}')
+    await waitFor(() => expect(screen.queryByTestId('calendar-event-dialog')).not.toBeInTheDocument())
+    await new Promise((r) => setTimeout(r, 50))
+    expect(chip).not.toHaveFocus()
+  })
+
+  // 딥링크(주소 이동)로 다른 일정을 열면 연 칩이 없다 — 앞서 연 칩을 기억해 두었다가 엉뚱한 곳으로 초점을 보내지 않는다.
+  test('칩으로 연 일정을 닫은 뒤 주소로 다른 일정을 열어 닫아도 초점이 앞서 연 칩으로 가지 않는다 (WP-2604)', async () => {
+    const { user } = await renderCalendar({ events: [calendarEvent({ id: 1 }), calendarEvent({ id: 2, title: '두 번째' })] })
+    const chip = (await screen.findAllByTestId('calendar-event-1'))[0]
+    await user.click(chip)
+    await screen.findByTestId('calendar-event-dialog')
+    await user.keyboard('{Escape}')
+    await waitFor(() => expect(screen.queryByTestId('calendar-event-dialog')).not.toBeInTheDocument())
+    await waitFor(() => expect(chip).toHaveFocus())
+    // 초점을 비워 둔다 — 안 그러면 Radix 기본 복원이 직전 초점(앞서 연 칩)으로 돌려 이 판정이 의미 없어진다.
+    chip.blur()
+
+    act(() => {
+      window.history.pushState({}, '', '/calendar?eventId=2')
+      window.dispatchEvent(new PopStateEvent('popstate'))
+    })
+    await screen.findByTestId('calendar-event-dialog')
+    await user.keyboard('{Escape}')
+    await waitFor(() => expect(screen.queryByTestId('calendar-event-dialog')).not.toBeInTheDocument())
+    await new Promise((r) => setTimeout(r, 50))
+    expect(chip).not.toHaveFocus()
   })
 
   // #130 — 저장 요청이 도는 동안 저장 버튼이 잠기고 「저장 중」을 보인다. 응답 뒤 닫힌다.
