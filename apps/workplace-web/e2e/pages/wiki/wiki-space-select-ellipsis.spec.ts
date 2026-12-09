@@ -1,6 +1,6 @@
 // 공용 Select 값 칸 말줄임 — 노트 사이드바의 「노트 스페이스」 선택 상자로 판정한다(WP-2575).
 // 무엇을: 긴 값은 값 칸 안에서 말줄임표(…)로 잘리고 상자 밖으로 새지 않으며, 짧은 값은 잘리지 않고,
-//         요소로 감싼 값(아이콘·자리표시 span 등)은 flex 배치를 유지한다.
+//         자리표시 span 처럼 .truncate 직접 자식이 없는 요소 값도 flex 로 바뀌지 않고 block 을 유지한다(WP-2579).
 // 왜: 값 칸의 line-clamp-1 이 flex 와 충돌해 text-overflow 가 먹지 않아 긴 값이 말줄임표 없이 잘렸다.
 //     jsdom 은 폭·잘림(scrollWidth/clientWidth)을 못 재므로 브라우저 기하(@layout)로만 판정한다.
 import type { Locator, Page } from '@playwright/test'
@@ -66,11 +66,11 @@ test.describe('공용 Select 값 칸 말줄임 (WP-2575)', () => {
     }).toBe(true)
   })
 
-  test('요소 자식이 든 값은 flex 배치를 유지한다', { tag: '@layout' }, async ({ authenticatedPage: page }) => {
+  test('자리표시 span 값은 flex 로 바뀌지 않고 block 이다(WP-2579)', { tag: '@layout' }, async ({ authenticatedPage: page }) => {
     // 목록에 없는 스페이스 id → 자리표시 문구를 span 으로 감싸 보인다(data-testid=wiki-space-select-placeholder).
     const { value } = await openSidebarSelect(page, '개발', 9999)
 
     await expect(value.getByTestId('wiki-space-select-placeholder')).toBeVisible()
-    await expect.poll(async () => (await metrics(value)).display).toBe('flex')
+    await expect.poll(async () => (await metrics(value)).display).toBe('block')
   })
 })

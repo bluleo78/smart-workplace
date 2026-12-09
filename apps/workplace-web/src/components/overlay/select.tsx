@@ -16,13 +16,24 @@ export {
   SelectValue,
 } from '@/components/ui/select'
 
-// 선택 칸의 값 칸(data-slot=select-value) 클래스 — 기본은 block truncate 로 긴 값을 말줄임표(…)로 자른다(WP-2575).
+// 선택 칸 클래스 — 트리거 자체는 max-w-full 로 부모 폭을 넘지 않게 한다(w-fit 인 칸이 긴 값 때문에 대화상자 밖으로 자라지 않게, WP-2579).
+// 값 칸(data-slot=select-value) 클래스 — 값 칸은 기본 block truncate 로 긴 값을 말줄임표(…)로 자른다(WP-2575·WP-2579).
 // 왜: ui/select 는 같은 칸에 line-clamp-1(display:-webkit-box 가 있어야 동작)과 flex 를 함께 걸어 line-clamp 가 무력화돼 …없이 잘렸다.
-// 아이콘·자리표시 span 처럼 요소 자식이 든 값만 has-[*] 로 flex(정렬·간격)를 유지한다 — 이 값은 텍스트 노드가 …로 잘리지 않으니
-// 긴 이름은 호출부가 min-w-0 truncate span 으로 감싼다(IssueStatusSelect 처럼). twMerge 가 지우는 것은 ui 쪽의 같은 변형 flex 뿐이고 line-clamp-1 은 남는다 —
-// display 는 Tailwind 가 block 을 line-clamp-1 뒤에 내보내는 순서로 이긴다(어긋나면 wiki-space-select-ellipsis E2E 의 display 단언이 잡는다).
+// 두 모드:
+//  1) 직접 자식에 .truncate(min-w-0 truncate 이름 span)가 있는 값(IssueStatusSelect·StatusDeleteDialog: 아이콘 + 이름)은 flex 로 둔다 —
+//     ui 의 items-center·gap-2 가 그대로 정렬·간격을 맡고, 이름 span 이 아이콘을 뺀 남은 폭만 차지해 자기 …로 잘린다.
+//     (inline-block 이면 이름 span 이 칸 폭 100% 로 잡혀 아이콘+간격만큼 칸 밖으로 나가 통째로 숨겨지고 …만 남는다.)
+//  2) 그 밖의 값(맨 글자·아이콘+맨 글자·배지·단독 inline-flex)은 block 을 유지한다 — flex 면 text-overflow 가 칸 안쪽 글자에 먹지 않는다.
+//     요소 자식은 인라인으로 두고 세로 가운데(align-middle), 칸 폭을 넘지 않게(max-w-full) 한다. 자식에 overflow-hidden 은 걸지 않는다
+//     (ring·그림자 배지가 잘린다) — 그래서 요소 안의 긴 글자는 호출부가 min-w-0 truncate span 으로 감싸야 …로 잘린다(IssueStatusSelect·IssueDraftFields 처럼).
+//     flex·grid·block·hidden·contents 가 아닌 자식만 inline-block 으로 둔다(svg 는 preflight 가 block 이라 필요 — 그 자식은 자기 display 유지).
+//     간격(mr-2)은 뒤에 형제 요소가 있는 자식에만 준다(:not(:last-child)) — 마지막 요소 뒤(단독 래퍼 포함)에는 여백이 없다(flex 모드는 gap 이 맡아 제외).
+//     한계: 요소 뒤에 맨 글자가 따라오는 값은 CSS 가 텍스트 노드를 못 골라 그 요소에 간격이 안 붙는다. flex·block·grid 클래스를 가진 자식은
+//     inline-block 대상이 아니라 줄이 바뀔 수 있다(지금 값 칸에 그런 자식은 없다).
+// twMerge 가 지우는 것은 ui 쪽의 같은 변형 flex 뿐이고 line-clamp-1·items-center·gap-2 는 남는다 —
+// display: block 은 Tailwind 가 line-clamp-1 뒤에 내보내는 순서로 이기고, has-[>.truncate]:flex 는 :has 때문에 우선순위가 높아 순서와 상관없이 이긴다(어긋나면 E2E 의 단언이 잡는다).
 const VALUE_CELL_CLASS =
-  '*:data-[slot=select-value]:block *:data-[slot=select-value]:truncate *:data-[slot=select-value]:has-[*]:flex *:data-[slot=select-value]:has-[*]:items-center *:data-[slot=select-value]:has-[*]:gap-2'
+  'max-w-full *:data-[slot=select-value]:block *:data-[slot=select-value]:truncate *:data-[slot=select-value]:has-[>.truncate]:flex *:data-[slot=select-value]:[&>*:not(.inline-flex,.flex,.grid,.inline-grid,.block,.hidden,.contents)]:inline-block *:data-[slot=select-value]:[&>*]:max-w-full *:data-[slot=select-value]:[&>*]:align-middle *:data-[slot=select-value]:[&:not(:has(>.truncate))>*:not(:last-child)]:mr-2'
 
 // Radix Select popper 의 기본 충돌 여백(CONTENT_MARGIN) — 여백을 넘기면 기본값이 사라지므로 같은 값에서 출발한다.
 const SELECT_DEFAULT_COLLISION_PADDING = 10
