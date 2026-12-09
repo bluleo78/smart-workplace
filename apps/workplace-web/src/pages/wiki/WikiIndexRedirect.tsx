@@ -1,3 +1,5 @@
+import { useRef } from 'react'
+
 import { LoadErrorState } from '@/components/LoadErrorState'
 import { useWikiCreateSpaceDialog } from '@/components/wiki/useWikiCreateSpaceDialog'
 import { WikiNoSpaces } from '@/components/wiki/WikiNoSpaces'
@@ -14,7 +16,9 @@ import { useWikiIndexRedirect } from '../../hooks/useWikiIndexRedirect'
 export function WikiIndexRedirect() {
   const { spaces, isLoading, restorePending, spacesQuery } = useWikiIndexRedirect('page')
   // 공간 0개 빈 상태의 [공간 만들기] — 생성 후 새 스페이스로 이동한다.
-  const { openCreateSpace, dialog: createSpaceDialog } = useWikiCreateSpaceDialog()
+  // 다이얼로그를 닫으면 포커스를 [공간 만들기] 단추로 돌린다 — 이 다이얼로그엔 DialogTrigger 가 없어 Radix 기본 복귀가 body 로 떨어진다(WP-2602).
+  const createButtonRef = useRef<HTMLButtonElement>(null)
+  const { openCreateSpace, dialog: createSpaceDialog } = useWikiCreateSpaceDialog(createButtonRef)
 
   // 공간 목록 첫 조회 실패 — 「준비 중…」에 멈추지 않고 실패 안내 + 다시 시도(WP-865).
   // 「불러오는 중…」보다 먼저 본다 — 다시 부르는 동안에도 안내를 그대로 둬야 다시 시도의 초점이 남는다(WP-881).
@@ -32,7 +36,7 @@ export function WikiIndexRedirect() {
   if (spaces?.length === 0) {
     return (
       <>
-        <WikiNoSpaces className="h-full" onCreate={openCreateSpace} />
+        <WikiNoSpaces className="h-full" onCreate={openCreateSpace} createButtonRef={createButtonRef} />
         {createSpaceDialog}
       </>
     )

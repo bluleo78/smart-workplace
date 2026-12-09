@@ -23,8 +23,8 @@ interface WikiCreateSpaceDialogProps {
   // 이름 필드 인라인 에러(예: 중복 이름, 409) — 부모가 mutation 실패를 감지해 전달.
   // 컨테이너류 이름 하드 차단 정책(#688/#696/#803) — 토스트뿐 아니라 입력 필드 옆에도 노출.
   error?: string | null
-  // 닫힌 뒤 포커스를 돌려줄 요소(WP-2602). 생략하면 Radix 기본(열기 직전 포커스)을 쓴다.
-  // 사이드바 Select 에서 열면 열기 직전 포커스 요소(Select 항목)가 이미 사라져 기본 복귀가 body 로 떨어지므로 트리거를 직접 지정한다.
+  // 닫힌 뒤 포커스를 돌려줄 요소(WP-2602). 이 다이얼로그엔 DialogTrigger 가 없어 Radix 기본 복귀가 body 로 떨어지므로
+  // 호출부는 열게 한 단추(Select 트리거·[공간 만들기])를 직접 지정한다. 생략하면 Radix 기본(body)이다.
   returnFocusRef?: React.RefObject<HTMLElement | null>
 }
 
