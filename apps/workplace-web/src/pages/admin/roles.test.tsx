@@ -6,7 +6,7 @@
 import { screen, waitFor, within } from '@testing-library/react'
 import { http, HttpResponse } from 'msw'
 import { Route, Routes } from 'react-router-dom'
-import { expect, test } from 'vitest'
+import { expect, test, vi } from 'vitest'
 
 import { clickRetryAndExpectErrorKept, gate } from '@/test/loadErrorRetry'
 import { renderScreen } from '@/test/renderScreen'
@@ -15,6 +15,19 @@ import { createPermissions, createRoleDetail } from '../../../e2e/factories/admi
 import { createRole } from '../../../e2e/factories/auth.factory'
 import RoleDetailPage from './RoleDetailPage'
 import RoleListPage from './RoleListPage'
+
+// 행마다 달린 DeleteConfirmDialog 의 렌더 횟수를 센다 — 실제 컴포넌트를 그대로 그리되 호출 수만 센다(WP-2622).
+const { deleteDialogRenders } = vi.hoisted(() => ({ deleteDialogRenders: vi.fn() }))
+vi.mock('@/components/ui/delete-confirm-dialog', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/components/ui/delete-confirm-dialog')>()
+  return {
+    ...actual,
+    DeleteConfirmDialog: (props: React.ComponentProps<typeof actual.DeleteConfirmDialog>) => {
+      deleteDialogRenders()
+      return actual.DeleteConfirmDialog(props)
+    },
+  }
+})
 
 const ROLES = [
   createRole({ id: 1, name: 'USER', description: '일반 사용자', isSystem: true }),
@@ -74,6 +87,24 @@ test('역할 추가 409 오류는 이름을 고치면 사라지고, 칸 검증�
   expect(await within(dialog).findByText('역할 이름은 50자 이하여야 합니다')).toBeInTheDocument()
   expect(within(dialog).queryByText('이미 존재하는 역할 이름입니다: ADMIN')).not.toBeInTheDocument()
   expect(posts).toHaveLength(1)
+})
+
+// 다이얼로그 열림 상태를 페이지가 들면 「역할 추가」 클릭이 행 전체(행마다 DeleteConfirmDialog)를 다시 그려 행 수에 비례해 느려진다(WP-2622).
+// 상태를 작은 컴포넌트가 들어 목록 행은 그대로 둔다.
+test('roleList_openCreateDialog_doesNotRerenderRows — 역할 추가를 눌러 다이얼로그를 열어도 목록 행을 다시 그리지 않는다 (WP-2622)', async () => {
+  const { user } = renderScreen(<RoleListPage />, {
+    path: '/settings/roles',
+    handlers: [http.get('/api/v1/roles', () => HttpResponse.json(ROLES))],
+  })
+  await screen.findByRole('button', { name: 'EDITOR 역할 삭제' })
+  // 첫 조회가 끝나 표가 다시 불러오는 중(aria-busy)이 아닐 때까지 기다린 뒤 센다
+  await waitFor(() => expect(screen.getByRole('table', { name: '역할 목록' })).not.toHaveAttribute('aria-busy'))
+  deleteDialogRenders.mockClear()
+
+  await user.click(screen.getByRole('button', { name: '역할 추가' }))
+  await screen.findByRole('dialog', { name: '새 역할 생성' })
+
+  expect(deleteDialogRenders).not.toHaveBeenCalled()
 })
 
 /** 역할 목록을 띄운다 — USER·ADMIN(시스템)·EDITOR(커스텀). */
