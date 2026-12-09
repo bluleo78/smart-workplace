@@ -522,9 +522,20 @@ test('권한 요청이 거부되면 차단 안내가 보이고 토글은 꺼진 
 test('푸시를 지원하지 않는 브라우저는 안내를 스위치 설명으로 읽게 한다 (WP-2608)', async () => {
   // Notification 만 있고 serviceWorker·PushManager 가 없는 브라우저 — 지원 판정이 unsupported 가 된다.
   vi.stubGlobal('Notification', { permission: 'default', requestPermission: async () => 'default' })
-  const { toggle } = await openPushDevice()
+  push.subscribed = false
+  const { user, toggle, posts } = await openPushDevice()
+  await waitFor(() => expect(toggle).toHaveAttribute('aria-checked', 'false'))
   expect(await screen.findByTestId('push-unsupported')).toBeInTheDocument()
   expect(toggle).toHaveAttribute('aria-describedby', 'push-unsupported')
+  // 설명이 실제로 읽히려면 Tab 초점을 받아야 한다 — 네이티브 disabled 가 아니라 aria-disabled 로 막는다(리뷰 후속).
+  expect(toggle).not.toBeDisabled()
+  expect(toggle).toHaveAttribute('aria-disabled', 'true')
+  toggle.focus()
+  expect(toggle).toHaveFocus()
+  // 눌러도 켜지지 않고 구독 요청도 없다.
+  await user.click(toggle)
+  expect(toggle).toHaveAttribute('aria-checked', 'false')
+  expect(posts).toEqual([])
 })
 
 test('iOS 는 홈 화면에 설치하기 전이면 설치 안내를 보이고 토글을 막는다', async () => {
@@ -532,10 +543,20 @@ test('iOS 는 홈 화면에 설치하기 전이면 설치 안내를 보이고 �
     configurable: true,
     value: 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1',
   })
-  const { toggle } = await openPushDevice()
+  push.subscribed = false
+  const { user, toggle, posts } = await openPushDevice()
+  await waitFor(() => expect(toggle).toHaveAttribute('aria-checked', 'false'))
   expect(await screen.findByTestId('push-ios-install-guide')).toBeInTheDocument()
-  expect(toggle).toBeDisabled()
+  // 막되 초점은 받는다 — 초점 때 설치 안내(aria-describedby)가 함께 읽히게(WP-2608 리뷰 후속).
+  expect(toggle).not.toBeDisabled()
+  expect(toggle).toHaveAttribute('aria-disabled', 'true')
   expect(toggle).toHaveAttribute('aria-describedby', 'push-ios-install-guide')
+  toggle.focus()
+  expect(toggle).toHaveFocus()
+  // 키보드로 눌러도 켜지지 않고 구독 요청도 없다.
+  await user.keyboard(' ')
+  expect(toggle).toHaveAttribute('aria-checked', 'false')
+  expect(posts).toEqual([])
 })
 
 test('이미 거부된 상태에서 다시 켜도 실패마다 차단 사유를 공지한다 (WP-2608)', async () => {
