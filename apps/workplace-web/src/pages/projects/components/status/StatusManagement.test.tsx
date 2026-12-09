@@ -191,6 +191,10 @@ describe('StatusManagement', () => {
     it('「취소」 버튼을 누르면 그 범주의 추가 버튼으로 돌아온다', async () => {
       renderWithProviders(<StatusManagement projectKey="WP" canEdit />)
       await userEvent.click(screen.getByTestId('status-add-TODO'))
+      // 제출 단추 접근 이름은 「상태 추가」 — 같은 설정 화면의 다른 「추가」 단추와 구분된다(WP-2599).
+      const addForm = screen.getByTestId('status-add-form-TODO')
+      expect(within(addForm).getByRole('button', { name: '상태 추가' })).toHaveTextContent('추가')
+      expect(within(addForm).queryByRole('button', { name: '추가' })).toBeNull()
       await userEvent.click(within(screen.getByTestId('status-add-form-TODO')).getByRole('button', { name: '취소' }))
       expect(screen.queryByTestId('status-add-form-TODO')).toBeNull()
       expect(screen.getByTestId('status-add-TODO')).toHaveFocus()

@@ -187,7 +187,9 @@ describe('커스텀 필드 — 설정 화면', () => {
     const input = within(form).getByLabelText('이름')
     await user.click(input)
     await user.paste('   ')
-    const add = within(form).getByRole('button', { name: '추가' })
+    const add = within(form).getByRole('button', { name: '프로젝트 필드 추가' })
+    // 보이는 글자 「추가」만으로는 이 단추를 찾을 수 없어야 한다(접근 이름이 섹션 이름을 담는다).
+    expect(within(form).queryByRole('button', { name: '추가' })).toBeNull()
     expect(add).toBeEnabled()
     await user.click(add)
     expect(within(form).getByRole('alert')).toHaveTextContent('이름을 입력해 주세요')

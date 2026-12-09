@@ -106,7 +106,8 @@ export function LabelManagement({
             <span className="text-sm font-medium">색상</span>
             <ColorTokenPicker value={color} onChange={setColor} ariaLabel="라벨 색상" testIdPrefix="label-color-" />
           </div>
-          <Button type="submit" disabled={create.isPending || !!nameError}>
+          {/* WP-2599 — 접근 이름에 섹션 이름을 담아 같은 「추가」 단추들과 구분한다(보이는 글자는 그대로). */}
+          <Button type="submit" aria-label="라벨 추가" disabled={create.isPending || !!nameError}>
             추가
           </Button>
         </form>

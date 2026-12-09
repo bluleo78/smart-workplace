@@ -102,7 +102,8 @@ export function IssueTypeManagement({
             <span className="text-sm font-medium block">아이콘</span>
             <IssueTypeIconPicker value={icon} onChange={setIcon} testIdPrefix="issue-type-icon-" />
           </div>
-          <Button type="submit" disabled={create.isPending}>
+          {/* WP-2599 — 접근 이름에 섹션 이름을 담아 같은 「추가」 단추들과 구분한다(보이는 글자는 그대로). */}
+          <Button type="submit" aria-label="이슈 유형 추가" disabled={create.isPending}>
             추가
           </Button>
         </form>

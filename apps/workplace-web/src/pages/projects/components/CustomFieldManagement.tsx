@@ -151,7 +151,8 @@ export function CustomFieldManagement({
               />
             </div>
           )}
-          <Button type="submit" disabled={create.isPending}>
+          {/* WP-2599 — 접근 이름에 섹션 이름을 담아 같은 「추가」 단추들과 구분한다(보이는 글자는 그대로). */}
+          <Button type="submit" aria-label="프로젝트 필드 추가" disabled={create.isPending}>
             추가
           </Button>
         </form>
