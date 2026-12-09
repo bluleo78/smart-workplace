@@ -16,6 +16,11 @@ test('공간이 없는 빈 상태의 「공간 만들기」로 열어도 포커�
   await page.getByTestId('wiki-no-spaces-create').click()
   await expect(page.getByTestId('wiki-space-create-dialog')).toBeVisible()
   await expect(page.getByTestId('wiki-space-create-input')).toBeFocused()
+
+  // Esc 로 닫으면 포커스가 열게 한 [공간 만들기] 단추로 돌아온다(body 로 사라지지 않는다).
+  await page.keyboard.press('Escape')
+  await expect(page.getByTestId('wiki-space-create-dialog')).toBeHidden()
+  await expect(page.getByTestId('wiki-no-spaces-create')).toBeFocused()
 })
 
 test.describe('새 노트 스페이스 다이얼로그 포커스 (WP-2602)', () => {

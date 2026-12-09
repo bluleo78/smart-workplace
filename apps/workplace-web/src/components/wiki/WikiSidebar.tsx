@@ -398,8 +398,8 @@ export function WikiSidebar({
   // Select 는 닫힐 때 트리거로 포커스를 되돌리는데(onCloseAutoFocus), 그 시점이 다이얼로그의 열림 자동 포커스 뒤에 와
   // 입력에 간 포커스를 덮어쓴다 → Tab 이 모달 뒤 화면으로 나간다. 타이머로 순서를 맞추는 대신(B안: 취약)·다이얼로그 쪽에서
   // 다시 포커스를 주는 대신(C안: Select 복귀가 더 늦으면 여전히 덮임) Select 의 복귀 자체를 이때만 막는다(A안) — 순서에 의존하지 않는다.
-  // 다이얼로그를 닫을 때의 트리거 복귀는 Radix Dialog 기본(열기 직전 포커스)에 맡길 수 없다 — 그 포커스였던 Select 항목이
-  // 이미 사라져 body 로 떨어진다. 그래서 returnFocusRef(spaceTriggerRef)로 트리거에 직접 복귀시킨다.
+  // 다이얼로그를 닫을 때의 복귀는 Radix 기본에 맡길 수 없다 — 이 다이얼로그엔 DialogTrigger 가 없어 기본 복귀가 body 로 떨어진다.
+  // 그래서 returnFocusRef(spaceTriggerRef)로 직접 복귀시킨다: 선택 상자가 있으면 그 트리거, 공간 0개 모바일 빈 상태면 [공간 만들기] 단추(둘은 동시에 그려지지 않는다).
   const openingCreateSpaceRef = useRef(false)
   // 행 목록(페이지·묶음·더 보기)과 DnD 용 페이지 항목. 숨겨진 형제는 늘 뒤쪽 접미라 position 계산은 그대로다.
   const flat = useMemo(
@@ -696,7 +696,7 @@ export function WikiSidebar({
       <aside aria-label="노트 사이드바" className="flex w-56 shrink-0 flex-col border-r bg-sidebar/40">
         {appTitle}
         {recentLink}
-        {isMobile && <WikiNoSpaces className="flex-1" onCreate={openCreateSpace} />}
+        {isMobile && <WikiNoSpaces className="flex-1" onCreate={openCreateSpace} createButtonRef={spaceTriggerRef as React.Ref<HTMLButtonElement>} />}
         {createSpaceDialog}
       </aside>
     )
