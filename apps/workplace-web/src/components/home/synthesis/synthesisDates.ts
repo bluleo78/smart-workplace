@@ -1,14 +1,6 @@
 // 요약 위젯 날짜 헬퍼(WP-142) — SynthesisLayer(데스크톱)와 useSynthesisCounts(모바일 접힘 한 줄)가 같은 날짜 규칙을 쓰도록
 // 한곳에 둔다(오늘 캘린더 범위 todayRange 는 lib/calendarRange). 쿼리 키(from/to)가 어긋나면 TanStack Query 가 요청을 합치지 못하므로 규칙을 복제하지 않는다.
 
-/** yyyy-MM-dd(로컬) — 마감일(LocalDate) 비교용. */
-export function localDateKey(d: Date): string {
-  const y = d.getFullYear()
-  const m = String(d.getMonth() + 1).padStart(2, '0')
-  const day = String(d.getDate()).padStart(2, '0')
-  return `${y}-${m}-${day}`
-}
-
 /**
  * 마감 이슈 조회 끝 시각(ISO) — 로컬 오늘 범위의 끝(localTo)과 「기준일(todayKey) 다음 날 00:00(로컬)」 중 늦은 쪽(WP-2564).
  * 기준일을 서버(워크스페이스) 오늘로 쓰면 브라우저 로컬 날짜보다 앞설 수 있어, 로컬 상한만 쓰면 서버 오늘 마감 이슈가 조회 범위 밖이 된다.

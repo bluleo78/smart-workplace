@@ -4,13 +4,16 @@ import { act, screen, waitFor, within } from '@testing-library/react'
 import { delay, http, HttpResponse } from 'msw'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 
+import CalendarTodayBody from '@/components/home/widgets/dashboard/CalendarTodayBody'
 import MyTasksBody from '@/components/home/widgets/dashboard/MyTasksBody'
 import { InboxProvider } from '@/components/layout/InboxContext'
+import { useMailSummary } from '@/hooks/queries/useMailSummary'
 import { meOverviewKeys } from '@/hooks/queries/useMeOverview'
 import { gate } from '@/test/loadErrorRetry'
 import { renderScreen } from '@/test/renderScreen'
 import type { MeDaySummary } from '@/types/meOverview'
 
+import { calendarEvent } from '../../../../e2e/factories/calendar.factory'
 import { createIssue, createIssueSearchResponse } from '../../../../e2e/factories/issue.factory'
 import { basisDateLabel, dueQueryTo } from './synthesisDates'
 import { SynthesisLayer } from './SynthesisLayer'
@@ -459,6 +462,66 @@ test('자정 직후 날짜 확인(최대 60초) 전에 다른 데이터로 다�
   expect(screen.queryByTestId('dashboard-basis-date')).toBeNull()
   // 오늘 일정 범위도 그 날짜(12-08) 하루 그대로다 — 렌더 시각(12-09)으로 다시 재면 줄의 일정 날짜와 목록이 어긋난다.
   expect(eventFroms.length).toBeGreaterThan(0)
+  expect(new Set(eventFroms)).toEqual(new Set([new Date(2026, 11, 8).toISOString()]))
+})
+
+/** 메일 요약이 바뀌면 자식 위젯을 모두 다시 그리는 부모 — 날짜 확인 이벤트 없이 다른 까닭으로 다시 그려지는 자리를 만든다. */
+function RerenderOnMail({ children }: { children: React.ReactNode }) {
+  useMailSummary()
+  return <>{children}</>
+}
+
+/** 모바일 접힘 한 줄(useSynthesisCounts)의 일정 칸 수 — 다른 칸(마감 조회 키는 렌더 시각 기준)의 로딩과 상관없이 일정 수만 본다. */
+function EventProbe() {
+  const { cells } = useSynthesisCounts()
+  const event = cells.find((c) => c.key === 'event')!
+  return <div data-testid="event-count">{event.count}</div>
+}
+
+test('자정 직후 날짜 확인 전에 다시 그려져도 요약·모바일 한 줄·오늘 일정 위젯이 같은 날짜로 일정을 거르고 같은 범위로 한 번만 조회한다', async () => {
+  // 기기 12-08 정오 — 그 날 10:00~11:00 일정 하나. 오늘 일정 조회의 from 을 모은다.
+  const eventFroms: string[] = []
+  const event = calendarEvent({
+    id: 1,
+    calendarId: 1,
+    title: '아침 회의',
+    allDay: false,
+    startsAt: new Date(2026, 11, 8, 10).toISOString(),
+    endsAt: new Date(2026, 11, 8, 11).toISOString(),
+  })
+  const { queryClient } = renderScreen(
+    <InboxProvider>
+      <RerenderOnMail>
+        <SynthesisLayer />
+        <EventProbe />
+        <CalendarTodayBody />
+      </RerenderOnMail>
+    </InboxProvider>,
+    {
+      path: '/',
+      handlers: [
+        http.get('/api/v1/calendar/events', ({ request }) => {
+          eventFroms.push(new URL(request.url).searchParams.get('from') ?? '')
+          return HttpResponse.json([event])
+        }),
+        ...makeHandlers({ ...TODAY, today: '2026-12-08' }, []),
+      ],
+    },
+  )
+  expect(await screen.findByRole('link', { name: '오늘 일정 1건' })).toBeInTheDocument()
+  await waitFor(() => expect(screen.getByTestId('event-count')).toHaveTextContent('1'))
+  expect(await screen.findByText('오늘 1건')).toBeInTheDocument()
+  // 기기 시계만 12-09 00:00:10 으로 넘어가고(날짜 확인 이벤트 없음) 메일 요약이 바뀌어 셋이 다시 그려진다.
+  vi.setSystemTime(new Date(2026, 11, 9, 0, 0, 10))
+  act(() => {
+    queryClient.setQueryData(['mail-summary'], { unreadCount: 3, needsReplyCount: 0, classificationActive: false, recent: [] })
+  })
+  await waitFor(() => expect(screen.getByRole('link', { name: /안 읽음 3건/ })).toBeInTheDocument())
+  // 조회 범위(12-08)와 같은 날짜로 거르므로 렌더 시각(12-09)으로 다시 재어 0건이 되지 않는다.
+  expect(screen.getByRole('link', { name: '오늘 일정 1건' })).toBeInTheDocument()
+  expect(screen.getByTestId('event-count')).toHaveTextContent('1')
+  expect(screen.getByText('오늘 1건')).toBeInTheDocument()
+  // 세 표면이 같은 쿼리 키(12-08 하루)를 써 범위가 갈리지 않는다.
   expect(new Set(eventFroms)).toEqual(new Set([new Date(2026, 11, 8).toISOString()]))
 })
 

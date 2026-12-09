@@ -31,7 +31,7 @@ import type { NotificationResponse } from '@/types/notification'
 
 import { attentionDescribedBy, buildAttentionRows } from './buildAttentionRows'
 import { computeSynthesisCounts } from './computeSynthesisCounts'
-import { basisDateLabel, dueQueryFrom, dueQueryTo } from './synthesisDates'
+import { basisDateLabel, dateFromKey, dueQueryFrom, dueQueryTo } from './synthesisDates'
 import { useSynthesisToday } from './useSynthesisToday'
 
 // 위젯 추가 모달 프리뷰 전용(#브레인스토밍 2026-07-03) — 6개 하위 훅 각각의 응답을 그대로 미러링한
@@ -128,7 +128,7 @@ export function SynthesisLayer({ previewData }: { previewData?: SynthesisPreview
     setCtaDismissed(true)
   }
   // 「오늘」 은 내 작업 위젯과 같은 서버(워크스페이스) 날짜(WP-2564). 미리보기·로딩·실패면 로컬 날짜.
-  const { todayKey, localNow: today, ready: todayReady, serverKey, localKey } = useSynthesisToday(!previewData)
+  const { todayKey, ready: todayReady, serverKey, localKey } = useSynthesisToday(!previewData)
   // 오늘 일정 범위는 기준일 줄과 같은 기기 날짜(서버 오늘 조회 키의 날짜)로 잡는다(WP-2574 리뷰 후속).
   const { from, to } = todayRange(localKey)
   // 서버(한국 시간) 오늘과 기기 오늘이 다를 때만 값이 있는 기준일 문구.
@@ -136,7 +136,7 @@ export function SynthesisLayer({ previewData }: { previewData?: SynthesisPreview
 
   // 마감 이슈 — 1년 전~오늘로 한 번에 조회해 '오늘 마감' 카운트와 '지남+오늘' 주의 행을 분리 산출.
   // 기준일(서버 오늘)이 확정되기 전에는 조회하지 않는다 — 로컬 날짜로 먼저 세면 서버 날짜가 오며 조회 키·수가 바뀐다.
-  const dues = useMyIssueDues(dueQueryFrom(today), dueQueryTo(todayKey, to), { enabled: !previewData && todayReady })
+  const dues = useMyIssueDues(dueQueryFrom(dateFromKey(localKey)), dueQueryTo(todayKey, to), { enabled: !previewData && todayReady })
 
   // 멘션(코멘트 프록시) — 알림 목록 재사용(위젯과 동일 키 → dedupe).
   const notifs = useNotifications(!previewData)
@@ -167,7 +167,9 @@ export function SynthesisLayer({ previewData }: { previewData?: SynthesisPreview
     notifications: notifItems,
     mail: mailData,
     // 어제 종일 일정이 건수에 들어가지 않도록 오늘 날짜로 다시 거른다(WP-2198).
-    events: previewData?.events ?? onTodayEvents(events.data ?? []),
+    // 거르는 날짜도 조회 범위와 같은 기기 날짜 키다 — 렌더 시각으로 거르면 자정 직후 날짜 확인(최대 60초) 전에 다시 그려질 때
+    // 앞 날짜 범위로 받은 일정을 새 날짜로 걸러 0건이 된다(WP-2574 리뷰 후속).
+    events: previewData?.events ?? onTodayEvents(events.data ?? [], localKey),
     messaging: messagingData,
     todayKey,
   })

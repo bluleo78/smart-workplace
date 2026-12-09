@@ -8,7 +8,7 @@ import { useVisibleCalendarEvents } from '@/hooks/queries/useVisibleCalendarEven
 import { onTodayEvents, todayRange } from '@/lib/calendarRange'
 
 import { computeSynthesisCounts } from './computeSynthesisCounts'
-import { dueQueryFrom, dueQueryTo } from './synthesisDates'
+import { dateFromKey, dueQueryFrom, dueQueryTo } from './synthesisDates'
 import { useSynthesisToday } from './useSynthesisToday'
 
 /** KPI 한 칸 — short 는 접힘 한 줄용 짧은 라벨, error 면 숫자 대신 '–'. */
@@ -22,10 +22,11 @@ export interface SynthesisCountCell {
 /** KPI 5종 건수. 하나라도 로딩 중이면 loading(한 줄 스켈레톤), 실패한 칸만 error. */
 export function useSynthesisCounts(): { loading: boolean; cells: SynthesisCountCell[] } {
   // 「오늘」 은 내 작업 위젯과 같은 서버(워크스페이스) 날짜(WP-2564). 값이 없으면 로컬 날짜.
-  const { todayKey, localNow: today, ready: todayReady } = useSynthesisToday()
-  const { from, to } = todayRange()
+  const { todayKey, ready: todayReady, localKey } = useSynthesisToday()
+  // 오늘 일정 범위·거르기는 SynthesisLayer 와 같은 기기 날짜 키로 — 같은 쿼리 키로 합쳐지고 자정 직후에도 두 위젯이 같은 날을 본다(WP-2574 리뷰 후속).
+  const { from, to } = todayRange(localKey)
   // SynthesisLayer 와 같은 날짜 헬퍼(synthesisDates)로 1년 전~오늘 범위를 만들어 같은 쿼리 키로 합쳐진다.
-  const dues = useMyIssueDues(dueQueryFrom(today), dueQueryTo(todayKey, to), { enabled: todayReady })
+  const dues = useMyIssueDues(dueQueryFrom(dateFromKey(localKey)), dueQueryTo(todayKey, to), { enabled: todayReady })
   const notifs = useNotifications(true)
   const mail = useMailSummary()
   const events = useVisibleCalendarEvents(from, to)
@@ -38,7 +39,7 @@ export function useSynthesisCounts(): { loading: boolean; cells: SynthesisCountC
     notifications: flattenNotificationPages(notifs.data?.pages),
     mail: mail.data,
     // 어제 종일 일정이 건수에 들어가지 않도록 오늘 날짜로 다시 거른다(WP-2198).
-    events: onTodayEvents(events.data ?? []),
+    events: onTodayEvents(events.data ?? [], localKey),
     messaging: messaging.data,
     todayKey,
   })
