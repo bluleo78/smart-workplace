@@ -623,6 +623,10 @@ test('알림 위젯 — 행위자 이름이 길어도 「n건 · 시각」 메�
     await expect
       .poll(() => meta.evaluate((el) => el.getBoundingClientRect().right <= el.parentElement!.getBoundingClientRect().right + 0.5), { message: `${width}px 메타가 줄 안` })
       .toBe(true)
+    // 메타가 truncate 라 오른쪽 끝은 항상 줄 안이므로 위 판정만으론 눌림을 못 잡는다 — 눌려 잘리면 scrollWidth > clientWidth 가 되므로 이것이 눌림 회귀를 잡는 판정이다.
+    await expect
+      .poll(() => meta.evaluate((el) => el.scrollWidth <= el.clientWidth), { message: `${width}px 메타 안 잘림` })
+      .toBe(true)
     await expect
       .poll(() => actor.evaluate((el) => el.scrollWidth > el.clientWidth), { message: `${width}px 이름 잘림` })
       .toBe(true)
