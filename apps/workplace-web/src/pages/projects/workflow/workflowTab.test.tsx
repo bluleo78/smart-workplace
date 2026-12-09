@@ -149,6 +149,8 @@ it('탭을 떠난 사이 충돌이 나면 세션 초안에 충돌 상태를 보�
 
   await userEvent.click(screen.getByRole('link', { name: '워크플로우로 돌아가기' }))
   expect(await screen.findByRole('button', { name: '최신 초안 불러오기' })).toBeVisible()
+  // 편집기(CodeMirror)가 늦게 붙어(WP-2548·2565) 동기로 읽으면 가끔 없다 — 붙을 때까지 기다린다(WP-2591).
+  await workflowYamlBox()
   expect(readWorkflowYaml()).toBe(changedYaml)
 })
 
@@ -344,6 +346,8 @@ it('게시 전 초안 저장에서 오류를 받으면 편집기로 돌아가 �
   // 그래프의 경고 줄에도 같은 문구가 잠깐 뜨므로, 편집기로 돌아간(대화상자가 닫힌) 뒤의 진단 목록을 본다.
   await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
   expect(await screen.findByText('노드를 확인하세요.')).toBeVisible()
+  // 편집기(CodeMirror)가 늦게 붙어(WP-2548·2565) 동기로 읽으면 가끔 없다 — 붙을 때까지 기다린다(WP-2591).
+  await workflowYamlBox()
   expect(readWorkflowYaml()).toBe(changedYaml)
   expect(screen.getByRole('alert')).toHaveTextContent(/오류.*게시/)
   expect(publish).toBeDisabled()
