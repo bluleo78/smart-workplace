@@ -113,14 +113,15 @@ export function NotificationGroupRow({
           id={descId}
           className="mt-0.5 flex items-center gap-1 truncate text-xs text-muted-foreground"
         >
+          {/* WP-2586: 이름만 줄고(min-w-0 truncate) 메타는 줄지 않는다 — 같이 줄면 긴 이름이 「n건 · 시각」을 ~53px 로 눌러 잘랐다. */}
           {group.actorName && (
-            <span className="truncate">{group.actorName}</span>
+            <span data-testid="dash-notif-actor" className="min-w-0 truncate">{group.actorName}</span>
           )}
           {" "}
           {/* 에이전트 배지 — 인박스와 같은 공용 AgentActorBadge(Bot+「에이전트」, WP-935). 그룹에 AGENT 행위자가 있으면 붙는다. */}
           <AgentActorBadge kind={group.hasAgent ? "AGENT" : null} />
           {" "}
-          <span className="truncate">
+          <span data-testid="dash-notif-meta" className="shrink-0 whitespace-nowrap">
             {group.deltaSummary} · {formatRelativeTime(group.latestAt)}
           </span>
         </span>

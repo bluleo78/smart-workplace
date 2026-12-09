@@ -601,6 +601,31 @@ test('데스크톱 — 요약 KPI 5칸 한 줄·안쪽 카드 테두리 유지(W
   await expect(page.getByTestId('dashboard-synthesis')).toHaveCSS('border-top-width', '1px')
 })
 
+// WP-2586: 둘째 줄 flex 에서 이름·메타가 함께 줄어 긴 행위자 이름이 「n건 · 시각」 메타를 ~53px 로 눌렀다.
+// 메타는 줄지 않고(안 잘림) 이름이 대신 말줄임으로 잘려야 한다. 폭 기하는 jsdom 이 못 재므로 E2E.
+test('알림 위젯 — 행위자 이름이 길어도 「n건 · 시각」 메타가 잘리지 않고 이름이 잘린다 (WP-2586)', { tag: '@layout' }, async ({
+  authenticatedPage: page,
+}) => {
+  await mockWidgets(page)
+  const longName = '가나다라마바사아자차카타파하'.repeat(4).slice(0, 50)
+  await mockApi(page, 'GET', '/api/v1/notifications', [{ ...notifications()[0], actorName: longName }])
+  await mockApi(page, 'GET', '/api/v1/me/dashboard', layout(['notifications']))
+  await page.goto('/')
+  const meta = page.getByTestId('dash-notif-meta').first()
+  const actor = page.getByTestId('dash-notif-actor').first()
+  await expect(meta).toContainText('·')
+  for (const width of [1440, 390]) {
+    await resizeAndSettle(page, { width, height: 900 })
+    // 조건 대기 — 리사이즈 뒤 레이아웃이 안정될 때까지 폴링으로 판정한다.
+    await expect
+      .poll(() => meta.evaluate((el) => el.scrollWidth <= el.clientWidth), { message: `${width}px 메타 안 잘림` })
+      .toBe(true)
+    await expect
+      .poll(() => actor.evaluate((el) => el.scrollWidth > el.clientWidth), { message: `${width}px 이름 잘림` })
+      .toBe(true)
+  }
+})
+
 // WP-237: ≥1024 터치 태블릿 — 숨은(opacity 0) 「읽음」 버튼은 탭이 닿지 않는다. 행 열기(=읽음)·「모두 읽음」이 대체 경로.
 test.describe('알림 위젯 — 터치 태블릿(≥1024px) 오터치 방지', { tag: '@input' }, () => {
   test.use({ viewport: { width: 1180, height: 820 }, hasTouch: true, isMobile: true })
