@@ -3,6 +3,7 @@ import { useCallback, useRef } from 'react'
 import { toast } from 'sonner'
 
 import { notificationsApi } from '../../api/notifications'
+import { beginOwnNotificationChange, endOwnNotificationChange } from '../../lib/notificationOwnChangeEcho'
 import { notificationKeys } from './notificationKeys'
 import { toastNotificationReadError } from './notificationReadError'
 
@@ -19,6 +20,7 @@ import { toastNotificationReadError } from './notificationReadError'
  * 성공·실패 토스트가 함께 뜨고 포커스가 BODY 로 떨어졌다. 그래서 mutate 를 동기 ref 로 감싸 처리 중(끝날 때까지 — 성공 땐 무효화
  * 재조회까지)에 온 호출은 버린다. 이 훅을 쓰는 모든 버튼(알림 제목 행·모바일 머리·홈 알림 위젯)이 함께 막힌다.
  * 막는 것은 mutate 뿐이다 — mutateAsync 를 쓰는 곳이 없어 감싸지 않았다. 쓰게 되면 같은 ref 로 함께 감싼다.
+ * WP-2619: 요청 전에 「전체」 변경을 등록하고 onSettled 에서 푼다 — 서버의 ids 없는 SSE 반향이 onSuccess 의 직접 재조회와 겹쳐 두 번 조회되던 것을 거른다.
  * 성공 토스트의 고정 id 는 같은 토스트가 떠 있는 동안 다시 성공해도 쌓이지 않게 하는 마지막 안전판이다.
  */
 export function useMarkAllNotificationsRead() {
@@ -27,6 +29,7 @@ export function useMarkAllNotificationsRead() {
   const inFlight = useRef(false)
   const mutation = useMutation({
     mutationFn: () => notificationsApi.markAllRead(),
+    onMutate: () => beginOwnNotificationChange({ kind: 'all' }),
     onSuccess: () => {
       toast('읽음 처리했습니다', { id: 'notification-read-all' })
       return qc.invalidateQueries({ queryKey: notificationKeys.all })
@@ -36,7 +39,8 @@ export function useMarkAllNotificationsRead() {
       toastNotificationReadError()
     },
     // 성공(무효화 끝)·실패 어느 쪽이든 끝나면 다시 누를 수 있게 푼다.
-    onSettled: () => {
+    onSettled: (_data, _error, _vars, token) => {
+      if (token !== undefined) endOwnNotificationChange(token)
       inFlight.current = false
     },
   })

@@ -2,6 +2,7 @@ import { type InfiniteData, useMutation, useMutationState, useQueryClient } from
 import { toast } from 'sonner'
 
 import { notificationsApi } from '../../api/notifications'
+import { beginOwnNotificationChange, endOwnNotificationChange } from '../../lib/notificationOwnChangeEcho'
 import type { NotificationResponse } from '../../types/notification'
 import { notificationKeys } from './notificationKeys'
 
@@ -19,6 +20,11 @@ export function useUnarchiveNotification() {
   return useMutation({
     mutationKey: notificationKeys.unarchiveMutation(),
     mutationFn: (id: number) => notificationsApi.unarchive([id]),
+    // WP-2619: 이 id 의 되돌리기 반향이 onSuccess 의 직접 재조회와 겹쳐 두 번 조회되지 않게 요청 전 등록, onSettled 에서 해제.
+    onMutate: (id: number) => beginOwnNotificationChange({ kind: 'ids', ids: [id] }),
+    onSettled: (_data, _error, _id, token) => {
+      if (token !== undefined) endOwnNotificationChange(token)
+    },
     onSuccess: async (_data, id) => {
       toast('되돌렸습니다')
       await qc.cancelQueries({ queryKey: notificationKeys.archived() })
@@ -27,7 +33,11 @@ export function useUnarchiveNotification() {
       )
       return qc.invalidateQueries({ queryKey: notificationKeys.all })
     },
-    onError: () => toast.error('되돌리지 못했습니다'),
+    onError: () => {
+      toast.error('되돌리지 못했습니다')
+      // WP-2619: 요청 중 삼킨 이 id 의 반향(서버는 저장했는데 응답만 잃은 경우)을 놓치지 않게 실패해도 다시 받는다.
+      void qc.invalidateQueries({ queryKey: notificationKeys.all })
+    },
   })
 }
 
