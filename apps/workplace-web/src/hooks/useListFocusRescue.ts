@@ -56,6 +56,8 @@ export function focusRow(row: HTMLElement) {
  * - 그 행이 남아 있으면(채팅 메시지 → 「(삭제됨)」) 그 행으로,
  * - 행이 빠졌으면(코멘트 삭제) 같은 자리에 온 행(뒤 행이 당겨 온다, 마지막이었으면 바로 앞 행)으로,
  * - 남은 행이 없으면 fallback(예: 작성 입력칸)으로 옮긴다.
+ * rowTarget 은 효과 의존성이라 안정된 참조(모듈 수준 함수 또는 useCallback)로 넘긴다 — 렌더마다 새로 만들면 효과가 매번 다시 돈다.
+ * rowTarget 을 주면 행 대신 그 안의 요소(예: 이름 링크)로 옮긴다 — 행 자체는 탭 순서에 없고 키보드 진입점이 행 안 링크인 목록용(WP-2577).
  * 목록 요소는 상태로 들고 있다 — 빈 목록이면 다른 화면을 그리다 첫 메시지가 오면 목록을 그리는 곳(이슈 채팅)에서도 그때 리스너를 단다
  * (ref 객체를 효과 의존성으로 두면 마운트 때 목록이 없을 경우 영영 달지 못한다).
  */
@@ -63,6 +65,7 @@ export function useListFocusRescue(
   items: unknown,
   fallback?: () => HTMLElement | null,
   rowSelector: string = DEFAULT_ROW_SELECTOR,
+  rowTarget?: (row: HTMLElement) => HTMLElement | null,
 ) {
   const [list, setList] = useState<HTMLElement | null>(null);
   const last = useRef<LastFocus | null>(null);
@@ -95,15 +98,22 @@ export function useListFocusRescue(
   useEffect(() => {
     const prev = last.current;
     if (!list || !prev || prev.el.isConnected || !focusLost(list)) return;
+    // 행에 초점을 줄 때 — rowTarget 이 가리키는 요소가 있으면 그쪽(이미 탭 순서에 있어 tabindex 를 달지 않는다), 없으면 행 자체
+    // 비활성·숨김 등으로 rowTarget 에 포커스가 안 갔으면 행 자체로 되돌린다(WP-2577)
+    const focusIn = (row: HTMLElement) => {
+      const target = rowTarget?.(row);
+      target?.focus({ preventScroll: true });
+      if (!target || document.activeElement !== target) focusRow(row);
+    };
     if (prev.row?.isConnected) {
-      focusRow(prev.row);
+      focusIn(prev.row);
       return;
     }
     const rows = rowsOf(list, rowSelector);
     const row = prev.index >= 0 ? rows[Math.min(prev.index, rows.length - 1)] : undefined;
-    if (row) focusRow(row);
+    if (row) focusIn(row);
     else fallback?.()?.focus({ preventScroll: true });
-  }, [list, items, fallback, rowSelector]);
+  }, [list, items, fallback, rowSelector, rowTarget]);
 
   return setList;
 }

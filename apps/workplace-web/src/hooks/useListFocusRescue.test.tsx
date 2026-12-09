@@ -42,3 +42,36 @@ describe('useListFocusRescue 행 선택자', () => {
     expect(document.activeElement).not.toHaveAttribute('data-row-id')
   })
 })
+
+/** rowTarget 을 훅에 넘기는 목록 — 행 안 링크(.name-link)로 초점을 옮기는지 본다(WP-2577). */
+const linkTarget = (row: HTMLElement) => row.querySelector<HTMLElement>('.name-link')
+const nullTarget = () => null
+function TargetList({ ids, target }: { ids: number[]; target: (row: HTMLElement) => HTMLElement | null }) {
+  const ref = useListFocusRescue(ids, undefined, '[data-row-id]', target)
+  return (
+    <div ref={ref}>
+      {ids.map((id) => (
+        <div key={id} data-row-id={id}>
+          <a href="#x" className="name-link">링크 {id}</a>
+          <button type="button">지우기 {id}</button>
+        </div>
+      ))}
+    </div>
+  )
+}
+
+describe('useListFocusRescue rowTarget', () => {
+  test('rowTarget 이 요소를 주면 행 대신 그 요소로 포커스를 옮긴다', () => {
+    const { rerender } = render(<TargetList ids={[1, 2, 3]} target={linkTarget} />)
+    act(() => screen.getByText('지우기 2').focus())
+    rerender(<TargetList ids={[1, 3]} target={linkTarget} />)
+    expect(document.activeElement).toBe(screen.getByText('링크 3'))
+  })
+
+  test('rowTarget 이 null 이면 행 자체로 포커스를 옮긴다', () => {
+    const { rerender } = render(<TargetList ids={[1, 2, 3]} target={nullTarget} />)
+    act(() => screen.getByText('지우기 2').focus())
+    rerender(<TargetList ids={[1, 3]} target={nullTarget} />)
+    expect(document.activeElement).toHaveAttribute('data-row-id', '3')
+  })
+})

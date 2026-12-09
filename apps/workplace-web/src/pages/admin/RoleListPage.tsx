@@ -12,6 +12,7 @@ import { FormField } from '@/components/ui/form-field';
 import { TableEmptyRow } from '@/components/ui/table-empty';
 import { TableSkeletonRows } from '@/components/ui/table-skeleton';
 import { useClearOnFormChange } from '@/hooks/useClearOnFormChange';
+import { useListFocusRescue } from '@/hooks/useListFocusRescue';
 import { extractApiError, handleApiError } from '@/lib/api-error';
 import { ROW_ENTRY_LINK_CLASS } from '@/lib/rowEntryLink';
 import { iGa } from '@/lib/utils';
@@ -43,6 +44,12 @@ import type { RoleResponse } from '../../types/role';
 /** 목록 조회 실패 토스트 id — 실패가 겹쳐도 하나만 띄우고, 성공하면 같은 id 로 닫는다(WP-2573) */
 const ROLE_LIST_LOAD_ERROR_TOAST_ID = 'role-list-load-error';
 
+/** 역할 행 선택자 — 초점 이어 주기가 행 순서를 셀 때 쓴다(WP-2577) */
+const ROLE_ROW_SELECTOR = '[data-role-row]';
+
+/** 행 안의 이름 링크 — 키보드·스크린 리더 진입점(WP-1555)이라 초점은 행이 아니라 여기로 이어 준다(WP-2577) */
+const rowNameLink = (row: HTMLElement) => row.querySelector<HTMLElement>('[data-role-name-link]');
+
 export default function RoleListPage() {
   const navigate = useNavigate();
   const [roles, setRoles] = useState<RoleResponse[]>([]);
@@ -55,6 +62,14 @@ export default function RoleListPage() {
   // 다시 시도 성공 뒤 초점을 옮길 곳을 찾는 표·「역할 추가」 단추
   const tableRef = useRef<HTMLTableElement>(null);
   const createButtonRef = useRef<HTMLButtonElement>(null);
+  // 역할 행 표식 — 삭제·재조회로 지운 행의 초점을 같은 자리 행으로 이어 주는 useListFocusRescue 용(WP-2577)
+  // 이어 줄 곳: 행은 이름 링크로(행 자체는 탭 순서 밖), 남은 행이 없거나 오류 행에서 풀렸으면 첫 링크·「역할 추가」 단추 —
+  // 다시 시도 성공 때 focusAfterRetry 와 같은 곳이라 둘이 다투지 않는다
+  const focusFirstEntry = useCallback(
+    () => tableRef.current?.querySelector<HTMLElement>('[data-role-name-link]') ?? createButtonRef.current,
+    [],
+  );
+  const bodyRef = useListFocusRescue(roles, focusFirstEntry, ROLE_ROW_SELECTOR, rowNameLink);
   const [dialogOpen, setDialogOpen] = useState(false);
   const [createError, setCreateError] = useState('');
 
@@ -120,6 +135,8 @@ export default function RoleListPage() {
   const handleDelete = async (role: RoleResponse) => {
     try {
       await rolesApi.deleteRole(role.id);
+      // 지운 행을 곧바로 뺀다 — 다시 불러오는 동안(또는 그 조회가 실패해도) 지운 역할이 남아 눌리지 않게(WP-2577)
+      setRoles((prev) => prev.filter((r) => r.id !== role.id));
       toast.success(`역할 "${role.name}"${iGa(role.name)} 삭제되었습니다.`);
       fetchRoles();
     } catch (error) {
@@ -187,7 +204,7 @@ export default function RoleListPage() {
               <TableHead className="w-[60px]" />
             </TableRow>
           </TableHeader>
-          <TableBody>
+          <TableBody ref={bodyRef}>
             {loadError && roles.length === 0 ? (
               // 다시 부르는 동안에도 안내를 둔다(LoadErrorState 가 잠금 처리) — 성공하면 목록으로 바뀐다
               <TableRow>
@@ -199,13 +216,13 @@ export default function RoleListPage() {
                     retrying={isLoading}
                     testId="role-list-error"
                     // 성공하면 오류 행이 셀째 사라진다 — 첫 역할 이름 링크로, 0건이면 「역할 추가」 단추로 초점을 옮긴다
-                    focusAfterRetry={() =>
-                      tableRef.current?.querySelector<HTMLElement>('tbody a') ?? createButtonRef.current
-                    }
+                    focusAfterRetry={focusFirstEntry}
                   />
                 </TableCell>
               </TableRow>
-            ) : isLoading ? (
+            ) : roles.length === 0 && isLoading ? (
+              // 보이는 목록이 없는 첫 조회에서만 스켈레톤 — 목록이 있으면 다시 불러오는 동안에도 그대로 둔다. 지우고 다시 그리면
+              // 깜박이고 초점이 있던 행 컨트롤이 사라져 body 로 빠진다(WP-2577)
               <TableSkeletonRows columns={4} rows={3} />
             ) : roles.length > 0 ? (
               roles.map((role) => {
@@ -214,6 +231,8 @@ export default function RoleListPage() {
                 <TableRow
                   key={role.id}
                   data-testid={`role-row-${role.id}`}
+                  // 초점 이어 주기(useListFocusRescue)가 찾는 행 표식 — 테스트 id 와 따로 둔다(WP-2577)
+                  data-role-row
                   className="cursor-pointer hover:bg-muted/50 transition-colors row-hover"
                   // WP-1555: 행은 role=button 이 아니다(안의 삭제 버튼 Enter 가 행 이동으로 샜다).
                   // 마우스는 행 클릭, 키보드·스크린 리더는 이름 링크가 진입점 — IssueListTable 과 같은 방식.
@@ -223,6 +242,7 @@ export default function RoleListPage() {
                     {/* 행 onClick 과 겹쳐 두 번 이동하지 않게 전파를 막는다 */}
                     <Link
                       to={to}
+                      data-role-name-link
                       onClick={(e) => e.stopPropagation()}
                       className={`break-all ${ROW_ENTRY_LINK_CLASS}`}
                     >
