@@ -308,6 +308,18 @@ describe('LoadErrorState', () => {
     await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('button', { name: '첫 항목' })))
   })
 
+  it('불러오는 동안 아무것도 안 그리고 바닥 링크만 남아 있어도 그 링크로 옮기지 않고 새 안내를 기다린다(WP-2587 수정 요청)', async () => {
+    const view = render(<PendingHarness phase="failed" footer />)
+    const retry = screen.getByRole('button', { name: '다시 시도' })
+    retry.focus()
+    fireEvent.click(retry)
+    view.rerender(<PendingHarness phase="empty" footer />)
+    await twoFrames()
+    expect(document.activeElement).toBe(document.body)
+    view.rerender(<PendingHarness phase="failed2" footer />)
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('button', { name: '다시 시도' })))
+  })
+
   it('낡은 focusAfterRetry 가 이미 있던 요소를 돌려줘도 고르지 않고 기다린다(WP-2587 리뷰 후속)', async () => {
     const { rerender } = pressThenPending({ footer: true, pick: () => document.querySelector<HTMLElement>('a[href="#more"]') })
     await twoFrames()

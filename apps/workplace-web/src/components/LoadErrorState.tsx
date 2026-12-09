@@ -79,7 +79,7 @@ export function LoadErrorState({
    * 불러온 것이 안내 앞(같은 목록 안)에 이어 붙는 자리(기록 다음 묶음 등)에서, 기본 순서가 목록 맨 위로 초점을 보내 스크롤을 잃지 않게 한다(WP-1820).
    * 안내가 놓인 자리가 남아 있어도 다시 부르던 중(또는 다시 시도를 누른 뒤)에 사라졌을 때만 옮긴다 — 그사이 주소가 바뀌었거나(뒤로 가기 등) 다시 부르던 중이 아니었으면 아무것도 하지 않는다(WP-2580).
    * 다만 같은 자리에 아직 실패 안내가 남아 있으면 다시 시도 성공이 아니어도, 초점이 body 로 빠졌을 때 그 다시 시도로 옮긴다(WP-2580 후속).
-   * 다시 시도를 누르자마자 안내가 떼어진 경우(스켈레톤)는 새 내용이 그려질 때까지 기다리며 이 함수를 여러 번 부를 수 있다 — 떼어진 요소와 안내를 떼기 전부터 있던 요소는 무시된다 — 새로 더해진 요소만 받는다. 불러오기가 끝났는데 새 조작 요소가 없으면 위치 기준 기본 순서로 내려간다(WP-2587).
+   * 다시 시도를 누르자마자 안내가 떼어진 경우(스켈레톤)는 새 내용이 그려질 때까지 기다리며 이 함수를 여러 번 부를 수 있다 — 떼어진 요소와 안내를 떼기 전부터 있던 요소는 무시하고 새로 더해진 요소만 받는다(WP-2587). 불러오기가 끝났는데 새 조작 요소가 없으면 위치 기준 기본 순서로 내려간다.
    * 안내가 놓인 자리가 남아 있으면, null 일 때(고를 요소가 없으면) 기본 순서의 2)·3) 으로 내려간다 — 다시 시도 단추는 이미 사라져, 옮기지 않으면 초점이 body 로 빠진다.
    * 안내가 놓인 자리째 사라진 경우(표 행 안의 안내가 목록 행으로 바뀜 등)는 2)·3) 을 찾을 자리가 없어, 다시 부르던 중에 사라졌을 때만
    * 이 함수를 부르고 null 이면 옮기지 않는다(초점이 body 에 남는다) — 고르는 쪽이 늘 대체 대상을 돌려주게 한다. 그사이 주소가 바뀌었으면(뒤로 가기 등) 부르지 않는다(WP-2573).
@@ -134,12 +134,8 @@ export function LoadErrorState({
       // 앞 형제(before) 위치에도 기대지 않아, 기다리는 중 before 가 다시 그려져 떼어져도 새 내용을 놓치지 않는다(WP-2587 리뷰 후속).
       // 자리표시 없이 안내만 사라진 경우(내용이 이미 있는 채)는 기다릴 새 내용이 없으니 이전처럼 곧바로 고른다.
       const existing = wasRetrying && pressedOnly ? new Set(area.querySelectorAll('*')) : null
-      // 초점을 옮길 대상 고르기 — 다음 프레임 처리와 기다림 관찰이 함께 쓴다.
-      // fallbackFirst: 안내 자리 뒤 요소가 없을 때 area 의 첫 조작 요소로 내려갈지(기다리는 중에는 머리말 단추로 가 버리므로 내려가지 않는다)
-      // fresh: 기다리는 중 — 떼기 전부터 있던 요소(existing)는 고르지 않고 새로 더해진 보이는 첫 조작 요소만 받는다.
-      // 안내가 있던 자리 뒤의 요소인지 — 앞 형제(before)가 떼어졌거나 없으면 area 전체가 자리 뒤다.
-      // 기다리는 중 머리말 단추처럼 앞쪽에서 다시 그려진 요소를 새 내용으로 오인하지 않게 한다(WP-2587 리뷰 후속).
-      // 앞 형제 자체가 다시 그려져 떼어졌으면 안내가 있던 자리의 순번(area 직계 자식 기준)으로 가른다.
+      // 안내가 있던 자리 뒤의 요소인지 — 기다리는 중 머리말 단추처럼 앞쪽에서 다시 그려진 요소를 새 내용으로 오인하지 않게 한다(WP-2587 리뷰 후속).
+      // 앞 형제(before)가 남아 있으면 문서 위치로, 그것마저 다시 그려져 떼어졌으면 안내가 있던 자리의 순번(area 직계 자식 기준)으로 가른다.
       const slotIndex = Array.from(area.children).indexOf(root as Element)
       const inSlotAfter = (el: Element): boolean => {
         if (before?.isConnected) return !before.contains(el) && !!(before.compareDocumentPosition(el) & Node.DOCUMENT_POSITION_FOLLOWING)
@@ -147,10 +143,15 @@ export function LoadErrorState({
         while (top.parentElement && top.parentElement !== area) top = top.parentElement
         return Array.prototype.indexOf.call(area.children, top) >= slotIndex
       }
+      // 초점을 옮길 대상 고르기 — 다음 프레임 처리와 기다림 관찰이 함께 쓴다.
+      // fallbackFirst: 안내 자리 뒤 요소가 없을 때 area 의 첫 조작 요소로 내려갈지(기다리는 중에는 머리말 단추로 가 버리므로 내려가지 않는다)
+      // fresh: 기다리는 중 — 떼기 전부터 있던 요소(existing)는 고르지 않고 새로 더해진 보이는 첫 조작 요소만 받는다.
       const choose = (fallbackFirst: boolean, fresh = false): HTMLElement | undefined => {
-        const stillFailing = area.querySelector<HTMLElement>('[data-load-error-retry]')
         // 기다리는 중에는 떼기 전부터 있던 다른 실패 안내(같은 area 의 다른 구역)로 가지 않는다 — 새로 뜬 안내만
-        if (stillFailing && visible(stillFailing) && !(fresh && existing?.has(stillFailing))) return stillFailing
+        const stillFailing = Array.from(area.querySelectorAll<HTMLElement>('[data-load-error-retry]')).find(
+          (el) => !(fresh && existing?.has(el)) && visible(el),
+        )
+        if (stillFailing) return stillFailing
         // 부르는 쪽이 고른 요소(focusAfterRetry)가 있으면 아래 2)·3) 대신 쓴다 — 고르지 못했으면(null) 2)·3) 으로 내려간다
         // 기다리는 동안 부르는 쪽 함수가 낡은(이미 떼어진) 요소를 줄 수 있어 연결된 요소만 받는다 — 아니면 계속 기다린다(WP-2587)
         const picked = pick?.()
@@ -237,15 +238,15 @@ export function LoadErrorState({
         }
         // 누름만 있었다 — 안내가 떼어져 스켈레톤이 된 직후라 아직 그려질 내용이 없다. 지금 머리말 단추 등으로 옮기면
         // 다시 실패해 새 안내가 떠도 거기 남으므로, 안내 자리 뒤 대상(또는 새 안내)이 생길 때까지 기다린다(WP-2587).
-        // 단 자리표시가 더해지지 않았으면(내용이 이미 있는 채 안내만 사라짐) 기다릴 것이 없다 — 그대로 고른다.
-        // 자리표시 = 떼기 전에 없던, 안내 자리 뒤의 요소(앞쪽 머리말이 다시 그려진 것은 세지 않는다).
+        // 자리표시가 있든 없든(불러오는 동안 아무것도 안 그리는 호출처 포함) 기다린다 — 이미 있던 요소(바닥 링크 등)나 머리말 단추를 지금
+        // 고르면 다시 실패해 새 안내가 떠도 거기 남는다(WP-2587 수정 요청). 새로 더해진 요소가 없으면 WAIT_MS 뒤 첫 조작 요소로 내려간다.
+        // 자리표시 = 떼기 전에 없던, 안내 자리 뒤의 요소(앞쪽 머리말이 다시 그려진 것은 세지 않는다) — 이게 모두 떼어지면 불러오기가 끝난 것으로 본다.
         const placeholders = Array.from(area.querySelectorAll('*')).filter((el) => !existing?.has(el) && inSlotAfter(el))
-        // 자리표시가 없으면(불러오는 동안 아무것도 안 그리거나, 내용이 이미 있는 채 안내만 사라짐) 안내 자리 뒤 요소가 있을 때만 곧바로 고른다.
-        // 없다고 머리말 단추로 내려가면 다시 실패해 새 안내가 떠도 거기 남으므로 새 요소가 생길 때까지 기다린다(WP-2587 수정 요청).
+        // 예외: 자리표시가 없고 호출처가 focusAfterRetry 로 연결된 요소를 명시해 주면(내용이 이미 있는 채 안내만 사라진 화면, WP-2580) 그대로 옮긴다.
         if (placeholders.length === 0) {
-          const target = choose(false)
-          if (target) {
-            target.focus()
+          const picked = pick?.()
+          if (picked?.isConnected) {
+            picked.focus()
             return
           }
         }
