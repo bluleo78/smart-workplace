@@ -55,6 +55,11 @@ import { countWorkflowYamlChanges } from './workflowYamlDiff'
 import { WorkflowYamlEditor, type WorkflowYamlEditorHandle } from './WorkflowYamlEditor'
 
 const VALIDATION_DELAY = 350
+/**
+ * 그래프 보기가 아닐 때 파싱을 건너뛰었다는 표지(WP-2621) — 이 값은 그래프 보기에서 쓰이지 않는다.
+ * YAML 보기에서 키를 칠 때마다 문서 전체를 다시 파싱하던 것(1000줄에서 키당 수십 ms)을 막는다.
+ */
+const NOT_PARSED: ReturnType<typeof parseWorkflowGraph> = { error: '그래프 보기가 아니어서 YAML 을 읽지 않았습니다 (WP-2621)' }
 /** 탭 패널 공통 모양 — 남는 높이를 채우고 안에서 스크롤한다. 쌓는 간격(space-y-3)은 패널마다 따로 붙인다(그래프는 캔버스 하나라 불필요). */
 const PANE = 'min-h-0 flex-1 overflow-y-auto p-4'
 const NO_PROBLEMS: WorkflowProblem[] = []
@@ -468,7 +473,9 @@ function SelectedWorkflow({ renderPicker, detail, canManage, isLoggingOut, draft
     ?? (publishedByThisEditor ? publishedHere?.yaml : undefined)
   // 그래프로 파싱되는 초안인지 — 파싱 오류면 그래프 보기에 서랍이 없어 배지가 열 곳이 없다(WP-2091)
   // YAML 은 한 번만 읽어 편집기에 내려 준다(편집기가 다시 파싱하지 않게)
-  const parsedGraph = useMemo(() => parseWorkflowGraph(yaml), [yaml])
+  // WP-2621: 결과는 그래프 보기(편집기·배지)에서만 쓰므로 그래프 보기일 때만 읽는다 — YAML 보기의 키 입력마다 전문 파싱을 하지 않는다
+  const parsedGraph = useMemo(() => (view === 'graph' ? parseWorkflowGraph(yaml) : NOT_PARSED), [view, yaml])
+  // 그래프 보기 밖에서는 NOT_PARSED(오류 모양)라 false — 쓰는 곳은 모두 view === 'graph' 로 거른다
   const graphParsable = 'graph' in parsedGraph
   const unpostedChanges = useMemo(
     () => canManage && publishedYaml !== undefined ? countWorkflowYamlChanges(publishedYaml, yaml) : null,
