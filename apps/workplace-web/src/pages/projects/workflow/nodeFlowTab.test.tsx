@@ -170,19 +170,24 @@ it('askShorthand_readOnlyQuestionLine', () => {
 it('visits_select_writesAndRemovesMaxVisits_keepsExistingOver10', () => {
   const onYaml = vi.fn()
   renderWithProviders(<Harness nodeKey="review" onYaml={onYaml} />)
-  const select = within(drawer()).getByLabelText('반복 알림 횟수') as HTMLSelectElement
+  const section = within(drawer()).getByRole('region', { name: '반복 알림' })
+  const select = within(section).getByLabelText('반복 알림 횟수') as HTMLSelectElement
   expect(within(select).getAllByRole('option').map((o) => o.textContent)).toEqual(['제한 없음', '1', '2', '3', '4', '5', '6', '7', '8', '9', '10', '12'])
   expect(select).toHaveValue('12')
-  expect(within(drawer()).getByRole('region', { name: '반복 알림' })).toHaveTextContent('번째 들어오면 알림')
+  expect(section).toHaveTextContent('번째 들어오면 알림')
   fireEvent.change(select, { target: { value: '3' } })
+  expect(section).toHaveTextContent('번째 들어오면 알림')
   expect(doc(onYaml.mock.lastCall![0]).nodes.review.maxVisits).toBe(3)
   fireEvent.change(select, { target: { value: '' } })
+  expect(section).not.toHaveTextContent('번째 들어오면 알림')
   expect(doc(onYaml.mock.lastCall![0]).nodes.review).not.toHaveProperty('maxVisits')
 })
 
 it('visits_none_selectedWhenAbsent', () => {
   renderWithProviders(<Harness nodeKey="build" />)
-  expect(within(drawer()).getByLabelText('반복 알림 횟수')).toHaveValue('')
+  const section = within(drawer()).getByRole('region', { name: '반복 알림' })
+  expect(within(section).getByLabelText('반복 알림 횟수')).toHaveValue('')
+  expect(section).not.toHaveTextContent('번째 들어오면 알림')
 })
 
 it('onError_radios_noneRemovesOnError', async () => {

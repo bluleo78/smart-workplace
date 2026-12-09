@@ -222,7 +222,7 @@ export function NodeFlowTab({ yaml, graph, nodeKey, detail, readOnly, onChange, 
               {/* 1~10 밖의 값(사람이 YAML 에 쓴 12 등)도 바꾸지 않으면 그대로 남게 한 항목으로 둔다 */}
               {visits !== undefined && !VISIT_CHOICES.includes(visits) && <option value={String(visits)}>{visits}</option>}
             </select>
-            <span className="text-sm">번째 들어오면 알림</span>
+            {visits !== undefined && <span className="text-sm">번째 들어오면 알림</span>}
           </div>
           <FieldProblems problems={inField('maxVisits').map((p) => p.problem)} />
         </DrawerSection>
