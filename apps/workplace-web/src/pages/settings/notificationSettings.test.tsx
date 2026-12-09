@@ -8,6 +8,7 @@ import { screen, waitFor, within } from '@testing-library/react'
 import { http, HttpResponse } from 'msw'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 
+import { PUSH_DENIED_GUIDE } from '@/lib/push/support'
 import { currentScreenContext, withScreenContextProbe } from '@/test/kits/ai/ScreenContextProbe'
 import { expectHelpTarget } from '@/test/kits/help/expectHelpTarget'
 import { helpBundleHandlers } from '@/test/kits/help/helpBundleKit'
@@ -490,6 +491,8 @@ test('기기 푸시를 켜면 구독이 등록되고 끄면 같은 endpoint 의 
   await user.click(toggle)
   await waitFor(() => expect(toggle).toHaveAttribute('aria-checked', 'false'))
   expect(deletes).toEqual([{ endpoint: PUSH_ENDPOINT_NEW }])
+  // 성공 경로에서는 실패 공지 영역이 늘 비어 있다.
+  expect(screen.getByTestId('push-denied-live')).toBeEmptyDOMElement()
 })
 
 test('권한 요청이 거부되면 차단 안내가 보이고 토글은 꺼진 채다', async () => {
@@ -498,10 +501,30 @@ test('권한 요청이 거부되면 차단 안내가 보이고 토글은 꺼진 
   // 양성 대조 — 클릭 전에는 안내가 없다(처음부터 거부 상태로 시작한 게 아니다).
   await waitFor(() => expect(toggle).toHaveAttribute('aria-checked', 'false'))
   expect(screen.queryByTestId('push-denied-guide')).not.toBeInTheDocument()
+  // 보이는 안내가 없으면 설명 연결도 없다(빈 문자열 금지).
+  expect(toggle).not.toHaveAttribute('aria-describedby')
+  // 실패 공지 영역은 클릭 전에는 비어 있고 role=alert 다.
+  // 이 기기 절의 첫 자식이어야 space-y 마지막 자식 여백이 보이는 요소에 붙지 않는다.
+  const live = screen.getByTestId('push-denied-live')
+  expect(live.parentElement?.firstElementChild).toBe(live)
+  expect(live).toBeEmptyDOMElement()
+  expect(live).toHaveAttribute('role', 'alert')
   await user.click(toggle)
   expect(await screen.findByTestId('push-denied-guide')).toBeInTheDocument()
+  await waitFor(() => expect(live).toHaveTextContent(PUSH_DENIED_GUIDE))
+  // 보이는 거부 안내를 스위치 설명으로 읽게 연결한다(WP-2608) — aria-describedby 가 가리키는 id 의 요소가 그 안내다.
+  expect(toggle).toHaveAttribute('aria-describedby', 'push-denied-guide')
+  expect(document.getElementById('push-denied-guide')).toBe(screen.getByTestId('push-denied-guide'))
   expect(toggle).toHaveAttribute('aria-checked', 'false')
   expect(posts).toEqual([])
+})
+
+test('푸시를 지원하지 않는 브라우저는 안내를 스위치 설명으로 읽게 한다 (WP-2608)', async () => {
+  // Notification 만 있고 serviceWorker·PushManager 가 없는 브라우저 — 지원 판정이 unsupported 가 된다.
+  vi.stubGlobal('Notification', { permission: 'default', requestPermission: async () => 'default' })
+  const { toggle } = await openPushDevice()
+  expect(await screen.findByTestId('push-unsupported')).toBeInTheDocument()
+  expect(toggle).toHaveAttribute('aria-describedby', 'push-unsupported')
 })
 
 test('iOS 는 홈 화면에 설치하기 전이면 설치 안내를 보이고 토글을 막는다', async () => {
@@ -512,4 +535,36 @@ test('iOS 는 홈 화면에 설치하기 전이면 설치 안내를 보이고 �
   const { toggle } = await openPushDevice()
   expect(await screen.findByTestId('push-ios-install-guide')).toBeInTheDocument()
   expect(toggle).toBeDisabled()
+  expect(toggle).toHaveAttribute('aria-describedby', 'push-ios-install-guide')
+})
+
+test('이미 거부된 상태에서 다시 켜도 실패마다 차단 사유를 공지한다 (WP-2608)', async () => {
+  stubPush({ permission: 'denied', requested: 'denied' })
+  const { user, toggle } = await openPushDevice()
+  // 진입만 했을 때: 보이는 안내는 있으나 공지 영역은 비어 있다(진입마다 경고하지 않는다).
+  expect(await screen.findByTestId('push-denied-guide')).toBeInTheDocument()
+  const live = screen.getByTestId('push-denied-live')
+  expect(live).toBeEmptyDOMElement()
+  expect(toggle).toHaveAttribute('aria-describedby', 'push-denied-guide')
+  await user.click(toggle)
+  await waitFor(() => expect(live).toHaveTextContent(PUSH_DENIED_GUIDE))
+  await waitFor(() => expect(toggle).not.toHaveAttribute('aria-disabled', 'true'))
+  // 즉시 거부되는 실제 경우 — 진행 중→실패가 한 번에 그려져 글자가 안 바뀌어도, 실패마다 새 노드가 들어가야 스크린리더가 다시 읽는다.
+  const first = within(live).getByText(PUSH_DENIED_GUIDE)
+  await user.click(toggle)
+  await waitFor(() => {
+    const second = within(live).getByText(PUSH_DENIED_GUIDE)
+    expect(second).not.toBe(first)
+  })
+  // 진행 중에 느린 권한 요청이어도 비었다가 다시 채워진다(문으로 붙잡아 관찰).
+  await waitFor(() => expect(toggle).not.toHaveAttribute('aria-disabled', 'true'))
+  let release: (v: NotificationPermission) => void = () => {}
+  const gate = new Promise<NotificationPermission>((resolve) => {
+    release = resolve
+  })
+  vi.stubGlobal('Notification', { permission: 'denied', requestPermission: () => gate })
+  await user.click(toggle)
+  await waitFor(() => expect(live).toBeEmptyDOMElement())
+  release('denied')
+  await waitFor(() => expect(live).toHaveTextContent(PUSH_DENIED_GUIDE))
 })
