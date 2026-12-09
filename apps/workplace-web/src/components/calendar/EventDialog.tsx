@@ -264,7 +264,8 @@ export function EventDialog({
     if (e.defaultPrevented || !el.isConnected) return
     // 마우스로 닫아도 스크롤이 튀지 않게 한다(공용 복원 focusNearest 와 같은 이유).
     el.focus({ preventScroll: true })
-    // 초점을 받지 못했으면(숨은·막힌 칩) 기본 동작(공용 대체)에 맡긴다.
+    // 초점을 받았을 때만 기본 동작을 막는다. 받지 못했으면(숨은·막힌 칩) 막지 않아 이어 도는 공용 복원(useDialogFocusRestore)이
+    // 자기가 잡아 둔 대상으로 처리한다 — 이 핸들러는 그보다 먼저 불리고, 공용 복원은 다시 열린 세션에서 대상이 없으면 아무것도 하지 않는다.
     if (document.activeElement === el) e.preventDefault()
   }
   const aiAware = useAiPanelAwareDialog({ open, size: showDetail ? 'default' : 'form', handlers: { onCloseAutoFocus } })

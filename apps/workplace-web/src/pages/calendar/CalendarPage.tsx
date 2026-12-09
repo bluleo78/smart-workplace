@@ -448,8 +448,9 @@ export function CalendarPage() {
     createHandle?.open(newStartDefault(start), end)
   }
 
-  // 주소에서 일정이 빠지면(최종 닫힘) 연 요소 기억을 비운다 — 기억은 한 열림 동안만 쓴다. 비워 두지 않으면 삭제 확인·저장 뒤 닫힘이나
-  // 뒤로·앞으로 가기로 같은 일정을 다시 열 때(openEdit 을 거치지 않음) 예전 칩으로 초점이 간다. EventDialog 가 닫히는 순간 값을 이미 잡아 둔다.
+  // 주소에서 일정이 빠지면(최종 닫힘) 연 요소 기억을 비운다 — 기억은 한 열림 동안만 쓴다. 비워 두지 않으면 뒤로·앞으로 가기로
+  // 같은 일정을 다시 열 때(openEdit 을 거치지 않음) 예전 칩으로 초점이 간다. EventDialog 가 닫히는 순간 값을 이미 잡아 둔다.
+  // 두 번째 단계(삭제 확인·범위 선택)가 성공해 닫힐 때의 초점 복귀는 여기서 하지 않는다 — 그 경로는 EventDialog 가 이미 숨어 있어 후속 이슈(WP-2606)가 맡는다.
   useEffect(() => {
     if (eventIdParam == null) openerRef.current = null
   }, [eventIdParam])
@@ -457,8 +458,9 @@ export function CalendarPage() {
   // 기존 일정 열기 — 스냅숏을 남기고 ?eventId 를 push(이미 열린 상태면 replace).
   const openEdit = (e: CalendarEvent) => {
     // 연 요소(칩)를 기억한다(WP-2604) — 삭제 확인·범위 선택을 거쳐 일정 창이 다시 마운트돼도 최종 닫힘에서 초점을 돌려주려고.
-    // 창이 열려 있거나 삭제 확인 등으로 잠시 숨은 동안(주소에 일정이 있음) 다른 일정으로 바꿀 땐(replace) 처음 연 요소를 그대로 둔다.
-    if (eventIdParam == null) openerRef.current = currentRestoreTarget()
+    // 창이 열려 있거나 삭제 확인 등으로 잠시 숨은 동안 다른 일정으로 바꿀 땐(replace) 처음 연 요소를 그대로 둔다.
+    // 딥링크 일정을 불러오는 중처럼 주소만 있고 창이 아직 안 열렸을 땐(dialogOpen 거짓·숨김 아님) 눌린 칩을 기억한다.
+    if (!dialogOpen && suspendedId == null) openerRef.current = currentRestoreTarget()
     createHandle?.close()
     setEditing(e)
     eventParam.open(String(e.id))
