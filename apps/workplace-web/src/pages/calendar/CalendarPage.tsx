@@ -56,8 +56,10 @@ import { currentRestoreTarget } from '@/hooks/useDialogFocusRestore'
 import { useHistoryParam } from '@/hooks/useHistoryParam'
 import { useHorizontalSwipe } from '@/hooks/useHorizontalSwipe'
 import { useIsMobile } from '@/hooks/useIsMobile'
+import { focusRow } from '@/hooks/useListFocusRescue'
 import { useMinuteNow } from '@/hooks/useMinuteNow'
 import { useResetOnChange } from '@/hooks/useResetOnChange'
+import { focusLostOrDetached } from '@/hooks/useRestoreFocusOnExit'
 import { buildCalendarContext } from '@/lib/aiScreenContext/builders/calendar'
 import {
   CALENDAR_VIEWS,
@@ -93,6 +95,9 @@ import type {
   EditScope,
   IssueDueMarker,
 } from '@/types/calendar'
+
+/** 일정 칩이 든 칸 — 월 보기 날짜 칸(gridcell)·주간 보기 날짜 열(data-move-day)·목록(데스크톱 목록 루트·모바일 날짜 묶음의 data-opener-area). 칩이 사라져도 초점을 받을 자리(WP-2606). */
+const OPENER_AREA_SELECTOR = '[role="gridcell"], [data-move-day], [data-opener-area]'
 
 // 월·주·작업주·일 보기 컴포넌트 — 목록(agenda)은 모바일·데스크톱이 따로 그린다.
 const GRID_VIEWS = { month: MonthView, workweek: WorkWeekView, week: WeekView, day: DayView }
@@ -217,6 +222,10 @@ export function CalendarPage() {
   const titleToggleRef = useRef<HTMLButtonElement>(null)
   // 일정 창을 연 요소(WP-2604) — EventDialog 가 최종 닫힘에서 초점을 돌려줄 대상. openEdit 에서 기억한다.
   const openerRef = useRef<HTMLElement | null>(null)
+  // 두 번째 단계(범위 선택·삭제 확인)가 성공해 일정 창이 닫힌 뒤 초점을 돌려줄 대상 — 성공 순간 연 칩과 그 칩을 품은 칸들(안쪽부터)을 옮겨 담고, 돌려줬거나 사용자가 옮겼으면 비운다.
+  const pendingRestore = useRef<{ el: HTMLElement | null; areas: HTMLElement[] } | null>(null)
+  // pendingRestore 를 거두는 함수(타이머·사용자 클릭 감시 해제 포함) — 새 성공·페이지 이탈 때 부른다.
+  const forgetPending = useRef<(() => void) | null>(null)
   // 새 일정 창은 CalendarCreateEventDialog 가 상태를 갖는다(WP-2544) — 페이지는 핸들만 들고, 열림은 AI 컨텍스트용 스토어로만 알린다.
   // 기존 일정은 URL 이 열림을 정한다.
   const [createHandle, setCreateHandle] = useState<CalendarCreateEventDialogHandle | null>(null)
@@ -450,7 +459,7 @@ export function CalendarPage() {
 
   // 주소에서 일정이 빠지면(최종 닫힘) 연 요소 기억을 비운다 — 기억은 한 열림 동안만 쓴다. 비워 두지 않으면 뒤로·앞으로 가기로
   // 같은 일정을 다시 열 때(openEdit 을 거치지 않음) 예전 칩으로 초점이 간다. EventDialog 가 닫히는 순간 값을 이미 잡아 둔다.
-  // 두 번째 단계(삭제 확인·범위 선택)가 성공해 닫힐 때의 초점 복귀는 여기서 하지 않는다 — 그 경로는 EventDialog 가 이미 숨어 있어 후속 이슈(WP-2606)가 맡는다.
+  // 두 번째 단계(삭제 확인·범위 선택)가 성공해 닫힐 때의 초점 복귀는 여기서 하지 않는다 — 그 경로는 EventDialog 가 이미 숨어 있어 페이지가 직접 돌려준다(restorePending, WP-2606).
   useEffect(() => {
     if (eventIdParam == null) openerRef.current = null
   }, [eventIdParam])
@@ -460,7 +469,10 @@ export function CalendarPage() {
     // 연 요소(칩)를 기억한다(WP-2604) — 삭제 확인·범위 선택을 거쳐 일정 창이 다시 마운트돼도 최종 닫힘에서 초점을 돌려주려고.
     // 창이 열려 있거나 삭제 확인 등으로 잠시 숨은 동안 다른 일정으로 바꿀 땐(replace) 처음 연 요소를 그대로 둔다.
     // 딥링크 일정을 불러오는 중처럼 주소만 있고 창이 아직 안 열렸을 땐(dialogOpen 거짓·숨김 아님) 눌린 칩을 기억한다.
-    if (!dialogOpen && suspendedId == null) openerRef.current = currentRestoreTarget()
+    if (!dialogOpen && suspendedId == null) {
+      openerRef.current = currentRestoreTarget()
+      pendingRestore.current = null
+    }
     createHandle?.close()
     setEditing(e)
     eventParam.open(String(e.id))
@@ -470,6 +482,35 @@ export function CalendarPage() {
   const closeDialog = () => {
     eventParam.close()
   }
+
+  // 두 번째 단계 성공 뒤 초점 복귀(WP-2606) — 성공하면 일정 창은 이미 숨은 채라 닫힘 초점 복원(EventDialog)이 다시 돌지 않고,
+  // 확인창·범위 선택창은 성공 전에 이미 닫혀 자기 복원 대상도 없어 초점이 body 로 떨어졌다. 그래서 페이지가 직접 돌려준다.
+  // 연 칩이 아직 있으면 칩으로, 삭제로 사라졌으면 그 칩이 있던 칸으로 — 키보드 사용자가 자리를 잃지 않게.
+  // 초점이 이미 어딘가(사용자가 옮긴 곳)에 있으면 빼앗지 않고 비운다. 목록이 다시 그려지는 동안 칩이 아직 없을 수 있어 목록이 바뀔 때마다 다시 시도한다.
+  // 성공 직후(immediate)에는 칩에 초점을 줘도 비우지 않는다 — 삭제된 칩은 목록이 갱신되며 사라지고 그때 초점이 다시 빠지므로, 그 뒤 칸으로 옮기려고.
+  const restorePending = (immediate = false) => {
+    const pending = pendingRestore.current
+    if (!pending) return
+    if (!focusLostOrDetached()) {
+      // 초점이 이미 있다 — 방금 우리가 준 칩이면 목록이 갱신될 때까지 지켜보고, 아니면(사용자가 옮김·칩이 남음) 빼앗지 않고 끝낸다.
+      if (!immediate) pendingRestore.current = null
+      return
+    }
+    // 칩 → 칸 → 바깥 칸 순으로 아직 DOM 에 남은 첫 곳(모바일 목록은 그날 마지막 일정을 지우면 날짜 묶음도 사라져 목록 루트까지 올라간다).
+    const area = pending.areas.find((a) => a.isConnected)
+    if (pending.el?.isConnected) {
+      pending.el.focus({ preventScroll: true })
+    } else if (area) {
+      // 칸·목록처럼 탭 순서에 없는 컨테이너는 그 순간만 tabindex 를 달아 받는다.
+      focusRow(area)
+      if (document.activeElement === area) pendingRestore.current = null
+    }
+  }
+  useEffect(() => () => forgetPending.current?.(), [])
+  // 목록이 새로 오면(저장·삭제 뒤 다시 그려짐) 한 번 더 — 칩이 다시 그려지거나 사라진 뒤의 자리로 돌려준다.
+  useEffect(() => {
+    restorePending()
+  }, [events, agenda.days])
 
   // 저장이 「다른 사람이 먼저 고쳐서」 막힌 충돌(WP-1920)이면 옛 내용 폼을 닫고 true 를 돌려준다 — 안내 토스트·목록 갱신은 훅이 한다.
   // 충돌이 아니면 아무것도 하지 않고 false(호출자가 폼 복귀 등 자기 처리를 한다).
@@ -602,8 +643,33 @@ export function CalendarPage() {
 
   // 2단계 결과 — 성공이면 일반 닫기 규칙으로 일정 상세를 닫고, 실패면 EventDialog 로 돌아간다.
   const secondStepCallbacks = {
-    onSuccess: () => closeDialog(),
-    onError: () => setSuspendedId(null),
+    onSuccess: () => {
+      // 연 칩을 품은 칸들은 성공 순간에 구한다 — 이때 칩은 아직 DOM 에 있다(목록 무효화를 기다리지 않는다). 딥링크로 연 일정은 연 칩이 없어 칸도 없다.
+      const el = openerRef.current
+      const areas: HTMLElement[] = []
+      for (let a = el?.parentElement?.closest<HTMLElement>(OPENER_AREA_SELECTOR); a; a = a.parentElement?.closest<HTMLElement>(OPENER_AREA_SELECTOR)) {
+        areas.push(a)
+      }
+      const pending = { el, areas }
+      pendingRestore.current = pending
+      closeDialog()
+      restorePending(true)
+      // 사용자가 다른 곳을 누르거나, 목록이 더 바뀌지 않은 채 시간이 지나면 기억을 비운다 — 뒤늦게 초점을 빼앗지 않게.
+      // 앞 성공의 대기가 남았으면 먼저 거두고, 페이지를 떠날 때도 거둔다(아래 효과).
+      forgetPending.current?.()
+      const timer = setTimeout(() => forget(), 10000)
+      const forget = () => {
+        clearTimeout(timer)
+        document.removeEventListener('pointerdown', forget, true)
+        if (pendingRestore.current === pending) pendingRestore.current = null
+        if (forgetPending.current === forget) forgetPending.current = null
+      }
+      document.addEventListener('pointerdown', forget, true)
+      forgetPending.current = forget
+    },
+    onError: () => {
+      setSuspendedId(null)
+    },
   }
   // 범위 선택 뒤 수정 — 충돌(다른 사람이 먼저 고침)이면 옛 내용으로 돌아가지 않고 닫는다(WP-1920).
   const updateScopeCallbacks = {
