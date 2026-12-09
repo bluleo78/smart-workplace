@@ -106,7 +106,8 @@ export default function NotificationSettingsPage() {
               <BusySwitch
                 data-testid="push-device-toggle"
                 checked={subscribed}
-                disabled={support === 'ios-needs-install' || support === 'unsupported'}
+                // 설치 전·미지원은 disabled 대신 locked — 초점을 남겨야 아래 안내(aria-describedby)가 초점 때 읽힌다(WP-2608 리뷰 후속).
+                locked={support === 'ios-needs-install' || support === 'unsupported'}
                 busy={busy}
                 onCheckedChange={onToggleDevice}
                 aria-label="이 기기에서 푸시 받기"
