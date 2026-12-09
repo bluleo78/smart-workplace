@@ -113,15 +113,19 @@ export function NotificationGroupRow({
           id={descId}
           className="mt-0.5 flex items-center gap-1 truncate text-xs text-muted-foreground"
         >
-          {/* WP-2586: 이름만 줄고(min-w-0 truncate) 메타는 줄지 않는다 — 같이 줄면 긴 이름이 「n건 · 시각」을 ~53px 로 눌러 잘랐다. */}
+          {/* WP-2586: 줄어드는 순서를 정한다 — 이름이 먼저(shrink-[999] 로 거의 전부 양보) 말줄임되고, 메타는 이름이 없거나 폭이 아주 좁을 때만
+              최후에 말줄임(min-w-0 truncate)된다. 둘이 같은 비율로 줄면 긴 이름이 「n건 · 시각」을 ~53px 로 눌러 잘랐고,
+              메타를 shrink-0 로 고정하면 이름이 없을 때 부모 overflow 에 말줄임 없이 잘렸다. title 은 잘린 이름을 호버로 읽게 한다(제목 WP-2468 과 같음). */}
           {group.actorName && (
-            <span data-testid="dash-notif-actor" className="min-w-0 truncate">{group.actorName}</span>
+            <span data-testid="dash-notif-actor" title={group.actorName} className="min-w-0 shrink-[999] truncate">
+              {group.actorName}
+            </span>
           )}
           {" "}
           {/* 에이전트 배지 — 인박스와 같은 공용 AgentActorBadge(Bot+「에이전트」, WP-935). 그룹에 AGENT 행위자가 있으면 붙는다. */}
           <AgentActorBadge kind={group.hasAgent ? "AGENT" : null} />
           {" "}
-          <span data-testid="dash-notif-meta" className="shrink-0 whitespace-nowrap">
+          <span data-testid="dash-notif-meta" className="min-w-0 truncate whitespace-nowrap">
             {group.deltaSummary} · {formatRelativeTime(group.latestAt)}
           </span>
         </span>

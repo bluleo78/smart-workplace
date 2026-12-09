@@ -602,7 +602,7 @@ test('데스크톱 — 요약 KPI 5칸 한 줄·안쪽 카드 테두리 유지(W
 })
 
 // WP-2586: 둘째 줄 flex 에서 이름·메타가 함께 줄어 긴 행위자 이름이 「n건 · 시각」 메타를 ~53px 로 눌렀다.
-// 메타는 줄지 않고(안 잘림) 이름이 대신 말줄임으로 잘려야 한다. 폭 기하는 jsdom 이 못 재므로 E2E.
+// 이름이 먼저 양보(말줄임)하고 메타는 최후에 말줄임이라, 줄 안에 들어와야 한다. 폭 기하는 jsdom 이 못 재므로 E2E.
 test('알림 위젯 — 행위자 이름이 길어도 「n건 · 시각」 메타가 잘리지 않고 이름이 잘린다 (WP-2586)', { tag: '@layout' }, async ({
   authenticatedPage: page,
 }) => {
@@ -614,11 +614,14 @@ test('알림 위젯 — 행위자 이름이 길어도 「n건 · 시각」 메�
   const meta = page.getByTestId('dash-notif-meta').first()
   const actor = page.getByTestId('dash-notif-actor').first()
   await expect(meta).toContainText('·')
+  // 말줄임된 이름 전체를 호버로 보게 title 이 이름과 같아야 한다(제목 줄 WP-2468 과 같음).
+  await expect(actor).toHaveAttribute('title', longName)
   for (const width of [1440, 390]) {
     await resizeAndSettle(page, { width, height: 900 })
     // 조건 대기 — 리사이즈 뒤 레이아웃이 안정될 때까지 폴링으로 판정한다.
+    // scrollWidth<=clientWidth 는 truncate 요소에서 늘 참이라 쓰지 않고, 메타 오른쪽 끝이 둘째 줄(부모) 안인지 잰다.
     await expect
-      .poll(() => meta.evaluate((el) => el.scrollWidth <= el.clientWidth), { message: `${width}px 메타 안 잘림` })
+      .poll(() => meta.evaluate((el) => el.getBoundingClientRect().right <= el.parentElement!.getBoundingClientRect().right + 0.5), { message: `${width}px 메타가 줄 안` })
       .toBe(true)
     await expect
       .poll(() => actor.evaluate((el) => el.scrollWidth > el.clientWidth), { message: `${width}px 이름 잘림` })
