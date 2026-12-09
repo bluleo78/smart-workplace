@@ -23,13 +23,16 @@ interface WikiCreateSpaceDialogProps {
   // 이름 필드 인라인 에러(예: 중복 이름, 409) — 부모가 mutation 실패를 감지해 전달.
   // 컨테이너류 이름 하드 차단 정책(#688/#696/#803) — 토스트뿐 아니라 입력 필드 옆에도 노출.
   error?: string | null
+  // 닫힌 뒤 포커스를 돌려줄 요소(WP-2602). 생략하면 Radix 기본(열기 직전 포커스)을 쓴다.
+  // 사이드바 Select 에서 열면 열기 직전 포커스 요소(Select 항목)가 이미 사라져 기본 복귀가 body 로 떨어지므로 트리거를 직접 지정한다.
+  returnFocusRef?: React.RefObject<HTMLElement | null>
 }
 
 /**
  * 새 노트(위키) 팀 스페이스 생성 다이얼로그.
  * 백엔드는 이름만 받으므로 단일 이름 필드. 멤버는 생성 후 "멤버" 버튼으로 초대한다.
  */
-export function WikiCreateSpaceDialog({ open, onOpenChange, onCreate, pending, error }: WikiCreateSpaceDialogProps) {
+export function WikiCreateSpaceDialog({ open, onOpenChange, onCreate, pending, error, returnFocusRef }: WikiCreateSpaceDialogProps) {
   const [name, setName] = useState('')
   // 동기적 in-flight 가드 — ref 는 즉시(리렌더 없이) 반영되므로 같은 이벤트 루프 틱
   // 내에 버튼이 두 번 클릭돼도(pending prop 이 아직 갱신되기 전) 두 번째 클릭을 차단한다.
@@ -77,7 +80,16 @@ export function WikiCreateSpaceDialog({ open, onOpenChange, onCreate, pending, e
         else onOpenChange(o)
       }}
     >
-      <DialogContent data-testid="wiki-space-create-dialog">
+      <DialogContent
+        data-testid="wiki-space-create-dialog"
+        onCloseAutoFocus={(e) => {
+          const target = returnFocusRef?.current
+          if (target) {
+            e.preventDefault()
+            target.focus()
+          }
+        }}
+      >
         <DialogHeader>
           <DialogTitle>새 노트 스페이스</DialogTitle>
           <DialogDescription>

@@ -375,8 +375,10 @@ export function WikiSidebar({
       navigate('/wiki', { replace: true })
     },
   })
+  // 스페이스 Select 트리거 — 새 스페이스 다이얼로그를 닫을 때 포커스를 돌려줄 곳(WP-2602).
+  const spaceTriggerRef = useRef<HTMLButtonElement>(null)
   // 스페이스 생성 다이얼로그(선택 상자 "＋ 새 스페이스"·공간 0개 빈 상태의 [공간 만들기]가 함께 연다).
-  const { openCreateSpace, dialog: createSpaceDialog } = useWikiCreateSpaceDialog()
+  const { openCreateSpace, dialog: createSpaceDialog } = useWikiCreateSpaceDialog(spaceTriggerRef)
   const isMobile = useIsMobile()
   // 접힌 노드 id 집합 — 영속화하지 않음(새로고침 시 전부 펼침).
   const [collapsed, setCollapsed] = useState<Set<number>>(new Set())
@@ -392,6 +394,13 @@ export function WikiSidebar({
   // 「더 보기」를 누른 직후 포커스를 옮길 목표(더 보기 key 와 새로 보일 첫 항목) — 다시 그린 뒤 effect 가 소비한다.
   const treeNavRef = useRef<HTMLElement>(null)
   const pendingMoreFocus = useRef<{ key: string; firstNewId: number | null } | null>(null)
+  // 스페이스 Select 에서 「＋ 새 스페이스」를 골라 다이얼로그를 여는 중인지(WP-2602).
+  // Select 는 닫힐 때 트리거로 포커스를 되돌리는데(onCloseAutoFocus), 그 시점이 다이얼로그의 열림 자동 포커스 뒤에 와
+  // 입력에 간 포커스를 덮어쓴다 → Tab 이 모달 뒤 화면으로 나간다. 타이머로 순서를 맞추는 대신(B안: 취약)·다이얼로그 쪽에서
+  // 다시 포커스를 주는 대신(C안: Select 복귀가 더 늦으면 여전히 덮임) Select 의 복귀 자체를 이때만 막는다(A안) — 순서에 의존하지 않는다.
+  // 다이얼로그를 닫을 때의 트리거 복귀는 Radix Dialog 기본(열기 직전 포커스)에 맡길 수 없다 — 그 포커스였던 Select 항목이
+  // 이미 사라져 body 로 떨어진다. 그래서 returnFocusRef(spaceTriggerRef)로 트리거에 직접 복귀시킨다.
+  const openingCreateSpaceRef = useRef(false)
   // 행 목록(페이지·묶음·더 보기)과 DnD 용 페이지 항목. 숨겨진 형제는 늘 뒤쪽 접미라 position 계산은 그대로다.
   const flat = useMemo(
     () => flattenTree(pages ?? [], collapsed, shownLimit, activePageId, groupToggle),
@@ -708,9 +717,15 @@ export function WikiSidebar({
           {!embedded && (
             <Select
               value={String(spaceId ?? '')}
+              onOpenChange={(o) => {
+                // 목록을 열 때 플래그를 초기화 — 닫힌 트리거에서 글자 입력으로 생성 항목이 골라지면 목록이 열리지 않아
+                // onCloseAutoFocus 가 안 불리고 플래그가 남아, 다음 일반 선택의 포커스 복귀를 막기 때문.
+                if (o) openingCreateSpaceRef.current = false
+              }}
               onValueChange={(v) => {
                 // 생성 항목은 이동 대신 다이얼로그를 연다.
                 if (v === CREATE_SENTINEL) {
+                  openingCreateSpaceRef.current = true
                   openCreateSpace()
                   return
                 }
@@ -718,7 +733,7 @@ export function WikiSidebar({
               }}
             >
               {/* 보이는 라벨이 없어 스크린리더가 「콤보박스」로만 읽던 것에 이름을 준다(WP-1436) — 선택 값은 그대로 값으로 읽힌다. */}
-              <SelectTrigger className="h-8 w-full min-w-0 flex-1 text-sm" aria-label="노트 스페이스">
+              <SelectTrigger ref={spaceTriggerRef} className="h-8 w-full min-w-0 flex-1 text-sm" aria-label="노트 스페이스">
                 {/* 표시 값은 이름만 — 항목 안의 프로젝트 key(작은 글자)가 선택 칸에 함께 찍히지 않게 직접 준다(WP-1480).
                     공간 목록을 받는 중이거나 목록에 없는 id 면 이름을 모르니 빈 칸 대신 자리표시 문구를 보인다. */}
                 <SelectValue placeholder={SPACE_PLACEHOLDER}>
@@ -733,7 +748,17 @@ export function WikiSidebar({
               </SelectTrigger>
               {/* popper: 선택 상자 바로 아래에 펼친다. 기본(item-aligned)은 고른 항목을 상자 위치에 맞추느라
                   목록을 위로 밀어 올려, 아래쪽 묶음(프로젝트)을 고른 상태에서는 「개인 / 팀」 제목이 화면 밖으로 잘린다. */}
-              <SelectContent position="popper" align="start">
+              <SelectContent
+                position="popper"
+                align="start"
+                onCloseAutoFocus={(e) => {
+                  // 새 스페이스 다이얼로그를 여는 닫힘이면 트리거 복귀를 막아 다이얼로그가 포커스를 갖게 한다. 일반 선택·Esc 는 기본 복귀 유지.
+                  if (openingCreateSpaceRef.current) {
+                    openingCreateSpaceRef.current = false
+                    e.preventDefault()
+                  }
+                }}
+              >
                 {/* 「개인 / 팀 / 프로젝트」 묶음 제목 아래로 나눠 보인다(WP-1480 A안) — 빈 묶음은 제목도 숨긴다(groupWikiSpaces). */}
                 {spaceGroups.map((g) => (
                   <SelectGroup key={g.kind} data-testid={`wiki-space-group-${g.kind}`}>

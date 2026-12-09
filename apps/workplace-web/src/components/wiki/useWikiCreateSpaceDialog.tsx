@@ -12,7 +12,7 @@ import { WikiCreateSpaceDialog } from './WikiCreateSpaceDialog'
  * 사이드바 스페이스 선택 상자의 "＋ 새 스페이스"와 공간 0개 빈 상태의 [공간 만들기](WP-143)가 같은 흐름을 쓴다.
  * 반환한 dialog 를 호출부 JSX 안에 렌더하고, openCreateSpace 로 연다.
  */
-export function useWikiCreateSpaceDialog() {
+export function useWikiCreateSpaceDialog(returnFocusRef?: React.RefObject<HTMLElement | null>) {
   const navigate = useNavigate()
   const [open, setOpen] = useState(false)
   // 이름 중복(409) 인라인 에러 — 컨테이너류 이름 하드 차단 정책(#688/#696/#803).
@@ -48,6 +48,7 @@ export function useWikiCreateSpaceDialog() {
       onCreate={handleCreate}
       pending={createSpace.isPending}
       error={error}
+      returnFocusRef={returnFocusRef}
     />
   )
 
