@@ -38,7 +38,7 @@ export interface ResourceChangedPayload {
   accountId?: number;
   messageId?: number;
   pageId?: number;
-  /** 규칙이 범위를 좁힐 때 본다 — 예: mail-account 의 'notify-mode'(알림 범위만 바뀜, WP-1789). */
+  /** 규칙이 범위를 좁힐 때 본다 — 예: mail-account 의 'notify-mode'(알림 범위만 바뀜, WP-1789), mail 의 'read-all'(모두 읽음, WP-2617). */
   change?: string;
   /** saved-view 이벤트의 범위 — 'all-issues' 면 프로젝트에 속하지 않는 「모든 이슈」 뷰(WP-2318). */
   scope?: string;
