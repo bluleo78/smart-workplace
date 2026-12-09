@@ -5,7 +5,7 @@
 // 영역에 부적합하므로(10-accessibility.md:33), 표면 강등 액자(bg-muted/40) 안에 원본
 // "종이"를 넣어 경계를 만든다.
 //
-// 원문은 신뢰 불가 HTML 이므로 공용 격리 iframe(SandboxedHtmlFrame — sandbox="" + srcDoc)으로만
+// 원문은 신뢰 불가 HTML 이므로 공용 격리 iframe(SandboxedHtmlFrame — 스크립트·폼·same-origin 차단, 팝업·다운로드만 허용 + srcDoc)으로만
 // 렌더한다. dangerouslySetInnerHTML 금지.
 //
 // 지난 원문 접기(WP-1747): 여러 번 오간 메일은 원문 블록에 지난 원문까지 길게 보여 바로 앞 원문을 찾기 어렵다.

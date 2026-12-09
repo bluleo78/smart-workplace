@@ -15,6 +15,9 @@ describe('SandboxedHtmlFrame sandbox', () => {
   it('스크립트 꺼짐: 다운로드·팝업은 허용하고 스크립트·폼·same-origin 은 막는다', () => {
     const tokens = sandboxTokens(false)
     expect(tokens).toContain('allow-downloads')
+    // 링크 새 탭 열기(WP-427) 회귀 방지 — 팝업과 sandbox 탈출 토큰이 함께 있어야 한다.
+    expect(tokens).toContain('allow-popups')
+    expect(tokens).toContain('allow-popups-to-escape-sandbox')
     expect(tokens).not.toContain('allow-scripts')
     expect(tokens).not.toContain('allow-same-origin')
     expect(tokens).not.toContain('allow-forms')

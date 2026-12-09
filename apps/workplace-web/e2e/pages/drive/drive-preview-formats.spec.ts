@@ -185,7 +185,7 @@ test.describe('드라이브 프리뷰 포맷', () => {
     const iframe = body.getByTestId('html-document')
     // 원문이 srcdoc 에 담겨 격리 iframe 으로 렌더된다.
     await expect(iframe).toHaveAttribute('srcdoc', /안녕 HTML/)
-    // 격리 유지 — 스크립트·same-origin 은 막고 링크 새 탭용 팝업만 허용한다(WP-427).
+    // 격리 유지 — 스크립트·same-origin 은 막고 링크 새 탭용 팝업과 다운로드만 허용한다(WP-427·WP-2605).
     await expect(iframe).toHaveAttribute('sandbox', 'allow-popups allow-popups-to-escape-sandbox allow-downloads')
     // WP-274: srcDoc 은 앱 CSS 를 못 받으므로 슬림 스크롤바 스타일을 주입한다 —
     // DOCTYPE 뒤에 둬야 quirks 모드로 바뀌지 않는다(맨 앞은 그대로 DOCTYPE).
