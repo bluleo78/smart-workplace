@@ -19,6 +19,7 @@ import { allProjectsQuery } from '@/hooks/queries/useProjects'
 import { CHAT_PARAM, LINKED_SESSION_FALLBACK_TITLE } from '@/lib/aiChatLink'
 import { chatConversationPath, chatMessagePath, driveFolderPath, issuePath, mailMessagePath, projectPath, wikiSpacePagePath } from '@/lib/appUrl'
 import { channelHashName } from '@/lib/channelHashName'
+import { stripChannelNamePrefix } from '@/lib/channelNameInput'
 import { encodeContactParam } from '@/lib/contactParam'
 import { dmDisplayName } from '@/lib/dm'
 import { formatListTime } from '@/lib/formatters'
@@ -177,13 +178,17 @@ function createChatProvider({ queryClient: qc, meId }: SearchProviderDeps): Sear
     isSearchable: defaultSearchable,
     async fetchPage(q, cursor, size, signal) {
       if (isChatCursor(cursor)) return messagePage(q, cursor.msg, size, signal)
+      // WP-2588: 채널 이름은 「#」 없이 저장되므로 채널 이름 비교용 검색어는 앞쪽 #·공백을 뗀다(discover 에도 뗀 검색어를 보내 두 목록이 같은 검색어로 맞춰지게 한다 — 서버도 같은 규칙으로 뗀다).
+      // 떼고 나면 빈 검색어(`#` 만)는 채널 이름 결과를 내지 않고 discover 도 부르지 않는다 — 공개 채널이 통째로 쏟아지지 않게.
+      // DM 이름·메시지 검색은 원래 검색어 그대로.
+      const channelQ = stripChannelNamePrefix(q.trim())
       const [channels, dms, discovered, messages] = await Promise.all([
         cached(qc, messagingKeys.channels(), () => messagingApi.listChannels().then((r) => r.data)),
         cached(qc, messagingKeys.dms(), () => messagingApi.listDms().then((r) => r.data)),
-        messagingApi.discoverChannels(q, signal).then((r) => r.data),
+        channelQ ? messagingApi.discoverChannels(channelQ, signal).then((r) => r.data) : Promise.resolve([]),
         messagePage(q, null, size, signal),
       ])
-      const mine = channels.filter((c) => c.member && !c.archived && includesIgnoreCase(c.name, q))
+      const mine = channelQ ? channels.filter((c) => c.member && !c.archived && includesIgnoreCase(c.name, channelQ)) : []
       const myIds = new Set(channels.filter((c) => c.member).map((c) => c.id))
       const names: SearchHit[] = [
         ...mine.map((c) => channelHit(c, '참여 중')),

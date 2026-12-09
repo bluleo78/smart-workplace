@@ -335,6 +335,41 @@ describe('chat', () => {
     expect(page.hits[1]).toMatchObject({ key: 'chat:message:9', meta: '#공지' })
   })
 
+  // WP-2588 — 채널 이름은 「#」 없이 저장되므로 앞쪽 #·공백은 떼고 채널 이름을 비교한다. 메시지 검색·DM 은 원래 검색어 그대로.
+  it('검색어 앞의 #은 떼고 내 채널 이름을 찾는다 — discover 에는 뗀 검색어, 메시지 검색 q 는 원래 검색어 그대로', async () => {
+    const seen: URLSearchParams[] = []
+    const discoverQ: (string | null)[] = []
+    server.use(
+      // 먼저 등록한 핸들러가 이기므로 discover 요청을 기록하는 핸들러를 namesServer 앞에 둔다.
+      http.get(`${API}/messaging/channels/discover`, ({ request }) => {
+        discoverQ.push(new URL(request.url).searchParams.get('q'))
+        return HttpResponse.json([])
+      }),
+      ...namesServer([{ id: 1, name: '공지', member: true, archived: false }]),
+      messagesServer([{ items: [], hasMore: false }], seen),
+    )
+    const page = await providers().chat.fetchPage('#공지', null, 20)
+    expect(page.hits.map((h) => [h.key, h.meta])).toEqual([['chat:channel:1', '참여 중']])
+    expect(seen[0].get('q')).toBe('#공지')
+    expect(discoverQ).toEqual(['공지'])
+  })
+
+  it('# 만 있는 검색어는 채널 이름 결과를 내지 않고 discover 도 부르지 않는다', async () => {
+    let discoverCalls = 0
+    server.use(
+      // 먼저 등록한 핸들러가 이기므로 discover 계수 핸들러를 namesServer 앞에 둔다.
+      http.get(`${API}/messaging/channels/discover`, () => {
+        discoverCalls++
+        return HttpResponse.json([{ id: 2, name: '공개', member: false }])
+      }),
+      ...namesServer([{ id: 1, name: '공지', member: true, archived: false }]),
+      messagesServer([{ items: [], hasMore: false }]),
+    )
+    const page = await providers().chat.fetchPage('##', null, 20)
+    expect(page.hits.filter((h) => h.key.startsWith('chat:channel:'))).toEqual([])
+    expect(discoverCalls).toBe(0)
+  })
+
   it('이름 결과 뒤에 메시지 결과를 잇는다 — 보낸 사람·발췌·# 채널/DM 상대 이름·시각·딥링크', async () => {
     server.use(
       ...namesServer([{ id: 1, name: '개발-공지', member: true, archived: false }]),
