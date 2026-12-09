@@ -26,6 +26,7 @@ import { useIsMobile } from '@/hooks/useIsMobile'
 import { apiErrorStatus, handleApiError } from '@/lib/api-error'
 import { currentAppHosts, parseAppLink } from '@/lib/appLinks'
 import { issuePath } from '@/lib/appUrl'
+import { channelHashName } from '@/lib/channelHashName'
 import { mimeFromFilename } from '@/lib/mimeFromFilename'
 import {
   buildSendBody,
@@ -71,7 +72,7 @@ function DestinationIcon({ d }: { d: SendDestination }) {
  * 받침에 따라 조사를 고르지 않아도 되도록 받는 곳 종류별 문장을 쓴다.
  */
 function sentMessage(d: SendDestination): string {
-  if (d.kind === 'channel') return `#${d.name} 채널에 보냈어요`
+  if (d.kind === 'channel') return `${channelHashName(d.name)} 채널에 보냈어요`
   if (d.kind === 'person') return `${d.name} 님에게 보냈어요`
   return `${d.projectKey}-${d.number} 댓글로 보냈어요`
 }

@@ -14,6 +14,7 @@ import { useMyChannels } from '@/hooks/queries/useMyChannels'
 import { useProjects } from '@/hooks/queries/useProjects'
 import { useWidgetSavedView } from '@/hooks/queries/useWidgetSavedView'
 import { useWikiSpaces } from '@/hooks/queries/useWikiSpaces'
+import { channelHashName } from '@/lib/channelHashName'
 import { mailDisplaySubject } from '@/lib/mailConfidentialSubject'
 import type { ContactTypeFilter } from '@/types/contact'
 import type { MailFolder } from '@/types/mailMessage'
@@ -197,11 +198,11 @@ export function ChannelsSummary({ render }: MobileSummaryProps) {
       count: totalUnread(channels),
       text: latest ? (
         <>
-          <span className="font-medium">#{latest.label}</span>{' '}
+          <span className="font-medium">{channelHashName(latest.label)}</span>{' '}
           <span className="text-muted-foreground">{latest.lastMessagePreview}</span>
         </>
       ) : (
-        <span className="font-medium">#{busiest?.name}</span>
+        <span className="font-medium">{busiest ? channelHashName(busiest.name) : null}</span>
       ),
       meta:
         !latest && busiest && busiest.unreadCount > 0 ? (

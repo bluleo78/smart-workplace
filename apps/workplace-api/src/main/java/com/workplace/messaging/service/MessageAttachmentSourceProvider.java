@@ -10,6 +10,7 @@ import static org.jooq.impl.DSL.exists;
 import static org.jooq.impl.DSL.selectOne;
 
 import com.workplace.drive.api.AttachmentSourceProvider;
+import com.workplace.global.util.ChannelNames;
 import com.workplace.global.util.LikePatternUtils;
 import java.util.List;
 import lombok.RequiredArgsConstructor;
@@ -85,9 +86,8 @@ public class MessageAttachmentSourceProvider implements AttachmentSourceProvider
             r -> {
               long channelId = r.get(MESSAGE.CHANNEL_ID);
               long messageId = r.get(MESSAGE.ID.as("message_id"), Long.class);
-              // 채널 NAME 은 DM 시 null 가능 → 빈 문자열 처리
-              String channelName = r.get(CHANNEL.NAME) != null ? r.get(CHANNEL.NAME) : "";
-              String sourceLabel = "#" + channelName;
+              // 채널 NAME 은 DM 시 null 가능 — hashName 이 빈 이름으로 받는다
+              String sourceLabel = ChannelNames.hashName(r.get(CHANNEL.NAME));
               String deepLink = "/chat/channels/" + channelId;
               // 메시지 첨부 다운로드 경로 (MessageAttachmentController 의 실제 엔드포인트)
               String downloadUrl =

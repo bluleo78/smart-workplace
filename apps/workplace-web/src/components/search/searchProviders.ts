@@ -18,6 +18,7 @@ import { messagingKeys } from '@/hooks/queries/messagingKeys'
 import { allProjectsQuery } from '@/hooks/queries/useProjects'
 import { CHAT_PARAM, LINKED_SESSION_FALLBACK_TITLE } from '@/lib/aiChatLink'
 import { chatConversationPath, chatMessagePath, driveFolderPath, issuePath, mailMessagePath, projectPath, wikiSpacePagePath } from '@/lib/appUrl'
+import { channelHashName } from '@/lib/channelHashName'
 import { encodeContactParam } from '@/lib/contactParam'
 import { dmDisplayName } from '@/lib/dm'
 import { formatListTime } from '@/lib/formatters'
@@ -132,7 +133,7 @@ function channelHit(c: { id: number; name: string }, meta: string): SearchHit {
   return {
     key: `chat:channel:${c.id}`,
     app: 'chat',
-    title: `# ${c.name}`,
+    title: channelHashName(c.name, ' '),
     href: chatConversationPath(c.id, false),
     meta,
     group: CHAT_GROUP_NAMES,
@@ -147,7 +148,7 @@ function messageHit(m: MessageSearchItem): SearchHit {
     app: 'chat',
     title: m.excerpt,
     href: chatMessagePath({ channelId: m.channelId, dm, messageId: m.id, threadRootId: m.parentMessageId }),
-    meta: dm ? (m.channelName ?? '') : `# ${m.channelName ?? ''}`,
+    meta: dm ? (m.channelName ?? '') : channelHashName(m.channelName, ' '),
     time: formatListTime(m.createdAt),
     sender: m.authorName,
     group: CHAT_GROUP_MESSAGES,

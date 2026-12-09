@@ -325,6 +325,16 @@ describe('chat', () => {
     expect(page.next).toBeNull()
   })
 
+  it('채널 이름이 이미 # 으로 시작하면 「# 」를 덧붙이지 않는다(WP-2581)', async () => {
+    server.use(
+      ...namesServer([{ id: 1, name: '#공지', member: true, archived: false }]),
+      messagesServer([{ items: [msg(9, { channelName: '#공지' })], hasMore: false }]),
+    )
+    const page = await providers().chat.fetchPage('공지', null, 20)
+    expect(page.hits[0]).toMatchObject({ key: 'chat:channel:1', title: '#공지' })
+    expect(page.hits[1]).toMatchObject({ key: 'chat:message:9', meta: '#공지' })
+  })
+
   it('이름 결과 뒤에 메시지 결과를 잇는다 — 보낸 사람·발췌·# 채널/DM 상대 이름·시각·딥링크', async () => {
     server.use(
       ...namesServer([{ id: 1, name: '개발-공지', member: true, archived: false }]),

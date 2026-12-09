@@ -1,6 +1,7 @@
 // 「채팅·이슈로 보내기」(WP-1235) — 지금 보는 대상의 앱 링크를 앱 안 채널·DM·이슈 댓글로 보낸다. React 밖 순수 TS 라 vitest(node)로 검증한다.
 // 받는 쪽은 본문의 앱 링크를 기존 앱 링크 카드(AppLinkCard)로 그리므로, 여기서는 「어디로·무슨 본문으로」만 정한다.
 // 대화상자를 여는 곳(🔗 토스트 단추·⋯·⬆︎ 시트)이 React 밖(토스트 콜백)에도 있어, 열림 상태는 작은 모듈 스토어로 둔다 — AppLayout 의 호스트가 구독한다.
+import { channelHashName } from './channelHashName'
 import type { ShareTarget } from './shareTarget'
 import { type StorageOwner, userScopedKey } from './userScopedKey'
 
@@ -19,7 +20,7 @@ export function destinationKey(d: SendDestination): string {
 
 /** 보낼 곳의 화면 이름 — 채널은 #이름, 사람은 이름, 이슈는 키와 제목. */
 export function destinationLabel(d: SendDestination): string {
-  if (d.kind === 'channel') return `#${d.name}`
+  if (d.kind === 'channel') return channelHashName(d.name)
   if (d.kind === 'person') return d.name
   return `${d.projectKey}-${d.number} ${d.title}`
 }

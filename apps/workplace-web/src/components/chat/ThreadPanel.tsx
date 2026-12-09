@@ -13,6 +13,7 @@ import { useCreateReply } from '@/hooks/queries/useCreateReply'
 import { useMarkThreadRead } from '@/hooks/queries/useMarkThreadRead'
 import { useThreadReplies } from '@/hooks/queries/useThreadReplies'
 import { useIsMobile } from '@/hooks/useIsMobile'
+import { channelHashName } from '@/lib/channelHashName'
 import { cn } from '@/lib/utils'
 import type { MessageResponse, UserKind } from '@/types/messaging'
 
@@ -66,7 +67,7 @@ export function ThreadPanel({ channelId, channelName, isDm = false, parent, memb
           titleClassName="shrink-0"
           titleAccessory={
             <span data-testid="thread-channel-name" className="min-w-0 truncate text-xs text-muted-foreground">
-              {isDm ? channelName : `#${channelName}`}
+              {isDm ? channelName : channelHashName(channelName)}
             </span>
           }
           onBack={onClose}

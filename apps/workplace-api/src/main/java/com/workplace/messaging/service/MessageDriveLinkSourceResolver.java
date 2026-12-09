@@ -8,6 +8,7 @@ import static org.jooq.impl.DSL.exists;
 import static org.jooq.impl.DSL.selectOne;
 
 import com.workplace.drive.api.DriveLinkSourceResolver;
+import com.workplace.global.util.ChannelNames;
 import com.workplace.global.util.ChatMarkdownText;
 import java.util.Collection;
 import java.util.HashMap;
@@ -72,7 +73,7 @@ public class MessageDriveLinkSourceResolver implements DriveLinkSourceResolver {
               String body = r.get(MESSAGE.BODY);
               String preview = bodyPreview(body);
               boolean acc = Boolean.TRUE.equals(r.get(accessible));
-              String label = "#" + channelName + " · " + preview;
+              String label = ChannelNames.hashName(channelName) + " · " + preview;
               String deepLink = "/chat/channels/" + channelId;
               out.put(msgId, new Resolved(label, deepLink, acc));
               return null;

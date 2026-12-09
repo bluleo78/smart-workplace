@@ -14,6 +14,7 @@ import { useMyDms } from '@/hooks/queries/useMyDms'
 import { useThreadsInbox } from '@/hooks/queries/useThreadsInbox'
 import { useAuth } from '@/hooks/useAuth'
 import { buildThreadsInboxContext } from '@/lib/aiScreenContext/builders/messaging'
+import { channelHashName } from '@/lib/channelHashName'
 import { dmDisplayName } from '@/lib/dm'
 import { failedWithoutData } from '@/lib/queryFailure'
 import type { ThreadInboxItem } from '@/types/messaging'
@@ -31,7 +32,7 @@ export default function ThreadsInboxPage() {
   const { user } = useAuth()
   const { data: dms } = useMyDms()
   const cardLabel = (item: ThreadInboxItem): string => {
-    if (item.channelKind !== 'DM') return `#${item.channelName ?? '채널'}`
+    if (item.channelKind !== 'DM') return channelHashName(item.channelName ?? '채널')
     const dm = dms?.find((d) => d.id === item.rootMessage.channelId)
     return dm && user ? dmDisplayName(dm, user.id) : '메시지'
   }
