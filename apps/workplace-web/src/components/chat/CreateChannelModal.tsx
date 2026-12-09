@@ -16,9 +16,13 @@ import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Switch } from '@/components/ui/switch'
 import { useCreateChannel } from '@/hooks/queries/useChannelMutations'
+import { useFieldHint } from '@/hooks/useFieldHint'
 import { useSingleLineEnter } from '@/hooks/useSingleLineEnter'
 import { extractApiError } from '@/lib/api-error'
 import type { ChannelVisibility } from '@/types/messaging'
+
+import { isChannelNameTooLong } from './channelNameLimit'
+import { ChannelNameLimitHint } from './ChannelNameLimitHint'
 
 export function CreateChannelModal({
   open,
@@ -38,11 +42,14 @@ export function CreateChannelModal({
   // 요청이 나가 있는 동안 true — create.isPending 은 다시 그려진 뒤에야 바뀌어, 같은 틱에 들어온 Enter 두 번을 막지 못한다.
   const inFlightRef = useRef(false)
   // 「만들기」 단추 활성과 Enter 제출이 같은 조건을 쓰도록 한 곳에서 정한다.
-  const canSubmit = name.trim() !== '' && !create.isPending
+  // 80자 초과는 maxLength 로 자르지 않고 안내를 보이며 저장만 막는다(WP-2582) — 붙여넣은 값이 조용히 잘리지 않게.
+  const tooLong = isChannelNameTooLong(name)
+  const limitHint = useFieldHint(tooLong)
+  const canSubmit = name.trim() !== '' && !tooLong && !create.isPending
 
   const submit = async () => {
     const trimmed = name.trim()
-    if (!trimmed || inFlightRef.current) return
+    if (!trimmed || tooLong || inFlightRef.current) return
     inFlightRef.current = true
     setNameError(null)
     const visibility: ChannelVisibility = isPrivate ? 'PRIVATE' : 'PUBLIC'
@@ -78,7 +85,8 @@ export function CreateChannelModal({
           <DialogDescription className="sr-only">채널 만들기</DialogDescription>
         </DialogHeader>
         <div className="space-y-4 py-2">
-          <div className="space-y-1.5">
+          {/* 빈 FieldError(sr-only)가 마지막 자식이 되어 space-y 여백이 붙지 않게 flex gap 으로 둔다(WP-1934). */}
+          <div className="flex flex-col gap-1.5">
             <Label htmlFor="create-channel-name">이름</Label>
             <Input
               id="create-channel-name"
@@ -91,9 +99,11 @@ export function CreateChannelModal({
               onCompositionEnd={enterKey.onCompositionEnd}
               onKeyDown={(e) => enterKey.handleEnter(e, () => void submit())}
               placeholder="예: 마케팅"
-              maxLength={80}
-              aria-invalid={!!nameError}
+              // 서버 오류와 길이 초과 중 하나라도 있으면 오류 칸으로 표시한다.
+              aria-invalid={!!nameError || tooLong}
+              aria-describedby={limitHint.inputProps['aria-describedby']}
             />
+            <ChannelNameLimitHint name={name} id={limitHint.id} testIdPrefix="create-channel-name" />
             <FormError data-testid="create-channel-name-error">{nameError}</FormError>
           </div>
           <div className="flex items-center justify-between">

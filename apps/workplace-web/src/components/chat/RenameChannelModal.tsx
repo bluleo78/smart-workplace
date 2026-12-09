@@ -15,8 +15,12 @@ import { FormError } from '@/components/ui/form-field'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { useRenameChannel, useUnarchiveChannel } from '@/hooks/queries/useChannelMutations'
+import { useFieldHint } from '@/hooks/useFieldHint'
 import { useSingleLineEnter } from '@/hooks/useSingleLineEnter'
 import { extractApiError } from '@/lib/api-error'
+
+import { isChannelNameTooLong } from './channelNameLimit'
+import { ChannelNameLimitHint } from './ChannelNameLimitHint'
 
 export function RenameChannelModal({
   channelId,
@@ -50,7 +54,10 @@ export function RenameChannelModal({
   }
   const unchanged = sameName(name) === sameName(currentName ?? '')
   // 「저장」 단추의 활성 조건과 Enter 저장의 허용 조건을 한 곳에 둔다 — Enter 가 빈 이름·같은 이름·처리 중 막기를 우회하지 않게(WP-1615).
-  const canSubmit = !!name.trim() && !unchanged && !pending
+  // 80자 초과는 maxLength 로 자르지 않고 안내를 보이며 저장만 막는다(WP-2582) — 이름 바꾸기·보관 해제 공통.
+  const tooLong = isChannelNameTooLong(name)
+  const limitHint = useFieldHint(tooLong)
+  const canSubmit = !!name.trim() && !unchanged && !tooLong && !pending
   // 요청 진행 중 표시 — pending 은 다음 렌더에야 바뀌므로, 같은 틱에 두 번 제출(Enter 자동 반복·Enter 뒤 클릭)되면
   // 둘 다 canSubmit 을 통과한다. ref 는 즉시 바뀌어 두 번째 제출을 막는다.
   const inFlight = useRef(false)
@@ -103,7 +110,8 @@ export function RenameChannelModal({
         </DialogHeader>
         {/* 채널 만들기 창과 같은 「보이는 라벨 + 입력칸」 배치로, 이슈가 정한 문구 「채널 이름」 을 입력칸에 이어
             접근성 트리에서 이름 있는 입력칸이 되게 한다(두 모드 공통, WP-1615). */}
-        <div className="space-y-1.5">
+        {/* 빈 FieldError(sr-only)가 마지막 자식이 되어 space-y 여백이 붙지 않게 flex gap 으로 둔다(WP-1934). */}
+        <div className="flex flex-col gap-1.5">
           <Label htmlFor="rename-channel-name">채널 이름</Label>
           <Input
             id="rename-channel-name"
@@ -116,11 +124,15 @@ export function RenameChannelModal({
             // Enter 로도 저장한다(WP-1615) — 한글 조합을 확정하는 Enter 는 저장으로 이어지지 않게 공용 훅이 거른다.
             onCompositionEnd={enterKey.onCompositionEnd}
             onKeyDown={(e) => enterKey.handleEnter(e, () => void submit())}
-            maxLength={80}
-            aria-invalid={!!nameError}
-            // 오류 문구가 있을 때만 잇는다 — 없는 id 를 가리키지 않게.
-            aria-describedby={nameError ? 'rename-channel-name-error' : undefined}
+            // 서버 오류와 길이 초과 중 하나라도 있으면 오류 칸으로 표시한다.
+            aria-invalid={!!nameError || tooLong}
+            // 활성인 안내만 잇는다 — 없는 id 를 가리키지 않게(길이 안내·서버 오류 둘 다 있으면 함께).
+            aria-describedby={
+              [tooLong ? limitHint.id : null, nameError ? 'rename-channel-name-error' : null].filter(Boolean).join(' ') ||
+              undefined
+            }
           />
+          <ChannelNameLimitHint name={name} id={limitHint.id} testIdPrefix="rename-channel-name" />
           <FormError id="rename-channel-name-error" data-testid="rename-channel-name-error">
             {nameError}
           </FormError>
