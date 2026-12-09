@@ -183,7 +183,7 @@ describe('형식별 본문', () => {
     expect(body).not.toContainElement(notice)
     expect(notice).toHaveTextContent('이 문서에는 스크립트가 있어요')
     const frame = within(body).getByTestId('html-document')
-    // 기본은 스크립트 차단(링크 팝업만).
+    // 기본은 스크립트 차단(링크 팝업·다운로드만).
     expect(frame).toHaveAttribute('sandbox', 'allow-popups allow-popups-to-escape-sandbox allow-downloads')
     // 자르지 않음 — 끝의 스크립트까지 들어 있다.
     expect(frame.getAttribute('srcdoc')).toContain('<script>fit()</script></body></html>')

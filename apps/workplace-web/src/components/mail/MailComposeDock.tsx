@@ -1765,7 +1765,7 @@ const MailComposeDockBody = memo(function MailComposeDockBody({ aiFullscreen, po
                   {improvedPreviewHtml && (
                     <div className="flex flex-col gap-1.5">
                       <span className="text-xs font-semibold uppercase text-muted-foreground">다듬은 개선본</span>
-                      {/* LLM 생성 HTML 은 공용 격리 iframe(SandboxedHtmlFrame, sandbox="")으로 렌더해 XSS 방지. */}
+                      {/* LLM 생성 HTML 은 공용 격리 iframe(SandboxedHtmlFrame — 스크립트·폼·same-origin 차단, 팝업·다운로드만 허용)으로 렌더해 XSS 방지. */}
                       <SandboxedHtmlFrame
                         data-testid="mail-coaching-improved"
                         title="다듬은 개선본"

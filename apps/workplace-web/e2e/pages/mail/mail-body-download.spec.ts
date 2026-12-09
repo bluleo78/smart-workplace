@@ -44,7 +44,7 @@ test.describe('메일 본문 다운로드 링크', () => {
     })
     await page.goto('/mail/1')
     await page.getByText('솔루션 도면 전달').first().click()
-    await page.frameLocator('iframe[title]').locator('#dl').click()
+    await page.frameLocator('[data-testid="mail-body-html"]').locator('#dl').click()
     const download = await outcome
     expect(download.suggestedFilename()).toBe('big.zip')
   })
@@ -61,7 +61,7 @@ test.describe('메일 본문 다운로드 링크', () => {
     await page.goto('/mail/1')
     await page.getByText('솔루션 도면 전달').first().click()
     // 본문이 그려진 뒤에 부재를 확인한다.
-    await expect(page.frameLocator('iframe[title]').locator('#ok')).toBeVisible()
+    await expect(page.frameLocator('[data-testid="mail-body-html"]').locator('#ok')).toBeVisible()
     // 부재 확인이라 불가피한 짧은 대기 — 하위 프레임 다운로드는 문서 로드 직후 비동기로 시작되므로 잠시 지켜본다(WP-82 예외).
     // eslint-disable-next-line playwright/no-wait-for-timeout
     await page.waitForTimeout(1500)
