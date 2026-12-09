@@ -96,7 +96,7 @@ function WorkflowWorkspace({ projectId, canManage, workflows }: ProjectWorkflowC
   // 고르면 머리(선택 상자 포함)가 새 정의로 다시 그려지므로, 키보드 사용자의 초점이 사라지지 않게 새 선택 상자에 초점을 되돌린다.
   const refocusPicker = useRef(false)
   const selectWorkflow = useCallback((workflowId: number, refocus = false) => {
-    // 초점 복귀는 선택 상자에서 직접 고른 때만 — 만들기·상세 실패 뒤에는 선택 상자로 초점을 옮기지 않는다
+    // 초점 복귀(refocus=true)는 선택 상자에서 직접 고른 때와 워크플로우를 지워 남은 것을 고른 때(WP-2593)만 — 만들기 뒤에는 넘기지 않는다
     refocusPicker.current = refocus
     setWorkspaceParams((prev) => {
       const params = new URLSearchParams(prev)
@@ -106,6 +106,12 @@ function WorkflowWorkspace({ projectId, canManage, workflows }: ProjectWorkflowC
       return params
     }, { replace: true })
   }, [setWorkspaceParams])
+  // WP-2593 — 마지막 워크플로우를 지우면 확인 창·서랍·머리 줄이 함께 내려가 초점이 body 로 떨어진다.
+  // 그때 새로 그려지는 빈 상태의 「워크플로우 만들기」 단추가 콜백 ref 로 이 플래그를 보고 초점을 받는다(refocusPicker 와 같은 방식).
+  const refocusCreate = useRef(false)
+  const createButtonRef = useCallback((element: HTMLButtonElement | null) => {
+    if (element && refocusCreate.current) { refocusCreate.current = false; element.focus() }
+  }, [])
   const [creating, setCreating] = useState(false)
   const subscribe = useCallback((listener: () => void) => subscribeWorkflowDraftSessions(draftStorageKey, listener), [draftStorageKey])
   const getSnapshot = useCallback(() => getWorkflowDraftSessions(draftStorageKey), [draftStorageKey])
@@ -121,9 +127,12 @@ function WorkflowWorkspace({ projectId, canManage, workflows }: ProjectWorkflowC
   const inSelected = Boolean(workflows.data && detail.data)
   // 상세 불러오기가 실패하면 초점 복귀 요청을 거둔다 — 선택 상자가 마운트되지 않는 동안 플래그가 남아, 나중에 다시 불러와 그려질 때 초점을 가로채지 않게 한다.
   useEffect(() => { if (detail.isError) refocusPicker.current = false }, [detail.isError, id])
+  // 실패하면 오류 머리의 선택 상자가 그 자리에서 초점을 받는다(WP-2593) — 고르거나 지운 직후 상세가 실패해도 초점이 body 로 떨어지지 않게.
+  // 콜백 ref 는 커밋 중에 위 effect 보다 먼저 불리므로 플래그를 거두기 전에 초점을 옮긴다.
+  const pickerCanFocus = inSelected || detail.isError
   const pickerRef = useCallback((element: HTMLSelectElement | null) => {
-    if (element && inSelected && refocusPicker.current) { refocusPicker.current = false; element.focus() }
-  }, [inSelected])
+    if (element && pickerCanFocus && refocusPicker.current) { refocusPicker.current = false; element.focus() }
+  }, [pickerCanFocus])
 
   // 고른 워크플로우만 화면에 마운트하되 입력과 충돌 상태는 각 정의 id 로 보관한다.
   function updateDraft(workflowId: number, draft: WorkflowDraftSession | null, generation?: number) {
@@ -140,8 +149,11 @@ function WorkflowWorkspace({ projectId, canManage, workflows }: ProjectWorkflowC
     queryClient.setQueryData<typeof summaries>(workflowKeys.list(projectId), remaining)
     const next = remaining[0]
     if (next) {
-      selectWorkflow(next.id)
+      // WP-2593 — 남은 워크플로우를 고르면 머리가 다시 그려지므로 새 선택 상자로 초점을 옮긴다
+      selectWorkflow(next.id, true)
     } else {
+      // WP-2593 — 남은 것이 없으면 빈 상태의 만들기 단추가 그려질 때 초점을 받게 한다
+      refocusCreate.current = true
       setWorkspaceParams((prev) => {
         const params = new URLSearchParams(prev)
         params.delete('workflow')
@@ -222,7 +234,7 @@ function WorkflowWorkspace({ projectId, canManage, workflows }: ProjectWorkflowC
         )}
         {workflows.data && !detail.data && (summaries.length === 0 ? (
           // 워크플로우가 하나도 없으면 머리 줄 대신 본문 빈 상태를 보인다(WP-2589)
-          <WorkflowEmptyState canManage={canManage} isLoggingOut={isLoggingOut} onCreate={openCreate} />
+          <WorkflowEmptyState canManage={canManage} isLoggingOut={isLoggingOut} onCreate={openCreate} createButtonRef={createButtonRef} />
         ) : (
           <>
             <WorkflowHeader>{renderPicker()}</WorkflowHeader>
@@ -306,7 +318,7 @@ type WorkflowAction =
  * 공용 EmptyState 로 가운데에 안내와 라벨 있는 단추를 둔다. 만들 수 없는 사람에게는 단추 없이 안내만 보인다
  * (권한이 없으면 탭 레이아웃이 프로젝트로 돌려보내므로 잠깐만 그려질 수 있다).
  */
-function WorkflowEmptyState({ canManage, isLoggingOut, onCreate }: { canManage: boolean; isLoggingOut: boolean; onCreate: () => void }) {
+function WorkflowEmptyState({ canManage, isLoggingOut, onCreate, createButtonRef }: { canManage: boolean; isLoggingOut: boolean; onCreate: () => void; createButtonRef: (element: HTMLButtonElement | null) => void }) {
   return (
     <EmptyState
       icon={Workflow}
@@ -314,7 +326,7 @@ function WorkflowEmptyState({ canManage, isLoggingOut, onCreate }: { canManage: 
       description={canManage ? '워크플로우를 만들면 이슈가 정한 단계를 따라 진행됩니다.' : '프로젝트 관리자가 워크플로우를 만들면 여기에 보입니다.'}
       action={canManage ? (
         // 좁은 폭 머리의 「+」(size-10)처럼 손가락으로 누르기 좋게 40px 높이로 둔다
-        <Button className="h-10" disabled={isLoggingOut} onClick={onCreate}>
+        <Button ref={createButtonRef} className="h-10" disabled={isLoggingOut} onClick={onCreate}>
           <Plus aria-hidden /> 워크플로우 만들기
         </Button>
       ) : undefined}
