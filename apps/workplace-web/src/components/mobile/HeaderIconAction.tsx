@@ -1,5 +1,5 @@
 // 모바일 헤더 인라인 주 액션 — 44px 아이콘 버튼(＋ 새 항목·✎ 편집 등). 텍스트 버튼 대신 써서 제목 폭을 지킨다(U1-2).
-import type { ReactNode } from 'react'
+import type { ReactNode, Ref } from 'react'
 
 import { cn } from '@/lib/utils'
 
@@ -10,6 +10,7 @@ export function HeaderIconAction({
   tone = 'primary',
   children,
   'data-testid': testId,
+  ref,
 }: {
   /** 스크린리더·툴팁용 이름(아이콘만 보이므로 필수). */
   label: string
@@ -19,9 +20,12 @@ export function HeaderIconAction({
   tone?: 'primary' | 'default'
   children: ReactNode
   'data-testid'?: string
+  /** 초점 복원 등에서 단추 DOM 을 가리켜야 할 때(React 19 의 prop ref). */
+  ref?: Ref<HTMLButtonElement>
 }) {
   return (
     <button
+      ref={ref}
       type="button"
       data-testid={testId}
       aria-label={label}
