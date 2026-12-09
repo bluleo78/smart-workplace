@@ -151,12 +151,13 @@ describe('LoadErrorState', () => {
   })
 
   // 같은 자리에 다른 실패 안내가 남는 모양 — 다시 시도와 상관없이 사라져도 초점이 body 로 빠지지 않고 남은 안내의 다시 시도로 간다(WP-2580 후속)
-  function TwoNoticesHarness({ first }: { first: boolean }) {
+  function TwoNoticesHarness({ first, extra = false }: { first: boolean; extra?: boolean }) {
     return (
       <div data-testid="area">
         {first && <LoadErrorState variant="inline" title="첫째 실패" onRetry={() => {}} testId="err-a" />}
         <LoadErrorState variant="inline" title="둘째 실패" onRetry={() => {}} testId="err-b" />
         <input aria-label="전환 대상" />
+        {extra && <button type="button">새 버튼</button>}
       </div>
     )
   }
@@ -360,6 +361,42 @@ describe('LoadErrorState', () => {
     view.rerender(<PendingHarness phase="loaded" />)
     await twoFrames()
     expect(document.activeElement).toBe(input)
+  })
+
+  // 코드 리뷰: 처음 둔 뒤 우연히 더해진 노드에 초점을 빼앗기지 않게 — 사용자가 만지기 시작하면 지켜보기를 끝낸다.
+  it('지켜보는 중 사용자가 키를 누르기 시작하면 그 뒤 내용이 그려져도 초점을 옮기지 않는다(WP-2587 리뷰)', async () => {
+    const view = press()
+    view.rerender(<PendingHarness phase="pending" />)
+    await twoFrames()
+    const header = screen.getByRole('button', { name: '머리말' })
+    expect(document.activeElement).toBe(header)
+    fireEvent.keyDown(header, { key: 'Shift' })
+    view.rerender(<PendingHarness phase="loaded" />)
+    await twoFrames()
+    expect(document.activeElement).toBe(header)
+  })
+
+  // 코드 리뷰: 같은 area 의 다른 실패 안내 단추에 두었으면 그 안내가 이어받는다 — 이쪽이 계속 지켜보다 초점을 빼앗지 않는다.
+  it('같은 area 의 다른 안내 다시 시도에 초점을 두었으면 그 뒤 새 노드가 더해져도 옮기지 않는다(WP-2587 리뷰)', async () => {
+    const { rerender } = render(<TwoNoticesHarness first />)
+    const retryA = screen.getByTestId('err-a-retry')
+    retryA.focus()
+    fireEvent.click(retryA)
+    rerender(<TwoNoticesHarness first={false} />)
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByTestId('err-b-retry')))
+    rerender(<TwoNoticesHarness first={false} extra />)
+    await twoFrames()
+    expect(document.activeElement).toBe(screen.getByTestId('err-b-retry'))
+  })
+
+  // 코드 리뷰: 지켜보는 중에는 area 밖 요소(포털·사이드바)를 focusAfterRetry 가 돌려줘도 받지 않는다.
+  it('focusAfterRetry 가 area 밖 요소를 돌려줘도 지켜보는 중에는 따르지 않고 새 내용(첫 항목)으로 옮긴다(WP-2587 리뷰)', async () => {
+    const pick = () => screen.queryByLabelText('바깥 입력')
+    const view = press({ pick })
+    view.rerender(<PendingHarness phase="pending" pick={pick} />)
+    await twoFrames()
+    view.rerender(<PendingHarness phase="loaded" pick={pick} />)
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('button', { name: '첫 항목' })))
   })
 
   it('기다리는 동안 area 가 사라지면(언마운트) 상한이 지나도 아무 일도 없다(WP-2587)', async () => {

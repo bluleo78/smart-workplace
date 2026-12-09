@@ -153,7 +153,8 @@ export function LoadErrorState({
         // 부르는 쪽이 고른 요소(focusAfterRetry)가 있으면 아래 2)·3) 대신 쓴다 — 고르지 못했으면(null) 2)·3) 으로 내려간다
         // 지켜보는 동안 부르는 쪽 함수가 낡은(이미 떼어진) 요소를 줄 수 있어 연결된 요소만 받는다 — 아니면 계속 지켜본다(WP-2587)
         const picked = pick?.()
-        if (picked?.isConnected && !(fresh && existing?.has(picked))) return picked
+        // 지켜보는 중에는 area 밖 요소(포털·사이드바 등)를 받지 않는다 — area 안 변화에 초점이 밖으로 끌려 나가지 않게
+        if (picked?.isConnected && !(fresh && (existing?.has(picked) || !area.contains(picked)))) return picked
         const candidates = Array.from(area.querySelectorAll<HTMLElement>(FOCUSABLE))
         // 보이는 첫 요소에서 멈춘다 — 후보 전부에 레이아웃 조회를 하지 않게
         const firstVisible = (match: (el: HTMLElement) => unknown) => candidates.find((el) => match(el) && visible(el))
@@ -174,15 +175,20 @@ export function LoadErrorState({
       const placeAndWatch = () => {
         // 관찰·타이머 — 처음 둘 때는 아직 만들기 전이라 비어 있다
         const handles: { observer?: MutationObserver; timer?: ReturnType<typeof setTimeout> } = {}
+        // 사용자가 키·포인터로 만지기 시작하면 더는 초점을 가져가지 않는다 — 그 뒤 우연히 더해진 노드에 초점을 빼앗기지 않게
+        const interactions = ['keydown', 'pointerdown'] as const
         const stop = () => {
           handles.observer?.disconnect()
           clearTimeout(handles.timer)
+          for (const type of interactions) document.removeEventListener(type, stop, true)
         }
         // 지금 초점을 둔 요소
         let placed: HTMLElement | undefined
         const place = () => {
           placed = choose(true)
           placed?.focus()
+          // 같은 area 의 다른 실패 안내 단추에 두었으면 그 안내가 이어받는다 — 이쪽 지켜보기는 끝낸다(둘이 번갈아 초점을 옮기지 않게)
+          if (placed?.matches('[data-load-error-retry]')) stop()
         }
         const attempt = () => {
           if (!area.isConnected || hrefRef.current !== window.location.href) {
@@ -208,6 +214,9 @@ export function LoadErrorState({
         // 그사이 사용자가 초점을 옮겼으면 두지 않는다
         if (!focusLost(area)) return
         place()
+        // 다른 안내 단추에 두어 이미 끝냈으면(stop) 지켜보지 않는다
+        if (placed?.matches('[data-load-error-retry]')) return
+        for (const type of interactions) document.addEventListener(type, stop, true)
         handles.observer = new MutationObserver(attempt)
         handles.observer.observe(area, { childList: true, subtree: true })
         // area 가 떼어졌으면 area 안 변화가 없어 관찰이 오지 않으므로 이 상한이 관찰을 끝낸다
