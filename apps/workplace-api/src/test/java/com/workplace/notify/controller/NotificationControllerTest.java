@@ -131,12 +131,25 @@ class NotificationControllerTest extends WebMvcSliceTestBase {
         .andExpect(jsonPath("$.count").value(4));
   }
 
+  /** WP-2619: 호출자 범위로 넘기고 실제로 읽음으로 바꾼 수(changed)를 돌려준다 — 웹이 0 이면 자기 반향 등록을 바로 지운다. */
   @Test
-  void markRead_returns204_andScopesToCaller() throws Exception {
+  void markRead_returnsChanged_andScopesToCaller() throws Exception {
+    when(service.markRead(1L, 5L)).thenReturn(1);
     mockMvc
         .perform(post("/api/v1/notifications/5/read").header("Authorization", "Bearer v"))
-        .andExpect(status().isNoContent());
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.changed").value(1));
     verify(service).markRead(eq(1L), eq(5L));
+  }
+
+  /** WP-2619: 이미 읽었거나 남의 id 여도 멱등하게 200, changed 0. */
+  @Test
+  void markRead_alreadyRead_returnsZeroChanged() throws Exception {
+    when(service.markRead(1L, 6L)).thenReturn(0);
+    mockMvc
+        .perform(post("/api/v1/notifications/6/read").header("Authorization", "Bearer v"))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.changed").value(0));
   }
 
   /** WP-720: 한 이슈의 내 알림 읽음 — 호출자 범위로 서비스에 넘기고 204. */
@@ -148,11 +161,14 @@ class NotificationControllerTest extends WebMvcSliceTestBase {
     verify(service).markReadByIssue(eq(1L), eq(42L));
   }
 
+  /** WP-2619: 모두 읽음도 읽음으로 바꾼 수(changed)를 돌려준다. */
   @Test
-  void markAllRead_returns204() throws Exception {
+  void markAllRead_returnsChanged() throws Exception {
+    when(service.markAllRead(1L)).thenReturn(3);
     mockMvc
         .perform(post("/api/v1/notifications/read-all").header("Authorization", "Bearer v"))
-        .andExpect(status().isNoContent());
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.changed").value(3));
     verify(service).markAllRead(eq(1L));
   }
 

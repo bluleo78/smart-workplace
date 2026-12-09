@@ -22,8 +22,9 @@ export function useUnarchiveNotification() {
     mutationFn: (id: number) => notificationsApi.unarchive([id]),
     // WP-2619: 이 id 의 되돌리기 반향이 onSuccess 의 직접 재조회와 겹쳐 두 번 조회되지 않게 요청 전 등록, onSettled 에서 해제.
     onMutate: (id: number) => beginOwnNotificationChange({ kind: 'ids', ids: [id] }),
-    onSettled: (_data, _error, _id, token) => {
-      if (token !== undefined) endOwnNotificationChange(token)
+    // 응답의 실제 되돌린 id 로 좁힌다 — 되돌린 것이 없으면(이미 풀림) 반향이 오지 않아 등록을 바로 지운다(WP-2619 리뷰 후속).
+    onSettled: (restored, _error, _id, token) => {
+      if (token !== undefined) endOwnNotificationChange(token, restored)
     },
     onSuccess: async (_data, id) => {
       toast('되돌렸습니다')

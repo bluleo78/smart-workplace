@@ -97,4 +97,41 @@ describe('notificationOwnChangeEcho', () => {
     beginOwnNotificationChange({ kind: 'any' })
     expect(isOwnNotificationEcho(ev([]))).toBe(false)
   })
+
+  // WP-2619 리뷰 후속 1: 서버는 바뀐 것이 없으면 반향을 보내지 않는다 — 빈 id 로 끝내면 등록을 바로 지워 다른 탭 변경을 삼키지 않는다.
+  it('바뀐 것 없음(빈 id)으로 끝낸 ids·all 등록은 유예 없이 지운다', () => {
+    const t1 = beginOwnNotificationChange({ kind: 'ids', ids: [12] })
+    endOwnNotificationChange(t1, [], 1000)
+    expect(isOwnNotificationEcho(ev([12]), 1500)).toBe(false)
+    const t2 = beginOwnNotificationChange({ kind: 'all' })
+    endOwnNotificationChange(t2, [], 1000)
+    expect(isOwnNotificationEcho(ev([]), 1500)).toBe(false)
+  })
+
+  // WP-2619 리뷰 후속 2: 'any' 는 시작부터 10초까지만 반향을 통째로 삼킨다.
+  it('보관 진행 중 any 등록은 시작 10초 뒤부터 반향을 삼키지 않는다', () => {
+    beginOwnNotificationChange({ kind: 'any' }, 1000)
+    expect(isOwnNotificationEcho(ev([5]), 11000)).toBe(true)
+    expect(isOwnNotificationEcho(ev([6]), 11001)).toBe(false)
+  })
+
+  it('상한 뒤 삼키지 않은 반향의 id 도 응답으로 좁힐 때 다시 기다리지 않는다', () => {
+    const t = beginOwnNotificationChange({ kind: 'any' }, 0)
+    expect(isOwnNotificationEcho(ev([5, 6]), 11000)).toBe(false)
+    endOwnNotificationChange(t, [5, 6], 12000)
+    // 이미 받은 반향이라 등록이 남지 않는다 — 다른 탭의 같은 id 변경은 반영된다.
+    expect(isOwnNotificationEcho(ev([5]), 12500)).toBe(false)
+  })
+
+  // WP-2619 리뷰 후속 3: any 갈래로 삼킨 반향에 든 다른 ids 등록의 id 는 받은 것으로 지운다.
+  it('any 갈래로 삼킨 반향의 id 는 ids 등록에서도 지워 다음 반향을 또 삼키지 않는다', () => {
+    const t1 = beginOwnNotificationChange({ kind: 'ids', ids: [12] }, 0)
+    endOwnNotificationChange(t1, undefined, 100)
+    const ta = beginOwnNotificationChange({ kind: 'any' }, 100)
+    // 12 는 읽음 등록, 13 은 모름 — any 갈래가 삼킨다.
+    expect(isOwnNotificationEcho(ev([12, 13]), 200)).toBe(true)
+    // 보관이 아무것도 보관하지 않고 끝나 any 등록이 지워진 뒤에도, 12 는 이미 받았으니 다음 12 반향(다른 탭)은 거르지 않는다.
+    endOwnNotificationChange(ta, [], 250)
+    expect(isOwnNotificationEcho(ev([12]), 300)).toBe(false)
+  })
 })

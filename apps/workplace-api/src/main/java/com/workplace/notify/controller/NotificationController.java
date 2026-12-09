@@ -105,12 +105,15 @@ public class NotificationController {
     return ResponseEntity.ok(Map.of("count", service.countUnread(callerId)));
   }
 
-  /** 단건 읽음. 타인 id 면 service 가 0행 — 멱등하게 204. */
+  /**
+   * 단건 읽음. 타인 id·이미 읽은 알림이면 service 가 0행 — 멱등하게 200 {"changed": 0}. changed 는 실제로 읽음으로 바꾼
+   * 수다(WP-2619 — 0 이면 서버가 resource.changed 반향을 보내지 않으므로, 웹이 기다리던 자기 반향 등록을 바로 지워 다른 탭의 변경을 삼키지 않게
+   * 한다).
+   */
   @PostMapping("/{id}/read")
-  public ResponseEntity<Void> markRead(
+  public ResponseEntity<Map<String, Integer>> markRead(
       @AuthenticationPrincipal Long callerId, @PathVariable("id") long id) {
-    service.markRead(callerId, id);
-    return ResponseEntity.noContent().build();
+    return ResponseEntity.ok(Map.of("changed", service.markRead(callerId, id)));
   }
 
   /** 한 이슈의 내 알림을 모두 읽음(WP-720 — AI 가 그 이슈를 처리한 뒤). 읽을 것이 없거나 볼 수 없는 이슈여도 멱등하게 204. */
@@ -121,11 +124,10 @@ public class NotificationController {
     return ResponseEntity.noContent().build();
   }
 
-  /** 모두 읽음. */
+  /** 모두 읽음 — 200 {"changed": 읽음으로 바꾼 수}. 0 이면 반향이 없다(단건 읽음과 같은 까닭, WP-2619). */
   @PostMapping("/read-all")
-  public ResponseEntity<Void> markAllRead(@AuthenticationPrincipal Long callerId) {
-    service.markAllRead(callerId);
-    return ResponseEntity.noContent().build();
+  public ResponseEntity<Map<String, Integer>> markAllRead(@AuthenticationPrincipal Long callerId) {
+    return ResponseEntity.ok(Map.of("changed", service.markAllRead(callerId)));
   }
 
   /**

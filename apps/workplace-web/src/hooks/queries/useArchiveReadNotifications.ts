@@ -2,7 +2,7 @@ import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { toast } from 'sonner'
 
 import { notificationsApi } from '../../api/notifications'
-import { beginOwnNotificationChange, endOwnNotificationChange } from '../../lib/notificationOwnChangeEcho'
+import { beginOwnNotificationChange, EchoingIdsError, endOwnNotificationChange } from '../../lib/notificationOwnChangeEcho'
 import { notificationKeys } from './notificationKeys'
 
 /**
@@ -33,13 +33,17 @@ export function useArchiveReadNotifications() {
             const token = beginOwnNotificationChange({ kind: 'ids', ids: archivedIds })
             notificationsApi
               .unarchive(archivedIds)
-              .then(invalidate)
-              .catch(() => {
+              .then((restored) => {
+                // 실제 되돌린 id 로 좁힌다 — 되돌린 것이 없으면 반향이 없어 등록을 바로 지운다(WP-2619 리뷰 후속).
+                endOwnNotificationChange(token, restored)
+                return invalidate()
+              })
+              .catch((e: unknown) => {
+                endOwnNotificationChange(token, e instanceof EchoingIdsError ? e.echoingIds : undefined)
                 toast.error('되돌리지 못했습니다')
                 // WP-2619: 실패해도 요청 중 삼킨 반향(서버는 저장했는데 응답만 잃은 경우·다른 탭 변경)을 놓치지 않게 다시 받는다.
                 void invalidate()
               })
-              .finally(() => endOwnNotificationChange(token))
           },
         },
       })
