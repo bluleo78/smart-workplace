@@ -141,6 +141,7 @@ export function MobileAgendaView({ agenda, now, onSelectEvent, onSelectIssue }: 
     <div
       ref={setScrollEl}
       data-testid="calendar-view-agenda"
+      data-opener-area
       className="min-h-0 flex-1 overflow-y-auto overscroll-contain"
     >
       {isLoading ? (
@@ -221,7 +222,7 @@ const DaySection = memo(function DaySection({
 
   return (
     // aria-label 을 달지 않는다 — 이름 있는 section 은 날짜마다 region 랜드마크가 되어 랜드마크 목록을 덮는다. 묶음 이름은 h2 가 맡는다.
-    <section ref={sectionRef} data-day-key={day.key}>
+    <section ref={sectionRef} data-day-key={day.key} data-opener-area>
       {/* 머리글 — sticky 라 불투명 바탕이 필요하다(다크 muted·primary/10 은 반투명): bg-background 위에 안쪽 층으로 색을 얹는다. */}
       <h2 data-testid={`calendar-agenda-day-${day.key}`} className="sticky top-0 z-10 bg-background">
         {/* 제목 안이라 div 대신 span(구문 콘텐츠). sr-only 쉼표로 접근성 이름이 "…(화), 3건" 으로 읽히게 한다. */}

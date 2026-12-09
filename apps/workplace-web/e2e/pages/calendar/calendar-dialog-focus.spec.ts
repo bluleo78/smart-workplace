@@ -7,14 +7,21 @@ import type { CalendarEvent } from '../../../src/types/calendar'
 import { calendarEvent } from '../../factories/calendar.factory'
 import { expect, test } from '../../fixtures/auth.fixture'
 
-// GET 만 모킹 — 이 흐름은 삭제를 끝까지 하지 않는다(취소·닫기).
+// GET 은 store 를 돌려주고, DELETE 는 store 에서 그 일정을 빼 204 로 답한다(WP-2606 — 삭제 뒤 목록 재조회가 칩을 뺀다). 그 밖은 통과.
 async function stubEvents(page: Page, store: CalendarEvent[]) {
   await page.route(
     (url) => url.pathname.startsWith('/api/v1/calendar/events'),
-    (route) =>
-      route.request().method() === 'GET'
-        ? route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(store) })
-        : route.fallback(),
+    (route) => {
+      const method = route.request().method()
+      if (method === 'GET') return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(store) })
+      if (method === 'DELETE') {
+        const id = Number(new URL(route.request().url()).pathname.split('/').pop())
+        const at = store.findIndex((ev) => ev.id === id)
+        if (at >= 0) store.splice(at, 1)
+        return route.fulfill({ status: 204 })
+      }
+      return route.fallback()
+    },
   )
 }
 
@@ -49,4 +56,27 @@ test('일정 → 삭제 → 확인창 취소 → Esc 로 닫으면 초점이 일
   await page.keyboard.press('Escape')
   await expect(dialog).toBeHidden()
   await expect(chip).toBeFocused()
+})
+
+// WP-2606 — 삭제 확인에서 「삭제」가 성공하면 일정 창은 이미 숨은 채, 확인창도 성공 전에 닫혀 초점이 body 로 떨어졌다.
+// 연 칩은 삭제로 사라지니 그 칩이 있던 날짜 칸이 초점을 받는다.
+test('일정 → 삭제 → 확인창 「삭제」가 성공하면 초점이 body 가 아니라 그 칩이 있던 날짜 칸으로 간다 (WP-2606)', { tag: '@input' }, async ({ authenticatedPage: page }) => {
+  await page.clock.setFixedTime(new Date('2026-06-10T03:00:00Z'))
+  await stubEvents(page, [calendarEvent()])
+  await page.goto('/calendar')
+
+  const chip = page.getByTestId('calendar-event-1').first()
+  const cell = page.locator('[role="gridcell"]', { has: chip })
+  const cellTestId = await cell.getAttribute('data-testid')
+  await chip.focus()
+  await page.keyboard.press('Enter')
+  await expect(page.getByTestId('calendar-event-dialog')).toBeVisible()
+
+  await page.getByTestId('calendar-form-delete').click()
+  await page.getByTestId('calendar-confirm-delete-confirm').click()
+
+  // 삭제되어 칩이 사라지고 창도 닫힌다 — 초점은 그 날짜 칸.
+  await expect(page.getByTestId('calendar-event-1')).toHaveCount(0)
+  await expect(page.getByTestId('calendar-event-dialog')).toBeHidden()
+  await expect(page.getByTestId(cellTestId!)).toBeFocused()
 })

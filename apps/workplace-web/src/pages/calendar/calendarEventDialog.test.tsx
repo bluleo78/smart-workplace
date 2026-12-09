@@ -154,6 +154,73 @@ describe('일정 만들기·수정·삭제', () => {
     await waitFor(() => expect(chip).toHaveFocus())
   })
 
+  // WP-2606 — 두 번째 단계(범위 선택·삭제 확인)가 성공해 일정 창이 닫히면, 창은 이미 숨은 채였고 확인창·범위창도 성공 전에 닫혀
+  // 초점이 body 로 떨어졌다. 연 칩(사라졌으면 그 칩이 있던 날짜 칸)으로 돌려준다. 칩은 다시 그려질 수 있어 매번 다시 찾는다.
+  test('반복 회차 범위 「이 일정만」 저장이 성공하면 초점이 연 회차 칩으로 간다 (WP-2606)', async () => {
+    const { user, requests } = await renderCalendar({ events: recurringCalendarEvent(MASTER_ID, OCC_DATES) })
+    await openEvent(user, occTestId(OCC_DATES[0]))
+    const title = screen.getByTestId('calendar-form-title')
+    await user.clear(title)
+    await user.paste('수정된 회차')
+    await user.click(screen.getByTestId('calendar-form-submit'))
+    await user.click(await screen.findByTestId('calendar-recurrence-scope-this'))
+    await waitFor(() => expect(requests.patches).toHaveLength(1))
+    await waitFor(() => expect(screen.queryByTestId('calendar-recurrence-scope-dialog')).not.toBeInTheDocument())
+    await waitFor(() => expect(screen.queryByTestId('calendar-event-dialog')).not.toBeInTheDocument())
+
+    await waitFor(async () => expect((await screen.findAllByTestId(occTestId(OCC_DATES[0])))[0]).toHaveFocus())
+  })
+
+  test('단일 일정 삭제 확인에서 삭제하면 초점이 그 칩이 있던 날짜 칸으로 간다 (WP-2606)', async () => {
+    const { user, requests } = await renderCalendar({ events: [calendarEvent({ id: 1 })] })
+    const chip = (await screen.findAllByTestId('calendar-event-1'))[0]
+    const cell = chip.closest<HTMLElement>('[role="gridcell"]')
+    expect(cell).not.toBeNull()
+    await user.click(chip)
+    await screen.findByTestId('calendar-event-dialog')
+    await user.click(screen.getByTestId('calendar-form-delete'))
+    await user.click(await screen.findByTestId('calendar-confirm-delete-confirm'))
+    await waitFor(() => expect(requests.deletes).toHaveLength(1))
+    await waitFor(() => expect(screen.queryByTestId('calendar-event-1')).not.toBeInTheDocument())
+    await waitFor(() => expect(screen.queryByTestId('calendar-event-dialog')).not.toBeInTheDocument())
+
+    await waitFor(() => expect(cell).toHaveFocus())
+  })
+
+  // 목록 보기는 칩이 행 자체라 지우면 칸이 없다 — 목록 루트(data-opener-area)가 초점을 받는다.
+  test('목록 보기에서 일정을 삭제하면 초점이 목록으로 간다 (WP-2606)', async () => {
+    const { user, requests } = await renderCalendar({ events: [calendarEvent({ id: 1 })] })
+    await user.click(screen.getByTestId('calendar-view-agenda-btn'))
+    const agenda = await screen.findByTestId('calendar-view-agenda')
+    await user.click(await within(agenda).findByTestId('calendar-event-1'))
+    await screen.findByTestId('calendar-event-dialog')
+    await user.click(screen.getByTestId('calendar-form-delete'))
+    await user.click(await screen.findByTestId('calendar-confirm-delete-confirm'))
+    await waitFor(() => expect(requests.deletes).toHaveLength(1))
+    await waitFor(() => expect(screen.queryByTestId('calendar-event-1')).not.toBeInTheDocument())
+    await waitFor(() => expect(screen.queryByTestId('calendar-event-dialog')).not.toBeInTheDocument())
+
+    await waitFor(() => expect(agenda).toHaveFocus())
+  })
+
+  test('삭제가 실패하면 일정 창으로 돌아가고 초점을 칩으로 빼내지 않는다 (WP-2606)', async () => {
+    const { user } = await renderCalendar(
+      { events: [calendarEvent({ id: 1 })] },
+      { handlers: [http.delete('/api/v1/calendar/events/:id', () => HttpResponse.json({ message: 'boom' }, { status: 500 }))] },
+    )
+    const chip = (await screen.findAllByTestId('calendar-event-1'))[0]
+    await user.click(chip)
+    await screen.findByTestId('calendar-event-dialog')
+    await user.click(screen.getByTestId('calendar-form-delete'))
+    await user.click(await screen.findByTestId('calendar-confirm-delete-confirm'))
+
+    // 실패하면 일정 창이 다시 보이고 초점은 창 안에 있다 — 칩으로 보내지 않는다.
+    const dialog = await screen.findByTestId('calendar-event-dialog')
+    await waitFor(() => expect(dialog.contains(document.activeElement)).toBe(true))
+    expect(chip).not.toHaveFocus()
+    expect(screen.getAllByTestId('calendar-event-1').length).toBeGreaterThan(0)
+  })
+
   // 수정 요청(#2490) — 취소로 돌아온 창에서 「삭제」를 다시 누르면 창이 또 숨는데, 그때 늦게 도는 닫힘 초점 보정이 떠 있는 확인창에서 초점을 빼면 안 된다.
   test('삭제 → 취소 → 다시 삭제하면 초점이 확인창에 머문다 — 칩으로 빼내지 않는다 (WP-2604)', async () => {
     const { user } = await renderCalendar({ events: [calendarEvent({ id: 1 })] })
