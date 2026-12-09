@@ -3,6 +3,7 @@ import { useState } from 'react';
 import { type FacetDef, FacetFilter, type FilterValue } from '@/components/filter';
 import { SettingsPage } from '@/components/layout/SettingsPage';
 import { useSettingsScrollRoot } from '@/components/layout/settingsScrollRoot';
+import { ResultStatus } from '@/components/ResultStatus';
 import { Badge } from '@/components/ui/badge';
 import {
   Dialog,
@@ -210,6 +211,21 @@ export default function AuditLogListPage() {
   const totalElements = data?.pages[0]?.totalElements;
   const scrollRoot = useSettingsScrollRoot();
 
+  // 결과 공지(WP-2613, WP-1943 관례) — 검색·필터로 목록이 바뀌어도 스크린리더는 화면 변화를 알 수 없어 건수를 live region 으로 알린다.
+  // 조건 키는 쿼리에 실제로 넘기는 값 전부(디바운스된 검색어 포함) — 키가 바뀐 뒤에만 읽히므로 첫 진입은 공지하지 않는다.
+  // 조회 실패·로딩 중·총 건수 미확정이면 ready=false 라 비워 둔다.
+  const resultKey = JSON.stringify({
+    search: debouncedSearch,
+    userId: user?.userId ?? null,
+    actionType,
+    resource,
+    result,
+    startDate: startSupported ? toIsoDateTime(startDate) : null,
+    endDate: endSupported ? toIsoDateTime(endDate, true) : null,
+  });
+  const resultReady = !isLoading && !isLoadingError && totalElements != null;
+  const resultText = totalElements == null ? '' : totalElements === 0 ? '검색 결과가 없습니다.' : `총 ${formatNumber(totalElements)}건`;
+
   /**
    * actionType·resource 공통 facet 정의 (#233-A)
    * - 기존 단일 Select 를 도메인 비결합 FacetFilter(＋필터→칩) 패턴으로 통일.
@@ -261,6 +277,7 @@ export default function AuditLogListPage() {
 
   return (
     <SettingsPage title="감사 로그">
+      <ResultStatus conditionKey={resultKey} ready={resultReady} text={resultText} testId="audit-log-result-status" />
       {/* 필터 줄 — 모바일(WP-183)은 검색·날짜를 한 줄씩 꽉 채우고, 나머지 컨트롤은 남는 폭을 나눠 쓴다 */}
       <div className="flex flex-wrap items-center gap-3 sm:gap-4">
         <SearchInput

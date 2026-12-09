@@ -3,6 +3,7 @@ import { Link, useNavigate } from 'react-router-dom';
 
 import { SettingsPage } from '@/components/layout/SettingsPage';
 import { useSettingsScrollRoot } from '@/components/layout/settingsScrollRoot';
+import { ResultStatus } from '@/components/ResultStatus';
 import { Button } from '@/components/ui/button';
 import { LoadMoreFooter } from '@/components/ui/load-more-footer';
 import { SearchInput } from '@/components/ui/search-input';
@@ -48,6 +49,13 @@ export default function UserListPage() {
   const totalElements = data?.pages[0]?.totalElements;
   const scrollRoot = useSettingsScrollRoot();
 
+  // 결과 공지(WP-2613, WP-1943 관례) — 검색으로 목록이 바뀌어도 스크린리더는 변화를 알 수 없어 인원을 live region 으로 알린다.
+  // 조건 키는 쿼리에 넘기는 값(디바운스된 검색어·kind·includeInactive) — 키가 바뀐 뒤에만 읽히므로 첫 진입은 공지하지 않는다.
+  // 로딩·조회 실패·총 인원 미확정이면 ready=false 라 비워 둔다.
+  const resultKey = JSON.stringify({ search: debouncedSearch, kind: 'HUMAN', includeInactive: true });
+  const resultReady = !isLoading && !isLoadingError && totalElements != null;
+  const resultText = totalElements == null ? '' : totalElements === 0 ? '검색 결과가 없습니다.' : `총 ${formatNumber(totalElements)}명`;
+
   return (
     <SettingsPage
       title="구성원"
@@ -57,6 +65,7 @@ export default function UserListPage() {
         </Button>
       }
     >
+      <ResultStatus conditionKey={resultKey} ready={resultReady} text={resultText} testId="user-list-result-status" />
       <div className="flex items-center gap-4">
         <SearchInput
           placeholder="이름 또는 아이디로 검색..."
