@@ -280,7 +280,10 @@ test('레이아웃 조회가 실패하면 빈 상태 대신 오류 안내와 다
   })
   expect(await screen.findByTestId('dashboard-load-error')).toHaveTextContent('홈 위젯을 불러오지 못했습니다')
   expect(screen.queryByTestId('dashboard-empty')).not.toBeInTheDocument()
-  expect(screen.getByTestId('dashboard-edit-toggle')).toBeDisabled()
+  // 잠그되 초점은 받게 aria-disabled(WP-2594 리뷰 후속) — 눌러도 편집 모드로 들어가지 않는다.
+  expect(screen.getByTestId('dashboard-edit-toggle')).toHaveAttribute('aria-disabled', 'true')
+  await user.click(screen.getByTestId('dashboard-edit-toggle'))
+  expect(screen.queryByTestId('dashboard-edit-banner')).not.toBeInTheDocument()
 
   // 다시 시도 — 서버가 살아나면 위젯이 나오고 안내가 사라지며 편집이 풀린다. 다시 부르는 동안에도 빈 상태로 바뀌지 않는다.
   fail = false

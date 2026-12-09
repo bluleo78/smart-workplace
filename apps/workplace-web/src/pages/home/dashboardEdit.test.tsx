@@ -14,6 +14,15 @@ import type { DashboardWidgetConfig } from '@/types/dashboard'
 
 afterEach(() => {
   vi.useRealTimers()
+  // 접기 저장 중 덮어쓰기(WP-2594)가 다음 테스트로 새지 않게 — 테스트가 실패로 끝나도 여기서 끈다.
+  collapse.saving = false
+})
+
+// 접기 저장 중 여부를 테스트가 켜고 끈다(WP-2594) — 실제 훅 결과에 겹쳐 쓴다. 편집이 끝나는 순간 「편집」 단추가 잠기는 상황을 만들려는 것.
+const collapse = vi.hoisted(() => ({ saving: false }))
+vi.mock('@/hooks/queries/useDashboard', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/hooks/queries/useDashboard')>()
+  return { ...actual, useIsCollapseSaving: () => actual.useIsCollapseSaving() || collapse.saving }
 })
 
 // 마운트된 메일 본문 수(WP-2077) — 문서에서 떨어져 호스트에만 살아 있는 본문도 센다. 실제 본문을 그대로 그리되 마운트·해제만 센다.
@@ -289,8 +298,26 @@ describe('편집 — 포커스 복원 (E2E 에서 옮김)', () => {
       expect(other).toHaveFocus()
       expect(screen.getByTestId('dashboard-edit-toggle')).not.toHaveFocus()
     } finally {
-      // 단언이 실패해도 다음 테스트로 새지 않게 정리한다.
+      // 단언이 실패해도 다음 테스트로 새지 않게 정리한다 — 붙잡아 둔 저장 응답도 풀어 PUT 핸들러가 gate 에서 멈춘 채 남지 않게(release 는 여러 번 불러도 된다).
+      release()
       other.remove()
+    }
+  })
+
+  // WP-2594 리뷰 후속 — 편집이 끝난 순간 「편집」 단추가 잠겨 있어도(접기 저장 중 등) 초점을 받는다. disabled 면 focus() 가 거부돼 body 에 남는다.
+  test('편집이 끝나는 순간 「편집」 단추가 잠겨 있어도(aria-disabled) 초점이 그 단추로 간다 (WP-2594)', async () => {
+    const view = await openEdit(['my_tasks'])
+    collapse.saving = true
+    try {
+      await view.user.click(screen.getByTestId('dashboard-edit-cancel'))
+      const toggle = await screen.findByTestId('dashboard-edit-toggle')
+      expect(toggle).toHaveAttribute('aria-disabled', 'true')
+      await waitFor(() => expect(toggle).toHaveFocus())
+      // 잠겼으므로 눌러도 편집에 다시 들어가지 않는다.
+      await view.user.click(toggle)
+      expect(screen.queryByTestId('dashboard-edit-banner')).not.toBeInTheDocument()
+    } finally {
+      collapse.saving = false
     }
   })
 })

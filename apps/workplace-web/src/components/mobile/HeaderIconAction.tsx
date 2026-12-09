@@ -7,6 +7,7 @@ export function HeaderIconAction({
   label,
   onClick,
   disabled,
+  softDisabled,
   tone = 'primary',
   children,
   'data-testid': testId,
@@ -16,6 +17,11 @@ export function HeaderIconAction({
   label: string
   onClick: () => void
   disabled?: boolean
+  /**
+   * 잠그되 초점은 받는 단추(aria-disabled) — disabled 는 focus() 를 거부해, 이 단추로 초점을 돌려야 하는 화면(편집 종료 뒤 「편집」, WP-2594)에서
+   * 잠긴 순간 초점이 body 에 남는다. 누르면 아무 일도 하지 않는다.
+   */
+  softDisabled?: boolean
   /** primary = 화면의 주 동작(보내기·＋), default = 곁 동작(📎 첨부 등) — 주 동작보다 덜 눈에 띄게 기본 글자색. */
   tone?: 'primary' | 'default'
   children: ReactNode
@@ -30,11 +36,12 @@ export function HeaderIconAction({
       data-testid={testId}
       aria-label={label}
       title={label}
-      onClick={onClick}
+      onClick={softDisabled ? undefined : onClick}
       disabled={disabled}
+      aria-disabled={softDisabled || undefined}
       className={cn(
         // 꺼진 상태는 활성 색과 확실히 구분되게 muted 글자색으로(주 색을 흐리게만 하면 켜진 것처럼 보였다).
-        'flex h-11 w-11 shrink-0 items-center justify-center disabled:text-muted-foreground disabled:opacity-60 [&_svg]:h-5 [&_svg]:w-5',
+        'flex h-11 w-11 shrink-0 items-center justify-center disabled:text-muted-foreground disabled:opacity-60 aria-disabled:pointer-events-none aria-disabled:text-muted-foreground aria-disabled:opacity-60 [&_svg]:h-5 [&_svg]:w-5',
         tone === 'primary' ? 'text-primary' : 'text-foreground',
       )}
     >

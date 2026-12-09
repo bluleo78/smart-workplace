@@ -105,8 +105,11 @@ export function Dashboard() {
               size="sm"
               ref={editToggleRef}
               data-testid="dashboard-edit-toggle"
-              disabled={!edit.canEnterEdit}
-              onClick={edit.enterEdit}
+              // disabled 가 아니라 aria-disabled — 편집을 끝낸 순간 잠겨 있어도(접기 저장 중·조회 실패) 초점을 받아야 한다(WP-2594 리뷰 후속).
+              // 눌러도(키보드 Enter) 아무 일도 하지 않게 잠긴 동안은 onClick 을 떼고, enterEdit 도 canEnterEdit 를 다시 검사한다.
+              aria-disabled={!edit.canEnterEdit}
+              className="aria-disabled:pointer-events-none aria-disabled:opacity-50"
+              onClick={edit.canEnterEdit ? edit.enterEdit : undefined}
             >
               <Pencil className="h-4 w-4" />
               편집
@@ -133,7 +136,7 @@ export function Dashboard() {
               ref={editToggleRef}
               label="홈 편집"
               data-testid="dashboard-edit-toggle"
-              disabled={!edit.canEnterEdit}
+              softDisabled={!edit.canEnterEdit}
               onClick={edit.enterEdit}
             >
               <Pencil />
