@@ -303,10 +303,19 @@ function Canvas({ yaml, readOnly, onChange, graph, drawer, onDrawerChange, probl
   // 안 옮기면 Esc 가 캔버스 onKeyDown·서랍 onKeyDown 어디에도 닿지 않아 열자마자는 Esc 로 닫히지 않는다(WP-2091 라이브 검증).
   // 포커스가 이미 캔버스·서랍 안(노드 클릭 등)이면 건드리지 않는다. 마운트 때 이미 열려 있던 서랍(보기 전환 복귀)은 포커스를 뺏지 않는다.
   const prevDrawerKind = useRef(drawer?.kind ?? null)
+  // 서랍을 연 순간 초점이 있던 캔버스 밖 요소(WP-2610) — 탭 머리의 「검사 결과」 배지처럼 캔버스 밖 단추가 연 서랍을 닫으면 그 단추로 돌아가게 한다.
+  // 서랍을 처음 여는 순간(닫힘 → 열림)에만 적고, 닫고 복귀를 마치면 비운다 — 개요↔노드로 바뀌는 동안에는 처음 자리를 그대로 둔다.
+  // 캔버스 안 요소(눌러 연 노드 등)는 적지 않는다 — 그 노드를 서랍에서 지우면 요소가 아직 문서에 있어 focus() 가 성공한 뒤 사라져 초점이 body 로 떨어진다.
+  // 캔버스 안에서 연 서랍의 복귀는 닫은 노드·첫 노드 후보가 맡는다.
+  const drawerOpener = useRef<HTMLElement | null>(null)
   useEffect(() => {
     const kind = drawer?.kind ?? null
     const was = prevDrawerKind.current
     prevDrawerKind.current = kind
+    if (kind !== null && was === null) {
+      const opener = document.activeElement
+      drawerOpener.current = opener instanceof HTMLElement && opener !== document.body && !canvasRef.current?.contains(opener) ? opener : null
+    }
     // 닫힘·같은 종류 유지(탭 바꿈·노드 바꿈)면 건드리지 않는다. 노드 서랍 → 개요(빈 캔버스 클릭)는 포커스가 body 로 빠지므로 여기서 잡는다
     if (kind === null || kind === was) return
     const aside = drawerElRef.current
@@ -325,12 +334,21 @@ function Canvas({ yaml, readOnly, onChange, graph, drawer, onDrawerChange, probl
     }
     if (drawer !== null) return
     pendingFocus.current = null
+    const opener = drawerOpener.current
+    drawerOpener.current = null
     const canvas = canvasRef.current
     if (!canvas) return
-    // 서랍에서 노드를 지웠으면 그 요소는 곧 사라지므로(스토어 동기는 뒤에 온다) 문서에 남은 노드일 때만 그 노드로 돌아간다
-    const nodeEl = target.node === null || !realKeys.has(target.node) ? undefined
-      : Array.from(canvas.querySelectorAll<HTMLElement>('.react-flow__node')).find((el) => el.getAttribute('data-id') === target.node)
-    ;(nodeEl ?? canvas.querySelector<HTMLElement>('.react-flow'))?.focus()
+    // 지금 YAML 에 남은 노드의 요소만 모은다 — 방금 지운 노드의 요소는 스토어 동기가 뒤에 와서 이 시점에 아직 문서에 있고, 그 노드에 초점을 주면 곧 사라져 body 로 떨어진다.
+    const nodeEls = Array.from(canvas.querySelectorAll<HTMLElement>('.react-flow__node'))
+      .filter((el) => realKeys.has(el.getAttribute('data-id') ?? ''))
+    // 되돌아갈 자리 순서(WP-2610): 닫은 노드 → 서랍을 연 요소(「검사 결과」 배지 등, 캔버스 밖) → 캔버스의 첫 노드.
+    // 캔버스 루트(.react-flow)는 tabindex 가 없어 focus() 가 실제 브라우저에서 아무 일도 하지 않으므로(초점이 body 로 떨어졌다) 대체 자리로 쓰지 않는다 —
+    // 노드(.react-flow__node)가 캔버스의 Tab 정지 지점이다. 초점을 받은 첫 자리에서 멈추므로, 앞 자리가 사라졌거나 못 받으면(문서에서 빠진·비활성 단추 등) 다음 자리를 시도한다.
+    const candidates = [nodeEls.find((el) => el.getAttribute('data-id') === target.node), opener, nodeEls[0]]
+    for (const el of candidates) {
+      el?.focus()
+      if (el && document.activeElement === el) return
+    }
   }, [drawer, realKeys])
   /**
    * 노드 서랍을 연다(WP-2091) — 노드 클릭·Enter/Space·「+ 노드」·검사 결과 행이 함께 쓴다. 서랍이 같은 커밋에 그려져 캔버스가 줄어드므로
