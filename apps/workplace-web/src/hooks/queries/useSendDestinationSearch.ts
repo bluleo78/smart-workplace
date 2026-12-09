@@ -5,6 +5,7 @@ import { useQuery } from '@tanstack/react-query'
 
 import { issuesApi } from '../../api/issues'
 import { fetchMeIssues } from '../../api/meIssues'
+import { stripChannelNamePrefix } from '../../lib/channelNameInput'
 import { parseIssueKeyQuery, type SendDestination } from '../../lib/sendToChat'
 import { useMembers } from './useMembers'
 import { useMyChannels } from './useMyChannels'
@@ -30,11 +31,14 @@ export function useSendDestinationSearch(query: string): SendDestinationResults 
   const hasQuery = q.length > 0
 
   const channelsQuery = useMyChannels()
-  const needle = q.toLowerCase()
+  // WP-2588: 채널 이름은 「#」 없이 저장되므로 `#공지` 처럼 앞쪽 #·공백을 붙여 찾아도 걸리도록 채널 비교용 검색어에서만 뗀다.
+  // 떼고 나면 비는 검색어(`#` 만)는 검색어가 없는 것처럼 채널 목록을 보인다. 사람·이슈는 원래 q 그대로.
+  const channelNeedle = stripChannelNamePrefix(q).toLowerCase()
+  const channelHasQuery = channelNeedle.length > 0
   // 보관된 채널에는 글을 쓸 수 없어 뺀다. 이름 부분 일치(대소문자 무시).
   const channels: SendDestination[] = (channelsQuery.data ?? [])
-    .filter((c) => !c.archived && (!hasQuery || c.name.toLowerCase().includes(needle)))
-    .slice(0, hasQuery ? PER_KIND : CHANNELS_WITHOUT_QUERY)
+    .filter((c) => !c.archived && (!channelHasQuery || c.name.toLowerCase().includes(channelNeedle)))
+    .slice(0, channelHasQuery ? PER_KIND : CHANNELS_WITHOUT_QUERY)
     .map((c) => ({ kind: 'channel', channelId: c.id, name: c.name }))
 
   // 사람 — AI 구성원에게도 DM 을 보낼 수 있으므로 ALL. 정지된 구성원은 디렉터리가 기본으로 뺀다.

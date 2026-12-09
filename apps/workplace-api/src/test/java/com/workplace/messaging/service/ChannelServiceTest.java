@@ -371,4 +371,43 @@ class ChannelServiceTest extends IntegrationTestBase {
 
     assertThat(channelService.getDetail(owner, old.id()).name()).isEqualTo("복귀");
   }
+
+  /** WP-2588 — 찾기 검색어 앞쪽의 #·공백은 떼고 찾는다(이름은 # 없이 저장되므로). 가운데 #은 그대로 둔다. */
+  @Test
+  void discover_앞쪽_샵을_떼고_찾는다() {
+    long owner = seedUser();
+    long viewer = seedUser();
+    channelService.create(owner, "공지", "PUBLIC");
+    channelService.create(owner, "C#스터디", "PUBLIC");
+
+    assertThat(channelService.discover(viewer, "#공지"))
+        .extracting(ChannelResponse::name)
+        .contains("공지");
+    assertThat(channelService.discover(viewer, "  ##공지"))
+        .extracting(ChannelResponse::name)
+        .contains("공지");
+    // 전각 공백(U+3000)·NBSP 도 앞쪽 공백으로 본다(저장 규칙과 같은 UNICODE_CHARACTER_CLASS).
+    assertThat(channelService.discover(viewer, "\u3000#\u00A0공지"))
+        .extracting(ChannelResponse::name)
+        .contains("공지");
+    assertThat(channelService.discover(viewer, "C#"))
+        .extracting(ChannelResponse::name)
+        .contains("C#스터디");
+  }
+
+  /** WP-2588 — #만 입력하면 빈 검색어와 같이 전체 공개 채널. */
+  @Test
+  void discover_샵만_입력하면_전체_공개_채널() {
+    long owner = seedUser();
+    long viewer = seedUser();
+    channelService.create(owner, "공지", "PUBLIC");
+    channelService.create(owner, "일반", "PUBLIC");
+
+    // 빈 검색어 결과가 비어 있으면 아래 비교가 저절로 통과하므로 먼저 두 채널이 보이는지 확인한다.
+    List<ChannelResponse> all = channelService.discover(viewer, "");
+    assertThat(all).extracting(ChannelResponse::name).contains("공지", "일반");
+    assertThat(channelService.discover(viewer, "#"))
+        .extracting(ChannelResponse::id)
+        .containsExactlyInAnyOrderElementsOf(all.stream().map(ChannelResponse::id).toList());
+  }
 }

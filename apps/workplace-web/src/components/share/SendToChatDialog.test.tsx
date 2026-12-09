@@ -144,6 +144,23 @@ describe('SendToChatDialog', () => {
     expect(await screen.findByText('WP-12 댓글로 보냈어요')).toBeInTheDocument()
   })
 
+  // WP-2588 — 채널 이름은 「#」 없이 저장되므로 `#일반` 처럼 앞쪽 #·공백을 붙여 찾아도 채널이 걸려야 한다.
+  test('검색어 앞의 #·공백은 떼고 채널을 찾는다 — #일반 은 일반만, # 만이면 검색어 없을 때처럼 채널 목록', async () => {
+    const { user } = open(issueTarget)
+    const search = await screen.findByTestId('send-to-chat-search')
+    await user.type(search, '#일반')
+    await waitFor(() => {
+      const channels = screen.getByTestId('send-to-chat-channels')
+      expect(within(channels).getAllByRole('button').map((b) => b.textContent)).toEqual(['일반'])
+    })
+    await user.clear(search)
+    await user.type(search, '#')
+    await waitFor(() => {
+      const channels = screen.getByTestId('send-to-chat-channels')
+      expect(within(channels).getAllByRole('button').map((b) => b.textContent)).toEqual(['일반', '개발'])
+    })
+  })
+
   test('찾는 것이 없으면 빈 안내를 보인다', async () => {
     const { user } = open(issueTarget)
     await user.type(await screen.findByTestId('send-to-chat-search'), '없는말')

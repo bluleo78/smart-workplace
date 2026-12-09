@@ -53,10 +53,16 @@ public class ChannelService {
     return channels.stream().map(c -> c.withLastMessage(last.get(c.id()))).toList();
   }
 
-  /** 탐색 — 공개·비아카이브 채널 검색(q ILIKE). RLS GUC 주입 위해 @Transactional 필요(없으면 빈 결과). */
+  /**
+   * 탐색 — 공개·비아카이브 채널 검색(q ILIKE). RLS GUC 주입 위해 @Transactional 필요(없으면 빈 결과).
+   *
+   * <p>WP-2588: 채널 이름은 앞쪽 `#` 없이 저장되므로(WP-2583) 화면 표기대로 「#공지」 를 입력해도 찾도록 검색어 앞쪽의 `#`·공백을 뗀다. 떼고 남은
+   * 게 없으면 빈 검색어가 되어 저장소가 전체 공개 채널을 돌려준다. 가운데 `#`(예: C#)은 그대로 둔다.
+   */
   @Transactional(readOnly = true)
   public List<ChannelResponse> discover(long callerId, String q) {
-    return channelRepo.searchDiscoverable(callerId, q);
+    return channelRepo.searchDiscoverable(
+        callerId, q == null ? null : LEADING_HASH.matcher(q).replaceFirst(""));
   }
 
   /**
