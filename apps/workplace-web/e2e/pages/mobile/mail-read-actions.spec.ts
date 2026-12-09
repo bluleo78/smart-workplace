@@ -16,13 +16,13 @@ async function stubMail(page: Page) {
   const counts = await mockApi(page, 'GET', '/api/v1/mail/accounts/1/unread-counts', {
     classificationActive: true, inbox: 1, byCategory: { 업무: 1, 개인: 0, 알림: 0, 프로모션: 0, 뉴스레터: 0 }, needsReply: 0,
   }, { capture: true })
-  await mockApi(page, 'GET', '/api/v1/mail/accounts/1/messages', [summary({ id: 10, seen: false })])
+  const list = await mockApi(page, 'GET', '/api/v1/mail/accounts/1/messages', [summary({ id: 10, seen: false })], { capture: true })
   const det = await mockApi(page, 'GET', '/api/v1/mail/messages/10', detail({ id: 10 }), { capture: true })
-  return { counts, det }
+  return { counts, list, det }
 }
 
 test('모바일 상세 바의 안읽음 → 안읽음 API 후 목록으로 복귀, mail SSE 뒤에도 다시 읽음 처리하지 않음', { tag: '@platform' }, async ({ authenticatedPage: page }) => {
-  const { counts, det } = await stubMail(page)
+  const { counts, list, det } = await stubMail(page)
   // 안읽음 뒤 서버 mail 변경 프레임이 와도 다시 읽음 처리되지 않아야 한다(Review Focus 4, WP-214).
   const events = await mockGatedEvents(page)
   const read = await mockApi(page, 'POST', '/api/v1/mail/messages/10/read', null, { capture: true })
@@ -47,11 +47,12 @@ test('모바일 상세 바의 안읽음 → 안읽음 API 후 목록으로 복�
   await expect(page.getByTestId('mail-detail')).toHaveCount(0)
   await expect(page.getByTestId('mail-list')).toBeVisible()
   await expect(page.getByTestId('mail-unread-bar-10')).toBeVisible()
-  // 완료 후 안 읽은 수 재조회가 끝난 뒤를 기준으로 프레임 처리 여부(안 읽은 수 재조회)를 확인한다.
+  // 완료 후 재조회가 끝난 뒤를 기준으로 프레임 처리 여부를 메일 목록 재조회로 확인한다 — 내 읽음 전환의 반향은 안 읽은 수 재조회를
+  // 거르므로(WP-2615, lib/mailOwnReadEcho) 수 조회로는 프레임을 처리했는지 알 수 없다. 목록은 반향에도 그대로 다시 받는다.
   await expect.poll(() => counts.requests.length).toBeGreaterThan(1)
-  const countsBefore = counts.requests.length
+  const listBefore = list.requests.length
   events.deliver(resourceChangedFrame({ resource: 'mail', op: 'updated', scopeType: 'USER', scopeId: 1, ids: [10], accountId: 1, messageId: 10, actorId: 99 }))
-  await expect.poll(() => counts.requests.length).toBeGreaterThan(countsBefore)
+  await expect.poll(() => list.requests.length).toBeGreaterThan(listBefore)
   expect(read.requests).toHaveLength(1)
   await expect(page.getByTestId('mail-unread-bar-10')).toBeVisible()
 })
