@@ -98,6 +98,24 @@ describe('useToggleRead 반향 중복 조회 거르기 (WP-2615)', () => {
     expect(n).toEqual({ counts: 1, summary: 1 })
   })
 
+  it('같은 메일의 반향이 내 전환 수보다 많으면 남는 반향(다른 탭의 되돌림 등)은 수 키를 다시 받는다 (WP-2615 후속)', async () => {
+    const g = gate()
+    const n = mockMail(async () => { await g.promise; return new HttpResponse(null, { status: 204 }) })
+    const { qc, result } = await setup(n)
+    result.current.toggle.mutate({ id: 16, seen: true })
+    await waitFor(() => expect(result.current.toggle.isPending).toBe(true))
+    // 진행 중에 같은 메일의 반향 둘 — 첫째는 내 것(걸러짐), 둘째는 다른 탭의 변경이라 통과한다.
+    echo(qc, 16)
+    echo(qc, 16)
+    await waitFor(() => expect(n).toEqual({ counts: 1, summary: 1 }))
+    g.open()
+    await waitFor(() => expect(result.current.toggle.isSuccess).toBe(true))
+    await waitFor(() => expect(n).toEqual({ counts: 2, summary: 2 }))
+    // 내 반향은 이미 왔으므로 응답 뒤 유예 안에서도 더는 걸러지지 않는다.
+    echo(qc, 16)
+    await waitFor(() => expect(n).toEqual({ counts: 3, summary: 3 }))
+  })
+
   it('다른 메일의 반향(다른 탭·기기)은 수 키를 그대로 다시 받는다', async () => {
     const n = mockMail()
     const { qc, result } = await setup(n)
