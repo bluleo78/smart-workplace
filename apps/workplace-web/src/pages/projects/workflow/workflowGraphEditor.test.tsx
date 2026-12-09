@@ -1804,6 +1804,61 @@ it('drawer_closeOverview_openerDisabled_fallsBackToFirstNode', async () => {
   await waitFor(() => expect(first).toHaveFocus())
 })
 
+// WP-2610 리뷰 후속 — Safari·macOS Firefox 처럼 마우스로 누른 단추가 초점을 받지 않아도(서랍이 열릴 때 activeElement 가 body) 누른 단추를 연 요소로 기억한다.
+// fireEvent 는 userEvent 와 달리 단추에 초점을 주지 않는다 — 그 환경을 흉내 낸다.
+it('drawer_closeOverview_openedByUnfocusedPress_returnsFocusToPressedButton', async () => {
+  renderWithProviders(<Harness initial={FIXTURE} withBadge />)
+  const badge = screen.getByRole('button', { name: '검사 배지' })
+  fireEvent.pointerDown(badge)
+  fireEvent.click(badge)
+  const drawer = await screen.findByRole('complementary', { name: '워크플로우 개요' })
+  expect(badge).not.toHaveFocus()
+  fireEvent.keyDown(drawer, { key: 'Escape' })
+  await waitFor(() => expect(screen.queryByRole('complementary', { name: '워크플로우 개요' })).toBeNull())
+  await waitFor(() => expect(badge).toHaveFocus())
+})
+
+// WP-2610 리뷰 후속 — 오래전에 누른 단추는 연 요소로 쓰지 않는다(1초 안에 누른 것만) — 뒤늦게 엉뚱한 단추로 초점이 가지 않게.
+it('drawer_closeOverview_stalePress_isNotUsedAsOpener', async () => {
+  renderWithProviders(<Harness initial={FIXTURE} withBadge />)
+  const badge = screen.getByRole('button', { name: '검사 배지' })
+  const now = Date.now()
+  const spy = vi.spyOn(Date, 'now').mockReturnValue(now)
+  fireEvent.pointerDown(badge)
+  spy.mockReturnValue(now + 5000)
+  fireEvent.click(badge)
+  const drawer = await screen.findByRole('complementary', { name: '워크플로우 개요' })
+  spy.mockRestore()
+  fireEvent.keyDown(drawer, { key: 'Escape' })
+  await waitFor(() => expect(screen.queryByRole('complementary', { name: '워크플로우 개요' })).toBeNull())
+  const first = document.querySelector<HTMLElement>('.react-flow__node')!
+  await waitFor(() => expect(first).toHaveFocus())
+  expect(badge).not.toHaveFocus()
+})
+
+// WP-2610 리뷰 후속 — 대체 초점은 화면 안의 첫 노드를 먼저 쓴다(화면 밖 노드에 초점을 주면 React Flow 가 뷰를 그 노드로 옮긴다).
+// jsdom 은 레이아웃이 없어 노드 위치를 getBoundingClientRect 로 흉내 낸다 — 첫 노드는 화면 밖, 둘째부터 안.
+it('drawer_closeOverview_afterPaneOpen_prefersVisibleNodeOverOffscreenFirst', async () => {
+  renderWithProviders(<Harness initial={FIXTURE} />)
+  const nodes = Array.from(document.querySelectorAll<HTMLElement>('.react-flow__node'))
+  expect(nodes.length).toBeGreaterThan(1)
+  const rect = (l: number, t: number, w: number, h: number) => ({ left: l, top: t, right: l + w, bottom: t + h, width: w, height: h, x: l, y: t, toJSON: () => ({}) }) as DOMRect
+  const spy = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+    if (this === nodes[0]) return rect(5000, 5000, 100, 40)
+    if (this.classList.contains('react-flow__node')) return rect(100, 100, 100, 40)
+    return rect(0, 0, 800, 600)
+  })
+  try {
+    const drawer = await openOverview()
+    fireEvent.click(within(drawer).getByRole('button', { name: '서랍 닫기' }))
+    await waitFor(() => expect(screen.queryByRole('complementary', { name: '워크플로우 개요' })).toBeNull())
+    await waitFor(() => expect(nodes[1]).toHaveFocus())
+    expect(nodes[0]).not.toHaveFocus()
+  } finally {
+    spy.mockRestore()
+  }
+})
+
 // WP-2610 — 연 요소가 문서에서 사라졌으면 캔버스의 첫 노드로 돌아간다
 it('drawer_closeOverview_openerGone_fallsBackToFirstNode', async () => {
   renderWithProviders(<Harness initial={FIXTURE} withBadge />)
