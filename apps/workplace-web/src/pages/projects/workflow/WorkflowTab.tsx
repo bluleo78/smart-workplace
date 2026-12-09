@@ -1,10 +1,11 @@
 import { useIsMutating, useMutation, useQueryClient } from '@tanstack/react-query'
-import { Plus } from 'lucide-react'
+import { Plus, Workflow } from 'lucide-react'
 import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { useOutletContext, useSearchParams } from 'react-router-dom'
 import { toast } from 'sonner'
 
 import { useAssistant } from '@/components/ai/AIAssistantContext'
+import { EmptyState } from '@/components/layout/EmptyState'
 import { Page } from '@/components/layout/Page'
 import { Button } from '@/components/ui/button'
 import { DeleteConfirmDialog } from '@/components/ui/delete-confirm-dialog'
@@ -60,7 +61,7 @@ const NO_PROBLEMS: WorkflowProblem[] = []
 // 게시 안 한 변경이 0 이라 게시를 끈 이유 — 단추 옆에 보이는 글자(WP-2043).
 const NO_CHANGES_REASON = '바꾼 내용이 없어 게시할 것이 없습니다.'
 
-/** 워크플로우 탭 머리 한 줄 — 선택기만 있는 빈 상태와 전체 머리가 같은 모양을 쓰게 한다. 좁으면 줄바꿈. */
+/** 워크플로우 탭 머리 한 줄 — 상세를 불러오는 중·실패한 동안의 선택기 머리와 전체 머리가 같은 모양을 쓰게 한다. 좁으면 줄바꿈. */
 function WorkflowHeader({ children }: { children: ReactNode }) {
   return <div data-workflow-chrome="" className="flex flex-wrap items-center gap-2 border-b px-4 py-2">{children}</div>
 }
@@ -177,8 +178,13 @@ function WorkflowWorkspace({ projectId, canManage, workflows }: ProjectWorkflowC
     },
   })
 
-  // 워크플로우 고르기 + 만들기 — 상세가 있으면 SelectedWorkflow 머리 줄 안에, 없으면 이 줄만 머리로 그린다(WorkflowPicker).
-  const renderPicker = (narrow = false): ReactNode => !workflows.data ? null : (
+  // 만들기 대화상자 열기 — 머리의 「+」와 빈 상태의 라벨 단추가 함께 쓴다(WP-2589)
+  const openCreate = () => { create.reset(); setCreating(true) }
+
+  // 워크플로우 고르기 + 만들기 — 상세가 있으면 SelectedWorkflow 머리 줄 안에, 상세를 불러오는 중·실패면 이 줄만 머리로 그린다(WorkflowPicker).
+  // 워크플로우가 하나도 없으면 머리 줄 없이 본문 빈 상태를 그린다(WP-2589).
+  // 목록이 비어 고를 것이 없으면(id 없음) 선택기를 그리지 않는다 — 그때는 본문 빈 상태가 만들기 단추를 맡는다(WP-2589).
+  const renderPicker = (narrow = false): ReactNode => !workflows.data || id === undefined ? null : (
     <WorkflowPicker
       summaries={summaries}
       selectedId={id}
@@ -188,7 +194,7 @@ function WorkflowWorkspace({ projectId, canManage, workflows }: ProjectWorkflowC
       isLoggingOut={isLoggingOut}
       narrow={narrow}
       onSelect={(workflowId) => selectWorkflow(workflowId, true)}
-      onCreate={() => { create.reset(); setCreating(true) }}
+      onCreate={openCreate}
     />
   )
 
@@ -214,7 +220,10 @@ function WorkflowWorkspace({ projectId, canManage, workflows }: ProjectWorkflowC
             isLoggingOut={isLoggingOut}
           />
         )}
-        {workflows.data && !detail.data && (
+        {workflows.data && !detail.data && (summaries.length === 0 ? (
+          // 워크플로우가 하나도 없으면 머리 줄 대신 본문 빈 상태를 보인다(WP-2589)
+          <WorkflowEmptyState canManage={canManage} isLoggingOut={isLoggingOut} onCreate={openCreate} />
+        ) : (
           <>
             <WorkflowHeader>{renderPicker()}</WorkflowHeader>
             {id !== undefined && detail.isPending && <p className="p-4 text-sm text-muted-foreground">워크플로우를 불러오는 중…</p>}
@@ -224,7 +233,7 @@ function WorkflowWorkspace({ projectId, canManage, workflows }: ProjectWorkflowC
               </p>
             )}
           </>
-        )}
+        ))}
       </div>
       {canManage && (
         <CreateWorkflowDialog
@@ -292,10 +301,34 @@ type WorkflowAction =
   | { type: 'publish'; confirmation: PublishConfirmation; enable?: boolean }
   | { type: 'restore'; versionNo: number; expectedDraftUpdatedAt: string }
 
+/**
+ * 워크플로우가 하나도 없을 때의 본문 빈 상태(WP-2589). 머리 줄에 글자 한 줄만 두면 화면이 비어 보이고 만들기 단추가 아이콘뿐이라
+ * 공용 EmptyState 로 가운데에 안내와 라벨 있는 단추를 둔다. 만들 수 없는 사람에게는 단추 없이 안내만 보인다
+ * (권한이 없으면 탭 레이아웃이 프로젝트로 돌려보내므로 잠깐만 그려질 수 있다).
+ */
+function WorkflowEmptyState({ canManage, isLoggingOut, onCreate }: { canManage: boolean; isLoggingOut: boolean; onCreate: () => void }) {
+  return (
+    <EmptyState
+      icon={Workflow}
+      title="아직 등록된 워크플로우가 없습니다"
+      description={canManage ? '워크플로우를 만들면 이슈가 정한 단계를 따라 진행됩니다.' : '프로젝트 관리자가 워크플로우를 만들면 여기에 보입니다.'}
+      action={canManage ? (
+        // 좁은 폭 머리의 「+」(size-10)처럼 손가락으로 누르기 좋게 40px 높이로 둔다
+        <Button className="h-10" disabled={isLoggingOut} onClick={onCreate}>
+          <Plus aria-hidden /> 워크플로우 만들기
+        </Button>
+      ) : undefined}
+      testId="workflow-empty"
+      grouped
+      className="flex-1 justify-center gap-3 px-4 py-16"
+    />
+  )
+}
+
 /** 워크플로우 고르기 + 만들기 단추에 필요한 값 */
 interface WorkflowPickerProps {
   summaries: { id: number; name: string }[]
-  selectedId: number | undefined
+  selectedId: number
   selectedName: string | undefined
   selectRef: (element: HTMLSelectElement | null) => void
   canManage: boolean
@@ -311,18 +344,16 @@ interface WorkflowPickerProps {
 function WorkflowPicker({ summaries, selectedId, selectedName, selectRef, canManage, isLoggingOut, onSelect, onCreate, narrow = false }: WorkflowPickerProps & { narrow?: boolean }) {
   return (
     <>
-      {selectedId !== undefined ? (
-        <select
-          ref={selectRef}
-          aria-label="워크플로우 선택"
-          title={selectedName}
-          className={`${workflowSelectClass} truncate ${narrow ? 'h-10 min-w-0 flex-1' : 'min-w-[200px] max-w-[320px]'}`}
-          value={selectedId}
-          onChange={(event) => onSelect(Number(event.target.value))}
-        >
-          {summaries.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
-        </select>
-      ) : <p className="text-sm text-muted-foreground">아직 등록된 워크플로우가 없습니다.</p>}
+      <select
+        ref={selectRef}
+        aria-label="워크플로우 선택"
+        title={selectedName}
+        className={`${workflowSelectClass} truncate ${narrow ? 'h-10 min-w-0 flex-1' : 'min-w-[200px] max-w-[320px]'}`}
+        value={selectedId}
+        onChange={(event) => onSelect(Number(event.target.value))}
+      >
+        {summaries.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
+      </select>
       {canManage && (
         // 앱 전역 TooltipProvider 가 없어 여기서 직접 감싼다 — 없으면 화면이 오류 경계로 떨어진다(WP-2178 E2E 에서 확인).
         // IconHint 는 아이콘을 포커스 span/버튼으로 한 겹 더 감싸 진짜 버튼(+)에는 맞지 않아 쓰지 않는다.

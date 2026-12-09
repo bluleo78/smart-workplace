@@ -1220,7 +1220,22 @@ it('drawerDelete_lastWorkflow_showsEmptyState', async () => {
   const drawer = await openWorkflowDrawer()
   const dialog = await openDeleteConfirm(drawer)
   await userEvent.click(within(dialog).getByRole('button', { name: '삭제' }))
-  expect(await screen.findByText('아직 등록된 워크플로우가 없습니다.')).toBeInTheDocument()
+  expect(await screen.findByText('아직 등록된 워크플로우가 없습니다')).toBeInTheDocument()
+})
+
+// WP-2589 — 워크플로우가 없으면 머리 줄 대신 본문 빈 상태와 라벨 단추
+it('empty_manager_showsBodyEmptyStateWithLabeledCreate', async () => {
+  renderWorkflow({ empty: true })
+  const empty = await screen.findByTestId('workflow-empty')
+  expect(within(empty).getByText('아직 등록된 워크플로우가 없습니다')).toBeVisible()
+  expect(within(empty).getByText('워크플로우를 만들면 이슈가 정한 단계를 따라 진행됩니다.')).toBeVisible()
+  const create = within(empty).getByRole('button', { name: '워크플로우 만들기' })
+  expect(create).toHaveTextContent('워크플로우 만들기') // 아이콘만이 아니라 글자 라벨
+  expect(screen.getAllByRole('button', { name: '워크플로우 만들기' })).toHaveLength(1)
+  expect(screen.queryByRole('combobox', { name: '워크플로우 선택' })).not.toBeInTheDocument()
+  expect(document.querySelector('[data-workflow-chrome]')).toBeNull()
+  await userEvent.click(create)
+  expect(await screen.findByRole('dialog', { name: '워크플로우 만들기' })).toBeVisible()
 })
 
 // WP-2180 — 진행 중 실행이 있으면 409 — 토스트로 알리고 「실행 보기」로 실행 보기로 넘어간다. 워크플로우는 그대로
