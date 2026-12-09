@@ -1,12 +1,15 @@
 // 연락처 목록 행 재렌더 방지(WP-1948) — 300행에서 상호작용 한 번이 모든 행을 다시 그리던 비용을 막는다(테스트는 30행으로 같은 성질을 본다).
 // 행 하나가 그려질 때 useToggleFavorite 가 한 번 불리므로, 그 호출 횟수를 행 렌더 횟수로 쓴다(제품 코드에 테스트용 코드 없음).
-import { fireEvent, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, screen, waitFor } from '@testing-library/react'
 import { http, HttpResponse } from 'msw'
 import { beforeEach, expect, test, vi } from 'vitest'
 
+import { contactKeys } from '@/hooks/queries/contactKeys'
+import { getContactFavoriteOriginId } from '@/lib/contactFavoriteEvents'
+import { chatEvents } from '@/test/kits/chat/testkit-b5'
 import { PAGE_LOAD_TIMEOUT, renderPage } from '@/test/renderPage'
 
-import { member, page } from '../../../e2e/factories/contacts.factory'
+import { member, memberDetail, page } from '../../../e2e/factories/contacts.factory'
 
 // 행 렌더 카운터 — 원래 훅 동작은 그대로 두고 호출 횟수만 센다.
 const renders = vi.hoisted(() => ({ count: 0 }))
@@ -69,22 +72,318 @@ test('다른 행을 연달아 누르면 상세가 마지막 행으로 바뀐다'
   await waitFor(() => expect(decodeURIComponent(location())).toContain('contact=member:5'))
 })
 
-test('별 토글 뒤 그 행만 다시 그리고 별 상태가 바뀐다', async () => {
+test('별 토글 성공과 자기 SSE 반향을 합쳐 목록을 한 번만 다시 조회한다', async () => {
+  const events = chatEvents()
+  let listRequests = 0
+  let favoriteRequests = 0
   let favoriteId: number | undefined
   const handlers = [
-    http.get('/api/v1/contacts', () => HttpResponse.json(page(rows(favoriteId)))),
+    events.handler,
+    http.get('/api/v1/contacts', () => {
+      listRequests += 1
+      return HttpResponse.json(page(rows(favoriteId)))
+    }),
     http.post('/api/v1/contacts/favorites', () => {
+      favoriteRequests += 1
       favoriteId = 4
       return new HttpResponse(null, { status: 204 })
     }),
     ...baseHandlers,
   ]
-  const { user } = renderPage('/contacts', { handlers })
+  const { user, queryClient } = renderPage('/contacts', { handlers })
   await screen.findByTestId(`contact-row-MEMBER-${ROWS}`, {}, { timeout: PAGE_LOAD_TIMEOUT })
+  expect(listRequests).toBe(1)
   renders.count = 0
   await user.click(screen.getByTestId('contact-fav-MEMBER-4'))
+
+  // HTTP 성공으로 작성 탭의 조회가 끝난 뒤 자기 SSE 반향은 추가 조회를 만들지 않아야 한다.
+  await waitFor(() => {
+    expect(favoriteRequests).toBe(1)
+    expect(queryClient.isMutating()).toBe(0)
+    expect(queryClient.isFetching({ queryKey: contactKeys.all })).toBe(0)
+  })
+  expect(listRequests).toBe(2)
+  await events.push('resource.changed', { resource: 'contact', op: 'updated', scopeType: 'USER', scopeId: 1, ids: [4], favorite: true, favoriteTargetType: 'MEMBER', favoriteTargetId: 4, favoriteOriginId: getContactFavoriteOriginId(), actorId: 1 })
+  expect(listRequests).toBe(2)
   await waitFor(() => expect(screen.getByTestId('contact-fav-MEMBER-4')).toHaveAttribute('aria-pressed', 'true'))
   expect(renders.count).toBeLessThan(5)
+})
+
+test('자기 SSE가 늦게 도착해도 성공 후 조회를 중복하지 않는다', async () => {
+  const events = chatEvents()
+  let listRequests = 0
+  let favoriteId: number | undefined
+  let signalFavorite!: () => void
+  let releaseFavorite!: () => void
+  const favoriteStarted = new Promise<void>((resolve) => { signalFavorite = resolve })
+  const favoriteResponse = new Promise<void>((resolve) => { releaseFavorite = resolve })
+  const handlers = [
+    events.handler,
+    http.get('/api/v1/contacts', () => {
+      listRequests += 1
+      return HttpResponse.json(page(rows(favoriteId)))
+    }),
+    http.post('/api/v1/contacts/favorites', async () => {
+      favoriteId = 4
+      signalFavorite()
+      await favoriteResponse
+      return new HttpResponse(null, { status: 204 })
+    }),
+    ...baseHandlers,
+  ]
+  const { user, queryClient } = renderPage('/contacts', { handlers })
+  await screen.findByTestId(`contact-row-MEMBER-${ROWS}`, {}, { timeout: PAGE_LOAD_TIMEOUT })
+  await user.click(screen.getByTestId('contact-fav-MEMBER-4'))
+  await favoriteStarted
+  releaseFavorite()
+  await waitFor(() => expect(queryClient.isMutating()).toBe(0))
+  expect(listRequests).toBe(2)
+  await events.push('resource.changed', { resource: 'contact', op: 'updated', scopeType: 'USER', scopeId: 1, ids: [4], favorite: true, favoriteTargetType: 'MEMBER', favoriteTargetId: 4, favoriteOriginId: getContactFavoriteOriginId(), actorId: 1 })
+  expect(listRequests).toBe(2)
+})
+
+test('다른 탭의 즐겨찾기 SSE는 현재 탭 목록을 갱신한다', async () => {
+  const events = chatEvents()
+  let listRequests = 0
+  const handlers = [
+    events.handler,
+    http.get('/api/v1/contacts', () => {
+      listRequests += 1
+      return HttpResponse.json(page(rows(4)))
+    }),
+    ...baseHandlers,
+  ]
+  renderPage('/contacts', { handlers })
+  await screen.findByTestId(`contact-row-MEMBER-${ROWS}`, {}, { timeout: PAGE_LOAD_TIMEOUT })
+  await events.push('resource.changed', {
+    resource: 'contact',
+    op: 'updated',
+    scopeType: 'USER',
+    scopeId: 1,
+    ids: [4],
+    favorite: true,
+    favoriteTargetType: 'MEMBER',
+    favoriteTargetId: 4,
+    favoriteOriginId: 'another-tab',
+    actorId: 1,
+  })
+  await waitFor(() => expect(listRequests).toBe(2))
+})
+
+test('SSE 첫 연결 전 별을 토글해도 성공한 상태를 바로 보여 준다', async () => {
+  let listRequests = 0
+  let favoriteRequests = 0
+  let serverFavorite = false
+  const handlers = [
+    http.get('/api/v1/events', () => HttpResponse.error()),
+    http.get('/api/v1/contacts', () => {
+      listRequests += 1
+      return HttpResponse.json(page(rows(serverFavorite ? 4 : undefined)))
+    }),
+    http.post('/api/v1/contacts/favorites', () => {
+      favoriteRequests += 1
+      serverFavorite = true
+      return new HttpResponse(null, { status: 204 })
+    }),
+    ...baseHandlers,
+  ]
+  const { user, queryClient } = renderPage('/contacts', { handlers })
+  await screen.findByTestId(`contact-row-MEMBER-${ROWS}`, {}, { timeout: PAGE_LOAD_TIMEOUT })
+  await user.click(screen.getByTestId('contact-fav-MEMBER-4'))
+
+  await waitFor(() => {
+    expect(favoriteRequests).toBe(1)
+    expect(queryClient.isMutating()).toBe(0)
+  })
+  await waitFor(() => expect(screen.getByTestId('contact-fav-MEMBER-4')).toHaveAttribute('aria-pressed', 'true'))
+  await waitFor(() => expect(listRequests).toBe(2))
+})
+
+test('별 요청과 복구 조회가 모두 실패해도 별 표시를 이전 상태로 되돌린다', async () => {
+  let listRequests = 0
+  const handlers = [
+    http.get('/api/v1/events', () => HttpResponse.error()),
+    http.get('/api/v1/contacts', () => {
+      listRequests += 1
+      return listRequests === 1 ? HttpResponse.json(page(rows())) : HttpResponse.error()
+    }),
+    http.post('/api/v1/contacts/favorites', () => HttpResponse.error()),
+    ...baseHandlers,
+  ]
+  const { user, queryClient } = renderPage('/contacts', { handlers })
+  await screen.findByTestId(`contact-row-MEMBER-${ROWS}`, {}, { timeout: PAGE_LOAD_TIMEOUT })
+  const favorite = screen.getByTestId('contact-fav-MEMBER-4')
+  await user.click(favorite)
+  await waitFor(() => expect(queryClient.isMutating()).toBe(0))
+  expect(favorite).toHaveAttribute('aria-pressed', 'false')
+})
+
+test('SSE 미연결 fallback 뒤 다른 연락처의 첫 상세 조회도 완료된다', async () => {
+  let releaseDetail!: () => void
+  let signalDetail!: () => void
+  let detailRequested = false
+  let detailRequests = 0
+  const detailStarted = new Promise<void>((resolve) => { signalDetail = resolve })
+  const detailResponse = new Promise<void>((resolve) => { releaseDetail = resolve })
+  const handlers = [
+    http.get('/api/v1/events', () => HttpResponse.error()),
+    http.get('/api/v1/contacts', () => HttpResponse.json(page(rows()))),
+    http.get('/api/v1/contacts/members/5', async () => {
+      detailRequests += 1
+      detailRequested = true
+      signalDetail()
+      await detailResponse
+      return HttpResponse.json(memberDetail({ id: 5 }))
+    }),
+    http.post('/api/v1/contacts/favorites', () => new HttpResponse(null, { status: 204 })),
+    ...baseHandlers,
+  ]
+  const { user, queryClient } = renderPage('/contacts', { handlers })
+  await screen.findByTestId(`contact-row-MEMBER-${ROWS}`, {}, { timeout: PAGE_LOAD_TIMEOUT })
+  await user.click(screen.getByTestId('contact-row-MEMBER-5').querySelector('button') as HTMLButtonElement)
+  await waitFor(() => expect(detailRequested).toBe(true))
+  await detailStarted
+  await user.click(screen.getByTestId('contact-fav-MEMBER-4'))
+  releaseDetail()
+  await waitFor(() => expect(queryClient.getQueryData(contactKeys.member(5))).toBeTruthy())
+  expect(detailRequests).toBeGreaterThanOrEqual(2)
+})
+
+test('성공 후 active 재조회는 토글 전에 시작한 상세 GET을 대체한다', async () => {
+  let releaseDetail!: () => void
+  let signalDetail!: () => void
+  let detailRequests = 0
+  let serverFavorite = false
+  const events = chatEvents()
+  const detailStarted = new Promise<void>((resolve) => { signalDetail = resolve })
+  const detailResponse = new Promise<void>((resolve) => { releaseDetail = resolve })
+  const handlers = [
+    events.handler,
+    http.get('/api/v1/contacts', () => HttpResponse.json(page(rows()))),
+    http.get('/api/v1/contacts/members/4', async () => {
+      detailRequests += 1
+      if (detailRequests === 1) {
+        signalDetail()
+        await detailResponse
+        return HttpResponse.json(memberDetail({ id: 4, isFavorite: false }))
+      }
+      return HttpResponse.json(memberDetail({ id: 4, isFavorite: serverFavorite }))
+    }),
+    http.post('/api/v1/contacts/favorites', () => {
+      serverFavorite = true
+      return new HttpResponse(null, { status: 204 })
+    }),
+    ...baseHandlers,
+  ]
+  const { user, queryClient } = renderPage('/contacts', { handlers })
+  await screen.findByTestId(`contact-row-MEMBER-${ROWS}`, {}, { timeout: PAGE_LOAD_TIMEOUT })
+  await user.click(screen.getByTestId('contact-row-MEMBER-4').querySelector('button') as HTMLButtonElement)
+  await detailStarted
+  await user.click(screen.getByTestId('contact-fav-MEMBER-4'))
+  await waitFor(() => expect(queryClient.isMutating()).toBe(0))
+  await events.push('resource.changed', { resource: 'contact', op: 'updated', scopeType: 'USER', scopeId: 1, ids: [4], favorite: true, favoriteTargetType: 'MEMBER', favoriteTargetId: 4, favoriteOriginId: getContactFavoriteOriginId(), actorId: 1 })
+  releaseDetail()
+  await waitFor(() => expect(queryClient.getQueryData(contactKeys.member(4))).toBeTruthy())
+  await waitFor(() => expect((queryClient.getQueryData(contactKeys.member(4)) as { isFavorite: boolean }).isFavorite).toBe(true))
+  expect(detailRequests).toBeGreaterThanOrEqual(2)
+})
+
+test('별 토글 중 진행한 다음 페이지 응답이 새 별 상태를 덮지 않는다', async () => {
+  let favoriteRequests = 0
+  let favoriteId: number | undefined
+  let cursorRequests = 0
+  let signalCursorStarted!: () => void
+  let releaseCursor!: () => void
+  const cursorStarted = new Promise<void>((resolve) => { signalCursorStarted = resolve })
+  const cursorResponse = new Promise<void>((resolve) => { releaseCursor = resolve })
+  const handlers = [
+    http.get('/api/v1/events', () => HttpResponse.error()),
+    http.get('/api/v1/contacts', async ({ request }) => {
+      const url = new URL(request.url)
+      if (url.searchParams.has('cursor')) {
+        cursorRequests += 1
+        signalCursorStarted()
+        await cursorResponse
+        return HttpResponse.json(page(rows(favoriteId)))
+      }
+      return HttpResponse.json({ ...page(rows(favoriteId)), nextCursor: 'cursor-2', hasMore: true })
+    }),
+    http.post('/api/v1/contacts/favorites', () => {
+      favoriteRequests += 1
+      favoriteId = 4
+      return new HttpResponse(null, { status: 204 })
+    }),
+    ...baseHandlers,
+  ]
+  const { user, queryClient } = renderPage('/contacts', { handlers })
+  await screen.findByTestId(`contact-row-MEMBER-${ROWS}`, {}, { timeout: PAGE_LOAD_TIMEOUT })
+  const query = queryClient
+    .getQueryCache()
+    .getAll()
+    .find((entry) => entry.queryKey[0] === 'contacts' && entry.queryKey[1] === 'list' && entry.observers.length > 0)
+  const fetchNextPage = (query?.observers[0] as unknown as { fetchNextPage: () => Promise<unknown> } | undefined)?.fetchNextPage
+  expect(fetchNextPage).toBeTruthy()
+  let nextPageRequest: Promise<unknown> | undefined
+  act(() => { nextPageRequest = fetchNextPage!() })
+  await cursorStarted
+
+  await user.click(screen.getByTestId('contact-fav-MEMBER-4'))
+  await waitFor(() => {
+    expect(favoriteRequests).toBe(1)
+    expect(screen.getByTestId('contact-fav-MEMBER-4')).toHaveAttribute('aria-pressed', 'true')
+  })
+  releaseCursor()
+  await nextPageRequest?.catch(() => {})
+  await waitFor(() => {
+    expect(queryClient.isMutating()).toBe(0)
+    expect(queryClient.isFetching({ queryKey: contactKeys.all })).toBe(0)
+  })
+
+  expect(cursorRequests).toBeGreaterThanOrEqual(1)
+  expect(screen.getByTestId('contact-fav-MEMBER-4')).toHaveAttribute('aria-pressed', 'true')
+  const data = query?.state.data as { pages: Array<{ items: Array<{ id: number; isFavorite: boolean }> }> }
+  expect(data.pages[0].items.find((item) => item.id === 4)?.isFavorite).toBe(true)
+})
+
+test('요청이 진행 중인 연락처의 별 버튼은 비활성화되어 중복 쓰기를 막는다', async () => {
+  let favoriteId: number | undefined
+  let favoriteRequests = 0
+  let signalFirstAdd!: () => void
+  let releaseFirstAdd!: () => void
+  const firstAddStarted = new Promise<void>((resolve) => { signalFirstAdd = resolve })
+  const firstAddResponse = new Promise<void>((resolve) => { releaseFirstAdd = resolve })
+  const handlers = [
+    http.get('/api/v1/events', () => HttpResponse.error()),
+    http.get('/api/v1/contacts', () => HttpResponse.json(page(rows(favoriteId)))),
+    http.post('/api/v1/contacts/favorites', async () => {
+      favoriteRequests += 1
+      favoriteId = 4
+      signalFirstAdd()
+      await firstAddResponse
+      return new HttpResponse(null, { status: 204 })
+    }),
+    http.delete('/api/v1/contacts/favorites', () => {
+      favoriteRequests += 1
+      favoriteId = undefined
+      return new HttpResponse(null, { status: 204 })
+    }),
+    ...baseHandlers,
+  ]
+  const { user, queryClient } = renderPage('/contacts', { handlers })
+  await screen.findByTestId(`contact-row-MEMBER-${ROWS}`, {}, { timeout: PAGE_LOAD_TIMEOUT })
+  const favorite = screen.getByTestId('contact-fav-MEMBER-4')
+  await user.click(favorite)
+  await firstAddStarted
+  await waitFor(() => {
+    expect(favorite).toBeDisabled()
+    expect(favoriteRequests).toBe(1)
+  })
+  await user.click(favorite)
+  expect(favoriteRequests).toBe(1)
+  releaseFirstAdd()
+  await waitFor(() => expect(queryClient.isMutating()).toBe(0))
+  expect(favoriteRequests).toBe(1)
+  await waitFor(() => expect(favorite).toHaveAttribute('aria-pressed', 'true'))
 })
 
 test('행에 content-visibility 가 걸린다', async () => {

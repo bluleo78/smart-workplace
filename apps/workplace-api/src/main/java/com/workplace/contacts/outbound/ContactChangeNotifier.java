@@ -12,7 +12,7 @@ import org.springframework.stereotype.Component;
 
 /**
  * 외부 연락처·즐겨찾기 변경 → {@link ResourceChangedEvent} 발행 헬퍼 (WP-64). SHARED 연락처는 테넌트 전원의 목록에 보이므로 TENANT
- * 로, PERSONAL 은 소유자에게만 보낸다. 즐겨찾기는 호출자 본인 화면에만 영향이 있어 USER 로 보낸다. payload 에는 id 만 싣는다. 반드시 쓰기 트랜잭션
+ * 로, PERSONAL 은 소유자에게만 보낸다. 즐겨찾기는 호출자 본인 화면에만 영향이 있어 USER 로 보내고 대상 종류·id 를 식별 필드로 싣는다. 반드시 쓰기 트랜잭션
  * 안에서 호출해야 한다(AFTER_COMMIT).
  */
 @Component
@@ -37,16 +37,28 @@ public class ContactChangeNotifier {
             RESOURCE_CONTACT, op, scope, scopeId, List.of(contactId), Map.of(), actorId));
   }
 
-  /** 즐겨찾기 추가·해제 — 호출자 본인의 목록(즐겨찾기 필터)에만 영향. */
-  public void favoriteChanged(String op, long callerId) {
+  /** 즐겨찾기 추가·해제 — 호출자 본인의 목록에만 영향하고 이벤트에 대상 연락처를 함께 싣는다. */
+  public void favoriteChanged(
+      String op, long callerId, String targetType, long targetId, String originId) {
+    Map<String, Object> attrs =
+        originId == null
+            ? Map.of(
+                "favorite", true,
+                "favoriteTargetType", targetType,
+                "favoriteTargetId", targetId)
+            : Map.of(
+                "favorite", true,
+                "favoriteTargetType", targetType,
+                "favoriteTargetId", targetId,
+                "favoriteOriginId", originId);
     publisher.publishEvent(
         ResourceChangedEvent.of(
             RESOURCE_CONTACT,
             op,
             UserAudienceResolver.SCOPE,
             callerId,
-            List.of(),
-            Map.of(),
+            List.of(targetId),
+            attrs,
             callerId));
   }
 }

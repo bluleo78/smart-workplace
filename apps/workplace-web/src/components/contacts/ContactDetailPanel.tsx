@@ -13,7 +13,7 @@ import { cn, usernameHandle } from '@/lib/utils'
 import type { ContactSelection } from '../../hooks/queries/useContactDetail'
 import { useContactDetail } from '../../hooks/queries/useContactDetail'
 import { useDeleteExternalContact } from '../../hooks/queries/useExternalContactMutations'
-import { useToggleFavorite } from '../../hooks/queries/useFavoriteMutations'
+import { useFavoritePending, useToggleFavorite } from '../../hooks/queries/useFavoriteMutations'
 import type { ExternalContactDetail, MemberDetail } from '../../types/contact'
 import { PersonActionButtons } from '../users/personCard/PersonActionButtons'
 import { ExternalContactFormDialog } from './ExternalContactFormDialog'
@@ -55,6 +55,7 @@ export function ContactDetailPanel({
   const del = useDeleteExternalContact()
   // 즐겨찾기 토글 — 멤버/외부 공통으로 사용
   const toggle = useToggleFavorite()
+  const favoritePending = useFavoritePending(selected?.type ?? 'MEMBER', selected?.id ?? -1)
 
   if (!selected) {
     /** 빈 상태 — DS §2.5: 아이콘 + 제목 + 설명 (CTA는 단순 안내이므로 생략) */
@@ -126,6 +127,7 @@ export function ContactDetailPanel({
             data-testid="contact-detail-fav"
             aria-label={m.isFavorite ? '즐겨찾기 해제' : '즐겨찾기 추가'}
             aria-pressed={m.isFavorite}
+            disabled={favoritePending}
             onClick={() => toggle.mutate({ targetType: selected.type, targetId: selected.id, isFavorite: m.isFavorite })}
             className="rounded p-1 hover:bg-accent"
           >
@@ -158,6 +160,7 @@ export function ContactDetailPanel({
               data-testid="contact-detail-fav"
               aria-label={e.isFavorite ? '즐겨찾기 해제' : '즐겨찾기 추가'}
               aria-pressed={e.isFavorite}
+              disabled={favoritePending}
               onClick={() => toggle.mutate({ targetType: selected.type, targetId: selected.id, isFavorite: e.isFavorite })}
               className="rounded p-1 hover:bg-accent"
             >

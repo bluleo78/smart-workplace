@@ -28,6 +28,12 @@ export interface ResourceChangedPayload {
   scopeId?: number;
   ids?: number[];
   actorId?: number | null;
+  /** 즐겨찾기 변경 이벤트를 해당 별 mutation 과 연결한다. */
+  favorite?: boolean;
+  favoriteTargetType?: 'MEMBER' | 'EXTERNAL';
+  favoriteTargetId?: number;
+  /** 즐겨찾기를 요청한 브라우저 탭 id — 작성 탭은 HTTP 성공 후 조회를 맡는다. */
+  favoriteOriginId?: string;
   projectKey?: string;
   issueNumber?: number;
   /** workflow-run 이벤트가 싣는 정의·이슈 id — 열린 실행 화면·이슈 카드만 좁혀 다시 읽는다(WP-2289). */

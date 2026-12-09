@@ -132,7 +132,20 @@ class ContactResourceChangedIntegrationTest extends ExternalClientMockedTestBase
   void favoriteAdd_callerOnly() {
     long id = service.create(owner, req("SHARED"), true).id();
     clearInvocations(registry);
-    service.addFavorite(colleague, new FavoriteRequest("EXTERNAL", id));
-    assertThat(capture("updated")).containsExactly(colleague);
+    service.addFavorite(colleague, new FavoriteRequest("EXTERNAL", id, "tab-123"));
+    var event =
+        ResourceChangedCapture.capture(
+            registry,
+            payload ->
+                "contact".equals(payload.get("resource"))
+                    && "updated".equals(payload.get("op"))
+                    && Boolean.TRUE.equals(payload.get("favorite")),
+            "contact favorite updated");
+    assertThat(event.recipients()).containsExactly(colleague);
+    assertThat(event.payload())
+        .containsEntry("favoriteTargetType", "EXTERNAL")
+        .containsEntry("favoriteTargetId", id)
+        .containsEntry("favoriteOriginId", "tab-123")
+        .containsEntry("ids", List.of(id));
   }
 }
