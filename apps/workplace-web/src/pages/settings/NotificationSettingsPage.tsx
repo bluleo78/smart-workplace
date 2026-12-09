@@ -38,7 +38,7 @@ export default function NotificationSettingsPage() {
 
   const subscribed = device.data?.subscribed === true
   const busy = enablePush.isPending || disablePush.isPending
-  // 이번 요청이 거부/닫힘으로 끝났는지 — 창을 닫기만 하면 permission 이 'default' 로 남으므로 결과로도 판단한다.
+  // 이번 요청이 거부(denied)로 끝났는지 — 창을 닫기만 한 경우(default)는 PERMISSION_DISMISSED 라 여기에 걸리지 않는다(WP-2614).
   const deniedNow = enablePush.error instanceof Error && enablePush.error.message === 'PERMISSION_DENIED'
   // 거부 안내를 보일지 — 이미 거부된 상태이거나 방금 요청이 거부로 끝난 경우.
   const showDenied = support === 'denied' || deniedNow

@@ -34,7 +34,11 @@ export function requestPushPermission(): Promise<NotificationPermission> {
  * VAPID 키도 미리 로드된 config 에서 받는다.
  */
 export async function enablePush(vapidPublicKey: string, permission: Promise<NotificationPermission>): Promise<void> {
-  if ((await permission) !== 'granted') throw new Error('PERMISSION_DENIED')
+  const result = await permission
+  // 'denied' 만 진짜 차단이다. 권한 창을 닫기만 하면 'default' 로 남아 다시 켤 수 있으므로
+  // 차단 안내가 틀린 말이 된다 — 별도 오류(PERMISSION_DISMISSED)로 구분한다 (WP-2614).
+  if (result === 'denied') throw new Error('PERMISSION_DENIED')
+  if (result !== 'granted') throw new Error('PERMISSION_DISMISSED')
   const sub = await ensureSubscription(vapidPublicKey)
   await pushApi.subscribe(sub.toJSON())
 }
