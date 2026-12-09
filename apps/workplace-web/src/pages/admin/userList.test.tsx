@@ -370,19 +370,20 @@ test('구성원 목록은 사람만(kind=HUMAN) 요청하고, 모두 사람이�
 })
 
 // WP-2613: 검색 결과 인원을 스크린리더에 공지한다(ResultStatus, WP-1943 관례).
-function renderUsersWithTotal(total: () => number, status = 200) {
+function renderUsersWithTotal(total: () => number, status = 200, hits = { n: 0 }) {
   return renderScreen(<UserListPage />, {
     path: '/settings/users',
     handlers: [
-      http.get('/api/v1/members', () =>
-        status === 200
+      http.get('/api/v1/members', () => {
+        hits.n += 1
+        return status === 200
           ? HttpResponse.json(
               createPageResponse(total() === 0 ? [] : [createMember({ userId: 1, name: '사람1', username: 'p1' })], {
                 totalElements: total(),
               }),
             )
-          : new HttpResponse(null, { status }),
-      ),
+          : new HttpResponse(null, { status })
+      }),
     ],
   })
 }
@@ -409,10 +410,36 @@ test('구성원 목록 — 검색 결과가 0명이면 「검색 결과가 없�
 })
 
 test('구성원 목록 — 조회가 실패하면 공지하지 않는다 (WP-2613)', async () => {
-  const { user } = renderUsersWithTotal(() => 1, 500)
+  const hits = { n: 0 }
+  const { user } = renderUsersWithTotal(() => 1, 500, hits)
   await screen.findByText('데이터를 불러오는데 실패했습니다.')
   await user.click(screen.getByPlaceholderText('이름 또는 아이디로 검색...'))
   await user.paste('x')
-  await screen.findByText('데이터를 불러오는데 실패했습니다.')
+  // 실패 문구는 첫 요청 때부터 떠 있어 문구만 기다리면 검색 요청 전에 지나간다 — 두 번째 요청이 실제로 나가 실패할 때까지 기다린다.
+  await waitFor(() => expect(hits.n).toBeGreaterThanOrEqual(2))
+  // ResultStatus 는 한 틱(setTimeout 0) 뒤에 채우므로, 그 틱이 지난 뒤에도 비어 있는지 본다(가드를 지우면 여기서 채워진다).
+  await new Promise((resolve) => setTimeout(resolve, 50))
   expect(screen.getByTestId('user-list-result-status')).toBeEmptyDOMElement()
+})
+
+test('구성원 목록 — 캐시된 검색어로 돌아오면 옛 건수가 아니라 다시 불러온 새 건수를 공지한다 (WP-2613 리뷰 후속)', async () => {
+  vi.useFakeTimers({ toFake: ['Date'] })
+  try {
+    let total = 9
+    const { user } = renderUsersWithTotal(() => total)
+    await screen.findByTestId('user-list-total')
+    const box = screen.getByPlaceholderText('이름 또는 아이디로 검색...')
+    await user.click(box)
+    await user.paste('사람')
+    total = 3
+    await waitFor(() => expect(screen.getByTestId('user-list-result-status')).toHaveTextContent('총 3명'))
+    // 첫 조회(빈 검색어)의 캐시가 남은 채 돌아오고, 그 사이 서버 건수가 바뀌었다 — 옛 9명이 아니라 새 값을 알려야 한다.
+    // 구성원 목록 캐시는 30초 동안 신선하다 — 시계만 앞당겨 낡은 캐시로 만들어, 돌아올 때 캐시를 보이며 다시 불러오게 한다.
+    vi.setSystemTime(Date.now() + 60_000)
+    total = 5
+    await user.clear(box)
+    await waitFor(() => expect(screen.getByTestId('user-list-result-status')).toHaveTextContent('총 5명'))
+  } finally {
+    vi.useRealTimers()
+  }
 })

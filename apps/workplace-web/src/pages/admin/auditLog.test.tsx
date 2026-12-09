@@ -246,15 +246,16 @@ test('감사 로그 본문 행은 표의 row 이고 칸이 cell 로 드러난다
 
 // WP-2613: 검색·필터 결과 건수를 스크린리더에 공지한다(ResultStatus, WP-1943 관례).
 /** 응답 totalElements 를 고정하는 감사 로그 화면 — status 로 조회 실패도 흉내 낸다. */
-function renderAuditWithTotal(total: () => number, status = 200) {
+function renderAuditWithTotal(total: () => number, status = 200, hits = { n: 0 }) {
   return renderScreen(<AuditLogListPage />, {
     path: '/settings/audit-logs',
     handlers: [
-      http.get('/api/v1/admin/audit-logs', () =>
-        status === 200
+      http.get('/api/v1/admin/audit-logs', () => {
+        hits.n += 1
+        return status === 200
           ? HttpResponse.json(createPageResponse(total() === 0 ? [] : createAuditLogs(3), { totalElements: total() }))
-          : new HttpResponse(null, { status }),
-      ),
+          : new HttpResponse(null, { status })
+      }),
       http.get('/api/v1/members', () => HttpResponse.json(createPageResponse([]))),
     ],
   })
@@ -293,10 +294,14 @@ test('감사 로그 — 검색어 외 필터(결과)만 바꿔도 조건이 달�
 })
 
 test('감사 로그 — 조회가 실패하면 공지하지 않는다 (WP-2613)', async () => {
-  const { user } = renderAuditWithTotal(() => 1, 500)
+  const hits = { n: 0 }
+  const { user } = renderAuditWithTotal(() => 1, 500, hits)
   await screen.findByText('데이터를 불러오는데 실패했습니다.')
   await user.click(screen.getByPlaceholderText('설명으로 검색...'))
   await user.paste('x')
-  await screen.findByText('데이터를 불러오는데 실패했습니다.')
+  // 실패 문구는 첫 요청 때부터 떠 있어 문구만 기다리면 검색 요청 전에 지나간다 — 두 번째 요청이 실제로 나가 실패할 때까지 기다린다.
+  await waitFor(() => expect(hits.n).toBeGreaterThanOrEqual(2))
+  // ResultStatus 는 한 틱(setTimeout 0) 뒤에 채우므로, 그 틱이 지난 뒤에도 비어 있는지 본다(가드를 지우면 여기서 채워진다).
+  await new Promise((resolve) => setTimeout(resolve, 50))
   expect(screen.getByTestId('audit-log-result-status')).toBeEmptyDOMElement()
 })
