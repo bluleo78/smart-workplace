@@ -345,7 +345,76 @@ test('역할을 지우면 다시 불러오기가 끝나기 전에도 그 행이 
   await waitFor(() => expect(gets).toBe(2))
   await waitFor(() => expect(screen.queryByRole('link', { name: 'EDITOR' })).not.toBeInTheDocument())
   expect(screen.getByRole('link', { name: 'USER' })).toBeInTheDocument()
+  const table = screen.getByRole('table', { name: '역할 목록' })
+  expect(table).toHaveAttribute('aria-busy', 'true')
   second.release()
+  // 붙잡은 다시 불러오기가 끝날 때까지 기다린다 — 테스트가 끝난 뒤 풀리면 act() 경고·다음 테스트 오염이 난다(WP-2577 리뷰 후속)
+  await waitFor(() => expect(table).not.toHaveAttribute('aria-busy'))
+  expect(gets).toBe(2)
+  expect(within(table).getByRole('link', { name: 'ADMIN' })).toBeInTheDocument()
+  expect(within(table).queryByRole('link', { name: 'EDITOR' })).not.toBeInTheDocument()
+})
+
+test('역할을 만들면 다시 불러오기가 끝나기 전에도 새 역할이 바로 목록에 보이고 표가 진행 중으로 표시된다 (WP-2577 리뷰 후속)', async () => {
+  let gets = 0
+  const second = gate()
+  const NEW = createRole({ id: 9, name: 'NEW', isSystem: false })
+  const { user } = renderScreen(<RoleListPage />, {
+    path: '/settings/roles',
+    handlers: [
+      http.get('/api/v1/roles', async () => {
+        gets += 1
+        if (gets === 2) {
+          await second.promise
+          return HttpResponse.json([...ROLES, NEW])
+        }
+        return HttpResponse.json(ROLES)
+      }),
+      http.post('/api/v1/roles', () => HttpResponse.json(NEW, { status: 201 })),
+    ],
+  })
+  await screen.findByRole('link', { name: 'EDITOR' })
+  await user.click(screen.getByRole('button', { name: '역할 추가' }))
+  const dialog = await screen.findByRole('dialog', { name: '새 역할 생성' })
+  await user.click(within(dialog).getByLabelText('역할 이름'))
+  await user.paste('NEW')
+  await user.click(within(dialog).getByRole('button', { name: '생성' }))
+  await waitFor(() => expect(gets).toBe(2))
+  await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+  const table = screen.getByRole('table', { name: '역할 목록' })
+  // 다시 불러오기가 붙잡힌 동안에도 만든 역할이 보이고, 표는 진행 중이다
+  expect(within(table).getByRole('link', { name: 'NEW' })).toBeInTheDocument()
+  expect(table).toHaveAttribute('aria-busy', 'true')
+  second.release()
+  await waitFor(() => expect(table).not.toHaveAttribute('aria-busy'))
+  // 다시 불러온 목록에도 NEW 는 한 번만 있다
+  expect(within(table).getAllByRole('link', { name: 'NEW' })).toHaveLength(1)
+})
+
+test('목록 조회가 실패한 채로 역할을 만들면 새 역할만 있는 목록 대신 표 안 오류 안내가 그대로 남는다 (WP-2577 리뷰 후속)', async () => {
+  let gets = 0
+  const { user } = renderScreen(<RoleListPage />, {
+    path: '/settings/roles',
+    handlers: [
+      http.get('/api/v1/roles', () => {
+        gets += 1
+        return HttpResponse.json({ message: 'x' }, { status: 500 })
+      }),
+      http.post('/api/v1/roles', () => HttpResponse.json(createRole({ id: 9, name: 'NEW', isSystem: false }), { status: 201 })),
+    ],
+  })
+  const table = await screen.findByRole('table', { name: '역할 목록' })
+  expect(await within(table).findByText('역할을 불러오지 못했습니다')).toBeInTheDocument()
+  await user.click(screen.getByRole('button', { name: '역할 추가' }))
+  const dialog = await screen.findByRole('dialog', { name: '새 역할 생성' })
+  await user.click(within(dialog).getByLabelText('역할 이름'))
+  await user.paste('NEW')
+  await user.click(within(dialog).getByRole('button', { name: '생성' }))
+  await waitFor(() => expect(gets).toBe(2))
+  await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+  await waitFor(() => expect(within(table).getByRole('button', { name: '다시 시도' })).not.toHaveAttribute('aria-busy'))
+  expect(within(table).getByText('역할을 불러오지 못했습니다')).toBeInTheDocument()
+  expect(within(table).queryByRole('link', { name: 'NEW' })).not.toBeInTheDocument()
 })
 
 /** 커스텀 역할 둘(EDITOR·VIEWER)을 둔 목록 — 삭제하면 두 번째 조회부터 지운 역할을 뺀다. */

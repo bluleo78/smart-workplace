@@ -119,10 +119,20 @@ export default function RoleListPage() {
   const onCreateSubmit = async (data: CreateRoleFormData) => {
     try {
       setCreateError('');
-      await rolesApi.createRole({
+      const { data: created } = await rolesApi.createRole({
         name: data.name,
         description: data.description || undefined,
       });
+      // 만든 역할을 곧바로 목록에 더한다 — 느린 망에서 다시 불러오기가 끝날 때까지 새 역할이 안 보이면
+      // 실패로 오인해 다시 만들다 이름 중복 오류가 난다(WP-2577 리뷰 후속). 다시 불러온 목록이 오면 그것으로 바뀐다.
+      // 보이는 목록이 있을 때만 더한다 — 첫 조회 중(스켈레톤)·첫 조회 실패(표 안 오류 안내)에 더하면 새 역할 하나만 있는
+      // 목록이 전체처럼 보이고 오류 안내가 사라진다(시스템 역할이 늘 있어 성공한 목록은 비지 않는다).
+      // 끝에 붙인다 — 서버 목록이 id 오름차순(RoleRepository)이라 새 역할은 다시 불러와도 맨 끝이다.
+      if (created?.id != null) {
+        setRoles((prev) =>
+          prev.length === 0 || prev.some((r) => r.id === created.id) ? prev : [...prev, created],
+        );
+      }
       toast.success('역할이 생성되었습니다.');
       setDialogOpen(false);
       form.reset();
@@ -194,7 +204,8 @@ export default function RoleListPage() {
       }
     >
       <div className="rounded-md border">
-        <Table ref={tableRef} aria-label="역할 목록">
+        {/* 보이는 목록을 둔 채 다시 불러오는 동안은 표를 aria-busy 로 표시한다 — 스켈레톤을 그리지 않으니 진행 중임을 보조 기술에 알린다(WP-2577 리뷰 후속) */}
+        <Table ref={tableRef} aria-label="역할 목록" aria-busy={isLoading && roles.length > 0 ? true : undefined}>
           <TableHeader>
             <TableRow>
               <TableHead>이름</TableHead>
