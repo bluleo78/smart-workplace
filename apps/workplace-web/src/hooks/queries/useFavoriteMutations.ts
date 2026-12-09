@@ -1,3 +1,4 @@
+// 연락처 즐겨찾기는 같은 대상의 중복 쓰기를 막고, 성공·실패 뒤 서버 목록을 다시 확인한다.
 import { useIsMutating, useMutation, useQueryClient } from '@tanstack/react-query'
 
 import { contactsApi } from '../../api/contacts'
@@ -6,6 +7,7 @@ import { getContactFavoriteOriginId } from '../../lib/contactFavoriteEvents'
 import type { ContactType } from '../../types/contact'
 import { contactKeys } from './contactKeys'
 
+// 행과 상세 패널이 이 공유 키로 같은 연락처의 진행 중 mutation 을 함께 찾는다.
 export const CONTACT_FAVORITE_MUTATION_KEY = ['contacts', 'favorite'] as const
 
 interface ToggleArgs {
@@ -40,9 +42,7 @@ export function useToggleFavorite() {
     },
     onError: (e) => {
       // 실패 응답이 모호할 수 있어 연결 상태와 무관하게 서버 상태를 확인한다.
-      void qc.cancelQueries({ queryKey: contactKeys.all }).then(() =>
-        qc.invalidateQueries({ queryKey: contactKeys.all, refetchType: 'active' }),
-      )
+      void qc.invalidateQueries({ queryKey: contactKeys.all, refetchType: 'active' })
       handleApiError(e, '즐겨찾기 변경에 실패했습니다')
     },
   })

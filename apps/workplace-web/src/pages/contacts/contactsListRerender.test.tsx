@@ -104,7 +104,10 @@ test('별 토글 성공과 자기 SSE 반향을 합쳐 목록을 한 번만 다�
     expect(queryClient.isFetching({ queryKey: contactKeys.all })).toBe(0)
   })
   expect(listRequests).toBe(2)
-  await events.push('resource.changed', { resource: 'contact', op: 'updated', scopeType: 'USER', scopeId: 1, ids: [4], favorite: true, favoriteTargetType: 'MEMBER', favoriteTargetId: 4, favoriteOriginId: getContactFavoriteOriginId(), actorId: 1 })
+  await act(async () => {
+    await events.push('resource.changed', { resource: 'contact', op: 'updated', scopeType: 'USER', scopeId: 1, ids: [4], favorite: true, favoriteTargetType: 'MEMBER', favoriteTargetId: 4, favoriteOriginId: getContactFavoriteOriginId(), actorId: 1 })
+    await new Promise((resolve) => setTimeout(resolve, 150))
+  })
   expect(listRequests).toBe(2)
   await waitFor(() => expect(screen.getByTestId('contact-fav-MEMBER-4')).toHaveAttribute('aria-pressed', 'true'))
   expect(renders.count).toBeLessThan(5)
@@ -302,6 +305,35 @@ test('즐겨찾기 성공은 진행 중 상세 조회를 취소하지 않고 목
   expect(detailRequests).toBe(1)
   await waitFor(() => expect(listRequests).toBe(2))
   expect(screen.getByTestId('contact-fav-MEMBER-4')).toHaveAttribute('aria-pressed', 'true')
+})
+
+test('즐겨찾기 실패는 진행 중인 첫 상세 조회를 취소하지 않는다', async () => {
+  let releaseDetail!: () => void
+  let signalDetail!: () => void
+  let detailRequests = 0
+  const detailStarted = new Promise<void>((resolve) => { signalDetail = resolve })
+  const detailResponse = new Promise<void>((resolve) => { releaseDetail = resolve })
+  const handlers = [
+    http.get('/api/v1/events', () => HttpResponse.error()),
+    http.get('/api/v1/contacts', () => HttpResponse.json(page(rows()))),
+    http.get('/api/v1/contacts/members/5', async () => {
+      detailRequests += 1
+      signalDetail()
+      await detailResponse
+      return HttpResponse.json(memberDetail({ id: 5 }))
+    }),
+    http.post('/api/v1/contacts/favorites', () => HttpResponse.json({ message: 'failed' }, { status: 500 })),
+    ...baseHandlers,
+  ]
+  const { user, queryClient } = renderPage('/contacts', { handlers })
+  await screen.findByTestId(`contact-row-MEMBER-${ROWS}`, {}, { timeout: PAGE_LOAD_TIMEOUT })
+  await user.click(screen.getByTestId('contact-row-MEMBER-5').querySelector('button') as HTMLButtonElement)
+  await detailStarted
+  await user.click(screen.getByTestId('contact-fav-MEMBER-4'))
+  await waitFor(() => expect(queryClient.isMutating()).toBe(0))
+  releaseDetail()
+  await waitFor(() => expect(queryClient.getQueryData(contactKeys.member(5))).toBeTruthy())
+  expect(detailRequests).toBe(1)
 })
 
 test('별 토글 중 진행한 다음 페이지 응답이 새 별 상태를 덮지 않는다', async () => {
