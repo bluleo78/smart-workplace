@@ -3,10 +3,16 @@ package com.workplace.messaging.repository;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import com.workplace.support.IntegrationTestBase;
+import com.workplace.support.PostgresTestContainer;
 import com.workplace.support.TestFixtures;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
+import java.sql.Connection;
+import java.sql.DriverManager;
 import org.jooq.DSLContext;
+import org.jooq.SQLDialect;
+import org.jooq.impl.DSL;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.core.io.ClassPathResource;
@@ -20,6 +26,14 @@ import org.springframework.transaction.annotation.Transactional;
 class ChannelNameStripHashMigrationTest extends IntegrationTestBase {
 
   @Autowired DSLContext dsl;
+
+  /** 시드·확인에 쓰는 DSL — 기본은 런타임 롤(app_tenant, RLS) 트랜잭션, 소유자 롤 테스트만 바꾼다. */
+  private DSLContext db;
+
+  @BeforeEach
+  void useRuntimeRole() {
+    db = dsl;
+  }
 
   /** V385 의 이전 문장 — `-- @wp2583-strip-begin` 과 `-- @wp2583-strip-end` 사이. */
   private static String stripSql() throws IOException {
@@ -40,7 +54,7 @@ class ChannelNameStripHashMigrationTest extends IntegrationTestBase {
   private long channel(
       long tenantId, long userId, String name, String visibility, boolean archived) {
     return ((Number)
-            dsl.fetchValue(
+            db.fetchValue(
                 "INSERT INTO channel (kind, name, visibility, created_by, tenant_id, archived_at)"
                     + " VALUES ('CHANNEL', ?, ?, ?, ?, CASE WHEN ? THEN now() END) RETURNING id",
                 name,
@@ -57,7 +71,7 @@ class ChannelNameStripHashMigrationTest extends IntegrationTestBase {
 
   /** 채널에 연결된 드라이브 공간 시드. */
   private void space(long tenantId, long userId, long channelId, String name) {
-    dsl.execute(
+    db.execute(
         "INSERT INTO drive_space (type, name, owner_id, linked_channel_id, tenant_id)"
             + " VALUES ('CHANNEL', ?, ?, ?, ?)",
         name,
@@ -67,11 +81,11 @@ class ChannelNameStripHashMigrationTest extends IntegrationTestBase {
   }
 
   private String nameOf(long channelId) {
-    return dsl.fetchValue("SELECT name FROM channel WHERE id = ?", channelId).toString();
+    return db.fetchValue("SELECT name FROM channel WHERE id = ?", channelId).toString();
   }
 
   private String spaceNameOf(long channelId) {
-    return dsl.fetchValue("SELECT name FROM drive_space WHERE linked_channel_id = ?", channelId)
+    return db.fetchValue("SELECT name FROM drive_space WHERE linked_channel_id = ?", channelId)
         .toString();
   }
 
@@ -171,17 +185,39 @@ class ChannelNameStripHashMigrationTest extends IntegrationTestBase {
     assertThat(nameOf(b)).isEqualTo("#");
   }
 
+  /**
+   * 운영의 Flyway 유저는 BYPASSRLS 소유자라 이전 문장이 모든 테넌트의 행을 한 번에 본다. 런타임 롤(RLS)로 돌리면 다른 테넌트 행이 처음부터 보이지 않아
+   * tenant 조건이 빠져도 통과하므로, 소유자(app) 커넥션으로 두 테넌트를 시드하고 돌린 뒤 롤백한다(리뷰 후속 #2471).
+   */
   @Test
-  void 다른_테넌트의_같은_이름은_충돌이_아니다() throws IOException {
-    long uid = TestFixtures.createHuman(dsl);
-    long tidB = TestFixtures.createTenant(dsl, "ACTIVE");
-    setGuc(1L);
-    publicChannel(1L, uid, "알림");
-    setGuc(tidB);
-    long ch = publicChannel(tidB, uid, "#알림");
+  void 소유자_롤로_돌려도_다른_테넌트의_같은_이름은_충돌이_아니다() throws Exception {
+    var c = PostgresTestContainer.INSTANCE;
+    try (Connection conn =
+        DriverManager.getConnection(c.getJdbcUrl(), c.getUsername(), c.getPassword())) {
+      conn.setAutoCommit(false);
+      try {
+        db = DSL.using(conn, SQLDialect.POSTGRES);
+        long uid = TestFixtures.createHuman(db);
+        long tidA = TestFixtures.createTenant(db, "ACTIVE");
+        long tidB = TestFixtures.createTenant(db, "ACTIVE");
+        // 소유자 커넥션이 두 테넌트를 모두 보는지 먼저 확인 — 아니면 아래 단언이 거짓으로 통과한다.
+        publicChannel(tidA, uid, "알림");
+        long other = publicChannel(tidB, uid, "#알림");
+        publicChannel(tidB, uid, "회의");
+        long same = publicChannel(tidB, uid, "#회의");
+        assertThat(
+                db.fetchValue("SELECT count(*) FROM channel WHERE tenant_id IN (?, ?)", tidA, tidB))
+            .isEqualTo(4L);
 
-    dsl.execute(stripSql());
+        db.execute(stripSql());
 
-    assertThat(nameOf(ch)).isEqualTo("알림");
+        // B 의 「#알림」은 같은 이름 「알림」이 다른 테넌트(A)에만 있어 충돌이 아니므로 떼고,
+        // B 의 「#회의」는 같은 테넌트(B)의 「회의」와 충돌이라 그대로 둔다.
+        assertThat(nameOf(other)).isEqualTo("알림");
+        assertThat(nameOf(same)).isEqualTo("#회의");
+      } finally {
+        conn.rollback();
+      }
+    }
   }
 }
