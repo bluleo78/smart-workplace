@@ -6,6 +6,7 @@ import {
   htmlHasScripts,
   IN_PAGE_LINK_SCRIPT,
   LINK_TARGET_BASE,
+  NO_SUBFRAME_CSP,
   ownScriptsCsp,
   rewriteInPageLinks,
   SANDBOX_HEAD,
@@ -149,12 +150,29 @@ describe('rewriteInPageLinks', () => {
   })
 })
 
+describe('buildSandboxDoc 하위 프레임 차단(WP-2605)', () => {
+  it('스크립트 꺼짐 srcDoc 머리말 맨 앞에 frame-src·object-src·child-src none CSP 가 있다', () => {
+    const doc = buildSandboxDoc('<iframe src="/x.zip"></iframe>', false)
+    // CSP 는 본문 태그(iframe)와 우리 머리말(base)보다 앞에 와야 그 뒤 태그에 걸린다.
+    expect(doc).toContain(NO_SUBFRAME_CSP)
+    expect(doc.indexOf(NO_SUBFRAME_CSP)).toBeLessThan(doc.indexOf('<base'))
+    expect(doc.indexOf(NO_SUBFRAME_CSP)).toBeLessThan(doc.indexOf('<iframe'))
+    expect(NO_SUBFRAME_CSP).toContain("frame-src 'none'")
+    expect(NO_SUBFRAME_CSP).toContain("object-src 'none'")
+    expect(NO_SUBFRAME_CSP).toContain("child-src 'none'")
+  })
+
+  it('스크립트 켜짐 문서에는 넣지 않는다', () => {
+    expect(buildSandboxDoc('<p>x</p>', true)).not.toContain('Content-Security-Policy')
+  })
+})
+
 describe('buildSandboxDoc', () => {
   const html = '<!doctype html><a href="#s">목차</a><h2 id="s">절</h2>'
 
   it('스크립트 꺼짐이면 링크를 바꾸고 스크립트 없는 기본 머리말만 넣는다', () => {
     const doc = buildSandboxDoc(html, false)
-    expect(doc).toBe('<!doctype html>' + SANDBOX_HEAD + '<a target="_self" href="about:srcdoc#s">목차</a><h2 id="s">절</h2>')
+    expect(doc).toBe('<!doctype html>' + NO_SUBFRAME_CSP + SANDBOX_HEAD + '<a target="_self" href="about:srcdoc#s">목차</a><h2 id="s">절</h2>')
     expect(doc).not.toMatch(/<script/i)
   })
 
@@ -186,7 +204,7 @@ describe('buildSandboxDoc', () => {
   // WP-1749: 고정 높이로 스스로 스크롤하는 표면만 body 가 스크롤을 맡는다 — 스크롤바 칸이 iframe 요소의 흰 배경 대신 문서 배경 위에 그려지게.
   it('scrollingDocument 면 기본 머리말 뒤에 body 스크롤 스타일을 더하고, 아니면 넣지 않는다', () => {
     expect(buildSandboxDoc(html, false, undefined, true)).toBe(
-      '<!doctype html>' + SANDBOX_HEAD + SCROLLING_DOCUMENT_STYLE + '<a target="_self" href="about:srcdoc#s">목차</a><h2 id="s">절</h2>',
+      '<!doctype html>' + NO_SUBFRAME_CSP + SANDBOX_HEAD + SCROLLING_DOCUMENT_STYLE + '<a target="_self" href="about:srcdoc#s">목차</a><h2 id="s">절</h2>',
     )
     expect(buildSandboxDoc(html, false)).not.toContain('data-scrolling-document')
     expect(buildSandboxDoc(html, true)).not.toContain('data-scrolling-document')
@@ -196,7 +214,7 @@ describe('buildSandboxDoc', () => {
   it('baseFontPx 를 주면 머리말에 명시도 0 의 기본 글자 크기를 넣고, 없으면 넣지 않는다', () => {
     const doc = buildSandboxDoc(html, false, undefined, false, 18.29)
     expect(doc).toBe(
-      '<!doctype html>' + SANDBOX_HEAD + '<style data-body-font-size>:where(body){font-size:18.29px}</style>' +
+      '<!doctype html>' + NO_SUBFRAME_CSP + SANDBOX_HEAD + '<style data-body-font-size>:where(body){font-size:18.29px}</style>' +
         '<a target="_self" href="about:srcdoc#s">목차</a><h2 id="s">절</h2>',
     )
     expect(buildSandboxDoc(html, false)).not.toContain('data-body-font-size')
