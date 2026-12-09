@@ -601,6 +601,72 @@ test('데스크톱 — 요약 KPI 5칸 한 줄·안쪽 카드 테두리 유지(W
   await expect(page.getByTestId('dashboard-synthesis')).toHaveCSS('border-top-width', '1px')
 })
 
+// WP-2586: 둘째 줄 flex 에서 이름·메타가 함께 줄어 긴 행위자 이름이 「n건 · 시각」 메타를 ~53px 로 눌렀다.
+// 이름이 먼저 양보(말줄임)하되 0px 로 사라지지 않고, 메타는 이름이 최소 폭에 닿은 뒤에야 말줄임으로 줄어야 한다.
+// 에이전트 배지가 붙고 델타가 여러 갈래(긴 메타)인 행이 가장 빠듯하니 함께 본다. 폭 기하는 jsdom 이 못 재므로 E2E.
+const notifCases = [
+  { name: '사람', withAgent: false, longMeta: false },
+  { name: '에이전트 배지', withAgent: true, longMeta: false },
+  { name: '에이전트 배지 + 긴 델타', withAgent: true, longMeta: true },
+]
+for (const { name, withAgent, longMeta } of notifCases) {
+  test(`알림 위젯 — 행위자 이름이 길어도 메타가 눌리지 않고 이름이 사라지지 않는다 (${name}) (WP-2586)`, { tag: '@layout' }, async ({
+    authenticatedPage: page,
+  }) => {
+    await mockWidgets(page)
+    const longName = '가나다라마바사아자차카타파하'.repeat(4).slice(0, 50)
+    const base = { ...notifications()[0], actorName: longName, actorKind: withAgent ? ('AGENT' as const) : ('HUMAN' as const) }
+    // 긴 델타: 같은 이슈의 여러 종류 알림이 한 그룹으로 묶여 「AI 질문 · 멘션 2건 · 배정 · 코멘트 1건 · 상태 변경 · 시각」이 된다.
+    const list = longMeta
+      ? (['AI_QUESTION', 'ISSUE_CHAT_MENTION', 'ISSUE_CHAT_MENTION', 'ASSIGNED', 'COMMENTED', 'STATUS_CHANGED'] as const).map((type, i) => ({
+          ...base,
+          id: i + 1,
+          type,
+          createdAt: `2026-06-16T00:00:0${6 - i}Z`,
+        }))
+      : [base]
+    await mockApi(page, 'GET', '/api/v1/notifications', list)
+    await mockApi(page, 'GET', '/api/v1/me/dashboard', layout(['notifications']))
+    await page.goto('/')
+    const meta = page.getByTestId('dash-notif-meta').first()
+    const actor = page.getByTestId('dash-notif-actor').first()
+    await expect(meta).toContainText('·')
+    if (longMeta) await expect(meta).toContainText('AI 질문')
+    // 말줄임된 이름 전체를 호버로 보게 title 이 이름과 같아야 한다(제목 줄 WP-2468 과 같음).
+    await expect(actor).toHaveAttribute('title', longName)
+    for (const width of [1440, 390, 360]) {
+      await resizeAndSettle(page, { width, height: 900 })
+
+      // 조건 대기 — 리사이즈 뒤 레이아웃이 안정될 때까지 폴링으로 판정한다.
+      await expect
+        .poll(() => meta.evaluate((el) => el.getBoundingClientRect().right <= el.parentElement!.getBoundingClientRect().right + 0.5), { message: `${width}px 메타가 줄 안` })
+        .toBe(true)
+      // 이름은 말줄임표 한두 글자라도 남아야 한다 — 0px 로 사라지면 「누가」가 소멸한다.
+      await expect
+        .poll(() => actor.evaluate((el) => el.getBoundingClientRect().width), { message: `${width}px 이름 폭` })
+        .toBeGreaterThan(8)
+      await expect
+        .poll(() => actor.evaluate((el) => el.scrollWidth > el.clientWidth), { message: `${width}px 이름 잘림` })
+        .toBe(true)
+      if (!longMeta) {
+        // 글자 폭이 칸보다 0.05px 만 커도 truncate 는 말줄임표를 그린다. scrollWidth/clientWidth 는 정수로 반올림돼 이를 못 잡으므로
+        // 글자 범위의 실제 폭을 소수점까지 칸 폭과 비교한다. (긴 델타는 줄에 정말 안 들어가 말줄임이 정상이라 위 right 판정만 본다.)
+        await expect
+          .poll(
+            () =>
+              meta.evaluate((el) => {
+                const r = document.createRange()
+                r.selectNodeContents(el)
+                return r.getBoundingClientRect().width <= el.getBoundingClientRect().width + 0.01
+              }),
+            { message: `${width}px 메타 안 잘림` },
+          )
+          .toBe(true)
+      }
+    }
+  })
+}
+
 // WP-237: ≥1024 터치 태블릿 — 숨은(opacity 0) 「읽음」 버튼은 탭이 닿지 않는다. 행 열기(=읽음)·「모두 읽음」이 대체 경로.
 test.describe('알림 위젯 — 터치 태블릿(≥1024px) 오터치 방지', { tag: '@input' }, () => {
   test.use({ viewport: { width: 1180, height: 820 }, hasTouch: true, isMobile: true })
