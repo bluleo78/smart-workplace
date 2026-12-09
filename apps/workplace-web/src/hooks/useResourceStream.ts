@@ -3,6 +3,7 @@
 
 import type { QueryClient } from '@tanstack/react-query';
 
+import { withoutOwnReadEchoCounts } from '../lib/mailOwnReadEcho';
 import {
   createInvalidationBatcher,
   invalidationTargets,
@@ -20,5 +21,7 @@ export function handleResourceEvent(qc: QueryClient, data: unknown) {
     b = createInvalidationBatcher(qc);
     batchers.set(qc, b);
   }
-  b.enqueue(invalidationTargets(p));
+  // WP-2615: 내 읽음 전환의 반향이면 전환이 이미 다시 받는 수 키(안 읽은 수·탭 합계·홈 요약)는 뺀다 — 같은 조회가 두 번 나가지 않게.
+  // 다른 탭·기기의 변경이나 목록·상세·연결 이슈 무효화는 그대로 반영된다.
+  b.enqueue(withoutOwnReadEchoCounts(p, invalidationTargets(p)));
 }
