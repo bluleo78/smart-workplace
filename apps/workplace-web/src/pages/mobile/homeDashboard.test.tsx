@@ -168,12 +168,15 @@ test('접기 저장이 진행 중인 동안 편집 진입이 막혀 접기 PUT �
   const dash = dashboard(layout(['my_tasks']), { hold })
   const { user } = await openHome([...widgetData(), ...dash.handler])
   const editToggle = screen.getByTestId('dashboard-edit-toggle')
-  expect(editToggle).toBeEnabled()
+  expect(editToggle).not.toHaveAttribute('aria-disabled')
   await user.click(within(widget('my_tasks')!).getByTestId('mobile-widget-collapse'))
-  await waitFor(() => expect(editToggle).toBeDisabled())
+  // 잠그되 초점은 받게 aria-disabled(WP-2594 리뷰 후속) — 눌러도 편집 모드로 들어가지 않는다.
+  await waitFor(() => expect(editToggle).toHaveAttribute('aria-disabled', 'true'))
+  await user.click(editToggle)
+  expect(screen.queryByTestId('dashboard-edit-banner')).not.toBeInTheDocument()
   release()
   await waitFor(() => expect(dash.state.puts).toHaveLength(1))
-  await waitFor(() => expect(screen.getByTestId('dashboard-edit-toggle')).toBeEnabled())
+  await waitFor(() => expect(screen.getByTestId('dashboard-edit-toggle')).not.toHaveAttribute('aria-disabled'))
 })
 
 test('타일 — 드라이브 타일은 요약 한 줄·접기 없음, 누르면 /drive 로 간다', async () => {
