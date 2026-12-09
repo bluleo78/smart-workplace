@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
 
 import { pushApi } from '../../api/push'
 import { oldPushKey, PUSH_ENDPOINT_NEW, PUSH_ENDPOINT_OLD, PUSH_SERVER_KEY, stubPushBrowser } from '../../test/kits/push/pushBrowser'
-import { clearPushOnLogout, syncPushOnLogin } from './subscription'
+import { clearPushOnLogout, enablePush, syncPushOnLogin } from './subscription'
 
 vi.mock('../../api/push', () => ({ pushApi: { config: vi.fn(), subscribe: vi.fn(), unsubscribe: vi.fn() } }))
 
@@ -31,6 +31,20 @@ describe('syncPushOnLogin', () => {
     const browser = stubPushBrowser({ key: oldPushKey(), permission: 'default' })
     await syncPushOnLogin()
     expect(browser.unsubscribed).toBe(0)
+    expect(pushApi.subscribe).not.toHaveBeenCalled()
+  })
+})
+
+describe('enablePush', () => {
+  test('권한 창을 닫아 default 로 남으면 PERMISSION_DISMISSED 로 끝나고 서버 구독은 하지 않는다 (WP-2614)', async () => {
+    stubPushBrowser({ key: null })
+    await expect(enablePush(PUSH_SERVER_KEY, Promise.resolve('default'))).rejects.toThrow('PERMISSION_DISMISSED')
+    expect(pushApi.subscribe).not.toHaveBeenCalled()
+  })
+
+  test('권한이 denied 면 PERMISSION_DENIED 로 끝나고 서버 구독은 하지 않는다', async () => {
+    stubPushBrowser({ key: null })
+    await expect(enablePush(PUSH_SERVER_KEY, Promise.resolve('denied'))).rejects.toThrow('PERMISSION_DENIED')
     expect(pushApi.subscribe).not.toHaveBeenCalled()
   })
 })

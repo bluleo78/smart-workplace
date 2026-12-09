@@ -504,6 +504,18 @@ test('권한 요청이 거부되면 차단 안내가 보이고 토글은 꺼진 
   expect(posts).toEqual([])
 })
 
+test('권한 창을 닫기만 하면(default) 차단 안내도 오류 토스트도 없이 토글은 꺼진 채다 (WP-2614)', async () => {
+  stubPush({ permission: 'default', requested: 'default' })
+  const { user, toggle, posts } = await openPushDevice()
+  await waitFor(() => expect(toggle).toHaveAttribute('aria-checked', 'false'))
+  await user.click(toggle)
+  await waitFor(() => expect(toggle).not.toHaveAttribute('aria-disabled', 'true'))
+  expect(screen.queryByTestId('push-denied-guide')).not.toBeInTheDocument()
+  expect(screen.queryByText('알림을 켜지 못했습니다')).not.toBeInTheDocument()
+  expect(toggle).toHaveAttribute('aria-checked', 'false')
+  expect(posts).toEqual([])
+})
+
 test('iOS 는 홈 화면에 설치하기 전이면 설치 안내를 보이고 토글을 막는다', async () => {
   Object.defineProperty(navigator, 'userAgent', {
     configurable: true,

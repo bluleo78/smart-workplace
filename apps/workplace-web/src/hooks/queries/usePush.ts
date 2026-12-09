@@ -44,7 +44,8 @@ export function useEnablePush({ successToast = true }: { successToast?: boolean 
     onError: (e) => {
       // 권한이 denied 면 설정 > 알림·인박스 배너가 차단 안내를 보여준다.
       // 요청 창을 그냥 닫아 default 로 남은 경우는 안내 없이 다시 누를 수 있다.
-      if (e instanceof Error && e.message === 'PERMISSION_DENIED') return
+      // 두 경우 모두 조용히 끝낸다 — DENIED 는 배너 안내, DISMISSED(창 닫기)는 토스트·안내 없이 토글만 꺼진 채 (WP-2614).
+      if (e instanceof Error && (e.message === 'PERMISSION_DENIED' || e.message === 'PERMISSION_DISMISSED')) return
       handleApiError(e, '알림을 켜지 못했습니다')
     },
   })
