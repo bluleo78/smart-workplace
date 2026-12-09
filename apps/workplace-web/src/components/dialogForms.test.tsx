@@ -400,6 +400,20 @@ describe('채널 만들기 — Enter 로 만들기 (WP-1614)', () => {
 
 // 채널 이름 칸 — 앞에 `#` 을 고정 글자로 보이고, 입력·붙여넣기로 들어온 앞쪽 `#` 은 떼어 낸다(WP-2583).
 describe('채널 이름 칸 — 앞쪽 # 처리 (WP-2583)', () => {
+  test('채널 만들기 — 「AI #개발」에서 앞 낱말을 지우면 「 #」도 떼어지고 커서는 맨 앞에 남는다(리뷰 후속 #2471)', async () => {
+    const { user } = renderScreen(<CreateChannelModal open onOpenChange={() => {}} />, { path: '/chat' })
+    const input = (await screen.findByTestId('create-channel-name')) as HTMLInputElement
+    await user.click(input)
+    await user.paste('AI #개발')
+    input.setSelectionRange(2, 2)
+    await user.keyboard('{Backspace}{Backspace}')
+    expect(input).toHaveValue('개발')
+    await waitFor(() => expect(input.selectionStart).toBe(0))
+    // 이어 친 글자가 맨 앞에 들어간다 — 커서가 끝으로 가 있었다면 「개발새」가 된다.
+    await user.keyboard('새')
+    expect(input).toHaveValue('새개발')
+  })
+
   test('채널 만들기 — # 고정 글자가 보이고, #팀 을 붙여넣으면 칸 값 팀, payload name 도 팀', async () => {
     const bodies: unknown[] = []
     const created = createChannel({ id: 31, name: '팀', visibility: 'PUBLIC', role: 'OWNER' })
