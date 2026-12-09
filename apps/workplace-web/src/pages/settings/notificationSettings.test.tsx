@@ -540,9 +540,20 @@ test('푸시를 지원하지 않는 브라우저는 안내를 스위치 설명�
 
 test('권한 창을 닫기만 하면(default) 차단 안내도 오류 토스트도 없이 토글은 꺼진 채다 (WP-2614)', async () => {
   stubPush({ permission: 'default', requested: 'default' })
+  // 권한 요청을 문으로 붙잡아 「요청 중(스위치 바쁨) → 닫힘 → 처리 끝」 순서를 확실히 거치게 한다 —
+  // 클릭 직후 바로 단언하면 오류 처리 전에 부재 단언이 통과해 구현을 되돌려도 못 잡는다(리뷰 후속).
+  let release: (v: NotificationPermission) => void = () => {}
+  const gate = new Promise<NotificationPermission>((resolve) => {
+    release = resolve
+  })
+  const requestPermission = vi.fn(() => gate)
+  vi.stubGlobal('Notification', { permission: 'default', requestPermission })
   const { user, toggle, posts } = await openPushDevice()
   await waitFor(() => expect(toggle).toHaveAttribute('aria-checked', 'false'))
   await user.click(toggle)
+  expect(requestPermission).toHaveBeenCalledTimes(1)
+  await waitFor(() => expect(toggle).toHaveAttribute('aria-disabled', 'true'))
+  release('default') // 사용자가 허용·차단을 고르지 않고 창을 닫았다
   await waitFor(() => expect(toggle).not.toHaveAttribute('aria-disabled', 'true'))
   expect(screen.queryByTestId('push-denied-guide')).not.toBeInTheDocument()
   expect(screen.queryByText('알림을 켜지 못했습니다')).not.toBeInTheDocument()
