@@ -26,7 +26,7 @@ import { useIsMobile } from '@/hooks/useIsMobile'
 import { apiErrorStatus, handleApiError } from '@/lib/api-error'
 import { currentAppHosts, parseAppLink } from '@/lib/appLinks'
 import { issuePath } from '@/lib/appUrl'
-import { channelHashName } from '@/lib/channelHashName'
+import { channelBareName, channelHashName } from '@/lib/channelHashName'
 import { mimeFromFilename } from '@/lib/mimeFromFilename'
 import {
   buildSendBody,
@@ -134,7 +134,7 @@ function Section({ title, items, onPick, testId }: {
                   <span className="truncate">{d.title}</span>
                 </span>
               ) : (
-                <span className="truncate">{d.name}</span>
+                <span className="truncate">{d.kind === 'channel' ? channelBareName(d.name) : d.name}</span>
               )}
             </button>
           </li>

@@ -16,6 +16,7 @@ import { Input } from '@/components/ui/input'
 import { useDiscoverChannels } from '@/hooks/queries/useDiscoverChannels'
 import { useJoinChannel } from '@/hooks/queries/useJoinChannel'
 import { useDebounceValue } from '@/hooks/useDebounceValue'
+import { channelBareName } from '@/lib/channelHashName'
 import { failedWithoutData } from '@/lib/queryFailure'
 
 export function ChannelBrowser({
@@ -103,7 +104,7 @@ export function ChannelBrowser({
               className="flex items-center gap-2 rounded-md px-2 py-1.5 text-sm hover:bg-accent/50"
             >
               <Hash className="h-4 w-4 shrink-0 text-muted-foreground" />
-              <span className="flex-1 truncate">{c.name}</span>
+              <span className="flex-1 truncate">{channelBareName(c.name)}</span>
               <span className="text-xs text-muted-foreground">{c.memberCount}명</span>
               {c.member ? (
                 <span className="text-xs text-muted-foreground">참여 중</span>

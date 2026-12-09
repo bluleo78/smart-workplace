@@ -6,6 +6,7 @@ import { AiSignalBadge } from '@/components/ai/AiSignalBadge'
 import { relTime } from '@/components/ai/relTime'
 import { Skeleton } from '@/components/ui/skeleton'
 import { useMessagingSummary } from '@/hooks/queries/useMessagingSummary'
+import { channelBareName } from '@/lib/channelHashName'
 import { showsLoadError } from '@/lib/queryFailure'
 import type { ConversationSummaryItem } from '@/types/dashboard'
 
@@ -168,7 +169,7 @@ export default function ConversationsBody({
                 )}
                 <span className="min-w-0 flex-1">
                   <span className="flex items-center gap-1.5">
-                    <span className="truncate text-sm font-medium">{c.label}</span>
+                    <span className="truncate text-sm font-medium">{c.kind === 'DM' ? c.label : channelBareName(c.label)}</span>
                     {/* WP-1899: 배지 root 에 id 를 직접 단다 — 감싸는 요소 없이 레이아웃 그대로. 배지가 없으면 id 도 없다. */}
                     <Badge c={c} id={badgeId} />
                     <span id={timeId} className="ml-auto flex-none text-xs text-muted-foreground">
