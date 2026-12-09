@@ -160,7 +160,7 @@
       "additionalProperties": false,
       "properties": {
         "pickup": { "type": "string", "description": "시작 안 함 기준 — 0 보다 큰 ISO-8601 기간(5분 이상, 기본 PT30M)" },
-        "pickupBusy": { "type": "string", "description": "담당 AI 가 바쁠 때의 시작 안 함 기준(5분 이상, 기본 PT3H)" },
+        "pickupBusy": { "type": "string", "description": "담당 AI 가 바쁠 때의 시작 안 함 기준 — WP-2596 이후 호환용으로 받기만 하고 판정에는 쓰지 않음(5분 이상, 기본 PT3H)" },
         "silence": { "type": "string", "description": "소식 없음 기준(5분 이상, 기본 PT60M)" }
       }
     },

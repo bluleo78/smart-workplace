@@ -667,7 +667,7 @@ public record WorkflowModel(
    * 담당 AI 「반응 없음」 감시 기준(WP-2246). 각 기간은 null 이면 적지 않음(상위 기본값을 쓴다). {@code off} 는 이 노드의 감시를 끈다.
    *
    * @param pickup 진행 행이 없거나 제출만 된 채 이 시간이 지나면 「시작 안 함」
-   * @param pickupBusy 담당 AI 가 다른 일로 바쁠 때의 pickup
+   * @param pickupBusy 담당 AI 가 다른 일로 바쁠 때의 pickup — 기존 정의 호환을 위해 받아 두지만 WP-2596 이후 판정에는 쓰지 않는다
    * @param silence 작업 중인데 이 시간 동안 소식이 없으면 「소식 없음」
    * @param off 감시 끔
    */

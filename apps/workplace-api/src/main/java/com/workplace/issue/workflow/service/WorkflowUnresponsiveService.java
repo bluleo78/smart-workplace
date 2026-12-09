@@ -8,7 +8,6 @@ import com.workplace.global.realtime.AgentConnectionRepository;
 import com.workplace.global.realtime.AgentConnectionRepository.LastSeen;
 import com.workplace.global.tenant.TenantContext;
 import com.workplace.issue.domain.IssueKeys;
-import com.workplace.issue.dto.AgentWorkState;
 import com.workplace.issue.dto.IssueRow;
 import com.workplace.issue.outbound.WorkflowRunEvents.WorkflowNodeUnresponsive;
 import com.workplace.issue.repository.AiAgentRepository;
@@ -41,6 +40,7 @@ import java.util.Set;
 import java.util.function.Function;
 import java.util.function.Supplier;
 import java.util.stream.Collectors;
+import java.util.stream.IntStream;
 import java.util.stream.Stream;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.context.ApplicationEventPublisher;
@@ -60,6 +60,8 @@ import tools.jackson.databind.ObjectMapper;
  * <p>대상: 열린 실행의 ACTIVE 방문 중 실행이 RUNNING · 노드가 agent_task · 유효 unresponsive 가 off 아님 · 방문 담당에 AI 가 한
  * 명 이상. 사람 차례(WAITING)·이미 멈춘 실행·사람만 맡은 노드는 보지 않는다.
  *
+ * <p>살아 있는 담당 AI(실행 중인 managed·접속 중인 외부·내부 AI)가 아직 시작하지 않은 것은 차례를 기다리는 것으로 보고 멈추지 않는다(WP-2596).
+ *
  * <p>계정 사용 한도(WP-2401): 반응 없는 담당 AI 의 Claude 계정이 LIMIT_REACHED 면 멈추지 않고 한도 대기(NODE_LIMIT_WAIT)로
  * 기록했다가, 풀리면 NODE_LIMIT_CLEARED 를 남기고 다시 깨운 뒤 풀린 시각부터 다시 센다. 알림은 보내지 않는다.
  *
@@ -69,17 +71,6 @@ import tools.jackson.databind.ObjectMapper;
 @Slf4j
 @Component
 public class WorkflowUnresponsiveService {
-
-  /**
-   * 다른 이슈의 진행 행이 이 상태면 담당 AI 는 「다른 일 중」이다(WP-2404). WORKING 은 지금 하는 중, WAITING(리뷰·CI
-   * 대기)·SCHEDULED(예약)는 그 이슈를 맡아 둔 채 기다리는 중이라 새 일을 바로 못 집을 수 있다.
-   * INPUT_REQUIRED·BLOCKED·AUTH_REQUIRED 등 사람·외부 입력을 기다리며 손이 비는 상태는 바쁨으로 세지 않는다.
-   *
-   * <p>슬롯 상한({@link AiAgentStatusService#SLOT_STATES})과 일부러 다르다 — 그쪽은 「이 AI 가 쥔 일의 수」(사람 답을 기다리는
-   * INPUT_REQUIRED· AUTH_REQUIRED 포함, 예약 SCHEDULED 제외)이고, 이쪽은 「새로 받은 노드를 바로 못 집는 사정이 있는가」다.
-   */
-  private static final Set<String> BUSY_STATES =
-      Set.of(AgentWorkState.WORKING, AgentWorkState.WAITING, AgentWorkState.SCHEDULED);
 
   private final WorkflowRunRepository runRepository;
   private final WorkflowModelLoader modelLoader;
@@ -209,11 +200,10 @@ public class WorkflowUnresponsiveService {
     return u == null || u.off() ? null : u;
   }
 
-  /** 세 기준 중 가장 짧은 것 — 이보다 먼저 들어간 방문은 아무 규칙에도 걸리지 않는다. */
+  /** pickup·silence 중 짧은 것 — 이보다 먼저 들어간 방문은 아무 규칙에도 걸리지 않는다. */
   private static Duration shortest(Unresponsive u) {
-    return Stream.of(u.pickup(), u.pickupBusy(), u.silence())
-        .min(Duration::compareTo)
-        .orElseThrow();
+    // pickupBusy 는 WP-2596 이후 판정에 쓰지 않으므로 다음 감시 시각 계산에서도 뺀다.
+    return Stream.of(u.pickup(), u.silence()).min(Duration::compareTo).orElseThrow();
   }
 
   /**
@@ -358,7 +348,8 @@ public class WorkflowUnresponsiveService {
     Judged judged = judgeAll(issue, visit, rule, base, now, projectKeys);
     WorkflowRunWriter.LimitWaitRecord w = readLimitWait(visit, wait, judged);
     JsonNode waitAgents = w.agentsNode();
-    if (judged != null && judged.anyAlive()) {
+    // 풀림(alive)은 담당 AI 가 실제로 일을 시작했을 때만 — 살아 있어도 아직 시작 전이면 한도가 풀리기 전까지 대기를 유지한다(WP-2596).
+    if (judged != null && judged.anyStarted()) {
       return new Decision(Action.CLEAR_ALIVE, judged, base, waitAgents, List.of());
     }
     // 대기 AI 중 지금도 이 방문 담당인 AI 만 본다 — 담당에서 빠진 AI 는 풀린 것으로 본다.
@@ -478,6 +469,12 @@ public class WorkflowUnresponsiveService {
       return verdicts.stream().anyMatch(Verdict::alive);
     }
 
+    /** 한 명이라도 반응 있음이면서 실제로 일을 시작함(진행 행이 있고 SUBMITTED 를 지남, WP-2596). */
+    boolean anyStarted() {
+      return IntStream.range(0, verdicts.size())
+          .anyMatch(i -> verdicts.get(i).alive() && facts.get(i).started());
+    }
+
     /** 한 명이라도 한도 대기. */
     boolean anyLimitWait() {
       return verdicts.stream().anyMatch(Verdict::limitWait);
@@ -550,7 +547,8 @@ public class WorkflowUnresponsiveService {
    * 담당 AI 마다 판정 사실을 모은다. 접속(agent_connection)·실행 설정 요약·열린 작업 행은 담당 AI id 로 한 번씩 읽는다 — 가용성
    * 조회(WP-2244 {@code AgentAvailabilityService})와 같은 출처·같은 꺼짐 기준(외부 AI 만, 마지막 접속 15분, DB 시계)이다. 마지막
    * 소식 계산용으로 행의 하트비트 시각(WP-2352)도 함께 넘기고, managed AI 가 이 이슈의 하위 키를 들고 있으면 그 키는 빼고 이 이슈 키를 더해 「들고 있지
-   * 않음」으로도 「다른 일 중」으로도 몰리지 않게 한다.
+   * 않음」으로 몰리지 않게 한다. {@code alive}(WP-2596)는 종류별로 정한다 — managed 는 실행 설정 요약의 running, 비managed 외부 AI
+   * 는 15분 안 접속, 내부 AI 는 늘 true.
    */
   private List<AgentFacts> factsOf(
       IssueRow issue, List<AssigneeInfo> agents, String issueKey, Instant now) {
@@ -559,9 +557,11 @@ public class WorkflowUnresponsiveService {
     Map<Long, AgentRuntimeSummary> summaries = agentRuntimeSummaries.summariesOf(ids);
     // 계정 한도(WP-2401) — 묶이지 않은 AI·폐기 계정은 결과에 없어 null(지금 규칙 그대로)이 된다.
     Map<Long, AgentAccountLimit> limits = agentAccountLimits.limitsOf(ids, now);
-    Map<Long, List<WorkRow>> works =
+    // 판정에는 이 이슈의 진행 행만 쓴다 — 다른 이슈 행은 바쁨 판정이 쓰던 것인데 WP-2596 에서 바쁨을 없앴다.
+    Map<Long, WorkRow> here =
         aiAgentRepository.findLiveWorks(ids).stream()
-            .collect(Collectors.groupingBy(WorkRow::workerId));
+            .filter(r -> r.issueId() == issue.id())
+            .collect(Collectors.toMap(WorkRow::workerId, r -> r, (first, second) -> first));
     List<AgentFacts> facts = new ArrayList<>();
     // 이 이슈의 하위 키 집합 — 담당 AI 마다 재귀 쿼리를 되풀이하지 않게 필요할 때 한 번만 읽는다.
     Supplier<Set<String>> descendants = memoize(() -> issueRepository.descendantKeys(issue.id()));
@@ -573,18 +573,14 @@ public class WorkflowUnresponsiveService {
               && s != null
               && AiAgentStatusService.isConnectedWithin(
                   s.at(), s.now(), AiAgentStatusService.ASSIGNABLE_ONLINE_WINDOW);
-      List<WorkRow> rows = works.getOrDefault(a.id(), List.of());
-      WorkRow here = rows.stream().filter(r -> r.issueId() == issue.id()).findFirst().orElse(null);
-      // 다른 이슈에서 바쁜 진행 행의 이슈 키들 — 비어 있지 않으면 이 AI 는 다른 일 중이다(WP-2404).
-      // 바쁨은 이 이슈 행이 없거나 SUBMITTED 일 때(시작 안 함 판정)만 쓰이므로, WORKING·WAITING 등 다른 상태에서는 계산하지 않는다 —
-      // 하위 키 재귀 쿼리가 쓰이지 않는데도 나가는 것을 막는다(WP-2404 후속).
-      List<String> otherBusyKeys =
-          here == null || AgentWorkState.SUBMITTED.equals(here.state())
-              ? otherBusyKeys(rows, issue.id(), descendants)
-              : List.of();
+      WorkRow row = here.get(a.id());
       AgentRuntimeSummary summary = summaries.get(a.id());
+      // 살아 있음(WP-2596) — managed 는 실행 설정 요약의 running, 비managed 외부 AI 는 접속 중, 내부 AI 는 늘 true.
+      // 시작 안 함 판정은 살아 있는 AI 에게 하지 않는다(바빠서 못 집은 것이므로). 배정 가용성(AgentAvailabilityService)과 달리
+      // managed 는 접속을 보지 않는다 — 이슈 본문이 running 만으로 정했다.
+      boolean alive = summary != null ? summary.running() : (!external || online);
       List<String> held = summary == null ? List.of() : summary.issueKeys();
-      // 하위 이슈 키 = 이 이슈 일(WP-2352), 그리고 하위 키는 「다른 일」이 아니다(WP-2410) — rules 는 그대로 두고 넘기는 키만 다듬는다.
+      // 하위 이슈 키 = 이 이슈 일(WP-2352) — 소식 없음의 「들고 있지 않음」 판정이 하위 키를 들고 있는 AI 를 몰지 않게 넘기는 키만 다듬는다.
       if (!held.isEmpty()) {
         held = heldWithoutDescendants(descendants.get(), held, issueKey);
       }
@@ -595,42 +591,23 @@ public class WorkflowUnresponsiveService {
               external,
               online,
               s == null ? null : s.at(),
-              here == null ? null : here.state(),
-              here == null ? null : here.updatedAt(),
-              otherBusyKeys,
+              row == null ? null : row.state(),
+              row == null ? null : row.updatedAt(),
+              alive,
               summary != null,
               held,
               issueKey,
-              here == null ? null : here.heartbeatAt(),
+              row == null ? null : row.heartbeatAt(),
               limits.get(a.id())));
     }
     return facts;
   }
 
   /**
-   * 다른 이슈에서 바쁜(BUSY_STATES) 진행 행의 이슈 키들(중복 없이, 행 순서). 이 이슈 자신의 행과 이 이슈의 하위(손자 이하 포함) 이슈 행은 뺀다 — 하위의
-   * 리뷰·CI 를 기다리는 것은 이 이슈 일의 일부라 「다른 일」이 아니다(managed AI 의 하위 키 보유와 같은 이유, WP-2352). 무소식(stale — 마지막
-   * 소식이 오래된 WORKING)으로 버려진 행도 뺀다 — 이미 멈춘 일이 이 AI 를 계속 바쁨(3시간)으로 보이게 하면 안 된다(WP-2404 후속). 하위 키 집합은
-   * 후보 키가 있을 때만 읽는다.
-   */
-  private static List<String> otherBusyKeys(
-      List<WorkRow> rows, long issueId, Supplier<Set<String>> descendants) {
-    List<String> keys =
-        rows.stream()
-            .filter(r -> r.issueId() != issueId && BUSY_STATES.contains(r.state()) && !r.stale())
-            .map(WorkRow::issueKey)
-            .distinct()
-            .toList();
-    if (keys.isEmpty()) return keys;
-    Set<String> own = descendants.get();
-    return keys.stream().filter(k -> !own.contains(k)).toList();
-  }
-
-  /**
    * managed AI 가 들고 있는 키에서 이 이슈의 하위(손자 이하 포함) 이슈 키를 걷어낸다. 하위 키를 들고 있다는 것은 이 이슈 일을 하는 것이라 「들고 있지
-   * 않음」으로 몰리면 안 되고(WP-2352), 그렇다고 「다른 일 중」으로 세어서도 안 된다(WP-2410) — 그래서 하위 키는 빼고 이 이슈 키를 대신 넣는다. 하위
-   * 키가 하나도 없으면 들고 있는 목록을 그대로 돌려준다. 이슈 키를 못 구했으면(null) 하위 키만 빼고 이 이슈 키는 더하지 않는다(그 판정은 이슈 키를 모르면 어차피
-   * 「들고 있지 않음」 검사를 건너뛴다). 하위 키 집합은 이슈마다 DB 재귀 한 번으로 읽어 넘긴다.
+   * 않음」으로 몰리면 안 된다(WP-2352) — 그래서 하위 키는 빼고 이 이슈 키를 대신 넣는다. 하위 키가 하나도 없으면 들고 있는 목록을 그대로 돌려준다. 이슈 키를
+   * 못 구했으면(null) 하위 키만 빼고 이 이슈 키는 더하지 않는다(그 판정은 이슈 키를 모르면 어차피 「들고 있지 않음」 검사를 건너뛴다). 하위 키 집합은 이슈마다
+   * DB 재귀 한 번으로 읽어 넘긴다.
    */
   private static List<String> heldWithoutDescendants(
       Set<String> descendants, List<String> held, String issueKey) {
@@ -688,6 +665,7 @@ public class WorkflowUnresponsiveService {
       a.put("lastReportAt", f.rowUpdatedAt() == null ? null : f.rowUpdatedAt().toString());
       // 마지막 하트비트(WP-2352) — 문구의 경과 시간은 보고·하트비트 중 늦은 쪽이라 payload 에도 함께 남긴다.
       a.put("heartbeatAt", f.rowHeartbeatAt() == null ? null : f.rowHeartbeatAt().toString());
+      // WP-2596 이후 busyKeys 는 늘 빈 배열이다 — 이미 기록된 이벤트와 같은 모양을 지키려 필드만 남긴다.
       a.put("busyKeys", verdicts.get(i).busyKeys());
       agents.add(a);
     }
