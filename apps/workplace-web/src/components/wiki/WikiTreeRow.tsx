@@ -72,15 +72,16 @@ export function WikiTreeRow({
   /** 이 공간에 쓸 수 있는지(WP-602) — 거짓(VIEWER)이면 하위 페이지·삭제 버튼을 감추고 끌어 옮기기를 끈다(눌러도 403). */
   canEdit: boolean
 }) {
-  // role: 'group' — dnd-kit 기본값(role="button")을 쓰면 행 안에 실제 button 3개(열기/자식추가/메뉴)가
+  // role: 'listitem' — dnd-kit 기본값(role="button")을 쓰면 행 안에 실제 button 3개(열기/자식추가/메뉴)가
   // 중첩되어 무효한 interactive-in-interactive 구조가 되고, accname 계산 시 세 버튼 이름이 하나로
-  // 뒤섞여 낭독된다(#801). group 은 콘텐츠 기반 이름 계산을 하지 않아 자손 버튼과 충돌하지 않으면서도
+  // 뒤섞여 낭독된다(#801). listitem 도 상호작용 역할이 아니고 콘텐츠 기반 이름 계산을 하지 않아 자손 버튼과 충돌하지 않으며,
   // tabIndex/키보드 리스너는 그대로 유지해 키보드 드래그(Space+화살표)는 그대로 동작한다.
+  // group 이 아닌 listitem 인 까닭: 단계를 알리는 aria-level 을 받는 역할이어야 한다(WP-2601, 부모 list 는 WikiSidebar).
   // active: DndContext 에 진행 중인 드래그(어느 행이든) — useSortable 이 이미 구독하는 값이라 따로 useDndContext 를 부르지 않는다.
   const { attributes, listeners, setNodeRef, setActivatorNodeRef, transform, transition, isDragging, active } = useSortableItem({
     id,
     // 순서뿐 아니라 하위로 넣기·옮기기도 되므로 「드래그 가능한 페이지」로 읽힌다(WP-1549).
-    attributes: { role: 'group', roleDescription: DRAGGABLE_PAGE_ROLE_DESCRIPTION },
+    attributes: { role: 'listitem', roleDescription: DRAGGABLE_PAGE_ROLE_DESCRIPTION },
     disabled: !canEdit,
   })
   // 행 루트를 드래그 노드이자 활성화 노드로 지정 — 지정하지 않으면 KeyboardSensor 가 안쪽 단추(펼치기·제목·＋·⋯)에서
@@ -132,8 +133,10 @@ export function WikiTreeRow({
       ref={rootRef}
       style={style}
       // 편집 권한이 없으면(드래그 불가) dnd-kit 속성·리스너를 펼치지 않는다 — disabled 면 aria-disabled="true" 가 붙어 행과 그 안의
-      // 열기·접기 버튼까지 스크린리더에 「사용 불가」로 읽혔다(WP-713). 행 역할(group)만 남긴다.
-      {...(canEdit ? { ...attributes, ...listeners, onKeyDown: handleRowKeyDown } : { role: 'group' })}
+      // 열기·접기 버튼까지 스크린리더에 「사용 불가」로 읽혔다(WP-713). 행 역할(listitem)만 남긴다.
+      {...(canEdit ? { ...attributes, ...listeners, onKeyDown: handleRowKeyDown } : { role: 'listitem' })}
+      // 화면 들여쓰기 단계(1부터) — 스크린리더가 「수준 N」으로 읽어 트리 깊이를 알린다(WP-2601).
+      aria-level={depth + 1}
       aria-label={label}
       data-testid={`wiki-tree-row-${id}`}
       className={`group relative flex items-center ${isDragging ? 'opacity-50' : ''}`}

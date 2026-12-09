@@ -1,5 +1,5 @@
 // 노트 사이드바 트리 — 하위 페이지 생성(parentId payload) + 접기/펼치기 + 삭제 다이얼로그.
-// 하위 페이지 생성 payload·400 토스트·선택 표시·접기/펼치기·role=group·삭제 확인·하위 경고·AI 배지는 src/pages/wiki/wikiSidebar.test.tsx 가 지킨다(WP-983).
+// 하위 페이지 생성 payload·400 토스트·선택 표시·접기/펼치기·행 role=listitem·aria-level(WP-2601)·삭제 확인·하위 경고·AI 배지는 src/pages/wiki/wikiSidebar.test.tsx 가 지킨다(WP-983).
 import type { Page } from '@playwright/test'
 
 import type { WikiPageDetail, WikiPageSummary, WikiSpace } from '../../../src/types/wiki'
