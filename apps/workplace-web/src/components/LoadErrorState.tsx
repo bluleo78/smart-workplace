@@ -183,7 +183,12 @@ export function LoadErrorState({
         const stop = () => {
           handles.observer?.disconnect()
           clearTimeout(handles.timer)
-          for (const type of interactions) document.removeEventListener(type, stop, true)
+          for (const type of interactions) document.removeEventListener(type, onInteract, true)
+        }
+        // 보조 키(Shift·Ctrl 등)만 눌린 것은 초점을 옮기려는 입력이 아니다 — 그건 무시한다
+        const onInteract = (e: Event) => {
+          if (e instanceof KeyboardEvent && ['Shift', 'Control', 'Alt', 'Meta'].includes(e.key)) return
+          stop()
         }
         // 지금 초점을 둔 요소
         let placed: HTMLElement | undefined
@@ -223,7 +228,7 @@ export function LoadErrorState({
         place()
         // 다른 안내 단추에 두어 이미 끝냈으면(stop) 지켜보지 않는다
         if (placed?.matches('[data-load-error-retry]')) return
-        for (const type of interactions) document.addEventListener(type, stop, true)
+        for (const type of interactions) document.addEventListener(type, onInteract, true)
         handles.observer = new MutationObserver(attempt)
         handles.observer.observe(area, { childList: true, subtree: true })
         // area 가 떼어졌으면 area 안 변화가 없어 관찰이 오지 않으므로 이 상한이 관찰을 끝낸다

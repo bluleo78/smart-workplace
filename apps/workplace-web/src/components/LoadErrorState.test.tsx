@@ -401,10 +401,21 @@ describe('LoadErrorState', () => {
     await twoFrames()
     const header = screen.getByRole('button', { name: '머리말' })
     expect(document.activeElement).toBe(header)
+    // 보조 키만 눌린 것은 무시한다 — 그 뒤에도 지켜보기는 계속된다
     fireEvent.keyDown(header, { key: 'Shift' })
+    fireEvent.keyDown(header, { key: 'ArrowDown' })
     view.rerender(<PendingHarness phase="loaded" />)
     await twoFrames()
     expect(document.activeElement).toBe(header)
+  })
+
+  it('보조 키(Shift)만 눌렀을 때는 지켜보기를 끝내지 않아 내용이 그려지면 첫 항목으로 옮긴다(WP-2587 리뷰)', async () => {
+    const view = press()
+    view.rerender(<PendingHarness phase="pending" />)
+    await twoFrames()
+    fireEvent.keyDown(screen.getByRole('button', { name: '머리말' }), { key: 'Shift' })
+    view.rerender(<PendingHarness phase="loaded" />)
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('button', { name: '첫 항목' })))
   })
 
   // 코드 리뷰: 같은 area 의 다른 실패 안내 단추에 두었으면 그 안내가 이어받는다 — 이쪽이 계속 지켜보다 초점을 빼앗지 않는다.
