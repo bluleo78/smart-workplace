@@ -73,6 +73,87 @@ describe('LoadErrorState', () => {
     expect(document.activeElement).toBe(document.body)
   })
 
+  // 안내가 놓인 자리(부모)는 남고 안내만 사라지는 모양 — 안내가 먼저, 첫 조작 버튼이 뒤(WP-2580)
+  function KeepAreaHarness({ failed, retrying, pick }: { failed: boolean; retrying: boolean; pick?: () => HTMLElement | null }) {
+    return (
+      <div data-testid="area">
+        {failed && <LoadErrorState variant="inline" title="실패" retrying={retrying} onRetry={() => {}} testId="err" focusAfterRetry={pick} />}
+        <button type="button">첫 조작</button>
+      </div>
+    )
+  }
+  const pickFirst = () => screen.getByRole('button', { name: '첫 조작' })
+
+  it('다시 부르던 중이 아닌데 안내만 사라지면(자리는 남음) 초점을 옮기지 않는다(WP-2580)', async () => {
+    const pick = vi.fn(pickFirst)
+    const { rerender } = render(<KeepAreaHarness failed retrying={false} pick={pick} />)
+    screen.getByRole('button', { name: '다시 시도' }).focus()
+    rerender(<KeepAreaHarness failed={false} retrying={false} pick={pick} />)
+    // 옮긴다면 다음 프레임이다 — 두 프레임을 기다린 뒤 부재를 본다
+    await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))
+    expect(document.activeElement).toBe(document.body)
+    expect(pick).not.toHaveBeenCalled()
+  })
+
+  it('다시 시도 성공으로 안내만 사라지면(자리는 남음) 첫 조작 요소로 옮긴다(WP-2580)', async () => {
+    const { rerender } = render(<KeepAreaHarness failed retrying={false} pick={pickFirst} />)
+    screen.getByRole('button', { name: '다시 시도' }).focus()
+    rerender(<KeepAreaHarness failed retrying pick={pickFirst} />)
+    rerender(<KeepAreaHarness failed={false} retrying={false} pick={pickFirst} />)
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('button', { name: '첫 조작' })))
+  })
+
+  it('pick 없이도 다시 시도 성공으로 안내만 사라지면 기본 순서(안내 뒤 첫 조작 요소)로 옮긴다(WP-2580)', async () => {
+    const { rerender } = render(<KeepAreaHarness failed retrying={false} />)
+    screen.getByRole('button', { name: '다시 시도' }).focus()
+    rerender(<KeepAreaHarness failed retrying />)
+    rerender(<KeepAreaHarness failed={false} retrying={false} />)
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('button', { name: '첫 조작' })))
+  })
+
+  // 데이터 없이 실패한 호출처는 다시 부르는 순간 안내를 떼므로(TanStack status 가 pending 으로 되돌아감) retrying 렌더 없이 사라진다 —
+  // 다시 시도를 눌렀다는 사실로 「성공으로 사라짐」을 가려야 한다(WP-2580)
+  it('다시 시도를 누르자마자 안내가 떼어지면(retrying 렌더 없이, 자리는 남음) 첫 조작 요소로 옮긴다(WP-2580)', async () => {
+    const { rerender } = render(<KeepAreaHarness failed retrying={false} pick={pickFirst} />)
+    const retry = screen.getByRole('button', { name: '다시 시도' })
+    retry.focus()
+    fireEvent.click(retry)
+    rerender(<KeepAreaHarness failed={false} retrying={false} pick={pickFirst} />)
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('button', { name: '첫 조작' })))
+  })
+
+  it('다시 시도를 눌렀지만 다시 실패해(안내 유지) 그 뒤 안내만 사라지면 옮기지 않는다(WP-2580)', async () => {
+    const pick = vi.fn(pickFirst)
+    const { rerender } = render(<KeepAreaHarness failed retrying={false} pick={pick} />)
+    const retry = screen.getByRole('button', { name: '다시 시도' })
+    retry.focus()
+    fireEvent.click(retry)
+    rerender(<KeepAreaHarness failed retrying pick={pick} />)
+    rerender(<KeepAreaHarness failed retrying={false} pick={pick} />)
+    rerender(<KeepAreaHarness failed={false} retrying={false} pick={pick} />)
+    await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))
+    expect(document.activeElement).toBe(document.body)
+    expect(pick).not.toHaveBeenCalled()
+  })
+
+  it('다시 부르던 중이어도 그사이 주소가 바뀌면(뒤로 가기 등) 안내만 사라져도 옮기지 않는다(WP-2580)', async () => {
+    const pick = vi.fn(pickFirst)
+    const { rerender } = render(<KeepAreaHarness failed retrying={false} pick={pick} />)
+    screen.getByRole('button', { name: '다시 시도' }).focus()
+    rerender(<KeepAreaHarness failed retrying pick={pick} />)
+    // 주소를 바꾸고 끝나면 되돌린다 — 뒤 테스트가 이 주소에서 시작하지 않게
+    const before = window.location.href
+    window.history.pushState({}, '', '/elsewhere-wp2580')
+    try {
+      rerender(<KeepAreaHarness failed={false} retrying={false} pick={pick} />)
+      await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))
+      expect(document.activeElement).toBe(document.body)
+      expect(pick).not.toHaveBeenCalled()
+    } finally {
+      window.history.replaceState({}, '', before)
+    }
+  })
+
   // axios 오류 모양 — userFacingServerMessage 가 읽는 최소 형태.
   const serverError = (status: number, message: string) =>
     Object.assign(new Error('x'), { isAxiosError: true, response: { status, data: { message } } })
