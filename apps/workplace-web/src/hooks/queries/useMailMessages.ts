@@ -9,6 +9,7 @@ import { cancelMailSend, coachDraft, fetchMailAttachmentDataUri, fetchOlderMail,
 import { handleApiError, isConflictError, isNotFoundError } from '../../lib/api-error';
 import { replaceCidRefs, resolveCidTargets } from '../../lib/mailInlineImages';
 import { MAIL_PAGE_SIZE, type MailListCache, mapMailListCache, nextMailCursor } from '../../lib/mailListPages';
+import { beginOwnMailRead, endOwnMailRead } from '../../lib/mailOwnReadEcho';
 import { formatScheduleLabel } from '../../lib/mailSchedule';
 import type { MailDraftDetail } from '../../types/mailDraft';
 import type { CalendarInvite, DraftCoachingRequest, EmailAttachmentMeta, EmailMessageDetail, EmailMessageSummary, InviteResponseRequest, MailFolder, MailListCursor, MailOlderResult, MailSendRequest, PromoteToIssuePayload } from '../../types/mailMessage';
@@ -217,6 +218,8 @@ export function useToggleRead() {
   return useMutation({
     mutationFn: ({ id, seen }: { id: number; seen: boolean }) => (seen ? markMessageRead(id) : markMessageUnread(id)),
     onMutate: async ({ id, seen }) => {
+      // WP-2615: 서버가 이 변경을 내 세션에도 SSE 로 되돌려 보낸다 — 아래 onSettled 가 직접 다시 받는 수 키를 반향이 또 받지 않게 표시한다.
+      beginOwnMailRead(id);
       pendingToggles += 1;
       // 진행 중이던 목록 조회(취소할 재조회·첫 조회)가 있으면 완료 뒤 다시 받아야 한다.
       if (qc.isFetching({ queryKey: ['mail-messages'] }) > 0) listsNeedRefresh = true;
@@ -232,7 +235,9 @@ export function useToggleRead() {
       ctx?.snapshot.forEach(([key, data]) => qc.setQueryData(key, data));
       handleApiError(e, '읽음 상태를 바꾸지 못했어요');
     },
-    onSettled: () => {
+    onSettled: (_data, _error, { id }) => {
+      // WP-2615: 성공·실패 무관하게 표시를 마감한다 — 이후 3초 안의 늦은 반향만 더 거르고 잊는다(실패해도 등록이 남지 않는다).
+      endOwnMailRead(id);
       pendingToggles -= 1;
       invalidateMailCounts(qc);
       void refreshListsAfterToggle(qc);
