@@ -3,6 +3,7 @@
 
 import type { QueryClient } from '@tanstack/react-query';
 
+import { isOwnNotificationEcho } from '../lib/notificationOwnChangeEcho';
 import {
   createInvalidationBatcher,
   invalidationTargets,
@@ -15,6 +16,8 @@ const batchers = new WeakMap<QueryClient, ReturnType<typeof createInvalidationBa
 export function handleResourceEvent(qc: QueryClient, data: unknown) {
   const p = data as ResourceChangedPayload | undefined;
   if (!p?.resource) return;
+  // 내가 건 알림 읽음·보관 변경의 반향은 그 훅이 직접 다시 받으므로 중복 무효화를 건너뛴다(WP-2619).
+  if (isOwnNotificationEcho(p)) return;
   let b = batchers.get(qc);
   if (!b) {
     b = createInvalidationBatcher(qc);
