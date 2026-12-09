@@ -52,6 +52,7 @@ import {
 } from '@/hooks/queries/useCalendarTags'
 import { useMyIssueDues } from '@/hooks/queries/useMyIssueDues'
 import { useAuth } from '@/hooks/useAuth'
+import { currentRestoreTarget } from '@/hooks/useDialogFocusRestore'
 import { useHistoryParam } from '@/hooks/useHistoryParam'
 import { useHorizontalSwipe } from '@/hooks/useHorizontalSwipe'
 import { useIsMobile } from '@/hooks/useIsMobile'
@@ -214,6 +215,8 @@ export function CalendarPage() {
   const [miniOpen, setMiniOpen] = useState(false)
   // 패널을 닫을 때 포커스를 돌려줄 제목 버튼 — 날짜 선택·Esc 로 패널이 사라져도 포커스가 body 로 빠지지 않게.
   const titleToggleRef = useRef<HTMLButtonElement>(null)
+  // 일정 창을 연 요소(WP-2604) — EventDialog 가 최종 닫힘에서 초점을 돌려줄 대상. openEdit 에서 기억한다.
+  const openerRef = useRef<HTMLElement | null>(null)
   // 새 일정 창은 CalendarCreateEventDialog 가 상태를 갖는다(WP-2544) — 페이지는 핸들만 들고, 열림은 AI 컨텍스트용 스토어로만 알린다.
   // 기존 일정은 URL 이 열림을 정한다.
   const [createHandle, setCreateHandle] = useState<CalendarCreateEventDialogHandle | null>(null)
@@ -445,8 +448,17 @@ export function CalendarPage() {
     createHandle?.open(newStartDefault(start), end)
   }
 
+  // 주소에서 일정이 빠지면(최종 닫힘) 연 요소 기억을 비운다 — 기억은 한 열림 동안만 쓴다. 비워 두지 않으면 삭제 확인·저장 뒤 닫힘이나
+  // 뒤로·앞으로 가기로 같은 일정을 다시 열 때(openEdit 을 거치지 않음) 예전 칩으로 초점이 간다. EventDialog 가 닫히는 순간 값을 이미 잡아 둔다.
+  useEffect(() => {
+    if (eventIdParam == null) openerRef.current = null
+  }, [eventIdParam])
+
   // 기존 일정 열기 — 스냅숏을 남기고 ?eventId 를 push(이미 열린 상태면 replace).
   const openEdit = (e: CalendarEvent) => {
+    // 연 요소(칩)를 기억한다(WP-2604) — 삭제 확인·범위 선택을 거쳐 일정 창이 다시 마운트돼도 최종 닫힘에서 초점을 돌려주려고.
+    // 창이 열려 있거나 삭제 확인 등으로 잠시 숨은 동안(주소에 일정이 있음) 다른 일정으로 바꿀 땐(replace) 처음 연 요소를 그대로 둔다.
+    if (eventIdParam == null) openerRef.current = currentRestoreTarget()
     createHandle?.close()
     setEditing(e)
     eventParam.open(String(e.id))
@@ -510,6 +522,8 @@ export function CalendarPage() {
     if (deepLinkEvent && deepLinkEvent.id === eventIdParam) {
       // 그 일정(마스터 또는 찾은 회차)의 날짜로 이동해 상세를 연다.
       const openEvent = (ev: CalendarEvent) => {
+        // 딥링크로 열면 연 칩이 없다 — 이전에 기억한 요소가 남아 엉뚱한 곳으로 초점이 가지 않게 비운다(WP-2604).
+        openerRef.current = null
         setAnchor(startOfDay(new Date(ev.startsAt)))
         createHandle?.close()
         setEditing(ev)
@@ -926,6 +940,7 @@ export function CalendarPage() {
         onSubmit={submit}
         onDelete={onDelete}
         isPending={update.isPending}
+        restoreFocusTo={openerRef}
       />
       {/* 새 일정 창 — 상태·저장을 따로 갖는다. 열림은 AI 컨텍스트 쪽 스토어로만 알린다(WP-2544) */}
       <CalendarCreateEventDialog ref={setCreateHandle} onOpenChange={creatingStore.set} />
