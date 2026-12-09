@@ -15,6 +15,7 @@ import { describe, expect, test } from 'vitest'
 import { INCOMPLETE_DATE_MESSAGE } from '@/lib/dateInput'
 import { setBadInput } from '@/test/dateInput'
 import { fixClock, renderCalendar } from '@/test/kits/calendar/calendarPageKit'
+import type { CalendarEvent } from '@/types/calendar'
 
 import { calendarEvent, recurringCalendarEvent } from '../../../e2e/factories/calendar.factory'
 
@@ -219,6 +220,194 @@ describe('일정 만들기·수정·삭제', () => {
     await waitFor(() => expect(dialog.contains(document.activeElement)).toBe(true))
     expect(chip).not.toHaveFocus()
     expect(screen.getAllByTestId('calendar-event-1').length).toBeGreaterThan(0)
+  })
+
+  // WP-2606 리뷰 후속 1 — 월 보기 「+N」 팝오버에서 연 일정은 칩이 포털 안이라 칸에 속하지 않고, 일정 창이 열리며 팝오버가 닫히면 칩도 사라진다.
+  // 연 요소를 그 날의 「+N」 단추로 바꿔 기억해 칸으로 폴백할 수 있게 한다.
+  describe('「+N」 팝오버에서 연 일정 (WP-2606 리뷰 후속)', () => {
+    const DAY = '2026-06-12'
+    const dayEvents = [1, 2, 3, 4, 5].map((n) =>
+      calendarEvent({ id: n, title: `일정 ${n}`, startsAt: `2026-06-12T0${n}:00:00Z`, endsAt: `2026-06-12T0${n}:30:00Z` }),
+    )
+    // jsdom 은 칸 높이가 0 이라 측정 전 값(3건)만 칸에 그린다 — 5건이면 4·5번째는 팝오버에만 있다.
+    async function openFromPopover(user: UserEvent) {
+      await user.click(await screen.findByTestId(`calendar-more-${DAY}`))
+      const popover = await screen.findByTestId(`calendar-more-popover-${DAY}`)
+      await user.click(within(popover).getByTestId('calendar-more-event-5'))
+      await screen.findByTestId('calendar-event-dialog')
+    }
+
+    test('팝오버에서 연 일정을 삭제하면 초점이 그 날짜 칸으로 간다', async () => {
+      const { user, requests } = await renderCalendar({ events: dayEvents })
+      await openFromPopover(user)
+      await user.click(screen.getByTestId('calendar-form-delete'))
+      await user.click(await screen.findByTestId('calendar-confirm-delete-confirm'))
+      await waitFor(() => expect(requests.deletes).toHaveLength(1))
+      await waitFor(() => expect(screen.queryByTestId('calendar-event-dialog')).not.toBeInTheDocument())
+
+      await waitFor(() => expect(screen.getByTestId(`calendar-cell-${DAY}`)).toHaveFocus())
+    })
+
+    test('팝오버에서 연 일정을 Esc 로 닫으면 초점이 그 날의 「+N」 단추로 간다', async () => {
+      const { user } = await renderCalendar({ events: dayEvents })
+      await openFromPopover(user)
+      await user.keyboard('{Escape}')
+      await waitFor(() => expect(screen.queryByTestId('calendar-event-dialog')).not.toBeInTheDocument())
+
+      await waitFor(() => expect(screen.getByTestId(`calendar-more-${DAY}`)).toHaveFocus())
+    })
+  })
+
+  // WP-2606 리뷰 후속 2 — 「이후 모든 일정」은 서버가 일정을 새 id 로 쪼개 칩의 키가 바뀐다. 옛 칩이 아니라 같은 일정의 새 칩으로 돌려준다.
+  test('반복 범위 「이후 모든 일정」 저장으로 일정 id 가 바뀌면 초점이 새 회차 칩으로 간다 (WP-2606 리뷰 후속)', async () => {
+    const NEW_ID = 77
+    let seen: { events: CalendarEvent[] } | null = null
+    const { user, state } = await renderCalendar(
+      { events: recurringCalendarEvent(MASTER_ID, OCC_DATES) },
+      {
+        handlers: [
+          http.patch('/api/v1/calendar/events/:id', () => {
+            // 서버가 이후 회차를 새 마스터로 쪼갠 것처럼 id 만 바꿔 돌려준다.
+            seen!.events = seen!.events.map((e) => ({ ...e, id: NEW_ID, masterEventId: NEW_ID }))
+            return HttpResponse.json(seen!.events[0])
+          }),
+        ],
+      },
+    )
+    seen = state
+    await openEvent(user, occTestId(OCC_DATES[0]))
+    const title = screen.getByTestId('calendar-form-title')
+    await user.clear(title)
+    await user.paste('쪼갠 회차')
+    await user.click(screen.getByTestId('calendar-form-submit'))
+    await user.click(await screen.findByTestId('calendar-recurrence-scope-following'))
+    await waitFor(() => expect(screen.queryByTestId('calendar-event-dialog')).not.toBeInTheDocument())
+
+    await waitFor(async () =>
+      expect((await screen.findAllByTestId(`calendar-event-${NEW_ID}-${OCC_DATES[0]}`))[0]).toHaveFocus(),
+    )
+  })
+
+  // WP-2606 수정 요청(#2501) 1 — 목록 보기는 모든 회차가 한 루트 안에 있다. 같은 일정 칩을 목록 루트 전체에서 찾으면 연 회차가 아니라 화면 밖 첫 회차로 초점이 간다.
+  test('목록 보기에서 「이후 모든 일정」 저장으로 id 가 바뀌어도 초점이 다른 회차 칩으로 가지 않고 목록으로 간다 (WP-2606 수정 요청)', async () => {
+    const NEW_ID = 77
+    const LIST_OCC = ['2026-06-15T01:00:00Z', '2026-06-22T01:00:00Z', '2026-06-29T01:00:00Z']
+    let seen: { events: CalendarEvent[] } | null = null
+    const { user, state } = await renderCalendar(
+      { events: recurringCalendarEvent(MASTER_ID, LIST_OCC) },
+      {
+        handlers: [
+          http.patch('/api/v1/calendar/events/:id', () => {
+            seen!.events = seen!.events.map((e) => ({ ...e, id: NEW_ID, masterEventId: NEW_ID }))
+            return HttpResponse.json(seen!.events[0])
+          }),
+        ],
+      },
+    )
+    seen = state
+    await user.click(screen.getByTestId('calendar-view-agenda-btn'))
+    const agenda = await screen.findByTestId('calendar-view-agenda')
+    // 세 번째 회차를 연다 — 저장 뒤 같은 id 의 칩은 첫 회차(화면 밖일 수 있는 다른 회차)가 먼저 나온다.
+    await user.click(await within(agenda).findByTestId(occTestId(LIST_OCC[2])))
+    await screen.findByTestId('calendar-event-dialog')
+    const title = screen.getByTestId('calendar-form-title')
+    await user.clear(title)
+    await user.paste('쪼갠 회차')
+    await user.click(screen.getByTestId('calendar-form-submit'))
+    await user.click(await screen.findByTestId('calendar-recurrence-scope-following'))
+    await waitFor(() => expect(screen.queryByTestId('calendar-event-dialog')).not.toBeInTheDocument())
+    await waitFor(() => expect(within(agenda).getAllByTestId(`calendar-event-${NEW_ID}-${LIST_OCC[0]}`).length).toBeGreaterThan(0))
+
+    await waitFor(() => expect(agenda).toHaveFocus())
+    expect(within(agenda).getAllByTestId(`calendar-event-${NEW_ID}-${LIST_OCC[0]}`)[0]).not.toHaveFocus()
+  })
+
+  // WP-2606 수정 요청(#2501) — 반복 일정을 「전체 일정」으로 시각을 옮겨 저장하면 모든 회차의 칩 키(회차 시각)가 바뀐다. 재조회가 늦게 오는 동안 옛 행이 먼저 초점을 받고,
+  // 그 행이 사라질 때 초점이 body 로 떨어지면 안 된다 — 목록으로 돌려준다. (실제 Chromium 에서는 재조회 사이에 도는 복원이 「초점이 이미 있다」며 기억을 비워 body 로 떨어졌고
+  // 라이브로 확인했다. jsdom 은 그 사이 재그리기가 일어나지 않아 이 테스트는 끝 상태만 지킨다.)
+  test('목록 보기에서 「전체 일정」으로 회차 시각이 바뀌어 연 행이 사라져도 초점이 body 로 떨어지지 않고 목록으로 간다 (WP-2606 수정 요청)', async () => {
+    const LIST_OCC = ['2026-06-15T01:00:00Z', '2026-06-22T01:00:00Z', '2026-06-29T01:00:00Z']
+    let seen: { events: CalendarEvent[] } | null = null
+    let patched = false
+    const { user, state } = await renderCalendar(
+      { events: recurringCalendarEvent(MASTER_ID, LIST_OCC) },
+      {
+        handlers: [
+          http.patch('/api/v1/calendar/events/:id', () => {
+            // 서버가 모든 회차를 한 시간 뒤로 옮긴 것처럼 회차 시각(칩 키)만 바꿔 돌려준다 — id 는 그대로.
+            patched = true
+            seen!.events = seen!.events.map((e) => ({ ...e, occurrenceDate: e.occurrenceDate?.replace('T01:', 'T02:') ?? null }))
+            return HttpResponse.json(seen!.events[0])
+          }),
+          // 저장 뒤 재조회가 늦게 온다 — 그동안 옛 행이 DOM 에 남아 먼저 초점을 받는다.
+          http.get('/api/v1/calendar/events', async () => {
+            if (patched) await new Promise((r) => setTimeout(r, 600))
+            return HttpResponse.json(seen!.events)
+          }),
+        ],
+      },
+    )
+    seen = state
+    await user.click(screen.getByTestId('calendar-view-agenda-btn'))
+    const agenda = await screen.findByTestId('calendar-view-agenda')
+    await user.click(await within(agenda).findByTestId(occTestId(LIST_OCC[2])))
+    await screen.findByTestId('calendar-event-dialog')
+    const title = screen.getByTestId('calendar-form-title')
+    await user.clear(title)
+    await user.paste('시각 바뀐 회차')
+    await user.click(screen.getByTestId('calendar-form-submit'))
+    await user.click(await screen.findByTestId('calendar-recurrence-scope-all'))
+    await waitFor(() => expect(screen.queryByTestId('calendar-event-dialog')).not.toBeInTheDocument())
+    // 옛 행(회차 시각 01:)이 사라지고 새 행(02:)이 그려질 때까지 기다린다.
+    await waitFor(() => expect(within(agenda).queryByTestId(occTestId(LIST_OCC[2]))).not.toBeInTheDocument(), { timeout: 5000 })
+
+    await waitFor(() => expect(agenda).toHaveFocus())
+  })
+
+  // WP-2606 수정 요청(#2501) 2 — 「+N」 단추가 없어(그 사이 일정이 줄어 사라짐) 연 요소가 날짜 칸 자신으로 폴백하면, 칸 찾기가 칸의 부모에서 시작해 그 칸이 빠졌다.
+  test('「+N」 단추가 없어 날짜 칸으로 폴백한 일정을 삭제해도 초점이 body 가 아니라 그 날짜 칸으로 간다 (WP-2606 수정 요청)', async () => {
+    const DAY = '2026-06-12'
+    const dayEvents = [1, 2, 3, 4, 5].map((n) =>
+      calendarEvent({ id: n, title: `일정 ${n}`, startsAt: `2026-06-12T0${n}:00:00Z`, endsAt: `2026-06-12T0${n}:30:00Z` }),
+    )
+    const { user, requests } = await renderCalendar({ events: dayEvents })
+    await user.click(await screen.findByTestId(`calendar-more-${DAY}`))
+    const popover = await screen.findByTestId(`calendar-more-popover-${DAY}`)
+    // 팝오버가 열린 동안 「+N」 단추가 사라진 상황을 흉내 낸다 — 날짜로 찾는 표지만 지운다.
+    screen.getByTestId(`calendar-more-${DAY}`).removeAttribute('data-more-trigger')
+    await user.click(within(popover).getByTestId('calendar-more-event-5'))
+    await screen.findByTestId('calendar-event-dialog')
+    await user.click(screen.getByTestId('calendar-form-delete'))
+    await user.click(await screen.findByTestId('calendar-confirm-delete-confirm'))
+    await waitFor(() => expect(requests.deletes).toHaveLength(1))
+    await waitFor(() => expect(screen.queryByTestId('calendar-event-dialog')).not.toBeInTheDocument())
+
+    await waitFor(() => expect(screen.getByTestId(`calendar-cell-${DAY}`)).toHaveFocus())
+  })
+
+  // WP-2606 리뷰 후속 4 — 삭제는 연 칩이 곧 사라지므로 칩에 먼저 초점을 주지 않고 바로 칸으로 보낸다.
+  test('삭제 성공 뒤 초점은 사라질 칩을 거치지 않고 바로 날짜 칸으로 간다 (WP-2606 리뷰 후속)', async () => {
+    const { user, requests } = await renderCalendar({ events: [calendarEvent({ id: 1 })] })
+    const chip = (await screen.findAllByTestId('calendar-event-1'))[0]
+    await user.click(chip)
+    await screen.findByTestId('calendar-event-dialog')
+    await user.click(screen.getByTestId('calendar-form-delete'))
+    const confirm = await screen.findByTestId('calendar-confirm-delete-confirm')
+
+    const focused: EventTarget[] = []
+    const onFocusIn = (e: Event) => focused.push(e.target as EventTarget)
+    document.addEventListener('focusin', onFocusIn)
+    try {
+      await user.click(confirm)
+      await waitFor(() => expect(requests.deletes).toHaveLength(1))
+      await waitFor(() => expect(screen.queryByTestId('calendar-event-1')).not.toBeInTheDocument())
+      await waitFor(() => expect(screen.queryByTestId('calendar-event-dialog')).not.toBeInTheDocument())
+    } finally {
+      document.removeEventListener('focusin', onFocusIn)
+    }
+
+    expect(focused).not.toContain(chip)
+    expect(chip.closest('[role="gridcell"]') ?? screen.getByTestId('calendar-cell-2026-06-10')).toHaveFocus()
   })
 
   // 수정 요청(#2490) — 취소로 돌아온 창에서 「삭제」를 다시 누르면 창이 또 숨는데, 그때 늦게 도는 닫힘 초점 보정이 떠 있는 확인창에서 초점을 빼면 안 된다.

@@ -96,6 +96,37 @@ import type {
   IssueDueMarker,
 } from '@/types/calendar'
 
+/**
+ * 「+N」 팝오버 안 칩으로 일정 창을 열었으면 그 날의 「+N」 단추를 연 요소로 삼는다(WP-2606 리뷰 후속).
+ * 팝오버는 포털이라 일정 창이 열리며 닫히면 칩이 DOM 에서 사라지고 칸(gridcell)에도 속하지 않아 초점이 갈 곳이 없다 — 단추는 칸 안에 있다.
+ */
+function openerOutsidePopover(el: HTMLElement | null): HTMLElement | null {
+  const day = el?.closest<HTMLElement>('[data-more-popover]')?.dataset.morePopover
+  if (day == null) return el
+  // 단추가 없으면(그 사이 일정이 줄어 「+N」 이 사라짐) 그 날짜 칸으로 — 칩은 포털 안이라 곧 사라지고 칸에도 속하지 않는다.
+  return (
+    document.querySelector<HTMLElement>(`[data-more-trigger="${day}"]`) ??
+    document.querySelector<HTMLElement>(`[role="gridcell"][data-move-day="${day}"]`) ??
+    el
+  )
+}
+
+/**
+ * 저장으로 칩이 다시 그려져 바뀐 경우(「이후 모든 일정」은 일정 id 가 새로 생긴다) 연 칸 안에서 같은 일정의 칩을 찾는다.
+ * 칸 밖(날짜를 옮긴 경우)의 같은 일정 칩은 다른 회차일 수 있어 고르지 않고 칸으로 폴백한다. 칩 test id 는 일정 id 로 시작하고 반복 회차는 뒤에 날짜가 붙는다.
+ * 목록 루트(data-opener-area="list" — 날짜 구분 없이 모든 회차가 든다)는 찾는 범위에서 뺀다 — 넣으면 화면 밖 다른 회차(예: 첫 회차)로 초점이 간다.
+ * 목록 루트는 칩이 사라졌을 때의 초점 폴백(OPENER_AREA_SELECTOR)으로만 쓴다.
+ */
+function findSameEventChip(eventId: number | null, areas: HTMLElement[]): HTMLElement | null {
+  if (eventId == null) return null
+  const scopes = areas.filter((a) => a.isConnected && a.dataset.openerArea !== 'list')
+  if (scopes.length === 0) return null
+  const chips = Array.from(
+    document.querySelectorAll<HTMLElement>(`[data-testid="calendar-event-${eventId}"], [data-testid^="calendar-event-${eventId}-"]`),
+  )
+  return chips.find((c) => scopes.some((a) => a.contains(c))) ?? null
+}
+
 /** 일정 칩이 든 칸 — 월 보기 날짜 칸(gridcell)·주간 보기 날짜 열(data-move-day)·목록(데스크톱 목록 루트·모바일 날짜 묶음의 data-opener-area). 칩이 사라져도 초점을 받을 자리(WP-2606). */
 const OPENER_AREA_SELECTOR = '[role="gridcell"], [data-move-day], [data-opener-area]'
 
@@ -223,8 +254,10 @@ export function CalendarPage() {
   // 일정 창을 연 요소(WP-2604) — EventDialog 가 최종 닫힘에서 초점을 돌려줄 대상. openEdit 에서 기억한다.
   const openerRef = useRef<HTMLElement | null>(null)
   // 두 번째 단계(범위 선택·삭제 확인)가 성공해 일정 창이 닫힌 뒤 초점을 돌려줄 대상 — 성공 순간 연 칩과 그 칩을 품은 칸들(안쪽부터)을 옮겨 담고, 돌려줬거나 사용자가 옮겼으면 비운다.
-  const pendingRestore = useRef<{ el: HTMLElement | null; areas: HTMLElement[] } | null>(null)
-  // pendingRestore 를 거두는 함수(타이머·사용자 클릭 감시 해제 포함) — 새 성공·페이지 이탈 때 부른다.
+  // eventId: 저장으로 바뀐 일정의 id(삭제면 없음) — 「이후 모든 일정」처럼 id·회차가 바뀌어 연 칩이 사라져도 새 칩을 다시 찾는다.
+  // given: 우리가 초점을 준 요소 — 목록이 갱신되며 그 요소가 사라질 때까지 지켜보기 위해 기억한다.
+  const pendingRestore = useRef<{ el: HTMLElement | null; areas: HTMLElement[]; eventId: number | null; given: HTMLElement | null } | null>(null)
+  // pendingRestore 를 거두는 함수(사용자 입력 감시 해제 포함) — 새 성공·페이지 이탈 때 부른다.
   const forgetPending = useRef<(() => void) | null>(null)
   // 새 일정 창은 CalendarCreateEventDialog 가 상태를 갖는다(WP-2544) — 페이지는 핸들만 들고, 열림은 AI 컨텍스트용 스토어로만 알린다.
   // 기존 일정은 URL 이 열림을 정한다.
@@ -470,8 +503,9 @@ export function CalendarPage() {
     // 창이 열려 있거나 삭제 확인 등으로 잠시 숨은 동안 다른 일정으로 바꿀 땐(replace) 처음 연 요소를 그대로 둔다.
     // 딥링크 일정을 불러오는 중처럼 주소만 있고 창이 아직 안 열렸을 땐(dialogOpen 거짓·숨김 아님) 눌린 칩을 기억한다.
     if (!dialogOpen && suspendedId == null) {
-      openerRef.current = currentRestoreTarget()
+      openerRef.current = openerOutsidePopover(currentRestoreTarget())
       pendingRestore.current = null
+      forgetPending.current?.()
     }
     createHandle?.close()
     setEditing(e)
@@ -485,25 +519,29 @@ export function CalendarPage() {
 
   // 두 번째 단계 성공 뒤 초점 복귀(WP-2606) — 성공하면 일정 창은 이미 숨은 채라 닫힘 초점 복원(EventDialog)이 다시 돌지 않고,
   // 확인창·범위 선택창은 성공 전에 이미 닫혀 자기 복원 대상도 없어 초점이 body 로 떨어졌다. 그래서 페이지가 직접 돌려준다.
-  // 연 칩이 아직 있으면 칩으로, 삭제로 사라졌으면 그 칩이 있던 칸으로 — 키보드 사용자가 자리를 잃지 않게.
+  // 연 칩이 아직 있으면 칩으로, 칩이 다시 그려져 바뀌었으면 같은 일정의 새 칩으로, 사라졌으면(삭제 포함) 그 칩이 있던 칸으로 — 키보드 사용자가 자리를 잃지 않게.
   // 초점이 이미 어딘가(사용자가 옮긴 곳)에 있으면 빼앗지 않고 비운다. 목록이 다시 그려지는 동안 칩이 아직 없을 수 있어 목록이 바뀔 때마다 다시 시도한다.
-  // 성공 직후(immediate)에는 칩에 초점을 줘도 비우지 않는다 — 삭제된 칩은 목록이 갱신되며 사라지고 그때 초점이 다시 빠지므로, 그 뒤 칸으로 옮기려고.
+  // 초점을 줘도 기억을 비우지 않는다(given) — 칩은 목록이 갱신되며 바뀌거나 사라지고(모바일 날짜 묶음도 사라질 수 있다) 그때 초점이 다시 빠지므로, 그 뒤 다음 자리로 옮기려고.
   const restorePending = (immediate = false) => {
     const pending = pendingRestore.current
     if (!pending) return
     if (!focusLostOrDetached()) {
-      // 초점이 이미 있다 — 방금 우리가 준 칩이면 목록이 갱신될 때까지 지켜보고, 아니면(사용자가 옮김·칩이 남음) 빼앗지 않고 끝낸다.
-      if (!immediate) pendingRestore.current = null
+      // 초점이 이미 있다 — 방금 우리가 준 곳이면 목록이 갱신돼 그 요소가 사라질 때까지 지켜보고(회차 시각이 바뀌는 수정은 목록이 늦게 와 옛 칩이 먼저 초점을 받는다),
+      // 아니면(사용자가 옮김·칩이 남음) 빼앗지 않고 끝낸다. 지켜보는 동안에도 사용자 입력이 오면 forget 이 거둔다.
+      // 성공 직후(immediate)에는 아직 일정 창·팝오버가 초점을 쥐고 있을 수 있어 비우지 않는다 — 그 뒤 초점이 빠지면 그때 돌려준다.
+      if (!immediate && document.activeElement !== pending.given) pendingRestore.current = null
       return
     }
-    // 칩 → 칸 → 바깥 칸 순으로 아직 DOM 에 남은 첫 곳(모바일 목록은 그날 마지막 일정을 지우면 날짜 묶음도 사라져 목록 루트까지 올라간다).
+    // 칩 → 같은 일정의 새 칩 → 칸 → 바깥 칸 순으로 아직 DOM 에 남은 첫 곳(모바일 목록은 그날 마지막 일정을 지우면 날짜 묶음도 사라져 목록 루트까지 올라간다).
+    const chip = pending.el?.isConnected ? pending.el : findSameEventChip(pending.eventId, pending.areas)
     const area = pending.areas.find((a) => a.isConnected)
-    if (pending.el?.isConnected) {
-      pending.el.focus({ preventScroll: true })
+    if (chip) {
+      chip.focus({ preventScroll: true })
+      pending.given = chip
     } else if (area) {
       // 칸·목록처럼 탭 순서에 없는 컨테이너는 그 순간만 tabindex 를 달아 받는다.
       focusRow(area)
-      if (document.activeElement === area) pendingRestore.current = null
+      if (document.activeElement === area) pending.given = area
     }
   }
   useEffect(() => () => forgetPending.current?.(), [])
@@ -641,39 +679,45 @@ export function CalendarPage() {
     setConfirmDeleteOpen(true)
   }
 
+  // 2단계 성공 뒤 처리 — 일정 상세를 일반 닫기 규칙으로 닫고 초점을 돌려줄 자리를 기억한다(WP-2606).
+  // deleted: 삭제 성공이면 연 칩은 곧 사라지므로 칩에 먼저 초점을 주지 않고 바로 칸으로 보낸다. eventId: 저장 성공이면 저장된 일정 id.
+  const afterSecondStepSuccess = (deleted: boolean, eventId: number | null) => {
+    // 연 칩을 품은 칸들은 성공 순간에 구한다 — 이때 칩은 아직 DOM 에 있다(목록 무효화를 기다리지 않는다). 딥링크로 연 일정은 연 칩이 없어 칸도 없다.
+    const opener = openerRef.current
+    const areas: HTMLElement[] = []
+    // 연 요소 자신이 칸일 수 있다(「+N」 단추가 없어 날짜 칸으로 폴백한 경우) — parentElement 가 아니라 자신부터 걷는다.
+    for (let a = opener?.closest<HTMLElement>(OPENER_AREA_SELECTOR); a; a = a.parentElement?.closest<HTMLElement>(OPENER_AREA_SELECTOR)) {
+      areas.push(a)
+    }
+    const pending = { el: deleted ? null : opener, areas, eventId, given: null as HTMLElement | null }
+    pendingRestore.current = pending
+    closeDialog()
+    restorePending(true)
+    // 사용자가 다른 곳을 누르거나 키를 누르면 기억을 비운다 — 뒤늦게 초점을 빼앗지 않게. 시간으로는 비우지 않는다: 목록 갱신이 얼마나
+    // 걸릴지 몰라 타이머가 먼저 비우면 갱신 뒤 초점이 body 로 남는다(복원했거나 사용자가 옮길 때까지 유지).
+    // 앞 성공의 대기가 남았으면 먼저 거두고, 페이지를 떠날 때도 거둔다(위 효과).
+    forgetPending.current?.()
+    const forget = () => {
+      document.removeEventListener('pointerdown', forget, true)
+      document.removeEventListener('keydown', forget, true)
+      if (pendingRestore.current === pending) pendingRestore.current = null
+      if (forgetPending.current === forget) forgetPending.current = null
+    }
+    document.addEventListener('pointerdown', forget, true)
+    document.addEventListener('keydown', forget, true)
+    forgetPending.current = forget
+  }
   // 2단계 결과 — 성공이면 일반 닫기 규칙으로 일정 상세를 닫고, 실패면 EventDialog 로 돌아간다.
-  const secondStepCallbacks = {
-    onSuccess: () => {
-      // 연 칩을 품은 칸들은 성공 순간에 구한다 — 이때 칩은 아직 DOM 에 있다(목록 무효화를 기다리지 않는다). 딥링크로 연 일정은 연 칩이 없어 칸도 없다.
-      const el = openerRef.current
-      const areas: HTMLElement[] = []
-      for (let a = el?.parentElement?.closest<HTMLElement>(OPENER_AREA_SELECTOR); a; a = a.parentElement?.closest<HTMLElement>(OPENER_AREA_SELECTOR)) {
-        areas.push(a)
-      }
-      const pending = { el, areas }
-      pendingRestore.current = pending
-      closeDialog()
-      restorePending(true)
-      // 사용자가 다른 곳을 누르거나, 목록이 더 바뀌지 않은 채 시간이 지나면 기억을 비운다 — 뒤늦게 초점을 빼앗지 않게.
-      // 앞 성공의 대기가 남았으면 먼저 거두고, 페이지를 떠날 때도 거둔다(아래 효과).
-      forgetPending.current?.()
-      const timer = setTimeout(() => forget(), 10000)
-      const forget = () => {
-        clearTimeout(timer)
-        document.removeEventListener('pointerdown', forget, true)
-        if (pendingRestore.current === pending) pendingRestore.current = null
-        if (forgetPending.current === forget) forgetPending.current = null
-      }
-      document.addEventListener('pointerdown', forget, true)
-      forgetPending.current = forget
-    },
+  const deleteCallbacks = {
+    onSuccess: () => afterSecondStepSuccess(true, null),
     onError: () => {
       setSuspendedId(null)
     },
   }
+
   // 범위 선택 뒤 수정 — 충돌(다른 사람이 먼저 고침)이면 옛 내용으로 돌아가지 않고 닫는다(WP-1920).
   const updateScopeCallbacks = {
-    ...secondStepCallbacks,
+    onSuccess: (updated: CalendarEvent | undefined) => afterSecondStepSuccess(false, updated?.id ?? null),
     onError: (e: unknown) => {
       if (!closeOnConflict(e)) {
         setSuspendedId(null)
@@ -686,7 +730,7 @@ export function CalendarPage() {
     e.preventDefault()
     if (!editing) return
     setConfirmDeleteOpen(false)
-    remove.mutate({ id: editing.id }, secondStepCallbacks)
+    remove.mutate({ id: editing.id }, deleteCallbacks)
   }
 
   // 삭제 확인 닫힘(취소·ESC·바깥) — EventDialog 로 돌아간다.
@@ -705,7 +749,7 @@ export function CalendarPage() {
         updateScopeCallbacks,
       )
     } else if (scopeMode === 'delete') {
-      remove.mutate({ id, scope, occurrenceDate }, secondStepCallbacks)
+      remove.mutate({ id, scope, occurrenceDate }, deleteCallbacks)
     }
     setScopeMode(null)
     setPendingBody(null)

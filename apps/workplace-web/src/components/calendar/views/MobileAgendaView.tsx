@@ -141,7 +141,7 @@ export function MobileAgendaView({ agenda, now, onSelectEvent, onSelectIssue }: 
     <div
       ref={setScrollEl}
       data-testid="calendar-view-agenda"
-      data-opener-area
+      data-opener-area="list"
       className="min-h-0 flex-1 overflow-y-auto overscroll-contain"
     >
       {isLoading ? (
