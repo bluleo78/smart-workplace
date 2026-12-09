@@ -3,7 +3,7 @@ import { Bell } from 'lucide-react'
 import { useInboxPanel } from '@/components/layout/InboxContext'
 import { Skeleton } from '@/components/ui/skeleton'
 import { useMarkAllNotificationsRead } from '@/hooks/queries/useMarkAllNotificationsRead'
-import { useMarkNotificationRead } from '@/hooks/queries/useMarkNotificationRead'
+import { useMarkNotificationsRead } from '@/hooks/queries/useMarkNotificationRead'
 import { flattenNotificationPages, useNotifications } from '@/hooks/queries/useNotifications'
 import { HIT_AREA_Y_COARSE } from '@/lib/hitArea'
 import { groupNotifications } from '@/lib/notifGrouping'
@@ -29,7 +29,7 @@ export default function NotificationsBody({
   // 대시보드 위젯은 항상 표시되므로 enabled=true 로 최근 알림을 가져온다.
   // 프리뷰 모드(previewData 지정)에서는 훅을 비활성화(enabled=false)해 실제 API 호출을 막는다.
   const list = useNotifications(!previewData)
-  const markRead = useMarkNotificationRead()
+  const markRead = useMarkNotificationsRead()
   const markAll = useMarkAllNotificationsRead()
   const { openInbox } = useInboxPanel()
   // 위젯은 요약이므로 첫 페이지(최근 20건)만 사용 — 무한스크롤은 InboxPanel 담당(#610).
@@ -55,8 +55,8 @@ export default function NotificationsBody({
   const updatesHidden = updatesAll.length - updates.length
   const hasUnread = mine.length > 0 || updatesAll.length > 0
 
-  // 그룹의 미읽음 id 들을 read 처리(낙관적 — 훅이 invalidate 후 재조회).
-  const ack = (ids: number[]) => ids.forEach((id) => markRead.mutate(id))
+  // 그룹의 미읽음 id 들을 한 번에 read 처리 — 훅이 모두 끝난 뒤 한 번만 무효화해 재조회한다(WP-2619 리뷰 후속: id 마다 부르면 N번 조회).
+  const ack = (ids: number[]) => markRead.mutate(ids)
 
   // 정직한 빈 상태: 미읽음이 전혀 없을 때만 축하형. 다음 행동은 알림 설정(WP-1853).
   // 다 읽음 = 긍정 빈 상태라 아이콘을 primary 로 둔다(06 §B 예외).

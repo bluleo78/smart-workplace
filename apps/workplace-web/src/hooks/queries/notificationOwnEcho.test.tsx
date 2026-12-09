@@ -14,7 +14,7 @@ import { server } from '@/test/msw/server'
 import { handleResourceEvent } from '../useResourceStream'
 import { useArchiveReadNotifications } from './useArchiveReadNotifications'
 import { useMarkAllNotificationsRead } from './useMarkAllNotificationsRead'
-import { useMarkNotificationRead } from './useMarkNotificationRead'
+import { useMarkNotificationRead, useMarkNotificationsRead } from './useMarkNotificationRead'
 import { useNotifications } from './useNotifications'
 import { useUnarchiveNotification } from './useUnarchiveNotification'
 import { useUnreadCount } from './useUnreadCount'
@@ -60,6 +60,7 @@ async function setup(n: { count: number; list: number }) {
       unread: useUnreadCount(),
       list: useNotifications(true),
       read: useMarkNotificationRead(),
+      readMany: useMarkNotificationsRead(),
       readAll: useMarkAllNotificationsRead(),
       archive: useArchiveReadNotifications(),
       unarchive: useUnarchiveNotification(),
@@ -207,6 +208,113 @@ describe('알림 읽음·보관 반향 중복 조회 거르기 (WP-2619)', () =>
     const real = Date.now()
     vi.spyOn(Date, 'now').mockReturnValue(real + 4000)
     echo(qc, [12])
+    await waitFor(() => expect(n).toEqual({ count: 2, list: 2 }))
+  })
+
+  // WP-2619 리뷰 후속 1: 서버가 바뀐 것 없음(changed 0·restoredIds [])이라 답하면 반향이 오지 않는다 — 등록을 바로 지워
+  // 유예(3초) 동안 다른 탭의 같은 모양 변경을 삼키지 않는다.
+  it('읽음 응답이 changed 0 이면 끝난 직후 같은 id 반향(다른 탭 변경)을 다시 받는다', async () => {
+    const n = mockNotifications()
+    server.use(http.post('/api/v1/notifications/:id/read', () => HttpResponse.json({ changed: 0 })))
+    const { qc, result } = await setup(n)
+    result.current.read.mutate(12)
+    await waitFor(() => expect(result.current.read.isSuccess).toBe(true))
+    await waitFor(() => expect(n).toEqual({ count: 1, list: 1 }))
+    echo(qc, [12])
+    await waitFor(() => expect(n).toEqual({ count: 2, list: 2 }))
+  })
+
+  it('읽음 응답이 changed 1 이면 같은 id 반향은 여전히 거른다', async () => {
+    const n = mockNotifications()
+    server.use(http.post('/api/v1/notifications/:id/read', () => HttpResponse.json({ changed: 1 })))
+    const { qc, result } = await setup(n)
+    result.current.read.mutate(12)
+    await waitFor(() => expect(result.current.read.isSuccess).toBe(true))
+    await waitFor(() => expect(n).toEqual({ count: 1, list: 1 }))
+    echo(qc, [12])
+    await wait(BATCH_WAIT_MS)
+    expect(n).toEqual({ count: 1, list: 1 })
+  })
+
+  it('모두 읽음 응답이 changed 0 이면 끝난 직후 ids 빈 반향(다른 탭의 모두 읽음)을 다시 받는다', async () => {
+    const n = mockNotifications()
+    server.use(http.post('/api/v1/notifications/read-all', () => HttpResponse.json({ changed: 0 })))
+    const { qc, result } = await setup(n)
+    result.current.readAll.mutate()
+    await waitFor(() => expect(result.current.readAll.isSuccess).toBe(true))
+    await waitFor(() => expect(n).toEqual({ count: 1, list: 1 }))
+    echo(qc, [])
+    await waitFor(() => expect(n).toEqual({ count: 2, list: 2 }))
+  })
+
+  it('되돌리기 응답이 restoredIds 빈 목록이면 끝난 직후 같은 id 반향을 다시 받는다', async () => {
+    const n = mockNotifications()
+    server.use(http.post('/api/v1/notifications/unarchive', () => HttpResponse.json({ restoredIds: [] })))
+    const { qc, result } = await setup(n)
+    result.current.unarchive.mutate(12)
+    await waitFor(() => expect(result.current.unarchive.isSuccess).toBe(true))
+    await waitFor(() => expect(n).toEqual({ count: 1, list: 1 }))
+    echo(qc, [12])
+    await waitFor(() => expect(n).toEqual({ count: 2, list: 2 }))
+  })
+
+  // WP-2619 리뷰 후속 4: 홈 위젯 묶음 확인은 id 마다 POST 하되 안 읽은 수·목록은 한 번만 다시 받는다.
+  it('묶음 읽음은 id 마다 POST 하고 안 읽은 수·목록은 한 번씩만 받으며, 그 id 들의 반향도 거른다', async () => {
+    const n = mockNotifications()
+    const posted: string[] = []
+    server.use(
+      http.post('/api/v1/notifications/:id/read', ({ params }) => {
+        posted.push(String(params.id))
+        return HttpResponse.json({ changed: 1 })
+      }),
+    )
+    const { qc, result } = await setup(n)
+    result.current.readMany.mutate([1, 2, 3])
+    await waitFor(() => expect(result.current.readMany.isSuccess).toBe(true))
+    await waitFor(() => expect(n).toEqual({ count: 1, list: 1 }))
+    expect(posted.sort()).toEqual(['1', '2', '3'])
+    echo(qc, [1])
+    echo(qc, [2])
+    echo(qc, [3])
+    await wait(BATCH_WAIT_MS)
+    expect(n).toEqual({ count: 1, list: 1 })
+  })
+
+  it('묶음 읽음 중 일부가 실패하면 실패 토스트를 띄우고 한 번 다시 받는다', async () => {
+    const n = mockNotifications()
+    server.use(
+      http.post('/api/v1/notifications/:id/read', ({ params }) =>
+        params.id === '2' ? new HttpResponse(null, { status: 500 }) : HttpResponse.json({ changed: 1 }),
+      ),
+    )
+    const toastError = vi.spyOn(await import('sonner').then((m) => m.toast), 'error')
+    const { result } = await setup(n)
+    result.current.readMany.mutate([1, 2])
+    await waitFor(() => expect(result.current.readMany.isSuccess).toBe(true))
+    await waitFor(() => expect(n).toEqual({ count: 1, list: 1 }))
+    expect(toastError).toHaveBeenCalledWith('읽음 처리하지 못했습니다', { id: 'notification-read-error' })
+  })
+
+  it('묶음 읽음이 모두 실패하면 변경 실패(isError)로 끝나고 한 번 다시 받는다', async () => {
+    const n = mockNotifications(() => new HttpResponse(null, { status: 500 }))
+    const { result } = await setup(n)
+    result.current.readMany.mutate([1, 2])
+    await waitFor(() => expect(result.current.readMany.isError).toBe(true))
+    await waitFor(() => expect(n).toEqual({ count: 1, list: 1 }))
+  })
+
+  it('묶음 읽음에서 4xx 로 실패한 id 는 반향을 기다리지 않는다(다른 탭 변경을 반영)', async () => {
+    const n = mockNotifications()
+    server.use(
+      http.post('/api/v1/notifications/:id/read', ({ params }) =>
+        params.id === '2' ? new HttpResponse(null, { status: 404 }) : HttpResponse.json({ changed: 1 }),
+      ),
+    )
+    const { qc, result } = await setup(n)
+    result.current.readMany.mutate([1, 2])
+    await waitFor(() => expect(result.current.readMany.isSuccess).toBe(true))
+    await waitFor(() => expect(n).toEqual({ count: 1, list: 1 }))
+    echo(qc, [2])
     await waitFor(() => expect(n).toEqual({ count: 2, list: 2 }))
   })
 })

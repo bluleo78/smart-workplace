@@ -3,7 +3,7 @@ import { useCallback, useRef } from 'react'
 import { toast } from 'sonner'
 
 import { notificationsApi } from '../../api/notifications'
-import { beginOwnNotificationChange, endOwnNotificationChange } from '../../lib/notificationOwnChangeEcho'
+import { beginOwnNotificationChange, echoIdsForChanged, endOwnNotificationChange } from '../../lib/notificationOwnChangeEcho'
 import { notificationKeys } from './notificationKeys'
 import { toastNotificationReadError } from './notificationReadError'
 
@@ -39,8 +39,9 @@ export function useMarkAllNotificationsRead() {
       toastNotificationReadError()
     },
     // 성공(무효화 끝)·실패 어느 쪽이든 끝나면 다시 누를 수 있게 푼다.
-    onSettled: (_data, _error, _vars, token) => {
-      if (token !== undefined) endOwnNotificationChange(token)
+    // 서버가 바뀐 것 없음(changed 0)이라 답하면 반향이 오지 않으므로 등록을 바로 지운다(WP-2619 리뷰 후속).
+    onSettled: (changed, _error, _vars, token) => {
+      if (token !== undefined) endOwnNotificationChange(token, echoIdsForChanged(changed))
       inFlight.current = false
     },
   })
