@@ -308,13 +308,27 @@ function Canvas({ yaml, readOnly, onChange, graph, drawer, onDrawerChange, probl
   // 캔버스 안 요소(눌러 연 노드 등)는 적지 않는다 — 그 노드를 서랍에서 지우면 요소가 아직 문서에 있어 focus() 가 성공한 뒤 사라져 초점이 body 로 떨어진다.
   // 캔버스 안에서 연 서랍의 복귀는 닫은 노드·첫 노드 후보가 맡는다.
   const drawerOpener = useRef<HTMLElement | null>(null)
+  // 마지막으로 마우스·터치로 누른 단추류 요소(WP-2610 리뷰 후속) — Safari·macOS Firefox 는 마우스로 누른 단추에 초점을 주지 않아
+  // 서랍이 열린 순간 document.activeElement 가 body 라 연 요소를 못 잡는다. 누른 요소를 따로 기억해 두었다가 그때만 대신 쓴다.
+  const lastPressed = useRef<{ el: HTMLElement; at: number } | null>(null)
+  useEffect(() => {
+    const onPointerDown = (e: PointerEvent) => {
+      const el = e.target instanceof Element ? e.target.closest<HTMLElement>('button, a[href], [role="button"], [tabindex]') : null
+      lastPressed.current = el ? { el, at: Date.now() } : null
+    }
+    document.addEventListener('pointerdown', onPointerDown, true)
+    return () => document.removeEventListener('pointerdown', onPointerDown, true)
+  }, [])
   useEffect(() => {
     const kind = drawer?.kind ?? null
     const was = prevDrawerKind.current
     prevDrawerKind.current = kind
     if (kind !== null && was === null) {
-      const opener = document.activeElement
-      drawerOpener.current = opener instanceof HTMLElement && opener !== document.body && !canvasRef.current?.contains(opener) ? opener : null
+      // 초점이 있는 요소가 우선이고, 없으면(body) 방금(1초 안) 누른 단추를 쓴다.
+      const active = document.activeElement
+      const pressed = lastPressed.current
+      const opener = active instanceof HTMLElement && active !== document.body ? active : pressed && Date.now() - pressed.at < 1000 ? pressed.el : null
+      drawerOpener.current = opener && opener.isConnected && !canvasRef.current?.contains(opener) ? opener : null
     }
     // 닫힘·같은 종류 유지(탭 바꿈·노드 바꿈)면 건드리지 않는다. 노드 서랍 → 개요(빈 캔버스 클릭)는 포커스가 body 로 빠지므로 여기서 잡는다
     if (kind === null || kind === was) return
@@ -341,10 +355,17 @@ function Canvas({ yaml, readOnly, onChange, graph, drawer, onDrawerChange, probl
     // 지금 YAML 에 남은 노드의 요소만 모은다 — 방금 지운 노드의 요소는 스토어 동기가 뒤에 와서 이 시점에 아직 문서에 있고, 그 노드에 초점을 주면 곧 사라져 body 로 떨어진다.
     const nodeEls = Array.from(canvas.querySelectorAll<HTMLElement>('.react-flow__node'))
       .filter((el) => realKeys.has(el.getAttribute('data-id') ?? ''))
-    // 되돌아갈 자리 순서(WP-2610): 닫은 노드 → 서랍을 연 요소(「검사 결과」 배지 등, 캔버스 밖) → 캔버스의 첫 노드.
+    // 되돌아갈 자리 순서(WP-2610): 닫은 노드 → 서랍을 연 요소(「검사 결과」 배지 등, 캔버스 밖) → 캔버스의 (보이는) 첫 노드.
     // 캔버스 루트(.react-flow)는 tabindex 가 없어 focus() 가 실제 브라우저에서 아무 일도 하지 않으므로(초점이 body 로 떨어졌다) 대체 자리로 쓰지 않는다 —
     // 노드(.react-flow__node)가 캔버스의 Tab 정지 지점이다. 초점을 받은 첫 자리에서 멈추므로, 앞 자리가 사라졌거나 못 받으면(문서에서 빠진·비활성 단추 등) 다음 자리를 시도한다.
-    const candidates = [nodeEls.find((el) => el.getAttribute('data-id') === target.node), opener, nodeEls[0]]
+    // 대체 노드는 화면에 보이는 첫 노드를 먼저 쓴다 — React Flow 는 키보드 초점을 받은 화면 밖 노드로 뷰를 옮기므로(autoPanOnNodeFocus)
+    // 서랍을 닫았을 뿐인데 캔버스가 움직이지 않게. 보이는 노드가 없으면 첫 노드.
+    const view = canvas.getBoundingClientRect()
+    const firstVisible = nodeEls.find((el) => {
+      const r = el.getBoundingClientRect()
+      return r.right >= view.left && r.left <= view.right && r.bottom >= view.top && r.top <= view.bottom
+    })
+    const candidates = [nodeEls.find((el) => el.getAttribute('data-id') === target.node), opener, firstVisible ?? nodeEls[0]]
     for (const el of candidates) {
       el?.focus()
       if (el && document.activeElement === el) return
