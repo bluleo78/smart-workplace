@@ -9,8 +9,6 @@ import { fetchMeToday } from '@/api/meOverview'
 import { meOverviewKeys, useMeTodayQuery } from '@/hooks/queries/useMeOverview'
 import { useLocalDateKey } from '@/hooks/useLocalDateKey'
 
-import { localDateKey } from './synthesisDates'
-
 /** 서버 오늘을 기다리는 상한(ms) — 넘기거나 실패하면 그 로컬 날짜 동안 기준일을 로컬로 고정한다(조회 자체는 끝까지 계속된다). */
 export const TODAY_WAIT_MS = 2000
 
@@ -33,7 +31,6 @@ type TodayAnchor = 'server' | 'local'
  */
 export function useSynthesisToday(enabled = true): {
   todayKey: string
-  localNow: Date
   ready: boolean
   serverKey: string | null
   localKey: string
@@ -58,11 +55,11 @@ export function useSynthesisToday(enabled = true): {
     // 자정을 넘겨 키가 바뀌는 동안 앞 날짜의 확정을 그대로 두어 스켈레톤으로 돌아가지 않는다.
     placeholderData: keepPreviousData,
   })
-  const localNow = new Date()
   const ready = !enabled || anchor.isSuccess
   // 자리 데이터(앞 날짜 키의 서버 오늘, WP-2571)는 기준일로 쓰지 않는다 — anchor 도 앞 날짜 확정을 자리 데이터로 들고 있어 함께 걸러야 한다.
   const serverToday = server.isPlaceholderData ? undefined : server.data?.today
   const serverKey = enabled && anchor.data === 'server' && serverToday ? serverToday : null
-  const todayKey = serverKey ?? localDateKey(localNow)
-  return { todayKey, localNow, ready, serverKey, localKey: localDate }
+  // 서버 값이 없을 때의 기준일도 조회 키의 기기 날짜다 — 렌더 시각으로 재면 자정 직후 날짜 확인 전에 마감·일정이 다른 날로 세진다(WP-2574 리뷰 후속).
+  const todayKey = serverKey ?? localDate
+  return { todayKey, ready, serverKey, localKey: localDate }
 }

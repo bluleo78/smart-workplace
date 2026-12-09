@@ -4,6 +4,7 @@ import { Link } from 'react-router-dom'
 
 import { Skeleton } from '@/components/ui/skeleton'
 import { useVisibleCalendarEvents } from '@/hooks/queries/useVisibleCalendarEvents'
+import { useLocalDateKey } from '@/hooks/useLocalDateKey'
 import { onTodayEvents, todayRange } from '@/lib/calendarRange'
 import { showsLoadError } from '@/lib/queryFailure'
 import { cn } from '@/lib/utils'
@@ -30,7 +31,10 @@ export default function CalendarTodayBody({
 }) {
   // WP-1899: 행 설명 id 접두 — 훅 규칙상 early return 전에 둔다.
   const base = useId()
-  const { from, to } = todayRange()
+  // 「오늘」은 기기 날짜 구독(useLocalDateKey) 값 하나로 범위·거르기를 함께 정한다(WP-2574 리뷰 후속) — 요약 위젯과 같은 쿼리 키가 되고,
+  // 자정 직후 날짜 확인(최대 60초) 전에 다시 그려져도 앞 날짜 범위로 받은 일정을 새 날짜로 걸러 0건이 되지 않는다.
+  const localKey = useLocalDateKey()
+  const { from, to } = todayRange(localKey)
   // WP-2199: 캘린더 화면의 표시 설정(끈 캘린더·초대받은 일정)을 따른 일정만 센다.
   const query = useVisibleCalendarEvents(from, to, { enabled: !previewData })
   const { data: queryData, isLoading, refetch } = query
@@ -47,7 +51,7 @@ export default function CalendarTodayBody({
 
   // 서버 조회가 어제 종일 일정(M365 UTC 자정 저장)을 돌려줄 수 있어 오늘 날짜로 다시 거른다(WP-2198).
   // 미리보기(위젯 추가 모달의 고정 일정)는 거르지 않는다 — 서버 결과만 거른다(SynthesisLayer 와 같은 규칙).
-  const events = previewData ?? onTodayEvents(queryData ?? [])
+  const events = previewData ?? onTodayEvents(queryData ?? [], localKey)
   if (events.length === 0)
     return (
       // #653: MyTasksBody 와 동일한 4단 구성(아이콘+제목+설명+CTA)으로 통일.
