@@ -410,3 +410,16 @@ test('타일·접힌 위젯은 본문을 어디에도 그리지 않고, 펼치�
   expect(bodyMounts.myTasks).toBe(1)
   expect(bodyMounts.priority).toBe(0)
 })
+
+// WP-2594 — 모바일 홈에서 편집을 저장·취소로 끝내면 배너 단추가 사라져 초점이 body 로 빠졌다 — 헤더에 돌아온 「홈 편집」 아이콘 단추로 돌려야 한다.
+test.each([
+  ['저장', 'dashboard-edit-save'],
+  ['취소', 'dashboard-edit-cancel'],
+])('모바일 편집을 끝내면(%s) 초점이 헤더의 「홈 편집」 아이콘 단추로 간다(WP-2594)', async (_name, buttonId) => {
+  const dash = dashboard(layout(['my_tasks']))
+  const { user } = await openHome([...widgetData(), ...dash.handler])
+  await user.click(screen.getByTestId('dashboard-edit-toggle'))
+  await screen.findByTestId('dashboard-edit-banner')
+  await user.click(screen.getByTestId(buttonId))
+  await waitFor(() => expect(screen.getByRole('button', { name: '홈 편집' })).toHaveFocus())
+})

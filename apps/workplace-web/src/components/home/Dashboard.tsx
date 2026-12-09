@@ -7,7 +7,7 @@
 // 구성(WP-161): 이 파일은 머리·편집 배너·위젯 추가 모달만 그린다. 편집 초안·액션은 useDashboardEditDraft,
 // 목록 골격(dnd·카드 ref)은 DashboardWidgetList, 카드들은 dashboard/ 아래 각 파일이 맡는다.
 import { Home, Pencil, Plus, Undo2 } from 'lucide-react'
-import { useMemo } from 'react'
+import { useMemo, useRef } from 'react'
 
 import { useRegisterAiScreenContext } from '@/components/ai/screen-context/useAiScreenContext'
 import { Page } from '@/components/layout/Page'
@@ -17,6 +17,7 @@ import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
 import { useDashboardLayout, useIsCollapseSaving } from '@/hooks/queries/useDashboard'
 import { useIsMobile } from '@/hooks/useIsMobile'
+import { useRestoreFocusOnExit } from '@/hooks/useRestoreFocusOnExit'
 import { buildHomeContext } from '@/lib/aiScreenContext/builders/mobileLists'
 import { failedWithoutData } from '@/lib/queryFailure'
 import type { DashboardDevice } from '@/types/dashboard'
@@ -56,6 +57,11 @@ export function Dashboard() {
   // 편집 가능 판정(canEnterEdit·editing)과 조회 실패 시 편집 세션 끝내기는 훅이 한 곳에서 정한다(WP-1850 리뷰 후속).
   const edit = useDashboardEditDraft({ device, savedWidgets: data?.widgets, savedVersion: data?.version, collapseSaving, layoutFailed: loadFailed })
   const { editing, draft } = edit
+
+  // 편집을 저장·취소로 끝내면 초점을 가진 배너 단추가 사라져 초점이 body 로 빠진다 — 헤더에 돌아온 「편집」 단추로 되돌린다(WP-2594).
+  // 데스크톱·모바일 헤더 단추가 한 ref 를 나눠 쓴다(둘 중 하나만 마운트).
+  const editToggleRef = useRef<HTMLButtonElement>(null)
+  useRestoreFocusOnExit(editing, editToggleRef)
 
   // 저장된 레이아웃 → 알려진 위젯만 해석(알 수 없는 타입은 조용히 스킵).
   const savedEntries = useMemo<ResolvedEntry[]>(() => resolveEntries(data?.widgets ?? []), [data])
@@ -97,6 +103,7 @@ export function Dashboard() {
               type="button"
               variant="outline"
               size="sm"
+              ref={editToggleRef}
               data-testid="dashboard-edit-toggle"
               disabled={!edit.canEnterEdit}
               onClick={edit.enterEdit}
@@ -123,6 +130,7 @@ export function Dashboard() {
         mobilePrimaryAction={
           !editing ? (
             <HeaderIconAction
+              ref={editToggleRef}
               label="홈 편집"
               data-testid="dashboard-edit-toggle"
               disabled={!edit.canEnterEdit}

@@ -226,6 +226,73 @@ describe('편집 — 포커스 복원 (E2E 에서 옮김)', () => {
     await waitFor(() => expect(up).toBeDisabled())
     await waitFor(() => expect(card('my_tasks')).toHaveFocus())
   })
+
+  // WP-2594 — 저장·취소로 편집이 끝나면 배너의 단추가 사라져 초점이 body 로 빠졌다 — 헤더에 돌아온 「편집」 단추로 돌려야 이어서 조작할 수 있다.
+  test.each([
+    ['저장', 'dashboard-edit-save'],
+    ['취소', 'dashboard-edit-cancel'],
+  ])('편집을 끝내면(%s) 초점이 헤더의 「편집」 단추로 간다 (WP-2594)', async (_name, buttonId) => {
+    const view = await openEdit(['my_tasks'])
+    await view.user.click(screen.getByTestId(buttonId))
+    await waitFor(() => expect(screen.getByTestId('dashboard-edit-toggle')).toHaveFocus())
+  })
+
+  test('저장이 5xx 로 실패하면 편집 모드가 남는다 — 「편집」 단추가 없어 초점이 옮겨지지 않는다 (WP-2594)', async () => {
+    let puts = 0
+    const view = await renderDashboard(layout(['my_tasks', 'unread_mail']), {
+      handlers: [
+        http.put('/api/v1/me/dashboard', () => {
+          puts += 1
+          return HttpResponse.json({ message: '저장 실패' }, { status: 500 })
+        }),
+      ],
+    })
+    await view.user.click(await screen.findByTestId('dashboard-edit-toggle'))
+    await screen.findByTestId('dashboard-edit-banner')
+    await view.user.click(screen.getByTestId('dashboard-edit-save'))
+    await waitFor(() => expect(puts).toBe(1))
+    await waitFor(() => expect(screen.getByText('저장 실패', { selector: '[data-sonner-toast] *' })).toBeInTheDocument())
+    await waitFor(() => expect(screen.getByTestId('dashboard-edit-save')).toBeEnabled())
+    expect(screen.getByTestId('dashboard-edit-banner')).toBeInTheDocument()
+    expect(screen.queryByTestId('dashboard-edit-toggle')).not.toBeInTheDocument()
+  })
+
+  test('저장 뒤 사용자가 이미 다른 곳으로 초점을 옮겼으면 빼앗지 않는다 (WP-2594)', async () => {
+    let release!: () => void
+    const gate = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    const view = await renderDashboard(layout(['my_tasks', 'unread_mail']), {
+      handlers: [
+        http.put('/api/v1/me/dashboard', async ({ request }) => {
+          const body = await request.json()
+          await gate
+          return HttpResponse.json(body)
+        }),
+      ],
+    })
+    await view.user.click(await screen.findByTestId('dashboard-edit-toggle'))
+    await screen.findByTestId('dashboard-edit-banner')
+    await view.user.click(screen.getByTestId('dashboard-edit-save'))
+    // 응답을 붙잡아 둔 사이 사용자가 편집이 끝나도 남는 다른 요소(화면 밖 단추)로 초점을 옮긴다.
+    // (카드 안 단추는 편집이 끝나면 함께 사라져 초점이 body 로 빠지므로 「빼앗지 않음」을 가릴 수 없다.)
+    const other = document.createElement('button')
+    document.body.appendChild(other)
+    try {
+      act(() => other.focus())
+      expect(other).toHaveFocus()
+      await act(async () => {
+        release()
+      })
+      await waitFor(() => expect(screen.queryByTestId('dashboard-edit-banner')).not.toBeInTheDocument())
+      // 초점이 body 로 빠진 것이 아니므로 「편집」 단추가 가져가지 않고 사용자가 옮긴 곳에 그대로 있어야 한다.
+      expect(other).toHaveFocus()
+      expect(screen.getByTestId('dashboard-edit-toggle')).not.toHaveFocus()
+    } finally {
+      // 단언이 실패해도 다음 테스트로 새지 않게 정리한다.
+      other.remove()
+    }
+  })
 })
 
 // WP-521 — 숨긴 위젯도 상한(12)에 든다. 「위젯 추가」가 말없이 회색이 되지 않게 이유를 안내하고, 하나 지우면 풀린다.
