@@ -368,3 +368,51 @@ test('구성원 목록은 사람만(kind=HUMAN) 요청하고, 모두 사람이�
   expect(screen.queryByRole('columnheader', { name: '구분' })).not.toBeInTheDocument()
   expect(screen.getByRole('columnheader', { name: '상태' })).toBeInTheDocument()
 })
+
+// WP-2613: 검색 결과 인원을 스크린리더에 공지한다(ResultStatus, WP-1943 관례).
+function renderUsersWithTotal(total: () => number, status = 200) {
+  return renderScreen(<UserListPage />, {
+    path: '/settings/users',
+    handlers: [
+      http.get('/api/v1/members', () =>
+        status === 200
+          ? HttpResponse.json(
+              createPageResponse(total() === 0 ? [] : [createMember({ userId: 1, name: '사람1', username: 'p1' })], {
+                totalElements: total(),
+              }),
+            )
+          : new HttpResponse(null, { status }),
+      ),
+    ],
+  })
+}
+
+test('구성원 목록 — 첫 진입에는 공지하지 않고, 검색 결과가 오면 「총 N명」을 공지한다 (WP-2613)', async () => {
+  let total = 9
+  const { user } = renderUsersWithTotal(() => total)
+  await screen.findByTestId('user-list-total')
+  expect(screen.getByTestId('user-list-result-status')).toBeEmptyDOMElement()
+  total = 3
+  await user.click(screen.getByPlaceholderText('이름 또는 아이디로 검색...'))
+  await user.paste('사람')
+  await waitFor(() => expect(screen.getByTestId('user-list-result-status')).toHaveTextContent('총 3명'))
+})
+
+test('구성원 목록 — 검색 결과가 0명이면 「검색 결과가 없습니다.」를 공지한다 (WP-2613)', async () => {
+  let total = 2
+  const { user } = renderUsersWithTotal(() => total)
+  await screen.findByTestId('user-list-total')
+  total = 0
+  await user.click(screen.getByPlaceholderText('이름 또는 아이디로 검색...'))
+  await user.paste('없는사람')
+  await waitFor(() => expect(screen.getByTestId('user-list-result-status')).toHaveTextContent('검색 결과가 없습니다.'))
+})
+
+test('구성원 목록 — 조회가 실패하면 공지하지 않는다 (WP-2613)', async () => {
+  const { user } = renderUsersWithTotal(() => 1, 500)
+  await screen.findByText('데이터를 불러오는데 실패했습니다.')
+  await user.click(screen.getByPlaceholderText('이름 또는 아이디로 검색...'))
+  await user.paste('x')
+  await screen.findByText('데이터를 불러오는데 실패했습니다.')
+  expect(screen.getByTestId('user-list-result-status')).toBeEmptyDOMElement()
+})

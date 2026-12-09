@@ -243,3 +243,60 @@ test('감사 로그 본문 행은 표의 row 이고 칸이 cell 로 드러난다
     expect(within(row).getAllByRole('cell')).toHaveLength(7)
   }
 })
+
+// WP-2613: 검색·필터 결과 건수를 스크린리더에 공지한다(ResultStatus, WP-1943 관례).
+/** 응답 totalElements 를 고정하는 감사 로그 화면 — status 로 조회 실패도 흉내 낸다. */
+function renderAuditWithTotal(total: () => number, status = 200) {
+  return renderScreen(<AuditLogListPage />, {
+    path: '/settings/audit-logs',
+    handlers: [
+      http.get('/api/v1/admin/audit-logs', () =>
+        status === 200
+          ? HttpResponse.json(createPageResponse(total() === 0 ? [] : createAuditLogs(3), { totalElements: total() }))
+          : new HttpResponse(null, { status }),
+      ),
+      http.get('/api/v1/members', () => HttpResponse.json(createPageResponse([]))),
+    ],
+  })
+}
+
+test('감사 로그 — 첫 진입에는 공지하지 않고, 검색 결과가 오면 「총 N건」을 공지한다 (WP-2613)', async () => {
+  let total = 7
+  const { user } = renderAuditWithTotal(() => total)
+  await screen.findByTestId('audit-log-total')
+  expect(screen.getByTestId('audit-log-result-status')).toBeEmptyDOMElement()
+
+  total = 2
+  await user.click(screen.getByPlaceholderText('설명으로 검색...'))
+  await user.paste('로그인')
+  await waitFor(() => expect(screen.getByTestId('audit-log-result-status')).toHaveTextContent('총 2건'))
+})
+
+test('감사 로그 — 검색 결과가 0건이면 「검색 결과가 없습니다.」를 공지한다 (WP-2613)', async () => {
+  let total = 3
+  const { user } = renderAuditWithTotal(() => total)
+  await screen.findByTestId('audit-log-total')
+  total = 0
+  await user.click(screen.getByPlaceholderText('설명으로 검색...'))
+  await user.paste('없는말')
+  await waitFor(() => expect(screen.getByTestId('audit-log-result-status')).toHaveTextContent('검색 결과가 없습니다.'))
+})
+
+test('감사 로그 — 검색어 외 필터(결과)만 바꿔도 조건이 달라져 공지한다 (WP-2613)', async () => {
+  let total = 5
+  const { user } = renderAuditWithTotal(() => total)
+  await screen.findByTestId('audit-log-total')
+  total = 4
+  await user.click(screen.getByLabelText(/^결과 필터/))
+  await user.click(await screen.findByRole('menuitemradio', { name: '실패' }))
+  await waitFor(() => expect(screen.getByTestId('audit-log-result-status')).toHaveTextContent('총 4건'))
+})
+
+test('감사 로그 — 조회가 실패하면 공지하지 않는다 (WP-2613)', async () => {
+  const { user } = renderAuditWithTotal(() => 1, 500)
+  await screen.findByText('데이터를 불러오는데 실패했습니다.')
+  await user.click(screen.getByPlaceholderText('설명으로 검색...'))
+  await user.paste('x')
+  await screen.findByText('데이터를 불러오는데 실패했습니다.')
+  expect(screen.getByTestId('audit-log-result-status')).toBeEmptyDOMElement()
+})
