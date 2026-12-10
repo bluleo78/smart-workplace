@@ -256,7 +256,16 @@ public class WikiPublicMarkdownMasker {
    * 줄 끝(줄바꿈 포함) {@code end}. 닫는 줄이 없어 문서 끝까지 본 블록은 sourceEnd = end = 본문 길이. {@code prefix} 는 소스 각 줄
    * 앞의 컨테이너 접두(목록 들여쓰기·인용 {@code >} — 최상위 블록은 빈 글자)로, 편집기가 보는 소스를 되살릴 때 뗀다(WP-1290).
    */
-  record EmbedFence(int start, int sourceStart, int sourceEnd, int end, String prefix) {}
+  record EmbedFence(int start, int sourceStart, int sourceEnd, int end, String prefix) {
+
+    /**
+     * 닫는 줄 없이 문서 끝까지 본 블록인지({@code openToEnd} 로만 잡힌다) — 닫는 줄이 있으면 소스 끝(닫는 줄 시작)이 블록 끝보다 앞이다. 평문
+     * 추출(WP-2632)은 이런 블록을 HTML 블록 글자로 끼우지 않고 지금처럼 끝까지 지운다.
+     */
+    boolean unclosed() {
+      return sourceEnd == end;
+    }
+  }
 
   /**
    * 본문의 HTML 블록 소스들 — 편집기(HTML 블록 노드)가 보는 글자 그대로(WP-1290 노트 HTML 보안 점검). 펜스 사이 줄마다 컨테이너 접두를 떼고
@@ -269,27 +278,35 @@ public class WikiPublicMarkdownMasker {
       return sources;
     }
     for (EmbedFence fence : htmlEmbedFences(md, false)) {
-      String prefix = fence.prefix();
-      String blankPrefix = prefix.stripTrailing();
-      List<String> out = new ArrayList<>();
-      // 소스 범위는 닫는 줄 시작 앞의 줄바꿈까지라, 그 범위를 줄로 나눈 마지막 빈 조각(닫는 줄 앞 줄바꿈 뒤)은 버린다.
-      List<Line> lines = lines(md.substring(fence.sourceStart(), fence.sourceEnd()));
-      int count = lines.size() - 1;
-      for (int k = 0; k < count; k++) {
-        String line = lines.get(k).text();
-        out.add(
-            line.startsWith(prefix)
-                ? line.substring(prefix.length())
-                : line.equals(blankPrefix) ? "" : line);
-      }
-      sources.add(String.join("\n", out));
+      sources.add(embedSource(md, fence));
     }
     return sources;
   }
 
   /**
+   * 닫힌 HTML 블록 하나의 소스 — 펜스 사이 줄마다 컨테이너 접두를 떼고 {@code \n} 으로 잇는다({@link #htmlEmbedSources} 규칙). 평문
+   * 추출({@link WikiPlainText}, WP-2632)도 이 소스로 블록의 보이는 글자를 뽑는다 — 접두 떼기 규칙을 두 곳에 두지 않게.
+   */
+  static String embedSource(String md, EmbedFence fence) {
+    String prefix = fence.prefix();
+    String blankPrefix = prefix.stripTrailing();
+    List<String> out = new ArrayList<>();
+    // 소스 범위는 닫는 줄 시작 앞의 줄바꿈까지라, 그 범위를 줄로 나눈 마지막 빈 조각(닫는 줄 앞 줄바꿈 뒤)은 버린다.
+    List<Line> lines = lines(md.substring(fence.sourceStart(), fence.sourceEnd()));
+    int count = lines.size() - 1;
+    for (int k = 0; k < count; k++) {
+      String line = lines.get(k).text();
+      out.add(
+          line.startsWith(prefix)
+              ? line.substring(prefix.length())
+              : line.equals(blankPrefix) ? "" : line);
+    }
+    return String.join("\n", out);
+  }
+
+  /**
    * HTML 블록 펜스 위치들 — 가림은 소스 범위([sourceStart, sourceEnd))만 쓰고, 평문 추출({@link WikiPlainText},
-   * WP-1243)은 블록을 펜스째 지운다.
+   * WP-1243)은 블록을 펜스째 빼고 그 자리에 블록의 보이는 글자를 끼운다(WP-2632, 닫히지 않은 블록은 지우기만 한다).
    *
    * <p>줄 단위로 모든 펜스 코드 블록을 따라간다 — 일반 코드 블록(예: ````markdown 예시) 안에 적힌 {@code ```html-embed} 줄은 HTML
    * 블록이 아니다. HTML 블록은 정보 문자열이 정확히 {@code html-embed}(뒤 공백만 허용)인 백틱 펜스다. 여는 줄은 목록 표시({@code -

@@ -19,6 +19,7 @@ import com.workplace.auth.service.AssistantResolver;
 import com.workplace.auth.service.AssistantSpec;
 import com.workplace.global.tenant.TenantContext;
 import com.workplace.support.ExternalClientMockedTestBase;
+import com.workplace.wiki.dto.CreateHtmlPageRequest;
 import com.workplace.wiki.dto.CreatePageRequest;
 import com.workplace.wiki.dto.SavePageRequest;
 import com.workplace.wiki.dto.WikiPageDetail;
@@ -57,6 +58,7 @@ class WikiSummaryServiceTest extends ExternalClientMockedTestBase {
   @Autowired DSLContext dsl;
   @Autowired WikiSpaceService spaceService;
   @Autowired WikiPageService pageService;
+  @Autowired WikiHtmlPageService htmlPageService;
   @Autowired WikiSummaryService summaryService;
   @Autowired WikiPageRepository pages;
   @Autowired WikiAiAgentSummaryClient agent;
@@ -502,5 +504,65 @@ class WikiSummaryServiceTest extends ExternalClientMockedTestBase {
     assertThatThrownBy(() -> summaryService.generate(stranger, p.id()))
         .isInstanceOf(WikiSpaceNotFoundException.class);
     verify(agent, never()).summarize(any());
+  }
+
+  /** WP-2632 — HTML 문서 페이지는 원본 HTML 의 제목·목록 구조를 살려 요약 입력으로 보낸다. */
+  @Test
+  void generate_htmlDocument_keepsHeadingAndListStructure() {
+    long u = seedUser();
+    WikiSpaceResponse sp = spaceService.ensurePersonalSpace(u);
+    String html = "<h2>제목</h2><ul><li>항목</li></ul><p>" + "결정 사항을 정리한다. ".repeat(40) + "</p>";
+    WikiPageDetail p =
+        htmlPageService.create(u, sp.id(), new CreateHtmlPageRequest(null, "문서", html));
+    when(agent.summarize(any())).thenReturn(new WikiAiAgentSummaryClient.Res("요약"));
+
+    summaryService.generate(u, p.id());
+
+    ArgumentCaptor<WikiAiAgentSummaryClient.Req> req =
+        ArgumentCaptor.forClass(WikiAiAgentSummaryClient.Req.class);
+    verify(agent).summarize(req.capture());
+    assertThat(req.getValue().body()).contains("## 제목").contains("- 항목");
+  }
+
+  /** WP-2632 — 노트에 HTML 블록(html-embed)만 있어도 보이는 글자가 충분하면 TOO_SHORT 가 아니고 요약 입력에 블록 표지가 들어간다. */
+  @Test
+  void generate_noteWithOnlyHtmlEmbed_isNotTooShort() {
+    long u = seedUser();
+    String body = "```html-embed\n<p>" + "보이는 글자를 길게 쓴다. ".repeat(40) + "</p>\n```";
+    WikiPageDetail p = pageWithBody(u, body);
+    when(agent.summarize(any())).thenReturn(new WikiAiAgentSummaryClient.Res("요약"));
+
+    WikiPageSummaryState s = summaryService.generate(u, p.id());
+
+    assertThat(s.status()).isNotEqualTo(WikiSummaryStatus.TOO_SHORT);
+    ArgumentCaptor<WikiAiAgentSummaryClient.Req> req =
+        ArgumentCaptor.forClass(WikiAiAgentSummaryClient.Req.class);
+    verify(agent).summarize(req.capture());
+    assertThat(req.getValue().body()).contains("[HTML 블록 시작]");
+  }
+
+  /** 최종 리뷰 — HTML 문서인데 원본이 없으면 노트와 같은 경로(마크다운 줄 구조 보존)로 돌아간다. */
+  @Test
+  void summaryInput_htmlKindWithoutSourceFallsBackToBody() {
+    WikiPageDetail page =
+        new WikiPageDetail(
+            1L,
+            1L,
+            null,
+            "제목",
+            "- 가\n- 나",
+            1,
+            null,
+            null,
+            null,
+            null,
+            false,
+            false,
+            false,
+            com.workplace.wiki.dto.WikiPageKind.HTML,
+            null,
+            null);
+    assertThat(WikiSummaryService.summaryInput(page, null))
+        .isEqualTo(WikiPlainText.fromMarkdownKeepingLines("- 가\n- 나"));
   }
 }

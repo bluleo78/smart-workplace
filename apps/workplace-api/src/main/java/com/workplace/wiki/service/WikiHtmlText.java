@@ -73,6 +73,16 @@ public final class WikiHtmlText {
   /** 줄 안 공백(줄바꿈 없는 공백·NBSP 포함) — 줄마다 하나로 접는다. 저장마다 수만 줄을 돌므로 한 번만 컴파일한다. */
   private static final Pattern SPACES = Pattern.compile("[\\s\\u00A0]+");
 
+  /** 글자로 읽을 수 없는 내용을 품은 요소. */
+  private static final String UNREADABLE_SELECTOR =
+      "canvas, svg, script, iframe, object, video, embed";
+
+  /** 읽지 못하는 내용이 있음을 알리는 표시 줄. */
+  private static final String UNREADABLE_MARK = "[스크립트로 그리는 내용 — 읽지 못함]";
+
+  /** 공백 접기에서 살아남도록 목록 들여쓰기에 임시로 쓰는 문자(접은 뒤 공백으로 바꾼다). */
+  private static final char INDENT = '\u0001';
+
   private WikiHtmlText() {}
 
   /** 뽑은 글자 → 한 줄 검색 평문(공백 하나로 접음). 이미 평문이라 마크다운 정리는 하지 않는다. */
@@ -82,6 +92,19 @@ public final class WikiHtmlText {
 
   /** 원본 HTML → 줄 구조를 남긴 본문 글자. null·빈 원본은 빈 문자열. */
   public static String extract(String html) {
+    return collect(html, false);
+  }
+
+  /**
+   * 원본 HTML → 제목(#)·목록(-)·이미지 표시 줄을 남긴 본문 글자(WP-2632). 노트 html-embed 블록처럼 AI 요약·검색이 구조를 봐야 하는 곳에
+   * 쓴다. 캔버스·스크립트 등으로 그려 글자로 읽을 수 없는 내용이 있으면 끝에 표시 한 줄을 붙인다. {@link #extract} 와 달리 목록 들여쓰기를 지우지 않는다.
+   */
+  public static String extractStructured(String html) {
+    return collect(html, true);
+  }
+
+  /** 두 추출의 공통 흐름 — 파싱·제목 줄·본문 순회·정규화. {@code structured} 면 표시를 달고 읽지 못함 표시를 붙인다. */
+  private static String collect(String html, boolean structured) {
     if (html == null || html.isBlank()) {
       return "";
     }
@@ -91,17 +114,22 @@ public final class WikiHtmlText {
     if (!title.isBlank()) {
       out.append(title).append('\n');
     }
-    NodeTraversor.traverse(new Collector(out), doc.body());
+    NodeTraversor.traverse(new Collector(out, structured), doc.body());
+    // 글자로 못 읽는 요소(그림·스크립트·외부 삽입물)가 하나라도 있으면 한 번만 표시한다.
+    // body 만 보면 head 의 스크립트가 빈 div 에 그리는 문서를 놓치므로 문서 전체(head 포함)에서 찾는다.
+    if (structured && !doc.select(UNREADABLE_SELECTOR).isEmpty()) {
+      out.append('\n').append(UNREADABLE_MARK);
+    }
     return normalize(out.toString());
   }
 
-  /** 줄 안 공백은 하나로, 줄 앞뒤 공백·빈 줄은 접는다. */
+  /** 줄 안 공백은 하나로, 줄 앞뒤 공백·빈 줄은 접는다. 목록 들여쓰기 표지(INDENT)는 공백으로 바꿔 남긴다. */
   private static String normalize(String s) {
     StringBuilder out = new StringBuilder(s.length());
     for (String line : s.split("\n")) {
       String folded = SPACES.matcher(line).replaceAll(" ").strip();
       if (!folded.isEmpty()) {
-        out.append(folded).append('\n');
+        out.append(folded.replace(INDENT, ' ')).append('\n');
       }
     }
     return out.toString().strip();
@@ -112,9 +140,18 @@ public final class WikiHtmlText {
     private final StringBuilder out;
     // 건너뛸 요소 안에 들어간 깊이 — 0 일 때만 글자를 모은다.
     private int skipping;
+    // 구조 보존 모드 여부 — 제목·목록·이미지 표시를 덧붙인다.
+    private final boolean structured;
+    // 지금 들어가 있는 li 깊이(중첩 목록 들여쓰기용).
+    private int liDepth;
+    // 아직 줄에 못 붙인 제목·목록 표지 — 블록의 첫 글자가 나올 때 붙인다(들여쓴 HTML 에서 표지만 홀로 남지 않게).
+    private String pendingPrefix;
+    // pendingPrefix 가 li 표지("- ")인지 — 제목 표지와 구분한다.
+    private boolean pendingItem;
 
-    Collector(StringBuilder out) {
+    Collector(StringBuilder out, boolean structured) {
       this.out = out;
+      this.structured = structured;
     }
 
     @Override
@@ -125,9 +162,61 @@ public final class WikiHtmlText {
           skipping++;
         } else if (skipping == 0 && (BLOCKS.contains(tag) || "br".equals(tag))) {
           out.append('\n');
+          if (structured) {
+            appendStructuredPrefix(el, tag);
+          }
+        } else if (structured && skipping == 0 && "img".equals(tag)) {
+          String alt = el.attr("alt").strip();
+          String label = alt.isEmpty() ? "[이미지]" : "[이미지: " + alt + "]";
+          if (pendingPrefix != null && pendingItem) {
+            // 항목 안 이미지 — 항목 표지를 먼저 붙여 이미지가 항목 줄에 남게 하고, 뒤 글자와는 공백으로 잇는다("- [이미지: 로고] 회사").
+            out.append(pendingPrefix).append(label).append(' ');
+            pendingPrefix = null;
+            pendingItem = false;
+          } else {
+            out.append('\n').append(label).append('\n');
+          }
         }
       } else if (skipping == 0 && node instanceof TextNode text) {
-        out.append(text.getWholeText());
+        String raw = text.getWholeText();
+        if (pendingPrefix != null && !raw.isBlank()) {
+          // 공백뿐인 글자(들여쓰기 줄바꿈)는 건너뛰고 첫 실제 글자 앞에 표지를 붙인다.
+          out.append(pendingPrefix);
+          pendingPrefix = null;
+          pendingItem = false;
+          // 들여쓴 HTML 의 앞 줄바꿈·공백이 표지와 글자를 가르지 않게 앞 공백을 뗀다.
+          raw = raw.stripLeading();
+        }
+        out.append(raw);
+      }
+    }
+
+    /** 제목 요소(h1~h6)인지. */
+    private static boolean isHeading(String tag) {
+      return tag.length() == 2 && tag.charAt(0) == 'h' && Character.isDigit(tag.charAt(1));
+    }
+
+    /** 표지를 다는 요소(li·h1~h6)인지 — 이 요소가 닫힐 때만 남은 표지를 버린다. */
+    private static boolean ownsPrefix(String tag) {
+      return "li".equals(tag) || isHeading(tag);
+    }
+
+    /** 제목은 "#"×n, li 는 깊이당 2칸 들여쓴 "- " 를 줄 머리에 붙인다. */
+    private void appendStructuredPrefix(Element el, String tag) {
+      if (isHeading(tag)) {
+        String mark = "#".repeat(tag.charAt(1) - '0') + " ";
+        pendingPrefix = pendingPrefix == null ? mark : pendingPrefix + mark;
+        // 제목 표지가 섞이면 더는 순수한 항목 표지가 아니다(빈 항목 줄·이미지 앞 붙임 대상에서 뺀다).
+        pendingItem = false;
+      } else if ("li".equals(tag)) {
+        // 자기 글자 없이 중첩 목록만 든 바깥 항목은 표지만 홀로 남아 사라지면 안쪽 항목이 앞 항목의 자식으로 읽힌다.
+        // 그래서 바깥 표지를 빈 항목 줄("-")로 내보내 깊이를 지킨다(안쪽 항목은 그대로 한 단계 더 들여쓴다).
+        if (pendingPrefix != null && pendingItem) {
+          out.append(pendingPrefix.stripTrailing()).append('\n');
+        }
+        liDepth++;
+        pendingItem = true;
+        pendingPrefix = String.valueOf(INDENT).repeat(2 * (liDepth - 1)) + "- ";
       }
     }
 
@@ -138,6 +227,15 @@ public final class WikiHtmlText {
         if (SKIP.contains(tag)) {
           skipping--;
         } else if (skipping == 0 && BLOCKS.contains(tag)) {
+          if (structured && ownsPrefix(tag)) {
+            if ("li".equals(tag)) {
+              liDepth--;
+            }
+            // 표지를 단 요소(li·제목)가 글자 없이 끝나면 그 표지를 버린다. 그 밖의 블록(항목 안 장식용 div·빈 p)이 닫힐 때는 남긴다 —
+            // 버리면 뒤 글자가 항목 표지 없이 일반 줄로 나오거나, 중첩 목록만 든 바깥 항목의 빈 항목 줄이 사라진다.
+            pendingPrefix = null;
+            pendingItem = false;
+          }
           out.append('\n');
         } else if (skipping == 0 && ("td".equals(tag) || "th".equals(tag))) {
           // 표 칸 사이 — 붙어 읽히지 않게 공백을 둔다.
