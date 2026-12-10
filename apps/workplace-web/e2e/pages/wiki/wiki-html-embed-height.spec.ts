@@ -48,8 +48,12 @@ test.describe('노트 HTML 블록 높이 (WP-2626)', () => {
     await expect.poll(() => innerOverflow(page)).toBeLessThanOrEqual(0)
   })
 
-  /** iframe 높이가 더 늘지 않을 때까지 기다린 뒤 그 높이를 돌려준다 — 되먹임 판정이 멈출 시간을 주고(보고→키움 반복은 수백 ms 안에 끝난다) 두 번 연달아 같으면 멈춘 것으로 본다. */
+  /**
+   * iframe 높이가 더 늘지 않을 때까지 기다린 뒤 그 높이를 돌려준다 — 되먹임 판정이 멈출 시간을 주고(보고→키움 반복은 수백 ms 안에 끝난다) 두 번 연달아 같으면 멈춘 것으로 본다.
+   * 먼저 기본 높이(400px)를 넘을 때까지 기다린다 — 안 그러면 높이 보고가 한 번도 안 와 기본 높이에 머문 채도 「멈췄다」로 통과한다.
+   */
   async function settledHeight(iframe: Locator) {
+    await expect.poll(async () => (await iframe.boundingBox())?.height ?? 0, { timeout: 20000 }).toBeGreaterThan(400)
     let prev = -1
     await expect
       .poll(async () => {
@@ -66,19 +70,20 @@ test.describe('노트 HTML 블록 높이 (WP-2626)', () => {
     const iframe = await openWithSource(page, 83, '<body style="min-height:100vh;margin:8px"><p id="v">100vh 문서</p></body>')
     await expect(page.frameLocator('[data-testid="wiki-html-embed-frame"]').locator('#v')).toHaveText('100vh 문서')
     const height = await settledHeight(iframe)
-    // 기본 높이(400px)보다 작아지지 않고, 100vh+여백이 한두 번 되먹임 뒤 멈춘다 — 끝없이 자라지 않는다.
-    expect(height).toBeGreaterThanOrEqual(400)
-    expect(height).toBeLessThanOrEqual(520)
+    // 보고가 와 기본 높이(400px)를 넘었고(settledHeight 가 먼저 기다린다), 100vh+여백이 되먹임 몇 칸과 시험 보고 한 칸 뒤 멈춘다 — 끝없이 자라지 않는다.
+    // 실측 522px(세 번 모두 같다 — 건너뛴 높이를 스스로 다시 재 시험 보고 한 칸을 더한 값, 테두리 2px 포함) — 530 이하.
+    expect(height).toBeGreaterThan(400)
+    expect(height).toBeLessThanOrEqual(530)
   })
 
   test('높이에 의존하는 200vh 문서도 정해진 횟수만 키우고 멈춘다', { tag: '@layout' }, async ({ authenticatedPage: page }) => {
     const iframe = await openWithSource(page, 84, '<body style="margin:0"><div id="v" style="height:200vh">200vh 문서</div></body>')
     await expect(page.frameLocator('[data-testid="wiki-html-embed-frame"]').locator('#v')).toHaveText('200vh 문서')
-    // 키울 때마다 문서가 두 배가 되는 최악 경우 — 뷰포트 변화 뒤 성장 보고를 3번 넘기면 건너뛰어 6402px(400·2^4 + 테두리 2px)에서 멈춘다.
-    // 부모의 다시 보내기 요청도 연속 횟수를 지우지 않아 한 번 더 두 배(12802px)가 되지 않는다.
+    // 키울 때마다 문서가 두 배가 되는 최악 경우 — 첫 보고(800px)와 한 칸(1600px) 뒤 증폭을 알아 건너뛰고, 건너뛴 높이를 스스로 다시 재 시험 보고 한 번(3200px)에서 멈춘다.
+    // 실측 3202px(테두리 2px 포함, 세 번 같다 — 예전엔 6402px, 시험 보고가 없던 때 802px). 시험 뒤 6400px 은 증폭으로 건너뛰고 시험 기회도 없어 더 두 배가 되지 않는다. 부모의 다시 보내기 요청도 이를 지우지 않는다.
     const height = await settledHeight(iframe)
-    expect(height).toBeGreaterThanOrEqual(400)
-    expect(height).toBeLessThanOrEqual(6500)
+    expect(height).toBeGreaterThan(400)
+    expect(height).toBeLessThanOrEqual(3300)
   })
 
   test('자식 요소가 많은(span 3000개) 100vh 문서도 같은 상한에서 멈춘다', { tag: '@layout' }, async ({ authenticatedPage: page }) => {
@@ -87,7 +92,8 @@ test.describe('노트 HTML 블록 높이 (WP-2626)', () => {
     const iframe = await openWithSource(page, 85, `<body style="margin:8px"><div id="v" style="height:100vh">${items}</div></body>`)
     await expect(page.frameLocator('[data-testid="wiki-html-embed-frame"]').locator('#v span')).toHaveCount(3000)
     const height = await settledHeight(iframe)
-    expect(height).toBeGreaterThanOrEqual(400)
-    expect(height).toBeLessThanOrEqual(520)
+    // 100vh 시험과 같은 상한 — 둘 다 100vh + 8px 마진 꼴이라 비슷한 높이에 멈춘다(실측 482px).
+    expect(height).toBeGreaterThan(400)
+    expect(height).toBeLessThanOrEqual(530)
   })
 })

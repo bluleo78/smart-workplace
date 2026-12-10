@@ -40,25 +40,35 @@ export const HTML_EMBED_HEIGHT_REQUEST = 'wp-html-embed-height-request'
  * - 되먹임 판정(WP-2626): 문서 높이가 iframe 높이(뷰포트, window.innerHeight)를 따라 커지는 문서(100vh·min-height:100vh + 여백 등)는
  *   보고 → 부모가 iframe 을 키움 → 뷰포트가 바뀜 → 더 큰 높이로 다시 잼… 으로 끝없이 커진다. 그래서 직전 측정 뒤 뷰포트가 바뀌었는데
  *   문서가 더 커졌다면(vhChanged && grew) 되먹임 성장으로 세고(streak), 연속 3번을 넘으면 그 보고를 건너뛴다(last 는 그대로라 iframe 은
- *   마지막 보고 높이에 머문다). 건너뛴 높이(sk)는 기억해 두어, 뒤늦게 load·ResizeObserver 가 같은 높이를 다시 재도 새 정보가 아니라 계속 건너뛴다 —
- *   안 그러면 load 가 연쇄보다 늦게 오는 느린 곳에서 건너뛴 높이가 「뷰포트 변화 없는 성장」으로 한 칸 더 나가 최종 높이가 실행마다 갈린다. 줄어드는 보고(h<last)는 연속을 끊는다. 뷰포트가 안 바뀐 성장(이미지·차트가 늦게 그려짐)은 세지 않고 그대로 보낸다.
+ *   마지막 보고 높이에 머문다). 줄어드는 보고(h<last)는 연속을 끊는다. 뷰포트가 안 바뀐 성장(이미지·차트가 늦게 그려짐)은 세지 않고 그대로 보낸다.
  *   원인을 아는 쪽(문서 자신)이 판정하므로 시간(Date·타이머)은 쓰지 않는다 — 느린 기기에서도 같은 결과.
- *   건너뛴 높이와 다른 높이로 문서 내용이 바뀌면(뷰포트 변화 없는 성장) 그대로 보고하고, 이어 커지면 다시 건너뛴다.
+ * - 증폭 멈춤: 연속 되먹임의 2번째 칸부터(streak>=2), 되먹임으로 센 성장이 뷰포트가 바뀐 폭의 1.5배를 넘으면(gain>1.5 — 200vh·300vh 처럼 뷰포트의 배수인 문서는
+ *   키울 때마다 문서가 그 이상으로 커진다) 3번을 기다리지 않고 건너뛴다. 안 그러면 허용 3번 동안 두 배씩 불어 200vh 가 6400px, 300vh 가 20000px 까지 갔다.
+ *   첫 칸은 보지 않는다 — 첫 보고 뒤 늦게 로드된 이미지·차트가 한 번에 크게 자란 것(500 → 1500)이 같은 측정에서 뷰포트 변화와 겹쳐도 내용 변화일 수 있어 그대로 보낸다.
+ * - 건너뛴 높이의 시험 보고: 건너뛸 때는 그 높이(sk)를 기억하고 스스로 한 번 다시 잰다(schedule). 건너뛴 뒤에는 브라우저가 아무 이벤트도 안 보낸다 —
+ *   iframe 이 안 바뀌어 window resize 도 없고, 전환이 끝나면 ResizeObserver 도 멈춘다 — 그래서 스스로 예약하지 않으면 시험 보고가 나갈 수 없다.
+ *   다시 잰 값이 sk 와 같으면 시험 삼아 보고하고(연쇄당 한 번, tried), 다르면(전환 중) 정상 경로로 간다. 건너뛰기에서 예약은 한 번뿐이라(h===sk 분기는 예약하지 않는다) 끝없이 돌지 않는다.
+ *   왜 시험하나: 건너뛴 높이가 그 문서의 진짜 최종 높이일 수 있다 — CSS height 전환·차트는 매 성장이 앞 보고로 키운 iframe 크기 변화와 겹쳐 되먹임으로 세어지고,
+ *   이미지가 차례로 로드되는 메일 서명(40 → 140 → 300)도 겹치면 진짜 성장이 증폭으로 걸린다. 그 높이가 영영 안 나가면 블록이 한 칸 모자라(잘리거나 안쪽 스크롤) 멈춘다.
+ *   증폭 건너뜀도 시험 기회를 쓰지 않는다 — 진짜 성장이 증폭으로 걸려도 시험 보고로 나간다. 되먹임 문서는 시험 한 칸을 더 자라고 멈춘다
+ *   (100vh+16: 416·432·448·464 뒤 480, 200vh: 800·1600·3200, 300vh: 1200·3600·10800). 시험 뒤 또 커지면 다시 건너뛰고 더는 시험하지 않는다.
+ *   시험 기회는 문서가 줄어든 뒤(h<last)에만 되살아난다 — 정상 성장마다 되살리면 min-height:100vh + 늘어나는 내용에서 시험 보고가 변화마다 한 건씩 쌓인다.
  * - 대상 출처 '*': 부모 출처를 안 문서가 알 수 없고(불투명 출처), 보내는 것은 높이 숫자뿐이라 숨길 것이 없다.
  * - 문서 끝에 붙인다 — 원문 앞(DOCTYPE 앞)에 두면 quirks 모드가 되고, </html> 뒤 스크립트도 파서가 body 끝으로 옮겨 실행한다.
  */
 export const HTML_EMBED_HEIGHT_SCRIPT =
   '<script data-wp-html-embed-height>(function(){' +
-  'var last=-1,queued=false,lastVh=null,streak=0,sk=-1;' +
+  'var last=-1,queued=false,lastVh=null,streak=0,sk=-1,tried=false;' +
   `function post(h){parent.postMessage({type:'${HTML_EMBED_HEIGHT_MESSAGE}',height:h},'*')}` +
   'function measure(){var d=document.documentElement,b=document.body;' +
   'return Math.ceil(Math.max(d.getBoundingClientRect().height,b?b.scrollHeight:0))}' +
   'function send(){queued=false;var h=measure(),vh=window.innerHeight;' +
-  'if(h===last){sk=-1;lastVh=vh;return}if(h===sk){lastVh=vh;return}' +
-  'var grew=last>=0&&h>last,vhChanged=lastVh!==null&&vh!==lastVh,skip=false;' +
-  'if(vhChanged&&grew){streak++;if(streak>3)skip=true}else if(h<last){streak=0}' +
-  'lastVh=vh;if(skip){sk=h;return}sk=-1;last=h;' +
-  'post(h)}' +
+  'if(h===last){sk=-1;lastVh=vh;return}' +
+  'if(h===sk){lastVh=vh;if(!tried){tried=true;last=h;sk=-1;post(h)}return}' +
+  'var grew=last>=0&&h>last,vhChanged=lastVh!==null&&vh!==lastVh;' +
+  'if(vhChanged&&grew){streak++;var amp=streak>=2&&h-last>1.5*Math.abs(vh-lastVh);if(streak>3||amp){sk=h;lastVh=vh;schedule();return}}' +
+  'else if(h<last){streak=0;tried=false;sk=-1}' +
+  'lastVh=vh;last=h;sk=-1;post(h)}' +
   'function schedule(){if(queued)return;queued=true;(window.requestAnimationFrame||setTimeout)(send)}' +
   'if(window.ResizeObserver){var ro=new ResizeObserver(schedule);ro.observe(document.documentElement);if(document.body)ro.observe(document.body)}' +
   "window.addEventListener('load',schedule);" +
