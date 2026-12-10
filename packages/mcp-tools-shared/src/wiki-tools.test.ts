@@ -821,6 +821,28 @@ describe('update_wiki_page edits (WP-2505 · WP-2630 에서 edit_wiki_page 를 �
     await expect(t.handler({ pageId: 7, edits: [{ oldText: 'a', newText: 'b', section: 's', content: 'c' }] })).rejects.toThrow('하나만');
     await expect(t.handler({ pageId: 7, edits: [{}] })).rejects.toThrow('하나만');
   });
+
+  it('긴 노트의 멀리 떨어진 두 곳을 고치면 changedLines 는 2 (WP-2668)', async () => {
+    const c = mockClient();
+    const long = Array.from({ length: 3000 }, (_, i) => `줄 ${i}`).join('\n');
+    const edited = long.replace('줄 0\n', 'X\n').replace('\n줄 2999', '\nY');
+    vi.mocked(c.getWikiPage).mockResolvedValue(page(long));
+    vi.mocked(c.updateWikiPage).mockResolvedValue(page(edited, 6));
+    const out = JSON.parse(resultText(await tool(c, 'update_wiki_page').handler({ pageId: 7, edits: [{ oldText: '줄 0\n', newText: 'X\n' }, { oldText: '\n줄 2999', newText: '\nY' }] })));
+    expect(vi.mocked(c.updateWikiPage).mock.calls[0][1]).toStrictEqual({ version: 5, body: edited });
+    expect(out).toStrictEqual({ pageId: 7, version: 6, changedLines: 2 });
+  });
+
+  it('서로 되돌린 edits 에 제목을 함께 주면 저장하고 changedLines 는 0 (WP-2668)', async () => {
+    const c = mockClient();
+    vi.mocked(c.getWikiPage).mockResolvedValue(page('a\nb\nc'));
+    vi.mocked(c.updateWikiPage).mockResolvedValue(page('a\nb\nc', 6));
+    const out = JSON.parse(
+      resultText(await tool(c, 'update_wiki_page').handler({ pageId: 7, title: 'N', edits: [{ oldText: 'b', newText: 'B' }, { oldText: 'B', newText: 'b' }] })),
+    );
+    expect(c.updateWikiPage).toHaveBeenCalledTimes(1);
+    expect(out).toMatchObject({ changedLines: 0 });
+  });
 });
 
 // WP-2630: update_wiki_page 하나로 합친 입력 규칙 — 본문 방법(body·html·edits)은 하나만, 제목만도 된다.

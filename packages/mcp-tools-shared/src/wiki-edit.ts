@@ -248,6 +248,25 @@ export function applyWikiEdits(body: string, edits: readonly WikiEdit[], options
   return text;
 }
 
+/**
+ * edits 를 하나씩 적용하면서 edit 마다 바뀐 줄 수를 세어 더한다 (WP-2668).
+ * 왜: 본문 전체를 한 번에 diffLines 하면 수천 줄 노트에서 LCS_CELL_CAP 을 넘어 가운데 전체가 한 덩어리가 되고,
+ *     멀리 떨어진 두 곳만 고쳐도 changedLines 가 사이의 모든 줄로 부풀려진다. edit 단위로 세면 각 비교가 작아 정확하다.
+ * 이중 계수 허용: 뒤 edit 가 앞 edit 가 넣은 줄을 다시 고치면 단계마다 세어 두 번 센다. 다만 최종 결과가 원본과 같으면(서로 되돌림) 0 이다.
+ * 한 edit 가 앞뒤 문맥을 길게 넣어도 countChangedLines 가 앞뒤 같은 줄을 걷어내므로 실제 바뀐 줄만 센다.
+ * CRLF 는 applyWikiEdits 가 본문에 맞추므로 따로 처리하지 않는다. 적용이 실패하면 applyWikiEdits 와 같이 던진다.
+ */
+export function countWikiEditLines(body: string, edits: readonly WikiEdit[]): number {
+  let text = body;
+  let total = 0;
+  for (const edit of edits) {
+    const next = applyWikiEdits(text, [edit]);
+    total += countChangedLines(text, next);
+    text = next;
+  }
+  return text === body ? 0 : total;
+}
+
 /** 줄 차이 한 덩어리 — before[beforeStart, beforeEnd) 가 after[afterStart, afterEnd) 로 바뀌었다(0부터). */
 export interface LineHunk {
   beforeStart: number;

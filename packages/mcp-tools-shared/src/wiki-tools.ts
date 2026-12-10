@@ -7,7 +7,7 @@ import { z } from 'zod';
 import { nullAsOmitted } from './tool-definitions.js';
 import { cursorPageView, dropEmpty, omitKeys, truncatedView } from './compact.js';
 import { htmlToText } from './html-text.js';
-import { applyWikiEdits, buildMergeDiff, buildOutline, countChangedLines, countEditLines, readLineRange, readSection } from './wiki-edit.js';
+import { applyWikiEdits, buildMergeDiff, buildOutline, countChangedLines, countEditLines, countWikiEditLines, readLineRange, readSection } from './wiki-edit.js';
 import { toSeoulIso } from './issue-view.js';
 import type { SharedTool } from './mcp-tool.js';
 import type { WikiClaimedAttachment, WikiPageRow, WikiPageRowBase, WikiToolClient } from './tool-client.js';
@@ -706,7 +706,7 @@ export function buildWikiTools(client: WikiToolClient, { allowUploadLink = true 
         // 현재 본문을 읽어 edits 를 적용한 결과(WP-2505) — 읽은 판 번호로 저장해 그사이 들어온 다른 곳 수정은 서버가 3-way 병합한다.
         let saveBody = body;
         let saveVersion = version;
-        let editsCtx: { original: string; baseChanged: boolean } | undefined;
+        let editsCtx: { original: string; baseChanged: boolean; changedLines: number } | undefined;
         if (edits !== undefined) {
           const page = (await client.getWikiPage(pageId)) as Raw;
           if (page.kind === 'HTML') {
@@ -748,14 +748,16 @@ export function buildWikiTools(client: WikiToolClient, { allowUploadLink = true 
           const original = page.body;
           const readVersion = page.version as number;
           const baseChanged = version !== undefined && version !== readVersion;
-          const submitted = applyWikiEdits(original, edits as Parameters<typeof applyWikiEdits>[1]) /* superRefine 이 한 쌍만 채워짐을 보장한다 — zod transform 은 JSON 스키마가 되지 않아 캐스트로 좁힌다 */;
+          const narrowed = edits as Parameters<typeof applyWikiEdits>[1];
+          const submitted = applyWikiEdits(original, narrowed) /* superRefine 이 한 쌍만 채워짐을 보장한다 — zod transform 은 JSON 스키마가 되지 않아 캐스트로 좁힌다 */;
           // 결과가 같고 제목·첨부도 없으면 저장하지 않는다 — 판을 올리지 않고 changedLines 0 으로 알린다.
           if (submitted === original && title === undefined && !fileIds?.length) {
             return JSON.stringify(savedView(page, { changedLines: 0, returnBody, baseChanged }));
           }
           saveBody = submitted;
           saveVersion = readVersion;
-          editsCtx = { original, baseChanged };
+          // WP-2668: edits 경로는 전체 본문 diff 대신 edit 마다 센다 — 긴 노트에서 멀리 떨어진 두 곳을 고치면 전체 diff 가 LCS 상한에 걸려 사이 줄까지 부풀려 센다.
+          editsCtx = { original, baseChanged, changedLines: countWikiEditLines(original, narrowed) };
         } else if (saveVersion === undefined) {
           // 제목만 바꾸는데 기준 판을 안 줬다 — 현재 판을 읽어 쓴다(제목은 본문과 병합할 것이 없다).
           saveVersion = (await client.getWikiPage(pageId, { base: false }) as Raw).version as number;
@@ -777,7 +779,9 @@ export function buildWikiTools(client: WikiToolClient, { allowUploadLink = true 
           baseVersion: saveVersion,
           original,
           submitted: saveBody,
-          changedLines: original !== undefined && saveBody !== undefined ? countChangedLines(original, saveBody) : undefined,
+          changedLines: editsCtx
+            ? editsCtx.changedLines
+            : original !== undefined && saveBody !== undefined ? countChangedLines(original, saveBody) : undefined,
           returnBody,
           baseChanged: editsCtx?.baseChanged,
         });
