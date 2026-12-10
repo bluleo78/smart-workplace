@@ -45,13 +45,17 @@ seed_opencode_deps() {
     log "경고: OpenCode 의존성 시드($seed)가 없습니다 — opencode 가 실행 중 설치를 시도할 수 있습니다"
     return 0
   fi
+  # 지난 부팅이 끊겨 남은 임시 폴더(.seed-*)는 먼저 지운다(복사 임시 폴더는 고정 이름 .seed-tmp 라 쌓이지 않는다).
+  rm -rf "$dir"/.seed-*
   want=$(jq -r '.version // empty' "$seed/$rel" 2>/dev/null)
   have=$(jq -r '.version // empty' "$dir/$rel" 2>/dev/null)
-  # 세 항목이 모두 있고 plugin 버전이 같을 때만 건너뛴다 — lock·package.json 이 빠진 채 남으면 opencode 가 다시 설치한다.
-  if [ -n "$want" ] && [ "$want" = "$have" ] && [ -f "$dir/package.json" ] && [ -f "$dir/package-lock.json" ]; then
+  # plugin 버전이 같고 package.json·package-lock.json 이 시드와 바이트까지 같을 때만 건너뛴다 — package.json 의 의존 표기(범위·latest)가
+  # 다르거나 lock 이 없거나 끊긴 설치로 sdk·zod 가 빠진 lock 이면 opencode 가 다시 설치한다. cmp 는 파일이 없어도 실패라 존재 확인을 겸한다.
+  if [ -n "$want" ] && [ "$want" = "$have" ] \
+     && cmp -s "$seed/package.json" "$dir/package.json" && cmp -s "$seed/package-lock.json" "$dir/package-lock.json"; then
     return 0
   fi
-  tmp="$dir/.seed-$$"
+  tmp="$dir/.seed-tmp"
   rm -rf "$tmp"
   if mkdir -p "$tmp" \
      && cp -a "$seed/package.json" "$seed/package-lock.json" "$seed/node_modules" "$tmp/" \

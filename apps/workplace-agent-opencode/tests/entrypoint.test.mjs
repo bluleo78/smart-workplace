@@ -219,6 +219,40 @@ test('seedOpencodeDeps_replacesOlderVersion', (t) => {
   assert.equal(v, '1.2.3');
 });
 
+/** 설정 폴더에 시드를 깐 뒤 mutate 로 한 군데를 어긋나게 하고 다시 부르면 시드로 복구되는지 본다. */
+function reseedAfter(t, mutate) {
+  const f = fixture(t);
+  const seed = f.d('seed');
+  makeSeed(seed, '1.2.3');
+  const cfgDir = dirname(f.configFile);
+  makeSeed(cfgDir, '1.2.3');
+  mutate(cfgDir);
+  const r = callLib({ ...f.env, OPENCODE_CONFIG_SEED: seed }, `${BOOT} && seed_opencode_deps`);
+  assert.equal(r.status, 0, r.stderr);
+  return { cfgDir, seed };
+}
+
+test('seedOpencodeDeps_recopiesWhenLockMissing', (t) => {
+  const { cfgDir } = reseedAfter(t, (c) => rmSync(join(c, 'package-lock.json')));
+  assert.equal(existsSync(join(cfgDir, 'package-lock.json')), true);
+});
+
+test('seedOpencodeDeps_recopiesWhenLockDiffers', (t) => {
+  const { cfgDir } = reseedAfter(t, (c) => writeFileSync(join(c, 'package-lock.json'), '{"partial":true}'));
+  assert.equal(readFileSync(join(cfgDir, 'package-lock.json'), 'utf8'), '{}');
+});
+
+test('seedOpencodeDeps_recopiesWhenPackageJsonDiffers', (t) => {
+  const { cfgDir, seed } = reseedAfter(t, (c) => writeFileSync(join(c, 'package.json'), '{"dependencies":{"@opencode-ai/plugin":"latest"}}'));
+  assert.equal(readFileSync(join(cfgDir, 'package.json'), 'utf8'), readFileSync(join(seed, 'package.json'), 'utf8'));
+});
+
+test('seedOpencodeDeps_removesLeftoverSeedTempDirs', (t) => {
+  const { cfgDir } = reseedAfter(t, (c) => mkdirSync(join(c, '.seed-12345', 'node_modules'), { recursive: true }));
+  assert.equal(existsSync(join(cfgDir, '.seed-12345')), false);
+  assert.equal(existsSync(join(cfgDir, '.seed-tmp')), false);
+});
+
 test('seedOpencodeDeps_withoutSeedWarnsAndReturnsZero', (t) => {
   const f = fixture(t);
   const r = callLib({ ...f.env, OPENCODE_CONFIG_SEED: f.d('nope') }, `${BOOT} && seed_opencode_deps`);
@@ -231,6 +265,8 @@ test('dockerfileBakesOpencodeConfigSeedWithSameVersion', () => {
   assert.match(dockerfile, /\/opt\/genia\/opencode-config-seed/);
   assert.match(dockerfile, /@opencode-ai\/plugin@\$\{OPENCODE_VERSION\}/);
   assert.match(dockerfile, /--save-exact/);
+  // 시드 최상위 package.json 의 plugin 이 정확한 버전(OPENCODE_VERSION)으로 고정됐는지 빌드가 확인한다.
+  assert.match(dockerfile, /\.dependencies\["@opencode-ai\/plugin"\]' \S+package\.json\)" = "\$\{OPENCODE_VERSION\}"/);
   const ep = readFileSync(entrypoint, 'utf8');
   const i = ep.indexOf('\nopencode_env'), j = ep.indexOf('\nseed_opencode_deps'), k = ep.indexOf('\nwrite_opencode_config');
   assert.ok(i > 0 && j > i && k > j, 'opencode_env → seed_opencode_deps → write_opencode_config 순서');
