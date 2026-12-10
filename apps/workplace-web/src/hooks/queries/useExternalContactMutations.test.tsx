@@ -8,8 +8,10 @@ import { toast } from 'sonner'
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
 
 import { contactsApi } from '../../api/contacts'
+import type { ExternalContactRequest } from '../../types/contact'
 import { contactKeys } from './contactKeys'
-import { useDeleteExternalContact } from './useExternalContactMutations'
+import { useDeleteExternalContact, useUpdateExternalContact } from './useExternalContactMutations'
+import { userGroupKeys } from './userGroupKeys'
 
 const ID = 100
 const OLD = { id: ID, name: '옛 내용' }
@@ -54,5 +56,46 @@ describe('useDeleteExternalContact — 진행 중 재조회와 겹친 삭제', (
     expect(refetch).toHaveBeenCalledTimes(1) // 붙잡은 재조회 하나뿐 — 삭제가 상세를 다시 부르지 않는다
     // 목록 등 나머지 연락처 쿼리는 지금처럼 무효화된다.
     expect(client.getQueryState(listKey)?.isInvalidated).toBe(true)
+  })
+})
+
+describe('그룹 화면 갱신 (WP-2681)', () => {
+  let client: QueryClient
+  beforeEach(() => {
+    client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    vi.spyOn(contactsApi, 'deleteExternal').mockResolvedValue({ data: undefined } as never)
+    vi.spyOn(contactsApi, 'updateExternal').mockResolvedValue({ data: { id: ID } } as never)
+    vi.spyOn(toast, 'success').mockImplementation(() => 'id')
+  })
+  afterEach(() => {
+    client.clear()
+    vi.restoreAllMocks()
+  })
+  const wrapper = ({ children }: { children: ReactNode }) => (
+    <QueryClientProvider client={client}>{children}</QueryClientProvider>
+  )
+
+  test('삭제하면 그룹 상세·구성원 검색 쿼리도 무효화된다', async () => {
+    client.setQueryData(userGroupKeys.detail(10), { id: 10 })
+    client.setQueryData(userGroupKeys.memberSearch(10, '잔재'), [])
+    client.setQueryData(contactKeys.external(ID), OLD)
+    const { result } = renderHook(() => useDeleteExternalContact(), { wrapper })
+    await act(async () => {
+      await result.current.mutateAsync(ID)
+    })
+    expect(client.getQueryState(userGroupKeys.detail(10))?.isInvalidated).toBe(true)
+    expect(client.getQueryState(userGroupKeys.memberSearch(10, '잔재'))?.isInvalidated).toBe(true)
+    // 지운 상세를 다시 부르지 않는 것(WP-1867)은 위 describe 의 재조회 spy 시험이 본다 — 여기서는 구독자가 없어 판정할 수 없다.
+  })
+
+  test('수정하면 그룹 상세 쿼리도 무효화된다', async () => {
+    client.setQueryData(userGroupKeys.detail(10), { id: 10 })
+    client.setQueryData(userGroupKeys.memberSearch(10, '잔재'), [])
+    const { result } = renderHook(() => useUpdateExternalContact(), { wrapper })
+    await act(async () => {
+      await result.current.mutateAsync({ id: ID, body: { name: '새 이름' } as ExternalContactRequest })
+    })
+    expect(client.getQueryState(userGroupKeys.detail(10))?.isInvalidated).toBe(true)
+    expect(client.getQueryState(userGroupKeys.memberSearch(10, '잔재'))?.isInvalidated).toBe(true)
   })
 })

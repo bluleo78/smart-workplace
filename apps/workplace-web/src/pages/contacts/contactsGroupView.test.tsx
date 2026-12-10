@@ -9,7 +9,7 @@ import { MOCK_ADMIN_ROLE, MOCK_USER_ROLE } from '@/test/msw/baseHandlers'
 import { nextFrames } from '@/test/nextFrames'
 import { PAGE_LOAD_TIMEOUT, renderPage } from '@/test/renderPage'
 
-import { page } from '../../../e2e/factories/contacts.factory'
+import { externalDetail, page } from '../../../e2e/factories/contacts.factory'
 import { personalNode, sharedDetail, sharedNode, tree } from '../../../e2e/factories/userGroups.factory'
 
 /** 개발본부(10) › 플랫폼팀(11, 하위 1) · 인프라팀(12) › 스토리지 셀(13). */
@@ -209,4 +209,37 @@ test('그룹에서 검색어를 지우면 안내하지 않는다 (WP-1943)', asy
   await waitFor(() => expect(region.textContent).toBe('하위 조직 포함 검색 결과 1명'))
   fireEvent.change(screen.getByTestId('contact-search'), { target: { value: '' } })
   await waitFor(() => expect(region.textContent).toBe(''))
+})
+
+// WP-2681 — 그룹 보기에서 외부 연락처를 지우면 그룹 상세(소속 멤버) 캐시도 무효화돼 행이 바로 사라진다.
+// 연락처 목록·상세만 갱신하고 그룹 상세를 두면 지운 사람이 소속 멤버 목록에 남았다.
+test('외부 연락처를 삭제하면 열린 그룹의 소속 멤버 목록에서 바로 사라진다 (WP-2681)', async () => {
+  let deleted = false
+  const { user } = renderPage('/contacts?group=10', {
+    handlers: [
+      http.get('/api/v1/user-groups/10', () =>
+        HttpResponse.json(
+          sharedDetail({
+            members: deleted
+              ? []
+              : [{ targetType: 'EXTERNAL', targetId: 500, name: '박외부', email: 'park@corp.com', title: null, organization: 'Corp' }],
+          }),
+        ),
+      ),
+      http.get('/api/v1/contacts/external/500', () => HttpResponse.json(externalDetail({ id: 500 }))),
+      http.delete('/api/v1/contacts/external/500', () => {
+        deleted = true
+        return new HttpResponse(null, { status: 204 })
+      }),
+      ...handlers(),
+    ],
+  })
+  // 소속 멤버 행을 눌러 상세 패널을 연다.
+  await user.click(await screen.findByTestId('group-member-EXTERNAL-500', {}, { timeout: PAGE_LOAD_TIMEOUT }))
+  await user.click(await screen.findByTestId('contact-delete'))
+  const confirm = await screen.findByRole('alertdialog')
+  await user.click(within(confirm).getByRole('button', { name: '삭제' }))
+  // 삭제 뒤 그룹 상세를 다시 받아 빈 상태가 된다.
+  expect(await screen.findByTestId('group-members-empty')).toHaveTextContent('소속 멤버가 없습니다')
+  expect(screen.queryByTestId('group-member-EXTERNAL-500')).not.toBeInTheDocument()
 })

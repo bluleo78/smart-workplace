@@ -464,8 +464,12 @@ describe('규칙 키 값 고정', () => {
     ]);
   });
 
-  it('contact·notification → 루트 전체', () => {
-    expect(keys({ resource: 'contact', op: 'updated' })).toEqual([{ queryKey: ['contacts'] }]);
+  it('contact·notification → 루트 전체(연락처는 그룹 소속 멤버도 — WP-2681)', () => {
+    expect(keys({ resource: 'contact', op: 'updated' })).toEqual([{ queryKey: ['contacts'] }, { queryKey: ['user-groups'] }]);
+    expect(keys({ resource: 'contact', op: 'deleted' })).toEqual([{ queryKey: ['contacts'] }, { queryKey: ['user-groups'] }]);
+    // 즐겨찾기·새 연락처는 그룹 소속을 바꾸지 않는다 — 그룹 캐시는 그대로 둔다.
+    expect(keys({ resource: 'contact', op: 'updated', favorite: true })).toEqual([{ queryKey: ['contacts'] }]);
+    expect(keys({ resource: 'contact', op: 'created' })).toEqual([{ queryKey: ['contacts'] }]);
     expect(keys({ resource: 'notification', op: 'updated' })).toEqual([{ queryKey: ['notifications'] }]);
   });
 
