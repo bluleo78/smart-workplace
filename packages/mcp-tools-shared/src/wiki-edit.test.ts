@@ -182,9 +182,17 @@ describe('diffLines·countChangedLines', () => {
   it('상한을 넘는 가운데가 전부 바뀌면 폭주 없이 한 덩어리다 (WP-2677)', () => {
     const before = Array.from({ length: 3000 }, (_, i) => `a${i}`);
     const after = Array.from({ length: 3000 }, (_, i) => `b${i}`);
-    const started = Date.now();
+    // 편집 거리 6000 이 Myers 상한(2000)을 넘어 myersHunks 가 포기하고, diffLines 는 가운데 전체를 한 덩어리로 본다 — 시간 대신 결정적인 결과로 확인한다.
+    expect(myersHunks(before, after, 0, 3000, 3000)).toBeNull();
     expect(diffLines(before, after)).toEqual([{ beforeStart: 0, beforeEnd: 3000, afterStart: 0, afterEnd: 3000 }]);
-    expect(Date.now() - started).toBeLessThan(3000);
+  });
+
+  it('줄 수 차이만으로 Myers 상한을 넘으면 탐색 없이 null 이다 (WP-2677 리뷰 후속)', () => {
+    const before = Array.from({ length: 3000 }, (_, i) => `줄 ${i}`);
+    const after = [...before.slice(0, 1500), ...Array.from({ length: 2500 }, (_, i) => `새 ${i}`), ...before.slice(1500)];
+    // 비교 상한을 넉넉히 줘도(탐색했다면 2500 회차 전에 상한 2000 에서 멈춘다) 줄 수 차이 2500 > 2000 이라 곧바로 포기한다.
+    expect(myersHunks(before, after, 0, 3000, 5500, Number.MAX_SAFE_INTEGER)).toBeNull();
+    expect(diffLines(before, after)).toEqual([{ beforeStart: 1500, beforeEnd: 1500, afterStart: 1500, afterEnd: 4000 }]);
   });
 
   it('Myers 줄 비교 횟수가 상한을 넘으면 null 로 포기한다 (WP-2677 리뷰)', () => {

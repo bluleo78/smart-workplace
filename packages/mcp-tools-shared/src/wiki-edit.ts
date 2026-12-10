@@ -302,6 +302,8 @@ export function myersHunks(
 ): LineHunk[] | null {
   const n = bEnd - head;
   const m = aEnd - head;
+  // 줄 수 차이만큼은 꼭 지우거나 더해야 하므로, 그것만으로 상한을 넘으면 탐색(최대 2001회차·trace 수십 MB) 없이 바로 포기한다(WP-2677 리뷰 후속).
+  if (Math.abs(n - m) > MYERS_MAX_EDITS) return null;
   const off = MYERS_MAX_EDITS + 1;
   // v[off + k] = 대각선 k(= x - y)에서 지금까지 가장 멀리 간 x.
   const v = new Int32Array(2 * off + 1);
