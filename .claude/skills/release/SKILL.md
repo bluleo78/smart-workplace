@@ -24,7 +24,7 @@ node deploy/release/prepare.mjs plan            # to = HEAD(=origin/green), 기�
 결과(JSON): `base`·`baseVersion`·`to`·`range`·`bump`·`suggestedVersion`·`conflict`·`issues[{key, subjects, internal}]`·`unkeyed[]`.
 - 자리 규칙: 깨지는 변경(`type!:`·`BREAKING CHANGE:`) → major(0.x 에서는 minor), `feat` → minor, 그 밖 → patch. 내부 변경(테스트·리팩터·`infra`/`repo` scope)은 자리를 올리지 않는다. `hotfix/*` 는 patch 만. **사람이 확정한다.**
 - `conflict` 가 있으면(제안 버전의 태그가 이미 있음) 멈추고 알린다 — 대개 로컬 main 이 뒤처졌다(`git fetch`).
-- 이슈 키는 커밋 제목과 본문 `Refs:` 줄에서만 모은다.
+- 이슈 키는 커밋 제목과 본문 `Refs:` 줄에서, 머지 커밋은 제목의 `merge: <키>` 에서 모은다(머지는 자리 계산에 넣지 않는다).
 - `to` 는 이 릴리스에 담을 마지막 커밋이다. 노트 커밋은 이 커밋 바로 위에 올리고, 태그는 노트 커밋에 찍는다(그 사이 main 에 들어온 다른 머지가 섞이지 않게).
 - **릴리스는 `origin/green` 에서 한다**(WP-2003). 개발 PR 은 push 게이트 없이 main 에 바로 머지되고, 검토자 AI 가 main 을 풀테스트해 통과한 커밋으로만 `green` 을 fast-forward 한다 — main 끝은 아직 검증 전이라 깨져 있을 수 있다. 그래서 `to` 는 `origin/green` 이고, `origin/green..origin/main` 의 커밋은 다음 릴리스로 넘긴다(몇 개 남았는지 사용자에게 알린다). green 이 지난 태그에서 움직이지 않았으면(`git log v<지난 버전>..origin/green` 이 노트 커밋뿐) 낼 것이 없다고 알리고 멈춘다. `origin/green` 이 없을 때만 main 에서 딴다.
 
