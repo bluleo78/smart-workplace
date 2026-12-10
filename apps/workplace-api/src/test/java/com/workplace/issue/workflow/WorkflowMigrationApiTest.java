@@ -407,6 +407,50 @@ class WorkflowMigrationApiTest extends IntegrationTestBase {
   }
 
   @Test
+  @DisplayName("일괄 — 프로젝트를 못 보는 비멤버는 실재 id 도 없는 id 와 같은 404")
+  void bulk_nonMember_404_sameAsMissing() {
+    Started a = started(yaml("작업", OUTCOMES_DEFAULT));
+    publishNext(a.wf, yaml("새 작업", OUTCOMES_DEFAULT));
+    long outsider = human(); // 프로젝트 멤버로 넣지 않는다
+
+    JsonNode real = expect(bulk(a.wf, null, false), outsider, 404);
+    JsonNode realDry = expect(bulk(a.wf, null, true), outsider, 404);
+    JsonNode missing = expect(bulk(987654321L, null, false), outsider, 404);
+
+    assertThat(code(real)).isEqualTo(code(missing));
+    assertThat(real.path("message").asText()).isEqualTo(missing.path("message").asText());
+    assertThat(code(realDry)).isEqualTo(code(missing));
+    // dryRun 응답 본문 메시지도 없는 id 와 같아야 한다 — dryRun 응답 메시지로도 존재가 새지 않음을 고정(WP-2640)
+    assertThat(realDry.path("message").asText()).isEqualTo(missing.path("message").asText());
+    assertThat(versionNo(a.issue)).isEqualTo(1);
+  }
+
+  @Test
+  @DisplayName("일괄 — OPEN 프로젝트는 비멤버도 볼 수 있으므로 관리자가 아니면 403(404 로 숨기지 않음)")
+  void bulk_openProjectNonMember_403() {
+    // OPEN 프로젝트는 누구나 읽으므로 존재가 이미 보인다 — 404 로 숨길 이유가 없다.
+    // canRead 판정의 다른 쪽(읽을 수 있으나 관리자 아님 → 403)을 고정한다(WP-2640).
+    TenantContext.set(1L);
+    long openProject =
+        projectService
+            .create(pm, new CreateProjectRequest(uniqueProjectKey("WO"), "공개", "x", "OPEN"))
+            .id();
+    JsonNode created =
+        expect(
+            post(API + "/projects/" + openProject + "/workflows")
+                .content(
+                    json("name", "흐름 " + UUID.randomUUID(), "yaml", yaml("작업", OUTCOMES_DEFAULT))),
+            pm,
+            201);
+    long wf = created.get("id").asLong();
+    long outsider = human(); // 프로젝트 멤버로 넣지 않는다
+
+    JsonNode e = expect(bulk(wf, null, true), outsider, 403);
+
+    assertThat(code(e)).isEqualTo("WORKFLOW_NOT_MANAGER");
+  }
+
+  @Test
   @DisplayName(
       "일괄 — 목록을 읽은 뒤 끝난 실행·이미 최신인 실행은 잠근 뒤 재확인에서 NOT_ACTIVE·ALREADY_LATEST 로 거절되고 다른 건은 옮겨진다")
   void bulk_recheckAfterLock_rejectsStaleTargets() {
