@@ -120,7 +120,8 @@ export function ContactDetailPanel({
     return (
       <div data-testid="contact-detail-member" className="p-4">
         <div className="mb-1 flex items-center gap-2">
-          <h2 className="text-lg font-semibold">{m.name}</h2>
+          {/* WP-2584: 공백 없는 긴 이름은 flex 항목의 기본 min-width(auto) 때문에 줄어들지 못하고 패널 밖으로 넘쳤다 — min-w-0 + break-words 로 줄바꿈하고 별 단추는 shrink-0 으로 밀려나지 않게 한다. */}
+          <h2 className="min-w-0 break-words text-lg font-semibold">{m.name}</h2>
           {/* 멤버 즐겨찾기 토글 버튼 */}
           <button
             type="button"
@@ -131,7 +132,7 @@ export function ContactDetailPanel({
             onClick={() => {
               if (!favoritePending) toggle.mutate({ targetType: selected.type, targetId: selected.id, isFavorite: m.isFavorite })
             }}
-            className="rounded p-1 hover:bg-accent"
+            className="shrink-0 rounded p-1 hover:bg-accent"
           >
             <Star className={cn('h-5 w-5', m.isFavorite && 'fill-yellow-400 text-yellow-400')} />
           </button>
@@ -155,7 +156,8 @@ export function ContactDetailPanel({
       <div className="mb-4 flex items-start justify-between gap-3">
         <div className="min-w-0">
           <div className="flex items-center gap-2">
-            <h2 className="text-lg font-semibold">{e.name}</h2>
+            {/* WP-2584: 위 멤버 제목과 같은 까닭 — 긴 무공백 이름을 줄바꿈하고 별 단추는 줄어들지 않게 한다. */}
+            <h2 className="min-w-0 break-words text-lg font-semibold">{e.name}</h2>
             {/* 외부 연락처 즐겨찾기 토글 버튼 */}
             <button
               type="button"
@@ -166,7 +168,7 @@ export function ContactDetailPanel({
               onClick={() => {
                 if (!favoritePending) toggle.mutate({ targetType: selected.type, targetId: selected.id, isFavorite: e.isFavorite })
               }}
-              className="rounded p-1 hover:bg-accent"
+              className="shrink-0 rounded p-1 hover:bg-accent"
             >
               <Star className={cn('h-5 w-5', e.isFavorite && 'fill-yellow-400 text-yellow-400')} />
             </button>
