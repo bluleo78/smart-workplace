@@ -97,7 +97,7 @@ function IssueBoardViewInner({
   excludeAiDelegated?: boolean;
 }) {
   const isMobile = useIsMobile();
-  // 보드가 쓰는 모든 검색(컬럼·그룹·모바일 탭)의 필터 — 옵트인일 때만 aiDelegation 을 얹는다. useMemo 로 참조를 지켜 쿼리 옵션이 매 렌더 갈리지 않게 한다.
+  // 보드가 쓰는 모든 검색(컬럼·그룹·모바일 탭)의 필터 — 옵트인일 때만 aiDelegation 을 얹는다. 부모(개인·프로젝트 화면)가 baseFilters 를 매 렌더 새 객체로 넘겨 useMemo 의 참조 보존 효과는 사실상 없다 — 쿼리 키는 값(구조) 비교라 refetch 는 일어나지 않으며, 의존성 정리용으로만 둔다.
   const filters = useMemo<IssueFilters>(
     () => (excludeAiDelegated ? { ...baseFilters, aiDelegation: 'exclude' } : baseFilters),
     [baseFilters, excludeAiDelegated],

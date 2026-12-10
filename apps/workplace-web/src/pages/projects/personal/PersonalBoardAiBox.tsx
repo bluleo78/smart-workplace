@@ -22,6 +22,7 @@ export function PersonalBoardAiBox({
   // 보드 쿼리와 같은 filters 에 only 를 얹는다 — 두 쿼리의 합이 전체라 건수가 어긋나지 않는다.
   const q = useIssueSearch(projectKey, { ...filters, aiDelegation: 'only' }, 100);
   const items = q.data?.pages.flatMap((p) => p.items ?? []).filter((x) => x != null) ?? [];
+  // 불러오는 동안(isPending)은 아무것도 그리지 않는다 — items 가 비어 AiDelegationBox 가 null 을 돌려주므로 자리를 예약하지 않고, 도착하면 보드가 한 번 밀린다(의도).
   if (failedWithoutData(q))
     return (
       <LoadErrorState
@@ -34,6 +35,8 @@ export function PersonalBoardAiBox({
     );
   return (
     <AiDelegationBox
+      // storageKey 를 key 로 — 브레이크포인트를 넘나들면 새로 마운트해 새 키의 저장값을 다시 읽는다(usePersistentToggle 은 첫 값만 읽어, 옛 키 상태가 새 키에 써지는 것을 막는다).
+      key={isMobile ? `${AI_BOX_OPEN_KEY}.mobileBoard` : AI_BOX_OPEN_KEY}
       projectKey={projectKey}
       items={items}
       hasMore={q.hasNextPage}

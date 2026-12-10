@@ -1468,3 +1468,20 @@ describe('보드 AI 위임 띠(WP-2636)', () => {
     expect(api.searches.every((p) => p.get('aiDelegation') === 'exclude')).toBe(true)
   })
 })
+
+// WP-2636 — 상자 쿼리가 대기 중인 동안 본 목록이 0건이어도 빈 상태가 깜빡이지 않는다.
+test('상자 쿼리 대기 중에는 본 목록이 비어도 빈 상태 없이 로딩을 보인다', async () => {
+  const api = personalApi([])
+  api.handlers.unshift(
+    http.get(`${BASE}/issues`, async ({ request }) => {
+      if (new URL(request.url).searchParams.get('aiDelegation') !== 'only') return undefined
+      await delay(800)
+      return HttpResponse.json(createIssueSearchResponse([]))
+    }),
+  )
+  await open(`/projects/${KEY}`, api, 'personal-loading')
+  expect(screen.queryByTestId('personal-empty')).not.toBeInTheDocument()
+  // 상자 응답이 오면 그제야 빈 상태.
+  expect(await screen.findByTestId('personal-empty')).toBeInTheDocument()
+  expect(screen.queryByTestId('personal-loading')).not.toBeInTheDocument()
+})

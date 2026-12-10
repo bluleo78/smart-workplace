@@ -40,13 +40,32 @@ describe('sortAiDelegated', () => {
     expect(sortAiDelegated(items).map((i) => i.id)).toEqual([4, 3, 2, 1, 5])
   })
   it('원본 배열을 바꾸지 않는다', () => {
-    const items = [issue({ id: 1, agentWork: [work('WAITING')] }), issue({ id: 2, agentWork: [work('FAILED')] })]
+    const items = [issue({ id: 1, agentWork: [work('WAITING')] }), issue({ id: 2, agentWork: [work('WORKING')] })]
     sortAiDelegated(items)
     expect(items.map((i) => i.id)).toEqual([1, 2])
   })
 })
 
 describe('aiDelegationStatusCounts', () => {
+  it('AI 담당이지만 활성 작업이 없으면 행 배지와 같이 「AI 위임」으로 세고 「시작 전」은 없다', () => {
+    expect(aiDelegationStatusCounts([issue({ status: 'IN_PROGRESS', agentWork: [] })])).toEqual([
+      { label: 'AI 위임', count: 1, human: false },
+    ])
+  })
+  it('응답 순서를 뒤집어도 같은 결과', () => {
+    const items = [
+      issue({ status: 'IN_PROGRESS', agentWork: [] }),
+      issue({ agentWork: [work('REVIEW')] }),
+      issue({ agentWork: [work('WORKING')] }),
+      issue({ agentWork: [work('FAILED')] }),
+    ]
+    expect(aiDelegationStatusCounts([...items].reverse())).toEqual(aiDelegationStatusCounts(items))
+  })
+  it('「시작 전」은 실제 NOT_STARTED(TODO + AI 담당 + 작업 없음)일 때만', () => {
+    expect(aiDelegationStatusCounts([issue({ status: 'TODO', agentWork: [] })])).toEqual([
+      { label: '시작 전', count: 1, human: false },
+    ])
+  })
   it('상태 라벨별 건수를 정렬 순서로, 사람이 할 일 여부와 함께 낸다', () => {
     const items = [
       issue({ agentWork: [work('WORKING')] }),
