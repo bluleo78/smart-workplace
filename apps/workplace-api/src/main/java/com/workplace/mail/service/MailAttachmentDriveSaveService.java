@@ -62,8 +62,8 @@ public class MailAttachmentDriveSaveService {
    * @throws EmailAttachmentNotFoundException 없거나 남의 첨부·비활성 계정(404), 원본이 메일 서버에 없을 때(404)
    * @throws com.workplace.drive.exception.DriveSpaceNotFoundException 공간 비멤버(404, 존재 은닉)
    * @throws com.workplace.drive.exception.DriveForbiddenException EDITOR 미만·보관된 공간(403)
-   * @throws com.workplace.drive.exception.DriveFolderNotFoundException 없거나 휴지통 폴더(404)
-   * @throws com.workplace.drive.exception.DriveFolderNotFoundException 없거나 다른 공간의 폴더(404)
+   * @throws com.workplace.drive.exception.DriveFolderNotFoundException 없거나 휴지통이거나 다른 공간의 폴더(404) —
+   *     존재 여부가 드러나지 않게 같은 응답(WP-2644)
    * @throws com.workplace.drive.exception.DriveDuplicateNameException 같은 폴더에 같은 이름(409)
    * @throws com.workplace.drive.exception.DriveQuotaExceededException 저장 한도 초과(409) — manifest 크기로
    *     알면 받기 전에
