@@ -65,7 +65,7 @@ export function buildSharedTools(client: SharedToolClient, opts: SharedToolOptio
   return [
     ...buildSharedIssueTools(client),
     ...buildProjectTools(client),
-    ...buildWikiTools(client),
+    ...buildWikiTools(client, opts),
     ...buildCalendarTools(client),
     ...buildMailTools(client),
     ...buildMemberTools(client),

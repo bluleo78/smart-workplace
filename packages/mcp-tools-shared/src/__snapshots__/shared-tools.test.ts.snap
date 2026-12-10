@@ -1175,9 +1175,19 @@ exports[`buildSharedTools > 도구별 입력 JSON 스키마 스냅샷 1`] = `
         "body": {
           "type": "string",
         },
+        "bodyFileId": {
+          "exclusiveMinimum": 0,
+          "maximum": 9007199254740991,
+          "type": "integer",
+        },
         "html": {
           "minLength": 1,
           "type": "string",
+        },
+        "htmlFileId": {
+          "exclusiveMinimum": 0,
+          "maximum": 9007199254740991,
+          "type": "integer",
         },
         "parentId": {
           "exclusiveMinimum": 0,
@@ -4723,6 +4733,11 @@ exports[`buildSharedTools > 도구별 입력 JSON 스키마 스냅샷 1`] = `
         "body": {
           "type": "string",
         },
+        "bodyFileId": {
+          "exclusiveMinimum": 0,
+          "maximum": 9007199254740991,
+          "type": "integer",
+        },
         "edits": {
           "items": {
             "additionalProperties": false,
@@ -4757,6 +4772,11 @@ exports[`buildSharedTools > 도구별 입력 JSON 스키마 스냅샷 1`] = `
         },
         "html": {
           "type": "string",
+        },
+        "htmlFileId": {
+          "exclusiveMinimum": 0,
+          "maximum": 9007199254740991,
+          "type": "integer",
         },
         "pageId": {
           "exclusiveMinimum": 0,

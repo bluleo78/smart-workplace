@@ -25,6 +25,7 @@ function mockClient(): WikiToolClient {
     updateWikiPage: vi.fn().mockResolvedValue({}),
     createWikiHtmlPage: vi.fn().mockResolvedValue({}),
     saveWikiHtml: vi.fn().mockResolvedValue({}),
+    readStagedTextFile: vi.fn().mockResolvedValue({ name: 'a.txt', content: '' }),
     claimWikiImages: vi.fn().mockResolvedValue([]),
     listWikiPages: vi.fn().mockResolvedValue([]),
     getWikiBacklinks: vi.fn().mockResolvedValue([]),
@@ -250,7 +251,7 @@ describe('buildWikiTools', () => {
 
   it('WP-1243: create_wiki_page 는 body 와 html 을 함께 주거나, title 도 <title> 도 없으면 아무것도 만들지 않고 거부한다', async () => {
     const c = mockClient();
-    await expect(tool(c, 'create_wiki_page').handler({ spaceId: 5, title: 't', body: 'a', html: '<p>b</p>' })).rejects.toThrow('함께 줄 수 없습니다');
+    await expect(tool(c, 'create_wiki_page').handler({ spaceId: 5, title: 't', body: 'a', html: '<p>b</p>' })).rejects.toThrow('본문 출처는 하나만 줍니다 — body·html·bodyFileId·htmlFileId 중 하나만 주세요.');
     await expect(tool(c, 'create_wiki_page').handler({ spaceId: 5, html: '<p>제목 없음</p>' })).rejects.toThrow('title 이 필요합니다');
     expect(c.createWikiPage).not.toHaveBeenCalled();
   });
@@ -1078,5 +1079,158 @@ describe('WP-2628 생성·되돌리기 줄인 응답', () => {
     const out = JSON.parse(resultText(await tool(c, 'create_wiki_page').handler({ spaceId: 5, title: 't', html, asDocument: true })));
     expect(out).toMatchObject({ pageId: 8, kind: 'HTML', bodyLength: 1, htmlLength: html.length });
     expect(out).not.toHaveProperty('html');
+  });
+});
+
+describe('WP-2629: create/update_wiki_page 파일 본문 출처', () => {
+  const SINGLE_SOURCE_ERROR = '본문 출처는 하나만 줍니다 — body·html·bodyFileId·htmlFileId 중 하나만 주세요.';
+  const HTML_FILE = '<html><head><title>보고서</title></head><body><p>x</p></body></html>\r\n';
+  const stage = (c: WikiToolClient, content: string) => vi.mocked(c.readStagedTextFile).mockResolvedValue({ name: 'a.html', content });
+  const noServerCalls = (c: WikiToolClient) => {
+    for (const m of ['readStagedTextFile', 'createWikiPage', 'createWikiHtmlPage', 'updateWikiPage', 'saveWikiHtml', 'claimWikiImages'] as const) {
+      expect(c[m]).not.toHaveBeenCalled();
+    }
+  };
+
+  it('create: htmlFileId 로 html 과 같은 본문·<title> 제목', async () => {
+    const c = mockClient();
+    stage(c, HTML_FILE);
+    vi.mocked(c.createWikiPage).mockResolvedValue({ id: 3, version: 1 });
+    await tool(c, 'create_wiki_page').handler({ spaceId: 5, htmlFileId: 9 });
+    expect(c.readStagedTextFile).toHaveBeenCalledWith(9);
+    expect(c.createWikiPage).toHaveBeenCalledWith(5, { parentId: null, title: '보고서' });
+    expect(vi.mocked(c.updateWikiPage).mock.calls[0]).toStrictEqual([3, { version: 1, body: htmlToWikiBody(HTML_FILE) }]);
+    expect(JSON.stringify(vi.mocked(c.createWikiPage).mock.calls)).not.toContain('<html>');
+  });
+
+  it('create: htmlFileId+asDocument 는 createWikiHtmlPage 에 파일 내용 그대로', async () => {
+    const c = mockClient();
+    stage(c, HTML_FILE);
+    vi.mocked(c.createWikiHtmlPage).mockResolvedValue({ id: 8, kind: 'HTML', version: 2 });
+    await tool(c, 'create_wiki_page').handler({ spaceId: 5, htmlFileId: 9, asDocument: true });
+    expect(c.createWikiHtmlPage).toHaveBeenCalledWith(5, { parentId: null, title: '보고서', html: HTML_FILE });
+    expect(c.createWikiPage).not.toHaveBeenCalled();
+  });
+
+  it('create: bodyFileId 는 body 와 같다', async () => {
+    const c = mockClient();
+    stage(c, '# 안건\n- 하나');
+    vi.mocked(c.createWikiPage).mockResolvedValue({ id: 3, version: 1 });
+    await tool(c, 'create_wiki_page').handler({ spaceId: 5, title: '회의록', bodyFileId: 4 });
+    expect(c.createWikiPage).toHaveBeenCalledWith(5, { parentId: null, title: '회의록' });
+    expect(vi.mocked(c.updateWikiPage).mock.calls[0]).toStrictEqual([3, { version: 1, body: '# 안건\n- 하나' }]);
+  });
+
+  it('create: 파일 읽기 실패면 페이지를 만들지 않는다', async () => {
+    const c = mockClient();
+    vi.mocked(c.readStagedTextFile).mockRejectedValue(new Error('스테이징 파일을 찾을 수 없습니다'));
+    await expect(tool(c, 'create_wiki_page').handler({ spaceId: 5, title: 't', bodyFileId: 4 })).rejects.toThrow('스테이징 파일을 찾을 수 없습니다');
+    await expect(tool(c, 'create_wiki_page').handler({ spaceId: 5, title: 't', htmlFileId: 4, asDocument: true })).rejects.toThrow('스테이징 파일을 찾을 수 없습니다');
+    expect(c.createWikiPage).not.toHaveBeenCalled();
+    expect(c.createWikiHtmlPage).not.toHaveBeenCalled();
+  });
+
+  it('create/update: 본문 출처 둘 이상이면 오류(클라이언트 미호출)', async () => {
+    const cases: Record<string, unknown>[] = [
+      { body: 'a', bodyFileId: 1 },
+      { html: '<p>x</p>', htmlFileId: 1 },
+      { bodyFileId: 1, htmlFileId: 2 },
+      { body: 'a', html: '<p>x</p>' },
+    ];
+    for (const extra of cases) {
+      const c = mockClient();
+      await expect(tool(c, 'create_wiki_page').handler({ spaceId: 5, title: 't', ...extra })).rejects.toThrow(SINGLE_SOURCE_ERROR);
+      // update 는 스키마(superRefine)가 edits 까지 다섯 출처의 배타를 막는다(WP-2630 합침).
+      await expect(tool(c, 'update_wiki_page').handler({ pageId: 7, version: 1, ...extra })).rejects.toThrow('body·html·bodyFileId·htmlFileId·edits 는 하나만 줍니다');
+      noServerCalls(c);
+    }
+  });
+
+  it('create/update 설명에 파일 출처 안내 문장이 그대로 있다', () => {
+    const sentence = 'A document you already have as a file: if upload_file is available, stage it (upload link or source) and pass htmlFileId/bodyFileId instead of re-typing it.';
+    for (const n of ['create_wiki_page', 'update_wiki_page']) expect(tool(mockClient(), n).description).toContain(sentence);
+  });
+
+  // 업로드 링크를 끈 판(AI Chat)에는 링크를 권하지 않고 source 만 안내한다.
+  it('allowUploadLink:false 면 설명이 업로드 링크를 권하지 않는다', () => {
+    const noLink = buildWikiTools(mockClient(), { allowUploadLink: false });
+    for (const n of ['create_wiki_page', 'update_wiki_page']) {
+      const d = noLink.find((x) => x.name === n)!.description;
+      expect(d).toContain('stage it (source) and pass htmlFileId/bodyFileId');
+      expect(d).not.toContain('upload link');
+    }
+  });
+
+  it('create: asDocument 는 bodyFileId 와 불가', async () => {
+    const c = mockClient();
+    await expect(tool(c, 'create_wiki_page').handler({ spaceId: 5, title: 't', bodyFileId: 4, asDocument: true })).rejects.toThrow(
+      'asDocument 는 html 또는 htmlFileId 와 함께(body 없이) 줍니다.',
+    );
+    noServerCalls(c);
+  });
+
+  // 리뷰 지적: 빈 파일로 노트·HTML 문서를 통째로 비우지 않는다 — create·update, bodyFileId·htmlFileId 모두 거절하고 아무것도 만들거나 저장하지 않는다.
+  it('create/update: 빈 파일 출처는 거절한다', async () => {
+    const EMPTY = '파일(fileId 4)이 비어 있습니다';
+    const c = mockClient();
+    stage(c, '');
+    await expect(tool(c, 'create_wiki_page').handler({ spaceId: 5, title: 't', htmlFileId: 4 })).rejects.toThrow(EMPTY);
+    await expect(tool(c, 'create_wiki_page').handler({ spaceId: 5, title: 't', bodyFileId: 4 })).rejects.toThrow(EMPTY);
+    await expect(tool(c, 'update_wiki_page').handler({ pageId: 8, version: 4, htmlFileId: 4 })).rejects.toThrow(EMPTY);
+    await expect(tool(c, 'update_wiki_page').handler({ pageId: 7, version: 1, bodyFileId: 4 })).rejects.toThrow(EMPTY);
+    for (const m of ['createWikiPage', 'createWikiHtmlPage', 'updateWikiPage', 'saveWikiHtml', 'claimWikiImages'] as const) expect(c[m]).not.toHaveBeenCalled();
+  });
+
+  it('update: 파일 출처도 version 이 필요하고 edits 와 함께 줄 수 없다', async () => {
+    const c = mockClient();
+    await expect(tool(c, 'update_wiki_page').handler({ pageId: 7, bodyFileId: 4 })).rejects.toThrow('기준 판 version 이 필요합니다');
+    await expect(tool(c, 'update_wiki_page').handler({ pageId: 7, htmlFileId: 4 })).rejects.toThrow('기준 판 version 이 필요합니다');
+    await expect(
+      tool(c, 'update_wiki_page').handler({ pageId: 7, version: 1, bodyFileId: 4, edits: [{ oldText: 'a', newText: 'b' }] }),
+    ).rejects.toThrow('하나만 줍니다');
+    noServerCalls(c);
+  });
+
+  it('update: bodyFileId 는 body 처럼 저장하고 changedLines 를 준다', async () => {
+    const c = mockClient();
+    stage(c, 'a\nB\nc');
+    vi.mocked(c.getWikiPage).mockResolvedValue({ id: 7, version: 3, body: 'a\nb\nc' });
+    vi.mocked(c.updateWikiPage).mockResolvedValue({ id: 7, version: 4 });
+    const out = JSON.parse(resultText(await tool(c, 'update_wiki_page').handler({ pageId: 7, version: 3, bodyFileId: 4 })));
+    expect(c.updateWikiPage).toHaveBeenCalledWith(7, { version: 3, body: 'a\nB\nc' });
+    expect(out).toMatchObject({ pageId: 7, version: 4, changedLines: 1 });
+  });
+
+  it('update: htmlFileId 는 saveWikiHtml 로 원본 전체 교체', async () => {
+    const c = mockClient();
+    stage(c, HTML_FILE);
+    vi.mocked(c.saveWikiHtml).mockResolvedValue({ id: 8, version: 5 });
+    await tool(c, 'update_wiki_page').handler({ pageId: 8, version: 4, htmlFileId: 9 });
+    expect(c.saveWikiHtml).toHaveBeenCalledWith(8, { version: 4, html: HTML_FILE });
+    expect(c.updateWikiPage).not.toHaveBeenCalled();
+  });
+
+  it('update: htmlFileId+fileIds 오류', async () => {
+    const c = mockClient();
+    await expect(tool(c, 'update_wiki_page').handler({ pageId: 8, version: 4, htmlFileId: 9, fileIds: [1] })).rejects.toThrow('fileIds 와 함께 줄 수 없습니다');
+    noServerCalls(c);
+  });
+
+  it('update: bodyFileId 는 claim 전에 읽는다', async () => {
+    const c = mockClient();
+    const order: string[] = [];
+    vi.mocked(c.readStagedTextFile).mockImplementation(async () => (order.push('read'), { name: 'a.md', content: 'x' }));
+    vi.mocked(c.claimWikiImages).mockImplementation(async () => (order.push('claim'), []));
+    vi.mocked(c.updateWikiPage).mockImplementation(async () => (order.push('update'), { id: 7, version: 2 }));
+    await tool(c, 'update_wiki_page').handler({ pageId: 7, version: 1, bodyFileId: 4, fileIds: [2] });
+    expect(order).toStrictEqual(['read', 'claim', 'update']);
+  });
+
+  it('update: 파일 읽기 실패면 저장하지 않는다', async () => {
+    const c = mockClient();
+    vi.mocked(c.readStagedTextFile).mockRejectedValue(new Error('스테이징 파일을 찾을 수 없습니다'));
+    await expect(tool(c, 'update_wiki_page').handler({ pageId: 7, version: 1, bodyFileId: 4, fileIds: [2] })).rejects.toThrow('스테이징 파일을 찾을 수 없습니다');
+    await expect(tool(c, 'update_wiki_page').handler({ pageId: 7, version: 1, htmlFileId: 4 })).rejects.toThrow('스테이징 파일을 찾을 수 없습니다');
+    for (const m of ['updateWikiPage', 'saveWikiHtml', 'claimWikiImages'] as const) expect(c[m]).not.toHaveBeenCalled();
   });
 });
