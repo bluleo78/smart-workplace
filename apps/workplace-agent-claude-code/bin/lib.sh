@@ -692,7 +692,7 @@ $runner_items"
 }
 
 # 3. ~/.claude/settings.json — 매번 덮어쓴다(재생성된 Pod 에 옛 값이 남지 않게, Review Focus 5). 플러그인 MCP 주소는 플러그인 설정
-#    server_url(기본은 운영) 이라 GENIA_WORKS_MCP_URL 로 채운다. claude-plugins-official 은 내장이 아니라 빌드 때 더한 것 — 빼면 LSP 플러그인이 사라진다.
+#    server_url(기본은 운영) 이라 GENIA_WORKS_MCP_URL 로 채운다. claude-plugins-official 은 내장이 아니라 빌드 때 더한 마켓플레이스다(LSP 플러그인은 WP-2648 로 뺐다 — 마켓플레이스 등록만 남긴다).
 #    genia-works 마켓플레이스 주소는 2번이 정한 MARKETPLACE_URL — 설정의 주소가 등록된 주소와 다르면 그 마켓플레이스가 목록에서 사라진다(실측).
 #    플러그인 명령(install 등)도 이 파일을 고치므로 2번 뒤에 쓴다.
 #    추론 강도(WP-1542)는 설정 칸 effort 를 effortLevel 로 적는다. Claude Code 는 low·medium·high·xhigh·max 다섯 값만 받고 그 밖은 거부하므로 그 값만 통과시킨다.

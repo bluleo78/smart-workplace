@@ -243,11 +243,11 @@ test('writesSettingsFromConfig', (t) => {
   const s = JSON.parse(f.read('home', '.claude', 'settings.json'));
   assert.equal(s.model, 'opus');
   assert.equal(s.stale, undefined); // 매번 덮어쓴다 — 옛 값이 남지 않는다
-  assert.equal(Object.keys(s.enabledPlugins).length, 8);
+  assert.equal(Object.keys(s.enabledPlugins).length, 6);
   assert.ok(Object.values(s.enabledPlugins).every((v) => v === true));
   assert.equal(s.enabledPlugins['superpowers@superpowers-marketplace'], true);
   assert.deepEqual(s.extraKnownMarketplaces['genia-works'].source, { source: 'url', url: 'http://127.0.0.1:9/claude/marketplace.json' });
-  // 덮어써도 claude-plugins-official(빌드 때 더한 마켓플레이스)이 남아야 LSP 플러그인이 사라지지 않는다
+  // 덮어써도 claude-plugins-official(빌드 때 더한 마켓플레이스)이 남아야 한다(WP-2648 로 LSP 플러그인은 뺐고 등록만 남긴다)
   assert.deepEqual(s.extraKnownMarketplaces['claude-plugins-official'].source, { source: 'github', repo: 'anthropics/claude-plugins-official' });
   // superpowers 는 만든 사람의 마켓플레이스에서 받는다(WP-1336) — 덮어써도 남아야 superpowers 가 사라지지 않는다
   assert.deepEqual(s.extraKnownMarketplaces['superpowers-marketplace'].source, { source: 'github', repo: 'obra/superpowers-marketplace' });
@@ -2668,4 +2668,16 @@ test('디스크 정리: pnpm — prune 이 끝난 뒤에는 바로 설치할 수
   assert.equal(r.status, 0, r.stderr);
   assert.match(r.stderr, /디스크 정리: pnpm — store prune 완료/);
   assert.deepEqual(x.events(), ['start store prune', 'end store prune', 'start install', 'end install']);
+});
+
+// 언어 서버(*-lsp) 플러그인은 템플릿·plugins.lock 어디에도 없어야 한다(WP-2648) — 언어 서버가 세션 수명 동안 워크트리를 쌓아 Pod 메모리를 넘기는 일이 있었다.
+test('템플릿과 plugins.lock 에 언어 서버(*-lsp) 플러그인이 없다 (WP-2648)', () => {
+  const template = readFileSync(join(appDir, '..', 'workplace-api', 'src', 'main', 'resources', 'agent-templates', 'claude-code.yaml'), 'utf8');
+  // 주석 줄(#)은 빼고 본다 — 지운 플러그인을 설명하는 주석이 들어와도 실제 설치가 아니면 실패하지 않게.
+  const noComments = (s) => s.split('\n').filter((l) => !l.trim().startsWith('#')).join('\n');
+  assert.ok(!/-lsp@/.test(noComments(readFileSync(lockFile, 'utf8'))), 'plugins.lock 에 -lsp@ 가 있다');
+  assert.ok(!/-lsp\b/.test(noComments(template)), 'claude-code.yaml 에 -lsp 가 있다');
+  // 이미지에도 언어 서버 바이너리(jdtls·typescript-language-server)를 받거나 설치하는 줄이 되살아나지 않아야 한다 — 플러그인만 뺐다가 바이너리가 남으면 이미지만 커진다.
+  const dockerfile = noComments(readFileSync(join(appDir, 'Dockerfile'), 'utf8'));
+  assert.doesNotMatch(dockerfile, /jdt-language-server|jdtls|typescript-language-server/, 'Dockerfile 에 언어 서버 설치가 있다');
 });

@@ -11,8 +11,8 @@ Works 가 띄우는 AI Pod 의 작업 공간 이미지다(WP-1252). runner(`apps
 - 포트·프로세스 확인 도구(WP-1404): lsof, ss·ip(iproute2), nc(BSD 판), netstat, fuser·killall, file, xxd, column, bc, zip, dig, ping, rsync, uuidgen — Mac 에 기본으로 있어 스크립트가 쓰는 명령
 - playwright-cli(고정 버전, WP-1404) — 그 cli 가 품은 Playwright 의 chromium 을 `/ms-playwright` 에 굳히고, `~/.playwright/cli.config.json` 이 chromium headless 를 기본으로 둔다(`--config` 없이 `playwright-cli open <url>`). 엔트리포인트가 cli 설치를 PVC 브라우저 폴더의 `.links` 에 올려(`genia-playwright-cli`) 부팅 때 브라우저 정리(`browser-prune`)가 그 chromium 을 「쓰는 것」으로 남기게 하고, Xvfb 가상 화면(`DISPLAY=:99`)을 띄워 `--headed` 도 그리게 한다
 - Claude Code `2.1.330`(npm 전역 설치, `DISABLE_AUTOUPDATER=1`). 버전은 고정하고 손으로 올린다 — 칸이 쓰는 Code Mode 가 실험 기능이라 릴리스마다 바뀔 수 있다. 올릴 때는 다른 실행기 이미지 세 개의 `CLAUDE_CODE_VERSION` 도 같이 올리고(테스트가 같은지 본다), 아래 「Code Mode 확인」을 다시 한다
-- 언어 서버 jdtls, typescript-language-server
-- 플러그인 8개: 빌드할 때 `/home/agent` 에 받아 이미지에 넣는다. 버전은 [plugins.lock](plugins.lock)에 고정한다. 받은 버전이 lock 과 다르면 빌드가 실패한다. superpowers 는 만든 사람의 마켓플레이스(`obra/superpowers-marketplace`)에서 받는다(최신을 바로 싣는다). Gen:iA Code 이미지도 이 lock 을 받는다(`genia-works` 만 빼고).
+- 언어 서버는 넣지 않는다(아래 「언어 서버를 쓰지 않는다」)
+- 플러그인 6개: 빌드할 때 `/home/agent` 에 받아 이미지에 넣는다. 버전은 [plugins.lock](plugins.lock)에 고정한다. 받은 버전이 lock 과 다르면 빌드가 실패한다. superpowers 는 만든 사람의 마켓플레이스(`obra/superpowers-marketplace`)에서 받는다(최신을 바로 싣는다). Gen:iA Code 이미지도 이 lock 을 받는다(`genia-works` 만 빼고).
 - pnpm 감싸개(WP-2399, `bin/shim/pnpm`) — PATH 맨 앞에 두어 install 등 store 를 쓰는 명령은 공유 잠금, 디스크 정리의 `pnpm store prune` 은 배타 잠금(`$npm_config_store_dir/.genia-store.lock`)으로 겹치지 않게 한 뒤 원래 pnpm 에 넘긴다(prune 은 설치가 끝나길 `GENIA_PNPM_PRUNE_LOCK_WAIT` 초 기다리다 못 잡으면 종료 75 와 함께 `GENIA_PNPM_LOCK_SKIP_FILE` 에 표시를 남겨 디스크 정리가 「건너뜀」으로 읽는다). `pnpx` 는 `pnpm dlx` 로 넘기는 `bin/shim/pnpx` 가 같은 잠금을 받는다. 잠금을 쥔 pnpm 의 자손만(`GENIA_PNPM_STORE_LOCKED` 의 pid 가 조상일 때) 잠금 없이 통과한다. 설치류의 공유 잠금은 pnpm 이 아니라 보조 프로세스가 쥐고(pnpm 이 띄운 데몬이 fd 를 물려받아 잠금을 붙들지 않게) pnpm 이 끝나면 1초 안에 푼다(WP-2436). 이 감싸개는 Claude Code 이미지에만 있다 — Codex·OpenCode·Gen:iA Code 이미지의 pnpm 은 잠금 없이 돌고 디스크 정리는 도는 설치가 있으면 건너뛰는 확인만 지킨다
 - 사용자 `agent`(UID/GID 1001)
 
@@ -70,3 +70,7 @@ Code Mode 는 실험 기능이라 릴리스마다 켜는 방법이나 확인 플
 3. 「Code Mode (experimental)」 opt-in 창 없이 「Code Mode (experimental) is on」 줄이 보이고, 세션 기록(`~/.claude/projects/…/*.jsonl`)에 `REPL` 도구 호출이 있으면 된다.
 
 모델이 Opus 5.5 미만이거나 계정 게이트·정책 조건이 안 맞으면 Claude Code 가 창 없이 일반 모드로 뜬다(칸은 멈추지 않는다). Code Mode 세션에서는 Remote Control 을 쓸 수 없다(이 이미지는 쓰지 않는다).
+
+## 언어 서버를 쓰지 않는다 (WP-2648)
+
+`typescript-lsp`·`jdtls-lsp` 플러그인과 `jdtls`·`typescript-language-server` 는 이미지에 넣지 않는다. 까닭: 언어 서버는 워크트리가 아니라 Claude 세션(work-loop 칸)에 묶여 며칠씩 남고, 그동안 연 워크트리 프로젝트를 계속 쌓아 2~4G 씩 차지한다(끝난 이슈의 tsserver 가 1.7G 를 쥔 채 남았고, jdtls 는 `-Xmx` 가 없어 최대 4G). 칸이 둘이고 Gradle·테스트가 겹치면 상한(16Gi)을 넘어 OOMKilled 로 세션까지 죽는다. 타입 검사는 work-loop 가 저장소 명령(`pnpm typecheck` 등)으로 돈다. OpenCode 이미지의 `lsp: false`, Gen:iA Code 이미지의 언어 서버 없음과 같은 방침이다. `claude-plugins-official` 마켓플레이스 등록은 그대로 둔다.

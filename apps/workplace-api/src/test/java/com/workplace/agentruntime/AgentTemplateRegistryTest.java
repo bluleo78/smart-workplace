@@ -95,7 +95,7 @@ class AgentTemplateRegistryTest {
     assertThat(t.sidecars()).hasSize(1);
     assertThat(t.sidecars().get(0).name()).isEqualTo("dind");
     assertThat(t.sidecars().get(0).privileged()).isTrue();
-    assertThat(t.plugins()).hasSize(8);
+    assertThat(t.plugins()).hasSize(6); // 언어 서버 플러그인 2개를 뺐다(WP-2648)
   }
 
   /**
