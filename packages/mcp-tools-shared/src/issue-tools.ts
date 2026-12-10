@@ -399,7 +399,8 @@ export function buildSharedIssueTools(client: IssueToolClient): SharedTool[] {
         }
         // 같은 이름을 add 와 remove 에 함께 주면 지금 상태에 따라 400 이 되기도 조용히 add 만 되기도 한다 — 이름을 풀기 전에 거절한다.
         for (const [kind, add, remove] of [['라벨', addLabels, removeLabels], ['담당자', addAssignees, removeAssignees]] as const) {
-          const removed = new Set((remove ?? []).map(nameKey));
+          // 다듬으면 빈 이름은 겹침이 아니라 뒤의 「비어 있습니다」 검사로 거절되게 뺀다(WP-2662).
+          const removed = new Set((remove ?? []).map(nameKey).filter((k) => k !== ''));
           const both = (add ?? []).filter((n) => removed.has(nameKey(n)));
           if (both.length) throw new Error(`같은 ${kind}을(를) 추가와 삭제에 함께 줄 수 없습니다: ${both.join(', ')}`);
         }

@@ -859,6 +859,22 @@ describe('buildSharedIssueTools', () => {
     await expect(t.handler({ issueKey: 'WP-12', addLabels: ['버그'.normalize('NFC')], removeLabels: ['버그'.normalize('NFD')] })).rejects.toThrow('함께 줄 수 없습니다');
   });
 
+  it('WP-2662: update_issue removeLabels 에 보이지 않는 문자가 섞여도 라벨을 뗀다', async () => {
+    const c = mockClient();
+    vi.mocked(c.getProjectLabels).mockResolvedValue([{ id: 200, name: 'bug' }]);
+    const t = buildSharedIssueTools(c).find((x) => x.name === 'update_issue')!;
+    const rm = JSON.parse(resultText(await t.handler({ issueKey: 'WP-12', removeLabels: ['bug\u200b'] })));
+    expect(c.patchIssueLabels).toHaveBeenCalledWith('WP-12', { add: [], remove: [200] });
+    expect(rm.ignored).toBeUndefined();
+  });
+
+  it('WP-2662: 다듬으면 빈 이름끼리는 겹침이 아니라 빈 이름으로 거절한다', async () => {
+    const c = mockClient();
+    vi.mocked(c.getProjectLabels).mockResolvedValue([{ id: 200, name: 'bug' }]);
+    const t = buildSharedIssueTools(c).find((x) => x.name === 'update_issue')!;
+    await expect(t.handler({ issueKey: 'WP-12', addLabels: [' '], removeLabels: ['\u200b'] })).rejects.toThrow('비어 있습니다');
+  });
+
   it('WP-2642: update_issue addAssignees·removeAssignees(me 포함)는 PATCH 로 증분만 보낸다', async () => {
     const c = mockClient();
     const t = buildSharedIssueTools(c).find((x) => x.name === 'update_issue')!;

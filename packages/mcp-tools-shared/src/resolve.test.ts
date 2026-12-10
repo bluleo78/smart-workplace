@@ -175,6 +175,35 @@ describe('splitLabelNames', () => {
     expect(() => splitLabelNames(['ai-fix', '  '], existing)).toThrow('라벨 이름이 비어 있습니다.');
     expect(() => splitLabelNames(['x'.repeat(41)], existing)).toThrow('40자 이하');
   });
+
+  it('WP-2662: 다듬은 키가 겹치는 라벨은 정확한 이름을 먼저, 모호하면 고르지 않는다', () => {
+    const rows = [{ id: 1, name: 'Bug' }, { id: 2, name: 'bug\u200b' }];
+    expect(splitLabelNames(['Bug'], rows)).toEqual({ ids: [1], created: [] });
+    expect(splitLabelNames(['bug\u200b'], rows)).toEqual({ ids: [1], created: [] });
+    // 정확한 이름이 없고 다듬은 키만 둘 이상에 겹치면 고르지 않는다.
+    expect(splitLabelNames(['x'], [{ id: 3, name: 'x\u200b' }, { id: 4, name: 'X\u2060' }])).toEqual({ ids: [], created: ['x'] });
+    // 하나뿐이면 다듬은 키로 찾는다.
+    expect(splitLabelNames(['y'], [{ id: 5, name: 'y\u200b' }])).toEqual({ ids: [5], created: [] });
+  });
+
+  it('WP-2662: 앞뒤 보이지 않는 문자·줄바꿈을 서버처럼 다듬어 있는 라벨을 찾는다', () => {
+    const rows = [{ id: 1, name: 'bug' }, { id: 2, name: 'a b' }];
+    expect(splitLabelNames(['bug\u200b', '\u202Ebug', 'a\nb', 'a\r\n\tb'], rows)).toEqual({ ids: [1, 2], created: [] });
+  });
+
+  it('WP-2662: 보이지 않는 문자·결합 문자만이면 빈 이름', () => {
+    expect(() => splitLabelNames(['\u200b\u00a0'], existing)).toThrow('라벨 이름이 비어 있습니다.');
+    expect(() => splitLabelNames(['\u0301'], existing)).toThrow('라벨 이름이 비어 있습니다.');
+  });
+
+  it('WP-2662: 가운데 보이지 않는 문자는 서버처럼 남긴다', () => {
+    expect(splitLabelNames(['a\u200bb'], [{ id: 1, name: 'ab' }])).toEqual({ ids: [], created: ['a\u200bb'] });
+  });
+
+  it('WP-2662: 길이는 서버와 같은 UTF-16 단위', () => {
+    expect(splitLabelNames(['😀'.repeat(20)], existing)).toEqual({ ids: [], created: ['😀'.repeat(20)] });
+    expect(() => splitLabelNames(['😀'.repeat(21)], existing)).toThrow('40자 이하');
+  });
 });
 
 // #841: reporter 만 준 "내가 만든" 조회에 assignee=me 가 끼면 교집합이 되므로 둘 다 없을 때만 기본값.
@@ -303,6 +332,10 @@ describe('resolveComponentNames (WP-933)', () => {
     expect(resolveComponentNames([` ${nfd} `, '컴퓨트'], korean)).toEqual({ ids: [7], unknown: [], archived: [] });
   });
 
+  it('WP-2662: 구성요소도 보이지 않는 문자를 다듬어 찾는다', () => {
+    expect(resolveComponentNames(['web\u200b'], [{ id: 3, name: 'web', archived: false }]).ids).toEqual([3]);
+  });
+
   it('없는 이름은 unknown, 보관된 이름은 archived 로 따로 알린다(id 에는 넣지 않는다)', () => {
     expect(resolveComponentNames(['Compute', 'Nope', '옛 구성요소'], existing)).toEqual({ ids: [1], unknown: ['Nope'], archived: ['옛 구성요소'] });
   });
@@ -321,6 +354,13 @@ describe('resolveComponentNames (WP-933)', () => {
 
   it('빈 이름이면 throw 한다', () => {
     expect(() => resolveComponentIds([' '], existing)).toThrow('구성요소 이름이 비어 있습니다.');
+    // WP-2662: 보이지 않는 문자만이면 서버처럼 빈 이름으로 본다.
+    expect(() => resolveComponentIds(['\u200b\u00a0'], existing)).toThrow('구성요소 이름이 비어 있습니다.');
+  });
+
+  it('WP-2662: 다듬은 키가 겹치는 구성요소는 정확한 이름을 먼저 맞춘다', () => {
+    const rows = [{ id: 81, name: 'web', archived: false }, { id: 82, name: 'Web\u200b', archived: false }];
+    expect(resolveComponentNames(['web'], rows).ids).toEqual([81]);
   });
 });
 

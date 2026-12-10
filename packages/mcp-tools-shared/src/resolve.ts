@@ -262,17 +262,81 @@ export async function resolveAssigneeIds(
 /** 새 라벨 기본 색 — 웹 라벨 관리·create_project_meta·서버 이름 라벨 생성의 기본값과 같다. */
 export const DEFAULT_LABEL_COLOR = 'GRAY';
 
-/** 서버 라벨 이름 상한(label.name VARCHAR(40)) — 쓰기 전에 걸러 update_issue 가 일부만 저장되지 않게 한다. */
+/** 서버 라벨 이름 상한(label.name VARCHAR(40)) — 서버 normalizeNames 의 name.length() 와 같은 UTF-16 단위(JS length)로 센다(WP-2662). 쓰기 전에 걸러 update_issue 가 일부만 저장되지 않게 한다. */
 const LABEL_NAME_MAX = 40;
 
 /**
- * 라벨·구성요소 이름 비교용 정규화(WP-2657) — 서버는 이름을 NFC 로 저장하므로 분해형(NFD) 한글 입력도 같은 이름으로 맞추고 앞뒤 공백을 뺀다.
- * macOS 입력·복사 경로에서 NFD 가 섞여 들어와 같은 라벨을 못 찾고 새로 만들거나 못 떼는 일을 막는다.
+ * 라벨·구성요소 이름 비교용 정규화 — 서버 SingleLineTitles.normalize 의 TS 포트(WP-2657 NFC, WP-2662 나머지 규칙).
+ * 서버가 저장·비교하는 이름과 같은 키를 만들어, NFD 한글·보이지 않는 문자·줄바꿈이 섞인 입력이 서버와 다른 라벨로 판정돼
+ * 떼기가 무시되거나 「새로 만들 라벨」로 잘못 보고되지 않게 한다.
  */
-const normName = (x: string) => x.normalize('NFC').trim();
+const normName = (x: string): string => {
+  // 1) NFC, 2) 양방향 제어 문자 제거, 3) 제어 문자(줄바꿈·탭 등)·줄/문단 구분자 연속을 공백 하나로.
+  const oneLine = x
+    .normalize('NFC')
+    .replace(/[\u202A-\u202E\u2066-\u2069]/gu, '')
+    .replace(/[\p{Cc}\u2028\u2029]+/gu, ' ');
+  // 4) 앞뒤의 보이지 않는 문자는 양 끝에서만 코드 포인트 단위로 훑어 뗀다(정규식 `^X+|X+$` 의 제곱 시간 방지 — 서버 InvisibleChars 와 같은 이유).
+  //    서버 stripEdges 의 U+0085 꼬리 특례(옛 정규식 `$` 호환)는 옮기지 않는다: U+0085 는 제어 문자라 3) 에서 이미 공백이 되어 뗀다.
+  let start = 0;
+  let end = oneLine.length;
+  while (start < end) {
+    const cp = oneLine.codePointAt(start)!;
+    if (!isInvisibleCp(cp)) break;
+    start += cp > 0xffff ? 2 : 1;
+  }
+  while (end > start) {
+    const cp = oneLine.codePointAt(end - 1 - (isLowSurrogateAt(oneLine, end - 1) ? 1 : 0))!;
+    if (!isInvisibleCp(cp)) break;
+    end -= cp > 0xffff ? 2 : 1;
+  }
+  const trimmed = oneLine.slice(start, end);
+  // 5) 그려지는 글자가 하나도 없으면(결합 문자만 남은 경우 포함) 빈 이름 — 서버 PersonNames.VISIBLE 과 같은 범위.
+  return VISIBLE_CHAR.test(trimmed) ? trimmed : '';
+};
+
+/** 보이지 않는 문자 공통 범위 — \p{Z}, \p{Cf}, 한글 채움 문자, 점자 빈칸. INVISIBLE_CP·VISIBLE_CHAR 가 함께 써서 둘이 어긋나지 않게 한다. */
+const INVISIBLE_CLASS = String.raw`\p{Z}\p{Cf}\u115F\u1160\u3164\uFFA0\u2800`;
+/** 서버 InvisibleChars.isInvisible 과 같은 범위 — ASCII 공백류 + 공통 범위(WP-2662). */
+const INVISIBLE_CP = new RegExp(String.raw`^[\t\n\v\f\r ${INVISIBLE_CLASS}]$`, 'u');
+const isInvisibleCp = (cp: number): boolean => INVISIBLE_CP.test(String.fromCodePoint(cp));
+/** i 위치가 서로게이트 쌍의 뒤쪽 절반이고 앞이 앞쪽 절반인지 — 뒤에서 코드 포인트 단위로 훑을 때 쓴다. */
+const isLowSurrogateAt = (s: string, i: number): boolean => {
+  const c = s.charCodeAt(i);
+  const p = i > 0 ? s.charCodeAt(i - 1) : 0;
+  return c >= 0xdc00 && c <= 0xdfff && p >= 0xd800 && p <= 0xdbff;
+};
+/** 서버 PersonNames.VISIBLE — 보이지 않는 문자·제어 문자·홀로 그려지지 않는 결합 문자(\p{Mn}·\p{Me})가 아닌 글자 하나. */
+const VISIBLE_CHAR = new RegExp(String.raw`[^\s\p{Cc}\p{Mn}\p{Me}${INVISIBLE_CLASS}]`, 'u');
 
 /** 대소문자를 무시하는 이름 비교 키(WP-2657) — normName 뒤 소문자(서버 유일 제약 lower(name) 과 같은 기준). update_issue 의 add·remove 겹침 검사도 같은 키를 쓴다. */
 export const nameKey = (x: string) => normName(x).toLowerCase();
+
+/**
+ * 프로젝트 행(라벨·구성요소)을 다듬은 요청 이름으로 찾는 조회기(WP-2662). 저장 이름의 소문자 그대로 먼저 맞추고(서버 조회 lower(name) 과 같다),
+ * 없을 때만 저장 이름도 normName 으로 다듬은 키로 찾는다 — 옛 경로로 「bug\u200b」·NFD 처럼 다듬지 않고 저장된 행도 찾되,
+ * 다듬은 키가 둘 이상의 행에 겹치면(「Bug」 와 「bug\u200b」) 어느 것인지 알 수 없어 고르지 않는다(엉뚱한 라벨을 떼지 않게).
+ */
+function nameLookup<T extends { name: string }>(rows: T[]): (name: string) => T | undefined {
+  const exact = new Map<string, T>();
+  for (const r of rows) if (!exact.has(r.name.toLowerCase())) exact.set(r.name.toLowerCase(), r);
+  // 다듬은 키 묶음은 정확한 이름이 빗나갔을 때만 만든다 — 대부분의 조회는 정확히 맞아 모든 행을 normName 할 필요가 없다.
+  let loose: Map<string, T[]> | undefined;
+  return (name) => {
+    const key = name.toLowerCase();
+    const hit = exact.get(key);
+    if (hit) return hit;
+    if (!loose) {
+      loose = new Map();
+      for (const r of rows) {
+        const k = nameKey(r.name);
+        loose.set(k, [...(loose.get(k) ?? []), r]);
+      }
+    }
+    const group = loose.get(key);
+    return group?.length === 1 ? group[0] : undefined;
+  };
+}
 
 /** 이름들을 norm 으로 다듬은 뒤 대소문자만 다른 중복을 처음 나온 표기 하나로 합친다(순서 유지). */
 function dedupeIgnoreCase(names: string[], norm: (x: string) => string): string[] {
@@ -297,11 +361,11 @@ export function splitLabelNames(
   if (names.some((n) => n.length === 0)) throw new Error('라벨 이름이 비어 있습니다.');
   const tooLong = names.find((n) => n.length > LABEL_NAME_MAX);
   if (tooLong) throw new Error(`라벨 이름은 ${LABEL_NAME_MAX}자 이하여야 합니다: '${tooLong}'`);
-  const idOf = new Map(existing.map((l) => [nameKey(l.name), l.id]));
+  const find = nameLookup(existing);
   const ids: number[] = [];
   const created: string[] = [];
   for (const name of names) {
-    const id = idOf.get(name.toLowerCase());
+    const id = find(name)?.id;
     if (id !== undefined) ids.push(id);
     else created.push(name);
   }
@@ -315,7 +379,7 @@ export function createdLabelsField(part: { created: string[] } | undefined): { c
 
 /**
  * 구성요소 이름 → id 분류(WP-933). 라벨(splitLabelNames)과 달리 없는 이름을 만들지 않는다 — 구성요소는 OWNER 가 관리하는 목록이라 오타가 새 항목이 되면 안 된다.
- * 앞뒤 공백을 빼고 NFC 로 맞춘 뒤 대소문자를 무시해 비교하며(저장 이름이 NFC 라 분해형 한글도 찾는다 · 서버 유일 제약 lower(name) 과 같은 기준), 대소문자만 다른 이름은 처음 표기 하나로 친다.
+ * 서버와 같은 규칙(normName — NFC·보이지 않는 문자·줄바꿈 정리)으로 다듬은 뒤 대소문자를 무시해 비교하며(서버 유일 제약 lower(name) 과 같은 기준), 대소문자만 다른 이름은 처음 표기 하나로 친다.
  * 없는 이름은 unknown, 보관된 구성요소는 archived 로 나눠 ids 에 넣지 않는다 — 호출자가 어느 쪽이든 쓰기 전에 거절할 수 있게.
  */
 export function resolveComponentNames(
@@ -324,13 +388,13 @@ export function resolveComponentNames(
 ): { ids: number[]; unknown: string[]; archived: string[] } {
   // 서버는 이름을 NFC 로 저장한다 — 분해형(NFD) 입력이 같은 구성요소로 풀리게 양쪽을 같은 규칙(normName)으로 맞춘다.
   const deduped = dedupeIgnoreCase(names, normName);
-  const rowOf = new Map(existing.map((c) => [nameKey(c.name), c]));
+  const find = nameLookup(existing);
   const ids: number[] = [];
   const unknown: string[] = [];
   const archived: string[] = [];
   for (const name of deduped) {
     if (name.length === 0) throw new Error('구성요소 이름이 비어 있습니다.');
-    const row = rowOf.get(name.toLowerCase());
+    const row = find(name);
     if (!row) unknown.push(name);
     else if (row.archived) archived.push(name);
     else ids.push(row.id);
