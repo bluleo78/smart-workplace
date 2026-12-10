@@ -7,6 +7,7 @@ import static com.workplace.jooq.Tables.FILE;
 import static com.workplace.jooq.Tables.TENANT;
 import static com.workplace.jooq.Tables.USER;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.hamcrest.Matchers.containsString;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
@@ -19,7 +20,6 @@ import com.workplace.drive.service.DriveFileService;
 import com.workplace.drive.service.DriveQuotaService;
 import com.workplace.drive.service.DriveSpaceService;
 import com.workplace.drive.service.DriveUploadSessionService;
-import com.workplace.file.service.FileUploadService;
 import com.workplace.global.security.JwtTokenProvider;
 import com.workplace.global.tenant.TenantContext;
 import com.workplace.support.IntegrationTestBase;
@@ -372,11 +372,19 @@ class DriveUploadSessionControllerIntegrationTest extends IntegrationTestBase {
         .andExpect(status().isNotFound());
   }
 
-  /** 범주 한도(이미지 10MB)를 넘는 크기는 바이트를 받기 전, 시작에서 400. */
+  /** WP-2600: 형식과 무관하게 파일당 1GB — 범주 한도(문서 100MB)를 넘는 200MB 문서도 시작은 거절되지 않는다. */
   @Test
-  void start_overCategoryLimit_isRejected() throws Exception {
-    long imageLimit = FileUploadService.sizeLimitOf("IMAGE");
-    startRaw(owner, "사진.png", "image/png", imageLimit + 1).andExpect(status().isBadRequest());
+  void start_documentOverCategoryLimit_isAccepted() throws Exception {
+    startRaw(owner, "큰문서.pdf", "application/pdf", 200L * 1024 * 1024)
+        .andExpect(status().isCreated());
+  }
+
+  /** 1GB+1 은 바이트를 받기 전, 시작에서 400 — 「파일당 최대 1GB」. */
+  @Test
+  void start_overPerFileLimit_isRejected() throws Exception {
+    startRaw(owner, "huge.zip", "application/zip", 1024L * 1024 * 1024 + 1)
+        .andExpect(status().isBadRequest())
+        .andExpect(jsonPath("$.message").value(containsString("파일당 최대 1GB")));
   }
 
   /** 회사 저장 용량을 넘는 크기는 시작에서 409. */

@@ -69,17 +69,27 @@ describe('useDriveUploadQueue', () => {
     expect(result.current.busy).toBe(false)
   })
 
-  it('크기 초과는 upload 를 부르지 않고 retryable=false 실패', async () => {
+  it('1GB 초과는 upload 를 부르지 않고 retryable=false 실패, 문구에 파일당 최대 1GB', async () => {
     const { result, upload } = setup()
     act(() => {
-      result.current.start([{ file: makeFile('big.pdf', 101 * 1024 * 1024), path: [] }], ROOT)
+      result.current.start([{ file: makeFile('big.pdf', 1024 * 1024 * 1024 + 1), path: [] }], ROOT)
     })
     await flush()
     const item = result.current.batch!.items[0]
     expect(upload).not.toHaveBeenCalled()
     expect(item.status).toBe('failed')
     expect(item.retryable).toBe(false)
-    expect(item.error).toContain('초과')
+    expect(item.error).toContain('파일당 최대 1GB')
+  })
+
+  it('정확히 1GB 파일은 upload 를 부른다', async () => {
+    const { result, upload } = setup()
+    act(() => {
+      result.current.start([{ file: makeFile('exact.zip', 1024 * 1024 * 1024), path: [] }], ROOT)
+    })
+    await flush()
+    expect(upload).toHaveBeenCalledTimes(1)
+    expect(result.current.batch!.items[0].status).toBe('done')
   })
 
   it('서버 실패는 이유를 남기고 다음 파일을 계속 올린다', async () => {
@@ -217,7 +227,7 @@ describe('useDriveUploadQueue', () => {
     act(() => {
       result.current.start([
         { file: makeFile('a.txt'), path: [] },
-        { file: makeFile('big.pdf', 101 * 1024 * 1024), path: [] },
+        { file: makeFile('big.pdf', 1024 * 1024 * 1024 + 1), path: [] },
       ], ROOT)
     })
     await flush()

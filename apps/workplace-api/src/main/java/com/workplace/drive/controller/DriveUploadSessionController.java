@@ -40,7 +40,7 @@ public class DriveUploadSessionController {
   /** 「최근」 기록(WP-1699) — 올리기 완료 뒤 부른다. */
   private final DriveFileActivityRecorder activity;
 
-  /** 세션 시작 — 권한·폴더·범주 한도·회사 용량을 바이트 전에 본다. 201 + 세션 상태. */
+  /** 세션 시작 — 권한·폴더·파일당 상한·회사 용량을 바이트 전에 본다. 201 + 세션 상태. */
   @PostMapping("/spaces/{spaceId}/upload-sessions")
   public ResponseEntity<UploadSessionResponse> start(
       @AuthenticationPrincipal Long callerId,

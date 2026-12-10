@@ -43,6 +43,7 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.MediaType;
 import org.springframework.mock.web.MockMultipartFile;
+import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.transaction.support.TransactionTemplate;
 import tools.jackson.databind.JsonNode;
@@ -56,6 +57,7 @@ import tools.jackson.databind.ObjectMapper;
  * 시드는 커밋하고 {@link #cleanup} 에서 지운다.
  */
 class PublicDriveTransferControllerIntegrationTest extends IntegrationTestBase {
+  @Autowired com.workplace.drive.service.DriveUploadLimits uploadLimits;
   @Autowired MockMvc mockMvc;
   @Autowired DSLContext dsl;
   @Autowired JwtTokenProvider jwtTokenProvider;
@@ -367,7 +369,7 @@ class PublicDriveTransferControllerIntegrationTest extends IntegrationTestBase {
         .andExpect(jsonPath("$.url").value(containsString("/api/v1/public/drive/transfer/ul_")))
         .andExpect(jsonPath("$.method").value("PUT"))
         .andExpect(jsonPath("$.expiresAt").isNotEmpty())
-        .andExpect(jsonPath("$.maxBytes").value(10 * 1024 * 1024))
+        .andExpect(jsonPath("$.maxBytes").value(1024L * 1024 * 1024))
         .andExpect(jsonPath("$.name").value("결과.md"))
         .andExpect(jsonPath("$.singleUse").value(true));
 
@@ -656,10 +658,17 @@ class PublicDriveTransferControllerIntegrationTest extends IntegrationTestBase {
   @Test
   void put_declaredSizeOverCap_isRejectedBeforeConsume() throws Exception {
     String path = issueUploadPath(owner, "{\"name\":\"큰.md\"}");
-    mockMvc
-        .perform(put(path).content(new byte[10 * 1024 * 1024 + 1]))
-        .andExpect(status().isBadRequest())
-        .andExpect(jsonPath("$.message").value(containsString("10MB")));
+    // WP-2600: 파일당 상한을 10MB 로 낮춰 상한+1 선언을 거절시킨다(1GB 를 실제로 보내지 않는다).
+    Object original = ReflectionTestUtils.getField(uploadLimits, "multipartMaxBytes");
+    ReflectionTestUtils.setField(uploadLimits, "multipartMaxBytes", 10L * 1024 * 1024);
+    try {
+      mockMvc
+          .perform(put(path).content(new byte[10 * 1024 * 1024 + 1]))
+          .andExpect(status().isBadRequest())
+          .andExpect(jsonPath("$.message").value(containsString("파일당 최대 10MB까지 업로드할 수 있습니다")));
+    } finally {
+      ReflectionTestUtils.setField(uploadLimits, "multipartMaxBytes", original);
+    }
     mockMvc
         .perform(put(path).content("작음".getBytes(StandardCharsets.UTF_8)))
         .andExpect(status().isCreated());
@@ -897,7 +906,7 @@ class PublicDriveTransferControllerIntegrationTest extends IntegrationTestBase {
             .andExpect(jsonPath("$.url").value(containsString("/api/v1/public/drive/transfer/ul_")))
             .andExpect(jsonPath("$.method").value("PUT"))
             .andExpect(jsonPath("$.expiresAt").isNotEmpty())
-            .andExpect(jsonPath("$.maxBytes").value(10 * 1024 * 1024))
+            .andExpect(jsonPath("$.maxBytes").value(1024L * 1024 * 1024))
             .andExpect(jsonPath("$.name").value("회의 메모.md"))
             .andExpect(jsonPath("$.singleUse").value(true))
             .andReturn()

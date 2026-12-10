@@ -63,8 +63,8 @@ spring:
       thread-name-prefix: sched-
   servlet:
     multipart:
-      # 단일 파일 1GB(드라이브 동영상 상한 VIDEO, WP-1519) — 형식별 상한(PDF·문서·데이터 100MB, 미분류 25MB 등)은
-      # FileUploadService 범주 표가 따로 막는다. 요청 전체 1100MB = 1GB 파일 + 멀티파트 경계·다른 필드 여유(이슈 첨부 25MB × 20개 525MB 도 포함).
+      # 단일 파일 1GB(드라이브 파일당 상한, WP-1519·WP-2600) — 드라이브는 형식과 무관하게 이 값만 본다. 드라이브 밖 경로의 형식별 상한(PDF·문서·데이터 100MB,
+      # 미분류 25MB 등)은 FileUploadService 범주 표가 따로 막는다. 요청 전체 1100MB = 1GB 파일 + 멀티파트 경계·다른 필드 여유(이슈 첨부 25MB × 20개 525MB 도 포함).
       # 운영 ingress proxyBodySize·web/admin nginx client_max_body_size(1100m)와 같은 값으로 맞춘다.
       # 채팅·메일·홈 첨부는 workplace.storage.attachment.max-file-size-bytes(25MB)로 따로 막는다.
       max-file-size: 1GB

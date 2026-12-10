@@ -105,7 +105,7 @@ public class DriveTransferLinkService {
    */
   private final Path tempDir;
 
-  /** 드라이브 업로드 크기 상한 규칙(범주 상한·멀티파트 상한 중 작은 값) — 업로드 링크도 같은 상한을 넘지 않는다. */
+  /** 드라이브 업로드 크기 상한 규칙(형식과 무관한 파일당 1GB, WP-2600) — 업로드 링크도 같은 상한을 넘지 않는다. */
   private final DriveUploadLimits uploadLimits;
 
   /** blob 먼저 쓰기(WP-1519) — 받아 둔 본문을 테넌트 잠금·트랜잭션 밖에서 저장소에 쓴 뒤 저장 핵심을 부른다. */
@@ -200,8 +200,7 @@ public class DriveTransferLinkService {
    * 업로드 링크 발급 — EDITOR 이상, 폴더(있으면)가 그 공간의 활성 폴더여야 한다(공간 비멤버 404 은닉·역할 미달 403·없는 폴더 404·다른 공간 폴더
    * 400). 이름은 {@link SafeFileNames#sanitize} 로 정리해 링크에 묶는다. 발급자의 만료 행을 함께 정리한다.
    *
-   * <p>{@code maxBytes} 는 이름의 확장자로 정한 범주 상한과 멀티파트 상한 중 작은 값이다 — PUT 에 Content-Type 을 주면 그 MIME 의
-   * 범주로 다시 정한다.
+   * <p>{@code maxBytes} 는 형식과 무관한 드라이브 파일당 상한(1GB, WP-2600)이다 — 이름·Content-Type 으로 상한이 달라지지 않는다.
    */
   @Transactional
   public DriveUploadLinkResponse issueUploadLink(
@@ -245,7 +244,7 @@ public class DriveTransferLinkService {
         null,
         meta);
     return new DriveUploadLinkResponse(
-        publicUrl(token), "PUT", expiresAt, uploadLimits.capFor(name, null), name, true);
+        publicUrl(token), "PUT", expiresAt, uploadLimits.perFileMaxBytes(), name, true);
   }
 
   /**
@@ -298,12 +297,7 @@ public class DriveTransferLinkService {
             "expiresAt",
             expiresAt.toString()));
     return new DriveUploadLinkResponse(
-        publicUrl(token),
-        "PUT",
-        expiresAt,
-        uploadLimits.capFor(row.name(), null),
-        row.name(),
-        true);
+        publicUrl(token), "PUT", expiresAt, uploadLimits.perFileMaxBytes(), row.name(), true);
   }
 
   /**
@@ -394,11 +388,11 @@ public class DriveTransferLinkService {
               throw new DriveTransferUploadRejectedException(
                   HttpStatus.UNSUPPORTED_MEDIA_TYPE, r.message());
             });
-    String mime = RawUploadContentTypes.bare(contentType);
-    long cap = uploadLimits.capFor(pending.fileName(), mime);
+    // WP-2600: 형식과 무관한 파일당 상한 — 거절 문구도 드라이브 업로드와 같은 문구를 쓴다.
+    long cap = uploadLimits.perFileMaxBytes();
     if (contentLength > cap) {
       throw new DriveTransferUploadRejectedException(
-          HttpStatus.BAD_REQUEST, "파일이 너무 큽니다 (최대 " + BoundedBody.toMb(cap) + "MB)");
+          HttpStatus.BAD_REQUEST, FileSizeLimitExceededException.perFileMessage(cap, null));
     }
     return consume(token, KIND_UPLOAD);
   }
@@ -462,9 +456,9 @@ public class DriveTransferLinkService {
   }
 
   /**
-   * 공개 업로드 4단계(R2) — 본문을 세는 스트림으로 임시 파일에 받는다. 트랜잭션·DB 연결·테넌트 lock 없이 돈다. 상한은 이름·Content-Type 으로 정한
-   * 범주 상한(멀티파트 1GB 이하 — 동영상 1GB, 그 외 100MB 이하)이며, 원시 PUT 본문에는 멀티파트 상한이 걸리지 않고 Content-Length 가 없을
-   * 수도 있어(chunked) 이 세기가 유일한 제한이다. 넘으면 그 자리에서 끊는다.
+   * 공개 업로드 4단계(R2) — 본문을 세는 스트림으로 임시 파일에 받는다. 트랜잭션·DB 연결·테넌트 lock 없이 돈다. 상한은 형식과 무관한 드라이브 파일당
+   * 상한(1GB, WP-2600)이며, 원시 PUT 본문에는 멀티파트 상한이 걸리지 않고 Content-Length 가 없을 수도 있어(chunked) 이 세기가 유일한
+   * 제한이다. 넘으면 그 자리에서 끊는다.
    *
    * @return 받은 본문(닫으면 임시 파일을 지운다)
    * @throws DriveTransferUploadRejectedException 크기 초과·본문 중단(400), 임시 파일 생성·쓰기 실패(500). 링크는 이미 소비됐다
@@ -472,7 +466,8 @@ public class DriveTransferLinkService {
   public BoundedBody.Received receiveBody(
       TransferLinkRow link, InputStream body, String contentType) {
     String mime = RawUploadContentTypes.bare(contentType);
-    long cap = uploadLimits.capFor(link.fileName(), mime);
+    // WP-2600: 형식과 무관한 파일당 상한. 세다가 넘으면 공용 문구 대신 파일당 상한 문구로 바꿔 알린다.
+    long cap = uploadLimits.perFileMaxBytes();
     Path temp;
     try {
       temp = Files.createTempFile(tempDir, "drive-transfer-", ".part");
@@ -481,7 +476,12 @@ public class DriveTransferLinkService {
     }
     try {
       long size =
-          BoundedBody.copyWithCap(body, temp, cap, DriveTransferUploadRejectedException::new);
+          BoundedBody.copyWithCap(
+              body,
+              temp,
+              cap,
+              FileSizeLimitExceededException.perFileMessage(cap, null) + ". 새 링크를 발급받으세요",
+              DriveTransferUploadRejectedException::new);
       return new BoundedBody.Received(temp, size, mime);
     } catch (IOException e) {
       BoundedBody.deleteQuietly(temp);
@@ -567,9 +567,9 @@ public class DriveTransferLinkService {
 
   /**
    * 저장 MIME(WP-523) — Content-Type 없이 올린({@code curl -T}) 실제 이미지는 바이트로 이미지 MIME 을 정해 미리보기·썸네일이 나오게
-   * 한다 ({@link MimeNormalizer#normalizeSniffing}). 다만 링크는 발급 때 이름으로 정한 상한(미분류 25MB·PDF·문서·데이터
-   * 100MB·동영상 1GB)으로 받았으므로, 이미지 상한(10MB)을 넘으면 이미지로 바꾸지 않고 정규화 결과 그대로 둔다 — 이미 쓴 일회용 링크가 이미지 상한에 걸려
-   * 실패하지 않게. 파일 지정 링크(새 버전)도 같다 — 실제 바이트가 이미지면 그 버전은 이미지다.
+   * 한다 ({@link MimeNormalizer#normalizeSniffing}). 다만 링크는 형식과 무관한 파일당 상한(1GB)으로 받았으므로, 이미지
+   * 상한(10MB)을 넘으면 이미지로 바꾸지 않고 정규화 결과 그대로 둔다 — 이미 쓴 일회용 링크가 이미지 상한에 걸려 실패하지 않게. 파일 지정 링크(새 버전)도 같다 —
+   * 실제 바이트가 이미지면 그 버전은 이미지다.
    */
   private static String storedMime(TransferLinkRow link, BoundedBody.Received body) {
     String normalized = MimeNormalizer.normalize(link.fileName(), body.mimeType());

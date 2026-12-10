@@ -25,6 +25,8 @@ public class DriveStagedUpload {
 
   private final FileUploadService fileUpload;
   private final DriveFileService driveFiles;
+  // WP-2600: 드라이브 파일당 상한(1GB) — 범주 표 대신 이 값으로 쓰기 전에 거른다.
+  private final DriveUploadLimits limits;
 
   /** 미리 써 둔 출처로 저장하는 동작 — 보통 {@link DriveFileService} 의 업로드 메서드(자기 트랜잭션) 호출이다. */
   @FunctionalInterface
@@ -38,7 +40,8 @@ public class DriveStagedUpload {
    * @param source 저장할 바이트 출처(멀티파트·임시 파일·바이트 배열)
    * @throws com.workplace.drive.exception.DriveQuotaExceededException 잠그지 않고 본 할당량이 이미 모자랄 때(쓰기 전에
    *     거절)
-   * @throws com.workplace.file.exception.FileSizeLimitExceededException 범주 크기 상한 초과(쓰기 전에 거절)
+   * @throws com.workplace.file.exception.FileSizeLimitExceededException 파일당 크기 상한 초과(쓰기 전에 거절,
+   *     WP-2600)
    */
   public <T> T run(UploadSource source, Save<T> save) throws IOException {
     if (TransactionSynchronizationManager.isActualTransactionActive()) {
@@ -46,7 +49,7 @@ public class DriveStagedUpload {
     }
     // 빠른 거절 — 한도를 넘는 1GB 를 저장소에 쓰고 나서 지우지 않게. 실제 판정은 저장 핵심이 잠근 채 다시 한다.
     driveFiles.precheckQuota(source.size());
-    UploadSource staged = fileUpload.stage(source);
+    UploadSource staged = fileUpload.stageForDrive(source, limits.perFileMaxBytes());
     try {
       return save.save(staged);
     } catch (Throwable t) {
