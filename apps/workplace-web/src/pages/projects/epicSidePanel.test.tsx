@@ -5,7 +5,7 @@
 // 화면 테스트(WP-1002) — 에픽 패널은 목록 검색·URL·만들기 대화상자와 한 화면에서 이어져 프로젝트 상세 화면만 renderProjectScreen 으로
 // 띄운다(App·앱 셸 없이). ↗ 로 가는 에픽 상세는 그리지 않고 이동 주소만 본다.
 import { fireEvent, screen, waitFor, within } from '@testing-library/react'
-import { http, HttpResponse } from 'msw'
+import { delay, http, HttpResponse } from 'msw'
 import { beforeEach, describe, expect, test } from 'vitest'
 
 import { renderProjectScreen } from '@/test/kits/projects/projectDetailScreen'
@@ -77,7 +77,7 @@ const twoEpics = () => [epic(10, '결제 리뉴얼', 6, 10), epic(11, '알림 �
 describe('에픽 패널 목록·선택', () => {
   // WP-2641: 번호로 상위 에픽을 지정할 수 있게 제목 위에 에픽 키를 보인다.
   test('WP-2641: 에픽마다 제목 위에 에픽 키(WP-10)가 보인다', async () => {
-    await openPanel({ epicSearch: twoEpics })
+    const { user } = await openPanel({ epicSearch: twoEpics })
     const key = await screen.findByTestId('epic-key-10')
     expect(key.textContent).toBe('WP-10')
     expect(screen.getByTestId('epic-key-11').textContent).toBe('WP-11')
@@ -86,6 +86,25 @@ describe('에픽 패널 목록·선택', () => {
     const title = within(button).getByText('결제 리뉴얼')
     expect(key.compareDocumentPosition(title) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
     expect(key).toHaveClass('truncate', 'text-muted-foreground')
+    // 리뷰 후속(PR #2535): 선택 행 버튼은 굵게(font-semibold) 되지만 키 줄은 보통 굵기로 남는다.
+    await user.click(button)
+    expect(button).toHaveClass('font-semibold')
+    expect(screen.getByTestId('epic-key-10')).toHaveClass('font-normal')
+  })
+
+  // 리뷰 후속(PR #2535): 불러오는 동안의 스켈레톤도 제목 위 키 줄 높이를 갖춰, 불러온 뒤 행이 아래로 밀리지 않는다.
+  test('WP-2641: 로딩 스켈레톤 항목마다 제목 위 키 줄 자리가 있다', async () => {
+    const api = projectScreen(KEY, { project: createProject({ key: KEY, type: 'TEAM' }) })
+    // 에픽 조회만 끝나지 않게 붙잡는다 — 그 밖의 검색은 다음 핸들러(projectScreen)로 넘긴다.
+    const holdEpics = http.get(`${API}/projects/${KEY}/issues`, async ({ request }) => {
+      if (isEpicSearch(new URL(request.url))) await delay('infinite')
+    })
+    const view = renderProjectScreen(`/projects/${KEY}`, {
+      handlers: [holdEpics, http.get(`${API}/projects/${KEY}/types`, () => HttpResponse.json(systemTypes())), ...api.handlers],
+    })
+    await view.user.click(await screen.findByTestId('epic-panel-toggle', {}, { timeout: SCREEN_LOAD_TIMEOUT }))
+    const skeleton = await screen.findByTestId('epic-panel-skeleton')
+    expect(within(skeleton).getAllByTestId('epic-panel-skeleton-key')).toHaveLength(3)
   })
 
   // 목록은 제목·done/total·진행바(aria 값), 누르면 parent=10 검색·눌림, 다시 누르면 해제.
@@ -199,7 +218,7 @@ describe('종료된 에픽 구역 (WP-245·WP-389)', () => {
     expect(key.textContent).toBe('WP-12')
     expect(screen.getByTestId('epic-closed-key-13').textContent).toBe('WP-13')
     await user.click(screen.getByTestId('epic-closed-filter-12'))
-    expect(screen.getByTestId('epic-closed-key-12')).toHaveClass('text-muted-foreground')
+    expect(screen.getByTestId('epic-closed-key-12')).toHaveClass('text-muted-foreground', 'font-normal')
   })
 
   test('종료 에픽을 누르면 그 에픽으로 거르고, ↗ 는 상세로 간다', async () => {

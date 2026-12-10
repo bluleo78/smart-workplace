@@ -149,9 +149,16 @@ export function EpicSidePanel({
           <div className="space-y-3 px-2 py-2" data-testid="epic-panel-skeleton">
             {[0, 1, 2].map((i) => (
               <div key={i} className="space-y-1.5">
-                <div className="flex items-center gap-2">
-                  <Skeleton className="h-2 w-2 rounded-full motion-reduce:animate-none" />
-                  <Skeleton className="h-4 w-full motion-reduce:animate-none" />
+                {/* 키 줄(16px, text-xs)·제목 줄(20px, text-sm)을 실제 행처럼 사이 간격 없이 쌓는다 —
+                    불러온 뒤 행이 위아래로 밀리지 않게 한다(WP-2641 리뷰 후속). */}
+                <div>
+                  <div className="flex h-4 items-center pl-4">
+                    <Skeleton className="h-3 w-12 motion-reduce:animate-none" data-testid="epic-panel-skeleton-key" />
+                  </div>
+                  <div className="flex h-5 items-center gap-2">
+                    <Skeleton className="h-2 w-2 rounded-full motion-reduce:animate-none" />
+                    <Skeleton className="h-4 w-full motion-reduce:animate-none" />
+                  </div>
                 </div>
                 <Skeleton className="ml-4 h-1 w-full rounded-full motion-reduce:animate-none" />
               </div>
