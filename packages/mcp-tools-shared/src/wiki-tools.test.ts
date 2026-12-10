@@ -696,11 +696,96 @@ describe('update_wiki_page edits (WP-2505 · WP-2630 에서 edit_wiki_page 를 �
     expect(out).not.toHaveProperty('updatedBy');
   });
 
-  it('HTML 노트는 오류로 거절하고 저장하지 않는다 (9)', async () => {
-    const c = mockClient();
-    vi.mocked(c.getWikiPage).mockResolvedValue(page('글자', 2, { kind: 'HTML' }));
-    await expect(tool(c, 'update_wiki_page').handler({ pageId: 7, edits: [{ oldText: '글', newText: '말' }] })).rejects.toThrow('HTML 노트는 update_wiki_page 의 html 로 고친다');
-    expect(c.updateWikiPage).not.toHaveBeenCalled();
+  describe('HTML 문서 edits (WP-2631)', () => {
+    const htmlPage = (html: string, version = 7) => page('본문 글자', version, { kind: 'HTML', html });
+    const run = (c: ReturnType<typeof mockClient>, args: Record<string, unknown>) => tool(c, 'update_wiki_page').handler({ pageId: 7, ...args });
+
+    it('update_wiki_page_htmlPage_edits_replacesOnlyMatch', async () => {
+      const c = mockClient();
+      const html = '<html>' + 'x'.repeat(100_000) + '<h1>2025 계획</h1>' + '</html>';
+      vi.mocked(c.getWikiPage).mockResolvedValue(htmlPage(html));
+      vi.mocked(c.saveWikiHtml).mockResolvedValue(htmlPage(html.replace('2025', '2026'), 8));
+      const out = JSON.parse(resultText(await run(c, { edits: [{ oldText: '<h1>2025 계획</h1>', newText: '<h1>2026 계획</h1>' }] })));
+      expect(c.saveWikiHtml).toHaveBeenCalledTimes(1);
+      expect(vi.mocked(c.saveWikiHtml).mock.calls[0]).toStrictEqual([7, { version: 7, html: html.replace('2025 계획', '2026 계획') }]);
+      expect(c.updateWikiPage).not.toHaveBeenCalled();
+      expect(out).toMatchObject({ pageId: 7, version: 8, changedLines: 1 });
+      expect(out).not.toHaveProperty('html');
+      expect(out).not.toHaveProperty('body');
+    });
+
+    it('update_wiki_page_htmlPage_edits_crlfPreserved', async () => {
+      const c = mockClient();
+      vi.mocked(c.getWikiPage).mockResolvedValue(htmlPage('<p>a</p>\r\n<p>b</p>\r\n<p>c</p>'));
+      vi.mocked(c.saveWikiHtml).mockResolvedValue(htmlPage('x', 8));
+      await run(c, { edits: [{ oldText: '<p>a</p>\n<p>b</p>', newText: '<p>A</p>\n<p>b</p>' }] });
+      expect(vi.mocked(c.saveWikiHtml).mock.calls[0][1]).toStrictEqual({ version: 7, html: '<p>A</p>\r\n<p>b</p>\r\n<p>c</p>' });
+    });
+
+    it('update_wiki_page_htmlPage_edits_beyondViewTruncation', async () => {
+      const c = mockClient();
+      const html = 'y'.repeat(250_000) + '<b>끝</b>';
+      vi.mocked(c.getWikiPage).mockResolvedValue(htmlPage(html));
+      vi.mocked(c.saveWikiHtml).mockResolvedValue(htmlPage('x', 8));
+      await run(c, { edits: [{ oldText: '<b>끝</b>', newText: '<b>끝!</b>' }] });
+      expect(vi.mocked(c.saveWikiHtml).mock.calls[0][1]).toStrictEqual({ version: 7, html: 'y'.repeat(250_000) + '<b>끝!</b>' });
+    });
+
+    it('update_wiki_page_htmlPage_edits_notFound / ambiguous', async () => {
+      const c = mockClient();
+      vi.mocked(c.getWikiPage).mockResolvedValue(htmlPage('<i>가</i><i>가</i>'));
+      await expect(run(c, { edits: [{ oldText: '없음', newText: 'x' }] })).rejects.toThrow('찾지 못했습니다');
+      // 못 찾으면 뽑은 글자(body)가 아니라 HTML 원본(includeSource)을 다시 읽으라고 안내한다
+      await expect(run(c, { edits: [{ oldText: '없음', newText: 'x' }] })).rejects.toThrow('includeSource:true');
+      await expect(run(c, { edits: [{ oldText: '<i>가</i>', newText: 'x' }] })).rejects.toThrow('2번 나옵니다');
+      expect(c.saveWikiHtml).not.toHaveBeenCalled();
+    });
+
+    it('update_wiki_page_htmlPage_edits_sectionRejected', async () => {
+      const c = mockClient();
+      vi.mocked(c.getWikiPage).mockResolvedValue(htmlPage('<h1>제목</h1>'));
+      await expect(run(c, { edits: [{ section: '제목', content: 'x' }] })).rejects.toThrow('oldText');
+      expect(c.saveWikiHtml).not.toHaveBeenCalled();
+    });
+
+    it('update_wiki_page_htmlPage_edits_noChange', async () => {
+      const c = mockClient();
+      vi.mocked(c.getWikiPage).mockResolvedValue(htmlPage('<p>a</p>'));
+      const out = JSON.parse(resultText(await run(c, { edits: [{ oldText: '<p>a</p>', newText: '<p>a</p>' }] })));
+      expect(out).toMatchObject({ pageId: 7, version: 7, changedLines: 0 });
+      expect(c.saveWikiHtml).not.toHaveBeenCalled();
+    });
+
+    it('update_wiki_page_htmlPage_edits_baseChanged', async () => {
+      const c = mockClient();
+      vi.mocked(c.getWikiPage).mockResolvedValue(htmlPage('<p>a</p>', 7));
+      vi.mocked(c.saveWikiHtml).mockResolvedValue(htmlPage('<p>b</p>', 8));
+      const out = JSON.parse(resultText(await run(c, { version: 5, edits: [{ oldText: '<p>a</p>', newText: '<p>b</p>' }] })));
+      expect(vi.mocked(c.saveWikiHtml).mock.calls[0][1]).toMatchObject({ version: 7 });
+      expect(out).toMatchObject({ baseChanged: true });
+    });
+
+    it('update_wiki_page_htmlPage_edits_withFileIds_rejected', async () => {
+      const c = mockClient();
+      vi.mocked(c.getWikiPage).mockResolvedValue(htmlPage('<p>a</p>'));
+      await expect(run(c, { fileIds: [1], edits: [{ oldText: 'a', newText: 'b' }] })).rejects.toThrow('함께 줄 수 없습니다');
+      expect(c.saveWikiHtml).not.toHaveBeenCalled();
+    });
+
+    it('update_wiki_page_htmlPage_edits_serverLock409_propagates', async () => {
+      const c = mockClient();
+      vi.mocked(c.getWikiPage).mockResolvedValue(htmlPage('<p>a</p>'));
+      vi.mocked(c.saveWikiHtml).mockRejectedValue(new Error('홍길동 님이 편집 중입니다 …'));
+      await expect(run(c, { edits: [{ oldText: 'a', newText: 'b' }] })).rejects.toThrow('홍길동 님이 편집 중입니다');
+    });
+
+    it('update_wiki_page_htmlPage_edits_withTitle', async () => {
+      const c = mockClient();
+      vi.mocked(c.getWikiPage).mockResolvedValue(htmlPage('<p>a</p>'));
+      vi.mocked(c.saveWikiHtml).mockResolvedValue(htmlPage('<p>b</p>', 8));
+      await run(c, { title: '새 제목', edits: [{ oldText: 'a', newText: 'b' }] });
+      expect(vi.mocked(c.saveWikiHtml).mock.calls[0][1]).toStrictEqual({ version: 7, title: '새 제목', html: '<p>b</p>' });
+    });
   });
 
   it('입력 검사: edits 는 1~50개, 한 edit 은 한 쌍만', async () => {
@@ -966,10 +1051,54 @@ describe('WP-2506: get_wiki_page 부분 읽기', () => {
     expect(c.listWikiRevisions).not.toHaveBeenCalled();
   });
 
-  it('HTML 노트는 부분 읽기를 거절한다', async () => {
-    const c = setup(body, { kind: 'HTML' });
+  // WP-2631: HTML 문서는 includeSource 와 함께 원본 줄 범위를 읽는다.
+  const htmlSrc = ['<html>', '<body>', '<p>하나</p>', '<p>둘</p>', '</body>'].join('\n');
+  const setupHtml = (html: string) => setup('뽑은 글자', { kind: 'HTML', html });
+
+  it('get_wiki_page_htmlSource_lineRange: 원본 줄 범위만 싣고 body·bodyFormat 은 뺀다', async () => {
+    const out = await read(setupHtml(htmlSrc), { includeSource: true, offset: 2, limit: 2 });
+    expect(out).toMatchObject({ id: 7, version: 5, html: '<body>\n<p>하나</p>', range: { startLine: 2, endLine: 3 }, totalLines: 5 });
+    expect(out).not.toHaveProperty('bodyFormat');
+    expect(out).not.toHaveProperty('body');
+    expect(out).not.toHaveProperty('htmlTruncated');
+  });
+
+  it('get_wiki_page_htmlSource_crlf: 돌려준 줄에 \\r 이 없다', async () => {
+    const out = await read(setupHtml(htmlSrc.replace(/\n/g, '\r\n')), { includeSource: true, offset: 1, limit: 3 });
+    expect(out.html).toBe('<html>\n<body>\n<p>하나</p>');
+    expect(out.html).not.toContain('\r');
+  });
+
+  it('get_wiki_page_htmlSource_noTruncationOfRawSource: 200k 를 넘는 원본도 자르기 전 값에서 줄을 읽는다', async () => {
+    const big = Array.from({ length: 3 }, (_, i) => `${i}`.repeat(150_000)).join('\n');
+    const out = await read(setupHtml(big), { includeSource: true, offset: 3, limit: 1 });
+    expect(out.html).toBe('2'.repeat(150_000));
+    expect(out.range).toStrictEqual({ startLine: 3, endLine: 3 });
+    expect(out).not.toHaveProperty('htmlTruncated');
+  });
+
+  it('get_wiki_page_htmlSource_singleLongLine_cappedAt200k: 한 줄로 압축된 큰 원본은 줄 범위도 200k 에서 자르고 htmlTruncated', async () => {
+    const out = await read(setupHtml('x'.repeat(300_000)), { includeSource: true, offset: 1, limit: 1 });
+    expect(out.html).toHaveLength(200_000);
+    expect(out.htmlTruncated).toBe(true);
+    expect(out.range).toStrictEqual({ startLine: 1, endLine: 1 });
+  });
+
+  it('get_wiki_page_htmlSource_lineRange_missingHtml_rejected: 원본이 없으면 빈 문서가 아니라 오류로 답한다', async () => {
+    await expect(read(setup('뽑은 글자', { kind: 'HTML' }), { includeSource: true, offset: 1, limit: 5 })).rejects.toThrow('HTML 문서 원본을 읽지 못했습니다');
+  });
+
+  it('get_wiki_page_htmlOffsetWithoutIncludeSource_rejected: includeSource 없이 offset/limit 은 거절', async () => {
+    const c = setupHtml(htmlSrc);
+    await expect(read(c, { offset: 1 })).rejects.toThrow('includeSource 와 함께');
+    await expect(read(c, { limit: 2 })).rejects.toThrow('includeSource 와 함께');
+  });
+
+  it('get_wiki_page_htmlOutline_stillRejected / htmlSection_stillRejected', async () => {
+    const c = setupHtml(htmlSrc);
     await expect(read(c, { outline: true })).rejects.toThrow('HTML 노트');
     await expect(read(c, { section: '일정' })).rejects.toThrow('HTML 노트');
+    await expect(read(c, { outline: true, includeSource: true })).rejects.toThrow('HTML 노트');
   });
 
   it('스키마: 부분 읽기 옵션 조합·범위 거절', async () => {
