@@ -61,7 +61,7 @@ import { MobileBoard, type MobileBoardTab } from './mobile/MobileBoard';
 
 function IssueBoardViewInner({
   projectKey,
-  filters,
+  filters: baseFilters,
   groupBy,
   canEditStatuses,
   excludeCategories,
@@ -71,6 +71,7 @@ function IssueBoardViewInner({
   onOpenCreate,
   canDragStatus: canDragStatusProp = true,
   canEdit = canDragStatusProp,
+  excludeAiDelegated = false,
 }: {
   projectKey: string;
   filters: IssueFilters;
@@ -91,8 +92,16 @@ function IssueBoardViewInner({
   canDragStatus?: boolean;
   // 길게 누르기 액션(상태·에픽) 권한 — 미지정 시 canDragStatus 와 같다(개인 보드).
   canEdit?: boolean;
+  // AI 위임 작업을 보드 컬럼에서 뺀다(WP-2636, 기본 꺼짐 — 팀 보드는 그대로). 켜면 컬럼·그룹 쿼리 모두 aiDelegation=exclude 를 보내
+  // 위임 작업은 호출부가 따로 그리는 상자(띠)에만 나온다. 낙관적 캐시 패치는 ['issues','search',projectKey] 접두로 닿아 필터와 무관하다.
+  excludeAiDelegated?: boolean;
 }) {
   const isMobile = useIsMobile();
+  // 보드가 쓰는 모든 검색(컬럼·그룹·모바일 탭)의 필터 — 옵트인일 때만 aiDelegation 을 얹는다. useMemo 로 참조를 지켜 쿼리 옵션이 매 렌더 갈리지 않게 한다.
+  const filters = useMemo<IssueFilters>(
+    () => (excludeAiDelegated ? { ...baseFilters, aiDelegation: 'exclude' } : baseFilters),
+    [baseFilters, excludeAiDelegated],
+  );
   // 프로젝트 상태 목록(서버 표시 순서)과 편집 동작 — 상태마다 컬럼 하나. 호출부가 ProjectStatusesGate 로 목록을 받은 뒤에 그린다(WP-870).
   const { statuses, rename: renameStatus, addAfter: addStatusAfter, addAt: addStatusAt } = useStatusEditing(projectKey);
   // 헤더 ⋯·모바일 시트 「상태 관리…」 — 설정 「상태」 섹션으로(색·순서·삭제는 거기서, WP-809). 섹션은 #statuses 로 스크롤한다.

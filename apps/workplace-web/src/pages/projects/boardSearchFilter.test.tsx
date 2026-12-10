@@ -98,6 +98,18 @@ describe('목록 검색·필터·뷰 전환', () => {
   })
 })
 
+describe('보드 AI 위임 필터 (WP-2636)', () => {
+  // 팀 보드는 옵트인 prop 을 켜지 않으므로 어떤 보드 검색에도 aiDelegation 을 싣지 않는다 — 위임 작업도 컬럼에 그대로 나온다.
+  test('팀 보드는 aiDelegation 파라미터를 보내지 않는다', async () => {
+    const { search } = open(`/projects/${KEY}?view=board`, (url) =>
+      [createIssue({ id: 1, number: 1, title: '팀 카드', status: 'TODO' })].filter((i) => !columnStatusOf(url) || i.status === columnStatusOf(url)),
+    )
+    await firstCard(1)
+    expect(search.urls.length).toBeGreaterThan(0)
+    expect(search.urls.some((u) => u.searchParams.has('aiDelegation'))).toBe(false)
+  })
+})
+
 describe('보드 카드 표시', () => {
   test('마감 지난 미완료 카드만 마감일이 빨간색 + 「마감 지남」 (WP-649)', async () => {
     open(`/projects/${KEY}?view=board`, (url) =>

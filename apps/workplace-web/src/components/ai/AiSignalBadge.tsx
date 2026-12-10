@@ -14,6 +14,7 @@ export function AiSignalBadge({
   id,
   className,
   children,
+  hideIcon,
   'data-testid': testId,
 }: {
   variant: AiSignalVariant
@@ -23,6 +24,8 @@ export function AiSignalBadge({
   // WP-1899: 접근 설명(aria-describedby) 참조용 id — 주어지면 root 요소(Link/button/span)에 그대로 단다.
   id?: string
   className?: string
+  // WP-2636: 아이콘 없이 글자만(AI 상자 안처럼 컨테이너가 이미 AI 표식을 가진 곳). sr-only 'AI' 안내는 유지한다.
+  hideIcon?: boolean
   children: React.ReactNode
   'data-testid'?: string
 }) {
@@ -34,7 +37,7 @@ export function AiSignalBadge({
       {/* ✨ 아이콘은 장식(aria-hidden) — AI 판단 신호임은 sr-only 텍스트로 스크린리더에 전달.
           (action 배지처럼 children 에 "AI"가 없는 경우에도 SR 사용자가 AI 표식을 인지) */}
       <span className="sr-only">AI </span>
-      <AiIcon className="h-3 w-3" aria-hidden="true" />
+      {!hideIcon && <AiIcon className="h-3 w-3" aria-hidden="true" />}
       {children}
     </>
   )

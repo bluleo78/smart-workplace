@@ -802,6 +802,8 @@ public class IssueSearchService {
             ? IssueAttentionConditions.staleCutoff(OffsetDateTime.now(clock))
             : null;
     Boolean waiting = "true".equalsIgnoreCase(p.get("waiting")) ? Boolean.TRUE : null;
+    // WP-2636 — aiDelegation=only|exclude(소문자 허용). 그 밖의 값은 필터 미적용.
+    String aiDelegation = aiDelegation(p.get("aiDelegation"));
     // WP-2342 — mrState=NONE|OPENED|MERGED|CLOSED(쉼표 복수는 OR, 소문자 허용). 이슈의 MR 대표 상태(OPENED > MERGED
     // > CLOSED)로 거른다.
     // 그 밖의 값은 priority 와 같은 규칙으로 400.
@@ -866,7 +868,15 @@ public class IssueSearchService {
         waiting,
         parentDescendants,
         mrStates,
-        projectKeys(p.get("project")));
+        projectKeys(p.get("project")),
+        aiDelegation);
+  }
+
+  /** aiDelegation 파라미터 정규화(WP-2636) — only|exclude 만 받고(대소문자 무시) 그 밖의 값·빈 값은 null(미적용). */
+  public static String aiDelegation(String raw) {
+    if (raw == null) return null;
+    String v = raw.trim().toLowerCase(java.util.Locale.ROOT);
+    return v.equals("only") || v.equals("exclude") ? v : null;
   }
 
   /**

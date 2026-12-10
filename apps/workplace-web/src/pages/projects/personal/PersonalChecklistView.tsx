@@ -15,6 +15,7 @@ import { cn } from '@/lib/utils';
 import type { IssueClientGroupBy, IssueFilters } from '@/types/issue';
 
 import { issueFiltersResetNav } from '../hooks/useResetIssueFilters';
+import { AiDelegationBox } from './AiDelegationBox';
 import { PersonalChecklistRow } from './PersonalChecklistRow';
 import { checklistOrderParams, groupChecklist } from './personalGrouping';
 
@@ -23,24 +24,54 @@ const SECTION_TITLE_CLASS = 'text-xs font-semibold text-muted-foreground';
 
 // groupBy 에 따라 섹션 재구성 — null=마감 버킷(+완료 접힘), status/priority=평탄 섹션.
 // scrollRoot: 목록을 감싼 스크롤 컨테이너 — 무한 로드 sentinel 의 root(DS 05 §A-3). 뷰포트를 root 로 두면 끝에 닿아도 불러오지 않는다.
-export function PersonalChecklistView({
-  projectKey,
-  filters,
-  groupBy,
-  scrollRoot,
-  onCreate,
-}: {
+export function PersonalChecklistView(props: ChecklistViewProps) {
+  // AI 위임 상자 쿼리(WP-2636) — 같은 필터에 aiDelegation=only 를 얹어 100건. 본 목록 쿼리는 exclude 라 두 쿼리의 합이 전체다(서버가 나눠 페이지 경계에서도 건수가 어긋나지 않는다).
+  // 쿼리를 여기서 들고 있어야 본 목록이 비었을 때 상자가 있는지 알아 빈 상태를 내지 않을 수 있다.
+  const q = useIssueSearch(props.projectKey, { ...props.filters, aiDelegation: 'only' }, 100);
+  const boxItems = q.data?.pages.flatMap((p) => p.items ?? []).filter((x) => x != null) ?? [];
+  return (
+    <div className="space-y-5">
+      {/* 상자 쿼리 실패는 상자 자리에만 안내 — 0건이면 아무것도 그리지 않는다. */}
+      {failedWithoutData(q) ? (
+        <LoadErrorState
+          variant="inline"
+          title="AI 위임 작업을 불러오지 못했습니다"
+          queries={[q]}
+          className="rounded-lg border"
+          testId="ai-box-error"
+        />
+      ) : (
+        <AiDelegationBox projectKey={props.projectKey} items={boxItems} hasMore={q.hasNextPage} />
+      )}
+      <PersonalChecklistMain {...props} hasBox={boxItems.length > 0} />
+    </div>
+  );
+}
+
+type ChecklistViewProps = {
   projectKey: string;
   filters: IssueFilters;
   groupBy: IssueClientGroupBy | null;
   scrollRoot: Element | null;
   /** 빈 상태의 다음 행동 — 헤더 「+ 빠른 추가」와 같은 만들기 대화상자를 연다(DS 06 §B). */
   onCreate: () => void;
-}) {
+};
+
+// hasBox — 상자에 항목이 있으면 본 목록이 비어도 빈 상태를 내지 않는다(상자만 보이게).
+
+function PersonalChecklistMain({
+  hasBox,
+  projectKey,
+  filters,
+  groupBy,
+  scrollRoot,
+  onCreate,
+}: ChecklistViewProps & { hasBox: boolean }) {
   // 버킷 경계와 정렬 파라미터는 같은 now 로 — 화면 묶음과 서버 정렬이 같은 날짜를 본다.
   // 파라미터는 쿼리 키에 들어간다: 자정을 넘기거나 그룹을 바꾸면 키가 바뀌어 1페이지부터 다시 받는다(커서에 모드·날짜가 없다).
   const now = new Date();
-  const q = useIssueSearch(projectKey, filters, 100, true, checklistOrderParams(groupBy, now));
+  // 본 목록은 AI 위임 상자 대상을 뺀다(aiDelegation=exclude, WP-2636).
+  const q = useIssueSearch(projectKey, { ...filters, aiDelegation: 'exclude' }, 100, true, checklistOrderParams(groupBy, now));
   // IssueBoardView 와 동일한 방어 — items 누락 페이지가 groupChecklist 의 it.status 접근에서 throw 하지 않도록.
   const items = q.data?.pages.flatMap((p) => p.items ?? []).filter((x) => x != null) ?? [];
   const [showDone, setShowDone] = useState(false);
@@ -105,7 +136,8 @@ export function PersonalChecklistView({
       testId="personal-empty-filter"
     />
   );
-  if (items.length === 0) return hasActiveFilters ? filterEmpty : noData('작업이 없습니다');
+  // 상자에 항목이 있으면 본 목록이 비어도 빈 상태를 내지 않는다(상자만 보이게, WP-2636).
+  if (items.length === 0) return hasBox ? null : hasActiveFilters ? filterEmpty : noData('작업이 없습니다');
 
   const { sections, collapsedDone } = groupChecklist(items, groupBy, now);
   // 전부 CANCELED 등으로 섹션·완료 모두 비면 백지 대신 빈 상태 안내 — 필터가 걸렸으면 필터 0건, 아니면 데이터 없음.
@@ -113,7 +145,7 @@ export function PersonalChecklistView({
   if (sections.length === 0 && collapsedDone.length === 0)
     return (
       <>
-        {hasActiveFilters ? filterEmpty : noData('표시할 작업이 없습니다')}
+        {hasBox ? null : hasActiveFilters ? filterEmpty : noData('표시할 작업이 없습니다')}
         <LoadMoreFooter query={q} root={scrollRoot} data-testid="personal-more" />
       </>
     );

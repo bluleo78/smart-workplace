@@ -2,15 +2,18 @@ package com.workplace.issue.repository;
 
 import static com.workplace.jooq.Tables.AGENT_WORK;
 import static com.workplace.jooq.Tables.ISSUE;
+import static com.workplace.jooq.Tables.ISSUE_ASSIGNEE;
 import static com.workplace.jooq.Tables.ISSUE_COMMENT;
 import static com.workplace.jooq.Tables.ISSUE_DEPENDENCY;
 import static com.workplace.jooq.Tables.ISSUE_HISTORY;
 import static com.workplace.jooq.Tables.ISSUE_TYPE_DEF;
+import static com.workplace.jooq.Tables.USER;
 
 import com.workplace.issue.dto.AgentWorkState;
 import com.workplace.issue.dto.IssueHistoryEventType;
 import com.workplace.issue.dto.IssueStatuses;
 import com.workplace.jooq.tables.Issue;
+import com.workplace.user.dto.UserKind;
 import java.time.LocalDate;
 import java.time.OffsetDateTime;
 import java.util.Collection;
@@ -42,6 +45,28 @@ public final class IssueAttentionConditions {
   private static final List<String> NON_WORK_TYPES = List.of("SUBTASK", "EPIC", "INITIATIVE");
 
   private IssueAttentionConditions() {}
+
+  /**
+   * AI 위임 이슈(WP-2636) — 닫히지 않은(CLOSED 밖) 이슈 중 AI(AGENT) 담당자가 있거나 끝나지 않은 AI 작업(agent_work.ended_at
+   * IS NULL)이 있는 것. 이슈 탭 「AI 위임」 필터(only)와 제외(exclude = NOT)가 이 한 정의를 쓴다.
+   */
+  public static Condition aiDelegated() {
+    Condition agentAssigned =
+        DSL.exists(
+            DSL.selectOne()
+                .from(ISSUE_ASSIGNEE)
+                .join(USER)
+                .on(USER.ID.eq(ISSUE_ASSIGNEE.USER_ID))
+                .where(ISSUE_ASSIGNEE.ISSUE_ID.eq(ISSUE.ID))
+                .and(USER.KIND.eq(UserKind.AGENT)));
+    Condition agentWorking =
+        DSL.exists(
+            DSL.selectOne()
+                .from(AGENT_WORK)
+                .where(AGENT_WORK.ISSUE_ID.eq(ISSUE.ID))
+                .and(AGENT_WORK.ENDED_AT.isNull()));
+    return ISSUE.STATUS.notIn(IssueStatuses.CLOSED).and(agentAssigned.or(agentWorking));
+  }
 
   /** 열린 이슈 — 범주 TODO·IN_PROGRESS(취소·완료 제외). */
   public static Condition open() {

@@ -747,6 +747,12 @@ public class IssueRepository {
     if (Boolean.TRUE.equals(query.waiting())) {
       where = where.and(IssueAttentionConditions.waiting());
     }
+    // WP-2636 — AI 위임 필터: only 는 조건 그대로, exclude 는 NOT(조건). 정렬·그룹 총계·보드가 모두 이 경로를 탄다.
+    if ("only".equals(query.aiDelegation())) {
+      where = where.and(IssueAttentionConditions.aiDelegated());
+    } else if ("exclude".equals(query.aiDelegation())) {
+      where = where.and(DSL.not(IssueAttentionConditions.aiDelegated()));
+    }
     return where;
   }
 

@@ -623,6 +623,8 @@ export interface IssueFilters {
   stale?: boolean;
   // 「기다리는 중」(WP-1478) — AI 가 답을 기다리거나(INPUT_REQUIRED) 닫히지 않은 선행 이슈에 막힌 열린 이슈만. URL·서버 키 waiting=true.
   waiting?: boolean;
+  // AI 위임 필터(WP-2636) — only: AI 에게 맡긴 열린 이슈만, exclude: 그 밖만. URL 이 아니라 개인 체크리스트가 코드로 주입한다. 서버 키 aiDelegation.
+  aiDelegation?: 'only' | 'exclude';
   // 정렬 기준(WP-1238) — URL sort. 없으면(기본) 서버 기본 정렬(수정일 내림차순)이라 키를 보내지 않는다. 화면은 한 기준만 고른다.
   // 필터가 아니라 표시 옵션이다 — 「필터 있음」 판정(빈 상태·「전체」 칩)은 withoutViewOrder 로 뺀 뒤 본다.
   // 선택 필드라 손으로 만드는 필터 객체(에픽 범위·하위 목록 등)는 건드리지 않아도 기존처럼 정렬 없이 보낸다.
