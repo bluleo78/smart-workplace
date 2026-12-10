@@ -142,6 +142,12 @@ describe('표시 함수', () => {
     expect(targetText({ type: 'ISSUE', id: 'WP-1', label: null })).toBe('WP-1')
     expect(targetText(null)).toBe('—')
   })
+  test('메일 대상은 「주인 님의 메일」 — 제목·옛 label 을 쓰지 않는다 (WP-2634)', () => {
+    expect(targetText({ type: 'MAIL_MESSAGE', id: '12', label: null, ownerName: '김구성' })).toBe('김구성 님의 메일')
+    expect(targetText({ type: 'MAIL_MESSAGE', id: '12', label: null, ownerName: null })).toBe('메일')
+    expect(targetText({ type: 'MAIL_MESSAGE', id: '12', label: '옛 제목', ownerName: '김구성' })).toBe('김구성 님의 메일')
+    expect(targetHref({ type: 'MAIL_MESSAGE', id: '12', label: null, ownerName: '김구성' })).toBeNull()
+  })
   test('토큰·시각·건수', () => {
     expect(tokensText(null, null)).toBe('—')
     expect(tokensText(3210, 0)).toBe('3,210 / 0')

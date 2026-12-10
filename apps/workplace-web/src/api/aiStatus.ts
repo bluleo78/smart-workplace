@@ -143,6 +143,8 @@ export interface AiRunTarget {
   type: string | null
   id: string | null
   label: string | null
+  /** 메일 대상의 메일함 주인 이름(WP-2634) — 메일 외 대상·주인을 못 찾으면 null/없음. */
+  ownerName?: string | null
 }
 
 /** 처리를 일으킨 주체 — 자동 처리는 id·name 이 null. */

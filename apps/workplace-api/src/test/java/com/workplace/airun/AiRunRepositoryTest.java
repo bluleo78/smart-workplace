@@ -55,8 +55,8 @@ class AiRunRepositoryTest extends IntegrationTestBase {
         new AiRunRecord(
             id,
             null,
-            "MAIL_SUMMARY",
-            "MAIL",
+            "ISSUE_SUMMARY",
+            "ISSUE",
             "m-1",
             "제목",
             "USER",
@@ -76,8 +76,8 @@ class AiRunRepositoryTest extends IntegrationTestBase {
             2));
     var r = row(id);
     assertThat(r.getTenantId()).isEqualTo(1L);
-    assertThat(r.getKind()).isEqualTo("MAIL_SUMMARY");
-    assertThat(r.getTargetType()).isEqualTo("MAIL");
+    assertThat(r.getKind()).isEqualTo("ISSUE_SUMMARY");
+    assertThat(r.getTargetType()).isEqualTo("ISSUE");
     assertThat(r.getTargetId()).isEqualTo("m-1");
     assertThat(r.getTargetLabel()).isEqualTo("제목");
     assertThat(r.getActorType()).isEqualTo("USER");
@@ -675,5 +675,36 @@ class AiRunRepositoryTest extends IntegrationTestBase {
     var r = row(id);
     assertThat(r.getTargetLabel()).isEqualTo("ab");
     assertThat(r.getErrorDetail()).isEqualTo("xy");
+  }
+
+  /** WP-2634: 메일 대상 기록은 라벨(메일 제목)이 있어도 저장되는 ai_run.target_label 이 null 이다. */
+  @Test
+  void upsert_mailTarget_doesNotStoreLabel() {
+    UUID id = UUID.randomUUID();
+    repo.upsert(
+        new AiRunRecord(
+            id,
+            null,
+            "MAIL_ANALYZE_CONTENT",
+            "MAIL_MESSAGE",
+            "42",
+            "배포 일정 확인",
+            null,
+            null,
+            null,
+            T0,
+            T0.plusSeconds(1),
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            "SUCCEEDED",
+            null,
+            null,
+            null));
+    assertThat(row(id).getTargetLabel()).isNull();
+    assertThat(row(id).getTargetId()).isEqualTo("42");
   }
 }

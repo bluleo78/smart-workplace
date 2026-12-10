@@ -19,7 +19,7 @@ test('처리 이력 행을 누르면 상세 시트에 오류 원문이 보인다
 
   await page.goto('/settings/ai-status/history?kind=MAIL_CLASSIFY_BATCH&status=FAILED')
 
-  const row = page.getByText('메일 20통 · 김민수').first()
+  const row = page.getByText('김민수 님의 메일').first()
   await expect(row).toBeVisible()
   await row.click()
 
