@@ -78,20 +78,17 @@ for (const [view, cols, wedIdx] of [
         expect(Math.abs(g.x + g.width - (h.x + h.width)), `${i}번째 시간 칸 오른쪽`).toBeLessThanOrEqual(1)
       }
 
-      // 종일 일정이 여러 개여도 마지막 칩이 해당 날 종일 칸 안에 들어간다.
+      // 종일 일정이 여러 개여도 마지막 칩이 수요일 열 안에 보인다(WP-2664 리뷰 후속).
+      // boundingBox 는 조상 overflow 잘림을 못 보고, 종일 줄은 auto 높이라 scrollHeight 비교도 늘 0 이다 —
+      // 그래서 보이는 영역 기준으로 본다: 칩이 수요일 날짜 헤더 열 안에 있고, 아래 끝이 시간 그리드 위 끝보다 위다
+      // (종일 줄이 칩 높이만큼 늘지 않고 잘리면 칩이 시간 그리드 영역으로 내려간다).
       const chip = await stableBox(page.getByTestId('calendar-event-3').first(), '마지막 종일 칩')
-      const cell = await stableBox(cells.nth(wedIdx), '수요일 종일 칸')
-      expect(chip.x).toBeGreaterThanOrEqual(cell.x - 0.5)
-      expect(chip.y).toBeGreaterThanOrEqual(cell.y - 0.5)
-      expect(chip.x + chip.width).toBeLessThanOrEqual(cell.x + cell.width + 0.5)
-      expect(chip.y + chip.height).toBeLessThanOrEqual(cell.y + cell.height + 0.5)
-      // boundingBox 는 overflow 로 잘린 부분도 그대로 재므로, 잘림은 종일 줄(overflow-hidden, WP-2664)의 넘침 여부로 본다 —
-      // 줄이 칩 높이만큼 늘어나 넘치는 내용이 없어야 한다.
-      const overflow = await cells.first().evaluate((el) => {
-        const row = el.parentElement as HTMLElement
-        return { y: row.scrollHeight - row.clientHeight, x: row.scrollWidth - row.clientWidth }
-      })
-      expect(overflow, '종일 줄 넘침(잘린 내용)').toEqual({ y: 0, x: 0 })
+      const wedHeader = await stableBox(headers.nth(wedIdx), '수요일 날짜 헤더')
+      const grid = await stableBox(columns.first().locator('..'), '시간 그리드')
+      expect(chip.x, '칩 왼쪽이 수요일 열 안').toBeGreaterThanOrEqual(wedHeader.x - 0.5)
+      expect(chip.x + chip.width, '칩 오른쪽이 수요일 열 안').toBeLessThanOrEqual(wedHeader.x + wedHeader.width + 0.5)
+      expect(chip.y, '칩 위 끝이 날짜 헤더 아래').toBeGreaterThanOrEqual(wedHeader.y + wedHeader.height - 0.5)
+      expect(chip.y + chip.height, '칩 아래 끝이 시간 그리드 위 끝보다 위').toBeLessThanOrEqual(grid.y + 0.5)
     },
   )
 }
