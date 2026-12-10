@@ -11,7 +11,8 @@ import {
   listCustomFields,
   updateCustomField,
 } from '../../api/customFields';
-import { handleApiError } from '../../lib/api-error';
+import { extractApiErrorCode, handleApiError } from '../../lib/api-error';
+import type { IssueFieldDef } from '../../types/customField';
 
 // 프로젝트 커스텀 필드 정의 전체 목록.
 // enabled — 이슈 목록처럼 커스텀 필드 열이 켜졌을 때만 필요한 화면이 요청을 미룰 때(WP-270).
@@ -36,16 +37,30 @@ export function useCreateCustomField(projectKey: string) {
   });
 }
 
+/** 다른 곳에서 이 필드를 먼저 고쳤을 때 서버가 409 와 함께 보내는 코드(WP-2645). */
+const FIELD_DEF_VERSION_CONFLICT = 'FIELD_DEF_VERSION_CONFLICT';
+
 export function useUpdateCustomField(projectKey: string) {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (v: { id: number; body: { name: string; type: string; options?: string[] | null } }) =>
+    mutationFn: (v: { id: number; body: { name: string; type: string; options?: string[] | null; version: number } }) =>
       updateCustomField(projectKey, v.id, v.body),
-    onSuccess: () => {
+    onSuccess: (saved) => {
+      // 응답(새 version)을 목록 캐시에 먼저 써 둔다 — 다시 받기가 끝나기 전에 같은 필드를 다시 열어도
+      // 옛 version 으로 저장해 내 변경을 「다른 곳에서 고침」 409 로 오인하지 않게(WP-2645).
+      qc.setQueryData<IssueFieldDef[]>(['customFields', projectKey], (prev) =>
+        prev?.map((f) => (f.id === saved.id ? saved : f)),
+      );
       qc.invalidateQueries({ queryKey: ['customFields', projectKey] });
       toast.success('필드를 수정했습니다');
     },
     // 실패 문구는 편집 대화상자가 안에 보인다(WP-611) — 토스트까지 띄우면 같은 말이 두 번 나온다.
+    // 낡은 기준 저장(409)이면 목록만 다시 받아 둔다 — 다시 열면 최신 값·version 으로 고치게(WP-2645).
+    onError: (e) => {
+      if (extractApiErrorCode(e) === FIELD_DEF_VERSION_CONFLICT) {
+        qc.invalidateQueries({ queryKey: ['customFields', projectKey] });
+      }
+    },
   });
 }
 

@@ -118,6 +118,6 @@ final class IssueExportTestFixtures {
   }
 
   static IssueFieldDefResponse def(long id, String name, String type, int position) {
-    return new IssueFieldDefResponse(id, 1L, name, type, null, position, null, null);
+    return new IssueFieldDefResponse(id, 1L, name, type, null, position, 1, null, null);
   }
 }

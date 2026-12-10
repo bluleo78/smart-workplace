@@ -28,7 +28,7 @@ const OWNER = createMember({ userId: 1, username: 'testuser', name: '테스트 �
 
 /** 목록이 비지 않게 주는 값 — 라벨·유형·필드·구성요소(사용 중 1·보관 1) 각 하나. */
 const FIELD: IssueFieldDef = {
-  id: 1, projectId: 1, name: '고객사', type: 'TEXT', options: null, position: 1,
+  id: 1, projectId: 1, name: '고객사', type: 'TEXT', options: null, position: 1, version: 1,
   createdAt: '2026-10-01T00:00:00Z', updatedAt: '2026-10-01T00:00:00Z',
 }
 const FULL_LISTS = {

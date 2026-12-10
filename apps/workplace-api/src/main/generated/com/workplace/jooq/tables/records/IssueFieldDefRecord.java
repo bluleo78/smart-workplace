@@ -147,6 +147,20 @@ public class IssueFieldDefRecord extends UpdatableRecordImpl<IssueFieldDefRecord
         return (Long) get(8);
     }
 
+    /**
+     * Setter for <code>public.issue_field_def.version</code>.
+     */
+    public void setVersion(Integer value) {
+        set(9, value);
+    }
+
+    /**
+     * Getter for <code>public.issue_field_def.version</code>.
+     */
+    public Integer getVersion() {
+        return (Integer) get(9);
+    }
+
     // -------------------------------------------------------------------------
     // Primary key information
     // -------------------------------------------------------------------------
@@ -170,7 +184,7 @@ public class IssueFieldDefRecord extends UpdatableRecordImpl<IssueFieldDefRecord
     /**
      * Create a detached, initialised IssueFieldDefRecord
      */
-    public IssueFieldDefRecord(Long id, Long projectId, String name, String type, JSONB options, Integer position, OffsetDateTime createdAt, OffsetDateTime updatedAt, Long tenantId) {
+    public IssueFieldDefRecord(Long id, Long projectId, String name, String type, JSONB options, Integer position, OffsetDateTime createdAt, OffsetDateTime updatedAt, Long tenantId, Integer version) {
         super(IssueFieldDef.ISSUE_FIELD_DEF);
 
         setId(id);
@@ -182,6 +196,7 @@ public class IssueFieldDefRecord extends UpdatableRecordImpl<IssueFieldDefRecord
         setCreatedAt(createdAt);
         setUpdatedAt(updatedAt);
         setTenantId(tenantId);
+        setVersion(version);
         resetTouchedOnNotNull();
     }
 }

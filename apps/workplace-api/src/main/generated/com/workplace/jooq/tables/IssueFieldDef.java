@@ -110,6 +110,11 @@ public class IssueFieldDef extends TableImpl<IssueFieldDefRecord> {
      */
     public final TableField<IssueFieldDefRecord, Long> TENANT_ID = createField(DSL.name("tenant_id"), SQLDataType.BIGINT.nullable(false).defaultValue(DSL.field(DSL.raw("(NULLIF(current_setting('app.tenant_id'::text, true), ''::text))::bigint"), SQLDataType.BIGINT)), this, "");
 
+    /**
+     * The column <code>public.issue_field_def.version</code>.
+     */
+    public final TableField<IssueFieldDefRecord, Integer> VERSION = createField(DSL.name("version"), SQLDataType.INTEGER.nullable(false).defaultValue(DSL.field(DSL.raw("1"), SQLDataType.INTEGER)), this, "");
+
     private IssueFieldDef(Name alias, Table<IssueFieldDefRecord> aliased) {
         this(alias, aliased, (Field<?>[]) null, null);
     }

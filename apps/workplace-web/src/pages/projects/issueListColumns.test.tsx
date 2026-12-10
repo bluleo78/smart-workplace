@@ -29,8 +29,8 @@ afterEach(() => vi.useRealTimers())
 
 // 커스텀 필드 정의 — cf7 「고객사」(SELECT). cf8 은 정의만 있고 URL 에 없으니 열로 나오지 않아야 한다.
 const FIELD_DEFS: IssueFieldDef[] = [
-  { id: 7, projectId: 1, name: '고객사', type: 'SELECT', options: ['한빛', '누리'], position: 0, createdAt: '', updatedAt: '' },
-  { id: 8, projectId: 1, name: '예상 공수', type: 'NUMBER', options: null, position: 1, createdAt: '', updatedAt: '' },
+  { id: 7, projectId: 1, name: '고객사', type: 'SELECT', options: ['한빛', '누리'], position: 0, version: 1, createdAt: '', updatedAt: '' },
+  { id: 8, projectId: 1, name: '예상 공수', type: 'NUMBER', options: null, position: 1, version: 1, createdAt: '', updatedAt: '' },
 ]
 const CYCLE: CycleResponse = {
   id: 3, projectId: 1, name: 'GW-3', goal: null, startDate: '2026-10-19', endDate: '2026-10-30', status: 'ACTIVE', capacityMinutes: null, createdAt: '', updatedAt: '',

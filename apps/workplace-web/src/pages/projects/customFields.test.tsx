@@ -28,6 +28,7 @@ const fieldDef = (over: Partial<IssueFieldDef> & Pick<IssueFieldDef, 'id' | 'nam
   projectId: 1,
   options: null,
   position: 1,
+  version: 1,
   createdAt: '2026-10-01T00:00:00Z',
   updatedAt: '2026-10-01T00:00:00Z',
   ...over,
@@ -232,12 +233,12 @@ describe('커스텀 필드 — 설정 화면', () => {
     const { user } = await openSettings(fields)
     server.use(
       http.patch(`${FIELDS}/400`, async ({ request }) => {
-        const body = (await request.json()) as { name: string; options: string[] }
+        const body = (await request.json()) as { name: string; options: string[]; version: number }
         patches.push(body)
         if (rejectNext) {
           return HttpResponse.json({ status: 409, message: '2건의 이슈가 참조 중인 옵션은 삭제할 수 없습니다: 기획' }, { status: 409 })
         }
-        fields.current = [{ ...fields.current[0], name: body.name, options: body.options }]
+        fields.current = [{ ...fields.current[0], name: body.name, options: body.options, version: body.version + 1 }]
         return HttpResponse.json(fields.current[0])
       }),
     )
@@ -257,7 +258,7 @@ describe('커스텀 필드 — 설정 화면', () => {
     await user.paste('기획, 개발,  검수 ,')
     await user.click(within(dialog).getByRole('button', { name: '저장' }))
     await waitFor(() => expect(screen.queryByTestId('custom-field-edit-dialog')).not.toBeInTheDocument())
-    expect(patches[0]).toEqual({ name: '개발 단계', type: 'SELECT', options: ['기획', '개발', '검수'] })
+    expect(patches[0]).toEqual({ name: '개발 단계', type: 'SELECT', options: ['기획', '개발', '검수'], version: 1 })
     await waitFor(() => expect(screen.getByTestId('custom-field-row-400')).toHaveTextContent('개발 단계'))
     expect(screen.getByTestId('custom-field-row-400')).toHaveTextContent('검수')
 
@@ -276,6 +277,105 @@ describe('커스텀 필드 — 설정 화면', () => {
     await user.click(options2)
     await user.paste(', 기획')
     expect(within(dialog).queryByRole('alert')).not.toBeInTheDocument()
+  })
+
+  // WP-2645 — 다른 곳의 변경을 모르는 채 저장하면 서버가 version 불일치로 409 를 준다. 문구를 보이고 목록을 다시 받아 둔다.
+  const CONFLICT_MSG = '다른 곳에서 이 필드를 먼저 고쳤습니다. 다이얼로그를 닫고 다시 열어 최신 내용을 확인한 뒤 고쳐 주세요'
+
+  test('낡은 기준으로 저장하면 충돌 문구를 보이고 필드 목록을 다시 받는다 (WP-2645)', async () => {
+    const fields = { current: [fieldDef({ id: 410, name: '고객사', type: 'TEXT', version: 3 })] }
+    let gets = 0
+    const patches: Array<{ version: number }> = []
+    const { user } = await openSettings(fields)
+    server.use(
+      http.get(FIELDS, () => {
+        gets += 1
+        return HttpResponse.json(fields.current)
+      }),
+      http.patch(`${FIELDS}/410`, async ({ request }) => {
+        patches.push((await request.json()) as { version: number })
+        return HttpResponse.json({ status: 409, message: CONFLICT_MSG, errors: { code: 'FIELD_DEF_VERSION_CONFLICT' } }, { status: 409 })
+      }),
+    )
+    await user.click(screen.getByTestId('custom-field-edit-410'))
+    const dialog = await screen.findByTestId('custom-field-edit-dialog')
+    const before = gets
+    await user.click(within(dialog).getByRole('button', { name: '저장' }))
+    expect(await within(dialog).findByRole('alert')).toHaveTextContent(CONFLICT_MSG)
+    expect(patches[0].version).toBe(3)
+    expect(screen.getByTestId('custom-field-edit-dialog')).toBeInTheDocument()
+    await waitFor(() => expect(gets).toBe(before + 1))
+  })
+
+  test('코드 없는 409 는 목록을 다시 받지 않는다 (WP-2645)', async () => {
+    const fields = { current: [fieldDef({ id: 411, name: '고객사', type: 'TEXT' })] }
+    let gets = 0
+    const { user } = await openSettings(fields)
+    server.use(
+      http.get(FIELDS, () => {
+        gets += 1
+        return HttpResponse.json(fields.current)
+      }),
+      http.patch(`${FIELDS}/411`, () => HttpResponse.json({ status: 409, message: '이미 같은 이름의 필드가 있습니다' }, { status: 409 })),
+    )
+    await user.click(screen.getByTestId('custom-field-edit-411'))
+    const dialog = await screen.findByTestId('custom-field-edit-dialog')
+    const before = gets
+    await user.click(within(dialog).getByRole('button', { name: '저장' }))
+    expect(await within(dialog).findByRole('alert')).toHaveTextContent('이미 같은 이름의 필드가 있습니다')
+    // 목록 재조회가 있다면 곧 일어난다 — 잠깐 기다린 뒤에도 그대로여야 한다.
+    await new Promise((r) => setTimeout(r, 200))
+    expect(gets).toBe(before)
+  })
+
+  test('저장 뒤 다시 열면 새 version 으로 저장한다 (WP-2645)', async () => {
+    const fields = { current: [fieldDef({ id: 412, name: '고객사', type: 'TEXT', version: 1 })] }
+    const patches: Array<{ version: number }> = []
+    const { user } = await openSettings(fields)
+    server.use(
+      http.patch(`${FIELDS}/412`, async ({ request }) => {
+        const body = (await request.json()) as { name: string; version: number }
+        patches.push(body)
+        fields.current = [{ ...fields.current[0], name: body.name, version: body.version + 1 }]
+        return HttpResponse.json(fields.current[0])
+      }),
+    )
+    for (const nextName of ['고객사A', '고객사B']) {
+      await user.click(screen.getByTestId('custom-field-edit-412'))
+      const dialog = await screen.findByTestId('custom-field-edit-dialog')
+      const name = within(dialog).getByLabelText(/^이름/)
+      await user.clear(name)
+      await user.paste(nextName)
+      await user.click(within(dialog).getByRole('button', { name: '저장' }))
+      await waitFor(() => expect(screen.queryByTestId('custom-field-edit-dialog')).not.toBeInTheDocument())
+      await waitFor(() => expect(screen.getByTestId('custom-field-row-412')).toHaveTextContent(nextName))
+    }
+    expect(patches.map((p) => p.version)).toEqual([1, 2])
+  })
+
+  test('저장 직후 목록 다시 받기가 끝나기 전에 다시 열어 저장해도 새 version 을 보낸다 (WP-2645)', async () => {
+    const fields = { current: [fieldDef({ id: 413, name: '담당팀', type: 'TEXT', version: 1 })] }
+    const patches: Array<{ version: number }> = []
+    const { user } = await openSettings(fields)
+    server.use(
+      // 첫 저장 뒤 목록 다시 받기는 끝나지 않는다 — 캐시에 남은 행만으로 다시 연다.
+      http.get(FIELDS, () => (patches.length > 0 ? new Promise<never>(() => {}) : HttpResponse.json(fields.current))),
+      http.patch(`${FIELDS}/413`, async ({ request }) => {
+        const body = (await request.json()) as { name: string; version: number }
+        patches.push(body)
+        return HttpResponse.json({ ...fields.current[0], name: body.name, version: body.version + 1 })
+      }),
+    )
+    for (const nextName of ['담당팀A', '담당팀B']) {
+      await user.click(screen.getByTestId('custom-field-edit-413'))
+      const dialog = await screen.findByTestId('custom-field-edit-dialog')
+      const name = within(dialog).getByLabelText(/^이름/)
+      await user.clear(name)
+      await user.paste(nextName)
+      await user.click(within(dialog).getByRole('button', { name: '저장' }))
+      await waitFor(() => expect(screen.queryByTestId('custom-field-edit-dialog')).not.toBeInTheDocument())
+    }
+    expect(patches.map((p) => p.version)).toEqual([1, 2])
   })
 })
 

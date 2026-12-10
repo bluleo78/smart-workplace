@@ -11,5 +11,6 @@ public record IssueFieldDefResponse(
     String type,
     JsonNode options,
     int position,
+    int version,
     Instant createdAt,
     Instant updatedAt) {}

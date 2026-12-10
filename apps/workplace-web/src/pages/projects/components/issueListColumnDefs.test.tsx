@@ -17,7 +17,7 @@ import {
 } from './issueListColumnDefs'
 
 const fieldDef = (id: number, name: string, type: FieldType): IssueFieldDef => ({
-  id, projectId: 1, name, type, options: null, position: id, createdAt: '', updatedAt: '',
+  id, projectId: 1, name, type, options: null, position: id, version: 1, createdAt: '', updatedAt: '',
 })
 const FIELDS = [fieldDef(7, '고객사', 'MULTI_SELECT'), fieldDef(8, '공수', 'NUMBER'), fieldDef(9, '계약일', 'DATE')]
 
