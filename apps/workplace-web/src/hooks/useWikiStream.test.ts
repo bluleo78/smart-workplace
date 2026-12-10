@@ -1,8 +1,8 @@
 import { QueryClient } from '@tanstack/react-query'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { wikiKeys } from './queries/wikiKeys'
-import { handleWikiEvent, REVISIONS_REFETCH_INTERVAL_MS } from './useWikiStream'
+import { handleWikiEvent, REVISIONS_REFETCH_INTERVAL_MS, WIKI_LISTS_REFETCH_INTERVAL_MS } from './useWikiStream'
 
 /** 무효화된 쿼리 키 목록. */
 function invalidatedKeys(eventName: string, data: unknown): unknown[] {
@@ -127,5 +127,122 @@ describe('handleWikiEvent', () => {
 
   it('wiki 이벤트가 아니면 아무것도 무효화하지 않는다', () => {
     expect(invalidatedKeys('wiki.ai.delta', { pageId: 7 })).toEqual([])
+  })
+})
+
+
+// 「최근」·「즐겨찾기」(WP-2687) — 제목 변경·삭제 때만 다시 받고, 본문 저장(같은 제목)마다는 받지 않는다.
+describe('최근·즐겨찾기 목록 무효화', () => {
+  type Row = { pageId?: number; title?: string; spaceId?: number; ancestorTitles?: string[] }
+
+  const recentRow = (r: Row) => ({
+    pageId: 1, title: 't', spaceId: 1, spaceName: 'S', ancestorTitles: [],
+    lastAction: 'VIEWED', lastAt: '2026-01-01T00:00:00Z', url: '/x', ...r,
+  })
+  const starredRow = (r: Row) => ({
+    pageId: 1, title: 't', spaceId: 1, spaceName: 'S', ancestorTitles: [],
+    starredAt: '2026-01-01T00:00:00Z', url: '/x', ...r,
+  })
+  /** 최근·즐겨찾기 무한 목록 캐시를 같은 행으로 채운다. */
+  function seedLists(qc: QueryClient, rows: Row[]) {
+    qc.setQueryData(wikiKeys.recent(), { pages: [{ items: rows.map(recentRow), nextCursor: null }], pageParams: [undefined] })
+    qc.setQueryData(wikiKeys.starred(), { pages: [{ items: rows.map(starredRow), nextCursor: null }], pageParams: [undefined] })
+  }
+  function setup(rows: Row[]) {
+    const qc = new QueryClient()
+    if (rows.length > 0) seedLists(qc, rows)
+    const spy = vi.spyOn(qc, 'invalidateQueries')
+    const keys = () => spy.mock.calls.map(([f]) => f?.queryKey)
+    const count = (k: readonly unknown[]) => keys().filter((x) => JSON.stringify(x) === JSON.stringify(k)).length
+    return { qc, keys, count }
+  }
+
+  beforeEach(() => {
+    vi.useFakeTimers()
+  })
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+
+  it('제목이 바뀐 수정 이벤트는 최근·즐겨찾기를 다시 받는다', () => {
+    const { qc, keys } = setup([{ pageId: 7, title: '옛 제목' }])
+    handleWikiEvent(qc, 'wiki.page.updated', { spaceId: 1, pageId: 7, title: '새 제목' })
+    expect(keys()).toContainEqual(wikiKeys.recent())
+    expect(keys()).toContainEqual(wikiKeys.starred())
+  })
+
+  it('옛 제목을 모르는 페이지도 같은 제목 수정 이벤트가 다시 오면 다시 받지 않는다', () => {
+    const { qc, count } = setup([{ pageId: 9, spaceId: 1, ancestorTitles: ['A'] }])
+    handleWikiEvent(qc, 'wiki.page.updated', { spaceId: 1, pageId: 3, title: 'X' })
+    expect(count(wikiKeys.recent())).toBe(1)
+    vi.advanceTimersByTime(10_000)
+    handleWikiEvent(qc, 'wiki.page.updated', { spaceId: 1, pageId: 3, title: 'X' })
+    handleWikiEvent(qc, 'wiki.page.updated', { spaceId: 1, pageId: 3, title: 'X' })
+    vi.advanceTimersByTime(10_000)
+    expect(count(wikiKeys.recent())).toBe(1)
+    handleWikiEvent(qc, 'wiki.page.updated', { spaceId: 1, pageId: 3, title: 'Y' })
+    expect(count(wikiKeys.recent())).toBe(2)
+  })
+
+  it('같은 제목 수정 이벤트는 최근·즐겨찾기를 건드리지 않는다', () => {
+    const { qc, count } = setup([{ pageId: 7, title: '회의록' }])
+    for (let i = 0; i < 3; i++) handleWikiEvent(qc, 'wiki.page.updated', { spaceId: 1, pageId: 7, title: '회의록' })
+    vi.advanceTimersByTime(10_000)
+    expect(count(wikiKeys.recent())).toBe(0)
+    expect(count(wikiKeys.starred())).toBe(0)
+  })
+
+  it('상위 페이지 제목이 바뀌면(트리 캐시의 옛 제목과 다르면) 다시 받는다', () => {
+    const { qc, keys } = setup([{ pageId: 7, spaceId: 1, ancestorTitles: ['부모'] }])
+    qc.setQueryData(wikiKeys.tree(1), [{ id: 3, title: '부모', parentId: null }])
+    handleWikiEvent(qc, 'wiki.page.updated', { spaceId: 1, pageId: 3, title: '새 부모' })
+    expect(keys()).toContainEqual(wikiKeys.recent())
+    expect(keys()).toContainEqual(wikiKeys.starred())
+  })
+
+  it('옛 제목을 모르면 같은 스페이스에 상위 경로가 있는 행이 있을 때만 다시 받는다', () => {
+    const other = setup([{ pageId: 8, spaceId: 2, ancestorTitles: ['A'] }])
+    handleWikiEvent(other.qc, 'wiki.page.updated', { spaceId: 1, pageId: 3, title: 'X' })
+    expect(other.count(wikiKeys.recent())).toBe(0)
+
+    const same = setup([{ pageId: 8, spaceId: 1, ancestorTitles: ['A'] }])
+    handleWikiEvent(same.qc, 'wiki.page.updated', { spaceId: 1, pageId: 3, title: 'X' })
+    expect(same.keys()).toContainEqual(wikiKeys.recent())
+    expect(same.keys()).toContainEqual(wikiKeys.starred())
+  })
+
+  it('제목 없는 수정 이벤트는 그 페이지 행이 있으면 다시 받는다', () => {
+    const { qc, keys } = setup([{ pageId: 7, spaceId: 1, ancestorTitles: [] }])
+    handleWikiEvent(qc, 'wiki.page.updated', { spaceId: 1, pageId: 7 })
+    expect(keys()).toContainEqual(wikiKeys.recent())
+    expect(keys()).toContainEqual(wikiKeys.starred())
+  })
+
+  it('목록 캐시가 없으면 수정·삭제 이벤트에도 최근·즐겨찾기를 무효화하지 않는다', () => {
+    const { qc, count } = setup([])
+    handleWikiEvent(qc, 'wiki.page.updated', { spaceId: 1, pageId: 7, title: '다른 제목' })
+    handleWikiEvent(qc, 'wiki.page.deleted', { spaceId: 1, pageId: 7 })
+    expect(count(wikiKeys.recent())).toBe(0)
+    expect(count(wikiKeys.starred())).toBe(0)
+    expect(vi.getTimerCount()).toBe(0)
+  })
+
+  it('삭제 이벤트는 최근·즐겨찾기를 바로 다시 받는다', () => {
+    const { qc, keys } = setup([{ pageId: 9 }])
+    handleWikiEvent(qc, 'wiki.page.deleted', { spaceId: 1, pageId: 7 })
+    expect(keys()).toContainEqual(wikiKeys.recent())
+    expect(keys()).toContainEqual(wikiKeys.starred())
+  })
+
+  it('간격 안에 제목 변경이 연달아 오면 바로 한 번, 간격 끝에 한 번만 다시 받는다', () => {
+    const { qc, count } = setup([{ pageId: 7, title: 'A' }])
+    handleWikiEvent(qc, 'wiki.page.updated', { spaceId: 1, pageId: 7, title: 'B' })
+    expect(count(wikiKeys.recent())).toBe(1)
+    vi.advanceTimersByTime(1000)
+    handleWikiEvent(qc, 'wiki.page.updated', { spaceId: 1, pageId: 7, title: 'C' })
+    handleWikiEvent(qc, 'wiki.page.updated', { spaceId: 1, pageId: 7, title: 'D' })
+    expect(count(wikiKeys.recent())).toBe(1)
+    vi.advanceTimersByTime(WIKI_LISTS_REFETCH_INTERVAL_MS)
+    expect(count(wikiKeys.recent())).toBe(2)
   })
 })
