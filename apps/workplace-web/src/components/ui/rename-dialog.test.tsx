@@ -144,4 +144,27 @@ describe('RenameDialog 길이 상한 안내 (WP-2675)', () => {
     await user.paste('가'.repeat(60))
     expect(input).toHaveValue('가'.repeat(60))
   })
+
+  // 리뷰 후속(PR #2587) — 안내는 오류가 아니라 알림이다(WP-2675 리뷰 글 지적 1).
+  test('상한 안내는 알림이라 입력 칸을 오류로 만들지 않고(aria-invalid 없음) 안내만 가리킨다', async () => {
+    const { user } = renderLimited({ maxLength: 5, limitNotice: true })
+    const input = screen.getByTestId('rename-dialog-input')
+    expect(input).toBeValid()
+    await user.click(input)
+    await user.paste('12345')
+    const status = await screen.findByRole('status')
+    expect(input).toHaveAttribute('aria-describedby', status.id)
+    expect(input).not.toHaveAttribute('aria-invalid')
+    expect(input).toBeValid()
+    expect(screen.queryByRole('alert')).toBeNull()
+  })
+
+  test('상한 안내는 오류색(text-destructive)이 아니라 흐린 글자로 그려진다', async () => {
+    const { user } = renderLimited({ maxLength: 5, limitNotice: true })
+    await user.click(screen.getByTestId('rename-dialog-input'))
+    await user.paste('12345')
+    const status = await screen.findByRole('status')
+    expect(status).toHaveClass('text-muted-foreground')
+    expect(status).not.toHaveClass('text-destructive')
+  })
 })

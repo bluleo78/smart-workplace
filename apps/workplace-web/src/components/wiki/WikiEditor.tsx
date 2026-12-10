@@ -12,7 +12,6 @@ import { Page, pageBodyInsetClass } from '@/components/layout/Page'
 import { pageTitleClass } from '@/components/layout/sidebar-link'
 import { useRegisterShareTarget } from '@/components/share/useRegisterShareTarget'
 import { Button } from '@/components/ui/button'
-import { RenameDialog } from '@/components/ui/rename-dialog'
 import { useAutoGrowTextarea } from '@/hooks/useAutoGrowTextarea'
 import { useIsMobile } from '@/hooks/useIsMobile'
 import { useIsTouchShell } from '@/hooks/useIsTouchShell'
@@ -59,6 +58,7 @@ import { useWikiRevisionHistory } from './useWikiRevisionHistory'
 import { type GenerateActionKey, type TransformActionKey } from './wikiAiActions'
 import { aiAttributionLabel } from './wikiAiAttribution'
 import { WikiAiBubbleToolbar } from './WikiAiBubbleToolbar'
+import { WikiAiDraftDialog } from './WikiAiDraftDialog'
 import { insertAiMarkdown } from './wikiAiInsert'
 import { announceAiWriting } from './wikiAiPresence'
 import { stripLeadingTitleHeading } from './wikiAiTitleHeading'
@@ -1358,16 +1358,9 @@ function WikiEditorBody({ page, spaceId, share }: WikiEditorProps) {
           </div>
         </div>
       </WikiRevisionLayer>
-      {/* draft 토픽 입력 — 확인 시 prompt 로 draft 액션 실행. 주제는 이름이 아니라 긴 글이라 서버 WikiAiRequest.prompt 상한(4000자)과 같게 두고, 상한에 닿으면 안내한다(WP-2675). */}
-      <RenameDialog
+      {/* draft 토픽 입력 — 확인 시 prompt 로 draft 액션 실행. 상한·안내(서버 WikiAiRequest.prompt 상한 4000자)는 WikiAiDraftDialog 가 정한다(WP-2675). */}
+      <WikiAiDraftDialog
         open={draftOpen}
-        title="AI 초안 작성"
-        // 이름이 아니라 초안 주제를 받는 칸이라 기본 "이름" 접근 이름 대신 실제 용도를 알린다(WP-2673).
-        inputLabel="초안 주제"
-        description="초안을 쓸 주제를 입력하세요"
-        initialValue=""
-        maxLength={4000}
-        limitNotice
         onConfirm={(topic) => runAction('draft', topic)}
         onClose={() => setDraftOpen(false)}
       />
