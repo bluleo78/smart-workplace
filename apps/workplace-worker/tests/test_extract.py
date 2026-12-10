@@ -843,3 +843,84 @@ def test_docx_broken_header_keeps_footer(monkeypatch):
     assert "본문 글" in text
     assert "바닥 B" in text
     assert "머리 A" not in text
+
+
+def _docx_with_p(inner: str) -> bytes:
+    """본문 맨 앞에 `<w:p>inner</w:p>` 를 넣은 DOCX 바이트(문단 안 감싼 요소 시험용)."""
+    from docx import Document
+    from docx.oxml import parse_xml
+    doc = Document()
+    ns = 'xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"'
+    doc.element.body.insert(0, parse_xml(f'<w:p {ns}>{inner}</w:p>'))
+    return _docx_bytes(doc)
+
+
+def _run(t: str) -> str:
+    return f'<w:r><w:t>{t}</w:t></w:r>'
+
+
+def test_docx_inline_custom_xml_is_read():
+    """문단 안 w:customXml 로 감싼 run 글자도 읽는다(WP-2660)."""
+    data = _docx_with_p(f'<w:customXml>{_run("홍길동")}</w:customXml>')
+    assert extract_text(data, _DOCX_MIME, 10_000)["text"].strip() == "홍길동"
+
+
+def test_docx_inline_sdt_is_read():
+    """문단 안 인라인 w:sdt>w:sdtContent>w:r 글자도 읽는다."""
+    data = _docx_with_p(f'<w:sdt><w:sdtContent>{_run("컨트롤")}</w:sdtContent></w:sdt>')
+    assert extract_text(data, _DOCX_MIME, 10_000)["text"].strip() == "컨트롤"
+
+
+def test_docx_inline_smart_tag_is_read():
+    """문단 안 w:smartTag 로 감싼 run 글자도 읽는다."""
+    data = _docx_with_p(f'<w:smartTag>{_run("스마트")}</w:smartTag>')
+    assert extract_text(data, _DOCX_MIME, 10_000)["text"].strip() == "스마트"
+
+
+def test_docx_wrapped_runs_keep_document_order():
+    """직계 run 과 감싼 run 이 섞여도 문서 순서를 지킨다."""
+    data = _docx_with_p(f'{_run("가")}<w:customXml>{_run("나")}</w:customXml>{_run("다")}')
+    assert extract_text(data, _DOCX_MIME, 10_000)["text"].strip() == "가나다"
+
+
+def test_docx_wrapped_nested_multiple_levels():
+    """sdt 안 smartTag 안 run 같은 다중 중첩도 읽는다."""
+    data = _docx_with_p(
+        f'<w:sdt><w:sdtContent><w:smartTag>{_run("깊은")}</w:smartTag></w:sdtContent></w:sdt>'
+    )
+    assert extract_text(data, _DOCX_MIME, 10_000)["text"].strip() == "깊은"
+
+
+def test_docx_wrapped_hyperlink_and_tab():
+    """감싼 요소 안 w:hyperlink 글자와 w:tab 도 읽는다."""
+    data = _docx_with_p(
+        f'<w:customXml><w:hyperlink>{_run("링크")}</w:hyperlink>'
+        f'<w:r><w:tab/><w:t>끝</w:t></w:r></w:customXml>'
+    )
+    assert extract_text(data, _DOCX_MIME, 10_000)["text"].strip() == "링크\t끝"
+
+
+def test_docx_wrapped_empty_sdt_adds_no_blank_line():
+    """빈 sdtContent 만 가진 문단은 빈 줄을 만들지 않는다."""
+    data = _docx_with_p('<w:sdt><w:sdtContent/></w:sdt>')
+    assert extract_text(data, _DOCX_MIME, 10_000)["text"].strip() == ""
+
+
+def test_docx_wrapped_over_depth_limit_does_not_raise():
+    """깊이 상한을 넘는 30겹 중첩에서도 예외 없이 끝난다."""
+    data = _docx_with_p("<w:customXml>" * 30 + _run("바닥") + "</w:customXml>" * 30)
+    result = extract_text(data, _DOCX_MIME, 10_000)
+    assert isinstance(result["text"], str)
+
+
+def test_docx_direct_run_text_matches_python_docx_paragraph_text():
+    """감싸지 않은 직계 run 의 탭·줄바꿈·줄바꿈 없는 하이픈은 python-docx Paragraph.text 와 같게 읽는다(기존 결과 유지)."""
+    import io
+    from docx import Document
+    inner = (
+        '<w:r><w:t>가</w:t><w:br/><w:t>나</w:t><w:tab/><w:t>다</w:t><w:noBreakHyphen/><w:t>라</w:t></w:r>'
+    )
+    data = _docx_with_p(inner)
+    expected = Document(io.BytesIO(data)).paragraphs[0].text
+    assert expected == "가\n나\t다-라"
+    assert extract_text(data, _DOCX_MIME, 10_000)["text"].strip() == expected
