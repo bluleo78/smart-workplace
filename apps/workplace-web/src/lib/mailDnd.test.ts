@@ -62,7 +62,7 @@ describe('mailDragEnabled', () => {
     ['분류(category)', { kind: 'category', folderId: null }, true],
     ['보관 보기', { kind: 'folder', folderId: 1 }, true],
     ['내 메일함 보기', { kind: 'folder', folderId: 5 }, true],
-    ['보낸편지함', { kind: 'sent', folderId: null }, false],
+    ['보낸편지함(삭제만 — WP-2625)', { kind: 'sent', folderId: null }, true],
     ['임시보관함', { kind: 'drafts', folderId: null }, false],
     ['예약됨', { kind: 'scheduled', folderId: null }, false],
     ['할 일 제안', { kind: 'todos', folderId: null }, false],
@@ -114,6 +114,14 @@ describe('mailDropState', () => {
   const ARCHIVE = { kind: 'ARCHIVE' } as const
   const TRASH = { kind: 'TRASH' } as const
   const folder = (folderId: number) => ({ kind: 'FOLDER', folderId }) as const
+
+  it('보낸편지함(WP-2625) — 휴지통만 놓을 수 있고 받은편지함·보관·내 메일함은 막힌다', () => {
+    const view = { kind: 'sent', folderId: null } as const
+    expect(mailDropState(true, TRASH, view, FOLDERS)).toBe('allowed')
+    expect(mailDropState(true, INBOX, view, FOLDERS)).toBe('blocked')
+    expect(mailDropState(true, ARCHIVE, view, FOLDERS)).toBe('blocked')
+    expect(mailDropState(true, folder(5), view, FOLDERS)).toBe('blocked')
+  })
 
   it('끌기가 없으면 idle', () => {
     expect(mailDropState(false, INBOX, { kind: 'all', folderId: null }, FOLDERS)).toBe('idle')

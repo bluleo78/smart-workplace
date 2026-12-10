@@ -101,6 +101,13 @@ public class EmailMessageRepository {
         .and(withinNeedsReplyWindow());
   }
 
+  /**
+   * 옮기기 판정용 보낸 시각(WP-2625 3회차 /code-review 4) — 보낸 시각이 없는 기록(예전 행)은 행을 만든 시각으로 대신한다. 없다고 늘 오래된
+   * 것(동기화 창 밖)으로 보면 보낸 직후 유예를 건너뛰거나 창 판정이 틀린다.
+   */
+  private static final Field<OffsetDateTime> SENT_OR_CREATED_AT =
+      DSL.coalesce(EMAIL_MESSAGE.SENT_AT, EMAIL_MESSAGE.CREATED_AT);
+
   /** 업무 보기 분류 이름(WP-186). 웹 기본 보기가 이 값을 보낸다. */
   public static final String WORK_CATEGORY = "업무";
 
@@ -3096,6 +3103,8 @@ public class EmailMessageRepository {
    *     없다
    * @param originalFolderId 휴지통에 있는 메일의 원래 메일함 id(WP-1681 — 되살리기 목적지). 휴지통 밖이거나 다른 앱에서 지운 메일·원래
    *     메일함이 사라졌으면 null
+   * @param serverSent 동기화한 서버 보낸편지함 행인지(WP-2625 — 앱 발송 기록 SENT 행과 구분한다)
+   * @param sentAt 보낸 시각, 없으면 행을 만든 시각(WP-2625 — 보낸 직후 유예·동기화 창 판정용)
    */
   public record MoveSource(
       long messageId,
@@ -3110,7 +3119,9 @@ public class EmailMessageRepository {
       boolean flaggedPushPending,
       boolean hasProviderAttachments,
       Long folderUidValidity,
-      Long originalFolderId) {}
+      Long originalFolderId,
+      boolean serverSent,
+      OffsetDateTime sentAt) {}
 
   /** 계정의 메일들 현재 위치(WP-962). 다른 계정 메일·없는 id 는 빠진다 — 호출자가 개수로 404 를 판정한다. */
   public List<MoveSource> findMoveSources(long accountId, Collection<Long> messageIds) {
@@ -3132,7 +3143,9 @@ public class EmailMessageRepository {
                         .where(EMAIL_ATTACHMENT.MESSAGE_ID.eq(EMAIL_MESSAGE.ID))
                         .and(EMAIL_ATTACHMENT.PROVIDER_ATTACHMENT_ID.isNotNull()))),
             EMAIL_FOLDER.UID_VALIDITY,
-            EMAIL_MESSAGE.ORIGINAL_FOLDER_ID)
+            EMAIL_MESSAGE.ORIGINAL_FOLDER_ID,
+            EMAIL_FOLDER.SERVER_SENT,
+            SENT_OR_CREATED_AT)
         .from(EMAIL_MESSAGE)
         .join(EMAIL_FOLDER)
         .on(EMAIL_FOLDER.ID.eq(EMAIL_MESSAGE.FOLDER_ID))
@@ -3154,7 +3167,110 @@ public class EmailMessageRepository {
                     Boolean.TRUE.equals(r.get(EMAIL_MESSAGE.FLAGGED_PUSH_PENDING)),
                     Boolean.TRUE.equals(r.get(10, Boolean.class)),
                     r.get(EMAIL_FOLDER.UID_VALIDITY),
-                    r.get(EMAIL_MESSAGE.ORIGINAL_FOLDER_ID)));
+                    r.get(EMAIL_MESSAGE.ORIGINAL_FOLDER_ID),
+                    Boolean.TRUE.equals(r.get(EMAIL_FOLDER.SERVER_SENT)),
+                    r.get(SENT_OR_CREATED_AT)));
+  }
+
+  /**
+   * 서버 보낸편지함 사본을 가리던 앱 발송 기록(WP-2625) — {@link #findServerSentCopies} 의 거꾸로. 서버 사본이 지워지면 같은
+   * Message-ID(꺾쇠 뺀 값)의 로컬 SENT 행도 함께 지워야 보낸편지함에 남지 않는다.
+   *
+   * @param serverSentMessageIds 서버 보낸편지함(server_sent) 행 id들
+   * @return 같은 계정에서 그 사본들과 Message-ID 가 같은 앱 발송 기록(로컬 SENT 행) id들
+   */
+  public List<Long> findAppSentByServerCopy(long accountId, Collection<Long> serverSentMessageIds) {
+    if (serverSentMessageIds.isEmpty()) {
+      return List.of();
+    }
+    return dsl.select(APP_SENT.ID)
+        .from(APP_SENT)
+        .join(APP_SENT_FOLDER)
+        .on(APP_SENT_FOLDER.ID.eq(APP_SENT.FOLDER_ID))
+        .where(APP_SENT.ACCOUNT_ID.eq(accountId))
+        .and(APP_SENT_FOLDER.NAME.eq(EmailFolderRepository.LOCAL_SENT))
+        .and(APP_SENT_FOLDER.SERVER_SENT.isFalse())
+        .and(APP_SENT.MESSAGE_ID.isNotNull())
+        .and(
+            MessageIds.bare(APP_SENT.MESSAGE_ID)
+                .in(
+                    DSL.select(MessageIds.bare(EMAIL_MESSAGE.MESSAGE_ID))
+                        .from(EMAIL_MESSAGE)
+                        .where(EMAIL_MESSAGE.ACCOUNT_ID.eq(accountId))
+                        .and(EMAIL_MESSAGE.ID.in(serverSentMessageIds))
+                        .and(EMAIL_MESSAGE.MESSAGE_ID.isNotNull())))
+        .orderBy(APP_SENT.ID)
+        .fetch(APP_SENT.ID);
+  }
+
+  /**
+   * 메일들의 Message-ID(꺾쇠 뺀 값, WP-2625 3회차 — 서버에서 Message-ID 로 찾기용). Message-ID 가 없는 메일은 빠진다.
+   *
+   * @return 메일 id → 꺾쇠 뺀 Message-ID
+   */
+  public Map<Long, String> findBareMessageIds(long accountId, Collection<Long> messageIds) {
+    if (messageIds.isEmpty()) {
+      return Map.of();
+    }
+    return dsl.select(EMAIL_MESSAGE.ID, MessageIds.bare(EMAIL_MESSAGE.MESSAGE_ID))
+        .from(EMAIL_MESSAGE)
+        .where(EMAIL_MESSAGE.ACCOUNT_ID.eq(accountId))
+        .and(EMAIL_MESSAGE.ID.in(messageIds))
+        .and(EMAIL_MESSAGE.MESSAGE_ID.isNotNull())
+        .fetchMap(r -> r.value1(), r -> r.value2());
+  }
+
+  /**
+   * 앱 발송 기록들의 서버 보낸편지함 사본 id 들(WP-2625 3회차 /simplify — {@link #findServerSentCopies} 의 묶음판, 같은 규칙:
+   * 같은 계정 server_sent 메일함에서 꺾쇠 뺀 Message-ID 가 같은 행). 사본이 없는 기록은 빠진다.
+   *
+   * @return 앱 기록 id → 사본 id 들
+   */
+  public Map<Long, List<Long>> findServerSentCopyIds(
+      long accountId, Collection<Long> localSentIds) {
+    if (localSentIds.isEmpty()) {
+      return Map.of();
+    }
+    return dsl.select(APP_SENT.ID, EMAIL_MESSAGE.ID)
+        .from(APP_SENT)
+        .join(EMAIL_MESSAGE)
+        .on(EMAIL_MESSAGE.ACCOUNT_ID.eq(APP_SENT.ACCOUNT_ID))
+        .and(MessageIds.bare(EMAIL_MESSAGE.MESSAGE_ID).eq(MessageIds.bare(APP_SENT.MESSAGE_ID)))
+        .join(EMAIL_FOLDER)
+        .on(EMAIL_FOLDER.ID.eq(EMAIL_MESSAGE.FOLDER_ID))
+        .where(APP_SENT.ACCOUNT_ID.eq(accountId))
+        .and(APP_SENT.ID.in(localSentIds))
+        .and(APP_SENT.MESSAGE_ID.isNotNull())
+        .and(EMAIL_MESSAGE.MESSAGE_ID.isNotNull())
+        .and(EMAIL_FOLDER.SERVER_SENT.isTrue())
+        .orderBy(EMAIL_MESSAGE.ID)
+        .fetchGroups(APP_SENT.ID, EMAIL_MESSAGE.ID);
+  }
+
+  /**
+   * 앱이 보낸 기록(로컬 SENT 행)의 서버 보낸편지함 사본들(WP-2625) — 같은 계정 server_sent 메일함에서 Message-ID(꺾쇠 뺀 값)가 같은 행
+   * 모두(id 순). 앱의 IMAP APPEND 사본과 서버 자동 저장 사본처럼 한 메일에 사본이 여럿일 수 있다 — 하나만 옮기면 앱 기록이 가리던 나머지가 보낸편지함에
+   * 나타나므로 모두 돌려준다(3회차 지적 1). 앱 기록에 Message-ID 가 없거나 사본을 아직 동기화하지 않았으면 빈 목록.
+   */
+  public List<MoveSource> findServerSentCopies(long accountId, long localSentMessageId) {
+    List<Long> copyIds =
+        dsl.select(EMAIL_MESSAGE.ID)
+            .from(EMAIL_MESSAGE)
+            .join(EMAIL_FOLDER)
+            .on(EMAIL_FOLDER.ID.eq(EMAIL_MESSAGE.FOLDER_ID))
+            .where(EMAIL_MESSAGE.ACCOUNT_ID.eq(accountId))
+            .and(EMAIL_FOLDER.SERVER_SENT.isTrue())
+            .and(EMAIL_MESSAGE.MESSAGE_ID.isNotNull())
+            .and(
+                MessageIds.bare(EMAIL_MESSAGE.MESSAGE_ID)
+                    .eq(
+                        DSL.select(MessageIds.bare(APP_SENT.MESSAGE_ID))
+                            .from(APP_SENT)
+                            .where(APP_SENT.ID.eq(localSentMessageId))
+                            .and(APP_SENT.ACCOUNT_ID.eq(accountId))))
+            .orderBy(EMAIL_MESSAGE.ID)
+            .fetch(EMAIL_MESSAGE.ID);
+    return copyIds.isEmpty() ? List.of() : findMoveSources(accountId, copyIds);
   }
 
   /**

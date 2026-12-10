@@ -41,7 +41,7 @@ export function mailDragLabel(active: MailActiveDrag): string {
 
 /**
  * 이 보기에서 행을 끌 수 있는가 — 별표 보기는 행마다 원래 메일함이 달라 끌기 대상 판정이 어렵고(다음 판), 되살리기만 있는 휴지통 보기·
- * 옮길 곳이 없는 보낸편지함 계열은 끌 이유가 없다. 보관·옮기기·삭제 중 하나라도 있으면 켠다.
+ * 임시보관함 계열은 끌 이유가 없다. 보관·옮기기·삭제 중 하나라도 있으면 켠다(보낸편지함은 삭제만 있어 휴지통으로만 끌어 놓는다, WP-2625).
  */
 export function mailDragEnabled(
   view: Pick<MailView, 'kind' | 'folderId'>,

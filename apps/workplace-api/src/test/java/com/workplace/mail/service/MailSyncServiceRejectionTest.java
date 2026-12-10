@@ -95,7 +95,8 @@ class MailSyncServiceRejectionTest {
         mock(PlatformTransactionManager.class),
         List.of(fetcher),
         mock(MailFolderService.class),
-        mock(MailPushService.class));
+        mock(MailPushService.class),
+        mock(MailSentSyncGuard.class));
   }
 
   @Test

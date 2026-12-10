@@ -110,7 +110,7 @@ test('AI badge follows folderRole, not the display name (a user folder named 받
   expect(screen.queryByTestId('mail-badge-category-11')).not.toBeInTheDocument()
 })
 
-test('row move menu per mail folder id/role — inbox mail has no 받은편지함, archive mail has no 보관, sent mail no actions', async () => {
+test('row move menu per mail folder id/role — inbox mail has no 받은편지함, archive mail has no 보관, sent mail only 삭제', async () => {
   const server = flaggedServer([
     ...ROWS,
     summary({ id: 12, seen: true, flagged: true, folderName: '보낸편지함', folderId: null, folderRole: 'SENT' }),
@@ -131,8 +131,9 @@ test('row move menu per mail folder id/role — inbox mail has no 받은편지�
   expect(within(menu).getByTestId('mail-move-target-inbox')).toBeInTheDocument()
   expect(within(menu).queryByTestId('mail-move-target-archive')).not.toBeInTheDocument()
   await user.keyboard('{Escape}')
-  // 보낸 메일 — 보관·옮기기·삭제 없음
-  for (const id of ['mail-row-archive-12', 'mail-row-move-12', 'mail-row-trash-12']) expect(screen.queryByTestId(id)).not.toBeInTheDocument()
+  // 보낸 메일 — 삭제만 있고 보관·옮기기는 없다(WP-2625)
+  for (const id of ['mail-row-archive-12', 'mail-row-move-12']) expect(screen.queryByTestId(id)).not.toBeInTheDocument()
+  expect(screen.getByTestId('mail-row-trash-12')).toBeInTheDocument()
 })
 
 test('deep-linked mail outside the flagged list — no 보관·옮기기·삭제 (no fallback to every target)', async () => {

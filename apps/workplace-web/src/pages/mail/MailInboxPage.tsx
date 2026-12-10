@@ -1194,7 +1194,7 @@ function MessageDetailPanel({
             <Star className={cn('h-3.5 w-3.5', detail.flagged && 'fill-current text-warning')} />
             {detail.flagged ? '별표 해제' : '별표'}
           </Button>
-          {/* WP-962 보관·옮기기·삭제 — 누르면 상세가 닫히고 목록에서 빠진다(실행 취소 토스트). 보낸편지함에선 없다. */}
+          {/* WP-962 보관·옮기기·삭제 — 누르면 상세가 닫히고 목록에서 빠진다(실행 취소 토스트). 보낸편지함에선 삭제만 있다(WP-2625, 판정을 따름). */}
           {moveActions?.avail.archive && (
             <Button variant="outline" size="sm" data-testid="mail-archive" onClick={moveActions.onArchive}>
               <Archive className="h-3.5 w-3.5" /> 보관

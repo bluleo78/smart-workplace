@@ -31,7 +31,9 @@ public class MailAccountJobRepository {
   /** 작업 종류 — DB kind 컬럼 값과 같은 이름. */
   public enum Kind {
     SYNC,
-    TRASH_EMPTY
+    TRASH_EMPTY,
+    /** 보낸편지함 동기화 전용 가드(WP-2625 2회차) — 보낸편지함 커서를 쓰는 동기화끼리만 막는다. */
+    SENT_SYNC
   }
 
   /**

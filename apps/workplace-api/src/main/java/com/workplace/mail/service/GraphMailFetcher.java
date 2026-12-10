@@ -8,18 +8,27 @@ import com.workplace.mail.exception.GraphHttpException;
 import com.workplace.mail.exception.MailSyncException;
 import com.workplace.mail.outbound.GraphApiClient;
 import com.workplace.mail.repository.EmailFolderRepository;
-import com.workplace.mail.repository.EmailFolderRepository.FolderSyncState;
 import com.workplace.mail.repository.EmailFolderRepository.FolderTarget;
 import com.workplace.mail.repository.EmailMessageRepository;
 import com.workplace.mail.service.graph.GraphDeltaPage;
 import com.workplace.mail.service.graph.GraphMessage;
 import com.workplace.mail.service.graph.GraphMessageMapper;
+import com.workplace.mail.util.MessageIds;
+import java.net.URLEncoder;
+import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import java.time.temporal.ChronoUnit;
+import java.util.Collection;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Map;
 import java.util.Objects;
+import java.util.Optional;
+import java.util.Set;
 import java.util.regex.Pattern;
+import java.util.stream.Collectors;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
@@ -93,12 +102,17 @@ public class GraphMailFetcher implements MailFetcher {
    */
   private final TransactionTemplate txTemplate;
 
+  /** 보낸편지함 동기화 전용 계정별 가드(WP-2625 2회차) — 정기 동기화의 보낸편지함 단계가 삭제의 사전 동기화와 겹치지 않게 한다. */
+  private final MailSentSyncGuard sentSyncGuard;
+
   public GraphMailFetcher(
       EmailFolderRepository folderRepo,
       EmailMessageRepository messageRepo,
       GraphTokenService tokenService,
       GraphApiClient graphApiClient,
-      PlatformTransactionManager txManager) {
+      PlatformTransactionManager txManager,
+      MailSentSyncGuard sentSyncGuard) {
+    this.sentSyncGuard = sentSyncGuard;
     this.folderRepo = folderRepo;
     this.messageRepo = messageRepo;
     this.tokenService = tokenService;
@@ -150,46 +164,173 @@ public class GraphMailFetcher implements MailFetcher {
    * UPSERT 라 중복되지 않는다).
    */
   private MailSyncResult syncSent(long accountId, String token) {
-    Long sentFolderId = null;
+    // WP-2625 2회차: 보낸편지함 커서를 쓰는 다른 동기화(보낸 메일 삭제의 사전 동기화)가 있으면 기다리지 않고 이번 단계는 건너뛴다(다음 동기화가 이어 받는다)
+    return sentSyncGuard.runIfFree(
+        accountId,
+        "M365 보낸편지함 동기화",
+        () -> {
+          Long sentFolderId = null;
+          try {
+            long folderId = ensureSentFolderId(accountId);
+            sentFolderId = folderId;
+            return syncSentOrThrow(accountId, folderId, token);
+          } catch (Exception e) {
+            log.warn("M365 보낸편지함 동기화 실패(받은편지함은 완료): accountId={} {}", accountId, e.toString());
+            // 정기 동기화만 실패한 커서를 지운다 — 만료된 deltaLink 로 같은 실패를 되풀이하지 않게(실패 종류를 가리지 않는 기존 동작)
+            if (sentFolderId != null) {
+              long folderId = sentFolderId;
+              txTemplate.executeWithoutResult(s -> folderRepo.setDeltaLink(folderId, null));
+            }
+            return null;
+          }
+        });
+  }
+
+  /**
+   * 서버 보낸편지함 한 번 동기화(WP-2625) — 실패를 {@link MailSyncException} 으로 던진다. 보낸 메일 삭제가 앱 기록의 서버 사본을 찾기 전에
+   * 부른다(동기화 전 사본을 놓쳐 앱 기록만 지우면 다음 동기화가 사본을 보낸편지함에 되살리기 때문이다). 정기 동기화가 아니므로 실패해도 커서(deltaLink)를 지우지
+   * 않는다 — 일시 오류마다 지우면 다음 정기 동기화가 첫 범위부터 다시 받는다. 단 만료된 커서(410·syncStateNotFound)는 비우고 경계부터 한 번 다시
+   * 받는다(5회차 지적 2, {@link #syncSentOrThrow}).
+   */
+  @Override
+  public void syncServerSent(long userId, long accountId, EmailAccountResponse account) {
+    String token = tokenService.getAccessToken(userId, accountId);
     try {
-      FolderSyncState sent =
-          txTemplate
-              .execute(s -> folderRepo.ensureServerSentFolder(accountId, SENT_FOLDER))
-              .orElseThrow();
-      sentFolderId = sent.id();
-      long folderId = sentFolderId;
-      String deltaLink = txTemplate.execute(s -> folderRepo.getDeltaLink(folderId)).orElse(null);
-      if (deltaLink != null) {
+      syncSentOrThrow(accountId, ensureSentFolderId(accountId), token);
+    } catch (MailSyncException e) {
+      throw e;
+    } catch (RuntimeException e) {
+      throw new MailSyncException("보낸편지함 동기화에 실패했습니다", e);
+    }
+  }
+
+  /**
+   * Sent Items 에서 internetMessageId 로 찾는다(WP-2625 3·4회차). Message-ID 를 {@value
+   * #MESSAGE_ID_FILTER_CHUNK}건씩 {@code internetMessageId eq '…' or …} 필터 하나로 묶어
+   * 조회하고 @odata.nextLink 를 끝까지 따라간다. 돌려받은 internetMessageId 는 {@link MessageIds#normalized} 로 요청 값과
+   * 다시 맞춰, 찾은 것은 요청한 값 그대로 돌려준다. 메일은 받지 않는다. Graph 는 Sent Items 가 늘 있으므로 빈 집합은 「사본 없음」이고, 응답
+   * 쪽·value 가 비어 오면 empty(확인 못 함). 오류는 {@link MailSyncException}.
+   */
+  @Override
+  public Optional<Set<String>> findServerSentMessageIds(
+      long userId,
+      long accountId,
+      EmailAccountResponse account,
+      Collection<String> bareMessageIds) {
+    if (bareMessageIds.isEmpty()) {
+      return Optional.of(Set.of());
+    }
+    try {
+      String token = tokenService.getAccessToken(userId, accountId);
+      Set<String> found = new HashSet<>();
+      // 4회차 지적 3: Message-ID 마다 GET 하지 않고 or 로 묶은 필터 하나로 MESSAGE_ID_FILTER_CHUNK(15건)씩 찾는다 — 대량 삭제
+      // 때 요청 수·429
+      // 위험을 줄인다.
+      // /code-review 1: 서버 값과 요청 값을 같은 정규화(공백·꺾쇠 떼고 소문자)로 맞추고, 찾은 것은 요청한 값 그대로 돌려준다
+      Map<String, List<String>> requested = MessageIds.byNormalized(bareMessageIds);
+      List<String> ids = List.copyOf(bareMessageIds);
+      for (int from = 0; from < ids.size(); from += MESSAGE_ID_FILTER_CHUNK) {
+        List<String> chunk =
+            ids.subList(from, Math.min(from + MESSAGE_ID_FILTER_CHUNK, ids.size()));
+        // /code-review 2: @odata.nextLink 를 끝까지 따라가고, 쪽이나 value 가 비어 오면(null) 「없음」이 아니라 「확인 못 함」이다
+        String url = sentByMessageIdsUrl(chunk);
+        while (url != null) {
+          GraphDeltaPage page = graphApiClient.get(token, url, GraphDeltaPage.class);
+          if (page == null || page.value() == null) {
+            log.warn("Graph 보낸편지함 Message-ID 찾기 응답이 비어 확인 못 함: accountId={}", accountId);
+            return Optional.empty();
+          }
+          for (GraphMessage m : page.value()) {
+            found.addAll(MessageIds.matching(requested, m.internetMessageId()));
+          }
+          url = page.nextLink();
+        }
+      }
+      return Optional.of(found);
+    } catch (MailSyncException e) {
+      throw e;
+    } catch (RuntimeException e) {
+      throw new MailSyncException("서버 보낸편지함에서 메일을 찾지 못했습니다", e);
+    }
+  }
+
+  /**
+   * Graph Message-ID 찾기에서 필터 하나에 {@code or} 로 묶는 Message-ID 수(WP-2625 4회차 지적 3) — Graph 필터 식 길이·절 수
+   * 한도 안에 들도록 작게 둔다.
+   */
+  static final int MESSAGE_ID_FILTER_CHUNK = 15;
+
+  /** Graph Message-ID 찾기 한 쪽 크기 — 넘치는 사본은 nextLink 로 받으므로 굳이 크게 잡지 않는다(WP-2625). */
+  static final int MESSAGE_ID_PAGE_SIZE = 50;
+
+  /**
+   * Sent Items 에서 internetMessageId 가 묶음 가운데 하나인 메일을 찾는 URL(WP-2625 4회차) — {@code internetMessageId
+   * eq '…' or …}, internetMessageId 만 받는다. 한 쪽 크기는 {@link #MESSAGE_ID_PAGE_SIZE} — 같은 Message-ID
+   * 사본이 여럿이라 넘치면 호출자가 nextLink 를 따른다. OData 문자열의 작은따옴표는 두 번 쓰고, URL 은 {@link GraphApiClient#get} 이
+   * 그대로 쓰므로 미리 인코딩한다.
+   */
+  static String sentByMessageIdsUrl(List<String> bareMessageIds) {
+    String filter =
+        bareMessageIds.stream()
+            .map(
+                id ->
+                    "internetMessageId%20eq%20'"
+                        + URLEncoder.encode(
+                                ("<" + id + ">").replace("'", "''"), StandardCharsets.UTF_8)
+                            .replace("+", "%20")
+                        + "'")
+            .collect(Collectors.joining("%20or%20"));
+    return "/me/mailFolders/"
+        + SENT_FOLDER
+        + "/messages?$select=internetMessageId&$top="
+        + MESSAGE_ID_PAGE_SIZE
+        + "&$filter="
+        + filter;
+  }
+
+  /** 서버 보낸편지함(Sent Items) 폴더 행을 보장하고 그 id 를 돌려준다(WP-950). */
+  private long ensureSentFolderId(long accountId) {
+    return txTemplate
+        .execute(s -> folderRepo.ensureServerSentFolder(accountId, SENT_FOLDER))
+        .orElseThrow()
+        .id();
+  }
+
+  /** 보낸편지함 delta 동기화 본체(WP-950) — 실패하면 예외를 그대로 던진다(커서 정리는 호출자 몫, WP-2625). */
+  private MailSyncResult syncSentOrThrow(long accountId, long folderId, String token) {
+    String deltaLink = txTemplate.execute(s -> folderRepo.getDeltaLink(folderId)).orElse(null);
+    if (deltaLink != null) {
+      try {
         return runDelta(accountId, folderId, token, deltaLink);
-      }
-      OffsetDateTime stored =
-          txTemplate
-              .execute(
-                  s -> folderRepo.findMailboxTarget(accountId, EmailFolderRepository.LOCAL_SENT))
-              .map(FolderTarget::syncedSince)
-              .orElse(null);
-      Instant start =
-          stored != null
-              ? stored.toInstant().truncatedTo(ChronoUnit.SECONDS)
-              : Instant.now()
-                  .minus(SENT_INITIAL_WINDOW_DAYS, ChronoUnit.DAYS)
-                  .truncatedTo(ChronoUnit.SECONDS);
-      MailSyncResult result =
-          runDelta(accountId, folderId, token, folderDeltaUrl(SENT_FOLDER, start));
-      if (stored == null) {
-        OffsetDateTime boundary = start.atOffset(ZoneOffset.UTC);
-        txTemplate.executeWithoutResult(
-            s -> folderRepo.markFolderSynced(folderId, boundary, OffsetDateTime.now()));
-      }
-      return result;
-    } catch (Exception e) {
-      log.warn("M365 보낸편지함 동기화 실패(받은편지함은 완료): accountId={} {}", accountId, e.toString());
-      if (sentFolderId != null) {
-        long folderId = sentFolderId;
+      } catch (GraphHttpException e) {
+        if (!e.isExpiredCursor()) {
+          throw e;
+        }
+        // WP-2625 5회차 지적 2: 만료된 커서는 다시 써도 같은 실패라, 삭제의 사전 동기화(strict)도 커서를 비우고 아래에서 경계부터 한 번 다시
+        // 받는다 — 아니면 커서가 낡은 계정은 앱 발송 기록 삭제가 계속 「확인 못 함」이다. 다시 받기도 실패하면 예외(확인 못 함)
+        log.info("M365 보낸편지함 커서 만료 — 경계부터 다시 받음: accountId={} status={}", accountId, e.status());
         txTemplate.executeWithoutResult(s -> folderRepo.setDeltaLink(folderId, null));
       }
-      return null;
     }
+    OffsetDateTime stored =
+        txTemplate
+            .execute(s -> folderRepo.findMailboxTarget(accountId, EmailFolderRepository.LOCAL_SENT))
+            .map(FolderTarget::syncedSince)
+            .orElse(null);
+    Instant start =
+        stored != null
+            ? stored.toInstant().truncatedTo(ChronoUnit.SECONDS)
+            : Instant.now()
+                .minus(SENT_INITIAL_WINDOW_DAYS, ChronoUnit.DAYS)
+                .truncatedTo(ChronoUnit.SECONDS);
+    MailSyncResult result =
+        runDelta(accountId, folderId, token, folderDeltaUrl(SENT_FOLDER, start));
+    if (stored == null) {
+      OffsetDateTime boundary = start.atOffset(ZoneOffset.UTC);
+      txTemplate.executeWithoutResult(
+          s -> folderRepo.markFolderSynced(folderId, boundary, OffsetDateTime.now()));
+    }
+    return result;
   }
 
   /**

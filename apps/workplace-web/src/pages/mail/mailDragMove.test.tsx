@@ -152,14 +152,28 @@ test.each([
   await dropDrag()
 })
 
-test('보낸편지함 보기에서는 행을 끌 수 없다', async () => {
-  const { location } = renderDrag()
+test('보낸편지함 보기에서는 행을 끌 수 있고 휴지통에만 놓인다(WP-2625)', async () => {
+  const { location, moves } = renderDrag()
   await screen.findByTestId('mail-row-10')
   fireEvent.click(await screen.findByTestId('mail-folder-sent'))
   await waitFor(() => expect(location()).toMatch(/folder=sent/))
   await screen.findByTestId('mail-row-10')
+  stubSidebarRects()
+  // 보관엔 놓아도 옮겨지지 않는다.
   await startRowDrag(screen.getByTestId('mail-row-10'))
-  expect(screen.queryByTestId('mail-drag-overlay')).not.toBeInTheDocument()
+  expect(await screen.findByTestId('mail-drag-overlay')).toBeInTheDocument()
+  await moveDragTo('mail-folder-archive')
+  await dropDrag()
+  await passUndoDelay()
+  expect(moves.calls).toHaveLength(0)
+  // 휴지통에 놓으면 삭제와 같다.
+  await startRowDrag(screen.getByTestId('mail-row-10'))
+  await moveDragTo('mail-folder-trash')
+  await dropDrag()
+  expect(await screen.findByText(/삭제했습니다/)).toBeInTheDocument()
+  await passUndoDelay()
+  await waitFor(() => expect(moves.calls).toHaveLength(1))
+  expect(moves.last().body.target).toEqual({ kind: 'TRASH' })
 })
 
 test('별표 보기에서는 행을 끌 수 없다', async () => {

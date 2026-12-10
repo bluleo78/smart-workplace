@@ -12,9 +12,11 @@ import com.workplace.mail.repository.EmailAccountRepository;
 import com.workplace.mail.repository.EmailMessageRepository;
 import com.workplace.mail.service.folder.MailFolderService;
 import java.time.OffsetDateTime;
+import java.util.Collection;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.core.task.TaskRejectedException;
 import org.springframework.stereotype.Service;
@@ -58,6 +60,9 @@ public class MailSyncService {
   /** 새 메일 OS 푸시 발송(WP-1739) — 동기화 트랜잭션 커밋 뒤, 동기화 전 경계(maxInboxId)와 함께 부른다. */
   private final MailPushService mailPushService;
 
+  /** 보낸편지함 동기화 전용 계정별 가드(WP-2625 2회차) — 보낸 메일 삭제의 사전 동기화가 쓴다. */
+  private final MailSentSyncGuard sentSyncGuard;
+
   /** 공급자 → fetcher 맵. Spring 이 MailFetcher 빈 목록을 자동 주입한다. */
   private final Map<MailProvider, MailFetcher> fetchers;
 
@@ -71,7 +76,8 @@ public class MailSyncService {
       PlatformTransactionManager txManager,
       List<MailFetcher> fetchers,
       MailFolderService folderService,
-      MailPushService mailPushService) {
+      MailPushService mailPushService,
+      MailSentSyncGuard sentSyncGuard) {
     this.accountRepo = accountRepo;
     this.messageRepo = messageRepo;
     this.progress = progress;
@@ -82,6 +88,7 @@ public class MailSyncService {
     this.fetchers = fetchers.stream().collect(toMap(MailFetcher::provider, f -> f));
     this.folderService = folderService;
     this.mailPushService = mailPushService;
+    this.sentSyncGuard = sentSyncGuard;
   }
 
   /** 동기화 시작 스냅샷(WP-1739) — 계정 정보와 동기화 <b>전</b> 받은편지함 최대 id(새 메일 판정 경계). 계정 조회와 같은 트랜잭션에서 함께 읽는다. */
@@ -234,6 +241,78 @@ public class MailSyncService {
     } catch (Exception e) {
       log.warn("서버 메일함 목록 갱신 실패(동기화 결과는 유지): accountId={} {}", accountId, e.toString());
       return false;
+    }
+  }
+
+  /**
+   * 서버 보낸편지함을 한 번 동기화한다(WP-2625, 트랜잭션 밖) — 보낸 메일 삭제가 사본을 못 찾은 앱 발송 기록을 지우기 전에 부른다. 성공하면(서버에 보낸편지함이
+   * 없어 할 일이 없었던 경우 포함) true, 실패(서버 접속·인증·자격증명 오류 등)거나 보낸편지함 동기화 가드를 끝내 못 잡으면 false — 이때 호출자는 사본 유무를
+   * 모르므로 앱 기록을 지우지 않는다. 예외는 던지지 않는다(경고 로그 뒤 false).
+   *
+   * <p>받은편지함 동기화(SYNC 가드)와는 독립이다(WP-2625 2회차) — 보낸편지함 커서(last_seen_uid·deltaLink)를 쓰는 동기화끼리만 계정별
+   * SENT_SYNC 가드({@link MailSentSyncGuard})로 막는다. 정기 동기화의 보낸편지함 단계가 가드를 쥐고 있으면 짧게 몇 번 재시도하며 기다리고(요청
+   * 스레드를 오래 붙잡지 않게 횟수·간격이 정해져 있다), 끝내 못 잡으면 「확인 못 함」으로 돌린다. 잡은 가드는 성공·실패와 상관없이 finally 에서 푼다 — 못
+   * 풀어도 TTL 뒤 만료된다.
+   */
+  public boolean syncServerSentOnce(long userId, long accountId, EmailAccountResponse account) {
+    return syncServerSentOnce(userId, accountId, account, true);
+  }
+
+  /**
+   * {@link #syncServerSentOnce(long, long, EmailAccountResponse)} 의 가드 기다림 선택판(WP-2625 3회차
+   * /code-review 5).
+   *
+   * @param waitForGuard true 면 가드를 몇 번 재시도하며 기다리고, false 면 한 번만 시도해 못 잡으면 바로 false(서버 보낸편지함 행만 지울 때
+   *     — 사본 확인이 필요 없어 기다릴 까닭이 없다)
+   */
+  public boolean syncServerSentOnce(
+      long userId, long accountId, EmailAccountResponse account, boolean waitForGuard) {
+    MailFetcher fetcher = fetchers.get(account.provider());
+    if (fetcher == null) {
+      log.warn(
+          "보낸편지함 동기화기 없음(앱 발송 기록 삭제 보류): accountId={} provider={}", accountId, account.provider());
+      return false;
+    }
+    Optional<MailJobRun> guard = Optional.empty();
+    try {
+      guard =
+          waitForGuard
+              ? sentSyncGuard.acquireWithRetry(accountId)
+              : sentSyncGuard.tryAcquire(accountId);
+      if (guard.isEmpty()) {
+        log.info("보낸편지함 동기화가 계속 진행 중이라 확인 보류(앱 발송 기록 삭제 보류): accountId={}", accountId);
+        return false;
+      }
+      fetcher.syncServerSent(userId, accountId, account);
+      return true;
+    } catch (RuntimeException e) {
+      // 가드 획득 실패도 동기화 실패와 같이 「확인 못 함」이다
+      log.warn("보낸편지함 동기화 실패(앱 발송 기록 삭제 보류): accountId={} {}", accountId, e.toString());
+      return false;
+    } finally {
+      guard.ifPresent(sentSyncGuard::release);
+    }
+  }
+
+  /**
+   * 서버 보낸편지함에서 Message-ID 로 찾는다(WP-2625 3회차, 트랜잭션 밖) — {@link
+   * MailFetcher#findServerSentMessageIds}. 예외는 던지지 않고 경고 로그 뒤 empty(확인 못 함)를 돌려준다.
+   */
+  public Optional<Set<String>> findServerSentMessageIds(
+      long userId,
+      long accountId,
+      EmailAccountResponse account,
+      Collection<String> bareMessageIds) {
+    MailFetcher fetcher = fetchers.get(account.provider());
+    if (fetcher == null) {
+      return Optional.empty();
+    }
+    try {
+      return fetcher.findServerSentMessageIds(userId, accountId, account, bareMessageIds);
+    } catch (RuntimeException e) {
+      log.warn(
+          "서버 보낸편지함 Message-ID 찾기 실패(앱 발송 기록 삭제 보류): accountId={} {}", accountId, e.toString());
+      return Optional.empty();
     }
   }
 }

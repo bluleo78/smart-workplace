@@ -296,10 +296,10 @@ test('미지원 서버면 완전히 삭제가 꺼지고 항목 안에 짧은 이
   expect(deletes.calls).toHaveLength(0)
 })
 
-test('보낸편지함 — 이동·분류 항목 없이 답장류·읽음 전환·링크만', async () => {
+test('보낸편지함 — 이동·분류 항목 없이 답장류·읽음 전환·삭제·링크만(WP-2625)', async () => {
   renderList('/mail/1?folder=sent')
   const menu = await openMenu(11)
-  expect(itemNames(menu)).toEqual(['답장', '전체답장', '전달', '안 읽음으로 표시', '링크 복사', '채팅·이슈로 보내기…'])
+  expect(itemNames(menu)).toEqual(['답장', '전체답장', '전달', '안 읽음으로 표시', '삭제', '링크 복사', '채팅·이슈로 보내기…'])
 })
 
 test('서버 메일함 보기 — 보관·옮기기·삭제는 있고 분류 바꾸기는 없다(AI 분류를 끄는 보기)', async () => {

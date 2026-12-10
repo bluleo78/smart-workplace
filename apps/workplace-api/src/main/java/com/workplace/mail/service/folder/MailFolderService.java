@@ -21,6 +21,8 @@ import com.workplace.mail.repository.EmailMessageRepository;
 import com.workplace.mail.service.ImapMailFetcher;
 import com.workplace.mail.service.MailFetcher;
 import com.workplace.mail.service.MailFolderMessagePurger;
+import com.workplace.mail.service.MailJobRun;
+import com.workplace.mail.service.MailSentSyncGuard;
 import java.time.Instant;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
@@ -70,6 +72,13 @@ public class MailFolderService {
   private final Map<MailProvider, MailFetcher> fetchers;
 
   private final MailFolderSyncGuard syncGuard;
+
+  /**
+   * 보낸편지함 동기화 전용 계정별 가드(WP-2625 3회차 지적 6) — 서버 보낸편지함의 이전 메일 더 가져오기가 보낸 메일 삭제의 사전 동기화·정기 동기화의 보낸편지함
+   * 단계와 같은 폴더(커서·경계)를 동시에 만지지 않게 한다.
+   */
+  private final MailSentSyncGuard sentSyncGuard;
+
   private final MailChangeNotifier notifier;
 
   /** 짧은-트랜잭션용 TransactionTemplate — TenantAwareTransactionManager 로 RLS GUC 가 주입된다. */
@@ -83,8 +92,10 @@ public class MailFolderService {
       List<MailFolderLister> listers,
       List<MailFetcher> fetchers,
       MailFolderSyncGuard syncGuard,
+      MailSentSyncGuard sentSyncGuard,
       MailChangeNotifier notifier,
       PlatformTransactionManager txManager) {
+    this.sentSyncGuard = sentSyncGuard;
     this.accountRepo = accountRepo;
     this.folderRepo = folderRepo;
     this.messageRepo = messageRepo;
@@ -150,10 +161,11 @@ public class MailFolderService {
    * 경계({@link #withBoundary})의 앞 90일을 받아 경계를 옮기고, 새 경계 앞에 서버 메일이 더 있는지 돌려준다. 전체 기간 일괄 동기화는 하지
    * 않는다(대용량 계정 시간·Graph 호출 한도).
    *
-   * <p>같은 폴더를 이미 가져오는 중이면(스크롤 연타·여러 창) {@link MailFolderSyncGuard} 가 막고 running=true. 아직 가져올 수 없을
-   * 때도(받은편지함 첫 동기화 전, IMAP UIDVALIDITY 변경) running=true — 「더 없음」으로 굳지 않고 화면이 잠시 뒤 다시 묻는다. 서버 보낸편지함
-   * 행이 없으면(서버에 보낸편지함이 없거나 로컬 예약 이름과 겹침) 가져올 것이 없어 hasMore=false. 새 메일이 들어오면 같은 트랜잭션 안에서 계정 단위 변경
-   * 알림을 보낸다. 서버 오류는 {@link MailSyncException}(502).
+   * <p>같은 폴더를 이미 가져오는 중이면(스크롤 연타·여러 창) {@link MailFolderSyncGuard} 가 막고 running=true. 서버 보낸편지함은 다른
+   * 보낸편지함 동기화(삭제의 사전 동기화·정기 동기화의 보낸편지함 단계)가 {@link MailSentSyncGuard} 를 쥐고 있어도
+   * running=true(WP-2625). 아직 가져올 수 없을 때도(받은편지함 첫 동기화 전, IMAP UIDVALIDITY 변경) running=true — 「더
+   * 없음」으로 굳지 않고 화면이 잠시 뒤 다시 묻는다. 서버 보낸편지함 행이 없으면(서버에 보낸편지함이 없거나 로컬 예약 이름과 겹침) 가져올 것이 없어
+   * hasMore=false. 새 메일이 들어오면 같은 트랜잭션 안에서 계정 단위 변경 알림을 보낸다. 서버 오류는 {@link MailSyncException}(502).
    */
   public MailOlderResult fetchOlder(long userId, long accountId, String folder) {
     if (!"INBOX".equals(folder) && !EmailFolderRepository.LOCAL_SENT.equals(folder)) {
@@ -180,7 +192,22 @@ public class MailFolderService {
     if (!syncGuard.tryStart(accountId, target.id())) {
       return new MailOlderResult(true, 0, 0, null, true);
     }
+    // WP-2625 3회차 지적 6: 서버 보낸편지함이면 보낸편지함 가드도 기다리지 않고 한 번 잡는다 — 다른 보낸편지함 동기화가 쥐고 있으면 폴더 가드와
+    // 같이 running=true 로 돌려 화면이 잠시 뒤 다시 묻게 한다
+    Optional<MailJobRun> sentGuard = Optional.empty();
     try {
+      if (EmailFolderRepository.LOCAL_SENT.equals(folder)) {
+        try {
+          sentGuard = sentSyncGuard.tryAcquire(accountId);
+        } catch (RuntimeException e) {
+          // /code-review 5: 가드 확인 자체가 실패해도(DB 오류 등) 요청을 깨지 않고 가드 바쁨과 같이 running=true — 화면이 잠시 뒤 다시
+          // 묻는다
+          log.warn("보낸편지함 가드 확인 실패(이전 메일 더 가져오기 보류): accountId={} {}", accountId, e.toString());
+        }
+        if (sentGuard.isEmpty()) {
+          return new MailOlderResult(true, 0, 0, null, true);
+        }
+      }
       MailFetcher.OlderFetch r = fetcher.fetchOlderBefore(userId, accountId, account, target);
       if (r.result().changed()) {
         // 트랜잭션 밖 발행은 유실되므로 안에서 보낸다(syncFolder 와 같은 패턴). 시스템 발화라 actor 없음.
@@ -190,6 +217,7 @@ public class MailFolderService {
       return new MailOlderResult(
           !r.ready(), r.result().fetched(), r.result().saved(), r.syncedSince(), r.hasMore());
     } finally {
+      sentGuard.ifPresent(sentSyncGuard::release);
       syncGuard.finish(accountId, target.id());
     }
   }

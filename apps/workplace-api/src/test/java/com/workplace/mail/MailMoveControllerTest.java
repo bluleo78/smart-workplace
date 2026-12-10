@@ -115,7 +115,8 @@ class MailMoveControllerTest extends ExternalClientMockedTestBase {
         .andExpect(status().isBadRequest());
     move(user, accountId, "{\"messageIds\":[" + id + "],\"target\":{}}")
         .andExpect(status().isBadRequest());
-    move(user, accountId, "{\"messageIds\":[" + sent + "],\"target\":{\"kind\":\"TRASH\"}}")
+    // WP-2625: 보낸 메일은 휴지통으로만 옮길 수 있다 — 보관·받은편지함은 400
+    move(user, accountId, "{\"messageIds\":[" + sent + "],\"target\":{\"kind\":\"ARCHIVE\"}}")
         .andExpect(status().isBadRequest())
         .andExpect(jsonPath("$.message").value("보낸 메일은 옮길 수 없습니다"));
 

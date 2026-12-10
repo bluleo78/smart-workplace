@@ -231,7 +231,7 @@ public class MailAccountJob extends TableImpl<MailAccountJobRecord> {
     @Override
     public List<Check<MailAccountJobRecord>> getChecks() {
         return Arrays.asList(
-            Internal.createCheck(this, DSL.name("ck_mail_account_job_kind"), "(((kind)::text = ANY ((ARRAY['SYNC'::character varying, 'TRASH_EMPTY'::character varying])::text[])))", true),
+            Internal.createCheck(this, DSL.name("ck_mail_account_job_kind"), "(((kind)::text = ANY ((ARRAY['SYNC'::character varying, 'TRASH_EMPTY'::character varying, 'SENT_SYNC'::character varying])::text[])))", true),
             Internal.createCheck(this, DSL.name("ck_mail_account_job_state"), "(((state)::text = ANY ((ARRAY['RUNNING'::character varying, 'DONE'::character varying, 'FAILED'::character varying])::text[])))", true)
         );
     }

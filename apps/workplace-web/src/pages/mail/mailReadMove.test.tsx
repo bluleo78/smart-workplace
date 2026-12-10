@@ -598,15 +598,41 @@ test('휴지통이 아닌 메일함 보기엔 되살리기가 없다', async () 
   expect(screen.queryByTestId('mail-restore')).not.toBeInTheDocument()
 })
 
-test('보낸편지함엔 행·상세 모두 보관·옮기기·삭제가 없다', async () => {
-  const { user } = renderMove('/mail/1?folder=sent', {
+test('보낸편지함엔 행·상세에 삭제만 있고 보관·옮기기는 없다(WP-2625)', async () => {
+  const { user, moves } = renderMove('/mail/1?folder=sent', {
     extra: { handlers: [http.get('/api/v1/mail/messages/10', () => HttpResponse.json({ ...detail({ id: 10 }), seen: true }))] },
   })
   await screen.findByTestId('mail-row-10')
-  expect(screen.queryByTestId('mail-row-move-actions-10')).not.toBeInTheDocument()
+  expect(screen.getByTestId('mail-row-trash-10')).toBeInTheDocument()
+  for (const id of ['mail-row-archive-10', 'mail-row-move-10']) expect(screen.queryByTestId(id)).not.toBeInTheDocument()
   await user.click(screen.getByTestId('mail-row-10'))
   await screen.findByTestId('mail-detail')
-  for (const id of ['mail-archive', 'mail-move', 'mail-trash']) expect(screen.queryByTestId(id)).not.toBeInTheDocument()
+  expect(screen.getByTestId('mail-trash')).toBeInTheDocument()
+  for (const id of ['mail-archive', 'mail-move']) expect(screen.queryByTestId(id)).not.toBeInTheDocument()
+  // 상세 삭제 — 실행 취소하면 요청 0건, 그냥 두면 5초 뒤 TRASH 한 건.
+  await user.click(screen.getByTestId('mail-trash'))
+  expect(await screen.findByText('삭제했습니다')).toBeInTheDocument()
+  await user.click(screen.getByRole('button', { name: '실행 취소' }))
+  await passUndoDelay(2)
+  expect(moves.calls).toHaveLength(0)
+  await user.click(await screen.findByTestId('mail-row-10'))
+  await user.click(await screen.findByTestId('mail-trash'))
+  await passUndoDelay()
+  await waitFor(() => expect(moves.calls).toHaveLength(1))
+  expect(moves.last().body).toEqual({ messageIds: [10], target: { kind: 'TRASH' } })
+})
+
+test('보낸편지함에서 삭제 후 실행 취소하면 이동 요청을 보내지 않고 메일이 남는다', async () => {
+  // 보낸편지함 보기 — 행 hover 휴지통 → 토스트 「실행 취소」 → 5초를 넘겨도 move 요청 0건, 행은 목록에 다시 보인다.
+  const { user, moves } = renderMove('/mail/1?folder=sent')
+  await user.click(await screen.findByTestId('mail-row-trash-10'))
+  expect(await screen.findByText('삭제했습니다')).toBeInTheDocument()
+  await user.click(screen.getByRole('button', { name: '실행 취소' }))
+  expect(await screen.findByTestId('mail-row-10')).toBeInTheDocument()
+  await passUndoDelay(2)
+  await wait(50)
+  expect(moves.calls).toHaveLength(0)
+  expect(screen.getByTestId('mail-row-10')).toBeInTheDocument()
 })
 
 test('상세 동작 줄 끝 🔗 는 이 메일 링크(계정·messageId)를 복사한다(WP-1234)', async () => {
