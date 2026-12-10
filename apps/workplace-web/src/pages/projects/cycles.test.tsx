@@ -153,6 +153,36 @@ describe('사이클 관리', () => {
     expect(await screen.findByTestId('cycle-row-1')).toHaveTextContent('스프린트 A')
   })
 
+  test('새 사이클 — 이름이 비면 필수 안내가 이름 칸과 저장 단추에 이어지고, 채우면 사라진다 (WP-2598)', async () => {
+    const { user } = await openCycles({ current: [] as CycleResponse[] })
+    await user.click(screen.getByTestId('cycle-new'))
+    await screen.findByTestId('cycle-form-dialog')
+    const name = screen.getByLabelText('사이클 이름')
+    expect(name).toBeRequired()
+    expect(name).toHaveAttribute('placeholder', '이름 (필수)')
+    const hint = screen.getByTestId('cycle-name-required')
+    expect(hint).toHaveTextContent('이름을 입력해 주세요')
+    expect(hint.id).not.toBe('')
+    expect(name.getAttribute('aria-describedby')).toContain(hint.id)
+    expect(name).not.toHaveAttribute('aria-invalid')
+
+    await user.type(screen.getByLabelText('시작일'), '2026-12-01')
+    await user.type(screen.getByLabelText('종료일'), '2026-12-14')
+    expect(screen.getByTestId('cycle-submit')).toHaveAttribute('aria-describedby', hint.id)
+
+    await user.click(name)
+    await user.paste('   ')
+    expect(screen.getByTestId('cycle-name-required')).toBeInTheDocument()
+    expect(screen.getByTestId('cycle-submit')).toBeDisabled()
+
+    await user.clear(name)
+    await user.paste('스프린트')
+    expect(screen.queryByTestId('cycle-name-required')).not.toBeInTheDocument()
+    expect(name).not.toHaveAttribute('aria-describedby')
+    expect(screen.getByTestId('cycle-submit')).not.toHaveAttribute('aria-describedby')
+    expect(screen.getByTestId('cycle-submit')).toBeEnabled()
+  })
+
   test('팀 가용량(시간) — 새 사이클에 「40」을 적으면 POST 본문에 capacityMinutes 2400 이 실린다 (WP-2308)', async () => {
     const cycles = { current: [] as CycleResponse[] }
     const posts: Array<Record<string, unknown>> = []
@@ -426,6 +456,49 @@ describe('사이클 관리', () => {
     await user.click(submit)
     await waitFor(() => expect(patches).toHaveLength(1))
     expect(patches[0]).toMatchObject({ startDate: '2026-10-01', endDate: '2026-10-14' })
+  })
+
+  test('기간 안내가 시작일·종료일 칸과 저장 단추에 이어진다 — 수정 창은 이름이 있어 날짜 안내만 가리킨다 (WP-2598)', async () => {
+    // 새 사이클 창 — 이름·날짜 안내가 둘 다 보인다.
+    const { user } = await openCycles({ current: [createCycle()] })
+    await user.click(screen.getByTestId('cycle-new'))
+    await screen.findByTestId('cycle-form-dialog')
+    const nameHint = screen.getByTestId('cycle-name-required')
+    const dateHint = screen.getByTestId('cycle-date-required')
+    expect(dateHint.id).not.toBe('')
+    // 브라우저 기본 검증 말풍선 대신 칸 아래 안내만 쓴다 — 빈 이름에 Enter 를 눌러도 영어 말풍선이 뜨지 않게.
+    expect(screen.getByTestId('cycle-form-dialog').querySelector('form')).toHaveAttribute('novalidate')
+    expect(screen.getByLabelText('시작일').getAttribute('aria-describedby')).toContain(dateHint.id)
+    expect(screen.getByLabelText('종료일').getAttribute('aria-describedby')).toContain(dateHint.id)
+    const newSubmit = screen.getByTestId('cycle-submit')
+    expect(newSubmit.getAttribute('aria-describedby')).toContain(nameHint.id)
+    expect(newSubmit.getAttribute('aria-describedby')).toContain(dateHint.id)
+    await user.keyboard('{Escape}')
+    await waitFor(() => expect(screen.queryByTestId('cycle-form-dialog')).not.toBeInTheDocument())
+
+    // 날짜 없는 기존 사이클 수정 창 — 이름 안내 없음, 날짜 안내만.
+    await user.click(within(screen.getByTestId('cycle-row-1')).getByRole('button', { name: '스프린트 1 수정' }))
+    await screen.findByTestId('cycle-name-input')
+    expect(screen.queryByTestId('cycle-name-required')).not.toBeInTheDocument()
+    const editDateHint = screen.getByTestId('cycle-date-required')
+    const submit = screen.getByTestId('cycle-submit')
+    expect(submit).toHaveAttribute('aria-describedby', editDateHint.id)
+
+    // 종료일 < 시작일 — 날짜 뒤집힘 안내가 저장 단추와 날짜 칸에 이어진다.
+    await user.type(screen.getByLabelText('시작일'), '2026-10-14')
+    await user.type(screen.getByLabelText('종료일'), '2026-10-01')
+    const rangeError = screen.getByTestId('cycle-date-range-error')
+    expect(screen.queryByTestId('cycle-date-required')).not.toBeInTheDocument()
+    expect(submit).toHaveAttribute('aria-describedby', rangeError.id)
+    expect(screen.getByLabelText('종료일')).toHaveAttribute('aria-describedby', rangeError.id)
+    expect(screen.getByLabelText('종료일')).toHaveAttribute('aria-invalid', 'true')
+
+    // 가용량 0 — 날짜를 바로잡으면 사유는 가용량 오류 하나만 남는다(이어 붙지 않게 종료일을 비우고 입력).
+    await user.clear(screen.getByLabelText('종료일'))
+    await user.type(screen.getByLabelText('종료일'), '2026-10-20')
+    await user.type(screen.getByTestId('cycle-capacity-input'), '0')
+    const capError = await screen.findByTestId('cycle-capacity-error')
+    expect(submit).toHaveAttribute('aria-describedby', capError.id)
   })
 
   test('삭제 — 확인창에 빠질 이슈 수를 알리고(WP-488), 확인하면 DELETE 뒤 행이 사라진다', async () => {

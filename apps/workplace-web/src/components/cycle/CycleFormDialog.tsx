@@ -1,5 +1,5 @@
 // 사이클 생성/수정 다이얼로그. cycle 이 주어지면 수정, 없으면 생성.
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 
 import {
   Select, SelectContent, SelectItem, SelectTrigger, SelectValue,
@@ -27,6 +27,11 @@ import {
   parseCapacityInput,
 } from '../../lib/cycleMeta';
 import { CYCLE_STATUS_LABEL, CYCLE_STATUSES, type CycleResponse, type CycleStatus } from '../../types/cycle';
+
+/** 보이는 안내 id 만 공백으로 이어 aria-describedby 값으로 — 하나도 없으면 undefined 라 속성이 빠진다(WP-2598). */
+function joinIds(...ids: Array<string | false | undefined>): string | undefined {
+  return ids.filter(Boolean).join(' ') || undefined;
+}
 
 export function CycleFormDialog({
   projectKey,
@@ -64,8 +69,21 @@ export function CycleFormDialog({
   const capacity = parseCapacityInput(capacityText);
   const capacityError = capacity.ok ? null : capacity.error;
   const capacityHint = useFieldHint(capacityError !== null);
+  // 이름이 비면(공백만도 비어 있는 것) 필수 안내를 보인다(WP-2598) — 입력 전이라 오류색·aria-invalid 는 쓰지 않는다.
+  const nameMissing = name.trim().length === 0;
+  const nameRequiredId = useId();
+  const dateRequiredId = useId();
   // 저장 단추 잠금 조건 — 단추와 Enter 제출(WP-1616)이 같이 쓴다.
-  const canSubmit = name.trim().length > 0 && !dateMissing && !dateRangeInvalid && capacity.ok && !saving;
+  const canSubmit = !nameMissing && !dateMissing && !dateRangeInvalid && capacity.ok && !saving;
+
+  // 날짜 칸 describedby — 보이는 날짜 안내(없음·뒤집힘)만 잇는다(WP-2598).
+  const dateDescribedBy = joinIds(dateMissing && dateRequiredId, dateRangeInvalid && rangeHint.id);
+  // 저장 단추 잠금 사유 — 보이는 사유 안내를 잇는다(WP-2598). 저장 중 잠금은 안내가 없어 넣지 않는다.
+  const submitReasonIds = joinIds(
+    nameMissing && nameRequiredId,
+    dateDescribedBy,
+    capacityError !== null && capacityHint.id,
+  );
 
   useEffect(() => {
     if (open) {
@@ -122,7 +140,9 @@ export function CycleFormDialog({
           <DialogDescription className="sr-only">{cycle ? '사이클 수정' : '새 사이클'}</DialogDescription>
         </DialogHeader>
         {/* 이름 칸 Enter 로도 저장되게 form 으로 감싼다(WP-1616). contents 라 DialogContent 의 grid 간격은 그대로다. */}
+        {/* noValidate — required 는 aria-required 로만 쓰고 사유는 칸 아래 안내가 알린다(WP-2598) */}
         <form
+          noValidate
           className="contents"
           onSubmit={(e) => {
             e.preventDefault();
@@ -131,13 +151,20 @@ export function CycleFormDialog({
         >
           <div className="space-y-3">
             <Input
-              placeholder="이름"
+              placeholder="이름 (필수)"
+              required
+              aria-describedby={nameMissing ? nameRequiredId : undefined}
               value={name}
               onChange={(e) => setName(e.target.value)}
               maxLength={CYCLE_NAME_MAX} // 서버 상한(CreateCycleRequest.name) — 넘긴 채 저장하면 400 이었다(WP-687)
               aria-label="사이클 이름"
               data-testid="cycle-name-input"
             />
+            {nameMissing && (
+              <p id={nameRequiredId} className="text-sm text-muted-foreground" data-testid="cycle-name-required">
+                이름을 입력해 주세요
+              </p>
+            )}
             <Textarea
               placeholder="목표 (선택)"
               value={goal}
@@ -152,6 +179,8 @@ export function CycleFormDialog({
                 onChange={(e) => setStartDate(e.target.value)}
                 aria-label="시작일"
                 {...rangeHint.inputProps}
+                // rangeHint 의 aria-invalid 는 두고 describedby 만 날짜 안내 전체로 덮는다(WP-2598) — 순서가 뜻을 가진다
+                aria-describedby={dateDescribedBy}
                 required
               />
               <Input
@@ -160,11 +189,12 @@ export function CycleFormDialog({
                 onChange={(e) => setEndDate(e.target.value)}
                 aria-label="종료일"
                 {...rangeHint.inputProps}
+                aria-describedby={dateDescribedBy}
                 required
               />
             </div>
             {dateMissing && (
-              <p className="text-sm text-muted-foreground" data-testid="cycle-date-required">
+              <p id={dateRequiredId} className="text-sm text-muted-foreground" data-testid="cycle-date-required">
                 시작일과 종료일을 모두 입력해 주세요
               </p>
             )}
@@ -205,7 +235,7 @@ export function CycleFormDialog({
             <Button type="button" variant="outline" onClick={() => onOpenChange(false)} disabled={saving}>
               취소
             </Button>
-            <Button type="submit" disabled={!canSubmit} data-testid="cycle-submit">
+            <Button type="submit" disabled={!canSubmit} aria-describedby={submitReasonIds} data-testid="cycle-submit">
               저장
             </Button>
           </DialogFooter>
