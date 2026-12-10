@@ -253,6 +253,8 @@ export function buildSandboxDoc(
   }
   const body = html + (allowScripts ? (own?.script ?? '') : '')
   // 스크립트 꺼짐(메일·업로드 미리보기, WP-2605) — 머리말 맨 앞에 하위 프레임 차단 CSP 를 둔다(NO_SUBFRAME_CSP).
+  // 스크립트 켜짐에는 일부러 넣지 않는다(WP-2609) — 문서 스크립트가 클릭 없이 다운로드할 수 있어 태그 차단이 경계가 못 되고
+  // Web Worker(blob:)·정당한 iframe 임베드만 깨진다. 까닭 전문은 NO_SUBFRAME_CSP 주석.
   return withSandboxHead(allowScripts ? body : rewriteInPageLinks(body), allowScripts ? base + IN_PAGE_LINK_SCRIPT : NO_SUBFRAME_CSP + base)
 }
 
@@ -273,6 +275,11 @@ export interface OwnScripts {
  * 격리 iframe 에 allow-downloads 를 주면(메일 본문의 파일 링크가 받아지게) 본문 안 `<iframe src=첨부>`·`<object data>`·`<embed src>` 가
  * 사용자 클릭 없이 바로 다운로드되는 경로가 함께 열린다(메일 본문은 서버가 정화하지 않는다) — 하위 프레임·object·embed 를 막아 이를 닫는다.
  * 대가: 본문 안 iframe 은 그려지지 않는다 — 어차피 sandbox 를 물려받아 스크립트 꺼진 채라 쓸모가 적다. 링크 클릭 다운로드는 영향이 없다.
+ *
+ * 스크립트 켜짐(SCRIPT_SANDBOX = allow-scripts allow-popups allow-downloads) 문서에는 이 CSP 를 넣지 않는다(WP-2609 결정).
+ * 문서 스크립트가 location.href·a.download+click() 으로 클릭 없이 다운로드를 시작할 수 있어 정적 iframe·object·embed 만 막아도 경계가 되지 않고,
+ * child-src 'none' 은 Web Worker(blob:)를, frame-src 는 노트 HTML 블록 등의 정당한 iframe 임베드(YouTube·지도)를 깨뜨린다.
+ * 경계는 사용자의 「스크립트 실행」 선택과 보안 검사다. 「우리 스크립트만」 경로는 문서 스크립트가 막혀 있어 ownScriptsCsp 로 CSP 가 이미 있다.
  */
 export const NO_SUBFRAME_CSP = `<meta http-equiv="Content-Security-Policy" content="frame-src 'none'; object-src 'none'; child-src 'none'">`
 

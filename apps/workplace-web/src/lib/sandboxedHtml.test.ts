@@ -162,8 +162,11 @@ describe('buildSandboxDoc 하위 프레임 차단(WP-2605)', () => {
     expect(NO_SUBFRAME_CSP).toContain("child-src 'none'")
   })
 
-  it('스크립트 켜짐 문서에는 넣지 않는다', () => {
+  // WP-2609 결정 — 스크립트 켜짐 문서는 스크립트로 클릭 없이 다운로드할 수 있어 태그 차단이 경계가 아니고
+  // Web Worker·정당한 iframe 임베드만 깨뜨리므로 넣지 않는다(까닭은 NO_SUBFRAME_CSP 주석).
+  it('스크립트 켜짐 일반 경로에는 하위 프레임 차단 CSP 가 없다(WP-2609 결정 — 까닭은 NO_SUBFRAME_CSP 주석)', () => {
     expect(buildSandboxDoc('<p>x</p>', true)).not.toContain('Content-Security-Policy')
+    expect(buildSandboxDoc('<p>x</p>', false)).toContain(NO_SUBFRAME_CSP)
   })
 })
 
