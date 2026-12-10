@@ -519,6 +519,7 @@ public class GlobalExceptionHandler {
     com.workplace.wiki.report.ProjectReportGenerateException.class,
     com.workplace.issue.exception.IssueAiDisabledException.class,
     com.workplace.calendar.exception.CalendarEventConflictException.class,
+    com.workplace.audit.exception.AuditLogExportLimitException.class,
     com.workplace.drive.exception.DriveMoveSourceChangedException.class
   })
   public ResponseEntity<ErrorResponse> handleCoded(

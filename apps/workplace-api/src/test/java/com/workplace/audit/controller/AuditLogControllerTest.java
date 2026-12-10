@@ -1,12 +1,21 @@
 package com.workplace.audit.controller;
 
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.argThat;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.asyncDispatch;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
+import com.workplace.audit.dto.AuditLogFilter;
 import com.workplace.audit.dto.AuditLogResponse;
+import com.workplace.audit.exception.AuditLogExportLimitException;
+import com.workplace.audit.service.AuditLogCsv;
+import com.workplace.audit.service.AuditLogExportService;
 import com.workplace.audit.service.AuditLogService;
 import com.workplace.auth.repository.AgentApiKeyRepository;
 import com.workplace.auth.repository.UserApiTokenRepository;
@@ -18,6 +27,7 @@ import com.workplace.support.PermissionMocks;
 import com.workplace.support.WebMvcSliceTestBase;
 import com.workplace.tenant.repository.MembershipRepository;
 import com.workplace.user.repository.UserRepository;
+import java.nio.charset.StandardCharsets;
 import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Set;
@@ -25,6 +35,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.MvcResult;
 
 @SuppressWarnings("null")
 class AuditLogControllerTest extends WebMvcSliceTestBase {
@@ -32,6 +43,8 @@ class AuditLogControllerTest extends WebMvcSliceTestBase {
   @Autowired private MockMvc mockMvc;
 
   @Autowired private AuditLogService auditLogService;
+
+  @Autowired private AuditLogExportService exportService;
 
   @Autowired private JwtTokenProvider jwtTokenProvider;
 
@@ -226,5 +239,124 @@ class AuditLogControllerTest extends WebMvcSliceTestBase {
     mockMvc
         .perform(get("/api/v1/admin/audit-logs").header("Authorization", "Bearer valid-token"))
         .andExpect(status().isForbidden());
+  }
+
+  // ---- 내보내기(WP-2656) ----
+
+  private static AuditLogResponse sampleRow() {
+    return new AuditLogResponse(
+        1L,
+        1L,
+        "admin",
+        "CREATE",
+        "dataset",
+        "5",
+        "생성",
+        LocalDateTime.of(2026, 1, 1, 15, 30, 0),
+        "127.0.0.1",
+        "ua",
+        "SUCCESS",
+        null,
+        null);
+  }
+
+  @Test
+  void export_returnsCsvWithUtf8Filename() throws Exception {
+    mockAuthentication("audit:read");
+    when(exportService.prepare(any(), any()))
+        .thenReturn(
+            new AuditLogExportService.Prepared("감사-로그-20261210-1900.csv", List.of(sampleRow())));
+
+    MvcResult started =
+        mockMvc
+            .perform(
+                get("/api/v1/admin/audit-logs/export")
+                    .header("Authorization", "Bearer valid-token"))
+            .andReturn();
+    var res =
+        started.getRequest().isAsyncStarted()
+            ? mockMvc.perform(asyncDispatch(started)).andReturn().getResponse()
+            : started.getResponse();
+
+    assertThat(res.getStatus()).isEqualTo(200);
+    assertThat(res.getContentType()).isEqualToIgnoringCase("text/csv;charset=UTF-8");
+    String disposition = res.getHeader("Content-Disposition");
+    assertThat(disposition).contains("attachment").contains("filename*=UTF-8''");
+    String body = res.getContentAsString(StandardCharsets.UTF_8);
+    assertThat(body).startsWith("\uFEFF");
+    String[] lines = body.substring(1).split("\r\n");
+    assertThat(lines).hasSize(2);
+    assertThat(lines[0]).isEqualTo(String.join(",", AuditLogCsv.HEADERS));
+    assertThat(lines[1]).startsWith("2026-01-02 00:30:00,admin,CREATE,dataset");
+  }
+
+  @Test
+  void export_passesFiltersToService() throws Exception {
+    mockAuthentication("audit:read");
+    when(exportService.prepare(any(), any()))
+        .thenReturn(new AuditLogExportService.Prepared("a.csv", List.of()));
+
+    mockMvc
+        .perform(
+            get("/api/v1/admin/audit-logs/export")
+                .header("Authorization", "Bearer valid-token")
+                .param("search", "kim")
+                .param("userId", "42")
+                .param("actionType", "CREATE")
+                .param("resource", "dataset")
+                .param("result", "SUCCESS")
+                .param("startDate", "2026-10-23T15:00:00.000Z")
+                .param("endDate", "2026-10-24T14:59:59.999Z"))
+        .andReturn();
+
+    verify(exportService)
+        .prepare(
+            argThat(
+                (AuditLogFilter f) ->
+                    f.equals(
+                        new AuditLogFilter(
+                            "kim",
+                            42L,
+                            "CREATE",
+                            "dataset",
+                            "SUCCESS",
+                            LocalDateTime.of(2026, 10, 23, 15, 0, 0),
+                            LocalDateTime.of(2026, 10, 24, 14, 59, 59, 999_000_000)))),
+            eq(1L));
+  }
+
+  @Test
+  void export_withoutPermission_returnsForbidden() throws Exception {
+    mockAuthentication("user:read");
+    mockMvc
+        .perform(
+            get("/api/v1/admin/audit-logs/export").header("Authorization", "Bearer valid-token"))
+        .andExpect(status().isForbidden());
+    verifyNoInteractions(exportService);
+  }
+
+  @Test
+  void export_unsupportedDate_returnsBadRequest() throws Exception {
+    mockAuthentication("audit:read");
+    mockMvc
+        .perform(
+            get("/api/v1/admin/audit-logs/export")
+                .header("Authorization", "Bearer valid-token")
+                .param("startDate", "1899-12-31T15:00:00Z"))
+        .andExpect(status().isBadRequest());
+    verifyNoInteractions(exportService);
+  }
+
+  @Test
+  void export_overLimit_returns400WithMessage() throws Exception {
+    mockAuthentication("audit:read");
+    when(exportService.prepare(any(), any())).thenThrow(new AuditLogExportLimitException());
+
+    mockMvc
+        .perform(
+            get("/api/v1/admin/audit-logs/export").header("Authorization", "Bearer valid-token"))
+        .andExpect(status().isBadRequest())
+        .andExpect(jsonPath("$.message").value("내보낼 감사 로그가 50,000건을 넘습니다 — 기간을 좁혀 주세요"))
+        .andExpect(jsonPath("$.errors.code").value("AUDIT_EXPORT_LIMIT_EXCEEDED"));
   }
 }

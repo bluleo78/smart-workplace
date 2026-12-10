@@ -26,11 +26,15 @@ export async function saveExportToDrive(url: string, params: URLSearchParams): P
 
 /**
  * 내보내기 URL 을 blob 으로 받는다. 파일명은 Content-Disposition(없으면 「<fallbackBase>.<확장자>」),
- * 잘림은 X-Export-Truncated 헤더로 읽는다. 확장자는 params 의 format 을 따른다.
+ * 잘림은 X-Export-Truncated 헤더로 읽는다. 확장자는 ext 로 정하고, 없으면 params 의 format 을 따른다.
  */
-export async function fetchExportFile(url: string, params: URLSearchParams, fallbackBase: string): Promise<ExportedFile> {
+export async function fetchExportFile(
+  url: string,
+  params: URLSearchParams,
+  fallbackBase: string,
+  ext: 'csv' | 'xlsx' = params.get('format') === 'csv' ? 'csv' : 'xlsx',
+): Promise<ExportedFile> {
   const res = await client.get<Blob>(`${url}?${params.toString()}`, { responseType: 'blob' })
-  const ext = params.get('format') === 'csv' ? 'csv' : 'xlsx'
   return {
     blob: res.data,
     filename: dispositionFileName(res.headers?.['content-disposition'], `${fallbackBase}.${ext}`),

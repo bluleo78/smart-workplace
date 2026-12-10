@@ -1,6 +1,7 @@
 package com.workplace.support;
 
 import com.workplace.audit.controller.AuditLogController;
+import com.workplace.audit.service.AuditLogExportService;
 import com.workplace.audit.service.AuditLogService;
 import com.workplace.auth.controller.AuthController;
 import com.workplace.auth.oauth.repository.OAuthConnectionRepository;
@@ -212,6 +213,7 @@ import org.springframework.test.context.bean.override.mockito.MockitoBean;
       AgentApiKeyRepository.class,
       AgentConnectionTracker.class,
       AttachmentViewService.class,
+      AuditLogExportService.class,
       AuditLogService.class,
       AuthService.class,
       AvatarService.class,

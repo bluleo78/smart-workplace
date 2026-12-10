@@ -30,6 +30,10 @@ type SettingsPageProps = {
   /** 제목 옆 보조 메타(프로젝트 키 등) — Page.Header meta 로 넘긴다. */
   meta?: ReactNode
   actions?: ReactNode
+  /** 모바일 전용: 헤더에 ⋯ 밖으로 인라인으로 둘 주 액션 — Page.Header mobilePrimaryAction 으로 넘긴다(WP-2656). */
+  mobilePrimaryAction?: ReactNode
+  /** 모바일 전용: ⋯ 메뉴 내용 — null 이면 ⋯ 를 두지 않는다. 생략하면 actions 전체(Page.Header mobileActions). */
+  mobileActions?: ReactNode
   width?: 'form' | 'full'
   /**
    * WP-414: 화면 핵심 값 — help 가 있는 화면의 AI 화면 맥락에 덧붙인다(대상은 focus, 상태 값은 facts).
@@ -50,13 +54,17 @@ function SettingsHelpScreenContext({ help, aiContext }: { help: SettingsPageHelp
   return null
 }
 
-export function SettingsPage({ title, icon, meta, actions, width = 'full', help, aiContext, children, ...rest }: SettingsPageProps) {
+export function SettingsPage({ title, icon, meta, actions, mobilePrimaryAction, mobileActions, width = 'full', help, aiContext, children, ...rest }: SettingsPageProps) {
   // 본문 스크롤 요소 — 콜백 ref(useState)라 마운트 후 하위 무한 스크롤 sentinel 이 root 로 다시 붙는다.
   const [scrollEl, setScrollEl] = useState<HTMLDivElement | null>(null)
 
   return (
     <Page width={width === 'form' ? 'settings' : 'full'} data-testid={rest['data-testid'] ?? 'settings-page'}>
-      <Page.Header title={title} icon={icon} meta={meta} actions={actions} />
+      <Page.Header title={title} icon={icon} meta={meta}
+        actions={actions}
+        mobilePrimaryAction={mobilePrimaryAction}
+        mobileActions={mobileActions}
+      />
       <Page.Body
         scrollRef={setScrollEl}
         // 목록형은 배너·표 사이 간격(space-y-6)을 유지, 폼형은 섹션이 자체 여백·구분선을 가진다.

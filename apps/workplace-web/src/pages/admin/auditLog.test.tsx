@@ -7,9 +7,9 @@
 // E2E 에 남는 것: 라벨 셀 배선(audit-log-action-resource-labels.spec.ts @wiring), 검색칸 200자 자르기(@input),
 // 긴 검색어 빈 결과가 표를 넓히지 않음(@layout), 행 키보드 진입(@input), 깊이 스크롤 뒤 재진입 첫 페이지만(@flow).
 // 필터·표가 페이지 컴포넌트 안에 있어 AuditLogListPage 를 renderScreen 으로 띄운다.
-import { fireEvent, screen, waitFor, within } from '@testing-library/react'
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { http, HttpResponse } from 'msw'
-import { expect, test } from 'vitest'
+import { expect, test, vi } from 'vitest'
 
 import { renderScreen } from '@/test/renderScreen'
 
@@ -304,4 +304,155 @@ test('감사 로그 — 조회가 실패하면 공지하지 않는다 (WP-2613)'
   // ResultStatus 는 한 틱(setTimeout 0) 뒤에 채우므로, 그 틱이 지난 뒤에도 비어 있는지 본다(가드를 지우면 여기서 채워진다).
   await new Promise((resolve) => setTimeout(resolve, 50))
   expect(screen.getByTestId('audit-log-result-status')).toBeEmptyDOMElement()
+})
+
+// WP-2656: 필터 그대로 CSV 로 내려받는 단추.
+const dl = vi.hoisted(() => ({ downloadBlob: vi.fn() }))
+vi.mock('@/lib/download', async (importOriginal) => ({ ...(await importOriginal<typeof import('@/lib/download')>()), ...dl }))
+
+/** 총 건수·내보내기 응답을 고정하는 화면. exportHandler 가 export 요청을 처리한다. */
+function renderExport(total: number | (() => number), exportHandler?: Parameters<typeof http.get>[1]) {
+  const listUrls: URL[] = []
+  const exportUrls: URL[] = []
+  const view = renderScreen(<AuditLogListPage />, {
+    path: '/settings/audit-logs',
+    handlers: [
+      http.get('/api/v1/admin/audit-logs', ({ request }) => {
+        listUrls.push(new URL(request.url))
+        // 내보낸 뒤 재조회로 총 건수가 바뀌는 경우를 흉내 내도록 함수도 받는다.
+        const n = typeof total === 'function' ? total() : total
+        return HttpResponse.json(createPageResponse(n === 0 ? [] : createAuditLogs(3), { totalElements: n }))
+      }),
+      http.get('/api/v1/members', () => HttpResponse.json(createPageResponse([]))),
+      http.get('/api/v1/admin/audit-logs/export', (info) => {
+        exportUrls.push(new URL(info.request.url))
+        return exportHandler
+          ? exportHandler(info)
+          : new HttpResponse('a,b\n', {
+              headers: {
+                'Content-Type': 'text/csv; charset=UTF-8',
+                'Content-Disposition': "attachment; filename*=UTF-8''%EA%B0%90%EC%82%AC-%EB%A1%9C%EA%B7%B8-20261210-1900.csv",
+              },
+            })
+      }),
+    ],
+  })
+  return { ...view, listUrls, exportUrls }
+}
+
+test('export_usesSameParamsAsList — 걸어 둔 조건 그대로 내보내고 응답 파일명으로 내려받는다', async () => {
+  dl.downloadBlob.mockClear()
+  const { user, listUrls, exportUrls } = renderExport(3)
+  await screen.findByTestId('audit-log-total')
+  await user.click(screen.getByPlaceholderText('설명으로 검색...'))
+  await user.paste('로그인')
+  setDate('시작 날짜', '2026-02-10')
+  setDate('종료 날짜', '2026-01-01')
+  await user.click(screen.getByLabelText(/^결과 필터/))
+  await user.click(await screen.findByRole('menuitemradio', { name: '실패' }))
+  await user.click(screen.getByTestId('add-filter-trigger'))
+  await user.click(await screen.findByTestId('add-filter-facet-actionType'))
+  await user.click(await screen.findByTestId('facet-value-actionType-CREATE'))
+  await user.keyboard('{Escape}')
+  await user.click(screen.getByTestId('add-filter-trigger'))
+  await user.click(await screen.findByTestId('add-filter-facet-resource'))
+  await user.click(await screen.findByTestId('facet-value-resource-pipeline'))
+  await user.keyboard('{Escape}')
+  await waitFor(() => {
+    const p = listUrls.at(-1)?.searchParams
+    expect(p?.get('search')).toBe('로그인')
+    expect(p?.get('result')).toBe('FAILURE')
+    expect(p?.get('actionType')).toBe('CREATE')
+    expect(p?.get('resource')).toBe('pipeline')
+    expect(p?.has('startDate')).toBe(true)
+  })
+
+  await user.click(screen.getByTestId('audit-log-export'))
+  await waitFor(() => expect(dl.downloadBlob).toHaveBeenCalledTimes(1))
+  expect(dl.downloadBlob.mock.calls[0][0]).toBe('감사-로그-20261210-1900.csv')
+
+  const strip = (u: URL) => {
+    const p = new URLSearchParams(u.searchParams)
+    p.delete('page')
+    p.delete('size')
+    return Array.from(p.entries()).sort().toString()
+  }
+  expect(exportUrls).toHaveLength(1)
+  expect(strip(exportUrls[0])).toBe(strip(listUrls.at(-1)!))
+})
+
+test('export_disabledWhenZero — 0건이면 단추가 꺼진다', async () => {
+  renderExport(0)
+  await screen.findByTestId('audit-log-total')
+  expect(screen.getByTestId('audit-log-export')).toBeDisabled()
+})
+
+test('export_disabledOverLimitWithNotice — 5만 건을 넘으면 꺼지고 안내하며, 5만 건까지는 켜진다', async () => {
+  const over = renderExport(50001)
+  await screen.findByTestId('audit-log-total')
+  expect(screen.getByTestId('audit-log-export')).toBeDisabled()
+  expect(screen.getByTestId('audit-log-export-limit')).toHaveTextContent('CSV 내보내기는 50,000건까지 — 기간을 좁혀 주세요')
+  over.unmount()
+
+  renderExport(50000)
+  await screen.findByTestId('audit-log-total')
+  expect(screen.getByTestId('audit-log-export')).toBeEnabled()
+  expect(screen.queryByTestId('audit-log-export-limit')).not.toBeInTheDocument()
+})
+
+test('export_serverErrorShowsToast — 서버가 거절하면 그 문구를, 500 이면 오류 문구를 토스트로 보인다', async () => {
+  const limit = renderExport(3, () =>
+    HttpResponse.json(
+      { message: '내보낼 감사 로그가 50,000건을 넘습니다 — 기간을 좁혀 주세요', errors: { code: 'AUDIT_EXPORT_LIMIT_EXCEEDED' } },
+      { status: 400 },
+    ),
+  )
+  await screen.findByTestId('audit-log-total')
+  await limit.user.click(screen.getByTestId('audit-log-export'))
+  expect(await screen.findByText('내보낼 감사 로그가 50,000건을 넘습니다 — 기간을 좁혀 주세요')).toBeInTheDocument()
+  expect(screen.getByTestId('audit-log-export')).toBeEnabled()
+  limit.unmount()
+
+  const fail = renderExport(3, () => new HttpResponse(null, { status: 500 }))
+  await screen.findByTestId('audit-log-total')
+  await fail.user.click(screen.getByTestId('audit-log-export'))
+  expect(await screen.findByText(/감사 로그를 내보내지 못했습니다/)).toBeInTheDocument()
+})
+
+test('export_doubleClick_sendsOnce — 받는 중 두 번 눌러도 요청은 한 번이고 그동안 단추가 꺼진다', async () => {
+  let release!: () => void
+  const gate = new Promise<void>((r) => { release = r })
+  const { exportUrls } = renderExport(3, async () => {
+    await gate
+    return new HttpResponse('a\n', { headers: { 'Content-Type': 'text/csv' } })
+  })
+  await screen.findByTestId('audit-log-total')
+  const button = screen.getByTestId('audit-log-export')
+  act(() => {
+    button.click()
+    button.click()
+  })
+  await waitFor(() => expect(screen.getByTestId('audit-log-export')).toBeDisabled())
+  await waitFor(() => expect(exportUrls).toHaveLength(1))
+  release()
+  await waitFor(() => expect(screen.getByTestId('audit-log-export')).toBeEnabled())
+  expect(exportUrls).toHaveLength(1)
+})
+
+test('export_refetchesListAfterSuccess — 내보내기가 성공하면 목록을 다시 받아 총 건수를 갱신하고, 실패하면 받지 않는다', async () => {
+  // 서버가 내보내기 자체를 감사 기록에 남기므로 성공 뒤에는 총 건수가 하나 늘어 있다.
+  let calls = 0
+  const ok = renderExport(() => (++calls === 1 ? 3 : 4))
+  await waitFor(() => expect(screen.getByTestId('audit-log-total')).toHaveTextContent('총 3건'))
+  await ok.user.click(screen.getByTestId('audit-log-export'))
+  await waitFor(() => expect(screen.getByTestId('audit-log-total')).toHaveTextContent('총 4건'))
+  expect(ok.listUrls).toHaveLength(2)
+  ok.unmount()
+
+  const fail = renderExport(3, () => new HttpResponse(null, { status: 500 }))
+  await screen.findByTestId('audit-log-total')
+  await fail.user.click(screen.getByTestId('audit-log-export'))
+  expect(await screen.findByText(/감사 로그를 내보내지 못했습니다/)).toBeInTheDocument()
+  await new Promise((resolve) => setTimeout(resolve, 50))
+  expect(fail.listUrls).toHaveLength(1)
 })
