@@ -142,7 +142,7 @@ playwright-cli mouseup
 증상: `open` 실행 시 "Session already exists" 오류.
 
 ```bash
-playwright-cli -s=$SESSION close 2>/dev/null || true
+timeout 15 playwright-cli -s=$SESSION close 2>/dev/null || true
 playwright-cli -s=$SESSION --headed open <URL>
 ```
 
