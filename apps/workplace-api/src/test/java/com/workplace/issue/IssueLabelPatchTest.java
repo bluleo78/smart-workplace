@@ -110,6 +110,17 @@ class IssueLabelPatchTest extends IntegrationTestBase {
   }
 
   @Test
+  @DisplayName("addNames 원소가 null 이면 400 — 이름 없는 라벨은 만들 수 없다")
+  void null_add_name_is_400() throws Exception {
+    send(
+        patch(url()),
+        user,
+        body(List.of(), List.of(), java.util.Collections.singletonList(null)),
+        400);
+    assertThat(labelsOf()).isEmpty();
+  }
+
+  @Test
   @DisplayName("다른 프로젝트 라벨 id 를 add 하면 400 — PUT 과 같다")
   void other_project_label_is_400() throws Exception {
     String otherKey = uniqueProjectKey("LQ");

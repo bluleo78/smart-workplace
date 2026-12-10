@@ -36,7 +36,7 @@ public class IssueLabelController {
    * 만든다). 원소가 null 이면 검증 오류(400).
    */
   public record PatchLabelsRequest(
-      List<@NotNull Long> add, List<@NotNull Long> remove, List<String> addNames) {}
+      List<@NotNull Long> add, List<@NotNull Long> remove, List<@NotNull String> addNames) {}
 
   /** 라벨 집합 통째로 교체. */
   @PutMapping
