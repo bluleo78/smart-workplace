@@ -37,7 +37,7 @@ function repo(t) {
   return main;
 }
 
-// 1번 「시작」이 적는 처리 파일 줄 — 버전이 있어 전환(버전 없음)으로 빠지지 않는 notes 머리(WP-1836 리뷰 후속).
+// 1번 「시작」이 적는 처리 파일 줄(WP-1836 리뷰 후속) — 버전은 기록용이고 검사에 쓰지 않는다(WP-2649).
 const NOTES_HEAD = '처리 파일: process-issue.md (플러그인 0.1.69) 읽음 10:00\n';
 function notes(main, body, key = 'WP-1') {
   writeFileSync(join(main, '.work-loop/state/notes', `${key}.md`), body);
@@ -164,12 +164,6 @@ test('예외 — executing-plans 와 까닭', (t) => {
   ok(run(main));
 });
 
-test('전환 — 플러그인 0.1.50 은 계획 파일·원장을 보지 않음', (t) => {
-  const main = repo(t);
-  notes(main, `${GOOD.replace('0.1.69', '0.1.50')}\n`);
-  ok(run(main));
-});
-
 test('notes 없음 → 2', (t) => {
   const main = repo(t);
   const r = run(main, 'WP-9');
@@ -190,52 +184,6 @@ test('notes 경로 인자 → 키 WP-1', (t) => {
 
 const TAIL_NOTES = '실패 — notes 의 원장 절을 고칩니다(원장 줄이 남아 있으면 옮겨 적기)';
 const TAIL_STEPS = '실패 — process-issue.md 5번부터 다시 밟습니다';
-
-test('전환 — 0.1.67 + 원장 없음 → 0 과 참고 줄', (t) => {
-  const main = repo(t);
-  plan(join(main, '.claude/worktrees/WP-1'));
-  notes(main, `${GOOD.replace('0.1.69', '0.1.67')}\n`);
-  const r = run(main);
-  ok(r);
-  assert.ok(r.stdout.includes('[procedure-check] WP-1: 참고 — 0.1.69 전 절차라 notes 원장 절이 없음, 원장 줄은 PR 본문으로 검토자가 본다'), r.stdout);
-});
-
-test('전환 — 0.1.69 + 원장 없음 → 1', (t) => {
-  const main = repo(t);
-  plan(join(main, '.claude/worktrees/WP-1'));
-  notes(main, `${GOOD}\n`);
-  fail(run(main), 'SDD 원장이 없습니다');
-});
-
-test('전환 — 0.1.55 경계: 0.1.54 는 계획·원장 생략, 0.1.55 + 원장 없음은 참고', (t) => {
-  const main = repo(t);
-  notes(main, `${GOOD.replace('0.1.69', '0.1.54')}\n`);
-  ok(run(main));
-  plan(join(main, '.claude/worktrees/WP-1'));
-  notes(main, `${GOOD.replace('0.1.69', '0.1.55')}\n`);
-  const r = run(main);
-  ok(r);
-  assert.ok(r.stdout.includes('참고'), r.stdout);
-});
-
-test('전환 — 0.1.67 + 계획 파일 없음은 여전히 실패', (t) => {
-  const main = repo(t);
-  notes(main, `${GOOD.replace('0.1.69', '0.1.67')}\n`);
-  fail(run(main), '계획 파일이 없습니다');
-});
-
-test('전환 — 0.1.67 + 원장 있으면 검사한다', (t) => {
-  const main = repo(t);
-  plan(join(main, '.claude/worktrees/WP-1'));
-  notes(main, `${GOOD.replace('0.1.69', '0.1.67')}\n\n원장:\nTask 1: complete (a)\n`);
-  fail(run(main), 'Task 2 완료 줄이 없습니다');
-});
-
-test('전환 — 버전 없음 → 0', (t) => {
-  const main = repo(t);
-  notes(main, `${GOOD.replace(' (플러그인 0.1.69)', '')}\n`);
-  ok(run(main));
-});
 
 test('원장 절 — 머리 뒤 빈 줄을 건너뜀', (t) => {
   const main = repo(t);
@@ -412,12 +360,6 @@ test('여러 절차: 줄이면 마지막 줄을 씀', (t) => {
   ok(run(main));
 });
 
-test('버전 앞자리 0 — 0.1.08 은 0.1.8 로 다뤄 전환 규칙대로 통과', (t) => {
-  const main = repo(t);
-  notes(main, `${GOOD.replace('0.1.69', '0.1.08')}\n`);
-  ok(run(main));
-});
-
 // ── 반려(PR #1508) 뒤 고친 것 ──
 test('계획 파일이 없어도 notes 원장 절이 있으면 참고로 통과(워크트리를 다시 만든 경우)', (t) => {
   const main = repo(t);
@@ -437,28 +379,6 @@ test('대안 — without-superpowers.md 도 리뷰를 요구', (t) => {
   const main = repo(t);
   notes(main, '절차: 처리 파일 without-superpowers.md (플러그인 0.1.69) → 까닭: 스킬 도구 없는 실행기\n');
   fail(run(main), '정리(/simplify 또는 code-simplifier) 가 절차 줄에 없습니다');
-});
-test('전환 — 0.1.69 전 템플릿은 `모델` 한 낱말로 통과', (t) => {
-  const main = repo(t);
-  plan(join(main, '.claude/worktrees/WP-1'));
-  notes(main, `${GOOD.replace('0.1.69', '0.1.64').replace('모델 sonnet', '모델')}\n\n${LEDGER}`);
-  ok(run(main));
-});
-test('전환 — 0.1.55 전이면 새 토큰이 없어도 통과', (t) => {
-  const main = repo(t);
-  notes(main, '절차: 처리 파일 process-issue.md (플러그인 0.1.50) → 직접 TDD\n');
-  ok(run(main));
-});
-test('버전 — 절차 줄에 없으면 처리 파일: 줄에서 읽어 원장을 검사', (t) => {
-  const main = repo(t);
-  plan(join(main, '.claude/worktrees/WP-1'));
-  notes(main, `처리 파일: process-issue.md (플러그인 0.1.69) 읽음 10:00\n${GOOD.replace(' (플러그인 0.1.69)', '')}\n`);
-  fail(run(main), 'SDD 원장이 없습니다');
-});
-test('버전 — 처리 파일: 줄이 0.1.55 전이면 절차 줄이 없어도 통과', (t) => {
-  const main = repo(t);
-  notes(main, '처리 파일: process-issue.md (플러그인 0.1.40) 읽음 10:00\n');
-  ok(run(main));
 });
 test('원장 — 여러 원장 절이면 마지막 절을 읽는다', (t) => {
   const main = repo(t);
@@ -494,32 +414,6 @@ test('대안 — 까닭 없는 자체 리뷰만 있고 6번 리뷰가 없으면 
   const main = repo(t);
   notes(main, '절차: 처리 파일 without-superpowers.md (플러그인 0.1.71) → 까닭: 스킬 도구 없는 실행기 → 자체 리뷰\n');
   fail(run(main), '코드 리뷰(/code-review 또는 requesting-code-review) 가 절차 줄에 없습니다');
-});
-// WP-1836 리뷰 후속 — 0.1.71 전에 적은 줄은 맨 「자체 리뷰」도 받는다(이미 낸 0.1.69·0.1.70 규칙).
-test('전환 — 0.1.70 로 적은 맨 자체 리뷰는 통과', (t) => {
-  const main = repo(t);
-  notes(main, '절차: 처리 파일 without-superpowers.md (플러그인 0.1.70) → 까닭: 스킬 도구 없는 실행기 → 자체 리뷰(정확성·단순화)\n');
-  ok(run(main));
-});
-// WP-1836 리뷰 후속 — 절차 줄도 버전도 없으면 검토자 전환 규칙대로 통과.
-test('전환 — 절차 줄도 플러그인 버전도 없으면 통과', (t) => {
-  const main = repo(t);
-  notes(main, '아무 내용\n');
-  const r = run(main);
-  ok(r);
-  assert.ok(r.stdout.includes('통과(전환 — 플러그인 버전 없음)'), r.stdout);
-});
-test('전환 — 0.1.55 전이어도 자리 표시는 잡는다', (t) => {
-  const main = repo(t);
-  notes(main, '처리 파일: process-issue.md (플러그인 0.1.40)\n절차: 처리 파일 <파일> (플러그인 <버전>) → 직접 TDD\n');
-  fail(run(main), '자리 표시가 남아 있습니다: <버전>');
-});
-test('전환 — 버전이 어디에도 없으면 형식 토큰을 요구하지 않는다', (t) => {
-  const main = repo(t);
-  notes(main, '절차: brainstorming → 직접 TDD\n');
-  const r = run(main);
-  ok(r);
-  assert.ok(r.stdout.includes('통과(전환 — 플러그인 버전 없음)'), r.stdout);
 });
 test('원장 — `원장:` 뒤에 글이 있는 줄은 머리로 보지 않는다', (t) => {
   const main = repo(t);
@@ -637,75 +531,81 @@ test('예외 — 윗줄에 자기 키만 있는 줄은 인용이 아니다', (t)
   ok(r);
   assert.ok(r.stdout.includes('통과(리뷰 후속 수정 — 앞 PR 의 절차를 씀)'));
 });
+// ---- WP-2649 — 플러그인 버전 전환을 없애고 notes `워크플로우:` 줄로 워크플로우 이슈를 가른다 ----
+const WF_LAST = '[procedure-check] WP-1: 실패 — 워크플로우: 개발 노드의 「단계 되돌리기」로 1단계(이해·설계)부터 다시 밟습니다';
+const PI_LAST = '[procedure-check] WP-1: 실패 — process-issue.md 5번부터 다시 밟습니다';
+const WF_LINE = '워크플로우: AI 주도 개발 run 1 노드 develop\n';
+/** 출력의 마지막 줄 — 실패 끝줄(되돌릴 곳 안내)을 본다. */
+function lastLine(r) {
+  return r.stdout.trimEnd().split('\n').pop();
+}
+/** 절차 줄에서 「처리 파일 … (플러그인 …)」 부분을 뺀 줄 — 지금 절차 줄 모양. */
+const GOOD_NOFILE = GOOD.replace('처리 파일 process-issue.md (플러그인 0.1.69) → ', '');
 
-// WP-1993 처리 파일이 워크플로우 정의(.yaml)면 실패 안내는 5번부터가 아니라 개발 노드의 단계 되돌리기다.
-const YAML_HEAD = '처리 파일: ai-dev-flow.yaml (플러그인 0.1.78) 읽음 10:00\n';
-test('처리 파일이 워크플로우 정의(.yaml)면 실패 안내가 개발 노드 단계 되돌리기다', (t) => {
+test('워크플로우: 줄이 있고 절차 줄이 없으면 실패하고 끝줄이 단계 되돌리기다', (t) => {
   const main = repo(t);
-  notes(main, YAML_HEAD);
+  notes(main, WF_LINE);
   const r = run(main);
   assert.equal(r.status, 1, r.stdout);
-  assert.ok(r.stdout.includes('단계 되돌리기'), r.stdout);
-  assert.ok(!r.stdout.includes('process-issue.md 5번부터'), r.stdout);
+  assert.equal(lastLine(r), WF_LAST);
 });
-test('처리 파일이 .yaml 이어도 좋은 절차 줄·원장이면 통과', (t) => {
+test('워크플로우: 줄 + 처리 파일 부분 없는 좋은 절차 줄·원장이면 통과', (t) => {
   const main = repo(t);
-  plan(main);
-  notes(main, YAML_HEAD + GOOD + '\n' + LEDGER);
-  ok(run(main));
+  plan(join(main, '.claude/worktrees/WP-1'));
+  notes(main, WF_LINE + GOOD_NOFILE + '\n\n' + LEDGER);
+  const r = run(main);
+  ok(r);
+  assert.ok(r.stdout.includes('통과'), r.stdout);
 });
-test('처리 파일이 .yaml 이고 원장 서식만 틀리면 끝줄은 기존 원장 절 안내 그대로', (t) => {
+test('옛 처리 파일: ai-dev-flow.yaml (플러그인 0.1.92) 줄이 남아도 같은 규칙으로 검사한다', (t) => {
   const main = repo(t);
-  plan(main);
-  // 절차 줄은 좋고 원장 Task 2 줄이 빠진 경우 — 5번부터·단계 되돌리기가 아니라 원장 절만 고친다.
-  notes(main, YAML_HEAD + GOOD + '\n원장:\nTask 1: complete (commits a..b, review clean)\n최종 리뷰: clean\n');
+  notes(main, '처리 파일: ai-dev-flow.yaml (플러그인 0.1.92) 읽음 10:00\n' + WF_LINE + GOOD_NOFILE.replace('brainstorming(Skill) → ', '') + '\n');
   const r = run(main);
   assert.equal(r.status, 1, r.stdout);
-  assert.ok(r.stdout.includes('notes 의 원장 절을 고칩니다(원장 줄이 남아 있으면 옮겨 적기)'), r.stdout);
-  assert.ok(!r.stdout.includes('단계 되돌리기'), r.stdout);
+  assert.equal(lastLine(r), WF_LAST);
+  assert.ok(r.stdout.includes('brainstorming(Skill) 이 절차 줄에 없습니다'), r.stdout);
 });
-test('처리 파일이 .yaml 에서 md 로 바뀌면 마지막 줄 기준으로 5번부터 안내', (t) => {
+test('처리 파일: ai-dev-flow.yaml 줄만 있고 워크플로우: 줄이 없으면 process-issue.md 안내', (t) => {
   const main = repo(t);
-  notes(main, YAML_HEAD + NOTES_HEAD);
+  notes(main, '처리 파일: ai-dev-flow.yaml (플러그인 0.1.92) 읽음 10:00\n');
   const r = run(main);
   assert.equal(r.status, 1, r.stdout);
-  assert.ok(r.stdout.includes('process-issue.md 5번부터'), r.stdout);
-  assert.ok(!r.stdout.includes('단계 되돌리기'), r.stdout);
+  assert.equal(lastLine(r), PI_LAST);
 });
-test('처리 파일 줄이 없어도 절차 줄의 처리 파일이 .yaml 이면 단계 되돌리기 안내', (t) => {
+test('절차 줄·처리 파일 줄·버전이 모두 없으면 실패', (t) => {
   const main = repo(t);
-  notes(main, '절차: 처리 파일 ai-dev-flow.yaml (플러그인 0.1.78) → brainstorming(Skill)\n');
+  notes(main, '메모\n');
+  fail(run(main), '절차: 줄이 없습니다');
+});
+test('줄머리가 아닌 워크플로우: 언급은 워크플로우 이슈로 보지 않는다', (t) => {
+  const main = repo(t);
+  notes(main, '메모: 워크플로우: 줄은 없음\n');
   const r = run(main);
   assert.equal(r.status, 1, r.stdout);
-  assert.ok(r.stdout.includes('단계 되돌리기'), r.stdout);
+  assert.equal(lastLine(r), PI_LAST);
 });
-test('처리 파일 토큰이 백틱으로 감싸인 .yaml 이어도 워크플로우로 본다', (t) => {
+test('옛 버전 0.1.50 을 적어도 계획 파일·원장을 검사한다', (t) => {
   const main = repo(t);
-  notes(main, '처리 파일: `ai-dev-flow.yaml` (플러그인 0.1.78) 읽음 10:00\n');
+  plan(join(main, '.claude/worktrees/WP-1'));
+  notes(main, GOOD.replace('0.1.69', '0.1.50') + '\n');
+  fail(run(main), 'SDD 원장이 없습니다');
+});
+test('옛 버전 0.1.67 의 모델 한 낱말은 실패', (t) => {
+  const main = repo(t);
+  plan(join(main, '.claude/worktrees/WP-1'));
+  notes(main, GOOD.replace('0.1.69', '0.1.67').replace('모델 sonnet', '모델') + '\n\n' + LEDGER);
+  fail(run(main), '모델 이름이 없습니다');
+});
+test('까닭 없는 자체 리뷰는 버전과 상관없이 리뷰로 치지 않는다', (t) => {
+  const main = repo(t);
+  notes(main, '절차: 처리 파일 without-superpowers.md (플러그인 0.1.70) → 까닭: 스킬 도구 없는 실행기 → 자체 리뷰(정확성·단순화)\n');
   const r = run(main);
   assert.equal(r.status, 1, r.stdout);
-  assert.ok(r.stdout.includes('단계 되돌리기'), r.stdout);
+  assert.ok(r.stdout.includes('코드 리뷰('), r.stdout);
 });
-test('처리 파일이 md 인 줄이 설명으로 yaml 을 언급해도 5번부터 안내', (t) => {
-  const main = repo(t);
-  notes(main, '처리 파일: process-issue.md (플러그인 0.1.78) 읽음 10:00 — ai-dev-flow.yaml 아님\n');
-  const r = run(main);
-  assert.equal(r.status, 1, r.stdout);
-  assert.ok(r.stdout.includes('process-issue.md 5번부터'), r.stdout);
-  assert.ok(!r.stdout.includes('단계 되돌리기'), r.stdout);
-});
-
-// WP-1993 simplify — 처리 파일 토큰은 file_of 헬퍼(ver_of 옆)로 한 번만 뽑고 redo_line 은 그 값을 쓸 뿐이다(서브셸 안 반복 계산 없음, local 은 POSIX 아님).
-test('procedure-check: file_of 헬퍼로 flow_token 을 한 번만 구하고 redo_line 은 다시 파싱하지 않는다 (WP-1993 simplify)', () => {
+test('procedure-check 에 버전 전환 코드가 없다 (WP-2649)', () => {
   const src = readFileSync(script, 'utf8');
-  assert.ok(src.indexOf('ver_of() {') >= 0 && src.indexOf('file_of() {') > src.indexOf('ver_of() {'), 'file_of 가 ver_of 옆에 없다');
-  assert.equal(src.split('flow_token=$(').length - 1, 2, 'flow_token 계산이 처리 파일 줄 있음·없음 두 곳 밖에 있다');
-  const start = src.indexOf('redo_line() {');
-  assert.ok(start >= 0, 'redo_line 함수를 찾지 못함');
-  const end = src.indexOf('\n}\n', start);
-  assert.ok(end > start, 'redo_line 의 닫는 } 를 찾지 못함');
-  const fn = src.slice(start, end);
-  assert.ok(!/\blocal\b/.test(fn), 'POSIX sh 에 local 은 없다');
-  assert.ok(!fn.includes('sed') && !fn.includes('grep'), 'redo_line 이 파일 토큰을 다시 파싱한다');
-  assert.ok(src.indexOf('flow_token=$(') < start, 'flow_token 은 redo_line 앞에서 한 번 구한다');
+  for (const name of ['ver_num', 'PLAN_LEDGER_SINCE', 'LEDGER_SECTION_SINCE', 'SELF_REVIEW_REASON_SINCE', 'pass_if_transition', 'flow_token', 'pre_section']) {
+    assert.ok(!src.includes(name), name + ' 이(가) 남아 있다');
+  }
 });

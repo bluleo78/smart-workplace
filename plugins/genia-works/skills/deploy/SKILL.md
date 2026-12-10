@@ -12,7 +12,7 @@ description: Use when a deploy-role AI is on a node of the 「운영 배포」 w
 | `prepare` (배포 준비) | 클러스터는 **읽기만** — 지금 운영 태그와 낼 커밋 비교, 이미지 빌드 확인, 나갈 변경 정리 | `ready` · `nothing` · `blocked` |
 | `apply` (운영 반영) | 승인된 태그만 반영 → rollout 확인 → 상태 주소 확인 → 포함 이슈 댓글. 실패하면 되돌림 | `deployed` · `failed` |
 
-결과 이름과 산출물(`tag`·`commit`·`previousTag`)은 「운영 배포」 워크플로우 템플릿(WP-2144)과 맞춘 계약이다 — 바꾸면 템플릿도 함께 바꾼다. 노드 키는 템플릿이 정하므로 이 스킬은 키에 기대지 않는다: 준비 산출물은 실행 `context` 의 항목(예약 키 `_qa` 빼고) 가운데 `tag`·`commit` 을 함께 가진 것이다(여럿이면 지나온 노드 `path` 에서 가장 최근 것).
+결과 이름과 산출물은 「운영 배포」 템플릿(WP-2144)과 맞춘 계약이다 — 결과 이름(`ready`·`nothing`·`blocked`·`approve`·`deployed`·`failed`)·준비 산출물(`tag`·`commit`·`previousTag`)을 바꾸면 Works 의 「운영 배포」 워크플로우도 함께 고친다(WP-2649 — 정의 사본은 저장소에 두지 않는다; WP-2144 템플릿도 같이 바꾼다). 노드 키는 템플릿이 정하므로 이 스킬은 키에 기대지 않는다: 준비 산출물은 실행 `context` 의 항목(예약 키 `_qa` 빼고) 가운데 `tag`·`commit` 을 함께 가진 것이다(여럿이면 지나온 노드 `path` 에서 가장 최근 것).
 
 `blocked`·`failed` 는 **결과 이동(`move_issue_workflow`)의 결과 이름**이다 — `report_agent_work` 의 `BLOCKED` 상태가 아니다. 워크플로우 노드에서 `BLOCKED` 보고는 실행을 멈추게(SUSPENDED) 하므로 이 스킬은 쓰지 않는다.
 

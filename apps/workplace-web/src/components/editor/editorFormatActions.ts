@@ -45,7 +45,7 @@ export const ITALIC_ACTION = {
 /**
  * 제목 — 3단계 제목을 켜고 끈다. 단추 하나로 둔 것은 도구 줄 폭을 아끼려는 것이고(단계 고르기 메뉴는 노트 서식 막대 몫),
  * 3단계인 것은 AI 가 함께 받는 공통 지시(shared)가 ## 로 절을 나누고 노드 지시는 그 아래 ### 로 절을 쓰기 때문이다
- * (docs/workflows/ai-dev-flow.yaml) — 노드 지시에서 ## 를 쓰면 공통 지시 절과 같은 단계가 된다.
+ * (Works 의 AI 주도 개발 워크플로우) — 노드 지시에서 ## 를 쓰면 공통 지시 절과 같은 단계가 된다.
  * 다른 단계 제목은 `## ` 처럼 마크다운으로 치면 입력 규칙이 바꾼다. 단축키는 tiptap Heading 기본(Mod-Alt-3).
  */
 export const HEADING3_ACTION = {

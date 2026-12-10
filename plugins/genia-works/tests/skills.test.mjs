@@ -234,6 +234,13 @@ const s3 = section(workLoopSkill, '\n### 3. 후보 고르기\n', '\n### 4. ') + 
 // 4번(이슈를 하나씩 처리) 본문 — 여러 테스트가 함께 쓴다.
 // WP-2335: 4번의 긴 본문(가르기·멈출 지점·한 번에 하나씩 등)은 ref-process.md 로 옮겼다 — 3번처럼 이어 붙여 같은 문구를 찾게 한다.
 const s4 = section(workLoopSkill, '\n### 4. 이슈를 하나씩 처리\n', '\n### 5. 다음 확인\n') + '\n' + workLoopRaw('ref-process.md');
+
+// WP-2649: ref-process.md 는 처리 파일 줄을 정의 이름(.yaml)으로 적는다고 하지 않고 `워크플로우:` 줄로 가른다고 설명한다.
+test('ref-process.md: 처리 파일 줄 설명이 .yaml 정의 이름이 아니라 워크플로우: 줄 기준이다 (WP-2649)', () => {
+  const t = workLoopRaw('ref-process.md');
+  assert.ok(!t.includes('<정의 파일>.yaml'));
+  assert.ok(t.includes('워크플로우:'));
+});
 // 한 줄을 찾는다 — 없으면 빈 문자열로 넘어가 뒤 단언이 엉뚱하게 실패하지 않게 여기서 바로 알린다.
 function lineWith(text, needle) {
   // WP-2335: SKILL.md 에 짧은 요약 줄이 남고 전문은 ref 파일에 있을 수 있어, 걸리는 줄 중 가장 긴(전문) 줄을 돌려준다 — 줄이 어느 파일에 있는지가 아니라 규칙 문구를 본다.
@@ -1446,7 +1453,7 @@ test('.work-loop/project.md 검토자 절에 같은 머지 조건이 있다 (WP-
   assert.ok(s8.includes('다시 부탁받으면 달라진 부분'));
 });
 
-// WP-1717 반려 수정 — 절차로 반려된 PR 의 복구 경로와 0.1.55 전 PR 의 전환 규칙
+// WP-1717 반려 수정 — 절차로 반려된 PR 의 복구 경로(review-pr.md 에는 더 이상 전환 규칙이 없다 — WP-2649)
 test('process-issue.md: 절차 확인으로 반려되면 5번부터 다시 밟고 검토자는 새 「절차」 줄로 다시 확인한다 (WP-1717)', () => {
   const p = workLoop('process-issue.md');
   const start = section(p, '\n### 1. 시작\n', '\n### ');
@@ -1456,11 +1463,10 @@ test('process-issue.md: 절차 확인으로 반려되면 5번부터 다시 밟�
   assert.ok(review.includes('줄이 그대로면 다시 반려한다'));
 });
 
-test('process-issue.md: 0.1.55 전에 시작한 PR 은 원장 줄을 요구하지 않는 전환 규칙이 있다 (WP-1717)', () => {
-  const p = workLoop('process-issue.md');
-  const review = p.split('\n### PR 리뷰·머지 (검토자)\n')[1].split('\n### ')[0];
-  assert.ok(review.includes('**전환**(WP-1717)') && review.includes('0.1.55 보다 낮거나'));
-  assert.ok(review.includes('원장 줄을 요구하지 않고') && review.includes('코드 리뷰·대조표는 그대로 한다'));
+test('review-pr.md: 플러그인 버전 전환 규칙은 없다 — 모든 AI 가 같은 절차 확인을 받는다 (WP-2649)', () => {
+  const review = readFileSync(new URL('work-loop/review-pr.md', skillsDir), 'utf8');
+  assert.ok(!review.includes('**전환**(WP-1717)') && !review.includes('0.1.55'));
+  assert.ok(review.includes('**절차 확인**'));
 });
 
 // WP-1720 — 검토자는 열린 AI PR 을 번호 순으로 맨 앞만 머지한다(리뷰는 받는 대로).
@@ -2061,19 +2067,13 @@ test('process-issue.md 1번 「시작」은 옛 워크플로우 notes 를 SKILL.
   assertBefore(start, '「워크플로우를 끈 뒤 이어 하기」', '- **처리 파일을 읽는다**');
 });
 
-// WP-2113(반려 ①): rg 로 찾은 기획안 쓰기 지시는 user-message·issue-agent 외 두 곳(plan-issue·워크플로우 yaml)이다 —
-// 여기서 version 동행 문구가 조용히 빠지면 AI 가 version 없이 본문을 써 409 루프를 도는 회귀가 어떤 테스트에도 걸리지 않는다.
-test('기획안 쓰기 지시(plan-issue.md·ai-dev-flow.yaml): 제목·본문을 바꿀 때 get_issue_detail 의 version 을 함께 보낸다 (WP-2113)', () => {
-  const yaml = readFileSync(new URL('../../../docs/workflows/ai-dev-flow.yaml', import.meta.url), 'utf8');
+// WP-2113(반려 ①): 기획안 쓰기 지시(plan-issue.md)에서 version 동행 문구가 조용히 빠지면 AI 가 version 없이 본문을 써 409 루프를 도는 회귀가 걸리지 않는다.
+// 워크플로우 정의 사본은 저장소에서 없앴다(WP-2649) — plan-issue.md 만 고정한다.
+test('기획안 쓰기 지시(plan-issue.md): 제목·본문을 바꿀 때 get_issue_detail 의 version 을 함께 보낸다 (WP-2113)', () => {
   const line = lineWith(planIssue, '기획안은 이슈 본문에 쓴다');
   includesAll(line, ['`get_issue_detail` 에서 읽은 `version` 을 함께 보낸다', '409', 'WP-2113'], 'plan-issue.md');
   // 예시 자체가 version 없는 호출이면 복사-실행 경로가 지시와 어긋난다(리뷰 Minor 7).
   includesAll(line, ['`update_issue({ issueKey, body, fileIds, version })`'], 'plan-issue.md 예시');
-  // 워크플로우 정의는 운영 게시본(v5) 문구를 따른다(WP-2245) — 기획안 쓰기 절차 줄이 version 을 새로 읽어 update_issue 에 함께 보내라고 한다.
-  const yamlLine = lineWith(yaml, '**기획안 쓰기**');
-  includesAll(yamlLine, ['`get_issue_detail` 도구로 `version` 을 새로 읽어', '`update_issue` 도구에 함께 보낸다', '409', 'WP-2113'], 'ai-dev-flow.yaml');
-  // 예시 호출도 version 을 함께 싣는다 — plan-issue.md 와 같은 복사-실행 경로(리뷰 후속, PR #2042).
-  includesAll(yamlLine, ['`update_issue({ issueKey, body, fileIds, version })`'], 'ai-dev-flow.yaml 예시');
 });
 
 // deploy 스킬 본문과 배포 예외 문구(WP-2260) — 아래 deploy·work-loop 테스트가 함께 쓴다.
@@ -2083,6 +2083,8 @@ const DEPLOY_NODE_WORK = '「운영 배포」 워크플로우 노드가 시킨 �
 // WP-2143 deploy — 「운영 배포」 워크플로우 템플릿(WP-2144)과의 계약(결과·산출물 이름)과 승인 없이 반영하지 않는 순서를 고정한다.
 test('deploy SKILL.md 는 결과 ready·nothing·blocked·deployed·failed 와 산출물 tag·commit·previousTag 를 정하고, 반영 전에 승인을 확인한다', () => {
   const text = deploySkill;
+  // WP-2649 — 결과 이름·산출물을 바꾸면 Works 의 워크플로우도 함께 고친다는 계약 줄.
+  assert.ok(text.includes('Works 의 「운영 배포」 워크플로우'));
   for (const k of ['`ready`', '`nothing`', '`blocked`', '`deployed`', '`failed`', '`approve`']) assert.ok(text.includes(k), `${k} 가 없다`);
   assert.ok(text.includes('{ tag, commit: <전체 SHA>, previousTag: <지금 운영 태그> }'));
   const apply = text.slice(text.indexOf('\n## apply'));
