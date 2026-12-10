@@ -18,6 +18,8 @@ import com.workplace.global.tenant.TenantContext;
 import com.workplace.global.tenant.WorkspaceActive;
 import com.workplace.global.util.PersonNames;
 import com.workplace.global.util.Texts;
+import com.workplace.global.util.UnicodeNames;
+import com.workplace.role.dto.RoleNameResponse;
 import com.workplace.role.dto.RoleResponse;
 import com.workplace.role.repository.RoleRepository;
 import com.workplace.role.service.RoleGrantGuard;
@@ -32,6 +34,7 @@ import com.workplace.user.dto.MemberResponse;
 import com.workplace.user.dto.RenameAgentRequest;
 import com.workplace.user.dto.UserDetailResponse;
 import com.workplace.user.dto.UserKind;
+import com.workplace.user.dto.UserListItemResponse;
 import com.workplace.user.dto.UserResponse;
 import com.workplace.user.exception.CurrentPasswordMismatchException;
 import com.workplace.user.exception.PersonalAssistantDeleteForbiddenException;
@@ -112,6 +115,30 @@ public class UserService {
     String query = search == null || search.isBlank() ? null : search.strip();
     List<UserResponse> content = userRepository.findAllPaginated(tenantId, query, page, size, kind);
     long totalElements = userRepository.countByTenant(tenantId, query, kind);
+    int totalPages = (int) Math.ceil((double) totalElements / size);
+    return new PageResponse<>(content, page, size, totalElements, totalPages);
+  }
+
+  /**
+   * 설정 › 구성원 목록(GET /users)용 — 사용자 한 페이지에 역할 이름을 붙이고 {@code roleId} 로 거를 수 있다(WP-2633). 역할은 페이지의
+   * 사용자 id 들로 한 번에 읽어(행마다 조회하지 않는다) 붙인다. 총 인원은 같은 역할 조건으로 센다.
+   */
+  @Transactional(readOnly = true)
+  public PageResponse<UserListItemResponse> getUserList(
+      String search, int page, int size, String kind, Long roleId) {
+    Long tenantId = requireTenant();
+    // NFC 로 맞춘다 — macOS 에서 붙여 넣은 NFD 한글도 찾게(WP-554, 옛 MemberDirectoryService 와 동일)
+    String query = search == null || search.isBlank() ? null : UnicodeNames.toNfc(search.strip());
+    List<UserResponse> users =
+        userRepository.findAllPaginated(tenantId, query, page, size, kind, roleId);
+    Map<Long, List<RoleNameResponse>> rolesByUser =
+        roleRepository.findRoleNamesByUserIds(
+            tenantId, users.stream().map(UserResponse::id).toList());
+    List<UserListItemResponse> content =
+        users.stream()
+            .map(u -> UserListItemResponse.of(u, rolesByUser.getOrDefault(u.id(), List.of())))
+            .toList();
+    long totalElements = userRepository.countByTenant(tenantId, query, kind, roleId);
     int totalPages = (int) Math.ceil((double) totalElements / size);
     return new PageResponse<>(content, page, size, totalElements, totalPages);
   }

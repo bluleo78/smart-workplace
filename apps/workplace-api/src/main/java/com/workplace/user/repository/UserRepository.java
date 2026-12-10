@@ -748,6 +748,42 @@ public class UserRepository {
    */
   public List<UserResponse> findAllPaginated(
       Long tenantId, String search, int page, int size, String kind) {
+    return fetchPage(tenantId, search, page, size, kind, null, List.of(USER.ID.asc()));
+  }
+
+  /**
+   * 역할 필터가 있는 구성원 목록(WP-2633) — roleId 가 null 이면 역할로 거르지 않는다. 정렬은 옛 /members 와 같게(검색어와 정확히 일치하는 행
+   * 먼저 → 이름 → id, #844) 둬 구성원 목록이 /users 로 옮겨도 검색 결과 순서가 바뀌지 않게 한다. id 순을 쓰는 다른 호출자는 위 5인자 메서드를 쓴다.
+   */
+  public List<UserResponse> findAllPaginated(
+      Long tenantId, String search, int page, int size, String kind, Long roleId) {
+    return fetchPage(tenantId, search, page, size, kind, roleId, memberSortFields(search));
+  }
+
+  /** 구성원 목록 정렬 키 — 검색어가 있으면 정확일치(대소문자 무시) 행을 앞에 두고, 이름, id 순(MemberDirectoryRepository 와 동일). */
+  private static List<org.jooq.SortField<?>> memberSortFields(String search) {
+    if (search == null || search.isBlank()) return List.of(USER.NAME.asc(), USER.ID.asc());
+    String term = search.trim();
+    org.jooq.SortField<Integer> exactFirst =
+        DSL.when(
+                USER.USERNAME
+                    .equalIgnoreCase(term)
+                    .or(USER.NAME.equalIgnoreCase(term))
+                    .or(USER.EMAIL.equalIgnoreCase(term)),
+                DSL.inline(0))
+            .otherwise(DSL.inline(1))
+            .asc();
+    return List.of(exactFirst, USER.NAME.asc(), USER.ID.asc());
+  }
+
+  private List<UserResponse> fetchPage(
+      Long tenantId,
+      String search,
+      int page,
+      int size,
+      String kind,
+      Long roleId,
+      List<? extends org.jooq.OrderField<?>> order) {
     // WP-417: 정지(SUSPENDED) 멤버도 목록에 남겨(관리자가 다시 활성화할 수 있게) active=false 로 내보낸다.
     return dsl.select(
             USER.ID,
@@ -760,8 +796,8 @@ public class UserRepository {
         .from(USER)
         .join(MEMBERSHIP)
         .on(USER.ID.eq(MEMBERSHIP.USER_ID))
-        .where(tenantSearchCondition(tenantId, search, kind))
-        .orderBy(USER.ID.asc())
+        .where(tenantSearchCondition(tenantId, search, kind, roleId))
+        .orderBy(order)
         .limit(size)
         // long 으로 곱한다 — int 로 곱하면 아주 큰 page 에서 넘쳐 첫 페이지·음수 오프셋이 됐다(WP-774).
         .offset((long) page * size)
@@ -770,11 +806,16 @@ public class UserRepository {
 
   /** active 테넌트 멤버 수(사용자 목록 페이지네이션용). kind 의미는 {@link #findAllPaginated} 와 동일. */
   public long countByTenant(Long tenantId, String search, String kind) {
+    return countByTenant(tenantId, search, kind, null);
+  }
+
+  /** 역할 필터가 있는 멤버 수(WP-2633) — 목록과 같은 조건이라 총 인원이 목록과 어긋나지 않는다. */
+  public long countByTenant(Long tenantId, String search, String kind, Long roleId) {
     return dsl.select(count())
         .from(USER)
         .join(MEMBERSHIP)
         .on(USER.ID.eq(MEMBERSHIP.USER_ID))
-        .where(tenantSearchCondition(tenantId, search, kind))
+        .where(tenantSearchCondition(tenantId, search, kind, roleId))
         .fetchOne(0, Long.class);
   }
 
@@ -783,8 +824,20 @@ public class UserRepository {
    * com.workplace.user.dto.UserKind#ALL_FILTER}면 kind 조건 자체를 걸지 않아 HUMAN/AGENT 모두 노출한다(DM 수신자 검색
    * 등). 그 외 값은 해당 kind 로 좁힌다.
    */
-  private Condition tenantSearchCondition(Long tenantId, String search, String kind) {
+  private Condition tenantSearchCondition(Long tenantId, String search, String kind, Long roleId) {
     Condition condition = MEMBERSHIP.TENANT_ID.eq(tenantId);
+    // 역할 필터(WP-2633) — 그 역할을 가진 사람만. exists 라 한 사람이 같은 역할 행을 여럿 가져도 목록·총 인원이 늘어나지 않는다.
+    if (roleId != null) {
+      condition =
+          condition.and(
+              DSL.exists(
+                  DSL.selectOne()
+                      .from(USER_ROLE)
+                      .where(USER_ROLE.USER_ID.eq(USER.ID))
+                      .and(USER_ROLE.ROLE_ID.eq(roleId))
+                      // user_role RLS 는 FORCE 가 아니라 거기에만 기대지 않고 테넌트를 명시한다
+                      .and(USER_ROLE.TENANT_ID.eq(tenantId))));
+    }
     if (!UserKind.ALL_FILTER.equals(kind)) {
       String effectiveKind = kind != null ? kind : UserKind.HUMAN;
       condition = condition.and(USER.KIND.eq(effectiveKind));

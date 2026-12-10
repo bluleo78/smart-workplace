@@ -9,7 +9,8 @@ test.use({ viewport: { width: 1024, height: 768 } })
 
 test('사이드바 「AI 현황」 으로 들어가면 개요 API 값이 지표 카드에 그려진다', { tag: '@wiring' }, async ({ adminPage: page }) => {
   // 출발 화면(/settings/users)이 부르는 구성원 목록 — 빈 페이지면 충분하다.
-  await mockApi(page, 'GET', '/api/v1/members', createPageResponse([]))
+  await mockApi(page, 'GET', '/api/v1/users', createPageResponse([]))
+  await mockApi(page, 'GET', '/api/v1/roles', [])
   // 응답은 AiStatusOverview 타입을 적용한 팩토리로 만든다(apps/workplace-web/CLAUDE.md 「모킹 데이터는 타입 적용」)
   await mockApi(page, 'GET', '/api/v1/admin/ai-status/overview', createAiStatusOverview())
 

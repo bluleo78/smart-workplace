@@ -3,12 +3,14 @@ package com.workplace.role.repository;
 import static com.workplace.jooq.Tables.*;
 
 import com.workplace.role.dto.AdminPermissionCodes;
+import com.workplace.role.dto.RoleNameResponse;
 import com.workplace.role.dto.RoleResponse;
 import com.workplace.user.dto.UserKind;
 import java.time.LocalDateTime;
 import java.util.Collection;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import lombok.RequiredArgsConstructor;
@@ -148,6 +150,25 @@ public class RoleRepository {
         .where(USER_ROLE.USER_ID.eq(userId))
         .orderBy(ROLE.ID.asc())
         .fetch(this::mapToRoleResponse);
+  }
+
+  /**
+   * 여러 사람의 역할 이름을 한 번에 읽는다(WP-2633) — 구성원 목록 한 페이지가 사람 수만큼 조회하지 않게 한다. 사람마다 역할은 id 오름차순(역할 상세 조회와
+   * 같은 순서)이고, 역할이 없는 사람은 맵에 키가 없다.
+   */
+  public Map<Long, List<RoleNameResponse>> findRoleNamesByUserIds(
+      Long tenantId, Collection<Long> userIds) {
+    if (userIds.isEmpty()) return Map.of();
+    return dsl.select(USER_ROLE.USER_ID, ROLE.ID, ROLE.NAME)
+        .from(USER_ROLE)
+        .join(ROLE)
+        .on(ROLE.ID.eq(USER_ROLE.ROLE_ID))
+        // user_role RLS 는 FORCE 가 아니라 거기에만 기대지 않고 테넌트를 명시한다
+        .where(USER_ROLE.USER_ID.in(userIds).and(USER_ROLE.TENANT_ID.eq(tenantId)))
+        .orderBy(USER_ROLE.USER_ID.asc(), ROLE.ID.asc())
+        .fetchGroups(
+            r -> r.get(USER_ROLE.USER_ID),
+            r -> new RoleNameResponse(r.get(ROLE.ID), r.get(ROLE.NAME)));
   }
 
   /** 사람들 중 그 역할을 가진 사람 id — 여러 사람의 ADMIN 우회를 한 번에 판정할 때(WP-1129). */

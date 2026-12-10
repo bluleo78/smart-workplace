@@ -12,7 +12,7 @@ import { afterEach, expect, test, vi } from 'vitest'
 import { SettingsSidebar } from '@/components/layout/SettingsSidebar'
 import { renderScreen } from '@/test/renderScreen'
 
-import { createMember } from '../../../e2e/factories/auth.factory'
+import { createUserListItem } from '../../../e2e/factories/auth.factory'
 import { createPageResponse } from '../../../e2e/fixtures/api-mock'
 import UserListPage from './UserListPage'
 
@@ -28,6 +28,17 @@ vi.mock('@/components/users/UserAvatar', async (importOriginal) => {
     },
   }
 })
+
+/** 역할 필터 옵션(GET /roles, WP-2633) — 목록 화면이 늘 부르므로 모든 화면 테스트에 깐다. AGENT 는 옵션에서 빠져야 한다. */
+const ROLES = [
+  { id: 1, name: 'ADMIN', description: null, isSystem: true, grantsAdmin: true },
+  { id: 2, name: 'USER', description: null, isSystem: true, grantsAdmin: false },
+  { id: 3, name: 'PROJECT_MANAGER', description: null, isSystem: false, grantsAdmin: false },
+  { id: 4, name: 'AGENT', description: null, isSystem: true, grantsAdmin: false },
+]
+const rolesHandler = http.get('/api/v1/roles', () => HttpResponse.json(ROLES))
+const renderUserList: typeof renderScreen = (ui, options) =>
+  renderScreen(ui, { ...options, handlers: [...(options?.handlers ?? []), rolesHandler] })
 
 const sso = (enabled: boolean) => ({ available: true, enabled, adminConsentUrl: null, passwordlessMemberCount: 0 })
 
@@ -51,7 +62,7 @@ afterEach(() => {
 function memberApi(opts: { ssoEnabled?: boolean; postResponse?: () => Response; delayMs?: number } = {}) {
   const posts: unknown[] = []
   const handlers = [
-    http.get('/api/v1/members', () => HttpResponse.json(createPageResponse([]))),
+    http.get('/api/v1/users', () => HttpResponse.json(createPageResponse([]))),
     http.get('/api/v1/admin/sso', () => HttpResponse.json(sso(opts.ssoEnabled ?? false))),
     http.post('/api/v1/users', async ({ request }) => {
       posts.push(await request.json())
@@ -65,7 +76,7 @@ function memberApi(opts: { ssoEnabled?: boolean; postResponse?: () => Response; 
 /** 목록을 띄우고 「구성원 추가」 대화상자를 연다. */
 async function openAddDialog(opts: Parameters<typeof memberApi>[0] = {}) {
   const api = memberApi(opts)
-  const view = renderScreen(<UserListPage />, { path: '/settings/users', handlers: api.handlers })
+  const view = renderUserList(<UserListPage />, { path: '/settings/users', handlers: api.handlers })
   await view.user.click(await screen.findByRole('button', { name: '구성원 추가' }))
   await screen.findByTestId('add-member-submit')
   return { ...view, posts: api.posts }
@@ -73,11 +84,11 @@ async function openAddDialog(opts: Parameters<typeof memberApi>[0] = {}) {
 
 /** 사용자 둘(같은값·다른값)을 주는 목록 핸들러 */
 const twoMembers = () => [
-  http.get('/api/v1/members', () =>
+  http.get('/api/v1/users', () =>
     HttpResponse.json(
       createPageResponse([
-        createMember({ userId: 1, name: '같은값', username: 'same@example.com', email: 'same@example.com' }),
-        createMember({ userId: 2, name: '다른값', username: 'diff', email: 'diff@example.com' }),
+        createUserListItem({ id: 1, name: '같은값', username: 'same@example.com', email: 'same@example.com' }),
+        createUserListItem({ id: 2, name: '다른값', username: 'diff', email: 'diff@example.com' }),
       ]),
     ),
   ),
@@ -228,7 +239,7 @@ test('SSO 가 꺼져 있으면 로그인 방식 선택이 없고 비밀번호 �
 })
 
 test('아이디는 이름 아래 보조 줄에 보이고, 이메일은 아이디와 다를 때만 덧붙는다 (WP-182)', async () => {
-  renderScreen(<UserListPage />, { path: '/settings/users', handlers: twoMembers() })
+  renderUserList(<UserListPage />, { path: '/settings/users', handlers: twoMembers() })
   const same = (await screen.findByRole('link', { name: '같은값' })).closest('tr')!
   // 아이디·이메일 별도 열은 없다.
   expect(screen.queryByRole('columnheader', { name: '아이디' })).not.toBeInTheDocument()
@@ -241,7 +252,7 @@ test('아이디는 이름 아래 보조 줄에 보이고, 이메일은 아이디
 // 다이얼로그 열림 상태를 페이지가 들면 「구성원 추가」 클릭이 행 전체(행마다 UserAvatar)를 다시 그려 행 수에 비례해 느려진다(WP-2622).
 // 상태를 작은 컴포넌트가 들어 목록 행은 그대로 둔다.
 test('userList_openAddMemberDialog_doesNotRerenderRows — 구성원 추가를 눌러 다이얼로그를 열어도 목록 행을 다시 그리지 않는다 (WP-2622)', async () => {
-  const { user } = renderScreen(<UserListPage />, {
+  const { user } = renderUserList(<UserListPage />, {
     path: '/settings/users',
     handlers: [...twoMembers(), http.get('/api/v1/admin/sso', () => HttpResponse.json(sso(false)))],
   })
@@ -258,7 +269,7 @@ test('userList_openAddMemberDialog_doesNotRerenderRows — 구성원 추가를 �
 
 test('구성원 이름이 상세 링크이고 행에는 tabindex·aria-label 이 없다 (WP-2529)', async () => {
   // 키보드·스크린 리더 진입점은 이름 링크 — 행은 포커스 대상이 아니다(RoleListPage 와 같은 방식)
-  renderScreen(<UserListPage />, { path: '/settings/users', handlers: twoMembers() })
+  renderUserList(<UserListPage />, { path: '/settings/users', handlers: twoMembers() })
   const link = await screen.findByRole('link', { name: '같은값' })
   expect(link).toHaveAttribute('href', '/settings/users/1')
   const row = link.closest('tr')!
@@ -268,7 +279,7 @@ test('구성원 이름이 상세 링크이고 행에는 tabindex·aria-label 이
 })
 
 test('이름 링크 클릭은 상세로 한 번만 이동한다 (WP-2529)', async () => {
-  const { user, location } = renderScreen(<UserListPage />, { path: '/settings/users', handlers: twoMembers() })
+  const { user, location } = renderUserList(<UserListPage />, { path: '/settings/users', handlers: twoMembers() })
   const link = await screen.findByRole('link', { name: '같은값' })
   const before = window.history.length
   await user.click(link)
@@ -279,7 +290,7 @@ test('이름 링크 클릭은 상세로 한 번만 이동한다 (WP-2529)', asyn
 
 test('구성원 이름 링크를 ctrl 클릭하면 행 클릭으로 이동하지 않는다 (WP-2529)', async () => {
   // ctrl 클릭은 브라우저가 새 탭으로 여는 동작 — 행 onClick 이 끼어들어 현재 탭이 이동하면 안 된다
-  const { user, location } = renderScreen(<UserListPage />, { path: '/settings/users', handlers: twoMembers() })
+  const { user, location } = renderUserList(<UserListPage />, { path: '/settings/users', handlers: twoMembers() })
   const link = await screen.findByRole('link', { name: '같은값' })
   await user.keyboard('{Control>}')
   await user.click(link)
@@ -288,7 +299,7 @@ test('구성원 이름 링크를 ctrl 클릭하면 행 클릭으로 이동하지
 })
 
 test('상태 칸을 눌러도 행 클릭으로 상세로 이동한다 (WP-2529)', async () => {
-  const { user, location } = renderScreen(<UserListPage />, { path: '/settings/users', handlers: twoMembers() })
+  const { user, location } = renderUserList(<UserListPage />, { path: '/settings/users', handlers: twoMembers() })
   const row = (await screen.findByRole('link', { name: '다른값' })).closest('tr')!
   await user.click(within(row).getByText('활성'))
   await waitFor(() => expect(location()).toBe('/settings/users/2'))
@@ -327,15 +338,15 @@ test('다음 페이지가 실패하면 받은 행은 남고 「다시 시도」�
 
   const members = (from: number, count: number) =>
     Array.from({ length: count }, (_, i) =>
-      createMember({ userId: from + i, name: `구성원 ${from + i}`, username: `user${from + i}@example.com`, email: `user${from + i}@example.com` }),
+      createUserListItem({ id: from + i, name: `구성원 ${from + i}`, username: `user${from + i}@example.com`, email: `user${from + i}@example.com` }),
     )
   const pages = [members(1, 50), members(1001, 2)]
   let allowSecond = false
   let secondRequests = 0
-  const { user } = renderScreen(<UserListPage />, {
+  const { user } = renderUserList(<UserListPage />, {
     path: '/settings/users',
     handlers: [
-      http.get('/api/v1/members', ({ request }) => {
+      http.get('/api/v1/users', ({ request }) => {
         const n = Number(new URL(request.url).searchParams.get('page') ?? 0)
         if (n === 1) {
           secondRequests += 1
@@ -385,12 +396,12 @@ test('설정 사이드바 워크스페이스 관리 그룹은 구성원 → 에�
 
 test('구성원 목록은 사람만(kind=HUMAN) 요청하고, 모두 사람이라 「구분」 열이 없다 (WP-1075)', async () => {
   const kinds: (string | null)[] = []
-  renderScreen(<UserListPage />, {
+  renderUserList(<UserListPage />, {
     path: '/settings/users',
     handlers: [
-      http.get('/api/v1/members', ({ request }) => {
+      http.get('/api/v1/users', ({ request }) => {
         kinds.push(new URL(request.url).searchParams.get('kind'))
-        return HttpResponse.json(createPageResponse([createMember({ userId: 1, name: '사람1', username: 'p1' })]))
+        return HttpResponse.json(createPageResponse([createUserListItem({ id: 1, name: '사람1', username: 'p1' })]))
       }),
     ],
   })
@@ -402,14 +413,14 @@ test('구성원 목록은 사람만(kind=HUMAN) 요청하고, 모두 사람이�
 
 // WP-2613: 검색 결과 인원을 스크린리더에 공지한다(ResultStatus, WP-1943 관례).
 function renderUsersWithTotal(total: () => number, status = 200, hits = { n: 0 }) {
-  return renderScreen(<UserListPage />, {
+  return renderUserList(<UserListPage />, {
     path: '/settings/users',
     handlers: [
-      http.get('/api/v1/members', () => {
+      http.get('/api/v1/users', () => {
         hits.n += 1
         return status === 200
           ? HttpResponse.json(
-              createPageResponse(total() === 0 ? [] : [createMember({ userId: 1, name: '사람1', username: 'p1' })], {
+              createPageResponse(total() === 0 ? [] : [createUserListItem({ id: 1, name: '사람1', username: 'p1' })], {
                 totalElements: total(),
               }),
             )
@@ -473,4 +484,112 @@ test('구성원 목록 — 캐시된 검색어로 돌아오면 옛 건수가 아
   } finally {
     vi.useRealTimers()
   }
+})
+
+// WP-2633: 역할 열·역할 필터 — 관리자 전용 /users 를 읽어 행마다 역할 배지를 보이고, 역할로 거른다.
+/** 요청 쿼리를 모으는 /users 목록 핸들러 — 역할 필터가 걸리면 그 역할의 사람만 준다. */
+function rolesUsersApi(rows: ReturnType<typeof createUserListItem>[]) {
+  const queries: URLSearchParams[] = []
+  const handler = http.get('/api/v1/users', ({ request }) => {
+    const q = new URL(request.url).searchParams
+    queries.push(q)
+    const roleId = q.get('roleId')
+    const hit = rows.filter((r) => (roleId ? r.roles.some((x) => String(x.id) === roleId) : true))
+    return HttpResponse.json(createPageResponse(hit, { totalElements: hit.length }))
+  })
+  return { queries, handler }
+}
+
+const ROLE_ROWS = [
+  createUserListItem({ id: 1, name: '박서연', username: 'seoyeon', roles: ROLES.slice(0, 3).map(({ id, name }) => ({ id, name })).concat({ id: 5, name: 'AUDITOR' }) }),
+  createUserListItem({ id: 2, name: '김하나', username: 'hana', roles: [{ id: 2, name: 'USER' }] }),
+  createUserListItem({ id: 3, name: '이없음', username: 'none', roles: [] }),
+]
+
+test('역할 열 — 역할 이름 배지를 2개까지 보이고 넘치면 +N(나머지 이름은 aria-label), 역할이 없으면 「없음」 (WP-2633)', async () => {
+  const api = rolesUsersApi(ROLE_ROWS)
+  renderUserList(<UserListPage />, { path: '/settings/users', handlers: [api.handler] })
+  await screen.findByRole('link', { name: '박서연' })
+  expect(screen.getByRole('columnheader', { name: '역할' })).toBeInTheDocument()
+
+  // 행마다 데스크톱 열과 모바일 줄 두 곳에 같은 배지가 있다(CSS 로 한쪽만 보인다) — 첫 행의 열 쪽을 본다.
+  const rows = screen.getAllByRole('row').slice(1)
+  const first = within(rows[0]).getAllByTestId('user-list-roles')[0]
+  expect(within(first).getByText('ADMIN')).toBeInTheDocument()
+  expect(within(first).getByText('USER')).toBeInTheDocument()
+  expect(within(first).queryByText('PROJECT_MANAGER')).not.toBeInTheDocument()
+  expect(within(first).getByLabelText('역할 2개 더: PROJECT_MANAGER, AUDITOR')).toHaveTextContent('+2')
+
+  expect(within(within(rows[1]).getAllByTestId('user-list-roles')[0]).queryByText(/^\+/)).not.toBeInTheDocument()
+  expect(within(rows[2]).getAllByText('없음').length).toBeGreaterThan(0)
+  // 모바일(md 미만)은 이름 아래 줄에도 같은 배지가 있다 — 이름 칸 안에 배지 줄이 한 번 더 있다
+  expect(within(rows[0]).getAllByTestId('user-list-roles')).toHaveLength(2)
+})
+
+test('+N 배지를 눌러도 행 클릭(상세 이동)으로 번지지 않는다 — 터치에서 툴팁을 보려는 동작 (WP-2633)', async () => {
+  const api = rolesUsersApi(ROLE_ROWS)
+  const { user, location } = renderUserList(<UserListPage />, { path: '/settings/users', handlers: [api.handler] })
+  await screen.findByRole('link', { name: '박서연' })
+  const rows = screen.getAllByRole('row').slice(1)
+  const more = within(within(rows[0]).getAllByTestId('user-list-roles')[0]).getByLabelText('역할 2개 더: PROJECT_MANAGER, AUDITOR')
+  await user.click(more)
+  expect(location()).toBe('/settings/users')
+})
+
+test('역할 필터 — 옵션에서 AGENT 가 빠지고, 고르면 roleId 로 요청해 총 인원·칩이 따라가며, 칩 × 로 전체로 돌아온다 (WP-2633)', async () => {
+  const api = rolesUsersApi(ROLE_ROWS)
+  const { user } = renderUserList(<UserListPage />, { path: '/settings/users', handlers: [api.handler] })
+  await screen.findByRole('link', { name: '박서연' })
+  expect(screen.getByTestId('user-list-total')).toHaveTextContent('총 3명')
+
+  await user.click(screen.getByTestId('add-filter-trigger'))
+  await user.click(await screen.findByTestId('add-filter-facet-role'))
+  expect(await screen.findByTestId('facet-value-role-3')).toBeInTheDocument()
+  expect(screen.queryByTestId('facet-value-role-4')).not.toBeInTheDocument() // AGENT
+  await user.click(screen.getByTestId('facet-value-role-2')) // USER
+  await user.keyboard('{Escape}')
+
+  await waitFor(() => expect(api.queries.at(-1)?.get('roleId')).toBe('2'))
+  await waitFor(() => expect(screen.getByTestId('user-list-total')).toHaveTextContent('총 2명'))
+  expect(screen.queryByRole('link', { name: '이없음' })).not.toBeInTheDocument()
+  expect(screen.getByTestId('filter-chip-role')).toHaveTextContent('USER')
+  await waitFor(() => expect(screen.getByTestId('user-list-result-status')).toHaveTextContent('총 2명'))
+
+  await user.click(screen.getByTestId('filter-chip-role-remove'))
+  await waitFor(() => expect(screen.getByTestId('user-list-total')).toHaveTextContent('총 3명'))
+  // 걸기 전 전체 목록은 캐시에 있어 새 요청 없이 돌아온다 — 요청이 아니라 화면 상태로 판정한다.
+  expect(screen.queryByTestId('filter-chip-role')).not.toBeInTheDocument()
+  expect(screen.getByRole('link', { name: '이없음' })).toBeInTheDocument()
+})
+
+test('역할 필터와 검색어를 함께 걸면 둘 다 요청에 실린다 (WP-2633)', async () => {
+  const api = rolesUsersApi(ROLE_ROWS)
+  const { user } = renderUserList(<UserListPage />, { path: '/settings/users', handlers: [api.handler] })
+  await screen.findByRole('link', { name: '박서연' })
+  await user.click(screen.getByTestId('add-filter-trigger'))
+  await user.click(await screen.findByTestId('add-filter-facet-role'))
+  await user.click(await screen.findByTestId('facet-value-role-3')) // PROJECT_MANAGER — 박서연만
+  await user.keyboard('{Escape}')
+  await user.click(screen.getByPlaceholderText('이름 또는 아이디로 검색...'))
+  await user.paste('hana')
+  await waitFor(() => {
+    const q = api.queries.at(-1)
+    expect(q?.get('roleId')).toBe('3')
+    expect(q?.get('search')).toBe('hana')
+  })
+})
+
+test('역할 필터로 결과가 없으면 빈 상태의 「필터 지우기」로 전체로 돌아온다 (WP-2633)', async () => {
+  const api = rolesUsersApi(ROLE_ROWS.slice(1))
+  const { user } = renderUserList(<UserListPage />, { path: '/settings/users', handlers: [api.handler] })
+  await screen.findByRole('link', { name: '김하나' })
+  await user.click(screen.getByTestId('add-filter-trigger'))
+  await user.click(await screen.findByTestId('add-filter-facet-role'))
+  await user.click(await screen.findByTestId('facet-value-role-3')) // 이 목록엔 PROJECT_MANAGER 가 없다
+  await user.keyboard('{Escape}')
+
+  await screen.findByText('조건에 맞는 구성원이 없습니다.')
+  await user.click(screen.getByRole('button', { name: '필터 지우기' }))
+  expect(await screen.findByRole('link', { name: '김하나' })).toBeInTheDocument()
+  expect(screen.queryByTestId('filter-chip-role')).not.toBeInTheDocument()
 })
