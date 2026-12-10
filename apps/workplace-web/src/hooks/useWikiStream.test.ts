@@ -52,6 +52,16 @@ describe('handleWikiEvent', () => {
     expect(qc.getQueryState(wikiKeys.page(10))?.isInvalidated).toBe(false)
   })
 
+  // 이동하면 「최근」·「즐겨찾기」 행의 상위 경로가 바뀐다(WP-2685) — 남이 옮겨도 열어 둔 목록이 옛 경로를 그대로 보이지 않게 두 목록을 다시 받는다.
+  it('이동 이벤트는 최근·즐겨찾기 목록을 무효화하고, 수정 이벤트는 건드리지 않는다', () => {
+    const moved = invalidatedKeys('wiki.page.moved', { spaceId: 1, pageId: 7 })
+    expect(moved).toContainEqual(wikiKeys.recent())
+    expect(moved).toContainEqual(wikiKeys.starred())
+    const updated = invalidatedKeys('wiki.page.updated', { spaceId: 1, pageId: 7 })
+    expect(updated).not.toContainEqual(wikiKeys.recent())
+    expect(updated).not.toContainEqual(wikiKeys.starred())
+  })
+
   // 「HTML 문서」 편집 잠금(WP-1308) — 다른 사람 화면의 띠·단추가 바로 바뀌게, 실려 온 잠금으로 그 페이지 잠금 캐시만 바꾼다(다시 받지 않는다).
   it('잠금 이벤트는 다시 받지 않고 실려 온 잠금을 그 페이지 잠금 캐시에 넣는다(본 적 없는 페이지는 건드리지 않는다)', () => {
     expect(invalidatedKeys('wiki.page.lock', { spaceId: 1, pageId: 7, locked: false })).toEqual([])
