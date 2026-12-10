@@ -8,11 +8,7 @@ FROM mcr.microsoft.com/playwright:v1.60.0-noble
 
 # Claude Code — Code Mode(실험, WP-1960)가 2.1.319 부터 있어 그 이상이어야 한다. 엔트리포인트가 설정으로 켠다(bin/lib.sh write_settings).
 ARG CLAUDE_CODE_VERSION=2.1.330
-ARG JDTLS_VERSION=1.62.0
-ARG JDTLS_BUILD=202610131109
-ARG JDTLS_SHA256=f587dafd8410633c2c2bf005e853a2bbb03cddee88933d49bfe6d9cb1cf09342
-ARG TYPESCRIPT_LANGUAGE_SERVER_VERSION=6.0.2
-ARG TYPESCRIPT_VERSION=5.9.3
+# 언어 서버(jdtls·typescript-language-server)는 넣지 않는다(WP-2648) — 세션 수명 동안 워크트리를 쌓아 2~4G 씩 남아 Pod 가 OOMKilled 됐다. 타입 검사는 저장소 명령(typecheck)이 한다.
 # 베이스 node 24 에 딸린 npm 11.12 가 품은 tar·brace-expansion 등이 CVE 로 잡혀(WP-1574) 같은 11 줄 최신으로 올린다.
 ARG NPM_VERSION=11.21.2
 # npm 이 번들로 품은 tar 는 npm 판을 올려도 7.5.22 그대로다(WP-2448). 같은 7.5 줄 수정판으로 그 자리만 바꾼다 — 4개 이미지가 같은 값을 쓰는지 claude-code 테스트가 본다.
@@ -67,15 +63,6 @@ RUN set -eux; \
     rm -rf /var/lib/apt/lists/*; \
     lsof -v 2>&1 | grep -q revision; ss -V; ip -V; nc -h 2>&1 | grep -q OpenBSD
 
-# jdtls(jdtls-lsp 플러그인이 PATH 에서 찾는다) — apt 에 없어 Eclipse 공식 milestone 을 해시로 확인해 받는다.
-RUN set -eux; \
-    mkdir -p /opt/jdtls; \
-    curl -fsSL -o /tmp/jdtls.tar.gz "https://download.eclipse.org/jdtls/milestones/${JDTLS_VERSION}/jdt-language-server-${JDTLS_VERSION}-${JDTLS_BUILD}.tar.gz"; \
-    echo "${JDTLS_SHA256}  /tmp/jdtls.tar.gz" | sha256sum -c -; \
-    tar -xzf /tmp/jdtls.tar.gz -C /opt/jdtls; \
-    rm /tmp/jdtls.tar.gz; \
-    ln -s /opt/jdtls/bin/jdtls /usr/local/bin/jdtls
-
 # glab — 공식 릴리스 패키지(gitlab.com/gitlab-org/cli). 아키텍처마다 checksums.txt 의 해시로 확인한다.
 RUN set -eux; \
     arch=$(dpkg --print-architecture); \
@@ -107,7 +94,7 @@ RUN set -eux; \
     rm -rf /tmp/helm.tar.gz "/tmp/linux-${arch}"; \
     helm version
 
-# Claude Code(고정 버전, 자동 업데이트 끔)·TS 언어 서버·pnpm(corepack — 저장소의 packageManager 버전을 쓴다).
+# Claude Code(고정 버전, 자동 업데이트 끔)·pnpm(corepack — 저장소의 packageManager 버전을 쓴다).
 # npm 전역 설치가 가장 단순하고 버전 고정이 확실하다(네이티브 설치는 홈에 깔려 휘발 홈과 맞지 않는다).
 RUN set -eux; \
     npm install -g --no-fund --no-audit "npm@${NPM_VERSION}"; \
@@ -119,9 +106,7 @@ RUN set -eux; \
     test "$(node -p "require(process.argv[1]).version" "$npm_tar/package.json")" = "${NPM_TAR_VERSION}"; \
     npm --version; \
     npm install -g --no-fund --no-audit \
-      "@anthropic-ai/claude-code@${CLAUDE_CODE_VERSION}" \
-      "typescript-language-server@${TYPESCRIPT_LANGUAGE_SERVER_VERSION}" \
-      "typescript@${TYPESCRIPT_VERSION}"; \
+      "@anthropic-ai/claude-code@${CLAUDE_CODE_VERSION}"; \
     npm cache clean --force; \
     corepack enable
 
@@ -161,7 +146,7 @@ COPY bin/ /opt/genia/bin/
 COPY plugins.lock /opt/genia/plugins.lock
 RUN chmod 755 /opt/genia/bin/entrypoint /opt/genia/bin/agent-screen /opt/genia/bin/shim/pnpm /opt/genia/bin/shim/pnpx
 
-# 플러그인 8개를 빌드 때 홈에 굳힌다 — 버전이 plugins.lock 과 다르면 빌드를 실패시킨다(마켓플레이스가 버전 지정을 받지 않는다).
+# 플러그인 6개를 빌드 때 홈에 굳힌다 — 버전이 plugins.lock 과 다르면 빌드를 실패시킨다(마켓플레이스가 버전 지정을 받지 않는다).
 USER 1001
 # glab 의 사용 통계·업데이트 확인은 끈다 — 둘 다 gitlab.com 으로 나가고, 통계는 토큰 헤더까지 붙여 보낸다(1.123.0 에서 확인).
 ENV HOME=/home/agent \
