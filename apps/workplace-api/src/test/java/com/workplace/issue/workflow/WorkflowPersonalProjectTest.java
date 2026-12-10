@@ -251,6 +251,54 @@ class WorkflowPersonalProjectTest extends IntegrationTestBase {
     assertThat(ids).contains(team).doesNotContain(personal);
   }
 
+  // ───────────────────── 실행 버전 옮기기(WP-2638 리뷰 후속) ─────────────────────
+
+  @Test
+  @DisplayName("개인 프로젝트 정의의 실행 일괄 옮기기는 dryRun 이어도 400 WORKFLOW_PERSONAL_PROJECT")
+  void migrateRuns_personal_rejected() {
+    long wf = seedPublished(newProject("PERSONAL"), 0);
+    String p = API + "/workflows/" + wf + "/runs/migrate";
+
+    assertRejected(post(p).content("{\"dryRun\":false}"));
+    assertRejected(post(p).content("{\"dryRun\":true}"));
+  }
+
+  @Test
+  @DisplayName("개인 프로젝트 이슈의 한 건 옮기기는 dryRun 이어도 400 WORKFLOW_PERSONAL_PROJECT")
+  void migrateIssue_personal_rejected() {
+    long pid = newProject("PERSONAL");
+    long issue = createIssue(pid);
+    String p = API + "/issues/" + issue + "/workflow/migrate";
+
+    assertRejected(post(p).content("{\"dryRun\":false,\"expectedRevision\":1}"));
+    assertRejected(post(p).content("{\"dryRun\":true,\"expectedRevision\":1}"));
+  }
+
+  @Test
+  @DisplayName("구성원이 아닌 사람은 개인 프로젝트여도 옮기기에서 400 이 아니라 기존 403·404 를 받는다")
+  void migrate_personal_nonMember_notBadRequest() {
+    long pid = newProject("PERSONAL");
+    long wf = seedPublished(pid, 0);
+    long issue = createIssue(pid);
+    long stranger = withMembership(TestFixtures.createHuman(dsl));
+    TestFixtures.grantRole(dsl, stranger, "USER");
+
+    int runs =
+        send(
+                post(API + "/workflows/" + wf + "/runs/migrate").content("{\"dryRun\":true}"),
+                stranger)
+            .status();
+    int one =
+        send(
+                post(API + "/issues/" + issue + "/workflow/migrate")
+                    .content("{\"dryRun\":true,\"expectedRevision\":1}"),
+                stranger)
+            .status();
+
+    assertThat(runs).isIn(403, 404);
+    assertThat(one).isIn(403, 404);
+  }
+
   // ───────────────────────── 헬퍼 ─────────────────────────
 
   /** 심은 정의를 저장소로 직접 게시·켠다(정의 쓰기 API 는 개인 프로젝트에서 막혀 있다) — 수동·담당 지정·이슈 생성 트리거. 정의 id. */

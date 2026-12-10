@@ -114,9 +114,8 @@ public class WorkflowMigrationService {
   public WorkflowMigrateResponse migrate(long issueId, MigrateRequest req, long actorId) {
     IssueRow seen = issueRepository.findById(issueId).orElseThrow(IssueNotFoundException::new);
     ProjectRow project = runService.writableProject(seen, actorId);
-    if (!runService.isManager(project, actorId)) {
-      throw WorkflowException.notManager();
-    }
+    // 관리자 403 뒤 개인 프로젝트 400(WP-2638) — dryRun 도 막는다.
+    runService.assertManagerOfTeamProject(project, actorId);
     IssueRow issue =
         issueRepository
             .findActiveByIdForNoKeyUpdate(seen.id())

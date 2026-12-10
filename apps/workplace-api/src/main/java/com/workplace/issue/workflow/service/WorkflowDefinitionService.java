@@ -543,8 +543,10 @@ public class WorkflowDefinitionService {
   public WorkflowDetail update(long workflowId, UpdateWorkflowRequest req, long actorId) {
     // WP-2638: 개인 프로젝트는 「끄기만 하는」 PATCH 만 통과시킨다 — 진행 중 실행 때문에 삭제가 409 인 남은 켜진 정의를 끌 수 있어야 한다.
     // 켜기·이름 바꾸기는 쓰기 전에 400 으로 거절한다.
-    WorkflowRow locked = lockForDelete(workflowId, actorId);
-    if (projectById(locked.projectId()).isPersonal() && !isDisableOnly(req, locked)) {
+    LockedRow lockedRow = lockForDelete(workflowId, actorId);
+    WorkflowRow locked = lockedRow.workflow();
+    // 프로젝트는 접근 확인에서 이미 읽은 것을 쓴다 — 두 번 조회하지 않는다(WP-2638).
+    if (lockedRow.project().isPersonal() && !isDisableOnly(req, locked)) {
       throw WorkflowException.personalProject();
     }
     // 거절할 것은 어떤 칸이든 쓰기 전에 거절한다 — 켜기가 409 면 이름도 그대로다.
@@ -577,7 +579,7 @@ public class WorkflowDefinitionService {
    * 지운 행을 못 찾아 404, 시작이 먼저면 삭제는 그 실행을 세어 409 다. 그래서 삭제된 정의로 새 실행이 생기지 않는다.
    */
   public void delete(long workflowId, long actorId) {
-    WorkflowRow locked = lockForDelete(workflowId, actorId);
+    WorkflowRow locked = lockForDelete(workflowId, actorId).workflow();
     // 휴지통 이슈의 활성 실행도 센다(WP-2180 리뷰 후속) — 이슈를 되살리면 그 실행이 다시 돌므로 정의를 지우면 안 된다.
     if (runRepository.existsActiveRunForWorkflow(locked.id())) {
       // 휴지통 이슈의 실행뿐이면 실행 목록에 보이지 않으므로 다른 코드·안내로 알린다(화면의 「실행 보기」로는 풀 수 없다).
@@ -659,7 +661,7 @@ public class WorkflowDefinitionService {
    * 개인 프로젝트면 거절한다(WP-2638) — 개인 프로젝트는 워크플로우를 지원하지 않는다. 읽기·삭제는 이 검사를 거치지 않는다(이미 있는 정의를 보고 치울 수는 있어야
    * 한다). 권한 확인(404·403) 뒤에 불러 권한 없는 사람에게는 기존 응답이 먼저 나가고 개인 여부가 새지 않는다.
    */
-  private static void assertTeamProject(ProjectRow project) {
+  static void assertTeamProject(ProjectRow project) {
     if (project.isPersonal()) {
       throw WorkflowException.personalProject();
     }
@@ -682,11 +684,17 @@ public class WorkflowDefinitionService {
         && (req.name() == null || req.name().equals(locked.name()));
   }
 
-  /** 삭제용 — 쓰기와 같되 개인 프로젝트도 통과한다(이미 있는 정의는 치울 수 있어야 한다, WP-2638). */
-  private WorkflowRow lockForDelete(long workflowId, long actorId) {
+  /** 잠근 정의 행과, 접근 확인에서 이미 읽은 그 프로젝트(WP-2638) — PATCH 가 프로젝트를 다시 조회하지 않게 묶어 돌려준다. */
+  private record LockedRow(WorkflowRow workflow, ProjectRow project) {}
+
+  /**
+   * 삭제용 — 쓰기와 같되 개인 프로젝트도 통과한다(이미 있는 정의는 치울 수 있어야 한다, WP-2638). 접근 확인에서 읽은 프로젝트를 잠근 행과 함께 돌려준다. 잠금
+   * 순서(읽기 404 → OWNER 403 → 잠금)는 그대로다.
+   */
+  private LockedRow lockForDelete(long workflowId, long actorId) {
     Readable seen = readable(workflowId, actorId);
     accessGuard.assertWithRole(seen.project().key(), actorId, OWNER);
-    return lock(seen);
+    return new LockedRow(lock(seen), seen.project());
   }
 
   /** 읽어 둔 정의 행을 잠가 다시 읽는다. */
