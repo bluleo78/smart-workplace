@@ -868,6 +868,34 @@ describe('buildSharedIssueTools', () => {
     expect(rm.ignored).toBeUndefined();
   });
 
+  it('WP-2662: 「Bug」 추가 + 옛 「bug\u200b」 삭제는 서로 다른 라벨이라 막지 않는다', async () => {
+    const c = mockClient();
+    vi.mocked(c.getProjectLabels).mockResolvedValue([{ id: 1, name: 'Bug' }, { id: 2, name: 'bug\u200b' }]);
+    const t = buildSharedIssueTools(c).find((x) => x.name === 'update_issue')!;
+    await t.handler({ issueKey: 'WP-12', addLabels: ['Bug'], removeLabels: ['bug\u200b'] });
+    expect(c.patchIssueLabels).toHaveBeenCalledWith('WP-12', { add: [1], remove: [2] });
+    // 같은 라벨로 풀리면 막는다.
+    await expect(t.handler({ issueKey: 'WP-12', addLabels: ['bug'], removeLabels: ['BUG'] })).rejects.toThrow('함께 줄 수 없습니다');
+    // 새로 만들 이름끼리 같아도 막는다.
+    await expect(t.handler({ issueKey: 'WP-12', addLabels: ['new'], removeLabels: ['NEW\u200b'] })).rejects.toThrow('함께 줄 수 없습니다');
+  });
+
+  it('WP-2662: removeLabels 의 보이지 않는 문자만 든 이름은 ignored 로 보고하고 함께 준 다른 변경은 저장한다', async () => {
+    const c = mockClient();
+    vi.mocked(c.getProjectLabels).mockResolvedValue([{ id: 200, name: 'bug' }]);
+    const t = buildSharedIssueTools(c).find((x) => x.name === 'update_issue')!;
+    const out = JSON.parse(resultText(await t.handler({ issueKey: 'WP-12', removeLabels: ['\u200b', 'bug'] })));
+    expect(c.patchIssueLabels).toHaveBeenCalledWith('WP-12', { add: [], remove: [200] });
+    expect(out.ok).toBe(true);
+    expect(out.ignored).toEqual(['\u200b']);
+  });
+
+  it('WP-2662: 담당자 겹침은 username 키(앞뒤 공백·대소문자 무시)로 본다', async () => {
+    const c = mockClient();
+    const t = buildSharedIssueTools(c).find((x) => x.name === 'update_issue')!;
+    await expect(t.handler({ issueKey: 'WP-12', addAssignees: ['Alice '], removeAssignees: ['alice'] })).rejects.toThrow('같은 담당자을(를) 추가와 삭제에 함께 줄 수 없습니다');
+  });
+
   it('WP-2662: 다듬으면 빈 이름끼리는 겹침이 아니라 빈 이름으로 거절한다', async () => {
     const c = mockClient();
     vi.mocked(c.getProjectLabels).mockResolvedValue([{ id: 200, name: 'bug' }]);
@@ -915,7 +943,7 @@ describe('buildSharedIssueTools', () => {
     expect(out2.ignored).toBeUndefined();
   });
 
-  it('WP-2642 리뷰 후속: 같은 이름을 add 와 remove 에 함께 주면 이름을 풀기 전에 거절하고 아무것도 쓰지 않는다', async () => {
+  it('WP-2642 리뷰 후속: 같은 이름을 add 와 remove 에 함께 주면 쓰기 전에 거절하고 아무것도 쓰지 않는다', async () => {
     const c = mockClient();
     const t = buildSharedIssueTools(c).find((x) => x.name === 'update_issue')!;
     await expect(t.handler({ issueKey: 'WP-12', status: 'DONE', addLabels: ['버그'], removeLabels: [' 버그 '] })).rejects.toThrow('함께 줄 수 없습니다: 버그');
@@ -923,7 +951,8 @@ describe('buildSharedIssueTools', () => {
     expect(c.updateIssueContent).not.toHaveBeenCalled();
     expect(c.patchIssueLabels).not.toHaveBeenCalled();
     expect(c.patchIssueAssignees).not.toHaveBeenCalled();
-    expect(c.getProjectLabels).not.toHaveBeenCalled();
+    // WP-2662: 라벨 겹침은 풀린 라벨 id 로 보므로 프로젝트 라벨은 읽지만(쓰기 전), 담당자 겹침은 이름을 풀기 전에 거절한다.
+    expect(c.getProjectMembers).not.toHaveBeenCalled();
   });
 
   it('WP-2642: update_issue 는 교체 인자와 증분 인자를 함께 주면 아무것도 쓰지 않고 거절한다', async () => {

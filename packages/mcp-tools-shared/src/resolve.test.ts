@@ -176,15 +176,29 @@ describe('splitLabelNames', () => {
     expect(() => splitLabelNames(['x'.repeat(41)], existing)).toThrow('40자 이하');
   });
 
-  it('WP-2662: 다듬은 키가 겹치는 라벨은 정확한 이름을 먼저, 모호하면 고르지 않는다', () => {
+  it('WP-2662: 원래 이름이 저장 이름과 정확히 맞으면 그 행을 먼저 고른다', () => {
     const rows = [{ id: 1, name: 'Bug' }, { id: 2, name: 'bug\u200b' }];
     expect(splitLabelNames(['Bug'], rows)).toEqual({ ids: [1], created: [] });
-    expect(splitLabelNames(['bug\u200b'], rows)).toEqual({ ids: [1], created: [] });
-    // 정확한 이름이 없고 다듬은 키만 둘 이상에 겹치면 고르지 않는다.
-    expect(splitLabelNames(['x'], [{ id: 3, name: 'x\u200b' }, { id: 4, name: 'X\u2060' }])).toEqual({ ids: [], created: ['x'] });
-    // 하나뿐이면 다듬은 키로 찾는다.
+    // get_issue_detail 에서 그대로 옮긴 옛 이름은 다듬은 「Bug」 가 아니라 그 행이다.
+    expect(splitLabelNames(['bug\u200b'], rows)).toEqual({ ids: [2], created: [] });
+    // 둘을 함께 주면 서로 다른 두 라벨이다.
+    expect(splitLabelNames(['Bug', 'bug\u200b'], rows)).toEqual({ ids: [1, 2], created: [] });
+    // 다듬은 키로만 맞는 행이 하나뿐이면 그 행을 찾는다(MCP 만의 후퇴).
     expect(splitLabelNames(['y'], [{ id: 5, name: 'y\u200b' }])).toEqual({ ids: [5], created: [] });
   });
+
+  it('WP-2662: 다듬은 키가 여러 행에 겹치면 겹친 행을 밝혀 거절한다', () => {
+    const rows = [{ id: 3, name: 'x\u200b' }, { id: 4, name: 'X\u2060' }];
+    expect(() => splitLabelNames(['x'], rows)).toThrow("라벨 'x' 와 맞는 라벨이(가) 여럿입니다: x\\u200B, X\\u2060 — 정확한 이름으로 다시 주세요.");
+    // 뗄 이름(lenient)도 모호하면 거절한다 — 엉뚱한 라벨을 떼거나 붙어 있는 라벨을 무시하지 않게.
+    expect(() => splitLabelNames(['x'], rows, { lenient: true })).toThrow('여럿입니다');
+  });
+
+  it('WP-2662: lenient(뗄 이름)는 다듬어 빈 이름을 거절하지 않고 created 로 돌린다', () => {
+    expect(splitLabelNames(['\u200b', 'urgent'], existing, { lenient: true })).toEqual({ ids: [100], created: ['\u200b'] });
+    expect(splitLabelNames(['x'.repeat(41)], existing, { lenient: true })).toEqual({ ids: [], created: ['x'.repeat(41)] });
+  });
+
 
   it('WP-2662: 앞뒤 보이지 않는 문자·줄바꿈을 서버처럼 다듬어 있는 라벨을 찾는다', () => {
     const rows = [{ id: 1, name: 'bug' }, { id: 2, name: 'a b' }];
@@ -361,6 +375,13 @@ describe('resolveComponentNames (WP-933)', () => {
   it('WP-2662: 다듬은 키가 겹치는 구성요소는 정확한 이름을 먼저 맞춘다', () => {
     const rows = [{ id: 81, name: 'web', archived: false }, { id: 82, name: 'Web\u200b', archived: false }];
     expect(resolveComponentNames(['web'], rows).ids).toEqual([81]);
+    expect(resolveComponentNames(['Web\u200b'], rows).ids).toEqual([82]);
+    expect(() => resolveComponentNames(['api'], [{ id: 1, name: 'api\u200b', archived: false }, { id: 2, name: 'API\u2060', archived: false }])).toThrow('구성요소이(가) 여럿입니다');
+  });
+
+  it('WP-2662: 버전도 겹치면 「버전」 문구로 거절한다', () => {
+    const versions = [{ id: 1, name: '1.0\u200b', status: 'UNRELEASED' }, { id: 2, name: '1.0\u2060', status: 'UNRELEASED' }] as Parameters<typeof resolveVersionNames>[1];
+    expect(() => resolveVersionNames(['1.0'], versions)).toThrow("버전 '1.0' 와 맞는 버전이(가) 여럿입니다");
   });
 });
 
