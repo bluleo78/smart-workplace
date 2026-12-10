@@ -173,3 +173,57 @@ describe('ChatComposer 입력·전송 상태 (WP-2431, E2E 에서 이관)', () =
     expect(onTyping).toHaveBeenCalled()
   })
 })
+
+// WP-2597 — 전송 결과를 화면 낭독기에 알리는 공지 영역(role=status / role=alert)이 작성기에 연결돼 있는지 본다.
+describe('ChatComposer 전송 결과 공지 (WP-2597)', () => {
+  const input = () => screen.getByTestId('chat-composer-input')
+  const submit = () => screen.getByTestId('chat-composer-submit')
+  const statusRegion = () => screen.getByTestId('chat-composer-status-live')
+  const alertRegion = () => screen.getByTestId('chat-composer-alert-live')
+  function setup(props: Partial<ComponentProps<typeof ChatComposer>> = {}) {
+    renderWithProviders(<ChatComposer threadId={1} members={[]} onSubmit={vi.fn()} {...props} />)
+    return userEvent.setup()
+  }
+
+  it('전송에 성공하면 status 영역이 알리고 입력칸 초점은 유지된다', async () => {
+    const user = setup({ onSubmit: vi.fn(() => Promise.resolve()) })
+    await user.type(input(), 'hello')
+    await user.click(submit())
+    await waitFor(() => expect(statusRegion()).toHaveTextContent('메시지를 보냈습니다'))
+    expect(alertRegion()).toHaveTextContent('')
+    // 공지가 초점을 가져가면 안 된다 — 입력칸이 초점을 품고 있어야 한다.
+    expect(input().contains(document.activeElement)).toBe(true)
+  })
+
+  it('전송에 실패하면 alert 영역이 알리고 status 는 비어 있다', async () => {
+    const user = setup({ onSubmit: vi.fn(() => Promise.reject(new Error('fail'))) })
+    await user.type(input(), 'hello')
+    await user.click(submit())
+    await waitFor(() => expect(alertRegion()).toHaveTextContent('메시지를 보내지 못했습니다'))
+    expect(statusRegion()).toHaveTextContent('')
+  })
+
+  it('실패 뒤 다시 성공하면 alert 는 비고 status 가 알린다', async () => {
+    const onSubmit = vi.fn<(body: string) => Promise<void>>()
+      .mockRejectedValueOnce(new Error('fail'))
+      .mockResolvedValue(undefined)
+    const user = setup({ onSubmit })
+    await user.type(input(), 'hello')
+    await user.click(submit())
+    await waitFor(() => expect(alertRegion()).toHaveTextContent('메시지를 보내지 못했습니다'))
+    await waitFor(() => expect(submit()).toBeEnabled())
+    await user.click(submit())
+    await waitFor(() => expect(statusRegion()).toHaveTextContent('메시지를 보냈습니다'))
+    expect(alertRegion()).toHaveTextContent('')
+  })
+
+  it('공백만 넣고 Enter 하면 전송하지 않고 어느 영역도 알리지 않는다', async () => {
+    const onSubmit = vi.fn(() => Promise.resolve())
+    const user = setup({ onSubmit })
+    await user.type(input(), '   {Enter}')
+    await act(async () => {})
+    expect(onSubmit).not.toHaveBeenCalled()
+    expect(statusRegion()).toHaveTextContent('')
+    expect(alertRegion()).toHaveTextContent('')
+  })
+})
