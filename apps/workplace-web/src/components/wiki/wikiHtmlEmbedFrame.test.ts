@@ -310,6 +310,10 @@ function runHeightScript(opts: { innerHeight: number; docHeight: (vh: number) =>
       queue.forEach((fn) => fn())
       return queue.length
     },
+    /** 이미지 등 리소스가 로드됐다고 알린다(capture 단계 document load) — 뷰포트와 무관한 내용 변화의 증거. */
+    imageLoaded() {
+      docHandlers.load?.({})
+    },
     /** 문서 내용(docHeight)이 바뀌었다고 알린다 — 크기가 달라졌을 때만 ResizeObserver 가 운다. */
     contentChanged() {
       const h = env.docHeight(win.innerHeight)
@@ -335,9 +339,14 @@ function runHeightScript(opts: { innerHeight: number; docHeight: (vh: number) =>
       }
     },
   }
+  const docHandlers: Record<string, (e: unknown) => void> = {}
   const doc = {
     documentElement: { getBoundingClientRect: () => ({ height: env.docHeight(win.innerHeight) }) },
     body: { scrollHeight: 0 },
+    // 이미지 등 리소스 load 는 버블링하지 않아 스크립트가 capture 로 문서에서 듣는다 — 마지막 등록만 둔다.
+    addEventListener(type: string, fn: (e: unknown) => void) {
+      docHandlers[type] = fn
+    },
   }
   const body = HTML_EMBED_HEIGHT_SCRIPT.replace(/^<script[^>]*>/, '').replace(/<\/script>$/, '')
   new Function('document', 'window', 'parent', 'ResizeObserver', 'requestAnimationFrame', body)(
@@ -635,6 +644,44 @@ describe('높이 보고 스크립트 되먹임 판정', () => {
       }
       env.settle()
       expect(env.reports).toEqual([40, 140, 300, 700, 1500])
+    })
+
+    it('(h) 같은 높이 이미지 네 장이 매번 리사이즈와 겹쳐 로드되어 같은 비가 이어져도(40 → 140 → 240 → 340 → 440) 440 까지 보고한다', () => {
+      // 높이가 같은 이미지는 성장 폭(100)과 뷰포트 변화 폭(100)의 비가 매번 1 로 같아 비례 판정이 건너뛴다 — 시험 기회를 한 번 쓴 뒤에도
+      // 이미지 load 가 있었던 측정이면 시험 기회를 다시 줘 마지막 칸이 잘리지 않는다.
+      let content = 40
+      const env = runHeightScript({ innerHeight: 40, docHeight: () => content })
+      for (const next of [140, 240, 340, 440]) {
+        // 앞 보고로 키운 iframe 의 resize 와 다음 이미지 load 가 같은 프레임에 온다. 두 번째 flush 는 건너뛴 높이를 스스로 다시 재는 프레임이다.
+        content = next
+        env.imageLoaded()
+        env.contentChanged()
+        env.applyReports()
+        env.flush()
+        env.flush()
+      }
+      env.settle()
+      // 340 은 시험 보고로 나가고(건너뜀 → 다시 잼), 440 은 같은 비로 건너뛰지만 이미지 load 가 있어 시험 기회를 다시 받아 나간다.
+      expect(env.reports).toEqual([40, 140, 240, 340, 440])
+    })
+
+    it('(i) 이미지 load 가 없으면 같은 비의 성장은 시험 기회를 한 번만 받는다 — 200vh 처럼 load 없는 되먹임은 이전처럼 한 칸 뒤 멈춘다', () => {
+      const env = runHeightScript({ innerHeight: 400, docHeight: (vh) => vh * 2 })
+      env.settle()
+      expect(env.reports).toEqual([800, 1600, 3200])
+    })
+
+    it('(j) 되먹임 문서에서 이미지 load 가 한두 번 있어도 상한까지 끝없이 자라지 않는다(load 마다 시험 한 칸만 더)', () => {
+      const env = runHeightScript({ innerHeight: 400, docHeight: (vh) => vh * 2 })
+      env.imageLoaded()
+      env.settle()
+      env.imageLoaded()
+      env.settle()
+      // load 는 이벤트가 있을 때만 시험 한 칸을 더 줄 뿐, 스스로 이어지지 않는다 — 두 번이면 최대 두 칸(×2 씩)이다.
+      expect(env.reports[env.reports.length - 1]).toBeLessThan(20000)
+      const settled = env.reports.length
+      env.settle()
+      expect(env.reports.length).toBe(settled)
     })
 
     it('(b) 100vh 문서가 멈춘 뒤 차트가 2000 으로 자라고 그 측정이 리사이즈와 겹쳐도 2000 을 보고한다', () => {

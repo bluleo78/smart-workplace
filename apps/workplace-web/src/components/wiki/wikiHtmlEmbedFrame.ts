@@ -36,7 +36,7 @@ export const HTML_EMBED_HEIGHT_REQUEST = 'wp-html-embed-height-request'
  *   멈춘 뒤 건너뛴 높이를 「뷰포트 변화 없는 성장」으로 한 칸 더 내보내면(새로 잼) 느린 곳에서 되먹임이 요청 때마다 한 번씩 더 자란다.
  *   iframe 이 새로 로드되면 스크립트가 새로 시작해 상태도 처음이다.
  * - resize: 부모가 iframe 을 키워도 뷰포트와 무관한 문서는 크기가 안 바뀌어 ResizeObserver 가 안 울린다 — 그러면 lastVh 가 갱신되지 않아 이어지는 정상 단계 성장
- *   (이미지·details)이 뷰포트 변화와 겹친 것으로 읽힌다. 그래서 window resize 마다 바로 다시 잰다(뷰포트를 따르는 문서는 응답 단계로 판정하고, 정적 문서는 h===last 로 lastVh 만 갱신).
+ *   (이미지·details)이 뷰포트 변화와 겹친 것으로 읽힌다. 그래서 window resize 마다 다음 프레임에 다시 잰다(schedule — 뷰포트를 따르는 문서는 응답 단계로 판정하고, 정적 문서는 h===last 로 lastVh 만 갱신).
  * - 되먹임 판정 — 비례 응답 판정(WP-2653): 문서 높이가 iframe 높이(뷰포트, window.innerHeight)를 따라 커지는 문서
  *   (100vh·min-height:100vh + 여백, 200vh 등)는 보고 → 부모가 iframe 을 키움 → 뷰포트가 바뀜 → 더 큰 높이로 다시 잼… 으로 끝없이 커진다.
  *   되먹임 문서의 높이는 h = g·vh + c 꼴이라, 직전 측정 뒤 뷰포트가 바뀌었는데 문서가 커진 측정(응답 단계, vhChanged&&grew)마다 성장 폭 dh=h-last 와
@@ -56,10 +56,12 @@ export const HTML_EMBED_HEIGHT_REQUEST = 'wp-html-embed-height-request'
  *   정확히 같은 비의 우연한 겹침도 마찬가지다. 그 높이가 영영 안 나가면 블록이 한 칸 모자라(잘리거나 안쪽 스크롤) 멈춘다. 시험으로 최종 높이를 내면 되먹임 문서는 한 칸을 더 자라고 멈춘다
  *   (시험 뒤 또 커지면 다시 건너뛰고 더는 시험하지 않는다).
  *   시험 기회는 문서가 줄어든 뒤(h<last)와 뷰포트 변화 없는 성장 뒤에 되살아난다(pr·sk 도 함께 지운다) — 첫 시험을 쓴 뒤의 같은 속도 성장(두 번째 펼침·늦게 자라는 차트)의 마지막 칸이 잘리지 않게 한다.
+ *   이미지 등 리소스 load(capture 단계 document load, 안 문서에서 버블링하지 않는다)가 있었던 측정이 건너뜀에 걸리면 시험 기회를 한 번 더 준다(cl) — 뷰포트와 무관한 내용 변화가 있었다는 증거라,
+ *   같은 높이 이미지가 차례로 로드되며 매번 부모 리사이즈와 겹쳐 같은 비가 이어져도(140 → 240 → 340 → 440) 마지막 칸이 잘리지 않는다. 되먹임 문서는 load 가 없어 이 기회를 못 받는다(한 칸 뒤 멈춤 그대로).
  *   대가로 min-height:100vh + 늘어나는 내용에서는 내용이 늘 때마다 시험 보고가 한 건씩 더 나간다(쌓이지는 않는다 — 마지막 보고가 내용보다 앞서는 폭은 일정하다).
  * - 알려진 한계: 비가 1 이상이고 커지는 되먹임 — 뷰포트(vh)보다 빠르게 늘어나는 문서(vh 단위 글꼴로 줄바꿈되는 긴 글, 높이가 vh 인 항목이 줄바꿈되는 목록, h = vh²/300 꼴)는
  *   응답 단계마다 비가 달라 비례 판정이 걸러내지 못해 부모의 안전 상한(HTML_EMBED_MAX_HEIGHT, 20000px)까지 갈 수 있다(드묾). 상한에서는 뷰포트가 더 안 바뀌어 멈춘다.
- *   그 밖의 한계: 허용오차 하한(3px) 때문에 pr·dv 가 0 에 가까울 때(뷰포트와 무관한 문서의 첫 응답 단계 뒤) 3px 이하의 진짜 성장은 되먹임으로 건너뛴다(최대 3px 모자라고 시험 보고로 대부분 구제된다).
+ *   그 밖의 한계: 건너뛰기는 pr ≥ 0.98 인 동안만 하므로, 허용오차 하한(3px)은 그 비가 이어지는 동안(뷰포트를 따라 커지는 문서) 3px 이하의 작은 성장을 되먹임으로 흡수하는 폭이다(최대 3px 모자라고 시험 보고로 대부분 구제된다).
  *   프레임 건너 한 번씩 변화하는 선형 전환처럼 정확히 같은 비가 이어지는 진짜 성장은 한 번의 성장 안에서 건너뜀에 걸리면 시험 보고 한 번으로만 구제되어, 그 안의 마지막 칸 앞이 잘릴 수 있다.
  *   (이 변경과 무관한 기존 한계: min-height:100vh 에 height/all 전환이 걸린 문서는 전환 중 프레임이 뷰포트 변화 없는 성장으로 보고되어 상한까지 자랄 수 있다.)
  * - 대상 출처 '*': 부모 출처를 안 문서가 알 수 없고(불투명 출처), 보내는 것은 높이 숫자뿐이라 숨길 것이 없다.
@@ -67,15 +69,15 @@ export const HTML_EMBED_HEIGHT_REQUEST = 'wp-html-embed-height-request'
  */
 export const HTML_EMBED_HEIGHT_SCRIPT =
   '<script data-wp-html-embed-height>(function(){' +
-  'var last=-1,queued=false,lastVh=null,pr=null,sk=-1,tried=false;' +
+  'var last=-1,queued=false,lastVh=null,pr=null,sk=-1,tried=false,cl=false;' +
   `function post(h){parent.postMessage({type:'${HTML_EMBED_HEIGHT_MESSAGE}',height:h},'*')}` +
   'function measure(){var d=document.documentElement,b=document.body;' +
   'return Math.ceil(Math.max(d.getBoundingClientRect().height,b?b.scrollHeight:0))}' +
-  'function send(){queued=false;var h=measure(),vh=window.innerHeight;' +
+  'function send(){queued=false;var h=measure(),vh=window.innerHeight,c=cl;cl=false;' +
   'if(h===last){sk=-1;lastVh=vh;return}' +
   'if(h===sk){lastVh=vh;if(!tried){tried=true;last=h;sk=-1;post(h)}return}' +
   'var grew=last>=0&&h>last,vhChanged=lastVh!==null&&vh!==lastVh;' +
-  'if(vhChanged&&grew){var dh=h-last,dv=vh-lastVh,ok=pr!==null&&pr>=0.98&&Math.abs(dh-pr*dv)<=Math.max(3,0.02*dh);pr=dh/dv;if(ok){sk=h;lastVh=vh;schedule();return}}' +
+  'if(vhChanged&&grew){var dh=h-last,dv=vh-lastVh,ok=pr!==null&&pr>=0.98&&Math.abs(dh-pr*dv)<=Math.max(3,0.02*dh);pr=dh/dv;if(ok){if(c)tried=false;sk=h;lastVh=vh;schedule();return}}' +
   'else if(h<last){tried=false;sk=-1;pr=null}' +
   'else if(grew){pr=null;tried=false;sk=-1}' +
   'lastVh=vh;last=h;sk=-1;post(h)}' +
@@ -83,6 +85,7 @@ export const HTML_EMBED_HEIGHT_SCRIPT =
   'if(window.ResizeObserver){var ro=new ResizeObserver(schedule);ro.observe(document.documentElement);if(document.body)ro.observe(document.body)}' +
   "window.addEventListener('load',schedule);" +
   "window.addEventListener('resize',schedule);" +
+  "if(document.addEventListener)document.addEventListener('load',function(){cl=true;schedule()},true);" +
   `window.addEventListener('message',function(e){var d=e.data;if(e.source===parent&&d&&d.type==='${HTML_EMBED_HEIGHT_REQUEST}'){if(last>=0)post(last);else schedule()}});` +
   'schedule()' +
   '})()</script>'
