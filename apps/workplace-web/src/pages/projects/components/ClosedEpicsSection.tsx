@@ -7,6 +7,8 @@ import { Link } from 'react-router-dom';
 
 import { RemainingPagesError } from '@/components/RemainingPagesError';
 import { CLOSED_EPIC_DIM, closedEpicTitleClass } from '@/lib/closedEpicStyles';
+import { EPIC_KEY_LINE_CLASS, EPIC_OPEN_LINK_CLASS } from '@/lib/epicPanelStyles';
+import { formatIssueKey } from '@/lib/issueKey';
 import { SELECTED_ROW_CLASS } from '@/lib/selectionStyles';
 import { cn } from '@/lib/utils';
 
@@ -60,6 +62,8 @@ export function ClosedEpicsSection({
                     selected ? SELECTED_ROW_CLASS : 'hover:bg-muted/50 group-hover:bg-muted/50',
                   )}
                 >
+                  {/* 에픽 키(WP-2641) — 진행 중 항목과 같은 키 줄. */}
+                  <span className={EPIC_KEY_LINE_CLASS} data-testid={`epic-closed-key-${ep.number}`}>{formatIssueKey(projectKey, ep.number)}</span>
                   {/* 흐림은 제목·색점에만 — 배지는 또렷하게 둬 상태를 읽을 수 있게 한다. */}
                   <span className="flex items-center gap-2">
                     <span className={cn('h-2 w-2 shrink-0 rounded-full', epicDotClass(epicColorToken(ep)), CLOSED_EPIC_DIM)} aria-hidden="true" />
@@ -78,7 +82,7 @@ export function ClosedEpicsSection({
                   aria-label={`${ep.title} 상세 열기`}
                   title="에픽 상세 열기"
                   data-testid={`epic-closed-open-${ep.number}`}
-                  className="pointer-events-none absolute right-1 top-1 flex size-6 items-center justify-center rounded text-muted-foreground opacity-0 hover:bg-muted hover:text-foreground group-hover:pointer-events-auto group-hover:opacity-100 group-kbd:opacity-100 pointer-coarse:pointer-events-auto pointer-coarse:opacity-100 pointer-coarse:after:absolute pointer-coarse:after:-inset-2.5 pointer-coarse:after:content-['']"
+                  className={EPIC_OPEN_LINK_CLASS}
                 >
                   <ArrowUpRight className="size-3.5" aria-hidden="true" />
                 </Link>
