@@ -29,6 +29,7 @@ import com.workplace.project.dto.AddMemberRequest;
 import com.workplace.project.dto.ProjectRow;
 import com.workplace.project.repository.ProjectMemberRepository;
 import com.workplace.project.repository.ProjectRepository;
+import com.workplace.project.service.PersonalAssigneeGuard;
 import com.workplace.project.service.ProjectAccessGuard;
 import com.workplace.project.service.ProjectService;
 import com.workplace.user.dto.AssigneeInfo;
@@ -216,6 +217,8 @@ public class IssueRecurrenceService {
   private final IssueAssigneeRepository assigneeRepository;
   private final ProjectRepository projectRepository;
   private final ProjectAccessGuard accessGuard;
+  // WP-2639: 개인 작업의 담당 AI 제한 — 후보 목록이 저장(담당 교체)의 가드와 같은 판정을 쓴다.
+  private final PersonalAssigneeGuard personalAssigneeGuard;
   // 비서를 멤버·담당으로 넣는 경로 — 사람이 할 때와 같은 서비스로(검증·이력·워처·실시간 갱신).
   private final ProjectService projectService;
   private final ProjectMemberRepository memberRepository;
@@ -261,8 +264,10 @@ public class IssueRecurrenceService {
   public List<IssueRecurrenceAgentOption> agentOptions(
       long callerId, String projectKey, int number) {
     var project = accessGuard.assertReadable(projectKey, callerId);
-    issue(project, projectKey, number);
-    return candidates(project, callerId);
+    var issue = issue(project, projectKey, number);
+    // 이미 이 이슈의 담당인 AI 는 개인 작업 제한에 걸려도 남긴다 — 기존 반복이 그 AI 를 계속 고를 수 있게(WP-2639).
+    return candidates(
+        project, callerId, Set.copyOf(assigneeRepository.findUserIdsByIssue(issue.id())));
   }
 
   /**
@@ -271,7 +276,7 @@ public class IssueRecurrenceService {
    */
   @Transactional(readOnly = true)
   public List<IssueRecurrenceAgentOption> projectAgentOptions(long callerId, String projectKey) {
-    return candidates(accessGuard.assertReadable(projectKey, callerId), callerId);
+    return candidates(accessGuard.assertReadable(projectKey, callerId), callerId, Set.of());
   }
 
   /**
@@ -334,7 +339,11 @@ public class IssueRecurrenceService {
     // 예전 AI 가 돌리던 회차·이어 처리의 결과는 받지 않는다(늦게 와도 조용히 무시된다). 예전 AI 가 남긴 질문의 답으로 새 AI 를 깨우지도 않는다
     // (WP-1312).
     if (agentChanged) repository.clearPending(issue.id());
-    enrollAssistant(callerId, project, projectKey, issue, agentId, assigneeIds, drop);
+    // 지금 반복이 이미 돌리던 AI(live)를 담당에 다시 담는 것은 기존 담당 유지다 — 개인 작업 AI 담당 제한(WP-2639) 이전에 정해진 일반 AI 여도
+    // 거절하지
+    // 않는다. 다른 AI 로 바꾸는 것은 새 담당이라 제한이 그대로 적용된다.
+    boolean keepCurrent = live != null && live.agentUserId() == agentId;
+    enrollAssistant(callerId, project, projectKey, issue, agentId, assigneeIds, drop, keepCurrent);
 
     // 같은 AI 의 회차가 아직 도는 중이면 「작업 중」을 그대로 둔다 — 결과 보고가 「다음 회차 대기」로 바꾼다.
     boolean running =
@@ -1075,6 +1084,8 @@ public class IssueRecurrenceService {
    * 프로젝트의 다른 반복이 그 AI 를 쓰고 있을 수 있다.
    *
    * @param assigneeIds 이슈 행을 잠근 뒤 읽은 지금 담당 목록
+   * @param keepCurrent agentId 가 이 반복이 이미 돌리던 AI 인가 — true 면 담당에 다시 담을 때 개인 작업 AI 담당 제한을
+   *     건너뛴다(WP-2639)
    */
   private void enrollAssistant(
       long callerId,
@@ -1083,7 +1094,8 @@ public class IssueRecurrenceService {
       IssueRow issue,
       long agentId,
       List<Long> assigneeIds,
-      Long dropAgentId) {
+      Long dropAgentId,
+      boolean keepCurrent) {
     if (!memberRepository.isDirectMember(project.id(), agentId)) {
       projectService.addMember(callerId, projectKey, new AddMemberRequest(agentId, "MEMBER"));
     }
@@ -1093,7 +1105,13 @@ public class IssueRecurrenceService {
     List<Long> target = new ArrayList<>(assigneeIds);
     if (drop) target.remove(dropAgentId);
     if (add) target.add(agentId);
-    assigneeService.replace(callerId, projectKey, issue.number(), target, false);
+    assigneeService.replace(
+        callerId,
+        projectKey,
+        issue.number(),
+        target,
+        false,
+        keepCurrent ? Set.of(agentId) : Set.of());
   }
 
   /**
@@ -1264,7 +1282,7 @@ public class IssueRecurrenceService {
           .orElseThrow(() -> conflict(NO_ASSISTANT));
     }
     if (live != null) return live.agentUserId();
-    return candidates(project, callerId).stream()
+    return candidates(project, callerId, Set.of()).stream()
         .findFirst()
         .map(IssueRecurrenceAgentOption::id)
         .orElseThrow(() -> conflict(NO_ASSISTANT));
@@ -1273,8 +1291,12 @@ public class IssueRecurrenceService {
   /**
    * 담당 AI 후보 — 서버가 실행하는(INTERNAL·워크스페이스 활성·AI 키 있음) AI 중, 팀 이슈는 프로젝트 직접 구성원인 AI, 개인 작업은 구성원 AI 와
    * 소유자의 AI 비서(저장하면 구성원으로 넣는다). 남의 개인 비서는 빼고, 내 개인 비서를 맨 앞에(나머지는 이름순) 둔다. 키·주인은 한 번에 읽는다.
+   *
+   * <p>개인 작업은 주인의 개인 비서·공용 비서만 담당이 될 수 있어(WP-2639) 그 밖의 멤버 AI 는 뺀다. 단 {@code keep}(이미 이 이슈의 담당인
+   * AI)은 남긴다.
    */
-  private List<IssueRecurrenceAgentOption> candidates(ProjectRow project, long callerId) {
+  private List<IssueRecurrenceAgentOption> candidates(
+      ProjectRow project, long callerId, Set<Long> keep) {
     Set<Long> ids = new LinkedHashSet<>();
     if (isPersonal(project)) {
       assistantResolver
@@ -1284,6 +1306,13 @@ public class IssueRecurrenceService {
     memberRepository.findAllByProject(project.id()).stream()
         .filter(m -> UserKind.isAgent(m.kind()))
         .forEach(m -> ids.add(m.userId()));
+    if (ids.isEmpty()) return List.of();
+    // WP-2639: 개인 작업은 주인의 개인 비서·공용 비서만 담당이 되므로 그 밖의 멤버 AI 는 후보에서 뺀다 — 저장(담당 교체)의 가드와 같은 판정이다.
+    // 이미 이 이슈의 담당인 AI(keep)는 남긴다(기존 반복이 계속 고를 수 있게).
+    Set<Long> disallowed =
+        new LinkedHashSet<>(personalAssigneeGuard.disallowedAgents(project, ids));
+    disallowed.removeAll(keep);
+    ids.removeAll(disallowed);
     if (ids.isEmpty()) return List.of();
     Map<Long, Long> owners = personalAssistantRepository.findOwnerIds(ids);
     List<IssueRecurrenceAgentOption> out = new ArrayList<>();

@@ -55,7 +55,8 @@ export function MailToIssueDialog({
       : reporterChoice.defaultReporter
 
   const members = useProjectMembers(value.projectKey)
-  const memberOpts = (members.data ?? []).map((m) => ({ userId: m.userId, name: m.name, kind: m.kind }))
+  // assignable(WP-2639)을 떨어뜨리면 IssueDraftFields 의 담당 후보가 허용 밖 AI 를 거르지 못하므로 그대로 넘긴다.
+  const memberOpts = (members.data ?? []).map((m) => ({ userId: m.userId, name: m.name, kind: m.kind, assignable: m.assignable }))
 
   const onSubmit = async () => {
     try {

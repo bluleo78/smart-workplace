@@ -82,6 +82,7 @@ import com.workplace.project.exception.ProjectNotFoundException;
 import com.workplace.project.repository.ProjectIssueSequenceRepository;
 import com.workplace.project.repository.ProjectMemberRepository;
 import com.workplace.project.repository.ProjectRepository;
+import com.workplace.project.service.PersonalAssigneeGuard;
 import com.workplace.project.service.ProjectAccessGuard;
 import com.workplace.user.dto.AssigneeInfo;
 import com.workplace.user.repository.UserRepository;
@@ -124,6 +125,7 @@ public class IssueService {
   private final IssueAttachmentService issueAttachmentService;
 
   private final IssueAssigneeRepository assigneeRepository;
+  private final PersonalAssigneeGuard personalAssigneeGuard;
   private final IssueTypeRepository typeRepository;
   private final IssueDependencyRepository dependencyRepository;
   private final IssueFieldValueRepository fieldValueRepository;
@@ -398,6 +400,8 @@ public class IssueService {
       AssigneePolicy.requireMembers(project, assigneeIds, memberRepository);
       assignees = userRepository.findAssigneeInfos(assigneeIds, TenantContext.get());
       AssigneePolicy.requireActive(assignees);
+      // 개인 작업의 AI 담당은 주인의 개인 비서·공용 비서만(WP-2639).
+      personalAssigneeGuard.requireAllowed(project, assignees);
     }
 
     CreateIssuePlan plan =
@@ -770,6 +774,8 @@ public class IssueService {
       // 실행 후속부(작업 생성·이벤트 요약)가 그대로 재사용한다.
       assignees = userRepository.findAssigneeInfos(assigneeIds, TenantContext.get());
       AssigneePolicy.requireActive(assignees);
+      // 개인 작업의 AI 담당은 주인의 개인 비서·공용 비서만(WP-2639).
+      personalAssigneeGuard.requireAllowed(project, assignees);
     }
 
     // 2) typeId 결정 — 지정 시 같은 프로젝트 검증, 아니면 TASK fallback. typeRow 는 이후 SUBTASK 분기 판정에 재사용.

@@ -38,6 +38,10 @@ class IssueServiceTest extends IntegrationTestBase {
   @Autowired private ProjectService projectService;
   @Autowired private com.workplace.issue.repository.IssueTypeRepository typeRepository;
   @Autowired private DSLContext dsl;
+
+  @Autowired
+  private com.workplace.auth.repository.PersonalAssistantRepository personalAssistantRepository;
+
   @Autowired private com.workplace.issue.repository.IssueRepository issueRepository;
 
   private Long ownerId;
@@ -168,8 +172,18 @@ class IssueServiceTest extends IntegrationTestBase {
                     new CreateIssueRequest(
                         "T", null, "MID", null, List.of(agent), null, null, null)))
         .isInstanceOf(InvalidAssigneeForProjectException.class);
-    // AGENT 를 멤버로 추가하면 담당 가능
+    // AGENT 를 멤버로 추가해도 일반 AI 면 담당 불가(WP-2639)
     projectService.addMember(owner, personal.key(), new AddMemberRequest(agent, "MEMBER"));
+    assertThatThrownBy(
+            () ->
+                issueService.create(
+                    owner,
+                    personal.key(),
+                    new CreateIssueRequest(
+                        "T", null, "MID", null, List.of(agent), null, null, null)))
+        .isInstanceOf(com.workplace.issue.exception.PersonalAssigneeNotAssistantException.class);
+    // 주인의 개인 비서가 되면 담당 가능
+    personalAssistantRepository.setAgentId(owner, agent);
     IssueResponse resp =
         issueService.create(
             owner,
@@ -187,8 +201,9 @@ class IssueServiceTest extends IntegrationTestBase {
     Long stranger = createUser("stranger368");
     ProjectResponse personal =
         projectService.create(owner, new CreateProjectRequest(null, "p368", null, "PERSONAL"));
-    // AGENT 를 멤버로 추가해 담당자 지정 가능하게 함
+    // AGENT 를 멤버로 추가하고 주인의 개인 비서로 둬 담당자 지정 가능하게 함(WP-2639 — 개인 작업의 담당 AI 는 개인 비서·공용 비서만)
     projectService.addMember(owner, personal.key(), new AddMemberRequest(agent, "MEMBER"));
+    personalAssistantRepository.setAgentId(owner, agent);
     IssueResponse resp =
         issueService.create(
             owner,

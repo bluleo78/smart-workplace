@@ -12,6 +12,8 @@ import java.time.Instant;
  * @param role 실효 역할 — 직접 행 역할(OWNER·MEMBER), 부서로만 들어왔으면 MEMBER
  * @param createdAt 직접 행이면 추가 시각, 부서로만 들어왔으면 그 부서 행이 추가된 시각(가장 이른 것)
  * @param direct 직접 멤버 행이 있는가 — false 면 조직도 부서로만 들어온 사람(직접 제거·역할 변경 대상이 아니다)
+ * @param assignable 이 프로젝트의 이슈 담당으로 새로 고를 수 있는가(WP-2639) — 개인 프로젝트에서 개인 비서·공용 비서가 아닌 AI 만 false(멤버
+ *     목록 조회가 채운다, 그 밖에는 늘 true). 이미 담당인 사람은 화면이 칩으로 그대로 보이고 뺄 수 있다.
  */
 public record MemberResponse(
     Long userId,
@@ -21,4 +23,12 @@ public record MemberResponse(
     String role,
     Instant createdAt,
     boolean active,
-    boolean direct) {}
+    boolean direct,
+    boolean assignable) {
+
+  /** 담당 가능 표시만 바꾼 사본 — 멤버 목록 조회가 개인 프로젝트의 허용 밖 AI 에 false 를 단다. */
+  public MemberResponse withAssignable(boolean assignable) {
+    return new MemberResponse(
+        userId, username, name, kind, role, createdAt, active, direct, assignable);
+  }
+}

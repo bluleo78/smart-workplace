@@ -36,6 +36,7 @@ import com.workplace.user.repository.UserRepository;
 import java.time.OffsetDateTime;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -53,6 +54,7 @@ public class ProjectService {
 
   private final ProjectRepository projectRepository;
   private final ProjectMemberRepository memberRepository;
+  private final PersonalAssigneeGuard personalAssigneeGuard;
   private final ProjectIssueSequenceRepository sequenceRepository;
   private final ProjectAccessGuard accessGuard;
   private final PermissionChecker permissionChecker;
@@ -367,7 +369,19 @@ public class ProjectService {
   public List<MemberResponse> listMembers(Long callerId, String projectKey) {
     // read 진입점(담당자 picker·멤버 표시) — OPEN 은 테넌트 전원 허용(assertReadable).
     ProjectRow project = accessGuard.assertReadable(projectKey, callerId);
-    return memberRepository.findEffectiveByProject(project.id());
+    List<MemberResponse> members = memberRepository.findEffectiveByProject(project.id());
+    if (!project.isPersonal()) return members;
+    // 개인 프로젝트는 담당으로 새로 고를 수 있는 AI 가 주인의 개인 비서·공용 비서뿐이다(WP-2639) — 허용 밖 AI 에 표시를 달아 화면이 후보에서 뺀다.
+    List<Long> agentIds =
+        members.stream()
+            .filter(m -> UserKind.isAgent(m.kind()))
+            .map(MemberResponse::userId)
+            .toList();
+    Set<Long> disallowed = personalAssigneeGuard.disallowedAgents(project, agentIds);
+    if (disallowed.isEmpty()) return members;
+    return members.stream()
+        .map(m -> disallowed.contains(m.userId()) ? m.withAssignable(false) : m)
+        .toList();
   }
 
   /**

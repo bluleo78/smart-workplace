@@ -109,7 +109,8 @@ export function useIssueRowActions({
   const isMobile = useIsMobile();
   const { user } = useAuth();
   const members = useProjectMembers(projectKey).data ?? [];
-  const agents = members.filter((m) => m.kind === 'AGENT');
+  // 「AI에게 맡기기」 후보 — 새로 맡길 AI 고르기라 keep 없이 assigneeCandidates 로 거른다(WP-2639: 서버가 400 으로 거절하는 허용 밖 AI·정지된 AI 제외).
+  const agents = assigneeCandidates(members.filter((m) => m.kind === 'AGENT'));
   const viewerIsOwner = isProjectOwner(members, user?.id);
 
   const updateStatus = useUpdateIssueStatus(projectKey, closedHiding);

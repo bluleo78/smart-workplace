@@ -6,6 +6,7 @@ import static com.workplace.jooq.Tables.ISSUE_RECURRENCE;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import com.workplace.auth.repository.PersonalAssistantRepository;
+import com.workplace.auth.repository.WorkspaceAssistantRepository;
 import com.workplace.auth.service.AiAgentCredentialService;
 import com.workplace.global.tenant.TenantContext;
 import com.workplace.issue.dto.CreateIssueRequest;
@@ -53,6 +54,7 @@ class IssueRecurrenceQueueTest extends IntegrationTestBase {
   @Autowired IssueAssigneeRepository assigneeRepository;
   @Autowired IssueAssigneeService assigneeService;
   @Autowired PersonalAssistantRepository personalAssistantRepository;
+  @Autowired WorkspaceAssistantRepository workspaceAssistantRepository;
   @Autowired AiAgentCredentialService credentialService;
   @Autowired IssueRecurrenceService recurrenceService;
   @Autowired ApplicationEvents events;
@@ -165,7 +167,7 @@ class IssueRecurrenceQueueTest extends IntegrationTestBase {
 
   @Test
   void 다른_AI의_회차는_같은_폴에서_함께_나간다() {
-    long agent2 = withMembership(TestFixtures.createAgentWithToken(dsl, credentialService, owner));
+    long agent2 = sharedAssistant();
     // 둘째 이슈는 다른 AI 가 돌린다.
     recurrenceService.save(
         owner, key, numbers.get(1), new IssueRecurrenceRequest("FREQ=DAILY", "08:00", agent2));
@@ -304,7 +306,7 @@ class IssueRecurrenceQueueTest extends IntegrationTestBase {
           owner, key, issue.number(), new IssueRecurrenceRequest("FREQ=DAILY", "08:00"));
       setNextRunAt(issue.id(), dueAt.minusSeconds(600));
     }
-    long agent2 = withMembership(TestFixtures.createAgentWithToken(dsl, credentialService, owner));
+    long agent2 = sharedAssistant();
     recurrenceService.save(
         owner, key, numbers.get(3), new IssueRecurrenceRequest("FREQ=DAILY", "08:00", agent2));
     setNextRunAt(issueIds.get(3), dueAt);
@@ -316,6 +318,13 @@ class IssueRecurrenceQueueTest extends IntegrationTestBase {
   }
 
   // ───────────────────────────── 도우미 ─────────────────────────────
+
+  /** 주인의 개인 비서(agent)와 다른 AI — 개인 작업의 담당 AI 는 개인 비서·공용 비서만 둘 수 있어(WP-2639) 공용 비서로 지정한 AI 를 쓴다. */
+  private long sharedAssistant() {
+    long shared = withMembership(TestFixtures.createAgentWithToken(dsl, credentialService, owner));
+    workspaceAssistantRepository.upsert(shared, owner);
+    return shared;
+  }
 
   private List<IssueRecurringRunEvent> sentEvents() {
     return events.stream(IssueRecurringRunEvent.class).toList();

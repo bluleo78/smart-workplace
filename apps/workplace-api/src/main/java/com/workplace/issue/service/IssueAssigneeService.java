@@ -12,6 +12,7 @@ import com.workplace.issue.repository.IssueRepository;
 import com.workplace.issue.workflow.service.WorkflowAgentWorkBridge;
 import com.workplace.project.dto.ProjectRow;
 import com.workplace.project.repository.ProjectMemberRepository;
+import com.workplace.project.service.PersonalAssigneeGuard;
 import com.workplace.project.service.ProjectAccessGuard;
 import com.workplace.user.dto.AssigneeInfo;
 import com.workplace.user.dto.UserResponse;
@@ -46,6 +47,7 @@ public class IssueAssigneeService {
   private final IssueHistoryRecorder historyRecorder;
   private final WatcherAutoEnroller watcherAutoEnroller;
   private final UserRepository userRepository;
+  private final PersonalAssigneeGuard personalAssigneeGuard;
   private final ApplicationEventPublisher publisher;
   private final IssueChangeNotifier changeNotifier;
   private final AgentWorkService agentWorkService;
@@ -74,6 +76,21 @@ public class IssueAssigneeService {
    */
   public List<UserSummary> replace(
       Long callerId, String projectKey, int number, List<Long> userIds, boolean wakeAgent) {
+    return replace(callerId, projectKey, number, userIds, wakeAgent, Set.of());
+  }
+
+  /**
+   * 담당자 교체 — {@code guardExemptIds} 의 사용자는 개인 작업 AI 담당 제한({@link PersonalAssigneeGuard})을
+   * 건너뛴다(WP-2639). 이 제한이 생기기 전에 정해진 담당(반복 AI 작업의 현재 실행 AI 가 일반 AI 인 경우)을 담당에서 빼 둔 뒤 같은 AI 로 다시 담을
+   * 때, 「기존 담당 유지」 원칙에 따라 새 담당 취급으로 막지 않으려는 것이다. 다른 AI 로 바꾸는 것은 여전히 검사한다. 그 밖의 검증(멤버·활성)은 그대로다.
+   */
+  public List<UserSummary> replace(
+      Long callerId,
+      String projectKey,
+      int number,
+      List<Long> userIds,
+      boolean wakeAgent,
+      Set<Long> guardExemptIds) {
     var project = accessGuard.assertMember(projectKey, callerId);
     // 이슈 행을 잠가 같은 이슈의 담당자 교체를 한 줄로 세운다 — 동시 교체가 서로의 diff·이력을 덮어쓰지 않게 한다.
     var issue =
@@ -96,7 +113,7 @@ public class IssueAssigneeService {
     Set<Long> toRemove = new HashSet<>(current);
     toRemove.removeAll(target);
 
-    writeDiff(callerId, project, issue, toAdd, toRemove, wakeAgent, true);
+    writeDiff(callerId, project, issue, toAdd, toRemove, wakeAgent, true, guardExemptIds);
 
     // WP-2407 이슈 담당에서 뺀 AI 는 워크플로우 지금 방문(node_run) 담당에서도 뺀다 — 이슈 행을 잠근 이 트랜잭션 안에서 불러야 실행 revision 을
     // 올릴 때 다른 이동과 겹치지 않는다. 깨우지 않는 교체(wakeAgent=false)도 같은 규칙이라 조건을 달지 않는다.
@@ -149,7 +166,7 @@ public class IssueAssigneeService {
     if (!toAdd.isEmpty()) {
       AssigneePolicy.requireMembers(project, toAdd, memberRepository);
     }
-    writeDiff(callerId, project, lockedIssue, toAdd, toRemove, false, false);
+    writeDiff(callerId, project, lockedIssue, toAdd, toRemove, false, false, Set.of());
   }
 
   /**
@@ -158,6 +175,7 @@ public class IssueAssigneeService {
    *
    * @param wakeAgent 담당 변경 이벤트에 실을 값 — false 면 ai-agent issue.assigned 발사만 건너뛴다
    * @param manageAgentWork 외부 AI 의 "시작 전" 작업 생성과 빠진 사람의 작업 종료를 할지 — 워크플로우 경로는 false
+   * @param guardExemptIds 개인 작업 AI 담당 제한을 건너뛸 사용자(기존 담당 유지, WP-2639)
    */
   private void writeDiff(
       Long callerId,
@@ -166,13 +184,18 @@ public class IssueAssigneeService {
       Set<Long> toAdd,
       Set<Long> toRemove,
       boolean wakeAgent,
-      boolean manageAgentWork) {
+      boolean manageAgentWork,
+      Set<Long> guardExemptIds) {
     // 2-b) 신규 추가 대상은 이 워크스페이스에서 활성이어야 한다 — 전역 비활성(#624)·워크스페이스 정지(WP-417) 모두 거부. 이슈 생성과 같은
     // 규칙(AssigneePolicy). 기존 담당자는 유지(제거만 허용)하도록 추가분만 본다.
     // 추가 대상 사용자는 한 번만 읽어 활성 검사·외부 AI 작업 생성·이력 요약에 함께 쓴다. 테넌트는 요청 컨텍스트(이 프로젝트는 RLS 로 그
     // 테넌트 것만 보인다) — 컨텍스트 없는 내부 호출이면 findAssigneeInfos 가 전역 활성만 본다.
     List<AssigneeInfo> addedUsers = userRepository.findAssigneeInfos(toAdd, TenantContext.get());
     AssigneePolicy.requireActive(addedUsers);
+    // 개인 작업의 AI 담당은 주인의 개인 비서·공용 비서만(WP-2639) — 추가분만 보므로 이미 들어가 있는 담당은 그대로 둔다.
+    // guardExemptIds(반복 실행의 현재 AI 처럼 제한 이전부터 맡아 온 담당)는 추가분이어도 기존 담당 유지로 보고 검사에서 뺀다.
+    personalAssigneeGuard.requireAllowed(
+        project, addedUsers.stream().filter(u -> !guardExemptIds.contains(u.id())).toList());
 
     // 3) 제거 대상의 사용자 요약을 먼저 조회 (삭제 후에는 USER JOIN 으로 못 가져옴)
     List<UserSummary> removedSummaries = List.of();

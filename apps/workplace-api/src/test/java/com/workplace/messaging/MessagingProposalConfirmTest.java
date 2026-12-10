@@ -14,6 +14,7 @@ import static com.workplace.jooq.Tables.USER_ROLE;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import com.workplace.auth.repository.PersonalAssistantRepository;
 import com.workplace.global.tenant.TenantContext;
 import com.workplace.issue.service.IssueService;
 import com.workplace.messaging.dto.CreateProposalRequest;
@@ -51,6 +52,7 @@ class MessagingProposalConfirmTest extends ExternalClientMockedTestBase {
   @Autowired ProjectRepository projectRepo;
   @Autowired ProjectMemberRepository projectMemberRepo;
   @Autowired DSLContext dsl;
+  @Autowired PersonalAssistantRepository personalAssistantRepository;
 
   @Autowired com.workplace.messaging.outbound.AiAgentMessagingClient aiClient;
 
@@ -72,6 +74,8 @@ class MessagingProposalConfirmTest extends ExternalClientMockedTestBase {
     human = seedUser("confirm_human", "HUMAN");
     otherHuman = seedUser("confirm_other", "HUMAN");
     agentId = seedUser("confirm_agent", "AGENT");
+    // 위임자의 개인 작업 담당 AI 는 그의 개인 비서여야 한다(WP-2639) — 제안하는 AI 를 위임자의 개인 비서로 둔다.
+    personalAssistantRepository.setAgentId(human, agentId);
 
     channelId = channelRepo.insertPublic("confirm-ch-" + UUID.randomUUID(), human);
     createdChannelIds.add(channelId);

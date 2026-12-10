@@ -314,9 +314,13 @@ function toCycleReviewView(r: CycleReview) {
   };
 }
 
-/** 프로젝트 멤버 → LLM 뷰. 숫자 userId 는 빼고 사람을 가리키는 username 만 준다(#833). get_project 의 members 에 쓴다. */
-export function toProjectMemberView({ username, name, role }: { username: string; name?: string; role?: string }) {
-  return { username, name, role };
+/**
+ * 프로젝트 멤버 → LLM 뷰. 숫자 userId 는 빼고 사람을 가리키는 username 만 준다(#833). get_project 의 members 에 쓴다.
+ * WP-2639: 서버가 개인 프로젝트에서 담당으로 새로 둘 수 없는 AI(주인의 개인 비서·공용 비서가 아닌 AI)에 달아 주는 assignable=false 는 그대로 싣는다 —
+ * 에이전트가 이 목록에서 담당을 골라 create_issue·update_issue 를 불러 400 을 맞지 않게. 담당 가능(기본)이면 키를 생략해 토큰을 아낀다.
+ */
+export function toProjectMemberView({ username, name, role, assignable }: { username: string; name?: string; role?: string; assignable?: boolean }) {
+  return assignable === false ? { username, name, role, assignable } : { username, name, role };
 }
 
 /**
