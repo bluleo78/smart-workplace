@@ -434,6 +434,7 @@ def test_docx_first_and_even_page_header_footer():
     doc = Document()
     sec = doc.sections[0]
     sec.different_first_page_header_footer = True
+    doc.settings.odd_and_even_pages_header_footer = True
     sec.first_page_header.paragraphs[0].text = "첫쪽 머리글"
     sec.first_page_footer.paragraphs[0].text = "첫쪽 바닥글"
     sec.even_page_header.paragraphs[0].text = "짝수쪽 머리글"
@@ -468,3 +469,72 @@ def test_pptx_merged_cell_text_once():
     prs.save(buf)
     text = extract_text(buf.getvalue(), _PPTX_MIME, 10_000)["text"]
     assert text.count("병합제목") == 1
+
+
+def test_docx_disabled_first_and_even_headers_not_read():
+    """titlePg·evenAndOddHeaders 가 꺼져 있으면 첫 쪽·짝수 쪽 머리글/바닥글(잔여 글자)은 읽지 않는다."""
+    from docx import Document
+    doc = Document()
+    sec = doc.sections[0]
+    sec.header.paragraphs[0].text = "기본 머리글"
+    # 부품을 만들어 글자를 넣되, 설정 스위치는 켜지 않는다(꺼진 상태 유지).
+    sec.first_page_header.paragraphs[0].text = "꺼진 첫쪽 머리글"
+    sec.even_page_footer.paragraphs[0].text = "꺼진 짝수쪽 바닥글"
+    sec.different_first_page_header_footer = False
+    doc.settings.odd_and_even_pages_header_footer = False
+    text = extract_text(_docx_bytes(doc), _DOCX_MIME, 10_000)["text"]
+    assert "기본 머리글" in text
+    assert "꺼진 첫쪽 머리글" not in text
+    assert "꺼진 짝수쪽 바닥글" not in text
+
+
+def test_docx_cell_tab_and_break_not_mistaken_for_nested_table():
+    """셀 문단 안 탭·줄바꿈 글자는 중첩 표가 아니다 — 셀 안에서 공백으로 이어지고 행은 하나로 남는다."""
+    from docx import Document
+    doc = Document()
+    t = doc.add_table(rows=1, cols=2)
+    p = t.cell(0, 0).paragraphs[0]
+    p.add_run("가")
+    p.add_run().add_tab()
+    p.add_run("나")
+    p.add_run().add_break()
+    p.add_run("다")
+    t.cell(0, 1).text = "옆칸"
+    text = extract_text(_docx_bytes(doc), _DOCX_MIME, 10_000)["text"]
+    assert text == "가 나 다\t옆칸"
+
+
+def test_pptx_cell_newline_folded_not_row_break():
+    """PPTX 표 셀 안 개행(문단·줄바꿈)은 공백으로 접혀 행 구분처럼 보이지 않는다."""
+    import io
+    from pptx import Presentation
+    from pptx.util import Inches
+    prs = Presentation()
+    slide = prs.slides.add_slide(prs.slide_layouts[5])
+    gf = slide.shapes.add_table(1, 2, Inches(1), Inches(1), Inches(4), Inches(1))
+    gf.table.cell(0, 0).text = "윗줄\n아랫줄"
+    gf.table.cell(0, 1).text = "옆칸"
+    buf = io.BytesIO()
+    prs.save(buf)
+    text = extract_text(buf.getvalue(), _PPTX_MIME, 10_000)["text"]
+    assert "윗줄 아랫줄\t옆칸" in text
+
+
+def test_pptx_new_traversal_failure_falls_back_to_legacy(monkeypatch):
+    """새 순회(표·그룹)가 예외를 내도 옛 방식(has_text_frame 도형) 결과는 유지한다."""
+    import io
+    from pptx import Presentation
+    from pptx.util import Inches
+    from app import extract as ex
+    prs = Presentation()
+    slide = prs.slides.add_slide(prs.slide_layouts[5])
+    slide.shapes.add_textbox(Inches(1), Inches(1), Inches(2), Inches(1)).text_frame.text = "살아남을 글자"
+    buf = io.BytesIO()
+    prs.save(buf)
+
+    def boom(*a, **k):
+        raise RuntimeError("boom")
+
+    monkeypatch.setattr(ex, "_iter_pptx_shape_text", boom)
+    text = extract_text(buf.getvalue(), _PPTX_MIME, 10_000)["text"]
+    assert "살아남을 글자" in text
