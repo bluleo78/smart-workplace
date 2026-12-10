@@ -15,8 +15,8 @@ describe('workflowStepsToTimelineRows', () => {
     const rows = workflowStepsToTimelineRows(path, cur('c', '리뷰', '2026-01-01T02:00:00Z'))
     expect(rows.map((r) => r.text)).toEqual([
       '워크플로우를 시작했습니다 — 분류',
-      '팀장AI 단계를 분류 → 구현 (으)로 옮겼습니다',
-      '개발AI 단계를 구현 → 리뷰 (으)로 옮겼습니다',
+      '팀장AI 단계를 분류 → 구현으로 옮겼습니다',
+      '개발AI 단계를 구현 → 리뷰로 옮겼습니다',
     ])
     expect(rows[0].actorName).toBe('')
     expect(rows[1].createdAt).toBe('2026-01-01T01:00:00Z')
@@ -33,7 +33,7 @@ describe('workflowStepsToTimelineRows', () => {
   test('cancelledRun_withCurrentNode_addsCancelRowAtEndedAt — 서버 모양(취소돼도 current 있음)', () => {
     const path = [step('a', '분류', who(2, '팀장AI'), '2026-01-01T00:00:00Z', '2026-01-01T01:00:00Z')]
     const rows = workflowStepsToTimelineRows(path, cur('b', '구현', '2026-01-01T01:00:00Z'), 'CANCELED', '2026-01-01T03:00:00Z')
-    expect(rows[1].text).toBe('팀장AI 단계를 분류 → 구현 (으)로 옮겼습니다')
+    expect(rows[1].text).toBe('팀장AI 단계를 분류 → 구현으로 옮겼습니다')
     const last = rows[rows.length - 1]
     expect(last.text).toBe('실행을 취소했습니다')
     expect(last.createdAt).toBe('2026-01-01T03:00:00Z')
@@ -55,6 +55,21 @@ describe('workflowStepsToTimelineRows', () => {
   test('path 가 비면 지금 단계로 시작 줄만, 둘 다 없으면 빈 목록', () => {
     expect(workflowStepsToTimelineRows([], cur('a', '분류', '2026-01-01T00:00:00Z')).map((r) => r.text)).toEqual(['워크플로우를 시작했습니다 — 분류'])
     expect(workflowStepsToTimelineRows([], null)).toEqual([])
+  })
+
+  test('단계 이름 받침에 맞춰 로/으로 를 공백 없이 붙인다 (WP-2678)', () => {
+    const moved = (to: string) => {
+      const path = [step('a', '탐색', who(2, '팀장AI'), '2026-01-01T00:00:00Z', '2026-01-01T01:00:00Z')]
+      return workflowStepsToTimelineRows(path, cur('b', to, '2026-01-01T01:00:00Z'))[1].text
+    }
+    expect(moved('구현')).toBe('팀장AI 단계를 탐색 → 구현으로 옮겼습니다')   // 받침 있음
+    expect(moved('리뷰')).toBe('팀장AI 단계를 탐색 → 리뷰로 옮겼습니다')     // 받침 없음
+    expect(moved('개발')).toBe('팀장AI 단계를 탐색 → 개발로 옮겼습니다')     // ㄹ받침
+    expect(moved('검토2')).toBe('팀장AI 단계를 탐색 → 검토2로 옮겼습니다')   // 숫자(2 → 로)
+    expect(moved('검토3')).toBe('팀장AI 단계를 탐색 → 검토3으로 옮겼습니다') // 숫자(3 → 으로)
+    expect(moved('검토007')).toBe('팀장AI 단계를 탐색 → 검토007로 옮겼습니다')   // 앞자리 0 인 숫자 꼬리(마지막 자리 7 → 로)
+    expect(moved('검토10')).toBe('팀장AI 단계를 탐색 → 검토10으로 옮겼습니다')   // 2자리(10 → 으로, withRo(10) 규칙)
+    expect(moved('Step X')).toBe('팀장AI 단계를 탐색 → Step X(으)로 옮겼습니다') // 비한글(숫자 아님)
   })
 })
 

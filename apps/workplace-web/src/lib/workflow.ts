@@ -8,7 +8,7 @@ import { issueKeys } from '@/hooks/queries/useIssues'
 import { workflowRunKeys } from '@/hooks/queries/workflowRunKeys'
 import { apiErrorResponse, extractApiError, extractApiErrorCode } from '@/lib/api-error'
 import { formatTodayOrMonthDayClock } from '@/lib/formatters'
-import { objectParticle, subjectParticle } from '@/lib/utils'
+import { directionParticle, objectParticle, subjectParticle, withRo } from '@/lib/utils'
 
 import type { SuspendReason } from './suspendReason'
 import { type MigrationReason, useProjectWorkflows, type WorkflowSummary } from './workflows'
@@ -525,6 +525,18 @@ export function isWorkflowTimelineRow(e: object): e is TimelineRow {
 }
 
 /**
+ * 단계 이름 뒤 방향 조사 — 받침에 맞춘 로/으로 를 공백 없이 붙인다(WP-2678).
+ * 숫자로 끝나면 받침은 「마지막 숫자 하나」 로만 정해진다(withRo 의 digitJong 도 마지막 자리만 봄) —
+ * 마지막 자리만 떼어 withRo 를 부르므로 앞자리 0(검토007)인 숫자 꼬리와 16자리 이상 초장 숫자에서도
+ * Number 변환 정밀도에 조사가 흔들리지 않는다. 그 밖 한글은 directionParticle, 비한글은 (으)로 를 쓴다.
+ */
+function stepDirectionParticle(name: string): string {
+  const digits = /\d+$/.exec(name)?.[0]
+  if (digits !== undefined) return withRo(Number(digits.slice(-1))).slice(1)
+  return directionParticle(name)
+}
+
+/**
  * 실행 path 와 지금 단계를 이력 줄로 바꾼다 — 서버 뜻 그대로.
  * 서버 path 는 「지금 단계의 방문을 뺀 지나온 방문」이고, 각 방문의 actor 는 그 방문을 마치게(= 다음 단계로 옮기게) 한 사람이다.
  * 그래서 이동 줄은 「path[i].actor 가 path[i] → 다음 단계(path[i+1], 없으면 지금 단계)」이고 시각은 path[i].leftAt 이다.
@@ -561,7 +573,11 @@ export function workflowStepsToTimelineRows(
     // 다음 단계가 없을 때 — 취소된 실행이면 「마쳤습니다」가 아니라 취소로 쓴다(끝까지 간 것이 아니므로).
     if (!next) text = runStatus === 'CANCELED' ? `${prefix}실행을 취소했습니다` : `${prefix}${name} 단계를 마쳤습니다`
     else if (next.key === s.key) text = `${prefix}${name} 단계를 다시 시작했습니다`
-    else text = `${prefix}단계를 ${name} → ${next.name ?? next.key} (으)로 옮겼습니다`
+    else {
+      // 이동 대상 이름을 한 번만 읽어 문구와 조사가 같은 값을 쓰게 한다.
+      const to = next.name ?? next.key
+      text = `${prefix}단계를 ${name} → ${to}${stepDirectionParticle(to)} 옮겼습니다`
+    }
     rows.push({
       kind: 'workflow',
       id: `workflow-${s.key}-${i}`,
