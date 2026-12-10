@@ -114,11 +114,14 @@ def _iter_pptx_shape_text(shapes) -> list[str]:
 _DOCX_MAX_DEPTH = 20  # 중첩 표·sdt 재귀 깊이 상한(RecursionError 방지)
 
 
-def _docx_children(parent, tag: str, depth: int = 0):
-    """parent 의 직계 자식 중 tag 요소를 문서 순서대로 낸다(WP-2659).
+def _docx_children(parent, tag: str, depth: int = 0, hidden: bool = False):
+    """parent 의 직계 자식 중 tag 요소를 문서 순서대로 (요소, 안내 문구 여부) 쌍으로 낸다(WP-2659·2661).
 
     Word 는 표 행(w:tr)·셀(w:tc)을 w:sdt(콘텐츠 컨트롤)>w:sdtContent 나 w:customXml 로 감싸 저장하기도 한다.
     그래서 직계 자식이 w:sdt 면 w:sdtContent 안을, w:customXml 이면 그 안을 같은 규칙으로 재귀해 따라간다.
+    채우지 않은 콘텐츠 컨트롤(안내 문구)이 감싼 행·셀도 건너뛰지 않고 hidden=True 로 낸다 —
+    셀을 빼면 뒤 열이 앞으로 밀리므로, 호출자가 빈 칸으로 열 위치만 지키고 안내 문구는 읽지 않게 한다.
+    안에 든 채워진 콘텐츠 컨트롤은 hidden 이 다시 꺼져 그대로 읽힌다.
     깊이가 _DOCX_MAX_DEPTH 를 넘으면 아무것도 내지 않는다(RecursionError 방지).
     """
     from docx.oxml.ns import qn
@@ -127,25 +130,41 @@ def _docx_children(parent, tag: str, depth: int = 0):
         return
     for child in parent.iterchildren():
         if child.tag == tag:
-            yield child
+            yield child, hidden
         elif child.tag == qn("w:sdt"):
             content = child.find(qn("w:sdtContent"))
             if content is not None:
-                yield from _docx_children(content, tag, depth + 1)
+                yield from _docx_children(content, tag, depth + 1, _docx_is_placeholder_sdt(child))
         elif child.tag == qn("w:customXml"):
-            yield from _docx_children(child, tag, depth + 1)
+            yield from _docx_children(child, tag, depth + 1, hidden)
 
 
-def _docx_paragraph_text(p, depth: int = 0) -> str:
+def _docx_is_placeholder_sdt(sdt) -> bool:
+    """sdt 가 「채우지 않은 콘텐츠 컨트롤」(sdtPr/showingPlcHdr 켜짐)인지 판정한다(WP-2661).
+
+    이때 sdtContent 는 사용자가 쓴 글이 아니라 안내 문구(예: 「여기를 눌러 입력」)라서 추출에서 뺀다.
+    w:val 이 false·0·off 면 꺼진 것으로 본다(값 없음은 켜짐).
+    """
+    from docx.oxml.ns import qn
+
+    pr = sdt.find(qn("w:sdtPr"))
+    flag = pr.find(qn("w:showingPlcHdr")) if pr is not None else None
+    if flag is None:
+        return False
+    return (flag.get(qn("w:val")) or "true").lower() not in ("false", "0", "off")
+
+
+def _docx_paragraph_text(p, depth: int = 0, hidden: bool = False) -> str:
     """w:p 요소의 글자를 문서 순서대로 모은다(WP-2660).
 
     python-docx Paragraph.text 는 직계 w:r·w:hyperlink 만 읽어, 문단 안 인라인 w:sdt(sdtContent)·
-    w:customXml·w:smartTag 로 감싼 run 글자가 빠진다. 직계 글자는 Run·Hyperlink 의 .text 를 그대로
-    써 기존 결과와 같게 하고, 감싼 요소는 자식을 같은 방식으로 재귀해 문서 순서를 지킨다.
+    w:customXml·w:smartTag 로 감싼 run 글자가 빠진다. 직계 run 글자는 Run.text 를 그대로
+    써 기존 결과와 같게 하고, 하이퍼링크를 포함한 감싼 요소는 자식을 같은 방식으로 재귀해 문서 순서를 지킨다.
+    hidden=True 면 채우지 않은 콘텐츠 컨트롤의 안내 문구 안이라 그 run 글자는 읽지 않는다(WP-2661).
+    그 안에 든 채워진 콘텐츠 컨트롤은 hidden 이 꺼져 읽는다.
     깊이는 _DOCX_MAX_DEPTH 로 막아 RecursionError 를 피한다(넘으면 그 아래는 읽지 않는다).
     """
     from docx.oxml.ns import qn
-    from docx.text.hyperlink import Hyperlink
     from docx.text.run import Run
 
     if depth > _DOCX_MAX_DEPTH:
@@ -153,25 +172,35 @@ def _docx_paragraph_text(p, depth: int = 0) -> str:
     parts: list[str] = []
     for child in p.iterchildren():
         if child.tag == qn("w:r"):
-            parts.append(Run(child, None).text)
-        elif child.tag == qn("w:hyperlink"):
-            parts.append(Hyperlink(child, None).text)
+            if not hidden:
+                parts.append(Run(child, None).text)
         elif child.tag == qn("w:sdt"):
             content = child.find(qn("w:sdtContent"))
             if content is not None:
-                parts.append(_docx_paragraph_text(content, depth + 1))
-        elif child.tag in (qn("w:customXml"), qn("w:smartTag")):
-            parts.append(_docx_paragraph_text(child, depth + 1))
+                parts.append(_docx_paragraph_text(content, depth + 1, _docx_is_placeholder_sdt(child)))
+        elif child.tag in (
+            qn("w:hyperlink"), qn("w:customXml"), qn("w:smartTag"),
+            # 추적 변경 삽입·이동 도착, 단순 필드 결과, 양방향 감싸기 — 안 run 도 본문 글자다(WP-2661).
+            # 하이퍼링크도 같은 재귀로 읽어 안에 든 w:ins·w:sdt 글자가 빠지지 않게 한다.
+            # w:del·w:moveFrom 은 지워진 글자라 일부러 넣지 않는다.
+            qn("w:ins"), qn("w:moveTo"), qn("w:fldSimple"), qn("w:dir"), qn("w:bdo"),
+        ):
+            parts.append(_docx_paragraph_text(child, depth + 1, hidden))
     return "".join(parts)
 
 
-def _docx_walk(container, out: list[str], depth: int = 0, table_sink: list[str] | None = None) -> None:
+def _docx_walk(
+    container, out: list[str], depth: int = 0, table_sink: list[str] | None = None, hidden: bool = False
+) -> None:
     """DOCX 컨테이너(본문·머리글·바닥글) 자식의 w:p / w:tbl / w:sdt 를 문서 순서대로 out 에 모은다(WP-2655).
 
     w:sdt(콘텐츠 컨트롤)는 w:sdtContent 안쪽을, 블록 w:customXml 은 자기 자신을 컨테이너로 삼아 재귀로 읽는다(WP-2659).
     깊이는 상한으로 막는다.
     table_sink 가 주어지면(표 셀 안) 중첩 표의 줄은 거기로 따로 모은다 — 문단 글자의 탭·줄바꿈과
     섞이지 않게 구조로 구분하기 위함이다. 그때 문단 글자 안 탭·줄바꿈은 공백으로 접는다.
+    hidden=True 면 채우지 않은 콘텐츠 컨트롤의 안내 문구 안이라 문단 run 글자·표는 읽지 않고,
+    그 안에 든 채워진 콘텐츠 컨트롤만 읽는다(WP-2661). 추적 변경 삽입·이동 도착(w:ins·w:moveTo)은
+    블록 수준에서도 감싼 문단을 읽는다(지운 글자 w:del·w:moveFrom 은 읽지 않는다).
     """
     from docx.oxml.ns import qn
 
@@ -179,19 +208,20 @@ def _docx_walk(container, out: list[str], depth: int = 0, table_sink: list[str] 
         return
     for child in container.iterchildren():
         if child.tag == qn("w:p"):
-            text = _docx_paragraph_text(child)
+            text = _docx_paragraph_text(child, hidden=hidden)
             if table_sink is not None:
                 text = " ".join(text.split())
             if text.strip():
                 out.append(text)
         elif child.tag == qn("w:tbl"):
-            (out if table_sink is None else table_sink).extend(_docx_table_lines(child, depth + 1))
+            if not hidden:
+                (out if table_sink is None else table_sink).extend(_docx_table_lines(child, depth + 1))
         elif child.tag == qn("w:sdt"):
             content = child.find(qn("w:sdtContent"))
             if content is not None:
-                _docx_walk(content, out, depth + 1, table_sink)
-        elif child.tag == qn("w:customXml"):
-            _docx_walk(child, out, depth + 1, table_sink)
+                _docx_walk(content, out, depth + 1, table_sink, _docx_is_placeholder_sdt(child))
+        elif child.tag in (qn("w:customXml"), qn("w:ins"), qn("w:moveTo")):
+            _docx_walk(child, out, depth + 1, table_sink, hidden)
 
 
 def _docx_table_lines(tbl, depth: int = 0) -> list[str]:
@@ -207,10 +237,10 @@ def _docx_table_lines(tbl, depth: int = 0) -> list[str]:
     if depth > _DOCX_MAX_DEPTH:
         return []
     lines: list[str] = []
-    for tr in _docx_children(tbl, qn("w:tr"), depth):
+    for tr, row_hidden in _docx_children(tbl, qn("w:tr"), depth):
         texts: list[str] = []
         nested: list[str] = []
-        for tc in _docx_children(tr, qn("w:tc"), depth):
+        for tc, cell_hidden in _docx_children(tr, qn("w:tc"), depth, row_hidden):
             tc_pr = tc.find(qn("w:tcPr"))
             vm = tc_pr.find(qn("w:vMerge")) if tc_pr is not None else None
             if vm is not None and vm.get(qn("w:val")) != "restart":
@@ -218,7 +248,7 @@ def _docx_table_lines(tbl, depth: int = 0) -> list[str]:
                 continue
             cell_parts: list[str] = []
             # 셀 안 문단은 공백으로, 중첩 표 줄은 구조(table_sink)로 분리한다(글자의 탭·개행으로 판정하지 않음).
-            _docx_walk(tc, cell_parts, depth + 1, table_sink=nested)
+            _docx_walk(tc, cell_parts, depth + 1, table_sink=nested, hidden=cell_hidden)
             texts.append(" ".join(p.strip() for p in cell_parts if p.strip()))
         line = "\t".join(texts).rstrip()
         if line.strip():
