@@ -27,6 +27,31 @@ describe('RenameDialog 실패 안내 (WP-1901)', () => {
     await user.type(screen.getByTestId('rename-dialog-input'), 'X')
     expect(screen.queryByRole('alert')).toBeNull()
   })
+
+  test('(WP-2674) 실패 안내가 뜨면 입력 칸이 그 안내를 aria-describedby 로 가리키고, 고치면 연결이 사라진다', async () => {
+    const { user } = renderScreen(
+      <RenameDialog
+        open
+        title="이름 변경"
+        initialValue="기존"
+        onConfirm={() => Promise.reject(new Error('중복'))}
+        onClose={() => {}}
+        extractError={() => '이미 같은 이름이 있습니다.'}
+      />,
+    )
+    const input = screen.getByTestId('rename-dialog-input')
+    expect(input).not.toHaveAttribute('aria-describedby')
+    expect(input).toBeValid()
+    await user.click(await screen.findByRole('button', { name: '확인' }))
+    const alert = await screen.findByRole('alert')
+    expect(input).toHaveAccessibleDescription('이미 같은 이름이 있습니다.')
+    expect(input).toHaveAttribute('aria-describedby', alert.id)
+    expect(input).toBeInvalid()
+    // 고치면 연결이 사라진다
+    await user.type(input, 'X')
+    expect(input).not.toHaveAttribute('aria-describedby')
+    expect(input).toBeValid()
+  })
 })
 
 describe('RenameDialog 접근 이름 (WP-2673)', () => {
