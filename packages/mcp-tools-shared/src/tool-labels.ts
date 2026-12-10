@@ -57,7 +57,6 @@ export const TOOL_LABELS: Readonly<Record<string, ToolLabel>> = {
   list_wiki_backlinks: { label: '노트 백링크 조회', icon: '🔗' },
   create_wiki_page: { label: '노트 생성', icon: '📝' },
   update_wiki_page: { label: '노트 수정', icon: '✏️' },
-  edit_wiki_page: { label: '노트 부분 수정', icon: '✏️' },
   move_wiki_page: { label: '노트 이동', icon: '📦' },
   restore_wiki_revision: { label: '노트 이전 버전 복원', icon: '♻️' }, // WP-357
   // 도움말

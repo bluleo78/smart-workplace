@@ -9,7 +9,8 @@ public class WikiBaseExpiredException extends WikiConflictException {
       " get_wiki_page 로 페이지를 다시 읽고 최신 본문에 수정을 반영해 다시 저장하세요: page=";
 
   /** 노트 판 409 에만 붙이는 안내 — 한두 군데만 고칠 때는 부분 수정 도구를 쓰면 다시 읽지 않아도 된다. */
-  private static final String EDIT_HINT = " 한두 군데만 고칠 때는 edit_wiki_page 를 쓰면 다시 읽지 않아도 됩니다.";
+  private static final String EDIT_HINT =
+      " 한두 군데만 고칠 때는 update_wiki_page 의 edits 를 쓰면 다시 읽지 않아도 됩니다.";
 
   private WikiBaseExpiredException(String message) {
     super(message);

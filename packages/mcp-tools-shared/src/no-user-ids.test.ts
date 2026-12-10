@@ -192,10 +192,10 @@ describe('노트', () => {
     }
   });
 
-  it('WP-2505: update_wiki_page 기본 응답(본문 없음)·edit_wiki_page 응답에도 숫자 사용자 ID 가 없다', async () => {
+  it('WP-2505: update_wiki_page 기본 응답(본문 없음)·edits(부분 수정) 응답에도 숫자 사용자 ID 가 없다', async () => {
     for (const [name, args] of [
       ['update_wiki_page', { pageId: 5, version: 3, body: 'c' }],
-      ['edit_wiki_page', { pageId: 5, edits: [{ oldText: 'b', newText: 'c' }] }],
+      ['update_wiki_page', { pageId: 5, edits: [{ oldText: 'b', newText: 'c' }] }],
     ] as const) {
       const body = out(await find(tools, name).handler(args));
       expect(userIdLeaks(body), name).toEqual([]);
