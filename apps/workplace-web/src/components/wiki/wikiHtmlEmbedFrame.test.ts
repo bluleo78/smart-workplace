@@ -365,30 +365,31 @@ describe('높이 보고 스크립트 되먹임 판정', () => {
     expect(env.reports).toEqual([1500])
   })
 
-  it('min-height:100vh + 여백 문서(100vh+16)는 되먹임 3칸과 건너뛴 높이의 시험 보고 1칸에서 멈춘다', () => {
+  it('min-height:100vh + 여백 문서(100vh+16)는 비례 응답 두 칸 뒤 건너뛰고 건너뛴 높이의 시험 보고 1칸에서 멈춘다', () => {
     const env = runHeightScript({ innerHeight: 400, docHeight: (vh) => vh + 16 })
     env.settle()
-    // 416 → 432 → 448 → 464(되먹임 3칸) → 480 은 4번째 칸이라 건너뛰고 스스로 다시 재 시험 보고 1번 → 496 은 시험이 끝나 건너뛴 채 남는다.
-    expect(env.reports).toEqual([416, 432, 448, 464, 480])
+    // 416(첫 보고) → 432(첫 응답 단계 — 비교할 pr 가 없어 보고, 비 1 기록) → 448 은 성장 16 = 1 × 뷰포트 변화 16 이라 되먹임으로 건너뛰고 스스로 다시 재 시험 보고 1번
+    // → 464 는 같은 비라 다시 건너뛰고 시험은 이미 썼으니 그대로 멈춘다.
+    expect(env.reports).toEqual([416, 432, 448])
   })
 
-  it('200vh 문서는 첫 칸 뒤 증폭 건너뜀과 시험 보고 한 칸에서 멈춘다(800 → 1600 → 시험 3200, 예전엔 6400px 까지)', () => {
+  it('200vh 문서는 첫 응답 단계 뒤 비례 건너뜀과 시험 보고 한 칸에서 멈춘다(800 → 1600 → 시험 3200, 예전엔 6400px 까지)', () => {
     const env = runHeightScript({ innerHeight: 400, docHeight: (vh) => vh * 2 })
     env.settle()
-    // 800 → 문서 1600(첫 칸이라 보냄) → 문서 3200(2번째 칸, 뷰포트 +800 에 성장 +1600, gain 2 > 1.5)은 증폭이라 건너뛰고,
-    // 건너뛴 높이는 시험 보고를 한 번 받아 3200 이 나간다 — 그 뒤 6400 은 증폭으로 건너뛰고 시험 기회는 없다.
+    // 800 → 문서 1600(첫 응답 단계라 보냄, 비 2 기록) → 문서 3200(뷰포트 +800 에 성장 +1600, 같은 비 2)은 되먹임이라 건너뛰고,
+    // 건너뛴 높이는 시험 보고를 한 번 받아 3200 이 나간다 — 그 뒤 6400 은 같은 비라 다시 건너뛰고 시험 기회는 없다.
     expect(env.reports).toEqual([800, 1600, 3200])
   })
 
   it('300vh 문서도 시험 보고 한 칸에서 멈춘다(1200 → 3600 → 시험 10800, 예전엔 20000px 상한까지)', () => {
     const env = runHeightScript({ innerHeight: 400, docHeight: (vh) => vh * 3 })
     env.settle()
-    // 1200 → 문서 3600(첫 칸) → 문서 10800(증폭)은 건너뛰고 시험 보고 1번으로 나간다 — 그 뒤 32400 은 증폭 건너뜀·시험 없음.
+    // 1200 → 문서 3600(첫 응답 단계, 비 3 기록) → 문서 10800(같은 비 3)은 건너뛰고 시험 보고 1번으로 나간다 — 그 뒤 32400 은 다시 건너뛰고 시험 없음.
     expect(env.reports).toEqual([1200, 3600, 10800])
   })
 
-  it('첫 보고 뒤 큰 단발 성장(늦게 로드된 이미지·차트, 500 → 1500)은 되먹임 증폭으로 막지 않고 보고한다', () => {
-    // 증폭 판정은 연속 되먹임의 2번째 칸부터 — 첫 칸의 큰 성장은 뷰포트가 같은 측정에서 바뀌었어도 내용 변화일 수 있어 그대로 보낸다.
+  it('첫 보고 뒤 큰 단발 성장(늦게 로드된 이미지·차트, 500 → 1500)은 되먹임으로 막지 않고 보고한다', () => {
+    // 첫 응답 단계는 비교할 비(pr)가 없어 무조건 보고한다 — 뷰포트가 같은 측정에서 바뀌었어도 내용 변화일 수 있다.
     let height = 500
     const env = runHeightScript({ innerHeight: 400, docHeight: () => height })
     expect(env.reports).toEqual([500])
@@ -417,7 +418,7 @@ describe('높이 보고 스크립트 되먹임 판정', () => {
     const env = runHeightScript({ innerHeight: 400, docHeight: (vh) => vh + 16 })
     env.settle()
     expect(spy).not.toHaveBeenCalled()
-    expect(env.reports).toEqual([416, 432, 448, 464, 480])
+    expect(env.reports).toEqual([416, 432, 448])
   })
 
   it('뷰포트가 안 바뀐 정상 성장은 100번이어도 모두 보고한다', () => {
@@ -447,11 +448,11 @@ describe('높이 보고 스크립트 되먹임 판정', () => {
     expect(afterShrink).toBe(stopped + 1)
     fn = (vh) => vh + 16
     env.settle()
-    // 줄어든 뒤라 시험 기회와 연속 횟수가 되살아난다.
+    // 줄어든 뒤라 시험 기회와 비(pr)가 처음 상태로 돌아온다.
     expect(env.reports.length).toBeGreaterThan(afterShrink)
   })
 
-  it('건너뛴 뒤 뷰포트 변화 없이 문서가 커지면 한 번 보고하고, 이어지는 되먹임은 다시 건너뛴다(시험 기회는 줄어든 뒤에만 되살아난다)', () => {
+  it('건너뛴 뒤 뷰포트 변화 없이 문서가 커지면 보고하고 시험 기회를 되살리며, 이어지는 되먹임은 시험 보고 한 칸 뒤 다시 건너뛴다', () => {
     const env = runHeightScript({ innerHeight: 400, docHeight: (vh) => vh + 16 })
     env.settle()
     const stopped = env.reports.length
@@ -461,10 +462,13 @@ describe('높이 보고 스크립트 되먹임 판정', () => {
     env.flush()
     expect(env.reports.length).toBe(stopped + 1)
     expect(env.reports[env.reports.length - 1]).toBe(9999)
-    // 다시 문서 높이가 뷰포트를 따라가면(streak 가 이미 3 을 넘었다) 건너뛴다. 정상 성장은 시험 기회를 되살리지 않으므로(줄 때만 되살아난다) 시험 보고도 없다.
+    // 다시 문서 높이가 뷰포트를 따라가면 연쇄가 새로 시작한다 — 뷰포트 변화 없는 성장이 pr 를 지웠으니 첫 응답 단계(10015)는 비교할 비가 없어 보고하고,
+    // 두 번째(10031)는 앞 비(16/9551)와 달라 보고하며, 세 번째(10047)는 같은 비라 건너뛰는데, 뷰포트 변화 없는 성장(9999)이 시험 기회를 되살렸으니 건너뛴 높이가 시험 보고로 한 번 나가고 멈춘다.
     env.docHeight = (vh) => vh + 16
     env.settle()
-    expect(env.reports.length).toBe(stopped + 1)
+    expect(env.reports.slice(stopped)).toEqual([9999, 10015, 10031, 10047])
+    env.settle()
+    expect(env.reports.length).toBe(stopped + 4)
   })
 
   it('멈춘 뒤 load 가 같은 높이를 다시 재도 건너뛴 높이를 내보내지 않는다', () => {
@@ -552,8 +556,8 @@ describe('높이 보고 스크립트 되먹임 판정', () => {
     expect(env.reports[env.reports.length - 1]).toBe(300)
   })
 
-  it('이미지 세 장이 겹쳐 로드되어 진짜 성장이 증폭으로 걸려도(40 → 140 → 300 → 700) 시험 보고로 끝까지 나간다', () => {
-    // 세 번째 성장(300 → 700)은 뷰포트 변화(+160)의 1.5배를 넘고 연속 2번째 칸이라 증폭으로 건너뛰지만, 증폭 건너뜀이 시험 기회를 쓰지 않아 스스로 다시 재 700 이 나간다.
+  it('이미지 세 장이 겹쳐 로드되어도(40 → 140 → 300 → 700) 비가 매번 달라 끝까지 보고한다', () => {
+    // 성장 폭(dh)과 뷰포트 변화 폭(dv)의 비(160/100, 400/160)가 매번 달라 되먹임이 아니다 — 세 번째 성장(300 → 700)도 건너뛰지 않고 바로 보고한다.
     let content = 40
     const env = runHeightScript({ innerHeight: 40, docHeight: () => content })
     for (const next of [140, 300, 700]) {
@@ -568,37 +572,178 @@ describe('높이 보고 스크립트 되먹임 판정', () => {
 
   it('건너뛴 뒤에는 추가 이벤트 없이도 스크립트가 스스로 예약한 재측정으로 시험 보고를 낸다', () => {
     const env = runHeightScript({ innerHeight: 400, docHeight: (vh) => vh + 16 })
-    // 되먹임 3칸(416·432·448·464)까지 부모와 주고받는다.
-    while (env.reports.length < 4) {
+    // 첫 보고와 첫 응답 단계(416·432)까지 부모와 주고받는다.
+    for (let i = 0; i < 200 && env.reports.length < 2; i++) {
       env.applyReports()
       env.flush()
     }
-    expect(env.reports).toEqual([416, 432, 448, 464])
-    // 4번째 칸(480)은 건너뛴다 — 보고는 없고, 브라우저가 더 이벤트를 안 보내도 스크립트가 스스로 다음 프레임에 다시 재도록 예약해 둔다.
+    expect(env.reports).toEqual([416, 432])
+    // 다음 칸(448)은 앞 비와 같아 건너뛴다 — 보고는 없고, 브라우저가 더 이벤트를 안 보내도 스크립트가 스스로 다음 프레임에 다시 재도록 예약해 둔다.
     env.applyReports()
     env.flush()
-    expect(env.reports).toEqual([416, 432, 448, 464])
+    expect(env.reports).toEqual([416, 432])
     expect(env.raf.length).toBe(1)
     // 이벤트(resize·RO·load) 없이 예약된 프레임만 흘리면 건너뛴 높이가 시험 보고로 나간다.
     env.flush()
-    expect(env.reports).toEqual([416, 432, 448, 464, 480])
+    expect(env.reports).toEqual([416, 432, 448])
     expect(env.raf.length).toBe(0)
   })
 
-  it('100vh + 늘어나는 내용에서도 시험 보고는 한 번뿐이라 변화마다 한 칸씩 더 쌓이지 않는다', () => {
+  it('건너뛸 때도 비를 갱신해 허용오차 안에서 서서히 변하는 되먹임(h = vh + 16 + 5√vh)을 따라가 멈춘다', () => {
+    // 비(dh/dv)가 단계마다 조금씩(허용 2% 안에서) 줄어드는 비선형 되먹임이다 — 건너뛸 때 직전 비를 새 비로 바꾸지 않으면 건너뛴 단계가 쌓이는 동안 기준이 낡아 허용오차를 벗어나 한 칸을 더 보고한다
+    // (변이 「건너뛸 때 pr 갱신 없음」은 [516,646,790,947] 로 한 칸 더 나갔다).
+    const env = runHeightScript({ innerHeight: 400, docHeight: (vh) => Math.ceil(vh + 16 + 5 * Math.sqrt(vh)) })
+    env.settle()
+    expect(env.reports).toEqual([516, 646, 790])
+  })
+
+  it('100vh + 늘어나는 내용 30번 변화에서 보고가 변화마다 위에 빈 공간을 쌓지 않는다', () => {
     // 문서 높이 = max(뷰포트, 내용) + 16 — 내용이 100vh 를 넘어 늘어나도 보고가 뷰포트를 키워 다시 되먹임에 걸린다.
-    // 뷰포트와 무관한 성장 보고는 나가지만, 이어지는 되먹임 건너뜀이 변화마다 새 시험 보고를 한 번씩 더 내면(정상 성장이 시험 기회를 되살리면) 보고가 두 배로 쌓인다.
+    // 변화마다 내용 성장 보고 한 건과, 그 보고가 키운 뷰포트로 이어지는 첫 응답 단계 보고(성장이 pr 를 지워 비교할 비가 없다), 그리고 뷰포트 변화 없는 성장이 되살린 시험 보고가 나간다 —
+    // 30번에 56건 실측(변화당 2건 안팎, 예전 규칙은 변화당 1건). 내용이 진짜로 늘고 있으니 보고되는 것이 맞다. 지키려는 성질은 이 건수가 아니라 「마지막 보고가 내용보다 위로 앞서는 폭이 쌓이지 않는다」이다.
+    // 건수 상한(70)은 그 보조 안전망이다 — 실측 56 에 14건(25%) 여유를 둔 값으로 변화당 2건(60)을 넘어도 걸리지 않지만, 건너뜀 규칙이 새서 변화마다 보고가 두세 건씩 더 나가면 잡는다.
     let content = 300
     const env = runHeightScript({ innerHeight: 400, docHeight: (vh) => Math.max(vh, content) + 16 })
     env.settle()
     const base = env.reports.length
     const changes = 30
+    // 마지막 보고가 현재 내용 높이(+16 여백)보다 위로 얼마나 앞서 나갔는지의 최대 — 보고가 한 칸마다 위에 빈 공간을 쌓지 않는다.
+    // 비례 판정이 응답 단계 한두 칸(약 16px 씩)과 시험 보고 한 칸을 더 내보내는 만큼만 남는다(실측 최대 82px) — 건너뜀·시험이 새는 규칙 변경은 이를 넘긴다 — 100px 이하(18px 여유).
+    let worstExcess = 0
     for (let n = 1; n <= changes; n++) {
       content = 300 + 50 * n
       env.contentChanged()
       env.settle()
+      worstExcess = Math.max(worstExcess, env.reports[env.reports.length - 1] - (content + 16))
     }
-    // 변화마다 정상 성장 보고 한 건씩만 — 시험 보고가 변화마다 더해지면 두 배(60)에 가깝다.
-    expect(env.reports.length - base).toBeLessThanOrEqual(changes + 1)
+    expect(env.reports[env.reports.length - 1]).toBeGreaterThanOrEqual(300 + 50 * changes)
+    expect(worstExcess).toBeLessThanOrEqual(100)
+    expect(env.reports.length - base).toBeLessThanOrEqual(2 * changes + 10)
+  })
+
+  describe('비례 응답 판정(WP-2653) — 되먹임이 아닌 진짜 성장은 겹쳐도 끝까지 보고한다', () => {
+    it('(a) 이미지가 차례로 로드되는 overflow:hidden 서명(40 → 140 → 300 → 700 → 1500)은 매 성장이 리사이즈와 겹쳐도 1500 까지 보고한다', () => {
+      // 이미지 한 장이 로드될 때마다 앞 보고로 키운 iframe 의 resize 와 같은 프레임에 측정된다 — 성장 폭(dh)과 뷰포트 변화 폭(dv)의 비가 매번 다르므로 되먹임이 아니다.
+      let content = 40
+      const env = runHeightScript({ innerHeight: 40, docHeight: () => content })
+      expect(env.reports).toEqual([40])
+      for (const next of [140, 300, 700, 1500]) {
+        content = next
+        env.applyReports()
+        env.contentChanged()
+        env.flush()
+      }
+      env.settle()
+      expect(env.reports).toEqual([40, 140, 300, 700, 1500])
+    })
+
+    it('(b) 100vh 문서가 멈춘 뒤 차트가 2000 으로 자라고 그 측정이 리사이즈와 겹쳐도 2000 을 보고한다', () => {
+      // 문서 높이 = max(뷰포트 + 16, 차트) — 차트가 없을 때는 100vh+16 되먹임이라 건너뜀·시험 보고로 멈춘다.
+      let chart = 0
+      const height = (vh: number) => Math.max(vh + 16, chart)
+      // 먼저 차트 없이 돌려 마지막 보고(시험 보고)가 몇 번째인지 안다 — 판정 규칙이 바뀌어도 「멈추는 마지막 보고」 순간을 같게 겨냥한다.
+      const probe = runHeightScript({ innerHeight: 400, docHeight: height })
+      probe.settle()
+      const stopAt = probe.reports.length
+      const env = runHeightScript({ innerHeight: 400, docHeight: height })
+      for (let i = 0; i < 200 && env.reports.length < stopAt; i++) {
+        env.applyReports()
+        env.flush()
+      }
+      // 마지막 보고를 받은 부모의 리사이즈와 같은 프레임에 차트가 2000 으로 자란다(이미 시험 기회를 쓴 뒤).
+      chart = 2000
+      env.applyReports()
+      env.contentChanged()
+      env.flush()
+      env.settle()
+      expect(env.reports).toContain(2000)
+      expect(Math.max(...env.reports)).toBeLessThan(HTML_EMBED_MAX_HEIGHT)
+    })
+
+    /**
+     * 프레임 단위로 부모의 반영 지연(lag 프레임)을 흉내 낸다 — 매 프레임: 내용 변화(content) → 지연이 지난 보고를 iframe 높이로 반영(innerHeight 가 바뀔 때만 resize) → 측정(rAF) → 레이아웃 뒤 ResizeObserver 알림(다음 프레임 예약).
+     * extra 프레임은 내용 변화 없이 더 흘려 보고가 멈추게 한다.
+     */
+    function runFrames(env: ReturnType<typeof runHeightScript>, frames: number, lag: number, content: (frame: number) => void, extra = 60) {
+      const pending: Array<{ at: number; height: number }> = []
+      let seen = env.reports.length
+      for (let f = 0; f < frames + extra; f++) {
+        if (f < frames) content(f)
+        let applied: number | null = null
+        while (pending.length && pending[0].at <= f) applied = pending.shift()!.height
+        if (applied !== null && applied !== env.win.innerHeight) {
+          env.win.innerHeight = applied
+          env.win.handlers.resize?.({})
+        }
+        env.flush()
+        env.contentChanged()
+        for (; seen < env.reports.length; seen++) pending.push({ at: f + lag, height: env.reports[seen] })
+      }
+    }
+
+    it('(e) 수렴하는 되먹임(60vh 헤더 + 1000px 내용)은 막지 않아 수렴값 근처까지 보고한다', () => {
+      // h = 0.6·vh + 1000 처럼 뷰포트 배수(g)가 1 미만이면 스스로 c/(1-g)=2500 에 수렴한다 — 끝없이 커지지 않으니 건너뛰면 안 된다(건너뛰면 3칸에서 멈춰 아래가 잘렸다).
+      // [배수, 고정 높이, 수렴값] — 50vh + 600px, 80vh + 200px 도 같은 꼴.
+      for (const [g, c, fixed] of [[0.6, 1000, 2500], [0.5, 600, 1200], [0.8, 200, 1000]]) {
+        const env = runHeightScript({ innerHeight: 400, docHeight: (vh) => Math.ceil(g * vh + c) })
+        env.settle()
+        const last = env.reports[env.reports.length - 1]
+        // 마지막 보고가 그 높이에서의 문서보다 작게 잘리지 않고(몇 px 이내), 수렴값을 넘어 자라지도 않는다.
+        expect(env.docHeight(last) - last, `g=${g}`).toBeLessThanOrEqual(8)
+        expect(last).toBeLessThanOrEqual(fixed + 8)
+      }
+    })
+
+    it('(f) 차트가 13프레임에 걸쳐 2000 까지 자라고 부모 반영이 2프레임 걸려도 마지막 보고가 최종 문서 높이에 닿는다', () => {
+      // 100vh 문서가 먼저 멈추며 시험 기회를 쓴 뒤라도, 뷰포트 변화 없는 성장이 시험 기회를 되살려 같은 속도로 자라는 차트의 마지막 칸이 나간다.
+      let chart = 0
+      const env = runHeightScript({ innerHeight: 400, docHeight: (vh) => Math.max(vh, chart) + 16 })
+      env.settle()
+      runFrames(env, 13, 2, (f) => {
+        chart = Math.round((2000 * (f + 1)) / 13)
+        env.docHeight = (vh) => Math.max(vh, chart) + 16
+      })
+      expect(env.reports[env.reports.length - 1]).toBeGreaterThanOrEqual(2016)
+      expect(Math.max(...env.reports)).toBeLessThan(HTML_EMBED_MAX_HEIGHT)
+    })
+
+    it('(g) 닫지 않고 300px 선형 펼침을 두 번(사이에 10프레임 쉼) 해도 1100 까지 보고한다(부모 반영 1프레임)', () => {
+      // 첫 펼침 끝(800)이 건너뜀 뒤 시험 보고로 시험 기회를 쓴다 — 두 번째 펼침의 끝(1100)도 같은 시험으로 나가려면 그 사이 성장이 기회를 되살려야 한다.
+      // 첫 펼침(5프레임, 500 → 800) 뒤 10프레임 쉬었다가 두 번째 펼침(5프레임, 800 → 1100)이 온다.
+      let content = 500
+      const env = runHeightScript({ innerHeight: 500, docHeight: () => content })
+      runFrames(env, 20, 1, (f) => {
+        if (f < 5) content = 500 + 60 * (f + 1)
+        else if (f >= 15) content = 800 + 60 * (f - 14)
+      })
+      expect(env.reports[env.reports.length - 1]).toBe(1100)
+    })
+
+    it('(c) 프레임당 일정 px 로 커지는 선형 전환과 점점 빨라지는 전환은 5~24프레임 모두 최종 높이로 끝난다', () => {
+      // 한 가지 이벤트 순서에서 성립한다 — 보고마다 뷰포트가 바뀌어 매 성장이 리사이즈와 겹치는 순서(applyReports → contentChanged → flush).
+      // 프레임 건너 한 번씩 변화하는 순서(부모 리사이즈가 내용 변화보다 한 프레임 앞서 오는 순서)에서는 정확히 같은 비의 건너뜀이 시험 보고 한 번으로만 구제되어
+      // 한 번의 성장 안에서 마지막 높이가 모자랄 수 있다(알려진 한계 — 스크립트 설명 주석).
+      const growth: Array<(n: number) => number> = [
+        (n) => 20 * n,
+        (n) => 7 * n,
+        (n) => 50 * n,
+        (n) => 10 * n * n, // 가속 — 프레임마다 성장 폭이 20px 씩 늘어난다
+        (n) => 3 * n * n * n, // 더 가파른 가속
+      ]
+      for (const [idx, grow] of growth.entries()) {
+        for (let frames = 5; frames <= 24; frames++) {
+          let height = 1000
+          const env = runHeightScript({ innerHeight: 400, docHeight: () => height })
+          for (let n = 1; n <= frames; n++) {
+            height = 1000 + grow(n)
+            env.applyReports()
+            env.contentChanged()
+            env.flush()
+          }
+          env.settle()
+          expect(env.reports[env.reports.length - 1], `곡선 ${idx} ${frames}프레임`).toBe(1000 + grow(frames))
+        }
+      }
+    })
   })
 })

@@ -70,30 +70,30 @@ test.describe('노트 HTML 블록 높이 (WP-2626)', () => {
     const iframe = await openWithSource(page, 83, '<body style="min-height:100vh;margin:8px"><p id="v">100vh 문서</p></body>')
     await expect(page.frameLocator('[data-testid="wiki-html-embed-frame"]').locator('#v')).toHaveText('100vh 문서')
     const height = await settledHeight(iframe)
-    // 보고가 와 기본 높이(400px)를 넘었고(settledHeight 가 먼저 기다린다), 100vh+여백이 되먹임 몇 칸과 시험 보고 한 칸 뒤 멈춘다 — 끝없이 자라지 않는다.
-    // 실측 522px(세 번 모두 같다 — 건너뛴 높이를 스스로 다시 재 시험 보고 한 칸을 더한 값, 테두리 2px 포함) — 530 이하.
+    // 보고가 와 기본 높이(400px)를 넘었고(settledHeight 가 먼저 기다린다), 100vh+여백이 첫 응답 단계 한 칸 뒤 같은 비(성장 폭 = 뷰포트 변화 폭)를 알아 건너뛰고
+    // 건너뛴 높이의 시험 보고 한 칸에서 멈춘다 — 끝없이 자라지 않는다. 실측 474px(세 번 모두 같다, 테두리 2px 포함). 한 칸(약 16px)만 더 자라도 490px 이라 480 이하로 잡는다.
     expect(height).toBeGreaterThan(400)
-    expect(height).toBeLessThanOrEqual(530)
+    expect(height).toBeLessThanOrEqual(480)
   })
 
   test('높이에 의존하는 200vh 문서도 정해진 횟수만 키우고 멈춘다', { tag: '@layout' }, async ({ authenticatedPage: page }) => {
     const iframe = await openWithSource(page, 84, '<body style="margin:0"><div id="v" style="height:200vh">200vh 문서</div></body>')
     await expect(page.frameLocator('[data-testid="wiki-html-embed-frame"]').locator('#v')).toHaveText('200vh 문서')
-    // 키울 때마다 문서가 두 배가 되는 최악 경우 — 첫 보고(800px)와 한 칸(1600px) 뒤 증폭을 알아 건너뛰고, 건너뛴 높이를 스스로 다시 재 시험 보고 한 번(3200px)에서 멈춘다.
-    // 실측 3202px(테두리 2px 포함, 세 번 같다 — 예전엔 6402px, 시험 보고가 없던 때 802px). 시험 뒤 6400px 은 증폭으로 건너뛰고 시험 기회도 없어 더 두 배가 되지 않는다. 부모의 다시 보내기 요청도 이를 지우지 않는다.
+    // 키울 때마다 문서가 두 배가 되는 최악 경우 — 첫 보고(800px)와 한 칸(1600px) 뒤 성장 폭이 뷰포트 변화 폭의 같은 배수(2배)임을 알아 건너뛰고, 건너뛴 높이를 스스로 다시 재 시험 보고 한 번(3200px)에서 멈춘다.
+    // 실측 3202px(테두리 2px 포함, 세 번 같다 — 비례 판정 이전 규칙에서는 6402px). 시험 뒤 6400px 도 같은 비라 건너뛰고 시험 기회도 없어 더 두 배가 되지 않는다. 부모의 다시 보내기 요청도 이를 지우지 않는다.
     const height = await settledHeight(iframe)
     expect(height).toBeGreaterThan(400)
     expect(height).toBeLessThanOrEqual(3300)
   })
 
   test('자식 요소가 많은(span 3000개) 100vh 문서도 같은 상한에서 멈춘다', { tag: '@layout' }, async ({ authenticatedPage: page }) => {
-    // 자식 요소가 많은 문서도 100vh 되먹임이 같은 상한(횟수 기준)에서 멈춘다.
+    // 자식 요소가 많은 문서도 100vh 되먹임이 비례 판정으로 같은 칸 수에서 멈춘다.
     const items = '<span>x</span>'.repeat(3000)
     const iframe = await openWithSource(page, 85, `<body style="margin:8px"><div id="v" style="height:100vh">${items}</div></body>`)
     await expect(page.frameLocator('[data-testid="wiki-html-embed-frame"]').locator('#v span')).toHaveCount(3000)
     const height = await settledHeight(iframe)
-    // 100vh 시험과 같은 상한 — 둘 다 100vh + 8px 마진 꼴이라 비슷한 높이에 멈춘다(실측 482px).
+    // 실측 450px(세 번 모두 같다, 테두리 2px 포함 — 100vh + 8px 마진 꼴이라 응답 단계 한 칸과 시험 보고 한 칸 뒤 멈춘다). 한 칸(약 16px)만 더 자라도 466px 이라 460 이하로 잡는다.
     expect(height).toBeGreaterThan(400)
-    expect(height).toBeLessThanOrEqual(530)
+    expect(height).toBeLessThanOrEqual(460)
   })
 })

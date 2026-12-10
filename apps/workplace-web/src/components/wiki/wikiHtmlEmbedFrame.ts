@@ -32,33 +32,42 @@ export const HTML_EMBED_HEIGHT_REQUEST = 'wp-html-embed-height-request'
  * - 언제: 처음, load(이미지·CDN 스크립트가 다 온 뒤), 그리고 ResizeObserver 가 html·body 크기 변화를 볼 때마다 — 프레임당 한 번으로 묶고
  *   값이 바뀔 때만 보낸다.
  * - 다시 보내기: 부모가 HTML_EMBED_HEIGHT_REQUEST 를 보내면 이미 보고한 마지막 값(last)을 그대로 다시 보낸다(부모가 늦게 등록해 첫 보고를 놓친 경우).
- *   아직 보고한 적이 없으면 재서 보낸다. 새로 재지도, 되먹임 연속 횟수(streak)·last 를 지우지도 않는다 — 요청마다 3번을 또 주거나(streak 초기화),
+ *   아직 보고한 적이 없으면 재서 보낸다. 새로 재지도, 판정 상태(pr·sk·tried)·last 를 지우지도 않는다 — 요청마다 시험 기회를 또 주거나,
  *   멈춘 뒤 건너뛴 높이를 「뷰포트 변화 없는 성장」으로 한 칸 더 내보내면(새로 잼) 느린 곳에서 되먹임이 요청 때마다 한 번씩 더 자란다.
- *   iframe 이 새로 로드되면 스크립트가 새로 시작해 횟수도 0 이다.
+ *   iframe 이 새로 로드되면 스크립트가 새로 시작해 상태도 처음이다.
  * - resize: 부모가 iframe 을 키워도 뷰포트와 무관한 문서는 크기가 안 바뀌어 ResizeObserver 가 안 울린다 — 그러면 lastVh 가 갱신되지 않아 이어지는 정상 단계 성장
- *   (이미지·details)이 되먹임으로 세어져 4번째에서 멈춘다. 그래서 window resize 마다 바로 다시 잰다(뷰포트를 따르는 문서는 vhChanged&&grew 로 세고, 정적 문서는 h===last 로 lastVh 만 갱신).
- * - 되먹임 판정(WP-2626): 문서 높이가 iframe 높이(뷰포트, window.innerHeight)를 따라 커지는 문서(100vh·min-height:100vh + 여백 등)는
- *   보고 → 부모가 iframe 을 키움 → 뷰포트가 바뀜 → 더 큰 높이로 다시 잼… 으로 끝없이 커진다. 그래서 직전 측정 뒤 뷰포트가 바뀌었는데
- *   문서가 더 커졌다면(vhChanged && grew) 되먹임 성장으로 세고(streak), 연속 3번을 넘으면 그 보고를 건너뛴다(last 는 그대로라 iframe 은
- *   마지막 보고 높이에 머문다). 줄어드는 보고(h<last)는 연속을 끊는다. 뷰포트가 안 바뀐 성장(이미지·차트가 늦게 그려짐)은 세지 않고 그대로 보낸다.
- *   원인을 아는 쪽(문서 자신)이 판정하므로 시간(Date·타이머)은 쓰지 않는다 — 느린 기기에서도 같은 결과.
- * - 증폭 멈춤: 연속 되먹임의 2번째 칸부터(streak>=2), 되먹임으로 센 성장이 뷰포트가 바뀐 폭의 1.5배를 넘으면(gain>1.5 — 200vh·300vh 처럼 뷰포트의 배수인 문서는
- *   키울 때마다 문서가 그 이상으로 커진다) 3번을 기다리지 않고 건너뛴다. 안 그러면 허용 3번 동안 두 배씩 불어 200vh 가 6400px, 300vh 가 20000px 까지 갔다.
- *   첫 칸은 보지 않는다 — 첫 보고 뒤 늦게 로드된 이미지·차트가 한 번에 크게 자란 것(500 → 1500)이 같은 측정에서 뷰포트 변화와 겹쳐도 내용 변화일 수 있어 그대로 보낸다.
+ *   (이미지·details)이 뷰포트 변화와 겹친 것으로 읽힌다. 그래서 window resize 마다 바로 다시 잰다(뷰포트를 따르는 문서는 응답 단계로 판정하고, 정적 문서는 h===last 로 lastVh 만 갱신).
+ * - 되먹임 판정 — 비례 응답 판정(WP-2653): 문서 높이가 iframe 높이(뷰포트, window.innerHeight)를 따라 커지는 문서
+ *   (100vh·min-height:100vh + 여백, 200vh 등)는 보고 → 부모가 iframe 을 키움 → 뷰포트가 바뀜 → 더 큰 높이로 다시 잼… 으로 끝없이 커진다.
+ *   되먹임 문서의 높이는 h = g·vh + c 꼴이라, 직전 측정 뒤 뷰포트가 바뀌었는데 문서가 커진 측정(응답 단계, vhChanged&&grew)마다 성장 폭 dh=h-last 와
+ *   뷰포트 변화 폭 dv=vh-lastVh 의 비 dh/dv 가 g 로 같다. 직전 응답 단계의 비 pr 로 예상한 성장 pr·dv 와 실제 dh 의 차가 허용(max(3px, dh 의 2%)) 안이면 되먹임으로 보고
+ *   그 보고를 건너뛴다(last 는 그대로라 iframe 은 마지막 보고 높이에 머문다). 이미지가 차례로 로드되는 서명·늦게 자라는 차트 같은 진짜 성장은 대부분 부모의 리사이즈와
+ *   겹쳐도 그 비가 매번 달라(성장 폭이 뷰포트 변화 폭을 따르지 않는다) 전부 보고된다. 일정한 속도로 자라는 성장(선형 전환·프레임마다 한 줄 추가)은 비가 늘 같아 건너뜀에 걸릴 수 있지만,
+ *   뷰포트 변화 없는 성장이 시험 기회를 되살려(아래) 마지막 칸은 시험 보고로 나간다.
+ *   건너뛰기는 비가 0.98 이상(g 가 1 이상 — 뷰포트와 같거나 더 빠르게 커지는 발산 쪽)일 때만 한다. g 가 1 미만인 문서(min-height:60vh 히어로 + 1000px 내용: h=0.6·vh+1000)는 막지 않아도
+ *   c/(1-g) 로 스스로 수렴해 끝없이 커지지 않는다 — 그것까지 같은 비로 건너뛰면 몇 칸에서 멈춰 아래가 잘린다. 비 pr 은 건너뛸 때도 계속 갱신한다(허용오차 안에서 서서히 변하는 비를 따라간다).
+ *   처음 응답 단계는 비교할 pr 가 없어(null) 무조건 보고하고 비만 기록한다. 뷰포트가 바뀌지 않은 성장(이미지·차트가 늦게 그려짐)은 되먹임이 아니므로 그대로 보고하고
+ *   pr 를 지우며 시험 기회도 되살린다(연쇄가 끊겼다). 문서 자신이 원인을 아는 쪽이라 시간(Date·타이머)은 쓰지 않는다 — 느린 기기에서도 같은 결과.
+ *   dv 는 응답 단계에서 0 이 아니고(vhChanged), 문서가 커졌는데 뷰포트가 줄었으면 음수라 비도 음수가 되는데(0.98 미만이라 건너뛰지 않는다) 그대로 pr 에 기록한다.
  * - 건너뛴 높이의 시험 보고: 건너뛸 때는 그 높이(sk)를 기억하고 스스로 한 번 다시 잰다(schedule). 건너뛴 뒤에는 브라우저가 아무 이벤트도 안 보낸다 —
  *   iframe 이 안 바뀌어 window resize 도 없고, 전환이 끝나면 ResizeObserver 도 멈춘다 — 그래서 스스로 예약하지 않으면 시험 보고가 나갈 수 없다.
- *   다시 잰 값이 sk 와 같으면 시험 삼아 보고하고(연쇄당 한 번, tried), 다르면(전환 중) 정상 경로로 간다. 건너뛰기에서 예약은 한 번뿐이라(h===sk 분기는 예약하지 않는다) 끝없이 돌지 않는다.
- *   왜 시험하나: 건너뛴 높이가 그 문서의 진짜 최종 높이일 수 있다 — CSS height 전환·차트는 매 성장이 앞 보고로 키운 iframe 크기 변화와 겹쳐 되먹임으로 세어지고,
- *   이미지가 차례로 로드되는 메일 서명(40 → 140 → 300)도 겹치면 진짜 성장이 증폭으로 걸린다. 그 높이가 영영 안 나가면 블록이 한 칸 모자라(잘리거나 안쪽 스크롤) 멈춘다.
- *   증폭 건너뜀도 시험 기회를 쓰지 않는다 — 진짜 성장이 증폭으로 걸려도 시험 보고로 나간다. 되먹임 문서는 시험 한 칸을 더 자라고 멈춘다
- *   (100vh+16: 416·432·448·464 뒤 480, 200vh: 800·1600·3200, 300vh: 1200·3600·10800). 시험 뒤 또 커지면 다시 건너뛰고 더는 시험하지 않는다.
- *   시험 기회는 문서가 줄어든 뒤(h<last)에만 되살아난다 — 정상 성장마다 되살리면 min-height:100vh + 늘어나는 내용에서 시험 보고가 변화마다 한 건씩 쌓인다.
+ *   다시 잰 값이 sk 와 같으면 시험 삼아 보고하고(tried), 다르면(전환 중) 정상 경로로 간다. 건너뛰기에서 예약은 한 번뿐이라(h===sk 분기는 예약하지 않는다) 끝없이 돌지 않는다.
+ *   왜 시험하나: 건너뛴 높이가 그 문서의 진짜 최종 높이일 수 있다 — CSS height 전환처럼 매 프레임 같은 폭으로 자라는 문서는 비가 같아 건너뜀에 걸리고,
+ *   정확히 같은 비의 우연한 겹침도 마찬가지다. 그 높이가 영영 안 나가면 블록이 한 칸 모자라(잘리거나 안쪽 스크롤) 멈춘다. 시험으로 최종 높이를 내면 되먹임 문서는 한 칸을 더 자라고 멈춘다
+ *   (시험 뒤 또 커지면 다시 건너뛰고 더는 시험하지 않는다).
+ *   시험 기회는 문서가 줄어든 뒤(h<last)와 뷰포트 변화 없는 성장 뒤에 되살아난다(pr·sk 도 함께 지운다) — 첫 시험을 쓴 뒤의 같은 속도 성장(두 번째 펼침·늦게 자라는 차트)의 마지막 칸이 잘리지 않게 한다.
+ *   대가로 min-height:100vh + 늘어나는 내용에서는 내용이 늘 때마다 시험 보고가 한 건씩 더 나간다(쌓이지는 않는다 — 마지막 보고가 내용보다 앞서는 폭은 일정하다).
+ * - 알려진 한계: 비가 1 이상이고 커지는 되먹임 — 뷰포트(vh)보다 빠르게 늘어나는 문서(vh 단위 글꼴로 줄바꿈되는 긴 글, 높이가 vh 인 항목이 줄바꿈되는 목록, h = vh²/300 꼴)는
+ *   응답 단계마다 비가 달라 비례 판정이 걸러내지 못해 부모의 안전 상한(HTML_EMBED_MAX_HEIGHT, 20000px)까지 갈 수 있다(드묾). 상한에서는 뷰포트가 더 안 바뀌어 멈춘다.
+ *   그 밖의 한계: 허용오차 하한(3px) 때문에 pr·dv 가 0 에 가까울 때(뷰포트와 무관한 문서의 첫 응답 단계 뒤) 3px 이하의 진짜 성장은 되먹임으로 건너뛴다(최대 3px 모자라고 시험 보고로 대부분 구제된다).
+ *   프레임 건너 한 번씩 변화하는 선형 전환처럼 정확히 같은 비가 이어지는 진짜 성장은 한 번의 성장 안에서 건너뜀에 걸리면 시험 보고 한 번으로만 구제되어, 그 안의 마지막 칸 앞이 잘릴 수 있다.
+ *   (이 변경과 무관한 기존 한계: min-height:100vh 에 height/all 전환이 걸린 문서는 전환 중 프레임이 뷰포트 변화 없는 성장으로 보고되어 상한까지 자랄 수 있다.)
  * - 대상 출처 '*': 부모 출처를 안 문서가 알 수 없고(불투명 출처), 보내는 것은 높이 숫자뿐이라 숨길 것이 없다.
  * - 문서 끝에 붙인다 — 원문 앞(DOCTYPE 앞)에 두면 quirks 모드가 되고, </html> 뒤 스크립트도 파서가 body 끝으로 옮겨 실행한다.
  */
 export const HTML_EMBED_HEIGHT_SCRIPT =
   '<script data-wp-html-embed-height>(function(){' +
-  'var last=-1,queued=false,lastVh=null,streak=0,sk=-1,tried=false;' +
+  'var last=-1,queued=false,lastVh=null,pr=null,sk=-1,tried=false;' +
   `function post(h){parent.postMessage({type:'${HTML_EMBED_HEIGHT_MESSAGE}',height:h},'*')}` +
   'function measure(){var d=document.documentElement,b=document.body;' +
   'return Math.ceil(Math.max(d.getBoundingClientRect().height,b?b.scrollHeight:0))}' +
@@ -66,8 +75,9 @@ export const HTML_EMBED_HEIGHT_SCRIPT =
   'if(h===last){sk=-1;lastVh=vh;return}' +
   'if(h===sk){lastVh=vh;if(!tried){tried=true;last=h;sk=-1;post(h)}return}' +
   'var grew=last>=0&&h>last,vhChanged=lastVh!==null&&vh!==lastVh;' +
-  'if(vhChanged&&grew){streak++;var amp=streak>=2&&h-last>1.5*Math.abs(vh-lastVh);if(streak>3||amp){sk=h;lastVh=vh;schedule();return}}' +
-  'else if(h<last){streak=0;tried=false;sk=-1}' +
+  'if(vhChanged&&grew){var dh=h-last,dv=vh-lastVh,ok=pr!==null&&pr>=0.98&&Math.abs(dh-pr*dv)<=Math.max(3,0.02*dh);pr=dh/dv;if(ok){sk=h;lastVh=vh;schedule();return}}' +
+  'else if(h<last){tried=false;sk=-1;pr=null}' +
+  'else if(grew){pr=null;tried=false;sk=-1}' +
   'lastVh=vh;last=h;sk=-1;post(h)}' +
   'function schedule(){if(queued)return;queued=true;(window.requestAnimationFrame||setTimeout)(send)}' +
   'if(window.ResizeObserver){var ro=new ResizeObserver(schedule);ro.observe(document.documentElement);if(document.body)ro.observe(document.body)}' +
