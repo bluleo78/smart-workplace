@@ -28,3 +28,35 @@ describe('RenameDialog 실패 안내 (WP-1901)', () => {
     expect(screen.queryByRole('alert')).toBeNull()
   })
 })
+
+describe('RenameDialog 접근 이름 (WP-2673)', () => {
+  // 입력 칸은 제목과 별개로 항상 접근 이름을 가진다 — 이름 없는 textbox 는 스크린리더가 "편집 가능" 으로만 읽는다.
+  test('입력 칸 접근 이름 기본값은 "이름" 이고 대화상자 설명은 안내 문장이다', async () => {
+    renderScreen(
+      <RenameDialog open title="이름 변경" initialValue="기존" onConfirm={() => {}} onClose={() => {}} />,
+    )
+    expect(await screen.findByRole('textbox', { name: '이름' })).toBe(screen.getByTestId('rename-dialog-input'))
+    expect(screen.getByRole('dialog')).toHaveAccessibleDescription('새 이름을 입력하세요')
+  })
+
+  test('title 이 비어 있어도 입력 칸 이름은 "이름" 이다', async () => {
+    renderScreen(<RenameDialog open title="" initialValue="기존" onConfirm={() => {}} onClose={() => {}} />)
+    expect(await screen.findByRole('textbox', { name: '이름' })).toBe(screen.getByTestId('rename-dialog-input'))
+  })
+
+  test('inputLabel·description prop 을 주면 그 문구를 쓴다', async () => {
+    renderScreen(
+      <RenameDialog
+        open
+        title="파일 이름 변경"
+        initialValue="a.txt"
+        inputLabel="파일 이름"
+        description="파일의 새 이름을 입력하세요"
+        onConfirm={() => {}}
+        onClose={() => {}}
+      />,
+    )
+    expect(await screen.findByRole('textbox', { name: '파일 이름' })).toBe(screen.getByTestId('rename-dialog-input'))
+    expect(screen.getByRole('dialog')).toHaveAccessibleDescription('파일의 새 이름을 입력하세요')
+  })
+})

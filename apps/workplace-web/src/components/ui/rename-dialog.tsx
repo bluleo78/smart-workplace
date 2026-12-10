@@ -44,6 +44,15 @@ interface RenameDialogProps {
    * 고치기 전이면 포커스를 받을 때마다 다시 건다.
    */
   initialSelection?: (value: string) => [number, number];
+  /**
+   * 입력 칸의 접근 이름(aria-label) — 기본 "이름". 화면에 라벨이 없는 칸이라 스크린리더가 "편집 가능"으로만 읽지 않도록 항상 준다.
+   * 무엇의 이름인지 구체적으로 알릴 호출부(예: "파일 이름")만 넘긴다(WP-2673).
+   */
+  inputLabel?: string;
+  /**
+   * 대화상자 설명(sr-only) — 기본 "새 이름을 입력하세요". 제목을 그대로 반복하지 않고 할 일을 안내한다(WP-2673).
+   */
+  description?: string;
 }
 
 /** initialSelection 미지정 시 — 선택 없이 커서를 끝에 둔다. */
@@ -59,6 +68,8 @@ export function RenameDialog({
   confirmLabel = '확인',
   maxLength = 40,
   initialSelection = caretAtEnd,
+  inputLabel = '이름',
+  description = '새 이름을 입력하세요',
 }: RenameDialogProps) {
   const [value, setValue] = useState(initialValue);
   const [error, setError] = useState<string | null>(null);
@@ -103,10 +114,11 @@ export function RenameDialog({
       <DialogContent onClick={(e) => e.stopPropagation()}>
         <DialogHeader>
           <DialogTitle>{title}</DialogTitle>
-          <DialogDescription className="sr-only">{title}</DialogDescription>
+          <DialogDescription className="sr-only">{description}</DialogDescription>
         </DialogHeader>
         <Input
           value={value}
+          aria-label={inputLabel}
           onChange={(e) => { setValue(e.target.value); setDirty(true); setError(null); }}
           onFocus={(e) => {
             // 고치기 전, 전체 선택으로 포커스를 받았을 때만 처음 선택 범위로 좁힌다. Radix 포커스 트랩은 열 때와 (⋯ 메뉴가 잠깐 가져간)

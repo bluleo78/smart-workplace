@@ -1362,6 +1362,9 @@ function WikiEditorBody({ page, spaceId, share }: WikiEditorProps) {
       <RenameDialog
         open={draftOpen}
         title="AI 초안 작성"
+        // 이름이 아니라 초안 주제를 받는 칸이라 기본 "이름" 접근 이름 대신 실제 용도를 알린다(WP-2673).
+        inputLabel="초안 주제"
+        description="초안을 쓸 주제를 입력하세요"
         initialValue=""
         onConfirm={(topic) => runAction('draft', topic)}
         onClose={() => setDraftOpen(false)}
