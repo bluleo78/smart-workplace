@@ -63,18 +63,143 @@ def _strip_html(data: bytes) -> str:
     return stripper.get_text().strip()
 
 
+def _iter_pptx_shape_text(shapes) -> list[str]:
+    """PPTX 도형 목록의 글자를 재귀로 모은다(WP-2655).
+
+    그룹 도형은 안쪽 도형을(중첩 그룹 포함), 표 도형은 셀 글자를(행은 탭 결합) 읽는다.
+    예전에는 최상위 text_frame 만 읽어 표·그룹 안 글자가 검색·AI 답변에서 빠졌다.
+    """
+    from pptx.enum.shapes import MSO_SHAPE_TYPE
+
+    parts: list[str] = []
+    for shape in shapes:
+        try:
+            shape_type = shape.shape_type
+        except NotImplementedError:  # 일부 도형은 형식을 판정하지 못한다
+            shape_type = None
+        if shape_type == MSO_SHAPE_TYPE.GROUP:
+            parts.extend(_iter_pptx_shape_text(shape.shapes))
+            continue
+        if getattr(shape, "has_table", False) and shape.has_table:
+            for row in shape.table.rows:
+                cells = [c.text_frame.text.strip() for c in row.cells]
+                # 첫 셀이 비어도 앞 탭을 지키도록 오른쪽만 정리한다.
+                line = "\t".join(cells).rstrip()
+                if line.strip():
+                    parts.append(line)
+            continue
+        if shape.has_text_frame:
+            text = shape.text_frame.text
+            if text:
+                parts.append(text)
+    return parts
+
+
+_DOCX_MAX_DEPTH = 20  # 중첩 표·sdt 재귀 깊이 상한(RecursionError 방지)
+
+
+def _docx_walk(container, out: list[str], depth: int = 0) -> None:
+    """DOCX 컨테이너(본문·머리글·바닥글) 자식의 w:p / w:tbl / w:sdt 를 문서 순서대로 out 에 모은다(WP-2655).
+
+    w:sdt(콘텐츠 컨트롤)는 w:sdtContent 안쪽을 재귀로 읽는다. 깊이는 상한으로 막는다.
+    """
+    from docx.oxml.ns import qn
+    from docx.text.paragraph import Paragraph
+
+    if depth > _DOCX_MAX_DEPTH:
+        return
+    for child in container.iterchildren():
+        if child.tag == qn("w:p"):
+            text = Paragraph(child, None).text
+            if text.strip():
+                out.append(text)
+        elif child.tag == qn("w:tbl"):
+            out.extend(_docx_table_lines(child, depth + 1))
+        elif child.tag == qn("w:sdt"):
+            content = child.find(qn("w:sdtContent"))
+            if content is not None:
+                _docx_walk(content, out, depth + 1)
+
+
+def _docx_table_lines(tbl, depth: int = 0) -> list[str]:
+    """DOCX 표(w:tbl 요소) → 행별 한 줄(셀은 탭 결합). 셀 안 중첩 표는 그 행 뒤에 이어 붙인다(WP-2655).
+
+    python-docx 의 row.cells 는 세로 병합이 높으면 제곱 시간·RecursionError 라서 w:tr/w:tc 를 직접 읽는다.
+    - 가로 병합(gridSpan): w:tc 가 하나뿐이라 자연히 한 번만 읽힌다.
+    - 세로 병합(vMerge) continuation(val 이 restart 가 아님): 다시 읽지 않고 빈 칸으로 열 위치만 유지.
+    - 첫 셀이 비어도 앞 탭을 지키도록 오른쪽만 정리한다.
+    """
+    from docx.oxml.ns import qn
+
+    if depth > _DOCX_MAX_DEPTH:
+        return []
+    lines: list[str] = []
+    for tr in tbl.iterchildren(qn("w:tr")):
+        texts: list[str] = []
+        nested: list[str] = []
+        for tc in tr.iterchildren(qn("w:tc")):
+            tc_pr = tc.find(qn("w:tcPr"))
+            vm = tc_pr.find(qn("w:vMerge")) if tc_pr is not None else None
+            if vm is not None and vm.get(qn("w:val")) != "restart":
+                texts.append("")
+                continue
+            cell_parts: list[str] = []
+            _docx_walk(tc, cell_parts, depth + 1)
+            # 셀 안 문단은 공백으로, 중첩 표 줄은 별도 줄로 분리한다.
+            para = [p.strip() for p in cell_parts if "\t" not in p and "\n" not in p]
+            texts.append(" ".join(x for x in para if x))
+            nested.extend(p for p in cell_parts if "\t" in p or "\n" in p)
+        line = "\t".join(texts).rstrip()
+        if line.strip():
+            lines.append(line)
+        lines.extend(nested)
+    return lines
+
+
+def _extract_docx(data: bytes) -> str:
+    """DOCX: 본문 문단·표를 문서 순서대로, 이어서 머리글·바닥글(첫 쪽·짝수 쪽 포함)을 읽는다(WP-2655).
+
+    표·머리글 파싱이 예외를 내도 기존 방식(본문 문단만)의 결과는 잃지 않는다.
+    """
+    from docx import Document
+
+    doc = Document(io.BytesIO(data))
+    fallback = "\n".join(p.text for p in doc.paragraphs).strip()
+    try:
+        parts: list[str] = []
+        _docx_walk(doc.element.body, parts)
+    except Exception:  # noqa: BLE001 — 신규 파싱 실패 시 문단만이라도 돌려준다
+        return fallback
+    try:
+        seen_hf: set[tuple[str, str]] = set()
+        for section in doc.sections:
+            for kind, hfs in (
+                ("header", (section.header, section.first_page_header, section.even_page_header)),
+                ("footer", (section.footer, section.first_page_footer, section.even_page_footer)),
+            ):
+                for hf in hfs:
+                    if hf.is_linked_to_previous:
+                        continue
+                    chunk_parts: list[str] = []
+                    _docx_walk(hf._element, chunk_parts)
+                    chunk = "\n".join(chunk_parts)
+                    # (종류, 텍스트) 키: 같은 글이 머리글·바닥글 둘 다 있으면 둘 다 보존한다.
+                    if chunk and (kind, chunk) not in seen_hf:
+                        seen_hf.add((kind, chunk))
+                        parts.append(chunk)
+    except Exception:  # noqa: BLE001 — 머리글 실패는 본문 결과만 유지
+        pass
+    return "\n".join(parts).strip()
+
+
 def _extract_pptx(data: bytes) -> str:
-    """PPTX: python-pptx 로 슬라이드 텍스트 + 노트를 개행 결합."""
+    """PPTX: python-pptx 로 슬라이드 텍스트(표·그룹 도형 포함) + 노트를 개행 결합."""
     from pptx import Presentation
 
     prs = Presentation(io.BytesIO(data))
     parts: list[str] = []
     for slide in prs.slides:
-        for shape in slide.shapes:
-            if shape.has_text_frame:
-                text = shape.text_frame.text
-                if text:
-                    parts.append(text)
+        parts.extend(_iter_pptx_shape_text(slide.shapes))
         # 노트가 없는 슬라이드도 있으므로 존재할 때만 수집.
         if slide.has_notes_slide:
             notes = slide.notes_slide.notes_text_frame.text
@@ -165,10 +290,8 @@ def _dispatch(data: bytes, mime: str, page_markers: bool) -> tuple[str, int | No
         return "".join(parts).strip(), page_count
 
     if mime == "application/vnd.openxmlformats-officedocument.wordprocessingml.document":
-        # DOCX: python-docx 로 단락 텍스트 추출
-        from docx import Document
-        doc = Document(io.BytesIO(data))
-        return "\n".join(p.text for p in doc.paragraphs).strip(), None
+        # DOCX: 문단·표·머리글/바닥글 추출(WP-2655)
+        return _extract_docx(data), None
 
     if mime == "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet":
         # XLSX: openpyxl 로 모든 시트 셀 값을 CSV 형태로 결합

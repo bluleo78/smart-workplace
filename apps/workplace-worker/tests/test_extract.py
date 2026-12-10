@@ -195,3 +195,276 @@ def test_hwpx_never_calls_converter(monkeypatch):
         )
     out = extract_text(buf.getvalue(), "application/hwp+zip", 10_000)
     assert "한글 문서 본문" in out["text"]
+
+
+# ---- WP-2655: DOCX·PPTX 표·머리글·그룹 도형 추출 ----
+_DOCX_MIME = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+_PPTX_MIME = "application/vnd.openxmlformats-officedocument.presentationml.presentation"
+
+
+def _docx_bytes(doc) -> bytes:
+    import io
+    buf = io.BytesIO()
+    doc.save(buf)
+    return buf.getvalue()
+
+
+def test_docx_table_only():
+    """표만 있는 DOCX: 셀 글자가 추출되고 같은 행은 탭, 행은 개행으로 이어진다."""
+    from docx import Document
+    doc = Document()
+    t = doc.add_table(rows=2, cols=2)
+    t.cell(0, 0).text = "이름"
+    t.cell(0, 1).text = "점수"
+    t.cell(1, 0).text = "홍길동"
+    t.cell(1, 1).text = "100"
+    out = extract_text(_docx_bytes(doc), _DOCX_MIME, 10_000)
+    assert out["text"] == "이름\t점수\n홍길동\t100"
+
+
+def test_docx_paragraph_and_table_keep_order():
+    """문단·표가 섞인 DOCX 는 문서 순서대로 나온다."""
+    from docx import Document
+    doc = Document()
+    doc.add_paragraph("앞 문단")
+    t = doc.add_table(rows=1, cols=1)
+    t.cell(0, 0).text = "표 안 글자"
+    doc.add_paragraph("뒤 문단")
+    text = extract_text(_docx_bytes(doc), _DOCX_MIME, 10_000)["text"]
+    assert text.index("앞 문단") < text.index("표 안 글자") < text.index("뒤 문단")
+
+
+def test_docx_nested_table():
+    """셀 안에 중첩된 표의 글자도 읽는다."""
+    from docx import Document
+    doc = Document()
+    t = doc.add_table(rows=1, cols=1)
+    inner = t.cell(0, 0).add_table(rows=1, cols=1)
+    inner.cell(0, 0).text = "중첩 표 글자"
+    text = extract_text(_docx_bytes(doc), _DOCX_MIME, 10_000)["text"]
+    assert "중첩 표 글자" in text
+
+
+def test_docx_header_footer():
+    """섹션 머리글·바닥글 글자를 포함한다."""
+    from docx import Document
+    doc = Document()
+    doc.add_paragraph("본문")
+    sec = doc.sections[0]
+    sec.header.paragraphs[0].text = "머리글 문구"
+    sec.footer.paragraphs[0].text = "바닥글 문구"
+    text = extract_text(_docx_bytes(doc), _DOCX_MIME, 10_000)["text"]
+    assert "머리글 문구" in text
+    assert "바닥글 문구" in text
+
+
+def test_docx_merged_cell_not_duplicated():
+    """병합 셀은 같은 셀을 여러 번 돌려줘도 한 번만 나온다."""
+    from docx import Document
+    doc = Document()
+    t = doc.add_table(rows=1, cols=2)
+    merged = t.cell(0, 0).merge(t.cell(0, 1))
+    merged.text = "병합셀"
+    text = extract_text(_docx_bytes(doc), _DOCX_MIME, 10_000)["text"]
+    assert text.count("병합셀") == 1
+
+
+def test_pptx_table_text():
+    """PPTX 표 셀 안 글자를 추출한다."""
+    import io
+    from pptx import Presentation
+    from pptx.util import Inches
+    prs = Presentation()
+    slide = prs.slides.add_slide(prs.slide_layouts[5])
+    gf = slide.shapes.add_table(1, 2, Inches(1), Inches(1), Inches(4), Inches(1))
+    gf.table.cell(0, 0).text = "표 왼쪽"
+    gf.table.cell(0, 1).text = "표 오른쪽"
+    buf = io.BytesIO()
+    prs.save(buf)
+    text = extract_text(buf.getvalue(), _PPTX_MIME, 10_000)["text"]
+    assert "표 왼쪽" in text
+    assert "표 오른쪽" in text
+
+
+def test_pptx_nested_group_shape_text():
+    """PPTX 그룹 도형(중첩 그룹 포함) 안쪽 글자를 추출한다."""
+    import io
+    from pptx import Presentation
+    from pptx.util import Inches
+    prs = Presentation()
+    slide = prs.slides.add_slide(prs.slide_layouts[5])
+    outer = slide.shapes.add_group_shape()
+    outer.shapes.add_textbox(Inches(1), Inches(1), Inches(2), Inches(1)).text_frame.text = "바깥 그룹 글자"
+    inner = outer.shapes.add_group_shape()
+    inner.shapes.add_textbox(Inches(1), Inches(2), Inches(2), Inches(1)).text_frame.text = "안쪽 그룹 글자"
+    buf = io.BytesIO()
+    prs.save(buf)
+    text = extract_text(buf.getvalue(), _PPTX_MIME, 10_000)["text"]
+    assert "바깥 그룹 글자" in text
+    assert "안쪽 그룹 글자" in text
+
+
+def test_docx_vertical_merge_not_repeated():
+    """세로 병합 셀은 행마다 반복되지 않고 한 번만 나온다."""
+    from docx import Document
+    doc = Document()
+    t = doc.add_table(rows=3, cols=2)
+    m = t.cell(0, 0).merge(t.cell(2, 0))
+    m.text = "세로병합"
+    for i in range(3):
+        t.cell(i, 1).text = f"값{i}"
+    text = extract_text(_docx_bytes(doc), _DOCX_MIME, 10_000)["text"]
+    assert text.count("세로병합") == 1
+    assert "값0" in text and "값2" in text
+
+
+def test_docx_empty_first_cell_keeps_leading_tab():
+    """첫 셀이 비어도 앞 탭이 남아 열 위치가 유지된다."""
+    from docx import Document
+    doc = Document()
+    t = doc.add_table(rows=2, cols=2)
+    t.cell(0, 0).text = "가"
+    t.cell(0, 1).text = "나"
+    t.cell(1, 1).text = "둘째"
+    text = extract_text(_docx_bytes(doc), _DOCX_MIME, 10_000)["text"]
+    assert text == "가\t나\n\t둘째"
+
+
+def test_pptx_table_empty_first_cell_keeps_leading_tab():
+    """PPTX 표 행도 첫 셀이 비면 앞 탭을 유지한다."""
+    import io
+    from pptx import Presentation
+    from pptx.util import Inches
+    prs = Presentation()
+    slide = prs.slides.add_slide(prs.slide_layouts[5])
+    gf = slide.shapes.add_table(2, 2, Inches(1), Inches(1), Inches(4), Inches(1))
+    gf.table.cell(0, 0).text = "가"
+    gf.table.cell(0, 1).text = "나"
+    gf.table.cell(1, 1).text = "오른쪽만"
+    buf = io.BytesIO()
+    prs.save(buf)
+    text = extract_text(buf.getvalue(), _PPTX_MIME, 10_000)["text"]
+    assert text == "가\t나\n\t오른쪽만"
+
+
+def test_docx_same_header_in_two_sections_once():
+    """두 섹션이 같은 머리글을 가져도 한 번만 나온다."""
+    from docx import Document
+    from docx.enum.section import WD_SECTION
+    doc = Document()
+    doc.add_paragraph("본문")
+    doc.sections[0].header.paragraphs[0].text = "공통 머리글"
+    s2 = doc.add_section(WD_SECTION.NEW_PAGE)
+    s2.header.is_linked_to_previous = False
+    s2.header.paragraphs[0].text = "공통 머리글"
+    text = extract_text(_docx_bytes(doc), _DOCX_MIME, 10_000)["text"]
+    assert text.count("공통 머리글") == 1
+
+
+def test_docx_table_inside_header():
+    """머리글 안 표의 글자도 읽는다."""
+    from docx import Document
+    from docx.shared import Inches
+    doc = Document()
+    hdr = doc.sections[0].header
+    t = hdr.add_table(1, 1, Inches(4))
+    t.cell(0, 0).text = "머리글 표 글자"
+    text = extract_text(_docx_bytes(doc), _DOCX_MIME, 10_000)["text"]
+    assert "머리글 표 글자" in text
+
+
+def test_docx_tall_vertical_merge_is_fast():
+    """세로 병합 1200행도 제곱 시간·RecursionError 없이 한 번만 읽는다."""
+    import time
+    from docx import Document
+    doc = Document()
+    from docx.oxml import parse_xml
+    t = doc.add_table(rows=1200, cols=2)
+    # python-docx 의 merge() 자체가 높이에 재귀하므로 vMerge 를 직접 심는다.
+    ns = 'xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"'
+    for i, tr in enumerate(t._tbl.tr_lst):
+        tc = tr.tc_lst[0]
+        val = ' w:val="restart"' if i == 0 else ""
+        tc.insert(0, parse_xml(f'<w:tcPr {ns}><w:vMerge{val}/></w:tcPr>'))
+    t.cell(0, 0).text = "긴병합"
+    t.cell(1199, 1).text = "끝값"
+    start = time.time()
+    text = extract_text(_docx_bytes(doc), _DOCX_MIME, 100_000)["text"]
+    assert time.time() - start < 5
+    assert text.count("긴병합") == 1
+    assert "끝값" in text
+
+
+def test_docx_table_parse_failure_keeps_paragraphs(monkeypatch):
+    """표 파싱이 예외를 내도 기존 문단 추출 결과는 유지한다."""
+    from docx import Document
+    from app import extract as ex
+    doc = Document()
+    doc.add_paragraph("살아남을 문단")
+    doc.add_table(rows=1, cols=1).cell(0, 0).text = "표"
+
+    def boom(*a, **k):
+        raise RuntimeError("boom")
+
+    monkeypatch.setattr(ex, "_docx_table_lines", boom)
+    text = extract_text(_docx_bytes(doc), _DOCX_MIME, 10_000)["text"]
+    assert text == "살아남을 문단"
+
+
+def test_docx_sdt_content_is_read():
+    """w:sdt(콘텐츠 컨트롤) 안 문단·표도 본문에서 읽는다."""
+    from docx import Document
+    from docx.oxml import parse_xml
+    doc = Document()
+    ns = 'xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"'
+    sdt = parse_xml(
+        f'<w:sdt {ns}><w:sdtContent><w:p><w:r><w:t>컨트롤 문단</w:t></w:r></w:p>'
+        f'<w:tbl><w:tr><w:tc><w:p><w:r><w:t>컨트롤 표</w:t></w:r></w:p></w:tc></w:tr></w:tbl>'
+        f'</w:sdtContent></w:sdt>'
+    )
+    doc.element.body.insert(0, sdt)
+    text = extract_text(_docx_bytes(doc), _DOCX_MIME, 10_000)["text"]
+    assert "컨트롤 문단" in text
+    assert "컨트롤 표" in text
+
+
+def test_docx_first_and_even_page_header_footer():
+    """첫 쪽·짝수 쪽 머리글/바닥글도 읽는다."""
+    from docx import Document
+    doc = Document()
+    sec = doc.sections[0]
+    sec.different_first_page_header_footer = True
+    sec.first_page_header.paragraphs[0].text = "첫쪽 머리글"
+    sec.first_page_footer.paragraphs[0].text = "첫쪽 바닥글"
+    sec.even_page_header.paragraphs[0].text = "짝수쪽 머리글"
+    text = extract_text(_docx_bytes(doc), _DOCX_MIME, 10_000)["text"]
+    assert "첫쪽 머리글" in text
+    assert "첫쪽 바닥글" in text
+    assert "짝수쪽 머리글" in text
+
+
+def test_docx_same_text_header_and_footer_both_kept():
+    """같은 글이 머리글·바닥글 둘 다 있으면 둘 다 보존한다."""
+    from docx import Document
+    doc = Document()
+    sec = doc.sections[0]
+    sec.header.paragraphs[0].text = "같은 글"
+    sec.footer.paragraphs[0].text = "같은 글"
+    text = extract_text(_docx_bytes(doc), _DOCX_MIME, 10_000)["text"]
+    assert text.count("같은 글") == 2
+
+
+def test_pptx_merged_cell_text_once():
+    """PPTX 가로 병합 표 셀의 글자는 한 번만 나온다."""
+    import io
+    from pptx import Presentation
+    from pptx.util import Inches
+    prs = Presentation()
+    slide = prs.slides.add_slide(prs.slide_layouts[5])
+    gf = slide.shapes.add_table(1, 2, Inches(1), Inches(1), Inches(4), Inches(1))
+    gf.table.cell(0, 0).merge(gf.table.cell(0, 1))
+    gf.table.cell(0, 0).text = "병합제목"
+    buf = io.BytesIO()
+    prs.save(buf)
+    text = extract_text(buf.getvalue(), _PPTX_MIME, 10_000)["text"]
+    assert text.count("병합제목") == 1
