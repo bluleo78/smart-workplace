@@ -131,11 +131,12 @@ needs_human 판단 시:
 `playwright-cli`로 headed 모드 브라우저에서 재현한다 (explorer와 동일 도구 — 검증 일관성 확보, `references/pitfalls.md` 함정 공유).
 
 **세션 이름 규약**:
-- 사용자 직접 호출: `SESSION="solver#$(openssl rand -hex 3)"` (random)
-- Pilot subagent 호출: pilot이 prompt에 전달한 이름 사용 — `ps<이슈번호>` 형태 (예: 이슈 #45 → `ps45`). 이름을 짧게 유지하는 이유: macOS Unix 소켓 경로 한도(104바이트)를 넘기면 socket bind 실패로 좀비 세션 발생. pilot 사이클 종료 시 `p[sce][0-9a-f]+` 패턴으로 일괄 정리.
+- 사용자 직접 호출: `SESSION="${SESSION_NAME:-${SESSION:-solver#$(openssl rand -hex 3)}}"` (둘 다 없으면 random). `SESSION_NAME` 이 `SESSION` 보다 앞서는 이유: 이슈 본문이 제안한 순서이고, 환경변수 격리로 파일럿은 `SESSION_NAME` 을 못 넘기므로(`SESSION` 만 넘김) 부모 환경에 `SESSION_NAME` 이 있으면 그것을 우선한다.
+- Pilot subagent 호출: pilot이 prompt에 전달한 `SESSION=ps<N>` 이름(또는 `SESSION_NAME`)을 사용 — `ps<이슈번호>` 형태 (예: 이슈 #45 → `ps45`). 이름을 짧게 유지하는 이유: macOS Unix 소켓 경로 한도(104바이트)를 넘기면 socket bind 실패로 좀비 세션 발생. pilot 사이클 종료 시 `p[sce][0-9a-f]+` 패턴으로 일괄 정리.
+- 주의: Bash 도구는 호출마다 새 셸이라 `SESSION=ps<N>` 할당이 다음 호출에 남지 않는다. 할당과 이후 playwright-cli 명령은 같은 Bash 호출에 두거나, 매 명령에 실제 이름(`-s=ps<N>`)을 직접 쓴다.
 
 ```bash
-SESSION="${SESSION_NAME:-solver#$(openssl rand -hex 3)}"
+SESSION="${SESSION_NAME:-${SESSION:-solver#$(openssl rand -hex 3)}}"
 playwright-cli -s=$SESSION --headed open http://localhost:6173
 playwright-cli -s=$SESSION resize 1440 900   # 데스크탑 뷰포트 확보
 playwright-cli -s=$SESSION state-load .playwright-cli/state.json

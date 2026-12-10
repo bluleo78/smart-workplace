@@ -175,7 +175,7 @@ bash .claude/skills/ai-driven-pilot/scripts/board-status.sh <번호> in_progress
 
 **액션별 subagent 프롬프트** (자기완결적이어야 함 — subagent는 메인 대화 못 봄).
 
-> 세션 이름 전달 방식: Agent SDK는 환경변수를 격리하므로 SESSION_NAME 환경변수 직접 전달이 불가하다. prompt 본문에 `SESSION=ps<N>` 형태로 export 명령을 박아넣어 subagent가 첫 명령으로 실행하도록 한다. solver/explorer는 `${SESSION_NAME:-default}` 폴백을 갖고 있어 양쪽 호환.
+> 세션 이름 전달 방식: Agent SDK는 환경변수를 격리하므로 SESSION_NAME 환경변수 직접 전달이 불가하다. prompt 본문에 `SESSION=ps<N>` 형태로 export 명령을 박아넣어 subagent가 첫 명령으로 실행하도록 한다. solver 는 `${SESSION_NAME:-${SESSION:-random}}` 순으로 폴백해 prompt 의 `SESSION=ps<N>` 을 그대로 쓰고, explorer·crosscheck 는 아직 `SESSION` 을 보지 않는다(별도 이슈에서 맞춘다 — WP-2647 PR 이 같은 줄을 손봄).
 
 #### A. 신규/재처리 → solver
 ```
@@ -186,7 +186,7 @@ Agent(
 
 배경:
 - 이 작업은 ai-driven-pilot이 자율 사이클로 호출함
-- **playwright-cli 세션 이름은 `ps<N>` 사용** (예: 이슈 #45 → `ps45`). 짧게 쓰는 이유: macOS Unix 소켓 경로 104바이트 한도 — 이름이 길면 소켓 생성 실패 → 좀비 세션 발생. 첫 명령은 `SESSION=ps<N>`으로 export 후 진행.
+- **playwright-cli 세션 이름은 `ps<N>` 사용** (예: 이슈 #45 → `ps45`). 짧게 쓰는 이유: macOS Unix 소켓 경로 104바이트 한도 — 이름이 길면 소켓 생성 실패 → 좀비 세션 발생. 첫 명령은 `SESSION=ps<N>`으로 export 후 진행. 단 Bash 도구는 호출마다 새 셸이라 이 할당이 다음 호출에 남지 않는다 — `SESSION=ps<N>` 할당과 이후 playwright-cli 명령은 같은 Bash 호출에 두거나, 매 명령에 실제 이름(`-s=ps<N>`)을 직접 쓴다.
 - 작업 종료 시(정상/실패 무관) 반드시 `playwright-cli -s=$SESSION close` 실행해 세션 leak 방지.
 - 처리 완료 후 stdout 마지막 줄에 다음 중 하나로 보고 (이슈 번호 #N 포함):
   RESULT: #N / success / <커밋해시> / <변경파일수>
