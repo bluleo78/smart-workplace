@@ -167,6 +167,7 @@ RUN set -eux; \
     npm install --no-fund --no-audit --save-exact --prefix /opt/genia/opencode-config-seed "@opencode-ai/plugin@${OPENCODE_VERSION}"; \
     test -f /opt/genia/opencode-config-seed/node_modules/@opencode-ai/plugin/package.json; \
     test -f /opt/genia/opencode-config-seed/package-lock.json; \
+    test "$(jq -r '.dependencies["@opencode-ai/plugin"]' /opt/genia/opencode-config-seed/package.json)" = "${OPENCODE_VERSION}"; \
     npm cache clean --force; \
     opencode --version
 # 사내 모델 서버의 루트 CA(공개 인증서, Gen:iA Code 이미지와 같은 파일) — 시스템 CA 에 넣어 curl·git(과 setup_ca 의 합친 번들)이 믿게 한다(root 만 할 수 있다).
