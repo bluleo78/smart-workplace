@@ -114,3 +114,35 @@ test('긴 아이디·긴 액션 행도 시간은 두 줄, 결과 배지는 표 �
   const shadow = await actionButton.evaluate((el) => getComputedStyle(el).boxShadow)
   expect(shadow).not.toBe('none')
 })
+
+// WP-2656: 모바일에서도 「CSV 내보내기」 단추가 ⋯ 안에 숨지 않고 머리글 안에 제목과 겹치지 않게 보인다.
+test('export button visible in mobile header', { tag: ['@layout'] }, async ({ adminPage: page }) => {
+  await setupAdminAuth(page)
+  await page.route(
+    (url) => url.pathname === '/api/v1/admin/audit-logs',
+    (route) =>
+      route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify(createPageResponse([createAuditLog({ id: 1 })], { size: 50 })),
+      }),
+  )
+
+  await page.goto('/settings/audit-logs')
+  const button = page.getByTestId('audit-log-export')
+  await expect(button).toBeVisible()
+
+  const header = page.getByTestId('page-header')
+  const [btn, head, title, viewport] = await Promise.all([
+    button.boundingBox(),
+    header.boundingBox(),
+    header.getByRole('heading', { name: '감사 로그' }).boundingBox(),
+    page.viewportSize(),
+  ])
+  // 머리글 안 + 뷰포트 안
+  expect(btn!.y).toBeGreaterThanOrEqual(head!.y)
+  expect(btn!.y + btn!.height).toBeLessThanOrEqual(head!.y + head!.height)
+  expect(btn!.x + btn!.width).toBeLessThanOrEqual(viewport!.width)
+  // 제목과 가로로 겹치지 않는다
+  expect(btn!.x).toBeGreaterThanOrEqual(title!.x + title!.width - 1)
+})

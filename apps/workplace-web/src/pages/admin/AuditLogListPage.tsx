@@ -1,10 +1,15 @@
-import { useState } from 'react';
+import { useQueryClient } from '@tanstack/react-query';
+import { Download, Loader2 } from 'lucide-react';
+import { useRef, useState } from 'react';
+import { toast } from 'sonner';
 
+import { exportAuditLogs } from '@/api/auditLogs';
 import { type FacetDef, FacetFilter, type FilterValue } from '@/components/filter';
 import { SettingsPage } from '@/components/layout/SettingsPage';
 import { useSettingsScrollRoot } from '@/components/layout/settingsScrollRoot';
 import { ResultStatus } from '@/components/ResultStatus';
 import { Badge } from '@/components/ui/badge';
+import { Button } from '@/components/ui/button';
 import {
   Dialog,
   DialogContent,
@@ -27,7 +32,10 @@ import { TableEmptyRow } from '@/components/ui/table-empty';
 import { TableSkeletonRows } from '@/components/ui/table-skeleton';
 import { useAuditLogs } from '@/hooks/queries/useAuditLogs';
 import { useDebounceValue } from '@/hooks/useDebounceValue';
+import { extractApiErrorAsync } from '@/lib/api-error';
 import { AUDIT_ACTION_TYPES, AUDIT_RESOURCES, formatAuditAction, formatAuditResource, formatAuditResult, lastFacetValue } from '@/lib/auditLogLabels';
+import { AUDIT_EXPORT_LIMIT, buildAuditLogParams } from '@/lib/auditLogQuery';
+import { downloadBlob } from '@/lib/download';
 import { formatDateTime, formatIpAddress, formatNumber } from '@/lib/formatters';
 import { flattenUniquePages } from '@/lib/offsetPaging';
 import { ROW_ENTRY_LINK_CLASS } from '@/lib/rowEntryLink';
@@ -36,21 +44,6 @@ import type { AuditLogResponse } from '@/types/auditLog';
 
 import { AuditResultFilter } from './components/AuditResultFilter';
 import { AuditUserFilter, type AuditUserSelection } from './components/AuditUserFilter';
-
-/**
- * 날짜 문자열(YYYY-MM-DD)을 ISO 8601 UTC datetime 문자열로 변환.
- * - KST(UTC+9) 환경에서 타임존 suffix 없이 생성하면 백엔드가 UTC로 해석할 때 9시간 오프셋 오류가 발생하므로,
- *   Date 객체로 변환 후 toISOString()으로 UTC 기준 문자열(Z suffix)을 생성한다.
- * - endDate의 경우 하루의 끝(23:59:59 KST = 14:59:59 UTC)으로 설정해 inclusive 범위를 구현한다.
- */
-function toIsoDateTime(dateStr: string, endOfDay = false): string {
-  // YYYY-MM-DD를 로컬 타임존 기준 시작/끝 시각으로 파싱 후 UTC ISO 문자열로 변환
-  const [year, month, day] = dateStr.split('-').map(Number);
-  const date = endOfDay
-    ? new Date(year, month - 1, day, 23, 59, 59, 999)
-    : new Date(year, month - 1, day, 0, 0, 0, 0);
-  return date.toISOString();
-}
 
 /**
  * 감사 로그 상세 보기 다이얼로그
@@ -195,16 +188,17 @@ export default function AuditLogListPage() {
   const [detailOpen, setDetailOpen] = useState(false);
 
   // 무한 스크롤(WP-182): 필터가 바뀌면 쿼리 키가 바뀌어 첫 페이지부터 다시 받는다.
-  const logsQuery = useAuditLogs({
-    search: debouncedSearch || undefined,
+  // 목록과 CSV 내보내기가 같은 조건을 쓰도록 한 번만 만든다(WP-2656).
+  const queryParams = buildAuditLogParams({
+    search: debouncedSearch,
     userId: user?.userId,
-    actionType: actionType || undefined,
-    resource: resource || undefined,
-    result: result || undefined,
-    // 날짜 범위를 ISO datetime으로 변환하여 API에 전달 — 받는 범위(1900~9999) 밖의 날짜는 보내지 않는다.
-    startDate: startSupported ? toIsoDateTime(startDate) : undefined,
-    endDate: endSupported ? toIsoDateTime(endDate, true) : undefined,
+    actionType,
+    resource,
+    result,
+    startDate,
+    endDate,
   });
+  const logsQuery = useAuditLogs(queryParams);
   // 오류 행은 첫 페이지 실패만(isLoadingError) — LoadMoreFooter 참조
   const { data, isLoading, isLoadingError, isFetching } = logsQuery;
   const logs = flattenUniquePages(data?.pages, (log) => log.id);
@@ -215,15 +209,7 @@ export default function AuditLogListPage() {
   // 조건 키는 쿼리에 실제로 넘기는 값 전부(디바운스된 검색어 포함) — 키가 바뀐 뒤에만 읽히므로 첫 진입은 공지하지 않는다.
   // 조회 실패·로딩 중·총 건수 미확정이면 ready=false 라 비워 둔다. 다시 불러오는 중(isFetching)에도 기다린다 —
   // 캐시된 검색어로 돌아오면 옛 건수를 먼저 읽고 새 건수는 키마다 한 번만 채우는 규칙 때문에 읽지 못하므로(ContactsPage 와 같은 방식).
-  const resultKey = JSON.stringify({
-    search: debouncedSearch,
-    userId: user?.userId ?? null,
-    actionType,
-    resource,
-    result,
-    startDate: startSupported ? toIsoDateTime(startDate) : null,
-    endDate: endSupported ? toIsoDateTime(endDate, true) : null,
-  });
+  const resultKey = JSON.stringify(queryParams);
   const resultReady = !isLoading && !isLoadingError && !isFetching && totalElements != null;
   const resultText = totalElements == null ? '' : totalElements === 0 ? '검색 결과가 없습니다.' : `총 ${formatNumber(totalElements)}건`;
 
@@ -270,6 +256,48 @@ export default function AuditLogListPage() {
     setter(e.target.value);
   };
 
+  // CSV 내보내기(WP-2656) — 지금 목록과 같은 조건(queryParams)으로 받는다.
+  // 같은 틱에 두 번 눌러도 한 번만 보내도록 state(화면 비활성)와 별개로 ref 로 즉시 막는다.
+  const queryClient = useQueryClient();
+  const [exporting, setExporting] = useState(false);
+  const exportingRef = useRef(false);
+  const overLimit = totalElements != null && totalElements > AUDIT_EXPORT_LIMIT;
+  // 첫 조회 전·0건·상한 초과·받는 중에는 누를 수 없다. 총 건수가 없으면(조회 실패) 보낼 근거가 없어 같이 막는다.
+  const exportDisabled = exporting || totalElements == null || totalElements === 0 || overLimit;
+
+  /** 조건 그대로 CSV 를 받아 내려받는다. 실패는 서버 메시지(상한 초과 등)를 풀어 토스트로 알린다. */
+  const handleExport = async () => {
+    if (exportingRef.current) return;
+    exportingRef.current = true;
+    setExporting(true);
+    try {
+      const file = await exportAuditLogs(queryParams);
+      downloadBlob(file.filename, file.blob);
+      // 서버가 내보내기를 감사 기록에 남기므로 목록·총 건수가 바뀐다 — 첫 페이지만 다시 받는다(invalidate 는 스크롤로 받은 페이지를 전부 재요청).
+      await queryClient.resetQueries({ queryKey: ['auditLogs'] });
+    } catch (e) {
+      // 응답이 blob 이라 오류 본문도 blob 으로 온다 — 풀어서 서버 문구를 그대로 보인다.
+      toast.error(await extractApiErrorAsync(e, '감사 로그를 내보내지 못했습니다. 잠시 후 다시 시도해 주세요.'));
+    } finally {
+      exportingRef.current = false;
+      setExporting(false);
+    }
+  };
+
+  // 데스크톱은 actions, 모바일은 ⋯ 메뉴에 숨지 않도록 헤더 주 액션 자리로 — 같은 testid 가 두 번 그려지지 않게 mobileActions={null}.
+  const exportButton = (
+    <Button
+      variant="outline"
+      size="sm"
+      onClick={handleExport}
+      disabled={exportDisabled}
+      data-testid="audit-log-export"
+    >
+      {exporting ? <Loader2 className="animate-spin" /> : <Download />}
+      CSV 내보내기
+    </Button>
+  );
+
   /** 행 클릭 → 상세 보기 다이얼로그 열기 */
   const handleRowClick = (log: AuditLogResponse) => {
     setSelectedLog(log);
@@ -277,7 +305,7 @@ export default function AuditLogListPage() {
   };
 
   return (
-    <SettingsPage title="감사 로그">
+    <SettingsPage title="감사 로그" actions={exportButton} mobilePrimaryAction={exportButton} mobileActions={null}>
       <ResultStatus conditionKey={resultKey} ready={resultReady} text={resultText} testId="audit-log-result-status" />
       {/* 필터 줄 — 모바일(WP-183)은 검색·날짜를 한 줄씩 꽉 채우고, 나머지 컨트롤은 남는 폭을 나눠 쓴다 */}
       <div className="flex flex-wrap items-center gap-3 sm:gap-4">
@@ -336,6 +364,11 @@ export default function AuditLogListPage() {
           <span className="ml-auto text-sm text-muted-foreground" data-testid="audit-log-total">
             총 {formatNumber(totalElements)}건
           </span>
+        )}
+        {overLimit && (
+          <p className="w-full text-xs text-muted-foreground" data-testid="audit-log-export-limit">
+            CSV 내보내기는 {formatNumber(AUDIT_EXPORT_LIMIT)}건까지 — 기간을 좁혀 주세요
+          </p>
         )}
         {dateError && (
           <p id="audit-log-date-error" role="alert" className="w-full text-xs text-destructive" data-testid="audit-log-date-error">

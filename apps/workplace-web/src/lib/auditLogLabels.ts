@@ -124,6 +124,7 @@ export const AUDIT_ACTION_TYPES = [
  */
 export const AUDIT_RESOURCES = [
   { value: 'auth', label: '인증' },
+  { value: 'audit_log', label: '감사 로그' },
   { value: 'user', label: '사용자' },
   { value: 'role', label: '역할' },
   { value: 'dataset', label: '데이터셋' },

@@ -2,6 +2,7 @@ package com.workplace.audit.repository;
 
 import static org.jooq.impl.DSL.*;
 
+import com.workplace.audit.dto.AuditLogFilter;
 import com.workplace.audit.dto.AuditLogResponse;
 import com.workplace.global.dto.PageResponse;
 import com.workplace.global.util.LikePatternUtils;
@@ -14,6 +15,8 @@ import org.jooq.DSLContext;
 import org.jooq.Field;
 import org.jooq.JSONB;
 import org.jooq.Record;
+import org.jooq.Record13;
+import org.jooq.SelectLimitStep;
 import org.jooq.Table;
 import org.springframework.stereotype.Repository;
 
@@ -180,10 +183,68 @@ public class AuditLogRepository {
       LocalDateTime endDate,
       int page,
       int size) {
+    Condition condition =
+        buildCondition(
+            new AuditLogFilter(search, userId, actionType, resource, result, startDate, endDate));
+
+    long totalElements = dsl.selectCount().from(AUDIT_LOG).where(condition).fetchOne(0, long.class);
+
+    List<AuditLogResponse> content =
+        selectOrdered(condition)
+            // long 으로 곱한다 — int 로 곱하면 아주 큰 page 에서 넘쳐 첫 페이지·음수 오프셋이 됐다(WP-774).
+            .offset((long) page * size)
+            .limit(size)
+            .fetch(this::mapToResponse);
+
+    int totalPages = (int) Math.ceil((double) totalElements / size);
+    return new PageResponse<>(content, page, size, totalElements, totalPages);
+  }
+
+  /**
+   * 목록·내보내기가 함께 쓰는 조회 — 같은 컬럼을 고르고 같은 순서로 정렬한다. id 보조 정렬(WP-182): 같은 시각 행의 순서가 요청마다 달라지면 페이지를 이어
+   * 붙이는 무한 스크롤에서 행이 중복되거나 누락된다 — 정렬을 결정적으로 고정한다.
+   */
+  private SelectLimitStep<
+          Record13<
+              Long,
+              Long,
+              String,
+              String,
+              String,
+              String,
+              String,
+              LocalDateTime,
+              String,
+              String,
+              String,
+              String,
+              JSONB>>
+      selectOrdered(Condition condition) {
+    return dsl.select(
+            AL_ID,
+            AL_USER_ID,
+            AL_USERNAME,
+            AL_ACTION_TYPE,
+            AL_RESOURCE,
+            AL_RESOURCE_ID,
+            AL_DESCRIPTION,
+            AL_ACTION_TIME,
+            AL_IP_ADDRESS,
+            AL_USER_AGENT,
+            AL_RESULT,
+            AL_ERROR_MESSAGE,
+            AL_METADATA)
+        .from(AUDIT_LOG)
+        .where(condition)
+        .orderBy(AL_ACTION_TIME.desc(), AL_ID.desc());
+  }
+
+  /** 목록·내보내기가 함께 쓰는 WHERE 조건 — 같은 필터가 같은 행을 고르도록 한곳에서 만든다. */
+  private Condition buildCondition(AuditLogFilter f) {
     Condition condition = noCondition();
 
-    if (search != null && !search.isBlank()) {
-      String pattern = LikePatternUtils.containsPattern(search.trim());
+    if (f.search() != null && !f.search().isBlank()) {
+      String pattern = LikePatternUtils.containsPattern(f.search().trim());
       condition =
           condition.and(
               AL_USERNAME
@@ -192,59 +253,38 @@ public class AuditLogRepository {
     }
 
     // 사용자별 정확 일치 필터 (#89): username free-text 검색과 달리 user_id 컬럼으로 직접 조회.
-    if (userId != null) {
-      condition = condition.and(AL_USER_ID.eq(userId));
+    if (f.userId() != null) {
+      condition = condition.and(AL_USER_ID.eq(f.userId()));
     }
 
-    if (actionType != null && !actionType.isBlank()) {
-      condition = condition.and(AL_ACTION_TYPE.eq(actionType));
+    if (f.actionType() != null && !f.actionType().isBlank()) {
+      condition = condition.and(AL_ACTION_TYPE.eq(f.actionType()));
     }
 
-    if (resource != null && !resource.isBlank()) {
-      condition = condition.and(AL_RESOURCE.eq(resource));
+    if (f.resource() != null && !f.resource().isBlank()) {
+      condition = condition.and(AL_RESOURCE.eq(f.resource()));
     }
 
-    if (result != null && !result.isBlank()) {
-      condition = condition.and(AL_RESULT.eq(result));
+    if (f.result() != null && !f.result().isBlank()) {
+      condition = condition.and(AL_RESULT.eq(f.result()));
     }
 
     // 날짜 범위 필터: startDate 이상, endDate 이하
-    if (startDate != null) {
-      condition = condition.and(AL_ACTION_TIME.greaterOrEqual(startDate));
+    if (f.startDate() != null) {
+      condition = condition.and(AL_ACTION_TIME.greaterOrEqual(f.startDate()));
     }
 
-    if (endDate != null) {
-      condition = condition.and(AL_ACTION_TIME.lessOrEqual(endDate));
+    if (f.endDate() != null) {
+      condition = condition.and(AL_ACTION_TIME.lessOrEqual(f.endDate()));
     }
+    return condition;
+  }
 
-    long totalElements = dsl.selectCount().from(AUDIT_LOG).where(condition).fetchOne(0, long.class);
-
-    List<AuditLogResponse> content =
-        dsl.select(
-                AL_ID,
-                AL_USER_ID,
-                AL_USERNAME,
-                AL_ACTION_TYPE,
-                AL_RESOURCE,
-                AL_RESOURCE_ID,
-                AL_DESCRIPTION,
-                AL_ACTION_TIME,
-                AL_IP_ADDRESS,
-                AL_USER_AGENT,
-                AL_RESULT,
-                AL_ERROR_MESSAGE,
-                AL_METADATA)
-            .from(AUDIT_LOG)
-            .where(condition)
-            // id 보조 정렬(WP-182): 같은 시각 행의 순서가 요청마다 달라지면 페이지를 이어 붙이는 무한 스크롤에서
-            // 행이 중복되거나 누락된다 — 정렬을 결정적으로 고정한다.
-            .orderBy(AL_ACTION_TIME.desc(), AL_ID.desc())
-            // long 으로 곱한다 — int 로 곱하면 아주 큰 page 에서 넘쳐 첫 페이지·음수 오프셋이 됐다(WP-774).
-            .offset((long) page * size)
-            .limit(size)
-            .fetch(this::mapToResponse);
-
-    int totalPages = (int) Math.ceil((double) totalElements / size);
-    return new PageResponse<>(content, page, size, totalElements, totalPages);
+  /**
+   * 내보내기용 전체 조회 — 페이징 없이 목록과 같은 정렬(action_time desc, id desc)로. max 건까지만 읽는다(호출자가 limit + 1 로 불러 상한
+   * 초과를 판정).
+   */
+  public List<AuditLogResponse> findAllForExport(AuditLogFilter f, int max) {
+    return selectOrdered(buildCondition(f)).limit(max).fetch(this::mapToResponse);
   }
 }

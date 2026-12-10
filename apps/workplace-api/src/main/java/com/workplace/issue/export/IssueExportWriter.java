@@ -1,24 +1,15 @@
 package com.workplace.issue.export;
 
+import com.workplace.global.export.CsvWriter;
 import com.workplace.issue.dto.IssueResponse;
-import java.io.BufferedWriter;
 import java.io.IOException;
 import java.io.OutputStream;
-import java.io.OutputStreamWriter;
-import java.nio.charset.StandardCharsets;
 import java.util.List;
-import java.util.regex.Pattern;
 import org.dhatim.fastexcel.Workbook;
 import org.dhatim.fastexcel.Worksheet;
 
 /** 내보내기 파일 쓰기(WP-2313) — 열 정의대로 xlsx(스트리밍) 또는 CSV(UTF-8 BOM, CRLF)를 출력 스트림에 쓴다. */
 public final class IssueExportWriter {
-
-  /** 엑셀이 UTF-8 CSV 를 한글 깨짐 없이 열도록 앞에 붙이는 BOM(U+FEFF — UTF-8 로 EF BB BF). */
-  private static final char BOM = '\uFEFF';
-
-  /** 부호 붙은 순수 숫자 — 수식 방어 접두를 붙이지 않는 값. */
-  private static final Pattern PLAIN_NUMBER = Pattern.compile("^[+-]?\\d+(\\.\\d+)?$");
 
   private IssueExportWriter() {}
 
@@ -36,58 +27,17 @@ public final class IssueExportWriter {
     }
   }
 
-  /**
-   * CSV — 머리글 + 행. 쉼표·따옴표·줄바꿈이 든 값은 따옴표로 감싸고 따옴표는 두 번 쓴다. 64KB 버퍼 writer 로 쓰고 끝에 flush 만 한다(서블릿
-   * 스트림은 닫지 않는다).
-   */
+  /** CSV — 머리글·행을 문자열 리스트로 만들어 공용 {@link CsvWriter} 에 넘긴다(규칙은 거기 한 곳). */
   private static void writeCsv(
       List<IssueExportColumn> cols, List<IssueResponse> rows, OutputStream out) throws IOException {
-    BufferedWriter w =
-        new BufferedWriter(new OutputStreamWriter(out, StandardCharsets.UTF_8), 64 * 1024);
-    w.write(BOM);
-    for (int c = 0; c < cols.size(); c++) {
-      if (c > 0) {
-        w.write(',');
-      }
-      w.write(csv(cols.get(c).header()));
-    }
-    w.write("\r\n");
-    for (IssueResponse row : rows) {
-      for (int c = 0; c < cols.size(); c++) {
-        if (c > 0) {
-          w.write(',');
-        }
-        w.write(csv(cols.get(c).value().apply(row)));
-      }
-      w.write("\r\n");
-    }
-    w.flush();
-  }
-
-  /** CSV 셀 하나를 만든다 — 수식 시작 문자 방어 후 필요하면 따옴표로 감싼다. */
-  private static String csv(String v) {
-    String s = sanitizeForSpreadsheet(v == null ? "" : v);
-    if (s.indexOf(',') >= 0
-        || s.indexOf('"') >= 0
-        || s.indexOf('\n') >= 0
-        || s.indexOf('\r') >= 0) {
-      return '"' + s.replace("\"", "\"\"") + '"';
-    }
-    return s;
-  }
-
-  /**
-   * 스프레드시트 수식 방어(CSV 인젝션) — 엑셀이 = + - @ 탭 CR 로 시작하는 셀을 수식으로 실행할 수 있어(제목 등 사용자 입력이 원천) 앞에 작은따옴표를 붙여
-   * 문자열로 읽히게 한다. 내보내기의 모든 열 값은 텍스트라 숫자로 인정할 값(-3, +1.5 같은 순수 숫자)만 그대로 둔다. xlsx 는 값을 문자열 셀로 써서 해당
-   * 없음.
-   */
-  private static String sanitizeForSpreadsheet(String s) {
-    if (!s.isEmpty()
-        && "=+-@\t\r".indexOf(s.charAt(0)) >= 0
-        && !PLAIN_NUMBER.matcher(s).matches()) {
-      return "'" + s;
-    }
-    return s;
+    List<String> headers = cols.stream().map(IssueExportColumn::header).toList();
+    // 행을 쓰는 순간에 셀로 바꾼다 — 셀 목록 전체를 미리 만들지 않는다.
+    Iterable<List<String>> body =
+        () ->
+            rows.stream()
+                .map(row -> cols.stream().map(c -> c.value().apply(row)).toList())
+                .iterator();
+    CsvWriter.write(headers, body, out);
   }
 
   /** xlsx — 시트 "이슈", 첫 줄 머리글(굵게), 값은 모두 문자열 셀. */
