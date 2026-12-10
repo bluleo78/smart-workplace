@@ -132,7 +132,8 @@ needs_human 판단 시:
 
 **세션 이름 규약**:
 - 사용자 직접 호출: 워크트리에서는 고정 이름 `solver-<워크트리 이름>`(워크트리 이름 = `git rev-parse --show-toplevel` 의 마지막 이름, 무작위 접미사 없음, 워크트리 이름이 이슈 키를 담는 규약. 워크트리마다 한 회차만 돌린다). 저장소 루트(워크트리 아님)에서는 이름이 모두 같아 서로의 세션을 닫으므로 아래 코드가 무작위 꼬리를 붙인다(루트에서는 고정 이름이 아니라 방치된 세션을 감독 루프가 2시간 뒤 정리한다). 접두+이름 전체를 40자 이내로 자른다(소켓 경로 한도 약 100바이트 — 루트에서만 이름을 20자로 줄여 꼬리를 붙인다). 시작 때 `playwright-cli -s=<내 이름> close` 로 내 이름과 정확히 같은 옛 세션만 닫고(다른 이름은 절대 건드리지 않음), 끝에 반드시 close 한다. 방치된 세션은 감독 루프가 2시간 뒤 정리하며, 2시간을 넘겨 세션이 죽었으면 `ai-driven-explorer/references/session-recovery.md` 대로 닫고 다시 연다.
-- Pilot subagent 호출: pilot이 prompt에 전달한 이름 사용 — `ps<이슈번호>` 형태 (예: 이슈 #45 → `ps45`). 이름을 짧게 유지하는 이유: macOS Unix 소켓 경로 한도(104바이트)를 넘기면 socket bind 실패로 좀비 세션 발생. pilot 사이클 종료 시 `p[sce][0-9a-f]+` 패턴으로 일괄 정리.
+- Pilot subagent 호출: pilot이 prompt에 전달한 `SESSION=ps<N>` 이름(또는 `SESSION_NAME`)을 사용 — `ps<이슈번호>` 형태 (예: 이슈 #45 → `ps45`). 이름을 짧게 유지하는 이유: macOS Unix 소켓 경로 한도(104바이트)를 넘기면 socket bind 실패로 좀비 세션 발생. pilot 사이클 종료 시 `p[sce][0-9a-f]+` 패턴으로 일괄 정리. `SESSION_NAME` 이 `SESSION` 보다 앞서는 이유: 이슈 본문이 제안한 순서이고, 환경변수 격리로 파일럿은 `SESSION_NAME` 을 못 넘기므로(`SESSION` 만 넘김) 부모 환경에 `SESSION_NAME` 이 있으면 그것을 우선한다.
+- 주의: Bash 도구는 호출마다 새 셸이라 `SESSION=ps<N>` 할당이 다음 호출에 남지 않는다. 할당과 이후 playwright-cli 명령은 같은 Bash 호출에 두거나, 매 명령에 실제 이름(`-s=ps<N>`)을 직접 쓴다.
 
 ```bash
 # 저장소 루트(워크트리 아님 — 하위 폴더 포함)에서는 같은 이름이 겹쳐 시작 때 close 가 다른 회차의 브라우저를 닫으므로 이름을 20자로 자르고 무작위 꼬리를 붙인다.
@@ -141,7 +142,7 @@ BASE="$(basename "$(git rev-parse --show-toplevel 2>/dev/null || pwd)")"   # 하
 if [ "$(git rev-parse --path-format=absolute --git-dir 2>/dev/null)" = "$(git rev-parse --path-format=absolute --git-common-dir 2>/dev/null)" ]; then
   BASE="$(printf '%s' "$BASE" | cut -c1-20)-$(openssl rand -hex 2)"
 fi
-SESSION="${SESSION_NAME:-$(printf '%s' "solver-$BASE" | cut -c1-40)}"
+SESSION="${SESSION_NAME:-${SESSION:-$(printf '%s' "solver-$BASE" | cut -c1-40)}}"   # 파일럿이 넘긴 SESSION=ps<N> 을 쓰고, 없으면 고정 이름(WP-2654)
 playwright-cli -s=$SESSION close 2>/dev/null || true   # 시작 때 같은 이름 옛 세션 닫기
 playwright-cli -s=$SESSION --headed open http://localhost:6173
 playwright-cli -s=$SESSION resize 1440 900   # 데스크탑 뷰포트 확보
