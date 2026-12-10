@@ -103,6 +103,13 @@ public class FileUploadService {
    */
   static final long THUMBNAIL_MAX_SOURCE_BYTES = 10L * 1024 * 1024;
 
+  /**
+   * 드라이브 HTML 파일의 최대 크기(20MB, WP-2600 리뷰 후속). 드라이브 HTML 미리 보기는 AI 스크립트 보안 검사를 거쳐야 스크립트를 켤 수 있는데, 그
+   * 검사 (fileai FileSecurityCheckPipeline.MAX_BYTES)가 20MB 까지만 읽는다 — 파일당 1GB 를 그대로 받으면 검사가 too-large
+   * 로 실패한 HTML 이 남는다. 그래서 HTML 만 검사 상한과 같은 값으로 묶는다 — 보안 검사가 이 상수를 그대로 쓴다.
+   */
+  public static final long DRIVE_HTML_MAX_BYTES = 20L * 1024 * 1024;
+
   private final DSLContext dsl;
   private final ThumbnailGenerator thumbnailGenerator;
   private final FilePathBuilder pathBuilder;
@@ -241,17 +248,30 @@ public class FileUploadService {
   }
 
   /**
-   * 파일당 상한 검사(WP-2600) — 형식과 무관하게 {@code perFileMaxBytes} 하나만 본다. 범주는 썸네일 생성 등 저장 후속 처리가 쓰므로 정해서
-   * 돌려준다.
+   * 파일당 상한 검사(WP-2600) — 형식과 무관하게 {@code perFileMaxBytes} 하나만 본다(HTML 만 보안 검사 상한 {@link
+   * #DRIVE_HTML_MAX_BYTES} 를 더 본다). 범주는 썸네일 생성 등 저장 후속 처리가 쓰므로 정해서 돌려준다.
    *
    * @return 정한 범주
    */
   private static String requireWithinPerFileLimit(UploadSource file, long perFileMaxBytes) {
-    if (file.size() > perFileMaxBytes) {
-      throw FileSizeLimitExceededException.perFile(
-          perFileMaxBytes, SafeFileNames.sanitize(file.originalName(), "file"));
+    long cap = driveMaxBytesFor(file.originalName(), file.contentType(), perFileMaxBytes);
+    if (file.size() > cap) {
+      String safeName = SafeFileNames.sanitize(file.originalName(), "file");
+      throw cap < perFileMaxBytes
+          ? FileSizeLimitExceededException.html(cap, safeName)
+          : FileSizeLimitExceededException.perFile(cap, safeName);
     }
     return categoryOf(MimeNormalizer.normalize(file.originalName(), file.contentType()));
+  }
+
+  /**
+   * 드라이브에서 이 파일에 거는 상한(바이트) — HTML 이면 보안 검사 상한({@link #DRIVE_HTML_MAX_BYTES})과 파일당 상한 중 작은 값, 그 밖은
+   * 파일당 상한. 저장(여기)과 업로드 링크의 소비 전 검사·발급 maxBytes(DriveUploadLimits)가 이 한 규칙을 쓴다(WP-2600 리뷰 후속).
+   */
+  public static long driveMaxBytesFor(String fileName, String mime, long perFileMaxBytes) {
+    return MimeNormalizer.isHtml(mime, fileName)
+        ? Math.min(perFileMaxBytes, DRIVE_HTML_MAX_BYTES)
+        : perFileMaxBytes;
   }
 
   /**

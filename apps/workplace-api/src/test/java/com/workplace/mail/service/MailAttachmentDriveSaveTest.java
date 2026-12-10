@@ -398,7 +398,7 @@ class MailAttachmentDriveSaveTest extends IntegrationTestBase {
 
     save(att, space.id(), null)
         .andExpect(status().isBadRequest())
-        .andExpect(jsonPath("$.message").value("파일당 최대 100MB까지 업로드할 수 있습니다: huge.pdf"));
+        .andExpect(jsonPath("$.message").value("메일 첨부는 최대 100MB까지 드라이브에 저장할 수 있습니다: huge.pdf"));
 
     verify(attachmentService, never()).downloadForPreview(anyLong(), any(), any());
     assertThat(driveFileCount()).isZero();
@@ -427,7 +427,7 @@ class MailAttachmentDriveSaveTest extends IntegrationTestBase {
 
     save(att, space.id(), null)
         .andExpect(status().isBadRequest())
-        .andExpect(jsonPath("$.message").value("파일당 최대 100MB까지 업로드할 수 있습니다: clip.mp4"));
+        .andExpect(jsonPath("$.message").value("메일 첨부는 최대 100MB까지 드라이브에 저장할 수 있습니다: clip.mp4"));
 
     verify(attachmentService, never()).downloadForPreview(anyLong(), any(), any());
     assertThat(driveFileCount()).isZero();

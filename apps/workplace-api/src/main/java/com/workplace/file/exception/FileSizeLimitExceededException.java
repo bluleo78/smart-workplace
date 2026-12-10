@@ -46,10 +46,31 @@ public class FileSizeLimitExceededException extends RuntimeException {
     return new FileSizeLimitExceededException(perFileMessage(maxBytes, fileName));
   }
 
+  /**
+   * 드라이브 HTML 상한 초과(WP-2600 리뷰 후속) — HTML 은 스크립트 보안 검사가 읽는 크기까지만 받는다. 예: 「HTML 파일은 최대 20MB까지 업로드할 수
+   * 있습니다: page.html」.
+   */
+  public static FileSizeLimitExceededException html(long maxBytes, String fileName) {
+    return new FileSizeLimitExceededException(htmlMessage(maxBytes, fileName));
+  }
+
+  /** 드라이브 HTML 상한 초과 안내 문구 — 업로드 링크처럼 다른 예외로 거절하는 곳도 같은 문구를 쓴다. */
+  public static String htmlMessage(long maxBytes, String fileName) {
+    return withFileName("HTML 파일은 최대 " + formatSize(maxBytes) + "까지 업로드할 수 있습니다", fileName);
+  }
+
+  /**
+   * 메일 첨부를 드라이브에 저장할 때의 상한 초과(WP-2600 리뷰 후속) — 메일 첨부는 메모리에 받아 저장하므로 드라이브 파일당 상한(1GB)보다 작은 상한이 걸린다.
+   * 화면의 「파일당 최대 1GB」와 헷갈리지 않게 메일 저장 상한임을 밝힌다. 예: 「메일 첨부는 최대 100MB까지 드라이브에 저장할 수 있습니다: a.zip」.
+   */
+  public static FileSizeLimitExceededException mailToDrive(long maxBytes, String fileName) {
+    return new FileSizeLimitExceededException(
+        withFileName("메일 첨부는 최대 " + formatSize(maxBytes) + "까지 드라이브에 저장할 수 있습니다", fileName));
+  }
+
   /** 파일당 상한 초과 안내 문구 — 업로드 링크처럼 다른 예외로 거절하는 곳도 같은 문구를 쓴다(WP-2600). */
   public static String perFileMessage(long maxBytes, String fileName) {
-    String text = "파일당 최대 " + formatSize(maxBytes) + "까지 업로드할 수 있습니다";
-    return fileName == null || fileName.isBlank() ? text : text + ": " + fileName;
+    return withFileName("파일당 최대 " + formatSize(maxBytes) + "까지 업로드할 수 있습니다", fileName);
   }
 
   /**
@@ -59,8 +80,7 @@ public class FileSizeLimitExceededException extends RuntimeException {
    */
   public static String message(String category, long maxBytes, String fileName) {
     String label = CATEGORY_LABELS.getOrDefault(category, "이 형식의");
-    String text = label + " 파일은 최대 " + formatSize(maxBytes) + "까지 업로드할 수 있습니다";
-    return fileName == null || fileName.isBlank() ? text : text + ": " + fileName;
+    return withFileName(label + " 파일은 최대 " + formatSize(maxBytes) + "까지 업로드할 수 있습니다", fileName);
   }
 
   /**
@@ -69,8 +89,7 @@ public class FileSizeLimitExceededException extends RuntimeException {
    * <p>예: 「첨부 파일은 최대 25MB까지 업로드할 수 있습니다: backup.zip」.
    */
   public static String attachmentMessage(long maxBytes, String fileName) {
-    String text = "첨부 파일은 최대 " + formatSize(maxBytes) + "까지 업로드할 수 있습니다";
-    return fileName == null || fileName.isBlank() ? text : text + ": " + fileName;
+    return withFileName("첨부 파일은 최대 " + formatSize(maxBytes) + "까지 업로드할 수 있습니다", fileName);
   }
 
   /**
@@ -89,5 +108,10 @@ public class FileSizeLimitExceededException extends RuntimeException {
           + "MB";
     }
     return bytes >= 1024 ? (bytes / 1024) + "KB" : bytes + "B";
+  }
+
+  /** 안내 문구 끝에 거절한 파일 이름을 붙인다(없으면 붙이지 않는다) — 여러 파일을 함께 올려도 어느 파일인지 알게. */
+  private static String withFileName(String text, String fileName) {
+    return fileName == null || fileName.isBlank() ? text : text + ": " + fileName;
   }
 }

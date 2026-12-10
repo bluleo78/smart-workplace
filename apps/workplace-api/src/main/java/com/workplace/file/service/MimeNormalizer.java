@@ -172,6 +172,29 @@ public final class MimeNormalizer {
     return (semi >= 0 ? mime.substring(0, semi) : mime).trim().toLowerCase(Locale.ROOT);
   }
 
+  /** 형식을 알려 주지 않는 범용 mime — 이때만 파일명 확장자로 HTML 을 고른다. */
+  private static final Set<String> GENERIC_MIMES =
+      Set.of(
+          "application/octet-stream",
+          "binary/octet-stream",
+          "application/force-download",
+          "application/x-download",
+          "application/unknown");
+
+  /**
+   * HTML 파일인지. mime 기본형이 {@code text/html} 이거나, mime 이 비었거나 범용이면서 파일명이 {@code .html}/{@code .htm}
+   * 으로 끝나면 참. 드라이브 HTML 상한(FileUploadService)과 HTML 스크립트 보안 검사(fileai HtmlScriptRules)가 같은 규칙으로
+   * HTML 을 가르게 여기 한 곳에 둔다(WP-2600 리뷰 후속 — 「text/html; charset=utf-8」 처럼 파라미터가 붙은 값도 HTML).
+   */
+  public static boolean isHtml(String mime, String filename) {
+    String base = baseMime(mime);
+    if ("text/html".equals(base)) return true;
+    if (!base.isEmpty() && !GENERIC_MIMES.contains(base)) return false;
+    if (filename == null) return false;
+    String name = filename.trim().toLowerCase(Locale.ROOT);
+    return name.endsWith(".html") || name.endsWith(".htm");
+  }
+
   /**
    * 파일명·브라우저 mime 으로 정규화된 mime 을 결정한다.
    *

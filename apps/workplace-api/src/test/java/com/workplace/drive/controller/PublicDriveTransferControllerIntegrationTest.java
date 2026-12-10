@@ -531,11 +531,12 @@ class PublicDriveTransferControllerIntegrationTest extends IntegrationTestBase {
   }
 
   /**
-   * Content-Type 없이 올린({@code curl -T}) 실제 PNG 는 바이트로 image/png 가 된다(WP-523). 이미지 상한(10MB)을 넘는 큰
-   * 이미지는 이미 쓴 링크가 실패하지 않게 받은 그대로 저장하고, 이름만 .png 인 다른 바이트는 이미지로 바뀌지 않는다.
+   * Content-Type 없이 올린({@code curl -T}) 실제 PNG 는 바이트로 image/png 가 된다(WP-523). 옛 이미지 상한(10MB)을 넘는 큰
+   * 이미지도 드라이브는 파일당 상한 하나라 image/png 로 저장되고(WP-2600 리뷰 후속 — 일반 업로드와 같은 MIME), 이름만 .png 인 다른 바이트는
+   * 이미지로 바뀌지 않는다.
    */
   @Test
-  void put_withoutContentType_realImage_isStoredAsImage_largeOrFakeStaysAsIs() throws Exception {
+  void put_withoutContentType_realImage_isStoredAsImage_evenLarge_fakeStaysAsIs() throws Exception {
     mockMvc
         .perform(put(issueUploadPath(owner, "{\"name\":\"화면.png\"}")).content(pngBytes(64)))
         .andExpect(status().isCreated())
@@ -546,7 +547,7 @@ class PublicDriveTransferControllerIntegrationTest extends IntegrationTestBase {
             put(issueUploadPath(owner, "{\"name\":\"큰 화면.png\"}"))
                 .content(pngBytes(11 * 1024 * 1024)))
         .andExpect(status().isCreated())
-        .andExpect(jsonPath("$.mimeType").value("application/octet-stream"));
+        .andExpect(jsonPath("$.mimeType").value("image/png"));
 
     mockMvc
         .perform(
@@ -672,6 +673,31 @@ class PublicDriveTransferControllerIntegrationTest extends IntegrationTestBase {
     }
     mockMvc
         .perform(put(path).content("작음".getBytes(StandardCharsets.UTF_8)))
+        .andExpect(status().isCreated());
+  }
+
+  /**
+   * WP-2600 리뷰 후속: HTML 이름의 업로드 링크는 발급 응답 maxBytes 부터 보안 검사 상한(20MB)이고, 그보다 큰 선언은 본문을 받기 전에 400 —
+   * 링크를 소비하지 않아 같은 링크로 작은 HTML 을 다시 올릴 수 있다.
+   */
+  @Test
+  void htmlUploadLink_capIs20MB_andOverCapIsRejectedBeforeConsume() throws Exception {
+    mockMvc
+        .perform(
+            post("/api/v1/drive/spaces/" + spaceId + "/upload-link")
+                .header("Authorization", bearer(owner))
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"name\":\"보고서.html\"}"))
+        .andExpect(status().isCreated())
+        .andExpect(jsonPath("$.maxBytes").value(20L * 1024 * 1024));
+
+    String path = issueUploadPath(owner, "{\"name\":\"큰 보고서.html\"}");
+    mockMvc
+        .perform(put(path).content(new byte[20 * 1024 * 1024 + 1]))
+        .andExpect(status().isBadRequest())
+        .andExpect(jsonPath("$.message").value(containsString("HTML 파일은 최대 20MB까지 업로드할 수 있습니다")));
+    mockMvc
+        .perform(put(path).content("<html><p>작음</p></html>".getBytes(StandardCharsets.UTF_8)))
         .andExpect(status().isCreated());
   }
 

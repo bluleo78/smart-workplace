@@ -255,6 +255,46 @@ class FileUploadServiceTest extends IntegrationTestBase {
     assertThat(written[0]).isFalse();
   }
 
+  /**
+   * WP-2600 리뷰 후속: 드라이브 HTML 은 스크립트 보안 검사 상한(20MB)까지만 받는다 — 넘으면 검사할 수 없는 HTML 이 저장되기 때문. 20MB 딱 맞으면
+   * 받는다.
+   */
+  @Test
+  void stageForDrive_html_cappedAtSecurityCheckLimit() {
+    long twentyMb = 20L * 1024 * 1024;
+    UploadSource ok = UploadSource.of(sizedStub("page.html", "text/html", twentyMb));
+    UploadSource staged = fileUploadService.stageForDrive(ok, GB);
+    assertThat(staged.writer()).isInstanceOf(UploadSource.Staged.class);
+    fileUploadService.discardStaged(staged);
+
+    boolean[] written = {false};
+    UploadSource over =
+        new UploadSource("big.html", "text/html", twentyMb + 1, (store, path) -> written[0] = true);
+    assertThatThrownBy(() -> fileUploadService.stageForDrive(over, GB))
+        .isInstanceOf(FileSizeLimitExceededException.class)
+        .hasMessage("HTML 파일은 최대 20MB까지 업로드할 수 있습니다: big.html");
+    assertThat(written[0]).isFalse();
+
+    // 파라미터가 붙은 text/html·범용 mime + .html 이름도 HTML 로 본다(보안 검사와 같은 판정)
+    for (UploadSource src :
+        List.of(
+            new UploadSource(
+                "a.html", "text/html; charset=utf-8", twentyMb + 1, (store, path) -> {}),
+            new UploadSource("b.html", "TEXT/HTML", twentyMb + 1, (store, path) -> {}),
+            new UploadSource("c.html", "binary/octet-stream", twentyMb + 1, (store, path) -> {}))) {
+      assertThatThrownBy(() -> fileUploadService.stageForDrive(src, GB))
+          .isInstanceOf(FileSizeLimitExceededException.class)
+          .hasMessageContaining("HTML 파일은 최대 20MB");
+    }
+
+    // Content-Type 이 비어도 확장자로 HTML 이면 같은 상한
+    UploadSource byName =
+        new UploadSource("x.htm", null, twentyMb + 1, (store, path) -> written[0] = true);
+    assertThatThrownBy(() -> fileUploadService.stageForDrive(byName, GB))
+        .isInstanceOf(FileSizeLimitExceededException.class)
+        .hasMessageContaining("HTML 파일은 최대 20MB");
+  }
+
   @Test
   void uploadForDrive_perFileCap_boundary() throws IOException {
     assertThat(
