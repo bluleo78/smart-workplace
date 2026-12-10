@@ -278,7 +278,93 @@ export interface LineHunk {
 /** 앞뒤 같은 줄을 뺀 가운데에서 최장 공통 부분열을 구하는 칸 수 상한 — 넘으면 가운데 전체를 한 덩어리로 본다(수천 줄 노트에서 계산이 폭주하지 않게). */
 const LCS_CELL_CAP = 4_000_000;
 
-/** 두 줄 목록의 차이를 덩어리로 돌려준다. 앞·뒤의 같은 줄을 먼저 걷어 내고 가운데만 LCS 로 맞춘다. */
+/** Myers 차분이 허용하는 편집 거리(지운 줄 + 더한 줄) 상한 — 탐색 상태를 d 마다 저장해 메모리가 ≈ D² 라서, LCS 표(LCS_CELL_CAP)와 같은 수백만 칸 규모로 묶는다. 한 줄을 고치면 지움·더함 2로 세므로 고친 줄로는 약 1,000줄이 상한이다. */
+const MYERS_MAX_EDITS = 2000;
+
+/** Myers 탐색의 줄 비교 횟수 상한 — 편집 수가 상한 안이어도 수십만 줄 문서에서는 O((n+m)·D) 비교가 될 수 있어, 응답이 늦어지지 않게 넘으면 포기하고 한 덩어리로 본다. */
+const MYERS_MAX_COMPARES = 50_000_000;
+
+/**
+ * before[head, bEnd) 와 after[head, aEnd) 사이의 최소 편집 덩어리를 Myers O(ND) 차분으로 구한다(WP-2677).
+ * LCS 표를 못 쓰는 긴 가운데에서도, 바뀐 곳이 적으면(편집 거리 D ≤ MYERS_MAX_EDITS) 멀리 떨어진 변경을 따로 센다.
+ * D 가 상한을 넘으면 null — 호출자가 가운데 전체를 한 덩어리로 본다. 인덱스는 head 를 더한 절대값이다.
+ */
+export function myersHunks(
+  before: readonly string[],
+  after: readonly string[],
+  head: number,
+  bEnd: number,
+  aEnd: number,
+  maxCompares: number = MYERS_MAX_COMPARES,
+): LineHunk[] | null {
+  const n = bEnd - head;
+  const m = aEnd - head;
+  const off = MYERS_MAX_EDITS + 1;
+  // v[off + k] = 대각선 k(= x - y)에서 지금까지 가장 멀리 간 x.
+  const v = new Int32Array(2 * off + 1);
+  // trace[d] = d 번째 탐색을 시작하기 전(= d-1 단계 결과)의 v 중 k ∈ [-d, d] 조각(인덱스 k + d). 되짚을 때 쓴다.
+  const trace: Int32Array[] = [];
+  let found = -1;
+  // 대각선 미끄러짐에서 한 줄 비교 횟수 — maxCompares 를 넘으면 null 로 포기한다.
+  let compares = 0;
+  for (let d = 0; d <= MYERS_MAX_EDITS && found < 0; d++) {
+    trace.push(v.slice(off - d, off + d + 1));
+    for (let k = -d; k <= d; k += 2) {
+      // 아래(더함)에서 오는 쪽이 더 멀리 갔으면 그쪽, 아니면 오른쪽(지움)에서 온다.
+      let x = k === -d || (k !== d && v[off + k - 1] < v[off + k + 1]) ? v[off + k + 1] : v[off + k - 1] + 1;
+      let y = x - k;
+      const startX = x;
+      // 같은 줄이면 대각선으로 미끄러진다(비용 0).
+      while (x < n && y < m && before[head + x] === after[head + y]) {
+        x++;
+        y++;
+      }
+      compares += x - startX + 1;
+      if (compares > maxCompares) return null;
+      v[off + k] = x;
+      if (x >= n && y >= m) {
+        found = d;
+        break;
+      }
+    }
+  }
+  if (found < 0) return null;
+
+  // 끝에서부터 되짚어 (지움|더함) 한 칸짜리 편집을 모은다. 각 편집은 (px,py) → (x,y) 로 한 칸 움직인 것.
+  const edits: { px: number; py: number; x: number; y: number }[] = [];
+  let x = n;
+  let y = m;
+  for (let d = found; d > 0; d--) {
+    const t = trace[d];
+    const k = x - y;
+    const prevK = k === -d || (k !== d && t[k - 1 + d] < t[k + 1 + d]) ? k + 1 : k - 1;
+    const px = t[prevK + d];
+    const py = px - prevK;
+    // 아래에서 왔으면 after 한 줄을 더한 것, 오른쪽에서 왔으면 before 한 줄을 지운 것이다(그 뒤의 같은 줄 대각선은 편집이 아니다).
+    const inserted = prevK === k + 1;
+    edits.push({ px, py, x: inserted ? px : px + 1, y: inserted ? py + 1 : py });
+    x = px;
+    y = py;
+  }
+  edits.reverse();
+
+  // 같은 줄로 끊기지 않고 이어진 편집(한 편집의 끝 = 다음 편집의 시작)은 한 덩어리로 묶는다.
+  const hunks: LineHunk[] = [];
+  let open: LineHunk | null = null;
+  for (const e of edits) {
+    if (open && open.beforeEnd === head + e.px && open.afterEnd === head + e.py) {
+      open.beforeEnd = head + e.x;
+      open.afterEnd = head + e.y;
+    } else {
+      if (open) hunks.push(open);
+      open = { beforeStart: head + e.px, beforeEnd: head + e.x, afterStart: head + e.py, afterEnd: head + e.y };
+    }
+  }
+  if (open) hunks.push(open);
+  return hunks;
+}
+
+/** 두 줄 목록의 차이를 덩어리로 돌려준다. 앞·뒤의 같은 줄을 먼저 걷어 내고 가운데만 LCS(너무 크면 Myers)로 맞춘다. */
 export function diffLines(before: readonly string[], after: readonly string[]): LineHunk[] {
   let head = 0;
   while (head < before.length && head < after.length && before[head] === after[head]) head++;
@@ -289,7 +375,10 @@ export function diffLines(before: readonly string[], after: readonly string[]): 
   const n = bEnd - head;
   const m = aEnd - head;
   if (n === 0 && m === 0) return [];
-  if (n === 0 || m === 0 || n * m > LCS_CELL_CAP) return [{ beforeStart: head, beforeEnd: bEnd, afterStart: head, afterEnd: aEnd }];
+  const whole: LineHunk[] = [{ beforeStart: head, beforeEnd: bEnd, afterStart: head, afterEnd: aEnd }];
+  if (n === 0 || m === 0) return whole;
+  // LCS 표가 너무 크면 Myers 로 구하고, 편집 거리까지 크면 가운데 전체를 한 덩어리로 본다(WP-2677). LCS 를 남기는 까닭: 짧은 가운데를 크게 고쳐 쓴 경우(편집 거리 > MYERS_MAX_EDITS)도 LCS 는 정확히 맞추는데, Myers 로 대신하면 한 덩어리로 떨어진다.
+  if (n * m > LCS_CELL_CAP) return myersHunks(before, after, head, bEnd, aEnd) ?? whole;
   // lcs[i][j] = before[head+i..] 와 after[head+j..] 의 공통 부분열 길이.
   const width = m + 1;
   const lcs = new Uint32Array((n + 1) * width);

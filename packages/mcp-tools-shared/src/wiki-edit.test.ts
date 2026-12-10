@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { applyWikiEdits, buildMergeDiff, buildOutline, countChangedLines, countEditLines, countWikiEditLines, diffLines, parseHeadings, readLineRange, readSection, sectionRange } from './wiki-edit.js';
+import { applyWikiEdits, buildMergeDiff, buildOutline, countChangedLines, countEditLines, countWikiEditLines, diffLines, myersHunks, parseHeadings, readLineRange, readSection, sectionRange } from './wiki-edit.js';
 
 const lines = (s: string) => s.split('\n');
 
@@ -133,6 +133,68 @@ describe('diffLines·countChangedLines', () => {
     afterLines[10] = 'X';
     afterLines[1990] = 'Y';
     expect(countChangedLines(before, afterLines.join('\n'))).toBe(2);
+  });
+
+  it('LCS 상한을 넘는 3,000줄에서 1줄째·3,000줄째만 바꾸면 2다 (WP-2677)', () => {
+    const lines = Array.from({ length: 3000 }, (_, i) => `줄 ${i}`);
+    const after = [...lines];
+    after[0] = 'A';
+    after[2999] = 'Z';
+    expect(countChangedLines(lines.join('\n'), after.join('\n'))).toBe(2);
+    expect(diffLines(lines, after)).toEqual([
+      { beforeStart: 0, beforeEnd: 1, afterStart: 0, afterEnd: 1 },
+      { beforeStart: 2999, beforeEnd: 3000, afterStart: 2999, afterEnd: 3000 },
+    ]);
+  });
+
+  it('상한을 넘는 가운데에서 더하기·지우기가 섞여도 덩어리 위치가 맞다 (WP-2677)', () => {
+    const before = Array.from({ length: 3000 }, (_, i) => `줄 ${i}`);
+    // 0줄째 고침, 1000줄째 앞에 두 줄 더함, 2000줄째 지움, 2999줄째 고침
+    const after = ['A', ...before.slice(1, 1000), 'N1', 'N2', ...before.slice(1000, 2000), ...before.slice(2001, 2999), 'Z'];
+    expect(diffLines(before, after)).toEqual([
+      { beforeStart: 0, beforeEnd: 1, afterStart: 0, afterEnd: 1 },
+      { beforeStart: 1000, beforeEnd: 1000, afterStart: 1000, afterEnd: 1002 },
+      { beforeStart: 2000, beforeEnd: 2001, afterStart: 2002, afterEnd: 2002 },
+      { beforeStart: 2999, beforeEnd: 3000, afterStart: 3000, afterEnd: 3001 },
+    ]);
+    expect(countChangedLines(before.join('\n'), after.join('\n'))).toBe(5);
+  });
+
+  it('앞뒤 같은 줄을 걷은 뒤 상한을 넘어도 head 만큼 밀린 위치를 돌려준다 (WP-2677)', () => {
+    const before = Array.from({ length: 3200 }, (_, i) => `줄 ${i}`);
+    const after = [...before];
+    after[100] = 'A';
+    after[3099] = 'Z';
+    expect(diffLines(before, after)).toEqual([
+      { beforeStart: 100, beforeEnd: 101, afterStart: 100, afterEnd: 101 },
+      { beforeStart: 3099, beforeEnd: 3100, afterStart: 3099, afterEnd: 3100 },
+    ]);
+  });
+
+  it('빈 줄이 반복되는 긴 문서에서도 멀리 떨어진 두 곳은 2다 (WP-2677)', () => {
+    const before = Array.from({ length: 4000 }, (_, i) => (i % 2 === 0 ? '' : `줄 ${i}`));
+    const after = [...before];
+    after[1] = 'A';
+    after[3999] = 'Z';
+    expect(countChangedLines(before.join('\n'), after.join('\n'))).toBe(2);
+  });
+
+  it('상한을 넘는 가운데가 전부 바뀌면 폭주 없이 한 덩어리다 (WP-2677)', () => {
+    const before = Array.from({ length: 3000 }, (_, i) => `a${i}`);
+    const after = Array.from({ length: 3000 }, (_, i) => `b${i}`);
+    const started = Date.now();
+    expect(diffLines(before, after)).toEqual([{ beforeStart: 0, beforeEnd: 3000, afterStart: 0, afterEnd: 3000 }]);
+    expect(Date.now() - started).toBeLessThan(3000);
+  });
+
+  it('Myers 줄 비교 횟수가 상한을 넘으면 null 로 포기한다 (WP-2677 리뷰)', () => {
+    const before = Array.from({ length: 3000 }, (_, i) => `줄 ${i}`);
+    const after = [...before];
+    after[0] = 'A';
+    after[2999] = 'Z';
+    // 기본 상한이면 두 덩어리를 찾지만, 비교 상한을 아주 작게 주면 끝까지 가지 못하고 포기한다.
+    expect(myersHunks(before, after, 0, 3000, 3000)).toHaveLength(2);
+    expect(myersHunks(before, after, 0, 3000, 3000, 10)).toBeNull();
   });
 });
 
