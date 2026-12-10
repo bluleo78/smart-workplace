@@ -3,8 +3,9 @@
 /**
  * 제목 위 에픽 키 한 줄 — 번호로 상위 에픽을 지정할 때 에픽을 열지 않고 확인하게 한다(VOC WPV-148).
  * pl-4 = 색점 8px + gap-2 8px 로 제목 시작 x 에 맞춘다. 긴 키는 잘라 제목 줄 배치를 밀지 않는다.
+ * font-normal — 선택 행 버튼의 font-semibold(SELECTED_ROW_CLASS)가 키 줄까지 굵게 하지 않게 한다(WP-2641 리뷰 후속).
  */
-export const EPIC_KEY_LINE_CLASS = 'block truncate pl-4 text-xs text-muted-foreground tabular-nums';
+export const EPIC_KEY_LINE_CLASS = 'block truncate pl-4 text-xs font-normal text-muted-foreground tabular-nums';
 
 /**
  * ↗ 상세 링크(행 위에 겹친 absolute) — 평소 투명·포인터 무시, hover·키보드 포커스(group-kbd)·터치 기기에서 보인다.
