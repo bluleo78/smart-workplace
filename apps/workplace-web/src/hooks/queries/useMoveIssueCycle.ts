@@ -9,6 +9,7 @@ import { toast } from 'sonner';
 import { moveIssueCycle } from '../../api/cycles';
 import { handleApiError } from '../../lib/api-error';
 import type { CycleSectionRef } from '../../lib/epicDnd';
+import { directionParticle, withEul, withRo } from '../../lib/utils';
 import type { IssueResponse, IssueSearchResponse } from '../../types/issue';
 
 type SearchData = InfiniteData<IssueSearchResponse>;
@@ -28,6 +29,12 @@ const CLOSED_STATUSES = new Set(['DONE', 'CANCELED']);
 
 // 구간 이름 — 토스트 문구용.
 const sectionName = (s: CycleSectionRef | null) => s?.cycle?.name ?? '백로그';
+
+// 방향 조사 — 이름이 숫자로 끝나면 끝 숫자를 읽어(사이클 13 → 사이클 13으로, 사이클 2 → 사이클 2로) 로/으로를 고른다.
+function directionWithName(name: string): string {
+  const last = name.match(/\d$/);
+  return last ? `${name}${withRo(Number(last[0])).slice(1)}` : `${name}${directionParticle(name)}`;
+}
 
 export function useMoveIssueCycle(projectKey: string) {
   const qc = useQueryClient();
@@ -77,7 +84,11 @@ export function useMoveIssueCycle(projectKey: string) {
         return;
       }
       // 백로그로 보냈는데 백로그에 나타나지 않는 경우(다른 진행 중·예정 사이클에 남음 / 종료 이슈)는 이유를 알린다.
-      let message = `${label} 을(를) ${sectionName(vars.to)}(으)로 옮겼습니다`;
+      // 조사는 이름 끝 글자 받침에 맞춘다(을/를, 으로/로) — 이름과 조사 사이에 공백을 두지 않는다.
+      // 이슈 키는 끝 숫자를 읽어(WP-12를·WP-13을), 이름이 숫자로 끝나면 그 끝자리를 읽어(스프린트 13으로) 조사를 고른다.
+      const keyObj = `${projectKey}-${withEul(vars.issue.number)}`;
+      const toName = sectionName(vars.to);
+      let message = `${keyObj} ${directionWithName(toName)} 옮겼습니다`;
       if (!vars.to?.cycle) {
         const stillPlanned = result.cycles.some((c) => c.status === 'ACTIVE' || c.status === 'PLANNED');
         const reason = stillPlanned
@@ -85,7 +96,7 @@ export function useMoveIssueCycle(projectKey: string) {
           : vars.to?.hidesClosed && CLOSED_STATUSES.has(vars.issue.status)
             ? '종료된 이슈라'
             : null;
-        if (reason) message = `${label} 을(를) ${sectionName(vars.from)}에서 뺐습니다 (${reason} 백로그에는 표시되지 않습니다)`;
+        if (reason) message = `${keyObj} ${sectionName(vars.from)}에서 뺐습니다 (${reason} 백로그에는 표시되지 않습니다)`;
       }
       // 역차분 — 붙인 to 만 떼고, 뗀 from 만 다시 붙인다. 실제 변화가 없었으면 되돌리기 없음.
       const undoFrom = result.addedTo ? vars.to : null;

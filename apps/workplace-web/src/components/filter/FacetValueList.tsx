@@ -3,7 +3,7 @@
 import { Fragment, useState } from 'react';
 
 import { Checkbox } from '@/components/ui/checkbox';
-import { cn } from '@/lib/utils';
+import { cn, objectParticle } from '@/lib/utils';
 
 import type { FacetDef, FacetValue } from './types';
 
@@ -43,7 +43,7 @@ export function FacetValueList({
               className="px-1 pb-1 text-xs text-muted-foreground"
               data-testid={`facet-value-${facet.key}-and-hint`}
             >
-              선택한 {facet.label}을(를) 모두 가진 이슈만 표시됩니다
+              선택한 {facet.label}{objectParticle(facet.label)} 모두 가진 이슈만 표시됩니다
             </p>
           )}
           {options.map((opt, i) => (

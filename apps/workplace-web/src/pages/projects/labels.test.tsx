@@ -331,7 +331,7 @@ describe('라벨 — 목록 필터 칩', () => {
     await waitFor(() => expect(screen.getByTestId('quick-filter-label')).toHaveTextContent('외 1'))
     const chip2 = screen.getByTestId('quick-filter-label')
     expect(chip2).toHaveTextContent('모두 포함')
-    expect(chip2.getAttribute('title')).toMatch(/모두 가진/)
+    expect(chip2.getAttribute('title')).toBe('선택한 라벨을 모두 가진 항목만 표시') // WP-2676 받침에 맞는 조사
     const label = new URLSearchParams(location().split('?')[1]).get('label')
     expect(label?.split(',').map(Number).sort()).toEqual([a.id, b.id].sort())
   })
