@@ -4,7 +4,7 @@
 import { useState } from 'react';
 
 import { Button } from '@/components/ui/button';
-import { FormError } from '@/components/ui/form-field';
+import { FieldError, FormError } from '@/components/ui/form-field';
 import { Input } from '@/components/ui/input';
 import { useFieldHint } from '@/hooks/useFieldHint';
 import { useSingleLineEnter } from '@/hooks/useSingleLineEnter';
@@ -41,6 +41,11 @@ interface RenameDialogProps {
   /** 입력 최대 길이 — 기본 40 */
   maxLength?: number;
   /**
+   * true 이면 입력이 maxLength 에 닿았을 때 「최대 N자까지 입력할 수 있습니다.」 안내를 보인다(WP-2675).
+   * 이름보다 긴 글(AI 초안 주제 등)을 받는 호출부가, 더 못 쳐지는 이유를 알리려고 켠다. 서버 오류가 있으면 그것이 우선.
+   */
+  limitNotice?: boolean;
+  /**
    * 열릴 때 처음 선택할 범위 [시작, 끝] — 미지정 시 선택 없이 커서를 끝에 둔다. 파일 이름에서 확장자 앞까지만 선택할 때 쓴다(WP-335).
    * 고치기 전이면 포커스를 받을 때마다 다시 건다.
    */
@@ -68,6 +73,7 @@ export function RenameDialog({
   extractError,
   confirmLabel = '확인',
   maxLength = 40,
+  limitNotice = false,
   initialSelection = caretAtEnd,
   inputLabel = '이름',
   description = '새 이름을 입력하세요',
@@ -80,7 +86,7 @@ export function RenameDialog({
   // Enter 확인 — 한글 조합 Enter·macOS Chrome 확정 직후 꼬리 Enter 는 확인으로 보지 않는다(WP-331).
   const enterKey = useSingleLineEnter();
   // 실패 안내(FormError)와 입력 칸을 aria-describedby 로 잇는다 — 칸에 다시 초점이 올 때 실패 까닭도 함께 읽히게(WP-2674).
-  const hint = useFieldHint(!!error);
+  const errorHint = useFieldHint(!!error);
 
   // 열리는 렌더에서 바로 초기값을 맞춘다 — 효과로 맞추면 Radix 자동 포커스(자식 효과)가 빈 값을 보고, 그걸 고치려 두었던 늦은
   // 포커스 타이머가 부하에서 사용자가 친 글자를 덮어썼다. 열린 동안 initialValue 가 바뀌어도 고치던 값은 그대로 둔다.
@@ -94,6 +100,13 @@ export function RenameDialog({
       setSubmitting(false);
     }
   }
+
+  // 상한 도달 안내(limitNotice 일 때만) — 서버 오류(alert)가 있으면 내지 않는다. 오류가 아니라 알림이라 role=status 로 그리고,
+  // 떠 있는 동안만 입력칸이 이 안내를 가리킨다(useFieldHint).
+  const notice = !error && limitNotice && value.length >= maxLength ? `최대 ${maxLength}자까지 입력할 수 있습니다.` : null;
+  const noticeHint = useFieldHint(notice != null);
+  // 실패 안내와 상한 안내는 함께 뜨지 않는다(notice 는 오류가 없을 때만) — 떠 있는 쪽의 ARIA 속성을 입력 칸에 준다(WP-2674·WP-2675 합침).
+  const hintInputProps = error ? errorHint.inputProps : noticeHint.inputProps;
 
   async function handleConfirm() {
     const trimmed = value.trim();
@@ -137,10 +150,15 @@ export function RenameDialog({
           onCompositionEnd={enterKey.onCompositionEnd}
           onKeyDown={(e) => enterKey.handleEnter(e, () => void handleConfirm())}
           maxLength={maxLength}
-          {...hint.inputProps}
+          {...hintInputProps}
           data-testid="rename-dialog-input"
         />
-        <FormError id={hint.id} data-testid="rename-dialog-error">{error}</FormError>
+        <FormError id={errorHint.id} data-testid="rename-dialog-error">{error}</FormError>
+        {limitNotice && (
+          <FieldError id={noticeHint.id} data-testid="rename-dialog-notice">
+            {notice}
+          </FieldError>
+        )}
         <DialogFooter>
           <Button variant="outline" onClick={onClose}>
             취소
