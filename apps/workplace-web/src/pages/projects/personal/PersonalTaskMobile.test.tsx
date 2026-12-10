@@ -103,3 +103,12 @@ test('제목 저장 요청에 version 을 넣는다', async () => {
   await waitFor(() => expect(server.patches).toHaveLength(1))
   expect(server.patches[0]).toMatchObject({ title: '새 제목', version: 3 })
 })
+
+// WP-2637: 모바일 ⬆︎ 공유 시트 — 링크 복사가 이 작업의 절대 링크를 쓴다. 시트는 이 화면(z-[46]) 위에 떠야 눌린다.
+test('⬆︎ 공유 시트의 링크 복사는 이 작업의 링크를 복사한다', async () => {
+  const { user } = await openTask()
+  await user.click(within(screen.getByTestId('personal-task-mobile')).getByTestId('mobile-share-button'))
+  expect(await screen.findByTestId('share-sheet')).toBeInTheDocument()
+  await user.click(await screen.findByTestId('mobile-action-copy-link'))
+  await waitFor(async () => expect(await navigator.clipboard.readText()).toBe(`${window.location.origin}/projects/${KEY}/issues/1`))
+})

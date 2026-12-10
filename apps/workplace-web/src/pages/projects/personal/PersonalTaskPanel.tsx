@@ -3,7 +3,7 @@
 // 오른쪽 채팅 서랍(IssueChatDrawer)을 모달 위에 연다. ?task=N 이 열림, ?chat=1 이 서랍 열림의 단일 원천이다.
 // 모바일(<1024px)은 전체 화면 상세(PersonalTaskMobile) 그대로다.
 import { useQueryClient } from '@tanstack/react-query';
-import { X } from 'lucide-react';
+import { MoreHorizontal, X } from 'lucide-react';
 import { useRef, useState } from 'react';
 import { toast } from 'sonner';
 
@@ -13,6 +13,9 @@ import { InlineEditableBody, type InlineEditableBodyHandle } from '@/components/
 import { TaskRecurrenceField } from '@/components/issue/recurrence/TaskRecurrenceField';
 import { LabelChip } from '@/components/labels/LabelChip';
 import { LabelPickerPopover } from '@/components/labels/LabelPickerPopover';
+import { DropdownMenu, DropdownMenuContent, DropdownMenuTrigger } from '@/components/overlay/dropdown-menu';
+import { CopyLinkButton } from '@/components/share/CopyLinkButton';
+import { LinkMenuItems } from '@/components/share/LinkMenuItems';
 import {
   AlertDialog,
   AlertDialogAction,
@@ -198,7 +201,7 @@ function PersonalTaskDetail({
 }) {
   // 조회·수정·404 판정·AI 화면 컨텍스트 등록은 모바일 전체 화면과 공유(WP-221).
   const task = usePersonalTask(projectKey, number, { quietConflict: true });
-  const { q, update, data } = task;
+  const { q, update, data, shareTarget } = task;
   const queryClient = useQueryClient();
   // 상태 선택지 — 개인 프로젝트도 시드 상태 목록(이름)을 갖는다(WP-808).
   const statuses = useProjectStatusList(projectKey);
@@ -233,6 +236,22 @@ function PersonalTaskDetail({
             onSave={(t) => patch({ title: t, version: baseVersion('title') })}
           />
         </div>
+        {/* WP-2637 링크 공유 — 팀 이슈 헤더와 같은 🔗(바로 복사) + ⋯(키 복사·브라우저에서 열기). 로딩·404 중엔 대상이 없어 안 보인다. */}
+        {shareTarget && (
+          <>
+            <CopyLinkButton target={shareTarget} className="size-8" />
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <Button variant="ghost" size="icon" aria-label="이슈 메뉴" data-testid="issue-link-menu" className="size-8">
+                  <MoreHorizontal />
+                </Button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end">
+                <LinkMenuItems target={shareTarget} />
+              </DropdownMenuContent>
+            </DropdownMenu>
+          </>
+        )}
         {/* 채팅 버튼 — 팀 이슈 헤더와 같은 버튼·읽지 않은 수. 오른쪽 채팅 서랍을 연다(열려 있으면 읽는 중으로 보고 0). */}
         {data && <IssueChatButton projectKey={projectKey} issueNumber={number} open={chat.open} onOpen={chat.openChat} />}
         {/* 삭제 — 상세 응답의 viewerCanDelete 가 참일 때만(로딩·404 중엔 data 가 없어 안 보인다). 성공하면 onDeleted 로 ?task 를 지운다(WP-2036). */}

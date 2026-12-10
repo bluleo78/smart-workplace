@@ -217,7 +217,7 @@ export default function IssueDetailPage() {
   );
   useRegisterAiScreenContext(screenContext);
 
-  // WP-1234 지금 보는 대상 — 🔗·⬆︎·⇧⌘,·⌘. 가 이 이슈의 링크·키를 쓴다. 로딩 전·개인 프로젝트(곧 패널로 옮겨 감)는 등록하지 않는다.
+  // WP-1234 지금 보는 대상 — 🔗·⬆︎·⇧⌘,·⌘. 가 이 이슈의 링크·키를 쓴다. 로딩 전·개인 프로젝트는 여기서 등록하지 않는다 — 개인 작업은 usePersonalTask 가 등록한다(곧 패널로 옮겨 감).
   const issueTitle = data?.summary.title;
   const shareTarget = useMemo<ShareTarget | null>(
     () =>

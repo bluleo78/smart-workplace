@@ -13,6 +13,7 @@ import { AgentWorkCard } from '@/components/issue/agentWork/AgentWorkCard';
 import { mobileBackButtonClass, mobileDetailBarClass, mobileDetailTitleClass } from '@/components/mobile/headerClass';
 import { type EditBarControls, MobileEditBar } from '@/components/mobile/MobileEditBar';
 import { RawSheetContent, RawSheetRoot } from '@/components/mobile/RawSheetContent';
+import { ShareSheetButton } from '@/components/share/ShareSheetButton';
 import { useProject } from '@/hooks/queries/useProjects';
 
 import { IssueChatButton } from '../components/chat/IssueChatButton';
@@ -52,7 +53,7 @@ export function PersonalTaskMobile({
 
 function PersonalTaskMobileContent({ projectKey, number, onClose }: { projectKey: string; number: number; onClose: () => void }) {
   const task = usePersonalTask(projectKey, number);
-  const { q, update, data } = task;
+  const { q, update, data, shareTarget } = task;
   const project = useProject(projectKey);
   // 제목 편집 중이면 하단 줄이 [취소·저장] 바로 바뀐다(모바일 제목은 blur 저장이 없다 — WP-196 R5).
   const [titleControls, setTitleControls] = useState<EditBarControls | null>(null);
@@ -96,6 +97,8 @@ function PersonalTaskMobileContent({ projectKey, number, onClose }: { projectKey
           <ChevronLeft className="h-6 w-6" aria-hidden />
         </button>
         <span className={mobileDetailTitleClass}>{project.data?.name ?? ''}</span>
+        {/* WP-2637 ⬆︎ 공유 — 채팅 앞. 링크 복사·키 복사·보내기는 이 시트에 모은다. 시트는 기본 z-50 이라 이 화면(z-[46]) 위에 뜬다(aboveAiSheet 불필요). */}
+        {shareTarget && <ShareSheetButton target={shareTarget} />}
         {/* 채팅 버튼(WP-1372) — 팀 이슈 모바일 헤더와 같은 44px 아이콘(읽지 않으면 빨간 점). 아래 채팅 칸으로 이동한다. */}
         {data && (
           <IssueChatButton {...chat.buttonProps} variant="icon" />
