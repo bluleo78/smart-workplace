@@ -674,6 +674,73 @@ test('⋯ 삭제 → DELETE 후 행이 사라지고, 「되돌리기」로 같�
   await waitFor(() => expect(screen.getByTestId('mail-count-drafts')).toHaveTextContent('1'))
 })
 
+// WP-2624 행 hover 휴지통 단추 — ⋯ 메뉴를 거치지 않고 한 번에 지운다.
+test('행 휴지통 단추(「삭제」) 한 번에 DELETE — 행이 사라지고 작성창은 열리지 않으며, 「되돌리기」로 다시 만든다 (WP-2624)', async () => {
+  const server = draftServer([draftDetail({ id: 7, subject: '지울 메일' })])
+  const view = renderDrafts(server)
+  const trash = await screen.findByRole('button', { name: '삭제' })
+  expect(trash).toHaveAttribute('data-testid', 'mail-draft-trash-7')
+  expect(within(screen.getByTestId('mail-draft-actions-7')).getByRole('button', { name: '삭제' })).toBe(trash)
+  await view.user.click(trash)
+  await waitFor(() => expect(server.deletes).toHaveLength(1))
+  await waitFor(() => expect(screen.queryByTestId('mail-draft-row-7')).not.toBeInTheDocument())
+  expect(screen.queryByTestId('mail-compose-dock')).not.toBeInTheDocument()
+  await view.user.click(await screen.findByRole('button', { name: '되돌리기' }))
+  await waitFor(() => expect(server.posts).toHaveLength(1))
+  expect(server.posts[0].body).toMatchObject({ subject: '지울 메일' })
+})
+
+// 같은 틱에 두 번 눌러도(fireEvent 는 다시 그려 두 번째가 막혀 거짓 통과하므로 act 안에서 직접 dispatch) DELETE 는 1건, 오류 토스트는 없다.
+test('행 휴지통 단추를 같은 틱에 두 번 눌러도 DELETE 는 1건이고 오류 토스트가 없다 (WP-2624)', async () => {
+  const server = draftServer([draftDetail({ id: 7, subject: '지울 메일' })])
+  renderDrafts(server)
+  const trash = await screen.findByRole('button', { name: '삭제' })
+  act(() => {
+    trash.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    trash.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+  })
+  await waitFor(() => expect(server.deletes).toHaveLength(1))
+  await waitFor(() => expect(screen.queryByTestId('mail-draft-row-7')).not.toBeInTheDocument())
+  await tick(DEBOUNCE)
+  expect(server.deletes).toHaveLength(1)
+  expect(screen.queryByText('임시저장을 지우지 못했어요')).not.toBeInTheDocument()
+})
+
+// 여러 행을 잇달아 지울 때 — mutate 콜백은 마지막 호출만 불려, 먼저 지운 행이 실패하면 영영 막혀 다시 지울 수 없던 문제(코드 리뷰 지적).
+test('두 행을 잇달아 지우다 먼저 지운 행이 실패하면 그 행 단추가 다시 풀려 다시 지울 수 있다 (WP-2624)', async () => {
+  const server = draftServer([draftDetail({ id: 7, subject: '먼저 지울 메일' }), draftDetail({ id: 8, subject: '다음 지울 메일' })])
+  // 7 의 첫 DELETE 는 8 을 누른 뒤에 실패로 끝나게 붙잡아 둔다.
+  let release!: () => void
+  const held = new Promise<void>((r) => (release = r))
+  server.override.del = async (c, n) => {
+    if (n !== 1 || !c.url.pathname.endsWith('/7')) return undefined
+    await held
+    return HttpResponse.json({ status: 500 }, { status: 500 })
+  }
+  const view = renderDrafts(server)
+  const trash7 = await screen.findByTestId('mail-draft-trash-7')
+  await view.user.click(trash7)
+  await waitFor(() => expect(trash7).toBeDisabled())
+  await view.user.click(screen.getByTestId('mail-draft-trash-8'))
+  await waitFor(() => expect(screen.queryByTestId('mail-draft-row-8')).not.toBeInTheDocument())
+  release()
+  expect(await screen.findByText('임시저장을 지우지 못했어요')).toBeInTheDocument()
+  await waitFor(() => expect(screen.getByTestId('mail-draft-trash-7')).toBeEnabled())
+  await view.user.click(screen.getByTestId('mail-draft-trash-7'))
+  await waitFor(() => expect(server.deletes.filter((c) => c.url.pathname.endsWith('/7'))).toHaveLength(2))
+  await waitFor(() => expect(screen.queryByTestId('mail-draft-row-7')).not.toBeInTheDocument())
+})
+
+test('행 휴지통 단추는 Tab 초점 뒤 Enter 로도 지운다 (WP-2624)', async () => {
+  const server = draftServer([draftDetail({ id: 7, subject: '지울 메일' })])
+  const view = renderDrafts(server)
+  const trash = await screen.findByRole('button', { name: '삭제' })
+  act(() => trash.focus())
+  await view.user.keyboard('{Enter}')
+  await waitFor(() => expect(server.deletes).toHaveLength(1))
+  expect(screen.queryByTestId('mail-compose-dock')).not.toBeInTheDocument()
+})
+
 // 작성창에 열린 임시저장을 목록에서 지우면 DELETE 성공 뒤 저장 없이 닫는다(지운 것을 다시 만들지 않게).
 test('작성창에 열린 임시저장을 목록에서 지우면 DELETE 가 성공한 뒤 저장 없이 작성창을 닫는다(지운 것을 다시 저장하지 않게)', async () => {
   const server = draftServer([draftDetail({ id: 7, subject: '열어 둔 메일' })])

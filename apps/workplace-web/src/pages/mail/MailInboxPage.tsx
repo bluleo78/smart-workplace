@@ -136,6 +136,7 @@ import { MailHtmlFrame } from './MailHtmlFrame'
 import { MailListActions, MailSyncControls } from './MailInboxFilterControls'
 import { MailListFrame } from './MailListFrame'
 import { MailMobileDetail, MailMobileDetailBar, MailMobileSummaryButton } from './MailMobileDetail'
+import { ROW_HOVER_ACTIONS_CLASS, ROW_ICON_BUTTON_CLASS } from './mailRowIconButton'
 import { MailScheduledPage } from './MailScheduledPage'
 import { MailTodoPage } from './MailTodoPage'
 import { MailToIssueDialog } from './MailToIssueDialog'
@@ -144,10 +145,6 @@ import { useMailScreenContext } from './useMailScreenContext'
 
 // 목록 로딩 중 시트·길게 누르기에 넘길 빈 목록 — 렌더마다 새 배열을 만들지 않게 모듈에 하나만 둔다.
 const EMPTY_MESSAGES: EmailMessageSummary[] = []
-
-/** 행 hover 아이콘 버튼 공통 모양 — 읽음 전환 버튼과 같은 크기·테두리. */
-const ROW_ICON_BUTTON_CLASS =
-  'inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-md border bg-background text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/40'
 
 /** 메일 한 통의 링크 대상(WP-1236) — 목록 줄 길게 누르기·우클릭 메뉴가 쓴다. 상세의 대상(MailDetail)과 같은 주소·이름. */
 function mailShareTarget(accountId: number, m: Pick<EmailMessageSummary, 'id' | 'subject'>): ShareTarget {
@@ -164,7 +161,7 @@ function MailRowMoveActions({ id, actions }: { id: number; actions: MailMoveActi
   return (
     <span
       data-testid={`mail-row-move-actions-${id}`}
-      className="flex w-0 shrink-0 items-center gap-1 overflow-hidden opacity-0 group-hover:w-auto group-hover:opacity-100 focus-within:w-auto focus-within:opacity-100 has-[[data-state=open]]:w-auto has-[[data-state=open]]:opacity-100 pointer-coarse:pointer-events-none"
+      className={ROW_HOVER_ACTIONS_CLASS}
       onClick={(e) => e.stopPropagation()}
     >
       {actions.avail.archive && (
