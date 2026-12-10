@@ -4283,6 +4283,18 @@ exports[`buildSharedTools > 도구별 입력 JSON 스키마 스냅샷 1`] = `
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
       "properties": {
+        "addAssignees": {
+          "items": {
+            "type": "string",
+          },
+          "type": "array",
+        },
+        "addLabels": {
+          "items": {
+            "type": "string",
+          },
+          "type": "array",
+        },
         "affectsVersions": {
           "items": {
             "type": "string",
@@ -4312,7 +4324,7 @@ exports[`buildSharedTools > 도구별 입력 JSON 스키마 스냅샷 1`] = `
           "type": "array",
         },
         "convertSubtasksToType": {
-          "description": "에픽으로 바꿀 때 하위 태스크를 함께 바꿀 유형 이름(예: TASK)",
+          "description": "Subtask type (EPIC)",
           "type": "string",
         },
         "cycles": {
@@ -4332,12 +4344,12 @@ exports[`buildSharedTools > 도구별 입력 JSON 스키마 스냅샷 1`] = `
           "type": "string",
         },
         "estimate": {
-          "description": ""8h", "" clears",
+          "description": ""8h"; "" clears",
           "type": "string",
         },
         "fields": {
           "additionalProperties": {},
-          "description": "Custom field values by name (string[] for MULTI_SELECT, null clears)",
+          "description": "Field values by name (string[] for MULTI_SELECT, null clears)",
           "propertyNames": {
             "type": "string",
           },
@@ -4412,7 +4424,7 @@ exports[`buildSharedTools > 도구별 입력 JSON 스키마 스냅샷 1`] = `
               "type": "null",
             },
           ],
-          "description": "Parent issue key (same project, or an EPIC/INITIATIVE in another project); null clears",
+          "description": "Parent issue key (same project; other: EPIC/INITIATIVE); null clears",
         },
         "priority": {
           "enum": [
@@ -4425,8 +4437,20 @@ exports[`buildSharedTools > 도구별 입력 JSON 스키마 스냅샷 1`] = `
           "type": "string",
         },
         "relateToReleasedParent": {
-          "description": "상위가 풀릴 때 옛 상위와 관련 관계를 남김 — type 과 함께(parent: null 은 에러)",
+          "description": "Relate old parent; needs type, not parent:null",
           "type": "boolean",
+        },
+        "removeAssignees": {
+          "items": {
+            "type": "string",
+          },
+          "type": "array",
+        },
+        "removeLabels": {
+          "items": {
+            "type": "string",
+          },
+          "type": "array",
         },
         "reporter": {
           "minLength": 1,

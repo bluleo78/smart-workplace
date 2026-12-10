@@ -126,7 +126,7 @@ export default function IssueDetailPage() {
   const [classifyReason, setClassifyReason] = useState<string | null>(null);
   // 라벨 목록 — AI 제안 라벨 이름→ID 매핑에 사용.
   const allLabels = useLabels(key);
-  // 라벨 교체 mutation — AI 제안 라벨 적용 시 별도 엔드포인트로 호출.
+  // 라벨 증분 mutation — AI 제안 라벨 적용 시 별도 엔드포인트로 호출.
   // silent: true — handleClassify 가 개별 토스트 대신 통합 토스트 하나로 대체 (#578).
   const updateLabels = useUpdateIssueLabels(key, issueNumber, { silent: true });
   // 이슈 유형 목록 — AI 제안 유형 이름→ID 매핑에 사용.
@@ -383,14 +383,15 @@ export default function IssueDetailPage() {
               }
             }
           }
-          // 라벨 제안 — 이름→ID 매핑 후 현재 라벨에 병합하여 교체.
+          // 라벨 제안 — 이름→ID 매핑 후 제안 라벨만 add 한다(WP-2642). 현재 라벨을 합쳐 교체하지 않아 그사이 붙은 라벨을 지우지 않는다.
           if (result.labels.length > 0 && allLabels.data) {
-            const currentIds = (summary.labels ?? []).map((l) => l.id);
             const suggestedIds = result.labels
               .map((name) => allLabels.data!.find((l) => l.name === name)?.id)
               .filter((id): id is number => id !== undefined);
-            const merged = Array.from(new Set([...currentIds, ...suggestedIds]));
-            tasks.push(updateLabels.mutateAsync(merged));
+            // 프로젝트에 없는 이름만 제안됐으면 빈 증분이라 요청도 성공 토스트도 만들지 않는다.
+            if (suggestedIds.length > 0) {
+              tasks.push(updateLabels.mutateAsync({ add: Array.from(new Set(suggestedIds)), remove: [] }));
+            }
           }
           // 각 mutation 의 실패는 훅 자체 onError 가 이미 에러 토스트로 알리므로
           // 여기서는 완료 대기만 하고(allSettled) 성공 토스트 1개만 통합 노출한다 — 하나도 적용되지 않았으면 띄우지 않는다(WP-503).

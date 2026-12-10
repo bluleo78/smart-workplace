@@ -4,6 +4,7 @@
 // e2e/pages/projects/label-inline-create.spec.ts 에서 옮겼다. 한글 조합 중 Enter(IME, @input)는 E2E 에 남는다.
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { http, HttpResponse } from 'msw'
+import { useState } from 'react'
 import { describe, expect, test } from 'vitest'
 
 import { LabelPickerPopover } from '@/components/labels/LabelPickerPopover'
@@ -37,7 +38,7 @@ async function openPicker({ createStatus, extra = [] }: { createStatus?: number;
         labels.push(created)
         return HttpResponse.json(created)
       }),
-      http.put(ISSUE_LABELS, async ({ request }) => {
+      http.patch(ISSUE_LABELS, async ({ request }) => {
         puts.push(await request.json())
         return HttpResponse.json([])
       }),
@@ -53,7 +54,7 @@ async function openPicker({ createStatus, extra = [] }: { createStatus?: number;
 }
 
 describe('이슈 라벨 즉석 만들기', () => {
-  test('없는 이름 → 만들기(공백 뺀 이름) → POST(GRAY) → 체크된 채 추가 → 닫으면 PUT 한 번', async () => {
+  test('없는 이름 → 만들기(공백 뺀 이름) → POST(GRAY) → 체크된 채 추가 → 닫으면 PATCH 한 번', async () => {
     const { picker, search, posts, puts, user } = await openPicker()
     fireEvent.change(search, { target: { value: '  severity:major ' } })
     expect(within(picker).queryByText('결과 없음')).not.toBeInTheDocument()
@@ -67,7 +68,7 @@ describe('이슈 라벨 즉석 만들기', () => {
     expect(within(picker).queryByTestId('label-create-option')).not.toBeInTheDocument()
 
     await user.keyboard('{Escape}')
-    await waitFor(() => expect(puts).toEqual([{ labelIds: [1, 99] }]))
+    await waitFor(() => expect(puts).toEqual([{ add: [99], remove: [] }]))
   })
 
   // WP-850: 검색어가 곧 새 라벨 이름이라 설정 화면 폼처럼 40자에서 입력이 멈춘다.
@@ -92,7 +93,7 @@ describe('이슈 라벨 즉석 만들기', () => {
     await waitFor(() => expect(within(picker).getByLabelText('infra')).toBeChecked())
     expect(posts).toHaveLength(1)
     await user.keyboard('{Escape}')
-    await waitFor(() => expect(puts).toEqual([{ labelIds: [1, 99] }]))
+    await waitFor(() => expect(puts).toEqual([{ add: [99], remove: [] }]))
   })
 
   // 겹치는 라벨이 하나도 없을 때만 Enter 로 만든다 — 「sev」로 severity:minor 를 찾는 중이면 만들기 행 클릭만.
@@ -153,5 +154,66 @@ describe('이슈 라벨 즉석 만들기', () => {
     await user.keyboard('{Escape}')
     await waitFor(() => expect(screen.queryByTestId('label-picker')).not.toBeInTheDocument())
     expect(puts).toHaveLength(0)
+  })
+})
+
+// WP-2642 — 편집기를 연 사이 다른 세션이 라벨을 붙여 current 가 바뀌어도, 닫을 때는 연 시점 대비 사용자가 바꾼 것만 보낸다.
+describe('이슈 라벨 선택기 — 열어 둔 사이 current 가 바뀐 경우', () => {
+  const bug = createLabel({ id: 1, name: 'bug', colorToken: 'RED' })
+  const minor = createLabel({ id: 2, name: 'severity:minor', colorToken: 'YELLOW' })
+  const extra = createLabel({ id: 3, name: '탐색확인', colorToken: 'BLUE' })
+
+  /** current 를 바깥에서 바꿀 수 있게 감싼 하니스 — 「외부 갱신」 단추가 다른 세션이 3번 라벨을 붙인 뒤의 재조회를 흉내 낸다. */
+  function Harness() {
+    const [current, setCurrent] = useState([toLabelSummary(bug)])
+    return (
+      <>
+        <button type="button" data-testid="external-update" onClick={() => setCurrent([toLabelSummary(bug), toLabelSummary(extra)])}>
+          외부 갱신
+        </button>
+        <LabelPickerPopover projectKey={KEY} issueNumber={1} current={current} />
+      </>
+    )
+  }
+
+  async function openHarness() {
+    const patches: unknown[] = []
+    const view = renderScreen(<Harness />, {
+      path: `/projects/${KEY}/issues/1`,
+      handlers: [
+        http.get(LABELS, () => HttpResponse.json([bug, minor, extra])),
+        http.patch(ISSUE_LABELS, async ({ request }) => {
+          patches.push(await request.json())
+          return HttpResponse.json([])
+        }),
+      ],
+    })
+    await view.user.click(screen.getByTestId('label-picker-trigger'))
+    const picker = await screen.findByTestId('label-picker')
+    await within(picker).findByTestId('label-option-1')
+    // fireEvent.click — 바깥 pointerdown 으로 팝오버가 닫히지 않게 한다.
+    fireEvent.click(screen.getByTestId('external-update'))
+    return { ...view, picker, patches }
+  }
+
+  test('다른 라벨을 체크해 닫으면 add 만 간다 — 그사이 붙은 라벨을 remove 하지 않는다', async () => {
+    const { picker, patches, user } = await openHarness()
+    await user.click(within(picker).getByLabelText('severity:minor'))
+    await user.keyboard('{Escape}')
+    await waitFor(() => expect(patches).toEqual([{ add: [2], remove: [] }]))
+  })
+
+  test('원래 있던 라벨만 빼고 닫으면 그 라벨만 remove 된다', async () => {
+    const { picker, patches, user } = await openHarness()
+    await user.click(within(picker).getByLabelText('bug'))
+    await user.keyboard('{Escape}')
+    await waitFor(() => expect(patches).toEqual([{ add: [], remove: [1] }]))
+  })
+
+  test('아무것도 바꾸지 않고 닫으면 요청하지 않는다', async () => {
+    const { patches, user } = await openHarness()
+    await user.keyboard('{Escape}')
+    await new Promise((r) => setTimeout(r, 50))
+    expect(patches).toEqual([])
   })
 })

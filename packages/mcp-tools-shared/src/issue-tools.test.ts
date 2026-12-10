@@ -52,6 +52,8 @@ function mockClient(): IssueToolClient {
     replaceIssueAssignees: vi.fn().mockResolvedValue({}),
     changeIssueReporter: vi.fn().mockResolvedValue(undefined),
     replaceIssueLabels: vi.fn().mockResolvedValue({}),
+    patchIssueAssignees: vi.fn().mockResolvedValue({}),
+    patchIssueLabels: vi.fn().mockResolvedValue({}),
     addComment: vi.fn().mockResolvedValue(undefined),
     reportAgentWork: vi.fn().mockResolvedValue({ work: null, ended: true }),
     updateReviewNotes: vi.fn().mockResolvedValue({ updated: [] }),
@@ -825,6 +827,82 @@ describe('buildSharedIssueTools', () => {
     vi.mocked(c.replaceIssueLabels).mockRejectedValueOnce(new Error('이슈를 찾을 수 없습니다'));
     const failed = JSON.parse(resultText(await t.handler({ issueKey: 'WP-12', labels: ['ai-fix'] })));
     expect(failed).toEqual({ ok: false, results: { labels: 'failed: 이슈를 찾을 수 없습니다' } });
+  });
+
+  it('WP-2642: update_issue addLabels·removeLabels 는 PATCH 로 증분만 보내고 교체(PUT)는 부르지 않는다 — 없는 이름은 만들고(createdLabels) 뗄 없는 이름은 무시', async () => {
+    const c = mockClient();
+    const t = buildSharedIssueTools(c).find((x) => x.name === 'update_issue')!;
+    const out = JSON.parse(resultText(await t.handler({ issueKey: 'WP-12', addLabels: ['ai-fix'], removeLabels: ['urgent', '없는라벨'] })));
+    expect(c.patchIssueLabels).toHaveBeenCalledWith('WP-12', { add: [], remove: [100], addNames: ['ai-fix'] });
+    expect(c.replaceIssueLabels).not.toHaveBeenCalled();
+    expect(out).toEqual({ ok: true, results: { labels: 'ok' }, createdLabels: ['ai-fix'], ignored: ['없는라벨'] });
+
+    // 뗄 이름이 전부 없는 라벨이면 바꿀 게 없어 호출하지 않는다.
+    vi.mocked(c.patchIssueLabels).mockClear();
+    const noop = JSON.parse(resultText(await t.handler({ issueKey: 'WP-12', removeLabels: ['없는라벨'] })));
+    expect(c.patchIssueLabels).not.toHaveBeenCalled();
+    expect(noop).toEqual({ ok: true, results: { labels: 'ok' }, ignored: ['없는라벨'] });
+  });
+
+  it('WP-2642: update_issue addAssignees·removeAssignees(me 포함)는 PATCH 로 증분만 보낸다', async () => {
+    const c = mockClient();
+    const t = buildSharedIssueTools(c).find((x) => x.name === 'update_issue')!;
+    vi.mocked(c.getIssueDetail).mockResolvedValue({ issueKey: 'WP-12', summary: { assignees: [{ id: 10, username: 'alice' }] }, comments: [] });
+    const out = JSON.parse(resultText(await t.handler({ issueKey: 'WP-12', removeAssignees: ['me'] })));
+    expect(c.patchIssueAssignees).toHaveBeenCalledWith('WP-12', { add: [], remove: [10] });
+    expect(c.replaceIssueAssignees).not.toHaveBeenCalled();
+    expect(out).toEqual({ ok: true, results: { assignees: 'ok' } });
+    await t.handler({ issueKey: 'WP-12', addAssignees: ['alice'] });
+    expect(c.patchIssueAssignees).toHaveBeenLastCalledWith('WP-12', { add: [10], remove: [] });
+  });
+
+  it('WP-2642: removeAssignees 는 이슈의 지금 담당에서 이름을 찾아 뺀다 — 프로젝트를 떠난 담당도 빼고, 담당이 아닌 이름은 무시하며, 함께 준 status 는 저장한다', async () => {
+    const c = mockClient();
+    // 지금 담당: alice(10), 프로젝트를 떠난 ghost(77) — getProjectMembers 에는 alice 만 있다.
+    vi.mocked(c.getIssueDetail).mockResolvedValue({ issueKey: 'WP-12', summary: { assignees: [{ id: 10, username: 'alice' }, { id: 77, username: 'ghost' }] }, comments: [] });
+    const t = buildSharedIssueTools(c).find((x) => x.name === 'update_issue')!;
+    const out = JSON.parse(resultText(await t.handler({ issueKey: 'WP-12', status: 'DONE', removeAssignees: ['ghost', 'nobody'] })));
+    expect(c.patchIssueAssignees).toHaveBeenCalledWith('WP-12', { add: [], remove: [77] });
+    expect(out.ok).toBe(true);
+    expect(out.results.assignees).toBe('ok');
+    expect(c.updateIssueContent).toHaveBeenCalled();
+    // 담당이 아닌 이름뿐이면 바꿀 게 없어 호출하지 않는다.
+    vi.mocked(c.patchIssueAssignees).mockClear();
+    await t.handler({ issueKey: 'WP-12', removeAssignees: ['nobody'] });
+    expect(c.patchIssueAssignees).not.toHaveBeenCalled();
+  });
+
+  it('WP-2642 리뷰 후속: 무시한 removeAssignees·removeLabels 이름은 결과의 ignored 로 돌려준다(성공 판정은 그대로)', async () => {
+    const c = mockClient();
+    vi.mocked(c.getIssueDetail).mockResolvedValue({ issueKey: 'WP-12', summary: { assignees: [{ id: 10, username: 'alice' }] }, comments: [] });
+    const t = buildSharedIssueTools(c).find((x) => x.name === 'update_issue')!;
+    const out = JSON.parse(resultText(await t.handler({ issueKey: 'WP-12', removeAssignees: ['alice', 'typo'], removeLabels: ['없는라벨'] })));
+    expect(out.ok).toBe(true);
+    expect(out.ignored).toEqual(['typo', '없는라벨']);
+    // 무시한 이름이 없으면 ignored 키 자체가 없다.
+    const out2 = JSON.parse(resultText(await t.handler({ issueKey: 'WP-12', removeAssignees: ['alice'] })));
+    expect(out2.ignored).toBeUndefined();
+  });
+
+  it('WP-2642 리뷰 후속: 같은 이름을 add 와 remove 에 함께 주면 이름을 풀기 전에 거절하고 아무것도 쓰지 않는다', async () => {
+    const c = mockClient();
+    const t = buildSharedIssueTools(c).find((x) => x.name === 'update_issue')!;
+    await expect(t.handler({ issueKey: 'WP-12', status: 'DONE', addLabels: ['버그'], removeLabels: [' 버그 '] })).rejects.toThrow('함께 줄 수 없습니다: 버그');
+    await expect(t.handler({ issueKey: 'WP-12', addAssignees: ['alice'], removeAssignees: ['Alice'] })).rejects.toThrow('함께 줄 수 없습니다: alice');
+    expect(c.updateIssueContent).not.toHaveBeenCalled();
+    expect(c.patchIssueLabels).not.toHaveBeenCalled();
+    expect(c.patchIssueAssignees).not.toHaveBeenCalled();
+    expect(c.getProjectLabels).not.toHaveBeenCalled();
+  });
+
+  it('WP-2642: update_issue 는 교체 인자와 증분 인자를 함께 주면 아무것도 쓰지 않고 거절한다', async () => {
+    const c = mockClient();
+    const t = buildSharedIssueTools(c).find((x) => x.name === 'update_issue')!;
+    await expect(t.handler({ issueKey: 'WP-12', title: 'x', labels: ['a'], addLabels: ['b'] })).rejects.toThrow('함께 줄 수 없습니다');
+    await expect(t.handler({ issueKey: 'WP-12', assignees: ['alice'], removeAssignees: ['alice'] })).rejects.toThrow('함께 줄 수 없습니다');
+    expect(c.updateIssueContent).not.toHaveBeenCalled();
+    expect(c.patchIssueLabels).not.toHaveBeenCalled();
+    expect(c.patchIssueAssignees).not.toHaveBeenCalled();
   });
 
   it('WP-933: create_issue 는 components 이름(대소문자 무시)을 componentIds 로 바꿔 생성 요청 한 번에 싣는다', async () => {

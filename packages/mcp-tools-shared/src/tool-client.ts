@@ -253,6 +253,10 @@ export interface IssueToolClient
   replaceIssueAssignees(issueKey: string, assigneeIds: number[]): Promise<unknown>;
   /** PUT .../reporter — 보고자 바꾸기(WP-944). */
   changeIssueReporter(issueKey: string, userId: number): Promise<void>;
+  /** PATCH .../assignees — 증분(WP-2642). add 중 없는 것만 넣고 remove 중 있는 것만 뺀다. */
+  patchIssueAssignees(issueKey: string, body: { add: number[]; remove: number[] }): Promise<unknown>;
+  /** PATCH .../labels — 증분(WP-2642). addNames 는 이름으로 붙일 라벨로, 없으면 서버가 같은 트랜잭션에서 만든다. */
+  patchIssueLabels(issueKey: string, body: { add: number[]; remove: number[]; addNames?: string[] }): Promise<unknown>;
   /** PUT .../labels — 집합 교체. labelNames(WP-394)는 이름으로 붙일 라벨로, 없으면 서버가 같은 트랜잭션에서 만든다. */
   replaceIssueLabels(issueKey: string, labelIds: number[], labelNames?: string[]): Promise<unknown>;
   /** PUT .../components — 집합 교체(WP-933). 응답은 구성요소 요약 배열. 보관된 것을 새로 붙이면 서버가 400(이미 붙은 것 유지는 허용). */

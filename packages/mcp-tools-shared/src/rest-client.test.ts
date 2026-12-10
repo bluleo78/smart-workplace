@@ -596,6 +596,13 @@ describe('createSharedToolClient 경로 매핑', () => {
     http.put.mockResolvedValueOnce({ data: [{ id: 21, name: 'Compute', archived: false }] });
     expect(await client.replaceIssueComponents('WP-3', [21])).toEqual([{ id: 21, name: 'Compute', archived: false }]);
     expect(http.put).toHaveBeenLastCalledWith('/projects/WP/issues/3/components', { componentIds: [21] });
+    // WP-2642: 라벨·담당 증분은 PATCH 로 보낸다.
+    http.patch.mockResolvedValueOnce({ data: [] });
+    await client.patchIssueLabels('WP-3', { add: [1], remove: [2], addNames: ['x'] });
+    expect(http.patch).toHaveBeenLastCalledWith('/projects/WP/issues/3/labels', { add: [1], remove: [2], addNames: ['x'] });
+    http.patch.mockResolvedValueOnce({ data: [] });
+    await client.patchIssueAssignees('WP-3', { add: [1], remove: [] });
+    expect(http.patch).toHaveBeenLastCalledWith('/projects/WP/issues/3/assignees', { add: [1], remove: [] });
   });
 
   it('WP-888: 버전 — 목록은 /projects/{key}/versions(없으면 빈 배열), 교체는 PUT .../versions 에 준 종류만', async () => {

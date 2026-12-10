@@ -1,5 +1,5 @@
 // 이슈 상세에서 라벨을 부착/해제하는 픽커.
-// 팝오버가 열릴 때 current 를 selected 로 reset, 닫힐 때 변경된 집합만 PUT 호출.
+// 팝오버가 열릴 때 current 를 selected 로 reset, 닫힐 때 열 때 본 집합 대비 바꾼 것(add·remove)만 PATCH 호출(WP-2642).
 // WP-394: 검색어와 이름이 정확히 같은 라벨이 없으면 「만들기」 행으로 그 자리에서 만들어 바로 선택한다.
 
 import { Plus, Tag } from 'lucide-react';
@@ -12,6 +12,7 @@ import { Input } from '@/components/ui/input';
 import { useCreateLabel, useLabels } from '../../hooks/queries/useLabels';
 import { useUpdateIssueLabels } from '../../hooks/queries/useUpdateIssueLabels';
 import { useSingleLineEnter } from '../../hooks/useSingleLineEnter';
+import { diffIds, isEmptyDiff } from '../../lib/idDiff';
 import { labelNameError } from '../../lib/validations/label';
 import { DEFAULT_LABEL_COLOR, type LabelSummary } from '../../types/label';
 import { LabelChip } from './LabelChip';
@@ -37,6 +38,9 @@ export function LabelPickerPopover({
   const [open, setOpen] = useState(false);
   const [search, setSearch] = useState('');
   const [selected, setSelected] = useState<number[]>(() => current.map((l) => l.id));
+  // 편집기를 연 시점의 라벨 id — 닫을 때 current(그사이 다른 세션이 바꿨을 수 있다)가 아니라 이것과 비교해야
+  // 열어 둔 사이 붙은 라벨을 「사용자가 뺀 것」으로 오인해 지우지 않는다(WP-2642).
+  const baselineRef = useRef<number[]>(current.map((l) => l.id));
 
   const filtered = useMemo(() => filterLabelsByName(labels.data ?? [], search), [labels.data, search]);
 
@@ -45,7 +49,7 @@ export function LabelPickerPopover({
   // 만들 이름에 쉼표가 있으면(WP-1386) 「만들기」 행 대신 이유를 보이고 Enter 로도 만들지 않는다. 이미 있는 쉼표 라벨은 toCreate 가 null 이라 그대로 고른다.
   const createError = toCreate !== null ? labelNameError(toCreate) : null;
 
-  // 새 라벨을 만들고 선택 집합에 넣는다 — 이슈 부착은 기존 흐름대로 팝오버가 닫힐 때 한 번에 PUT.
+  // 새 라벨을 만들고 선택 집합에 넣는다 — 이슈 부착은 기존 흐름대로 팝오버가 닫힐 때 한 번에 PATCH.
   // WP-458: 빠른 두 번 클릭은 다시 그리기 전이라 create.isPending 이 아직 false 다 — 같은 틱에서 바로 막히는 ref 로 거른다.
   // 그대로 두면 두 번째 요청이 409 로 실패하고, TanStack Query 는 마지막 mutate 의 콜백만 부르므로 첫 요청의 선택 반영까지 버려진다.
   const creatingRef = useRef(false);
@@ -73,20 +77,18 @@ export function LabelPickerPopover({
   }
 
   // 열릴 때: 현재 부착 집합을 selected 로 초기화 (외부 갱신 반영).
-  // 닫힐 때: 정렬 후 비교해 변경된 경우만 mutate — 동일하면 네트워크 호출 X.
+  // 닫힐 때: 열 때 집합 대비 바뀐 것이 있을 때만 mutate — 동일하면 네트워크 호출 X.
   function onOpenChange(next: boolean) {
-    // 만드는 중에 닫으면 새 라벨이 선택 집합에 들기 전에 PUT 되어 이슈에 안 붙는다 — 생성이 끝날 때까지 열어 둔다.
+    // 만드는 중에 닫으면 새 라벨이 선택 집합에 들기 전에 PATCH 되어 이슈에 안 붙는다 — 생성이 끝날 때까지 열어 둔다.
     if (!next && (create.isPending || creatingRef.current)) return;
     if (next) {
-      setSelected(current.map((l) => l.id));
+      const ids = current.map((l) => l.id);
+      baselineRef.current = ids;
+      setSelected(ids);
       setSearch('');
     } else {
-      const before = current
-        .map((l) => l.id)
-        .sort((a, b) => a - b)
-        .join(',');
-      const after = [...selected].sort((a, b) => a - b).join(',');
-      if (before !== after) update.mutate(selected);
+      const diff = diffIds(baselineRef.current, selected);
+      if (!isEmptyDiff(diff)) update.mutate(diff);
     }
     setOpen(next);
   }

@@ -63,11 +63,11 @@ function stubPersonal(opts: { failRecurrence?: boolean; canDelete?: boolean; del
       seen.patches.push(await request.json())
       return HttpResponse.json(createIssueDetail({ summary: issue }))
     }),
-    http.put(`/api/v1/projects/${KEY}/issues/1/labels`, async ({ request }) => {
+    http.patch(`/api/v1/projects/${KEY}/issues/1/labels`, async ({ request }) => {
       seen.putLabels.push(await request.json())
       return HttpResponse.json([])
     }),
-    http.put(`/api/v1/projects/${KEY}/issues/1/assignees`, async ({ request }) => {
+    http.patch(`/api/v1/projects/${KEY}/issues/1/assignees`, async ({ request }) => {
       seen.putAssignees.push(await request.json())
       return HttpResponse.json([])
     }),
@@ -214,10 +214,10 @@ test('라벨 칩 — 그대로 닫으면 요청 없음, 바꾸고 완료하면 P
   sheet = await screen.findByTestId('issue-label-sheet')
   await user.click(within(sheet).getByTestId('multi-option-2'))
   await user.click(within(sheet).getByTestId('issue-label-sheet-done'))
-  await waitFor(() => expect(seen.putLabels).toEqual([{ labelIds: [1, 2] }]))
+  await waitFor(() => expect(seen.putLabels).toEqual([{ add: [2], remove: [] }]))
 })
 
-test('라벨 시트에서 없는 이름 → 만들기 → POST(GRAY) → 체크된 채 추가 → 완료하면 PUT 1회(WP-394)', async () => {
+test('라벨 시트에서 없는 이름 → 만들기 → POST(GRAY) → 체크된 채 추가 → 완료하면 PATCH 1회(WP-394)', async () => {
   const { user, seen } = await openTask()
   await user.click(screen.getByTestId('mobile-prop-label'))
   const sheet = await screen.findByTestId('issue-label-sheet')
@@ -234,7 +234,7 @@ test('라벨 시트에서 없는 이름 → 만들기 → POST(GRAY) → 체크�
   await waitFor(() => expect(search).toHaveValue(''))
   expect(await within(sheet).findByTestId('multi-option-99')).toHaveAttribute('aria-selected', 'true')
   await user.click(within(sheet).getByTestId('issue-label-sheet-done'))
-  await waitFor(() => expect(seen.putLabels).toEqual([{ labelIds: [1, 99] }]))
+  await waitFor(() => expect(seen.putLabels).toEqual([{ add: [99], remove: [] }]))
 })
 
 test('라벨 시트에서 쉼표가 든 새 이름은 만들기 대신 오류, 요청 없음(WP-1386)', async () => {

@@ -7,7 +7,7 @@ import { describe, expect, it, vi } from 'vitest'
 import { issueWorkflowKeys } from './issueWorkflowKeys'
 import { useUpdateIssueAssignees } from './useUpdateIssueAssignees'
 
-vi.mock('../../api/issueAssignees', () => ({ replaceIssueAssignees: vi.fn(() => Promise.resolve([])) }))
+vi.mock('../../api/issueAssignees', () => ({ patchIssueAssignees: vi.fn(() => Promise.resolve([])) }))
 vi.mock('sonner', () => ({ toast: { success: vi.fn() } }))
 
 function setup(qc: QueryClient, issueId?: number) {
@@ -26,7 +26,7 @@ describe('useUpdateIssueAssignees — 담당 미리보기 무효화', () => {
     qc.setQueryData(previewKey(8, true, [4]), { start: null })
     const { result } = setup(qc, 7)
 
-    await act(async () => { await result.current.mutateAsync({ userIds: [9] }) })
+    await act(async () => { await result.current.mutateAsync({ add: [9], remove: [] }) })
 
     expect(qc.getQueryState(previewKey(7, true, [4]))?.isInvalidated).toBe(true)
     expect(qc.getQueryState(previewKey(7, false, [4, 9]))?.isInvalidated).toBe(true)
@@ -38,7 +38,7 @@ describe('useUpdateIssueAssignees — 담당 미리보기 무효화', () => {
     qc.setQueryData(previewKey(7, true, [4]), { start: null })
     const { result } = setup(qc)
 
-    await act(async () => { await result.current.mutateAsync({ userIds: [9] }) })
+    await act(async () => { await result.current.mutateAsync({ add: [9], remove: [] }) })
 
     expect(qc.getQueryState(previewKey(7, true, [4]))?.isInvalidated).toBe(false)
   })

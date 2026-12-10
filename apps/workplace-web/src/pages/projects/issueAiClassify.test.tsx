@@ -170,8 +170,8 @@ test('편집 속성 레일 — 제안의 우선순위·유형·라벨을 각각 
       classifyHandler(classifies),
       http.patch(`/api/v1/projects/${KEY}/issues/1`, record),
       http.patch(`/api/v1/projects/${KEY}/issues/1/type`, record),
-      http.put(`/api/v1/projects/${KEY}/issues/1/labels`, async ({ request }) => {
-        writes.push({ method: 'PUT', path: new URL(request.url).pathname, body: await request.json() })
+      http.patch(`/api/v1/projects/${KEY}/issues/1/labels`, async ({ request }) => {
+        writes.push({ method: 'PATCH', path: new URL(request.url).pathname, body: await request.json() })
         return HttpResponse.json([{ id: 1, name: 'backend', colorToken: 'violet' }])
       }),
       ...projectMetaHandlers,
@@ -183,12 +183,12 @@ test('편집 속성 레일 — 제안의 우선순위·유형·라벨을 각각 
 
   expect(await screen.findByTestId('ai-classify-reason')).toHaveTextContent('500 오류')
   expect(classifies).toEqual([{ title: '기존 이슈 제목', body: '기존 본문' }])
-  // 처리: 우선순위 PATCH·유형 PATCH(이름 → id)·라벨 PUT(이름 → id 병합).
+  // 처리: 우선순위 PATCH·유형 PATCH(이름 → id)·라벨 PATCH(이름 → id, 제안 라벨만 add — 현재 라벨을 합쳐 교체하지 않는다, WP-2642).
   expect(writes).toEqual(
     expect.arrayContaining([
       { method: 'PATCH', path: `/api/v1/projects/${KEY}/issues/1`, body: { priority: 'HIGH' } },
       { method: 'PATCH', path: `/api/v1/projects/${KEY}/issues/1/type`, body: { typeId: BUG_TYPE_ID } },
-      { method: 'PUT', path: `/api/v1/projects/${KEY}/issues/1/labels`, body: { labelIds: [1] } },
+      { method: 'PATCH', path: `/api/v1/projects/${KEY}/issues/1/labels`, body: { add: [1], remove: [] } },
     ]),
   )
   // 출력: 통합 토스트 1개 — 개별 성공 토스트는 쌓이지 않는다.
@@ -242,7 +242,7 @@ async function classifyOnIssueWithParent(suggestion: object, opts?: { failWrites
       classifyHandler([], undefined, undefined, suggestion),
       http.patch(`/api/v1/projects/${KEY}/issues/1`, opts?.failWrites ? failWrite : record),
       http.patch(`/api/v1/projects/${KEY}/issues/1/type`, record),
-      http.put(`/api/v1/projects/${KEY}/issues/1/labels`, opts?.failWrites ? failWrite : labelsOk),
+      http.patch(`/api/v1/projects/${KEY}/issues/1/labels`, opts?.failWrites ? failWrite : labelsOk),
       ...projectMetaHandlers,
     ],
   })
@@ -260,7 +260,7 @@ test('편집 속성 레일 — 제안 유형이 상위를 풀면 유형 PATCH �
   expect(writes).toEqual(
     expect.arrayContaining([
       { method: 'PATCH', path: `/api/v1/projects/${KEY}/issues/1`, body: { priority: 'HIGH' } },
-      { method: 'PUT', path: `/api/v1/projects/${KEY}/issues/1/labels`, body: { labelIds: [1] } },
+      { method: 'PATCH', path: `/api/v1/projects/${KEY}/issues/1/labels`, body: { add: [1], remove: [] } },
     ]),
   )
   // 출력: 통합 토스트 1개에 스킵 이유가 덧붙는다.

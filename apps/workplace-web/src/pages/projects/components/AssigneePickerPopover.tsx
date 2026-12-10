@@ -1,5 +1,5 @@
 // 이슈 담당자 다중 선택 픽커 — LabelPickerPopover 와 동일 패턴.
-// 팝오버가 열릴 때 current 를 selected 로 reset, 닫힐 때 변경된 집합만 PUT 호출.
+// 팝오버가 열릴 때 current 를 selected 로 reset, 닫힐 때 바뀐 것(add/remove)만 PATCH 호출.
 
 import { UserPlus } from 'lucide-react';
 import { useMemo, useState } from 'react';
@@ -17,6 +17,7 @@ import { AssigneeAvatar, CandidateAvatar } from '../../../components/users/UserA
 import { useProjectMembers } from '../../../hooks/queries/useProjectMembers';
 import { useUpdateIssueAssignees } from '../../../hooks/queries/useUpdateIssueAssignees';
 import { assigneeCandidates } from '../../../lib/assigneeCandidates';
+import { diffIds, isEmptyDiff } from '../../../lib/idDiff';
 import { toSummary } from '../../../lib/issueRowMenu';
 import { displayNameWithStatus, isInactiveUser } from '../../../lib/userStatus';
 import { assignHint, hasAssignedStartWorkflow, useAssignPreview } from '../../../lib/workflow';
@@ -45,6 +46,8 @@ function AssignStartHint({
   addedAgents: { username: string; name: string }[];
 }) {
   const wfList = useProjectWorkflows(projectId);
+  // 미리보기는 편집기를 연 때의 담당(baseline)에서 고른 결과(selected)를 기준으로 한다 — 저장은 diff(add/remove)만 보내므로, 열어 둔 사이
+  // 다른 세션이 담당을 바꿨다면 실제 결과와 안내가 어긋날 수 있다(안내는 참고용이고 저장 결과에는 영향이 없다, WP-2642 리뷰 후속).
   const enabled = hasAssignedStartWorkflow(wfList.data) && hasAdded && selected.length > 0;
   const preview = useAssignPreview(issueId, selected, enabled);
   const hint = enabled ? assignHint(preview.data, addedAgents) : null;
@@ -91,6 +94,9 @@ export function AssigneePickerPopover({
   const [open, setOpen] = useState(false);
   const [search, setSearch] = useState('');
   const [selected, setSelected] = useState<number[]>(() => current.map((u) => u.id));
+  // 편집기를 연 시점의 담당 id — 닫을 때 current 가 아니라 이것과 비교한다(그사이 다른 세션이 넣은 담당을 지우지 않는다, WP-2642).
+  // state 로 둔다 — 렌더 중 안내 계산(addedIds)도 같은 기준을 읽어야 해서다(ref 는 렌더 중 읽을 수 없다).
+  const [baseline, setBaseline] = useState<number[]>(() => current.map((u) => u.id));
 
   // 이름/유저명 부분일치 검색 — 대소문자 무시.
   const filtered = useMemo(() => {
@@ -102,7 +108,8 @@ export function AssigneePickerPopover({
   }, [members.data, search, current]);
 
   // 새로 더한 사람(selected 중 current 에 없는)과 그중 AI — 안내 줄의 질문·경고 대상(WP-2120).
-  const addedIds = selected.filter((id) => !current.some((u) => u.id === id));
+  // 기준은 저장 diff 와 같은 baseline(연 시점) — 열어 둔 사이 current 가 바뀌어도 내가 더한 사람이 「새로 더한」 쪽에 남는다.
+  const addedIds = selected.filter((id) => !baseline.includes(id));
   const addedAgents = (members.data ?? []).filter((m) => m.kind === 'AGENT' && addedIds.includes(m.userId));
 
   function toggle(id: number) {
@@ -112,20 +119,18 @@ export function AssigneePickerPopover({
   }
 
   // 열릴 때: 외부 갱신 반영을 위해 selected 를 current 로 reset.
-  // 닫힐 때: 정렬 후 비교해 변경된 경우만 mutate — 동일하면 네트워크 호출 X.
+  // 닫힐 때: 열 때 집합 대비 바뀐 경우만 mutate — 동일하면 네트워크 호출 X.
   function onOpenChange(next: boolean) {
     if (next) {
-      setSelected(current.map((u) => u.id));
+      const ids = current.map((u) => u.id);
+      setBaseline(ids);
+      setSelected(ids);
       setSearch('');
     } else {
-      const before = current
-        .map((u) => u.id)
-        .sort((a, b) => a - b)
-        .join(',');
-      const after = [...selected].sort((a, b) => a - b).join(',');
-      if (before !== after) {
-        // 시작 여부는 보내지 않는다 — 서버가 시작 조건에 맞으면 같은 요청에서 시작한다(WP-2120).
-        update.mutate({ userIds: selected });
+      const diff = diffIds(baseline, selected);
+      if (!isEmptyDiff(diff)) {
+        // 바꾼 것(add·remove)만 보낸다(WP-2642). 시작 여부는 보내지 않는다 — 서버가 시작 조건에 맞으면 같은 요청에서 시작한다(WP-2120).
+        update.mutate(diff);
       }
     }
     setOpen(next);

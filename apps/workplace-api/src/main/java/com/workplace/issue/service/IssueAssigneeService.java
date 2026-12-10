@@ -96,6 +96,62 @@ public class IssueAssigneeService {
     Set<Long> toRemove = new HashSet<>(current);
     toRemove.removeAll(target);
 
+    writeAndNotify(callerId, project, issue, toAdd, toRemove, wakeAgent);
+
+    return repo.findByIssue(issue.id());
+  }
+
+  /**
+   * 이슈 담당자 증분 변경(WP-2642) — 편집기가 열 때 본 집합이 아니라 바꾼 것(추가·삭제)만 받아, 이슈 행을 잠근 채 지금 담당 기준으로 반영한다. 그사이 다른
+   * 사람·AI 가 넣은 담당은 그대로 남는다. 쓰기와 부수효과(이력·워처·agent_work·IssueAssignedEvent·워크플로우 시작·노드 담당 정리)는 {@link
+   * #replace} 와 같은 {@link #writeAndNotify} 를 쓴다.
+   *
+   * <p>add 중 지금 담당이 아닌 사람만 넣고(구성원·활성 검사도 그 사람만 — {@link #applyWorkflowChange} 와 같은 규칙), remove 중 지금
+   * 담당인 사람만 뺀다. 같은 사람이 add·remove 에 함께 있으면 400(IllegalArgumentException), 둘 다 비면 아무것도 하지 않고 지금 목록을
+   * 돌려준다. 담당 변경은 사람의 「시작하라」 뜻이므로 {@code replace} 처럼 AI 를 깨운다.
+   */
+  public List<UserSummary> patch(
+      Long callerId, String projectKey, int number, List<Long> add, List<Long> remove) {
+    var project = accessGuard.assertMember(projectKey, callerId);
+    // 이슈 행을 잠가 같은 이슈의 담당 변경을 한 줄로 세운다(replace 와 같다).
+    var issue =
+        issueRepository
+            .findByProjectAndNumberForUpdate(project.id(), number)
+            .orElseThrow(() -> new IssueNotFoundException(projectKey, number));
+
+    Set<Long> addIds = add == null ? new HashSet<>() : new HashSet<>(add);
+    Set<Long> removeIds = remove == null ? new HashSet<>() : new HashSet<>(remove);
+    Set<Long> overlap = new HashSet<>(addIds);
+    overlap.retainAll(removeIds);
+    if (!overlap.isEmpty()) {
+      throw new IllegalArgumentException("같은 사람을 담당에 넣고 빼려 했습니다: " + overlap);
+    }
+
+    // 지금 담당 기준으로 실제 diff 를 만든다 — 이미 담당인 사람을 add, 담당이 아닌 사람을 remove 하는 것은 아무 일도 아니다.
+    Set<Long> current = new HashSet<>(repo.findUserIdsByIssue(issue.id()));
+    Set<Long> toAdd = new HashSet<>(addIds);
+    toAdd.removeAll(current);
+    Set<Long> toRemove = new HashSet<>(removeIds);
+    toRemove.retainAll(current);
+    // 구성원 검사는 새로 넣는 사람만 — 지금 담당 중 프로젝트를 떠난 사람이 있어도 다른 변경이 막히지 않게.
+    if (!toAdd.isEmpty()) {
+      AssigneePolicy.requireMembers(project, toAdd, memberRepository);
+    }
+    writeAndNotify(callerId, project, issue, toAdd, toRemove, true);
+    return repo.findByIssue(issue.id());
+  }
+
+  /**
+   * 담당 diff 를 쓰고 REST 경로의 후속 처리를 한다 — {@link #replace} 와 {@link #patch} 가 공유해 두 경로가 갈리지 않게 한다. 호출자가
+   * 이슈 행을 잠근 트랜잭션 안에서 불러야 한다.
+   */
+  private void writeAndNotify(
+      Long callerId,
+      ProjectRow project,
+      IssueRow issue,
+      Set<Long> toAdd,
+      Set<Long> toRemove,
+      boolean wakeAgent) {
     writeDiff(callerId, project, issue, toAdd, toRemove, wakeAgent, true);
 
     // WP-2407 이슈 담당에서 뺀 AI 는 워크플로우 지금 방문(node_run) 담당에서도 뺀다 — 이슈 행을 잠근 이 트랜잭션 안에서 불러야 실행 revision 을
@@ -111,8 +167,6 @@ public class IssueAssigneeService {
       publisher.publishEvent(
           new IssueAssigneesReplacedEvent(issue.id(), project.id(), callerId, Set.copyOf(toAdd)));
     }
-
-    return repo.findByIssue(issue.id());
   }
 
   /**

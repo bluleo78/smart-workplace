@@ -189,8 +189,8 @@ function setupDisplay(opts: { externalAgent?: ChatThreadResponse['externalAgent'
       http.get('/api/v1/projects/WP/issues/1/chat/thread', () => HttpResponse.json({ ...thread, externalAgent: agentRef.current })),
       http.get(`/api/v1/chat/threads/${THREAD_ID}/messages`, () => HttpResponse.json({ items: messages, nextCursor: null, hasMore: false })),
       http.post(`/api/v1/chat/threads/${THREAD_ID}/read`, () => new HttpResponse(null, { status: 204 })),
-      // 담당자 교체 PUT — 성공하면 서버가 다음 스레드 응답에서 externalAgent 를 null 로 돌려준다.
-      http.put('/api/v1/projects/WP/issues/1/assignees', () => {
+      // 담당자 증분 PATCH — 성공하면 서버가 다음 스레드 응답에서 externalAgent 를 null 로 돌려준다.
+      http.patch('/api/v1/projects/WP/issues/1/assignees', () => {
         agentRef.current = null
         return HttpResponse.json({})
       }),

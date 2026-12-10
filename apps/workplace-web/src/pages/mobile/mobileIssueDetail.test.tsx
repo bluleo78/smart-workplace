@@ -88,7 +88,7 @@ function detailApi({ over = {}, detailOver = {}, epicList, extra = [] }: Opts = 
       if (nextBody != null) body = nextBody
       return HttpResponse.json(createIssueDetail({ summary: issue, body, ...detailOver }))
     }),
-    http.put(`${BASE}/assignees`, async ({ request }) => {
+    http.patch(`${BASE}/assignees`, async ({ request }) => {
       await record(request)
       return HttpResponse.json([])
     }),
@@ -268,7 +268,7 @@ describe('속성 칩 — 시트 → 요청', () => {
   })
 
   // 다중 선택은 시트를 닫을 때 한 번에 커밋한다 — 고르는 동안엔 요청이 없다. 안내 문구 조사(WP-499).
-  test('담당자 칩 → 다중 선택 → 완료 시 한 번에 PUT', async () => {
+  test('담당자 칩 → 다중 선택 → 완료 시 한 번에 PATCH', async () => {
     const { user, calls } = await open()
     await user.click(screen.getByTestId('mobile-prop-assignee'))
     const sheet = await screen.findByTestId('issue-assignee-sheet')
@@ -276,7 +276,7 @@ describe('속성 칩 — 시트 → 요청', () => {
     await user.click(within(sheet).getByTestId('multi-option-2'))
     expect(calls.filter((c) => c.path.endsWith('/assignees'))).toHaveLength(0)
     await user.click(within(sheet).getByTestId('issue-assignee-sheet-done'))
-    await waitFor(() => expect(calls.find((c) => c.path.endsWith('/assignees'))?.body).toEqual({ userIds: [1, 2] }))
+    await waitFor(() => expect(calls.find((c) => c.path.endsWith('/assignees'))?.body).toEqual({ add: [2], remove: [] }))
   })
 
   test('에픽 칩 → 에픽 선택 → PUT/PATCH parent { parentNumber }', async () => {

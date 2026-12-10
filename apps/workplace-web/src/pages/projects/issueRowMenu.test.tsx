@@ -63,7 +63,11 @@ function issueApi(members = [ME, KIM, BOT]) {
       if (it && sub === 'status') Object.assign(it, body?.statusId != null ? statusFieldsOf(body.statusId as number) : { status: body?.status })
       if (it && sub === undefined && body?.priority) it.priority = body.priority as typeof it.priority
       if (it && sub === 'assignees') {
-        it.assignees = (body?.userIds as number[]).map((id) => {
+        // 증분 PATCH(WP-2642) — 지금 담당에 add 를 더하고 remove 를 뺀다.
+        const add = (body?.add as number[]) ?? []
+        const remove = (body?.remove as number[]) ?? []
+        const ids = [...it.assignees.map((a) => a.id).filter((id) => !remove.includes(id)), ...add.filter((id) => !it.assignees.some((a) => a.id === id))]
+        it.assignees = ids.map((id) => {
           const m = members.find((x) => x.userId === id)!
           return { id, username: m.username, name: m.name, kind: m.kind }
         })
@@ -117,10 +121,10 @@ describe('이슈 행 메뉴 — 목록', () => {
     await openSubmenu(user, 'row-menu-assignee')
     expect(await screen.findByTestId('row-menu-assignee-2')).toHaveAttribute('aria-checked', 'true')
     await user.click(screen.getByTestId('row-menu-assignee-1'))
-    await waitFor(() => expect(api.calls[0]).toEqual({ method: 'PUT', path: `${ISSUES}/7/assignees`, body: { userIds: [2, 1] } }))
+    await waitFor(() => expect(api.calls[0]).toEqual({ method: 'PATCH', path: `${ISSUES}/7/assignees`, body: { add: [1], remove: [] } }))
     await waitFor(() => expect(screen.getByTestId('row-menu-assignee-1')).toHaveAttribute('aria-checked', 'true'))
     await user.click(screen.getByTestId('row-menu-assignee-2'))
-    await waitFor(() => expect(api.calls[1]?.body).toEqual({ userIds: [1] }))
+    await waitFor(() => expect(api.calls[1]?.body).toEqual({ add: [], remove: [2] }))
   })
 
   // WP-1160: 후보를 지금 담당자로 다시 계산해, 정지된 담당자를 해제하는 순간 줄이 말없이 사라졌다. 메뉴를 연 동안은 줄이 남아
@@ -134,18 +138,18 @@ describe('이슈 행 메뉴 — 목록', () => {
     expect(kim).not.toHaveAttribute('aria-disabled')
     expect(kim).toHaveTextContent('비활성')
     await user.click(kim)
-    await waitFor(() => expect(api.calls[0]).toEqual({ method: 'PUT', path: `${ISSUES}/7/assignees`, body: { userIds: [] } }))
+    await waitFor(() => expect(api.calls[0]).toEqual({ method: 'PATCH', path: `${ISSUES}/7/assignees`, body: { add: [], remove: [2] } }))
     await waitFor(() => expect(screen.getByTestId('row-menu-assignee-2')).toHaveAttribute('aria-checked', 'false'))
     expect(screen.getByTestId('row-menu-assignee-2')).toHaveAttribute('aria-disabled', 'true')
     await user.click(screen.getByTestId('row-menu-assignee-2'))
     expect(api.calls).toHaveLength(1)
   })
 
-  test('AI에게 맡기기 → 기존 담당자 + AI 멤버로 PUT, 이미 AI 담당이면 항목이 없다', async () => {
+  test('AI에게 맡기기 → AI 멤버만 add 로 PATCH(기존 담당 유지), 이미 AI 담당이면 항목이 없다', async () => {
     const { user, api } = await open()
     await user.pointer({ keys: '[MouseRight]', target: screen.getByTestId('issue-row-7') })
     await user.click(await screen.findByTestId('row-menu-ai'))
-    await waitFor(() => expect(api.calls).toEqual([{ method: 'PUT', path: `${ISSUES}/7/assignees`, body: { userIds: [2, 99] } }]))
+    await waitFor(() => expect(api.calls).toEqual([{ method: 'PATCH', path: `${ISSUES}/7/assignees`, body: { add: [99], remove: [] } }]))
     expect(await screen.findByText('트리스타나에게 맡겼습니다')).toBeInTheDocument()
     // 낙관적 반영 — 같은 행 메뉴를 다시 열면 위임 상태라 AI 항목이 사라진다.
     await waitFor(() => expect(screen.queryByTestId('issue-row-menu')).not.toBeInTheDocument())
@@ -163,7 +167,7 @@ describe('이슈 행 메뉴 — 목록', () => {
     // 하위 메뉴만 닫고(←) 같은 메뉴에서 이어서 위임한다.
     await user.keyboard('{ArrowLeft}')
     await user.click(screen.getByTestId('row-menu-ai'))
-    await waitFor(() => expect(api.calls.map((c) => c.body)).toEqual([{ userIds: [] }, { userIds: [99] }]))
+    await waitFor(() => expect(api.calls.map((c) => c.body)).toEqual([{ add: [], remove: [2] }, { add: [99], remove: [] }]))
   })
 
   test('에픽 › 결제 안정화 → PUT parent', async () => {

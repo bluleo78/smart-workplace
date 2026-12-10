@@ -5,13 +5,13 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 
-import { replaceIssueAssignees } from '../../api/issueAssignees';
+import { patchIssueAssignees } from '../../api/issueAssignees';
 import { issuesApi } from '../../api/issues';
 import { handleApiError } from '../../lib/api-error';
 import type { IssuePriority } from '../../types/issue';
 import type { UserSummary } from '../../types/user';
 import { chatKeys } from './chatKeys';
-import { patchIssueInSearchCache } from './issueSearchCache';
+import { findIssueInSearchCache, patchIssueInSearchCache } from './issueSearchCache';
 import { invalidateParentDetail } from './parentDetailInvalidation';
 import { invalidateIssueCaches } from './useBulkIssueActions';
 import { issueKeys } from './useIssues';
@@ -35,17 +35,23 @@ export function useUpdateIssuePriority(projectKey: string) {
 }
 
 /**
- * 담당자 집합 교체 — 낙관적 패치. 화면에 바로 그릴 UserSummary 를 함께 받는다(API 는 id 만 받는다).
+ * 담당자 증분 변경(WP-2642) — 낙관적 패치. 더할 사람의 UserSummary(addUsers)와 서버로 보낼 add/remove 를 함께 받는다.
+ * 낙관적 패치는 메뉴 스냅샷이 아니라 캐시의 지금 담당에 add/remove 만 적용한다 — 메뉴를 연 사이 다른 세션이 넣은 담당이 refetch 전까지 사라지지 않게.
  * successMessage 로 「AI에게 맡겼습니다」처럼 호출 의도에 맞는 토스트를 띄운다.
  */
 export function useSetIssueAssignees(projectKey: string) {
   const qc = useQueryClient();
   return useMutation({
-    // 집합 교체 PUT 을 빠르게 연달아 토글하면 요청이 겹쳐 서버 적용 순서가 뒤바뀔 수 있다 — 같은 scope 는 차례로 보낸다.
+    // 증분 PATCH 라도 빠르게 연달아 토글하면 요청이 겹쳐 서버 적용 순서가 뒤바뀔 수 있다 — 같은 scope 는 차례로 보낸다.
     scope: { id: `issue-assignees-${projectKey}` },
-    mutationFn: ({ number, assignees }: { number: number; assignees: UserSummary[]; successMessage?: string }) =>
-      replaceIssueAssignees(projectKey, number, assignees.map((u) => u.id)),
-    onMutate: ({ number, assignees }) => patchIssueInSearchCache(qc, projectKey, number, { assignees }),
+    mutationFn: ({ number, add, remove }: { number: number; addUsers: UserSummary[]; add: number[]; remove: number[]; successMessage?: string }) =>
+      patchIssueAssignees(projectKey, number, { add, remove }),
+    onMutate: ({ number, addUsers, remove }) => {
+      // 캐시에 이 이슈가 없으면(목록 밖) 패치할 것도 없다 — 빈 패치로 복원 핸들만 얻는다.
+      const now = findIssueInSearchCache(qc, projectKey, number)?.assignees;
+      const assignees = now && [...now.filter((a) => !remove.includes(a.id)), ...addUsers.filter((u) => !now.some((a) => a.id === u.id))];
+      return patchIssueInSearchCache(qc, projectKey, number, assignees ? { assignees } : {});
+    },
     onError: (err, _vars, ctx) => {
       ctx?.restore();
       handleApiError(err, '담당자 변경에 실패했습니다');

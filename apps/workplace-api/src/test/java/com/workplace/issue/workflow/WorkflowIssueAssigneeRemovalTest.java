@@ -286,6 +286,95 @@ class WorkflowIssueAssigneeRemovalTest extends IntegrationTestBase {
     assertThat(assigneeEvents(issue)).isEmpty();
   }
 
+  // ───────────── 증분 PATCH(WP-2642)도 PUT 과 같은 정리를 한다 ─────────────
+
+  @Test
+  @DisplayName("PATCH remove 로 노드 담당 AI 를 빼면 방문 담당에서도 빠지고 AGENT_WORK 는 CANCELED — PUT 과 같다")
+  void patch_remove_clears_node_assignee() {
+    long issue = startedIssue();
+    int rev = runRevision(issue);
+
+    JsonNode body = patchAssignees(issue, pm, List.of(), List.of(bot));
+
+    assertThat(body).isEmpty();
+    assertThat(lastVisit(issue).get(NODE_RUN.ASSIGNEE_IDS)).isEmpty();
+    assertThat(runRevision(issue)).isEqualTo(rev + 1);
+    assertThat(workStates(issue, bot)).containsExactly("CANCELED");
+    JsonNode payload = payload(assigneeEvents(issue).getFirst());
+    assertThat(payload.get("reason").asString()).isEqualTo("ISSUE_ASSIGNEE_REMOVED");
+  }
+
+  @Test
+  @DisplayName("PATCH 로 그사이 들어온 담당은 add 해도 남고, 담당 아닌 사람 remove·이미 담당인 사람 add 는 이력이 없다")
+  void patch_keeps_assignees_added_meanwhile_and_noop_has_no_history() {
+    long issue = issueRow(bot);
+
+    JsonNode body = patchAssignees(issue, pm, List.of(lead), List.of());
+    assertThat(issueAssignees(issue)).containsExactlyInAnyOrder(bot, lead);
+    assertThat(body).hasSize(2);
+    int history = assigneeHistory(issue);
+
+    patchAssignees(issue, pm, List.of(lead), List.of(outsider));
+
+    assertThat(issueAssignees(issue)).containsExactlyInAnyOrder(bot, lead);
+    assertThat(assigneeHistory(issue)).isEqualTo(history);
+  }
+
+  @Test
+  @DisplayName("PATCH add·remove 에 같은 사람이 있으면 400, 프로젝트 구성원이 아닌 사람 add 는 400")
+  void patch_validation_errors() {
+    long issue = issueRow(bot);
+    long stranger = human();
+    projectMemberRepository.delete(projectId, stranger);
+
+    expect(patchReq(issue, List.of(lead), List.of(lead)), pm, 400);
+    expect(patchReq(issue, List.of(stranger), List.of()), pm, 400);
+    assertThat(issueAssignees(issue)).containsExactly(bot);
+  }
+
+  @Test
+  @DisplayName("PATCH 둘 다 비면 아무것도 하지 않고 지금 담당을 돌려준다")
+  void patch_empty_returns_current() {
+    long issue = issueRow(bot);
+    int history = assigneeHistory(issue);
+
+    JsonNode body = patchAssignees(issue, pm, List.of(), List.of());
+
+    assertThat(body).hasSize(1);
+    assertThat(assigneeHistory(issue)).isEqualTo(history);
+  }
+
+  @Test
+  @DisplayName("issue:write 없는 구성원은 403, 비구성원은 PUT 과 같이 404(보이지 않는 프로젝트)")
+  void patch_forbidden() {
+    long issue = issueRow(bot);
+    long reader = TestFixtures.createHuman(dsl); // 역할 없음
+    withMembership(reader);
+    projectMemberRepository.insert(projectId, reader, "MEMBER");
+    long nonMember = human();
+    projectMemberRepository.delete(projectId, nonMember);
+
+    expect(patchReq(issue, List.of(lead), List.of()), reader, 403);
+    expect(patchReq(issue, List.of(lead), List.of()), nonMember, 404);
+  }
+
+  private MockHttpServletRequestBuilder patchReq(long issue, List<Long> add, List<Long> remove) {
+    int number =
+        dsl.select(ISSUE.NUMBER).from(ISSUE).where(ISSUE.ID.eq(issue)).fetchSingle(ISSUE.NUMBER);
+    return patch(API + "/projects/" + key + "/issues/" + number + "/assignees")
+        .content(json("add", add, "remove", remove));
+  }
+
+  private JsonNode patchAssignees(long issue, long caller, List<Long> add, List<Long> remove) {
+    return ok(patchReq(issue, add, remove), caller);
+  }
+
+  private int assigneeHistory(long issue) {
+    return dsl.fetchCount(
+        ISSUE_HISTORY,
+        ISSUE_HISTORY.ISSUE_ID.eq(issue).and(ISSUE_HISTORY.EVENT_TYPE.eq("ASSIGNEES_CHANGED")));
+  }
+
   // ───────────────────────── 준비·도구 ─────────────────────────
 
   /** PUT /projects/{key}/issues/{number}/assignees — 이슈 담당을 통째로 교체하고 200 응답 본문을 돌려준다. */
