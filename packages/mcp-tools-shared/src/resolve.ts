@@ -415,7 +415,8 @@ export function resolveComponentNames(
     if (name.length === 0) throw new Error(`${kind} 이름이 비어 있습니다.`);
     const row = find(raw, name);
     // 같은 행·대소문자만 다른 없는 이름은 처음 표기 하나로 친다.
-    const key = row ? `#${row.id}` : name.toLowerCase();
+    // 행 키와 없는 이름 키는 머리(id:·name:)로 나눈다 — 없는 이름 '#5' 가 행 5 의 키와 겹쳐 빠지지 않게.
+    const key = row ? `id:${row.id}` : `name:${name.toLowerCase()}`;
     if (seen.has(key)) continue;
     seen.add(key);
     if (!row) unknown.push(name);
@@ -443,6 +444,7 @@ export function resolveComponentIds(names: string[], existing: ProjectComponentR
 
 /**
  * 버전 이름 → id 분류(WP-888). 구성요소와 같은 규칙(NFC·대소문자 무시·중복 하나로)이고 보관(status=ARCHIVED)만 다르다.
+ * 요청 이름을 normName 으로 다듬는 것은 서버 버전 저장(Create/UpdateVersionRequest 의 SingleLineTitles.normalize)과 같은 규칙이다.
  * allowArchivedIds 는 이 이슈에 같은 종류로 이미 붙어 있는 보관 버전 id — 유지는 허용이라 archived 로 치지 않는다.
  */
 export function resolveVersionNames(

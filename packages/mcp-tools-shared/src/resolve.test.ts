@@ -383,6 +383,13 @@ describe('resolveComponentNames (WP-933)', () => {
     const versions = [{ id: 1, name: '1.0\u200b', status: 'UNRELEASED' }, { id: 2, name: '1.0\u2060', status: 'UNRELEASED' }] as Parameters<typeof resolveVersionNames>[1];
     expect(() => resolveVersionNames(['1.0'], versions)).toThrow("버전 '1.0' 와 맞는 버전이(가) 여럿입니다");
   });
+
+  it('WP-2662 리뷰 후속: 맞은 행 id 와 같은 모양의 없는 이름 \'#5\' 도 unknown 으로 보고한다', () => {
+    const rows = [{ id: 5, name: 'web', archived: false }];
+    expect(resolveComponentNames(['web', '#5'], rows)).toEqual({ ids: [5], unknown: ['#5'], archived: [] });
+    const versions = [{ id: 5, name: 'v1.0', status: 'UNRELEASED' }] as Parameters<typeof resolveVersionNames>[1];
+    expect(resolveVersionNames(['v1.0', '#5'], versions)).toEqual({ ids: [5], unknown: ['#5'], archived: [] });
+  });
 });
 
 describe('resolveVersionNames (WP-888)', () => {
@@ -398,6 +405,11 @@ describe('resolveVersionNames (WP-888)', () => {
 
   it('없는 이름은 unknown, 보관(status=ARCHIVED)은 archived 로 따로 알린다', () => {
     expect(resolveVersionNames(['v1.0', 'v9', 'v0.1'], existing)).toEqual({ ids: [1], unknown: ['v9'], archived: ['v0.1'] });
+  });
+
+  it('WP-2662 리뷰 후속: 요청 이름을 서버 버전 저장과 같은 규칙(SingleLineTitles.normalize)으로 다듬어 찾는다', () => {
+    // 서버는 버전 이름을 저장할 때 다듬으므로 저장 행은 'v1.0' 이고, 보이지 않는 문자·줄바꿈이 낀 요청 이름도 같은 행을 가리킨다.
+    expect(resolveVersionNames(['v1.0\u200b', 'V1.0\n'], existing)).toEqual({ ids: [1], unknown: [], archived: [] });
   });
 
   it('allowArchivedIds 에 든 보관 버전은 통과시킨다', () => {
