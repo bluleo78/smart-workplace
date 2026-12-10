@@ -65,7 +65,8 @@ describe('담당 팝오버 허용 밖 AI', () => {
           http.get(`${API}/projects/WP/members`, () => HttpResponse.json(personalMembers)),
           http.get(`${API}/projects/9/workflows`, () => HttpResponse.json([])),
           http.get(`${API}/issues/7/workflow`, () => HttpResponse.json(noRun)),
-          http.put(`${API}/projects/WP/issues/1/assignees`, async ({ request }) => {
+          // 증분 PATCH(WP-2642) — 바꾼 담당(add·remove)만 보낸다.
+          http.patch(`${API}/projects/WP/issues/1/assignees`, async ({ request }) => {
             puts.push((await request.json()) as Record<string, unknown>)
             return HttpResponse.json([])
           }),
@@ -90,7 +91,7 @@ describe('담당 팝오버 허용 밖 AI', () => {
     await user.click(await screen.findByTestId('assignee-picker-trigger'))
     await user.click(await screen.findByRole('checkbox', { name: '개발AI' }))
     await user.keyboard('{Escape}')
-    await waitFor(() => expect(puts).toEqual([{ userIds: [] }]))
+    await waitFor(() => expect(puts).toEqual([{ add: [], remove: [3] }]))
   })
 })
 

@@ -171,7 +171,7 @@ describe('이슈 행 메뉴 — 목록', () => {
     const { user, api } = await open('list&group=none', [ME, KIM, { ...BOT, assignable: false }, MINE])
     await user.pointer({ keys: '[MouseRight]', target: screen.getByTestId('issue-row-7') })
     await user.click(await screen.findByTestId('row-menu-ai'))
-    await waitFor(() => expect(api.calls).toEqual([{ method: 'PUT', path: `${ISSUES}/7/assignees`, body: { userIds: [2, 77] } }]))
+    await waitFor(() => expect(api.calls).toEqual([{ method: 'PATCH', path: `${ISSUES}/7/assignees`, body: { add: [77], remove: [] } }]))
   })
 
   test('같은 메뉴에서 담당자를 뺀 뒤 AI에게 맡기면 뺀 사람을 되살리지 않는다', async () => {
