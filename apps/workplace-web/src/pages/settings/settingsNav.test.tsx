@@ -11,6 +11,7 @@ import { MOCK_ADMIN_ROLE, MOCK_USER_ROLE } from '@/test/msw/baseHandlers'
 import { PAGE_LOAD_TIMEOUT, renderPage } from '@/test/renderPage'
 
 import { createUser } from '../../../e2e/factories/auth.factory'
+import { createPageResponse } from '../../../e2e/fixtures/api-mock'
 
 const ADMIN = { user: createUser({ aiAvailable: false }), roles: [MOCK_ADMIN_ROLE, MOCK_USER_ROLE] }
 
@@ -20,6 +21,9 @@ const settingsHandlers = [
   http.get('/api/v1/admin/issue-relation-types', () => HttpResponse.json([])),
   http.get('/api/v1/admin/wiki/shares', () => HttpResponse.json([])),
   http.get('/api/v1/admin/wiki/share-policy', () => HttpResponse.json({ externalShareEnabled: true })),
+  // 구성원 화면(WP-2633)은 역할 배지·필터를 위해 관리자 전용 /users 와 /roles 를 읽는다.
+  http.get('/api/v1/users', () => HttpResponse.json(createPageResponse([]))),
+  http.get('/api/v1/roles', () => HttpResponse.json([])),
 ]
 
 const sidebar = () => screen.findByTestId('settings-sidebar', {}, { timeout: PAGE_LOAD_TIMEOUT })
