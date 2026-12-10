@@ -1,4 +1,4 @@
-// 프로젝트 화면 탭 레이아웃(WP-1477) — /projects/:key(홈)·/projects/:key/issues(이슈 탭)와 그 탭 길(overview·notes·timeline·cycles·workflow·versions)을 감싼다.
+// 프로젝트 화면 탭 레이아웃(WP-1477) — /projects/:key(홈)·/projects/:key/issues(이슈 탭)와 그 탭 길(overview·notes·timeline·cycles·workflow·versions)을 감싼다. 개인 프로젝트의 워크플로우 주소는 이슈 화면으로 보낸다(WP-2638).
 // 프로젝트 로딩·오류 화면, 개인/팀 분기(이 레이아웃에서만), 화면 틀(머리줄·탭 줄)과 새 이슈 대화상자를 맡고 본문은 <Outlet/>.
 // 탭 사이를 오가도 이 레이아웃은 그대로라 머리줄·탭 줄이 다시 그려지지 않는다.
 import { ArrowLeft, Plus } from 'lucide-react'
@@ -42,8 +42,8 @@ const tabFallback = <p className="w-full p-6 text-muted-foreground">로딩 중�
 /**
  * 프로젝트 탭 레이아웃. 개인/팀 판단은 여기서만 한다 — 탭 화면들은 컨텍스트(useProjectTabs)로 불러온 프로젝트를 받는다.
  * - 팀·공개 프로젝트: 머리줄(이름·키·설정·+ 새 이슈)·탭 줄·마지막 탭 기억.
- * - 개인 프로젝트: 탭·기억 없음. 이슈 길은 자기 Page 를 그리는 개인 전용 화면을 바로 그리고, 타임라인·사이클·워크플로우·버전은
- *   main 과 같은 화면 머리줄(← 돌아가기·화면 이름)의 같은 틀로 감싼다. 개요 탭 주소는 이슈 화면으로 보낸다.
+ * - 개인 프로젝트: 탭·기억 없음. 이슈 길은 자기 Page 를 그리는 개인 전용 화면을 바로 그리고, 타임라인·사이클·버전은
+ *   main 과 같은 화면 머리줄(← 돌아가기·화면 이름)의 같은 틀로 감싼다. 개요·노트 탭 주소와 워크플로우 주소는 이슈 화면으로 보낸다(WP-2638 — 개인 프로젝트에는 워크플로우 화면이 없다).
  */
 export function ProjectTabsLayout() {
   const { key = '', pageId: notesPageId } = useParams()

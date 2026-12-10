@@ -541,7 +541,12 @@ public class WorkflowDefinitionService {
 
   /** 켜기·끄기와 이름 바꾸기 — 보낸 칸만. 끄기는 언제나 되고 켜기는 활성 버전이 있어야 한다. */
   public WorkflowDetail update(long workflowId, UpdateWorkflowRequest req, long actorId) {
-    WorkflowRow locked = lockForWrite(workflowId, actorId);
+    // WP-2638: 개인 프로젝트는 「끄기만 하는」 PATCH 만 통과시킨다 — 진행 중 실행 때문에 삭제가 409 인 남은 켜진 정의를 끌 수 있어야 한다.
+    // 켜기·이름 바꾸기는 쓰기 전에 400 으로 거절한다.
+    WorkflowRow locked = lockForDelete(workflowId, actorId);
+    if (projectById(locked.projectId()).isPersonal() && !isDisableOnly(req, locked)) {
+      throw WorkflowException.personalProject();
+    }
     // 거절할 것은 어떤 칸이든 쓰기 전에 거절한다 — 켜기가 409 면 이름도 그대로다.
     if (Boolean.TRUE.equals(req.enabled()) && locked.activeVersionId() == null) {
       throw WorkflowException.notPublished();
@@ -669,6 +674,12 @@ public class WorkflowDefinitionService {
     accessGuard.assertWithRole(seen.project().key(), actorId, OWNER);
     assertTeamProject(seen.project());
     return lock(seen);
+  }
+
+  /** 끄기만 하는 PATCH 인가(WP-2638) — enabled=false 이고 이름은 없거나 지금과 같다. */
+  private static boolean isDisableOnly(UpdateWorkflowRequest req, WorkflowRow locked) {
+    return Boolean.FALSE.equals(req.enabled())
+        && (req.name() == null || req.name().equals(locked.name()));
   }
 
   /** 삭제용 — 쓰기와 같되 개인 프로젝트도 통과한다(이미 있는 정의는 치울 수 있어야 한다, WP-2638). */

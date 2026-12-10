@@ -102,6 +102,32 @@ class WorkflowPersonalProjectTest extends IntegrationTestBase {
             .content("{\"kind\":\"ROLE\",\"key\":\"owner\",\"userIds\":[" + ownerId + "]}"));
   }
 
+  /** WP-2638 — 남은 켜진 정의(진행 중 실행으로 삭제가 409)를 끌 수 있어야 하므로 「끄기만」 PATCH 는 개인 프로젝트에서도 통과한다. */
+  @Test
+  @DisplayName("개인 프로젝트에 남은 켜진 정의는 끄기만 하는 PATCH 가 200 이고 enabled 가 꺼진다")
+  void patchDisableOnly_onPersonalDefinition_allowed() {
+    long id = seedPublished(newProject("PERSONAL"), 0);
+
+    Res res = send(patch(API + "/workflows/" + id).content("{\"enabled\":false}"), ownerId);
+
+    assertThat(res.status()).as("%s", res.text()).isEqualTo(200);
+    assertThat(repo.findById(id).orElseThrow().enabled()).isFalse();
+  }
+
+  @Test
+  @DisplayName("개인 프로젝트에서 켜기·이름 바꾸기 PATCH 는 400 이고 값이 그대로다")
+  void patchEnableOrRename_onPersonalDefinition_rejected() {
+    long id = seedPublished(newProject("PERSONAL"), 0);
+    String p = API + "/workflows/" + id;
+
+    assertRejected(patch(p).content("{\"name\":\"새 이름\"}"));
+    assertThat(repo.findById(id).orElseThrow().name()).isEqualTo("게시된 정의");
+    // 끄고 나서 다시 켜는 것도 막힌다.
+    repo.updateEnabled(id, false);
+    assertRejected(patch(p).content("{\"enabled\":true}"));
+    assertThat(repo.findById(id).orElseThrow().enabled()).isFalse();
+  }
+
   @Test
   @DisplayName("개인 프로젝트에 심은 정의도 목록·상세 읽기와 삭제는 된다")
   void readAndDelete_onSeededPersonalDefinition_allowed() {

@@ -1470,3 +1470,33 @@ describe('보드 AI 위임 띠(WP-2636)', () => {
     expect(api.searches.every((p) => p.get('aiDelegation') === 'exclude')).toBe(true)
   })
 })
+
+// WP-2638 회귀 방지 — 변경 전에 만든 켜진 on: assigned 정의가 개인 프로젝트에 남아 있어도 개인 작업 상세는
+// 워크플로우 안내(assign-start-hint)·assign-preview·「AI 작업 단계」 그룹을 그리지 않고 워크플로우 목록도 묻지 않는다.
+test('개인 작업 상세는 남은 켜진 assigned 정의가 있어도 워크플로우 안내·미리보기·목록 요청이 없다 (WP-2638)', async () => {
+  const members = [
+    { userId: 1, username: 'me', name: '나', kind: 'HUMAN', isActive: true, role: 'OWNER' },
+    { userId: 3, username: 'my-ai', name: '개발AI', kind: 'AGENT', isActive: true, role: 'MEMBER' },
+  ]
+  const api = personalApi([createIssue({ projectKey: KEY, number: 1, title: '남은 정의' })], { members })
+  const hits: string[] = []
+  const leftover = [{ id: 5, name: '남은 정의', enabled: true, activeVersionNo: 7, draftChanged: false, assignedStart: true }]
+  // 남은 정의를 돌려주는 워크플로우 목록·미리보기 — 불린 요청만 기록한다(불리면 안 된다).
+  api.handlers.unshift(
+    http.get('/api/v1/projects/:id/workflows', ({ request }) => {
+      hits.push(new URL(request.url).pathname)
+      return HttpResponse.json(leftover)
+    }),
+    http.post('/api/v1/issues/:id/workflow/assign-preview', ({ request }) => {
+      hits.push(new URL(request.url).pathname)
+      return HttpResponse.json({ start: { workflowId: 5, workflowName: '남은 정의', stageName: '개발' }, blocked: null, active: false, startRoles: [] })
+    }),
+  )
+  const { user } = await open(`/projects/${KEY}?task=1`, api, 'personal-task-modal')
+  await user.click(await screen.findByTestId('assignee-picker-trigger'))
+  await user.click(await screen.findByRole('checkbox', { name: '개발AI' }))
+  await new Promise((r) => setTimeout(r, 150))
+  expect(screen.queryByTestId('assign-start-hint')).not.toBeInTheDocument()
+  expect(screen.queryByTestId('property-group-workflow')).not.toBeInTheDocument()
+  expect(hits).toEqual([])
+})
