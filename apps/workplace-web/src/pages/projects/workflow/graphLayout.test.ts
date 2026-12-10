@@ -1,9 +1,9 @@
 // 편집 그래프 배치(WP-2089) 검증 — 겹침 없음, 공통 오류 목적지, 질문 경로 접기, 되돌아가는 선 표시.
-import { readFileSync } from 'node:fs'
 
 import { describe, expect, it } from 'vitest'
 
 import { type CurveBox, curvedPath, pathEntersBox } from '../../../lib/graphCurves'
+import { AI_DEV_FLOW_GRAPH_YAML as yaml } from './aiDevFlowFixture'
 import {
   commonErrorTarget,
   computeGraphLayout,
@@ -28,7 +28,7 @@ import {
 import { addAskPath, autoLayout, type GraphEdge, type GraphNode, parseWorkflowGraph, placeNodes, type WorkflowGraph } from './graphYaml'
 import { SPEC } from './specFixture'
 
-const yaml = readFileSync(new URL('../../../../../../docs/workflows/ai-dev-flow.yaml', import.meta.url), 'utf8')
+// 저장소 사본 대신 그래프만 옮긴 고정 예시를 쓴다(WP-2649).
 
 /**
  * 되돌림 결과 키(수정 요청·돌려보냄·다음 하위·절차 다시·rebase·후속 수정)로 끝나는 간선 id — 표시 라벨이 아니라 키로 본다(WP-2375).

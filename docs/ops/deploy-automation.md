@@ -10,7 +10,7 @@ factory-board(DFB, 2026-11-26~27)를 실제로 연결한 순서 그대로 적었
 | 배포 담당 AI | Works 설정 › 에이전트(실행 방식 「Claude Code (배포)」) | Works 관리자 |
 | AI ↔ 권한 연결 | agent-runner Helm 값 `agent.serviceAccounts` | 클러스터 운영자 |
 | 앱별 배포 값 | 앱 저장소 `.genia/deploy.yaml`(+ 배포 스크립트) | 앱 개발자 |
-| 승인 흐름 | 프로젝트 워크플로우 「운영 배포」(`docs/workflows/deploy-flow.yaml`) | 프로젝트 소유자 |
+| 승인 흐름 | 프로젝트 워크플로우 「운영 배포」 | 프로젝트 소유자 |
 
 ## 전제
 
@@ -100,7 +100,7 @@ factory-board 에서 걸린 것들:
 ## 5. 「운영 배포」 워크플로우를 게시하고 켠다
 
 1. 앱 프로젝트 › 워크플로우 › **워크플로우 만들기**(이름 「운영 배포」)를 연다.
-2. YAML 보기에 [`docs/workflows/deploy-flow.yaml`](../workflows/deploy-flow.yaml) 을 붙여 넣는다.
+2. 이미 있는 프로젝트의 「운영 배포」 워크플로우를 복사해 만든다(원본은 Works 서버에 있다). 저장소에는 정의 사본을 두지 않는다.
 3. 게시한 뒤 워크플로우의 담당 지정(또는 MCP `update_workflow` 의 `assignments`)에서 역할 `deployer`(배포 담당)에 2번의 AI 를, 승인 노드 `approve`(`assign: direct`)와 역할 `owner` 에 승인할 사람을 정한다. YAML 의 `members` 는 더 쓰지 않는다.
 4. 게시한다. 검사 문제가 0 이어야 한다.
 5. **켜기 스위치를 켠다.** 게시만으로는 꺼져 있다. 시작 조건이 「배포 담당 역할에게 담당 지정」이라, 꺼진 채 배포 이슈를 맡기면 실행이 생기지 않는다.

@@ -1922,11 +1922,23 @@ class WorkflowValidatorTest {
   }
 
   @Test
-  @DisplayName("옛 equals 조건이 든 게시 예시(ai-dev-flow)는 오류가 없다")
-  void legacyEqualsStillValid() throws IOException {
+  @DisplayName("옛 equals 조건이 든 정의는 오류가 없다")
+  void legacyEqualsStillValid() {
+    // 옛 게시 예시(ai-dev-flow)에 쓰이던 decision 의 `when: { context, equals: true }` 형태만 담은 고정 예시(WP-2649).
     String yaml =
-        Files.readString(
-            RepoFiles.findUp("docs/workflows/ai-dev-flow.yaml"), StandardCharsets.UTF_8);
+        wf(
+            ROLES_OWNER,
+            START_NODE
+                + "  plan:\n    type: human_task\n    role: owner\n"
+                + "    outputs: { needsConfirm: { type: boolean } }\n"
+                + "    outcomes: { done: { to: plan_gate } }\n"
+                + "  plan_gate:\n    type: decision\n"
+                + "    conditions:\n"
+                + "      - when:\n          context: plan.needsConfirm\n          equals: true\n"
+                + "        to: end\n"
+                + "    default: end\n"
+                + END_NODE,
+            "start:\n  - { when: { assigneeRole: owner }, to: plan }\n");
     assertThat(yaml).contains("equals: true");
 
     List<WorkflowProblem> ps = validate(yaml);

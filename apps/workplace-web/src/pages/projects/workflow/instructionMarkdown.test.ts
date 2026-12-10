@@ -1,10 +1,8 @@
 // @vitest-environment jsdom
 // 노드 지시 마크다운 왕복·변경 판정 — 위키 스키마를 거쳐도 뜻이 같고, 표기만 다른 글은 변경으로 보지 않는다.
-import { readFileSync } from 'node:fs'
 
 import { Editor } from '@tiptap/core'
 import { afterEach, describe, expect, it } from 'vitest'
-import { parse as parseYaml } from 'yaml'
 
 import { TABLE_ACTION } from '@/components/editor/editorFormatActions'
 
@@ -154,33 +152,30 @@ describe('줄바꿈 뒤 블록 표시', () => {
   })
 })
 
-/** 정의 파일에서 지시 글(nodes.*.instructions, shared.*)을 모두 모은다. */
-function definitionTexts(path: string): string[] {
-  const def = parseYaml(readFileSync(new URL(path, import.meta.url), 'utf8')) as {
-    shared?: Record<string, string>
-    nodes?: Record<string, { instructions?: string }>
-  }
-  const nodeTexts = Object.values(def.nodes ?? {}).flatMap((n) => (typeof n?.instructions === 'string' ? [n.instructions] : []))
-  return [...Object.values(def.shared ?? {}).filter((s) => typeof s === 'string'), ...nodeTexts]
-}
-
 /** 꺾쇠로 싼 조각(<이슈 키>·<n> 등) 목록 — 정렬해 비교한다. */
 function angleTokens(s: string): string[] {
   return (s.match(/<[^<>\n]+>/g) ?? []).sort()
 }
 
-// 레포의 실제 정의(ai-dev-flow·deploy-flow)를 왕복해 꺾쇠 자리 표시·글자가 사라지지 않는지 본다.
-describe('실제 정의 왕복', () => {
-  const texts = [
-    ...definitionTexts('../../../../../../docs/workflows/ai-dev-flow.yaml'),
-    ...definitionTexts('../../../../../../docs/workflows/deploy-flow.yaml'),
-  ]
+// AI 주도 개발 흐름 지시 글에서 서식이 다른 조각을 골라 옮긴 고정 예시(WP-2649) — 저장소 사본 대신 쓴다.
+const SAMPLE_INSTRUCTIONS: string[] = [
+  // ① 표 — 셀에 꺾쇠 자리 표시
+  ['| 줄 | 쓸 때 |', '|---|---|', '| `처리 파일: <정의>.yaml (플러그인 <버전>)` | 이 이슈를 처음 맡을 때 한 번 |', '| `이번 하위: <키> (rework)` | 실행 이슈(부모)의 notes 에만 둔다 |', '| `들어온 길:` | `run <runId> path <n>` — 새로 들어온 것을 가른다 |'].join('\n'),
+  // ② 제목 + 번호 목록 + 들여쓴 하위 목록
+  ['### 절차', '1. **확인** — 열린 PR 이 있으면 결과 `ask` 로 묻는다.', '2. **워크트리** — `MAIN/.claude/worktrees/<이슈 키>-plan` 을 만든다.', '   - 이미 있으면 변경을 버린다.', '   - 개발용 워크트리는 건드리지 않는다.', '3. **넘기기** — 결과 `done`.'].join('\n'),
+  // ③ 백틱 코드 안의 꺾쇠
+  '브랜치는 `<타입>/<소문자 키>-<n>` 모양이고, 제목은 `<이슈 키> ` 로 시작한다.',
+  // ④ example 블록
+  ['<example>', '절차: 처리 파일 <정의>.yaml (플러그인 0.1.80) → brainstorming(Skill) → writing-plans(Skill) → 최종 리뷰', '</example>', '', '- PR 을 올리기 전에 <n>·<버전> 같은 자리 표시가 남지 않았는지 본다.'].join('\n'),
+  // ⑤ 굵게·「」 인용이 든 문단 여러 줄
+  ['**이슈 난이도** — 분류와 넘기기 중 가장 최근에 쓴 `difficulty` 다.', '「판단 기준」처럼 이슈 본문·댓글로 가늠하고,', '두 값 사이에서 애매하면 높은 쪽을 고른다.'].join('\n'),
+  // ⑥ 목록 안 화살표
+  ['- 질문 → 사람의 답 → 이어서 한다.', '- 결과 `ask` → 확인자 → 서버가 이 노드에 되돌린다.', '- 지금 노드 → 다음 담당 후보(<username>)'].join('\n'),
+]
 
-  it('지시 글이 있다', () => {
-    expect(texts.length).toBeGreaterThan(5)
-  })
-
-  it.each(texts.map((t, i) => [i, t] as const))('%i 번 글의 꺾쇠 조각이 그대로 남고 &lt; 가 생기지 않는다', (_i, t) => {
+// 대표 지시 글을 왕복해 꺾쇠 자리 표시·글자가 사라지지 않는지 본다.
+describe('대표 지시 글 왕복', () => {
+  it.each(SAMPLE_INSTRUCTIONS.map((t, i) => [i, t] as const))('%i 번 글의 꺾쇠 조각이 그대로 남고 &lt; 가 생기지 않는다', (_i, t) => {
     const out = normalizeInstruction(t)
     expect(angleTokens(out)).toEqual(angleTokens(t))
     expect(out.includes('&lt;')).toBe(t.includes('&lt;'))
@@ -190,7 +185,7 @@ describe('실제 정의 왕복', () => {
   })
 
   // 편집기가 열고 다시 쓴 글(한 번 왕복)을 그대로 저장해도 고친 것으로 보지 않는다.
-  it.each(texts.map((t, i) => [i, t] as const))('%i 번 글을 안 고치고 저장하면 변경이 아니다', (_i, t) => {
+  it.each(SAMPLE_INSTRUCTIONS.map((t, i) => [i, t] as const))('%i 번 글을 안 고치고 저장하면 변경이 아니다', (_i, t) => {
     expect(isInstructionChanged(t, normalizeInstruction(t))).toBe(false)
   })
 })

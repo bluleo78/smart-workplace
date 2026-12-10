@@ -1,6 +1,6 @@
 // 워크플로우 편집 그래프 자리 계산(WP-2089) — dagre 위→아래(TB)로 노드 위치·간선 꺾임점·라벨 자리를 구하는 순수 함수 모음.
 // 왜: 저장된 position 에 의존하던 배치를 자동 배치로 바꾸고, 그리기와 분리해 vitest(node)에서 겹침을 수치로 검증하기 위해서다.
-// 최종 상수: nodesep 48 · ranksep 64 · edgesep 16 · margin 16 · 간선 라벨 높이 18 (ai-dev-flow 접힘·펼침에서 겹침 없음 확인).
+// 최종 상수: nodesep 48 · ranksep 64 · edgesep 16 · margin 16 · 간선 라벨 높이 18 (AI 주도 개발 흐름 픽스처 접힘·펼침에서 겹침 없음 확인).
 import dagre from '@dagrejs/dagre'
 import { type NodeHandle, Position } from '@xyflow/react'
 

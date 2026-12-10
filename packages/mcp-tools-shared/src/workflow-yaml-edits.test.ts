@@ -1,5 +1,5 @@
 // workflow-yaml-edits 의 단위 테스트(WP-2232) — 원문 접합이 편집 구간 밖의 줄을 1바이트도 바꾸지 않는지,
-// path·set·remove·replace 규칙과 실패 문구가 spec 「핵심 규칙」대로인지 합성 픽스처와 실제 정의 파일로 확인한다.
+// path·set·remove·replace 규칙과 실패 문구가 spec 「핵심 규칙」대로인지 합성 픽스처와 고정 정의로 확인한다.
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { parse as parseYaml } from 'yaml';
@@ -349,8 +349,31 @@ describe('그 밖', () => {
     expect(countWorkflowNodes('name: x\n')).toBeNull(); // nodes 없음
   });
 
-  it('실제 정의 파일 — 범위 밖 줄은 그대로', () => {
-    const real = readFileSync(new URL('../../../docs/workflows/ai-dev-flow.yaml', import.meta.url), 'utf8');
+// 고정 정의(WP-2649) — develop.instructions 가 5줄 이상 블록이고 done 이 흐름 맵인 정의. 저장소 사본 대신 쓴다.
+const FIXED_DEFINITION = [
+  'schema: genia/workflow@1',
+  'name: 고정 정의',
+  'start: develop',
+  'nodes:',
+  '  develop:',
+  '    type: agent_task',
+  '    name: 개발',
+  '    instructions: |',
+  '      첫째 줄 — 작업 범위를 읽는다',
+  '      둘째 줄 — 워크트리를 만든다',
+  '      셋째 줄 — 테스트를 먼저 쓴다',
+  '      넷째 줄 — 구현한다',
+  '      다섯째 줄 — PR 로 올린다',
+  '    outcomes:',
+  '      done:',
+  '        name: 완료',
+  '        to: done',
+  '  done: { type: end, name: 끝 }',
+  '',
+].join('\n');
+
+  it('고정 정의 — 범위 밖 줄은 그대로', () => {
+    const real = FIXED_DEFINITION;
 
     // develop instructions 안에서 한 번만 나오는(그리고 파일 전체에서도 고유한) 줄을 골라 범위를 좁혀 고친다 → 정확히 1줄만 달라진다.
     const block = readWorkflowPath(real, 'nodes.develop.instructions').text.split('\n').slice(1);
