@@ -61,6 +61,6 @@ test('개인 프로젝트 설정 → AI 어시스턴트 추가 → POST {userId,
   expect(within(popover).queryByTestId(`member-search-row-${HUMAN_USER.userId}`)).not.toBeInTheDocument()
   await user.click(row)
   await waitFor(() => expect(posts).toEqual([{ userId: AGENT_USER.userId, role: 'MEMBER' }]))
-  expect(await screen.findByText(`${AGENT_USER.name} 을(를) 추가했습니다`)).toBeInTheDocument()
+  expect(await screen.findByText(`${AGENT_USER.name}을(를) 추가했습니다`)).toBeInTheDocument()
   expect(await screen.findByRole('row', { name: /Workplace AI/ })).toBeInTheDocument()
 })

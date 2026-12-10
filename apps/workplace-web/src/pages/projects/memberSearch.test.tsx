@@ -146,7 +146,7 @@ describe('멤버 추가 — 사람·조직 선택 창 (WP-1057)', () => {
     await waitFor(() => expect(row()).not.toHaveAttribute('aria-disabled', 'true'))
     await user.click(row())
     await waitFor(() => expect(requests.bodies('POST', MEMBERS_PATH)).toEqual([{ userId: HUMAN1.userId, role: 'MEMBER' }]))
-    expect(await screen.findByText('Alice 을(를) 추가했습니다')).toBeInTheDocument()
+    expect(await screen.findByText('Alice을(를) 추가했습니다')).toBeInTheDocument()
     // 선택 창은 연속 추가를 위해 열려 있다(모달이라 뒤 표가 가려진다) — 닫고 표를 본다.
     await user.keyboard('{Escape}')
     expect(await screen.findByRole('row', { name: /Alice/ })).toBeInTheDocument()
