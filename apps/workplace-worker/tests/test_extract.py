@@ -962,3 +962,156 @@ def test_docx_direct_run_text_matches_python_docx_paragraph_text():
     expected = Document(io.BytesIO(data)).paragraphs[0].text
     assert expected == "가\n나\t다-라"
     assert extract_text(data, _DOCX_MIME, 10_000)["text"].strip() == expected
+
+
+def _text_of(inner: str) -> str:
+    """문단 하나(`<w:p>inner</w:p>`)만 든 DOCX 에서 추출한 글자(앞뒤 공백 제거)를 돌려준다(테스트 도우미, WP-2661)."""
+    return extract_text(_docx_with_p(inner), _DOCX_MIME, 10_000)["text"].strip()
+
+
+def test_docx_tracked_insert_is_read():
+    """w:ins(추적 변경 삽입) 안 run 글자를 읽는다(WP-2661)."""
+    assert _text_of(f'{_run("계약자 ")}<w:ins>{_run("홍길동")}</w:ins>') == "계약자 홍길동"
+
+
+def test_docx_move_to_is_read():
+    """w:moveTo(이동 도착) 안 글자를 읽는다."""
+    assert _text_of(f'<w:moveTo>{_run("옮김")}</w:moveTo>') == "옮김"
+
+
+def test_docx_deleted_and_move_from_are_not_read():
+    """w:del·w:moveFrom 안 글자는 읽지 않고 삽입분만 나온다."""
+    dele = '<w:del><w:r><w:delText>지움</w:delText></w:r></w:del>'
+    mf = f'<w:moveFrom>{_run("이동전")}</w:moveFrom>'
+    assert _text_of(f'{_run("가")}{dele}{mf}<w:ins>{_run("나")}</w:ins>') == "가나"
+
+
+def test_docx_fld_simple_is_read():
+    """w:fldSimple 결과 run 글자를 읽는다."""
+    assert _text_of(f'<w:fldSimple w:instr="PAGE">{_run("7")}</w:fldSimple>') == "7"
+
+
+def test_docx_dir_and_bdo_are_read():
+    """w:dir·w:bdo(양방향 감싸기) 안 글자를 읽는다."""
+    assert _text_of(f'<w:dir w:val="rtl">{_run("가")}</w:dir><w:bdo w:val="ltr">{_run("나")}</w:bdo>') == "가나"
+
+
+def test_docx_placeholder_inline_sdt_is_skipped():
+    """showingPlcHdr 가 켜진 인라인 sdt 의 안내 문구는 읽지 않고 앞뒤 순서는 유지한다."""
+    sdt = f'<w:sdt><w:sdtPr><w:showingPlcHdr/></w:sdtPr><w:sdtContent>{_run("여기를 눌러 입력")}</w:sdtContent></w:sdt>'
+    assert _text_of(f'{_run("앞")}{sdt}{_run("뒤")}') == "앞뒤"
+
+
+def test_docx_placeholder_false_val_is_read():
+    """showingPlcHdr w:val="0" 이면 채워진 컨트롤로 보고 읽는다."""
+    sdt = f'<w:sdt><w:sdtPr><w:showingPlcHdr w:val="0"/></w:sdtPr><w:sdtContent>{_run("채움")}</w:sdtContent></w:sdt>'
+    assert _text_of(sdt) == "채움"
+
+
+def _body_sdt_text(plc: str) -> str:
+    """본문 직계 블록 sdt(sdtPr=plc, 안에 「블록문단」 문단 하나)만 든 DOCX 에서 추출한 글자를 돌려준다(테스트 도우미, WP-2661)."""
+    from docx import Document
+    from docx.oxml import parse_xml
+    doc = Document()
+    ns = 'xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"'
+    sdt = parse_xml(
+        f'<w:sdt {ns}><w:sdtPr>{plc}</w:sdtPr><w:sdtContent><w:p>{_run("블록문단")}</w:p></w:sdtContent></w:sdt>'
+    )
+    doc.element.body.insert(0, sdt)
+    return extract_text(_docx_bytes(doc), _DOCX_MIME, 10_000)["text"].strip()
+
+
+def test_docx_placeholder_block_sdt_is_skipped():
+    """본문 직계 showingPlcHdr sdt 안 문단은 읽지 않는다."""
+    assert _body_sdt_text("<w:showingPlcHdr/>") == ""
+
+
+def test_docx_filled_block_sdt_is_read():
+    """채워진 블록 sdt 는 읽는다."""
+    assert _body_sdt_text("") == "블록문단"
+
+
+def test_docx_deleted_run_with_plain_t_is_not_read():
+    """w:del 안 run 이 (비표준으로) w:t 를 써도 지운 글자는 읽지 않는다 — 감싸기 집합에 w:del 이 들어가면 실패한다(WP-2661)."""
+    data = _docx_with_p(f'{_run("남김")}<w:del>{_run("지움")}</w:del>')
+    assert extract_text(data, _DOCX_MIME, 10_000)["text"].strip() == "남김"
+
+
+def _mark_placeholder(sdt):
+    """sdt 래퍼에 showingPlcHdr(채우지 않은 콘텐츠 컨트롤)를 켠다(테스트 도우미, WP-2661)."""
+    from docx.oxml import parse_xml
+    from docx.oxml.ns import nsdecls
+    sdt.insert(0, parse_xml("<w:sdtPr %s><w:showingPlcHdr/></w:sdtPr>" % nsdecls("w")))
+
+
+def test_docx_table_row_in_placeholder_sdt_is_not_read():
+    """안내 문구만 든 콘텐츠 컨트롤이 표 행을 감싸면 그 행은 읽지 않는다(WP-2661) — 다른 행은 그대로."""
+    doc, tbl = _table_2col([("품목", "수량"), ("안내", "문구")])
+    _mark_placeholder(_wrap_el(tbl._tbl.tr_lst[1], "sdt"))
+    text = extract_text(_docx_bytes(doc), _DOCX_MIME, 10_000)["text"]
+    assert "품목\t수량" in text
+    assert "안내" not in text
+
+
+def test_docx_table_cell_in_placeholder_sdt_keeps_column_position():
+    """안내 문구만 든 콘텐츠 컨트롤이 가운데 표 셀을 감싸도 그 칸은 빈 칸으로 남아 뒤 열이 밀리지 않는다(WP-2661)."""
+    from docx import Document
+    doc = Document()
+    tbl = doc.add_table(rows=1, cols=3)
+    for cell, t in zip(tbl.rows[0].cells, ("이름", "안내문구", "서울")):
+        cell.text = t
+    _mark_placeholder(_wrap_el(tbl._tbl.tr_lst[0].tc_lst[1], "sdt"))
+    text = extract_text(_docx_bytes(doc), _DOCX_MIME, 10_000)["text"]
+    assert "안내문구" not in text
+    assert "이름\t\t서울" in text
+
+
+def test_docx_filled_sdt_inside_placeholder_sdt_is_read():
+    """안내 컨트롤 안에 든 채워진 인라인 컨트롤 글자는 읽고 안내 run 만 뺀다(WP-2661)."""
+    inner = f'<w:sdt><w:sdtContent>{_run("홍길동")}</w:sdtContent></w:sdt>'
+    outer = f'<w:sdt><w:sdtPr><w:showingPlcHdr/></w:sdtPr><w:sdtContent>{_run("안내")}{inner}</w:sdtContent></w:sdt>'
+    assert _text_of(f'{_run("앞")}{outer}{_run("뒤")}') == "앞홍길동뒤"
+
+
+def test_docx_filled_block_sdt_inside_placeholder_sdt_is_read():
+    """안내 블록 컨트롤 안에 든 채워진 블록 컨트롤의 문단은 읽고 안내 문단은 뺀다(WP-2661)."""
+    from docx import Document
+    from docx.oxml import parse_xml
+    doc = Document()
+    ns = 'xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"'
+    inner = f'<w:sdt><w:sdtContent><w:p>{_run("채움")}</w:p></w:sdtContent></w:sdt>'
+    outer = (
+        f'<w:sdt {ns}><w:sdtPr><w:showingPlcHdr/></w:sdtPr>'
+        f'<w:sdtContent><w:p>{_run("안내")}</w:p>{inner}</w:sdtContent></w:sdt>'
+    )
+    doc.element.body.insert(0, parse_xml(outer))
+    assert extract_text(_docx_bytes(doc), _DOCX_MIME, 10_000)["text"].strip() == "채움"
+
+
+def test_docx_hyperlink_with_tracked_insert_is_read():
+    """하이퍼링크 안 w:ins 로 감싼 run 글자도 읽는다(WP-2661)."""
+    assert _text_of(f'<w:hyperlink w:anchor="a"><w:ins>{_run("삽입링크")}</w:ins></w:hyperlink>') == "삽입링크"
+
+
+def _body_text(xml: str) -> str:
+    """본문 맨 앞에 블록 요소(w 네임스페이스가 이미 붙은 xml)를 넣은 DOCX 에서 추출한 글자(앞뒤 공백 제거)를 돌려준다(테스트 도우미, WP-2661)."""
+    from docx import Document
+    from docx.oxml import parse_xml
+    doc = Document()
+    doc.element.body.insert(0, parse_xml(xml))
+    return extract_text(_docx_bytes(doc), _DOCX_MIME, 10_000)["text"].strip()
+
+
+_W_NS = 'xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"'
+
+
+def test_docx_block_tracked_insert_and_move_to_are_read():
+    """문단을 통째로 감싼 블록 수준 w:ins·w:moveTo 안 글자를 읽는다(WP-2661)."""
+    assert _body_text(f'<w:ins {_W_NS}><w:p>{_run("삽입문단")}</w:p></w:ins>') == "삽입문단"
+    assert _body_text(f'<w:moveTo {_W_NS}><w:p>{_run("이동문단")}</w:p></w:moveTo>') == "이동문단"
+
+
+def test_docx_block_deleted_and_move_from_are_not_read():
+    """블록 수준 w:del·w:moveFrom 안 문단은 읽지 않는다(WP-2661)."""
+    assert _body_text(f'<w:del {_W_NS}><w:p>{_run("지움")}</w:p></w:del>') == ""
+    assert _body_text(f'<w:moveFrom {_W_NS}><w:p>{_run("이동전")}</w:p></w:moveFrom>') == ""
