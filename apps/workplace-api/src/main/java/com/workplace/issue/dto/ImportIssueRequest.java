@@ -38,7 +38,8 @@ public record ImportIssueRequest(
     Integer parentNumber,
     Long milestoneId,
     List<@NotNull(message = "라벨 id 는 비울 수 없습니다.") Long> labelIds,
-    List<String> labelNames,
+    // labelNames 원소 null 은 400 — 라벨 엔드포인트와 같은 필드 오류(labelNames[i])로 맞춘다(WP-2663).
+    List<@NotNull(message = "라벨 이름은 비울 수 없습니다.") String> labelNames,
     // WP-933 구성요소 이름 — 프로젝트에 이미 있는 것만(대소문자 무시, 보관된 것도 허용). 없는 이름은 만들지 않고 400 으로 거절한다.
     @Size(max = 100, message = "구성요소는 100개 이하여야 합니다.")
         List<@NotBlank(message = "구성요소 이름은 비울 수 없습니다.") String> componentNames,

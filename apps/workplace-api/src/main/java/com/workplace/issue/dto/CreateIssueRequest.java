@@ -43,7 +43,8 @@ public record CreateIssueRequest(
     List<@NotNull Long> labelIds,
     Long milestoneId,
     List<@NotNull Long> cycleIds,
-    List<String> labelNames,
+    // labelNames 원소 null 은 400 — 라벨 엔드포인트와 같은 필드 오류(labelNames[i])로 맞춘다(WP-2663).
+    List<@NotNull String> labelNames,
     @Size(max = 20) List<Long> fileIds,
     @Pattern(regexp = IssueStatuses.CATEGORY_REGEX) String status,
     Long statusId,
