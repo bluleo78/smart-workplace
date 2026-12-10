@@ -1,5 +1,6 @@
 // 계정(사용자) 관리 API — 생성·역할변경·활성토글·내 프로필. 구성원 목록/검색은 계정 관리가 아니라
-// 디렉터리 조회이므로 api/members.ts 를 쓴다 (#833).
+// 디렉터리 조회이므로 api/members.ts 를 쓴다 (#833). 다만 설정 › 구성원 목록은 행마다 역할을 보이고 역할로 거르기 위해
+// 관리자 전용 GET /users(roles 포함)를 읽는다(WP-2633) — 그 화면의 `listUsers` 만 예외다.
 import type { AvatarCrop, AvatarEntry, AvatarUploadResponse } from '../types/avatar';
 import type { PageResponse } from '../types/common';
 import type { ChangePasswordRequest, CreateMemberRequest, MemberResponse, SetActiveRequest,SetRolesRequest, UpdateProfileRequest, UserDetailResponse, UserListItem } from '../types/user';

@@ -93,7 +93,7 @@ export default function UserListPage() {
   const [search, setSearch] = useState('');
   const debouncedSearch = useDebounceValue(search, 300);
   // 역할 필터(WP-2633) — 역할 하나(없으면 전체). 검색어와 함께 걸린다.
-  const [roleId, setRoleId] = useState<number | undefined>(undefined);
+  const [pickedRoleId, setRoleId] = useState<number | undefined>(undefined);
   // 필터 옵션 — AGENT 역할은 뺀다(이 화면은 사람만 보인다, WP-1075).
   // 역할 화면에서 역할을 만들거나 지운 뒤에도 낡지 않게 캐시를 남기지 않는다(staleTime·gcTime 0 — 화면에 들어올 때마다 다시 읽는다).
   const rolesQuery = useQuery({
@@ -110,6 +110,13 @@ export default function UserListPage() {
       options: (rolesQuery.data ?? []).filter((r) => r.name !== 'AGENT').map((r) => ({ value: r.id, label: r.name })),
     },
   ];
+  // 역할 필터는 역할 목록(GET /roles — role:read)을 읽어 온 뒤에만 보인다 — user:read 만 가진 사용자 지정 역할은 조회가 거절돼
+  // 옵션이 빈 채로 보이던 것을 숨긴다(WP-2633 리뷰 후속).
+  const showRoleFilter = rolesQuery.isSuccess;
+  // 고른 역할이 지워졌으면(다른 화면에서 삭제) 필터가 없는 것으로 본다 — 빈 목록·이름 없는 칩이 남지 않게(WP-2633 리뷰 후속).
+  // 효과로 상태를 되돌리지 않고 읽는 값에서 걸러, 칩·요청·공지 키가 한 번에 함께 바뀐다.
+  const knownRoleIds = rolesQuery.data;
+  const roleId = pickedRoleId != null && knownRoleIds && !knownRoleIds.some((r) => r.id === pickedRoleId) ? undefined : pickedRoleId;
   const filterValue: FilterValue = { role: roleId == null ? [] : [roleId] };
   const handleFilterChange = (next: FilterValue) => {
     const v = next.role?.[0];
@@ -152,7 +159,7 @@ export default function UserListPage() {
           onChange={setSearch}
         />
         {/* 역할 필터(WP-2633) — 감사 로그 화면과 같은 단일 값 FacetFilter */}
-        <FacetFilter facets={facets} value={filterValue} onChange={handleFilterChange} />
+        {showRoleFilter && <FacetFilter facets={facets} value={filterValue} onChange={handleFilterChange} />}
         {/* 전체 인원 — 무한 스크롤이라 페이지 표시 대신 총 인원만 보인다(WP-182) */}
         {totalElements != null && (
           <span className="ml-auto text-sm text-muted-foreground" data-testid="user-list-total">

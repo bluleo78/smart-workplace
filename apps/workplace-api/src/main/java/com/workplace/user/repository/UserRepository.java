@@ -753,7 +753,8 @@ public class UserRepository {
 
   /**
    * 역할 필터가 있는 구성원 목록(WP-2633) — roleId 가 null 이면 역할로 거르지 않는다. 정렬은 옛 /members 와 같게(검색어와 정확히 일치하는 행
-   * 먼저 → 이름 → id, #844) 둬 구성원 목록이 /users 로 옮겨도 검색 결과 순서가 바뀌지 않게 한다. id 순을 쓰는 다른 호출자는 위 5인자 메서드를 쓴다.
+   * 먼저 → 이름 → id, #844) 둬 구성원 목록이 /users 로 옮겨도 검색 결과 순서가 바뀌지 않게 한다. GET /users 는 모든 호출자가 이 경로를 쓴다.
+   * 위 5인자 메서드(id 순)는 {@code UserService.getUsers} 용으로 남아 있고 운영 컨트롤러는 부르지 않는다.
    */
   public List<UserResponse> findAllPaginated(
       Long tenantId, String search, int page, int size, String kind, Long roleId) {

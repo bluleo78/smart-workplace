@@ -593,3 +593,32 @@ test('역할 필터로 결과가 없으면 빈 상태의 「필터 지우기」�
   expect(await screen.findByRole('link', { name: '김하나' })).toBeInTheDocument()
   expect(screen.queryByTestId('filter-chip-role')).not.toBeInTheDocument()
 })
+
+test('역할 목록을 읽을 수 없으면(role:read 없음) 역할 필터를 숨기고 목록은 그대로 보인다 (WP-2633 리뷰 후속)', async () => {
+  const api = rolesUsersApi(ROLE_ROWS)
+  const denied = http.get('/api/v1/roles', () => HttpResponse.json({ status: 403, message: '권한이 없습니다' }, { status: 403 }))
+  renderUserList(<UserListPage />, { path: '/settings/users', handlers: [denied, api.handler] })
+  await screen.findByRole('link', { name: '박서연' })
+  // 역할 조회가 끝나(실패) 필터가 그려질 시간을 준 뒤에도 필터 단추가 없다.
+  await new Promise((r) => setTimeout(r, 300))
+  expect(screen.queryByTestId('add-filter-trigger')).not.toBeInTheDocument()
+})
+
+test('고른 역할이 지워지면 필터를 풀어 전체 목록으로 돌아온다 (WP-2633 리뷰 후속)', async () => {
+  const api = rolesUsersApi(ROLE_ROWS)
+  let roles = ROLES
+  const rolesNow = http.get('/api/v1/roles', () => HttpResponse.json(roles))
+  const { user, queryClient } = renderUserList(<UserListPage />, { path: '/settings/users', handlers: [rolesNow, api.handler] })
+  await screen.findByRole('link', { name: '박서연' })
+  await user.click(screen.getByTestId('add-filter-trigger'))
+  await user.click(await screen.findByTestId('add-filter-facet-role'))
+  await user.click(await screen.findByTestId('facet-value-role-3')) // PROJECT_MANAGER
+  await user.keyboard('{Escape}')
+  await waitFor(() => expect(screen.getByTestId('filter-chip-role')).toBeInTheDocument())
+
+  // 다른 화면에서 그 역할이 지워진 뒤 이 화면으로 돌아와 역할 목록이 다시 읽힌다.
+  roles = ROLES.filter((r) => r.id !== 3)
+  await act(() => queryClient.invalidateQueries({ queryKey: ['roles'] }))
+  await waitFor(() => expect(screen.queryByTestId('filter-chip-role')).not.toBeInTheDocument())
+  await waitFor(() => expect(screen.getByTestId('user-list-total')).toHaveTextContent('총 3명'))
+})
