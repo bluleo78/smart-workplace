@@ -178,7 +178,7 @@ describe('활동 타임라인 — 워크플로우 이동 기록', () => {
     await user.click(screen.getByTestId('activity-order-newest'))
     const items = within(timeline).getAllByRole('listitem')
     // 최신순: 분류 → 구현 이동(10:02, 행위자는 분류를 마친 팀장AI) → 우선순위(10:00) → 시작(09:16, 행위자 없음)
-    expect(items[0]).toHaveTextContent('팀장AI 단계를 분류 → 구현 (으)로 옮겼습니다')
+    expect(items[0]).toHaveTextContent('팀장AI 단계를 분류 → 구현으로 옮겼습니다')
     expect(items[0]).toHaveAttribute('data-agent', 'true')
     expect(items[1]).toHaveTextContent('낮음 → 높음')
     expect(items[2]).toHaveTextContent('워크플로우를 시작했습니다 — 분류')
