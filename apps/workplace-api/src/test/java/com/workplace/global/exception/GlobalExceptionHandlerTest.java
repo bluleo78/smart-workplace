@@ -1,7 +1,9 @@
 package com.workplace.global.exception;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import com.workplace.audit.exception.AuditLogExportAbortedException;
 import com.workplace.drive.exception.DriveInvalidTargetException;
 import com.workplace.file.exception.FileBlobMissingException;
 import com.workplace.file.exception.FileNotFoundException;
@@ -44,6 +46,14 @@ class GlobalExceptionHandlerTest {
   void connectionReset_도_무시한다() {
     assertThat(handler.handleException(new IOException("Connection reset by peer"), request))
         .isNull();
+  }
+
+  @Test
+  void 감사로그_내보내기_중단은_오류_본문을_쓰지_않고_다시_던진다() {
+    // WP-2666 리뷰 후속 — 이미 text/csv 200 으로 시작된 응답에 JSON 오류 본문을 붙이지 않고, 연결이 끊기도록 그대로 던진다.
+    AuditLogExportAbortedException ex =
+        new AuditLogExportAbortedException(new RuntimeException("boom"));
+    assertThatThrownBy(() -> handler.handleAuditLogExportAborted(ex)).isSameAs(ex);
   }
 
   @Test

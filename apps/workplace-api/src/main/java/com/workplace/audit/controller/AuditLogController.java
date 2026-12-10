@@ -2,6 +2,7 @@ package com.workplace.audit.controller;
 
 import com.workplace.audit.dto.AuditLogFilter;
 import com.workplace.audit.dto.AuditLogResponse;
+import com.workplace.audit.exception.AuditLogExportAbortedException;
 import com.workplace.audit.service.AuditLogCsv;
 import com.workplace.audit.service.AuditLogExportRows;
 import com.workplace.audit.service.AuditLogExportService;
@@ -124,9 +125,10 @@ public class AuditLogController {
                 throw e;
               } catch (RuntimeException e) {
                 // 이미 200 으로 시작돼 상태를 바꿀 수 없다. 삼키면 잘린 CSV 가 정상 완료로 내려가 감사·심사 제출물이 조용히 불완전해지므로,
-                // 로그를 남기고 다시 던져 연결이 끊기게 한다(받는 쪽이 실패로 안다).
+                // 로그를 남기고 전용 예외로 감싸 던진다 — GlobalExceptionHandler 가 JSON 오류 본문을 파일 뒤에 붙이지 않고 다시 던져
+                // 연결이 끊기게 한다(받는 쪽이 실패로 안다).
                 log.warn("감사 로그 CSV 내보내기 쓰기 중 실패", e);
-                throw e;
+                throw new AuditLogExportAbortedException(e);
               } finally {
                 if (previous == null) {
                   TenantContext.clear();

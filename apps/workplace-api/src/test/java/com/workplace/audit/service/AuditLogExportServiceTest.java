@@ -4,6 +4,7 @@ import static com.workplace.jooq.Tables.AUDIT_LOG;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import com.workplace.audit.dto.AuditLogExportKey;
 import com.workplace.audit.dto.AuditLogFilter;
 import com.workplace.audit.dto.AuditLogResponse;
 import com.workplace.audit.exception.AuditLogExportLimitException;
