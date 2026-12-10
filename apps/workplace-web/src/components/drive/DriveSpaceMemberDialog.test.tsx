@@ -140,11 +140,18 @@ describe('드라이브 팀 공간 멤버 — 조직도 부서·내 그룹(WP-105
     await waitFor(() => expect(screen.getByTestId('drive-member-group-role-select-10')).toHaveValue('VIEWER'))
 
     await user.click(screen.getByTestId('drive-member-group-remove-10'))
-    expect(await screen.findByText(/조직 개발팀을\(를\) 제거할까요\? .*이 공간의 파일을 더는 볼 수 없어요/)).toBeInTheDocument()
+    expect(await screen.findByText(/조직 개발팀을 제거할까요\? .*이 공간의 파일을 더는 볼 수 없어요/)).toBeInTheDocument()
     expect(writes).toHaveLength(1)
     await user.click(screen.getByTestId('drive-member-remove-confirm'))
     await waitFor(() => expect(writes[1]).toEqual({ method: 'DELETE', path: 'member-groups/10' }))
     await waitFor(() => expect(screen.queryByTestId('drive-member-group-row-10')).not.toBeInTheDocument())
+  })
+
+  test('사람 멤버 제거 확인창은 이름 받침에 맞는 조사(이서연을)를 붙인다(WP-2671)', async () => {
+    const { user, writes } = openDialog()
+    await user.click(await screen.findByTestId('drive-member-remove-3'))
+    expect(await screen.findByText(/이 공간에서 이서연을 제거할까요\?/)).toBeInTheDocument()
+    expect(writes).toHaveLength(0)
   })
 
   test('조직을 고르면 부서 자체를 편집자로 POST 하고 부서 행이 보인다', async () => {

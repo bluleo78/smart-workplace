@@ -463,7 +463,7 @@ export function ChannelMembersPanel({
           <AlertDialogHeader>
             <AlertDialogTitle>멤버 제거</AlertDialogTitle>
             <AlertDialogDescription>
-              채널에서 {confirmRemove?.name}을(를) 제거하시겠습니까? 되돌릴 수 없습니다.
+              채널에서 {confirmRemove?.name}{confirmRemove ? objectParticle(confirmRemove.name) : ''} 제거하시겠습니까? 되돌릴 수 없습니다.
             </AlertDialogDescription>
             {/* 부서로도 들어온 사람(WP-1058) — 내보내면 그 부서 대상에서도 빠져, 부서가 남아 있어도 다시 들어오지 않는다. */}
             {confirmRemove?.viaNote && (
@@ -497,7 +497,7 @@ export function ChannelMembersPanel({
           <AlertDialogHeader>
             <AlertDialogTitle>조직 제거</AlertDialogTitle>
             <AlertDialogDescription>
-              채널에서 조직 {confirmRemoveGroup?.name}을(를) 제거할까요? 그 조직(하위 조직 포함) 사람은 직접 초대받지 않았다면 이 채널에서 빠져요.
+              채널에서 조직 {confirmRemoveGroup?.name}{confirmRemoveGroup ? objectParticle(confirmRemoveGroup.name) : ''} 제거할까요? 그 조직(하위 조직 포함) 사람은 직접 초대받지 않았다면 이 채널에서 빠져요.
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>

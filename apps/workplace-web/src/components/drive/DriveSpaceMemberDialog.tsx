@@ -12,6 +12,7 @@ import {
   useRemoveDriveMember,
   useRemoveDriveMemberGroup,
 } from '@/hooks/queries/useDriveMembers'
+import { objectParticle } from '@/lib/utils'
 import type { DriveSpace } from '@/types/drive'
 
 export function DriveSpaceMemberDialog({
@@ -43,7 +44,7 @@ export function DriveSpaceMemberDialog({
       members={members}
       canManage={space.role === 'OWNER'}
       roleHint="편집자는 파일을 올리고 정리할 수 있고, 보기 전용은 보고 내려받기만 할 수 있어요."
-      removeHint={(name) => `이 공간에서 ${name}을(를) 제거할까요? 제거하면 이 공간의 파일을 더는 볼 수 없어요.`}
+      removeHint={(name) => `이 공간에서 ${name}${objectParticle(name)} 제거할까요? 제거하면 이 공간의 파일을 더는 볼 수 없어요.`}
       onAdd={(userId, role) => addMember.mutate({ userId, role })}
       onChangeRole={(userId, role) => changeRole.mutate({ userId, role })}
       onRemove={(userId) => removeMember.mutate(userId)}
@@ -54,7 +55,7 @@ export function DriveSpaceMemberDialog({
         onChangeRole: (groupId, role) => changeGroupRole.mutate({ groupId, role }),
         onRemove: (groupId) => removeGroup.mutate(groupId),
         removeHint: (name) =>
-          `이 공간에서 조직 ${name}을(를) 제거할까요? 그 조직(하위 조직 포함) 사람은 직접 멤버가 아니면 이 공간의 파일을 더는 볼 수 없어요.`,
+          `이 공간에서 조직 ${name}${objectParticle(name)} 제거할까요? 그 조직(하위 조직 포함) 사람은 직접 멤버가 아니면 이 공간의 파일을 더는 볼 수 없어요.`,
         onAddPersonalGroupMembers: addFromGroup,
       }}
     />

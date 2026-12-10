@@ -9,6 +9,7 @@ import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from '
 import { RadioGroup, RadioGroupItem } from '@/components/ui/radio-group'
 import { Textarea } from '@/components/ui/textarea'
 import { extractApiErrorCode } from '@/lib/api-error'
+import { objectParticle } from '@/lib/utils'
 import { type RecoverAction, useRecoverIssueWorkflow, workflowErrorMessage } from '@/lib/workflow'
 import type { WorkflowModel, WorkflowModelNode } from '@/lib/workflows'
 
@@ -158,7 +159,7 @@ function RecoverBody({
         {needsConfirm && (
           <div role="alert" className="space-y-2 rounded-md border border-destructive/40 bg-destructive/10 p-3" data-testid="irreversible-warning">
             <p className="text-destructive">
-              {`되돌릴 수 없는 단계 「${warnNames}」을(를) 이미 지났습니다. 이 단계로 옮기면 그 단계에서 한 일(예: 머지)은 되돌려지지 않습니다.`}
+              {`되돌릴 수 없는 단계 「${warnNames}」${objectParticle(warnNames)} 이미 지났습니다. 이 단계로 옮기면 그 단계에서 한 일(예: 머지)은 되돌려지지 않습니다.`}
             </p>
             <label className="flex cursor-pointer items-center gap-2">
               <Checkbox checked={confirmed} onCheckedChange={(v) => setConfirmed(v === true)} aria-label="알고 옮기기" />

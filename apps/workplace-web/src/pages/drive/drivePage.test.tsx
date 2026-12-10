@@ -1078,6 +1078,15 @@ describe('휴지통', () => {
     expect(restored).toBe(true)
   })
 
+  // WP-2671: 영구 삭제 확인 문구는 이름 받침에 맞는 조사를 붙인다 — 영문으로 끝나는 memo.txt 는 「을(를)」.
+  test('영구 삭제 확인창은 파일 이름 뒤에 받침에 맞는 조사를 붙인다', async () => {
+    const { user } = await openDrive({ folders: [], files: [] }, { handlers: [trashHandler] })
+    await user.click(screen.getByTestId('trash-toggle'))
+    const trash = await screen.findByTestId('trash-view')
+    await user.click(await within(trash).findByRole('button', { name: '영구삭제' }))
+    expect(await screen.findByText("'memo.txt'을(를) 영구 삭제할까요? 되돌릴 수 없습니다.")).toBeInTheDocument()
+  })
+
   // WP-1082: 휴지통 뷰에서는 새 폴더·업로드를 감춘다 — 거기서 만들면 보이지 않는 루트에 알림 없이 생겼다. 드라이브로 돌아가면 다시 보인다.
   test('휴지통 뷰에서는 새 폴더·업로드 단추가 없고, 드라이브로 돌아가면 다시 보인다', async () => {
     const { user } = await openDrive({ folders: [], files: [] }, {
