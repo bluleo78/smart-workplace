@@ -79,6 +79,7 @@ import {
 } from '@/lib/calendar'
 import { headerMonthLabel } from '@/lib/calendarAgenda'
 import { canMoveEvent, type MovedRange, moveRequestBody } from '@/lib/calendarMove'
+import { isOtherOccurrence } from '@/lib/calendarOccurrence'
 import { RECURRING_TAGS_NOTE } from '@/lib/calendarTag'
 import { isEventConflict } from '@/lib/eventConflict'
 import { parseId } from '@/lib/historyParam'
@@ -272,8 +273,12 @@ export function CalendarPage() {
   const [suspendedId, setSuspendedId] = useState<number | null>(null)
   // URL 이 다른 일정·닫힘으로 바뀌면 표식을 푼다(렌더 중 조정) — forward 로 같은 일정에 돌아와도 다시 열린다.
   if (suspendedId != null && suspendedId !== eventIdParam) setSuspendedId(null)
+  // 열린 회차(스냅숏)가 주소의 ?occurrence 와 다른 순간인가 — 같은 시리즈 다른 회차로 옮겨 가 다시 찾아야 하는 상태(WP-2682).
+  // 반복 회차는 모두 마스터 id 를 같이 쓰므로 id 만으로는 못 가린다. needFetch·dialogOpen·두 번째 단계 취소가 같은 값을 쓴다.
+  const otherOccurrence = eventIdParam != null && isOtherOccurrence(editing?.occurrenceDate, occurrenceParam)
   // 수정 창 열림 — 새 일정 창은 따로 있어 여기엔 관여하지 않는다.
-  const dialogOpen = eventIdParam != null && editing?.id === eventIdParam && suspendedId !== eventIdParam
+  // 같은 시리즈 다른 회차를 다시 찾는 동안은 앞 회차 대화상자를 숨긴다 — 그사이 저장·노트·RSVP 가 앞 회차로 가지 않게(WP-2682).
+  const dialogOpen = eventIdParam != null && editing?.id === eventIdParam && suspendedId !== eventIdParam && !otherOccurrence
   // 수정 창이 열리면 새 일정 창을 닫는다(WP-2544) — 새 일정을 연 채 브라우저 앞으로 가기로 이전 일정(editing 스냅숏 잔존)이 열려도 두 창이 겹치지 않게.
   // openNew 에서 setEditing(null) 로 막으면 클릭 경로에 페이지 setState 가 들어가 월 보기가 다시 그려지므로, 열림 쪽에서 닫는다.
   useEffect(() => {
@@ -288,6 +293,18 @@ export function CalendarPage() {
   const [pendingMove, setPendingMove] = useState<{ event: CalendarEvent; body: CalendarEventRequest } | null>(null)
   // 단일 일정 삭제 확인 다이얼로그 표시 여부
   const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false)
+  // 두 번째 단계(범위 선택·삭제 확인)가 앞 회차로 떠 있는 동안 주소가 다른 회차로 바뀌면 그 단계를 취소한다(렌더 중 조정, WP-2682) —
+  // 남겨 두면 재조회가 editing 을 새 회차로 바꾼 뒤 「이 일정만」 저장·삭제가 앞 회차의 내용으로 새 회차에 간다.
+  if (otherOccurrence && (suspendedId != null || scopeMode != null || pendingBody != null || confirmDeleteOpen)) {
+    setSuspendedId(null)
+    setScopeMode(null)
+    setPendingBody(null)
+    setConfirmDeleteOpen(false)
+  }
+  // 회차가 달라 창이 숨으면 닫힘 초점 복원이 앞 회차 칩으로 가지 않게 연 요소 기억을 비운다.
+  useEffect(() => {
+    if (otherOccurrence) openerRef.current = null
+  }, [otherOccurrence])
 
   // 캘린더 컨테이너 CRUD 다이얼로그 상태.
   const [calEditOpen, setCalEditOpen] = useState(false)
@@ -509,7 +526,20 @@ export function CalendarPage() {
     }
     createHandle?.close()
     setEditing(e)
-    eventParam.open(String(e.id))
+    if (eventIdParam === e.id && searchParams.has('occurrence')) {
+      // 같은 시리즈 회차는 id 가 같아 eventParam.open 이 아무것도 안 한다 — 남은 ?occurrence(다시 찾는 중인 회차)를 지워야
+      // 진행 중인 재조회가 방금 누른 회차를 덮지 않는다(effect 의존성 occurrenceParam 이 바뀌어 cancelled 된다, WP-2682).
+      setSearchParams(
+        (prev) => {
+          const next = new URLSearchParams(prev)
+          next.delete('occurrence')
+          return next
+        },
+        { replace: true, state: location.state },
+      )
+    } else {
+      eventParam.open(String(e.id))
+    }
   }
 
   // 수정 다이얼로그 닫기 — ‹·ESC·바깥 클릭·취소·저장 완료 공통. 연 히스토리 항목을 되돌린다(새 일정 창은 자기가 닫는다).
@@ -595,7 +625,9 @@ export function CalendarPage() {
   // 삭제됐거나 권한이 없으면(404/403) 토스트로 안내하고 eventId(와 occurrence)만 replace 로 지운다(다른 쿼리·router state 유지).
   // 토스트가 곧 '없음' 상태라 닫을 다이얼로그가 없다 — 스펙 §6 '조용한 replace 금지'의 허용 예외(WP-208).
   // 남겨 두면 다음 일정 탭이 push 가 아닌 replace 가 되어(이미 열린 값으로 판정) 그 다이얼로그를 닫을 때 -1 로 캘린더를 떠난다.
-  const needFetch = eventIdParam != null && editing?.id !== eventIdParam
+  // WP-2682: 반복 회차는 모두 마스터 id 를 같이 쓴다 — id 만 보면 같은 시리즈의 다른 회차(대화상자를 닫아도 스냅숏이 남는다)가
+  // 열려 있을 때 ?occurrence 가 다른 회차를 가리켜도 다시 찾지 않고 엉뚱한 회차를 연다. 그래서 열린 회차의 순간이 링크와 다르면 다시 찾는다.
+  const needFetch = eventIdParam != null && (editing?.id !== eventIdParam || otherOccurrence)
   const { data: deepLinkEvent, isError: deepLinkFailed } = useCalendarEvent(needFetch ? eventIdParam : null)
   useEffect(() => {
     if (!needFetch) return

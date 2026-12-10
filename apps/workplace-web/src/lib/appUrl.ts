@@ -43,9 +43,14 @@ export function driveFolderPath(spaceId: number, folderId: number | null): strin
   return folderId == null ? `/drive/spaces/${spaceId}` : `/drive/spaces/${spaceId}?folderId=${folderId}`
 }
 
-/** 일정 상세 경로 — 캘린더가 ?eventId 로 일정 대화상자를 연다. 반복 일정은 회차가 아니라 시리즈(마스터 id)가 열린다. */
-export function calendarEventPath(eventId: number): string {
-  return `/calendar?eventId=${eventId}`
+/**
+ * 일정 상세 경로 — 캘린더가 ?eventId 로 일정 대화상자를 연다.
+ * 반복 회차면 occurrenceDate 를 ?occurrence 로 붙여 그 회차를 연다(CalendarPage 의 ?occurrence 처리가 읽는다).
+ * 없으면(단일 일정) 일정 자체만 연다.
+ */
+export function calendarEventPath(eventId: number, occurrenceDate?: string | null): string {
+  const base = `/calendar?eventId=${eventId}`
+  return occurrenceDate ? `${base}&occurrence=${encodeURIComponent(occurrenceDate)}` : base
 }
 
 /** 메일을 열 메일함(WP-1359) — 없거나 inbox 면 받은편지함. box 는 보관함·사용자 메일함(메일함 id). */
