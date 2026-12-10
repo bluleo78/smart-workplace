@@ -151,6 +151,9 @@ exit 0
     TMPDIR: d('tmp'),
     LANG: 'C.UTF-8',
     GENIA_RUN_DIR: d('run'),
+    // tick 이 부르는 sweep_pw_daemons 가 이 Pod 의 진짜 playwright 데몬·Chrome 을 끄지 않도록 판정 글자를 이 회차 고유 값으로 가둔다.
+    GENIA_PW_DAEMON_PATTERN: `pwtest-none-${root}/cliDaemon.js`,
+    GENIA_PW_PROFILE_PATTERN: `${root}/pwprof-none-`,
     GENIA_WORK: d('work'),
     GENIA_AGENT_NAME: 'kodi',
     GENIA_AGENT_GENERATION: '7',
@@ -917,4 +920,12 @@ tmuxTest('entrypoint_doesNotLaunchPaneOrReportModelsWithoutLoginInfo', async (t)
   assert.notEqual(f.tmux('list-sessions').status, 0);
   e.child.kill('SIGTERM');
   assert.equal((await e.exited).code, 0);
+});
+
+// WP-2647: 감독 루프의 playwright-cli 데몬 정리(sweep_pw_daemons)는 공용 lib.sh 에 있어 이 이미지도 같은 함수를 쓴다 — 전용 lib 가 덮어쓰지 않았는지 본다.
+test('sharedLibHasSweepPwDaemons', (t) => {
+  const f = fixture(t);
+  const r = callLib(f.env, 'type -t sweep_pw_daemons');
+  assert.equal(r.status, 0, r.stderr);
+  assert.equal(r.stdout.trim(), 'function');
 });

@@ -50,6 +50,12 @@ GENIA_DISK_SWEEP_TIMEOUT=${GENIA_DISK_SWEEP_TIMEOUT:-900}   # 한 번의 디스�
 GENIA_DISK_SWEEP_STEP_TIMEOUT=${GENIA_DISK_SWEEP_STEP_TIMEOUT:-300}       # 그중 워크트리 정리(agent-sweep) 단계 제한 초
 GENIA_DISK_SWEEP_BROWSER_TIMEOUT=${GENIA_DISK_SWEEP_BROWSER_TIMEOUT:-180} # 그중 브라우저 정리(browser-prune) 단계 제한 초
 GENIA_DISK_SWEEP_PNPM_TIMEOUT=${GENIA_DISK_SWEEP_PNPM_TIMEOUT:-120}       # 그중 pnpm store prune 제한 초(저장소 모두의 합)
+GENIA_PW_DAEMON_MAX_AGE=${GENIA_PW_DAEMON_MAX_AGE:-7200}     # 2시간 — playwright-cli 상주 데몬이 뜬 지 이 초를 넘으면 그 데몬과 브라우저를 끈다(WP-2647)
+case "$GENIA_PW_DAEMON_MAX_AGE" in '' | 0 | *[!0-9]*) GENIA_PW_DAEMON_MAX_AGE=7200 ;; esac
+GENIA_PW_DAEMON_IDLE_MIN=${GENIA_PW_DAEMON_IDLE_MIN:-30}      # 30분 — 데몬 Chrome 프로필 폴더에 이 분 안에 쓴 파일이 있으면 쓰는 중이라 나이가 넘어도 끄지 않는다(0 이면 판정을 끔, WP-2647)
+case "$GENIA_PW_DAEMON_IDLE_MIN" in '' | *[!0-9]*) GENIA_PW_DAEMON_IDLE_MIN=30 ;; esac
+GENIA_PW_DAEMON_HARD_AGE=${GENIA_PW_DAEMON_HARD_AGE:-21600}  # 6시간 — 프로필 폴더를 계속 쓰는(쓰는 중으로 보이는) 데몬도 이 초를 넘기면 끈다(WP-2647)
+case "$GENIA_PW_DAEMON_HARD_AGE" in '' | 0 | *[!0-9]*) GENIA_PW_DAEMON_HARD_AGE=21600 ;; esac
 # 숫자가 아닌 값은 기본값으로 되돌린다 — `[` 비교가 매 회차 오류를 내거나 시한 지킴이(sleep abc)가 안 울려 제한이 꺼지는 것을 막는다.
 case "$GENIA_DISK_SWEEP_EVERY" in '' | *[!0-9]*) GENIA_DISK_SWEEP_EVERY=86400 ;; esac
 case "$GENIA_DISK_SWEEP_PERCENT" in '' | *[!0-9]*) GENIA_DISK_SWEEP_PERCENT=70 ;; esac
@@ -407,6 +413,127 @@ sweep_disk() {
   else
     log "디스크 정리: /work 사용 ?% → ?% (확보 ?)"
   fi
+  return 0
+}
+
+# 오래된 playwright-cli 데몬 정리(WP-2647) — playwright-cli 는 세션마다 상주 데몬(playwright-core/lib/entry/cliDaemon.js)과 Chrome 을 띄우고,
+# AI 가 close 를 빠뜨리거나 턴이 끊기면 데몬이 스스로 끝나지 않아 회차마다 하나씩 쌓인다(운영에서 데몬 20개·Chrome 200개가 RSS 8GiB 를 먹어 OOM).
+# 디스크 정리와 달리 프로세스(메모리) 문제라 하루 한 번이 아니라 감독 회차마다 본다 — ps 한 번이라 가볍고, 정리할 것이 없으면 로그도 없다.
+# 데몬 판정: 실행 파일이 node(js) 이고 인자 중 하나가 cliDaemon.js 로 끝나야 한다(less·tail·vim 이 그 글자를 명령줄에 담고 있어도 건드리지 않는다).
+# 나이는 etime([[dd-]hh:]mm:ss — BSD/mac ps 에는 etimes 가 없다)을 초로 풀어 GENIA_PW_DAEMON_MAX_AGE(2시간) 이상일 때만 본다.
+# 쓰는 중인 데몬은 건너뛴다: 파일럿 세션·긴 크로스체크 회차는 2시간을 넘길 수 있어 나이만으로 끄면 안 된다. 데몬이 띄운 Chrome 의 프로필 폴더
+# (--user-data-dir)에서 GENIA_PW_DAEMON_IDLE_MIN(30)분 안에 바뀐 파일이 있으면 쓰는 중으로 본다(0 이면 이 판정을 끈다, 프로필 폴더를 못 찾으면 나이만으로 판단).
+# 다만 탭이 열린 Chrome 은 버려져도 스스로 프로필 파일을 계속 써서 영원히 「쓰는 중」이 되므로, GENIA_PW_DAEMON_HARD_AGE(6시간)를 넘기면 쓰는 중이어도 끈다.
+# 이 판정의 한계: 탭이 열린 Chrome 이 스스로 쓰는 파일(Cookies·Local State·Session)은 쓰는 중 신호와 구별되지 않는다. 브라우저가 만들지 않는 신호(데몬 .session·소켓의
+# 마지막 사용 시각)는 playwright 버전마다 갱신 시점이 달라 믿지 못해 쓰지 않았다 — 그래서 버려진 데몬이 최대 HARD_AGE 까지 남을 수 있다.
+# 끄는 것: 그 데몬의 자손 트리 + 프로필 경로를 인자로 가진 Chrome·crashpad(부모 데몬이 먼저 죽어 init 으로 입양된 것도 거둔다) +
+# 살아 있는 데몬 트리에 속하지 않은 playwright 프로필(GENIA_PW_PROFILE_PATTERN, 기본 ms-playwright/daemon/…/ud- 또는 격리 모드의 임시 프로필 playwright_chromiumdev_profile-)의
+# Chrome 트리 — 데몬(node)이 먼저 죽어 입양된 Chrome 은 부모 사슬로도 데몬 프로필로도 못 찾으니 프로필 경로로 묶어 나이(MAX_AGE)를 넘긴 것만 끈다.
+# 이 묶음도 D o<pid> 줄로 내보내 데몬과 같은 쓰는 중 검사(IDLE_MIN)·HARD_AGE 를 받는다(쓰는 중이면 유지). 부모가 살아 있어도(웹 E2E 러너 워커·격리 모드 Playwright MCP 처럼 데몬이 소유하지 않는 브라우저) 데몬 트리 밖이고 나이가 MAX_AGE 를 넘고 쓰는 중이 아니면(또는 HARD_AGE 를 넘으면) 끈다.
+# Chrome 이 먼저 끝난 고아 crashpad 는 --database=<프로필>/Crashpad 에서 프로필을 읽어 같은 규칙으로 거둔다.
+# 프로필 경로 일치는 부분 문자열이 아니라 인자 값이 경로와 같거나 경로/ 하위일 때만, 대상 실행 파일은 Chrome·crashpad 로 한정한다(tail -f <프로필>/로그 같은 AI 명령은 건드리지 않는다).
+# 다른 프로세스는 건드리지 않는다.
+# 먼저 TERM, 3초 안에 안 끝난 것은 KILL. 끈 데몬(프로필) 수와 확보한 RSS 를 한 줄 남긴다. 한 번도 실패해도 감독은 계속 — 늘 0.
+sweep_pw_daemons() {
+  local rows kind f1 f2 f3 f4 skip="" owners="" pids="" left i n=0 m=0 total=0 extra=""
+  # 찾을 글자는 GENIA_PW_DAEMON_PATTERN 으로 덮어쓸 수 있다(기본 playwright-core/lib/entry/cliDaemon.js — 테스트가 가짜 데몬만 훑게 가두는 용도).
+  # 패턴을 awk 인자(-v)로 넘기면 awk 자신의 명령줄에 보여 스스로를 데몬으로 셀 수 있어 환경변수로 넘긴다.
+  # awk 출력: "D <오래된 데몬 pid> <나이(초)> <프로필 폴더|->" 와 "P <주인(데몬 pid 또는 o<pid>)> <pid> <rss>".
+  rows=$(ps -eo pid=,ppid=,etime=,rss=,args= 2>/dev/null | GENIA_PW_PAT="${GENIA_PW_DAEMON_PATTERN:-playwright-core/lib/entry/cliDaemon.js}" GENIA_PW_PROF="${GENIA_PW_PROFILE_PATTERN:-ms-playwright/daemon/[^ ]*/ud-|playwright_chromiumdev_profile-}" awk -v max="$GENIA_PW_DAEMON_MAX_AGE" -v self="$$" '
+    function secs(e,   d, a, n, s, j) {
+      d = 0
+      if (index(e, "-")) { split(e, a, "-"); d = a[1]; e = a[2] }
+      n = split(e, a, ":"); s = 0
+      for (j = 1; j <= n; j++) s = s * 60 + a[j]
+      return d * 86400 + s
+    }
+    # --user-data-dir=<경로> 의 경로 — 공백이 든 경로도 다음 " --" 나 줄 끝까지 읽는다.
+    function udd(l,   s, i) {
+      if (!match(l, /--user-data-dir=/)) return ""
+      s = substr(l, RSTART + 16); i = index(s, " --")
+      if (i > 0) s = substr(s, 1, i - 1)
+      return s
+    }
+    # --database=<경로>(crashpad)의 경로에서 끝의 /Crashpad 를 뗀 프로필 폴더 — Chrome 이 먼저 끝난 고아 crashpad 가 프로필을 알려 주는 유일한 인자다.
+    function dbp(l,   s, i) {
+      if (!match(l, /--database=/)) return ""
+      s = substr(l, RSTART + 11); i = index(s, " --")
+      if (i > 0) s = substr(s, 1, i - 1)
+      sub(/\/Crashpad\/?$/, "", s)
+      return s
+    }
+    # 실행 파일 이름이 Chrome·crashpad 계열이면 참 — 프로필 경로로 묶을 수 있는 대상을 이것으로 한정한다.
+    function isbrowser(p) { return (exe_of[p] ~ /chrom|crashpad|headless_shell/) }
+    # 명령줄 l 에 경로 p 가 인자 값(앞이 공백·=, 뒤가 끝·공백·/)으로 들어 있으면 참 — ud-s-chrome 이 ud-s-chrome-beta 에 걸리지 않게 한다.
+    function pathref(l, p,   s, i, b, a, off) {
+      s = l; off = 0
+      while ((i = index(s, p)) > 0) {
+        b = (off + i > 1) ? substr(l, off + i - 1, 1) : ""
+        a = substr(l, off + i + length(p), 1)
+        if ((b == " " || b == "=") && (a == "" || a == " " || a == "/")) return 1
+        off += i; s = substr(s, i + 1)
+      }
+      return 0
+    }
+    function grow(   k, p, g) {
+      do { g = 0
+        for (k = 1; k <= cnt; k++) { p = ord[k]; if (!(p in own) && (par[p] in own) && p != self) { own[p] = own[par[p]]; g = 1 } }
+      } while (g)
+    }
+    BEGIN { pat = ENVIRON["GENIA_PW_PAT"]; pl = length(pat); ppat = ENVIRON["GENIA_PW_PROF"] }
+    { pid = $1; par[pid] = $2; rs[pid] = $4; ord[++cnt] = pid; et[pid] = secs($3)
+      ln = $0; sub(/^ *[0-9]+ +[0-9]+ +[^ ]+ +[0-9]+ +/, "", ln); line[pid] = ln
+      exe = $5; sub(/.*\//, "", exe); exe_of[pid] = exe
+      if (pid != self && exe ~ /^node(js)?$/)
+        for (j = 6; j <= NF; j++) if (length($j) >= pl && substr($j, length($j) - pl + 1) == pat) { dm[pid] = 1; own[pid] = pid; break } }
+    END {
+      grow()
+      for (k = 1; k <= cnt; k++) { p = ord[k]
+        if (p in own) { d = udd(line[p]); if (length(d) > 10 && d ~ /\//) prof[own[p]] = d } }
+      # 데몬이 먼저 죽어 입양된 Chrome 헬퍼는 부모 사슬로는 못 찾으니 같은 프로필 경로를 인자로 가진 Chrome·crashpad 로 찾는다.
+      for (d in prof) for (k = 1; k <= cnt; k++) { p = ord[k]; if (!(p in own) && p != self && isbrowser(p) && pathref(line[p], prof[d])) own[p] = d }
+      # 살아 있는 데몬 트리에 속하지 않은 playwright 프로필 — 나이를 넘긴 Chrome 을 프로필별로 묶는다(주인 이름 o<가장 먼저 만난 pid>).
+      # 데몬 트리의 Chrome 은 위에서 이미 own 이라 여기서 빠진다.
+      for (k = 1; k <= cnt; k++) { p = ord[k]
+        if (p in own || p == self || !isbrowser(p)) continue
+        d = udd(line[p]); if (d == "") d = dbp(line[p])
+        if (length(d) > 10 && d ~ ppat && et[p] >= max) { if (!(d in og)) og[d] = "o" p; own[p] = og[d]; if (et[p] > ogmax[d]) ogmax[d] = et[p] } }
+      # 그 프로필의 crashpad(--database=<프로필>/Crashpad)도 같은 주인으로 묶는다.
+      for (d in og) for (k = 1; k <= cnt; k++) { p = ord[k]; if (!(p in own) && p != self && isbrowser(p) && et[p] >= max && pathref(line[p], d)) own[p] = og[d] }
+      grow()
+      for (d in dm) if (et[d] >= max) printf "D %s %s %s\n", d, et[d], ((d in prof) ? prof[d] : "-")
+      # 데몬이 소유하지 않는 브라우저 묶음도 D 줄로 내보내 쓰는 중 검사(IDLE_MIN)·HARD_AGE 를 같게 받는다(나이는 묶음 구성원 중 가장 오래된 것).
+      for (d in og) printf "D %s %s %s\n", og[d], ogmax[d], d
+      for (k = 1; k <= cnt; k++) { p = ord[k]
+        if (p in own) { o = own[p]; if (o ~ /^o/ || (o in dm && et[o] >= max)) printf "P %s %s %s\n", o, p, rs[p] } } }') || return 0
+  [ -n "$rows" ] || return 0
+  # 쓰는 중인 데몬(프로필 폴더에 최근 쓰기가 있는)은 주인 목록에서 뺀다 — 단 HARD_AGE 를 넘기면 쓰는 중이어도 끈다. find 의 -mmin·-maxdepth 는 GNU·BSD 모두 쓴다.
+  while read -r kind f1 f2 f3; do
+    [ "$kind" = D ] && [ "$GENIA_PW_DAEMON_IDLE_MIN" -gt 0 ] && [ "$f3" != - ] && [ -d "$f3" ] && [ "$f2" -lt "$GENIA_PW_DAEMON_HARD_AGE" ] || continue
+    if [ -n "$(find "$f3" -maxdepth 2 -mmin "-$GENIA_PW_DAEMON_IDLE_MIN" 2>/dev/null | head -n 1)" ]; then
+      skip="$skip $f1 "
+    fi
+  done <<< "$rows"
+  while read -r kind f1 f2 f3; do
+    [ "$kind" = P ] || continue
+    case "$skip" in *" $f1 "*) continue ;; esac
+    pids="$pids $f2"
+    total=$((total + f3))
+    case "$owners" in *" $f1 "*) ;; *) owners="$owners $f1 "; n=$((n + 1)); case "$f1" in o*) m=$((m + 1)) ;; esac ;; esac
+  done <<< "$rows"
+  [ -n "$pids" ] || return 0
+  # shellcheck disable=SC2086
+  kill -TERM $pids 2>/dev/null
+  for i in 1 2 3 4 5 6; do
+    left=""
+    for f1 in $pids; do kill -0 "$f1" 2>/dev/null && left="$left $f1"; done
+    [ -n "$left" ] || break
+    sleep 0.5
+  done
+  # shellcheck disable=SC2086
+  [ -z "$left" ] || kill -KILL $left 2>/dev/null
+  [ "$m" -eq 0 ] || extra=" — 그중 데몬 비소유 브라우저 ${m}개"
+  log "메모리 정리: Playwright 데몬 — ${n}개 끔${extra} (확보 $(human_size "$total"))"
   return 0
 }
 
@@ -1381,6 +1508,7 @@ tick() {
   fi
   sweep_tmp_due
   sweep_disk_due
+  sweep_pw_daemons
   printf '%s\n' "$SUPERVISE_TICKS" > "$AI_DIR/state/supervise-ticks" 2>/dev/null
   return 0
 }
@@ -1442,6 +1570,7 @@ run_supervisor() {
         supervise_once
         sweep_tmp_due
         sweep_disk_due
+        sweep_pw_daemons
       done
       ;;
     *) die "run_supervisor: 알 수 없는 감독 모드입니다 — $1" ;;

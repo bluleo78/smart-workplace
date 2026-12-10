@@ -186,6 +186,9 @@ exec ${realCurl} "$@"
 
   const env = {
     PATH: `${d('bin')}:${process.env.PATH}`,
+    // 어느 시험도 이 Pod 의 진짜 playwright 데몬·Chrome 을 건드리지 않도록 sweep_pw_daemons 의 판정 글자를 이 실행에서만 맞는 값으로 가둔다(sweep 시험은 pwSetup 이 다시 정한다).
+    GENIA_PW_DAEMON_PATTERN: `pwtest-none-${root}/cliDaemon.js`,
+    GENIA_PW_PROFILE_PATTERN: `${root}/pwprof-none-`,
     HOME: d('home'),
     TMPDIR: d('tmp'),
     LANG: 'C.UTF-8',
@@ -2277,6 +2280,279 @@ test('superviseTickCallsSweepDiskDue', (t) => {
   assert.match(x.calls(), /^agent-sweep$/m);
   const src = readFileSync(lib, 'utf8');
   assert.equal([...src.matchAll(/^\s*sweep_tmp_due\n\s*sweep_disk_due$/gm)].length, 2, 'tick 끝과 boot 루프 둘 다 sweep_tmp_due 뒤에 sweep_disk_due 가 있어야 합니다');
+});
+
+// ---------------------------------------------------------------- playwright-cli 데몬 정리(WP-2647)
+// 가짜 데몬 — 실행 파일 이름이 node 이고(bash 의 exec -a) 인자 끝에 cliDaemon.js 경로가 오며, 가짜 Chrome 자식(--user-data-dir=<프로필>)을 하나 둔다.
+// 나이는 GENIA_PW_DAEMON_MAX_AGE 를 1 로 낮추고 잠깐 기다려 「오래됨」을 만든다. 머신 전체를 훑는 함수라 진짜 playwright 세션을 건드리지 않도록,
+// 매 실행 고유한 경로를 GENIA_PW_DAEMON_PATTERN 으로 지정해 가짜 데몬만 잡게 가둔다.
+function pwSetup(t, f, profileName = 'profile') {
+  const base = mkdtempSync(join(tmpdir(), 'pwd-'));
+  const marker = `node_modules/pwtest-${process.pid}-${Math.random().toString(36).slice(2)}/playwright-core/lib/entry/cliDaemon.js`;
+  const script = join(base, 'fake-daemon.sh');
+  writeFileSync(script, '#!/bin/bash\nbash -c "sleep 300 & wait" chrome "--user-data-dir=$1" &\nwait\n');
+  const profile = join(base, profileName);
+  mkdirSync(join(profile, 'Default'), { recursive: true });
+  const cookies = join(profile, 'Default', 'Cookies');
+  writeFileSync(cookies, 'x');
+  const pids = [];
+  // 프로필 패턴도 이 회차의 고유 폴더(base) 아래로만 가둔다 — 진짜 Pod 의 Playwright Chrome 은 맞지 않는다.
+  f.env = { ...f.env, GENIA_PW_DAEMON_PATTERN: marker, GENIA_PW_PROFILE_PATTERN: `${base}/(ud-|playwright_chromiumdev_profile-)` };
+  t.after(() => {
+    for (const p of pids) try { process.kill(p, 'SIGKILL'); } catch {}
+    spawnSync('pkill', ['-KILL', '-f', base]);
+    spawnSync('pkill', ['-KILL', '-f', marker]);
+    rmSync(base, { recursive: true, force: true });
+  });
+  const track = (p) => { pids.push(p); return p; };
+  return {
+    base, marker, profile, cookies, track,
+    // exec -a node 로 실행 파일 이름을 node 로 속인 가짜 데몬 — 인자: 스크립트, 프로필, 마커.
+    daemon: () => track(Number(spawnSync('bash', ['-c', `( exec -a node bash '${script}' '${profile}' '${marker}' ) >/dev/null 2>&1 </dev/null & echo $!`], { encoding: 'utf8' }).stdout.trim())),
+  };
+}
+
+// 실행 파일 이름을 exeName 으로 속인 가짜 프로세스(exec -a) — 인자는 위치 인자로 안전하게 넘긴다. setsid 면 부모(셸)와 끊긴 입양 프로세스가 된다.
+function fakeProc(x, exeName, args, { setsid = false } = {}) {
+  const script = `${setsid ? 'setsid ' : ''}bash -c 'exec -a "$0" bash -c "sleep 300; :" x "$@"' "$@" >/dev/null 2>&1 </dev/null & echo $!`;
+  return x.track(Number(spawnSync('bash', ['-c', script, 'x', exeName, ...args], { encoding: 'utf8' }).stdout.trim()));
+}
+
+test('sweepPwDaemonsKillsOldDaemonTreeOnly', async (t) => {
+  const f = fixture(t);
+  const x = pwSetup(t, f);
+  const daemon = x.daemon();
+  const bystander = spawn('sleep', ['300'], { stdio: 'ignore' });
+  t.after(() => { try { process.kill(bystander.pid, 'SIGKILL'); } catch {} });
+  // 프로필 폴더의 마지막 쓰기를 한 시간 전으로 돌려 「안 쓰는 데몬」으로 만든다.
+  const old = new Date(Date.now() - 3600 * 1000);
+  utimesSync(x.cookies, old, old);
+  utimesSync(join(x.profile, 'Default'), old, old);
+  utimesSync(x.profile, old, old);
+  await sleep(2200);
+  assert.ok(pidAlive(daemon));
+  // 기준을 넘지 않았으면(기본 2시간) 아무것도 끄지 않고 로그도 없다.
+  const keep = callLib(f.env, 'sweep_pw_daemons');
+  assert.equal(keep.status, 0, keep.stderr);
+  assert.ok(pidAlive(daemon), '최근 데몬을 껐습니다');
+  assert.doesNotMatch(keep.stderr, /Playwright 데몬/);
+  // 기준을 1초로 낮추면 데몬과 자식이 꺼지고 무관한 프로세스는 남는다.
+  const r = callLib({ ...f.env, GENIA_PW_DAEMON_MAX_AGE: '1' }, 'sweep_pw_daemons');
+  assert.equal(r.status, 0, r.stderr);
+  assert.match(r.stderr, /\[entrypoint\] 메모리 정리: Playwright 데몬 — 1개 끔 \(확보 [0-9.]+(KiB|MiB)\)/);
+  await until(() => !pidAlive(daemon), '데몬이 꺼지기');
+  assert.ok(pidAlive(bystander.pid), '무관한 프로세스를 껐습니다');
+  // 더는 없으면 오류도 로그도 없다.
+  const none = callLib({ ...f.env, GENIA_PW_DAEMON_MAX_AGE: '1' }, 'sweep_pw_daemons');
+  assert.equal(none.status, 0, none.stderr);
+  assert.doesNotMatch(none.stderr, /Playwright 데몬/);
+});
+
+test('sweepPwDaemonsSkipsDaemonStillInUse', async (t) => {
+  const f = fixture(t);
+  const x = pwSetup(t, f);
+  const daemon = x.daemon();
+  await sleep(2200);
+  // 나이는 넘었어도 프로필 폴더에 방금 쓴 파일이 있으면 쓰는 중이라 끄지 않는다 — 폴더 시각은 옛 시각으로 돌리고 Cookies 파일만 새로 써서 「파일 쓰기」 감지를 증명한다.
+  const longAgo = new Date(Date.now() - 3600 * 1000);
+  utimesSync(join(x.profile, 'Default'), longAgo, longAgo);
+  utimesSync(x.profile, longAgo, longAgo);
+  utimesSync(x.cookies, new Date(), new Date());
+  const r = callLib({ ...f.env, GENIA_PW_DAEMON_MAX_AGE: '1' }, 'sweep_pw_daemons');
+  assert.equal(r.status, 0, r.stderr);
+  assert.ok(pidAlive(daemon), '쓰는 중인 데몬을 껐습니다');
+  assert.doesNotMatch(r.stderr, /Playwright 데몬/);
+  // 쓴 지 오래되면 같은 조건에서 꺼진다.
+  const old = new Date(Date.now() - 3600 * 1000);
+  utimesSync(x.cookies, old, old);
+  utimesSync(join(x.profile, 'Default'), old, old);
+  utimesSync(x.profile, old, old);
+  const r2 = callLib({ ...f.env, GENIA_PW_DAEMON_MAX_AGE: '1' }, 'sweep_pw_daemons');
+  assert.match(r2.stderr, /Playwright 데몬 — 1개 끔/);
+  await until(() => !pidAlive(daemon), '데몬이 꺼지기');
+});
+
+test('sweepPwDaemonsKillsDaemonStillWritingProfileOnceHardAgeExceeded', async (t) => {
+  const f = fixture(t);
+  const x = pwSetup(t, f);
+  const daemon = x.daemon();
+  await sleep(2200);
+  // 탭이 열린 Chrome 은 프로필 파일을 계속 쓴다 — 방금 쓴 파일이 있어도 상한 나이(HARD_AGE)를 넘기면 끈다.
+  utimesSync(x.cookies, new Date(), new Date());
+  const keep = callLib({ ...f.env, GENIA_PW_DAEMON_MAX_AGE: '1' }, 'sweep_pw_daemons');
+  assert.ok(pidAlive(daemon), '상한 전에 쓰는 중인 데몬을 껐습니다');
+  assert.doesNotMatch(keep.stderr, /Playwright 데몬/);
+  const r = callLib({ ...f.env, GENIA_PW_DAEMON_MAX_AGE: '1', GENIA_PW_DAEMON_HARD_AGE: '1' }, 'sweep_pw_daemons');
+  assert.match(r.stderr, /Playwright 데몬 — 1개 끔/);
+  await until(() => !pidAlive(daemon), '데몬이 꺼지기');
+});
+
+test('sweepPwDaemonsIdleMinZeroTurnsOffInUseCheck', async (t) => {
+  const f = fixture(t);
+  const x = pwSetup(t, f);
+  const daemon = x.daemon();
+  await sleep(2200);
+  utimesSync(x.cookies, new Date(), new Date());
+  // IDLE_MIN=0 이면 쓰는 중 판정을 끄고 나이만으로 끈다.
+  const r = callLib({ ...f.env, GENIA_PW_DAEMON_MAX_AGE: '1', GENIA_PW_DAEMON_IDLE_MIN: '0' }, 'sweep_pw_daemons');
+  assert.match(r.stderr, /Playwright 데몬 — 1개 끔/);
+  await until(() => !pidAlive(daemon), '데몬이 꺼지기');
+});
+
+test('sweepPwDaemonsKillsChromeOfProfileWithoutLiveDaemon', async (t) => {
+  const f = fixture(t);
+  const x = pwSetup(t, f);
+  // 데몬(node)이 먼저 죽어 입양된 Chrome — 명령줄의 프로필이 playwright 데몬 프로필 모양(ud-)이고 살아 있는 데몬이 없다.
+  const prefix = `pwprof-${process.pid}-${Math.random().toString(36).slice(2)}`;
+  f.env = { ...f.env, GENIA_PW_PROFILE_PATTERN: `${prefix}/ud-` };
+  const orphanProfile = join(x.base, prefix, 'ud-s1-chrome');
+  const orphan = fakeProc(x, 'chrome', [`--user-data-dir=${orphanProfile}`]);
+  // 같은 모양이 아닌 프로필의 Chrome 은 건드리지 않는다.
+  const other = fakeProc(x, 'chrome', [`--user-data-dir=${join(x.base, 'normal-profile-dir')}`]);
+  await sleep(2200);
+  const keep = callLib(f.env, 'sweep_pw_daemons');
+  assert.ok(pidAlive(orphan), '나이 전에 껐습니다');
+  assert.doesNotMatch(keep.stderr, /Playwright 데몬/);
+  const r = callLib({ ...f.env, GENIA_PW_DAEMON_MAX_AGE: '1' }, 'sweep_pw_daemons');
+  assert.match(r.stderr, /Playwright 데몬 — 1개 끔/);
+  await until(() => !pidAlive(orphan), '입양된 Chrome 이 꺼지기');
+  assert.ok(pidAlive(other), '다른 프로필의 Chrome 을 껐습니다');
+});
+
+test('sweepPwDaemonsProfilePathWithSpaceDoesNotMatchPrefixOfOtherProcess', async (t) => {
+  const f = fixture(t);
+  const x = pwSetup(t, f, 'my profile');
+  const daemon = x.daemon();
+  // 공백 앞 접두(…/my)만 담은 무관한 프로세스 — 잘린 경로로 부분 일치해 꺼지면 안 된다.
+  const bystander = x.track(Number(spawnSync('bash', ['-c', `bash -c 'sleep 300; :' x '${join(x.base, 'my')}' >/dev/null 2>&1 </dev/null & echo $!`], { encoding: 'utf8' }).stdout.trim()));
+  const old = new Date(Date.now() - 3600 * 1000);
+  utimesSync(x.cookies, old, old);
+  utimesSync(join(x.profile, 'Default'), old, old);
+  utimesSync(x.profile, old, old);
+  await sleep(2200);
+  const r = callLib({ ...f.env, GENIA_PW_DAEMON_MAX_AGE: '1' }, 'sweep_pw_daemons');
+  assert.match(r.stderr, /Playwright 데몬 — 1개 끔/);
+  await until(() => !pidAlive(daemon), '데몬이 꺼지기');
+  assert.ok(pidAlive(bystander), '공백 앞 접두만 담은 프로세스를 껐습니다');
+});
+
+test('sweepPwDaemonsIgnoresNonNodeProcessMentioningDaemonPath', async (t) => {
+  const f = fixture(t);
+  const x = pwSetup(t, f);
+  // less·tail·vim 처럼 cliDaemon.js 경로를 인자로만 든 프로세스는 데몬이 아니다 — 실행 파일이 node 가 아니면 건드리지 않는다.
+  const viewer = x.track(Number(spawnSync('bash', ['-c', `bash -c 'sleep 300; :' '${x.marker}' >/dev/null 2>&1 </dev/null & echo $!`], { encoding: 'utf8' }).stdout.trim()));
+  await sleep(2200);
+  const r = callLib({ ...f.env, GENIA_PW_DAEMON_MAX_AGE: '1' }, 'sweep_pw_daemons');
+  assert.equal(r.status, 0, r.stderr);
+  assert.ok(pidAlive(viewer), 'node 가 아닌 프로세스를 데몬으로 보고 껐습니다');
+  assert.doesNotMatch(r.stderr, /Playwright 데몬/);
+});
+
+test('sweepPwDaemonsAlsoKillsOrphanedBrowserOfSameProfile', async (t) => {
+  const f = fixture(t);
+  const x = pwSetup(t, f);
+  const daemon = x.daemon();
+  // 데몬과 부모 자식 관계가 끊긴(입양된) Chrome 헬퍼 — 같은 프로필 경로를 명령줄에 담는다.
+  const orphan = fakeProc(x, 'chrome_crashpad_handler', [`--database=${x.profile}/Crashpad`], { setsid: true });
+  const old = new Date(Date.now() - 3600 * 1000);
+  utimesSync(x.cookies, old, old);
+  utimesSync(join(x.profile, 'Default'), old, old);
+  utimesSync(x.profile, old, old);
+  await sleep(2200);
+  assert.ok(pidAlive(orphan));
+  const r = callLib({ ...f.env, GENIA_PW_DAEMON_MAX_AGE: '1' }, 'sweep_pw_daemons');
+  assert.match(r.stderr, /Playwright 데몬 — 1개 끔/);
+  await until(() => !pidAlive(daemon) && !pidAlive(orphan), '데몬과 입양된 브라우저가 꺼지기');
+});
+
+test('sweepPwDaemonsKillsAdoptedChromeOfPlaywrightTempProfile', async (t) => {
+  const f = fixture(t);
+  const x = pwSetup(t, f);
+  // 격리 모드의 임시 프로필(playwright_chromiumdev_profile-*) — 기본 패턴만으로 찾아야 한다(GENIA_PW_PROFILE_PATTERN 을 덮어쓰지 않는다).
+  const tmpProfile = join(x.base, 'playwright_chromiumdev_profile-AbC123');
+  const chrome = fakeProc(x, 'chrome', [`--user-data-dir=${tmpProfile}`], { setsid: true });
+  const crashpad = fakeProc(x, 'chrome_crashpad_handler', [`--database=${tmpProfile}/Crashpad`], { setsid: true });
+  const other = fakeProc(x, 'chrome', [`--user-data-dir=${join(x.base, 'normal-profile-dir')}`], { setsid: true });
+  await sleep(2200);
+  const keep = callLib(f.env, 'sweep_pw_daemons');
+  assert.ok(pidAlive(chrome), '나이 전에 껐습니다');
+  assert.doesNotMatch(keep.stderr, /Playwright 데몬/);
+  const r = callLib({ ...f.env, GENIA_PW_DAEMON_MAX_AGE: '1' }, 'sweep_pw_daemons');
+  assert.match(r.stderr, /Playwright 데몬 — 1개 끔/);
+  await until(() => !pidAlive(chrome) && !pidAlive(crashpad), '입양된 Chrome·crashpad 가 꺼지기');
+  assert.ok(pidAlive(other), '다른 프로필의 Chrome 을 껐습니다');
+});
+
+test('sweepPwDaemonsKillsLiveUnownedTempProfileBrowserAndLoneCrashpad', async (t) => {
+  const f = fixture(t);
+  const x = pwSetup(t, f);
+  // 부모(이 셸 트리)가 살아 있는 데몬 비소유 브라우저(E2E 러너 워커 모양) — 데몬 트리 밖이고 나이가 넘으면 끈다. setsid 없이 띄운다.
+  const live = fakeProc(x, 'chrome', [`--user-data-dir=${join(x.base, 'playwright_chromiumdev_profile-live1')}`]);
+  // Chrome 은 이미 끝났고 crashpad 만 남은 고아 — --database 에서 프로필을 읽어 거둔다.
+  const lone = fakeProc(x, 'chrome_crashpad_handler', [`--database=${join(x.base, 'playwright_chromiumdev_profile-gone2')}/Crashpad`], { setsid: true });
+  // 패턴 밖 프로필의 crashpad 는 건드리지 않는다.
+  const other = fakeProc(x, 'chrome_crashpad_handler', [`--database=${join(x.base, 'normal-profile-dir')}/Crashpad`], { setsid: true });
+  await sleep(2200);
+  const r = callLib({ ...f.env, GENIA_PW_DAEMON_MAX_AGE: '1' }, 'sweep_pw_daemons');
+  assert.match(r.stderr, /Playwright 데몬 — 2개 끔/);
+  await until(() => !pidAlive(live) && !pidAlive(lone), '데몬 비소유 브라우저와 고아 crashpad 가 꺼지기');
+  assert.ok(pidAlive(other), '패턴 밖 crashpad 를 껐습니다');
+});
+
+test('sweepPwDaemonsKeepsLiveUnownedBrowserWhileInUseAndKillsAtHardAge', async (t) => {
+  const f = fixture(t);
+  const x = pwSetup(t, f);
+  // 살아 있는 부모 + 프로필에 방금 쓴 파일 — 데몬 비소유 브라우저도 쓰는 중이면 유지하고, HARD_AGE 를 넘기면 끈다.
+  const prof = join(x.base, 'playwright_chromiumdev_profile-busy');
+  mkdirSync(join(prof, 'Default'), { recursive: true });
+  writeFileSync(join(prof, 'Default', 'Cookies'), 'x');
+  const live = fakeProc(x, 'chrome', [`--user-data-dir=${prof}`]);
+  await sleep(2200);
+  const keep = callLib({ ...f.env, GENIA_PW_DAEMON_MAX_AGE: '1' }, 'sweep_pw_daemons');
+  assert.ok(pidAlive(live), '쓰는 중인 데몬 비소유 브라우저를 껐습니다');
+  assert.doesNotMatch(keep.stderr, /Playwright 데몬/);
+  const r = callLib({ ...f.env, GENIA_PW_DAEMON_MAX_AGE: '1', GENIA_PW_DAEMON_HARD_AGE: '1' }, 'sweep_pw_daemons');
+  assert.match(r.stderr, /Playwright 데몬 — 1개 끔 — 그중 데몬 비소유 브라우저 1개/);
+  await until(() => !pidAlive(live), '브라우저가 꺼지기');
+});
+
+test('sweepPwDaemonsKeepsTempProfileChromeOfDaemonInUse', async (t) => {
+  const f = fixture(t);
+  const x = pwSetup(t, f, 'playwright_chromiumdev_profile-live');
+  const daemon = x.daemon();
+  // 살아 있는(쓰는 중인) 데몬 프로필의 입양 Chrome — 임시 프로필 모양이어도 데몬 소유라 데몬이 쓰는 중이면 함께 남는다.
+  const sibling = fakeProc(x, 'chrome', [`--user-data-dir=${x.profile}`], { setsid: true });
+  utimesSync(x.cookies, new Date(), new Date());
+  await sleep(2200);
+  utimesSync(x.cookies, new Date(), new Date());
+  const r = callLib({ ...f.env, GENIA_PW_DAEMON_MAX_AGE: '1' }, 'sweep_pw_daemons');
+  assert.ok(pidAlive(daemon) && pidAlive(sibling), '쓰는 중인 데몬 트리의 Chrome 을 껐습니다');
+  assert.doesNotMatch(r.stderr, /Playwright 데몬/);
+});
+
+test('sweepPwDaemonsKeepsUnrelatedProcessesNearProfilePath', async (t) => {
+  const f = fixture(t);
+  const x = pwSetup(t, f, 'prof-s-chrome');
+  const daemon = x.daemon();
+  // 프로필 폴더를 들여다보는 AI 명령(tail -f)과, 이름만 접두가 같은 다른 프로필(…-beta)의 Chrome — 둘 다 그 데몬 소유가 아니다.
+  const tail = fakeProc(x, 'tail', ['-f', `${x.profile}/chrome_debug.log`]);
+  const beta = fakeProc(x, 'chrome', [`--user-data-dir=${x.profile}-beta`], { setsid: true });
+  const old = new Date(Date.now() - 3600 * 1000);
+  utimesSync(x.cookies, old, old);
+  utimesSync(join(x.profile, 'Default'), old, old);
+  utimesSync(x.profile, old, old);
+  await sleep(2200);
+  const r = callLib({ ...f.env, GENIA_PW_DAEMON_MAX_AGE: '1' }, 'sweep_pw_daemons');
+  assert.match(r.stderr, /Playwright 데몬 — 1개 끔/);
+  await until(() => !pidAlive(daemon), '데몬이 꺼지기');
+  assert.ok(pidAlive(tail), 'tail -f 를 껐습니다');
+  assert.ok(pidAlive(beta), '이름만 접두가 같은 다른 프로필의 Chrome 을 껐습니다');
+});
+
+test('superviseLoopCallsSweepPwDaemons', () => {
+  // tick 끝과 boot 루프 둘 다 sweep_disk_due 뒤에서 부른다.
+  const src = readFileSync(lib, 'utf8');
+  assert.equal([...src.matchAll(/^\s*sweep_disk_due\n\s*sweep_pw_daemons$/gm)].length, 2);
 });
 
 // ---------------------------------------------------------------- pnpm store 잠금(WP-2399)
