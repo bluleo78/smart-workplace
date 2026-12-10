@@ -2,6 +2,7 @@
 // 날짜·시각은 캘린더 상세 보기와 같은 공용 부품(formatMonthDayWeekdayClock24·formatLocalDateWithWeekday)으로 만든다 —
 // 노트 하단 패널이 캘린더 화면과 다른 표기를 내지 않게.
 import type { NoteLinkedEvent } from '../types/calendar'
+import { calendarEventPath } from './appUrl'
 import { allDayLocalDate } from './calendar'
 import { formatLocalDateWithWeekday, formatMonthDayWeekdayClock24 } from './formatters'
 
@@ -26,7 +27,6 @@ export function linkedEventMeta(
  * 마스터가 열린다 — override id 로 바로 연다(WP-1703). 캘린더에서 그 회차를 누를 때와 같은 경로다.
  */
 export function linkedEventHref(e: Pick<NoteLinkedEvent, 'eventId' | 'occurrenceDate' | 'overrideEventId'>): string {
-  if (e.overrideEventId != null) return `/calendar?eventId=${e.overrideEventId}`
-  const base = `/calendar?eventId=${e.eventId}`
-  return e.occurrenceDate ? `${base}&occurrence=${encodeURIComponent(e.occurrenceDate)}` : base
+  if (e.overrideEventId != null) return calendarEventPath(e.overrideEventId)
+  return calendarEventPath(e.eventId, e.occurrenceDate) // 회차 주소 규칙은 한 곳(appUrl)
 }

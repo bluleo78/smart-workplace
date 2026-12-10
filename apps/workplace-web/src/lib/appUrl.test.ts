@@ -23,6 +23,9 @@ describe('대상별 경로', () => {
     expect(issuePath('WP', 12)).toBe('/projects/WP/issues/12')
     expect(wikiPagePath(41)).toBe('/wiki/open/41')
     expect(calendarEventPath(7)).toBe('/calendar?eventId=7')
+    expect(calendarEventPath(7, null)).toBe('/calendar?eventId=7')
+    // 반복 회차면 occurrence 를 인코딩해 붙여 그 회차를 연다(WP-2682).
+    expect(calendarEventPath(7, '2026-06-22T02:00:00Z')).toBe('/calendar?eventId=7&occurrence=2026-06-22T02%3A00%3A00Z')
     expect(mailMessagePath(3, 99)).toBe('/mail/3?messageId=99')
   })
 

@@ -8,6 +8,7 @@ import { Link } from 'react-router-dom'
 
 import { RsvpButtons } from '@/components/calendar/RsvpControls'
 import { useRespondToInvite } from '@/hooks/queries/useMailMessages'
+import { calendarEventPath } from '@/lib/appUrl'
 import { inviteActionMode, inviteOrganizerText, inviteResultText, inviteTimeText } from '@/lib/calendarInvite'
 import { formatNumber } from '@/lib/formatters'
 import { cn } from '@/lib/utils'
@@ -121,7 +122,7 @@ export function MailCalendarInviteCard({ messageId, invite, className }: MailCal
           )}
           {invite.eventId != null && (
             <Link
-              to={`/calendar?eventId=${invite.eventId}`}
+              to={calendarEventPath(invite.eventId)}
               data-testid="mail-invite-open-calendar"
               className="ml-auto inline-flex items-center text-xs text-muted-foreground hover:text-foreground hover:underline"
             >

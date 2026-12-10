@@ -94,3 +94,28 @@ test('어제 종일 일정만 있으면 빈 상태를 보인다', async () => {
   })
   expect(await screen.findByTestId('dash-calendar-empty')).toBeInTheDocument()
 })
+
+test('일정 열기 링크가 그 일정 상세(/calendar?eventId=)로 간다 (WP-2682)', async () => {
+  const at = (h: number) => {
+    const d = new Date(dayStart)
+    d.setHours(h)
+    return d.toISOString()
+  }
+  // 반복 일정은 회차가 id 를 공유한다 — 두 회차 행은 같은 일정(id 7)의 각자 그 회차(occurrence)를 연다.
+  const events = [
+    calendarEvent({ id: 1, calendarId: 1, title: '보이는 일정', ...today }),
+    calendarEvent({ id: 7, calendarId: 1, title: '주간 점검', allDay: false, startsAt: at(9), endsAt: at(10), masterEventId: 7, occurrenceDate: at(9) }),
+    calendarEvent({ id: 7, calendarId: 1, title: '주간 점검', allDay: false, startsAt: at(14), endsAt: at(15), masterEventId: 7, occurrenceDate: at(14) }),
+  ]
+  renderScreen(<CalendarTodayBody />, {
+    handlers: [http.get('/api/v1/calendar/events', () => HttpResponse.json(events)), handlers[1]],
+  })
+  expect(await screen.findByRole('link', { name: '일정 열기: 보이는 일정' })).toHaveAttribute('href', '/calendar?eventId=1')
+  const links = screen.getAllByRole('link', { name: '일정 열기: 주간 점검' })
+  expect(links).toHaveLength(2)
+  const hrefs = links.map((l) => l.getAttribute('href'))
+  expect(hrefs).toEqual(
+    [at(9), at(14)].map((o) => `/calendar?eventId=7&occurrence=${encodeURIComponent(o)}`),
+  )
+  expect(new Set(hrefs).size).toBe(2)
+})

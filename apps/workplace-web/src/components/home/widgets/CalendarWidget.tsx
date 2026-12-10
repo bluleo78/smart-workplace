@@ -4,6 +4,7 @@ import { Link } from 'react-router-dom';
 import { EmptyState } from '@/components/layout/EmptyState';
 import { Skeleton } from '@/components/ui/skeleton';
 import { useVisibleCalendarEvents } from '@/hooks/queries/useVisibleCalendarEvents';
+import { calendarEventPath } from '@/lib/appUrl';
 import { eventsInRange, resolveCalendarRange } from '@/lib/calendarRange';
 import { formatLocalClockTime24 } from '@/lib/formatters';
 import { showsLoadError } from '@/lib/queryFailure'
@@ -59,9 +60,9 @@ export default function CalendarWidget({
         <ul className="divide-y" data-testid="calendar-items">
           {items.map((ev) => (
             <li key={`${ev.id}-${ev.occurrenceDate ?? ev.startsAt}`}>
-              {/* 일정 클릭 시 캘린더 페이지로 딥링크. 추후 상세 라우트 추가 시 교체 가능. */}
+              {/* 일정(반복이면 그 회차) 상세로 딥링크 — 경로 규칙은 calendarEventPath(WP-2682) */}
               <Link
-                to="/calendar"
+                to={calendarEventPath(ev.id, ev.occurrenceDate)}
                 aria-label={`일정 열기: ${ev.title}`}
                 className="flex items-center gap-2 py-2 text-sm hover:text-ai-accent"
               >

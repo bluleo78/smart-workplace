@@ -1,6 +1,7 @@
 // 알림 라우팅/표시 공용 유틸 — InboxPanel·알림 위젯·합성 레이어가 공유한다.
 // (NotificationsBody 의 로컬 함수를 추출해 규칙이 드리프트되지 않게 단일화.)
 import { issueChatPath } from '@/lib/agentWork'
+import { calendarEventPath } from '@/lib/appUrl'
 import { CONNECTED_APPS_PATH } from '@/lib/connectedApps'
 import { mailDraftPath } from '@/lib/mailDraftLink'
 import { MAIL_TODO_DELAYED_LABEL } from '@/lib/notifText'
@@ -199,7 +200,7 @@ export function notifTarget(n: NotificationResponse): string {
     const base = `/wiki/open/${n.wikiPageId}`
     return n.type === 'WIKI_SHARE_ACCESS_REQUESTED' ? `${base}?share=1` : base
   }
-  if (isCalendarType(n)) return n.eventId != null ? `/calendar?eventId=${n.eventId}` : '/calendar'
+  if (isCalendarType(n)) return n.eventId != null ? calendarEventPath(n.eventId) : '/calendar'
   if (n.projectKey && n.issueNumber != null) {
     // 이슈 챗 알림은 「내 AI 작업」 채팅 링크와 같은 경로 조합(issueChatPath)을 쓴다.
     if (isIssueChatType(n)) return issueChatPath(n.projectKey, n.issueNumber)

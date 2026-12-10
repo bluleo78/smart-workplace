@@ -5,6 +5,7 @@ import { Link } from 'react-router-dom'
 import { Skeleton } from '@/components/ui/skeleton'
 import { useVisibleCalendarEvents } from '@/hooks/queries/useVisibleCalendarEvents'
 import { useLocalDateKey } from '@/hooks/useLocalDateKey'
+import { calendarEventPath } from '@/lib/appUrl'
 import { onTodayEvents, todayRange } from '@/lib/calendarRange'
 import { showsLoadError } from '@/lib/queryFailure'
 import { cn } from '@/lib/utils'
@@ -83,10 +84,10 @@ export default function CalendarTodayBody({
           const rowKey = `${ev.id}-${ev.occurrenceDate ?? 'single'}`
           const timeId = `${base}-${rowKey}-time`
           return (
-            // 일정 전용 상세 라우트가 없어 캘린더(/calendar)로 딥링크(스펙 §1.3 허용 폴백).
+            // 일정(반복이면 그 회차) 상세로 딥링크 — 경로 규칙은 calendarEventPath(WP-2682)
             <li key={rowKey}>
               <Link
-                to="/calendar"
+                to={calendarEventPath(ev.id, ev.occurrenceDate)}
                 aria-label={`일정 열기: ${ev.title}`}
                 aria-describedby={timeId}
                 className="flex min-h-7 items-center gap-2.5 rounded-md px-1.5 py-1 text-sm hover:bg-muted/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/50"

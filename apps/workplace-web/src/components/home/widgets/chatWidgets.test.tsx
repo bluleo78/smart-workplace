@@ -55,6 +55,33 @@ test('calendar 위젯 — date-only params 를 ISO 범위로 바꿔 조회하고
   expect(sp.get('from')).not.toBe(sp.get('to'))
 })
 
+test('calendar 위젯 — 일정 열기 링크가 그 일정 상세(/calendar?eventId=)로 간다 (WP-2682)', async () => {
+  renderChatWidget('calendar', { from: '2026-06-22', to: '2026-06-22' }, [
+    http.get('/api/v1/calendar/events', () =>
+      HttpResponse.json([
+        calendarEvent({ id: 1, title: '팀 미팅', startsAt: '2026-06-22T02:00:00Z', endsAt: '2026-06-22T03:00:00Z' }),
+        calendarEvent({ id: 2, title: '점심 약속', startsAt: '2026-06-22T04:00:00Z', endsAt: '2026-06-22T05:00:00Z' }),
+      ]),
+    ),
+  ])
+  expect(await screen.findByRole('link', { name: '일정 열기: 팀 미팅' }, { timeout: PAGE_LOAD_TIMEOUT })).toHaveAttribute('href', '/calendar?eventId=1')
+  expect(screen.getByRole('link', { name: '일정 열기: 점심 약속' })).toHaveAttribute('href', '/calendar?eventId=2')
+})
+
+test('calendar 위젯 — 반복 회차 행은 그 회차를 연다 (WP-2682)', async () => {
+  renderChatWidget('calendar', { from: '2026-06-22', to: '2026-06-22' }, [
+    http.get('/api/v1/calendar/events', () =>
+      HttpResponse.json([
+        calendarEvent({ id: 7, title: '주간 점검', masterEventId: 7, occurrenceDate: '2026-06-22T02:00:00Z', startsAt: '2026-06-22T02:00:00Z', endsAt: '2026-06-22T03:00:00Z' }),
+      ]),
+    ),
+  ])
+  expect(await screen.findByRole('link', { name: '일정 열기: 주간 점검' }, { timeout: PAGE_LOAD_TIMEOUT })).toHaveAttribute(
+    'href',
+    '/calendar?eventId=7&occurrence=2026-06-22T02%3A00%3A00Z',
+  )
+})
+
 test('calendar 위젯 — 조회 범위 밖 어제 종일 일정은 보이지 않는다 (WP-2200)', async () => {
   renderChatWidget('calendar', { from: '2026-11-30' }, [
     http.get('/api/v1/calendar/events', () =>
