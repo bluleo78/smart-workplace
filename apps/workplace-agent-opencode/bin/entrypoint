@@ -40,6 +40,8 @@ else
 fi
 # 3. OpenCode 환경(대화 기록 자리 — 칸이 물려받는다)·전역 지시(superpowers 안내)·설정(연결 정보 → opencode.json)
 opencode_env || die "$AI_DIR/opencode 를 만들지 못했습니다"
+# 설정 폴더 의존성 시드 복사(WP-2650) — opencode run 이 실행 중 설치하다 OOM 나지 않게. 실패해도 부팅은 계속한다.
+seed_opencode_deps
 write_opencode_agents_md || log "경고: opencode 의 AGENTS.md(superpowers 세션 시작 안내)를 쓰지 못했습니다"
 # 연결 정보가 없거나 모델을 못 정하면 이유를 로그로 남기고 칸을 띄우지 않는다(can_launch) — 끝내지 않는다.
 write_opencode_config || true

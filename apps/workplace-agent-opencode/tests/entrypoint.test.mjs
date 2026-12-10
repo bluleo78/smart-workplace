@@ -179,6 +179,63 @@ test('usePlugin_failsWhenOpencodeDriverMissing', (t) => {
   assert.notEqual(r.status, 0);
 });
 
+// ---------------------------------------------------------------- 의존성 시드(seed_opencode_deps, WP-2650)
+
+/** 가짜 시드 — package.json·package-lock.json·node_modules/@opencode-ai/plugin(version). */
+function makeSeed(dir, version) {
+  mkdirSync(join(dir, 'node_modules', '@opencode-ai', 'plugin'), { recursive: true });
+  writeFileSync(join(dir, 'package.json'), JSON.stringify({ dependencies: { '@opencode-ai/plugin': version } }));
+  writeFileSync(join(dir, 'package-lock.json'), '{}');
+  writeFileSync(join(dir, 'node_modules', '@opencode-ai', 'plugin', 'package.json'), JSON.stringify({ version }));
+}
+
+test('seedOpencodeDeps_copiesSeedIntoConfigDirOnce', (t) => {
+  // 이미지에 미리 넣은 시드를 설정 폴더로 복사한다 — opencode run 이 실행 중 설치하지 않게. 같은 버전이면 다시 복사하지 않는다.
+  const f = fixture(t);
+  const seed = f.d('seed');
+  makeSeed(seed, '1.2.3');
+  const env = { ...f.env, OPENCODE_CONFIG_SEED: seed };
+  const cfgDir = dirname(f.configFile);
+  mkdirSync(cfgDir, { recursive: true });
+  writeFileSync(f.configFile, '{"keep":true}');
+  const r = callLib(env, `${BOOT} && seed_opencode_deps`);
+  assert.equal(r.status, 0, r.stderr);
+  for (const p of ['package.json', 'package-lock.json', 'node_modules']) assert.equal(existsSync(join(cfgDir, p)), true, p);
+  assert.equal(readFileSync(f.configFile, 'utf8'), '{"keep":true}');
+  writeFileSync(join(cfgDir, 'node_modules', 'marker'), 'x');
+  const r2 = callLib(env, `${BOOT} && seed_opencode_deps`);
+  assert.equal(r2.status, 0, r2.stderr);
+  assert.equal(existsSync(join(cfgDir, 'node_modules', 'marker')), true);
+});
+
+test('seedOpencodeDeps_replacesOlderVersion', (t) => {
+  const f = fixture(t);
+  const seed = f.d('seed');
+  makeSeed(seed, '1.2.3');
+  makeSeed(dirname(f.configFile), '1.0.0');
+  const r = callLib({ ...f.env, OPENCODE_CONFIG_SEED: seed }, `${BOOT} && seed_opencode_deps`);
+  assert.equal(r.status, 0, r.stderr);
+  const v = JSON.parse(readFileSync(join(dirname(f.configFile), 'node_modules', '@opencode-ai', 'plugin', 'package.json'), 'utf8')).version;
+  assert.equal(v, '1.2.3');
+});
+
+test('seedOpencodeDeps_withoutSeedWarnsAndReturnsZero', (t) => {
+  const f = fixture(t);
+  const r = callLib({ ...f.env, OPENCODE_CONFIG_SEED: f.d('nope') }, `${BOOT} && seed_opencode_deps`);
+  assert.equal(r.status, 0, r.stderr);
+  assert.match(r.stdout + r.stderr, /경고/);
+});
+
+test('dockerfileBakesOpencodeConfigSeedWithSameVersion', () => {
+  const dockerfile = readFileSync(join(appDir, 'Dockerfile'), 'utf8');
+  assert.match(dockerfile, /\/opt\/genia\/opencode-config-seed/);
+  assert.match(dockerfile, /@opencode-ai\/plugin@\$\{OPENCODE_VERSION\}/);
+  assert.match(dockerfile, /--save-exact/);
+  const ep = readFileSync(entrypoint, 'utf8');
+  const i = ep.indexOf('\nopencode_env'), j = ep.indexOf('\nseed_opencode_deps'), k = ep.indexOf('\nwrite_opencode_config');
+  assert.ok(i > 0 && j > i && k > j, 'opencode_env → seed_opencode_deps → write_opencode_config 순서');
+});
+
 // ---------------------------------------------------------------- 환경(opencode_env)
 
 test('opencodeEnv_keepsConversationsOnPersistentDiskAndTurnsOffUpdatesAndModelFetch', (t) => {
