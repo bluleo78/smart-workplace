@@ -8,6 +8,7 @@
 한쪽만 고치면 드리프트(#735). 목록 변경 시 양쪽을 함께 수정한다.
 """
 import io
+import re
 from html.parser import HTMLParser
 from xml.etree import ElementTree
 from zipfile import ZipFile
@@ -63,6 +64,20 @@ def _strip_html(data: bytes) -> str:
     return stripper.get_text().strip()
 
 
+_PPTX_WS_RUN = re.compile(r"\s*[\r\n\v\f\x1c-\x1e\x85\u2028\u2029]+\s*")
+
+
+def _legacy_pptx_shape_text(shapes) -> list[str]:
+    """옛 방식: 최상위 도형의 text_frame 글자만. 새 순회(표·그룹)가 실패했을 때의 후퇴 경로."""
+    parts: list[str] = []
+    for shape in shapes:
+        if shape.has_text_frame:
+            text = shape.text_frame.text
+            if text:
+                parts.append(text)
+    return parts
+
+
 def _iter_pptx_shape_text(shapes) -> list[str]:
     """PPTX 도형 목록의 글자를 재귀로 모은다(WP-2655).
 
@@ -82,7 +97,8 @@ def _iter_pptx_shape_text(shapes) -> list[str]:
             continue
         if getattr(shape, "has_table", False) and shape.has_table:
             for row in shape.table.rows:
-                cells = [c.text_frame.text.strip() for c in row.cells]
+                # 셀 안 개행(문단·줄바꿈 \n \v \r)은 공백으로 접는다 — 행 구분(\n)으로 오인되지 않게.
+                cells = [_PPTX_WS_RUN.sub(" ", c.text_frame.text).strip() for c in row.cells]
                 # 첫 셀이 비어도 앞 탭을 지키도록 오른쪽만 정리한다.
                 line = "\t".join(cells).rstrip()
                 if line.strip():
@@ -98,10 +114,12 @@ def _iter_pptx_shape_text(shapes) -> list[str]:
 _DOCX_MAX_DEPTH = 20  # 중첩 표·sdt 재귀 깊이 상한(RecursionError 방지)
 
 
-def _docx_walk(container, out: list[str], depth: int = 0) -> None:
+def _docx_walk(container, out: list[str], depth: int = 0, table_sink: list[str] | None = None) -> None:
     """DOCX 컨테이너(본문·머리글·바닥글) 자식의 w:p / w:tbl / w:sdt 를 문서 순서대로 out 에 모은다(WP-2655).
 
     w:sdt(콘텐츠 컨트롤)는 w:sdtContent 안쪽을 재귀로 읽는다. 깊이는 상한으로 막는다.
+    table_sink 가 주어지면(표 셀 안) 중첩 표의 줄은 거기로 따로 모은다 — 문단 글자의 탭·줄바꿈과
+    섞이지 않게 구조로 구분하기 위함이다. 그때 문단 글자 안 탭·줄바꿈은 공백으로 접는다.
     """
     from docx.oxml.ns import qn
     from docx.text.paragraph import Paragraph
@@ -111,14 +129,16 @@ def _docx_walk(container, out: list[str], depth: int = 0) -> None:
     for child in container.iterchildren():
         if child.tag == qn("w:p"):
             text = Paragraph(child, None).text
+            if table_sink is not None:
+                text = " ".join(text.split())
             if text.strip():
                 out.append(text)
         elif child.tag == qn("w:tbl"):
-            out.extend(_docx_table_lines(child, depth + 1))
+            (out if table_sink is None else table_sink).extend(_docx_table_lines(child, depth + 1))
         elif child.tag == qn("w:sdt"):
             content = child.find(qn("w:sdtContent"))
             if content is not None:
-                _docx_walk(content, out, depth + 1)
+                _docx_walk(content, out, depth + 1, table_sink)
 
 
 def _docx_table_lines(tbl, depth: int = 0) -> list[str]:
@@ -144,11 +164,9 @@ def _docx_table_lines(tbl, depth: int = 0) -> list[str]:
                 texts.append("")
                 continue
             cell_parts: list[str] = []
-            _docx_walk(tc, cell_parts, depth + 1)
-            # 셀 안 문단은 공백으로, 중첩 표 줄은 별도 줄로 분리한다.
-            para = [p.strip() for p in cell_parts if "\t" not in p and "\n" not in p]
-            texts.append(" ".join(x for x in para if x))
-            nested.extend(p for p in cell_parts if "\t" in p or "\n" in p)
+            # 셀 안 문단은 공백으로, 중첩 표 줄은 구조(table_sink)로 분리한다(글자의 탭·개행으로 판정하지 않음).
+            _docx_walk(tc, cell_parts, depth + 1, table_sink=nested)
+            texts.append(" ".join(p.strip() for p in cell_parts if p.strip()))
         line = "\t".join(texts).rstrip()
         if line.strip():
             lines.append(line)
@@ -173,9 +191,17 @@ def _extract_docx(data: bytes) -> str:
     try:
         seen_hf: set[tuple[str, str]] = set()
         for section in doc.sections:
+            # 첫 쪽(titlePg)·짝수 쪽(settings.evenAndOddHeaders) 머리글/바닥글은 그 설정이 켜진 때만 읽는다.
+            # 꺼져 있으면 화면·인쇄에 나오지 않는 잔여 글자라 검색에 잡히면 안 된다.
+            use_first = section.different_first_page_header_footer
+            use_even = doc.settings.odd_and_even_pages_header_footer
             for kind, hfs in (
-                ("header", (section.header, section.first_page_header, section.even_page_header)),
-                ("footer", (section.footer, section.first_page_footer, section.even_page_footer)),
+                ("header", [section.header]
+                 + ([section.first_page_header] if use_first else [])
+                 + ([section.even_page_header] if use_even else [])),
+                ("footer", [section.footer]
+                 + ([section.first_page_footer] if use_first else [])
+                 + ([section.even_page_footer] if use_even else [])),
             ):
                 for hf in hfs:
                     if hf.is_linked_to_previous:
@@ -199,7 +225,10 @@ def _extract_pptx(data: bytes) -> str:
     prs = Presentation(io.BytesIO(data))
     parts: list[str] = []
     for slide in prs.slides:
-        parts.extend(_iter_pptx_shape_text(slide.shapes))
+        try:
+            parts.extend(_iter_pptx_shape_text(slide.shapes))
+        except Exception:  # noqa: BLE001 — 새 순회 실패 시 옛 결과(has_text_frame 도형)로 물러선다
+            parts.extend(_legacy_pptx_shape_text(slide.shapes))
         # 노트가 없는 슬라이드도 있으므로 존재할 때만 수집.
         if slide.has_notes_slide:
             notes = slide.notes_slide.notes_text_frame.text
