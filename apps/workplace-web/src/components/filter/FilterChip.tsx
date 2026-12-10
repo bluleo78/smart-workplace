@@ -3,7 +3,7 @@
 import { X } from 'lucide-react';
 
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/overlay/popover';
-import { cn } from '@/lib/utils';
+import { cn, objectParticle } from '@/lib/utils';
 
 import { summarizeFacet } from './facetSummary';
 import { FILTER_FOCUS_RING_INSET } from './focusRing';
@@ -31,7 +31,7 @@ export function FilterChip({
     <div
       className="inline-flex items-center gap-1 rounded-full border bg-accent/40 py-0.5 pl-0.5 pr-1 text-xs"
       data-testid={`filter-chip-${facet.key}`}
-      title={isAndCombine ? `선택한 ${facet.label}을(를) 모두 가진 항목만 표시` : undefined}
+      title={isAndCombine ? `선택한 ${facet.label}${objectParticle(facet.label)} 모두 가진 항목만 표시` : undefined}
     >
       <Popover>
         <PopoverTrigger asChild>

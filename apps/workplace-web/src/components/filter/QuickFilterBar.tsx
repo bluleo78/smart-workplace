@@ -8,7 +8,7 @@ import { type ReactNode, useState } from 'react';
 
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/overlay/popover';
 import { Checkbox } from '@/components/ui/checkbox';
-import { cn } from '@/lib/utils';
+import { cn, objectParticle } from '@/lib/utils';
 import { ASSIGNEE_NONE } from '@/pages/projects/hooks/assigneeFacet';
 
 import { facetSearchable, summarizeFacet } from './facetSummary';
@@ -119,7 +119,7 @@ function QuickChip({
         )}
         data-testid={`quick-filter-${facet.key}`}
         data-active={active || undefined}
-        title={s?.isAndCombine ? `선택한 ${facet.label}을(를) 모두 가진 항목만 표시` : undefined}
+        title={s?.isAndCombine ? `선택한 ${facet.label}${objectParticle(facet.label)} 모두 가진 항목만 표시` : undefined}
       >
         <PopoverTrigger asChild>
           <button

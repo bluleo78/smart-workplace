@@ -203,7 +203,7 @@ test.describe('이슈 목록 사이클 구간 드래그 (#881)', { tag: '@input'
 
       await expect.poll(moves).toEqual([{ fromCycleId: 1, toCycleId: 3 }]);
       await expect(row(page, 'cycle-1', 12)).toHaveCount(0);
-      await expect(page.getByText('WP-12 을(를) 스프린트 13(으)로 옮겼습니다')).toBeVisible();
+      await expect(page.getByText('WP-12를 스프린트 13으로 옮겼습니다')).toBeVisible();
       await expand(page, 'cycle-3');
       await expect(row(page, 'cycle-3', 12)).toBeVisible();
 
@@ -258,7 +258,7 @@ test.describe('이슈 목록 사이클 구간 드래그 (#881)', { tag: '@input'
     await dragRowTo(page, row(page, 'cycle-1', 11), 'backlog');
     await expect.poll(moves).toEqual([{ fromCycleId: 1, toCycleId: null }]);
     await expect(
-      page.getByText('WP-11 을(를) 스프린트 12에서 뺐습니다 (다른 진행 중·예정 사이클에 남아 있어 백로그에는 표시되지 않습니다)'),
+      page.getByText('WP-11을 스프린트 12에서 뺐습니다 (다른 진행 중·예정 사이클에 남아 있어 백로그에는 표시되지 않습니다)'),
     ).toBeVisible();
     await expect(row(page, 'cycle-1', 11)).toHaveCount(0);
     await expect(row(page, 'cycle-2', 11)).toBeVisible();
