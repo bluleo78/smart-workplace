@@ -307,7 +307,9 @@ Step 4로 돌아가 구현을 재검토한다.
 ### 세션 종료 (이 단계 끝나면 브라우저 사용 종료점)
 
 ```bash
-playwright-cli -s=$SESSION close
+# Bash 호출마다 새 셸이라 $SESSION 이 비어 있다 — 실제 이름을 직접 쓴다
+# (파일럿이 넘긴 이름이면 -s=ps<N>, 직접 호출이면 위에서 정한 solver-<워크트리 이름>)
+playwright-cli -s=<내 이름> close
 ```
 
 세션 leak 방지를 위해 검증 종료 직후 close. 백엔드 API 이슈처럼 브라우저를 안 쓴 경우엔 skip.
