@@ -262,48 +262,129 @@ export async function resolveAssigneeIds(
 /** 새 라벨 기본 색 — 웹 라벨 관리·create_project_meta·서버 이름 라벨 생성의 기본값과 같다. */
 export const DEFAULT_LABEL_COLOR = 'GRAY';
 
-/** 서버 라벨 이름 상한(label.name VARCHAR(40)) — 쓰기 전에 걸러 update_issue 가 일부만 저장되지 않게 한다. */
+/** 서버 라벨 이름 상한(label.name VARCHAR(40)) — 서버 normalizeNames 의 name.length() 와 같은 UTF-16 단위(JS length)로 센다(WP-2662). 쓰기 전에 걸러 update_issue 가 일부만 저장되지 않게 한다. */
 const LABEL_NAME_MAX = 40;
 
 /**
- * 라벨·구성요소 이름 비교용 정규화(WP-2657) — 서버는 이름을 NFC 로 저장하므로 분해형(NFD) 한글 입력도 같은 이름으로 맞추고 앞뒤 공백을 뺀다.
- * macOS 입력·복사 경로에서 NFD 가 섞여 들어와 같은 라벨을 못 찾고 새로 만들거나 못 떼는 일을 막는다.
+ * 라벨·구성요소 이름 비교용 정규화 — 서버 SingleLineTitles.normalize 의 TS 포트(WP-2657 NFC, WP-2662 나머지 규칙).
+ * 서버가 저장·비교하는 이름과 같은 키를 만들어, NFD 한글·보이지 않는 문자·줄바꿈이 섞인 입력이 서버와 다른 라벨로 판정돼
+ * 떼기가 무시되거나 「새로 만들 라벨」로 잘못 보고되지 않게 한다.
  */
-const normName = (x: string) => x.normalize('NFC').trim();
+const normName = (x: string): string => {
+  // 1) NFC, 2) 양방향 제어 문자 제거, 3) 제어 문자(줄바꿈·탭 등)·줄/문단 구분자 연속을 공백 하나로.
+  const oneLine = x
+    .normalize('NFC')
+    .replace(/[\u202A-\u202E\u2066-\u2069]/gu, '')
+    .replace(/[\p{Cc}\u2028\u2029]+/gu, ' ');
+  // 4) 앞뒤의 보이지 않는 문자는 양 끝에서만 코드 포인트 단위로 훑어 뗀다(정규식 `^X+|X+$` 의 제곱 시간 방지 — 서버 InvisibleChars 와 같은 이유).
+  //    서버 stripEdges 의 U+0085 꼬리 특례(옛 정규식 `$` 호환)는 옮기지 않는다: U+0085 는 제어 문자라 3) 에서 이미 공백이 되어 뗀다.
+  let start = 0;
+  let end = oneLine.length;
+  while (start < end) {
+    const cp = oneLine.codePointAt(start)!;
+    if (!isInvisibleCp(cp)) break;
+    start += cp > 0xffff ? 2 : 1;
+  }
+  while (end > start) {
+    const cp = oneLine.codePointAt(end - 1 - (isLowSurrogateAt(oneLine, end - 1) ? 1 : 0))!;
+    if (!isInvisibleCp(cp)) break;
+    end -= cp > 0xffff ? 2 : 1;
+  }
+  const trimmed = oneLine.slice(start, end);
+  // 5) 그려지는 글자가 하나도 없으면(결합 문자만 남은 경우 포함) 빈 이름 — 서버 PersonNames.VISIBLE 과 같은 범위.
+  return VISIBLE_CHAR.test(trimmed) ? trimmed : '';
+};
 
-/** 대소문자를 무시하는 이름 비교 키(WP-2657) — normName 뒤 소문자(서버 유일 제약 lower(name) 과 같은 기준). update_issue 의 add·remove 겹침 검사도 같은 키를 쓴다. */
+/** 보이지 않는 문자 공통 범위 — \p{Z}, \p{Cf}, 한글 채움 문자, 점자 빈칸. INVISIBLE_CP·VISIBLE_CHAR 가 함께 써서 둘이 어긋나지 않게 한다. */
+const INVISIBLE_CLASS = String.raw`\p{Z}\p{Cf}\u115F\u1160\u3164\uFFA0\u2800`;
+/** 서버 InvisibleChars.isInvisible 과 같은 범위 — ASCII 공백류 + 공통 범위(WP-2662). */
+const INVISIBLE_CP = new RegExp(String.raw`^[\t\n\v\f\r ${INVISIBLE_CLASS}]$`, 'u');
+const isInvisibleCp = (cp: number): boolean => INVISIBLE_CP.test(String.fromCodePoint(cp));
+/** i 위치가 서로게이트 쌍의 뒤쪽 절반이고 앞이 앞쪽 절반인지 — 뒤에서 코드 포인트 단위로 훑을 때 쓴다. */
+const isLowSurrogateAt = (s: string, i: number): boolean => {
+  const c = s.charCodeAt(i);
+  const p = i > 0 ? s.charCodeAt(i - 1) : 0;
+  return c >= 0xdc00 && c <= 0xdfff && p >= 0xd800 && p <= 0xdbff;
+};
+/** 서버 PersonNames.VISIBLE — 보이지 않는 문자·제어 문자·홀로 그려지지 않는 결합 문자(\p{Mn}·\p{Me})가 아닌 글자 하나. */
+const VISIBLE_CHAR = new RegExp(String.raw`[^\s\p{Cc}\p{Mn}\p{Me}${INVISIBLE_CLASS}]`, 'u');
+
+/** 대소문자를 무시하는 이름 비교 키(WP-2657) — normName 뒤 소문자(서버 유일 제약 lower(name) 과 같은 기준). 새로 만들 라벨 이름이 같은지 비교할 때 쓴다. */
 export const nameKey = (x: string) => normName(x).toLowerCase();
 
-/** 이름들을 norm 으로 다듬은 뒤 대소문자만 다른 중복을 처음 나온 표기 하나로 합친다(순서 유지). */
-function dedupeIgnoreCase(names: string[], norm: (x: string) => string): string[] {
-  const byKey = new Map<string, string>();
-  for (const n of names.map(norm)) if (!byKey.has(n.toLowerCase())) byKey.set(n.toLowerCase(), n);
-  return [...byKey.values()];
+/** 오류 문구용 표기 — 보이지 않는 문자·제어 문자를 \uXXXX 로 드러내 겹친 행들이 어떻게 다른지 보이게 한다(일반 공백은 그대로). */
+const showName = (s: string): string =>
+  s.replace(new RegExp(String.raw`[\p{Cc}${INVISIBLE_CLASS}]`, 'gu'), (c) =>
+    c === ' ' ? c : `\\u${c.codePointAt(0)!.toString(16).toUpperCase().padStart(4, '0')}`,
+  );
+
+/**
+ * 프로젝트 행(라벨·구성요소)을 요청 이름으로 찾는 조회기(WP-2662). 순서:
+ * 1) 다듬기 전 원래 이름의 소문자가 저장 이름 소문자와 같은 행 — get_issue_detail 에서 옮긴 「bug\u200b」 가 「Bug」 가 아니라 그 행을 가리키게,
+ * 2) 다듬은 이름(normName)의 소문자가 저장 이름 소문자와 같은 행 — 서버 LabelService.resolveNames 의 lower(name) 조회와 같다,
+ * 3) 없을 때만 저장 이름도 다듬은 키로 찾는다 — 옛 경로로 다듬지 않고 저장된 행을 찾으려는 **MCP 만의 후퇴**다(서버 조회에는 없다).
+ *    다듬은 키가 둘 이상의 행에 겹치면 어느 것인지 알 수 없어, 겹친 행을 밝혀 거절한다(없는 이름으로 다뤄 엉뚱하게 만들거나 무시하지 않게).
+ */
+function nameLookup<T extends { name: string }>(rows: T[], kind: string): (raw: string, name: string) => T | undefined {
+  const exact = new Map<string, T>();
+  for (const r of rows) if (!exact.has(r.name.toLowerCase())) exact.set(r.name.toLowerCase(), r);
+  // 다듬은 키 묶음은 정확한 이름이 빗나갔을 때만 만든다 — 대부분의 조회는 정확히 맞아 모든 행을 normName 할 필요가 없다.
+  let loose: Map<string, T[]> | undefined;
+  return (raw, name) => {
+    const hit = exact.get(raw.toLowerCase()) ?? exact.get(name.toLowerCase());
+    if (hit) return hit;
+    if (!loose) {
+      loose = new Map();
+      for (const r of rows) {
+        const k = nameKey(r.name);
+        loose.set(k, [...(loose.get(k) ?? []), r]);
+      }
+    }
+    const group = loose.get(name.toLowerCase()) ?? [];
+    if (group.length > 1) {
+      throw new Error(
+        `${kind} '${showName(raw)}' 와 맞는 ${kind}이(가) 여럿입니다: ${group.map((r) => showName(r.name)).join(', ')} — 정확한 이름으로 다시 주세요.`,
+      );
+    }
+    return group[0];
+  };
 }
 
 /**
- * 이슈에 붙일 라벨 이름 → 요청 본문 조각(WP-394). 앞뒤 공백을 빼고 같은 이름은 하나로 친 뒤, 미리 읽은 프로젝트 라벨(existing)에 있는 이름은
- * labelIds 로, 없는 이름만 labelNames 로 나눈다 — 없는 라벨은 서버가 이슈 쓰기와 같은 트랜잭션에서 만든다(쓰기가 실패하면 라벨도 남지 않는다).
+ * 이슈에 붙일 라벨 이름 → 요청 본문 조각(WP-394). 미리 읽은 프로젝트 라벨(existing)에 있는 이름은 labelIds 로, 없는 이름만 labelNames 로 나눈다 —
+ * 없는 라벨은 서버가 이슈 쓰기와 같은 트랜잭션에서 만든다(쓰기가 실패하면 라벨도 남지 않는다).
  * 있는 라벨을 id 로 보내는 이유: labelNames 를 모르는 구버전 API(롤링 배포)가 그 필드를 무시해도 기존 라벨이 지워지지 않게.
  * created(= 새로 만들 이름)는 오타로 생긴 라벨을 호출자가 알아챌 수 있게 결과에 싣는다. 이름은 대소문자를 무시해 맞춘다 — 「bug」 는 있는 「Bug」 를
- * 쓴다(서버 유일 제약 lower(name) 과 같은 기준, WP-911). 대소문자만 다른 이름을 함께 주면 하나로 친다.
+ * 쓴다(서버 유일 제약 lower(name) 과 같은 기준, WP-911). 같은 라벨로 풀리는 이름·대소문자만 다른 새 이름은 하나로 친다(처음 표기).
+ * lenient(뗄 이름, WP-2662): 다듬어 빈 이름은 거절하지 않고 created(= 호출자가 ignored 로 보고)로 돌린다 — 뗄 이름 하나 때문에 같은 호출의
+ * 다른 변경까지 버리지 않게. 길이 검사도 하지 않는다(없는 이름은 어차피 무시된다).
  */
 export function splitLabelNames(
   labelNames: string[],
   existing: { id: number; name: string }[],
+  { lenient = false }: { lenient?: boolean } = {},
 ): { ids: number[]; created: string[] } {
-  // 대소문자만 다른 이름은 처음 나온 표기 하나로 친다(서버도 같은 라벨 하나로 붙인다).
-  const names = dedupeIgnoreCase(labelNames, normName);
-  if (names.some((n) => n.length === 0)) throw new Error('라벨 이름이 비어 있습니다.');
-  const tooLong = names.find((n) => n.length > LABEL_NAME_MAX);
-  if (tooLong) throw new Error(`라벨 이름은 ${LABEL_NAME_MAX}자 이하여야 합니다: '${tooLong}'`);
-  const idOf = new Map(existing.map((l) => [nameKey(l.name), l.id]));
+  const find = nameLookup(existing, '라벨');
   const ids: number[] = [];
   const created: string[] = [];
-  for (const name of names) {
-    const id = idOf.get(name.toLowerCase());
-    if (id !== undefined) ids.push(id);
-    else created.push(name);
+  const seenCreated = new Set<string>();
+  for (const raw of labelNames) {
+    const name = normName(raw);
+    if (name.length === 0) {
+      if (!lenient) throw new Error('라벨 이름이 비어 있습니다.');
+      created.push(raw);
+      continue;
+    }
+    const row = find(raw, name);
+    if (row) {
+      if (!ids.includes(row.id)) ids.push(row.id);
+      continue;
+    }
+    if (!lenient && name.length > LABEL_NAME_MAX) throw new Error(`라벨 이름은 ${LABEL_NAME_MAX}자 이하여야 합니다: '${name}'`);
+    if (!seenCreated.has(name.toLowerCase())) {
+      seenCreated.add(name.toLowerCase());
+      created.push(name);
+    }
   }
   return { ids, created };
 }
@@ -315,22 +396,28 @@ export function createdLabelsField(part: { created: string[] } | undefined): { c
 
 /**
  * 구성요소 이름 → id 분류(WP-933). 라벨(splitLabelNames)과 달리 없는 이름을 만들지 않는다 — 구성요소는 OWNER 가 관리하는 목록이라 오타가 새 항목이 되면 안 된다.
- * 앞뒤 공백을 빼고 NFC 로 맞춘 뒤 대소문자를 무시해 비교하며(저장 이름이 NFC 라 분해형 한글도 찾는다 · 서버 유일 제약 lower(name) 과 같은 기준), 대소문자만 다른 이름은 처음 표기 하나로 친다.
+ * 서버와 같은 규칙(normName — NFC·보이지 않는 문자·줄바꿈 정리)으로 다듬은 뒤 대소문자를 무시해 비교하며(서버 유일 제약 lower(name) 과 같은 기준), 대소문자만 다른 이름은 처음 표기 하나로 친다.
  * 없는 이름은 unknown, 보관된 구성요소는 archived 로 나눠 ids 에 넣지 않는다 — 호출자가 어느 쪽이든 쓰기 전에 거절할 수 있게.
  */
 export function resolveComponentNames(
   names: string[],
   existing: ProjectComponentRow[],
+  kind = '구성요소',
 ): { ids: number[]; unknown: string[]; archived: string[] } {
-  // 서버는 이름을 NFC 로 저장한다 — 분해형(NFD) 입력이 같은 구성요소로 풀리게 양쪽을 같은 규칙(normName)으로 맞춘다.
-  const deduped = dedupeIgnoreCase(names, normName);
-  const rowOf = new Map(existing.map((c) => [nameKey(c.name), c]));
+  // 서버와 같은 규칙(normName)으로 다듬고, 라벨과 같은 조회기로 원래 이름 → 다듬은 이름 → 다듬은 키 순으로 찾는다(WP-2662).
+  const find = nameLookup(existing, kind);
   const ids: number[] = [];
   const unknown: string[] = [];
   const archived: string[] = [];
-  for (const name of deduped) {
-    if (name.length === 0) throw new Error('구성요소 이름이 비어 있습니다.');
-    const row = rowOf.get(name.toLowerCase());
+  const seen = new Set<string>();
+  for (const raw of names) {
+    const name = normName(raw);
+    if (name.length === 0) throw new Error(`${kind} 이름이 비어 있습니다.`);
+    const row = find(raw, name);
+    // 같은 행·대소문자만 다른 없는 이름은 처음 표기 하나로 친다.
+    const key = row ? `#${row.id}` : name.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
     if (!row) unknown.push(name);
     else if (row.archived) archived.push(name);
     else ids.push(row.id);
@@ -365,11 +452,8 @@ export function resolveVersionNames(
 ): { ids: number[]; unknown: string[]; archived: string[] } {
   const allow = options.allowArchivedIds ?? new Set<number>();
   const rows = existing.map((v) => ({ id: v.id, name: v.name, archived: v.status === 'ARCHIVED' && !allow.has(v.id) }));
-  try {
-    return resolveComponentNames(names, rows);
-  } catch (e) {
-    throw new Error((e as Error).message.replace('구성요소', '버전'));
-  }
+  // 오류 문구의 종류 이름도 「버전」으로 — 모호 오류처럼 종류가 두 번 들어가는 문구도 맞게 나온다(WP-2662).
+  return resolveComponentNames(names, rows, '버전');
 }
 
 /** 버전 이름 → id 목록. 없는 이름이면 쓸 수 있는(보관 안 된) 목록을 담아 throw, 새로 붙일 보관 버전도 throw — 쓰기 전에 실패시키려는 것(WP-888). */

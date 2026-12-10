@@ -398,11 +398,12 @@ export function buildSharedIssueTools(client: IssueToolClient): SharedTool[] {
           throw new Error('assignees(집합 교체)는 addAssignees·removeAssignees(증분)와 함께 줄 수 없습니다 — 하나만 쓰세요.');
         }
         // 같은 이름을 add 와 remove 에 함께 주면 지금 상태에 따라 400 이 되기도 조용히 add 만 되기도 한다 — 이름을 풀기 전에 거절한다.
-        for (const [kind, add, remove] of [['라벨', addLabels, removeLabels], ['담당자', addAssignees, removeAssignees]] as const) {
-          const removed = new Set((remove ?? []).map(nameKey));
-          const both = (add ?? []).filter((n) => removed.has(nameKey(n)));
-          if (both.length) throw new Error(`같은 ${kind}을(를) 추가와 삭제에 함께 줄 수 없습니다: ${both.join(', ')}`);
-        }
+        // 담당자는 username 이라 앞뒤 공백·대소문자만 무시해 비교한다. 라벨은 이름이 아니라 풀린 라벨로 비교해야 해(「Bug」 추가 + 옛 「bug\u200b」 삭제는
+        // 서로 다른 라벨이다) 아래 라벨 해석 뒤에 본다(WP-2662).
+        const assigneeKey = (n: string) => n.trim().toLowerCase();
+        const removedAssignees = new Set((removeAssignees ?? []).map(assigneeKey));
+        const bothAssignees = (addAssignees ?? []).filter((n) => removedAssignees.has(assigneeKey(n)));
+        if (bothAssignees.length) throw new Error(`같은 담당자을(를) 추가와 삭제에 함께 줄 수 없습니다: ${bothAssignees.join(', ')}`);
 
         // 1) 리졸브를 쓰기 이전에 모두 수행 — 하나라도 실패하면 아무것도 쓰지 않고 throw.
         //    서로 독립 조회라 병렬로 보낸다. 부모 키 → 번호 변환(같은 프로젝트 검사)도 여기서 한다.
@@ -478,13 +479,23 @@ export function buildSharedIssueTools(client: IssueToolClient): SharedTool[] {
         const labelPart = labels ? splitLabelNames(labels, existingLabels ?? []) : undefined;
         // WP-2642: 증분 라벨 — 붙일 이름은 교체와 같게 있으면 id·없으면 이름(서버가 만듦), 뗄 이름은 있는 것만 id 로 바꾸고 없는 이름은 무시한다.
         const addLabelPart = addLabels?.length ? splitLabelNames(addLabels, existingLabels ?? []) : undefined;
-        // 뗄 이름은 붙일 때와 달리 검증(빈 이름·길이)으로 throw 하지 않고 지금 라벨과 직접 맞춘다 — 없는 이름은 무시(ignored).
-        const labelIdOf = new Map((existingLabels ?? []).map((l) => [l.name.toLowerCase(), l.id]));
-        const removeLabelIds = removeLabels?.length ? [...new Set(removeLabels.map((n) => labelIdOf.get(n.trim().toLowerCase())).filter((id): id is number => id !== undefined))] : undefined;
-        // 무시한 이름은 trim 하고 대소문자 무시로 중복을 없애 한 번씩만 돌려준다(붙일 때 splitLabelNames 와 같은 기준).
-        const removeLabelIgnored = [...new Map((removeLabels ?? []).map((n) => n.trim()).filter((n) => n.length > 0 && !labelIdOf.has(n.toLowerCase())).reverse().map((n) => [n.toLowerCase(), n] as const)).values()].reverse();
+        // 뗄 이름은 너그럽게 — 다듬어 빈 이름도 거절하지 않고 ignored 로 보고한다(같은 호출의 다른 변경을 버리지 않게, WP-2662).
+        const removeLabelSplit = removeLabels?.length ? splitLabelNames(removeLabels, existingLabels ?? [], { lenient: true }) : undefined;
+        // 같은 라벨을 add·remove 에 함께 주면 지금 상태에 따라 결과가 갈린다 — 쓰기 전에 거절한다. 풀린 라벨 id(새로 만들 이름이면 다듬은 키)로 비교한다.
+        if (addLabels?.length && removeLabelSplit) {
+          const removedIds = new Set(removeLabelSplit.ids);
+          const removedKeys = new Set(removeLabelSplit.created.map(nameKey).filter((k) => k !== ''));
+          const both = addLabels.filter((n) => {
+            const one = splitLabelNames([n], existingLabels ?? []);
+            return one.ids.some((id) => removedIds.has(id)) || one.created.some((x) => removedKeys.has(nameKey(x)));
+          });
+          if (both.length) throw new Error(`같은 라벨을(를) 추가와 삭제에 함께 줄 수 없습니다: ${both.join(', ')}`);
+        }
+        const removeLabelIds = removeLabelSplit?.ids;
         // 프로젝트에 없어 무시한 뗄 라벨 이름 — 오타가 조용히 성공이 되지 않게 결과로 돌려준다.
-        const ignoredNames = [...(removeAssigneeResolved?.ignored ?? []), ...removeLabelIgnored];
+        // 손 머지(WP-2642·WP-2662): 앞뒤 공백뿐인 빈 이름은 보고하지 않고 버리고(WP-2642), 보이지 않는 문자만 든 이름처럼 글자가 있었는데 다듬어 빈 이름은
+        // ignored 로 알린다(WP-2662) — 사람이 준 오타·이상한 이름만 결과에 남긴다.
+        const ignoredNames = [...(removeAssigneeResolved?.ignored ?? []), ...(removeLabelSplit?.created ?? []).filter((n) => n.trim().length > 0)];
         const patchLabels = addLabelPart !== undefined || removeLabelIds !== undefined;
 
         // 2) 필드별 팬아웃 — 각 단계 독립 저장, 성공/실패 구조화.
