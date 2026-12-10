@@ -1358,11 +1358,13 @@ function WikiEditorBody({ page, spaceId, share }: WikiEditorProps) {
           </div>
         </div>
       </WikiRevisionLayer>
-      {/* draft 토픽 입력 — 확인 시 prompt 로 draft 액션 실행. */}
+      {/* draft 토픽 입력 — 확인 시 prompt 로 draft 액션 실행. 주제는 이름이 아니라 긴 글이라 서버 WikiAiRequest.prompt 상한(4000자)과 같게 두고, 상한에 닿으면 안내한다(WP-2675). */}
       <RenameDialog
         open={draftOpen}
         title="AI 초안 작성"
         initialValue=""
+        maxLength={4000}
+        limitNotice
         onConfirm={(topic) => runAction('draft', topic)}
         onClose={() => setDraftOpen(false)}
       />

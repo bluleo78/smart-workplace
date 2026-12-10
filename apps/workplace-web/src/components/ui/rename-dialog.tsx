@@ -4,8 +4,9 @@
 import { useState } from 'react';
 
 import { Button } from '@/components/ui/button';
-import { FormError } from '@/components/ui/form-field';
+import { FieldError, FormError } from '@/components/ui/form-field';
 import { Input } from '@/components/ui/input';
+import { useFieldHint } from '@/hooks/useFieldHint';
 import { useSingleLineEnter } from '@/hooks/useSingleLineEnter';
 
 import {
@@ -40,6 +41,11 @@ interface RenameDialogProps {
   /** 입력 최대 길이 — 기본 40 */
   maxLength?: number;
   /**
+   * true 이면 입력이 maxLength 에 닿았을 때 「최대 N자까지 입력할 수 있습니다.」 안내를 보인다(WP-2675).
+   * 이름보다 긴 글(AI 초안 주제 등)을 받는 호출부가, 더 못 쳐지는 이유를 알리려고 켠다. 서버 오류가 있으면 그것이 우선.
+   */
+  limitNotice?: boolean;
+  /**
    * 열릴 때 처음 선택할 범위 [시작, 끝] — 미지정 시 선택 없이 커서를 끝에 둔다. 파일 이름에서 확장자 앞까지만 선택할 때 쓴다(WP-335).
    * 고치기 전이면 포커스를 받을 때마다 다시 건다.
    */
@@ -58,6 +64,7 @@ export function RenameDialog({
   extractError,
   confirmLabel = '확인',
   maxLength = 40,
+  limitNotice = false,
   initialSelection = caretAtEnd,
 }: RenameDialogProps) {
   const [value, setValue] = useState(initialValue);
@@ -80,6 +87,11 @@ export function RenameDialog({
       setSubmitting(false);
     }
   }
+
+  // 상한 도달 안내(limitNotice 일 때만) — 서버 오류(alert)가 있으면 내지 않는다. 오류가 아니라 알림이라 role=status 로 그리고,
+  // 떠 있는 동안만 입력칸이 이 안내를 가리킨다(useFieldHint).
+  const notice = !error && limitNotice && value.length >= maxLength ? `최대 ${maxLength}자까지 입력할 수 있습니다.` : null;
+  const hint = useFieldHint(notice != null);
 
   async function handleConfirm() {
     const trimmed = value.trim();
@@ -122,10 +134,16 @@ export function RenameDialog({
           onCompositionEnd={enterKey.onCompositionEnd}
           onKeyDown={(e) => enterKey.handleEnter(e, () => void handleConfirm())}
           maxLength={maxLength}
-          aria-invalid={!!error}
+          {...hint.inputProps}
+          aria-invalid={!!error || hint.inputProps['aria-invalid']}
           data-testid="rename-dialog-input"
         />
         <FormError data-testid="rename-dialog-error">{error}</FormError>
+        {limitNotice && (
+          <FieldError id={hint.id} data-testid="rename-dialog-notice">
+            {notice}
+          </FieldError>
+        )}
         <DialogFooter>
           <Button variant="outline" onClick={onClose}>
             취소
