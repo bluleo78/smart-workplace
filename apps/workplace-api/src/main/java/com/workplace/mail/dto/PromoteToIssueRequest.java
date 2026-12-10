@@ -3,6 +3,7 @@ package com.workplace.mail.dto;
 import com.workplace.issue.dto.IssuePriorities;
 import com.workplace.issue.dto.IssueTextLimits;
 import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Pattern;
 import jakarta.validation.constraints.Size;
 import java.util.List;
@@ -23,7 +24,8 @@ public record PromoteToIssueRequest(
     List<Long> assigneeIds,
     Long typeId,
     List<Long> labelIds,
-    List<String> labelNames,
+    /** 이름으로 붙일 라벨. null 원소는 필드 오류(labelNames[i]) 400 으로 거절한다(WP-2663) — 라벨 엔드포인트와 같은 규칙. */
+    List<@NotNull String> labelNames,
     /** 보고자(WP-954) — ME(나, 기본) 또는 SENDER(보낸 사람). null 은 ME. */
     @Pattern(regexp = "ME|SENDER", message = "보고자는 ME 또는 SENDER 여야 합니다") String reporter) {
 
