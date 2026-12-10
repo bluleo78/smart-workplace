@@ -322,6 +322,8 @@ describe('buildWikiTools', () => {
     expect(plain.bodyFormat).toBe(WIKI_HTML_DOCUMENT_GUIDE);
     // WP-1308: 사람이 편집 중(잠금)이라 거절된 409 는 다시 시도하지 말고 사용자에게 알리라고 안내한다.
     expect(WIKI_HTML_DOCUMENT_GUIDE).toContain('edit lock');
+    // 20만 자 넘는 한 줄 뒤는 줄 범위로도 못 읽는다 — 안내가 그 뒤를 약속하지 않는다(리뷰 후속).
+    expect(WIKI_HTML_DOCUMENT_GUIDE).toContain('single line longer than 200000 chars stays cut');
     const withSource = JSON.parse(resultText(await tool(c, 'get_wiki_page').handler({ pageId: 8, includeSource: true })));
     expect(withSource.html).toBe(page.html);
     expect(withSource).not.toHaveProperty('htmlTruncated');
@@ -713,6 +715,26 @@ describe('update_wiki_page edits (WP-2505 · WP-2630 에서 edit_wiki_page 를 �
       expect(out).toMatchObject({ pageId: 7, version: 8, changedLines: 1 });
       expect(out).not.toHaveProperty('html');
       expect(out).not.toHaveProperty('body');
+    });
+
+    it('update_wiki_page_htmlPage_edits_farApartInLargeDoc_changedLinesPerEdit', async () => {
+      // 줄이 많은 HTML 의 멀리 떨어진 두 곳 — 문서 전체 줄 diff 는 LCS 상한에 걸려 사이 줄까지 셌다(리뷰 후속).
+      const c = mockClient();
+      const lines = Array.from({ length: 3000 }, (_, i) => `<p>${i}</p>`);
+      const html = ['<h1>첫</h1>', ...lines, '<h1>끝</h1>'].join('\n');
+      vi.mocked(c.getWikiPage).mockResolvedValue(htmlPage(html));
+      vi.mocked(c.saveWikiHtml).mockResolvedValue(htmlPage('x', 8));
+      const out = JSON.parse(resultText(await run(c, { edits: [{ oldText: '<h1>첫</h1>', newText: '<h1>처음</h1>' }, { oldText: '<h1>끝</h1>', newText: '<h1>마지막</h1>' }] })));
+      expect(out).toMatchObject({ changedLines: 2 });
+    });
+
+    it('update_wiki_page_htmlPage_edits_titleWithUnchangedSource_changedLinesZero', async () => {
+      // 제목만 바뀌고 원본은 그대로(줄끝만 다른 edit)면 바뀐 줄은 0(리뷰 후속 자체 리뷰).
+      const c = mockClient();
+      vi.mocked(c.getWikiPage).mockResolvedValue(htmlPage('<p>a</p>\r\n<p>b</p>'));
+      vi.mocked(c.saveWikiHtml).mockResolvedValue(htmlPage('x', 8));
+      const out = JSON.parse(resultText(await run(c, { title: '새 제목', edits: [{ oldText: '<p>a</p>\r\n<p>b</p>', newText: '<p>a</p>\n<p>b</p>' }] })));
+      expect(out).toMatchObject({ changedLines: 0 });
     });
 
     it('update_wiki_page_htmlPage_edits_crlfPreserved', async () => {

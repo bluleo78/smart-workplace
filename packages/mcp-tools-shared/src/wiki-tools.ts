@@ -7,7 +7,7 @@ import { z } from 'zod';
 import { nullAsOmitted } from './tool-definitions.js';
 import { cursorPageView, dropEmpty, omitKeys, truncatedView } from './compact.js';
 import { htmlToText } from './html-text.js';
-import { applyWikiEdits, buildMergeDiff, buildOutline, countChangedLines, readLineRange, readSection } from './wiki-edit.js';
+import { applyWikiEdits, buildMergeDiff, buildOutline, countChangedLines, countEditLines, readLineRange, readSection } from './wiki-edit.js';
 import { toSeoulIso } from './issue-view.js';
 import type { SharedTool } from './mcp-tool.js';
 import type { WikiClaimedAttachment, WikiPageRow, WikiPageRowBase, WikiToolClient } from './tool-client.js';
@@ -270,7 +270,7 @@ export const WIKI_BODY_FORMAT_GUIDE =
  */
 export const WIKI_HTML_DOCUMENT_GUIDE =
   'kind HTML = an HTML document page shown as is in an isolated frame. body is text extracted from it (read-only view). ' +
-  'get_wiki_page includeSource adds the raw html (htmlTruncated: cut at 200000 chars, do not replace the whole source then; read further with includeSource + offset/limit line ranges). ' +
+  'get_wiki_page includeSource adds the raw html (htmlTruncated: cut at 200000 chars, do not replace the whole source then; read further with includeSource + offset/limit line ranges — a single line longer than 200000 chars stays cut, so change it only with edits taken from the part you saw). ' +
   'To change one spot call update_wiki_page edits ({oldText,newText} only, no section; matched against the full source); to rewrite it all use html = the whole new source and version (not body); 409 = changed since, re-read. ' +
   // WP-1308: 사람이 「편집」으로 잠근 동안은 원본을 바꿀 수 없다 — 다시 시도하지 말고 사용자에게 알리게 한다.
   "409 saying someone is editing (편집 중) = a person holds the edit lock: don't retry, tell the user to try after they save.";
@@ -549,13 +549,14 @@ export function buildWikiTools(client: WikiToolClient, { allowUploadLink = true 
         const lineRange = offset !== undefined || limit !== undefined;
         if (lineRange && raw.kind === 'HTML') {
           if (!includeSource) throw new Error('HTML 문서는 includeSource 와 함께 offset/limit 으로 원본 줄 범위를 읽습니다(includeSource:true 를 주세요).');
-          // 원본 줄 범위 응답: 자르기(MAX_HTML_SOURCE_CHARS) 전 원본 raw.html 에서 읽고, 뽑은 글자(body)·htmlTruncated·bodyFormat 은 싣지 않는다.
-          // 범위만 보려는 요청이라 토큰을 아끼고, 일부만 본 원본을 통째로 고치는 길로 이끌지 않는다.
+          // 원본 줄 범위 응답: 자르기(MAX_HTML_SOURCE_CHARS) 전 원본 raw.html 에서 읽고, 뽑은 글자(body)·bodyFormat 은 싣지 않는다(bodyFormat 은 omitKeys 로 빼는 게 아니라 원본 응답에 없어서 빠진다).
+          // 범위만 보려는 요청이라 토큰을 아끼고, 일부만 본 원본을 통째로 고치는 길로 이끌지 않는다. htmlTruncated 는 아래 capHtmlSource 가 범위 결과에 붙인다.
           // 원본이 없으면 빈 문서로 답하지 않는다 — 「0줄」을 믿고 원본 전체를 새로 쓰는 길로 가지 않게 edits 경로와 같은 오류로 알린다.
           if (typeof raw.html !== 'string') throw new Error('HTML 문서 원본을 읽지 못했습니다 — 잠시 뒤 다시 시도하세요.');
           const src = raw.html;
           const { totalLines, startLine, endLine, text: part } = readLineRange(src, offset ?? 1, limit ?? 200);
           // 한 줄로 압축된 큰 HTML 은 줄 범위도 통째일 수 있어 같은 글자 상한으로 자른다(htmlTruncated — 그 범위를 통째로 바꾸지 않게).
+          // 20만 자 넘는 한 줄의 뒷부분은 줄 범위로도 읽을 수 없다 — 안내(WIKI_HTML_DOCUMENT_GUIDE)가 그 뒤를 약속하지 않고 본 부분으로 edits 만 하게 한다(WP-2631 리뷰 후속).
           return JSON.stringify({
             ...omitKeys(raw, 'updatedBy', 'html', 'body'),
             ...capHtmlSource(part),
@@ -724,7 +725,9 @@ export function buildWikiTools(client: WikiToolClient, { allowUploadLink = true 
             const readHtmlVersion = page.version as number;
             const htmlBaseChanged = version !== undefined && version !== readHtmlVersion;
             // 못 찾으면 원본을 다시 읽게 안내한다 — get_wiki_page 기본 응답의 body 는 뽑은 글자라 oldText 를 맞출 수 없다.
-            const newHtml = applyWikiEdits(originalHtml, edits as Parameters<typeof applyWikiEdits>[1], {
+            // 위에서 section 을 거절했으니 찾아 바꾸기만 남는다 — 적용·줄 세기가 같은 좁힌 값을 쓴다.
+            const htmlEdits = edits as { oldText: string; newText: string }[];
+            const newHtml = applyWikiEdits(originalHtml, htmlEdits, {
               rereadHint: 'get_wiki_page 에 includeSource:true(큰 문서면 offset/limit 도)를 줘 HTML 원본을 다시 읽고 맞춰 보세요',
             });
             // 결과가 같고 제목도 없으면 저장하지 않는다 — 판을 올리지 않고 changedLines 0.
@@ -738,7 +741,7 @@ export function buildWikiTools(client: WikiToolClient, { allowUploadLink = true 
               html: newHtml,
             })) as Raw;
             return JSON.stringify(
-              savedView(savedHtmlEdit, { changedLines: countChangedLines(originalHtml, newHtml), returnBody, baseChanged: htmlBaseChanged }),
+              savedView(savedHtmlEdit, { changedLines: newHtml === originalHtml ? 0 : countEditLines(htmlEdits), returnBody, baseChanged: htmlBaseChanged }),
             );
           }
           if (typeof page.body !== 'string') throw new Error('노트 본문을 읽지 못했습니다 — 잠시 뒤 다시 시도하세요. 저장하지 않았습니다.');

@@ -314,6 +314,18 @@ export function countChangedLines(before: string, after: string): number {
   return diffLines(before.split('\n'), after.split('\n')).reduce((sum, h) => sum + Math.max(h.beforeEnd - h.beforeStart, h.afterEnd - h.afterStart), 0);
 }
 
+/**
+ * 찾아 바꾸기 edits 가 바꾼 줄 수 — edit 마다 oldText→newText 의 줄 diff(countChangedLines)를 더한다(WP-2631 리뷰 후속).
+ * 큰 HTML 문서에서 멀리 떨어진 두 곳을 고치면 문서 전체 줄 diff 가 LCS 상한에 걸려 사이 줄까지 바뀐 줄로 세므로,
+ * HTML 문서 edits 는 문서 전체 diff 대신 이것으로 센다. edit 하나의 글은 작아 LCS 비용이 낮고, 한 곳만 맞게 넣은 앞뒤 문맥 줄은 세지 않는다.
+ * 줄바꿈은 CRLF·LF 를 같게 본다(applyWikiEdits 가 원본 줄끝을 살리므로 줄끝만 다른 edit 는 바뀐 줄이 아니다).
+ * 뒤 edit 가 앞 edit 가 넣은 글을 다시 고치면 같은 줄을 두 번 셀 수 있다 — 참고용 수라 받아들인다.
+ */
+export function countEditLines(edits: readonly { oldText: string; newText: string }[]): number {
+  const lf = (text: string) => text.replace(/\r\n/g, '\n');
+  return edits.reduce((sum, e) => sum + countChangedLines(lf(e.oldText), lf(e.newText)), 0);
+}
+
 /** mergeDiff 가 앞뒤로 함께 싣는 줄 수와 글자 수 상한(WP-2498 「결정과 이유」). */
 export const MERGE_DIFF_CONTEXT_LINES = 2;
 export const MERGE_DIFF_MAX_CHARS = 4000;
