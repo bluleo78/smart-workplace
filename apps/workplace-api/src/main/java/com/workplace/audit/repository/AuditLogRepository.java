@@ -4,6 +4,7 @@ import static org.jooq.impl.DSL.*;
 
 import com.workplace.audit.dto.AuditLogFilter;
 import com.workplace.audit.dto.AuditLogResponse;
+import com.workplace.audit.service.AuditLogExportKey;
 import com.workplace.global.dto.PageResponse;
 import com.workplace.global.util.LikePatternUtils;
 import java.time.LocalDateTime;
@@ -280,11 +281,50 @@ public class AuditLogRepository {
     return condition;
   }
 
+  /** 지금 보이는(RLS 테넌트 범위) audit_log 전체의 최대 id — 내보내기 스냅숏 상한. 행이 없으면 0. */
+  public long findMaxId() {
+    Long max = dsl.select(max(AL_ID)).from(AUDIT_LOG).fetchOne(0, Long.class);
+    return max == null ? 0L : max;
+  }
+
+  /** 내보내기 기준점 — 목록과 같은 정렬의 첫 행 (action_time, id) — id 가 maxId 이하인 행 중에서. 조건에 맞는 행이 없으면 빈 값. */
+  public Optional<AuditLogExportKey> findFirstExportKey(AuditLogFilter f, long maxId) {
+    return dsl.select(AL_ACTION_TIME, AL_ID)
+        .from(AUDIT_LOG)
+        .where(buildCondition(f).and(AL_ID.le(maxId)))
+        .orderBy(AL_ACTION_TIME.desc(), AL_ID.desc())
+        .limit(1)
+        .fetchOptional(rec -> new AuditLogExportKey(rec.get(AL_ACTION_TIME), rec.get(AL_ID)));
+  }
+
+  /** 조건에 맞고 기준점 이하(anchor 포함)이며 id 가 maxId 이하인 행 수를 최대 max 까지만 센다 — 상한 판정용이라 전체를 세지 않는다. */
+  public int countForExport(AuditLogFilter f, AuditLogExportKey anchor, long maxId, int max) {
+    var limited =
+        dsl.selectOne()
+            .from(AUDIT_LOG)
+            .where(buildCondition(f).and(keyAtOrBefore(anchor)).and(AL_ID.le(maxId)))
+            .limit(max)
+            .asTable("limited");
+    return dsl.selectCount().from(limited).fetchOne(0, int.class);
+  }
+
   /**
-   * 내보내기용 전체 조회 — 페이징 없이 목록과 같은 정렬(action_time desc, id desc)로. max 건까지만 읽는다(호출자가 limit + 1 로 불러 상한
-   * 초과를 판정).
+   * 내보내기 키셋 한 페이지 — 조건에 맞고 (action_time, id) 가 upper 이하(inclusive) 또는 미만인 행을 목록과 같은 정렬로 pageSize 건.
+   * OFFSET 이 아니라 키 비교라 뒤 페이지도 비용이 같다.
    */
-  public List<AuditLogResponse> findAllForExport(AuditLogFilter f, int max) {
-    return selectOrdered(buildCondition(f)).limit(max).fetch(this::mapToResponse);
+  public List<AuditLogResponse> findExportPage(
+      AuditLogFilter f, AuditLogExportKey upper, boolean inclusive, long maxId, int pageSize) {
+    Condition key =
+        inclusive
+            ? keyAtOrBefore(upper)
+            : row(AL_ACTION_TIME, AL_ID).lt(row(upper.actionTime(), upper.id()));
+    return selectOrdered(buildCondition(f).and(key).and(AL_ID.le(maxId)))
+        .limit(pageSize)
+        .fetch(this::mapToResponse);
+  }
+
+  /** (action_time, id) 가 key 이하 — 정렬이 desc 라 「key 포함 이후」 행. */
+  private static Condition keyAtOrBefore(AuditLogExportKey key) {
+    return row(AL_ACTION_TIME, AL_ID).le(row(key.actionTime(), key.id()));
   }
 }

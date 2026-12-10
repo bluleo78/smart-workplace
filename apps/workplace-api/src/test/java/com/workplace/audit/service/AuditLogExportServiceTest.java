@@ -38,6 +38,7 @@ class AuditLogExportServiceTest extends IntegrationTestBase {
     // 다른 테스트 클래스가 커밋한 잔류 행 제거
     dsl.deleteFrom(AUDIT_LOG).execute();
     ReflectionTestUtils.setField(service, "limit", 50_000);
+    ReflectionTestUtils.setField(service, "pageSize", 1_000);
   }
 
   /** 행을 남기고 action_time 을 지정한 값으로 맞춘다. */
@@ -63,6 +64,20 @@ class AuditLogExportServiceTest extends IntegrationTestBase {
             null);
     dsl.update(AUDIT_LOG).set(AUDIT_LOG.ACTION_TIME, time).where(AUDIT_LOG.ID.eq(id)).execute();
     return id;
+  }
+
+  /** 준비 결과의 행을 키셋 페이지(readPage)로 이어 읽어 응답 목록으로 모은다. */
+  private List<AuditLogResponse> rowsOf(AuditLogExportService.Prepared p) {
+    List<AuditLogResponse> out = new java.util.ArrayList<>();
+    AuditLogExportKey after = null;
+    while (out.size() < p.count()) {
+      List<AuditLogResponse> page = service.readPage(p, after);
+      if (page.isEmpty()) break;
+      out.addAll(page);
+      AuditLogResponse last = page.get(page.size() - 1);
+      after = new AuditLogExportKey(last.actionTime(), last.id());
+    }
+    return out;
   }
 
   private static AuditLogFilter filter(
@@ -111,7 +126,7 @@ class AuditLogExportServiceTest extends IntegrationTestBase {
                   100)
               .totalElements();
       // 내보내기가 DATA_EXPORT 행을 남기므로 목록 총 건수는 내보내기 전에 센다(위 listTotal).
-      List<AuditLogResponse> rows = service.prepare(f, null).rows();
+      List<AuditLogResponse> rows = rowsOf(service.prepare(f, null));
       assertThat(rows).hasSize((int) listTotal);
       if (f.actionType() != null) {
         assertThat(rows).allMatch(r -> r.actionType().equals(f.actionType()));
@@ -135,7 +150,7 @@ class AuditLogExportServiceTest extends IntegrationTestBase {
     long first = seed(null, "a", "CREATE", "x", "SUCCESS", t);
     long second = seed(null, "a", "CREATE", "y", "SUCCESS", t);
     List<AuditLogResponse> rows =
-        service.prepare(filter(null, null, null, null, null, null), null).rows();
+        rowsOf(service.prepare(filter(null, null, null, null, null, null), null));
     assertThat(rows.get(0).id()).isEqualTo(second);
     assertThat(rows.get(1).id()).isEqualTo(first);
   }
@@ -144,7 +159,7 @@ class AuditLogExportServiceTest extends IntegrationTestBase {
   void export_actionTimeConvertedToKst() {
     seed(null, "a", "CREATE", "x", "SUCCESS", LocalDateTime.of(2026, 1, 1, 15, 30, 0));
     AuditLogResponse r =
-        service.prepare(filter(null, null, null, null, null, null), null).rows().get(0);
+        rowsOf(service.prepare(filter(null, null, null, null, null, null), null)).get(0);
     assertThat(AuditLogCsv.toRow(r).get(0)).isEqualTo("2026-01-02 00:30:00");
     assertThat(AuditLogCsv.HEADERS)
         .containsExactly(
@@ -165,7 +180,7 @@ class AuditLogExportServiceTest extends IntegrationTestBase {
   void export_rowWithNewlineAndNullMetadata() throws Exception {
     seed(null, "a", "CREATE", "a,b\nc", "SUCCESS", LocalDateTime.of(2026, 1, 1, 0, 0));
     AuditLogResponse r =
-        service.prepare(filter(null, null, null, null, null, null), null).rows().get(0);
+        rowsOf(service.prepare(filter(null, null, null, null, null, null), null)).get(0);
     List<String> row = AuditLogCsv.toRow(r);
     assertThat(row.get(5)).isEqualTo("a,b\nc");
     assertThat(row.get(10)).isEmpty();
@@ -179,7 +194,7 @@ class AuditLogExportServiceTest extends IntegrationTestBase {
     seed(null, "a", "CREATE", "100%", "SUCCESS", LocalDateTime.of(2026, 1, 1, 0, 0));
     seed(null, "a", "CREATE", "1000", "SUCCESS", LocalDateTime.of(2026, 1, 1, 0, 0));
     List<AuditLogResponse> rows =
-        service.prepare(filter("%", null, null, null, null, null), null).rows();
+        rowsOf(service.prepare(filter("%", null, null, null, null, null), null));
     assertThat(rows).extracting(AuditLogResponse::description).containsExactly("100%");
   }
 
@@ -199,12 +214,121 @@ class AuditLogExportServiceTest extends IntegrationTestBase {
   }
 
   @Test
-  void findAllForExport_appliesLimit() {
+  void countForExport_cappedAtMax() {
     for (int i = 0; i < 3; i++) {
       seed(null, "a", "CREATE", "x" + i, "SUCCESS", LocalDateTime.of(2026, 1, 1, 0, 0));
     }
-    assertThat(repository.findAllForExport(filter(null, null, null, null, null, null), 2))
-        .hasSize(2);
+    AuditLogFilter f = filter(null, null, null, null, null, null);
+    AuditLogExportKey anchor = repository.findFirstExportKey(f, Long.MAX_VALUE).orElseThrow();
+    assertThat(repository.countForExport(f, anchor, Long.MAX_VALUE, 2)).isEqualTo(2);
+    assertThat(repository.countForExport(f, anchor, Long.MAX_VALUE, 10)).isEqualTo(3);
+  }
+
+  @Test
+  void prepare_noRows_countZeroAnchorNull() {
+    var p = service.prepare(filter("no-such-text", null, null, null, null, null), null);
+    assertThat(p.count()).isZero();
+    assertThat(p.anchor()).isNull();
+    assertThat(service.readPage(p, null)).isEmpty();
+  }
+
+  @Test
+  void readPage_keysetPagesWithoutGapOrDuplicate_acrossSameActionTime() {
+    ReflectionTestUtils.setField(service, "pageSize", 3);
+    LocalDateTime same = LocalDateTime.of(2026, 5, 1, 0, 0);
+    // 경계(3·4번째)에 걸리도록 일부 행의 시각을 같게 둔다.
+    List<Long> ids = new java.util.ArrayList<>();
+    ids.add(seed(null, "a", "CREATE", "r0", "SUCCESS", LocalDateTime.of(2026, 5, 1, 9, 0)));
+    ids.add(seed(null, "a", "CREATE", "r1", "SUCCESS", same));
+    ids.add(seed(null, "a", "CREATE", "r2", "SUCCESS", same));
+    ids.add(seed(null, "a", "CREATE", "r3", "SUCCESS", same));
+    ids.add(seed(null, "a", "CREATE", "r4", "SUCCESS", same));
+    ids.add(seed(null, "a", "CREATE", "r5", "SUCCESS", LocalDateTime.of(2026, 4, 1, 0, 0)));
+    ids.add(seed(null, "a", "CREATE", "r6", "SUCCESS", LocalDateTime.of(2026, 3, 1, 0, 0)));
+    var p = service.prepare(filter(null, null, "CREATE", null, null, null), null);
+    assertThat(p.count()).isEqualTo(7);
+    // 실제 내보내기 경로(AuditLogExportRows)로도 7행이 나온다.
+    List<List<String>> cells = new java.util.ArrayList<>();
+    new AuditLogExportRows(service, p).forEach(cells::add);
+    assertThat(cells).hasSize(7);
+    List<AuditLogResponse> rows = rowsOf(p);
+    assertThat(rows)
+        .extracting(AuditLogResponse::id)
+        .containsExactly(
+            ids.get(0), ids.get(4), ids.get(3), ids.get(2), ids.get(1), ids.get(5), ids.get(6));
+  }
+
+  // WP-2666: count 는 상한이 아니다 — count 를 일부러 줄여도 범위(anchor·maxId) 안 모든 행이 나온다(정상 행을 자르지 않는다).
+  @Test
+  void rows_withReducedCount_stillEmitAllRowsInRange() {
+    ReflectionTestUtils.setField(service, "pageSize", 2);
+    for (int i = 0; i < 5; i++) {
+      seed(null, "a", "CREATE", "x" + i, "SUCCESS", LocalDateTime.of(2026, 1, 1, 0, 0));
+    }
+    var p = service.prepare(filter(null, null, "CREATE", null, null, null), null);
+    var smaller =
+        new AuditLogExportService.Prepared(p.filename(), p.filter(), p.anchor(), p.maxId(), 2);
+    int n = 0;
+    for (var row : new AuditLogExportRows(service, smaller)) {
+      n++;
+    }
+    assertThat(n).isEqualTo(5);
+  }
+
+  // WP-2666: maxId 를 먼저 잡고 anchor 도 그 범위에서 구한다 — maxId 뒤에 들어온 행이 anchor 가 되지 않는다.
+  @Test
+  void findFirstExportKey_respectsMaxId() {
+    long early = seed(null, "a", "CREATE", "e", "SUCCESS", LocalDateTime.of(2026, 1, 1, 0, 0));
+    seed(null, "a", "CREATE", "later", "SUCCESS", LocalDateTime.of(2026, 6, 1, 0, 0));
+    var key = repository.findFirstExportKey(filter(null, null, null, null, null, null), early);
+    assertThat(key).isPresent();
+    assertThat(key.get().id()).isEqualTo(early);
+  }
+
+  // WP-2666: 필터 없이 내보내도 이번 DATA_EXPORT 행(prepare 안에서 기록)은 파일에 들어가지 않는다.
+  @Test
+  void rows_excludeOwnDataExportRow_withoutActionFilter() {
+    for (int i = 0; i < 3; i++) {
+      seed(null, "a", "CREATE", "x" + i, "SUCCESS", LocalDateTime.of(2026, 1, 1, 0, 0));
+    }
+    var p = service.prepare(filter(null, null, null, null, null, null), null);
+    assertThat(p.count()).isEqualTo(3);
+    assertThat(rowsOf(p)).extracting(AuditLogResponse::actionType).doesNotContain("DATA_EXPORT");
+  }
+
+  // WP-2666: prepare 뒤에 action_time 을 과거로 둔 행이 늦게 들어와도(id 가 maxId 초과) 파일에 없다.
+  @Test
+  void rows_excludeLateRowWithPastActionTime() {
+    ReflectionTestUtils.setField(service, "pageSize", 2);
+    // 서로 다른 시각의 원래 행 3개 — 늦은 행을 그 사이 시각에 넣어, 정렬상 끝이 아니라 중간에 끼게 한다(maxId 조건만이 걸러낼 수 있다).
+    List<Long> original = new java.util.ArrayList<>();
+    for (int i = 1; i <= 3; i++) {
+      original.add(
+          seed(null, "a", "CREATE", "x" + i, "SUCCESS", LocalDateTime.of(2026, 1, i, 0, 0)));
+    }
+    var p = service.prepare(filter(null, null, "CREATE", null, null, null), null);
+    long late = seed(null, "a", "CREATE", "late", "SUCCESS", LocalDateTime.of(2026, 1, 2, 12, 0));
+    List<AuditLogResponse> rows = rowsOf(p);
+    assertThat(rows).hasSize(p.count()).extracting(AuditLogResponse::id).doesNotContain(late);
+    assertThat(rows).extracting(AuditLogResponse::id).containsExactlyInAnyOrderElementsOf(original);
+    List<List<String>> cells = new java.util.ArrayList<>();
+    new AuditLogExportRows(service, p).forEach(cells::add);
+    assertThat(cells).hasSize(p.count());
+  }
+
+  @Test
+  void rows_excludeRowsAddedAfterPrepare() {
+    ReflectionTestUtils.setField(service, "pageSize", 2);
+    for (int i = 0; i < 3; i++) {
+      seed(null, "a", "CREATE", "x" + i, "SUCCESS", LocalDateTime.of(2026, 1, 1, 0, 0));
+    }
+    var p = service.prepare(filter(null, null, "CREATE", null, null, null), null);
+    // 시작 뒤에 더 최근 행이 쌓여도 count 만큼만, 새 행 없이 읽는다.
+    long late = seed(null, "a", "CREATE", "late", "SUCCESS", LocalDateTime.of(2027, 1, 1, 0, 0));
+    List<List<String>> cells = new java.util.ArrayList<>();
+    new AuditLogExportRows(service, p).forEach(cells::add);
+    assertThat(cells).hasSize(3);
+    assertThat(rowsOf(p)).extracting(AuditLogResponse::id).doesNotContain(late);
   }
 
   @Test
@@ -213,7 +337,7 @@ class AuditLogExportServiceTest extends IntegrationTestBase {
       seed(null, "a", "CREATE", "x" + i, "SUCCESS", LocalDateTime.of(2026, 1, 1, 0, 0));
     }
     List<AuditLogResponse> rows =
-        service.prepare(filter(null, null, "CREATE", null, null, null), null).rows();
+        rowsOf(service.prepare(filter(null, null, "CREATE", null, null, null), null));
     assertThat(rows).hasSize(3);
     var logs = dsl.selectFrom(AUDIT_LOG).where(AUDIT_LOG.ACTION_TYPE.eq("DATA_EXPORT")).fetch();
     assertThat(logs).hasSize(1);
@@ -238,7 +362,7 @@ class AuditLogExportServiceTest extends IntegrationTestBase {
     useTenant(mine);
     seed(null, "mine", "CREATE", "visible", "SUCCESS", LocalDateTime.of(2026, 1, 1, 0, 0));
     List<AuditLogResponse> rows =
-        service.prepare(filter(null, null, "CREATE", null, null, null), null).rows();
+        rowsOf(service.prepare(filter(null, null, "CREATE", null, null, null), null));
     assertThat(rows).extracting(AuditLogResponse::username).containsExactly("mine");
   }
 
