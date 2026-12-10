@@ -20,11 +20,12 @@ import com.workplace.support.TestFixtures;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
-import java.util.function.Predicate;
 import org.jooq.DSLContext;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -109,23 +110,53 @@ class ContactResourceChangedIntegrationTest extends ExternalClientMockedTestBase
   }
 
   /**
-   * 이 연락처의 contact/op 이벤트 수신자를 모두 합친다 — PERSONAL 변경은 소유자(USER)·관리자(TENANT_ADMIN) 이벤트가 따로 나가므로 둘 다 올
-   * 때까지 최대 2초 기다린다. 첫 확인을 300ms 미뤄(pollDelay) 늦게 오는 잘못된 이벤트(예: TENANT 로 샌 것)까지 모아야 doesNotContain
+   * 이 연락처의 contact/op 이벤트를 모두 모은다 — PERSONAL 변경은 소유자(USER)·관리자(TENANT_ADMIN) 이벤트가 따로 나가므로 두 범위가 모두
+   * 올 때까지 최대 2초 기다린다. 첫 확인을 300ms 미뤄(pollDelay) 늦게 오는 잘못된 이벤트(예: TENANT 로 샌 것)까지 모아야 doesNotContain
    * 단언이 헛통과하지 않는다. 공유 mock 의 다른 시험 이벤트는 연락처 id 로 거른다.
    */
-  private Set<Long> recipientsFor(String op, long contactId) {
-    Predicate<Map<String, Object>> match =
-        p ->
-            "contact".equals(p.get("resource"))
-                && op.equals(p.get("op"))
-                && p.get("ids") instanceof List<?> ids
-                && ids.contains(contactId);
+  private List<ResourceChangedCapture.Captured> eventsFor(String op, long contactId) {
     return await()
         .pollDelay(Duration.ofMillis(300))
         .atMost(Duration.ofSeconds(2))
         .until(
-            () -> ResourceChangedCapture.allRecipients(registry, match),
-            all -> all.contains(owner) && all.contains(admin));
+            () -> ResourceChangedCapture.all(registry, p -> matches(p, op, contactId)),
+            events -> {
+              Set<Object> scopes = new HashSet<>();
+              events.forEach(e -> scopes.add(e.payload().get("scopeType")));
+              return scopes.containsAll(List.of("USER", "TENANT_ADMIN"));
+            });
+  }
+
+  /** 이 연락처(contactId)의 contact/op 이벤트인지 — 공유 mock 의 다른 시험 이벤트를 연락처 id 로 거른다. */
+  private static boolean matches(Map<String, Object> p, String op, long contactId) {
+    return "contact".equals(p.get("resource"))
+        && op.equals(p.get("op"))
+        && p.get("ids") instanceof List<?> ids
+        && ids.contains(contactId);
+  }
+
+  /** 이 연락처의 contact/op 이벤트 수신자를 모두 합친다. */
+  private Set<Long> recipientsFor(String op, long contactId) {
+    Set<Long> all = new HashSet<>();
+    eventsFor(op, contactId).forEach(e -> all.addAll(e.recipients()));
+    return all;
+  }
+
+  /**
+   * 수신 범위(scopeType)별 수신자 — 범위별로 따로 단언해야 한쪽 이벤트가 빠져도 다른 쪽 수신자(예: 행위자)로 헛통과하지 않는다(WP-2683 리뷰 후속).
+   */
+  private static Map<Object, Set<Long>> byScope(List<ResourceChangedCapture.Captured> events) {
+    Map<Object, Set<Long>> m = new HashMap<>();
+    events.forEach(
+        e ->
+            m.computeIfAbsent(e.payload().get("scopeType"), k -> new HashSet<>())
+                .addAll(e.recipients()));
+    return m;
+  }
+
+  /** 수신자에 user 가 든 이벤트 수 — 범위별 합(Set)으로는 한 사람이 두 이벤트로 받는 중복이 가려져 호출 수로 센다. */
+  private static long deliveriesTo(long user, List<ResourceChangedCapture.Captured> events) {
+    return events.stream().filter(e -> e.recipients().contains(user)).count();
   }
 
   @Test
@@ -166,6 +197,35 @@ class ContactResourceChangedIntegrationTest extends ExternalClientMockedTestBase
     clearInvocations(registry);
     service.delete(owner, id);
     assertThat(recipientsFor("deleted", id)).contains(owner, admin).doesNotContain(colleague);
+  }
+
+  @Test
+  @DisplayName("PERSONAL 연락처 수정은 소유자 이벤트·관리자 이벤트로 나뉘고 변경한 소유자는 한 번만 받는다")
+  void personalContactUpdate_splitsByScope_ownerOnce() {
+    long id = service.create(owner, req("PERSONAL"), true).id();
+    clearInvocations(registry);
+    service.update(
+        owner,
+        id,
+        new UpdateExternalContactRequest("새이름2", null, null, null, null, null, null),
+        true);
+    var events = eventsFor("updated", id);
+    Map<Object, Set<Long>> byScope = byScope(events);
+    assertThat(byScope.get("USER")).containsExactly(owner);
+    // 관리자 이벤트에 행위자(소유자)를 싣지 않는다 — 실으면 디스패처가 소유자를 한 번 더 넣는다
+    assertThat(byScope.get("TENANT_ADMIN")).contains(admin).doesNotContain(owner, colleague);
+    assertThat(deliveriesTo(owner, events)).isEqualTo(1);
+  }
+
+  @Test
+  @DisplayName("관리자가 남의 PERSONAL 연락처를 지워도 소유자는 소유자 이벤트로 받는다")
+  void adminDeletesPersonalContact_ownerReceivesUserEvent() {
+    long id = service.create(owner, req("PERSONAL"), true).id();
+    clearInvocations(registry);
+    service.delete(admin, id);
+    Map<Object, Set<Long>> byScope = byScope(eventsFor("deleted", id));
+    assertThat(byScope.get("USER")).contains(owner).doesNotContain(colleague);
+    assertThat(byScope.get("TENANT_ADMIN")).contains(admin).doesNotContain(owner, colleague);
   }
 
   @Test
