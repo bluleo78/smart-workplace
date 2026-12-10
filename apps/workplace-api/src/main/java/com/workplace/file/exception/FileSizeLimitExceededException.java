@@ -33,6 +33,25 @@ public class FileSizeLimitExceededException extends RuntimeException {
     super(message(category, maxBytes, fileName));
   }
 
+  /** 문구를 바로 받는 생성자 — 범주 없이 파일당 상한으로 거절하는 {@link #perFile} 이 쓴다(WP-2600). */
+  private FileSizeLimitExceededException(String message) {
+    super(message);
+  }
+
+  /**
+   * 드라이브 파일당 상한 초과(WP-2600) — 형식과 무관하게 파일당 상한 하나로 거절한다. 공유 범주 표(IMAGE 10MB 등)는 이슈·채널·노트 첨부와 함께 쓰는
+   * 값이라 건드리지 않고, 드라이브만 이 예외로 따로 알린다. 예: 「파일당 최대 1GB까지 업로드할 수 있습니다: big.zip」.
+   */
+  public static FileSizeLimitExceededException perFile(long maxBytes, String fileName) {
+    return new FileSizeLimitExceededException(perFileMessage(maxBytes, fileName));
+  }
+
+  /** 파일당 상한 초과 안내 문구 — 업로드 링크처럼 다른 예외로 거절하는 곳도 같은 문구를 쓴다(WP-2600). */
+  public static String perFileMessage(long maxBytes, String fileName) {
+    String text = "파일당 최대 " + formatSize(maxBytes) + "까지 업로드할 수 있습니다";
+    return fileName == null || fileName.isBlank() ? text : text + ": " + fileName;
+  }
+
   /**
    * 크기 초과 안내 문구 — 노트 이미지처럼 다른 예외로 거절하는 곳도 같은 문구를 쓴다.
    *

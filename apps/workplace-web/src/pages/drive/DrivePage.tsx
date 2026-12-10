@@ -111,6 +111,7 @@ import { useSetDriveStar } from '../../hooks/queries/useDriveStars'
 import { useDriveTrash } from '../../hooks/queries/useDriveTrash'
 import type { DriveFile, DriveFolder, DriveFolderPathSegment, DriveItemList, DriveTrashItem } from '../../types/drive'
 import { readDroppedTree } from './folderUpload'
+import { DRIVE_UPLOAD_LIMIT_TEXT } from './uploadLimit'
 import { DRIVE_ROW_HIGHLIGHT_CLASS, useDriveRowHighlight } from './useDriveRowHighlight'
 import { useFolderNavigation } from './useFolderNavigation'
 
@@ -1732,6 +1733,8 @@ export function DrivePage({ spaceId: spaceIdProp }: { spaceId?: number } = {}) {
                 {canDropHere && (
                   <>
                     <p className={emptyStateDescriptionClass}>파일을 업로드하거나 새 폴더를 만들어보세요</p>
+                    {/* WP-2600: 올리기 전에 파일당 상한을 알린다. */}
+                    <p className={emptyStateDescriptionClass} data-testid="drive-empty-upload-limit">{DRIVE_UPLOAD_LIMIT_TEXT}</p>
                     <Button type="button" variant="outline" size="sm" className="mt-1" onClick={openUploadPicker} data-testid="drive-empty-upload">
                       {/* 다른 빈 상태 CTA 와 같은 Button outline sm 로 맞춘다 — 아이콘은 Button 기본(size-4)이라 예전 평범한 버튼의 14px 보다 16px 로 커졌다. */}
                       <Upload />

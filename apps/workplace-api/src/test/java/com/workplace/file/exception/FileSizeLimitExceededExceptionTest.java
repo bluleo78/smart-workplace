@@ -35,4 +35,13 @@ class FileSizeLimitExceededExceptionTest {
     assertThat(FileSizeLimitExceededException.message("IMAGE", 200, ""))
         .isEqualTo("이미지 파일은 최대 200B까지 업로드할 수 있습니다");
   }
+
+  /** WP-2600: 드라이브 파일당 상한 문구 — 범주 이름 없이 「파일당 최대 …」. */
+  @Test
+  void perFile_message() {
+    assertThat(FileSizeLimitExceededException.perFile(1024L * 1024 * 1024, "big.zip").getMessage())
+        .isEqualTo("파일당 최대 1GB까지 업로드할 수 있습니다: big.zip");
+    assertThat(FileSizeLimitExceededException.perFileMessage(100L * 1024 * 1024, null))
+        .isEqualTo("파일당 최대 100MB까지 업로드할 수 있습니다");
+  }
 }

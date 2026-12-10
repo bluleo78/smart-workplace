@@ -77,8 +77,8 @@ public class FileUploadService {
 
   // 카테고리별 첨부 사이즈 제한 (바이트).
   // PDF/DOCUMENT 는 스캔본·hwp·pptx 가 10MB 를 자주 넘어 크게 둔다(WP-803) — 변환기·워커 문서 상한과 같은 값.
-  // VIDEO 는 촬영 영상(600~900MB)을 드라이브에 올리려고 1GB(WP-1519) — 파일당 multipart 상한(application.yml
-  // max-file-size 1GB)과 같다.
+  // VIDEO 는 촬영 영상(600~900MB)을 받으려고 1GB(WP-1519) — 파일당 multipart 상한(application.yml
+  // max-file-size 1GB)과 같다. 드라이브는 WP-2600 부터 이 표를 쓰지 않고 파일당 상한 하나만 본다(이 표는 그 밖의 경로용).
   // DATA 는 예전 256MB 였지만 multipart 100MB 에 묶여 실효 100MB 였다. multipart 를 동영상 때문에 1GB 로 올리면서 동영상 외 형식이
   // 함께 커지지 않게 실효값 100MB 를 그대로 적는다(WP-1519).
   private static final Map<String, Long> CATEGORY_SIZE_LIMITS =
@@ -96,6 +96,12 @@ public class FileUploadService {
    * 보관하므로 멀티파트 상한을 1GB 로 올리기 전의 실효 상한(100MB)을 범주와 무관하게 그대로 건다.
    */
   static final long CORE_UPLOAD_MAX_BYTES = 100L * 1024 * 1024;
+
+  /**
+   * 썸네일을 만드는 원본 이미지의 최대 크기(10MB). 썸네일 생성기는 전체 비트맵을 디코드하는데, 드라이브 이미지는 파일당 1GB 까지 올라온다(WP-2600) — 이보다
+   * 큰 이미지는 썸네일 없이 원본만 저장해 API 메모리 부족을 막는다. 예전 IMAGE 범주 상한과 같은 값이다.
+   */
+  static final long THUMBNAIL_MAX_SOURCE_BYTES = 10L * 1024 * 1024;
 
   private final DSLContext dsl;
   private final ThumbnailGenerator thumbnailGenerator;
@@ -132,7 +138,7 @@ public class FileUploadService {
 
     List<FileUploadResponse> results = new java.util.ArrayList<>();
     for (MultipartFile file : files) {
-      results.add(uploadSingleFile(UploadSource.of(file), userId, CORE_UPLOAD_MAX_BYTES));
+      results.add(uploadSingleFile(UploadSource.of(file), userId, CORE_UPLOAD_MAX_BYTES, false));
     }
     return results;
   }
@@ -143,7 +149,18 @@ public class FileUploadService {
    */
   @Transactional
   public FileUploadResponse upload(UploadSource source, Long userId) throws IOException {
-    return uploadSingleFile(source, userId, Long.MAX_VALUE);
+    return uploadSingleFile(source, userId, Long.MAX_VALUE, false);
+  }
+
+  /**
+   * 드라이브 전용 단건 저장(WP-2600) — {@link #upload} 와 같되 범주 상한 대신 파일당 상한({@code perFileMaxBytes}) 하나로만
+   * 검사한다. 공유 범주 표 (CATEGORY_SIZE_LIMITS)는 이슈·채널·노트 첨부도 함께 쓰므로 고치지 않고, 드라이브만 형식과 무관한 파일당 상한을 따로 받는
+   * 진입점을 둔다. 넘으면 {@link FileSizeLimitExceededException#perFile}. 트랜잭션 요건은 {@link #upload} 와 같다.
+   */
+  @Transactional
+  public FileUploadResponse uploadForDrive(UploadSource source, Long userId, long perFileMaxBytes)
+      throws IOException {
+    return uploadSingleFile(source, userId, perFileMaxBytes, true);
   }
 
   /**
@@ -156,6 +173,21 @@ public class FileUploadService {
    */
   public UploadSource stage(UploadSource source) {
     requireWithinSizeLimit(source, Long.MAX_VALUE);
+    return writeStaged(source);
+  }
+
+  /**
+   * 드라이브 전용 blob 먼저 쓰기(WP-2600) — {@link #stage} 와 같되 범주 상한 대신 파일당 상한({@code perFileMaxBytes}) 하나로
+   * 쓰기 전에 거른다. 넘으면 아무것도 쓰지 않고 {@link FileSizeLimitExceededException#perFile}. 이어지는 {@link
+   * #uploadForDrive} 도 같은 상한을 써, stage 를 통과한 파일이 저장에서 범주 검사로 다시 막히지 않는다.
+   */
+  public UploadSource stageForDrive(UploadSource source, long perFileMaxBytes) {
+    requireWithinPerFileLimit(source, perFileMaxBytes);
+    return writeStaged(source);
+  }
+
+  /** 검사를 마친 출처의 바이트를 저장소에 써 두고 Staged 출처로 바꾼다. */
+  private UploadSource writeStaged(UploadSource source) {
     String originalName = SafeFileNames.sanitize(source.originalName(), "file");
     String relativePath = pathBuilder.build(StorageDomain.FILES, originalName);
     source.writer().writeTo(fileStore, relativePath);
@@ -209,14 +241,32 @@ public class FileUploadService {
   }
 
   /**
-   * 단건 저장 핵심. {@code maxBytesCap} 은 범주 상한 위에 거는 엔드포인트 상한(코어 임시 업로드 100MB, 드라이브는 제한 없음 — WP-1519).
-   * 미리 써 둔 출처({@link UploadSource.Staged})면 그 경로를 그대로 FILE 행에 묶는다.
+   * 파일당 상한 검사(WP-2600) — 형식과 무관하게 {@code perFileMaxBytes} 하나만 본다. 범주는 썸네일 생성 등 저장 후속 처리가 쓰므로 정해서
+   * 돌려준다.
+   *
+   * @return 정한 범주
    */
-  private FileUploadResponse uploadSingleFile(UploadSource file, Long userId, long maxBytesCap)
-      throws IOException {
+  private static String requireWithinPerFileLimit(UploadSource file, long perFileMaxBytes) {
+    if (file.size() > perFileMaxBytes) {
+      throw FileSizeLimitExceededException.perFile(
+          perFileMaxBytes, SafeFileNames.sanitize(file.originalName(), "file"));
+    }
+    return categoryOf(MimeNormalizer.normalize(file.originalName(), file.contentType()));
+  }
+
+  /**
+   * 단건 저장 핵심. {@code maxBytesCap} 은 범주 상한 위에 거는 엔드포인트 상한(코어 임시 업로드 100MB). 드라이브 경로는 범주 상한 없이 파일당
+   * 상한(WP-2600). 미리 써 둔 출처({@link UploadSource.Staged})면 그 경로를 그대로 FILE 행에 묶는다.
+   */
+  private FileUploadResponse uploadSingleFile(
+      UploadSource file, Long userId, long maxBytesCap, boolean perFile) throws IOException {
     // #735: mime 정규화를 MimeNormalizer 단일 지점으로 통일한다(추출 판정·프리뷰가 같은 값을 보게 함).
     String mimeType = MimeNormalizer.normalize(file.originalName(), file.contentType());
-    String category = requireWithinSizeLimit(file, maxBytesCap);
+    // 드라이브 경로(perFile, WP-2600)는 범주 상한 없이 파일당 상한만, 그 밖은 범주 상한과 엔드포인트 상한 중 작은 값.
+    String category =
+        perFile
+            ? requireWithinPerFileLimit(file, maxBytesCap)
+            : requireWithinSizeLimit(file, maxBytesCap);
 
     // 파일명은 NFC 로 정규화해 저장한다. macOS 업로드는 NFD(분해형)로 들어와, NFC 검색어와 ILIKE 미스를 유발하기 때문(UnicodeNames 참조).
     // 이 값은 FileUploadResponse → drive_file.name 으로 흐른다(채팅·이슈 등 첨부 저장소는 별도 경로 — 드라이브로 가져올 때
@@ -243,7 +293,7 @@ public class FileUploadService {
     // IMAGE 카테고리는 썸네일 생성(실패해도 원본 업로드는 유지). 그 외는 null.
     // ThumbnailGenerator.generate() 는 절대경로 문자열을 반환하므로 toRelative 로 상대경로로 변환 후 저장.
     String thumbnailPath = null;
-    if ("IMAGE".equals(category)) {
+    if ("IMAGE".equals(category) && file.size() <= THUMBNAIL_MAX_SOURCE_BYTES) {
       Path absDir = fileStore.resolve(relativePath).getParent();
       thumbnailPath =
           thumbnailGenerator

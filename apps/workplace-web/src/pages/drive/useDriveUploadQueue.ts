@@ -12,7 +12,7 @@ import { useCallback, useEffect, useMemo, useReducer, useRef } from 'react'
 
 import { extractApiError } from '@/lib/api-error'
 
-import { uploadLimitFor } from './uploadLimit'
+import { DRIVE_MAX_UPLOAD_BYTES, DRIVE_UPLOAD_LIMIT_TEXT } from './uploadLimit'
 import {
   summarize,
   type UploadBatch,
@@ -117,9 +117,9 @@ export function useDriveUploadQueue(opts: UseDriveUploadQueueOptions): {
       const { file, path } = ctx.targets[Number(id)]
       dispatch({ type: 'begin', id })
       try {
-        const limit = uploadLimitFor(file)
-        if (file.size > limit.maxBytes) {
-          dispatch({ type: 'fail', id, error: `${limit.label} 초과`, retryable: false })
+        // 형식과 무관한 파일당 1GB 사전 차단(WP-2600) — 요청 없이 다시 시도 없는 실패 행으로 안내한다.
+        if (file.size > DRIVE_MAX_UPLOAD_BYTES) {
+          dispatch({ type: 'fail', id, error: `${DRIVE_UPLOAD_LIMIT_TEXT}를 넘어 올릴 수 없습니다`, retryable: false })
           continue
         }
         const folderId = await resolvePath(path, folderCacheRef.current, (parentId, name) =>

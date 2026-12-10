@@ -9,8 +9,6 @@ import com.workplace.drive.exception.DriveUploadSessionNotFoundException;
 import com.workplace.drive.repository.DriveUploadSessionRepository;
 import com.workplace.drive.repository.DriveUploadSessionRepository.SessionRow;
 import com.workplace.file.exception.FileSizeLimitExceededException;
-import com.workplace.file.service.FileUploadService;
-import com.workplace.file.service.MimeNormalizer;
 import com.workplace.file.service.UploadSource;
 import com.workplace.file.storage.FileStore;
 import com.workplace.global.util.AfterCommit;
@@ -60,6 +58,8 @@ public class DriveUploadSessionService {
   private final DriveUploadSessionRepository sessions;
   private final DriveFileService fileService;
   private final DriveQuotaService quota;
+  // WP-2600: 드라이브 파일당 상한(1GB) — start 가 범주 표 대신 이 값으로 거른다.
+  private final DriveUploadLimits limits;
   private final FileStore fileStore;
   private final TransactionTemplate tx;
 
@@ -73,12 +73,14 @@ public class DriveUploadSessionService {
       DriveUploadSessionRepository sessions,
       DriveFileService fileService,
       DriveQuotaService quota,
+      DriveUploadLimits limits,
       FileStore fileStore,
       PlatformTransactionManager txManager,
       @Value("${workplace.drive.upload-session.chunk-size:8MB}") String chunkSize) {
     this.sessions = sessions;
     this.fileService = fileService;
     this.quota = quota;
+    this.limits = limits;
     this.fileStore = fileStore;
     this.tx = new TransactionTemplate(txManager);
     this.chunkSize = DataSize.parse(chunkSize).toBytes();
@@ -87,23 +89,22 @@ public class DriveUploadSessionService {
 
   /**
    * 세션 시작 — 바이트를 받기 전에 일반 업로드와 같은 규칙으로 거른다: EDITOR 권한·폴더가 그 공간 소속({@link
-   * DriveFileService#validateUploadTarget}), 이름·MIME 으로 정한 범주 한도, 회사 저장 용량. 멀티파트 한도(100MB)는 걸지 않는다
-   * — 나눠 올리기는 그 한도를 넘는 파일을 위한 길이다.
+   * DriveFileService#validateUploadTarget}), 파일당 상한(1GB, 형식과 무관 — WP-2600), 회사 저장 용량. 나눠 올리기는 한 번에
+   * 보내기 어려운 큰 파일을 위한 길이다.
    *
-   * @throws FileSizeLimitExceededException 범주 한도 초과(400)
+   * @throws FileSizeLimitExceededException 파일당 상한 초과(400)
    * @throws com.workplace.drive.exception.DriveQuotaExceededException 저장 용량 초과(409)
    */
   @Transactional
   public UploadSessionResponse start(long callerId, long spaceId, StartUploadSessionRequest req) {
     fileService.validateUploadTarget(callerId, spaceId, req.folderId());
     String contentType = RawUploadContentTypes.bare(req.contentType());
-    String mime = MimeNormalizer.normalize(req.fileName(), contentType);
-    String category = FileUploadService.categoryOf(mime);
-    long limit = FileUploadService.sizeLimitOf(category);
+    // WP-2600: 범주 표(공유)가 아니라 드라이브 파일당 상한 하나로 거른다 — 형식과 무관.
+    long limit = limits.perFileMaxBytes();
     long size = req.size();
     if (size > limit) {
-      throw new FileSizeLimitExceededException(
-          category, limit, SafeFileNames.sanitize(req.fileName(), "file"));
+      throw FileSizeLimitExceededException.perFile(
+          limit, SafeFileNames.sanitize(req.fileName(), "file"));
     }
     // 잠그지 않는 빠른 거절 — 실제 저장(완료)이 advisory lock 아래에서 다시 본다. 아직 저장되지 않아 사용량에 안 잡히는 열린 세션들의
     // 선언 크기도 더한다 — 빼면 큰 세션 여러 개를 동시에 열어 각자는 통과하고 합쳐서는 용량을 넘길 수 있다.
@@ -235,7 +236,7 @@ public class DriveUploadSessionService {
   }
 
   /**
-   * 완료 — 다 받았으면 임시 파일을 일반 업로드 핵심으로 저장한다(이름 정리·MIME·범주 한도·용량·같은 이름이면 새 버전·썸네일·검색 색인 모두 그대로). 세션 행은
+   * 완료 — 다 받았으면 임시 파일을 일반 업로드 핵심으로 저장한다(이름 정리·MIME·파일당 상한·용량·같은 이름이면 새 버전·썸네일·검색 색인 모두 그대로). 세션 행은
    * 같은 트랜잭션에서 지우고, 임시 파일은 커밋 뒤에만 지운다 — 저장이 실패해 롤백되면 세션과 받은 바이트가 그대로 남아 다시 완료를 부를 수 있다.
    *
    * <p>잠금 순서: 세션 행(FOR UPDATE) → 저장 핵심의 테넌트 advisory lock. 이 표를 다른 순서로 잠그는 경로는 없다.

@@ -5,8 +5,6 @@ import com.workplace.drive.service.DriveFileService;
 import com.workplace.drive.service.DriveStagedUpload;
 import com.workplace.drive.service.DriveUploadLimits;
 import com.workplace.file.exception.FileSizeLimitExceededException;
-import com.workplace.file.service.FileUploadService;
-import com.workplace.file.service.MimeNormalizer;
 import com.workplace.file.service.UploadSource;
 import com.workplace.mail.exception.EmailAttachmentNotFoundException;
 import com.workplace.mail.service.MailAttachmentResolver.Resolved;
@@ -77,13 +75,12 @@ public class MailAttachmentDriveSaveService {
     String name = MailAttachmentResolver.displayNameOf(resolved.ctx());
     String contentType = resolved.mime();
 
-    // ①-2 크기 사전 검사 — manifest 크기가 정규화한 형식의 범주 상한·드라이브 업로드 상한을 넘으면 메일 서버에서 받기 전에 거절한다.
-    // 문구의 범주와 상한은 같은 정규화 MIME 으로 정한다 — octet-stream .mp4 가 상한은 동영상(이름)으로, 문구는 미분류로 갈리지 않게.
-    String category = FileUploadService.categoryOf(MimeNormalizer.normalize(name, contentType));
-    // 드라이브 업로드 상한과 메모리 경로 상한 중 작은 값(동영상도 100MB — IN_MEMORY_MAX_BYTES).
-    long maxBytes = Math.min(uploadLimits.capFor(name, contentType), IN_MEMORY_MAX_BYTES);
+    // ①-2 크기 사전 검사 — manifest 크기가 드라이브 파일당 상한(1GB)과 메모리 상한(100MB) 중 작은 값을 넘으면 메일 서버에서 받기 전에 거절한다.
+    // WP-2600: 드라이브 파일당 상한(형식 무관)과 메모리 경로 상한 중 작은 값 — 메일 저장은 원본을 byte[] 로 받아
+    // 100MB(IN_MEMORY_MAX_BYTES)가 걸린다.
+    long maxBytes = Math.min(uploadLimits.perFileMaxBytes(), IN_MEMORY_MAX_BYTES);
     if (resolved.exceedsBeforeFetch(maxBytes)) {
-      throw new FileSizeLimitExceededException(category, maxBytes, name);
+      throw FileSizeLimitExceededException.perFile(maxBytes, name);
     }
 
     // ② 대상·같은 이름·저장 한도 사전 검사(자기 읽기 트랜잭션) — 메일 서버에서 받기 전에 거절할 수 있는 것은 모두 거절한다.
@@ -97,12 +94,12 @@ public class MailAttachmentDriveSaveService {
             userId,
             resolved.ctx(),
             size -> {
-              if (size > maxBytes)
-                throw new FileSizeLimitExceededException(category, maxBytes, name);
+              if (size > maxBytes) throw FileSizeLimitExceededException.perFile(maxBytes, name);
             });
-    // 받은 실제 바이트로 다시 본다 — manifest 크기가 없거나(레거시) 틀릴 수 있고, file core 는 범주 상한만 보므로 드라이브 상한은 여기서 건다.
+    // 받은 실제 바이트로 다시 본다 — manifest 크기가 없거나(레거시) 틀릴 수 있고, 드라이브 파일당 상한(1GB, WP-2600)과 메모리 상한(100MB) 중
+    // 작은 값은 여기서 건다.
     if (dl.content().length > maxBytes) {
-      throw new FileSizeLimitExceededException(category, maxBytes, name);
+      throw FileSizeLimitExceededException.perFile(maxBytes, name);
     }
 
     // ④ 새 파일로 저장 — 할당량 잠금 아래에서 같은 이름·한도를 다시 보고, 같은 이름이 있으면 버전 흡수 대신 409.

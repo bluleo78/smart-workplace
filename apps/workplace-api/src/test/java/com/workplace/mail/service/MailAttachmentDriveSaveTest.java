@@ -396,10 +396,24 @@ class MailAttachmentDriveSaveTest extends IntegrationTestBase {
     setManifestSize(att, 500L * 1024 * 1024);
     givenDownload(PDF);
 
-    save(att, space.id(), null).andExpect(status().isBadRequest());
+    save(att, space.id(), null)
+        .andExpect(status().isBadRequest())
+        .andExpect(jsonPath("$.message").value("파일당 최대 100MB까지 업로드할 수 있습니다: huge.pdf"));
 
     verify(attachmentService, never()).downloadForPreview(anyLong(), any(), any());
     assertThat(driveFileCount()).isZero();
+  }
+
+  @Test
+  void 이미지_50MB_첨부도_이제_저장된다() throws Exception {
+    // WP-2600: 드라이브는 형식과 무관한 파일당 상한이라 이미지 범주 10MB 에서 막히지 않는다(메모리 상한 100MB 안).
+    long att = attachment("photo.jpg", "image/jpeg", null);
+    setManifestSize(att, 50L * 1024 * 1024);
+    givenDownload(new byte[50 * 1024 * 1024]);
+
+    save(att, space.id(), null)
+        .andExpect(status().isCreated())
+        .andExpect(jsonPath("$.name").value("photo.jpg"));
   }
 
   @Test
@@ -413,7 +427,7 @@ class MailAttachmentDriveSaveTest extends IntegrationTestBase {
 
     save(att, space.id(), null)
         .andExpect(status().isBadRequest())
-        .andExpect(jsonPath("$.message").value("동영상 파일은 최대 100MB까지 업로드할 수 있습니다: clip.mp4"));
+        .andExpect(jsonPath("$.message").value("파일당 최대 100MB까지 업로드할 수 있습니다: clip.mp4"));
 
     verify(attachmentService, never()).downloadForPreview(anyLong(), any(), any());
     assertThat(driveFileCount()).isZero();

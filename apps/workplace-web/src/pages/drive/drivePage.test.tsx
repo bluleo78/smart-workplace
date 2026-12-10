@@ -424,6 +424,10 @@ describe('업로드', () => {
     expect(within(empty).getByText('이 폴더는 비어 있어요')).toHaveClass('text-sm', 'font-medium')
     expect(within(empty).getByText('이 폴더는 비어 있어요')).not.toHaveClass('font-semibold')
     expect(within(empty).getByText('파일을 업로드하거나 새 폴더를 만들어보세요')).toHaveClass('text-xs', 'text-muted-foreground')
+    // WP-2600: 빈 폴더 안내 설명 아래에 파일당 상한을 같은 규격(12px muted)으로 보인다.
+    const emptyLimit = within(empty).getByTestId('drive-empty-upload-limit')
+    expect(emptyLimit).toHaveTextContent('파일당 최대 1GB')
+    expect(emptyLimit).toHaveClass('text-xs', 'text-muted-foreground')
     expect(within(empty).getByTestId('drive-empty-upload').tagName).toBe('BUTTON')
     expect(screen.getByTestId('file-input')).toHaveAttribute('multiple')
 
@@ -484,11 +488,11 @@ describe('업로드', () => {
       ],
     })
     const big = new File(['x'], 'big.pdf', { type: 'application/pdf' })
-    Object.defineProperty(big, 'size', { value: 101 * 1024 * 1024 })
+    Object.defineProperty(big, 'size', { value: 1024 * 1024 * 1024 + 1 })
     chooseFiles([big])
     const row = await screen.findByTestId('drive-upload-row')
     expect(row).toHaveAttribute('data-status', 'failed')
-    expect(within(row).getByText(/초과$/)).toBeInTheDocument()
+    expect(within(row).getByText(/파일당 최대 1GB/)).toBeInTheDocument()
     expect(within(row).queryByTestId('drive-upload-retry')).not.toBeInTheDocument()
     expect(screen.queryByText(/파일 크기가 .* 초과합니다/)).not.toBeInTheDocument()
     expect(posts).toBe(0)
@@ -1011,6 +1015,21 @@ describe('업로드', () => {
       { offset: '0', type: 'application/octet-stream', body: 'chunk@0' },
       { offset: String(chunkSize), type: 'application/octet-stream', body: `chunk@${chunkSize}` },
     ])
+  })
+
+  // WP-2600: 사이드바 저장 공간 블록 안에 파일당 업로드 상한을 보인다.
+  test('사이드바 저장 공간 블록에 파일당 최대 1GB 가 보인다', async () => {
+    renderDrivePage(SPACE_ID, {
+      extra: <DriveSidebar />,
+      handlers: [
+        http.get(`${API}/quota`, () => HttpResponse.json({ usedBytes: 57_461_965, quotaBytes: 10_737_418_240 })),
+        ...driveBaseHandlers(),
+      ],
+    })
+    const bar = await screen.findByTestId('drive-usage-bar', undefined, { timeout: PAGE_LOAD_TIMEOUT })
+    const limit = within(bar).getByTestId('drive-upload-limit')
+    expect(limit).toHaveTextContent('파일당 최대 1GB')
+    expect(limit).toHaveClass('text-xs', 'text-muted-foreground')
   })
 
   // #820: 업로드가 끝나면 새로고침 없이 사이드바 사용량을 다시 불러와 갱신한다(쿼터 쿼리 무효화).

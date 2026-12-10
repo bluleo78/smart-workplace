@@ -47,6 +47,7 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpStatus;
 import org.springframework.mock.web.MockMultipartFile;
+import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.transaction.annotation.Transactional;
 
 /**
@@ -68,6 +69,22 @@ class DriveTransferLinkServiceTest extends IntegrationTestBase {
   String tempDir;
 
   private static final long MB = 1024L * 1024;
+
+  @Autowired DriveUploadLimits uploadLimits;
+
+  /** 파일당 상한을 잠시 낮춰 실행하고 되돌린다 — 큰 바이트를 실제로 만들지 않고 경계를 보기 위함(WP-2600). */
+  private void withPerFileCap(String size, Runnable body) {
+    Object original = ReflectionTestUtils.getField(uploadLimits, "multipartMaxBytes");
+    ReflectionTestUtils.setField(
+        uploadLimits,
+        "multipartMaxBytes",
+        org.springframework.util.unit.DataSize.parse(size).toBytes());
+    try {
+      body.run();
+    } finally {
+      ReflectionTestUtils.setField(uploadLimits, "multipartMaxBytes", original);
+    }
+  }
 
   private long owner;
   private long viewer;
@@ -361,7 +378,7 @@ class DriveTransferLinkServiceTest extends IntegrationTestBase {
     assertThat(r.method()).isEqualTo("PUT");
     assertThat(r.singleUse()).isTrue();
     assertThat(r.name()).isEqualTo(".._보고서.md");
-    assertThat(r.maxBytes()).isEqualTo(10 * MB); // md = TEXT 범주
+    assertThat(r.maxBytes()).isEqualTo(1024 * MB); // WP-2600: 형식과 무관한 파일당 1GB
     String token = r.url().substring(r.url().lastIndexOf('/') + 1);
     var row =
         dsl.selectFrom(DRIVE_TRANSFER_LINK)
@@ -376,29 +393,17 @@ class DriveTransferLinkServiceTest extends IntegrationTestBase {
     assertThat(audit.getMetadata().data()).contains("UPLOAD").doesNotContain(token);
   }
 
-  /** maxBytes = min(범주 상한, 멀티파트 1GB) — 동영상만 1GB(WP-1519), csv·pdf 는 100MB, 미분류는 범주 상한 25MB. */
+  /** WP-2600: maxBytes 는 형식과 무관하게 멀티파트 파일당 상한(1GB) 하나다. */
   @Test
-  void issueUpload_maxBytes_isCategoryCapBoundedByMultipart() {
-    assertThat(
-            transfers
-                .issueUploadLink(owner, spaceId, new CreateUploadLinkRequest(null, "a.csv"))
-                .maxBytes())
-        .isEqualTo(100 * MB);
-    assertThat(
-            transfers
-                .issueUploadLink(owner, spaceId, new CreateUploadLinkRequest(null, "a.bin"))
-                .maxBytes())
-        .isEqualTo(25 * MB);
-    assertThat(
-            transfers
-                .issueUploadLink(owner, spaceId, new CreateUploadLinkRequest(null, "a.pdf"))
-                .maxBytes())
-        .isEqualTo(100 * MB);
-    assertThat(
-            transfers
-                .issueUploadLink(owner, spaceId, new CreateUploadLinkRequest(null, "영상.mp4"))
-                .maxBytes())
-        .isEqualTo(1024 * MB);
+  void issueUpload_maxBytes_isPerFileCapRegardlessOfType() {
+    for (String name : new String[] {"a.pdf", "a.zip", "a.docx", "영상.mp4", "a.bin", "a.csv"}) {
+      assertThat(
+              transfers
+                  .issueUploadLink(owner, spaceId, new CreateUploadLinkRequest(null, name))
+                  .maxBytes())
+          .as(name)
+          .isEqualTo(1024 * MB);
+    }
   }
 
   @Test
@@ -462,10 +467,17 @@ class DriveTransferLinkServiceTest extends IntegrationTestBase {
               DriveTransferUploadRejectedException.class,
               e -> assertThat(e.status()).isEqualTo(HttpStatus.UNSUPPORTED_MEDIA_TYPE));
     }
-    assertThatThrownBy(() -> transfers.consumeUpload(token, null, 10 * MB + 1))
-        .isInstanceOfSatisfying(
-            DriveTransferUploadRejectedException.class,
-            e -> assertThat(e.status()).isEqualTo(HttpStatus.BAD_REQUEST));
+    // WP-2600: 상한을 10MB 로 낮춘 상태에서 상한+1 은 거절(문구는 파일당 상한), 상한 그대로와 200MB 선언은 통과 규칙을 본다.
+    withPerFileCap(
+        "10MB",
+        () ->
+            assertThatThrownBy(() -> transfers.consumeUpload(token, null, 10 * MB + 1))
+                .isInstanceOfSatisfying(
+                    DriveTransferUploadRejectedException.class,
+                    e -> {
+                      assertThat(e.status()).isEqualTo(HttpStatus.BAD_REQUEST);
+                      assertThat(e.getMessage()).contains("파일당 최대 10MB까지 업로드할 수 있습니다");
+                    }));
 
     TransferLinkRow link = transfers.consumeUpload(token, "text/markdown", 3);
     assertThat(link.fileName()).isEqualTo("a.md");
@@ -476,6 +488,22 @@ class DriveTransferLinkServiceTest extends IntegrationTestBase {
     // 다운로드 토큰은 업로드에 쓸 수 없다
     assertThatThrownBy(() -> transfers.consumeUpload("dl_" + token.substring(3), null, 3))
         .isInstanceOf(DriveTransferLinkNotFoundException.class);
+  }
+
+  /** WP-2600: 통과 쪽 경계 — 정확히 파일당 상한은 받고, 예전 범주 상한(100MB)을 넘는 비이미지(zip)도 상한 안이면 받는다. */
+  @Test
+  void consumeUpload_exactCapAndLargeNonImage_areAccepted() {
+    String atCapToken = uploadToken("exact.bin", null);
+    String zipToken = uploadToken("big.zip", null);
+    TenantContext.clear();
+
+    withPerFileCap(
+        "10MB",
+        () ->
+            assertThat(transfers.consumeUpload(atCapToken, null, 10 * MB).fileName())
+                .isEqualTo("exact.bin"));
+    assertThat(transfers.consumeUpload(zipToken, "application/zip", 200 * MB).fileName())
+        .isEqualTo("big.zip");
   }
 
   /**
@@ -509,13 +537,20 @@ class DriveTransferLinkServiceTest extends IntegrationTestBase {
             return n;
           }
         };
-    assertThatThrownBy(() -> transfers.receiveBody(link, endless, "text/plain; charset=utf-8"))
-        .isInstanceOfSatisfying(
-            DriveTransferUploadRejectedException.class,
-            e -> {
-              assertThat(e.status()).isEqualTo(HttpStatus.BAD_REQUEST);
-              assertThat(e.getMessage()).contains("10MB").contains("새 링크를 발급받으세요");
-            });
+    // WP-2600: 상한을 10MB 로 낮춰 상한+1 바이트에서 끊기는지 본다(1GB 를 실제로 만들지 않는다).
+    withPerFileCap(
+        "10MB",
+        () ->
+            assertThatThrownBy(
+                    () -> transfers.receiveBody(link, endless, "text/plain; charset=utf-8"))
+                .isInstanceOfSatisfying(
+                    DriveTransferUploadRejectedException.class,
+                    e -> {
+                      assertThat(e.status()).isEqualTo(HttpStatus.BAD_REQUEST);
+                      assertThat(e.getMessage())
+                          .contains("파일당 최대 10MB까지 업로드할 수 있습니다")
+                          .contains("새 링크를 발급받으세요");
+                    }));
     // 상한을 넘겨 끊긴 본문의 임시 파일은 바로 지운다
     assertThat(tempPartFiles()).isEqualTo(before);
 
@@ -742,7 +777,7 @@ class DriveTransferLinkServiceTest extends IntegrationTestBase {
     assertThat(r.url()).startsWith("http://localhost:6173/api/v1/public/drive/transfer/ul_");
     assertThat(r.method()).isEqualTo("PUT");
     assertThat(r.name()).isEqualTo("보고서.txt");
-    assertThat(r.maxBytes()).isEqualTo(10 * MB);
+    assertThat(r.maxBytes()).isEqualTo(1024 * MB);
     assertThat(r.singleUse()).isTrue();
     int before = dsl.fetchCount(DRIVE_TRANSFER_LINK);
 

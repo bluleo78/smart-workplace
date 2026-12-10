@@ -68,6 +68,23 @@ public final class BoundedBody {
       long cap,
       BiFunction<HttpStatus, String, ? extends RuntimeException> rejected)
       throws IOException {
+    return copyWithCap(
+        in, target, cap, "파일이 너무 큽니다 (최대 " + toMb(cap) + "MB). 새 링크를 발급받으세요", rejected);
+  }
+
+  /**
+   * {@link #copyWithCap(InputStream, Path, long, BiFunction)} 과 같되, 상한을 넘었을 때의 문구를 호출자가 정한다 — 드라이브
+   * 업로드 링크는 파일당 상한 문구(WP-2600)를 써야 해서, 기본 문구를 받아 글자로 골라 바꾸지 않고 처음부터 넘긴다.
+   *
+   * @param overCapMessage 상한을 넘었을 때 {@code rejected} 에 넘길 문구
+   */
+  public static long copyWithCap(
+      InputStream in,
+      Path target,
+      long cap,
+      String overCapMessage,
+      BiFunction<HttpStatus, String, ? extends RuntimeException> rejected)
+      throws IOException {
     byte[] buf = new byte[64 * 1024];
     long total = 0;
     try (OutputStream out = Files.newOutputStream(target)) {
@@ -85,8 +102,7 @@ public final class BoundedBody {
         total += n;
         if (total > cap) {
           // 넘는 순간 끊는다.
-          throw rejected.apply(
-              HttpStatus.BAD_REQUEST, "파일이 너무 큽니다 (최대 " + toMb(cap) + "MB). 새 링크를 발급받으세요");
+          throw rejected.apply(HttpStatus.BAD_REQUEST, overCapMessage);
         }
         out.write(buf, 0, n);
       }

@@ -60,6 +60,8 @@ import org.springframework.web.multipart.MultipartFile;
 public class DriveFileService {
   private final DriveFileRepository files;
   private final FileUploadService fileUpload;
+  // WP-2600: 드라이브 파일당 상한(1GB) — 범주 표를 건드리지 않고 저장 핵심이 이 값으로만 거른다.
+  private final DriveUploadLimits limits;
   private final DriveBlobCopier blobCopier;
   private final DrivePermissions perms;
   private final DriveFolderRepository folders;
@@ -566,7 +568,8 @@ public class DriveFileService {
     quota.assertWithinQuota(toStore.size());
     // 미리 써 둔 blob(DriveStagedUpload, WP-1519)이면 file core 는 FILE 행만 넣는다 — 잠금 아래에서 바이트를 복사하지 않는다.
     // 위·아래에서 거절되면 써 둔 blob 은 DriveStagedUpload 가 지운다.
-    FileUploadResponse uploaded = fileUpload.upload(toStore, callerId);
+    FileUploadResponse uploaded =
+        fileUpload.uploadForDrive(toStore, callerId, limits.perFileMaxBytes());
     files.promoteFile(uploaded.id());
 
     String name = uploaded.originalName();

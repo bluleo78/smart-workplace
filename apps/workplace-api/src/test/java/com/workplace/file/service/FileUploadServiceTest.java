@@ -228,6 +228,103 @@ class FileUploadServiceTest extends IntegrationTestBase {
 
   private static final long GB = 1024L * 1024 * 1024;
 
+  /** WP-2600: 드라이브 전용 stage — 형식(범주 상한 100MB 등)과 무관하게 파일당 상한 하나로만 검사한다. */
+  @Test
+  void stageForDrive_anyFormatUpToPerFileCap_isStaged() {
+    long cap = GB;
+    for (UploadSource src :
+        List.of(
+            UploadSource.of(sizedStub("big.zip", "application/zip", 200L * 1024 * 1024)),
+            UploadSource.of(sizedStub("p.jpg", "image/jpeg", 50L * 1024 * 1024)),
+            UploadSource.of(sizedStub("d.pdf", "application/pdf", 300L * 1024 * 1024)))) {
+      UploadSource staged = fileUploadService.stageForDrive(src, cap);
+      assertThat(staged.writer()).isInstanceOf(UploadSource.Staged.class);
+      fileUploadService.discardStaged(staged);
+    }
+  }
+
+  @Test
+  void stageForDrive_overPerFileCap_rejectsWithoutWriting() {
+    boolean[] written = {false};
+    UploadSource src =
+        new UploadSource("big.zip", "application/zip", GB + 1, (store, path) -> written[0] = true);
+
+    assertThatThrownBy(() -> fileUploadService.stageForDrive(src, GB))
+        .isInstanceOf(FileSizeLimitExceededException.class)
+        .hasMessage("파일당 최대 1GB까지 업로드할 수 있습니다: big.zip");
+    assertThat(written[0]).isFalse();
+  }
+
+  @Test
+  void uploadForDrive_perFileCap_boundary() throws IOException {
+    assertThat(
+            fileUploadService
+                .uploadForDrive(
+                    UploadSource.of(sizedStub("p.jpg", "image/jpeg", 50L * 1024 * 1024)),
+                    testUserId,
+                    GB)
+                .fileCategory())
+        .isEqualTo("IMAGE");
+    assertThat(
+            fileUploadService
+                .uploadForDrive(
+                    UploadSource.of(sizedStub("z.zip", "application/zip", GB)), testUserId, GB)
+                .originalName())
+        .isEqualTo("z.zip");
+
+    MockMultipartFile over = sizedStub("z2.zip", "application/zip", GB + 1);
+    assertThatThrownBy(
+            () -> fileUploadService.uploadForDrive(UploadSource.of(over), testUserId, GB))
+        .isInstanceOf(FileSizeLimitExceededException.class)
+        .hasMessageContaining("파일당 최대 1GB");
+  }
+
+  /** 실제로 디코드되는 작은 PNG 바이트 — 썸네일 생성 여부를 가르는 테스트용. */
+  private static byte[] tinyPng() throws IOException {
+    java.awt.image.BufferedImage img =
+        new java.awt.image.BufferedImage(8, 8, java.awt.image.BufferedImage.TYPE_INT_RGB);
+    java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream();
+    javax.imageio.ImageIO.write(img, "png", out);
+    return out.toByteArray();
+  }
+
+  private String thumbnailPathOf(Long fileId) {
+    return dsl.select(FILE.THUMBNAIL_PATH)
+        .from(FILE)
+        .where(FILE.ID.eq(fileId))
+        .fetchOne(FILE.THUMBNAIL_PATH);
+  }
+
+  /** WP-2600: 10MB 를 넘는 드라이브 이미지는 전체 디코드(OOM)를 피하려고 썸네일 없이 저장한다. */
+  @Test
+  void uploadForDrive_imageOver10MB_skipsThumbnail() throws IOException {
+    byte[] png = tinyPng();
+    long over = 10L * 1024 * 1024 + 1;
+    UploadSource src =
+        new UploadSource(
+            "big.png", "image/png", over, (store, path) -> store.storeBytes(path, png));
+
+    FileUploadResponse r = fileUploadService.uploadForDrive(src, testUserId, GB);
+
+    assertThat(r.fileCategory()).isEqualTo("IMAGE");
+    assertThat(thumbnailPathOf(r.id())).isNull();
+  }
+
+  @Test
+  void uploadForDrive_imageAtOrBelow10MB_keepsThumbnail() throws IOException {
+    byte[] png = tinyPng();
+    UploadSource src =
+        new UploadSource(
+            "edge.png",
+            "image/png",
+            10L * 1024 * 1024,
+            (store, path) -> store.storeBytes(path, png));
+
+    FileUploadResponse r = fileUploadService.uploadForDrive(src, testUserId, GB);
+
+    assertThat(thumbnailPathOf(r.id())).isNotNull();
+  }
+
   @Test
   void uploadFiles_smallVideo_isClassifiedVideo() throws IOException {
     // WP-1519: 동영상은 VIDEO 범주로 저장된다(예전엔 OTHER 25MB 로 떨어졌다)

@@ -42,7 +42,7 @@ const EXT_MIME: Record<string, string> = {
   webm: 'video/webm',
   mov: 'video/quicktime',
   // 드라이브 동영상(WP-1519) — 서버 MimeNormalizer 의 동영상 확장자 표와 같은 목록·같은 값이다(바꾸면 함께 고친다).
-  // 업로드 사전 검사(pages/drive/uploadLimit)와 동영상 아이콘이 이 표로 동영상을 알아본다.
+  // 동영상 아이콘·재생 판정이 이 표로 동영상을 알아본다(업로드 사전 검사는 WP-2600 부터 형식과 무관한 1GB 라 쓰지 않는다).
   mkv: 'video/x-matroska',
   avi: 'video/x-msvideo',
   wmv: 'video/x-ms-wmv',

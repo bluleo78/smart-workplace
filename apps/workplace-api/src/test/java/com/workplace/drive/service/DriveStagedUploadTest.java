@@ -132,4 +132,18 @@ class DriveStagedUploadTest extends IntegrationTestBase {
     assertThat(writer.writtenPath).isNotNull();
     assertThat(fileStore.exists(writer.writtenPath)).isFalse();
   }
+
+  /** WP-2600: stage 를 통과한 50MB jpg(범주 상한 10MB 초과)가 저장(upload)에서 다시 범주 검사로 막히지 않고 끝까지 저장된다. */
+  @Test
+  void largeImage_passesStageAndSave_underPerFileCap() throws Exception {
+    long size = 50L * 1024 * 1024;
+    UploadSource source =
+        new UploadSource(
+            "큰사진.jpg", "image/jpeg", size, (store, path) -> store.storeBytes(path, new byte[] {1}));
+
+    DriveFileResponse saved =
+        stagedUpload.run(source, s -> fileService.upload(owner, spaceId, null, s));
+
+    assertThat(saved.fileId()).isNotNull();
+  }
 }

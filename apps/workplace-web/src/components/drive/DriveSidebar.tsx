@@ -47,6 +47,7 @@ import { driveKeys } from '../../hooks/queries/driveKeys'
 import { useDriveQuota } from '../../hooks/queries/useDriveQuota'
 import { useDriveSpaces } from '../../hooks/queries/useDriveSpaces'
 import { useSharedWithMe } from '../../hooks/queries/useSharedWithMe'
+import { DRIVE_UPLOAD_LIMIT_TEXT } from '../../pages/drive/uploadLimit'
 import type { DriveQuota, DriveQuotaBreakdown, DriveSpace } from '../../types/drive'
 import { DriveSpaceMemberDialog } from './DriveSpaceMemberDialog'
 import { SpaceTypeIcon } from './SpaceTypeIcon'
@@ -147,6 +148,10 @@ function DriveUsageBlock({ quota }: { quota: DriveQuota }) {
           style={{ width: `${Math.min(100, usageRatio * 100)}%` }}
         />
       </div>
+      {/* WP-2600: 파일 하나의 업로드 상한 — 저장 공간 블록이 보일 때 함께 보인다(형식과 무관하게 같은 값). */}
+      <p className="mt-1 text-xs text-muted-foreground" data-testid="drive-upload-limit">
+        {DRIVE_UPLOAD_LIMIT_TEXT}
+      </p>
       {breakdown && expanded && (
         <ul id={breakdownId} data-testid="drive-usage-breakdown" className="mt-2 space-y-1 text-xs">
           {USAGE_ROWS.map((row) => (
