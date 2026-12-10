@@ -5,6 +5,7 @@ import static com.workplace.jooq.Tables.MEMBERSHIP;
 import static com.workplace.jooq.Tables.TENANT;
 import static com.workplace.jooq.Tables.USER;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.awaitility.Awaitility.await;
 import static org.mockito.Mockito.clearInvocations;
 
 import com.workplace.contacts.dto.ExternalContactRequest;
@@ -15,10 +16,15 @@ import com.workplace.global.realtime.SseRegistry;
 import com.workplace.global.tenant.TenantContext;
 import com.workplace.support.ExternalClientMockedTestBase;
 import com.workplace.support.ResourceChangedCapture;
+import com.workplace.support.TestFixtures;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.List;
+import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
+import java.util.function.Predicate;
 import org.jooq.DSLContext;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -38,6 +44,7 @@ class ContactResourceChangedIntegrationTest extends ExternalClientMockedTestBase
   private final List<Long> userIds = new ArrayList<>();
   private Long owner;
   private Long colleague;
+  private Long admin;
   private Long otherTenantUser;
 
   @BeforeEach
@@ -45,6 +52,9 @@ class ContactResourceChangedIntegrationTest extends ExternalClientMockedTestBase
     TenantContext.set(1L);
     owner = user("owner", true);
     colleague = user("colleague", true);
+    // 워크스페이스 활성 ADMIN — PERSONAL 연락처 변경도 받아야 하는 관리자(WP-2683)
+    admin = user("admin", true);
+    TestFixtures.grantRole(baseDsl, admin, "ADMIN");
     otherTenantUser = user("other", false);
     long t2 =
         baseDsl
@@ -98,6 +108,26 @@ class ContactResourceChangedIntegrationTest extends ExternalClientMockedTestBase
     return ResourceChangedCapture.capture(registry, "contact", op).recipients();
   }
 
+  /**
+   * 이 연락처의 contact/op 이벤트 수신자를 모두 합친다 — PERSONAL 변경은 소유자(USER)·관리자(TENANT_ADMIN) 이벤트가 따로 나가므로 둘 다 올
+   * 때까지 최대 2초 기다린다. 첫 확인을 300ms 미뤄(pollDelay) 늦게 오는 잘못된 이벤트(예: TENANT 로 샌 것)까지 모아야 doesNotContain
+   * 단언이 헛통과하지 않는다. 공유 mock 의 다른 시험 이벤트는 연락처 id 로 거른다.
+   */
+  private Set<Long> recipientsFor(String op, long contactId) {
+    Predicate<Map<String, Object>> match =
+        p ->
+            "contact".equals(p.get("resource"))
+                && op.equals(p.get("op"))
+                && p.get("ids") instanceof List<?> ids
+                && ids.contains(contactId);
+    return await()
+        .pollDelay(Duration.ofMillis(300))
+        .atMost(Duration.ofSeconds(2))
+        .until(
+            () -> ResourceChangedCapture.allRecipients(registry, match),
+            all -> all.contains(owner) && all.contains(admin));
+  }
+
   @Test
   @DisplayName("SHARED 연락처 생성은 같은 테넌트 구성원에게, 다른 테넌트는 제외")
   void sharedContactCreate_reachesTenantMember() {
@@ -107,11 +137,35 @@ class ContactResourceChangedIntegrationTest extends ExternalClientMockedTestBase
   }
 
   @Test
-  @DisplayName("PERSONAL 연락처 생성은 소유자에게만")
-  void personalContactCreate_ownerOnly() {
+  @DisplayName("PERSONAL 연락처 생성은 소유자와 관리자에게만")
+  void personalContactCreate_reachesOwnerAndAdminOnly() {
     clearInvocations(registry);
-    service.create(owner, req("PERSONAL"), true);
-    assertThat(capture("created")).containsExactly(owner);
+    long id = service.create(owner, req("PERSONAL"), true).id();
+    assertThat(recipientsFor("created", id))
+        .contains(owner, admin)
+        .doesNotContain(colleague, otherTenantUser);
+  }
+
+  @Test
+  @DisplayName("PERSONAL 연락처 수정은 관리자에게도 간다")
+  void personalContactUpdate_reachesAdmin() {
+    long id = service.create(owner, req("PERSONAL"), true).id();
+    clearInvocations(registry);
+    service.update(
+        owner,
+        id,
+        new UpdateExternalContactRequest("새이름", null, null, null, null, null, null),
+        true);
+    assertThat(recipientsFor("updated", id)).contains(owner, admin).doesNotContain(colleague);
+  }
+
+  @Test
+  @DisplayName("PERSONAL 연락처 삭제는 관리자에게도 간다")
+  void personalContactDelete_reachesAdmin() {
+    long id = service.create(owner, req("PERSONAL"), true).id();
+    clearInvocations(registry);
+    service.delete(owner, id);
+    assertThat(recipientsFor("deleted", id)).contains(owner, admin).doesNotContain(colleague);
   }
 
   @Test

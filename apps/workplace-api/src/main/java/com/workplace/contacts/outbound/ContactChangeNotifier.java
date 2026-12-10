@@ -4,6 +4,7 @@ import com.workplace.global.realtime.ResourceChangedEvent;
 import com.workplace.global.realtime.UserAudienceResolver;
 import com.workplace.global.tenant.TenantContext;
 import com.workplace.tenant.outbound.TenantAudienceResolver;
+import com.workplace.user.outbound.TenantAdminAudienceResolver;
 import java.util.List;
 import java.util.Map;
 import lombok.RequiredArgsConstructor;
@@ -12,8 +13,8 @@ import org.springframework.stereotype.Component;
 
 /**
  * 외부 연락처·즐겨찾기 변경 → {@link ResourceChangedEvent} 발행 헬퍼 (WP-64). SHARED 연락처는 테넌트 전원의 목록에 보이므로 TENANT
- * 로, PERSONAL 은 소유자에게만 보낸다. 즐겨찾기는 호출자 본인 화면에만 영향이 있어 USER 로 보내고 대상 종류·id 를 식별 필드로 싣는다. 반드시 쓰기 트랜잭션
- * 안에서 호출해야 한다(AFTER_COMMIT).
+ * 로, PERSONAL 은 소유자와 관리자에게 보낸다(관리자는 그룹 「소속 멤버」로 남의 개인 연락처를 볼 수 있다 — WP-547·WP-2683). 즐겨찾기는 호출자 본인
+ * 화면에만 영향이 있어 USER 로 보내고 대상 종류·id 를 식별 필드로 싣는다. 반드시 쓰기 트랜잭션 안에서 호출해야 한다(AFTER_COMMIT).
  */
 @Component
 @RequiredArgsConstructor
@@ -26,12 +27,21 @@ public class ContactChangeNotifier {
 
   /**
    * 연락처 자체의 생성·수정·삭제. sharedBeforeOrAfter — 변경 전이나 후 어느 한쪽이라도 SHARED 였는지(공유→개인 전환 시에도 다른 구성원의 목록에서
-   * 사라져야 하므로 TENANT 로 보낸다). ownerId 는 연락처 소유자(ADMIN 이 대신 수정해도 소유자 기준).
+   * 사라져야 하므로 TENANT 로 보낸다). ownerId 는 연락처 소유자(ADMIN 이 대신 수정해도 소유자 기준). PERSONAL 이면 소유자(USER) 이벤트에
+   * 더해 워크스페이스 활성 관리자(TENANT_ADMIN) 이벤트를 하나 더 낸다 — 소유자가 관리자면 두 번 받을 수 있으나 무효화는 멱등이라 중복 제거하지 않는다.
    */
   public void contactChanged(
       String op, long contactId, long ownerId, boolean sharedBeforeOrAfter, Long actorId) {
-    String scope = sharedBeforeOrAfter ? TenantAudienceResolver.SCOPE : UserAudienceResolver.SCOPE;
-    long scopeId = sharedBeforeOrAfter ? TenantContext.require() : ownerId;
+    if (sharedBeforeOrAfter) {
+      publish(op, contactId, TenantAudienceResolver.SCOPE, TenantContext.require(), actorId);
+      return;
+    }
+    publish(op, contactId, UserAudienceResolver.SCOPE, ownerId, actorId);
+    publish(op, contactId, TenantAdminAudienceResolver.SCOPE, TenantContext.require(), actorId);
+  }
+
+  /** 연락처 하나의 변경 이벤트를 주어진 수신 범위(scope·scopeId)로 발행한다 — 범위만 다른 이벤트를 여럿 낼 때 나머지 값을 한곳에 둔다. */
+  private void publish(String op, long contactId, String scope, long scopeId, Long actorId) {
     publisher.publishEvent(
         ResourceChangedEvent.of(
             RESOURCE_CONTACT, op, scope, scopeId, List.of(contactId), Map.of(), actorId));
