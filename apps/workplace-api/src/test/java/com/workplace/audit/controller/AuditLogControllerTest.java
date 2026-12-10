@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
@@ -15,6 +16,7 @@ import com.workplace.audit.dto.AuditLogFilter;
 import com.workplace.audit.dto.AuditLogResponse;
 import com.workplace.audit.exception.AuditLogExportLimitException;
 import com.workplace.audit.service.AuditLogCsv;
+import com.workplace.audit.service.AuditLogExportKey;
 import com.workplace.audit.service.AuditLogExportService;
 import com.workplace.audit.service.AuditLogService;
 import com.workplace.auth.repository.AgentApiKeyRepository;
@@ -265,7 +267,16 @@ class AuditLogControllerTest extends WebMvcSliceTestBase {
     mockAuthentication("audit:read");
     when(exportService.prepare(any(), any()))
         .thenReturn(
-            new AuditLogExportService.Prepared("감사-로그-20261210-1900.csv", List.of(sampleRow())));
+            new AuditLogExportService.Prepared(
+                "감사-로그-20261210-1900.csv",
+                new AuditLogFilter(null, null, null, null, null, null, null),
+                new AuditLogExportKey(sampleRow().actionTime(), 1L),
+                1L,
+                1));
+
+    when(exportService.readPage(any(), any()))
+        .thenReturn(List.of(sampleRow()))
+        .thenReturn(List.of());
 
     MvcResult started =
         mockMvc
@@ -290,11 +301,46 @@ class AuditLogControllerTest extends WebMvcSliceTestBase {
     assertThat(lines[1]).startsWith("2026-01-02 00:30:00,admin,CREATE,dataset");
   }
 
+  // WP-2666: 0건이면 본문은 머리줄만 쓰고 DB 페이지를 읽지 않는다.
+  @Test
+  void export_zeroRows_headerOnly_andNeverReadsPage() throws Exception {
+    mockAuthentication("audit:read");
+    when(exportService.prepare(any(), any()))
+        .thenReturn(
+            new AuditLogExportService.Prepared(
+                "a.csv",
+                new AuditLogFilter(null, null, null, null, null, null, null),
+                null,
+                0L,
+                0));
+
+    MvcResult started =
+        mockMvc
+            .perform(
+                get("/api/v1/admin/audit-logs/export")
+                    .header("Authorization", "Bearer valid-token"))
+            .andReturn();
+    var res =
+        started.getRequest().isAsyncStarted()
+            ? mockMvc.perform(asyncDispatch(started)).andReturn().getResponse()
+            : started.getResponse();
+
+    assertThat(res.getContentAsString(StandardCharsets.UTF_8))
+        .isEqualTo("\uFEFF" + String.join(",", AuditLogCsv.HEADERS) + "\r\n");
+    verify(exportService, never()).readPage(any(), any());
+  }
+
   @Test
   void export_passesFiltersToService() throws Exception {
     mockAuthentication("audit:read");
     when(exportService.prepare(any(), any()))
-        .thenReturn(new AuditLogExportService.Prepared("a.csv", List.of()));
+        .thenReturn(
+            new AuditLogExportService.Prepared(
+                "a.csv",
+                new AuditLogFilter(null, null, null, null, null, null, null),
+                null,
+                0L,
+                0));
 
     mockMvc
         .perform(

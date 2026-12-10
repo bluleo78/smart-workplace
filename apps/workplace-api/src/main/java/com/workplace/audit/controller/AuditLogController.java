@@ -3,18 +3,21 @@ package com.workplace.audit.controller;
 import com.workplace.audit.dto.AuditLogFilter;
 import com.workplace.audit.dto.AuditLogResponse;
 import com.workplace.audit.service.AuditLogCsv;
+import com.workplace.audit.service.AuditLogExportRows;
 import com.workplace.audit.service.AuditLogExportService;
 import com.workplace.audit.service.AuditLogService;
 import com.workplace.global.dto.PageResponse;
 import com.workplace.global.export.CsvWriter;
 import com.workplace.global.security.RequirePermission;
+import com.workplace.global.tenant.TenantContext;
 import com.workplace.global.time.SupportedDateTime;
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
+import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.time.LocalDateTime;
-import java.util.List;
 import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.format.annotation.DateTimeFormat;
 import org.springframework.http.ContentDisposition;
 import org.springframework.http.HttpHeaders;
@@ -28,6 +31,7 @@ import org.springframework.web.servlet.mvc.method.annotation.StreamingResponseBo
 /** 감사 로그 REST API. @Validated 로 쿼리 파라미터 Bean Validation 활성화. */
 @RestController
 @RequestMapping("/api/v1/admin/audit-logs")
+@Slf4j
 @RequiredArgsConstructor
 @Validated
 public class AuditLogController {
@@ -72,8 +76,8 @@ public class AuditLogController {
   }
 
   /**
-   * 감사 로그 CSV 내보내기(WP-2656) — 목록과 같은 7개 필터로 거른 행 전체를 파일로 내려준다. 행은 서비스가 트랜잭션 안에서 모아 오고(RLS), 스트림 람다는
-   * 쓰기만 한다. 리터럴 경로라 다른 매핑과 겹치지 않는다.
+   * 감사 로그 CSV 내보내기(WP-2656) — 목록과 같은 7개 필터로 거른 행 전체를 파일로 내려준다. 행은 키셋 페이지(1,000행)마다 서비스가 짧은 트랜잭션으로
+   * 읽고(RLS, WP-2666), 스트림 람다는 테넌트를 다시 세워 쓰기만 한다. 리터럴 경로라 다른 매핑과 겹치지 않는다.
    */
   @GetMapping("/export")
   @RequirePermission("audit:read")
@@ -93,6 +97,7 @@ public class AuditLogController {
           @SupportedDateTime
           LocalDateTime endDate) {
     Long me = (Long) auth.getPrincipal();
+    Long tenantId = TenantContext.get();
     AuditLogExportService.Prepared p =
         exportService.prepare(
             new AuditLogFilter(search, userId, actionType, resource, result, startDate, endDate),
@@ -105,14 +110,30 @@ public class AuditLogController {
                 .filename(p.filename(), StandardCharsets.UTF_8)
                 .build()
                 .toString())
-        .body(out -> CsvWriter.write(AuditLogCsv.HEADERS, rowsOf(p), out));
-  }
-
-  /**
-   * 응답 행을 CSV 셀 목록으로 바꾸는 지연 Iterable — 쓰는 순간에 한 행씩 바꿔, 50,000건 내보내기에서 셀 목록 전체를 한 번 더 메모리에 만들지
-   * 않는다(DB 조회는 이미 트랜잭션 안에서 끝났다).
-   */
-  private static Iterable<List<String>> rowsOf(AuditLogExportService.Prepared p) {
-    return () -> p.rows().stream().map(AuditLogCsv::toRow).iterator();
+        .body(
+            out -> {
+              // 스트림 본문은 요청 스레드 밖에서 돌아 TenantContext 가 비므로 캡처한 테넌트를 다시 세운다(RLS). 페이지마다 서비스가 짧은
+              // 트랜잭션을 연다. 이전 값을 기억했다가 복원한다(같은 스레드에서 쓰는 경우 호출자의 컨텍스트를 지우지 않게).
+              Long previous = TenantContext.get();
+              TenantContext.set(tenantId);
+              try {
+                CsvWriter.write(AuditLogCsv.HEADERS, new AuditLogExportRows(exportService, p), out);
+              } catch (IOException e) {
+                // 클라이언트가 끊은 경우 등 — 정상적인 일이라 소음 없이 debug 만 남기고 전파한다.
+                log.debug("감사 로그 CSV 내보내기 쓰기 중 연결 끊김", e);
+                throw e;
+              } catch (RuntimeException e) {
+                // 이미 200 으로 시작돼 상태를 바꿀 수 없다. 삼키면 잘린 CSV 가 정상 완료로 내려가 감사·심사 제출물이 조용히 불완전해지므로,
+                // 로그를 남기고 다시 던져 연결이 끊기게 한다(받는 쪽이 실패로 안다).
+                log.warn("감사 로그 CSV 내보내기 쓰기 중 실패", e);
+                throw e;
+              } finally {
+                if (previous == null) {
+                  TenantContext.clear();
+                } else {
+                  TenantContext.set(previous);
+                }
+              }
+            });
   }
 }
