@@ -18,7 +18,7 @@ import {
   AlertDialogTitle,
 } from '@/components/ui/alert-dialog';
 import { Button } from '@/components/ui/button';
-import { cn } from '@/lib/utils';
+import { cn, objectParticle } from '@/lib/utils';
 
 import { projectsApi } from '../../../api/projects';
 import { GroupMembers } from '../../../components/members/GroupMembers';
@@ -115,6 +115,8 @@ export function MemberManagement({ projectKey, agentOnly = false, ownerId, canMa
   );
   // 기존 직접 멤버 id 집합 — picker 에서 disabled 처리에 사용. 부서로 들어온 사람은 직접 멤버(예: 소유자)로 더할 수 있어 넣지 않는다.
   const existingIds = useMemo(() => new Set(directMembers.map((m) => m.userId)), [directMembers]);
+  // 조직 제거 확인창 문구용 이름 — 조사(을/를)는 이름 받침에 맞춘다(WP-2670).
+  const removeGroupName = confirmRemoveGroup?.name ?? '';
   const existingGroupIds = useMemo(
     () => new Set((groups.data ?? []).map((g) => g.groupId)),
     [groups.data],
@@ -131,7 +133,8 @@ export function MemberManagement({ projectKey, agentOnly = false, ownerId, canMa
   const onPick = async (user: MemberPickerCandidate) => {
     try {
       await addMember.mutateAsync({ userId: user.id, role: agentOnly ? 'MEMBER' : newRole });
-      toast.success(`${user.name} 을(를) 추가했습니다`);
+      // WP-2670: 이름 받침에 맞는 조사(을/를) — 고정 「을(를)」 표기를 쓰지 않는다.
+      toast.success(`${user.name}${objectParticle(user.name)} 추가했습니다`);
     } catch (e) {
       handleApiError(e, '멤버 추가에 실패했습니다');
     }
@@ -141,7 +144,7 @@ export function MemberManagement({ projectKey, agentOnly = false, ownerId, canMa
   const onPickPerson = async (userId: number) => {
     try {
       const added = await addMember.mutateAsync({ userId, role: newRole });
-      toast.success(added?.name ? `${added.name} 을(를) 추가했습니다` : '멤버를 추가했습니다');
+      toast.success(added?.name ? `${added.name}${objectParticle(added.name)} 추가했습니다` : '멤버를 추가했습니다');
     } catch (e) {
       handleApiError(e, '멤버 추가에 실패했습니다');
     }
@@ -151,7 +154,7 @@ export function MemberManagement({ projectKey, agentOnly = false, ownerId, canMa
   const onPickDepartment = async (group: GroupOption) => {
     try {
       await addGroup.mutateAsync(group.id);
-      toast.success(`조직 ${group.name} 을(를) 멤버로 추가했습니다`);
+      toast.success(`조직 ${group.name}${objectParticle(group.name)} 멤버로 추가했습니다`);
     } catch (e) {
       handleApiError(e, '조직 추가에 실패했습니다');
     }
@@ -464,7 +467,7 @@ export function MemberManagement({ projectKey, agentOnly = false, ownerId, canMa
         <AlertDialogHeader>
           <AlertDialogTitle>멤버 제거</AlertDialogTitle>
           <AlertDialogDescription>
-            {confirmRemove?.name}을(를) 프로젝트에서 제거하시겠습니까? 이 작업은 되돌릴 수 없습니다.
+            {confirmRemove?.name}{objectParticle(confirmRemove?.name ?? '')} 프로젝트에서 제거하시겠습니까? 이 작업은 되돌릴 수 없습니다.
           </AlertDialogDescription>
           <DeleteImpactNote note={removeImpactNote} />
         </AlertDialogHeader>
@@ -482,8 +485,8 @@ export function MemberManagement({ projectKey, agentOnly = false, ownerId, canMa
           <AlertDialogDescription>
             {/* 공개 프로젝트는 멤버가 아니어도 읽을 수 있어 「더는 볼 수 없다」고 하지 않는다(WP-1128) — 멤버·담당에서 빠지는 것만 알린다. */}
             {openProject
-              ? `이 프로젝트에서 조직 ${confirmRemoveGroup?.name}을(를) 제거할까요? 그 조직(하위 조직 포함) 사람은 직접 멤버가 아니면 멤버에서 빠지고, 맡은 이슈의 담당자에서도 빠져요. 공개 프로젝트라 프로젝트는 계속 볼 수 있어요.`
-              : `이 프로젝트에서 조직 ${confirmRemoveGroup?.name}을(를) 제거할까요? 그 조직(하위 조직 포함) 사람은 직접 멤버가 아니면 이 프로젝트를 더는 볼 수 없고, 맡은 이슈의 담당자에서도 빠져요.`}
+              ? `이 프로젝트에서 조직 ${removeGroupName}${objectParticle(removeGroupName)} 제거할까요? 그 조직(하위 조직 포함) 사람은 직접 멤버가 아니면 멤버에서 빠지고, 맡은 이슈의 담당자에서도 빠져요. 공개 프로젝트라 프로젝트는 계속 볼 수 있어요.`
+              : `이 프로젝트에서 조직 ${removeGroupName}${objectParticle(removeGroupName)} 제거할까요? 그 조직(하위 조직 포함) 사람은 직접 멤버가 아니면 이 프로젝트를 더는 볼 수 없고, 맡은 이슈의 담당자에서도 빠져요.`}
           </AlertDialogDescription>
         </AlertDialogHeader>
         <AlertDialogFooter>

@@ -25,7 +25,7 @@ function groupNode(id: number, name: string, children: UserGroupNode[] = [], vis
 
 /** 조직도 — 개발팀(10) 아래 백엔드(12), 디자인팀(20). 내 그룹 개발 스터디(30). */
 const TREE: UserGroupTree = {
-  shared: [groupNode(10, '개발팀', [groupNode(12, '백엔드')]), groupNode(20, '디자인팀')],
+  shared: [groupNode(10, '개발팀', [groupNode(12, '백엔드')]), groupNode(20, '디자인팀'), groupNode(21, '기획부')],
   personal: [groupNode(30, '개발 스터디', [], 'PERSONAL')],
 }
 
@@ -47,6 +47,9 @@ const STUDY: UserGroupDetail = {
 const member = (userId: number, name: string, role: MemberResponse['role'], direct: boolean): MemberResponse => ({
   userId, username: `u${userId}`, name, kind: 'HUMAN', role, createdAt: null, active: true, direct,
 })
+
+/** POST 응답에 실을 추가된 사람 이름 — 조사 판정(WP-2670)이 받침 없는·영문 이름을 보게 테스트가 바꿔 넣는다(없으면 「사용자N」). */
+const addedNames: Record<number, string> = {}
 
 const DEV: ProjectMemberGroup = { groupId: 10, name: '개발팀', role: 'MEMBER', memberCount: 12 }
 
@@ -75,10 +78,12 @@ function openSection(
       http.post(`${API}/members`, async ({ request }) => {
         const body = (await request.json()) as { userId: number; role: MemberResponse['role'] }
         writes.push({ method: 'POST', path: 'members', body })
-        const added = member(body.userId, `사용자${body.userId}`, body.role, true)
+        const added = member(body.userId, addedNames[body.userId] ?? `사용자${body.userId}`, body.role, true)
         members = [...members, added]
         return HttpResponse.json(added, { status: 201 })
       }),
+      // 멤버 제거 확인창이 담당 이슈 수를 조회한다 — 이 파일의 조사 시험(WP-2670)이 확인창을 연다.
+      http.get(`${API}/members/:userId/assigned-issue-count`, () => HttpResponse.json({ count: 0 })),
       http.get(`${API}/member-groups`, () => HttpResponse.json(groups)),
       http.post(`${API}/member-groups`, async ({ request }) => {
         const body = (await request.json()) as { groupId: number; role: string }
@@ -181,10 +186,50 @@ describe('프로젝트 멤버 — 조직도 부서(WP-1057)', () => {
     expect(await screen.findByText('개발 스터디에서 2명 추가 (이미 있는 1명 제외)')).toBeInTheDocument()
   })
 
+  // WP-2670: 이름 받침에 맞는 조사 — 받침 없음 「를」·있음 「을」·한글이 아니면 「을(를)」.
+  test('사람 추가 토스트는 이름 받침에 맞는 조사를 붙인다 — 김철수를·박민준을·Bob을(를)', async () => {
+    addedNames[8] = '김철수'
+    addedNames[11] = '박민준'
+    addedNames[12] = 'Bob'
+    const { user } = openSection([], true, false, () => {
+      const content = [
+        createMember({ userId: 8, username: 'a', name: '김철수' }),
+        createMember({ userId: 11, username: 'b', name: '박민준' }),
+        createMember({ userId: 12, username: 'c', name: 'Bob' }),
+      ]
+      return HttpResponse.json({ content, page: 0, size: 20, totalElements: 3, totalPages: 1 })
+    })
+    await openPicker(user)
+    await user.click(await screen.findByTestId('project-member-picker-person-8'))
+    expect(await screen.findByText('김철수를 추가했습니다')).toBeInTheDocument()
+    await user.click(await screen.findByTestId('project-member-picker-person-11'))
+    expect(await screen.findByText('박민준을 추가했습니다')).toBeInTheDocument()
+    await user.click(await screen.findByTestId('project-member-picker-person-12'))
+    expect(await screen.findByText('Bob을(를) 추가했습니다')).toBeInTheDocument()
+    for (const id of [8, 11, 12]) delete addedNames[id]
+  })
+
+  test('조직 추가 토스트·조직 제거 확인창·멤버 제거 확인창이 이름 받침에 맞는 조사를 붙인다(WP-2670)', async () => {
+    const { user } = openSection([DEV])
+    await openPicker(user)
+    await user.click(await screen.findByTestId('project-member-picker-department-21'))
+    expect(await screen.findByText('조직 기획부를 멤버로 추가했습니다')).toBeInTheDocument()
+    await user.click(await screen.findByTestId('project-member-picker-department-20'))
+    expect(await screen.findByText('조직 디자인팀을 멤버로 추가했습니다')).toBeInTheDocument()
+    await user.keyboard('{Escape}')
+    // 멤버 제거 확인창 — 김하나(받침 없음)
+    await user.click(await screen.findByTestId('member-remove-2'))
+    expect(await screen.findByText(/김하나를 프로젝트에서 제거하시겠습니까\?/)).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: '취소' }))
+    // 조직 제거 확인창 — 개발팀(받침 있음)
+    await user.click(await screen.findByTestId('member-group-remove-10'))
+    expect(await screen.findByText(/조직 개발팀을 제거할까요\?/)).toBeInTheDocument()
+  })
+
   test('부서 제거는 확인 뒤에만 DELETE 하고 목록에서 빠진다', async () => {
     const { user, writes } = openSection([DEV])
     await user.click(await screen.findByTestId('member-group-remove-10'))
-    expect(await screen.findByText(/조직 개발팀을\(를\) 제거할까요\?/)).toBeInTheDocument()
+    expect(await screen.findByText(/조직 개발팀을 제거할까요\?/)).toBeInTheDocument()
     expect(writes).toHaveLength(0)
     await user.click(screen.getByTestId('member-group-remove-confirm'))
     await waitFor(() => expect(writes).toEqual([{ method: 'DELETE', path: 'member-groups/10' }]))
