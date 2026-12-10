@@ -13,6 +13,8 @@ import static com.workplace.support.TestFixtures.uniqueProjectKey;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.awaitility.Awaitility.await;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.argThat;
+import static org.mockito.Mockito.after;
 import static org.mockito.Mockito.clearInvocations;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.timeout;
@@ -23,6 +25,7 @@ import com.workplace.devlink.FakeGitLab;
 import com.workplace.devlink.repository.DevLinkRepository;
 import com.workplace.devlink.service.DevLinkSyncService.SyncOutcome;
 import com.workplace.global.outbound.AiAgentEventClient;
+import com.workplace.global.outbound.EventEnvelope;
 import com.workplace.global.realtime.ResourceChangedEvent;
 import com.workplace.global.security.EncryptionService;
 import com.workplace.global.tenant.TenantContext;
@@ -35,6 +38,7 @@ import com.workplace.issue.service.IssueService;
 import com.workplace.issue.workflow.dto.CreateWorkflowRequest;
 import com.workplace.issue.workflow.dto.UpdateWorkflowRequest;
 import com.workplace.issue.workflow.service.WorkflowDefinitionService;
+import com.workplace.issue.workflow.service.WorkflowTriggerExecutorConfig;
 import com.workplace.jooq.tables.records.NotificationRecord;
 import com.workplace.notify.dto.NotificationActor;
 import com.workplace.notify.dto.NotificationResponse;
@@ -54,8 +58,10 @@ import com.workplace.watcher.repository.IssueWatcherRepository;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.Callable;
 import java.util.stream.Collectors;
 import org.jooq.DSLContext;
 import org.jooq.Result;
@@ -73,9 +79,9 @@ import org.springframework.test.context.event.RecordApplicationEvents;
  * 번지지 않는지 본다.
  *
  * <p>왜 클래스에 {@code @Transactional} 이 없나: 알림·갱신·요약·트리거 리스너가 모두 커밋 뒤(AFTER_COMMIT)에만 돌아서 테스트 트랜잭션
- * 안에서는 불리지 않는다. 동기화가 스스로 커밋하게 두고, 비동기 실행기가 비기를 기다린({@link AsyncPools#awaitAllIdleQuietly}) 다음
- * DB·이벤트를 본다. 만든 행은 {@link #cleanup} 이 직접 지운다({@code WorkflowTriggerTest} 와 같은 방식). 기존 단언(이력·멱등 등)은
- * {@link DevLinkAutoStatusTest} 가 본다.
+ * 안에서는 불리지 않는다. 동기화가 스스로 커밋하게 두고, 생겨야 할 결과는 그 결과 자체를 기다리고, 생기지 않아야 할 결과는 결과 풀이 빈 뒤({@link
+ * #assertStaysTrue}) 기간 동안 없음을 확인한다(WP-2672). 만든 행은 {@link #cleanup} 이 직접 지운다({@code
+ * WorkflowTriggerTest} 와 같은 방식). 기존 단언(이력·멱등 등)은 {@link DevLinkAutoStatusTest} 가 본다.
  */
 @RecordApplicationEvents
 class DevLinkAutoStatusEventsTest extends ExternalClientMockedTestBase {
@@ -87,6 +93,21 @@ class DevLinkAutoStatusEventsTest extends ExternalClientMockedTestBase {
 
   /** 비동기 결과를 기다리는 상한 — 풀테스트에서 비동기 풀이 바빠도 결과가 생길 만큼(WP-2672). */
   private static final Duration WAIT = Duration.ofSeconds(10);
+
+  /** 결과 풀이 빈 뒤에도 조건이 참으로 남아야 하는 기간({@link #assertStaysTrue}, WP-2672). */
+  private static final Duration QUIET = Duration.ofSeconds(1);
+
+  /**
+   * 상태 변경 이벤트가 결과(알림·ai-agent 발사·AI 요약·트리거 실행)를 만드는 비동기 풀. 모두 AFTER_COMMIT 핸들러가 커밋한 스레드에서 바로 일을
+   * 넣으므로, 커밋 뒤 이 풀들이 비면 그 결과는 이미 생겼다.
+   */
+  private static final List<String> EVENT_POOLS =
+      List.of(
+          "notifyEventExecutor",
+          "aiAgentEventExecutor",
+          "issueAiSummaryExecutor",
+          WorkflowTriggerExecutorConfig.EXECUTOR,
+          WorkflowTriggerExecutorConfig.FALLBACK_EXECUTOR);
 
   @Autowired DSLContext dsl;
   @Autowired ApplicationContext ctx;
@@ -164,7 +185,9 @@ class DevLinkAutoStatusEventsTest extends ExternalClientMockedTestBase {
           return null;
         });
     // 이슈 만들기·담당 지정이 낸 알림·이벤트는 비워 두고 시작한다 — 아래 단언은 연동 변경이 낸 것만 본다.
+    // awaitAllIdleQuietly 는 3초 안에 비지 않는 풀을 넘기므로, 결과를 내는 풀은 더 길게(넘으면 넘어간다) 기다린 뒤 지운다(WP-2672).
     AsyncPools.awaitAllIdleQuietly(ctx);
+    AsyncPools.awaitIdleTogetherQuietly(ctx, WAIT, EVENT_POOLS);
     clearInvocations(aiAgentEventClient);
     // 담당자(사람·AI)와 워처를 이벤트 없이 직접 시드한다.
     callInTenant(
@@ -185,8 +208,9 @@ class DevLinkAutoStatusEventsTest extends ExternalClientMockedTestBase {
     serve();
     assertThat(syncService.syncProject(projectId, NOW.minusSeconds(3600)))
         .isEqualTo(SyncOutcome.SYNCED);
-    // 시드·기준 조회가 낸 이벤트·호출은 지우고 본 시험을 시작한다.
+    // 시드·기준 조회가 낸 이벤트·호출은 지우고 본 시험을 시작한다(위와 같이 결과 풀이 빈 뒤에 지운다).
     AsyncPools.awaitAllIdleQuietly(ctx);
+    AsyncPools.awaitIdleTogetherQuietly(ctx, WAIT, EVENT_POOLS);
     events.clear();
     clearInvocations(aiAgentEventClient, summaryService);
   }
@@ -278,9 +302,8 @@ class DevLinkAutoStatusEventsTest extends ExternalClientMockedTestBase {
     // 다른 비동기 풀도 풀테스트에서 바쁠 수 있어 위 조건 대기와 같은 10초까지 기다린다(WP-2672).
     verify(summaryService, timeout(WAIT.toMillis()))
         .onStatusChanged(any(IssueStatusChangedEvent.class));
-    // (d) 트리거 실행 없음.
-    assertThat(runCount(issue1)).isZero();
-    // (e) 담당 AI 가 있어도 ai-agent 로 보내지 않는다.
+    // (d) 트리거 실행 없음 · (e) 담당 AI 가 있어도 ai-agent 로 보내지 않는다.
+    assertStaysTrue(() -> runCount(issue1) == 0);
     verify(aiAgentEventClient, never()).publish(any());
 
     // 같은 이슈를 사람이 진행 중으로 바꾸면 트리거가 시작한다 — 연동만 건너뛴다는 대조.
@@ -311,11 +334,12 @@ class DevLinkAutoStatusEventsTest extends ExternalClientMockedTestBase {
                     null,
                     null,
                     null)));
-    AsyncPools.awaitAllIdleQuietly(ctx);
-    // 위와 같은 이유(WP-2672)로, 트리거 실행이 생길 때까지 기다린다.
-    await().atMost(WAIT).untilAsserted(() -> assertThat(runCount(issue1)).isEqualTo(1));
+    // 트리거 실행은 정확히 1건이어야 한다 — 연동이 늦게 만든 실행이 섞이면 2건이 된다(WP-2672).
+    assertStaysTrue(() -> runCount(issue1) == 1);
     // (e) 양성 대조 — 같은 이슈의 사람 변경은 담당 AI 에게 ai-agent 로 발사된다(그래서 위의 never 가 헛통과가 아니다).
-    verify(aiAgentEventClient, timeout(WAIT.toMillis()).times(1)).publish(any());
+    // 이 이슈의 사람(owner) 변경 발사만 세어 정확히 1번인지 본다 — 트리거 실행이 낸 다른 발사는 대조 대상이 아니다.
+    verify(aiAgentEventClient, after(QUIET.toMillis()).times(1))
+        .publish(argThat(this::isOwnerStatusChange));
   }
 
   /** 이미 진행 중인 이슈는 열린 MR 이 와도 알림·갱신 이벤트가 없다. */
@@ -350,27 +374,36 @@ class DevLinkAutoStatusEventsTest extends ExternalClientMockedTestBase {
     assertNothingEmitted();
   }
 
+  /** 연동 변경이 알림·갱신 이벤트·ai-agent 발사를 내지 않았는지 본다. */
   private void assertNothingEmitted() {
-    assertThat(
-            callInTenant(
-                1L,
-                () ->
-                    baseDsl.fetchCount(
-                        NOTIFICATION,
-                        NOTIFICATION
-                            .ISSUE_ID
-                            .eq(issue1)
-                            .and(NOTIFICATION.TYPE.eq("STATUS_CHANGED")))))
-        .isZero();
-    assertThat(
-            events.stream(ResourceChangedEvent.class)
-                .filter(e -> "issue".equals(e.resource()))
-                .filter(e -> e.ids().contains(issue1)))
-        .isEmpty();
+    assertStaysTrue(
+        () ->
+            notificationRows().isEmpty()
+                && events.stream(ResourceChangedEvent.class)
+                    .filter(e -> "issue".equals(e.resource()))
+                    .noneMatch(e -> e.ids().contains(issue1)));
     verify(aiAgentEventClient, never()).publish(any());
   }
 
   // ---- 도우미 ----
+
+  /**
+   * 결과 풀({@link #EVENT_POOLS})이 한꺼번에 빈 뒤(넘으면 실패) {@link #QUIET} 동안 조건이 참으로 남는지 본다(WP-2672). 「생기지
+   * 않음」·「정확히 n건」을 바로 한 번만 보면 풀이 바쁠 때 결과가 아직 없어 헛통과한다.
+   */
+  private void assertStaysTrue(Callable<Boolean> condition) {
+    AsyncPools.awaitIdleTogether(ctx, WAIT, EVENT_POOLS);
+    await().during(QUIET).atMost(WAIT).until(condition);
+  }
+
+  /** ai-agent 발사가 issue1 의 상태 변경이고 행위자가 사람(owner)인지 — 사람 변경 대조가 다른 발사로 채워지지 않게 한다. */
+  private boolean isOwnerStatusChange(EventEnvelope env) {
+    if (!"issue.status_changed".equals(env.type())) return false;
+    Map<String, Object> p = env.payload();
+    return Long.valueOf(issue1).equals(p.get("issueId"))
+        && p.get("actor") instanceof Map<?, ?> actor
+        && Long.valueOf(owner).equals(actor.get("id"));
+  }
 
   /** 「진행 중」으로 바뀔 때 시작하는 상태 변경 트리거 정의를 게시해 켠다. */
   private void enableStatusTrigger(long workerId) {

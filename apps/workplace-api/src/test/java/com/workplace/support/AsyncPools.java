@@ -3,7 +3,9 @@ package com.workplace.support;
 import static org.awaitility.Awaitility.await;
 
 import java.time.Duration;
+import java.util.List;
 import java.util.concurrent.Executor;
+import java.util.concurrent.ThreadPoolExecutor;
 import org.awaitility.core.ConditionTimeoutException;
 import org.springframework.context.ApplicationContext;
 import org.springframework.scheduling.concurrent.ThreadPoolTaskExecutor;
@@ -25,6 +27,33 @@ public final class AsyncPools {
         .pollInterval(Duration.ofMillis(20))
         .atMost(Duration.ofSeconds(3))
         .until(() -> pool.getCompletedTaskCount() == pool.getTaskCount());
+  }
+
+  /**
+   * 이름으로 고른 풀들이 모두 한꺼번에 빌 때까지 최대 {@code atMost} 기다리고, 그 안에 비지 않으면 실패한다(WP-2672). 풀을 하나씩 보면 먼저 본 풀이
+   * 뒤에 본 풀에서 넘겨받은 일을 놓치므로 한 조건 안에서 함께 본다 — 넘기는 일은 넘기는 풀의 일이 끝나기 전에 받는 풀에 들어가므로, 동시에 비었으면 넘길 일도 없다.
+   * 「생기지 않음」 확인 앞처럼 풀이 바빠도 조용히 넘어가면 안 되는 곳에 쓴다.
+   */
+  public static void awaitIdleTogether(
+      ApplicationContext ctx, Duration atMost, List<String> names) {
+    List<ThreadPoolExecutor> pools =
+        names.stream()
+            .map(name -> ((ThreadPoolTaskExecutor) ctx.getBean(name)).getThreadPoolExecutor())
+            .toList();
+    await()
+        .pollInterval(Duration.ofMillis(20))
+        .atMost(atMost)
+        .until(() -> pools.stream().allMatch(p -> p.getCompletedTaskCount() == p.getTaskCount()));
+  }
+
+  /** {@link #awaitIdleTogether} 와 같되 그 안에 비지 않으면 넘어간다 — 다른 시험이 남긴 긴 일로 준비 단계가 실패하지 않게. */
+  public static void awaitIdleTogetherQuietly(
+      ApplicationContext ctx, Duration atMost, List<String> names) {
+    try {
+      awaitIdleTogether(ctx, atMost, names);
+    } catch (ConditionTimeoutException e) {
+      // 비지 않는 풀(장기 실행 일)은 준비를 막지 않는다 — 새어 든 결과는 엄격 대기 뒤의 단언이 잡는다.
+    }
   }
 
   /**
