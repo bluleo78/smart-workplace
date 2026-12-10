@@ -465,18 +465,23 @@ export function buildSharedIssueTools(client: IssueToolClient): SharedTool[] {
           reporter ? resolveReporterId(client, projectKey, reporter) : undefined,
         ]);
 
-        // WP-394: 있는 라벨은 id, 없는 라벨은 이름으로 — 없는 라벨은 서버가 라벨 교체와 같은 트랜잭션에서 만든다. [] 는 비우기라 조회 없이 바로 비운다.
         const removeAssigneeIds = removeAssigneeResolved?.ids;
         // 이름 비교로 못 거른 겹침(addAssignees ['me'] + removeAssignees ['<내 username>'])은 id 로 풀린 뒤에 거절한다 — 쓰기 전이라 일부만 적용되지 않는다.
         const assigneeOverlap = (addAssigneeIds ?? []).filter((id) => removeAssigneeIds?.includes(id));
-        if (assigneeOverlap.length) throw new Error(`같은 담당자를 추가와 삭제에 함께 줄 수 없습니다(id ${assigneeOverlap.join(', ')}) — "me" 와 username 이 같은 사람일 수 있습니다.`);
+        if (assigneeOverlap.length) {
+          // 사람은 username 으로 가리킨다 — 해석된 id 가 입력 순서와 맞으면 겹친 이름만, 아니면 준 이름 전체를 보인다.
+          const names = addAssignees && addAssigneeIds && addAssigneeIds.length === addAssignees.length ? addAssignees.filter((_, i) => assigneeOverlap.includes(addAssigneeIds[i])) : (addAssignees ?? []);
+          throw new Error(`같은 담당자를 추가와 삭제에 함께 줄 수 없습니다: ${names.join(', ')} — "me" 와 username 이 같은 사람일 수 있습니다.`);
+        }
+        // WP-394: 있는 라벨은 id, 없는 라벨은 이름으로 — 없는 라벨은 서버가 라벨 교체와 같은 트랜잭션에서 만든다. [] 는 비우기라 조회 없이 바로 비운다.
         const labelPart = labels ? splitLabelNames(labels, existingLabels ?? []) : undefined;
         // WP-2642: 증분 라벨 — 붙일 이름은 교체와 같게 있으면 id·없으면 이름(서버가 만듦), 뗄 이름은 있는 것만 id 로 바꾸고 없는 이름은 무시한다.
         const addLabelPart = addLabels?.length ? splitLabelNames(addLabels, existingLabels ?? []) : undefined;
         // 뗄 이름은 붙일 때와 달리 검증(빈 이름·길이)으로 throw 하지 않고 지금 라벨과 직접 맞춘다 — 없는 이름은 무시(ignored).
         const labelIdOf = new Map((existingLabels ?? []).map((l) => [l.name.toLowerCase(), l.id]));
         const removeLabelIds = removeLabels?.length ? [...new Set(removeLabels.map((n) => labelIdOf.get(n.trim().toLowerCase())).filter((id): id is number => id !== undefined))] : undefined;
-        const removeLabelIgnored = (removeLabels ?? []).filter((n) => !labelIdOf.has(n.trim().toLowerCase()));
+        // 무시한 이름은 trim 하고 대소문자 무시로 중복을 없애 한 번씩만 돌려준다(붙일 때 splitLabelNames 와 같은 기준).
+        const removeLabelIgnored = [...new Map((removeLabels ?? []).map((n) => n.trim()).filter((n) => n.length > 0 && !labelIdOf.has(n.toLowerCase())).reverse().map((n) => [n.toLowerCase(), n] as const)).values()].reverse();
         // 프로젝트에 없어 무시한 뗄 라벨 이름 — 오타가 조용히 성공이 되지 않게 결과로 돌려준다.
         const ignoredNames = [...(removeAssigneeResolved?.ignored ?? []), ...removeLabelIgnored];
         const patchLabels = addLabelPart !== undefined || removeLabelIds !== undefined;
