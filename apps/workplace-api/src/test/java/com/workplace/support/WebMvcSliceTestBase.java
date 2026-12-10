@@ -71,6 +71,7 @@ import com.workplace.issue.controller.IssueBodyImageController;
 import com.workplace.issue.controller.IssueCommentController;
 import com.workplace.issue.controller.IssueCommentReactionController;
 import com.workplace.issue.controller.IssueController;
+import com.workplace.issue.controller.IssueFieldDefController;
 import com.workplace.issue.controller.IssueFieldValueController;
 import com.workplace.issue.outbound.IssueAiSummaryService;
 import com.workplace.issue.service.InitiativeSummaryService;
@@ -78,6 +79,7 @@ import com.workplace.issue.service.IssueAiClassifyService;
 import com.workplace.issue.service.IssueBodyImageService;
 import com.workplace.issue.service.IssueCommentReactionService;
 import com.workplace.issue.service.IssueCommentService;
+import com.workplace.issue.service.IssueFieldDefService;
 import com.workplace.issue.service.IssueFieldValueService;
 import com.workplace.issue.service.IssueSearchService;
 import com.workplace.issue.service.IssueService;
@@ -178,6 +180,7 @@ import org.springframework.test.context.bean.override.mockito.MockitoBean;
       IssueCommentController.class,
       IssueCommentReactionController.class,
       IssueController.class,
+      IssueFieldDefController.class,
       IssueFieldValueController.class,
       MailAiController.class,
       MailComposeController.class,
@@ -251,6 +254,7 @@ import org.springframework.test.context.bean.override.mockito.MockitoBean;
       IssueBodyImageService.class,
       IssueCommentReactionService.class,
       IssueCommentService.class,
+      IssueFieldDefService.class,
       IssueFieldValueService.class,
       IssueSearchService.class,
       IssueService.class,

@@ -61,10 +61,11 @@ function EditForm({ projectKey, field, onClose }: { projectKey: string; field: I
     try {
       await update.mutateAsync({
         id: field.id,
-        body: { name: trimmed, type: field.type, options: hasOptions ? parseFieldOptions(optionsText) : null },
+        body: { name: trimmed, type: field.type, options: hasOptions ? parseFieldOptions(optionsText) : null, version: field.version },
       });
       onClose();
     } catch (e) {
+      // 낡은 기준 저장(409)이면 훅이 목록을 다시 받아 둔다 — 다이얼로그는 열린 채 문구를 보이고, 다시 열면 최신 version 으로 저장된다(WP-2645).
       setError(extractApiError(e, '필드를 고치지 못했습니다'));
     }
   }

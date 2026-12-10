@@ -26,8 +26,8 @@ test.describe.configure({ timeout: 60_000 });
 
 // 커스텀 필드 정의 — cf7 「고객사」(SELECT). cf8 은 정의만 있고 URL 에 없으니 열로 나오지 않아야 한다.
 const FIELD_DEFS: IssueFieldDef[] = [
-  { id: 7, projectId: 1, name: '고객사', type: 'SELECT', options: ['한빛', '누리'], position: 0, createdAt: '', updatedAt: '' },
-  { id: 8, projectId: 1, name: '예상 공수', type: 'NUMBER', options: null, position: 1, createdAt: '', updatedAt: '' },
+  { id: 7, projectId: 1, name: '고객사', type: 'SELECT', options: ['한빛', '누리'], position: 0, version: 1, createdAt: '', updatedAt: '' },
+  { id: 8, projectId: 1, name: '예상 공수', type: 'NUMBER', options: null, position: 1, version: 1, createdAt: '', updatedAt: '' },
 ];
 
 const CYCLE: CycleResponse = {
@@ -187,7 +187,7 @@ test.describe('이슈 목록 열 폭·스크롤 (WP-270)', { tag: '@layout' }, (
       milestoneName: `${LONG} 마일스톤`,
       customFields: [{ defId: 9, name: '고객 메모', type: 'TEXT' as const, value: LONG }],
     };
-    const textDef: IssueFieldDef = { id: 9, projectId: 1, name: '고객 메모', type: 'TEXT', options: null, position: 2, createdAt: '', updatedAt: '' };
+    const textDef: IssueFieldDef = { id: 9, projectId: 1, name: '고객 메모', type: 'TEXT', options: null, position: 2, version: 1, createdAt: '', updatedAt: '' };
     await setup(page, { issue: longIssue, fields: [...FIELD_DEFS, textDef] });
     await page.goto(`/projects/${KEY}?group=none&cols=priority,assignee,due,milestone,cf9,reporter`);
     const cf = page.getByTestId('issue-row-1-cf9');
@@ -233,7 +233,7 @@ test.describe('이슈 목록 열 폭·스크롤 (WP-270)', { tag: '@layout' }, (
       ],
       customFields: [{ defId: 9, name: LONG_NAME, type: 'TEXT' as const, value: '짧음' }],
     } as IssueResponse;
-    const longDef: IssueFieldDef = { id: 9, projectId: 1, name: LONG_NAME, type: 'TEXT', options: null, position: 2, createdAt: '', updatedAt: '' };
+    const longDef: IssueFieldDef = { id: 9, projectId: 1, name: LONG_NAME, type: 'TEXT', options: null, position: 2, version: 1, createdAt: '', updatedAt: '' };
     await setup(page, { issue: wide, fields: [...FIELD_DEFS, longDef] });
     await page.goto(`/projects/${KEY}?group=none&cols=priority,assignee,due,components,cf9,reporter`);
     await expect(page.getByTestId('issue-row-1-cf9')).toContainText('짧음', FIRST_LOAD);

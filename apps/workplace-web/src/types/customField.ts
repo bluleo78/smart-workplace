@@ -21,6 +21,8 @@ export interface IssueFieldDef {
   type: FieldType;
   options: string[] | null;
   position: number;
+  // 저장마다 +1 — 편집 저장 때 열 때의 값을 돌려보내 다른 곳의 변경을 덮어쓰지 않게 한다(WP-2645).
+  version: number;
   createdAt: string;
   updatedAt: string;
 }

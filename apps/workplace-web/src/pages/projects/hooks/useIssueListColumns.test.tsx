@@ -27,7 +27,7 @@ const KEY = 'WP'
 const STORAGE_KEY = 'issue-list-columns:WP:1:1'
 
 function def(id: number, position: number): IssueFieldDef {
-  return { id, projectId: 1, name: `필드${id}`, type: 'TEXT', options: null, position, createdAt: '', updatedAt: '' }
+  return { id, projectId: 1, name: `필드${id}`, type: 'TEXT', options: null, position, version: 1, createdAt: '', updatedAt: '' }
 }
 
 /**

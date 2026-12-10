@@ -9,6 +9,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.workplace.issue.dto.CreateIssueFieldDefRequest;
+import com.workplace.issue.exception.FieldDefConflictException;
 import com.workplace.issue.exception.FieldNameDuplicatedException;
 import com.workplace.issue.exception.FieldOptionInUseException;
 import com.workplace.issue.exception.InvalidFieldOptionsException;
@@ -307,5 +308,81 @@ class IssueFieldDefServiceTest extends IntegrationTestBase {
             owner, p.key(), def.id(), new CreateIssueFieldDefRequest("단계", "SELECT", shrunk));
 
     assertThat(updated.options().size()).isEqualTo(2);
+  }
+
+  /** WP-2645 — 낡은 version 으로 저장하면 409 예외이고 행은 그대로다. */
+  @Test
+  void update_staleVersion_throwsConflict_andKeepsRow() {
+    Long owner = createUser("ver");
+    var p = newProject(owner, "FVA");
+    var created =
+        service.create(
+            owner,
+            p.key(),
+            new CreateIssueFieldDefRequest("우선", "SELECT", om.createArrayNode().add("보통"), null));
+    assertThat(created.version()).isEqualTo(1);
+    var updated =
+        service.update(
+            owner,
+            p.key(),
+            created.id(),
+            new CreateIssueFieldDefRequest(
+                "우선", "SELECT", om.createArrayNode().add("보통").add("긴급"), 1));
+    assertThat(updated.version()).isEqualTo(2);
+
+    assertThatThrownBy(
+            () ->
+                service.update(
+                    owner,
+                    p.key(),
+                    created.id(),
+                    new CreateIssueFieldDefRequest(
+                        "우선", "SELECT", om.createArrayNode().add("보통"), 1)))
+        .isInstanceOfSatisfying(
+            FieldDefConflictException.class,
+            e -> assertThat(e.errors().get("code")).isEqualTo("FIELD_DEF_VERSION_CONFLICT"));
+
+    var after = service.list(owner, p.key()).get(0);
+    assertThat(after.options()).isEqualTo(om.createArrayNode().add("보통").add("긴급"));
+    assertThat(after.version()).isEqualTo(2);
+  }
+
+  /** WP-2645 — 이름만 바꿔도 version 이 오른다. */
+  @Test
+  void update_renameOnly_bumpsVersion() {
+    Long owner = createUser("ver2");
+    var p = newProject(owner, "FVB");
+    var created =
+        service.create(owner, p.key(), new CreateIssueFieldDefRequest("원래", "TEXT", null, null));
+    var updated =
+        service.update(
+            owner, p.key(), created.id(), new CreateIssueFieldDefRequest("바뀜", "TEXT", null, 1));
+    assertThat(updated.version()).isEqualTo(2);
+  }
+
+  /** WP-2645 — version 을 안 보내면 검사하지 않고 저장마다 +1. */
+  @Test
+  void update_nullVersion_skipsCheck() {
+    Long owner = createUser("ver3");
+    var p = newProject(owner, "FVC");
+    var created = service.create(owner, p.key(), new CreateIssueFieldDefRequest("가", "TEXT", null));
+    var u1 =
+        service.update(
+            owner, p.key(), created.id(), new CreateIssueFieldDefRequest("나", "TEXT", null));
+    var u2 =
+        service.update(
+            owner, p.key(), created.id(), new CreateIssueFieldDefRequest("다", "TEXT", null));
+    assertThat(u1.version()).isEqualTo(2);
+    assertThat(u2.version()).isEqualTo(3);
+  }
+
+  /** WP-2645 — 생성은 요청 version 을 무시하고 1 로 시작한다. */
+  @Test
+  void create_returnsVersionOne() {
+    Long owner = createUser("ver4");
+    var p = newProject(owner, "FVD");
+    var created =
+        service.create(owner, p.key(), new CreateIssueFieldDefRequest("가", "TEXT", null, 99));
+    assertThat(created.version()).isEqualTo(1);
   }
 }

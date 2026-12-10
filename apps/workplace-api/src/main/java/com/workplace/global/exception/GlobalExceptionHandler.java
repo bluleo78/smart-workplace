@@ -498,6 +498,7 @@ public class GlobalExceptionHandler {
     com.workplace.home.exception.SharedAiMemoryException.class,
     com.workplace.issue.exception.IssueClaimRejectedException.class,
     StatusDeletedException.class,
+    com.workplace.issue.exception.FieldDefConflictException.class,
     RequestedStatusNotFoundException.class,
     com.workplace.issue.exception.IssueImportException.class,
     com.workplace.issue.exception.IssueRelationException.class,

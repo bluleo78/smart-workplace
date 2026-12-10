@@ -9,6 +9,7 @@ import com.workplace.issue.dto.FieldType;
 import com.workplace.issue.dto.FieldTypeValidator;
 import com.workplace.issue.dto.IssueFieldDefResponse;
 import com.workplace.issue.dto.IssueFieldDefRow;
+import com.workplace.issue.exception.FieldDefConflictException;
 import com.workplace.issue.exception.FieldNameDuplicatedException;
 import com.workplace.issue.exception.FieldNotFoundException;
 import com.workplace.issue.exception.FieldOptionInUseException;
@@ -75,6 +76,10 @@ public class IssueFieldDefService {
     if (!row.projectId().equals(project.id())) {
       throw new FieldNotFoundException(fieldId);
     }
+    // 편집기를 연 뒤 다른 곳에서 먼저 고쳐졌으면 덮어쓰지 않고 409 (WP-2645) — 행 잠금 안에서 비교해 동시 저장도 막는다. null 이면 검사 생략
+    if (req.version() != null && req.version() != row.version()) {
+      throw new FieldDefConflictException();
+    }
     if (req.type() != null && !row.type().equals(req.type())) {
       throw new TypeImmutableException();
     }
@@ -140,6 +145,7 @@ public class IssueFieldDefService {
         r.type(),
         r.options(),
         r.position(),
+        r.version(),
         r.createdAt(),
         r.updatedAt());
   }

@@ -21,10 +21,11 @@ export async function createCustomField(
 }
 
 // OWNER 전용 — name/options 수정 (type 은 immutable, 백엔드가 400 반환).
+// version — 편집을 연 시점의 값. 서버 값과 다르면 409(FIELD_DEF_VERSION_CONFLICT)로 낡은 기준 저장을 막는다(WP-2645).
 export async function updateCustomField(
   projectKey: string,
   id: number,
-  body: { name: string; type: string; options?: string[] | null },
+  body: { name: string; type: string; options?: string[] | null; version: number },
 ): Promise<IssueFieldDef> {
   const { data } = await client.patch<IssueFieldDef>(`/projects/${projectKey}/fields/${id}`, body);
   return data;

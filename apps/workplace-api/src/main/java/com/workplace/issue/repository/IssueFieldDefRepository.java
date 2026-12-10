@@ -48,6 +48,7 @@ public class IssueFieldDefRepository {
         r.get(ISSUE_FIELD_DEF.TYPE),
         options,
         r.get(ISSUE_FIELD_DEF.POSITION),
+        r.get(ISSUE_FIELD_DEF.VERSION),
         c != null ? c.toInstant() : null,
         u != null ? u.toInstant() : null);
   }
@@ -113,12 +114,13 @@ public class IssueFieldDefRepository {
     }
   }
 
-  /** UPDATE — name / options 만 갱신. type 변경은 서비스 단에서 사전 차단. */
+  /** UPDATE — name / options 만 갱신하고 version 을 +1 (WP-2645). type 변경은 서비스 단에서 사전 차단. */
   public void update(Long id, String name, JsonNode options) {
     try {
       dsl.update(ISSUE_FIELD_DEF)
           .set(ISSUE_FIELD_DEF.NAME, name)
           .set(ISSUE_FIELD_DEF.OPTIONS, options == null ? null : JSONB.valueOf(options.toString()))
+          .set(ISSUE_FIELD_DEF.VERSION, ISSUE_FIELD_DEF.VERSION.plus(1))
           .set(ISSUE_FIELD_DEF.UPDATED_AT, OffsetDateTime.now())
           .where(ISSUE_FIELD_DEF.ID.eq(id))
           .execute();
