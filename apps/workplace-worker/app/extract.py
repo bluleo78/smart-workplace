@@ -234,6 +234,15 @@ _HF_ATTRS: dict[str, tuple[str, str, str]] = {
 }
 
 
+def _hf_flag(read, name: str) -> bool:
+    """첫쪽·짝수쪽 머리글 켜짐 설정을 읽는다. 값이 깨져 예외가 나면 경고를 남기고 꺼짐(False)으로 본다(WP-2659 리뷰 후속)."""
+    try:
+        return bool(read())
+    except Exception:  # noqa: BLE001
+        log.warning("DOCX 머리글/바닥글 설정 %s 읽기 실패 — 꺼짐으로 봄", name, exc_info=True)
+        return False
+
+
 def _extract_docx(data: bytes) -> str:
     """DOCX: 본문 문단·표를 문서 순서대로, 이어서 머리글·바닥글(첫 쪽·짝수 쪽 포함)을 읽는다(WP-2655).
 
@@ -251,36 +260,40 @@ def _extract_docx(data: bytes) -> str:
     try:
         seen_hf: set[tuple[str, str]] = set()
         # 앞 구역에서 이어받는 정의를 앞으로 한 번만 풀기 위한 상태(WP-2659):
-        # last[attr] = 지금까지 본 가장 최근의 linked 아닌 정의. 구역 수 S 에 대해 O(S) 로 푼다.
+        # last[attr] = 지금까지 본 가장 최근의 linked 아닌 정의의 XML 요소. 구역 수 S 에 대해 O(S) 로 푼다.
         last: dict[str, object] = {}
         walked: set = set()  # 이미 훑은 머리글·바닥글 요소(이어받은 같은 요소를 다시 걷지 않는다)
         for section in doc.sections:
             # 켜짐 여부와 무관하게 정의 이력은 계속 이어간다(뒤 구역이 이어받을 수 있다).
             for attr in _HF_ATTRS["header"] + _HF_ATTRS["footer"]:
                 # 머리글 하나가 깨져도(끊긴 관계 등) 나머지 머리글·바닥글은 읽도록 종류마다 따로 잡는다(WP-2659)
+                # 정의 요소(_element)도 여기서 푼다 — 관계(rId)가 끊긴 머리글은 요소를 풀 때 예외가 나므로 이 try 안에 둬야 한다(WP-2659 리뷰 후속).
                 try:
                     hf_def = getattr(section, attr)
                     if not hf_def.is_linked_to_previous:
-                        last[attr] = hf_def
+                        last[attr] = hf_def._element
                 except Exception:  # noqa: BLE001
+                    # 깨진 정의를 이어받는 뒤 구역이 그 앞 구역의 정의를 잘못 쓰지 않게 이력을 지운다.
+                    last.pop(attr, None)
                     log.warning("DOCX 머리글/바닥글 %s 정의 읽기 실패 — 건너뜀", attr, exc_info=True)
             # 첫 쪽(titlePg)·짝수 쪽(settings.evenAndOddHeaders) 머리글/바닥글은 그 설정이 켜진 때만 읽는다.
             # 꺼져 있으면 화면·인쇄에 나오지 않는 잔여 글자라 검색에 잡히면 안 된다.
-            use_first = section.different_first_page_header_footer
-            use_even = doc.settings.odd_and_even_pages_header_footer
+            # 설정 값이 깨져 읽기에 실패하면 꺼진 것으로 본다 — 한 구역의 설정 때문에 모든 머리글·바닥글을 버리지 않게(WP-2659 리뷰 후속).
+            use_first = _hf_flag(lambda: section.different_first_page_header_footer, "titlePg")
+            use_even = _hf_flag(lambda: doc.settings.odd_and_even_pages_header_footer, "evenAndOddHeaders")
             for kind, attrs in _HF_ATTRS.items():
                 # 순서: 기본 → 첫쪽 → 짝수쪽. 꺼진 쪽은 읽지 않는다.
                 default, first, even = attrs
                 hfs = [default] + ([first] if use_first else []) + ([even] if use_even else [])
                 for attr in hfs:
                     # linked 여도 위에서 갱신한 last 가 앞 구역의 정의를 가리킨다(없으면 건너뜀)
-                    hf = last.get(attr)
-                    if hf is None or hf._element in walked:
+                    hf_el = last.get(attr)
+                    if hf_el is None or hf_el in walked:
                         continue
-                    walked.add(hf._element)
+                    walked.add(hf_el)
                     chunk_parts: list[str] = []
                     try:
-                        _docx_walk(hf._element, chunk_parts)
+                        _docx_walk(hf_el, chunk_parts)
                     except Exception:  # noqa: BLE001 — 깨진 머리글 하나만 빼고 이어 간다(WP-2659)
                         log.warning("DOCX 머리글/바닥글 %s 순회 실패 — 건너뜀", attr, exc_info=True)
                         continue
