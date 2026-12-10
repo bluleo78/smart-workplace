@@ -175,7 +175,7 @@ bash .claude/skills/ai-driven-pilot/scripts/board-status.sh <번호> in_progress
 
 **액션별 subagent 프롬프트** (자기완결적이어야 함 — subagent는 메인 대화 못 봄).
 
-> 세션 이름 전달 방식: Agent SDK는 환경변수를 격리하므로 SESSION_NAME 환경변수 직접 전달이 불가하다. prompt 본문에 `SESSION=ps<N>` 형태로 export 명령을 박아넣어 subagent가 첫 명령으로 실행하도록 한다. solver·explorer·crosscheck 모두 `${SESSION_NAME:-${SESSION:-<고정 이름>}}` 순으로 폴백해 prompt 의 `SESSION=…` 을 그대로 쓰고 `echo "$SESSION"` 으로 값을 보인다. 탐색의 `pe<4hex>` 는 파일럿이 호출 전에 직접 정해(`openssl rand -hex 2` 를 파일럿 쪽에서 한 번 실행) 그 값을 prompt 에 글자 그대로 박는다 — subagent 가 무작위로 만들면 끝의 close 가 이름을 모른다.
+> 세션 이름 전달 방식: Agent SDK는 환경변수를 격리하므로 SESSION_NAME 환경변수 직접 전달이 불가하다. prompt 본문에 `SESSION=ps<N>` 형태로 이름을 박아넣고, subagent 는 그 할당을 설정 블록과 같은 Bash 호출 앞에 붙여 실행한다(Bash 호출마다 새 셸이라 따로 export 하면 다음 호출에 남지 않는다). solver·explorer·crosscheck 모두 `${SESSION_NAME:-${SESSION:-<고정 이름>}}` 순으로 폴백해 prompt 의 `SESSION=…` 을 그대로 쓰고 `echo "$SESSION"` 으로 값을 보인다. 탐색의 `pe<4hex>` 는 파일럿이 호출 전에 직접 정해(`openssl rand -hex 2` 를 파일럿 쪽에서 한 번 실행) 그 값을 prompt 에 글자 그대로 박는다 — subagent 가 무작위로 만들면 끝의 close 가 이름을 모른다.
 
 #### A. 신규/재처리 → solver
 ```
@@ -186,7 +186,7 @@ Agent(
 
 배경:
 - 이 작업은 ai-driven-pilot이 자율 사이클로 호출함
-- **playwright-cli 세션 이름은 `ps<N>` 사용** (예: 이슈 #45 → `ps45`). 짧게 쓰는 이유: macOS Unix 소켓 경로 104바이트 한도 — 이름이 길면 소켓 생성 실패 → 좀비 세션 발생. 첫 명령은 `SESSION=ps<N>`으로 export 후 진행. 단 Bash 도구는 호출마다 새 셸이라 이 할당이 다음 호출에 남지 않는다 — `SESSION=ps<N>` 할당과 이후 playwright-cli 명령은 같은 Bash 호출에 두거나, 매 명령에 실제 이름(`-s=ps<N>`)을 직접 쓴다.
+- **playwright-cli 세션 이름은 `ps<N>` 사용** (예: 이슈 #45 → `ps45`). 짧게 쓰는 이유: macOS Unix 소켓 경로 104바이트 한도 — 이름이 길면 소켓 생성 실패 → 좀비 세션 발생. Bash 도구는 호출마다 새 셸이라 `SESSION=ps<N>` 할당이 다음 호출에 남지 않는다 — 그 할당과 이후 playwright-cli 명령(설정 블록 포함)은 같은 Bash 호출에 두거나, 매 명령에 실제 이름(`-s=ps<N>`)을 직접 쓴다.
 - 작업 종료 시(정상/실패 무관) 반드시 `playwright-cli -s=ps<N> close` (Bash 호출마다 새 셸이라 `$SESSION` 은 비어 있으니 실제 이름을 쓴다) 실행해 세션 leak 방지.
 - 처리 완료 후 stdout 마지막 줄에 다음 중 하나로 보고 (이슈 번호 #N 포함):
   RESULT: #N / success / <커밋해시> / <변경파일수>
@@ -215,7 +215,7 @@ Agent(
 
 배경:
 - 이 작업은 ai-driven-pilot이 자율 사이클로 호출함
-- **playwright-cli 세션 이름은 `pc<N>` 사용** (예: 이슈 #38 → `pc38`). 짧게 쓰는 이유는 solver와 동일 (소켓 경로 한도). `SESSION=pc<N>`으로 export 후 진행. 단 Bash 도구는 호출마다 새 셸이라 이 할당이 다음 호출에 남지 않는다 — `SESSION=pc<N>` 할당과 이후 playwright-cli 명령은 같은 Bash 호출에 두거나, 매 명령에 실제 이름(`-s=pc<N>`)을 직접 쓴다.
+- **playwright-cli 세션 이름은 `pc<N>` 사용** (예: 이슈 #38 → `pc38`). 짧게 쓰는 이유는 solver와 동일 (소켓 경로 한도). `SESSION=pc<N>` 할당을 설정 블록과 같은 Bash 호출 앞에 붙여 진행한다. Bash 도구는 호출마다 새 셸이라 이 할당이 다음 호출에 남지 않는다 — `SESSION=pc<N>` 할당과 이후 playwright-cli 명령은 같은 Bash 호출에 두거나, 매 명령에 실제 이름(`-s=pc<N>`)을 직접 쓴다.
 - 작업 종료 시(통과/회귀/blocked 무관) 반드시 `playwright-cli -s=pc<N> close` (Bash 호출마다 새 셸이라 `$SESSION` 은 비어 있으니 실제 이름을 쓴다) 실행해 세션 leak 방지.
 - 검증 완료 후 stdout 마지막 줄에 다음 중 하나로 보고 (이슈 번호 #N 포함):
   RESULT: #N / passed / closed
