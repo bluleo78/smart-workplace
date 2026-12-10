@@ -844,6 +844,44 @@ def test_docx_broken_header_keeps_footer(monkeypatch):
     assert "바닥 B" in text
     assert "머리 A" not in text
 
+def test_docx_header_with_broken_rel_keeps_other_headers_and_footers():
+    """관계(rId)가 끊긴 머리글 하나가 있어도 뒤 구역 머리글·바닥글은 남는다 (WP-2659 리뷰 후속)."""
+    from docx import Document
+    from docx.enum.section import WD_SECTION
+    from docx.oxml.ns import qn
+
+    doc = Document()
+    doc.add_paragraph("본문 글")
+    doc.sections[0].header.paragraphs[0].text = "머리 A"
+    doc.sections[0].footer.paragraphs[0].text = "바닥 B"
+    second = doc.add_section(WD_SECTION.NEW_PAGE)
+    second.header.is_linked_to_previous = False
+    second.header.paragraphs[0].text = "머리 C"
+    # 첫 구역 기본 머리글의 관계 id 를 없는 값으로 바꿔 끊는다(손상 문서 흉내).
+    ref = doc.sections[0]._sectPr.find(qn("w:headerReference"))
+    ref.set(qn("r:id"), "rIdBroken")
+    text = extract_text(_docx_bytes(doc), _DOCX_MIME, 10_000)["text"]
+    assert "본문 글" in text
+    assert "바닥 B" in text
+    assert "머리 C" in text
+    assert "머리 A" not in text
+
+
+def test_docx_broken_title_pg_setting_keeps_headers():
+    """첫쪽 머리글 설정 값이 깨져도 기본 머리글·바닥글은 남는다 (WP-2659 리뷰 후속)."""
+    from docx import Document
+    from docx.oxml import parse_xml
+
+    doc = Document()
+    doc.add_paragraph("본문 글")
+    doc.sections[0].header.paragraphs[0].text = "머리 A"
+    doc.sections[0].footer.paragraphs[0].text = "바닥 B"
+    ns = 'xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"'
+    doc.sections[0]._sectPr.append(parse_xml(f'<w:titlePg {ns} w:val="garbage"/>'))
+    text = extract_text(_docx_bytes(doc), _DOCX_MIME, 10_000)["text"]
+    assert "머리 A" in text
+    assert "바닥 B" in text
+
 
 def _docx_with_p(inner: str) -> bytes:
     """본문 맨 앞에 `<w:p>inner</w:p>` 를 넣은 DOCX 바이트(문단 안 감싼 요소 시험용)."""
