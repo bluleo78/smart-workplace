@@ -18,6 +18,7 @@ import com.workplace.issue.workflow.repository.WorkflowVersionRef;
 import com.workplace.issue.workflow.repository.WorkflowVersionRow;
 import com.workplace.project.dto.ProjectRow;
 import com.workplace.project.repository.ProjectRepository;
+import com.workplace.project.service.ProjectAccessGuard;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -54,6 +55,7 @@ public class WorkflowRunsMigrationService {
   private final WorkflowRepository workflowRepository;
   private final WorkflowRunRepository runRepository;
   private final ProjectRepository projectRepository;
+  private final ProjectAccessGuard accessGuard;
   private final IssueRepository issueRepository;
   private final WorkflowModelLoader modelLoader;
   private final WorkflowRunService runService;
@@ -64,6 +66,7 @@ public class WorkflowRunsMigrationService {
       WorkflowRepository workflowRepository,
       WorkflowRunRepository runRepository,
       ProjectRepository projectRepository,
+      ProjectAccessGuard accessGuard,
       IssueRepository issueRepository,
       WorkflowModelLoader modelLoader,
       WorkflowRunService runService,
@@ -72,6 +75,7 @@ public class WorkflowRunsMigrationService {
     this.workflowRepository = workflowRepository;
     this.runRepository = runRepository;
     this.projectRepository = projectRepository;
+    this.accessGuard = accessGuard;
     this.issueRepository = issueRepository;
     this.modelLoader = modelLoader;
     this.runService = runService;
@@ -104,7 +108,7 @@ public class WorkflowRunsMigrationService {
   private record Plan(int toVersionNo, ProjectRow project, List<Target> targets, int total) {}
 
   /**
-   * 일괄 옮기기. 정의 404 → 관리자 403 → 게시본 없음·없는 fromVersionNo 는 빈 결과 → 최대 200건 처리.
+   * 일괄 옮기기. 정의 404(프로젝트를 못 보면 404) → 관리자 403 → 게시본 없음·없는 fromVersionNo 는 빈 결과 → 최대 200건 처리.
    *
    * <p>잠금 실패(대기 초과·교착, {@code ConcurrencyFailureException} 계열)는 그 건만 {@code LOCKED} 로 거절하고 계속한다.
    * 트랜잭션을 못 열거나 DB 연결·자원 문제는 건 하나의 사정이 아니므로 앞선 건이 커밋된 채로 요청을 중단한다(다시 호출하면 남은 건부터 이어진다).
@@ -153,15 +157,19 @@ public class WorkflowRunsMigrationService {
         Math.max(0, plan.total() - plan.targets().size()));
   }
 
-  /** 권한을 보고 대상 목록을 읽는다(행 잠금 없이). 정의가 없거나 지워졌으면 404, 프로젝트 관리자가 아니면 403. */
+  /** 권한을 보고 대상 목록을 읽는다(행 잠금 없이). 정의가 없거나 지워졌거나 프로젝트를 볼 수 없으면 404, 볼 수 있지만 프로젝트 관리자가 아니면 403. */
   private Plan plan(long workflowId, Integer fromNo, long actorId) {
     WorkflowRow wf =
         workflowRepository
             .findById(workflowId)
             .filter(w -> w.deletedAt() == null)
             .orElseThrow(WorkflowException::notFound);
+    // 못 보는 프로젝트는 없는 정의와 같은 404 — 관리자 403 으로 워크플로우 id 의 존재가 드러나지 않게 먼저 거른다(WP-2640).
     ProjectRow project =
-        projectRepository.findById(wf.projectId()).orElseThrow(WorkflowException::notFound);
+        projectRepository
+            .findById(wf.projectId())
+            .filter(p -> accessGuard.canRead(p, actorId))
+            .orElseThrow(WorkflowException::notFound);
     if (!runService.isManager(project, actorId)) {
       throw WorkflowException.notManager();
     }
