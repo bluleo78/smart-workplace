@@ -103,7 +103,9 @@ describe('WIKI_SUMMARIZE_PROMPT (WP-2632)', () => {
     expect(WIKI_SUMMARIZE_PROMPT).toContain('"[HTML 블록 시작]"');
     expect(WIKI_SUMMARIZE_PROMPT).toContain('"[HTML 블록 끝]"');
     expect(WIKI_SUMMARIZE_PROMPT).toContain('"[스크립트로 그리는 내용 — 읽지 못함]"');
-    expect(WIKI_SUMMARIZE_PROMPT).toContain('읽을 수 없는 그림·차트라 내용을 지어내지 않습니다');
+    // WP-2632 리뷰 후속: iframe 은 따로 「외부 삽입 내용」 표지로 온다 — 그 뜻도 알려 준다.
+    expect(WIKI_SUMMARIZE_PROMPT).toContain('"[외부 삽입 내용 — 읽지 못함]"');
+    expect(WIKI_SUMMARIZE_PROMPT).toContain('읽을 수 없는 내용이라 지어내지 않습니다');
   });
 
   it('할 일 체크 표지 "- [x]"·"- [ ]" 의 뜻을 알린다', () => {
