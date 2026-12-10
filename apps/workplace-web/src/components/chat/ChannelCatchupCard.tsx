@@ -9,6 +9,10 @@ import type { ChannelCatchupResponse } from '@/types/messaging'
 // 내차례 표시 상한 — 1:1 DM 등에서 폭주 방지. 초과분은 "+N건 더"로 고지.
 const YOUR_TURN_MAX = 3
 
+// 넘칠 때 스크롤 영역 아래쪽을 마스크로 흐리게 해 「더 있음」을 알린다 — 카드 배경(반투명 토큰)과 색이 어긋나는 덧씌운 띠 대신 내용 자체를 흐린다.
+// 끝까지 내렸을 때 마지막 줄이 흐려지지 않게 안쪽 아래 여백(pb-8)을 늘 함께 둔다.
+const FADE_BOTTOM = '[mask-image:linear-gradient(to_bottom,black_calc(100%_-_1.5rem),transparent)]'
+
 interface Props {
   data?: ChannelCatchupResponse
   isLoading: boolean
@@ -115,10 +119,12 @@ export function ChannelCatchupCard({
                 <div
                   ref={scrollRef}
                   data-testid="catchup-scroll"
-                  className="h-full overflow-y-auto overscroll-contain"
+                  className={`h-full overflow-y-auto overscroll-contain ${overflowing ? FADE_BOTTOM : ''}`}
+                  data-overflowing={overflowing ? 'true' : undefined}
                   {...(overflowing ? { role: 'region', 'aria-label': '놓친 대화 요약 내용', tabIndex: 0 } : {})}
                 >
-                  <div className="flex flex-col gap-3 p-3.5">
+                  {/* 아래 여백(pb-8)은 늘 둔다 — 넘칠 때만 두면 여백이 넘침 판정(scrollHeight)에 되먹임돼 판정이 뒤집힌 채 굳을 수 있다. */}
+                  <div className="flex flex-col gap-3 p-3.5 pb-8">
                     {summary.decisions.length > 0 && (
                       <section>
                         {/* ✅ → lucide CircleCheck(ai-accent) */}
@@ -141,14 +147,6 @@ export function ChannelCatchupCard({
                     )}
                   </div>
                 </div>
-                {/* 아래에 더 있음을 알리는 그라데이션 — 클릭을 막지 않는다 */}
-                {overflowing && (
-                  <div
-                    aria-hidden="true"
-                    data-testid="catchup-more-hint"
-                    className="pointer-events-none absolute inset-x-0 bottom-0 h-6 bg-gradient-to-t from-background/90 to-transparent"
-                  />
-                )}
               </div>
             )}
 
@@ -160,16 +158,16 @@ export function ChannelCatchupCard({
       </div>
 
       {/* 푸터: AI 요약 근거 표기 + 확인 버튼. 로딩 중에는 틀(높이)만 예약해 요약이 와도 카드가 커지지 않게 하고(WP-2616), 오류면 숨긴다.
-          좁은 화면에서 줄이 바뀌어도 잘리지 않게 min-h + flex-wrap 으로 두고 근거 라벨은 한 줄로 줄인다. */}
+          좁은 화면에서도 한 줄을 지킨다(줄이 바뀌면 푸터가 커져 아래 메시지가 밀린다) — 근거 라벨만 줄이고 버튼은 줄이지 않는다. */}
       {!isError && (
         <div
-          className="flex min-h-[3.25rem] flex-wrap items-center justify-between gap-x-2 gap-y-1 border-t border-ai-accent/20 bg-background/60 px-3.5 py-2"
+          className="flex min-h-[3.25rem] flex-nowrap items-center justify-between gap-2 border-t border-ai-accent/20 bg-background/60 px-3.5 py-2"
           data-testid="catchup-footer"
         >
           {summary && (
             <>
-              <span className="min-w-0 truncate text-[11px] text-muted-foreground">AI 요약 · {catchupBasisLabel(summary)}</span>
-              <Button size="sm" onClick={onConfirm} data-testid="catchup-confirm">
+              <span className="min-w-0 flex-1 truncate text-[11px] text-muted-foreground">AI 요약 · {catchupBasisLabel(summary)}</span>
+              <Button size="sm" className="shrink-0" onClick={onConfirm} data-testid="catchup-confirm">
                 확인했어요 → 최신으로 ↓
               </Button>
             </>
