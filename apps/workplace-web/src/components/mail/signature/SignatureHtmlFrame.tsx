@@ -22,7 +22,7 @@ const MIN_HEIGHT = 20;
 
 /**
  * 서명 문서 앞에 붙이는 스타일 — 작성 에디터와 같은 글자·문단 규칙(COMPOSER_PREVIEW_STYLE)에서 안쪽 여백만 뺀다
- * (서명은 에디터 본문·카드 안에 놓여 이미 여백이 있다). 스크롤은 숨긴다 — 높이를 내용에 맞추므로(안전 상한 HTML_EMBED_MAX_HEIGHT 안) 안쪽이 잘릴 일은 없다.
+ * (서명은 에디터 본문·카드 안에 놓여 이미 여백이 있다). 스크롤은 숨긴다 — 높이를 내용에 맞추므로(안전 상한 HTML_EMBED_MAX_HEIGHT 안) 보통은 안쪽이 잘리지 않는다. 다만 뷰포트(iframe 높이)를 따라 커지는 서명(100vh 등)은 되먹임 판정이 몇 칸 키운 뒤 멈추므로(HTML_EMBED_HEIGHT_SCRIPT) 그 높이에서 잘릴 수 있다.
  * 작성창 서명 블록은 클릭을 막는 덮개가 있어 스크롤할 수 없으므로 여기서 가로 스크롤을 열지 않는다(설정 미리 보기만 내용을 감싼 칸에 따로 연다 — PastedSignaturePreview).
  */
 export const SIGNATURE_FRAME_STYLE = `${COMPOSER_PREVIEW_STYLE}<style data-mail-signature-frame>body{padding:0;overflow:hidden}</style>`;
