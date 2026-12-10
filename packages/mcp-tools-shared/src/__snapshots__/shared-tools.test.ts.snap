@@ -4279,7 +4279,7 @@ exports[`buildSharedTools > 도구별 입력 JSON 스키마 스냅샷 1`] = `
           "type": "array",
         },
         "convertSubtasksToType": {
-          "description": "Subtask type (EPIC)",
+          "description": "Type for subtasks when converting to EPIC, e.g. TASK",
           "type": "string",
         },
         "cycles": {
@@ -4392,7 +4392,7 @@ exports[`buildSharedTools > 도구별 입력 JSON 스키마 스냅샷 1`] = `
           "type": "string",
         },
         "relateToReleasedParent": {
-          "description": "Relate old parent; needs type, not parent:null",
+          "description": "Keep old parent as related; needs type, not parent:null",
           "type": "boolean",
         },
         "removeAssignees": {
