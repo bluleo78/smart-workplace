@@ -23,7 +23,12 @@ import org.springframework.validation.annotation.Validated;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.multipart.MultipartFile;
 
-/** 사용자 REST API. @Validated 로 쿼리 파라미터 Bean Validation 활성화. */
+/**
+ * 사용자 REST API. @Validated 로 쿼리 파라미터 Bean Validation 활성화.
+ *
+ * <p>계정 관리용이지만 {@code GET /users} 는 설정 › 구성원 목록(역할 열·역할 필터, WP-2633)과 받는 사람·구성원 고르기 검색이 함께 쓴다 — 모든
+ * 호출자가 이름순 정렬(검색어와 정확히 일치하는 행 먼저)과 행별 역할을 받는다.
+ */
 @RestController
 @RequestMapping("/api/v1/users")
 @RequiredArgsConstructor
@@ -127,9 +132,9 @@ public class UserController {
   }
 
   /**
-   * 사용자 목록/검색. 각 행에 역할 이름(roles)을 싣고 {@code roleId} 로 거를 수 있다(WP-2633). {@code kind} 미지정 시 HUMAN 만
-   * 노출(설정 > 사용자 관리 기존 동작 유지). DM 수신자 검색·멘션 등 에이전트를 포함해야 하는 화면은 {@code kind=AGENT} 또는 {@code
-   * kind=ALL} 을 명시적으로 넘긴다(#691).
+   * 사용자 목록/검색. 정렬은 정확 일치 → 이름 → id 순이다(모든 호출자 공통). 각 행에 역할 이름(roles)을 싣고 {@code roleId} 로 거를 수
+   * 있다(WP-2633). {@code kind} 미지정 시 HUMAN 만 노출(설정 > 사용자 관리 기존 동작 유지). DM 수신자 검색·멘션 등 에이전트를 포함해야 하는
+   * 화면은 {@code kind=AGENT} 또는 {@code kind=ALL} 을 명시적으로 넘긴다(#691).
    */
   @GetMapping
   @RequirePermission("user:read")
