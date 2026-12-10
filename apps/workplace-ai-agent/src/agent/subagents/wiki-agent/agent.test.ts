@@ -88,4 +88,12 @@ describe('wiki-agent 정의', () => {
     expect(prompt).not.toContain('edit_wiki_page');
     expect(loaded['wiki-agent'].tools).not.toContain('mcp__workplace__edit_wiki_page');
   });
+
+  // WP-2628: 생성·복원 응답은 본문 없이 pageId·version·요약만 오므로, 본문은 returnBody 일 때만 받는다고 안내한다.
+  it('WP-2628: 생성·복원 응답은 pageId·version·요약만 오고 본문은 returnBody 일 때만임을 안내한다', () => {
+    const prompt = loaded['wiki-agent'].prompt;
+    expect(prompt).toContain('returnBody');
+    expect(prompt).toContain('응답에는 본문이 오지 않습니다');
+    expect(prompt).toContain('복원 응답에도 본문은 오지 않으니');
+  });
 });

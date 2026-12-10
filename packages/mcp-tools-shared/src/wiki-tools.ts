@@ -39,6 +39,8 @@ export const getWikiPageDetailInput = getWikiPageInput.extend({
 export const restoreWikiRevisionInput = z.object({
   pageId: z.number().int().positive(),
   version: z.number().int().min(1),
+  // WP-2628: 응답은 {pageId, version, 본문 요약} 만 — 복원된 본문까지 돌려받으려면 true(토큰 절감).
+  returnBody: z.boolean().optional(),
 });
 export const listWikiPagesInput = z.object({
   spaceId: z.number().int().positive(),
@@ -89,6 +91,8 @@ export const createWikiPageInput = z.object({
   html: z.string().min(1).optional(),
   // WP-1307: html 을 HTML 블록으로 바꾸지 않고 원본 그대로 「HTML 문서」 페이지로 만든다.
   asDocument: z.boolean().optional(),
+  // WP-2628: 응답은 {pageId, version, 본문 요약} 만 — 저장된 본문까지 돌려받으려면 true(토큰 절감).
+  returnBody: z.boolean().optional(),
 });
 /**
  * 노트 첨부 클레임 응답 → LLM 뷰(WP-1545). images 는 예전 호출자 호환으로 이미지만 남기고(파일까지 넣으면 옛 프롬프트가 PDF 를
@@ -228,12 +232,15 @@ export const WIKI_HTML_DOCUMENT_GUIDE =
   // WP-1308: 사람이 「편집」으로 잠근 동안은 원본을 바꿀 수 없다 — 다시 시도하지 말고 사용자에게 알리게 한다.
   "409 saying someone is editing (편집 중) = a person holds the edit lock: don't retry, tell the user to try after they save.";
 
+/** 줄 맨 앞 HTML 블록 여는 펜스(접두: 공백·인용 >·목록 기호·번호) — bodyHasHtml 과 countHtmlEmbedBlocks 가 같은 규칙을 쓰게 한 곳에 둔다(WP-2628). */
+const HTML_EMBED_FENCE = '^[ \\t>*+\\-\\d.)]*`{3,}html-embed';
+
 /**
  * 본문에 HTML(한 줄 안에서 닫힌 태그·HTML 블록 펜스)이 있는지 — 있을 때만 get_wiki_page 가 bodyFormat 을 싣는다. 태그 모양은 API 평문 추출
  * (WikiPlainText.HTML_TAG)과 같다. 비교식이 태그로 잘못 보여도 안내가 더 실릴 뿐이라 해가 없다.
  */
 export function bodyHasHtml(body: unknown): boolean {
-  return typeof body === 'string' && (/<\/?[A-Za-z][\w-]*(?:\s[^<>\n]*)?\/?>/.test(body) || /^[ \t>*+\-\d.)]*`{3,}html-embed/m.test(body));
+  return typeof body === 'string' && (/<\/?[A-Za-z][\w-]*(?:\s[^<>\n]*)?\/?>/.test(body) || new RegExp(HTML_EMBED_FENCE, 'm').test(body));
 }
 
 /** position 생략 시 보낼 값 — 서버가 0..형제수로 잘라 맨 끝에 놓는다(서버 필드가 Integer). */
@@ -342,6 +349,38 @@ function savedView(
     ...(opts.baseChanged && { baseChanged: true }),
     ...(merged && { mergedWithOthers: true }),
     ...(mergeDiff ? { mergeDiff } : {}),
+  };
+}
+
+/**
+ * 본문의 html-embed 여는 펜스 수(WP-2628) — 닫는 펜스는 정보 문자열이 없어 세지 않는다. 줄 앞 접두(공백·인용 >·목록 기호·번호)는 bodyHasHtml 과 같게
+ * 허용해(HTML_EMBED_FENCE) 인용·목록 안 HTML 블록도 센다. 마크다운 전체 파싱 없이 세는 근사치라 다른 코드 블록 안에 예시로 적힌 펜스도 센다 — 응답 요약용이다.
+ */
+function countHtmlEmbedBlocks(body: string): number {
+  return (body.match(new RegExp(`${HTML_EMBED_FENCE}(?![\\w-])`, 'gm')) ?? []).length;
+}
+
+/**
+ * 생성·되돌리기 응답 → 줄인 LLM 뷰(WP-2628): {pageId, spaceId?, parentId?, title?, version, url?, kind?, bodyLength?, htmlEmbedBlocks?, htmlLength?}.
+ * AI 가 방금 보낸(또는 복원한) 문서를 한 벌 더 읽느라 토큰을 쓰지 않게 savedView(WP-2505)와 같은 방식으로 본문을 뺀다 — returnBody 면 페이지 상세를 먼저
+ * 깔고 줄인 필드가 덮는다. 서버 응답에 없는 필드는 키째 뺀다. updatedBy(숫자 사용자 ID)는 어느 쪽에도 싣지 않는다(toWikiPageView 가 제거).
+ */
+function writtenPageView(page: Raw, opts: { returnBody?: boolean }): Raw {
+  const body = typeof page.body === 'string' ? page.body : undefined;
+  const embeds = countHtmlEmbedBlocks(body ?? '');
+  return {
+    ...(opts.returnBody && toWikiPageView(page)),
+    pageId: page.id,
+    ...(page.spaceId !== undefined && { spaceId: page.spaceId }),
+    ...(page.parentId !== undefined && { parentId: page.parentId }),
+    ...(page.title !== undefined && { title: page.title }),
+    version: page.version,
+    ...(typeof page.url === 'string' && { url: page.url }),
+    ...(typeof page.kind === 'string' && { kind: page.kind }),
+    ...(body !== undefined && { bodyLength: body.length }),
+    ...(embeds > 0 && { htmlEmbedBlocks: embeds }),
+    // HTML 문서(kind HTML)의 body 는 원본에서 뽑은 글자라 짧다 — 저장된 원본 크기를 따로 알려 「잘려 저장됐다」로 오해하지 않게 한다(원본 자체는 싣지 않는다).
+    ...(page.kind === 'HTML' && typeof page.html === 'string' && { htmlLength: page.html.length }),
   };
 }
 
@@ -523,14 +562,14 @@ export function buildWikiTools(client: WikiToolClient): SharedTool[] {
       kind: 'write',
       hints: { destructive: false, idempotent: false },
       description:
-        'Creates a wiki page in spaceId, under parentId or top level; returns id, version. Optional ' +
+        'Creates a wiki page in spaceId, under parentId or top level; returns pageId, version, body summary (returnBody:true: page). Optional ' +
         'body (Markdown) or html: an HTML artifact kept whole as one html-embed block (<title> = default title). Or convert it: static ' +
         'parts to Markdown, page CSS in one <style data-wp-style>, script/canvas parts as html-embed blocks. ' +
         'asDocument: HTML document page.' +
         LINK_RULE_WIKI,
       inputSchema: createWikiPageInput,
       async handler(args) {
-        const { spaceId, title, parentId, body, html, asDocument } = createWikiPageInput.parse(args);
+        const { spaceId, title, parentId, body, html, asDocument, returnBody } = createWikiPageInput.parse(args);
         if (asDocument && (html === undefined || body !== undefined)) {
           throw new Error('asDocument 는 html 과 함께(body 없이) 줍니다.');
         }
@@ -541,15 +580,16 @@ export function buildWikiTools(client: WikiToolClient): SharedTool[] {
         }
         // WP-1307: HTML 문서 페이지는 만들면서 원본을 함께 넣는다(한 번의 요청).
         if (asDocument && html !== undefined) {
-          return JSON.stringify(toWikiPageView((await client.createWikiHtmlPage(spaceId, { parentId: parentId ?? null, title: pageTitle, html })) as Record<string, unknown>));
+          return JSON.stringify(writtenPageView((await client.createWikiHtmlPage(spaceId, { parentId: parentId ?? null, title: pageTitle, html })) as Raw, { returnBody }));
         }
-        const created = toWikiPageView((await client.createWikiPage(spaceId, { parentId: parentId ?? null, title: pageTitle })) as Record<string, unknown>);
+        // WP-2628: 생성 응답의 id·version 은 원시 응답에서 읽고, 돌려주는 뷰는 줄인 writtenPageView 로 만든다.
+        const created = (await client.createWikiPage(spaceId, { parentId: parentId ?? null, title: pageTitle })) as Raw;
         if (!content) {
-          return JSON.stringify(created);
+          return JSON.stringify(writtenPageView(created, { returnBody }));
         }
         // 서버 생성 API 는 제목만 받는다 — 생성 응답의 version(서버가 기준본을 남긴다)으로 곧바로 본문을 저장한다.
         try {
-          return JSON.stringify(toWikiPageView((await client.updateWikiPage(created.id as number, { version: created.version as number, body: content })) as Record<string, unknown>));
+          return JSON.stringify(writtenPageView((await client.updateWikiPage(created.id as number, { version: created.version as number, body: content })) as Raw, { returnBody }));
         } catch (e) {
           // 페이지는 이미 만들어졌다 — 다시 만들지 않고 update_wiki_page 로 본문만 넣게 알린다.
           const reason = e instanceof Error ? e.message : String(e);
@@ -639,11 +679,11 @@ export function buildWikiTools(client: WikiToolClient): SharedTool[] {
       hints: { destructive: true, idempotent: false },
       description:
         'Restores a wiki page body to a revision (version from includeRevisions); title stays; prior ' +
-        'body kept as a revision.',
+        'body kept as a revision. Returns pageId, version, body summary (returnBody:true: page).',
       inputSchema: restoreWikiRevisionInput,
       async handler(args) {
-        const { pageId, version } = restoreWikiRevisionInput.parse(args);
-        return JSON.stringify(toWikiPageView((await client.restoreWikiRevision(pageId, version)) as Record<string, unknown>));
+        const { pageId, version, returnBody } = restoreWikiRevisionInput.parse(args);
+        return JSON.stringify(writtenPageView((await client.restoreWikiRevision(pageId, version)) as Raw, { returnBody }));
       },
     },
     {
