@@ -7,12 +7,12 @@
 ```bash
 playwright-cli -s=<SESSION명> snapshot --depth=2 2>&1 | head -5
 # → TimeoutError 또는 오류 시 세션 닫고 재시작:
-# playwright-cli -s=<SESSION명> close 2>/dev/null
+# timeout 15 playwright-cli -s=<SESSION명> close 2>/dev/null
 # Bash 호출마다 새 셸이라 $SESSION 이 비어 있다 — 복구 때는 시작할 때 정한 이름을 그대로 다시 적는다(예: explorer-WP-2647·crosscheck-WP-2647·solver-WP-2647,
 # 루트에서 무작위 꼬리를 붙인 이름이면 그 이름 그대로). 접두를 explorer 로 고정하거나 새로 만들지 않는다 — 같은 워크트리의 다른 스킬·병렬 회차 세션과 겹친다.
 # SESSION="<시작 때 정한 이름 그대로>"   # 자리 표시 글자를 그대로 붙여 넣지 말고 실제 이름으로 바꿔 쓴다
-# playwright-cli -s=$SESSION close 2>/dev/null
-# (한 회차가 2시간을 넘기면 감독 루프가 데몬을 정리한다 — 세션이 죽었으면 위처럼 내 이름만 close 하고 같은 이름으로 다시 연다)
+# timeout 15 playwright-cli -s=$SESSION close 2>/dev/null
+# (AI Pod 에서는 한 회차가 2시간을 넘기면 감독 루프가 데몬을 정리한다 — 세션이 죽었으면 위처럼 내 이름만 close 하고 같은 이름으로 다시 연다)
 ```
 
 ## 2) 커버리지 매트릭스에서 마지막 상태 파악

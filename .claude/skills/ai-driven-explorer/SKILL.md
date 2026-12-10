@@ -54,24 +54,24 @@ description: >
 > Playwright MCP(`mcp__plugin_playwright_playwright__browser_*`) 도구는 사용하지 않는다.
 
 **세션 이름 규약**:
-- 사용자 직접 호출 (탐색 모드): 워크트리에서는 무작위 접미사 없이 **고정 이름** `explorer-<워크트리 이름>` (워크트리 이름 = `git rev-parse --show-toplevel` 의 마지막 이름, 예: `explorer-WP-2647`). 워크트리마다 한 회차만 돌린다 — 같은 워크트리에서 같은 스킬을 둘 동시에 돌리면(예: design·a11y 패스) 시작 때 close 가 서로를 닫는다. 워크트리 이름이 이슈 키를 담는 규약이라 이름이 겹치지 않는다. 저장소 루트(워크트리 아님)에서는 이름이 모두 같아 서로의 세션을 닫으므로 아래 코드가 무작위 꼬리를 붙인다(루트에서는 고정 이름이 아니라 방치된 세션을 감독 루프가 2시간 뒤 정리한다). 접두+이름 전체를 40자 이내로 자른다(소켓 경로 한도 약 100바이트 — 루트에서만 이름을 20자로 줄여 꼬리를 붙인다). 워크트리에서는 같은 작업이 다시 돌아도 같은 이름이라 옛 세션·브라우저가 쌓이지 않는다.
+- 사용자 직접 호출 (탐색 모드): 워크트리에서는 무작위 접미사 없이 **고정 이름** `explorer-<워크트리 이름>` (워크트리 이름 = `git rev-parse --show-toplevel` 의 마지막 이름, 예: `explorer-WP-2647`). 워크트리마다 한 회차만 돌린다 — 같은 워크트리에서 같은 스킬을 둘 동시에 돌리면(예: design·a11y 패스) 시작 때 close 가 서로를 닫는다. 워크트리 이름이 이슈 키를 담는 규약이라 이름이 겹치지 않는다. 저장소 루트(워크트리 아님)에서는 이름이 모두 같아 서로의 세션을 닫으므로 아래 코드가 무작위 꼬리를 붙인다(루트에서는 고정 이름이 아니라 방치된 세션은 AI Pod 에서만 감독 루프가 2시간 뒤 정리한다). 접두+이름 전체를 24자 이내로 자른다(macOS 소켓 경로 한도 104바이트 — 세션 소켓 경로가 길어 이름은 24자 안팎으로 짧게 — 루트에서만 이름을 8자로 줄여 꼬리를 붙인다). 워크트리에서는 같은 작업이 다시 돌아도 같은 이름이라 옛 세션·브라우저가 쌓이지 않는다.
 - Pilot subagent 호출 (탐색 모드): `SESSION="pe$(openssl rand -hex 2)"` (예: `pe1a2b`). 짧게 유지 — 소켓 경로 한도 이유
 - 환경변수 `SESSION_NAME`이 있으면 그 값 그대로 사용 (pilot이 전달):
 
 ```bash
-# 저장소 루트(워크트리 아님 — 하위 폴더 포함)에서는 같은 이름이 겹쳐 시작 때 close 가 다른 회차의 브라우저를 닫으므로 이름을 20자로 자르고 무작위 꼬리를 붙인다.
-# git-dir 와 git-common-dir 는 절대 경로로 맞춰 비교한다(하위 폴더에서는 둘의 표기가 달라 워크트리로 오판한다). 워크트리에서는 접두+이름 전체를 40자로만 자른다.
+# 저장소 루트(워크트리 아님 — 하위 폴더 포함)에서는 같은 이름이 겹쳐 시작 때 close 가 다른 회차의 브라우저를 닫으므로 이름을 8자로 자르고 무작위 꼬리를 붙인다.
+# git-dir 와 git-common-dir 는 절대 경로로 맞춰 비교한다(하위 폴더에서는 둘의 표기가 달라 워크트리로 오판한다). 워크트리에서는 접두+이름 전체를 24자로만 자른다.
 BASE="$(basename "$(git rev-parse --show-toplevel 2>/dev/null || pwd)")"   # 하위 폴더에서 돌려도 저장소·워크트리 이름을 쓴다
 if [ "$(git rev-parse --path-format=absolute --git-dir 2>/dev/null)" = "$(git rev-parse --path-format=absolute --git-common-dir 2>/dev/null)" ]; then
-  BASE="$(printf '%s' "$BASE" | cut -c1-20)-$(openssl rand -hex 2)"
+  BASE="$(printf '%s' "$BASE" | cut -c1-8)-$(openssl rand -hex 2)"
 fi
-SESSION="${SESSION_NAME:-$(printf '%s' "explorer-$BASE" | cut -c1-40)}"
-playwright-cli -s=$SESSION close 2>/dev/null || true   # 시작 때 같은 이름 옛 세션 닫기
+SESSION="${SESSION_NAME:-$(printf '%s' "explorer-$BASE" | cut -c1-24)}"
+timeout 15 playwright-cli -s=$SESSION close 2>/dev/null || true   # 시작 때 같은 이름 옛 세션 닫기
 ```
 
-**시작 때 옛 세션 정리**: 닫는 것은 내 이름과 정확히 같은 세션뿐이다(`playwright-cli -s=<내 이름> close`). 다른 이름(다른 이슈·작업의 세션)은 절대 건드리지 않는다. 오래 방치된 세션은 감독 루프가 2시간 뒤 정리한다.
+**시작 때 옛 세션 정리**: 닫는 것은 내 이름과 정확히 같은 세션뿐이다(`playwright-cli -s=<내 이름> close`). 다른 이름(다른 이슈·작업의 세션)은 절대 건드리지 않는다. 오래 방치된 세션은 AI Pod 에서만 감독 루프가 2시간 뒤 정리한다(로컬에서는 정리되지 않으니 직접 닫는다).
 
-**끝에 반드시 close**: 탐색이 끝나면(오류·중단 보고 직전 포함) 반드시 `playwright-cli -s=$SESSION close` 를 실행한다. 그래도 중단돼 남은 세션은 감독 루프가 2시간 뒤 정리한다. 한 회차가 2시간을 넘기면 감독 루프가 데몬을 정리하므로, 세션이 죽었으면 `references/session-recovery.md` 대로 닫고 같은 이름으로 다시 연다.
+**끝에 반드시 close**: 탐색이 끝나면(오류·중단 보고 직전 포함) 반드시 `playwright-cli -s=$SESSION close` 를 실행한다. 그래도 중단돼 남은 세션은 AI Pod 에서만 감독 루프가 2시간 뒤 정리한다. AI Pod 에서는 한 회차가 2시간을 넘기면 감독 루프가 데몬을 정리하므로, 세션이 죽었으면 `references/session-recovery.md` 대로 닫고 같은 이름으로 다시 연다.
 
 이후 모든 명령에 `$SESSION`을 사용한다:
 ```bash
@@ -561,19 +561,19 @@ gh issue view <번호> --json number,title,body,labels,state
 > **환경 헬스체크 (pilot subagent로 호출된 경우 필수)**: 진입 직후 `curl -sf http://localhost:6173 > /dev/null && echo OK || echo NOPE`. NOPE이면 `RESULT: #N / blocked / dev_server_down`으로 즉시 종료.
 
 **세션 이름 규약**:
-- 사용자 직접 호출: 워크트리에서는 고정 이름 `crosscheck-<워크트리 이름>`(워크트리 이름 = `git rev-parse --show-toplevel` 의 마지막 이름, 무작위 접미사 없음, 워크트리 이름이 이슈 키를 담는 규약. 워크트리마다 한 회차만 돌린다). 저장소 루트(워크트리 아님)에서는 이름이 모두 같아 서로의 세션을 닫으므로 아래 코드가 무작위 꼬리를 붙인다(루트에서는 고정 이름이 아니라 방치된 세션을 감독 루프가 2시간 뒤 정리한다). 접두+이름 전체를 40자 이내로 자른다(소켓 경로 한도 약 100바이트 — 루트에서만 이름을 20자로 줄여 꼬리를 붙인다). 시작 때 `playwright-cli -s=<내 이름> close` 로 내 이름과 정확히 같은 옛 세션만 닫고(다른 이름은 절대 건드리지 않음, 방치된 것은 감독 루프가 2시간 뒤 정리), 끝에 반드시 close 한다. 2시간을 넘겨 세션이 죽었으면 `references/session-recovery.md` 대로 닫고 다시 연다.
+- 사용자 직접 호출: 워크트리에서는 고정 이름 `crosscheck-<워크트리 이름>`(워크트리 이름 = `git rev-parse --show-toplevel` 의 마지막 이름, 무작위 접미사 없음, 워크트리 이름이 이슈 키를 담는 규약. 워크트리마다 한 회차만 돌린다). 저장소 루트(워크트리 아님)에서는 이름이 모두 같아 서로의 세션을 닫으므로 아래 코드가 무작위 꼬리를 붙인다(루트에서는 고정 이름이 아니라 방치된 세션은 AI Pod 에서만 감독 루프가 2시간 뒤 정리한다). 접두+이름 전체를 24자 이내로 자른다(macOS 소켓 경로 한도 104바이트 — 세션 소켓 경로가 길어 이름은 24자 안팎으로 짧게 — 루트에서만 이름을 8자로 줄여 꼬리를 붙인다). 시작 때 `playwright-cli -s=<내 이름> close` 로 내 이름과 정확히 같은 옛 세션만 닫고(다른 이름은 절대 건드리지 않음, 방치된 것은 AI Pod 에서만 감독 루프가 2시간 뒤 정리), 끝에 반드시 close 한다. 2시간을 넘겨 세션이 죽었으면 `references/session-recovery.md` 대로 닫고 다시 연다.
 - Pilot subagent 호출: `pc<이슈번호>` (예: 이슈 #38 → `pc38`). 이슈 번호가 unique하므로 random 불필요. 이름을 짧게 유지하는 이유 — macOS Unix 소켓 경로 한도(104바이트)를 넘기면 socket bind 실패로 좀비 발생.
 - 환경변수 `SESSION_NAME`이 있으면 그 값 그대로 사용:
 
 ```bash
-# 저장소 루트(워크트리 아님 — 하위 폴더 포함)에서는 같은 이름이 겹쳐 시작 때 close 가 다른 회차의 브라우저를 닫으므로 이름을 20자로 자르고 무작위 꼬리를 붙인다.
-# git-dir 와 git-common-dir 는 절대 경로로 맞춰 비교한다(하위 폴더에서는 둘의 표기가 달라 워크트리로 오판한다). 워크트리에서는 접두+이름 전체를 40자로만 자른다.
+# 저장소 루트(워크트리 아님 — 하위 폴더 포함)에서는 같은 이름이 겹쳐 시작 때 close 가 다른 회차의 브라우저를 닫으므로 이름을 8자로 자르고 무작위 꼬리를 붙인다.
+# git-dir 와 git-common-dir 는 절대 경로로 맞춰 비교한다(하위 폴더에서는 둘의 표기가 달라 워크트리로 오판한다). 워크트리에서는 접두+이름 전체를 24자로만 자른다.
 BASE="$(basename "$(git rev-parse --show-toplevel 2>/dev/null || pwd)")"   # 하위 폴더에서 돌려도 저장소·워크트리 이름을 쓴다
 if [ "$(git rev-parse --path-format=absolute --git-dir 2>/dev/null)" = "$(git rev-parse --path-format=absolute --git-common-dir 2>/dev/null)" ]; then
-  BASE="$(printf '%s' "$BASE" | cut -c1-20)-$(openssl rand -hex 2)"
+  BASE="$(printf '%s' "$BASE" | cut -c1-8)-$(openssl rand -hex 2)"
 fi
-SESSION="${SESSION_NAME:-$(printf '%s' "crosscheck-$BASE" | cut -c1-40)}"
-playwright-cli -s=$SESSION close 2>/dev/null || true   # 시작 때 같은 이름 옛 세션 닫기
+SESSION="${SESSION_NAME:-$(printf '%s' "crosscheck-$BASE" | cut -c1-24)}"
+timeout 15 playwright-cli -s=$SESSION close 2>/dev/null || true   # 시작 때 같은 이름 옛 세션 닫기
 playwright-cli -s=$SESSION --headed open http://localhost:6173
 playwright-cli -s=$SESSION resize 1440 900   # 데스크탑 뷰포트 확보
 playwright-cli -s=$SESSION state-load .playwright-cli/state.json

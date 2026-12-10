@@ -27,7 +27,7 @@
 - state_setup: 전용 헬퍼 없음. UI 수동 로그인 후 `state-save`. React controlled input 주의 → `references/pitfalls.md` #17.
 
 ## session_prefix
-- explore: `pe` · crosscheck: `pc` · solver: `ps` (pilot subagent 모드). 사용자 직접 호출은 `explorer-`/`crosscheck-`/`solver-` + `<워크트리 이름>`(`git rev-parse --show-toplevel` 의 마지막 이름 — 워크트리에서는 고정, 워크트리마다 한 회차만, 접두+이름 40자 이내; 저장소 루트면 코드가 무작위 꼬리를 붙임). 닫는 것은 내 이름과 정확히 같은 세션뿐.
+- explore: `pe` · crosscheck: `pc` · solver: `ps` (pilot subagent 모드). 사용자 직접 호출은 `explorer-`/`crosscheck-`/`solver-` + `<워크트리 이름>`(`git rev-parse --show-toplevel` 의 마지막 이름 — 워크트리에서는 고정, 워크트리마다 한 회차만, 접두+이름 24자 이내; 저장소 루트면 코드가 무작위 꼬리를 붙임). 닫는 것은 내 이름과 정확히 같은 세션뿐.
 - 짧게 유지하는 이유: macOS Unix 소켓 경로 104바이트 한도 → 좀비 세션 방지.
 
 ## source_paths
