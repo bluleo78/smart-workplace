@@ -4,10 +4,13 @@ import static com.workplace.jooq.Tables.DRIVE_FILE;
 import static com.workplace.jooq.Tables.DRIVE_FOLDER;
 import static com.workplace.jooq.Tables.USER;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.workplace.drive.dto.DriveFileResponse;
 import com.workplace.drive.dto.DriveFolderResponse;
 import com.workplace.drive.dto.DriveSpaceResponse;
+import com.workplace.drive.exception.DriveFileNotFoundException;
+import com.workplace.drive.exception.DriveFolderNotFoundException;
 import com.workplace.global.tenant.TenantContext;
 import com.workplace.support.IntegrationTestBase;
 import java.util.List;
@@ -163,5 +166,24 @@ class DriveZipServiceTest extends IntegrationTestBase {
 
     assertThat(paths(space.id(), List.of(), List.of(box.id())))
         .containsExactlyInAnyOrder("box/회의록_ 10_.txt", "box/_con.txt", "box/끝점/");
+  }
+
+  /** WP-2627: 다른 공간의 실재 파일·폴더 id 는 없는 id 와 같은 404 — 400/404 차이로 다른 사람 공간의 id 존재가 드러나지 않게. */
+  @Test
+  void 다른공간_항목은_없는_항목과_같은_404로_거절된다() throws Exception {
+    DriveSpaceResponse mine = createSpace();
+    DriveSpaceResponse other = spaceService.createTeamSpace(owner, "팀_other");
+    DriveFileResponse foreignFile = upload(other.id(), null, "foreign.txt");
+    DriveFolderResponse foreignFolder = folderService.create(owner, other.id(), null, "foreign");
+
+    assertThatThrownBy(
+            () -> zipService.collectEntries(owner, mine.id(), List.of(foreignFile.id()), List.of()))
+        .isInstanceOf(DriveFileNotFoundException.class)
+        .hasMessage(new DriveFileNotFoundException(foreignFile.id()).getMessage());
+    assertThatThrownBy(
+            () ->
+                zipService.collectEntries(owner, mine.id(), List.of(), List.of(foreignFolder.id())))
+        .isInstanceOf(DriveFolderNotFoundException.class)
+        .hasMessage(new DriveFolderNotFoundException(foreignFolder.id()).getMessage());
   }
 }

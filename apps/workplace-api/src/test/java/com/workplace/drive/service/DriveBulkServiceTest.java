@@ -5,10 +5,13 @@ import static com.workplace.jooq.Tables.DRIVE_FILE;
 import static com.workplace.jooq.Tables.DRIVE_FOLDER;
 import static com.workplace.jooq.Tables.USER;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.workplace.drive.dto.DriveFileResponse;
 import com.workplace.drive.dto.DriveFolderResponse;
 import com.workplace.drive.dto.DriveSpaceResponse;
+import com.workplace.drive.exception.DriveFileNotFoundException;
+import com.workplace.drive.exception.DriveFolderNotFoundException;
 import com.workplace.global.tenant.TenantContext;
 import com.workplace.support.IntegrationTestBase;
 import java.util.List;
@@ -228,5 +231,33 @@ class DriveBulkServiceTest extends IntegrationTestBase {
                 .limit(1)
                 .fetchOne(AUDIT_LOG.RESOURCE_ID));
     assertThat(m0.get("trashOpId").asLong()).isEqualTo(fileOp(idOf0));
+  }
+
+  /**
+   * WP-2627: 다른 공간의 실재 파일·폴더 id 는 없는 id 와 같은 404 로 거절한다 — 400/404 차이로 다른 사람 공간의 id 존재가 드러나지 않게.
+   * 거절하면 같이 고른 내 항목도 지우지 않는다.
+   */
+  @Test
+  void 벌크삭제는_다른공간_항목을_없는_항목과_같은_404로_거절한다() throws Exception {
+    DriveSpaceResponse mine = createSpace();
+    DriveSpaceResponse other = spaceService.createTeamSpace(owner, "팀_other");
+    DriveFileResponse myFile = uploadFile(mine.id(), null, "mine.txt");
+    DriveFileResponse foreignFile = uploadFile(other.id(), null, "foreign.txt");
+    DriveFolderResponse foreignFolder = folderService.create(owner, other.id(), null, "foreign");
+
+    assertThatThrownBy(
+            () ->
+                bulkService.bulkDelete(
+                    owner, mine.id(), List.of(myFile.id(), foreignFile.id()), List.of()))
+        .isInstanceOf(DriveFileNotFoundException.class)
+        .hasMessage(new DriveFileNotFoundException(foreignFile.id()).getMessage());
+    assertThatThrownBy(
+            () -> bulkService.bulkDelete(owner, mine.id(), List.of(), List.of(foreignFolder.id())))
+        .isInstanceOf(DriveFolderNotFoundException.class)
+        .hasMessage(new DriveFolderNotFoundException(foreignFolder.id()).getMessage());
+
+    assertThat(fileTrashed(myFile.id())).isFalse();
+    assertThat(fileTrashed(foreignFile.id())).isFalse();
+    assertThat(folderTrashed(foreignFolder.id())).isFalse();
   }
 }

@@ -8,7 +8,6 @@ import com.workplace.drive.dto.BulkMoveRequest;
 import com.workplace.drive.dto.DriveFolderResponse;
 import com.workplace.drive.exception.DriveFileNotFoundException;
 import com.workplace.drive.exception.DriveFolderNotFoundException;
-import com.workplace.drive.exception.DriveInvalidTargetException;
 import com.workplace.drive.exception.DriveMoveSourceChangedException;
 import com.workplace.drive.outbound.DriveChangeNotifier;
 import com.workplace.drive.repository.DriveFileRepository;
@@ -47,7 +46,7 @@ public class DriveBulkService {
   /**
    * 벌크 삭제 — 선택된 파일/폴더를 휴지통으로(soft). 휴지통 최상위가 되는 항목마다 단건 삭제처럼 자기 op-id 를 받는다(WP-1467) — 휴지통 화면은
    * 최상위마다 한 행·「복원」 버튼을 보여 주는데, 예전엔 배치 전체가 op-id 하나를 공유해 한 행만 복원해도 함께 지운 항목이 모두 돌아왔다. 항목이 요청
-   * 공간(spaceId)에 속하지 않으면 DriveInvalidTargetException 으로 전체 롤백.
+   * 공간(spaceId)에 속하지 않으면 없는 항목과 같은 not-found(404)로 전체 롤백.
    */
   @Transactional
   public void bulkDelete(long callerId, long spaceId, List<Long> fileIds, List<Long> folderIds) {
@@ -56,7 +55,7 @@ public class DriveBulkService {
     DriveBulkSelection selection = DriveBulkSelection.of(fileIds, folderIds);
     fileIds = selection.fileIds();
     folderIds = selection.folderIds();
-    // 1) 표시 전에 모두 확인한다 — 없는 항목·다른 공간 항목이 있으면 아무것도 지우지 않고 거절(404·400).
+    // 1) 표시 전에 모두 확인한다 — 없는 항목·다른 공간 항목이 있으면 아무것도 지우지 않고 같은 404 로 거절.
     Map<Long, DriveFileRepository.DriveFileRow> fileRows = new LinkedHashMap<>();
     if (folderIds != null) {
       for (Long folderId : folderIds) {
@@ -65,7 +64,9 @@ public class DriveBulkService {
                 .findSpaceId(folderId)
                 .orElseThrow(() -> new DriveFolderNotFoundException(folderId));
         if (fSpace != spaceId) {
-          throw new DriveInvalidTargetException("다른 공간의 폴더는 포함할 수 없습니다.");
+          // 다른 공간 항목은 없는 항목과 같은 404 — 400 으로 갈리면 다른 사람 공간의 id 존재가 드러난다(WP-2627, WP-1422·1424 와 같은
+          // 기준).
+          throw new DriveFolderNotFoundException(folderId);
         }
       }
     }
@@ -74,7 +75,7 @@ public class DriveBulkService {
         DriveFileRepository.DriveFileRow row =
             files.findRow(fileId).orElseThrow(() -> new DriveFileNotFoundException(fileId));
         if (row.spaceId() != spaceId) {
-          throw new DriveInvalidTargetException("다른 공간의 파일은 포함할 수 없습니다.");
+          throw new DriveFileNotFoundException(fileId);
         }
         fileRows.put(fileId, row);
       }

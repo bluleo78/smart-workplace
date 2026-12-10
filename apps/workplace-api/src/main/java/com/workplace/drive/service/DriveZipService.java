@@ -4,7 +4,6 @@ import com.workplace.drive.dto.DriveFileResponse;
 import com.workplace.drive.dto.DriveFolderResponse;
 import com.workplace.drive.exception.DriveFileNotFoundException;
 import com.workplace.drive.exception.DriveFolderNotFoundException;
-import com.workplace.drive.exception.DriveInvalidTargetException;
 import com.workplace.drive.repository.DriveFileRepository;
 import com.workplace.drive.repository.DriveFolderRepository;
 import com.workplace.file.service.FileUploadService;
@@ -54,7 +53,9 @@ public class DriveZipService {
         DriveFileRepository.DriveFileRow row =
             files.findRow(fileId).orElseThrow(() -> new DriveFileNotFoundException(fileId));
         if (row.spaceId() != spaceId) {
-          throw new DriveInvalidTargetException("다른 공간의 파일은 포함할 수 없습니다.");
+          // 다른 공간 항목은 없는 항목과 같은 404 — 400 으로 갈리면 다른 사람 공간의 id 존재가 드러난다(WP-2627, WP-1422·1424 와 같은
+          // 기준).
+          throw new DriveFileNotFoundException(fileId);
         }
         String path = DriveNames.zipName(rootTaken, row.name(), true);
         entries.add(new ZipEntrySource(path, row.fileId(), false));
@@ -67,7 +68,7 @@ public class DriveZipService {
                 .findSpaceId(folderId)
                 .orElseThrow(() -> new DriveFolderNotFoundException(folderId));
         if (fSpace != spaceId) {
-          throw new DriveInvalidTargetException("다른 공간의 폴더는 포함할 수 없습니다.");
+          throw new DriveFolderNotFoundException(folderId);
         }
         DriveFolderResponse f =
             folders
