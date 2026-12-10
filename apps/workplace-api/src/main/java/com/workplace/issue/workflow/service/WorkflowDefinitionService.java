@@ -186,6 +186,7 @@ public class WorkflowDefinitionService {
   /** 만들기 — 초안은 오류가 있어도 저장하고, 꺼진 채 게시 버전 없이 시작한다. */
   public WorkflowDetail create(long projectId, CreateWorkflowRequest req, long actorId) {
     ProjectRow project = accessGuard.assertWithRole(projectById(projectId).key(), actorId, OWNER);
+    assertTeamProject(project);
     assertSize(req.yaml());
     assertNameFree(project.id(), req.name(), null);
     long id;
@@ -571,7 +572,7 @@ public class WorkflowDefinitionService {
    * 지운 행을 못 찾아 404, 시작이 먼저면 삭제는 그 실행을 세어 409 다. 그래서 삭제된 정의로 새 실행이 생기지 않는다.
    */
   public void delete(long workflowId, long actorId) {
-    WorkflowRow locked = lockForWrite(workflowId, actorId);
+    WorkflowRow locked = lockForDelete(workflowId, actorId);
     // 휴지통 이슈의 활성 실행도 센다(WP-2180 리뷰 후속) — 이슈를 되살리면 그 실행이 다시 돌므로 정의를 지우면 안 된다.
     if (runRepository.existsActiveRunForWorkflow(locked.id())) {
       // 휴지통 이슈의 실행뿐이면 실행 목록에 보이지 않으므로 다른 코드·안내로 알린다(화면의 「실행 보기」로는 풀 수 없다).
@@ -649,10 +650,36 @@ public class WorkflowDefinitionService {
     return new Readable(workflow, project);
   }
 
-  /** 읽기(404) → OWNER(403) → 잠금. 잠그기 전에 읽은 초안·활성·시각은 낡았을 수 있어 버리고 잠근 행만 돌려준다. */
+  /**
+   * 개인 프로젝트면 거절한다(WP-2638) — 개인 프로젝트는 워크플로우를 지원하지 않는다. 읽기·삭제는 이 검사를 거치지 않는다(이미 있는 정의를 보고 치울 수는 있어야
+   * 한다). 권한 확인(404·403) 뒤에 불러 권한 없는 사람에게는 기존 응답이 먼저 나가고 개인 여부가 새지 않는다.
+   */
+  private static void assertTeamProject(ProjectRow project) {
+    if (project.isPersonal()) {
+      throw WorkflowException.personalProject();
+    }
+  }
+
+  /**
+   * 읽기(404) → OWNER(403) → 개인 프로젝트 거절(400, WP-2638) → 잠금. 잠그기 전에 읽은 초안·활성·시각은 낡았을 수 있어 버리고 잠근 행만
+   * 돌려준다.
+   */
   private WorkflowRow lockForWrite(long workflowId, long actorId) {
     Readable seen = readable(workflowId, actorId);
     accessGuard.assertWithRole(seen.project().key(), actorId, OWNER);
+    assertTeamProject(seen.project());
+    return lock(seen);
+  }
+
+  /** 삭제용 — 쓰기와 같되 개인 프로젝트도 통과한다(이미 있는 정의는 치울 수 있어야 한다, WP-2638). */
+  private WorkflowRow lockForDelete(long workflowId, long actorId) {
+    Readable seen = readable(workflowId, actorId);
+    accessGuard.assertWithRole(seen.project().key(), actorId, OWNER);
+    return lock(seen);
+  }
+
+  /** 읽어 둔 정의 행을 잠가 다시 읽는다. */
+  private WorkflowRow lock(Readable seen) {
     return workflowRepository
         .lockById(seen.workflow().id())
         .orElseThrow(WorkflowException::notFound);

@@ -379,19 +379,7 @@ it('nonManager_readOnly', async () => {
   }
 })
 
-it('개인 프로젝트 소유자는 등록된 워크플로우가 없어도 만들 수 있다', async () => {
-  const { getSummaries } = renderWorkflow({ personal: true, empty: true })
-  expect(await screen.findByRole('button', { name: '워크플로우 만들기' })).toBeVisible()
-  expect(screen.getByRole('heading', { name: '워크플로우' })).toBeVisible()
-  expect(getSummaries).toHaveBeenCalledTimes(1)
-})
-
-it('읽을 수 있는 개인 프로젝트에서 소유자가 아닌 조회자는 게시 YAML을 읽는다', async () => {
-  renderWorkflow({ personal: true, manager: false })
-  expect(await workflowYamlBox()).toHaveAttribute('contenteditable', 'false')
-  expect(screen.queryByRole('button', { name: '워크플로우 만들기' })).not.toBeInTheDocument()
-  expect(screen.queryByRole('button', { name: '게시' })).not.toBeInTheDocument()
-})
+// 개인 프로젝트는 워크플로우를 쓰지 않는다(WP-2638) — 워크플로우 주소는 이슈 화면으로 보낸다(projectTabs.page.test.tsx 가 본다).
 
 it('publish_confirmationUsesOpenedDraftTimestamp', async () => {
   const { refreshWorkflow } = renderWorkflow()
