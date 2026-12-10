@@ -339,9 +339,9 @@ class PublicWikiShareTest extends IntegrationTestBase {
             .getResponse()
             .getContentAsString(StandardCharsets.UTF_8);
     assertThat(html)
-        .contains("<meta property=\"og:description\" content=\"매출 보고 끝\" />")
+        // HTML 블록의 보이는 글자는 설명에 들어가고(WP-2632), 스크립트·CSS 는 빠진다.
+        .contains("<meta property=\"og:description\" content=\"매출 보고 소스글자 끝\" />")
         .doesNotContain("color:red")
-        .doesNotContain("소스글자")
         .doesNotContain("draw()");
   }
 

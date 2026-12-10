@@ -4,6 +4,7 @@ import com.workplace.global.util.ChatMarkdownText;
 import java.text.Normalizer;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.function.UnaryOperator;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import org.springframework.web.util.HtmlUtils;
@@ -17,11 +18,15 @@ import org.springframework.web.util.HtmlUtils;
  * <ul>
  *   <li>페이지 스타일 {@code <style data-wp-style>…</style>} — CSS 째 지운다(태그만 지우면 {@code .card{…}} 가 남는다).
  *       닫는 태그가 없으면(앞부분만 잘라 읽은 본문) 끝까지 지운다.
- *   <li>HTML 블록 {@code ```html-embed} 펜스 — 격리 iframe 에서 도는 HTML 문서 소스라 펜스째 지운다(소스의 태그·스크립트 글자가 검색에
- *       걸리지 않게). 닫는 펜스가 없으면 끝까지.
+ *   <li>HTML 블록 {@code ```html-embed} 펜스 — 격리 iframe 에서 도는 HTML 문서 소스라 소스는 빼고(태그·CSS·스크립트 글자가 검색에
+ *       걸리지 않게) 그 자리에 블록의 보이는 글자({@link WikiHtmlText})를 끼운다(WP-2632 — 지우기만 하면 HTML 블록만 있는 노트가
+ *       요약·검색에서 통째로 빠진다). 검색은 평문만, 요약은 {@code [HTML 블록 시작]}·구조 보존 글자·{@code [HTML 블록 끝]}. 닫는 펜스가
+ *       없으면(앞부분만 읽은 본문) HTML 블록이 아니어서 끝까지 지운다.
  *   <li>스타일 컨테이너 {@code <div class style>}·{@code <span>} 등 HTML 태그 — 태그만 지우고 안의 글자는 남긴다.
  *   <li>그 밖의 코드 블록 — 지금까지 검색이 본문 원문으로 코드 글자도 찾았으므로 펜스 줄만 빼고 내용은 남긴다.
- *   <li>마크다운 표기(제목·인용·표·구분선·이미지·할 일 상자·강조·링크) — 링크 미리보기({@link WikiPreviewText})가 하던 대로 지운다.
+ *   <li>마크다운 표기(제목·인용·표·구분선·할 일 상자·강조·링크) — 링크 미리보기({@link WikiPreviewText})가 하던 대로 지운다. 요약은 제목
+ *       단계·목록 깊이(WP-2499)와 할 일 상태({@code [ ]}·{@code [x]}, WP-2632)를 남긴다.
+ *   <li>이미지 — 대체 글자를 남긴다(WP-2632). 검색은 대체 글자만(없으면 없음), 요약은 {@code [이미지: 대체 글자]}·{@code [이미지]}.
  *   <li>멘션 토큰 {@code <@id>}·{@code <#종류:id>}(칩 HTML·이스케이프 형태 포함) — 숫자 id 일 뿐 읽을 글자가 아니라 지운다(이름은
  *       화면에서 하이드레이션된다).
  * </ul>
@@ -31,7 +36,9 @@ import org.springframework.web.util.HtmlUtils;
  */
 public final class WikiPlainText {
 
-  private static final Pattern IMAGE = Pattern.compile("!\\[[^\\]\\n]*\\]\\([^)\\n]*\\)");
+  /** 이미지 {@code ![대체 글자](주소)}(1=대체 글자). */
+  private static final Pattern IMAGE = Pattern.compile("!\\[([^\\]\\n]*)\\]\\([^)\\n]*\\)");
+
   private static final Pattern HEADING = Pattern.compile("(?m)^\\s{0,3}#{1,6}\\s+");
 
   /** 인용 표시 — 앞 공백 3칸까지(1=앞 공백). */
@@ -44,10 +51,10 @@ public final class WikiPlainText {
   /**
    * 할 일 상자 — 상자 뒤는 같은 줄의 공백({@code [ \t]+})이거나 줄 끝이다. {@code \s+} 로 두면 빈 할 일({@code - [ ]})의 줄바꿈까지
    * 먹어 다음 항목과 {@code - - next} 로 붙는다. 표시 앞뒤 공백도 같은 줄 안으로만 본다(표시 뒤 줄바꿈을 건너 다음 줄의 {@code [x]} 를 상자로
-   * 읽지 않게).
+   * 읽지 않게). 1=목록 표시와 뒤 공백, 2=상자 안 글자(공백·x·X).
    */
   private static final Pattern TASK_BOX =
-      Pattern.compile("(?m)^([ \\t]*(?:[-*+]|\\d{1,3}[.)])[ \\t]+)\\[[ xX]\\](?:[ \\t]+|$)");
+      Pattern.compile("(?m)^([ \\t]*(?:[-*+]|\\d{1,3}[.)])[ \\t]+)\\[([ xX])\\](?:[ \\t]+|$)");
 
   /**
    * 글자로 보이지 않는 HTML 블록 — 스타일(WP-1240 페이지 스타일)·스크립트는 내용째 지운다. 본문이 잘려 닫는 태그가 없으면 끝까지 지운다(여러 줄·대소문자
@@ -148,6 +155,55 @@ public final class WikiPlainText {
   private static final Pattern MARK_RANGE_CHARS =
       Pattern.compile("[" + LIST_MARK + "-" + MARK_RANGE_END + "]");
 
+  /**
+   * 끼움 자리표시(사용자 영역, WP-2632) — HTML 블록·이미지 자리에 {@code INSERT_OPEN + 번호 + INSERT_CLOSE} 를 두고, 뒤
+   * 규칙(마크다운·태그·엔티티·목록 처리)을 모두 지난 맨 끝에 번호의 글자로 바꾼다. 뽑은 글자의 {@code * # | &} 가 뒤 규칙에 걸려 지워지거나 구조를 깨지
+   * 않게. {@link ChatMarkdownText}(U+E021–E07E)·{@link #CODE_LT}(U+E03C)·줄 머리 표시 구간(U+E0B0–E0DF)과 겹치지
+   * 않는 U+E0E0–E0EF 를 쓴다.
+   */
+  private static final char INSERT_OPEN = '\uE0E0';
+
+  private static final char INSERT_CLOSE = '\uE0E1';
+
+  /** 요약 경로의 할 일 상자 자리표시 — 남은 일. 항목 글자 앞에 두어 목록 처리·공백 접기를 지나게 하고 맨 끝에 {@code "[ ] "} 로 되돌린다. */
+  private static final char TASK_OPEN_MARK = '\uE0E2';
+
+  /** 요약 경로의 할 일 상자 자리표시 — 끝낸 일({@code [x]}·{@code [X]}). 맨 끝에 {@code "[x] "} 로 되돌린다. */
+  private static final char TASK_DONE_MARK = '\uE0E3';
+
+  /** 끼움 자리표시 구간의 끝 글자 — 구간은 {@link #INSERT_OPEN}(U+E0E0)부터 여기(U+E0EF)까지. */
+  private static final char INSERT_RANGE_END = '\uE0EF';
+
+  /** 끼움 자리표시 구간 글자 — 본문(원문·엔티티)에 섞여 있으면 가짜 끼움이 되므로 지운다. */
+  private static final Pattern INSERT_RANGE_CHARS =
+      Pattern.compile("[" + INSERT_OPEN + "-" + INSERT_RANGE_END + "]");
+
+  /**
+   * 줄 머리 표시 구간(U+E0B0–E0DF)과 끼움 구간(U+E0E0–E0EF)을 한 번에 — 둘이 붙어 있어 한 패턴으로 지운다(엔티티가 풀려 생긴 가짜 표시를 지울 때
+   * 두 번 훑지 않게).
+   */
+  private static final Pattern ALL_PLACEHOLDER_CHARS =
+      Pattern.compile("[" + LIST_MARK + "-" + INSERT_RANGE_END + "]");
+
+  /** 우리가 단 끼움·할 일 자리표시(1=끼움 번호). 할 일 표시 뒤 공백 하나는 함께 먹는다 — 되돌린 {@code "[x] "} 가 공백을 붙이므로 겹치지 않게. */
+  private static final Pattern INSERT_TOKEN =
+      Pattern.compile(
+          INSERT_OPEN
+              + "(\\d{1,9})"
+              + INSERT_CLOSE
+              + "|["
+              + TASK_OPEN_MARK
+              + TASK_DONE_MARK
+              + "] ?");
+
+  /** 요약 입력의 HTML 블록 시작·끝 표시(WP-2632) — 요약 프롬프트가 이 뜻을 안다. */
+  private static final String EMBED_START = "[HTML 블록 시작]";
+
+  private static final String EMBED_END = "[HTML 블록 끝]";
+
+  /** 되돌린 끼움 글자 줄 앞에서 들여쓰기로 이어 쓸 접두 — 공백과 목록 표시({@code "- "})뿐인 줄 머리. */
+  private static final Pattern INDENT_PREFIX = Pattern.compile("[ ]*(?:- )?");
+
   /** ATX 제목의 닫는 # 열(예: {@code ## 일정 ##}) — 앞에 공백이 있는 뒤쪽 # 만(C# 은 남긴다). */
   private static final Pattern ATX_CLOSING = Pattern.compile("[ \\t]+#+[ \\t]*$");
 
@@ -224,7 +280,10 @@ public final class WikiPlainText {
 
   /** 본문 → 한 줄 평문(공백 하나로 접음). null·빈 본문은 빈 문자열. 검색 색인과 링크 미리보기용. */
   public static String fromMarkdown(String markdown) {
-    return SPACES.matcher(strip(markdown, false)).replaceAll(" ").strip();
+    List<String> inserts = new ArrayList<>();
+    String s = strip(markdown, false, inserts);
+    // HTML 블록 글자·이미지 대체 글자는 공백 접기 전에 끼운다 — 블록의 여러 줄도 한 줄로 접히게.
+    return SPACES.matcher(restoreInserts(s, inserts, false)).replaceAll(" ").strip();
   }
 
   /**
@@ -235,7 +294,8 @@ public final class WikiPlainText {
    * 낭비하고 요약을 흐리지 않게).
    */
   public static String fromMarkdownKeepingLines(String markdown) {
-    String s = INLINE_SPACES.matcher(strip(markdown, true)).replaceAll(" ");
+    List<String> inserts = new ArrayList<>();
+    String s = INLINE_SPACES.matcher(strip(markdown, true, inserts)).replaceAll(" ");
     s = SPACE_AROUND_NEWLINE.matcher(s).replaceAll("\n");
     s = BLANK_LINES.matcher(s).replaceAll("\n");
     // 항목 표시줄이 글자 없이 비었는데(태그만 있던 항목) 바로 뒤에 이어지는 줄이 있으면 그 줄이 항목의 내용이다 — 항목 줄로 합친다.
@@ -243,17 +303,22 @@ public final class WikiPlainText {
     s = EMPTY_ITEM_THEN_CONTINUATION.matcher(s).replaceAll("$1");
     s = liftChildrenOfEmptyItems(s);
     s = EMPTY_MARK_LINE.matcher(s).replaceAll("");
-    return Normalizer.normalize(restoreMarks(s).strip(), Normalizer.Form.NFC);
+    // HTML 블록·이미지·할 일 상태는 맨 끝에 끼운다(WP-2632) — 끼울 글자는 만들 때 이미 NFC 로 맞춰 두었다.
+    return restoreInserts(
+        Normalizer.normalize(restoreMarks(s).strip(), Normalizer.Form.NFC), inserts, true);
   }
 
   /**
-   * 표기·태그를 지운 글자(공백은 아직 접지 않는다). {@code keepMarks} 면 목록 깊이·제목 단계를 자리표시 글자로 남긴다(공백 접기를 지나도록). 아니면 모두
-   * 지운다.
+   * 표기·태그를 지운 글자(공백은 아직 접지 않는다). {@code keepMarks} 면 목록 깊이·제목 단계·할 일 상태를 자리표시 글자로 남긴다(공백 접기를 지나도록).
+   * 아니면 모두 지운다. HTML 블록·이미지 자리에는 끼움 자리표시를 두고 끼울 글자를 {@code inserts} 에 차례로 담는다(WP-2632 — 호출부가 {@link
+   * #restoreInserts} 로 되돌린다).
    */
-  private static String strip(String markdown, boolean keepMarks) {
+  private static String strip(String markdown, boolean keepMarks, List<String> inserts) {
     if (markdown == null || markdown.isBlank()) {
       return "";
     }
+    // ⓪ 본문에 섞인 끼움 자리표시 구간 글자는 두 경로 모두 지운다 — 우리가 둔 자리표시만 끼움 단계에 닿게(가짜 HTML 블록 글자가 끼워지지 않게).
+    markdown = INSERT_RANGE_CHARS.matcher(markdown).replaceAll("");
     // ⓪ 본문에 섞인 자리표시 구간 글자는 지운다 — 우리가 단 표시만 복원 단계에 닿게. 줄 구분 글자(NEL·LS·PS)도 공백으로 — 줄로 갈리면 가짜 최상위 줄이
     // 된다(요약 경로만). 홀로 쓰인 CR(옛 맥 줄 끝)은 줄바꿈으로 — 자바 정규식이 CR 을 줄 끝으로 봐 목록·제목 줄 판정이 어긋나지 않게.
     if (keepMarks) {
@@ -261,15 +326,20 @@ public final class WikiPlainText {
       markdown = UNICODE_LINE_SEPARATORS.matcher(markdown).replaceAll(" ");
       markdown = MARK_RANGE_CHARS.matcher(markdown).replaceAll("");
     }
-    // ① HTML 블록 펜스를 가장 먼저 지운다 — 소스 안의 <style>·# 주석·> 가 아래 규칙에 걸려 펜스 밖 글자까지 먹지 않게.
-    String s = dropHtmlEmbeds(markdown.replace("\r\n", "\n"));
+    // ① HTML 블록 펜스를 가장 먼저 자리표시로 바꾼다 — 소스 안의 <style>·# 주석·> 가 아래 규칙에 걸려 펜스 밖 글자까지 먹지 않게.
+    String s = dropHtmlEmbeds(markdown.replace("\r\n", "\n"), keepMarks, inserts);
     // ①' 코드 속 꺾쇠는 숨긴다 — 코드 예시의 <style>·<!-- 가 아래 규칙에서 문서 끝까지 지우지 않게(⑤ 뒤에 되돌린다).
     s = protectCode(s);
     // ② 스타일·스크립트·주석은 내용째 — CSS 의 # · > · | 가 제목·인용·표 규칙에 걸리지 않게 다른 표기 정리보다 먼저.
     s = INVISIBLE_BLOCK.matcher(s).replaceAll(" ");
     s = HTML_COMMENT.matcher(s).replaceAll(" ");
     // ③ 노트에만 있는 블록 표기(링크 미리보기 WP-895 와 같은 규칙).
-    s = IMAGE.matcher(s).replaceAll(" ");
+    // 이미지는 대체 글자를 끼움 자리표시로 — 대체 글자가 뒤 규칙(강조·엔티티)을 타지 않게(WP-2632).
+    s =
+        IMAGE
+            .matcher(s)
+            .replaceAll(
+                m -> Matcher.quoteReplacement(insert(inserts, imageText(m.group(1), keepMarks))));
     s = TABLE_DIVIDER.matcher(s).replaceAll("");
     s = RULE.matcher(s).replaceAll("");
     if (keepMarks) {
@@ -278,7 +348,7 @@ public final class WikiPlainText {
     s = HEADING.matcher(s).replaceAll("");
     // 줄 구조를 남길 때는 인용 표시만 떼고 앞 들여쓰기는 둔다 — 목록 항목 안 인용(`  > ```)이 0열 줄이 되어 목록을 끝내지 않게(WP-2502).
     s = QUOTE.matcher(s).replaceAll(keepMarks ? "$1" : "");
-    s = TASK_BOX.matcher(s).replaceAll("$1");
+    s = keepMarks ? markTaskBoxes(s) : TASK_BOX.matcher(s).replaceAll("$1");
     if (keepMarks) {
       s = markListItems(s);
     }
@@ -291,7 +361,116 @@ public final class WikiPlainText {
     s = ChatMarkdownText.toPlain(s).replace('|', ' ');
     s = LEFTOVER_FENCE.matcher(s).replaceAll("");
     // ⑦ 본문에 원래 있던 엔티티(&amp;amp; 등)는 글자로 푼다 — 태그를 지운 뒤라 &lt;div&gt; 같은 글자는 글자로 남는다.
-    return keepMarks ? unescapeKeepingMarks(s) : HtmlUtils.htmlUnescape(s);
+    // 끼움 자리표시는 엔티티 풀기 밖에 둔다 — 자리표시 사이 글자만 풀고, 엔티티가 풀려 만든 자리표시 구간 글자는 지운다.
+    return keepMarks ? unescapeKeepingMarks(s) : mapOutsideTokens(s, WikiPlainText::unescapeText);
+  }
+
+  /** 검색 경로 엔티티 풀기 — 풀린 글자에서 끼움 자리표시 구간 글자(엔티티가 만든 가짜)만 지운다. */
+  private static String unescapeText(String text) {
+    String u = HtmlUtils.htmlUnescape(text);
+    return u.equals(text) ? text : INSERT_RANGE_CHARS.matcher(u).replaceAll("");
+  }
+
+  /**
+   * 우리가 단 끼움·할 일 자리표시({@link #INSERT_TOKEN}) 밖의 글자에만 {@code f} 를 적용한다 — 엔티티 풀기·자리표시 구간 글자 지우기가 우리
+   * 자리표시를 지우거나 엔티티가 자리표시를 가로질러 풀리지 않게.
+   */
+  private static String mapOutsideTokens(String s, UnaryOperator<String> f) {
+    Matcher m = INSERT_TOKEN.matcher(s);
+    if (!m.find()) {
+      return f.apply(s);
+    }
+    StringBuilder out = new StringBuilder(s.length());
+    int last = 0;
+    do {
+      out.append(f.apply(s.substring(last, m.start()))).append(m.group());
+      last = m.end();
+    } while (m.find());
+    return out.append(f.apply(s.substring(last))).toString();
+  }
+
+  /** 끼울 글자를 목록에 담고 그 자리표시({@code INSERT_OPEN + 번호 + INSERT_CLOSE})를 돌려준다. */
+  private static String insert(List<String> inserts, String text) {
+    inserts.add(text);
+    return "" + INSERT_OPEN + (inserts.size() - 1) + INSERT_CLOSE;
+  }
+
+  /**
+   * 이미지 자리에 끼울 글자 — 요약은 {@code [이미지: 대체 글자]}(없으면 {@code [이미지]}), 검색은 대체 글자(없으면 빈 글자). 대체 글자의 엔티티는
+   * 풀고, 풀려 생긴 줄 끝·자리표시 구간 글자는 지운다(끼운 뒤에는 더 거르지 않으므로). 코드 보호 글자는 {@code <} 로 되돌린다.
+   */
+  private static String imageText(String alt, boolean keepMarks) {
+    String a = HtmlUtils.htmlUnescape(alt.replace(CODE_LT, '<'));
+    // 엔티티를 푼 뒤 태그·멘션 토큰을 뗀다 — 대체 글자는 끼운 뒤 더 걸러지지 않으므로 여기서 태그 글자가 새지 않게(WP-2632 최종 리뷰).
+    a = HTML_TAG.matcher(a).replaceAll(" ");
+    a = WikiPublicMarkdownMasker.MENTION_TOKEN.matcher(a).replaceAll(" ");
+    a = LINE_TERMINATORS.matcher(a).replaceAll(" ");
+    a = ALL_PLACEHOLDER_CHARS.matcher(a).replaceAll("");
+    a = SPACES.matcher(a).replaceAll(" ").strip();
+    if (!keepMarks) {
+      return a;
+    }
+    String label = a.isEmpty() ? "[이미지]" : "[이미지: " + a + "]";
+    return Normalizer.normalize(label, Normalizer.Form.NFC);
+  }
+
+  /**
+   * 요약 경로의 할 일 상자를 상태 자리표시로 바꾼다 — 상자 뒤 글자가 있으면 {@link #TASK_OPEN_MARK}·{@link #TASK_DONE_MARK} 를 항목
+   * 글자 앞에 둔다(목록 처리가 상자를 항목 글자로 보고, 맨 끝에 {@code "[ ] "}·{@code "[x] "} 로 되돌린다). 글자 없는 할 일(상자뿐인 항목)은
+   * 상자만 지운다 — 정보가 없는 빈 항목이라 지금처럼 지워지게.
+   */
+  private static String markTaskBoxes(String s) {
+    return TASK_BOX
+        .matcher(s)
+        .replaceAll(
+            m -> {
+              int eol = s.indexOf('\n', m.end());
+              String rest = s.substring(m.end(), eol < 0 ? s.length() : eol);
+              if (isTextlessItem(rest)) {
+                return Matcher.quoteReplacement(m.group(1));
+              }
+              char box = m.group(2).equals(" ") ? TASK_OPEN_MARK : TASK_DONE_MARK;
+              return Matcher.quoteReplacement(m.group(1) + box);
+            });
+  }
+
+  /**
+   * 끼움·할 일 자리표시를 글자로 되돌린다(WP-2632). 검색({@code keepLines} 아님)은 끼울 글자를 앞뒤 공백과 함께 넣어 호출부가 한 줄로 접는다.
+   * 요약은 여러 줄 글자(HTML 블록)의 둘째 줄부터 자리표시가 있던 줄 머리만큼 들여 쓴다 — 목록 항목 안 블록이 목록을 깨지 않게. 할 일 표시는 남은 일·끝낸 일
+   * 상자 글자(빈칸·x)와 뒤 공백 하나로 되돌린다.
+   */
+  private static String restoreInserts(String s, List<String> inserts, boolean keepLines) {
+    Matcher m = INSERT_TOKEN.matcher(s);
+    if (!m.find()) {
+      return s;
+    }
+    StringBuilder out = new StringBuilder(s.length() + 64);
+    int last = 0;
+    do {
+      out.append(s, last, m.start());
+      if (m.group(1) == null) {
+        out.append(m.group().charAt(0) == TASK_DONE_MARK ? "[x] " : "[ ] ");
+      } else {
+        int index = Integer.parseInt(m.group(1));
+        String text = index < inserts.size() ? inserts.get(index) : "";
+        if (!keepLines) {
+          out.append(' ').append(text).append(' ');
+        } else if (text.indexOf('\n') < 0) {
+          out.append(text); // 한 줄 글자(이미지 표시)는 들여 쓸 것이 없다 — 긴 줄에서 줄 머리를 거슬러 찾지 않게
+        } else {
+          // HTML 블록 자리표시는 자기 줄에 있다(빈 줄 뒤에 둔다) — 줄 머리가 짧다.
+          int lineStart = s.lastIndexOf('\n', m.start() - 1) + 1;
+          String head = s.substring(lineStart, m.start());
+          int indent =
+              INDENT_PREFIX.matcher(head).matches()
+                  ? head.length()
+                  : leadingWhitespace(head).length();
+          out.append(indent == 0 ? text : text.replace("\n", "\n" + " ".repeat(indent)));
+        }
+      }
+      last = m.end();
+    } while (m.find());
+    return out.append(s, last, s.length()).toString();
   }
 
   /**
@@ -312,14 +491,23 @@ public final class WikiPlainText {
       boolean marked = line.length() >= 2 && isMark(line.charAt(0));
       String head = marked ? line.substring(0, 2) : "";
       String raw = marked ? line.substring(2) : line;
-      String rest = HtmlUtils.htmlUnescape(raw);
-      // 풀린 줄바꿈(&#10; 등)은 공백으로 — 표시를 단 뒤라 줄로 남으면 가짜 최상위 줄이 된다. 엔티티가 풀렸을 때만 훑는다.
-      if (!rest.equals(raw)) {
-        rest = LINE_TERMINATORS.matcher(rest).replaceAll(" ");
-      }
-      lines[i] = head + MARK_RANGE_CHARS.matcher(rest).replaceAll("");
+      // 끼움·할 일 자리표시(WP-2632) 사이 글자만 푼다 — 자리표시 구간 글자 지우기가 우리 자리표시를 지우지 않게.
+      lines[i] = head + mapOutsideTokens(raw, WikiPlainText::unescapeLineText);
     }
     return String.join("\n", lines);
+  }
+
+  /**
+   * 요약 경로 줄 안 글자의 엔티티 풀기 — 풀린 줄바꿈({@code &#10;} 등)은 공백으로(표시를 단 뒤라 줄로 남으면 가짜 최상위 줄이 된다), 풀려 생긴 자리표시
+   * 구간 글자(줄 머리 표시·끼움)는 지운다. 엔티티가 없으면 그대로.
+   */
+  private static String unescapeLineText(String raw) {
+    String rest = HtmlUtils.htmlUnescape(raw);
+    if (rest.equals(raw)) {
+      return raw;
+    }
+    rest = LINE_TERMINATORS.matcher(rest).replaceAll(" ");
+    return ALL_PLACEHOLDER_CHARS.matcher(rest).replaceAll("");
   }
 
   /**
@@ -453,8 +641,15 @@ public final class WikiPlainText {
     return t.length() >= fence.length() && t.chars().allMatch(c -> c == fence.charAt(0));
   }
 
-  /** HTML 블록(```html-embed) 을 펜스째 지운다. 판정은 공개 공유 가림과 같은 스캐너를 쓴다(목록·인용 안 펜스, 긴 펜스 포함). */
-  private static String dropHtmlEmbeds(String md) {
+  /**
+   * HTML 블록 펜스({@code ```html-embed})를 끼움 자리표시 줄로 바꾼다(WP-2632) — 소스는 빼고(태그·CSS·스크립트 글자가 새지 않게) 블록의
+   * 보이는 글자를 {@code inserts} 에 담는다. 요약({@code keepMarks})은 {@code [HTML 블록 시작]} + 구조 보존 글자({@link
+   * WikiHtmlText#extractStructured}) + {@code [HTML 블록 끝]}, 검색은 표시 없는 평문({@link
+   * WikiHtmlText#extract}). 자리표시 줄은 빈 줄 뒤에 펜스의 컨테이너 접두 폭만큼 들여 둔다 — 목록 항목 안 블록은 그 항목에 딸리고 최상위 블록은
+   * 목록을 끝내게(펜스를 지울 때처럼). 닫는 펜스 없이 끝난 블록(앞부분만 잘라 읽은 본문)은 HTML 블록이 아니어서 지금처럼 끝까지 지운다. 판정과 소스(컨테이너 접두
+   * 떼기)는 공개 공유 가림과 같은 스캐너를 쓴다.
+   */
+  private static String dropHtmlEmbeds(String md, boolean keepMarks, List<String> inserts) {
     var fences = WikiPublicMarkdownMasker.htmlEmbedFences(md, true);
     if (fences.isEmpty()) {
       return md;
@@ -463,9 +658,32 @@ public final class WikiPlainText {
     int last = 0;
     for (var f : fences) {
       out.append(md, last, f.start()).append('\n');
+      if (!f.unclosed()) {
+        String source = WikiPublicMarkdownMasker.embedSource(md, f);
+        String text = keepMarks ? embedSummaryText(source) : WikiHtmlText.extract(source);
+        // 블록 안 멘션 토큰(<@id>)은 숫자 id 일 뿐이라 펜스 밖처럼 지운다 — 끼운 글자는 뒤 규칙(⑤)을 타지 않으므로 여기서.
+        text = WikiPublicMarkdownMasker.MENTION_TOKEN.matcher(text).replaceAll("");
+        out.append(" ".repeat(embedIndent(f.prefix()))).append(insert(inserts, text)).append('\n');
+      }
       last = f.end();
     }
     return out.append(md, last, md.length()).toString();
+  }
+
+  /**
+   * 자리표시 줄 들여쓰기 폭 — 컨테이너 접두에서 첫 인용 표시({@code >}) 앞 공백만 센다. 인용 표시는 뒤 단계(QUOTE)가 떼고 앞 공백만 남기므로, 접두 전체
+   * 폭으로 들이면 최상위 인용 안 블록이 앞 목록 항목의 자식으로 읽힌다. 인용 표시가 없으면(목록 항목 안) 접두 전체 폭.
+   */
+  private static int embedIndent(String prefix) {
+    int quote = prefix.indexOf('>');
+    return quote < 0 ? prefix.length() : quote;
+  }
+
+  /** 요약 입력에 끼울 HTML 블록 글자 — 시작·끝 표시 사이에 구조 보존 글자(없으면 표시만). NFC 로 맞춘다(요약 결과 전체와 같게). */
+  private static String embedSummaryText(String source) {
+    String body = WikiHtmlText.extractStructured(source);
+    String text = EMBED_START + "\n" + (body.isEmpty() ? "" : body + "\n") + EMBED_END;
+    return Normalizer.normalize(text, Normalizer.Form.NFC);
   }
 
   /** 펜스 밖 제목 줄({@code ## 글})의 # 표시를 자리표시로 바꾼다 — 코드 블록 속 # 줄은 건드리지 않는다. */

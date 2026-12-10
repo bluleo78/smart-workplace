@@ -55,23 +55,28 @@ class WikiPlainTextTest {
         .isEqualTo("앞 글");
   }
 
-  /** WP-1242 — HTML 블록은 펜스째 지운다(소스의 글자·태그·스크립트가 검색에 걸리지 않게). 앞뒤 글자는 남는다. */
+  /**
+   * WP-1242 — HTML 블록의 소스(태그·CSS·스크립트 글자)는 검색에 걸리지 않는다. WP-2632 부터 블록의 보이는 글자(제목·본문 글자)는 그 자리에 남는다.
+   * 앞뒤 글자도 남는다.
+   */
   @Test
-  void drops_html_embed_blocks_with_their_fences() {
+  void html_embed_keeps_visible_text_but_drops_source() {
     String md =
         "앞 문단\n\n```html-embed\n<!doctype html><html><head><title>차트</title>"
             + "<style>body{margin:0}</style></head><body><canvas id=\"c\"></canvas>"
             + "<script>new Chart(document.getElementById('c'))</script>숨은글자</body></html>\n```\n\n뒤 문단";
-    assertThat(WikiPlainText.fromMarkdown(md)).isEqualTo("앞 문단 뒤 문단");
+    String out = WikiPlainText.fromMarkdown(md);
+    assertThat(out).isEqualTo("앞 문단 차트 숨은글자 뒤 문단");
+    assertThat(out).doesNotContain("Chart", "margin", "canvas", "<", "html-embed");
   }
 
-  /** 소스에 백틱 3개가 있어 펜스가 더 긴 HTML 블록(웹 htmlEmbedFence), 목록 안 HTML 블록도 지운다. */
+  /** 소스에 백틱 3개가 있어 펜스가 더 긴 HTML 블록(웹 htmlEmbedFence), 목록 안 HTML 블록도 소스는 빼고 보이는 글자만 남긴다(WP-2632). */
   @Test
-  void drops_long_fence_and_list_nested_html_embeds() {
+  void long_fence_and_list_nested_html_embeds_keep_visible_text() {
     String longFence = "가\n\n````html-embed\n<pre>```코드```</pre>\n<p>소스</p>\n````\n\n나";
-    assertThat(WikiPlainText.fromMarkdown(longFence)).isEqualTo("가 나");
+    assertThat(WikiPlainText.fromMarkdown(longFence)).isEqualTo("가 ```코드``` 소스 나");
     String inList = "- 항목\n  ```html-embed\n  <b>소스</b>\n  ```\n- 다음";
-    assertThat(WikiPlainText.fromMarkdown(inList)).isEqualTo("항목 다음");
+    assertThat(WikiPlainText.fromMarkdown(inList)).isEqualTo("항목 소스 다음");
   }
 
   /** 닫는 펜스 없이 끝난 HTML 블록(링크 미리보기가 앞 4000자만 읽은 경우)도 끝까지 지운다. */
@@ -105,7 +110,7 @@ class WikiPlainTextTest {
         "# 제목\n> 인용 문장\n\n| 열1 | 열2 |\n| --- | --- |\n| 가 | 나 |\n\n---\n- [x] 끝낸 일\n"
             + "![그림](a.png) <u>밑줄</u> [링크](https://x.y) **굵게** *기울임* ~~취소~~ `코드`";
     assertThat(WikiPlainText.fromMarkdown(md))
-        .isEqualTo("제목 인용 문장 열1 열2 가 나 끝낸 일 밑줄 링크 굵게 기울임 취소 코드");
+        .isEqualTo("제목 인용 문장 열1 열2 가 나 끝낸 일 그림 밑줄 링크 굵게 기울임 취소 코드");
   }
 
   /** 멘션 토큰(마크다운·표 HTML 폴백 칩·이스케이프 형태)은 숫자 id 라 지운다. */
@@ -158,7 +163,7 @@ class WikiPlainTextTest {
   @Test
   void keepingLines_keeps_heading_markers_and_strips_inline_marks() {
     assertThat(WikiPlainText.fromMarkdownKeepingLines("## 결정\n- **배포** 확정\n  - [x] 공지"))
-        .isEqualTo("## 결정\n- 배포 확정\n  - 공지");
+        .isEqualTo("## 결정\n- 배포 확정\n  - [x] 공지");
   }
 
   /** 펜스 안의 "- 코드 줄" 은 목록 항목이 아니라 코드 글자 그대로라 깊이 없이 남는다. */
@@ -283,7 +288,7 @@ class WikiPlainTextTest {
     assertThat(WikiPlainText.fromMarkdownKeepingLines("- a\n- [ ]\n- next"))
         .isEqualTo("- a\n- next");
     assertThat(WikiPlainText.fromMarkdownKeepingLines("- [x] 완료\n- [ ] 할 일"))
-        .isEqualTo("- 완료\n- 할 일");
+        .isEqualTo("- [x] 완료\n- [ ] 할 일");
   }
 
   /** 전각 공백뿐인 항목도 빈 항목이다 — 표시줄은 지워지고 하위 항목은 한 단계 올라온다. */
@@ -563,5 +568,141 @@ class WikiPlainTextTest {
     // 글자로 든 NBSP 도 엔티티와 같게 빈 항목이다
     assertThat(WikiPlainText.fromMarkdownKeepingLines("- a\n  - \u00A0\n  text"))
         .isEqualTo("- a\n  text");
+  }
+
+  /** WP-2632 이슈 본문 「재현」 예시 노트 — 이미지·HTML 블록·할 일 상태가 든 노트. */
+  private static final String ISSUE_EXAMPLE =
+      "# 3분기 영업 회고\n"
+          + "이번 분기 신규 계약은 **4건**, 목표 대비 80% 였다. 아래 그림은 지역별 매출이다.\n"
+          + "![지역별 매출 막대 차트](https://example.com/files/123/region.png)\n"
+          + "## 주요 고객 현황\n"
+          + "```html-embed\n"
+          + "<!doctype html><html><head><style>.card{border:1px solid #ccc}</style></head><body>\n"
+          + "<h2>고객사 카드</h2>\n"
+          + "<div class=\"card\"><h3>A 제조</h3><p>MES 연동 완료, 4분기 확장 협의 중</p></div>\n"
+          + "<div class=\"card\"><h3>B 물류</h3><p>파일럿 지연 — 데이터 품질 문제</p></div>\n"
+          + "<canvas id=\"c\"></canvas><script>new Chart(...data:[12,7]...)</script>\n"
+          + "</body></html>\n"
+          + "```\n"
+          + "## 다음 분기 할 일\n"
+          + "- [ ] B 물류 데이터 정제 지원\n"
+          + "- [x] A 제조 확장 견적 발송\n";
+
+  /** WP-2632 — 요약 입력은 제목·할 일 상태·이미지 대체 글자·HTML 블록의 구조 보존 글자를 남긴다(이슈 「고칠 방향」 모양 그대로). */
+  @Test
+  void summaryInput_issueExample() {
+    assertThat(WikiPlainText.fromMarkdownKeepingLines(ISSUE_EXAMPLE))
+        .isEqualTo(
+            "# 3분기 영업 회고\n"
+                + "이번 분기 신규 계약은 4건, 목표 대비 80% 였다. 아래 그림은 지역별 매출이다.\n"
+                + "[이미지: 지역별 매출 막대 차트]\n"
+                + "## 주요 고객 현황\n"
+                + "[HTML 블록 시작]\n"
+                + "## 고객사 카드\n"
+                + "### A 제조\n"
+                + "MES 연동 완료, 4분기 확장 협의 중\n"
+                + "### B 물류\n"
+                + "파일럿 지연 — 데이터 품질 문제\n"
+                + "[스크립트로 그리는 내용 — 읽지 못함]\n"
+                + "[HTML 블록 끝]\n"
+                + "## 다음 분기 할 일\n"
+                + "- [ ] B 물류 데이터 정제 지원\n"
+                + "- [x] A 제조 확장 견적 발송");
+  }
+
+  /** WP-2632 — 검색 평문에는 HTML 블록의 보이는 글자와 이미지 대체 글자가 들어가고, 소스 글자·표시 문구는 들어가지 않는다. */
+  @Test
+  void searchText_includesEmbedTextAndAlt() {
+    String out = WikiPlainText.fromMarkdown(ISSUE_EXAMPLE);
+    assertThat(out).contains("MES 연동 완료", "지역별 매출 막대 차트", "파일럿 지연");
+    assertThat(out).doesNotContain(".card{", "new Chart(", "<div", "[HTML 블록", "[이미지", "\n");
+  }
+
+  /** WP-2632 — HTML 블록에서 뽑은 글자의 마크다운처럼 보이는 글자(*·#·|·엔티티)는 뒤 규칙을 타지 않고 그대로 남는다. */
+  @Test
+  void htmlEmbedTextKeepsMarkdownLikeChars() {
+    String md = "앞\n\n```html-embed\n<p>a*b* #1 | x &amp;lt; y</p>\n```\n";
+    assertThat(WikiPlainText.fromMarkdown(md)).isEqualTo("앞 a*b* #1 | x &lt; y");
+    assertThat(WikiPlainText.fromMarkdownKeepingLines(md))
+        .isEqualTo("앞\n[HTML 블록 시작]\na*b* #1 | x &lt; y\n[HTML 블록 끝]");
+  }
+
+  /** WP-2632 — 본문에 자리표시 글자를 직접(원문·엔티티) 넣어도 HTML 블록 글자가 끼워지지 않고 그 글자는 지워진다. */
+  @Test
+  void strayPlaceholderCharsIgnored() {
+    String block = "\n\n```html-embed\n<p>블록</p>\n```\n";
+    String raw = "가\uE0E00\uE0E1나\uE0E2\uE0E3" + block;
+    String entity = "가&#xE0E0;0&#xE0E1;나&#xE0E2;&#xE0E3;" + block;
+    for (String md : new String[] {raw, entity}) {
+      assertThat(WikiPlainText.fromMarkdown(md)).isEqualTo("가0나 블록");
+      assertThat(WikiPlainText.fromMarkdownKeepingLines(md))
+          .isEqualTo("가0나\n[HTML 블록 시작]\n블록\n[HTML 블록 끝]");
+    }
+    // 블록이 없는 본문의 자리표시 글자도 그냥 지워진다
+    assertThat(WikiPlainText.fromMarkdown("가\uE0E00\uE0E1나")).isEqualTo("가0나");
+    assertThat(WikiPlainText.fromMarkdownKeepingLines("- 가&#xE0E2;나")).isEqualTo("- 가나");
+  }
+
+  /** WP-2632 — 대체 글자 없는 이미지는 요약에 [이미지], 검색에는 아무것도 넣지 않는다. 대체 글자의 엔티티는 글자로 푼다. */
+  @Test
+  void imageWithoutAlt() {
+    assertThat(WikiPlainText.fromMarkdownKeepingLines("![](u.png)")).isEqualTo("[이미지]");
+    assertThat(WikiPlainText.fromMarkdown("![](u.png)")).isEmpty();
+    assertThat(WikiPlainText.fromMarkdownKeepingLines("글 ![a &amp; *b*](u.png) 끝"))
+        .isEqualTo("글 [이미지: a & *b*] 끝");
+    assertThat(WikiPlainText.fromMarkdown("글 ![a &amp; *b*](u.png) 끝")).isEqualTo("글 a & *b* 끝");
+    assertThat(WikiPlainText.fromMarkdownKeepingLines("- ![](u.png)\n- 다음"))
+        .isEqualTo("- [이미지]\n- 다음");
+  }
+
+  /** WP-2632 최종 리뷰 — 대체 글자 안 태그·멘션 토큰은 요약·검색에 새지 않는다(태그만 떼고 안 글자는 남김). */
+  @Test
+  void imageAltTagsAndMentionsStripped() {
+    assertThat(WikiPlainText.fromMarkdownKeepingLines("![&lt;b&gt;굵&lt;/b&gt; 대체](u.png)"))
+        .isEqualTo("[이미지: 굵 대체]");
+    String search = WikiPlainText.fromMarkdown("![&lt;b&gt;굵&lt;/b&gt; 대체](u.png)");
+    assertThat(search).contains("굵 대체").doesNotContain("<b>", "</b>");
+  }
+
+  /** WP-2632 — 요약 입력은 할 일 상태를 남기고 대문자 X 는 x 로 쓴다. 검색은 상자를 지운다. */
+  @Test
+  void taskBoxUppercaseX() {
+    assertThat(WikiPlainText.fromMarkdownKeepingLines("- [X] 끝")).isEqualTo("- [x] 끝");
+    assertThat(WikiPlainText.fromMarkdown("- [X] 끝")).isEqualTo("끝");
+    assertThat(WikiPlainText.fromMarkdownKeepingLines("- [ ] <b>굵은</b> 일\n  - [x] &amp; 하위"))
+        .isEqualTo("- [ ] 굵은 일\n  - [x] & 하위");
+  }
+
+  /** WP-2632 — 닫히지 않은 HTML 블록은 HTML 블록이 아니어서 지금처럼 끝까지 지운다(요약·검색 모두). */
+  @Test
+  void unclosedEmbedStillDropped() {
+    String md = "소개 글\n\n```html-embed\n<div>소스 앞부분";
+    assertThat(WikiPlainText.fromMarkdown(md)).isEqualTo("소개 글");
+    assertThat(WikiPlainText.fromMarkdownKeepingLines(md)).isEqualTo("소개 글");
+  }
+
+  /** WP-2632 — 목록 항목 안 HTML 블록은 항목 들여쓰기에 맞춰 끼워져 목록을 깨지 않는다. */
+  @Test
+  void embedInListItem() {
+    String inList = "- 항목\n  ```html-embed\n  <b>소스</b>\n  ```\n- 다음";
+    assertThat(WikiPlainText.fromMarkdownKeepingLines(inList))
+        .isEqualTo("- 항목\n  [HTML 블록 시작]\n  소스\n  [HTML 블록 끝]\n- 다음");
+    assertThat(WikiPlainText.fromMarkdown(inList)).isEqualTo("항목 소스 다음");
+  }
+
+  /** HTML 블록 안 멘션 토큰은 검색·요약 모두에서 지운다(WP-2632 code-review). */
+  @Test
+  void htmlEmbedMentionTokensRemoved() {
+    String md = "앞\n\n```html-embed\n<p>담당 &lt;@42&gt; 확인</p>\n```\n";
+    assertThat(WikiPlainText.fromMarkdown(md)).contains("담당").doesNotContain("@42");
+    assertThat(WikiPlainText.fromMarkdownKeepingLines(md)).contains("담당").doesNotContain("@42");
+  }
+
+  /** 최상위 인용 안 HTML 블록은 앞 목록 항목에 딸려 들여 쓰이지 않는다(WP-2632 code-review). */
+  @Test
+  void htmlEmbedInTopLevelQuoteNotIndentedUnderItem() {
+    String md = "- 항목\n\n> ```html-embed\n> <p>표</p>\n> ```\n";
+    assertThat(WikiPlainText.fromMarkdownKeepingLines(md))
+        .isEqualTo("- 항목\n[HTML 블록 시작]\n표\n[HTML 블록 끝]");
   }
 }

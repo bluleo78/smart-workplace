@@ -148,7 +148,10 @@ class WikiSearchServiceTest extends IntegrationTestBase {
     return p.id();
   }
 
-  /** WP-1240/1242 모양이 섞인 본문 — 스타일·컨테이너·span·HTML 블록 안에 「매출 보고」만 글자다. */
+  /**
+   * WP-1240/1242 모양이 섞인 본문 — 스타일·컨테이너·span·HTML 블록 안에 「매출 보고」「분기 실적」과 HTML 블록의 보이는 글자 「임베드전용문구」만
+   * 글자다(WP-2632).
+   */
   private static final String STYLED_BODY =
       "<style data-wp-style>\n.card{color:red}\n.x{}\n</style>\n\n"
           + "<div class=\"card\" style=\"padding:8px\">\n\n## 매출 보고\n\n"
@@ -156,7 +159,10 @@ class WikiSearchServiceTest extends IntegrationTestBase {
           + "```html-embed\n<!doctype html><html><body><canvas id=\"chart\"></canvas>"
           + "<script>drawSecretChart()</script>임베드전용문구</body></html>\n```";
 
-  /** WP-1243 — 태그 이름·클래스·CSS·HTML 블록 소스로는 찾지 않고, 본문 글자로는 찾는다. 스니펫에 태그가 없다. */
+  /**
+   * WP-1243 — 태그 이름·클래스·CSS·HTML 블록 소스로는 찾지 않고, 본문 글자로는 찾는다. HTML 블록의 보이는 글자로도 찾는다(WP-2632). 스니펫에
+   * 태그가 없다.
+   */
   @Test
   void search_matchesTextNotMarkup() {
     long u = seedUser();
@@ -166,8 +172,8 @@ class WikiSearchServiceTest extends IntegrationTestBase {
     for (String markup : List.of("div", "card", "style", "span", "padding", "color:red")) {
       assertThat(pageService.search(u, markup, sp.id(), 50, 0)).as(markup).isEmpty();
     }
-    // HTML 블록 소스의 글자·스크립트는 검색되지 않는다.
-    assertThat(pageService.search(u, "임베드전용문구", sp.id(), 50, 0)).isEmpty();
+    // HTML 블록의 보이는 글자는 검색되고(WP-2632), 소스의 스크립트·태그는 검색되지 않는다.
+    assertThat(pageService.search(u, "임베드전용문구", sp.id(), 50, 0)).hasSize(1);
     assertThat(pageService.search(u, "drawSecretChart", sp.id(), 50, 0)).isEmpty();
     assertThat(pageService.search(u, "canvas", sp.id(), 50, 0)).isEmpty();
 
@@ -176,7 +182,7 @@ class WikiSearchServiceTest extends IntegrationTestBase {
     // span 안 글자도 글자다.
     assertThat(pageService.search(u, "분기 실적", sp.id(), 50, 0)).hasSize(1);
     String snippet = hits.get(0).snippet();
-    assertThat(snippet).isEqualTo("매출 보고 분기 실적");
+    assertThat(snippet).isEqualTo("매출 보고 분기 실적 임베드전용문구");
     assertThat(snippet).doesNotContain("<", ">", "{", "style", "div");
   }
 
@@ -202,7 +208,7 @@ class WikiSearchServiceTest extends IntegrationTestBase {
 
     List<WikiSearchResult> hits = pageService.search(u, "매출", sp.id(), 50, 0);
     assertThat(hits).hasSize(1);
-    assertThat(hits.get(0).snippet()).isEqualTo("매출 보고 분기 실적");
+    assertThat(hits.get(0).snippet()).isEqualTo("매출 보고 분기 실적 임베드전용문구");
     // 원문 폴백이라 백필 전에는 태그 이름으로도 걸린다(백필은 WikiCollabSaveIntegrationTest 에서 본다 — 커밋이 필요).
     assertThat(pageService.search(u, "div", sp.id(), 50, 0)).hasSize(1);
   }

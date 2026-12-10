@@ -73,6 +73,21 @@ describe('normalizeSummaryBullets', () => {
   });
 });
 
+// WP-2632: API 가 노트 본문에 넣는 이미지·HTML 블록·스크립트 그림·할 일 표지를 요약 프롬프트가 뜻대로 읽게 한다.
+describe('WIKI_SUMMARIZE_PROMPT (WP-2632)', () => {
+  it('이미지·HTML 블록·읽지 못한 스크립트 그림 표지의 뜻을 알린다', () => {
+    expect(WIKI_SUMMARIZE_PROMPT).toContain('"[이미지: 설명]"');
+    expect(WIKI_SUMMARIZE_PROMPT).toContain('"[HTML 블록 시작]"');
+    expect(WIKI_SUMMARIZE_PROMPT).toContain('"[HTML 블록 끝]"');
+    expect(WIKI_SUMMARIZE_PROMPT).toContain('"[스크립트로 그리는 내용 — 읽지 못함]"');
+    expect(WIKI_SUMMARIZE_PROMPT).toContain('읽을 수 없는 그림·차트라 내용을 지어내지 않습니다');
+  });
+
+  it('할 일 체크 표지 "- [x]"·"- [ ]" 의 뜻을 알린다', () => {
+    expect(WIKI_SUMMARIZE_PROMPT).toContain('"- [x]" 는 끝낸 할 일, "- [ ]" 는 남은 할 일입니다');
+  });
+});
+
 // WP-2499: 요약 프롬프트는 목록 구조(들여쓰기 깊이·# 제목)를 기준으로 줄 수를 고정하지 않는다.
 describe('WIKI_SUMMARIZE_PROMPT (WP-2499)', () => {
   it('줄 수를 3~5개로 고정하지 않고 최상위 항목마다 한 줄을 요구한다', () => {

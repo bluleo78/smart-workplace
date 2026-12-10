@@ -1122,7 +1122,10 @@ class WikiCollabSaveIntegrationTest extends ExternalClientMockedTestBase {
     return withMembership(id);
   }
 
-  /** WP-1243 본문 — 페이지 스타일·스타일 컨테이너·HTML 블록 안에서 「매출 보고」만 글자다. */
+  /**
+   * WP-1243 본문 — 페이지 스타일·스타일 컨테이너·HTML 블록 안에서 「매출 보고」와 HTML 블록의 보이는 글자 「소스글자」만 글자다(WP-2632 — 블록의
+   * 스크립트·태그는 빠진다).
+   */
   private static final String STYLED_BODY =
       "<style data-wp-style>\n.card{color:red}\n</style>\n\n<div class=\"card\">\n\n매출 보고\n\n</div>\n\n"
           + "```html-embed\n<html><body><script>draw()</script>소스글자</body></html>\n```";
@@ -1147,7 +1150,7 @@ class WikiCollabSaveIntegrationTest extends ExternalClientMockedTestBase {
     docService.store(
         pageId,
         new StoreCollabDocRequest("AQ==", STYLED_BODY, List.of(userId), null, false, null, null));
-    assertThat(searchText(pageId)).isEqualTo("매출 보고");
+    assertThat(searchText(pageId)).isEqualTo("매출 보고 소스글자");
   }
 
   /**
@@ -1171,7 +1174,7 @@ class WikiCollabSaveIntegrationTest extends ExternalClientMockedTestBase {
 
     searchTextBackfill.backfillAllTenants();
 
-    assertThat(searchText(pageId)).isEqualTo("매출 보고");
+    assertThat(searchText(pageId)).isEqualTo("매출 보고 소스글자");
     tenant1();
     var after =
         new TransactionTemplate(txManager)
@@ -1183,19 +1186,61 @@ class WikiCollabSaveIntegrationTest extends ExternalClientMockedTestBase {
                         .fetchOne());
     assertThat(after.value1()).isEqualTo(before.value1());
     assertThat(after.value2()).isEqualTo(before.value2());
-    // 백필 뒤 검색은 평문으로 — 태그 이름·HTML 블록 소스로는 찾지 않고 글자로 찾는다.
+    // 백필 뒤 검색은 평문으로 — 태그 이름·HTML 블록 소스(스크립트)로는 찾지 않고 글자(HTML 블록의 보이는 글자 포함, WP-2632)로 찾는다.
     tenant1();
     assertThat(pageService.search(userId, "div", null, 50, 0))
         .extracting(r -> r.id())
         .doesNotContain(pageId);
     tenant1();
-    assertThat(pageService.search(userId, "소스글자", null, 50, 0))
+    assertThat(pageService.search(userId, "draw()", null, 50, 0))
         .extracting(r -> r.id())
         .doesNotContain(pageId);
+    tenant1();
+    assertThat(pageService.search(userId, "소스글자", null, 50, 0))
+        .extracting(r -> r.id())
+        .contains(pageId);
     tenant1();
     assertThat(pageService.search(userId, "매출", null, 50, 0))
         .extracting(r -> r.id())
         .contains(pageId);
+  }
+
+  /**
+   * WP-2632 — HTML 블록만 있는 노트도 백필 뒤 평문에 블록의 보이는 글자가 담겨 요약 가능 길이(400 자 초과)가 된다. 옛 규칙으로 채워진 행을
+   * 마이그레이션(V386)과 같은 조건으로 NULL 로 되돌린 뒤 백필이 다시 채우는 흐름을 확인한다.
+   */
+  @Test
+  void backfillRefillsEmbedOnlyNoteWithVisibleText() {
+    String visible = "분기 실적 요약 ".repeat(80);
+    long pageId = seedPage("```html-embed\n<html><body><p>" + visible + "</p></body></html>\n```");
+    // 옛 규칙으로 채운 상태(블록 글자 없음)를 만든다.
+    tenant1();
+    new TransactionTemplate(txManager)
+        .executeWithoutResult(
+            s ->
+                dsl.update(WIKI_PAGE)
+                    .set(WIKI_PAGE.SEARCH_TEXT, "")
+                    .where(WIKI_PAGE.ID.eq(pageId))
+                    .execute());
+    // 마이그레이션 V386 과 같은 조건의 UPDATE.
+    tenant1();
+    new TransactionTemplate(txManager)
+        .executeWithoutResult(
+            s ->
+                dsl.update(WIKI_PAGE)
+                    .set(WIKI_PAGE.SEARCH_TEXT, (String) null)
+                    .where(WIKI_PAGE.ID.eq(pageId))
+                    .and(WIKI_PAGE.KIND.ne("HTML"))
+                    .and(WIKI_PAGE.SEARCH_TEXT.isNotNull())
+                    .and(WIKI_PAGE.BODY.like("%html-embed%"))
+                    .execute());
+    assertThat(searchText(pageId)).isNull();
+
+    searchTextBackfill.backfillAllTenants();
+
+    String text = searchText(pageId);
+    assertThat(text).contains("분기 실적 요약");
+    assertThat(text.length()).isGreaterThan(400);
   }
 
   /** 호출자 개인 공간에 페이지를 만든다. 본문은 저장 경로(=동기화 서버 위임)를 거치지 않고 직접 넣는다. */
