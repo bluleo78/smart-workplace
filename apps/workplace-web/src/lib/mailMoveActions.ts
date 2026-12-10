@@ -131,7 +131,7 @@ export function mailMoveTargets(
 }
 
 /**
- * 보기에서 보일 작업 — 보관(보관 메일함이 있고 보관 보기가 아닐 때)·옮기기(고를 곳이 있을 때)·삭제. 보낸편지함·임시보관함은 없음.
+ * 보기에서 보일 작업 — 보관(보관 메일함이 있고 보관 보기가 아닐 때)·옮기기(고를 곳이 있을 때)·삭제. 보낸편지함은 삭제만(WP-2625), 임시보관함은 없음.
  * 휴지통 보기(WP-1681)는 되살리기만 — 휴지통 메일을 다른 곳으로 옮기거나 다시 삭제하는 길은 두지 않고 원래 메일함으로 돌린다.
  */
 export interface MailMoveAvailability {
@@ -145,7 +145,9 @@ export function mailMoveAvailability(
   view: Pick<MailView, 'kind' | 'folderId'>,
   folders: readonly MailServerFolder[] | undefined,
 ): MailMoveAvailability {
-  if (view.kind === 'sent' || view.kind === 'drafts' || view.kind === 'scheduled' || view.kind === 'todos') return { archive: false, move: false, trash: false, restore: false }
+  if (view.kind === 'drafts' || view.kind === 'scheduled' || view.kind === 'todos') return { archive: false, move: false, trash: false, restore: false }
+  // WP-2625 보낸편지함 — 삭제(휴지통)만 있다. 보관·옮기기는 서버가 400 으로 막으므로 두지 않는다(휴지통에서 되살리면 보낸편지함으로 돌아간다).
+  if (view.kind === 'sent') return { archive: false, move: false, trash: true, restore: false }
   if (viewingRole(view, folders, 'TRASH')) return { archive: false, move: false, trash: false, restore: true }
   const hasArchive = (folders ?? []).some((f) => f.role === 'ARCHIVE')
   return {

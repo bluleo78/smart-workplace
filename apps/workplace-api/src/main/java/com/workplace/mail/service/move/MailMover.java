@@ -77,6 +77,11 @@ public interface MailMover {
       String error,
       List<String> newAttachmentIds) {
 
+    /** 서버 일 없이 성공한 결과(WP-2625) — 이미 그 메일함에 있거나, 서버 사본 없이 앱 기록만 지운 메일. 새 서버 위치는 없다. */
+    static Outcome ok(long messageId) {
+      return new Outcome(messageId, true, null, null, null, false, false, null, null);
+    }
+
     static Outcome failed(long messageId, String error) {
       return new Outcome(messageId, false, null, null, null, false, false, error, null);
     }

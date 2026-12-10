@@ -560,6 +560,7 @@ class MailMoveImapTest extends MailSyncTestSupport {
             attachmentRepo,
             List.of(noMove),
             notifier,
+            syncService,
             txManager);
 
     MailMoveResponse r = service.move(s[0], s[1], req(Kind.ARCHIVE, null, id));
@@ -590,6 +591,7 @@ class MailMoveImapTest extends MailSyncTestSupport {
             attachmentRepo,
             List.of(old),
             notifier,
+            syncService,
             txManager);
 
     MailMoveResponse r = service.move(s[0], s[1], req(Kind.ARCHIVE, null, id));

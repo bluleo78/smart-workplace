@@ -38,6 +38,12 @@ public class MailSyncProgress {
   /** RUNNING 이 이 시간 동안 갱신(진행 쓰기·하트비트)이 없으면 만료(죽은 작업)로 본다. 하트비트 주기(30초)보다 넉넉히 길게 둔다. */
   static final Duration TTL = Duration.ofMinutes(2);
 
+  /** 목록 단계 이름 — 메일함 커서(last_seen_uid·deltaLink)를 쓰는 단계. */
+  private static final String PHASE_LIST = "LIST";
+
+  /** 본문 보충 단계 이름 — 메일함 커서를 더 쓰지 않는 단계. */
+  private static final String PHASE_BODIES = "BODIES";
+
   /** 본문 진행을 이 건수만큼 쌓이면 한 번에 쓴다. */
   static final int BODY_FLUSH_COUNT = 20;
 
@@ -103,7 +109,7 @@ public class MailSyncProgress {
    * 호출자는 이 핸들로 진행 쓰기·끝내기를 한다.
    */
   public Optional<MailJobRun> tryStart(long accountId) {
-    return jobs.tryStart(accountId, "LIST");
+    return jobs.tryStart(accountId, PHASE_LIST);
   }
 
   /** 목록 단계 완료 → 본문 보충 단계 진입(total = 보충 대상 수, done 은 0 으로 리셋). */
@@ -115,7 +121,7 @@ public class MailSyncProgress {
     jobs.write(
         run,
         "startBodies",
-        () -> repo.setPhaseTotal(Kind.SYNC, run.accountId(), run.runId(), "BODIES", total));
+        () -> repo.setPhaseTotal(Kind.SYNC, run.accountId(), run.runId(), PHASE_BODIES, total));
   }
 
   /**

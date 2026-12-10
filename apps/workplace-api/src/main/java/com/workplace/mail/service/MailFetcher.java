@@ -6,6 +6,9 @@ import com.workplace.mail.dto.MailSyncResult;
 import com.workplace.mail.repository.EmailFolderRepository.FolderTarget;
 import com.workplace.mail.service.folder.FolderRole;
 import java.time.Instant;
+import java.util.Collection;
+import java.util.Optional;
+import java.util.Set;
 
 /** 공급자별 메일 동기화(신규 메시지 메타를 email_message 로 적재). 본문은 적재하지 않는다(on-demand). */
 public interface MailFetcher {
@@ -48,6 +51,34 @@ public interface MailFetcher {
    */
   OlderFetch fetchOlderBefore(
       long userId, long accountId, EmailAccountResponse account, FolderTarget folder);
+
+  /**
+   * 서버 보낸편지함만 한 번 동기화한다(WP-2625). 정기 동기화의 보낸편지함 단계와 같은 흐름이지만 best-effort 가 아니라 실패를 예외로 던진다 — 보낸 메일
+   * 삭제가 「서버 사본을 아직 DB 에 받지 못했다」와 「서버에 사본이 없다」를 가리려고 부르며, 확인하지 못했으면 앱 기록을 지우지 않아야 하기 때문이다. 서버에
+   * 보낸편지함이 없으면(또는 로컬 예약 이름과 겹쳐 받지 않는 폴더면) 아무것도 하지 않고 조용히 끝난다. 실패 커서(deltaLink)는 지우지 않는다 — 정기 동기화의
+   * 몫이다.
+   *
+   * @throws RuntimeException 서버 접속·인증·API 오류 등으로 확인하지 못했을 때 — 대개 {@link
+   *     com.workplace.mail.exception.MailSyncException} 이지만 자격증명·토큰 오류(예: 계정 없음 404)처럼 다른 런타임 예외일
+   *     수도 있다. 호출자는 RuntimeException 전체를 「확인 못 함」으로 다뤄야 한다
+   */
+  void syncServerSent(long userId, long accountId, EmailAccountResponse account);
+
+  /**
+   * 서버 보낸편지함에 이 Message-ID 들의 메일이 있는지 서버에서 직접 찾는다(WP-2625 3회차 — 보낸편지함 동기화 창 밖에 보낸 앱 기록을 지울 때, DB 에
+   * 아직 받지 않은 범위에 사본이 있는지 확인한다). 메일을 받아 넣지는 않는다.
+   *
+   * @param bareMessageIds 꺾쇠를 뺀 Message-ID 들
+   * @return 서버 보낸편지함에 있는 것(꺾쇠 뺀 값). 서버에 보낸편지함이 없으면 빈 집합. 이 공급자가 찾을 수 없으면 empty(확인 못 함)
+   * @throws RuntimeException 서버 접속·API 오류 — 호출자는 「확인 못 함」으로 다룬다
+   */
+  default Optional<Set<String>> findServerSentMessageIds(
+      long userId,
+      long accountId,
+      EmailAccountResponse account,
+      Collection<String> bareMessageIds) {
+    return Optional.empty();
+  }
 
   /**
    * 받은편지함 첫 동기화가 서버 받은편지함 전체를 받는지(WP-965 — 이전 메일 경계 정하기). 그렇다면 가장 오래된 로컬 메일이 곧 가져온 범위의 시작이다. 아니면(첫

@@ -184,6 +184,18 @@ test('받은편지함 길게 누르기 시트 — 보관·옮기기·삭제, 보
   expect(moves.last().body).toEqual({ messageIds: [10], target: { kind: 'ARCHIVE' } })
 })
 
+test('보낸편지함 길게 누르기 시트 — 「삭제」만 있고 보관·옮기기는 없다(WP-2625)', async () => {
+  const { user, moves } = renderMailMobile('/mail/1?folder=sent')
+  fireEvent.contextMenu(await screen.findByTestId('mail-row-10'))
+  const sheet = await screen.findByTestId('message-action-sheet')
+  expect(within(sheet).getByTestId('message-action-trash')).toHaveTextContent(/^삭제$/)
+  for (const id of ['message-action-archive', 'message-action-move']) expect(within(sheet).queryByTestId(id)).not.toBeInTheDocument()
+  await user.click(within(sheet).getByTestId('message-action-trash'))
+  await passUndoDelay()
+  await waitFor(() => expect(moves.calls).toHaveLength(1))
+  expect(moves.last().body).toEqual({ messageIds: [10], target: { kind: 'TRASH' } })
+})
+
 test('받은편지함 길게 누르기 → 옮기기 → 메일함 고르기 시트에서 프로젝트 → FOLDER 로 보낸다', async () => {
   const { user, moves } = renderMailMobile('/mail/1')
   fireEvent.contextMenu(await screen.findByTestId('mail-row-10'))

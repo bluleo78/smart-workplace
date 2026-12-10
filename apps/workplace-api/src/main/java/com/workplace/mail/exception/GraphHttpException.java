@@ -1,20 +1,54 @@
 package com.workplace.mail.exception;
 
+import java.util.Locale;
+import java.util.Set;
+
 /**
  * Graph API 가 2xx 가 아닌 HTTP 상태로 응답했을 때의 동기화 오류(WP-2030). {@link MailSyncException} 의 하위라 기존 처리는
- * 그대로이고, 호출부가 상태 코드(예: delta 의 $expand 거부 400)를 보고 한 번 다시 시도할 수 있게 상태를 싣는다.
+ * 그대로이고, 호출부가 상태 코드(예: delta 의 $expand 거부 400)를 보고 한 번 다시 시도할 수 있게 상태를 싣는다. WP-2625 5회차: 만료된 delta
+ * 커서(syncStateNotFound 등)를 가릴 수 있게 Graph 오류 코드(error.code)도 싣는다.
  */
 public class GraphHttpException extends MailSyncException {
 
+  /**
+   * 만료된 delta 커서를 뜻하는 Graph 오류 코드(소문자로 비교, WP-2625 5회차 /code-review 3) — 410 이 아니라 400 에 이 코드로 알리기도
+   * 한다.
+   */
+  private static final Set<String> EXPIRED_CURSOR_CODES =
+      Set.of(
+          "syncstatenotfound", "resyncrequired", "syncstateinvalid", "errorinvalidsyncstatedata");
+
   private final int status;
 
+  /** Graph 응답의 error.code(없으면 null). */
+  private final String errorCode;
+
   public GraphHttpException(int status) {
+    this(status, null);
+  }
+
+  public GraphHttpException(int status, String errorCode) {
     super("Graph API 호출 실패: " + status);
     this.status = status;
+    this.errorCode = errorCode;
   }
 
   /** Graph 가 돌려준 HTTP 상태 코드. */
   public int status() {
     return status;
+  }
+
+  /** Graph 가 돌려준 오류 코드(error.code). 응답에 없거나 읽지 못하면 null. */
+  public String errorCode() {
+    return errorCode;
+  }
+
+  /**
+   * 만료된 delta 커서 응답인지(WP-2625 5회차 지적 2·/code-review 3) — 410 Gone 이거나, 상태와 상관없이 오류 코드가 {@link
+   * #EXPIRED_CURSOR_CODES} 가운데 하나(대소문자 무시)면 true. 만료면 호출부가 커서를 비우고 처음 범위부터 다시 받는다.
+   */
+  public boolean isExpiredCursor() {
+    return status == 410
+        || (errorCode != null && EXPIRED_CURSOR_CODES.contains(errorCode.toLowerCase(Locale.ROOT)));
   }
 }

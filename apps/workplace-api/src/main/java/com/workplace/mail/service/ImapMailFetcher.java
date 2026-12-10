@@ -6,10 +6,12 @@ import com.workplace.mail.dto.MailSyncResult;
 import com.workplace.mail.dto.ParsedMessage;
 import com.workplace.mail.exception.EmailAccountNotFoundException;
 import com.workplace.mail.exception.MailSyncException;
+import com.workplace.mail.outbound.MailChangeNotifier;
 import com.workplace.mail.repository.EmailFolderRepository;
 import com.workplace.mail.repository.EmailFolderRepository.FolderTarget;
 import com.workplace.mail.repository.EmailMessageRepository;
 import com.workplace.mail.repository.EmailMessageRepository.ImapSeenState;
+import com.workplace.mail.util.MessageIds;
 import jakarta.mail.FetchProfile;
 import jakarta.mail.Flags;
 import jakarta.mail.Folder;
@@ -20,20 +22,30 @@ import jakarta.mail.Store;
 import jakarta.mail.UIDFolder;
 import jakarta.mail.search.AndTerm;
 import jakarta.mail.search.ComparisonTerm;
+import jakarta.mail.search.HeaderTerm;
+import jakarta.mail.search.OrTerm;
 import jakarta.mail.search.ReceivedDateTerm;
+import jakarta.mail.search.SearchTerm;
 import java.time.Instant;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collection;
 import java.util.Date;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.Set;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 import lombok.extern.slf4j.Slf4j;
+import org.eclipse.angus.mail.iap.CommandFailedException;
 import org.eclipse.angus.mail.imap.IMAPFolder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
@@ -78,6 +90,12 @@ public class ImapMailFetcher implements MailFetcher {
   static final int REMOVAL_CHECK_CHUNK = 1000;
 
   /**
+   * 서버 보낸편지함 Message-ID 찾기(WP-2625 4회차 지적 2)에서 SEARCH 한 번에 OR 로 묶는 Message-ID 수 — Message-ID 는 UID
+   * 보다 훨씬 길어 대량 삭제 때 한 명령이 서버 명령 길이 한도를 넘지 않게 작게 나눈다.
+   */
+  static final int MESSAGE_ID_SEARCH_CHUNK = 50;
+
+  /**
    * 휴지통 첫 동기화 상한(WP-1681) — 운영은 {@link MailFetcher#TRASH_MAX_MESSAGES} 고정. 테스트가 작은 값으로 바꿔 자르기를 확인할
    * 수 있게 final 이 아닌 필드로 둔다(설정 키로 열 이유는 없다).
    */
@@ -101,6 +119,12 @@ public class ImapMailFetcher implements MailFetcher {
   /** UIDVALIDITY 변경 시 폴더 메일을 묶음으로 나눠 지우는 도우미(WP-2206). */
   private final MailFolderMessagePurger purger;
 
+  /** 보낸편지함 동기화 전용 계정별 가드(WP-2625 2회차) — 정기 동기화의 보낸편지함 단계가 삭제의 사전 동기화와 겹치지 않게 한다. */
+  private final MailSentSyncGuard sentSyncGuard;
+
+  /** 메일 목록 변경 알림(WP-2625 3회차 — 사라진 보낸편지함을 정리하면 목록이 바뀐다). */
+  private final MailChangeNotifier notifier;
+
   public ImapMailFetcher(
       com.workplace.mail.repository.EmailAccountRepository accountRepo,
       EmailFolderRepository folderRepo,
@@ -109,7 +133,11 @@ public class ImapMailFetcher implements MailFetcher {
       MailAccountCredentials credentials,
       ImapConnector imapConnector,
       MailMessageParser parser,
-      PlatformTransactionManager txManager) {
+      PlatformTransactionManager txManager,
+      MailSentSyncGuard sentSyncGuard,
+      MailChangeNotifier notifier) {
+    this.sentSyncGuard = sentSyncGuard;
+    this.notifier = notifier;
     this.accountRepo = accountRepo;
     this.folderRepo = folderRepo;
     this.messageRepo = messageRepo;
@@ -151,7 +179,7 @@ public class ImapMailFetcher implements MailFetcher {
     } catch (MessagingException e) {
       throw new MailSyncException("받은편지함 동기화에 실패했습니다", e);
     }
-    MailSyncResult sent = syncSent(account, accountId, password);
+    MailSyncResult sent = syncSent(userId, account, accountId, password);
     return sent == null ? result : result.withSent(sent);
   }
 
@@ -159,39 +187,275 @@ public class ImapMailFetcher implements MailFetcher {
    * 서버 보낸편지함을 찾아 동기화한다(WP-950, best-effort). 폴더가 없거나 로컬 예약 이름과 겹치면 null, 실패는 경고 로그 후 null — 받은편지함
    * 결과를 막지 않는다. 지난번에 찾은 폴더 이름이 있으면 탐지(전체 폴더 목록 LIST) 없이 그 이름으로 바로 열고, 그 폴더가 없어졌을 때만 다시 찾는다.
    */
-  private MailSyncResult syncSent(EmailAccountResponse account, long accountId, String password) {
+  private MailSyncResult syncSent(
+      long userId, EmailAccountResponse account, long accountId, String password) {
+    // WP-2625 2회차: 보낸편지함 커서를 쓰는 다른 동기화(보낸 메일 삭제의 사전 동기화)가 있으면 기다리지 않고 이번 단계는 건너뛴다(다음 동기화가 이어 받는다)
+    return sentSyncGuard.runIfFree(
+        accountId,
+        "IMAP 보낸편지함 동기화",
+        () -> {
+          try {
+            return syncSentOrThrow(userId, account, accountId, password, false);
+          } catch (Exception e) {
+            log.warn("보낸편지함 동기화 실패(받은편지함은 계속): accountId={} {}", accountId, e.toString());
+            return null;
+          }
+        });
+  }
+
+  /**
+   * 서버 보낸편지함 한 번 동기화(WP-2625) — 실패를 {@link MailSyncException} 으로 던진다. 보낸 메일 삭제가 앱 기록의 서버 사본을 찾기 전에
+   * 부른다(동기화 전 사본을 놓쳐 앱 기록만 지우면 다음 동기화가 사본을 보낸편지함에 되살리기 때문이다).
+   */
+  @Override
+  public void syncServerSent(long userId, long accountId, EmailAccountResponse account) {
+    String password = password(userId, accountId);
     try {
-      String known =
-          txTemplate.execute(status -> folderRepo.findServerSentName(accountId).orElse(null));
-      String name = known != null ? known : locateSentName(account, password);
-      if (name == null) {
-        return null;
-      }
-      try {
-        return syncSentFolder(account, accountId, password, name);
-      } catch (FolderNotFoundException e) {
-        // 지난번 이름의 폴더가 서버에서 사라졌다(이름 변경·SPECIAL-USE 표시 이동) — 다시 찾아 한 번 더.
-        String found = known == null ? null : locateSentName(account, password);
-        if (found == null || found.equals(name)) {
-          throw e;
-        }
-        return syncSentFolder(account, accountId, password, found);
-      }
-    } catch (Exception e) {
-      log.warn("보낸편지함 동기화 실패(받은편지함은 계속): accountId={} {}", accountId, e.toString());
-      return null;
+      // WP-2625 2회차: 삭제용이라 예약 이름이라 확인할 수 없는 경우를 조용히 넘기지 않고 예외로 알린다(strict)
+      syncSentOrThrow(userId, account, accountId, password, true);
+    } catch (MessagingException e) {
+      throw new MailSyncException("보낸편지함 동기화에 실패했습니다", e);
     }
   }
 
-  /** 서버 보낸편지함 폴더 행을 보장하고 받은편지함과 같은 증분 흐름으로 동기화한다(WP-950). 로컬 예약 이름과 겹치면 null. */
+  /**
+   * 보낸편지함 찾기·동기화 본체(WP-950) — 실패를 그대로 던진다. 서버에 보낸편지함이 없거나(지난번 이름의 폴더가 사라지고 다시 찾아도 없는 경우 포함) null 을
+   * 돌려준다. 로컬 예약 이름(SENT)과 겹치면 동작은 strict 에 따른다(WP-2625): strict=false(받은편지함과 함께 도는 정기 동기화)는 조용히
+   * null 을 돌려주고, strict=true(보낸 메일 삭제 전 사전 동기화)는 사본을 확인할 수 없으므로 {@link MailSyncException} 을 던진다.
+   *
+   * @param strict true 면 예약 이름으로 보낸편지함을 확인할 수 없을 때 예외로 알리고, false 면 null 로 넘긴다
+   */
+  private MailSyncResult syncSentOrThrow(
+      long userId, EmailAccountResponse account, long accountId, String password, boolean strict)
+      throws MessagingException {
+    String known =
+        txTemplate.execute(status -> folderRepo.findServerSentName(accountId).orElse(null));
+    String name = known != null ? known : locateSentName(account, password);
+    if (name == null) {
+      return null;
+    }
+    try {
+      return syncSentFolder(account, accountId, password, name, strict);
+    } catch (FolderNotFoundException e) {
+      // 지난번 이름의 폴더가 서버에서 사라졌다(이름 변경·SPECIAL-USE 표시 이동) — 다시 찾아 한 번 더.
+      if (known == null) {
+        throw e;
+      }
+      SentRelocation relocated = relocateSent(account, password, known, strict);
+      String found = relocated.found();
+      if (found == null) {
+        // WP-2625: 다시 찾아도 서버에 보낸편지함이 없다 — 동기화할 곳이 없는 것이지 실패가 아니다(보낸 메일 삭제는 이때 앱 기록만 지운다).
+        log.info("서버 보낸편지함이 사라져 동기화 생략: accountId={} name={} strict={}", accountId, name, strict);
+        if (strict) {
+          // WP-2625 2회차 지적 4·3회차 지적 2: 삭제의 사전 동기화만 옛 보낸편지함을 정리한다 — 그 폴더의 메일 행을 지우고 표시·커서를 비워, 죽은
+          // 사본을 서버 사본으로 찾아 매번 옮기다 실패하지도, 표시만 꺼져 보낸편지함·검색에서 닿을 수 없는 행이 남지도 않게 한다. 정기
+          // 동기화(strict=false)는 이 되돌릴 수 없는 정리를 하지 않는다(잠깐 안 보인 폴더면 다음 동기화가 그대로 잇는다).
+          // 4회차 지적 4·/code-review 3: LIST(exists 포함)에서 한 번 안 보였다고 지우지 않는다 — 지난 이름에 STATUS 를 보내 서버가
+          // 「없음」(NO)
+          // 으로 답할 때만 정리하고, 그 밖(폴더가 있음)은 사본 유무를 모르니 「확인 못 함」이다. 확인 중 오류도 예외로 「확인 못 함」.
+          if (!relocated.knownGone()) {
+            throw new MailSyncException("서버 보낸편지함을 열지 못했습니다(폴더는 있어 정리하지 않음)");
+          }
+          retireServerSent(userId, accountId);
+        }
+        return null;
+      }
+      if (found.equals(name)) {
+        throw e;
+      }
+      return syncSentFolder(account, accountId, password, found, strict);
+    }
+  }
+
+  /**
+   * 지난 이름의 보낸편지함을 열지 못했을 때 다시 찾은 결과(WP-2625).
+   *
+   * @param found 다시 찾은 보낸편지함 이름(없으면 null)
+   * @param knownGone found 가 없을 때 지난 이름에 STATUS 를 보내 서버가 「없음」(NO)으로 답했는지. found 가 있거나 strict 가
+   *     아니면(묻지 않음) false
+   */
+  private record SentRelocation(String found, boolean knownGone) {}
+
+  /**
+   * 보낸편지함을 다시 찾고, 못 찾으면 지난 이름이 정말 없는지 같은 연결에서 STATUS 로 묻는다(WP-2625 4회차 /code-review 3). 새 IMAP 연결은
+   * 하나만 연다.
+   */
+  private SentRelocation relocateSent(
+      EmailAccountResponse account, String password, String known, boolean strict)
+      throws MessagingException {
+    Store store = null;
+    try {
+      store = imapConnector.connect(account, password);
+      Folder found = ImapSentFolderLocator.find(store, null);
+      if (found != null) {
+        return new SentRelocation(found.getFullName(), false);
+      }
+      // 정기 동기화(strict=false)는 정리하지 않아 knownGone 을 쓰지 않으므로 STATUS 를 보내지 않는다(/simplify)
+      return new SentRelocation(null, strict && statusSaysMissing(store, known));
+    } finally {
+      closeQuietly(null, store);
+    }
+  }
+
+  /**
+   * 메일함 이름에 STATUS 를 보내 서버가 「없음」으로 답하는지(WP-2625 4회차 /code-review 3). exists()·open() 은 실패하면 LIST 로
+   * 다시 확인해 같은 LIST 일시 누락에 또 「없음」을 낼 수 있어, LIST 가 아닌 명령으로 묻는다. OK 면 false, 메일함이 없다는 NO ({@link
+   * #noMeansNoSuchMailbox})면 true. 5회차 지적 1: 그 밖의 NO(잠깐 거절 — [UNAVAILABLE]·[INUSE]·[LIMIT]·이유 없는 NO
+   * 등)는 폴더가 없다는 뜻이 아니므로 「확인 못 함」({@link MailSyncException}) — 아니면 보낸편지함 메일 행을 모두 지워 버린다. 그 밖
+   * 오류(연결·BAD)는 예외.
+   */
+  private static boolean statusSaysMissing(Store store, String name) throws MessagingException {
+    IMAPFolder folder = (IMAPFolder) store.getFolder(name);
+    try {
+      folder.doCommand(
+          protocol -> {
+            protocol.status(name, new String[] {"MESSAGES"});
+            return null;
+          });
+      return false;
+    } catch (MessagingException e) {
+      if (e.getCause() instanceof CommandFailedException no) {
+        NoReply reply = NoReply.of(no);
+        if (reply.meansNoSuchMailbox()) {
+          return true;
+        }
+        throw reply.unchecked(no);
+      }
+      throw e;
+    }
+  }
+
+  /**
+   * 메일함이 없다는 뜻의 NO 응답 글(응답 코드가 없거나 모르는 코드일 때) — 서버마다 문구가 달라 흔한 꼴을 대소문자 무시로 본다(WP-2625 5회차 지적
+   * 1·/code-review 1).
+   */
+  private static final List<String> NO_SUCH_MAILBOX_TEXTS =
+      List.of(
+          "doesn't exist",
+          "not exist",
+          "no such mailbox",
+          "unknown mailbox",
+          "not found",
+          "could not be found",
+          "cannot open mailbox",
+          "no such folder");
+
+  /** 메일함이 없다는 응답 코드(RFC 5530 NONEXISTENT, RFC 3501 TRYCREATE) — 글과 상관없이 「없음」. */
+  private static final Set<String> MISSING_CODES = Set.of("NONEXISTENT", "TRYCREATE");
+
+  /**
+   * 일시·서버 사정 응답 코드(RFC 5530 등) — 글이 「없음」처럼 읽혀도 폴더가 없다는 뜻이 아니라 「확인 못 함」이다(/code-review 1, 팀장 지적 원뜻).
+   */
+  private static final Set<String> TRANSIENT_CODES =
+      Set.of(
+          "UNAVAILABLE",
+          "INUSE",
+          "LIMIT",
+          "SERVERBUG",
+          "OVERQUOTA",
+          "CONTACTADMIN",
+          "EXPUNGEISSUED",
+          "AUTHORIZATIONFAILED",
+          "NOPERM");
+
+  /**
+   * 응답 글 어디서든 첫 응답 코드 {@code [CODE ...]} — 응답 객체가 없어 메시지(태그·NO 접두 포함)로 읽을 때도 찾게 한다(/code-review 2).
+   */
+  private static final Pattern RESPONSE_CODE = Pattern.compile("\\[([A-Za-z-]+)");
+
+  /**
+   * STATUS 의 NO 응답을 한 번만 읽은 것(WP-2625 5회차 /simplify) — 응답 글과 그 안의 첫 응답 코드(대문자, 없으면 null). 판정과 「확인 못
+   * 함」 예외가 같은 파싱 결과를 쓴다.
+   */
+  private record NoReply(String text, String code) {
+
+    /** 응답 객체가 있으면 태그·NO 뒤의 글, 없으면 예외 메시지(접두가 붙어 있을 수 있다)에서 응답 코드를 찾는다. */
+    static NoReply of(CommandFailedException no) {
+      String text = no.getResponse() != null ? no.getResponse().getRest() : no.getMessage();
+      if (text == null) {
+        return new NoReply(null, null);
+      }
+      Matcher m = RESPONSE_CODE.matcher(text);
+      return new NoReply(text, m.find() ? m.group(1).toUpperCase(Locale.ROOT) : null);
+    }
+
+    /**
+     * 「메일함 없음」을 뜻하는지(WP-2625 5회차 지적 1·/code-review 1·2). 응답 코드가 [NONEXISTENT]·[TRYCREATE] 면 true,
+     * 일시·서버 사정 코드([UNAVAILABLE]·[INUSE]·[LIMIT]·[SERVERBUG]·[OVERQUOTA]·[CONTACTADMIN] 등)면 글과 상관없이
+     * false. 코드가 없거나 모르는 코드([ALERT] 등)면 글이 메일함 없음을 뜻할 때만 true — 이유 없는 NO 는 false.
+     */
+    boolean meansNoSuchMailbox() {
+      if (text == null) {
+        return false;
+      }
+      if (code != null && MISSING_CODES.contains(code)) {
+        return true;
+      }
+      if (code != null && TRANSIENT_CODES.contains(code)) {
+        return false;
+      }
+      String lower = text.toLowerCase(Locale.ROOT);
+      return NO_SUCH_MAILBOX_TEXTS.stream().anyMatch(lower::contains);
+    }
+
+    /** 「확인 못 함」 예외(/code-review 4). 서버 원문(호스트 이름 등이 들 수 있다)은 로그에만 남기고 예외 메시지는 고정 문구와 응답 코드만 싣는다. */
+    MailSyncException unchecked(CommandFailedException cause) {
+      log.warn("보낸편지함 STATUS 거절 — 확인 못 함: {}", text);
+      return new MailSyncException(
+          "서버 보낸편지함이 없는지 확인하지 못했습니다" + (code == null ? "" : "([" + code + "])"), cause);
+    }
+  }
+
+  /** STATUS 의 NO 가 「메일함 없음」을 뜻하는지({@link NoReply#meansNoSuchMailbox}) — 판정 단위 시험용 입구. */
+  static boolean noMeansNoSuchMailbox(CommandFailedException no) {
+    return NoReply.of(no).meansNoSuchMailbox();
+  }
+
+  /** 「없음」이 아닌 STATUS NO 의 「확인 못 함」 예외({@link NoReply#unchecked}) — 판정 단위 시험용 입구. */
+  static MailSyncException statusNoUnchecked(CommandFailedException no) {
+    return NoReply.of(no).unchecked(no);
+  }
+
+  /**
+   * 사라진 서버 보낸편지함 정리(WP-2625 3회차 지적 2) — 보낸편지함 표시가 있는 폴더의 메일을 묶음으로 지운 뒤({@link
+   * MailFolderMessagePurger}, 큰 폴더도 문장 제한 안) 표시와 동기화 커서·경계를 비운다. 메일을 먼저 지우므로 중간에 실패해도 표시가 남아 다음 삭제의
+   * 사전 동기화가 다시 정리한다. 같은 이름의 폴더가 나중에 다시 생기면 커서가 비어 있어 첫 동기화로 다시 받는다.
+   */
+  private void retireServerSent(long userId, long accountId) {
+    List<Long> folderIds =
+        txTemplate.execute(status -> folderRepo.findServerSentFolderIds(accountId));
+    if (folderIds == null) {
+      return;
+    }
+    folderIds.forEach(folderId -> purger.purgeInBatches(accountId, folderId));
+    txTemplate.executeWithoutResult(
+        status -> {
+          folderRepo.clearServerSent(accountId);
+          // /code-review 6: 보낸편지함 메일이 빠졌으니 목록을 다시 받게 알린다. 트랜잭션 밖 발행은 유실되므로 안에서 보낸다(시스템 발화라 actor
+          // 없음)
+          notifier.mailChanged(userId, accountId, null, null);
+        });
+  }
+
+  /**
+   * 서버 보낸편지함 폴더 행을 보장하고 받은편지함과 같은 증분 흐름으로 동기화한다(WP-950). 로컬 예약 이름(SENT)과 겹치면 strict=false 는 null,
+   * strict=true 는 {@link MailSyncException} 을 던진다(WP-2625 — 삭제용 동기화는 사본 유무를 알 수 없으면 「확인 못 함」으로
+   * 알린다).
+   *
+   * @param strict true 면 예약 이름과 겹칠 때 예외로 알리고, false 면 null 로 넘긴다
+   */
   private MailSyncResult syncSentFolder(
-      EmailAccountResponse account, long accountId, String password, String name)
+      EmailAccountResponse account, long accountId, String password, String name, boolean strict)
       throws MessagingException {
     EmailFolderRepository.FolderSyncState state =
         txTemplate.execute(
             status -> folderRepo.ensureServerSentFolder(accountId, name).orElse(null));
     if (state == null) {
       log.info("보낸편지함 이름이 로컬 예약 이름과 같아 동기화 생략: accountId={}", accountId);
+      if (strict) {
+        // WP-2625 2회차 지적 7: 삭제용 동기화는 사본 유무를 알 수 없으므로 「확인 못 함」이 되게 던진다
+        throw new MailSyncException("보낸편지함 이름이 앱 예약 이름과 같아 확인할 수 없습니다");
+      }
       return null;
     }
     Instant since = Instant.now().minus(INITIAL_WINDOW_DAYS, ChronoUnit.DAYS);
@@ -212,6 +476,60 @@ public class ImapMailFetcher implements MailFetcher {
           status -> folderRepo.markFolderSynced(folderId, boundary, OffsetDateTime.now()));
     }
     return outcome.result();
+  }
+
+  /**
+   * 서버 보낸편지함에서 Message-ID 로 찾는다(WP-2625 3회차). 지난 동기화가 찾은 보낸편지함 이름으로 열어 Message-ID 마다 HEADER SEARCH
+   * 하고(부분 일치라 찾은 메일의 헤더를 꺾쇠 뺀 값으로 다시 비교한다), 메일은 받지 않는다. 동기화한 보낸편지함이 없으면 빈 집합. 서버 오류는 {@link
+   * MailSyncException}.
+   */
+  @Override
+  public Optional<Set<String>> findServerSentMessageIds(
+      long userId,
+      long accountId,
+      EmailAccountResponse account,
+      Collection<String> bareMessageIds) {
+    String name =
+        txTemplate.execute(status -> folderRepo.findServerSentName(accountId).orElse(null));
+    if (name == null || bareMessageIds.isEmpty()) {
+      return Optional.of(Set.of());
+    }
+    String password = password(userId, accountId);
+    Set<String> found = new HashSet<>();
+    Store store = null;
+    Folder box = null;
+    try {
+      store = imapConnector.connect(account, password);
+      box = store.getFolder(name);
+      box.open(Folder.READ_ONLY);
+      // Message-ID 들을 묶음(MESSAGE_ID_SEARCH_CHUNK=50건)마다 OR 한 SEARCH 로 찾고(4회차 지적 2 — 명령 길이 한도), 찾은
+      // 메일의
+      // Message-ID 헤더만 한 번에 받아 꺾쇠 뺀 값으로 다시 비교한다(HEADER SEARCH 는 부분 일치)
+      // 서버 헤더와 요청 값을 같은 정규화(공백·꺾쇠 떼고 소문자)로 맞추고, 찾은 것은 요청한 값 그대로 돌려준다(/code-review 1)
+      Map<String, List<String>> requested = MessageIds.byNormalized(bareMessageIds);
+      List<String> ids = List.copyOf(bareMessageIds);
+      FetchProfile profile = new FetchProfile();
+      profile.add("Message-ID");
+      for (int from = 0; from < ids.size(); from += MESSAGE_ID_SEARCH_CHUNK) {
+        SearchTerm[] terms =
+            ids.subList(from, Math.min(from + MESSAGE_ID_SEARCH_CHUNK, ids.size())).stream()
+                .map(id -> new HeaderTerm("Message-ID", id))
+                .toArray(SearchTerm[]::new);
+        Message[] hits = box.search(terms.length == 1 ? terms[0] : new OrTerm(terms));
+        box.fetch(hits, profile);
+        for (Message m : hits) {
+          String[] header = m.getHeader("Message-ID");
+          if (header != null) {
+            Arrays.stream(header).forEach(h -> found.addAll(MessageIds.matching(requested, h)));
+          }
+        }
+      }
+    } catch (MessagingException e) {
+      throw new MailSyncException("서버 보낸편지함에서 메일을 찾지 못했습니다", e);
+    } finally {
+      closeQuietly(box, store);
+    }
+    return Optional.of(found);
   }
 
   /** 계정 IMAP 비밀번호를 짧은 트랜잭션으로 읽어 복호화한다. 내 계정이 아니면 404. */
@@ -370,6 +688,14 @@ public class ImapMailFetcher implements MailFetcher {
     String password = password(userId, accountId);
     try {
       return fetchOlder(account, accountId, password, folder, true).orElseGet(OlderFetch::notReady);
+    } catch (FolderNotFoundException e) {
+      if (!folder.serverSent()) {
+        throw new MailSyncException("이전 메일을 가져오지 못했습니다", e);
+      }
+      // WP-2625 3회차 /code-review 2: 서버에서 사라진 보낸편지함이다 — 정기 동기화는 LIST 한 번 빠짐으로 표시를 끄지 않으므로(정리는 삭제의 사전
+      // 동기화 몫) 여기서 502 를 되풀이하지 않고 「더 없음」으로 끝낸다. 가져올 곳이 없으니 경계도 옮기지 않는다.
+      log.info("서버 보낸편지함이 없어 이전 메일 더 가져오기 생략: accountId={} name={}", accountId, folder.name());
+      return new OlderFetch(new MailSyncResult(0, 0, 0, 0), null, false, true);
     } catch (MessagingException e) {
       throw new MailSyncException("이전 메일을 가져오지 못했습니다", e);
     }

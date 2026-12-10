@@ -107,6 +107,32 @@ public class EmailFolderRepository {
     return Optional.of(ensureFolder(accountId, serverName));
   }
 
+  /** 계정에서 보낸편지함 표시(server_sent)가 있는 폴더 행 id들(WP-2625 3회차 — 사라진 보낸편지함 정리 대상). */
+  public List<Long> findServerSentFolderIds(long accountId) {
+    return dsl.select(EMAIL_FOLDER.ID)
+        .from(EMAIL_FOLDER)
+        .where(EMAIL_FOLDER.ACCOUNT_ID.eq(accountId))
+        .and(EMAIL_FOLDER.SERVER_SENT.isTrue())
+        .fetch(EMAIL_FOLDER.ID);
+  }
+
+  /**
+   * 계정의 server_sent 표시를 모두 끄고 그 행의 동기화 커서·경계를 비운다(WP-2625 — 알던 서버 보낸편지함 폴더가 사라지고 다시 찾아도 없을 때, 삭제의
+   * 사전 동기화만 부른다). 메일은 호출자가 먼저 지운다 — 커서를 비우는 까닭은 같은 이름의 폴더가 다시 생겼을 때 옛 커서로 증분해 지운 메일을 건너뛰지 않고 첫 동기화로
+   * 다시 받게 하려는 것이다.
+   */
+  public int clearServerSent(long accountId) {
+    return dsl.update(EMAIL_FOLDER)
+        .set(EMAIL_FOLDER.SERVER_SENT, false)
+        .setNull(EMAIL_FOLDER.UID_VALIDITY)
+        .set(EMAIL_FOLDER.LAST_SEEN_UID, 0L)
+        .setNull(EMAIL_FOLDER.SYNCED_SINCE)
+        .set(EMAIL_FOLDER.UPDATED_AT, OffsetDateTime.now())
+        .where(EMAIL_FOLDER.ACCOUNT_ID.eq(accountId))
+        .and(EMAIL_FOLDER.SERVER_SENT.isTrue())
+        .execute();
+  }
+
   /** 지난 동기화에서 찾은 서버 보낸편지함 이름(WP-950) — 폴더 탐지가 전체 목록(LIST)보다 먼저 확인한다. 없으면 empty. */
   public Optional<String> findServerSentName(long accountId) {
     return dsl.select(EMAIL_FOLDER.NAME)
@@ -322,6 +348,7 @@ public class EmailFolderRepository {
    * @param lastSeenUid IMAP 증분 커서
    * @param syncedSince 가져온 가장 오래된 수신일 경계(아직 안 가져왔으면 null)
    * @param folderSyncedAt 마지막으로 가져온 시각
+   * @param serverSent 서버 보낸편지함 행인지(WP-950 — 휴지통에서 되살릴 때 role 없이도 받는 곳이 된다, WP-2625)
    */
   public record FolderTarget(
       long id,
@@ -332,7 +359,8 @@ public class EmailFolderRepository {
       Long uidValidity,
       long lastSeenUid,
       OffsetDateTime syncedSince,
-      OffsetDateTime folderSyncedAt) {
+      OffsetDateTime folderSyncedAt,
+      boolean serverSent) {
 
     /** IMAP 증분 동기화 커서 부분만(기존 INBOX 경로와 같은 표현). */
     public FolderSyncState syncState() {
@@ -342,7 +370,16 @@ public class EmailFolderRepository {
     /** 경계만 바꾼 사본(WP-965 — 저장된 경계가 없을 때 호출자가 정한 경계를 담는다). */
     public FolderTarget withSyncedSince(OffsetDateTime since) {
       return new FolderTarget(
-          id, name, remoteId, role, selectable, uidValidity, lastSeenUid, since, folderSyncedAt);
+          id,
+          name,
+          remoteId,
+          role,
+          selectable,
+          uidValidity,
+          lastSeenUid,
+          since,
+          folderSyncedAt,
+          serverSent);
     }
   }
 
@@ -418,7 +455,8 @@ public class EmailFolderRepository {
             EMAIL_FOLDER.UID_VALIDITY,
             EMAIL_FOLDER.LAST_SEEN_UID,
             EMAIL_FOLDER.SYNCED_SINCE,
-            EMAIL_FOLDER.FOLDER_SYNCED_AT)
+            EMAIL_FOLDER.FOLDER_SYNCED_AT,
+            EMAIL_FOLDER.SERVER_SENT)
         .from(EMAIL_FOLDER)
         .where(where)
         .fetchOptional(
@@ -432,7 +470,8 @@ public class EmailFolderRepository {
                     r.get(EMAIL_FOLDER.UID_VALIDITY),
                     r.get(EMAIL_FOLDER.LAST_SEEN_UID),
                     r.get(EMAIL_FOLDER.SYNCED_SINCE),
-                    r.get(EMAIL_FOLDER.FOLDER_SYNCED_AT)));
+                    r.get(EMAIL_FOLDER.FOLDER_SYNCED_AT),
+                    Boolean.TRUE.equals(r.get(EMAIL_FOLDER.SERVER_SENT))));
   }
 
   /**

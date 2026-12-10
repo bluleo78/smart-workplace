@@ -73,8 +73,8 @@ describe('mailMoveAvailability', () => {
     expect(mailMoveAvailability({ kind: 'all', folderId: null }, [])).toEqual({ archive: false, move: false, trash: true, restore: false })
     expect(mailMoveAvailability({ kind: 'all', folderId: null }, [f({ id: 4, selectable: false })]).move).toBe(false)
   })
-  it('보낸편지함·임시보관함: 아무것도 없음', () => {
-    expect(mailMoveAvailability({ kind: 'sent', folderId: null }, folders)).toEqual({ archive: false, move: false, trash: false, restore: false })
+  it('보낸편지함: 삭제만(WP-2625), 임시보관함: 아무것도 없음', () => {
+    expect(mailMoveAvailability({ kind: 'sent', folderId: null }, folders)).toEqual({ archive: false, move: false, trash: true, restore: false })
     expect(mailMoveAvailability({ kind: 'drafts', folderId: null }, folders)).toEqual({ archive: false, move: false, trash: false, restore: false })
   })
 })
@@ -132,9 +132,9 @@ describe('mailRowMoveScope (WP-1742 별표 보기의 메일별 판정 — 이름
     expect(rowKeys(row)).toContain('folder-3')
     expect(scopeOf(row, [...folders, f({ id: 7, displayName: '프로젝트' })])).toEqual({ kind: 'folder', folderId: 2 })
   })
-  it('보낸(SENT) 메일 — 앱 발송 기록(folderId 없음)이든 서버 보낸편지함이든 옮기기·보관·삭제가 없다', () => {
-    expect(rowAvail({ folderId: null, folderRole: 'SENT' })).toEqual({ archive: false, move: false, trash: false, restore: false })
-    expect(rowAvail({ folderId: 77, folderRole: 'SENT' })).toEqual({ archive: false, move: false, trash: false, restore: false })
+  it('보낸(SENT) 메일 — 앱 발송 기록(folderId 없음)이든 서버 보낸편지함이든 삭제만 있다(WP-2625)', () => {
+    expect(rowAvail({ folderId: null, folderRole: 'SENT' })).toEqual({ archive: false, move: false, trash: true, restore: false })
+    expect(rowAvail({ folderId: 77, folderRole: 'SENT' })).toEqual({ archive: false, move: false, trash: true, restore: false })
   })
   it('행·메일함을 모르면 null — 호출 측이 옮기기·보관·삭제를 숨긴다(별표 보기 전체 범위로 떨어지지 않는다)', () => {
     expect(scopeOf(null)).toBeNull()

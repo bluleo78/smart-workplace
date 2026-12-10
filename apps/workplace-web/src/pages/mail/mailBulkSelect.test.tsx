@@ -235,7 +235,7 @@ test('Esc 와 × 단추가 선택을 해제한다 — 입력란에서 누른 Esc
   await waitFor(() => expect(screen.queryByTestId('mail-selection-count')).not.toBeInTheDocument())
 })
 
-test('다른 메일함으로 옮겨 가면 선택이 풀리고, 보낸편지함 막대에는 옮기기·보관이 없다', async () => {
+test('다른 메일함으로 옮겨 가면 선택이 풀리고, 보낸편지함 막대에는 삭제만 있고 옮기기·보관이 없다(WP-2625)', async () => {
   const { user } = renderBulk()
   await screen.findByTestId('mail-row-10')
   ctrlClick(10)
@@ -248,7 +248,7 @@ test('다른 메일함으로 옮겨 가면 선택이 풀리고, 보낸편지함 
   await screen.findByTestId('mail-selection-count')
   expect(screen.queryByTestId('mail-bulk-archive')).not.toBeInTheDocument()
   expect(screen.queryByTestId('mail-bulk-move')).not.toBeInTheDocument()
-  expect(screen.queryByTestId('mail-bulk-trash')).not.toBeInTheDocument()
+  expect(screen.getByTestId('mail-bulk-trash')).toBeInTheDocument()
   expect(screen.getByTestId('mail-bulk-read')).toBeInTheDocument()
 })
 
