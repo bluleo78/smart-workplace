@@ -944,6 +944,18 @@ describe('update_wiki_page 줄인 응답 (WP-2505)', () => {
     const out = JSON.parse(resultText(await tool(c, 'update_wiki_page').handler({ pageId: 8, version: 2, html: '<p>글자</p>' })));
     expect(out).toStrictEqual({ pageId: 8, version: 3 });
   });
+
+  it('긴 노트의 멀리 떨어진 두 곳만 바꾼 본문을 보내면 changedLines 는 2다 (WP-2677)', async () => {
+    const c = mockClient();
+    const lines = Array.from({ length: 3000 }, (_, i) => `줄 ${i}`);
+    const changed = [...lines];
+    changed[0] = 'A';
+    changed[2999] = 'Z';
+    vi.mocked(c.getWikiPage).mockResolvedValue({ id: 1, body: lines.join('\n'), version: 3 });
+    vi.mocked(c.updateWikiPage).mockResolvedValue({ id: 1, body: changed.join('\n'), title: 'T', version: 4, updatedAt: 't' });
+    const out = JSON.parse(resultText(await tool(c, 'update_wiki_page').handler({ pageId: 1, version: 3, body: changed.join('\n') })));
+    expect(out).toStrictEqual({ pageId: 1, version: 4, changedLines: 2 });
+  });
 });
 
 describe('리뷰 반영 — update_wiki_page 기준 판·읽기 (WP-2505)', () => {
