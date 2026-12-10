@@ -4,7 +4,7 @@
 
 import { useDroppable } from '@dnd-kit/core';
 import { ChevronRight } from 'lucide-react';
-import { useEffect, useId, useMemo } from 'react';
+import { useEffect, useId, useMemo, useState } from 'react';
 
 import { CYCLE_STATUS_BADGE_TYPE } from '@/components/cycle/cycleStatusBadge';
 import { LoadErrorState } from '@/components/LoadErrorState';
@@ -32,6 +32,7 @@ import {
   cycleSectionFilters,
   remainingLabel,
 } from '../../../lib/issueCycleSections';
+import { buildIssueTreeRows, type IssueTreeRow, TREE_MAX_ITEMS, TREE_MAX_PAGES } from '../../../lib/issueTree';
 import { failedWithoutData } from '../../../lib/queryFailure';
 import type { CycleProgress } from '../../../types/cycle';
 import { CYCLE_STATUS_LABEL } from '../../../types/cycle';
@@ -155,12 +156,90 @@ export function IssueCycleSection({
     [query?.data],
   );
 
-  // 화면에 그려지는 번호를 위로 알린다(WP-2313) — 접히면 비우고, 사라질 때도 비운다.
+  // 하위 태스크 묶기(WP-2652) — 같은 구간의 하위를 상위 바로 아래에 들여쓰려면 구간 이슈를 전부 받아야 한다(상위가 뒤 페이지에 있을 수 있음).
+  // 묶기를 끄는 경우(평면 폴백):
+  //  - 「하위 태스크 표시」를 끈 목록(하위가 응답에 없음)
+  //  - 큰 구간 — 받기 전에 총건수(첫 페이지 뒤 useIssueTotal)가 TREE_MAX_ITEMS 를 넘으면 자동 받기 없이 바로 평면 + 「더 보기」, 그리고 받다가 그 상한에 닿아도 평면
+  //  - 받아도 늘지 않는 빈 페이지·같은 cursor 반복·자동 받기 쪽수 초과(서버 이상 방어)
+  //  - 트리로 자리 잡기 전에 다음 페이지 오류(받은 만큼 평면 + 다시 시도). 자리 잡은 뒤의 오류는 트리를 그대로 두고 푸터의 다시 시도만 보인다.
+  // 위 포기 사유(상한·정지·총건수 초과)는 그 쿼리 키(treeKey)가 이어지는 동안 고정한다 — 마지막 페이지를 받아 hasNextPage 가 꺼져도 평면 행이 트리로 한꺼번에 재배열되지 않게.
+  // 폴백이면 지금까지의 평면 행 + 기존 푸터 그대로다.
+  const treeWanted = expanded && !filters.subtasksOff;
+  const nextPageFailed = !!query?.isFetchNextPageError;
+  // 필터를 바꾼 직후엔 items·hasNextPage 가 앞 필터의 placeholder 데이터다 — 그 값으로 상한·정지·총건수 초과를 판단하거나 포기 키를 박지 않고(새 결과가 오면 다시 판단), 이어 받기도 하지 않는다.
+  const placeholder = !!query?.isPlaceholderData;
+  const hasNext = !!query?.hasNextPage && !placeholder;
+  const pages = query?.data?.pages;
+
+  // 첫 받기 상태 — 첫 받기가 끝나기 전에만 스켈레톤을 보인다(행을 그리면 상위가 나중에 도착해 순서가 튄다).
+  // 트리를 한 번 그린 뒤 재조회(무효화)로 다시 이어 받게 돼도 이미 그린 행을 스켈레톤으로 되돌리지 않고, 현재 items 로 트리를 그리며 조용히 이어 받는다.
+  // 접으면(treeKey=null)·필터가 바뀌면(키 변경) 첫 받기·포기 상태를 모두 되돌린다.
+  const treeKey = expanded ? JSON.stringify(cycleSectionQueryKey(projectKey, sectionFilters)) : null;
+  const [settledKey, setSettledKey] = useState<string | null>(null);
+  const [giveUpKey, setGiveUpKey] = useState<string | null>(null);
+  const settled = treeKey !== null && settledKey === treeKey;
+
+  const capped = hasNext && items.length >= TREE_MAX_ITEMS;
+  const stalled =
+    hasNext &&
+    !!pages &&
+    (pages.length > TREE_MAX_PAGES ||
+      (pages.at(-1)?.items ?? []).length === 0 ||
+      // 같은 cursor 가 또 오면 더 받아도 같은 페이지다.
+      (pages.at(-1)?.nextCursor != null && pages.slice(0, -1).some((p) => p.nextCursor === pages.at(-1)?.nextCursor)));
+  const failedBeforeSettle = nextPageFailed && !settled;
+  const eligible = treeWanted && giveUpKey !== treeKey && !capped && !stalled && !failedBeforeSettle;
+
+  // 총건수 — 첫 페이지만 받은 상태에서 큰 구간인지 가른다(자동 받기 전). 묶기를 하게 되면(모으는 중) 끄고, 평면이면 기존대로 「더 보기」 문구·백로그 건수용.
+  const needProbe = eligible && hasNext && pages?.length === 1;
+  // 백로그(!cycle)는 묶는 중에도 총건수를 유지한다 — 헤더 건수가 「50건+ → 100건+」로 오르지 않고 첫 페이지 뒤 바로 정확하게.
+  const totalQuery = useIssueTotal(
+    projectKey,
+    sectionFilters,
+    needProbe || (!!query?.hasNextPage && (!autoLoadMore || !cycle) && (!eligible || !cycle)),
+    needProbe,
+  );
+  // 캐시에 남은 옛 총건수(예: 예전에 600건이었던 구간)로 판정하지 않고, 첫 페이지 뒤 새로 받은 값만 쓴다 — 받는 동안은 기다린다.
+  const totalFresh = totalQuery.data != null && !totalQuery.isFetching;
+  const overTotal = eligible && totalFresh && (totalQuery.data ?? 0) > TREE_MAX_ITEMS;
+  const awaitingTotal = needProbe && (totalQuery.isPending || totalQuery.isFetching);
+
+  const giveUp = capped || stalled || overTotal;
+  if (treeKey === null ? giveUpKey !== null : giveUp && giveUpKey !== treeKey) {
+    // 렌더 중 상태 보정(이전 값과 비교하는 정식 패턴) — 한 박자 늦으면 평면→트리 깜빡임이 생긴다.
+    setGiveUpKey(treeKey);
+  }
+  const flat = !treeWanted || giveUp || giveUpKey === treeKey || failedBeforeSettle;
+  // 이어 받는 중 — 다음 페이지가 남았고 묶기를 포기하지 않았다. 푸터(「더 보기」)는 이동안 숨긴다. 오류 때는 푸터의 다시 시도가 보여야 하므로 뺀다.
+  const collecting = !flat && !!query && hasNext && !nextPageFailed;
+
+  const ready = !!query && !query.isLoading && !query.isPlaceholderData && !collecting && !flat;
+  if (treeKey === null ? settledKey !== null : ready && settledKey !== treeKey) {
+    setSettledKey(treeKey);
+  }
+  const gathering = collecting && !settled;
+
+  // 다음 페이지 자동 이어 받기 — 총건수를 기다리지 않고, 한 번에 한 페이지만(받는 중·재조회 중 중복 호출 금지), 재조회를 취소하지 않는다(cancelRefetch: false).
+  // 오류가 나면 collecting 이 꺼져 멈추므로 실패 요청을 무한 반복하지 않는다. 재시도는 푸터 버튼이 맡고, 성공하면 다시 이어 받아 트리로 돌아온다.
+  const fetchNextPage = query?.fetchNextPage;
+  const fetchBusy = !!query?.isFetching;
+  const autoFetch = collecting && !awaitingTotal;
+  useEffect(() => {
+    if (autoFetch && !fetchBusy) void fetchNextPage?.({ cancelRefetch: false });
+  }, [autoFetch, fetchBusy, fetchNextPage, items.length]);
+
+  // 그릴 행 — 묶음이면 상위 아래 하위 순서, 폴백이면 받은 순서 그대로.
+  const rows = useMemo<IssueTreeRow[]>(
+    () => (flat ? items.map((issue) => ({ issue, treeChild: false })) : buildIssueTreeRows(items)),
+    [flat, items],
+  );
+
+  // 화면에 그려지는 번호를 위로 알린다(WP-2313) — 접히면 비우고, 사라질 때도 비운다. 전량 받는 중엔 행이 없으니 빈 배열.
   const defKey = def.key;
   useEffect(() => {
-    onVisibleNumbers?.(defKey, expanded ? items.map((it) => it.number) : []);
+    onVisibleNumbers?.(defKey, expanded && !gathering ? rows.map((r) => r.issue.number) : []);
     return () => onVisibleNumbers?.(defKey, []);
-  }, [onVisibleNumbers, defKey, expanded, items]);
+  }, [onVisibleNumbers, defKey, expanded, gathering, rows]);
 
   const active = cycle?.status === 'ACTIVE';
   const title = cycle ? cycle.name : '백로그';
@@ -193,7 +272,6 @@ export function IssueCycleSection({
   // 다음 페이지가 남았으면 같은 필터의 전체 수를 따로 센다(WP-1231) — 「더 보기」에 「전체 N건 중 M건 표시」, 백로그 헤더에 정확한 건수.
   // 모두 불러왔으면 행 수가 곧 전체라, 자동 로드 사이클 구간은 수를 보일 곳이 없어 요청하지 않는다.
   // 총계와 행은 따로 받아 잠깐 어긋날 수 있어(낙관적 이동·SSE) 불러온 행 수보다 작게 보이지 않게 한다.
-  const totalQuery = useIssueTotal(projectKey, sectionFilters, !!query?.hasNextPage && (!autoLoadMore || !cycle));
   const total = totalQuery.data != null ? Math.max(totalQuery.data, items.length) : undefined;
   const backlogCount =
     !cycle && query?.data
@@ -352,7 +430,8 @@ export function IssueCycleSection({
         <div id={bodyId} className="border-t" data-testid={`list-cycle-body-${def.key}`}>
           <SectionBody
             query={query}
-            items={items}
+            rows={rows}
+            gathering={gathering}
             emptyText={emptyText}
             testKey={def.key}
             projectKey={projectKey}
@@ -370,7 +449,7 @@ export function IssueCycleSection({
             cycleSection={dropDisabled ? undefined : sectionRef}
           />
           {/* 구간 끝 — 마지막 구간은 자동 로드, 그 위 구간은 「더 보기」 버튼. 다음 페이지 실패 시 다시 시도(공용 LoadMoreFooter, WP-183) */}
-          {query && (
+          {query && !collecting && (
             <LoadMoreFooter
               query={query}
               manualLabel={autoLoadMore ? undefined : '이 구간 이슈 더 보기'}
@@ -407,7 +486,8 @@ function sectionEmptyText(
 // 구간 본문 — 로딩 스켈레톤 / 오류(다시 시도) / 빈 문구 / 이슈 테이블.
 function SectionBody({
   query,
-  items,
+  rows,
+  gathering,
   emptyText,
   testKey,
   projectKey,
@@ -423,7 +503,10 @@ function SectionBody({
   columns,
 }: {
   query: ReturnType<typeof useCycleSectionIssues>;
-  items: IssueResponse[];
+  /** 그릴 행(묶음이면 상위 아래 하위 순서). */
+  rows: IssueTreeRow[];
+  /** 전량을 받는 중 — 행 대신 스켈레톤. */
+  gathering: boolean;
   emptyText: string;
   testKey: string;
   projectKey: string;
@@ -454,7 +537,7 @@ function SectionBody({
       />
     );
   }
-  if (!query || query.isLoading) {
+  if (!query || query.isLoading || gathering) {
     return (
       <table className="w-full" aria-busy="true" aria-label="이슈 불러오는 중">
         <tbody>
@@ -463,7 +546,7 @@ function SectionBody({
       </table>
     );
   }
-  if (items.length === 0) {
+  if (rows.length === 0) {
     return (
       <p className={cn('px-3 py-3 text-sm text-muted-foreground', sectionVisible(isMobile))} data-testid={`list-cycle-empty-${testKey}`}>
         {emptyText}
@@ -476,10 +559,11 @@ function SectionBody({
       {/* 모바일 행은 컬럼 없는 한 칸(colSpan) 블록이라 컬럼 헤더를 두지 않는다(WP-194). */}
       {!isMobile && <CycleSectionColumnHead columns={columns} />}
       <tbody className="[&>tr:last-child]:border-b-0">
-        {items.map((it) => (
+        {rows.map(({ issue: it, treeChild }) => (
           <IssueRow
             key={it.id}
             issue={it}
+            treeChild={treeChild}
             projectKey={projectKey}
             selected={selected.has(it.number)}
             onToggleSelect={onToggleSelect}

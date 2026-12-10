@@ -5,7 +5,7 @@ import type { Page } from '@playwright/test';
 
 import type { CycleProgress, CycleResponse } from '../../../src/types/cycle';
 import { createIssue, createIssueSearchResponse } from '../../factories/issue.factory';
-import { systemTypes } from '../../factories/issueType.factory';
+import { makeTaskType, systemTypes } from '../../factories/issueType.factory';
 import { createProject } from '../../factories/project.factory';
 import { expect, stubChat, test } from '../../fixtures/mobile.fixture';
 
@@ -23,8 +23,8 @@ const CYCLES: CycleResponse[] = [
 ];
 const PROGRESS: CycleProgress[] = [{ cycleId: 1, total: 20, done: 9, byStatus: { DONE: 9, TODO: 11 }, estimateMinutes: 0, spentMinutes: 0, remainingMinutes: 0 }];
 
-/** 사이클 구간은 다음 페이지가 남아 「더 보기」가 보이고, 백로그 구간은 비어 빈 문구가 보인다. */
-async function mock(page: Page) {
+/** 사이클 구간은 다음 페이지가 남아 「더 보기」가 보이고, 백로그 구간은 비어 빈 문구가 보인다. tree 면 사이클 구간은 한 페이지짜리 상위 + 하위(긴 제목). */
+async function mock(page: Page, tree = false) {
   await page.route(`**/api/v1/projects/${KEY}`, (r) => r.fulfill(json(createProject({ key: KEY, type: 'TEAM' }))));
   await page.route((u) => u.pathname === `/api/v1/projects/${KEY}/types`, (r) => r.fulfill(json(systemTypes())));
   for (const p of ['/members', '/labels', '/saved-views']) {
@@ -39,6 +39,14 @@ async function mock(page: Page) {
   await page.route((u) => u.pathname === ISSUES, (r) => {
     if (r.request().method() !== 'GET') return r.fallback();
     const cycle = new URL(r.request().url()).searchParams.get('cycle');
+    if (cycle === '1' && tree) {
+      const parent = createIssue({ id: 200, number: 200, title: '상위 작업' });
+      const child = createIssue({
+        id: 201, number: 201, title: '하위 태스크 제목이 아주 길어서 좁은 화면에서 말줄임이 되어야 하는 경우의 제목',
+        parent: { number: 200, title: '상위 작업', type: makeTaskType() },
+      });
+      return r.fulfill(json(createIssueSearchResponse([child, parent], null)));
+    }
     if (cycle === '1') {
       const items = Array.from({ length: 3 }, (_, i) => createIssue({ id: 100 + i, number: 100 + i, title: `사이클 이슈 ${i}` }));
       return r.fulfill(json(createIssueSearchResponse(items, 'next')));
@@ -55,11 +63,12 @@ async function rightEdge(page: Page, testId: string): Promise<number> {
 }
 
 for (const width of [390, 700]) {
-  test(`모바일 ${width}px — 사이클 구간 헤더·「더 보기」·빈 문구가 구간 오른쪽 끝을 넘지 않는다`, { tag: '@layout' }, async ({ authenticatedPage: page }) => {
+  test(`모바일 ${width}px(하위 태스크 표시를 끈 목록) — 사이클 구간 헤더·「더 보기」·빈 문구가 구간 오른쪽 끝을 넘지 않는다`, { tag: '@layout' }, async ({ authenticatedPage: page }) => {
     await page.setViewportSize({ width, height: 800 });
     await stubChat(page);
     await mock(page);
-    await page.goto(`/projects/${KEY}`);
+    // 하위 태스크 표시를 끈 목록(?subtasks=off) 기준 — 켠 목록은 하위 묶기(WP-2652)로 구간을 끝까지 자동으로 받아 「더 보기」가 없다.
+    await page.goto(`/projects/${KEY}?subtasks=off`);
 
     await expect(page.getByTestId('list-cycle-header-cycle-1')).toBeVisible();
     await expect(page.getByTestId('list-cycle-more-cycle-1').getByRole('button', { name: '더 보기' })).toBeVisible();
@@ -77,3 +86,25 @@ for (const width of [390, 700]) {
     expect(await rightEdge(page, 'list-cycle-empty-backlog')).toBeLessThanOrEqual(backlogEnd + 1);
   });
 }
+test('모바일 390px — 트리 하위 행이 상위 아래에 들여써지고 가로로 넘치지 않으며 제목이 보인다 (WP-2652)', { tag: '@layout' }, async ({ authenticatedPage: page }) => {
+  await page.setViewportSize({ width: 390, height: 800 });
+  await stubChat(page);
+  await mock(page, true);
+  await page.goto(`/projects/${KEY}`);
+
+  const parent = page.getByTestId('issue-row-200');
+  const child = page.getByTestId('issue-row-201');
+  await expect(child).toHaveAttribute('data-tree-child', 'true');
+  // 상위가 먼저, 하위가 바로 아래.
+  const parentBox = await parent.boundingBox();
+  const childBox = await child.boundingBox();
+  expect(parentBox!.y).toBeLessThan(childBox!.y);
+  // 구간 오른쪽 끝을 넘지 않고, 페이지가 가로로 넘치지 않는다.
+  const sectionEnd = await rightEdge(page, 'list-cycle-section-cycle-1');
+  expect(childBox!.x + childBox!.width).toBeLessThanOrEqual(sectionEnd + 1);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+  // 제목이 가려지지 않고 보인다(폭이 있다).
+  const titleBox = await child.getByText(/하위 태스크 제목/).first().boundingBox();
+  expect(titleBox!.width).toBeGreaterThan(40);
+  await expect(child).toContainText('하위 태스크 제목');
+});

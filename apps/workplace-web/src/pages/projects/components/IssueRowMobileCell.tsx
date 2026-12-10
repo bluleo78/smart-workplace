@@ -21,6 +21,7 @@ export function IssueRowMobileCell({
   hideEpic,
   colSpan,
   onOpenMenu,
+  treeChild = false,
 }: {
   issue: IssueResponse;
   projectKey: string;
@@ -33,10 +34,17 @@ export function IssueRowMobileCell({
   colSpan: number;
   /** 「⋯」 → 액션 시트(WP-273 시안 M1). 선택 모드에선 탭이 선택 토글이라 숨긴다. */
   onOpenMenu?: OpenRowMenu;
+  /** 트리 하위 행(WP-2652) — 왼쪽을 들여쓰고 └ 를 앞에 둔다. 모바일 메타엔 부모 칩이 없어 숨길 것은 없다. */
+  treeChild?: boolean;
 }) {
   return (
-    <td colSpan={colSpan} className="px-1 py-2.5">
+    <td colSpan={colSpan} className={cn('py-2.5', treeChild ? 'pr-1 pl-5' : 'px-1')}>
       <div className="flex min-w-0 items-start gap-2">
+        {treeChild && (
+          <span aria-hidden="true" className="mt-0.5 shrink-0 text-muted-foreground" data-testid={`issue-row-${it.number}-tree-guide`}>
+            └
+          </span>
+        )}
         <span className="mt-0.5 shrink-0">
           {/* 선택 표시는 상태 아이콘과 같은 18px — 바뀌어도 제목이 밀리지 않게. */}
           {selected ? (
