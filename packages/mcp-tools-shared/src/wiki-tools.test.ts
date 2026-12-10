@@ -1170,15 +1170,36 @@ describe('WP-2629: create/update_wiki_page 파일 본문 출처', () => {
   });
 
   // 리뷰 지적: 빈 파일로 노트·HTML 문서를 통째로 비우지 않는다 — create·update, bodyFileId·htmlFileId 모두 거절하고 아무것도 만들거나 저장하지 않는다.
-  it('create/update: 빈 파일 출처는 거절한다', async () => {
-    const EMPTY = '파일(fileId 4)이 비어 있습니다';
+  // 리뷰 후속: 공백·줄바꿈만 있는 파일도 노트를 비우므로 빈 파일처럼 거절한다.
+  it.each(['', '\n', '  \n', '\r\n\t '])('create/update: 빈 파일 출처는 거절한다 (%j)', async (content) => {
+    const EMPTY = '파일(fileId 4)이 비어 있거나 공백뿐입니다';
     const c = mockClient();
-    stage(c, '');
+    stage(c, content);
     await expect(tool(c, 'create_wiki_page').handler({ spaceId: 5, title: 't', htmlFileId: 4 })).rejects.toThrow(EMPTY);
     await expect(tool(c, 'create_wiki_page').handler({ spaceId: 5, title: 't', bodyFileId: 4 })).rejects.toThrow(EMPTY);
     await expect(tool(c, 'update_wiki_page').handler({ pageId: 8, version: 4, htmlFileId: 4 })).rejects.toThrow(EMPTY);
     await expect(tool(c, 'update_wiki_page').handler({ pageId: 7, version: 1, bodyFileId: 4 })).rejects.toThrow(EMPTY);
     for (const m of ['createWikiPage', 'createWikiHtmlPage', 'updateWikiPage', 'saveWikiHtml', 'claimWikiImages'] as const) expect(c[m]).not.toHaveBeenCalled();
+  });
+
+  // 리뷰 후속: Windows 에서 만든 .md(CRLF·CR)도 줄바꿈을 \n 으로 맞춰 저장한다 — 바뀐 줄만 changedLines 로 센다.
+  it('update: bodyFileId 의 CRLF·CR 줄바꿈은 \\n 으로 맞춰 저장한다', async () => {
+    const c = mockClient();
+    stage(c, 'a\r\nB\rc\r\n');
+    vi.mocked(c.getWikiPage).mockResolvedValue({ id: 7, version: 3, body: 'a\nb\nc\n' });
+    vi.mocked(c.updateWikiPage).mockResolvedValue({ id: 7, version: 4 });
+    const out = JSON.parse(resultText(await tool(c, 'update_wiki_page').handler({ pageId: 7, version: 3, bodyFileId: 4 })));
+    expect(c.updateWikiPage).toHaveBeenCalledWith(7, { version: 3, body: 'a\nB\nc\n' });
+    expect(out).toMatchObject({ changedLines: 1 });
+  });
+
+  it('create: bodyFileId 의 CRLF 줄바꿈도 \\n 으로 맞춘다', async () => {
+    const c = mockClient();
+    stage(c, '# 안건\r\n- 하나\r\n');
+    vi.mocked(c.createWikiPage).mockResolvedValue({ id: 3, version: 1 });
+    await tool(c, 'create_wiki_page').handler({ spaceId: 5, title: '회의록', bodyFileId: 4 });
+    expect(JSON.stringify(vi.mocked(c.updateWikiPage).mock.calls)).not.toContain('\\r');
+    expect(vi.mocked(c.updateWikiPage).mock.calls[0]?.[1]).toMatchObject({ body: '# 안건\n- 하나\n' });
   });
 
   it('update: 파일 출처도 version 이 필요하고 edits 와 함께 줄 수 없다', async () => {
