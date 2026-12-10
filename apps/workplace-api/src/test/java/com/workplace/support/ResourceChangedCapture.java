@@ -8,8 +8,10 @@ import static org.mockito.Mockito.timeout;
 import static org.mockito.Mockito.verify;
 
 import com.workplace.global.realtime.SseRegistry;
+import java.util.ArrayList;
 import java.util.Collection;
 import java.util.HashSet;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.atomic.AtomicReference;
@@ -84,15 +86,13 @@ public final class ResourceChangedCapture {
   }
 
   /**
-   * 지금까지 기록된 resource.changed 중 조건(match)에 맞는 모든 이벤트의 수신자를 합친다(기다리지 않는다, WP-2683). 한 변경이 수신 범위별로
-   * 이벤트를 여럿 내는 경우(예: 소유자 USER + 관리자 TENANT_ADMIN)를 Awaitility 등으로 기다리며 볼 때 쓴다. 조건이 예외를 내면 맞지 않는 것으로
-   * 본다.
+   * 지금까지 기록된 resource.changed 중 조건(match)에 맞는 이벤트를 호출 순서대로 모두 돌려준다(기다리지 않는다, WP-2683). 한 변경이 수신
+   * 범위별로 이벤트를 여럿 내는 경우(예: 소유자 USER + 관리자 TENANT_ADMIN)를 범위별·호출 수로 볼 때 쓴다. 조건이 예외를 내면 맞지 않는 것으로 본다.
    */
   @SuppressWarnings("unchecked")
-  public static Set<Long> allRecipients(
-      SseRegistry registry, Predicate<Map<String, Object>> match) {
+  public static List<Captured> all(SseRegistry registry, Predicate<Map<String, Object>> match) {
     AtomicReference<Throwable> ignored = new AtomicReference<>();
-    Set<Long> all = new HashSet<>();
+    List<Captured> out = new ArrayList<>();
     for (Invocation inv : mockingDetails(registry).getInvocations()) {
       if (!"fanOut".equals(inv.getMethod().getName())
           || !"resource.changed".equals(inv.getArgument(1))) {
@@ -100,10 +100,18 @@ public final class ResourceChangedCapture {
       }
       Object p = inv.getArgument(2);
       if (p instanceof Map && safeTest(match, (Map<String, Object>) p, ignored)) {
-        all.addAll((Collection<Long>) inv.getArgument(0));
+        out.add(new Captured(inv.getArgument(0), (Map<String, Object>) p));
       }
     }
-    return all;
+    return out;
+  }
+
+  /** {@link #all} 로 모은 이벤트의 수신자를 합친다(기다리지 않는다, WP-2683). */
+  public static Set<Long> allRecipients(
+      SseRegistry registry, Predicate<Map<String, Object>> match) {
+    Set<Long> recipients = new HashSet<>();
+    for (Captured c : all(registry, match)) recipients.addAll(c.recipients());
+    return recipients;
   }
 
   /**

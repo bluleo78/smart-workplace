@@ -28,7 +28,9 @@ public class ContactChangeNotifier {
   /**
    * 연락처 자체의 생성·수정·삭제. sharedBeforeOrAfter — 변경 전이나 후 어느 한쪽이라도 SHARED 였는지(공유→개인 전환 시에도 다른 구성원의 목록에서
    * 사라져야 하므로 TENANT 로 보낸다). ownerId 는 연락처 소유자(ADMIN 이 대신 수정해도 소유자 기준). PERSONAL 이면 소유자(USER) 이벤트에
-   * 더해 워크스페이스 활성 관리자(TENANT_ADMIN) 이벤트를 하나 더 낸다 — 소유자가 관리자면 두 번 받을 수 있으나 무효화는 멱등이라 중복 제거하지 않는다.
+   * 더해 워크스페이스 활성 관리자(TENANT_ADMIN) 이벤트를 하나 더 낸다. 행위자는 소유자 이벤트에만 싣는다 — 디스패처는 actorId 를 늘 수신자에 더하므로 두
+   * 이벤트에 모두 실으면 변경한 사람이 늘 두 번 받는다(WP-2683 리뷰 후속). 그래도 관리자 이벤트의 대상이기도 한 사람(소유자나 행위자가 관리자)은 두 번 받는다 —
+   * 무효화는 멱등이라 중복 제거하지 않는다.
    */
   public void contactChanged(
       String op, long contactId, long ownerId, boolean sharedBeforeOrAfter, Long actorId) {
@@ -37,7 +39,7 @@ public class ContactChangeNotifier {
       return;
     }
     publish(op, contactId, UserAudienceResolver.SCOPE, ownerId, actorId);
-    publish(op, contactId, TenantAdminAudienceResolver.SCOPE, TenantContext.require(), actorId);
+    publish(op, contactId, TenantAdminAudienceResolver.SCOPE, TenantContext.require(), null);
   }
 
   /** 연락처 하나의 변경 이벤트를 주어진 수신 범위(scope·scopeId)로 발행한다 — 범위만 다른 이벤트를 여럿 낼 때 나머지 값을 한곳에 둔다. */
