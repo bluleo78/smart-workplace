@@ -48,6 +48,52 @@ function setup({ wfList = list, preview = { start: null, blocked: null, active: 
   return { puts, previews, user: userEvent.setup() }
 }
 
+// WP-2639 — 개인 프로젝트의 허용 밖 AI(서버가 assignable=false)는 후보에 없고, 이미 담당이면 칩으로 남아 뺄 수 있다.
+describe('담당 팝오버 허용 밖 AI', () => {
+  const personalMembers = [
+    { userId: 1, username: 'me', name: '나', kind: 'HUMAN', active: true, role: 'OWNER', assignable: true },
+    { userId: 3, username: 'developer14@iacloud.kr', name: '개발AI', kind: 'AGENT', active: true, role: 'MEMBER', assignable: false },
+    { userId: 6, username: 'myagent', name: '내비서', kind: 'AGENT', active: true, role: 'MEMBER', assignable: true },
+  ]
+
+  function setupPersonal(current: object[]) {
+    const puts: Record<string, unknown>[] = []
+    renderScreen(
+      <AssigneePickerPopover projectKey="WP" issueNumber={1} current={current as never} issueId={7} projectId={9} />,
+      {
+        handlers: [
+          http.get(`${API}/projects/WP/members`, () => HttpResponse.json(personalMembers)),
+          http.get(`${API}/projects/9/workflows`, () => HttpResponse.json([])),
+          http.get(`${API}/issues/7/workflow`, () => HttpResponse.json(noRun)),
+          http.put(`${API}/projects/WP/issues/1/assignees`, async ({ request }) => {
+            puts.push((await request.json()) as Record<string, unknown>)
+            return HttpResponse.json([])
+          }),
+        ],
+      },
+    )
+    return { puts, user: userEvent.setup() }
+  }
+
+  test('assigneePopover_notAssignableAgent_isNotACandidate', async () => {
+    const { user } = setupPersonal([{ id: 1, username: 'me', name: '나', kind: 'HUMAN' }])
+    await user.click(await screen.findByTestId('assignee-picker-trigger'))
+    expect(await screen.findByRole('checkbox', { name: '내비서' })).toBeInTheDocument()
+    expect(screen.getByRole('checkbox', { name: '나' })).toBeInTheDocument()
+    expect(screen.queryByRole('checkbox', { name: '개발AI' })).not.toBeInTheDocument()
+  })
+
+  test('assigneePopover_alreadyAssignedNotAssignableAgent_staysAndCanBeRemoved', async () => {
+    const { user, puts } = setupPersonal([{ id: 3, username: 'developer14@iacloud.kr', name: '개발AI', kind: 'AGENT' }])
+    // 이미 담당이라 칩으로 남는다.
+    expect(await screen.findByTestId('issue-assignee-3')).toBeInTheDocument()
+    await user.click(await screen.findByTestId('assignee-picker-trigger'))
+    await user.click(await screen.findByRole('checkbox', { name: '개발AI' }))
+    await user.keyboard('{Escape}')
+    await waitFor(() => expect(puts).toEqual([{ userIds: [] }]))
+  })
+})
+
 describe('담당 팝오버 시작 안내', () => {
   test('assigneePopover_startRolePick_showsStartHint', async () => {
     const { user, previews } = setup({ preview: { start: { workflowId: 5, workflowName: '데모 개발', stageName: '개발' }, blocked: null, active: false, startRoles: ['developer'] } })

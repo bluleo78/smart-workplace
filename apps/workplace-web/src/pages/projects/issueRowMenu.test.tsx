@@ -158,6 +158,22 @@ describe('이슈 행 메뉴 — 목록', () => {
     expect(screen.queryByTestId('row-menu-ai')).not.toBeInTheDocument()
   })
 
+  // WP-2639 — 개인 프로젝트에서 서버가 assignable=false 로 내린 AI 는 거절(400)되므로 「AI에게 맡기기」 후보에서 뺀다.
+  test('AI에게 맡기기 → 허용 밖(assignable=false) AI 만 있으면 항목이 없다', async () => {
+    const { user } = await open('list&group=none', [ME, KIM, { ...BOT, assignable: false }])
+    await user.pointer({ keys: '[MouseRight]', target: screen.getByTestId('issue-row-7') })
+    expect(await screen.findByTestId('row-menu-status')).toBeInTheDocument()
+    expect(screen.queryByTestId('row-menu-ai')).not.toBeInTheDocument()
+  })
+
+  test('AI에게 맡기기 → 허용 밖 AI 는 건너뛰고 허용 AI 하나에게 바로 맡긴다', async () => {
+    const MINE = createAgentMember({ userId: 77, name: '내 비서', username: 'mine', assignable: true })
+    const { user, api } = await open('list&group=none', [ME, KIM, { ...BOT, assignable: false }, MINE])
+    await user.pointer({ keys: '[MouseRight]', target: screen.getByTestId('issue-row-7') })
+    await user.click(await screen.findByTestId('row-menu-ai'))
+    await waitFor(() => expect(api.calls).toEqual([{ method: 'PUT', path: `${ISSUES}/7/assignees`, body: { userIds: [2, 77] } }]))
+  })
+
   test('같은 메뉴에서 담당자를 뺀 뒤 AI에게 맡기면 뺀 사람을 되살리지 않는다', async () => {
     const { user, api } = await open()
     await user.pointer({ keys: '[MouseRight]', target: screen.getByTestId('issue-row-7') })

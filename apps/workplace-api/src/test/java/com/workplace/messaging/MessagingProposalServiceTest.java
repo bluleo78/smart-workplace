@@ -10,16 +10,19 @@ import static com.workplace.jooq.Tables.USER_ROLE;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import com.workplace.auth.repository.PersonalAssistantRepository;
 import com.workplace.global.tenant.TenantContext;
 import com.workplace.messaging.dto.CreateMessageRequest;
 import com.workplace.messaging.dto.CreateProposalRequest;
 import com.workplace.messaging.exception.ChannelNotMemberException;
+import com.workplace.messaging.exception.InvalidDelegationProjectException;
 import com.workplace.messaging.exception.InvalidThreadParentException;
 import com.workplace.messaging.repository.ChannelMemberRepository;
 import com.workplace.messaging.repository.ChannelRepository;
 import com.workplace.messaging.service.MessageService;
 import com.workplace.messaging.service.MessagingProposalService;
 import com.workplace.project.dto.AddMemberRequest;
+import com.workplace.project.dto.CreateProjectRequest;
 import com.workplace.project.repository.ProjectMemberRepository;
 import com.workplace.project.repository.ProjectRepository;
 import com.workplace.project.service.PersonalProjectProvisioner;
@@ -54,6 +57,7 @@ class MessagingProposalServiceTest extends ExternalClientMockedTestBase {
   @Autowired ChannelRepository channelRepo;
   @Autowired ChannelMemberRepository memberRepo;
   @Autowired DSLContext dsl;
+  @Autowired PersonalAssistantRepository personalAssistantRepository;
 
   @Autowired com.workplace.messaging.outbound.AiAgentMessagingClient aiClient;
 
@@ -76,6 +80,8 @@ class MessagingProposalServiceTest extends ExternalClientMockedTestBase {
     human = seedUser("proposal_human", "HUMAN");
     // AGENT 생성 (IntegrationTestBase.createAgentUser 재사용 불가 — createdUserIds 추적 필요).
     agentId = seedUser("proposal_agent", "AGENT");
+    // 위임자의 개인 작업 담당 AI 는 그의 개인 비서여야 한다(WP-2639) — 제안하는 AI 를 위임자의 개인 비서로 둔다.
+    personalAssistantRepository.setAgentId(human, agentId);
     // 채널 생성 + 두 사용자 멤버 추가.
     channelId = channelRepo.insertPublic("proposal-ch-" + UUID.randomUUID(), human);
     createdChannelIds.add(channelId);
@@ -316,6 +322,9 @@ class MessagingProposalServiceTest extends ExternalClientMockedTestBase {
     provisioner.ensureDefaultPersonal(freshHuman);
     String freshPersonalKey = projectRepo.findDefaultPersonal(freshHuman).orElseThrow().key();
     projectService.addMember(freshHuman, freshPersonalKey, new AddMemberRequest(agentId, "MEMBER"));
+    // 개인 작업의 담당 AI 는 그 주인의 개인 비서여야 한다(WP-2639) — setUp 이 위임자(human)로 둔 연결을 freshHuman 으로 옮긴다.
+    personalAssistantRepository.setAgentId(human, null);
+    personalAssistantRepository.setAgentId(freshHuman, agentId);
 
     var resp =
         proposalService.propose(
@@ -343,6 +352,57 @@ class MessagingProposalServiceTest extends ExternalClientMockedTestBase {
     assertThat(resp.proposal().status()).isEqualTo("PENDING");
     assertThat(resp.proposal().projectName())
         .isEqualTo(projectRepo.findDefaultPersonal(freshHuman).orElseThrow().name());
+  }
+
+  /**
+   * 일반 AI(위임자의 개인 비서도 공용 비서도 아님)는 위임자의 개인 프로젝트를 후보로 갖지 않는다(WP-2639) — 개인 프로젝트가 더 최근에 바뀌었어도 키 없는 제안은
+   * 팀 프로젝트를 고르고, 개인 키를 직접 주면 후보 밖이라 거절된다.
+   */
+  @Test
+  void propose_generalAgent_skipsPersonalProject_picksTeamProject() {
+    long other = seedUser("general_human", "HUMAN");
+    memberRepo.add(channelId, other, "MEMBER");
+    // agentId 는 setUp 에서 human 의 개인 비서가 됐으므로 other 에게는 남의 개인 비서(허용 밖)다.
+    // 팀 프로젝트를 먼저, 개인 프로젝트를 나중에 만들어 개인 쪽이 최근 수정 프로젝트가 되게 한다.
+    var team =
+        projectService.create(
+            other,
+            new CreateProjectRequest(
+                com.workplace.support.TestFixtures.uniqueProjectKey("MT"), "팀 후보", null));
+    projectService.addMember(other, team.key(), new AddMemberRequest(agentId, "MEMBER"));
+    provisioner.ensureDefaultPersonal(other);
+    var personalKey = projectRepo.findDefaultPersonal(other).orElseThrow().key();
+    projectService.addMember(other, personalKey, new AddMemberRequest(agentId, "MEMBER"));
+
+    assertThat(proposalService.candidateProjects(other, agentId))
+        .extracting(c -> c.key())
+        .containsExactly(team.key());
+
+    var resp = proposalService.propose(agentId, channelId, proposalFor(other, null));
+    assertThat(resp.proposal().projectName()).isEqualTo("팀 후보");
+
+    assertThatThrownBy(
+            () -> proposalService.propose(agentId, channelId, proposalFor(other, personalKey)))
+        .isInstanceOf(InvalidDelegationProjectException.class);
+  }
+
+  private CreateProposalRequest proposalFor(long delegator, String projectKey) {
+    return new CreateProposalRequest(
+        "CREATE_ISSUE",
+        "후보 테스트",
+        null,
+        null,
+        projectKey,
+        delegator,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null);
   }
 
   // ── WP-726: 제안의 스레드 부모·actionType 검증 ────────────────────────────────

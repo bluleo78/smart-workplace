@@ -113,6 +113,7 @@ public class ProjectMemberRepository {
         r.get(PROJECT_MEMBER.ROLE),
         created != null ? created.toInstant() : null,
         r.get(MEMBER_ACTIVE),
+        true,
         true);
   }
 
@@ -182,7 +183,8 @@ public class ProjectMemberRepository {
                       ProjectMembership.GROUP_ROLE,
                       r.value5() != null ? r.value5().toInstant() : null,
                       true,
-                      false));
+                      false,
+                      true));
             });
     return out;
   }

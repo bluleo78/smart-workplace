@@ -259,6 +259,19 @@ describe('get_project', () => {
       expect(fn).toHaveBeenCalledWith('WP');
     }
   });
+
+  it('get_project 는 서버가 담당 불가(assignable=false)로 표시한 AI 만 그 표시를 싣는다 (WP-2639)', async () => {
+    const c = mockClient();
+    vi.mocked(c.getProjectMembers).mockResolvedValue([
+      { userId: 1, username: 'alice', name: 'Alice', role: 'OWNER', assignable: true },
+      { userId: 2, username: 'ai-dev', name: 'AI 개발자', role: 'MEMBER', assignable: false },
+    ]);
+    const out = JSON.parse(resultText(await tool(c, 'get_project').handler({ projectKey: 'WP' })));
+    expect(out.members).toEqual([
+      { username: 'alice', name: 'Alice', role: 'OWNER' },
+      { username: 'ai-dev', name: 'AI 개발자', role: 'MEMBER', assignable: false },
+    ]);
+  });
 });
 
 describe('프로젝트 정리 뷰 (WP-353)', () => {

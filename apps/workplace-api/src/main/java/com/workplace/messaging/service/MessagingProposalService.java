@@ -20,6 +20,7 @@ import com.workplace.messaging.repository.MessageActionProposalRepository;
 import com.workplace.messaging.repository.MessageRepository;
 import com.workplace.project.repository.ProjectMemberRepository;
 import com.workplace.project.repository.ProjectRepository;
+import com.workplace.project.service.PersonalAssigneeGuard;
 import com.workplace.user.dto.UserKind;
 import com.workplace.user.dto.UserResponse;
 import com.workplace.user.repository.UserRepository;
@@ -50,6 +51,8 @@ public class MessagingProposalService {
   private final ObjectMapper objectMapper;
   private final ConfirmActionDispatcher confirmDispatcher; // 공용 액션 디스패처(이슈·일정 생성 위임)
   private final UserRepository userRepo; // #852: 초대 참석자 id → 카드 표시 이름
+  // WP-2639: 개인 작업에는 개인 비서·공용 비서만 담당이 되므로 그 밖의 AI 는 개인 프로젝트를 후보로 보지 않는다.
+  private final PersonalAssigneeGuard personalAssigneeGuard;
 
   /**
    * AI 제안 — 채널에 AGENT 작성 카드 메시지 + 제안 행(PENDING) 생성. 프로젝트는 후보(위임자·AI 둘 다 멤버) 중 AI 가 고른 projectKey,
@@ -445,12 +448,16 @@ public class MessagingProposalService {
 
   public List<ProjectCandidateDto> candidateProjects(long delegatorId, long agentId) {
     List<ProjectCandidateDto> out = new ArrayList<>();
+    // 개인 비서 주인·공용 비서 여부는 AI 마다 한 번만 읽는다 — 프로젝트마다 읽으면 쿼리가 프로젝트 수의 두 배로 늘어난다.
+    var allowedIn = personalAssigneeGuard.allowedIn(agentId);
     // 위임자가 속한 프로젝트(개인·팀 공통)를 순회하며 AI 멤버 여부만 확인.
     for (var p : projectRepo.findAllForUser(delegatorId, false, 0, 500)) {
       // AI 는 조직도 부서 구성원이 아니라 직접 멤버 행만 본다(WP-1057).
-      if (projectMemberRepo.isDirectMember(p.id(), agentId)) {
-        out.add(new ProjectCandidateDto(p.key(), p.name()));
-      }
+      if (!projectMemberRepo.isDirectMember(p.id(), agentId)) continue;
+      // WP-2639: 개인 프로젝트는 AI 가 그 주인의 개인 비서·공용 비서일 때만 후보 — 일반 AI 를 후보로 두면 키 없는 제안이 개인 프로젝트를 골라
+      // 담당 검증에서 400 이 나고, 팀 프로젝트 후보가 있어도 실패한다.
+      if (!allowedIn.test(p)) continue;
+      out.add(new ProjectCandidateDto(p.key(), p.name()));
     }
     return out;
   }

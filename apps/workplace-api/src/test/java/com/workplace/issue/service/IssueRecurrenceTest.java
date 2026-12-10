@@ -5,6 +5,7 @@ import static com.workplace.jooq.Tables.CHAT_MESSAGE;
 import static com.workplace.jooq.Tables.CHAT_THREAD;
 import static com.workplace.jooq.Tables.ISSUE_RECURRENCE;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
@@ -18,6 +19,7 @@ import com.workplace.chat.outbound.ChatDomainEvents.ChatMessageCreatedEvent;
 import com.workplace.global.security.JwtTokenProvider;
 import com.workplace.global.tenant.TenantContext;
 import com.workplace.issue.dto.CreateIssueRequest;
+import com.workplace.issue.dto.IssueRecurrenceRequest;
 import com.workplace.issue.outbound.AgentWorkNoticeEvent;
 import com.workplace.issue.outbound.IssueDomainEvents.IssueRecurringRunEvent;
 import com.workplace.issue.repository.IssueAssigneeRepository;
@@ -113,6 +115,62 @@ class IssueRecurrenceTest extends IntegrationTestBase {
     issueId = issue.id();
     number = issue.number();
     assigneeRepository.add(issueId, agent, owner);
+  }
+
+  /**
+   * 개인 작업의 담당 AI 후보(WP-2639) — 담당이 아닌 일반 AI 멤버는 저장(담당 교체)의 가드가 400 으로 막으니 후보에서 빠지고, 이미 이 이슈의 담당인 일반
+   * AI 는 기존 반복이 계속 고를 수 있게 남는다. 프로젝트 단위 후보(작업 만들기 전)에는 이슈 담당이 없으니 일반 AI 가 없다.
+   */
+  @Test
+  void agentOptions_personalIssue_excludesGeneralAgentUnlessAlreadyAssigned() {
+    long project = projectService.get(owner, key).id();
+    long general = withMembership(TestFixtures.createAgentWithToken(dsl, credentialService, owner));
+    projectMemberRepository.insert(project, general, "MEMBER");
+
+    var notAssigned = recurrenceService.agentOptions(owner, key, number);
+    assertThat(notAssigned).extracting(o -> o.id()).contains(agent).doesNotContain(general);
+    assertThat(recurrenceService.projectAgentOptions(owner, key))
+        .extracting(o -> o.id())
+        .contains(agent)
+        .doesNotContain(general);
+
+    // 예전 데이터처럼 저장소로 직접 담당에 넣으면 이 이슈의 후보에는 남는다.
+    assigneeRepository.add(issueId, general, owner);
+    assertThat(recurrenceService.agentOptions(owner, key, number))
+        .extracting(o -> o.id())
+        .contains(agent, general);
+  }
+
+  /**
+   * 개인 작업의 반복 실행 담당이 이 제한 이전에 정해진 일반 AI 인 이슈(WP-2639 후속) — 담당에서 빠진 뒤 같은 AI 로 반복 설정을 다시 저장해도 거절하지
+   * 않는다(기존 담당 유지 — 담당 가드는 추가분만 본다는 원칙과 같다). 다른 일반 AI 로 바꾸는 것은 새로 담당이 되는 것이라 여전히 400 이다.
+   */
+  @Test
+  void save_personalIssue_keepsCurrentGeneralAgentButRejectsSwitchingToAnother() {
+    long project = projectService.get(owner, key).id();
+    long general = withMembership(TestFixtures.createAgentWithToken(dsl, credentialService, owner));
+    long other = withMembership(TestFixtures.createAgentWithToken(dsl, credentialService, owner));
+    projectMemberRepository.insert(project, general, "MEMBER");
+    projectMemberRepository.insert(project, other, "MEMBER");
+    // 제한 이전 데이터처럼 — 일반 AI 가 담당이고 그 AI 로 반복이 저장돼 있다.
+    assigneeRepository.add(issueId, general, owner);
+    recurrenceService.save(
+        owner, key, number, new IssueRecurrenceRequest("FREQ=DAILY", "08:00", general));
+    // 담당에서만 빠졌고(반복 행은 남은) 상태 — 같은 AI 로 다시 저장하면 담당에 다시 넣어야 한다.
+    assigneeRepository.remove(issueId, general);
+
+    recurrenceService.save(
+        owner, key, number, new IssueRecurrenceRequest("FREQ=WEEKLY;BYDAY=MO", "09:00", general));
+
+    assertThat(assigneeRepository.findUserIdsByIssue(issueId)).contains(general);
+    assertThat(recurrenceRow().get(ISSUE_RECURRENCE.AGENT_USER_ID)).isEqualTo(general);
+
+    // 다른 일반 AI 로 바꾸는 것은 새 담당이라 거절 — 반복 행도 그대로다.
+    assertThatThrownBy(
+            () ->
+                recurrenceService.save(
+                    owner, key, number, new IssueRecurrenceRequest("FREQ=DAILY", "08:00", other)))
+        .isInstanceOf(com.workplace.issue.exception.PersonalAssigneeNotAssistantException.class);
   }
 
   @AfterEach

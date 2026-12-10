@@ -7,7 +7,7 @@ import type { IssueRelationTypeRow } from './tool-client.js';
 /** 리졸브에 필요한 최소 구조적 인터페이스. 양쪽 앱의 API 클라이언트가 이 시그니처를 만족하면 된다. */
 export interface ProjectMetaClient {
   getProjectTypes(projectKey: string): Promise<{ id: number; name: string }[]>;
-  getProjectMembers(projectKey: string): Promise<{ userId: number; username: string; name?: string; role?: string }[]>;
+  getProjectMembers(projectKey: string): Promise<{ userId: number; username: string; name?: string; role?: string; assignable?: boolean }[]>;
   getProjectLabels(projectKey: string): Promise<{ id: number; name: string; colorToken?: string }[]>;
   /** GET /projects/{key}/components — 구성요소 목록(WP-933). 보관된 것도 archived 로 함께 온다. */
   getProjectComponents(projectKey: string): Promise<ProjectComponentRow[]>;

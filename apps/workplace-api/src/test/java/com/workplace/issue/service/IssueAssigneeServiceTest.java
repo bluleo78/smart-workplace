@@ -10,12 +10,14 @@ import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.assertj.core.api.Assertions.tuple;
 
+import com.workplace.auth.repository.PersonalAssistantRepository;
 import com.workplace.global.dto.UserSummary;
 import com.workplace.issue.dto.CreateIssueRequest;
 import com.workplace.issue.dto.IssueResponse;
 import com.workplace.issue.dto.IssueRow;
 import com.workplace.issue.exception.InactiveAssigneeException;
 import com.workplace.issue.exception.InvalidAssigneeForProjectException;
+import com.workplace.issue.exception.PersonalAssigneeNotAssistantException;
 import com.workplace.issue.repository.IssueAssigneeRepository;
 import com.workplace.issue.repository.IssueHistoryRepository;
 import com.workplace.issue.repository.IssueRepository;
@@ -54,6 +56,7 @@ class IssueAssigneeServiceTest extends IntegrationTestBase {
   @Autowired IssueService issueService;
   @Autowired ProjectMemberRepository memberRepository;
   @Autowired ObjectMapper objectMapper;
+  @Autowired PersonalAssistantRepository personalAssistantRepository;
 
   private Long createUser(String prefix) {
     String suffix = UUID.randomUUID().toString().substring(0, 8);
@@ -250,7 +253,10 @@ class IssueAssigneeServiceTest extends IntegrationTestBase {
     assertThat(result).isEmpty();
   }
 
-  /** 개인 프로젝트: 멤버만 담당자로 지정 가능 — 비멤버 AGENT·HUMAN 모두 거부, 멤버 AGENT 는 통과 (#418 정책 통일). */
+  /**
+   * 개인 프로젝트: 멤버만 담당자로 지정 가능 — 비멤버 AGENT·HUMAN 모두 거부 (#418 정책 통일). 멤버가 된 AI 도 주인의 개인 비서·공용 비서여야 담당이
+   * 된다 — 일반 AI 는 거부, 주인의 개인 비서로 연결하면 통과(WP-2639).
+   */
   @Test
   void replace_personalMemberOnlyPolicy() {
     Long owner = createUser("owner5");
@@ -270,8 +276,12 @@ class IssueAssigneeServiceTest extends IntegrationTestBase {
     assertThatThrownBy(
             () -> service.replace(owner, personal.key(), issue.number(), List.of(stranger)))
         .isInstanceOf(InvalidAssigneeForProjectException.class);
-    // AGENT 멤버 등록 후 → 담당 가능
+    // AGENT 멤버 등록 후에도 일반 AI 면 거부(WP-2639)
     projectService.addMember(owner, personal.key(), new AddMemberRequest(agent, "MEMBER"));
+    assertThatThrownBy(() -> service.replace(owner, personal.key(), issue.number(), List.of(agent)))
+        .isInstanceOf(PersonalAssigneeNotAssistantException.class);
+    // 주인의 개인 비서가 되면 → 담당 가능
+    personalAssistantRepository.setAgentId(owner, agent);
     assertThatCode(() -> service.replace(owner, personal.key(), issue.number(), List.of(agent)))
         .doesNotThrowAnyException();
   }

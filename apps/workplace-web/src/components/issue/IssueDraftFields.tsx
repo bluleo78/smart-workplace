@@ -31,7 +31,7 @@ export interface IssueDraftFieldsProps {
   /** 프로젝트 후보 목록 */
   candidateProjects: { key: string; name: string }[]
   /** 선택 프로젝트 멤버 (HUMAN | AGENT) */
-  members: { userId: number; name: string; kind: 'HUMAN' | 'AGENT'; active?: boolean }[]
+  members: { userId: number; name: string; kind: 'HUMAN' | 'AGENT'; active?: boolean; assignable?: boolean }[]
   editable: boolean
   /**
    * 읽기 전용(editable=false) 시 프로젝트 행 표시 여부 (기본 true).
