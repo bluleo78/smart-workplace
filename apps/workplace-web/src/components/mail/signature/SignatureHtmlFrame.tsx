@@ -11,7 +11,7 @@ import { COMPOSER_PREVIEW_STYLE } from '@/lib/composerPreviewHtml';
 import { replaceSignatureImageSrcs, signatureImageIds, signatureImageSrc } from '@/lib/mailSignature';
 
 import { SandboxedHtmlFrame } from '../../SandboxedHtmlFrame';
-import { HTML_EMBED_HEIGHT_SCRIPT, watchEmbedHeight } from '../../wiki/wikiHtmlEmbedFrame';
+import { HTML_EMBED_HEIGHT_SCRIPT, watchEmbedFrame } from '../../wiki/wikiHtmlEmbedFrame';
 
 /** 받기 전·받지 못한 서명 이미지 자리 — 투명한 1×1 GIF. 서명 <img> 의 width·height 가 자리를 지켜 받은 뒤 덜 흔들린다. */
 const BLANK_IMAGE = 'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7';
@@ -22,7 +22,7 @@ const MIN_HEIGHT = 20;
 
 /**
  * 서명 문서 앞에 붙이는 스타일 — 작성 에디터와 같은 글자·문단 규칙(COMPOSER_PREVIEW_STYLE)에서 안쪽 여백만 뺀다
- * (서명은 에디터 본문·카드 안에 놓여 이미 여백이 있다). 스크롤은 숨긴다 — 높이를 내용에 맞추므로 상한(1200px)을 넘는 일은 없다.
+ * (서명은 에디터 본문·카드 안에 놓여 이미 여백이 있다). 스크롤은 숨긴다 — 높이를 내용에 맞추므로(안전 상한 HTML_EMBED_MAX_HEIGHT 안) 안쪽이 잘릴 일은 없다.
  * 작성창 서명 블록은 클릭을 막는 덮개가 있어 스크롤할 수 없으므로 여기서 가로 스크롤을 열지 않는다(설정 미리 보기만 내용을 감싼 칸에 따로 연다 — PastedSignaturePreview).
  */
 export const SIGNATURE_FRAME_STYLE = `${COMPOSER_PREVIEW_STYLE}<style data-mail-signature-frame>body{padding:0;overflow:hidden}</style>`;
@@ -67,9 +67,9 @@ export function SignatureHtmlFrame({ html, className }: { html: string; classNam
   const [height, setHeight] = useState(INITIAL_HEIGHT);
   // 문서가 바뀌어 iframe 이 새로 붙으면 그 창을 다시 등록한다(React 19 콜백 ref 정리 함수로 앞 등록을 푼다).
   const frameRef = useCallback((el: HTMLIFrameElement | null) => {
-    const win = el?.contentWindow;
-    if (!win) return undefined;
-    return watchEmbedHeight(win, setHeight, MIN_HEIGHT);
+    if (!el) return undefined;
+    // 문서에 붙기 전에 불려도 창이 생길 때 등록한다(WP-2626).
+    return watchEmbedFrame(el, { onHeight: setHeight, min: MIN_HEIGHT });
   }, []);
 
   return (

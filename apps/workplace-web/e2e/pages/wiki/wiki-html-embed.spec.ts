@@ -97,7 +97,7 @@ test.describe('노트 HTML 블록 (WP-1242)', () => {
     await expect(out).toContainText('parent=blocked')
     await expect(frame.locator('#tall')).toHaveText('높은 상자')
 
-    // 높이 — 기본 400px 에서 내용(600px 상자 + 캔버스·결과 글)에 맞춰 늘고, 상한(1200px) 아래다.
+    // 높이 — 기본 400px 에서 내용(600px 상자 + 캔버스·결과 글)에 맞춰 늘고, 그보다 크게 부풀지 않는다.
     await expect.poll(async () => (await iframe.boundingBox())?.height ?? 0).toBeGreaterThan(650)
     const box = (await iframe.boundingBox())!
     expect(box.height).toBeLessThan(1000)
