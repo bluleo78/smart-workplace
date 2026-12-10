@@ -1801,6 +1801,8 @@ export function DrivePage({ spaceId: spaceIdProp }: { spaceId?: number } = {}) {
         <RenameDialog
           open={renameFile != null}
           title="파일 이름 변경"
+          inputLabel="파일 이름"
+          description="파일의 새 이름을 입력하세요"
           initialValue={renameFile?.name ?? ''}
           confirmLabel="이름 변경"
           maxLength={255}

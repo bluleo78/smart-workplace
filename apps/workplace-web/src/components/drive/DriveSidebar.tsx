@@ -509,6 +509,8 @@ export function DriveSidebar() {
       <RenameDialog
         open={renameTarget != null}
         title="공간 이름 변경"
+        inputLabel="공간 이름"
+        description="공간의 새 이름을 입력하세요"
         initialValue={renameTarget?.name ?? ''}
         onConfirm={submitRename}
         onClose={() => setRenameTarget(null)}
