@@ -1220,6 +1220,25 @@ it('drawerDelete_confirm_deletesAndSelectsOther', async () => {
   await waitFor(() => expect(deleted).toBe(1))
   await waitFor(() => expect(screen.getByRole('combobox', { name: '워크플로우 선택' })).toHaveValue('43'))
   expect(screen.queryByRole('complementary', { name: '워크플로우 개요' })).not.toBeInTheDocument()
+  // WP-2593 — 다른 워크플로우가 남으면 새로 고른 워크플로우의 선택 상자로 초점이 간다(body 로 떨어지지 않게)
+  await waitFor(() => expect(screen.getByRole('combobox', { name: '워크플로우 선택' })).toHaveFocus())
+})
+
+// WP-2593 리뷰 — 지운 뒤 남은 워크플로우의 상세가 실패해도 초점은 오류 머리의 선택 상자로 간다(body 로 떨어지지 않음)
+it('drawerDelete_nextDetailFails_focusesPickerInErrorHeader', async () => {
+  const { setSummaries } = renderWorkflow({ multiple: true, search: '?workflow=42&view=graph' })
+  server.use(
+    http.delete('/api/v1/workflows/42', () => {
+      setSummaries([{ id: 43, name: '다른 워크플로우', enabled: false, activeVersionNo: null, draftChanged: false }])
+      return new HttpResponse(null, { status: 204 })
+    }),
+    http.get('/api/v1/workflows/43', () => HttpResponse.json({ message: '서버 오류' }, { status: 500 })),
+  )
+  const drawer = await openWorkflowDrawer()
+  const dialog = await openDeleteConfirm(drawer)
+  await userEvent.click(within(dialog).getByRole('button', { name: '삭제' }))
+  expect(await screen.findByText(/워크플로우를 불러오지 못했습니다/)).toBeInTheDocument()
+  await waitFor(() => expect(screen.getByRole('combobox', { name: '워크플로우 선택' })).toHaveFocus())
 })
 
 // WP-2180 — 하나뿐인 워크플로우를 지우면 기존 빈 화면
@@ -1233,6 +1252,26 @@ it('drawerDelete_lastWorkflow_showsEmptyState', async () => {
   const dialog = await openDeleteConfirm(drawer)
   await userEvent.click(within(dialog).getByRole('button', { name: '삭제' }))
   expect(await screen.findByText('아직 등록된 워크플로우가 없습니다')).toBeInTheDocument()
+  // WP-2593 — 마지막 워크플로우를 지우면 빈 상태의 「워크플로우 만들기」 단추로 초점이 간다
+  await waitFor(() => expect(screen.getByRole('button', { name: '워크플로우 만들기' })).toHaveFocus())
+})
+
+// WP-2593 — 마지막 워크플로우가 이미 지워진(404) 갈래도 같은 경로라 빈 상태 단추로 초점이 간다
+it('drawerDelete_lastWorkflowNotFound404_focusesCreate', async () => {
+  const { setSummaries } = renderWorkflow({ search: '?workflow=42&view=graph' })
+  server.use(http.delete('/api/v1/workflows/42', () => {
+    setSummaries([])
+    return HttpResponse.json(
+      { message: '워크플로우를 찾을 수 없거나 볼 수 없습니다.', errors: { code: 'WORKFLOW_NOT_FOUND' } }, { status: 404 },
+    )
+  }))
+  const toastError = vi.spyOn(toast, 'error').mockImplementation(() => 1)
+  onTestFinished(() => { toastError.mockRestore() })
+  const drawer = await openWorkflowDrawer()
+  const dialog = await openDeleteConfirm(drawer)
+  await userEvent.click(within(dialog).getByRole('button', { name: '삭제' }))
+  await waitFor(() => expect(toastError).toHaveBeenCalledTimes(1))
+  await waitFor(() => expect(screen.getByRole('button', { name: '워크플로우 만들기' })).toHaveFocus())
 })
 
 // WP-2589 — 워크플로우가 없으면 머리 줄 대신 본문 빈 상태와 라벨 단추
@@ -1246,6 +1285,8 @@ it('empty_manager_showsBodyEmptyStateWithLabeledCreate', async () => {
   expect(screen.getAllByRole('button', { name: '워크플로우 만들기' })).toHaveLength(1)
   expect(screen.queryByRole('combobox', { name: '워크플로우 선택' })).not.toBeInTheDocument()
   expect(document.querySelector('[data-workflow-chrome]')).toBeNull()
+  // WP-2593 — 삭제 뒤가 아니라 처음 들어온 빈 상태에서는 단추가 초점을 가로채지 않는다
+  expect(create).not.toHaveFocus()
   await userEvent.click(create)
   expect(await screen.findByRole('dialog', { name: '워크플로우 만들기' })).toBeVisible()
 })
