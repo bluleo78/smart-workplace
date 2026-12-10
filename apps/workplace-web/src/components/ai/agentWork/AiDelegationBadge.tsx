@@ -4,7 +4,7 @@
 import { AgentStateBadge } from '@/components/ai/agentWork/AgentWorkBits';
 import { AiSignalBadge } from '@/components/ai/AiSignalBadge';
 import type { AgentDisplayState } from '@/lib/agentWork';
-import { displayState } from '@/lib/agentWork';
+import { displayStale, displayState } from '@/lib/agentWork';
 import type { IssueResponse } from '@/types/issue';
 
 /** 행 배지 종류 — AI 진행 상태(접수됨·시작 전 포함), AI 위임(작업 기록 없는 AI 담당), 또는 배지 없음(null). */
@@ -30,5 +30,5 @@ export function AiDelegationBadge({ issue }: { issue: Pick<IssueResponse, 'assig
       </AiSignalBadge>
     );
   }
-  return <AgentStateBadge state={state} data-testid={testId} />;
+  return <AgentStateBadge state={state} stale={displayStale(issue)} data-testid={testId} />;
 }

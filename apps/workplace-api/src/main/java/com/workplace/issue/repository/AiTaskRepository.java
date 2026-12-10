@@ -278,7 +278,14 @@ public class AiTaskRepository {
       cols.add(
           field(DSL.condition(DSL.boolOr(live)).and(AgentWorkRepository.issueOpen()))
               .as("w_has_live"));
-      cols.add(min(stateRankCase()).filterWhere(live).as("w_live_rank"));
+      // 보고가 끊긴 기록은 순위·칩에서 뒤로(WP-2689) — 살아 있고 stale 이 아닌 기록(fresh)이 있으면 그쪽만 보고, fresh 가 하나도 없을 때만
+      // 끊긴 기록으로 되돌아간다(끊긴 WORKING 하나뿐이면 여전히 WORKING 으로 잡힌다).
+      Condition fresh = live.andNot(AgentWorkRepository.stale());
+      Condition anyFresh = DSL.condition(DSL.boolOr(fresh)); // 칩마다 다시 만들지 않고 한 번만 만든다
+      cols.add(
+          DSL.coalesce(
+                  min(stateRankCase()).filterWhere(fresh), min(stateRankCase()).filterWhere(live))
+              .as("w_live_rank"));
       cols.add(max(AGENT_WORK.UPDATED_AT).filterWhere(live).as("w_live_at"));
       // 마지막 소식(WP-2352) — 보고(updated_at)와 하트비트(heartbeat_at) 중 늦은 쪽. 가족 무소식 판정이 stale() 과 같은 기준으로
       // 읽는다.
@@ -307,8 +314,7 @@ public class AiTaskRepository {
       addDone(cols, "human", ended.and(human), withDoneIds);
       if (!all) addDone(cols, "my", ended.and(mine), withDoneIds);
       liveStateSets.forEach(
-          (key, states) ->
-              cols.add(DSL.boolOr(live.and(AGENT_WORK.STATE.in(states))).as("w_live_" + key)));
+          (key, states) -> cols.add(liveChip(fresh, live, anyFresh, states).as("w_live_" + key)));
       cols.add(count().as("w_cnt"));
       // 사람 차례 서브쿼리는 안쪽 집계에서 한 번만 평가하고(w_turn_at), 바깥 WHERE 가 그 값을 재사용해 요약 행을 남긴다(WP-2265).
       Table<?> inner =
@@ -896,6 +902,16 @@ public class AiTaskRepository {
                     // 가족 최근 보고 — 살아 있는 작업이 없으면 NULL.
                     r.get(rFamilyLiveAt) == null ? null : r.get(rFamilyLiveAt).toInstant(),
                     Boolean.TRUE.equals(r.get(familyStale))));
+  }
+
+  /**
+   * 칩 식(WP-2689) — 보고가 끊기지 않은(fresh) 기록 중 해당 상태가 있으면 참, fresh 가 하나도 없을 때만 살아 있는(live) 기록으로 되돌아간다.
+   */
+  private static Condition liveChip(
+      Condition fresh, Condition live, Condition anyFresh, java.util.Collection<?> states) {
+    Condition freshHit = DSL.condition(DSL.boolOr(fresh.and(AGENT_WORK.STATE.in(states))));
+    Condition liveHit = DSL.condition(DSL.boolOr(live.and(AGENT_WORK.STATE.in(states))));
+    return freshHit.or(anyFresh.not().and(liveHit));
   }
 
   /** 건수 칩별 진행 중 상태 묶음 — 키로 집계 컬럼(w_live_<키>)을 찾는다(위치에 기대지 않게). */

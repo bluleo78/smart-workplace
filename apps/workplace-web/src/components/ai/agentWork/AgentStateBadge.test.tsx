@@ -5,6 +5,15 @@ import { describe, expect, it } from 'vitest'
 
 import { AgentStateBadge } from './AgentWorkBits'
 
+describe('AgentStateBadge stale(WP-2689)', () => {
+  it('무소식 표시 testid 는 넘어온 testid 에 -stale, 없으면 agent-stale-mark', () => {
+    const { rerender } = render(<MemoryRouter><AgentStateBadge state="WORKING" stale data-testid="b" /></MemoryRouter>)
+    expect(screen.getByTestId('b-stale')).toBeInTheDocument()
+    rerender(<MemoryRouter><AgentStateBadge state="WORKING" stale /></MemoryRouter>)
+    expect(screen.getByTestId('agent-stale-mark')).toBeInTheDocument()
+  })
+})
+
 describe('AgentStateBadge hideIcon', () => {
   it('기본은 AI 신호 아이콘을 그린다', () => {
     const { container } = render(<MemoryRouter><AgentStateBadge state="REVIEW" /></MemoryRouter>)

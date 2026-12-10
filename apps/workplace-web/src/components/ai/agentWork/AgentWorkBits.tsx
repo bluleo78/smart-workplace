@@ -10,9 +10,19 @@ import { cn } from '@/lib/utils'
 import { RUN_STATUS_TONE } from '@/lib/workflow'
 import type { AgentWorkView } from '@/types/issue'
 
+/** 무소식 표시(WP-2689) — 대표 작업이 2시간 넘게 보고가 없을 때 배지 옆에 붙는 경고 아이콘. 상태 글자는 그대로 두고 아이콘에 접근 가능한 이름·툴팁을 단다. */
+function StaleMark({ 'data-testid': testId }: { 'data-testid'?: string }) {
+  return (
+    <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-warning-text" role="img" aria-label={STALE_TOOLTIP} data-testid={testId}>
+      <title>{STALE_TOOLTIP}</title>
+    </AlertTriangle>
+  )
+}
+
 /** AI 진행 배지 — 톤은 agentStateTone: 사람이 할 일은 AI 판단신호 action(채움), 작업 중 info, 차단됨 경고, 완료 성공·실패 위험(WP-396), 그 외(일시 중지·접수됨·시작 전·취소·반려)는 흐린 윤곽. */
 export function AgentStateBadge({
   state,
+  stale,
   to,
   onClick,
   hint,
@@ -21,6 +31,8 @@ export function AgentStateBadge({
   'data-testid': testId,
 }: {
   state: AgentDisplayState
+  /** 대표 작업 기록이 보고가 끊긴(stale) 것인지(WP-2689) — 작업 기록에서 온 상태일 때만 준다(조치 필요·사람 차례·시작 전은 넘기지 않는다). */
+  stale?: boolean
   /** 주면 칩이 그 경로로 가는 링크가 된다 — 어느 상태에 줄지는 호출부가 정한다(예: 「답변 필요」만 이슈 챗 딥링크). */
   to?: string
   /** 주면 칩이 버튼이 된다 — 같은 화면 안에서 여는 동작(이슈 상세 AI 진행 칸의 「답변 필요」 → 채팅 드로워, WP-1079). AI 신호 톤(action·info)만. */
@@ -33,29 +45,41 @@ export function AgentStateBadge({
   hideIcon?: boolean
   'data-testid'?: string
 }) {
-  // 조치 필요(WP-2362) — AI 작업 상태가 아니라 멈춘 워크플로우 실행이라 AGENT_STATE_LABEL·톤 표에 없고, 실행 상태 SUSPENDED 와 같은 빨간 톤으로 직접 그린다.
-  if (state === 'ACTION_REQUIRED') {
-    const text = suffix ? `${ACTION_REQUIRED_LABEL} ${suffix}` : ACTION_REQUIRED_LABEL
-    const cls = cn('hover:opacity-90', RUN_STATUS_TONE.SUSPENDED)
-    return (
-      // asChild — 링크가 있을 때만 Badge 가 Link 로 그려진다(title·testid 는 Slot 이 Link 에 넘긴다).
-      <Badge variant="outline" className={cls} title={hint} data-testid={testId} asChild={!!to}>
-        {to ? <Link to={to}>{text}</Link> : text}
-      </Badge>
-    )
+  const badge = renderBadge()
+  if (!stale) return badge
+  return (
+    <span className="inline-flex items-center gap-1">
+      {badge}
+      <StaleMark data-testid={testId ? `${testId}-stale` : 'agent-stale-mark'} />
+    </span>
+  )
+
+  // 상태별 배지 본체 — 무소식 아이콘과 분리해 그린다.
+  function renderBadge() {
+    // 조치 필요(WP-2362) — AI 작업 상태가 아니라 멈춘 워크플로우 실행이라 AGENT_STATE_LABEL·톤 표에 없고, 실행 상태 SUSPENDED 와 같은 빨간 톤으로 직접 그린다.
+    if (state === 'ACTION_REQUIRED') {
+      const text = suffix ? `${ACTION_REQUIRED_LABEL} ${suffix}` : ACTION_REQUIRED_LABEL
+      const cls = cn('hover:opacity-90', RUN_STATUS_TONE.SUSPENDED)
+      return (
+        // asChild — 링크가 있을 때만 Badge 가 Link 로 그려진다(title·testid 는 Slot 이 Link 에 넘긴다).
+        <Badge variant="outline" className={cls} title={hint} data-testid={testId} asChild={!!to}>
+          {to ? <Link to={to}>{text}</Link> : text}
+        </Badge>
+      )
+    }
+    const label = suffix ? `${AGENT_STATE_LABEL[state]} ${suffix}` : AGENT_STATE_LABEL[state]
+    const tone = agentStateTone(state)
+    if (tone === 'action' || tone === 'info') return <AiSignalBadge variant={tone} to={to} onClick={onClick} reason={hint} hideIcon={hideIcon} data-testid={testId}>{label}</AiSignalBadge>
+    if (tone === 'muted') return <Badge variant="outline" className="text-muted-foreground" data-testid={testId}>{label}</Badge>
+    // 실패 — Badge 에 옅은 위험 variant 가 없어 success·warning 과 같은 결(/10 바탕·/20 테두리)의 tint 를 디자인 토큰으로 입힌다(진한 destructive 채움은 과하다).
+    if (tone === 'destructive')
+      return (
+        <Badge variant="outline" className="border-destructive/20 bg-destructive/10 text-destructive" data-testid={testId}>
+          {label}
+        </Badge>
+      )
+    return <Badge variant={tone} data-testid={testId}>{label}</Badge>
   }
-  const label = suffix ? `${AGENT_STATE_LABEL[state]} ${suffix}` : AGENT_STATE_LABEL[state]
-  const tone = agentStateTone(state)
-  if (tone === 'action' || tone === 'info') return <AiSignalBadge variant={tone} to={to} onClick={onClick} reason={hint} hideIcon={hideIcon} data-testid={testId}>{label}</AiSignalBadge>
-  if (tone === 'muted') return <Badge variant="outline" className="text-muted-foreground" data-testid={testId}>{label}</Badge>
-  // 실패 — Badge 에 옅은 위험 variant 가 없어 success·warning 과 같은 결(/10 바탕·/20 테두리)의 tint 를 디자인 토큰으로 입힌다(진한 destructive 채움은 과하다).
-  if (tone === 'destructive')
-    return (
-      <Badge variant="outline" className="border-destructive/20 bg-destructive/10 text-destructive" data-testid={testId}>
-        {label}
-      </Badge>
-    )
-  return <Badge variant={tone} data-testid={testId}>{label}</Badge>
 }
 
 /** 에이전트 유형 칩 — Claude Code·Cursor 등 실제로 일하는 AI 도구. 도구를 아직 모르면(접수됨) 아무것도 그리지 않는다.

@@ -9,6 +9,7 @@ import { screen, waitFor, within } from '@testing-library/react'
 import { http, HttpResponse } from 'msw'
 import { afterEach, describe, expect, test, vi } from 'vitest'
 
+import { STALE_TOOLTIP } from '@/lib/agentWork'
 import { renderScreen } from '@/test/renderScreen'
 import type { IssueResponse } from '@/types/issue'
 import type { UserSummary } from '@/types/user'
@@ -31,7 +32,6 @@ import AiDelegatedTasksPage from './AiDelegatedTasksPage'
 const human: UserSummary = { id: 1, username: 'kim', name: '김사람', kind: 'HUMAN' }
 const LIST = '/api/v1/me/ai-tasks'
 const COUNTS = '/api/v1/me/ai-tasks/counts'
-const STALE_TOOLTIP = '2시간 넘게 보고가 없어요'
 
 afterEach(() => {
   vi.useRealTimers()

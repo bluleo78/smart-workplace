@@ -138,6 +138,30 @@ class AgentWorkServiceTest extends IntegrationTestBase {
     assertThat(list).extracting(AgentWorkView::stale).containsOnly(false);
   }
 
+  /** WP-2689: 보고가 끊긴 기록은 순위가 높아도 살아 있는 기록 뒤 — 대표(첫 건)가 멈춘 작업에 가려지지 않는다. */
+  @Test
+  void viewsByIssueIds_끊긴_기록은_살아있는_기록_뒤로_WP2689() {
+    service.startOrUpdate(issueId, humanId, "claude-code", AgentWorkPatch.empty());
+    service.startOrUpdate(
+        issueId,
+        agentId,
+        "claude-code",
+        new AgentWorkPatch(null, "SCHEDULED", "예정", false, null, null, null));
+    dsl.update(AGENT_WORK)
+        .set(AGENT_WORK.UPDATED_AT, OffsetDateTime.now().minusHours(3))
+        .where(AGENT_WORK.WORKER_ID.eq(humanId))
+        .execute();
+    var list = service.viewsByIssueIds(List.of(issueId)).get(issueId);
+    assertThat(list).extracting(AgentWorkView::state).containsExactly("SCHEDULED", "WORKING");
+    assertThat(list.get(1).stale()).isTrue();
+
+    // 끊긴 WORKING 하나뿐이면 그 기록이 대표다.
+    dsl.deleteFrom(AGENT_WORK).where(AGENT_WORK.WORKER_ID.eq(agentId)).execute();
+    var only = service.viewsByIssueIds(List.of(issueId)).get(issueId);
+    assertThat(only).hasSize(1);
+    assertThat(only.get(0).stale()).isTrue();
+  }
+
   @Test
   void viewsByIssueIds_급한순_정렬과_무소식() {
     service.startOrUpdate(issueId, humanId, "claude-code", AgentWorkPatch.empty());

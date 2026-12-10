@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 
 import type { AgentWorkView } from '../types/issue'
-import { AGENT_STATE_LABEL, agentQuestionWorks, agentStateTone, agentToolLabel, displayState, isAgentQuestion, primaryWork, progressView } from './agentWork'
+import { AGENT_STATE_LABEL, agentQuestionWorks, agentStateTone, agentToolLabel, displayStale, displayState, isAgentQuestion, primaryWork, progressView } from './agentWork'
 
 const w = (state: AgentWorkView['state'], extra: Partial<AgentWorkView> = {}): AgentWorkView => ({
   worker: { id: 1, username: 'me', name: '나', kind: 'HUMAN' }, tool: 'claude-code', state, note: null,
@@ -42,6 +42,17 @@ describe('agentStateTone', () => {
 describe('primaryWork', () => {
   it('서버가 급한 순으로 준 첫 건', () => expect(primaryWork([w('INPUT_REQUIRED'), w('WORKING')])?.state).toBe('INPUT_REQUIRED'))
   it('없으면 null', () => expect(primaryWork(undefined)).toBeNull())
+  it('보고가 끊긴(stale) 기록은 건너뛰고 살아 있는 첫 건(WP-2689)', () => {
+    const list = [w('WORKING', { stale: true }), w('SCHEDULED')]
+    expect(primaryWork(list)?.state).toBe('SCHEDULED')
+    expect(displayState({ assignees: [], status: 'IN_PROGRESS', agentWork: list })).toBe('SCHEDULED')
+    expect(displayStale({ agentWork: list })).toBe(false)
+  })
+  it('stale 기록뿐이면 그 기록 그대로, 무소식 표시', () => {
+    const list = [w('WORKING', { stale: true })]
+    expect(primaryWork(list)?.state).toBe('WORKING')
+    expect(displayStale({ agentWork: list })).toBe(true)
+  })
 })
 describe('progressView', () => {
   it('단계가 있으면 글자는 단계, 막대는 progress 우선', () => expect(progressView(w('WORKING', { progress: 80, stepsDone: 3, stepsTotal: 5 }))).toEqual({ pct: 80, text: '3/5' }))

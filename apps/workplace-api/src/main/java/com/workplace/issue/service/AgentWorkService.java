@@ -59,9 +59,13 @@ public class AgentWorkService {
   /** 수정 버전이 모두 떨어졌을 때 반영 대기 note 를 되돌리는 기본 문구(WP-2364 리뷰 후속). */
   public static final String REVIEW_DEFAULT_NOTE = "검토 필요";
 
-  /** 대표 순서 — 급한 상태 먼저, 같으면 최근 보고가 먼저. */
+  /**
+   * 대표 순서 — 보고가 끊긴(stale) 기록은 살아 있는 기록 뒤로(WP-2689: 멈춘 작업이 대표를 차지해 예정·검토 중인 일이 가려지지 않게), 그다음 급한 상태
+   * 먼저, 같으면 최근 보고가 먼저.
+   */
   private static final Comparator<AgentWorkView> URGENCY_ORDER =
-      Comparator.comparingInt((AgentWorkView v) -> AgentWorkState.rank(v.state()))
+      Comparator.comparing(AgentWorkView::stale)
+          .thenComparingInt((AgentWorkView v) -> AgentWorkState.rank(v.state()))
           .thenComparing(AgentWorkView::updatedAt, Comparator.reverseOrder());
 
   private final AgentWorkRepository repository;

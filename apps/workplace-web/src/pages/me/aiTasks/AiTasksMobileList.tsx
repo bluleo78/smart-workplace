@@ -24,7 +24,7 @@ import { splitByProject } from '@/lib/projectRuns'
 import { cn } from '@/lib/utils'
 import type { IssueResponse } from '@/types/issue'
 
-import { type AiTaskEntry, familyLastReport, familyReportAt, groupAiTasks } from './aiTaskGroups'
+import { type AiTaskEntry, familyLastReport, familyReportAt, familyStale, groupAiTasks } from './aiTaskGroups'
 import { AiTaskAssignee } from './AiTasksTable'
 import { EpicHeadTitle, NoEpicHeadTitle } from './EpicHeadTitle'
 
@@ -67,6 +67,7 @@ function MobileRow({ it, depth = 1, showParent = false }: { it: IssueResponse; d
               {state && (
                 <AgentStateBadge
                   state={state}
+                  // 무소식(WP-2689)은 배지에 안 넘김 — 마지막 보고(AgentLastReport)가 그린다.
                   to={stateLinkPath(it, state)}
                   data-testid={`${tid}-state`}
                 />
@@ -109,7 +110,8 @@ function MobileGroupHead({ tid, head, children }: { tid: string; head: IssueResp
       <div className="flex min-h-7 min-w-0 items-center gap-1.5">{children}</div>
       {head && state && (
         <div className="mt-1 flex min-w-0 items-center gap-1.5 pl-[22px] text-xs text-muted-foreground" data-testid={`${tid}-meta`}>
-          <AgentStateBadge state={state} to={stateLinkPath(head, state)} />
+          {/* 묶음 머리에는 AgentLastReport 칸이 없어 무소식 경고가 여기뿐이다(WP-2689) — 표·행과 같은 가족 기준(familyLastReport)으로 넘긴다. */}
+          <AgentStateBadge state={state} stale={familyStale(head, w)} to={stateLinkPath(head, state)} />
           {w && <AgentNextRun w={w} className="shrink-0" data-testid={`${tid}-next-run`} />}
           {note && <span className="min-w-0 truncate" title={note}>{note}</span>}
           {lastAt && <span className="shrink-0" title={`마지막 보고 ${relTime(lastAt)}`}>{relTime(lastAt)}</span>}

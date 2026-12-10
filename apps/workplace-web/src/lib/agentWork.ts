@@ -120,9 +120,16 @@ export function issueChatPath(projectKey: string, issueNumber: number): string {
   return `/projects/${projectKey}/issues/${issueNumber}?${ISSUE_CHAT_QUERY}`
 }
 
-/** 이슈의 대표 작업 — 서버가 급한 순(상태 순위 → 최근 보고)으로 내려주므로 첫 건. 없으면 null. */
+/** 이슈의 대표 작업 — 서버가 보고가 살아 있는 것(stale=false) → 상태 순위 → 최근 보고 순으로 내려주므로 첫 `!stale` 건(WP-2689).
+ *  보고가 끊긴 기록뿐이면 첫 건. 없으면 null. */
 export function primaryWork(list?: AgentWorkView[]): AgentWorkView | null {
-  return list?.[0] ?? null
+  return list?.find((w) => !w.stale) ?? list?.[0] ?? null
+}
+
+/** 배지에 무소식 표시를 달지 — 배지 상태가 대표 작업 기록에서 온 경우(조치 필요·작업 없는 사람 차례·시작 전이 아닐 때)만 그 작업의 stale. */
+export function displayStale(issue: Pick<IssueResponse, 'agentWork' | 'workflowSuspended'>): boolean {
+  if (issue.workflowSuspended) return false
+  return primaryWork(issue.agentWork)?.stale ?? false
 }
 
 /** AI 구성원(AGENT)이 이슈 채팅에서 답을 기다리는 작업인지 — 이슈 상세 AI 진행 칸의 「답변 필요」 채팅 링크·질문 전체 표시 대상(WP-1079).
