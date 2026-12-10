@@ -182,6 +182,23 @@ class IssueLabelPatchTest extends IntegrationTestBase {
     send(patch(url()), reader, body(List.of(labelA), List.of(), null), 403);
   }
 
+  @Test
+  @DisplayName("addNames 에 null 원소가 있으면 400 이고 errors['addNames[0]'] 로 알린다 (WP-2657)")
+  void add_names_null_element_is_400() throws Exception {
+    MvcResult r =
+        mvc.perform(
+                patch(url())
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .header(
+                        "Authorization", "Bearer " + jwt.generateAccessToken(user, "u-" + user, 1L))
+                    .content("{\"addNames\":[null]}"))
+            .andReturn();
+    String text = r.getResponse().getContentAsString(StandardCharsets.UTF_8);
+
+    assertThat(r.getResponse().getStatus()).as("%s", text).isEqualTo(400);
+    assertThat(om.readTree(text).get("errors").has("addNames[0]")).as("%s", text).isTrue();
+  }
+
   private String url() {
     return "/api/v1/projects/" + key + "/issues/1/labels";
   }

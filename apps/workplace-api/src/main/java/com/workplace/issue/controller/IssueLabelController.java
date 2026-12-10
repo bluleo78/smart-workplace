@@ -26,17 +26,18 @@ public class IssueLabelController {
 
   /**
    * 라벨 집합 교체 요청 본문. labelNames(선택, WP-394)는 이름으로 붙일 라벨 — 없으면 만들어 labelIds 와 합친다. labelIds 의 원소도
-   * null 이면 검증 오류(400)로 막는다 — 서비스까지 들어가면 NPE 로 500 이 난다(WP-500).
+   * null 이면 검증 오류(400)로 막는다 — 서비스까지 들어가면 NPE 로 500 이 난다(WP-500). labelNames 의 null 원소도 서비스 깊숙이 들어가기
+   * 전에 PATCH addNames 와 같은 규칙(Bean Validation 필드 오류 400)으로 막는다(WP-2657).
    */
   public record ReplaceLabelsRequest(
-      @NotNull List<@NotNull Long> labelIds, List<String> labelNames) {}
+      @NotNull List<@NotNull Long> labelIds, List<@NotNull String> labelNames) {}
 
   /**
    * 라벨 증분 변경 요청 본문(WP-2642). add·remove 는 바꾼 것만 — 서버가 지금 집합 기준으로 반영한다. addNames 는 이름으로 붙일 라벨(없으면
-   * 만든다). 원소가 null 이면 검증 오류(400).
+   * 만든다). 원소가 null 이면 검증 오류(400) — add·remove·addNames 모두(WP-2657).
    */
   public record PatchLabelsRequest(
-      List<@NotNull Long> add, List<@NotNull Long> remove, List<String> addNames) {}
+      List<@NotNull Long> add, List<@NotNull Long> remove, List<@NotNull String> addNames) {}
 
   /** 라벨 집합 통째로 교체. */
   @PutMapping

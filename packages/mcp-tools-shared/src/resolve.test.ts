@@ -162,6 +162,15 @@ describe('splitLabelNames', () => {
     expect(splitLabelNames(['New', 'new', 'NEW'], existing)).toEqual({ ids: [], created: ['New'] });
   });
 
+  // WP-2657: 서버는 NFC 로 저장하므로 분해형(NFD) 한글 입력도 같은 라벨로 찾고, 새 이름은 NFC 로 돌려준다.
+  it('WP-2657: NFD 이름도 NFC 로 저장된 라벨을 찾고, 새 이름은 NFC 로 돌려준다', () => {
+    const out = splitLabelNames([' 버그 '.normalize('NFD'), '새라벨'.normalize('NFD')], [{ id: 7, name: '버그'.normalize('NFC') }]);
+    expect(out).toEqual({ ids: [7], created: ['새라벨'.normalize('NFC')] });
+    expect(out.created[0]).toBe(out.created[0].normalize('NFC'));
+    // existing 이름이 NFD 로 와도 찾는다(서버는 NFC 로 주지만 방어).
+    expect(splitLabelNames(['버그'], [{ id: 7, name: '버그'.normalize('NFD') }])).toEqual({ ids: [7], created: [] });
+  });
+
   it('빈 이름·40자 초과면 throw', () => {
     expect(() => splitLabelNames(['ai-fix', '  '], existing)).toThrow('라벨 이름이 비어 있습니다.');
     expect(() => splitLabelNames(['x'.repeat(41)], existing)).toThrow('40자 이하');

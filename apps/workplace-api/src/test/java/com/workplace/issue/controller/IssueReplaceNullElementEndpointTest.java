@@ -5,6 +5,7 @@ import static com.workplace.jooq.Tables.USER;
 import static com.workplace.jooq.Tables.USER_ROLE;
 import static com.workplace.support.TestFixtures.uniqueProjectKey;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import com.workplace.global.security.JwtTokenProvider;
@@ -18,6 +19,7 @@ import com.workplace.support.TestFixtures;
 import java.util.UUID;
 import org.jooq.DSLContext;
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -83,5 +85,22 @@ class IssueReplaceNullElementEndpointTest extends IntegrationTestBase {
                 .contentType(MediaType.APPLICATION_JSON)
                 .content(body))
         .andExpect(status().isBadRequest());
+  }
+
+  /**
+   * PUT labelNames 의 null 원소는 서비스(normalizeNames)까지 가기 전에 Bean Validation 이 막아, PATCH addNames 와 같이
+   * 필드 오류(errors)를 응답에 싣는다(WP-2657).
+   */
+  @Test
+  void labelNames_null_element_is_validation_error() throws Exception {
+    mvc.perform(
+            put("/api/v1/projects/" + key + "/issues/1/labels")
+                .header(
+                    "Authorization",
+                    "Bearer " + jwtTokenProvider.generateAccessToken(userId, "user-" + userId))
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"labelIds\":[],\"labelNames\":[null]}"))
+        .andExpect(status().isBadRequest())
+        .andExpect(jsonPath("$.errors['labelNames[0]']").exists());
   }
 }
