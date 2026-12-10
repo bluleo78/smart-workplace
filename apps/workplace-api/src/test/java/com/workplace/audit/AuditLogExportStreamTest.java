@@ -41,18 +41,21 @@ class AuditLogExportStreamTest extends IntegrationTestBase {
 
   private long tenantA;
   private long tenantB;
+  private int originalPageSize;
 
   @BeforeEach
   void setUp() {
     tenantA = 1L;
     tenantB = ensureFixtureTenant("wp-2666-other");
     clean();
+    // 공유 컨텍스트의 싱글톤 값을 바꾸므로 원래 값을 기억했다가 tearDown 에서 되돌린다(WP-2666 리뷰 후속) — 하드코딩 값에 기대지 않는다.
+    originalPageSize = (int) ReflectionTestUtils.getField(exportService, "pageSize");
     ReflectionTestUtils.setField(exportService, "pageSize", 2);
   }
 
   @AfterEach
   void tearDown() {
-    ReflectionTestUtils.setField(exportService, "pageSize", 1_000);
+    ReflectionTestUtils.setField(exportService, "pageSize", originalPageSize);
     // 테스트가 세운 테넌트 컨텍스트가 같은 스레드의 다른 테스트로 새지 않게 비운다(WP-2666).
     TenantContext.clear();
     clean();

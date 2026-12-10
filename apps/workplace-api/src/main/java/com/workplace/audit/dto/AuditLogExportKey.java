@@ -1,4 +1,4 @@
-package com.workplace.audit.service;
+package com.workplace.audit.dto;
 
 import java.time.LocalDateTime;
 

@@ -1,5 +1,6 @@
 package com.workplace.global.exception;
 
+import com.workplace.audit.exception.AuditLogExportAbortedException;
 import com.workplace.auth.exception.AccountLockedException;
 import com.workplace.auth.exception.EmailAlreadyExistsException;
 import com.workplace.auth.exception.InvalidCredentialsException;
@@ -2466,6 +2467,17 @@ public class GlobalExceptionHandler {
         .body(
             buildError(
                 HttpStatus.SERVICE_UNAVAILABLE, "서버가 일시적으로 혼잡합니다. 잠시 후 다시 시도해주세요.", null, request));
+  }
+
+  /**
+   * 감사 로그 CSV 스트림이 이미 시작된 뒤 실패한 경우(WP-2666 리뷰 후속). 응답이 200(text/csv)으로 커밋돼 있어 ErrorResponse(JSON)를
+   * 쓰면 파일 끝에 JSON 바이트가 붙거나 2차 예외가 난다. 본문을 쓰지 않고 그대로 다시 던져 컨테이너가 연결을 끊게 한다 — 잘린 파일이 정상 완료로 보이지 않는다.
+   * 원인은 컨트롤러가 이미 로그로 남겼다.
+   */
+  @ExceptionHandler(AuditLogExportAbortedException.class)
+  public void handleAuditLogExportAborted(AuditLogExportAbortedException ex)
+      throws AuditLogExportAbortedException {
+    throw ex;
   }
 
   @ExceptionHandler(Exception.class)

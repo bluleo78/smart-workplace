@@ -2,9 +2,9 @@ package com.workplace.audit.repository;
 
 import static org.jooq.impl.DSL.*;
 
+import com.workplace.audit.dto.AuditLogExportKey;
 import com.workplace.audit.dto.AuditLogFilter;
 import com.workplace.audit.dto.AuditLogResponse;
-import com.workplace.audit.service.AuditLogExportKey;
 import com.workplace.global.dto.PageResponse;
 import com.workplace.global.util.LikePatternUtils;
 import java.time.LocalDateTime;

@@ -1,5 +1,6 @@
 package com.workplace.audit.service;
 
+import com.workplace.audit.dto.AuditLogExportKey;
 import com.workplace.audit.dto.AuditLogFilter;
 import com.workplace.audit.dto.AuditLogResponse;
 import com.workplace.audit.exception.AuditLogExportLimitException;
