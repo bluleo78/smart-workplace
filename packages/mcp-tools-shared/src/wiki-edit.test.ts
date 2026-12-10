@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { applyWikiEdits, buildMergeDiff, buildOutline, countChangedLines, diffLines, parseHeadings, readLineRange, readSection, sectionRange } from './wiki-edit.js';
+import { applyWikiEdits, buildMergeDiff, buildOutline, countChangedLines, countEditLines, diffLines, parseHeadings, readLineRange, readSection, sectionRange } from './wiki-edit.js';
 
 const lines = (s: string) => s.split('\n');
 
@@ -286,5 +286,17 @@ describe('readLineRange (WP-2506)', () => {
   });
   it('빈 본문은 totalLines 0', () => {
     expect(readLineRange('', 1, 5)).toMatchObject({ totalLines: 0, text: '' });
+  });
+});
+
+describe('countEditLines (WP-2631 리뷰 후속)', () => {
+  it('edit 마다 oldText→newText 줄 diff 를 더한다 — 앞뒤 문맥 줄은 세지 않는다', () => {
+    expect(countEditLines([{ oldText: '2025', newText: '2026' }])).toBe(1);
+    expect(countEditLines([{ oldText: '<li>a</li>\n<li>b</li>\n<li>2025</li>', newText: '<li>a</li>\n<li>b</li>\n<li>2026</li>' }])).toBe(1);
+    expect(countEditLines([{ oldText: 'a', newText: 'a\nb\nc' }, { oldText: 'x\r\ny', newText: 'z' }])).toBe(4);
+  });
+  it('같은 글·줄끝만 다른 edit 는 세지 않는다', () => {
+    expect(countEditLines([{ oldText: 'a', newText: 'a' }])).toBe(0);
+    expect(countEditLines([{ oldText: '<p>a</p>\r\n<p>b</p>', newText: '<p>a</p>\n<p>b</p>' }])).toBe(0);
   });
 });
