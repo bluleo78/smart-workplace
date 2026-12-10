@@ -622,3 +622,25 @@ test('고른 역할이 지워지면 필터를 풀어 전체 목록으로 돌아�
   await waitFor(() => expect(screen.queryByTestId('filter-chip-role')).not.toBeInTheDocument())
   await waitFor(() => expect(screen.getByTestId('user-list-total')).toHaveTextContent('총 3명'))
 })
+
+test('역할을 고른 뒤 역할 목록 다시 읽기가 실패해도 필터·칩이 남고 목록은 그 역할로 걸린 채 풀 수 있다 (WP-2633 리뷰 후속)', async () => {
+  const api = rolesUsersApi(ROLE_ROWS)
+  let fail = false
+  const rolesNow = http.get('/api/v1/roles', () => (fail ? HttpResponse.json({ status: 500, message: '오류' }, { status: 500 }) : HttpResponse.json(ROLES)))
+  const { user, queryClient } = renderUserList(<UserListPage />, { path: '/settings/users', handlers: [rolesNow, api.handler] })
+  await screen.findByRole('link', { name: '박서연' })
+  await user.click(screen.getByTestId('add-filter-trigger'))
+  await user.click(await screen.findByTestId('add-filter-facet-role'))
+  await user.click(await screen.findByTestId('facet-value-role-3')) // PROJECT_MANAGER — 박서연만
+  await user.keyboard('{Escape}')
+  await waitFor(() => expect(screen.getByTestId('user-list-total')).toHaveTextContent('총 1명'))
+
+  // 역할 목록 다시 읽기가 실패 — 칩은 마지막으로 읽은 목록으로 남아 있어야 걸린 줄 알고 × 로 풀 수 있다.
+  fail = true
+  await act(() => queryClient.invalidateQueries({ queryKey: ['roles'] }))
+  await new Promise((r) => setTimeout(r, 200))
+  expect(screen.getByTestId('filter-chip-role')).toHaveTextContent('PROJECT_MANAGER')
+  expect(screen.getByTestId('user-list-total')).toHaveTextContent('총 1명')
+  await user.click(screen.getByTestId('filter-chip-role-remove'))
+  await waitFor(() => expect(screen.getByTestId('user-list-total')).toHaveTextContent('총 3명'))
+})

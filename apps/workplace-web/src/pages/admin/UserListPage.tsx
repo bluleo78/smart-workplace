@@ -110,13 +110,14 @@ export default function UserListPage() {
       options: (rolesQuery.data ?? []).filter((r) => r.name !== 'AGENT').map((r) => ({ value: r.id, label: r.name })),
     },
   ];
-  // 역할 필터는 역할 목록(GET /roles — role:read)을 읽어 온 뒤에만 보인다 — user:read 만 가진 사용자 지정 역할은 조회가 거절돼
-  // 옵션이 빈 채로 보이던 것을 숨긴다(WP-2633 리뷰 후속).
-  const showRoleFilter = rolesQuery.isSuccess;
+  // 역할 필터는 역할 목록(GET /roles — role:read)을 한 번이라도 읽어 온 뒤에만 보인다 — user:read 만 가진 사용자 지정 역할은 조회가 거절돼
+  // 옵션이 빈 채로 보이던 것을 숨긴다(WP-2633 리뷰 후속). 판정은 isSuccess 가 아니라 data 로 한다 — 역할을 고른 뒤 다시 읽기가
+  // 실패해도(포커스·네트워크) 마지막으로 읽은 목록이 남아 필터·칩이 사라지지 않는다. 숨겨진 필터는 목록에도 걸지 않는다(아래 roleId).
+  const showRoleFilter = rolesQuery.data !== undefined;
   // 고른 역할이 지워졌으면(다른 화면에서 삭제) 필터가 없는 것으로 본다 — 빈 목록·이름 없는 칩이 남지 않게(WP-2633 리뷰 후속).
   // 효과로 상태를 되돌리지 않고 읽는 값에서 걸러, 칩·요청·공지 키가 한 번에 함께 바뀐다.
   const knownRoleIds = rolesQuery.data;
-  const roleId = pickedRoleId != null && knownRoleIds && !knownRoleIds.some((r) => r.id === pickedRoleId) ? undefined : pickedRoleId;
+  const roleId = pickedRoleId != null && knownRoleIds?.some((r) => r.id === pickedRoleId) ? pickedRoleId : undefined;
   const filterValue: FilterValue = { role: roleId == null ? [] : [roleId] };
   const handleFilterChange = (next: FilterValue) => {
     const v = next.role?.[0];
