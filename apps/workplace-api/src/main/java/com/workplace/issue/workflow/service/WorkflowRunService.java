@@ -876,6 +876,17 @@ public class WorkflowRunService {
         && permissionChecker.hasPermission(actorId, "project:manage");
   }
 
+  /**
+   * 관리자 확인(403) 뒤 개인 프로젝트 거절(400)을 한 쌍으로 묶는다(WP-2638) — 옮기기 두 서비스가 같은 순서로 쓴다. 권한 확인이 먼저라 권한 없는 사람에게
+   * 개인 여부가 새지 않는다. dryRun 도 막는다.
+   */
+  void assertManagerOfTeamProject(ProjectRow project, long actorId) {
+    if (!isManager(project, actorId)) {
+      throw WorkflowException.notManager();
+    }
+    WorkflowDefinitionService.assertTeamProject(project);
+  }
+
   // ───────────────────────── 읽기 ─────────────────────────
 
   /** 활성 실행, 없으면 가장 최근 실행. */

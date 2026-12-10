@@ -162,9 +162,8 @@ public class WorkflowRunsMigrationService {
             .orElseThrow(WorkflowException::notFound);
     ProjectRow project =
         projectRepository.findById(wf.projectId()).orElseThrow(WorkflowException::notFound);
-    if (!runService.isManager(project, actorId)) {
-      throw WorkflowException.notManager();
-    }
+    // 관리자 403 뒤 개인 프로젝트 400(WP-2638) — dryRun 포함.
+    runService.assertManagerOfTeamProject(project, actorId);
     Long activeId = wf.activeVersionId();
     if (activeId == null) {
       return new Plan(0, project, List.of(), 0);
