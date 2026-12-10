@@ -75,6 +75,19 @@ describe('에픽 패널 폭 조절(WP-1343)', () => {
 const twoEpics = () => [epic(10, '결제 리뉴얼', 6, 10), epic(11, '알림 개편', 8, 10)]
 
 describe('에픽 패널 목록·선택', () => {
+  // WP-2641: 번호로 상위 에픽을 지정할 수 있게 제목 위에 에픽 키를 보인다.
+  test('WP-2641: 에픽마다 제목 위에 에픽 키(WP-10)가 보인다', async () => {
+    await openPanel({ epicSearch: twoEpics })
+    const key = await screen.findByTestId('epic-key-10')
+    expect(key.textContent).toBe('WP-10')
+    expect(screen.getByTestId('epic-key-11').textContent).toBe('WP-11')
+    const button = screen.getByTestId('epic-filter-10')
+    expect(within(button).getByTestId('epic-key-10')).toBe(key)
+    const title = within(button).getByText('결제 리뉴얼')
+    expect(key.compareDocumentPosition(title) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    expect(key).toHaveClass('truncate', 'text-muted-foreground')
+  })
+
   // 목록은 제목·done/total·진행바(aria 값), 누르면 parent=10 검색·눌림, 다시 누르면 해제.
   test('에픽 목록과 진행률이 보이고, 누르면 parent=10 으로 검색하며 다시 누르면 해제된다', async () => {
     const { user, lastBody } = await openPanel({ epicSearch: twoEpics })
@@ -176,6 +189,17 @@ describe('종료된 에픽 구역 (WP-245·WP-389)', () => {
     expect(await screen.findByTestId('epic-closed-filter-12')).toHaveTextContent('완료')
     expect(screen.getByTestId('epic-closed-filter-13')).toHaveTextContent('취소')
     expect(within(screen.getByTestId('epic-closed-filter-13')).getByText('음성 메모')).toHaveClass('line-through')
+  })
+
+  // WP-2641: 종료 구역에도 에픽 키가 보인다(선택돼도 muted 유지).
+  test('WP-2641: 종료 구역 에픽에도 키가 보인다', async () => {
+    const { user } = await open()
+    await user.click(await screen.findByTestId('epic-closed-toggle'))
+    const key = await screen.findByTestId('epic-closed-key-12')
+    expect(key.textContent).toBe('WP-12')
+    expect(screen.getByTestId('epic-closed-key-13').textContent).toBe('WP-13')
+    await user.click(screen.getByTestId('epic-closed-filter-12'))
+    expect(screen.getByTestId('epic-closed-key-12')).toHaveClass('text-muted-foreground')
   })
 
   test('종료 에픽을 누르면 그 에픽으로 거르고, ↗ 는 상세로 간다', async () => {

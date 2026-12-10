@@ -8,6 +8,7 @@ import { EpicColorDot } from '@/components/issues/EpicColorDot';
 import { MOBILE_SHEET_ROW } from '@/components/mobile/MobileSheetShell';
 import { RemainingPagesError } from '@/components/RemainingPagesError';
 import { CLOSED_EPIC_DIM, closedEpicTitleClass } from '@/lib/closedEpicStyles';
+import { formatIssueKey } from '@/lib/issueKey';
 import { SELECTED_ROW_CLASS } from '@/lib/selectionStyles';
 import { cn } from '@/lib/utils';
 
@@ -15,10 +16,12 @@ import { ClosedStatusBadge } from '../../../../components/issues/ClosedStatusBad
 import type { IssueResponse } from '../../../../types/issue';
 
 export function MobileClosedEpicsFooter({
-  epics, searching, open, selectedNumber, onToggle, onSelect, onOpenDetail, close, loadError = false, onRetry,
+  epics, projectKey, searching, open, selectedNumber, onToggle, onSelect, onOpenDetail, close, loadError = false, onRetry,
 }: {
   /** 보여 줄 종료 에픽 — 검색 중이면 검색어로 거른 목록(비어 있지 않음). */
   epics: IssueResponse[];
+  /** 에픽 키(WP-<번호>) 표기용 프로젝트 키(WP-2641). */
+  projectKey: string;
   /** 시트에 검색어가 있음 — 이때는 맞는 종료 에픽이 보이도록 항상 펼친다. */
   searching: boolean;
   /** 검색 중이 아닐 때의 펼침 상태(접힘 기본, 선택된 종료 에픽이 있으면 펼침 — 상위가 정한다). */
@@ -71,8 +74,10 @@ export function MobileClosedEpicsFooter({
                 className={cn(MOBILE_SHEET_ROW, 'min-w-0 flex-1')}
               >
                 <EpicColorDot epic={ep} className={CLOSED_EPIC_DIM} />
-                <span className={cn('min-w-0 flex-1 truncate', closedEpicTitleClass(ep.status, selected, false))}>
-                  {ep.title}
+                {/* 제목 아래 에픽 키 한 줄(WP-2641) — 진행 중 옵션의 부제와 같은 모양. */}
+                <span className="flex min-w-0 flex-1 flex-col text-left">
+                  <span className={cn('truncate', closedEpicTitleClass(ep.status, selected, false))}>{ep.title}</span>
+                  <span className="truncate text-xs font-normal text-muted-foreground">{formatIssueKey(projectKey, ep.number)}</span>
                 </span>
                 <ClosedStatusBadge status={ep.status} />
                 {selected ? <Check className="text-primary" aria-hidden /> : <span className="size-5 shrink-0" aria-hidden />}

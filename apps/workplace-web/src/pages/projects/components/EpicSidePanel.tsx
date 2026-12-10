@@ -2,7 +2,7 @@
 // 이슈 검색을 단일 필터링한다(Jira 클래식 보드의 에픽 패널 패턴). 백엔드 변경 없이 기존
 // type=EPIC 검색 + parent=<epicNumber> 필터 + childCount/childDoneCount 를 재사용한다.
 // 열림/닫힘은 ViewChipBar 의 「에픽」 토글이 단일 진입점(조건 마운트).
-// 항목 hover·키보드 포커스 시 ↗ 로 에픽 상세를 연다(WP-227).
+// 항목 hover·키보드 포커스 시 ↗ 로 에픽 상세를 연다(WP-227). 항목마다 제목 위에 에픽 키를 보이고 ↗ 는 제목 줄 높이에 선다(WP-2641).
 // 진행 중 사이클에 할당된 에픽은 닫혀도 목록 아래쪽에 종료 배지와 함께 남는다(WP-389, 보드의 #876 규칙과 같음).
 // 이슈 드래그 중에는 「에픽 미할당」·각 에픽이 드롭 대상이 된다(IssueDndProvider 안일 때). floating 이면 닫힌 패널을
 // 드래그 동안만 뷰포트 오른쪽에 띄우는 임시 모드.
@@ -16,6 +16,8 @@ import { EPIC_PANEL_WIDTH_KEY, readSidebarWidth, SIDEBAR_MIN_WIDTH, sidebarMaxFo
 import { Skeleton } from '@/components/ui/skeleton';
 import { clampWidth } from '@/lib/clampWidth';
 import { CLOSED_EPIC_DIM, closedEpicTitleClass } from '@/lib/closedEpicStyles';
+import { EPIC_KEY_LINE_CLASS, EPIC_OPEN_LINK_CLASS } from '@/lib/epicPanelStyles';
+import { formatIssueKey } from '@/lib/issueKey';
 import { SELECTED_ROW_CLASS } from '@/lib/selectionStyles';
 import { cn } from '@/lib/utils';
 
@@ -318,6 +320,8 @@ function EpicItemButton({
           showDetailLink && 'pointer-coarse:pr-8',
         )}
       >
+        {/* 에픽 키(WP-2641) — 번호로 상위 에픽을 지정할 때 에픽을 열지 않고 확인한다. */}
+        <span className={EPIC_KEY_LINE_CLASS} data-testid={`epic-key-${ep.number}`}>{formatIssueKey(projectKey, ep.number)}</span>
         <span className="flex items-center gap-2">
           <span className={cn('h-2 w-2 shrink-0 rounded-full', dotClass, closed && CLOSED_EPIC_DIM)} data-testid={`epic-color-dot-${ep.number}`} aria-hidden="true" />
           <span className={cn('min-w-0 flex-1 truncate', closed && closedEpicTitleClass(ep.status, selected, !activeIssue))} title={ep.title}>
@@ -355,7 +359,7 @@ function EpicItemButton({
           aria-label={`${ep.title} 상세 열기`}
           title="에픽 상세 열기"
           data-testid={`epic-open-${ep.number}`}
-          className="pointer-events-none absolute right-1 top-1 flex size-6 items-center justify-center rounded text-muted-foreground opacity-0 hover:bg-muted hover:text-foreground group-hover:pointer-events-auto group-hover:opacity-100 group-kbd:opacity-100 pointer-coarse:pointer-events-auto pointer-coarse:opacity-100 pointer-coarse:after:absolute pointer-coarse:after:-inset-2.5 pointer-coarse:after:content-['']"
+          className={EPIC_OPEN_LINK_CLASS}
         >
           <ArrowUpRight className="size-3.5" aria-hidden="true" />
         </Link>

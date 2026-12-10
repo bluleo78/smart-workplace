@@ -9,6 +9,7 @@ import { useNavigate, useSearchParams } from 'react-router-dom';
 import { EpicColorDot } from '@/components/issues/EpicColorDot';
 import { MobilePickerSheet, type PickerOption } from '@/components/mobile/MobilePickerSheet';
 import { closedEpicTitleClass } from '@/lib/closedEpicStyles';
+import { formatIssueKey } from '@/lib/issueKey';
 import { cn } from '@/lib/utils';
 
 import { ClosedStatusBadge } from '../../../../components/issues/ClosedStatusBadge';
@@ -55,6 +56,8 @@ export function MobileEpicChip({ projectKey, canCreateIssue }: { projectKey: str
       return {
         value: `epic-${ep.number}`,
         label: ep.title,
+        // 이름 아래 에픽 키(WP-2641) — 이슈의 상위 에픽을 정할 때 번호로 확인한다.
+        sub: formatIssueKey(projectKey, ep.number),
         // 끝난 에픽(진행 중 사이클 소속)은 제목을 흐림, 취소는 삭선으로 — 상세·목록과 같은 규칙(WP-2101).
         // 선택된 종료 에픽은 흐림을 빼 전경색으로 둔다 — 데스크톱 EpicSidePanel·종료 에픽 footer 와 같은 선택 규칙.
         labelClassName: isClosedStatus(ep.status) ? closedEpicTitleClass(ep.status, selectedNumber === ep.number, false) : undefined,
@@ -122,6 +125,7 @@ export function MobileEpicChip({ projectKey, canCreateIssue }: { projectKey: str
           return (
             <MobileClosedEpicsFooter
               epics={matched}
+              projectKey={projectKey}
               searching={keyword !== ''}
               open={closedOpen}
               selectedNumber={selectedNumber}
