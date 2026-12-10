@@ -43,7 +43,7 @@ export function PersonalChecklistView(props: ChecklistViewProps) {
       ) : (
         <AiDelegationBox projectKey={props.projectKey} items={boxItems} hasMore={q.hasNextPage} />
       )}
-      <PersonalChecklistMain {...props} hasBox={boxItems.length > 0} />
+      <PersonalChecklistMain {...props} hasBox={boxItems.length > 0} boxPending={q.isPending} />
     </div>
   );
 }
@@ -58,15 +58,17 @@ type ChecklistViewProps = {
 };
 
 // hasBox — 상자에 항목이 있으면 본 목록이 비어도 빈 상태를 내지 않는다(상자만 보이게).
+// boxPending — 상자 쿼리가 아직 대기 중이면 본 목록이 비었을 때 빈 상태 대신 로딩을 낸다(상자가 곧 채워질 수 있어 「작업이 없습니다」가 깜빡이지 않게).
 
 function PersonalChecklistMain({
   hasBox,
+  boxPending,
   projectKey,
   filters,
   groupBy,
   scrollRoot,
   onCreate,
-}: ChecklistViewProps & { hasBox: boolean }) {
+}: ChecklistViewProps & { hasBox: boolean; boxPending: boolean }) {
   // 버킷 경계와 정렬 파라미터는 같은 now 로 — 화면 묶음과 서버 정렬이 같은 날짜를 본다.
   // 파라미터는 쿼리 키에 들어간다: 자정을 넘기거나 그룹을 바꾸면 키가 바뀌어 1페이지부터 다시 받는다(커서에 모드·날짜가 없다).
   const now = new Date();
@@ -106,7 +108,8 @@ function PersonalChecklistMain({
   if (failedWithoutData(q))
     return <LoadErrorState title="작업을 불러오지 못했습니다" queries={[q]} testId="personal-error" />;
   // 로딩 — 행 높이 스켈레톤 3행(표가 아니라 TableSkeletonRows 대신).
-  if (q.isPending)
+  // 상자 쿼리 대기 중에 본 목록이 0건이면 같은 로딩을 낸다 — 빈 상태가 먼저 떴다 사라지는 깜빡임 방지.
+  if (q.isPending || (boxPending && items.length === 0))
     return (
       <div className="space-y-1" data-testid="personal-loading" aria-busy="true">
         {[0, 1, 2].map((i) => <Skeleton key={i} className="h-8 w-full" />)}
