@@ -13,7 +13,6 @@ import com.workplace.drive.exception.DriveDuplicateNameException;
 import com.workplace.drive.exception.DriveFileNotFoundException;
 import com.workplace.drive.exception.DriveFolderNotFoundException;
 import com.workplace.drive.exception.DriveForbiddenException;
-import com.workplace.drive.exception.DriveInvalidTargetException;
 import com.workplace.drive.outbound.DriveChangeNotifier;
 import com.workplace.drive.repository.DriveFileRefRepository;
 import com.workplace.drive.repository.DriveFileRefRepository.RefRow;
@@ -364,7 +363,8 @@ public class DriveLinkService {
               .findSpaceId(folderId)
               .orElseThrow(() -> new DriveFolderNotFoundException(folderId));
       if (folderSpace != spaceId) {
-        throw new DriveInvalidTargetException("다른 공간의 폴더에는 가져올 수 없습니다.");
+        // WP-2644: 다른 공간의 실재 폴더도 없는 id 와 같은 404 로 거절한다.
+        throw new DriveFolderNotFoundException(folderId);
       }
     }
     if (fileRepo.findActiveByName(spaceId, folderId, name).isPresent()) {

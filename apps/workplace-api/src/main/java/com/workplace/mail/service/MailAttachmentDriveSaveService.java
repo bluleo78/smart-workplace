@@ -63,7 +63,7 @@ public class MailAttachmentDriveSaveService {
    * @throws com.workplace.drive.exception.DriveSpaceNotFoundException 공간 비멤버(404, 존재 은닉)
    * @throws com.workplace.drive.exception.DriveForbiddenException EDITOR 미만·보관된 공간(403)
    * @throws com.workplace.drive.exception.DriveFolderNotFoundException 없거나 휴지통 폴더(404)
-   * @throws com.workplace.drive.exception.DriveInvalidTargetException 다른 공간의 폴더(400)
+   * @throws com.workplace.drive.exception.DriveFolderNotFoundException 없거나 다른 공간의 폴더(404)
    * @throws com.workplace.drive.exception.DriveDuplicateNameException 같은 폴더에 같은 이름(409)
    * @throws com.workplace.drive.exception.DriveQuotaExceededException 저장 한도 초과(409) — manifest 크기로
    *     알면 받기 전에

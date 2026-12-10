@@ -386,7 +386,8 @@ public class DriveFolderService {
             .lockLiveSpaceId(targetParentId)
             .orElseThrow(() -> new DriveFolderNotFoundException(targetParentId));
     if (targetSpace != spaceId) {
-      throw new DriveInvalidTargetException("다른 공간으로는 이동/복사할 수 없습니다.");
+      // WP-2644: 다른 공간의 실재 폴더는 없는 id 와 같은 404 — 존재 여부를 구분할 수 없게 한다.
+      throw new DriveFolderNotFoundException(targetParentId);
     }
     if (folders.findSubtreeFolderIds(folderId).contains(targetParentId)) {
       throw new DriveInvalidTargetException("폴더 자신 또는 하위 폴더로는 이동/복사할 수 없습니다.");
@@ -394,8 +395,8 @@ public class DriveFolderService {
   }
 
   /**
-   * 새 폴더의 부모(있으면)가 같은 공간의 살아 있는 폴더인지 — 부모 행을 공유 잠금한 채 확인한다(WP-764). 없거나 휴지통이면 404, 다른 공간이면 400. 전에는
-   * 부모를 보지 않아, 휴지통 폴더(또는 지우는 중인 폴더) 안에 보이지 않는 살아 있는 폴더가 생겼다.
+   * 새 폴더의 부모(있으면)가 같은 공간의 살아 있는 폴더인지 — 부모 행을 공유 잠금한 채 확인한다(WP-764). 없거나 휴지통이거나 다른 공간이면
+   * 404(WP-2644). 전에는 부모를 보지 않아, 휴지통 폴더(또는 지우는 중인 폴더) 안에 보이지 않는 살아 있는 폴더가 생겼다.
    */
   private void requireLiveParent(long spaceId, Long parentId) {
     if (parentId == null) {
@@ -406,7 +407,8 @@ public class DriveFolderService {
             .lockLiveSpaceId(parentId)
             .orElseThrow(() -> new DriveFolderNotFoundException(parentId));
     if (parentSpace != spaceId) {
-      throw new DriveInvalidTargetException("다른 공간의 폴더 안에는 만들 수 없습니다.");
+      // WP-2644: 없는 부모와 같은 404 로 거절한다(타 공간 폴더 존재 비노출).
+      throw new DriveFolderNotFoundException(parentId);
     }
   }
 

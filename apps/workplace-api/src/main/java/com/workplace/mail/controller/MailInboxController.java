@@ -390,8 +390,8 @@ public class MailInboxController {
 
   /**
    * 첨부를 드라이브에 새 파일로 저장(WP-1400) — 201 + 드라이브 import-attachment 와 같은 {@link DriveFileResponse}. 소유는
-   * /content 와 같다(본인 소유 아니면 404). 대상 공간 EDITOR 미만 403(비멤버 404), 다른 공간 폴더 400, 같은 폴더에 같은 이름이면 새 버전으로
-   * 덮지 않고 409, 저장 한도 초과 409. 메일 서버에서 받지 못하면 /content 와 같은 오류다.
+   * /content 와 같다(본인 소유 아니면 404). 대상 공간 EDITOR 미만 403(비멤버 404), 없거나 다른 공간의 폴더 404, 같은 폴더에 같은 이름이면 새
+   * 버전으로 덮지 않고 409, 저장 한도 초과 409. 메일 서버에서 받지 못하면 /content 와 같은 오류다.
    */
   @PostMapping("/attachments/{attachmentId}/save-to-drive")
   public ResponseEntity<DriveFileResponse> saveAttachmentToDrive(

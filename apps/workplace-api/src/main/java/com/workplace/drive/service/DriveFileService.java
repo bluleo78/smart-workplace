@@ -11,7 +11,6 @@ import com.workplace.drive.dto.FileSummaryResponse;
 import com.workplace.drive.exception.DriveDuplicateNameException;
 import com.workplace.drive.exception.DriveFileNotFoundException;
 import com.workplace.drive.exception.DriveFolderNotFoundException;
-import com.workplace.drive.exception.DriveInvalidTargetException;
 import com.workplace.drive.exception.DriveNotTextFileException;
 import com.workplace.drive.outbound.DriveChangeNotifier;
 import com.workplace.drive.repository.DriveFileRepository;
@@ -419,14 +418,13 @@ public class DriveFileService {
    *
    * @throws com.workplace.drive.exception.DriveSpaceNotFoundException 공간 비멤버(존재 은닉)
    * @throws com.workplace.drive.exception.DriveForbiddenException EDITOR 미만 · 보관된 공간
-   * @throws DriveFolderNotFoundException 없거나 휴지통 폴더
-   * @throws DriveInvalidTargetException 다른 공간의 폴더
+   * @throws DriveFolderNotFoundException 없거나 휴지통이거나 다른 공간의 폴더
    */
   @Transactional(readOnly = true)
   public void validateUploadTarget(long callerId, long spaceId, Long folderId) {
     perms.requireRole(spaceId, callerId, "EDITOR");
     // 읽기 전용 사전 검사라 잠그지 않는다 — 실제 업로드가 다시 잠근 채 확인한다.
-    validateTargetSameSpace(spaceId, folderId, UPLOAD_OTHER_SPACE_MESSAGE, false);
+    validateTargetSameSpace(spaceId, folderId, false);
   }
 
   /**
@@ -508,7 +506,7 @@ public class DriveFileService {
       throws IOException {
     perms.requireRole(spaceId, callerId, "EDITOR");
     // 폴더가 이 공간 소속인지(WP-369 이전에는 검사하지 않아 다른 공간 폴더 id 로 올릴 수 있었다).
-    validateTargetSameSpace(spaceId, folderId, UPLOAD_OTHER_SPACE_MESSAGE, true);
+    validateTargetSameSpace(spaceId, folderId, true);
     return store(callerId, spaceId, folderId, source, null, text, createOnly);
   }
 
@@ -1030,20 +1028,16 @@ public class DriveFileService {
     }
   }
 
-  /** 업로드 대상 폴더가 다른 공간일 때 문구(WP-369) — 이동·복사 문구와 구분한다. */
-  private static final String UPLOAD_OTHER_SPACE_MESSAGE = "다른 공간의 폴더에는 파일을 올릴 수 없습니다.";
-
   /** 이동·복사 대상 폴더(있으면)가 같은 공간인지 검증. */
   private void validateTargetSameSpace(long spaceId, Long targetFolderId) {
-    validateTargetSameSpace(spaceId, targetFolderId, "다른 공간으로는 이동/복사할 수 없습니다.", true);
+    validateTargetSameSpace(spaceId, targetFolderId, true);
   }
 
   /**
-   * 대상 폴더(있으면)가 같은 공간의 활성 폴더인지 검증. null = 공간 루트(항상 같은 공간). 없거나 휴지통이면 404, 다른 공간이면 400. lock 이면 대상
-   * 폴더 행을 공유 잠금한 채 확인해, 동시에 그 폴더를 지우는 요청과 차례를 정한다(WP-764) — 쓰기 경로는 모두 lock.
+   * 대상 폴더(있으면)가 같은 공간의 활성 폴더인지 검증. null = 공간 루트(항상 같은 공간). 없거나 휴지통이거나 다른 공간이면 404(구분 불가, WP-2644).
+   * lock 이면 대상 폴더 행을 공유 잠금한 채 확인해, 동시에 그 폴더를 지우는 요청과 차례를 정한다(WP-764) — 쓰기 경로는 모두 lock.
    */
-  private void validateTargetSameSpace(
-      long spaceId, Long targetFolderId, String otherSpaceMessage, boolean lock) {
+  private void validateTargetSameSpace(long spaceId, Long targetFolderId, boolean lock) {
     if (targetFolderId == null) {
       return;
     }
@@ -1051,7 +1045,8 @@ public class DriveFileService {
         (lock ? folders.lockLiveSpaceId(targetFolderId) : folders.findSpaceId(targetFolderId))
             .orElseThrow(() -> new DriveFolderNotFoundException(targetFolderId));
     if (targetSpace != spaceId) {
-      throw new DriveInvalidTargetException(otherSpaceMessage);
+      // WP-2644: 다른 공간의 실재 폴더도 없는 id 와 같은 404 로 거절한다 — 상태·메시지 차이로 타 공간 폴더 존재를 엿보지 못하게.
+      throw new DriveFolderNotFoundException(targetFolderId);
     }
   }
 }

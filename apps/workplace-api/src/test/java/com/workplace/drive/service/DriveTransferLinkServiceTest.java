@@ -18,7 +18,6 @@ import com.workplace.drive.dto.DriveUploadLinkResponse;
 import com.workplace.drive.exception.DriveFileNotFoundException;
 import com.workplace.drive.exception.DriveFolderNotFoundException;
 import com.workplace.drive.exception.DriveForbiddenException;
-import com.workplace.drive.exception.DriveInvalidTargetException;
 import com.workplace.drive.exception.DriveSpaceNotFoundException;
 import com.workplace.drive.exception.DriveTransferLinkForbiddenException;
 import com.workplace.drive.exception.DriveTransferLinkGoneException;
@@ -417,7 +416,7 @@ class DriveTransferLinkServiceTest extends IntegrationTestBase {
         .isInstanceOf(DriveSpaceNotFoundException.class);
   }
 
-  /** 다른 공간의 폴더는 400, 휴지통 폴더는 404 — 링크를 만들지 않는다. */
+  /** 다른 공간의 폴더도 휴지통 폴더와 같은 404(WP-2644) — 링크를 만들지 않는다. */
   @Test
   void issueUpload_folderOfOtherSpaceOrTrashed_isRejected() {
     long otherSpace =
@@ -432,7 +431,7 @@ class DriveTransferLinkServiceTest extends IntegrationTestBase {
             () ->
                 transfers.issueUploadLink(
                     owner, spaceId, new CreateUploadLinkRequest(foreign.id(), "a.md")))
-        .isInstanceOf(DriveInvalidTargetException.class);
+        .isInstanceOf(DriveFolderNotFoundException.class);
     assertThatThrownBy(
             () ->
                 transfers.issueUploadLink(
