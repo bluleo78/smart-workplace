@@ -236,13 +236,13 @@ function PersonalTaskDetail({
             onSave={(t) => patch({ title: t, version: baseVersion('title') })}
           />
         </div>
-        {/* WP-2637 링크 공유 — 팀 이슈 헤더와 같은 🔗(바로 복사) + ⋯(키 복사·브라우저에서 열기). 로딩·404 중엔 대상이 없어 안 보인다. */}
+        {/* WP-2637 링크 공유 — 팀 이슈 헤더와 같은 🔗(바로 복사) + ⋯(키 복사·브라우저에서 열기). 로딩·404·다시 불러오기 실패 중엔 대상이 없어 안 보인다. */}
         {shareTarget && (
           <>
             <CopyLinkButton target={shareTarget} className="size-8" />
             <DropdownMenu>
               <DropdownMenuTrigger asChild>
-                <Button variant="ghost" size="icon" aria-label="이슈 메뉴" data-testid="issue-link-menu" className="size-8">
+                <Button variant="ghost" size="icon" aria-label="작업 메뉴" data-testid="issue-link-menu" className="size-8">
                   <MoreHorizontal />
                 </Button>
               </DropdownMenuTrigger>
