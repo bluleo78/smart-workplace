@@ -371,7 +371,7 @@ class PublicDriveTransferControllerIntegrationTest extends IntegrationTestBase {
         .andExpect(jsonPath("$.name").value("결과.md"))
         .andExpect(jsonPath("$.singleUse").value(true));
 
-    // VIEWER 는 403, 익명은 401, 이름 없음 400, 다른 공간의 폴더 400
+    // VIEWER 는 403, 익명은 401, 이름 없음 400, 다른 공간의 폴더 404(없는 폴더와 구분 불가 — WP-2644)
     mockMvc
         .perform(
             post("/api/v1/drive/spaces/" + spaceId + "/upload-link")
@@ -399,7 +399,7 @@ class PublicDriveTransferControllerIntegrationTest extends IntegrationTestBase {
                 .header("Authorization", bearer(owner))
                 .contentType(MediaType.APPLICATION_JSON)
                 .content("{\"folderId\":" + foreign + ",\"name\":\"a.md\"}"))
-        .andExpect(status().isBadRequest());
+        .andExpect(status().isNotFound());
   }
 
   @Test
@@ -416,7 +416,8 @@ class PublicDriveTransferControllerIntegrationTest extends IntegrationTestBase {
         .andExpect(jsonPath("$.sizeBytes").value(7))
         .andExpect(jsonPath("$.versionCount").value(1));
 
-    // 허용 목록 밖 MIME(pdf)은 400(R4 — WP-1323 에서 html 은 허용), VIEWER 403, 다른 공간 폴더 400, content 누락 400
+    // 허용 목록 밖 MIME(pdf)은 400(R4 — WP-1323 에서 html 은 허용), VIEWER 403, 다른 공간 폴더 404(WP-2644), content
+    // 누락 400
     mockMvc
         .perform(
             post("/api/v1/drive/spaces/" + spaceId + "/files/text")
@@ -445,7 +446,7 @@ class PublicDriveTransferControllerIntegrationTest extends IntegrationTestBase {
                 .header("Authorization", bearer(owner))
                 .contentType(MediaType.APPLICATION_JSON)
                 .content("{\"folderId\":" + foreign + ",\"name\":\"a.md\",\"content\":\"x\"}"))
-        .andExpect(status().isBadRequest());
+        .andExpect(status().isNotFound());
   }
 
   /**

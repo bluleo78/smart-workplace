@@ -197,8 +197,8 @@ public class DriveTransferLinkService {
   }
 
   /**
-   * 업로드 링크 발급 — EDITOR 이상, 폴더(있으면)가 그 공간의 활성 폴더여야 한다(공간 비멤버 404 은닉·역할 미달 403·없는 폴더 404·다른 공간 폴더
-   * 400). 이름은 {@link SafeFileNames#sanitize} 로 정리해 링크에 묶는다. 발급자의 만료 행을 함께 정리한다.
+   * 업로드 링크 발급 — EDITOR 이상, 폴더(있으면)가 그 공간의 활성 폴더여야 한다(공간 비멤버 404 은닉·역할 미달 403·없는 폴더·다른 공간 폴더 404 —
+   * 구분 불가, WP-2644). 이름은 {@link SafeFileNames#sanitize} 로 정리해 링크에 묶는다. 발급자의 만료 행을 함께 정리한다.
    *
    * <p>{@code maxBytes} 는 이름의 확장자로 정한 범주 상한과 멀티파트 상한 중 작은 값이다 — PUT 에 Content-Type 을 주면 그 MIME 의
    * 범주로 다시 정한다.

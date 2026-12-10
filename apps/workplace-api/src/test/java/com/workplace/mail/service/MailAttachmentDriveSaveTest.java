@@ -212,13 +212,15 @@ class MailAttachmentDriveSaveTest extends IntegrationTestBase {
   }
 
   @Test
-  void 다른_공간의_폴더는_400() throws Exception {
+  void 다른_공간의_폴더는_없는_폴더와_같은_404() throws Exception {
     DriveSpaceResponse other = spaceService.createTeamSpace(userA, "다른공간-" + System.nanoTime());
     long otherFolder = folderService.create(userA, other.id(), null, "f").id();
     long att = attachment("x.pdf", "application/pdf", null);
     givenDownload(PDF);
 
-    save(att, space.id(), otherFolder).andExpect(status().isBadRequest());
+    // WP-2644: 다른 공간의 실재 폴더도 없는 id 와 같은 404 — 존재 여부를 구분할 수 없다.
+    save(att, space.id(), otherFolder).andExpect(status().isNotFound());
+    save(att, space.id(), 999_999_999L).andExpect(status().isNotFound());
 
     verify(attachmentService, never()).downloadForPreview(anyLong(), any(), any());
   }

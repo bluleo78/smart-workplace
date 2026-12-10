@@ -316,6 +316,21 @@ class DriveFolderServiceTest extends IntegrationTestBase {
         .isInstanceOf(com.workplace.drive.exception.DriveInvalidTargetException.class);
   }
 
+  /** WP-2644: 다른 공간의 실재 폴더를 부모·이동 대상으로 주면 없는 id 와 같은 404 다. */
+  @Test
+  void createAndMove_withFolderOfOtherSpace_isNotFound() {
+    long u = seedUser();
+    DriveSpaceResponse sp1 = spaceService.createTeamSpace(u, "팀1");
+    DriveSpaceResponse sp2 = spaceService.createTeamSpace(u, "팀2");
+    var mine = folderService.create(u, sp1.id(), null, "내폴더");
+    var foreign = folderService.create(u, sp2.id(), null, "남의폴더");
+
+    assertThatThrownBy(() -> folderService.create(u, sp1.id(), foreign.id(), "x"))
+        .isInstanceOf(com.workplace.drive.exception.DriveFolderNotFoundException.class);
+    assertThatThrownBy(() -> folderService.move(u, mine.id(), foreign.id()))
+        .isInstanceOf(com.workplace.drive.exception.DriveFolderNotFoundException.class);
+  }
+
   @Test
   void move_intoItself_isRejected() {
     long u = seedUser();

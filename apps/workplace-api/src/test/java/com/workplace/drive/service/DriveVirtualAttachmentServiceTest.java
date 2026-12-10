@@ -10,7 +10,6 @@ import com.workplace.drive.dto.DriveFileResponse;
 import com.workplace.drive.dto.VirtualAttachmentPage;
 import com.workplace.drive.exception.DriveDuplicateNameException;
 import com.workplace.drive.exception.DriveForbiddenException;
-import com.workplace.drive.exception.DriveInvalidTargetException;
 import com.workplace.drive.repository.DriveFileVersionRepository;
 import com.workplace.global.tenant.TenantContext;
 import com.workplace.issue.dto.IssueRow;
@@ -429,9 +428,12 @@ class DriveVirtualAttachmentServiceTest extends IntegrationTestBase {
         .isInstanceOf(DriveDuplicateNameException.class);
   }
 
-  /** 다른 스페이스의 폴더를 대상으로 주면 거부한다 — 허용하면 drive_file 이 스페이스와 폴더가 어긋난 행이 된다(WP-354). */
+  /**
+   * 다른 스페이스의 폴더를 대상으로 주면 없는 폴더와 같은 404 로 거부한다(WP-2644) — 허용하면 drive_file 이 스페이스와 폴더가 어긋난 행이
+   * 된다(WP-354).
+   */
   @Test
-  void importAttachment_folderOfOtherSpace_invalidTarget() {
+  void importAttachment_folderOfOtherSpace_notFound() {
     long caller = seedUser("editor10");
     long spaceId = seedSpace(caller, "EDITOR");
     long otherSpaceId = seedSpace(caller, "EDITOR");
@@ -449,7 +451,7 @@ class DriveVirtualAttachmentServiceTest extends IntegrationTestBase {
     bindIssueAttachment(fileId, issue.id(), caller, OffsetDateTime.now(ZoneOffset.UTC));
 
     assertThatThrownBy(() -> service.importAttachment(caller, spaceId, otherFolderId, fileId))
-        .isInstanceOf(DriveInvalidTargetException.class);
+        .isInstanceOf(com.workplace.drive.exception.DriveFolderNotFoundException.class);
   }
 
   /** VIEWER → DriveForbiddenException. */

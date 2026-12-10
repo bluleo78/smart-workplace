@@ -7,6 +7,7 @@ import static com.workplace.jooq.Tables.MEMBERSHIP;
 import static com.workplace.jooq.Tables.USER;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.assertj.core.api.Assertions.catchThrowable;
 
 import com.workplace.drive.dto.DriveFileResponse;
 import com.workplace.drive.dto.DriveFolderResponse;
@@ -359,8 +360,9 @@ class DriveFileServiceTest extends IntegrationTestBase {
     DriveFileResponse f = fileService.upload(u, sp1.id(), null, txt());
     var otherFolder = folderService.create(u, sp2.id(), null, "남의공간");
 
+    // WP-2644: 다른 공간의 실재 폴더는 없는 폴더와 같은 404 — 존재 여부를 구분할 수 없다.
     assertThatThrownBy(() -> fileService.move(u, f.id(), otherFolder.id()))
-        .isInstanceOf(com.workplace.drive.exception.DriveInvalidTargetException.class);
+        .isInstanceOf(com.workplace.drive.exception.DriveFolderNotFoundException.class);
   }
 
   /** 휴지통에 있는 파일은 이동 대상이 아님 — findRow 의 trashed 필터로 NotFound(하드닝). */
@@ -591,7 +593,7 @@ class DriveFileServiceTest extends IntegrationTestBase {
 
   // ── WP-369: 업로드 폴더 검증 · 텍스트로 파일 만들기 ──────────────────────────────
 
-  /** 멀티파트 업로드도 폴더가 그 공간 소속인지 본다 — 다른 공간 폴더 id 로는 올릴 수 없다(400). */
+  /** 멀티파트 업로드도 폴더가 그 공간 소속인지 본다 — 다른 공간 폴더 id 로는 올릴 수 없다. 없는 id 와 같은 404·같은 메시지(WP-2644). */
   @Test
   void upload_toFolderInAnotherSpace_isRejected() throws Exception {
     long u = seedUser();
@@ -599,9 +601,10 @@ class DriveFileServiceTest extends IntegrationTestBase {
     DriveSpaceResponse sp2 = spaceService.createTeamSpace(u, "팀2");
     var otherFolder = folderService.create(u, sp2.id(), null, "남의공간");
 
+    var missing = catchThrowable(() -> fileService.upload(u, sp1.id(), 999_999_999L, txt()));
     assertThatThrownBy(() -> fileService.upload(u, sp1.id(), otherFolder.id(), txt()))
-        .isInstanceOf(com.workplace.drive.exception.DriveInvalidTargetException.class)
-        .hasMessageContaining("다른 공간의 폴더");
+        .isInstanceOf(com.workplace.drive.exception.DriveFolderNotFoundException.class)
+        .hasMessage(missing.getMessage());
   }
 
   /** 휴지통 폴더·없는 폴더로는 올릴 수 없다(404). */
@@ -740,7 +743,7 @@ class DriveFileServiceTest extends IntegrationTestBase {
 
     assertThatThrownBy(
             () -> fileService.createTextFile(owner, sp1.id(), otherFolder.id(), "a.md", "x", null))
-        .isInstanceOf(com.workplace.drive.exception.DriveInvalidTargetException.class);
+        .isInstanceOf(com.workplace.drive.exception.DriveFolderNotFoundException.class);
     assertThatThrownBy(() -> fileService.createTextFile(viewer, sp1.id(), null, "a.md", "x", null))
         .isInstanceOf(com.workplace.drive.exception.DriveForbiddenException.class);
   }
