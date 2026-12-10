@@ -221,12 +221,13 @@ test.describe('이슈 목록 사이클 그룹 (#878)', () => {
   // 한 테스트에서 이어 본다 — 같은 페이지 목(mockPagedSections)과 첫 로드를 공유해 setup·goto 를 한 번 줄인다. 둘째 계약은 사이클 구간 둘째 페이지가
   // 아직 안 불린 상태가 전제라 새로고침(라우트 목은 유지)으로 처음 상태로 되돌린다(WP-2431).
   test(
-    '위 사이클 구간은 「더 보기」를 눌러야 다음 페이지를 불러오고 마지막(백로그) 구간만 자동 로드한다 — 아래 구간이 모두 접히면 펼친 마지막 사이클 구간이 자동 로드한다 (WP-876)',
+    '하위 태스크 표시를 끈 목록에서 위 사이클 구간은 「더 보기」를 눌러야 다음 페이지를 불러오고 마지막(백로그) 구간만 자동 로드한다 — 아래 구간이 모두 접히면 펼친 마지막 사이클 구간이 자동 로드한다 (WP-876)',
     { tag: '@layout' },
     async ({ authenticatedPage: page }) => {
       const requests = await setup(page);
       await mockPagedSections(page);
-      await page.goto(`/projects/${KEY}`);
+      // 하위 태스크 표시를 끈 목록(?subtasks=off) 기준 — 켠 목록은 하위 묶기(WP-2652)를 위해 구간을 끝까지 자동으로 받아 「더 보기」가 없다.
+      await page.goto(`/projects/${KEY}?subtasks=off`);
       const cycleMore = page.getByTestId('list-cycle-more-cycle-1');
       await expect(section(page, 'cycle-1').getByTestId('issue-row-229')).toBeVisible();
 

@@ -50,6 +50,7 @@ export const IssueRow = memo(function IssueRow({
   columns,
   selectable = true,
   ariaRowIndex,
+  treeChild = false,
 }: {
   issue: IssueResponse;
   projectKey: string;
@@ -80,13 +81,16 @@ export const IssueRow = memo(function IssueRow({
   selectable?: boolean;
   /** 창 렌더링 중 이 행의 표 안 순번(1부터, 머리 행 포함) — 그리지 않은 행이 있어도 화면 읽기 도구가 전체 표 안의 위치를 안내하게 한다(WP-2241 리뷰 후속). 없으면 붙이지 않는다. */
   ariaRowIndex?: number;
+  /** 트리 하위 행(WP-2652) — 상위 아래 들여써 묶인 하위 태스크. └ 안내선을 그리고 상위가 바로 위에 있으니 부모 칩은 숨긴다. */
+  treeChild?: boolean;
 }) {
   const navigate = useNavigate();
   // 링크·키 글자는 이슈의 프로젝트 키를 쓴다(WP-2316) — 프로젝트 화면에서는 projectKey 와 같은 값이라 달라지지 않고, 여러 프로젝트 목록에서는 각 행이 자기 프로젝트로 간다.
   const rowProjectKey = it.projectKey ?? projectKey;
   const to = `/projects/${rowProjectKey}/issues/${it.number}`;
   // 행에 그릴 소속 칩 — 에픽 그룹·에픽 필터 안에선 에픽이 중복이라 숨긴다(상위 이슈는 그대로).
-  const shownParent = it.parent && !(hideEpic && isDirectEpicParent(it)) ? it.parent : null;
+  // 트리 하위 행은 상위가 바로 위 행이라 부모 칩이 중복이어서 숨긴다(WP-2652).
+  const shownParent = it.parent && !treeChild && !(hideEpic && isDirectEpicParent(it)) ? it.parent : null;
   const isMobile = useIsMobile();
   // 모바일: 체크박스 대신 길게 누르기 → 액션 시트, 선택 모드에선 탭=선택 토글(이동 없음).
   // onLongPress 는 모바일에서만 호출처(useIssueRowActions)가 넘기고, selectionMode 도 모바일에서만 켜진다.
@@ -142,6 +146,7 @@ export const IssueRow = memo(function IssueRow({
       aria-selected={isMobile && selectionMode ? selected : undefined}
       aria-rowindex={ariaRowIndex}
       data-testid={`issue-row-${it.number}`}
+      data-tree-child={treeChild ? 'true' : undefined}
     >
       {isMobile ? (
         <IssueRowMobileCell
@@ -151,6 +156,7 @@ export const IssueRow = memo(function IssueRow({
           selected={selected}
           menuOpen={menuOpen}
           hideEpic={hideEpic}
+          treeChild={treeChild}
           colSpan={ISSUE_LIST_COLUMN_COUNT_MOBILE}
           onOpenMenu={selectionMode ? undefined : onOpenMenu}
         />
@@ -179,6 +185,7 @@ export const IssueRow = memo(function IssueRow({
               menuOpen={menuOpen}
               onOpenMenu={onOpenMenu}
               shownParent={shownParent}
+              treeChild={treeChild}
             />
           </RowSelectedContext>
         </>
@@ -197,6 +204,7 @@ const IssueRowCells = memo(function IssueRowCells({
   menuOpen,
   onOpenMenu,
   shownParent,
+  treeChild,
 }: {
   issue: IssueResponse;
   to: string;
@@ -205,6 +213,7 @@ const IssueRowCells = memo(function IssueRowCells({
   menuOpen: boolean;
   onOpenMenu?: OpenRowMenu;
   shownParent: IssueResponse['parent'] | null;
+  treeChild: boolean;
 }) {
   return (
     <>
@@ -216,6 +225,12 @@ const IssueRowCells = memo(function IssueRowCells({
       {/* 칸 폭(7rem)은 table-fixed 가 지킨다 — 긴 키(10자)·큰 번호면 키 글자를 말줄임해 제목 칸을 덮지 않는다(WP-1143). */}
       <td className="font-mono text-muted-foreground text-xs">
         <span className="flex min-w-0 items-center gap-1.5">
+          {/* 트리 하위 행 안내선(WP-2652) — shrink-0 로 두고 키 글자(truncate)가 먼저 줄어 7rem 칸을 넘치지 않게 한다. */}
+          {treeChild && (
+            <span aria-hidden="true" className="ml-1 shrink-0 text-muted-foreground" data-testid={`issue-row-${it.number}-tree-guide`}>
+              └
+            </span>
+          )}
           {it.type && <IssueTypeBadge type={it.type} size="sm" iconOnly />}
           <span className="min-w-0 truncate" data-testid={`issue-row-${it.number}-key`}>{projectKey}-{it.number}</span>
         </span>

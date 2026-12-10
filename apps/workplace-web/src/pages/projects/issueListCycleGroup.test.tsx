@@ -356,7 +356,8 @@ describe('이슈 목록 사이클 그룹 (#878)', () => {
         : [{ key: 'MID', count: 30 }]
       return HttpResponse.json({ groupBy: params.get('groupBy'), groups })
     })
-    renderProjectScreen(`/projects/${KEY}`, { handlers: [paged, counts, ...api.handlers] })
+    // 「하위 태스크 표시」를 끈 목록 — 켠 목록은 하위 묶기(WP-2652)를 위해 다음 페이지를 끝까지 자동으로 받아 「더 보기」가 보이지 않는다(상한 500건·오류·빈 페이지로 묶기를 포기하면 평면 목록처럼 「더 보기」가 다시 보인다).
+    renderProjectScreen(`/projects/${KEY}?subtasks=off`, { handlers: [paged, counts, ...api.handlers] })
 
     const more = await screen.findByTestId('list-cycle-more-cycle-1')
     await waitFor(() => expect(more).toHaveTextContent('전체 7건 중 2건 표시'))

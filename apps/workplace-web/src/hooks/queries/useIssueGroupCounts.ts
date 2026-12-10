@@ -56,12 +56,15 @@ function groupCountsQueryKey(projectKey: string, by: IssueGroupCountsBy | null, 
  * 같은 필터에 맞는 이슈 전체 수(WP-1231) — 목록 구간 끝 「더 보기」에 「전체 N건 중 M건 표시」를 보이려고 쓴다. 전용 총계 API 가 없어 group-counts 를
  * 우선순위로 받아 합한다(0건 그룹은 빠지고 우선순위 없음도 한 그룹이라 합이 전체 수다). 키가 검색 prefix 아래라 이슈 변경 무효화에 함께 걸린다.
  * enabled 가 false 면(구간이 접혔거나 다음 페이지가 없으면) 요청하지 않는다.
+ * fresh 면 staleTime 을 0 으로 해 캐시된 값이 있어도 켜질 때 다시 받는다.
  */
-export function useIssueTotal(projectKey: string, filters: IssueFilters, enabled: boolean) {
+export function useIssueTotal(projectKey: string, filters: IssueFilters, enabled: boolean, fresh = false) {
   return useQuery({
     queryKey: groupCountsQueryKey(projectKey, 'priority', filters),
     queryFn: () => getIssueGroupCounts(projectKey, filters, 'priority'),
     select: (res) => res.groups.reduce((sum, g) => sum + g.count, 0),
     enabled: !!projectKey && enabled,
+    // fresh — 캐시에 남은 옛 총건수로 판정하면 안 될 때(사이클 구간 묶기의 큰 구간 판정, WP-2652) 켜면 켜지는 순간 새로 받는다.
+    ...(fresh ? { staleTime: 0 } : {}),
   });
 }

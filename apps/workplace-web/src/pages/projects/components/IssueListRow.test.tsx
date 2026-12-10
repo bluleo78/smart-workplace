@@ -155,3 +155,46 @@ describe('데스크톱 목록 — 하위 태스크 행의 부모 칩', () => {
     expect(chip).toHaveAttribute('href', '/projects/WP/issues/7');
   });
 });
+
+// WP-2652 — 사이클 그룹 목록에서 하위 태스크를 상위 아래 들여써 묶을 때, 행이 └ 안내선을 그리고 부모 칩은 숨긴다.
+describe('데스크톱 목록 — 트리 하위 행(WP-2652)', () => {
+  const child = () =>
+    createIssue({
+      number: 12,
+      title: '하위 태스크',
+      type: makeSubtaskType(),
+      parent: { number: 7, title: '부모 태스크', type: makeTaskType() },
+    });
+  const renderRow = (treeChild?: boolean) =>
+    renderWithProviders(
+      <table>
+        <tbody>
+          <IssueRow
+            issue={child()}
+            projectKey="WP"
+            selected={false}
+            onToggleSelect={() => {}}
+            columns={{ defs: [], left: [], right: [] }}
+            treeChild={treeChild}
+          />
+        </tbody>
+      </table>,
+    );
+
+  it('issueRow_treeChild_showsGuideAndHidesParentChip', () => {
+    renderRow(true);
+    const row = screen.getByTestId('issue-row-12');
+    expect(row).toHaveAttribute('data-tree-child', 'true');
+    const guide = screen.getByTestId('issue-row-12-tree-guide');
+    expect(guide).toHaveTextContent('└');
+    expect(guide).toHaveAttribute('aria-hidden', 'true');
+    expect(screen.queryByTestId('issue-row-12-parent')).not.toBeInTheDocument();
+  });
+
+  it('treeChild 가 아니면 부모 칩이 있고 └ 안내선이 없다', () => {
+    renderRow();
+    expect(screen.getByTestId('issue-row-12')).not.toHaveAttribute('data-tree-child');
+    expect(screen.queryByTestId('issue-row-12-tree-guide')).not.toBeInTheDocument();
+    expect(screen.getByTestId('issue-row-12-parent')).toBeInTheDocument();
+  });
+});
