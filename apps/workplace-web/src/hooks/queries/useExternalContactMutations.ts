@@ -1,4 +1,5 @@
 // 외부 연락처 생성/수정/삭제 mutation. 성공 시 contactKeys.all 무효화(목록·상세 갱신) — 삭제는 지운 상세만 다르게 다룬다(WP-1867).
+// 수정·삭제는 그룹 화면의 멤버 행(['user-groups'] 캐시)도 바뀌므로 userGroupKeys.all 도 무효화한다(WP-2681).
 import { hashKey, useMutation, useQueryClient } from '@tanstack/react-query'
 import axios from 'axios'
 import { toast } from 'sonner'
@@ -7,6 +8,7 @@ import { contactsApi } from '../../api/contacts'
 import { handleApiError } from '../../lib/api-error'
 import type { ExternalContactRequest } from '../../types/contact'
 import { contactKeys } from './contactKeys'
+import { userGroupKeys } from './userGroupKeys'
 
 /** 409(동일 이름+이메일 소프트 경고, #790) 여부 — 이 경우 토스트 대신 다이얼로그가 확인을 받는다. */
 export function isDuplicateWarning(e: unknown): boolean {
@@ -43,6 +45,8 @@ export function useUpdateExternalContact() {
     }) => contactsApi.updateExternal(id, body, force).then((r) => r.data),
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: contactKeys.all })
+      // 그룹 화면 멤버 행은 ['user-groups'] 캐시라 contacts 무효화로는 갱신되지 않는다(WP-2681).
+      qc.invalidateQueries({ queryKey: userGroupKeys.all })
       toast.success('연락처를 수정했습니다')
     },
     onError: (e) => {
@@ -66,6 +70,8 @@ export function useDeleteExternalContact() {
       await qc.cancelQueries({ queryKey: detailKey, exact: true })
       qc.invalidateQueries({ queryKey: detailKey, exact: true, refetchType: 'none' })
       qc.invalidateQueries({ queryKey: contactKeys.all, predicate: (q) => q.queryHash !== detailHash })
+      // 그룹 화면 멤버 행은 ['user-groups'] 캐시라 contacts 무효화로는 갱신되지 않는다 — 삭제된 멤버가 남지 않게 다시 받는다(WP-2681).
+      qc.invalidateQueries({ queryKey: userGroupKeys.all })
       toast.success('연락처를 삭제했습니다')
     },
     onError: (e) => handleApiError(e, '연락처 삭제에 실패했습니다'),

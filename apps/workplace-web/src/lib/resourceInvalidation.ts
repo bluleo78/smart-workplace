@@ -17,6 +17,7 @@ import { messagingKeys } from '../hooks/queries/messagingKeys';
 import { notificationKeys } from '../hooks/queries/notificationKeys';
 import { ACCESSIBLE_VIEWS_KEY, ALL_ISSUES_VIEWS_KEY } from '../hooks/queries/savedViewKeys';
 import { projectStatusesKey } from '../hooks/queries/useProjectStatuses';
+import { userGroupKeys } from '../hooks/queries/userGroupKeys';
 import { wikiKeys } from '../hooks/queries/wikiKeys';
 import { workflowRunKeys } from '../hooks/queries/workflowRunKeys';
 
@@ -262,7 +263,13 @@ const RULES: Record<string, Rule> = {
   // AI 실행(WP-1245) — 실행 설정·runner 관찰·AI 상태 보고·실행 위치가 바뀌면 관리자 화면(목록 실행 열·상세 상태 카드·실행 위치)을 다시 받는다.
   'agent-runtime': () => agentRuntimeLiveKeys.map((queryKey) => ({ queryKey })),
   // 연락처·알림 — 즐겨찾기/전체 읽음처럼 ids 가 비어도 루트 전체를 갱신한다.
-  contact: () => [{ queryKey: contactKeys.all }],
+  // 연락처는 그룹 화면의 「소속 멤버」(['user-groups', …])에도 이름·이메일로 실리고 삭제되면 소속에서 빠지므로 함께 다시 받는다 —
+  // 다른 탭·다른 사람·AI 가 고치거나 지워도 열린 그룹 목록에 옛 행이 남지 않게(WP-2681). 즐겨찾기·새 연락처는 그룹 소속을
+  // 바꾸지 않으므로 그룹 트리까지 다시 받지 않는다.
+  contact: (p) =>
+    p.favorite || p.op === 'created'
+      ? [{ queryKey: contactKeys.all }]
+      : [{ queryKey: contactKeys.all }, { queryKey: userGroupKeys.all }],
   notification: () => [{ queryKey: notificationKeys.all }],
   // 이슈 채팅 스레드 응답(멤버 목록 포함)만 — 메시지 캐시(['chat','messages',…])는 chat.* 핸들러가 패치.
   'chat-thread': (p) =>
