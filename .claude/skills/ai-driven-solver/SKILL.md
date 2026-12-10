@@ -143,6 +143,7 @@ if [ "$(git rev-parse --path-format=absolute --git-dir 2>/dev/null)" = "$(git re
   BASE="$(printf '%s' "$BASE" | cut -c1-8)-$(openssl rand -hex 2)"
 fi
 SESSION="${SESSION_NAME:-${SESSION:-$(printf '%s' "solver-$BASE" | cut -c1-24)}}"   # 파일럿이 넘긴 SESSION=ps<N> 을 쓰고, 없으면 고정 이름(WP-2654)
+echo "$SESSION"   # 정한 이름을 출력해 둔다 — Bash 호출마다 새 셸이라 이후 호출에서는 이 값을 직접 적는다
 timeout 15 playwright-cli -s=$SESSION close 2>/dev/null || true   # 시작 때 같은 이름 옛 세션 닫기
 playwright-cli -s=$SESSION --headed open http://localhost:6173
 playwright-cli -s=$SESSION resize 1440 900   # 데스크탑 뷰포트 확보
@@ -308,7 +309,7 @@ Step 4로 돌아가 구현을 재검토한다.
 
 ```bash
 # Bash 호출마다 새 셸이라 $SESSION 이 비어 있다 — 실제 이름을 직접 쓴다
-# (파일럿이 넘긴 이름이면 -s=ps<N>, 직접 호출이면 위에서 정한 solver-<워크트리 이름>)
+# (파일럿이 넘긴 이름이면 -s=ps<N>, 직접 호출이면 시작 때 echo 로 출력해 둔 실제 이름 — 워크트리면 solver-<워크트리 이름>, 저장소 루트면 무작위 hex 꼬리가 붙는다)
 playwright-cli -s=<내 이름> close
 ```
 
