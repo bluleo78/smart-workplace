@@ -81,7 +81,7 @@ import { parseId } from '@/lib/historyParam'
 import { failedWithoutData, useFailureKindWithoutData } from '@/lib/queryFailure'
 import { MULTI_SELECTED_ROW_CLASS } from '@/lib/selectionStyles'
 import type { ShareTarget } from '@/lib/shareTarget'
-import { cn } from '@/lib/utils'
+import { cn, objectParticle } from '@/lib/utils'
 
 import { driveApi, type ShareTargetRef } from '../../api/drive'
 import { DriveCrumbCurrent, DriveCrumbDropButton, DriveDndProvider } from '../../components/drive/DriveDnd'
@@ -1109,7 +1109,7 @@ export function DrivePage({ spaceId: spaceIdProp }: { spaceId?: number } = {}) {
   function onPurge(it: DriveTrashItem) {
     setConfirmDialog({
       title: '영구 삭제',
-      description: `'${it.name}' 을(를) 영구 삭제할까요? 되돌릴 수 없습니다.`,
+      description: `'${it.name}'${objectParticle(it.name)} 영구 삭제할까요? 되돌릴 수 없습니다.`,
       actionLabel: '영구삭제',
       action: async () => {
         try {

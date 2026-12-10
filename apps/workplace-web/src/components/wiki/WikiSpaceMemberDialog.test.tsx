@@ -147,12 +147,19 @@ describe('노트 스페이스 멤버 — 조직도 부서(WP-1052)', () => {
   test('부서 제거는 확인 뒤에만 DELETE 하고, 목록과 머리글에서 빠진다', async () => {
     const { user, writes } = openDialog([DEV])
     await user.click(await screen.findByTestId('wiki-member-group-remove-10'))
-    expect(await screen.findByText(/조직 개발팀을\(를\) 제거할까요\?/)).toBeInTheDocument()
+    expect(await screen.findByText(/조직 개발팀을 제거할까요\?/)).toBeInTheDocument()
     expect(writes).toHaveLength(0)
     await user.click(screen.getByTestId('wiki-member-remove-confirm'))
     await waitFor(() => expect(writes).toEqual([{ method: 'DELETE', path: 'member-groups/10' }]))
     await waitFor(() => expect(screen.queryByTestId('wiki-member-group-row-10')).not.toBeInTheDocument())
     expect(screen.getByTestId('wiki-member-count')).toHaveTextContent(/^멤버 2명$/)
+  })
+
+  test('사람 멤버 제거 확인창은 이름 받침에 맞는 조사(이서연을)를 붙인다(WP-2671)', async () => {
+    const { user, writes } = openDialog()
+    await user.click(await screen.findByTestId('wiki-member-remove-3'))
+    expect(await screen.findByText(/이 스페이스에서 이서연을 제거할까요\?/)).toBeInTheDocument()
+    expect(writes).toHaveLength(0)
   })
 
   test('부서 행 ▸ 는 하위 부서까지 지금 사람 구성원을 펼치고(외부 연락처 제외), 하위 부서 사람은 그 아래 소속을 함께 보인다', async () => {

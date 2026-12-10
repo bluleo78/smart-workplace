@@ -44,7 +44,7 @@ describe('조치 창 — 되돌릴 수 없는 단계 경고', () => {
     const { user, posts } = setup(['a'])
     await pickMove(user, 'a')
     const box = screen.getByTestId('irreversible-warning')
-    expect(box).toHaveTextContent('되돌릴 수 없는 단계 「리뷰」을(를) 이미 지났습니다. 이 단계로 옮기면 그 단계에서 한 일(예: 머지)은 되돌려지지 않습니다.')
+    expect(box).toHaveTextContent('되돌릴 수 없는 단계 「리뷰」를 이미 지났습니다. 이 단계로 옮기면 그 단계에서 한 일(예: 머지)은 되돌려지지 않습니다.')
     expect(screen.getByRole('button', { name: '확인' })).toBeDisabled()
     await user.click(screen.getByRole('checkbox', { name: '알고 옮기기' }))
     expect(screen.getByRole('button', { name: '확인' })).toBeEnabled()

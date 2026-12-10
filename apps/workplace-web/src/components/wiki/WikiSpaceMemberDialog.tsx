@@ -14,6 +14,7 @@ import {
   useWikiMemberGroups,
   useWikiMembers,
 } from '@/hooks/queries/useWikiMembers'
+import { objectParticle } from '@/lib/utils'
 import { isProjectWikiSpace } from '@/lib/wikiSpaceGroups'
 import type { WikiSpace } from '@/types/wiki'
 
@@ -62,7 +63,7 @@ export function WikiSpaceMemberDialog({
         )
       }
       roleHint="편집자는 페이지를 쓰고 고칠 수 있고, 보기 전용은 읽기만 할 수 있어요."
-      removeHint={(name) => `이 스페이스에서 ${name}을(를) 제거할까요? 제거하면 이 스페이스의 페이지를 더는 볼 수 없어요.`}
+      removeHint={(name) => `이 스페이스에서 ${name}${objectParticle(name)} 제거할까요? 제거하면 이 스페이스의 페이지를 더는 볼 수 없어요.`}
       onAdd={(userId, role) => addMember.mutate({ userId, role })}
       onChangeRole={(userId, role) => updateRole.mutate({ userId, role })}
       onRemove={(userId) => removeMember.mutate(userId)}
@@ -73,7 +74,7 @@ export function WikiSpaceMemberDialog({
         onChangeRole: (groupId, role) => updateGroupRole.mutate({ groupId, role }),
         onRemove: (groupId) => removeGroup.mutate(groupId),
         removeHint: (name) =>
-          `이 스페이스에서 조직 ${name}을(를) 제거할까요? 그 조직(하위 조직 포함) 사람은 직접 멤버가 아니면 이 스페이스의 페이지를 더는 볼 수 없어요.`,
+          `이 스페이스에서 조직 ${name}${objectParticle(name)} 제거할까요? 그 조직(하위 조직 포함) 사람은 직접 멤버가 아니면 이 스페이스의 페이지를 더는 볼 수 없어요.`,
       }}
     />
   )

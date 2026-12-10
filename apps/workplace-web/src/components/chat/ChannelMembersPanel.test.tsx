@@ -233,6 +233,12 @@ describe('채널 멤버 패널 — 조직도 부서·내 그룹(WP-1058)', () =>
     expect(screen.queryByTestId('member-remove-group-note')).not.toBeInTheDocument()
   })
 
+  test('사람 제거 확인창 문구의 조사는 이름 받침을 따른다(받침 없는 「정우」 → 정우를)', async () => {
+    const { user } = openPanel()
+    await user.click(await screen.findByRole('button', { name: '정우 제거' }))
+    expect(await screen.findByText(/채널에서 정우를 제거하시겠습니까\?/)).toBeInTheDocument()
+  })
+
   test('조직을 고르면 POST {groupId} 만 보내고 부서 행이 보인다 — 이미 멤버인 부서는 고를 수 없다', async () => {
     const { user, writes } = openPanel()
     await openPicker(user)
@@ -246,7 +252,7 @@ describe('채널 멤버 패널 — 조직도 부서·내 그룹(WP-1058)', () =>
   test('조직 제거는 확인 뒤에만 DELETE 하고, 부서로만 들어온 사람은 다시 받은 목록에서 빠진다', async () => {
     const { user, writes } = openPanel()
     await user.click(await screen.findByTestId('member-group-remove-10'))
-    expect(await screen.findByText(/채널에서 조직 개발팀을\(를\) 제거할까요\?/)).toBeInTheDocument()
+    expect(await screen.findByText(/채널에서 조직 개발팀을 제거할까요\?/)).toBeInTheDocument()
     expect(writes).toHaveLength(0)
     await user.click(screen.getByTestId('member-group-remove-confirm'))
     await waitFor(() => expect(writes).toEqual([{ method: 'DELETE', path: 'member-groups/10' }]))
