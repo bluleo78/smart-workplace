@@ -8,12 +8,14 @@
 한쪽만 고치면 드리프트(#735). 목록 변경 시 양쪽을 함께 수정한다.
 """
 import io
-import re
+import logging
 from html.parser import HTMLParser
 from xml.etree import ElementTree
 from zipfile import ZipFile
 
 from . import config, converter
+
+log = logging.getLogger(__name__)
 
 # PDF·문서 mime — 이 형식만 DOC_MAX_BYTES 까지 받는다(WP-803). api FileUploadService 의 PDF·DOCUMENT 범주와 1:1 미러 —
 # 한쪽만 고치면 25MB~100MB 문서가 추출 oversize 로 빠진다. 레거시 .xls 는 데이터 형식이라 변환기 형식에서 뺀다.
@@ -64,9 +66,6 @@ def _strip_html(data: bytes) -> str:
     return stripper.get_text().strip()
 
 
-_PPTX_WS_RUN = re.compile(r"\s*[\r\n\v\f\x1c-\x1e\x85\u2028\u2029]+\s*")
-
-
 def _legacy_pptx_shape_text(shapes) -> list[str]:
     """옛 방식: 최상위 도형의 text_frame 글자만. 새 순회(표·그룹)가 실패했을 때의 후퇴 경로."""
     parts: list[str] = []
@@ -97,8 +96,9 @@ def _iter_pptx_shape_text(shapes) -> list[str]:
             continue
         if getattr(shape, "has_table", False) and shape.has_table:
             for row in shape.table.rows:
-                # 셀 안 개행(문단·줄바꿈 \n \v \r)은 공백으로 접는다 — 행 구분(\n)으로 오인되지 않게.
-                cells = [_PPTX_WS_RUN.sub(" ", c.text_frame.text).strip() for c in row.cells]
+                # 셀 안 개행·탭·연속 공백은 한 칸 공백으로 접는다 — 행(\n)·열(\t) 구분으로 오인되지 않게
+                # (DOCX 셀과 같은 규칙, WP-2659).
+                cells = [" ".join(c.text_frame.text.split()) for c in row.cells]
                 # 첫 셀이 비어도 앞 탭을 지키도록 오른쪽만 정리한다.
                 line = "\t".join(cells).rstrip()
                 if line.strip():
@@ -114,10 +114,33 @@ def _iter_pptx_shape_text(shapes) -> list[str]:
 _DOCX_MAX_DEPTH = 20  # 중첩 표·sdt 재귀 깊이 상한(RecursionError 방지)
 
 
+def _docx_children(parent, tag: str, depth: int = 0):
+    """parent 의 직계 자식 중 tag 요소를 문서 순서대로 낸다(WP-2659).
+
+    Word 는 표 행(w:tr)·셀(w:tc)을 w:sdt(콘텐츠 컨트롤)>w:sdtContent 나 w:customXml 로 감싸 저장하기도 한다.
+    그래서 직계 자식이 w:sdt 면 w:sdtContent 안을, w:customXml 이면 그 안을 같은 규칙으로 재귀해 따라간다.
+    깊이가 _DOCX_MAX_DEPTH 를 넘으면 아무것도 내지 않는다(RecursionError 방지).
+    """
+    from docx.oxml.ns import qn
+
+    if depth > _DOCX_MAX_DEPTH:
+        return
+    for child in parent.iterchildren():
+        if child.tag == tag:
+            yield child
+        elif child.tag == qn("w:sdt"):
+            content = child.find(qn("w:sdtContent"))
+            if content is not None:
+                yield from _docx_children(content, tag, depth + 1)
+        elif child.tag == qn("w:customXml"):
+            yield from _docx_children(child, tag, depth + 1)
+
+
 def _docx_walk(container, out: list[str], depth: int = 0, table_sink: list[str] | None = None) -> None:
     """DOCX 컨테이너(본문·머리글·바닥글) 자식의 w:p / w:tbl / w:sdt 를 문서 순서대로 out 에 모은다(WP-2655).
 
-    w:sdt(콘텐츠 컨트롤)는 w:sdtContent 안쪽을 재귀로 읽는다. 깊이는 상한으로 막는다.
+    w:sdt(콘텐츠 컨트롤)는 w:sdtContent 안쪽을, 블록 w:customXml 은 자기 자신을 컨테이너로 삼아 재귀로 읽는다(WP-2659).
+    깊이는 상한으로 막는다.
     table_sink 가 주어지면(표 셀 안) 중첩 표의 줄은 거기로 따로 모은다 — 문단 글자의 탭·줄바꿈과
     섞이지 않게 구조로 구분하기 위함이다. 그때 문단 글자 안 탭·줄바꿈은 공백으로 접는다.
     """
@@ -139,6 +162,8 @@ def _docx_walk(container, out: list[str], depth: int = 0, table_sink: list[str] 
             content = child.find(qn("w:sdtContent"))
             if content is not None:
                 _docx_walk(content, out, depth + 1, table_sink)
+        elif child.tag == qn("w:customXml"):
+            _docx_walk(child, out, depth + 1, table_sink)
 
 
 def _docx_table_lines(tbl, depth: int = 0) -> list[str]:
@@ -154,10 +179,10 @@ def _docx_table_lines(tbl, depth: int = 0) -> list[str]:
     if depth > _DOCX_MAX_DEPTH:
         return []
     lines: list[str] = []
-    for tr in tbl.iterchildren(qn("w:tr")):
+    for tr in _docx_children(tbl, qn("w:tr"), depth):
         texts: list[str] = []
         nested: list[str] = []
-        for tc in tr.iterchildren(qn("w:tc")):
+        for tc in _docx_children(tr, qn("w:tc"), depth):
             tc_pr = tc.find(qn("w:tcPr"))
             vm = tc_pr.find(qn("w:vMerge")) if tc_pr is not None else None
             if vm is not None and vm.get(qn("w:val")) != "restart":
@@ -172,6 +197,13 @@ def _docx_table_lines(tbl, depth: int = 0) -> list[str]:
             lines.append(line)
         lines.extend(nested)
     return lines
+
+
+# 머리글/바닥글 종류별 python-docx Section 속성(기본·첫쪽·짝수쪽 순) — 이어받기 이력과 읽기 목록이 한 곳을 쓴다(WP-2659).
+_HF_ATTRS: dict[str, tuple[str, str, str]] = {
+    "header": ("header", "first_page_header", "even_page_header"),
+    "footer": ("footer", "first_page_footer", "even_page_footer"),
+}
 
 
 def _extract_docx(data: bytes) -> str:
@@ -190,24 +222,40 @@ def _extract_docx(data: bytes) -> str:
         return fallback
     try:
         seen_hf: set[tuple[str, str]] = set()
+        # 앞 구역에서 이어받는 정의를 앞으로 한 번만 풀기 위한 상태(WP-2659):
+        # last[attr] = 지금까지 본 가장 최근의 linked 아닌 정의. 구역 수 S 에 대해 O(S) 로 푼다.
+        last: dict[str, object] = {}
+        walked: set = set()  # 이미 훑은 머리글·바닥글 요소(이어받은 같은 요소를 다시 걷지 않는다)
         for section in doc.sections:
+            # 켜짐 여부와 무관하게 정의 이력은 계속 이어간다(뒤 구역이 이어받을 수 있다).
+            for attr in _HF_ATTRS["header"] + _HF_ATTRS["footer"]:
+                # 머리글 하나가 깨져도(끊긴 관계 등) 나머지 머리글·바닥글은 읽도록 종류마다 따로 잡는다(WP-2659)
+                try:
+                    hf_def = getattr(section, attr)
+                    if not hf_def.is_linked_to_previous:
+                        last[attr] = hf_def
+                except Exception:  # noqa: BLE001
+                    log.warning("DOCX 머리글/바닥글 %s 정의 읽기 실패 — 건너뜀", attr, exc_info=True)
             # 첫 쪽(titlePg)·짝수 쪽(settings.evenAndOddHeaders) 머리글/바닥글은 그 설정이 켜진 때만 읽는다.
             # 꺼져 있으면 화면·인쇄에 나오지 않는 잔여 글자라 검색에 잡히면 안 된다.
             use_first = section.different_first_page_header_footer
             use_even = doc.settings.odd_and_even_pages_header_footer
-            for kind, hfs in (
-                ("header", [section.header]
-                 + ([section.first_page_header] if use_first else [])
-                 + ([section.even_page_header] if use_even else [])),
-                ("footer", [section.footer]
-                 + ([section.first_page_footer] if use_first else [])
-                 + ([section.even_page_footer] if use_even else [])),
-            ):
-                for hf in hfs:
-                    if hf.is_linked_to_previous:
+            for kind, attrs in _HF_ATTRS.items():
+                # 순서: 기본 → 첫쪽 → 짝수쪽. 꺼진 쪽은 읽지 않는다.
+                default, first, even = attrs
+                hfs = [default] + ([first] if use_first else []) + ([even] if use_even else [])
+                for attr in hfs:
+                    # linked 여도 위에서 갱신한 last 가 앞 구역의 정의를 가리킨다(없으면 건너뜀)
+                    hf = last.get(attr)
+                    if hf is None or hf._element in walked:
                         continue
+                    walked.add(hf._element)
                     chunk_parts: list[str] = []
-                    _docx_walk(hf._element, chunk_parts)
+                    try:
+                        _docx_walk(hf._element, chunk_parts)
+                    except Exception:  # noqa: BLE001 — 깨진 머리글 하나만 빼고 이어 간다(WP-2659)
+                        log.warning("DOCX 머리글/바닥글 %s 순회 실패 — 건너뜀", attr, exc_info=True)
+                        continue
                     chunk = "\n".join(chunk_parts)
                     # (종류, 텍스트) 키: 같은 글이 머리글·바닥글 둘 다 있으면 둘 다 보존한다.
                     if chunk and (kind, chunk) not in seen_hf:
@@ -224,16 +272,24 @@ def _extract_pptx(data: bytes) -> str:
 
     prs = Presentation(io.BytesIO(data))
     parts: list[str] = []
-    for slide in prs.slides:
+    for slide_no, slide in enumerate(prs.slides, start=1):
         try:
             parts.extend(_iter_pptx_shape_text(slide.shapes))
         except Exception:  # noqa: BLE001 — 새 순회 실패 시 옛 결과(has_text_frame 도형)로 물러선다
-            parts.extend(_legacy_pptx_shape_text(slide.shapes))
-        # 노트가 없는 슬라이드도 있으므로 존재할 때만 수집.
-        if slide.has_notes_slide:
-            notes = slide.notes_slide.notes_text_frame.text
-            if notes:
-                parts.append(notes)
+            try:
+                parts.extend(_legacy_pptx_shape_text(slide.shapes))
+            except Exception:  # noqa: BLE001 — 후퇴도 실패하면 그 슬라이드 도형만 건너뛴다(WP-2659)
+                log.warning("PPTX 슬라이드 %d 도형 추출 실패(새 순회·후퇴 모두) — 도형 건너뜀", slide_no, exc_info=True)
+        # 노트가 없는 슬라이드도 있고, 노트 슬라이드에 본문 자리표시자가 없으면
+        # notes_text_frame 이 None 이므로 있을 때만 수집한다(WP-2659).
+        # 노트 관계·XML 이 깨진 슬라이드 하나 때문에 파일 전체가 실패하지 않게 노트도 슬라이드마다 잡는다.
+        try:
+            if slide.has_notes_slide:
+                frame = slide.notes_slide.notes_text_frame
+                if frame is not None and frame.text:
+                    parts.append(frame.text)
+        except Exception:  # noqa: BLE001
+            log.warning("PPTX 슬라이드 %d 노트 추출 실패 — 노트 건너뜀", slide_no, exc_info=True)
     return "\n".join(parts).strip()
 
 

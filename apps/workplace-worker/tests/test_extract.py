@@ -538,3 +538,308 @@ def test_pptx_new_traversal_failure_falls_back_to_legacy(monkeypatch):
     monkeypatch.setattr(ex, "_iter_pptx_shape_text", boom)
     text = extract_text(buf.getvalue(), _PPTX_MIME, 10_000)["text"]
     assert "살아남을 글자" in text
+
+
+# ---- WP-2659: 감싼 표 행·셀과 블록 customXml ----
+
+def _wrap_el(el, kind):
+    """el 을 w:sdt>w:sdtContent 또는 w:customXml 로 감싸 원래 자리에 둔다(테스트 도우미, WP-2659)."""
+    from docx.oxml import parse_xml
+    from docx.oxml.ns import nsdecls
+    if kind == "sdt":
+        wrapper = parse_xml("<w:sdt %s><w:sdtContent/></w:sdt>" % nsdecls("w"))
+        holder = wrapper[0]
+    else:
+        wrapper = parse_xml('<w:customXml %s w:uri="x" w:element="item"/>' % nsdecls("w"))
+        holder = wrapper
+    el.addprevious(wrapper)
+    holder.append(el)
+    return wrapper
+
+
+def _table_2col(rows):
+    from docx import Document
+    doc = Document()
+    tbl = doc.add_table(rows=len(rows), cols=2)
+    for r, (a, b) in zip(tbl.rows, rows):
+        r.cells[0].text = a
+        r.cells[1].text = b
+    return doc, tbl
+
+
+def test_docx_table_rows_in_sdt():
+    doc, tbl = _table_2col([("품목", "수량"), ("사과", "3")])
+    for tr in list(tbl._tbl.tr_lst):
+        _wrap_el(tr, "sdt")
+    text = extract_text(_docx_bytes(doc), _DOCX_MIME, 10_000)["text"]
+    assert "품목\t수량" in text
+    assert "사과\t3" in text
+
+
+def test_docx_table_rows_in_nested_sdt():
+    doc, tbl = _table_2col([("품목", "수량"), ("배", "5")])
+    tr = tbl._tbl.tr_lst[1]
+    _wrap_el(_wrap_el(tr, "sdt"), "sdt")
+    text = extract_text(_docx_bytes(doc), _DOCX_MIME, 10_000)["text"]
+    assert "배\t5" in text
+
+
+def test_docx_table_row_in_custom_xml():
+    doc, tbl = _table_2col([("품목", "수량"), ("감", "7")])
+    _wrap_el(tbl._tbl.tr_lst[1], "custom")
+    text = extract_text(_docx_bytes(doc), _DOCX_MIME, 10_000)["text"]
+    assert "감\t7" in text
+
+
+def test_docx_table_cell_in_sdt():
+    doc, tbl = _table_2col([("가", "나")])
+    _wrap_el(tbl._tbl.tr_lst[0].tc_lst[1], "sdt")
+    text = extract_text(_docx_bytes(doc), _DOCX_MIME, 10_000)["text"]
+    assert "가\t나" in text
+
+
+def test_docx_block_custom_xml_paragraph():
+    from docx import Document
+    doc = Document()
+    p = doc.add_paragraph("고객명 홍길동")
+    _wrap_el(p._p, "custom")
+    text = extract_text(_docx_bytes(doc), _DOCX_MIME, 10_000)["text"]
+    assert "고객명 홍길동" in text
+
+
+def _docx_two_sections(attr: str, text: str | None, *, even: bool = False):
+    """구역 1 에 attr 머리글/바닥글(없으면 생략)을 정의하고, 구역 2 는 linked 로 두어 스위치만 켠 문서 바이트를 만든다 (WP-2659)."""
+    from docx import Document
+    doc = Document()
+    doc.add_paragraph("본문")
+    s1 = doc.sections[0]
+    if text is not None:
+        hf = getattr(s1, attr)
+        hf.is_linked_to_previous = False
+        hf.paragraphs[0].text = text
+    s1.different_first_page_header_footer = False
+    s2 = doc.add_section()
+    if even:
+        doc.settings.odd_and_even_pages_header_footer = True
+    else:
+        s2.different_first_page_header_footer = True
+    return _docx_bytes(doc)
+
+
+def test_docx_linked_first_header_follows_previous_section():
+    """구역 2 의 첫 쪽 머리글이 linked 면 앞 구역의 첫 쪽 머리글을 이어받아 한 번 읽는다 (WP-2659)."""
+    text = extract_text(_docx_two_sections("first_page_header", "첫쪽 머리"), _DOCX_MIME, 10_000)["text"]
+    assert text.count("첫쪽 머리") == 1
+
+
+def test_docx_linked_first_footer_follows_previous_section():
+    """첫 쪽 바닥글도 앞 구역에서 이어받는다 (WP-2659)."""
+    text = extract_text(_docx_two_sections("first_page_footer", "첫쪽 바닥"), _DOCX_MIME, 10_000)["text"]
+    assert text.count("첫쪽 바닥") == 1
+
+
+def test_docx_linked_even_header_follows_previous_section():
+    """짝수 쪽 머리글이 linked 면 앞 구역의 것을 이어받는다 (WP-2659).
+
+    evenAndOddHeaders 는 문서 전체 설정이라 구역별로 갈리지 않으므로, 이 테스트는 판별력 있는 검증이 아니라 회귀 방지용이다.
+    """
+    text = extract_text(_docx_two_sections("even_page_header", "짝수 머리", even=True), _DOCX_MIME, 10_000)["text"]
+    assert text.count("짝수 머리") == 1
+
+
+def test_docx_linked_first_header_without_definition():
+    """앞 구역에도 정의가 없으면 예외 없이 본문만 남는다 (WP-2659)."""
+    text = extract_text(_docx_two_sections("first_page_header", None), _DOCX_MIME, 10_000)["text"]
+    assert "본문" in text
+    assert "첫쪽" not in text
+
+
+def test_docx_many_linked_sections_walk_once(monkeypatch):
+    """linked 구역이 수백 개여도 이어받은 머리글은 한 번만 훑고 글도 한 번만 나온다(O(S²) 회귀 방지, WP-2659)."""
+    from docx import Document
+    from app import extract as ex
+    doc = Document()
+    s0 = doc.sections[0]
+    s0.header.is_linked_to_previous = False
+    s0.header.paragraphs[0].text = "공통 머리"
+    s0.first_page_header.is_linked_to_previous = False
+    s0.first_page_header.paragraphs[0].text = "공통 첫쪽"
+    for i in range(300):
+        doc.add_paragraph("본문%d" % i)
+        sec = doc.add_section()
+        sec.different_first_page_header_footer = True
+    data = _docx_bytes(doc)
+    from docx.oxml.ns import qn
+    real = ex._docx_walk
+    hf_tags = {qn("w:hdr"), qn("w:ftr")}
+    calls = {"n": 0}
+
+    def counting(container, *a, **k):
+        if container.tag in hf_tags:
+            calls["n"] += 1
+        return real(container, *a, **k)
+
+    monkeypatch.setattr(ex, "_docx_walk", counting)
+    text = extract_text(data, _DOCX_MIME, 10**6)["text"]
+    assert text.count("공통 머리") == 1
+    assert text.count("공통 첫쪽") == 1
+    # 머리글·바닥글 컨테이너는 정의 수(기본·첫쪽 2개)만큼만 훑는다 — 구역마다 다시 걸으면 수백 번이 된다.
+    assert calls["n"] == 2
+
+
+def test_docx_table_cell_in_custom_xml_keeps_column():
+    """w:customXml 로 감싼 셀도 열 위치를 유지한다 (WP-2659)."""
+    doc, tbl = _table_2col([("가", "나")])
+    _wrap_el(tbl._tbl.tr_lst[0].tc_lst[0], "custom")
+    text = extract_text(_docx_bytes(doc), _DOCX_MIME, 10_000)["text"]
+    assert "가\t나" in text
+
+
+def test_docx_row_beyond_max_depth_does_not_break_rest():
+    """_DOCX_MAX_DEPTH 보다 깊게 sdt 로 감싼 행이 있어도 예외 없이 나머지 본문은 추출된다 (WP-2659)."""
+    from docx import Document
+    from app import extract as ex
+    doc = Document()
+    doc.add_paragraph("앞 문단")
+    tbl = doc.add_table(rows=1, cols=2)
+    tbl.rows[0].cells[0].text = "깊은"
+    tbl.rows[0].cells[1].text = "행"
+    el = tbl._tbl.tr_lst[0]
+    for _ in range(ex._DOCX_MAX_DEPTH + 2):
+        el = _wrap_el(el, "sdt")
+    doc.add_paragraph("뒤 문단")
+    text = extract_text(_docx_bytes(doc), _DOCX_MIME, 10_000)["text"]
+    assert "앞 문단" in text
+    assert "뒤 문단" in text
+
+
+# ---- WP-2659: PPTX 노트 자리표시자 없음·셀 탭·후퇴 실패 ----
+
+def _pptx_two_slides():
+    """텍스트 상자 「하나」·「둘」 슬라이드 2장짜리 Presentation(테스트 도우미, WP-2659)."""
+    from pptx import Presentation
+    from pptx.util import Inches
+    prs = Presentation()
+    for label in ("하나", "둘"):
+        slide = prs.slides.add_slide(prs.slide_layouts[6])
+        slide.shapes.add_textbox(Inches(1), Inches(1), Inches(2), Inches(1)).text_frame.text = label
+    return prs
+
+
+def _pptx_save(prs):
+    import io
+    buf = io.BytesIO()
+    prs.save(buf)
+    return buf.getvalue()
+
+
+def test_pptx_notes_without_body_placeholder():
+    """노트 슬라이드에 본문 자리표시자가 없어도(notes_text_frame None) 추출이 죽지 않는다."""
+    prs = _pptx_two_slides()
+    notes = prs.slides[0].notes_slide
+    ph = notes.notes_placeholder
+    ph._element.getparent().remove(ph._element)
+    text = extract_text(_pptx_save(prs), _PPTX_MIME, 10_000)["text"]
+    assert "하나" in text and "둘" in text
+
+
+def test_pptx_cell_tab_folded():
+    """PPTX 표 셀 안 탭은 공백으로 접혀 열 구분처럼 보이지 않는다."""
+    from pptx import Presentation
+    from pptx.util import Inches
+    prs = Presentation()
+    slide = prs.slides.add_slide(prs.slide_layouts[5])
+    gf = slide.shapes.add_table(1, 2, Inches(1), Inches(1), Inches(4), Inches(1))
+    gf.table.cell(0, 0).text = "A\tB"
+    gf.table.cell(0, 1).text = "C"
+    text = extract_text(_pptx_save(prs), _PPTX_MIME, 10_000)["text"]
+    assert "A B\tC" in text.split("\n")
+
+
+def test_pptx_legacy_fallback_failure_skips_only_that_slide(monkeypatch):
+    """새 순회와 후퇴 경로가 모두 첫 슬라이드에서 실패해도 그 슬라이드만 건너뛴다."""
+    from app import extract as ex
+    data = _pptx_save(_pptx_two_slides())
+    calls = {"new": 0, "old": 0}
+    real_new, real_old = ex._iter_pptx_shape_text, ex._legacy_pptx_shape_text
+
+    def new(shapes):
+        calls["new"] += 1
+        if calls["new"] == 1:
+            raise RuntimeError("boom")
+        return real_new(shapes)
+
+    def old(shapes):
+        calls["old"] += 1
+        if calls["old"] == 1:
+            raise RuntimeError("boom")
+        return real_old(shapes)
+
+    monkeypatch.setattr(ex, "_iter_pptx_shape_text", new)
+    monkeypatch.setattr(ex, "_legacy_pptx_shape_text", old)
+    text = extract_text(data, _PPTX_MIME, 10_000)["text"]
+    assert "하나" not in text
+    assert "둘" in text
+
+
+def test_pptx_both_paths_fail_still_reads_notes(monkeypatch):
+    """새 순회·후퇴 경로가 모두 실패한 슬라이드도 노트는 읽는다 (WP-2659)."""
+    from app import extract as ex
+    prs = _pptx_two_slides()
+    prs.slides[0].notes_slide.notes_text_frame.text = "발표자 노트"
+
+    def boom(*a, **k):
+        raise RuntimeError("boom")
+
+    monkeypatch.setattr(ex, "_iter_pptx_shape_text", boom)
+    monkeypatch.setattr(ex, "_legacy_pptx_shape_text", boom)
+    text = extract_text(_pptx_save(prs), _PPTX_MIME, 10_000)["text"]
+    assert "발표자 노트" in text
+    assert "하나" not in text
+
+def test_pptx_broken_notes_on_one_slide_keeps_other_slides(monkeypatch):
+    """한 슬라이드의 노트 읽기가 실패해도 파일 전체가 실패하지 않고 나머지는 남는다 (WP-2659 리뷰)."""
+    from pptx.slide import Slide
+
+    prs = _pptx_two_slides()
+    prs.slides[1].notes_slide.notes_text_frame.text = "둘째 노트"
+    data = _pptx_save(prs)
+    original = Slide.has_notes_slide
+    calls = {"n": 0}
+
+    def flaky(self):
+        calls["n"] += 1
+        if calls["n"] == 1:
+            raise KeyError("rId9")
+        return original.fget(self)
+
+    monkeypatch.setattr(Slide, "has_notes_slide", property(flaky))
+    text = extract_text(data, _PPTX_MIME, 10_000)["text"]
+    assert "하나" in text
+    assert "둘" in text
+    assert "둘째 노트" in text
+
+
+def test_docx_broken_header_keeps_footer(monkeypatch):
+    """머리글 하나의 순회가 실패해도 바닥글·본문은 남는다 (WP-2659 리뷰)."""
+    from docx import Document
+    from docx.oxml.ns import qn
+    from app import extract as ex
+
+    doc = Document()
+    doc.add_paragraph("본문 글")
+    doc.sections[0].header.paragraphs[0].text = "머리 A"
+    doc.sections[0].footer.paragraphs[0].text = "바닥 B"
+    data = _docx_bytes(doc)
+    real_walk = ex._docx_walk
+
+    def walk(container, *a, **k):
+        if container.tag == qn("w:hdr"):
+            raise ValueError("broken header")
+        return real_walk(container, *a, **k)
+
+    monkeypatch.setattr(ex, "_docx_walk", walk)
+    text = extract_text(data, _DOCX_MIME, 10_000)["text"]
+    assert "본문 글" in text
+    assert "바닥 B" in text
+    assert "머리 A" not in text
