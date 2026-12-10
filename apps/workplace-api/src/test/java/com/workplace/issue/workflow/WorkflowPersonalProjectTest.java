@@ -177,6 +177,11 @@ class WorkflowPersonalProjectTest extends IntegrationTestBase {
   void assignAgent_personal_noRun_assigneeKept() {
     long pid = newProject("PERSONAL");
     long agent = createAgentUserWithMembership("pers-ai");
+    // 개인 작업의 AI 담당은 주인의 개인 비서·공용 비서만 둘 수 있으므로(WP-2639) 이 AI 를 소유자의 개인 비서로 잇는다
+    dsl.update(USER)
+        .set(USER.PERSONAL_ASSISTANT_AGENT_ID, agent)
+        .where(USER.ID.eq(ownerId))
+        .execute();
     seedPublished(pid, agent);
     long issue = createIssue(pid);
     projectService.addMember(ownerId, projectKey(pid), new AddMemberRequest(agent, "MEMBER"));
