@@ -175,7 +175,7 @@ bash .claude/skills/ai-driven-pilot/scripts/board-status.sh <번호> in_progress
 
 **액션별 subagent 프롬프트** (자기완결적이어야 함 — subagent는 메인 대화 못 봄).
 
-> 세션 이름 전달 방식: Agent SDK는 환경변수를 격리하므로 SESSION_NAME 환경변수 직접 전달이 불가하다. prompt 본문에 `SESSION=ps<N>` 형태로 export 명령을 박아넣어 subagent가 첫 명령으로 실행하도록 한다. solver 는 `${SESSION_NAME:-${SESSION:-random}}` 순으로 폴백해 prompt 의 `SESSION=ps<N>` 을 그대로 쓰고, explorer·crosscheck 는 아직 `SESSION` 을 보지 않는다.
+> 세션 이름 전달 방식: Agent SDK는 환경변수를 격리하므로 SESSION_NAME 환경변수 직접 전달이 불가하다. prompt 본문에 `SESSION=ps<N>` 형태로 export 명령을 박아넣어 subagent가 첫 명령으로 실행하도록 한다. solver·explorer·crosscheck 모두 `${SESSION_NAME:-${SESSION:-<고정 이름>}}` 순으로 폴백해 prompt 의 `SESSION=…` 을 그대로 쓰고 `echo "$SESSION"` 으로 값을 보인다. 탐색의 `pe<4hex>` 는 파일럿이 호출 전에 직접 정해(`openssl rand -hex 2` 를 파일럿 쪽에서 한 번 실행) 그 값을 prompt 에 글자 그대로 박는다 — subagent 가 무작위로 만들면 끝의 close 가 이름을 모른다.
 
 #### A. 신규/재처리 → solver
 ```
@@ -215,7 +215,7 @@ Agent(
 
 배경:
 - 이 작업은 ai-driven-pilot이 자율 사이클로 호출함
-- **playwright-cli 세션 이름은 `pc<N>` 사용** (예: 이슈 #38 → `pc38`). 짧게 쓰는 이유는 solver와 동일 (소켓 경로 한도). `SESSION=pc<N>`으로 export 후 진행.
+- **playwright-cli 세션 이름은 `pc<N>` 사용** (예: 이슈 #38 → `pc38`). 짧게 쓰는 이유는 solver와 동일 (소켓 경로 한도). `SESSION=pc<N>`으로 export 후 진행. 단 Bash 도구는 호출마다 새 셸이라 이 할당이 다음 호출에 남지 않는다 — `SESSION=pc<N>` 할당과 이후 playwright-cli 명령은 같은 Bash 호출에 두거나, 매 명령에 실제 이름(`-s=pc<N>`)을 직접 쓴다.
 - 작업 종료 시(통과/회귀/blocked 무관) 반드시 `playwright-cli -s=pc<N> close` (Bash 호출마다 새 셸이라 `$SESSION` 은 비어 있으니 실제 이름을 쓴다) 실행해 세션 leak 방지.
 - 검증 완료 후 stdout 마지막 줄에 다음 중 하나로 보고 (이슈 번호 #N 포함):
   RESULT: #N / passed / closed
@@ -239,8 +239,8 @@ Agent(
 
 배경:
 - 이 작업은 ai-driven-pilot이 자율 사이클로 호출함
-- **playwright-cli 세션 이름은 `pe<rand4>` 사용** (탐색은 이슈 번호 없으니 짧은 hex suffix). 짧게 쓰는 이유는 동일 (소켓 경로 한도). `SESSION=pe$(openssl rand -hex 2)`로 export 후 진행.
-- 작업 종료 시 반드시 `playwright-cli -s=pe<rand4> close`(export 때 정한 실제 이름) (Bash 호출마다 새 셸이라 `$SESSION` 은 비어 있으니 실제 이름을 쓴다) 실행해 세션 leak 방지.
+- **playwright-cli 세션 이름은 `pe<rand4>` 사용** (탐색은 이슈 번호 없으니 짧은 hex suffix). 짧게 쓰는 이유는 동일 (소켓 경로 한도). 파일럿이 호출 전에 `openssl rand -hex 2` 로 값을 정해(예: `1a2b`) prompt 에 `SESSION=pe<4hex>` 꼴로 그 값을 박아 넣는다(`<4hex>` 자리에는 **호출마다 새로 정한** 값을 쓴다 — 예시 값을 그대로 베끼면 병렬 탐색이 같은 세션 이름을 써 서로의 브라우저를 닫는다) — subagent 가 무작위로 만들지 않는다. `SESSION=pe<4hex>` 할당과 이후 playwright-cli 명령은 같은 Bash 호출에 두거나 매 명령에 실제 이름(`-s=pe<4hex>`)을 쓴다.
+- 작업 종료 시 반드시 `playwright-cli -s=pe<4hex> close` 꼴(prompt 에 박힌 실제 이름) (Bash 호출마다 새 셸이라 `$SESSION` 은 비어 있으니 실제 이름을 쓴다) 실행해 세션 leak 방지.
 - 발견된 이슈는 `gh issue create` 직후 explorer 스킬의 안내에 따라 `add-to-board.sh`로 보드에 자동 추가됨.
 - 탐색 완료 후 stdout 마지막 줄에 다음 중 하나로 보고:
   EXPLORER_DONE: <N>,<M>,...     (1건 이상 발견)
