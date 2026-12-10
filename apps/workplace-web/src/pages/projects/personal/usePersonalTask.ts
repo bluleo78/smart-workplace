@@ -28,13 +28,15 @@ export function usePersonalTask(projectKey: string, number: number, options?: { 
   useRegisterAiScreenContext(screenContext);
   // WP-2637 지금 보는 대상 — 🔗·⬆︎·⇧⌘,·⌘. 가 이 개인 작업의 링크·키를 쓴다(팀 이슈는 IssueDetailPage 가 등록).
   // 링크는 팀 이슈와 같은 /projects/<KEY>/issues/<n> 주소다(개인 프로젝트면 열 때 패널로 옮겨 간다).
-  // 로딩·404(원격 삭제)로 data 가 없으면 null 이라 등록이 해제된다. 언마운트(패널 닫힘)에도 해제된다.
-  // 제목(문자열)만 의존해 재조회·version 변경에는 같은 대상을 유지한다(다시 등록하지 않게).
-  const title = data?.summary.title;
+  // 로딩·404(원격 삭제)로 data 가 없거나, 다시 불러오기가 실패해(500·네트워크) 옛 data 만 남았으면 null 이라 등록이 해제된다.
+  // 언마운트(패널 닫힘)에도 해제된다. 제목(문자열)만 의존해 재조회·version 변경에는 같은 대상을 유지한다(다시 등록하지 않게).
+  const title = q.isError ? undefined : data?.summary.title;
   const shareTarget = useMemo<ShareTarget | null>(
     () => (title != null ? issueShareTarget(projectKey, number, title) : null),
     [title, number, projectKey],
   );
-  useRegisterShareTarget(shareTarget);
+  // 데스크톱 넓은 모달·모바일 전체 화면 모두 목록 페이지 위에 뜨는 대화상자 — 'overlay' 층으로 올려
+  // 아래 목록의 줄 선택(selection)·페이지 등록에 단축키 대상을 뺏기지 않게 한다(lib/shareTarget 규칙).
+  useRegisterShareTarget(shareTarget, 'overlay');
   return { q, update, data, shareTarget };
 }

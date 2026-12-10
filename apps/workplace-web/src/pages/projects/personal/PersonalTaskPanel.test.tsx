@@ -6,6 +6,7 @@ import { http, HttpResponse } from 'msw'
 import { Route, Routes } from 'react-router-dom'
 import { afterEach, expect, test, vi } from 'vitest'
 
+import { useRegisterShareTarget } from '@/components/share/useRegisterShareTarget'
 import { useShareHotkeys } from '@/components/share/useShareHotkeys'
 import { PersonalProjectDetail } from '@/pages/projects/personal/PersonalProjectDetail'
 import { shellHandlers } from '@/test/msw/baseHandlers'
@@ -37,7 +38,8 @@ const PROJECT = createProject({ id: 7, key: KEY, name: '개인 작업', type: 'P
  * 상세 재조회 수(detailGets)로 「다른 곳에서 갱신된 뒤」 시점을 잡을 수 있게 한다(모바일 테스트와 같은 방식).
  */
 function stubVersioned() {
-  const server = { version: 3, detailGets: 0, patches: [] as Record<string, unknown>[] }
+  // fail — 참이면 상세 GET 이 500 을 돌려준다(다시 불러오기 실패를 흉내 낸다, WP-2637 리뷰 후속).
+  const server = { version: 3, detailGets: 0, patches: [] as Record<string, unknown>[], fail: false }
   const issue = () => createIssue({ projectKey: KEY, number: 1, title: TITLE, version: server.version })
   const detail = () => createIssueDetail({ summary: issue(), body: '영수증은 드라이브 폴더에 있음' })
   const handlers = [
@@ -45,6 +47,7 @@ function stubVersioned() {
     http.get(`${BASE}/issues`, () => HttpResponse.json(createIssueSearchResponse([issue()]))),
     http.get(`${BASE}/issues/1`, () => {
       server.detailGets++
+      if (server.fail) return HttpResponse.json({ message: 'boom' }, { status: 500 })
       return HttpResponse.json(detail())
     }),
     http.patch(`${BASE}/issues/1`, async ({ request }) => {
@@ -159,4 +162,42 @@ test('작업을 못 찾으면(404) 링크 단추가 없다', async () => {
   await screen.findByTestId('personal-task-panel-notfound')
   expect(screen.queryByTestId('copy-link-button')).not.toBeInTheDocument()
   expect(screen.queryByTestId('issue-link-menu')).not.toBeInTheDocument()
+})
+
+// WP-2637 리뷰 후속: 다시 불러오기가 실패하면(500) 옛 data 가 남아도 공유 대상을 내린다 — 🔗·⋯ 가 사라진다.
+test('다시 불러오기가 500 으로 실패하면 링크 단추가 사라진다', async () => {
+  const { server, queryClient } = await openPanel()
+  const modal = screen.getByTestId('personal-task-modal')
+  expect(await within(modal).findByTestId('issue-link-menu')).toBeInTheDocument()
+  server.fail = true
+  await act(() => queryClient.invalidateQueries())
+  await waitFor(() => expect(within(modal).queryByTestId('issue-link-menu')).not.toBeInTheDocument())
+  expect(within(modal).queryByRole('button', { name: /^링크 복사/ })).not.toBeInTheDocument()
+})
+
+// WP-2637 리뷰 후속: 모달은 페이지 위 대화상자라 overlay 층 — 아래 목록이 줄 선택(selection)을 등록해 둬도 단축키는 이 작업을 쓴다.
+const OTHER_ROW = { kind: 'issue', url: 'https://example.test/other', title: '다른 줄', key: 'PME-9' } as const
+function SelectionTargetHost() {
+  useRegisterShareTarget(OTHER_ROW, 'selection')
+  return null
+}
+
+test('목록 줄 선택이 등록돼 있어도 열린 모달의 ⇧⌘, 는 이 작업의 링크를 복사한다', async () => {
+  const stub = stubVersioned()
+  renderScreen(
+    <>
+      <ShareHotkeysHost />
+      <SelectionTargetHost />
+      <Routes>
+        <Route path="/projects/:key" element={<PersonalProjectDetail project={PROJECT} />} />
+      </Routes>
+    </>,
+    { path: `/projects/${KEY}?task=1`, handlers: [...stub.handlers, ...shellHandlers] },
+  )
+  await screen.findAllByText(TITLE)
+  vi.spyOn(navigator, 'platform', 'get').mockReturnValue('Win32')
+  act(() => {
+    window.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, cancelable: true, code: 'Comma', key: '<', ctrlKey: true, shiftKey: true }))
+  })
+  await waitFor(async () => expect(await navigator.clipboard.readText()).toBe(taskLink()))
 })
