@@ -182,7 +182,8 @@ describe('노트', () => {
   it('get·create·update_wiki_page: updatedBy 를 빼고 version·updatedAt 은 유지한다', async () => {
     for (const [name, args] of [
       ['get_wiki_page', { pageId: 5 }],
-      ['create_wiki_page', { spaceId: 1, title: 'N' }],
+      // WP-2628: 생성 응답도 기본은 줄인 뷰라 returnBody 로 상세를 받아 updatedAt 유지를 확인한다.
+      ['create_wiki_page', { spaceId: 1, title: 'N', returnBody: true }],
       // WP-2505: 저장 응답은 줄인 뷰({pageId, version…})라 updatedAt 이 없다 — returnBody 로 상세를 받을 때는 지금처럼 updatedBy 만 빠지고 updatedAt 이 남는다.
       ['update_wiki_page', { pageId: 5, version: 3, body: 'c', returnBody: true }],
     ] as const) {
@@ -225,10 +226,14 @@ describe('노트 요약·판 기록·복원 (WP-357)', () => {
     expect(JSON.stringify(body.revisions)).not.toMatch(/"id"|\b(9|10|11)\b/);
   });
 
-  it('restore_wiki_revision: 저장과 같은 페이지 뷰라 updatedBy 가 없다', async () => {
-    const body = out(await find(tools(), 'restore_wiki_revision').handler({ pageId: 5, version: 2 }));
-    expect(userIdLeaks(body)).toEqual([]);
-    expect(body).toMatchObject({ version: 5, updatedAt: 't' });
+  it('restore_wiki_revision: 기본 응답은 줄인 뷰(updatedAt 없음), returnBody 면 updatedAt 유지 — 둘 다 updatedBy 없음 (WP-2628)', async () => {
+    const slim = out(await find(tools(), 'restore_wiki_revision').handler({ pageId: 5, version: 2 }));
+    expect(userIdLeaks(slim)).toEqual([]);
+    expect(slim).toMatchObject({ pageId: 5, version: 5 });
+    expect(slim).not.toHaveProperty('updatedAt');
+    const full = out(await find(tools(), 'restore_wiki_revision').handler({ pageId: 5, version: 2, returnBody: true }));
+    expect(userIdLeaks(full)).toEqual([]);
+    expect(full).toMatchObject({ version: 5, updatedAt: 't' });
   });
 });
 

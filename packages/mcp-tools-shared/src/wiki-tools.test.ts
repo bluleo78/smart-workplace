@@ -169,7 +169,7 @@ describe('buildWikiTools', () => {
     vi.mocked(c.restoreWikiRevision).mockResolvedValue({ id: 7, version: 6, body: '복원본', updatedBy: 11 });
     const out = JSON.parse(resultText(await tool(c, 'restore_wiki_revision').handler({ pageId: 7, version: 2 })));
     expect(c.restoreWikiRevision).toHaveBeenCalledWith(7, 2);
-    expect(out).toEqual({ id: 7, version: 6, body: '복원본' }); // updatedBy(숫자 사용자 ID)는 제거
+    expect(out).toEqual({ pageId: 7, version: 6, bodyLength: 3 }); // WP-2628: 줄인 뷰 — 본문·updatedBy(숫자 사용자 ID) 없음
   });
 
   it('WP-357: restore_wiki_revision 은 덮어쓰는 쓰기라 destructive 이고 멱등이 아니며, version 누락·0 을 거부한다', async () => {
@@ -185,7 +185,7 @@ describe('buildWikiTools', () => {
     vi.mocked(c.createWikiPage).mockResolvedValue({ id: 2, title: '새 페이지' });
     const out = await tool(c, 'create_wiki_page').handler({ spaceId: 5, title: '새 페이지' });
     expect(c.createWikiPage).toHaveBeenCalledWith(5, { parentId: null, title: '새 페이지' });
-    expect(JSON.parse(resultText(out))).toMatchObject({ id: 2 });
+    expect(JSON.parse(resultText(out))).toMatchObject({ pageId: 2 });
   });
 
   it('create_wiki_page → parentId 지정 시 그대로 전달', async () => {
@@ -228,7 +228,7 @@ describe('buildWikiTools', () => {
     const out = JSON.parse(resultText(await tool(c, 'create_wiki_page').handler({ spaceId: 5, html })));
     expect(c.createWikiPage).toHaveBeenCalledWith(5, { parentId: null, title: '대시보드' });
     expect(vi.mocked(c.updateWikiPage).mock.calls[0]).toStrictEqual([2, { version: 1, body: '```html-embed\n' + html + '\n```' }]);
-    expect(out).toMatchObject({ id: 2, version: 2 });
+    expect(out).toMatchObject({ pageId: 2, version: 2 });
     expect(out).not.toHaveProperty('updatedBy');
   });
 
@@ -305,7 +305,7 @@ describe('buildWikiTools', () => {
     expect(c.createWikiHtmlPage).toHaveBeenCalledWith(5, { parentId: null, title: '3분기 회고', html });
     expect(c.createWikiPage).not.toHaveBeenCalled();
     expect(c.updateWikiPage).not.toHaveBeenCalled();
-    expect(out).toMatchObject({ id: 8, kind: 'HTML', version: 2 });
+    expect(out).toMatchObject({ pageId: 8, kind: 'HTML', version: 2 });
     expect(out).not.toHaveProperty('html');
     expect(out).not.toHaveProperty('updatedBy');
     // asDocument 는 html 과 함께(body 없이)만.
@@ -880,5 +880,106 @@ describe('WP-2506: get_wiki_page 부분 읽기', () => {
     for (const bad of [{ outline: true, section: 'a' }, { outline: true, offset: 1 }, { section: 'a', limit: 3 }, { offset: 0 }, { limit: 2001 }, { section: '' }, { ifVersion: 0 }]) {
       await expect(read(c, bad)).rejects.toThrow();
     }
+  });
+});
+
+// WP-2628: 노트 만들기·판 되돌리기 응답을 줄인다 — update_wiki_page(WP-2505)처럼 본문은 returnBody:true 일 때만.
+describe('WP-2628 생성·되돌리기 줄인 응답', () => {
+  const html10k = '<p>' + 'x'.repeat(10_000) + '</p>';
+  const htmlBody = '```html-embed\n' + html10k + '\n```';
+  const setupHtml = () => {
+    const c = mockClient();
+    vi.mocked(c.createWikiPage).mockResolvedValue({ id: 2, spaceId: 5, parentId: null, title: '대시보드', version: 1 });
+    vi.mocked(c.updateWikiPage).mockResolvedValue({ id: 2, spaceId: 5, parentId: null, title: '대시보드', version: 2, body: htmlBody, updatedBy: 9 });
+    return c;
+  };
+
+  it('create_wiki_page html → 본문·HTML 원문 없이 pageId·version·요약', async () => {
+    const c = setupHtml();
+    const out = JSON.parse(resultText(await tool(c, 'create_wiki_page').handler({ spaceId: 5, title: '대시보드', html: html10k })));
+    expect(out).toEqual({ pageId: 2, spaceId: 5, parentId: null, title: '대시보드', version: 2, bodyLength: htmlBody.length, htmlEmbedBlocks: 1 });
+    expect(JSON.stringify(out).length).toBeLessThan(500);
+  });
+
+  it('returnBody: true 면 지금처럼 본문이 온다', async () => {
+    const c = setupHtml();
+    const out = JSON.parse(resultText(await tool(c, 'create_wiki_page').handler({ spaceId: 5, title: '대시보드', html: html10k, returnBody: true })));
+    expect(out.body).toBe(htmlBody);
+    expect(out.pageId).toBe(2);
+    expect(out).not.toHaveProperty('updatedBy');
+  });
+
+  it('create_wiki_page body(Markdown) 도 줄인다', async () => {
+    const c = mockClient();
+    vi.mocked(c.createWikiPage).mockResolvedValue({ id: 3, spaceId: 5, parentId: null, title: '회의록', version: 1 });
+    vi.mocked(c.updateWikiPage).mockResolvedValue({ id: 3, spaceId: 5, parentId: null, title: '회의록', version: 2, body: '# 안건\n- 하나' });
+    const out = JSON.parse(resultText(await tool(c, 'create_wiki_page').handler({ spaceId: 5, title: '회의록', body: '# 안건\n- 하나' })));
+    expect(out).not.toHaveProperty('body');
+    expect(out.bodyLength).toBe(9);
+    expect(out).not.toHaveProperty('htmlEmbedBlocks');
+  });
+
+  it('본문 없는 생성도 줄인다', async () => {
+    const c = mockClient();
+    vi.mocked(c.createWikiPage).mockResolvedValue({ id: 2, spaceId: 5, parentId: null, title: '빈', version: 1, body: '' });
+    const out = JSON.parse(resultText(await tool(c, 'create_wiki_page').handler({ spaceId: 5, title: '빈' })));
+    expect(out).toEqual({ pageId: 2, spaceId: 5, parentId: null, title: '빈', version: 1, bodyLength: 0 });
+  });
+
+  it('asDocument 도 줄이고 kind 를 싣는다', async () => {
+    const c = mockClient();
+    const html = '<html><head><title>3분기 회고</title></head><body>x</body></html>';
+    vi.mocked(c.createWikiHtmlPage).mockResolvedValue({ id: 8, kind: 'HTML', version: 2, body: '3분기 회고', html, updatedBy: 9 });
+    const out = JSON.parse(resultText(await tool(c, 'create_wiki_page').handler({ spaceId: 5, html, asDocument: true })));
+    expect(out).toMatchObject({ pageId: 8, kind: 'HTML', version: 2, bodyLength: 6 });
+    expect(out).not.toHaveProperty('html');
+    expect(out).not.toHaveProperty('body');
+    const full = JSON.parse(resultText(await tool(c, 'create_wiki_page').handler({ spaceId: 5, html, asDocument: true, returnBody: true })));
+    expect(full.body).toBe('3분기 회고');
+    expect(full).not.toHaveProperty('html');
+  });
+
+  it('restore_wiki_revision 도 줄인다', async () => {
+    const c = mockClient();
+    vi.mocked(c.restoreWikiRevision).mockResolvedValue({ id: 7, spaceId: 1, parentId: null, title: 'T', version: 6, body: '복원본', updatedBy: 11, url: '/w/7' });
+    const out = JSON.parse(resultText(await tool(c, 'restore_wiki_revision').handler({ pageId: 7, version: 2 })));
+    expect(out).toEqual({ pageId: 7, spaceId: 1, parentId: null, title: 'T', version: 6, url: '/w/7', bodyLength: 3 });
+    const full = JSON.parse(resultText(await tool(c, 'restore_wiki_revision').handler({ pageId: 7, version: 2, returnBody: true })));
+    expect(full.body).toBe('복원본');
+    expect(full).not.toHaveProperty('updatedBy');
+  });
+
+  it('서버 응답에 일부 필드가 없어도 오류 없이 빠진다', async () => {
+    const c = mockClient();
+    vi.mocked(c.restoreWikiRevision).mockResolvedValue({ id: 7, version: 6 });
+    const out = JSON.parse(resultText(await tool(c, 'restore_wiki_revision').handler({ pageId: 7, version: 2 })));
+    expect(out).toEqual({ pageId: 7, version: 6 });
+  });
+
+  it('html-embed 펜스가 4개 백틱이어도 센다', async () => {
+    const c = mockClient();
+    vi.mocked(c.restoreWikiRevision).mockResolvedValue({ id: 7, version: 6, body: '````html-embed\na\n````\n\n```html-embed\nb\n```' });
+    const out = JSON.parse(resultText(await tool(c, 'restore_wiki_revision').handler({ pageId: 7, version: 2 })));
+    expect(out.htmlEmbedBlocks).toBe(2);
+  });
+
+  it('인용·목록 안 html-embed 블록도 세고, html-embed-foo 같은 다른 이름은 세지 않는다', async () => {
+    const c = mockClient();
+    vi.mocked(c.restoreWikiRevision).mockResolvedValue({
+      id: 7,
+      version: 6,
+      body: '> ```html-embed\n> a\n> ```\n\n- ```html-embed\n  b\n  ```\n\n```html-embed-foo\nc\n```',
+    });
+    const out = JSON.parse(resultText(await tool(c, 'restore_wiki_revision').handler({ pageId: 7, version: 2 })));
+    expect(out.htmlEmbedBlocks).toBe(2);
+  });
+
+  it('HTML 문서(kind HTML)는 원본 없이 원본 크기(htmlLength)를 알린다', async () => {
+    const c = mockClient();
+    const html = '<html><body>' + 'x'.repeat(5000) + '</body></html>';
+    vi.mocked(c.createWikiHtmlPage).mockResolvedValue({ id: 8, kind: 'HTML', version: 2, body: 'x', html });
+    const out = JSON.parse(resultText(await tool(c, 'create_wiki_page').handler({ spaceId: 5, title: 't', html, asDocument: true })));
+    expect(out).toMatchObject({ pageId: 8, kind: 'HTML', bodyLength: 1, htmlLength: html.length });
+    expect(out).not.toHaveProperty('html');
   });
 });

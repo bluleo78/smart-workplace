@@ -1185,6 +1185,9 @@ exports[`buildSharedTools > 도구별 입력 JSON 스키마 스냅샷 1`] = `
           "maximum": 9007199254740991,
           "type": "integer",
         },
+        "returnBody": {
+          "type": "boolean",
+        },
         "spaceId": {
           "exclusiveMinimum": 0,
           "maximum": 9007199254740991,
@@ -3708,6 +3711,9 @@ exports[`buildSharedTools > 도구별 입력 JSON 스키마 스냅샷 1`] = `
           "exclusiveMinimum": 0,
           "maximum": 9007199254740991,
           "type": "integer",
+        },
+        "returnBody": {
+          "type": "boolean",
         },
         "version": {
           "maximum": 9007199254740991,
