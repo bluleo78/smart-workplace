@@ -35,7 +35,18 @@ export function normalizeSummaryBullets(text: string): string {
     .join('\n');
 }
 
-/** 노트 제목·본문을 받아 최상위 항목마다 한 줄씩 `• ` 목록 요약을 돌려준다. 본문은 <note> 로 감싸 지시와 분리한다. */
+/** WP-2635: 요약 카드가 보여 줄 최대 줄 수 — 프롬프트(WIKI_SUMMARIZE_PROMPT)의 「최대 10줄」과 같은 값. */
+export const MAX_SUMMARY_LINES = 10;
+
+/**
+ * WP-2635: 요약을 앞 `max` 줄로 자른다 — 프롬프트 상한을 모델이 어겨도 카드가 길어지지 않게 하는 안전장치다.
+ * 프롬프트가 중요한 것을 앞에 두라고 하므로 넘친 뒤쪽을 버린다. 빈 문자열은 그대로 돌려준다.
+ */
+export function limitSummaryLines(text: string, max: number = MAX_SUMMARY_LINES): string {
+  return text.split('\n').slice(0, max).join('\n');
+}
+
+/** 노트 제목·본문을 받아 중요한 것 위주 최대 10줄의 `• ` 목록 요약을 돌려준다. 본문은 <note> 로 감싸 지시와 분리한다. */
 export async function runWikiSummarize(
   i: WikiSummarizeInput,
   deps: RunAgentDeps,
@@ -43,5 +54,5 @@ export async function runWikiSummarize(
   const userMessage = `제목: ${i.title}\n\n<note>\n${escapeNoteBody(i.body)}\n</note>`;
   // 모델 우선순위(요청 body > redeem 응답 > env/기본값)·로그 태그 형식은 runText 가 처리한다.
   const text = await runText(WIKI_SUMMARIZE_PROMPT, userMessage, i, deps, 'wiki-summarize');
-  return { summary: normalizeSummaryBullets(text) };
+  return { summary: limitSummaryLines(normalizeSummaryBullets(text)) };
 }
