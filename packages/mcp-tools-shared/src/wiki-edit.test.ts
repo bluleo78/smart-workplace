@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { applyWikiEdits, buildMergeDiff, buildOutline, countChangedLines, diffLines, parseHeadings, readLineRange, readSection, sectionRange } from './wiki-edit.js';
+import { applyWikiEdits, buildMergeDiff, buildOutline, countChangedLines, countWikiEditLines, diffLines, parseHeadings, readLineRange, readSection, sectionRange } from './wiki-edit.js';
 
 const lines = (s: string) => s.split('\n');
 
@@ -256,5 +256,29 @@ describe('readLineRange (WP-2506)', () => {
   });
   it('빈 본문은 totalLines 0', () => {
     expect(readLineRange('', 1, 5)).toMatchObject({ totalLines: 0, text: '' });
+  });
+});
+
+describe('countWikiEditLines (WP-2668)', () => {
+  const long = Array.from({ length: 3000 }, (_, i) => `줄 ${i}`).join('\n');
+  it('3000줄 노트의 1줄째와 3000줄째를 고치면 2', () => {
+    expect(countWikiEditLines(long, [{ oldText: '줄 0\n', newText: 'X\n' }, { oldText: '\n줄 2999', newText: '\nY' }])).toBe(2);
+  });
+  it('앞뒤 문맥 3줄을 넣은 한 줄 수정은 1', () => {
+    expect(countWikiEditLines(long, [{ oldText: '줄 10\n줄 11\n줄 12\n줄 13\n줄 14\n줄 15\n줄 16', newText: '줄 10\n줄 11\n줄 12\nZ\n줄 14\n줄 15\n줄 16' }])).toBe(1);
+  });
+  it('섹션 교체와 먼 찾아 바꾸기를 섞으면 단계마다 센 합', () => {
+    const body = ['## 일정', '- 1일', '- 2일', '## 메모', ...Array.from({ length: 2500 }, (_, i) => `본문 ${i}`), '## 비용', '- 3원'].join('\n');
+    expect(countWikiEditLines(body, [{ section: '## 일정', content: '## 일정\n- 15일' }, { oldText: '- 3원', newText: '- 5원' }])).toBe(3);
+  });
+  it('CRLF 본문에 LF 로 보낸 여러 줄 edit 는 바뀐 줄만 센다', () => {
+    const crlf = Array.from({ length: 3000 }, (_, i) => `줄 ${i}`).join('\r\n');
+    expect(countWikiEditLines(crlf, [{ oldText: '줄 5\n줄 6', newText: '줄 5\nW' }, { oldText: '줄 2990', newText: 'V' }])).toBe(2);
+  });
+  it('같은 글로 바꾸면 0', () => {
+    expect(countWikiEditLines(long, [{ oldText: '\n줄 7\n', newText: '\n줄 7\n' }])).toBe(0);
+  });
+  it('뒤 edit 가 앞 edit 가 넣은 줄을 다시 고치면 단계마다 센다(2)', () => {
+    expect(countWikiEditLines(long, [{ oldText: '줄 100\n', newText: 'A\n' }, { oldText: 'A\n', newText: 'B\n' }])).toBe(2);
   });
 });
