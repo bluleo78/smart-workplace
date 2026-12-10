@@ -32,6 +32,40 @@ opencode_env() {
   mkdir -p "$XDG_DATA_HOME" "$(dirname "$OPENCODE_CONFIG_FILE")" && chmod 700 "$AI_DIR/opencode" "$(dirname "$OPENCODE_CONFIG_FILE")"
 }
 
+# 4a. 설정 폴더 의존성 시드(WP-2650) — opencode run 이 실행 중 @opencode-ai/plugin 을 ~/.config/opencode 에 설치하다 OOM 이 나므로,
+#     이미지에 미리 설치해 둔 시드(package.json·package-lock.json·node_modules)를 부팅 때 설정 폴더로 복사한다. 설정 폴더에 이 세 항목이 있으면
+#     opencode 가 설치하지 않는다(실측). plugin 버전이 같으면 다시 복사하지 않고, 다르면(이미지 갱신) 바꾼다. opencode.json·AGENTS.md 는 건드리지 않는다.
+#     실패해도 부팅을 막지 않는다(경고 뒤 0 — 최악은 예전처럼 실행 중 설치).
+OPENCODE_CONFIG_SEED=${OPENCODE_CONFIG_SEED:-/opt/genia/opencode-config-seed} # 이미지가 빌드 때 설치해 둔 시드 폴더
+seed_opencode_deps() {
+  local seed="$OPENCODE_CONFIG_SEED" dir tmp rel want have
+  dir=$(dirname "$OPENCODE_CONFIG_FILE")
+  rel=node_modules/@opencode-ai/plugin/package.json
+  if [ ! -f "$seed/$rel" ]; then
+    log "경고: OpenCode 의존성 시드($seed)가 없습니다 — opencode 가 실행 중 설치를 시도할 수 있습니다"
+    return 0
+  fi
+  want=$(jq -r '.version // empty' "$seed/$rel" 2>/dev/null)
+  have=$(jq -r '.version // empty' "$dir/$rel" 2>/dev/null)
+  # 세 항목이 모두 있고 plugin 버전이 같을 때만 건너뛴다 — lock·package.json 이 빠진 채 남으면 opencode 가 다시 설치한다.
+  if [ -n "$want" ] && [ "$want" = "$have" ] && [ -f "$dir/package.json" ] && [ -f "$dir/package-lock.json" ]; then
+    return 0
+  fi
+  tmp="$dir/.seed-$$"
+  rm -rf "$tmp"
+  if mkdir -p "$tmp" \
+     && cp -a "$seed/package.json" "$seed/package-lock.json" "$seed/node_modules" "$tmp/" \
+     && rm -rf "$dir/package.json" "$dir/package-lock.json" "$dir/node_modules" \
+     && mv "$tmp/package.json" "$tmp/package-lock.json" "$tmp/node_modules" "$dir/"; then
+    rm -rf "$tmp"
+    log "OpenCode 의존성 시드를 $dir 에 복사했습니다(@opencode-ai/plugin $want)"
+  else
+    rm -rf "$tmp"
+    log "경고: OpenCode 의존성 시드를 복사하지 못했습니다 — opencode 가 실행 중 설치를 시도할 수 있습니다"
+  fi
+  return 0
+}
+
 # 1c. 사내 모델 서버 루트 CA(genia-root) — OpenCode(Bun)는 시스템 CA 저장소를 기본으로 읽지 않아, 위치 추가 CA 가 없으면 사설 루트로 서명된
 #     사내 모델 서버에 TLS 로 붙지 못한다(11-09). 루트 + 위치 추가 CA 묶음을 NODE_EXTRA_CA_CERTS 로 넘긴다(Gen:iA Code 의 genia_ca 와 같은 짝).
 GENIA_ROOT_CRT=${GENIA_ROOT_CRT:-/usr/local/share/ca-certificates/genia-root.crt} # 사내 모델 서버의 루트 CA(공개 인증서, 이미지가 둔다)

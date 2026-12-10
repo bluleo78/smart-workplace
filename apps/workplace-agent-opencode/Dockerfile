@@ -155,11 +155,18 @@ COPY --chown=1001:1001 apps/workplace-agent-genia-code/skills/ /home/agent/.agen
 # (bin/lib-opencode.sh write_opencode_config, 구동기의 OPENCODE_CONFIG_CONTENT)가 그대로 먹는지 확인한다. 플러그인 받기 뒤에 두어 버전만 올릴 때
 # 그 단계를 다시 하지 않는다. npm 패키지는 플랫폼별 실행 파일을 optionalDependencies 로 받아 postinstall 이 잇는다(이 베이스는 glibc x64·arm64).
 # 전역 설치라 root 로 하고, npm 캐시가 agent 홈에 root 소유로 남지 않게 HOME 을 /root 로 둔다. 버전은 엔트리포인트가 opencode --version 으로 남긴다.
+# 설정 폴더 시드(WP-2650) — opencode run 은 매번 ~/.config/opencode 에 @opencode-ai/plugin 을 설치하려 들고, 저사양 Pod 에서 그 설치가 OOM 을 낸다.
+# 그 폴더에 package.json·package-lock.json·node_modules 가 이미 있으면 설치하지 않으므로(실측), 같은 버전을 빌드 때 시드 폴더에 설치해 두고
+# 엔트리포인트가 부팅 때 설정 폴더로 복사한다(seed_opencode_deps). OPENCODE_VERSION 을 올릴 때 같은 번호의 @opencode-ai/plugin 이 있어야 한다(opencode 가 자기 버전과 같은 번호를 요구한다 — 실측). 읽기만 되면 되므로 agent 가 읽을 수 있게 둔다(umask 기본).
 USER root
 ARG OPENCODE_VERSION=1.18.31
 RUN set -eux; \
     export HOME=/root; \
     npm install -g --no-fund --no-audit "opencode-ai@${OPENCODE_VERSION}"; \
+    mkdir -p /opt/genia/opencode-config-seed; \
+    npm install --no-fund --no-audit --save-exact --prefix /opt/genia/opencode-config-seed "@opencode-ai/plugin@${OPENCODE_VERSION}"; \
+    test -f /opt/genia/opencode-config-seed/node_modules/@opencode-ai/plugin/package.json; \
+    test -f /opt/genia/opencode-config-seed/package-lock.json; \
     npm cache clean --force; \
     opencode --version
 # 사내 모델 서버의 루트 CA(공개 인증서, Gen:iA Code 이미지와 같은 파일) — 시스템 CA 에 넣어 curl·git(과 setup_ca 의 합친 번들)이 믿게 한다(root 만 할 수 있다).
