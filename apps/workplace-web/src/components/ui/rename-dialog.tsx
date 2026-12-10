@@ -6,6 +6,7 @@ import { useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { FormError } from '@/components/ui/form-field';
 import { Input } from '@/components/ui/input';
+import { useFieldHint } from '@/hooks/useFieldHint';
 import { useSingleLineEnter } from '@/hooks/useSingleLineEnter';
 
 import {
@@ -67,6 +68,8 @@ export function RenameDialog({
   const [dirty, setDirty] = useState(false);
   // Enter 확인 — 한글 조합 Enter·macOS Chrome 확정 직후 꼬리 Enter 는 확인으로 보지 않는다(WP-331).
   const enterKey = useSingleLineEnter();
+  // 실패 안내(FormError)와 입력 칸을 aria-describedby 로 잇는다 — 칸에 다시 초점이 올 때 실패 까닭도 함께 읽히게(WP-2674).
+  const hint = useFieldHint(!!error);
 
   // 열리는 렌더에서 바로 초기값을 맞춘다 — 효과로 맞추면 Radix 자동 포커스(자식 효과)가 빈 값을 보고, 그걸 고치려 두었던 늦은
   // 포커스 타이머가 부하에서 사용자가 친 글자를 덮어썼다. 열린 동안 initialValue 가 바뀌어도 고치던 값은 그대로 둔다.
@@ -122,10 +125,10 @@ export function RenameDialog({
           onCompositionEnd={enterKey.onCompositionEnd}
           onKeyDown={(e) => enterKey.handleEnter(e, () => void handleConfirm())}
           maxLength={maxLength}
-          aria-invalid={!!error}
+          {...hint.inputProps}
           data-testid="rename-dialog-input"
         />
-        <FormError data-testid="rename-dialog-error">{error}</FormError>
+        <FormError id={hint.id} data-testid="rename-dialog-error">{error}</FormError>
         <DialogFooter>
           <Button variant="outline" onClick={onClose}>
             취소
