@@ -21,7 +21,6 @@ describe('wiki-agent 정의', () => {
       'mcp__workplace__list_my_wiki_pages', // WP-1766: 내 최근·즐겨찾기 노트
       'mcp__workplace__create_wiki_page',
       'mcp__workplace__update_wiki_page',
-      'mcp__workplace__edit_wiki_page', // WP-2505: 부분 수정
       'mcp__workplace__move_wiki_page', // #855: 페이지 이동
       'mcp__workplace__restore_wiki_revision', // WP-357: 이전 판 복원(직접 실행)
       'mcp__workplace__propose_delete_wiki_page', // #856: 페이지 삭제 제안
@@ -79,5 +78,14 @@ describe('wiki-agent 정의', () => {
   it('AI Chat 에서는 이미지를 넣을 수 없다고 안내하고 upload_file 은 싣지 않는다 (WP-424)', () => {
     expect(loaded['wiki-agent'].prompt).toContain('AI Chat 에서는 이미지를 넣을 수 없습니다');
     expect(loaded['wiki-agent'].tools).not.toContain('mcp__workplace__upload_file');
+  });
+
+  // WP-2630: 노트 수정 도구는 update_wiki_page 하나다 — 일부만 고치는 요청은 그 도구의 edits 로 안내하고 edit_wiki_page 는 쓰지 않는다.
+  it('한 곳만 고치는 요청은 update_wiki_page 의 edits 로 안내한다 (WP-2630)', () => {
+    const prompt = loaded['wiki-agent'].prompt;
+    expect(prompt).toContain('update_wiki_page(pageId, edits[], version?)');
+    expect(prompt).toContain('`update_wiki_page` 의 `edits` 로 그 부분만');
+    expect(prompt).not.toContain('edit_wiki_page');
+    expect(loaded['wiki-agent'].tools).not.toContain('mcp__workplace__edit_wiki_page');
   });
 });

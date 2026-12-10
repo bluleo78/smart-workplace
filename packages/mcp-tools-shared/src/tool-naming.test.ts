@@ -108,9 +108,8 @@ const names = tools.map((t) => t.name);
  * 지금은 이 테스트가 규칙을 전면 강제한다. 새 예외는 여기에 이유와 바꿀 이슈를 주석으로 적어 넣는다(메커니즘은 유지).
  * `get_` 이 여러 건을 돌려주는 도구는 기계로 가릴 수 없어 손으로 적는다(규칙: 여러 건은 `list_`, 한 건만 `get_`).
  */
-// edit_wiki_page(WP-2505): 승인된 기획안(WP-2498)이 Notion·Claude str_replace 와 같은 「찾아 바꾸기」 도구 이름으로 정했고, 외부 MCP 클라이언트·모델이 이름만 보고 부분 수정임을 알게 하려는 것이다.
-// 규칙(`edit_` 금지)과 부딪히므로 이름을 바꿀지는 검토 때 정한다(바꾸면 이 예외를 지우고 이름만 고치면 된다) — 내가 정한 것.
-const SHARED_NAMING_EXCEPTIONS: string[] = ['edit_wiki_page'];
+// WP-2630: edit_wiki_page(WP-2505 때의 `edit_` 이름 예외)는 update_wiki_page 의 edits 로 합쳐져 사라졌다 — 예외 없음.
+const SHARED_NAMING_EXCEPTIONS: string[] = [];
 
 describe('공유 도구 명명 규칙 (WP-347)', () => {
   it(`예외 목록 밖의 공유 도구 이름은 규칙(snake_case·${SHARED_TOOL_NAME_MAX_LENGTH}자 이하·edit_/save_/set_ 금지)을 지킨다`, () => {

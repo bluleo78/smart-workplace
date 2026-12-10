@@ -30,7 +30,6 @@ exports[`buildUserTools > 노출 도구 이름·kind 스냅샷 1`] = `
   "dismiss_mail_todo:write",
   "draft_issue_from_mail:read",
   "draft_mail_reply:read",
-  "edit_wiki_page:write",
   "export_issues:write",
   "flag_mail:write",
   "get_agent_availability:read",
