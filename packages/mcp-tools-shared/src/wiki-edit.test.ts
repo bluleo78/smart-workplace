@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { applyWikiEdits, buildMergeDiff, buildOutline, countChangedLines, countEditLines, countWikiEditLines, diffLines, myersHunks, parseHeadings, readLineRange, readSection, sectionRange } from './wiki-edit.js';
+import { applyWikiEdits, buildMergeDiff, buildOutline, countChangedLines, countEditLines, applyWikiEditsWithCount, diffLines, myersHunks, parseHeadings, readLineRange, readSection, sectionRange } from './wiki-edit.js';
 
 const lines = (s: string) => s.split('\n');
 
@@ -363,26 +363,45 @@ describe('countEditLines (WP-2631 리뷰 후속)', () => {
     });
   });
 
-describe('countWikiEditLines (WP-2668)', () => {
+describe('applyWikiEditsWithCount (WP-2668)', () => {
   const long = Array.from({ length: 3000 }, (_, i) => `줄 ${i}`).join('\n');
+  const count = (body: string, edits: Parameters<typeof applyWikiEditsWithCount>[1]) => applyWikiEditsWithCount(body, edits).changedLines;
   it('3000줄 노트의 1줄째와 3000줄째를 고치면 2', () => {
-    expect(countWikiEditLines(long, [{ oldText: '줄 0\n', newText: 'X\n' }, { oldText: '\n줄 2999', newText: '\nY' }])).toBe(2);
+    expect(count(long, [{ oldText: '줄 0\n', newText: 'X\n' }, { oldText: '\n줄 2999', newText: '\nY' }])).toBe(2);
   });
   it('앞뒤 문맥 3줄을 넣은 한 줄 수정은 1', () => {
-    expect(countWikiEditLines(long, [{ oldText: '줄 10\n줄 11\n줄 12\n줄 13\n줄 14\n줄 15\n줄 16', newText: '줄 10\n줄 11\n줄 12\nZ\n줄 14\n줄 15\n줄 16' }])).toBe(1);
+    expect(count(long, [{ oldText: '줄 10\n줄 11\n줄 12\n줄 13\n줄 14\n줄 15\n줄 16', newText: '줄 10\n줄 11\n줄 12\nZ\n줄 14\n줄 15\n줄 16' }])).toBe(1);
   });
-  it('섹션 교체와 먼 찾아 바꾸기를 섞으면 단계마다 센 합', () => {
+  it('섹션 교체와 먼 찾아 바꾸기를 섞으면 바뀐 줄만 센다', () => {
     const body = ['## 일정', '- 1일', '- 2일', '## 메모', ...Array.from({ length: 2500 }, (_, i) => `본문 ${i}`), '## 비용', '- 3원'].join('\n');
-    expect(countWikiEditLines(body, [{ section: '## 일정', content: '## 일정\n- 15일' }, { oldText: '- 3원', newText: '- 5원' }])).toBe(3);
+    expect(count(body, [{ section: '## 일정', content: '## 일정\n- 15일' }, { oldText: '- 3원', newText: '- 5원' }])).toBe(3);
   });
   it('CRLF 본문에 LF 로 보낸 여러 줄 edit 는 바뀐 줄만 센다', () => {
     const crlf = Array.from({ length: 3000 }, (_, i) => `줄 ${i}`).join('\r\n');
-    expect(countWikiEditLines(crlf, [{ oldText: '줄 5\n줄 6', newText: '줄 5\nW' }, { oldText: '줄 2990', newText: 'V' }])).toBe(2);
+    expect(count(crlf, [{ oldText: '줄 5\n줄 6', newText: '줄 5\nW' }, { oldText: '줄 2990', newText: 'V' }])).toBe(2);
   });
   it('같은 글로 바꾸면 0', () => {
-    expect(countWikiEditLines(long, [{ oldText: '\n줄 7\n', newText: '\n줄 7\n' }])).toBe(0);
+    expect(count(long, [{ oldText: '\n줄 7\n', newText: '\n줄 7\n' }])).toBe(0);
   });
-  it('뒤 edit 가 앞 edit 가 넣은 줄을 다시 고치면 단계마다 센다(2)', () => {
-    expect(countWikiEditLines(long, [{ oldText: '줄 100\n', newText: 'A\n' }, { oldText: 'A\n', newText: 'B\n' }])).toBe(2);
+  it('뒤 edit 가 앞 edit 가 넣은 줄을 다시 고쳐도 최종 바뀐 한 줄만 센다(1)', () => {
+    expect(count(long, [{ oldText: '줄 100\n', newText: 'A\n' }, { oldText: 'A\n', newText: 'B\n' }])).toBe(1);
+  });
+  it('짧은 노트에서 고쳤다 되돌린 줄은 세지 않는다', () => {
+    expect(count('a\nb\nc', [{ oldText: 'b', newText: 'B' }, { oldText: 'B', newText: 'b' }, { oldText: 'c', newText: 'C' }])).toBe(1);
+  });
+  it('적용한 본문을 함께 돌려준다 — applyWikiEdits 와 같다', () => {
+    const edits = [{ oldText: '줄 3\n', newText: 'X\n' }, { oldText: '줄 2000', newText: 'Y' }];
+    expect(applyWikiEditsWithCount(long, edits).text).toBe(applyWikiEdits(long, edits));
+  });
+  it('전체 diff 가 상한을 넘어 한 덩어리로 떨어지면 edit 마다 센 합을 쓴다', () => {
+    // 5000줄 노트의 앞 1100줄을 모두 바꾸고(편집 거리 2200 > Myers 상한) 끝 줄도 바꾼다 — 전체 diff 는 5000줄 한 덩어리, edit 별로는 1100 + 1.
+    const lines = Array.from({ length: 5000 }, (_, i) => `줄 ${i}`);
+    const body = lines.join('\n');
+    const head = lines.slice(0, 1100).join('\n');
+    const replaced = lines.slice(0, 1100).map((_, i) => `새 ${i}`).join('\n');
+    expect(count(body, [{ oldText: head + '\n', newText: replaced + '\n' }, { oldText: '\n줄 4999', newText: '\n끝' }])).toBe(1101);
+  });
+  it('뒤 edit 가 실패하면 그 edit 번호로 던진다', () => {
+    expect(() => applyWikiEditsWithCount(long, [{ oldText: '줄 1\n', newText: 'X\n' }, { oldText: '없는 글', newText: 'Y' }])).toThrow(/^edits\[1\]/);
   });
 });

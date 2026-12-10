@@ -197,74 +197,77 @@ export interface ApplyWikiEditsOptions {
  * oldText 는 그 시점 본문에서 정확히 한 번 나와야 하고, section 은 정확히 한 제목에만 맞아야 한다.
  */
 export function applyWikiEdits(body: string, edits: readonly WikiEdit[], options: ApplyWikiEditsOptions = {}): string {
+  return applyWikiEditSteps(body, edits, options).at(-1) as string;
+}
+
+/** edits 를 차례로 적용하며 거친 본문을 모두 돌려준다 — [원본, edits[0] 뒤, …, 마지막 뒤]. 세기가 edit 별 수를 필요할 때만 다시 쓰게 둔다(WP-2668 리뷰 후속). */
+function applyWikiEditSteps(body: string, edits: readonly WikiEdit[], options: ApplyWikiEditsOptions): string[] {
   const rereadHint = options.rereadHint ?? 'get_wiki_page 로 다시 읽고 맞춰 보세요';
-  let text = body;
-  edits.forEach((edit, i) => {
-    const label = `edits[${i}]`;
-    if ('oldText' in edit) {
-      if (edit.oldText === '') throw new Error(`${label}: oldText 가 비어 있습니다 — 바꿀 글을 넣으세요.`);
-      // 줄바꿈은 CRLF·LF 어느 쪽이든 맞춘다 — 부분 읽기는 \r 을 뺀 글을 돌려주므로(stripCr) 받은 여러 줄 글을 그대로 보내도 찾아야 한다.
-      const { at, length, eols, count: n } = findOccurrences(text, edit.oldText);
-      if (n === 0) throw new Error(`${label}: oldText 를 본문에서 찾지 못했습니다(그사이 다른 사람이 고쳤을 수 있습니다) — ${rereadHint}. 저장하지 않았습니다.`);
-      if (n > 1) throw new Error(`${label}: oldText 가 ${n}번 나옵니다 — 앞뒤 글을 더 넣어 한 곳만 맞게 하세요. 저장하지 않았습니다.`);
-      // 바꾼 글의 줄끝은 줄마다 원래 자리의 줄끝을 살린다. 원래보다 줄이 많으면 일치 안의 마지막 줄끝, 한 줄 일치면 일치 바로 뒤(없으면 앞) 줄끝을 쓴다
-      // — 줄바꿈이 섞인 문서에서 LF 구간에 CRLF 가 끼지 않게(WP-2631 리뷰). 앞뒤에도 줄바꿈이 없으면(한 줄 문서) LF.
-      const fallbackEol = eols.at(-1) ?? nearbyEol(text, at, length);
-      const newLines = edit.newText.split(/\r?\n/);
-      const newText = newLines.map((line, k) => (k === newLines.length - 1 ? line : line + (eols[k] ?? fallbackEol))).join('');
-      // 문자열 이어 붙이기로 바꾼다 — String.replace 는 newText 의 $& 같은 패턴을 풀어 버린다.
-      text = text.slice(0, at) + newText + text.slice(at + length);
-      return;
-    }
-    const lines = text.split('\n');
-    const headings = parseHeadings(lines);
-    const found = findSectionHeadings(headings, edit.section);
-    if (found.length === 0) {
-      throw new Error(`${label}: 제목 '${edit.section}' 을 찾지 못했습니다 — get_wiki_page 로 본문을 다시 읽고 제목 줄을 그대로 옮기세요. 저장하지 않았습니다.`);
-    }
-    if (found.length > 1) {
-      throw new Error(
-        `${label}: 제목 '${edit.section}' 이 ${found.length}곳에 있습니다(줄 ${found.map((h) => h.line).join(', ')}) — '## 제목' 처럼 단계를 붙이거나 oldText 로 고치세요. 저장하지 않았습니다.`,
-      );
-    }
-    const [start, end] = sectionRange(lines, headings, found[0]);
-    // 구간 끝의 빈 줄(다음 제목 앞 간격)은 섹션 내용이 아니라 구분이라 남긴다.
-    let contentEnd = end;
-    // content 가 비면(섹션 지우기) 뒤 빈 줄까지 end 로 함께 지운다 — 앞 섹션과 다음 제목 사이 간격은 앞쪽 빈 줄이 남긴다.
-    if (edit.content !== '') while (contentEnd > start + 1 && lines[contentEnd - 1].trim() === '') contentEnd--;
-    // 새 내용 끝의 줄바꿈 한 개는 줄 구분이라 뺀다. 줄 끝은 본문 전체로 정한다(CRLF 본문이면 새 줄도 \r 을 붙인다).
-    // 다만 본문 맨 끝 줄(뒤에 \n 이 없는 줄)에는 붙이지 않는다 — 끝에 \r 만 남지 않게.
-    const eol = text.includes('\r\n') ? '\r' : '';
-    const atEnd = contentEnd === lines.length;
-    const replacement =
-      edit.content === ''
-        ? []
-        : edit.content
-            .replace(/\r?\n$/, '')
-            .split(/\r?\n/)
-            .map((l, k, all) => (atEnd && k === all.length - 1 ? l : l + eol));
-    text = [...lines.slice(0, start), ...replacement, ...lines.slice(contentEnd)].join('\n');
-  });
-  return text;
+  const steps = [body];
+  edits.forEach((edit, i) => steps.push(applyOneWikiEdit(steps[i], edit, `edits[${i}]`, rereadHint)));
+  return steps;
+}
+
+/** edit 하나를 적용한 본문을 돌려준다 — 실패하면 label(edits[i])을 붙여 던진다. */
+function applyOneWikiEdit(text: string, edit: WikiEdit, label: string, rereadHint: string): string {
+  if ('oldText' in edit) {
+    if (edit.oldText === '') throw new Error(`${label}: oldText 가 비어 있습니다 — 바꿀 글을 넣으세요.`);
+    // 줄바꿈은 CRLF·LF 어느 쪽이든 맞춘다 — 부분 읽기는 \r 을 뺀 글을 돌려주므로(stripCr) 받은 여러 줄 글을 그대로 보내도 찾아야 한다.
+    const { at, length, eols, count: n } = findOccurrences(text, edit.oldText);
+    if (n === 0) throw new Error(`${label}: oldText 를 본문에서 찾지 못했습니다(그사이 다른 사람이 고쳤을 수 있습니다) — ${rereadHint}. 저장하지 않았습니다.`);
+    if (n > 1) throw new Error(`${label}: oldText 가 ${n}번 나옵니다 — 앞뒤 글을 더 넣어 한 곳만 맞게 하세요. 저장하지 않았습니다.`);
+    // 바꾼 글의 줄끝은 줄마다 원래 자리의 줄끝을 살린다. 원래보다 줄이 많으면 일치 안의 마지막 줄끝, 한 줄 일치면 일치 바로 뒤(없으면 앞) 줄끝을 쓴다
+    // — 줄바꿈이 섞인 문서에서 LF 구간에 CRLF 가 끼지 않게(WP-2631 리뷰). 앞뒤에도 줄바꿈이 없으면(한 줄 문서) LF.
+    const fallbackEol = eols.at(-1) ?? nearbyEol(text, at, length);
+    const newLines = edit.newText.split(/\r?\n/);
+    const newText = newLines.map((line, k) => (k === newLines.length - 1 ? line : line + (eols[k] ?? fallbackEol))).join('');
+    // 문자열 이어 붙이기로 바꾼다 — String.replace 는 newText 의 $& 같은 패턴을 풀어 버린다.
+    return text.slice(0, at) + newText + text.slice(at + length);
+  }
+  const lines = text.split('\n');
+  const headings = parseHeadings(lines);
+  const found = findSectionHeadings(headings, edit.section);
+  if (found.length === 0) {
+    throw new Error(`${label}: 제목 '${edit.section}' 을 찾지 못했습니다 — get_wiki_page 로 본문을 다시 읽고 제목 줄을 그대로 옮기세요. 저장하지 않았습니다.`);
+  }
+  if (found.length > 1) {
+    throw new Error(
+      `${label}: 제목 '${edit.section}' 이 ${found.length}곳에 있습니다(줄 ${found.map((h) => h.line).join(', ')}) — '## 제목' 처럼 단계를 붙이거나 oldText 로 고치세요. 저장하지 않았습니다.`,
+    );
+  }
+  const [start, end] = sectionRange(lines, headings, found[0]);
+  // 구간 끝의 빈 줄(다음 제목 앞 간격)은 섹션 내용이 아니라 구분이라 남긴다.
+  let contentEnd = end;
+  // content 가 비면(섹션 지우기) 뒤 빈 줄까지 end 로 함께 지운다 — 앞 섹션과 다음 제목 사이 간격은 앞쪽 빈 줄이 남긴다.
+  if (edit.content !== '') while (contentEnd > start + 1 && lines[contentEnd - 1].trim() === '') contentEnd--;
+  // 새 내용 끝의 줄바꿈 한 개는 줄 구분이라 뺀다. 줄 끝은 본문 전체로 정한다(CRLF 본문이면 새 줄도 \r 을 붙인다).
+  // 다만 본문 맨 끝 줄(뒤에 \n 이 없는 줄)에는 붙이지 않는다 — 끝에 \r 만 남지 않게.
+  const eol = text.includes('\r\n') ? '\r' : '';
+  const atEnd = contentEnd === lines.length;
+  const replacement =
+    edit.content === ''
+      ? []
+      : edit.content
+          .replace(/\r?\n$/, '')
+          .split(/\r?\n/)
+          .map((l, k, all) => (atEnd && k === all.length - 1 ? l : l + eol));
+  return [...lines.slice(0, start), ...replacement, ...lines.slice(contentEnd)].join('\n');
 }
 
 /**
- * edits 를 하나씩 적용하면서 edit 마다 바뀐 줄 수를 세어 더한다 (WP-2668).
- * 왜: 본문 전체를 한 번에 diffLines 하면 수천 줄 노트에서 LCS_CELL_CAP 을 넘어 가운데 전체가 한 덩어리가 되고,
- *     멀리 떨어진 두 곳만 고쳐도 changedLines 가 사이의 모든 줄로 부풀려진다. edit 단위로 세면 각 비교가 작아 정확하다.
- * 이중 계수 허용: 뒤 edit 가 앞 edit 가 넣은 줄을 다시 고치면 단계마다 세어 두 번 센다. 다만 최종 결과가 원본과 같으면(서로 되돌림) 0 이다.
- * 한 edit 가 앞뒤 문맥을 길게 넣어도 countChangedLines 가 앞뒤 같은 줄을 걷어내므로 실제 바뀐 줄만 센다.
- * CRLF 는 applyWikiEdits 가 본문에 맞추므로 따로 처리하지 않는다. 적용이 실패하면 applyWikiEdits 와 같이 던진다.
+ * edits 를 적용하고 바뀐 줄 수를 함께 돌려준다 (WP-2668, 리뷰 후속).
+ * 먼저 원본→결과 전체 diff 로 센다 — 같은 줄을 다시 고치거나 일부 되돌린 edits 도 실제 바뀐 줄만 센다.
+ * 왜 edit 별 합을 남기나: 전체 diff 가 LCS·Myers 상한을 모두 넘어 가운데 전체가 한 덩어리로 떨어지면(아주 긴 노트를 크게 고침)
+ *     멀리 떨어진 변경 사이 줄까지 부풀려 세므로, 그때만 edit 마다 센 합을 쓴다(뒤 edit 가 앞 edit 결과를 다시 고치면 두 번 셀 수 있다 — 참고용 수).
+ * 적용은 한 번만 한다 — 거친 본문을 남겨 두고, edit 별 수는 전체 diff 가 한 덩어리로 떨어졌을 때만 센다. 적용이 실패하면 applyWikiEdits 와 같이 던진다.
  */
-export function countWikiEditLines(body: string, edits: readonly WikiEdit[]): number {
-  let text = body;
-  let total = 0;
-  for (const edit of edits) {
-    const next = applyWikiEdits(text, [edit]);
-    total += countChangedLines(text, next);
-    text = next;
-  }
-  return text === body ? 0 : total;
+export function applyWikiEditsWithCount(body: string, edits: readonly WikiEdit[], options: ApplyWikiEditsOptions = {}): { text: string; changedLines: number } {
+  const steps = applyWikiEditSteps(body, edits, options);
+  const text = steps.at(-1) as string;
+  if (text === body) return { text, changedLines: 0 };
+  const full = diffLinesDetailed(body.split('\n'), text.split('\n'));
+  if (full.exact) return { text, changedLines: sumHunkLines(full.hunks) };
+  return { text, changedLines: steps.slice(1).reduce((sum, after, i) => sum + countChangedLines(steps[i], after), 0) };
 }
 
 /** 줄 차이 한 덩어리 — before[beforeStart, beforeEnd) 가 after[afterStart, afterEnd) 로 바뀌었다(0부터). */
@@ -366,6 +369,11 @@ export function myersHunks(
 
 /** 두 줄 목록의 차이를 덩어리로 돌려준다. 앞·뒤의 같은 줄을 먼저 걷어 내고 가운데만 LCS(너무 크면 Myers)로 맞춘다. */
 export function diffLines(before: readonly string[], after: readonly string[]): LineHunk[] {
+  return diffLinesDetailed(before, after).hunks;
+}
+
+/** diffLines 와 같되, 상한을 넘어 가운데 전체를 한 덩어리로 떨어뜨렸으면 exact 가 false 다(WP-2668 리뷰 후속 — 그때만 edit 별로 센다). */
+function diffLinesDetailed(before: readonly string[], after: readonly string[]): { hunks: LineHunk[]; exact: boolean } {
   let head = 0;
   while (head < before.length && head < after.length && before[head] === after[head]) head++;
   let tail = 0;
@@ -374,11 +382,14 @@ export function diffLines(before: readonly string[], after: readonly string[]): 
   const aEnd = after.length - tail;
   const n = bEnd - head;
   const m = aEnd - head;
-  if (n === 0 && m === 0) return [];
+  if (n === 0 && m === 0) return { hunks: [], exact: true };
   const whole: LineHunk[] = [{ beforeStart: head, beforeEnd: bEnd, afterStart: head, afterEnd: aEnd }];
-  if (n === 0 || m === 0) return whole;
+  if (n === 0 || m === 0) return { hunks: whole, exact: true };
   // LCS 표가 너무 크면 Myers 로 구하고, 편집 거리까지 크면 가운데 전체를 한 덩어리로 본다(WP-2677). LCS 를 남기는 까닭: 짧은 가운데를 크게 고쳐 쓴 경우(편집 거리 > MYERS_MAX_EDITS)도 LCS 는 정확히 맞추는데, Myers 로 대신하면 한 덩어리로 떨어진다.
-  if (n * m > LCS_CELL_CAP) return myersHunks(before, after, head, bEnd, aEnd) ?? whole;
+  if (n * m > LCS_CELL_CAP) {
+    const myers = myersHunks(before, after, head, bEnd, aEnd);
+    return myers ? { hunks: myers, exact: true } : { hunks: whole, exact: false };
+  }
   // lcs[i][j] = before[head+i..] 와 after[head+j..] 의 공통 부분열 길이.
   const width = m + 1;
   const lcs = new Uint32Array((n + 1) * width);
@@ -413,13 +424,18 @@ export function diffLines(before: readonly string[], after: readonly string[]): 
     }
   }
   close();
-  return hunks;
+  return { hunks, exact: true };
+}
+
+/** 덩어리마다 지운 줄과 더한 줄 중 큰 쪽을 더한다. */
+function sumHunkLines(hunks: readonly LineHunk[]): number {
+  return hunks.reduce((sum, h) => sum + Math.max(h.beforeEnd - h.beforeStart, h.afterEnd - h.afterStart), 0);
 }
 
 /** 바뀐 줄 수 — 덩어리마다 지운 줄과 더한 줄 중 큰 쪽을 센다(한 줄을 고치면 1). 같으면 0. */
 export function countChangedLines(before: string, after: string): number {
   if (before === after) return 0;
-  return diffLines(before.split('\n'), after.split('\n')).reduce((sum, h) => sum + Math.max(h.beforeEnd - h.beforeStart, h.afterEnd - h.afterStart), 0);
+  return sumHunkLines(diffLines(before.split('\n'), after.split('\n')));
 }
 
 /**
