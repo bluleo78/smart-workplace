@@ -53,7 +53,8 @@ export function MailListRowShell({
       {...rowAttrs}
       onClick={onOpen}
       className={cn(
-        'flex w-full min-w-0 cursor-pointer flex-col gap-0.5 border-b px-4 py-3 text-left transition-colors hover:bg-accent/50',
+        // group — 행 hover 때 펼쳐지는 단추 묶음(group-hover, WP-2624)용.
+        'group flex w-full min-w-0 cursor-pointer flex-col gap-0.5 border-b px-4 py-3 text-left transition-colors hover:bg-accent/50',
         // 열기 버튼은 자체 outline 을 끄고(outline-none) 행 전체가 전역 초점 테두리(outline-ring/50)와 같은 모양으로 초점을 그린다.
         'has-[[data-row-open]:focus-visible]:outline-2 has-[[data-row-open]:focus-visible]:-outline-offset-2 has-[[data-row-open]:focus-visible]:outline-ring/50',
       )}

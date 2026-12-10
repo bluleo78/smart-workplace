@@ -1,10 +1,12 @@
 // 임시보관함 목록(WP-577) — 받은편지함 목록 열 자리에 그린다. 행을 누르면 상세 패널이 아니라 작성창이 그 내용으로 열린다.
-// 삭제는 행 hover·모바일 스와이프 대신 ⋯ 메뉴에 둔다(데스크톱·터치 같은 방법). 지운 뒤 토스트 「되돌리기」로 다시 만든다.
+// 삭제는 데스크톱 행 hover 휴지통 단추(WP-2624)와 ⋯ 메뉴에 둔다(모바일 스와이프는 없다). 지운 뒤 토스트 「되돌리기」로 다시 만든다.
 import { FilePen, PenLine, Trash2 } from 'lucide-react'
+import { useRef, useState } from 'react'
 
 import { EmptyState } from '@/components/layout/EmptyState'
 import { DropdownMenuItem } from '@/components/overlay/dropdown-menu'
 import { Button } from '@/components/ui/button'
+import { useIsMobile } from '@/hooks/useIsMobile'
 import { draftRecipientsLabel } from '@/lib/mailDraftCompose'
 import { formatReceivedAt } from '@/lib/mailListTime'
 import { mailSubjectText } from '@/lib/mailSubject'
@@ -13,16 +15,23 @@ import { cn } from '@/lib/utils'
 import { useDeleteMailDraft, useMailDrafts, useOpenMailDraft } from '../../hooks/queries/useMailDrafts'
 import type { MailDraftSummary } from '../../types/mailDraft'
 import { MailListRowShell } from './MailListRowShell'
+import { ROW_HOVER_ACTIONS_CLASS, ROW_ICON_BUTTON_CLASS } from './mailRowIconButton'
 
 /** 임시보관함 한 행 — 「임시저장」 표식 · 받는사람 · 첨부 · 저장 시각 · ⋯ / 제목 / 미리보기. */
 function DraftRow({
   d,
   onOpen,
   onDelete,
+  showTrash,
+  deleting,
 }: {
   d: MailDraftSummary
   onOpen: () => void
   onDelete: () => void
+  /** 행 hover 휴지통 단추를 그릴지 — 휴대폰(useIsMobile)은 hover 가 없어 끈다. */
+  showTrash: boolean
+  /** 이 행을 지우는 중이면 휴지통 단추를 막아 연속 클릭이 DELETE 를 두 번 보내 오류 토스트를 띄우지 않게 한다(WP-2624). */
+  deleting: boolean
 }) {
   const recipients = draftRecipientsLabel(d.to)
   return (
@@ -42,7 +51,28 @@ function DraftRow({
       }
       attachmentCount={d.attachmentCount}
       attachmentTestId={`mail-draft-attachment-${d.id}`}
-      trailing={<span className="shrink-0 text-xs text-muted-foreground">{formatReceivedAt(d.updatedAt)}</span>}
+      trailing={
+        <>
+          {/* 행 hover 휴지통 — 받은편지함 행 hover 묶음과 같은 모양. 행 열기와 분리하려고 클릭을 멈춘다.
+              24px 단추가 첫 줄(글자 줄)보다 높아 접혀 있어도 행이 4px 늘던 것을 ⋯ 단추처럼 -my-1 로 막는다. */}
+          {showTrash && (
+            <span data-testid={`mail-draft-actions-${d.id}`} className={cn(ROW_HOVER_ACTIONS_CLASS, '-my-1')} onClick={(e) => e.stopPropagation()}>
+              <button
+                type="button"
+                data-testid={`mail-draft-trash-${d.id}`}
+                aria-label="삭제"
+                title="삭제"
+                onClick={onDelete}
+                disabled={deleting}
+                className={cn(ROW_ICON_BUTTON_CLASS, 'text-destructive hover:text-destructive')}
+              >
+                <Trash2 className="h-3.5 w-3.5" />
+              </button>
+            </span>
+          )}
+          <span className="shrink-0 text-xs text-muted-foreground">{formatReceivedAt(d.updatedAt)}</span>
+        </>
+      }
       menuTestId={`mail-draft-menu-${d.id}`}
       menuLabel="임시저장 메뉴"
       menuItems={
@@ -66,6 +96,26 @@ export function MailDraftsList({ accountId }: { accountId: number }) {
   const { data, isLoading, isError, refetch } = useMailDrafts(accountId)
   const openDraft = useOpenMailDraft()
   const del = useDeleteMailDraft(accountId)
+  // 휴대폰에는 hover 가 없어 행 휴지통 단추를 그리지 않는다 — ⋯ 「삭제」로 지운다(WP-2624).
+  const isMobile = useIsMobile()
+  // 지우는 중인 임시저장 id(WP-2624). 같은 틱의 연속 클릭은 다시 그리기 전이라 disabled 로 못 막아 ref 로 동기 차단하고,
+  // 단추 막기(disabled)는 state 로 그린다. 여러 행을 잇달아 지워도 각 행이 풀리게 mutate 콜백(마지막 호출만 불린다) 대신
+  // 호출마다 따로 끝나는 mutateAsync 의 finally 에서 푼다. 실패 안내는 훅의 onError 가 띄우므로 여기서는 삼킨다.
+  const deletingRef = useRef(new Set<number>())
+  const [deletingIds, setDeletingIds] = useState<ReadonlySet<number>>(() => new Set())
+  const deleteDraft = async (d: MailDraftSummary) => {
+    if (deletingRef.current.has(d.id)) return
+    deletingRef.current.add(d.id)
+    setDeletingIds(new Set(deletingRef.current))
+    try {
+      await del.mutateAsync(d)
+    } catch {
+      // 실패 안내는 훅의 onError 가 띄운다.
+    } finally {
+      deletingRef.current.delete(d.id)
+      setDeletingIds(new Set(deletingRef.current))
+    }
+  }
 
   if (isLoading) return <div className="p-6 text-sm text-muted-foreground">불러오는 중…</div>
   if (isError) {
@@ -93,7 +143,7 @@ export function MailDraftsList({ accountId }: { accountId: number }) {
     <div data-testid="mail-drafts-list" className="flex-1 overflow-y-auto">
       {data.map((d) => (
         // 임시보관함에서 여는 것은 새 작성이라 작성 방식 기본값대로 연다(WP-1744).
-        <DraftRow key={d.id} d={d} onOpen={() => void openDraft(d.id, { placement: 'default' })} onDelete={() => del.mutate(d)} />
+        <DraftRow key={d.id} d={d} onOpen={() => void openDraft(d.id, { placement: 'default' })} onDelete={() => void deleteDraft(d)} showTrash={!isMobile} deleting={deletingIds.has(d.id)} />
       ))}
     </div>
   )
