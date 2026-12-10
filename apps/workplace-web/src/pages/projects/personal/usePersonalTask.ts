@@ -3,9 +3,11 @@
 import { useMemo } from 'react';
 
 import { useRegisterAiScreenContext } from '@/components/ai/screen-context/useAiScreenContext';
+import { useRegisterShareTarget } from '@/components/share/useRegisterShareTarget';
 import { useIssue, useUpdateIssue } from '@/hooks/queries/useIssue';
 import { buildIssueDetailContext } from '@/lib/aiScreenContext/builders/issue';
 import { isNotFoundError } from '@/lib/api-error';
+import { issueShareTarget, type ShareTarget } from '@/lib/shareTarget';
 
 /** options.quietConflict — 409 토스트를 끈다(useVersionedPatch 가 충돌을 안내하는 화면용, WP-2095). */
 export function usePersonalTask(projectKey: string, number: number, options?: { quietConflict?: boolean }) {
@@ -24,5 +26,15 @@ export function usePersonalTask(projectKey: string, number: number, options?: { 
     [data, projectKey],
   );
   useRegisterAiScreenContext(screenContext);
-  return { q, update, data };
+  // WP-2637 지금 보는 대상 — 🔗·⬆︎·⇧⌘,·⌘. 가 이 개인 작업의 링크·키를 쓴다(팀 이슈는 IssueDetailPage 가 등록).
+  // 링크는 팀 이슈와 같은 /projects/<KEY>/issues/<n> 주소다(개인 프로젝트면 열 때 패널로 옮겨 간다).
+  // 로딩·404(원격 삭제)로 data 가 없으면 null 이라 등록이 해제된다. 언마운트(패널 닫힘)에도 해제된다.
+  // 제목(문자열)만 의존해 재조회·version 변경에는 같은 대상을 유지한다(다시 등록하지 않게).
+  const title = data?.summary.title;
+  const shareTarget = useMemo<ShareTarget | null>(
+    () => (title != null ? issueShareTarget(projectKey, number, title) : null),
+    [title, number, projectKey],
+  );
+  useRegisterShareTarget(shareTarget);
+  return { q, update, data, shareTarget };
 }

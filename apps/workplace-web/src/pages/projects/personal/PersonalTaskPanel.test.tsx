@@ -4,8 +4,9 @@
 import { act, screen, waitFor, within } from '@testing-library/react'
 import { http, HttpResponse } from 'msw'
 import { Route, Routes } from 'react-router-dom'
-import { expect, test } from 'vitest'
+import { afterEach, expect, test, vi } from 'vitest'
 
+import { useShareHotkeys } from '@/components/share/useShareHotkeys'
 import { PersonalProjectDetail } from '@/pages/projects/personal/PersonalProjectDetail'
 import { shellHandlers } from '@/test/msw/baseHandlers'
 import { renderScreen } from '@/test/renderScreen'
@@ -16,6 +17,15 @@ import { createProject } from '../../../../e2e/factories/project.factory'
 
 // 한 파일 = 뷰포트 하나 — 패널은 데스크톱 폭에서만 넓은 모달로 뜬다(모바일은 전체 화면 PersonalTaskMobile).
 mockViewport({ width: 1440, height: 900, pointer: 'fine' })
+
+afterEach(() => {
+  vi.restoreAllMocks()
+  // ⋯ 메뉴 테스트가 흉내 낸 설치 앱 표식 — 단언이 중간에 실패해도 다음 테스트로 새지 않게 여기서 지운다.
+  delete (navigator as Navigator & { standalone?: boolean }).standalone
+})
+
+/** 1번 작업의 링크 — 팀 이슈와 같은 /projects/<KEY>/issues/<n> 주소. */
+const taskLink = () => `${window.location.origin}/projects/${KEY}/issues/1`
 
 const KEY = 'PME'
 const TITLE = '연말정산 증빙서류 정리'
@@ -81,4 +91,72 @@ test('제목 저장 요청에 version 을 넣는다', async () => {
   await user.keyboard('{Enter}')
   await waitFor(() => expect(server.patches).toHaveLength(1))
   expect(server.patches[0]).toMatchObject({ title: '새 제목', version: 3 })
+})
+
+// WP-2637: 개인 작업 상세도 링크 공유 대상 — 열려 있는 동안 ⇧⌘, 가 이 작업의 링크를 복사한다.
+// 단축키 리스너는 앱에선 AppLayout 이 건다 — renderScreen 은 셸이 없어 같은 훅을 함께 띄운다.
+function ShareHotkeysHost() {
+  useShareHotkeys()
+  return null
+}
+
+test('열린 개인 작업에서 ⇧⌘, 를 누르면 이 작업의 링크를 복사하고 토스트를 띄운다', async () => {
+  const stub = stubVersioned()
+  renderScreen(
+    <>
+      <ShareHotkeysHost />
+      <Routes>
+        <Route path="/projects/:key" element={<PersonalProjectDetail project={PROJECT} />} />
+      </Routes>
+    </>,
+    { path: `/projects/${KEY}?task=1`, handlers: [...stub.handlers, ...shellHandlers] },
+  )
+  await screen.findByTestId('personal-task-panel-title')
+  // 제목 표시는 데이터 전에도 뜬다(자리 글자 「작업」) — 상세가 도착해 공유 대상이 등록된 뒤(실제 제목이 보임) 누른다.
+  await screen.findAllByText(TITLE)
+  // 단축키는 Mac 이면 ⌘, 그 밖은 Ctrl 만 받는다 — 플랫폼을 Windows 로 고정해 Ctrl+Shift+, 를 보낸다.
+  vi.spyOn(navigator, 'platform', 'get').mockReturnValue('Win32')
+  act(() => {
+    window.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, cancelable: true, code: 'Comma', key: '<', ctrlKey: true, shiftKey: true }))
+  })
+  await waitFor(async () => expect(await navigator.clipboard.readText()).toBe(taskLink()))
+  expect(await screen.findByText('링크를 복사했어요')).toBeInTheDocument()
+})
+
+// WP-2637: 머리의 🔗 는 누르면 바로 복사하고, ⋯ 에는 키 복사·브라우저에서 열기가 있다(팀 이슈 상세와 같은 단추).
+test('머리의 🔗 를 누르면 이 작업의 링크를 복사하고 토스트를 띄운다', async () => {
+  const { user } = await openPanel()
+  const modal = screen.getByTestId('personal-task-modal')
+  await user.click(within(modal).getByRole('button', { name: /^링크 복사 (⇧⌘,|Ctrl\+Shift\+,)$/ }))
+  await waitFor(async () => expect(await navigator.clipboard.readText()).toBe(taskLink()))
+  expect(await screen.findByText('링크를 복사했어요')).toBeInTheDocument()
+})
+
+test('⋯ 메뉴에 키 복사·브라우저에서 열기가 있고 키 복사는 이슈 키를 복사한다', async () => {
+  // 「브라우저에서 열기」는 설치된 앱(standalone)에만 보인다 — iOS 홈 화면 앱 표식으로 흉내 낸다(issueLinkShare.test 와 같게).
+  Object.defineProperty(navigator, 'standalone', { value: true, configurable: true })
+  const { user } = await openPanel()
+  await user.click(within(screen.getByTestId('personal-task-modal')).getByTestId('issue-link-menu'))
+  await screen.findByTestId('menu-copy-key')
+  expect(screen.getByTestId('menu-open-in-browser')).toBeVisible()
+  await user.click(screen.getByTestId('menu-copy-key'))
+  await waitFor(async () => expect(await navigator.clipboard.readText()).toBe(`${KEY}-1`))
+})
+
+// 로딩·404 중엔 공유 대상이 없어 단추가 없다 — 존재하지 않는 작업(?task=99)으로 연다.
+test('작업을 못 찾으면(404) 링크 단추가 없다', async () => {
+  const stub = stubVersioned()
+  renderScreen(
+    <Routes>
+      <Route path="/projects/:key" element={<PersonalProjectDetail project={PROJECT} />} />
+    </Routes>,
+    {
+      path: `/projects/${KEY}?task=99`,
+      handlers: [http.get(`${BASE}/issues/99`, () => HttpResponse.json({ message: 'not found' }, { status: 404 })), ...stub.handlers, ...shellHandlers],
+    },
+  )
+  // 404 가 처리돼 not-found 화면이 뜬 뒤에야 부재를 본다 — 그 전엔 로딩이라 단추가 없는 게 당연해 거짓 통과한다.
+  await screen.findByTestId('personal-task-panel-notfound')
+  expect(screen.queryByTestId('copy-link-button')).not.toBeInTheDocument()
+  expect(screen.queryByTestId('issue-link-menu')).not.toBeInTheDocument()
 })
