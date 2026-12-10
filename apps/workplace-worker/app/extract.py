@@ -114,6 +114,35 @@ def _iter_pptx_shape_text(shapes) -> list[str]:
 _DOCX_MAX_DEPTH = 20  # 중첩 표·sdt 재귀 깊이 상한(RecursionError 방지)
 
 
+def _docx_paragraph_text(p, depth: int = 0) -> str:
+    """w:p 요소의 글자를 문서 순서대로 모은다(WP-2660).
+
+    python-docx Paragraph.text 는 직계 w:r·w:hyperlink 만 읽어, 문단 안 인라인 w:sdt(sdtContent)·
+    w:customXml·w:smartTag 로 감싼 run 글자가 빠진다. 직계 글자는 Run·Hyperlink 의 .text 를 그대로
+    써 기존 결과와 같게 하고, 감싼 요소는 자식을 같은 방식으로 재귀해 문서 순서를 지킨다.
+    깊이는 _DOCX_MAX_DEPTH 로 막아 RecursionError 를 피한다(넘으면 그 아래는 읽지 않는다).
+    """
+    from docx.oxml.ns import qn
+    from docx.text.hyperlink import Hyperlink
+    from docx.text.run import Run
+
+    if depth > _DOCX_MAX_DEPTH:
+        return ""
+    parts: list[str] = []
+    for child in p.iterchildren():
+        if child.tag == qn("w:r"):
+            parts.append(Run(child, None).text)
+        elif child.tag == qn("w:hyperlink"):
+            parts.append(Hyperlink(child, None).text)
+        elif child.tag == qn("w:sdt"):
+            content = child.find(qn("w:sdtContent"))
+            if content is not None:
+                parts.append(_docx_paragraph_text(content, depth + 1))
+        elif child.tag in (qn("w:customXml"), qn("w:smartTag")):
+            parts.append(_docx_paragraph_text(child, depth + 1))
+    return "".join(parts)
+
+
 def _docx_walk(container, out: list[str], depth: int = 0, table_sink: list[str] | None = None) -> None:
     """DOCX 컨테이너(본문·머리글·바닥글) 자식의 w:p / w:tbl / w:sdt 를 문서 순서대로 out 에 모은다(WP-2655).
 
@@ -122,13 +151,12 @@ def _docx_walk(container, out: list[str], depth: int = 0, table_sink: list[str] 
     섞이지 않게 구조로 구분하기 위함이다. 그때 문단 글자 안 탭·줄바꿈은 공백으로 접는다.
     """
     from docx.oxml.ns import qn
-    from docx.text.paragraph import Paragraph
 
     if depth > _DOCX_MAX_DEPTH:
         return
     for child in container.iterchildren():
         if child.tag == qn("w:p"):
-            text = Paragraph(child, None).text
+            text = _docx_paragraph_text(child)
             if table_sink is not None:
                 text = " ".join(text.split())
             if text.strip():
