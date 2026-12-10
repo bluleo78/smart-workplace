@@ -38,8 +38,21 @@ export function plan({ to = 'HEAD', base, baseVersion, exec = defaultExec, repoR
   const resolved = resolveBase({ git, exec, repoRoot, to, base, baseVersion, abandoned });
   const toSha = git('rev-parse', '--verify', `${to}^{commit}`).trim();
   const baseSha = git('rev-parse', '--verify', `${resolved.baseRef}^{commit}`).trim();
+  const range = `${baseSha}..${toSha}`;
   // 머지 커밋은 빼고 실제 변경 커밋만 — 스쿼시 커밋 제목에 이슈 키가 붙어 있다.
-  const commits = parseCommits(git('log', '--no-merges', `--format=${LOG_FORMAT}`, `${baseSha}..${toSha}`));
+  const commits = parseCommits(git('log', '--no-merges', `--format=${LOG_FORMAT}`, range));
+  // 머지 커밋은 자리 계산(bump)·내부 판정에 못 쓰므로 개발 커밋만 위에서 모은다(WP-2688).
+  // 다만 제목의 `merge: <키>` 에만 키가 있는 경우가 있어(검토자 AI 의 머지) --merges 를 따로 읽어, 개발 커밋에 없는 키만 더한다.
+  const devKeys = new Set(commits.flatMap((c) => c.keys));
+  const merged = [];
+  for (const m of parseCommits(git('log', '--merges', `--format=${LOG_FORMAT}`, range))) {
+    const newKeys = m.keys.filter((k) => !devKeys.has(k));
+    if (newKeys.length === 0) continue;
+    // 머지로만 잡힌 키의 internal — 머지 자체로는 판정할 수 없어 그 머지가 들려온 개발 커밋으로 정한다.
+    // 들려온 커밋이 하나라도 내부 변경이 아니면 false, 하나도 없으면(빈 병합) false.
+    const brought = parseCommits(git('log', '--no-merges', `--format=${LOG_FORMAT}`, `${m.sha}^1..${m.sha}`));
+    merged.push({ subject: m.subject, keys: newKeys, internal: brought.length > 0 && brought.every((c) => c.internal) });
+  }
   // 핫픽스 브랜치는 patch 만 — 기능 커밋을 cherry-pick 해도 main 의 다음 minor 와 겹치지 않게.
   // to 가 HEAD 여도 브랜치 이름으로 판정한다(SHA·태그면 이름이 없어 핫픽스로 보지 않는다).
   const hotfix = /^(origin\/)?hotfix\//.test(git('rev-parse', '--abbrev-ref', to).trim());
@@ -64,7 +77,7 @@ export function plan({ to = 'HEAD', base, baseVersion, exec = defaultExec, repoR
     bump,
     suggestedVersion,
     conflict,
-    ...summarize(commits),
+    ...summarize(commits, merged),
   };
 }
 

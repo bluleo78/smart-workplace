@@ -85,8 +85,9 @@ export function nextVersion(baseVersion, bump) {
 /**
  * 노트 초안에 쓸 요약 — 이슈 키별로 커밋을 묶고, 내부 커밋만 있는 이슈는 internal 로 표시한다.
  * 키가 없는 커밋은 따로 모은다(사용자 체감 변경일 수 있어 버리지 않는다).
+ * `merged` 는 머지 커밋 항목 — 개발 커밋에 없는 키만 더한다(머지의 internal 은 들려온 개발 커밋으로 따로 정한 값).
  */
-export function summarize(commits) {
+export function summarize(commits, merged = []) {
   const issues = new Map();
   const unkeyed = [];
   for (const c of commits) {
@@ -99,6 +100,13 @@ export function summarize(commits) {
       entry.subjects.push(c.subject);
       entry.internal &&= c.internal;
       issues.set(key, entry);
+    }
+  }
+  // 머지 커밋 제목에만 있는 키 — 개발 커밋이 이미 잡은 키는 머지 항목이 internal·제목을 바꾸지 않게 건너뛴다.
+  for (const m of merged) {
+    for (const key of m.keys) {
+      if (issues.has(key)) continue;
+      issues.set(key, { key, subjects: [m.subject], internal: m.internal });
     }
   }
   return { issues: [...issues.values()].sort((a, b) => byKey(a.key, b.key)), unkeyed };

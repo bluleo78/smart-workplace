@@ -62,6 +62,27 @@ test('summarize: 이슈 키별로 묶고, 내부 커밋만 있는 이슈만 inte
   assert.deepEqual(unkeyed, [{ sha: 'dddddddddddd', subject: 'fix(web): 키 없음', internal: false }]);
 });
 
+test('summarize: 머지 커밋으로만 잡힌 키는 머지 항목으로 더하고, 내부 여부는 머지가 정해 온 값을 쓴다', () => {
+  const { issues } = summarize(
+    parseCommits(logOf([sha('a'), 'fix(web): 노트 제목 입력 이름을 명확히 한다'])),
+    [
+      { subject: 'merge: WP-2603 노트 제목 입력 이름을 명확히 한다', keys: ['WP-2603'], internal: false },
+      { subject: 'merge: WP-900 내부 정리', keys: ['WP-900'], internal: true },
+      { subject: 'merge: WP-2603 다시', keys: ['WP-2603'], internal: true },
+    ],
+  );
+  assert.deepEqual(issues.map((i) => [i.key, i.internal]), [['WP-900', true], ['WP-2603', false]]);
+  assert.deepEqual(issues.find((i) => i.key === 'WP-2603').subjects, ['merge: WP-2603 노트 제목 입력 이름을 명확히 한다']);
+});
+
+test('summarize: 개발 커밋이 이미 잡은 키는 머지 항목이 internal 을 바꾸지 않는다', () => {
+  const { issues } = summarize(
+    parseCommits(logOf([sha('a'), 'test(web): 테스트 (WP-3)'])),
+    [{ subject: 'merge: WP-3 x', keys: ['WP-3'], internal: false }],
+  );
+  assert.equal(issues.find((i) => i.key === 'WP-3').internal, true);
+});
+
 test('checkNote: 앱 E2E fixture 노트는 통과한다(앱이 읽는 형식과 같다)', () => {
   for (const v of ['0.8.0', '0.9.0', '0.9.1']) {
     const raw = readFileSync(join(REPO, `apps/workplace-web/e2e/fixtures/releases/${v}.md`), 'utf8');
@@ -81,8 +102,8 @@ test('checkNote: 파일명·frontmatter·version·date·hidden·range·본문 �
   assert.deepEqual(checkNote('0.9.0.md', '---\nversion: "0.9.0"\ndate: 2026-10-17\nrange: v0.8.0..abc123\nhidden: false\n---\n\n## 드라이브\n- 미리보기\n'), []);
 });
 
-/** plan 에 필요한 git 질의만 답하는 가짜 exec. */
-function gitFake({ tags = ['v0.8.0', 'v0.9.0', 'v0.9.1'], allTags = tags, pointsAt = [], branch = 'main', log = logOf([sha('a'), 'feat(web): x (WP-1)']), abandoned = null } = {}) {
+/** plan 에 필요한 git 질의만 답하는 가짜 exec — `merges` 는 머지 커밋 로그, `brought` 는 머지 sha → 그 머지가 들려온 개발 커밋 로그. */
+function gitFake({ tags = ['v0.8.0', 'v0.9.0', 'v0.9.1'], allTags = tags, pointsAt = [], branch = 'main', log = logOf([sha('a'), 'feat(web): x (WP-1)']), merges = '', brought = {}, abandoned = null } = {}) {
   const calls = [];
   const exec = (cmd, args) => {
     const line = args.join(' ');
@@ -96,6 +117,10 @@ function gitFake({ tags = ['v0.8.0', 'v0.9.0', 'v0.9.1'], allTags = tags, points
     if (line.startsWith('tag --points-at')) return { stdout: pointsAt.join('\n') };
     if (line.startsWith('tag --list v')) return { stdout: allTags.filter((t) => t === args[2]).join('\n') };
     if (line.startsWith('rev-parse --verify')) return { stdout: `${line.includes('HEAD') || line.includes('main') ? sha('f') : sha('1')}\n` };
+    // 머지마다 들려온 개발 커밋: `log --no-merges … <sha>^1..<sha>` 는 brought 맵에서 답한다
+    const broughtM = /^log --no-merges --format=\S+ (\S+)\^1\.\.\1$/.exec(line);
+    if (broughtM) return { stdout: brought[broughtM[1]] ?? '' };
+    if (line.startsWith('log --merges')) return { stdout: merges };
     if (line.startsWith('log --no-merges')) return { stdout: log };
     throw new Error(`예상 못한 git 호출: ${line}`);
   };
@@ -144,6 +169,30 @@ test('plan: 커밋이 없으면 제안 버전 없음', () => {
   const r = plan({ exec: gitFake({ log: '' }), repoRoot: REPO });
   assert.equal(r.bump, null);
   assert.equal(r.suggestedVersion, null);
+});
+
+test('plan: 개발 커밋에 키가 없고 머지 커밋 제목에만 있으면 issues 에 들어간다(WP-2688)', () => {
+  const exec = gitFake({
+    log: logOf([sha('a'), 'fix(web): 노트 제목 입력 이름을 명확히 한다']), // 키 없음
+    merges: logOf([sha('b'), 'merge: WP-2603 노트 제목 입력 이름을 명확히 한다']),
+    brought: { [sha('b')]: logOf([sha('a'), 'fix(web): 노트 제목 입력 이름을 명확히 한다']) },
+  });
+  const r = plan({ exec, repoRoot: REPO });
+  assert.deepEqual(r.issues.map((i) => [i.key, i.internal]), [['WP-2603', false]]);
+  assert.equal(r.bump, 'patch'); // 머지 는 자리 계산에 없다 — 개발 커밋 기준
+  assert.equal(r.suggestedVersion, '0.9.2');
+});
+
+test('plan: 릴리스 노트 머지는 키가 아니고, 머지로만 잡힌 키의 internal 은 들려온 커밋으로 정한다', () => {
+  const exec = gitFake({
+    // 구간 log 는 비내부 커밋(키 없음) — internal 을 구간 전체로 잘못 잡은 구현은 false 를 내어 이 테스트가 걸린다.
+    // 머지 c 의 들려온 커밋은 내부 전용이라 정답은 true — 구간 internal(비내부)과 결과가 갈리는 픽스처.
+    log: logOf([sha('a'), 'fix(web): 키 없는 사용자 변경']),
+    merges: logOf([sha('b'), 'merge: v0.9.135 릴리스 노트'], [sha('c'), 'merge: WP-900 테스트만 올림']),
+    brought: { [sha('c')]: logOf([sha('d'), 'test(web): 테스트 (WP-900)']) },
+  });
+  const r = plan({ exec, repoRoot: REPO });
+  assert.deepEqual(r.issues.map((i) => [i.key, i.internal]), [['WP-900', true]]);
 });
 
 test('main: plan 은 JSON 을 stdout 으로, check-note 는 문제를 모아 throw, 기준보다 낮은 버전은 거부', async () => {
