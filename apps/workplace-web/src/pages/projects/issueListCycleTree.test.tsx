@@ -56,16 +56,17 @@ function setup(cycleRespond: Respond, total = 10) {
 const FILTERS = withDefaultIssueScope(parseFilters(new URLSearchParams()))
 
 /** 구간 하나를 직접 띄운다 — onVisibleNumbers 인자를 스파이로 받고, 재조회·접기·필터 변경 단추를 둔다. */
-function SectionHarness({ onVisibleNumbers }: { onVisibleNumbers: (key: string, numbers: number[]) => void }) {
+function SectionHarness({ onVisibleNumbers, filters: initial = FILTERS, autoLoadMore = true }: { onVisibleNumbers: (key: string, numbers: number[]) => void; filters?: typeof FILTERS; autoLoadMore?: boolean }) {
   const columns = useColumnDefs(KEY, DEFAULT_COLUMNS)
   const client = useQueryClient()
   const [expanded, setExpanded] = useState(true)
-  const [filters, setFilters] = useState(FILTERS)
+  const [filters, setFilters] = useState(initial)
   return (
     <>
       <button type="button" data-testid="refresh" onClick={() => void client.invalidateQueries({ queryKey: ['issues'] })}>재조회</button>
       <button type="button" data-testid="toggle" onClick={() => setExpanded((v) => !v)}>접기</button>
       <button type="button" data-testid="narrow" onClick={() => setFilters({ ...FILTERS, q: 'x' })}>필터</button>
+      <button type="button" data-testid="restore" onClick={() => setFilters(initial)}>원래 필터</button>
       <IssueCycleSection
         def={{ kind: 'cycle', key: 'cycle-1', cycle: CYCLE, defaultExpanded: true }}
         expanded={expanded}
@@ -79,6 +80,7 @@ function SectionHarness({ onVisibleNumbers }: { onVisibleNumbers: (key: string, 
         onToggleSelect={() => {}}
         columns={columns}
         onVisibleNumbers={onVisibleNumbers}
+        autoLoadMore={autoLoadMore}
       />
     </>
   )
@@ -328,6 +330,74 @@ describe('사이클 구간 하위 태스크 묶기 (WP-2652)', () => {
     await waitFor(() => expect(rowNumbers()).toEqual([300, 301]), { timeout: 10000 })
     expect(screen.getByTestId('issue-row-301')).toHaveAttribute('data-tree-child', 'true')
   }, 40000)
+
+  test('cycleSection_staysFlatForTopLevelFilterWithoutGathering', async () => {
+    // 최상위만(topLevel) 필터 — 하위가 응답에 없어 묶을 것이 없다. 전량 받기 없이 첫 페이지만 받고 「더 보기」가 남는다.
+    const { handlers, cycleUrls } = setup(() => ({ items: [top(70), top(71)], next: 'p2' }))
+    renderScreen(<SectionHarness onVisibleNumbers={() => {}} filters={{ ...FILTERS, topLevel: true }} />, { handlers })
+    await screen.findByTestId('list-cycle-more-cycle-1')
+    // 푸터가 그려진 시점 — 전량 받기였다면 푸터는 숨겨져 있었고 다음 페이지 요청이 이미 나갔을 것이다.
+    expect(cycleUrls()).toHaveLength(1)
+    expect(rowNumbers()).toEqual([70, 71])
+  })
+
+  test('cycleSection_ignoresCachedTotalWhenMultiPageCacheRevives', async () => {
+    // 총건수가 600 이라 평면이던 구간에서 「더 보기」로 2페이지가 캐시된 뒤, 접었다 펴면 첫 페이지만 받은 상태를 거치지 않는다 —
+    // 그때 캐시에 남은 옛 총건수(600)로 평면을 굳히지 않고(지금은 120건), 새로 받은 값이 없으니 묶어서 전량을 받아 트리로 그린다.
+    let total = 600
+    const { handlers } = setup((url) => {
+      const c = url.searchParams.get('cursor')
+      if (c === 'p3') return { items: [top(92)] }
+      if (c === 'p2') return { items: [top(90)], next: 'p3' }
+      return { items: [child(91, 90)], next: 'p2' }
+    })
+    const counts = http.get(`${API}/projects/${KEY}/issues/group-counts`, ({ request }) => {
+      const n = new URL(request.url).searchParams.get('cycle') === '1' ? total : 0
+      return HttpResponse.json({ groupBy: 'priority', groups: n > 0 ? [{ key: 'MID', count: n }] : [] })
+    })
+    const { user } = renderScreen(<SectionHarness onVisibleNumbers={() => {}} autoLoadMore={false} />, { handlers: [counts, ...handlers] })
+    const more = await screen.findByTestId('list-cycle-more-cycle-1')
+    await user.click(within(more).getByRole('button', { name: /이 구간 이슈 더 보기/ }))
+    await waitFor(() => expect(rowNumbers()).toEqual([91, 90]))
+    total = 120
+    await user.click(screen.getByTestId('toggle'))
+    await user.click(screen.getByTestId('toggle'))
+    await waitFor(() => expect(rowNumbers()).toEqual([90, 91, 92]))
+    expect(screen.getByTestId('issue-row-91')).toHaveAttribute('data-tree-child', 'true')
+  })
+
+  test('cycleSection_nestsChildrenUnderStoryForEpicFilter', async () => {
+    // 에픽 필터(parent=N&descendants=true) — 응답에 스토리와 그 하위가 함께 오므로 하위를 스토리 아래로 묶는다.
+    const { handlers } = setup(() => [child(21, 20), top(20)])
+    renderScreen(<SectionHarness onVisibleNumbers={() => {}} filters={{ ...FILTERS, parentNumber: 10 }} />, { handlers })
+    await waitFor(() => expect(rowNumbers()).toEqual([20, 21]))
+    expect(screen.getByTestId('issue-row-21')).toHaveAttribute('data-tree-child', 'true')
+  })
+
+  test('cycleSection_ignoresFreshTotalOfPreviousKeyAfterFilterRoundTrip', async () => {
+    // 필터 A 에서 총건수 600 을 받아 평면으로 「더 보기」 2쪽 캐시 → 한 쪽짜리 필터 B → A 로 돌아오면, 옛 600 이 아니라 새 값(120)으로 판정해 트리로 그린다.
+    let total = 600
+    const { handlers } = setup((url) => {
+      if (url.searchParams.get('q') === 'x') return [top(95)]
+      const c = url.searchParams.get('cursor')
+      if (c === 'p2') return { items: [top(90)] }
+      return { items: [child(91, 90)], next: 'p2' }
+    })
+    const counts = http.get(`${API}/projects/${KEY}/issues/group-counts`, ({ request }) => {
+      const n = new URL(request.url).searchParams.get('cycle') === '1' ? total : 0
+      return HttpResponse.json({ groupBy: 'priority', groups: n > 0 ? [{ key: 'MID', count: n }] : [] })
+    })
+    const { user } = renderScreen(<SectionHarness onVisibleNumbers={() => {}} autoLoadMore={false} />, { handlers: [counts, ...handlers] })
+    const more = await screen.findByTestId('list-cycle-more-cycle-1')
+    await user.click(within(more).getByRole('button', { name: /이 구간 이슈 더 보기/ }))
+    await waitFor(() => expect(rowNumbers()).toEqual([91, 90]))
+    await user.click(screen.getByTestId('narrow'))
+    await waitFor(() => expect(rowNumbers()).toEqual([95]))
+    total = 120
+    await user.click(screen.getByTestId('restore'))
+    await waitFor(() => expect(rowNumbers()).toEqual([90, 91]))
+    expect(screen.getByTestId('issue-row-91')).toHaveAttribute('data-tree-child', 'true')
+  })
 
   test('cycleSection_ignoresStaleCachedTotal', async () => {
     // 예전에 600건이라 캐시된 총건수로 지금(120건) 구간을 평면으로 고정하지 않는다 — 접었다 펴면 새로 받은 총건수로 판정해 트리로 그린다.

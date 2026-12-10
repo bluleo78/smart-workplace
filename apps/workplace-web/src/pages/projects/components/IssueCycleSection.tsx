@@ -164,7 +164,9 @@ export function IssueCycleSection({
   //  - 트리로 자리 잡기 전에 다음 페이지 오류(받은 만큼 평면 + 다시 시도). 자리 잡은 뒤의 오류는 트리를 그대로 두고 푸터의 다시 시도만 보인다.
   // 위 포기 사유(상한·정지·총건수 초과)는 그 쿼리 키(treeKey)가 이어지는 동안 고정한다 — 마지막 페이지를 받아 hasNextPage 가 꺼져도 평면 행이 트리로 한꺼번에 재배열되지 않게.
   // 폴백이면 지금까지의 평면 행 + 기존 푸터 그대로다.
-  const treeWanted = expanded && !filters.subtasksOff;
+  // 하위가 응답에 실제로 포함되는 조건(sectionFilters 기준)일 때만 묶는다 — 「하위 태스크 표시」 끔, 최상위만(topLevel)·SUBTASK 제외 유형 필터는
+  // 하위가 응답에 없어 묶을 것이 없으니 전량 받기 없이 평면 + 「더 보기」로 둔다. 에픽 필터(parent=N&descendants=true)는 스토리와 그 하위가 함께 오므로 묶는다.
+  const treeWanted = expanded && !filters.subtasksOff && !sectionFilters.topLevel && !sectionFilters.excludeSubtasks;
   const nextPageFailed = !!query?.isFetchNextPageError;
   // 필터를 바꾼 직후엔 items·hasNextPage 가 앞 필터의 placeholder 데이터다 — 그 값으로 상한·정지·총건수 초과를 판단하거나 포기 키를 박지 않고(새 결과가 오면 다시 판단), 이어 받기도 하지 않는다.
   const placeholder = !!query?.isPlaceholderData;
@@ -201,21 +203,38 @@ export function IssueCycleSection({
   );
   // 캐시에 남은 옛 총건수(예: 예전에 600건이었던 구간)로 판정하지 않고, 첫 페이지 뒤 새로 받은 값만 쓴다 — 받는 동안은 기다린다.
   const totalFresh = totalQuery.data != null && !totalQuery.isFetching;
-  const overTotal = eligible && totalFresh && (totalQuery.data ?? 0) > TREE_MAX_ITEMS;
+  // 새로 받은 총건수는 쿼리 키(treeKey)별로 기억한다 — 여러 페이지가 캐시된 채 되살아나면 첫 페이지만 받은 상태(needProbe)를 거치지 않아
+  // 총건수를 새로 받지 않으므로, 캐시에 남은 옛 값을 overTotal 판정에 쓰지 않게 이 키에서 받은 값만 쓴다.
+  const [freshTotal, setFreshTotal] = useState<{ key: string; n: number } | null>(null);
+  // 한 번에 계산해 한 번만 보정한다 — 키가 막 바뀐 렌더에서 「새로 받은 값 저장」과 「옛 키 비우기」가 잇달아 서로 덮지 않게.
+  // 접거나 키가 바뀔 때마다 기억을 비운다 — 필터를 바꿨다 돌아와도 옛 값이 아니라 그때 새로 받은 값으로 판정하게.
+  const nextFreshTotal =
+    needProbe && totalFresh && treeKey !== null
+      ? freshTotal?.key === treeKey && freshTotal.n === totalQuery.data
+        ? freshTotal
+        : { key: treeKey, n: totalQuery.data ?? 0 }
+      : freshTotal?.key === treeKey
+        ? freshTotal
+        : null;
+  if (nextFreshTotal !== freshTotal) setFreshTotal(nextFreshTotal);
+  const overTotal = eligible && freshTotal?.key === treeKey && freshTotal.n > TREE_MAX_ITEMS;
   const awaitingTotal = needProbe && (totalQuery.isPending || totalQuery.isFetching);
 
   const giveUp = capped || stalled || overTotal;
-  if (treeKey === null ? giveUpKey !== null : giveUp && giveUpKey !== treeKey) {
+  // 키가 바뀌면(접힘 포함) 다른 키의 포기 기록은 비우고, 이 키가 포기 조건이면 박는다 — 필터를 왕복해도 옛 기록이 되살아나지 않게.
+  const nextGiveUpKey = treeKey !== null && giveUp ? treeKey : giveUpKey === treeKey ? giveUpKey : null;
+  if (nextGiveUpKey !== giveUpKey) {
     // 렌더 중 상태 보정(이전 값과 비교하는 정식 패턴) — 한 박자 늦으면 평면→트리 깜빡임이 생긴다.
-    setGiveUpKey(treeKey);
+    setGiveUpKey(nextGiveUpKey);
   }
   const flat = !treeWanted || giveUp || giveUpKey === treeKey || failedBeforeSettle;
   // 이어 받는 중 — 다음 페이지가 남았고 묶기를 포기하지 않았다. 푸터(「더 보기」)는 이동안 숨긴다. 오류 때는 푸터의 다시 시도가 보여야 하므로 뺀다.
   const collecting = !flat && !!query && hasNext && !nextPageFailed;
 
   const ready = !!query && !query.isLoading && !query.isPlaceholderData && !collecting && !flat;
-  if (treeKey === null ? settledKey !== null : ready && settledKey !== treeKey) {
-    setSettledKey(treeKey);
+  const nextSettledKey = treeKey !== null && ready ? treeKey : settledKey === treeKey ? settledKey : null;
+  if (nextSettledKey !== settledKey) {
+    setSettledKey(nextSettledKey);
   }
   const gathering = collecting && !settled;
 
