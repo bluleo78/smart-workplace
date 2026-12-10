@@ -11,6 +11,7 @@ import static com.workplace.jooq.Tables.WORKFLOW;
 import static com.workplace.jooq.Tables.WORKFLOW_RUN;
 import static com.workplace.support.TestFixtures.uniqueProjectKey;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.awaitility.Awaitility.await;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.clearInvocations;
 import static org.mockito.Mockito.never;
@@ -34,6 +35,7 @@ import com.workplace.issue.service.IssueService;
 import com.workplace.issue.workflow.dto.CreateWorkflowRequest;
 import com.workplace.issue.workflow.dto.UpdateWorkflowRequest;
 import com.workplace.issue.workflow.service.WorkflowDefinitionService;
+import com.workplace.jooq.tables.records.NotificationRecord;
 import com.workplace.notify.dto.NotificationActor;
 import com.workplace.notify.dto.NotificationResponse;
 import com.workplace.notify.dto.NotificationSettingItem;
@@ -49,12 +51,14 @@ import com.workplace.support.ExternalClientMockedTestBase;
 import com.workplace.support.TestFixtures;
 import com.workplace.support.WorkflowYamlAssignmentSeedConfig;
 import com.workplace.watcher.repository.IssueWatcherRepository;
+import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
 import java.util.Set;
 import java.util.UUID;
 import java.util.stream.Collectors;
 import org.jooq.DSLContext;
+import org.jooq.Result;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -80,6 +84,9 @@ class DevLinkAutoStatusEventsTest extends ExternalClientMockedTestBase {
   private static final String API = "/api/v4/projects/team%2Frepo";
   private static final Instant NOW = Instant.parse("2026-12-04T03:00:00Z");
   private static final String LABEL = "GitLab 연동";
+
+  /** 비동기 결과를 기다리는 상한 — 풀테스트에서 비동기 풀이 바빠도 결과가 생길 만큼(WP-2672). */
+  private static final Duration WAIT = Duration.ofSeconds(10);
 
   @Autowired DSLContext dsl;
   @Autowired ApplicationContext ctx;
@@ -210,6 +217,18 @@ class DevLinkAutoStatusEventsTest extends ExternalClientMockedTestBase {
     TenantContext.clear();
   }
 
+  /** issue1 의 STATUS_CHANGED 알림 행을 조회한다. */
+  private Result<NotificationRecord> notificationRows() {
+    return callInTenant(
+        1L,
+        () ->
+            baseDsl
+                .selectFrom(NOTIFICATION)
+                .where(NOTIFICATION.ISSUE_ID.eq(issue1))
+                .and(NOTIFICATION.TYPE.eq("STATUS_CHANGED"))
+                .fetch());
+  }
+
   /**
    * 열린 MR 로 할 일 이슈가 진행 중이 되면 — (a) 담당자·워처에게 STATUS_CHANGED 알림이 「GitLab 연동」 행위자로 생기고 (b) 이슈 갱신
    * 이벤트(OP_UPDATED)가 나가고 (c) AI 요약 재생성이 불리며 (d) 연동 변경은 워크플로우 트리거를 시작하지 않고 (e) 담당 AI 가 있어도 ai-agent
@@ -226,22 +245,21 @@ class DevLinkAutoStatusEventsTest extends ExternalClientMockedTestBase {
 
     assertThat(category(issue1)).isEqualTo("IN_PROGRESS");
     // (a) 알림 — 담당자·워처 모두, 행위자는 「GitLab 연동」(사람 행위자 없음).
-    var rows =
-        callInTenant(
-            1L,
-            () ->
-                baseDsl
-                    .selectFrom(NOTIFICATION)
-                    .where(NOTIFICATION.ISSUE_ID.eq(issue1))
-                    .and(NOTIFICATION.TYPE.eq("STATUS_CHANGED"))
-                    .fetch());
-    assertThat(rows.stream().map(r -> r.getRecipientId()).collect(Collectors.toSet()))
-        .isEqualTo(Set.of(assignee, watcher, aiAssignee));
-    assertThat(rows)
-        .allSatisfy(
-            r -> {
-              assertThat(r.getActorId()).isNull();
-              assertThat(r.getActorLabel()).isEqualTo(LABEL);
+    // awaitAllIdleQuietly 는 풀이 3초 안에 비지 않으면 조용히 넘어간다(풀테스트에서 notify 풀이 바쁘면
+    // 알림이 아직 없다, WP-2672). 그래서 생겨야 할 결과는 그 결과 자체를 기다린다.
+    await()
+        .atMost(WAIT)
+        .untilAsserted(
+            () -> {
+              var rows = notificationRows();
+              assertThat(rows.stream().map(r -> r.getRecipientId()).collect(Collectors.toSet()))
+                  .isEqualTo(Set.of(assignee, watcher, aiAssignee));
+              assertThat(rows)
+                  .allSatisfy(
+                      r -> {
+                        assertThat(r.getActorId()).isNull();
+                        assertThat(r.getActorLabel()).isEqualTo(LABEL);
+                      });
             });
     NotificationResponse listed =
         callInTenant(1L, () -> notificationService.listRecent(assignee, 10, 0)).stream()
@@ -257,7 +275,9 @@ class DevLinkAutoStatusEventsTest extends ExternalClientMockedTestBase {
                 .filter(e -> e.ids().contains(issue1)))
         .isNotEmpty();
     // (c) AI 요약 재생성 — 상태 변경 이벤트가 요약 리스너에 닿았다.
-    verify(summaryService, timeout(3000)).onStatusChanged(any(IssueStatusChangedEvent.class));
+    // 다른 비동기 풀도 풀테스트에서 바쁠 수 있어 위 조건 대기와 같은 10초까지 기다린다(WP-2672).
+    verify(summaryService, timeout(WAIT.toMillis()))
+        .onStatusChanged(any(IssueStatusChangedEvent.class));
     // (d) 트리거 실행 없음.
     assertThat(runCount(issue1)).isZero();
     // (e) 담당 AI 가 있어도 ai-agent 로 보내지 않는다.
@@ -292,9 +312,10 @@ class DevLinkAutoStatusEventsTest extends ExternalClientMockedTestBase {
                     null,
                     null)));
     AsyncPools.awaitAllIdleQuietly(ctx);
-    assertThat(runCount(issue1)).isEqualTo(1);
+    // 위와 같은 이유(WP-2672)로, 트리거 실행이 생길 때까지 기다린다.
+    await().atMost(WAIT).untilAsserted(() -> assertThat(runCount(issue1)).isEqualTo(1));
     // (e) 양성 대조 — 같은 이슈의 사람 변경은 담당 AI 에게 ai-agent 로 발사된다(그래서 위의 never 가 헛통과가 아니다).
-    verify(aiAgentEventClient, timeout(3000).times(1)).publish(any());
+    verify(aiAgentEventClient, timeout(WAIT.toMillis()).times(1)).publish(any());
   }
 
   /** 이미 진행 중인 이슈는 열린 MR 이 와도 알림·갱신 이벤트가 없다. */
