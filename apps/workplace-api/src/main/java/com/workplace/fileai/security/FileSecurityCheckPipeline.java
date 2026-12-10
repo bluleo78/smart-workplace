@@ -7,6 +7,7 @@ import com.workplace.airun.context.AiRunKinds;
 import com.workplace.auth.service.AssistantLimitGuard;
 import com.workplace.auth.service.AssistantResolver;
 import com.workplace.auth.service.AssistantSpec;
+import com.workplace.file.service.FileUploadService;
 import com.workplace.file.storage.FileStore;
 import com.workplace.fileai.exception.FileAiException;
 import com.workplace.fileai.outbound.AiAgentDriveClient;
@@ -57,8 +58,8 @@ public class FileSecurityCheckPipeline {
     NO_AI
   }
 
-  /** 원본 크기 상한 — 넘으면 읽지 않고 FAILED. */
-  static final long MAX_BYTES = 20L * 1024 * 1024;
+  /** 원본 크기 상한 — 넘으면 읽지 않고 FAILED. 드라이브가 HTML 을 이 크기까지만 받으므로 같은 상수를 쓴다(WP-2600 리뷰 후속). */
+  static final long MAX_BYTES = FileUploadService.DRIVE_HTML_MAX_BYTES;
 
   /** 자동 점검 최대 시도 횟수. */
   public static final int MAX_ATTEMPTS = 3;

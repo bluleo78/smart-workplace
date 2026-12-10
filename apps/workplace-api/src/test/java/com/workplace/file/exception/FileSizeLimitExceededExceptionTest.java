@@ -44,4 +44,15 @@ class FileSizeLimitExceededExceptionTest {
     assertThat(FileSizeLimitExceededException.perFileMessage(100L * 1024 * 1024, null))
         .isEqualTo("파일당 최대 100MB까지 업로드할 수 있습니다");
   }
+
+  /** WP-2600 리뷰 후속: 드라이브 HTML 상한·메일 첨부 드라이브 저장 상한 문구. */
+  @Test
+  void html_and_mailToDrive_messages() {
+    assertThat(FileSizeLimitExceededException.html(20L * 1024 * 1024, "page.html").getMessage())
+        .isEqualTo("HTML 파일은 최대 20MB까지 업로드할 수 있습니다: page.html");
+    assertThat(FileSizeLimitExceededException.mailToDrive(100L * 1024 * 1024, "a.zip").getMessage())
+        .isEqualTo("메일 첨부는 최대 100MB까지 드라이브에 저장할 수 있습니다: a.zip");
+    assertThat(FileSizeLimitExceededException.mailToDrive(100L * 1024 * 1024, null).getMessage())
+        .isEqualTo("메일 첨부는 최대 100MB까지 드라이브에 저장할 수 있습니다");
+  }
 }

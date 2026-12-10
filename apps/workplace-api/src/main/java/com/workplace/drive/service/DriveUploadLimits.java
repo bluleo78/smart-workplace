@@ -1,5 +1,7 @@
 package com.workplace.drive.service;
 
+import com.workplace.file.exception.FileSizeLimitExceededException;
+import com.workplace.file.service.FileUploadService;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
 import org.springframework.util.unit.DataSize;
@@ -25,5 +27,21 @@ public class DriveUploadLimits {
    */
   public long perFileMaxBytes() {
     return multipartMaxBytes;
+  }
+
+  /**
+   * 이 파일에 거는 상한(바이트) — HTML 은 20MB(WP-2600 리뷰 후속). 업로드 링크가 본문을 받기 전(소비 전)·발급 응답의 maxBytes 에서 저장 때와
+   * 같은 규칙({@link FileUploadService#driveMaxBytesFor})을 써, 저장에서야 HTML 상한에 걸려 이미 쓴 일회용 링크가 실패하지 않게
+   * 한다.
+   */
+  public long maxBytesFor(String fileName, String mime) {
+    return FileUploadService.driveMaxBytesFor(fileName, mime, multipartMaxBytes);
+  }
+
+  /** {@link #maxBytesFor} 로 얻은 상한을 넘었을 때의 안내 문구(파일 이름 없이) — 파일당 상한보다 작으면 HTML 상한 문구. */
+  public String overLimitMessage(long cap) {
+    return cap < multipartMaxBytes
+        ? FileSizeLimitExceededException.htmlMessage(cap, null)
+        : FileSizeLimitExceededException.perFileMessage(cap, null);
   }
 }

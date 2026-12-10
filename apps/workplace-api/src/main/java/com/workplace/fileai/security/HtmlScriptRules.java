@@ -2,7 +2,6 @@ package com.workplace.fileai.security;
 
 import com.workplace.file.service.MimeNormalizer;
 import java.util.Locale;
-import java.util.Set;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -46,15 +45,6 @@ public final class HtmlScriptRules {
       Pattern.compile("script|&#|&(?:colon|tab|newline);", Pattern.CASE_INSENSITIVE);
 
   private static final Pattern URL_WHITESPACE = Pattern.compile("[\\t\\n\\r]");
-
-  /** 형식을 알려 주지 않는 범용 mime — 이때만 파일명 확장자로 HTML 을 고른다. */
-  private static final Set<String> GENERIC_MIMES =
-      Set.of(
-          "application/octet-stream",
-          "binary/octet-stream",
-          "application/force-download",
-          "application/x-download",
-          "application/unknown");
 
   /** 스크립트가 든 HTML 인지 — 웹 {@code htmlHasScripts} 와 같다. */
   public static boolean hasScripts(String html) {
@@ -104,16 +94,8 @@ public final class HtmlScriptRules {
     return URL_WHITESPACE.matcher(decoded).replaceAll("");
   }
 
-  /**
-   * HTML 파일인지. 정규화 mime 이 {@code text/html} 이거나, mime 이 비었거나 범용이면서 파일명이 {@code .html}/{@code .htm}
-   * 으로 끝나면 참.
-   */
+  /** HTML 파일인지 — 규칙은 {@link MimeNormalizer#isHtml} 한 곳에 둔다(드라이브 HTML 상한과 같은 판정). */
   public static boolean isHtml(String mime, String filename) {
-    String base = MimeNormalizer.baseMime(mime);
-    if ("text/html".equals(base)) return true;
-    if (!base.isEmpty() && !GENERIC_MIMES.contains(base)) return false;
-    if (filename == null) return false;
-    String name = filename.trim().toLowerCase(Locale.ROOT);
-    return name.endsWith(".html") || name.endsWith(".htm");
+    return MimeNormalizer.isHtml(mime, filename);
   }
 }
