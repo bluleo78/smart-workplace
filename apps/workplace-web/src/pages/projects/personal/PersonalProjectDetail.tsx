@@ -22,6 +22,7 @@ import { MobileIssueToolbar } from '../components/mobile/MobileIssueToolbar';
 import { ProjectStatusesGate } from '../components/ProjectStatusesGate';
 import type { IssueFilterBarOptions } from '../hooks/useIssueFilterControls';
 import { projectTabPath } from '../tabs/projectTabs';
+import { PersonalBoardAiBox } from './PersonalBoardAiBox';
 import { PersonalChecklistView } from './PersonalChecklistView';
 import { PersonalTaskPanel } from './PersonalTaskPanel';
 
@@ -134,14 +135,21 @@ export function PersonalProjectDetail({ project, workflowVisible = false }: { pr
             {/* 개인 화면 본문 — 전체폭. 좌우 여백은 헤더와 같은 페이지 여백(pageGutterClass) 축.
                 보드는 h-full 로 높이를 받아 자체 스크롤(컬럼 헤더 sticky·가로 스크롤바 하단 고정 — 팀 보드와 동일),
                 모바일(<lg)은 탭이 상단에 붙도록 위·아래 여백을 줄인다(WP-195). 체크리스트는 콘텐츠 높이대로 늘어나 바깥 래퍼가 스크롤한다. */}
-            <div className={cn('w-full py-6', pageGutterClass, view === 'board' && 'h-full max-lg:pt-2 max-lg:pb-0')}>
+            <div className={cn('w-full py-6', pageGutterClass, view === 'board' && 'flex h-full flex-col max-lg:pt-2 max-lg:pb-0')}>
               {view === 'board' ? (
-                // 보드는 상태 목록을 받은 뒤에만 그린다(WP-870, 팀 화면과 같은 관문) — 실패면 다시 시도.
+                <>
+                {/* AI 위임 상자 띠(WP-2636) — 보드 위에 shrink-0 로 두고 보드는 남은 높이(min-h-0 flex-1)만 쓴다. 띠가 없으면(0건) 아무것도 그리지 않는다. */}
+                <div className="shrink-0 empty:hidden [&:has([data-testid=ai-delegation-box])]:mb-3 max-lg:[&:has([data-testid=ai-delegation-box])]:mb-2">
+                  <PersonalBoardAiBox projectKey={key} filters={filters} cardTo={cardTo} />
+                </div>
+                <div className="min-h-0 flex-1">
+                {/* 보드는 상태 목록을 받은 뒤에만 그린다(WP-870, 팀 화면과 같은 관문) — 실패면 다시 시도. */}
                 <ProjectStatusesGate projectKey={key}>
                   <IssueBoardView
                     projectKey={key}
                     filters={filters}
                     groupBy={groupBy}
+                    excludeAiDelegated
                     canEditStatuses={false}
                     excludeCategories={PERSONAL_EXCLUDED}
                     showCategoryBand={false}
@@ -153,6 +161,8 @@ export function PersonalProjectDetail({ project, workflowVisible = false }: { pr
                     }}
                   />
                 </ProjectStatusesGate>
+                </div>
+                </>
               ) : (
                 <PersonalChecklistView
                   projectKey={key}

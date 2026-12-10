@@ -30,6 +30,7 @@ import { createIssue, createIssueDetail, createIssueSearchResponse } from '../..
 import { systemTypes } from '../../../e2e/factories/issueType.factory'
 import { createLabel, toLabelSummary } from '../../../e2e/factories/label.factory'
 import { createMember, createProject } from '../../../e2e/factories/project.factory'
+import { isAiDelegated } from './personal/aiDelegation'
 
 // 데스크톱 폭·정밀 포인터(마우스) — 채팅 딥링크가 입력칸에 자동 포커스하는 조건(finePointerStore). 한 파일 = 뷰포트 하나.
 mockViewport({ width: 1440, height: 900, pointer: 'fine' })
@@ -130,10 +131,13 @@ function personalApi(issues: IssueResponse[] = [createIssue({ projectKey: KEY })
     ...(opts.members ? [http.get(`${BASE}/members`, () => HttpResponse.json(opts.members))] : []),
     http.get(`${BASE}/issues`, ({ request }) => {
       const params = new URL(request.url).searchParams
-      searches.push(params)
+      // searches 는 본 목록 쿼리만 기록한다 — AI 위임 상자 쿼리(aiDelegation=only, WP-2636)는 따로 본다.
+      const ai = params.get('aiDelegation')
+      if (ai !== 'only') searches.push(params)
       if (opts.failList?.on) return HttpResponse.json({ message: 'boom' }, { status: 500 })
       const status = params.get('status')
-      const all = [...db.values()]
+      // 서버 aiDelegation 필터와 같은 기준(isAiDelegated)으로 상자·본 목록을 가른다.
+      const all = [...db.values()].filter((i) => (ai === 'only' ? isAiDelegated(i) : ai === 'exclude' ? !isAiDelegated(i) : true))
       const list = status ? all.filter((i) => status.split(',').includes(i.status)) : all
       return HttpResponse.json(createIssueSearchResponse(list, opts.nextCursor ?? null))
     }),
@@ -224,8 +228,8 @@ describe('뷰 토글·목록/보드 표시', () => {
     await waitFor(() => expect(paramsOf(location()).has('view')).toBe(false))
   })
 
-  // 체크리스트 행에 AI 위임 배지가 연결되는가 — 상태별 판정은 AiDelegationBadge 단위 테스트가 맡고 여기선 대표 상태·없음만 본다.
-  test('체크리스트는 작업 행과 AI 위임 배지(가장 급한 상태)를 그리고, 비위임 행엔 배지가 없다', async () => {
+  // AI 위임 작업은 상자(WP-2636)로 빠지고 본 목록엔 내 할 일만 남는다 — 상자 행은 가장 급한 상태를 글자로 보인다.
+  test('체크리스트는 위임 작업을 상자로, 내 할 일을 본 목록으로 나눠 그린다', async () => {
     const agent: UserSummary = { id: 99, username: 'ai', name: 'AI', kind: 'AGENT' }
     const api = personalApi([
       createIssue({ projectKey: KEY, number: 1, title: '블로그 초안', status: 'IN_PROGRESS', assignees: [agent] }),
@@ -236,11 +240,11 @@ describe('뷰 토글·목록/보드 표시', () => {
         agentWork: [createAgentWork({ worker: agent, state: 'BLOCKED' }), createAgentWork({ worker: agent, state: 'WORKING' })],
       }),
     ])
-    await open(`/projects/${KEY}`, api, 'personal-task-row-1')
-    expect(screen.getByTestId('personal-task-row-1')).toHaveTextContent('블로그 초안')
+    await open(`/projects/${KEY}`, api, 'personal-task-row-2')
     expect(screen.getByTestId('personal-task-row-2')).toHaveTextContent('운동 계획')
-    expect(screen.queryByTestId('ai-delegation-badge-2')).not.toBeInTheDocument()
-    expect(screen.getByTestId('ai-delegation-badge-4')).toHaveTextContent('차단됨')
+    expect(screen.queryByTestId('personal-task-row-1')).not.toBeInTheDocument()
+    expect(await screen.findByTestId('ai-box-row-1')).toHaveTextContent('블로그 초안')
+    expect(screen.getByTestId('ai-box-row-4')).toHaveTextContent('차단됨')
     expect(screen.getByTestId('personal-checklist')).not.toHaveTextContent('처리중')
   })
 
@@ -1398,5 +1402,69 @@ describe('빈 상태(#252·WP-918)', () => {
     expect(screen.queryByTestId('personal-empty-filter')).not.toBeInTheDocument()
     await user.click(screen.getByTestId('personal-empty-create'))
     expect(await screen.findByRole('dialog')).toBeInTheDocument()
+  })
+})
+
+// WP-2636 — 보드 위 「AI 위임 작업」 띠. 보드 쿼리는 exclude, 띠 쿼리는 only 라 위임 작업은 컬럼이 아니라 띠에만 나온다.
+// (모바일 접힘은 파일당 뷰포트 하나라 AiDelegationBoxMobile.test.tsx 가 맡는다. 보드 높이·스크롤 기하는 E2E @layout.)
+describe('보드 AI 위임 띠(WP-2636)', () => {
+  const human = createIssue({ id: 1, projectKey: KEY, number: 1, title: '내 할일', status: 'TODO' })
+  const ai = createIssue({ id: 2, projectKey: KEY, number: 2, title: 'AI 가 맡은 일', status: 'IN_PROGRESS', assignees: [agentWorker], agentWork: [createAgentWork({ state: 'WORKING' })] })
+
+  test('위임 작업은 띠에만, 컬럼에는 사람 작업만 — 보드 요청은 exclude, 띠 요청은 only', async () => {
+    const api = personalApi([human, ai])
+    const seen: (string | null)[] = []
+    const { user, location } = await open(`/projects/${KEY}?view=board`, api, 'ai-delegation-box')
+    await waitFor(() => expect(screen.getByTestId('board-col-1')).toHaveTextContent('내 할일'))
+    const box = screen.getByTestId('ai-delegation-box')
+    expect(within(box).getByTestId('ai-box-row-2')).toHaveTextContent('AI 가 맡은 일')
+    expect(screen.queryByTestId('issue-card-2')).not.toBeInTheDocument()
+    expect(screen.getByTestId('board-col-2')).not.toHaveTextContent('AI 가 맡은 일')
+    // 보드 컬럼 쿼리(searches 는 only 가 아닌 요청)는 모두 exclude 를 싣는다.
+    for (const p of api.searches) seen.push(p.get('aiDelegation'))
+    expect(seen.length).toBeGreaterThan(0)
+    expect(seen.every((v) => v === 'exclude')).toBe(true)
+    // 띠 카드 클릭 → 보드 카드와 같은 ?task=N&view=board
+    await user.click(within(box).getByTestId('ai-box-row-2'))
+    await waitFor(() => expect(paramsOf(location()).get('task')).toBe('2'))
+    expect(paramsOf(location()).get('view')).toBe('board')
+  })
+
+  // 담당 변경 뒤 무효화(['issues','search',pk] 접두)가 상자·본 쿼리 모두에 닿아 행이 옮겨 간다 — 상자 쿼리 키가 접두 밖으로 나가면 실패한다.
+  test('AI 담당을 추가하면 컬럼 → 띠, 해제하면 띠 → 컬럼으로 옮겨 간다(무효화 → 재조회)', async () => {
+    const api = personalApi([human])
+    const { queryClient } = await open(`/projects/${KEY}?view=board`, api, 'issue-card-1')
+    expect(screen.queryByTestId('ai-delegation-box')).not.toBeInTheDocument()
+    api.db.get(1)!.assignees = [agentWorker]
+    await act(() => queryClient.invalidateQueries({ queryKey: ['issues', 'search', KEY] }))
+    await waitFor(() => expect(screen.getByTestId('ai-box-row-1')).toBeInTheDocument())
+    expect(screen.queryByTestId('issue-card-1')).not.toBeInTheDocument()
+    api.db.get(1)!.assignees = []
+    await act(() => queryClient.invalidateQueries({ queryKey: ['issues', 'search', KEY] }))
+    await waitFor(() => expect(screen.getByTestId('issue-card-1')).toBeInTheDocument())
+    expect(screen.queryByTestId('ai-box-row-1')).not.toBeInTheDocument()
+  })
+
+  test('체크리스트도 같다 — AI 담당 추가 시 본 목록 행이 상자로 옮겨 간다', async () => {
+    const api = personalApi([human])
+    const { queryClient } = await open(`/projects/${KEY}`, api, 'personal-task-row-1')
+    api.db.get(1)!.assignees = [agentWorker]
+    await act(() => queryClient.invalidateQueries({ queryKey: ['issues', 'search', KEY] }))
+    await waitFor(() => expect(screen.getByTestId('ai-box-row-1')).toBeInTheDocument())
+    expect(screen.queryByTestId('personal-task-row-1')).not.toBeInTheDocument()
+  })
+
+  test('위임 작업이 0건이면 띠가 없고 보드는 그대로다', async () => {
+    const api = personalApi([human])
+    await open(`/projects/${KEY}?view=board`, api, 'issue-card-1')
+    expect(screen.queryByTestId('ai-delegation-box')).not.toBeInTheDocument()
+  })
+
+  test('그룹 보드(우선순위)도 exclude 로 부른다', async () => {
+    const api = personalApi([human, ai])
+    await open(`/projects/${KEY}?view=board&group=priority`, api, 'ai-delegation-box')
+    await waitFor(() => expect(screen.getByTestId('issue-card-1')).toBeInTheDocument())
+    expect(screen.queryByTestId('issue-card-2')).not.toBeInTheDocument()
+    expect(api.searches.every((p) => p.get('aiDelegation') === 'exclude')).toBe(true)
   })
 })

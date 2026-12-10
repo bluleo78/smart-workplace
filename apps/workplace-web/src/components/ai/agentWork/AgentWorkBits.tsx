@@ -17,6 +17,7 @@ export function AgentStateBadge({
   onClick,
   hint,
   suffix,
+  hideIcon,
   'data-testid': testId,
 }: {
   state: AgentDisplayState
@@ -28,6 +29,8 @@ export function AgentStateBadge({
   hint?: string
   /** 상태 라벨 뒤에 붙일 짧은 글자 — 좁은 표에서 진행률 칸을 숨길 때 「작업 중 64%」처럼 진행률을 배지에 합친다(WP-917). */
   suffix?: string
+  /** WP-2636: AI 신호 톤(답변·검토·작업 중)의 ✨ 아이콘을 뺀다 — 이미 AI 표식이 있는 상자 안에서 반복하지 않는다. */
+  hideIcon?: boolean
   'data-testid'?: string
 }) {
   // 조치 필요(WP-2362) — AI 작업 상태가 아니라 멈춘 워크플로우 실행이라 AGENT_STATE_LABEL·톤 표에 없고, 실행 상태 SUSPENDED 와 같은 빨간 톤으로 직접 그린다.
@@ -43,7 +46,7 @@ export function AgentStateBadge({
   }
   const label = suffix ? `${AGENT_STATE_LABEL[state]} ${suffix}` : AGENT_STATE_LABEL[state]
   const tone = agentStateTone(state)
-  if (tone === 'action' || tone === 'info') return <AiSignalBadge variant={tone} to={to} onClick={onClick} reason={hint} data-testid={testId}>{label}</AiSignalBadge>
+  if (tone === 'action' || tone === 'info') return <AiSignalBadge variant={tone} to={to} onClick={onClick} reason={hint} hideIcon={hideIcon} data-testid={testId}>{label}</AiSignalBadge>
   if (tone === 'muted') return <Badge variant="outline" className="text-muted-foreground" data-testid={testId}>{label}</Badge>
   // 실패 — Badge 에 옅은 위험 variant 가 없어 success·warning 과 같은 결(/10 바탕·/20 테두리)의 tint 를 디자인 토큰으로 입힌다(진한 destructive 채움은 과하다).
   if (tone === 'destructive')

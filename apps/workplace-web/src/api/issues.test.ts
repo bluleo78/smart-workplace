@@ -44,6 +44,15 @@ describe('issueFilterParams — component', () => {
   });
 });
 
+// WP-2636: AI 위임 필터는 aiDelegation=only|exclude 로 실리고, 없으면 보내지 않는다.
+describe('issueFilterParams — aiDelegation', () => {
+  it('only·exclude 를 그대로 보낸다', () => {
+    expect(issueFilterParams({ ...EMPTY, aiDelegation: 'only' }).get('aiDelegation')).toBe('only');
+    expect(issueFilterParams({ ...EMPTY, aiDelegation: 'exclude' }).get('aiDelegation')).toBe('exclude');
+    expect(issueFilterParams(EMPTY).has('aiDelegation')).toBe(false);
+  });
+});
+
 // WP-888: 수정 버전·영향 버전 필터는 각각 fixVersion·affectsVersion 으로 실린다(id,…,none).
 describe('issueFilterParams — 버전', () => {
   it('두 필터를 각자의 키로 보낸다', () => {
