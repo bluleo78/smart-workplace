@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { bumpOf, checkNote, nextVersion, parseCommits, summarize } from '../lib/prepare.mjs';
+import { bumpOf, checkNote, mergeSubjectKey, nextVersion, parseCommits, summarize } from '../lib/prepare.mjs';
 import { main, plan } from '../prepare.mjs';
 import { REPO, answerAbandoned, makeTmp } from './helpers.mjs';
 
@@ -72,7 +72,34 @@ test('summarize: 머지 커밋으로만 잡힌 키는 머지 항목으로 더하
     ],
   );
   assert.deepEqual(issues.map((i) => [i.key, i.internal]), [['WP-900', true], ['WP-2603', false]]);
-  assert.deepEqual(issues.find((i) => i.key === 'WP-2603').subjects, ['merge: WP-2603 노트 제목 입력 이름을 명확히 한다']);
+  // 같은 키를 여러 머지가 들고 오면 제목을 잃지 않고 합친다(먼저 온 머지만 남지 않게)
+  assert.deepEqual(issues.find((i) => i.key === 'WP-2603').subjects, [
+    'merge: WP-2603 노트 제목 입력 이름을 명확히 한다',
+    'merge: WP-2603 다시',
+  ]);
+});
+
+test('summarize: 머지가 같은 키를 여러 번 들고 오면 순서를 뒤집어도 internal 은 AND 로, 제목은 둘 다 남는다', () => {
+  const dev = parseCommits(logOf([sha('a'), 'fix(web): 키 없음']));
+  const merged = [
+    { subject: 'merge: WP-2603 앞 머지', keys: ['WP-2603'], internal: false },
+    { subject: 'merge: WP-2603 뒤 머지', keys: ['WP-2603'], internal: true },
+  ];
+  const forward = summarize(dev, merged).issues.find((i) => i.key === 'WP-2603');
+  const reversed = summarize(dev, [...merged].reverse()).issues.find((i) => i.key === 'WP-2603');
+  assert.equal(forward.internal, false);
+  assert.equal(reversed.internal, false, '순서와 상관없이 internal 은 AND');
+  assert.deepEqual(new Set(reversed.subjects), new Set(['merge: WP-2603 앞 머지', 'merge: WP-2603 뒤 머지']));
+  assert.deepEqual(new Set(forward.subjects), new Set(reversed.subjects));
+});
+
+test('summarize: 머지로 키를 잡아 들여온 커밋은 키 없는 커밋 목록에서 빠진다', () => {
+  const { issues, unkeyed } = summarize(
+    parseCommits(logOf([sha('a'), 'fix(web): 키 없는 사용자 변경'], [sha('c'), 'fix(web): 그대로 남는 커밋'])),
+    [{ subject: 'merge: WP-2603 x', keys: ['WP-2603'], internal: false, brought: [sha('a')] }],
+  );
+  assert.deepEqual(issues.map((i) => i.key), ['WP-2603']);
+  assert.deepEqual(unkeyed.map((u) => u.sha), ['cccccccccccc'], '머지가 들려온 커밋만 빠진다');
 });
 
 test('summarize: 개발 커밋이 이미 잡은 키는 머지 항목이 internal 을 바꾸지 않는다', () => {
@@ -181,6 +208,45 @@ test('plan: 개발 커밋에 키가 없고 머지 커밋 제목에만 있으면 
   assert.deepEqual(r.issues.map((i) => [i.key, i.internal]), [['WP-2603', false]]);
   assert.equal(r.bump, 'patch'); // 머지 는 자리 계산에 없다 — 개발 커밋 기준
   assert.equal(r.suggestedVersion, '0.9.2');
+  // 머지가 키를 잡아 들여온 커밋은 unkeyed 에 남지 않는다 — 같은 변경이 이슈 항목과 두 번 나오지 않는다(WP-2603 재현)
+  assert.deepEqual(r.unkeyed, []);
+});
+
+test('plan: 머지 제목의 키는 `merge:` 바로 뒤 첫 토큰 하나만 쓴다 — 제목에 섞인 키는 포함 이슈가 아니다', () => {
+  const exec = gitFake({
+    log: logOf([sha('a'), 'fix(web): 키 없는 커밋']),
+    merges: logOf([sha('b'), 'merge: WP-2700 WP-2603 회귀로 남은 키']),
+    brought: { [sha('b')]: logOf([sha('a'), 'fix(web): 키 없는 커밋']) },
+  });
+  const r = plan({ exec, repoRoot: REPO });
+  assert.deepEqual(r.issues.map((i) => i.key), ['WP-2700']);
+  assert.deepEqual(r.unkeyed, [], '들려온 커밋은 첫 키 아래로 들어간다');
+});
+
+test('plan: 같은 키를 여러 머지가 들고 오면 제목을 합치고 internal 을 AND 로 계산한다', () => {
+  const exec = gitFake({
+    log: logOf([sha('a'), 'fix(web): 키 없는 사용자 변경']),
+    merges: logOf(
+      [sha('b'), 'merge: WP-2603 뒤 머지(테스트만)'],
+      [sha('c'), 'merge: WP-2603 앞 머지(사용자 변경)'],
+    ),
+    brought: {
+      [sha('b')]: logOf([sha('d'), 'test(web): 정리']),
+      [sha('c')]: logOf([sha('e'), 'fix(web): 사용자에게 보이는 변경']),
+    },
+  });
+  const r = plan({ exec, repoRoot: REPO });
+  assert.equal(r.issues.length, 1);
+  assert.equal(r.issues[0].key, 'WP-2603');
+  assert.equal(r.issues[0].internal, false, '하나라도 사용자 변경이면 internal 은 false');
+  assert.deepEqual(new Set(r.issues[0].subjects), new Set(['merge: WP-2603 뒤 머지(테스트만)', 'merge: WP-2603 앞 머지(사용자 변경)']));
+});
+
+test('mergeSubjectKey: 머지 제목의 첫 토큰이 키가 아니면(릴리스 노트 머지 등) 키로 보지 않는다', () => {
+  assert.equal(mergeSubjectKey('merge: WP-2603 노트 제목 입력'), 'WP-2603');
+  assert.equal(mergeSubjectKey('merge: WP-2700 WP-2603 회귀로 남은 키'), 'WP-2700');
+  assert.equal(mergeSubjectKey('merge: v0.9.135 릴리스 노트'), null);
+  assert.equal(mergeSubjectKey('merge: 통합 WP-1·WP-2'), null);
 });
 
 test('plan: 릴리스 노트 머지는 키가 아니고, 머지로만 잡힌 키의 internal 은 들려온 커밋으로 정한다', () => {
