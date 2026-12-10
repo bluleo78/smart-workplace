@@ -155,35 +155,65 @@ function stripCr(lines: string[]): string[] {
   return lines.map((l) => l.replace(/\r$/, ''));
 }
 
-/** needle 이 나오는 첫 위치와 겹치는 일치까지 센 개수를 구한다(없으면 at -1). */
-function findOccurrences(text: string, needle: string): { at: number; count: number } {
-  const at = text.indexOf(needle);
+/**
+ * oldText 의 줄바꿈을 \r?\n 으로 맞춘 정규식으로 겹치는 일치까지 세고, 첫 일치의 위치·길이·그 안의 줄끝들을 돌려준다.
+ * 줄바꿈이 섞인 원본(CRLF·LF, HTML 문서에 흔하다 — WP-2631)에서도 부분 읽기(\r 을 뺀 글)로 받은 여러 줄 글이 맞고,
+ * CRLF·LF 구간에 같은 구절이 하나씩 있으면 두 번으로 세어 「한 번만」 규칙이 그대로 막는다.
+ */
+function findOccurrences(text: string, needle: string): { at: number; length: number; eols: string[]; count: number } {
+  const pattern = needle
+    .split(/\r?\n/)
+    .map((part) => part.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'))
+    .join('\\r?\\n');
+  // 줄바꿈으로 시작하는 글은 CRLF 의 \n 자리에서 시작하지 못하게 한다 — 겹치는 일치를 한 글자씩 다시 찾으므로,
+  // 막지 않으면 같은 CRLF 를 \r 자리와 \n 자리에서 두 번 맞춰 「2번 나옵니다」로 잘못 거절한다(WP-2631 리뷰).
+  const re = new RegExp(/^\r?\n/.test(needle) ? `(?<!\\r)${pattern}` : pattern, 'g');
+  let first: RegExpExecArray | null = null;
   let count = 0;
-  // 겹치는 일치도 센다(i+1 부터 다시 찾는다) — 'ab ab ab' 에서 'ab ab' 는 두 번이라 모호하다.
-  for (let i = at; i !== -1; i = text.indexOf(needle, i + 1)) count++;
-  return { at, count };
+  // 겹치는 일치도 센다(일치 시작+1 부터 다시 찾는다) — 'ab ab ab' 에서 'ab ab' 는 두 번이라 모호하다.
+  for (let m = re.exec(text); m !== null; re.lastIndex = m.index + 1, m = re.exec(text)) {
+    if (count === 0) first = m;
+    count++;
+  }
+  if (first === null) return { at: -1, length: 0, eols: [], count: 0 };
+  return { at: first.index, length: first[0].length, eols: first[0].match(/\r?\n/g) ?? [], count };
+}
+
+/** 일치(at, length) 바로 뒤 줄끝, 없으면 바로 앞 줄끝, 둘 다 없으면 LF 를 돌려준다. */
+function nearbyEol(text: string, at: number, length: number): string {
+  const after = text.slice(at + length).match(/^[^\n]*?(\r?\n)/);
+  if (after) return after[1];
+  const before = text.slice(0, at).match(/(\r?\n)[^\n]*$/);
+  return before ? before[1] : '\n';
+}
+
+/** applyWikiEdits 선택 값 — rereadHint 는 oldText 를 못 찾았을 때 오류에 붙일 「다시 읽는 법」이다. HTML 문서는 뽑은 글자(body)가 아니라 원본(includeSource)을 읽어야 해서 호출자가 바꾼다. */
+export interface ApplyWikiEditsOptions {
+  rereadHint?: string;
 }
 
 /**
  * edits 를 앞에서부터 차례로 적용한다 — 앞 edit 이 만든 글을 뒤 edit 이 찾을 수 있다. 하나라도 실패하면 던진다(호출자는 아무것도 저장하지 않는다).
  * oldText 는 그 시점 본문에서 정확히 한 번 나와야 하고, section 은 정확히 한 제목에만 맞아야 한다.
  */
-export function applyWikiEdits(body: string, edits: readonly WikiEdit[]): string {
+export function applyWikiEdits(body: string, edits: readonly WikiEdit[], options: ApplyWikiEditsOptions = {}): string {
+  const rereadHint = options.rereadHint ?? 'get_wiki_page 로 다시 읽고 맞춰 보세요';
   let text = body;
   edits.forEach((edit, i) => {
     const label = `edits[${i}]`;
     if ('oldText' in edit) {
       if (edit.oldText === '') throw new Error(`${label}: oldText 가 비어 있습니다 — 바꿀 글을 넣으세요.`);
-      // CRLF 본문이면 oldText·newText 의 줄바꿈을 본문에 맞춘다 — 부분 읽기는 \r 을 뺀 글을 돌려주므로(stripCr) 받은 여러 줄 글을 그대로 보내도 찾아야 한다.
-      const crlf = text.includes('\r\n');
-      const fit = (s: string) => (crlf ? s.replace(/\r?\n/g, '\r\n') : s);
-      const oldText = fit(edit.oldText);
-      const newText = fit(edit.newText);
-      const { at, count: n } = findOccurrences(text, oldText);
-      if (n === 0) throw new Error(`${label}: oldText 를 본문에서 찾지 못했습니다(그사이 다른 사람이 고쳤을 수 있습니다) — get_wiki_page 로 다시 읽고 맞춰 보세요. 저장하지 않았습니다.`);
+      // 줄바꿈은 CRLF·LF 어느 쪽이든 맞춘다 — 부분 읽기는 \r 을 뺀 글을 돌려주므로(stripCr) 받은 여러 줄 글을 그대로 보내도 찾아야 한다.
+      const { at, length, eols, count: n } = findOccurrences(text, edit.oldText);
+      if (n === 0) throw new Error(`${label}: oldText 를 본문에서 찾지 못했습니다(그사이 다른 사람이 고쳤을 수 있습니다) — ${rereadHint}. 저장하지 않았습니다.`);
       if (n > 1) throw new Error(`${label}: oldText 가 ${n}번 나옵니다 — 앞뒤 글을 더 넣어 한 곳만 맞게 하세요. 저장하지 않았습니다.`);
+      // 바꾼 글의 줄끝은 줄마다 원래 자리의 줄끝을 살린다. 원래보다 줄이 많으면 일치 안의 마지막 줄끝, 한 줄 일치면 일치 바로 뒤(없으면 앞) 줄끝을 쓴다
+      // — 줄바꿈이 섞인 문서에서 LF 구간에 CRLF 가 끼지 않게(WP-2631 리뷰). 앞뒤에도 줄바꿈이 없으면(한 줄 문서) LF.
+      const fallbackEol = eols.at(-1) ?? nearbyEol(text, at, length);
+      const newLines = edit.newText.split(/\r?\n/);
+      const newText = newLines.map((line, k) => (k === newLines.length - 1 ? line : line + (eols[k] ?? fallbackEol))).join('');
       // 문자열 이어 붙이기로 바꾼다 — String.replace 는 newText 의 $& 같은 패턴을 풀어 버린다.
-      text = text.slice(0, at) + newText + text.slice(at + oldText.length);
+      text = text.slice(0, at) + newText + text.slice(at + length);
       return;
     }
     const lines = text.split('\n');

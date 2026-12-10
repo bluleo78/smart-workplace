@@ -70,6 +70,36 @@ describe('applyWikiEdits (WP-2505)', () => {
     expect(() => applyWikiEdits(dup, [{ section: '## 일정', content: 'z' }])).toThrow('2곳');
   });
 
+  it('줄바꿈이 섞인 원본: LF·CRLF 구간 어디서든 줄바꿈을 맞춰 찾고 원래 줄끝을 살린다(WP-2631)', () => {
+    const src = '<head>\r\n<meta>\r\n</head>\n<body>\n<p>a</p>\n</body>';
+    expect(applyWikiEdits(src, [{ oldText: '<body>\n<p>a</p>', newText: '<body>\n<p>b</p>' }])).toBe('<head>\r\n<meta>\r\n</head>\n<body>\n<p>b</p>\n</body>');
+    // CRLF 부분은 예전처럼 LF 로 보내도 CRLF 로 맞춰 찾는다
+    expect(applyWikiEdits(src, [{ oldText: '<head>\n<meta>', newText: '<head>\n<meta charset="utf-8">' }])).toBe('<head>\r\n<meta charset="utf-8">\r\n</head>\n<body>\n<p>a</p>\n</body>');
+  });
+
+  it('줄바꿈이 섞인 원본: 같은 구절이 CRLF·LF 구간에 하나씩 있으면 두 번으로 세어 거절한다(WP-2631 리뷰)', () => {
+    const src = '<p>\r\nfoo\r\nbar\r\n</p>\n<p>\nfoo\nbar\n</p>';
+    expect(() => applyWikiEdits(src, [{ oldText: 'foo\nbar', newText: 'x' }])).toThrow('2번 나옵니다');
+    expect(() => applyWikiEdits(src, [{ oldText: 'foo\r\nbar', newText: 'x' }])).toThrow('2번 나옵니다');
+  });
+
+  it('줄바꿈이 섞인 원본: CRLF·LF 경계를 걸친 여러 줄 oldText 도 찾고, 바꾼 글은 줄마다 원래 줄끝을 쓴다(WP-2631 리뷰)', () => {
+    const src = 'a\r\nb\nc';
+    expect(applyWikiEdits(src, [{ oldText: 'a\nb\nc', newText: 'A\nB\nC' }])).toBe('A\r\nB\nC');
+    // 원래보다 줄이 많으면 남는 줄은 마지막 줄끝(\n)을 쓴다
+    expect(applyWikiEdits(src, [{ oldText: 'a\nb\nc', newText: 'A\nB\nB2\nC' }])).toBe('A\r\nB\nB2\nC');
+    // 한 줄을 여러 줄로 바꾸면 일치 뒤(없으면 앞) 줄끝을 쓴다 — LF 구간이면 LF, CRLF 구간이면 CRLF
+    expect(applyWikiEdits(src, [{ oldText: 'c', newText: 'c1\nc2' }])).toBe('a\r\nb\nc1\nc2');
+    expect(applyWikiEdits(src, [{ oldText: 'a', newText: 'a1\na2' }])).toBe('a1\r\na2\r\nb\nc');
+  });
+
+  it('줄바꿈으로 시작하는 oldText 는 CRLF 하나를 두 번 세지 않는다(WP-2631 리뷰)', () => {
+    expect(applyWikiEdits('a\r\nfoo', [{ oldText: '\nfoo', newText: '\nbar' }])).toBe('a\r\nbar');
+    expect(applyWikiEdits('x\r\n\r\ny', [{ oldText: '\n\n', newText: '\n' }])).toBe('x\r\ny');
+    // 진짜 두 번이면 여전히 거절한다
+    expect(() => applyWikiEdits('a\r\nfoo\nb\nfoo', [{ oldText: '\nfoo', newText: 'x' }])).toThrow('2번 나옵니다');
+  });
+
   it('섹션 교체: content 가 비면 섹션을 지우고, CRLF 본문도 제목을 찾는다', () => {
     expect(applyWikiEdits('# A\n## 비용\n- 3원\n## 끝', [{ section: '## 비용', content: '' }])).toBe('# A\n## 끝');
     expect(applyWikiEdits('# A\r\n## 일정\r\nx\r\n## 끝', [{ section: '일정', content: '## 일정\ny' }])).toBe('# A\r\n## 일정\r\ny\r\n## 끝');

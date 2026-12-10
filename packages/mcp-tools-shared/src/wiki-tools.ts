@@ -25,6 +25,7 @@ export const getWikiPageDetailInput = getWikiPageInput.extend({
   // WP-1307: HTML 문서(kind HTML)의 원본 HTML 도 싣는다 — 기본은 본문 글자(body)만.
   includeSource: z.boolean().optional(),
   // WP-2506: 부분 읽기 — 긴 노트를 통째로 싣지 않고 목차(outline)·섹션·줄 범위만 읽는다. 셋 중 하나만 쓴다.
+  // WP-2631: HTML 문서(kind HTML)는 목차·섹션이 없고, includeSource 와 함께 offset/limit 으로 원본 줄 범위를 읽는다.
   outline: z.boolean().optional(),
   section: z.string().min(1).optional(),
   // readLineRange 가 offset<1 을 막지 않으므로 여기서 정수 ≥1 로 막는다.
@@ -269,8 +270,8 @@ export const WIKI_BODY_FORMAT_GUIDE =
  */
 export const WIKI_HTML_DOCUMENT_GUIDE =
   'kind HTML = an HTML document page shown as is in an isolated frame. body is text extracted from it (read-only view). ' +
-  'get_wiki_page includeSource adds the raw html (htmlTruncated: cut at 200000 chars, do not replace the whole source then). ' +
-  'To change it call update_wiki_page with html = the whole new source and version (not body); 409 = changed since, re-read. ' +
+  'get_wiki_page includeSource adds the raw html (htmlTruncated: cut at 200000 chars, do not replace the whole source then; read further with includeSource + offset/limit line ranges). ' +
+  'To change one spot call update_wiki_page edits ({oldText,newText} only, no section; matched against the full source); to rewrite it all use html = the whole new source and version (not body); 409 = changed since, re-read. ' +
   // WP-1308: 사람이 「편집」으로 잠근 동안은 원본을 바꿀 수 없다 — 다시 시도하지 말고 사용자에게 알리게 한다.
   "409 saying someone is editing (편집 중) = a person holds the edit lock: don't retry, tell the user to try after they save.";
 
@@ -346,10 +347,12 @@ export function toWikiPageView(page: Record<string, unknown>, opts: { includeSou
   const view = omitKeys(page, 'updatedBy', 'html');
   // WP-1307: HTML 문서는 body 가 원본에서 뽑은 글자다. 원본(html)은 최대 5MB 라 요청했을 때만, 상한까지만 싣는다.
   if (page.kind !== 'HTML' || !opts.includeSource || typeof page.html !== 'string') return view;
-  const html = page.html;
-  return html.length > MAX_HTML_SOURCE_CHARS
-    ? { ...view, html: html.slice(0, MAX_HTML_SOURCE_CHARS), htmlTruncated: true }
-    : { ...view, html };
+  return { ...view, ...capHtmlSource(page.html) };
+}
+
+/** HTML 원본을 글자 상한(MAX_HTML_SOURCE_CHARS)으로 자른다 — 넘으면 htmlTruncated 를 붙인다(통째 읽기·줄 범위 읽기가 같은 규칙을 쓴다, WP-2631). */
+function capHtmlSource(html: string): { html: string; htmlTruncated?: true } {
+  return html.length > MAX_HTML_SOURCE_CHARS ? { html: html.slice(0, MAX_HTML_SOURCE_CHARS), htmlTruncated: true } : { html };
 }
 
 type Raw = Record<string, unknown>;
@@ -426,8 +429,11 @@ function writtenPageView(page: Raw, opts: { returnBody?: boolean }): Raw {
   };
 }
 
-/** HTML 문서(kind HTML) 노트에 부분 읽기·수정을 쓸 때의 오류 — 첫 판은 HTML 문서를 지원하지 않는다(WP-2498). */
-export const HTML_PAGE_EDIT_ERROR = 'HTML 노트는 update_wiki_page 의 html 로 고친다 — 부분 수정·부분 읽기는 노트(마크다운)만 됩니다.';
+/**
+ * HTML 문서(kind HTML) 노트에 목차·제목 구역(section) 읽기나 section 수정을 쓸 때의 오류(WP-2498, WP-2631).
+ * HTML 에는 마크다운 제목 구조가 없어 section 이 의미가 없다 — 대신 oldText/newText edits 나 includeSource+offset/limit 를 쓰게 안내한다.
+ */
+export const HTML_PAGE_EDIT_ERROR = 'HTML 노트는 목차·제목 구역 읽기와 section 수정이 안 됩니다 — oldText/newText edits 나 includeSource+offset/limit 를 쓰세요.';
 
 /** 서버 Person{id,name} 목록 → 이름 목록. 숫자 사용자 ID(id)는 내보내지 않는다(#833) — 이름이 없으면 그 사람은 뺀다. */
 function personNames(people: unknown): string[] {
@@ -523,7 +529,7 @@ export function buildWikiTools(client: WikiToolClient, { allowUploadLink = true 
         'Returns a wiki page (노트) by pageId: Markdown body, version (for update_wiki_page), ' +
         'bodyFormat if it has HTML. includeSummary: stored AI summary (summaryStatus STALE = changed since, ' +
         'MISSING/TOO_SHORT/UNAVAILABLE = none). includeRevisions: latest 30 revisions (version is for restore_wiki_revision). ' +
-        'Long page: outline:true (headings+line counts), section:"## Title", offset/limit (1-based lines), ifVersion (unchanged:true if same).',
+        'Long page: outline:true (headings+line counts), section:"## Title", offset/limit (1-based lines; HTML doc: with includeSource, source lines), ifVersion (unchanged:true if same).',
       inputSchema: getWikiPageDetailInput,
       async handler(args) {
         const { pageId, includeSummary, includeRevisions, includeSource, outline, section, offset, limit, ifVersion } = getWikiPageDetailInput.parse(args);
@@ -538,7 +544,26 @@ export function buildWikiTools(client: WikiToolClient, { allowUploadLink = true 
         const [page, early] = ifVersion !== undefined ? [await client.getWikiPage(pageId), undefined] : await Promise.all([client.getWikiPage(pageId), fetchExtras()]);
         const raw = page as Record<string, unknown>;
         if (ifVersion !== undefined && raw.version === ifVersion) return JSON.stringify({ unchanged: true, version: ifVersion });
-        if (partial && raw.kind === 'HTML') throw new Error(HTML_PAGE_EDIT_ERROR);
+        // WP-2631: HTML 문서는 목차·구역 읽기가 없다(마크다운 제목 구조가 아님). 줄 범위는 원본(includeSource)에서만 읽는다.
+        if (raw.kind === 'HTML' && (outline || section !== undefined)) throw new Error(HTML_PAGE_EDIT_ERROR);
+        const lineRange = offset !== undefined || limit !== undefined;
+        if (lineRange && raw.kind === 'HTML') {
+          if (!includeSource) throw new Error('HTML 문서는 includeSource 와 함께 offset/limit 으로 원본 줄 범위를 읽습니다(includeSource:true 를 주세요).');
+          // 원본 줄 범위 응답: 자르기(MAX_HTML_SOURCE_CHARS) 전 원본 raw.html 에서 읽고, 뽑은 글자(body)·htmlTruncated·bodyFormat 은 싣지 않는다.
+          // 범위만 보려는 요청이라 토큰을 아끼고, 일부만 본 원본을 통째로 고치는 길로 이끌지 않는다.
+          // 원본이 없으면 빈 문서로 답하지 않는다 — 「0줄」을 믿고 원본 전체를 새로 쓰는 길로 가지 않게 edits 경로와 같은 오류로 알린다.
+          if (typeof raw.html !== 'string') throw new Error('HTML 문서 원본을 읽지 못했습니다 — 잠시 뒤 다시 시도하세요.');
+          const src = raw.html;
+          const { totalLines, startLine, endLine, text: part } = readLineRange(src, offset ?? 1, limit ?? 200);
+          // 한 줄로 압축된 큰 HTML 은 줄 범위도 통째일 수 있어 같은 글자 상한으로 자른다(htmlTruncated — 그 범위를 통째로 바꾸지 않게).
+          return JSON.stringify({
+            ...omitKeys(raw, 'updatedBy', 'html', 'body'),
+            ...capHtmlSource(part),
+            range: { startLine, endLine },
+            totalLines,
+            ...(totalLines > 0 && startLine > totalLines && { beyondEnd: true }),
+          });
+        }
         // ifVersion 을 준 읽기는 위에서 아직 안 읽었으니 여기서 읽는다(부분 읽기면 fetchExtras 가 빈 값을 돌려준다).
         const [summary, revisions] = early ?? (await fetchExtras());
         const view = toWikiPageView(raw, { includeSource });
@@ -656,7 +681,7 @@ export function buildWikiTools(client: WikiToolClient, { allowUploadLink = true 
       hints: { destructive: true, idempotent: false },
       description:
         'Edits a wiki page: title and/or body; omitted fields stay. For one spot use edits (no whole body sent or returned); only to rewrite everything use ' +
-        'body (replaces the whole Markdown document) or html (HTML-document notes) - exactly one of body/html/edits (or bodyFileId/htmlFileId for a file). edits (max 50) apply in order to the current body, all-or-nothing: ' +
+        'body (replaces the whole Markdown document) or html (HTML-document notes) - exactly one of body/html/edits (or bodyFileId/htmlFileId for a file; HTML-document notes also take edits with {oldText,newText} only, no section/fileIds). edits (max 50) apply in order to the current body, all-or-nothing: ' +
         '{oldText,newText} must match exactly once (else add context); {section:"## Title",content} replaces that heading through the next same-or-higher heading. ' +
         'body/html/file ids need version (from get_wiki_page or the last save; others\' later edits merge in, this request wins on overlap; 409: not in history, HTML doc or newer: re-read and reapply); ' +
         'for edits version is optional (baseChanged if it differs). Copy untouched blocks and HTML byte-for-byte from get_wiki_page (no rewording; see its bodyFormat). ' +
@@ -683,7 +708,39 @@ export function buildWikiTools(client: WikiToolClient, { allowUploadLink = true 
         let editsCtx: { original: string; baseChanged: boolean } | undefined;
         if (edits !== undefined) {
           const page = (await client.getWikiPage(pageId)) as Raw;
-          if (page.kind === 'HTML') throw new Error(HTML_PAGE_EDIT_ERROR);
+          if (page.kind === 'HTML') {
+            // WP-2631: HTML 문서는 원본 html 전체에 찾아 바꾸기만 적용한다(마크다운 제목 구조·첨부·3-way 병합이 없다).
+            if (edits.some((e) => 'section' in e)) {
+              throw new Error('HTML 문서는 {oldText,newText} edits 만 됩니다 — section 은 쓸 수 없습니다. 저장하지 않았습니다.');
+            }
+            if (fileIds?.length) {
+              throw new Error('HTML 문서 edits 는 fileIds 와 함께 줄 수 없습니다. 저장하지 않았습니다.');
+            }
+            // 검색 대상은 API 의 전체 html — get_wiki_page 의 20만 자 잘림 보기가 아니다.
+            if (typeof page.html !== 'string') {
+              throw new Error('HTML 문서 원본을 읽지 못했습니다 — 잠시 뒤 다시 시도하세요. 저장하지 않았습니다.');
+            }
+            const originalHtml = page.html;
+            const readHtmlVersion = page.version as number;
+            const htmlBaseChanged = version !== undefined && version !== readHtmlVersion;
+            // 못 찾으면 원본을 다시 읽게 안내한다 — get_wiki_page 기본 응답의 body 는 뽑은 글자라 oldText 를 맞출 수 없다.
+            const newHtml = applyWikiEdits(originalHtml, edits as Parameters<typeof applyWikiEdits>[1], {
+              rereadHint: 'get_wiki_page 에 includeSource:true(큰 문서면 offset/limit 도)를 줘 HTML 원본을 다시 읽고 맞춰 보세요',
+            });
+            // 결과가 같고 제목도 없으면 저장하지 않는다 — 판을 올리지 않고 changedLines 0.
+            if (newHtml === originalHtml && title === undefined) {
+              return JSON.stringify(savedView(page, { changedLines: 0, returnBody, baseChanged: htmlBaseChanged }));
+            }
+            // 읽은 판으로 저장한다 — 그사이 바뀌었거나 잠겨 있으면 서버가 409(HTML_LOCKED 포함)로 막고, 그 오류는 그대로 전한다.
+            const savedHtmlEdit = (await client.saveWikiHtml(pageId, {
+              version: readHtmlVersion,
+              ...(title !== undefined && { title }),
+              html: newHtml,
+            })) as Raw;
+            return JSON.stringify(
+              savedView(savedHtmlEdit, { changedLines: countChangedLines(originalHtml, newHtml), returnBody, baseChanged: htmlBaseChanged }),
+            );
+          }
           if (typeof page.body !== 'string') throw new Error('노트 본문을 읽지 못했습니다 — 잠시 뒤 다시 시도하세요. 저장하지 않았습니다.');
           const original = page.body;
           const readVersion = page.version as number;
