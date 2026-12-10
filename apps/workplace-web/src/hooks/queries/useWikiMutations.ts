@@ -153,6 +153,10 @@ export function useMovePage(spaceId: number) {
       targetSpaceId?: number
     }) => wikiApi.movePage(pageId, parentId, position, targetSpaceId).then((r) => r.data),
     onSuccess: (_, { pageId, targetSpaceId }) => {
+      // 「최근」·「즐겨찾기」 행은 노트의 상위 경로를 함께 싣는다 — 이동으로 그 경로가 바뀌므로 두 갈래 모두에서 다시 받는다.
+      // 안 받으면 목록을 연 채 머무는 화면이 옛 상위 경로를 새로고침 전까지 그대로 보인다(WP-2685).
+      qc.invalidateQueries({ queryKey: wikiKeys.recent() })
+      qc.invalidateQueries({ queryKey: wikiKeys.starred() })
       if (targetSpaceId == null) {
         qc.invalidateQueries({ queryKey: wikiKeys.tree(spaceId) })
         return

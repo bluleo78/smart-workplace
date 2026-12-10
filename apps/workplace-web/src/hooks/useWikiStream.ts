@@ -109,6 +109,12 @@ export function handleWikiEvent(qc: QueryClient, eventName: string, data: unknow
   if (!INVALIDATING_EVENTS.has(eventName)) return;
   const p = data as WikiPagePayload;
   if (eventName === 'wiki.page.moved' && typeof p?.pageId === 'number') invalidateMovedSubtree(qc, p.pageId);
+  // 「최근」·「즐겨찾기」 행은 노트의 상위 경로를 함께 싣는다 — 이동으로 그 경로가 바뀌므로 다른 접속자·AI·다른 탭의 열린 목록도 다시 받는다(WP-2685).
+  // 내가 옮긴 경우는 useMovePage 가 이미 무효화하지만(self-echo 는 무해), 남이 옮긴 경우는 이 이벤트가 유일한 신호다.
+  if (eventName === 'wiki.page.moved') {
+    qc.invalidateQueries({ queryKey: wikiKeys.recent() });
+    qc.invalidateQueries({ queryKey: wikiKeys.starred() });
+  }
   // 스페이스 트리(사이드바) — 생성·삭제·이동·제목변경 모두 트리에 영향.
   if (typeof p?.spaceId === 'number' && Number.isFinite(p.spaceId)) {
     qc.invalidateQueries({ queryKey: wikiKeys.tree(p.spaceId) });
