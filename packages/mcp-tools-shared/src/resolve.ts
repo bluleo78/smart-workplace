@@ -265,6 +265,15 @@ export const DEFAULT_LABEL_COLOR = 'GRAY';
 /** 서버 라벨 이름 상한(label.name VARCHAR(40)) — 쓰기 전에 걸러 update_issue 가 일부만 저장되지 않게 한다. */
 const LABEL_NAME_MAX = 40;
 
+/**
+ * 라벨·구성요소 이름 비교용 정규화(WP-2657) — 서버는 이름을 NFC 로 저장하므로 분해형(NFD) 한글 입력도 같은 이름으로 맞추고 앞뒤 공백을 뺀다.
+ * macOS 입력·복사 경로에서 NFD 가 섞여 들어와 같은 라벨을 못 찾고 새로 만들거나 못 떼는 일을 막는다.
+ */
+const normName = (x: string) => x.normalize('NFC').trim();
+
+/** 대소문자를 무시하는 이름 비교 키(WP-2657) — normName 뒤 소문자(서버 유일 제약 lower(name) 과 같은 기준). update_issue 의 add·remove 겹침 검사도 같은 키를 쓴다. */
+export const nameKey = (x: string) => normName(x).toLowerCase();
+
 /** 이름들을 norm 으로 다듬은 뒤 대소문자만 다른 중복을 처음 나온 표기 하나로 합친다(순서 유지). */
 function dedupeIgnoreCase(names: string[], norm: (x: string) => string): string[] {
   const byKey = new Map<string, string>();
@@ -284,11 +293,11 @@ export function splitLabelNames(
   existing: { id: number; name: string }[],
 ): { ids: number[]; created: string[] } {
   // 대소문자만 다른 이름은 처음 나온 표기 하나로 친다(서버도 같은 라벨 하나로 붙인다).
-  const names = dedupeIgnoreCase(labelNames, (x) => x.trim());
+  const names = dedupeIgnoreCase(labelNames, normName);
   if (names.some((n) => n.length === 0)) throw new Error('라벨 이름이 비어 있습니다.');
   const tooLong = names.find((n) => n.length > LABEL_NAME_MAX);
   if (tooLong) throw new Error(`라벨 이름은 ${LABEL_NAME_MAX}자 이하여야 합니다: '${tooLong}'`);
-  const idOf = new Map(existing.map((l) => [l.name.toLowerCase(), l.id]));
+  const idOf = new Map(existing.map((l) => [nameKey(l.name), l.id]));
   const ids: number[] = [];
   const created: string[] = [];
   for (const name of names) {
@@ -313,10 +322,9 @@ export function resolveComponentNames(
   names: string[],
   existing: ProjectComponentRow[],
 ): { ids: number[]; unknown: string[]; archived: string[] } {
-  // 서버는 이름을 NFC 로 저장한다 — 분해형(NFD) 입력이 같은 구성요소로 풀리게 양쪽을 같은 규칙으로 맞춘다.
-  const norm = (x: string) => x.normalize('NFC').trim();
-  const deduped = dedupeIgnoreCase(names, norm);
-  const rowOf = new Map(existing.map((c) => [norm(c.name).toLowerCase(), c]));
+  // 서버는 이름을 NFC 로 저장한다 — 분해형(NFD) 입력이 같은 구성요소로 풀리게 양쪽을 같은 규칙(normName)으로 맞춘다.
+  const deduped = dedupeIgnoreCase(names, normName);
+  const rowOf = new Map(existing.map((c) => [nameKey(c.name), c]));
   const ids: number[] = [];
   const unknown: string[] = [];
   const archived: string[] = [];

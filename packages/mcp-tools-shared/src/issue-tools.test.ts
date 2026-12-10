@@ -844,6 +844,21 @@ describe('buildSharedIssueTools', () => {
     expect(noop).toEqual({ ok: true, results: { labels: 'ok' }, ignored: ['없는라벨'] });
   });
 
+  it('WP-2657: update_issue removeLabels·addLabels 는 NFD 한글 이름도 NFC 라벨로 맞춘다', async () => {
+    const c = mockClient();
+    vi.mocked(c.getProjectLabels).mockResolvedValue([{ id: 200, name: '버그'.normalize('NFC') }]);
+    const t = buildSharedIssueTools(c).find((x) => x.name === 'update_issue')!;
+    const rm = JSON.parse(resultText(await t.handler({ issueKey: 'WP-12', removeLabels: ['버그'.normalize('NFD')] })));
+    expect(c.patchIssueLabels).toHaveBeenCalledWith('WP-12', { add: [], remove: [200] });
+    expect(rm.ignored).toBeUndefined();
+    vi.mocked(c.patchIssueLabels).mockClear();
+    const add = JSON.parse(resultText(await t.handler({ issueKey: 'WP-12', addLabels: ['버그'.normalize('NFD')] })));
+    expect(c.patchIssueLabels).toHaveBeenCalledWith('WP-12', { add: [200], remove: [] });
+    expect(add.createdLabels).toBeUndefined();
+    // 표기만 다른 같은 이름을 add 와 remove 에 함께 주면 거절한다.
+    await expect(t.handler({ issueKey: 'WP-12', addLabels: ['버그'.normalize('NFC')], removeLabels: ['버그'.normalize('NFD')] })).rejects.toThrow('함께 줄 수 없습니다');
+  });
+
   it('WP-2642: update_issue addAssignees·removeAssignees(me 포함)는 PATCH 로 증분만 보낸다', async () => {
     const c = mockClient();
     const t = buildSharedIssueTools(c).find((x) => x.name === 'update_issue')!;

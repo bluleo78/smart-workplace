@@ -20,6 +20,7 @@ import {
   resolveVersionIds,
   resolveVersionNames,
   splitLabelNames,
+  nameKey,
   resolveAssigneeIds,
   resolveCycleIds,
   resolveMilestoneId,
@@ -398,8 +399,8 @@ export function buildSharedIssueTools(client: IssueToolClient): SharedTool[] {
         }
         // 같은 이름을 add 와 remove 에 함께 주면 지금 상태에 따라 400 이 되기도 조용히 add 만 되기도 한다 — 이름을 풀기 전에 거절한다.
         for (const [kind, add, remove] of [['라벨', addLabels, removeLabels], ['담당자', addAssignees, removeAssignees]] as const) {
-          const removed = new Set((remove ?? []).map((n) => n.trim().toLowerCase()));
-          const both = (add ?? []).filter((n) => removed.has(n.trim().toLowerCase()));
+          const removed = new Set((remove ?? []).map(nameKey));
+          const both = (add ?? []).filter((n) => removed.has(nameKey(n)));
           if (both.length) throw new Error(`같은 ${kind}을(를) 추가와 삭제에 함께 줄 수 없습니다: ${both.join(', ')}`);
         }
 
