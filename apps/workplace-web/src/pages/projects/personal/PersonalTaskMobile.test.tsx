@@ -52,8 +52,8 @@ function stubVersioned() {
       return HttpResponse.json(detail())
     }),
     http.delete(`${BASE}/issues/1`, () => new HttpResponse(null, { status: 204 })),
-    http.put(`${BASE}/issues/1/labels`, () => HttpResponse.json([])),
-    http.put(`${BASE}/issues/1/assignees`, () => HttpResponse.json([])),
+    http.patch(`${BASE}/issues/1/labels`, () => HttpResponse.json([])),
+    http.patch(`${BASE}/issues/1/assignees`, () => HttpResponse.json([])),
     http.get(`${BASE}/issues/1/recurrence`, () => new HttpResponse(null, { status: 204 })),
     http.put(`${BASE}/issues/1/recurrence`, async ({ request }) => {
       const body = (await request.json()) as { rrule: string; time: string }

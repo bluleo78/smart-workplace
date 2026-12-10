@@ -34,6 +34,7 @@ import { assigneeCandidates } from '../../../lib/assigneeCandidates';
 import { failedOf } from '../../../lib/bulkResult';
 import type { ClosedHidingNotice } from '../../../lib/closedHiding';
 import { epicDragBlockReason } from '../../../lib/epicDnd';
+import { diffIds, isEmptyDiff } from '../../../lib/idDiff';
 import { bulkDeleteDescription, countCascadedChildren } from '../../../lib/issueBulkDelete';
 import { issueDeleteChildrenWarning, issueDeleteEntityName } from '../../../lib/issueDeleteText';
 import { ISSUE_PRIORITY_LABEL, ISSUE_PRIORITY_OPTIONS } from '../../../lib/issueGrouping';
@@ -190,15 +191,20 @@ export function useIssueRowActions({
     if (!issue || !state) return;
     const prevIds = state.assigneeIds;
     const number = issue.number;
+    // 바뀐 게 없으면(이미 담당인 AI 에게 맡기기 등) 요청도 성공 토스트도 없다.
+    const diff = diffIds(prevIds, nextIds);
+    if (isEmptyDiff(diff)) return;
+    const { add, remove } = diff;
     const sameIssue = (s: Open) => s != null && (s.kind === 'menu' ? s.target.issue.number : s.issue.number) === number;
     setState((s) => (sameIssue(s) ? { ...s!, assigneeIds: nextIds } : s));
-    const next = nextIds.map((id) => known.get(id)).filter((u): u is UserSummary => u != null);
+    const addUsers = add.map((id) => known.get(id)).filter((u): u is UserSummary => u != null);
+    // 서버엔 메뉴를 연 시점(prevIds) 대비 바꾼 것만 보낸다(WP-2642) — 그사이 다른 세션이 넣은 담당을 지우지 않는다.
     setAssignees.mutate(
-      { number, assignees: next, successMessage },
+      { number, addUsers, add, remove, successMessage },
       { onError: () => setState((s) => (sameIssue(s) ? { ...s!, assigneeIds: prevIds } : s)) },
     );
   };
-  // 담당자 토글 — 집합 교체 API 라 현재 담당자 전체에 넣거나 빼서 보낸다. 멤버 목록에 없는 기존 담당자도 유지.
+  // 담당자 토글 — 화면은 전체 집합을 낙관적으로 갱신하고, 서버엔 바꾼 한 명만 보낸다. 멤버 목록에 없는 기존 담당자도 유지.
   const toggleAssignee = (m: MemberResponse) => {
     if (state) replaceAssignees(toggleAssigneeIds(state.assigneeIds, m.userId));
   };

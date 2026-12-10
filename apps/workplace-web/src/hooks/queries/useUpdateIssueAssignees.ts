@@ -1,19 +1,18 @@
-// 이슈 담당자 집합 교체 mutation — Phase 3c.
+// 이슈 담당자 증분 변경 mutation — {add, remove} 만 PATCH 한다(WP-2642).
 
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 
-import { replaceIssueAssignees } from '../../api/issueAssignees';
+import { patchIssueAssignees } from '../../api/issueAssignees';
 import { handleApiError } from '../../lib/api-error';
+import type { IdDiff } from '../../lib/idDiff';
 import { issueWorkflowKey } from '../../lib/workflow';
 import { chatKeys } from './chatKeys';
 import { issueWorkflowKeys } from './issueWorkflowKeys';
 import { issueKeys } from './useIssues';
 
-/** 담당 저장 인자. */
-export interface UpdateIssueAssigneesArgs {
-  userIds: number[];
-}
+/** 담당 저장 인자 — 편집기를 연 시점 대비 바꾼 것만. */
+export type UpdateIssueAssigneesArgs = IdDiff;
 
 // 담당자 변경 시 detail/검색/watcher 캐시 invalidate.
 // detail 은 프로젝트의 상세 접두사(issueKeys.details)로 폭넓게 무효화한다.
@@ -21,7 +20,7 @@ export interface UpdateIssueAssigneesArgs {
 export function useUpdateIssueAssignees(projectKey: string, number: number, issueId?: number) {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: ({ userIds }: UpdateIssueAssigneesArgs) => replaceIssueAssignees(projectKey, number, userIds),
+    mutationFn: (diff: UpdateIssueAssigneesArgs) => patchIssueAssignees(projectKey, number, diff),
     onSuccess: () => {
       // 자동 시작된 실행을 카드가 바로 보이게 한다(시작이 없었어도 무해).
       if (issueId != null) {

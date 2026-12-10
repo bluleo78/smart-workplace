@@ -139,17 +139,22 @@ export const updateIssueInput = z.object({
   clearDueDate: z.boolean().optional(),
   clearStartDate: z.boolean().optional(),
   type: z.string().optional(), // 유형 이름 → typeId
-  parent: z.string().min(1).nullable().describe('Parent issue key (same project, or an EPIC/INITIATIVE in another project); null clears').optional(), // 이슈 키(WP-12)=설정, null=해제, 생략=변경없음. 다른 프로젝트는 에픽·이니셔티브만(WP-1038, WP-2512)
+  parent: z.string().min(1).nullable().describe('Parent issue key (same project; other: EPIC/INITIATIVE); null clears').optional(), // 이슈 키(WP-12)=설정, null=해제, 생략=변경없음. 다른 프로젝트는 에픽·이니셔티브만(WP-1038, WP-2512)
   // WP-2097: 유형 변경으로 상위가 풀릴 때 옛 상위와의 관련 관계 남기기 — 생략하면 끄기(서버 기본과 같다).
   // 리뷰 후속 ② — type 없이 오거나 parent 로 상위를 따로 비우면 유형 요청에 실 수 없어 말없이 무시된다.
   // 핸들러가 값이 참일 때 쓰기 전에 에러로 돌려주므로 그 한정을 설명에도 적는다.
-  relateToReleasedParent: z.boolean().optional().describe('상위가 풀릴 때 옛 상위와 관련 관계를 남김 — type 과 함께(parent: null 은 에러)'),
+  relateToReleasedParent: z.boolean().optional().describe('Relate old parent; needs type, not parent:null'),
   // WP-2098: 에픽으로 바꿀 때 하위 태스크를 함께 바꿀 유형 이름 — type 과 함께 줄 때만 쓰이고, type 없이 오면 무시한다.
-  convertSubtasksToType: z.string().optional().describe('에픽으로 바꿀 때 하위 태스크를 함께 바꿀 유형 이름(예: TASK)'),
+  convertSubtasksToType: z.string().optional().describe('Subtask type (EPIC)'),
   assignees: z.array(z.string()).optional(), // username[] → 집합 교체
   // WP-944: 보고자 username(me=호출자) → PUT .../reporter. 프로젝트 OWNER·ADMIN·지금 보고자만, 사람만 — 서버가 거절하면 results.reporter 실패.
   reporter: z.string().min(1).optional(),
   labels: z.array(z.string()).optional(), // 라벨명[] → 집합 교체
+  // WP-2642: 증분 인자 — 지금 집합을 읽지 않고 더하거나 빼기만 하므로 그사이 다른 사람·AI 가 붙인 항목을 지우지 않는다. 같은 종류의 교체 인자(labels·assignees)와는 함께 못 준다.
+  addLabels: z.array(z.string()).optional(), // 붙일 라벨명[] — 없는 이름은 만든다(createdLabels)
+  removeLabels: z.array(z.string()).optional(), // 뗄 라벨명[] — 없는 이름은 무시
+  addAssignees: z.array(z.string()).optional(), // 더할 담당 username[] ("me" = 호출자)
+  removeAssignees: z.array(z.string()).optional(), // 뺄 담당 username[] ("me" = 호출자)
   components: z.array(z.string()).optional(), // WP-933: 구성요소명[] → 집합 교체([] = 전부 해제)
   fixVersions: z.array(z.string()).optional(), // WP-888: 수정 버전명[] → 그 종류만 집합 교체([] = 전부 해제), 생략 = 유지
   affectsVersions: z.array(z.string()).optional(), // WP-888: 영향 버전명[] → 그 종류만 집합 교체
@@ -158,12 +163,12 @@ export const updateIssueInput = z.object({
   // WP-356: 커스텀 필드 값(필드 이름 → 값, null=비우기). 준 필드만 바뀐다(PUT .../fields 는 incoming 만 처리).
   fields: z
     .record(z.string(), z.unknown())
-    .describe('Custom field values by name (string[] for MULTI_SELECT, null clears)')
+    .describe('Field values by name (string[] for MULTI_SELECT, null clears)')
     .optional(),
   // WP-356: 드라이브 파일 연결(POST .../drive-links). 이미 연결돼 있으면 서버가 무시한다.
   driveFileId: z.number().int().positive().describe('Drive file to link').optional(),
   // WP-2306: 예상 시간(내용 PATCH 의 estimateMinutes/clearEstimate) — 빈 문자열이면 지운다. 읽을 수 없으면 그 칸만 실패.
-  estimate: z.string().describe('"8h", "" clears').optional(),
+  estimate: z.string().describe('"8h"; "" clears').optional(),
   // WP-2306: 작업 기록 한 건 추가(POST .../worklogs) — date 생략 시 KST 오늘.
   logTime: z
     .object({

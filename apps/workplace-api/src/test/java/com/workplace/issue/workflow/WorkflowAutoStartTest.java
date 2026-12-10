@@ -124,6 +124,38 @@ class WorkflowAutoStartTest extends IntegrationTestBase {
   }
 
   @Test
+  @DisplayName("PATCH add 로 시작 역할 구성원을 넣으면 PUT 과 같이 배정 이벤트·워처가 생기고 실행이 시작된다(WP-2642)")
+  void patchAssignees_add_startRoleMember_startsRunAndPublishesEvent() {
+    long issue = issue();
+
+    JsonNode res =
+        expect(
+            patch(API + "/projects/" + key + "/issues/" + number(issue) + "/assignees")
+                .content(json("add", List.of(dev), "remove", List.of())),
+            pm,
+            200);
+
+    assertThat(res).hasSize(1);
+    assertThat(assignees(issue)).containsExactly(dev);
+    assertThat(runCount(issue)).isEqualTo(1);
+    long added =
+        events.stream(IssueAssignedEvent.class)
+            .filter(e -> e.issueId() == issue)
+            .flatMap(e -> e.added().stream())
+            .filter(u -> u.id() == dev)
+            .count();
+    assertThat(added).isEqualTo(1);
+    assertThat(
+            dsl.fetchCount(
+                com.workplace.jooq.Tables.ISSUE_WATCHER,
+                com.workplace.jooq.Tables.ISSUE_WATCHER
+                    .ISSUE_ID
+                    .eq(issue)
+                    .and(com.workplace.jooq.Tables.ISSUE_WATCHER.USER_ID.eq(dev))))
+        .isEqualTo(1);
+  }
+
+  @Test
   @DisplayName("시작 조건 밖의 사람을 지정하면 담당만 들어가고 실행은 없다")
   void putAssignees_nonMatchingPerson_noRun() {
     long issue = issue();

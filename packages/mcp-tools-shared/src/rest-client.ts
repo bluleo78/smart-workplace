@@ -278,6 +278,12 @@ export function createSharedToolClient(http: HttpLike): SharedToolClient {
     async replaceIssueAssignees(issueKey, userIds) {
       return (await http.put(`${issue(issueKey)}/assignees`, { userIds })).data;
     },
+    async patchIssueAssignees(issueKey, body) {
+      return (await http.patch(`${issue(issueKey)}/assignees`, body)).data;
+    },
+    async patchIssueLabels(issueKey, body) {
+      return (await http.patch(`${issue(issueKey)}/labels`, body)).data;
+    },
     async changeIssueReporter(issueKey, userId) {
       await http.put(`${issue(issueKey)}/reporter`, { userId });
     },

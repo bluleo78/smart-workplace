@@ -1,7 +1,8 @@
-// 담당 팝오버의 시작 안내·경고 줄과 저장 본문(WP-2120) — 시작은 서버가 담당 지정과 함께 하므로 웹은 userIds 만 보낸다.
-import { screen, waitFor } from '@testing-library/react'
+// 담당 팝오버의 시작 안내·경고 줄과 저장 본문(WP-2120) — 시작은 서버가 담당 지정과 함께 하므로 웹은 바꾼 담당(add·remove, WP-2642)만 보낸다.
+import { act, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { http, HttpResponse } from 'msw'
+import { useState } from 'react'
 import { describe, expect, test } from 'vitest'
 
 import { renderScreen } from '@/test/renderScreen'
@@ -37,7 +38,7 @@ function setup({ wfList = list, preview = { start: null, blocked: null, active: 
           previews.push((await request.json()) as Record<string, unknown>)
           return preview === 'fail' ? HttpResponse.json({ message: 'x' }, { status: 500 }) : HttpResponse.json(preview)
         }),
-        http.put(`${API}/projects/WP/issues/1/assignees`, async ({ request }) => {
+        http.patch(`${API}/projects/WP/issues/1/assignees`, async ({ request }) => {
           puts.push((await request.json()) as Record<string, unknown>)
           return HttpResponse.json([])
         }),
@@ -89,13 +90,45 @@ describe('담당 팝오버 시작 안내', () => {
     expect(screen.queryByTestId('assign-start-hint')).not.toBeInTheDocument()
   })
 
-  test('assigneePopover_close_sendsOnlyUserIds', async () => {
+  test('assigneePopover_close_sendsOnlyAddRemove', async () => {
     const { user, puts } = setup({ preview: { start: { workflowId: 5, workflowName: '데모 개발', stageName: '개발' }, blocked: null, active: false, startRoles: [] } })
     await user.click(await screen.findByTestId('assignee-picker-trigger'))
     await user.click(await screen.findByRole('checkbox', { name: '개발AI' }))
     await screen.findByTestId('assign-start-hint')
     await user.keyboard('{Escape}')
-    await waitFor(() => expect(puts).toEqual([{ userIds: [1, 3] }]))
+    await waitFor(() => expect(puts).toEqual([{ add: [3], remove: [] }]))
+  })
+
+  // WP-2642 반려 후속 — 안내 기준은 편집기를 연 시점(baseline)이다. 열어 둔 사이 current 가 바뀌어(다른 세션이 개발AI 를 넣음)
+  // 도 내가 고른 개발AI 는 「새로 더한 사람」이어야 한다 — live current 기준이면 더한 게 아니라 판정해 안내가 사라진다.
+  test('assigneePopover_currentChangesWhileOpen_stillHintsForPickedAgent', async () => {
+    const previews: Record<string, unknown>[] = []
+    const handlers = [
+      http.get(`${API}/projects/WP/members`, () => HttpResponse.json(members)),
+      http.get(`${API}/projects/9/workflows`, () => HttpResponse.json(list)),
+      http.get(`${API}/issues/7/workflow`, () => HttpResponse.json(noRun)),
+      http.post(`${API}/issues/7/workflow/assign-preview`, async ({ request }) => {
+        previews.push((await request.json()) as Record<string, unknown>)
+        return HttpResponse.json({ start: { workflowId: 5, workflowName: '데모 개발', stageName: '개발' }, blocked: null, active: false, startRoles: [] })
+      }),
+    ]
+    const me = { id: 1, username: 'me', name: '나', kind: 'HUMAN' } as never
+    const bot = { id: 3, username: 'developer14@iacloud.kr', name: '개발AI', kind: 'AGENT' } as never
+    let setCurrent: (c: never[]) => void = () => {}
+    function Harness() {
+      const [current, set] = useState<never[]>([me])
+      setCurrent = set
+      return <AssigneePickerPopover projectKey="WP" issueNumber={1} current={current} issueId={7} projectId={9} />
+    }
+    renderScreen(<Harness />, { handlers })
+    const user = userEvent.setup()
+    await user.click(await screen.findByTestId('assignee-picker-trigger'))
+    await user.click(await screen.findByRole('checkbox', { name: '개발AI' }))
+    await screen.findByTestId('assign-start-hint')
+    // 열어 둔 사이 다른 세션이 개발AI 를 담당에 넣어 current 가 바뀐다.
+    act(() => setCurrent([me, bot]))
+    await new Promise((r) => setTimeout(r, 50))
+    expect(screen.getByTestId('assign-start-hint')).toBeInTheDocument()
   })
 
   test('assigneePopover_previewFails_noLine_saveStillWorks', async () => {
@@ -106,7 +139,7 @@ describe('담당 팝오버 시작 안내', () => {
     await new Promise((r) => setTimeout(r, 50))
     expect(screen.queryByTestId('assign-start-hint')).not.toBeInTheDocument()
     await user.keyboard('{Escape}')
-    await waitFor(() => expect(puts).toEqual([{ userIds: [1, 3] }]))
+    await waitFor(() => expect(puts).toEqual([{ add: [3], remove: [] }]))
   })
 
   test('assigneePopover_removeOnly_doesNotAskPreview', async () => {
@@ -114,7 +147,7 @@ describe('담당 팝오버 시작 안내', () => {
     await user.click(await screen.findByTestId('assignee-picker-trigger'))
     await user.click(await screen.findByRole('checkbox', { name: '나' }))
     await user.keyboard('{Escape}')
-    await waitFor(() => expect(puts).toEqual([{ userIds: [] }]))
+    await waitFor(() => expect(puts).toEqual([{ add: [], remove: [1] }]))
     expect(previews).toEqual([])
   })
 
@@ -148,6 +181,6 @@ describe('담당 팝오버 시작 안내', () => {
     await new Promise((r) => setTimeout(r, 100))
     expect(previews).toEqual([])
     await user.keyboard('{Escape}')
-    await waitFor(() => expect(puts).toEqual([{ userIds: [1, 3] }]))
+    await waitFor(() => expect(puts).toEqual([{ add: [3], remove: [] }]))
   })
 })

@@ -3,7 +3,7 @@
 // 에픽 칩은 EPIC(부모 불가)·INITIATIVE(상위 없음 — 서버가 400)·SUBTASK(부모가 태스크) 이슈에선 숨긴다 — SUBTASK 부모는 「＋ 속성」 시트에서 편집.
 // 개인 작업(WP-221)은 fields 로 [상태·우선순위·마감·담당자·반복·라벨] 구성, 「＋ 속성」 없음. 반복 칩(WP-989)은 개인 작업만 쓴다.
 import { Bot, CalendarDays, Clock, Diamond, Flag, Plus, Tag, User } from 'lucide-react';
-import { Fragment, useState } from 'react';
+import { Fragment, useRef, useState } from 'react';
 
 import { RecurrenceRunNowButton } from '@/components/issue/recurrence/RecurrenceRunNowButton';
 import { TaskRecurrenceEditor } from '@/components/issue/recurrence/TaskRecurrenceEditor';
@@ -27,6 +27,7 @@ import { useUpdateIssueAssignees } from '../../../../hooks/queries/useUpdateIssu
 import { useUpdateIssueLabels } from '../../../../hooks/queries/useUpdateIssueLabels';
 import { useUpdateIssueParent } from '../../../../hooks/queries/useUpdateIssueParent';
 import { formatDateMonthDay, parseValidDateKey } from '../../../../lib/formatters';
+import { diffIds, isEmptyDiff } from '../../../../lib/idDiff';
 import { ISSUE_PRIORITY_LABEL, ISSUE_PRIORITY_OPTIONS } from '../../../../lib/issueGrouping';
 import { isOverdue } from '../../../../lib/issueOverdue';
 import { typeLevel } from '../../../../lib/issueTypeParentLink';
@@ -84,6 +85,8 @@ export function IssueMobilePropertyChips({
   const [epicsWanted, setEpicsWanted] = useState(false);
   const { epics, loading: epicsLoading } = useProjectEpics(projectKey, showEpic && epicsWanted);
   const assignees = useUpdateIssueAssignees(projectKey, issue.number);
+  // 담당 시트를 연 시점의 담당 id — 닫을 때 이것과 비교해 바꾼 것만 보낸다(그사이 다른 세션이 넣은 담당 보존, WP-2642).
+  const assigneeBaseline = useRef<number[]>([]);
   // 지금 부모를 넘겨 다른 프로젝트 에픽에서 옮길 때 그 에픽의 진행률·하위 목록도 갱신한다(WP-1039).
   const parent = useUpdateIssueParent(projectKey, issue.number, issue.parent);
   const blockers = incompleteBlockers(issue.blockedBy ?? []);
@@ -101,6 +104,7 @@ export function IssueMobilePropertyChips({
       onPointerDown={key === 'epic' ? () => setEpicsWanted(true) : undefined}
       onClick={() => {
         if (key === 'epic') setEpicsWanted(true);
+        if (key === 'assignee') assigneeBaseline.current = issue.assignees.map((a) => a.id);
         setSheet(key);
       }}
       className={cn(MOBILE_CHIP, 'max-w-full disabled:opacity-60', muted(empty), extraClass)}
@@ -253,9 +257,9 @@ export function IssueMobilePropertyChips({
         onClose={(picked) => {
           close();
           const next = picked.map(Number);
-          const cur = issue.assignees.map((a) => a.id);
-          // 집합이 같으면 요청하지 않는다(데스크톱 팝오버와 동일).
-          if (next.length !== cur.length || next.some((id) => !cur.includes(id))) assignees.mutate({ userIds: next });
+          // 연 시점 대비 바꾼 것만 보낸다. 바뀐 게 없으면 요청하지 않는다(데스크톱 팝오버와 동일).
+          const diff = diffIds(assigneeBaseline.current, next);
+          if (!isEmptyDiff(diff)) assignees.mutate(diff);
         }}
       />
       <MobileDateSheet
@@ -323,12 +327,14 @@ function TimePropChip({ projectKey, detail, canLog }: { projectKey: string; deta
   );
 }
 
-// 라벨 칩 + 다중 선택 시트(WP-221) — 데스크톱 LabelPickerPopover 와 같은 mutation(useUpdateIssueLabels, 집합 교체 PUT)과 같은 규칙
-// (닫을 때 정렬 비교해 바뀐 경우만 1회 요청). 라벨 목록 조회는 이 칩이 있을 때만 — 팀 상세(fields 에 label 없음)는 조회하지 않는다.
+// 라벨 칩 + 다중 선택 시트(WP-221) — 데스크톱 LabelPickerPopover 와 같은 mutation(useUpdateIssueLabels, 증분 PATCH)과 같은 규칙
+// (닫을 때 연 시점 대비 바뀐 경우만 1회 요청, WP-2642). 라벨 목록 조회는 이 칩이 있을 때만 — 팀 상세(fields 에 label 없음)는 조회하지 않는다.
 function LabelPropChip({ projectKey, issue, disabled }: { projectKey: string; issue: IssueResponse; disabled: boolean }) {
   const [open, setOpen] = useState(false);
   const labels = useLabels(projectKey);
   const update = useUpdateIssueLabels(projectKey, issue.number);
+  // 라벨 시트를 연 시점의 라벨 id — 닫을 때 이것과 비교해 바꾼 것만 보낸다(WP-2642).
+  const labelBaseline = useRef<number[]>([]);
   const createLabel = useCreateLabel(projectKey); // WP-394: 시트에서 없는 라벨을 바로 만든다
   const first = issue.labels[0];
   // 칩에 그리는 값 글자 — 접근 이름에도 같은 문자열을 붙인다(WP-853).
@@ -342,7 +348,10 @@ function LabelPropChip({ projectKey, issue, disabled }: { projectKey: string; is
         data-testid="mobile-prop-label"
         // 라벨 목록 로딩 중엔 시트가 「결과가 없습니다」로 보이므로 칩을 막는다.
         disabled={disabled || labels.isLoading}
-        onClick={() => setOpen(true)}
+        onClick={() => {
+          labelBaseline.current = issue.labels.map((l) => l.id);
+          setOpen(true);
+        }}
         className={cn(MOBILE_CHIP, 'max-w-full disabled:opacity-60', !first && 'text-muted-foreground')}
       >
         <Tag className="size-4" aria-hidden />
@@ -368,8 +377,8 @@ function LabelPropChip({ projectKey, issue, disabled }: { projectKey: string; is
         onClose={(picked) => {
           setOpen(false);
           const next = picked.map(Number);
-          const key = (ids: number[]) => [...ids].sort((a, b) => a - b).join(',');
-          if (key(next) !== key(issue.labels.map((l) => l.id))) update.mutate(next);
+          const diff = diffIds(labelBaseline.current, next);
+          if (!isEmptyDiff(diff)) update.mutate(diff);
         }}
       />
     </>

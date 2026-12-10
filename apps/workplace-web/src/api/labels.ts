@@ -1,4 +1,4 @@
-// 라벨 API 클라이언트 — 프로젝트 CRUD + 이슈 라벨 집합 교체.
+// 라벨 API 클라이언트 — 프로젝트 CRUD + 이슈 라벨 증분 변경.
 
 import type { LabelResponse, LabelSummary } from '../types/label';
 import { client } from './client';
@@ -39,15 +39,13 @@ export async function getLabelIssueCount(projectKey: string, id: number): Promis
   return data.count;
 }
 
-// 이슈 라벨 집합 통째 교체 — diff 만 백엔드가 처리.
-export async function replaceIssueLabels(
+// 이슈 라벨 증분 변경(WP-2642) — 편집기가 바꾼 것(add·remove)만 보낸다. 서버가 지금 집합에 그만큼만 반영해
+// 편집기를 열어 둔 사이 다른 사람·AI 가 붙인 라벨이 지워지지 않는다. 응답은 갱신 뒤 라벨 목록.
+export async function patchIssueLabels(
   projectKey: string,
   number: number,
-  labelIds: number[],
+  body: { add: number[]; remove: number[]; addNames?: string[] },
 ): Promise<LabelSummary[]> {
-  const { data } = await client.put<LabelSummary[]>(
-    `/projects/${projectKey}/issues/${number}/labels`,
-    { labelIds },
-  );
+  const { data } = await client.patch<LabelSummary[]>(`/projects/${projectKey}/issues/${number}/labels`, body);
   return data;
 }

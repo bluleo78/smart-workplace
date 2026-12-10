@@ -205,6 +205,27 @@ async function resolveReporterId(client: IssueToolClient, projectKey: string, re
   return found.userId;
 }
 
+/**
+ * WP-2642(반려 후속): removeAssignees 이름 → id — 프로젝트 멤버가 아니라 **이슈의 지금 담당**에서 찾는다.
+ * 프로젝트를 떠난 담당도 뺄 수 있어야 하고, 담당이 아닌 이름은 오류 없이 무시한다("me" 는 호출자 id 로 매칭).
+ */
+async function resolveCurrentAssigneeIds(client: IssueToolClient, issueKey: string, names: string[]): Promise<{ ids: number[]; ignored: string[] }> {
+  const [detail, me] = await Promise.all([
+    client.getIssueDetail(issueKey) as Promise<{ summary?: { assignees?: { id?: number; username?: string }[] | null } } | null>,
+    names.some(isMeAlias) ? client.getMe() : undefined,
+  ]);
+  const current = detail?.summary?.assignees ?? [];
+  const ids = new Set<number>();
+  // 담당이 아니라 무시한 이름은 호출자가 오타를 알아채도록 돌려준다(결과의 `ignored`).
+  const ignored: string[] = [];
+  for (const name of names) {
+    const found = isMeAlias(name) ? current.find((a) => me && a.id === me.id) : current.find((a) => a.username === name);
+    if (found?.id !== undefined) ids.add(found.id);
+    else ignored.push(name);
+  }
+  return { ids: [...ids], ignored };
+}
+
 /** 공유 이슈 도구 13종 구성. 각 앱은 자기 클라이언트를 IssueToolClient 로 어댑팅해 넘긴다. */
 export function buildSharedIssueTools(client: IssueToolClient): SharedTool[] {
   return [
@@ -353,19 +374,34 @@ export function buildSharedIssueTools(client: IssueToolClient): SharedTool[] {
       // logTime 은 부를 때마다 작업 기록을 하나 더하므로 멱등이 아니다(WP-2306 리뷰 후속) — 클라이언트가 힌트를 믿고 다시 보내 기록이 겹치지 않게.
       hints: { destructive: true, idempotent: false },
       description:
-        'Updates an issue (이슈); only given fields change. assignees (usernames, "me" = caller), labels, cycles, components replace the set ([] clears). ' +
-        'reporter (username, human; open projects: non-members ok): OWNER/ADMIN/current reporter only. ' +
-        'Names (type, milestone, cycles, components, fields) from get_project; unknown fail first. ' +
+        'Updates an issue (이슈); only given fields change. assignees (usernames, "me"=caller), labels, cycles, components replace the set ([] clears); ' +
+        'addX/removeX (Labels, Assignees): incremental; skipped names → ignored. ' +
+        'reporter (username, human; open project: non-members ok): OWNER/ADMIN/current only. ' +
+        'Names per get_project; unknown fail first. ' +
         'Parts save separately: {ok, results, createdLabels?}; unknown status fails content, nothing else written. ' +
-        'Status/priority changes notify assignees, watchers. ' +
-        'title/body need version from get_issue_detail. ' +
-        'estimate "8h"; logTime adds one worklog per call (not idempotent: no retry). ' +
-        'agentRuntime INTERNAL AIs ignore other AIs\' assigning, comments, status.' +
+        'Status/priority changes notify assignees/watchers. ' +
+        'title/body need get_issue_detail version. ' +
+        'logTime: 1 worklog/call. ' +
+        'INTERNAL AIs ignore other AIs\' assigning, comments, status.' +
         LINK_RULE_AUTOLINK,
       inputSchema: updateIssueInput,
       async handler(args) {
-        const { issueKey, status, type, parent, relateToReleasedParent, convertSubtasksToType, assignees, reporter, labels, components, fixVersions, affectsVersions, milestone, cycles, fields, driveFileId, fileIds, version, estimate, logTime, ...rest } = updateIssueInput.parse(args);
+        const { issueKey, status, type, parent, relateToReleasedParent, convertSubtasksToType, assignees, reporter, labels, components, fixVersions, affectsVersions, milestone, cycles, fields, driveFileId, fileIds, version, estimate, logTime, addLabels, removeLabels, addAssignees, removeAssignees, ...rest } = updateIssueInput.parse(args);
         const { projectKey } = parseIssueKey(issueKey);
+
+        // WP-2642: 같은 종류의 교체 인자와 증분 인자는 뜻이 겹쳐 함께 받지 않는다 — 어떤 쓰기보다 먼저 거절한다.
+        if (labels !== undefined && (addLabels !== undefined || removeLabels !== undefined)) {
+          throw new Error('labels(집합 교체)는 addLabels·removeLabels(증분)와 함께 줄 수 없습니다 — 하나만 쓰세요.');
+        }
+        if (assignees !== undefined && (addAssignees !== undefined || removeAssignees !== undefined)) {
+          throw new Error('assignees(집합 교체)는 addAssignees·removeAssignees(증분)와 함께 줄 수 없습니다 — 하나만 쓰세요.');
+        }
+        // 같은 이름을 add 와 remove 에 함께 주면 지금 상태에 따라 400 이 되기도 조용히 add 만 되기도 한다 — 이름을 풀기 전에 거절한다.
+        for (const [kind, add, remove] of [['라벨', addLabels, removeLabels], ['담당자', addAssignees, removeAssignees]] as const) {
+          const removed = new Set((remove ?? []).map((n) => n.trim().toLowerCase()));
+          const both = (add ?? []).filter((n) => removed.has(n.trim().toLowerCase()));
+          if (both.length) throw new Error(`같은 ${kind}을(를) 추가와 삭제에 함께 줄 수 없습니다: ${both.join(', ')}`);
+        }
 
         // 1) 리졸브를 쓰기 이전에 모두 수행 — 하나라도 실패하면 아무것도 쓰지 않고 throw.
         //    서로 독립 조회라 병렬로 보낸다. 부모 키 → 번호 변환(같은 프로젝트 검사)도 여기서 한다.
@@ -405,10 +441,12 @@ export function buildSharedIssueTools(client: IssueToolClient): SharedTool[] {
         const fieldEntries = fields ? Object.entries(fields) : [];
         //    WP-870: status 는 범주면 { status }, 프로젝트 상태 이름이면 { statusName } — 이름은 서버가 해석하고 모르면 content 가 400 으로 실패한다.
         const statusPatch = status !== undefined ? resolveStatusPatch(status) : undefined;
-        const [typeId, assigneeIds, existingLabels, componentIds, versionBody, milestoneId, cycleIds, fieldValues, reporterId] = await Promise.all([
+        const [typeId, assigneeIds, addAssigneeIds, removeAssigneeResolved, existingLabels, componentIds, versionBody, milestoneId, cycleIds, fieldValues, reporterId] = await Promise.all([
           type ? resolveTypeId(client, projectKey, type) : undefined,
           assignees ? resolveAssigneeIds(client, projectKey, assignees) : undefined,
-          labels?.length ? client.getProjectLabels(projectKey) : undefined,
+          addAssignees?.length ? resolveAssigneeIds(client, projectKey, addAssignees) : undefined,
+          removeAssignees?.length ? resolveCurrentAssigneeIds(client, issueKey, removeAssignees) : undefined,
+          labels?.length || addLabels?.length || removeLabels?.length ? client.getProjectLabels(projectKey) : undefined,
           // WP-933: 구성요소 이름은 쓰기 전에 해석한다 — 없는 이름·새로 붙일 보관 구성요소면 아무것도 쓰지 않고 throw. [] 는 비우기라 조회 없이 비운다.
           components?.length ? resolveUpdateComponentIds(client, issueKey, projectKey, components) : components ? [] : undefined,
           // WP-888: 버전도 같은 방식 — 쓰기 전에 해석하고, 준 종류만 교체한다.
@@ -428,7 +466,15 @@ export function buildSharedIssueTools(client: IssueToolClient): SharedTool[] {
         ]);
 
         // WP-394: 있는 라벨은 id, 없는 라벨은 이름으로 — 없는 라벨은 서버가 라벨 교체와 같은 트랜잭션에서 만든다. [] 는 비우기라 조회 없이 바로 비운다.
+        const removeAssigneeIds = removeAssigneeResolved?.ids;
         const labelPart = labels ? splitLabelNames(labels, existingLabels ?? []) : undefined;
+        // WP-2642: 증분 라벨 — 붙일 이름은 교체와 같게 있으면 id·없으면 이름(서버가 만듦), 뗄 이름은 있는 것만 id 로 바꾸고 없는 이름은 무시한다.
+        const addLabelPart = addLabels?.length ? splitLabelNames(addLabels, existingLabels ?? []) : undefined;
+        const removeLabelSplit = removeLabels?.length ? splitLabelNames(removeLabels, existingLabels ?? []) : undefined;
+        const removeLabelIds = removeLabelSplit?.ids;
+        // 프로젝트에 없어 무시한 뗄 라벨 이름 — 오타가 조용히 성공이 되지 않게 결과로 돌려준다.
+        const ignoredNames = [...(removeAssigneeResolved?.ignored ?? []), ...(removeLabelSplit?.created ?? [])];
+        const patchLabels = addLabelPart !== undefined || removeLabelIds !== undefined;
 
         // 2) 필드별 팬아웃 — 각 단계 독립 저장, 성공/실패 구조화.
         const results: Record<string, string> = {};
@@ -540,6 +586,21 @@ export function buildSharedIssueTools(client: IssueToolClient): SharedTool[] {
         if (labelPart !== undefined) {
           await run('labels', () => client.replaceIssueLabels(issueKey, labelPart.ids, labelPart.created));
         }
+        // WP-2642: 증분 담당 — 둘 다 비면 보낼 게 없다.
+        if ((addAssigneeIds?.length ?? 0) + (removeAssigneeIds?.length ?? 0) > 0) {
+          await run('assignees', () => client.patchIssueAssignees(issueKey, { add: addAssigneeIds ?? [], remove: removeAssigneeIds ?? [] }));
+        } else if (addAssigneeIds !== undefined || removeAssigneeIds !== undefined) {
+          // 담당이 아닌 이름만 뗀 경우처럼 바꿀 게 없어도 호출자가 건너뛴 것과 구분되게 성공으로 남긴다.
+          results.assignees = 'ok';
+        }
+        // WP-2642: 증분 라벨 — 뗄 이름이 모두 없는 라벨이면 바꿀 게 없어 호출 없이 성공으로 친다.
+        if (patchLabels) {
+          const add = addLabelPart?.ids ?? [];
+          const remove = removeLabelIds ?? [];
+          const addNames = addLabelPart?.created ?? [];
+          if (add.length + remove.length + addNames.length === 0) results.labels = 'ok';
+          else await run('labels', () => client.patchIssueLabels(issueKey, { add, remove, ...(addNames.length ? { addNames } : {}) }));
+        }
         if (componentIds !== undefined) await run('components', () => client.replaceIssueComponents(issueKey, componentIds));
         if (versionBody !== undefined) await run('versions', () => client.replaceIssueVersions(issueKey, versionBody));
         if (cycleIds !== undefined) await run('cycles', () => client.replaceIssueCycles(issueKey, cycleIds));
@@ -573,7 +634,8 @@ export function buildSharedIssueTools(client: IssueToolClient): SharedTool[] {
           ...(newVersion !== undefined && { version: newVersion }),
           ...(releasedParentKey && { releasedParentKey }),
           results,
-          ...(results.labels === 'ok' ? createdLabelsField(labelPart) : {}),
+          ...(ignoredNames.length && { ignored: ignoredNames }),
+          ...(results.labels === 'ok' ? createdLabelsField(labelPart ?? addLabelPart) : {}),
         });
       },
     },

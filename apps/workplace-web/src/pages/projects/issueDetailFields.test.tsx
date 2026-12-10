@@ -56,17 +56,17 @@ const detailWith = (summary: Partial<IssueResponse>, rest: Partial<IssueDetailRe
   createIssueDetail({ summary: createIssue({ id: 1, number: 1, ...summary }), ...rest })
 
 describe('담당자(다중)', () => {
-  // 빈 상태에서 두 명을 체크하고 닫으면 PUT {userIds:[1,2]} 한 번, 토스트, 사이드바에 두 사람이 이름·아바타로 보인다.
-  test('미지정에서 두 명을 고르고 닫으면 PUT {userIds:[1,2]} 와 토스트, 상세에 두 사람이 보인다', async () => {
+  // 빈 상태에서 두 명을 체크하고 닫으면 PATCH {add:[1,2],remove:[]} 한 번, 토스트, 사이드바에 두 사람이 이름·아바타로 보인다.
+  test('미지정에서 두 명을 고르고 닫으면 PATCH {add:[1,2]} 와 토스트, 상세에 두 사람이 보인다', async () => {
     const puts: unknown[] = []
     const members = [OWNER1, createMember({ userId: 2, username: USER2.username, name: USER2.name, role: 'MEMBER' })]
     const { user, ref } = await openDetail(detailWith({ title: '담당자 미지정', assignees: [] }), {
       members,
       extra: [
-        http.put(`${ISSUE}/assignees`, async ({ request }) => {
-          const { userIds } = (await request.json()) as { userIds: number[] }
-          puts.push({ userIds })
-          const updated = [USER1, USER2].filter((u) => userIds.includes(u.id))
+        http.patch(`${ISSUE}/assignees`, async ({ request }) => {
+          const { add, remove } = (await request.json()) as { add: number[]; remove: number[] }
+          puts.push({ add, remove })
+          const updated = [USER1, USER2].filter((u) => add.includes(u.id))
           ref.current = { ...ref.current, summary: { ...ref.current.summary, assignees: updated } }
           return HttpResponse.json(updated)
         }),
@@ -83,7 +83,7 @@ describe('담당자(다중)', () => {
     await user.click(screen.getByTestId(`assignee-option-${USER2.id}`))
     await user.keyboard('{Escape}')
 
-    await waitFor(() => expect(puts).toEqual([{ userIds: [1, 2] }]))
+    await waitFor(() => expect(puts).toEqual([{ add: [1, 2], remove: [] }]))
     expect(await screen.findByText('담당자를 저장했습니다')).toBeInTheDocument()
     expect(await screen.findByTestId(`issue-assignee-${USER1.id}`)).toHaveTextContent(USER1.name)
     expect(screen.getByTestId(`issue-assignee-${USER2.id}`)).toHaveTextContent(USER2.name)
@@ -92,12 +92,12 @@ describe('담당자(다중)', () => {
     expect(screen.getAllByTestId(`user-avatar-${USER2.id}`).length).toBeGreaterThan(0)
   })
 
-  // 기존 담당자를 모두 해제하면 PUT {userIds:[]} 와 미지정 표시.
-  test('기존 담당자를 모두 해제하면 PUT {userIds:[]} 와 「미지정」으로 돌아간다', async () => {
+  // 기존 담당자를 모두 해제하면 PATCH {remove:[1]} 와 미지정 표시.
+  test('기존 담당자를 모두 해제하면 PATCH {remove:[1]} 와 「미지정」으로 돌아간다', async () => {
     const puts: unknown[] = []
     const { user, ref } = await openDetail(detailWith({ title: '담당자 보유', assignees: [USER1] }), {
       extra: [
-        http.put(`${ISSUE}/assignees`, async ({ request }) => {
+        http.patch(`${ISSUE}/assignees`, async ({ request }) => {
           puts.push(await request.json())
           ref.current = { ...ref.current, summary: { ...ref.current.summary, assignees: [] } }
           return HttpResponse.json([])
@@ -108,7 +108,7 @@ describe('담당자(다중)', () => {
     await user.click(screen.getByTestId('assignee-picker-trigger'))
     await user.click(await screen.findByTestId(`assignee-option-${USER1.id}`))
     await user.keyboard('{Escape}')
-    await waitFor(() => expect(puts).toEqual([{ userIds: [] }]))
+    await waitFor(() => expect(puts).toEqual([{ add: [], remove: [USER1.id] }]))
     expect(await screen.findByText('담당자를 저장했습니다')).toBeInTheDocument()
     await waitFor(() => expect(screen.getByTestId('issue-assignees')).toHaveTextContent('미지정'))
   })
@@ -137,7 +137,7 @@ describe('담당자(다중)', () => {
         createMember({ userId: 3, username: 'left', name: '퇴사자', role: 'MEMBER', active: false }),
       ],
       extra: [
-        http.put(`${ISSUE}/assignees`, async ({ request }) => {
+        http.patch(`${ISSUE}/assignees`, async ({ request }) => {
           puts.push(await request.json())
           return HttpResponse.json([])
         }),
@@ -151,7 +151,7 @@ describe('담당자(다중)', () => {
     await user.click(within(kept).getByRole('checkbox'))
     await waitFor(() => expect(within(kept).getByRole('checkbox')).toBeDisabled())
     await user.keyboard('{Escape}')
-    await waitFor(() => expect(puts).toEqual([{ userIds: [] }]))
+    await waitFor(() => expect(puts).toEqual([{ add: [], remove: [3] }]))
   })
 
   // WP-1080: 정지된 담당자는 피커를 열지 않아도 담당자 칸에서 흐린 이름 + 「비활성」 배지로 구분되고, 접근 이름에도 드러난다.

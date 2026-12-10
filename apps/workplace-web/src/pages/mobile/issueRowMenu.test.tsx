@@ -82,11 +82,11 @@ describe('모바일 이슈 행 ⋯ 시트', () => {
     await waitFor(() => expect(api.calls).toEqual([{ method: 'PATCH', path: `${ISSUES}/21`, body: { priority: 'LOW' } }]))
   })
 
-  test('담당자 → 멤버를 누르면 기존 담당자에 더해 PUT', async () => {
+  test('담당자 → 멤버를 누르면 누른 사람만 add 로 PATCH', async () => {
     const { user, api } = await openSheet()
     await user.click(screen.getByTestId('mobile-action-assignee'))
     await user.click(within(await screen.findByTestId('issue-assignee-picker')).getByTestId('picker-option-1'))
-    await waitFor(() => expect(api.calls).toEqual([{ method: 'PUT', path: `${ISSUES}/21/assignees`, body: { userIds: [2, 1] } }]))
+    await waitFor(() => expect(api.calls).toEqual([{ method: 'PATCH', path: `${ISSUES}/21/assignees`, body: { add: [1], remove: [] } }]))
   })
 
   // WP-1100: 데스크톱 행 메뉴와 같은 후보·표기 — 정지된 구성원은 빼되 지금 담당 중이면 해제할 수 있게 남기고 회색 아바타로 그린다.
@@ -105,10 +105,10 @@ describe('모바일 이슈 행 ⋯ 시트', () => {
     expect(within(within(sheet).getByTestId('picker-option-1')).getByTestId('user-avatar-1')).not.toHaveAttribute('data-inactive')
   })
 
-  test('AI에게 맡기기(AI 멤버 1명) → 바로 PUT', async () => {
+  test('AI에게 맡기기(AI 멤버 1명) → 바로 PATCH(add)', async () => {
     const { user, api } = await openSheet()
     await user.click(screen.getByTestId('mobile-action-ai'))
-    await waitFor(() => expect(api.calls).toEqual([{ method: 'PUT', path: `${ISSUES}/21/assignees`, body: { userIds: [2, 99] } }]))
+    await waitFor(() => expect(api.calls).toEqual([{ method: 'PATCH', path: `${ISSUES}/21/assignees`, body: { add: [99], remove: [] } }]))
   })
 
   test('삭제 → 확인 → DELETE', async () => {

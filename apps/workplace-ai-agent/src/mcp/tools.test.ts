@@ -40,6 +40,8 @@ function sharedMock(): MockedShared {
     replaceIssueAssignees: vi.fn().mockResolvedValue({}),
     changeIssueReporter: vi.fn().mockResolvedValue(undefined),
     replaceIssueLabels: vi.fn().mockResolvedValue({}),
+    patchIssueAssignees: vi.fn().mockResolvedValue({}),
+    patchIssueLabels: vi.fn().mockResolvedValue({}),
     replaceIssueComponents: vi.fn().mockResolvedValue([]),
     replaceIssueVersions: vi.fn().mockResolvedValue({}),
     addComment: vi.fn().mockResolvedValue(undefined),
