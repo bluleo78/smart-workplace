@@ -696,7 +696,7 @@ class MailPersonalAnalysisTest extends ExternalClientMockedTestBase {
     AiRunContext ctx = seen.get();
     assertThat(ctx.targetType()).isEqualTo("MAIL_MESSAGE");
     assertThat(ctx.targetId()).isEqualTo(String.valueOf(env));
-    assertThat(ctx.targetLabel()).isEqualTo("분기 보고");
+    assertThat(ctx.targetLabel()).isNull(); // WP-2634: 제목은 처리 이력에 남기지 않는다
     assertThat(ctx.actorType()).isEqualTo("AUTO");
     assertThat(ctx.sourceAt().toInstant()).isEqualTo(received.toInstant());
     assertThat(AiRunScope.current()).isEqualTo(AiRunContext.empty());

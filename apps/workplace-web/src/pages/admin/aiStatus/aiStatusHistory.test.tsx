@@ -109,8 +109,8 @@ test('응답이 행 셀로 그려진다', async () => {
   renderHistory('/settings/ai-status/history', h)
   const rows = await screen.findAllByTestId('ai-run-row')
   const c1 = within(rows[0]).getAllByRole('cell')
-  expect(c1[1]).toHaveTextContent('메일 분류')
-  expect(c1[2]).toHaveTextContent('메일 20통 · 김민수')
+  expect(c1[1]).toHaveTextContent('메일 내용 분석')
+  expect(c1[2]).toHaveTextContent('김민수 님의 메일')
   expect(within(c1[2]).queryByRole('link')).not.toBeInTheDocument()
   expect(c1[3]).toHaveTextContent('자동')
   expect(c1[4]).toHaveTextContent('실패')
@@ -129,6 +129,14 @@ test('응답이 행 셀로 그려진다', async () => {
   expect(c2[4]).toHaveTextContent('진행 중')
   expect(c2[7]).toHaveTextContent('—')
   expect(c2[8]).toHaveTextContent('—')
+})
+
+test('메일 대상 행은 「주인 님의 메일」 글자만 보이고 링크가 아니다 (WP-2634)', async () => {
+  const mail = createAiRunItem({ target: { type: 'MAIL_MESSAGE', id: '12', label: null, ownerName: '김구성' } })
+  const h = runsHandler([createAiRunPage([mail])])
+  renderHistory('/settings/ai-status/history', h)
+  const text = await screen.findByText('김구성 님의 메일')
+  expect(text.closest('a')).toBeNull()
 })
 
 test('검색은 300ms 뒤 q 로 나가고 주소에 남는다', async () => {
@@ -360,7 +368,7 @@ test('상세 시트: 같은 종류 실패만 보기 → 주소가 kind+status=FA
   await user.click(await screen.findByRole('button', { name: '같은 종류 실패만 보기' }))
   await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
   const sp = new URLSearchParams(location().split('?')[1])
-  expect(sp.getAll('kind')).toEqual(['MAIL_CLASSIFY_BATCH'])
+  expect(sp.getAll('kind')).toEqual(['MAIL_ANALYZE_CONTENT'])
   expect(sp.get('status')).toBe('FAILED')
   expect(sp.get('period')).toBe('7d')
 })
@@ -465,9 +473,9 @@ describe('모바일', () => {
     expect(screen.queryByTestId('ai-run-row')).not.toBeInTheDocument()
     const lines = card.querySelectorAll('[data-line]')
     expect(lines).toHaveLength(3)
-    expect(lines[0]).toHaveTextContent('메일 분류')
+    expect(lines[0]).toHaveTextContent('메일 내용 분석')
     expect(lines[0]).toHaveTextContent('실패')
-    expect(lines[1]).toHaveTextContent('메일 20통 · 김민수')
+    expect(lines[1]).toHaveTextContent('김민수 님의 메일')
     expect(lines[2]).toHaveTextContent('자동 · 30초 · 응답 시간 초과')
   })
 

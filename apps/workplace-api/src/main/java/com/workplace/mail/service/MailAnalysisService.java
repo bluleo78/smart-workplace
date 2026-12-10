@@ -5,6 +5,7 @@ import com.workplace.airun.AiCallTimeouts;
 import com.workplace.airun.context.AiRunContext;
 import com.workplace.airun.context.AiRunKinds;
 import com.workplace.airun.context.AiRunScope;
+import com.workplace.airun.dto.AiRunRecord;
 import com.workplace.auth.service.AssistantLimitGuard;
 import com.workplace.auth.service.AssistantResolver;
 import com.workplace.auth.service.AssistantSpec;
@@ -353,9 +354,6 @@ public class MailAnalysisService {
   private static final AnalyzePersonalResult RULE_SKIPPED_RESULT =
       new AnalyzePersonalResult(false, null, false, null);
 
-  /** WP-1829: 대상 라벨(제목) 최대 길이. */
-  private static final int RUN_LABEL_MAX = 200;
-
   /** 처리를 시작한 쪽 — 기록 맥락이 달라진다(WP-1829 리뷰 후속). */
   private enum Started {
     /** 백필·동기화 같은 자동 분석 — 주체 AUTO, 원본 시각은 메일 수신 시각. */
@@ -371,15 +369,11 @@ public class MailAnalysisService {
    */
   private static AiRunContext runContext(AnalysisContext ctx, Started started) {
     boolean user = started == Started.USER;
-    String subject = ctx.subject();
-    String label =
-        subject == null
-            ? null
-            : subject.length() > RUN_LABEL_MAX ? Texts.headUtf16(subject, RUN_LABEL_MAX) : subject;
+    // 관리자용 AI 처리 이력에 메일 제목·내용을 남기지 않는다(WP-2634) — 대상은 종류와 메일 id 만, 주인 이름은 조회 때 조인한다.
     return new AiRunContext(
-        "MAIL_MESSAGE",
+        AiRunRecord.MAIL_TARGET_TYPE,
         String.valueOf(ctx.messageId()),
-        label,
+        null,
         user ? null : "AUTO",
         null,
         user ? null : ctx.receivedAt());

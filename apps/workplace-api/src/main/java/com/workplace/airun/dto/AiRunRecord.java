@@ -39,6 +39,34 @@ public record AiRunRecord(
   /** error_detail 길이 상한(자) — 저장 전 자르기와 청소기의 상세 합치기가 같이 쓴다. */
   public static final int DETAIL_MAX = 2000;
 
+  /** 메일 처리 대상 종류 — 이 대상은 관리자 이력에 제목·모델 원문을 남기지 않는다(WP-2634). */
+  public static final String MAIL_TARGET_TYPE = "MAIL_MESSAGE";
+
+  /**
+   * 메일 처리의 오류 상세를 대신하는 고정 문구(WP-2634) — 모델 출력 원문(메일 내용 파생)이나 예외 메시지(답장·초안 본문)가 섞일 수 있어 사유와 무관하게 상세는
+   * 남기지 않는다. 사유 코드(error_reason)는 그대로라 운영 관측에는 충분하다.
+   */
+  public static final String MAIL_DETAIL_OMITTED = "메일 대상 처리라 오류 상세는 남기지 않습니다(사유 코드만 남깁니다)";
+
+  /** 메일 처리 종류의 접두 — kind 가 이것으로 시작하면 대상이 없어도 메일 처리로 본다(WP-2634). */
+  public static final String MAIL_KIND_PREFIX = "MAIL_";
+
+  /** 메일 처리인지 — 대상 종류가 메일이거나 kind 가 MAIL_ 로 시작한다(대상 없이 도는 답장 초안 등 포함). */
+  public static boolean isMailRun(String kind, String targetType) {
+    return MAIL_TARGET_TYPE.equals(targetType)
+        || (kind != null && kind.startsWith(MAIL_KIND_PREFIX));
+  }
+
+  /** 관리자 이력에 남길 대상 표시 이름 — 메일 대상이면 제목이 오므로 남기지 않는다(ai-agent 가 헤더 label 을 되돌려 보내는 경로 포함). */
+  public static String mailSafeLabel(String targetType, String targetLabel) {
+    return MAIL_TARGET_TYPE.equals(targetType) ? null : targetLabel;
+  }
+
+  /** 관리자 이력에 남길 상세 — 메일 처리이고 상세가 있으면 {@link #MAIL_DETAIL_OMITTED}, 그 밖은 그대로. */
+  public static String mailSafeDetail(String kind, String targetType, String errorDetail) {
+    return errorDetail != null && isMailRun(kind, targetType) ? MAIL_DETAIL_OMITTED : errorDetail;
+  }
+
   /**
    * 토큰·모델 없이 끝난 처리(실패·건너뜀) 한 건을 만든다 — 21개 위치 인자를 호출 쪽이 되풀이하지 않게 한다 (WP-1829).
    *
@@ -88,13 +116,16 @@ public record AiRunRecord(
    * VARCHAR 한도·error_detail 2,000자와 같은 값).
    */
   public AiRunRecord truncated() {
+    // WP-2634: 메일 제목·메일 내용이 섞일 수 있는 상세는 관리자 이력에 저장하지 않는다.
+    String label = mailSafeLabel(targetType, targetLabel);
+    String detail = mailSafeDetail(kind, targetType, errorDetail);
     return new AiRunRecord(
         runId,
         tenantId,
         cut(kind, 48),
         cut(targetType, 32),
         cut(targetId, 64),
-        cut(targetLabel, 200),
+        cut(label, 200),
         actorType,
         actorId,
         sourceAt,
@@ -108,7 +139,7 @@ public record AiRunRecord(
         cut(credentialLabel, 100),
         status,
         cut(errorReason, 200),
-        cut(errorDetail, DETAIL_MAX),
+        cut(detail, DETAIL_MAX),
         clampAttempt(attempt));
   }
 

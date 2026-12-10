@@ -2,6 +2,7 @@ package com.workplace.airun.status;
 
 import static com.workplace.jooq.Tables.AGENT_ACCOUNT_USAGE;
 
+import com.workplace.airun.dto.AiRunRecord;
 import com.workplace.airun.outbound.AiRunFailures;
 import com.workplace.airun.status.dto.AiRunFilter;
 import java.time.Duration;
@@ -418,10 +419,37 @@ public class AiStatusQueryRepository {
 
   // ------------------------------------------------------------------ 처리 이력 목록·상세
 
+  /** 메일 대상 행인지(SQL 조각, WP-2634) — 상수로 만들어 라벨 가림·주인 조인·상세 가림이 같은 값을 쓴다. */
+  private static final String IS_MAIL_TARGET =
+      "coalesce(r.target_type, '') = '" + AiRunRecord.MAIL_TARGET_TYPE + "'";
+
+  /**
+   * 상세 열의 읽기 쪽 가림(WP-2634) — {@link AiRunRecord#mailSafeDetail} 과 같은 규칙의 SQL. 배포 중 옛 파드가 쓴 행도 가리려고
+   * 읽기에서 한 번 더 건다. NULL 비교가 NULL 이 되지 않게 coalesce 로 감싼다. 붙이는 값은 모두 Java 상수라 SQL 인젝션 여지가 없다(작은따옴표
+   * 없음).
+   */
+  private static final String MAIL_DETAIL_MASK =
+      "CASE WHEN r.error_detail IS NOT NULL AND ("
+          + IS_MAIL_TARGET
+          + " OR coalesce(left(r.kind, "
+          + AiRunRecord.MAIL_KIND_PREFIX.length()
+          + "), '') = '"
+          + AiRunRecord.MAIL_KIND_PREFIX
+          + "') THEN '"
+          + AiRunRecord.MAIL_DETAIL_OMITTED
+          + "' ELSE r.error_detail END";
+
   /** ai_run 쪽 선택 열 — 목록 합집합과 상세가 같은 열 모양을 쓰도록 한 곳에 둔다(접두 r., 실행 주체 이름은 u.). */
   private static final String RUN_COLUMNS =
       "'R' AS source, r.id AS sort_id, r.run_id::text AS ref, r.kind, r.target_type, r.target_id, "
-          + "r.target_label, r.actor_type, r.actor_id, "
+          // WP-2634: 배포 중 옛 파드가 쓴 행에 제목이 남아 있어도 메일 대상은 읽기에서 가린다(q 검색도 이 열을 쓴다).
+          + "CASE WHEN "
+          + IS_MAIL_TARGET
+          + " THEN NULL ELSE r.target_label END AS target_label, "
+          + "CASE WHEN "
+          + IS_MAIL_TARGET
+          + " THEN mo.name END AS target_owner_name, "
+          + "r.actor_type, r.actor_id, "
           + "CASE WHEN r.actor_type IN ('USER','AGENT') THEN u.name END AS actor_name, "
           + "r.status, r.started_at, r.ended_at, "
           + "CASE WHEN r.source_at IS NOT NULL THEN round(greatest(extract(epoch from (r.started_at - r.source_at)), 0) * 1000)::bigint END AS wait_ms, "
@@ -437,6 +465,7 @@ public class AiStatusQueryRepository {
   private static final String WORK_COLUMNS =
       "'W' AS source, w.id AS sort_id, w.id::text AS ref, 'DELEGATED_WORK' AS kind, "
           + "'ISSUE' AS target_type, p.key || '-' || i.number AS target_id, i.title AS target_label, "
+          + "NULL::text AS target_owner_name, "
           + "CASE u.kind WHEN 'HUMAN' THEN 'USER' ELSE 'AGENT' END AS actor_type, "
           + "w.worker_id AS actor_id, u.name AS actor_name, "
           + "CASE WHEN w.state = 'COMPLETED' THEN 'SUCCEEDED' WHEN w.state = 'FAILED' THEN 'FAILED' "
@@ -448,6 +477,18 @@ public class AiStatusQueryRepository {
           + "NULL::bigint AS input_tokens, NULL::bigint AS output_tokens, NULL::text AS model, "
           + "NULL::text AS error_reason, p.key || '-' || i.number AS q_extra";
 
+  /**
+   * 메일 대상 행의 주인(메일함 소유자) 조인(WP-2634) — 메일 제목·본문은 처리 이력에 남기지 않으므로 주인 이름만 조회 시점에 찾는다. target_id 는
+   * 문자열이라 숫자일 때만 bigint 로 바꿔(CASE) 잘못된 값이 쿼리를 깨지 않게 하고, 지워진 메일은 조인이 비어 이름이 null 이 된다.
+   */
+  private static final String MAIL_OWNER_JOIN =
+      " LEFT JOIN email_message em ON "
+          + IS_MAIL_TARGET
+          + " AND em.tenant_id = r.tenant_id"
+          + " AND em.id = (CASE WHEN r.target_id ~ '^[0-9]{1,18}$' THEN r.target_id::bigint END)"
+          + " LEFT JOIN email_account ea ON ea.id = em.account_id"
+          + " LEFT JOIN \"user\" mo ON mo.id = ea.user_id";
+
   /** 목록 한 줄의 읽은 값(출처 문자·정렬 id·run_id 문자열 포함). */
   public record RunRow(
       char source,
@@ -457,6 +498,7 @@ public class AiStatusQueryRepository {
       String targetType,
       String targetId,
       String targetLabel,
+      String targetOwnerName,
       String actorType,
       Long actorId,
       String actorName,
@@ -491,6 +533,7 @@ public class AiStatusQueryRepository {
     StringBuilder sql = new StringBuilder("SELECT * FROM (SELECT ");
     sql.append(RUN_COLUMNS)
         .append(" FROM ai_run r LEFT JOIN \"user\" u ON u.id = r.actor_id")
+        .append(MAIL_OWNER_JOIN)
         .append(" WHERE r.started_at >= ?::timestamptz AND r.started_at < ?::timestamptz")
         .append(" UNION ALL SELECT ")
         .append(WORK_COLUMNS)
@@ -563,8 +606,12 @@ public class AiStatusQueryRepository {
             "SELECT "
                 + RUN_COLUMNS
                 + ", r.cache_read_tokens, r.cache_write_tokens, r.credential_label, r.attempt, "
-                + "r.source_at, r.error_detail FROM ai_run r "
-                + "LEFT JOIN \"user\" u ON u.id = r.actor_id WHERE r.run_id = ?",
+                + "r.source_at, "
+                + MAIL_DETAIL_MASK
+                + " AS error_detail FROM ai_run r "
+                + "LEFT JOIN \"user\" u ON u.id = r.actor_id"
+                + MAIL_OWNER_JOIN
+                + " WHERE r.run_id = ?",
             runId);
     if (r == null) {
       return Optional.empty();
@@ -591,6 +638,7 @@ public class AiStatusQueryRepository {
         r.get("target_type", String.class),
         r.get("target_id", String.class),
         r.get("target_label", String.class),
+        r.get("target_owner_name", String.class),
         r.get("actor_type", String.class),
         r.get("actor_id", Long.class),
         r.get("actor_name", String.class),

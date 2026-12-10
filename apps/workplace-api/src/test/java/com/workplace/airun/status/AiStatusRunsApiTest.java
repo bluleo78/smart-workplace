@@ -12,6 +12,7 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
+import com.workplace.airun.dto.AiRunRecord;
 import com.workplace.global.tenant.TenantContext;
 import com.workplace.issue.support.IssueSeeds;
 import com.workplace.project.dto.CreateProjectRequest;
@@ -50,6 +51,8 @@ class AiStatusRunsApiTest extends AiStatusTestSupport {
     Long durationMs = 100L;
     Instant sourceAt;
     String targetLabel;
+    String targetType;
+    String targetId;
     String actorType;
     Long actorId;
     String model;
@@ -63,6 +66,11 @@ class AiStatusRunsApiTest extends AiStatusTestSupport {
     Integer attempt;
     UUID runId = UUID.randomUUID();
     long tenant = 1L;
+
+    Run id(UUID v) {
+      runId = v;
+      return this;
+    }
 
     Run kind(String v) {
       kind = v;
@@ -99,6 +107,13 @@ class AiStatusRunsApiTest extends AiStatusTestSupport {
       return this;
     }
 
+    /** 대상 종류·id 를 직접 지정(WP-2634 메일 대상 행). label 이 없어도 대상 칸이 채워진다. */
+    Run target(String type, String id) {
+      targetType = type;
+      targetId = id;
+      return this;
+    }
+
     Run actor(String type, Long id) {
       actorType = type;
       actorId = id;
@@ -107,6 +122,11 @@ class AiStatusRunsApiTest extends AiStatusTestSupport {
 
     Run model(String v) {
       model = v;
+      return this;
+    }
+
+    Run detail(String v) {
+      detail = v;
       return this;
     }
 
@@ -136,8 +156,10 @@ class AiStatusRunsApiTest extends AiStatusTestSupport {
                   AI_RUN.ENDED_AT,
                   durationMs == null ? null : utc(startedAt.plusMillis(durationMs)))
               .set(AI_RUN.SOURCE_AT, sourceAt == null ? null : utc(sourceAt))
-              .set(AI_RUN.TARGET_TYPE, targetLabel == null ? null : "ISSUE")
-              .set(AI_RUN.TARGET_ID, targetLabel == null ? null : "1")
+              .set(
+                  AI_RUN.TARGET_TYPE,
+                  targetType != null ? targetType : targetLabel == null ? null : "ISSUE")
+              .set(AI_RUN.TARGET_ID, targetId != null ? targetId : targetLabel == null ? null : "1")
               .set(AI_RUN.TARGET_LABEL, targetLabel)
               .set(AI_RUN.ACTOR_TYPE, actorType)
               .set(AI_RUN.ACTOR_ID, actorId)
@@ -675,5 +697,144 @@ class AiStatusRunsApiTest extends AiStatusTestSupport {
     assertThat(page.get("items").get(0).get("kind").asString()).isEqualTo("MINE");
     assertThat(ids(page)).doesNotContain("W-" + otherWork);
     mvc.perform(req(URL + "/" + other.runId)).andExpect(status().isNotFound());
+  }
+
+  // ------------------------------------------------------------------ WP-2634 메일 대상 주인 이름
+
+  @Autowired com.workplace.mail.repository.EmailContentRepository emailContentRepo;
+
+  /** 메일함 주인 이름 — TestFixtures.createHuman 이 name 을 username 과 같게 만든다. */
+  private String ownerName(long userId) {
+    return baseDsl
+        .select(com.workplace.jooq.Tables.USER.NAME)
+        .from(com.workplace.jooq.Tables.USER)
+        .where(com.workplace.jooq.Tables.USER.ID.eq(userId))
+        .fetchOne(com.workplace.jooq.Tables.USER.NAME);
+  }
+
+  @Test
+  void runs_mailTarget_showsOwnerName() throws Exception {
+    var box = com.workplace.mail.service.MailAnalysisFixtures.mailbox(baseDsl, true);
+    long content =
+        com.workplace.mail.service.MailAnalysisFixtures.content(
+            baseDsl, emailContentRepo, "본문", "스니펫");
+    long msg =
+        com.workplace.mail.service.MailAnalysisFixtures.envelope(
+            baseDsl, box, content, "a@x.com", "b@x.com", null);
+    UUID runId = UUID.randomUUID();
+    run().kind("MAIL_CLASSIFY").target("MAIL_MESSAGE", String.valueOf(msg)).id(runId).save();
+    String owner = ownerName(box.userId());
+
+    JsonNode item = runs().get("items").get(0);
+    assertThat(item.get("target").get("ownerName").asString()).isEqualTo(owner);
+    assertThat(item.get("target").get("label").isNull()).isTrue();
+
+    TenantContext.set(1L);
+    mvc.perform(req(URL + "/" + runId))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.item.target.ownerName").value(owner))
+        .andExpect(jsonPath("$.item.target.label").doesNotExist());
+  }
+
+  @Test
+  void runs_mailTarget_deletedMessage_ownerNull() throws Exception {
+    run().kind("MAIL_CLASSIFY").target("MAIL_MESSAGE", "999999999").save();
+    JsonNode item = runs().get("items").get(0);
+    assertThat(item.get("target").get("ownerName").isNull()).isTrue();
+  }
+
+  @Test
+  void runs_mailTarget_nonNumericId_ownerNull() throws Exception {
+    run().kind("MAIL_CLASSIFY").target("MAIL_MESSAGE", "abc").save();
+    JsonNode item = runs().get("items").get(0);
+    assertThat(item.get("target").get("ownerName").isNull()).isTrue();
+  }
+
+  @Test
+  void runs_filterQ_doesNotMatchMailSubject() throws Exception {
+    var box = com.workplace.mail.service.MailAnalysisFixtures.mailbox(baseDsl, true);
+    long content =
+        com.workplace.mail.service.MailAnalysisFixtures.content(
+            baseDsl, emailContentRepo, "본문", "스니펫");
+    long msg =
+        com.workplace.mail.service.MailAnalysisFixtures.envelope(
+            baseDsl, box, content, "a@x.com", "b@x.com", null);
+    run().kind("MAIL_CLASSIFY").target("MAIL_MESSAGE", String.valueOf(msg)).save();
+    assertThat(runs("q", "배포 일정").get("items")).isEmpty();
+  }
+
+  @Test
+  void runs_issueTarget_ownerNull() throws Exception {
+    run().label("quarterly plan").save();
+    JsonNode item = runs().get("items").get(0);
+    assertThat(item.get("target").get("ownerName").isNull()).isTrue();
+  }
+
+  /** WP-2634: 배포 중 옛 파드가 쓴 메일 대상 행의 제목은 읽기에서 가려지고 검색에도 걸리지 않는다. */
+  @Test
+  void runs_legacyMailLabel_maskedAndNotSearchable() throws Exception {
+    UUID runId = UUID.randomUUID();
+    run().kind("MAIL_ANALYZE_CONTENT").target("MAIL_MESSAGE", "5").label("옛 제목").id(runId).save();
+
+    JsonNode item = runs().get("items").get(0);
+    assertThat(item.get("target").get("label").isNull()).isTrue();
+    assertThat(runs("q", "옛 제목").get("items")).isEmpty();
+
+    TenantContext.set(1L);
+    mvc.perform(req(URL + "/" + runId))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.item.target.label").doesNotExist());
+  }
+
+  /** WP-2634: 대상 없는 메일 kind 행의 모델 원문 상세는 상세 응답에서 고정 문구로 나간다. */
+  @Test
+  void runDetail_mailKindModelOutput_masksErrorDetail() throws Exception {
+    UUID runId = UUID.randomUUID();
+    run()
+        .kind("MAIL_REPLY_DRAFT")
+        .status("FAILED")
+        .reason("model_output_invalid")
+        .detail("파싱 실패\n[원문 앞부분 5자 중 5자, 텍스트 조각 1개]\n원문 배포 일정")
+        .id(runId)
+        .save();
+    // 사유가 달라도 원문 표지가 있으면 가린다.
+    UUID runId2 = UUID.randomUUID();
+    run()
+        .kind("MAIL_CLASSIFY_BATCH")
+        .status("FAILED")
+        .reason("client_closed")
+        .detail("종료\n[원문 앞부분 5자 중 5자, 텍스트 조각 1개]\n원문 배포 일정")
+        .id(runId2)
+        .save();
+    // 메일이 아닌 처리는 그대로.
+    UUID runId3 = UUID.randomUUID();
+    run()
+        .kind("ISSUE_SUMMARY")
+        .status("FAILED")
+        .reason("model_output_invalid")
+        .detail("이슈 원문")
+        .id(runId3)
+        .save();
+    // 메일 처리의 그 밖의 상세(예외 메시지 — 본문이 섞일 수 있다)는 생략 문구로.
+    UUID runId4 = UUID.randomUUID();
+    run()
+        .kind("MAIL_REPLY_DRAFT")
+        .status("FAILED")
+        .reason("parse_error")
+        .detail("답장 본문: 배포 일정")
+        .id(runId4)
+        .save();
+    TenantContext.set(1L);
+    mvc.perform(req(URL + "/" + runId4))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.errorDetail").value(AiRunRecord.MAIL_DETAIL_OMITTED));
+    for (UUID id : new UUID[] {runId, runId2}) {
+      mvc.perform(req(URL + "/" + id))
+          .andExpect(status().isOk())
+          .andExpect(jsonPath("$.errorDetail").value(AiRunRecord.MAIL_DETAIL_OMITTED));
+    }
+    mvc.perform(req(URL + "/" + runId3))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.errorDetail").value("이슈 원문"));
   }
 }

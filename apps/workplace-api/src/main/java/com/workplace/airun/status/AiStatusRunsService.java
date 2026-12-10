@@ -140,7 +140,7 @@ public class AiStatusRunsService {
     return new AiRunListItem(
         id,
         r.kind(),
-        new Target(r.targetType(), r.targetId(), r.targetLabel()),
+        new Target(r.targetType(), r.targetId(), r.targetLabel(), r.targetOwnerName()),
         new Actor(r.actorType(), r.actorId(), r.actorName()),
         r.status(),
         r.startedAt(),

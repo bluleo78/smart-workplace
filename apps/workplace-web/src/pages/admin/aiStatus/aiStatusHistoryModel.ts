@@ -215,6 +215,8 @@ export function targetHref(t: AiRunTarget | null): string | null {
 
 /** 대상 글자 — 이름, 없으면 id, 둘 다 없으면 빈 값 표기. */
 export function targetText(t: AiRunTarget | null): string {
+  // 메일은 관리자에게 제목·내용을 보이지 않는다 — 「주인 님의 메일」(주인을 모르면 「메일」)로만 표시 (WP-2634)
+  if (t?.type === 'MAIL_MESSAGE') return t.ownerName ? `${t.ownerName} 님의 메일` : '메일'
   // 빈 label('')도 「없음」으로 보고 다음 값을 쓴다
   return t?.label || t?.id || EMPTY_GLYPH
 }

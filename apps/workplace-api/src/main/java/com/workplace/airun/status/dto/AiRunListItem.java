@@ -34,8 +34,11 @@ public record AiRunListItem(
     String model,
     String errorReason) {
 
-  /** 처리 대상 — 종류·식별자·표시 이름. 위임 작업은 ISSUE·이슈 키·이슈 제목. */
-  public record Target(String type, String id, String label) {}
+  /**
+   * 처리 대상 — 종류·식별자·표시 이름. 위임 작업은 ISSUE·이슈 키·이슈 제목. 메일 대상(MAIL_MESSAGE)은 제목을 남기지 않아 label 이 null 이고,
+   * ownerName 에 메일함 주인 이름을 조회해 싣는다(WP-2634; 그 밖·못 찾으면 null).
+   */
+  public record Target(String type, String id, String label, String ownerName) {}
 
   /** 실행 주체 — 종류(AUTO·USER·AGENT)·사용자 id·이름(지워졌거나 AUTO 면 null). */
   public record Actor(String type, Long id, String name) {}

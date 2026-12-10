@@ -42,12 +42,12 @@ export function createAiStatusOverview(over: Partial<AiStatusOverview> = {}): Ai
   }
 }
 
-/** 처리 이력 한 줄 — 기본은 메일 분류 배치 실패 한 건(자동 처리, 응답 시간 초과). */
+/** 처리 이력 한 줄 — 기본은 메일 내용 분석 실패 한 건(자동 처리, 응답 시간 초과). */
 export function createAiRunItem(over: Partial<AiRunListItem> = {}): AiRunListItem {
   return {
     id: 'R-0b6f0c1e-0000-4000-8000-000000000001',
-    kind: 'MAIL_CLASSIFY_BATCH',
-    target: { type: 'MAIL_MESSAGE', id: '20', label: '메일 20통 · 김민수' },
+    kind: 'MAIL_ANALYZE_CONTENT',
+    target: { type: 'MAIL_MESSAGE', id: '20', label: null, ownerName: '김민수' },
     actor: { type: 'AUTO', id: null, name: null },
     status: 'FAILED',
     startedAt: '2026-11-20T05:32:10Z',
