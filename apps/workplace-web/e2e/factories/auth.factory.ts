@@ -7,7 +7,7 @@
 import type { LoginResponse, Membership, TokenResponse, UserResponse } from '@/types/auth';
 import type { MemberSummary } from '@/types/member';
 import type { RoleResponse } from '@/types/role';
-import type { UserDetailResponse } from '@/types/user';
+import type { UserDetailResponse, UserListItem } from '@/types/user';
 
 /** 테넌트 멤버십(워크스페이스) 객체 생성 — 워크스페이스 스위처 테스트용. */
 export function createMembership(overrides?: Partial<Membership>): Membership {
@@ -119,6 +119,21 @@ export function createMember(overrides?: Partial<MemberSummary>): MemberSummary 
     active: true,
     membershipRole: 'MEMBER',
     membershipStatus: 'ACTIVE',
+    ...overrides,
+  };
+}
+
+/** 설정 › 구성원 목록(GET /users, WP-2633)의 행 — 기본은 역할 USER 하나. */
+export function createUserListItem(overrides?: Partial<UserListItem>): UserListItem {
+  return {
+    id: 1,
+    username: 'testuser',
+    name: '테스트 사용자',
+    email: 'test@example.com',
+    isActive: true,
+    createdAt: '2026-01-01T00:00:00',
+    kind: 'HUMAN',
+    roles: [{ id: 2, name: 'USER' }],
     ...overrides,
   };
 }

@@ -44,7 +44,11 @@ test('헤더 메뉴에서 로그아웃하면 로그인 페이지로 이동한다
 test('관리자 권한으로 사용자 관리 페이지에 진입한다', { tag: ['@wiring', '@smoke'] }, async ({ adminPage: page }) => {
   // 페이지가 호출하는 사용자 목록 API 를 빈 배열로 모킹
   await page.route('**/api/v1/users**', (route) =>
-    route.fulfill({ status: 200, contentType: 'application/json', body: '[]' }),
+    route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({ content: [], page: 0, size: 50, totalElements: 0, totalPages: 0 }),
+    }),
   )
   await page.goto('/settings/users')
   // 페이지 자체가 렌더 (NotFound 가 아님) 만 확인 — 실제 표 내용은 폴리싱 후

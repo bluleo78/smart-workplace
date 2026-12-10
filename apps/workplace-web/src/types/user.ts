@@ -39,6 +39,18 @@ export interface SetActiveRequest {
   active: boolean;
 }
 
+// 설정 › 구성원 목록(GET /users, ADMIN 전용)의 행 — 역할 이름 배지용(WP-2633). 백엔드 UserListItemResponse 와 1:1.
+export interface UserListItem {
+  id: number;
+  username: string;
+  email: string | null;
+  name: string;
+  isActive: boolean;
+  createdAt: string;
+  kind: UserKind;
+  roles: { id: number; name: string }[];
+}
+
 // 이슈 응답 등에서 사용자 요약을 표현하는 공통 DTO — 백엔드 UserSummary 와 1:1.
 export interface UserSummary {
   id: number;

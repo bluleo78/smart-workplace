@@ -4,8 +4,9 @@ import { createPageResponse, mockApi } from '../../fixtures/api-mock'
 import { expect, test } from '../../fixtures/auth.fixture'
 
 test('관리 모듈 2차 사이드바에 AGENT가 포함된다', { tag: ['@wiring', '@smoke'] }, async ({ adminPage: page }) => {
-  // /settings/users 가 PageResponse<MemberSummary>(구성원 디렉터리, #833) 를 소비하므로 빈 페이지 응답을 모킹한다.
-  await mockApi(page, 'GET', '/api/v1/members', createPageResponse([]))
+  // /settings/users 가 PageResponse<UserListItem>(역할 포함 사용자 목록, WP-2633) 를 소비하므로 빈 페이지 응답을 모킹한다.
+  await mockApi(page, 'GET', '/api/v1/users', createPageResponse([]))
+  await mockApi(page, 'GET', '/api/v1/roles', [])
   // AGENT 링크 클릭 후 착지하는 /settings/agents 가 throw 없이 렌더되도록 최소 모킹.
   // AgentManagementPage: useAgents() → 빈 배열, WorkspaceAssistantCard → 미지정 상태.
   await mockApi(page, 'GET', '/api/v1/admin/agents', [])

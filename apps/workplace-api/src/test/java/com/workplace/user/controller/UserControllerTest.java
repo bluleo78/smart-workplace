@@ -12,6 +12,7 @@ import com.workplace.global.dto.PageResponse;
 import com.workplace.global.security.JwtProperties;
 import com.workplace.global.security.JwtTokenProvider;
 import com.workplace.permission.service.PermissionService;
+import com.workplace.role.dto.RoleNameResponse;
 import com.workplace.role.dto.RoleResponse;
 import com.workplace.support.PermissionMocks;
 import com.workplace.support.WebMvcSliceTestBase;
@@ -154,44 +155,81 @@ class UserControllerTest extends WebMvcSliceTestBase {
   @Test
   void getUsers_withPermission_returnsList() throws Exception {
     mockAuthentication("user:read");
-    PageResponse<UserResponse> page =
+    PageResponse<UserListItemResponse> page =
         new PageResponse<>(
             List.of(
-                new UserResponse(
+                new UserListItemResponse(
                     1L,
                     "testuser",
                     "test@example.com",
                     "Test User",
                     true,
                     LocalDateTime.now(),
-                    "HUMAN")),
+                    "HUMAN",
+                    List.of(new RoleNameResponse(2L, "USER")))),
             0,
             20,
             1,
             1);
-    when(userService.getUsers(null, 0, 20, "HUMAN")).thenReturn(page);
+    when(userService.getUserList(null, 0, 20, "HUMAN", null)).thenReturn(page);
 
     mockMvc
         .perform(get("/api/v1/users").header("Authorization", "Bearer valid-token"))
         .andExpect(status().isOk())
         .andExpect(jsonPath("$.content[0].username").value("testuser"))
+        .andExpect(jsonPath("$.content[0].roles[0].name").value("USER"))
         .andExpect(jsonPath("$.totalElements").value(1));
+  }
+
+  @Test
+  void getUsers_withRoleIdButWithoutUserRead_returnsForbidden() throws Exception {
+    // WP-2633: 역할 정보는 관리자(user:read)만 본다 — 구성원 디렉터리 권한(member:read)만으로는 roles·roleId 필터를 쓸 수 없다.
+    mockAuthentication("member:read");
+
+    mockMvc
+        .perform(
+            get("/api/v1/users").param("roleId", "7").header("Authorization", "Bearer valid-token"))
+        .andExpect(status().isForbidden());
+    verify(userService, org.mockito.Mockito.never())
+        .getUserList(any(), anyInt(), anyInt(), any(), any());
+  }
+
+  @Test
+  void getUsers_withRoleId_forwardsRoleIdToService() throws Exception {
+    // WP-2633: 설정 › 구성원 목록의 역할 필터 — roleId 쿼리가 서비스 조회 조건으로 그대로 넘어간다.
+    mockAuthentication("user:read");
+    when(userService.getUserList(null, 0, 20, "HUMAN", 7L))
+        .thenReturn(new PageResponse<>(List.of(), 0, 20, 0, 0));
+
+    mockMvc
+        .perform(
+            get("/api/v1/users").param("roleId", "7").header("Authorization", "Bearer valid-token"))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.totalElements").value(0));
+    verify(userService).getUserList(null, 0, 20, "HUMAN", 7L);
   }
 
   @Test
   void getUsers_withKindAll_forwardsToServiceAndIncludesAgent() throws Exception {
     // 새 메시지 받는사람 검색(#691) — kind=ALL 을 명시하면 HUMAN/AGENT 모두 포함된 결과가 그대로 응답에 실린다.
     mockAuthentication("user:read");
-    PageResponse<UserResponse> page =
+    PageResponse<UserListItemResponse> page =
         new PageResponse<>(
             List.of(
-                new UserResponse(
-                    9L, "myai", "myai@example.com", "My AI", true, LocalDateTime.now(), "AGENT")),
+                new UserListItemResponse(
+                    9L,
+                    "myai",
+                    "myai@example.com",
+                    "My AI",
+                    true,
+                    LocalDateTime.now(),
+                    "AGENT",
+                    List.of())),
             0,
             20,
             1,
             1);
-    when(userService.getUsers("My AI", 0, 20, "ALL")).thenReturn(page);
+    when(userService.getUserList("My AI", 0, 20, "ALL", null)).thenReturn(page);
 
     mockMvc
         .perform(

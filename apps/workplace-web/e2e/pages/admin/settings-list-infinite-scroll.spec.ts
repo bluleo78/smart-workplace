@@ -5,7 +5,7 @@
 import type { Page, Route } from '@playwright/test';
 
 import { createPageResponse } from '../../fixtures/api-mock';
-import { createMember } from '../../factories/auth.factory';
+import { createUserListItem } from '../../factories/auth.factory';
 import { expect, test } from '../../fixtures/auth.fixture';
 
 const PAGE_SIZE = 50;
@@ -31,8 +31,8 @@ async function stubPaged<T>(page: Page, path: string, pages: T[][]) {
 
 function members(from: number, count: number) {
   return Array.from({ length: count }, (_, i) =>
-    createMember({
-      userId: from + i,
+    createUserListItem({
+      id: from + i,
       name: `구성원 ${from + i}`,
       username: `user${from + i}@example.com`,
       email: `user${from + i}@example.com`,
@@ -42,7 +42,8 @@ function members(from: number, count: number) {
 
 test.describe('설정 › 구성원 무한 스크롤 (WP-182)', () => {
   test('끝까지 스크롤하면 다음 페이지를 이어 붙이고 페이지 번호 버튼은 없다', { tag: '@layout' }, async ({ adminPage: page }) => {
-    await stubPaged(page, '/api/v1/members', [members(1, PAGE_SIZE), members(1001, 3)]);
+    await page.route('**/api/v1/roles', (route) => route.fulfill({ status: 200, contentType: 'application/json', body: '[]' }));
+    await stubPaged(page, '/api/v1/users', [members(1, PAGE_SIZE), members(1001, 3)]);
     await page.goto('/settings/users');
 
     await expect(page.getByRole('link', { name: '구성원 1', exact: true })).toBeVisible();

@@ -2,6 +2,7 @@
 // API 는 대상 종류와 관계없이 /users/:id/active·/users/:id/roles 다. 자기 자신·마지막 관리자 가드는 화면(내 계정 잠금·내 ADMIN 체크 잠금)과
 // 서버(409 사유 토스트)가 나눠 맡는다.
 
+import { useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
 import { toast } from 'sonner';
 
@@ -151,6 +152,7 @@ export function UserRolesSection({
   const { user: currentUser } = useAuth();
   const [selectedRoleIds, setSelectedRoleIds] = useState(() => user.roles.map((r) => r.id));
   const [isSaving, setIsSaving] = useState(false);
+  const queryClient = useQueryClient();
   const isSelf = currentUser?.id === user.id;
 
   const toggleRole = (roleId: number, checked: boolean) => {
@@ -169,6 +171,8 @@ export function UserRolesSection({
       const { data: updated } = await usersApi.getUserById(user.id);
       setSelectedRoleIds(updated.roles.map((r) => r.id));
       onSaved(updated);
+      // 설정 › 구성원 목록의 역할 배지·필터가 옛 역할을 보이지 않게 목록 캐시를 새로 받는다(WP-2633).
+      void queryClient.invalidateQueries({ queryKey: ['members'] });
       toast.success('역할이 저장되었습니다.');
     } catch (error) {
       handleApiError(error, '역할 저장에 실패했습니다.');

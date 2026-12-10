@@ -127,12 +127,13 @@ public class UserController {
   }
 
   /**
-   * 사용자 목록/검색. {@code kind} 미지정 시 HUMAN 만 노출(설정 > 사용자 관리 기존 동작 유지). DM 수신자 검색·멘션 등 에이전트를 포함해야 하는
-   * 화면은 {@code kind=AGENT} 또는 {@code kind=ALL} 을 명시적으로 넘긴다(#691).
+   * 사용자 목록/검색. 각 행에 역할 이름(roles)을 싣고 {@code roleId} 로 거를 수 있다(WP-2633). {@code kind} 미지정 시 HUMAN 만
+   * 노출(설정 > 사용자 관리 기존 동작 유지). DM 수신자 검색·멘션 등 에이전트를 포함해야 하는 화면은 {@code kind=AGENT} 또는 {@code
+   * kind=ALL} 을 명시적으로 넘긴다(#691).
    */
   @GetMapping
   @RequirePermission("user:read")
-  public ResponseEntity<PageResponse<UserResponse>> getUsers(
+  public ResponseEntity<PageResponse<UserListItemResponse>> getUsers(
       @RequestParam(required = false) String search,
       @Min(value = 0, message = "page는 0 이상이어야 합니다") @RequestParam(defaultValue = "0") int page,
       // 한 번에 받는 양 상한(WP-644) — 구성원 목록(WP-552)과 같은 100. 상한이 없어 size=999999 로 수십만 행을 끌어올 수 있었다.
@@ -144,8 +145,11 @@ public class UserController {
               regexp = "HUMAN|AGENT|ALL",
               message = "kind는 HUMAN, AGENT, ALL 중 하나여야 합니다")
           @RequestParam(defaultValue = "HUMAN")
-          String kind) {
-    PageResponse<UserResponse> users = userService.getUsers(search, page, size, kind);
+          String kind,
+      // 역할 필터(WP-2633) — 그 역할을 가진 사람만. 설정 › 구성원 목록의 「역할」 필터가 보낸다.
+      @RequestParam(required = false) Long roleId) {
+    PageResponse<UserListItemResponse> users =
+        userService.getUserList(search, page, size, kind, roleId);
     return ResponseEntity.ok(users);
   }
 
