@@ -10,6 +10,7 @@ import { InboxList, type InboxView } from '@/components/layout/InboxList'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/overlay/popover'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import { useUnreadCount } from '@/hooks/queries/useUnreadCount'
+import { unreadLabel } from '@/hooks/useAppUnreadCounts'
 import { cn } from '@/lib/utils'
 
 /**
@@ -33,7 +34,8 @@ export function InboxPanel({ expanded = false }: { expanded?: boolean }) {
           <PopoverTrigger asChild>
             <button
               type="button"
-              aria-label="알림"
+              // 스크린리더가 미읽음 수를 듣도록 접근 이름에 수를 담는다(WP-2607). 0 이면 unreadLabel 이 「알림」 그대로 돌려준다.
+              aria-label={unreadLabel('알림', undefined, unread)}
               data-testid="inbox-trigger"
               className={cn(
                 // 데스크톱: pl-[10px] 고정으로 아이콘 위치 불변(NavLink와 동일 좌표). 모바일: px-3 py-2.

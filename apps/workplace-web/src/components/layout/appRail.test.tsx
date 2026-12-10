@@ -126,6 +126,16 @@ describe('레일 항목', () => {
     expect(await screen.findByRole('tooltip', { name: '알림' })).toBeInTheDocument()
   })
 
+  test('미읽음이 있으면 알림 단추 접근 이름에 수가 담긴다(WP-2607)', async () => {
+    renderRail({ inbox: 3 })
+    expect(await screen.findByRole('button', { name: '알림, 읽지 않음 3' })).toHaveAttribute('data-testid', 'inbox-trigger')
+  })
+
+  test('미읽음이 0 이면 알림 단추 접근 이름은 「알림」 그대로다(WP-2607)', async () => {
+    renderRail({ inbox: 0 })
+    expect(await screen.findByTestId('inbox-trigger')).toHaveAccessibleName('알림')
+  })
+
   test('유저 아이콘에 호버하면 「내 계정」 툴팁이 뜬다(#316)', async () => {
     const { user } = renderRail()
     await user.hover(await screen.findByTestId('rail-user-menu'))
