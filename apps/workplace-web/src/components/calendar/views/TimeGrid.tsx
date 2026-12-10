@@ -171,7 +171,8 @@ export function TimeGrid({
   return (
     <div data-testid={testid} className="flex flex-col h-full overflow-hidden">
       {/* ── 날짜 헤더 ── */}
-      <div className="flex border-b sticky top-0 bg-background z-10 shrink-0">
+      {/* 스크롤 막대가 자리를 차지하는 환경에서는 시간 그리드만 폭이 줄어 열 경계가 어긋나므로, 세 줄이 같은 폭의 자리를 비운다(WP-2664). 오버레이 스크롤 막대면 자리가 0 이라 그대로다. */}
+      <div className="flex border-b sticky top-0 bg-background z-10 shrink-0 overflow-hidden [scrollbar-gutter:stable]">
         {/* 거터 */}
         <div className="w-12 shrink-0" />
         {days.map((day) => {
@@ -202,7 +203,8 @@ export function TimeGrid({
       </div>
 
       {/* ── 종일 이벤트 줄 ── */}
-      <div className="flex border-b shrink-0">
+      {/* 날짜 헤더 줄과 같이 스크롤 막대 자리를 비운다(WP-2664). */}
+      <div className="flex border-b shrink-0 overflow-hidden [scrollbar-gutter:stable]">
         <div className="w-12 shrink-0 text-xs text-muted-foreground px-1 py-1 leading-5">종일</div>
         {days.map((day) => {
           // 종일은 eventsOnDay 공통 로직으로 매칭 — 캘린더 날짜 half-open 비교(다중일 종일은 걸친 날마다,
@@ -250,8 +252,9 @@ export function TimeGrid({
       {/* ── 시간 그리드 ── 모바일(max-lg)은 본문 좌우 스와이프(WP-136)가 이 자체 스크롤 요소에서 pointercancel 로 끊기지 않게
           세로 패닝만 브라우저에 맡긴다(useIsMobile 과 같은 lg 기준).
           items-start: 기본 stretch 면 날짜 열이 스크롤 영역의 보이는 높이로만 늘어나 그 아래(16시 이후)에서
-          세로 구분선(border-l)이 끊긴다 — 열 높이를 24시간 슬롯 내용 높이로 둔다(WP-544). */}
-      <div ref={gridScrollRef} className="flex flex-1 items-start overflow-auto max-lg:touch-pan-y">
+          세로 구분선(border-l)이 끊긴다 — 열 높이를 24시간 슬롯 내용 높이로 둔다(WP-544).
+          scrollbar-gutter: 위 두 줄과 같은 폭의 막대 자리를 항상 확보해 열 경계를 맞춘다(WP-2664). */}
+      <div ref={gridScrollRef} className="flex flex-1 items-start overflow-auto [scrollbar-gutter:stable] max-lg:touch-pan-y">
         {/* 시간 거터 */}
         <div className="w-12 shrink-0">
           {HOURS.map((h) => (
