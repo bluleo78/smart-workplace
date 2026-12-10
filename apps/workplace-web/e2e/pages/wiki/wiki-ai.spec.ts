@@ -427,6 +427,32 @@ test('위키 AI 노출 — 헤더 AI 초안: 토픽 다이얼로그를 열고 dr
   expect(aiStarts.lastBody<AiStartBody>()?.prompt).toBe('주간 회고')
 })
 
+// WikiEditor 가 대화상자에 넘기는 상한·안내 배선 — 이름용 40 자에 긴 주제가 잘리지 않는지(WP-2675 리뷰 후속).
+// 4000 자 상한·안내의 상세한 동작은 WikiAiDraftDialog vitest 가 본다.
+test('위키 AI 초안 대화상자 — 주제 칸은 이름용 40자에 잘리지 않고 4000자 상한·안내를 쓴다 (WP-2675)', { tag: '@input' }, async ({
+  authenticatedPage: page,
+}) => {
+  await setupWikiMocks(page, 'OWNER')
+  await open(page)
+
+  await page.getByTestId('wiki-ai-header-button').click()
+  await page.getByTestId('wiki-ai-header-draft').click()
+
+  const input = page.getByRole('dialog').getByRole('textbox', { name: '초안 주제' })
+  await expect(input).toBeVisible()
+  // 서버 초안 상한(4000자)과 같아야 한다 — 이름용 기본 40자면 긴 주제가 잘린다.
+  await expect(input).toHaveAttribute('maxlength', '4000')
+  // limitNotice 가 켜져 있으면 안내 리전은 글이 없어도 늘 DOM 에 있다(값이 차면 그때 읽힌다).
+  await expect(page.getByTestId('rename-dialog-notice')).toHaveCount(1)
+
+  const topic = '긴 주제 문장 '.repeat(6) // 42자 — 이름용 40자 상한을 넘는다
+  await input.click()
+  await page.keyboard.type(topic)
+  await expect(input).toHaveValue(topic)
+  // 안내는 알림이라 칸을 오류로 만들지 않는다(aria-invalid 없음, 리뷰 글 지적 1).
+  await expect(input).not.toHaveAttribute('aria-invalid')
+})
+
 test('위키 AI 노출 — 빈 본문에 placeholder 힌트와 초안 CTA 가 뜨고, 내용이 있으면 사라진다 (#733)', { tag: '@platform' }, async ({
   authenticatedPage: page,
 }) => {

@@ -102,11 +102,16 @@ export function RenameDialog({
   }
 
   // 상한 도달 안내(limitNotice 일 때만) — 서버 오류(alert)가 있으면 내지 않는다. 오류가 아니라 알림이라 role=status 로 그리고,
-  // 떠 있는 동안만 입력칸이 이 안내를 가리킨다(useFieldHint).
+  // 색도 오류색(text-destructive)이 아니라 흐린 글자로 그린다 — 스크린리더가 오류로 오해하지 않고, 시각적으로도 「지금 더 못 쳐짐」을 알린다(WP-2675 리뷰 후속).
   const notice = !error && limitNotice && value.length >= maxLength ? `최대 ${maxLength}자까지 입력할 수 있습니다.` : null;
   const noticeHint = useFieldHint(notice != null);
-  // 실패 안내와 상한 안내는 함께 뜨지 않는다(notice 는 오류가 없을 때만) — 떠 있는 쪽의 ARIA 속성을 입력 칸에 준다(WP-2674·WP-2675 합침).
-  const hintInputProps = error ? errorHint.inputProps : noticeHint.inputProps;
+  // 실패 안내와 상한 안내는 함께 뜨지 않는다(notice 는 오류가 없을 때만) — 떠 있는 쪽과 잇되, 상한 안내는 알림이라
+  // aria-invalid(오류 표시)는 오류가 있을 때만 건다(useFieldHint 는 aria-invalid 를 같이 주므로 안내 쪽은 id 만 쓴다).
+  const hintInputProps = error
+    ? errorHint.inputProps
+    : notice != null
+      ? { 'aria-describedby': noticeHint.id }
+      : {};
 
   async function handleConfirm() {
     const trimmed = value.trim();
@@ -155,7 +160,11 @@ export function RenameDialog({
         />
         <FormError id={errorHint.id} data-testid="rename-dialog-error">{error}</FormError>
         {limitNotice && (
-          <FieldError id={noticeHint.id} data-testid="rename-dialog-notice">
+          <FieldError
+            id={noticeHint.id}
+            className="text-muted-foreground"
+            data-testid="rename-dialog-notice"
+          >
             {notice}
           </FieldError>
         )}
