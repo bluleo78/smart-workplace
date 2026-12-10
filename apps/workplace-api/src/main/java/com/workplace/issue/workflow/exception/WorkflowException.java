@@ -51,6 +51,15 @@ public class WorkflowException extends RuntimeException {
         HttpStatus.valueOf(v.status()), v.code(), v.message(), List.of(), v.errors());
   }
 
+  /** 개인 프로젝트에는 워크플로우를 둘 수 없다(WP-2638) — 정의를 만들거나 고치는 쓰기를 모두 막는 400. */
+  public static WorkflowException personalProject() {
+    return new WorkflowException(
+        HttpStatus.BAD_REQUEST,
+        "WORKFLOW_PERSONAL_PROJECT",
+        "개인 프로젝트에서는 워크플로우를 쓸 수 없습니다.",
+        List.of());
+  }
+
   /** 이슈에 이미 진행 중인 실행이 있다(WP-1985). */
   public static WorkflowException alreadyActive() {
     return new WorkflowException(

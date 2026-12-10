@@ -187,12 +187,12 @@ function personalApi(issues: IssueResponse[] = [createIssue({ projectKey: KEY })
  * 프로젝트 화면은 개인 프로젝트면 PersonalProjectDetail 로 갈라지므로 그것만 띄운다(같은 project props).
  * 풀페이지 이슈 주소의 리다이렉트(#207)는 이슈 상세 화면이 하므로 그 라우트도 둔다 — 상세는 AI 패널 모드를 읽어 Provider 로 감싼다.
  */
-async function open(path: string, api: ReturnType<typeof personalApi>, waitForTestId: string, workflowVisible = false) {
+async function open(path: string, api: ReturnType<typeof personalApi>, waitForTestId: string) {
   const view = renderScreen(
     <Routes>
-      <Route path="/projects/:key" element={<PersonalProjectDetail project={PROJECT} workflowVisible={workflowVisible} />} />
+      <Route path="/projects/:key" element={<PersonalProjectDetail project={PROJECT} />} />
       {/* 이슈 목록 고정 주소(WP-2085) — 개인 프로젝트 풀페이지 이슈 리다이렉트가 여기로 온다 */}
-      <Route path="/projects/:key/issues" element={<PersonalProjectDetail project={PROJECT} workflowVisible={workflowVisible} />} />
+      <Route path="/projects/:key/issues" element={<PersonalProjectDetail project={PROJECT} />} />
       <Route
         path="/projects/:key/issues/:number"
         element={
@@ -211,9 +211,11 @@ async function open(path: string, api: ReturnType<typeof personalApi>, waitForTe
 /** 주소의 쿼리 파라미터. */
 const paramsOf = (location: string) => new URL(location, 'http://x').searchParams
 
-test('워크플로우를 볼 수 있는 개인 프로젝트의 머리줄에서 워크플로우로 갈 수 있다', async () => {
-  await open(`/projects/${KEY}`, personalApi([createIssue({ projectKey: KEY, number: 1 })]), 'personal-task-row-1', true)
-  expect(screen.getByRole('link', { name: '워크플로우' })).toHaveAttribute('href', `/projects/${KEY}/workflow`)
+// WP-2638: 개인 프로젝트에는 워크플로우가 없다 — 머리줄에 진입 링크가 없다(데스크톱·모바일 아이콘 모두).
+test('개인 프로젝트 머리줄에는 워크플로우 링크가 없다', async () => {
+  await open(`/projects/${KEY}`, personalApi([createIssue({ projectKey: KEY, number: 1 })]), 'personal-task-row-1')
+  expect(screen.queryByRole('link', { name: '워크플로우' })).not.toBeInTheDocument()
+  expect(screen.queryByTitle('워크플로우')).not.toBeInTheDocument()
 })
 
 describe('뷰 토글·목록/보드 표시', () => {
@@ -1484,4 +1486,34 @@ test('상자 쿼리 대기 중에는 본 목록이 비어도 빈 상태 없이 �
   // 상자 응답이 오면 그제야 빈 상태.
   expect(await screen.findByTestId('personal-empty')).toBeInTheDocument()
   expect(screen.queryByTestId('personal-loading')).not.toBeInTheDocument()
+})
+
+// WP-2638 회귀 방지 — 변경 전에 만든 켜진 on: assigned 정의가 개인 프로젝트에 남아 있어도 개인 작업 상세는
+// 워크플로우 안내(assign-start-hint)·assign-preview·「AI 작업 단계」 그룹을 그리지 않고 워크플로우 목록도 묻지 않는다.
+test('개인 작업 상세는 남은 켜진 assigned 정의가 있어도 워크플로우 안내·미리보기·목록 요청이 없다 (WP-2638)', async () => {
+  const members = [
+    { userId: 1, username: 'me', name: '나', kind: 'HUMAN', isActive: true, role: 'OWNER' },
+    { userId: 3, username: 'my-ai', name: '개발AI', kind: 'AGENT', isActive: true, role: 'MEMBER' },
+  ]
+  const api = personalApi([createIssue({ projectKey: KEY, number: 1, title: '남은 정의' })], { members })
+  const hits: string[] = []
+  const leftover = [{ id: 5, name: '남은 정의', enabled: true, activeVersionNo: 7, draftChanged: false, assignedStart: true }]
+  // 남은 정의를 돌려주는 워크플로우 목록·미리보기 — 불린 요청만 기록한다(불리면 안 된다).
+  api.handlers.unshift(
+    http.get('/api/v1/projects/:id/workflows', ({ request }) => {
+      hits.push(new URL(request.url).pathname)
+      return HttpResponse.json(leftover)
+    }),
+    http.post('/api/v1/issues/:id/workflow/assign-preview', ({ request }) => {
+      hits.push(new URL(request.url).pathname)
+      return HttpResponse.json({ start: { workflowId: 5, workflowName: '남은 정의', stageName: '개발' }, blocked: null, active: false, startRoles: [] })
+    }),
+  )
+  const { user } = await open(`/projects/${KEY}?task=1`, api, 'personal-task-modal')
+  await user.click(await screen.findByTestId('assignee-picker-trigger'))
+  await user.click(await screen.findByRole('checkbox', { name: '개발AI' }))
+  await new Promise((r) => setTimeout(r, 150))
+  expect(screen.queryByTestId('assign-start-hint')).not.toBeInTheDocument()
+  expect(screen.queryByTestId('property-group-workflow')).not.toBeInTheDocument()
+  expect(hits).toEqual([])
 })

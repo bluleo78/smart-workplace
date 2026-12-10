@@ -71,14 +71,9 @@ test('개인 프로젝트는 전용 셸과 팀 툴바(개인 옵션)를 렌더�
   await expect(h3).toBeVisible();
   expect(await h3.evaluate((el) => getComputedStyle(el).textTransform)).toBe('none');
 
-  // 소유자는 머리줄에서 워크플로우를 열고 「프로젝트로 돌아가기」로 개인 상세에 돌아온다(옛 별도 @wiring 테스트를 합쳤다).
-  // 열려 있는 필터 팝오버(더 보기)를 닫는다 — 열린 채로는 머리줄 링크가 가려 눌리지 않는다.
-  await page.keyboard.press('Escape');
-  await page.getByTestId('page-header').getByRole('link', { name: '워크플로우' }).click();
-  await expect(page).toHaveURL(new RegExp(`/projects/${KEY}/workflow$`));
-  await expect(page.getByRole('button', { name: '워크플로우 만들기' })).toBeVisible();
-  await page.getByRole('button', { name: '프로젝트로 돌아가기' }).click();
+  // 개인 프로젝트에는 워크플로우 진입점이 없다(WP-2638) — 머리줄에 링크가 없다.
   await expect(page.getByTestId('personal-project-detail')).toBeVisible();
+  await expect(page.getByTestId('page-header').getByRole('link', { name: '워크플로우' })).toHaveCount(0);
 });
 
 // 상세 진입 공통 — 단건 + chat 모킹. number 기본값=1.

@@ -7,13 +7,13 @@ import { http, HttpResponse } from 'msw'
 import { Route, useNavigate } from 'react-router-dom'
 import { describe, expect, test, vi } from 'vitest'
 
+import { workflowDraftStorageKey, writeWorkflowDraftSessions } from '@/lib/workflowDraftSessions'
 import { PROJECT_TABS, type ProjectTabId } from '@/pages/projects/tabs/projectTabs'
 import { ProjectTabsLayout } from '@/pages/projects/tabs/ProjectTabsLayout'
 import { issueDetailSubHandlers, recordRequests } from '@/test/kits/projects/issueDetailStubs'
 import { projectScreen } from '@/test/kits/projects/projectScreens'
 import { renderRoutesScreen, SCREEN_LOAD_TIMEOUT } from '@/test/kits/projects/routeScreen'
 import { draftTime, readWorkflowYaml, workflowDetail, workflowYamlBox } from '@/test/kits/projects/workflowTestSupport'
-import { gate } from '@/test/loadErrorRetry'
 import { rememberProjectTab } from '@/test/projectTabMemory'
 import { PAGE_LOAD_TIMEOUT, renderPage, settleHistory } from '@/test/renderPage'
 import type { ProjectResponse } from '@/types/project'
@@ -98,39 +98,33 @@ describe('프로젝트 탭 — 앱 라우트', () => {
     await waitFor(() => expect(location()).toBe(`/projects/${KEY}/issues`), { timeout: PAGE_LOAD_TIMEOUT })
   })
 
-  test('개인 프로젝트 조회자는 워크플로우 목록을 기다린 뒤 게시 YAML을 읽기 전용으로 본다', async () => {
-    const project = createProject({ key: KEY, id: workflowDetail.projectId, ownerId: 2, type: 'PERSONAL' })
-    const workflowList = gate()
-    const path = `/projects/${KEY}/workflow`
-    const { user, location } = renderPage(path, {
+  // WP-2638: 개인 프로젝트에는 워크플로우가 없다 — 소유자든 조회자든 워크플로우 주소는 이슈 화면으로 보내고 목록도 묻지 않는다.
+  test.each([
+    ['소유자', 1],
+    ['조회자', 2],
+  ])('개인 프로젝트 %s 가 워크플로우 주소를 열면 이슈 화면으로 보내고 워크플로우 목록을 묻지 않는다', async (_who, ownerId) => {
+    const project = createProject({ key: KEY, id: workflowDetail.projectId, ownerId, type: 'PERSONAL' })
+    // 이 변경 전에 남은 워크플로우 초안 — 개인 프로젝트는 목록을 받지 않아도 소유자의 초안까지 지워야 한다.
+    const draftKey = workflowDraftStorageKey(1, undefined, project.id)
+    writeWorkflowDraftSessions(draftKey, new Map([[workflowDetail.id, { edit: { yaml: 'a', baseYaml: 'a', expectedDraftUpdatedAt: draftTime }, conflict: false }]]))
+    expect(window.sessionStorage.getItem(draftKey!)).not.toBeNull()
+    let listRequests = 0
+    const { location } = renderPage(`/projects/${KEY}/workflow`, {
       projectTabs: NO_MEMORY,
       handlers: [
         ...appHandlers(project),
-        http.get(`/api/v1/projects/${project.id}/workflows`, async () => {
-          await workflowList.promise
+        http.get(`/api/v1/projects/${project.id}/workflows`, () => {
+          listRequests += 1
           return HttpResponse.json(workflowSummaries)
         }),
-        ...publishedWorkflowHandlers(),
       ],
     })
 
-    // 목록 응답 전에도 워크플로우 주소에 머무는지 확인한다.
-    try {
-      await waitFor(() => {
-        expect(location()).toBe(path)
-        expect(screen.getByText('워크플로우를 불러오는 중…')).toBeInTheDocument()
-      }, { timeout: PAGE_LOAD_TIMEOUT })
-    } finally {
-      workflowList.release()
-    }
-
-    // 처음 열면 그래프 보기라(WP-2090) YAML 보기로 바꿔 게시 YAML 을 읽는다.
-    await user.click(await screen.findByRole('tab', { name: 'YAML' }))
-    const yaml = await workflowYamlBox()
-    expect(readWorkflowYaml()).toBe(publishedYaml)
-    expect(yaml).toHaveAttribute('contenteditable', 'false')
-    // 보기 전환은 주소의 view 로 남는다 — 워크플로우 주소에서 벗어나지 않았다.
-    expect(location()).toBe(`${path}?view=yaml`)
+    await waitFor(() => expect(location()).toBe(`/projects/${KEY}/issues`), { timeout: PAGE_LOAD_TIMEOUT })
+    expect(await screen.findByText('개인 이슈 화면')).toBeInTheDocument()
+    expect(screen.queryByText('워크플로우를 불러오는 중…')).not.toBeInTheDocument()
+    expect(listRequests).toBe(0)
+    await waitFor(() => expect(window.sessionStorage.getItem(draftKey!)).toBeNull())
   })
 
   test('워크플로우 목록 조회에 실패하면 같은 주소에서 다시 불러와 게시 YAML을 읽는다', async () => {

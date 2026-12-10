@@ -7,6 +7,7 @@ import static org.jooq.impl.DSL.exists;
 import static org.jooq.impl.DSL.field;
 import static org.jooq.impl.DSL.lower;
 import static org.jooq.impl.DSL.max;
+import static org.jooq.impl.DSL.notExists;
 import static org.jooq.impl.DSL.selectOne;
 
 import com.workplace.jooq.tables.records.WorkflowRecord;
@@ -294,6 +295,9 @@ public class WorkflowRepository {
   /**
    * 켜져 있고 게시된 정의의 id·이름·활성 버전 id(WP-2120) — 담당 지정 자동 시작이 시작 조건을 정의마다 판정하고, 안내에 이름을 쓰는 데 쓴다. 정의 id
    * 순.
+   *
+   * <p>개인 프로젝트(WP-2638)는 워크플로우를 지원하지 않으므로 이미 정의가 남아 있어도 빈 목록이다 — 트리거·담당 지정 자동 시작이 후보를 고르는 한 곳이라,
+   * 여기서 비우면 시작 시도 자체가 없어 예외로 이슈 생성·담당 지정 트랜잭션이 되돌아갈 일도 없다.
    */
   public List<EnabledPublishedDef> findEnabledPublishedDefs(long projectId) {
     return dsl.select(WORKFLOW.ID, WORKFLOW.NAME, WORKFLOW.ACTIVE_VERSION_ID)
@@ -302,6 +306,12 @@ public class WorkflowRepository {
         .and(WORKFLOW.DELETED_AT.isNull())
         .and(WORKFLOW.ENABLED.isTrue())
         .and(WORKFLOW.ACTIVE_VERSION_ID.isNotNull())
+        .and(
+            notExists(
+                selectOne()
+                    .from(PROJECT)
+                    .where(PROJECT.ID.eq(projectId))
+                    .and(PROJECT.TYPE.eq("PERSONAL"))))
         .orderBy(WORKFLOW.ID)
         .fetch(r -> new EnabledPublishedDef(r.value1(), r.value2(), r.value3()));
   }
@@ -322,6 +332,9 @@ public class WorkflowRepository {
         .on(PROJECT.ID.eq(WORKFLOW.PROJECT_ID))
         .where(WORKFLOW.DELETED_AT.isNull())
         .and(PROJECT.DELETED_AT.isNull())
+        // 개인 프로젝트(WP-2638)는 워크플로우를 지원하지 않아 남아 있는 일정 정의도 뺀다 — 두면 회차마다 이슈를 만들었다가 시작이 빈 값이라
+        // 되돌리는 일이 같은 분의 틱마다 되풀이된다.
+        .and(PROJECT.TYPE.ne("PERSONAL"))
         .and(WORKFLOW.ENABLED.isTrue())
         .and(WORKFLOW.ACTIVE_VERSION_ID.isNotNull())
         .orderBy(WORKFLOW.ID)

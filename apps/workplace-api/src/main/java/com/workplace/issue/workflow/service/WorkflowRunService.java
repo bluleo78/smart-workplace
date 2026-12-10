@@ -250,6 +250,14 @@ public class WorkflowRunService {
     if (IssueStatuses.isClosed(issue.status())) {
       throw WorkflowException.issueClosed();
     }
+    // 개인 프로젝트는 워크플로우를 지원하지 않는다(WP-2638) — 사람이 고른 시작은 400, 자동·트리거·일정 시작(skipMissing)은 조용히 시작하지
+    // 않는다(던지면 같은 트랜잭션의 이슈 생성·담당 지정까지 되돌아간다). 진행 중이던 실행에는 영향이 없다(시작 앞 검사일 뿐).
+    if (project.isPersonal()) {
+      if (skipMissing) {
+        return null;
+      }
+      throw WorkflowException.personalProject();
+    }
     // 실제 시작은 이슈 잠금 뒤 정의를 공유 잠금으로 읽어 숨김 삭제와 겹치지 않게 한다(WP-2180, 잠금 순서 이슈 → 정의).
     // dryRun 은 잠그지 않으므로 지운 정의만 걸러 낸다.
     Optional<WorkflowRow> found =

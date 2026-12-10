@@ -1,4 +1,4 @@
-// 프로젝트 화면 탭 레이아웃(WP-1477) — /projects/:key(홈)·/projects/:key/issues(이슈 탭)와 그 탭 길(overview·notes·timeline·cycles·workflow·versions)을 감싼다.
+// 프로젝트 화면 탭 레이아웃(WP-1477) — /projects/:key(홈)·/projects/:key/issues(이슈 탭)와 그 탭 길(overview·notes·timeline·cycles·workflow·versions)을 감싼다. 개인 프로젝트의 워크플로우 주소는 이슈 화면으로 보낸다(WP-2638).
 // 프로젝트 로딩·오류 화면, 개인/팀 분기(이 레이아웃에서만), 화면 틀(머리줄·탭 줄)과 새 이슈 대화상자를 맡고 본문은 <Outlet/>.
 // 탭 사이를 오가도 이 레이아웃은 그대로라 머리줄·탭 줄이 다시 그려지지 않는다.
 import { ArrowLeft, Plus } from 'lucide-react'
@@ -42,8 +42,8 @@ const tabFallback = <p className="w-full p-6 text-muted-foreground">로딩 중�
 /**
  * 프로젝트 탭 레이아웃. 개인/팀 판단은 여기서만 한다 — 탭 화면들은 컨텍스트(useProjectTabs)로 불러온 프로젝트를 받는다.
  * - 팀·공개 프로젝트: 머리줄(이름·키·설정·+ 새 이슈)·탭 줄·마지막 탭 기억.
- * - 개인 프로젝트: 탭·기억 없음. 이슈 길은 자기 Page 를 그리는 개인 전용 화면을 바로 그리고, 타임라인·사이클·워크플로우·버전은
- *   main 과 같은 화면 머리줄(← 돌아가기·화면 이름)의 같은 틀로 감싼다. 개요 탭 주소는 이슈 화면으로 보낸다.
+ * - 개인 프로젝트: 탭·기억 없음. 이슈 길은 자기 Page 를 그리는 개인 전용 화면을 바로 그리고, 타임라인·사이클·버전은
+ *   main 과 같은 화면 머리줄(← 돌아가기·화면 이름)의 같은 틀로 감싼다. 개요·노트 탭 주소와 워크플로우 주소는 이슈 화면으로 보낸다(WP-2638 — 개인 프로젝트에는 워크플로우 화면이 없다).
  */
 export function ProjectTabsLayout() {
   const { key = '', pageId: notesPageId } = useParams()
@@ -59,7 +59,8 @@ export function ProjectTabsLayout() {
   const noteSpace = useWikiProjectSpace(key, { enabled: team })
   const notesVisible = notesTabVisible(team, noteSpace)
   const { user, activeTenant, isAdmin } = useAuth()
-  const workflows = useProjectWorkflows(project.data?.id)
+  // WP-2638: 개인 프로젝트에는 워크플로우가 없어 목록을 묻지 않는다(팀·공개 프로젝트만).
+  const workflows = useProjectWorkflows(team ? project.data?.id : undefined)
   // 오래된 프로젝트 응답에만 역할 목록이 필요하다. 우회 권한은 기존 프로젝트 설정 규칙을 그대로 쓴다.
   const needsMemberRole = team && !isAdmin && project.data?.viewerIsMember === true && project.data.viewerRole === undefined
   const members = useProjectMembers(needsMemberRole ? key : '')
@@ -82,18 +83,21 @@ export function ProjectTabsLayout() {
       return
     }
     if (!workflowPermissionsResolved) return
-    if (!canManage) {
+    // 개인 프로젝트는 워크플로우를 쓰지 않아(WP-2638) 목록을 받지 않는다 — 남은 초안도 권한 없는 사람처럼 모두 지운다.
+    if (!canManage || isPersonal) {
       pruneWorkflowDraftSessions(storageKey, new Set(), false)
       return
     }
     if (!workflows.data) return
     pruneWorkflowDraftSessions(storageKey, new Set(workflows.data.map(({ id }) => id)), canManage)
   }, [
-    activeTenant?.tenantId, canManage, project.data?.id, project.error, user, workflowPermissionsResolved, workflows.data,
+    activeTenant?.tenantId, canManage, isPersonal, project.data?.id, project.error, user, workflowPermissionsResolved, workflows.data,
   ])
   // 개인 프로젝트 조회자도 목록을 받기 전에는 읽을 워크플로우가 있는지 알 수 없다.
+  // 개인 프로젝트는 false 고정 — enabled=false 쿼리는 data 없이 isPending 이라 아래 판정을 타면 null(대기)로 꼬인다.
   let workflowVisible: boolean | null = false
-  if (canManage || (workflows.data?.length ?? 0) > 0) workflowVisible = true
+  if (isPersonal) workflowVisible = false
+  else if (canManage || (workflows.data?.length ?? 0) > 0) workflowVisible = true
   else if ((project.data != null && workflows.isPending) || (needsMemberRole && members.isPending)) workflowVisible = null
 
   const { redirectTo, tab, waitingVisibility } = useRememberedProjectTab(key, team, notesVisible, workflowVisible)
@@ -138,10 +142,11 @@ export function ProjectTabsLayout() {
 
   // 개인 프로젝트 — 탭·탭 줄·기억 없음. 팀 전용 탭 주소는 개인 이슈 화면으로 보낸다.
   if (!team) {
-    if (tab === 'overview' || tab === 'notes') return <Navigate replace to={projectTabPath(key, 'issues')} />
+    // 워크플로우 주소도 이슈 화면으로 — 개인 프로젝트에는 워크플로우 화면이 없다(WP-2638).
+    if (tab === 'overview' || tab === 'notes' || tab === 'workflow') return <Navigate replace to={projectTabPath(key, 'issues')} />
     let body: ReactNode
     if (tab === 'issues') {
-      body = <PersonalIssuesScreen projectKey={key} project={context.project} workflowVisible={workflowVisible === true} />
+      body = <PersonalIssuesScreen projectKey={key} project={context.project} />
     } else if (tab === null) body = <Outlet />
     else
       body = (
@@ -267,13 +272,12 @@ function ProjectScreenFrame({
  * 개인 프로젝트 이슈 화면 — 레이아웃이 개인 프로젝트의 이슈 길에서 바로 그린다(이슈 탭 ProjectDetailPage 는 팀 전용).
  * 필터·보기·그룹 기억(WP-1035)은 팀 이슈 탭과 같은 주소·같은 규칙이라 여기서도 되살린 뒤에 그린다. 탭 제목은 「이슈 · {프로젝트}」(WP-814).
  */
-function PersonalIssuesScreen({ projectKey, project, workflowVisible }: {
+function PersonalIssuesScreen({ projectKey, project }: {
   projectKey: string
   project: ProjectResponse
-  workflowVisible: boolean
 }) {
   const restoring = useRememberedIssueQuery(projectKey, true)
   useDocumentTitle(['이슈', project.name])
   if (restoring) return tabFallback
-  return <PersonalProjectDetail project={project} workflowVisible={workflowVisible} />
+  return <PersonalProjectDetail project={project} />
 }
