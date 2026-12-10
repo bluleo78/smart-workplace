@@ -223,21 +223,25 @@ function assertSingleSource(v: SourceArgs): void {
 /**
  * 본문 출처를 문자열로 푼다(WP-2629) — 호출자가 assertSingleSource 로 배타를 먼저 확인한 뒤, bodyFileId·htmlFileId 면 스테이징 파일을 읽어 body·html 로 바꿔 돌려준다.
  * 이후 기존 html/body 경로가 그대로 처리한다. 파일 읽기 실패는 그대로 던진다(호출자는 페이지를 만들거나 저장하기 전에 부른다).
+ * bodyFileId 만 줄바꿈을 \n 으로 맞춘다(리뷰 후속) — Windows .md 의 \r 이 남으면 changedLines·여러 줄 edits 가 어긋난다(html 은 htmlToWikiBody 가 맞추고 asDocument 원본은 그대로).
  */
 async function resolveSource(client: Pick<WikiToolClient, 'readStagedTextFile'>, v: SourceArgs): Promise<{ body?: string; html?: string }> {
-  if (v.bodyFileId !== undefined) return { body: await readNonEmptyStagedFile(client, v.bodyFileId) };
+  if (v.bodyFileId !== undefined) {
+    const text = await readNonEmptyStagedFile(client, v.bodyFileId);
+    return { body: text.replace(/\r\n?/g, '\n') };
+  }
   if (v.htmlFileId !== undefined) return { html: await readNonEmptyStagedFile(client, v.htmlFileId) };
   return { body: v.body, html: v.html };
 }
 
 /**
  * 스테이징 파일 내용을 읽되 빈 파일은 거절한다(WP-2629 리뷰) — 빈 파일로 노트·HTML 문서를 통째로 비우는 것은 잘못 올린 파일일 가능성이 커
- * 저장하지 않는다. 비우려는 뜻이면 body:""·html:"" 로 직접 준다.
+ * 저장하지 않는다. 비우려는 뜻이면 body:""·html:"" 로 직접 준다. 공백·줄바꿈만 있는 파일도 같은 결과(빈 노트)라 비어 있는 것으로 본다(리뷰 후속).
  */
 async function readNonEmptyStagedFile(client: Pick<WikiToolClient, 'readStagedTextFile'>, fileId: number): Promise<string> {
   const { content } = await client.readStagedTextFile(fileId);
-  if (content === '') {
-    throw new Error(`파일(fileId ${fileId})이 비어 있습니다 — 본문으로 쓸 파일을 다시 올려 주세요. 저장하지 않았습니다.`);
+  if (content.trim() === '') {
+    throw new Error(`파일(fileId ${fileId})이 비어 있거나 공백뿐입니다 — 본문으로 쓸 파일을 다시 올려 주세요. 저장하지 않았습니다.`);
   }
   return content;
 }
