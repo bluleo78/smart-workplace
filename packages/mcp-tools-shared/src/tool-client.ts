@@ -373,7 +373,8 @@ export interface WikiStarredPageRow extends WikiPageRowBase {
   starredAt: string;
 }
 
-export interface WikiToolClient {
+/** 노트 도구 클라이언트. readStagedTextFile 은 WorkflowToolClient 것을 그대로 쓴다(WP-2629 — create/update_wiki_page 의 bodyFileId·htmlFileId) — 시그니처가 갈라지지 않게. */
+export interface WikiToolClient extends Pick<WorkflowToolClient, 'readStagedTextFile'> {
   listWikiSpaces(): Promise<unknown>;
   /** GET /wiki/search — 서버가 최근 수정순 최대 50건으로 자른다(상한을 알리는 일은 핸들러). 배열 원형. spaceId 가 있으면 그 스페이스만(WP-357). */
   searchWikiPages(query: string, spaceId?: number): Promise<unknown>;

@@ -572,7 +572,7 @@ export function buildTools(
     // WP-392: get_issue_chat 을 싣지 않으면(AI_AGENT_EXCLUDED_SHARED_TOOLS) read_file 설명에서 issue_chat 안내도 뺀다.
     // WP-1816: 반복 실행은 get_issue_chat 을 싣고 이슈챗 첨부도 읽으므로 안내를 남긴다.
     issueChatSource: isRecurringProfile,
-    // WP-421 결정 8: upload_file 은 content 모드만 — 웹 AI Chat 사용자에게는 셸이 없어 업로드 링크를 쓸 수 없다(설명·거절은 공유본이 만든다).
+    // WP-421 결정 8: upload_file 은 content·source 모드만(업로드 링크 없음) — 웹 AI Chat 사용자에게는 셸이 없어 업로드 링크를 쓸 수 없다(설명·거절은 공유본이 만든다).
     // 요청자 신원(assistant)에만 싣는다 — 에이전트 신원 프로필(issue·messaging·chat)의 기능 확대는 README WP-355 절이 보류한 제품 결정이다.
     allowUploadLink: false,
   });
@@ -1506,7 +1506,7 @@ export function buildTools(
       // 채널에서 멘션된 에이전트 신원의 messaging 프로필에는 싣지 않는다(에이전트가 사람 이름으로 리액션·수정하는 정책은 별도 결정).
       // WP-421: 리액션 추가·제거는 react(reacted) 하나로 합쳐졌다(WP-812: 이슈 코멘트 반응까지 같은 도구).
       sharedTool('join_channel'), sharedTool('react'), sharedTool('update_channel_message'), sharedTool('mark_channel_read'),
-      // WP-421: 첨부용 텍스트 파일 올려 두기(content 모드만) — 쓰기라 라우터가 아니라 issue-agent·messaging-agent 에만 둔다(wiki-agent 에는 아직 싣지 않는다 — WP-1545 부터 노트도 텍스트 파일 첨부를 받으므로 필요해지면 더한다).
+      // WP-421: 첨부용 텍스트 파일 올려 두기(content·source 모드 — 업로드 링크 없음) — 쓰기라 라우터가 아니라 issue-agent·messaging-agent·wiki-agent 에만 둔다(wiki-agent 는 WP-2629 부터 source 모드로 파일 문서를 스테이징해 htmlFileId/bodyFileId 로 넘긴다).
       sharedTool('upload_file'),
       sharedTool('get_mail_summary'), sharedTool('draft_mail_reply'), sharedTool('draft_issue_from_mail'),
       sharedTool('create_issue_from_mail'), sharedTool('mark_mail_read'), sharedTool('restore_mail'), // WP-1681: 휴지통 메일 되살리기(되돌릴 수 있는 쓰기)

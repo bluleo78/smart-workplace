@@ -21,6 +21,7 @@ describe('wiki-agent 정의', () => {
       'mcp__workplace__list_my_wiki_pages', // WP-1766: 내 최근·즐겨찾기 노트
       'mcp__workplace__create_wiki_page',
       'mcp__workplace__update_wiki_page',
+      'mcp__workplace__upload_file', // WP-2629: 파일 문서를 본문 출처로 스테이징
       'mcp__workplace__move_wiki_page', // #855: 페이지 이동
       'mcp__workplace__restore_wiki_revision', // WP-357: 이전 판 복원(직접 실행)
       'mcp__workplace__propose_delete_wiki_page', // #856: 페이지 삭제 제안
@@ -75,9 +76,19 @@ describe('wiki-agent 정의', () => {
   });
 
   // WP-424: update_wiki_page 의 fileIds 는 upload_file 로 스테이징한 이미지를 받는데, AI Chat 의 upload_file 은 텍스트 전용이라 이미지를 넣을 수 없다.
-  it('AI Chat 에서는 이미지를 넣을 수 없다고 안내하고 upload_file 은 싣지 않는다 (WP-424)', () => {
-    expect(loaded['wiki-agent'].prompt).toContain('AI Chat 에서는 이미지를 넣을 수 없습니다');
-    expect(loaded['wiki-agent'].tools).not.toContain('mcp__workplace__upload_file');
+  it('AI Chat 에서는 이미지를 넣을 수 없다고 안내한다 (WP-424)', () => {
+    expect(loaded['wiki-agent'].prompt).toContain('이미지는 넣지 않습니다');
+  });
+
+  // WP-2629: 드라이브·첨부의 HTML·Markdown 문서는 내용을 출력하지 않고 upload_file(source) 로 스테이징해 fileId 로 넘긴다.
+  it('파일 문서를 upload_file(source) 스테이징 + htmlFileId/bodyFileId 로 넘기도록 안내한다 (WP-2629)', () => {
+    const prompt = loaded['wiki-agent'].prompt;
+    expect(prompt).toContain('htmlFileId');
+    expect(prompt).toContain('bodyFileId');
+    expect(prompt).toContain('`upload_file`(source — 드라이브는 `driveFileId`');
+    // 이슈 챗 첨부·대화 첨부는 AI Chat 에서 스테이징 출처가 아니다(get_issue_chat 없음·issueChatSource:false) — 없는 출처로 upload_file 을 부르지 않게 고정한다.
+    expect(prompt).toContain('이슈 챗 첨부와 대화에 첨부된 파일(`read_chat_attachment`)은 여기서 스테이징할 수 없으니');
+    expect(prompt).not.toContain('`issueKey`+`messageId`+`attachmentId`');
   });
 
   // WP-2630: 노트 수정 도구는 update_wiki_page 하나다 — 일부만 고치는 요청은 그 도구의 edits 로 안내하고 edit_wiki_page 는 쓰지 않는다.

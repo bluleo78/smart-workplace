@@ -2,6 +2,7 @@
 // 쓰기는 스페이스 멤버십 가드를 서버가 강제하므로 확인 카드 없이 직접 실행한다.
 // update_wiki_page 의 409(기준본 없음 — 그 판이 기준본 기록과 판 기록(wiki_revision) 어디에도 없음·HTML 문서 판·현재보다 새 version)는 그대로 throw — 자동 재시도는 하지 않는다. 동시 편집은 서버가 3-way 병합한다(WP-289).
 import { LINK_RULE_WIKI } from './link-rule.js';
+import type { FileToolOptions } from './file-tools.js';
 import { z } from 'zod';
 import { nullAsOmitted } from './tool-definitions.js';
 import { cursorPageView, dropEmpty, omitKeys, truncatedView } from './compact.js';
@@ -89,6 +90,9 @@ export const createWikiPageInput = z.object({
   parentId: z.number().int().positive().optional(),
   body: z.string().optional(),
   html: z.string().min(1).optional(),
+  // WP-2629: upload_file 로 스테이징한 텍스트 파일을 body·html 대신 본문 출처로 쓴다 — 모델이 문서를 다시 쓰지 않게. 출처는 넷 중 하나만.
+  bodyFileId: z.number().int().positive().optional(),
+  htmlFileId: z.number().int().positive().optional(),
   // WP-1307: html 을 HTML 블록으로 바꾸지 않고 원본 그대로 「HTML 문서」 페이지로 만든다.
   asDocument: z.boolean().optional(),
   // WP-2628: 응답은 {pageId, version, 본문 요약} 만 — 저장된 본문까지 돌려받으려면 true(토큰 절감).
@@ -132,7 +136,8 @@ const wikiEditItem = z
     }
   });
 // WP-2630: 노트 수정은 이 도구 하나다 — 본문을 바꾸는 방법은 body(전체)·html(HTML 문서 전체)·edits(부분) 중 하나만, 셋 다 없으면 제목만 바꾼다.
-// version: body/html 전체 교체에는 기준 판(필수). edits 에는 선택(다르면 baseChanged — 적용은 늘 현재 본문 기준). 제목만 바꿀 때는 선택(없으면 현재 판을 읽어 쓴다).
+// WP-2629: bodyFileId·htmlFileId(스테이징 파일 = body·html 전체 교체)도 같은 출처라 다섯 중 하나만 받는다.
+// version: body/html(및 그 파일 출처) 전체 교체에는 기준 판(필수). edits 에는 선택(다르면 baseChanged — 적용은 늘 현재 본문 기준). 제목만 바꿀 때는 선택(없으면 현재 판을 읽어 쓴다).
 export const updateWikiPageInput = z
   .object({
     pageId: z.number().int().positive(),
@@ -141,6 +146,9 @@ export const updateWikiPageInput = z
     body: z.string().optional(),
     // WP-1307: HTML 문서(kind HTML) 페이지의 원본 HTML 을 통째로 바꾼다. 빈 원본(빈 문서)도 받는다.
     html: z.string().optional(),
+    // WP-2629: 스테이징 파일을 body·html 대신 출처로 쓴다(bodyFileId = body, htmlFileId = html) — 모델이 문서를 다시 쓰지 않게.
+    bodyFileId: z.number().int().positive().optional(),
+    htmlFileId: z.number().int().positive().optional(),
     edits: z.array(wikiEditItem).min(1).max(WIKI_EDITS_MAX).optional(),
     // WP-424: upload_file 로 스테이징한 파일 — 저장 전에 이 페이지 첨부로 묶고, 응답 files(이미지는 images 에도)의 url 을 본문에 쓴다(WP-1545).
     fileIds: z.array(z.number().int().positive()).max(10).optional(),
@@ -148,13 +156,14 @@ export const updateWikiPageInput = z
     returnBody: z.boolean().optional(),
   })
   .superRefine((v, ctx) => {
-    const modes = (['body', 'html', 'edits'] as const).filter((k) => v[k] !== undefined);
+    const modes = (['body', 'html', 'bodyFileId', 'htmlFileId', 'edits'] as const).filter((k) => v[k] !== undefined);
+    const whole = v.body !== undefined || v.html !== undefined || v.bodyFileId !== undefined || v.htmlFileId !== undefined;
     if (modes.length > 1) {
-      ctx.addIssue({ code: 'custom', message: `body·html·edits 는 하나만 줍니다(받은 것: ${modes.join(', ')}). 한 곳만 고칠 때는 edits, 전체를 새로 쓸 때만 body/html.` });
+      ctx.addIssue({ code: 'custom', message: `body·html·bodyFileId·htmlFileId·edits 는 하나만 줍니다(받은 것: ${modes.join(', ')}). 한 곳만 고칠 때는 edits, 전체를 새로 쓸 때만 body/html(파일이면 bodyFileId/htmlFileId).` });
     } else if (modes.length === 0 && v.title === undefined) {
-      ctx.addIssue({ code: 'custom', message: '바꿀 것이 없습니다 — title, body, html, edits 중 하나는 줍니다.' });
-    } else if ((v.body !== undefined || v.html !== undefined) && v.version === undefined) {
-      ctx.addIssue({ code: 'custom', message: 'body·html 로 전체를 바꿀 때는 기준 판 version 이 필요합니다(get_wiki_page 의 version 또는 직전 저장의 version).' });
+      ctx.addIssue({ code: 'custom', message: '바꿀 것이 없습니다 — title, body, html, bodyFileId, htmlFileId, edits 중 하나는 줍니다.' });
+    } else if (whole && v.version === undefined) {
+      ctx.addIssue({ code: 'custom', message: 'body·html·bodyFileId·htmlFileId 로 전체를 바꿀 때는 기준 판 version 이 필요합니다(get_wiki_page 의 version 또는 직전 저장의 version).' });
     }
   });
 
@@ -196,12 +205,41 @@ export function htmlDocumentTitle(html: string): string | undefined {
   return title || undefined;
 }
 
-/** body·html 중 하나를 본문으로 — 둘 다 주면 어느 쪽을 뜻했는지 알 수 없어 거부한다. 둘 다 없으면 undefined(빈 페이지). */
+/** body·html 중 하나를 본문으로 — 둘 다 없으면 undefined(빈 페이지). 출처가 둘 이상인지는 assertSingleSource 가 먼저 막는다. */
 function resolveBody(body: string | undefined, html: string | undefined): string | undefined {
-  if (body !== undefined && html !== undefined) {
-    throw new Error('body 와 html 은 함께 줄 수 없습니다. 마크다운 본문은 body, HTML 산출물을 그대로 넣을 때는 html 하나만 주세요.');
-  }
   return html !== undefined ? htmlToWikiBody(html) : body;
+}
+
+type SourceArgs = { body?: string; html?: string; bodyFileId?: number; htmlFileId?: number };
+
+/** 본문 출처(body·html·bodyFileId·htmlFileId)가 둘 이상이면 어느 쪽을 뜻했는지 알 수 없어 서버·파일을 부르기 전에 거부한다(WP-2629). */
+function assertSingleSource(v: SourceArgs): void {
+  const given = (['body', 'html', 'bodyFileId', 'htmlFileId'] as const).filter((k) => v[k] !== undefined);
+  if (given.length > 1) {
+    throw new Error('본문 출처는 하나만 줍니다 — body·html·bodyFileId·htmlFileId 중 하나만 주세요.');
+  }
+}
+
+/**
+ * 본문 출처를 문자열로 푼다(WP-2629) — 호출자가 assertSingleSource 로 배타를 먼저 확인한 뒤, bodyFileId·htmlFileId 면 스테이징 파일을 읽어 body·html 로 바꿔 돌려준다.
+ * 이후 기존 html/body 경로가 그대로 처리한다. 파일 읽기 실패는 그대로 던진다(호출자는 페이지를 만들거나 저장하기 전에 부른다).
+ */
+async function resolveSource(client: Pick<WikiToolClient, 'readStagedTextFile'>, v: SourceArgs): Promise<{ body?: string; html?: string }> {
+  if (v.bodyFileId !== undefined) return { body: await readNonEmptyStagedFile(client, v.bodyFileId) };
+  if (v.htmlFileId !== undefined) return { html: await readNonEmptyStagedFile(client, v.htmlFileId) };
+  return { body: v.body, html: v.html };
+}
+
+/**
+ * 스테이징 파일 내용을 읽되 빈 파일은 거절한다(WP-2629 리뷰) — 빈 파일로 노트·HTML 문서를 통째로 비우는 것은 잘못 올린 파일일 가능성이 커
+ * 저장하지 않는다. 비우려는 뜻이면 body:""·html:"" 로 직접 준다.
+ */
+async function readNonEmptyStagedFile(client: Pick<WikiToolClient, 'readStagedTextFile'>, fileId: number): Promise<string> {
+  const { content } = await client.readStagedTextFile(fileId);
+  if (content === '') {
+    throw new Error(`파일(fileId ${fileId})이 비어 있습니다 — 본문으로 쓸 파일을 다시 올려 주세요. 저장하지 않았습니다.`);
+  }
+  return content;
 }
 
 /**
@@ -422,7 +460,10 @@ export function toSummaryView(raw: unknown): Raw {
 }
 
 /** 노트 도구(list_wiki_spaces/list_wiki_pages/search_wiki/get_wiki_page/list_wiki_backlinks/create_wiki_page/update_wiki_page/move_wiki_page/restore_wiki_revision). */
-export function buildWikiTools(client: WikiToolClient): SharedTool[] {
+export function buildWikiTools(client: WikiToolClient, { allowUploadLink = true }: FileToolOptions = {}): SharedTool[] {
+  // WP-2629: 파일 문서는 upload_file 로 스테이징한 fileId 로 넘기게 안내한다. 업로드 링크를 끈 판(AI Chat)에는 링크를 권하지 않는다.
+  // 이 도구를 함께 받는 subagent 중 upload_file 이 없는 곳(calendar-agent 등)도 있어 「있으면」으로 안내한다(리뷰 지적 — 없는 도구를 권하지 않게).
+  const fileSourceHelp = `A document you already have as a file: if upload_file is available, stage it (${allowUploadLink ? 'upload link or source' : 'source'}) and pass htmlFileId/bodyFileId instead of re-typing it.`;
   return [
     {
       name: 'list_wiki_spaces',
@@ -565,14 +606,19 @@ export function buildWikiTools(client: WikiToolClient): SharedTool[] {
         'Creates a wiki page in spaceId, under parentId or top level; returns pageId, version, body summary (returnBody:true: page). Optional ' +
         'body (Markdown) or html: an HTML artifact kept whole as one html-embed block (<title> = default title). Or convert it: static ' +
         'parts to Markdown, page CSS in one <style data-wp-style>, script/canvas parts as html-embed blocks. ' +
-        'asDocument: HTML document page.' +
+        'asDocument: HTML document page. ' +
+        fileSourceHelp +
         LINK_RULE_WIKI,
       inputSchema: createWikiPageInput,
       async handler(args) {
-        const { spaceId, title, parentId, body, html, asDocument, returnBody } = createWikiPageInput.parse(args);
-        if (asDocument && (html === undefined || body !== undefined)) {
-          throw new Error('asDocument 는 html 과 함께(body 없이) 줍니다.');
+        const input = createWikiPageInput.parse(args);
+        const { spaceId, title, parentId, asDocument, returnBody } = input;
+        assertSingleSource(input);
+        if (asDocument && input.html === undefined && input.htmlFileId === undefined) {
+          throw new Error('asDocument 는 html 또는 htmlFileId 와 함께(body 없이) 줍니다.');
         }
+        // 파일은 페이지를 만들기 전에 읽는다 — 읽기 실패면 아무것도 만들지 않는다.
+        const { body, html } = await resolveSource(client, input);
         const content = resolveBody(body, html);
         const pageTitle = title ?? (html !== undefined ? htmlDocumentTitle(html) : undefined);
         if (!pageTitle) {
@@ -606,21 +652,24 @@ export function buildWikiTools(client: WikiToolClient): SharedTool[] {
       hints: { destructive: true, idempotent: false },
       description:
         'Edits a wiki page: title and/or body; omitted fields stay. For one spot use edits (no whole body sent or returned); only to rewrite everything use ' +
-        'body (replaces the whole Markdown document) or html (HTML-document notes) - exactly one of body/html/edits. edits (max 50) apply in order to the current body, all-or-nothing: ' +
+        'body (replaces the whole Markdown document) or html (HTML-document notes) - exactly one of body/html/edits (or bodyFileId/htmlFileId for a file). edits (max 50) apply in order to the current body, all-or-nothing: ' +
         '{oldText,newText} must match exactly once (else add context); {section:"## Title",content} replaces that heading through the next same-or-higher heading. ' +
-        'body/html need version (from get_wiki_page or the last save; others\' later edits merge in, this request wins on overlap; 409: not in history, HTML doc or newer: re-read and reapply); ' +
+        'body/html/file ids need version (from get_wiki_page or the last save; others\' later edits merge in, this request wins on overlap; 409: not in history, HTML doc or newer: re-read and reapply); ' +
         'for edits version is optional (baseChanged if it differs). Copy untouched blocks and HTML byte-for-byte from get_wiki_page (no rewording; see its bodyFormat). ' +
         'Returns {version,changedLines}; mergedWithOthers(+mergeDiff for edits) if others saved meanwhile; returnBody:true for the page. ' +
-        'fileIds: files staged by upload_file; put each result url in the text: images ![alt](url), others [file name](url) (files[].isImage).' +
+        'fileIds: files staged by upload_file; put each result url in the text: images ![alt](url), others [file name](url) (files[].isImage). ' +
+        fileSourceHelp +
         LINK_RULE_WIKI,
       inputSchema: updateWikiPageInput,
       async handler(args) {
-        const { pageId, version, fileIds, html, edits, returnBody, title, body } = updateWikiPageInput.parse(args);
-        // WP-1307: HTML 문서는 원본을 통째로 바꾼다 — 마크다운 본문·이미지 첨부와 섞지 않는다.
+        const { pageId, version, fileIds, edits, returnBody, title, bodyFileId, htmlFileId, ...given } = updateWikiPageInput.parse(args);
+        // WP-1307: HTML 문서는 원본을 통째로 바꾼다 — 이미지 첨부와 섞지 않는다(파일을 읽기 전에 막는다).
+        if ((given.html !== undefined || htmlFileId !== undefined) && fileIds?.length) {
+          throw new Error('html·htmlFileId 는 fileIds 와 함께 줄 수 없습니다. HTML 문서는 원본 하나로 전체를 바꿉니다.');
+        }
+        // WP-2629: 파일 출처는 첨부 묶기·저장 전에 먼저 읽는다 — 읽기 실패면 아무것도 바꾸지 않는다. 출처 배타는 스키마(superRefine)가 막았다.
+        const { body, html } = await resolveSource(client, { body: given.body, html: given.html, bodyFileId, htmlFileId });
         if (html !== undefined) {
-          if (fileIds?.length) {
-            throw new Error('html 은 fileIds 와 함께 줄 수 없습니다. HTML 문서는 html 하나로 원본 전체를 바꿉니다.');
-          }
           const savedHtml = (await client.saveWikiHtml(pageId, { version: version as number, ...(title !== undefined && { title }), html })) as Raw;
           return JSON.stringify(savedView(savedHtml, { returnBody }));
         }
