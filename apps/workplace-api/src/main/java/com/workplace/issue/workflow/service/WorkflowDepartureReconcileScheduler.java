@@ -22,10 +22,15 @@ public class WorkflowDepartureReconcileScheduler {
 
   /**
    * 기본 5분마다(앞 실행이 끝난 뒤) — 다중 인스턴스에서는 ShedLock 으로 보통 한 곳만 돈다(커서가 파드별이라 틈에 겹쳐도 이슈 단위 잠금과 멱등으로 안전하다).
-   * lockAtMostFor 는 간격보다 짧게 둬 잠금을 쥔 파드가 죽어도 다음 틱을 막지 않는다. 한 테넌트의 실패는 경고만 남기고 다음 테넌트로 넘어간다.
+   * lockAtMostFor 는 간격보다 짧게 둬 잠금을 쥔 파드가 죽어도 다음 틱을 막지 않는다. lockAtLeastFor 는 간격에 가깝게(PT4M) 둬 회차가 빨리
+   * 끝나도 잠금을 붙잡는다 — 파드마다 fixedDelay 가 어긋나 있어, 짧게 풀면 다른 파드가 곧바로 잡아 N 파드면 5분에 약 N 번 훑게 된다(WP-2719 리뷰
+   * 후속). 간격 설정을 4분 아래로 줄이면 실제 주기는 4분이 된다. 한 테넌트의 실패는 경고만 남기고 다음 테넌트로 넘어간다.
    */
   @Scheduled(fixedDelayString = "${workplace.workflow.departure-reconcile.delay:PT5M}")
-  @SchedulerLock(name = "WorkflowDepartureReconciler.poll", lockAtMostFor = "PT4M")
+  @SchedulerLock(
+      name = "WorkflowDepartureReconciler.poll",
+      lockAtMostFor = "PT4M",
+      lockAtLeastFor = "PT4M")
   public void poll() {
     tenantRunner.forEachActiveTenantWithoutTx(
         tenantId -> {
