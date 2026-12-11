@@ -60,8 +60,8 @@ public record IssueWorkflowView(
    * @param questionMentions 지금 노드의 대기 질문 속 멘션 — 질문 노드는 handoff 가 없어 질문 줄의 <@id&gt; 를 이름으로 풀 때
    *     쓴다(없으면 빈 목록)
    * @param limitWait 지금 방문이 담당 AI 계정 사용 한도를 기다리는 중이면 그 내용, 아니면 null(WP-2401)
-   * @param reassignCandidates 「담당 바꾸기」 후보 — 지금 노드가 작업 노드일 때 LIVE 담당 지정(서버 reassign 검증과 같은 원천)의 구성원,
-   *     아니면 빈 목록(WP-2691). 게시 스냅샷이 아니라 게시 뒤 바뀐 담당 지정을 반영한다
+   * @param reassignCandidates 「담당 바꾸기」 후보 — 진행 중 실행의 작업 노드이고 역할 또는 직접 지정이 있을 때 LIVE 담당 지정(서버
+   *     reassign 검증과 같은 원천)의 구성원, 아니면 빈 목록(WP-2691·WP-2697). 게시 스냅샷이 아니라 게시 뒤 바뀐 담당 지정을 반영한다
    */
   public record NodeView(
       String key,

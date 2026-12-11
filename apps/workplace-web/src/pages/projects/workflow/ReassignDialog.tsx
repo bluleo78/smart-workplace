@@ -43,12 +43,13 @@ export function ReassignDialog({ open, onOpenChange, ...rest }: Props) {
 
 function ReassignContent({ node, model, ...rest }: Omit<Props, 'open' | 'onOpenChange'> & { onClose: () => void }) {
   const role = model?.roles.find((r) => r.key === node.roleKey)
-  const roleName = role?.name ?? node.roleKey ?? '담당'
+  // 역할 없이 노드에 직접 지정한 노드(WP-2697)는 「역할」이 아니라 직접 지정이라고 밝힌다 — 없는 「담당 역할」로 읽히지 않게.
+  const scope = node.roleKey ? `${role?.name ?? node.roleKey} 역할` : '노드에 직접 지정'
   return (
     <DialogContent>
       <DialogHeader>
         <DialogTitle>담당 바꾸기</DialogTitle>
-        <DialogDescription>{`${node.name ?? node.key} · ${roleName} 역할`}</DialogDescription>
+        <DialogDescription>{`${node.name ?? node.key} · ${scope}`}</DialogDescription>
       </DialogHeader>
       <ReassignBody node={node} memberUsernames={role?.memberUsernames ?? []} {...rest} />
     </DialogContent>

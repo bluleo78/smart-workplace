@@ -131,11 +131,16 @@ class WorkflowRunViews {
 
   /**
    * 담당 바꾸기 후보 id(WP-2691) — 게시 스냅샷이 아닌 LIVE 담당 지정(s.members())에서 읽어 서버 reassign 검증과 같은 원천을 쓴다. 진행 중
-   * 실행의 역할 있는 작업 노드에서만 싣는다 — 웹 창은 그때만 열리고, 역할 없는 노드는 nodeIds 가 활성 구성원 전체라 매 조회마다 큰 목록을 싣지 않으려는 것이다.
+   * 실행의 작업 노드 가운데 역할이 있거나 직접 지정(assign: direct)인 노드에서만 싣는다(WP-2697) — 직접 지정 노드도 담당 바꾸기 창이 열리므로 그
+   * 노드의 LIVE 지정 구성원(0명이면 빈 목록)을 싣는다. 역할도 직접 지정도 없는 노드는 nodeIds 가 활성 구성원 전체라 매 조회마다 큰 목록을 싣지 않으려고 빈
+   * 목록으로 둔다.
    */
   private static List<Long> reassignCandidateIds(Snapshot s, Node node, RunState state) {
     boolean reassignable =
-        node != null && state.isActive() && NodeTypes.isTask(node) && node.roleKey() != null;
+        node != null
+            && state.isActive()
+            && NodeTypes.isTask(node)
+            && (node.roleKey() != null || node.assignDirect());
     return reassignable ? s.members().nodeIds(node) : List.of();
   }
 

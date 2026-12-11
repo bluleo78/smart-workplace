@@ -44,7 +44,7 @@ export interface WorkflowNodeView {
   questionMentions?: { id: number; name: string; kind: string }[]
   /** 지금 방문이 담당 AI 계정의 사용 한도 때문에 기다리는 중이면 그 정보(WP-2401) — 아니면 null, 옛 서버 응답엔 없음 */
   limitWait?: LimitWaitView | null
-  /** 담당 바꾸기 후보(WP-2691) — 서버가 LIVE 담당 지정에서 읽어 싣는다(작업 노드면 후보, 아니면 []). 옛 서버 응답엔 없어 화면이 게시 스냅샷으로 되돌아간다. */
+  /** 담당 바꾸기 후보(WP-2691) — 서버가 LIVE 담당 지정에서 읽어 싣는다(진행 중 실행의 작업 노드이고 역할 또는 직접 지정이 있을 때 그 구성원, 아니면 [] — WP-2697). 옛 서버 응답엔 없어 화면이 게시 스냅샷으로 되돌아간다. */
   reassignCandidates?: WorkflowUser[]
 }
 
