@@ -2332,16 +2332,23 @@ function MailInbox() {
         </Page>
       )
     }
+    // WP-2461: 데스크톱도 §B 규격 공용 EmptyState — 모바일과 같은 제목·설명·CTA 문구로 갈아 끼운다.
+    // h-full 로 본문 영역 높이를 채워 안쪽을 가운데 정렬한다(래퍼를 두면 높이를 못 물려받아 위에 붙는다).
     return (
-      <div data-testid="mail-empty-accounts" className="p-8 text-sm text-muted-foreground">
-        {/* 계정이 없으면 헤더가 없어 화면 이름을 숨은 h1 로 둔다 — 스크린리더 제목 이동용(WP-816). */}
-        <h1 className="sr-only">메일</h1>
-        연결된 메일 계정이 없습니다.{' '}
-        <Link to="/settings/mail" className="text-primary underline">
-          설정에서 메일 계정을 추가
-        </Link>
-        하세요.
-      </div>
+      <EmptyState
+        testId="mail-empty-accounts"
+        className="h-full justify-center gap-3 px-8 py-16"
+        leading={<h1 className="sr-only">메일</h1>}
+        icon={Mail}
+        grouped
+        title="연결된 메일 계정이 없습니다"
+        description="메일 계정을 연결하면 받은편지함을 여기서 볼 수 있어요."
+        action={
+          <Button asChild data-testid="mail-connect-account">
+            <Link to="/settings/mail">메일 계정 연결</Link>
+          </Button>
+        }
+      />
     )
   }
 
