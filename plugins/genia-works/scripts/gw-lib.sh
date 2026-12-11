@@ -246,16 +246,35 @@ gw_ai_dir() {
   [ -d "$1" ] && gw_valid_name "$(basename "$1")" && gw_real_dir "$1"
 }
 
+# AI 폴더의 저장소 검사 — 폴더 $1 이 프로젝트 키 $2 의 <AI 폴더>/repos/<프로젝트 키> 꼴(start-agent 가 clone 하는 자리)이면 0. 출력 없음.
+# 심볼릭 링크로 불려도 실제 경로로 판정한다(gw_real_dir). 사람 저장소는 이 꼴이 아니라 모든 워크트리가 work-loop 의 것이 아니다 —
+# 이 꼴일 때만 notes 없는·접미사 워크트리도 AI 의 것으로 본다(WP-2705). 사람의 ~/repos/WP 와 가르려고 셋을 더 본다:
+# 폴더 이름이 받은 프로젝트 키와 정확히 같고, 그 AI 폴더(gw_ai_dir)에 start-agent·Pod entrypoint 가 남기는 일반 파일 agent.conf 가 있어야 한다.
+gw_ai_repo() {
+  gw_valid_project_key "$2" || return 1
+  _gw_ar_d=$(gw_real_dir "$1" 2>/dev/null) || return 1
+  [ "${_gw_ar_d##*/}" = "$2" ] || return 1
+  _gw_ar_p=${_gw_ar_d%/*}
+  [ "${_gw_ar_p##*/}" = repos ] || return 1
+  _gw_ar_a=$(gw_ai_dir "${_gw_ar_p%/*}") || return 1
+  [ -f "$_gw_ar_a/agent.conf" ]
+}
+
 # 폴더의 실제 절대 경로(심볼릭 링크를 푼 — tmux 가 알려 주는 칸 폴더와 같은 모양). CDPATH 가 있으면 cd 가 경로를 찍어 값이 두 줄이 되므로 끈다.
 gw_real_dir() {
   (CDPATH='' cd -- "$1" && pwd -P)
 }
 
-# 경로가 있고(끊어진 심볼릭 링크도 있는 것으로 본다) 마지막으로 바뀐 지 1분이 넘었으면 0 — 잠금의 「주인 없이 1분」 판정이 같은 기준을 쓰게 한 곳에 둔다.
-# 없는 경로는 find 를 띄우지 않고 1. find 는 링크를 따라가지 않으므로 링크 자신의 시각을 본다.
-gw_older_than_1min() {
+# 경로 $1 이 있고(끊어진 심볼릭 링크도 있는 것으로 본다) 마지막으로 바뀐 지 $2 분이 넘었으면 0 — 나이 판정을 한 곳에 둔다
+# (잠금의 「주인 없이 1분」, 정리의 「임시 워크트리 24시간」). 없는 경로는 find 를 띄우지 않고 1. find 는 링크를 따라가지 않으므로 링크 자신의 시각을 본다.
+gw_older_than_min() {
   { [ -e "$1" ] || [ -L "$1" ]; } || return 1
-  [ -n "$(find "$1" -maxdepth 0 -mmin +1 2>/dev/null)" ]
+  [ -n "$(find "$1" -maxdepth 0 -mmin "+$2" 2>/dev/null)" ]
+}
+
+# 경로가 마지막으로 바뀐 지 1분이 넘었으면 0 — 잠금의 「주인 없이 1분」 판정(gw_older_than_min 1).
+gw_older_than_1min() {
+  gw_older_than_min "$1" 1
 }
 
 # 잠금 주인 값(gw_proc_key 의 「pid-시작 시각」, ps 가 시각을 못 읽었으면 pid 만)이 아직 살아 있으면 0.

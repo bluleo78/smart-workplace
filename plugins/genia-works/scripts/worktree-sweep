@@ -12,6 +12,12 @@
 # - MAIN/.claude/worktrees/<프로젝트 키>-<번호> 이슈 워크트리 중 notes 파일(state/notes/<키>.md)이 있는 것 — 키는 폴더 이름.
 #   work-loop 는 맡은 이슈마다(개발자·검토자 모두) notes 를 남긴다 — notes 없는 같은 이름 워크트리는 사람 세션이 만든 것일 수
 #   있어 내지 않는다. 브랜치와 상관없다(검토자가 통합 PR 을 받은 integ/… 브랜치도).
+# - AI 폴더 저장소(MAIN 이 <AI 폴더>/repos/<프로젝트 키>이고 AI 폴더에 agent.conf 가 있다 — gw_ai_repo)에서는 위 이슈 워크트리의 notes 조건을 빼고(그 저장소의 워크트리는
+#   모두 AI 가 만든 것이다), `<이슈 키>-<영문 소문자 접미사>` 워크트리(WP-2034-plan·WP-7-before 등 — 접미사가 숫자면 제외)도 그 이슈 키로 낸다
+#   (WP-2705). 그 밖의 저장소는 위 notes 조건 그대로다.
+# - AI 폴더 저장소의 키 없는 임시 워크트리(WP-2705) — 위 어느 이름도 아닌 detached(브랜치 없음) 워크트리. 폴더와 git index 가 모두
+#   24시간(1440분) 넘게 안 바뀌었고(ws_stale_temp), 올리지 않은 커밋(`rev-list HEAD --not --remotes`)·커밋 안 한 변경이 없고 ws_keep 이 ok 일 때만
+#   폴더 이름을 키로 낸다. 하나라도 어긋나면 상태 줄 없이 아무것도 내지 않는다. `green`(검토자의 통합 기준 워크트리)은 이름만으로 제외한다.
 # - MAIN/.claude/worktrees/integ-<AI 이름>-<번호> 기차 워크트리 중 origin/main 에 들어간 것(판정은 ws_train_merged) — 키는 폴더 이름.
 # - 워크트리 없이 남은 notes(MAIN/.work-loop/state/notes/<프로젝트 키>-<번호>.md · integ-<AI 이름>-<번호>.md)나 notes 없이 남은
 #   대기 댓글 기록(state/wf-wait/<이슈 키>, WP-1993).
@@ -34,6 +40,11 @@
 # 에이전트 쪽 정리)가 한꺼번에 워크트리·브랜치·상태 파일을 지우며 엉키지 않게 한다. GW_SWEEP_LOCK_TRIES(기본 300 — 0.1초 단위, 약 30초)
 # 동안 기다려도 못 잡으면 아무것도 지우지 않고 `kept <대상>: 다른 정리가 도는 중`(- 면 `kept - <키들>: …`) exit 3. 잠금의 주인이 죽었으면
 # 넘겨받고, 끝나면(남길 때도) 잠금 폴더를 지운다. list 는 지우지 않아 잠금을 쓰지 않는다.
+#
+# remove 는 대상이 등록된 워크트리로 맞춰진 뒤 그 실제 폴더 이름이 `green` 이면 ws_keep·작업 파일·삭제 전에 `kept <대상>: green 워크트리는 지우지 않는다`
+# exit 3 — 직접 불러도(끝 /·`/.`·심볼릭 링크 경로로도) 지우지 않는다(WP-2705). 받은 인자의 끝 이름은 믿지 않는다.
+# 접미사 워크트리(폴더 이름 ≠ 키)는 정리 보류 기록을 키가 아닌 폴더 이름(state/sweep/<폴더 이름>)에 적는다 — <키> 워크트리와 기록이 겹쳐
+# 매번 이유가 뒤집혀 다시 알리지 않게. remove 는 대상 폴더 이름의 그 기록도 지운다(<키> 의 상태를 남길 때도).
 #
 # 종료 코드: 0 = 성공 · 2 = 사용법 오류·fetch 실패·등록 안 된 워크트리·git 이 지우기를 거절함 · 3 = 남김(list 의 ok 가 아닌 이유가 생김)
 here=$(cd "$(dirname "$0")" && pwd)
@@ -394,25 +405,76 @@ ws_key_branches() {
     }'
 }
 
+# 접미사 워크트리 이름($1 — <이슈 키>-<영문 소문자>)이면 그 이슈 키를 내고 0. 이슈 키는 이 프로젝트 것이어야 하고 접미사는 소문자뿐이다
+# (WP-8-2 처럼 숫자면 다른 이슈 키 모양이라 아니다). AI 폴더 저장소에서만 부른다.
+ws_suffix_key() {
+  case "$1" in *-*) ;; *) return 1 ;; esac
+  case "${1##*-}" in '' | *[!a-z]*) return 1 ;; esac
+  ws_my_issue "${1%-*}" || return 1
+  printf '%s\n' "${1%-*}"
+}
+
+# 이름($1)이 어느 프로젝트든 이슈 키(EIS-1)이거나 이슈 키로 시작하면(EIS-1-plan·WP-5-before-fix — 끝 `-<조각>` 을 하나씩 떼어
+# 이슈 키가 나오는지 본다) 0 — 이슈의 워크트리를 키 없는 임시 워크트리로 보아 이슈 상태를 묻지 않고 지우지 않게 한다
+# (다른 프로젝트 것이면 그 프로젝트 AI 의 것일 수 있고, 내 이슈의 여러 조각 접미사는 접미사 규칙(영문 소문자 한 조각) 밖이라 남긴다).
+ws_issue_shaped() {
+  _ws_is=$1
+  while :; do
+    gw_valid_issue_key "$_ws_is" && return 0
+    case "$_ws_is" in *-*) _ws_is=${_ws_is%-*} ;; *) return 1 ;; esac
+  done
+}
+
+# 워크트리(경로 $1)의 폴더와 git index 가 모두 24시간(1440분) 넘게 안 바뀌었으면 0 — 쓰는 중인 임시 워크트리를 건드리지 않게.
+# index 는 `git rev-parse --git-path index`(상대 경로면 워크트리 기준)이고, 없으면 HEAD 로 본다. 나이는 gw_older_than_min 으로 본다.
+# 폴더 나이를 먼저 본다 — 새 워크트리는 git 을 띄우지 않고 바로 빠진다(list 는 깨어날 때마다 돈다).
+ws_stale_temp() {
+  [ -d "$1" ] && gw_older_than_min "$1" 1440 || return 1
+  _ws_ix=$(git -C "$1" rev-parse --git-path index 2>/dev/null) || return 1
+  case "$_ws_ix" in /*) ;; *) _ws_ix="$1/$_ws_ix" ;; esac
+  if [ ! -e "$_ws_ix" ]; then
+    _ws_ix=$(git -C "$1" rev-parse --git-path HEAD 2>/dev/null) || return 1
+    case "$_ws_ix" in /*) ;; *) _ws_ix="$1/$_ws_ix" ;; esac
+    [ -e "$_ws_ix" ] || return 1
+  fi
+  gw_older_than_min "$_ws_ix" 1440
+}
+
 cmd_list() {
   # 1) 후보를 로컬에서만 모은다 — 후보가 없으면 fetch(네트워크) 없이 끝낸다.
   # _ws_have: 워크트리에 걸린 이름(앞뒤 공백으로 WP-37 과 WP-377 을 나눈다). 줄로 내지 않는 워크트리(안 들어간 기차 등)도 넣는다 — 그 notes 는 아직 쓰는 중이다.
   _ws_have=" " _ws_cand="" _ws_notes=""
+  # AI 폴더 저장소인지 한 번 정한다 — 맞으면 notes 없는·접미사 워크트리도 후보다(머리 주석, WP-2705).
+  _ws_airepo=0
+  ! gw_ai_repo "$_ws_main" "$_ws_proj" || _ws_airepo=1
   _ws_list=$(ws_worktrees) || exit 2
   while IFS="$_ws_tab" read -r _ws_path _ws_branch _ws_lock; do
     [ -n "$_ws_path" ] || continue
     _ws_name=${_ws_path##*/}
     _ws_have="$_ws_have$_ws_name "
+    # _ws_ckey: 줄로 낼 키 — 폴더 이름이 기본, 접미사 워크트리는 이슈 키.
+    _ws_ckey=$_ws_name
+    # _ws_temp: 키 없는 임시 워크트리 표지(1) — 판정 루프가 원격에 없는 커밋까지 본다.
+    _ws_temp=-
     # 갈래는 브랜치가 아니라 폴더 이름으로 가른다(이유는 머리 주석).
     if ws_my_train "$_ws_name"; then
       [ "$_ws_branch" != - ] || continue
     elif ws_my_issue "$_ws_name"; then
-      [ -f "$_ws_state/notes/$_ws_name.md" ] || continue
+      [ "$_ws_airepo" = 1 ] || [ -f "$_ws_state/notes/$_ws_name.md" ] || continue
+    elif [ "$_ws_airepo" = 1 ] && _ws_sk=$(ws_suffix_key "$_ws_name"); then
+      # 접미사 워크트리(<키>-plan 등)는 AI 폴더 저장소에서만 낸다. 그 키의 notes 는 아직 쓰는 중일 수 있어 notes-only 로 내지 않는다.
+      _ws_ckey=$_ws_sk
+      _ws_have="$_ws_have$_ws_ckey "
+    elif [ "$_ws_airepo" = 1 ] && [ "$_ws_branch" = - ] && [ "$_ws_name" != green ] && gw_valid_name "$_ws_name" \
+      && ! ws_issue_shaped "$_ws_name" && ws_stale_temp "$_ws_path"; then
+      # 키 없는 임시 detached 워크트리 — 오래된 것만(머리 주석). green 은 이름으로 뺀다. 키는 폴더 이름이라 remove 가 받는
+      # 이름(gw_valid_name)만 낸다 — 아니면 낸 줄을 remove 가 사용법 오류로 거절해 매번 남는다.
+      _ws_temp=1
     else
-      # 기획 워크트리(<키>-plan)는 이름이 이슈 키가 아니라 여기서 빠진다 — 기획 넘기기(plan-issue.md)가 지운다.
+      # AI 폴더 밖의 기획 워크트리(<키>-plan)는 이름이 이슈 키가 아니라 여기서 빠진다 — 기획 넘기기(plan-issue.md)가 지운다.
       continue
     fi
-    _ws_cand="$_ws_cand$_ws_path$_ws_tab$_ws_branch$_ws_tab$_ws_lock$_ws_nl"
+    _ws_cand="$_ws_cand$_ws_path$_ws_tab$_ws_branch$_ws_tab$_ws_lock$_ws_tab$_ws_ckey$_ws_tab$_ws_temp$_ws_nl"
   done <<EOF
 $_ws_list
 EOF
@@ -442,15 +504,23 @@ EOF
   ws_find_base
 
   # 3) 후보를 판정한다. 머지된 기차로는 돌아오지 않는다(고칠 것은 새 브랜치·다음 기차로) — 들어간 기차만 낸다.
-  while IFS="$_ws_tab" read -r _ws_path _ws_branch _ws_lock; do
+  while IFS="$_ws_tab" read -r _ws_path _ws_branch _ws_lock _ws_ckey _ws_temp; do
     [ -n "$_ws_path" ] || continue
     _ws_name=${_ws_path##*/}
     if ws_my_train "$_ws_name"; then
       ws_train_merged "$_ws_branch" || continue
     fi
     _ws_rd=$(ws_abs "$_ws_path")
-    ws_keep "$_ws_path" "$_ws_branch" "$_ws_lock" "$_ws_name"
-    printf '%s\t%s\t%s\t%s\n' "$_ws_name" "$_ws_path" "$_ws_branch" "$_ws_st"
+    if [ "$_ws_temp" = 1 ]; then
+      # 임시 워크트리는 원격 어느 ref 에도 없는 커밋이 하나라도 있거나 확인하지 못하면 내지 않는다. ws_keep 의 올림 판정(ws_unpushed)은
+      # main 에 같은 patch 로 들어간 커밋도 올라간 것으로 보지만, 임시 워크트리는 이슈 상태를 묻지 않고 지우므로 더 엄격하게 본다.
+      _ws_tun=$(git -C "$_ws_path" rev-list HEAD --not --remotes 2>/dev/null) || continue
+      [ -z "$_ws_tun" ] || continue
+    fi
+    ws_keep "$_ws_path" "$_ws_branch" "$_ws_lock" "$_ws_ckey"
+    # 임시 워크트리는 ok 가 아니면 내지 않는다 — 알릴 이슈가 없어 남길 이유 줄이 쓸모없다.
+    [ "$_ws_temp" != 1 ] || [ "$_ws_st" = ok ] || continue
+    printf '%s\t%s\t%s\t%s\n' "$_ws_ckey" "$_ws_path" "$_ws_branch" "$_ws_st"
   done <<EOF
 $_ws_cand
 EOF
@@ -486,7 +556,7 @@ cmd_remove() {
   trap 'rm -f "$_ws_mlf"; rm -rf "$_ws_lockdir"' EXIT
 
   ws_find_base
-  _ws_path="" _ws_branch=- _ws_lock=- _ws_rd=""
+  _ws_path="" _ws_branch=- _ws_lock=- _ws_rd="" _ws_keepstate=0
   _ws_list=$(ws_worktrees) || exit 2
   if [ "$_ws_target" = - ]; then
     # notes 만 지우는데 list 뒤에 그 키의 워크트리가 생겼으면(같은 이슈를 다시 시작) 쓰는 중인 notes 다 — 아무것도 지우지 않는다.
@@ -509,8 +579,11 @@ EOF
     # 받은 경로를 절대·정규 경로로 바꿔, MAIN/.claude/worktrees/ 바로 아래에 등록된 워크트리 경로와 정확히 같을 때만 받는다(끝 이름만 맞추지 않는다).
     _ws_want=$(ws_abs "$_ws_target")
     _ws_root=$(ws_abs "$_ws_main/.claude/worktrees")
+    # _ws_names: 등록된 워크트리 폴더 이름(앞뒤 공백) — 아래 접미사 워크트리의 상태 파일 판정이 쓴다.
+    _ws_names=" "
     while IFS="$_ws_tab" read -r _ws_p _ws_b _ws_l; do
       [ -n "$_ws_p" ] || continue
+      _ws_names="$_ws_names${_ws_p##*/} "
       _ws_rp=$(ws_abs "$_ws_p")
       [ "$_ws_rp" = "$_ws_want" ] || continue
       [ "${_ws_rp%/*}" = "$_ws_root" ] || continue
@@ -520,6 +593,17 @@ EOF
 $_ws_list
 EOF
     [ -n "$_ws_path" ] || { echo "MAIN/.claude/worktrees/ 에 등록된 워크트리가 아닙니다: $_ws_target" >&2; exit 2; }
+    # green(검토자의 통합 기준 워크트리)은 직접 불러도 지우지 않는다(WP-2705) — 받은 인자의 끝 이름이 아니라 맞춘 실제 경로로 본다
+    # (`.../green/`·`.../green/.`·심볼릭 링크로 불러도 걸리게). ws_keep·작업 파일·삭제보다 앞이다.
+    if [ "${_ws_rd##*/}" = green ] || [ "${_ws_path##*/}" = green ]; then
+      echo "kept $_ws_target: green 워크트리는 지우지 않는다"
+      exit 3
+    fi
+    # 접미사 워크트리(폴더 이름 ≠ 키)를 지우는데 그 키의 워크트리가 따로 있으면 키의 notes·seen 등은 그 워크트리가 쓰는 중이라 남긴다(WP-2705).
+    for _ws_k in $_ws_keys; do
+      [ "${_ws_path##*/}" != "$_ws_k" ] || continue
+      case "$_ws_names" in *" $_ws_k "*) _ws_keepstate=1 ;; esac
+    done
   fi
 
   # 남길 이유는 bg-job 파일을 건드리기 전에 본다 — 남길 때는 아무것도 바꾸지 않는다. 돌고 있는 작업은 끄지 않는다.
@@ -537,6 +621,7 @@ EOF
   # 끝난 작업 파일을 지운다 — clear 는 돌고 있으면 거절하므로, 위 검사 뒤에 작업이 떴으면 아무것도 지우지 않고 남긴다.
   # 다른 폴더의 작업(ws_job_elsewhere)은 그쪽이 아직 결과를 읽지 않았을 수 있어 지우지 않는다.
   for _ws_k in $_ws_keys; do
+    [ "$_ws_keepstate" = 0 ] || continue
     ws_job_elsewhere "$_ws_k" && continue
     "$_ws_bg" clear "$_ws_main" "$_ws_k" >/dev/null || { echo "kept $_ws_target: 백그라운드 작업 도는 중"; exit 3; }
   done
@@ -562,9 +647,13 @@ EOF
   done
 
   for _ws_k in $_ws_keys; do
+    [ "$_ws_keepstate" = 0 ] || continue
     rm -f "$_ws_state/notes/$_ws_k.md" "$_ws_state/seen/$_ws_k" "$_ws_state/sweep/$_ws_k" "$_ws_state/wf-wait/$_ws_k"
     rm -rf "$_ws_state/evidence/$_ws_k"
   done
+
+  # 지운 워크트리 폴더 이름의 정리 보류 기록 — 접미사 워크트리는 키 기록과 따로 적는다(머리 주석). <키> 상태를 남길 때도 지운다.
+  [ -z "$_ws_path" ] || rm -f "$_ws_state/sweep/${_ws_path##*/}"
 
   if [ -n "$_ws_path" ]; then
     echo "removed $_ws_target"
