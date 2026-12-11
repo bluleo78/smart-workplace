@@ -16,13 +16,13 @@ const model = {
 }
 const cur = [{ id: 1, username: '김', name: '김', kind: 'HUMAN' as const }]
 
-function setup(opts: { memberList?: object[]; status?: number; body?: object; assignees?: typeof cur; roleUsernames?: string[]; viewStatus?: number; reassignCandidates?: { id: number; username: string; name: string; kind: 'HUMAN' | 'AGENT' }[] } = {}) {
+function setup(opts: { memberList?: object[]; status?: number; body?: object; assignees?: typeof cur; roleUsernames?: string[]; viewStatus?: number; roleKey?: string | null; reassignCandidates?: { id: number; username: string; name: string; kind: 'HUMAN' | 'AGENT' }[] } = {}) {
   const posts: Record<string, unknown>[] = []
   const onDone = vi.fn()
   const m = opts.roleUsernames ? { ...model, roles: [{ key: 'dev', name: '개발자', memberUsernames: opts.roleUsernames }] } : model
   const r = renderScreen(
     <ReassignDialog open onOpenChange={() => {}} issueId={7} projectKey="WP" revision={4}
-      node={{ key: 'impl', name: '구현', roleKey: 'dev' }} model={m as never} currentAssignees={opts.assignees ?? cur} onDone={onDone} />,
+      node={{ key: 'impl', name: '구현', roleKey: opts.roleKey === undefined ? 'dev' : opts.roleKey }} model={m as never} currentAssignees={opts.assignees ?? cur} onDone={onDone} />,
     {
       handlers: [
         // 서버 view — reassignCandidates 가 없으면 옛 응답(폴백), 있으면 LIVE 후보(WP-2691)
@@ -105,6 +105,26 @@ describe('담당 바꾸기 창', () => {
     await user.click(screen.getByRole('checkbox', { name: '김' }))
     await user.click(screen.getByRole('button', { name: '바꾸기' }))
     await waitFor(() => expect(posts).toEqual([{ nodeKey: 'impl', expectedRevision: 4, assigneeIds: [9] }]))
+  })
+
+  test('directNode_liveCandidates_listedAndSubtitleSaysDirect_WP2697', async () => {
+    // 역할 없이 직접 지정한 노드 — 모델에 역할 구성원이 없어도 서버 LIVE 후보로 고르고, 부제는 「역할」이 아니라 직접 지정이다.
+    const live = [cur[0], { id: 2, username: '박', name: '박', kind: 'HUMAN' as const }]
+    const { user, posts } = setup({ roleKey: null, reassignCandidates: live, memberList: [] })
+    expect(await screen.findByRole('checkbox', { name: '김' })).toBeChecked()
+    expect(screen.getByText('구현 · 노드에 직접 지정')).toBeInTheDocument()
+    expect(screen.getByRole('list', { name: '직접 지정 구성원' })).toBeInTheDocument()
+    await user.click(screen.getByRole('checkbox', { name: '박' }))
+    await user.click(screen.getByRole('checkbox', { name: '김' }))
+    await user.click(screen.getByRole('button', { name: '바꾸기' }))
+    await waitFor(() => expect(posts).toEqual([{ nodeKey: 'impl', expectedRevision: 4, assigneeIds: [2] }]))
+  })
+
+  test('directNodeOnlyCurrent_guideSaysDirectAssignment_WP2697', async () => {
+    // 직접 지정 노드에 지금 담당뿐이면 역할이 아니라 「이 노드의 직접 지정」에 더하라고 안내한다.
+    setup({ roleKey: null, reassignCandidates: cur })
+    expect(await screen.findByText('바꿀 수 있는 다른 구성원이 없어요. 워크플로우 담당 지정에서 이 노드의 직접 지정에 사람을 더해 주세요.')).toBeInTheDocument()
+    expect(screen.queryByText('바꿀 수 있는 다른 구성원이 없어요. 워크플로우 담당 지정에서 역할에 사람을 더해 주세요.')).not.toBeInTheDocument()
   })
 
   test('liveCandidatesOnlyCurrent_showsGuide', async () => {

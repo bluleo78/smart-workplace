@@ -35,7 +35,7 @@ import {
   useIssueWorkflowCardVisible,
   useRecoverRequestPending,
 } from '@/lib/workflow'
-import { useProjectWorkflows, useWorkflowVersion, type WorkflowModel } from '@/lib/workflows'
+import { isReassignableNode, useProjectWorkflows, useWorkflowVersion, type WorkflowModel } from '@/lib/workflows'
 
 import { CancelRunDialog } from '../workflow/CancelRunDialog'
 import { IssueMigrateDialog } from '../workflow/IssueMigrateDialog'
@@ -123,12 +123,13 @@ function StartConditionNote({
 
 /**
  * 지금 단계 줄 끝의 「담당 바꾸기」 글자 단추와 창(WP-2242) — 관리자에게만. 창은 실행 상세와 같은 ReassignDialog.
- * 왜: 노드 담당이 자리를 비웠을 때 이슈 화면에서 바로 같은 역할의 다른 구성원으로 바꾼다. 창을 열 때의 revision 을 고정해 보낸다.
+ * 왜: 노드 담당이 자리를 비웠을 때 이슈 화면에서 바로 같은 역할(또는 그 노드에 직접 지정한) 다른 구성원으로 바꾼다. 창을 열 때의 revision 을 고정해 보낸다.
+ * 직접 지정 여부는 view 에 없어 실행 버전 모델의 노드에서 읽는다(WP-2697).
  */
 function ReassignAction({ issueId, projectKey, run, model }: { issueId: number; projectKey: string; run: IssueWorkflowView; model: WorkflowModel | undefined }) {
   const [openRevision, setOpenRevision] = useState<number | null>(null)
   const cur = run.currentNode
-  if (!cur || cur.roleKey == null) return null
+  if (!cur || !isReassignableNode({ roleKey: cur.roleKey, assignDirect: model?.nodes.find((n) => n.key === cur.key)?.assignDirect })) return null
   return (
     <>
       <Button type="button" variant="link" size="sm" className="ml-auto h-auto p-0 text-xs" onClick={() => setOpenRevision(run.revision)}>

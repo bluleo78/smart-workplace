@@ -1054,6 +1054,13 @@ describe('AI 작업 단계 카드 — 담당 바꾸기 단추', () => {
     expect(screen.queryByRole('button', { name: '담당 바꾸기' })).not.toBeInTheDocument()
   })
 
+  test('directAssignedNode_showsButton_WP2697', async () => {
+    // 역할 없이 노드에 직접 지정한 노드 — view 엔 표시가 없어 실행 버전 모델의 assignDirect 로 단추를 보인다.
+    const direct = { ...version, model: { ...fullModel, nodes: fullModel.nodes.map((n) => (n.key === 'ask' ? { ...n, assignDirect: true } : n)) } }
+    renderScreen(card({ isManager: true }), { path: '/projects/WP/issues/1', handlers: handlers(runningView, enabledList, http.get(`${API}/workflows/3/versions/2`, () => HttpResponse.json(direct))) })
+    expect(await screen.findByRole('button', { name: '담당 바꾸기' })).toBeInTheDocument()
+  })
+
   test('nodeWithoutRole_noButton', async () => {
     open(runningView, { isManager: true })
     await screen.findByText('구현 질문 답변')

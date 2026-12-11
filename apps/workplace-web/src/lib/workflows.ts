@@ -93,6 +93,16 @@ export interface WorkflowModelNode {
   returnTo?: string
   /** 되돌릴 수 없는 단계(WP-2246) — 이미 지난 뒤 앞으로 옮기면 확인을 받는다. */
   irreversible?: boolean
+  /** 역할 없이 노드에 사람을 직접 지정(assign: direct)한 노드 — 서버 모델 JSON 은 참일 때만 싣는다(WP-2697) */
+  assignDirect?: boolean
+}
+
+/**
+ * 「담당 바꾸기」를 보일 노드인지(WP-2697) — 역할이 있거나 노드에 직접 지정한 노드. 서버 view 의 후보 조건·바꾸기 검증과 같은 기준이다.
+ * 왜: 역할도 직접 지정도 없는 노드는 후보를 싣지 않으니(활성 전체라 너무 큼) 단추도 보이지 않는다.
+ */
+export function isReassignableNode(node: { roleKey?: string | null; assignDirect?: boolean } | null | undefined): boolean {
+  return node != null && (node.roleKey != null || node.assignDirect === true)
 }
 
 export interface WorkflowVersionDetail {

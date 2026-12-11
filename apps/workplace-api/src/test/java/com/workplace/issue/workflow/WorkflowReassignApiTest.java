@@ -302,6 +302,108 @@ class WorkflowReassignApiTest extends IntegrationTestBase {
     assertThat(v.get("currentNode") == null || v.get("currentNode").isNull()).isTrue();
   }
 
+  @Test
+  @DisplayName("직접 지정 노드의 view 후보는 그 노드의 LIVE 직접 지정 구성원이고, 더해진 사람으로 바꾸기가 성공한다(WP-2697)")
+  void view_reassignCandidates_directNode_WP2697() {
+    long wf = publishDirect();
+    long issue = startDirect(wf, bot);
+    ok(
+        put(API + "/workflows/" + wf + "/assignments")
+            .content(json("kind", "NODE", "key", "solo", "userIds", List.of(bot, bot2))),
+        pm);
+
+    JsonNode v = ok(get(API + "/issues/" + issue + "/workflow"), pm);
+
+    assertThat(v.get("currentNode").get("key").asString()).isEqualTo("solo");
+    assertThat(candidateIds(v)).containsExactlyInAnyOrder(bot, bot2);
+    ok(reassign(issue, "solo", v.get("revision").asInt(), List.of(bot2), null), pm);
+  }
+
+  @Test
+  @DisplayName("직접 지정이 0명인 노드의 후보는 빈 목록이다 — 활성 구성원 전체로 새지 않는다(WP-2697)")
+  void view_reassignCandidates_directNodeEmpty_WP2697() {
+    long wf = publishDirect();
+    long issue = startDirect(wf, bot);
+    ok(
+        put(API + "/workflows/" + wf + "/assignments")
+            .content(json("kind", "NODE", "key", "solo", "userIds", List.of())),
+        pm);
+
+    JsonNode v = ok(get(API + "/issues/" + issue + "/workflow"), pm);
+
+    assertThat(v.get("currentNode").get("key").asString()).isEqualTo("solo");
+    assertThat(candidateIds(v)).isEmpty();
+  }
+
+  @Test
+  @DisplayName("역할도 직접 지정도 없는 작업 노드의 후보는 빈 목록이다(WP-2697)")
+  void view_reassignCandidates_noRoleNode_WP2697() {
+    long wf = publishDirect();
+    long issue = startDirect(wf, lead);
+
+    JsonNode v = ok(get(API + "/issues/" + issue + "/workflow"), pm);
+
+    assertThat(v.get("currentNode").get("key").asString()).isEqualTo("open");
+    assertThat(candidateIds(v)).isEmpty();
+  }
+
+  /** 직접 지정 노드 solo(bots 담당이면 진입)와 역할·지정 없는 노드 open(lead 담당이면 진입)을 가진 yaml(WP-2697). */
+  private String directYaml() {
+    return """
+    schema: genia/workflow@1
+    name: 직접
+    roles:
+      lead: { members: ["%s"] }
+      bots: { members: ["%s", "%s"] }
+    nodes:
+      start: { type: start }
+      solo:
+        type: agent_task
+        assign: direct
+        instructions: 직접 지정
+        outcomes:
+          next: { to: end }
+      open:
+        type: agent_task
+        instructions: 아무나
+        outcomes:
+          next: { to: end }
+      end: { type: end }
+    start:
+      - { when: { assigneeRole: bots }, to: solo }
+      - { when: { assigneeRole: lead }, to: open }
+    """
+        .formatted(username(lead), username(bot), username(bot2));
+  }
+
+  /** directYaml 을 게시한다 — 게시는 직접 지정 노드의 지정 없음을 막으므로 임시로 bot 을 지정해 두고 켠다(WP-2697). */
+  private long publishDirect() {
+    JsonNode created =
+        expect(
+            post(API + "/projects/" + projectId + "/workflows")
+                .content(json("name", "흐름 " + UUID.randomUUID(), "yaml", directYaml())),
+            pm,
+            201);
+    long id = created.get("id").asLong();
+    ok(
+        put(API + "/workflows/" + id + "/assignments")
+            .content(json("kind", "NODE", "key", "solo", "userIds", List.of(bot))),
+        pm);
+    expect(post(API + "/workflows/" + id + "/publish"), pm, 200);
+    ok(patch(API + "/workflows/" + id).content(json("enabled", true)), pm);
+    return id;
+  }
+
+  /** assignee 담당 이슈로 실행을 시작한다. */
+  private long startDirect(long wf, long assignee) {
+    long issue = issue(assignee);
+    ok(
+        post(API + "/issues/" + issue + "/workflow/start")
+            .content(json("workflowId", wf, "dryRun", false)),
+        pm);
+    return issue;
+  }
+
   private static List<Long> candidateIds(JsonNode view) {
     List<Long> out = new ArrayList<>();
     view.get("currentNode").get("reassignCandidates").forEach(u -> out.add(u.get("id").asLong()));
