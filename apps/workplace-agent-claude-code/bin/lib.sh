@@ -879,8 +879,12 @@ claude_json_lock() {
   local _cjl_dir _cjl_left _cjl_m
   _cjl_dir="$1"
   # 대기 횟수(0.1초 간격, 기본 150번=15초). 숫자가 아닌 값(빈 값 포함)은 기본값으로 돌린다.
+  # 앞자리 0(08)은 8진수로 읽혀 깨지므로 0 을 떼어 10진수로 세고, 뗀 뒤 다섯 자리 이상은 산술이 넘치므로 기본값으로. 0 은 한 번만 시도한다.
+  # 길이는 0 을 뗀 뒤에 본다 — 먼저 보면 00020 이 길다고 기본값(150)이 된다(WP-2483 리뷰에서 같은 규칙의 gw-claude-trust 가 지적받음).
   _cjl_left="${GENIA_CLAUDE_JSON_LOCK_TRIES:-}"
   case "$_cjl_left" in ''|*[!0-9]*) _cjl_left=150 ;; esac
+  _cjl_left=${_cjl_left#"${_cjl_left%%[!0]*}"}
+  case "$_cjl_left" in '') _cjl_left=0 ;; ?????*) _cjl_left=150 ;; esac
   while :; do
     if mkdir "$_cjl_dir" 2>/dev/null; then
       CLAUDE_JSON_LOCK_HELD="$_cjl_dir"
@@ -1585,13 +1589,14 @@ tick() {
 SLEEP_PID=""
 on_term() {
   trap - TERM INT
+  # mark_trust 가 ~/.claude.json 잠금을 쥔 채 신호를 받았으면 가장 먼저 푼다 — 칸 정리(stop_all) 동안 칸의 claude 가 종료하며 설정을 저장할 때
+  # 그 잠금을 기다리지 않게(남기면 낡은 잠금 판정 10초까지 못 쓴다, WP-2725 리뷰 후속).
+  claude_json_unlock
   [ -n "$SLEEP_PID" ] && kill "$SLEEP_PID" 2>/dev/null
   abort_boot
   kill_disk_sweep
   log "종료 신호 — 칸들을 정리합니다"
   stop_all
-  # mark_trust 가 ~/.claude.json 잠금을 쥔 채 신호를 받았으면 푼다 — 남기면 칸의 claude 가 낡은 잠금 판정(10초)까지 설정을 못 쓴다(WP-2725).
-  claude_json_unlock
   exit 0
 }
 
