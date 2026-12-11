@@ -37,7 +37,7 @@ import {
   unresponsiveMessage,
   type WorkflowRunDetail as RunDetail,
 } from '@/lib/workflowRuns'
-import { isReassignableNode, useWorkflowVersion } from '@/lib/workflows'
+import { reassignScopeOf, useWorkflowVersion } from '@/lib/workflows'
 import { IssueWorkflowBanner } from '@/pages/projects/components/IssueWorkflowBanner'
 
 import { assigneeLabel, assigneeLine } from './assigneeLabel'
@@ -142,10 +142,12 @@ export function WorkflowRunDetail({ runId, workflowId, projectKey, canManage, ca
   // 30초 재조회로 실행이 다른 곳에서 진행되면(조치·담당 바꾸기를 더 할 수 없거나 revision 이 바뀜) 열린 창의 고정 revision 을 지운다
   // — 그대로 두면 창이 사라졌다가 나중에 조건이 다시 맞을 때 옛 revision 으로 저절로 열린다(WP-2286 리뷰 후속).
   const runRevision = detail?.run.revision
-  // 조치 — 멈춘 실행에서 조치 권한이 있을 때만. 담당 바꾸기 — 관리자만, 진행 중 실행의 지금 노드가 역할을 갖거나 직접 지정 노드일 때만(WP-2697)(이슈가 닫혔으면 서버가 409 로 알린다).
+  // 조치 — 멈춘 실행에서 조치 권한이 있을 때만. 담당 바꾸기 — 관리자만, 진행 중 실행이고 서버 view 의 reassignScope(옛 서버면 역할·직접 지정 규칙)가 바꿀 수 있다고 할 때만(WP-2697·WP-2698)(이슈가 닫혔으면 서버가 409 로 알린다).
   const canAct = detail != null && detail.run.status === 'SUSPENDED' && canRecover
-  const canReassign = detail != null && canManage && canReassignStatus(detail.run.status)
-    && isReassignableNode(detail.model.nodes.find((n) => n.key === detail.run.currentNode))
+  // 담당 바꾸기 범위(WP-2698) — 30초마다 다시 읽는 실행 상세 응답의 run.reassignScope 를 그대로 따른다(서버가 이슈 view 와 같은 판정으로 싣는다).
+  // 칸이 없는 옛 서버 응답이면 옛 규칙(역할·직접 지정)으로 되돌아간다.
+  const reassignScope = detail ? reassignScopeOf(detail.run.reassignScope, detail.model.nodes.find((n) => n.key === detail.run.currentNode)) : null
+  const canReassign = detail != null && canManage && canReassignStatus(detail.run.status) && reassignScope != null
   // 실행 취소 — 관리자만, 진행 중(RUNNING·WAITING) 실행에서만(WP-2408). 멈춘 실행은 조치 창이 맡는다.
   const canCancel = detail != null && canManage && canCancelRunningStatus(detail.run.status)
   // 실행 취소 창은 자기 요청이 도는 동안 저절로 닫지 않는다 — 결과 알림·오류가 사라지지 않게(WP-2408 리뷰). 다른 창의 요청은 붙들지 않는다(리뷰 후속 5).
@@ -263,7 +265,7 @@ export function WorkflowRunDetail({ runId, workflowId, projectKey, canManage, ca
           <ReassignDialog
             open={reassignRevision !== null} onOpenChange={(o) => { if (!o) setReassignRevision(null) }}
             issueId={run.issueId} projectKey={projectKey} revision={reassignRevision ?? run.revision}
-            node={node} model={detail.model} currentAssignees={visit?.assignees ?? []} onDone={() => {
+            node={node} model={detail.model} scope={reassignScope} currentAssignees={visit?.assignees ?? []} onDone={() => {
               void query.refetch()
               void invalidateRunListAndCounts(queryClient, workflowId)
             }}

@@ -2,6 +2,7 @@ import { useIsMutating, useMutation, useQuery, useQueryClient } from '@tanstack/
 
 import { client } from '@/api/client'
 import { handleApiError } from '@/lib/api-error'
+import type { ReassignScope } from '@/lib/workflow'
 
 /** 프로젝트 탭과 목록에서 공유하는 워크플로우 요약. */
 export interface WorkflowSummary {
@@ -98,11 +99,24 @@ export interface WorkflowModelNode {
 }
 
 /**
- * 「담당 바꾸기」를 보일 노드인지(WP-2697) — 역할이 있거나 노드에 직접 지정한 노드. 서버 view 의 후보 조건·바꾸기 검증과 같은 기준이다.
- * 왜: 역할도 직접 지정도 없는 노드는 후보를 싣지 않으니(활성 전체라 너무 큼) 단추도 보이지 않는다.
+ * 「담당 바꾸기」를 보일 노드인지 — 옛 규칙(WP-2697): 역할이 있거나 노드에 직접 지정한 노드.
+ * 왜: 이제는 서버 view 의 reassignScope 가 기준이고(WP-2698 — 역할·직접 지정 없는 노드도 ANY 로 열림), 이 함수는 그 칸이 없는 옛 서버 응답의 되돌아갈 규칙으로만 쓴다(reassignScopeOf).
  */
 export function isReassignableNode(node: { roleKey?: string | null; assignDirect?: boolean } | null | undefined): boolean {
   return node != null && (node.roleKey != null || node.assignDirect === true)
+}
+
+/**
+ * 담당 바꾸기 범위 판정(WP-2698) — 서버 view 의 reassignScope 가 있으면(null 포함) 그대로 따르고, 칸이 없는 옛 서버 응답일 때만 옛 규칙(isReassignableNode)으로 되돌아간다.
+ * 왜: 서버 null 은 「바꿀 수 없다」는 판정이라 옛 규칙으로 되살리면 안 된다. 옛 규칙은 역할이 있으면 ROLE, 직접 지정이면 DIRECT.
+ */
+export function reassignScopeOf(
+  viewScope: ReassignScope | null | undefined,
+  node: { roleKey?: string | null; assignDirect?: boolean } | null | undefined,
+): ReassignScope | null {
+  if (viewScope !== undefined) return viewScope
+  if (!isReassignableNode(node)) return null
+  return node?.roleKey != null ? 'ROLE' : 'DIRECT'
 }
 
 export interface WorkflowVersionDetail {

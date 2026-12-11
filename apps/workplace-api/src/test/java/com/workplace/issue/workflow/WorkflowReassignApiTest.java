@@ -347,6 +347,78 @@ class WorkflowReassignApiTest extends IntegrationTestBase {
     assertThat(candidateIds(v)).isEmpty();
   }
 
+  @Test
+  @DisplayName(
+      "view 의 reassignScope — 역할 노드 ROLE·직접 지정 노드 DIRECT·역할도 지정도 없는 노드 ANY(후보 목록 없음)(WP-2698)")
+  void view_reassignScope_kinds_WP2698() {
+    long wf = publishDirect();
+    JsonNode direct = ok(get(API + "/issues/" + startDirect(wf, bot) + "/workflow"), pm);
+    assertThat(direct.get("currentNode").get("reassignScope").asString()).isEqualTo("DIRECT");
+
+    JsonNode any = ok(get(API + "/issues/" + startDirect(wf, lead) + "/workflow"), pm);
+    assertThat(any.get("currentNode").get("reassignScope").asString()).isEqualTo("ANY");
+    assertThat(candidateIds(any)).isEmpty();
+
+    // 시작 조건이 겹치지 않게 직접 지정 흐름을 끈 뒤 역할 노드 흐름을 시작한다.
+    ok(patch(API + "/workflows/" + wf).content(json("enabled", false)), pm);
+    JsonNode role = ok(get(API + "/issues/" + startedIssue() + "/workflow"), pm);
+    assertThat(role.get("currentNode").get("reassignScope").asString()).isEqualTo("ROLE");
+  }
+
+  @Test
+  @DisplayName("역할도 직접 지정도 없는 노드는 역할 밖 활성 구성원으로도 담당을 바꿀 수 있다(WP-2698)")
+  void reassign_anyNode_toOtherActiveMember_WP2698() {
+    long wf = publishDirect();
+    long issue = startDirect(wf, lead);
+    int rev = runRevision(issue);
+
+    ok(reassign(issue, "open", rev, List.of(outsider), null), pm);
+
+    JsonNode v = ok(get(API + "/issues/" + issue + "/workflow"), pm);
+    assertThat(v.get("currentNode").get("assignees").get(0).get("id").asLong()).isEqualTo(outsider);
+  }
+
+  @Test
+  @DisplayName("끝난 실행의 view 는 currentNode 가 없거나 reassignScope 가 null 이다(WP-2698)")
+  void view_reassignScope_endedRun_null_WP2698() {
+    long issue = startedIssue();
+    asAgent(move(issue, runRevision(issue), "k-work"), bot, 200);
+    Map<String, Object> body = new LinkedHashMap<>();
+    body.put("fromNode", "check");
+    body.put("outcome", "ok");
+    body.put("expectedRevision", runRevision(issue));
+    body.put("idempotencyKey", "k-check");
+    ok(
+        post(API + "/issues/" + issue + "/workflow/move").content(om.writeValueAsString(body)),
+        lead);
+
+    JsonNode v = ok(get(API + "/issues/" + issue + "/workflow"), pm);
+    JsonNode cur = v.get("currentNode");
+    assertThat(cur == null || cur.isNull() || cur.get("reassignScope").isNull()).isTrue();
+    // 실행 상세도 끝난 실행이면 칸은 있고 null 이다(WP-2698).
+    JsonNode run = ok(get(API + "/workflow-runs/" + v.get("runId").asLong()), pm).get("run");
+    assertThat(run.has("reassignScope")).isTrue();
+    assertThat(run.get("reassignScope").isNull()).isTrue();
+  }
+
+  @Test
+  @DisplayName("실행 상세 응답도 지금 노드의 담당 바꾸기 범위를 싣는다 — 이슈 view 와 같은 값(WP-2698)")
+  void runDetail_reassignScope_matchesView_WP2698() {
+    long wf = publishDirect();
+    long anyIssue = startDirect(wf, lead);
+    long directIssue = startDirect(wf, bot);
+
+    JsonNode anyView = ok(get(API + "/issues/" + anyIssue + "/workflow"), pm);
+    JsonNode anyRun =
+        ok(get(API + "/workflow-runs/" + anyView.get("runId").asLong()), pm).get("run");
+    assertThat(anyRun.get("reassignScope").asString()).isEqualTo("ANY");
+
+    JsonNode directView = ok(get(API + "/issues/" + directIssue + "/workflow"), pm);
+    JsonNode directRun =
+        ok(get(API + "/workflow-runs/" + directView.get("runId").asLong()), pm).get("run");
+    assertThat(directRun.get("reassignScope").asString()).isEqualTo("DIRECT");
+  }
+
   /** 직접 지정 노드 solo(bots 담당이면 진입)와 역할·지정 없는 노드 open(lead 담당이면 진입)을 가진 yaml(WP-2697). */
   private String directYaml() {
     return """

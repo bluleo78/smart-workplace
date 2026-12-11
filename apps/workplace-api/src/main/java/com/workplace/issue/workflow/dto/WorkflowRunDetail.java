@@ -21,6 +21,9 @@ public record WorkflowRunDetail(
    * @param startedBy 시작한 사람(없어졌으면 null)
    * @param endedAt 끝난 시각(진행 중이면 null)
    * @param context 실행 context JSON 글 그대로(노드 키 → 출력, 예약 키 {@code _qa})
+   * @param reassignScope 지금 노드의 담당 바꾸기 범위(WP-2698) — 이슈 view 의 {@code currentNode.reassignScope} 와
+   *     같은 판정. 실행 상세 화면이 30초마다 다시 읽는 이 응답에서 바로 읽게 실어, 이슈 view 를 빌려 맞춰 보지 않게 한다. 바꿀 수 없으면 null — 칸은
+   *     항상 있다
    */
   public record Run(
       long runId,
@@ -36,7 +39,8 @@ public record WorkflowRunDetail(
       UserSummary startedBy,
       Instant startedAt,
       Instant endedAt,
-      @JsonRawValue String context) {}
+      @JsonRawValue String context,
+      IssueWorkflowView.ReassignScope reassignScope) {}
 
   /**
    * 노드 방문 하나(들어간 순서).

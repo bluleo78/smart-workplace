@@ -1,5 +1,5 @@
 // 진행 중 노드의 「담당 바꾸기」 창(WP-2242) — 실행 상세와 이슈 카드가 함께 쓴다. RecoverDialog 와 같은 모양.
-// 왜: 노드 담당이 자리를 비우거나 막혔을 때 관리자가 같은 역할의 다른 구성원으로 사람 손으로 바꾼다. 후보는 그 노드가 맡은 역할의 구성원, 역할 없이 노드에 직접 지정했으면 그 지정 구성원뿐(WP-2697).
+// 왜: 노드 담당이 자리를 비우거나 막혔을 때 관리자가 같은 역할의 다른 구성원으로 사람 손으로 바꾼다. 후보는 그 노드가 맡은 역할의 구성원, 역할 없이 노드에 직접 지정했으면 그 지정 구성원뿐(WP-2697), 둘 다 없으면 프로젝트 구성원 누구나(WP-2698, scope=ANY).
 import { Bot, User } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
@@ -12,7 +12,7 @@ import { Textarea } from '@/components/ui/textarea'
 import { useProjectMembers } from '@/hooks/queries/useProjectMembers'
 import { extractApiErrorCode } from '@/lib/api-error'
 import { cn, sameUsername } from '@/lib/utils'
-import { useIssueWorkflow, useReassignIssueWorkflow, workflowErrorMessage, type WorkflowUser } from '@/lib/workflow'
+import { type ReassignScope, useIssueWorkflow, useReassignIssueWorkflow, workflowErrorMessage, type WorkflowUser } from '@/lib/workflow'
 import type { WorkflowModel } from '@/lib/workflows'
 
 interface Props {
@@ -24,6 +24,8 @@ interface Props {
   revision: number
   /** 담당을 바꿀 노드의 키·이름·맡은 역할 키 — 역할 키가 없으면 노드 직접 지정 노드로 보고 문구를 그에 맞춘다(WP-2697) */
   node: { key: string; name?: string | null; roleKey?: string | null }
+  /** 담당 바꾸기 후보 범위(WP-2698) — 호출자가 서버 view 의 reassignScope 로 판정해 넘긴다. 부제·목록 이름·후보 출처(ANY 면 활성 프로젝트 구성원)를 정한다. */
+  scope: ReassignScope
   /** 실행이 고정한 버전의 모델 — 역할 구성원(memberUsernames)을 여기서 읽는다. 못 읽었으면 undefined(후보가 없어 안내만 보인다). */
   model: WorkflowModel | undefined
   /** 지금 담당(그 노드 방문의 담당) */
@@ -41,41 +43,55 @@ export function ReassignDialog({ open, onOpenChange, ...rest }: Props) {
   )
 }
 
-function ReassignContent({ node, model, ...rest }: Omit<Props, 'open' | 'onOpenChange'> & { onClose: () => void }) {
+/**
+ * 범위별 목록 이름·빈 안내·링크(WP-2698) — 같은 세 갈래 선택을 여러 곳에서 되풀이하지 않게 한 곳에 둔다.
+ * ROLE·DIRECT 문구는 WP-2691·WP-2697 그대로, ANY 는 프로젝트 구성원 누구나(빈 안내는 프로젝트 설정으로 보낸다).
+ */
+const SCOPE_COPY: Record<ReassignScope, { list: string; empty: string; linkText: string; linkPath: 'workflow' | 'settings' }> = {
+  ROLE: { list: '역할 구성원', empty: '바꿀 수 있는 다른 구성원이 없어요. 워크플로우 담당 지정에서 역할에 사람을 더해 주세요.', linkText: '워크플로우 열기', linkPath: 'workflow' },
+  DIRECT: { list: '직접 지정 구성원', empty: '바꿀 수 있는 다른 구성원이 없어요. 워크플로우 담당 지정에서 이 노드의 직접 지정에 사람을 더해 주세요.', linkText: '워크플로우 열기', linkPath: 'workflow' },
+  ANY: { list: '프로젝트 구성원', empty: '바꿀 수 있는 다른 구성원이 없어요. 프로젝트에 구성원을 더해 주세요.', linkText: '프로젝트 설정', linkPath: 'settings' },
+}
+
+function ReassignContent({ node, model, scope, ...rest }: Omit<Props, 'open' | 'onOpenChange'> & { onClose: () => void }) {
   const role = model?.roles.find((r) => r.key === node.roleKey)
-  // 역할 없이 노드에 직접 지정한 노드(WP-2697)는 「역할」이 아니라 직접 지정이라고 밝힌다 — 없는 「담당 역할」로 읽히지 않게.
-  const scope = node.roleKey ? `${role?.name ?? node.roleKey} 역할` : '노드에 직접 지정'
+  // 부제는 범위(scope)로 정한다(WP-2698) — 역할 / 노드 직접 지정(WP-2697) / 프로젝트 구성원 누구나. 없는 「담당 역할」로 읽히지 않게.
+  const scopeLabel = scope === 'ANY' ? '프로젝트 구성원 누구나' : scope === 'ROLE' ? `${role?.name ?? node.roleKey} 역할` : '노드에 직접 지정'
   return (
     <DialogContent>
       <DialogHeader>
         <DialogTitle>담당 바꾸기</DialogTitle>
-        <DialogDescription>{`${node.name ?? node.key} · ${scope}`}</DialogDescription>
+        <DialogDescription>{`${node.name ?? node.key} · ${scopeLabel}`}</DialogDescription>
       </DialogHeader>
-      <ReassignBody node={node} memberUsernames={role?.memberUsernames ?? []} {...rest} />
+      <ReassignBody node={node} scope={scope} memberUsernames={role?.memberUsernames ?? []} {...rest} />
     </DialogContent>
   )
 }
 
 function ReassignBody({
-  issueId, projectKey, revision, node, memberUsernames, currentAssignees, onDone, onClose,
+  issueId, projectKey, revision, node, scope, memberUsernames, currentAssignees, onDone, onClose,
 }: Omit<Props, 'open' | 'onOpenChange' | 'model'> & { memberUsernames: string[]; onClose: () => void }) {
   const reassign = useReassignIssueWorkflow(issueId, projectKey)
   // 후보의 1순위 출처 — 서버 view 의 reassignCandidates(LIVE 담당 지정, WP-2691). 게시 스냅샷이 낡아도 지금 지정을 따른다.
   const view = useIssueWorkflow(issueId)
-  const live = view.data?.currentNode?.key === node.key ? view.data.currentNode.reassignCandidates : undefined
+  // ANY 노드는 서버가 reassignCandidates 를 빈 배열([])로 보낸다 — 「후보 없음」으로 읽지 않도록 live 갈래를 아예 쓰지 않는다(WP-2698).
+  const isAny = scope === 'ANY'
+  const live = !isAny && view.data?.currentNode?.key === node.key ? view.data.currentNode.reassignCandidates : undefined
   // view 를 아직 못 읽었으면(로딩) 후보를 모른다 — 안내 문구를 성급히 보이지 않는다. 실패하면 옛 방식으로 되돌아간다.
-  const viewPending = view.isPending
+  // ANY 는 view 를 쓰지 않으니 기다리지 않는다(WP-2698).
+  const viewPending = !isAny && view.isPending
   // 창이 열릴 때(이 본문은 열릴 때만 그려진다) 한 번 다시 읽는다 — 이슈 카드가 같은 쿼리를 구독해 전역 staleTime(30초) 안에는 자동으로 다시 읽지 않아,
-  // 그 사이 바뀐 LIVE 담당 지정이 후보에 안 보일 수 있다. 캐시 값이 있으면 그걸 먼저 쓰고(로딩 표시는 그대로) 응답이 오면 갱신된다.
+  // 그 사이 바뀐 LIVE 담당 지정이 후보에 안 보일 수 있다. 캐시 값이 있으면 그걸 먼저 쓰고(로딩 표시는 그대로) 응답이 오면 갱신된다. ANY 는 쓰지 않는 값이라 다시 읽지 않는다.
   const refetchView = view.refetch
-  useEffect(() => { void refetchView() }, [refetchView])
+  useEffect(() => { if (!isAny) void refetchView() }, [isAny, refetchView])
   const useLive = live !== undefined
-  // 옛 방식(폴백) — 모델 memberUsernames + 프로젝트 구성원. live 가 있으면 조회하지 않는다.
+  // 옛 방식(폴백)·ANY — 프로젝트 구성원. live 가 있으면 조회하지 않는다.
   const members = useProjectMembers(useLive || viewPending ? '' : projectKey)
-  // 후보 — live 면 그 값 그대로(id·이름·종류), 아니면 역할 구성원 중 프로젝트 구성원으로 풀리는 사람(대소문자 구분 없이, 서버와 같게).
+  // 후보 — ANY 면 활성(active !== false) 프로젝트 구성원(서버의 활성 구성원 검사와 같게 — 비활성은 422), live 면 그 값 그대로(id·이름·종류),
+  // 아니면 역할 구성원 중 프로젝트 구성원으로 풀리는 사람(대소문자 구분 없이, 서버와 같게).
   const candidates = useLive
     ? live.map((u) => ({ userId: u.id, name: u.name, kind: u.kind }))
-    : (members.data ?? []).filter((m) => memberUsernames.some((u) => sameUsername(u, m.username)))
+    : (members.data ?? []).filter((m) => (isAny ? m.active !== false : memberUsernames.some((u) => sameUsername(u, m.username))))
   const currentIds = currentAssignees.map((u) => u.id)
   // 고른 사람 — 건드리기 전(null)에는 지금 담당, 건드린 뒤에는 고른 값 — 어느 쪽이든 후보 안에 있는 사람만(역할에서 빠진 사람이 말없이 같이 전송되지 않게).
   // 열 때 다시 읽은 view 가 후보에서 사람을 뺐으면 이미 고른 그 사람도 보내지 않는다. 후보는 늦게 도착해도 따라간다.
@@ -86,6 +102,7 @@ function ReassignBody({
 
   // 후보가 지금 담당뿐(또는 없음)이면 바꿀 수 없다 — 안내와 워크플로우 열기 링크.
   const noOther = (useLive || members.isSuccess) && !candidates.some((m) => !currentIds.includes(m.userId))
+  const copy = SCOPE_COPY[scope]
   const sameAsNow = picked.length === currentIds.length && picked.every((id) => currentIds.includes(id))
   const canSubmit = picked.length > 0 && !sameAsNow && !reassign.isPending
 
@@ -122,16 +139,12 @@ function ReassignBody({
       <div className="space-y-3 text-sm">
         {noOther ? (
           <div className="space-y-1">
-            {/* 직접 지정 노드(WP-2697)는 역할이 없으니 「이 노드의 직접 지정」에 더하라고 안내한다 */}
-            <p className="text-muted-foreground">
-              {node.roleKey
-                ? '바꿀 수 있는 다른 구성원이 없어요. 워크플로우 담당 지정에서 역할에 사람을 더해 주세요.'
-                : '바꿀 수 있는 다른 구성원이 없어요. 워크플로우 담당 지정에서 이 노드의 직접 지정에 사람을 더해 주세요.'}
-            </p>
-            <Link className="text-primary hover:underline" to={`/projects/${projectKey}/workflow`}>워크플로우 열기</Link>
+            {/* 범위별 안내와 링크 — 역할·직접 지정은 워크플로우 담당 지정으로, 구성원 누구나는 프로젝트 설정으로 보낸다(WP-2697·WP-2698) */}
+            <p className="text-muted-foreground">{copy.empty}</p>
+            <Link className="text-primary hover:underline" to={`/projects/${projectKey}/${copy.linkPath}`}>{copy.linkText}</Link>
           </div>
         ) : (
-          <ul aria-label={node.roleKey ? '역할 구성원' : '직접 지정 구성원'} className="space-y-1">
+          <ul aria-label={copy.list} className="max-h-64 space-y-1 overflow-y-auto">
             {candidates.map((m) => {
               const isCurrent = currentIds.includes(m.userId)
               return (

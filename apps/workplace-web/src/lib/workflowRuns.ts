@@ -9,6 +9,7 @@ import {
   limitWaitClock,
   limitWaitSubject,
   type LimitWaitView,
+  type ReassignScope,
   type RunStatus,
   UNRESPONSIVE_LABEL,
   type WorkflowUser,
@@ -88,6 +89,8 @@ export interface WorkflowRunDetail {
     startedAt: string
     endedAt: string | null
     context: Record<string, unknown>
+    /** 지금 노드의 담당 바꾸기 범위(WP-2698) — 서버 이슈 view 의 currentNode.reassignScope 와 같은 판정. 바꿀 수 없으면 null, 옛 서버 응답엔 없음 */
+    reassignScope?: ReassignScope | null
   }
   nodeRuns: WorkflowNodeRun[]
   events: WorkflowRunEvent[]
