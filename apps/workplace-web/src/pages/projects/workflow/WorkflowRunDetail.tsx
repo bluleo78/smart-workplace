@@ -37,7 +37,7 @@ import {
   unresponsiveMessage,
   type WorkflowRunDetail as RunDetail,
 } from '@/lib/workflowRuns'
-import { useWorkflowVersion } from '@/lib/workflows'
+import { isReassignableNode, useWorkflowVersion } from '@/lib/workflows'
 import { IssueWorkflowBanner } from '@/pages/projects/components/IssueWorkflowBanner'
 
 import { assigneeLabel, assigneeLine } from './assigneeLabel'
@@ -142,10 +142,10 @@ export function WorkflowRunDetail({ runId, workflowId, projectKey, canManage, ca
   // 30초 재조회로 실행이 다른 곳에서 진행되면(조치·담당 바꾸기를 더 할 수 없거나 revision 이 바뀜) 열린 창의 고정 revision 을 지운다
   // — 그대로 두면 창이 사라졌다가 나중에 조건이 다시 맞을 때 옛 revision 으로 저절로 열린다(WP-2286 리뷰 후속).
   const runRevision = detail?.run.revision
-  // 조치 — 멈춘 실행에서 조치 권한이 있을 때만. 담당 바꾸기 — 관리자만, 진행 중 실행의 지금 노드가 역할을 가질 때만(이슈가 닫혔으면 서버가 409 로 알린다).
+  // 조치 — 멈춘 실행에서 조치 권한이 있을 때만. 담당 바꾸기 — 관리자만, 진행 중 실행의 지금 노드가 역할을 갖거나 직접 지정 노드일 때만(WP-2697)(이슈가 닫혔으면 서버가 409 로 알린다).
   const canAct = detail != null && detail.run.status === 'SUSPENDED' && canRecover
   const canReassign = detail != null && canManage && canReassignStatus(detail.run.status)
-    && detail.model.nodes.find((n) => n.key === detail.run.currentNode)?.roleKey != null
+    && isReassignableNode(detail.model.nodes.find((n) => n.key === detail.run.currentNode))
   // 실행 취소 — 관리자만, 진행 중(RUNNING·WAITING) 실행에서만(WP-2408). 멈춘 실행은 조치 창이 맡는다.
   const canCancel = detail != null && canManage && canCancelRunningStatus(detail.run.status)
   // 실행 취소 창은 자기 요청이 도는 동안 저절로 닫지 않는다 — 결과 알림·오류가 사라지지 않게(WP-2408 리뷰). 다른 창의 요청은 붙들지 않는다(리뷰 후속 5).

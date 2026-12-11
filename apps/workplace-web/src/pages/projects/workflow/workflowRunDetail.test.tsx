@@ -866,6 +866,15 @@ describe('실행 상세 — 담당 바꾸기', () => {
     expect(screen.queryByRole('button', { name: '실행 메뉴' })).not.toBeInTheDocument()
   })
 
+  it('directAssignedNode_menuHasReassign_WP2697', async () => {
+    // 역할 없이 노드에 직접 지정한 지금 노드 — 실행 메뉴에 담당 바꾸기가 보인다.
+    const m = mkModel()
+    const direct = { ...detail('WAITING'), events: [], model: { ...m, nodes: m.nodes.map((n) => (n.key === 'b' ? { ...n, assignDirect: true } : n)) } }
+    const { user } = setup(direct, { canManage: true })
+    await user.click(await screen.findByRole('button', { name: '실행 메뉴' }))
+    expect(await screen.findByRole('menuitem', { name: '담당 바꾸기' })).toBeInTheDocument()
+  })
+
   it('ended_noReassignMenu', async () => {
     setup(withRole('COMPLETED'), { canManage: true })
     await screen.findByText(/실행 #7/)
