@@ -8,7 +8,15 @@ import type { InfiniteData, QueryClient } from '@tanstack/react-query';
 
 import { UNLOCKED_HTML_LOCK } from '../components/wiki/html-document/wikiHtmlDocument';
 import { subtreeIds } from '../components/wiki/wikiMoveTargets';
-import type { WikiHtmlLockStatus, WikiPageDetail, WikiPageSummary, WikiRecentPage, WikiStarredPage } from '../types/wiki';
+import type {
+  WikiHtmlLockStatus,
+  WikiPageDetail,
+  WikiPageSummary,
+  WikiRecentItem,
+  WikiRecentPage,
+  WikiStarredItem,
+  WikiStarredPage,
+} from '../types/wiki';
 import { dropInactiveWikiPage, invalidateWikiLists, wikiKeys } from './queries/wikiKeys';
 
 interface WikiPagePayload {
@@ -37,14 +45,18 @@ type Throttle = { last: number; timer?: ReturnType<typeof setTimeout> }
  */
 function runThrottled(state: Throttle, intervalMs: number, run: () => void) {
   if (state.timer) return
-  const fire = () => {
-    state.last = Date.now()
-    state.timer = undefined
-    run()
-  }
+  const fire = () => runNow(state, run)
   const wait = state.last + intervalMs - Date.now()
   if (wait <= 0) fire()
   else state.timer = setTimeout(fire, wait)
+}
+
+/** 간격 조절을 건너뛰고 지금 실행한다 — 예약된 뒤늦은 실행은 지금 실행이 대신하므로 취소하고, 마지막 실행 시각을 적는다. */
+function runNow(state: Throttle, run: () => void) {
+  if (state.timer) clearTimeout(state.timer)
+  state.timer = undefined
+  state.last = Date.now()
+  run()
 }
 
 /** 페이지별 버전 기록 무효화 상태. QueryClient 마다 따로 둔다. */
@@ -79,51 +91,104 @@ const listsThrottles = new WeakMap<QueryClient, Throttle>()
  * 제목이 계속 바뀌는 동안(타이핑 중 제목 편집)에도 목록 요청이 쏟아지지 않게 한다 — 본문 저장마다 다시 받지 않는 것은 호출 쪽 판정이 맡는다.
  */
 function invalidateWikiListsThrottled(qc: QueryClient) {
-  const state = listsThrottles.get(qc) ?? { last: -Infinity }
-  listsThrottles.set(qc, state)
-  runThrottled(state, WIKI_LISTS_REFETCH_INTERVAL_MS, () => invalidateWikiLists(qc))
+  runThrottled(listsThrottleState(qc), WIKI_LISTS_REFETCH_INTERVAL_MS, () => invalidateWikiLists(qc))
+}
+
+/** QueryClient 의 목록 무효화 간격 조절 상태 — 없으면 만든다. 이벤트·내 저장(onOwnWikiTitleSaved)이 같은 상태를 쓴다. */
+function listsThrottleState(qc: QueryClient): Throttle {
+  let state = listsThrottles.get(qc)
+  if (!state) listsThrottles.set(qc, (state = { last: -Infinity }))
+  return state
 }
 
 /**
- * QueryClient 별로 수정 이벤트가 마지막으로 실어 온 페이지 제목(WP-2687 리뷰).
+ * QueryClient 별로 마지막으로 안 페이지 제목 — 수정 이벤트가 실어 온 제목과 내가 저장한 제목(WP-2687 리뷰).
  * 상세·트리 캐시가 없어 옛 제목을 모르는 페이지도, 같은 제목으로 연달아 오는 본문 저장 이벤트는 두 번째부터 「안 바뀜」으로 판정하게 한다 —
  * 그렇지 않으면 다른 사람이 타이핑하는 동안 5초마다 목록을 다시 받는다. 목록 캐시가 있을 때만 적어 편집 이벤트마다 쌓이지 않게 한다.
  */
 const lastEventTitles = new WeakMap<QueryClient, Map<number, string>>()
 
+/** 「최근」·「즐겨찾기」 목록 행 — 둘 다 pageId·title·spaceId·ancestorTitles 를 싣는다. */
+type WikiListRow = WikiRecentItem | WikiStarredItem
+
+/** 「최근」·「즐겨찾기」 목록 캐시의 행을 모두 모은다 — 두 목록을 연 적 없으면 빈 배열. */
+function wikiListRows(qc: QueryClient): WikiListRow[] {
+  const recent = qc.getQueryData<InfiniteData<WikiRecentPage>>(wikiKeys.recent())
+  const starred = qc.getQueryData<InfiniteData<WikiStarredPage>>(wikiKeys.starred())
+  return [
+    ...(recent?.pages ?? []).flatMap((pg) => pg.items),
+    ...(starred?.pages ?? []).flatMap((pg) => pg.items),
+  ]
+}
+
+/** 페이지의 마지막으로 안 제목을 적는다. 목록이 열려 있을 때만 부른다(호출 쪽이 거른다) — 판정할 목록이 없을 때 편집마다 쌓이지 않게. */
+function rememberTitle(qc: QueryClient, pageId: number, title: string) {
+  let seen = lastEventTitles.get(qc)
+  if (!seen) lastEventTitles.set(qc, (seen = new Map()))
+  seen.set(pageId, title)
+}
+
+/**
+ * 페이지의 가장 최근에 안 제목 하나를 돌려준다(WP-2687 리뷰) — 마지막 이벤트·저장 제목 → 목록 행 → 상세 → 트리 순.
+ * 여러 캐시의 옛 제목 중 하나라도 다르면 「바뀜」으로 보면, 제목이 한 번 바뀐 뒤 낡은 채 남은 비활성 상세·트리 캐시 때문에
+ * 다른 사람이 본문을 저장할 때마다 목록을 다시 받는다. 그래서 가장 새것 하나와만 비교한다. 모르면 undefined.
+ */
+function latestKnownTitle(
+  qc: QueryClient,
+  pageId: number,
+  spaceId: number | undefined,
+  rows: WikiListRow[],
+): string | undefined {
+  const last = lastEventTitles.get(qc)?.get(pageId)
+  if (last !== undefined) return last
+  const row = rows.find((r) => r.pageId === pageId)
+  if (row) return row.title
+  const detail = qc.getQueryData<WikiPageDetail>(wikiKeys.page(pageId))
+  if (detail) return detail.title
+  // 스페이스를 알면 그 트리만 본다 — 편집 이벤트마다 캐시된 모든 스페이스 트리를 훑지 않게.
+  const treeKey = typeof spaceId === 'number' ? wikiKeys.tree(spaceId) : wikiKeys.trees()
+  for (const [, tree] of qc.getQueriesData<WikiPageSummary[]>({ queryKey: treeKey })) {
+    const hit = tree?.find((x) => x.id === pageId)
+    if (hit) return hit.title
+  }
+  return undefined
+}
+
+/**
+ * 내가 제목을 저장했을 때 「최근」·「즐겨찾기」를 갱신한다(WP-2687 리뷰) — useSaveTitle 이 부른다.
+ * 내가 바꾼 것은 기다리지 않고 바로 다시 받되 이벤트 쪽 간격 조절 상태에 마지막 실행으로 적어(예약된 뒤늦은 실행은 대신한다) 몰아 받지 않고,
+ * 저장한 제목을 마지막으로 안 제목으로 적어 곧 돌아올 내 이벤트 메아리(같은 제목)가 목록을 한 번 더 받지 않게 한다.
+ * 목록 쿼리가 캐시에 없으면(연 적 없음) 아무것도 하지 않는다.
+ */
+export function onOwnWikiTitleSaved(qc: QueryClient, pageId: number, title: string) {
+  // 행이 아직 없어도 첫 조회가 도는 중일 수 있다 — 저장 전 상태로 만든 응답이 옛 제목을 남기지 않게, 목록 쿼리가 있으면 다시 받는다.
+  const cache = qc.getQueryCache()
+  if (!cache.find({ queryKey: wikiKeys.recent(), exact: true }) && !cache.find({ queryKey: wikiKeys.starred(), exact: true })) return
+  // 메아리가 응답보다 먼저 와 이미 이 제목으로 다시 받았으면(이벤트는 커밋 뒤에 온다) 한 번 더 받지 않는다.
+  if (lastEventTitles.get(qc)?.get(pageId) === title) return
+  rememberTitle(qc, pageId, title)
+  // 내 저장은 기다리지 않고 바로 다시 받되, 간격 조절의 마지막 실행 시각으로 적어 이어지는 이벤트와 몰아 받지 않게 한다.
+  runNow(listsThrottleState(qc), () => invalidateWikiLists(qc))
+}
+
 /**
  * 이 수정 이벤트가 「최근」·「즐겨찾기」에 보이는 글자(자기 제목·상위 경로 제목)를 바꿨는지 판정한다(WP-2687).
- * 본문만 바뀐 저장(같은 제목)마다 목록을 다시 받지 않도록, 캐시에 남은 옛 제목과 이벤트의 새 제목을 비교한다.
+ * 본문만 바뀐 저장(같은 제목)마다 목록을 다시 받지 않도록, 가장 최근에 안 옛 제목(latestKnownTitle)과 이벤트의 새 제목을 비교한다.
  * 두 목록 캐시에 행이 하나도 없으면(보지 않은 목록) 무효화할 것이 없으니 false.
  * 옛 제목을 알 수 없거나 이벤트에 제목이 없으면 보수적으로, 영향받을 수 있는 행(같은 스페이스의 상위 경로 행·그 페이지 행)이 있을 때만 true.
  */
 function pageTitleChanged(qc: QueryClient, p: WikiPagePayload): boolean {
-  const recent = qc.getQueryData<InfiniteData<WikiRecentPage>>(wikiKeys.recent())
-  const starred = qc.getQueryData<InfiniteData<WikiStarredPage>>(wikiKeys.starred())
-  const rows = [
-    ...(recent?.pages ?? []).flatMap((pg) => pg.items),
-    ...(starred?.pages ?? []).flatMap((pg) => pg.items),
-  ]
+  const rows = wikiListRows(qc)
   if (rows.length === 0) return false
   const pageId = p.pageId
-  const oldTitles: string[] = []
+  let oldTitle: string | undefined
   if (typeof pageId === 'number') {
-    const detail = qc.getQueryData<WikiPageDetail>(wikiKeys.page(pageId))
-    if (detail) oldTitles.push(detail.title)
-    // 스페이스를 알면 그 트리만 본다 — 편집 이벤트마다 캐시된 모든 스페이스 트리를 훑지 않게.
-    const treeKey = typeof p.spaceId === 'number' ? wikiKeys.tree(p.spaceId) : wikiKeys.trees()
-    for (const [, tree] of qc.getQueriesData<WikiPageSummary[]>({ queryKey: treeKey })) {
-      const hit = tree?.find((x) => x.id === pageId)
-      if (hit) oldTitles.push(hit.title)
-    }
-    for (const r of rows) if (r.pageId === pageId) oldTitles.push(r.title)
-    let seen = lastEventTitles.get(qc)
-    if (!seen) lastEventTitles.set(qc, (seen = new Map()))
-    const last = seen.get(pageId)
-    if (last !== undefined) oldTitles.push(last)
-    if (typeof p.title === 'string') seen.set(pageId, p.title)
+    oldTitle = latestKnownTitle(qc, pageId, p.spaceId, rows)
+    // 제목 없는 이벤트(옛 서버·복원 등)는 제목을 바꿨을 수 있어, 적어 둔 제목을 버리고 다음엔 목록 행 등 새 캐시로 판정한다.
+    if (typeof p.title === 'string') rememberTitle(qc, pageId, p.title)
+    else lastEventTitles.get(qc)?.delete(pageId)
   }
-  if (typeof p.title === 'string' && oldTitles.length > 0) return oldTitles.some((t) => t !== p.title)
+  if (typeof p.title === 'string' && oldTitle !== undefined) return oldTitle !== p.title
   return rows.some((r) => (r.spaceId === p.spaceId && r.ancestorTitles.length > 0) || r.pageId === pageId)
 }
 

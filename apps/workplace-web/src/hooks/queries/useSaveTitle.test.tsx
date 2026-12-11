@@ -16,8 +16,10 @@ describe('useSaveTitle — 최근·즐겨찾기 갱신', () => {
 
   test('제목 저장에 성공하면 최근·즐겨찾기 목록을 무효화한다', async () => {
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
-    client.setQueryData(wikiKeys.recent(), { pages: [], pageParams: [] })
-    client.setQueryData(wikiKeys.starred(), { pages: [], pageParams: [] })
+    // 하위 페이지(5)의 상위 경로에 이 페이지(3)의 옛 제목이 실린 행 — 목록을 연 상태.
+    const row = { pageId: 5, title: '자식', spaceId: 1, spaceName: 'S', ancestorTitles: ['옛 부모'], url: '/x' }
+    client.setQueryData(wikiKeys.recent(), { pages: [{ items: [{ ...row, lastAction: 'VIEWED', lastAt: '2026-01-01T00:00:00Z' }], nextCursor: null }], pageParams: [undefined] })
+    client.setQueryData(wikiKeys.starred(), { pages: [{ items: [{ ...row, starredAt: '2026-01-01T00:00:00Z' }], nextCursor: null }], pageParams: [undefined] })
     vi.spyOn(wikiApi, 'savePageTitle').mockResolvedValue({ data: { id: 3, title: '새 부모' } } as never)
     const wrapper = ({ children }: { children: ReactNode }) => (
       <QueryClientProvider client={client}>{children}</QueryClientProvider>
