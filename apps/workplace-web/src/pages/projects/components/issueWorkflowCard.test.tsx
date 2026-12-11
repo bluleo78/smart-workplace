@@ -1061,6 +1061,24 @@ describe('AI 작업 단계 카드 — 담당 바꾸기 단추', () => {
     expect(await screen.findByRole('button', { name: '담당 바꾸기' })).toBeInTheDocument()
   })
 
+  // WP-2698: 서버가 싣는 reassignScope 가 있으면 그 값이 단추를 정한다(역할 없는 ANY 노드도 보인다).
+  test('serverScopeANY_roleless_showsButton_WP2698', async () => {
+    open({ ...runningView, currentNode: { ...runningView.currentNode, roleKey: null, reassignScope: 'ANY' } }, { isManager: true })
+    expect(await screen.findByRole('button', { name: '담당 바꾸기' })).toBeInTheDocument()
+  })
+
+  test('serverScopeAbsent_roleless_noButton_WP2698', async () => {
+    open({ ...runningView, currentNode: { ...runningView.currentNode, roleKey: null } }, { isManager: true })
+    await screen.findByText('구현 질문 답변')
+    expect(screen.queryByRole('button', { name: '담당 바꾸기' })).not.toBeInTheDocument()
+  })
+
+  test('serverScopeNull_withRole_noButton_WP2698', async () => {
+    open(withRole({ currentNode: { ...runningView.currentNode, roleKey: 'dev', reassignScope: null } }), { isManager: true })
+    await screen.findByText('구현 질문 답변')
+    expect(screen.queryByRole('button', { name: '담당 바꾸기' })).not.toBeInTheDocument()
+  })
+
   test('nodeWithoutRole_noButton', async () => {
     open(runningView, { isManager: true })
     await screen.findByText('구현 질문 답변')

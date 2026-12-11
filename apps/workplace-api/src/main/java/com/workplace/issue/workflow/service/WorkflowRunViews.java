@@ -26,6 +26,7 @@ import com.workplace.issue.workflow.dto.IssueWorkflowView.LimitWait;
 import com.workplace.issue.workflow.dto.IssueWorkflowView.NodeRunSummary;
 import com.workplace.issue.workflow.dto.IssueWorkflowView.NodeView;
 import com.workplace.issue.workflow.dto.IssueWorkflowView.OutcomeView;
+import com.workplace.issue.workflow.dto.IssueWorkflowView.ReassignScope;
 import com.workplace.issue.workflow.dto.IssueWorkflowView.RequiredOutput;
 import com.workplace.issue.workflow.dto.IssueWorkflowView.SuspendReason;
 import com.workplace.issue.workflow.repository.NodeRunRow;
@@ -130,18 +131,30 @@ class WorkflowRunViews {
   private record OutcomeOptions(Outcome outcome, Options options) {}
 
   /**
-   * 담당 바꾸기 후보 id(WP-2691) — 게시 스냅샷이 아닌 LIVE 담당 지정(s.members())에서 읽어 서버 reassign 검증과 같은 원천을 쓴다. 진행 중
-   * 실행의 작업 노드 가운데 역할이 있거나 직접 지정(assign: direct)인 노드에서만 싣는다(WP-2697) — 직접 지정 노드도 담당 바꾸기 창이 열리므로 그
-   * 노드의 LIVE 지정 구성원(0명이면 빈 목록)을 싣는다. 역할도 직접 지정도 없는 노드는 nodeIds 가 활성 구성원 전체라 매 조회마다 큰 목록을 싣지 않으려고 빈
-   * 목록으로 둔다.
+   * 담당 바꾸기 후보 id(WP-2691) — 게시 스냅샷이 아닌 LIVE 담당 지정(s.members())에서 읽어 서버 reassign 검증과 같은 원천을 쓴다. 범위는
+   * {@link #reassignScope} 를 따른다(WP-2698): ROLE·DIRECT 면 그 노드의 LIVE 구성원(직접 지정 0명이면 빈 목록, WP-2697)을
+   * 싣고, ANY 는 nodeIds 가 활성 구성원 전체라 매 조회마다 큰 목록을 싣지 않으려고 빈 목록으로 둔다(웹이 프로젝트 구성원 목록에서 고른다). null 이면 빈
+   * 목록.
    */
-  private static List<Long> reassignCandidateIds(Snapshot s, Node node, RunState state) {
-    boolean reassignable =
-        node != null
-            && state.isActive()
-            && NodeTypes.isTask(node)
-            && (node.roleKey() != null || node.assignDirect());
-    return reassignable ? s.members().nodeIds(node) : List.of();
+  private static List<Long> reassignCandidateIds(Snapshot s, Node node, ReassignScope scope) {
+    boolean listed = scope == ReassignScope.ROLE || scope == ReassignScope.DIRECT;
+    return listed ? s.members().nodeIds(node) : List.of();
+  }
+
+  /**
+   * 담당 바꾸기 범위(WP-2698) — 진행 중 실행의 작업 노드만 바꿀 수 있고(아니면 null), 역할이 있으면 ROLE·직접 지정이면 DIRECT·둘 다 아니면 ANY
+   * (활성 구성원 누구나). 웹이 후보 목록을 쓸지 프로젝트 구성원 목록을 쓸지 가르는 근거다. 이슈 view 와 실행 상세가 같은 판정을 쓰게 여기 한 곳에 둔다.
+   *
+   * @param active 실행이 진행 중(RUNNING·WAITING·SUSPENDED)인지
+   */
+  static ReassignScope reassignScope(Node node, boolean active) {
+    if (node == null || !active || !NodeTypes.isTask(node)) {
+      return null;
+    }
+    if (node.roleKey() != null) {
+      return ReassignScope.ROLE;
+    }
+    return node.assignDirect() ? ReassignScope.DIRECT : ReassignScope.ANY;
   }
 
   /** view 를 조립한다. */
@@ -163,7 +176,8 @@ class WorkflowRunViews {
       ids.addAll(current.assigneeIds());
     }
     choices.forEach(c -> ids.addAll(c.options().candidates()));
-    List<Long> reassignCandidateIds = reassignCandidateIds(s, node, state);
+    ReassignScope reassignScope = reassignScope(node, state.isActive());
+    List<Long> reassignCandidateIds = reassignCandidateIds(s, node, reassignScope);
     ids.addAll(reassignCandidateIds);
     List<NodeRunRow> passed = passedVisits(s, current);
     // 넘겨받은 의견 — 보낸 방문과 삭제되지 않은 댓글이 모두 있을 때만(WP-2266).
@@ -208,7 +222,8 @@ class WorkflowRunViews {
                 handoffComment == null ? null : handoff(model, sender, handoffComment, users),
                 questionMentions(questionMentionIds, users),
                 limitWait(s, current),
-                summaries(reassignCandidateIds, users));
+                summaries(reassignCandidateIds, users),
+                reassignScope);
 
     List<OutcomeView> outcomeViews = new ArrayList<>();
     for (OutcomeOptions c : choices) {

@@ -46,7 +46,12 @@ export interface WorkflowNodeView {
   limitWait?: LimitWaitView | null
   /** 담당 바꾸기 후보(WP-2691) — 서버가 LIVE 담당 지정에서 읽어 싣는다(진행 중 실행의 작업 노드이고 역할 또는 직접 지정이 있을 때 그 구성원, 아니면 [] — WP-2697). 옛 서버 응답엔 없어 화면이 게시 스냅샷으로 되돌아간다. */
   reassignCandidates?: WorkflowUser[]
+  /** 담당 바꾸기 범위(WP-2698) — 서버가 이 노드의 후보 범위를 판정해 싣는다(ROLE 역할 구성원·DIRECT 직접 지정 구성원·ANY 역할 없는 노드의 활성 구성원). null 이면 서버가 바꿀 수 없다고 본 것(단추 숨김), 칸이 없으면 옛 서버 응답(옛 규칙으로 판정). */
+  reassignScope?: ReassignScope | null
 }
+
+/** 담당 바꾸기 후보 범위(WP-2698) — 서버 IssueWorkflowView.NodeView.reassignScope 와 같은 값 */
+export type ReassignScope = 'ROLE' | 'DIRECT' | 'ANY'
 
 /** 사용 한도 대기 정보 — 서버 IssueWorkflowView.NodeView.limitWait 와 같은 모양(WP-2401). resetsAt 이 null 이면 풀리는 시각을 모른다. */
 export interface LimitWaitView {

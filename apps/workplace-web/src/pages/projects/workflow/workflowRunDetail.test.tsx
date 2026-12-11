@@ -875,6 +875,39 @@ describe('실행 상세 — 담당 바꾸기', () => {
     expect(await screen.findByRole('menuitem', { name: '담당 바꾸기' })).toBeInTheDocument()
   })
 
+  // WP-2698: 실행 상세 응답의 run.reassignScope 로 메뉴를 판정한다. 칸이 없는 옛 응답이면 옛 규칙(역할·직접 지정)으로 돌아간다.
+  const plainWithScope = (reassignScope: string | null) => { const d = detail('RUNNING'); return { ...d, events: [], run: { ...d.run, reassignScope } } }
+  const plain = () => ({ ...detail('RUNNING'), events: [] })
+
+  it('plainNode_runScopeAny_menuHasReassign_WP2698', async () => {
+    const { user } = setup(plainWithScope('ANY'), { canManage: true })
+    await user.click(await screen.findByRole('button', { name: '실행 메뉴' }))
+    expect(await screen.findByRole('menuitem', { name: '담당 바꾸기' })).toBeInTheDocument()
+  })
+
+  it('plainNode_runWithoutScope_noReassign_WP2698', async () => {
+    const { user } = setup(plain(), { canManage: true })
+    // 실행 취소 항목은 남으므로 메뉴는 열리고, 담당 바꾸기만 없어야 한다.
+    await user.click(await screen.findByRole('button', { name: '실행 메뉴' }))
+    await screen.findByRole('menuitem', { name: /실행 취소/ })
+    expect(screen.queryByRole('menuitem', { name: '담당 바꾸기' })).not.toBeInTheDocument()
+  })
+
+  it('roleNode_runScopeNull_noReassign_WP2698', async () => {
+    // 서버가 null(바꿀 수 없음)이라 하면 역할 노드라도 옛 규칙으로 되돌아가지 않는다.
+    const d = withRole('RUNNING') as { run: Record<string, unknown> }
+    const { user } = setup({ ...d, run: { ...d.run, reassignScope: null } }, { canManage: true })
+    await user.click(await screen.findByRole('button', { name: '실행 메뉴' }))
+    await screen.findByRole('menuitem', { name: /실행 취소/ })
+    expect(screen.queryByRole('menuitem', { name: '담당 바꾸기' })).not.toBeInTheDocument()
+  })
+
+  it('roleNode_runWithoutScope_menuHasReassign_WP2698', async () => {
+    const { user } = setup(withRole('RUNNING'), { canManage: true })
+    await user.click(await screen.findByRole('button', { name: '실행 메뉴' }))
+    expect(await screen.findByRole('menuitem', { name: '담당 바꾸기' })).toBeInTheDocument()
+  })
+
   it('ended_noReassignMenu', async () => {
     setup(withRole('COMPLETED'), { canManage: true })
     await screen.findByText(/실행 #7/)

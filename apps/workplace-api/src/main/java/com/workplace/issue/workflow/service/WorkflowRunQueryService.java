@@ -214,7 +214,10 @@ public class WorkflowRunQueryService {
             WorkflowRunViews.user(run.startedBy(), users),
             run.startedAt(),
             run.endedAt(),
-            run.contextJson());
+            run.contextJson(),
+            WorkflowRunViews.reassignScope(
+                model.nodes().get(run.currentNode()),
+                WorkflowRunRepository.ACTIVE_STATUSES.contains(run.status())));
     List<NodeRunItem> visits = new ArrayList<>();
     for (NodeRunRow r : nodeRuns) {
       visits.add(

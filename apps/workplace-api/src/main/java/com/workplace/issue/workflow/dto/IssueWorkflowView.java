@@ -62,6 +62,9 @@ public record IssueWorkflowView(
    * @param limitWait 지금 방문이 담당 AI 계정 사용 한도를 기다리는 중이면 그 내용, 아니면 null(WP-2401)
    * @param reassignCandidates 「담당 바꾸기」 후보 — 진행 중 실행의 작업 노드이고 역할 또는 직접 지정이 있을 때 LIVE 담당 지정(서버
    *     reassign 검증과 같은 원천)의 구성원, 아니면 빈 목록(WP-2691·WP-2697). 게시 스냅샷이 아니라 게시 뒤 바뀐 담당 지정을 반영한다
+   * @param reassignScope 「담당 바꾸기」 후보의 범위(WP-2698) — ROLE(역할 구성원)·DIRECT(직접 지정 구성원)·ANY(역할도 직접 지정도
+   *     없어 활성 구성원 누구나; 후보 목록은 싣지 않고 웹이 프로젝트 구성원 목록에서 고른다). 바꿀 수 없으면(진행 중 아님·작업 노드 아님) null — 칸은 항상
+   *     있다
    */
   public record NodeView(
       String key,
@@ -77,7 +80,18 @@ public record IssueWorkflowView(
       HandoffView handoff,
       List<MentionResponse> questionMentions,
       LimitWait limitWait,
-      List<UserSummary> reassignCandidates) {}
+      List<UserSummary> reassignCandidates,
+      ReassignScope reassignScope) {}
+
+  /** 「담당 바꾸기」 후보의 범위(WP-2698) — 노드가 어떻게 담당을 정하느냐에 따른다. */
+  public enum ReassignScope {
+    /** 노드 역할(roleKey)의 구성원. */
+    ROLE,
+    /** 노드에 직접 지정(assign: direct)한 구성원. */
+    DIRECT,
+    /** 역할도 직접 지정도 없는 노드 — 활성 구성원 누구나. */
+    ANY
+  }
 
   /**
    * 담당 AI 계정 사용 한도 대기(WP-2401) — 지금 방문이 한도 때문에 멈추지 않고 기다리는 중임을 보인다.

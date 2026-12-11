@@ -1,5 +1,6 @@
 // 담당 바꾸기 창(WP-2242) — 후보(역할 구성원)·지금 담당 처음 체크·바꾸기 비활성·요청 본문·STALE·후보 없음 안내.
-import { screen, waitFor } from '@testing-library/react'
+// WP-2698: 범위 ANY — 부제·프로젝트 구성원 후보(비활성 제외)·빈 안내와 프로젝트 설정 링크.
+import { screen, waitFor, within } from '@testing-library/react'
 import { http, HttpResponse } from 'msw'
 import { describe, expect, test, vi } from 'vitest'
 
@@ -16,12 +17,13 @@ const model = {
 }
 const cur = [{ id: 1, username: '김', name: '김', kind: 'HUMAN' as const }]
 
-function setup(opts: { memberList?: object[]; status?: number; body?: object; assignees?: typeof cur; roleUsernames?: string[]; viewStatus?: number; roleKey?: string | null; reassignCandidates?: { id: number; username: string; name: string; kind: 'HUMAN' | 'AGENT' }[] } = {}) {
+function setup(opts: { memberList?: object[]; status?: number; body?: object; assignees?: typeof cur; roleUsernames?: string[]; viewStatus?: number; roleKey?: string | null; scope?: 'ROLE' | 'DIRECT' | 'ANY'; reassignCandidates?: { id: number; username: string; name: string; kind: 'HUMAN' | 'AGENT' }[] } = {}) {
   const posts: Record<string, unknown>[] = []
   const onDone = vi.fn()
   const m = opts.roleUsernames ? { ...model, roles: [{ key: 'dev', name: '개발자', memberUsernames: opts.roleUsernames }] } : model
   const r = renderScreen(
     <ReassignDialog open onOpenChange={() => {}} issueId={7} projectKey="WP" revision={4}
+      scope={opts.scope ?? (opts.roleKey === null ? 'DIRECT' : 'ROLE')}
       node={{ key: 'impl', name: '구현', roleKey: opts.roleKey === undefined ? 'dev' : opts.roleKey }} model={m as never} currentAssignees={opts.assignees ?? cur} onDone={onDone} />,
     {
       handlers: [
@@ -147,5 +149,28 @@ describe('담당 바꾸기 창', () => {
     // 첫 그림(view 로딩 중)에는 안내 문구가 없다.
     expect(screen.queryByText(/바꿀 수 있는 다른 구성원이 없어요/)).not.toBeInTheDocument()
     expect(await screen.findByText(/바꿀 수 있는 다른 구성원이 없어요/)).toBeInTheDocument()
+  })
+
+  test('anyScope_listsActiveProjectMembers_ignoresEmptyLive_WP2698', async () => {
+    const list = [member(1, '김'), member(3, '개발봇', 'AGENT'), { ...member(5, '퇴사'), active: false }]
+    const { user, posts, onDone } = setup({ scope: 'ANY', roleKey: null, reassignCandidates: [], memberList: list })
+    expect(await screen.findByText('구현 · 프로젝트 구성원 누구나')).toBeInTheDocument()
+    const ul = await screen.findByRole('list', { name: '프로젝트 구성원' })
+    expect(within(ul).getByRole('checkbox', { name: '김' })).toBeChecked()
+    expect(within(ul).getByRole('checkbox', { name: '개발봇' })).toBeInTheDocument()
+    expect(within(ul).queryByRole('checkbox', { name: '퇴사' })).not.toBeInTheDocument()
+    expect(within(ul).getByText('지금 담당')).toBeInTheDocument()
+    await user.click(within(ul).getByRole('checkbox', { name: '김' }))
+    await user.click(within(ul).getByRole('checkbox', { name: '개발봇' }))
+    await user.click(screen.getByRole('button', { name: '바꾸기' }))
+    await waitFor(() => expect(posts).toEqual([{ nodeKey: 'impl', expectedRevision: 4, assigneeIds: [3] }]))
+    await waitFor(() => expect(onDone).toHaveBeenCalled())
+  })
+
+  test('anyScope_onlyCurrentMember_showsGuideAndSettingsLink_WP2698', async () => {
+    setup({ scope: 'ANY', roleKey: null, reassignCandidates: [], memberList: [member(1, '김')] })
+    expect(await screen.findByText('바꿀 수 있는 다른 구성원이 없어요. 프로젝트에 구성원을 더해 주세요.')).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: '프로젝트 설정' })).toHaveAttribute('href', '/projects/WP/settings')
+    expect(screen.getByRole('button', { name: '바꾸기' })).toBeDisabled()
   })
 })
