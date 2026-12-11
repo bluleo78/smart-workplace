@@ -16,7 +16,7 @@ const model = {
 }
 const cur = [{ id: 1, username: '김', name: '김', kind: 'HUMAN' as const }]
 
-function setup(opts: { memberList?: object[]; status?: number; body?: object; assignees?: typeof cur; roleUsernames?: string[] } = {}) {
+function setup(opts: { memberList?: object[]; status?: number; body?: object; assignees?: typeof cur; roleUsernames?: string[]; viewStatus?: number; reassignCandidates?: { id: number; username: string; name: string; kind: 'HUMAN' | 'AGENT' }[] } = {}) {
   const posts: Record<string, unknown>[] = []
   const onDone = vi.fn()
   const m = opts.roleUsernames ? { ...model, roles: [{ key: 'dev', name: '개발자', memberUsernames: opts.roleUsernames }] } : model
@@ -25,6 +25,9 @@ function setup(opts: { memberList?: object[]; status?: number; body?: object; as
       node={{ key: 'impl', name: '구현', roleKey: 'dev' }} model={m as never} currentAssignees={opts.assignees ?? cur} onDone={onDone} />,
     {
       handlers: [
+        // 서버 view — reassignCandidates 가 없으면 옛 응답(폴백), 있으면 LIVE 후보(WP-2691)
+        http.get(`${API}/issues/7/workflow`, () =>
+          opts.viewStatus ? HttpResponse.json({ message: 'x' }, { status: opts.viewStatus }) : HttpResponse.json({ runId: 1, revision: 4, currentNode: { key: 'impl', type: 'human_task', assignees: cur, ...(opts.reassignCandidates ? { reassignCandidates: opts.reassignCandidates } : {}) } })),
         http.get(`${API}/projects/WP/members`, () => HttpResponse.json(opts.memberList ?? members)),
         http.post(`${API}/issues/7/workflow/reassign`, async ({ request }) => {
           posts.push((await request.json()) as Record<string, unknown>)
@@ -91,5 +94,38 @@ describe('담당 바꾸기 창', () => {
     expect(await screen.findByText('바꿀 수 있는 다른 구성원이 없어요. 워크플로우 담당 지정에서 역할에 사람을 더해 주세요.')).toBeInTheDocument()
     expect(screen.getByRole('link', { name: '워크플로우 열기' })).toHaveAttribute('href', '/projects/WP/workflow')
     expect(screen.getByRole('button', { name: '바꾸기' })).toBeDisabled()
+  })
+
+  test('liveCandidates_overrideStaleModel_pickSecondSendsItsId', async () => {
+    // 모델(게시 스냅샷)엔 1명뿐이지만 서버 LIVE 후보는 2명 — 프로젝트 구성원 조회로 풀지 않고 그 값을 쓴다.
+    const live = [cur[0], { id: 9, username: 'new', name: '새사람', kind: 'AGENT' as const }]
+    const { user, posts } = setup({ roleUsernames: ['김'], reassignCandidates: live, memberList: [] })
+    expect(await screen.findByRole('checkbox', { name: '김' })).toBeChecked()
+    await user.click(screen.getByRole('checkbox', { name: '새사람' }))
+    await user.click(screen.getByRole('checkbox', { name: '김' }))
+    await user.click(screen.getByRole('button', { name: '바꾸기' }))
+    await waitFor(() => expect(posts).toEqual([{ nodeKey: 'impl', expectedRevision: 4, assigneeIds: [9] }]))
+  })
+
+  test('liveCandidatesOnlyCurrent_showsGuide', async () => {
+    setup({ reassignCandidates: cur })
+    expect(await screen.findByText('바꿀 수 있는 다른 구성원이 없어요. 워크플로우 담당 지정에서 역할에 사람을 더해 주세요.')).toBeInTheDocument()
+    expect(screen.queryByRole('checkbox', { name: '박' })).not.toBeInTheDocument()
+  })
+
+  test('viewRequestFails500_fallsBackToModelAndProjectMembers', async () => {
+    // view 조회가 500 이어도 옛 방식(model memberUsernames + 프로젝트 구성원)으로 후보가 나온다.
+    setup({ viewStatus: 500 })
+    expect(await screen.findByRole('checkbox', { name: '김' })).toBeChecked()
+    expect(screen.getByRole('checkbox', { name: '박' })).toBeInTheDocument()
+    expect(screen.getByRole('checkbox', { name: '개발봇' })).toBeInTheDocument()
+    expect(screen.queryByRole('checkbox', { name: '역할밖' })).not.toBeInTheDocument()
+  })
+
+  test('loading_noGuideYet', async () => {
+    setup({ roleUsernames: ['김'] })
+    // 첫 그림(view 로딩 중)에는 안내 문구가 없다.
+    expect(screen.queryByText(/바꿀 수 있는 다른 구성원이 없어요/)).not.toBeInTheDocument()
+    expect(await screen.findByText(/바꿀 수 있는 다른 구성원이 없어요/)).toBeInTheDocument()
   })
 })

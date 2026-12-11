@@ -44,6 +44,8 @@ export interface WorkflowNodeView {
   questionMentions?: { id: number; name: string; kind: string }[]
   /** 지금 방문이 담당 AI 계정의 사용 한도 때문에 기다리는 중이면 그 정보(WP-2401) — 아니면 null, 옛 서버 응답엔 없음 */
   limitWait?: LimitWaitView | null
+  /** 담당 바꾸기 후보(WP-2691) — 서버가 LIVE 담당 지정에서 읽어 싣는다(작업 노드면 후보, 아니면 []). 옛 서버 응답엔 없어 화면이 게시 스냅샷으로 되돌아간다. */
+  reassignCandidates?: WorkflowUser[]
 }
 
 /** 사용 한도 대기 정보 — 서버 IssueWorkflowView.NodeView.limitWait 와 같은 모양(WP-2401). resetsAt 이 null 이면 풀리는 시각을 모른다. */
