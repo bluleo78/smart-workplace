@@ -496,10 +496,10 @@ function slowSetsidShim() {
   }
   return { shim, env: { ...process.env, PATH: `${shim}:${process.env.PATH}` } };
 }
-// 끝날 때까지(running 이 아닐 때까지) 기다린 상태 — 짧은 명령만 띄우므로 몇 초면 끝난다.
-function waitDone(main, key) {
+// 끝날 때까지(running 이 아닐 때까지) 기다린 상태 — 짧은 명령만 띄우므로 몇 초면 끝난다. runJob 은 bg-job 을 부르는 함수(사본 bg-job 이면 그것).
+function waitDone(main, key, runJob = job) {
   for (let i = 0; i < 100; i++) {
-    const s = job(['status', main, key]).stdout.trim();
+    const s = runJob(['status', main, key]).stdout.trim();
     if (s !== 'running') return s;
     spawnSync('sleep', ['0.1']);
   }
@@ -812,6 +812,114 @@ test('bg-job start: 재진입 표시가 env 에 있어도 작업은 잠금을 �
   } finally {
     jobIn(ai, ['stop', main, 'WP-24']);
   }
+});
+
+// WP-2693 — work-loop 이 IDLE 을 보내 세션 하트비트 파일이 지워져도, bg-job 이 도는 동안은 그 이슈로 하트비트가 이어져야 서버가 AI 를 응답 없음으로 보지 않는다.
+// scripts 폴더를 임시 폴더로 복사하고 그 안의 gw-heartbeat 를 「받은 키를 HB_LOG 에 적는」 가짜로 바꿔, 사본의 bg-job 으로 곁 루프를 본다.
+function hbJob({ fakeHb = '#!/bin/sh\necho "$1" >> "$HB_LOG"\n' } = {}) {
+  const copy = jobTmp('gw-hbscripts-');
+  cpSync(scripts, copy, { recursive: true });
+  writeFileSync(join(copy, 'gw-heartbeat'), fakeHb);
+  chmodSync(join(copy, 'gw-heartbeat'), 0o755);
+  const hbLog = join(jobTmp('gw-hblog-'), 'hb.log');
+  const env = { PATH: process.env.PATH, HOME: home, HB_LOG: hbLog, GW_BG_HEARTBEAT_SEC: '1' };
+  const run = (args) => spawnSync(join(copy, 'bg-job'), args, { encoding: 'utf8', env });
+  return { run, hbLog, copy, env };
+}
+function hbLines(hbLog) {
+  return existsSync(hbLog) ? readFileSync(hbLog, 'utf8').split('\n').filter(Boolean) : [];
+}
+// 끝난/멈춘 작업의 pid 파일에서 pid(= 프로세스 그룹 번호)를 읽는다.
+function jobPid(main, key) {
+  return readFileSync(join(main, '.work-loop', 'state', 'jobs', key + '.pid'), 'utf8').trim().split('-')[0];
+}
+
+test('bg-job start: 이슈 키 작업이 도는 동안 GW_BG_HEARTBEAT_SEC 마다 gw-heartbeat <키> 를 부른다 (WP-2693)', () => {
+  const { run, hbLog } = hbJob();
+  const main = jobTmp('gw-main-');
+  const work = jobTmp('gw-work-');
+  assert.match(run(['start', main, 'WP-1', work, '--', 'sleep', '5']).stdout, /^started \d+$/m);
+  assert.equal(waitDone(main, 'WP-1', run), 'passed');
+  const lines = hbLines(hbLog);
+  // 첫 호출은 곧바로(약 1초 안), 이후 1초마다 — 5초 작업이면 넉넉히 3번 이상이 기대되나 느린 CI 를 위해 2번 이상만 본다.
+  assert.ok(lines.length >= 2, '하트비트가 두 번 이상: ' + lines.length);
+  assert.ok(lines.every((l) => l === 'WP-1'), lines.join(','));
+});
+
+test('bg-job start: 이슈 키가 아닌 작업(green)은 하트비트를 보내지 않는다 (WP-2693)', () => {
+  const { run, hbLog } = hbJob();
+  const main = jobTmp('gw-main-');
+  const work = jobTmp('gw-work-');
+  run(['start', main, 'green', work, '--', 'sleep', '3']);
+  assert.equal(waitDone(main, 'green', run), 'passed');
+  assert.deepEqual(hbLines(hbLog), []);
+});
+
+test('bg-job: 작업이 끝나거나 stop 하면 곁 루프가 남지 않는다 (WP-2693)', () => {
+  const { run, hbLog } = hbJob();
+  const work = jobTmp('gw-work-');
+  // (a) 정상 종료 — 끝난 뒤 1초 안에 그룹에 프로세스가 없다(진행 중이던 sleep 도 남기지 않는다).
+  const mainA = jobTmp('gw-main-');
+  run(['start', mainA, 'WP-2', work, '--', 'sleep', '2']);
+  assert.equal(waitDone(mainA, 'WP-2', run), 'passed');
+  spawnSync('sleep', ['1']);
+  assert.equal(groupAlive(jobPid(mainA, 'WP-2')), false, '정상 종료 뒤 곁 루프가 남았다');
+  // (b) stop — ok 뒤 그룹에 프로세스가 없다. stop 이 pid 파일을 지우므로 start 출력에서 pid 를 읽는다.
+  const mainB = jobTmp('gw-main-');
+  const started = run(['start', mainB, 'WP-3', work, '--', 'sleep', '30']).stdout.match(/started (\d+)/);
+  assert.ok(started);
+  spawnSync('sleep', ['1.5']);
+  assert.equal(run(['stop', mainB, 'WP-3']).stdout.trim(), 'ok');
+  assert.equal(groupAlive(started[1]), false, 'stop 뒤 곁 루프가 남았다');
+  // (c) 실패·즉시 종료 — 첫 하트비트가 곧바로 나가도 작업 결과는 그대로다.
+  const mainC = jobTmp('gw-main-');
+  run(['start', mainC, 'WP-4', work, '--', 'sh', '-c', 'exit 3']);
+  assert.equal(waitDone(mainC, 'WP-4', run), 'failed 3');
+  run(['start', mainC, 'WP-5', work, '--', 'true']);
+  assert.equal(waitDone(mainC, 'WP-5', run), 'passed');
+  assert.ok(hbLines(hbLog).every((l) => l.startsWith('WP-')), '하트비트 줄은 이슈 키만');
+});
+
+// WP-2693 — 곁 루프는 떨어진 프로세스라 세션 신원을 거슬러 찾지 못한다: start 가 세션 안에서 정한 이름을 곁 루프에 넘겨야 한다.
+test('bg-job start: 세션이 고른 신원을 곁 루프의 gw-heartbeat 가 쓴다 (WP-2693)', () => {
+  const { run, hbLog, copy } = hbJob({ fakeHb: '#!/bin/sh\necho "$1 ${GENIA_WORKS_AS:-}" >> "$HB_LOG"\n' });
+  // gw-session-key 는 처음 부를 때만 키를 낸다 — start 안(세션)에서만 풀리고, 떨어진 곁 루프에서는 풀리지 않는 상황.
+  const marker = join(copy, 'sk-called');
+  writeFileSync(join(copy, 'gw-session-key'), `#!/bin/sh\n[ -f "${marker}" ] && exit 1\n: > "${marker}"\necho fixed-key\n`);
+  chmodSync(join(copy, 'gw-session-key'), 0o755);
+  const sessions = join(home, '.genia-works', 'sessions');
+  mkdirSync(sessions, { recursive: true });
+  writeFileSync(join(sessions, 'fixed-key'), 'ai-x\n');
+  const main = jobTmp('gw-main-');
+  const work = jobTmp('gw-work-');
+  try {
+    assert.match(run(['start', main, 'WP-1', work, '--', 'sleep', '3']).stdout, /^started \d+$/m);
+    assert.equal(waitDone(main, 'WP-1', run), 'passed');
+    const lines = hbLines(hbLog);
+    assert.ok(lines.length >= 1, '하트비트가 한 번 이상');
+    assert.ok(lines.every((l) => l === 'WP-1 ai-x'), lines.join(','));
+  } finally {
+    rmSync(join(sessions, 'fixed-key'), { force: true });
+  }
+});
+
+// WP-2693 — 하트비트 실패 줄은 작업 로그가 아니라 <키>.hb 에 남고, clear·stop 이 지운다.
+test('bg-job: 하트비트 실패 줄은 .hb 에 남고 작업 로그에 섞이지 않으며 clear·stop 이 지운다 (WP-2693)', () => {
+  const { run } = hbJob({ fakeHb: '#!/bin/sh\necho "hb-fail" >&2\n' });
+  const work = jobTmp('gw-work-');
+  const mainA = jobTmp('gw-main-');
+  const jobs = join(mainA, '.work-loop', 'state', 'jobs');
+  run(['start', mainA, 'WP-6', work, '--', 'sleep', '2']);
+  assert.equal(waitDone(mainA, 'WP-6', run), 'passed');
+  assert.match(readOr(join(jobs, 'WP-6.hb')), /hb-fail/);
+  assert.doesNotMatch(readOr(join(jobs, 'WP-6.log')), /hb-fail/);
+  assert.equal(run(['clear', mainA, 'WP-6']).stdout.trim(), 'ok');
+  assert.equal(existsSync(join(jobs, 'WP-6.hb')), false, 'clear 가 .hb 를 지워야 한다');
+  run(['start', mainA, 'WP-7', work, '--', 'sleep', '30']);
+  spawnSync('sleep', ['1.5']);
+  assert.ok(existsSync(join(jobs, 'WP-7.hb')));
+  assert.equal(run(['stop', mainA, 'WP-7']).stdout.trim(), 'ok');
+  assert.equal(existsSync(join(jobs, 'WP-7.hb')), false, 'stop 이 .hb 를 지워야 한다');
 });
 
 // ---------------------------------------------------------------- gw-events (WP-720)

@@ -2209,3 +2209,12 @@ test('fulltest-green: green 이동 뒤 출시 대기 보고를 하고 실패해�
   // 키 형식이 틀리거나 접근할 수 없는 프로젝트의 키 하나가 호출 전체를 거절시키므로 형식에 맞는 제목에서만 키를 따고 프로젝트별로 나눠 부른다.
   assert.ok(step3.includes('[A-Z][A-Z0-9_]*-[1-9][0-9]*') && step3.includes('프로젝트 키별로 나눠') && step3.includes('merge: v0.9.125'));
 });
+
+// WP-2693 — gw-status IDLE 은 세션의 하트비트 상태 파일을 지운다. 그래서 IDLE 뒤 같은 이슈를 이어 하면 WORKING 을 다시 보내야 하고,
+// 30분 넘김으로 끊을 때는 세션 안에서 도는 일을 마치거나 bg-job 으로 옮긴 뒤 끊는다는 문구가 두 문서에 있어야 한다.
+test('work-loop: IDLE 뒤 이어 할 때 WORKING 을 다시 보내고, 30분 끊기 전 세션 안 일은 마치거나 bg-job 으로 옮긴다 (WP-2693)', () => {
+  const re = /IDLE[^\n]*뒤[^\n]*WORKING[^\n]*다시/;
+  assert.match(workLoopRaw('SKILL.md'), re);
+  assert.match(workLoopRaw('ref-process.md'), re);
+  assert.match(workLoopRaw('ref-process.md'), /bg-job 으로 옮/);
+});
