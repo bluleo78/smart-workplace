@@ -94,7 +94,8 @@ export function ShareFolderListArea({
                   className="flex w-full min-w-0 items-center gap-2 text-left hover:underline"
                 >
                   <Folder className="size-5 shrink-0 text-muted-foreground" aria-hidden />
-                  <span className="min-w-0 truncate">{f.name}</span>
+                  {/* WP-2739: 말줄임으로 잘린 이름을 호버 title 로 전체 읽게 한다(WP-2736 과 같은 방식). */}
+                  <span className="min-w-0 truncate" title={f.name}>{f.name}</span>
                 </button>
               </td>
               <td className="hidden py-1.5 text-xs text-muted-foreground sm:table-cell">{formatDateOnly(f.updatedAt)}</td>
@@ -109,7 +110,7 @@ export function ShareFolderListArea({
               <td className="py-1.5">
                 <span className="flex min-w-0 items-center gap-2">
                   <FileTypeIcon mimeType={f.mimeType} className="size-5 shrink-0 text-muted-foreground" />
-                  <span className="min-w-0 truncate">{f.name}</span>
+                  <span className="min-w-0 truncate" title={f.name}>{f.name}</span>
                 </span>
               </td>
               <td className="hidden py-1.5 text-xs text-muted-foreground sm:table-cell">{formatDateOnly(f.updatedAt)}</td>

@@ -454,3 +454,19 @@ describe('별표 화면 — 실패 뒤 다시 시도하는 동안 안내와 초�
     expect(await screen.findByTestId('drive-starred-empty')).toBeInTheDocument()
   })
 })
+
+describe('긴 이름 툴팁', () => {
+  // WP-2739: 이름 단추가 말줄임(truncate)으로 잘려도 호버 title 로 전체 이름을 읽게 한다 — WP-2736 과 같은 방식.
+  test('별표 목록의 폴더·파일 이름 단추에 전체 이름 title 이 붙는다', async () => {
+    const longFile = '매우긴파일이름보고서최종본최종본최종본최종본최종본최종본최종본최종본최종본최종본최종본최종본최종본최종본최종본최종본최종본최종본최종본최종본최종본최종본최종본최종본최종본최종본최종본최종본최종본최종본.txt'
+    const longFolder = '매우긴이름회의록2026년12월분최종검토의견취합본최종검토의견취합본최종검토의견취합본최종검토의견취합본최종검토의견취합본최종검토의견취합본최종검토의견취합본최종검토의견취합본'
+    const { handlers } = starredServer([
+      { ...fileItem, id: 80, name: longFile },
+      { ...folderItem, id: 81, name: longFolder },
+    ])
+    renderScreen(<DriveStarredView />, { path: '/drive/starred', handlers })
+
+    expect(await screen.findByTestId('drive-starred-open-file-80')).toHaveAttribute('title', longFile)
+    expect(screen.getByTestId('drive-starred-open-folder-81')).toHaveAttribute('title', longFolder)
+  })
+})

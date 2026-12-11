@@ -251,6 +251,8 @@ function StarredRow({
             <button
               type="button"
               onClick={onOpen}
+              // WP-2739: 말줄임으로 잘린 이름을 호버 title 로 전체 읽게 한다(WP-2727·2728·2731·2736 과 같은 방식).
+              title={item.name}
               data-testid={`drive-starred-open-${key}`}
               className={cn('block min-w-0 truncate text-left font-medium', missing ? 'text-muted-foreground' : 'hover:underline')}
             >

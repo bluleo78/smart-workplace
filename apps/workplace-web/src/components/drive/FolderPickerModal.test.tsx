@@ -22,11 +22,13 @@ const tree: Record<string, { id: number; name: string }[]> = {
   '11': [],
 }
 let itemsError = false
+// 첫 화면(루트)의 파일 목록 — 파일 고르기 모드의 파일 행을 보는 테스트(WP-2739)가 채운다.
+let rootFiles: { id: number; fileId: number; name: string; mimeType: string; category: string }[] = []
 // 조회 오류 객체 — 404 인지 아닌지를 가르는 테스트(WP-2576)가 바꾼다.
 let itemsErrorValue: unknown = new Error('x')
 vi.mock('../../hooks/queries/useDriveItems', () => ({
   useDriveItems: (_spaceId: number, folderId?: number) => ({
-    data: itemsError ? undefined : { folders: tree[folderId == null ? 'root' : String(folderId)] ?? [], files: [] },
+    data: itemsError ? undefined : { folders: tree[folderId == null ? 'root' : String(folderId)] ?? [], files: folderId == null ? rootFiles : [] },
     isLoading: false,
     isError: itemsError,
     error: itemsError ? itemsErrorValue : null,
@@ -46,6 +48,7 @@ beforeAll(() => {
   Element.prototype.scrollIntoView ??= () => {}
 })
 beforeEach(() => {
+  rootFiles = []
   itemsError = false
   itemsErrorValue = new Error('x')
 })
@@ -518,5 +521,23 @@ describe('FolderPickerModal 새 폴더', () => {
     await waitFor(() => expect(screen.queryByTestId('folder-picker-new-input')).not.toBeInTheDocument())
     // 만든 폴더(99)는 disabledFolderId 가 아니므로 「여기로」가 활성
     expect(screen.getByTestId('folder-picker-confirm')).toBeEnabled()
+  })
+})
+
+describe('FolderPickerModal 긴 이름 툴팁', () => {
+  // WP-2739: 폴더·파일 행 이름이 말줄임(truncate)으로 잘려도 호버 title 로 전체 이름을 읽게 한다 — WP-2736 과 같은 방식.
+  it('폴더 행과 파일 행 이름에 전체 이름 title 이 붙는다', () => {
+    const longFolder = '매우긴이름회의록2026년12월분최종검토의견취합본최종검토의견취합본최종검토의견취합본최종검토의견취합본최종검토의견취합본최종검토의견취합본최종검토의견취합본최종검토의견취합본'
+    const longFile = '매우긴파일이름보고서최종본최종본최종본최종본최종본최종본최종본최종본최종본최종본최종본최종본최종본최종본최종본최종본최종본최종본최종본최종본최종본최종본최종본최종본최종본최종본최종본최종본최종본최종본.txt'
+    const saved = tree.root
+    tree.root = [{ id: 1, name: longFolder }]
+    rootFiles = [{ id: 7, fileId: 7, name: longFile, mimeType: 'text/plain', category: 'TEXT' }]
+    try {
+      renderWithProviders(<FolderPickerModal spaceId={1} mode="file" title="파일 고르기" onClose={() => {}} />)
+      expect(screen.getByText(longFolder)).toHaveAttribute('title', longFolder)
+      expect(screen.getByText(longFile)).toHaveAttribute('title', longFile)
+    } finally {
+      tree.root = saved
+    }
   })
 })
