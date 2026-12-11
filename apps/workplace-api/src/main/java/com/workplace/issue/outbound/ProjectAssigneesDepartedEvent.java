@@ -20,8 +20,15 @@ import java.util.Map;
 public record ProjectAssigneesDepartedEvent(
     long tenantId, long projectId, Long actorId, Map<Long, List<Long>> removedByIssue) {
 
-  /** 받은 맵을 바꿀 수 없는 복사본으로 둔다 — 커밋 뒤 다른 스레드가 읽으므로. */
+  /**
+   * 받은 맵과 안쪽 목록을 모두 바꿀 수 없는 복사본으로 둔다 — 커밋 뒤 다른 스레드가 읽으므로, 발행자가 넘긴 목록을 나중에 고쳐도 영향을 받지 않게(WP-2413 리뷰
+   * 후속).
+   */
   public ProjectAssigneesDepartedEvent {
-    removedByIssue = Map.copyOf(removedByIssue);
+    removedByIssue =
+        removedByIssue.entrySet().stream()
+            .collect(
+                java.util.stream.Collectors.toUnmodifiableMap(
+                    Map.Entry::getKey, en -> List.copyOf(en.getValue())));
   }
 }

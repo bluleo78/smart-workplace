@@ -33,7 +33,8 @@ import org.springframework.transaction.support.SimpleTransactionStatus;
 
 /**
  * WP-2413 탈퇴 AI 노드 담당 정리의 실패 처리 — 탈퇴는 이미 커밋된 뒤라 정리 실패가 예외로 번지면 안 된다. 경고만 남기고 삼키는지, 이슈 단위로 격리되는지,
- * 일시적 DB 오류만 다시 시도하는지, 실행기가 거절하면 대체 실행기로 가는지 본다(통합 동작은 {@code WorkflowProjectDepartureTest}).
+ * 일시적 DB 오류·실행 revision 충돌만 다시 시도하는지, 실행기가 거절하면 대체 실행기로 가는지 본다(통합 동작은 {@code
+ * WorkflowProjectDepartureTest}).
  */
 class WorkflowDepartureCleanupTest {
 
@@ -114,7 +115,7 @@ class WorkflowDepartureCleanupTest {
     var two =
         new ProjectAssigneesDepartedEvent(
             1L, 10L, 7L, Map.of(100L, List.of(5L), 200L, List.of(5L)));
-    doThrow(new IllegalStateException("miss"))
+    doThrow(new DataIntegrityViolationException("bad"))
         .when(bridge)
         .onIssueAssigneesRemoved(eq(100L), any(), any());
 
@@ -177,6 +178,48 @@ class WorkflowDepartureCleanupTest {
     cleanup().run(event);
 
     verify(bridge, never()).onIssueAssigneesRemoved(anyLong(), any(), any());
-    verifyNoInteractions(issueRepository);
+  }
+
+  /** 리뷰 후속 1: 실행을 먼저 잠그는 경로가 그 사이 revision 을 올려 단건 규칙이 충돌하면 새 트랜잭션에서 다시 읽어 적용한다. */
+  @Test
+  void revision_conflict_is_retried_and_succeeds() {
+    doThrow(new IllegalStateException("이슈 행을 잠근 뒤인데 실행 revision 이 바뀌었다: run=1"))
+        .doNothing()
+        .when(bridge)
+        .onIssueAssigneesRemoved(eq(100L), any(), any());
+
+    cleanup().run(event);
+
+    verify(bridge, times(2)).onIssueAssigneesRemoved(eq(100L), eq(List.of(5L)), eq(7L));
+  }
+
+  /** 리뷰 후속 2: 구성원 여부는 이슈마다 잠금 뒤에 다시 읽는다 — 정리 도중 다시 들어온 사람은 뒤 이슈에서 빠지지 않는다. */
+  @Test
+  void member_rejoining_mid_cleanup_is_kept_on_later_issues() {
+    var two =
+        new ProjectAssigneesDepartedEvent(
+            1L, 10L, 7L, Map.of(100L, List.of(5L), 200L, List.of(5L)));
+    when(memberRepository.findMemberUserIdsByProjects(any()))
+        .thenReturn(Map.of(10L, Set.of()))
+        .thenReturn(Map.of(10L, Set.of(5L)));
+
+    cleanup().run(two);
+
+    verify(bridge).onIssueAssigneesRemoved(eq(100L), eq(List.of(5L)), eq(7L));
+    verify(bridge, never()).onIssueAssigneesRemoved(eq(200L), any(), any());
+    verify(memberRepository, times(2)).findMemberUserIdsByProjects(any());
+  }
+
+  /** 리뷰 후속 3: 이벤트는 안쪽 목록까지 복사한다 — 발행자가 넘긴 목록을 나중에 고쳐도 이벤트는 그대로다. */
+  @Test
+  void event_copies_inner_lists() {
+    List<Long> mutable = new java.util.ArrayList<>(List.of(5L));
+    var e = new ProjectAssigneesDepartedEvent(1L, 10L, 7L, Map.of(100L, mutable));
+
+    mutable.add(6L);
+
+    assertThat(e.removedByIssue().get(100L)).containsExactly(5L);
+    assertThatCode(() -> e.removedByIssue().get(100L).add(9L))
+        .isInstanceOf(UnsupportedOperationException.class);
   }
 }
