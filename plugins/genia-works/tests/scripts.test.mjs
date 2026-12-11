@@ -4184,6 +4184,16 @@ tmuxTest('handoff: 직전에 들어온 안내(notice) 표시도 schedule input(W
   assert.equal(existsSync(join(sd, 'wake-next-WP')), false);
 });
 
+tmuxTest('handoff: 이 회차를 연 입력(open) 표시는 회차가 유예 안에 끝나도 낡은 것이라 지우고 넘긴다(WP-2741 리뷰 후속)', async (t) => {
+  const { d, sd, env } = await handoffSetup(t, 0);
+  writeFileSync(join(sd, 'input-WP'), `${nowSec() - 5} human open\n`);
+  const r = await runAsync('agent-events', ['handoff', d, 'WP', soonIso()], env);
+  assert.deepEqual([r.status, r.stdout.trim()], [0, 'handed']);
+  assert.equal(r.stderr, '');
+  assert.equal(existsSync(join(sd, 'input-WP')), false);
+  assert.ok(existsSync(join(sd, 'wake-next-WP')));
+});
+
 tmuxTest('handoff: 앞자리 0 인 깨진 표시도 시각으로 읽어 낡으면 넘긴다(WP-2741)', async (t) => {
   const { d, sd, env } = await handoffSetup(t, 0);
   writeFileSync(join(sd, 'input-WP'), '0899 human\n');
@@ -4874,7 +4884,7 @@ test('gwClearMark_seen_keepsWakeNextWhenPokeLockHeld', () => {
   assert.equal(existsSync(join(d, 'state', 'wake-next-WP')), true);
   assert.ok(existsSync(join(d, 'state', 'human-WP')));
   // 남은 wake-next 를 judge·poke·sweep 이 지울 수 있게 입력 받음 표시를 남긴다.
-  assert.match(readFileSync(join(d, 'state', 'input-WP'), 'utf8'), /^\d{10} human\n$/);
+  assert.match(readFileSync(join(d, 'state', 'input-WP'), 'utf8'), /^\d{10} human open\n$/);
   assert.ok(existsSync(join(d, 'state', 'poke-WP.lock')));
 });
 
@@ -4893,7 +4903,8 @@ test('gwClearMark_seen_writesHumanMarkBeforeWaitingForPokeLock', async () => {
   const r = await p;
   assert.equal(r.stderr, '');
   assert.equal(existsSync(join(d, 'state', 'wake-next-WP')), false);
-  assert.equal(existsSync(join(d, 'state', 'input-WP')), false);
+  // 잠금을 잡아도 입력 표시는 남긴다(WP-2741 — handoff 가 직전 입력을 가를 증거). wake-next 가 있었으니 이번 회차를 연 입력(open)이다.
+  assert.match(readFileSync(join(d, 'state', 'input-WP'), 'utf8'), /^\d{10} human open\n$/);
 });
 
 test('gwClearMark_seen_silentWhenLockHeldButNoWakeNext', () => {
@@ -4919,8 +4930,30 @@ test('gwClearMark_seen_removesFilesUnderPokeLock', () => {
   assert.equal(existsSync(join(d, 'state', 'clear-ok-WP')), false);
   assert.equal(existsSync(join(d, 'state', 'wake-next-WP')), false);
   // 표시는 남긴다 — 이 입력이 handoff 직전에 들어왔는지 handoff 가 가를 수 있게(WP-2741 코드 리뷰). 남은 표시는 handoff·sweep 이 지운다.
-  assert.match(readFileSync(join(d, 'state', 'input-WP'), 'utf8'), /^\d{10} human\n$/);
+  // wake-next 가 있었으니(쉬며 넘겨받은 칸) 이 입력이 이번 회차를 연 것이다 — open 을 붙인다(WP-2741 리뷰 후속).
+  assert.match(readFileSync(join(d, 'state', 'input-WP'), 'utf8'), /^\d{10} human open\n$/);
   assert.equal(existsSync(join(d, 'state', 'poke-WP.lock')), false);
+});
+
+test('gwClearMark_seen_secondInputInRoundIsNotOpen', () => {
+  // 앞 입력이 잠금을 못 잡아 wake-next 와 표시를 남겼으면 같은 회차의 두 번째 입력은 open 없이 쓴다 — handoff 가 새 입력으로 읽는다(WP-2741 코드 리뷰).
+  const d = aiDir();
+  mkdirSync(join(d, 'state', 'poke-WP.lock'), { recursive: true });
+  writeFileSync(join(d, 'state', 'poke-WP.lock', 'owner'), `${process.pid}\n`); // 살아 있는 주인 — seen 이 잠금을 못 잡는다
+  writeFileSync(join(d, 'state', 'wake-next-WP'), '123\n');
+  const env = { GW_TMUX: 'false', GENIA_WORKS_PROJECT: 'WP', GW_SEEN_LOCK_TRIES: '2' };
+  run('gw-clear-mark', ['seen', d, '%9', 'human'], { env });
+  assert.match(readFileSync(join(d, 'state', 'input-WP'), 'utf8'), /^\d{10} human open\n$/);
+  run('gw-clear-mark', ['seen', d, '%9', 'human'], { env });
+  assert.match(readFileSync(join(d, 'state', 'input-WP'), 'utf8'), /^\d{10} human\n$/);
+});
+
+test('gwClearMark_seen_noOpenWhenNoWakeNext', () => {
+  // wake-next 가 없으면(회차 도중) 새 입력이라 open 없이 쓴다 — handoff 가 새 입력으로 읽는다(WP-2741 리뷰 후속).
+  const d = aiDir();
+  const r = run('gw-clear-mark', ['seen', d, '%9', 'human'], { env: { GW_TMUX: 'false', GENIA_WORKS_PROJECT: 'WP' } });
+  assert.equal(r.status, 0);
+  assert.match(readFileSync(join(d, 'state', 'input-WP'), 'utf8'), /^\d{10} human\n$/);
 });
 
 tmuxTest('gwClearMark_seen_resolvesPaneKey', async (t) => {
@@ -5047,7 +5080,7 @@ tmuxTest('poke(이슈 키 없음): 입력 받음 표시가 있으면 판정 none
   const f = judgeFakes(d, 'none same 2026-12-04T10:00:00Z');
   mkdirSync(join(d, 'state'), { recursive: true });
   writeFileSync(wakeNext(d, 'WP'), `${nowSec() - 5}\n`);
-  writeFileSync(join(d, 'state', 'input-WP'), `${nowSec()}\n`);
+  writeFileSync(join(d, 'state', 'input-WP'), `${nowSec() - 200} human\n`); // 유예(120초) 밖 — 낡은 표시는 wake-next 와 함께 지운다(WP-2741)
   const r = await runAsync('agent-events', ['poke', d, 'WP'], { ...sweepEnv(wrapper), ...f.env });
   assert.equal(r.status, 0);
   assert.equal(existsSync(wakeNext(d, 'WP')), false, 'wake-next 를 다시 쓰지 않고 지운다');
@@ -5056,9 +5089,9 @@ tmuxTest('poke(이슈 키 없음): 입력 받음 표시가 있으면 판정 none
   assert.match(log(), /^poke WP wakecheck-none$/m);
 });
 
-tmuxTest('sweep: 입력 받음 표시가 있으면 판정·poke 없이 wake-next 와 표시를 지운다', async (t) => {
+tmuxTest('sweep: 낡은 입력 받음 표시는 판정·poke 없이 wake-next 와 표시를 지운다', async (t) => {
   const { d, wp, f, sweep } = await judgeSweep(t, { out: 'none same 2026-12-04T10:00:00Z', next: nowSec() + 1000 });
-  writeFileSync(join(d, 'state', 'input-WP'), `${nowSec()}\n`);
+  writeFileSync(join(d, 'state', 'input-WP'), `${nowSec() - 200} human\n`);
   await sweep();
   await settle();
   assert.equal(existsSync(wakeNext(d, 'WP')), false);
@@ -5066,6 +5099,31 @@ tmuxTest('sweep: 입력 받음 표시가 있으면 판정·poke 없이 wake-next
   assert.equal(f.checks(), '');
   assert.equal(wp.typed(), '');
 });
+
+// ---- WP-2741 리뷰 후속 — sweep·judge 는 wake-next 만 지우고, 새 입력 표시는 handoff 가 가르게 남긴다.
+tmuxTest('sweep: 직전에 들어온 입력 표시는 wake-next 만 지우고 남긴다 — 그 뒤 handoff 가 새 입력으로 읽는다(WP-2741 리뷰 후속)', async (t) => {
+  const { wrapper, d, wp, f, sweep } = await judgeSweep(t, { out: 'none same 2026-12-04T10:00:00Z', next: nowSec() + 1000 });
+  writeFileSync(join(d, 'state', 'input-WP'), `${nowSec() - 5} human\n`);
+  await sweep();
+  await settle();
+  assert.equal(existsSync(wakeNext(d, 'WP')), false);
+  assert.ok(existsSync(join(d, 'state', 'input-WP')), '새 입력 표시는 handoff 가 가른다');
+  assert.equal(f.checks(), '');
+  assert.equal(wp.typed(), '');
+  const r = await runAsync('agent-events', ['handoff', d, 'WP', soonIso()], { GW_TMUX: wrapper });
+  assert.equal(r.stdout.trim(), 'schedule input');
+});
+
+for (const mark of ['loop', 'human open']) {
+  tmuxTest(`sweep: 이 회차를 연 표시(${mark})는 새 입력이 아니라 wake-next 와 함께 지운다(WP-2741 리뷰 후속)`, async (t) => {
+    const { d, sweep } = await judgeSweep(t, { out: 'none same 2026-12-04T10:00:00Z', next: nowSec() + 1000 });
+    writeFileSync(join(d, 'state', 'input-WP'), `${nowSec() - 5} ${mark}\n`);
+    await sweep();
+    await settle();
+    assert.equal(existsSync(wakeNext(d, 'WP')), false);
+    assert.equal(existsSync(join(d, 'state', 'input-WP')), false);
+  });
+}
 
 tmuxTest('sweep: 입력 받음 표시가 있어도 키 잠금을 쥔 쪽이 있으면 건드리지 않고 다음 sweep 으로 미룬다', async (t) => {
   const { d, f, sweep } = await judgeSweep(t, { out: 'work x', next: nowSec() + 1000 });
