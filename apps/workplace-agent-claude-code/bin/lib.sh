@@ -867,7 +867,7 @@ write_settings() {
 }
 
 # 4. ~/.claude.json — 첫 실행 창(온보딩·bypass 확인·폴더 신뢰)이 사람 없는 칸을 막지 않게. 키 이름은 DH-VM 의 것 그대로.
-#    claude 가 적은 다른 값은 둔다. 폴더 신뢰는 상위 폴더 신뢰가 하위에도 미친다(실측) — AI 폴더를 신뢰해 두면 work-loop 가 나중에 받는 저장소도 덮는다.
+#    claude 가 적은 다른 값은 둔다. 폴더 신뢰는 git 저장소 루트 기준이다(2.1.330 실측) — 상위 AI 폴더 신뢰는 그 아래 git 저장소 폴더에 미치지 않으므로 저장소 폴더도 따로 적는다.
 #    Code Mode 확인 창(WP-1960): 두 플래그가 없으면 대화형 칸이 「Code Mode (experimental)」 opt-in 창에서 멈춘다(2.1.330 실측). 키 이름 끝의
 #    V1 은 Claude Code 가 안내문을 바꾸면 올라갈 수 있다 — CLAUDE_CODE_VERSION 을 올릴 때 tmux 로 칸이 창 없이 뜨는지 다시 본다(README).
 mark_trust() {
@@ -880,6 +880,7 @@ mark_trust() {
 }
 
 # 7 의 폴더 신뢰 훅 — start_projects 가 칸을 띄우기 전에 AI 폴더·저장소 폴더를 넘겨 부른다. Claude Code 는 ~/.claude.json 에 적는다(mark_trust).
+# 부팅 뒤 추가된 저장소의 칸은 여기서 적지 않는다 — agent-project start 가 gw-claude-trust 로 칸 띄우기 전에 적는다.
 # 다른 실행기 이미지(Gen:iA Code — apps/workplace-agent-genia-code 의 lib-genia.sh)는 이 함수를 덮어써 자기 방식으로 한다(또는 아무것도 하지 않는다).
 trust_folders() { mark_trust "$@"; }
 
