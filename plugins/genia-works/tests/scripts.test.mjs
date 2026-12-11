@@ -4125,6 +4125,8 @@ const markPrint = (d, key) => readFileSync(pokeMark(d, key), 'utf8').trim().spli
 const backdate = (d, key, secs) => `${Math.floor(Date.now() / 1000) - secs} ${readFileSync(idleMark(d, key), 'utf8').trim().split(' ')[1]}\n`;
 
 // ---- WP-2330 하트비트와 넘기기(handoff) — 감시 창이 살아 있을 때만 쉬는 칸의 다음 확인을 넘겨받는다.
+/** handoff 시험 공용 — 한 시간 안의 ISO 시각(최대 지금+3600초로 자르지 않게). */
+const soonIso = () => new Date(Math.floor(Date.now() / 1000) * 1000 + 1800 * 1000).toISOString();
 const handoffSetup = async (t, beatAgo) => {
   const { wrapper, tmux } = tmuxServer(t);
   const d = aiDir();
@@ -4139,20 +4141,99 @@ const handoffSetup = async (t, beatAgo) => {
 tmuxTest('handoff: 감시 창이 있고 beat 가 새것이면 handed 와 wake-next', async (t) => {
   const { d, sd, env } = await handoffSetup(t, 0);
   // 한 시간 안의 시각이어야 자르지 않는다(최대 지금+3600초).
-  const soon = new Date(Math.floor(Date.now() / 1000) * 1000 + 1800 * 1000).toISOString();
+  const soon = soonIso();
   const r = await runAsync('agent-events', ['handoff', d, 'WP', soon], env);
   assert.deepEqual([r.status, r.stdout.trim()], [0, 'handed']);
   assert.equal(readFileSync(join(sd, 'wake-next-WP'), 'utf8').trim(), String(Date.parse(soon) / 1000));
 });
 
-tmuxTest('handoff: 앞서 남은 입력 받음 표시는 새 wake-next 를 지우지 않게 함께 지운다(WP-2720)', async (t) => {
+tmuxTest('handoff: 이 회차를 연 /loop 표시(loop)는 낡은 것이라 지우고 넘긴다(WP-2720·WP-2741)', async (t) => {
   const { d, sd, env } = await handoffSetup(t, 0);
-  writeFileSync(join(sd, 'input-WP'), `${Math.floor(Date.now() / 1000)}\n`);
-  const soon = new Date(Math.floor(Date.now() / 1000) * 1000 + 1800 * 1000).toISOString();
-  const r = await runAsync('agent-events', ['handoff', d, 'WP', soon], env);
+  writeFileSync(join(sd, 'input-WP'), `${nowSec()} loop\n`);
+  const r = await runAsync('agent-events', ['handoff', d, 'WP', soonIso()], env);
   assert.deepEqual([r.status, r.stdout.trim()], [0, 'handed']);
   assert.equal(existsSync(join(sd, 'input-WP')), false);
   assert.ok(existsSync(join(sd, 'wake-next-WP')));
+});
+
+tmuxTest('handoff: 유예보다 오래된 사람 글 표시는 지우고 넘긴다(WP-2741)', async (t) => {
+  const { d, sd, env } = await handoffSetup(t, 0);
+  writeFileSync(join(sd, 'input-WP'), `${nowSec() - 200} human\n`);
+  const r = await runAsync('agent-events', ['handoff', d, 'WP', soonIso()], env);
+  assert.deepEqual([r.status, r.stdout.trim()], [0, 'handed']);
+  assert.equal(existsSync(join(sd, 'input-WP')), false);
+  assert.ok(existsSync(join(sd, 'wake-next-WP')));
+});
+
+tmuxTest('handoff: 직전에 들어온 사람 글 표시는 지우지 않고 schedule input(WP-2741)', async (t) => {
+  const { d, sd, env } = await handoffSetup(t, 0);
+  writeFileSync(join(sd, 'input-WP'), `${nowSec() - 5} human\n`);
+  writeFileSync(join(sd, 'wake-next-WP'), '123\n');
+  const r = await runAsync('agent-events', ['handoff', d, 'WP', soonIso()], env);
+  assert.deepEqual([r.status, r.stdout.trim()], [1, 'schedule input']);
+  assert.equal(existsSync(join(sd, 'wake-next-WP')), false);
+  assert.equal(existsSync(join(sd, 'input-WP')), false);
+});
+
+tmuxTest('handoff: 직전에 들어온 안내(notice) 표시도 schedule input(WP-2741)', async (t) => {
+  const { d, sd, env } = await handoffSetup(t, 0);
+  writeFileSync(join(sd, 'input-WP'), `${nowSec()} notice\n`);
+  const r = await runAsync('agent-events', ['handoff', d, 'WP', soonIso()], env);
+  assert.deepEqual([r.status, r.stdout.trim()], [1, 'schedule input']);
+  assert.equal(existsSync(join(sd, 'input-WP')), false);
+  assert.equal(existsSync(join(sd, 'wake-next-WP')), false);
+});
+
+tmuxTest('handoff: 앞자리 0 인 깨진 표시도 시각으로 읽어 낡으면 넘긴다(WP-2741)', async (t) => {
+  const { d, sd, env } = await handoffSetup(t, 0);
+  writeFileSync(join(sd, 'input-WP'), '0899 human\n');
+  const r = await runAsync('agent-events', ['handoff', d, 'WP', soonIso()], env);
+  assert.deepEqual([r.status, r.stdout.trim()], [0, 'handed']);
+  assert.equal(existsSync(join(sd, 'input-WP')), false);
+});
+
+tmuxTest('handoff: 종류 없는 옛 표시는 시각으로 가른다(WP-2741)', async (t) => {
+  const { d, sd, env } = await handoffSetup(t, 0);
+  writeFileSync(join(sd, 'input-WP'), `${nowSec()}\n`);
+  const r = await runAsync('agent-events', ['handoff', d, 'WP', soonIso()], env);
+  assert.deepEqual([r.status, r.stdout.trim()], [1, 'schedule input']);
+  writeFileSync(join(sd, 'input-WP'), `${nowSec() - 200}\n`);
+  const r2 = await runAsync('agent-events', ['handoff', d, 'WP', soonIso()], env);
+  assert.deepEqual([r2.status, r2.stdout.trim()], [0, 'handed']);
+});
+
+tmuxTest('handoff: 깨진 표시는 지우고 넘긴다(WP-2741)', async (t) => {
+  const { d, sd, env } = await handoffSetup(t, 0);
+  writeFileSync(join(sd, 'input-WP'), 'garbage\n');
+  const r = await runAsync('agent-events', ['handoff', d, 'WP', soonIso()], env);
+  assert.deepEqual([r.status, r.stdout.trim()], [0, 'handed']);
+  assert.equal(existsSync(join(sd, 'input-WP')), false);
+});
+
+tmuxTest('handoff: seen 이 잠금을 잡아 wake-next 를 지운 직전 사람 입력도 표시로 남아 넘기지 않는다(WP-2741 코드 리뷰)', async (t) => {
+  // 잠금이 비어 seen 이 바로 잡는 흔한 경우 — 표시를 지우면 handoff 가 새 입력을 모르고 넘겨 일하는 칸이 IDLE 로 덮인다.
+  const { d, sd, env } = await handoffSetup(t, 0);
+  const seen = run('gw-clear-mark', ['seen', d, '%9', 'human'], { env: { GW_TMUX: 'false', GENIA_WORKS_PROJECT: 'WP' } });
+  assert.equal(seen.status, 0);
+  const r = await runAsync('agent-events', ['handoff', d, 'WP', soonIso()], env);
+  assert.deepEqual([r.status, r.stdout.trim()], [1, 'schedule input']);
+  assert.equal(existsSync(join(sd, 'wake-next-WP')), false);
+});
+
+tmuxTest('handoff: 키 잠금을 다른 쪽이 쥐면 오래 기다리지 않고 넘기지 않는다 — schedule lock(WP-2741)', async (t) => {
+  // 잠금 없이 판정하면 보기와 지우기 사이에 seen 이 남긴 새 표시를 지울 수 있다(코드 리뷰) — 넘기지 않고 표시도 건드리지 않는다.
+  const { d, sd, env } = await handoffSetup(t, 0);
+  mkdirSync(join(sd, 'poke-WP.lock'), { recursive: true });
+  writeFileSync(join(sd, 'poke-WP.lock', 'owner'), `${process.pid}\n`); // 살아 있는 주인 — poke 가 칸을 기다리는 중
+  writeFileSync(join(sd, 'input-WP'), `${nowSec()} loop\n`);
+  writeFileSync(join(sd, 'wake-next-WP'), '123\n');
+  const t0 = Date.now();
+  const r = await runAsync('agent-events', ['handoff', d, 'WP', soonIso()], { ...env, GW_HANDOFF_LOCK_TRIES: '2' });
+  assert.deepEqual([r.status, r.stdout.trim()], [1, 'schedule lock']);
+  assert.equal(existsSync(join(sd, 'wake-next-WP')), false);
+  assert.ok(existsSync(join(sd, 'input-WP')), '잠금 없이는 표시를 지우지 않는다');
+  // 기본 대기(3초)보다 짧으면 GW_HANDOFF_LOCK_TRIES 가 먹은 것이다 — ensure·tmux 기동이 붙어 부하에서 느려도 흔들리지 않게 여유를 둔다(최종 리뷰).
+  assert.ok(Date.now() - t0 < 2800);
 });
 
 tmuxTest('handoff: sweep-served 가 낡았으면(기본 기준 max(600, 2×300+60)=660 초과) schedule beat, wake-next 지움', async (t) => {
@@ -4793,7 +4874,7 @@ test('gwClearMark_seen_keepsWakeNextWhenPokeLockHeld', () => {
   assert.equal(existsSync(join(d, 'state', 'wake-next-WP')), true);
   assert.ok(existsSync(join(d, 'state', 'human-WP')));
   // 남은 wake-next 를 judge·poke·sweep 이 지울 수 있게 입력 받음 표시를 남긴다.
-  assert.match(readFileSync(join(d, 'state', 'input-WP'), 'utf8'), /^\d{10}\n$/);
+  assert.match(readFileSync(join(d, 'state', 'input-WP'), 'utf8'), /^\d{10} human\n$/);
   assert.ok(existsSync(join(d, 'state', 'poke-WP.lock')));
 });
 
@@ -4837,7 +4918,8 @@ test('gwClearMark_seen_removesFilesUnderPokeLock', () => {
   assert.equal(r.stderr, '');
   assert.equal(existsSync(join(d, 'state', 'clear-ok-WP')), false);
   assert.equal(existsSync(join(d, 'state', 'wake-next-WP')), false);
-  assert.equal(existsSync(join(d, 'state', 'input-WP')), false, '잠금을 잡아 wake-next 를 지웠으면 입력 표시도 지운다');
+  // 표시는 남긴다 — 이 입력이 handoff 직전에 들어왔는지 handoff 가 가를 수 있게(WP-2741 코드 리뷰). 남은 표시는 handoff·sweep 이 지운다.
+  assert.match(readFileSync(join(d, 'state', 'input-WP'), 'utf8'), /^\d{10} human\n$/);
   assert.equal(existsSync(join(d, 'state', 'poke-WP.lock')), false);
 });
 
@@ -5027,6 +5109,45 @@ tmuxTest('poke(이슈 키 없음): /loop 를 넣으면 입력 받음 표시도 �
   await runAsync('agent-events', ['poke', d, 'WP', 'WP-1', 'assigned'], { ...sweepEnv(wrapper), ...f.env });
   await until(() => wp.typed() === `${LOOP}\n`);
   assert.equal(existsSync(join(d, 'state', 'input-WP')), false);
+});
+
+// ---- WP-2741 — judge 가 잠금을 푼 뒤 gw-status IDLE 을 보내기 전에 입력이 들어왔으면(표시·wake-next 변화) 보내지 않는다.
+/** none 판정 sweep 을 GW_JUDGE_PRE_REPORT 훅(잠금을 푼 뒤·IDLE 보고 앞에 부른다)과 함께 돌린다. body 는 훅 셸 본문. */
+const preReportSweep = async (t, body) => {
+  const iso = '2026-12-04T10:00:00Z';
+  const { wrapper, d, wp, f, log } = await judgeSweep(t, { out: `none same ${iso}`, next: nowSec() + 1000 });
+  writeFileSync(wakeNext(d, 'WP'), `${nowSec() - 5}\n`);
+  const hook = join(d, 'pre-report-hook');
+  writeFileSync(hook, `#!/bin/sh\n${body(d)}\n`, { mode: 0o755 });
+  await runAsync('agent-events', ['sweep', d], { ...sweepEnv(wrapper), ...f.env, GW_JUDGE_PRE_REPORT: hook });
+  await settle();
+  return { d, wp, f, log, iso };
+};
+
+tmuxTest('sweep: 판정 none 기록 뒤 IDLE 보고 직전에 입력이 들어오면 IDLE 을 보내지 않는다(WP-2741)', async (t) => {
+  const { wp, f, log } = await preReportSweep(t, (d) => `echo "$(date +%s) human" > '${join(d, 'state', 'input-WP')}'`);
+  assert.equal(f.statuses(), '');
+  assert.match(log(), /^judge WP idle-skip$/m);
+  assert.match(log(), /^wakecheck WP none same 2026-12-04T10:00:00Z$/m);
+  assert.equal(wp.typed(), '');
+});
+
+tmuxTest('sweep: IDLE 보고 직전에 wake-next 가 지워졌으면(seen 이 잠금을 잡아 지움) IDLE 을 보내지 않는다(WP-2741)', async (t) => {
+  const { f, log } = await preReportSweep(t, (d) => `rm -f '${wakeNext(d, 'WP')}'`);
+  assert.equal(f.statuses(), '');
+  assert.match(log(), /^judge WP idle-skip$/m);
+});
+
+tmuxTest('sweep: IDLE 보고 직전에 wake-next 가 다른 시각으로 바뀌었으면 보내지 않는다(WP-2741)', async (t) => {
+  const { f, log } = await preReportSweep(t, (d) => `printf '1\\n' > '${wakeNext(d, 'WP')}'`);
+  assert.equal(f.statuses(), '');
+  assert.match(log(), /^judge WP idle-skip$/m);
+});
+
+tmuxTest('sweep: IDLE 보고 직전 다시 봐도 바뀐 것이 없으면 보낸다(WP-2741)', async (t) => {
+  const { f, log, iso } = await preReportSweep(t, () => ':');
+  assert.match(f.statuses(), new RegExp(`^project=WP as=\\S+ args=IDLE  ${iso}$`, 'm'));
+  assert.doesNotMatch(log(), /idle-skip/);
 });
 
 tmuxTest('sweep: 넘긴 칸은 1시간 넘게 쉬어도 판정 none 이면 넣지 않는다', async (t) => {
