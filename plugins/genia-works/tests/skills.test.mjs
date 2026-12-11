@@ -1354,6 +1354,8 @@ test('워크플로우 이슈 절은 SUSPENDED·BLOCKED 보고·③-2 상태표·
   assert.ok(sec.includes('새 글이 있을 때만 고르고'));
   assert.ok(sec.includes('`WORKING` 보고로도 풀리지 않으며'));
   assert.ok(sec.includes('위 `SUSPENDED` 참조'));
+  // WP-2481: 반응 없음 예외는 4번 요약(s4 = SKILL.md 4번 + ref-process.md)에도 한 번은 나와야 한다.
+  assert.ok(s4.includes('반응 없음'), '4번·ref-process 가 반응 없음 내 노드 보고 예외를 말하지 않는다');
   assert.ok(sec.includes('`BLOCKED 선행 대기` 보고는 워크플로우 노드에 쓰지 않는다'));
   assert.ok(sec.includes('내 행(agent_work) 상태는 3번 상태표'));
   assert.ok(sec.includes('내 행 상태표를 통과한 이슈에만'));
@@ -1378,9 +1380,10 @@ test('워크플로우 이슈 가르기는 세 갈래다 — 활성 실행이지�
   assert.ok(/멈출 지점:[^\n]*내 노드가 아닌 활성 실행 이슈에 답함/.test(s4));
 });
 
-test('SUSPENDED 는 고른 순번(③·③-1·③-2)과 무관하게 새 글이 있을 때만 고르고 답만 한다 (WP-1993 반려 ③)', () => {
+test('SUSPENDED 는 까닭으로 갈라 — 반응 없음(UNRESPONSIVE) 내 노드는 새 글 없이도 ③-2 로 골라 이어 하고, 그 밖은 새 글이 있을 때만 고르고 답만 한다 (WP-1993 반려 ③·WP-2481)', () => {
   const s = lineWith(wfSec, '- **`SUSPENDED`**');
-  includesAll(s, ['③·③-1·③-2', '새 글이 있을 때만', '가르기 (3)대로', '노드 일은 하지 않는다'], 'SUSPENDED');
+  includesAll(s, ['UNRESPONSIVE', 'suspendReason.rule', '첫 `report_agent_work` 보고가 실행을 다시 연다', '새 글 없이도 고르고', '③-2 로 세되 동시 진행 상한은 받지 않는다'], 'SUSPENDED 반응 없음 예외');
+  includesAll(s, ['BLOCKED', 'FAILED', 'VISIT_LIMIT', '③·③-1·③-2', '새 글이 있을 때만', '가르기 (3)대로', '노드 일은 하지 않는다'], 'SUSPENDED 그 밖');
   assert.ok(!s.includes('`add_issue_chat`'), 'add_issue_chat 답만 규칙은 가르기 (3)에만 둔다');
   assert.ok(!wfSec.includes('- **담당이 내가 아니면**'), '가르기 (3)을 되풀이하는 줄이 남아 있다');
   assert.ok(!s.includes('그러므로 ③-2 는 새 글이 있을 때만'));
