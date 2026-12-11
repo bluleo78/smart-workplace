@@ -1116,6 +1116,81 @@ tmuxTest('restartsLongRunningPane', async (t) => {
   assert.equal((await e.exited).code, 0);
 });
 
+// WP-2483 리뷰 후속 — agent-project start 가 신뢰를 못 적고 남긴 표지(state/trust-failed-<키>)를 감독이 회차마다 다시 적어 본다.
+test('retryTrustRewritesTrustOrLogsWhyItStillFailsOncePerReason', (t) => {
+  const f = fixture(t);
+  const aiDir = f.d('work', 'agents', 'kodi');
+  const repo = join(aiDir, 'repos', 'WP');
+  mkdirSync(repo, { recursive: true });
+  mkdirSync(join(aiDir, 'state'), { recursive: true });
+  const mark = join(aiDir, 'state', 'trust-failed-WP');
+  const cj = f.d('home', '.claude.json');
+  writeFileSync(cj, JSON.stringify({ userID: 'u1' }));
+  // 표지가 없으면 아무것도 하지 않고 1(칸을 다시 띄우지 않는다).
+  let r = callLib(f.env, 'check_required && resolve_plugin_scripts && retry_trust WP');
+  assert.equal(r.status, 1, r.stderr);
+  assert.equal(r.stderr, '');
+  // 다른 프로세스가 잠금을 쥐고 있어 아직 못 적으면 1, 표지는 남고 이유가 감독 로그에 남는다.
+  writeFileSync(mark, '처음 띄울 때의 이유\n');
+  mkdirSync(cj + '.lock');
+  writeFileSync(join(cj + '.lock', 'x'), ''); // 비지 않은 잠금 폴더 — 넘겨받지 못한다
+  r = callLib({ ...f.env, GW_CLAUDE_TRUST_TRIES: '1' }, 'check_required && resolve_plugin_scripts && retry_trust WP');
+  assert.equal(r.status, 1, r.stderr);
+  assert.ok(existsSync(mark));
+  // 이유는 표지(처음 띄울 때의 것)가 아니라 지금 gw-claude-trust 가 낸 것이다.
+  assert.match(r.stderr, /\[entrypoint\] 경고: WP 저장소 폴더 신뢰를 아직 적지 못했습니다\(gw-claude-trust: 잠금\(.*\)을 잡지 못했다/);
+  assert.doesNotMatch(r.stderr, /처음 띄울 때의 이유/);
+  // 같은 이유로 또 못 적으면 경고는 다시 남기지 않는다(회차마다 로그가 덮이지 않게).
+  r = callLib({ ...f.env, GW_CLAUDE_TRUST_TRIES: '1' }, 'check_required && resolve_plugin_scripts && retry_trust WP');
+  assert.equal(r.status, 1, r.stderr);
+  assert.doesNotMatch(r.stderr, /아직 적지 못했습니다/);
+  // 잠금이 풀리면 적고 0(감독이 칸을 다시 띄운다). 표지는 다시 띄우기가 끝날 때 agent-project 가 지우므로 여기서는 남는다
+  // — 다시 띄우기가 busy 로 실패해도 다음 회차에 또 하게.
+  rmSync(cj + '.lock', { recursive: true });
+  r = callLib(f.env, 'check_required && resolve_plugin_scripts && retry_trust WP');
+  assert.equal(r.status, 0, r.stderr);
+  assert.ok(existsSync(mark));
+  assert.match(r.stderr, /WP: 저장소 폴더 신뢰를 다시 적었습니다/);
+  const j = JSON.parse(f.read('home', '.claude.json'));
+  assert.equal(j.projects[repo].hasTrustDialogAccepted, true);
+  assert.equal(j.userID, 'u1');
+  // 다시 띄우기가 실패해 표지가 남으면 다음 회차도 0(또 다시 띄운다) — 다만 같은 줄을 회차마다 쌓지 않는다(WP-2483 리뷰 수정).
+  r = callLib(f.env, 'check_required && resolve_plugin_scripts && retry_trust WP');
+  assert.equal(r.status, 0, r.stderr);
+  assert.doesNotMatch(r.stderr, /다시 적었습니다/);
+  // 표지가 지워지면(칸이 떴다) 기록도 지워, 다음에 또 못 적으면 처음부터 다시 알린다.
+  rmSync(mark);
+  r = callLib(f.env, 'check_required && resolve_plugin_scripts && retry_trust WP');
+  assert.equal(r.status, 1, r.stderr);
+  assert.ok(!existsSync(join(aiDir, 'state', 'trust-warned-WP')));
+});
+
+tmuxTest('supervisorRestartsPaneLeftWithoutTrustOnceTrustIsWritten', async (t) => {
+  const f = fixture(t);
+  writeFileSync(f.d('out', 'projects.json'), JSON.stringify(oneProject(bareRepo(f.d('git')))));
+  const e = startEntrypoint(t, f.env);
+  await until(() => existsSync(f.d('out', 'pane-WP.env')), 'WP 칸의 claude', 30000, e.log);
+  await until(() => /WP: started/.test(e.log()), 'started 로그', 10000, e.log);
+  // 부팅 뒤 add 로 띄운 칸이 신뢰를 못 적은 채 뜬 상태를 흉내 낸다 — 칸은 살아 있고(신뢰 창에 멈춤) 표지만 남았다.
+  const aiDir = f.d('work', 'agents', 'kodi');
+  const repo = join(aiDir, 'repos', 'WP');
+  const cj = f.d('home', '.claude.json');
+  const j = JSON.parse(f.read('home', '.claude.json'));
+  delete j.projects[repo];
+  writeFileSync(cj, JSON.stringify(j));
+  rmSync(f.d('out', 'pane-WP.env'));
+  writeFileSync(join(aiDir, 'state', 'trust-failed-WP'), '잠금을 잡지 못했다\n');
+  // 감독이 다음 회차에 신뢰를 다시 적고 그 칸을 다시 띄운다.
+  await until(() => /WP: 저장소 폴더 신뢰를 다시 적었습니다/.test(e.log()), '다시 적음 로그', 15000, e.log);
+  await until(() => existsSync(f.d('out', 'pane-WP.env')), '다시 띄운 WP 칸', 15000, e.log);
+  await until(() => /WP: restarted/.test(e.log()), 'restarted 로그', 10000, e.log);
+  assert.ok(!existsSync(join(aiDir, 'state', 'trust-failed-WP')));
+  assert.equal(JSON.parse(f.read('home', '.claude.json')).projects[repo].hasTrustDialogAccepted, true);
+  assert.equal(panes(f.tmux).filter((p) => p.key === 'WP').length, 1);
+  e.child.kill('SIGTERM');
+  assert.equal((await e.exited).code, 0);
+});
+
 tmuxTest('sigtermStopsPanesAndExitsZero', async (t) => {
   const f = fixture(t);
   writeFileSync(f.d('out', 'projects.json'), JSON.stringify(oneProject(bareRepo(f.d('git')))));

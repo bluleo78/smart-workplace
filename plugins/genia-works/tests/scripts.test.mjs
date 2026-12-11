@@ -1934,6 +1934,34 @@ tmuxTest('agent-project start: claude 칸은 띄우기 전에 그 저장소 폴�
   assert.equal(r2.status, 0);
   assert.equal(r2.stdout.trim().split('\n').pop(), 'started kodi');
   assert.match(r2.stderr, /저장소 폴더 신뢰를 적지 못했습니다/);
+  // 못 적은 이유는 state/trust-failed-<키> 에도 남는다 — 엔트리포인트 감독이 보고 다시 적는다(WP-2483 리뷰 후속).
+  const mark = join(d, 'state', 'trust-failed-HR');
+  assert.match(readFileSync(mark, 'utf8'), /JSON 객체가 아니다/);
+  // 신뢰는 적었는데 다시 띄우기가 실패하면(tmux 오류) 표지는 남는다 — 감독이 다음 회차에 또 다시 띄우게(WP-2483 리뷰 수정).
+  writeFileSync(cj, JSON.stringify({ userID: 'u1' }));
+  const broken = join(d, 'broken-tmux');
+  writeFileSync(broken, '#!/bin/sh\nexit 1\n');
+  chmodSync(broken, 0o755);
+  const rf = run('agent-project', ['start', '--restart', d, 'HR'], { env: { GW_TMUX: broken } });
+  assert.doesNotMatch(rf.stdout, /^(started|exists|revived|restarted)/m, rf.stdout);
+  assert.equal(JSON.parse(readFileSync(cj, 'utf8')).projects[join(d, 'repos', 'HR')].hasTrustDialogAccepted, true);
+  assert.ok(existsSync(mark), '띄우기가 실패하면 표지가 남아야 한다');
+  // 이미 떠 있던 칸(exists)은 표지를 건드리지 않는다 — 신뢰 창에 멈춘 칸의 표지를 지우면 감독이 놓치고,
+  // 일하던 칸에 표지를 새로 남기면 감독이 그 칸을 다시 띄운다(WP-2483 리뷰 수정).
+  const re = run('agent-project', ['start', d, 'HR'], { env });
+  assert.equal(re.stdout.trim().split('\n').pop(), 'exists kodi');
+  assert.ok(existsSync(mark), 'exists 는 남은 표지를 지우지 않는다');
+  writeFileSync(cj, '{oops');
+  const markWP = join(d, 'state', 'trust-failed-WP');
+  const rw = run('agent-project', ['start', d, 'WP'], { env });
+  assert.equal(rw.stdout.trim().split('\n').pop(), 'exists kodi');
+  assert.ok(!existsSync(markWP), 'exists 는 표지를 새로 남기지 않는다');
+  writeFileSync(cj, JSON.stringify({ userID: 'u1', projects: { [join(d, 'repos', 'HR')]: { hasTrustDialogAccepted: true } } }));
+  // 다시 띄우기가 성공하면 그때 표지를 지운다.
+  const r3 = run('agent-project', ['start', '--restart', d, 'HR'], { env });
+  assert.equal(r3.status, 0);
+  assert.ok(!existsSync(mark));
+  assert.equal(JSON.parse(readFileSync(cj, 'utf8')).projects[join(d, 'repos', 'HR')].hasTrustDialogAccepted, true);
 });
 
 test('gw-claude-token: set 은 setup-token 모양만 권한 600 으로 적고, status·clear 는 원문을 내지 않는다 (WP-1337)', () => {

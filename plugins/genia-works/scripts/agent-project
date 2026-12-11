@@ -26,6 +26,7 @@
 #   없으면 그대로 둔다(사람의 컴퓨터에서는 start-agent 패널이 gw-claude-token 으로 넣고 지운다) — 칸은 gw-claude-run 이 그 파일을 읽어
 #   claude 를 띄운다(있으면 그 setup-token, 없으면 이 컴퓨터의 claude 로그인).
 #   claude 칸은 띄우기 전에 저장소 폴더를 ~/.claude.json 신뢰로 적는다(gw-claude-trust — 신뢰 확인 창에 멈추지 않게, WP-2483).
+#   못 적으면 칸은 띄우되 이유를 <AI 폴더>/state/trust-failed-<키> 에 남기고(엔트리포인트 감독이 다시 적는다), 적으면 그 파일을 지운다.
 #
 # agent-project login <AI 폴더> — 그 AI 의 칸이 다음에 뜰 때 쓸 모델 로그인을 낸다: setup-token(토큰 파일이 있다) | local.
 #   토큰은 칸 명령 인자로 넘기지 않고, tmux 서버 환경으로도 새지 않는다(agent-window·agent-events 가 tmux 를 부르기 전에 지운다).
@@ -254,12 +255,20 @@ do_start() {
   #   codex  — 바깥 구동기 gw-codex-loop 가 반복·알림 깨우기를 맡는다(WP-1295).
   #   opencode — 바깥 구동기 gw-opencode-loop 가 반복·알림 깨우기를 맡는다(WP-1410).
   #   genia·codex·opencode 는 GENIA_WORKS_WAKE_MODE=runner(와 하위 호환 GENIA_WORKS_RUNNER_WAKES=1)로 work-loop 에 「깨우기·다음 확인은 실행기가 한다」를 알린다(WP-1293·1427).
+  # 신뢰 실패 표지(state/trust-failed-<키>)는 띄운 결과를 보고 정한다(아래 — WP-2483 리뷰 수정). trust_why — 이번에 신뢰를 못 적은 이유(적었거나 claude 밖이면 빈 값).
+  trust_why=""
   case "$cli" in
     claude)
       # claude 는 처음 보는 폴더에서 「이 폴더를 신뢰하나요?」 창에 멈춘다 — 부팅 뒤 add·감독 start 경로에는 신뢰를 적는 단계가 없어
       # 사람이 없는 칸이 거기서 서 버렸다(WP-2483). 띄우기 전에 ~/.claude.json 에 적는다. 못 적어도 칸은 띄운다(경고만).
-      "$here/gw-claude-trust" "$folder" ||
-        echo "경고: 저장소 폴더 신뢰를 적지 못했습니다 — 칸이 신뢰 확인 창에 멈출 수 있습니다: $folder" >&2
+      # 못 적으면 이유를 state/trust-failed-<키> 에도 남긴다(WP-2483 리뷰 후속) — stderr 만으로는 부르는 쪽(감독은 출력만 받고,
+      # agent-events 는 마지막 줄만 본다)의 로그에 남지 않고, 그 칸은 신뢰 창에 멈춘 채 tmux 로는 살아 보여 감독이 다시 띄우지 않는다.
+      # 엔트리포인트 감독(lib.sh retry_trust)이 이 파일을 보고 회차마다 다시 적고 로그에 남긴다. 표지를 남기고 지우는 때는 아래 띄운 결과 뒤.
+      if ! trust_err=$("$here/gw-claude-trust" "$folder" 2>&1 >/dev/null); then
+        trust_why=$(printf '%s\n' "$trust_err" | tail -n 1)
+        echo "경고: 저장소 폴더 신뢰를 적지 못했습니다 — 칸이 신뢰 확인 창에 멈출 수 있습니다: $folder${trust_why:+ ($trust_why)}" >&2
+        trust_why=${trust_why:-이유 모름}
+      fi
       # 이 셸에 CLAUDE_CODE_OAUTH_TOKEN 이 있으면(Pod — Secret 에서 받는다, 또는 사람이 일반 셸에서 부름) AI 별 파일에 적는다
       # (같은 AI 의 칸이 동시에 읽어도 반쯤 쓴 토큰을 보지 않게 원자적으로). 없으면 파일을 그대로 둔다 — 사람의 홈 claude 안에서는
       # claude 가 이 변수를 넘기지 않아 늘 비어 있고, 토큰은 start-agent 패널이 gw-claude-token 으로 넣고 지운다.
@@ -295,6 +304,23 @@ do_start() {
   rc=$?
   printf '%s\n' "$result"
   launched "$result" && rm -f "$state/launch-failed-$key"
+  # 신뢰 실패 표지(WP-2483 리뷰 수정) — 이번 호출이 claude 를 새로 띄웠을 때만 바꾼다:
+  #   새로 띄웠는데 신뢰를 못 적었으면 남기고(그 칸은 신뢰 창에 멈춘다 — 감독이 다시 적고 다시 띄운다), 적었으면(또는 claude 밖이면) 지운다.
+  #   띄우기가 실패했으면 지우지 않는다 — 감독이 신뢰를 다시 적고 부른 --restart 가 실패해도 다음 회차에 또 하게. 먼저 지우면 신뢰는 이미 적혀
+  #   다시 남지 않아, 신뢰 창에 멈춘 칸이 6일 다시 띄우기까지 그대로 남았다. 못 적었으면 남긴다(띄울 때 또 적어 본다).
+  #   이미 떠 있던 칸(exists)은 건드리지 않는다 — 그 칸이 신뢰 창에 멈췄는지는 이번 호출이 모르므로, 표지를 새로 남기면 일하던 칸을
+  #   감독이 다시 띄우고, 지우면 멈춘 칸을 감독이 놓친다.
+  case "$result" in
+    exists*) ;;
+    *)
+      if [ -n "$trust_why" ]; then
+        mkdir -p "$state" 2>/dev/null
+        printf '%s\n' "$trust_why" > "$state/trust-failed-$key"
+      elif launched "$result"; then
+        rm -f "$state/trust-failed-$key"
+      fi
+      ;;
+  esac
   # 그 AI 의 알림 감시 창도 띄워 둔다(WP-1252 — AI 당 하나, 칸은 그 기록만 따라간다). 결과 줄·종료 코드는 칸 결과(위)를 가리지 않게 버린다.
   # 사람이 부르는 start-agent·work-loop 의 add 는 늘 챙기고, 회차 끝에 따로 챙기는 엔트리포인트 감독만 끈다(GW_SKIP_EVENTS_ENSURE).
   [ -z "${GW_SKIP_EVENTS_ENSURE:-}" ] && launched "$result" && "$here/agent-events" ensure "$aidir" >/dev/null 2>&1

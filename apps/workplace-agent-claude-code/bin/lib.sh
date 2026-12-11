@@ -1469,6 +1469,50 @@ retry_start_projects() {
   return 0
 }
 
+# retry_trust 가 「신뢰를 다시 적음」을 남겼다는 기록 값 — 못 적은 이유(표지 내용)와 겹치지 않는 글자.
+TRUST_REWRITTEN='@rewritten'
+
+# 칸 신뢰 다시 적기(WP-2483 리뷰 후속) — agent-project start 가 ~/.claude.json 에 저장소 폴더 신뢰를 못 적으면 칸은 띄우되
+# state/trust-failed-<키> 에 이유를 남긴다. 그 칸은 신뢰 확인 창에 멈춰 있어도 tmux 로는 살아 보여 감독이 다시 띄우지 않으므로,
+# 회차마다 여기서 다시 적어 본다. 적었으면 0(감독이 칸을 --restart 로 다시 띄워 창 없이 뜨게 — 표지는 그 start 가 지운다), 표지가 없거나
+# 아직 못 적었으면 1 — 못 적은 것은 이유와 함께 감독 로그에 남긴다(stderr 경고만으로는 이 로그에 남지 않았다).
+# 남긴 줄은 state/trust-warned-<키> 에 적어 상태가 바뀔 때만 다시 남긴다 — 못 적은 이유, 또는 다시 적었으면 TRUST_REWRITTEN.
+retry_trust() {
+  local mark="$AI_DIR/state/trust-failed-$1" warned="$AI_DIR/state/trust-warned-$1" why="" prev="" err=""
+  # 표지가 없는 것이 보통이다 — 칸마다 회차마다 도므로 프로세스를 띄우지 않고 끝낸다.
+  if [ ! -f "$mark" ]; then
+    [ -e "$warned" ] && rm -f "$warned"
+    return 1
+  fi
+  # trust_folders(이미지마다 덮어쓰는 부팅 훅)가 아니라 gw-claude-trust 를 부른다 — 표지는 agent-project 의 claude 칸만 남기고,
+  # 칸 claude 와 함께 쓰는 ~/.claude.json 은 잠금(gw-claude-trust)으로 고쳐야 한다.
+  # 표지는 여기서 지우지 않는다 — 다시 띄우기(agent-project start --restart)가 busy 등으로 실패하면 다음 회차에 또 해야 하므로,
+  # 칸을 띄우는 agent-project 가 신뢰를 확인한 뒤 지운다. 잠금 기다림은 2초로 줄인다(기본 15초 — 표지마다 회차가 늘어지지 않게).
+  # 앞서 남긴 줄(못 적은 이유 또는 TRUST_REWRITTEN) — 같은 상태면 다시 남기지 않는다.
+  [ -f "$warned" ] && IFS= read -r prev < "$warned"
+  # 지금 못 적은 이유는 gw-claude-trust 의 마지막 stderr 줄로 받는다 — 표지의 이유는 처음 띄울 때의 것이라 그 뒤 바뀐 원인을 가리킨다.
+  if [ ! -x "$GW_SCRIPTS/gw-claude-trust" ]; then
+    why="gw-claude-trust 없음"
+  elif err=$(GW_CLAUDE_TRUST_TRIES=20 "$GW_SCRIPTS/gw-claude-trust" "$AI_DIR/repos/$1" </dev/null 2>&1 >/dev/null); then
+    # 다시 띄우기가 실패해 표지가 남으면 회차마다 여기로 온다 — 같은 줄이 회차마다 쌓여 실제 실패 이유(note_launch 로그)를
+    # 묻지 않게, 못 적음 → 적음으로 바뀔 때 한 번만 남긴다(WP-2483 리뷰 수정). 표지가 지워지면 위에서 기록도 지운다.
+    if [ "$prev" != "$TRUST_REWRITTEN" ]; then
+      log "$1: 저장소 폴더 신뢰를 다시 적었습니다 — 칸을 다시 띄웁니다"
+      printf '%s\n' "$TRUST_REWRITTEN" > "$warned"
+    fi
+    return 0
+  else
+    why=$(printf '%s\n' "$err" | tail -n 1)
+  fi
+  # 같은 이유는 한 번만 남긴다 — 회차(기본 60초)마다 같은 경고로 로그가 덮이지 않게. 이유가 바뀌면 다시 남긴다.
+  [ -n "$why" ] || IFS= read -r why < "$mark"
+  if [ "$prev" != "$why" ]; then
+    log "경고: $1 저장소 폴더 신뢰를 아직 적지 못했습니다($why) — 칸이 신뢰 확인 창에 멈춰 있을 수 있어 회차마다 다시 합니다"
+    printf '%s\n' "$why" > "$warned"
+  fi
+  return 1
+}
+
 # 8. 감독 한 번 — 칸 상태를 tmux 에서 한 번만 읽어(agent-window --states) 죽었거나 빠진 칸만 띄우고(agent-project start 는 죽은 칸을
 #    그 자리에서 되살린다), 6일 넘은 칸은 다시 띄우고, 끝에 알림 감시 창을 한 번 챙긴다.
 #    살피는 칸은 처음 띄운 키 + 지금 tmux 에 있는 칸(work-loop 가 새로 맡아 띄운 것 포함).
@@ -1487,6 +1531,8 @@ supervise_once() {
     started=$(cat "$AI_DIR/state/pane-started-$k" 2>/dev/null)
     restart=""
     [ -n "$started" ] && [ $((now - started)) -ge "$GENIA_RESTART_AFTER" ] && restart=--restart
+    # 신뢰를 못 적은 채 뜬 칸은 신뢰 창에 멈춰 있다 — 이번에 적었으면 다시 띄운다(WP-2483 리뷰 후속).
+    retry_trust "$k" && restart=--restart
     if [ -z "$restart" ] && printf '%s\n' "$states" | grep -qxF "$k 0"; then
       # 도는 칸은 건드리지 않고 띄운 시각만 남긴다 — work-loop 가 스스로 띄운 칸도 6일 뒤 다시 띄우게.
       note_launch "$k" exists
