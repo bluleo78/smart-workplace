@@ -2,15 +2,15 @@
 # gw-wake-check — 「할 일 없음」으로 끝난 회차의 입력 지문을 남기고(record), 다음 주기에 같은 지문을 다시 만들어 모델을 깨울지 판정한다(WP-2329).
 # 틀리는 방향은 늘 깨우는 쪽(work·unknown)이다. 감시 창·runner 가 모델 없이 이 스크립트만 불러 「그대로면 안 깨움」을 정한다.
 #
-#   gw-wake-check record <프로젝트 키> [--queue <라벨>]
+#   gw-wake-check record <프로젝트 키>
 #     지금 입력(서버 스냅샷 + 로컬 PR·ref·백그라운드 작업·양보 메모)의 지문을 <AI 폴더>/state/wake-snap-<키> 에 쓴다.
 #     출력: recorded | skipped <이유>. 조회가 하나라도 실패하면 낡은 스냅샷을 지우고 skipped(다음 check 는 work no-snapshot).
-#   gw-wake-check record <프로젝트 키> --pending [--queue <라벨>]
+#   gw-wake-check record <프로젝트 키> --pending
 #     본 스냅샷은 건드리지 않고 같은 형식의 지문을 <AI 폴더>/state/wake-snap-<키>.pending 에 쓴다(회차 중 마지막 조회 때 미리 잡아 둔다).
 #     출력: recorded pending | skipped <이유>. 실패하면 pending 만 지운다(본 스냅샷은 그대로).
 #     이어서 `record <키>`(--pending 없이)는 pending 이 있고 at 이 지금-2700초 이후면 pending 을 본 스냅샷으로 옮기고(recorded from-pending),
 #     아니면(없음·45분 넘음·깨짐) 지금 지문으로 쓴다(recorded) — 이때 남은 pending 은 지운다.
-#   gw-wake-check check <프로젝트 키> [--queue <라벨>]
+#   gw-wake-check check <프로젝트 키>
 #     출력 한 줄: work <이유> | none same <다음 판정 시각 ISO(UTC)> | unknown <이유>
 #       work    no-snapshot · version(플러그인 버전 다름) · due(서버·로컬 due 가 지남) · force(기록 뒤 6시간) · changed(지문 다름)
 #       unknown no-agent-dir · no-key · broken(스냅샷 파일 깨짐) · api(서버 조회 실패) · repo(gw-repo 실패) · git(ls-remote 실패·MAIN 없음) · hash(sha256sum·shasum 없음)
@@ -44,7 +44,7 @@ here=$(cd "$(dirname "$0")" && pwd)
 . "$here/gw-lib.sh"
 
 usage() {
-  echo "사용: gw-wake-check record <프로젝트 키> [--pending] [--queue <라벨>] | check <프로젝트 키> [--queue <라벨>] | clear <프로젝트 키>" >&2
+  echo "사용: gw-wake-check record <프로젝트 키> [--pending] | check <프로젝트 키> | clear <프로젝트 키>" >&2
   exit 2
 }
 
@@ -102,14 +102,10 @@ min_due() {
 }
 
 # 서버 스냅샷 조회 — 성공하면 S_FP(64 hex)·S_DUE(에포크 또는 -)를 두고 0, 실패면 FAIL=api 로 1.
-# 대기열 라벨은 URL 인코딩해 붙인다(없으면 queue 파라미터를 붙이지 않는다). 10초 안에 응답이 없으면 실패다.
+# 10초 안에 응답이 없으면 실패다. 대기열 라벨은 없앴다(WP-2708) — queue 파라미터를 붙이지 않는다.
 fetch_server() {
   FAIL=api
   _w_url="$(gw_api_url)/agent-runtime/me/wake-snapshot?project=$PROJECT"
-  if [ -n "$QUEUE" ]; then
-    _w_q=$(jq -nr --arg q "$QUEUE" '$q | @uri') || return 1
-    _w_url="$_w_url&queue=$_w_q"
-  fi
   gw_api_request "$KEY" 5 10 "$_w_url"
   [ "$GW_CODE" = 200 ] || return 1
   # 지문·dueAt 을 jq 한 번으로 읽는다(탭으로 나눔 — 없으면 빈 칸).
@@ -252,17 +248,9 @@ PROJECT=${2:-}
 case "$cmd" in record | check | clear) ;; *) usage ;; esac
 gw_valid_project_key "$PROJECT" || usage
 shift 2
-QUEUE=
-QUEUE_SET=0
 PENDING=0
 while [ $# -gt 0 ]; do
   case "$1" in
-    --queue)
-      [ "$cmd" != clear ] && [ $# -ge 2 ] || usage
-      QUEUE=$2
-      QUEUE_SET=1
-      shift 2
-      ;;
     --pending)
       # pending 은 record 에만 허용한다.
       [ "$cmd" = record ] || usage
@@ -313,9 +301,6 @@ fi
 KEY=$(gw_identity_key) || KEY=
 [ -n "$KEY" ] || fail_out no-key
 MAIN="$aidir/repos/$PROJECT"
-if [ "$QUEUE_SET" = 0 ]; then
-  QUEUE=$("$here/agent-home" "$aidir" get queue 2>/dev/null) || QUEUE=
-fi
 FAIL=
 
 if [ "$cmd" = record ]; then

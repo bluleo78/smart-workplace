@@ -1279,7 +1279,7 @@ seed_login_file() {
 # 로그인 보관본이 심겼는지 — login_file_ready <보관본 경로>.
 login_file_ready() { [ -s "$1" ]; }
 
-# 7. 프로젝트 — start-agent 4~6번을 사람 대신. 대기열 라벨·홈 기억 → 저장소마다 받기 → 신뢰 → Playwright → 칸.
+# 7. 프로젝트 — start-agent 4~6번을 사람 대신. 홈 기억 → 저장소마다 받기 → 신뢰 → Playwright → 칸.
 #    저장소 받기·브라우저 받기는 프로젝트별로 동시에 돈다(WP-1267).
 #    BOOT_KEYS 에 띄운 키를 모은다(감독이 살핀다). 프로젝트 목록을 못 읽으면 1(감독이 다음 회차에 다시 한다).
 #    알림 감시 창은 부르는 쪽이 칸을 다 띄운 뒤 한 번 챙긴다(ensure_events).
@@ -1290,8 +1290,7 @@ start_projects() {
     log "경고: 맡은 프로젝트를 읽지 못했습니다 — 잠시 뒤 다시 합니다"
     return 1
   }
-  queue=$(config_get '.config.queue // ""')
-  "$GW_SCRIPTS/agent-home" "$AI_DIR" set queue "$queue" || log "경고: 대기열 라벨을 저장하지 못했습니다: $queue"
+  # 대기열 라벨은 없앴다 — 연결 정보의 config.queue 가 있어도 AI 폴더에 저장하지 않는다(옛 저장값은 칸을 띄울 때 agent-project start 가 비운다, WP-2708).
   "$GW_SCRIPTS/agent-project" locate "$GENIA_AGENT_NAME" "$AI_HOME" --set >/dev/null || log "경고: AI 홈을 기억하지 못했습니다"
   if [ -z "$list" ]; then
     log "$GENIA_AGENT_NAME 이 멤버인 프로젝트 중 연결된 저장소가 있는 것이 없습니다 — 프로젝트 설정 › 연결된 저장소와 멤버를 확인하세요"
@@ -1313,7 +1312,7 @@ start_projects() {
   }
   BG_PIDS=""
   while IFS="$tab" read -r key url branch; do
-    # repo 가 낸 줄(cloned·fetched·no-project-md…)은 그대로 로그로. clone-failed·url-changed·busy 면 이번에는 띄우지 않는다.
+    # repo 가 낸 줄(cloned·fetched…)은 그대로 로그로. clone-failed·url-changed·busy 면 이번에는 띄우지 않는다.
     (
       out=$("$GW_SCRIPTS/agent-project" repo "$AI_DIR" "$key" "$url" ${branch:+"$branch"} </dev/null)
       rc=$?

@@ -895,10 +895,14 @@ tmuxTest('panesReceiveTenantAndGenerationEnv', async (t) => {
     'GENIA_WORKS_API_URL=http://127.0.0.1:9/api/v1',
     'CLAUDE_CODE_OAUTH_TOKEN=set',
     'arg bypassPermissions',
-    'arg /loop /genia-works:work-loop WP --queue "AI 개발팀"',
+    'arg /loop /genia-works:work-loop WP',
   ]) {
     assert.ok(lines.includes(want), `${want} 가 없습니다:\n${lines.join('\n')}`);
   }
+  // 연결 정보에 config.queue 가 있어도(fixture 의 queue: 'AI 개발팀') 무시한다 — 칸 인자에 --queue 가 없고, 저장도 로그 경고도 없다(WP-2708).
+  assert.ok(!lines.some((l) => l.includes('--queue')), lines.join('\n'));
+  assert.doesNotMatch(readFileSync(join(aiDir, 'agent.conf'), 'utf8'), /queue=/);
+  assert.doesNotMatch(e.log(), /대기열/);
   // 저장소는 AI 폴더 아래, 신뢰는 AI 폴더와 저장소 모두, Playwright 는 lock 의 버전으로 받았다
   assert.ok(existsSync(join(aiDir, 'repos', 'WP', 'pnpm-lock.yaml')));
   const trust = JSON.parse(f.read('home', '.claude.json')).projects;
@@ -923,7 +927,7 @@ tmuxTest('bootOverwritesLeftoverCliWithClaude', async (t) => {
   const conf = readFileSync(join(aiDir, 'agent.conf'), 'utf8');
   assert.match(conf, /^cli=claude$/m);
   assert.doesNotMatch(conf, /opencode/);
-  assert.ok(f.read('out', 'pane-WP.env').split('\n').includes('arg /loop /genia-works:work-loop WP --queue "AI 개발팀"'));
+  assert.ok(f.read('out', 'pane-WP.env').split('\n').includes('arg /loop /genia-works:work-loop WP'));
   e.child.kill('SIGTERM');
   assert.equal((await e.exited).code, 0);
 });

@@ -100,7 +100,8 @@ test('실패 — 자리 표시가 남음', (t) => {
   notes(main, `${GOOD.replace('Task 2개', 'Task <n>개')}\n\n${LEDGER}`);
   const r = run(main);
   fail(r, '자리 표시가 남아 있습니다: <n>');
-  assert.ok(r.stdout.includes('실패 — process-issue.md 5번부터 다시 밟습니다'));
+  // WP-2708: process-issue.md 를 지웠다 — 워크플로우: 줄이 없으면 그 줄을 적으라고 안내한다.
+  assert.ok(r.stdout.includes('실패 — notes 에 워크플로우: 줄이 없습니다 — 노드 지시의 notes 규칙대로 줄을 적고 다시 돌립니다'));
 });
 
 test('실패 — 공백 든 자리 표시 <계획 파일>', (t) => {
@@ -183,7 +184,7 @@ test('notes 경로 인자 → 키 WP-1', (t) => {
 // ---- 최종 리뷰 수정 묶음(WP-1836) ----
 
 const TAIL_NOTES = '실패 — notes 의 원장 절을 고칩니다(원장 줄이 남아 있으면 옮겨 적기)';
-const TAIL_STEPS = '실패 — process-issue.md 5번부터 다시 밟습니다';
+const TAIL_STEPS = '실패 — notes 에 워크플로우: 줄이 없습니다 — 노드 지시의 notes 규칙대로 줄을 적고 다시 돌립니다'; // WP-2708: 옛 「process-issue.md 5번부터」 안내를 바꿨다
 
 test('원장 절 — 머리 뒤 빈 줄을 건너뜀', (t) => {
   const main = repo(t);
@@ -533,7 +534,7 @@ test('예외 — 윗줄에 자기 키만 있는 줄은 인용이 아니다', (t)
 });
 // ---- WP-2649 — 플러그인 버전 전환을 없애고 notes `워크플로우:` 줄로 워크플로우 이슈를 가른다 ----
 const WF_LAST = '[procedure-check] WP-1: 실패 — 워크플로우: 개발 노드의 「단계 되돌리기」로 1단계(이해·설계)부터 다시 밟습니다';
-const PI_LAST = '[procedure-check] WP-1: 실패 — process-issue.md 5번부터 다시 밟습니다';
+const PI_LAST = '[procedure-check] WP-1: 실패 — notes 에 워크플로우: 줄이 없습니다 — 노드 지시의 notes 규칙대로 줄을 적고 다시 돌립니다'; // WP-2708
 const WF_LINE = '워크플로우: AI 주도 개발 run 1 노드 develop\n';
 /** 출력의 마지막 줄 — 실패 끝줄(되돌릴 곳 안내)을 본다. */
 function lastLine(r) {
@@ -565,7 +566,7 @@ test('옛 처리 파일: ai-dev-flow.yaml (플러그인 0.1.92) 줄이 남아도
   assert.equal(lastLine(r), WF_LAST);
   assert.ok(r.stdout.includes('brainstorming(Skill) 이 절차 줄에 없습니다'), r.stdout);
 });
-test('처리 파일: ai-dev-flow.yaml 줄만 있고 워크플로우: 줄이 없으면 process-issue.md 안내', (t) => {
+test('처리 파일: ai-dev-flow.yaml 줄만 있고 워크플로우: 줄이 없으면 워크플로우: 줄을 적으라고 안내한다 (WP-2708)', (t) => {
   const main = repo(t);
   notes(main, '처리 파일: ai-dev-flow.yaml (플러그인 0.1.92) 읽음 10:00\n');
   const r = run(main);

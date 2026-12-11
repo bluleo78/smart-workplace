@@ -1079,11 +1079,10 @@ do_poke() {
     sleep "$every"
     waited=$((waited + every))
   done
-  queue=$("$here/agent-home" "$aidir" get queue 2>/dev/null) || queue=""
   # 넣기 전 대화 영역 지문(WP-2159 리뷰 후속) — 다음 poke 가 「그 뒤 화면이 바뀌었나」를 본다. 못 읽으면 빈 값(확인하지 않음).
   send_print=$(area_print)
   # 글자와 Enter 를 따로 보낸다 — 한 번에 몰아 보내면 붙여넣기로 읽혀 Enter 가 줄바꿈이 될 수 있다.
-  if ! send_line "/loop /genia-works:work-loop $(gw_loop_args "$key" "$queue")"; then
+  if ! send_line "/loop /genia-works:work-loop $key"; then
     note poke "$key" failed
     exit 0
   fi

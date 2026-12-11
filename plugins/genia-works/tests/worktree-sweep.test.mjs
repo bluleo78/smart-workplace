@@ -182,7 +182,7 @@ test('worktree-sweep list: 백그라운드 작업이 돌면 running — 이슈 �
   put(state(main, 'jobs', 'WP-6.pid'), `${process.pid}-\n`);
   put(state(main, 'jobs', 'WP-6.exit'), '0\n');
   addWorktree(main, 'agent-abc', 'agent/abc');
-  // 기획 워크트리는 기획 넘기기(plan-issue.md)가 지운다 — 정리 대상이 아니다.
+  // 기획 워크트리(<키>-plan)는 정리 대상이 아니다 — 만들던 기획 흐름은 WP-2708 에서 지웠고, 남은 것은 사람이 지운다.
   git(main, 'worktree', 'add', '-q', '--detach', '.claude/worktrees/WP-7-plan', 'origin/main');
   addWorktree(main, 'ZZ-1', 'fix/zz-1');
   addWorktree(main, 'WPX-2', 'fix/wpx-2');

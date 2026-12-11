@@ -594,10 +594,14 @@ tmuxTest('entrypoint_launchesGeniaPaneWithEnvAndArgsAndStopsOnSigterm', async (t
     'arg --approve',
     'arg -e',
     `arg ${f.d('plugin')}`,
-    'arg /gw-loop WP --queue "AI 개발팀"',
+    'arg /gw-loop WP',
   ]) {
     assert.ok(lines.includes(want), `${want} 가 없습니다:\n${lines.join('\n')}`);
   }
+  // 연결 정보에 config.queue 가 있어도(fixture 의 queue: 'AI 개발팀') 무시한다 — 칸 인자에 --queue 가 없고 저장도 로그 경고도 없다(WP-2708).
+  assert.ok(!lines.some((l) => l.includes('--queue')), lines.join('\n'));
+  assert.doesNotMatch(readFileSync(join(aiDir, 'agent.conf'), 'utf8'), /queue=/);
+  assert.doesNotMatch(e.log(), /대기열/);
   // 실행기는 genia 로 적혔고, 로그인은 보관본 자리에, 설정은 매번 새로. Claude 의 ~/.claude.json 은 만들지 않는다.
   assert.match(readFileSync(join(aiDir, 'agent.conf'), 'utf8'), /cli=genia/);
   assert.equal(readFileSync(join(aiDir, 'genia-agent', 'auth.json'), 'utf8'), `${LOGIN}\n`);

@@ -391,13 +391,12 @@ function defaultAppend(path, line) {
  * gw-wake-check check <키> 의 첫 줄을 읽는다: "none same <ISO>" 면 그 시각까지(60초~1시간으로 자름) 부르지 않고(none) 다음 시각을 gw-status IDLE 로 보고,
  * "work …"·"unknown …"·빈 출력·모르는 낱말·시간 초과·실행 실패·throw 는 모두 믿지 않고 깨운다(work) — 일을 놓치는 것이 헛도는 것보다 나쁘다.
  * agentDir(AI 폴더)이 없으면 판정할 수 없어 스크립트를 부르지 않고 work. 결과는 감시 창과 같은 형식(wakecheck <키> <결과> <나머지>)으로 events.log 에 남긴다.
- * queue: 반복 인자의 --queue 라벨(없으면 undefined). 판정기·기록(gw-clear-mark·record --pending)은 AI 폴더에 저장한 라벨(agent-home get queue)로
- *   지문을 만드므로, 인자 라벨이 그것과 다르면 지문이 대기열 이슈를 보지 못한다 — 그때는 판정을 믿지 않고 work(queue-mismatch).
+ * 대기열 라벨은 다루지 않는다 — 판정기가 AI 폴더의 라벨을 저장·비교하지 않고 서버가 정한 담당 이슈만 본다(WP-2708).
  * none 이어도 gw-status 가 DRAIN·RESTART 를 돌려주면 work 로 바꾼다 — 모델이 깨어나 GW-NEXT-CHECK none 으로 끝내야 구동기가 멈춘다
  *   (안 깨우면 강제 깨움 6시간 뒤까지 꺼지지 않는다).
  * exec(cmd, args, { timeoutMs, env }) → Promise<{ code, stdout }>, appendLog(path, line) 은 테스트용 주입 자리다.
  */
-export async function wakeCheck({ scriptsDir, agentDir, projectKey, queue, exec = execCommand, timeoutMs = WAKE_CHECK_TIMEOUT_MS, now = () => Date.now(), appendLog = defaultAppend }) {
+export async function wakeCheck({ scriptsDir, agentDir, projectKey, exec = execCommand, timeoutMs = WAKE_CHECK_TIMEOUT_MS, now = () => Date.now(), appendLog = defaultAppend }) {
   if (!agentDir) return { action: 'work', reason: 'no-agent-dir' }
   // 프로젝트 키를 못 읽었으면 판정기를 부르지 않는다 — 부르면 인자 오류가 timeout 처럼 기록된다(리뷰 후속).
   if (!projectKey) return { action: 'work', reason: 'no-project' }
@@ -426,14 +425,6 @@ export async function wakeCheck({ scriptsDir, agentDir, projectKey, queue, exec 
       // 다음 확인 시각은 판정을 읽은 지금 한 번 정한다 — 서버에 알린 시각과 타이머가 울릴 시각이 같게(리뷰 후속).
       const nextAt = now() + (Number.isNaN(at) ? DEFAULT_DELAY_MS : clampDelay(at - now()))
       const nextCheckAt = new Date(nextAt).toISOString()
-      // 대기열 라벨 비교는 none 일 때만 한다 — work 면 어차피 부른다(빈 주기마다 프로세스 하나를 아낀다).
-      if (queue !== undefined) {
-        const q = await exec(scriptsDir + '/agent-home', [agentDir, 'get', 'queue'], { timeoutMs: left() })
-        // 저장한 적이 없으면(종료 1) 판정기도 빈 라벨로 본다 — 같은 기준으로 비교한다. 그 밖의 실패(시간 초과 포함)는 저장 라벨을 모른다.
-        if (q.code !== 0 && q.code !== 1) return work('queue-unknown', 'unknown', 'queue-unknown')
-        const saved = q.code === 0 ? String(q.stdout ?? '').split(/\r?\n/)[0].trim() : ''
-        if (saved !== queue.trim()) return work('queue-mismatch', 'unknown', 'queue-mismatch')
-      }
       // 다음 확인 시각을 서버에 알린다. 보고가 실패·throw 해도 판정은 none 을 유지한다(로그도 한 줄).
       // 다만 서버가 DRAIN·RESTART 를 돌려주면 모델을 깨워 멈추게 한다(위 설명).
       let desired = ''
@@ -621,27 +612,6 @@ export function startTurnHeartbeat({
       timer = undefined
     },
   }
-}
-
-/**
- * work-loop 인자의 --queue 라벨 — 「--queue "AI 개발팀"」·「--queue 'AI 개발팀'」·「--queue 라벨」·「--queue=라벨」(= 뒤도 따옴표 가능).
- * 없으면 undefined(판정의 대기열 비교에 쓴다, WP-2331).
- */
-export function queueOf(args) {
-  const m = /(?:^|\s)--queue(?:=|\s+)(?:"([^"]*)"|'([^']*)'|(\S+))/.exec(String(args ?? ''))
-  return m ? (m[1] ?? m[2] ?? m[3]) : undefined
-}
-
-/**
- * 프로세스 인자(argv 배열)의 --queue 라벨 — 바깥 구동기는 셸이 따옴표를 풀어 넘긴 「AI 개발팀」을 한 원소로 받는데, 이어 붙인 문자열에서는
- * 경계가 사라져 queueOf 가 「AI」만 읽는다. 원소로 --queue 가 있으면 다음 원소, 없으면(인자 전체를 한 문자열로 받음) 이어 붙인 문자열을 queueOf 로 읽는다.
- */
-export function queueOfArgv(argv) {
-  const i = argv.indexOf('--queue')
-  if (i >= 0) return argv[i + 1] ?? ''
-  // 「--queue=라벨」 원소 — 셸이 따옴표를 풀어 = 뒤가 그대로 라벨이다.
-  const eq = argv.find((a) => a.startsWith('--queue='))
-  return eq !== undefined ? eq.slice('--queue='.length) : queueOf(argv.join(' '))
 }
 
 /** /gw-loop 인자의 첫 단어(프로젝트 키) — 알림 감시가 그 프로젝트만 보게. 키 형식이 아니면 undefined. */

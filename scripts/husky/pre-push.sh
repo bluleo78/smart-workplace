@@ -78,7 +78,7 @@ while read -r local_ref local_sha remote_ref remote_sha; do
 
   # 마이그레이션 번호(WP-1081) — 회귀를 생략할 ref 도 본다. 각 PR 검사는 통과해도 합친 main 에서 Flyway 가 실패하기 때문.
   # 종료 코드 1(번호 문제)만 막는다. 2(공통 조상 없는 브랜치 등 판정 불가)는 알리고 넘어간다.
-  # 원격 main 은 마지막 fetch 기준이라 머지 직전 확인은 검토자가 다시 한다(.work-loop/project.md 7절).
+  # 원격 main 은 마지막 fetch 기준이라 머지 직전 확인은 검토자가 다시 한다(워크플로우 공통 규칙의 머지 절차).
   if [ -n "$REMOTE_MAIN" ]; then
     rc=0
     node "$HOOK_DIR/../check-migration-versions.mjs" "$REMOTE_MAIN" "$commit" >/dev/null || rc=$?

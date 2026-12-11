@@ -303,18 +303,20 @@ test('record 중 조회가 실패하면 있던 스냅샷을 지운다', async (t
   assert.equal((await f.check({ })).stdout, 'work no-snapshot');
 });
 
-test('대기열 라벨(--queue, 없으면 agent-home 저장값)을 URL 인코딩해 보낸다, 라벨 없으면 queue 없음', async (t) => {
+test('agent.conf 에 queue 가 있어도 서버 요청 URL 에 queue 가 없고, --queue 는 사용법 오류 2 (WP-2708)', async (t) => {
   const f = await fixture(t);
-  const enc = 'queue=AI%20%EA%B0%9C%EB%B0%9C%ED%8C%80';
+  // 옛 버전이 저장한 대기열 라벨 — 더는 읽지도 보내지도 않는다.
+  writeFileSync(join(f.aidir, 'agent.conf'), 'queue=AI 개발팀\n');
   await f.record();
   assert.ok(f.srv.reqs[0].url.startsWith('/api/v1/agent-runtime/me/wake-snapshot?project=WP'), f.srv.reqs[0].url);
   assert.ok(!f.srv.reqs[0].url.includes('queue'), f.srv.reqs[0].url);
-  await f.wake(['record', 'WP', '--queue', 'AI 개발팀']);
-  assert.ok(f.srv.reqs[1].url.includes(enc), f.srv.reqs[1].url);
-  const s = spawnSync(join(scripts, 'agent-home'), [f.aidir, 'set', 'queue', 'AI 개발팀'], { encoding: 'utf8', env: f.env });
-  assert.equal(s.status, 0, s.stderr);
   await f.check();
-  assert.ok(f.srv.reqs[2].url.includes(enc), f.srv.reqs[2].url);
+  assert.ok(!f.srv.reqs[1].url.includes('queue'), f.srv.reqs[1].url);
+  // --queue 는 받지 않는다 — 요청도 보내지 않는다.
+  const n = f.srv.reqs.length;
+  assert.equal((await f.wake(['record', 'WP', '--queue', 'AI 개발팀'])).status, 2);
+  assert.equal((await f.wake(['check', 'WP', '--queue', 'AI 개발팀'])).status, 2);
+  assert.equal(f.srv.reqs.length, n);
 });
 
 test('키(ak_FAKE_WAKE)는 출력·스냅샷 파일에 없고 서버에는 인증 헤더로만 간다', async (t) => {
@@ -341,7 +343,6 @@ test('clear 는 스냅샷을 지운다; 키 형식·명령이 틀리면 종료 2
   assert.equal((await f.wake(['clear', 'W P'])).status, 2);
   assert.equal((await f.wake(['check', 'a/b'])).status, 2);
   assert.equal((await f.wake(['bogus', 'WP'])).status, 2);
-  assert.equal((await f.wake(['check', 'WP', '--queue'])).status, 2);
 });
 
 test('gw-repo 가 제한 시간을 넘기면 unknown repo, git 이 멈추면 unknown git — 멈춤이 판정을 막지 않는다', async (t) => {
