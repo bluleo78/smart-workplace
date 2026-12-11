@@ -343,6 +343,41 @@ class AiTasksControllerTest extends IntegrationTestBase {
         .containsExactly("working-fresh", "sched-only", "mixed");
   }
 
+  /**
+   * WP-2689 리뷰 후속: 마지막 보고 시각(정렬 시각과 같은 값)도 순위와 같은 기록 집합(fresh)으로 — 부모의 끊긴 WORKING 의 더 늦은
+   * 보고(REF-3h)가 아니라 대표 SCHEDULED 의 보고(REF-6h)가 가족 최근 보고가 된다(하위는 그보다 이른 REF-8h).
+   */
+  @Test
+  void 마지막_보고_시각도_끊긴_기록을_빼고_본다_WP2689() throws Exception {
+    long p = issue("P", me);
+    long c = issue("C", me);
+    setParent(c, p);
+    for (long id : List.of(p, c)) assign(id, agent);
+    work(p, me, "WORKING", REF.minus(Duration.ofHours(3)));
+    work(p, agent, "SCHEDULED", REF.minus(Duration.ofHours(6)));
+    work(c, agent, "SCHEDULED", REF.minus(Duration.ofHours(8)));
+
+    JsonNode f = rowOf(getJson("/api/v1/me/ai-tasks?size=100"), "P").at("/aiGroup/family");
+    assertThat(Instant.parse(f.get("lastReportAt").asString()))
+        .isEqualTo(REF.minus(Duration.ofHours(6)));
+    // 대표가 살아 있는 SCHEDULED 라 끊긴 WORKING 하나로 가족 머리가 무소식이 되지 않는다(리뷰 수정 요청).
+    assertThat(f.get("stale").asBoolean()).isFalse();
+  }
+
+  /** WP-2689: 끊긴 WORKING 하나뿐인 가족 머리는 여전히 무소식이다(하위도 오래됨). */
+  @Test
+  void 끊긴_작업기록뿐인_가족_머리는_여전히_무소식이다_WP2689() throws Exception {
+    long p = issue("P", me);
+    long c = issue("C", me);
+    setParent(c, p);
+    for (long id : List.of(p, c)) assign(id, agent);
+    work(p, agent, "WORKING", REF.minus(Duration.ofHours(3)));
+    work(c, agent, "SCHEDULED", REF.minus(Duration.ofHours(8)));
+
+    JsonNode f = rowOf(getJson("/api/v1/me/ai-tasks?size=100"), "P").at("/aiGroup/family");
+    assertThat(f.get("stale").asBoolean()).isTrue();
+  }
+
   /** WP-2689: 끊긴 WORKING 하나뿐이면 여전히 WORKING 칩에 걸리고, 끊긴 WORKING + 질문 대기는 질문 대기 급이다. */
   @Test
   void 끊긴_작업기록뿐이면_그대로_칩에_걸린다_WP2689() throws Exception {
