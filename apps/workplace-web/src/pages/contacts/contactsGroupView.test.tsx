@@ -243,3 +243,43 @@ test('외부 연락처를 삭제하면 열린 그룹의 소속 멤버 목록에�
   expect(await screen.findByTestId('group-members-empty')).toHaveTextContent('소속 멤버가 없습니다')
   expect(screen.queryByTestId('group-member-EXTERNAL-500')).not.toBeInTheDocument()
 })
+
+// WP-2746 — 그룹 보기 구성원 행의 이름·보조 줄(소속 경로 › · 이메일)도 말줄임이라 호버 title 로 전체를 읽게 한다.
+test('그룹 보기 — 구성원 긴 이름과 보조 줄에 title (WP-2746)', async () => {
+  const longName = '매우긴이름을가진연락처최종검토의견취합본최종검토의견취합본최종검토의견취합본최종검토의견취합본최종검토의견취합본최종검토의견취합본최종검토의견취합본최종검토의견취합본'
+  const longMail = 'very.long.address.segmentsegmentsegmentsegmentsegmentsegmentsegmentsegmentsegmentsegment@example-corporation-with-long-domain.com'
+  renderPage('/contacts?group=10', {
+    handlers: [
+      http.get('/api/v1/user-groups/:id/members/search', () =>
+        HttpResponse.json([
+          { ...hit(2, longName), email: longMail, leader: true, groupPath: ['플랫폼팀', '스토리지 셀'] },
+          { ...hit(3, longName + '외부'), targetType: 'EXTERNAL', email: longMail, groupPath: [] },
+          // 경로만 있는 구성원(이메일·조직·직함 없음) / 보조 줄이 전부 빈 구성원.
+          { ...hit(4, '경로뿐'), email: null, groupPath: ['플랫폼팀'] },
+          { ...hit(5, '빈보조'), email: null, groupPath: [] },
+        ]),
+      ),
+      ...handlers(),
+    ],
+  })
+  await screen.findByTestId('contact-search', {}, { timeout: PAGE_LOAD_TIMEOUT })
+  fireEvent.change(screen.getByTestId('contact-search'), { target: { value: '긴' } })
+  // 검색 결과가 오기 전엔 직속 멤버 행(이개발)이 먼저 보이므로, 긴 이름 행으로 바뀔 때까지 기다린다.
+  await waitFor(() => expect(screen.getByTestId('group-member-MEMBER-2')).toHaveTextContent(longName))
+  const memberRow = screen.getByTestId('group-member-MEMBER-2')
+  const externalRow = await screen.findByTestId('group-member-EXTERNAL-3')
+  // 이름 span 은 리더 배지와 형제 — 이름 글 그대로가 title.
+  expect(within(memberRow).getByText(longName)).toHaveAttribute('title', longName)
+  expect(within(externalRow).getByText(longName + '외부')).toHaveAttribute('title', longName + '외부')
+  // 보조 줄 span = 소속 경로 span 의 부모(경로가 있을 때) / 이메일이 든 span — 화면 글과 title 이 같다.
+  const subWithPath = within(memberRow).getByTestId('group-member-path-MEMBER-2').parentElement!
+  expect(subWithPath).toHaveAttribute('title', '플랫폼팀 › 스토리지 셀 · ' + longMail)
+  const subNoPath = within(externalRow).getByText(longMail)
+  expect(subNoPath).toHaveAttribute('title', longMail)
+  expect(subNoPath).toHaveAttribute('title', subNoPath.textContent)
+  // 경로만 있으면 경로만(끝에 「 · 」 없이), 보조 줄이 비면 title 자체가 없다.
+  const pathOnly = (await screen.findByTestId('group-member-path-MEMBER-4')).parentElement!
+  expect(pathOnly).toHaveAttribute('title', '플랫폼팀')
+  const emptySub = screen.getByTestId('group-member-MEMBER-5').querySelector('.block.truncate')!
+  expect(emptySub).not.toHaveAttribute('title')
+})

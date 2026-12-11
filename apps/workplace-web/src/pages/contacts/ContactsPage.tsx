@@ -56,6 +56,8 @@ const ContactRow = memo(function ContactRow({
 }) {
   const toggle = useToggleFavorite()
   const favoritePending = useFavoritePending(c.type, c.id)
+  // 보조 줄에 그리는 글 — 줄 글과 호버 title 이 같은 값을 쓰게 한 번만 계산한다(WP-2746).
+  const sub = c.email || c.organization || c.title || ''
   return (
     <div
       data-testid={`contact-row-${c.type}-${c.id}`}
@@ -82,9 +84,10 @@ const ContactRow = memo(function ContactRow({
           {c.type === 'MEMBER' ? '멤버' : '외부'}
         </span>
         <span className="min-w-0 flex-1">
-          <span className="block truncate text-sm font-medium">{c.name}</span>
-          <span className="block truncate text-xs text-muted-foreground">
-            {c.email || c.organization || c.title || ''}
+          {/* WP-2746: 말줄임(truncate)으로 잘린 긴 이름·보조 줄을 호버 title 로 전체 읽게 한다(WP-2736 과 같은 방식). 보조 줄이 비면 title 도 없다. */}
+          <span className="block truncate text-sm font-medium" title={c.name}>{c.name}</span>
+          <span className="block truncate text-xs text-muted-foreground" title={sub || undefined}>
+            {sub}
           </span>
         </span>
       </button>
