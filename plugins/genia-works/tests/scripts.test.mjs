@@ -4681,6 +4681,49 @@ test('gw_dir_lock: 내 잠금은 끝날 때 풀린다 (WP-2425)', () => {
   assert.equal(r.exists, false);
 });
 
+test('gw_dir_lock: owner 가 빈 잠금은 옛 주인이 끝나도 지우지 않는다 (WP-2434)', () => {
+  // 잡은 뒤 다른 프로세스가 owner 를 비운 채 잠금을 넘겨받는 중인 상황 — 빈 owner 를 내 잠금으로 보고 지우면 새 주인의 폴더를 지운다.
+  const r = runLockScript(' && : > "$2/owner"');
+  assert.equal(r.status, 0);
+  assert.equal(r.exists, true);
+  assert.equal(r.owner, '');
+});
+
+test('gw_dir_lock: owner 쓰기가 실패하면 잠금을 남기지 않고 1 을 돌려준다 (WP-2434)', () => {
+  const lock = join(mkdtempSync(join(tmpdir(), 'gw-dirlock-')), 'L');
+  // printf 를 실패하는 함수로 덮어 owner 쓰기 실패를 흉내 낸다.
+  const r = dirLockSh('printf() { return 1; }; gw_dir_lock "$2"; echo "rc=$?"', [lock]);
+  assert.match(r.stdout, /rc=1/);
+  assert.equal(existsSync(lock), false);
+});
+
+test('gw_dir_lock: owner 쓰기가 0 을 돌려줘도 내용이 비면 잠금을 남기지 않고 1 을 돌려준다 (WP-2434)', () => {
+  const lock = join(mkdtempSync(join(tmpdir(), 'gw-dirlock-')), 'L');
+  // printf 를 아무것도 쓰지 않고 성공하는 함수로 덮어 디스크 가득 때 내용이 빠진 쓰기를 흉내 낸다.
+  const r = dirLockSh('printf() { return 0; }; gw_dir_lock "$2"; echo "rc=$?"', [lock]);
+  assert.match(r.stdout, /rc=1/);
+  assert.equal(existsSync(lock), false);
+});
+
+test('gw_dir_lock: owner 파일이 없어진 잠금도 옛 주인이 지우지 않는다 (WP-2434)', () => {
+  const r = runLockScript(' && rm -f "$2/owner"');
+  assert.equal(r.status, 0);
+  assert.equal(r.exists, true);
+});
+
+test('gw_dir_lock: 잡은 뒤 다른 잠금 시도가 실패해도 내 잠금은 끝날 때 풀린다 (WP-2434)', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'gw-dirlock-'));
+  const a = join(dir, 'A');
+  const b = join(dir, 'B');
+  // B 는 이 node 프로세스(살아 있음)가 잡은 잠금 — 두 번째 시도는 실패하지만 전역(내 키·폴더)을 덮어 A 를 못 풀게 되면 안 된다.
+  mkdirSync(b);
+  writeFileSync(join(b, 'owner'), `${process.pid}\n`);
+  const r = dirLockSh('gw_dir_lock "$2" && { gw_dir_lock "$3" || true; }', [a, b]);
+  assert.equal(r.status, 0);
+  assert.equal(existsSync(a), false);
+  assert.equal(existsSync(b), true);
+});
+
 // WP-2421: gw_dir_lock 넘겨받기 — 낡은 판단으로 산 잠금을 지우지 않고 한 번에 한 대기자만 잡는다.
 function dirLockSh(script, args, extra = {}, shell = 'sh') {
   return spawnSync(shell, ['-c', `. "$1/gw-lib.sh"; ${script}`, shell, scripts, ...args], {
