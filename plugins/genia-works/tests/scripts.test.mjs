@@ -4859,6 +4859,38 @@ test('gw_dir_lock: 잡은 뒤 다른 잠금 시도가 실패해도 내 잠금은
   assert.equal(existsSync(b), true);
 });
 
+// WP-2713: 하위 셸 `( … )` 안에서도 owner 는 그 하위 셸의 키여야 한다 — $$ 는 바깥 셸이라 하위 셸이 죽어도 넘겨받지 못한다.
+for (const shell of ['sh', 'bash']) {
+  const suffix = shell === 'bash' ? '(bash, WP-2713)' : '(WP-2713)';
+  test(`gw_dir_lock: 하위 셸에서 잡은 잠금의 owner 는 그 하위 셸의 키다 ${suffix}`, () => {
+    const lock = join(mkdtempSync(join(tmpdir(), 'gw-dirlock-')), 'L');
+    const r = dirLockSh('( gw_dir_lock "$2" && echo "owner=$(cat "$2/owner")" && echo "sub=$(gw_self_pid)" ); echo "outer=$$"', [lock], {}, shell);
+    const owner = r.stdout.match(/owner=(\S+)/)[1];
+    const sub = r.stdout.match(/sub=(\d+)/)[1];
+    const outer = r.stdout.match(/outer=(\d+)/)[1];
+    assert.notEqual(sub, outer);
+    assert.ok(owner === sub || owner.startsWith(`${sub}-`), owner);
+    assert.ok(!(owner === outer || owner.startsWith(`${outer}-`)), owner);
+  });
+}
+
+test('gw_dir_lock: 잠금을 쥔 하위 셸이 SIGKILL 로 죽으면 바깥 셸이 살아 있어도 넘겨받는다 (WP-2713)', () => {
+  const lock = join(mkdtempSync(join(tmpdir(), 'gw-dirlock-')), 'L');
+  const r = dirLockSh('( gw_dir_lock "$2" && kill -9 "$(gw_self_pid)" ); gw_dir_lock "$2"; echo "rc=$?"; echo "owner=$(cat "$2/owner")"; echo "outer=$$"', [lock]);
+  assert.match(r.stdout, /rc=0/);
+  const owner = r.stdout.match(/owner=(\S+)/)[1];
+  const outer = r.stdout.match(/outer=(\d+)/)[1];
+  assert.ok(owner === outer || owner.startsWith(`${outer}-`), owner);
+});
+
+test('gw_dir_lock: 보통 호출의 owner 는 지금처럼 그 셸의 키다 (WP-2713)', () => {
+  const lock = join(mkdtempSync(join(tmpdir(), 'gw-dirlock-')), 'L');
+  const r = dirLockSh('gw_dir_lock "$2" && echo "owner=$(cat "$2/owner")"; echo "me=$$"', [lock]);
+  const owner = r.stdout.match(/owner=(\S+)/)[1];
+  const me = r.stdout.match(/me=(\d+)/)[1];
+  assert.ok(owner === me || owner.startsWith(`${me}-`), owner);
+});
+
 // WP-2421: gw_dir_lock 넘겨받기 — 낡은 판단으로 산 잠금을 지우지 않고 한 번에 한 대기자만 잡는다.
 function dirLockSh(script, args, extra = {}, shell = 'sh') {
   return spawnSync(shell, ['-c', `. "$1/gw-lib.sh"; ${script}`, shell, scripts, ...args], {

@@ -389,7 +389,11 @@ gw_dir_lock() {
   # 1분 동안(gw_owner_stale 의 주인 없음 판정) 다른 호출이 모두 바쁨이 되므로 틈을 짧게 둔다.
   # ps 가 시작 시각을 못 읽으면 pid 만 적는다(그때는 살아 있는지로만 본다).
   # 전역(_gw_lock_key·_gw_lock_dir)에는 잡은 뒤에야 넣는다(WP-2434) — 잡지 못한 시도가 이미 잡은 내 잠금의 키를 덮어 EXIT trap 이 내 잠금을 못 풀게 되는 것을 막는다.
-  _gw_try_key=$(gw_proc_key $$ 2>/dev/null)
+  # gw_self_key 로 만든다 — 하위 셸 ( … ) 안이면 그 하위 셸의 키가 된다(WP-2713). $$ 는 바깥 셸이라 하위 셸이 죽어도 주인이 살아 있어 넘겨받지 못한다.
+  # 명령 치환 $(gw_self_key) 로 받지 않는다(치환 하위 셸의 키가 된다) — 전역 _gw_self_key 로 읽는다.
+  _gw_self_key=
+  gw_self_key 2>/dev/null
+  _gw_try_key=$_gw_self_key
   # 키를 못 만들었거나 비면(ps·fork 실패) $$ 로 — 빈 키는 빈 owner 와 같아 「적은 뒤 다시 읽기」가 쓰기 실패를 못 가린다.
   [ -n "$_gw_try_key" ] || _gw_try_key=$$
   while ! mkdir "$1" 2>/dev/null; do
