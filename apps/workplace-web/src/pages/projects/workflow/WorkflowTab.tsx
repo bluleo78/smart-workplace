@@ -1,6 +1,6 @@
 import { useIsMutating, useMutation, useQueryClient } from '@tanstack/react-query'
 import { Plus, Workflow } from 'lucide-react'
-import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
+import { type ReactNode, useCallback, useEffect, useId, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { useOutletContext, useSearchParams } from 'react-router-dom'
 import { toast } from 'sonner'
 
@@ -26,6 +26,7 @@ import { focusLostOrDetached } from '@/hooks/useRestoreFocusOnExit'
 import { useUnsavedChangesWarning } from '@/hooks/useUnsavedChangesWarning'
 import { apiErrorResponse, apiErrorStatus, extractApiError, extractApiErrorCode, isConflictError } from '@/lib/api-error'
 import { withEul } from '@/lib/utils'
+import { normalizeSingleLine } from '@/lib/visibleText'
 import { ACTIVE_RUN_STATUSES } from '@/lib/workflow'
 import type { WorkflowDraftSession } from '@/lib/workflowDraftSessions'
 import {
@@ -36,6 +37,7 @@ import {
   useWorkflow, useWorkflowAssignments, useWorkflowVersion, useWorkflowVersions, workflowApi, type WorkflowAssignments, type WorkflowDetail, workflowKeys, type WorkflowProblem,
 } from '@/lib/workflows'
 
+import { useRequiredName } from '../hooks/useRequiredName'
 import { useProjectTabs } from '../tabs/ProjectTabsContext'
 import type { ProjectWorkflowContext } from '../tabs/ProjectTabsLayout'
 import type { DrawerState, GraphProblems } from './drawerModel'
@@ -265,7 +267,10 @@ function WorkflowWorkspace({ projectId, canManage, workflows }: ProjectWorkflowC
   )
 }
 
-/** 이름을 받은 뒤 편집을 시작할 YAML 초안을 만든다. */
+/**
+ * 워크플로우 만들기 대화상자 껍데기. 제목·설명과 열림 상태만 맡고,
+ * 이름 입력·빈 이름 검증·서버 오류 표시는 안쪽 CreateWorkflowForm 이 맡는다(닫으면 폼이 사라져 검증 안내도 초기화된다).
+ */
 function CreateWorkflowDialog({ open, onOpenChange, onCreate, busy, error }: {
   open: boolean
   onOpenChange: (open: boolean) => void
@@ -280,23 +285,57 @@ function CreateWorkflowDialog({ open, onOpenChange, onCreate, busy, error }: {
           <DialogTitle>워크플로우 만들기</DialogTitle>
           <DialogDescription>워크플로우의 이름을 입력합니다.</DialogDescription>
         </DialogHeader>
-        <form className="space-y-4" onSubmit={(event) => {
-          event.preventDefault()
-          const name = String(new FormData(event.currentTarget).get('name') ?? '').trim()
-          if (name) onCreate(name)
-        }}>
-          <label className="grid gap-1 text-sm font-medium">
-            이름
-            <Input name="name" maxLength={100} required disabled={busy} />
-          </label>
-          {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
-          <DialogFooter>
-            <Button type="button" variant="outline" disabled={busy} onClick={() => onOpenChange(false)}>취소</Button>
-            <Button type="submit" disabled={busy}>{busy ? '만드는 중…' : '만들기'}</Button>
-          </DialogFooter>
-        </form>
+        <CreateWorkflowForm onCancel={() => onOpenChange(false)} onCreate={onCreate} busy={busy} error={error} />
       </DialogContent>
     </Dialog>
+  )
+}
+
+/**
+ * 이름 입력 폼. 공백·제로폭 문자뿐인 이름은 요청 없이 이유를 알린다(WP-2721) — 예전에는 조용히 끝나 단추 고장으로 보였다.
+ * 대화상자 내용 안에 두어 닫으면 함께 사라지므로, 다시 열 때 검증 안내가 남지 않는다.
+ */
+function CreateWorkflowForm({ onCancel, onCreate, busy, error }: {
+  onCancel: () => void
+  onCreate: (name: string) => void
+  busy: boolean
+  error: string | null
+}) {
+  // 빈 이름 검사·오류 문구·입력칸 포커스는 프로젝트 설정 추가 폼과 같은 공용 훅을 쓴다(WP-1561)
+  const { error: nameError, inputRef, check, clear } = useRequiredName()
+  const message = nameError ?? error
+  const messageId = useId()
+  return (
+    <form className="space-y-4" onSubmit={(event) => {
+      event.preventDefault()
+      const name = normalizeSingleLine(String(new FormData(event.currentTarget).get('name') ?? ''))
+      // 제로폭·한글 채움 문자는 trim 으로 안 걸러지므로 눈에 보이는 글자만 남긴 값을 검사한다
+      if (!check(name)) return
+      onCreate(name)
+    }}>
+      <label className="grid gap-1 text-sm font-medium">
+        이름
+        <Input
+          name="name"
+          maxLength={100}
+          required
+          disabled={busy}
+          // 글자를 고치기 시작하면 검증 안내를 걷는다
+          ref={inputRef}
+          onChange={clear}
+          aria-invalid={nameError ? true : undefined}
+          aria-describedby={message ? messageId : undefined}
+        />
+      </label>
+      {/* 검증 안내가 서버 오류보다 먼저 보인다 */}
+      {message && (
+        <p id={messageId} role="alert" className="text-sm text-destructive">{message}</p>
+      )}
+      <DialogFooter>
+        <Button type="button" variant="outline" disabled={busy} onClick={onCancel}>취소</Button>
+        <Button type="submit" disabled={busy}>{busy ? '만드는 중…' : '만들기'}</Button>
+      </DialogFooter>
+    </form>
   )
 }
 
