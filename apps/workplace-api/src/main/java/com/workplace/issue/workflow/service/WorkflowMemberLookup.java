@@ -4,10 +4,13 @@ import com.workplace.global.tenant.TenantContext;
 import com.workplace.issue.workflow.domain.ActiveMember;
 import com.workplace.issue.workflow.domain.ProjectMembers;
 import com.workplace.project.dto.MemberResponse;
+import com.workplace.project.dto.ProjectRow;
 import com.workplace.project.repository.ProjectMemberRepository;
+import com.workplace.project.service.PersonalAssigneeGuard;
 import com.workplace.user.dto.AssigneeInfo;
 import com.workplace.user.repository.UserRepository;
 import java.util.List;
+import java.util.Set;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Component;
 
@@ -21,6 +24,7 @@ class WorkflowMemberLookup {
 
   private final ProjectMemberRepository memberRepository;
   private final UserRepository userRepository;
+  private final PersonalAssigneeGuard personalAssigneeGuard;
 
   /**
    * 지금의 활성 구성원을 id·저장된 username 으로(WP-1985 실행 판정용). {@link #snapshotOf} 와 같은 걸러내기라 정의 검증과 실행이 같은
@@ -69,4 +73,25 @@ class WorkflowMemberLookup {
         .filter(AssigneeInfo::isActive)
         .toList();
   }
+
+  /**
+   * 실행 모습용 활성 구성원과 열린 노드 제외 id 를 한 번의 조회로 만든다(WP-2714). 제외 id 는 개인 프로젝트에서 담당으로 둘 수 없는 활성
+   * AI(WP-2639)이고, 팀 프로젝트는 가드 조회 없이 빈 집합이다. 실행 모습이 열린 노드(역할·직접 지정 없음)의 후보에서만 이들을 빼는 데 쓴다 — 역할
+   * 구성원·일정·정의 검증은 공용 활성 조회({@link #activeMembersOf}) 그대로다.
+   */
+  RunActive runActiveOf(ProjectRow project) {
+    List<AssigneeInfo> infos = activeInfos(project.id());
+    Set<Long> openExcluded =
+        project.isPersonal() ? personalAssigneeGuard.disallowedAmong(project, infos) : Set.of();
+    return new RunActive(
+        infos.stream().map(u -> new ActiveMember(u.id(), u.username())).toList(), openExcluded);
+  }
+
+  /**
+   * 실행 모습용 활성 구성원 두 꼴.
+   *
+   * @param active id·username 목록(활성 전체 — 역할·노드 해석 입력)
+   * @param openExcluded 열린 노드 후보에서만 뺄 사용자 id
+   */
+  record RunActive(List<ActiveMember> active, Set<Long> openExcluded) {}
 }

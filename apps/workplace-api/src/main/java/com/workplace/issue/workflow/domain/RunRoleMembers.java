@@ -32,15 +32,53 @@ public final class RunRoleMembers {
   /** id → 구성원(활성 전체). */
   private final Map<Long, ActiveMember> byId;
 
+  /** 열린 노드(역할·직접 지정 없음)의 후보에서만 빼는 사용자 id(WP-2714). 기본은 빈 집합. */
+  private final Set<Long> openExcluded;
+
+  /** 열린 노드의 후보 — 활성 전체에서 {@link #openExcluded} 를 뺀 것. 만들 때 한 번 계산해 둔다(nodeMembers 는 자주 불린다). */
+  private final List<ActiveMember> openMembers;
+
   private RunRoleMembers(
       List<ActiveMember> all,
       Map<String, List<ActiveMember>> byRole,
       Map<String, Set<Long>> nodeAssigned,
-      Map<Long, ActiveMember> byId) {
+      Map<Long, ActiveMember> byId,
+      Set<Long> openExcluded) {
     this.all = all;
     this.byRole = byRole;
     this.nodeAssigned = nodeAssigned;
     this.byId = byId;
+    this.openExcluded = openExcluded;
+    this.openMembers =
+        openExcluded.isEmpty()
+            ? all
+            : all.stream().filter(m -> !openExcluded.contains(m.id())).toList();
+  }
+
+  /**
+   * 열린 노드 후보에서만 뺄 사용자 id 를 바꾼 새 인스턴스(나머지 표는 그대로). null·빈 집합이면 {@code this}.
+   *
+   * <p>왜: 개인 프로젝트에서 담당으로 둘 수 없는 AI(WP-2639)는 역할·직접 지정 없는 노드의 「활성 전체」 후보에서만 빠져야 한다. 역할 구성원·노드 지정은
+   * 사람이 명시한 것이라 그대로 두고, 공용 조회를 거르면 역할·일정·정의 검증까지 달라지므로 실행 모습에서만 건다.
+   */
+  public RunRoleMembers withOpenExcluded(Set<Long> ids) {
+    if (ids == null || ids.isEmpty()) {
+      return this;
+    }
+    return new RunRoleMembers(all, byRole, nodeAssigned, byId, Set.copyOf(ids));
+  }
+
+  /**
+   * 그 노드에서 후보로부터 뺀 사용자 id — 열린 노드면 열린 노드 제외 집합, 역할·직접 지정 노드면 빈 집합(불변). 담당 바꾸기가 「지금 담당이라 남기는」 예외를 후보
+   * 거르기와 같은 노드 판정으로 정하게 한다.
+   */
+  public Set<Long> excludedFor(Node node) {
+    return isOpen(node) ? openExcluded : Set.of();
+  }
+
+  /** 역할도 직접 지정도 없는 노드(후보가 활성 전체인 노드)인지. */
+  private static boolean isOpen(Node node) {
+    return node.roleKey() == null && !node.assignDirect();
   }
 
   /**
@@ -64,7 +102,7 @@ public final class RunRoleMembers {
     List<ActiveMember> all = List.copyOf(byId.values());
     Map<String, List<ActiveMember>> byRole = new LinkedHashMap<>();
     model.roles().keySet().forEach(key -> byRole.put(key, filter(all, asg.roles().get(key))));
-    return new RunRoleMembers(all, byRole, asg.nodes(), byId);
+    return new RunRoleMembers(all, byRole, asg.nodes(), byId, Set.of());
   }
 
   /** active 순서를 지키며 지정 id 에 든 사람만(지정이 null 이면 빈 목록 — 막힘). */
@@ -95,7 +133,7 @@ public final class RunRoleMembers {
   }
 
   /**
-   * 노드의 담당 후보 — 역할이 있으면 그 역할, 노드 지정이면 그 노드의 지정, 둘 다 없으면 활성 전체.
+   * 노드의 담당 후보 — 역할이 있으면 그 역할, 노드 지정이면 그 노드의 지정, 둘 다 없으면 활성 전체(열린 노드 제외 집합은 뺀다).
    *
    * <p>왜: 역할 키가 있는데 지정이 0명이면 빈 목록이어야 한다(막힘). 활성 전체로 되돌리면 지정을 비운 흐름이 아무나에게 열린다.
    */
@@ -106,7 +144,8 @@ public final class RunRoleMembers {
     if (node.assignDirect()) {
       return filter(all, nodeAssigned.get(node.key()));
     }
-    return all;
+    // 열린 노드만 지정 불가 사용자를 뺀다(WP-2714).
+    return openMembers;
   }
 
   /** 노드의 담당 후보 id. */

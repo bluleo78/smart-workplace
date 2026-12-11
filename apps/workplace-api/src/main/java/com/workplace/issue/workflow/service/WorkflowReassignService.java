@@ -111,11 +111,16 @@ public class WorkflowReassignService {
           MoveViolation.assigneeRequired(
               role, AssigneeResolution.usernames(candidates, members), "바꿀 담당을 한 명 이상 골라 주세요."));
     }
-    if (!candidates.containsAll(next)) {
+    // 개인 프로젝트의 옛 실행(WP-2714)의 열린 노드에서만, 지금 담당인 지정 불가 AI 를 후보 검증에서 뺀다 — 후보에서 걸러진 그 AI 를 유지한 채
+    // 다른 담당만 더하거나 빼도록 허용한다. 떠난 사람·비활성 사용자 같은 다른 비후보는 예외가 아니고, 팀 프로젝트는 예외가 없어
+    // 예전처럼 next 전부가 후보여야 한다.
+    List<Long> previous = visit.assigneeIds();
+    Set<Long> keptBlocked = keptBlockedAgents(node, members, previous, next);
+    List<Long> toCheck = next.stream().filter(id -> !keptBlocked.contains(id)).toList();
+    if (!candidates.containsAll(toCheck)) {
       throw WorkflowException.fromViolation(
           MoveViolation.assigneeNotInRole(role, AssigneeResolution.usernames(candidates, members)));
     }
-    List<Long> previous = visit.assigneeIds();
     if (previous.size() == next.size() && previous.containsAll(next)) {
       throw WorkflowException.fromViolation(MoveViolation.assigneeUnchanged());
     }
@@ -227,5 +232,21 @@ public class WorkflowReassignService {
     return ids.stream()
         .map(id -> names.getOrDefault(id, "#" + id))
         .collect(Collectors.joining(", "));
+  }
+
+  /**
+   * 지금 담당이면서 바꾼 뒤에도 남는 AI 중 이 개인 프로젝트에 담당으로 둘 수 없는 것(WP-2639 규칙). 이슈 담당 규칙처럼 새로 담당이 되는 사람에게만 지정 불가를
+   * 적용하려고, 이미 담당인 그 AI 는 후보 검증에서 뺀다. {@link RunRoleMembers#excludedFor} 가 「열린 노드에서 후보로부터 뺀 지금 활성
+   * 구성원 중 지정 불가 AI」(개인 프로젝트의 열린 노드만, 그 밖은 빈 집합)라서, 프로젝트를 떠났거나 비활성인 AI 와 역할·직접 지정 노드는 예외에 들지 않는다.
+   */
+  private static Set<Long> keptBlockedAgents(
+      Node node, RunRoleMembers members, List<Long> previous, List<Long> next) {
+    Set<Long> excluded = members.excludedFor(node);
+    if (excluded.isEmpty()) {
+      return Set.of();
+    }
+    return next.stream()
+        .filter(id -> previous.contains(id) && excluded.contains(id))
+        .collect(Collectors.toSet());
   }
 }
