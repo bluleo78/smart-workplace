@@ -2364,12 +2364,30 @@ function issueJobEnv(srv, main) {
   return { GENIA_WORKS_AS: 'ai-dev', GENIA_WORKS_API_URL: srv.url, GENIA_AGENT_GENERATION: '7', GW_STATUS_MAIN: main, PATH: process.env.PATH };
 }
 
+/**
+ * 하트비트 호출을 「바로 성공하고 아무것도 안 쓰는」 가짜로 바꾼 scripts 사본 — 이슈 키 작업의 곁 루프가 `<키>.hb` 를 비운 채로 만들어, 진짜 gw-heartbeat 의 실패 출력이 뒤늦게 끼어드는 경쟁 없이 .hb 상태를 시험이 정한다.
+ * 곁 루프 간격은 3600초로 크게 준다 — 곁 루프는 매 호출마다 `2>"$hbf"` 로 .hb 를 다시 만들어 비우므로(bg-job), 간격이 짧으면 시험이 .hb 를 쓰거나 지운 뒤 gw-status 가 읽기 전에 루프가 지나가 내용이 지워지거나 되살아난다.
+ * 첫 호출만 곧바로 나가고 그 뒤로는 작업이 끝날 때까지 .hb 를 다시 만지지 않는다.
+ */
+let issueJobCopy = null;
+function startIssueJob(main, key, ...cmd) {
+  if (!issueJobCopy) issueJobCopy = hbJob({ fakeHb: '#!/bin/sh\nexit 0\n' });
+  const env = { ...issueJobCopy.env, GW_BG_HEARTBEAT_SEC: '3600' };
+  const r = spawnSync(join(issueJobCopy.copy, 'bg-job'), ['start', main, key, main, '--', ...(cmd.length ? cmd : ['sleep', '30'])], { encoding: 'utf8', env });
+  assert.equal(r.status, 0, r.stderr);
+  // 곁 루프의 첫 호출이 .hb 를 만들 때까지(이슈 키 작업의 .hb 가 비어 있는 보통 상태) 기다린다.
+  assert.ok(pollUntil(() => existsSync(hbPath(main, key))), '.hb 가 만들어져야 한다');
+}
+function hbPath(main, key) {
+  return join(main, '.work-loop', 'state', 'jobs', key + '.hb');
+}
+
 test('gw-status: 이슈 키 bg-job 이 running 이면 IDLE 을 WORKING + 그 이슈 키로 보고한다 (WP-2715)', async () => {
   run('gw-keys', ['add', 'ai-dev'], { input: 'ak_FAKE_DEV\n' });
   const srv = await fakeStatusServer({ body: '{"desired":"RUN"}' });
   const main = fullTestMain();
   try {
-    assert.equal(job(['start', main, 'WP-9', main, '--', 'sleep', '30']).status, 0);
+    startIssueJob(main, 'WP-9');
     const r = await runAsync('gw-status', ['IDLE', '', '2026-11-01T12:00:00+09:00'], issueJobEnv(srv, main));
     assert.deepEqual([r.status, r.stdout], [0, 'RUN\n']);
     assert.deepEqual(statusBody(srv.reqs[0].body), { state: 'WORKING', generation: 7, issueKey: 'WP-9', nextCheckAt: '2026-11-01T12:00:00+09:00' });
@@ -2380,23 +2398,57 @@ test('gw-status: 이슈 키 bg-job 이 running 이면 IDLE 을 WORKING + 그 이
   }
 });
 
-test('gw-status: 이슈 작업이 running 일 때 서버가 DRAIN·RESTART 로 답하면 HOLD (WP-2715)', async () => {
+test('gw-status: 이슈 작업은 하트비트(<키>.hb 가 비어 있음)가 나갈 때만 이슈 키를 싣고, 아니면 키 없는 WORKING (WP-2715 리뷰 후속)', async () => {
   run('gw-keys', ['add', 'ai-dev'], { input: 'ak_FAKE_DEV\n' });
+  const srv = await fakeStatusServer({ body: '{"desired":"RUN"}' });
   const main = fullTestMain();
+  const keyed = { state: 'WORKING', generation: 7, issueKey: 'WP-9', nextCheckAt: '2026-11-01T12:00:00+09:00' };
+  const keyless = { state: 'WORKING', generation: 7, nextCheckAt: '2026-11-01T12:00:00+09:00' };
   try {
-    assert.equal(job(['start', main, 'WP-9', main, '--', 'sleep', '30']).status, 0);
+    startIssueJob(main, 'WP-9');
+    // 비어 있음 — 가장 최근 하트비트가 성공했다: 키를 싣는다.
+    await runAsync('gw-status', ['IDLE', '', '2026-11-01T12:00:00+09:00'], issueJobEnv(srv, main));
+    assert.deepEqual(statusBody(srv.reqs[0].body), keyed);
+    // 내용 있음 — 가장 최근 하트비트가 실패했다: 키 없는 WORKING(RESTART 방지만 유지).
+    writeFileSync(hbPath(main, 'WP-9'), 'gw-heartbeat: HTTP 500\n');
+    await runAsync('gw-status', ['IDLE', '', '2026-11-01T12:00:00+09:00'], issueJobEnv(srv, main));
+    assert.deepEqual(statusBody(srv.reqs[1].body), keyless);
+    // 없음 — 하트비트가 아직 안 나갔거나 보내지 않는 작업: 키 없는 WORKING.
+    rmSync(hbPath(main, 'WP-9'));
+    await runAsync('gw-status', ['IDLE', '', '2026-11-01T12:00:00+09:00'], issueJobEnv(srv, main));
+    assert.deepEqual(statusBody(srv.reqs[2].body), keyless);
+  } finally {
+    job(['stop', main, 'WP-9']);
+    srv.close();
+  }
+});
+
+test('gw-status: 바꿔 보낸 보고에 서버가 DRAIN·RESTART 로 답하면 이슈 작업도 green 도 HOLD 로 바꿔 낸다 (WP-2715 최종 리뷰)', async () => {
+  run('gw-keys', ['add', 'ai-dev'], { input: 'ak_FAKE_DEV\n' });
+  const issueMain = fullTestMain();
+  const greenMain = fullTestMain();
+  try {
+    startIssueJob(issueMain, 'WP-9');
+    assert.equal(job(['start', greenMain, 'green', greenMain, '--', 'sleep', '30']).status, 0);
     for (const desired of ['DRAIN', 'RESTART']) {
       const srv = await fakeStatusServer({ body: `{"desired":"${desired}"}` });
       try {
-        const r = await runAsync('gw-status', ['IDLE', '', '2026-11-01T12:00:00+09:00'], issueJobEnv(srv, main));
-        assert.deepEqual([r.status, r.stdout], [0, 'HOLD\n']);
-        assert.deepEqual(statusBody(srv.reqs[0].body), { state: 'WORKING', generation: 7, issueKey: 'WP-9', nextCheckAt: '2026-11-01T12:00:00+09:00' });
+        // 이슈 작업 — DRAIN 을 그대로 내면 work-loop 이 다음 확인을 안 잡고 끝나 AI 가 멈춘 채 남으므로 HOLD 로 바꿔 낸다. 키는 그대로 실린다.
+        const ri = await runAsync('gw-status', ['IDLE', '', '2026-11-01T12:00:00+09:00'], issueJobEnv(srv, issueMain));
+        assert.deepEqual([ri.status, ri.stdout], [0, 'HOLD\n']);
+        assert.equal(statusBody(srv.reqs[0].body).state, 'WORKING');
+        assert.equal(statusBody(srv.reqs[0].body).issueKey, 'WP-9');
+        assert.match(ri.stderr, new RegExp(`WP-9.*${desired}.*HOLD`));
+        // 풀테스트 — 같다(WP-2412).
+        const rg = await runAsync('gw-status', ['IDLE', '', '2026-11-01T12:00:00+09:00'], issueJobEnv(srv, greenMain));
+        assert.deepEqual([rg.status, rg.stdout], [0, 'HOLD\n']);
       } finally {
         srv.close();
       }
     }
   } finally {
-    job(['stop', main, 'WP-9']);
+    job(['stop', issueMain, 'WP-9']);
+    job(['stop', greenMain, 'green']);
   }
 });
 
@@ -2406,7 +2458,7 @@ test('gw-status: 이슈 작업과 green 이 함께 running 이면 이슈 키를 
   const main = fullTestMain();
   try {
     assert.equal(job(['start', main, 'green', main, '--', 'sleep', '30']).status, 0);
-    assert.equal(job(['start', main, 'WP-9', main, '--', 'sleep', '30']).status, 0);
+    startIssueJob(main, 'WP-9');
     const r = await runAsync('gw-status', ['IDLE', '', '2026-11-01T12:00:00+09:00'], issueJobEnv(srv, main));
     assert.equal(r.stdout, 'RUN\n');
     assert.deepEqual(statusBody(srv.reqs[0].body), { state: 'WORKING', generation: 7, issueKey: 'WP-9', nextCheckAt: '2026-11-01T12:00:00+09:00' });
@@ -2417,28 +2469,93 @@ test('gw-status: 이슈 작업과 green 이 함께 running 이면 이슈 키를 
   }
 });
 
-test('gw-status: 이슈 작업이 상한을 넘게 running 이면 IDLE 그대로, 상한 안의 다른 작업이 있으면 그 작업으로 (WP-2715)', async () => {
+test('gw-status: 이슈 작업은 4시간(잠금 대기 포함)이면 WORKING, 상한(기본 480분)을 넘게 running 이면 IDLE 그대로·상한 안의 다른 작업이 있으면 그 작업으로, 건너뛴 작업은 알린다 (WP-2715)', async () => {
   run('gw-keys', ['add', 'ai-dev'], { input: 'ak_FAKE_DEV\n' });
   const srv = await fakeStatusServer({ body: '{"desired":"RUN"}' });
   const main = fullTestMain();
   const next = '2026-11-01T12:00:00+09:00';
+  const pid = join(main, '.work-loop', 'state', 'jobs', 'WP-8.pid');
   try {
-    assert.equal(job(['start', main, 'WP-8', main, '--', 'sleep', '30']).status, 0);
-    // 시작 시각을 4시간 전으로 돌린다 — 프로세스는 살아 있어 status 는 running.
-    const old = new Date(Date.now() - 4 * 3600 * 1000);
-    utimesSync(join(main, '.work-loop', 'state', 'jobs', 'WP-8.pid'), old, old);
+    startIssueJob(main, 'WP-8');
+    // 앞선 풀테스트·push 게이트 뒤의 잠금 대기가 길어 pid 파일이 4시간 됐어도 이슈 작업의 상한(8시간) 안이다.
+    const four = new Date(Date.now() - 4 * 3600 * 1000);
+    utimesSync(pid, four, four);
+    await runAsync('gw-status', ['IDLE', '', next], issueJobEnv(srv, main));
+    assert.equal(statusBody(srv.reqs[0].body).state, 'WORKING');
+    // 시작 시각을 9시간 전으로 돌린다 — 프로세스는 살아 있어 status 는 running.
+    const old = new Date(Date.now() - 9 * 3600 * 1000);
+    utimesSync(pid, old, old);
     assert.equal(job(['status', main, 'WP-8']).stdout.trim(), 'running');
     const r = await runAsync('gw-status', ['IDLE', '', next], issueJobEnv(srv, main));
     assert.equal(r.stdout, 'RUN\n');
-    assert.deepEqual(statusBody(srv.reqs[0].body), { state: 'IDLE', generation: 7, nextCheckAt: next });
+    assert.deepEqual(statusBody(srv.reqs[1].body), { state: 'IDLE', generation: 7, nextCheckAt: next });
     assert.match(r.stderr, /WP-8.*넘게 running/);
-    // 상한 안의 다른 이슈 작업이 있으면 그 작업의 이슈 키로 보고한다(오래된 WP-8 은 이름 순으로 앞서지만 건너뛰고 뒤의 WP-9 로 간다).
-    assert.equal(job(['start', main, 'WP-9', main, '--', 'sleep', '30']).status, 0);
-    await runAsync('gw-status', ['IDLE', '', next], issueJobEnv(srv, main));
-    assert.deepEqual(statusBody(srv.reqs[1].body), { state: 'WORKING', generation: 7, issueKey: 'WP-9', nextCheckAt: next });
+    // 상한 안의 다른 이슈 작업이 있으면 그 작업의 이슈 키로 보고한다(오래된 WP-8 은 건너뛰고 WP-9 로 가되, 건너뛴 WP-8 은 표준 오류에 이름으로 알린다).
+    startIssueJob(main, 'WP-9');
+    const r2 = await runAsync('gw-status', ['IDLE', '', next], issueJobEnv(srv, main));
+    assert.deepEqual(statusBody(srv.reqs[2].body), { state: 'WORKING', generation: 7, issueKey: 'WP-9', nextCheckAt: next });
+    assert.match(r2.stderr, /WP-8.*넘게 running/);
   } finally {
     job(['stop', main, 'WP-8']);
     job(['stop', main, 'WP-9']);
+    srv.close();
+  }
+});
+
+test('gw-status: DRAIN 답은 키 없는 이슈 작업 단독·키 없는 이슈 작업+green·키 있는 이슈 작업+green 모두 HOLD 로 나가고 키 실림만 다르다 (WP-2715 최종 리뷰)', async () => {
+  run('gw-keys', ['add', 'ai-dev'], { input: 'ak_FAKE_DEV\n' });
+  const srv = await fakeStatusServer({ body: '{"desired":"DRAIN"}' });
+  const alone = fullTestMain();
+  const withGreen = fullTestMain();
+  const keyedGreen = fullTestMain();
+  try {
+    // (a) 키 없는 이슈 작업 단독(.hb 없음) — 키 없는 WORKING, 답은 HOLD.
+    startIssueJob(alone, 'WP-9');
+    rmSync(hbPath(alone, 'WP-9'));
+    const ra = await runAsync('gw-status', ['IDLE', '', '2026-11-01T12:00:00+09:00'], issueJobEnv(srv, alone));
+    assert.equal(ra.stdout, 'HOLD\n');
+    assert.equal(statusBody(srv.reqs[0].body).issueKey, undefined);
+    // (b) 키 없는 이슈 작업 + green — 키 없는 WORKING, 답은 HOLD.
+    startIssueJob(withGreen, 'WP-9');
+    rmSync(hbPath(withGreen, 'WP-9'));
+    assert.equal(job(['start', withGreen, 'green', withGreen, '--', 'sleep', '30']).status, 0);
+    const rb = await runAsync('gw-status', ['IDLE', '', '2026-11-01T12:00:00+09:00'], issueJobEnv(srv, withGreen));
+    assert.equal(rb.stdout, 'HOLD\n');
+    assert.equal(statusBody(srv.reqs[1].body).issueKey, undefined);
+    // (c) 키 있는 이슈 작업(.hb 비어 있음) + green — 키 쪽이 골라져 키가 실리고, 답은 HOLD.
+    startIssueJob(keyedGreen, 'WP-9');
+    assert.equal(job(['start', keyedGreen, 'green', keyedGreen, '--', 'sleep', '30']).status, 0);
+    const rc = await runAsync('gw-status', ['IDLE', '', '2026-11-01T12:00:00+09:00'], issueJobEnv(srv, keyedGreen));
+    assert.equal(rc.stdout, 'HOLD\n');
+    assert.equal(statusBody(srv.reqs[2].body).issueKey, 'WP-9');
+  } finally {
+    job(['stop', alone, 'WP-9']);
+    job(['stop', withGreen, 'WP-9']);
+    job(['stop', withGreen, 'green']);
+    job(['stop', keyedGreen, 'WP-9']);
+    job(['stop', keyedGreen, 'green']);
+    srv.close();
+  }
+});
+
+test('gw-status: GW_STATUS_FULLTEST_MAX_MIN 이 green 상한으로 계속 듣고 GW_STATUS_JOB_MAX_MIN 이 우선한다 (WP-2715 리뷰 후속)', async () => {
+  run('gw-keys', ['add', 'ai-dev'], { input: 'ak_FAKE_DEV\n' });
+  const srv = await fakeStatusServer({ body: '{"desired":"RUN"}' });
+  const main = fullTestMain();
+  try {
+    assert.equal(job(['start', main, 'green', main, '--', 'sleep', '30']).status, 0);
+    // 2시간 전 시작 — 기본 상한(180분) 안이다.
+    const two = new Date(Date.now() - 2 * 3600 * 1000);
+    utimesSync(join(main, '.work-loop', 'state', 'jobs', 'green.pid'), two, two);
+    const states = [];
+    for (const extra of [{}, { GW_STATUS_FULLTEST_MAX_MIN: '60' }, { GW_STATUS_JOB_MAX_MIN: '60' }, { GW_STATUS_FULLTEST_MAX_MIN: '60', GW_STATUS_JOB_MAX_MIN: '300' }, { GW_STATUS_FULLTEST_MAX_MIN: '300', GW_STATUS_JOB_MAX_MIN: '60' }]) {
+      await runAsync('gw-status', ['IDLE', '', '2026-11-01T12:00:00+09:00'], { ...issueJobEnv(srv, main), ...extra });
+      states.push(statusBody(srv.reqs.at(-1).body).state);
+    }
+    // 기본 → WORKING / 옛 이름 60 → IDLE / 새 이름 60 → IDLE / 새 이름 300 이 옛 이름 60 을 이긴다 → WORKING / 새 이름 60 이 옛 이름 300 을 이긴다 → IDLE
+    assert.deepEqual(states, ['WORKING', 'IDLE', 'IDLE', 'WORKING', 'IDLE']);
+  } finally {
+    job(['stop', main, 'green']);
     srv.close();
   }
 });
