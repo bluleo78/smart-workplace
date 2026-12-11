@@ -1,0 +1,40 @@
+#!/bin/sh
+# bg-job-heartbeat <이슈 키> <gw-heartbeat 경로> <간격 초> <신원 이름|빈 문자열> <오류 파일> <부모 pid> — bg-job 곁 루프(WP-2693, 리뷰 후속).
+# 부모(bg-job 감싸개)가 살아 있는 동안 「gw-heartbeat <키> → 간격 잠」을 되풀이한다(첫 하트비트는 곧바로). 실패는 작업에 영향이 없고 표준 오류만 오류 파일에 남는다.
+# 곁 루프는 부모와 같은 프로세스 그룹이라 bg-job stop 에도 함께 끝난다. TERM 을 받으면 ps 로 지금 있는 자손을 모두 거둔다(아래 bg_reap).
+# 자손 찾기는 gw-repo 의 collect_descendants 와 같은 ps+awk 방식이다 — ps 이식 문제를 고칠 때 두 곳을 함께 본다.
+# 신원은 부모가 세션 안에서 정해 넘긴다(곁 루프는 떨어진 프로세스라 세션 신원을 거슬러 찾지 못한다).
+key=$1 hb=$2 sec=$3 as=$4 hbf=$5 parent=$6
+[ -z "$as" ] || export GENIA_WORKS_AS="$as"
+me=$$
+
+# 내 자손의 pid 를 한 줄씩 낸다 — ps 한 번으로 부모 관계를 읽고 awk 가 닫힌 집합이 될 때까지 넓힌다.
+bg_descendants() {
+  ps -axo pid=,ppid= 2>/dev/null | awk -v r="$me" '
+    { pp[$1] = $2; ord[++n] = $1 }
+    END {
+      do {
+        c = 0
+        for (i = 1; i <= n; i++) { x = ord[i]; if (!(x in d) && (pp[x] == r || (pp[x] in d))) { d[x] = 1; c = 1 } }
+      } while (c)
+      for (x in d) print x
+    }'
+}
+
+bg_reap() {
+  # 자손을 먼저 모두 찾은 뒤 거둔다 — 부모를 먼저 죽이면 손자(curl)가 1 번 밑으로 옮겨 가 찾을 수 없다.
+  # ps 를 못 쓰는 환경을 위해 마지막으로 띄운 자식(last)은 직접도 거둔다.
+  _pids="$last $(bg_descendants)"
+  for p in $_pids; do kill "$p" 2>/dev/null; done
+}
+last=""
+trap 'bg_reap; exit 0' TERM
+
+while kill -0 "$parent" 2>/dev/null; do
+  "$hb" "$key" >/dev/null 2>"$hbf" &
+  last=$!
+  wait "$last"
+  sleep "$sec" &
+  last=$!
+  wait "$last"
+done
