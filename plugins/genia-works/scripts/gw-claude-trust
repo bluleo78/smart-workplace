@@ -29,7 +29,17 @@ if [ -L "$cfg" ]; then
 fi
 # 기본 15초 — 오래된 잠금 판정(10초 초과)보다 길게 기다려야, 쥔 채 죽은 Claude Code 의 잠금을 넘겨받기 전에 포기하지 않는다.
 tries=${GW_CLAUDE_TRUST_TRIES:-150}
+# 숫자가 아니면 기본값. 앞자리 0(08)은 dash 산술이 8진수로 읽다 깨지므로 0 을 떼어 10진수로 센다(08 → 8번,
+# lib.sh claude_json_lock 과 같은 뜻 — WP-2725). 0 만이면 한 번만 시도한다.
+# 0 을 뗀 뒤에 다섯 자리 이상(산술이 넘친다)인지 본다 — 먼저 보면 00020 이 길다고 기본값(150)이 된다(WP-2483 리뷰 수정).
 case "$tries" in '' | *[!0-9]*) tries=150 ;; esac
+while :; do
+  case "$tries" in
+    0?*) tries=${tries#0} ;;
+    *) break ;;
+  esac
+done
+case "$tries" in ?????*) tries=150 ;; esac
 
 # 폴더마다 받은 경로와(다르면) 실제 경로(심볼릭 링크를 푼)를 함께 적는다 — Claude Code 가 칸 폴더를 어느 쪽으로 보든 맞게.
 # for 는 처음 목록으로 도므로 도는 중 $@ 에 덧붙여도 안전하다.

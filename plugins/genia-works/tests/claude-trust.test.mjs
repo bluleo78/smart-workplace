@@ -95,6 +95,39 @@ test('gw-claude-trust: 잠금 시간 초과면 1, 파일·남의 잠금은 그�
   assert.equal(existsSync(lock), true);
 });
 
+test('gw-claude-trust: 대기 횟수가 앞자리 0(08)·너무 긴 값이어도 산술 오류 없이 잠금 시간 초과 1 로 끝난다', opts, () => {
+  for (const tries of ['08', '0', '99999999999999999999']) {
+    const home = mkHome();
+    const lock = cfgOf(home) + '.lock';
+    mkdirSync(lock);
+    // 너무 긴 값은 기본값(15초)으로 돌아가므로 기다리지 않게 잠금을 곧 풀어 준다 — 그 경우는 0 으로 끝나야 한다.
+    const long = tries.length > 4;
+    const r = long
+      ? spawnSync('sh', ['-c', `(sleep 0.5; rmdir "${lock}") & exec "${script}" /w/a`], { encoding: 'utf8', timeout: 20000, env: envFor(home, { GW_CLAUDE_TRUST_TRIES: tries }) })
+      : spawnSync(script, ['/w/a'], { encoding: 'utf8', timeout: 20000, env: envFor(home, { GW_CLAUDE_TRUST_TRIES: tries }) });
+    assert.doesNotMatch(r.stderr, /Illegal number|bad number/, tries);
+    if (long) {
+      assert.equal(r.status, 0, `${tries}: ${r.stderr}`);
+    } else {
+      assert.equal(r.status, 1, `${tries}: ${r.stderr}`);
+      assert.match(r.stderr, /잠금/);
+    }
+  }
+});
+
+test('gw-claude-trust: 앞자리 0 이 붙은 대기 횟수(00020)는 0 을 뗀 값으로 센다 — 길이 검사로 기본값(15초)이 되지 않는다', opts, () => {
+  const home = mkHome();
+  const lock = cfgOf(home) + '.lock';
+  mkdirSync(lock);
+  const t0 = Date.now();
+  const r = spawnSync(script, ['/w/a'], { encoding: 'utf8', timeout: 30000, env: envFor(home, { GW_CLAUDE_TRUST_TRIES: '00020' }) });
+  const ms = Date.now() - t0;
+  assert.equal(r.status, 1, r.stderr);
+  assert.match(r.stderr, /잠금/);
+  // 20번(0.1초씩, 약 2초)에 끝나야 한다 — 150번(15초)이면 0 을 떼기 전에 길이를 본 것이다.
+  assert.ok(ms < 10000, `${ms}ms`);
+});
+
 test('gw-claude-trust: 오래된 잠금을 못 치워도 무한 루프 없이 1 로 끝난다', opts, () => {
   const home = mkHome();
   const lock = cfgOf(home) + '.lock';
