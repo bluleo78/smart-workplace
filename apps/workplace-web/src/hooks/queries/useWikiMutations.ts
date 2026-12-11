@@ -5,7 +5,8 @@ import { wikiApi } from '../../api/wiki'
 import { subtreeIds } from '../../components/wiki/wikiMoveTargets'
 import { extractApiErrorCode, handleApiError, isConflictError } from '../../lib/api-error'
 import type { WikiMovePreview, WikiPageDetail, WikiPageSummary, WikiShareResolved, WikiSpace } from '../../types/wiki'
-import { dropInactiveWikiPage, invalidateWikiLists, wikiKeys, wikiPageKey } from './wikiKeys'
+import { onOwnWikiTitleSaved } from '../useWikiStream'
+import { dropInactiveWikiPage, wikiKeys, wikiPageKey } from './wikiKeys'
 
 export function useCreatePage(spaceId: number) {
   const qc = useQueryClient()
@@ -86,8 +87,9 @@ export function useSaveTitle(spaceId: number, shareToken?: string) {
       qc.setQueryData<WikiPageDetail>(wikiPageKey(data.id, shareToken), (cur) => (cur ? { ...cur, title: data.title } : cur))
       qc.invalidateQueries({ queryKey: wikiKeys.tree(spaceId) })
       // 「최근」·「즐겨찾기」의 자기 제목·하위 페이지의 상위 경로도 바뀐다(WP-2687) — 내 캐시는 이미 새 제목이라
-      // 내 이벤트 메아리로는 제목 변경을 판정하지 못하므로 여기서 직접 다시 받게 한다.
-      invalidateWikiLists(qc)
+      // 내 이벤트 메아리로는 제목 변경을 판정하지 못하므로 여기서 직접 다시 받게 한다. 이벤트와 같은 간격 조절을 거치고,
+      // 저장한 제목을 적어 두어 메아리가 한 번 더 받지 않게 한다(WP-2687 리뷰).
+      onOwnWikiTitleSaved(qc, data.id, data.title)
       if (shareToken) {
         qc.setQueryData<WikiShareResolved>(wikiKeys.shareLink(shareToken), (cur) =>
           cur ? { ...cur, pages: cur.pages.map((p) => (p.id === data.id ? { ...p, title: data.title } : p)) } : cur,

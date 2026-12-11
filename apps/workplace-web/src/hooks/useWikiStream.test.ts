@@ -2,7 +2,12 @@ import { QueryClient } from '@tanstack/react-query'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { wikiKeys } from './queries/wikiKeys'
-import { handleWikiEvent, REVISIONS_REFETCH_INTERVAL_MS, WIKI_LISTS_REFETCH_INTERVAL_MS } from './useWikiStream'
+import {
+  handleWikiEvent,
+  onOwnWikiTitleSaved,
+  REVISIONS_REFETCH_INTERVAL_MS,
+  WIKI_LISTS_REFETCH_INTERVAL_MS,
+} from './useWikiStream'
 
 /** 무효화된 쿼리 키 목록. */
 function invalidatedKeys(eventName: string, data: unknown): unknown[] {
@@ -242,6 +247,84 @@ describe('최근·즐겨찾기 목록 무효화', () => {
     handleWikiEvent(qc, 'wiki.page.deleted', { spaceId: 1, pageId: 7 })
     expect(keys()).toContainEqual(wikiKeys.recent())
     expect(keys()).toContainEqual(wikiKeys.starred())
+  })
+
+  it('제목이 한 번 바뀐 뒤에는 낡은 상세·트리 캐시가 남아도 같은 제목 본문 저장에 다시 받지 않는다(가장 최근 제목과만 비교)', () => {
+    const { qc, count } = setup([{ pageId: 7, spaceId: 1, ancestorTitles: ['부모'] }])
+    // 비활성 상세·트리 캐시는 옛 제목 「부모」로 남는다.
+    qc.setQueryData(wikiKeys.page(3), { id: 3, title: '부모' })
+    qc.setQueryData(wikiKeys.tree(1), [{ id: 3, title: '부모', parentId: null }])
+    handleWikiEvent(qc, 'wiki.page.updated', { spaceId: 1, pageId: 3, title: '새 부모' })
+    expect(count(wikiKeys.recent())).toBe(1)
+    vi.advanceTimersByTime(10_000)
+    // 무효화가 낡음 표시만 하고 다시 받지 못해 상세·트리가 그대로여도, 본문 저장(같은 새 제목)은 「안 바뀜」이다.
+    qc.setQueryData(wikiKeys.page(3), { id: 3, title: '부모' })
+    qc.setQueryData(wikiKeys.tree(1), [{ id: 3, title: '부모', parentId: null }])
+    for (let i = 0; i < 3; i++) handleWikiEvent(qc, 'wiki.page.updated', { spaceId: 1, pageId: 3, title: '새 부모' })
+    vi.advanceTimersByTime(10_000)
+    expect(count(wikiKeys.recent())).toBe(1)
+  })
+
+  it('마지막 이벤트 제목을 모르면 목록 행의 제목을 상세·트리보다 먼저 본다', () => {
+    const { qc, count } = setup([{ pageId: 7, title: '새 제목' }])
+    qc.setQueryData(wikiKeys.page(7), { id: 7, title: '옛 제목' })
+    handleWikiEvent(qc, 'wiki.page.updated', { spaceId: 1, pageId: 7, title: '새 제목' })
+    vi.advanceTimersByTime(10_000)
+    expect(count(wikiKeys.recent())).toBe(0)
+  })
+
+  it('내가 제목을 저장하면 바로 다시 받고, 돌아온 내 메아리는 다시 받지 않는다', () => {
+    // 행 9 는 상위 경로가 있어 옛 제목을 모르는 다른 페이지(8)의 제목 변경에도 다시 받는다.
+    const { qc, count } = setup([{ pageId: 7, title: 'A' }, { pageId: 9, spaceId: 1, ancestorTitles: ['남'] }])
+    onOwnWikiTitleSaved(qc, 7, 'B')
+    expect(count(wikiKeys.recent())).toBe(1)
+    handleWikiEvent(qc, 'wiki.page.updated', { spaceId: 1, pageId: 7, title: 'B' })
+    vi.advanceTimersByTime(10_000)
+    expect(count(wikiKeys.recent())).toBe(1)
+    // 다른 사람의 제목 변경 직후(간격 안)라도 내 저장은 기다리지 않고 바로 받고, 예약된 뒤늦은 실행은 대신한다.
+    handleWikiEvent(qc, 'wiki.page.updated', { spaceId: 1, pageId: 8, title: '남의 새 제목' })
+    vi.advanceTimersByTime(1000)
+    handleWikiEvent(qc, 'wiki.page.updated', { spaceId: 1, pageId: 8, title: '남의 새 제목2' })
+    expect(count(wikiKeys.recent())).toBe(2)
+    onOwnWikiTitleSaved(qc, 7, 'C')
+    expect(count(wikiKeys.recent())).toBe(3)
+    vi.advanceTimersByTime(WIKI_LISTS_REFETCH_INTERVAL_MS)
+    expect(count(wikiKeys.recent())).toBe(3)
+  })
+
+  it('메아리가 저장 응답보다 먼저 와 이미 다시 받았으면 내 저장은 한 번 더 받지 않는다', () => {
+    const { qc, count } = setup([{ pageId: 7, title: 'A' }])
+    handleWikiEvent(qc, 'wiki.page.updated', { spaceId: 1, pageId: 7, title: 'B' })
+    expect(count(wikiKeys.recent())).toBe(1)
+    onOwnWikiTitleSaved(qc, 7, 'B')
+    vi.advanceTimersByTime(10_000)
+    expect(count(wikiKeys.recent())).toBe(1)
+  })
+
+  it('목록 첫 조회가 도는 중(행 없음)이어도 내 제목 저장은 다시 받는다', () => {
+    const { qc, count } = setup([])
+    qc.getQueryCache().build(qc, { queryKey: wikiKeys.recent() })
+    onOwnWikiTitleSaved(qc, 7, 'B')
+    expect(count(wikiKeys.recent())).toBe(1)
+  })
+
+  it('제목 없는 수정 이벤트 뒤에는 적어 둔 제목을 버리고 목록 행 제목으로 판정한다', () => {
+    const { qc, count } = setup([{ pageId: 7, title: 'X' }])
+    handleWikiEvent(qc, 'wiki.page.updated', { spaceId: 1, pageId: 7, title: 'X' })
+    handleWikiEvent(qc, 'wiki.page.updated', { spaceId: 1, pageId: 7 }) // 제목을 Y 로 바꿨을 수 있음 → 보수적으로 다시 받음
+    expect(count(wikiKeys.recent())).toBe(1)
+    seedLists(qc, [{ pageId: 7, title: 'Y' }]) // 다시 받은 목록
+    vi.advanceTimersByTime(10_000)
+    handleWikiEvent(qc, 'wiki.page.updated', { spaceId: 1, pageId: 7, title: 'Y' })
+    vi.advanceTimersByTime(10_000)
+    expect(count(wikiKeys.recent())).toBe(1)
+  })
+
+  it('목록을 연 적 없으면 내 제목 저장도 무효화하지 않는다', () => {
+    const { qc, count } = setup([])
+    onOwnWikiTitleSaved(qc, 7, 'B')
+    expect(count(wikiKeys.recent())).toBe(0)
+    expect(vi.getTimerCount()).toBe(0)
   })
 
   it('간격 안에 제목 변경이 연달아 오면 바로 한 번, 간격 끝에 한 번만 다시 받는다', () => {
