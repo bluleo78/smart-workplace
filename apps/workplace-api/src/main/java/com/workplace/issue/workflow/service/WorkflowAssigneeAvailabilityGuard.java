@@ -34,31 +34,29 @@ public class WorkflowAssigneeAvailabilityGuard {
   private final AgentAvailabilityService agentAvailabilityService;
 
   /**
-   * 조건이 맞으면 새로 맡는 담당 가운데 시작할 수 없는 AI 를 {@link WorkflowException#assigneeUnavailable} 로 거절한다 — 아니면
+   * 조건이 맞으면 요청한 담당 가운데 시작할 수 없는 AI 를 {@link WorkflowException#assigneeUnavailable} 로 거절한다 — 아니면
    * 아무것도 하지 않는다.
+   *
+   * <p>꺼짐(STOPPED)은 이미 맡고 있어도 거절한다 — 꺼진 AI 는 맡던 일도 잇지 못한다. 새 작업 받기 꺼짐(NOT_ACCEPTING)만 이미 맡은 사람을 뺀다
+   * — 새 작업을 받지 않을 뿐 맡던 일은 잇는다(WP-2482 리뷰 후속).
    *
    * @param actorId 이동자(AI 가 아니면 검사하지 않는다)
    * @param destination 머무는 도착 노드(null·{@code agent_task} 가 아니면 검사하지 않는다)
    * @param requestedAssigneeIds 요청이 명시해 확정된 담당 id(null·빈 목록이면 검사하지 않는다)
-   * @param alreadyAssignedIds 이미 맡고 있는 담당 id — 판정에서 뺀다. 새 작업 받기를 끈 AI 가 맡던 일을 잇거나 남겨 두는 담당 때문에 막히지
-   *     않게
+   * @param alreadyHolding 이미 이 이슈의 일을 맡은 id — 이동·담당 바꾸기 모두 이슈 담당을 넘긴다(한 기준). NOT_ACCEPTING 판정에서만 뺀다
    */
   public void check(
       long actorId,
       Node destination,
       Collection<Long> requestedAssigneeIds,
-      Collection<Long> alreadyAssignedIds) {
+      Collection<Long> alreadyHolding) {
     if (destination == null
         || !NodeTypes.AGENT_TASK.equals(destination.type())
         || requestedAssigneeIds == null) {
       return;
     }
-    List<Long> added =
-        requestedAssigneeIds.stream()
-            .distinct()
-            .filter(id -> !alreadyAssignedIds.contains(id))
-            .toList();
-    if (added.isEmpty()) {
+    List<Long> requested = requestedAssigneeIds.stream().distinct().toList();
+    if (requested.isEmpty()) {
       return;
     }
     // 이동자가 AI 인지 먼저 본다 — 흔한 사람 이동은 담당 조회 없이 끝낸다.
@@ -71,10 +69,10 @@ public class WorkflowAssigneeAvailabilityGuard {
     }
     // 요청 순서대로 AI 담당만 — 사람은 판정하지 않는다.
     Map<Long, AssigneeInfo> infos =
-        userRepository.findAssigneeInfos(added, tenant).stream()
+        userRepository.findAssigneeInfos(requested, tenant).stream()
             .collect(Collectors.toMap(AssigneeInfo::id, Function.identity(), (a, b) -> a));
     List<AssigneeInfo> agents =
-        added.stream().map(infos::get).filter(i -> i != null && i.isAgent()).toList();
+        requested.stream().map(infos::get).filter(i -> i != null && i.isAgent()).toList();
     if (agents.isEmpty()) {
       return;
     }
@@ -82,7 +80,8 @@ public class WorkflowAssigneeAvailabilityGuard {
     List<WorkflowException.Rejection> rejections = new ArrayList<>();
     for (AssigneeInfo info : agents) {
       AgentAvailabilityResponse.Agent agent = byName.get(info.username().toLowerCase(Locale.ROOT));
-      String reason = agent == null ? null : rejectReason(agent);
+      String reason =
+          agent == null ? null : rejectReason(agent, alreadyHolding.contains(info.id()));
       if (reason != null) {
         rejections.add(new WorkflowException.Rejection(info.username(), info.name(), reason));
       }
@@ -106,12 +105,16 @@ public class WorkflowAssigneeAvailabilityGuard {
     return byName;
   }
 
-  /** 거절 까닭 — 꺼짐이면 STOPPED, 새 작업을 안 받으면 NOT_ACCEPTING, 아니면 null(통과). */
-  private static String rejectReason(AgentAvailabilityResponse.Agent agent) {
+  /**
+   * 거절 까닭 — 꺼짐이면 STOPPED(이미 맡았어도), 새 작업을 안 받고 아직 맡지 않았으면 NOT_ACCEPTING, 아니면 null(통과).
+   *
+   * @param holding 이미 이 이슈의 일을 맡았는지
+   */
+  private static String rejectReason(AgentAvailabilityResponse.Agent agent, boolean holding) {
     if (AgentAvailabilityResponse.REASON_STOPPED.equals(agent.reason())) {
       return AgentAvailabilityResponse.REASON_STOPPED;
     }
-    if (!agent.runtime().acceptNewWork()) {
+    if (!holding && !agent.runtime().acceptNewWork()) {
       return AgentAvailabilityResponse.REASON_NOT_ACCEPTING;
     }
     return null;
