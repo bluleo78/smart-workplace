@@ -5,6 +5,8 @@
 # - 보고가 실패해도 일을 막지 않는다: RUN 을 내고 표준 오류에 한 줄 알린 뒤 늘 종료 0.
 # - 이슈 키가 빈 값("")이면 보내지 않는다(쉬는 중). 다음 확인 시각은 ISO-8601(예: 2026-11-01T12:00:00+09:00).
 # - 칸 키는 GENIA_WORKS_PROJECT(agent-project 가 칸마다 넣는다)에서 읽어 slot 으로 보낸다 — 없거나 형식이 아니면 보내지 않는다(서버는 한 칸으로 본다, WP-1409).
+# IDLE 보고 때 running 인 bg-job 이 있으면(풀테스트·이슈 키 작업 모두, WP-2715) WORKING 으로 바꿔 보고한다 — 이슈 키 이름의 작업이면 그 이슈 키를 싣는다.
+#   바꿔 보고해도 세션 하트비트 상태 파일은 쓰지 않는다(IDLE 이라 지워진 채) — 이슈 작업의 하트비트는 bg-job 곁 루프(WP-2693)가 보낸다. 작업이 여럿이면 이름 순 첫 이슈 키 작업을 싣는다.
 # WORKING + 이슈 키는 세션 하트비트 상태 파일(gw_heartbeat_write)에도 적고, IDLE 은 지운다 — 서버 보고 여부와 무관하다.
 # 키·서버 주소·워크스페이스는 gw-events 와 같은 방식(gw_identity_key·gw_api_url·GENIA_WORKS_TENANT)으로 읽는다.
 # 키는 명령줄 인자로 넘기지 않고(ps 에 보인다) 표준 입력으로 curl 설정에 넣으며, 어디에도 출력하지 않는다.
@@ -69,32 +71,76 @@ gw_status_main() {
 }
 # 바꿔 보고했는지(1) — 서버가 그 보고에 DRAIN·RESTART 로 답하면 끝에서 HOLD 로 바꿔 낸다(아래).
 _gs_converted=0
-# 풀테스트 작업 시작(green.pid 수정 시각)으로부터 이 분이 지나면 running 이어도 바꾸지 않는다 — 풀테스트는 보통 35~45분이라 넉넉히 3시간.
+# 작업 시작(pid 파일 수정 시각)으로부터 이 분이 지나면 running 이어도 바꾸지 않는다 — 풀테스트는 보통 35~45분이라 넉넉히 3시간.
 # 멈춘 채 프로세스만 살아 있는 작업 때문에 쉬는 중 보고가 끝없이 막혀 RESTART·계정 교체가 밀리지 않게 한다(WP-2412 리뷰).
 _gs_max_min=${GW_STATUS_FULLTEST_MAX_MIN:-180}
 case "$_gs_max_min" in '' | *[!0-9]*) _gs_max_min=180 ;; esac
 # 0 은 find -mmin +0 이 1분 뒤부터 늘 맞아 바꾸기가 꺼지므로 0 이하도 기본값으로 돌린다(WP-2412 리뷰 후속).
 [ "$_gs_max_min" -gt 0 ] 2>/dev/null || _gs_max_min=180
+# running 인 bg-job 을 이름 순으로 훑어 일하는 중인 작업 이름을 표준 출력으로 낸다(WP-2715) — 없으면 빈 값. MAIN 은 $_gs_main.
+# 풀테스트(green)만이 아니라 이슈 키 이름의 작업(예: WP-9 — work-loop 가 이슈별로 띄우는 백그라운드 작업)도 본다.
+# 세션은 그 작업을 기다리며 쉬는 중으로 보이지만 일은 하는 중이라, IDLE 로 보고하면 서버가 RESTART 를 내려 도는 작업이 죽는다.
+# 이슈 키 형식인 작업을 먼저 고르고(그 이슈 키로 보고하려는 것), 없으면 첫 작업을 낸다.
+# pid 파일 수정 시각이 상한(_gs_max_min 분)을 넘은 작업은 멈춘 것으로 보고 건너뛴다 — 고른 작업이 없고 상한 넘은 작업이 있었으면 표준 오류에 한 줄 알린다.
+# 이름은 gw_valid_name 일 때만 쓴다(파일 이름이 bg-job 인자로 넘어가므로). 어떤 실패도 빈 값으로 다뤄 IDLE 을 그대로 둔다.
+gw_status_running_job() {
+  _gj_dir="$_gs_main/.work-loop/state/jobs"
+  _gj_issue=""
+  _gj_first=""
+  _gj_old=""
+  for _gj_pid in "$_gj_dir"/*.pid; do
+    [ -f "$_gj_pid" ] || continue
+    _gj_name=${_gj_pid##*/}
+    _gj_name=${_gj_name%.pid}
+    gw_valid_name "$_gj_name" || continue
+    # 끝난 작업(exit 파일 있음)은 running 이 아니다 — bg-job 을 띄우기 전에 거른다. 끝났는데 안 지운 작업 파일이 쌓여도 IDLE 보고가 느려지지 않게(WP-2715 코드 리뷰).
+    [ ! -f "$_gj_dir/$_gj_name.exit" ] || continue
+    # 파이프의 종료 코드는 head 의 것이라 실패하지 않는다 — 읽지 못하면 빈 값이라 running 이 아니다.
+    _gj_st=$("$here/bg-job" status "$_gs_main" "$_gj_name" 2>/dev/null | head -n 1)
+    [ "${_gj_st%% *}" = running ] || continue
+    # 오래 돈 작업(상한 초과)이면 find 가 파일 이름을 내므로 건너뛴다. find 가 실패하면 빈 값이라 상한 안으로 본다.
+    _gj_over=$(find "$_gj_pid" -mmin "+$_gs_max_min" 2>/dev/null) || _gj_over=""
+    if [ -n "$_gj_over" ]; then
+      [ -n "$_gj_old" ] || _gj_old=$_gj_name
+      continue
+    fi
+    [ -n "$_gj_first" ] || _gj_first=$_gj_name
+    # 이슈 키 작업을 찾으면 결과가 정해졌으니 남은 작업의 bg-job 호출을 하지 않는다(이름 순 첫 이슈 키 작업이다).
+    if gw_valid_issue_key "$_gj_name"; then
+      _gj_issue=$_gj_name
+      break
+    fi
+  done
+  if [ -n "$_gj_issue" ]; then
+    printf %s "$_gj_issue"
+  elif [ -n "$_gj_first" ]; then
+    printf %s "$_gj_first"
+  elif [ -n "$_gj_old" ]; then
+    if [ "$_gj_old" = green ]; then
+      echo "gw-status: 풀테스트가 ${_gs_max_min}분을 넘게 running 이라 멈춘 것으로 보고 쉬는 중으로 보고합니다" >&2
+    else
+      echo "gw-status: 백그라운드 작업 $_gj_old 이 ${_gs_max_min}분을 넘게 running 이라 멈춘 것으로 보고 쉬는 중으로 보고합니다" >&2
+    fi
+  fi
+  return 0
+}
 if [ "${1:-}" = IDLE ]; then
   _gs_main=$(gw_status_main) || _gs_main=""
   if [ -n "$_gs_main" ]; then
-    # 파이프의 종료 코드는 head 의 것이라 실패하지 않는다 — 읽지 못하면 빈 값이고 아래 case 에 걸리지 않아 IDLE 그대로다.
-    _gs_job=$("$here/bg-job" status "$_gs_main" green 2>/dev/null | head -n 1)
-    case "${_gs_job%% *}" in
-      running)
-        # 오래 돈 작업(상한 초과)이면 find 가 파일 이름을 내므로 바꾸지 않는다. 파일이 없거나 find 가 실패하면 빈 값이라 바꾼다.
-        _gs_old=$(find "$_gs_main/.work-loop/state/jobs/green.pid" -mmin "+$_gs_max_min" 2>/dev/null) || _gs_old=""
-        if [ -n "$_gs_old" ]; then
-          echo "gw-status: 풀테스트가 ${_gs_max_min}분을 넘게 running 이라 멈춘 것으로 보고 쉬는 중으로 보고합니다" >&2
-        else
-          # 다음 확인 시각(셋째 인자)은 그대로 넘긴다. 다만 서버는 WORKING 칸의 nextCheckAt 을 쓰지 않아(IDLE 칸에서만 읽는다 —
-          # AgentSlotAggregate.of) 이 값으로 바뀌는 것은 없다. 인자를 버리지 않는 것은 호출 모양을 IDLE 과 같게 두려는 것뿐이다(WP-2412 리뷰 후속).
-          set -- WORKING "" "${3:-}"
-          _gs_converted=1
-          echo "gw-status: 풀테스트가 도는 중이라 쉬는 중 대신 일하는 중으로 보고합니다" >&2
-        fi
-        ;;
-    esac
+    _gs_job=$(gw_status_running_job) || _gs_job=""
+    if [ -n "$_gs_job" ]; then
+      # 다음 확인 시각(셋째 인자)은 그대로 넘긴다. 다만 서버는 WORKING 칸의 nextCheckAt 을 쓰지 않아(IDLE 칸에서만 읽는다 —
+      # AgentSlotAggregate.of) 이 값으로 바뀌는 것은 없다. 인자를 버리지 않는 것은 호출 모양을 IDLE 과 같게 두려는 것뿐이다(WP-2412 리뷰 후속).
+      _gs_key=""
+      gw_valid_issue_key "$_gs_job" && _gs_key=$_gs_job
+      set -- WORKING "$_gs_key" "${3:-}"
+      _gs_converted=1
+      if [ "$_gs_job" = green ]; then
+        echo "gw-status: 풀테스트가 도는 중이라 쉬는 중 대신 일하는 중으로 보고합니다" >&2
+      else
+        echo "gw-status: 백그라운드 작업 $_gs_job 이 도는 중이라 쉬는 중 대신 일하는 중으로 보고합니다" >&2
+      fi
+    fi
   fi
 fi
 
@@ -140,12 +186,17 @@ gw_api_request "$key" 5 10 -X PUT -H 'Content-Type: application/json' -d "$body"
 [ "$GW_CODE" = 200 ] || fallback "상태 보고 실패(HTTP ${GW_CODE:-000})"
 desired=${GW_BODY#*\"desired\":\"}
 desired=${desired%%\"*}
-# 바꿔 보낸 WORKING 에 서버가 DRAIN·RESTART 로 답하면 work-loop 가 다음 확인을 잡지 않고 끝나 풀테스트가 끝나도 IDLE 이 다시 나가지 않는다.
+# 바꿔 보낸 WORKING 에 서버가 DRAIN·RESTART 로 답하면 work-loop 가 다음 확인을 잡지 않고 끝나 작업이 끝나도 IDLE 이 다시 나가지 않는다.
 # 그래서 HOLD(하던 일은 계속하고 새 작업만 받지 않음 — 다음 확인은 그대로 잡는다)로 바꿔 낸다. 풀테스트가 끝난 뒤 첫 IDLE 보고가 drain·교체를 이어 받는다(WP-2412 리뷰).
 if [ "$_gs_converted" = 1 ]; then
   case "$desired" in
     DRAIN | RESTART)
-      echo "gw-status: 풀테스트가 도는 중이라 서버의 $desired 를 HOLD 로 바꿔 냅니다 — 끝난 뒤 쉬는 중 보고가 이어 받습니다" >&2
+      # 풀테스트(green)가 아닌 이슈 작업이면 그 작업 이름을 문구에 쓴다(WP-2715).
+      if [ "$_gs_job" = green ]; then
+        echo "gw-status: 풀테스트가 도는 중이라 서버의 $desired 를 HOLD 로 바꿔 냅니다 — 끝난 뒤 쉬는 중 보고가 이어 받습니다" >&2
+      else
+        echo "gw-status: 백그라운드 작업 $_gs_job 이 도는 중이라 서버의 $desired 를 HOLD 로 바꿔 냅니다 — 끝난 뒤 쉬는 중 보고가 이어 받습니다" >&2
+      fi
       desired=HOLD
       ;;
   esac
