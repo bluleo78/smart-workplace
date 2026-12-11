@@ -22,7 +22,7 @@ case "$GW_CODE" in
   200 | 204)
     # 성공 기록 — 쓰지 못해도 일을 막지 않는다.
     # (: 는 특수 내장이라 리다이렉션이 실패하면 셸이 끝나므로 하위 셸에서 해 종료 0 과 오류 줄 없음을 지킨다.)
-    [ -z "${GW_HEARTBEAT_OK_FILE:-}" ] || ( : > "$GW_HEARTBEAT_OK_FILE" ) 2>/dev/null || true
+    [ -z "${GW_HEARTBEAT_OK_FILE:-}" ] || ( : > "$GW_HEARTBEAT_OK_FILE" ) 2>/dev/null
     ;;
   *) echo "gw-heartbeat: 하트비트 실패(HTTP ${GW_CODE:-000})" >&2 ;;
 esac

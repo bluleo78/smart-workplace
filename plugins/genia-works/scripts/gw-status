@@ -94,16 +94,14 @@ case "$_gs_issue_max" in '' | *[!0-9]*) _gs_issue_max=480 ;; esac
 #      신원 키가 없거나 이슈 키 형식이 아니면 gw-heartbeat 는 아무것도 보내지 않고 0 으로 끝나 <이름>.hb(오류 줄) 가 비어 남으므로, 비어 있음만으로는 「나감」을 알 수 없다.
 #   ② <이름>.hb 가 비어 있다 — 가장 최근 호출이 실패하지 않았다(실패 줄이 있으면 거짓).
 #   ③ 성공 기록이 최근이다(기본 30분, GW_STATUS_HB_FRESH_MIN) — 곁 루프만 죽은 채 작업이 살아 있으면 기록이 낡아 키를 싣지 않는다.
+# 기준 30분은 곁 루프 간격(GW_BG_HEARTBEAT_SEC, 기본 600초)의 몇 배다 — 간격을 30분 넘게 늘리면 이 기준(GW_STATUS_HB_FRESH_MIN)도 함께 늘린다.
 # 키를 실으면 서버가 이 AI 를 이슈를 든 것으로 보아 반응 있음으로 보므로, 안 나가는 작업에 키를 실으면 죽은 작업이 가려진다.
 gw_status_hb_ok() {
-  [ -f "$1.hb.ok" ] || return 1
-  [ -f "$1.hb" ] || return 1
-  [ ! -s "$1.hb" ] || return 1
+  { [ -f "$1.hb.ok" ] && [ -f "$1.hb" ] && [ ! -s "$1.hb" ]; } || return 1
   _gh_fresh=${GW_STATUS_HB_FRESH_MIN:-30}
   case "$_gh_fresh" in '' | *[!0-9]*) _gh_fresh=30 ;; esac
   [ "$_gh_fresh" -gt 0 ] 2>/dev/null || _gh_fresh=30
-  _gh_old=$(find "$1.hb.ok" -mmin "+$_gh_fresh" 2>/dev/null) || _gh_old=""
-  [ -z "$_gh_old" ]
+  ! gw_older_than_min "$1.hb.ok" "$_gh_fresh"
 }
 # running 인 bg-job 을 훑어 일하는 중인 작업을 고른다(WP-2715) — 고른 작업 이름을 _gs_job 에, 보고에 실을 이슈 키를 _gs_job_key 에 둔다(없으면 빈 값). MAIN 은 $_gs_main.
 # 값을 전역 변수로 돌려주므로 $( ) 로 부르지 않는다(하위 셸은 변수를 못 돌려준다).
@@ -132,11 +130,10 @@ gw_status_running_job() {
     fi
     # 오래 돈 작업(상한 초과)이면 find 가 파일 이름을 내므로 건너뛴다. find 가 실패하면 빈 값이라 상한 안으로 본다.
     # 상한 검사를 앞에 둔 것은 키 있는 작업을 고른 뒤에도 뒤쪽 작업의 알림을 놓치지 않으려는 것이다 — find 는 가볍고 bg-job 호출은 상한을 넘은 작업에만 한다.
-    _gj_over=$(find "$_gj_pid" -mmin "+$_gj_max" 2>/dev/null) || _gj_over=""
-    if [ -z "$_gj_over" ] && [ -n "$_gs_job_key" ]; then
-      # 키 있는 이슈 작업을 이미 골랐고 이 작업은 상한 안이다 — 결과가 정해졌으니 bg-job 을 부르지 않는다.
-      continue
-    fi
+    _gj_over=""
+    gw_older_than_min "$_gj_pid" "$_gj_max" && _gj_over=1
+    # 키 있는 이슈 작업을 이미 골랐고 이 작업은 상한 안이면 결과가 정해졌으니 bg-job 을 부르지 않는다.
+    [ -n "$_gj_over" ] || [ -z "$_gs_job_key" ] || continue
     # 파이프의 종료 코드는 head 의 것이라 실패하지 않는다 — 읽지 못하면 빈 값이라 running 이 아니다.
     _gj_st=$("$here/bg-job" status "$_gs_main" "$_gj_name" 2>/dev/null | head -n 1)
     [ "${_gj_st%% *}" = running ] || continue

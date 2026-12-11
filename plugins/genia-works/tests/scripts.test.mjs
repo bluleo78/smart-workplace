@@ -2405,10 +2405,14 @@ function startIssueJob(main, key, ...cmd) {
   const r = spawnSync(join(issueJobCopy.copy, 'bg-job'), ['start', main, key, main, '--', ...(cmd.length ? cmd : ['sleep', '30'])], { encoding: 'utf8', env });
   assert.equal(r.status, 0, r.stderr);
   // 곁 루프의 첫 호출이 .hb 를 만들고 성공 기록(.hb.ok)을 남길 때까지(이슈 키 작업의 보통 상태) 기다린다.
-  assert.ok(pollUntil(() => existsSync(hbPath(main, key) + '.ok')), '.hb.ok 가 만들어져야 한다');
+  assert.ok(pollUntil(() => existsSync(hbOkPath(main, key))), '.hb.ok 가 만들어져야 한다');
 }
 function hbPath(main, key) {
   return join(main, '.work-loop', 'state', 'jobs', key + '.hb');
+}
+// 하트비트 성공 기록(gw-heartbeat 가 응답 200·204 일 때만 쓴다).
+function hbOkPath(main, key) {
+  return hbPath(main, key) + '.ok';
 }
 
 test('gw-status: 이슈 키 bg-job 이 running 이면 IDLE 을 WORKING + 그 이슈 키로 보고한다 (WP-2715)', async () => {
@@ -2447,7 +2451,7 @@ test('gw-status: 이슈 작업은 하트비트가 실제로 나갈 때(<키>.hb.
     await runAsync('gw-status', ['IDLE', '', '2026-11-01T12:00:00+09:00'], issueJobEnv(srv, main));
     assert.deepEqual(statusBody(srv.reqs[2].body), keyless);
     // 다시 비어 있음 + 성공 기록 있음 — 키를 싣는다.
-    const ok = hbPath(main, 'WP-9') + '.ok';
+    const ok = hbOkPath(main, 'WP-9');
     writeFileSync(hbPath(main, 'WP-9'), '');
     await runAsync('gw-status', ['IDLE', '', '2026-11-01T12:00:00+09:00'], issueJobEnv(srv, main));
     assert.deepEqual(statusBody(srv.reqs[3].body), keyed);
@@ -2620,7 +2624,7 @@ test('gw-status: 신원 없이 띄운 이슈 작업(gw-heartbeat 가 아무것�
     // 첫 호출이 끝나 성공 기록이 안 생겼음을 확인할 만큼 기다린다.
     await new Promise((res) => setTimeout(res, 500));
     assert.equal(readFileSync(hbPath(main, 'WP-9'), 'utf8'), '');
-    assert.equal(existsSync(hbPath(main, 'WP-9') + '.ok'), false);
+    assert.equal(existsSync(hbOkPath(main, 'WP-9')), false);
     await runAsync('gw-status', ['IDLE', '', '2026-11-01T12:00:00+09:00'], issueJobEnv(srv, main));
     assert.deepEqual(statusBody(srv.reqs[0].body), { state: 'WORKING', generation: 7, nextCheckAt: '2026-11-01T12:00:00+09:00' });
   } finally {
