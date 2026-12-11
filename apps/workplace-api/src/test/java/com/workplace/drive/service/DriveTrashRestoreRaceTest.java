@@ -37,7 +37,9 @@ class DriveTrashRestoreRaceTest extends DriveTrashRaceTestSupport {
             // A: 실제 폴더 삭제로 부모 P 를 휴지통으로 보내고 커밋 전에 멈춘다.
             () -> folderService.delete(ownerId, p), () -> trashService.restoreFolder(ownerId, c));
     assertThat(r).isEqualTo("done");
-    var row = baseDsl.selectFrom(DRIVE_FOLDER).where(DRIVE_FOLDER.ID.eq(c)).fetchOne();
+    var row =
+        readInTenant(
+            () -> baseDsl.selectFrom(DRIVE_FOLDER).where(DRIVE_FOLDER.ID.eq(c)).fetchOne());
     assertThat(row.getTrashedAt()).isNull();
     assertThat(row.getParentId()).isNull();
     assertThat(folderTrashed(p)).isTrue();
@@ -57,15 +59,17 @@ class DriveTrashRestoreRaceTest extends DriveTrashRaceTestSupport {
             () -> trashService.restoreFolder(ownerId, c), () -> folderService.delete(ownerId, p));
     assertThat(r).isEqualTo("done");
     var rows =
-        baseDsl
-            .select(
-                DRIVE_FOLDER.ID,
-                DRIVE_FOLDER.TRASHED_AT,
-                DRIVE_FOLDER.TRASH_OP_ID,
-                DRIVE_FOLDER.PARENT_ID)
-            .from(DRIVE_FOLDER)
-            .where(DRIVE_FOLDER.ID.in(p, c))
-            .fetchMap(DRIVE_FOLDER.ID);
+        readInTenant(
+            () ->
+                baseDsl
+                    .select(
+                        DRIVE_FOLDER.ID,
+                        DRIVE_FOLDER.TRASHED_AT,
+                        DRIVE_FOLDER.TRASH_OP_ID,
+                        DRIVE_FOLDER.PARENT_ID)
+                    .from(DRIVE_FOLDER)
+                    .where(DRIVE_FOLDER.ID.in(p, c))
+                    .fetchMap(DRIVE_FOLDER.ID));
     assertThat(rows.get(c).get(DRIVE_FOLDER.PARENT_ID)).isEqualTo(p);
     assertThat(rows.get(c).get(DRIVE_FOLDER.TRASHED_AT)).isNotNull();
     assertThat(rows.get(c).get(DRIVE_FOLDER.TRASH_OP_ID))
@@ -107,7 +111,8 @@ class DriveTrashRestoreRaceTest extends DriveTrashRaceTestSupport {
             // A: 실제 폴더 삭제로 부모 P 를 휴지통으로 보내고 커밋 전에 멈춘다.
             () -> folderService.delete(ownerId, p), () -> trashService.restoreFile(ownerId, f));
     assertThat(r).isEqualTo("done");
-    var row = baseDsl.selectFrom(DRIVE_FILE).where(DRIVE_FILE.ID.eq(f)).fetchOne();
+    var row =
+        readInTenant(() -> baseDsl.selectFrom(DRIVE_FILE).where(DRIVE_FILE.ID.eq(f)).fetchOne());
     assertThat(row.getTrashedAt()).isNull();
     assertThat(row.getFolderId()).isNull();
     assertThat(folderTrashed(p)).isTrue();
