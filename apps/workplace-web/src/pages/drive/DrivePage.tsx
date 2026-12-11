@@ -1306,7 +1306,8 @@ export function DrivePage({ spaceId: spaceIdProp }: { spaceId?: number } = {}) {
               onClick={() => rowLive.current?.openFolder(f.id)}
               className="min-w-0 flex-1 text-left text-sm hover:underline"
             >
-              <span className="block truncate">{f.name}</span>
+              {/* WP-2736: 말줄임으로 잘린 이름을 호버 title 로 전체 읽게 한다(홈·이슈·프로젝트 목록 WP-2727·2728·2731 과 같은 방식). */}
+              <span className="block truncate" title={f.name}>{f.name}</span>
               {renderMetaLine(metaLine('폴더', null, f.updatedAt))}
             </button>
             {f.starred && <StarredMark testId={`drive-row-starred-folder-${f.id}`} />}
@@ -1351,7 +1352,8 @@ export function DrivePage({ spaceId: spaceIdProp }: { spaceId?: number } = {}) {
                 isDriveOriginalMissing(f) ? 'text-muted-foreground' : 'hover:underline',
               )}
             >
-              <span className="block truncate">{f.name}</span>
+              {/* WP-2736: 파일 행도 같은 이유로 이름에 title 을 단다(원본 유실 행 포함). */}
+              <span className="block truncate" title={f.name}>{f.name}</span>
               {renderMetaLine(metaLine(null, f.sizeBytes, f.updatedAt))}
             </button>
             {f.starred && <StarredMark testId={`drive-row-starred-file-${f.id}`} />}
