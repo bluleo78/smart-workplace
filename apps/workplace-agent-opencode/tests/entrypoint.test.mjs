@@ -767,9 +767,12 @@ tmuxTest('entrypoint_launchesOpencodeLoopPaneWithConfigAndStopsOnSigterm', async
   ]) {
     assert.ok(lines.includes(want), `${want} 가 없습니다:\n${lines.join('\n')}`);
   }
-  // 프롬프트는 굳힌 플러그인의 work-loop 스킬을 가리키고 대기열 라벨을 넘긴다
+  // 프롬프트는 굳힌 플러그인의 work-loop 스킬을 가리키고 프로젝트 키만 넘긴다 — 연결 정보의 config.queue(fixture 의 'AI 개발팀')는 무시한다(WP-2708)
   assert.ok(lines.some((l) => l.includes('work-loop')), lines.join('\n'));
-  assert.ok(lines.some((l) => l.includes('WP --queue "AI 개발팀"')), lines.join('\n'));
+  assert.ok(lines.some((l) => /인자: WP$/.test(l)), lines.join('\n'));
+  assert.ok(!lines.some((l) => l.includes('--queue')), lines.join('\n'));
+  assert.doesNotMatch(readFileSync(join(aiDir, 'agent.conf'), 'utf8'), /queue=/);
+  assert.doesNotMatch(e.log(), /대기열/);
   // 실행기는 opencode 로 적혔고, 설정은 연결 정보에서 만들어졌다. Claude 의 ~/.claude.json 은 만들지 않는다.
   assert.match(readFileSync(join(aiDir, 'agent.conf'), 'utf8'), /cli=opencode/);
   assert.match(e.log(), /^\[entrypoint\] OpenCode 1\.18\.31-fake$/m); // 부팅 때 opencode --version 으로 실제로 도는지 본다

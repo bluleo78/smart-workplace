@@ -32,8 +32,6 @@ import {
   noneDecisionMessage,
   wakeCheck,
   wakeCheckMessage,
-  queueOf,
-  queueOfArgv,
 } from '../genia/loop.js'
 
 const NOW = Date.parse('2026-11-03T10:00:00Z')
@@ -799,35 +797,20 @@ test('wakeCheck: none 이어도 gw-status 가 DRAIN·RESTART 면 work 로 바꿔
   }
 })
 
-test('wakeCheck: 인자 --queue 라벨이 AI 폴더에 저장한 라벨과 다르면 판정 없이 work queue-mismatch, 같으면 판정한다', async () => {
-  const run = async (queue, saved) => {
-    const calls = []
-    const exec = async (cmd) => {
-      calls.push(cmd)
-      if (cmd.endsWith('agent-home')) return saved
-      if (cmd.endsWith('gw-wake-check')) return { code: 0, stdout: 'none same 1970-01-01T00:10:00Z\n' }
-      return { code: 0, stdout: 'RUN\n' }
-    }
-    const r = await wakeCheck({ scriptsDir: '/p/scripts', agentDir: '/a', projectKey: 'WP', queue, exec, now: () => 0, appendLog: () => {} })
-    return { r, calls }
+test('wakeCheck: 대기열 라벨을 모른다 — 저장 라벨(agent-home)을 읽지 않고 판정만 믿는다 (WP-2708)', async () => {
+  const calls = []
+  const exec = async (cmd) => {
+    calls.push(cmd)
+    if (cmd.endsWith('gw-wake-check')) return { code: 0, stdout: 'none same 1970-01-01T00:10:00Z\n' }
+    return { code: 0, stdout: 'RUN\n' }
   }
-  const same = await run('AI 개발팀', { code: 0, stdout: 'AI 개발팀\n' })
-  assert.equal(same.r.action, 'none')
-  assert.equal(same.calls[1], '/p/scripts/agent-home')
-  assert.deepEqual((await run('AI 개발팀', { code: 0, stdout: '다른 팀\n' })).r, { action: 'work', reason: 'queue-mismatch' })
-  // 저장한 적이 없으면(종료 1) 빈 라벨로 본다 — 인자가 빈 라벨이면 같다.
-  assert.deepEqual((await run('AI 개발팀', { code: 1, stdout: '' })).r, { action: 'work', reason: 'queue-mismatch' })
-  assert.equal((await run('', { code: 1, stdout: '' })).r.action, 'none')
-  // 인자에 --queue 가 없으면 agent-home 을 부르지 않는다.
-  const none = await run(undefined, { code: 0, stdout: 'x\n' })
-  assert.equal(none.calls.includes('/p/scripts/agent-home'), false)
-})
-
-test('queueOf: 따옴표 라벨·맨 낱말·빈 라벨을 읽고, 없으면 undefined', () => {
-  assert.equal(queueOf('WP --queue "AI 개발팀"'), 'AI 개발팀')
-  assert.equal(queueOf('WP --queue dev'), 'dev')
-  assert.equal(queueOf('WP --queue ""'), '')
-  assert.equal(queueOf('WP'), undefined)
+  const r = await wakeCheck({ scriptsDir: '/p/scripts', agentDir: '/a', projectKey: 'WP', exec, now: () => 0, appendLog: () => {} })
+  assert.equal(r.action, 'none')
+  assert.equal(calls.some((c) => c.endsWith('agent-home')), false)
+  // 옛 호출이 queue 를 넘겨도 무시한다 — 대기열 라벨 비교(queue-mismatch)가 없다.
+  const legacy = await wakeCheck({ scriptsDir: '/p/scripts', agentDir: '/a', projectKey: 'WP', queue: 'AI 개발팀', exec, now: () => 0, appendLog: () => {} })
+  assert.equal(legacy.action, 'none')
+  assert.equal(calls.some((c) => c.endsWith('agent-home')), false)
 })
 
 test('LoopDriver 판정: 판정이 끝나면 checking 을 비운다', async () => {
@@ -847,13 +830,6 @@ test('LoopDriver 판정: 판정이 끝나면 checking 을 비운다', async () =
   await p
   await Promise.resolve()
   assert.equal(d.checking, undefined)
-})
-
-test('queueOfArgv: 셸이 푼 따옴표 라벨(공백 포함)을 한 원소로 읽고, 인자가 한 문자열이면 queueOf 로 읽는다', () => {
-  assert.equal(queueOfArgv(['WP', '--queue', 'AI 개발팀']), 'AI 개발팀')
-  assert.equal(queueOfArgv(['WP', '--queue']), '')
-  assert.equal(queueOfArgv(['WP --queue "AI 개발팀"']), 'AI 개발팀')
-  assert.equal(queueOfArgv(['WP']), undefined)
 })
 
 test('LoopDriver 판정: work 면 판정 결과(onWakeCheck)를 부르기(run)보다 먼저 알린다', async () => {
@@ -959,34 +935,6 @@ test('wakeCheck: 프로젝트 키가 없으면 스크립트를 부르지 않고 
   const r = await wakeCheck({ scriptsDir: '/p', agentDir: '/a', projectKey: undefined, exec: async (...a) => calls.push(a), appendLog: () => {} })
   assert.deepEqual(r, { action: 'work', reason: 'no-project' })
   assert.equal(calls.length, 0)
-})
-
-test('wakeCheck: 저장 라벨·인자 라벨을 trim 해 비교하고, agent-home 이 종료 1 말고 실패하면 work queue-unknown(리뷰 후속)', async () => {
-  const run = async (queue, saved) => {
-    const exec = async (cmd) => {
-      if (cmd.endsWith('agent-home')) return saved
-      if (cmd.endsWith('gw-wake-check')) return { code: 0, stdout: 'none same 1970-01-01T00:10:00Z\n' }
-      return { code: 0, stdout: 'RUN\n' }
-    }
-    return wakeCheck({ scriptsDir: '/p', agentDir: '/a', projectKey: 'WP', queue, exec, now: () => 0, appendLog: () => {} })
-  }
-  assert.equal((await run('AI 개발팀', { code: 0, stdout: '  AI 개발팀 \r\n' })).action, 'none')
-  assert.equal((await run(' AI 개발팀 ', { code: 0, stdout: 'AI 개발팀\n' })).action, 'none')
-  assert.deepEqual(await run('AI 개발팀', { code: 2, stdout: '' }), { action: 'work', reason: 'queue-unknown' })
-  assert.deepEqual(await run('AI 개발팀', { code: null, stdout: '' }), { action: 'work', reason: 'queue-unknown' })
-})
-
-test('queueOf: 작은따옴표 라벨과 --queue=라벨(따옴표 포함)도 읽는다(리뷰 후속)', () => {
-  assert.equal(queueOf("WP --queue 'AI 개발팀'"), 'AI 개발팀')
-  assert.equal(queueOf('WP --queue=dev'), 'dev')
-  assert.equal(queueOf('WP --queue="AI 개발팀"'), 'AI 개발팀')
-  assert.equal(queueOf("WP --queue='AI 개발팀'"), 'AI 개발팀')
-  assert.equal(queueOf('WP --queued x'), undefined)
-})
-
-test('queueOfArgv: --queue=라벨 원소를 읽는다(리뷰 후속)', () => {
-  assert.equal(queueOfArgv(['WP', '--queue=AI 개발팀']), 'AI 개발팀')
-  assert.equal(queueOfArgv(['WP', '--queue=']), '')
 })
 
 test('LoopDriver 판정: nextCheckAt 이 이미 지났으면 15초 바닥으로 건다(리뷰 후속)', async () => {

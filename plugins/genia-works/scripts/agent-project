@@ -5,19 +5,18 @@
 # agent-project repo <AI 폴더> <프로젝트 키> <저장소 주소> [<기본 브랜치>] — <AI 폴더>/repos/<키> 에 clone 하거나, 있으면 fetch 한다.
 #   한 줄씩 낸다: cloned | fetched | fetch-failed(받기만 실패 — 띄우기는 한다),
 #     branch-switched <브랜치>(바뀐 것 없는 clone 을 새 기본 브랜치로 옮김) | branch-kept <브랜치>(바뀐 것이 있거나 실패해 그대로 둠),
-#     fast-forwarded <브랜치> | ff-kept <브랜치>(있던 clone 의 작업 폴더를 origin 의 같은 브랜치로 앞당김 / 바뀐 것이 있거나 갈라져 그대로 둠 — ff_main),
-#     no-project-md(.work-loop/project.md 가 없다).
+#     fast-forwarded <브랜치> | ff-kept <브랜치>(있던 clone 의 작업 폴더를 origin 의 같은 브랜치로 앞당김 / 바뀐 것이 있거나 갈라져 그대로 둠 — ff_main).
 #   실패: clone-failed(종료 4 — 대개 git 자격 증명), url-changed(종료 5 — 폴더의 주소가 설정과 다르다, 건드리지 않음).
 #   clone 은 임시 폴더에 받은 뒤 옮긴다 — 도중에 끊겨도 반쯤 받은 폴더가 제자리에 남아 「있는 clone」으로 쓰이지 않게.
 #   키마다 잠근다 — 다른 쪽(돌고 있는 칸·start-agent)이 같은 키를 하고 있으면 busy(종료 6).
 #   사람이 없는 칸에서도 부르므로 git 이 자격 증명·호스트 키를 묻지 않게 한다(묻는 대신 실패).
 #
 # agent-project sync <AI 폴더> <프로젝트 키> — 이미 받은 저장소를 fetch 하고 작업 폴더를 origin 의 같은 브랜치로 앞당긴다(WP-1566).
-#   work-loop 가 부를 때마다 쓴다(칸은 며칠씩 떠 있어 repo 만으로는 main 에 넣은 .work-loop/project.md 가 닿지 않는다).
+#   work-loop 가 부를 때마다 쓴다(칸은 며칠씩 떠 있어 repo 만으로는 main 에 넣은 스크립트·문서 변경이 닿지 않는다).
 #   낸다: (앞당길 것이 없으면 아무것도) | fast-forwarded <브랜치> | ff-kept <브랜치> | fetch-failed. 저장소 폴더가 없으면 종료 2, 잠겨 있으면 busy(종료 6).
 #
 # agent-project start [--restart] <AI 폴더> <프로젝트 키> — 그 AI 신원으로 work-loop 를 도는 실행기를 칸으로 띄운다(agent-window 결과를 그대로 낸다).
-#   실행기·대기열 라벨은 AI 폴더에 저장한 값(agent-home get cli·queue)을 쓴다 — 실행기별 명령·환경은 아래 cli_command 한곳에서 정한다(WP-1292).
+#   실행기는 AI 폴더에 저장한 값(agent-home get cli)을 쓴다 — 실행기별 명령·환경은 아래 cli_command 한곳에서 정한다(WP-1292).
 #   칸에는 신원(GENIA_WORKS_AS), AI 폴더(GENIA_WORKS_AGENT_DIR — 새 프로젝트 확인)를 넘긴다. 이 셸의 PATH·GENIA_WORKS_API_URL·GENIA_WORKS_TENANT 는
 #   agent-window 가 넘긴다(gw-lib 의 GW_TMUX_ENV — tmux 칸은 이 셸의 환경을 물려받지 않는다). 띄웠으면(started·exists·revived·restarted) 그 키의
 #   실패 기록을 지우고, 그 AI 의 알림 감시 창(agent-events ensure — AI 당 하나)도 없거나 죽었으면 띄운다(결과 줄은 내지 않는다).
@@ -197,12 +196,10 @@ do_repo() {
       ff_main
     fi
   fi
-  [ -f "$folder/.work-loop/project.md" ] || echo no-project-md
   return 0
 }
 
-# MAIN(저장소 작업 폴더)을 origin 의 같은 브랜치로 앞당긴다(WP-1566). work-loop 는 역할·검증 방법을 MAIN 의 .work-loop/project.md 에서
-# 읽는데, fetch 만으로는 작업 폴더가 처음 clone 한 때에 멈춰 main 에 넣은 설정(기획 역할 AI 등)이 돌고 있는 AI 에게 닿지 않았다.
+# MAIN(저장소 작업 폴더)을 origin 의 같은 브랜치로 앞당긴다(WP-1566). work-loop 는 MAIN 의 스크립트·문서를 쓰는데, fetch 만으로는 작업 폴더가 처음 clone 한 때에 멈춰 main 에 넣은 변경(스크립트·문서)이 돌고 있는 AI 에게 닿지 않았다.
 # 앞당기기만 한다 — 브랜치가 아니거나(detached) origin 에 같은 브랜치가 없거나 뒤처지지 않았으면 아무것도 내지 않고,
 # 추적 파일이 바뀌었거나, 추적하지 않는 파일이 받을 파일과 겹치거나, 갈라져 앞당길 수 없으면 「ff-kept <브랜치>」만 내고 그대로 둔다
 # (reset·checkout 하지 않는다). 사람이 없는 칸이라 그 저장소의 git 훅(post-merge 등)은 돌리지 않는다.
@@ -235,13 +232,13 @@ do_start() {
   [ -d "$folder" ] || { echo "저장소 폴더가 없습니다 — 먼저 agent-project repo: $folder" >&2; return 2; }
   cli=$("$here/agent-home" "$aidir" get cli 2>/dev/null) || cli=claude
   gw_valid_cli "$cli" || { echo "모르는 실행기: $cli — agent-home set cli 로 고치세요" >&2; return 2; }
-  queue=$("$here/agent-home" "$aidir" get queue 2>/dev/null) || queue=""
-  args=$(gw_loop_args "$key" "$queue")
+  # 옛 버전이 AI 폴더에 저장한 대기열 라벨 줄을 비운다 — 대기열 라벨은 없앴고 더는 읽지도 싣지도 않는다(WP-2708).
+  "$here/agent-home" "$aidir" unset queue 2>/dev/null || true
   # PATH·서버 주소·워크스페이스는 agent-window 가 칸마다 넘긴다(GW_TMUX_ENV).
   # GENIA_WORKS_PROJECT — 이 칸의 프로젝트 키. gw-status 가 상태 보고에 slot 으로 실어, 서버가 칸별 보고를 합쳐 AI 상태를 정하게 한다(WP-1409 —
   #   한 AI 의 여러 칸이 서로의 보고를 덮어써 일하는 중에 쉬는 중으로 보이던 문제).
   set -- env "GENIA_WORKS_AS=$name" "GENIA_WORKS_AGENT_DIR=$aidir" "GENIA_WORKS_PROJECT=$key"
-  # 실행기별 칸 명령·환경은 여기 한곳에서 정한다(WP-1292). work-loop 인자는 $args(프로젝트 키와 --queue).
+  # 실행기별 칸 명령·환경은 여기 한곳에서 정한다(WP-1292). work-loop 인자는 프로젝트 키($key) 하나다.
   #   claude — /loop 가 반복·다음 확인을 맡고, 알림 깨우기는 감시 창(agent-events poke)이 쉬는 칸에 /loop 를 넣어 한다(WP-1403 —
   #            칸의 모델이 Monitor 걸기를 건너뛰면 깨어나지 못했다). GENIA_WORKS_WAKE_MODE=pane 으로 work-loop 에 「Monitor 를 걸지 않는다」를 알린다(WP-1427 —
   #            work-loop 은 gw-wake-mode 한 곳에서만 판단한다. 하위 호환으로 GENIA_WORKS_PANE_WAKES=1 도 함께 넘긴다).
@@ -264,7 +261,7 @@ do_start() {
       fi
       # GENIA_WORKS_UNATTENDED=1 — 사람이 지켜보지 않는 칸이라는 표시. 플러그인이 확인 창(ask)을 창 대신 거절로 바꾼다(WP-1398).
       set -- "$@" GENIA_WORKS_UNATTENDED=1 GENIA_WORKS_WAKE_MODE=pane GENIA_WORKS_PANE_WAKES=1 CLAUDE_AUTOCOMPACT_PCT_OVERRIDE=40 "$here/gw-claude-run" "$tokfile" \
-        claude --permission-mode bypassPermissions "/loop /genia-works:work-loop $args"
+        claude --permission-mode bypassPermissions "/loop /genia-works:work-loop $key"
       ;;
     genia)
       crt="${GENIA_CA_CERT:-$HOME/.genia/app/genia-root.crt}"
@@ -277,11 +274,11 @@ do_start() {
         set -- "$@" --permission-mode bypassPermissions
       fi
       # genia-works 확장·스킬은 이 플러그인 폴더(package.json 의 pi 목록)를 -e 로 싣는다 — 설치 없이 지금 플러그인 버전을 쓴다.
-      set -- "$@" --approve -e "$(cd "$here/.." && pwd)" "/gw-loop $args"
+      set -- "$@" --approve -e "$(cd "$here/.." && pwd)" "/gw-loop $key"
       ;;
     codex|opencode)
       # 바깥 구동기(gw-<실행기>-loop) — 알림은 구동기가 받아 회차를 부른다.
-      set -- "$@" GENIA_WORKS_WAKE_MODE=runner GENIA_WORKS_RUNNER_WAKES=1 "$here/gw-$cli-loop" "$args"
+      set -- "$@" GENIA_WORKS_WAKE_MODE=runner GENIA_WORKS_RUNNER_WAKES=1 "$here/gw-$cli-loop" "$key"
       ;;
   esac
   # shellcheck disable=SC2086 # restart 는 비었거나 --restart 한 단어다.

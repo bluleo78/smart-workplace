@@ -276,13 +276,14 @@ export function validClaudeToken(token) {
   return CLAUDE_TOKEN_RE.test(token)
 }
 
-// start-agent 인자를 단어로 — 큰따옴표로 감싼 값(--queue "AI 개발팀")은 한 단어로 본다(스킬 인자 규칙: 라벨에 " 는 없다).
+// start-agent 인자를 단어로 — 큰따옴표로 감싼 값(옛 호출의 --queue "AI 개발팀")은 한 단어로 본다.
 function argWords(text) {
   return [...text.matchAll(/"[^"]*"|\S+/g)].map((m) => m[0])
 }
 
 // start-agent 인자에서 AI 이름(값을 받는 옵션 --queue·--cli 의 값이 아닌, -- 로 시작하지 않는 첫 단어)·실행기(--cli)와
 // 나머지(옵션들 — 스킬에 그대로 넘긴다)를 나눈다. 이름은 어느 자리에 와도 찾는다(--cli genia kodi).
+// --queue 는 옛 호출 호환 — 값만 건너뛴다(WP-2708, 대기열 라벨은 더 이상 쓰지 않는다).
 export function splitAgentArgs(args) {
   const words = argWords((args ?? '').trim())
   let name = ''

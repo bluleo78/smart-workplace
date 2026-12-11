@@ -85,7 +85,7 @@ describeSkillTools('work-done', {
 // WP-451: 본문 지시 회차 — 다음 회차 대기(nextRunAt), 만들기 전 찾기(reporter·createdFrom·createdTo·q), 하위·결함 만들기, 닫기(status).
 // WP-453: 담당을 바꾼 이유를 남기는 댓글(add_comment). WP-455: 맡길 AI 를 설명으로 고르는 구성원 찾기(search_members).
 // WP-516: 근거 이미지·파일을 올려(upload_file) 결함 이슈(create_issue)나 질문·보고 글(report_agent_work)에 fileIds 로 붙인다.
-// WP-800: 할 일이 없으면 대기열 라벨 이슈(list_issues label)를 가져가고(claim_issue), 넘길 때는 AI 대신 라벨(labels)을 붙인다.
+// WP-800 의 대기열 가져오기(claim_issue)·라벨로 넘기기는 WP-2708 에서 지웠다.
 // WP-719: 담당 밖 이슈의 멘션(list_issues mentionsMe)에 물은 곳에서 답한다(add_issue_chat).
 // WP-1569: 질문할 때 답 선택지를 options 로도 보낸다(질문 아래 칩, 추천이 첫 번째).
 // WP-1832: 멘션은 상태 없이 한 조회(mentionsMe)로 읽고, 끝난 이슈의 [반영 안내 보충](WP-1816 — 이슈 챗, 이행 기간 댓글도)은 그 결과에서 closedAt 으로 가린다.
@@ -100,11 +100,10 @@ describeSkillTools('work-loop', {
   upload_file: ['name'],
   add_comment: ['issueKey', 'body'],
   search_members: ['kind'],
-  claim_issue: ['issueKey', 'queueLabel'],
   add_issue_chat: ['issueKey', 'body'],
   // WP-2242: 이슈 담당이 아니어도 노드 담당인 내 AI 노드(agent_task)를 ③-2 후보로 더한다.
   list_my_workflow_turns: ['projectKey', 'nodeType'],
   // WP-2444: green 이동 뒤 이번에 든 검토 중 이슈의 현황 문구를 「출시 대기」로 바꾼다(fulltest-green.md 3번).
   update_review_notes: ['issueKeys', 'note'],
   // 새 프로젝트 확인은 MCP 도구가 아니라 스크립트(gw-agent-projects --assigned)가 맡는다(WP-1275) — 그래서 list_projects 는 없다.
-}, ['agent_report']); // agent_report: Gen:iA Code 하위 에이전트가 결과를 넘기는 실행기 도구(process-issue.md 「하위 에이전트 기다리기」, WP-1817)
+}, ['agent_report']); // agent_report: Gen:iA Code 하위 에이전트가 결과를 넘기는 실행기 도구(subagent-wait.md 「하위 에이전트 기다리기」, WP-1817)

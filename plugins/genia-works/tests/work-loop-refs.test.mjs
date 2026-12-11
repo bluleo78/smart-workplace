@@ -93,9 +93,9 @@ function mdFiles(root) {
 test('SKILL.md 「절 이름」 참조는 SKILL.md 본문(라우팅 줄 포함)에서 찾아진다', () => {
   // SKILL.md 만 읽는 사람이 닿아야 하므로 ref 파일이 아니라 SKILL.md 본문(라우팅 줄 포함)에서만 찾는다.
   const all = plain(skill);
+  // WP-2708: .work-loop/project.md 는 지운다 — 대상에서 뺐다.
   const targets = [
     ...mdFiles(join(repoRoot, 'plugins/genia-works')),
-    join(repoRoot, '.work-loop/project.md'),
     join(repoRoot, 'CLAUDE.md'),
   ];
   let count = 0;
@@ -109,93 +109,39 @@ test('SKILL.md 「절 이름」 참조는 SKILL.md 본문(라우팅 줄 포함)�
   assert.ok(count > 0, '참조를 하나도 찾지 못했다 — 정규식이 깨졌는지 본다');
 });
 
-// ---- WP-2334: process-issue.md·plan-issue.md 에서 옮긴 절의 안내 줄·참조 검사 ----
-const NOTICE = /^이 절은 (\S+\.md) 「(.+)」 로 옮겼다 — 그 파일을 읽는다$/;
-const OLD_FILES = ['process-issue.md', 'plan-issue.md'];
-// 파일의 `### ` 제목 줄(### 뒤 글)을 모은다.
-const headings = (text) => text.split('\n').filter((l) => l.startsWith('### ')).map((l) => l.slice(4).trim());
-// 옛 파일의 안내 줄 — { old, file, title, prev } (prev = 바로 앞 줄).
-function notices() {
-  const out = [];
-  for (const old of OLD_FILES) {
-    const lines = read(old).split('\n');
-    lines.forEach((l, i) => {
-      if (!l.startsWith('이 절은 ')) return;
-      const m = NOTICE.exec(l);
-      assert.ok(m, `${old} 안내 줄 형식이 다르다: ${l.slice(0, 60)}`);
-      out.push({ old, file: m[1], title: m[2], prev: lines[i - 1] });
+// ---- WP-2708: 옛 처리 파일·project.md 를 지웠다 — 남은 문서가 그 이름을 가리키지 않는지 본다 ----
+// (WP-2334·2335 의 「옮긴 절 안내 줄」 검사는 옛 파일과 함께 없앴다.)
+const DELETED = ['process-issue.md', 'classify.md', 'plan-issue.md', 'train.md', 'plan-extra.md'];
+// plugins/genia-works/skills 아래 모든 .md — { file, text } 목록.
+const skillDocs = () => mdFiles(join(repoRoot, 'plugins/genia-works/skills')).map((f) => ({ file: f.slice(repoRoot.length), text: readFileSync(f, 'utf8') }));
+
+test('옛 처리 파일(process-issue·classify·plan-issue·train·plan-extra)이 없고 어떤 스킬 문서도 그 이름을 가리키지 않는다 (WP-2708)', () => {
+  const docs = skillDocs();
+  assert.ok(docs.length > 10, '스킬 문서를 찾지 못했다 — 경로가 깨졌는지 본다');
+  const present = readdirSync(dir);
+  for (const name of DELETED) {
+    assert.ok(!present.includes(name), `${name} 가 아직 있다`);
+    for (const { file, text } of docs) assert.ok(!text.includes(name), `${file} 가 ${name} 를 가리킨다`);
+  }
+});
+
+test('어떤 스킬 문서에도 project.md 가 없다 — 이력 설명은 WP-2708 이 붙은 줄만 (WP-2708)', () => {
+  const found = [];
+  for (const { file, text } of skillDocs()) {
+    text.split('\n').forEach((l, i) => {
+      if (l.includes('project.md') && !l.includes('WP-2708')) found.push(`${file}:${i + 1}`);
     });
   }
-  return out;
-}
-
-test('옮긴 절 안내 줄: 제목 줄 바로 아래에 있고 가리키는 파일에 그 제목 절이 있다', () => {
-  const list = notices();
-  assert.ok(list.length >= 12, '옮긴 절이 12개 미만이다');
-  for (const { old, file, title, prev } of list) {
-    assert.equal(prev, '### ' + title, `${old} 안내 줄 위가 그 절 제목이 아니다: ${title}`);
-    assert.ok(headings(read(file)).includes(title), `${file} 에 「${title}」 제목 줄이 없다`);
-  }
+  assert.deepEqual(found, []);
 });
 
-// 옛 이름 참조(「…」) — 플러그인·project.md·CLAUDE.md 에서 `process-issue.md`·`plan-issue.md` 뒤 절 이름이 그 파일의 제목이거나 안내 줄이 있는 옛 자리여야 한다.
-test('process-issue.md·plan-issue.md 「절 이름」 참조는 그 파일의 제목 줄(안내 줄이 있는 옛 자리 포함)로 닿는다', () => {
-  const targets = [
-    ...mdFiles(join(repoRoot, 'plugins/genia-works')),
-    join(repoRoot, '.work-loop/project.md'),
-    join(repoRoot, 'CLAUDE.md'),
-  ];
-  const title = Object.fromEntries(OLD_FILES.map((f) => [f, headings(read(f)).map(plain)]));
-  let count = 0;
-  for (const f of targets) {
-    const text = readFileSync(f, 'utf8');
-    for (const m of text.matchAll(/(process-issue|plan-issue)\.md[`)]*\s*「([^」]+)」/g)) {
-      const name = plain(m[2]);
-      count++;
-      // 접두 이름(예: 「분류」)은 제목 앞부분이라 부분 문자열로 본다.
-      assert.ok(title[m[1] + '.md'].some((h) => h.includes(name)), `${f} 가 가리키는 ${m[1]}.md 「${m[2]}」 이 없다`);
-    }
-  }
-  assert.ok(count > 0, '참조를 하나도 찾지 못했다 — 정규식이 깨졌는지 본다');
-});
-
-// WP-2335: 안내 줄만 남은 절을 SKILL.md·ref-*.md 가 `process-issue.md`·`plan-issue.md` 「절 이름」 으로 가리키면 안 된다 — 새 파일 이름을 써야 한다.
-// 옛 파일 이름에서 안내 줄이 있는 제목의 부분 문자열(접두 포함)로 닿는 참조를 stale 로 본다.
-function staleRefs(entries) {
-  const stubs = notices();
-  const out = [];
-  for (const { file: f, text } of entries) {
-    text.split('\n').forEach((line, i) => {
-      for (const m of line.matchAll(/(process-issue|plan-issue)\.md[`)]*\s*(?:\d+번\s*)?「([^」]+)」/g)) {
-        const name = plain(m[2]);
-        const hit = stubs.find((s) => s.old === m[1] + '.md' && plain(s.title).includes(name));
-        if (hit) out.push(`${f}:${i + 1} ${m[1]}.md 「${m[2]}」 → ${hit.file}`);
-      }
-    });
-  }
-  return out;
-}
-// WP-2335: work-loop/ 의 모든 .md 를 본다(SKILL.md·ref-*.md 만이 아니라 역할 파일도). 안내 줄(「이 절은 … 로 옮겼다」)은 옛 이름을 일부러 적은 줄이라 빈 줄로 바꿔 뺀다(줄 번호는 그대로).
-const guardedEntries = () => readdirSync(dir).filter((n) => n.endsWith('.md')).sort().map((f) => ({ file: f, text: read(f).split('\n').map((l) => (/이 절은 .*로 옮겼다/.test(l) || /^# .*에서 그대로 옮긴/.test(l) ? '' : l)).join('\n') }));
-
-test('옮긴 절 참조: SKILL.md·ref-*.md 에 옛 파일 이름으로 옮긴 절을 가리키는 참조가 없다', () => {
-  assert.deepEqual(staleRefs(guardedEntries()), []);
-});
-
-test('옮긴 절 참조 검사: 꾸며 낸 옛 참조(번호 낀 모양 포함)를 잡아내고 남은 절 참조는 잡지 않는다', () => {
-  const bad = staleRefs([{ file: 'fake.md', text: [
-    '자세한 것은 `process-issue.md` 「풀테스트·green (검토자)」 를 본다',
-    '`process-issue.md` 2번 「기차 (저장소가 켰을 때)」 대로 한다',
-    '`plan-issue.md` 「9. 사람 확정 (큰 기획·신규 기능만)」',
-  ].join('\n') }]);
-  assert.equal(bad.length, 3, bad.join('\n'));
-  assert.deepEqual(staleRefs([{ file: 'fake.md', text: '`process-issue.md` 1번 「시작」 · `process-issue.md` 8번 「반영 근거」 · `process-issue.md` 「5. 설계·구현」' }]), []);
-});
-
-test('「할 일 없음」 3: 풀테스트는 fulltest-green.md 만 가리키고 process-issue.md 의 그 절을 읽게 하지 않는다', () => {
-  const line = read('ref-select.md').split('\n').find((l) => l.startsWith('3. **내가 검토자면 풀테스트**'));
-  assert.ok(line, '「할 일 없음」 3 줄이 없다');
-  assert.ok(line.includes('`fulltest-green.md` 를 읽는다') && line.includes('통째로 읽지 않고'));
-  for (const f of ['background.md', 'review-pr.md', 'process-issue.md']) assert.ok(line.includes(f), `동반 파일 ${f} 누락`);
-  assert.ok(!/process-issue\.md`\s*「풀테스트·green/.test(line), '옛 파일의 절을 읽게 한다');
+test('「할 일 없음」 2: 풀테스트는 lead 역할일 때만 fulltest-green.md 를 읽고, 옛 처리 파일을 읽게 하지 않는다 (WP-2708)', () => {
+  const line = read('ref-select.md').split('\n').find((l) => l.startsWith('2. **내가 검토자면 풀테스트**'));
+  assert.ok(line, '「할 일 없음」 풀테스트 줄이 없다');
+  assert.ok(line.includes('워크플로우 roles 의 lead 역할일 때만'));
+  assert.ok(line.includes('`fulltest-green.md` 를 읽는다'));
+  for (const f of ['background.md', 'review-pr.md']) assert.ok(line.includes(f), `동반 파일 ${f} 누락`);
+  assert.ok(!line.includes('process-issue.md'), '옛 처리 파일을 읽게 한다');
+  // 「저장소 점검」(project.md 「할 일 없을 때」)은 없앴다.
+  assert.ok(!read('ref-select.md').includes('**저장소 점검**'));
 });

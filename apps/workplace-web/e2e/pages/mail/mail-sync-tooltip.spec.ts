@@ -1,4 +1,4 @@
-// 메일 동기화 아이콘 단추 툴팁(WP-1864) — 저장소 규칙(.work-loop/project.md 2절 「웹 테스트를 어디에 쓰나」)에
+// 메일 동기화 아이콘 단추 툴팁(WP-1864) — 저장소 규칙(apps/workplace-web/CLAUDE.md 「테스트 종류 판정」)에
 // 따라 실제 브라우저 입력·호버(@input 태그)는 E2E 로 본다. jsdom 은 가시성(getClientRects)·포인터 이벤트 경로를
 // 실제 브라우저와 다르게 재므로, 키보드 Tab 초점 이동과 busy(응답 붙잡힘) 중 disabled 단추 호버가 실제로
 // 「지금 새로고침」 툴팁을 띄우는지를 Chromium 에서 고정한다. (단순 hover 단언 하나는 vitest 와 중복이라

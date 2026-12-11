@@ -471,7 +471,7 @@ cmd_list() {
       # 이름(gw_valid_name)만 낸다 — 아니면 낸 줄을 remove 가 사용법 오류로 거절해 매번 남는다.
       _ws_temp=1
     else
-      # AI 폴더 밖의 기획 워크트리(<키>-plan)는 이름이 이슈 키가 아니라 여기서 빠진다 — 기획 넘기기(plan-issue.md)가 지운다.
+      # AI 폴더 밖의 기획 워크트리(<키>-plan)는 이름이 이슈 키가 아니라 여기서 빠진다 — 그것을 만들던 기획 흐름은 WP-2708 에서 지웠고, 남은 것은 사람이 지운다.
       continue
     fi
     _ws_cand="$_ws_cand$_ws_path$_ws_tab$_ws_branch$_ws_tab$_ws_lock$_ws_tab$_ws_ckey$_ws_tab$_ws_temp$_ws_nl"

@@ -145,7 +145,7 @@ cmd_stack() {
     sh "$PROC_CHECK" "$key" || prc=$?
     if [ "$prc" -ne 0 ]; then
       [ "$prc" -eq 2 ] || prc=1
-      die "$key: 절차 검사 실패 — 쌓지 않습니다(process-issue.md 5번부터 다시)" "$prc"
+      die "$key: 절차 검사 실패 — 쌓지 않습니다(예전 기차 흐름의 절차 검사 — 노드 지시대로 notes 를 고치고 다시)" "$prc"
     fi
   fi
   fetch
@@ -275,7 +275,7 @@ cmd_check() {
 }
 
 # 출발 표시 — 게이트를 띄우기 전에 부른다(왜 표지가 필요한지는 맨 위 「출발」). 표지가 서기 전에 최신 origin/main 위인지,
-# 앞 번호 기차가 main 에 들어갔는지 확인한다(process-issue.md 「기차」 3번).
+# 앞 번호 기차가 main 에 들어갔는지 확인한다(예전 기차 흐름의 앞 번호 확인).
 cmd_depart() {
   [ $# -eq 1 ] || usage
   train=$1
