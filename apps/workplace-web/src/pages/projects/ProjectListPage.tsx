@@ -110,10 +110,11 @@ export default function ProjectListPage() {
           <div className="overflow-hidden rounded-xl border bg-card" role="list" aria-label="프로젝트 목록">
             {/* 헤더 — 정렬 토글만(페이지 타이틀이 이미 "프로젝트"라 라벨 중복 제거) */}
             <div className={cn('flex items-center justify-end border-b bg-muted/40 py-2 text-xs text-muted-foreground', pageGutterClass)}>
+              {/* 히트 영역 24px 이상(WCAG 2.5.8) — 버튼 높이 모바일 44px·데스크톱 32px. 데스크톱은 머리 py-2 를 음수 마진으로 상쇄해 줄 높이가 그대로다 */}
               <button
                 type="button"
                 data-testid="project-sort-toggle"
-                className={cn('flex items-center gap-1 hover:text-foreground', isMobile && '-my-3 min-h-11')}
+                className={cn('flex items-center gap-1 hover:text-foreground', isMobile ? '-my-3 min-h-11' : '-my-2 min-h-8')}
                 onClick={() => setSort((s) => (s === 'recent' ? 'name' : 'recent'))}
               >
                 정렬: {sort === 'recent' ? '최근 활동순' : '이름순'}

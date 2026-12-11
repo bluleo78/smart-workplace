@@ -1,5 +1,5 @@
 // 프로젝트 목록 모니터링 리스트 E2E — 목록 API → 행(진행률) 배선 1건(@wiring)과,
-// jsdom 이 잴 수 없는 최근 활동 시각 칸의 줄바꿈·넘침(@layout, WP-2458)만 둔다.
+// jsdom 이 잴 수 없는 최근 활동 시각 칸의 줄바꿈·넘침(@layout, WP-2458)과 정렬 토글의 히트 영역(@layout, WP-2732)만 둔다.
 // 배지·유형 칩·즐겨찾기 핀과 사용자별 저장 키(WP-701)·행 클릭 이동·빈 상태·여러 페이지 이어 받기와 이름순(WP-863)은
 // 페이지 테스트 src/pages/projects/projectList.test.tsx 가, 만들기 대화상자 유효성은 projectCreateValidation.test.tsx 가 지킨다(WP-971).
 // mockApi 는 url.pathname 정확 일치(=exact path, 글로브 X). 기존 projects.spec.ts 패턴 참조.
@@ -86,4 +86,28 @@ test.describe('최근 활동 시각 (WP-2458)', { tag: ['@layout'] }, () => {
       expect(stack.x).toBeGreaterThanOrEqual(parent.x - 0.5)
     })
   }
+})
+
+// 정렬 토글의 히트 영역이 WCAG 2.5.8·디자인 시스템 최소 24px 이상이다(WP-2732).
+// 높이 판정은 jsdom 이 못 재 E2E. 데스크톱은 머리 줄의 py-2 를 버튼 음수 마진이 상쇄해 줄 높이가 그대로여야 한다(목록이 밀리지 않음).
+test('정렬 토글의 히트 영역이 24px 이상이고 머리 줄은 커지지 않는다 (WP-2732)', { tag: '@layout' }, async ({ authenticatedPage: page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 })
+  await page.goto('/projects')
+
+  const toggle = page.getByTestId('project-sort-toggle')
+  const box = await boxOf(toggle)
+  expect(box.height).toBeGreaterThanOrEqual(24)
+
+  // 머리 줄(버튼의 부모) 높이 — 기존 33px(py-2 16 + 글자 16 + 아래 테두리 1). 글꼴 반올림 여유 1px 을 두고 34 이하.
+  const header = await boxOf(toggle.locator('..'))
+  expect(header.height).toBeLessThanOrEqual(34)
+})
+
+// 모바일은 터치 타겟 44px 을 그대로 지킨다 — 데스크톱 분기를 더하면서 모바일 분기가 뒤바뀌지 않았는지(WP-2732).
+test('모바일에서 정렬 토글의 히트 영역이 44px 이상이다 (WP-2732)', { tag: '@layout' }, async ({ authenticatedPage: page }) => {
+  await page.setViewportSize({ width: 390, height: 800 })
+  await page.goto('/projects')
+
+  const box = await boxOf(page.getByTestId('project-sort-toggle'))
+  expect(box.height).toBeGreaterThanOrEqual(44)
 })
