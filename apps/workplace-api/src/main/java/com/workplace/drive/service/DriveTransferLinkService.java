@@ -206,6 +206,9 @@ public class DriveTransferLinkService {
   public DriveUploadLinkResponse issueUploadLink(
       long callerId, long spaceId, CreateUploadLinkRequest req) {
     fileService.validateUploadTarget(callerId, spaceId, req.folderId());
+    // WP-2704: "."·".." 는 거절한다. 보이지 않는 글자뿐인 이름은 링크 이름이 대체 이름("file")으로 굳어
+    // 받는 업로드가 같은 이름 파일에 새 판으로 붙으므로 발급 단계에서 막는다(이름은 @NotBlank 라 null 없음).
+    SafeFileNames.requireUsable(req.name(), "파일");
     String name = SafeFileNames.sanitize(req.name(), "file");
 
     links.deleteExpiredByUser(callerId);

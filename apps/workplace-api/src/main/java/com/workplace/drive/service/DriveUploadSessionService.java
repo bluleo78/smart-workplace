@@ -98,6 +98,13 @@ public class DriveUploadSessionService {
   @Transactional
   public UploadSessionResponse start(long callerId, long spaceId, StartUploadSessionRequest req) {
     fileService.validateUploadTarget(callerId, spaceId, req.folderId());
+    // WP-2704: 이름 "."·".." 는 바이트를 받기 전에 400 으로 거절한다(완료 단계에서야 실패하지 않게).
+    SafeFileNames.requireNotReserved(req.fileName(), "파일");
+    // WP-2704: 대체 이름("file")으로 바뀔 이름(보이지 않는 글자뿐 등)은 완료 때 같은 이름 파일에 흡수되지 않고 409 가 되므로, 큰 파일 바이트를 다
+    // 받은 뒤에야 실패하지 않게 시작 때 같은 이름이 비었는지 미리 본다(잠그지 않는 빠른 거절 — 완료가 잠근 채 다시 본다).
+    if (SafeFileNames.needsFallback(req.fileName())) {
+      fileService.validateNewFileTarget(callerId, spaceId, req.folderId(), req.fileName(), null);
+    }
     String contentType = RawUploadContentTypes.bare(req.contentType());
     // WP-2600: 범주 표(공유)가 아니라 드라이브 파일당 상한 하나로 거른다 — 형식과 무관.
     long limit = limits.perFileMaxBytes();

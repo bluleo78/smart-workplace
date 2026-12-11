@@ -20,6 +20,7 @@ import com.workplace.fileai.security.dto.SecurityCheckView;
 import com.workplace.fileai.service.AttachmentViewService;
 import com.workplace.filepreview.PreviewResponses;
 import com.workplace.filepreview.service.FilePreviewService;
+import com.workplace.global.util.SafeFileNames;
 import jakarta.validation.Valid;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
@@ -71,6 +72,8 @@ public class DriveFileController {
       throws IOException {
     // 권한·폴더 사전 검사 뒤 blob 을 먼저 쓰고(트랜잭션·테넌트 잠금 밖) 저장 핵심을 부른다(WP-1519) — 1GB 동영상 복사 동안 잠금을 쥐지 않게.
     fileService.validateUploadTarget(callerId, spaceId, folderId);
+    // WP-2704: 이름 "."·".." 는 blob 을 다 써 두기 전에 400 으로 거절한다(저장 핵심도 같은 검사를 하지만 그때는 이미 바이트를 받은 뒤다).
+    SafeFileNames.requireNotReserved(file.getOriginalFilename(), "파일");
     DriveFileResponse saved =
         stagedUpload.run(
             UploadSource.of(file),
