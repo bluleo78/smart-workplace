@@ -56,6 +56,14 @@ describe('최근 화면', () => {
     const row = await screen.findByTestId('drive-recent-row-1')
     expect(within(row).getByRole('button', { name: '파일1.txt' })).toBeInTheDocument()
     expect(row).toHaveTextContent('기획팀 › 위 › 아래 · 1.2 MB')
+    // WP-2699: 넓은 폭 경로 줄 — 공간 구간은 span.sm:hidden 에 숨고 폴더·크기(위 › 아래 · 1.2 MB)가 그 뒤에 형제로 남아
+    // 오른쪽 「공간」 칸과 겹치지 않는다. <p> 자체는 rest 가 늘 있어 넓은 폭에서도 남는다.
+    const path = screen.getByTestId('drive-recent-path-1')
+    expect(path).not.toHaveClass('sm:hidden')
+    const spaceSpan = path.firstElementChild
+    expect(spaceSpan).toHaveClass('sm:hidden')
+    expect(spaceSpan).toHaveTextContent('기획팀')
+    expect(spaceSpan?.nextSibling?.textContent).toBe('위 › 아래 · 1.2 MB')
     expect(screen.getByTestId('drive-recent-activity-1')).toHaveTextContent('방금 내가 열었음')
     expect(screen.getByTestId('drive-recent-activity-2')).toHaveTextContent('1시간 전 내가 올림')
     expect(screen.queryByTestId('drive-recent-empty')).not.toBeInTheDocument()

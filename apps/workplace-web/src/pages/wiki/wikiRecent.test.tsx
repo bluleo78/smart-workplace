@@ -38,14 +38,25 @@ describe('노트 최근 화면', () => {
       handlers: [recentHandler({ items: [item(1, { lastAction: 'EDIT' }), item(2, { lastAt: ago(3_600_000) })], nextCursor: null })],
     })
     expect(await screen.findByTestId('wiki-recent-group-today')).toHaveTextContent('오늘')
-    expect(screen.getByTestId('wiki-recent-path-1')).toHaveTextContent('제품팀 › 회의록')
+    const path = screen.getByTestId('wiki-recent-path-1')
+    expect(path).toHaveTextContent('제품팀 › 회의록')
+    // WP-2699: 넓은 폭 경로 줄 — 공간 구간은 span.sm:hidden 에 숨고 상위(회의록)가 그 뒤에 형제로 남아
+    // 오른쪽 「공간」 칸과 겹치지 않는다.
+    expect(path).not.toHaveClass('sm:hidden')
+    const spaceSpan = path.firstElementChild
+    expect(spaceSpan).toHaveClass('sm:hidden')
+    expect(spaceSpan).toHaveTextContent('제품팀')
+    expect(spaceSpan?.nextSibling?.textContent).toBe('회의록')
     expect(screen.getByTestId('wiki-recent-activity-1')).toHaveTextContent('방금 내가 고침')
     expect(screen.getByTestId('wiki-recent-activity-2')).toHaveTextContent('1시간 전 내가 열었음')
   })
 
   test('루트 직속 노트는 경로에 공간 이름만 나온다', async () => {
     renderScreen(<WikiRecentView />, { path: '/wiki/recent', handlers: [recentHandler({ items: [item(1, { ancestorTitles: [] })], nextCursor: null })] })
-    expect(await screen.findByTestId('wiki-recent-path-1')).toHaveTextContent(/^제품팀$/)
+    const path = await screen.findByTestId('wiki-recent-path-1')
+    expect(path).toHaveTextContent(/^제품팀$/)
+    // WP-2699: 조상이 없어 좁은 폭·넓은 폭 표시가 같으니 경로 줄 자체를 넓은 폭에서 감춘다.
+    expect(path).toHaveClass('sm:hidden')
   })
 
   test('emptyState — 「최근 노트 없음」', async () => {

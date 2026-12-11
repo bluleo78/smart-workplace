@@ -102,6 +102,8 @@ export function WikiRecentView() {
 function RecentRow({ item, now }: { item: WikiRecentItem; now: Date }) {
   const activity = recentActivityLabel(item, now)
   const title = item.title || '제목 없음'
+  // 경로 줄 — 좁은 폭은 「공간 › 상위」, 넓은 폭은 상위만(공간은 오른쪽 「공간」 칸이 보여 준다, WP-2699).
+  const { prefix, rest } = wikiPathLine(item)
   // ⋯ 메뉴 — 새 탭에서 열기(앱 안 경로) · 링크 복사(서버가 준 절대 주소 그대로).
   const actions: MobileSheetAction[] = [
     {
@@ -132,8 +134,9 @@ function RecentRow({ item, now }: { item: WikiRecentItem; now: Date }) {
           >
             {title}
           </Link>
-          <p className="truncate text-xs text-muted-foreground" data-testid={`wiki-recent-path-${item.pageId}`}>
-            {wikiPathLine(item)}
+          <p data-testid={`wiki-recent-path-${item.pageId}`} className={cn('truncate text-xs text-muted-foreground', !rest && 'sm:hidden')}>
+            <span className="sm:hidden">{prefix}</span>
+            {rest}
           </p>
           {/* 좁은 폭 — 마지막 활동 칸이 없으니 셋째 줄로 접어 둔다. */}
           <p className="truncate text-xs text-muted-foreground sm:hidden" data-testid={`wiki-recent-activity-mobile-${item.pageId}`}>

@@ -112,6 +112,8 @@ export function WikiStarredView() {
 function StarredRow({ item, now }: { item: WikiStarredItem; now: Date }) {
   const when = formatRelativeTime(item.starredAt, now)
   const title = item.title || '제목 없음'
+  // 경로 줄 — 좁은 폭은 「공간 › 상위」, 넓은 폭은 상위만(공간은 오른쪽 「공간」 칸이 보여 준다, WP-2699).
+  const { prefix, rest } = wikiPathLine(item)
   // ⋯ 메뉴 — 새 탭에서 열기(앱 안 경로) · 링크 복사(서버가 준 절대 주소 그대로). 「최근」과 같다.
   const actions: MobileSheetAction[] = [
     {
@@ -142,8 +144,9 @@ function StarredRow({ item, now }: { item: WikiStarredItem; now: Date }) {
           >
             {title}
           </Link>
-          <p className="truncate text-xs text-muted-foreground" data-testid={`wiki-starred-path-${item.pageId}`}>
-            {wikiPathLine(item)}
+          <p data-testid={`wiki-starred-path-${item.pageId}`} className={cn('truncate text-xs text-muted-foreground', !rest && 'sm:hidden')}>
+            <span className="sm:hidden">{prefix}</span>
+            {rest}
           </p>
           {/* 좁은 폭 — 즐겨찾기한 때 칸이 없으니 셋째 줄로 접어 둔다. */}
           <p className="truncate text-xs text-muted-foreground sm:hidden" data-testid={`wiki-starred-when-mobile-${item.pageId}`}>

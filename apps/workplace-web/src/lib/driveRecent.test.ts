@@ -67,12 +67,13 @@ describe('groupRecent', () => {
 })
 
 describe('recentPathLine', () => {
-  test('공간 › 폴더 › 하위폴더 · 크기', () => {
+  // WP-2699: 「공간 › 폴더 › 하위폴더 · 크기」를 넓은 폭에서 감출 공간 구간(prefix)과 남길 나머지(rest)로 가른다.
+  test('공간 › 폴더 › 하위폴더 · 크기 — 공간 구간은 prefix, 폴더·크기는 rest', () => {
     const f = { ...file(1, '2026-11-18T00:00:00Z'), folderPath: [{ id: 1, name: '위' }, { id: 2, name: '아래' }], sizeBytes: 1_258_291 }
-    expect(recentPathLine(f)).toBe('기획팀 › 위 › 아래 · 1.2 MB')
+    expect(recentPathLine(f)).toEqual({ prefix: '기획팀 › ', rest: '위 › 아래 · 1.2 MB' })
   })
-  test('루트 파일은 공간만', () => {
-    expect(recentPathLine(file(1, '2026-11-18T00:00:00Z'))).toBe('기획팀 · 1 B')
+  test('루트 파일은 공간과 크기를 · 로 잇는 prefix, 크기만 rest', () => {
+    expect(recentPathLine(file(1, '2026-11-18T00:00:00Z'))).toEqual({ prefix: '기획팀 · ', rest: '1 B' })
   })
 })
 

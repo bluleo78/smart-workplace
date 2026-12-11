@@ -84,10 +84,21 @@ export function recentActivityLabel(item: { lastAction: DriveFileAction | WikiRe
   return `${formatDateOnlyMonthDay(kstDateKey(parseUtcDate(item.lastAt)), now)} ${verb}`
 }
 
-/** 이름 아래 줄 — 「공간 › 폴더 › 하위폴더 · 1.2 MB」. */
-export function recentPathLine(item: Pick<DriveRecentFile, 'spaceName' | 'folderPath' | 'sizeBytes'>): string {
-  const path = [item.spaceName, ...item.folderPath.map((c) => c.name)].join(' › ')
-  return `${path} · ${formatFileSize(item.sizeBytes)}`
+/**
+ * 이름 아래 줄을 공간 구간(prefix)과 나머지(rest)으로 가른다(WP-2699) —
+ * 넓은 폭에서는 오른쪽 「공간」 칸이 공간 이름을 보여 주므로 prefix 를 감추고 rest 만,
+ * 좁은 폭에서는 prefix 를 덧붙여 그대로 「공간 › 폴더 · 크기」를 그린다.
+ */
+export function recentPathLine(item: Pick<DriveRecentFile, 'spaceName' | 'folderPath' | 'sizeBytes'>): {
+  prefix: string
+  rest: string
+} {
+  const folderNames = item.folderPath.map((c) => c.name)
+  const size = formatFileSize(item.sizeBytes)
+  // 공간 구간 — 폴더가 있으면 뒤 구분자(›)까지, 없으면 크기와 잇는(·) 구분자까지 포함해 rest 와 맞물리게 한다.
+  const prefix = folderNames.length ? `${item.spaceName} › ` : `${item.spaceName} · `
+  const rest = folderNames.length ? `${folderNames.join(' › ')} · ${size}` : size
+  return { prefix, rest }
 }
 
 /** 「최근」 행 단추(별표·⋯) 공통 모양 — 16px 아이콘만 있어 터치에서는 누름 영역만 넓힌다(HIT_AREA_COARSE). 드라이브·노트 「최근」이 함께 쓴다. */
