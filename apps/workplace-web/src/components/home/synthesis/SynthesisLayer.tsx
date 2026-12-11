@@ -22,7 +22,7 @@ import { flattenNotificationPages, useNotifications } from '@/hooks/queries/useN
 import { usePriorityItems } from '@/hooks/queries/usePriorityItems'
 import { useVisibleCalendarEvents } from '@/hooks/queries/useVisibleCalendarEvents'
 import { onTodayEvents, todayRange } from '@/lib/calendarRange'
-import { HIT_AREA_COARSE, HIT_AREA_COARSE_TIGHT } from '@/lib/hitArea'
+import { HIT_AREA_COARSE_TIGHT } from '@/lib/hitArea'
 import { showsLoadError } from '@/lib/queryFailure'
 import { cn } from '@/lib/utils'
 import type { CalendarEvent, IssueDueMarker } from '@/types/calendar'
@@ -420,7 +420,9 @@ export function SynthesisLayer({ previewData }: { previewData?: SynthesisPreview
               aria-label="닫기"
               onClick={dismissCta}
               // 14px 아이콘만 있는 버튼 — 터치에서는 눌림 영역만 넓힌다(WP-734).
-              className={`ml-auto shrink-0 text-muted-foreground hover:text-foreground ${HIT_AREA_COARSE}`}
+              // WP-2735: 데스크톱에서도 단추 박스를 24×24 로(최소 타겟). -my-1 로 상하 4px 를 상쇄해 CTA 줄 높이는 그대로 둔다.
+              // 박스가 이미 24px 라 터치 확장은 10px(HIT_AREA_COARSE) 대신 5px(TIGHT)만 — 넓어진 박스 때문에 왼쪽으로 10px 확장하면 이웃 「켜기」 링크의 탭을 덮는다.
+              className={`-my-1 ml-auto inline-flex size-6 shrink-0 items-center justify-center text-muted-foreground hover:text-foreground ${HIT_AREA_COARSE_TIGHT}`}
             >
               <X className="h-3.5 w-3.5" />
             </button>

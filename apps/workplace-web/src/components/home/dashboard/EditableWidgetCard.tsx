@@ -78,9 +78,10 @@ export function EditableWidgetCard({
       <CardHeader className="pb-2">
         <div className="flex items-center justify-between gap-2">
           <div className="flex items-center gap-2 text-muted-foreground">
+            {/* WP-2735: 아이콘은 16px 그대로, 단추 박스만 24×24 로 — 최소 타겟(디자인 시스템 §I, WCAG 2.5.8). */}
             <button
               type="button"
-              className="cursor-grab touch-none rounded-sm text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/50"
+              className="inline-flex size-6 cursor-grab touch-none items-center justify-center rounded-sm text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/50"
               data-testid="widget-drag-handle"
               aria-label={`드래그 핸들: ${title}`}
               {...attributes}

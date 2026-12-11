@@ -37,8 +37,14 @@ test('홈 — 메일 분류 안내의 「닫기」·「켜기」와 위젯 머�
   const cta = page.getByTestId('dashboard-mail-cta')
   await expectTouchTarget(cta.getByRole('button', { name: '닫기' }))
   await expectTouchTarget(cta.getByRole('link', { name: '켜기' }))
-  // 보이는 아이콘 크기는 그대로(14px) — 눌림 영역만 넓힌다.
-  expect(Math.round((await cta.getByRole('button', { name: '닫기' }).boundingBox())!.height)).toBeLessThan(20)
+  // WP-2735: 닫기 단추 박스는 이제 데스크톱에서도 24×24 이상(size-6)이고, 보이는 아이콘은 그대로 14px.
+  // 터치 전용 pointer-coarse 확장 유틸은 남기되(5px 만, HIT_AREA_COARSE_TIGHT) 이웃 「켜기」 링크의 탭을 덮지 않게 한다 — 위 expectTouchTarget 둘이 그것을 지킨다.
+  const closeBox = (await cta.getByRole('button', { name: '닫기' }).boundingBox())!
+  expect(Math.round(closeBox.width)).toBeGreaterThanOrEqual(24)
+  expect(Math.round(closeBox.height)).toBeGreaterThanOrEqual(24)
+  const closeIcon = (await cta.getByRole('button', { name: '닫기' }).locator('svg').boundingBox())!
+  expect(Math.round(closeIcon.width)).toBe(14)
+  expect(Math.round(closeIcon.height)).toBe(14)
   // 고정 탭바 아래로 내려온 링크는 스크롤해야 눌린다 — 터치 대상 검증은 대상 자체를 위한 것이지 스크롤 위치가 아니다(WP-2076).
   await page.getByRole('link', { name: /내 작업/ }).first().scrollIntoViewIfNeeded()
   await expectTouchTarget(page.getByRole('link', { name: /내 작업/ }).first())
