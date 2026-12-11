@@ -415,8 +415,16 @@ gw_dir_lock() {
   _gw_lock_dir=$1
   # 끝날 때 owner 가 내 키일 때만 지운다 — 다른 프로세스의 키로 바뀌었으면(오래 걸려 잠금을 넘겨받혔다) 새 주인의 잠금을 지우지 않는다(WP-2425).
   # owner 가 비었거나 없는 것도 내 잠금이 아니다 — 넘겨받는 쪽이 비운 채 새 주인을 적는 중일 수 있어 지우면 그 잠금이 깨진다(WP-2434).
-  # if 로 써서 set -e 아래에서도 trap 이 중간에 끊기지 않는다.
-  trap 'if [ "$(cat "$_gw_lock_dir/owner" 2>/dev/null)" = "$_gw_lock_key" ]; then rm -rf "$_gw_lock_dir"; fi' EXIT
+  trap 'gw_dir_unlock' EXIT
+}
+
+# gw_dir_lock 으로 잡은 잠금을 끝나기 전에 푼다(EXIT trap 도 이것을 부른다) — 반복에서 키마다 잡고 바로 풀 때 쓴다(agent-sweep, WP-2706).
+# owner 가 내 키일 때만 지운다 — 다른 프로세스의 키로 바뀌었으면 새 주인의 잠금이다(WP-2425). 비었거나 없어도 내 것이 아니다(WP-2434).
+# if 로 써서 set -e 아래에서도 trap 이 중간에 끊기지 않는다.
+gw_dir_unlock() {
+  if [ -n "${_gw_lock_dir:-}" ] && [ "$(cat "$_gw_lock_dir/owner" 2>/dev/null)" = "${_gw_lock_key:-}" ]; then
+    rm -rf "$_gw_lock_dir"
+  fi
 }
 
 # tmux 세션·창 이름 — tmux 는 이름의 . 과 : 를 _ 로 바꿔 저장한다. 미리 바꿔 두어야 다시 부를 때 세션·칸 찾기가 맞는다.
