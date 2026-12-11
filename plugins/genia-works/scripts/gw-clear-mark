@@ -90,7 +90,7 @@ case "${1:-}" in
       (gw_dir_lock "$state/poke-$key.lock" "$tries" || exit 3; rm -f "$state/wake-next-$key" "$state/input-$key") || lock_rc=$?
       # 지울 wake-next 가 없으면 알릴 것도 없다 — 입력마다 잠금을 못 잡아도 헛된 안내를 내지 않는다(WP-2720 코드 리뷰).
       if [ "$lock_rc" -eq 3 ] && [ -f "$state/wake-next-$key" ]; then
-        printf 'gw-clear-mark: poke 잠금을 잡지 못해 wake-next 를 지우지 않았습니다(%s) — 입력 표시를 남겨 다음 sweep 이 지웁니다\n' "$key" >&2
+        printf 'gw-clear-mark: poke 잠금을 잡지 못해 wake-next 를 지우지 않았습니다(%s) — 입력 표시를 남겼으니 칸이 쉬면 judge·poke·sweep 이 잠금 안에서 지웁니다\n' "$key" >&2
       fi
     else
       rm -f "$state"/clear-ok-*

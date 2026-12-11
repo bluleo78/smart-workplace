@@ -4804,12 +4804,15 @@ test('gwClearMark_seen_writesHumanMarkBeforeWaitingForPokeLock', async () => {
   writeFileSync(join(d, 'state', 'poke-WP.lock', 'owner'), `${process.pid}\n`); // 살아 있는 주인
   writeFileSync(join(d, 'state', 'wake-next-WP'), '123\n');
   let done = false;
-  const p = runAsync('gw-clear-mark', ['seen', d, '%9', 'human'], { GW_TMUX: 'false', GENIA_WORKS_PROJECT: 'WP', GW_SEEN_LOCK_TRIES: '30' }).then((r) => { done = true; return r; });
-  // 부하에서 셸이 늦게 떠도 기록이 보일 때까지 기다린다 — 그때 스크립트는 아직 잠금(최대 3초)을 기다리는 중이어야 한다.
+  // 기다림을 10초(100회)로 길게 줘 부하에서 셸이 늦게 떠도 기록이 보일 때까지 기다릴 여유를 둔다 — 확인 뒤 잠금을 풀어 곧바로 끝낸다(시험은 10초를 기다리지 않는다).
+  const p = runAsync('gw-clear-mark', ['seen', d, '%9', 'human'], { GW_TMUX: 'false', GENIA_WORKS_PROJECT: 'WP', GW_SEEN_LOCK_TRIES: '100' }).then((r) => { done = true; return r; });
   await until(() => existsSync(join(d, 'state', 'human-WP')) && existsSync(join(d, 'state', 'input-WP')));
   assert.equal(done, false, '잠금을 기다리는 중에 이미 기록이 있어야 한다');
+  rmSync(join(d, 'state', 'poke-WP.lock'), { recursive: true, force: true }); // 쥔 쪽이 풀었다 — 기다리던 seen 이 잠금을 잡아 마친다
   const r = await p;
-  assert.match(r.stderr, /poke 잠금을 잡지 못해 wake-next/);
+  assert.equal(r.stderr, '');
+  assert.equal(existsSync(join(d, 'state', 'wake-next-WP')), false);
+  assert.equal(existsSync(join(d, 'state', 'input-WP')), false);
 });
 
 test('gwClearMark_seen_silentWhenLockHeldButNoWakeNext', () => {
@@ -5000,6 +5003,19 @@ tmuxTest('sweep: 칸이 없는 키의 입력 받음 표시는 지운다(같은 �
   await sweep();
   await settle();
   assert.equal(existsSync(join(d, 'state', 'input-ZZ')), false);
+});
+
+tmuxTest('sweep: 입력 받음 표시가 있고 키 잠금을 못 잡아도 그 키의 idle 갱신은 평소 경로로 이어진다(키마다 기다리지 않는다)', async (t) => {
+  const { d, sweep } = await judgeSweep(t, { out: 'work x', next: nowSec() + 1000 });
+  writeFileSync(join(d, 'state', 'input-WP'), `${nowSec()}\n`);
+  mkdirSync(join(d, 'state', 'poke-WP.lock'), { recursive: true });
+  writeFileSync(join(d, 'state', 'poke-WP.lock', 'owner'), `${process.pid}\n`); // 살아 있는 주인 — 넘겨받지 못한다
+  const idle = join(d, 'state', 'idle-WP');
+  writeFileSync(idle, '1 stale\n');
+  const t0 = Date.now();
+  await sweep();
+  assert.ok(Date.now() - t0 < 2500, '잠금을 기다리지 않는다');
+  assert.notEqual(readFileSync(idle, 'utf8'), '1 stale\n', 'idle 기록이 평소 경로로 갱신된다');
 });
 
 tmuxTest('poke(이슈 키 없음): /loop 를 넣으면 입력 받음 표시도 지운다', async (t) => {
