@@ -146,6 +146,36 @@ abstract class DriveTrashRaceTestSupport extends IntegrationTestBase {
     }
   }
 
+  /** 예외를 던질 수 있는 본문. */
+  protected interface PollutedBody {
+    void run() throws Exception;
+  }
+
+  /**
+   * 풀의 모든 커넥션 세션 GUC 를 다른 테넌트(999)로 오염시킨 채 body 를 돌리고, 끝나면 늘 1 로 되돌린다. 오염 호출이 중간에 실패해 일부 커넥션만 바뀌었어도
+   * 복원이 돌도록 오염도 try 안에 둔다. 앞선 실패가 있으면 복원 실패는 suppressed 로만 붙여 원래 실패가 보고되게 하고, 앞선 실패가 없을 때의 복원 실패는
+   * 그대로 던진다 — 오염을 남겨 다음 테스트를 흔들지 않게.
+   */
+  protected void withPollutedSessionTenant(PollutedBody body) throws Exception {
+    Throwable primary = null;
+    try {
+      pollutePoolSessionTenant("999");
+      body.run();
+    } catch (Exception | Error e) {
+      primary = e;
+      throw e;
+    } finally {
+      try {
+        pollutePoolSessionTenant("1");
+      } catch (Exception | Error restoreFailure) {
+        if (primary == null) {
+          throw restoreFailure;
+        }
+        primary.addSuppressed(restoreFailure);
+      }
+    }
+  }
+
   protected long folder(Long parentId, String name) {
     return folderService.create(ownerId, spaceId, parentId, name).id();
   }
