@@ -2,6 +2,7 @@
 // 픽스처 헬퍼는 이 파일 안에 둔다 — 서버 view(방문은 지금 노드 제외)·정의 모델의 모양을 최소한으로 만든다.
 import { expect, test } from 'vitest'
 
+import { formatDateTimeMinute } from './formatters'
 import { buildWorkflowStepRows, durationLabel } from './issueWorkflowSteps'
 import type { IssueWorkflowView, WorkflowNodeView, WorkflowPathStep } from './workflow'
 import type { WorkflowModel, WorkflowModelNode } from './workflows'
@@ -116,8 +117,11 @@ const flowModel = modelOf(
   [{ to: 'triage' }],
 )
 
-/** 테스트용 KST 고정 시각 — 로컬 타임존에 흔들리지 않게 Asia/Seoul 로 계산한 HH:MM(ko-KR 기본은 h12라 h23 고정). */
-const kstClock = (iso: string) =>
+/**
+ * 테스트용 기대 시각 — Asia/Seoul 로 계산한 HH:MM(ko-KR 기본은 h12라 h23 고정).
+ * 카드는 기기 시간(WP-2692)이라 vitest 설정의 TZ=Asia/Seoul 아래에서만 둘이 같다.
+ */
+const seoulClock = (iso: string) =>
   new Intl.DateTimeFormat('ko-KR', { timeZone: 'Asia/Seoul', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(new Date(iso))
 
 // 2) path [triage, design] + 지금 dev + 서버가 준 남은 단계 → 방문 먼저, 남은 단계는 서버 순서(지금 노드 기준)
@@ -216,7 +220,7 @@ test('rows_excludesNeverVisitedBranchNode', () => {
   expect(model.nodes.some((n) => n.key === 'X')).toBe(true) // X 는 정의에 실제로 있다
 })
 
-// 7) status COMPLETED, endedAt '…T14:32:00Z' → 전 행 passed, 끝 행 timeLabel '23:32'(KST)
+// 7) status COMPLETED, endedAt '…T14:32:00Z' → 전 행 passed, 끝 행 timeLabel '23:32'(기기 시간 — 테스트 TZ 가 Asia/Seoul)
 test('rows_ended_allPassed_andArrivalTime', () => {
   const model = askModel
   const view = viewOf({
@@ -227,8 +231,39 @@ test('rows_ended_allPassed_andArrivalTime', () => {
   })
   const rows = buildWorkflowStepRows(view, model)
   expect(rows.every((r) => r.state === 'passed')).toBe(true)
-  expect(kstClock('2026-11-27T14:32:00Z')).toBe('23:32')
-  expect(rows.find((r) => r.key === 'end')!.timeLabel).toBe(kstClock('2026-11-27T14:32:00Z'))
+  expect(seoulClock('2026-11-27T14:32:00Z')).toBe('23:32')
+  expect(rows.find((r) => r.key === 'end')!.timeLabel).toBe(seoulClock('2026-11-27T14:32:00Z'))
+})
+
+// WP-2692) 시작·끝 행 시각은 실행 상세와 같은 기기(브라우저 로컬) 시간대다 — KST 고정이면 UTC 기기에서 어긋난다.
+test('rows_startAndEndTime_useDeviceTimeZone_sameAsRunDetail', () => {
+  const originalTz = process.env.TZ
+  // Node 는 런타임 TZ 변경을 Date 로컬 getter 에 반영한다 — 기기 시간대를 UTC 로 바꿔 본다.
+  process.env.TZ = 'UTC'
+  try {
+    const startRows = buildWorkflowStepRows(
+      viewOf({ currentNode: curNode('dev'), path: [step('triage', '2026-12-10T22:42:00Z', '2026-12-10T22:50:00Z')] }),
+      flowModel,
+      { start: { at: '2026-12-10T22:42:00Z', name: 'A' } },
+    )
+    const startRow = startRows.find((r) => r.isStart)!
+    expect(startRow.timeLabel).toBe('22:42')
+    expect(startRow.timeLabel).toBe(formatDateTimeMinute('2026-12-10T22:42:00Z').slice(11))
+
+    const endRows = buildWorkflowStepRows(
+      viewOf({
+        status: 'COMPLETED',
+        endedAt: '2026-11-27T14:32:00Z',
+        currentNode: curNode('end', { type: 'end', nodeRunStatus: 'COMPLETED' }),
+        path: [step('dev', '2026-11-27T10:00:00Z', '2026-11-27T11:00:00Z'), step('review', '2026-11-27T11:00:00Z', '2026-11-27T12:00:00Z')],
+      }),
+      askModel,
+    )
+    expect(endRows.find((r) => r.key === 'end')!.timeLabel).toBe('14:32')
+  } finally {
+    if (originalTz === undefined) delete process.env.TZ
+    else process.env.TZ = originalTz
+  }
 })
 
 // 8) 정의에서 start·end 노드가 없을 때 → path 고유 키 + 지금 키 + 서버가 준 남은 단계(본 흐름 재계산 없음)
@@ -322,7 +357,7 @@ test('rows_completed_model404_endRowStillHasArrivalTime', () => {
   const rows = buildWorkflowStepRows(view, undefined)
   const end = rows.find((r) => r.key === 'end')!
   expect(end.isEnd).toBe(true)
-  expect(end.timeLabel).toBe(kstClock('2026-11-27T14:32:00Z'))
+  expect(end.timeLabel).toBe(seoulClock('2026-11-27T14:32:00Z'))
   expect(end.name).toBe('끝') // 실행 이름으로 떨어진다(리뷰 ③)
 })
 

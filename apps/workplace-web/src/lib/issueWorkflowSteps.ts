@@ -20,7 +20,7 @@
 //   답한 질문 수는 context._qa 의 askNode 로 원래 단계 행에 센다.
 //   정의를 못 읽는 동안(리뷰 후속 ②)에는 정의에서 returnTo 를 못 얻으니 지금 노드의 returnTo 와 _qa answerNode 로 같은 필터를 쓴다.
 import { elapsedLabel } from './aiRoster'
-import { formatClockTimeCompact } from './formatters'
+import { formatLocalClockTime24 } from './formatters'
 import type { IssueWorkflowView, WorkflowUser } from './workflow'
 import { pendingQuestion, questionFirstLine } from './workflowRuns'
 import type { WorkflowModel } from './workflows'
@@ -65,7 +65,7 @@ export function durationLabel(from: string, to: string): string {
  * 남은 단계 쪽으로 옮긴다(리뷰 후속 ① — 지금 행이 남은 단계보다 앞에 오고 되돌아간 단계가 ✓ 로 남지 않는다).
  * 질문 노드는 질문 대기 여부와 무관하게 원래 단계로 접는다 — 정의를 못 읽는 동안에도 지금 노드 returnTo·_qa answerNode 로 같은 필터를 쓴다(리뷰 후속 ②).
  * 상태는 방문 여부와 남은 단계 키로 갈린다 — 완료 실행도 방문한 행만 passed + 끝 행 도착 시각, 취소 실행은 도달한 줄만 passed ·안 간 줄은 남음 ·도착 시각 없음이다.
- * 시각은 KST 고정 표기다(「째」 붙이기·질문 상자 그리기는 카드의 일).
+ * 시각은 기기(브라우저 로컬) 시간 표기다(WP-2692)(「째」 붙이기·질문 상자 그리기는 카드의 일).
  */
 export function buildWorkflowStepRows(
   view: Pick<IssueWorkflowView, 'path' | 'currentNode' | 'status' | 'endedAt' | 'context' | 'remainingNodeKeys'>,
@@ -162,12 +162,12 @@ export function buildWorkflowStepRows(
           : []
       else if (lastVisit?.actor) actors = [lastVisit.actor]
       // 시간 — 남은 단계 행은 비우고, 그 밖에는 지금은 머문 시간(elapsedLabel 결과 그대로), 시작 행은 시작 시각,
-      // 끝 줄은 완료일 때만 도착 시각(KST), 지난 줄은 그 방문의 걸린 시간(취소 실행의 끝 줄은 도착하지 않았으므로 시각이 없다).
+      // 끝 줄은 완료일 때만 도착 시각(기기 시간 — 실행 상세와 같은 시간대, WP-2692), 지난 줄은 그 방문의 걸린 시간(취소 실행의 끝 줄은 도착하지 않았으므로 시각이 없다).
       let timeLabel: string | null = null
       if (remainingRow) timeLabel = null
       else if (isCurrent && cur?.enteredAt) timeLabel = elapsedLabel(cur.enteredAt, now)
-      else if (isStart) timeLabel = opts?.start?.at ? formatClockTimeCompact(opts.start.at) : null
-      else if (isEnd && completed && view.endedAt) timeLabel = formatClockTimeCompact(view.endedAt)
+      else if (isStart) timeLabel = opts?.start?.at ? formatLocalClockTime24(opts.start.at) : null
+      else if (isEnd && completed && view.endedAt) timeLabel = formatLocalClockTime24(view.endedAt)
       else if (lastVisit?.leftAt) timeLabel = durationLabel(lastVisit.enteredAt, lastVisit.leftAt)
       const questionWaiting = waiting && key === currentKey
       // 이름 — 정의의 name 이 먼저(정의 버전을 못 읽으면 없음), 그다음 지금 노드·마지막 방문의 실행 이름, 그것도 없으면 키(리뷰 ③) —
