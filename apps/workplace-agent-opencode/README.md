@@ -21,7 +21,7 @@ OpenCode 가 스킬을 찾는 자리(11-08 opencode 1.18.31 `opencode debug skil
 4. `write_opencode_agents_md`: `~/.config/opencode/AGENTS.md`(OpenCode 가 모든 세션에 싣는 전역 지시)를 매번 새로 쓴다 — 세션을 시작하면 먼저 `~/.agents/skills/superpowers/using-superpowers/SKILL.md` 를 읽고 따르라는 짧은 지시와 Claude Code 도구 이름 → OpenCode 도구 이름 대응이다. OpenCode 에는 세션 시작 hook 이 없다. 스킬이 없으면 경고하고 파일을 지운다.
 4a. `seed_opencode_deps`(WP-2650): `opencode run` 은 실행 중 `~/.config/opencode` 에 `@opencode-ai/plugin` 을 설치하려 들어 저사양 Pod 에서 OOM 이 난다. 빌드 때 같은 버전을 `/opt/genia/opencode-config-seed` 에 설치해 두고(`--save-exact`), 부팅 때 `package.json`·`package-lock.json`·`node_modules` 를 설정 폴더로 복사한다(plugin 버전이 같으면 건너뛰고, 시드가 없거나 복사에 실패하면 경고만 남긴다). 이 세 항목이 있으면 opencode 가 설치하지 않는다(실측).
 5. `write_opencode_config`: 연결 정보(`/run/genia/login-info`)와 `/run/genia/config.json` 의 `model` 로 `$HOME/.config/opencode/opencode.json`(600)을 매번 새로 쓴다(아래).
-6. AI 키·git·저장소 자격 증명·dind 를 준비한다(lib.sh). 그다음 `agent-home set cli opencode` 로 실행기를 opencode 로 적는다. 칸 명령은 플러그인 `agent-project` 의 opencode 분기(`gw-opencode-loop "<키> --queue …"` → `opencode/driver.mjs` 가 `opencode run --format json` 으로 work-loop 를 부른다)다.
+6. AI 키·git·저장소 자격 증명·dind 를 준비한다(lib.sh). 그다음 `agent-home set cli opencode` 로 실행기를 opencode 로 적는다. 칸 명령은 플러그인 `agent-project` 의 opencode 분기(`gw-opencode-loop "<키>"` → `opencode/driver.mjs` 가 `opencode run --format json` 으로 work-loop 를 부른다)다.
 7. 감독(60초마다 `tick`): `can_launch`(= `opencode.json` 이 만들어졌을 때)면 lib.sh 의 `supervise_once`(처음이면 맡은 프로젝트마다 저장소를 받고 칸을 띄우고, 그 뒤 죽은 칸 되살리기·6일 넘은 칸 다시 띄우기·알림 감시 창). SIGTERM 정리는 Claude Code 이미지와 같다. Codex 와 달리 모델 목록 보고(`report_models`)는 없다 — 연결이 정적 API 키라 서버가 모델 서버에 직접 물어 실시간 목록을 쓴다.
 
 ### 설정 파일 만들기 (`write_opencode_config`)

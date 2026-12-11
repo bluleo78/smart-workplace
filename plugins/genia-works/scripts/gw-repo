@@ -510,7 +510,7 @@ case "$cmd" in
     ;;
 
   gh)
-    # gh 그대로 통과(GitHub 만) — project.md 의 gh run list·gh pr checks 처럼 gw-repo 명령이 없는 확인을 Pod 토큰 파일로 돌린다(로그인 기록 없이도).
+    # gh 그대로 통과(GitHub 만) — 워크플로우 공통 규칙의 gh run list·gh pr checks 처럼 gw-repo 명령이 없는 확인을 Pod 토큰 파일로 돌린다(로그인 기록 없이도).
     [ "$kind" = github ] || { echo "gw-repo: gh 통과는 GitHub 저장소만 됩니다($host 는 $kind)" >&2; exit 2; }
     [ $# -ge 1 ] || usage
     gh_cli "$@"

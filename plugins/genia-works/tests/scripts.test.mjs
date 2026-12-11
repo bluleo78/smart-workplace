@@ -855,6 +855,17 @@ test('bg-job start: 이슈 키가 아닌 작업(green)은 하트비트를 보내
   assert.deepEqual(hbLines(hbLog), []);
 });
 
+// WP-2693 리뷰 후속 — 곁 루프가 gw-heartbeat(느린 서버를 흉내 낸 긴 sleep — curl 에 해당)를 돌리는 중에 작업이 끝나도, 그 자손이 그룹에 남지 않는다.
+test('bg-job: 하트비트 호출이 도는 중에 작업이 끝나도 곁 루프의 자손이 남지 않는다 (WP-2693 리뷰 후속)', () => {
+  const { run } = hbJob({ fakeHb: '#!/bin/sh\nsleep 30\n' });
+  const work = jobTmp('gw-work-');
+  // 정상 종료 경로만 곁 루프의 TERM trap 을 본다(stop 은 그룹째 끝낸다): 첫 하트비트(sleep 30)가 도는 중에 작업(1초)이 끝나면 곧 그룹이 빈다.
+  const mainA = jobTmp('gw-main-');
+  run(['start', mainA, 'WP-6', work, '--', 'sleep', '1']);
+  assert.equal(waitDone(mainA, 'WP-6', run), 'passed');
+  assert.ok(pollUntil(() => !groupAlive(jobPid(mainA, 'WP-6')), 3000), '정상 종료 뒤 하트비트 자손이 남았다');
+});
+
 test('bg-job: 작업이 끝나거나 stop 하면 곁 루프가 남지 않는다 (WP-2693)', () => {
   const { run, hbLog } = hbJob();
   const work = jobTmp('gw-work-');
@@ -1397,16 +1408,35 @@ function aiDir() {
   return d;
 }
 
-test('agent-home get/set queue: 저장한 적 없으면 1, 빈 값(가져오지 않기)도 값이고, 다시 set 하면 바뀐다', () => {
+test('agent-home: queue 는 더는 get/set 하지 못하고(2), unset queue 는 queue 줄만 지운다(WP-2708)', () => {
   const d = aiDir();
-  assert.equal(run('agent-home', [d, 'get', 'queue']).status, 1);
-  assert.equal(run('agent-home', [d, 'set', 'queue', '']).status, 0);
-  const empty = run('agent-home', [d, 'get', 'queue']);
-  assert.deepEqual([empty.status, empty.stdout], [0, '\n']);
-  run('agent-home', [d, 'set', 'queue', 'AI 개발팀']);
-  assert.equal(run('agent-home', [d, 'get', 'queue']).stdout, 'AI 개발팀\n');
-  assert.equal(readFileSync(join(d, 'agent.conf'), 'utf8'), 'queue=AI 개발팀\n');
+  const conf = join(d, 'agent.conf');
+  // 이름 목록에서 빠졌다 — 읽기·쓰기는 모르는 이름이다.
+  assert.equal(run('agent-home', [d, 'get', 'queue']).status, 2);
+  assert.equal(run('agent-home', [d, 'set', 'queue', 'x']).status, 2);
+  // agent.conf 가 없으면 아무것도 하지 않고 0 — 파일을 만들지도 않는다.
+  const none = run('agent-home', [d, 'unset', 'queue']);
+  assert.deepEqual([none.status, none.stdout], [0, '']);
+  assert.equal(existsSync(conf), false);
+  // queue 줄만 지우고 다른 줄(cli=codex)은 남긴다.
+  writeFileSync(conf, 'cli=codex\nqueue=AI 개발팀\n');
+  const r = run('agent-home', [d, 'unset', 'queue']);
+  assert.deepEqual([r.status, r.stdout], [0, '']);
+  assert.equal(readFileSync(conf, 'utf8'), 'cli=codex\n');
   assert.deepEqual(readdirSync(d).filter((f) => f.includes('.tmp.')), []);
+  // queue 줄이 없으면 파일을 건드리지 않는다(내용 그대로).
+  assert.equal(run('agent-home', [d, 'unset', 'queue']).status, 0);
+  assert.equal(readFileSync(conf, 'utf8'), 'cli=codex\n');
+  // queue 줄만 있던 conf 는 빈 파일이 된다(빈 줄 하나가 남지 않는다).
+  writeFileSync(conf, 'queue=AI 개발팀\n');
+  assert.equal(run('agent-home', [d, 'unset', 'queue']).status, 0);
+  assert.equal(readFileSync(conf, 'utf8'), '');
+  writeFileSync(conf, 'cli=codex\n');
+  // unset 은 queue 만 허용한다 — 다른 이름·이름 없음은 2, 잘못된 AI 폴더도 2.
+  assert.equal(run('agent-home', [d, 'unset', 'cli']).status, 2);
+  assert.equal(run('agent-home', [d, 'unset']).status, 2);
+  assert.equal(readFileSync(conf, 'utf8'), 'cli=codex\n');
+  assert.equal(run('agent-home', [join(home, 'nope'), 'unset', 'queue']).status, 2);
 });
 
 test('agent-home get/set cli: 저장한 적 없으면 claude, 띄울 수 있는 실행기(claude·genia·codex·opencode)만 저장한다(WP-1292·1410)', () => {
@@ -1418,21 +1448,16 @@ test('agent-home get/set cli: 저장한 적 없으면 claude, 띄울 수 있는 
   assert.equal(run('agent-home', [d, 'get', 'cli']).stdout, 'genia\n');
   assert.equal(run('agent-home', [d, 'set', 'cli', 'gemini']).status, 2);
   assert.equal(run('agent-home', [d, 'get', 'cli']).stdout, 'genia\n');
-  // 대기열 라벨과 함께 저장해도 서로 지우지 않는다.
-  run('agent-home', [d, 'set', 'queue', 'AI 개발팀']);
-  assert.equal(run('agent-home', [d, 'get', 'cli']).stdout, 'genia\n');
-  assert.equal(run('agent-home', [d, 'get', 'queue']).stdout, 'AI 개발팀\n');
 });
 
 test('agent-home: 모르는 이름·줄바꿈·큰따옴표 든 값·없는 폴더·모르는 명령은 2', () => {
   const d = aiDir();
   assert.equal(run('agent-home', [d, 'get', 'operator']).status, 2);
-  assert.equal(run('agent-home', [d, 'set', 'queue', 'a\nb']).status, 2);
-  assert.equal(run('agent-home', [d, 'set', 'queue', 'AI "개발"']).status, 2); // work-loop 인자(--queue "…")로 넘길 수 없다
-  assert.equal(run('agent-home', [d, 'set', 'queue', 'AI팀\\']).status, 2);
-  assert.equal(run('agent-home', [join(home, 'nope'), 'get', 'queue']).status, 2);
+  assert.equal(run('agent-home', [d, 'set', 'cli', 'a\nb']).status, 2);
+  assert.equal(run('agent-home', [d, 'set', 'cli', 'AI "개발"']).status, 2);
+  assert.equal(run('agent-home', [join(home, 'nope'), 'get', 'cli']).status, 2);
   mkdirSync(join(home, 'a b'));
-  assert.equal(run('agent-home', [join(home, 'a b'), 'get', 'queue']).status, 2); // AI 이름이 될 수 없는 폴더 이름
+  assert.equal(run('agent-home', [join(home, 'a b'), 'get', 'cli']).status, 2); // AI 이름이 될 수 없는 폴더 이름
   assert.equal(run('agent-home', [d, 'wipe']).status, 2);
 });
 
@@ -1472,12 +1497,11 @@ const git = (...args) => {
   return r.stdout.trim();
 };
 
-/** 원격 저장소(bare) — main 에 .work-loop/project.md, dev 브랜치가 있다. 주소(경로)를 돌려준다. */
+/** 원격 저장소(bare) — main 에 guide.md(추적 파일), dev 브랜치가 있다. 주소(경로)를 돌려준다. */
 function remoteRepo(name = 'remote.git') {
   const src = join(home, `${name}-src`);
   git('init', '-q', src);
-  mkdirSync(join(src, '.work-loop'));
-  writeFileSync(join(src, '.work-loop', 'project.md'), '# 안내\n');
+  writeFileSync(join(src, 'guide.md'), '# 안내\n');
   git('-C', src, 'add', '.');
   git('-C', src, 'commit', '-qm', 'init');
   git('-C', src, 'branch', 'dev');
@@ -1505,9 +1529,9 @@ test('agent-project repo·sync: 작업 폴더를 origin 의 같은 브랜치로 
   const folder = join(d, 'repos', 'WP');
   const src = join(home, 'remote.git-src');
   const sync = () => run('agent-project', ['sync', d, 'WP']);
-  // 원격 main 에 새 커밋을 올린다 — project.md 에 설정을 넣은 것처럼.
+  // 원격 main 에 새 커밋을 올린다 — 추적 파일(guide.md)이 바뀐 것처럼.
   const pushRemote = (text) => {
-    writeFileSync(join(src, '.work-loop', 'project.md'), text);
+    writeFileSync(join(src, 'guide.md'), text);
     git('-C', src, 'commit', '-qam', text);
     git('-C', src, 'push', '-q', url, 'main');
   };
@@ -1518,18 +1542,18 @@ test('agent-project repo·sync: 작업 폴더를 origin 의 같은 브랜치로 
 
   pushRemote('# 안내\n- username: `planner`\n');
   assert.equal(run('agent-project', ['repo', d, 'WP', url]).stdout, 'fetched\nfast-forwarded main\n');
-  assert.match(readFileSync(join(folder, '.work-loop', 'project.md'), 'utf8'), /planner/);
+  assert.match(readFileSync(join(folder, 'guide.md'), 'utf8'), /planner/);
 
   pushRemote('# 안내 2\n');
   assert.equal(sync().stdout, 'fast-forwarded main\n');
   assert.equal(sync().stdout, '', '앞당긴 뒤에는 할 일이 없다');
-  assert.equal(readFileSync(join(folder, '.work-loop', 'project.md'), 'utf8'), '# 안내 2\n');
+  assert.equal(readFileSync(join(folder, 'guide.md'), 'utf8'), '# 안내 2\n');
 
   // 추적 파일이 바뀌었으면 앞당기지 않고 바뀐 것도 건드리지 않는다. 추적하지 않는 파일은 막지 않는다.
   pushRemote('# 안내 3\n');
-  writeFileSync(join(folder, '.work-loop', 'project.md'), 'local edit\n');
+  writeFileSync(join(folder, 'guide.md'), 'local edit\n');
   assert.equal(sync().stdout, 'ff-kept main\n');
-  assert.equal(readFileSync(join(folder, '.work-loop', 'project.md'), 'utf8'), 'local edit\n');
+  assert.equal(readFileSync(join(folder, 'guide.md'), 'utf8'), 'local edit\n');
   git('-C', folder, 'checkout', '-q', '--', '.');
   writeFileSync(join(folder, 'untracked.txt'), 'x');
   assert.equal(sync().stdout, 'fast-forwarded main\n');
@@ -1548,7 +1572,7 @@ test('agent-project repo·sync: 작업 폴더를 origin 의 같은 브랜치로 
   assert.equal(sync().stdout, '');
 });
 
-test('agent-project repo: 폴더 주소가 설정과 다르면 건드리지 않고 url-changed(5), clone 실패는 clone-failed(4), 안내 파일이 없으면 알린다', () => {
+test('agent-project repo: 폴더 주소가 설정과 다르면 건드리지 않고 url-changed(5), clone 실패는 clone-failed(4), 안내 파일(옛 project.md)이 없어도 알리지 않는다 (WP-2708)', () => {
   const d = aiDir();
   const url = remoteRepo();
   run('agent-project', ['repo', d, 'WP', url]);
@@ -1559,11 +1583,11 @@ test('agent-project repo: 폴더 주소가 설정과 다르면 건드리지 않�
   assert.deepEqual([failed.status, failed.stdout], [4, 'clone-failed\n']);
   assert.equal(existsSync(join(d, 'repos', 'HR')), false);
   const src = join(home, 'remote.git-src');
-  git('-C', src, 'rm', '-rq', '.work-loop');
+  git('-C', src, 'rm', '-q', 'guide.md');
   git('-C', src, 'commit', '-qm', 'no guide');
   const bare = join(home, 'plain.git');
   git('clone', '-q', '--bare', src, bare);
-  assert.equal(run('agent-project', ['repo', d, 'OPS', bare]).stdout, 'cloned\nno-project-md\n');
+  assert.equal(run('agent-project', ['repo', d, 'OPS', bare]).stdout, 'cloned\n');
   assert.equal(run('agent-project', ['repo', d, 'WP', '']).status, 2);
   assert.equal(run('agent-project', ['repo', d, '../x', url]).status, 2);
   // AI 이름이 될 수 없는 폴더(me 는 「내 토큰」 예약어)는 받지 않는다.
@@ -1658,7 +1682,8 @@ tmuxTest('agent-project start: 그 AI 신원·AI 폴더·자동 압축 40%·저�
   const { wrapper, tmux } = tmuxServer(t);
   const d = aiDir();
   mkdirSync(join(d, 'repos', 'WP'), { recursive: true });
-  run('agent-home', [d, 'set', 'queue', 'AI 개발팀']);
+  // 옛 버전이 저장한 대기열 라벨 — start 는 이것을 싣지 않고 지운다(WP-2708).
+  writeFileSync(join(d, 'agent.conf'), 'queue=AI 개발팀\n');
   // claude 대신 받은 환경·인자를 적는 가짜 — PATH 앞에 둔다.
   writeFileSync(join(bin, 'claude'), '#!/bin/sh\n{ pwd; env | grep -E "^(GENIA_WORKS_|CLAUDE_)" | sort; printf "%s\\n" "$@"; } > "$HOME/claude-args"\nexec sleep 60\n');
   chmodSync(join(bin, 'claude'), 0o755);
@@ -1683,9 +1708,10 @@ tmuxTest('agent-project start: 그 AI 신원·AI 폴더·자동 압축 40%·저�
     'GENIA_WORKS_WAKE_MODE=pane',
     '--permission-mode',
     'bypassPermissions',
-    '/loop /genia-works:work-loop WP --queue "AI 개발팀"',
+    '/loop /genia-works:work-loop WP',
     '',
   ].join('\n'));
+  assert.ok(!readFileSync(join(d, 'agent.conf'), 'utf8').includes('queue='));
   // 토큰은 홈 아래 권한 600 파일로만 건넨다 — tmux 서버 환경·칸 시작 명령에는 원문이 없다.
   const tokfile = join(home, '.genia-works', 'agents', 'kodi', 'claude-token');
   assert.equal(readFileSync(tokfile, 'utf8'), 'sk-ant-oat01-test\n');
@@ -1783,8 +1809,8 @@ for (const hc of helpCases) {
     const { wrapper } = tmuxServer(t);
     const d = aiDir();
     mkdirSync(join(d, 'repos', 'WP'), { recursive: true });
+    writeFileSync(join(d, 'agent.conf'), 'queue=AI 개발팀\n');
     run('agent-home', [d, 'set', 'cli', 'genia']);
-    run('agent-home', [d, 'set', 'queue', 'AI 개발팀']);
     const crt = join(home, 'genia-root.crt');
     writeFileSync(crt, 'x');
     // genia 대신 받은 환경·인자를 적는 가짜 — PATH 앞에 둔다. 이 셸의 NODE_EXTRA_CA_CERTS 가 다른 값이어도 genia 인증서로 바뀌어야 한다.
@@ -1804,9 +1830,10 @@ for (const hc of helpCases) {
       '--approve',
       '-e',
       join(scripts, '..'),
-      '/gw-loop WP --queue "AI 개발팀"',
+      '/gw-loop WP',
       '',
     ].join('\n'));
+    assert.ok(!readFileSync(join(d, 'agent.conf'), 'utf8').includes('queue='));
   });
 }
 
@@ -1814,8 +1841,8 @@ tmuxTest('agent-project start: 실행기가 opencode 면 「깨우기는 실행�
   const { wrapper } = tmuxServer(t);
   const d = aiDir();
   mkdirSync(join(d, 'repos', 'WP'), { recursive: true });
+  writeFileSync(join(d, 'agent.conf'), 'queue=AI 개발팀\n');
   run('agent-home', [d, 'set', 'cli', 'opencode']);
-  run('agent-home', [d, 'set', 'queue', 'AI 개발팀']);
   // 구동기 대신 받은 환경·인자를 적는 가짜 — 칸 명령이 부르는 node 를 PATH 앞의 가짜로 바꾼다(구동기 스크립트가 exec node <driver.mjs> 한다).
   writeFileSync(join(bin, 'node'), '#!/bin/sh\n{ env | grep -E "^(GENIA_WORKS_RUNNER|GENIA_WORKS_WAKE|GENIA_WORKS_AS|CLAUDE_AUTOCOMPACT)" | sort; printf "%s\\n" "$@"; } > "$HOME/opencode-args"\nexec sleep 60\n');
   chmodSync(join(bin, 'node'), 0o755);
@@ -1828,9 +1855,10 @@ tmuxTest('agent-project start: 실행기가 opencode 면 「깨우기는 실행�
     'GENIA_WORKS_RUNNER_WAKES=1',
     'GENIA_WORKS_WAKE_MODE=runner',
     scripts + '/../opencode/driver.mjs', // 구동기 스크립트가 자기 폴더 기준 경로로 부른다
-    'WP --queue "AI 개발팀"',
+    'WP',
     '',
   ].join('\n'));
+  assert.ok(!readFileSync(join(d, 'agent.conf'), 'utf8').includes('queue='));
 });
 
 // ---------------------------------------------------------------- gw-plugin-version (WP-1053)
@@ -3169,7 +3197,7 @@ const P = '\x1b[39m❯\u00a0'; // 입력 상자의 프롬프트 — 실제 화�
 const screen = (above, box, footer = '  ⏵⏵ bypass permissions on (shift+tab to cycle)') =>
   [`\x1b[38;5;246m\x1b[48;5;237m❯\u00a0\x1b[38;5;231m이전 지시\x1b[39m`, '⏺ ok', ...above, RULE, ...box, RULE, footer].join('\n');
 const IDLE = screen(['✻ Baked for 26s · done 2:19 PM'], [`${P}${DIM('Try "fix lint errors"')}`]);
-const loopFor = (key) => `/loop /genia-works:work-loop ${key} --queue "AI 개발팀"`;
+const loopFor = (key) => `/loop /genia-works:work-loop ${key}`;
 const LOOP = loopFor('WP');
 
 /** 그 키의 가짜 칸을 띄운다 — 화면을 찍고 받은 입력을 <home>/typed-<키> 에 적는다. 화면이 보일 때까지 기다린다. */
@@ -3195,7 +3223,6 @@ async function fakeClaudePane(wrapper, tmux, key, text, later) {
 function pokeSetup(t, { cli = 'claude', retrySec = '1', retryMax = '0', freshSec = '0', attachedIdleSec, env = {} } = {}) {
   const { wrapper, tmux } = tmuxServer(t);
   const d = aiDir();
-  run('agent-home', [d, 'set', 'queue', 'AI 개발팀']);
   run('agent-home', [d, 'set', 'cli', cli]);
   const logFile = join(d, 'state', 'events.log');
   const log = () => (existsSync(logFile) ? readFileSync(logFile, 'utf8') : '');
@@ -4823,7 +4850,7 @@ test('gw_iso_to_epoch: GNU date 가 없어도(jq 경로) +09:00·-0500·+09·Z·
 test('gw-wake-check: 사용법 문구가 실제 인자 순서(명령 → 키 → 선택)와 같다', () => {
   const r = run('gw-wake-check', []);
   assert.equal(r.status, 2);
-  assert.match(r.stderr, /record <프로젝트 키> \[--pending\] \[--queue <라벨>\] \| check <프로젝트 키> \[--queue <라벨>\] \| clear <프로젝트 키>/);
+  assert.match(r.stderr, /record <프로젝트 키> \[--pending\] \| check <프로젝트 키> \| clear <프로젝트 키>/);
 });
 
 // ---------------------------------------------------------------- 세션 하트비트 상태 파일·gw-heartbeat (WP-2353)

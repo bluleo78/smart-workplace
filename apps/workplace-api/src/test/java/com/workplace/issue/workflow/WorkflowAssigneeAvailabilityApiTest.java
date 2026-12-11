@@ -29,6 +29,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import java.util.stream.Collectors;
+import java.util.stream.LongStream;
 import org.jooq.DSLContext;
 import org.jooq.JSONB;
 import org.jooq.impl.DSL;
@@ -140,6 +141,39 @@ class WorkflowAssigneeAvailabilityApiTest extends IntegrationTestBase {
     asAgent(move(issue, rev, "k1", List.of(na)), actor, 200);
 
     assertThat(currentNode(issue)).isEqualTo("b");
+  }
+
+  @Test
+  @DisplayName("꺼진(STOPPED) AI 는 이미 이슈 담당이어도 거절한다 — 꺼진 AI 는 맡던 일도 잇지 못한다(리뷰 후속)")
+  void aiMove_toAlreadyAssignedStoppedAgent_422() {
+    long stopped = managed("STOP", null, true, null);
+    long issue = startedIssue(stopped);
+    TestFixtures.seedAssignees(dsl, pm, issue, stopped);
+    int rev = runRevision(issue);
+
+    JsonNode b = asAgent(move(issue, rev, "k1", List.of(stopped)), actor, 422);
+
+    assertRejected(b, List.of(stopped), List.of("STOPPED"));
+    assertThat(currentNode(issue)).isEqualTo("a");
+  }
+
+  @Test
+  @DisplayName("422 문장은 거절마다 「이름(한국어 까닭)」으로 잇는다 — 코드가 그대로 찍히지 않는다(리뷰 후속)")
+  void rejectionMessage_pairsNameWithKoreanReason() {
+    long stopped = managed("STOP", null, true, null);
+    long na = managed("RUN", "RUNNING", false, null);
+    // b 역할(bots)에 두 AI 를 모두 둬 후보 검사를 통과하게 한다.
+    long issue = startedIssueWithExtraMembers("bots", stopped, stopped, na);
+    int rev = runRevision(issue);
+
+    JsonNode b = asAgent(move(issue, rev, "k1", List.of(stopped, na)), actor, 422);
+
+    assertThat(b.get("message").asString())
+        .isEqualTo(
+            name(stopped)
+                + "(꺼짐), "
+                + name(na)
+                + "(새 작업 받기 꺼짐) 은(는) 지금 일을 시작할 수 없습니다. 다른 담당을 골라 주세요.");
   }
 
   @Test
@@ -266,6 +300,37 @@ class WorkflowAssigneeAvailabilityApiTest extends IntegrationTestBase {
   }
 
   @Test
+  @DisplayName("담당 바꾸기도 이동과 같은 기준(이슈 담당) — 이슈 담당인 AI 는 노드 담당이 아니어도 새 작업 받기가 꺼져 있어도 통과한다(리뷰 후속)")
+  void aiReassign_toIssueAssigneeNotAccepting_passes() {
+    long na = managed("RUN", "RUNNING", false, null);
+    makeManager(actor);
+    long issue = startedIssueForReassign(na);
+    TestFixtures.seedAssignees(dsl, pm, issue, na);
+    int rev = runRevision(issue);
+
+    asAgent(reassign(issue, rev, List.of(na)), actor, 200);
+
+    assertThat(runRevision(issue)).isGreaterThan(rev);
+  }
+
+  @Test
+  @DisplayName("담당 바꾸기에서 남겨 두는 지금 담당이 꺼졌으면 거절한다 — 꺼짐은 이미 맡았어도 판정한다(리뷰 후속)")
+  void aiReassign_keepStoppedCurrent_422() {
+    long running = managed("RUN", "RUNNING", true, null);
+    long stoppedHolder = managed("STOP", null, true, null);
+    makeManager(actor);
+    long issue = startedIssueForReassign(running, stoppedHolder);
+    // 지금 a 노드 담당을 꺼진 AI 로 둔다 — 사람 관리자의 바꾸기는 판정하지 않는다.
+    expect(reassign(issue, runRevision(issue), List.of(stoppedHolder)), pm, 200);
+    int rev = runRevision(issue);
+
+    JsonNode b = asAgent(reassign(issue, rev, List.of(stoppedHolder, running)), actor, 422);
+
+    assertRejected(b, List.of(stoppedHolder), List.of("STOPPED"));
+    assertThat(runRevision(issue)).isEqualTo(rev);
+  }
+
+  @Test
   @DisplayName("사람(관리자)이 담당을 꺼진 AI 로 바꾸는 것은 검사하지 않고 통과한다")
   void humanReassign_toStoppedAgent_passes() {
     long stopped = managed("STOP", null, true, null);
@@ -298,18 +363,26 @@ class WorkflowAssigneeAvailabilityApiTest extends IntegrationTestBase {
         .content(om.writeValueAsString(body));
   }
 
-  /** a 의 후보(역할 src)에 새 담당(candidate)도 든 실행 — 담당 바꾸기가 후보 검사를 통과하게 한다. */
-  private long startedIssueForReassign(long candidate) {
+  /** a 의 후보(역할 src)에 새 담당(candidates)도 든 실행 — 담당 바꾸기가 후보 검사를 통과하게 한다. */
+  private long startedIssueForReassign(long... candidates) {
+    return startedIssueWithExtraMembers("src", actor, candidates);
+  }
+
+  /**
+   * actor 가 a 에 머문 실행 — 역할 role 의 원래 구성원(original) 옆에 extra 를 더한다. bots 역할의 원래 구성원은 extra 의 첫 AI 다.
+   */
+  private long startedIssueWithExtraMembers(String role, long original, long... extra) {
+    String members =
+        LongStream.concat(LongStream.of(original), LongStream.of(extra))
+            .distinct()
+            .mapToObj(id -> "\"" + username(id) + "\"")
+            .collect(Collectors.joining(", "));
     long wf =
         publish(
-            yaml(candidate)
+            yaml(extra[0])
                 .replace(
-                    "src: { members: [\"" + username(actor) + "\"] }",
-                    "src: { members: [\""
-                        + username(actor)
-                        + "\", \""
-                        + username(candidate)
-                        + "\"] }"));
+                    role + ": { members: [\"" + username(original) + "\"] }",
+                    role + ": { members: [" + members + "] }"));
     long issue = issueOnly();
     TestFixtures.seedAssignees(dsl, pm, issue, actor);
     expect(
@@ -455,6 +528,10 @@ class WorkflowAssigneeAvailabilityApiTest extends IntegrationTestBase {
     long id = withMembership(TestFixtures.createHuman(dsl));
     TestFixtures.grantRole(dsl, id, "USER");
     return id;
+  }
+
+  private String name(long userId) {
+    return dsl.select(USER.NAME).from(USER).where(USER.ID.eq(userId)).fetchSingle().value1();
   }
 
   private String username(long userId) {

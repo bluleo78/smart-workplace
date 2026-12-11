@@ -21,7 +21,7 @@ is_verified() {
 }
 
 # is_verified_head — 지금 HEAD 의 트리가 HEAD 에 필요한 범위(origin/main 기준)로 통과했는가.
-# pre-push 가 push 때 보는 것과 같은 판정이라, 게이트를 미리 돌린 뒤 기록됐는지 확인할 때 쓴다(.work-loop/project.md).
+# pre-push 가 push 때 보는 것과 같은 판정이라, 게이트를 미리 돌린 뒤 기록됐는지 확인할 때 쓴다(워크플로우 공통 규칙).
 is_verified_head() {
   if git rev-parse --verify --quiet refs/remotes/origin/main >/dev/null; then
     _vt_need=$(gate_scope refs/remotes/origin/main HEAD)

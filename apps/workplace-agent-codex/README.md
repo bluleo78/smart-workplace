@@ -21,7 +21,7 @@ Codex 가 스킬을 찾는 자리(11-06 codex 0.164 `codex debug prompt-input` �
 4. `write_codex_config`: `$CODEX_HOME/config.toml` 을 매번 새로 쓴다. 넣는 것은 `cli_auth_credentials_store = "file"`(로그인을 `auth.json` 파일로), `check_for_update_on_startup = false`, `model`·`model_reasoning_effort`(config.json 의 `model`·`effort` — 비었거나 꼴이 이상하면 빼고 Codex 기본값)뿐이다. MCP·무승인 실행·키 보호 hook 은 구동기가 `-c` 로 넘기므로 적지 않는다.
 5. `write_codex_agents_md`: `$CODEX_HOME/AGENTS.md`(Codex 가 모든 세션에 싣는 전역 지시)를 매번 새로 쓴다 — 세션을 시작하면 먼저 `~/.agents/skills/superpowers/using-superpowers/SKILL.md` 를 읽고 따르라는 짧은 지시다. Claude 는 superpowers 의 SessionStart hook, Gen:iA Code 는 superpowers 의 genia 확장이 이 안내를 넣지만, Codex 는 세션 시작 hook 이 없고 superpowers 도 Codex 용 안내 글을 싣지 않는다(스킬 목록만 보인다). 스킬이 없으면 경고하고 파일을 지운다.
 6. `seed_login`: 로그인 정보(`/run/genia/login-info` — ChatGPT 로그인의 `auth.json`)를 `$CODEX_HOME/auth.json`(600)에 심는다. 표식 `$AI_DIR/state/login-version` 이 `GENIA_LOGIN_VERSION` 과 다를 때만 복사한다 — codex 가 토큰을 스스로 갱신해 다시 쓴 파일을 옛 Secret 값으로 덮지 않는다. 마운트가 없으면 보관본과 표식을 지운다. 로그인 정보가 없으면 경고만 남기고 **칸을 띄우지 않는다**.
-7. AI 키·git·저장소 자격 증명·dind 를 준비한다(lib.sh). 그다음 `agent-home set cli codex` 로 실행기를 codex 로 적는다. 칸 명령은 플러그인 `agent-project` 의 codex 분기(`gw-codex-loop "<키> --queue …"` → `codex/driver.mjs` 가 `codex exec`/`exec resume` 으로 work-loop 를 부른다)다.
+7. AI 키·git·저장소 자격 증명·dind 를 준비한다(lib.sh). 그다음 `agent-home set cli codex` 로 실행기를 codex 로 적는다. 칸 명령은 플러그인 `agent-project` 의 codex 분기(`gw-codex-loop "<키>"` → `codex/driver.mjs` 가 `codex exec`/`exec resume` 으로 work-loop 를 부른다)다.
 8. 감독(60초마다 `tick`): 로그인이 있으면 `report_models`(아래 — 첫 회는 칸을 띄우기 전) 다음 lib.sh 의 `supervise_once`(처음이면 맡은 프로젝트마다 저장소를 받고 칸을 띄우고, 그 뒤 죽은 칸 되살리기·6일 넘은 칸 다시 띄우기·알림 감시 창). SIGTERM 정리는 Claude Code 이미지와 같다.
 
 ### 모델 목록 보고 (`report_models`)와 추론 강도 맞추기

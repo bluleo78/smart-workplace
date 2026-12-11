@@ -7,7 +7,7 @@ import { execFileSync } from 'node:child_process'
 import { readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { LoopDriver, checkStop, noneDecisionMessage, projectKeyOf, queueOfArgv, wakeCheck, wakeCheckMessage, startTurnHeartbeat, watchEvents, workLoopPrompt } from './loop.js'
+import { LoopDriver, checkStop, noneDecisionMessage, projectKeyOf, wakeCheck, wakeCheckMessage, startTurnHeartbeat, watchEvents, workLoopPrompt } from './loop.js'
 
 const DEFAULT_URL = 'https://genia-works.iacloud.kr/mcp'
 
@@ -35,7 +35,7 @@ export function runExternalDriver({ name, command, setup }) {
   const args = process.argv.slice(2).join(' ').trim()
   const projectKey = projectKeyOf(args)
   if (!projectKey) {
-    process.stderr.write(`사용: ${command} <프로젝트 키> [--queue "<라벨>"]\n`)
+    process.stderr.write(`사용: ${command} <프로젝트 키>\n`)
     process.exit(2)
   }
 
@@ -110,7 +110,7 @@ export function runExternalDriver({ name, command, setup }) {
       if (!exiting) log(noneDecisionMessage(d))
     },
     // 타이머가 깨울 때 일이 있는지 먼저 판정한다(WP-2331) — 빈 주기에 work-loop 를 부르지 않는다. AI 폴더(스냅샷을 둘 곳)가 없으면 판정 없이 예전처럼 부른다.
-    wakeCheck: agentDir ? () => wakeCheck({ scriptsDir: scripts, agentDir, projectKey, queue: queueOfArgv(process.argv.slice(2)) }) : undefined,
+    wakeCheck: agentDir ? () => wakeCheck({ scriptsDir: scripts, agentDir, projectKey }) : undefined,
     onWakeCheck: agentDir
       ? (r) => {
           // 알릴 것이 없으면(일하는 중 none — 리뷰 후속) wakeCheckMessage 가 undefined 다.

@@ -1,5 +1,6 @@
 package com.workplace.issue.workflow.exception;
 
+import com.workplace.issue.dto.AgentAvailabilityResponse;
 import com.workplace.issue.workflow.domain.MigrationReason;
 import com.workplace.issue.workflow.domain.MoveViolation;
 import com.workplace.issue.workflow.dto.WorkflowProblem;
@@ -171,10 +172,8 @@ public class WorkflowException extends RuntimeException {
     return new WorkflowException(
         HttpStatus.UNPROCESSABLE_ENTITY,
         "WORKFLOW_ASSIGNEE_UNAVAILABLE",
-        rejections.stream().map(Rejection::name).collect(Collectors.joining(", "))
-            + " 은(는) 지금 일을 시작할 수 없습니다("
-            + rejections.stream().map(Rejection::reason).collect(Collectors.joining(", "))
-            + "). 다른 담당을 골라 주세요.",
+        rejections.stream().map(Rejection::label).collect(Collectors.joining(", "))
+            + " 은(는) 지금 일을 시작할 수 없습니다. 다른 담당을 골라 주세요.",
         List.of(),
         details);
   }
@@ -186,7 +185,26 @@ public class WorkflowException extends RuntimeException {
    * @param name 표시 이름(메시지에만 쓴다)
    * @param reason STOPPED|NOT_ACCEPTING
    */
-  public record Rejection(String username, String name, String reason) {}
+  public record Rejection(String username, String name, String reason) {
+
+    /**
+     * 문장에 넣을 「이름(한국어 까닭)」 — 여러 명이어도 이름과 까닭의 짝이 보이게 한 묶음으로 쓴다(WP-2482 리뷰 후속). 이름이 비면 username 을 쓴다
+     * ("null" 이 찍히지 않게). 모르는 까닭 코드는 그대로 둔다.
+     */
+    String label() {
+      String who = name == null || name.isBlank() ? username : name;
+      return who + "(" + reasonLabel(reason) + ")";
+    }
+
+    /** 까닭 코드의 한국어 — STOPPED 꺼짐, NOT_ACCEPTING 새 작업 받기 꺼짐. */
+    private static String reasonLabel(String reason) {
+      return switch (reason) {
+        case AgentAvailabilityResponse.REASON_STOPPED -> "꺼짐";
+        case AgentAvailabilityResponse.REASON_NOT_ACCEPTING -> "새 작업 받기 꺼짐";
+        default -> reason;
+      };
+    }
+  }
 
   /** 관리자 옮기기(override)는 프로젝트 관리자만 한다(WP-1986). */
   public static WorkflowException notManager() {

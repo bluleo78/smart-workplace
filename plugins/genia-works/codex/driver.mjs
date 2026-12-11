@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // gw-codex-loop 의 본체(WP-1295) — Codex 로 work-loop 를 반복한다. 칸(agent-project start, 실행기 codex)이 이 구동기를 띄운다.
-//   node driver.mjs <work-loop 인자…>   예: node driver.mjs WP --queue "AI 개발팀"
+//   node driver.mjs <work-loop 인자…>   예: node driver.mjs WP
 // 하는 일(genia 확장과 같은 규칙 — 반복 상태 기계는 genia/loop.js 의 LoopDriver, 바깥 구동기 공용 뼈대는 genia/external-driver.mjs 다.
 // 여기에는 한 회차를 부르는 법만 둔다, WP-1410):
 //   - 부르기: 쉬고 있을 때만 `codex exec`(처음)·`codex exec resume <대화>`(그 뒤)로 work-loop 스킬을 한 번 부른다. 마지막 답의

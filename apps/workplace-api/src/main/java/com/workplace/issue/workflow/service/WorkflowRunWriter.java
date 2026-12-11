@@ -13,6 +13,7 @@ import com.workplace.issue.service.IssueAssigneeService;
 import com.workplace.issue.service.IssueCommentService;
 import com.workplace.issue.workflow.domain.NodeTypes;
 import com.workplace.issue.workflow.domain.RunState;
+import com.workplace.issue.workflow.domain.WorkflowDisplayNames;
 import com.workplace.issue.workflow.domain.WorkflowHandoffNote;
 import com.workplace.issue.workflow.domain.WorkflowMigrationCheck;
 import com.workplace.issue.workflow.domain.WorkflowModel;
@@ -472,10 +473,11 @@ class WorkflowRunWriter {
   }
 
   /**
-   * 이동이 떠난 노드·결과의 이름(WP-2711) — 모르는 쪽은 null. 정의의 표시 이름이 없으면 호출부가 키로 채운다.
+   * 이동이 떠난 노드·결과의 이름(WP-2711) — 모르는 쪽은 null. 노드 이름은 정의에 이름이 없으면 호출부가 키로 채우고, 결과 이름은 {@link
+   * #outcomeLabel} 이 정한다.
    *
    * @param fromNodeName 떠난 노드 이름
-   * @param outcomeName 고른 결과 이름
+   * @param outcomeName 고른 결과 이름(null 이면 note 에서 괄호 부분을 뺀다)
    */
   record Handoff(String fromNodeName, String outcomeName) {}
 
@@ -564,9 +566,8 @@ class WorkflowRunWriter {
         // 행위자가 곧장 고른 노드만 행위자를 차례 알림에서 뺀다(WP-2267 리뷰 후속) — 자동 노드(decision)를 지났거나 onError 로 보낸 노드는
         // 행위자가 고른 게 아니라서 그 담당이 행위자여도 알린다. 시작이 곧장 닿은 노드는 이동과 같게 행위자가 일으킨 것으로 본다
         e.route().passed().isEmpty() && !e.viaOnError(),
-        // WP-2711: 넘겨받는 외부 AI 의 작업 행 note — 「앞 노드(결과) → 지금 노드」. 지금 노드 이름은 정의의 이름(없으면 키)이다. AI 노드만
-        // 받는 note 라
-        // 다른 노드는 만들지 않는다.
+        // WP-2711: 넘겨받는 외부 AI 의 작업 행 note — 「앞 노드(결과) → 지금 노드」. 지금 노드 이름은 정의의 이름(없으면 키)이다.
+        // AI 노드만 받는 note 라 다른 노드는 만들지 않는다.
         NodeTypes.AGENT_TASK.equals(node.type()) ? handoffNote(e, node) : null);
   }
 
@@ -579,9 +580,17 @@ class WorkflowRunWriter {
         : WorkflowHandoffNote.of(h.fromNodeName(), h.outcomeName(), to);
   }
 
-  /** 결과의 표시 이름 — 정의에 이름이 없으면 키(WP-2711). */
+  /**
+   * 「넘어온 경로」 note 의 괄호 안에 쓸 결과 이름(WP-2711) — 정의의 이름, 이름이 없으면 예약 결과(질문·답변·조치)의 기본 이름, 그 밖은 null.
+   *
+   * <p>왜 키로 대신하지 않나: 이름 없는 결과의 키는 영문 식별자라(예: {@code answered}) 「질문(answered) → 작업」처럼 사람이 읽는 note 에
+   * 그대로 드러난다(WP-2711 리뷰 후속). null 이면 {@link WorkflowHandoffNote#of} 가 괄호 부분을 빼고 「앞 노드 → 지금 노드」로 쓴다.
+   */
   static String outcomeLabel(WorkflowModel.Outcome outcome) {
-    return outcome.name() == null || outcome.name().isBlank() ? outcome.key() : outcome.name();
+    String name = outcome.name();
+    return name == null || name.isBlank()
+        ? WorkflowDisplayNames.reservedOutcomeName(outcome.key())
+        : name;
   }
 
   /** 담당 바꾸기로 새로 들어온 사람 노드 담당에게 ASSIGNED 알림을 커밋 뒤에 내도록 도메인 이벤트를 낸다(WP-2242). */

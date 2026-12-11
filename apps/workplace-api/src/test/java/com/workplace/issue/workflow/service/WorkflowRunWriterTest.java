@@ -249,4 +249,22 @@ class WorkflowRunWriterTest {
         .insertEvent(eq(RUN), eq(WorkflowRunWriter.VISIT_LIMIT), anyString(), eq(ACTOR), any());
     verifyNoInteractions(publisher);
   }
+
+  @Test
+  @DisplayName("WP-2711 리뷰 후속: 넘어온 경로의 결과 이름 — 정의 이름, 없으면 예약 결과 기본 이름, 그 밖은 null(영문 키를 드러내지 않는다)")
+  void outcomeLabel_usesNameThenReservedNameElseNull() {
+    // 정의에 이름이 있으면 그 이름
+    assertThat(
+            WorkflowRunWriter.outcomeLabel(
+                new Outcome("submitted", "review", null, false, "리뷰 요청")))
+        .isEqualTo("리뷰 요청");
+    // 이름 없는 예약 결과는 한국어 기본 이름 — 「질문(answered) → 작업」처럼 키가 보이지 않게
+    assertThat(WorkflowRunWriter.outcomeLabel(new Outcome("answered", "work", null, false, null)))
+        .isEqualTo("답변");
+    assertThat(WorkflowRunWriter.outcomeLabel(new Outcome("ask", "ask_node", null, false, " ")))
+        .isEqualTo("질문");
+    // 이름 없는 일반 결과는 null — note 가 괄호 없이 「앞 노드 → 지금 노드」가 된다
+    assertThat(WorkflowRunWriter.outcomeLabel(new Outcome("go", "next", null, false, null)))
+        .isNull();
+  }
 }

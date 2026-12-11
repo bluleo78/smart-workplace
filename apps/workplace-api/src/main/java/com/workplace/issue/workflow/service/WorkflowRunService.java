@@ -717,7 +717,7 @@ public class WorkflowRunService {
     List<Long> next = plan.resolution().assignees();
     // 안전망(WP-2482): AI 가 꺼졌거나 새 작업을 안 받는 AI 를 담당으로 명시해 넘기면 아무것도 쓰기 전에 거절한다.
     // 방문 상한 초과·도착 노드 없음이면 머무는 노드가 없어 검사하지 않는다. 요청이 명시해 확정된 담당만 보고(자동 배정은 판정하지
-    // 않는다), 이미 이슈 담당인 AI 는 맡던 일을 잇는 것이라 뺀다.
+    // 않는다), 「이미 맡은 사람」은 이슈 담당이다(판정 규칙은 가드의 rejectReason).
     if (route.stopNode() != null && !route.limitExceeded() && req.assigneeIds() != null) {
       assigneeAvailabilityGuard.check(
           actorId,
@@ -856,7 +856,8 @@ public class WorkflowRunService {
             questionMessageId != null,
             // onError 조치가 아닌 이동이다
             false,
-            // WP-2711: 넘겨받는 외부 AI 의 작업 행 note(「앞 노드(결과) → 지금 노드」)용 — 이름이 없으면 키로 대신한다
+            // WP-2711: 넘겨받는 외부 AI 의 작업 행 note(「앞 노드(결과) → 지금 노드」)용 — 노드 이름이 없으면 키로 대신하고, 결과
+            // 이름은 outcomeLabel 이 정한다
             new WorkflowRunWriter.Handoff(
                 WorkflowMigrationCheck.nodeName(from, from.key()),
                 WorkflowRunWriter.outcomeLabel(outcome))));

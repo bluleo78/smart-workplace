@@ -244,6 +244,10 @@ public class WorkflowAgentWorkBridge {
    * 차단(BLOCKED)·권한 필요도 같고, 「이동 없이 끝나 쉬는 중」도 다시 깨웠으니 쉬는 중이 아니다. 그래서 진행 중 행이 지울 note 를 든 상태({@link
    * AgentWorkState#holdsClearableNote})면 SUBMITTED 로 되돌리고 note 를 지운다. 다른 대기 중은 무엇을 기다리는지가 사라지면 안
    * 되므로 그대로 둔다. 행이 없거나 작업 중 등이면 그대로 둔다(내부 AI 는 SUBMITTED 를 새로 만들지 않는다 — 지금 규칙).
+   *
+   * <p>「넘어온 경로」 note(WP-2711)는 외부 AI 전용이라 여기서는 받지 않는다 — 외부 AI 는 노드 진입 뒤 스스로 집을 때까지 작업 예정 행에 머물러 사람이
+   * 그 사이 어디서 넘어왔는지 봐야 하지만, 내부 AI 는 진입 이벤트로 곧장 깨어 첫 보고가 note 를 덮으므로 넘어온 경로가 보일 틈이 없다. 되돌린 행은 note 를
+   * 지운다.
    */
   private void resetInternalInterrupt(long issueId, long agentId) {
     // 한 번만 읽어 가른다 — REVIEW 는 지울 note 를 든 상태가 아니라 두 갈래가 겹치지 않는다.

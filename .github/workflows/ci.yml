@@ -66,7 +66,7 @@ jobs:
       # 웹 vitest(약 11분)는 main push 에서만 돌린다(WP-1218) — PR 은 이미 커밋 훅·개발자 push 게이트·
       # 검토자 합친 검사에서 같은 테스트를 거쳐, PR 에서 또 돌리면 머지만 늦어진다.
       # main push 결과는 남긴다 — 어느 머지가 main 을 깨뜨렸는지 찾는 몫이다.
-      # push 게이트를 건너뛴 PR(--no-verify)은 검토자가 합친 상태로 웹 vitest 전체를 돌린다(.work-loop/project.md 7절).
+      # push 게이트를 건너뛴 PR(--no-verify)은 검토자가 합친 상태로 웹 vitest 전체를 돌린다(검토자 머지 절차 — plugins/genia-works/skills/work-loop/review-pr.md·docs/ops/green-regression.md, WP-2708 전에는 .work-loop/project.md 7절).
       - name: web vitest
         if: github.event_name == 'push'
         run: pnpm --filter @smart-workplace/workplace-web test

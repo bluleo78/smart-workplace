@@ -1,7 +1,7 @@
 // genia-works — Gen:iA Code(genia) 확장(WP-1294). Claude Code 플러그인(같은 폴더)의 스킬·스크립트를 그대로 쓰고, Claude 쪽 mod(hooks/register.js)와
 // /loop·Monitor 가 하던 일을 genia 확장 API 로 한다:
 //   - MCP 연결: genia-works 서버를 이 세션 신원으로 등록한다(AI 키는 헤더 스크립트가 연결할 때마다 읽는다 — 키가 env·명령줄에 남지 않는다).
-//   - 반복: /gw-loop <프로젝트 키> [--queue "<라벨>"] — 쉬고 있을 때 work-loop 를 한 번 부르고, 마지막 줄 GW-NEXT-CHECK 로 다음 확인을 잡는다
+//   - 반복: /gw-loop <프로젝트 키> — 쉬고 있을 때 work-loop 를 한 번 부르고, 마지막 줄 GW-NEXT-CHECK 로 다음 확인을 잡는다
 //     (none 은 신원·상태를 확인해 멈출 까닭일 때만 따른다 — WP-1425).
 //   - 깨우기: 알림 감시(agent-events tail·gw-events)를 자식으로 띄워 wake 줄마다 부른다(일하는 중이면 끝난 뒤 한 번).
 //   - 키 보호: 키 저장소·헤더 스크립트에 닿는 도구 호출을 막고, 키 모양이 든 입력을 버린다. 내 토큰(GENIA_WORKS_TOKEN)은 받아 둔 뒤 환경에서 지운다
@@ -22,7 +22,6 @@ import {
   mcpConfig,
   projectKeyOf,
   promptHasSecret,
-  queueOf,
   wakeCheck,
   wakeCheckMessage,
   toolBlockReason,
@@ -124,7 +123,7 @@ export default function (genia: any) {
     // 타이머가 깨울 때 일이 있는지 먼저 판정한다(WP-2331) — 빈 주기에 work-loop 를 부르지 않는다. AI 폴더가 없으면 판정 없이 예전처럼 부른다.
     // 프로젝트 키는 타이머 시점의 인자에서 읽는다.
     wakeCheck: agentDir
-      ? () => wakeCheck({ scriptsDir: scripts, agentDir, projectKey: projectKeyOf(driver.args), queue: queueOf(driver.args) })
+      ? () => wakeCheck({ scriptsDir: scripts, agentDir, projectKey: projectKeyOf(driver.args) })
       : undefined,
     // work 는 곧 부르므로 알리지 않고, none 은 wakeCheckMessage 가 알릴 것이 있을 때만(일하는 중 none 은 없음 — 리뷰 후속) 알린다.
     onWakeCheck: agentDir
@@ -167,12 +166,12 @@ export default function (genia: any) {
 
   // ---- 명령
   genia.registerCommand(GENIA_COMMANDS.loop, {
-    description: 'genia-works work-loop 반복 — /gw-loop <프로젝트 키> [--queue "<라벨>"]',
+    description: 'genia-works work-loop 반복 — /gw-loop <프로젝트 키>',
     handler: async (args: string, ctx: any) => {
       ctxRef = ctx
       const key = projectKeyOf(args)
       if (!key) {
-        ctx.ui.notify('사용: /' + GENIA_COMMANDS.loop + ' <프로젝트 키> [--queue "<라벨>"]', 'error')
+        ctx.ui.notify('사용: /' + GENIA_COMMANDS.loop + ' <프로젝트 키>', 'error')
         return
       }
       await ready

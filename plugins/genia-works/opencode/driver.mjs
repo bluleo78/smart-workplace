@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // gw-opencode-loop 의 본체(WP-1410) — OpenCode 로 work-loop 를 반복한다. 칸(agent-project start, 실행기 opencode)이 이 구동기를 띄운다.
-//   node driver.mjs <work-loop 인자…>   예: node driver.mjs WP --queue "AI 개발팀"
+//   node driver.mjs <work-loop 인자…>   예: node driver.mjs WP
 // Codex 구동기(codex/driver.mjs)와 같은 뼈대(genia/external-driver.mjs — 반복 상태 기계는 genia/loop.js 의 LoopDriver)를 쓰고, 여기에는
 // 한 회차를 부르는 법만 둔다:
 //   - 부르기: 쉬고 있을 때만 `opencode run`(처음)·`opencode run -s <세션>`(그 뒤)으로 work-loop 스킬을 한 번 부른다. 마지막 답의

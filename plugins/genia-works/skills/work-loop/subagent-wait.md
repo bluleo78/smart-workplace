@@ -1,10 +1,10 @@
-# subagent-wait.md — process-issue.md 에서 그대로 옮긴 절. 맨 숫자 「N번」은 이 절 자신의 단계(「SKILL.md N번」·「work-on N번」·「project.md 0번」은 그 파일). 절 이름이 붙은 참조(「…」·「위/아래 「…」」)는 옮기기 전 자리 기준이며 옮겨 간 곳은 「PR 리뷰·머지」=review-pr.md · 「풀테스트·green」=fulltest-green.md · 「오래 걸리는 작업」=background.md · 「쥔 동안 끼어들 일 확인」=interrupt.md · 「하위 에이전트 기다리기」=subagent-wait.md · 「본문 지시 회차」=body-directive.md · 「분류」=classify.md · 「기차」=train.md · 「반영 안내 보충」=backfill-notice.md · 「차단됨」·「이해」·「시작점」·「반영 근거」·1~11번=process-issue.md. 예외: 「6번 리뷰」=process-issue.md, 「「PR 리뷰·머지」 3번 코드 리뷰」=review-pr.md 3번, 「3번에서 고른다」=SKILL.md 3번, 「아래 2번 사이 확인」은 이 절 2번.
+# subagent-wait.md — 맨 숫자 「N번」은 이 절 자신의 단계다(「SKILL.md N번」·「work-on N번」은 그 파일). 다른 절 이름(「…」)은 이 폴더의 파일을 가리킨다 — 「PR 리뷰·머지」=review-pr.md · 「풀테스트·green」=fulltest-green.md · 「오래 걸리는 작업」=background.md · 「쥔 동안 끼어들 일 확인」=interrupt.md · 「하위 에이전트 기다리기」=subagent-wait.md · 「본문 지시 회차」=body-directive.md · 「반영 안내 보충」=backfill-notice.md. 개발자 쪽 단계(시작점·이해·구현·PR·검토 대기 등)는 워크플로우 개발 노드 지시와 공통 규칙이 정한다(옛 처리 파일은 지웠다 — WP-2708). 예외: 「「PR 리뷰·머지」 3번 코드 리뷰」=review-pr.md 3번, 「3번에서 고른다」=SKILL.md 3번, 「아래 2번 사이 확인」은 이 절 2번.
 
 ### 하위 에이전트 기다리기
 
 SDD 의 하위 에이전트(구현자·과제 검토자)를 기다리는 것은 백그라운드로 넘기지 않는다 — 결과를 바로 이어 쓰기 때문이다. 다만 끝없이 기다리지 않는다. 기다리는 동안 사람이 「진행중이야?」라고 물어도 답하지 못하기 때문이다(WP-1366).
 
-아래 실행기별 Gen:iA Code 항목의 `agent_report` 문구·회수는 SDD 밖에서 띄우는 하위 에이전트(SDD 최종 리뷰·6번 리뷰·「PR 리뷰·머지」 3번 코드 리뷰)에도 똑같이 쓴다(WP-1817).
+아래 실행기별 Gen:iA Code 항목의 `agent_report` 문구·회수는 SDD 밖에서 띄우는 하위 에이전트(SDD 최종 리뷰·개발 노드의 리뷰 단계·「PR 리뷰·머지」 3번 코드 리뷰)에도 똑같이 쓴다(WP-1817).
 
 1. **제한 시간을 두고 기다린다** — 한 번에 최대 10분(Claude Code 는 시계가 아니라 깨어날 때마다 — 아래 실행기별). 시간이 되면 기다림만 멈춘다. 하위 에이전트는 끊지 않는다. 아래 2번 사이 확인을 한 뒤, 아직 돌면 다시 기다린다.
 2. **사이 확인** — 지금 처리 중인 이슈만 본다. 새 글은 `get_issue_chat({ issueKey, after })` 와 `get_issue_detail` 의 `comments` 로 읽는다(받은 `wake` 줄이 지금 이슈면 그것으로 안다). 읽었으면 `mark_notification_read({ issueKey })` 로 읽음 처리한다(`SKILL.md` 4번 「알림 읽음」).
