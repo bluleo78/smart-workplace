@@ -129,6 +129,16 @@ class WorkflowRunViews {
   /** 지금 노드의 결과 하나와 그 결과의 담당 후보 — 결과 순서대로 한 목록에 둔다. */
   private record OutcomeOptions(Outcome outcome, Options options) {}
 
+  /**
+   * 담당 바꾸기 후보 id(WP-2691) — 게시 스냅샷이 아닌 LIVE 담당 지정(s.members())에서 읽어 서버 reassign 검증과 같은 원천을 쓴다. 진행 중
+   * 실행의 역할 있는 작업 노드에서만 싣는다 — 웹 창은 그때만 열리고, 역할 없는 노드는 nodeIds 가 활성 구성원 전체라 매 조회마다 큰 목록을 싣지 않으려는 것이다.
+   */
+  private static List<Long> reassignCandidateIds(Snapshot s, Node node, RunState state) {
+    boolean reassignable =
+        node != null && state.isActive() && NodeTypes.isTask(node) && node.roleKey() != null;
+    return reassignable ? s.members().nodeIds(node) : List.of();
+  }
+
   /** view 를 조립한다. */
   IssueWorkflowView build(Snapshot s) {
     RunState state = stateOf(s);
@@ -148,6 +158,8 @@ class WorkflowRunViews {
       ids.addAll(current.assigneeIds());
     }
     choices.forEach(c -> ids.addAll(c.options().candidates()));
+    List<Long> reassignCandidateIds = reassignCandidateIds(s, node, state);
+    ids.addAll(reassignCandidateIds);
     List<NodeRunRow> passed = passedVisits(s, current);
     // 넘겨받은 의견 — 보낸 방문과 삭제되지 않은 댓글이 모두 있을 때만(WP-2266).
     // 지금 노드 자체가 질문 노드면 handoff 를 두지 않는다 — 질문이 '질문 줄'과 '볼 것'에 두 번 보이지 않게.
@@ -190,7 +202,8 @@ class WorkflowRunViews {
                 suspendReason(s, current),
                 handoffComment == null ? null : handoff(model, sender, handoffComment, users),
                 questionMentions(questionMentionIds, users),
-                limitWait(s, current));
+                limitWait(s, current),
+                summaries(reassignCandidateIds, users));
 
     List<OutcomeView> outcomeViews = new ArrayList<>();
     for (OutcomeOptions c : choices) {

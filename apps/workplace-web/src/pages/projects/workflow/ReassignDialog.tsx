@@ -1,7 +1,7 @@
 // 진행 중 노드의 「담당 바꾸기」 창(WP-2242) — 실행 상세와 이슈 카드가 함께 쓴다. RecoverDialog 와 같은 모양.
 // 왜: 노드 담당이 자리를 비우거나 막혔을 때 관리자가 같은 역할의 다른 구성원으로 사람 손으로 바꾼다. 후보는 그 노드가 맡은 역할의 구성원뿐.
 import { Bot, User } from 'lucide-react'
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { toast } from 'sonner'
 
@@ -12,7 +12,7 @@ import { Textarea } from '@/components/ui/textarea'
 import { useProjectMembers } from '@/hooks/queries/useProjectMembers'
 import { extractApiErrorCode } from '@/lib/api-error'
 import { cn, sameUsername } from '@/lib/utils'
-import { useReassignIssueWorkflow, workflowErrorMessage,type WorkflowUser } from '@/lib/workflow'
+import { useIssueWorkflow, useReassignIssueWorkflow, workflowErrorMessage, type WorkflowUser } from '@/lib/workflow'
 import type { WorkflowModel } from '@/lib/workflows'
 
 interface Props {
@@ -59,19 +59,32 @@ function ReassignBody({
   issueId, projectKey, revision, node, memberUsernames, currentAssignees, onDone, onClose,
 }: Omit<Props, 'open' | 'onOpenChange' | 'model'> & { memberUsernames: string[]; onClose: () => void }) {
   const reassign = useReassignIssueWorkflow(issueId, projectKey)
-  const members = useProjectMembers(projectKey)
-  // 후보 — 역할 구성원 중 프로젝트 구성원으로 풀리는 사람(id·이름·종류가 거기 있다). 대소문자 구분 없이 맞춘다(서버와 같게).
-  const candidates = (members.data ?? []).filter((m) => memberUsernames.some((u) => sameUsername(u, m.username)))
+  // 후보의 1순위 출처 — 서버 view 의 reassignCandidates(LIVE 담당 지정, WP-2691). 게시 스냅샷이 낡아도 지금 지정을 따른다.
+  const view = useIssueWorkflow(issueId)
+  const live = view.data?.currentNode?.key === node.key ? view.data.currentNode.reassignCandidates : undefined
+  // view 를 아직 못 읽었으면(로딩) 후보를 모른다 — 안내 문구를 성급히 보이지 않는다. 실패하면 옛 방식으로 되돌아간다.
+  const viewPending = view.isPending
+  // 창이 열릴 때(이 본문은 열릴 때만 그려진다) 한 번 다시 읽는다 — 이슈 카드가 같은 쿼리를 구독해 전역 staleTime(30초) 안에는 자동으로 다시 읽지 않아,
+  // 그 사이 바뀐 LIVE 담당 지정이 후보에 안 보일 수 있다. 캐시 값이 있으면 그걸 먼저 쓰고(로딩 표시는 그대로) 응답이 오면 갱신된다.
+  const refetchView = view.refetch
+  useEffect(() => { void refetchView() }, [refetchView])
+  const useLive = live !== undefined
+  // 옛 방식(폴백) — 모델 memberUsernames + 프로젝트 구성원. live 가 있으면 조회하지 않는다.
+  const members = useProjectMembers(useLive || viewPending ? '' : projectKey)
+  // 후보 — live 면 그 값 그대로(id·이름·종류), 아니면 역할 구성원 중 프로젝트 구성원으로 풀리는 사람(대소문자 구분 없이, 서버와 같게).
+  const candidates = useLive
+    ? live.map((u) => ({ userId: u.id, name: u.name, kind: u.kind }))
+    : (members.data ?? []).filter((m) => memberUsernames.some((u) => sameUsername(u, m.username)))
   const currentIds = currentAssignees.map((u) => u.id)
-  // 처음 체크 — 지금 담당(후보 안에 있는 사람).
-  // 고른 사람 — 건드리기 전(null)에는 지금 담당 중 후보 안에 있는 사람만(역할에서 빠진 사람이 말없이 같이 전송되지 않게). 후보는 늦게 도착해도 따라간다.
+  // 고른 사람 — 건드리기 전(null)에는 지금 담당, 건드린 뒤에는 고른 값 — 어느 쪽이든 후보 안에 있는 사람만(역할에서 빠진 사람이 말없이 같이 전송되지 않게).
+  // 열 때 다시 읽은 view 가 후보에서 사람을 뺐으면 이미 고른 그 사람도 보내지 않는다. 후보는 늦게 도착해도 따라간다.
   const [touched, setTouched] = useState<number[] | null>(null)
-  const picked = touched ?? currentIds.filter((id) => candidates.some((m) => m.userId === id))
+  const picked = (touched ?? currentIds).filter((id) => candidates.some((m) => m.userId === id))
   const [comment, setComment] = useState('')
   const [error, setError] = useState<string | null>(null)
 
   // 후보가 지금 담당뿐(또는 없음)이면 바꿀 수 없다 — 안내와 워크플로우 열기 링크.
-  const noOther = members.isSuccess && !candidates.some((m) => !currentIds.includes(m.userId))
+  const noOther = (useLive || members.isSuccess) && !candidates.some((m) => !currentIds.includes(m.userId))
   const sameAsNow = picked.length === currentIds.length && picked.every((id) => currentIds.includes(id))
   const canSubmit = picked.length > 0 && !sameAsNow && !reassign.isPending
 

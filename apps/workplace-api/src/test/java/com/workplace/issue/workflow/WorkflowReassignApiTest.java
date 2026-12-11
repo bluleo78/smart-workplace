@@ -10,6 +10,7 @@ import static com.workplace.jooq.Tables.WORKFLOW_RUN;
 import static com.workplace.jooq.Tables.WORKFLOW_RUN_EVENT;
 import static com.workplace.support.TestFixtures.uniqueProjectKey;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
@@ -267,6 +268,44 @@ class WorkflowReassignApiTest extends IntegrationTestBase {
     assertThat(wakes()).hasSize(1);
     assertThat(wakes().getFirst().agentIds()).containsExactly(bot2);
     assertThat(activeStates(issue, bot2)).containsExactly("SUBMITTED");
+  }
+
+  @Test
+  @DisplayName("view 의 reassignCandidates 는 게시 뒤 LIVE 담당 지정을 따르고, 더해진 사람으로 바꾸기가 성공한다(WP-2691)")
+  void view_reassignCandidates_followsLiveAssignment() {
+    // 게시본 역할에는 bot 만 있다 — bot2 는 게시 뒤 담당 지정으로 더한다.
+    long wf = publish(yaml().replace(", \"" + username(bot2) + "\"", ""));
+    long issue = issue(bot);
+    ok(
+        post(API + "/issues/" + issue + "/workflow/start")
+            .content(json("workflowId", wf, "dryRun", false)),
+        pm);
+    JsonNode before = ok(get(API + "/issues/" + issue + "/workflow"), pm);
+    assertThat(candidateIds(before)).containsExactly(bot);
+
+    ok(
+        put(API + "/workflows/" + wf + "/assignments")
+            .content(json("kind", "ROLE", "key", "bots", "userIds", List.of(bot, bot2))),
+        pm);
+
+    JsonNode v = ok(get(API + "/issues/" + issue + "/workflow"), pm);
+    assertThat(candidateIds(v)).containsExactlyInAnyOrder(bot, bot2);
+    assertThat(v.get("currentNode").get("reassignCandidates").get(0).has("username")).isTrue();
+    ok(reassign(issue, "work", v.get("revision").asInt(), List.of(bot2), null), pm);
+  }
+
+  @Test
+  @DisplayName("실행이 없는 이슈의 view 는 currentNode 가 없어 후보도 없다(WP-2691)")
+  void view_reassignCandidates_noRun() {
+    long issue = issue(lead);
+    JsonNode v = ok(get(API + "/issues/" + issue + "/workflow"), pm);
+    assertThat(v.get("currentNode") == null || v.get("currentNode").isNull()).isTrue();
+  }
+
+  private static List<Long> candidateIds(JsonNode view) {
+    List<Long> out = new ArrayList<>();
+    view.get("currentNode").get("reassignCandidates").forEach(u -> out.add(u.get("id").asLong()));
+    return out;
   }
 
   @Test
