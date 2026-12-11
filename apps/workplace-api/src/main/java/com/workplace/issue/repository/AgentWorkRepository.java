@@ -252,14 +252,19 @@ public class AgentWorkRepository {
   /**
    * 한 이슈에 담당자로 들어온 AI 구성원들의 "시작 전"(SUBMITTED) 작업을 한 문장으로 만든다. 이미 진행 중 작업이 있는 (이슈, 작업자)는 충돌로 건너뛰어
    * 멱등이고 이벤트도 남지 않는다. tool 은 아직 모르므로 null. 테넌트는 단일 행 삽입({@link #insertOutcome})과 같이 컬럼 기본값(GUC)을
-   * 따른다.
+   * 따른다. 새 행의 note 칸도 채운다(WP-2711 — 워크플로우가 넘겨 연 행의 「넘어온 경로」). note 가 null 이면 비워 둔다.
    */
-  public void insertSubmitted(long issueId, Collection<Long> workerIds) {
+  public void insertSubmitted(long issueId, Collection<Long> workerIds, String note) {
     if (workerIds == null || workerIds.isEmpty()) return;
     var insert =
-        dsl.insertInto(AGENT_WORK, AGENT_WORK.ISSUE_ID, AGENT_WORK.WORKER_ID, AGENT_WORK.STATE);
+        dsl.insertInto(
+            AGENT_WORK,
+            AGENT_WORK.ISSUE_ID,
+            AGENT_WORK.WORKER_ID,
+            AGENT_WORK.STATE,
+            AGENT_WORK.NOTE);
     for (Long workerId : workerIds) {
-      insert = insert.values(issueId, workerId, AgentWorkState.SUBMITTED);
+      insert = insert.values(issueId, workerId, AgentWorkState.SUBMITTED, note);
     }
     insertSubmittedReturningIssueIds(insert);
   }
@@ -450,17 +455,29 @@ public class AgentWorkRepository {
       }
       // 종료 보고에 담긴 마지막 note·진행률·단계 수는 같은 문장에서 반영해 종료 이벤트가 최종 값을 담게 한다. 보내지 않은 필드는 유지(update 와 같은
       // 규칙).
-      if (values.clearNote()) {
-        step = step.setNull(AGENT_WORK.NOTE);
-      } else if (values.note() != null) {
-        step = step.set(AGENT_WORK.NOTE, values.note());
-      }
       if (values.progress() != null)
         step = step.set(AGENT_WORK.PROGRESS, values.progress().shortValue());
       if (values.stepsDone() != null)
         step = step.set(AGENT_WORK.STEPS_DONE, values.stepsDone().shortValue());
       if (values.stepsTotal() != null)
         step = step.set(AGENT_WORK.STEPS_TOTAL, values.stepsTotal().shortValue());
+    }
+    // note 는 종료 값(values)이 정한다 — 지우라 했으면 NULL, 새 note 가 있으면 그 값. 그 외에는 마지막 보고 note 를 유지하되, 아직 시작하지
+    // 않은
+    // 작업 예정(SUBMITTED) 행이 note 없이 곧장 닫히면 워크플로우가 남긴 「넘어온 경로」(WP-2711)는 끝난 행에 의미가 없으니 함께 지운다.
+    // SET 식의 컬럼은 갱신 전 행의 값이라, 일괄 종료(이슈 완료 등)도 행마다 자기 상태로 판정한다.
+    if (values != null && values.clearNote()) {
+      step = step.setNull(AGENT_WORK.NOTE);
+    } else if (values != null && values.note() != null) {
+      step = step.set(AGENT_WORK.NOTE, values.note());
+    } else {
+      step =
+          step.set(
+              AGENT_WORK.NOTE,
+              DSL.when(
+                      AGENT_WORK.STATE.eq(AgentWorkState.SUBMITTED),
+                      DSL.inline((String) null, AGENT_WORK.NOTE))
+                  .otherwise(AGENT_WORK.NOTE));
     }
     return step.where(where).and(AGENT_WORK.ENDED_AT.isNull()).returning(returning);
   }

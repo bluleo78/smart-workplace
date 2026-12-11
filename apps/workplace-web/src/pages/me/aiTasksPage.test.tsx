@@ -68,7 +68,7 @@ const ROWS: IssueResponse[] = [
   }),
   createIssue({
     id: 420, number: 420, title: '검색 인덱스 재생성', status: 'TODO', assignees: [agent],
-    agentWork: [createAgentWork({ state: 'SUBMITTED', tool: null, updatedAt: minutesAgo(15) })],
+    agentWork: [createAgentWork({ state: 'SUBMITTED', tool: null, note: '개발 → PR 리뷰·머지', updatedAt: minutesAgo(15) })],
   }),
   createIssue({ id: 418, number: 418, title: '위키 내보내기 PDF 여백', status: 'TODO', assignees: [agent] }),
 ]
@@ -115,13 +115,15 @@ describe('AI 위임 작업 표', () => {
     expect(screen.getByTestId('ai-row-415-state')).toHaveTextContent('검토 필요')
     expect(screen.getByTestId('ai-row-377-state')).toHaveTextContent('작업 중')
     expect(screen.getByTestId('ai-row-418-state')).toHaveTextContent('시작 전')
-    expect(screen.getByTestId('ai-row-420-state')).toHaveTextContent(/^접수됨$/)
+    expect(screen.getByTestId('ai-row-420-state')).toHaveTextContent(/^작업 예정$/)
 
     // 최근 보고 — 전체 문구는 title. 보고가 없으면 —.
     const note = screen.getByTestId('ai-row-412-note')
     expect(note).toHaveTextContent(/^잠금 시간을 5분\/30분 중 어느 쪽으로 할까요\?$/)
     expect(note).toHaveAttribute('title', '잠금 시간을 5분/30분 중 어느 쪽으로 할까요?')
     expect(screen.getByTestId('ai-row-380-note')).toHaveTextContent(/^—$/)
+    // 작업 예정(SUBMITTED) 행의 note — 워크플로우가 넘긴 경로(어디서 넘어왔는지)가 그대로 보인다(WP-2711).
+    expect(screen.getByTestId('ai-row-420-note')).toHaveTextContent(/^개발 → PR 리뷰·머지$/)
 
     // 진행률 — 단계 3/5, progress 만 있으면 퍼센트, 없으면 —.
     expect(screen.getByTestId('ai-row-377-progress')).toHaveTextContent('3/5')
@@ -136,7 +138,7 @@ describe('AI 위임 작업 표', () => {
     const startCells = startRow.querySelectorAll('td')
     expect(startCells[8]).toHaveTextContent(/^—$/)
     expect(startRow).not.toHaveTextContent('null')
-    // 접수됨은 마지막 보고도 —(10번째 칸).
+    // 작업 예정은 마지막 보고도 —(10번째 칸).
     expect(screen.queryByTestId('ai-row-420-last')).not.toBeInTheDocument()
     expect(startCells[9]).toHaveTextContent(/^—$/)
 

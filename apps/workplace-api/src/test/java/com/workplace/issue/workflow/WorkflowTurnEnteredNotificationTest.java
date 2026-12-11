@@ -247,7 +247,7 @@ class WorkflowTurnEnteredNotificationTest extends IntegrationTestBase {
     new NotificationDispatcher(notificationService)
         .onWorkflowNodeEntered(
             new WorkflowNodeEntered(
-                1L, 1L, issue, "check", "human_task", List.of(), pm, Set.of(), true, true));
+                1L, 1L, issue, "check", "human_task", List.of(), pm, Set.of(), true, true, null));
 
     assertThat(turnRecipients(issue)).isEmpty();
   }

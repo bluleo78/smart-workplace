@@ -136,7 +136,9 @@ public class WorkflowAgentWorkBridge {
         agents,
         false,
         e.alreadyNotifiedIds(),
-        e.actorId());
+        e.actorId(),
+        // WP-2711: 넘겨받는 외부 AI 의 작업 행에 「앞 노드(결과) → 지금 노드」를 note 로 남긴다
+        e.handoffNote());
   }
 
   /**
@@ -170,7 +172,8 @@ public class WorkflowAgentWorkBridge {
     if (issue == null) {
       return;
     }
-    wake(tenantId, issue, run.id(), visit.nodeKey(), agents, true, Set.of(), null);
+    // WP-2711: 다시 깨우기는 새로 넘어온 게 아니라 note 를 주지 않는다 — 행의 지금 note 를 그대로 둔다
+    wake(tenantId, issue, run.id(), visit.nodeKey(), agents, true, Set.of(), null, null);
   }
 
   /**
@@ -178,6 +181,8 @@ public class WorkflowAgentWorkBridge {
    *
    * @param keepWorkingState 작업 행이 WORKING 인 AI 의 행 상태를 그대로 두는지(다시 깨우기만 true — 깨우기 이벤트에는 그대로 싣는다. 노드
    *     진입은 false 라 지금처럼 모두 되돌린다)
+   * @param handoffNote 외부 AI 의 작업 행(새 SUBMITTED·되돌린 SUBMITTED)에 쓸 「넘어온 경로」 note(WP-2711) — null 이면
+   *     note 를 쓰지 않는다
    */
   private void wake(
       long tenantId,
@@ -187,7 +192,8 @@ public class WorkflowAgentWorkBridge {
       List<AssigneeInfo> candidates,
       boolean keepWorkingState,
       Set<Long> alreadyNotifiedIds,
-      Long actorId) {
+      Long actorId,
+      String handoffNote) {
     // 진행 중 작업 행은 외부 AI 만 상태 처리 대상이다 — 내부 AI 는 조회하지 않아 노드 진입 때의 쿼리 수를 이전과 같게 둔다.
     Map<Long, AgentWorkRow> actives = new HashMap<>();
     for (AssigneeInfo agent : candidates) {
@@ -213,11 +219,12 @@ public class WorkflowAgentWorkBridge {
       // 읽은 진행 중 행을 그대로 넘겨 markState 가 다시 읽지 않게 한다.
       if (active != null && AgentWorkState.REVIEW.equals(active.state())) {
         // review 칸으로 REVIEW 에 남은 행(WP-2364) — 옛 review note 를 지우고 시작 전으로.
-        agentWorkService.reenter(issue.id(), active);
+        agentWorkService.reenter(issue.id(), active, handoffNote);
       } else if (active != null) {
-        agentWorkService.markState(issue.id(), active, AgentWorkState.SUBMITTED);
+        agentWorkService.markState(issue.id(), active, AgentWorkState.SUBMITTED, handoffNote);
       } else {
-        agentWorkService.submitForAssignees(issue.id(), issue.status(), List.of(agent));
+        agentWorkService.submitForAssignees(
+            issue.id(), issue.status(), List.of(agent), handoffNote);
       }
     }
     publisher.publishEvent(

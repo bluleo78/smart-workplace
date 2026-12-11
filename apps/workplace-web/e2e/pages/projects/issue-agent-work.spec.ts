@@ -1,7 +1,7 @@
 // 이슈 상세 AI 진행(WP-377·WP-1079) E2E — 제목 아래 「AI 진행」 칸의 자리·한 줄 표시.
 // 브라우저가 있어야 판정되는 기하만 남긴다(@layout) — 칸이 제목 아래·AI 현황 요약 위에 서고, 작업자 행이 한 줄이며
 // 긴 최근 보고는 말줄임, 답해야 하는 질문은 자르지 않는지.
-// 행의 서버 순서·상태 배지·진행률·마지막 보고 문구, 작업 없음·인증 필요·접수됨·다음 회차 대기, 「답변 필요」 → ?chat=1 + 드로워는
+// 행의 서버 순서·상태 배지·진행률·마지막 보고 문구, 작업 없음·인증 필요·작업 예정·다음 회차 대기, 「답변 필요」 → ?chat=1 + 드로워는
 // 페이지 테스트 src/pages/projects/issueAgentWork.test.tsx 가 지킨다(WP-980).
 import { agentWorker as aki, createAgentWork, humanWorker as human, twoWorks } from '../../factories/agentWork.factory'
 import { mockAgentWorkDetail } from '../../fixtures/issue-detail-mock'

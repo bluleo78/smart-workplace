@@ -181,7 +181,8 @@ class WorkflowRunWriterTest {
     TenantContext.clear();
 
     writer.assigneesChanged(ISSUE, List.of(1L), ACTOR);
-    writer.nodeEntered(RUN, ISSUE, "t", "human_task", List.of(1L), ACTOR, Set.of(), true, true);
+    writer.nodeEntered(
+        RUN, ISSUE, "t", "human_task", List.of(1L), ACTOR, Set.of(), true, true, null);
 
     verifyNoInteractions(publisher);
   }
@@ -190,7 +191,8 @@ class WorkflowRunWriterTest {
   @DisplayName("테넌트 문맥이 있으면 assigneesChanged·nodeEntered 는 이벤트를 각 1회 발행한다(WP-2427)")
   void withTenant_assigneesChangedAndNodeEntered_publish() {
     writer.assigneesChanged(ISSUE, List.of(1L), ACTOR);
-    writer.nodeEntered(RUN, ISSUE, "t", "human_task", List.of(1L), ACTOR, Set.of(), true, true);
+    writer.nodeEntered(
+        RUN, ISSUE, "t", "human_task", List.of(1L), ACTOR, Set.of(), true, true, null);
 
     verify(publisher).publishEvent(isA(WorkflowAssigneesChanged.class));
     verify(publisher).publishEvent(isA(WorkflowNodeEntered.class));

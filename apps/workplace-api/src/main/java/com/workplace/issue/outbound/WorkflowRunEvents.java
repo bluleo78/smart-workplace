@@ -25,6 +25,7 @@ public final class WorkflowRunEvents {
    * @param actorMoved 행위자가 이 노드로 직접 옮겼는가(WP-2267 리뷰 후속) — 시작·이동·관리자 옮기기·다시 시도로 자동 노드를 지나지 않고 곧장
    *     들어왔으면 참. 참일 때만 차례 알림에서 행위자를 뺀다. 자동 노드(decision)를 지났거나 onError 로 보낸 노드는 행위자가 고른 노드가 아니라서,
    *     담당이 행위자와 같아도 차례를 알려야 한다
+   * @param handoffNote 넘겨받는 외부 AI 의 작업 행 note 로 쓸 「앞 노드(결과) → 지금 노드」 문구(WP-2711) — 없으면 null
    */
   public record WorkflowNodeEntered(
       long tenantId,
@@ -36,7 +37,8 @@ public final class WorkflowRunEvents {
       Long actorId,
       Set<Long> alreadyNotifiedIds,
       boolean turnNotice,
-      boolean actorMoved) {
+      boolean actorMoved,
+      String handoffNote) {
     /** 목록을 불변으로(null 은 빈 집합). */
     public WorkflowNodeEntered {
       assigneeIds = List.copyOf(assigneeIds);

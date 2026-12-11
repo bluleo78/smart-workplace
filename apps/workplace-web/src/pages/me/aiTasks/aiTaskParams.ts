@@ -7,7 +7,7 @@ import { meFacetParams } from '../meFacetParams'
 
 /**
  * 빠른 필터 칩이 다루는 값(URL `state`) — 조치 필요(WP-2362) + AI 진행 상태 칩 여섯(답변·검토·차단됨·작업 중·대기 중·다음 회차 대기) + 완료(DONE, WP-396). state 가 없으면 「미완료」(진행 중 작업이 있는 이슈 전부).
- * 일시 중지·접수됨·시작 전은 칩이 없어 URL 로 와도 무시한다.
+ * 일시 중지·작업 예정·시작 전은 칩이 없어 URL 로 와도 무시한다.
  */
 export type QuickState = 'ACTION_REQUIRED' | 'INPUT_REQUIRED' | 'REVIEW' | 'BLOCKED' | 'WORKING' | 'WAITING' | 'SCHEDULED' | 'DONE'
 

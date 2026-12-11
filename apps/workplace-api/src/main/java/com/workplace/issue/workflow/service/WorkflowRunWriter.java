@@ -13,6 +13,8 @@ import com.workplace.issue.service.IssueAssigneeService;
 import com.workplace.issue.service.IssueCommentService;
 import com.workplace.issue.workflow.domain.NodeTypes;
 import com.workplace.issue.workflow.domain.RunState;
+import com.workplace.issue.workflow.domain.WorkflowHandoffNote;
+import com.workplace.issue.workflow.domain.WorkflowMigrationCheck;
 import com.workplace.issue.workflow.domain.WorkflowModel;
 import com.workplace.issue.workflow.domain.WorkflowModel.Node;
 import com.workplace.issue.workflow.domain.WorkflowRouting.Route;
@@ -261,6 +263,9 @@ class WorkflowRunWriter {
    *     onError·옮기기도 다시 시도로 보여 maxVisits 를 피했다)
    * @param viaOnError 멈춘 실행의 조치 「onError 로 보냄」의 진입인지(WP-2267 리뷰 후속) — 들어갈 노드를 행위자가 아니라 정의(onError)가
    *     정해서, 자동 통과처럼 그 노드의 담당이 행위자와 같아도 차례 알림에서 빼지 않는다
+   * @param handoff 이 진입을 넘긴 앞 노드·결과의 이름(WP-2711) — 이동({@code WorkflowRunService#move})만 채우고
+   *     시작·복구·다시 시도·옮기기 등은 null(앞 노드를 모른다). 넘겨받는 외부 AI 의 작업 행 note 문구({@link WorkflowHandoffNote})를
+   *     만드는 재료다
    */
   record Entry(
       long runId,
@@ -279,7 +284,48 @@ class WorkflowRunWriter {
       Set<Long> notifiedIds,
       boolean retry,
       boolean question,
-      boolean viaOnError) {
+      boolean viaOnError,
+      Handoff handoff) {
+
+    /** 넘긴 경로가 없는 진입(시작·복구·다시 시도·옮기기·onError) — handoff 는 null. 이동만 18개 인자 생성자로 직접 채운다. */
+    Entry(
+        long runId,
+        long issueId,
+        WorkflowModel model,
+        List<NodeRunRow> existing,
+        String startKey,
+        String returnTo,
+        Route route,
+        List<Long> stopAssignees,
+        List<Long> stopWorkflowAssigned,
+        List<Long> failedAssignees,
+        List<Long> failedWorkflowAssigned,
+        Long actorId,
+        Instant now,
+        Set<Long> notifiedIds,
+        boolean retry,
+        boolean question,
+        boolean viaOnError) {
+      this(
+          runId,
+          issueId,
+          model,
+          existing,
+          startKey,
+          returnTo,
+          route,
+          stopAssignees,
+          stopWorkflowAssigned,
+          failedAssignees,
+          failedWorkflowAssigned,
+          actorId,
+          now,
+          notifiedIds,
+          retry,
+          question,
+          viaOnError,
+          null);
+    }
 
     /** onError 조치가 아닌 진입(시작·이동·옮기기·다시 시도) — viaOnError 는 거짓. */
     Entry(
@@ -426,6 +472,14 @@ class WorkflowRunWriter {
   }
 
   /**
+   * 이동이 떠난 노드·결과의 이름(WP-2711) — 모르는 쪽은 null. 정의의 표시 이름이 없으면 호출부가 키로 채운다.
+   *
+   * @param fromNodeName 떠난 노드 이름
+   * @param outcomeName 고른 결과 이름
+   */
+  record Handoff(String fromNodeName, String outcomeName) {}
+
+  /**
    * 노드에 들어간다 — 지나는 자동 노드는 COMPLETED(entered=left), 머무는 노드는 ACTIVE, end 는 COMPLETED, 한도를 넘었으면 멈춘 자동
    * 노드에 FAILED. 실행 이벤트와 도메인 이벤트도 여기서 낸다(머무는 task 에 NodeEntered, end 에 RunEnded, 방문 한도에
    * VisitLimitReached).
@@ -509,7 +563,25 @@ class WorkflowRunWriter {
         NodeTypes.HUMAN_TASK.equals(node.type()) && !e.question(),
         // 행위자가 곧장 고른 노드만 행위자를 차례 알림에서 뺀다(WP-2267 리뷰 후속) — 자동 노드(decision)를 지났거나 onError 로 보낸 노드는
         // 행위자가 고른 게 아니라서 그 담당이 행위자여도 알린다. 시작이 곧장 닿은 노드는 이동과 같게 행위자가 일으킨 것으로 본다
-        e.route().passed().isEmpty() && !e.viaOnError());
+        e.route().passed().isEmpty() && !e.viaOnError(),
+        // WP-2711: 넘겨받는 외부 AI 의 작업 행 note — 「앞 노드(결과) → 지금 노드」. 지금 노드 이름은 정의의 이름(없으면 키)이다. AI 노드만
+        // 받는 note 라
+        // 다른 노드는 만들지 않는다.
+        NodeTypes.AGENT_TASK.equals(node.type()) ? handoffNote(e, node) : null);
+  }
+
+  /** 진입한 AI 노드에 남길 「앞 노드(결과) → 지금 노드」 문구(WP-2711) — 앞 노드를 모르는 진입(handoff 없음)은 「→ 지금 노드」. */
+  private static String handoffNote(Entry e, Node node) {
+    String to = WorkflowMigrationCheck.nodeName(node, node.key());
+    var h = e.handoff();
+    return h == null
+        ? WorkflowHandoffNote.arrivedAt(to)
+        : WorkflowHandoffNote.of(h.fromNodeName(), h.outcomeName(), to);
+  }
+
+  /** 결과의 표시 이름 — 정의에 이름이 없으면 키(WP-2711). */
+  static String outcomeLabel(WorkflowModel.Outcome outcome) {
+    return outcome.name() == null || outcome.name().isBlank() ? outcome.key() : outcome.name();
   }
 
   /** 담당 바꾸기로 새로 들어온 사람 노드 담당에게 ASSIGNED 알림을 커밋 뒤에 내도록 도메인 이벤트를 낸다(WP-2242). */
@@ -530,6 +602,7 @@ class WorkflowRunWriter {
    * @param turnNotice 담당 사람에게 「차례가 됐다」 알림을 보낼 진입인가 — 사람 노드이고 질문 글이 올라간 질문 이동이 아닐 때 참(WP-2267). 그 질문
    *     이동은 AI_QUESTION 이 알려서 겹치지 않게 거짓이다
    * @param actorMoved 행위자가 이 노드로 곧장 옮겼는가 — 참일 때만 차례 알림에서 행위자를 뺀다(WP-2267 리뷰 후속)
+   * @param handoffNote 넘겨받는 외부 AI 의 작업 행 note 로 쓸 「넘어온 경로」 문구(WP-2711, 없으면 null)
    */
   void nodeEntered(
       long runId,
@@ -540,7 +613,8 @@ class WorkflowRunWriter {
       Long actorId,
       Set<Long> notifiedIds,
       boolean turnNotice,
-      boolean actorMoved) {
+      boolean actorMoved,
+      String handoffNote) {
     TenantEvents.publishIfTenant(
         publisher,
         WorkflowNodeEntered.class,
@@ -557,7 +631,8 @@ class WorkflowRunWriter {
                 actorId,
                 notifiedIds,
                 turnNotice,
-                actorMoved));
+                actorMoved,
+                handoffNote));
   }
 
   /** 머물지 않는 자동 노드(start·decision) 방문 — COMPLETED 로 들어가고 바로 나온다. */

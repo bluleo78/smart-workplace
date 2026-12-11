@@ -20,7 +20,8 @@ export const AGENT_STATE_LABEL: Record<AgentWorkState | 'NOT_STARTED', string> =
   // 양보 후 예정 시각 뒤 이어서 하는 작업(WP-450) — 사람이 할 일이 없어 톤은 흐린 윤곽(일시 중지와 같음).
   SCHEDULED: '다음 회차 대기',
   // 넘겨받았으나 아직 손대지 않은 작업(WP-2423) — 「시작 전」은 작업 행 없는 NOT_STARTED 전용, 「대기」는 WAITING·SCHEDULED 와 겹쳐 쓰지 않는다.
-  SUBMITTED: '접수됨',
+  // 데이터 값 SUBMITTED 는 그대로 두고 문구만 「작업 예정」(WP-2711) — 워크플로우가 넘긴 경로(예: 개발 → PR 리뷰·머지)는 note 로 「최근 보고」에 보인다.
+  SUBMITTED: '작업 예정',
   NOT_STARTED: '시작 전',
   // 종료 상태 — AI 위임 작업 「완료」 보기의 행 배지(WP-396). 반려 = 작업자가 맡기를 거절.
   COMPLETED: '완료',
@@ -51,7 +52,7 @@ export type AgentStateTone = 'action' | 'info' | 'warning' | 'success' | 'destru
 
 /**
  * 상태별 배지 톤 — 사람이 할 일(답변·인증·검토)은 action, 작업 중은 info, 차단됨은 경고.
- * 종료 결과는 실제 결과가 구분되게: 완료 성공·실패 위험, 취소·반려는 중립(일시 중지·접수됨·시작 전과 같은 흐린 윤곽).
+ * 종료 결과는 실제 결과가 구분되게: 완료 성공·실패 위험, 취소·반려는 중립(일시 중지·작업 예정·시작 전과 같은 흐린 윤곽).
  */
 export function agentStateTone(state: AgentWorkState | 'NOT_STARTED'): AgentStateTone {
   switch (state) {

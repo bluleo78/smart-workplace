@@ -482,7 +482,7 @@ public abstract class AgentWorkTestSupport extends IntegrationTestBase {
 
   /** 도구를 모르는 SUBMITTED 작업을 저장소로 직접 만든다(담당자 추가 경로를 거치지 않고 상태만 시드할 때). */
   protected void seedSubmitted(long issueId, long workerId) {
-    inTenantRun(() -> agentWorkRepository.insertSubmitted(issueId, List.of(workerId)));
+    inTenantRun(() -> agentWorkRepository.insertSubmitted(issueId, List.of(workerId), null));
   }
 
   /** 워크스페이스 구성원인 AI 를 하나 더 시드한다(정리 대상에 넣는다) — 프로젝트 구성원은 아니다. */
