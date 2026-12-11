@@ -870,13 +870,76 @@ write_settings() {
 #    claude 가 적은 다른 값은 둔다. 폴더 신뢰는 git 저장소 루트 기준이다(2.1.330 실측) — 상위 AI 폴더 신뢰는 그 아래 git 저장소 폴더에 미치지 않으므로 저장소 폴더도 따로 적는다.
 #    Code Mode 확인 창(WP-1960): 두 플래그가 없으면 대화형 칸이 「Code Mode (experimental)」 opt-in 창에서 멈춘다(2.1.330 실측). 키 이름 끝의
 #    V1 은 Claude Code 가 안내문을 바꾸면 올라갈 수 있다 — CLAUDE_CODE_VERSION 을 올릴 때 tmux 로 칸이 창 없이 뜨는지 다시 본다(README).
+# ~/.claude.json 잠금(WP-2725) — Claude Code(proper-lockfile)와 같은 규약: 잠금 폴더를 mkdir 로 잡고, 10초 넘게 안 만져진 폴더는 죽은 쪽이 남긴 것으로 보고 넘겨받는다.
+#    gw-lib 의 gw_dir_lock 을 쓰지 않는 까닭: 그것은 잠금 폴더 안에 owner 파일을 두고 pid 로 낡음을 보는데, 이 잠금은 claude 와 함께 쓰는 빈 폴더라
+#    안에 파일이 있으면 claude 쪽 rmdir 해제가 깨지고 낡음 판정도 mtime 10초여야 한다. 잡고 있는 시간은 jq 한 번과 쓰기뿐이라 10초보다 훨씬 짧다.
+#    claude 가 같은 파일을 동시에 고쳐 서로 덮어쓰는 것을 막으려고 부팅 경로도 같은 잠금을 쓴다.
+#    claude_json_lock <잠금 폴더> → 0 잡음 / 1 시간 초과(stderr 한 줄). 잡으면 CLAUDE_JSON_LOCK_HELD 에 경로를 적는다.
+claude_json_lock() {
+  local _cjl_dir _cjl_left _cjl_m
+  _cjl_dir="$1"
+  # 대기 횟수(0.1초 간격, 기본 150번=15초). 숫자가 아닌 값(빈 값 포함)은 기본값으로 돌린다.
+  _cjl_left="${GENIA_CLAUDE_JSON_LOCK_TRIES:-}"
+  case "$_cjl_left" in ''|*[!0-9]*) _cjl_left=150 ;; esac
+  while :; do
+    if mkdir "$_cjl_dir" 2>/dev/null; then
+      CLAUDE_JSON_LOCK_HELD="$_cjl_dir"
+      return 0
+    fi
+    # 낡은 잠금 판정: mtime(GNU stat → macOS stat 순)이 지금보다 10초 넘게 앞서면 넘겨받기 위해 지운다.
+    # 지우지 못하면(비지 않음 등) 무한 루프를 피하려고 일반 대기로 둔다.
+    _cjl_m=$(stat -c %Y "$_cjl_dir" 2>/dev/null || stat -f %m "$_cjl_dir" 2>/dev/null || echo "")
+    if [ -n "$_cjl_m" ] && [ $(( $(date +%s) - _cjl_m )) -gt 10 ]; then
+      rmdir "$_cjl_dir" 2>/dev/null && continue
+    fi
+    _cjl_left=$(( _cjl_left - 1 ))
+    if [ "$_cjl_left" -le 0 ]; then
+      echo "claude_json_lock: 잠금을 잡지 못했다(시간 초과): $_cjl_dir" >&2
+      return 1
+    fi
+    sleep 0.1
+  done
+}
+
+# 내가 잡은 잠금(CLAUDE_JSON_LOCK_HELD)만 푼다. 못 잡았거나 남의 잠금이면 아무것도 지우지 않고, 늘 0.
+claude_json_unlock() {
+  if [ -n "${CLAUDE_JSON_LOCK_HELD:-}" ]; then
+    rmdir "$CLAUDE_JSON_LOCK_HELD" 2>/dev/null
+    CLAUDE_JSON_LOCK_HELD=""
+  fi
+  return 0
+}
+
+# 흐름: ① 이미 다 적혔으면 잠금·쓰기 없이 0 ② 잠금(~/.claude.json.lock)을 잡고 ③ 그 안에서 다시 읽어(기다리는 사이 claude 가 고쳤을 수 있다) ④ 고쳐 원자적으로 쓰고 ⑤ 푼다.
+#    잠금을 못 잡으면 1(파일은 건드리지 않는다). 파일이 JSON 객체가 아니면 덮지 않고 1. trap 은 걸지 않는다(entrypoint 의 trap 보존) — 모든 경로에서 직접 푼다.
 mark_trust() {
+  local f cur out _mt_done _mt_set _mt_rc
   f="$HOME/.claude.json"
-  [ -s "$f" ] || printf '{}\n' > "$f"
-  out=$(jq '.hasCompletedOnboarding = true | .bypassPermissionsModeAccepted = true
+  # 두 곳(이미 적혔는지 판정·고치기)이 같은 키 목록을 쓰게 한 번만 적는다.
+  _mt_done='type == "object" and (.hasCompletedOnboarding == true and .bypassPermissionsModeAccepted == true
+         and .codeModeCaveatsAcceptedV1 == true and .codeModeAutoModeCaveatAcceptedV1 == true)
+         and (. as $c | all($ARGS.positional[]; . as $p | $c.projects[$p].hasTrustDialogAccepted == true))'
+  _mt_set='.hasCompletedOnboarding = true | .bypassPermissionsModeAccepted = true
          | .codeModeCaveatsAcceptedV1 = true | .codeModeAutoModeCaveatAcceptedV1 = true
-         | reduce $ARGS.positional[] as $p (.; .projects[$p].hasTrustDialogAccepted = true)' "$f" --args "$@") &&
+         | reduce $ARGS.positional[] as $p (.; .projects[$p].hasTrustDialogAccepted = true)'
+  # ① 이미 다 적혔으면 잠금 없이 끝(claude 가 쥔 잠금을 기다리지 않는다).
+  if [ -s "$f" ] && jq -e "$_mt_done" "$f" --args "$@" >/dev/null 2>&1; then
+    return 0
+  fi
+  claude_json_lock "$f.lock" || return 1
+  # ③ 잠금 안에서 다시 읽고 ④ 고쳐 원자적으로 쓴다. 없거나 비면 빈 객체에서 시작. JSON 객체가 아니면(깨짐) jq 가 실패해 덮지 않는다.
+  if [ -s "$f" ]; then
+    cur=$(cat "$f")
+  else
+    cur='{}'
+  fi
+  out=$(printf '%s' "$cur" | jq 'if type == "object" then '"$_mt_set"' else error("JSON 객체가 아니다") end' --args "$@" 2>/dev/null) &&
     gw_write_atomic "$f" "$out"
+  _mt_rc=$?
+  [ "$_mt_rc" = 0 ] || echo "mark_trust: $f 를 고치지 못했다(JSON 객체가 아니거나 쓰기 실패)" >&2
+  # ⑤ 어느 경우든 여기 한 곳에서 푼다.
+  claude_json_unlock
+  return $_mt_rc
 }
 
 # 7 의 폴더 신뢰 훅 — start_projects 가 칸을 띄우기 전에 AI 폴더·저장소 폴더를 넘겨 부른다. Claude Code 는 ~/.claude.json 에 적는다(mark_trust).
@@ -1297,7 +1360,8 @@ start_projects() {
     log "$GENIA_AGENT_NAME 이 멤버인 프로젝트 중 연결된 저장소가 있는 것이 없습니다 — 프로젝트 설정 › 연결된 저장소와 멤버를 확인하세요"
     return 0
   fi
-  # 칸을 띄우기 전에 저장소 폴더 신뢰를 한 번에 적는다 — 칸의 claude 가 같은 파일을 쓰기 시작한 뒤에 고치면 서로 덮어쓸 수 있다.
+  # 칸을 띄우기 전에 저장소 폴더 신뢰를 한 번에 적는다 — mark_trust 가 ~/.claude.json.lock 잠금 안에서 고쳐 칸의 claude 와 서로 덮어쓰지 않지만,
+  #    칸이 뜬 뒤에 고치면 잠금을 기다리는 시간이 든다. 그래서 칸을 띄우기 전에 한 번에 적어 잠금 다툼을 줄인다.
   # 키는 list_projects 가 형식을 걸렀다(공백 없음) — 단어로 나눠도 된다.
   set --
   for key in $(printf '%s\n' "$list" | cut -f1); do set -- "$@" "$AI_DIR/repos/$key"; done
@@ -1526,6 +1590,8 @@ on_term() {
   kill_disk_sweep
   log "종료 신호 — 칸들을 정리합니다"
   stop_all
+  # mark_trust 가 ~/.claude.json 잠금을 쥔 채 신호를 받았으면 푼다 — 남기면 칸의 claude 가 낡은 잠금 판정(10초)까지 설정을 못 쓴다(WP-2725).
+  claude_json_unlock
   exit 0
 }
 

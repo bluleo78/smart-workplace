@@ -373,6 +373,122 @@ test('marksOnboardingAndTrustForRepos', (t) => {
   assert.equal(j.projects['/work/agents/kodi/repos/WP'].hasTrustDialogAccepted, true);
 });
 
+// ~/.claude.json 잠금(WP-2725) — Claude Code(proper-lockfile)와 같은 mkdir 규약: 잡으면 폴더가 생기고, 10초 넘게 안 만져진 것은 낡은 잠금으로 넘겨받는다.
+test('claudeJsonLockTakesFreeLockAndReleases', (t) => {
+  const f = fixture(t);
+  const L = f.d('home', 'cj.lock');
+  const r = callLib(f.env, `claude_json_lock "${L}" && [ -d "${L}" ] && claude_json_unlock && [ ! -e "${L}" ]`);
+  assert.equal(r.status, 0, r.stderr);
+});
+
+test('claudeJsonLockWaitsThenFailsOnFreshLock', (t) => {
+  const f = fixture(t);
+  const L = f.d('home', 'cj.lock');
+  mkdirSync(L);
+  const r = callLib({ ...f.env, GENIA_CLAUDE_JSON_LOCK_TRIES: '3' }, `claude_json_lock "${L}"; s=$?; claude_json_unlock; exit $s`);
+  assert.equal(r.status, 1);
+  assert.ok(r.stderr.includes(L), r.stderr);
+  assert.ok(existsSync(L)); // 남의 잠금은 unlock 이 지우지 않는다
+});
+
+// 숫자가 아닌 시도 횟수는 기본값으로 돌아가 — 빈 잠금이면 그래도 잡는다.
+test('claudeJsonLockIgnoresNonNumericTries', (t) => {
+  const f = fixture(t);
+  const L = f.d('home', 'cj.lock');
+  for (const v of ['abc', '']) {
+    const r = callLib({ ...f.env, GENIA_CLAUDE_JSON_LOCK_TRIES: v }, `claude_json_lock "${L}" && claude_json_unlock && [ ! -e "${L}" ]`);
+    assert.equal(r.status, 0, r.stderr);
+  }
+});
+
+test('claudeJsonLockTakesOverStaleLock', (t) => {
+  const f = fixture(t);
+  const L = f.d('home', 'cj.lock');
+  mkdirSync(L);
+  const old = new Date(Date.now() - 20000);
+  utimesSync(L, old, old);
+  const r = callLib(f.env, `claude_json_lock "${L}" && claude_json_unlock && [ ! -e "${L}" ]`);
+  assert.equal(r.status, 0, r.stderr);
+});
+
+// mark_trust 는 ~/.claude.json 을 잠금 안에서 읽고 고친다(WP-2725) — 떠 있는 칸의 claude 가 쓴 변경을 덮어쓰지 않게.
+const MARK_TRUST = 'check_required && resolve_plugin_scripts && mark_trust /work/agents/kodi /work/agents/kodi/repos/WP';
+
+test('markTrustFailsWithoutTouchingFileWhileFreshLockHeld', (t) => {
+  const f = fixture(t);
+  const cj = f.d('home', '.claude.json');
+  writeFileSync(cj, '{"userID":"u1"}');
+  mkdirSync(`${cj}.lock`);
+  const r = callLib({ ...f.env, GENIA_CLAUDE_JSON_LOCK_TRIES: '3' }, MARK_TRUST);
+  assert.notEqual(r.status, 0);
+  assert.equal(readFileSync(cj, 'utf8'), '{"userID":"u1"}');
+  assert.ok(existsSync(`${cj}.lock`)); // 남의 잠금은 그대로
+});
+
+test('markTrustSkipsLockWhenAlreadyMarked', (t) => {
+  const f = fixture(t);
+  const cj = f.d('home', '.claude.json');
+  assert.equal(callLib(f.env, MARK_TRUST).status, 0);
+  const before = readFileSync(cj);
+  mkdirSync(`${cj}.lock`);
+  const r = callLib({ ...f.env, GENIA_CLAUDE_JSON_LOCK_TRIES: '0' }, MARK_TRUST);
+  assert.equal(r.status, 0, r.stderr);
+  assert.ok(readFileSync(cj).equals(before)); // 이미 다 적혔으면 잠금도 쓰기도 없다
+  assert.ok(existsSync(`${cj}.lock`));
+});
+
+test('markTrustTakesOverStaleLockAndReleases', (t) => {
+  const f = fixture(t);
+  const cj = f.d('home', '.claude.json');
+  writeFileSync(cj, '{"userID":"u1"}');
+  mkdirSync(`${cj}.lock`);
+  const old = new Date(Date.now() - 20000);
+  utimesSync(`${cj}.lock`, old, old);
+  const r = callLib(f.env, MARK_TRUST);
+  assert.equal(r.status, 0, r.stderr);
+  assert.equal(JSON.parse(readFileSync(cj, 'utf8')).hasCompletedOnboarding, true);
+  assert.ok(!existsSync(`${cj}.lock`));
+});
+
+test('markTrustRereadsInsideLock', async (t) => {
+  const f = fixture(t);
+  const cj = f.d('home', '.claude.json');
+  writeFileSync(cj, '{"userID":"u1"}');
+  mkdirSync(`${cj}.lock`);
+  // 준비(check_required·resolve_plugin_scripts)가 끝나 mark_trust 에 들어간 뒤에 파일을 바꿔야 「잠금 안에서 다시 읽음」을 가른다 — 고정 대기만 두면 느린 CI 에서
+  // mark_trust 가 바뀐 뒤에 시작해 잠금 없이 통과할 수 있다. 들어간 표시를 기다리고, 바꾸기 직전 아직 잠금을 기다리는 중인지 확인한다.
+  const ready = f.d('out', 'mark-trust-ready');
+  let finished = false;
+  const running = callLibAsync(f.env, MARK_TRUST.replace('mark_trust ', `touch "${ready}" && mark_trust `)).then((r) => {
+    finished = true;
+    return r;
+  });
+  await until(() => existsSync(ready), 'mark_trust 에 들어감');
+  await sleep(300);
+  assert.equal(finished, false, 'mark_trust 가 잠금을 기다리지 않고 끝났다');
+  // 잠금을 쥔 쪽(claude)이 그 사이 파일을 고치고 놓는다 — mark_trust 는 잠금을 잡은 뒤 다시 읽어야 이 변경이 산다.
+  writeFileSync(cj, JSON.stringify({ userID: 'u2', projects: { '/y': { allowedTools: ['Read'] } } }));
+  rmSync(`${cj}.lock`, { recursive: true });
+  const r = await running;
+  assert.equal(r.status, 0, r.stderr);
+  const j = JSON.parse(readFileSync(cj, 'utf8'));
+  assert.equal(j.userID, 'u2');
+  assert.deepEqual(j.projects['/y'], { allowedTools: ['Read'] });
+  assert.equal(j.hasCompletedOnboarding, true);
+  assert.equal(j.projects['/work/agents/kodi'].hasTrustDialogAccepted, true);
+  assert.ok(!existsSync(`${cj}.lock`));
+});
+
+test('markTrustRefusesNonObjectJson', (t) => {
+  const f = fixture(t);
+  const cj = f.d('home', '.claude.json');
+  writeFileSync(cj, '[1]');
+  const r = callLib(f.env, MARK_TRUST);
+  assert.notEqual(r.status, 0);
+  assert.equal(readFileSync(cj, 'utf8'), '[1]');
+  assert.ok(!existsSync(`${cj}.lock`));
+});
+
 test('installsKeyWithMode600', (t) => {
   const f = fixture(t);
   const r = callLib(f.env, 'check_required && resolve_plugin_scripts && install_key');
