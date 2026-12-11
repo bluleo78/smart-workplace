@@ -570,6 +570,14 @@ do_sweep() {
       *) rm -f "$f" ;;
     esac
   done
+  # 입력 받음 표시(input-<키>)도 같다 — 칸이 닫힌 뒤 남아 같은 키의 새 칸이 옛 표시로 wake-next 를 잃지 않게(WP-2720 코드 리뷰).
+  for f in "$state"/input-*; do
+    [ -f "$f" ] || continue
+    case " $(echo $keys) " in
+      *" ${f##*/input-} "*) ;;
+      *) rm -f "$f" ;;
+    esac
+  done
   for k in $keys; do
     gw_valid_project_key "$k" || continue
     mark="$state/idle-$k"
@@ -591,6 +599,10 @@ do_sweep() {
     # 시각이 지났으면 poke 를 뒤에서 부른다(이슈 키 없이). 판정은 poke 가 키 잠금 앞에서 한 곳에서 한다(none 이면 poke 가 그냥 끝낸다).
     # 값이 숫자가 아니면 못 믿을 기록이라 지우고 기존 1시간 경로로 간다.
     wn="$state/wake-next-$k"
+    # 입력이 들어온 칸(input-<키> — seen 이 잠금을 못 잡아 wake-next 를 못 지운 경우, WP-2720)의 wake-next 는 잠금 안에서 지운다. 못 잡으면 다음 sweep 이 다시 한다.
+    if [ -f "$state/input-$k" ]; then
+      (gw_dir_lock "$state/poke-$k.lock" 10 && { drop_if_input "$k"; true; }) || continue
+    fi
     if [ -f "$wn" ]; then
       wn_v=
       read -r wn_v 2>/dev/null < "$wn" || :
@@ -636,6 +648,15 @@ stamp_now() {
   return 0
 }
 
+# drop_if_input <키> — 입력 받음 표시(input-<키>, gw-clear-mark seen 이 남긴다)가 있으면 wake-next 와 함께 지우고 0, 없으면 1(WP-2720).
+# 키 잠금(poke-<키>.lock)을 쥔 채 부른다 — seen 이 잠금을 못 잡아 wake-next 를 못 지웠어도, 입력이 들어온 칸의 wake-next 는 judge·poke·sweep 중 잠금을 잡은 첫 쪽이
+# 결국 지운다(남겨 두면 판정 none 이 wake-next 를 다시 써 일하는 칸을 IDLE 로 덮는다 — WP-2330 이 막은 문제).
+drop_if_input() {
+  [ -f "$state/input-$1" ] || return 1
+  rm -f "$state/wake-next-$1" "$state/input-$1"
+  return 0
+}
+
 # judge <키> — 넘겨받은 칸을 깨울지 모델 없이 판정한다(WP-2330). gw-wake-check(GW_WAKE_CHECK, 테스트 훅)의 `check <키>` 첫 줄을 읽는다.
 #   none 이면 wake-next-<키> 를 판정기가 알려 준 다음 시각(못 읽으면 지금+1200초 — 서버에도 그 시각을 ISO 로 알린다)으로 고치고 서버에 IDLE+다음 확인 시각을 알린 뒤 1(깨우지 않음).
 #   그 기록은 키 잠금(poke-<키>.lock) 안에서 한다 — poke 가 /loop 를 넣고 wake-next 를 지우는 것도 같은 잠금 안이라, 잠금 밖에서 쓰면 방금 깨운 칸의
@@ -659,7 +680,8 @@ judge() {
       # 판정하는 사이 칸이 /loop 로 깨어 wake-next 를 지웠으면(없으면) 다시 쓰지도 서버에 알리지도 않는다 — 일하는 칸을 IDLE 로 덮지 않게(최종 리뷰).
       # 확인과 쓰기만 키 잠금 안(하위 셸 — 끝나면 잠금이 풀린다)에서 한다 — poke 가 /loop 를 넣고 지우는 것과 엇갈리지 않게.
       # 서버 보고(gw-status, 최대 ~10초)는 잠금 밖에서 한다 — 그동안 온 같은 키 알림 poke 가 3초 재시도 뒤 알림을 잃지 않게(코드 리뷰).
-      if (gw_dir_lock "$state/poke-$jd_key.lock" 30 && [ -f "$state/wake-next-$jd_key" ] && printf '%s\n' "$jd_e" > "$state/wake-next-$jd_key"); then
+      # 입력 받음 표시가 있으면(칸에 입력이 들어왔는데 seen 이 잠금을 못 잡아 wake-next 를 못 지웠다 — WP-2720) 다시 쓰지 않고 지운다.
+      if (gw_dir_lock "$state/poke-$jd_key.lock" 30 && ! drop_if_input "$jd_key" && [ -f "$state/wake-next-$jd_key" ] && printf '%s\n' "$jd_e" > "$state/wake-next-$jd_key"); then
         GENIA_WORKS_AGENT_DIR="$aidir" GENIA_WORKS_PROJECT="$jd_key" GENIA_WORKS_AS="$name" "${GW_STATUS:-$here/gw-status}" IDLE "" "$jd_iso" </dev/null >/dev/null 2>&1
       fi
       note wakecheck "$jd_key" none "$jd_rest"
@@ -680,6 +702,8 @@ do_handoff() {
   gw_valid_project_key "$ho_key" || usage
   mkdir -p "$state" || exit 1
   ho_file="$state/wake-next-$ho_key"
+  # 칸이 회차를 마치고 다시 넘기는 것이니 앞서 남은 입력 받음 표시는 낡았다 — 새 wake-next 를 지우지 않게(WP-2720).
+  rm -f "$state/input-$ho_key"
   ho_fail() {
     rm -f "$ho_file"
     echo "schedule $1"
@@ -1086,8 +1110,8 @@ do_poke() {
     note poke "$key" failed
     exit 0
   fi
-  # /loop 를 넣었으니 넘겨받은 다음 확인 시각은 더 쓸모없다(WP-2330).
-  rm -f "$state/wake-next-$key"
+  # /loop 를 넣었으니 넘겨받은 다음 확인 시각은 더 쓸모없다(WP-2330). 입력 받음 표시도 함께(WP-2720).
+  rm -f "$state/wake-next-$key" "$state/input-$key"
   # WP-2159: 몰아침 창 판정용으로 넣은 초와, 넣기 전 대화 영역 지문(리뷰 후속)을 적는다.
   printf '%s %s\n' "$(date +%s)" "$send_print" > "$stamp"
   if [ "$waited" -gt 0 ]; then note poke "$key" sent-after-wait; else note poke "$key" sent; fi

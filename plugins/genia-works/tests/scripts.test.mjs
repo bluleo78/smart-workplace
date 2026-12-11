@@ -3598,6 +3598,16 @@ tmuxTest('handoff: 감시 창이 있고 beat 가 새것이면 handed 와 wake-ne
   assert.equal(readFileSync(join(sd, 'wake-next-WP'), 'utf8').trim(), String(Date.parse(soon) / 1000));
 });
 
+tmuxTest('handoff: 앞서 남은 입력 받음 표시는 새 wake-next 를 지우지 않게 함께 지운다(WP-2720)', async (t) => {
+  const { d, sd, env } = await handoffSetup(t, 0);
+  writeFileSync(join(sd, 'input-WP'), `${Math.floor(Date.now() / 1000)}\n`);
+  const soon = new Date(Math.floor(Date.now() / 1000) * 1000 + 1800 * 1000).toISOString();
+  const r = await runAsync('agent-events', ['handoff', d, 'WP', soon], env);
+  assert.deepEqual([r.status, r.stdout.trim()], [0, 'handed']);
+  assert.equal(existsSync(join(sd, 'input-WP')), false);
+  assert.ok(existsSync(join(sd, 'wake-next-WP')));
+});
+
 tmuxTest('handoff: sweep-served 가 낡았으면(기본 기준 max(600, 2×300+60)=660 초과) schedule beat, wake-next 지움', async (t) => {
   const { d, sd, env } = await handoffSetup(t, 700);
   writeFileSync(join(sd, 'wake-next-WP'), '123\n');
@@ -4217,6 +4227,70 @@ test('gwClearMark_seen_withoutTmuxUsesPaneProjectEnv', () => {
   assert.equal(existsSync(join(d, 'state', 'human-all')), false);
 });
 
+test('gwClearMark_seen_keepsWakeNextWhenPokeLockHeld', () => {
+  // poke 잠금을 살아 있는 주인이 쥐고 있어 3초 안에 못 잡으면 wake-next 는 지우지 않고 표준 오류로 알린다(WP-2720).
+  // clear-ok 는 잠금과 무관하게 지운다 — 낡은 「비워도 됨」이 남아 새 입력 뒤 /clear 가 들어가지 않게(코드 리뷰).
+  // 종료 코드는 0 그대로(훅이 부르는 도구), 사람 글 기록(human)은 잠금과 무관해 쓴다.
+  const d = aiDir();
+  mkdirSync(join(d, 'state'), { recursive: true });
+  writeFileSync(join(d, 'state', 'clear-ok-WP'), ago(100));
+  writeFileSync(join(d, 'state', 'wake-next-WP'), '123\n');
+  mkdirSync(join(d, 'state', 'poke-WP.lock'), { recursive: true });
+  writeFileSync(join(d, 'state', 'poke-WP.lock', 'owner'), `${process.pid}\n`); // 살아 있는 주인 — 넘겨받지 못한다
+  // GW_SEEN_LOCK_TRIES 로 기다림을 0.2초로 줄인다 — 시험이 3초를 기다리지 않게(WP-2720 리뷰 후속).
+  const r = run('gw-clear-mark', ['seen', d, '%9', 'human'], { env: { GW_TMUX: 'false', GENIA_WORKS_PROJECT: 'WP', GW_SEEN_LOCK_TRIES: '2' } });
+  assert.equal(r.status, 0);
+  assert.equal(r.stdout, '');
+  assert.match(r.stderr, /poke 잠금을 잡지 못해 wake-next.*\(WP\)/);
+  assert.equal(existsSync(join(d, 'state', 'clear-ok-WP')), false);
+  assert.equal(existsSync(join(d, 'state', 'wake-next-WP')), true);
+  assert.ok(existsSync(join(d, 'state', 'human-WP')));
+  // 남은 wake-next 를 judge·poke·sweep 이 지울 수 있게 입력 받음 표시를 남긴다.
+  assert.match(readFileSync(join(d, 'state', 'input-WP'), 'utf8'), /^\d{10}\n$/);
+  assert.ok(existsSync(join(d, 'state', 'poke-WP.lock')));
+});
+
+test('gwClearMark_seen_writesHumanMarkBeforeWaitingForPokeLock', async () => {
+  // 잠금을 기다리는 동안(최대 3초)에도 human-<키> 와 입력 표시는 이미 있어야 한다 — sweep 의 try_clear 가 사람 글 기록 없이 /clear 를 넣지 못하게(WP-2720 리뷰 후속).
+  const d = aiDir();
+  mkdirSync(join(d, 'state', 'poke-WP.lock'), { recursive: true });
+  writeFileSync(join(d, 'state', 'poke-WP.lock', 'owner'), `${process.pid}\n`); // 살아 있는 주인
+  writeFileSync(join(d, 'state', 'wake-next-WP'), '123\n');
+  let done = false;
+  const p = runAsync('gw-clear-mark', ['seen', d, '%9', 'human'], { GW_TMUX: 'false', GENIA_WORKS_PROJECT: 'WP', GW_SEEN_LOCK_TRIES: '30' }).then((r) => { done = true; return r; });
+  // 부하에서 셸이 늦게 떠도 기록이 보일 때까지 기다린다 — 그때 스크립트는 아직 잠금(최대 3초)을 기다리는 중이어야 한다.
+  await until(() => existsSync(join(d, 'state', 'human-WP')) && existsSync(join(d, 'state', 'input-WP')));
+  assert.equal(done, false, '잠금을 기다리는 중에 이미 기록이 있어야 한다');
+  const r = await p;
+  assert.match(r.stderr, /poke 잠금을 잡지 못해 wake-next/);
+});
+
+test('gwClearMark_seen_silentWhenLockHeldButNoWakeNext', () => {
+  // 지울 wake-next 가 없으면 잠금을 못 잡아도 표준 오류는 비어 있다(헛된 안내 없음) — 입력 표시만 남는다(WP-2720 코드 리뷰).
+  const d = aiDir();
+  mkdirSync(join(d, 'state', 'poke-WP.lock'), { recursive: true });
+  writeFileSync(join(d, 'state', 'poke-WP.lock', 'owner'), `${process.pid}\n`);
+  const r = run('gw-clear-mark', ['seen', d, '%9', 'notice'], { env: { GW_TMUX: 'false', GENIA_WORKS_PROJECT: 'WP', GW_SEEN_LOCK_TRIES: '2' } });
+  assert.equal(r.status, 0);
+  assert.equal(r.stderr, '');
+  assert.ok(existsSync(join(d, 'state', 'input-WP')));
+});
+
+test('gwClearMark_seen_removesFilesUnderPokeLock', () => {
+  // 잠금을 잡으면 두 파일을 지우고, 하위 셸이 끝나 잠금 폴더도 남지 않으며, 표준 오류는 비어 있다(WP-2720).
+  const d = aiDir();
+  mkdirSync(join(d, 'state'), { recursive: true });
+  writeFileSync(join(d, 'state', 'clear-ok-WP'), ago(100));
+  writeFileSync(join(d, 'state', 'wake-next-WP'), '123\n');
+  const r = run('gw-clear-mark', ['seen', d, '%9', 'human'], { env: { GW_TMUX: 'false', GENIA_WORKS_PROJECT: 'WP' } });
+  assert.equal(r.status, 0);
+  assert.equal(r.stderr, '');
+  assert.equal(existsSync(join(d, 'state', 'clear-ok-WP')), false);
+  assert.equal(existsSync(join(d, 'state', 'wake-next-WP')), false);
+  assert.equal(existsSync(join(d, 'state', 'input-WP')), false, '잠금을 잡아 wake-next 를 지웠으면 입력 표시도 지운다');
+  assert.equal(existsSync(join(d, 'state', 'poke-WP.lock')), false);
+});
+
 tmuxTest('gwClearMark_seen_resolvesPaneKey', async (t) => {
   // loop·notice 는 그 키 표시만 지우고, human 은 human-<키> 를 쓴다(다른 키 표시는 그대로).
   const { wrapper, tmux, d } = pokeSetup(t);
@@ -4332,6 +4406,64 @@ tmuxTest('poke(이슈 키 없음): 판정 none 이어도 키 잠금을 다른 po
   assert.equal(readFileSync(wakeNext(d, 'WP'), 'utf8').trim(), before);
   assert.equal(f.statuses(), '');
   assert.match(log(), /^poke WP wakecheck-none$/m);
+});
+
+// ---- WP-2720 리뷰 후속 — seen 이 poke 잠금을 못 잡아 wake-next 를 못 지워도 입력 받음 표시(input-<키>)로 결국 지운다.
+tmuxTest('poke(이슈 키 없음): 입력 받음 표시가 있으면 판정 none 이어도 wake-next 를 다시 쓰지 않고 지운다(일하는 칸을 IDLE 로 덮지 않는다)', async (t) => {
+  const { wrapper, tmux, d, log } = pokeSetup(t);
+  await fakeClaudePane(wrapper, tmux, 'WP', IDLE);
+  const f = judgeFakes(d, 'none same 2026-12-04T10:00:00Z');
+  mkdirSync(join(d, 'state'), { recursive: true });
+  writeFileSync(wakeNext(d, 'WP'), `${nowSec() - 5}\n`);
+  writeFileSync(join(d, 'state', 'input-WP'), `${nowSec()}\n`);
+  const r = await runAsync('agent-events', ['poke', d, 'WP'], { ...sweepEnv(wrapper), ...f.env });
+  assert.equal(r.status, 0);
+  assert.equal(existsSync(wakeNext(d, 'WP')), false, 'wake-next 를 다시 쓰지 않고 지운다');
+  assert.equal(existsSync(join(d, 'state', 'input-WP')), false);
+  assert.equal(f.statuses(), '', '일하는 칸에 IDLE 을 알리지 않는다');
+  assert.match(log(), /^poke WP wakecheck-none$/m);
+});
+
+tmuxTest('sweep: 입력 받음 표시가 있으면 판정·poke 없이 wake-next 와 표시를 지운다', async (t) => {
+  const { d, wp, f, sweep } = await judgeSweep(t, { out: 'none same 2026-12-04T10:00:00Z', next: nowSec() + 1000 });
+  writeFileSync(join(d, 'state', 'input-WP'), `${nowSec()}\n`);
+  await sweep();
+  await settle();
+  assert.equal(existsSync(wakeNext(d, 'WP')), false);
+  assert.equal(existsSync(join(d, 'state', 'input-WP')), false);
+  assert.equal(f.checks(), '');
+  assert.equal(wp.typed(), '');
+});
+
+tmuxTest('sweep: 입력 받음 표시가 있어도 키 잠금을 쥔 쪽이 있으면 건드리지 않고 다음 sweep 으로 미룬다', async (t) => {
+  const { d, f, sweep } = await judgeSweep(t, { out: 'work x', next: nowSec() + 1000 });
+  writeFileSync(join(d, 'state', 'input-WP'), `${nowSec()}\n`);
+  mkdirSync(join(d, 'state', 'poke-WP.lock'), { recursive: true });
+  writeFileSync(join(d, 'state', 'poke-WP.lock', 'owner'), `${process.pid}\n`); // 살아 있는 주인 — 넘겨받지 못한다
+  await sweep();
+  await settle();
+  assert.ok(existsSync(wakeNext(d, 'WP')));
+  assert.ok(existsSync(join(d, 'state', 'input-WP')));
+  assert.equal(f.checks(), '');
+});
+
+tmuxTest('sweep: 칸이 없는 키의 입력 받음 표시는 지운다(같은 키의 새 칸이 옛 표시로 wake-next 를 잃지 않게)', async (t) => {
+  const { d, sweep } = await judgeSweep(t, { out: 'work x', next: nowSec() + 1000 });
+  writeFileSync(join(d, 'state', 'input-ZZ'), `${nowSec()}\n`);
+  await sweep();
+  await settle();
+  assert.equal(existsSync(join(d, 'state', 'input-ZZ')), false);
+});
+
+tmuxTest('poke(이슈 키 없음): /loop 를 넣으면 입력 받음 표시도 지운다', async (t) => {
+  const { wrapper, tmux, d } = pokeSetup(t);
+  const wp = await fakeClaudePane(wrapper, tmux, 'WP', IDLE);
+  const f = judgeFakes(d, 'work changed');
+  mkdirSync(join(d, 'state'), { recursive: true });
+  writeFileSync(wakeNext(d, 'WP'), `${nowSec() - 5}\n`);
+  await runAsync('agent-events', ['poke', d, 'WP', 'WP-1', 'assigned'], { ...sweepEnv(wrapper), ...f.env });
+  await until(() => wp.typed() === `${LOOP}\n`);
+  assert.equal(existsSync(join(d, 'state', 'input-WP')), false);
 });
 
 tmuxTest('sweep: 넘긴 칸은 1시간 넘게 쉬어도 판정 none 이면 넣지 않는다', async (t) => {
