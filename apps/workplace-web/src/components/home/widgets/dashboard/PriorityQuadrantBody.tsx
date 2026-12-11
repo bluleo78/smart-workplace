@@ -101,7 +101,10 @@ export default function PriorityQuadrantBody({
                         className="flex items-center gap-2 rounded px-1 py-1 text-sm hover:bg-muted/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/50"
                       >
                         <Icon className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
-                        <span className="truncate">{item.title}</span>
+                        {/* 잘린 제목을 호버로 전부 읽게 title 에 전체 제목을 둔다(WP-2727, WP-2468 과 같은 방식) */}
+                        <span className="truncate" title={item.title}>
+                          {item.title}
+                        </span>
                       </Link>
                       <span className="block truncate pl-5 text-xs text-ai-accent">{item.reason}</span>
                     </li>

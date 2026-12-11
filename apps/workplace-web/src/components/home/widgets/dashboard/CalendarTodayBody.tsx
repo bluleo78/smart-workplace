@@ -105,7 +105,10 @@ export default function CalendarTodayBody({
                   <span aria-hidden className={cn('size-1.5 shrink-0 rounded-full', DOT_CLASS[kind])} />
                   {label}
                 </span>
-                <span className="truncate">{ev.title}</span>
+                {/* 잘린 제목을 호버로 전부 읽게 title 에 전체 제목을 둔다(WP-2727, WP-2468 과 같은 방식) */}
+                <span className="truncate" title={ev.title}>
+                  {ev.title}
+                </span>
               </Link>
             </li>
           )
