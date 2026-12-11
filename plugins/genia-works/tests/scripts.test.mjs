@@ -2538,6 +2538,31 @@ test('gw-status: 이슈 작업은 하트비트가 실제로 나갈 때(<키>.hb.
   }
 });
 
+test('gw-status: find 가 성공 기록(.hb.ok)을 읽지 못하면 「최근 아님」으로 보아 키 없는 WORKING — 실패가 죽은 작업을 가리지 않는다 (WP-2715 리뷰 후속)', async () => {
+  run('gw-keys', ['add', 'ai-dev'], { input: 'ak_FAKE_DEV\n' });
+  const srv = await fakeStatusServer({ body: '{"desired":"RUN"}' });
+  const main = fullTestMain();
+  // .hb.ok 를 찾을 때만 실패하는 가짜 find — 나머지 호출(bg-job 등)은 진짜 find 로 넘긴다.
+  const realFind = spawnSync('sh', ['-c', 'command -v find'], { encoding: 'utf8' }).stdout.trim();
+  const fakeDir = mkdtempSync(join(tmpdir(), 'gw-fakefind-'));
+  writeFileSync(join(fakeDir, 'find'), `#!/bin/sh\nfor a in "$@"; do\n  case "$a" in *.hb.ok) exit 1 ;; esac\ndone\nexec ${realFind} "$@"\n`);
+  chmodSync(join(fakeDir, 'find'), 0o755);
+  try {
+    startIssueJob(main, 'WP-9');
+    // 성공 기록은 방금 만들어져 최근이고 .hb 도 비어 있다 — 진짜 find 면 키를 싣는다(대조).
+    const env = issueJobEnv(srv, main);
+    await runAsync('gw-status', ['IDLE', '', '2026-11-01T12:00:00+09:00'], env);
+    assert.equal(statusBody(srv.reqs[0].body).issueKey, 'WP-9');
+    // 같은 상태에서 find 만 실패하게 하면 키 없는 WORKING.
+    await runAsync('gw-status', ['IDLE', '', '2026-11-01T12:00:00+09:00'], { ...env, PATH: `${fakeDir}:${env.PATH}` });
+    assert.deepEqual(statusBody(srv.reqs[1].body), { state: 'WORKING', generation: 7, nextCheckAt: '2026-11-01T12:00:00+09:00' });
+  } finally {
+    job(['stop', main, 'WP-9']);
+    srv.close();
+    rmSync(fakeDir, { recursive: true, force: true });
+  }
+});
+
 test('gw-status: 바꿔 보낸 보고에 서버가 DRAIN·RESTART 로 답하면 이슈 작업도 green 도 HOLD 로 바꿔 낸다 (WP-2715 최종 리뷰)', async () => {
   run('gw-keys', ['add', 'ai-dev'], { input: 'ak_FAKE_DEV\n' });
   const issueMain = fullTestMain();

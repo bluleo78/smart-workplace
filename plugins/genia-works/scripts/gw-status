@@ -94,6 +94,7 @@ case "$_gs_issue_max" in '' | *[!0-9]*) _gs_issue_max=480 ;; esac
 #      신원 키가 없거나 이슈 키 형식이 아니면 gw-heartbeat 는 아무것도 보내지 않고 0 으로 끝나 <이름>.hb(오류 줄) 가 비어 남으므로, 비어 있음만으로는 「나감」을 알 수 없다.
 #   ② <이름>.hb 가 비어 있다 — 가장 최근 호출이 실패하지 않았다(실패 줄이 있으면 거짓).
 #   ③ 성공 기록이 최근이다(기본 30분, GW_STATUS_HB_FRESH_MIN) — 곁 루프만 죽은 채 작업이 살아 있으면 기록이 낡아 키를 싣지 않는다.
+#      「최근」은 긍정 판정(gw_newer_than_min)이라 find 가 실패하거나 시각을 못 읽으면 「최근 아님」 — 키를 싣지 않는다(WP-2715 리뷰 후속).
 # 기준 30분은 곁 루프 간격(GW_BG_HEARTBEAT_SEC, 기본 600초)의 몇 배다 — 간격을 30분 넘게 늘리면 이 기준(GW_STATUS_HB_FRESH_MIN)도 함께 늘린다.
 # 키를 실으면 서버가 이 AI 를 이슈를 든 것으로 보아 반응 있음으로 보므로, 안 나가는 작업에 키를 실으면 죽은 작업이 가려진다.
 gw_status_hb_ok() {
@@ -101,7 +102,7 @@ gw_status_hb_ok() {
   _gh_fresh=${GW_STATUS_HB_FRESH_MIN:-30}
   case "$_gh_fresh" in '' | *[!0-9]*) _gh_fresh=30 ;; esac
   [ "$_gh_fresh" -gt 0 ] 2>/dev/null || _gh_fresh=30
-  ! gw_older_than_min "$1.hb.ok" "$_gh_fresh"
+  gw_newer_than_min "$1.hb.ok" "$_gh_fresh"
 }
 # running 인 bg-job 을 훑어 일하는 중인 작업을 고른다(WP-2715) — 고른 작업 이름을 _gs_job 에, 보고에 실을 이슈 키를 _gs_job_key 에 둔다(없으면 빈 값). MAIN 은 $_gs_main.
 # 값을 전역 변수로 돌려주므로 $( ) 로 부르지 않는다(하위 셸은 변수를 못 돌려준다).
