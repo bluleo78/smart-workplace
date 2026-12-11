@@ -61,7 +61,7 @@ _ws_nl='
 # origin/main 의 첫 부모 줄(SHA 목록) — ws_train_merged 가 처음 쓸 때 한 번만 구한다.
 _ws_fp=""
 # origin/main 이력을 담을 임시 파일(ws_load_main 이 처음 필요할 때 채운다). 이 스크립트의 EXIT trap 은 이것뿐이다(remove 는
-# 저장소 잠금을 잡으면 gw_dir_lock 이 trap 을 덮으므로 임시 파일과 잠금을 함께 지우는 trap 으로 다시 건다).
+# 저장소 잠금을 잡으면 gw_dir_lock 이 trap 을 덮으므로 임시 파일을 늘 지우고 잠금은 내 것일 때만 지우는 trap 으로 다시 건다).
 # 만들지 못하면 빈 값 — 그때 patch 바뀐 커밋은 모두 올리지 않은 것으로 센다.
 _ws_mlf=$(mktemp 2>/dev/null) || _ws_mlf=""
 trap 'rm -f "$_ws_mlf"' EXIT
@@ -482,8 +482,10 @@ cmd_remove() {
     if [ "$_ws_target" = - ]; then echo "kept - $2: 다른 정리가 도는 중"; else echo "kept $_ws_target: 다른 정리가 도는 중"; fi
     exit 3
   }
-  # gw_dir_lock 이 EXIT trap 을 잠금 폴더 삭제로 덮어썼다 — 시작 때 만든 임시 파일(_ws_mlf)도 같이 지우도록 다시 건다.
-  trap 'rm -f "$_ws_mlf"; rm -rf "$_ws_lockdir"' EXIT
+  # gw_dir_lock 이 EXIT trap 을 잠금 폴더 삭제로 덮어썼다 — 임시 파일(_ws_mlf)도 지우도록 다시 건다. 임시 파일은 늘 지우되 잠금 폴더는
+  # owner 가 내 키(_gw_lock_key)일 때만 지운다(WP-2712): 오래 걸려 잠금을 넘겨받혔으면 새 주인의 잠금을 지우지 않는다. owner 가 비었거나
+  # 없어도 지우지 않는다 — 넘겨받는 쪽이 owner 를 아직 못 적은 틈일 수 있고, 남은 빈 잠금은 gw_dir_lock 이 1분 뒤 넘겨받는다.
+  trap 'rm -f "$_ws_mlf"; if [ "$(cat "$_ws_lockdir/owner" 2>/dev/null)" = "$_gw_lock_key" ]; then rm -rf "$_ws_lockdir"; fi' EXIT
 
   ws_find_base
   _ws_path="" _ws_branch=- _ws_lock=- _ws_rd=""

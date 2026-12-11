@@ -3,7 +3,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync, spawn } from 'node:child_process';
-import { mkdtempSync, mkdirSync, writeFileSync, existsSync, rmSync, readFileSync, symlinkSync, realpathSync, chmodSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, writeFileSync, existsSync, rmSync, readFileSync, symlinkSync, realpathSync, chmodSync, readdirSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -934,6 +934,51 @@ test('worktree-sweep remove: 주인이 죽은 잠금은 넘겨받아 지우고, 
   const k = sweep(['remove', main, '-', 'WP-5']);
   assert.equal(k.status, 3, k.stderr);
   assert.equal(existsSync(state(main, 'sweep.lock')), false);
+});
+
+/**
+ * 'worktree remove' 로 부르면 fakeAction 을 한 번 하고 실제 git 으로 넘기는 가짜 git 을 만들어, sweep() 의 env 에 더할 PATH 를 돌려준다
+ * — 정리가 잠금 안에서 워크트리를 지우는 순간(trap 이 이미 걸린 뒤)에 owner 를 바꾸거나 지우는 데 쓴다.
+ */
+function fakeGitPath(t, fakeAction) {
+  const dir = mkdtempSync(join(tmpdir(), 'gw-fakegit-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const real = spawnSync('sh', ['-c', 'command -v git'], { encoding: 'utf8' }).stdout.trim();
+  const p = join(dir, 'git');
+  writeFileSync(p, `#!/bin/sh\ncase " $* " in *" worktree remove "*) ${fakeAction} ;; esac\nexec "${real}" "$@"\n`);
+  chmodSync(p, 0o755);
+  return `${dir}:${process.env.PATH}`;
+}
+
+test('worktree-sweep remove: 정리 도중 잠금이 다른 주인에게 넘어갔으면 끝날 때 그 새 주인의 sweep.lock 을 지우지 않는다 (WP-2712)', (t) => {
+  const main = repo(t);
+  const w = addWorktree(main, 'WP-1', 'fix/wp-1');
+  const owner = state(main, 'sweep.lock', 'owner');
+  const fakePath = fakeGitPath(t, `printf 'other-owner-key\\n' > "${owner}"`);
+  // 임시 파일(_ws_mlf)이 어디에 남는지 보려고 TMPDIR 을 비어 있는 폴더로 고정한다.
+  const tmp = mkdtempSync(join(tmpdir(), 'gw-sweeptmp-'));
+  t.after(() => rmSync(tmp, { recursive: true, force: true }));
+  const r = sweep(['remove', main, w, 'WP-1'], { PATH: fakePath, TMPDIR: tmp });
+  assert.equal(r.status, 0, r.stderr);
+  assert.equal(r.stdout, `removed ${w}\n`);
+  // 새 주인의 잠금은 그대로 남는다.
+  assert.equal(readFileSync(state(main, 'sweep.lock', 'owner'), 'utf8'), 'other-owner-key\n');
+  // 임시 파일은 owner 와 상관없이 지운다.
+  assert.deepEqual(readdirSync(tmp), []);
+});
+
+test('worktree-sweep remove: 내가 잡은 sweep.lock 은 끝날 때 풀리고, owner 파일이 없으면 오류 없이 끝나되 잠금 폴더는 남긴다 (WP-2712)', (t) => {
+  const main = repo(t);
+  const w = addWorktree(main, 'WP-1', 'fix/wp-1');
+  const r = sweep(['remove', main, w, 'WP-1']);
+  assert.equal(r.status, 0, r.stderr);
+  assert.equal(existsSync(state(main, 'sweep.lock')), false);
+  // 정리 도중 owner 파일이 사라져도 오류 없이 끝나고, 내 것인지 확인할 수 없으니 엄격 일치라 잠금 폴더는 지우지 않는다.
+  const w2 = addWorktree(main, 'WP-2', 'fix/wp-2');
+  const e = sweep(['remove', main, w2, 'WP-2'], { PATH: fakeGitPath(t, `rm -f "${state(main, 'sweep.lock', 'owner')}"`) });
+  assert.equal(e.status, 0, e.stderr);
+  assert.equal(e.stdout, `removed ${w2}\n`);
+  assert.equal(existsSync(state(main, 'sweep.lock')), true);
 });
 
 test('worktree-sweep remove: 같은 저장소에 remove 둘을 동시에 띄우면 잠금이 풀릴 때까지 기다렸다 차례로 모두 removed 로 끝난다 (WP-2398)', async (t) => {
