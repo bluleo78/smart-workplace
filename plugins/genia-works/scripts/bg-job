@@ -11,12 +11,13 @@
 # 명령은 gw-test-lock 아래서 돈다 — 같은 AI 폴더의 무거운 작업과 겹치지 않게. 기다리는 동안도 running, 로그에 대기 줄.
 # stop 은 그룹째라 기다리는 잠금 프로세스도 끝난다(WP-2414).
 #
-# 파일은 MAIN/.work-loop/state/jobs/<이슈 키>.{log,exit,pid,dir,hb}:
+# 파일은 MAIN/.work-loop/state/jobs/<이슈 키>.{log,exit,pid,dir,hb,hb.ok}:
 # - log  : 명령의 표준 출력·오류(띄울 때마다 새로 쓴다)
 # - exit : 명령이 끝나면 종료 코드 한 줄 — 임시 파일에 쓰고 mv 해 반쯤 쓴 값을 읽지 않게 한다
 # - pid  : 띄운 셸의 "<pid>-<시작 시각>"(gw_proc_key). pid 는 다시 쓰이므로 시작 시각까지 맞아야 같은 작업으로 본다.
 #          띄울 때 시작 시각을 못 읽었으면 "<pid>-" 로 남기고, 그때는 pid 가 살아 있는지만 본다(stop 은 그 pid 에 직접 신호를 보내지 않고 그룹에만)
-# - hb   : 이슈 키 작업의 하트비트 실패 줄 — 가장 최근 호출의 표준 오류만(성공이면 비어 있다)(WP-2693)
+# - hb   : 이슈 키 작업의 하트비트 실패 줄 — 가장 최근 호출의 표준 오류만(성공이면 비어 있다)(WP-2693). 비어 있음만으로는 「나갔다」를 알 수 없다 — 신원이 없어 보내지 않는 호출도 비어 남는다
+# - hb.ok: gw-heartbeat 가 응답 200·204 를 받았을 때만 쓰는 성공 기록(GW_HEARTBEAT_OK_FILE) — 수정 시각이 마지막 성공이다. gw-status 가 이슈 키를 싣을지 이것과 .hb 로 정한다(WP-2715). 띄울 때·stop·clear 가 지운다
 # - dir  : 작업 폴더의 실제 경로(gw_real_dir) 한 줄 — 워크트리 정리(worktree-sweep ws_any_running)가 작업을 폴더로 가른다(WP-1637)
 # 작업은 새 세션(setsid — macOS 는 perl POSIX::setsid)으로 띄운다. 부른 Bash 도구·claude 세션의 프로세스 그룹과 떨어져
 # 그쪽이 끝나도 같이 죽지 않고, 띄운 셸이 그룹 대표라 stop 이 명령의 자식(E2E·gradle)까지 함께 끝낸다.
@@ -105,7 +106,7 @@ bj_signal() {
   fi
 }
 
-# 이 키의 작업 파일(log·exit·pid·dir·hb)을 모두 지운다 — stop·clear 가 같이 쓴다.
+# 이 키의 작업 파일(log·exit·pid·dir·hb·hb.ok)을 모두 지운다 — stop·clear 가 같이 쓴다.
 bj_remove_files() {
   rm -f "$_bj_base.log" "$_bj_base.exit" "$_bj_base.pid" "$_bj_base.dir" "$_bj_base.hb" "$_bj_base.hb.ok"
 }

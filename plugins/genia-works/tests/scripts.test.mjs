@@ -5049,6 +5049,9 @@ test('gw-heartbeat: GW_HEARTBEAT_OK_FILE 은 응답 200·204 일 때만 만들�
     const good = await runAsync('gw-heartbeat', ['WP-1'], { GENIA_WORKS_AS: 'ai-dev', GENIA_WORKS_API_URL: okSrv.url, GW_HEARTBEAT_OK_FILE: ok });
     assert.deepEqual([good.status, good.stdout, good.stderr], [0, '', '']);
     assert.equal(existsSync(ok), true);
+    // 성공 기록을 쓸 수 없어도(폴더 없음) 종료 0 이고 오류 줄을 내지 않는다 — 오류 줄이 .hb 로 가면 성공한 하트비트가 실패로 보인다.
+    const unwritable = await runAsync('gw-heartbeat', ['WP-1'], { GENIA_WORKS_AS: 'ai-dev', GENIA_WORKS_API_URL: okSrv.url, GW_HEARTBEAT_OK_FILE: join(dir, 'no-such-dir', 'WP-1.hb.ok') });
+    assert.deepEqual([unwritable.status, unwritable.stdout, unwritable.stderr], [0, '', '']);
   } finally {
     okSrv.close();
     failSrv.close();
