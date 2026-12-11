@@ -104,7 +104,8 @@ export function ChannelBrowser({
               className="flex items-center gap-2 rounded-md px-2 py-1.5 text-sm hover:bg-accent/50"
             >
               <Hash className="h-4 w-4 shrink-0 text-muted-foreground" />
-              <span className="flex-1 truncate">{channelBareName(c.name)}</span>
+              {/* WP-2743: 말줄임으로 잘린 채널 이름을 호버 title 로 전체 읽게 한다(사이드바 채널 행과 같은 방식). */}
+              <span className="flex-1 truncate" title={channelBareName(c.name)}>{channelBareName(c.name)}</span>
               <span className="text-xs text-muted-foreground">{c.memberCount}명</span>
               {c.member ? (
                 <span className="text-xs text-muted-foreground">참여 중</span>
