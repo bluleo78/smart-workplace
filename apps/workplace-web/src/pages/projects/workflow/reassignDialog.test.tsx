@@ -113,10 +113,18 @@ describe('담당 바꾸기 창', () => {
     const { user, posts } = setup({ roleKey: null, reassignCandidates: live, memberList: [] })
     expect(await screen.findByRole('checkbox', { name: '김' })).toBeChecked()
     expect(screen.getByText('구현 · 노드에 직접 지정')).toBeInTheDocument()
+    expect(screen.getByRole('list', { name: '직접 지정 구성원' })).toBeInTheDocument()
     await user.click(screen.getByRole('checkbox', { name: '박' }))
     await user.click(screen.getByRole('checkbox', { name: '김' }))
     await user.click(screen.getByRole('button', { name: '바꾸기' }))
     await waitFor(() => expect(posts).toEqual([{ nodeKey: 'impl', expectedRevision: 4, assigneeIds: [2] }]))
+  })
+
+  test('directNodeOnlyCurrent_guideSaysDirectAssignment_WP2697', async () => {
+    // 직접 지정 노드에 지금 담당뿐이면 역할이 아니라 「이 노드의 직접 지정」에 더하라고 안내한다.
+    setup({ roleKey: null, reassignCandidates: cur })
+    expect(await screen.findByText('바꿀 수 있는 다른 구성원이 없어요. 워크플로우 담당 지정에서 이 노드의 직접 지정에 사람을 더해 주세요.')).toBeInTheDocument()
+    expect(screen.queryByText('바꿀 수 있는 다른 구성원이 없어요. 워크플로우 담당 지정에서 역할에 사람을 더해 주세요.')).not.toBeInTheDocument()
   })
 
   test('liveCandidatesOnlyCurrent_showsGuide', async () => {

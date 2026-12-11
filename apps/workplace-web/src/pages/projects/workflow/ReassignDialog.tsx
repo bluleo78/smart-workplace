@@ -1,5 +1,5 @@
 // 진행 중 노드의 「담당 바꾸기」 창(WP-2242) — 실행 상세와 이슈 카드가 함께 쓴다. RecoverDialog 와 같은 모양.
-// 왜: 노드 담당이 자리를 비우거나 막혔을 때 관리자가 같은 역할의 다른 구성원으로 사람 손으로 바꾼다. 후보는 그 노드가 맡은 역할의 구성원뿐.
+// 왜: 노드 담당이 자리를 비우거나 막혔을 때 관리자가 같은 역할의 다른 구성원으로 사람 손으로 바꾼다. 후보는 그 노드가 맡은 역할의 구성원, 역할 없이 노드에 직접 지정했으면 그 지정 구성원뿐(WP-2697).
 import { Bot, User } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
@@ -22,7 +22,7 @@ interface Props {
   projectKey: string
   /** 창을 열 때의 run.revision — 호출자가 고정해 넘긴다(창이 열린 동안 쿼리가 새로 고쳐져도 이 값으로 보낸다). */
   revision: number
-  /** 담당을 바꿀 노드의 키·이름·맡은 역할 키 */
+  /** 담당을 바꿀 노드의 키·이름·맡은 역할 키 — 역할 키가 없으면 노드 직접 지정 노드로 보고 문구를 그에 맞춘다(WP-2697) */
   node: { key: string; name?: string | null; roleKey?: string | null }
   /** 실행이 고정한 버전의 모델 — 역할 구성원(memberUsernames)을 여기서 읽는다. 못 읽었으면 undefined(후보가 없어 안내만 보인다). */
   model: WorkflowModel | undefined
@@ -122,11 +122,16 @@ function ReassignBody({
       <div className="space-y-3 text-sm">
         {noOther ? (
           <div className="space-y-1">
-            <p className="text-muted-foreground">바꿀 수 있는 다른 구성원이 없어요. 워크플로우 담당 지정에서 역할에 사람을 더해 주세요.</p>
+            {/* 직접 지정 노드(WP-2697)는 역할이 없으니 「이 노드의 직접 지정」에 더하라고 안내한다 */}
+            <p className="text-muted-foreground">
+              {node.roleKey
+                ? '바꿀 수 있는 다른 구성원이 없어요. 워크플로우 담당 지정에서 역할에 사람을 더해 주세요.'
+                : '바꿀 수 있는 다른 구성원이 없어요. 워크플로우 담당 지정에서 이 노드의 직접 지정에 사람을 더해 주세요.'}
+            </p>
             <Link className="text-primary hover:underline" to={`/projects/${projectKey}/workflow`}>워크플로우 열기</Link>
           </div>
         ) : (
-          <ul aria-label="역할 구성원" className="space-y-1">
+          <ul aria-label={node.roleKey ? '역할 구성원' : '직접 지정 구성원'} className="space-y-1">
             {candidates.map((m) => {
               const isCurrent = currentIds.includes(m.userId)
               return (
