@@ -60,6 +60,17 @@ function byKey(a, b) {
 }
 
 /**
+ * 머지 커밋 제목의 이슈 키 — `merge:` 바로 뒤 첫 토큰이 `WP-<숫자>` 일 때 그 키 하나만 쓴다.
+ * 제목에 섞인 다른 키(예: `merge: WP-2700 WP-2603 회귀로 …` — 앞 PR 제목을 그대로 붙인 것)가
+ * 포함 이슈로 새는 것을 막는다. 첫 토큰이 키가 아니면(릴리스 노트 머지 등) 키로 보지 않는다.
+ */
+export function mergeSubjectKey(subject) {
+  const rest = subject.slice(subject.indexOf(':') + 1).trim();
+  const first = rest.split(/\s+/)[0] ?? '';
+  return /^WP-\d+$/.test(first) ? first : null;
+}
+
+/**
  * 버전 자리: 깨지는 변경 → major, feat → minor, 그 밖 → patch. 커밋이 없으면 null(릴리스할 것 없음).
  * 내부 변경(테스트·리팩터·배포 도구 — 노트에서 빠지는 것)은 자리를 올리지 않는다(버전과 노트가 어긋나지 않게).
  */
@@ -85,31 +96,49 @@ export function nextVersion(baseVersion, bump) {
 /**
  * 노트 초안에 쓸 요약 — 이슈 키별로 커밋을 묶고, 내부 커밋만 있는 이슈는 internal 로 표시한다.
  * 키가 없는 커밋은 따로 모은다(사용자 체감 변경일 수 있어 버리지 않는다).
- * `merged` 는 머지 커밋 항목 — 개발 커밋에 없는 키만 더한다(머지의 internal 은 들려온 개발 커밋으로 따로 정한 값).
+ * `merged` 는 머지 커밋 항목 — 개발 커밋에 없는 키만 더하고(머지의 internal 은 들려온 개발 커밋으로 따로 정한 값),
+ * 머지끼리 같은 키는 제목을 합치고 internal 은 AND 로 합친다(먼저 온 머지만 남지 않게).
+ * 머지가 키를 잡아 들여온 커밋(`brought`)은 키 없는 커밋 목록에서 뺀다 — 같은 변경이
+ * unkeyed 와 이슈 항목에 두 번 나오지 않는다(WP-2603 재현).
  */
 export function summarize(commits, merged = []) {
   const issues = new Map();
   const unkeyed = [];
+  // 개발 커밋이 이미 잡은 키 — 그 키의 internal·제목은 머지 항목이 바꾸지 못한다.
+  const devKeys = new Set();
   for (const c of commits) {
     if (c.keys.length === 0) {
       unkeyed.push({ sha: c.sha.slice(0, 12), subject: c.subject, internal: c.internal });
       continue;
     }
     for (const key of c.keys) {
+      devKeys.add(key);
       const entry = issues.get(key) ?? { key, subjects: [], internal: true };
       entry.subjects.push(c.subject);
       entry.internal &&= c.internal;
       issues.set(key, entry);
     }
   }
-  // 머지 커밋 제목에만 있는 키 — 개발 커밋이 이미 잡은 키는 머지 항목이 internal·제목을 바꾸지 않게 건너뛴다.
+  // 머지 커밋 제목에만 있는 키 — 개발 커밋이 잡은 키는 건너뛰고, 머지끼리 같은 키는 제목을 합친다.
+  // devKeys 필터는 plan(../prepare.mjs)에도 같은 이유로 있다 — 한쪽만 고치면 규칙이 어긋나 두 곳을 같이 고친다.
+  const broughtShas = new Set();
   for (const m of merged) {
     for (const key of m.keys) {
-      if (issues.has(key)) continue;
-      issues.set(key, { key, subjects: [m.subject], internal: m.internal });
+      if (devKeys.has(key)) continue;
+      const entry = issues.get(key);
+      if (entry === undefined) {
+        issues.set(key, { key, subjects: [m.subject], internal: m.internal });
+      } else {
+        entry.subjects.push(m.subject);
+        entry.internal &&= m.internal;
+      }
+      for (const sha of m.brought ?? []) broughtShas.add(sha.slice(0, 12));
     }
   }
-  return { issues: [...issues.values()].sort((a, b) => byKey(a.key, b.key)), unkeyed };
+  return {
+    issues: [...issues.values()].sort((a, b) => byKey(a.key, b.key)),
+    unkeyed: unkeyed.filter((u) => !broughtShas.has(u.sha)),
+  };
 }
 
 /** 노트 파일명의 semver(확장자 제외) — 앱의 parseReleaseNote 와 같은 규칙(x.y.z, 릴리스 태그는 프리릴리스 없음). */

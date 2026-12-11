@@ -12,7 +12,7 @@ import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import { abandonedReleases, defaultExec, findBase } from './lib/build.mjs';
 import { isMainModule } from './lib/cli.mjs';
-import { LOG_FORMAT, bumpOf, checkNote, nextVersion, parseCommits, summarize } from './lib/prepare.mjs';
+import { LOG_FORMAT, bumpOf, checkNote, mergeSubjectKey, nextVersion, parseCommits, summarize } from './lib/prepare.mjs';
 import { compareVersions, isVersionTag, parseVersion } from './lib/semver.mjs';
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
@@ -43,15 +43,28 @@ export function plan({ to = 'HEAD', base, baseVersion, exec = defaultExec, repoR
   const commits = parseCommits(git('log', '--no-merges', `--format=${LOG_FORMAT}`, range));
   // 머지 커밋은 자리 계산(bump)·내부 판정에 못 쓰므로 개발 커밋만 위에서 모은다(WP-2688).
   // 다만 제목의 `merge: <키>` 에만 키가 있는 경우가 있어(검토자 AI 의 머지) --merges 를 따로 읽어, 개발 커밋에 없는 키만 더한다.
+  // 머지 제목의 키는 `merge:` 바로 뒤 첫 토큰 하나만 쓴다 — 제목에 섞인 다른 키가 포함 이슈로 새지 않게(리뷰 후속).
+  // devKeys 는 summarize 안에도 같은 규칙으로 한 번 더 있다(공개 함수라서) — 두 곳을 같이 고친다.
   const devKeys = new Set(commits.flatMap((c) => c.keys));
   const merged = [];
   for (const m of parseCommits(git('log', '--merges', `--format=${LOG_FORMAT}`, range))) {
-    const newKeys = m.keys.filter((k) => !devKeys.has(k));
-    if (newKeys.length === 0) continue;
+    const key = mergeSubjectKey(m.subject);
+    if (key === null) {
+      // 첫 토큰으로 못 잡은 머지 — 제목에 키처럼 보이는 줄이 있으면 조용히 빠지지 않게 알린다(리뷰 후속).
+      if (/\bWP-\d+\b/.test(m.subject)) log(`⚠ 머지 제목의 키를 첫 토큰으로 잡지 못했다: ${m.subject}`);
+      continue;
+    }
+    if (devKeys.has(key)) continue;
     // 머지로만 잡힌 키의 internal — 머지 자체로는 판정할 수 없어 그 머지가 들려온 개발 커밋으로 정한다.
     // 들려온 커밋이 하나라도 내부 변경이 아니면 false, 하나도 없으면(빈 병합) false.
-    const brought = parseCommits(git('log', '--no-merges', `--format=${LOG_FORMAT}`, `${m.sha}^1..${m.sha}`));
-    merged.push({ subject: m.subject, keys: newKeys, internal: brought.length > 0 && brought.every((c) => c.internal) });
+    const broughtCommits = parseCommits(git('log', '--no-merges', `--format=${LOG_FORMAT}`, `${m.sha}^1..${m.sha}`));
+    merged.push({
+      subject: m.subject,
+      keys: [key],
+      internal: broughtCommits.length > 0 && broughtCommits.every((c) => c.internal),
+      // 머지가 키를 잡아 들여온 커밋 — summarize 가 그 커밋을 unkeyed 에서 빼게 한다(같은 변경 두 번 방지).
+      brought: broughtCommits.map((c) => c.sha),
+    });
   }
   // 핫픽스 브랜치는 patch 만 — 기능 커밋을 cherry-pick 해도 main 의 다음 minor 와 겹치지 않게.
   // to 가 HEAD 여도 브랜치 이름으로 판정한다(SHA·태그면 이름이 없어 핫픽스로 보지 않는다).
