@@ -21,6 +21,11 @@ public record AssigneeInfo(
     return UserKind.isAgent(kind) && AgentRuntime.INTERNAL.equals(agentRuntime);
   }
 
+  /** 외부·내부 실행 AI 구성원인지 — 워크플로우의 AI 판별(작업 행·담당 가용성 안전망)이 같은 기준을 쓴다. */
+  public boolean isAgent() {
+    return isExternalAgent() || isInternalAgent();
+  }
+
   /** 응답·이력용 사용자 요약. */
   public UserSummary toSummary() {
     return new UserSummary(id, username, name, kind);

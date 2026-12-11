@@ -57,11 +57,13 @@ public class WorkflowReassignService {
   private final WorkflowRunViews views;
   private final WorkflowAgentWorkBridge agentWorkBridge;
   private final UserRepository userRepository;
+  private final WorkflowAssigneeAvailabilityGuard availabilityGuard;
 
   /**
    * 지금 노드의 담당을 바꾼다. 거절: 활성 실행 없음·이슈 닫힘 409 NOT_ACTIVE, revision·nodeKey 다름 409 STALE, 관리자 아님 403
    * NOT_MANAGER, 빈 목록 422 ASSIGNEE_REQUIRED, 그 노드 후보 밖 422 ASSIGNEE_NOT_IN_ROLE, 지금 담당과 같음 422
-   * ASSIGNEE_UNCHANGED.
+   * ASSIGNEE_UNCHANGED, AI 가 바꾸는데 새 담당 AI 가 꺼짐·새 작업 받기 꺼짐(agent_task 노드) 422
+   * WORKFLOW_ASSIGNEE_UNAVAILABLE(WP-2482).
    *
    * @return 변경 뒤 실행 view
    */
@@ -115,6 +117,9 @@ public class WorkflowReassignService {
     if (previous.size() == next.size() && previous.containsAll(next)) {
       throw WorkflowException.fromViolation(MoveViolation.assigneeUnchanged());
     }
+    // AI 관리자가 일을 시작할 수 없는(꺼짐·새 작업 받기 꺼짐) AI 로 바꾸면 일이 멈추므로 쓰기 전에 거절한다(WP-2482).
+    // 새로 더하는 담당만 본다 — 남겨 두는 지금 담당 때문에 도울 AI 를 더하는 변경까지 막지 않게.
+    availabilityGuard.check(actorId, node, next, previous);
 
     // 4. 쓰기
     Instant now = WorkflowRunService.now();

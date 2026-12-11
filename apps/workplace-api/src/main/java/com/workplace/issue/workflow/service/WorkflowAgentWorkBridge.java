@@ -1118,7 +1118,7 @@ public class WorkflowAgentWorkBridge {
     return ids.stream()
         .distinct()
         .flatMap(id -> infos.stream().filter(i -> id.equals(i.id())).limit(1))
-        .filter(i -> i.isExternalAgent() || i.isInternalAgent())
+        .filter(AssigneeInfo::isAgent)
         .toList();
   }
 }

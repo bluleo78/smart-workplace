@@ -107,6 +107,7 @@ public class WorkflowRunService {
   private final WorkflowRunWriter writer;
   private final WorkflowRunViews views;
   private final WorkflowAgentWorkBridge agentWorkBridge;
+  private final WorkflowAssigneeAvailabilityGuard assigneeAvailabilityGuard;
   private final IssueChatPoster chatPoster;
   // 질문 챗 글의 스테이징 파일 자리표시(WP-1634)를 챗 첨부·파일 이름으로 바꾼다(WP-2093).
   private final IssueBodyImageService bodyImageService;
@@ -710,6 +711,16 @@ public class WorkflowRunService {
 
     // 담당(설계 §9) — 조치(onError·옮기기)와 같은 계산을 쓴다(원장 R1).
     List<Long> next = plan.resolution().assignees();
+    // 안전망(WP-2482): AI 가 꺼졌거나 새 작업을 안 받는 AI 를 담당으로 명시해 넘기면 아무것도 쓰기 전에 거절한다.
+    // 방문 상한 초과·도착 노드 없음이면 머무는 노드가 없어 검사하지 않는다. 요청이 명시해 확정된 담당만 보고(자동 배정은 판정하지
+    // 않는다), 이미 이슈 담당인 AI 는 맡던 일을 잇는 것이라 뺀다.
+    if (route.stopNode() != null && !route.limitExceeded() && req.assigneeIds() != null) {
+      assigneeAvailabilityGuard.check(
+          actorId,
+          model.nodes().get(route.stopNode()),
+          req.assigneeIds().stream().filter(next::contains).toList(),
+          before.issueAssignees());
+    }
     AssigneeDiff diff =
         assigneeDiff(
             before.issueAssignees(), leaving.workflowAssignedIds(), next, route.limitExceeded());

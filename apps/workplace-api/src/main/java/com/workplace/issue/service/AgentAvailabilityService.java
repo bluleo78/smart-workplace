@@ -40,7 +40,7 @@ import org.springframework.web.server.ResponseStatusException;
 public class AgentAvailabilityService {
 
   /** 한 번에 물을 수 있는 이름 수 상한. */
-  static final int MAX_USERNAMES = 50;
+  public static final int MAX_USERNAMES = 50;
 
   /** 쉼표로 쪼갠 원본 조각 수 상한 — 공백·중복을 걸러내기 전의 입력 크기를 막는다. */
   static final int MAX_RAW_PIECES = 200;
