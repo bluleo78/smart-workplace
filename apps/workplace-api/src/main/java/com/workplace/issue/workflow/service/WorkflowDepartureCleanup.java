@@ -6,7 +6,6 @@ import com.workplace.issue.repository.IssueAssigneeRepository;
 import com.workplace.issue.repository.IssueRepository;
 import com.workplace.project.repository.ProjectMemberRepository;
 import java.util.ArrayList;
-import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -41,8 +40,14 @@ import org.springframework.transaction.support.TransactionTemplate;
  *
  * <p>이슈마다 짧은 트랜잭션 하나(WP-2413 코드 리뷰): 이슈 id 오름차순으로 「이슈 행 잠금 → 지금 이슈 담당 읽기 → 단건 규칙」을 한 트랜잭션에서 한다. 활성
  * 실행은 단건 규칙이 잠금 아래에서 직접 읽으므로 탈퇴 커밋 뒤에 활성이 된 실행도 놓치지 않는다(잠금 없는 사전 거름 없음). 한 이슈가 실패해도 다음 이슈는 계속하고,
- * 일시적 DB 오류(교착 패자·잠금 획득 실패·트랜잭션 시작 실패)만 최대 {@value #MAX_ATTEMPTS}번 시도한다. 그 사이 다시 구성원이 된 사람은 노드 담당에
- * 남기려고 모든 이슈의 빠진 사람에서 뺀다(구성원 읽기는 잠금 없는 일반 조회).
+ * 일시적 DB 오류(교착 패자·잠금 획득 실패·트랜잭션 시작 실패)와 실행 revision 충돌만 최대 {@value #MAX_ATTEMPTS}번 시도한다. 다시 구성원이 된
+ * 사람은 노드 담당에 남기려고 이슈마다 잠금 뒤에 구성원 여부를 다시 읽어 뺀다(잠금 없는 일반 조회) — 정리 도중 다시 들어온 사람도 뒤 이슈에서 빠지지 않는다. 다만
+ * 재가입은 이슈 행을 잠그지 않아, 이 읽기와 이 이슈 트랜잭션 커밋 사이에 커밋된 재가입은 놓칠 수 있다(창을 좁힐 뿐 닫지 않는다). 새 구성원 행은 기존 행 잠금(FOR
+ * SHARE)으로 막히지 않아 닫으려면 재가입 경로까지 바꿔야 하므로 받아들인다 — 놓치면 다시 들어온 AI 를 사람이 노드 담당에 다시 넣는다.
+ *
+ * <p>revision 충돌(WP-2413 리뷰 후속): 이슈 행을 잠가도 실행 행을 먼저 잠그는 경로(prepareMove 의 반응 없음 풀기 등)가 그 사이 실행을 앞으로
+ * 옮길 수 있다. 단건 규칙은 그때 {@link IllegalStateException} 을 던지는데, 새 트랜잭션에서 실행을 다시 읽으면 맞게 적용되므로 영구 실패로 버리지
+ * 않고 다시 시도한다.
  */
 @Slf4j
 @Component
@@ -98,8 +103,8 @@ public class WorkflowDepartureCleanup {
   }
 
   /**
-   * 이벤트의 테넌트로 RLS 를 세우고 정리한다. ① 그 사이 다시 구성원이 된 사람을 모든 이슈의 빠진 사람에서 뺀다(잠금 없는 읽기 — 구성원 잠금을 쥐지 않는다) ②
-   * 이슈를 id 오름차순으로 하나씩 짧은 트랜잭션에서 정리한다. 실패는 경고만 남기고 삼킨다(탈퇴는 이미 커밋됐다).
+   * 이벤트의 테넌트로 RLS 를 세우고 이슈를 id 오름차순으로 하나씩 짧은 트랜잭션에서 정리한다(다시 구성원이 된 사람은 이슈마다 잠금 뒤에 거른다). 실패는 경고만 남기고
+   * 삼킨다(탈퇴는 이미 커밋됐다).
    */
   public void run(ProjectAssigneesDepartedEvent e) {
     try {
@@ -114,31 +119,22 @@ public class WorkflowDepartureCleanup {
   }
 
   private void cleanAll(ProjectAssigneesDepartedEvent e) {
-    Set<Long> everyone = new HashSet<>();
-    e.removedByIssue().values().forEach(everyone::addAll);
-    // 탈퇴 커밋과 이 정리 사이 다시 구성원이 된 사람 — 노드 담당에 남기는 것이 맞다.
-    Set<Long> rejoined =
-        memberRepository
-            .findMemberUserIdsByProjects(Map.of(e.projectId(), everyone))
-            .getOrDefault(e.projectId(), Set.of());
     for (Long issueId : e.removedByIssue().keySet().stream().sorted().toList()) {
-      List<Long> gone = new ArrayList<>(e.removedByIssue().get(issueId));
-      gone.removeAll(rejoined);
-      if (gone.isEmpty()) {
-        continue;
-      }
-      cleanIssue(e, issueId, gone);
+      cleanIssue(e, issueId, e.removedByIssue().get(issueId));
     }
   }
 
-  /** 한 이슈를 정리한다. 일시적 DB 오류면 짧게 쉬고 다시, 그 밖의 실패·시도 소진은 경고 뒤 다음 이슈로 넘어간다(이슈 단위 격리). */
+  /**
+   * 한 이슈를 정리한다. 일시적 DB 오류·실행 revision 충돌이면 짧게 쉬고 새 트랜잭션에서 다시, 그 밖의 실패·시도 소진은 경고 뒤 다음 이슈로 넘어간다(이슈 단위
+   * 격리).
+   */
   private void cleanIssue(ProjectAssigneesDepartedEvent e, long issueId, List<Long> gone) {
     for (int attempt = 1; ; attempt++) {
       try {
-        tx.executeWithoutResult(s -> applyOne(issueId, gone, e.actorId()));
+        tx.executeWithoutResult(s -> applyOne(e.projectId(), issueId, gone, e.actorId()));
         return;
       } catch (RuntimeException ex) {
-        if (attempt < MAX_ATTEMPTS && isTransient(ex)) {
+        if (attempt < MAX_ATTEMPTS && isRetryable(ex)) {
           backoff(attempt);
           continue;
         }
@@ -154,10 +150,11 @@ public class WorkflowDepartureCleanup {
   }
 
   /**
-   * 이슈 하나의 정리(트랜잭션 안). 이슈 행을 쓰기 잠그고 → 그 잠금 아래에서 지금 이슈 담당을 읽어 다시 담당이 된 사람을 빼고 → 단건 규칙(AI 만, 사람은
-   * 그대로)을 건다. 잠금 뒤에 읽으므로 담당 교체와 겹쳐도 어긋나지 않는다.
+   * 이슈 하나의 정리(트랜잭션 안). 이슈 행을 쓰기 잠그고 → 그 잠금 아래에서 지금 이슈 담당과 지금 구성원을 읽어 다시 담당·구성원이 된 사람을 빼고 → 단건 규칙(AI
+   * 만, 사람은 그대로)을 건다. 이슈 담당은 잠금 뒤에 읽으므로 담당 교체와 겹쳐도 어긋나지 않는다. 재가입은 이슈 행을 잠그지 않아 구성원 읽기와 커밋 사이의 재가입은
+   * 놓칠 수 있다(클래스 주석).
    */
-  void applyOne(long issueId, List<Long> gone, Long actorId) {
+  void applyOne(long projectId, long issueId, List<Long> gone, Long actorId) {
     // 삭제된 이슈는 잠금에서 빠져 건너뛴다 — 이슈를 지울 때 활성 실행이 함께 취소되므로(WorkflowAgentWorkBridge) 삭제 이슈에 노드 담당 정리가 필요한
     // 활성 실행은 없다.
     if (!issueRepository.lockActiveById(issueId)) {
@@ -165,15 +162,27 @@ public class WorkflowDepartureCleanup {
     }
     List<Long> remaining = new ArrayList<>(gone);
     remaining.removeAll(assigneeRepository.findUserIdsByIssue(issueId));
+    if (remaining.isEmpty()) {
+      return;
+    }
+    // 탈퇴 커밋 뒤 다시 구성원이 된 사람 — 노드 담당에 남기는 것이 맞다(구성원 잠금은 쥐지 않는 일반 조회).
+    remaining.removeAll(
+        memberRepository
+            .findMemberUserIdsByProjects(Map.of(projectId, Set.copyOf(remaining)))
+            .getOrDefault(projectId, Set.of()));
     if (!remaining.isEmpty()) {
       bridge.onIssueAssigneesRemoved(issueId, remaining, actorId);
     }
   }
 
-  /** 다시 시도해 볼 만한 일시적 DB 오류인가 — 교착 패자·잠금 획득 실패 등 TransientDataAccessException, 트랜잭션(커넥션) 시작 실패. */
-  private static boolean isTransient(RuntimeException ex) {
+  /**
+   * 새 트랜잭션에서 다시 해 볼 만한 실패인가 — 교착 패자·잠금 획득 실패 등 TransientDataAccessException, 트랜잭션(커넥션) 시작 실패, 단건
+   * 규칙의 실행 revision 충돌(IllegalStateException — 다시 읽으면 맞게 적용된다).
+   */
+  private static boolean isRetryable(RuntimeException ex) {
     return ex instanceof TransientDataAccessException
-        || ex instanceof CannotCreateTransactionException;
+        || ex instanceof CannotCreateTransactionException
+        || ex instanceof IllegalStateException;
   }
 
   private static void backoff(int attempt) {
