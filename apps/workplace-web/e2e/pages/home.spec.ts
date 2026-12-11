@@ -243,6 +243,54 @@ test('카탈로그 위젯 — 긴 표시 이름에도 헤더 아이콘은 16px �
   expect(icon?.height).toBe(16)
 })
 
+// ── 최소 터치 타겟 24px (WP-2735) ─────────────────────────────────────────
+// 디자인 시스템 §I(WCAG 2.5.8) — 아이콘만 있는 단추도 박스가 24×24 이상이어야 한다. jsdom 은 박스 크기를 못 재므로 E2E.
+
+test('편집 — 드래그 핸들은 최소 터치 타겟 24×24 이상이다 (WP-2735)', { tag: '@layout' }, async ({
+  authenticatedPage: page,
+}) => {
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await mockWidgets(page)
+  await mockApi(page, 'GET', '/api/v1/me/dashboard', layout(['my_tasks']))
+  await page.goto('/')
+  await page.getByTestId('dashboard-edit-toggle').click()
+  await expectWidgetBodiesLoaded(page, ['my_tasks'])
+
+  const handle = page.getByTestId('widget-drag-handle')
+  await expect(handle).toBeVisible()
+  const box = (await handle.boundingBox())!
+  expect(box.width).toBeGreaterThanOrEqual(24)
+  expect(box.height).toBeGreaterThanOrEqual(24)
+  // 단추 박스만 키우고 안의 격자 아이콘은 16px 그대로.
+  const icon = (await handle.locator('svg').boundingBox())!
+  expect(icon.width).toBe(16)
+  expect(icon.height).toBe(16)
+})
+
+test('메일 CTA 닫기 단추는 24×24 이상이고 CTA 줄 높이는 그대로다 (WP-2735)', { tag: '@layout' }, async ({
+  authenticatedPage: page,
+}) => {
+  await page.setViewportSize({ width: 1440, height: 900 })
+  // 메일 분류가 꺼져 있고(mail() 의 classificationActive=false) dismiss 한 적 없는 새 컨텍스트 — 일반 모드에서 CTA 가 보인다.
+  await mockWidgets(page)
+  await mockApi(page, 'GET', '/api/v1/me/dashboard', layout(['synthesis']))
+  await page.goto('/')
+
+  const cta = page.getByTestId('dashboard-mail-cta')
+  await expect(cta).toBeVisible()
+  const close = cta.getByRole('button', { name: '닫기' })
+  const box = (await close.boundingBox())!
+  expect(box.width).toBeGreaterThanOrEqual(24)
+  expect(box.height).toBeGreaterThanOrEqual(24)
+  // 닫기 단추가 커져도 CTA 줄이 늘지 않는다(-my-1 로 상하 여백 상쇄) — 줄 높이는 py-2(8+8) + 문구 줄 높이(16) + 테두리(1+1) = 34px
+  // (-my-1 가 없으면 단추 24px 때문에 42px 로 늘어난다) — 렌더 차이를 감안해 36px 이하로 본다.
+  const ctaBox = (await cta.boundingBox())!
+  expect(ctaBox.height).toBeLessThanOrEqual(36)
+  const icon = (await close.locator('svg').boundingBox())!
+  expect(icon.width).toBe(14)
+  expect(icon.height).toBe(14)
+})
+
 // ── 편집 모드 — 실제 드래그·키보드 조작 ───────────────────────────────────
 
 test('편집 — 드래그로 위젯 순서 변경 → 저장 시 PUT payload 순서 반영', { tag: '@input' }, async ({
