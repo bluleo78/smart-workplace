@@ -366,9 +366,13 @@ gw_dir_lock() {
   esac
   _gw_tries=${_gw_tries#"${_gw_tries%%[!0]*}"}
   _gw_tries=${_gw_tries:-0}
-  # 내 키는 mkdir 앞에서 만든다 — mkdir 로 잡은 뒤 ps 를 부르는 사이(수십 ms)에 owner 가 비어 있으면, 그때 끝난 옛 주인의 EXIT trap 이 새 주인의 폴더를 지운다.
+  # 내 키는 mkdir 앞에서 만든다 — mkdir 로 잡은 뒤 ps 를 부르면 owner 가 빈 틈이 수십 ms 로 늘어난다. 그 틈에 죽으면 주인 없는 잠금이 남아
+  # 1분 동안(gw_owner_stale 의 주인 없음 판정) 다른 호출이 모두 바쁨이 되므로 틈을 짧게 둔다.
   # ps 가 시작 시각을 못 읽으면 pid 만 적는다(그때는 살아 있는지로만 본다).
-  _gw_lock_key=$({ gw_proc_key $$ || echo $$; } 2>/dev/null)
+  # 전역(_gw_lock_key·_gw_lock_dir)에는 잡은 뒤에야 넣는다(WP-2434) — 잡지 못한 시도가 이미 잡은 내 잠금의 키를 덮어 EXIT trap 이 내 잠금을 못 풀게 되는 것을 막는다.
+  _gw_try_key=$(gw_proc_key $$ 2>/dev/null)
+  # 키를 못 만들었거나 비면(ps·fork 실패) $$ 로 — 빈 키는 빈 owner 와 같아 「적은 뒤 다시 읽기」가 쓰기 실패를 못 가린다.
+  [ -n "$_gw_try_key" ] || _gw_try_key=$$
   while ! mkdir "$1" 2>/dev/null; do
     _gw_owner=$(cat "$1/owner" 2>/dev/null)
     if gw_owner_stale "$1" "$_gw_owner"; then
@@ -378,11 +382,22 @@ gw_dir_lock() {
     _gw_tries=$((_gw_tries - 1))
     sleep 0.1
   done
-  printf '%s\n' "$_gw_lock_key" > "$1/owner" 2>/dev/null
+  printf '%s\n' "$_gw_try_key" > "$1/owner" 2>/dev/null
+  # 적은 뒤 다시 읽어 내 키인지 본다 — 디스크 가득처럼 printf 가 0 을 돌려주고도 내용이 빠질 수 있다(종료 코드만 보면 빈 owner 잠금이 남는다).
+  if [ "$(cat "$1/owner" 2>/dev/null)" != "$_gw_try_key" ]; then
+    # owner 를 못 적었다 — 주인 없는 잠금은 1분간 남에게 바쁨이 되므로 그대로 두지 않고 지운 뒤 실패로 돌려준다(WP-2434).
+    # 다시 읽어 비어 있을 때만 지운다 — 그 사이 누가 넘겨받아 owner 를 적었으면 그 잠금은 남의 것이다.
+    if [ -z "$(cat "$1/owner" 2>/dev/null)" ]; then
+      rm -rf "$1"
+    fi
+    return 1
+  fi
+  _gw_lock_key=$_gw_try_key
   _gw_lock_dir=$1
-  # 끝날 때 owner 가 다른 프로세스의 키로 바뀌었으면(오래 걸려 잠금을 넘겨받혔다) 그 새 주인의 잠금을 지우지 않는다(WP-2425). owner 가 비었으면(쓰기 실패) 내 잠금으로 보고 푼다.
+  # 끝날 때 owner 가 내 키일 때만 지운다 — 다른 프로세스의 키로 바뀌었으면(오래 걸려 잠금을 넘겨받혔다) 새 주인의 잠금을 지우지 않는다(WP-2425).
+  # owner 가 비었거나 없는 것도 내 잠금이 아니다 — 넘겨받는 쪽이 비운 채 새 주인을 적는 중일 수 있어 지우면 그 잠금이 깨진다(WP-2434).
   # if 로 써서 set -e 아래에서도 trap 이 중간에 끊기지 않는다.
-  trap '_gw_lock_now=$(cat "$_gw_lock_dir/owner" 2>/dev/null); if [ -z "$_gw_lock_now" ] || [ "$_gw_lock_now" = "$_gw_lock_key" ]; then rm -rf "$_gw_lock_dir"; fi' EXIT
+  trap 'if [ "$(cat "$_gw_lock_dir/owner" 2>/dev/null)" = "$_gw_lock_key" ]; then rm -rf "$_gw_lock_dir"; fi' EXIT
 }
 
 # tmux 세션·창 이름 — tmux 는 이름의 . 과 : 를 _ 로 바꿔 저장한다. 미리 바꿔 두어야 다시 부를 때 세션·칸 찾기가 맞는다.
