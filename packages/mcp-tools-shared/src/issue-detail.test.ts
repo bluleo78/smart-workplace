@@ -97,6 +97,13 @@ describe('normalizeIssueDetail relations·externalLinks (WP-887)', () => {
     const d = normalizeIssueDetail({ ...raw, history });
     for (const h of d.history!) expect(h.to).toEqual(mr);
   });
+
+  it('WP-2690: 작업 기록 정리 이력은 요약 JSON 을 객체로 푼다', () => {
+    const payload = { workerUsername: 'a@x', workerName: '클로드', fromState: 'WORKING' };
+    const history = [{ createdAt: '2026-12-11T00:00:00Z', eventType: 'AGENT_WORK_CANCELED', toValue: JSON.stringify(payload) }];
+    const d = normalizeIssueDetail({ ...raw, history });
+    expect(d.history![0].to).toEqual(payload);
+  });
 });
 
 describe('normalizeIssueDetail', () => {

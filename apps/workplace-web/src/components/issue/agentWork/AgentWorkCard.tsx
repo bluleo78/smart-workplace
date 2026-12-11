@@ -4,6 +4,7 @@
 import { AgentLastReport, AgentNextRun, AgentStateBadge } from '@/components/ai/agentWork/AgentWorkBits';
 import { AiLabel } from '@/components/ai/AiLabel';
 import { AI_CONTENT_CONTAINER_CLASS } from '@/components/ai/aiMarker';
+import { AgentWorkCancelButton } from '@/components/issue/agentWork/AgentWorkCancelButton';
 import { AssigneeAvatar } from '@/components/users/UserAvatar';
 import { isAgentQuestion, progressView } from '@/lib/agentWork';
 import { cn } from '@/lib/utils';
@@ -14,11 +15,17 @@ import type { AgentWorkView } from '@/types/issue';
  * 데스크톱(기본): 작업자마다 한 줄 [아바타 · 이름 · 상태(진행률 포함) · 최근 보고 · 다음 회차/마지막 보고]. 최근 보고는 한 줄 말줄임(마우스 올리면 전체),
  * 답해야 하는 질문은 읽어야 답할 수 있으므로 줄이지 않는다.
  * stacked(모바일): 폭이 좁아 [아바타 · 이름 · 상태 … 마지막 보고] / 최근 보고(두 줄) / 다음 회차 로 나눈다.
+ * 끊긴 행(무소식 WORKING = stale, 지난 예정 SCHEDULED = overdue)에는 「정리」 단추(WP-2690)가 마지막 보고 시간 옆에 붙는다 —
+ * 정리 권한자(canCancel) 또는 그 행의 작업자 본인(meId)에게만, 그리고 호출 화면이 이슈를 알려 줄 때(projectKey·issueNumber)만.
  */
 export function AgentWorkCard({
   list,
   onOpenChat,
   stacked = false,
+  projectKey,
+  issueNumber,
+  canCancel = false,
+  meId,
 }: {
   list?: AgentWorkView[];
   /**
@@ -28,6 +35,13 @@ export function AgentWorkCard({
    */
   onOpenChat: () => void;
   stacked?: boolean;
+  /** 「정리」 단추가 정리 요청을 보낼 이슈 — 둘 중 하나라도 없으면 단추를 그리지 않는다. */
+  projectKey?: string;
+  issueNumber?: number;
+  /** 상세 응답의 viewerCanCancelAgentWork — 이슈 담당자·보고자·프로젝트 OWNER·ADMIN. */
+  canCancel?: boolean;
+  /** 조회자 id — 작업자 본인은 권한 플래그 없이도 자기 행을 정리할 수 있다. */
+  meId?: number;
 }) {
   if (!list || list.length === 0) return null;
   return (
@@ -49,6 +63,19 @@ export function AgentWorkCard({
             />
           );
           const last = <AgentLastReport w={w} className="shrink-0 whitespace-nowrap" data-testid={`${id}-last`} />;
+          // 끊긴 행에서만, 정리할 수 있는 사람에게만. 서버가 다시 판정하므로(409·403) 화면은 보이기만 거른다.
+          const cancelable = Boolean((w.stale || w.overdue) && (canCancel || w.worker.id === meId));
+          // 단추는 항상 마운트해 두고 보임만 넘긴다 — 확인 창이 열린 사이 stale 이 풀려도 창이 사라지지 않게(단추만 숨는다).
+          const cancelButton =
+            projectKey != null && issueNumber != null ? (
+              <AgentWorkCancelButton
+                projectKey={projectKey}
+                issueNumber={issueNumber}
+                worker={w.worker}
+                state={w.state}
+                canCancel={cancelable}
+              />
+            ) : null;
           const nextRun = <AgentNextRun w={w} suffix="시작" className="shrink-0" data-testid={`${id}-next-run`} />;
           const who = (
             <>
@@ -64,7 +91,10 @@ export function AgentWorkCard({
               <li key={w.worker.id} className="min-w-0 space-y-1 text-sm" data-testid={id}>
                 <div className="flex min-w-0 items-center gap-2">
                   {who}
-                  <span className="ml-auto flex shrink-0">{last}</span>
+                  <span className="ml-auto flex shrink-0 items-center gap-2">
+                    {last}
+                    {cancelButton}
+                  </span>
                 </div>
                 {/* 터치 화면엔 마우스 올리기가 없어 질문은 전부, 나머지는 두 줄까지. break-keep 으로 한국어는 어절 단위로 줄바꿈. */}
                 {w.note && (
@@ -85,6 +115,7 @@ export function AgentWorkCard({
               </span>
               {nextRun}
               {last}
+              {cancelButton}
             </li>
           );
         })}

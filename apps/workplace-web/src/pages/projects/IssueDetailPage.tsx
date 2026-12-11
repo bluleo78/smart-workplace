@@ -682,7 +682,15 @@ export default function IssueDetailPage() {
               />
               {/* AI 진행(WP-1079) — 제목 아래·AI 현황 요약 위. 진행 중 작업이 없으면 스스로 숨고, 비서 가용성과 무관(작업은 구성원이 보고했다).
                   답변 필요 배지가 이슈 채팅을 연다(옛 질문 카드 대체). 모바일은 좁은 폭에 맞춰 작업자마다 여러 줄로 쌓는다. */}
-              <AgentWorkCard list={summary.agentWork} onOpenChat={openChat} stacked={isMobile} />
+              <AgentWorkCard
+                list={summary.agentWork}
+                onOpenChat={openChat}
+                stacked={isMobile}
+                projectKey={key}
+                issueNumber={issueNumber}
+                canCancel={data.viewerCanCancelAgentWork}
+                meId={user?.id}
+              />
               {/* AI 즉각 컨텍스트 카드 — 비서 있을 때만 렌더(#517). 자체 아우라 박스라 바 없이 분리. */}
               {aiAvailable && (
                 <IssueInstantContextCard

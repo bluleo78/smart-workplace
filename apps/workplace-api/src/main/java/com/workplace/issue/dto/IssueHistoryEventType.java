@@ -54,5 +54,8 @@ public enum IssueHistoryEventType {
   // payload(to_value) JSON: {iid, title, url, source, target}. 같은 MR 의 재열림도 MR_OPENED.
   MR_OPENED,
   MR_MERGED,
-  MR_CLOSED
+  MR_CLOSED,
+  // 끊긴 AI 작업 기록을 사람이 취소로 정리함(WP-2690) — payload(to_value) JSON: {workerUsername, workerName,
+  // fromState: WORKING|SCHEDULED}.
+  AGENT_WORK_CANCELED
 }

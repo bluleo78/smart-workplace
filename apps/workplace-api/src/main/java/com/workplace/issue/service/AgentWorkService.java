@@ -192,6 +192,17 @@ public class AgentWorkService {
   }
 
   /**
+   * 끊긴 작업 정리(WP-2690) — 이슈에서 이 작업자의 진행 중 행이 무소식·지난 예정이면 CANCELED 로 닫고 화면 갱신 알림을 낸다. 행이 그새 새 보고로
+   * 살아났거나 이미 닫혔으면 아무것도 하지 않고 false(호출자가 409 로 답한다). 닫기는 행만 — 워크플로우 실행·이슈 상태는 건드리지 않는다. actorId 는
+   * 정리한 사람이라 알림이 그 사람을 행위자로 싣는다.
+   */
+  public boolean cancelUnresponsive(IssueRow issue, long workerId, long actorId) {
+    if (repository.endActiveForWorkerIfUnresponsive(issue.id(), workerId) == 0) return false;
+    notifyChanged(issue, actorId);
+    return true;
+  }
+
+  /**
    * 서버가 대신 기록하는 작업을 끝낸다 — 이슈가 열려 있고 그 AI 가 아직 담당일 때만({@link #isLiveFor}). 끝났거나 담당에서 빠졌으면 종료·담당 해제가
    * 이미 기록을 닫았으므로 건드리지 않는다(WP-1315 — 한 번만 예약의 질문 기한 정리가 쓴다).
    */

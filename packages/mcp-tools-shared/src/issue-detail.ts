@@ -170,6 +170,8 @@ const JSON_PAYLOAD_EVENTS = new Set([
   'MR_OPENED',
   'MR_MERGED',
   'MR_CLOSED',
+  // WP-2690: 작업 기록 정리 이력 — 요약 JSON {workerUsername,workerName,fromState}.
+  'AGENT_WORK_CANCELED',
 ]);
 
 function stripHistoryKeys(v: unknown): unknown {

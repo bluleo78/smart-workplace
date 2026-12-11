@@ -15,6 +15,7 @@ import { type EditBarControls, MobileEditBar } from '@/components/mobile/MobileE
 import { RawSheetContent, RawSheetRoot } from '@/components/mobile/RawSheetContent';
 import { ShareSheetButton } from '@/components/share/ShareSheetButton';
 import { useProject } from '@/hooks/queries/useProjects';
+import { useAuth } from '@/hooks/useAuth';
 
 import { IssueChatButton } from '../components/chat/IssueChatButton';
 import { IssueChatSection } from '../components/chat/IssueChatSection';
@@ -54,6 +55,8 @@ export function PersonalTaskMobile({
 function PersonalTaskMobileContent({ projectKey, number, onClose }: { projectKey: string; number: number; onClose: () => void }) {
   const task = usePersonalTask(projectKey, number);
   const { q, update, data, shareTarget } = task;
+  // 끊긴 AI 작업 정리(WP-2690) — 작업자 본인 행 판정에 쓰는 조회자.
+  const { user: me } = useAuth();
   const project = useProject(projectKey);
   // 제목 편집 중이면 하단 줄이 [취소·저장] 바로 바뀐다(모바일 제목은 blur 저장이 없다 — WP-196 R5).
   const [titleControls, setTitleControls] = useState<EditBarControls | null>(null);
@@ -157,7 +160,15 @@ function PersonalTaskMobileContent({ projectKey, number, onClose }: { projectKey
                 fields={PERSONAL_FIELDS}
               />
               {/* AI 진행(WP-1372) — 팀 이슈와 같은 카드(모바일 세로 배치). 「답변 필요」 배지는 채팅 칸으로 이동한다. */}
-              <AgentWorkCard list={data.summary.agentWork} onOpenChat={chat.onOpenChat} stacked />
+              <AgentWorkCard
+                list={data.summary.agentWork}
+                onOpenChat={chat.onOpenChat}
+                stacked
+                projectKey={projectKey}
+                issueNumber={number}
+                canCancel={data.viewerCanCancelAgentWork}
+                meId={me?.id}
+              />
               <section aria-label="메모" className="space-y-1">
                 <h2 className="text-xs font-medium text-muted-foreground">메모</h2>
                 <p className="whitespace-pre-wrap text-sm text-muted-foreground [overflow-wrap:anywhere]">{data.body || '본문 없음'}</p>

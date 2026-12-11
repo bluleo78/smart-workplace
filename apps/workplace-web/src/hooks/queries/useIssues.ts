@@ -5,7 +5,7 @@ import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 
 import { issuesApi } from '../../api/issues';
-import { handleApiError } from '../../lib/api-error';
+import { handleApiError, isConflictError } from '../../lib/api-error';
 import type { CreateIssueRequest, IssueDetailResponse } from '../../types/issue';
 import { invalidateParentDetail } from './parentDetailInvalidation';
 import { issueReporterKeys } from './useIssueReporterOptions';
@@ -63,6 +63,23 @@ export function useCreateIssue(projectKey: string) {
     // 처음 상태가 삭제돼 없으면(WP-936) 상태 목록을 다시 받는다 — 실패 토스트는 호출부(생성 폼)가 서버 문구로 띄운다.
     onError: (e) => {
       refreshStatusesIfGone(qc, projectKey, e);
+    },
+  });
+}
+
+// 끊긴 AI 작업 기록 정리(WP-2690) — 성공·409(방금 새 보고가 와서 정리 안 됨)·404(이미 정리됐거나 사라짐) 모두 칸이 낡았으니
+// 상세와 AI 위임 작업 목록을 다시 받는다. 409 는 안내 토스트, 그 밖의 실패(404 포함)는 서버 문구의 일반 오류 토스트.
+export function useCancelAgentWork(projectKey: string, number: number) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (workerId: number) => issuesApi.cancelAgentWork(projectKey, number, workerId).then((r) => r.data),
+    onError: (e) => {
+      if (isConflictError(e)) toast.error('방금 새 보고가 와서 정리하지 않았습니다');
+      else handleApiError(e, '작업 기록을 정리하지 못했습니다');
+    },
+    onSettled: () => {
+      qc.invalidateQueries({ queryKey: issueKeys.detail(projectKey, number) });
+      qc.invalidateQueries({ queryKey: ['ai-tasks'] });
     },
   });
 }

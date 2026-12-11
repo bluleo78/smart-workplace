@@ -142,6 +142,8 @@ public class IssueService {
   private final IssueChangeNotifier changeNotifier;
   // WP-377: 상세 요약에 진행 중 AI 작업을 싣는다.
   private final AgentWorkService agentWorkService;
+  // 상세 응답의 정리 권한 플래그(WP-2690) — 정리 API 와 같은 판정을 쓴다.
+  private final AgentWorkCancelService agentWorkCancelService;
   // 닫힘·삭제 때 활성 워크플로우 실행을 취소한다(WP-1986).
   private final WorkflowAgentWorkBridge workflowBridge;
 
@@ -1312,7 +1314,13 @@ public class IssueService {
         scheduleSource,
         // 시간 기록(WP-2306) — 작업 기록 추가 가드(IssueWorklogService.add 의 assertMember)와 같은 멤버/ADMIN 판정.
         memberOrAdmin,
-        timeRollup);
+        timeRollup,
+        // 끊긴 AI 작업 정리(WP-2690) — 정리 API 와 같은 규칙(담당자·보고자·OWNER·ADMIN, 작업자 본인은 행마다라 제외). 정리할 행(무소식·지난
+        // 예정)이 있을 때만 판정한다 — 단추가 없는 대부분의 상세 조회에 역할 조회를 더하지 않으려는 것이다.
+        summaryResponse.agentWork() != null
+            && summaryResponse.agentWork().stream().anyMatch(w -> w.stale() || w.overdue())
+            && agentWorkCancelService.viewerCanCancel(
+                project, row, assignees.stream().map(UserSummary::id).toList(), callerId));
   }
 
   /**

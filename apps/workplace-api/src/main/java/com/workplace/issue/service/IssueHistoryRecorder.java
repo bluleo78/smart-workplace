@@ -467,6 +467,20 @@ public class IssueHistoryRecorder {
         issueId, actorId, eventType.name(), stringify(fromMinutes), stringify(toMinutes));
   }
 
+  /**
+   * 끊긴 AI 작업 기록 정리 한 건 기록(WP-2690). toValue JSON = {workerUsername, workerName, fromState}. 작업자 이름은
+   * 당시 값을 그대로 남겨 이름이 바뀌어도 이력이 그때 모습을 보여 준다. fromState 는 닫기 전 상태(WORKING 무소식·SCHEDULED 지난 예정).
+   */
+  public void recordAgentWorkCanceled(
+      Long actorId, long issueId, String workerUsername, String workerName, String fromState) {
+    Map<String, Object> body = new LinkedHashMap<>();
+    body.put("workerUsername", workerUsername);
+    body.put("workerName", workerName);
+    body.put("fromState", fromState);
+    historyRepository.insert(
+        issueId, actorId, IssueHistoryEventType.AGENT_WORK_CANCELED.name(), null, toJson(body));
+  }
+
   /** 외부 링크 이력에 남기는 한 시점의 값 — label 은 이 이슈 쪽 말(당시 값). */
   public record ExternalLinkSnapshot(String label, String key, String title, String url) {}
 
