@@ -554,3 +554,14 @@ describe('폴더 이름 다이얼로그 — 목록 재렌더 없음 (WP-2537)', 
     expect(JSON.stringify(bodies[0])).toContain('기획2')
   })
 })
+
+describe('긴 이름 툴팁', () => {
+  // WP-2736: 이름이 말줄임(truncate)으로 잘려도 호버 title 로 전체 이름을 읽게 한다 — 홈·이슈·프로젝트 목록(WP-2727·2728·2731)과 같은 방식.
+  test('폴더·파일 행의 말줄임 이름에 전체 이름 title 이 붙는다', async () => {
+    const longFolder = '매우긴이름회의록2026년12월분' + '최종검토의견취합본'.repeat(8)
+    const longFile = '매우긴파일이름보고서' + '최종본'.repeat(30) + '.txt'
+    await openDrive({ folders: [createFolder({ id: 10, name: longFolder })], files: [createFile({ id: 20, name: longFile })] })
+    expect(await screen.findByText(longFolder)).toHaveAttribute('title', longFolder)
+    expect(await screen.findByText(longFile)).toHaveAttribute('title', longFile)
+  })
+})
