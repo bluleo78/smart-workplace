@@ -4,7 +4,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
 import { createServer } from 'node:http';
-import { mkdtempSync, mkdirSync, writeFileSync, existsSync, rmSync, realpathSync, symlinkSync, chmodSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, writeFileSync, existsSync, rmSync, realpathSync, symlinkSync, chmodSync, readdirSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -73,17 +73,31 @@ function fixture(t) {
  * 가짜 서버 — GET /api/v1/projects/<키>/issues/<번호> 에 issues['<키>-<번호>'] 가 문자열이면 { summary: { status } } 와 200,
  * 숫자면 그 HTTP 코드로 답한다(없으면 404). 받은 요청(주소·인증 헤더)을 reqs 에 모은다.
  */
-async function fakeServer(issues, projects) {
+async function fakeServer(issues, projects, withRepo = projects) {
   const reqs = [];
   const projReqs = [];
   const server = createServer((req, res) => {
-    // 소속 목록(WP-2706) — projects 가 배열이면 그 키들로 200, 숫자면 그 코드, 없으면 404. reqs 에는 넣지 않는다.
-    if (req.url === '/api/v1/agent-runtime/me/projects') {
+    // 소속 목록(WP-2706 리뷰 후속) — GET /projects 의 viewerRole 있는 프로젝트. projects 가 배열이면 그 키들이 멤버(200),
+    // 숫자면 그 코드, 없으면 404. 멤버가 아닌 프로젝트(viewerRole null)도 하나 섞어 거르는지 본다. reqs 에는 넣지 않는다.
+    if (req.url.startsWith('/api/v1/projects?')) {
       projReqs.push({ url: req.url, auth: req.headers.authorization });
       const pc = Array.isArray(projects) ? 200 : (projects ?? 404);
       res.writeHead(pc, { 'Content-Type': 'application/json' });
       res.end(pc === 200
-        ? JSON.stringify(projects.map((k) => ({ projectKey: k, repositoryUrl: 'x', repositoryBranch: '' })))
+        ? JSON.stringify({
+          content: [...projects.map((k) => ({ key: k, viewerRole: 'MEMBER' })), { key: 'ADMINONLY', viewerRole: null }],
+          page: 0, size: 100, totalElements: projects.length + 1, totalPages: 1,
+        })
+        : `{"status":${pc}}`);
+      return;
+    }
+    // 맡는 프로젝트(저장소 연결이 있는 것만) — withRepo 의 키들. agent-sweep 은 이제 이것으로 떠난 저장소를 가리지 않는다.
+    if (req.url === '/api/v1/agent-runtime/me/projects') {
+      projReqs.push({ url: req.url, auth: req.headers.authorization });
+      const pc = Array.isArray(withRepo) ? 200 : (withRepo ?? 404);
+      res.writeHead(pc, { 'Content-Type': 'application/json' });
+      res.end(pc === 200
+        ? JSON.stringify(withRepo.map((k) => ({ projectKey: k, repositoryUrl: 'x', repositoryBranch: '' })))
         : `{"status":${pc}}`);
       return;
     }
@@ -477,11 +491,52 @@ test('agent-sweep: 소속 목록에 없는 저장소(떠난 저장소)는 이슈
       ['WP', 'removed WP-1'],
     ]);
     assert.deepEqual(srv.reqs.map((q) => q.url), ['/api/v1/projects/WP/issues/1']);
-    // 소속 목록은 시작에 한 번만 묻는다.
-    assert.equal(srv.projReqs.length, 1);
+    // AI 키 확인(맡는 프로젝트)과 소속 목록을 시작에 한 번씩만 묻는다.
+    assert.deepEqual(srv.projReqs.map((q) => q.url), ['/api/v1/agent-runtime/me/projects', '/api/v1/projects?page=0&size=100']);
     assert.equal(existsSync(join(old, '.claude', 'worktrees', 'OLD-1')), false);
     assert.equal(existsSync(join(old, '.claude', 'worktrees', 'OLD-2')), false);
     assert.equal(existsSync(w3), true);
+  } finally {
+    srv.close();
+  }
+});
+
+test('agent-sweep: 저장소 연결만 끊긴(소속은 그대로인) 프로젝트는 떠난 저장소로 보지 않고 이슈 상태대로 하며 폴더를 지우지 않는다 (WP-2706 리뷰 후속)', async (t) => {
+  const f = fixture(t);
+  const cut = f.repo('CUT');
+  const w1 = f.worktree(cut, 'CUT-1', 'feat/cut-1');
+  const w2 = f.worktree(cut, 'CUT-2', 'feat/cut-2');
+  // CUT 은 멤버지만 맡는 프로젝트(연결 저장소 있음) 목록에는 없다.
+  const srv = await fakeServer({ 'CUT-1': 'DONE', 'CUT-2': 'IN_PROGRESS' }, ['CUT', 'OTHER'], ['OTHER']);
+  try {
+    const r = await runAsync(f, 'agent-sweep', [f.aiDir], { GENIA_WORKS_API_URL: srv.url });
+    assert.equal(r.status, 0, r.stderr);
+    assert.deepEqual(lines(r.stdout), [
+      ['CUT', 'kept CUT-2: IN_PROGRESS'],
+      ['CUT', 'removed CUT-1'],
+    ]);
+    assert.deepEqual(srv.reqs.map((q) => q.url), ['/api/v1/projects/CUT/issues/1', '/api/v1/projects/CUT/issues/2']);
+    assert.equal(existsSync(w1), false);
+    assert.equal(existsSync(w2), true);
+    assert.equal(existsSync(cut), true);
+  } finally {
+    srv.close();
+  }
+});
+
+test('agent-sweep: AI 키가 아니면(맡는 프로젝트 조회 403) 그 키의 소속으로 떠난 저장소를 가리지 않는다 (WP-2706 리뷰 후속)', async (t) => {
+  const f = fixture(t);
+  const old = f.repo('OLD');
+  const w1 = f.worktree(old, 'OLD-1', 'feat/old-1');
+  // GET /projects 는 사람 키로도 되지만(소속 WP 만), /agent-runtime/me/projects 는 403.
+  const srv = await fakeServer({ 'OLD-1': 403 }, ['WP'], 403);
+  try {
+    const r = await runAsync(f, 'agent-sweep', [f.aiDir], { GENIA_WORKS_API_URL: srv.url });
+    assert.equal(r.status, 0, r.stderr);
+    assert.deepEqual(lines(r.stdout), [['OLD', 'kept OLD-1: 상태 확인 실패(6)']]);
+    assert.match(r.stderr, /AI 키 확인/);
+    assert.equal(existsSync(w1), true);
+    assert.equal(existsSync(old), true);
   } finally {
     srv.close();
   }
@@ -496,7 +551,7 @@ test('agent-sweep: 소속 목록이 비어 있으면(종료 0) 서버 착오일 
     const r = await runAsync(f, 'agent-sweep', [f.aiDir], { GENIA_WORKS_API_URL: srv.url });
     assert.equal(r.status, 0, r.stderr);
     assert.deepEqual(lines(r.stdout), [['OLD', 'kept OLD-1: 상태 확인 실패(6)']]);
-    assert.match(r.stderr, /맡는 프로젝트 목록이 비어/);
+    assert.match(r.stderr, /소속 프로젝트 목록이 비어/);
     assert.equal(existsSync(join(old, '.claude', 'worktrees', 'OLD-1')), true);
     assert.equal(existsSync(old), true);
   } finally {
@@ -747,6 +802,8 @@ test('agent-sweep: 지우고 나면 띄우기 잠금을 풀고, 남은 .<키>.tr
     assert.deepEqual(lines(r.stdout), [['OLD', 'removed repo']]);
     assert.equal(existsSync(old), false);
     assert.equal(existsSync(leftover), false);
+    // 옮겨 지운 쓰레기 폴더(mktemp -d 로 만든 .OLD.trash.*)도 남지 않는다.
+    assert.deepEqual(readdirSync(join(f.aiDir, 'repos')).filter((n) => n.startsWith('.OLD.trash.')), []);
     assert.equal(existsSync(join(f.aiDir, 'state', 'launch-OLD.lock')), false);
   } finally {
     srv.close();
