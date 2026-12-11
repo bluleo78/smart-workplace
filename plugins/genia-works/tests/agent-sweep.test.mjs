@@ -4,7 +4,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
 import { createServer } from 'node:http';
-import { mkdtempSync, mkdirSync, writeFileSync, existsSync, rmSync, realpathSync, symlinkSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, writeFileSync, existsSync, rmSync, realpathSync, symlinkSync, chmodSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -73,9 +73,20 @@ function fixture(t) {
  * 가짜 서버 — GET /api/v1/projects/<키>/issues/<번호> 에 issues['<키>-<번호>'] 가 문자열이면 { summary: { status } } 와 200,
  * 숫자면 그 HTTP 코드로 답한다(없으면 404). 받은 요청(주소·인증 헤더)을 reqs 에 모은다.
  */
-async function fakeServer(issues) {
+async function fakeServer(issues, projects) {
   const reqs = [];
+  const projReqs = [];
   const server = createServer((req, res) => {
+    // 소속 목록(WP-2706) — projects 가 배열이면 그 키들로 200, 숫자면 그 코드, 없으면 404. reqs 에는 넣지 않는다.
+    if (req.url === '/api/v1/agent-runtime/me/projects') {
+      projReqs.push({ url: req.url, auth: req.headers.authorization });
+      const pc = Array.isArray(projects) ? 200 : (projects ?? 404);
+      res.writeHead(pc, { 'Content-Type': 'application/json' });
+      res.end(pc === 200
+        ? JSON.stringify(projects.map((k) => ({ projectKey: k, repositoryUrl: 'x', repositoryBranch: '' })))
+        : `{"status":${pc}}`);
+      return;
+    }
     reqs.push({ url: req.url, auth: req.headers.authorization });
     const m = req.url.match(/^\/api\/v1\/projects\/([^/]+)\/issues\/(\d+)$/);
     const v = m ? issues[`${m[1]}-${m[2]}`] : undefined;
@@ -84,7 +95,7 @@ async function fakeServer(issues) {
     res.end(code === 200 ? JSON.stringify({ summary: { key: `${m[1]}-${m[2]}`, status: v }, body: '' }) : `{"status":${code}}`);
   });
   await new Promise((r) => server.listen(0, '127.0.0.1', r));
-  return { url: `http://127.0.0.1:${server.address().port}/api/v1`, reqs, close: () => server.close() };
+  return { url: `http://127.0.0.1:${server.address().port}/api/v1`, reqs, projReqs, close: () => server.close() };
 }
 
 /** 닫힌 포트 — 서버에 닿지 못하는 경우. */
@@ -389,7 +400,7 @@ test('agent-sweep: 서버에 닿지 못하면 아무것도 지우지 않고, 첫
     ['WP', 'kept WP-4: dirty'],
   ]);
   // 실패는 처음 한 번만 표준 오류로 알린다(그 뒤로는 묻지 않는다).
-  assert.equal((r.stderr.match(/서버에 닿지 못했습니다/g) ?? []).length, 1, r.stderr);
+  assert.equal((r.stderr.match(/gw-issue-status: 서버에 닿지 못했습니다/g) ?? []).length, 1, r.stderr);
   assert.equal(existsSync(join(main, '.claude', 'worktrees', 'WP-1')), true);
   assert.equal(existsSync(join(main, '.work-loop', 'state', 'notes', 'WP-3.md')), true);
   assert.equal(existsSync(join(ops, '.claude', 'worktrees', 'OPS-7')), true);
@@ -440,4 +451,322 @@ test('agent-sweep: 저장소를 받지 못하면(fetch 실패) 그 저장소는 
   const r = await runAsync(f, 'agent-sweep', [f.aiDir], { GENIA_WORKS_API_URL: DOWN });
   assert.equal(r.status, 0, r.stderr);
   assert.equal(r.stdout, 'WP\tskip fetch-failed\n');
+});
+
+// ---------------------------------------------------------------- WP-2706 떠난 저장소
+
+test('agent-sweep: 소속 목록에 없는 저장소(떠난 저장소)는 이슈 상태를 묻지 않고 ok·notes-only 를 지운다 (WP-2706)', async (t) => {
+  const f = fixture(t);
+  const wp = f.repo('WP');
+  const old = f.repo('OLD');
+  f.worktree(wp, 'WP-1', 'feat/wp-1');
+  f.worktree(old, 'OLD-1', 'feat/old-1');
+  f.worktree(old, 'OLD-2', 'feat/old-2');
+  const w3 = f.worktree(old, 'OLD-3', 'feat/old-3');
+  writeFileSync(join(w3, 'dirty.txt'), 'x');
+  const srv = await fakeServer({ 'WP-1': 'DONE', 'OLD-1': 403, 'OLD-2': 404 }, ['WP']);
+  try {
+    const r = await runAsync(f, 'agent-sweep', [f.aiDir], { GENIA_WORKS_API_URL: srv.url });
+    assert.equal(r.status, 0, r.stderr);
+    // OLD-3 이 남았으니 폴더도 남는다 — 폴더 지우기는 아래 별도 테스트가 본다.
+    assert.deepEqual(lines(r.stdout), [
+      ['OLD', 'kept OLD-3: dirty'],
+      ['OLD', 'kept repo: 남긴 후보 1개'],
+      ['OLD', 'removed OLD-1'],
+      ['OLD', 'removed OLD-2'],
+      ['WP', 'removed WP-1'],
+    ]);
+    assert.deepEqual(srv.reqs.map((q) => q.url), ['/api/v1/projects/WP/issues/1']);
+    // 소속 목록은 시작에 한 번만 묻는다.
+    assert.equal(srv.projReqs.length, 1);
+    assert.equal(existsSync(join(old, '.claude', 'worktrees', 'OLD-1')), false);
+    assert.equal(existsSync(join(old, '.claude', 'worktrees', 'OLD-2')), false);
+    assert.equal(existsSync(w3), true);
+  } finally {
+    srv.close();
+  }
+});
+
+test('agent-sweep: 소속 목록이 비어 있으면(종료 0) 서버 착오일 수 있어 떠난 저장소로 보지 않고 지금처럼 남긴다 (WP-2706)', async (t) => {
+  const f = fixture(t);
+  const old = f.repo('OLD');
+  f.worktree(old, 'OLD-1', 'feat/old-1');
+  const srv = await fakeServer({ 'OLD-1': 403 }, []);
+  try {
+    const r = await runAsync(f, 'agent-sweep', [f.aiDir], { GENIA_WORKS_API_URL: srv.url });
+    assert.equal(r.status, 0, r.stderr);
+    assert.deepEqual(lines(r.stdout), [['OLD', 'kept OLD-1: 상태 확인 실패(6)']]);
+    assert.match(r.stderr, /맡는 프로젝트 목록이 비어/);
+    assert.equal(existsSync(join(old, '.claude', 'worktrees', 'OLD-1')), true);
+    assert.equal(existsSync(old), true);
+  } finally {
+    srv.close();
+  }
+});
+
+test('agent-sweep: 소속 목록 조회가 실패하면(옛 서버 404·서버 불통) 지금처럼 403·404 이슈를 남긴다 (WP-2706)', async (t) => {
+  const f = fixture(t);
+  const old = f.repo('OLD');
+  const w1 = f.worktree(old, 'OLD-1', 'feat/old-1');
+  const w2 = f.worktree(old, 'OLD-2', 'feat/old-2');
+  const srv = await fakeServer({ 'OLD-1': 403, 'OLD-2': 404 });
+  try {
+    const r = await runAsync(f, 'agent-sweep', [f.aiDir], { GENIA_WORKS_API_URL: srv.url });
+    assert.equal(r.status, 0, r.stderr);
+    assert.deepEqual(lines(r.stdout), [
+      ['OLD', 'kept OLD-1: 상태 확인 실패(6)'],
+      ['OLD', 'kept OLD-2: 상태 확인 실패(8)'],
+    ]);
+    assert.equal(existsSync(w1), true);
+    assert.equal(existsSync(w2), true);
+    assert.equal(existsSync(old), true);
+  } finally {
+    srv.close();
+  }
+  const d = await runAsync(f, 'agent-sweep', [f.aiDir], { GENIA_WORKS_API_URL: DOWN });
+  assert.equal(d.status, 0, d.stderr);
+  assert.deepEqual(lines(d.stdout), [
+    ['OLD', 'kept OLD-1: 서버에 닿지 못함'],
+    ['OLD', 'kept OLD-2: 서버에 닿지 못함'],
+  ]);
+  assert.equal(existsSync(w1), true);
+  assert.equal(existsSync(w2), true);
+  assert.equal(existsSync(old), true);
+});
+
+test('agent-sweep: 소속된 저장소의 403·404 이슈는 지금처럼 남긴다 (WP-2706)', async (t) => {
+  const f = fixture(t);
+  const old = f.repo('OLD');
+  const w1 = f.worktree(old, 'OLD-1', 'feat/old-1');
+  const srv = await fakeServer({ 'OLD-1': 403 }, ['OLD']);
+  try {
+    const r = await runAsync(f, 'agent-sweep', [f.aiDir], { GENIA_WORKS_API_URL: srv.url });
+    assert.equal(r.status, 0, r.stderr);
+    assert.deepEqual(lines(r.stdout), [['OLD', 'kept OLD-1: 상태 확인 실패(6)']]);
+    assert.equal(existsSync(w1), true);
+  } finally {
+    srv.close();
+  }
+});
+
+test('agent-sweep --skip-active: 떠난 저장소라도 칸이 쥐고 있으면 건너뜀 한 줄만 낸다 (WP-2706)', async (t) => {
+  const f = fixture(t);
+  const old = f.repo('OLD');
+  const w1 = f.worktree(old, 'OLD-1', 'feat/old-1');
+  holdLoopLock(old, ACTIVE_KEY);
+  const srv = await fakeServer({ 'OLD-1': 403 }, ['KEEP']);
+  try {
+    const r = await runAsync(f, 'agent-sweep', ['--skip-active', f.aiDir], { GENIA_WORKS_API_URL: srv.url, ...fakePs(f) });
+    assert.equal(r.status, 0, r.stderr);
+    assert.deepEqual(lines(r.stdout), [['OLD', 'skip 칸이 도는 저장소 — 건너뜀']]);
+    assert.equal(existsSync(w1), true);
+    assert.equal(existsSync(old), true);
+  } finally {
+    srv.close();
+  }
+});
+
+// 떠난 저장소의 repos/<키> 폴더 — 정리 뒤 아무것도 남지 않았을 때만 지운다.
+test('agent-sweep: 떠난 저장소가 다 비면 repos/<키> 폴더를 지우고 removed repo 를 낸다 (WP-2706)', async (t) => {
+  const f = fixture(t);
+  const old = f.repo('OLD');
+  f.worktree(old, 'OLD-1', 'feat/old-1');
+  // 원격에도 있는 로컬 브랜치는 「올리지 않은 커밋」이 아니다.
+  f.git(old, 'branch', 'keep/pushed');
+  f.git(old, 'push', '-q', 'origin', 'keep/pushed');
+  const srv = await fakeServer({ 'OLD-1': 403 }, ['KEEP']);
+  try {
+    const r = await runAsync(f, 'agent-sweep', [f.aiDir], { GENIA_WORKS_API_URL: srv.url });
+    assert.equal(r.status, 0, r.stderr);
+    assert.deepEqual(lines(r.stdout), [['OLD', 'removed OLD-1'], ['OLD', 'removed repo']]);
+    assert.equal(existsSync(old), false);
+  } finally {
+    srv.close();
+  }
+});
+
+test('agent-sweep: 떠난 저장소에 남은 것이 있으면 폴더를 두고 kept repo 이유를 낸다 (WP-2706)', async (t) => {
+  const f = fixture(t);
+  // OLDA: 정리 못 하는(dirty) 워크트리가 남음.
+  const a = f.repo('OLDA');
+  writeFileSync(join(f.worktree(a, 'OLDA-1', 'feat/a-1'), 'dirty.txt'), 'x');
+  // OLDB: MAIN 에 추적 안 된(무시 안 됨) 새 파일.
+  const b = f.repo('OLDB');
+  writeFileSync(join(b, 'new.txt'), 'x');
+  // OLDC: 원격에 없는 로컬 브랜치 커밋.
+  const c = f.repo('OLDC');
+  f.git(c, 'checkout', '-q', '-b', 'local/only');
+  writeFileSync(join(c, 'c.txt'), 'x');
+  f.git(c, 'add', 'c.txt');
+  f.git(c, 'commit', '-qm', 'local');
+  f.git(c, 'checkout', '-q', 'main');
+  // OLDD: stash 하나(이 임시 저장소 안에서만 만든다).
+  const d = f.repo('OLDD');
+  writeFileSync(join(d, '.gitignore'), 'changed\n');
+  f.git(d, 'add', '.gitignore');
+  f.git(d, 'stash', 'push', '-q', '-m', 'wp2706');
+  // OLDE: 살아 있는 칸(loop.lock) — 옵션 없이 실행.
+  const e = f.repo('OLDE');
+  holdLoopLock(e, ACTIVE_KEY);
+  // OLDF: 후보가 아닌 워크트리(사람이 .claude/worktrees 밖에 만든 것)가 남음.
+  const g = f.repo('OLDF');
+  f.git(g, 'worktree', 'add', '-q', join(f.root, 'human-wt'), '-b', 'human/x', 'origin/main');
+  const srv = await fakeServer({ 'OLDA-1': 403 }, ['KEEP']);
+  try {
+    const r = await runAsync(f, 'agent-sweep', [f.aiDir], { GENIA_WORKS_API_URL: srv.url, ...fakePs(f) });
+    assert.equal(r.status, 0, r.stderr);
+    const repoLines = lines(r.stdout).filter(([, rest]) => rest.includes('repo'));
+    assert.deepEqual(repoLines, [
+      ['OLDA', 'kept repo: 남긴 후보 1개'],
+      ['OLDB', 'kept repo: 커밋 안 한 변경'],
+      ['OLDC', 'kept repo: 올리지 않은 커밋'],
+      ['OLDD', 'kept repo: stash 있음'],
+      ['OLDE', 'kept repo: 칸이 도는 중'],
+      ['OLDF', 'kept repo: 워크트리 1개 남음'],
+    ]);
+    for (const m of [a, b, c, d, e, g]) assert.equal(existsSync(m), true);
+    // 칸이 도는 OLDE 는 띄우기 잠금을 잡았다가 풀고 남긴다(잡은 채 두지 않는다).
+    assert.equal(existsSync(join(f.aiDir, 'state', 'launch-OLDE.lock')), false);
+  } finally {
+    srv.close();
+  }
+});
+
+test('agent-sweep: 떠난 저장소의 list 가 실패하면 폴더를 지우지 않는다 (WP-2706)', async (t) => {
+  const f = fixture(t);
+  const old = f.repo('OLD');
+  f.worktree(old, 'OLD-1', 'feat/old-1');
+  f.git(old, 'remote', 'set-url', 'origin', join(f.root, 'gone.git'));
+  const srv = await fakeServer({}, ['KEEP']);
+  try {
+    const r = await runAsync(f, 'agent-sweep', [f.aiDir], { GENIA_WORKS_API_URL: srv.url });
+    assert.equal(r.status, 0, r.stderr);
+    assert.deepEqual(lines(r.stdout), [['OLD', 'kept repo: list 실패'], ['OLD', 'skip fetch-failed']]);
+    assert.equal(existsSync(old), true);
+  } finally {
+    srv.close();
+  }
+});
+
+test('agent-sweep: 떠난 저장소의 원격을 다시 받지 못하면(후보가 없어 list 는 성공) 폴더를 지우지 않는다 (WP-2706)', async (t) => {
+  const f = fixture(t);
+  const old = f.repo('OLD');
+  // 후보 워크트리가 없으면 list 는 fetch 하지 않아 성공한다 — 지우기 전 fetch --prune 이 실패해야 한다.
+  f.git(old, 'remote', 'set-url', 'origin', join(f.root, 'gone.git'));
+  const srv = await fakeServer({}, ['KEEP']);
+  try {
+    const r = await runAsync(f, 'agent-sweep', [f.aiDir], { GENIA_WORKS_API_URL: srv.url });
+    assert.equal(r.status, 0, r.stderr);
+    assert.deepEqual(lines(r.stdout), [['OLD', 'kept repo: 원격 확인 실패']]);
+    assert.equal(existsSync(old), true);
+  } finally {
+    srv.close();
+  }
+});
+
+test('agent-sweep: 떠난 저장소에 notes-only 줄이 남으면(지우기가 kept 를 냄) 폴더를 지우지 않는다 (WP-2706)', async (t) => {
+  const f = fixture(t);
+  const old = f.repo('OLD');
+  // notes 만 있고 워크트리는 없는데, 같은 이슈의 로컬 브랜치에 올리지 않은 커밋이 있다 — remove 가 kept 로 남긴다.
+  f.notes(old, 'OLD-1');
+  f.git(old, 'checkout', '-q', '-b', 'feat/old-1');
+  writeFileSync(join(old, 'x.txt'), 'x');
+  f.git(old, 'add', 'x.txt');
+  f.git(old, 'commit', '-qm', 'local');
+  f.git(old, 'checkout', '-q', 'main');
+  const srv = await fakeServer({}, ['KEEP']);
+  try {
+    const r = await runAsync(f, 'agent-sweep', [f.aiDir], { GENIA_WORKS_API_URL: srv.url });
+    assert.equal(r.status, 0, r.stderr);
+    const l = lines(r.stdout);
+    assert.ok(l.some(([, rest]) => rest.startsWith('kept ') && rest.includes('OLD-1')), r.stdout);
+    assert.ok(l.some(([, rest]) => rest === 'kept repo: 남긴 후보 1개'), r.stdout);
+    assert.equal(existsSync(old), true);
+  } finally {
+    srv.close();
+  }
+});
+
+/** 이 테스트 프로세스가 쥔 것처럼 띄우기 잠금(agent-project 와 같은 경로·형식)을 만든다. */
+function holdLaunchLock(f, key) {
+  const lock = join(f.aiDir, 'state', `launch-${key}.lock`);
+  mkdirSync(lock, { recursive: true });
+  // gw_lstart 와 같은 모양 — UTC·C 로캘의 시작 시각에서 공백·콜론을 _ 로 바꾼다.
+  const ls = spawnSync('ps', ['-o', 'lstart=', '-p', String(process.pid)], { encoding: 'utf8', env: { ...process.env, TZ: 'UTC0', LC_ALL: 'C' } })
+    .stdout.trim().replace(/[ :]+/g, '_');
+  writeFileSync(join(lock, 'owner'), `${process.pid}-${ls}\n`);
+  return lock;
+}
+
+test('agent-sweep: 칸을 띄우는 중(launch 잠금이 잡힘)이면 떠난 저장소 폴더를 지우지 않는다 (WP-2706)', async (t) => {
+  const f = fixture(t);
+  const old = f.repo('OLD');
+  const lock = holdLaunchLock(f, 'OLD');
+  const srv = await fakeServer({}, ['KEEP']);
+  try {
+    const r = await runAsync(f, 'agent-sweep', [f.aiDir], { GENIA_WORKS_API_URL: srv.url });
+    assert.equal(r.status, 0, r.stderr);
+    assert.deepEqual(lines(r.stdout), [['OLD', 'kept repo: 칸을 띄우는 중']]);
+    assert.equal(existsSync(old), true);
+    // 남의 잠금은 건드리지 않는다.
+    assert.equal(existsSync(lock), true);
+  } finally {
+    srv.close();
+  }
+});
+
+test('agent-sweep: 그 키의 tmux 칸이 떠 있으면(loop.lock 을 잡기 전) 떠난 저장소 폴더를 지우지 않고 띄우기 잠금은 푼다 (WP-2706)', async (t) => {
+  const f = fixture(t);
+  const old = f.repo('OLD');
+  // 가짜 tmux — list-panes 에 그 키의 칸 하나를 낸다.
+  const fakeTmux = join(f.aiDir, 'fake-tmux');
+  writeFileSync(fakeTmux, '#!/bin/sh\ncase "$1" in list-panes) echo OLD ;; esac\nexit 0\n');
+  chmodSync(fakeTmux, 0o755);
+  const srv = await fakeServer({}, ['KEEP']);
+  try {
+    const r = await runAsync(f, 'agent-sweep', [f.aiDir], { GENIA_WORKS_API_URL: srv.url, GW_TMUX: fakeTmux });
+    assert.equal(r.status, 0, r.stderr);
+    assert.deepEqual(lines(r.stdout), [['OLD', 'kept repo: 칸이 도는 중']]);
+    assert.equal(existsSync(old), true);
+    assert.equal(existsSync(join(f.aiDir, 'state', 'launch-OLD.lock')), false);
+  } finally {
+    srv.close();
+  }
+});
+
+test('agent-sweep: 지우고 나면 띄우기 잠금을 풀고, 남은 .<키>.trash.* 폴더는 시작에 치운다 (WP-2706)', async (t) => {
+  const f = fixture(t);
+  const old = f.repo('OLD');
+  const leftover = join(f.aiDir, 'repos', '.GONE.trash.123');
+  mkdirSync(join(leftover, 'sub'), { recursive: true });
+  writeFileSync(join(leftover, 'sub', 'f'), 'x');
+  const srv = await fakeServer({}, ['KEEP']);
+  try {
+    const r = await runAsync(f, 'agent-sweep', [f.aiDir], { GENIA_WORKS_API_URL: srv.url });
+    assert.equal(r.status, 0, r.stderr);
+    assert.deepEqual(lines(r.stdout), [['OLD', 'removed repo']]);
+    assert.equal(existsSync(old), false);
+    assert.equal(existsSync(leftover), false);
+    assert.equal(existsSync(join(f.aiDir, 'state', 'launch-OLD.lock')), false);
+  } finally {
+    srv.close();
+  }
+});
+
+test('agent-sweep: MAIN 이 분리된 HEAD 에 올리지 않은 커밋을 두면 지우지 않는다 (WP-2706)', async (t) => {
+  const f = fixture(t);
+  const old = f.repo('OLD');
+  f.git(old, 'checkout', '-q', '--detach');
+  writeFileSync(join(old, 'd.txt'), 'x');
+  f.git(old, 'add', 'd.txt');
+  f.git(old, 'commit', '-qm', 'detached');
+  const srv = await fakeServer({}, ['KEEP']);
+  try {
+    const r = await runAsync(f, 'agent-sweep', [f.aiDir], { GENIA_WORKS_API_URL: srv.url });
+    assert.equal(r.status, 0, r.stderr);
+    assert.deepEqual(lines(r.stdout), [['OLD', 'kept repo: 올리지 않은 커밋']]);
+    assert.equal(existsSync(old), true);
+  } finally {
+    srv.close();
+  }
 });
