@@ -120,6 +120,9 @@ import { useFolderNavigation } from './useFolderNavigation'
 // 재지 않고 상수로 둔 까닭: 막대는 한 줄 고정 높이라 값이 변하지 않고, 측정(ResizeObserver)은 첫 그리기 뒤에야 값이 와 패널이 한 번 튄다.
 // 드로워(embedded)는 막대가 하단 안전 영역만큼 더 길지만, 패널의 기본 bottom 이 이미 안전 영역을 비켜 있어 따로 더하지 않는다.
 const MOBILE_BULK_BAR_H = 'calc(3.5rem + 1px)'
+// WP-2737: 데스크톱 선택 도구막대 버튼의 최소 타겟(24×24, WCAG 2.5.8·디자인 시스템). 글자만 있는 링크형 버튼이 20px 였다.
+// 박스만 min-h-6/min-w-6 로 키우고 -my-0.5/-mx-1 + px-1 로 상쇄해 글자 위치·버튼 간격·도구막대 높이는 그대로 둔다.
+const BULK_TOOLBAR_BTN = 'inline-flex min-h-6 min-w-6 items-center justify-center -my-0.5 -mx-1 rounded px-1 hover:underline'
 
 // 데스크톱 행 hover 액션 묶음(폴더·파일 공용) — 평소엔 숨기고 hover·키보드 포커스(group-kbd)일 때만 보인다.
 // ⋯ 메뉴가 열린 동안에도 보인다(has-data-[state=open]) — 메뉴가 열리면 바깥 포인터가 막혀 hover 가 풀리는데,
@@ -1194,7 +1197,7 @@ export function DrivePage({ spaceId: spaceIdProp }: { spaceId?: number } = {}) {
             data-testid="bulk-move"
             onClick={() => setBulkPicker(true)}
             disabled={!!space?.archived}
-            className="text-muted-foreground hover:underline disabled:opacity-50"
+            className={cn(BULK_TOOLBAR_BTN, 'text-muted-foreground disabled:opacity-50')}
           >
             이동
           </button>
@@ -1203,7 +1206,7 @@ export function DrivePage({ spaceId: spaceIdProp }: { spaceId?: number } = {}) {
           type="button"
           data-testid="bulk-zip"
           onClick={onBulkZip}
-          className="text-primary hover:underline"
+          className={cn(BULK_TOOLBAR_BTN, 'text-primary')}
         >
           ZIP 다운로드
         </button>
@@ -1213,7 +1216,7 @@ export function DrivePage({ spaceId: spaceIdProp }: { spaceId?: number } = {}) {
             data-testid="bulk-delete"
             onClick={onBulkDelete}
             disabled={!!space?.archived}
-            className="text-destructive hover:underline disabled:opacity-50"
+            className={cn(BULK_TOOLBAR_BTN, 'text-destructive disabled:opacity-50')}
           >
             삭제
           </button>
@@ -1222,7 +1225,7 @@ export function DrivePage({ spaceId: spaceIdProp }: { spaceId?: number } = {}) {
           type="button"
           data-testid="bulk-clear"
           onClick={clearSel}
-          className="ml-auto text-muted-foreground hover:underline"
+          className={cn(BULK_TOOLBAR_BTN, 'ml-auto text-muted-foreground')}
         >
           선택 해제
         </button>
