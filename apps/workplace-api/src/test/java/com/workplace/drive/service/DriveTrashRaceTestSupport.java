@@ -11,8 +11,13 @@ import static com.workplace.jooq.Tables.USER;
 import com.workplace.global.tenant.TenantContext;
 import com.workplace.support.IntegrationTestBase;
 import com.workplace.support.RowLockWaits;
+import com.zaxxer.hikari.HikariDataSource;
+import java.sql.Connection;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
+import java.util.function.Supplier;
+import javax.sql.DataSource;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -29,6 +34,7 @@ abstract class DriveTrashRaceTestSupport extends IntegrationTestBase {
   @Autowired DriveSpaceService spaceService;
   @Autowired DriveFileService fileService;
   @Autowired DriveBulkService bulkService;
+  @Autowired DataSource dataSource;
 
   protected long ownerId;
   protected long spaceId;
@@ -40,52 +46,104 @@ abstract class DriveTrashRaceTestSupport extends IntegrationTestBase {
   void seed() {
     TenantContext.set(1L);
     String s = UUID.randomUUID().toString().replace("-", "").substring(0, 8);
+    // WP-2730: 트랜잭션 밖(autocommit) 쓰기는 풀 커넥션의 남은 세션 GUC 로 RLS 가 걸리므로 테넌트 1 트랜잭션 안에서 넣는다.
     ownerId =
-        baseDsl
-            .insertInto(USER)
-            .set(USER.USERNAME, "tr_" + s)
-            .set(USER.PASSWORD, "pw")
-            .set(USER.NAME, "Tr" + s)
-            .set(USER.EMAIL, "tr_" + s + "@example.com")
-            .returning(USER.ID)
-            .fetchOne()
-            .getId();
+        callInTenant(
+            1L,
+            () ->
+                baseDsl
+                    .insertInto(USER)
+                    .set(USER.USERNAME, "tr_" + s)
+                    .set(USER.PASSWORD, "pw")
+                    .set(USER.NAME, "Tr" + s)
+                    .set(USER.EMAIL, "tr_" + s + "@example.com")
+                    .returning(USER.ID)
+                    .fetchOne()
+                    .getId());
     spaceId = spaceService.createTeamSpace(ownerId, spacePrefix() + s).id();
   }
 
+  /**
+   * 시드한 행을 지운다. (WP-2730: 테넌트 1 트랜잭션 안에서 지워, 풀 커넥션에 남은 다른 테넌트의 세션 GUC 에 RLS 가 속아 행이 남지 않게 한다. 두 번
+   * 불러도 안전하다.)
+   */
   @AfterEach
   void cleanup() {
-    baseDsl.deleteFrom(DRIVE_FILE).where(DRIVE_FILE.SPACE_ID.eq(spaceId)).execute();
-    baseDsl
-        .update(DRIVE_FOLDER)
-        .setNull(DRIVE_FOLDER.PARENT_ID)
-        .where(DRIVE_FOLDER.SPACE_ID.eq(spaceId))
-        .execute();
-    baseDsl.deleteFrom(DRIVE_FOLDER).where(DRIVE_FOLDER.SPACE_ID.eq(spaceId)).execute();
-    baseDsl.deleteFrom(DRIVE_SPACE_MEMBER).where(DRIVE_SPACE_MEMBER.SPACE_ID.eq(spaceId)).execute();
-    baseDsl.deleteFrom(DRIVE_SPACE).where(DRIVE_SPACE.ID.eq(spaceId)).execute();
-    baseDsl.deleteFrom(AUDIT_LOG).where(AUDIT_LOG.USER_ID.eq(ownerId)).execute();
-    baseDsl.deleteFrom(FILE).where(FILE.UPLOADED_BY.eq(ownerId)).execute();
-    baseDsl.deleteFrom(USER).where(USER.ID.eq(ownerId)).execute();
+    cleanupInTenant(
+        1L,
+        () -> {
+          baseDsl.deleteFrom(DRIVE_FILE).where(DRIVE_FILE.SPACE_ID.eq(spaceId)).execute();
+          baseDsl
+              .update(DRIVE_FOLDER)
+              .setNull(DRIVE_FOLDER.PARENT_ID)
+              .where(DRIVE_FOLDER.SPACE_ID.eq(spaceId))
+              .execute();
+          baseDsl.deleteFrom(DRIVE_FOLDER).where(DRIVE_FOLDER.SPACE_ID.eq(spaceId)).execute();
+          baseDsl
+              .deleteFrom(DRIVE_SPACE_MEMBER)
+              .where(DRIVE_SPACE_MEMBER.SPACE_ID.eq(spaceId))
+              .execute();
+          baseDsl.deleteFrom(DRIVE_SPACE).where(DRIVE_SPACE.ID.eq(spaceId)).execute();
+          baseDsl.deleteFrom(AUDIT_LOG).where(AUDIT_LOG.USER_ID.eq(ownerId)).execute();
+          baseDsl.deleteFrom(FILE).where(FILE.UPLOADED_BY.eq(ownerId)).execute();
+          baseDsl.deleteFrom(USER).where(USER.ID.eq(ownerId)).execute();
+        });
     TenantContext.clear();
+  }
+
+  /**
+   * 상태 확인 읽기를 테넌트 1 트랜잭션 안에서 한다(WP-2730). 트랜잭션 밖 baseDsl 읽기는 빌린 풀 커넥션의 세션 GUC(app.tenant_id)로 RLS 가
+   * 걸려, 앞선 테스트가 다른 테넌트로 남긴 커넥션을 받으면 있는 행도 안 보인다(풀테스트의 fileExists 거짓 실패). 트랜잭션 시작 때 GUC 가 트랜잭션-로컬로
+   * 주입되므로 세션 값과 무관해진다.
+   */
+  protected <T> T readInTenant(Supplier<T> read) {
+    return callInTenant(1L, read);
   }
 
   /** 폴더가 휴지통에 있는지(삭제가 그대로 커밋됐는지) 본다. */
   protected boolean folderTrashed(long folderId) {
-    return baseDsl.fetchExists(
-        baseDsl
-            .selectFrom(DRIVE_FOLDER)
-            .where(DRIVE_FOLDER.ID.eq(folderId))
-            .and(DRIVE_FOLDER.TRASHED_AT.isNotNull()));
+    return readInTenant(
+        () ->
+            baseDsl.fetchExists(
+                baseDsl
+                    .selectFrom(DRIVE_FOLDER)
+                    .where(DRIVE_FOLDER.ID.eq(folderId))
+                    .and(DRIVE_FOLDER.TRASHED_AT.isNotNull())));
   }
 
   /** 파일이 휴지통에 있는지 본다. */
   protected boolean fileTrashed(long id) {
-    return baseDsl.fetchExists(
-        baseDsl
-            .selectFrom(DRIVE_FILE)
-            .where(DRIVE_FILE.ID.eq(id))
-            .and(DRIVE_FILE.TRASHED_AT.isNotNull()));
+    return readInTenant(
+        () ->
+            baseDsl.fetchExists(
+                baseDsl
+                    .selectFrom(DRIVE_FILE)
+                    .where(DRIVE_FILE.ID.eq(id))
+                    .and(DRIVE_FILE.TRASHED_AT.isNotNull())));
+  }
+
+  /**
+   * 풀의 모든 커넥션의 세션 GUC(app.tenant_id)를 주어진 값으로 남긴다(WP-2730 재현·복원용). 다른 테스트가 세션 GUC 를 다른 테넌트로 남긴 상황을
+   * 만든다. 풀 최대 크기만큼 커넥션을 한 스레드에서 한꺼번에 빌려 각각 set_config(..., false) 를 하므로, 풀 크기를 가정하지 않고 스레드·래치 대기 없이
+   * 어느 커넥션을 받아도 같은 값이 된다(AgentWorkTestSupportTenantTest 와 같은 방식).
+   */
+  protected void pollutePoolSessionTenant(String tenantId) throws Exception {
+    int poolSize = dataSource.unwrap(HikariDataSource.class).getMaximumPoolSize();
+    List<Connection> held = new ArrayList<>();
+    try {
+      for (int i = 0; i < poolSize; i++) {
+        Connection c = dataSource.getConnection();
+        held.add(c);
+        try (var st = c.prepareStatement("select set_config('app.tenant_id', ?, false)")) {
+          st.setString(1, tenantId);
+          st.execute();
+        }
+      }
+    } finally {
+      for (Connection c : held) {
+        c.close();
+      }
+    }
   }
 
   protected long folder(Long parentId, String name) {
@@ -122,10 +180,12 @@ abstract class DriveTrashRaceTestSupport extends IntegrationTestBase {
   }
 
   protected boolean folderExists(long id) {
-    return baseDsl.fetchExists(baseDsl.selectFrom(DRIVE_FOLDER).where(DRIVE_FOLDER.ID.eq(id)));
+    return readInTenant(
+        () -> baseDsl.fetchExists(baseDsl.selectFrom(DRIVE_FOLDER).where(DRIVE_FOLDER.ID.eq(id))));
   }
 
   protected boolean fileExists(long id) {
-    return baseDsl.fetchExists(baseDsl.selectFrom(DRIVE_FILE).where(DRIVE_FILE.ID.eq(id)));
+    return readInTenant(
+        () -> baseDsl.fetchExists(baseDsl.selectFrom(DRIVE_FILE).where(DRIVE_FILE.ID.eq(id))));
   }
 }
