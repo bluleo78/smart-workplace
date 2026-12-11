@@ -35,6 +35,85 @@ it('tab_visibleForManager', async () => {
   expect(getSummaries).toHaveBeenCalledTimes(1)
 })
 
+/** 빈 이름 안내 테스트 공통: 대화상자를 열고 생성 요청 횟수·본문을 센다(WP-2721). */
+async function openCreateDialog() {
+  renderWorkflow({ empty: true })
+  const bodies: unknown[] = []
+  server.use(http.post('/api/v1/projects/7/workflows', async ({ request }) => {
+    bodies.push(await request.json())
+    return HttpResponse.json({ ...workflowDetail, id: 44, name: '탐색' })
+  }))
+  await userEvent.click(await screen.findByRole('button', { name: '워크플로우 만들기' }))
+  return { dialog: screen.getByRole('dialog'), bodies }
+}
+
+it('이름이 공백뿐이면 요청 없이 이유를 알린다', async () => {
+  const { dialog, bodies } = await openCreateDialog()
+  const input = within(dialog).getByLabelText('이름')
+  fireEvent.change(input, { target: { value: '   ' } })
+  fireEvent.click(within(dialog).getByRole('button', { name: '만들기' }))
+  const alert = await within(dialog).findByRole('alert')
+  expect(alert).toHaveTextContent('이름을 입력해 주세요')
+  expect(bodies).toHaveLength(0)
+  expect(input).toHaveAttribute('aria-invalid', 'true')
+  expect(input).toHaveAttribute('aria-describedby', alert.id)
+  expect(screen.getByRole('dialog')).toBeInTheDocument()
+})
+
+it('이름이 제로폭 문자뿐이어도 같은 안내를 보이고 요청하지 않는다', async () => {
+  const { dialog, bodies } = await openCreateDialog()
+  fireEvent.change(within(dialog).getByLabelText('이름'), { target: { value: '\u200B' } })
+  fireEvent.click(within(dialog).getByRole('button', { name: '만들기' }))
+  expect(await within(dialog).findByRole('alert')).toHaveTextContent('이름을 입력해 주세요')
+  expect(bodies).toHaveLength(0)
+})
+
+it('이름이 한글 채움 문자뿐이어도 같은 안내를 보이고 요청하지 않는다', async () => {
+  const { dialog, bodies } = await openCreateDialog()
+  fireEvent.change(within(dialog).getByLabelText('이름'), { target: { value: '\u3164' } })
+  fireEvent.click(within(dialog).getByRole('button', { name: '만들기' }))
+  expect(await within(dialog).findByRole('alert')).toHaveTextContent('이름을 입력해 주세요')
+  expect(bodies).toHaveLength(0)
+})
+
+it('생성 요청이 서버 오류로 실패한 뒤 빈 이름을 내면 검증 안내가 서버 오류보다 먼저 보인다', async () => {
+  const { dialog } = await openCreateDialog()
+  server.use(http.post('/api/v1/projects/7/workflows', () => HttpResponse.json({ message: '서버가 거절했습니다' }, { status: 500 })))
+  const input = within(dialog).getByLabelText('이름')
+  fireEvent.change(input, { target: { value: '탐색' } })
+  fireEvent.click(within(dialog).getByRole('button', { name: '만들기' }))
+  await waitFor(() => expect(within(dialog).getByRole('alert')).toHaveTextContent('서버가 거절했습니다'))
+  fireEvent.change(input, { target: { value: '   ' } })
+  fireEvent.click(within(dialog).getByRole('button', { name: '만들기' }))
+  await waitFor(() => expect(within(dialog).getByRole('alert')).toHaveTextContent('이름을 입력해 주세요'))
+  expect(within(dialog).getByRole('alert')).not.toHaveTextContent('서버가 거절했습니다')
+})
+
+it('이름 안내는 글자를 고치면 사라지고 그 이름으로 만들 수 있다', async () => {
+  const { dialog, bodies } = await openCreateDialog()
+  const input = within(dialog).getByLabelText('이름')
+  fireEvent.change(input, { target: { value: '   ' } })
+  fireEvent.click(within(dialog).getByRole('button', { name: '만들기' }))
+  await within(dialog).findByRole('alert')
+  fireEvent.change(input, { target: { value: '탐색' } })
+  expect(within(dialog).queryByRole('alert')).not.toBeInTheDocument()
+  expect(input).not.toHaveAttribute('aria-invalid')
+  fireEvent.click(within(dialog).getByRole('button', { name: '만들기' }))
+  await waitFor(() => expect(bodies).toHaveLength(1))
+  expect(bodies[0]).toMatchObject({ name: '탐색' })
+})
+
+it('이름 안내를 띄운 뒤 취소로 닫고 다시 열면 안내가 없다', async () => {
+  const { dialog } = await openCreateDialog()
+  fireEvent.change(within(dialog).getByLabelText('이름'), { target: { value: '  ' } })
+  fireEvent.click(within(dialog).getByRole('button', { name: '만들기' }))
+  await within(dialog).findByRole('alert')
+  fireEvent.click(within(dialog).getByRole('button', { name: '취소' }))
+  await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+  await userEvent.click(screen.getByRole('button', { name: '워크플로우 만들기' }))
+  expect(within(screen.getByRole('dialog')).queryByRole('alert')).not.toBeInTheDocument()
+})
+
 it('로그아웃 뒤 늦게 끝난 워크플로우 생성은 화면 캐시를 되살리지 않는다', async () => {
   const { getSummaries } = renderWorkflow({ empty: true })
   let releaseCreate!: () => void
