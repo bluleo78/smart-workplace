@@ -27,6 +27,9 @@
 #   칸이 도는 저장소의 워크트리는 칸의 work-loop 2-1 이 정리하는데, 같은 저장소를 여기서 함께 지우면 칸이 쓰는 워크트리·브랜치와 겹치기 때문이다.
 #   「칸이 도는가」는 loop-lock 의 넘겨받기 판정과 같은 식이다(loop-lock status 를 그대로 부른다 — 여기서 다시 판정하지 않는다).
 #   옵션이 없으면 칸이 쥔 저장소도 지금처럼 정리한다 — 칸을 띄우기 전인 부팅 정리가 그렇다. 감독 회차의 디스크 정리가 옵션을 켠다.
+# 로컬 설계 폴더(WP-2707): list 전에 저장소 .git/info/exclude 에 `docs/superpowers/`·`.superpowers/` 를 넣는다(agent-project repo·sync 와 같다, gw_git_exclude —
+#   이미 있으면 더하지 않고 실패해도 진행). 그 폴더의 새 파일은 dirty 로 세지 않아 워크트리가 지워진다. 이미 추적 중인 파일을 고친 것은 여전히 dirty 다.
+#   --skip-active 로 건너뛴 저장소에는 넣지 않는다. 떠난 저장소 폴더를 지울 때는 MAIN 의 그 폴더에 무시된 파일이 있으면 「커밋 안 한 변경」으로 남긴다.
 # 이슈 챗 알림은 하지 않는다(MCP 가 없다) — 남긴 이슈는 칸의 work-loop 2-1 이 맡아 알린다. 정리 보류 기록(state/sweep/<키>)은 쓰지 않는다.
 #
 # stdout 한 줄씩 `<프로젝트 키>\t<결과>` — 결과는 worktree-sweep remove 의 출력(removed …·kept …) 그대로이거나:
@@ -199,6 +202,10 @@ as_repo_prune() {
   fi
   # 커밋 안 한 변경(git 무시 파일은 status 에 나오지 않는다 — notes·state 는 상관없다).
   as_git_kept "$1" "$2" "커밋 안 한 변경" status --porcelain && return 0
+  # 설계 폴더는 info/exclude 로 무시돼(WP-2707 — agent-project repo·sync 와 위 as_repo 가 넣는다) status 에 나오지 않는다.
+  # MAIN 에 남은 설계·계획·원장 파일도 커밋 안 한 변경으로 보고 폴더를 남긴다. exclude 줄과 같은 범위로 본다 —
+  # `docs/superpowers/` 는 가운데 / 가 있어 최상위만, `.superpowers/` 는 어느 깊이든 무시되므로 glob 으로 모든 깊이를 본다.
+  as_git_kept "$1" "$2" "커밋 안 한 변경" ls-files --others --ignored --exclude-standard -- docs/superpowers ':(glob)**/.superpowers/**' && return 0
   # 원격 상태를 새로 받는다(prune 으로 지워진 원격 브랜치 반영) — 낡은 추적 정보로 「올렸다」고 잘못 보지 않게. 못 받으면 확인할 수 없으니 남긴다.
   # 응답 없는 원격에서 멈추지 않게 묻는 창을 끄고 느린 전송을 끊는다(HTTP — worktree-sweep 의 fetch 와 같은 뜻, 리뷰 후속).
   # SSH 원격도 묻지 않고(BatchMode) 닿지 않으면 끊는다(ConnectTimeout) — ssh 는 /dev/tty 로 물어 </dev/null 로는 막히지 않는다.
@@ -268,6 +275,10 @@ as_repo() {
   # 떠난 저장소인지 정한다 — 건너뜀(held) 뒤라 칸이 쥔 저장소는 떠났어도 여기까지 오지 않는다.
   _as_left=""
   as_left "$2" && _as_left=1
+  # 로컬 설계 폴더(docs/superpowers/·.superpowers/)를 저장소 info/exclude 에 넣어 그 폴더의 새 파일이 dirty 로 세지지 않게 한다(WP-2707).
+  # 건너뜀(held) 뒤라 칸이 도는 저장소에는 넣지 않는다. 떠난 저장소의 MAIN 에 남은 설계 파일은 as_repo_prune 이 따로 보아 폴더를 남긴다.
+  # 실패해도 정리는 진행한다.
+  gw_git_exclude "$1" || :
   _as_list=$("$here/worktree-sweep" list "$1" "$2" "$_as_name" </dev/null)
   _as_lc=$?
   case $_as_lc in

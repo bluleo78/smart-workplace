@@ -1588,6 +1588,102 @@ test('agent-project repo: 없으면 clone(기본 브랜치로), 있으면 fetch 
   assert.equal(repo('dev').stdout, 'fetched\nbranch-kept dev\n');
 });
 
+// ---- gw_git_exclude — 로컬 설계 폴더를 info/exclude 에 넣는다 (WP-2707)
+
+const DESIGN_LINES = ['docs/superpowers/', '.superpowers/'];
+const excludeLines = (repo) => readFileSync(join(repo, '.git', 'info', 'exclude'), 'utf8').split('\n');
+const count = (lines, l) => lines.filter((x) => x === l).length;
+const gitExclude = (repo) => spawnSync('sh', ['-c', '. "$1/gw-lib.sh"; gw_git_exclude "$2"', 'sh', scripts, repo], { encoding: 'utf8' });
+
+test('agent-project repo 는 clone 한 저장소의 info/exclude 에 로컬 설계 폴더 두 줄을 넣는다 (WP-2707)', () => {
+  const d = aiDir();
+  const url = remoteRepo();
+  const r = run('agent-project', ['repo', d, 'WP', url]);
+  assert.deepEqual([r.status, r.stdout], [0, 'cloned\n']);
+  const lines = excludeLines(join(d, 'repos', 'WP'));
+  for (const l of DESIGN_LINES) assert.equal(count(lines, l), 1, l);
+});
+
+test('agent-project repo·sync 를 거듭 불러도 두 줄은 한 번씩만 있다 (WP-2707)', () => {
+  const d = aiDir();
+  const url = remoteRepo();
+  run('agent-project', ['repo', d, 'WP', url]);
+  run('agent-project', ['repo', d, 'WP', url]);
+  const s = run('agent-project', ['sync', d, 'WP']);
+  assert.deepEqual([s.status, s.stdout], [0, '']);
+  const lines = excludeLines(join(d, 'repos', 'WP'));
+  for (const l of DESIGN_LINES) assert.equal(count(lines, l), 1, l);
+});
+
+test('agent-project sync 는 이미 clone 된 저장소에도 줄을 넣는다 (WP-2707)', () => {
+  const d = aiDir();
+  const url = remoteRepo();
+  run('agent-project', ['repo', d, 'WP', url]);
+  const folder = join(d, 'repos', 'WP');
+  writeFileSync(join(folder, '.git', 'info', 'exclude'), '# git ls-files --others --exclude-from=.git/info/exclude\n');
+  assert.equal(run('agent-project', ['sync', d, 'WP']).stdout, '');
+  const lines = excludeLines(folder);
+  for (const l of DESIGN_LINES) assert.equal(count(lines, l), 1, l);
+});
+
+test('gw_git_exclude 는 끝 줄바꿈 없는 파일·없는 info 폴더·비슷한 줄을 다룬다 (WP-2707)', () => {
+  const repo = join(home, 'ge-repo');
+  git('init', '-q', repo);
+  const file = join(repo, '.git', 'info', 'exclude');
+  // (a) 끝 줄바꿈 없는 파일 — 새 줄이 앞 줄에 붙지 않는다.
+  writeFileSync(file, 'foo');
+  const a = gitExclude(repo);
+  assert.deepEqual([a.status, a.stdout], [0, '']);
+  assert.deepEqual(excludeLines(repo).filter(Boolean), ['foo', ...DESIGN_LINES]);
+  // (b) info 폴더가 없어도 만든다.
+  rmSync(join(repo, '.git', 'info'), { recursive: true });
+  assert.equal(gitExclude(repo).status, 0);
+  assert.deepEqual(excludeLines(repo).filter(Boolean), DESIGN_LINES);
+  // (c) 비슷하지만 다른 줄만 있으면 정확한 줄을 더한다.
+  writeFileSync(file, 'docs/superpowers\n/docs/superpowers/\n');
+  assert.equal(gitExclude(repo).status, 0);
+  const lines = excludeLines(repo);
+  assert.equal(count(lines, 'docs/superpowers/'), 1);
+  assert.equal(count(lines, 'docs/superpowers'), 1);
+  assert.equal(count(lines, '/docs/superpowers/'), 1);
+  assert.equal(count(lines, '.superpowers/'), 1);
+});
+
+test('gw_git_exclude 는 저장소가 아니면 1 을 내고 stdout 이 비어 있다 (WP-2707)', () => {
+  const dir = join(home, 'ge-plain');
+  mkdirSync(dir, { recursive: true });
+  const r = gitExclude(dir);
+  assert.equal(r.status, 1);
+  assert.equal(r.stdout, '');
+});
+
+test('gw_git_exclude 는 저장소 안의 하위 폴더면 위쪽 저장소의 exclude 를 고치지 않고 1 을 낸다 (WP-2707)', () => {
+  const repo = join(home, 'ge-parent');
+  git('init', '-q', repo);
+  const sub = join(repo, 'sub');
+  mkdirSync(sub, { recursive: true });
+  const file = join(repo, '.git', 'info', 'exclude');
+  const before = readFileSync(file, 'utf8');
+  const r = gitExclude(sub);
+  assert.equal(r.status, 1);
+  assert.equal(r.stdout, '');
+  assert.equal(readFileSync(file, 'utf8'), before);
+});
+
+test('gw_git_exclude 는 쓰지 못하면 1 을 내고 stdout 이 비며 stderr 는 정확히 한 줄이다 (WP-2707)', (t) => {
+  if (process.getuid && process.getuid() === 0) return t.skip('root 는 읽기 전용 파일에도 쓴다');
+  const repo = join(home, 'ge-ro');
+  git('init', '-q', repo);
+  const file = join(repo, '.git', 'info', 'exclude');
+  writeFileSync(file, '# 비어 있음\n');
+  chmodSync(file, 0o444);
+  t.after(() => chmodSync(file, 0o644));
+  const r = gitExclude(repo);
+  assert.equal(r.status, 1);
+  assert.equal(r.stdout, '');
+  assert.equal(r.stderr.split('\n').filter((l) => l.trim() !== '').length, 1, r.stderr);
+});
+
 test('agent-project repo·sync: 작업 폴더를 origin 의 같은 브랜치로 앞당기고, 바뀐 파일이 있거나 갈라졌으면 그대로 둔다 (WP-1566)', () => {
   const d = aiDir();
   const url = remoteRepo();

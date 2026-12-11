@@ -260,6 +260,35 @@ gw_ai_repo() {
   [ -f "$_gw_ar_a/agent.conf" ]
 }
 
+# 저장소 $1(MAIN) 의 .git/info/exclude 에 로컬 설계 폴더 두 줄(docs/superpowers/·.superpowers/)을 넣는다(WP-2707).
+# AI 가 만드는 설계·계획·원장 파일이 git status 에 untracked 로 떠, 그 파일 때문에 worktree-sweep 이 워크트리를 dirty 로 보아 끝난 이슈의 워크트리가 정리되지 않던 일을 막는다.
+# info/exclude 는 저장소마다 로컬이라 추적 파일(.gitignore)을 건드리지 않는다. 이미 있는 같은 줄(줄 전체 일치)은 더하지 않아 몇 번 불러도 한 줄씩이다.
+# stdout 은 비어 있다. 저장소가 아니거나 쓰지 못하면 stderr 한 줄 + 1 — 부르는 쪽은 결과를 무시하고 진행한다.
+gw_git_exclude() {
+  # <MAIN> 자신이 저장소 최상위여야 한다 — 저장소 밖 폴더면 git 이 위쪽의 다른 저장소(예: 홈을 담은 dotfiles 저장소)를 찾아 그 exclude 를 고치게 된다.
+  if [ ! -e "$1/.git" ] || ! _gw_ge_p=$(git -C "$1" rev-parse --git-path info/exclude 2>/dev/null); then
+    echo "저장소가 아닙니다: $1" >&2
+    return 1
+  fi
+  case "$_gw_ge_p" in
+    /*) ;;
+    *) _gw_ge_p="$1/$_gw_ge_p" ;;
+  esac
+  # 매 sync·정리마다 불리므로 폴더가 이미 있으면 mkdir 을 띄우지 않는다.
+  if [ ! -d "${_gw_ge_p%/*}" ]; then
+    mkdir -p "${_gw_ge_p%/*}" 2>/dev/null || { echo "info 폴더를 만들 수 없습니다: $_gw_ge_p" >&2; return 1; }
+  fi
+  # 끝 줄바꿈 없이 끝나는 파일이면 새 줄이 앞 줄에 붙지 않게 줄바꿈부터 더한다.
+  if [ -s "$_gw_ge_p" ] && [ -n "$(tail -c 1 "$_gw_ge_p")" ]; then
+    printf '\n' 2>/dev/null >> "$_gw_ge_p" || { echo "exclude 를 쓸 수 없습니다: $_gw_ge_p" >&2; return 1; }
+  fi
+  for _gw_ge_l in docs/superpowers/ .superpowers/; do
+    if ! grep -qxF -- "$_gw_ge_l" "$_gw_ge_p" 2>/dev/null; then
+      printf '%s\n' "$_gw_ge_l" 2>/dev/null >> "$_gw_ge_p" || { echo "exclude 를 쓸 수 없습니다: $_gw_ge_p" >&2; return 1; }
+    fi
+  done
+}
+
 # 폴더의 실제 절대 경로(심볼릭 링크를 푼 — tmux 가 알려 주는 칸 폴더와 같은 모양). CDPATH 가 있으면 cd 가 경로를 찍어 값이 두 줄이 되므로 끈다.
 gw_real_dir() {
   (CDPATH='' cd -- "$1" && pwd -P)

@@ -4,7 +4,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
 import { createServer } from 'node:http';
-import { mkdtempSync, mkdirSync, writeFileSync, existsSync, rmSync, realpathSync, symlinkSync, chmodSync, readdirSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, writeFileSync, existsSync, rmSync, realpathSync, symlinkSync, chmodSync, readdirSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -823,6 +823,104 @@ test('agent-sweep: MAIN 이 분리된 HEAD 에 올리지 않은 커밋을 두면
     assert.equal(r.status, 0, r.stderr);
     assert.deepEqual(lines(r.stdout), [['OLD', 'kept repo: 올리지 않은 커밋']]);
     assert.equal(existsSync(old), true);
+  } finally {
+    srv.close();
+  }
+});
+
+// WP-2707 — agent-sweep 이 list 전에 저장소의 .git/info/exclude 에 로컬 설계 폴더 두 줄을 넣어, 그 폴더의 새 파일은 dirty 로 세지 않는다.
+test('agent-sweep 은 저장소의 info/exclude 에 두 줄을 넣고 새 설계 파일만 있는 끝난 이슈 워크트리를 지운다 (WP-2707)', async (t) => {
+  const f = fixture(t);
+  const wp = f.repo('WP');
+  const wt = f.worktree(wp, 'WP-1', 'fix/wp-1');
+  mkdirSync(join(wt, 'docs', 'superpowers', 'plans'), { recursive: true });
+  writeFileSync(join(wt, 'docs', 'superpowers', 'plans', 'x.md'), 'plan');
+  mkdirSync(join(wt, '.superpowers', 'sdd'), { recursive: true });
+  writeFileSync(join(wt, '.superpowers', 'sdd', 'p.md'), 'p');
+  const srv = await fakeServer({ 'WP-1': 'DONE' });
+  try {
+    const r = await runAsync(f, 'agent-sweep', [f.aiDir], { GENIA_WORKS_API_URL: srv.url, ...fakePs(f) });
+    assert.equal(r.status, 0, r.stderr);
+    assert.deepEqual(lines(r.stdout), [['WP', 'removed WP-1']]);
+    assert.equal(existsSync(wt), false);
+    const ex = readFileSync(join(wp, '.git', 'info', 'exclude'), 'utf8').split('\n');
+    assert.equal(ex.filter((l) => l === 'docs/superpowers/').length, 1);
+    assert.equal(ex.filter((l) => l === '.superpowers/').length, 1);
+  } finally {
+    srv.close();
+  }
+});
+
+test('agent-sweep 은 이미 추적된 설계 파일을 고친 워크트리를 dirty 로 남긴다 (WP-2707)', async (t) => {
+  const f = fixture(t);
+  const wp = f.repo('WP');
+  mkdirSync(join(wp, 'docs', 'superpowers'), { recursive: true });
+  writeFileSync(join(wp, 'docs', 'superpowers', 'spec.md'), 'v1');
+  f.git(wp, 'add', '-f', 'docs/superpowers/spec.md');
+  f.git(wp, 'commit', '-qm', 'spec');
+  f.git(wp, 'push', '-q', 'origin', 'main');
+  const wt = f.worktree(wp, 'WP-1', 'fix/wp-1');
+  writeFileSync(join(wt, 'docs', 'superpowers', 'spec.md'), 'v2');
+  const srv = await fakeServer({ 'WP-1': 'DONE' });
+  try {
+    const r = await runAsync(f, 'agent-sweep', [f.aiDir], { GENIA_WORKS_API_URL: srv.url, ...fakePs(f) });
+    assert.equal(r.status, 0, r.stderr);
+    assert.equal(existsSync(wt), true);
+    assert.match(r.stdout, /dirty/);
+  } finally {
+    srv.close();
+  }
+});
+
+test('agent-sweep --skip-active 는 칸이 도는 저장소의 exclude 를 건드리지 않는다 (WP-2707)', async (t) => {
+  const f = fixture(t);
+  const wp = f.repo('WP');
+  f.worktree(wp, 'WP-1', 'fix/wp-1');
+  holdLoopLock(wp, ACTIVE_KEY);
+  const srv = await fakeServer({ 'WP-1': 'DONE' });
+  try {
+    const r = await runAsync(f, 'agent-sweep', ['--skip-active', f.aiDir], { GENIA_WORKS_API_URL: srv.url, ...fakePs(f) });
+    assert.equal(r.status, 0, r.stderr);
+    assert.deepEqual(lines(r.stdout), [['WP', 'skip 칸이 도는 저장소 — 건너뜀']]);
+    const exPath = join(wp, '.git', 'info', 'exclude');
+    const ex = existsSync(exPath) ? readFileSync(exPath, 'utf8') : '';
+    assert.equal(ex.includes('docs/superpowers/'), false);
+    assert.equal(ex.includes('.superpowers/'), false);
+  } finally {
+    srv.close();
+  }
+});
+
+test('agent-sweep 은 exclude 에 두 줄이 이미 있는 떠난 저장소라도 MAIN 의 무시된 설계 파일이 있으면 폴더를 남긴다 (WP-2707 리뷰)', async (t) => {
+  const f = fixture(t);
+  // agent-project repo·sync 를 거친 저장소처럼 exclude 에 두 줄을 미리 넣는다.
+  const withLines = (m) => {
+    mkdirSync(join(m, '.git', 'info'), { recursive: true });
+    writeFileSync(join(m, '.git', 'info', 'exclude'), 'docs/superpowers/\n.superpowers/\n');
+  };
+  const a = f.repo('OLDA');
+  withLines(a);
+  mkdirSync(join(a, 'docs', 'superpowers', 'plans'), { recursive: true });
+  writeFileSync(join(a, 'docs', 'superpowers', 'plans', 'p.md'), 'plan');
+  // OLDB: 하위 폴더의 .superpowers/ — exclude 의 `.superpowers/` 는 어느 깊이든 무시한다.
+  const b = f.repo('OLDB');
+  withLines(b);
+  mkdirSync(join(b, 'apps', 'web', '.superpowers', 'sdd'), { recursive: true });
+  writeFileSync(join(b, 'apps', 'web', '.superpowers', 'sdd', 'progress.md'), 'ledger');
+  const c = f.repo('OLDC');
+  withLines(c);
+  const srv = await fakeServer({}, ['KEEP']);
+  try {
+    const r = await runAsync(f, 'agent-sweep', [f.aiDir], { GENIA_WORKS_API_URL: srv.url, ...fakePs(f) });
+    assert.equal(r.status, 0, r.stderr);
+    assert.deepEqual(lines(r.stdout).filter(([, rest]) => rest.includes('repo')), [
+      ['OLDA', 'kept repo: 커밋 안 한 변경'],
+      ['OLDB', 'kept repo: 커밋 안 한 변경'],
+      ['OLDC', 'removed repo'],
+    ]);
+    assert.equal(existsSync(join(a, 'docs', 'superpowers', 'plans', 'p.md')), true);
+    assert.equal(existsSync(join(b, 'apps', 'web', '.superpowers', 'sdd', 'progress.md')), true);
+    assert.equal(existsSync(c), false);
   } finally {
     srv.close();
   }

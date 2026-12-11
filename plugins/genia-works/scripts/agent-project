@@ -10,10 +10,12 @@
 #   clone 은 임시 폴더에 받은 뒤 옮긴다 — 도중에 끊겨도 반쯤 받은 폴더가 제자리에 남아 「있는 clone」으로 쓰이지 않게.
 #   키마다 잠근다 — 다른 쪽(돌고 있는 칸·start-agent)이 같은 키를 하고 있으면 busy(종료 6).
 #   사람이 없는 칸에서도 부르므로 git 이 자격 증명·호스트 키를 묻지 않게 한다(묻는 대신 실패).
+#   clone·있던 clone 모두 저장소의 .git/info/exclude 에 로컬 설계 폴더(docs/superpowers/·.superpowers/)를 넣는다(gw_git_exclude, WP-2707) — 실패해도 진행한다.
 #
 # agent-project sync <AI 폴더> <프로젝트 키> — 이미 받은 저장소를 fetch 하고 작업 폴더를 origin 의 같은 브랜치로 앞당긴다(WP-1566).
 #   work-loop 가 부를 때마다 쓴다(칸은 며칠씩 떠 있어 repo 만으로는 main 에 넣은 스크립트·문서 변경이 닿지 않는다).
 #   낸다: (앞당길 것이 없으면 아무것도) | fast-forwarded <브랜치> | ff-kept <브랜치> | fetch-failed. 저장소 폴더가 없으면 종료 2, 잠겨 있으면 busy(종료 6).
+#   fetch 전에 repo 처럼 info/exclude 에 로컬 설계 폴더 두 줄을 넣는다(이미 받은 저장소도 따라잡음 — WP-2707). 출력은 없다.
 #
 # agent-project start [--restart] <AI 폴더> <프로젝트 키> — 그 AI 신원으로 work-loop 를 도는 실행기를 칸으로 띄운다(agent-window 결과를 그대로 낸다).
 #   실행기는 AI 폴더에 저장한 값(agent-home get cli)을 쓴다 — 실행기별 명령·환경은 아래 cli_command 한곳에서 정한다(WP-1292).
@@ -176,6 +178,7 @@ do_repo() {
       return 4
     fi
     mv "$tmp" "$folder" || { rm -rf "$tmp"; echo clone-failed; return 4; }
+    gw_git_exclude "$folder" || :
     echo cloned
   else
     # 처음 넣은 주소로 비교한다 — remote get-url 은 insteadOf 로 바꾼 주소를 돌려줘 달라 보일 수 있다.
@@ -183,6 +186,7 @@ do_repo() {
       echo url-changed
       return 5
     fi
+    gw_git_exclude "$folder" || :
     if git -C "$folder" fetch -q --prune origin >&2; then echo fetched; else echo fetch-failed; fi
     # 작업 브랜치·워크트리는 그 프로젝트의 work-loop 가 다룬다 — 바뀐 것 없는 clone 만 새 기본 브랜치로 옮긴다.
     # branch-kept 면 앞당기지 않는다 — 정리할 곳은 바뀐 기본 브랜치라 옛 브랜치를 앞당기라는 안내가 겹치면 헷갈린다.
@@ -306,6 +310,7 @@ case "$cmd" in
     # 돌고 있는 칸의 work-loop 가 부를 때마다 — 칸은 며칠씩 떠 있어 repo(띄울 때만)만으로는 MAIN 이 처음 받은 때에 멈춘다.
     [ -d "$folder/.git" ] || { echo "저장소 폴더가 없습니다: $folder" >&2; exit 2; }
     lock_key
+    gw_git_exclude "$folder" || :
     if git -C "$folder" fetch -q --prune origin >&2; then ff_main; else echo fetch-failed; fi
     ;;
   start)

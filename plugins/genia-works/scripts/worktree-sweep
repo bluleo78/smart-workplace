@@ -26,7 +26,7 @@
 #   in-review(브랜치가 origin/main 에 들어가지 않은 integ/… 이고 그 브랜치의 PR 이 열려 있음 — 검토자가 받은 통합 PR, WP-1643) ·
 #   pr-unknown(그 PR 목록을 받지 못함 — gh·glab 없음·로그인 안 됨 등, ws_pr_hold) ·
 #   unpushed(올리지 않은 커밋 — 기차에 옮겨 들어간 feature 커밋은 Stacked-From 트레일러로 가려 올린 것으로 본다, ws_unpushed) ·
-#   dirty(커밋 안 한 변경 — git 무시 파일은 세지 않는다) · ok(지워도 됨) · notes-only
+#   dirty(커밋 안 한 변경 — git 무시 파일은 세지 않는다. agent-project repo·sync·agent-sweep 이 저장소 info/exclude 에 docs/superpowers/·.superpowers/ 를 넣어 그 폴더의 새 파일은 세지 않고, 추적 파일 수정은 dirty, WP-2707) · ok(지워도 됨) · notes-only
 # remove — fetch 하지 않는다(list 바로 뒤에 부르고, 기차 머지 뒤에는 부르는 쪽이 `git fetch origin` 뒤 부른다).
 #   지우면 `removed <경로>`(- 면 `removed - <키들>`), 남기면 `kept <경로>: <이유>`(- 면 `kept - <키들>: <이유>`).
 #   워크트리·로컬 브랜치와 그 키들의 notes·seen·evidence·정리 보류 기록(state/sweep/<키>)·워크플로우 대기 댓글 기록(state/wf-wait/<키>)·끝난 bg-job 파일을 지운다
