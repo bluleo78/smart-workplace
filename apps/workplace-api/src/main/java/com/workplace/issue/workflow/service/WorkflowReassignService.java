@@ -9,6 +9,8 @@ import com.workplace.issue.workflow.domain.AssigneeResolution;
 import com.workplace.issue.workflow.domain.MoveViolation;
 import com.workplace.issue.workflow.domain.NodeTypes;
 import com.workplace.issue.workflow.domain.RunRoleMembers;
+import com.workplace.issue.workflow.domain.WorkflowHandoffNote;
+import com.workplace.issue.workflow.domain.WorkflowMigrationCheck;
 import com.workplace.issue.workflow.domain.WorkflowModel.Node;
 import com.workplace.issue.workflow.dto.IssueWorkflowView;
 import com.workplace.issue.workflow.dto.ReassignRequest;
@@ -168,7 +170,9 @@ public class WorkflowReassignService {
           Set.of(),
           false,
           // 차례 알림을 끄므로 행위자 제외 여부는 쓰이지 않는다(WP-2267 actorMoved)
-          false);
+          false,
+          // WP-2711: 담당만 바꾼 진입이라 앞 노드를 모르므로 「→ 지금 노드」
+          WorkflowHandoffNote.arrivedAt(WorkflowMigrationCheck.nodeName(node, node.key())));
     } else if (!added.isEmpty() && !agentNode) {
       // 사람 노드 — 진입 이벤트의 소비자(다리)는 AI 노드만 보므로, 새로 들어온 담당 사람은 ASSIGNED 알림 이벤트로 알린다(이슈 담당이어도
       // 담당 바꾸기는 일반 담당 지정 이벤트를 내지 않아 이 알림이 유일하다). 알림은 커밋 뒤 구독자가 만든다.
@@ -192,7 +196,7 @@ public class WorkflowReassignService {
         userRepository.findAssigneeInfos(all, TenantContext.get()).stream()
             .collect(
                 Collectors.toMap(AssigneeInfo::id, WorkflowReassignService::display, (a, b) -> a));
-    String nodeName = node.name() == null || node.name().isBlank() ? node.key() : node.name();
+    String nodeName = WorkflowMigrationCheck.nodeName(node, node.key());
     StringBuilder body =
         new StringBuilder("[담당 변경] ")
             .append(nodeName)

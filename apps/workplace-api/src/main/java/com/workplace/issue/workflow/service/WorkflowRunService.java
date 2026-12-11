@@ -20,6 +20,8 @@ import com.workplace.issue.workflow.domain.OutputRules;
 import com.workplace.issue.workflow.domain.ReservedOutcomes;
 import com.workplace.issue.workflow.domain.RunRoleMembers;
 import com.workplace.issue.workflow.domain.RunState;
+import com.workplace.issue.workflow.domain.WorkflowHandoffNote;
+import com.workplace.issue.workflow.domain.WorkflowMigrationCheck;
 import com.workplace.issue.workflow.domain.WorkflowModel;
 import com.workplace.issue.workflow.domain.WorkflowModel.Node;
 import com.workplace.issue.workflow.domain.WorkflowModel.Outcome;
@@ -490,7 +492,9 @@ public class WorkflowRunService {
         // 새로 넣은 담당은 이미 ASSIGNED 로 알림을 받았고 알림 받은 사람이 곧 전체 대상이라 받을 사람이 남지 않는다 — 차례 알림은 끈다(WP-2267)
         false,
         // 차례 알림을 끄므로 행위자 제외 여부는 쓰이지 않는다
-        false);
+        false,
+        // WP-2711: 이동이 아니라 앞 노드를 모르므로 「→ 지금 노드」
+        WorkflowHandoffNote.arrivedAt(WorkflowMigrationCheck.nodeName(node, node.key())));
     return true;
   }
 
@@ -847,8 +851,15 @@ public class WorkflowRunService {
             now,
             Set.copyOf(add),
             false,
-            // 질문 글을 실제로 올렸을 때만(그 글이 AI_QUESTION 을 낸다) 차례 알림을 건너뛴다 — 게시 결과로 판정해 조건이 어긋나지 않게(WP-2267)
-            questionMessageId != null));
+            // 질문 글을 실제로 올렸을 때만(그 글이 AI_QUESTION 을 낸다) 차례 알림을 건너뛴다 — 게시 결과로 판정해 조건이 어긋나지
+            // 않게(WP-2267)
+            questionMessageId != null,
+            // onError 조치가 아닌 이동이다
+            false,
+            // WP-2711: 넘겨받는 외부 AI 의 작업 행 note(「앞 노드(결과) → 지금 노드」)용 — 이름이 없으면 키로 대신한다
+            new WorkflowRunWriter.Handoff(
+                WorkflowMigrationCheck.nodeName(from, from.key()),
+                WorkflowRunWriter.outcomeLabel(outcome))));
 
     IssueWorkflowView view =
         views.build(snapshot(issue, runRepository.findRun(run.id()).orElseThrow(), before));

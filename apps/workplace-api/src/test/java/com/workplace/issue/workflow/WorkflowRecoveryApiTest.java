@@ -147,7 +147,8 @@ class WorkflowRecoveryApiTest extends IntegrationTestBase {
     ok(recover(issue, "RETRY", null, null, 1), lead);
 
     assertThat(activeStates(issue, bot)).containsExactly("SUBMITTED");
-    assertThat(activeNote(issue, bot)).isNull();
+    // 막힘 note 는 지워지고, 앞 노드를 모르는 진입이라 WP-2711 의 「→ 지금 노드」 문구가 대신 남는다
+    assertThat(activeNote(issue, bot)).isEqualTo("→ work");
     assertThat(nodeRuns(issue, "work").get(0).get(NODE_RUN.ERROR)).isEqualTo("막힘");
   }
 
@@ -180,7 +181,8 @@ class WorkflowRecoveryApiTest extends IntegrationTestBase {
     ok(recover(issue, "ON_ERROR", null, null, 1), lead);
 
     assertThat(activeStates(issue, bot)).containsExactly("SUBMITTED");
-    assertThat(activeNote(issue, bot)).isNull();
+    // 막힘 note 는 지워지고 WP-2711 의 「→ 지금 노드」 문구가 대신 남는다
+    assertThat(activeNote(issue, bot)).isEqualTo("→ work");
   }
 
   @Test

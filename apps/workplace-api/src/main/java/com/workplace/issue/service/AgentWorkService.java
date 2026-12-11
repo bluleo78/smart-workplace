@@ -152,7 +152,13 @@ public class AgentWorkService {
       if (AgentWorkState.SUBMITTED.equals(row.state()) && effective.state() == null) {
         effective = effective.withState(AgentWorkState.WORKING);
       }
-      if (leavingInterrupt) effective = effective.withClearedNote();
+      // 작업 예정(SUBMITTED)에 남은 「넘어온 경로」 note 는 첫 보고·상태 전환 전까지만 보인다 — 새 note 없이 SUBMITTED 를 떠나면 지운다.
+      // (WORKING 보정 뒤의 상태로 비교해 상태 없는 첫 보고도 포함한다.)
+      boolean leavingSubmitted =
+          AgentWorkState.SUBMITTED.equals(row.state())
+              && !AgentWorkState.SUBMITTED.equals(effective.state())
+              && patch.note() == null;
+      if (leavingInterrupt || leavingSubmitted) effective = effective.withClearedNote();
       if (repository.update(row.id(), effective) == 0) throw new AgentWorkIssueClosedException();
     }
     notifyChanged(issueId, workerId);
@@ -174,12 +180,22 @@ public class AgentWorkService {
    */
   public void submitForAssignees(
       long issueId, String issueStatus, Collection<AssigneeInfo> addedUsers) {
+    submitForAssignees(issueId, issueStatus, addedUsers, null);
+  }
+
+  /**
+   * {@link #submitForAssignees(long, String, Collection)} 와 같되 새 행의 note 를 함께 쓴다(WP-2711) — 워크플로우가
+   * 노드를 넘겨 연 행에 「앞 노드(결과) → 지금 노드」를 남기는 데 쓴다. note 가 null 이면 비워 둔다(담당자 추가 등 워크플로우 밖).
+   */
+  public void submitForAssignees(
+      long issueId, String issueStatus, Collection<AssigneeInfo> addedUsers, String note) {
     if (addedUsers == null || addedUsers.isEmpty()) return;
     if (IssueStatuses.CLOSED.contains(issueStatus)) return;
     // 대상 전원을 한 문장으로 만든다(담당자 여럿이어도 쿼리 1회).
     repository.insertSubmitted(
         issueId,
-        addedUsers.stream().filter(AssigneeInfo::isExternalAgent).map(AssigneeInfo::id).toList());
+        addedUsers.stream().filter(AssigneeInfo::isExternalAgent).map(AssigneeInfo::id).toList(),
+        note);
   }
 
   /**
@@ -264,7 +280,8 @@ public class AgentWorkService {
    * 서버가 쓰는 상태 전환(WP-1986 — 워크플로우 노드 진입·떠남). 진행 중 행을 지정 상태로 바꾸고 화면 갱신 알림만 낸다 — 보고 경로가 아니라 진행 상태
    * 알림(AgentWorkNoticeEvent)·챗 글은 내지 않는다(질문은 이동 의견 댓글과 답변 노드 진입이 알린다). 끝 상태면 {@link #end} 로 닫는다. 답변
    * 필요·인증 필요·차단됨·이동 없이 끝나 쉬는 중에서 다른 상태로 바뀌면 그 질문·막힘 note 를 지운다 — 다시 시도·재진입으로 SUBMITTED 가 된 행에 옛 사유가
-   * 남지 않게. 보고 경로({@link #startOrUpdateTracked})는 새 note 가 없을 때 답변 필요·인증 필요를 떠날 때만 지우므로 규칙이 다르다.
+   * 남지 않게. 「작업 예정」(SUBMITTED)을 note 없이 떠날 때도 워크플로우가 남긴 넘어온 경로 note 를 지운다(WP-2711). 보고 경로({@link
+   * #startOrUpdateTracked})는 새 note 가 없을 때 답변 필요·인증 필요·작업 예정을 떠날 때만 지우므로 규칙이 다르다.
    *
    * @return 바꿨으면 true. 진행 중 행이 없거나 이미 그 상태면 false
    */
@@ -281,8 +298,17 @@ public class AgentWorkService {
    * 기대하므로 건드리지 않는다.
    */
   public boolean reenter(long issueId, AgentWorkRepository.AgentWorkRow row) {
+    return reenter(issueId, row, null);
+  }
+
+  /**
+   * {@link #reenter(long, AgentWorkRepository.AgentWorkRow)} 와 같되 note 가 null 이 아니면 지우지 않고 그 note 로
+   * 쓴다(WP-2711) — 워크플로우가 넘겨 준 「앞 노드(결과) → 지금 노드」 경로가 옛 review 라벨 자리에 남는다.
+   */
+  public boolean reenter(long issueId, AgentWorkRepository.AgentWorkRow row, String note) {
     if (row == null || AgentWorkState.SUBMITTED.equals(row.state())) return false;
-    var patch = new AgentWorkPatch(null, AgentWorkState.SUBMITTED, null, true, null, null, null);
+    var patch =
+        new AgentWorkPatch(null, AgentWorkState.SUBMITTED, note, note == null, null, null, null);
     return patchAndNotify(issueId, row.id(), patch);
   }
 
@@ -372,22 +398,45 @@ public class AgentWorkService {
 
   /**
    * {@link #markState(long, long, String)} 와 같되 이미 읽은 진행 중 행을 받는다 — 부르는 쪽(워크플로우 노드 진입)이 방금 읽은 행을 다시
-   * 읽지 않게 한다. 끝 상태면 행의 작업자로 {@link #end} 에 넘긴다.
+   * 읽지 않게 한다. 끝 상태면 행의 작업자로 {@link #end} 에 넘긴다. note 를 주지 않고 「작업 예정」(SUBMITTED)을 떠나면 넘어온 경로 note 도
+   * 지운다(WP-2711).
    *
    * @param row 그 이슈의 진행 중 행(없으면 null — 아무것도 하지 않는다)
    */
   public boolean markState(long issueId, AgentWorkRepository.AgentWorkRow row, String state) {
+    return markState(issueId, row, state, null);
+  }
+
+  /**
+   * {@link #markState(long, AgentWorkRepository.AgentWorkRow, String)} 와 같되 note 를 함께 쓴다(WP-2711).
+   *
+   * <p>note 가 null 이 아니면 기존 「떠나는 상태의 note 지우기」 대신 그 note 를 쓴다. 이미 그 상태인 행이어도 note 만 다르면 note 만 갱신한다
+   * — 이미 「작업 예정」(SUBMITTED)인 행에 워크플로우가 다시 넘겨 와도 넘어온 경로가 낡은 채 남지 않게 한다. 같은 note 면 아무것도 하지 않는다.
+   *
+   * @param note 쓸 note(null 이면 기존 규칙 그대로)
+   */
+  public boolean markState(
+      long issueId, AgentWorkRepository.AgentWorkRow row, String state, String note) {
     if (row != null && AgentWorkState.isTerminal(state)) {
       return end(issueId, row.workerId(), state, AgentWorkPatch.empty());
     }
-    if (row == null || state.equals(row.state())) return false;
+    if (row == null) return false;
+    boolean sameState = state.equals(row.state());
+    if (sameState && (note == null || note.equals(row.note()))) return false;
+    if (note != null) {
+      // 같은 상태면 note 만 갱신 — state 를 비워 다음 실행 시각 등 상태 규칙을 건드리지 않는다. 상태가 바뀌면 그 상태와 note 를 함께 쓴다.
+      var patch = new AgentWorkPatch(null, sameState ? null : state, note, false, null, null, null);
+      return patchAndNotify(issueId, row.id(), patch);
+    }
     // 답변 필요·인증 필요·차단됨·「이동 없이 끝나 쉬는 중」을 떠나면 그 note 를 지운다 — 다시 시도·재진입으로 SUBMITTED 가 된 행에
     // 옛 사유가 남아 아직 막힌 것처럼 보이지 않게(막힌 이유는 node_run 의 waiting_reason·error 와 NODE_BLOCKED 이벤트에 남는다).
-    boolean clearNote = AgentWorkState.holdsClearableNote(row.state(), row.note());
+    // 작업 예정(SUBMITTED)에 남은 넘어온 경로(WP-2711)도 상태를 떠나면 같이 지운다 — 새 상태에서 낡은 경로가 보이지 않게.
+    boolean clearNote =
+        AgentWorkState.holdsClearableNote(row.state(), row.note())
+            || (AgentWorkState.SUBMITTED.equals(row.state())
+                && !AgentWorkState.SUBMITTED.equals(state));
     var patch = new AgentWorkPatch(null, state, null, clearNote, null, null, null);
-    if (repository.update(row.id(), patch) == 0) return false;
-    notifyChanged(issueId, null);
-    return true;
+    return patchAndNotify(issueId, row.id(), patch);
   }
 
   /**

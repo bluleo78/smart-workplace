@@ -452,7 +452,7 @@ class IssueMetricsServiceTest extends IntegrationTestBase {
     var p = project(owner, "TEAM");
     LocalDate today = LocalDate.now(IssueDueWindow.ZONE);
     long id = issue(owner, p, OffsetDateTime.now().minusDays(1));
-    agentWorkRepository.insertSubmitted(id, List.of(agent));
+    agentWorkRepository.insertSubmitted(id, List.of(agent), null);
     agentWorkRepository.endActiveOnIssueDone(List.of(id));
     close(id, "DONE", OffsetDateTime.now().plusHours(1), null);
 

@@ -136,7 +136,7 @@ class WorkflowReviewOutcomeTest extends IntegrationTestBase {
     var row = activeRow(issue);
     assertThat(row).isNotNull();
     assertThat(row.get(AGENT_WORK.STATE)).isEqualTo("INPUT_REQUIRED");
-    // 질문 경로(markState)는 note 를 쓰지 않는다 — review 라벨이 note 로 새지 않는다.
+    // 질문 경로(markState)는 note 를 쓰지 않는다 — review 라벨이 새지 않고, 시작 없이 작업 예정을 떠났으니 넘어온 경로도 지운다(WP-2711).
     assertThat(row.get(AGENT_WORK.NOTE)).isNull();
   }
 
@@ -165,7 +165,8 @@ class WorkflowReviewOutcomeTest extends IntegrationTestBase {
     var row = activeRow(issue);
     assertThat(row).isNotNull();
     assertThat(row.get(AGENT_WORK.STATE)).isEqualTo("SUBMITTED");
-    assertThat(row.get(AGENT_WORK.NOTE)).isNull();
+    // 옛 review 라벨(머지됨)은 지워지고 WP-2711 의 「앞(결과) → 지금」 경로가 대신 남는다
+    assertThat(row.get(AGENT_WORK.NOTE)).isEqualTo("작업(next) → 후속");
   }
 
   /** 그 이슈에서 봇의 진행 중 agent_work 행. 없으면 null. */

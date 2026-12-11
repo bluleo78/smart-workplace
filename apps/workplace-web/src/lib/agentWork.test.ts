@@ -12,7 +12,7 @@ describe('AGENT_STATE_LABEL', () => {
   it('A2A 상태 어휘의 화면 라벨', () => {
     expect(AGENT_STATE_LABEL.INPUT_REQUIRED).toBe('답변 필요')
     expect(AGENT_STATE_LABEL.AUTH_REQUIRED).toBe('인증 필요')
-    expect(AGENT_STATE_LABEL.SUBMITTED).toBe('접수됨')
+    expect(AGENT_STATE_LABEL.SUBMITTED).toBe('작업 예정')
     expect(AGENT_STATE_LABEL.NOT_STARTED).toBe('시작 전')
     expect(AGENT_STATE_LABEL.SCHEDULED).toBe('다음 회차 대기')
   })
@@ -35,7 +35,7 @@ describe('agentStateTone', () => {
     expect(agentStateTone('CANCELED')).toBe('muted')
     expect(agentStateTone('REJECTED')).toBe('muted')
   })
-  it('일시 중지·접수됨·시작 전은 중립', () => {
+  it('일시 중지·작업 예정·시작 전은 중립', () => {
     for (const s of ['PAUSED', 'SUBMITTED', 'NOT_STARTED'] as const) expect(agentStateTone(s)).toBe('muted')
   })
 })
@@ -72,7 +72,7 @@ describe('displayState', () => {
   const agent = { id: 9, username: 'aki', name: '아키', kind: 'AGENT' as const }
   it('작업 없고 AI 담당 TODO 면 시작 전', () => expect(displayState({ assignees: [agent], status: 'TODO' })).toBe('NOT_STARTED'))
   it('작업 없고 진행 중이면 null', () => expect(displayState({ assignees: [agent], status: 'IN_PROGRESS' })).toBeNull())
-  it('접수됨(SUBMITTED) 행이 대표면 그 상태 — 도구는 아직 null', () =>
+  it('작업 예정(SUBMITTED) 행이 대표면 그 상태 — 도구는 아직 null', () =>
     expect(displayState({ assignees: [agent], status: 'TODO', agentWork: [w('SUBMITTED', { tool: null })] })).toBe('SUBMITTED'))
   it('종료 작업이 대표면(완료 보기) 그 종료 상태', () =>
     expect(displayState({ assignees: [agent], status: 'DONE', agentWork: [w('COMPLETED')] })).toBe('COMPLETED'))

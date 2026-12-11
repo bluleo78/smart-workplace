@@ -310,6 +310,78 @@ class AgentWorkRepositoryTest extends IntegrationTestBase {
     assertThat(repo.findActive(issueId, agentId)).isEmpty();
   }
 
+  /** WP-2711: 넘어온 경로 note 가 달린 작업 예정(SUBMITTED) 행이 note 없이 곧장 종료되면 note 도 함께 지운다. */
+  @Test
+  void endActiveForWorker_submittedWithHandoffNote_clearsNote_whenNoNoteGiven() {
+    var a = insert(issueId, agentId, null, "SUBMITTED", "개발 → 리뷰", null, null, null).orElseThrow();
+    assertThat(repo.endActiveForWorker(issueId, agentId, "COMPLETED", AgentWorkPatch.empty()))
+        .isEqualTo(1);
+    assertThat(noteOf(a.id())).isNull();
+    assertThat(eventNotes(a.id())).containsExactly("개발 → 리뷰", null);
+  }
+
+  /** WP-2711: 종료 보고가 새 note 를 담아 오면 작업 예정 행도 그 note 를 쓴다. */
+  @Test
+  void endActiveForWorker_submittedWithHandoffNote_keepsGivenNote() {
+    var a = insert(issueId, agentId, null, "SUBMITTED", "개발 → 리뷰", null, null, null).orElseThrow();
+    var values = new AgentWorkPatch(null, null, "끝", false, null, null, null);
+    assertThat(repo.endActiveForWorker(issueId, agentId, "COMPLETED", values)).isEqualTo(1);
+    assertThat(noteOf(a.id())).isEqualTo("끝");
+  }
+
+  /** WP-2711: 작업 중(WORKING) 행의 마지막 보고 note 는 note 없이 종료돼도 그대로 남는다(작업 예정 행만 지운다). */
+  @Test
+  void endActiveForWorker_working_keepsLastReportNote() {
+    var a = insert(issueId, agentId, "claude-code", "WORKING", "중", null, null, null).orElseThrow();
+    assertThat(repo.endActiveForWorker(issueId, agentId, "COMPLETED", AgentWorkPatch.empty()))
+        .isEqualTo(1);
+    assertThat(noteOf(a.id())).isEqualTo("중");
+  }
+
+  /** WP-2711: 일괄 종료(endActive·종료 상태 한정·프로젝트 제거)도 작업 예정 행의 넘어온 경로 note 를 지운다. */
+  @Test
+  void bulkEnds_submittedWithHandoffNote_clearNote() {
+    var a = insert(issueId, agentId, null, "SUBMITTED", "개발 → 리뷰", null, null, null).orElseThrow();
+    assertThat(repo.endActive(List.of(issueId), "CANCELED")).isEqualTo(1);
+    assertThat(noteOf(a.id())).isNull();
+    var b = insert(issueId, agentId, null, "SUBMITTED", "개발 → 리뷰", null, null, null).orElseThrow();
+    assertThat(repo.endActiveForWorkers(issueId, List.of(agentId), "CANCELED")).isEqualTo(1);
+    assertThat(noteOf(b.id())).isNull();
+    var c = insert(issueId, agentId, null, "SUBMITTED", "개발 → 리뷰", null, null, null).orElseThrow();
+    assertThat(repo.endActiveForWorkerInStates(agentId, List.of("SUBMITTED"), "CANCELED"))
+        .containsExactly(issueId);
+    assertThat(noteOf(c.id())).isNull();
+  }
+
+  /** WP-2711: 이슈 완료(DONE)의 일괄 종료도 작업 예정 행(CANCELED)의 note 를 지우고, 작업 중 행의 note 는 둔다. */
+  @Test
+  void endActiveOnIssueDone_clearsHandoffNoteOfSubmitted_keepsWorkingNote() {
+    var submitted =
+        insert(issueId, agentId, null, "SUBMITTED", "개발 → 리뷰", null, null, null).orElseThrow();
+    var working =
+        insert(issueId, humanId, "claude-code", "WORKING", "중", null, null, null).orElseThrow();
+    assertThat(repo.endActiveOnIssueDone(List.of(issueId))).isEqualTo(2);
+    assertThat(noteOf(submitted.id())).isNull();
+    assertThat(noteOf(working.id())).isEqualTo("중");
+  }
+
+  /** 종료 여부와 무관하게 행의 note 를 읽는다. */
+  private String noteOf(long workId) {
+    return dsl.select(AGENT_WORK.NOTE)
+        .from(AGENT_WORK)
+        .where(AGENT_WORK.ID.eq(workId))
+        .fetchOne(0, String.class);
+  }
+
+  /** 행의 이벤트 note 를 발생 순으로 읽는다. */
+  private List<String> eventNotes(long workId) {
+    return dsl.select(AGENT_WORK_EVENT.NOTE)
+        .from(AGENT_WORK_EVENT)
+        .where(AGENT_WORK_EVENT.WORK_ID.eq(workId))
+        .orderBy(AGENT_WORK_EVENT.ID.asc())
+        .fetch(AGENT_WORK_EVENT.NOTE);
+  }
+
   /** insertOutcome 은 실제로 넣었는지 알려 준다. */
   @Test
   void insertOutcome_reportsWhetherInserted() {
@@ -329,8 +401,8 @@ class AgentWorkRepositoryTest extends IntegrationTestBase {
   /** 여러 작업자의 시작 전 작업을 한 문장으로 만들고 되풀이해도 행·이벤트가 늘지 않는다. */
   @Test
   void insertSubmitted_createsManyInOneStatement_idempotently() {
-    repo.insertSubmitted(issueId, List.of(humanId, agentId));
-    repo.insertSubmitted(issueId, List.of(humanId, agentId));
+    repo.insertSubmitted(issueId, List.of(humanId, agentId), null);
+    repo.insertSubmitted(issueId, List.of(humanId, agentId), null);
     var rows = repo.findActiveByIssueIds(List.of(issueId)).get(issueId);
     assertThat(rows).hasSize(2);
     assertThat(rows).allSatisfy(r -> assertThat(r.work().state()).isEqualTo("SUBMITTED"));

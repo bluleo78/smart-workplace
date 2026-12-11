@@ -523,6 +523,140 @@ class AgentWorkServiceTest extends IntegrationTestBase {
     assertThat(eventCount(workId)).isEqualTo(2);
   }
 
+  /** WP-2711: 넘어온 경로 note 를 단 작업 예정(SUBMITTED) 행을 만든다 — 워크플로우가 노드를 넘겨 연 행과 같은 모양. */
+  private AgentWorkRow insertHandoff() {
+    return repo.insertOutcome(
+            issueId, agentId, null, "SUBMITTED", "개발 → 리뷰", null, null, null, null)
+        .map(InsertOutcome::row)
+        .orElseThrow();
+  }
+
+  /** WP-2711: 넘어온 경로 note 가 달린 작업 예정 행에 note 없는 첫 보고가 오면 작업 중으로 올라가며 note 가 지워진다. */
+  @Test
+  void 보고_넘어온경로_SUBMITTED에서_note없는_WORKING이면_note_지움_WP2711() {
+    insertHandoff();
+    var v =
+        service.startOrUpdate(
+            issueId,
+            agentId,
+            "claude-code",
+            new AgentWorkPatch(null, "WORKING", null, false, null, null, null));
+    assertThat(v.state()).isEqualTo("WORKING");
+    assertThat(v.note()).isNull();
+    assertThat(repo.findActive(issueId, agentId).orElseThrow().note()).isNull();
+  }
+
+  /** WP-2711: 새 note 와 함께 온 첫 보고는 그 note 를 쓴다(경로는 새 note 로 바뀐다). */
+  @Test
+  void 보고_넘어온경로_SUBMITTED에서_새_note면_새_note_WP2711() {
+    insertHandoff();
+    var v =
+        service.startOrUpdate(
+            issueId,
+            agentId,
+            "claude-code",
+            new AgentWorkPatch(null, "WORKING", "테스트 중", false, null, null, null));
+    assertThat(v.state()).isEqualTo("WORKING");
+    assertThat(v.note()).isEqualTo("테스트 중");
+  }
+
+  /** WP-2711: 상태·note 없이 진행률만 온 첫 보고도 작업 중으로 올라가며 note 를 지운다. */
+  @Test
+  void 보고_넘어온경로_SUBMITTED에서_진행률만_와도_note_지움_WP2711() {
+    insertHandoff();
+    var v =
+        service.startOrUpdate(
+            issueId,
+            agentId,
+            "claude-code",
+            new AgentWorkPatch(null, null, null, false, 30, null, null));
+    assertThat(v.state()).isEqualTo("WORKING");
+    assertThat(v.note()).isNull();
+    assertThat(v.progress()).isEqualTo(30);
+  }
+
+  /** WP-2711: 상태를 여전히 SUBMITTED 로 보고하면 아직 작업 예정이라 넘어온 경로를 지우지 않는다. */
+  @Test
+  void 보고_넘어온경로_SUBMITTED_그대로면_note_유지_WP2711() {
+    insertHandoff();
+    var v =
+        service.startOrUpdate(
+            issueId,
+            agentId,
+            "claude-code",
+            new AgentWorkPatch(null, "SUBMITTED", null, false, null, null, null));
+    assertThat(v.state()).isEqualTo("SUBMITTED");
+    assertThat(v.note()).isEqualTo("개발 → 리뷰");
+  }
+
+  /** WP-2711: 워크플로우가 상태 전환(markState)으로 작업 예정을 떠나도 note 없이는 넘어온 경로를 지운다. */
+  @Test
+  void markState_넘어온경로_SUBMITTED를_떠나면_note_지움_WP2711() {
+    for (String next : List.of("INPUT_REQUIRED", "WORKING", "BLOCKED")) {
+      var row = repo.findActive(issueId, agentId).orElseGet(this::insertHandoff);
+      assertThat(row.note()).isEqualTo("개발 → 리뷰");
+      assertThat(service.markState(issueId, row, next, null)).isTrue();
+      var after = repo.findActive(issueId, agentId).orElseThrow();
+      assertThat(after.state()).isEqualTo(next);
+      assertThat(after.note()).as(next).isNull();
+      dsl.deleteFrom(AGENT_WORK).where(AGENT_WORK.ID.eq(after.id())).execute();
+    }
+  }
+
+  /** WP-2711: 넘어온 경로 note 가 달린 작업 예정 행이 note 없이 곧장 종료(보고·markState)되면 note 도 지운다. */
+  @Test
+  void 종료_넘어온경로_SUBMITTED에서_note없이_곧장_종료하면_note_지움_WP2711() {
+    var row = insertHandoff();
+    assertThat(service.end(issueId, agentId, "COMPLETED", AgentWorkPatch.empty())).isTrue();
+    assertThat(noteOf(row.id())).isNull();
+
+    var again = insertHandoff();
+    assertThat(service.markState(issueId, again, "CANCELED", null)).isTrue();
+    assertThat(noteOf(again.id())).isNull();
+  }
+
+  /** WP-2711: 종료 보고가 note 를 담아 오면 작업 예정 행에서도 그 note 를 쓴다. */
+  @Test
+  void 종료_넘어온경로_SUBMITTED에서_note를_담아_종료하면_그_note_WP2711() {
+    var row = insertHandoff();
+    var values = new AgentWorkPatch(null, null, "끝", false, null, null, null);
+    assertThat(service.end(issueId, agentId, "COMPLETED", values)).isTrue();
+    assertThat(noteOf(row.id())).isEqualTo("끝");
+  }
+
+  /** WP-2711: 작업 중 행의 마지막 보고 note 는 note 없는 종료에도 남는다. */
+  @Test
+  void 종료_WORKING의_마지막_note는_note없이_종료해도_유지_WP2711() {
+    var row =
+        repo.insertOutcome(issueId, agentId, "claude-code", "WORKING", "중", null, null, null, null)
+            .map(InsertOutcome::row)
+            .orElseThrow();
+    assertThat(service.end(issueId, agentId, "COMPLETED", AgentWorkPatch.empty())).isTrue();
+    assertThat(noteOf(row.id())).isEqualTo("중");
+  }
+
+  /** WP-2711: 이슈 완료(DONE)의 일괄 종료는 작업 예정 행(CANCELED)의 넘어온 경로 note 를 지운다. */
+  @Test
+  void 이슈완료_일괄종료_넘어온경로_SUBMITTED의_note_지움_WP2711() {
+    var row = insertHandoff();
+    service.endAllOnIssueDone(List.of(issueId));
+    assertThat(noteOf(row.id())).isNull();
+    assertThat(
+            dsl.select(AGENT_WORK.STATE)
+                .from(AGENT_WORK)
+                .where(AGENT_WORK.ID.eq(row.id()))
+                .fetchOne(0, String.class))
+        .isEqualTo("CANCELED");
+  }
+
+  /** 종료 여부와 무관하게 행의 note 를 읽는다. */
+  private String noteOf(long workId) {
+    return dsl.select(AGENT_WORK.NOTE)
+        .from(AGENT_WORK)
+        .where(AGENT_WORK.ID.eq(workId))
+        .fetchOne(0, String.class);
+  }
+
   private int eventCount(long workId) {
     return dsl.fetchCount(AGENT_WORK_EVENT, AGENT_WORK_EVENT.WORK_ID.eq(workId));
   }
