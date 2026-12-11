@@ -377,7 +377,8 @@ export function FolderPickerModal({
               >
                 {/* 폴더 아이콘 — lucide Folder SVG, DrivePage와 일관성 유지 */}
                 <Folder className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden />
-                <span className="min-w-0 flex-1 truncate">{f.name}</span>
+                {/* WP-2739: 말줄임으로 잘린 폴더 이름을 호버 title 로 전체 읽게 한다(WP-2736 과 같은 방식). */}
+                <span className="min-w-0 flex-1 truncate" title={f.name}>{f.name}</span>
                 {save && <ChevronRight className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden />}
               </button>
             </li>
@@ -393,7 +394,7 @@ export function FolderPickerModal({
                   data-testid={`file-picker-file-${f.id}`}
                 >
                   <DriveThumbnail fileId={f.fileId} category={f.category} mimeType={f.mimeType} name={f.name} />
-                  <span className="truncate">{f.name}</span>
+                  <span className="truncate" title={f.name}>{f.name}</span>
                 </button>
               </li>
             ))}

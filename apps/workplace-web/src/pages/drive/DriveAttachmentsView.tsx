@@ -213,6 +213,8 @@ export function DriveAttachmentsView() {
                     </span>
                     <a
                       href={g.deepLink}
+                      // WP-2739: 말줄임으로 잘린 출처 이름·파일 이름을 호버 title 로 전체 읽게 한다.
+                      title={g.sourceLabel}
                       className="min-w-0 truncate text-sm font-medium hover:underline"
                     >
                       {g.sourceLabel}
@@ -248,6 +250,7 @@ export function DriveAttachmentsView() {
                               <button
                                 type="button"
                                 onClick={() => viewer.open(a)}
+                                title={a.name}
                                 className="min-w-0 truncate text-left font-medium hover:underline"
                               >
                                 {a.name}

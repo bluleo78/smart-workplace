@@ -575,3 +575,15 @@ describe('이슈 → 드라이브 링크', () => {
     expect(posts[0].driveFileId).toBe(FILE_ID)
   })
 })
+
+describe('긴 이름 툴팁', () => {
+  // WP-2739: 묶음 출처 이름·파일 이름이 말줄임으로 잘려도 호버 title 로 전체를 읽게 한다 — WP-2736 과 같은 방식.
+  test('출처 묶음 링크와 첨부 파일 이름 단추에 전체 이름 title 이 붙는다', async () => {
+    const longLabel = 'PROJ-123 매우긴이름회의록2026년12월분최종검토의견취합본최종검토의견취합본최종검토의견취합본최종검토의견취합본최종검토의견취합본최종검토의견취합본최종검토의견취합본최종검토의견취합본'
+    const longName = '매우긴파일이름보고서최종본최종본최종본최종본최종본최종본최종본최종본최종본최종본최종본최종본최종본최종본최종본최종본최종본최종본최종본최종본최종본최종본최종본최종본최종본최종본최종본최종본최종본최종본.txt'
+    renderView({ list: () => ({ items: [att(1, longName, 'ISSUE', longLabel, '/projects/PROJ/issues/123', '/api/v1/projects/PROJ/issues/123/attachments/1/content')], nextCursor: null }) })
+
+    expect(await screen.findByText(longLabel, {}, { timeout: PAGE_LOAD_TIMEOUT })).toHaveAttribute('title', longLabel)
+    expect(await screen.findByText(longName)).toHaveAttribute('title', longName)
+  })
+})
