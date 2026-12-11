@@ -381,7 +381,8 @@ describe('폴더 만들기·이름 변경', () => {
       ],
     })
     await pickRowMenu(user, '문서', '이름 변경')
-    const input = await screen.findByTestId('folder-name-input')
+    // 라벨로 찾아 라벨 연결도 함께 본다(WP-2738).
+    const input = await screen.findByLabelText('폴더 이름')
     expect(input).toHaveValue('문서')
     await user.clear(input)
     await user.click(screen.getByTestId('folder-name-confirm'))
@@ -394,6 +395,18 @@ describe('폴더 만들기·이름 변경', () => {
     await user.click(screen.getByTestId('folder-name-confirm'))
     expect(await screen.findByRole('button', { name: '보관함' })).toBeInTheDocument()
     expect(patches).toEqual([{ name: '보관함' }])
+  })
+
+  // WP-2738: 이름 칸에 placeholder 만 있어 입력을 시작하면 칸의 이름이 사라졌다 — 보이는 라벨 「폴더 이름」이 칸에 붙고, 오류 문단이 칸과 이어진다.
+  test('새 폴더 — 이름 입력 칸에 보이는 라벨 「폴더 이름」이 있고 오류 문단과 이어진다', async () => {
+    const { user } = await openDrive({ folders: [], files: [] })
+    await user.click(screen.getByRole('button', { name: '새 폴더' }))
+    const input = await screen.findByTestId('folder-name-input')
+    expect(screen.getByLabelText('폴더 이름')).toBe(input)
+    await user.click(screen.getByTestId('folder-name-confirm'))
+    const error = await screen.findByTestId('folder-name-error')
+    expect(input).toHaveAttribute('aria-invalid', 'true')
+    expect(input).toHaveAttribute('aria-describedby', error.id)
   })
 })
 

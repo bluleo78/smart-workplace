@@ -1,7 +1,7 @@
 // 드라이브 폴더 이름 입력 다이얼로그 — 새 폴더(create) / 이름 변경(rename). window.prompt 대체 (#135).
 // WP-2537: 열림·입력 상태를 DrivePage 가 들고 있으면 열기·키 입력마다 페이지 전체(행 수십~백여 개)가 다시 그려져 열림이 느렸다.
 // 상태·요청·JSX 를 이 컴포넌트로 옮기고 페이지는 ref 핸들(open)만 부른다 — 다이얼로그 상태가 바뀌어도 페이지·목록은 다시 그려지지 않는다.
-import { type Ref, useEffect, useImperativeHandle, useRef, useState } from 'react'
+import { type Ref, useEffect, useId, useImperativeHandle, useRef, useState } from 'react'
 
 import { Button } from '@/components/ui/button'
 import {
@@ -12,6 +12,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog'
+import { FormError, FormField } from '@/components/ui/form-field'
 import { Input } from '@/components/ui/input'
 import { useSingleLineEnter } from '@/hooks/useSingleLineEnter'
 import { extractApiError } from '@/lib/api-error'
@@ -47,6 +48,9 @@ export function DriveFolderNameDialog({
   // 결과로 지금 대화상자를 닫거나 오류를 띄우지 않는다. 같은 회차의 재제출(버튼·Enter 연타)은 ref 로 막는다 — state 는 다음 렌더 전까지 낡았다.
   const nameRoundRef = useRef(0)
   const nameInFlightRef = useRef(false)
+  // 라벨(htmlFor)·입력(id)·오류 문단(id)을 잇는 id — 한 화면에 이 다이얼로그가 둘 뜰 일은 없어도 정적 문자열 대신 useId 로 만든다.
+  const fieldId = useId()
+  const errorId = `${fieldId}-error`
   // 대화상자를 열고 닫을 때마다(nameDialog 가 새 값이 될 때마다) 회차를 바꾸고 재진입 잠금을 푼다 — 진행 중 요청의 결과는 회차 비교로 버려진다.
   // ref 는 렌더 경로에서 만지지 않도록 효과에서만 바꾼다(React 컴파일러 규칙).
   useEffect(() => {
@@ -117,26 +121,26 @@ export function DriveFolderNameDialog({
             {nameDialog?.mode === 'create' ? '새 폴더 이름을 입력하세요' : '폴더의 새 이름을 입력하세요'}
           </DialogDescription>
         </DialogHeader>
-        <Input
-          value={nameInput}
-          onChange={(e) => {
-            setNameInput(e.target.value)
-            // 입력 시 에러 메시지 즉시 제거 — 피드백 루프 개선 (#360)
-            if (nameError) setNameError('')
-          }}
-          onCompositionEnd={folderNameEnter.onCompositionEnd}
-          onKeyDown={(e) => folderNameEnter.handleEnter(e, () => void submitNameDialog())}
-          placeholder="폴더 이름"
-          autoFocus
-          aria-invalid={nameError ? 'true' : undefined}
-          data-testid="folder-name-input"
-        />
+        {/* 라벨 → 입력 → 오류 순서(WP-2738). 오류 문단은 칸 밖에 그리고 externalErrorId 로 칸의 aria-invalid·aria-describedby 에 잇는다. */}
+        <FormField label="폴더 이름" htmlFor={fieldId} externalErrorId={nameError ? errorId : undefined}>
+          <Input
+            id={fieldId}
+            value={nameInput}
+            onChange={(e) => {
+              setNameInput(e.target.value)
+              // 입력 시 에러 메시지 즉시 제거 — 피드백 루프 개선 (#360)
+              if (nameError) setNameError('')
+            }}
+            onCompositionEnd={folderNameEnter.onCompositionEnd}
+            onKeyDown={(e) => folderNameEnter.handleEnter(e, () => void submitNameDialog())}
+            autoFocus
+            data-testid="folder-name-input"
+          />
+        </FormField>
         {/* 빈값 제출 시 인라인 에러 메시지 — 무음 실패 대신 안내 (#360) */}
-        {nameError && (
-          <p className="text-sm text-destructive" role="alert" data-testid="folder-name-error">
-            {nameError}
-          </p>
-        )}
+        <FormError id={errorId} data-testid="folder-name-error">
+          {nameError}
+        </FormError>
         <DialogFooter>
           <Button variant="outline" onClick={() => resetNameDialog(null)} data-testid="folder-name-cancel">
             취소
