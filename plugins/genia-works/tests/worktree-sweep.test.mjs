@@ -3,7 +3,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync, spawn } from 'node:child_process';
-import { mkdtempSync, mkdirSync, writeFileSync, existsSync, rmSync, readFileSync, symlinkSync, realpathSync, chmodSync, readdirSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, writeFileSync, existsSync, rmSync, readFileSync, symlinkSync, realpathSync, chmodSync, readdirSync, utimesSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -43,20 +43,30 @@ function bg(main, cmd, ...args) {
 }
 
 /** MAIN 과 origin(bare) — origin/main 이 있고, .claude/worktrees/ 와 node_modules/ 는 git 무시다. */
-function repo(t) {
+function repo(t, sub = 'main') {
   const root = mkdtempSync(join(tmpdir(), 'gw-sweep-'));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   process.env.WS_HOME = join(root, 'home');
   mkdirSync(process.env.WS_HOME);
   const origin = join(root, 'origin.git');
   git(root, 'init', '-q', '--bare', '-b', 'main', origin);
-  const main = join(root, 'main');
+  const main = join(root, sub);
+  mkdirSync(dirname(main), { recursive: true });
   git(root, 'init', '-q', '-b', 'main', main);
   writeFileSync(join(main, '.gitignore'), '.claude/worktrees/\nnode_modules/\n.work-loop/state/\n');
   git(main, 'add', '.');
   git(main, 'commit', '-qm', 'init');
   git(main, 'remote', 'add', 'origin', origin);
   git(main, 'push', '-q', 'origin', 'main');
+  return main;
+}
+
+/** AI 폴더 저장소 — repo(t) 와 같되 MAIN 이 <root>/agent-a/repos/WP 에 있다(start-agent 가 clone 하는 자리, WP-2705). */
+function aiRepo(t, name = 'WP', { conf = true } = {}) {
+  // 판정·출력이 실제 경로(macOS 의 /var → /private/var 를 푼 것)라 테스트도 실제 경로로 쓴다.
+  const main = realpathSync(repo(t, join('agent-a', 'repos', name)));
+  // start-agent·Pod entrypoint 가 AI 폴더에 남기는 agent.conf — 사람의 ~/repos/<이름> 과 가르는 표지다.
+  if (conf) writeFileSync(join(dirname(dirname(main)), 'agent.conf'), 'x');
   return main;
 }
 
@@ -1020,4 +1030,213 @@ test('worktree-sweep list: 저장소 잠금을 쓰지 않는다 — 다른 정�
   holdSweepLock(main, procKey(process.pid));
   assert.deepEqual(rows(main), [['WP-1', 'WP-1', 'fix/wp-1', 'ok']]);
   assert.equal(existsSync(state(main, 'sweep.lock', 'owner')), true);
+});
+
+test('worktree-sweep list: AI 폴더 저장소에서는 notes 없는 이슈 워크트리도 낸다 (WP-2705)', (t) => {
+  const main = aiRepo(t);
+  const wt = addWorktree(main, 'WP-1', 'fix/wp-1', { notes: false });
+  const r = sweep(['list', main, 'WP', 'dev']);
+  assert.equal(r.status, 0, r.stderr);
+  assert.ok(r.stdout.split('\n').includes(`WP-1\t${wt}\tfix/wp-1\tok`), r.stdout);
+});
+
+test('worktree-sweep list: AI 폴더 저장소에서 <이슈 키>-<영문 접미사> 워크트리는 그 이슈 키로 낸다 — 숫자 접미사·다른 프로젝트 키는 내지 않는다 (WP-2705)', (t) => {
+  const main = aiRepo(t);
+  const plan = addWorktree(main, 'WP-2034-plan', 'plan/wp-2034');
+  const before = addWorktree(main, 'WP-7-before', 'x/wp-7-before');
+  addWorktree(main, 'WP-8-2', 'x/wp-8-2');
+  addWorktree(main, 'EIS-1-plan', 'x/eis-1-plan');
+  put(state(main, 'notes', 'WP-2034.md'));
+  const r = sweep(['list', main, 'WP', 'dev']);
+  assert.equal(r.status, 0, r.stderr);
+  assert.deepEqual(r.stdout.split('\n').filter(Boolean).sort(), [
+    `WP-2034\t${plan}\tplan/wp-2034\tok`,
+    `WP-7\t${before}\tx/wp-7-before\tok`,
+  ]);
+});
+
+test('worktree-sweep list: AI 폴더 밖 MAIN 은 notes 없는 이슈 워크트리·접미사 워크트리를 내지 않는다 (WP-2705)', (t) => {
+  const main = repo(t);
+  addWorktree(main, 'WP-1', 'fix/wp-1', { notes: false });
+  addWorktree(main, 'WP-2034-plan', 'plan/wp-2034');
+  addWorktree(main, 'WP-7-before', 'x/wp-7-before');
+  assert.deepEqual(rows(main), []);
+});
+
+test('worktree-sweep list: 심볼릭 링크로 부른 AI 폴더 저장소도 실제 경로로 판정한다 (WP-2705)', (t) => {
+  const main = aiRepo(t);
+  addWorktree(main, 'WP-1', 'fix/wp-1', { notes: false });
+  const link = join(dirname(dirname(dirname(main))), 'link-main');
+  symlinkSync(main, link);
+  const r = sweep(['list', link, 'WP', 'dev']);
+  assert.equal(r.status, 0, r.stderr);
+  assert.match(r.stdout, /^WP-1\t.*\tfix\/wp-1\tok$/m);
+});
+
+test('worktree-sweep remove: 접미사 워크트리를 지울 때 <키> 워크트리가 있으면 그 키의 notes·seen 은 남기고, 없으면 지운다 (WP-2705)', (t) => {
+  const main = aiRepo(t);
+  addWorktree(main, 'WP-5', 'fix/wp-5');
+  const plan5 = addWorktree(main, 'WP-5-plan', 'plan/wp-5');
+  put(state(main, 'seen', 'WP-5'));
+  put(state(main, 'evidence', 'WP-5', 'shot.png'));
+  put(state(main, 'wf-wait', 'WP-5'));
+  put(state(main, 'jobs', 'WP-5.log'));
+  put(state(main, 'jobs', 'WP-5.exit'), '0');
+  const r = sweep(['remove', main, plan5, 'WP-5']);
+  assert.equal(r.status, 0, r.stderr);
+  assert.match(r.stdout, /^removed /);
+  assert.ok(!existsSync(plan5));
+  assert.ok(existsSync(state(main, 'notes', 'WP-5.md')));
+  assert.ok(existsSync(state(main, 'seen', 'WP-5')));
+  assert.ok(existsSync(state(main, 'evidence', 'WP-5', 'shot.png')));
+  assert.ok(existsSync(state(main, 'wf-wait', 'WP-5')));
+  assert.ok(existsSync(state(main, 'jobs', 'WP-5.log')));
+  assert.ok(existsSync(state(main, 'jobs', 'WP-5.exit')));
+
+  const plan6 = addWorktree(main, 'WP-6-plan', 'plan/wp-6');
+  put(state(main, 'notes', 'WP-6.md'));
+  const r2 = sweep(['remove', main, plan6, 'WP-6']);
+  assert.equal(r2.status, 0, r2.stderr);
+  assert.ok(!existsSync(state(main, 'notes', 'WP-6.md')));
+});
+
+/** MAIN/.claude/worktrees/<name> 에 origin/main 을 detached 로 체크아웃한다(브랜치·notes 없는 임시 워크트리). */
+function addDetached(main, name) {
+  git(main, 'worktree', 'add', '-q', '--detach', `.claude/worktrees/${name}`, 'origin/main');
+  return join(main, '.claude', 'worktrees', name);
+}
+
+/** 폴더와 그 워크트리의 git index 를 2일 전으로 돌린다 — 24시간 넘게 안 바뀐 것처럼. */
+function age(path) {
+  const old = new Date(Date.now() - 2 * 24 * 3600 * 1000);
+  let idx = git(path, 'rev-parse', '--git-path', 'index').trim();
+  if (!idx.startsWith('/')) idx = join(path, idx);
+  utimesSync(idx, old, old);
+  utimesSync(path, old, old);
+}
+
+test('worktree-sweep list·remove: AI 폴더 저장소에서 오래되고 깨끗하고 원격에 있는 키 없는 detached 워크트리는 폴더 이름으로 ok 를 내고 remove 가 지운다 (WP-2705)', (t) => {
+  const main = aiRepo(t);
+  const wt = addDetached(main, 'mainfix');
+  age(wt);
+  const r = sweep(['list', main, 'WP', 'dev']);
+  assert.equal(r.status, 0, r.stderr);
+  assert.ok(r.stdout.split('\n').includes(`mainfix\t${wt}\t-\tok`), r.stdout);
+  const rm = sweep(['remove', main, wt, 'mainfix']);
+  assert.equal(rm.status, 0, rm.stderr);
+  assert.equal(rm.stdout.trim(), `removed ${wt}`);
+  assert.ok(!existsSync(wt));
+});
+
+test('worktree-sweep list: 키 없는 detached 워크트리라도 24시간 안 됐거나 index 가 새것이거나 커밋 안 한 변경·원격에 없는 커밋이 있거나 브랜치가 걸렸으면 내지 않는다 (WP-2705)', (t) => {
+  const main = aiRepo(t);
+  addDetached(main, 'fresh');
+  const idxNew = addDetached(main, 'idxnew');
+  const old = new Date(Date.now() - 2 * 24 * 3600 * 1000);
+  utimesSync(idxNew, old, old);
+  const dirty = addDetached(main, 'dirty');
+  writeFileSync(join(dirty, 'x.txt'), 'x');
+  age(dirty);
+  const unpushed = addDetached(main, 'unpushed');
+  commit(unpushed, 'u.txt', 'u');
+  age(unpushed);
+  const branched = addWorktree(main, 'tmpx', 'tmpx', { notes: false });
+  age(branched);
+  const r = sweep(['list', main, 'WP', 'dev']);
+  assert.equal(r.status, 0, r.stderr);
+  assert.equal(r.stdout, '');
+});
+
+test('worktree-sweep list: 이슈 키로 시작하는 이름(WP-5-before-fix)·remove 가 받지 않는 이름(tmp+review)의 detached 워크트리는 임시로 내지 않는다 (WP-2705)', (t) => {
+  const main = aiRepo(t);
+  age(addDetached(main, 'WP-5-before-fix'));
+  age(addDetached(main, 'EIS-1-plan-v'));
+  age(addDetached(main, 'tmp+review'));
+  const r = sweep(['list', main, 'WP', 'dev']);
+  assert.equal(r.status, 0, r.stderr);
+  assert.equal(r.stdout, '');
+});
+
+test('worktree-sweep list·remove: green 은 오래되고 깨끗해도 내지 않고 remove 도 kept 로 exit 3 (WP-2705)', (t) => {
+  const main = aiRepo(t);
+  const wt = addDetached(main, 'green');
+  age(wt);
+  const r = sweep(['list', main, 'WP', 'dev']);
+  assert.equal(r.status, 0, r.stderr);
+  assert.equal(r.stdout, '');
+  const rm = sweep(['remove', main, wt, 'green']);
+  assert.equal(rm.status, 3, rm.stderr);
+  assert.equal(rm.stdout.trim(), `kept ${wt}: green 워크트리는 지우지 않는다`);
+  assert.ok(existsSync(wt));
+});
+
+test('worktree-sweep remove: green 은 끝 /·/. 로 불러도 등록된 워크트리로 맞춰 거절한다 (WP-2705)', (t) => {
+  const main = aiRepo(t);
+  const wt = addDetached(main, 'green');
+  age(wt);
+  for (const arg of [`${wt}/`, `${wt}/.`, `${wt}//`]) {
+    const rm = sweep(['remove', main, arg, 'green']);
+    assert.equal(rm.status, 3, `${arg}: ${rm.stderr}`);
+    assert.equal(rm.stdout.trim(), `kept ${arg}: green 워크트리는 지우지 않는다`);
+    assert.ok(existsSync(wt), arg);
+  }
+});
+
+test('worktree-sweep remove: green 은 심볼릭 링크 경로로 불러도 거절한다 (WP-2705)', (t) => {
+  const main = aiRepo(t);
+  const wt = addDetached(main, 'green');
+  age(wt);
+  const link = join(dirname(dirname(dirname(main))), 'alias-wt');
+  symlinkSync(wt, link);
+  const rm = sweep(['remove', main, link, 'green']);
+  assert.equal(rm.status, 3, rm.stderr);
+  assert.equal(rm.stdout.trim(), `kept ${link}: green 워크트리는 지우지 않는다`);
+  assert.ok(existsSync(wt));
+});
+
+test('worktree-sweep list: agent.conf 없는 <폴더>/repos/<키> 는 AI 폴더 저장소로 보지 않는다 (WP-2705)', (t) => {
+  const main = aiRepo(t, 'WP', { conf: false });
+  addWorktree(main, 'WP-1', 'fix/wp-1', { notes: false });
+  addWorktree(main, 'WP-2-plan', 'plan/wp-2');
+  age(addDetached(main, 'mainfix'));
+  assert.deepEqual(rows(main), []);
+});
+
+test('worktree-sweep list: 저장소 폴더 이름이 프로젝트 키와 같을 때만 AI 폴더 저장소다 (WP-2705)', (t) => {
+  const wd = aiRepo(t, 'WD');
+  const wt = addWorktree(wd, 'WD-1', 'fix/wd-1', { notes: false });
+  const ok = sweep(['list', wd, 'WD', 'dev']);
+  assert.equal(ok.status, 0, ok.stderr);
+  assert.ok(ok.stdout.split('\n').includes(`WD-1\t${wt}\tfix/wd-1\tok`), ok.stdout);
+
+  const other = aiRepo(t, 'other');
+  addWorktree(other, 'WP-1', 'fix/wp-1', { notes: false });
+  const no = sweep(['list', other, 'WP', 'dev']);
+  assert.equal(no.status, 0, no.stderr);
+  assert.equal(no.stdout, '');
+});
+
+test('worktree-sweep remove: 접미사 워크트리의 정리 보류 기록(state/sweep/<폴더 이름>)은 지우고 <키> 의 것은 남긴다 (WP-2705)', (t) => {
+  const main = aiRepo(t);
+  addWorktree(main, 'WP-5', 'fix/wp-5');
+  const plan5 = addWorktree(main, 'WP-5-plan', 'plan/wp-5');
+  put(state(main, 'sweep', 'WP-5-plan'));
+  put(state(main, 'sweep', 'WP-5'));
+  const r = sweep(['remove', main, plan5, 'WP-5']);
+  assert.equal(r.status, 0, r.stderr);
+  assert.ok(!existsSync(state(main, 'sweep', 'WP-5-plan')));
+  assert.ok(existsSync(state(main, 'sweep', 'WP-5')));
+});
+
+test('worktree-sweep list: AI 폴더 저장소에서 다른 프로젝트 이슈 키 모양 이름의 detached 워크트리는 임시로 내지 않는다 (WP-2705)', (t) => {
+  const main = aiRepo(t);
+  age(addDetached(main, 'EIS-1-plan'));
+  age(addDetached(main, 'EIS-1'));
+  assert.deepEqual(rows(main), []);
+});
+
+test('worktree-sweep list: AI 폴더 밖 MAIN 은 키 없는 detached 워크트리를 내지 않는다 (WP-2705)', (t) => {
+  const main = repo(t);
+  age(addDetached(main, 'mainfix'));
+  assert.deepEqual(rows(main), []);
 });
