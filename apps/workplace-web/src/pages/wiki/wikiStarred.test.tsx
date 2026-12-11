@@ -96,8 +96,18 @@ describe('노트 즐겨찾기 화면', () => {
     const list = await screen.findByTestId('wiki-starred-list')
     const rows = within(list).getAllByTestId(/^wiki-starred-row-/)
     expect(rows.map((r) => r.dataset.testid)).toEqual(['wiki-starred-row-2', 'wiki-starred-row-1'])
-    expect(screen.getByTestId('wiki-starred-path-1')).toHaveTextContent('제품팀 › 회의록')
-    expect(screen.getByTestId('wiki-starred-path-2')).toHaveTextContent('제품팀')
+    const path1 = screen.getByTestId('wiki-starred-path-1')
+    const path2 = screen.getByTestId('wiki-starred-path-2')
+    expect(path1).toHaveTextContent('제품팀 › 회의록')
+    expect(path2).toHaveTextContent('제품팀')
+    // WP-2699: 넓은 폭 경로 줄 — 공간 구간은 span.sm:hidden 에 숨고 상위(회의록)가 그 뒤에 형제로 남아
+    // 오른쪽 「공간」 칸과 겹치지 않는다. 조상 없는 행(2)은 줄 자체가 넓은 폭에서 감춰진다.
+    expect(path1).not.toHaveClass('sm:hidden')
+    const spaceSpan = path1.firstElementChild
+    expect(spaceSpan).toHaveClass('sm:hidden')
+    expect(spaceSpan).toHaveTextContent('제품팀')
+    expect(spaceSpan?.nextSibling?.textContent).toBe('회의록')
+    expect(path2).toHaveClass('sm:hidden')
     expect(within(rows[0]).getByRole('link', { name: '노트2' })).toHaveAttribute('href', '/wiki/spaces/3/pages/2')
   })
 

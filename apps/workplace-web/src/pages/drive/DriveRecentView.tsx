@@ -245,6 +245,8 @@ function RecentRow({
 }) {
   const activity = recentActivityLabel(item, now)
   const starred = item.starred === true
+  // 경로 줄 — 좁은 폭은 「공간 › 폴더 · 크기」, 넓은 폭은 폴더·크기만(공간은 오른쪽 「공간」 칸이 보여 준다, WP-2699).
+  const { prefix, rest } = recentPathLine(item)
   return (
     <div
       role="row"
@@ -258,7 +260,8 @@ function RecentRow({
             {item.name}
           </button>
           <p className="truncate text-xs text-muted-foreground" data-testid={`drive-recent-path-${item.driveFileId}`}>
-            {recentPathLine(item)}
+            <span className="sm:hidden">{prefix}</span>
+            {rest}
           </p>
           {/* 좁은 폭 — 마지막 활동 칸이 없으니 셋째 줄로 접어 둔다. */}
           <p className="truncate text-xs text-muted-foreground sm:hidden">{activity}</p>
