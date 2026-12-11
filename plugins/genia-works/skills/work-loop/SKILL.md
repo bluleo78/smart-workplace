@@ -149,7 +149,7 @@ description: Use when the user runs /genia-works:work-loop <프로젝트 키> (u
 
 ### 4. 이슈를 하나씩 처리
 
-프로젝트에 켜진 워크플로우가 있을 때만 고른 이슈 하나가 활성 실행의 내 노드인지 `get_issue_workflow({ issueKey })` 로 가른다 — 내 노드면 「워크플로우 이슈」 절대로, 아니면 아래 「역할별 처리 파일」의 파일대로 한다. 손대기 전에 `"<이 스킬 폴더>/../../scripts/gw-status" WORKING <이슈 키>` 로 상태를 보고한다(`SUSPENDED` 실행·내 노드가 아닌 활성 실행·대기 이슈·끝난 이슈의 반영 안내 보충은 보고하지 않는다 — 예외 전문은 `ref-process.md`). 처리 파일은 후보를 고른 뒤에만 `Read` 로 읽고 notes 에 `처리 파일: <파일> (플러그인 <버전>) 읽음 <HH:MM>` 줄을 적는다. 요약 뒤에는 처리 파일을 기억대로 하지 않고 다시 읽는다. 진행 중인 이슈는 `gw-status` 가 `DRAIN`·`RESTART` 여도 끝까지 마친다. 멈출 지점: 노드를 넘김·검토 대기(REVIEW)·질문(INPUT_REQUIRED·AUTH_REQUIRED)·차단됨(BLOCKED)·멈춤(PAUSED)·대기 중(WAITING)·다음 회차 대기(SCHEDULED) 등.
+프로젝트에 켜진 워크플로우가 있을 때만 고른 이슈 하나가 활성 실행의 내 노드인지 `get_issue_workflow({ issueKey })` 로 가른다 — 내 노드면 「워크플로우 이슈」 절대로, 아니면 아래 「역할별 처리 파일」의 파일대로 한다. 손대기 전에 `"<이 스킬 폴더>/../../scripts/gw-status" WORKING <이슈 키>` 로 상태를 보고한다(`SUSPENDED` 실행 중 반응 없음(`UNRESPONSIVE`) 내 노드는 보고한다 — 그 이슈의 첫 `report_agent_work` 보고가 실행을 다시 연다, 그 밖의 `SUSPENDED` 실행·내 노드가 아닌 활성 실행·대기 이슈·끝난 이슈의 반영 안내 보충은 보고하지 않는다 — 예외 전문은 `ref-process.md`). 처리 파일은 후보를 고른 뒤에만 `Read` 로 읽고 notes 에 `처리 파일: <파일> (플러그인 <버전>) 읽음 <HH:MM>` 줄을 적는다. 요약 뒤에는 처리 파일을 기억대로 하지 않고 다시 읽는다. 진행 중인 이슈는 `gw-status` 가 `DRAIN`·`RESTART` 여도 끝까지 마친다. 멈출 지점: 노드를 넘김·검토 대기(REVIEW)·질문(INPUT_REQUIRED·AUTH_REQUIRED)·차단됨(BLOCKED)·멈춤(PAUSED)·대기 중(WAITING)·다음 회차 대기(SCHEDULED) 등.
 
 → 읽기: 4번 처리 전문(가르기·처리 파일 읽기·멈출 지점 전체 목록) — `ref-process.md` 「4번 이슈 처리」
 
