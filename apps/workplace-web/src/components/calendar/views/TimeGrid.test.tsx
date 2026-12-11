@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { HOUR_SLOT_PX } from '@/lib/calendar'
 import { renderWithProviders } from '@/test/renderWithProviders'
+import type { IssueDueMarker } from '@/types/calendar'
 
 import { calendarEvent } from '../../../../e2e/factories/calendar.factory'
 import { TimeGrid } from './TimeGrid'
@@ -235,5 +236,82 @@ describe('TimeGrid 거절 일정 (WP-2149)', () => {
     const { onSelectEvent, events } = setupDeclined()
     fireEvent.click(screen.getByTestId('calendar-event-2'))
     expect(onSelectEvent).toHaveBeenCalledWith(events[1])
+  })
+})
+
+describe('종일 칸 최대 3줄(WP-2669)', () => {
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(new Date(2026, 10, 21, 10))
+  })
+  afterEach(() => vi.useRealTimers())
+
+  const allDay = (n: number) =>
+    Array.from({ length: n }, (_, i) =>
+      calendarEvent({ id: 100 + i, title: `종일 ${i + 1}`, allDay: true, startsAt: '2026-11-21T00:00:00+09:00', endsAt: '2026-11-22T00:00:00+09:00' }),
+    )
+  const dueMarkers = (n: number) =>
+    Array.from({ length: n }, (_, i) => ({ issueId: 500 + i, projectKey: 'WP', number: i + 1, title: `마감 ${i + 1}`, dueDate: '2026-11-21' }) as unknown as IssueDueMarker)
+
+  function setupAllDay(eventCount: number, dueCount = 0) {
+    const onCreateAt = vi.fn()
+    const onSelectEvent = vi.fn()
+    const onSelectIssue = vi.fn()
+    renderWithProviders(
+      <TimeGrid
+        events={allDay(eventCount)}
+        issueDues={dueMarkers(dueCount)}
+        anchor={new Date(2026, 10, 21)}
+        onCreateAt={onCreateAt}
+        onSelectEvent={onSelectEvent}
+        onSelectIssue={onSelectIssue}
+        testid="calendar-view-week"
+        days={weekOf(15)}
+      />,
+    )
+    const cell = () => screen.getByRole('group', { name: '11월 21일 토요일 종일' })
+    return { onCreateAt, onSelectEvent, cell }
+  }
+
+  it('3개면 전부 보이고 「+N」 이 없다', () => {
+    const { cell } = setupAllDay(3)
+    expect(within(cell()).getAllByTestId(/^calendar-event-/)).toHaveLength(3)
+    expect(screen.queryByTestId('calendar-more-2026-11-21')).toBeNull()
+  })
+
+  it('4개면 2개와 「+2」', () => {
+    const { cell } = setupAllDay(4)
+    expect(within(cell()).getAllByTestId(/^calendar-event-/)).toHaveLength(2)
+    expect(screen.getByTestId('calendar-more-2026-11-21')).toHaveTextContent('+2')
+  })
+
+  it('20개면 「+18」', () => {
+    setupAllDay(20)
+    expect(screen.getByTestId('calendar-more-2026-11-21')).toHaveTextContent('+18')
+  })
+
+  it('일정 2 + 마감 3 이면 일정 2개와 「일정·마감 이슈 3개 더 보기」', () => {
+    const { cell } = setupAllDay(2, 3)
+    expect(within(cell()).getAllByTestId(/^calendar-event-/)).toHaveLength(2)
+    expect(screen.getByRole('button', { name: '11월 21일 일정·마감 이슈 3개 더 보기' })).toBeInTheDocument()
+  })
+
+  it('팝오버에 전체 5개가 나오고 항목을 누르면 닫히며 onSelectEvent', async () => {
+    const user = userEvent.setup()
+    const { onSelectEvent } = setupAllDay(5)
+    await user.click(screen.getByTestId('calendar-more-2026-11-21'))
+    const pop = screen.getByTestId('calendar-more-popover-2026-11-21')
+    expect(within(pop).getAllByTestId(/^calendar-more-event-/)).toHaveLength(5)
+    await user.click(within(pop).getAllByTestId(/^calendar-more-event-/)[4])
+    expect(onSelectEvent).toHaveBeenCalledTimes(1)
+    expect(screen.queryByTestId('calendar-more-popover-2026-11-21')).toBeNull()
+  })
+
+  it('「+N」·팝오버 클릭은 onCreateAt 을 부르지 않는다', async () => {
+    const user = userEvent.setup()
+    const { onCreateAt } = setupAllDay(5)
+    await user.click(screen.getByTestId('calendar-more-2026-11-21'))
+    await user.click(screen.getByTestId('calendar-more-popover-2026-11-21'))
+    expect(onCreateAt).not.toHaveBeenCalled()
   })
 })
