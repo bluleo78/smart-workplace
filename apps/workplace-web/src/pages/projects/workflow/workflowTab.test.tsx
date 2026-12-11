@@ -76,7 +76,8 @@ it('이름이 한글 채움 문자뿐이어도 같은 안내를 보이고 요청
   expect(bodies).toHaveLength(0)
 })
 
-it('생성 요청이 서버 오류로 실패한 뒤 빈 이름을 내면 검증 안내가 서버 오류보다 먼저 보인다', async () => {
+// WP-2723 — 이름을 고치면 서버 오류가 걷히므로 두 안내가 동시에 걸리진 않는다. 고친 뒤 빈 이름을 내면 검증 안내만 보이고 서버 오류 문구는 남지 않는다
+it('생성 요청이 서버 오류로 실패한 뒤 빈 이름을 내면 검증 안내만 보이고 서버 오류 문구는 남지 않는다', async () => {
   const { dialog } = await openCreateDialog()
   server.use(http.post('/api/v1/projects/7/workflows', () => HttpResponse.json({ message: '서버가 거절했습니다' }, { status: 500 })))
   const input = within(dialog).getByLabelText('이름')
@@ -87,6 +88,42 @@ it('생성 요청이 서버 오류로 실패한 뒤 빈 이름을 내면 검증 
   fireEvent.click(within(dialog).getByRole('button', { name: '만들기' }))
   await waitFor(() => expect(within(dialog).getByRole('alert')).toHaveTextContent('이름을 입력해 주세요'))
   expect(within(dialog).getByRole('alert')).not.toHaveTextContent('서버가 거절했습니다')
+})
+
+it('서버 오류 뒤 이름을 고치면 서버 오류 안내가 걷히고 입력칸 잘못됨 표시도 없어진다', async () => {
+  const { dialog } = await openCreateDialog()
+  server.use(http.post('/api/v1/projects/7/workflows', () => HttpResponse.json({ message: '서버가 거절했습니다' }, { status: 500 })))
+  const input = within(dialog).getByLabelText('이름')
+  fireEvent.change(input, { target: { value: '탐색' } })
+  fireEvent.click(within(dialog).getByRole('button', { name: '만들기' }))
+  await waitFor(() => expect(within(dialog).getByRole('alert')).toHaveTextContent('서버가 거절했습니다'))
+  expect(input).toHaveAttribute('aria-invalid', 'true')
+  // 입력칸이 잘못됐다는 표시와 안내 문구 연결이 함께 켜진다
+  expect(input).toHaveAttribute('aria-describedby', within(dialog).getByRole('alert').id)
+  fireEvent.change(input, { target: { value: '탐색2' } })
+  // 뮤테이션 reset 의 구독 알림은 TanStack Query 가 한 틱 미뤄 보내므로 기다린다
+  await waitFor(() => expect(within(dialog).queryByRole('alert')).not.toBeInTheDocument())
+  expect(input).not.toHaveAttribute('aria-invalid')
+})
+
+it('서버 오류를 걷은 뒤 다시 제출하면 고친 이름으로 요청한다', async () => {
+  const { dialog } = await openCreateDialog()
+  const names: unknown[] = []
+  let calls = 0
+  server.use(http.post('/api/v1/projects/7/workflows', async ({ request }) => {
+    names.push(((await request.json()) as { name: string }).name)
+    calls += 1
+    if (calls === 1) return HttpResponse.json({ message: '서버가 거절했습니다' }, { status: 500 })
+    return HttpResponse.json({ ...workflowDetail, id: 44, name: '탐색2' })
+  }))
+  const input = within(dialog).getByLabelText('이름')
+  fireEvent.change(input, { target: { value: '탐색' } })
+  fireEvent.click(within(dialog).getByRole('button', { name: '만들기' }))
+  await waitFor(() => expect(within(dialog).getByRole('alert')).toHaveTextContent('서버가 거절했습니다'))
+  fireEvent.change(input, { target: { value: '탐색2' } })
+  await waitFor(() => expect(within(dialog).queryByRole('alert')).not.toBeInTheDocument())
+  fireEvent.click(within(dialog).getByRole('button', { name: '만들기' }))
+  await waitFor(() => expect(names).toEqual(['탐색', '탐색2']))
 })
 
 it('이름 안내는 글자를 고치면 사라지고 그 이름으로 만들 수 있다', async () => {

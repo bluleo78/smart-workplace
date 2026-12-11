@@ -261,6 +261,7 @@ function WorkflowWorkspace({ projectId, canManage, workflows }: ProjectWorkflowC
           busy={create.isPending || isLoggingOut}
           error={create.isError ? extractApiError(create.error, '워크플로우를 만들지 못했습니다.') : null}
           onCreate={(name) => create.mutate(name)}
+          onEdit={() => { if (create.isError) create.reset() }}
         />
       )}
     </Page.Body>
@@ -271,10 +272,12 @@ function WorkflowWorkspace({ projectId, canManage, workflows }: ProjectWorkflowC
  * 워크플로우 만들기 대화상자 껍데기. 제목·설명과 열림 상태만 맡고,
  * 이름 입력·빈 이름 검증·서버 오류 표시는 안쪽 CreateWorkflowForm 이 맡는다(닫으면 폼이 사라져 검증 안내도 초기화된다).
  */
-function CreateWorkflowDialog({ open, onOpenChange, onCreate, busy, error }: {
+function CreateWorkflowDialog({ open, onOpenChange, onCreate, onEdit, busy, error }: {
   open: boolean
   onOpenChange: (open: boolean) => void
   onCreate: (name: string) => void
+  /** 이름 입력칸을 고치기 시작했을 때 — 부모가 들고 있는 서버 오류를 걷는다(안 걷으면 고치는 중에도 실패한 것처럼 남는다, WP-2723) */
+  onEdit: () => void
   busy: boolean
   error: string | null
 }) {
@@ -285,7 +288,7 @@ function CreateWorkflowDialog({ open, onOpenChange, onCreate, busy, error }: {
           <DialogTitle>워크플로우 만들기</DialogTitle>
           <DialogDescription>워크플로우의 이름을 입력합니다.</DialogDescription>
         </DialogHeader>
-        <CreateWorkflowForm onCancel={() => onOpenChange(false)} onCreate={onCreate} busy={busy} error={error} />
+        <CreateWorkflowForm onCancel={() => onOpenChange(false)} onCreate={onCreate} onEdit={onEdit} busy={busy} error={error} />
       </DialogContent>
     </Dialog>
   )
@@ -295,9 +298,10 @@ function CreateWorkflowDialog({ open, onOpenChange, onCreate, busy, error }: {
  * 이름 입력 폼. 공백·제로폭 문자뿐인 이름은 요청 없이 이유를 알린다(WP-2721) — 예전에는 조용히 끝나 단추 고장으로 보였다.
  * 대화상자 내용 안에 두어 닫으면 함께 사라지므로, 다시 열 때 검증 안내가 남지 않는다.
  */
-function CreateWorkflowForm({ onCancel, onCreate, busy, error }: {
+function CreateWorkflowForm({ onCancel, onCreate, onEdit, busy, error }: {
   onCancel: () => void
   onCreate: (name: string) => void
+  onEdit: () => void
   busy: boolean
   error: string | null
 }) {
@@ -320,10 +324,11 @@ function CreateWorkflowForm({ onCancel, onCreate, busy, error }: {
           maxLength={100}
           required
           disabled={busy}
-          // 글자를 고치기 시작하면 검증 안내를 걷는다
+          // 글자를 고치기 시작하면 검증 안내와 서버 오류를 함께 걷는다
           ref={inputRef}
-          onChange={clear}
-          aria-invalid={nameError ? true : undefined}
+          onChange={() => { clear(); onEdit() }}
+          // 검증 안내뿐 아니라 서버 오류가 떠 있을 때도 입력칸을 잘못됨으로 표시한다(WP-2723)
+          aria-invalid={message ? true : undefined}
           aria-describedby={message ? messageId : undefined}
         />
       </label>
