@@ -10,7 +10,7 @@ import { SettingsSection } from '../../components/layout/SettingsSection';
 import { Badge } from '../../components/ui/badge';
 import { Button } from '../../components/ui/button';
 import { Skeleton } from '../../components/ui/skeleton';
-import { formatDateShort } from '../../lib/formatters';
+import { formatDateOnlyKst } from '../../lib/formatters';
 import type { RoleResponse } from '../../types/role';
 import type { UserDetailResponse } from '../../types/user';
 import { UserActiveSection, UserRolesSection } from './components/UserAccessSections';
@@ -104,7 +104,7 @@ export default function UserDetailPage() {
           <span className="text-muted-foreground">이메일</span>
           <span>{user.email ?? '-'}</span>
           <span className="text-muted-foreground">가입일</span>
-          <span>{formatDateShort(user.createdAt)}</span>
+          <span>{formatDateOnlyKst(user.createdAt)}</span>
           <span className="text-muted-foreground">상태</span>
           <span>
             <Badge variant={user.isActive ? 'default' : 'secondary'}>

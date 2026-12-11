@@ -136,3 +136,28 @@ test('상세를 열어도 React 중복 key 오류가 나지 않는다 (WP-1591)'
     errors.mockRestore()
   }
 })
+
+// WP-2696 — 가입일은 브라우저 로컬 타임존이 아니라 KST 날짜로 표시한다(UTC 화면에서 하루 어긋남 방지).
+test('가입일이 KST 날짜로 표시된다 (WP-2696)', async () => {
+  // 러너 타임존을 UTC 로 고정 — KST 러너에서는 로컬 타임존 구현도 같은 날짜를 내어 회귀를 못 잡기 때문(vitest 전역 TZ=Asia/Seoul).
+  const prevTz = process.env.TZ
+  process.env.TZ = 'UTC'
+  try {
+    // 전제: TZ=UTC 가 실제로 발효돼야 로컬 구현 회귀 커버리지가 산다(DateDivider.test.tsx 와 같게).
+    expect(new Date('2026-12-10T23:27:29Z').getDate()).toBe(10)
+    renderDetail(createUserDetail({
+      id: 7,
+      createdAt: '2026-12-10T23:27:29Z', // KST 2026-12-11 08:27
+      roles: ROLES_LIST,
+    }))
+    expect(await screen.findByText('가입일')).toBeInTheDocument()
+    expect(screen.getByText('2026-12-11')).toBeInTheDocument()
+    // 옛 로컬 표기는 이슈 증상 문자열(「2026. 12. 10.」)로, 로컬 ISO 표기는 2026-12-10 으로 나온다 — 둘 다 화면에 없어야 한다.
+    expect(screen.queryByText('2026-12-10')).not.toBeInTheDocument()
+    expect(screen.queryByText('2026. 12. 10.')).not.toBeInTheDocument()
+  } finally {
+    // prevTz 가 undefined 면 문자열 "undefined" 가 남지 않게 제거한다(DateDivider.test.tsx 와 같게).
+    if (prevTz === undefined) delete process.env.TZ
+    else process.env.TZ = prevTz
+  }
+})
