@@ -31,9 +31,14 @@ class ImapStatusNoClassifierTest {
         "A9 NO [TRYCREATE] Mailbox missing",
         "A9 NO [ALERT] Folder not found",
         "A9 NO Mailbox could not be found",
-        "A9 NO Cannot open mailbox Sent",
         "A9 NO No such folder",
         "A9 NO Mailbox doesn't exist: Sent",
+        "A9 NO Mailbox does not exist",
+        "A9 NO The specified folder could not be found in the store.",
+        // 리뷰 후속 /code-review: 메일함·폴더라는 말과 없다는 말 사이에 이름이 와도 「없음」
+        "A9 NO Folder \"Sent\" not found",
+        "A9 NO Mailbox Sent does not exist",
+        "A9 NO Unknown mailbox",
         "A9 NO STATUS failed. No such mailbox."
       })
   void noMeaningMissingMailbox_isMissing(String line) {
@@ -50,7 +55,16 @@ class ImapStatusNoClassifierTest {
         "A9 NO [OVERQUOTA] not found",
         "A9 NO [CONTACTADMIN] Mailbox not found",
         "A9 NO",
-        "A9 NO [ALERT] Try again later"
+        "A9 NO [ALERT] Try again later",
+        // 리뷰 후속(#2582): 메일함·폴더를 말하지 않는 「not found」·「not exist」는 일시 거절일 수 있어 「없음」이 아니다
+        "A9 NO Backend not found, try again later",
+        "A9 NO Proxy target does not exist, retry",
+        "A9 NO Session not found",
+        // 메일함을 말해도 다시 해 보라는 뜻이면 일시 거절 — 「cannot open mailbox」는 잠금·권한 실패에도 쓰인다
+        "A9 NO Backend mailbox not found, try again later",
+        "A9 NO Unknown mailbox server, retry",
+        "A9 NO Cannot open mailbox: lock timeout",
+        "A9 NO Cannot open mailbox Sent"
       })
   void transientOrUnexplainedNo_isNotMissing(String line) {
     assertThat(ImapMailFetcher.noMeansNoSuchMailbox(no(line))).isFalse();
