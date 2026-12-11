@@ -6,7 +6,7 @@
 # - 이슈 키가 빈 값("")이면 보내지 않는다(쉬는 중). 다음 확인 시각은 ISO-8601(예: 2026-11-01T12:00:00+09:00).
 # - 칸 키는 GENIA_WORKS_PROJECT(agent-project 가 칸마다 넣는다)에서 읽어 slot 으로 보낸다 — 없거나 형식이 아니면 보내지 않는다(서버는 한 칸으로 본다, WP-1409).
 # IDLE 보고 때 running 인 bg-job 이 있으면(풀테스트·이슈 키 작업 모두, WP-2715) WORKING 으로 바꿔 보고한다 — 서버는 WORKING 인 AI 에 RESTART 를 내리지 않아 도는 작업이 끊기지 않는다.
-#   이슈 키는 그 작업의 하트비트(곁 루프 WP-2693 가 보내고 <키>.hb 가 비어 있음 = 가장 최근 호출 성공)가 실제로 나갈 때만 싣는다 — 서버는 이슈 키를 든 AI 를 반응 있음으로 보므로
+#   이슈 키는 그 작업의 하트비트(곁 루프 WP-2693 가 보내고 gw-heartbeat 가 성공했을 때만 <키>.hb.ok 를 쓴다 — gw_status_hb_ok)가 실제로 나갈 때만 싣는다 — 서버는 이슈 키를 든 AI 를 반응 있음으로 보므로
 #   하트비트가 안 나가는 작업에 키를 실으면 죽은 작업이 가려진다. 아니면 키 없는 WORKING 으로 바꿔 보고한다(RESTART 방지는 유지).
 #   바꿔 보고해도 세션 하트비트 상태 파일은 쓰지 않는다(IDLE 이라 지워진 채) — 이슈 작업의 하트비트는 bg-job 곁 루프가 보낸다.
 #   바꿔 보낸 보고에 서버가 DRAIN·RESTART 로 답하면 작업 종류(풀테스트·이슈 작업)와 상관없이 모두 HOLD 로 바꿔 낸다 — 그대로 내면 work-loop 가 다음 확인을 잡지 않고 끝나 AI 가 멈춘 채 남는다(아래).
@@ -78,20 +78,41 @@ _gs_converted=0
 # 상한은 작업 종류별로 둔다(WP-2715 리뷰 후속). 이슈 키 작업은 pid 파일 시각이 bg-job 띄운 때라 gw-test-lock 대기(앞선 풀테스트·push 게이트)까지 들어가므로 넉넉히 480분(GW_STATUS_ISSUE_JOB_MAX_MIN),
 # 그 밖(green 등)은 풀테스트가 보통 35~45분이라 180분(GW_STATUS_JOB_MAX_MIN, 옛 이름 GW_STATUS_FULLTEST_MAX_MIN 도 대체값으로 읽는다 — 새 이름이 있으면 새 이름이 이긴다).
 # 0 은 find -mmin +0 이 1분 뒤부터 늘 맞아 바꾸기가 꺼지므로 0 이하·숫자가 아닌 값은 기본값으로 돌린다(WP-2412 리뷰 후속).
-_gs_job_max=${GW_STATUS_JOB_MAX_MIN:-${GW_STATUS_FULLTEST_MAX_MIN:-180}}
-case "$_gs_job_max" in '' | *[!0-9]*) _gs_job_max=180 ;; esac
-[ "$_gs_job_max" -gt 0 ] 2>/dev/null || _gs_job_max=180
+# 새 이름이 잘못된 값이면 옛 이름을 거쳐 180 으로 떨어진다(뒤에 오는 올바른 값이 이긴다).
+_gs_job_max=180
+for _gs_v in "${GW_STATUS_FULLTEST_MAX_MIN:-}" "${GW_STATUS_JOB_MAX_MIN:-}"; do
+  case "$_gs_v" in
+    '' | *[!0-9]*) ;;
+    *) [ "$_gs_v" -gt 0 ] 2>/dev/null && _gs_job_max=$_gs_v ;;
+  esac
+done
 _gs_issue_max=${GW_STATUS_ISSUE_JOB_MAX_MIN:-480}
 case "$_gs_issue_max" in '' | *[!0-9]*) _gs_issue_max=480 ;; esac
 [ "$_gs_issue_max" -gt 0 ] 2>/dev/null || _gs_issue_max=480
+# 이슈 작업의 하트비트가 지금도 실제로 나가는지(gw_status_hb_ok <jobs 폴더/작업 이름>) — 세 가지가 모두 맞을 때만 참이다(WP-2715 리뷰 후속).
+#   ① <이름>.hb.ok 가 있다 — gw-heartbeat 가 서버 응답 200·204 를 받았을 때만 쓰는 성공 기록이다(GW_HEARTBEAT_OK_FILE, bg-job 곁 루프가 넘긴다).
+#      신원 키가 없거나 이슈 키 형식이 아니면 gw-heartbeat 는 아무것도 보내지 않고 0 으로 끝나 <이름>.hb(오류 줄) 가 비어 남으므로, 비어 있음만으로는 「나감」을 알 수 없다.
+#   ② <이름>.hb 가 비어 있다 — 가장 최근 호출이 실패하지 않았다(실패 줄이 있으면 거짓).
+#   ③ 성공 기록이 최근이다(기본 30분, GW_STATUS_HB_FRESH_MIN) — 곁 루프만 죽은 채 작업이 살아 있으면 기록이 낡아 키를 싣지 않는다.
+# 키를 실으면 서버가 이 AI 를 이슈를 든 것으로 보아 반응 있음으로 보므로, 안 나가는 작업에 키를 실으면 죽은 작업이 가려진다.
+gw_status_hb_ok() {
+  [ -f "$1.hb.ok" ] || return 1
+  [ -f "$1.hb" ] || return 1
+  [ ! -s "$1.hb" ] || return 1
+  _gh_fresh=${GW_STATUS_HB_FRESH_MIN:-30}
+  case "$_gh_fresh" in '' | *[!0-9]*) _gh_fresh=30 ;; esac
+  [ "$_gh_fresh" -gt 0 ] 2>/dev/null || _gh_fresh=30
+  _gh_old=$(find "$1.hb.ok" -mmin "+$_gh_fresh" 2>/dev/null) || _gh_old=""
+  [ -z "$_gh_old" ]
+}
 # running 인 bg-job 을 훑어 일하는 중인 작업을 고른다(WP-2715) — 고른 작업 이름을 _gs_job 에, 보고에 실을 이슈 키를 _gs_job_key 에 둔다(없으면 빈 값). MAIN 은 $_gs_main.
 # 값을 전역 변수로 돌려주므로 $( ) 로 부르지 않는다(하위 셸은 변수를 못 돌려준다).
 # 풀테스트(green)만이 아니라 이슈 키 이름의 작업(예: WP-9 — work-loop 가 이슈별로 띄우는 백그라운드 작업)도 본다.
 # 세션은 그 작업을 기다리며 쉬는 중으로 보이지만 일은 하는 중이라, IDLE 로 보고하면 서버가 RESTART 를 내려 도는 작업이 죽는다.
 # 고르는 순서: 키를 실을 수 있는 이슈 작업(하트비트 나가는 중) > 먼저 찾은 작업. 목록 순서에는 기대지 않는다.
 #   - 키 있는 이슈 작업 + green 이 함께면 키 쪽을 낸다 — 이슈 키를 실어야 서버가 이 AI 를 이슈를 든 것으로 보고 반응 있음으로 본다. 어느 쪽을 골라도 DRAIN·RESTART 는 똑같이 HOLD 로 바뀐다.
-# 한계: .hb 는 호출 시작 때 비워지고 실패하면 끝에 써지므로, 진행 중인 호출 동안은 비어 있음=성공으로 읽혀 키가 잠깐 실릴 수 있다(호출 시간 동안뿐이라 영향이 작다).
-# 상한을 넘은 작업은 건너뛰되 표준 오류에 알린다 — 다른 작업을 골랐어도 멈춘 작업이 있다는 것을 놓치지 않게. 다만 키 있는 이슈 작업을 찾아 훑기를 멈추면 그 뒤에 훑을 작업의 알림은 빠진다(그 작업이 끝난 뒤 다음 부르기에서 알린다).
+# 한계: .hb 는 호출 시작 때 비워지고 실패하면 끝에 써지므로, 진행 중인 호출 동안은 비어 있음=성공으로 읽혀 키가 잠깐 실릴 수 있다(성공 기록이 최근일 때만이고 호출 시간 동안뿐이라 영향이 작다).
+# 상한을 넘은 작업은 건너뛰되 표준 오류에 알린다 — 다른 작업을 골랐어도 멈춘 작업이 있다는 것을 놓치지 않게. 키 있는 작업을 고른 뒤에도 끝까지 훑어 상한 넘은 작업은 알린다.
 # 이름은 gw_valid_name 일 때만 쓴다(파일 이름이 bg-job 인자로 넘어가므로). 어떤 실패도 빈 값으로 다뤄 IDLE 을 그대로 둔다.
 gw_status_running_job() {
   _gj_dir="$_gs_main/.work-loop/state/jobs"
@@ -104,16 +125,21 @@ gw_status_running_job() {
     gw_valid_name "$_gj_name" || continue
     # 끝난 작업(exit 파일 있음)은 running 이 아니다 — bg-job 을 띄우기 전에 거른다. 끝났는데 안 지운 작업 파일이 쌓여도 IDLE 보고가 느려지지 않게(WP-2715 코드 리뷰).
     [ ! -f "$_gj_dir/$_gj_name.exit" ] || continue
-    # 파이프의 종료 코드는 head 의 것이라 실패하지 않는다 — 읽지 못하면 빈 값이라 running 이 아니다.
-    _gj_st=$("$here/bg-job" status "$_gs_main" "$_gj_name" 2>/dev/null | head -n 1)
-    [ "${_gj_st%% *}" = running ] || continue
     # 종류별 상한(이슈 키 이름이면 이슈 작업 상한).
     _gj_max=$_gs_job_max
     if gw_valid_issue_key "$_gj_name"; then
       _gj_max=$_gs_issue_max
     fi
     # 오래 돈 작업(상한 초과)이면 find 가 파일 이름을 내므로 건너뛴다. find 가 실패하면 빈 값이라 상한 안으로 본다.
+    # 상한 검사를 앞에 둔 것은 키 있는 작업을 고른 뒤에도 뒤쪽 작업의 알림을 놓치지 않으려는 것이다 — find 는 가볍고 bg-job 호출은 상한을 넘은 작업에만 한다.
     _gj_over=$(find "$_gj_pid" -mmin "+$_gj_max" 2>/dev/null) || _gj_over=""
+    if [ -z "$_gj_over" ] && [ -n "$_gs_job_key" ]; then
+      # 키 있는 이슈 작업을 이미 골랐고 이 작업은 상한 안이다 — 결과가 정해졌으니 bg-job 을 부르지 않는다.
+      continue
+    fi
+    # 파이프의 종료 코드는 head 의 것이라 실패하지 않는다 — 읽지 못하면 빈 값이라 running 이 아니다.
+    _gj_st=$("$here/bg-job" status "$_gs_main" "$_gj_name" 2>/dev/null | head -n 1)
+    [ "${_gj_st%% *}" = running ] || continue
     if [ -n "$_gj_over" ]; then
       if [ "$_gj_name" = green ]; then
         echo "gw-status: 풀테스트가 ${_gj_max}분을 넘게 running 이라 멈춘 것으로 보고 건너뜁니다" >&2
@@ -122,15 +148,13 @@ gw_status_running_job() {
       fi
       continue
     fi
-    # 이슈 키 작업은 하트비트가 나갈 때만 키를 싣는다 — <이름>.hb 가 있고 비어 있어야 한다(없음 = 하트비트가 안 나감, 내용 있음 = 가장 최근 호출 실패).
-    # 그런 작업을 찾으면 결과가 정해졌으니 남은 작업의 bg-job 호출을 하지 않는다.
-    if gw_valid_issue_key "$_gj_name" && [ -f "$_gj_dir/$_gj_name.hb" ] && [ ! -s "$_gj_dir/$_gj_name.hb" ]; then
+    # 이슈 키 작업은 하트비트가 실제로 나갈 때만 키를 싣는다(gw_status_hb_ok). 키를 못 싣는 작업은 먼저 찾은 것 하나만 고른다(이름은 안내 문구에만 쓰인다).
+    if gw_valid_issue_key "$_gj_name" && gw_status_hb_ok "$_gj_dir/$_gj_name"; then
       _gs_job=$_gj_name
       _gs_job_key=$_gj_name
-      return 0
+    elif [ -z "$_gs_job" ]; then
+      _gs_job=$_gj_name
     fi
-    # 키를 못 싣는 작업은 먼저 찾은 것 하나만 고른다(이름은 안내 문구에만 쓰인다).
-    [ -n "$_gs_job" ] || _gs_job=$_gj_name
   done
   return 0
 }

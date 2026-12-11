@@ -2393,18 +2393,19 @@ function issueJobEnv(srv, main) {
 }
 
 /**
- * 하트비트 호출을 「바로 성공하고 아무것도 안 쓰는」 가짜로 바꾼 scripts 사본 — 이슈 키 작업의 곁 루프가 `<키>.hb` 를 비운 채로 만들어, 진짜 gw-heartbeat 의 실패 출력이 뒤늦게 끼어드는 경쟁 없이 .hb 상태를 시험이 정한다.
+ * 하트비트 호출을 「바로 성공하고 성공 기록(GW_HEARTBEAT_OK_FILE = `<키>.hb.ok`)만 쓰는」 가짜로 바꾼 scripts 사본 — 이슈 키 작업의 곁 루프가 `<키>.hb` 를 비운 채로 만들고 성공 기록을 남겨, 진짜 gw-heartbeat 의 실패 출력이 뒤늦게 끼어드는 경쟁 없이 .hb 상태를 시험이 정한다.
  * 곁 루프 간격은 3600초로 크게 준다 — 곁 루프는 매 호출마다 `2>"$hbf"` 로 .hb 를 다시 만들어 비우므로(bg-job), 간격이 짧으면 시험이 .hb 를 쓰거나 지운 뒤 gw-status 가 읽기 전에 루프가 지나가 내용이 지워지거나 되살아난다.
  * 첫 호출만 곧바로 나가고 그 뒤로는 작업이 끝날 때까지 .hb 를 다시 만지지 않는다.
  */
 let issueJobCopy = null;
 function startIssueJob(main, key, ...cmd) {
-  if (!issueJobCopy) issueJobCopy = hbJob({ fakeHb: '#!/bin/sh\nexit 0\n' });
-  const env = { ...issueJobCopy.env, GW_BG_HEARTBEAT_SEC: '3600' };
+  if (!issueJobCopy) issueJobCopy = hbJob({ fakeHb: '#!/bin/sh\n[ -z "$GW_HEARTBEAT_OK_FILE" ] || : > "$GW_HEARTBEAT_OK_FILE"\nexit 0\n' });
+  // 사본(scripts 복사)만 캐시하고 환경은 부를 때마다 지금 home 으로 만든다 — 캐시한 env 는 첫 시험의 HOME 을 계속 쓴다.
+  const env = { ...issueJobCopy.env, HOME: home, GW_BG_HEARTBEAT_SEC: '3600' };
   const r = spawnSync(join(issueJobCopy.copy, 'bg-job'), ['start', main, key, main, '--', ...(cmd.length ? cmd : ['sleep', '30'])], { encoding: 'utf8', env });
   assert.equal(r.status, 0, r.stderr);
-  // 곁 루프의 첫 호출이 .hb 를 만들 때까지(이슈 키 작업의 .hb 가 비어 있는 보통 상태) 기다린다.
-  assert.ok(pollUntil(() => existsSync(hbPath(main, key))), '.hb 가 만들어져야 한다');
+  // 곁 루프의 첫 호출이 .hb 를 만들고 성공 기록(.hb.ok)을 남길 때까지(이슈 키 작업의 보통 상태) 기다린다.
+  assert.ok(pollUntil(() => existsSync(hbPath(main, key) + '.ok')), '.hb.ok 가 만들어져야 한다');
 }
 function hbPath(main, key) {
   return join(main, '.work-loop', 'state', 'jobs', key + '.hb');
@@ -2426,7 +2427,7 @@ test('gw-status: 이슈 키 bg-job 이 running 이면 IDLE 을 WORKING + 그 이
   }
 });
 
-test('gw-status: 이슈 작업은 하트비트(<키>.hb 가 비어 있음)가 나갈 때만 이슈 키를 싣고, 아니면 키 없는 WORKING (WP-2715 리뷰 후속)', async () => {
+test('gw-status: 이슈 작업은 하트비트가 실제로 나갈 때(<키>.hb.ok 가 최근이고 <키>.hb 가 비어 있음)만 이슈 키를 싣고, 아니면 키 없는 WORKING (WP-2715 리뷰 후속)', async () => {
   run('gw-keys', ['add', 'ai-dev'], { input: 'ak_FAKE_DEV\n' });
   const srv = await fakeStatusServer({ body: '{"desired":"RUN"}' });
   const main = fullTestMain();
@@ -2445,6 +2446,23 @@ test('gw-status: 이슈 작업은 하트비트(<키>.hb 가 비어 있음)가 �
     rmSync(hbPath(main, 'WP-9'));
     await runAsync('gw-status', ['IDLE', '', '2026-11-01T12:00:00+09:00'], issueJobEnv(srv, main));
     assert.deepEqual(statusBody(srv.reqs[2].body), keyless);
+    // 다시 비어 있음 + 성공 기록 있음 — 키를 싣는다.
+    const ok = hbPath(main, 'WP-9') + '.ok';
+    writeFileSync(hbPath(main, 'WP-9'), '');
+    await runAsync('gw-status', ['IDLE', '', '2026-11-01T12:00:00+09:00'], issueJobEnv(srv, main));
+    assert.deepEqual(statusBody(srv.reqs[3].body), keyed);
+    // .hb 는 비었어도 성공 기록이 없음 — 하트비트를 보내지 않고 0 으로 끝난 경우(신원 없음)와 같다: 키 없는 WORKING.
+    rmSync(ok);
+    await runAsync('gw-status', ['IDLE', '', '2026-11-01T12:00:00+09:00'], issueJobEnv(srv, main));
+    assert.deepEqual(statusBody(srv.reqs[4].body), keyless);
+    // 성공 기록이 낡음(기본 30분) — 곁 루프만 죽은 채 작업이 살아 있는 경우: 키 없는 WORKING. 기준을 늘리면(GW_STATUS_HB_FRESH_MIN) 키를 싣는다.
+    writeFileSync(ok, '');
+    const old = new Date(Date.now() - 31 * 60 * 1000);
+    utimesSync(ok, old, old);
+    await runAsync('gw-status', ['IDLE', '', '2026-11-01T12:00:00+09:00'], issueJobEnv(srv, main));
+    assert.deepEqual(statusBody(srv.reqs[5].body), keyless);
+    await runAsync('gw-status', ['IDLE', '', '2026-11-01T12:00:00+09:00'], { ...issueJobEnv(srv, main), GW_STATUS_HB_FRESH_MIN: '60' });
+    assert.deepEqual(statusBody(srv.reqs[6].body), keyed);
   } finally {
     job(['stop', main, 'WP-9']);
     srv.close();
@@ -2576,14 +2594,57 @@ test('gw-status: GW_STATUS_FULLTEST_MAX_MIN 이 green 상한으로 계속 듣고
     const two = new Date(Date.now() - 2 * 3600 * 1000);
     utimesSync(join(main, '.work-loop', 'state', 'jobs', 'green.pid'), two, two);
     const states = [];
-    for (const extra of [{}, { GW_STATUS_FULLTEST_MAX_MIN: '60' }, { GW_STATUS_JOB_MAX_MIN: '60' }, { GW_STATUS_FULLTEST_MAX_MIN: '60', GW_STATUS_JOB_MAX_MIN: '300' }, { GW_STATUS_FULLTEST_MAX_MIN: '300', GW_STATUS_JOB_MAX_MIN: '60' }]) {
+    for (const extra of [{}, { GW_STATUS_FULLTEST_MAX_MIN: '60' }, { GW_STATUS_JOB_MAX_MIN: '60' }, { GW_STATUS_FULLTEST_MAX_MIN: '60', GW_STATUS_JOB_MAX_MIN: '300' }, { GW_STATUS_FULLTEST_MAX_MIN: '300', GW_STATUS_JOB_MAX_MIN: '60' }, { GW_STATUS_FULLTEST_MAX_MIN: '60', GW_STATUS_JOB_MAX_MIN: 'abc' }]) {
       await runAsync('gw-status', ['IDLE', '', '2026-11-01T12:00:00+09:00'], { ...issueJobEnv(srv, main), ...extra });
       states.push(statusBody(srv.reqs.at(-1).body).state);
     }
     // 기본 → WORKING / 옛 이름 60 → IDLE / 새 이름 60 → IDLE / 새 이름 300 이 옛 이름 60 을 이긴다 → WORKING / 새 이름 60 이 옛 이름 300 을 이긴다 → IDLE
-    assert.deepEqual(states, ['WORKING', 'IDLE', 'IDLE', 'WORKING', 'IDLE']);
+    // / 새 이름이 잘못된 값(abc)이면 옛 이름 60 으로 → IDLE
+    assert.deepEqual(states, ['WORKING', 'IDLE', 'IDLE', 'WORKING', 'IDLE', 'IDLE']);
   } finally {
     job(['stop', main, 'green']);
+    srv.close();
+  }
+});
+
+test('gw-status: 신원 없이 띄운 이슈 작업(gw-heartbeat 가 아무것도 안 보내고 0 으로 끝남)은 .hb 가 비어 있어도 키 없는 WORKING (WP-2715 리뷰 후속)', async () => {
+  run('gw-keys', ['add', 'ai-dev'], { input: 'ak_FAKE_DEV\n' });
+  const srv = await fakeStatusServer({ body: '{"desired":"RUN"}' });
+  const main = fullTestMain();
+  // 진짜 bg-job·gw-heartbeat — 키 저장소가 빈 HOME 에 신원 이름도 없어 곁 루프의 gw-heartbeat 는 보내지 않고 조용히 끝난다.
+  const env = { PATH: process.env.PATH, HOME: jobTmp('gw-nohome-'), GW_BG_HEARTBEAT_SEC: '3600' };
+  try {
+    const r = spawnSync(join(scripts, 'bg-job'), ['start', main, 'WP-9', main, '--', 'sleep', '30'], { encoding: 'utf8', env });
+    assert.equal(r.status, 0, r.stderr);
+    assert.ok(pollUntil(() => existsSync(hbPath(main, 'WP-9'))), '.hb 가 만들어져야 한다');
+    // 첫 호출이 끝나 성공 기록이 안 생겼음을 확인할 만큼 기다린다.
+    await new Promise((res) => setTimeout(res, 500));
+    assert.equal(readFileSync(hbPath(main, 'WP-9'), 'utf8'), '');
+    assert.equal(existsSync(hbPath(main, 'WP-9') + '.ok'), false);
+    await runAsync('gw-status', ['IDLE', '', '2026-11-01T12:00:00+09:00'], issueJobEnv(srv, main));
+    assert.deepEqual(statusBody(srv.reqs[0].body), { state: 'WORKING', generation: 7, nextCheckAt: '2026-11-01T12:00:00+09:00' });
+  } finally {
+    spawnSync(join(scripts, 'bg-job'), ['stop', main, 'WP-9'], { encoding: 'utf8', env });
+    srv.close();
+  }
+});
+
+test('gw-status: 키 있는 이슈 작업을 고른 뒤에도 뒤쪽의 상한 넘은 작업은 알린다 (WP-2715 리뷰 후속)', async () => {
+  run('gw-keys', ['add', 'ai-dev'], { input: 'ak_FAKE_DEV\n' });
+  const srv = await fakeStatusServer({ body: '{"desired":"RUN"}' });
+  const main = fullTestMain();
+  try {
+    // 목록은 WP-8 → WP-9 순 — 키를 실을 WP-8 을 먼저 고르고, 뒤의 WP-9(9시간 전 시작)도 훑어 알린다.
+    startIssueJob(main, 'WP-8');
+    startIssueJob(main, 'WP-9');
+    const old = new Date(Date.now() - 9 * 3600 * 1000);
+    utimesSync(join(main, '.work-loop', 'state', 'jobs', 'WP-9.pid'), old, old);
+    const r = await runAsync('gw-status', ['IDLE', '', '2026-11-01T12:00:00+09:00'], issueJobEnv(srv, main));
+    assert.equal(statusBody(srv.reqs[0].body).issueKey, 'WP-8');
+    assert.match(r.stderr, /WP-9.*넘게 running/);
+  } finally {
+    job(['stop', main, 'WP-8']);
+    job(['stop', main, 'WP-9']);
     srv.close();
   }
 });
@@ -4971,6 +5032,27 @@ test('gw-heartbeat: 실패(옛 서버 404·닿지 못함)는 한 줄만 알리�
   const down = await runAsync('gw-heartbeat', ['WP-1'], { GENIA_WORKS_AS: 'ai-dev', GENIA_WORKS_API_URL: 'http://127.0.0.1:9/api/v1' });
   assert.equal(down.status, 0);
   assert.match(down.stderr, /^gw-heartbeat: /);
+});
+
+test('gw-heartbeat: GW_HEARTBEAT_OK_FILE 은 응답 200·204 일 때만 만들고, 실패·키 없음·잘못된 이슈 키에서는 만들지 않는다 (WP-2715 리뷰 후속)', async () => {
+  run('gw-keys', ['add', 'ai-dev'], { input: 'ak_FAKE_DEV\n' });
+  const dir = jobTmp('gw-okfile-');
+  const ok = join(dir, 'WP-1.hb.ok');
+  const okSrv = await fakeStatusServer({ status: 204, body: '' });
+  const failSrv = await fakeStatusServer({ status: 404, body: '' });
+  try {
+    const bad = await runAsync('gw-heartbeat', ['wp-1"x'], { GENIA_WORKS_AS: 'ai-dev', GENIA_WORKS_API_URL: okSrv.url, GW_HEARTBEAT_OK_FILE: ok });
+    const noKey = await runAsync('gw-heartbeat', ['WP-1'], { GENIA_WORKS_API_URL: okSrv.url, GW_HEARTBEAT_OK_FILE: ok });
+    const fail = await runAsync('gw-heartbeat', ['WP-1'], { GENIA_WORKS_AS: 'ai-dev', GENIA_WORKS_API_URL: failSrv.url, GW_HEARTBEAT_OK_FILE: ok });
+    assert.deepEqual([bad.status, noKey.status, fail.status], [0, 0, 0]);
+    assert.equal(existsSync(ok), false);
+    const good = await runAsync('gw-heartbeat', ['WP-1'], { GENIA_WORKS_AS: 'ai-dev', GENIA_WORKS_API_URL: okSrv.url, GW_HEARTBEAT_OK_FILE: ok });
+    assert.deepEqual([good.status, good.stdout, good.stderr], [0, '', '']);
+    assert.equal(existsSync(ok), true);
+  } finally {
+    okSrv.close();
+    failSrv.close();
+  }
 });
 
 // ---------------------------------------------------------------- gw-heartbeat-turn (WP-2354)
