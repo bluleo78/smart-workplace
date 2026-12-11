@@ -138,6 +138,13 @@ tasks.withType<Test> {
     // OOM("Java heap space")으로 워커가 죽는다(main 도 495~511M 로 한계). 여유를 두고 1.5g 로 올리고,
     // 재발 시 원인 분석용 힙 덤프를 남긴다.
     maxHeapSize = "1536m"
+    // 실행마다 build/test-storage·test-transfer-tmp 에 파일이 쌓여 워크트리가 수 GB 로 불고 노드 DiskPressure 를
+    // 일으킨다(WP-2702). 시작 전에 비우므로 지난 실행 결과는 다음 실행 전까지 남는다. 설정 캐시 호환을 위해
+    // 설정 단계에서 File 목록만 구해 doFirst 가 Project/layout 을 잡지 않게 한다.
+    val testResidueDirs =
+        listOf(layout.buildDirectory.dir("test-storage"), layout.buildDirectory.dir("test-transfer-tmp"))
+            .map { it.get().asFile }
+    doFirst { testResidueDirs.forEach { it.deleteRecursively() } }
     jvmArgs("-XX:+HeapDumpOnOutOfMemoryError")
     // 테스트 클래스를 여러 JVM 포크로 나눠 병렬 실행(WP-114). 포크마다 Testcontainers DB·저장소 루트
     // (application-test.yml, worker 번호별)가 따로라 격리가 유지된다. JVM 내부 병렬은 쓰지 않는다 —

@@ -75,9 +75,11 @@ export default defineConfig({
     baseURL: HOST,
     // 액션(클릭 등)도 부하 시 지연/일시적 오버레이를 넘기도록 재시도 창을 넓힌다.
     actionTimeout: 15_000,
-    // on-first-retry + 로컬 retries:0 이면 trace 가 전혀 안 남아 플래키 디버그가 불가능했다.
-    // 실패 시 항상 trace 보존으로 변경(다음 플래키부터 원인 추적 가능).
-    trace: 'retain-on-failure',
+    // retain-on-failure 는 모든 테스트를 녹화해 워커 수명 동안 .playwright-artifacts-<n>/traces 에
+    // 리소스를 쌓는다(풀테스트 green 워크트리 4.9G, WP-2702). 그래서 첫 재시도 때만 녹화한다.
+    // 로컬 retries 1·CI 2 라 실패·흔들림 테스트는 첫 재시도의 trace 가 남는다 — 첫 시도 자체는 녹화하지 않으므로
+    // 흔들림이 재시도에서 통과하면 통과한 재시도의 trace 만 남는다(예전 주석의 「retries 0 이면 trace 없음」 이유는 더는 해당하지 않는다).
+    trace: 'on-first-retry',
     // 기본은 SW 차단 — mock(page.route) 이 SW 에 가로채이지 않게. PWA 스펙만 allow.
     serviceWorkers: 'block',
   },
