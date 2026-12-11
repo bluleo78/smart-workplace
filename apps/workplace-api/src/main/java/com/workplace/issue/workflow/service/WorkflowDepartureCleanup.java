@@ -48,6 +48,8 @@ import org.springframework.transaction.support.TransactionTemplate;
  * <p>revision 충돌(WP-2413 리뷰 후속): 이슈 행을 잠가도 실행 행을 먼저 잠그는 경로(prepareMove 의 반응 없음 풀기 등)가 그 사이 실행을 앞으로
  * 옮길 수 있다. 단건 규칙은 그때 {@link IllegalStateException} 을 던지는데, 새 트랜잭션에서 실행을 다시 읽으면 맞게 적용되므로 영구 실패로 버리지
  * 않고 다시 시도한다.
+ *
+ * <p>주기적 맞추기(WP-2719)도 이 이슈 단위 처리({@link #cleanIssue})를 다시 쓴다.
  */
 @Slf4j
 @Component
@@ -120,19 +122,22 @@ public class WorkflowDepartureCleanup {
 
   private void cleanAll(ProjectAssigneesDepartedEvent e) {
     for (Long issueId : e.removedByIssue().keySet().stream().sorted().toList()) {
-      cleanIssue(e, issueId, e.removedByIssue().get(issueId));
+      cleanIssue(e.projectId(), issueId, e.removedByIssue().get(issueId), e.actorId());
     }
   }
 
   /**
-   * 한 이슈를 정리한다. 일시적 DB 오류·실행 revision 충돌이면 짧게 쉬고 새 트랜잭션에서 다시, 그 밖의 실패·시도 소진은 경고 뒤 다음 이슈로 넘어간다(이슈 단위
-   * 격리).
+   * 한 이슈를 정리한다(공용 — 탈퇴 이벤트와 주기적 맞추기가 함께 쓴다). 일시적 DB 오류·실행 revision 충돌이면 짧게
+   * 쉬고 새 트랜잭션에서 다시, 그 밖의 실패·시도 소진은 경고 뒤 다음 이슈로 넘어간다(이슈 단위 격리). 예외를 밖으로 던지지
+   * 않는다. 호출 스레드에 테넌트 컨텍스트가 서 있어야 한다.
+   *
+   * @return 트랜잭션이 성공했으면 true, 시도 소진·비일시 예외면 경고를 남기고 false
    */
-  private void cleanIssue(ProjectAssigneesDepartedEvent e, long issueId, List<Long> gone) {
+  public boolean cleanIssue(long projectId, long issueId, List<Long> gone, Long actorId) {
     for (int attempt = 1; ; attempt++) {
       try {
-        tx.executeWithoutResult(s -> applyOne(e.projectId(), issueId, gone, e.actorId()));
-        return;
+        tx.executeWithoutResult(s -> applyOne(projectId, issueId, gone, actorId));
+        return true;
       } catch (RuntimeException ex) {
         if (attempt < MAX_ATTEMPTS && isRetryable(ex)) {
           backoff(attempt);
@@ -140,11 +145,11 @@ public class WorkflowDepartureCleanup {
         }
         log.warn(
             "[workflow] 탈퇴 AI 노드 담당 정리 실패(이 이슈만 건너뜀) projectId={} issueId={} 시도={}: {}",
-            e.projectId(),
+            projectId,
             issueId,
             attempt,
             ex.toString());
-        return;
+        return false;
       }
     }
   }

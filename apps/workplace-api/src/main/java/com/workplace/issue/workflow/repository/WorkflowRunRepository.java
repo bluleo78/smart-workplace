@@ -1,8 +1,11 @@
 package com.workplace.issue.workflow.repository;
 
 import static com.workplace.jooq.Tables.ISSUE;
+import static com.workplace.jooq.Tables.ISSUE_ASSIGNEE;
 import static com.workplace.jooq.Tables.NODE_RUN;
 import static com.workplace.jooq.Tables.PROJECT;
+import static com.workplace.jooq.Tables.PROJECT_MEMBER;
+import static com.workplace.jooq.Tables.USER;
 import static com.workplace.jooq.Tables.WORKFLOW;
 import static com.workplace.jooq.Tables.WORKFLOW_MOVE_IDEMPOTENCY;
 import static com.workplace.jooq.Tables.WORKFLOW_RUN;
@@ -15,6 +18,8 @@ import static org.jooq.impl.DSL.select;
 import com.workplace.global.json.JsonMappers;
 import com.workplace.issue.dto.IssueStatuses;
 import com.workplace.issue.workflow.domain.RunState;
+import com.workplace.jooq.tables.NodeRun;
+import com.workplace.user.dto.UserKind;
 import java.time.Instant;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
@@ -29,6 +34,7 @@ import org.jooq.Condition;
 import org.jooq.DSLContext;
 import org.jooq.Field;
 import org.jooq.JSONB;
+import org.jooq.Table;
 import org.jooq.impl.DSL;
 import org.springframework.stereotype.Repository;
 
@@ -364,6 +370,81 @@ public class WorkflowRunRepository {
         .where(NODE_RUN.RUN_ID.in(runIds))
         .and(NODE_RUN.LEFT_AT.isNull())
         .execute();
+  }
+
+  /**
+   * 탈퇴 AI 맞추기 대상 한 건(WP-2719) — 이슈와, 그 이슈 지금 방문의 담당 중 이슈 담당에서 빠진 AI.
+   *
+   * @param agentIds 지금 방문 담당 순서를 지킨 AI id(비어 있지 않다)
+   */
+  public record DepartureCandidate(long issueId, long projectId, List<Long> agentIds) {}
+
+  /**
+   * 노드 담당에 남은 탈퇴 AI 가 있는 이슈를 이슈 id 오름차순으로 {@code limit} 개(이슈 수) 찾는다(WP-2719). 주기 맞추기가 놓친 정리를 메운다.
+   * 트랜잭션·테넌트 컨텍스트 안에서 부른다(RLS).
+   *
+   * <p>조건: 진행 중 실행의 지금 노드에서 아직 떠나지 않은 가장 최근 방문(단건 규칙의 {@code latestVisit} 과 같다 — 같은 노드 키 중 id 가 가장
+   * 큰 것이 이미 떠났으면 대상 아님) · 방문 담당 중 AI 이면서 그 이슈 담당도 직접 프로젝트 구성원도 아닌 원소가 있다 · 삭제되지 않은 이슈 · id 가 커서 뒤.
+   * 이슈 담당 AI 를 제외하는 까닭: 정리({@code applyOne})는 잠금 뒤 이슈 담당에 없는 AI 만 빼므로, 이슈 담당에 있는 AI 는 고칠 수 없는 대상이라
+   * 상한 안에서 자리만 차지하고 같은 이슈가 매번 다시 뽑혀 뒤 이슈가 굶는다. 상한은 방문 행·원소 수가 아니라 이슈 수다(진행 중 실행은 이슈마다 하나).
+   */
+  public List<DepartureCandidate> findDepartureCandidates(long afterIssueId, int limit) {
+    // 지금 노드 키의 가장 최근 방문 id — 실행마다 하나.
+    NodeRun latest = NODE_RUN.as("latest");
+    Field<Long> latestId =
+        DSL.field(
+            select(max(latest.ID))
+                .from(latest)
+                .where(latest.RUN_ID.eq(WORKFLOW_RUN.ID))
+                .and(latest.NODE_KEY.eq(WORKFLOW_RUN.CURRENT_NODE)));
+    // 방문 담당 원소 중 AI 이면서 이슈 담당도 직접 프로젝트 구성원도 아닌 것 — 방문 담당 순서(ord)대로 모은 배열(없으면 NULL).
+    // 직접 구성원을 거르는 까닭: 역할로 배정된 구성원 AI(이슈 담당 아님)가 매 회차 후보 자리를 차지해 실제 탈퇴 AI 처리가 늦어지지 않게 한다.
+    // 부서 구성원 판정은 Java(findMemberUserIdsByProjects)가 한다 — 부서는 사람만 구성원으로 치므로 AI 는 사실상 직접 행만 본다.
+    // SQL 에서 바로 원소를 돌려줘 AI 판정·이슈 담당 조회를 Java 에서 다시 하지 않는다.
+    Table<?> elems =
+        DSL.table("unnest({0}) with ordinality as elem(id, ord)", NODE_RUN.ASSIGNEE_IDS);
+    Field<Long> elemId = DSL.field(DSL.name("elem", "id"), Long.class);
+    Field<Long> elemOrd = DSL.field(DSL.name("elem", "ord"), Long.class);
+    Field<Long[]> goneIds =
+        DSL.field(
+            select(DSL.arrayAgg(elemId).orderBy(elemOrd))
+                .from(elems)
+                .join(USER)
+                .on(USER.ID.eq(elemId))
+                .where(USER.KIND.eq(UserKind.AGENT))
+                .andNotExists(
+                    select(DSL.one())
+                        .from(ISSUE_ASSIGNEE)
+                        .where(ISSUE_ASSIGNEE.ISSUE_ID.eq(ISSUE.ID))
+                        .and(ISSUE_ASSIGNEE.USER_ID.eq(elemId)))
+                .andNotExists(
+                    select(DSL.one())
+                        .from(PROJECT_MEMBER)
+                        .where(PROJECT_MEMBER.PROJECT_ID.eq(ISSUE.PROJECT_ID))
+                        .and(PROJECT_MEMBER.USER_ID.eq(elemId))));
+    // 원소 배열을 한 번만 계산하도록 파생 테이블로 감싸고, 배열이 있는 이슈만 이슈 id 순으로 상한만큼 읽는다(실행이 이슈마다 하나라 상한 = 이슈 수).
+    var current =
+        dsl.select(ISSUE.ID.as("issue_id"), ISSUE.PROJECT_ID.as("project_id"), goneIds.as("gone"))
+            .from(WORKFLOW_RUN)
+            .join(ISSUE)
+            .on(ISSUE.ID.eq(WORKFLOW_RUN.ISSUE_ID))
+            .join(NODE_RUN)
+            .on(NODE_RUN.RUN_ID.eq(WORKFLOW_RUN.ID))
+            .where(WORKFLOW_RUN.STATUS.in(ACTIVE_STATUSES))
+            .and(NODE_RUN.ID.eq(latestId))
+            .and(NODE_RUN.LEFT_AT.isNull())
+            .and(ISSUE.DELETED_AT.isNull())
+            .and(ISSUE.ID.gt(afterIssueId))
+            .asTable("cand");
+    Field<Long> candIssue = current.field("issue_id", Long.class);
+    Field<Long> candProject = current.field("project_id", Long.class);
+    Field<Long[]> candGone = current.field("gone", Long[].class);
+    return dsl.select(candIssue, candProject, candGone)
+        .from(current)
+        .where(candGone.isNotNull())
+        .orderBy(candIssue)
+        .limit(limit)
+        .fetch(r -> new DepartureCandidate(r.value1(), r.value2(), List.of(r.value3())));
   }
 
   /** 실행의 노드 방문 전부 — 들어간 순서(id 순). */
