@@ -43,6 +43,8 @@ import org.springframework.transaction.support.TransactionTemplate;
  * 실행은 단건 규칙이 잠금 아래에서 직접 읽으므로 탈퇴 커밋 뒤에 활성이 된 실행도 놓치지 않는다(잠금 없는 사전 거름 없음). 한 이슈가 실패해도 다음 이슈는 계속하고,
  * 일시적 DB 오류(교착 패자·잠금 획득 실패·트랜잭션 시작 실패)만 최대 {@value #MAX_ATTEMPTS}번 시도한다. 그 사이 다시 구성원이 된 사람은 노드 담당에
  * 남기려고 모든 이슈의 빠진 사람에서 뺀다(구성원 읽기는 잠금 없는 일반 조회).
+ *
+ * <p>주기적 맞추기(WP-2719)도 이 이슈 단위 처리({@link #cleanIssue})를 다시 쓴다.
  */
 @Slf4j
 @Component
@@ -127,16 +129,21 @@ public class WorkflowDepartureCleanup {
       if (gone.isEmpty()) {
         continue;
       }
-      cleanIssue(e, issueId, gone);
+      cleanIssue(e.projectId(), issueId, gone, e.actorId());
     }
   }
 
-  /** 한 이슈를 정리한다. 일시적 DB 오류면 짧게 쉬고 다시, 그 밖의 실패·시도 소진은 경고 뒤 다음 이슈로 넘어간다(이슈 단위 격리). */
-  private void cleanIssue(ProjectAssigneesDepartedEvent e, long issueId, List<Long> gone) {
+  /**
+   * 한 이슈를 정리한다(공용 — 탈퇴 이벤트와 주기적 맞추기가 함께 쓴다). 일시적 DB 오류면 짧게 쉬고 다시, 그 밖의 실패·시도 소진은 경고 뒤 다음 이슈로
+   * 넘어간다(이슈 단위 격리). 예외를 밖으로 던지지 않는다. 호출 스레드에 테넌트 컨텍스트가 서 있어야 한다.
+   *
+   * @return 트랜잭션이 성공했으면 true, 시도 소진·비일시 예외면 경고를 남기고 false
+   */
+  public boolean cleanIssue(long projectId, long issueId, List<Long> gone, Long actorId) {
     for (int attempt = 1; ; attempt++) {
       try {
-        tx.executeWithoutResult(s -> applyOne(issueId, gone, e.actorId()));
-        return;
+        tx.executeWithoutResult(s -> applyOne(issueId, gone, actorId));
+        return true;
       } catch (RuntimeException ex) {
         if (attempt < MAX_ATTEMPTS && isTransient(ex)) {
           backoff(attempt);
@@ -144,11 +151,11 @@ public class WorkflowDepartureCleanup {
         }
         log.warn(
             "[workflow] 탈퇴 AI 노드 담당 정리 실패(이 이슈만 건너뜀) projectId={} issueId={} 시도={}: {}",
-            e.projectId(),
+            projectId,
             issueId,
             attempt,
             ex.toString());
-        return;
+        return false;
       }
     }
   }
