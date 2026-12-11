@@ -3,7 +3,9 @@ package com.workplace.project.service;
 import static com.workplace.global.realtime.ResourceChangedEvent.OP_DELETED;
 
 import com.workplace.global.dto.UserSummary;
+import com.workplace.global.tenant.TenantContext;
 import com.workplace.issue.dto.AgentWorkState;
+import com.workplace.issue.outbound.ProjectAssigneesDepartedEvent;
 import com.workplace.issue.repository.AgentWorkRepository;
 import com.workplace.issue.repository.IssueAssigneeRepository;
 import com.workplace.issue.repository.IssueRecurrenceRepository;
@@ -13,12 +15,17 @@ import com.workplace.project.outbound.ProjectChangeNotifier;
 import com.workplace.project.repository.ProjectMemberRepository;
 import com.workplace.user.dto.UserResponse;
 import com.workplace.user.repository.UserRepository;
+import java.util.ArrayList;
 import java.util.Collection;
+import java.util.Comparator;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.stream.Collectors;
 import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.security.core.Authentication;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.stereotype.Component;
@@ -32,13 +39,21 @@ import org.springframework.transaction.annotation.Transactional;
  * <ul>
  *   <li>그 프로젝트 이슈의 담당자에서 빼고 이슈마다 담당자 변경 이력을 남긴다(행위자 = 변경한 사람)
  *   <li>그 사람의 진행 중 AI 작업을 취소로 끝낸다
+ *   <li>빠진 (이슈, 사람) 쌍을 {@link ProjectAssigneesDepartedEvent} 로 내 — 워크플로우 모듈이 <b>커밋 뒤</b> 새 트랜잭션에서
+ *       빠진 AI 를 활성 실행의 지금 방문 담당에서도 뺀다(WP-2413). 이 트랜잭션은 project_member·부서 행을 이미 지운(잠근) 뒤라 여기서 이슈·실행
+ *       행을 잠그면 「이슈 → 구성원 → 실행」 순서의 담당 교체·이동과 순서가 뒤집혀 교착하므로, 이슈·실행 행은 여기서 잠그지 않는다
  *   <li>project-member/deleted 변경 알림을 (빠진 사람 전원을 담아 한 번) 낸다 — 같은 트랜잭션의 리스너가 워처(WP-476)·이슈 대화
  *       명단(WP-475)을 정리하고, 커밋 뒤 빠진 사람에게도 실시간 알림이 간다
  * </ul>
  *
  * <p>판정은 변경이 반영된 <b>뒤</b>에 한다 — 직접 멤버 행이나 다른 부서로 여전히 실효 멤버인 사람은 건드리지 않는다. 원인이 된 변경과 같은 트랜잭션에서
- * 부른다(함께 커밋되거나 함께 롤백된다).
+ * 부른다(함께 커밋되거나 함께 롤백된다). 예외는 워크플로우 노드 담당 정리 하나다(WP-2413) — 커밋 뒤 따로 돌아 잠깐 동안 빠진 AI 가 노드 담당에 남을 수
+ * 있고(그 AI 는 이미 구성원이 아니라 이동·보고가 막힌다), 그 정리가 실패해도 이 정리는 되돌아가지 않는다.
+ *
+ * <p>잠금 순서(이 트랜잭션): 부르는 쪽이 project_member·부서 행을 먼저 지운다 → 이슈 담당 행(한 문장) → 반복 → AI 작업. 이슈·실행 행은 잡지
+ * 않는다.
  */
+@Slf4j
 @Component
 @RequiredArgsConstructor
 public class ProjectMemberDeparture {
@@ -50,6 +65,7 @@ public class ProjectMemberDeparture {
   private final IssueRecurrenceRepository recurrenceRepository;
   private final UserRepository userRepository;
   private final ProjectChangeNotifier changeNotifier;
+  private final ApplicationEventPublisher publisher;
 
   /**
    * 후보 중 이제 이 프로젝트의 실효 멤버가 아닌 사람을 정리한다 — 한 프로젝트용 {@link #cleanupIfGone(List, Map, Long)}.
@@ -67,7 +83,8 @@ public class ProjectMemberDeparture {
    * 프로젝트마다 후보 중 이제 실효 멤버가 아닌 사람을 정리한다. 빠진 사람이 있는 프로젝트마다 그들을 한 번에 담은 project-member/deleted 알림을 하나
    * 낸다. 실효 멤버 판정은 프로젝트마다 따로 읽지 않고 한 번에 읽는다 — 조직도 변경 하나가 여러 프로젝트에 걸려도 조회 수가 늘지 않게.
    *
-   * @param projects 정리할 프로젝트(이 순서로 정리한다) — candidates 에 키가 있어야 한다
+   * @param projects 정리할 프로젝트 — 받은 순서와 무관하게 프로젝트 id 오름차순으로 정리한다(WP-2413 — 여러 프로젝트의 담당 행을 지우는 순서를 고정해
+   *     동시 정리끼리 교착하지 않게). candidates 에 키가 있어야 한다
    * @param candidates 프로젝트 id → 빠졌을 수 있는 사람(정리하지 않을 프로젝트 키가 섞여 있어도 된다)
    * @param actorId 위 한 프로젝트용과 같다
    */
@@ -75,7 +92,9 @@ public class ProjectMemberDeparture {
   public void cleanupIfGone(
       List<ProjectRow> projects, Map<Long, ? extends Collection<Long>> candidates, Long actorId) {
     Map<Long, Set<Long>> still = memberRepository.findMemberUserIdsByProjects(candidates);
-    for (ProjectRow p : projects) {
+    List<ProjectRow> ordered =
+        projects.stream().sorted(Comparator.comparingLong(ProjectRow::id)).toList();
+    for (ProjectRow p : ordered) {
       Set<Long> kept = still.get(p.id());
       List<Long> gone =
           candidates.get(p.id()).stream().distinct().filter(id -> !kept.contains(id)).toList();
@@ -134,6 +153,31 @@ public class ProjectMemberDeparture {
     // 담당 매핑이 사라진 이슈에 진행 중 AI 작업이 고아로 남지 않게 함께 끝낸다(WP-377).
     agentWorkRepository.endActiveForWorkersInProject(
         project.id(), userIds, AgentWorkState.CANCELED);
+    publishDeparted(project, removed, actorId);
+  }
+
+  /**
+   * 빠진 (이슈, 사람) 쌍을 이슈별로 묶어 {@link ProjectAssigneesDepartedEvent} 로 낸다(WP-2413) — 워크플로우 모듈이 커밋 뒤 새
+   * 트랜잭션에서 빠진 AI 를 노드 담당에서도 뺀다. 이슈·실행 행을 여기서 잠그지 않는 까닭은 클래스 주석 참고. 지운 것이 없으면 내지 않는다. actorId 가
+   * null(요청 밖 시스템 정리)이어도 낸다 — 실행 이벤트의 행위자가 비어 「시스템」으로 남는다. 테넌트 문맥이 없으면(RLS 로 담당 행을 지울 수 없어 실제로는 오지
+   * 않는다) 경고만 남기고 건너뛴다.
+   */
+  private void publishDeparted(
+      ProjectRow project, List<IssueAssigneeRepository.Removed> removed, Long actorId) {
+    if (removed.isEmpty()) {
+      return;
+    }
+    Long tenantId = TenantContext.get();
+    if (tenantId == null) {
+      log.warn("[project] 테넌트 문맥이 없어 탈퇴 AI 노드 담당 정리를 건너뜀 — projectId={}", project.id());
+      return;
+    }
+    Map<Long, List<Long>> removedByIssue = new LinkedHashMap<>();
+    for (IssueAssigneeRepository.Removed r : removed) {
+      removedByIssue.computeIfAbsent(r.issueId(), k -> new ArrayList<>()).add(r.userId());
+    }
+    publisher.publishEvent(
+        new ProjectAssigneesDepartedEvent(tenantId, project.id(), actorId, removedByIssue));
   }
 
   /** 요청 사용자(인증 주체 id) — 조직도 변경·정지처럼 다른 모듈에서 온 정리의 행위자. 요청 밖이면 null. */
