@@ -16,6 +16,7 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 
 import com.workplace.global.security.JwtTokenProvider;
 import com.workplace.global.tenant.TenantContext;
+import com.workplace.issue.repository.IssueRepository;
 import com.workplace.issue.workflow.service.WorkflowAgentWorkBridge;
 import com.workplace.project.dto.AddMemberRequest;
 import com.workplace.project.dto.CreateProjectRequest;
@@ -63,6 +64,7 @@ class WorkflowIssueAssigneeRemovalTest extends IntegrationTestBase {
   @Autowired ProjectService projectService;
   @Autowired ProjectMemberRepository projectMemberRepository;
   @Autowired WorkflowAgentWorkBridge bridge;
+  @Autowired IssueRepository issueRepository;
 
   /** 프로젝트 OWNER(관리자). */
   private long pm;
@@ -171,6 +173,39 @@ class WorkflowIssueAssigneeRemovalTest extends IntegrationTestBase {
     assertThat(dsl.fetchCount(WORKFLOW_RUN, WORKFLOW_RUN.ISSUE_ID.eq(issue))).isZero();
     assertThat(issueAssignees(issue)).containsExactly(bot);
     assertThat(assigneeEvents(issue)).isEmpty();
+  }
+
+  // ───────────── 한 이슈에서 AI 둘이 빠질 때(WP-2413) ─────────────
+
+  @Test
+  @DisplayName("한 이슈에서 AI 둘이 한 번에 빠져도 revision +1·이벤트 1건, 사람은 남는다")
+  void two_agents_same_issue_one_event() {
+    long a = startedIssue();
+    dsl.update(NODE_RUN)
+        .set(NODE_RUN.ASSIGNEE_IDS, new Long[] {bot, bot2, lead})
+        .where(NODE_RUN.ID.eq(lastVisit(a).get(NODE_RUN.ID)))
+        .execute();
+    int rev = runRevision(a);
+
+    bridge.onIssueAssigneesRemoved(a, List.of(bot, bot2), pm);
+
+    assertThat(lastVisit(a).get(NODE_RUN.ASSIGNEE_IDS)).containsExactly(lead);
+    assertThat(runRevision(a)).isEqualTo(rev + 1);
+    assertThat(assigneeEvents(a)).hasSize(1);
+  }
+
+  @Test
+  @DisplayName("lockActiveById: 삭제되지 않은 이슈만 잠그고 true, 지운 이슈는 false")
+  void lock_active_by_id_skips_deleted() {
+    long i1 = issueRow(bot);
+    long deleted = issueRow(bot);
+    dsl.update(ISSUE)
+        .set(ISSUE.DELETED_AT, OffsetDateTime.now(ZoneOffset.UTC))
+        .where(ISSUE.ID.eq(deleted))
+        .execute();
+
+    assertThat(issueRepository.lockActiveById(i1)).isTrue();
+    assertThat(issueRepository.lockActiveById(deleted)).isFalse();
   }
 
   // ───────────────── 이슈 담당 교체 API(REST)와의 연결 ─────────────────

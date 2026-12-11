@@ -299,6 +299,19 @@ public class IssueRepository {
         .fetch(ISSUE.ID);
   }
 
+  /**
+   * id 의 활성 이슈 행을 쓰기 잠금(FOR NO KEY UPDATE)으로 잡는다(WP-2413) — 프로젝트에서 빠진 AI 를 커밋 뒤 워크플로우 노드 담당에서 뺄 때
+   * 이슈 하나씩 잡는다. 담당 교체·이동(한 건 잠금)과 같은 잠금 종류라 차례가 선다. 지워졌으면 false.
+   */
+  public boolean lockActiveById(Long id) {
+    return dsl.select(ISSUE.ID)
+        .from(ISSUE)
+        .where(ISSUE.ID.eq(id).and(ISSUE.DELETED_AT.isNull()))
+        .forNoKeyUpdate()
+        .fetchOptional(ISSUE.ID)
+        .isPresent();
+  }
+
   /** id 로 활성 이슈 조회. */
   public Optional<IssueRow> findById(Long id) {
     return dsl.select(ROW_FIELDS)
