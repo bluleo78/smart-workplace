@@ -1751,6 +1751,30 @@ tmuxTest('agent-project start: 그 AI 신원·AI 폴더·자동 압축 40%·저�
   assert.equal(run('agent-project', ['start', d, 'QA'], { env: { GW_TMUX: wrapper } }).status, 2); // 저장소 폴더가 없다
 });
 
+tmuxTest('agent-project start: claude 칸은 띄우기 전에 그 저장소 폴더를 ~/.claude.json 신뢰로 적고 다른 값은 둔다 — 적지 못해도 칸은 뜬다 (WP-2483)', async (t) => {
+  const { wrapper } = tmuxServer(t);
+  const d = aiDir();
+  mkdirSync(join(d, 'repos', 'WP'), { recursive: true });
+  mkdirSync(join(d, 'repos', 'HR'), { recursive: true });
+  // 칸의 claude 는 가짜 — 오래 떠 있기만 한다.
+  writeFileSync(join(bin, 'claude'), '#!/bin/sh\nexec sleep 60\n');
+  chmodSync(join(bin, 'claude'), 0o755);
+  const cj = join(home, '.claude.json');
+  writeFileSync(cj, JSON.stringify({ userID: 'u1' }));
+  const env = { GW_TMUX: wrapper };
+  const r = run('agent-project', ['start', d, 'WP'], { env });
+  assert.deepEqual([r.status, r.stdout], [0, 'started kodi\n']);
+  const j = JSON.parse(readFileSync(cj, 'utf8'));
+  assert.equal(j.projects[join(d, 'repos', 'WP')].hasTrustDialogAccepted, true);
+  assert.equal(j.userID, 'u1');
+  // 파일이 깨져 적지 못해도 칸은 뜨고 stderr 에 경고만 남는다.
+  writeFileSync(cj, '{oops');
+  const r2 = run('agent-project', ['start', d, 'HR'], { env });
+  assert.equal(r2.status, 0);
+  assert.equal(r2.stdout.trim().split('\n').pop(), 'started kodi');
+  assert.match(r2.stderr, /저장소 폴더 신뢰를 적지 못했습니다/);
+});
+
 test('gw-claude-token: set 은 setup-token 모양만 권한 600 으로 적고, status·clear 는 원문을 내지 않는다 (WP-1337)', () => {
   const tokfile = join(home, '.genia-works', 'agents', 'kodi', 'claude-token');
   assert.equal(run('gw-claude-token', ['status', 'kodi']).stdout, 'local\n');

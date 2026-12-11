@@ -23,6 +23,7 @@
 #   모델 로그인(WP-1334): 이 셸에 CLAUDE_CODE_OAUTH_TOKEN 이 있으면(Pod) 그 AI 의 토큰 파일(GW_HOME/agents/<이름>/claude-token, 권한 600)에 적고,
 #   없으면 그대로 둔다(사람의 컴퓨터에서는 start-agent 패널이 gw-claude-token 으로 넣고 지운다) — 칸은 gw-claude-run 이 그 파일을 읽어
 #   claude 를 띄운다(있으면 그 setup-token, 없으면 이 컴퓨터의 claude 로그인).
+#   claude 칸은 띄우기 전에 저장소 폴더를 ~/.claude.json 신뢰로 적는다(gw-claude-trust — 신뢰 확인 창에 멈추지 않게, WP-2483).
 #
 # agent-project login <AI 폴더> — 그 AI 의 칸이 다음에 뜰 때 쓸 모델 로그인을 낸다: setup-token(토큰 파일이 있다) | local.
 #   토큰은 칸 명령 인자로 넘기지 않고, tmux 서버 환경으로도 새지 않는다(agent-window·agent-events 가 tmux 를 부르기 전에 지운다).
@@ -251,6 +252,10 @@ do_start() {
   #   genia·codex·opencode 는 GENIA_WORKS_WAKE_MODE=runner(와 하위 호환 GENIA_WORKS_RUNNER_WAKES=1)로 work-loop 에 「깨우기·다음 확인은 실행기가 한다」를 알린다(WP-1293·1427).
   case "$cli" in
     claude)
+      # claude 는 처음 보는 폴더에서 「이 폴더를 신뢰하나요?」 창에 멈춘다 — 부팅 뒤 add·감독 start 경로에는 신뢰를 적는 단계가 없어
+      # 사람이 없는 칸이 거기서 서 버렸다(WP-2483). 띄우기 전에 ~/.claude.json 에 적는다. 못 적어도 칸은 띄운다(경고만).
+      "$here/gw-claude-trust" "$folder" ||
+        echo "경고: 저장소 폴더 신뢰를 적지 못했습니다 — 칸이 신뢰 확인 창에 멈출 수 있습니다: $folder" >&2
       # 이 셸에 CLAUDE_CODE_OAUTH_TOKEN 이 있으면(Pod — Secret 에서 받는다, 또는 사람이 일반 셸에서 부름) AI 별 파일에 적는다
       # (같은 AI 의 칸이 동시에 읽어도 반쯤 쓴 토큰을 보지 않게 원자적으로). 없으면 파일을 그대로 둔다 — 사람의 홈 claude 안에서는
       # claude 가 이 변수를 넘기지 않아 늘 비어 있고, 토큰은 start-agent 패널이 gw-claude-token 으로 넣고 지운다.

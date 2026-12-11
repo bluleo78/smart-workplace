@@ -1,0 +1,116 @@
+#!/bin/sh
+# 칸 폴더를 Claude Code 의 「신뢰한 폴더」로 ~/.claude.json 에 미리 적는다 — 사용: gw-claude-trust <폴더> [<폴더>…]
+# 왜: 부팅 뒤에 띄우는 칸(agent-project)은 처음 보는 폴더라 Claude Code 가 신뢰 대화상자를 띄워 멈춘다. Claude Code 2.1.330 은
+# 신뢰를 저장소 루트 기준으로 보므로 AI 폴더(~/<AI>)를 신뢰해 둬도 그 아래 repos/<키> 에는 미치지 않아 칸 폴더를 직접 적어야 한다.
+# 같은 파일을 Claude Code 자신과 여러 칸이 동시에 고치므로 proper-lockfile 과 같은 방식(<파일>.lock 폴더를 mkdir 로 잡음)으로 잠그고,
+# 읽기-고치기-쓰기를 잠금 안에서 한다. 잠금 폴더는 10초 넘게 안 바뀌면 오래된 것으로 보고 넘겨받는다.
+# 종료 0: 모두 신뢰로 적혀 있다(새로 적었든 이미 있었든) · 1: 잠금 시간 초과·JSON 깨짐·쓰기 실패 · 2: 인자 없음. stdout 은 비운다.
+# 환경: CLAUDE_CONFIG_DIR 가 있으면 Claude Code 처럼 그 아래 .claude.json, 없으면 HOME 아래. GW_CLAUDE_TRUST_TRIES(잠금 기다림 횟수 — 0.1초씩, 기본 150)는 테스트용.
+here=$(cd "$(dirname "$0")" && pwd)
+. "$here/gw-lib.sh"
+
+if ! command -v jq >/dev/null 2>&1; then
+  echo "gw-claude-trust: jq 가 없습니다" >&2
+  exit 1
+fi
+
+if [ $# -eq 0 ]; then
+  echo "사용: gw-claude-trust <폴더> [<폴더>…]" >&2
+  exit 2
+fi
+
+cfg="${CLAUDE_CONFIG_DIR:-$HOME}/.claude.json"
+lock="$cfg.lock"
+# 설정 파일이 심볼릭 링크면(사람 컴퓨터의 dotfile 관리) 고치지 않는다 — 원자적 바꾸기(mv)가 링크를 일반 파일로 끊고,
+# Claude Code(proper-lockfile)는 링크를 푼 실제 경로 옆에 잠금을 잡아 같은 잠금을 쓰지 못한다.
+if [ -L "$cfg" ]; then
+  echo "gw-claude-trust: $cfg 가 심볼릭 링크라 고치지 않는다" >&2
+  exit 1
+fi
+# 기본 15초 — 오래된 잠금 판정(10초 초과)보다 길게 기다려야, 쥔 채 죽은 Claude Code 의 잠금을 넘겨받기 전에 포기하지 않는다.
+tries=${GW_CLAUDE_TRUST_TRIES:-150}
+case "$tries" in '' | *[!0-9]*) tries=150 ;; esac
+
+# 폴더마다 받은 경로와(다르면) 실제 경로(심볼릭 링크를 푼)를 함께 적는다 — Claude Code 가 칸 폴더를 어느 쪽으로 보든 맞게.
+# for 는 처음 목록으로 도므로 도는 중 $@ 에 덧붙여도 안전하다.
+for p in "$@"; do
+  real=$(gw_real_dir "$p" 2>/dev/null) || continue
+  [ "$real" = "$p" ] || set -- "$@" "$real"
+done
+
+# 잠금이 10초 넘게 안 바뀌었으면 0(오래된 잠금) — proper-lockfile 의 stale 기본값과 같다.
+lock_stale() {
+  # 마지막 변경 에포크 초 — GNU stat 이 안 되면 BSD(macOS) stat.
+  m=$(stat -c %Y "$1" 2>/dev/null || stat -f %m "$1" 2>/dev/null) || return 1
+  case "$m" in '' | *[!0-9]*) return 1 ;; esac
+  [ $(($(date +%s) - m)) -gt 10 ]
+}
+
+# 모두 이미 신뢰인지 — 그렇다면 잠금도 잡지 않고 끝낸다(감독이 칸을 되살릴 때마다 Claude Code 의 잠금을 잠깐이라도 쥐지 않게).
+# 잠금 밖에서 읽은 값은 낡을 수 있어 「이미 신뢰」 판단에만 쓰고, 고칠 때는 잠금 안에서 다시 읽는다.
+# 「모두 이미 신뢰」 jq 필터 — 잠금 밖·안 두 곳이 같은 판단을 하게 한 곳에 둔다.
+ALL_TRUSTED='. as $r | type == "object" and all($ARGS.positional[]; $r.projects[.].hasTrustDialogAccepted == true)'
+all_trusted() {
+  [ -s "$cfg" ] || return 1
+  jq -e --args "$ALL_TRUSTED" "$@" < "$cfg" >/dev/null 2>&1
+}
+if all_trusted "$@"; then
+  exit 0
+fi
+
+# gw_dir_lock 을 쓰지 않는 까닭: 그것은 잠금 폴더 안에 owner 파일을 두는데, 이 잠금은 Claude Code(proper-lockfile)와 함께 쓰는 빈 폴더라
+# 안에 파일이 있으면 그쪽 rmdir 해제가 깨진다.
+# 잠금 잡기 — 내가 mkdir 로 잡았을 때만 mine=1 이 되고, 끝에 그때만 푼다(남의 신선한 잠금은 절대 지우지 않는다).
+mine=""
+release() {
+  if [ -n "$mine" ]; then
+    rmdir "$lock" 2>/dev/null
+    mine=""
+  fi
+}
+trap release EXIT
+trap 'exit 1' INT TERM
+
+while :; do
+  if mkdir "$lock" 2>/dev/null; then
+    mine=1
+    break
+  fi
+  # 오래된 잠금은 치우고 곧바로 다시 잡아 본다(주인이 죽어 남은 것). 치우지 못하면(비지 않은 폴더·파일·권한) 일반 대기로 가
+  # 횟수를 줄이고 쉰다 — continue 하면 끝없이 돈다. 치우기와 mkdir 사이에 둘이 겹치는 경합은 proper-lockfile 과 같은 수준으로 남는다.
+  if lock_stale "$lock" && rmdir "$lock" 2>/dev/null; then
+    continue
+  fi
+  if [ "$tries" -le 0 ]; then
+    echo "gw-claude-trust: 잠금($lock)을 잡지 못했다 — 다른 프로세스가 쓰는 중" >&2
+    exit 1
+  fi
+  tries=$((tries - 1))
+  sleep 0.1
+done
+
+# 현재 내용 — 없거나 비면 {} 로 시작한다. 객체가 아닌(깨진) JSON 이면 건드리지 않고 실패한다.
+if [ -s "$cfg" ]; then
+  cur=$(cat "$cfg") || exit 1
+else
+  cur='{}'
+fi
+if ! printf '%s' "$cur" | jq -e 'type == "object"' >/dev/null 2>&1; then
+  echo "gw-claude-trust: $cfg 가 JSON 객체가 아니다 — 고치지 않는다" >&2
+  exit 1
+fi
+
+# 모두 이미 신뢰면 쓰지 않는다(Claude Code 가 다른 칸에서 파일을 읽는 일을 늘리지 않는다).
+if printf '%s' "$cur" | jq -e --args "$ALL_TRUSTED" "$@" >/dev/null 2>&1; then
+  exit 0
+fi
+
+new=$(printf '%s' "$cur" | jq --args 'reduce $ARGS.positional[] as $p (.; .projects[$p].hasTrustDialogAccepted = true)' "$@") || {
+  echo "gw-claude-trust: 신뢰를 적지 못했다(jq 실패)" >&2
+  exit 1
+}
+if ! gw_write_atomic "$cfg" "$new"; then
+  echo "gw-claude-trust: $cfg 를 쓰지 못했다" >&2
+  exit 1
+fi
+exit 0
