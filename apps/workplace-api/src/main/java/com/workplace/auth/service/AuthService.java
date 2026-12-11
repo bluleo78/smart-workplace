@@ -184,7 +184,19 @@ public class AuthService {
     storeRefreshToken(user.id(), refreshToken, familyId);
 
     // 로그인 감사 로그 (#60/#92) — 바로 들어간 워크스페이스가 있으면 그 워크스페이스에 남긴다(WP-598).
-    logLogin(user, autoTenantId, "로그인 성공", null);
+    // WP-2695: 활성 소속이 없고 정지 소속만 있으면 정지된 워크스페이스마다 한 행씩 남겨 그 관리자 감사 로그에 보이게 한다
+    // (이전엔 tenant null 한 행뿐이라 워크스페이스 관리자가 정지 구성원의 로그인을 볼 수 없었다). 토큰·autoTenantId 는 그대로.
+    var suspendedTenantIds =
+        memberships.isEmpty()
+            ? membershipRepository.findSuspendedTenantIdsByUser(user.id())
+            : List.<Long>of();
+    if (suspendedTenantIds.isEmpty()) {
+      logLogin(user, autoTenantId, "로그인 성공", null);
+    } else {
+      for (Long tid : suspendedTenantIds) {
+        logLogin(user, tid, "로그인 성공 (정지된 구성원)", null);
+      }
+    }
 
     return new LoginResult(
         accessToken, refreshToken, jwtProperties.accessExpiration() / 1000, memberships);

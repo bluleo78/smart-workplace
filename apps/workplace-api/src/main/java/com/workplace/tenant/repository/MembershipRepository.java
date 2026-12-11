@@ -61,12 +61,29 @@ public class MembershipRepository {
    */
   @Transactional(readOnly = true)
   public List<Long> findActiveTenantIdsByUser(long userId) {
+    return findTenantIdsByUserAndStatus(userId, STATUS_ACTIVE);
+  }
+
+  /**
+   * 사용자의 SUSPENDED 멤버십이자 ACTIVE 테넌트 id 목록(id 순) — WP-2695. 활성 소속이 하나도 없는 정지 구성원의 로그인 감사를 그 워크스페이스
+   * 관리자 감사 로그에 남기기 위한 조회. {@link #findActiveTenantIdsByUser} 와 같은 쿼리에서 멤버십 상태만 정지로 바꿨고, 테넌트 자체가
+   * 정지·삭제 중이면 뺀다.
+   */
+  @Transactional(readOnly = true)
+  public List<Long> findSuspendedTenantIdsByUser(long userId) {
+    return findTenantIdsByUserAndStatus(userId, STATUS_SUSPENDED);
+  }
+
+  /**
+   * 멤버십 상태가 status 이고 테넌트가 ACTIVE 인 tenant id 목록(id 순) — 위 두 조회가 같은 조인·테넌트 조건을 한곳에서 쓰게 한다(WP-2695).
+   */
+  private List<Long> findTenantIdsByUserAndStatus(long userId, String status) {
     return dsl.select(MEMBERSHIP.TENANT_ID)
         .from(MEMBERSHIP)
         .join(TENANT)
         .on(TENANT.ID.eq(MEMBERSHIP.TENANT_ID))
         .where(MEMBERSHIP.USER_ID.eq(userId))
-        .and(MEMBERSHIP.STATUS.eq(STATUS_ACTIVE))
+        .and(MEMBERSHIP.STATUS.eq(status))
         .and(TENANT.STATUS.eq("ACTIVE"))
         .orderBy(MEMBERSHIP.TENANT_ID)
         .fetch(MEMBERSHIP.TENANT_ID);
