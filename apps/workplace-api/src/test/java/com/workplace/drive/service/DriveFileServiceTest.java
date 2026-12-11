@@ -539,14 +539,120 @@ class DriveFileServiceTest extends IntegrationTestBase {
     String[][] cases = {
       {"../../evil.txt", ".._.._evil.txt"},
       {"a\\b\\c.txt", "a_b_c.txt"},
-      {"invoice\u202Efdp.exe", "invoice_fdp.exe"},
-      {"..", "file"}
+      {"invoice\u202Efdp.exe", "invoice_fdp.exe"}
     };
     for (String[] c : cases) {
       MockMultipartFile mf = new MockMultipartFile("file", c[0], "text/plain", "x".getBytes());
       DriveFileResponse f = fileService.upload(u, sp.id(), null, mf);
       assertThat(f.name()).as(c[0]).isEqualTo(c[1]);
     }
+  }
+
+  /** 이름 "."·".." 는 업로드·텍스트 만들기 모두 400 으로 거절하고 같은 폴더의 기존 "file" 은 건드리지 않는다(WP-2704). */
+  @Test
+  void upload_dotOrDotDotName_isRejected_andKeepsExistingFile() throws Exception {
+    long u = seedUser();
+    DriveSpaceResponse sp = spaceService.createTeamSpace(u, "팀");
+    DriveFileResponse orig =
+        fileService.createTextFile(u, sp.id(), null, "file", "ORIGINAL-keep", null);
+    for (String x : new String[] {".", ".."}) {
+      assertThatThrownBy(
+              () ->
+                  fileService.upload(
+                      u,
+                      sp.id(),
+                      null,
+                      new MockMultipartFile("file", x, "text/plain", "HACKED".getBytes())))
+          .as(x)
+          .isInstanceOf(IllegalArgumentException.class)
+          .hasMessage("파일 이름을 입력해주세요. \".\" 이나 \"..\" 만으로는 지을 수 없습니다.");
+      assertThatThrownBy(() -> fileService.createTextFile(u, sp.id(), null, x, "HACKED", null))
+          .as(x)
+          .isInstanceOf(IllegalArgumentException.class)
+          .hasMessage("파일 이름을 입력해주세요. \".\" 이나 \"..\" 만으로는 지을 수 없습니다.");
+    }
+    assertThat(fileService.listVersions(u, orig.id())).hasSize(1);
+    assertThat(fileService.download(u, orig.id()).resource().getContentAsByteArray())
+        .isEqualTo("ORIGINAL-keep".getBytes(java.nio.charset.StandardCharsets.UTF_8));
+  }
+
+  /** 파일명 없는 multipart 는 "file" 로 새로 만들되 기존 "file" 에 새 판으로 붙지 않고 409(WP-2704). */
+  @Test
+  void upload_nullName_fallsBackWithoutAbsorbing() throws Exception {
+    long u = seedUser();
+    DriveSpaceResponse sp = spaceService.createTeamSpace(u, "팀");
+    DriveFileResponse orig = fileService.createTextFile(u, sp.id(), null, "file", "ORIG", null);
+    assertThatThrownBy(
+            () ->
+                fileService.upload(
+                    u,
+                    sp.id(),
+                    null,
+                    new MockMultipartFile("file", null, "text/plain", "NEW".getBytes())))
+        .isInstanceOf(DriveDuplicateNameException.class);
+    assertThat(fileService.listVersions(u, orig.id())).hasSize(1);
+
+    DriveSpaceResponse other = spaceService.createTeamSpace(u, "다른 팀");
+    DriveFileResponse made =
+        fileService.upload(
+            u,
+            other.id(),
+            null,
+            new MockMultipartFile("file", null, "text/plain", "NEW".getBytes()));
+    assertThat(made.name()).isEqualTo("file");
+  }
+
+  /** 보이지 않는 글자뿐인 이름도 "file" 로 대체되며 기존 "file" 에 흡수되지 않는다(WP-2704). */
+  @Test
+  void upload_invisibleOnlyName_doesNotAbsorbExistingFile() throws Exception {
+    long u = seedUser();
+    DriveSpaceResponse sp = spaceService.createTeamSpace(u, "팀");
+    DriveFileResponse orig = fileService.createTextFile(u, sp.id(), null, "file", "ORIG", null);
+    assertThatThrownBy(
+            () ->
+                fileService.upload(
+                    u,
+                    sp.id(),
+                    null,
+                    new MockMultipartFile("file", "\u200B", "text/plain", "NEW".getBytes())))
+        .isInstanceOf(DriveDuplicateNameException.class);
+    assertThat(fileService.listVersions(u, orig.id())).hasSize(1);
+  }
+
+  /** 텍스트 만들기도 보이지 않는 글자뿐인 이름은 기존 "file" 에 흡수되지 않고 409(WP-2704). */
+  @Test
+  void createTextFile_invisibleOnlyName_doesNotAbsorbExistingFile() throws Exception {
+    long u = seedUser();
+    DriveSpaceResponse sp = spaceService.createTeamSpace(u, "팀");
+    DriveFileResponse orig = fileService.createTextFile(u, sp.id(), null, "file", "ORIG", null);
+    assertThatThrownBy(() -> fileService.createTextFile(u, sp.id(), null, "\u200B", "NEW", null))
+        .isInstanceOf(DriveDuplicateNameException.class);
+    assertThat(fileService.listVersions(u, orig.id())).hasSize(1);
+  }
+
+  /** uploadNew(새 파일 전용)는 이름 ".." 를 거절하지 않고 기존처럼 "file" 로 새 파일을 만든다(WP-2704 범위 밖). */
+  @Test
+  void uploadNew_dotDotName_stillSavesAsFile() throws Exception {
+    long u = seedUser();
+    DriveSpaceResponse sp = spaceService.createTeamSpace(u, "팀");
+    DriveFileResponse f =
+        fileService.uploadNew(
+            u,
+            sp.id(),
+            null,
+            com.workplace.file.service.UploadSource.ofBytes("..", "text/plain", "x".getBytes()));
+    assertThat(f.name()).isEqualTo("file");
+  }
+
+  /** 10MB 넘는 내용이어도 이름 ".." 거절이 크기 오류보다 먼저다(WP-2704). */
+  @Test
+  void createTextFile_tooLargeDotDot_reportsNameError() {
+    long u = seedUser();
+    DriveSpaceResponse sp = spaceService.createTeamSpace(u, "팀");
+    String big = "a".repeat(10 * 1024 * 1024 + 1);
+    assertThatThrownBy(() -> fileService.createTextFile(u, sp.id(), null, "..", big, null))
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessage("파일 이름을 입력해주세요. \".\" 이나 \"..\" 만으로는 지을 수 없습니다.");
   }
 
   /** 요약 문맥은 드라이브 이름을 쓴다 — 이름을 바꾼 뒤 재시도·재요약에도 새 이름이 AI 에 간다(WP-339). */

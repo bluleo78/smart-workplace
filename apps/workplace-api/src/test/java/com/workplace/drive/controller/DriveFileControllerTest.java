@@ -1,11 +1,13 @@
 package com.workplace.drive.controller;
 
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.multipart;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
@@ -18,6 +20,7 @@ import com.workplace.drive.exception.DriveDuplicateNameException;
 import com.workplace.drive.exception.DriveFileNotFoundException;
 import com.workplace.drive.service.DriveFileService;
 import com.workplace.file.service.FileUploadService.FileContentResult;
+import com.workplace.file.service.UploadSource;
 import com.workplace.fileai.dto.ExtractedTextSlice;
 import com.workplace.fileai.service.AttachmentViewService;
 import com.workplace.filepreview.service.FilePreviewService;
@@ -28,6 +31,7 @@ import com.workplace.support.PermissionMocks;
 import com.workplace.support.WebMvcSliceTestBase;
 import com.workplace.tenant.repository.MembershipRepository;
 import com.workplace.user.repository.UserRepository;
+import java.nio.charset.StandardCharsets;
 import java.util.Optional;
 import java.util.Set;
 import org.hamcrest.Matchers;
@@ -36,6 +40,7 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.core.io.ByteArrayResource;
 import org.springframework.http.MediaType;
+import org.springframework.mock.web.MockMultipartFile;
 import org.springframework.test.web.servlet.MockMvc;
 
 /** DriveFileController WebMvcTest — 썸네일 HTTP 계약(없으면 404, 있으면 200 image/png). */
@@ -229,5 +234,19 @@ class DriveFileControllerTest extends WebMvcSliceTestBase {
     java.time.OffsetDateTime now = java.time.OffsetDateTime.now();
     return new DriveFileResponse(
         7L, null, 70L, name, "text/plain", 5L, "DOCUMENT", now, now, 1, true, null);
+  }
+
+  /** WP-2704: 업로드 파일 이름이 「..」 면 blob 을 써 두기 전에 400 으로 거절한다 — 저장 핵심까지 가지 않는다(바이트를 다 받고 버리지 않게). */
+  @Test
+  void upload_dotDotName_isRejectedBeforeStaging() throws Exception {
+    MockMultipartFile mf =
+        new MockMultipartFile("file", "..", "text/plain", "x".getBytes(StandardCharsets.UTF_8));
+    mockMvc
+        .perform(
+            multipart("/api/v1/drive/spaces/1/files")
+                .file(mf)
+                .header("Authorization", "Bearer test-token"))
+        .andExpect(status().isBadRequest());
+    verify(fileService, never()).upload(anyLong(), anyLong(), any(), any(UploadSource.class));
   }
 }

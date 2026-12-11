@@ -12,6 +12,7 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -172,6 +173,42 @@ class DriveUploadSessionControllerIntegrationTest extends IntegrationTestBase {
         1L,
         () ->
             dsl.fetchCount(DSL.table("drive_upload_session"), DSL.field("id", UUID.class).eq(id)));
+  }
+
+  /** WP-2704: 이름 ".." 는 바이트를 받기 전 시작 단계에서 400 으로 거절하고, 세션 행도 만들지 않는다. */
+  @Test
+  void start_dotDotFileName_is400() throws Exception {
+    int before = callInTenant(1L, () -> dsl.fetchCount(DSL.table("drive_upload_session")));
+    startRaw(owner, "..", "text/plain", CONTENT.length)
+        .andExpect(status().isBadRequest())
+        .andExpect(
+            content()
+                .string(containsString("파일 이름을 입력해주세요. \\\".\\\" 이나 \\\"..\\\" 만으로는 지을 수 없습니다.")));
+    int after = callInTenant(1L, () -> dsl.fetchCount(DSL.table("drive_upload_session")));
+    assertThat(after).isEqualTo(before);
+  }
+
+  /**
+   * WP-2704: 대체 이름("file")으로 바뀔 이름(보이지 않는 글자뿐)은 같은 폴더에 "file" 이 있으면 시작 때 409 — 완료 때 같은 이름 파일에 흡수되지
+   * 않으므로 큰 파일 바이트를 다 받은 뒤에야 실패하지 않게 미리 거절한다. 세션 행은 생기지 않는다.
+   */
+  @Test
+  void start_invisibleOnlyName_whenFileExists_isConflict() throws Exception {
+    // 같은 이름이 없으면 그대로 시작된다(WP-781 — 보이지 않는 글자뿐인 이름도 받는다).
+    startRaw(owner, "\u200B", "text/plain", CONTENT.length).andExpect(status().isCreated());
+    callInTenant(
+        1L,
+        () -> {
+          try {
+            return fileService.createTextFile(owner, spaceId, null, "file", "ORIGINAL-keep", null);
+          } catch (java.io.IOException e) {
+            throw new java.io.UncheckedIOException(e);
+          }
+        });
+    int before = callInTenant(1L, () -> dsl.fetchCount(DSL.table("drive_upload_session")));
+    startRaw(owner, "\u200B", "text/plain", CONTENT.length).andExpect(status().isConflict());
+    int after = callInTenant(1L, () -> dsl.fetchCount(DSL.table("drive_upload_session")));
+    assertThat(after).isEqualTo(before);
   }
 
   @Test

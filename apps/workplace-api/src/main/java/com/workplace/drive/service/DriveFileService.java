@@ -138,6 +138,8 @@ public class DriveFileService {
   public DriveFileResponse createTextFile(
       long callerId, long spaceId, Long folderId, String name, String content, String mimeType)
       throws IOException {
+    // WP-2704: "."·".." 는 "file" 로 바뀌어 같은 폴더 기존 "file" 에 새 판으로 붙으므로, 크기·MIME 검사보다 먼저 400 으로 거절한다.
+    SafeFileNames.requireNotReserved(name, "파일");
     String mime = textMimeOf(name, mimeType);
     byte[] bytes = content.getBytes(StandardCharsets.UTF_8);
     if (bytes.length > TEXT_FILE_MAX_BYTES) {
@@ -539,13 +541,22 @@ public class DriveFileService {
     // 휴지통·이름 변경·이동 경합(WP-369): 찾은 뒤 휴지통 이동이 커밋되면 휴지통 파일에 버전이 붙는다. 그래서 advisory lock 다음·blob
     // 저장 전에 붙일 행을 잠그고(FOR UPDATE) trashed_at 을 다시 본다. 순서는 반드시 advisory → 행(롤백과 같은 순서) — 반대로 잡으면 교착할
     // 수 있다. blob 저장 전이라 거절돼도 고아 blob 이 남지 않는다.
+    // WP-2704: 이름 경로(ID 지정이 아닐 때)에서 "."·".." 는 400 으로 거절한다. 정리 결과가 대체 이름("file")이 되는 이름(null·빈 이름·
+    // 보이지 않는 글자뿐)은 기존 "file" 에 새 판으로 흡수되면 안 되므로 createOnly 와 같이 새 파일로만 만든다(동명이면 409).
+    // createOnly(uploadNew: 메일 첨부 저장·이슈 내보내기)는 거절 대상에서 뺀다 — 이름을 사용자가 고칠 수 없고 새 파일로만 만들어
+    // 덮어쓰기가 없으므로, 기존처럼 "file" 로 대체해 저장한다.
+    boolean byName = targetDriveFileId == null;
+    if (byName && !createOnly) {
+      SafeFileNames.requireNotReserved(source.originalName(), "파일");
+    }
+    boolean noAbsorb = byName && (createOnly || SafeFileNames.needsFallback(source.originalName()));
     DriveFileRepository.DriveFileRow locked;
     if (targetDriveFileId != null) {
       locked =
           files
               .lockActiveRow(targetDriveFileId)
               .orElseThrow(() -> new DriveFileNotFoundException(targetDriveFileId));
-    } else if (createOnly) {
+    } else if (noAbsorb) {
       // 새 파일로만(WP-1400): advisory lock 아래에서 동명 활성 파일을 다시 보고 있으면 버전 흡수 대신 409.
       // blob 저장 전에 거절하므로 보통은 저장소에 아무것도 쓰지 않는다(잠금을 타지 않는 경로와의 좁은 경합은 아래 인덱스 위반 처리 참고).
       requireNameFree(spaceId, folderId, SafeFileNames.sanitize(source.originalName(), "file"));
@@ -594,7 +605,7 @@ public class DriveFileService {
         // 새 파일 전용 저장(WP-1400)에서 활성 이름 유일 인덱스(uq_drive_file_active_name) 위반만 같은 409 문구로 바꾸고,
         // 다른 제약 위반은 그대로 전파한다. 기존 업로드 경로는 호출부 처리(전송 링크 등)를 그대로 둔다.
         // 이때 file core 가 이미 쓴 blob 은 트랜잭션 롤백으로 지워지지 않아 고아로 남을 수 있다 — 기존 업로드 경로의 같은 경합과 같다.
-        if (createOnly && DriveNameIndexes.violates(e, DriveNameIndexes.FILE_ACTIVE_NAME)) {
+        if (noAbsorb && DriveNameIndexes.violates(e, DriveNameIndexes.FILE_ACTIVE_NAME)) {
           throw new DriveDuplicateNameException(name);
         }
         throw e;

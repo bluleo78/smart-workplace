@@ -57,4 +57,50 @@ class SafeFileNamesTest {
     assertThat(SafeFileNames.sanitize("\u3164", "file")).isEqualTo("file");
     assertThat(SafeFileNames.sanitize("\u200B보고서.pdf", "file")).isEqualTo("\u200B보고서.pdf");
   }
+
+  /** WP-2704: "." 과 ".." 는 앞뒤 공백·NFC 를 정리한 뒤에도 예약 이름이라 validate 와 같은 문구로 거절한다. */
+  @Test
+  void requireNotReserved_rejectsDotAndDotDot() {
+    for (String name : new String[] {".", "..", " .. ", "\u3000.\u3000"}) {
+      assertThatThrownBy(() -> SafeFileNames.requireNotReserved(name, "파일"))
+          .isInstanceOf(IllegalArgumentException.class)
+          .hasMessage("파일 이름을 입력해주세요. \".\" 이나 \"..\" 만으로는 지을 수 없습니다.");
+    }
+  }
+
+  /** WP-2704: 점 셋·점으로 시작하는 정상 이름과 null·빈·보이지 않는 이름(업로드에서 fallback 으로 받는다)은 막지 않는다. */
+  @Test
+  void requireNotReserved_allowsOtherNames() {
+    // "..\u001F" 는 sanitize 가 ".._" 로 저장하는 이름이라 거절하지 않는다(판정이 sanitize 와 같은 정리를 거친다).
+    for (String name : new String[] {null, "", "...", "..a.txt", "a.txt", "\u200B", "..\u001F"}) {
+      SafeFileNames.requireNotReserved(name, "파일");
+    }
+  }
+
+  /** WP-2704: requireUsable 은 "."·".." 와 보이지 않는 글자뿐인 이름을 각자의 문구로 거절하고, 보이는 이름은 통과시킨다. */
+  @Test
+  void requireUsable_rejectsReservedAndInvisibleOnly() {
+    assertThatThrownBy(() -> SafeFileNames.requireUsable("..", "파일"))
+        .hasMessage("파일 이름을 입력해주세요. \".\" 이나 \"..\" 만으로는 지을 수 없습니다.");
+    assertThatThrownBy(() -> SafeFileNames.requireUsable("\u200B", "파일"))
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessage("파일 이름을 입력해주세요. 보이지 않는 글자만으로는 지을 수 없습니다.");
+    SafeFileNames.requireUsable("a.txt", "파일");
+  }
+
+  /** WP-2704: needsFallback 은 sanitize 가 fallback 을 돌려주는 경우와 항상 일치한다. */
+  @Test
+  void needsFallback_matchesSanitize() {
+    for (String name : new String[] {null, "", ".", "..", "\u200B\u200B"}) {
+      assertThat(SafeFileNames.needsFallback(name)).isTrue();
+    }
+    for (String name : new String[] {"a.txt", "...", "../x"}) {
+      assertThat(SafeFileNames.needsFallback(name)).isFalse();
+    }
+    for (String name :
+        new String[] {null, "", ".", "..", "\u200B\u200B", "a.txt", "...", "../x", " .. "}) {
+      assertThat(SafeFileNames.needsFallback(name))
+          .isEqualTo(SafeFileNames.sanitize(name, "FB").equals("FB"));
+    }
+  }
 }

@@ -393,6 +393,26 @@ class DriveTransferLinkServiceTest extends IntegrationTestBase {
     assertThat(audit.getMetadata().data()).contains("UPLOAD").doesNotContain(token);
   }
 
+  /** WP-2704: "."·".." 와 보이지 않는 글자뿐인 이름은 링크가 대체 이름("file")으로 굳기 전에 거절한다. */
+  @Test
+  void issueUploadLink_dotDotOrInvisibleName_isRejected() {
+    for (String name : new String[] {"..", "."}) {
+      assertThatThrownBy(
+              () ->
+                  transfers.issueUploadLink(
+                      owner, spaceId, new CreateUploadLinkRequest(null, name)))
+          .as(name)
+          .isInstanceOf(IllegalArgumentException.class)
+          .hasMessage("파일 이름을 입력해주세요. \".\" 이나 \"..\" 만으로는 지을 수 없습니다.");
+    }
+    assertThatThrownBy(
+            () ->
+                transfers.issueUploadLink(
+                    owner, spaceId, new CreateUploadLinkRequest(null, "\u200B")))
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessageStartingWith("파일 이름을 입력해주세요.");
+  }
+
   /** WP-2600: maxBytes 는 형식과 무관하게 멀티파트 파일당 상한(1GB) 하나다. */
   @Test
   void issueUpload_maxBytes_isPerFileCapRegardlessOfType() {

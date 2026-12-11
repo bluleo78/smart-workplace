@@ -33,7 +33,7 @@ public final class SafeFileNames {
   public static String validate(String raw, String kind) {
     String name = UnicodeNames.toNfc(raw.strip());
     if (isReserved(name)) {
-      throw new IllegalArgumentException(kind + " 이름을 입력해주세요. \".\" 이나 \"..\" 만으로는 지을 수 없습니다.");
+      throw reservedNameException(kind);
     }
     if (FORBIDDEN_CHARS.matcher(name).find()) {
       throw new IllegalArgumentException(kind + " 이름에 / \\ 나 제어 문자는 쓸 수 없습니다.");
@@ -45,15 +45,65 @@ public final class SafeFileNames {
   }
 
   /**
+   * 「.」·「..」 이름 사전 거절(WP-2704) — 업로드는 이런 이름을 "file" 로 바꿔 받는데, 그러면 이미 있는 "file" 에 조용히 새 판이 붙는다. 저장
+   * 전에 호출해 {@link #validate} 와 같은 문구로 400 을 낸다. {@link #sanitize} 와 같은 정리(NFC·금지 문자 "_"·앞뒤 공백)를 거친
+   * 뒤 판정해, sanitize 가 "."·".." 로 보고 대체할 이름만 거절한다(예: "..\u001F" 는 ".._" 로 저장되므로 통과). null·빈 문자열·그 밖의
+   * 이름은 통과(빈 이름은 업로드에서 "file" 대체가 기존 동작이라 막지 않는다).
+   *
+   * @param kind 오류 문구에 쓸 대상("파일"·"폴더")
+   */
+  public static void requireNotReserved(String raw, String kind) {
+    if (raw == null) {
+      return;
+    }
+    String name = cleaned(raw);
+    if (name.equals(".") || name.equals("..")) {
+      throw reservedNameException(kind);
+    }
+  }
+
+  /**
+   * 대체 이름 없이 그대로 쓸 수 있는 이름인지 검사(WP-2704) — 「.」·「..」 는 {@link #requireNotReserved} 와 같은 문구로, 그 밖에
+   * {@link #sanitize} 가 대체 이름으로 바꿀 이름(null·빈 이름·보이지 않는 글자뿐)은 「보이지 않는 글자」 문구로
+   * IllegalArgumentException(400). 이름이 대체 이름으로 굳어 저장되면 나중에 같은 이름 파일에 흡수되는 곳(업로드 링크 발급)에서 쓴다.
+   *
+   * @param kind 오류 문구에 쓸 대상("파일"·"폴더")
+   */
+  public static void requireUsable(String raw, String kind) {
+    requireNotReserved(raw, kind);
+    if (needsFallback(raw)) {
+      throw new IllegalArgumentException(kind + " 이름을 입력해주세요. 보이지 않는 글자만으로는 지을 수 없습니다.");
+    }
+  }
+
+  /** validate 와 requireNotReserved 가 함께 쓰는 「.」·「..」 거절 예외(WP-2704) — 문구를 한곳에 둔다. */
+  private static IllegalArgumentException reservedNameException(String kind) {
+    return new IllegalArgumentException(kind + " 이름을 입력해주세요. \".\" 이나 \"..\" 만으로는 지을 수 없습니다.");
+  }
+
+  /**
+   * {@link #sanitize} 가 fallback 을 돌려줄 이름인가(WP-2704) — null, 정리 뒤 빈 값·"."·"..", 보이지 않는 글자뿐. 호출부가
+   * "이름이 대체된다"를 미리 알아 충돌 처리를 달리 하게 하며, sanitize 와 판정이 갈리지 않도록 sanitize 가 이 메서드를 쓴다.
+   */
+  public static boolean needsFallback(String raw) {
+    if (raw == null) {
+      return true;
+    }
+    String s = cleaned(raw);
+    return isReserved(s) || !PersonNames.hasVisibleChar(s);
+  }
+
+  /** 고칠 수 없는 이름의 공통 정리 — NFC, 금지 문자 "_" 치환, 앞뒤 공백 제거(길이 맞춤 전). */
+  private static String cleaned(String raw) {
+    return FORBIDDEN_CHARS.matcher(UnicodeNames.toNfc(raw)).replaceAll("_").strip();
+  }
+
+  /**
    * 고칠 수 없는 이름 정리 — NFC 로 맞추고 금지 문자를 "_" 로 바꾼 뒤 앞뒤 공백을 지우고 저장 칸 길이에 맞춘다({@link #fitLength}). null·빈
    * 값·"."·".."·보이지 않는 글자(제로폭·점자 빈칸 등)뿐이면 fallback — 이름이 빈 칸인 파일이 생기지 않게(WP-781).
    */
   public static String sanitize(String raw, String fallback) {
-    if (raw == null) {
-      return fallback;
-    }
-    String s = FORBIDDEN_CHARS.matcher(UnicodeNames.toNfc(raw)).replaceAll("_").strip();
-    return isReserved(s) || !PersonNames.hasVisibleChar(s) ? fallback : fitLength(s);
+    return needsFallback(raw) ? fallback : fitLength(cleaned(raw));
   }
 
   /**
