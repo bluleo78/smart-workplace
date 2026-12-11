@@ -4,16 +4,18 @@
 // 캐시를 무효화해 TanStack Query 가 최신 상태를 재조회하도록 한다. self-echo 도 무해(내 캐시는 이미 낙관적 갱신됨 → 재조회만 유발).
 // 주의: wiki.ai.* (인에디터 /ai 토큰 스트림)는 이 핸들러가 아니라 aiEventBus 로 라우팅된다(useEventStream 에서 분기 순서 보장).
 
-import type { QueryClient } from '@tanstack/react-query';
+import type { InfiniteData, QueryClient } from '@tanstack/react-query';
 
 import { UNLOCKED_HTML_LOCK } from '../components/wiki/html-document/wikiHtmlDocument';
 import { subtreeIds } from '../components/wiki/wikiMoveTargets';
-import type { WikiHtmlLockStatus, WikiPageSummary } from '../types/wiki';
-import { dropInactiveWikiPage, wikiKeys } from './queries/wikiKeys';
+import type { WikiHtmlLockStatus, WikiPageDetail, WikiPageSummary, WikiRecentPage, WikiStarredPage } from '../types/wiki';
+import { dropInactiveWikiPage, invalidateWikiLists, wikiKeys } from './queries/wikiKeys';
 
 interface WikiPagePayload {
   spaceId?: number;
   pageId?: number;
+  /** wiki.page.updated 에 실려 오는 바뀐 뒤의 제목(없을 수 있다 — 구버전·본문만 바뀐 이벤트). */
+  title?: unknown;
 }
 
 const INVALIDATING_EVENTS = new Set([
@@ -26,9 +28,27 @@ const INVALIDATING_EVENTS = new Set([
 /** 버전 기록 목록 재조회 최소 간격 — 누가 계속 타이핑하면 SSE 가 2~10초마다 오므로 그보다 자주 다시 받지 않는다(WP-282). */
 export const REVISIONS_REFETCH_INTERVAL_MS = 5000
 
-/** 페이지별 버전 기록 무효화 상태 — 마지막으로 무효화한 시각과 예약된 뒤늦은(trailing) 무효화. QueryClient 마다 따로 둔다. */
-type RevisionThrottle = { last: number; timer?: ReturnType<typeof setTimeout> }
-const revisionThrottles = new WeakMap<QueryClient, Map<number, RevisionThrottle>>()
+/** 간격 조절 상태 — 마지막으로 실행한 시각과 예약된 뒤늦은(trailing) 실행. */
+type Throttle = { last: number; timer?: ReturnType<typeof setTimeout> }
+
+/**
+ * run 을 intervalMs 에 한 번만 실행한다 — 첫 번은 바로, 간격 안의 호출은 간격 끝에 한 번(이미 예약돼 있으면 그때 함께 반영).
+ * 버전 기록(WP-282)·최근·즐겨찾기(WP-2687) 무효화가 같은 규칙을 쓴다.
+ */
+function runThrottled(state: Throttle, intervalMs: number, run: () => void) {
+  if (state.timer) return
+  const fire = () => {
+    state.last = Date.now()
+    state.timer = undefined
+    run()
+  }
+  const wait = state.last + intervalMs - Date.now()
+  if (wait <= 0) fire()
+  else state.timer = setTimeout(fire, wait)
+}
+
+/** 페이지별 버전 기록 무효화 상태. QueryClient 마다 따로 둔다. */
+const revisionThrottles = new WeakMap<QueryClient, Map<number, Throttle>>()
 
 /**
  * 버전 기록 목록(WP-282)을 페이지당 REVISIONS_REFETCH_INTERVAL_MS 에 한 번만 무효화한다(첫 이벤트는 바로, 간격 안의 이벤트는 간격 끝에 한 번).
@@ -43,15 +63,68 @@ function invalidateRevisionsThrottled(qc: QueryClient, pageId: number) {
   if (!byPage) revisionThrottles.set(qc, (byPage = new Map()))
   const state = byPage.get(pageId) ?? { last: -Infinity }
   byPage.set(pageId, state)
-  if (state.timer) return // 간격 끝 무효화가 이미 예약돼 있다 — 이번 변경도 그때 함께 반영된다.
-  const invalidate = () => {
-    state.last = Date.now()
-    state.timer = undefined
+  runThrottled(state, REVISIONS_REFETCH_INTERVAL_MS, () => {
     void qc.invalidateQueries({ queryKey: wikiKeys.revisions(pageId), refetchType: 'active' })
+  })
+}
+
+/** 「최근」·「즐겨찾기」 목록 재조회 최소 간격 — 제목이 연달아 바뀌어도 이만큼에 한 번만 다시 받는다(WP-2687). */
+export const WIKI_LISTS_REFETCH_INTERVAL_MS = 5000
+
+/** QueryClient 별 목록 무효화 상태. */
+const listsThrottles = new WeakMap<QueryClient, Throttle>()
+
+/**
+ * 「최근」·「즐겨찾기」를 WIKI_LISTS_REFETCH_INTERVAL_MS 에 한 번만 무효화한다(첫 번은 바로, 간격 안은 끝에 한 번).
+ * 제목이 계속 바뀌는 동안(타이핑 중 제목 편집)에도 목록 요청이 쏟아지지 않게 한다 — 본문 저장마다 다시 받지 않는 것은 호출 쪽 판정이 맡는다.
+ */
+function invalidateWikiListsThrottled(qc: QueryClient) {
+  const state = listsThrottles.get(qc) ?? { last: -Infinity }
+  listsThrottles.set(qc, state)
+  runThrottled(state, WIKI_LISTS_REFETCH_INTERVAL_MS, () => invalidateWikiLists(qc))
+}
+
+/**
+ * QueryClient 별로 수정 이벤트가 마지막으로 실어 온 페이지 제목(WP-2687 리뷰).
+ * 상세·트리 캐시가 없어 옛 제목을 모르는 페이지도, 같은 제목으로 연달아 오는 본문 저장 이벤트는 두 번째부터 「안 바뀜」으로 판정하게 한다 —
+ * 그렇지 않으면 다른 사람이 타이핑하는 동안 5초마다 목록을 다시 받는다. 목록 캐시가 있을 때만 적어 편집 이벤트마다 쌓이지 않게 한다.
+ */
+const lastEventTitles = new WeakMap<QueryClient, Map<number, string>>()
+
+/**
+ * 이 수정 이벤트가 「최근」·「즐겨찾기」에 보이는 글자(자기 제목·상위 경로 제목)를 바꿨는지 판정한다(WP-2687).
+ * 본문만 바뀐 저장(같은 제목)마다 목록을 다시 받지 않도록, 캐시에 남은 옛 제목과 이벤트의 새 제목을 비교한다.
+ * 두 목록 캐시에 행이 하나도 없으면(보지 않은 목록) 무효화할 것이 없으니 false.
+ * 옛 제목을 알 수 없거나 이벤트에 제목이 없으면 보수적으로, 영향받을 수 있는 행(같은 스페이스의 상위 경로 행·그 페이지 행)이 있을 때만 true.
+ */
+function pageTitleChanged(qc: QueryClient, p: WikiPagePayload): boolean {
+  const recent = qc.getQueryData<InfiniteData<WikiRecentPage>>(wikiKeys.recent())
+  const starred = qc.getQueryData<InfiniteData<WikiStarredPage>>(wikiKeys.starred())
+  const rows = [
+    ...(recent?.pages ?? []).flatMap((pg) => pg.items),
+    ...(starred?.pages ?? []).flatMap((pg) => pg.items),
+  ]
+  if (rows.length === 0) return false
+  const pageId = p.pageId
+  const oldTitles: string[] = []
+  if (typeof pageId === 'number') {
+    const detail = qc.getQueryData<WikiPageDetail>(wikiKeys.page(pageId))
+    if (detail) oldTitles.push(detail.title)
+    // 스페이스를 알면 그 트리만 본다 — 편집 이벤트마다 캐시된 모든 스페이스 트리를 훑지 않게.
+    const treeKey = typeof p.spaceId === 'number' ? wikiKeys.tree(p.spaceId) : wikiKeys.trees()
+    for (const [, tree] of qc.getQueriesData<WikiPageSummary[]>({ queryKey: treeKey })) {
+      const hit = tree?.find((x) => x.id === pageId)
+      if (hit) oldTitles.push(hit.title)
+    }
+    for (const r of rows) if (r.pageId === pageId) oldTitles.push(r.title)
+    let seen = lastEventTitles.get(qc)
+    if (!seen) lastEventTitles.set(qc, (seen = new Map()))
+    const last = seen.get(pageId)
+    if (last !== undefined) oldTitles.push(last)
+    if (typeof p.title === 'string') seen.set(pageId, p.title)
   }
-  const wait = state.last + REVISIONS_REFETCH_INTERVAL_MS - Date.now()
-  if (wait <= 0) invalidate()
-  else state.timer = setTimeout(invalidate, wait)
+  if (typeof p.title === 'string' && oldTitles.length > 0) return oldTitles.some((t) => t !== p.title)
+  return rows.some((r) => (r.spaceId === p.spaceId && r.ancestorTitles.length > 0) || r.pageId === pageId)
 }
 
 /**
@@ -108,6 +181,8 @@ export function handleWikiEvent(qc: QueryClient, eventName: string, data: unknow
   }
   if (!INVALIDATING_EVENTS.has(eventName)) return;
   const p = data as WikiPagePayload;
+  // 제목 변경 판정은 다른 무효화·재조회가 캐시(옛 제목)를 건드리기 전에 계산한다(WP-2687).
+  const titleChanged = eventName === 'wiki.page.updated' && pageTitleChanged(qc, p);
   if (eventName === 'wiki.page.moved' && typeof p?.pageId === 'number') invalidateMovedSubtree(qc, p.pageId);
   // 「최근」·「즐겨찾기」 행은 노트의 상위 경로를 함께 싣는다 — 이동으로 그 경로가 바뀌므로 다른 접속자·AI·다른 탭의 열린 목록도 다시 받는다(WP-2685).
   // 내가 옮긴 경우는 useMovePage 가 이미 무효화하지만(self-echo 는 무해), 남이 옮긴 경우는 이 이벤트가 유일한 신호다.
@@ -121,7 +196,10 @@ export function handleWikiEvent(qc: QueryClient, eventName: string, data: unknow
   }
   if (typeof p?.pageId === 'number' && Number.isFinite(p.pageId)) {
     // 열린 화면(observer 있음)은 아래 무효화로 재조회하고(404), 에디터는 그대로 둔 채 동기화 세션이 삭제됨을 알린다.
-    if (eventName === 'wiki.page.deleted') dropInactiveWikiPage(qc, p.pageId);
+    if (eventName === 'wiki.page.deleted') {
+      dropInactiveWikiPage(qc, p.pageId);
+      lastEventTitles.get(qc)?.delete(p.pageId);
+    }
     // 열린 단건 페이지 — 제목·AI 사용 이력(aiLastUsedAt)·updatedAt 등 본문 밖 필드를 다시 불러온다.
     // 삭제면 재조회가 404 지만 열린 에디터는 그대로 둔다(WP-296, wikiPageViewMode) — 삭제됨 안내는 동기화 세션의 종료 상태가 띄운다.
     // 본문은 동기화 서버(Yjs)가 에디터에 넣으며 에디터는 page.body 를 읽지 않아(WP-287) 재조회가 편집을 건드리지 않는다.
@@ -133,6 +211,12 @@ export function handleWikiEvent(qc: QueryClient, eventName: string, data: unknow
     qc.invalidateQueries({ queryKey: wikiKeys.mentions(p.pageId) });
     // 버전 기록 목록 — 열린 목록만, 페이지당 일정 간격으로 다시 받는다(WP-282).
     invalidateRevisionsThrottled(qc, p.pageId);
+  }
+  // 「최근」·「즐겨찾기」(WP-2687) — 삭제는 줄이 사라지고, 제목 변경은 줄 글자가 낡는다. 본문만 바뀐 저장은 건드리지 않는다.
+  if (eventName === 'wiki.page.deleted') {
+    if (qc.getQueryData(wikiKeys.recent()) || qc.getQueryData(wikiKeys.starred())) invalidateWikiLists(qc);
+  } else if (titleChanged) {
+    invalidateWikiListsThrottled(qc);
   }
   // 스페이스 목록(페이지 수 등 파생 정보)도 갱신될 수 있어 함께 무효화.
   qc.invalidateQueries({ queryKey: wikiKeys.spaces() });

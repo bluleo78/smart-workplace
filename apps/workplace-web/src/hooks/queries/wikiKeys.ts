@@ -52,6 +52,15 @@ export const wikiKeys = {
  * 지운 노트를 지금 보는 화면이 없으면 그 상세 캐시를 버린다(WP-296) — 나중에 돌아왔을 때 낡은 캐시를 잠깐이라도 그리지 않게.
  * 열린 화면(observer 있음)의 캐시는 남는다 — 재조회가 404 면 오류 화면이다(wikiPageViewMode).
  */
+/**
+ * 「최근」·「즐겨찾기」 두 목록을 무효화한다(WP-2687) — 제목 변경·삭제로 줄의 제목·상위 경로가 낡을 때.
+ * starredIds(별 단추용 id 목록)는 제목과 무관해 건드리지 않는다.
+ */
+export function invalidateWikiLists(qc: QueryClient): void {
+  void qc.invalidateQueries({ queryKey: wikiKeys.recent() })
+  void qc.invalidateQueries({ queryKey: wikiKeys.starred() })
+}
+
 export function dropInactiveWikiPage(qc: QueryClient, pageId: number): void {
   qc.removeQueries({ queryKey: wikiKeys.page(pageId), exact: true, type: 'inactive' })
 }
