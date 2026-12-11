@@ -1100,6 +1100,75 @@ test('worktree-sweep remove: 접미사 워크트리를 지울 때 <키> 워크�
   assert.ok(!existsSync(state(main, 'notes', 'WP-6.md')));
 });
 
+/** 끝난 bg-job 기록(<키>.dir·exit·log)을 남긴다 — dir 은 작업 폴더의 실제 경로. */
+function finishedJob(main, key, dir) {
+  put(state(main, 'jobs', `${key}.dir`), realpathSync(dir));
+  put(state(main, 'jobs', `${key}.exit`), '0');
+  put(state(main, 'jobs', `${key}.log`));
+}
+
+test('worktree-sweep remove: 접미사 워크트리를 지울 때 <키> 워크트리가 있어도 그 접미사 워크트리에서 돈 끝난 bg-job 은 지우고, <키> 워크트리의 작업은 남긴다 (WP-2705 리뷰 후속)', (t) => {
+  const main = aiRepo(t);
+  const wt5 = addWorktree(main, 'WP-5', 'fix/wp-5');
+  const plan5 = addWorktree(main, 'WP-5-plan', 'plan/wp-5');
+  finishedJob(main, 'WP-5', plan5);
+  const r = sweep(['remove', main, plan5, 'WP-5']);
+  assert.equal(r.status, 0, r.stderr + r.stdout);
+  assert.ok(!existsSync(state(main, 'jobs', 'WP-5.dir')));
+  assert.ok(!existsSync(state(main, 'jobs', 'WP-5.exit')));
+  assert.ok(existsSync(state(main, 'notes', 'WP-5.md')));
+
+  const plan5b = addWorktree(main, 'WP-5-before', 'before/wp-5');
+  finishedJob(main, 'WP-5', wt5);
+  const r2 = sweep(['remove', main, plan5b, 'WP-5']);
+  assert.equal(r2.status, 0, r2.stderr + r2.stdout);
+  assert.ok(existsSync(state(main, 'jobs', 'WP-5.dir')));
+  assert.ok(existsSync(state(main, 'jobs', 'WP-5.exit')));
+});
+
+test('worktree-sweep remove: 임시 워크트리는 remove 도 24시간·원격에 없는 커밋을 다시 보고 아니면 거절한다 (WP-2705 리뷰 후속)', (t) => {
+  const main = aiRepo(t);
+  const fresh = addDetached(main, 'mainfix');
+  const r = sweep(['remove', main, fresh, 'mainfix']);
+  assert.equal(r.status, 3, r.stdout);
+  assert.match(r.stdout, /24시간/);
+  assert.ok(existsSync(fresh));
+
+  const local = addDetached(main, 'tmpwork');
+  commit(local, 'a.txt', 'local only');
+  age(local);
+  const r2 = sweep(['remove', main, local, 'tmpwork']);
+  assert.equal(r2.status, 3, r2.stdout);
+  assert.match(r2.stdout, /원격에 없는 커밋/);
+  assert.ok(existsSync(local));
+
+  // 커밋한 뒤 HEAD 를 원격 커밋으로 옮겨도 그 커밋은 reflog 에만 남아 있다 — list 도 내지 않고 remove 도 거절한다.
+  const moved = addDetached(main, 'tmpmoved');
+  commit(moved, 'b.txt', 'reflog only');
+  git(moved, 'checkout', '-q', '--detach', 'origin/main');
+  age(moved);
+  const l = sweep(['list', main, 'WP', 'dev']);
+  assert.equal(l.status, 0, l.stderr);
+  assert.ok(!l.stdout.includes('tmpmoved'), l.stdout);
+  const r3 = sweep(['remove', main, moved, 'tmpmoved']);
+  assert.equal(r3.status, 3, r3.stdout);
+  assert.match(r3.stdout, /원격에 없는 커밋/);
+  assert.ok(existsSync(moved));
+});
+
+test('worktree-sweep remove: 키를 여럿 주면 자기 워크트리가 있는 키의 상태만 남기고 나머지 키는 지운다 (WP-2705 리뷰 후속)', (t) => {
+  const main = aiRepo(t);
+  addWorktree(main, 'WP-7', 'fix/wp-7');
+  const plan = addWorktree(main, 'WP-7-plan', 'plan/wp-7');
+  put(state(main, 'notes', 'WP-8.md'));
+  put(state(main, 'seen', 'WP-8'));
+  const r = sweep(['remove', main, plan, 'WP-7,WP-8']);
+  assert.equal(r.status, 0, r.stderr + r.stdout);
+  assert.ok(existsSync(state(main, 'notes', 'WP-7.md')));
+  assert.ok(!existsSync(state(main, 'notes', 'WP-8.md')));
+  assert.ok(!existsSync(state(main, 'seen', 'WP-8')));
+});
+
 /** MAIN/.claude/worktrees/<name> 에 origin/main 을 detached 로 체크아웃한다(브랜치·notes 없는 임시 워크트리). */
 function addDetached(main, name) {
   git(main, 'worktree', 'add', '-q', '--detach', `.claude/worktrees/${name}`, 'origin/main');
@@ -1123,7 +1192,7 @@ test('worktree-sweep list·remove: AI 폴더 저장소에서 오래되고 깨끗
   assert.equal(r.status, 0, r.stderr);
   assert.ok(r.stdout.split('\n').includes(`mainfix\t${wt}\t-\tok`), r.stdout);
   const rm = sweep(['remove', main, wt, 'mainfix']);
-  assert.equal(rm.status, 0, rm.stderr);
+  assert.equal(rm.status, 0, rm.stderr + rm.stdout);
   assert.equal(rm.stdout.trim(), `removed ${wt}`);
   assert.ok(!existsSync(wt));
 });
