@@ -265,7 +265,7 @@ export function WorkflowRunDetail({ runId, workflowId, projectKey, canManage, ca
           <ReassignDialog
             open={reassignRevision !== null} onOpenChange={(o) => { if (!o) setReassignRevision(null) }}
             issueId={run.issueId} projectKey={projectKey} revision={reassignRevision ?? run.revision}
-            node={node} model={detail.model} scope={reassignScope} currentAssignees={visit?.assignees ?? []} onDone={() => {
+            node={node} model={detail.model} scope={reassignScope} workflowId={workflowId} currentAssignees={visit?.assignees ?? []} onDone={() => {
               void query.refetch()
               void invalidateRunListAndCounts(queryClient, workflowId)
             }}

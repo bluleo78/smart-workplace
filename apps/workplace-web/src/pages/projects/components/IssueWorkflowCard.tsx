@@ -140,7 +140,7 @@ function ReassignAction({ issueId, projectKey, run, model }: { issueId: number; 
       <ReassignDialog
         open={openRevision !== null} onOpenChange={(o) => { if (!o) setOpenRevision(null) }}
         issueId={issueId} projectKey={projectKey} revision={openRevision ?? run.revision}
-        node={{ key: cur.key, name: cur.name, roleKey: cur.roleKey }} scope={scope} model={model} currentAssignees={cur.assignees} onDone={() => {}}
+        node={{ key: cur.key, name: cur.name, roleKey: cur.roleKey }} scope={scope} model={model} workflowId={run.workflowId ?? undefined} currentAssignees={cur.assignees} onDone={() => {}}
       />
     </>
   )

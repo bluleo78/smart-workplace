@@ -15,7 +15,9 @@ import { assigneeCandidates } from '@/lib/assigneeCandidates'
 import { isInactiveUser } from '@/lib/userStatus'
 import { cn, sameUsername } from '@/lib/utils'
 import { type ReassignScope, useIssueWorkflow, useReassignIssueWorkflow, workflowErrorMessage, type WorkflowUser } from '@/lib/workflow'
-import type { WorkflowModel } from '@/lib/workflows'
+import { useWorkflowAssignments, type WorkflowModel } from '@/lib/workflows'
+
+import { entryOf } from './assignmentModel'
 
 interface Props {
   open: boolean
@@ -30,6 +32,8 @@ interface Props {
   scope: ReassignScope
   /** 실행이 고정한 버전의 모델 — 역할 구성원(memberUsernames)을 여기서 읽는다. 못 읽었으면 undefined(후보가 없어 안내만 보인다). */
   model: WorkflowModel | undefined
+  /** 워크플로우 정의 id — 서버 view 를 못 읽어 옛 방식(폴백)으로 갈 때 직접 지정 노드가 후보를 푸는 지정표(useWorkflowAssignments)를 읽는 데 쓴다(WP-2718). 없으면 지정표를 읽지 않는다. */
+  workflowId?: number
   /** 지금 담당(그 노드 방문의 담당) */
   currentAssignees: WorkflowUser[]
   /** 바꾸기 성공 또는 낡은 화면(STALE) — 호출자가 상세·목록을 새로 읽는다. */
@@ -71,7 +75,7 @@ function ReassignContent({ node, model, scope, ...rest }: Omit<Props, 'open' | '
 }
 
 function ReassignBody({
-  issueId, projectKey, revision, node, scope, memberUsernames, currentAssignees, onDone, onClose,
+  issueId, projectKey, revision, node, scope, memberUsernames, workflowId, currentAssignees, onDone, onClose,
 }: Omit<Props, 'open' | 'onOpenChange' | 'model'> & { memberUsernames: string[]; onClose: () => void }) {
   const reassign = useReassignIssueWorkflow(issueId, projectKey)
   // 후보의 1순위 출처 — 서버 view 의 reassignCandidates(LIVE 담당 지정, WP-2691). 게시 스냅샷이 낡아도 지금 지정을 따른다.
@@ -88,16 +92,27 @@ function ReassignBody({
   useEffect(() => { if (!isAny) void refetchView() }, [isAny, refetchView])
   const useLive = live !== undefined
   // 옛 방식(폴백)·ANY — 프로젝트 구성원. live 가 있으면 조회하지 않는다.
-  const members = useProjectMembers(useLive || viewPending ? '' : projectKey)
+  const fallback = !useLive && !viewPending
+  const members = useProjectMembers(fallback ? projectKey : '')
   const currentIds = currentAssignees.map((u) => u.id)
+  // 직접 지정 노드의 폴백 후보 출처(WP-2718) — 서버 view 를 못 읽었을 때 DIRECT 노드는 역할 구성원 같은 목록이 없어 직접 지정 지정표가 유일한 출처다.
+  // 훅은 늘 부르고 id 를 undefined 로 주어 끈다(LIVE 로 풀리거나 view 로딩 중이거나 DIRECT 가 아니면 읽지 않는다).
+  const directFallback = scope === 'DIRECT' && fallback
+  const assignments = useWorkflowAssignments(directFallback ? workflowId : undefined)
+  const directIds = entryOf(assignments.data, 'NODE', node.key)?.users.map((u) => u.id)
   // 후보 — ANY 면 담당자 후보 공용 판정(assigneeCandidates): 지정 가능한(assignable !== false, WP-2639) 프로젝트 구성원, 지금 담당은 지정 불가여도 남겨 뺄 수 있게.
   // 다만 비활성은 지금 담당이어도 뺀다 — 서버는 보낸 담당이 모두 활성 구성원이어야 받는다(비활성이 섞이면 422). live 면 그 값 그대로(id·이름·종류),
   // 아니면 역할 구성원 중 프로젝트 구성원으로 풀리는 사람(대소문자 구분 없이, 서버와 같게).
+  // 폴백 세 갈래(ANY·ROLE·DIRECT)는 후보 풀만 다르고 같은 규칙(assigneeCandidates + 비활성 제외)을 쓴다(WP-2718) — 서버 후보 규칙과 어긋나
+  // 비활성·지정 불가 구성원이 후보에 섞여 보내면 서버가 거절하는 일이 없게. 풀: ANY 는 프로젝트 구성원 전체, ROLE 은 역할 구성원, DIRECT 는 지정표 대상 중 프로젝트 구성원.
+  const pool = isAny
+    ? members.data
+    : scope === 'ROLE'
+      ? (members.data ?? []).filter((m) => memberUsernames.some((u) => sameUsername(u, m.username)))
+      : (members.data ?? []).filter((m) => directIds?.includes(m.userId))
   const candidates = useLive
     ? live.map((u) => ({ userId: u.id, name: u.name, kind: u.kind }))
-    : isAny
-      ? assigneeCandidates(members.data, currentIds).filter((m) => !isInactiveUser(m))
-      : (members.data ?? []).filter((m) => memberUsernames.some((u) => sameUsername(u, m.username)))
+    : assigneeCandidates(pool, currentIds).filter((m) => !isInactiveUser(m))
   // 고른 사람 — 건드리기 전(null)에는 지금 담당, 건드린 뒤에는 고른 값 — 어느 쪽이든 후보 안에 있는 사람만(역할에서 빠진 사람이 말없이 같이 전송되지 않게).
   // 열 때 다시 읽은 view 가 후보에서 사람을 뺐으면 이미 고른 그 사람도 보내지 않는다. 후보는 늦게 도착해도 따라간다.
   const [touched, setTouched] = useState<number[] | null>(null)
@@ -106,7 +121,9 @@ function ReassignBody({
   const [error, setError] = useState<string | null>(null)
 
   // 후보가 지금 담당뿐(또는 없음)이면 바꿀 수 없다 — 안내와 워크플로우 열기 링크.
-  const noOther = (useLive || members.isSuccess) && !candidates.some((m) => !currentIds.includes(m.userId))
+  // DIRECT 폴백은 지정표 조회가 끝나야(실패 포함, workflowId 가 없으면 읽을 게 없어 끝난 것) 안내를 보인다 — 조회 중에 성급히 「다른 구성원 없음」으로 읽히지 않게.
+  const assignmentsSettled = !directFallback || workflowId == null || !assignments.isPending
+  const noOther = (useLive || members.isSuccess) && assignmentsSettled && !candidates.some((m) => !currentIds.includes(m.userId))
   const copy = SCOPE_COPY[scope]
   const sameAsNow = picked.length === currentIds.length && picked.every((id) => currentIds.includes(id))
   const canSubmit = picked.length > 0 && !sameAsNow && !reassign.isPending

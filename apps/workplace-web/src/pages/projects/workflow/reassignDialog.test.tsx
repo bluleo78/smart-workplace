@@ -1,7 +1,8 @@
 // 담당 바꾸기 창(WP-2242) — 후보(역할 구성원)·지금 담당 처음 체크·바꾸기 비활성·요청 본문·STALE·후보 없음 안내.
 // WP-2698: 범위 ANY — 부제·프로젝트 구성원 후보(비활성·지정 불가 제외)·빈 안내와 프로젝트 설정 링크.
+// WP-2718: view 를 못 읽은 폴백 — ROLE 은 비활성·지정 불가 제외, DIRECT 는 직접 지정 지정표에서 후보를 만들고 지정표 조회 중·실패·workflowId 없음도 지킨다.
 import { screen, waitFor, within } from '@testing-library/react'
-import { http, HttpResponse } from 'msw'
+import { delay, http, HttpResponse } from 'msw'
 import { describe, expect, test, vi } from 'vitest'
 
 import { renderScreen } from '@/test/renderScreen'
@@ -17,13 +18,15 @@ const model = {
 }
 const cur = [{ id: 1, username: '김', name: '김', kind: 'HUMAN' as const }]
 
-function setup(opts: { memberList?: object[]; status?: number; body?: object; assignees?: typeof cur; roleUsernames?: string[]; viewStatus?: number; roleKey?: string | null; scope?: 'ROLE' | 'DIRECT' | 'ANY'; reassignCandidates?: { id: number; username: string; name: string; kind: 'HUMAN' | 'AGENT' }[] } = {}) {
+function setup(opts: { memberList?: object[]; status?: number; body?: object; assignees?: typeof cur; roleUsernames?: string[]; viewStatus?: number; roleKey?: string | null; scope?: 'ROLE' | 'DIRECT' | 'ANY'; reassignCandidates?: { id: number; username: string; name: string; kind: 'HUMAN' | 'AGENT' }[]; workflowId?: number; assignments?: { users: { id: number; username: string; name: string; active: boolean }[] } | { status: number } | 'pending' } = {}) {
   const posts: Record<string, unknown>[] = []
+  // 직접 지정 지정표 조회 횟수(WP-2718) — workflowId 가 없으면 읽지 않는다는 것을 호출 카운터로 확인한다.
+  const assignmentCalls = { count: 0 }
   const onDone = vi.fn()
   const m = opts.roleUsernames ? { ...model, roles: [{ key: 'dev', name: '개발자', memberUsernames: opts.roleUsernames }] } : model
   const r = renderScreen(
     <ReassignDialog open onOpenChange={() => {}} issueId={7} projectKey="WP" revision={4}
-      scope={opts.scope ?? (opts.roleKey === null ? 'DIRECT' : 'ROLE')}
+      scope={opts.scope ?? (opts.roleKey === null ? 'DIRECT' : 'ROLE')} workflowId={opts.workflowId}
       node={{ key: 'impl', name: '구현', roleKey: opts.roleKey === undefined ? 'dev' : opts.roleKey }} model={m as never} currentAssignees={opts.assignees ?? cur} onDone={onDone} />,
     {
       handlers: [
@@ -31,6 +34,14 @@ function setup(opts: { memberList?: object[]; status?: number; body?: object; as
         http.get(`${API}/issues/7/workflow`, () =>
           opts.viewStatus ? HttpResponse.json({ message: 'x' }, { status: opts.viewStatus }) : HttpResponse.json({ runId: 1, revision: 4, currentNode: { key: 'impl', type: 'human_task', assignees: cur, ...(opts.reassignCandidates ? { reassignCandidates: opts.reassignCandidates } : {}) } })),
         http.get(`${API}/projects/WP/members`, () => HttpResponse.json(opts.memberList ?? members)),
+        // 직접 지정 지정표(WP-2718) — DIRECT 폴백이 후보를 푸는 유일한 출처
+        http.get(`${API}/workflows/:wid/assignments`, async () => {
+          assignmentCalls.count += 1
+          const a = opts.assignments
+          if (a === 'pending') await delay('infinite')
+          if (typeof a === 'object' && 'status' in a) return HttpResponse.json({ message: 'x' }, { status: a.status })
+          return HttpResponse.json({ roles: [], nodes: [{ key: 'impl', name: '구현', users: typeof a === 'object' && 'users' in a ? a.users : [], unused: false }], warnings: [] })
+        }),
         http.post(`${API}/issues/7/workflow/reassign`, async ({ request }) => {
           posts.push((await request.json()) as Record<string, unknown>)
           return HttpResponse.json(opts.body ?? {}, { status: opts.status ?? 200 })
@@ -38,7 +49,7 @@ function setup(opts: { memberList?: object[]; status?: number; body?: object; as
       ],
     },
   )
-  return { ...r, posts, onDone }
+  return { ...r, posts, onDone, assignmentCalls }
 }
 
 describe('담당 바꾸기 창', () => {
@@ -142,6 +153,69 @@ describe('담당 바꾸기 창', () => {
     expect(screen.getByRole('checkbox', { name: '박' })).toBeInTheDocument()
     expect(screen.getByRole('checkbox', { name: '개발봇' })).toBeInTheDocument()
     expect(screen.queryByRole('checkbox', { name: '역할밖' })).not.toBeInTheDocument()
+  })
+
+  test('viewRequestFails500_roleFallback_hidesInactiveAndUnassignableMembers', async () => {
+    // 옛 방식(폴백)의 역할 후보도 서버 후보 규칙대로 비활성·지정 불가 구성원은 뺀다(WP-2718).
+    const list = [member(1, '김'), member(2, '박'), member(3, '개발봇', 'AGENT'), { ...member(5, '정지'), active: false }, { ...member(6, '불가'), assignable: false }]
+    setup({ viewStatus: 500, roleUsernames: ['김', '박', '개발봇', '정지', '불가'], memberList: list })
+    expect(await screen.findByRole('checkbox', { name: '김' })).toBeChecked()
+    expect(screen.getByRole('checkbox', { name: '박' })).toBeInTheDocument()
+    expect(screen.getByRole('checkbox', { name: '개발봇' })).toBeInTheDocument()
+    expect(screen.queryByRole('checkbox', { name: '정지' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('checkbox', { name: '불가' })).not.toBeInTheDocument()
+  })
+
+  test('viewRequestFails500_roleFallback_keepsUnassignableCurrentButDropsInactiveCurrent', async () => {
+    // 지금 담당이 지정 불가면 남겨 뺄 수 있게 하고, 비활성이면 뺀다 — 비활성 담당은 본문에도 보내지 않는다(서버가 422).
+    const list = [{ ...member(1, '김'), assignable: false }, member(2, '박'), { ...member(5, '정지'), active: false }]
+    const assignees = [cur[0], { id: 5, username: '정지', name: '정지', kind: 'HUMAN' as const }]
+    const { user, posts } = setup({ viewStatus: 500, roleUsernames: ['김', '박', '정지'], memberList: list, assignees })
+    expect(await screen.findByRole('checkbox', { name: '김' })).toBeChecked()
+    expect(screen.queryByRole('checkbox', { name: '정지' })).not.toBeInTheDocument()
+    await user.click(screen.getByRole('checkbox', { name: '박' }))
+    await user.click(screen.getByRole('checkbox', { name: '박' }))
+    await user.click(screen.getByRole('button', { name: '바꾸기' }))
+    await waitFor(() => expect(posts).toEqual([{ nodeKey: 'impl', expectedRevision: 4, assigneeIds: [1] }]))
+  })
+
+  test('viewRequestFails500_directFallback_listsAssignedTargetsOnly', async () => {
+    // 직접 지정 노드의 폴백 — 지정표의 활성 직접 지정 대상 중 프로젝트 구성원만 후보(WP-2718).
+    const list = [member(1, '김'), member(2, '박'), { ...member(5, '정지'), active: false }, member(3, '개발봇', 'AGENT')]
+    const users = [
+      { id: 1, username: '김', name: '김', active: true }, { id: 2, username: '박', name: '박', active: true },
+      { id: 5, username: '정지', name: '정지', active: false }, { id: 99, username: '구성원아님', name: '구성원아님', active: true },
+    ]
+    const { user, posts } = setup({ roleKey: null, viewStatus: 500, workflowId: 3, assignments: { users }, memberList: list })
+    expect(await screen.findByRole('checkbox', { name: '김' })).toBeChecked()
+    expect(screen.getByText('구현 · 노드에 직접 지정')).toBeInTheDocument()
+    expect(screen.getByRole('checkbox', { name: '박' })).not.toBeChecked()
+    expect(screen.queryByRole('checkbox', { name: '정지' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('checkbox', { name: '구성원아님' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('checkbox', { name: '개발봇' })).not.toBeInTheDocument()
+    await user.click(screen.getByRole('checkbox', { name: '박' }))
+    await user.click(screen.getByRole('checkbox', { name: '김' }))
+    await user.click(screen.getByRole('button', { name: '바꾸기' }))
+    await waitFor(() => expect(posts).toEqual([{ nodeKey: 'impl', expectedRevision: 4, assigneeIds: [2] }]))
+  })
+
+  test('directFallback_assignmentsLoading_noGuideYet', async () => {
+    // 지정표를 아직 못 읽었으면 후보를 모른다 — 안내 문구를 성급히 보이지 않는다.
+    const { assignmentCalls } = setup({ roleKey: null, viewStatus: 500, workflowId: 3, assignments: 'pending' })
+    await waitFor(() => expect(assignmentCalls.count).toBe(1))
+    await new Promise((resolve) => setTimeout(resolve, 100)) // 구성원 응답까지 도착할 시간 — 부재 확인이라 불가피한 고정 대기
+    expect(screen.queryByText(/바꿀 수 있는 다른 구성원이 없어요/)).not.toBeInTheDocument()
+  })
+
+  test('directFallback_assignmentsFails_showsGuide', async () => {
+    setup({ roleKey: null, viewStatus: 500, workflowId: 3, assignments: { status: 500 } })
+    expect(await screen.findByText(/직접 지정에 사람을 더해 주세요\./)).toBeInTheDocument()
+  })
+
+  test('directFallback_withoutWorkflowId_showsGuideWithoutReadingAssignments', async () => {
+    const { assignmentCalls } = setup({ roleKey: null, viewStatus: 500 })
+    expect(await screen.findByText(/직접 지정에 사람을 더해 주세요\./)).toBeInTheDocument()
+    expect(assignmentCalls.count).toBe(0)
   })
 
   test('loading_noGuideYet', async () => {
