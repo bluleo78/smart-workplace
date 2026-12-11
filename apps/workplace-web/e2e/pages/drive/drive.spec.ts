@@ -265,6 +265,32 @@ test('숨은 행 액션은 폭 0·포인터 꺼짐이고 행 간격도 거두며
   await expectStartAligned(page.getByTestId('drive-column-header').getByText('이름', { exact: true }), fileName)
 })
 
+// WP-2737 — 데스크톱 선택 도구막대의 이동·ZIP·삭제·선택 해제는 글자만 있는 링크형 버튼이라 박스 높이가 20px 였다(최소 타겟 24px 미달).
+// 박스만 키우고 음수 여백으로 상쇄하므로 도구막대 높이는 그대로여야 한다 — 구현 전 실측 높이(TOOLBAR_H)와 같은지 함께 본다.
+// 박스 크기는 jsdom 이 못 재서 실제 브라우저에 둔다(@layout).
+test('선택 도구막대 — 이동·ZIP·삭제·선택 해제 버튼은 최소 터치 타겟 24×24 이상이다 (WP-2737)', { tag: '@layout' }, async ({ authenticatedPage: page }) => {
+  const TOOLBAR_H = 36 // 구현 전 실측값(px) — text-sm 줄 높이 20 + py-2 16.
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await stubSpaces(page)
+  await stubItems(page, () => ({ folders: [createFolder({ id: 10, name: '문서함' })], files: [createFile({ id: 20, name: 'report.pdf' })] }))
+  await page.goto(`/drive/spaces/${SPACE_ID}`)
+  await expect(page.getByTestId('drive-page')).toBeVisible()
+
+  await page.getByTestId('select-file-20').check()
+  const toolbar = page.getByTestId('bulk-toolbar')
+  await expect(toolbar).toBeVisible()
+
+  await expect(async () => {
+    for (const id of ['bulk-move', 'bulk-zip', 'bulk-delete', 'bulk-clear']) {
+      const box = await measureBox(toolbar.getByTestId(id), id)
+      expect(box.height, `${id} 높이`).toBeGreaterThanOrEqual(24)
+      expect(box.width, `${id} 너비`).toBeGreaterThanOrEqual(24)
+    }
+    const toolbarBox = await measureBox(toolbar, 'bulk-toolbar')
+    expect(Math.abs(toolbarBox.height - TOOLBAR_H), `도구막대 높이 ${toolbarBox.height}`).toBeLessThanOrEqual(1)
+  }).toPass()
+})
+
 // WP-643 — 단일 파일 업로드 중 버튼에 진행률(%)을 보인다. 라우트 가로채기에선 실제 전송 진행 이벤트가 한 번에 끝나므로,
 // 업로드 XHR 의 upload 객체에 42% 진행 이벤트를 직접 흘려(브라우저가 보내는 것과 같은 ProgressEvent) 표시를 확인한다.
 // 실제 XHR 업로드 진행 이벤트가 필요해 E2E 에 둔다(@platform) — jsdom+MSW 의 XHR 은 upload 진행 이벤트를 흘리지 못한다.
