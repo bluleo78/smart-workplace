@@ -2,6 +2,7 @@ package com.workplace.auth;
 
 import static com.workplace.jooq.Tables.AUDIT_LOG;
 import static com.workplace.jooq.Tables.LOGIN_ATTEMPTS;
+import static com.workplace.jooq.Tables.MEMBERSHIP;
 import static com.workplace.jooq.Tables.USER;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
@@ -134,6 +135,29 @@ class LoginFailureAuditTest extends IntegrationTestBase {
     assertThat(row.getUsername()).isEqualTo(username);
     assertThat(row.getUserAgent()).isEqualTo("wp1152-test");
     assertThat(row.getIpAddress()).isNotBlank();
+  }
+
+  @Test
+  void 정지된_구성원의_틀린_비밀번호도_그_워크스페이스에_남는다_WP2695() throws Exception {
+    // WP-2695: 활성 소속이 없고 정지된 소속만 있는 계정의 실패도 그 워크스페이스 감사에 남아야 한다 — 전에는 워크스페이스 없는 행으로 샜다.
+    // 멤버십은 user 삭제 시 FK CASCADE 로 지워져 정리가 따로 필요 없다.
+    dsl.update(MEMBERSHIP)
+        .set(MEMBERSHIP.STATUS, "SUSPENDED")
+        .where(MEMBERSHIP.USER_ID.eq(userId))
+        .execute();
+    login(username, "wrong-1", status().isUnauthorized());
+
+    assertThat(failuresInTenant1()).containsExactly(BAD + " (정지된 구성원)");
+    assertThat(
+            inGlobal(
+                () ->
+                    dsl.fetchCount(
+                        AUDIT_LOG,
+                        AUDIT_LOG
+                            .USER_ID
+                            .eq(userId)
+                            .and(AUDIT_LOG.ACTION_TYPE.eq("LOGIN_FAILED")))))
+        .isZero();
   }
 
   @Test

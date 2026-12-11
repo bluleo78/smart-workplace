@@ -63,6 +63,11 @@ class LoginAuditTenantTest extends IntegrationTestBase {
   }
 
   private Long newTenantWithMembership(String name) {
+    return newTenantWithMembership(name, "ACTIVE");
+  }
+
+  /** 멤버십 상태를 지정해 워크스페이스+소속을 만든다 (WP-2695: SUSPENDED 재현용). */
+  private Long newTenantWithMembership(String name, String membershipStatus) {
     Long tid =
         dsl.insertInto(TENANT)
             .set(TENANT.NAME, name)
@@ -74,7 +79,7 @@ class LoginAuditTenantTest extends IntegrationTestBase {
     dsl.insertInto(MEMBERSHIP)
         .set(MEMBERSHIP.USER_ID, userId)
         .set(MEMBERSHIP.TENANT_ID, tid)
-        .set(MEMBERSHIP.STATUS, "ACTIVE")
+        .set(MEMBERSHIP.STATUS, membershipStatus)
         .execute();
     return tid;
   }
@@ -146,6 +151,42 @@ class LoginAuditTenantTest extends IntegrationTestBase {
 
     assertThat(actionsSeenBy(b)).containsExactly("LOGIN:워크스페이스 선택으로 로그인");
     assertThat(actionsSeenBy(a)).isEmpty();
+  }
+
+  @Test
+  void 정지된_소속뿐이면_그_워크스페이스_감사에_로그인이_남는다_WP2695() throws Exception {
+    Long tid = newTenantWithMembership("정지회사", "SUSPENDED");
+    clearGuc();
+
+    login();
+
+    assertThat(actionsSeenBy(tid)).containsExactly("LOGIN:로그인 성공 (정지된 구성원)");
+    assertThat(actionsSeenBy(null)).isEmpty();
+  }
+
+  @Test
+  void 정지된_소속이_여럿이면_각_워크스페이스에_남는다_WP2695() throws Exception {
+    Long a = newTenantWithMembership("정지가", "SUSPENDED");
+    Long b = newTenantWithMembership("정지나", "SUSPENDED");
+    clearGuc();
+
+    login();
+
+    assertThat(actionsSeenBy(a)).containsExactly("LOGIN:로그인 성공 (정지된 구성원)");
+    assertThat(actionsSeenBy(b)).containsExactly("LOGIN:로그인 성공 (정지된 구성원)");
+    assertThat(actionsSeenBy(null)).isEmpty();
+  }
+
+  @Test
+  void 활성_소속이_있으면_정지된_워크스페이스에는_남기지_않는다_WP2695() throws Exception {
+    Long a = newTenantWithMembership("활성회사");
+    Long b = newTenantWithMembership("정지회사", "SUSPENDED");
+    clearGuc();
+
+    login();
+
+    assertThat(actionsSeenBy(a)).containsExactly("LOGIN:로그인 성공");
+    assertThat(actionsSeenBy(b)).isEmpty();
   }
 
   @Test
