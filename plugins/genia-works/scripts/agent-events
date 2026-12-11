@@ -601,7 +601,8 @@ do_sweep() {
     wn="$state/wake-next-$k"
     # 입력이 들어온 칸(input-<키> — seen 이 잠금을 못 잡아 wake-next 를 못 지운 경우, WP-2720)의 wake-next 는 잠금 안에서 지운다. 못 잡으면 다음 sweep 이 다시 한다.
     if [ -f "$state/input-$k" ]; then
-      (gw_dir_lock "$state/poke-$k.lock" 10 && { drop_if_input "$k"; true; }) || continue
+      # 기다리지 않고 한 번만 시도한다(0회) — 못 잡아도 이 키의 idle 갱신·1시간 확인은 평소 경로로 내려가고, wake-next 는 judge·poke·다음 sweep 이 지운다.
+      (gw_dir_lock "$state/poke-$k.lock" 0 && { drop_if_input "$k"; true; }) || :
     fi
     if [ -f "$wn" ]; then
       wn_v=
