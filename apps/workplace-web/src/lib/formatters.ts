@@ -168,10 +168,11 @@ export function pad2(n: number): string {
 }
 
 /**
- * 절대시간 포맷 — `YYYY-MM-DD HH:mm:ss` (KST).
+ * 절대시간 포맷 — `YYYY-MM-DD HH:mm:ss` (브라우저 로컬 = 기기 시간).
+ * 시각 값은 기기 시간으로 보인다는 WP-2574 원칙 — 같은 실행의 시각이 화면마다 다른 시간대로 갈리지 않게 한다(WP-2692).
  * 페이지 간 일관성 확보를 위한 공통 포맷터 (이슈 #105).
  * - 모든 자릿수 zero-pad
- * - 로컬 타임존 기준 (KST)
+ * - 로컬 타임존 기준 (기기 시간)
  * - null/undefined → '-'
  */
 export function formatDateTime(dateStr: string | null | undefined): string {
