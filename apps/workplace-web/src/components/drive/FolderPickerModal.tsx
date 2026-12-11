@@ -129,7 +129,8 @@ function SaveLocationSummary({ names }: { names: string[] }) {
   return (
     <p className="flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground" data-testid="folder-picker-location">
       <FolderOpen className="h-3.5 w-3.5 shrink-0" aria-hidden />
-      <span className="min-w-0 truncate">{names.join(' › ')}</span>
+      {/* WP-2740: 말줄임으로 잘린 저장 위치 경로를 호버 title 로 전체 읽게 한다(WP-2736·2739 와 같은 방식). */}
+      <span className="min-w-0 truncate" title={names.join(' › ')}>{names.join(' › ')}</span>
     </p>
   )
 }
@@ -243,12 +244,13 @@ export function FolderPickerModal({
         type="button"
         onClick={() => go([])}
         className="truncate text-primary hover:underline"
+        title={spaceName}
         data-testid="folder-picker-space-root"
       >
         {spaceName}
       </button>
     ) : (
-      <span aria-current="location" className="truncate font-medium" data-testid="folder-picker-space-root">
+      <span aria-current="location" className="truncate font-medium" title={spaceName} data-testid="folder-picker-space-root">
         {spaceName}
       </span>
     )
@@ -273,7 +275,7 @@ export function FolderPickerModal({
             // 저장할 파일 — 스크린리더용 설명을 겸한다.
             <DialogDescription className="flex min-w-0 items-center gap-2" data-testid="folder-picker-file">
               <FileTypeIcon mimeType={save.mimeType} />
-              <span className="truncate">{save.fileName}</span>
+              <span className="truncate" title={save.fileName}>{save.fileName}</span>
             </DialogDescription>
           ) : (
             <DialogDescription className="sr-only">{title}</DialogDescription>
