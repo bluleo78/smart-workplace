@@ -178,3 +178,16 @@ describe('ChannelBrowser 조회 실패', () => {
     expect(await screen.findByTestId('channel-browser-row-7')).toBeInTheDocument()
   })
 })
+
+describe('ChannelBrowser 긴 채널 이름 툴팁', () => {
+  // WP-2743: 채널 이름이 말줄임(truncate)으로 잘려도 호버 title 로 전체 이름을 읽게 한다 — 사이드바 채널 행과 같은 방식.
+  test('채널 행의 이름에 전체 이름 title 이 붙는다', async () => {
+    const longName = '긴채널이름긴채널이름긴채널이름긴채널이름긴채널이름긴채널이름긴채널이름긴채널이름긴채널이름긴채널이름긴채널이름긴채널이름긴채널이름긴채널이름긴채널이름긴채널이름'
+    renderBrowser(discoverHandler([], [createChannel({ id: 9, name: longName })]))
+
+    const row = await screen.findByTestId('channel-browser-row-9')
+    const name = row.querySelector('span.truncate') as HTMLElement
+    expect(name.textContent).toContain('긴채널이름')
+    expect(name).toHaveAttribute('title', name.textContent)
+  })
+})

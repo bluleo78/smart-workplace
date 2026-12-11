@@ -193,7 +193,10 @@ export function ChannelSidebar() {
                 ) : (
                   <Hash className="h-4 w-4 shrink-0" />
                 )}
-                <span className="truncate">{c.visibility === 'PRIVATE' ? c.name : channelBareName(c.name)}</span>
+                {/* WP-2743: 말줄임으로 잘린 채널 이름을 호버 title 로 전체 읽게 한다(채널 헤더 제목·드라이브·이슈 목록과 같은 방식). */}
+                <span className="truncate" title={c.visibility === 'PRIVATE' ? c.name : channelBareName(c.name)}>
+                  {c.visibility === 'PRIVATE' ? c.name : channelBareName(c.name)}
+                </span>
                 {c.unreadCount > 0 && <UnreadBadge testId={`channel-unread-${c.id}`} count={c.unreadCount} />}
                 {/* 채널 미읽음 없고 팔로우 중인 미읽음 스레드가 있으면 점 표시(숫자 뱃지보다 낮은 우선순위). */}
                 {c.unreadCount === 0 && c.hasUnreadThreads && (
