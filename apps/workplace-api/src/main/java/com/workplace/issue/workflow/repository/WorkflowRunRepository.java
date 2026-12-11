@@ -397,52 +397,52 @@ public class WorkflowRunRepository {
                 .from(latest)
                 .where(latest.RUN_ID.eq(WORKFLOW_RUN.ID))
                 .and(latest.NODE_KEY.eq(WORKFLOW_RUN.CURRENT_NODE)));
-    // 방문 담당 원소 중 AI 이면서 이슈 담당도 직접 프로젝트 구성원도 아닌 것 — 방문 담당 순서(ord)대로 모은 배열(없으면 NULL).
+    // 방문 담당 원소 중 AI 이면서 이슈 담당도 직접 프로젝트 구성원도 아닌 것.
     // 직접 구성원을 거르는 까닭: 역할로 배정된 구성원 AI(이슈 담당 아님)가 매 회차 후보 자리를 차지해 실제 탈퇴 AI 처리가 늦어지지 않게 한다.
     // 부서 구성원 판정은 Java(findMemberUserIdsByProjects)가 한다 — 부서는 사람만 구성원으로 치므로 AI 는 사실상 직접 행만 본다.
-    // SQL 에서 바로 원소를 돌려줘 AI 판정·이슈 담당 조회를 Java 에서 다시 하지 않는다.
     Table<?> elems =
         DSL.table("unnest({0}) with ordinality as elem(id, ord)", NODE_RUN.ASSIGNEE_IDS);
     Field<Long> elemId = DSL.field(DSL.name("elem", "id"), Long.class);
     Field<Long> elemOrd = DSL.field(DSL.name("elem", "ord"), Long.class);
+    Condition gone =
+        USER.KIND
+            .eq(UserKind.AGENT)
+            .andNotExists(
+                select(DSL.one())
+                    .from(ISSUE_ASSIGNEE)
+                    .where(ISSUE_ASSIGNEE.ISSUE_ID.eq(ISSUE.ID))
+                    .and(ISSUE_ASSIGNEE.USER_ID.eq(elemId)))
+            .andNotExists(
+                select(DSL.one())
+                    .from(PROJECT_MEMBER)
+                    .where(PROJECT_MEMBER.PROJECT_ID.eq(ISSUE.PROJECT_ID))
+                    .and(PROJECT_MEMBER.USER_ID.eq(elemId)));
+    // 걸러 낼 때는 EXISTS(첫 원소에서 멈춘다), 돌려줄 때만 방문 담당 순서(ord)대로 배열로 모은다 — SQL 에서 바로 원소를 돌려줘 AI 판정·이슈
+    // 담당 조회를 Java 에서 다시 하지 않는다.
     Field<Long[]> goneIds =
         DSL.field(
             select(DSL.arrayAgg(elemId).orderBy(elemOrd))
                 .from(elems)
                 .join(USER)
                 .on(USER.ID.eq(elemId))
-                .where(USER.KIND.eq(UserKind.AGENT))
-                .andNotExists(
-                    select(DSL.one())
-                        .from(ISSUE_ASSIGNEE)
-                        .where(ISSUE_ASSIGNEE.ISSUE_ID.eq(ISSUE.ID))
-                        .and(ISSUE_ASSIGNEE.USER_ID.eq(elemId)))
-                .andNotExists(
-                    select(DSL.one())
-                        .from(PROJECT_MEMBER)
-                        .where(PROJECT_MEMBER.PROJECT_ID.eq(ISSUE.PROJECT_ID))
-                        .and(PROJECT_MEMBER.USER_ID.eq(elemId))));
-    // 원소 배열을 한 번만 계산하도록 파생 테이블로 감싸고, 배열이 있는 이슈만 이슈 id 순으로 상한만큼 읽는다(실행이 이슈마다 하나라 상한 = 이슈 수).
-    var current =
-        dsl.select(ISSUE.ID.as("issue_id"), ISSUE.PROJECT_ID.as("project_id"), goneIds.as("gone"))
-            .from(WORKFLOW_RUN)
-            .join(ISSUE)
-            .on(ISSUE.ID.eq(WORKFLOW_RUN.ISSUE_ID))
-            .join(NODE_RUN)
-            .on(NODE_RUN.RUN_ID.eq(WORKFLOW_RUN.ID))
-            .where(WORKFLOW_RUN.STATUS.in(ACTIVE_STATUSES))
-            .and(NODE_RUN.ID.eq(latestId))
-            .and(NODE_RUN.LEFT_AT.isNull())
-            .and(ISSUE.DELETED_AT.isNull())
-            .and(ISSUE.ID.gt(afterIssueId))
-            .asTable("cand");
-    Field<Long> candIssue = current.field("issue_id", Long.class);
-    Field<Long> candProject = current.field("project_id", Long.class);
-    Field<Long[]> candGone = current.field("gone", Long[].class);
-    return dsl.select(candIssue, candProject, candGone)
-        .from(current)
-        .where(candGone.isNotNull())
-        .orderBy(candIssue)
+                .where(gone));
+    // 거르기를 WHERE 의 EXISTS 로 두고 배열은 SELECT 목록에만 둔다 — 이슈 id 순 LIMIT 이 상한만큼 찾으면 멈추고, 비싼 배열 모으기는 돌려줄
+    // 행에만 한다(PostgreSQL 은 정렬·LIMIT 위로 비싼 목록 식 계산을 미룬다). 예전처럼 파생 테이블에서 배열을 먼저 모은 뒤 바깥에서 자르면 커서 뒤
+    // 모든 활성 실행에 배열을 계산해, 활성 실행이 많은 테넌트에서 스케줄러 문장 제한에 걸릴 수 있다(WP-2719 리뷰 후속).
+    // 실행이 이슈마다 하나라 상한 = 이슈 수.
+    return dsl.select(ISSUE.ID, ISSUE.PROJECT_ID, goneIds)
+        .from(WORKFLOW_RUN)
+        .join(ISSUE)
+        .on(ISSUE.ID.eq(WORKFLOW_RUN.ISSUE_ID))
+        .join(NODE_RUN)
+        .on(NODE_RUN.RUN_ID.eq(WORKFLOW_RUN.ID))
+        .where(WORKFLOW_RUN.STATUS.in(ACTIVE_STATUSES))
+        .and(NODE_RUN.ID.eq(latestId))
+        .and(NODE_RUN.LEFT_AT.isNull())
+        .and(ISSUE.DELETED_AT.isNull())
+        .and(ISSUE.ID.gt(afterIssueId))
+        .andExists(select(DSL.one()).from(elems).join(USER).on(USER.ID.eq(elemId)).where(gone))
+        .orderBy(ISSUE.ID)
         .limit(limit)
         .fetch(r -> new DepartureCandidate(r.value1(), r.value2(), List.of(r.value3())));
   }
