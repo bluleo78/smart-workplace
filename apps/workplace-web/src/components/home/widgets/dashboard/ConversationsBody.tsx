@@ -143,6 +143,8 @@ export default function ConversationsBody({
           const badgeId = `${rowId}-badge`
           const previewId = `${rowId}-preview`
           const timeId = `${rowId}-time`
+          // WP-2727: 이름 span 은 한 줄로 잘리므로(truncate) 화면에 보이는 같은 값을 title 로도 달아 호버로 전체를 읽게 한다.
+          const name = c.kind === 'DM' ? c.label : channelBareName(c.label)
           const hasPreview = !!(c.lastAuthorName || c.lastMessagePreview)
           const describedBy = [badgeKind(c) !== null && badgeId, c.lastMessageAt && timeId, hasPreview && previewId]
             .filter(Boolean)
@@ -169,7 +171,9 @@ export default function ConversationsBody({
                 )}
                 <span className="min-w-0 flex-1">
                   <span className="flex items-center gap-1.5">
-                    <span className="truncate text-sm font-medium">{c.kind === 'DM' ? c.label : channelBareName(c.label)}</span>
+                    <span className="truncate text-sm font-medium" title={name}>
+                      {name}
+                    </span>
                     {/* WP-1899: 배지 root 에 id 를 직접 단다 — 감싸는 요소 없이 레이아웃 그대로. 배지가 없으면 id 도 없다. */}
                     <Badge c={c} id={badgeId} />
                     <span id={timeId} className="ml-auto flex-none text-xs text-muted-foreground">

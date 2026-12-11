@@ -124,6 +124,8 @@ export default function UnreadMailBody({
           const hasSnippet = !!m.snippet?.trim()
           // 첨부 아이콘의 스크린리더용 글자(attachId)는 화면 순서(미리보기 뒤)대로 마지막에 잇는다.
           const attachId = `${base}-${m.id}-attach`
+          // WP-2727: 제목 span 은 한 줄로 잘리므로(truncate) 화면에 보이는 같은 값을 title 로도 달아 호버로 전체를 읽게 한다.
+          const subject = mailDisplaySubject(m)
           const describedBy = [
             fromId,
             showBadge && badgeId,
@@ -163,7 +165,9 @@ export default function UnreadMailBody({
                   </span>
                   {/* 제목 줄 — 받은 기밀 메일이면 머리말을 빼고 뒤에 「기밀」 배지(WP-2030 리뷰 후속) */}
                   <span className="flex items-center gap-1">
-                    <span className="min-w-0 truncate text-sm text-foreground/90">{mailDisplaySubject(m)}</span>
+                    <span className="min-w-0 truncate text-sm text-foreground/90" title={subject}>
+                      {subject}
+                    </span>
                     {m.confidential && <MailConfidentialBadge className="py-0" />}
                   </span>
                   <span className="flex items-center gap-1">

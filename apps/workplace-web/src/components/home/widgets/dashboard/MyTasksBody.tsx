@@ -255,7 +255,10 @@ export default function MyTasksBody({
                           <span id={keyId} className="shrink-0 text-xs text-muted-foreground">
                             {issue.projectKey}-{issue.number}
                           </span>
-                          <span className="flex-1 truncate">{issue.title}</span>
+                          {/* 잘린 제목을 호버로 전부 읽게 title 에 전체 제목을 둔다(WP-2727, WP-2468 과 같은 방식) */}
+                          <span className="flex-1 truncate" title={issue.title}>
+                            {issue.title}
+                          </span>
                           {metaNode}
                         </Link>
                       </li>
