@@ -1,5 +1,5 @@
 // 담당 바꾸기 창(WP-2242) — 후보(역할 구성원)·지금 담당 처음 체크·바꾸기 비활성·요청 본문·STALE·후보 없음 안내.
-// WP-2698: 범위 ANY — 부제·프로젝트 구성원 후보(비활성 제외)·빈 안내와 프로젝트 설정 링크.
+// WP-2698: 범위 ANY — 부제·프로젝트 구성원 후보(비활성·지정 불가 제외)·빈 안내와 프로젝트 설정 링크.
 import { screen, waitFor, within } from '@testing-library/react'
 import { http, HttpResponse } from 'msw'
 import { describe, expect, test, vi } from 'vitest'
@@ -165,6 +165,32 @@ describe('담당 바꾸기 창', () => {
     await user.click(screen.getByRole('button', { name: '바꾸기' }))
     await waitFor(() => expect(posts).toEqual([{ nodeKey: 'impl', expectedRevision: 4, assigneeIds: [3] }]))
     await waitFor(() => expect(onDone).toHaveBeenCalled())
+  })
+
+  test('anyScope_excludesUnassignableMember_keepsUnassignableCurrent_WP2698', async () => {
+    // 개인 프로젝트의 지정 불가 AI(assignable=false, WP-2639)는 새로 고를 수 없어 빼고, 이미 담당이면 남겨 뺄 수 있게 한다.
+    const list = [{ ...member(1, '김'), assignable: false }, member(2, '박'), { ...member(6, '남의비서', 'AGENT'), assignable: false }]
+    const { user, posts } = setup({ scope: 'ANY', roleKey: null, reassignCandidates: [], memberList: list })
+    const ul = await screen.findByRole('list', { name: '프로젝트 구성원' })
+    expect(await within(ul).findByRole('checkbox', { name: '김' })).toBeChecked()
+    expect(within(ul).getByRole('checkbox', { name: '박' })).toBeInTheDocument()
+    expect(within(ul).queryByRole('checkbox', { name: '남의비서' })).not.toBeInTheDocument()
+    await user.click(within(ul).getByRole('checkbox', { name: '김' }))
+    await user.click(within(ul).getByRole('checkbox', { name: '박' }))
+    await user.click(screen.getByRole('button', { name: '바꾸기' }))
+    await waitFor(() => expect(posts).toEqual([{ nodeKey: 'impl', expectedRevision: 4, assigneeIds: [2] }]))
+  })
+
+  test('anyScope_inactiveCurrent_notListedNorSent_WP2698', async () => {
+    // 지금 담당이 비활성이면 남기지 않는다 — 서버는 보낸 담당이 모두 활성 구성원이어야 받는다.
+    const list = [{ ...member(1, '김'), active: false }, member(2, '박')]
+    const { user, posts } = setup({ scope: 'ANY', roleKey: null, reassignCandidates: [], memberList: list })
+    const ul = await screen.findByRole('list', { name: '프로젝트 구성원' })
+    expect(await within(ul).findByRole('checkbox', { name: '박' })).toBeInTheDocument()
+    expect(within(ul).queryByRole('checkbox', { name: '김' })).not.toBeInTheDocument()
+    await user.click(within(ul).getByRole('checkbox', { name: '박' }))
+    await user.click(screen.getByRole('button', { name: '바꾸기' }))
+    await waitFor(() => expect(posts).toEqual([{ nodeKey: 'impl', expectedRevision: 4, assigneeIds: [2] }]))
   })
 
   test('anyScope_onlyCurrentMember_showsGuideAndSettingsLink_WP2698', async () => {

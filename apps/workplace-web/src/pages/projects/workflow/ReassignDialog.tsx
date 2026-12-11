@@ -11,6 +11,8 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { Textarea } from '@/components/ui/textarea'
 import { useProjectMembers } from '@/hooks/queries/useProjectMembers'
 import { extractApiErrorCode } from '@/lib/api-error'
+import { assigneeCandidates } from '@/lib/assigneeCandidates'
+import { isInactiveUser } from '@/lib/userStatus'
 import { cn, sameUsername } from '@/lib/utils'
 import { type ReassignScope, useIssueWorkflow, useReassignIssueWorkflow, workflowErrorMessage, type WorkflowUser } from '@/lib/workflow'
 import type { WorkflowModel } from '@/lib/workflows'
@@ -87,12 +89,15 @@ function ReassignBody({
   const useLive = live !== undefined
   // 옛 방식(폴백)·ANY — 프로젝트 구성원. live 가 있으면 조회하지 않는다.
   const members = useProjectMembers(useLive || viewPending ? '' : projectKey)
-  // 후보 — ANY 면 활성(active !== false) 프로젝트 구성원(서버의 활성 구성원 검사와 같게 — 비활성은 422), live 면 그 값 그대로(id·이름·종류),
+  const currentIds = currentAssignees.map((u) => u.id)
+  // 후보 — ANY 면 담당자 후보 공용 판정(assigneeCandidates): 지정 가능한(assignable !== false, WP-2639) 프로젝트 구성원, 지금 담당은 지정 불가여도 남겨 뺄 수 있게.
+  // 다만 비활성은 지금 담당이어도 뺀다 — 서버는 보낸 담당이 모두 활성 구성원이어야 받는다(비활성이 섞이면 422). live 면 그 값 그대로(id·이름·종류),
   // 아니면 역할 구성원 중 프로젝트 구성원으로 풀리는 사람(대소문자 구분 없이, 서버와 같게).
   const candidates = useLive
     ? live.map((u) => ({ userId: u.id, name: u.name, kind: u.kind }))
-    : (members.data ?? []).filter((m) => (isAny ? m.active !== false : memberUsernames.some((u) => sameUsername(u, m.username))))
-  const currentIds = currentAssignees.map((u) => u.id)
+    : isAny
+      ? assigneeCandidates(members.data, currentIds).filter((m) => !isInactiveUser(m))
+      : (members.data ?? []).filter((m) => memberUsernames.some((u) => sameUsername(u, m.username)))
   // 고른 사람 — 건드리기 전(null)에는 지금 담당, 건드린 뒤에는 고른 값 — 어느 쪽이든 후보 안에 있는 사람만(역할에서 빠진 사람이 말없이 같이 전송되지 않게).
   // 열 때 다시 읽은 view 가 후보에서 사람을 뺐으면 이미 고른 그 사람도 보내지 않는다. 후보는 늦게 도착해도 따라간다.
   const [touched, setTouched] = useState<number[] | null>(null)
