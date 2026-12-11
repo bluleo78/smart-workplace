@@ -108,6 +108,8 @@ function openerOutsidePopover(el: HTMLElement | null): HTMLElement | null {
   return (
     document.querySelector<HTMLElement>(`[data-more-trigger="${day}"]`) ??
     document.querySelector<HTMLElement>(`[role="gridcell"][data-move-day="${day}"]`) ??
+    // 주·작업주·일 보기 종일 칸은 gridcell 이 아니라 role=group(data-move-kind="day")이라 따로 찾는다(WP-2669).
+    document.querySelector<HTMLElement>(`[data-move-kind="day"][data-move-day="${day}"]`) ??
     el
   )
 }

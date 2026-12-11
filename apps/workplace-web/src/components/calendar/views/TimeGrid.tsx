@@ -17,6 +17,8 @@ import { resolvePalette } from '@/lib/calendarPalette'
 import { formatHourLabel24, formatLocalClockRange24, formatLocalMoveRange24 } from '@/lib/formatters'
 import type { CalendarEvent, IssueDueMarker } from '@/types/calendar'
 
+import { capAllDay } from './allDayCap'
+import { MoreEvents } from './MoreEvents'
 import { MovePreviewChip } from './MovePreviewChip'
 import { isMovingEvent, useEventMoveDrag } from './useEventMoveDrag'
 
@@ -212,6 +214,8 @@ export function TimeGrid({
           const allDayEvts = eventsOnDay(events, day).filter((e) => e.allDay)
           // 마감일은 날짜 단위라 종일 줄에 함께 표시.
           const dayDues = issueDuesOnDay(issueDues, day)
+          // 합계 3개 초과면 앞 2개만 그리고 나머지는 「+N」 팝오버로(WP-2669) — 종일 줄이 시간 그리드를 밀지 않게.
+          const cap = capAllDay(allDayEvts.length, dayDues.length)
           return (
             // min-w-0: 줄바꿈 없는 긴 제목(truncate)이 flex 항목 최소 폭을 키우면 칸이 날짜 헤더 열과 어긋난다(WP-538).
             <div
@@ -223,7 +227,7 @@ export function TimeGrid({
               data-move-kind="day"
               className="flex-1 min-w-0 border-l min-h-[28px] p-0.5 space-y-0.5 select-none"
             >
-              {allDayEvts.map((e) => (
+              {allDayEvts.slice(0, cap.shownEvents).map((e) => (
                 <button
                   key={`${e.id}-${e.occurrenceDate ?? 'single'}`}
                   data-testid={`calendar-event-${e.occurrenceDate ? `${e.id}-${e.occurrenceDate}` : e.id}`}
@@ -241,9 +245,20 @@ export function TimeGrid({
               ))}
               {/* 끌어 옮기는 종일 일정이 놓일 날 — 반투명 사본(WP-1328) */}
               {movedEvent?.allDay && eventsOnDay([movedEvent], day).length > 0 && <MovePreviewChip preview={move.preview} />}
-              {dayDues.map((m) => (
+              {dayDues.slice(0, cap.shownDues).map((m) => (
                 <IssueDueChip key={m.issueId} marker={m} onSelect={onSelectIssue} />
               ))}
+              {cap.overflow > 0 && (
+                <MoreEvents
+                  day={day}
+                  dateLabel={format(day, 'yyyy-MM-dd')}
+                  events={allDayEvts}
+                  dues={dayDues}
+                  overflow={cap.overflow}
+                  onSelect={onSelectEvent}
+                  onSelectIssue={onSelectIssue}
+                />
+              )}
             </div>
           )
         })}
