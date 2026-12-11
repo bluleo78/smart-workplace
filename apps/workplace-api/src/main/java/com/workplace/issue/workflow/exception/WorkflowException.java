@@ -7,6 +7,7 @@ import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.stream.Collectors;
 import org.springframework.http.HttpStatus;
 
 /**
@@ -156,6 +157,36 @@ public class WorkflowException extends RuntimeException {
         List.of(),
         details);
   }
+
+  /**
+   * AI 가 일을 시작할 수 없는 AI(꺼짐·새 작업 받기 꺼짐)를 담당으로 지정해 넘겼다(WP-2482) — 422. 어느 AI 가 왜 안 되는지 화면·AI 가 보고 다른
+   * 담당을 고르도록 username·까닭을 같은 순서의 JSON 배열로 errors 에 싣는다.
+   *
+   * @param rejections 시작할 수 없는 AI 와 까닭(요청 순서)
+   */
+  public static WorkflowException assigneeUnavailable(List<Rejection> rejections) {
+    Map<String, Object> details = new LinkedHashMap<>();
+    details.put("assignees", rejections.stream().map(Rejection::username).toList());
+    details.put("reasons", rejections.stream().map(Rejection::reason).toList());
+    return new WorkflowException(
+        HttpStatus.UNPROCESSABLE_ENTITY,
+        "WORKFLOW_ASSIGNEE_UNAVAILABLE",
+        rejections.stream().map(Rejection::name).collect(Collectors.joining(", "))
+            + " 은(는) 지금 일을 시작할 수 없습니다("
+            + rejections.stream().map(Rejection::reason).collect(Collectors.joining(", "))
+            + "). 다른 담당을 골라 주세요.",
+        List.of(),
+        details);
+  }
+
+  /**
+   * 시작할 수 없는 담당 한 명 — username·표시 이름·까닭을 한 묶음으로 들어 순서가 어긋나지 않게 한다(WP-2482).
+   *
+   * @param username 거절된 AI 의 username
+   * @param name 표시 이름(메시지에만 쓴다)
+   * @param reason STOPPED|NOT_ACCEPTING
+   */
+  public record Rejection(String username, String name, String reason) {}
 
   /** 관리자 옮기기(override)는 프로젝트 관리자만 한다(WP-1986). */
   public static WorkflowException notManager() {
