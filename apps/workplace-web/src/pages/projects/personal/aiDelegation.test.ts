@@ -8,9 +8,9 @@ import { aiDelegationStatusCounts, isAiDelegated, sortAiDelegated } from './aiDe
 const human = { id: 1, username: 'me', name: '나', kind: 'HUMAN' } as const
 const agent = { id: 2, username: 'bot', name: '봇', kind: 'AGENT' } as const
 
-const work = (state: AgentWorkView['state'], updatedAt = '2026-12-01T00:00:00Z'): AgentWorkView => ({
+const work = (state: AgentWorkView['state'], updatedAt = '2026-12-01T00:00:00Z', stale = false): AgentWorkView => ({
   worker: agent, tool: 'claude-code', state, note: null, progress: null, stepsDone: null, stepsTotal: null,
-  startedAt: '2026-12-01T00:00:00Z', updatedAt, stale: false,
+  startedAt: '2026-12-01T00:00:00Z', updatedAt, stale,
 })
 
 type Item = Pick<IssueResponse, 'id' | 'assignees' | 'status' | 'agentWork'>
@@ -25,6 +25,17 @@ describe('isAiDelegated', () => {
   it('DONE·CANCELED 는 아니다', () => {
     expect(isAiDelegated(issue({ status: 'DONE' }))).toBe(false)
     expect(isAiDelegated(issue({ status: 'CANCELED' }))).toBe(false)
+  })
+})
+
+describe('보고가 끊긴 작업 기록(WP-2689)', () => {
+  const stuck = () => issue({ id: 1, agentWork: [work('WORKING', undefined, true), work('SCHEDULED')] })
+  it('대표가 아니라 건너뛰어 「다음 회차 대기」로 세어진다', () => {
+    expect(aiDelegationStatusCounts([stuck()])).toEqual([{ label: '다음 회차 대기', count: 1, human: false }])
+  })
+  it('진행 중 이슈보다 뒤로 정렬된다', () => {
+    const running = issue({ id: 2, agentWork: [work('WORKING')] })
+    expect(sortAiDelegated([stuck(), running]).map((i) => i.id)).toEqual([2, 1])
   })
 })
 

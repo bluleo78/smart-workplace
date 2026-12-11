@@ -3,6 +3,7 @@ import { screen, within } from '@testing-library/react'
 import { http, HttpResponse } from 'msw'
 import { describe, expect, it } from 'vitest'
 
+import { STALE_TOOLTIP } from '@/lib/agentWork'
 import { parseFilters } from '@/lib/issueFilters'
 import { renderScreen } from '@/test/renderScreen'
 import type { IssueResponse } from '@/types/issue'
@@ -15,6 +16,24 @@ import { PersonalChecklistView } from './PersonalChecklistView'
 const KEY = 'PME'
 const delegated = (n: number, state: Parameters<typeof createAgentWork>[0] = {}): IssueResponse =>
   createIssue({ projectKey: KEY, number: n, id: n, title: `위임 작업 ${n}`, status: 'IN_PROGRESS', assignees: [agentWorker], agentWork: [createAgentWork(state)] })
+
+describe('AiDelegationBox 무소식(WP-2689)', () => {
+  it('stale 기록뿐인 행은 배지 옆에 무소식 표시', () => {
+    renderScreen(<AiDelegationBox projectKey={KEY} items={[delegated(1, { state: 'WORKING', stale: true })]} />)
+    const row = screen.getByTestId('ai-box-row-1')
+    expect(within(row).getByText('작업 중')).toBeInTheDocument()
+    expect(within(row).getByTitle(STALE_TOOLTIP)).toBeInTheDocument()
+    expect(within(row).getByLabelText(STALE_TOOLTIP)).toBeInTheDocument()
+  })
+  it('[stale, SCHEDULED] 행은 다음 회차 대기 배지, 무소식 없음', () => {
+    const it = delegated(1)
+    it.agentWork = [createAgentWork({ state: 'WORKING', stale: true }), createAgentWork({ state: 'SCHEDULED' })]
+    renderScreen(<AiDelegationBox projectKey={KEY} items={[it]} />)
+    const row = screen.getByTestId('ai-box-row-1')
+    expect(within(row).getByText('다음 회차 대기')).toBeInTheDocument()
+    expect(within(row).queryByTitle(STALE_TOOLTIP)).toBeNull()
+  })
+})
 
 describe('AiDelegationBox', () => {
   const items = [

@@ -41,6 +41,11 @@ export function familyLastReport(it: IssueResponse, w: AgentWorkView): AgentWork
   return { ...w, updatedAt: family.lastReportAt, stale: w.stale && (family.stale ?? false) }
 }
 
+/** 배지에 달 무소식 여부(WP-2689) — 가족 기준 마지막 보고(familyLastReport)가 stale 이고, 멈춘 워크플로우(조치 필요)가 아닐 때만. 대표 작업이 없으면 false. */
+export function familyStale(it: IssueResponse, w: AgentWorkView | null | undefined): boolean {
+  return !!w && !it.workflowSuspended && familyLastReport(it, w).stale
+}
+
 /** 멈춤(조치 필요)·사람 차례 행의 최근 보고 시각을 가족 기준으로 바꾼다(WP-2362 리뷰 후속). 서버는 가족을 가족 안 가장 늦은 시각(멈춘 시각·보고·사람 차례 진입)으로 정렬하므로,
  *  가족 머리 행이 자기 시각만 보이면 하위가 더 늦게 멈춰 위로 올라온 행이 오래된 시각으로 보인다 — 자기 시각과 가족 최근 보고 중 늦은 쪽을 쓴다. 자기 시각이 없으면 없는 그대로. */
 export function familyReportAt(it: IssueResponse, ownAt: string | undefined): string | undefined {

@@ -317,6 +317,51 @@ class AiTasksControllerTest extends IntegrationTestBase {
     assertThat(titles(getJson("/api/v1/me/ai-tasks"))).containsExactly("susp-and-working");
   }
 
+  /**
+   * WP-2689: 보고가 끊긴 WORKING(사람) + 살아 있는 SCHEDULED(AI) 한 이슈 — 칩은 SCHEDULED 로만 걸리고(WORKING 칩에서 빠진다),
+   * 정렬은 같은 SCHEDULED 이슈와 같은 급(이슈 id 최신순)이다.
+   */
+  @Test
+  void 끊긴_작업기록은_칩과_정렬에서_살아있는_기록_뒤로_WP2689() throws Exception {
+    long mixed = issue("mixed", me);
+    assign(mixed, agent);
+    work(mixed, me, "WORKING", Instant.now().minus(Duration.ofHours(3)));
+    work(mixed, agent, "SCHEDULED", Instant.now());
+    long sched = issue("sched-only", me);
+    assign(sched, agent);
+    work(sched, agent, "SCHEDULED", Instant.now());
+    long working = issue("working-fresh", me);
+    assign(working, agent);
+    work(working, agent, "WORKING", Instant.now());
+
+    assertThat(titles(getJson("/api/v1/me/ai-tasks?agentState=WORKING")))
+        .containsExactly("working-fresh");
+    assertThat(titles(getJson("/api/v1/me/ai-tasks?agentState=SCHEDULED")))
+        .containsExactlyInAnyOrder("mixed", "sched-only");
+    // 같은 SCHEDULED 급 안은 이슈 id 최신순(sched-only → mixed), WORKING 보다 뒤.
+    assertThat(titles(getJson("/api/v1/me/ai-tasks")))
+        .containsExactly("working-fresh", "sched-only", "mixed");
+  }
+
+  /** WP-2689: 끊긴 WORKING 하나뿐이면 여전히 WORKING 칩에 걸리고, 끊긴 WORKING + 질문 대기는 질문 대기 급이다. */
+  @Test
+  void 끊긴_작업기록뿐이면_그대로_칩에_걸린다_WP2689() throws Exception {
+    long only = issue("stale-only", me);
+    assign(only, agent);
+    work(only, agent, "WORKING", Instant.now().minus(Duration.ofHours(3)));
+    long input = issue("stale-and-input", me);
+    assign(input, agent);
+    work(input, me, "WORKING", Instant.now().minus(Duration.ofHours(3)));
+    work(input, agent, "INPUT_REQUIRED", Instant.now());
+
+    assertThat(titles(getJson("/api/v1/me/ai-tasks?agentState=WORKING")))
+        .containsExactly("stale-only");
+    assertThat(titles(getJson("/api/v1/me/ai-tasks?agentState=INPUT_REQUIRED")))
+        .containsExactly("stale-and-input");
+    assertThat(titles(getJson("/api/v1/me/ai-tasks")))
+        .containsExactly("stale-and-input", "stale-only");
+  }
+
   /** 정렬 — 조치 필요는 답변 필요와 같은 순위(같은 순위 안은 이슈 id 최신순)이고 검토 필요보다 앞이다. */
   @Test
   void 조치필요는_답변필요와_같은_순위로_정렬된다() throws Exception {

@@ -13,7 +13,7 @@ import { AssigneeAvatar } from '@/components/users/UserAvatar';
 import { useHistoryParam } from '@/hooks/useHistoryParam';
 import { useIsMobile } from '@/hooks/useIsMobile';
 import { usePersistentToggle } from '@/hooks/usePersistentToggle';
-import { displayState, primaryWork, reportLine } from '@/lib/agentWork';
+import { displayStale, displayState, primaryWork, reportLine } from '@/lib/agentWork';
 import { cn } from '@/lib/utils';
 import type { IssueResponse } from '@/types/issue';
 
@@ -84,7 +84,7 @@ function BoxRow({
             {relTime(lastAt)}
           </span>
         )}
-        {state && <AgentStateBadge state={state} hideIcon />}
+        {state && <AgentStateBadge state={state} stale={displayStale(issue)} hideIcon />}
       </span>
     </>
   );
