@@ -7,6 +7,10 @@
 #   · 실제 멤버(직접 또는 멤버로 둔 부서 — 관리자라 보이기만 하는 프로젝트는 아니다) · 연결된 저장소가 있다
 #   · 키가 폴더·tmux 칸 이름이 되므로 ^[A-Za-z0-9_-]+$ 형식이다(여기서도 gw_valid_project_key 로 한 번 더 거른다)
 # start-agent 스킬과 작업 공간 이미지(엔트리포인트·알림 감시)가 이 기준을 따로 갖지 않고 이것을 부른다.
+#
+# gw-agent-projects --member <AI 이름> — 이 AI 가 실제 멤버인 프로젝트 키를 한 줄씩 낸다(WP-2706 리뷰 후속). 저장소 연결과 상관없다.
+# GET /projects 를 끝 페이지까지 읽어 viewerRole 이 있는(직접 멤버 또는 멤버로 둔 부서 — 관리자라 보이기만 하는 프로젝트는 아니다) 것만 둔다.
+# --assigned 는 「연결된 저장소가 있는」 프로젝트만 내므로, 연결만 끊긴 프로젝트를 「소속에서 빠짐」으로 오인하지 않으려면 이것을 쓴다(agent-sweep).
 # 실패는 「gw-agent-projects: …」 한 줄을 표준 오류로 내고 끝낸다:
 #   1 키 없음·키 파일 깨짐 · 4 키 거절(401) · 5 서버 오류·닿지 못함·응답이 JSON 이 아님(--assigned 에서 404 = 이 기능이 없는 옛 서버)
 #   6 권한 없음(403 — 키는 맞다. --assigned 면 AI 키가 아닌 것)·워크스페이스를 밝히지 않음(--assigned 의 400) · 7 jq 없음(--assigned 가 JSON 을 거르는 데 쓴다)
@@ -16,17 +20,24 @@ here=$(cd "$(dirname "$0")" && pwd)
 . "$here/gw-lib.sh"
 
 assigned=""
-if [ "${1:-}" = "--assigned" ]; then
-  assigned=1
-  shift
-fi
+member=""
+case "${1:-}" in
+  --assigned)
+    assigned=1
+    shift
+    ;;
+  --member)
+    member=1
+    shift
+    ;;
+esac
 name=${1:-}
 page=${2:-0}
-if [ -z "$name" ] || { [ -n "$assigned" ] && [ $# -gt 1 ]; }; then
-  echo "사용: gw-agent-projects <AI 이름> [페이지] | gw-agent-projects --assigned <AI 이름>" >&2
+if [ -z "$name" ] || { [ -n "$assigned$member" ] && [ $# -gt 1 ]; }; then
+  echo "사용: gw-agent-projects <AI 이름> [페이지] | gw-agent-projects --assigned <AI 이름> | gw-agent-projects --member <AI 이름>" >&2
   exit 2
 fi
-[ -z "$assigned" ] || page=0
+[ -z "$assigned$member" ] || page=0
 case "$page" in
   '' | *[!0-9]*)
     echo "gw-agent-projects: 페이지는 0 이상 정수여야 합니다: $page" >&2
@@ -87,17 +98,72 @@ fetch() {
   esac
 }
 
-if [ -z "$assigned" ]; then
+if [ -z "$assigned$member" ]; then
   fetch "$api/projects?page=$page&size=100"
   printf '%s\n' "$GW_BODY"
   exit 0
 fi
 
-# --assigned — 서버가 거른 목록을 한 번에 받는다. 응답은 서버가 준 데이터일 뿐이라 jq 로만 읽는다(셸이 풀어 쓰지 않는다).
 command -v jq >/dev/null 2>&1 || {
   echo "gw-agent-projects: jq 가 없습니다 — 프로젝트 목록을 거르려면 jq 가 필요합니다(brew install jq 또는 apt install jq)" >&2
   exit 7
 }
+
+# --member — 끝 페이지까지 읽어 실제 멤버인 프로젝트 키만 낸다. 일부만 내면 빠진 키를 「떠남」으로 보므로, 다 읽었다고 확인되지 않으면 실패로 끝낸다:
+#   한 페이지라도 못 읽음 · totalPages·totalElements 가 숫자가 아님 · 페이지 사이에 totalElements 가 바뀜 ·
+#   읽은 서로 다른 키 수가 totalElements 와 다름(목록이 수정 시각 순이라 읽는 사이 수정된 프로젝트가 앞 페이지로 옮겨 가면 한 번 겹치고 하나를 놓친다).
+if [ -n "$member" ]; then
+  keys=""
+  seen=""
+  total=""
+  while :; do
+    fetch "$api/projects?page=$page&size=100"
+    meta=$(printf '%s' "$GW_BODY" | jq -r '[(.totalPages | numbers), (.totalElements | numbers)] | if length == 2 then @tsv else error("meta") end' 2>/dev/null) || {
+      echo "gw-agent-projects: 서버 응답에 페이지 정보(totalPages·totalElements)가 없습니다($api)" >&2
+      exit 5
+    }
+    pages=${meta%%"$(printf '\t')"*}
+    elems=${meta#*"$(printf '\t')"}
+    if [ -n "$total" ] && [ "$total" != "$elems" ]; then
+      echo "gw-agent-projects: 읽는 사이 프로젝트 수가 바뀌었습니다($total → $elems) — 다음 회차에 다시 읽습니다" >&2
+      exit 5
+    fi
+    total=$elems
+    # 줄마다 `키<탭>멤버면 1` — 겹침·누락 확인을 위해 멤버가 아닌 키도 센다.
+    got=$(printf '%s' "$GW_BODY" | jq -r '.content[] | [(.key // ""), (if .viewerRole != null then "1" else "" end)] | @tsv' 2>/dev/null) || {
+      echo "gw-agent-projects: 서버 응답을 JSON 으로 읽지 못했습니다($api)" >&2
+      exit 5
+    }
+    while IFS="$(printf '\t')" read -r k m; do
+      [ -n "$k" ] || continue
+      case "
+$seen" in
+        *"
+$k
+"*) continue ;;
+      esac
+      seen="$seen$k
+"
+      [ -n "$m" ] || continue
+      gw_valid_project_key "$k" || continue
+      keys="$keys$k
+"
+    done <<KEYS_EOF
+$got
+KEYS_EOF
+    page=$((page + 1))
+    [ "$page" -lt "$pages" ] || break
+  done
+  n=$(printf '%s' "$seen" | grep -c .)
+  if [ "$n" != "$total" ]; then
+    echo "gw-agent-projects: 프로젝트 목록을 다 읽지 못했습니다(읽은 $n개, 전체 $total개) — 다음 회차에 다시 읽습니다" >&2
+    exit 5
+  fi
+  printf '%s' "$keys"
+  exit 0
+fi
+
+# --assigned — 서버가 거른 목록을 한 번에 받는다. 응답은 서버가 준 데이터일 뿐이라 jq 로만 읽는다(셸이 풀어 쓰지 않는다).
 fetch "$api/agent-runtime/me/projects"
 lines=$(printf '%s' "$GW_BODY" | jq -r '.[] | [(.projectKey // ""), (.repositoryUrl // ""), (.repositoryBranch // "")] | @tsv' 2>/dev/null) || {
   echo "gw-agent-projects: 서버 응답을 JSON 으로 읽지 못했습니다($api)" >&2

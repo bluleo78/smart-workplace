@@ -1239,6 +1239,71 @@ jqTest('gw-agent-projects --assigned: 401 은 4, AI 키가 아니면(403) 6, 옛
   }
 });
 
+// WP-2706 리뷰 후속 — 소속 목록(실제 멤버, 저장소 연결과 상관없음)은 GET /projects 를 끝 페이지까지 읽어 viewerRole 이 있는 키만 낸다.
+jqTest('gw-agent-projects --member: 끝 페이지까지 읽어 viewerRole 이 있는 프로젝트 키만 한 줄씩 낸다', async () => {
+  run('gw-keys', ['add', 'kodi'], { input: 'ak_FAKE_KODI\n' });
+  const pages = [
+    { content: [{ key: 'WD', viewerRole: 'OWNER' }, { key: 'ADM', viewerRole: null }, { key: 'a/../b', viewerRole: 'MEMBER' }], page: 0, size: 100, totalElements: 4, totalPages: 2 },
+    { content: [{ key: 'WP', viewerRole: 'MEMBER' }], page: 1, size: 100, totalElements: 4, totalPages: 2 },
+  ];
+  const srv = await fakeProjectServer({ pages });
+  try {
+    const r = await agentProjects(['--member', 'kodi'], { GENIA_WORKS_API_URL: srv.url });
+    assert.equal(r.status, 0, r.stderr);
+    assert.equal(r.stdout, 'WD\nWP\n');
+    assert.deepEqual(srv.reqs.map((q) => q.url), ['/api/v1/projects?page=0&size=100', '/api/v1/projects?page=1&size=100']);
+    assert.doesNotMatch(r.stdout + r.stderr, /ak_FAKE_KODI/);
+  } finally {
+    srv.close();
+  }
+});
+
+jqTest('gw-agent-projects --member: 중간 페이지를 못 읽으면 일부만 내지 않고 실패로 끝낸다', async () => {
+  run('gw-keys', ['add', 'kodi'], { input: 'ak_FAKE_KODI\n' });
+  const pages = [
+    { content: [{ key: 'WD', viewerRole: 'OWNER' }], page: 0, size: 100, totalElements: 2, totalPages: 2 },
+    500,
+  ];
+  const srv = await fakeProjectServer({ pages });
+  try {
+    const r = await agentProjects(['--member', 'kodi'], { GENIA_WORKS_API_URL: srv.url });
+    assert.equal(r.status, 5);
+    assert.equal(r.stdout, '');
+  } finally {
+    srv.close();
+  }
+});
+
+jqTest('gw-agent-projects --member: 읽는 사이 프로젝트가 앞 페이지로 옮겨 겹치고 하나를 놓치면 실패로 끝낸다', async () => {
+  run('gw-keys', ['add', 'kodi'], { input: 'ak_FAKE_KODI\n' });
+  // 전체 3개인데 WD 가 두 페이지에 다 나오고 WP 를 놓쳤다 — 서로 다른 키 2개 ≠ totalElements 3.
+  const pages = [
+    { content: [{ key: 'WD', viewerRole: 'OWNER' }, { key: 'OPS', viewerRole: 'MEMBER' }], page: 0, size: 2, totalElements: 3, totalPages: 2 },
+    { content: [{ key: 'WD', viewerRole: 'OWNER' }], page: 1, size: 2, totalElements: 3, totalPages: 2 },
+  ];
+  const srv = await fakeProjectServer({ pages });
+  try {
+    const r = await agentProjects(['--member', 'kodi'], { GENIA_WORKS_API_URL: srv.url });
+    assert.equal(r.status, 5);
+    assert.equal(r.stdout, '');
+    assert.match(r.stderr, /다 읽지 못했습니다/);
+  } finally {
+    srv.close();
+  }
+});
+
+jqTest('gw-agent-projects --member: 페이지 정보(totalPages·totalElements)가 없으면 첫 페이지만으로 끝내지 않고 실패한다', async () => {
+  run('gw-keys', ['add', 'kodi'], { input: 'ak_FAKE_KODI\n' });
+  const srv = await fakeProjectServer({ body: JSON.stringify({ content: [{ key: 'WD', viewerRole: 'OWNER' }], page: 0 }) });
+  try {
+    const r = await agentProjects(['--member', 'kodi'], { GENIA_WORKS_API_URL: srv.url });
+    assert.equal(r.status, 5);
+    assert.equal(r.stdout, '');
+  } finally {
+    srv.close();
+  }
+});
+
 test('gw-agent-projects --assigned: 키 없음·깨진 키는 1, 인자가 잘못되면 2', async () => {
   const noKey = await agentProjects(['--assigned', 'kodi'], { GENIA_WORKS_API_URL: 'http://127.0.0.1:9/api/v1' });
   assert.equal(noKey.status, 1);
