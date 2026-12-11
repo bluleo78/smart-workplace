@@ -454,3 +454,22 @@ describe('별표 화면 — 실패 뒤 다시 시도하는 동안 안내와 초�
     expect(await screen.findByTestId('drive-starred-empty')).toBeInTheDocument()
   })
 })
+
+describe('긴 공간 이름·메타 줄 툴팁', () => {
+  // WP-2740: 공간 칸·메타 줄이 말줄임(truncate)으로 잘려도 호버 title 로 전체를 읽게 한다 — WP-2736·2739 와 같은 방식.
+  test('별표 목록의 공간 이름 칸·메타 줄·좁은 폭 공간/날짜 줄에 전체 title 이 붙는다', async () => {
+    const longSpace = '매우긴공간이름팀공유드라이브프로젝트자료실프로젝트자료실프로젝트자료실프로젝트자료실프로젝트자료실프로젝트자료실프로젝트자료실프로젝트자료실프로젝트자료실프로젝트자료실'
+    const longPath = '보고/매우긴하위폴더이름매우긴하위폴더이름매우긴하위폴더이름매우긴하위폴더이름매우긴하위폴더이름매우긴하위폴더이름매우긴하위폴더이름매우긴하위폴더이름매우긴하위폴더이름매우긴하위폴더이름매우긴하위폴더이름매우긴하위폴더이름'
+    const { handlers } = starredServer([{ ...fileItem, spaceName: longSpace, path: longPath }])
+    renderScreen(<DriveStarredView />, { path: '/drive/starred', handlers })
+
+    const row = await screen.findByTestId('drive-starred-row-file-70')
+    expect(within(row).getByTestId('drive-starred-space-file-70')).toHaveAttribute('title', longSpace)
+    const meta = within(row).getByTestId('drive-starred-meta-file-70')
+    expect(meta.textContent).toContain(longPath)
+    expect(meta).toHaveAttribute('title', meta.textContent)
+    const narrow = row.querySelector('p[class*="sm:hidden"]') as HTMLElement
+    expect(narrow.textContent).toContain(longSpace)
+    expect(narrow).toHaveAttribute('title', narrow.textContent)
+  })
+})

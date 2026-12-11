@@ -520,3 +520,23 @@ describe('FolderPickerModal 새 폴더', () => {
     expect(screen.getByTestId('folder-picker-confirm')).toBeEnabled()
   })
 })
+
+describe('FolderPickerModal 저장 모드 긴 이름 툴팁', () => {
+  // WP-2740: 저장할 파일 이름·위치 경로·공간 루트 이름이 말줄임으로 잘려도 호버 title 로 전체를 읽게 한다 — WP-2736·2739 와 같은 방식.
+  it('저장 파일 이름·위치 줄·공간 루트 이름에 전체 title 이 붙는다', () => {
+    const longFile = '매우긴파일이름보고서최종본최종본최종본최종본최종본최종본최종본최종본최종본최종본최종본최종본최종본최종본최종본최종본최종본최종본최종본최종본최종본최종본최종본최종본최종본최종본최종본최종본최종본최종본.txt'
+    renderWithProviders(
+      <FolderPickerModal
+        spaceId={1}
+        title="드라이브에 저장"
+        save={{ fileName: longFile, mimeType: 'text/plain', spaces: saveTargetSpaces(SPACES), initialTrail: [{ id: 10, name: '보고서' }] }}
+        onConfirm={() => {}}
+        onClose={() => {}}
+      />,
+    )
+    expect(within(screen.getByTestId('folder-picker-file')).getByText(longFile)).toHaveAttribute('title', longFile)
+    const location = screen.getByTestId('folder-picker-location')
+    expect(within(location).getByText(/보고서/)).toHaveAttribute('title', '내 드라이브 › 보고서')
+    expect(screen.getByTestId('folder-picker-space-root')).toHaveAttribute('title', '내 드라이브')
+  })
+})

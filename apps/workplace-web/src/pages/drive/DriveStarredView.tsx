@@ -263,14 +263,17 @@ function StarredRow({
               </StatusBadge>
             )}
           </div>
-          <p className="truncate text-xs text-muted-foreground" data-testid={`drive-starred-meta-${key}`}>
+          {/* WP-2740: 말줄임으로 잘린 메타 줄·공간 이름을 호버 title 로 전체 읽게 한다(WP-2736·2739 와 같은 방식). */}
+          <p className="truncate text-xs text-muted-foreground" title={starredMetaLine(item)} data-testid={`drive-starred-meta-${key}`}>
             {starredMetaLine(item)}
           </p>
           {/* 좁은 폭 — 공간·날짜 칸이 없으니 셋째 줄로 접어 둔다. */}
-          <p className="truncate text-xs text-muted-foreground sm:hidden">{[item.spaceName, starredOn].filter(Boolean).join(' · ')}</p>
+          <p className="truncate text-xs text-muted-foreground sm:hidden" title={[item.spaceName, starredOn].filter(Boolean).join(' · ')}>
+            {[item.spaceName, starredOn].filter(Boolean).join(' · ')}
+          </p>
         </div>
       </div>
-      <span role="cell" className="hidden truncate sm:block" data-testid={`drive-starred-space-${key}`}>
+      <span role="cell" className="hidden truncate sm:block" title={item.spaceName} data-testid={`drive-starred-space-${key}`}>
         {item.spaceName}
       </span>
       <span role="cell" className="hidden truncate text-muted-foreground sm:block">
