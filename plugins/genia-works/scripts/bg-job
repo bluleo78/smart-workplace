@@ -183,17 +183,18 @@ case "$_bj_cmd" in
     # 끝나면 종료 코드를 임시 파일에 쓰고 mv — status 가 빈 exit 파일을 읽지 않게.
     # 작업 폴더로 못 들어가도 종료 코드(2)를 남긴다 — lost 가 아니라 failed 로 보이게.
     # 명령은 gw-test-lock($3) 아래서 돈다 — 같은 AI 폴더의 무거운 작업과 겹치지 않게(WP-2414). 사용자 명령 인자 경계는 "$@" 로 보존한다.
-    # 이슈 키 작업이면 곁 루프가 gw-heartbeat 를 부른다(WP-2693, 까닭은 머리 주석) — 인자 $4=키 $5=gw-heartbeat 경로(이슈 키가 아니면 빈 문자열) $6=간격(초) $7=신원 이름 $8=하트비트 오류 파일(<키>.hb).
+    # 곁 루프의 본문은 bg-job-heartbeat 스크립트다(TERM 에 자손을 ps 로 모두 거둔다 — WP-2693 리뷰 후속).
+    # 이슈 키 작업이면 곁 루프가 gw-heartbeat 를 부른다(WP-2693, 까닭은 머리 주석) — 인자 $4=키 $5=gw-heartbeat 경로(이슈 키가 아니면 빈 문자열) $6=간격(초) $7=신원 이름 $8=하트비트 오류 파일(<키>.hb) $9=곁 루프 스크립트 경로.
     _bj_hb=""
     gw_valid_issue_key "$_bj_key" && _bj_hb="$here/gw-heartbeat"
     _bj_sec=${GW_BG_HEARTBEAT_SEC:-600}
     case "$_bj_sec" in '' | *[!0-9]* | 0*) _bj_sec=600 ;; esac
     # 곁 루프는 떨어진 프로세스라 부모를 거슬러 세션 신원(gw-session-key)을 찾지 못한다 — 세션 안인 지금 이름을 정해 넘기고 곁 루프에서만 GENIA_WORKS_AS 로 내보낸다.
-    # 곁 루프: 감싸개($$)가 살아 있는 동안 「하트비트 → sec 초 잠」을 되풀이한다. 자식은 백그라운드로 돌려 wait 하고, TERM 을 받으면 지금 자식을 죽이고 끝낸다(고아 sleep 없음).
+    # 곁 루프: 감싸개($$)가 살아 있는 동안 「하트비트 → sec 초 잠」을 되풀이하는 별도 스크립트(bg-job-heartbeat)다 — 감싸개가 끝나면 TERM 을 보내고, 그 스크립트가 자손을 모두 거둔다.
     _bj_as=""
     [ -n "$_bj_hb" ] && _bj_as=$(gw_identity)
-    set -- sh -c 'out=$2; lk=$3; key=$4; hb=$5; sec=$6; as=$7; hbf=$8; if cd "$1"; then shift 8; side=""; if [ -n "$hb" ]; then me=$$; ( [ -z "$as" ] || export GENIA_WORKS_AS="$as"; child=""; trap '"'"'kill "$child" 2>/dev/null; exit 0'"'"' TERM; while kill -0 "$me" 2>/dev/null; do "$hb" "$key" >/dev/null 2>"$hbf" & child=$!; wait "$child"; sleep "$sec" & child=$!; wait "$child"; done ) & side=$!; fi; "$lk" "$@"; code=$?; if [ -n "$side" ]; then kill "$side" 2>/dev/null; wait "$side" 2>/dev/null; fi; else code=2; fi; echo "$code" > "$out.tmp" && mv -f "$out.tmp" "$out"' \
-      bg-job "$_bj_work" "$_bj_base.exit" "$here/gw-test-lock" "$_bj_key" "$_bj_hb" "$_bj_sec" "$_bj_as" "$_bj_base.hb" "$@"
+    set -- sh -c 'out=$2; lk=$3; key=$4; hb=$5; sec=$6; as=$7; hbf=$8; sd=$9; if cd "$1"; then shift 9; side=""; if [ -n "$hb" ]; then "$sd" "$key" "$hb" "$sec" "$as" "$hbf" "$$" & side=$!; fi; "$lk" "$@"; code=$?; if [ -n "$side" ]; then kill "$side" 2>/dev/null; wait "$side" 2>/dev/null; fi; else code=2; fi; echo "$code" > "$out.tmp" && mv -f "$out.tmp" "$out"' \
+      bg-job "$_bj_work" "$_bj_base.exit" "$here/gw-test-lock" "$_bj_key" "$_bj_hb" "$_bj_sec" "$_bj_as" "$_bj_base.hb" "$here/bg-job-heartbeat" "$@"
     # 새 세션으로 — setsid(1) 이 없으면(macOS) perl 로 setsid(2) 뒤 exec 한다. 둘 다 exec 라 $! 가 곧 띄운 셸이다.
     if command -v setsid >/dev/null 2>&1; then
       set -- setsid "$@"

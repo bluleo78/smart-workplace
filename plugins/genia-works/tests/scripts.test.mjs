@@ -855,6 +855,17 @@ test('bg-job start: 이슈 키가 아닌 작업(green)은 하트비트를 보내
   assert.deepEqual(hbLines(hbLog), []);
 });
 
+// WP-2693 리뷰 후속 — 곁 루프가 gw-heartbeat(느린 서버를 흉내 낸 긴 sleep — curl 에 해당)를 돌리는 중에 작업이 끝나도, 그 자손이 그룹에 남지 않는다.
+test('bg-job: 하트비트 호출이 도는 중에 작업이 끝나도 곁 루프의 자손이 남지 않는다 (WP-2693 리뷰 후속)', () => {
+  const { run } = hbJob({ fakeHb: '#!/bin/sh\nsleep 30\n' });
+  const work = jobTmp('gw-work-');
+  // 정상 종료 경로만 곁 루프의 TERM trap 을 본다(stop 은 그룹째 끝낸다): 첫 하트비트(sleep 30)가 도는 중에 작업(1초)이 끝나면 곧 그룹이 빈다.
+  const mainA = jobTmp('gw-main-');
+  run(['start', mainA, 'WP-6', work, '--', 'sleep', '1']);
+  assert.equal(waitDone(mainA, 'WP-6', run), 'passed');
+  assert.ok(pollUntil(() => !groupAlive(jobPid(mainA, 'WP-6')), 3000), '정상 종료 뒤 하트비트 자손이 남았다');
+});
+
 test('bg-job: 작업이 끝나거나 stop 하면 곁 루프가 남지 않는다 (WP-2693)', () => {
   const { run, hbLog } = hbJob();
   const work = jobTmp('gw-work-');
