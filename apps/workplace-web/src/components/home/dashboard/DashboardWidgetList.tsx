@@ -2,14 +2,10 @@
 // 편집 모드의 dnd 골격(센서·충돌 판정·SortableContext)과 카드 DOM ref(포커스 복원·추가 위젯 스크롤)를 이 컴포넌트가 단독 소유한다.
 import {
   type Announcements,
-  closestCenter,
-  type CollisionDetection,
   DndContext,
   type DragEndEvent,
   KeyboardSensor,
   PointerSensor,
-  pointerWithin,
-  rectIntersection,
   useSensor,
   useSensors,
 } from '@dnd-kit/core'
@@ -27,6 +23,7 @@ import { OutPortal, usePortalNodes } from '@/lib/portalSlot'
 
 import { MobileWidgetCard } from '../widgets/mobile/MobileWidgetCard'
 import type { WidgetHeadingLevel } from '../widgets/WidgetFrame'
+import { dashboardCollisionDetection } from './dashboardCollision'
 import { DashboardEmptyState } from './DashboardEmptyState'
 import { EditableWidgetCard } from './EditableWidgetCard'
 import { MobileEditableWidgetCard } from './MobileEditableWidgetCard'
@@ -34,21 +31,6 @@ import { entryDeepLink, entryTitle, frameIsCardHeading, type ResolvedEntry, show
 import type { DashboardEditDraft } from './useDashboardEditDraft'
 import { WidgetBodyHost } from './WidgetBodyHost'
 import { WidgetCard } from './WidgetCard'
-
-// 충돌 판정 — closestCenter 는 "드래그 중인 카드 자체의 rect 중심"과 다른 카드 rect 중심 간의
-// 거리로 over 를 정한다. wide(col-span-3) 위젯을 드래그하면 그 오버레이도 전체 폭(3컬럼) 크기를
-// 그대로 유지하므로 중심 x 좌표가 그리드 가운데(2번째 컬럼) 근처에 고정돼, 실제 마우스 포인터가
-// 1번째 컬럼 카드 위에 있어도 2번째 컬럼 카드가 더 가깝게 계산되어 엉뚱한 위치로 건너뛴다(#645).
-// 포인터의 실제 좌표가 어느 카드 rect 안에 들어있는지로 판정하는 pointerWithin 을 우선 사용하면
-// 드래그 중인 카드의 크기/모양과 무관하게 정확한 over 를 얻을 수 있다. 포인터가 카드 사이 여백 등
-// 어떤 rect 에도 속하지 않는 경우를 위해 rectIntersection → closestCenter 순으로 폴백한다.
-const collisionDetection: CollisionDetection = (args) => {
-  const pointerCollisions = pointerWithin(args)
-  if (pointerCollisions.length > 0) return pointerCollisions
-  const rectCollisions = rectIntersection(args)
-  if (rectCollisions.length > 0) return rectCollisions
-  return closestCenter(args)
-}
 
 // 드래그 핸들의 스크린리더 사용법 안내(aria-describedby) — dnd-kit 기본값은 영어라 한국어로 바꾼다(WP-641).
 const SCREEN_READER_INSTRUCTIONS = {
@@ -207,7 +189,7 @@ export function DashboardWidgetList({ isMobile, savedEntries, edit }: Props) {
           {editing ? (
             <DndContext
               sensors={sensors}
-              collisionDetection={collisionDetection}
+              collisionDetection={dashboardCollisionDetection}
               onDragEnd={handleDragEnd}
               accessibility={accessibility}
             >
@@ -257,7 +239,7 @@ export function DashboardWidgetList({ isMobile, savedEntries, edit }: Props) {
         {editing ? (
           <DndContext
             sensors={sensors}
-            collisionDetection={collisionDetection}
+            collisionDetection={dashboardCollisionDetection}
             onDragEnd={handleDragEnd}
             accessibility={accessibility}
           >

@@ -352,6 +352,85 @@ test('편집 — 드래그 핸들에서 Space·→·Space 로 키보드만으로
   expect(puts.lastBody<DashboardPut>()!.widgets.map((w) => w.type)).toEqual(['unread_mail', 'my_tasks'])
 })
 
+test('편집 — 첫 전폭 위젯(priority_quadrant)도 Space·↓·Space 로 키보드만으로 다음 자리로 옮긴다 (WP-2734)', { tag: '@input' }, async ({
+  authenticatedPage: page,
+}) => {
+  // WP-2734: 첫 전폭(col-span-3) 카드는 ↓ 를 눌러도 충돌 판정의 over 가 자기 자신이라 제자리에 놓였다.
+  // 실제 브라우저에서 키보드(집기 → ↓ → 놓기)만으로 다음 자리(2번째)로 옮겨지는지 본다.
+  await mockWidgets(page)
+  // 4분면에 항목을 채워 실제 화면처럼 요약 카드를 키 큰 전폭 카드로 만든다 — 빈 응답이면 카드가 낮아
+  // 옮긴 사각형이 자기 자신과 거의 안 겹쳐 결함이 재현되지 않는다(WP-2734).
+  const quadrantItems: PriorityItemsResponse['items'] = [
+    [80, 80],
+    [80, 20],
+    [20, 20],
+    [20, 80],
+  ].flatMap(([importanceScore, urgencyScore], q) =>
+    [1, 2, 3].map((n) => ({
+      sourceType: 'ISSUE_DUE',
+      sourceId: `${q}-${n}`,
+      title: `우선순위 항목 ${q}-${n}`,
+      deepLink: '/issues',
+      importanceScore,
+      urgencyScore,
+      reason: '마감이 가깝습니다',
+    })),
+  )
+  await mockApi(page, 'GET', '/api/v1/me/priority-items', { items: quadrantItems } satisfies PriorityItemsResponse)
+  await mockApi(
+    page,
+    'GET',
+    '/api/v1/me/dashboard',
+    layout(['priority_quadrant', 'quick_actions', 'my_tasks', 'notifications', 'recent_chats', 'unread_mail']),
+  )
+  const puts = trackRequests(page, 'PUT', '/api/v1/me/dashboard')
+  await page.route(
+    (url) => url.pathname === '/api/v1/me/dashboard',
+    (route) => {
+      if (route.request().method() !== 'PUT') return route.fallback()
+      const body: unknown = route.request().postDataJSON()
+      return route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify(body),
+      })
+    },
+  )
+  await page.goto('/')
+  await page.getByTestId('dashboard-edit-toggle').click()
+  await expect(page.getByTestId('priority-quadrant')).toBeVisible()
+  await expectWidgetBodiesLoaded(page, ['quick_actions', 'my_tasks', 'notifications', 'recent_chats', 'unread_mail'])
+
+  const handle = page.locator('[data-testid="dashboard-widget"][data-widget="priority_quadrant"]').getByTestId('widget-drag-handle')
+  const liveRegion = page.locator('[id^="DndLiveRegion"]')
+  // 집은 뒤 센서가 방향키 리스너를 붙일 때까지 기다린다(부하에서 바로 누른 방향키가 버려지지 않게).
+  await startKeyboardDrag(handle, () => expect(liveRegion).toContainText('집었습니다'))
+  await page.keyboard.press('ArrowDown')
+  // 수정 전에는 over 가 자기 자신(1번째)이라 이 안내가 나오지 않는다 — 놓을 자리가 잡힌 뒤에 놓는다.
+  await expect(liveRegion).toContainText('2번째 자리 위에')
+  await page.keyboard.press('Space')
+  await expect(liveRegion).toContainText('2번째 자리에 놓았습니다')
+
+  const cards = page.getByTestId('dashboard-widget')
+  const order = ['quick_actions', 'priority_quadrant', 'my_tasks', 'notifications', 'recent_chats', 'unread_mail']
+  for (const [i, type] of order.entries()) {
+    await expect(cards.nth(i)).toHaveAttribute('data-widget', type)
+  }
+
+  // 드래그 종료 직후 문서 캡처 단계 click 삼킴 창 회피 — 기존 드래그 테스트와 같은 저장 재시도 패턴.
+  const saveButton = page.getByTestId('dashboard-edit-save')
+  const banner = page.getByTestId('dashboard-edit-banner')
+  await expect(async () => {
+    if ((await saveButton.count()) > 0) {
+      await saveButton.click({ timeout: 200 }).catch(() => {})
+    }
+    await expect(banner).toHaveCount(0, { timeout: 200 })
+  }).toPass({ timeout: 3000 })
+
+  await expect(banner).toHaveCount(0)
+  expect(puts.lastBody<DashboardPut>()!.widgets.map((w) => w.type)).toEqual(order)
+})
+
 test('편집 — wide(col-span-3) 위젯을 좁은 위젯 바로 다음으로 드래그하면 건너뛰지 않고 정확히 그 자리로 이동한다 (#645)', { tag: '@input' }, async ({
   authenticatedPage: page,
 }) => {
