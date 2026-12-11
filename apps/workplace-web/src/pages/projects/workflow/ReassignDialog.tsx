@@ -5,6 +5,7 @@ import { useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { toast } from 'sonner'
 
+import { LoadErrorState } from '@/components/LoadErrorState'
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
@@ -12,6 +13,7 @@ import { Textarea } from '@/components/ui/textarea'
 import { useProjectMembers } from '@/hooks/queries/useProjectMembers'
 import { extractApiErrorCode } from '@/lib/api-error'
 import { assigneeCandidates } from '@/lib/assigneeCandidates'
+import { failedWithoutData } from '@/lib/queryFailure'
 import { isInactiveUser } from '@/lib/userStatus'
 import { cn, sameUsername } from '@/lib/utils'
 import { type ReassignScope, useIssueWorkflow, useReassignIssueWorkflow, workflowErrorMessage, type WorkflowUser } from '@/lib/workflow'
@@ -108,7 +110,12 @@ function ReassignBody({
   const directIds = directStale ? undefined : directEntry?.users.map((u) => u.id)
   // 지정표를 한 번도 못 읽고 실패(403·500·네트워크)했으면 후보를 모르는 것이지 「후보 없음」이 아니다 — 설정을 고치라는 빈 안내 대신 다시 읽게 한다(WP-2718 후속).
   // 이미 읽어 둔 지정표가 있으면(편집기·앞서 연 창) 다시 읽기가 실패해도 그 값으로 후보를 보인다 — 값이 없을 때만 실패로 본다.
-  const assignmentsFailed = directFallback && workflowId != null && assignments.isError && assignments.data == null
+  // 실패 판정은 공용 failedWithoutData(WP-881) — 데이터 없이 실패한 쿼리를 다시 부르면 TanStack Query 가 isError 를 끄고 pending 으로 돌려, isError 로 보면 다시 시도 중에 실패 안내가 사라진다(WP-2724).
+  const assignmentsFailed = directFallback && workflowId != null && failedWithoutData(assignments)
+  // 폴백(ANY·ROLE·DIRECT)의 프로젝트 구성원 조회가 한 번도 못 읽고 실패했으면 후보를 모르는 것이다 — 빈 목록(또는 「다른 구성원 없음」 안내)으로 보이지 않게
+  // 실패와 다시 시도를 보인다(WP-2724). 지정표 실패와 같은 규칙: 이미 읽어 둔 구성원(캐시)이 있으면 다시 읽기가 실패해도 그 값으로 후보를 보인다.
+  const membersFailed = fallback && failedWithoutData(members)
+  const loadFailed = assignmentsFailed || membersFailed
   // 후보 — ANY 면 담당자 후보 공용 판정(assigneeCandidates): 지정 가능한(assignable !== false, WP-2639) 프로젝트 구성원, 지금 담당은 지정 불가여도 남겨 뺄 수 있게.
   // 다만 비활성은 지금 담당이어도 뺀다 — 서버는 보낸 담당이 모두 활성 구성원이어야 받는다(비활성이 섞이면 422). live 면 그 값 그대로(id·이름·종류),
   // 아니면 역할 구성원 중 프로젝트 구성원으로 풀리는 사람(대소문자 구분 없이, 서버와 같게).
@@ -132,8 +139,10 @@ function ReassignBody({
   // 후보가 지금 담당뿐(또는 없음)이면 바꿀 수 없다 — 안내와 워크플로우 열기 링크.
   // DIRECT 폴백은 지정표 조회가 끝나야(실패 포함, workflowId 가 없으면 읽을 게 없어 끝난 것) 안내를 보인다 — 조회 중에 성급히 「다른 구성원 없음」으로 읽히지 않게.
   const assignmentsSettled = !directFallback || workflowId == null || !assignments.isPending
-  const noOther = (useLive || members.isSuccess) && assignmentsSettled && !assignmentsFailed && !candidates.some((m) => !currentIds.includes(m.userId))
+  const noOther = (useLive || members.isSuccess) && assignmentsSettled && !loadFailed && !candidates.some((m) => !currentIds.includes(m.userId))
   const copy = SCOPE_COPY[scope]
+  // 실패 안내의 다시 시도가 읽을 조회 — 실패한 것만(둘 다 실패면 둘 다). 안내(LoadErrorState)가 다시 부르는 동안 잠그고 초점도 지킨다(WP-2724).
+  const failedQueries = [...(assignmentsFailed ? [assignments] : []), ...(membersFailed ? [members] : [])]
   const sameAsNow = picked.length === currentIds.length && picked.every((id) => currentIds.includes(id))
   const canSubmit = picked.length > 0 && !sameAsNow && !reassign.isPending
 
@@ -168,12 +177,10 @@ function ReassignBody({
   return (
     <>
       <div className="space-y-3 text-sm">
-        {assignmentsFailed ? (
-          <div className="space-y-1">
-            {/* 지정표를 못 읽었다 — 후보를 모르니 설정 안내 대신 실패와 다시 시도를 보인다 */}
-            <p role="alert" className="text-destructive">후보를 불러오지 못했어요.</p>
-            <Button type="button" variant="outline" size="sm" disabled={assignments.isFetching} onClick={() => void assignments.refetch()}>다시 시도</Button>
-          </div>
+        {loadFailed ? (
+          // 지정표나 구성원을 못 읽었다 — 후보를 모르니 설정 안내·빈 목록 대신 실패와 다시 시도를 보인다.
+          // 공용 LoadErrorState 를 써서 다시 부르는 동안 disabled 가 아닌 aria-disabled·aria-busy 로 잠가 키보드 초점이 대화상자 안에서 body 로 빠지지 않게 하고, 성공하면 초점을 후보로 옮긴다(WP-881).
+          <LoadErrorState variant="inline" title="후보를 불러오지 못했어요." testId="reassign-load-error" queries={failedQueries} />
         ) : noOther ? (
           <div className="space-y-1">
             {/* 범위별 안내와 링크 — 역할·직접 지정은 워크플로우 담당 지정으로, 구성원 누구나는 프로젝트 설정으로 보낸다(WP-2697·WP-2698) */}

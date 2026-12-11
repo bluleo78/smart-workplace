@@ -6,6 +6,8 @@ import { screen, waitFor, within } from '@testing-library/react'
 import { delay, http, HttpResponse } from 'msw'
 import { describe, expect, test, vi } from 'vitest'
 
+import { memberKeys } from '@/hooks/queries/useProjectMembers'
+import { clickRetryAndExpectErrorKept, gate } from '@/test/loadErrorRetry'
 import { renderScreen } from '@/test/renderScreen'
 
 import { ReassignDialog } from './ReassignDialog'
@@ -19,12 +21,14 @@ const model = {
 }
 const cur = [{ id: 1, username: '김', name: '김', kind: 'HUMAN' as const }]
 
-function setup(opts: { memberList?: object[]; status?: number; body?: object; assignees?: typeof cur; roleUsernames?: string[]; viewStatus?: number; roleKey?: string | null; scope?: 'ROLE' | 'DIRECT' | 'ANY'; reassignCandidates?: { id: number; username: string; name: string; kind: 'HUMAN' | 'AGENT' }[]; workflowId?: number; assignments?: { users: { id: number; username: string; name: string; active: boolean }[]; nodeKey?: string; unused?: boolean } | { status: number } | 'pending' } = {}) {
+function setup(opts: { memberList?: object[]; status?: number; body?: object; assignees?: typeof cur; roleUsernames?: string[]; viewStatus?: number; membersFail?: boolean; roleKey?: string | null; scope?: 'ROLE' | 'DIRECT' | 'ANY'; reassignCandidates?: { id: number; username: string; name: string; kind: 'HUMAN' | 'AGENT' }[]; workflowId?: number; assignments?: { users: { id: number; username: string; name: string; active: boolean }[]; nodeKey?: string; unused?: boolean } | { status: number } | 'pending' } = {}) {
   const posts: Record<string, unknown>[] = []
   // 직접 지정 지정표 조회 횟수(WP-2718) — workflowId 가 없으면 읽지 않는다는 것을 호출 카운터로 확인한다.
   const assignmentCalls = { count: 0 }
   // 이미 읽은 지정표를 다시 읽을 때만 실패시키는 스위치(WP-2718 후속)
-  const ctl = { failAssignments: false }
+  const ctl = { failAssignments: false, failMembers: opts.membersFail === true, membersGate: null as Promise<void> | null }
+  // 프로젝트 구성원 조회 횟수·실패 스위치(WP-2724) — membersFail 이면 처음부터 500 으로 실패하고, ctl.failMembers 를 꺼 재시도 성공을 만든다.
+  const membersCalls = { count: 0 }
   const onDone = vi.fn()
   const m = opts.roleUsernames ? { ...model, roles: [{ key: 'dev', name: '개발자', memberUsernames: opts.roleUsernames }] } : model
   const r = renderScreen(
@@ -36,7 +40,13 @@ function setup(opts: { memberList?: object[]; status?: number; body?: object; as
         // 서버 view — reassignCandidates 가 없으면 옛 응답(폴백), 있으면 LIVE 후보(WP-2691)
         http.get(`${API}/issues/7/workflow`, () =>
           opts.viewStatus ? HttpResponse.json({ message: 'x' }, { status: opts.viewStatus }) : HttpResponse.json({ runId: 1, revision: 4, currentNode: { key: 'impl', type: 'human_task', assignees: cur, ...(opts.reassignCandidates ? { reassignCandidates: opts.reassignCandidates } : {}) } })),
-        http.get(`${API}/projects/WP/members`, () => HttpResponse.json(opts.memberList ?? members)),
+        http.get(`${API}/projects/WP/members`, async () => {
+          membersCalls.count += 1
+          // 응답을 붙잡아 다시 부르는 중의 화면을 단언하게 한다(WP-2724)
+          if (ctl.membersGate) await ctl.membersGate
+          if (ctl.failMembers) return HttpResponse.json({ message: 'x' }, { status: 500 })
+          return HttpResponse.json(opts.memberList ?? members)
+        }),
         // 직접 지정 지정표(WP-2718) — DIRECT 폴백이 후보를 푸는 유일한 출처
         http.get(`${API}/workflows/:wid/assignments`, async () => {
           assignmentCalls.count += 1
@@ -53,7 +63,7 @@ function setup(opts: { memberList?: object[]; status?: number; body?: object; as
       ],
     },
   )
-  return { ...r, posts, onDone, assignmentCalls, ctl }
+  return { ...r, posts, onDone, assignmentCalls, membersCalls, ctl }
 }
 
 describe('담당 바꾸기 창', () => {
@@ -220,6 +230,68 @@ describe('담당 바꾸기 창', () => {
     const before = assignmentCalls.count
     await user.click(screen.getByRole('button', { name: '다시 시도' }))
     await waitFor(() => expect(assignmentCalls.count).toBeGreaterThan(before))
+  })
+
+  test('fallbackRole_membersFails_showsLoadError_retryKeepsErrorAndFocus_thenListsCandidates', async () => {
+    // 폴백(ROLE)에서 프로젝트 구성원 조회가 실패하면 후보를 모르는 것 — 빈 목록 대신 실패와 다시 시도를 보인다.
+    // 다시 시도 중(응답 전)에도 안내·초점이 남고 빈 목록이 비치지 않으며, 응답이 오면 후보가 나온다(WP-2724).
+    const { user, ctl, membersCalls } = setup({ viewStatus: 500, membersFail: true })
+    expect(await screen.findByRole('alert')).toHaveTextContent('후보를 불러오지 못했어요.')
+    expect(screen.queryByRole('list')).not.toBeInTheDocument()
+    expect(screen.queryByRole('link')).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: '바꾸기' })).toBeDisabled()
+    const g = gate()
+    ctl.membersGate = g.promise
+    ctl.failMembers = false
+    await clickRetryAndExpectErrorKept(user, 'reassign-load-error', () => membersCalls.count)
+    expect(screen.queryByRole('list')).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: '바꾸기' })).toBeDisabled()
+    g.release()
+    expect(await screen.findByRole('checkbox', { name: '박' })).toBeInTheDocument()
+    expect(screen.queryByText('후보를 불러오지 못했어요.')).not.toBeInTheDocument()
+  })
+
+  test('directFallback_onlyMembersFail_retryRereadsMembersOnly', async () => {
+    // 지정표는 읽었고 구성원만 실패 — 다시 시도는 실패한 구성원 조회만 다시 읽는다(WP-2724).
+    const users = [{ id: 1, username: '김', name: '김', active: true }, { id: 2, username: '박', name: '박', active: true }]
+    const { user, assignmentCalls, ctl } = setup({ roleKey: null, viewStatus: 500, workflowId: 3, assignments: { users }, membersFail: true })
+    expect(await screen.findByRole('alert')).toHaveTextContent('후보를 불러오지 못했어요.')
+    await waitFor(() => expect(assignmentCalls.count).toBe(1))
+    ctl.failMembers = false
+    await user.click(screen.getByRole('button', { name: '다시 시도' }))
+    expect(await screen.findByRole('checkbox', { name: '박' })).toBeInTheDocument()
+    expect(assignmentCalls.count).toBe(1)
+  })
+
+  test('directFallback_bothFail_retryRereadsBoth', async () => {
+    // 지정표·구성원이 둘 다 실패하면 다시 시도가 둘 다 다시 읽는다(WP-2724).
+    const { user, membersCalls, assignmentCalls } = setup({ roleKey: null, viewStatus: 500, workflowId: 3, assignments: { status: 500 }, membersFail: true })
+    expect(await screen.findByRole('alert')).toHaveTextContent('후보를 불러오지 못했어요.')
+    await waitFor(() => expect(assignmentCalls.count).toBe(1))
+    await waitFor(() => expect(membersCalls.count).toBe(1))
+    await user.click(screen.getByRole('button', { name: '다시 시도' }))
+    await waitFor(() => expect(assignmentCalls.count).toBe(2))
+    await waitFor(() => expect(membersCalls.count).toBe(2))
+  })
+
+  test('fallbackAny_membersFails_showsLoadErrorAndRetry', async () => {
+    // ANY 도 같다 — 구성원 조회 실패를 「다른 구성원이 없어요」로 읽히지 않게 한다(WP-2724).
+    setup({ scope: 'ANY', membersFail: true })
+    expect(await screen.findByRole('alert')).toHaveTextContent('후보를 불러오지 못했어요.')
+    expect(screen.getByRole('button', { name: '다시 시도' })).toBeInTheDocument()
+    expect(screen.queryByText(/바꿀 수 있는 다른 구성원이 없어요/)).not.toBeInTheDocument()
+  })
+
+  test('fallback_membersCachedThenRefetchFails_stillListsCandidates', async () => {
+    // 이미 읽은 구성원을 다시 읽다 실패해도 캐시 값으로 후보를 보인다 — 값이 없을 때만 실패로 본다(WP-2724).
+    const { queryClient, ctl, membersCalls } = setup({ viewStatus: 500 })
+    expect(await screen.findByRole('checkbox', { name: '박' })).toBeInTheDocument()
+    ctl.failMembers = true
+    const before = membersCalls.count
+    await queryClient.refetchQueries({ queryKey: memberKeys.all('WP') })
+    await waitFor(() => expect(membersCalls.count).toBeGreaterThan(before))
+    expect(screen.queryByText('후보를 불러오지 못했어요.')).not.toBeInTheDocument()
+    expect(screen.getByRole('checkbox', { name: '박' })).toBeInTheDocument()
   })
 
   test('directFallback_refetchFailsButAssignmentsCached_stillListsCandidates', async () => {
