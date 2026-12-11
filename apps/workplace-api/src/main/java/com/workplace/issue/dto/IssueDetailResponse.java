@@ -50,7 +50,54 @@ public record IssueDetailResponse(
      * 「하위 포함」 시간 합계(WP-2307) — 이 이슈 자신 + 조회자가 읽을 수 있는 하위 1단계. 읽을 수 있는 하위가 없으면 null(웹은 합계 줄을 그리지
      * 않는다).
      */
-    IssueTimeRollup timeRollup) {
+    IssueTimeRollup timeRollup,
+    /**
+     * 끊긴 AI 작업 기록(무소식·지난 예정)을 정리할 수 있는지(WP-2690) — 이슈 담당자·보고자·프로젝트 OWNER·회사 ADMIN. 작업자 본인은 행마다 달라
+     * 서버가 정리 요청에서 따로 허용한다(플래그에 넣지 않는다). 정리할 행(무소식·지난 예정)이 없으면 판정하지 않고 false 다.
+     */
+    boolean viewerCanCancelAgentWork) {
+
+  /** 정리 권한 플래그가 없던 18-인자 호환 생성자 — 기존 호출부(테스트 픽스처 등)용(viewerCanCancelAgentWork 는 false). */
+  public IssueDetailResponse(
+      IssueResponse summary,
+      String body,
+      List<IssueCommentResponse> comments,
+      List<IssueHistoryEntryResponse> history,
+      List<IssueAttachmentResponse> attachments,
+      IssueAiContext aiContext,
+      boolean viewerCanEditContent,
+      boolean viewerCanEditWorkflow,
+      boolean viewerCanDelete,
+      boolean viewerCanComment,
+      UserSummary reporter,
+      boolean viewerCanChangeReporter,
+      List<IssueRelationView> relations,
+      List<IssueExternalLinkView> externalLinks,
+      String releasedParentKey,
+      IssueScheduleSource scheduleSource,
+      boolean viewerCanLogTime,
+      IssueTimeRollup timeRollup) {
+    this(
+        summary,
+        body,
+        comments,
+        history,
+        attachments,
+        aiContext,
+        viewerCanEditContent,
+        viewerCanEditWorkflow,
+        viewerCanDelete,
+        viewerCanComment,
+        reporter,
+        viewerCanChangeReporter,
+        relations,
+        externalLinks,
+        releasedParentKey,
+        scheduleSource,
+        viewerCanLogTime,
+        timeRollup,
+        false);
+  }
 
   /** 하위 포함 합계가 없던 17-인자 호환 생성자 — 기존 호출부(테스트 픽스처 등)용(timeRollup 은 null). */
   public IssueDetailResponse(
@@ -150,6 +197,7 @@ public record IssueDetailResponse(
         key,
         scheduleSource,
         viewerCanLogTime,
-        timeRollup);
+        timeRollup,
+        viewerCanCancelAgentWork);
   }
 }

@@ -313,7 +313,9 @@ export type IssueHistoryEventType =
   // GitLab MR 열림·머지·닫힘(WP-2340) — toValue = {iid,title,url,source,target} JSON. 행위자 없는 시스템 이력.
   | 'MR_OPENED'
   | 'MR_MERGED'
-  | 'MR_CLOSED';
+  | 'MR_CLOSED'
+  // 끊긴 AI 작업 기록을 사람이 정리(취소)함(WP-2690) — toValue 는 {workerUsername, workerName, fromState} JSON.
+  | 'AGENT_WORK_CANCELED';
 
 export interface IssueHistoryEntry {
   id: number;
@@ -395,6 +397,7 @@ export interface IssueDetailResponse {
   viewerCanEditContent: boolean;   // 제목·본문 편집 가능 (멤버 또는 OPEN reporter)
   viewerCanEditWorkflow: boolean;  // 상태·우선순위·유형·담당자 변경 가능 (멤버만)
   viewerCanDelete: boolean;        // 이슈 삭제 가능 (reporter 또는 OWNER)
+  viewerCanCancelAgentWork?: boolean; // 끊긴 AI 작업 기록 정리 가능(WP-2690) — 담당자·보고자·프로젝트 OWNER·ADMIN. 작업자 본인은 웹이 행마다 더한다. 구버전 응답엔 없어 optional
   // 코멘트 작성 가능(WP-1495) — 멤버, 또는 OPEN 프로젝트가 비멤버 댓글을 허용한 경우. 구버전 서버는 undefined(작성 가능으로 둔다).
   viewerCanComment?: boolean;
   // 보고자(만든 사람) 요약 (WP-272) — 사용자 행이 없으면 null. 구버전 서버(롤링 배포 중)는 undefined 일 수 있다.

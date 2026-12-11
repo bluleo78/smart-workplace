@@ -2,6 +2,7 @@
 
 import {
   AlertTriangle,
+  Ban,
   Boxes,
   Calendar,
   Clock,
@@ -37,6 +38,7 @@ import {
 } from '../../../lib/workflow';
 import type { IssueHistoryEntry, IssueHistoryEventType, IssueScheduleSource } from '../../../types/issue';
 import {
+  formatAgentWorkCanceled,
   formatAssigneesChanged,
   formatAttachmentsChanged,
   formatComponentsChanged,
@@ -93,6 +95,8 @@ const EVENT_ICON: Record<IssueHistoryEventType, LucideIcon> = {
   MR_OPENED: GitPullRequest,
   MR_MERGED: GitPullRequest,
   MR_CLOSED: GitPullRequest,
+  // 끊긴 AI 작업 기록 정리(WP-2690) — 취소 아이콘.
+  AGENT_WORK_CANCELED: Ban,
 };
 
 // TYPE_CHANGED 페이로드는 toValue 에 {from:{id,name}, to:{id,name}} JSON.
@@ -308,6 +312,8 @@ export function IssueActivityTimeline({
                     <span>{formatTimeHistory(e.eventType, e.fromValue, e.toValue)}</span>
                   ) : e.eventType === 'MR_OPENED' || e.eventType === 'MR_MERGED' || e.eventType === 'MR_CLOSED' ? (
                     <span>{formatMrChanged(e.eventType, e.toValue)}</span>
+                  ) : e.eventType === 'AGENT_WORK_CANCELED' ? (
+                    <span>{formatAgentWorkCanceled(e.toValue)}</span>
                   ) : e.eventType === 'CUSTOM_FIELD_CHANGED' ? (
                     <span>{formatCustomFieldChanged(e.toValue)}</span>
                   ) : (

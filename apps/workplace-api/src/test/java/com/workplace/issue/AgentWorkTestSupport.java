@@ -523,6 +523,23 @@ public abstract class AgentWorkTestSupport extends IntegrationTestBase {
                 AGENT_WORK, AGENT_WORK.ISSUE_ID.eq(issueId).and(AGENT_WORK.ENDED_AT.isNull())));
   }
 
+  /**
+   * 진행 중 작업의 마지막 보고·하트비트 시각을 age 만큼 과거로 되돌린다(무소식 재현, WP-2690) — heartbeat_at 도 같이 되돌려야 무소식 판정(둘 중
+   * 늦은 쪽)이 과거로 간다.
+   */
+  protected void backdate(long issueId, long workerId, java.time.Duration age) {
+    OffsetDateTime past = OffsetDateTime.now().minus(age);
+    inTenantRun(
+        () ->
+            dsl.update(AGENT_WORK)
+                .set(AGENT_WORK.UPDATED_AT, past)
+                .set(AGENT_WORK.HEARTBEAT_AT, past)
+                .where(AGENT_WORK.ISSUE_ID.eq(issueId))
+                .and(AGENT_WORK.WORKER_ID.eq(workerId))
+                .and(AGENT_WORK.ENDED_AT.isNull())
+                .execute());
+  }
+
   /** 진행 중 작업을 지정 상태로 시드한다(기존 진행 중 작업은 종료 — 부분 유니크 때문). */
   protected void seedActive(long issueId, long workerId, String state) {
     seedActive(issueId, workerId, state, OffsetDateTime.now());

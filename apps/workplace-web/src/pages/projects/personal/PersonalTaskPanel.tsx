@@ -28,6 +28,7 @@ import {
 } from '@/components/ui/alert-dialog';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog';
+import { useAuth } from '@/hooks/useAuth';
 import { useHistoryParam } from '@/hooks/useHistoryParam';
 import { useIsMobile } from '@/hooks/useIsMobile';
 import { isIncompleteDateInput } from '@/lib/dateInput';
@@ -201,6 +202,8 @@ function PersonalTaskDetail({
 }) {
   // 조회·수정·404 판정·AI 화면 컨텍스트 등록은 모바일 전체 화면과 공유(WP-221).
   const task = usePersonalTask(projectKey, number, { quietConflict: true });
+  // 끊긴 AI 작업 정리(WP-2690) — 작업자 본인 행 판정에 쓰는 조회자.
+  const { user: me } = useAuth();
   const { q, update, data, shareTarget } = task;
   const queryClient = useQueryClient();
   // 상태 선택지 — 개인 프로젝트도 시드 상태 목록(이름)을 갖는다(WP-808).
@@ -296,7 +299,14 @@ function PersonalTaskDetail({
           {/* 왼쪽 — AI 진행 + 메모. 이 칸만 세로 스크롤한다. */}
           <div data-testid="personal-task-memo" className="min-w-0 flex-1 space-y-4 overflow-y-auto p-5">
             {/* AI 진행(WP-1372) — 팀 이슈처럼 본문 위. 진행 중 AI 작업이 없으면 그리지 않는다. 「답변 필요」 배지는 채팅 서랍을 연다. */}
-            <AgentWorkCard list={data.summary.agentWork} onOpenChat={chat.openChat} />
+            <AgentWorkCard
+              list={data.summary.agentWork}
+              onOpenChat={chat.openChat}
+              projectKey={projectKey}
+              issueNumber={number}
+              canCancel={data.viewerCanCancelAgentWork}
+              meId={me?.id}
+            />
             {/* 메모 — 팀 이슈 본문과 같은 렌더·편집(InlineEditableBody). 편집 권한은 이슈 내용 수정 권한과 같다. */}
             <section aria-label="메모" className="space-y-2">
               <h2 className="text-base leading-6 font-medium">메모</h2>

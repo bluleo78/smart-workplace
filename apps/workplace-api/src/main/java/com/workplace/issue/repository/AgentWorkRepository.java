@@ -365,6 +365,22 @@ public class AgentWorkRepository {
   }
 
   /**
+   * 끊긴 작업 정리(WP-2690) — 이슈에서 이 작업자의 진행 중 행이 지금도 무소식({@link #stale})이거나 예정 지연({@link #overdue})일 때만
+   * CANCELED 로 닫는다. 판정과 종료를 한 문장에 두어, 사람이 정리를 누르는 사이 AI 가 새로 보고한 행(updated_at 갱신)은 조건에서 빠져 닫히지 않는다.
+   * 종료 이벤트(CANCELED 스냅샷)는 {@link #end} 가 같은 문장에서 남긴다. 닫은 행 수(0 또는 1)를 돌려준다.
+   */
+  public int endActiveForWorkerIfUnresponsive(long issueId, long workerId) {
+    return end(
+        AgentWorkState.CANCELED,
+        null,
+        AGENT_WORK
+            .ISSUE_ID
+            .eq(issueId)
+            .and(AGENT_WORK.WORKER_ID.eq(workerId))
+            .and(stale().or(overdue())));
+  }
+
+  /**
    * 작업자의 모든 이슈에서 지정한 상태의 진행 중 작업만 종료한다(외부→내부 실행 방식 전환 시 영영 착수하지 않을 "시작 전" 정리). 종료한 행의 이슈 id 를 돌려준다
    * — 호출자가 그 이슈들의 화면 갱신 알림을 낸다.
    */

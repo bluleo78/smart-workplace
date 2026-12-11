@@ -30,6 +30,9 @@ export const issuesApi = {
     client.patch<IssueDetailResponse>(`/projects/${key}/issues/${number}`, data),
   remove: (key: string, number: number) =>
     client.delete<void>(`/projects/${key}/issues/${number}`),
+  /** 끊긴(무소식·지난 예정) AI 작업 기록 하나를 취소로 정리한다(WP-2690) — 200 {canceled:true}, 403·404·409. */
+  cancelAgentWork: (key: string, number: number, workerId: number) =>
+    client.post<{ canceled: boolean }>(`/projects/${key}/issues/${number}/agent-work/${workerId}/cancel`),
   /**
    * 이슈의 활성 하위 목록(WP-1038) — 다른 프로젝트 하위까지 모은다. 조회자가 읽을 수 없는 프로젝트의 하위는 싣지 않고 hiddenCount 로만 센다.
    * 같은 프로젝트 검색(parent 필터)으로는 다른 프로젝트 하위가 보이지 않아 에픽 하위 목록이 쓴다.

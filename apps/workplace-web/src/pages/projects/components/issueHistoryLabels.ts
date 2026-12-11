@@ -47,6 +47,7 @@ export const HISTORY_EVENT_LABEL: Record<IssueHistoryEventType, string> = {
   MR_OPENED: 'MR 열림',
   MR_MERGED: 'MR 머지됨',
   MR_CLOSED: 'MR 닫힘',
+  AGENT_WORK_CANCELED: '작업 기록 정리',
 };
 
 /**
@@ -55,6 +56,8 @@ export const HISTORY_EVENT_LABEL: Record<IssueHistoryEventType, string> = {
  */
 const ACTIVITY_PHRASE_OVERRIDE: Partial<Record<IssueHistoryEventType, string>> = {
   CUSTOM_FIELD_CHANGED: '필드 변경',
+  // 한 줄 활동에서는 「작업 기록 추가·수정·삭제」(시간 기록, WP-2306)와 헷갈리지 않게 AI 작업임을 밝힌다(WP-2690).
+  AGENT_WORK_CANCELED: 'AI 작업 기록 정리',
 };
 
 /**
@@ -96,6 +99,24 @@ export function formatMrChanged(type: IssueHistoryEventType, toValue: string | n
     const p = JSON.parse(toValue) as { iid?: unknown } | null;
     const iid = p && typeof p === 'object' ? p.iid : undefined;
     return typeof iid === 'number' || (typeof iid === 'string' && iid !== '') ? label.replace('MR ', `MR !${iid} `) : label;
+  } catch {
+    return label;
+  }
+}
+
+/**
+ * AGENT_WORK_CANCELED 이력 문구(WP-2690) — toValue 는 {workerUsername, workerName, fromState} JSON. 「클로드 의 작업 기록을 정리했습니다」.
+ * 이름이 없으면 username 으로, 둘 다 못 읽으면(빈 값·깨진 JSON) 종류 이름 「작업 기록 정리」만 보인다.
+ * 「의」 앞 공백은 이름 끝 글자와 무관하게 조사를 붙이는 다른 문구(「MR !1 열림」 등)와 같은 단순 표기다.
+ */
+export function formatAgentWorkCanceled(toValue: string | null): string {
+  const label = HISTORY_EVENT_LABEL.AGENT_WORK_CANCELED;
+  if (!toValue) return label;
+  try {
+    const p = JSON.parse(toValue) as { workerName?: unknown; workerUsername?: unknown } | null;
+    const pick = (v: unknown) => (typeof v === 'string' && v !== '' ? v : null);
+    const who = p && typeof p === 'object' ? (pick(p.workerName) ?? pick(p.workerUsername)) : null;
+    return who ? `${who} 의 작업 기록을 정리했습니다` : label;
   } catch {
     return label;
   }

@@ -3,6 +3,7 @@
 import { describe, expect, it } from 'vitest';
 
 import {
+  formatAgentWorkCanceled,
   formatAssigneesChanged,
   formatAttachmentsChanged,
   formatComponentsChanged,
@@ -15,6 +16,7 @@ import {
   formatStatusMigrated,
   formatTimeHistory,
   formatVersionsChanged,
+  historyEventPhrase,
   historyPriorityLabel,
   historyStatusLabel,
 } from './issueHistoryLabels';
@@ -262,5 +264,31 @@ describe('formatDependencyChanged', () => {
   it('번호가 있는 옛 형식(projectKey 없음)은 지금처럼 제목/번호로 보인다', () => {
     expect(formatDependencyChanged(payload({ number: 3, title: 't' }), 'DEPENDENCY_ADDED', 'WP')).toBe('t (차단 중) 추가');
     expect(formatDependencyChanged(payload({ number: 3 }, 'blockedBy'), 'DEPENDENCY_REMOVED', 'WP')).toBe('#3 (차단됨) 제거');
+  });
+});
+
+// WP-2690: 끊긴 AI 작업 기록을 사람이 정리했을 때의 이력 — toValue 는 {workerUsername, workerName, fromState} JSON.
+describe('formatAgentWorkCanceled', () => {
+  it('작업자 이름을 넣은 문구를 만든다', () => {
+    expect(formatAgentWorkCanceled('{"workerUsername":"a@x","workerName":"클로드","fromState":"WORKING"}')).toBe(
+      '클로드 의 작업 기록을 정리했습니다',
+    );
+  });
+
+  it('이름이 없으면 username 으로 대신한다', () => {
+    expect(formatAgentWorkCanceled('{"workerUsername":"a@x","fromState":"WORKING"}')).toBe('a@x 의 작업 기록을 정리했습니다');
+  });
+
+  it('값이 비었거나 깨진 JSON·이름 없는 값이면 「작업 기록 정리」만 보인다', () => {
+    expect(formatAgentWorkCanceled(null)).toBe('작업 기록 정리');
+    expect(formatAgentWorkCanceled('{깨짐')).toBe('작업 기록 정리');
+    expect(formatAgentWorkCanceled('{"fromState":"WORKING"}')).toBe('작업 기록 정리');
+    expect(formatAgentWorkCanceled('null')).toBe('작업 기록 정리');
+  });
+});
+
+describe('historyEventPhrase (WP-2690)', () => {
+  it('작업 기록 정리는 시간 기록(작업 기록 추가·수정·삭제)과 구분되게 AI 작업이라고 밝힌다', () => {
+    expect(historyEventPhrase('AGENT_WORK_CANCELED')).toBe('AI 작업 기록 정리');
   });
 });
