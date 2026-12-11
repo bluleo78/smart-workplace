@@ -317,7 +317,9 @@ public class ImapMailFetcher implements MailFetcher {
       if (e.getCause() instanceof CommandFailedException no) {
         NoReply reply = NoReply.of(no);
         if (reply.meansNoSuchMailbox()) {
-          return true;
+          // 리뷰 후속(#2582) /simplify: 응답 코드 없이 글로만 「없음」이면 영어 문구 추정이라, 정확한 이름의 LIST 로 한 번 더 확인한다 —
+          // 두 신호(STATUS 글·LIST 없음)가 같을 때만 정리해 일시 거절 문구가 보낸편지함 행을 지우지 않게.
+          return reply.code() != null && MISSING_CODES.contains(reply.code()) || !folder.exists();
         }
         throw reply.unchecked(no);
       }
@@ -327,18 +329,23 @@ public class ImapMailFetcher implements MailFetcher {
 
   /**
    * 메일함이 없다는 뜻의 NO 응답 글(응답 코드가 없거나 모르는 코드일 때) — 서버마다 문구가 달라 흔한 꼴을 대소문자 무시로 본다(WP-2625 5회차 지적
-   * 1·/code-review 1).
+   * 1·/code-review 1). 리뷰 후속(#2582): 「not found」·「not exist」만으로는 「NO Backend not found, try again
+   * later」 같은 일시 거절도 「없음」으로 읽혀 보낸편지함 행을 정리할 수 있어, 메일함·폴더라는 말 뒤에(사이에 이름이 들어가도 — 「Folder "Sent" not
+   * found」) 없다는 말이 오는 꼴만 본다. 「cannot open mailbox」는 잠금·권한 실패에도 쓰여 뺐다.
    */
-  private static final List<String> NO_SUCH_MAILBOX_TEXTS =
-      List.of(
-          "doesn't exist",
-          "not exist",
-          "no such mailbox",
-          "unknown mailbox",
-          "not found",
-          "could not be found",
-          "cannot open mailbox",
-          "no such folder");
+  private static final Pattern NO_SUCH_MAILBOX_TEXT =
+      Pattern.compile(
+          "\\b(mailbox|folder)\\b.*\\b(not found|does not exist|doesn't exist|could not be found)"
+              + "|\\bno such (mailbox|folder)\\b|\\bunknown (mailbox|folder)\\b",
+          Pattern.CASE_INSENSITIVE);
+
+  /**
+   * 다시 해 보라는 뜻의 말(리뷰 후속 #2582 /code-review) — 메일함 없음처럼 읽혀도(「Backend mailbox not found, try again
+   * later」) 일시 거절이라 「없음」이 아니다.
+   */
+  private static final Pattern RETRY_HINT =
+      Pattern.compile(
+          "try again|\\bretry|\\blater\\b|temporar|\\bbusy\\b|\\block", Pattern.CASE_INSENSITIVE);
 
   /** 메일함이 없다는 응답 코드(RFC 5530 NONEXISTENT, RFC 3501 TRYCREATE) — 글과 상관없이 「없음」. */
   private static final Set<String> MISSING_CODES = Set.of("NONEXISTENT", "TRYCREATE");
@@ -394,8 +401,7 @@ public class ImapMailFetcher implements MailFetcher {
       if (code != null && TRANSIENT_CODES.contains(code)) {
         return false;
       }
-      String lower = text.toLowerCase(Locale.ROOT);
-      return NO_SUCH_MAILBOX_TEXTS.stream().anyMatch(lower::contains);
+      return NO_SUCH_MAILBOX_TEXT.matcher(text).find() && !RETRY_HINT.matcher(text).find();
     }
 
     /** 「확인 못 함」 예외(/code-review 4). 서버 원문(호스트 이름 등이 들 수 있다)은 로그에만 남기고 예외 메시지는 고정 문구와 응답 코드만 싣는다. */

@@ -716,6 +716,15 @@ class MailSentTrashImapTest extends MailSyncTestSupport {
    * 돌려준다.
    */
   private boolean preSyncWithStatusNo(long[] s, String statusNo) throws Exception {
+    return preSyncWithStatusNo(s, statusNo, false);
+  }
+
+  /**
+   * 위와 같되 그 이름의 LIST(exists()) 결과를 {@code listFinds} 로 — 리뷰 후속(#2582): 글로만 「없음」일 때 LIST 로 한 번 더
+   * 확인하는지 보려고.
+   */
+  private boolean preSyncWithStatusNo(long[] s, String statusNo, boolean listFinds)
+      throws Exception {
     syncAll(s);
     greenMail.getManagers().getImapHostManager().createMailbox(boxUser(), "Custom Sent");
     greenMail
@@ -743,7 +752,7 @@ class MailSentTrashImapTest extends MailSyncTestSupport {
                         org.mockito.Mockito.doThrow(new jakarta.mail.FolderNotFoundException())
                             .when(broken)
                             .open(org.mockito.ArgumentMatchers.anyInt());
-                        org.mockito.Mockito.doReturn(false).when(broken).exists();
+                        org.mockito.Mockito.doReturn(listFinds).when(broken).exists();
                         org.mockito.Mockito.doThrow(
                                 new MessagingException(
                                     statusNo,
@@ -805,6 +814,16 @@ class MailSentTrashImapTest extends MailSyncTestSupport {
 
     assertThat(checked).isTrue();
     assertThat(sentSubjects(s[1])).isEmpty();
+  }
+
+  @Test
+  void deletePreSync_statusNoMissingText_butListFindsFolder_doesNotRetire() throws Exception {
+    // 리뷰 후속(#2582): 응답 코드 없이 글로만 「없음」이면 LIST 로 다시 확인한다 — LIST 가 폴더를 찾으면 정리하지 않는다
+    long[] s = setup();
+
+    preSyncWithStatusNo(s, "A9 NO Mailbox doesn't exist: Custom Sent", true);
+
+    assertThat(sentSubjects(s[1])).containsExactly("STATUS 거절 때 지킬 메일");
   }
 
   @Test
