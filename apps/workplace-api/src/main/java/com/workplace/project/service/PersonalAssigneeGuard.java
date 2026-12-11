@@ -73,14 +73,19 @@ public class PersonalAssigneeGuard {
    * @throws PersonalAssigneeNotAssistantException 개인 프로젝트에 개인 비서·공용 비서가 아닌 AI 를 넣으려 할 때
    */
   public void requireAllowed(ProjectRow project, Collection<AssigneeInfo> newAssignees) {
-    if (!project.isPersonal()) return;
-    List<Long> agentIds =
-        newAssignees.stream()
-            .filter(u -> UserKind.isAgent(u.kind()))
-            .map(AssigneeInfo::id)
-            .toList();
-    if (!disallowedAgents(project, agentIds).isEmpty()) {
+    if (!disallowedAmong(project, newAssignees).isEmpty()) {
       throw new PersonalAssigneeNotAssistantException();
     }
+  }
+
+  /**
+   * 주어진 사용자 중 이 개인 프로젝트에 담당으로 둘 수 없는 AI 의 id — 사람은 보지 않고 AI 만 {@link #disallowedAgents} 로 판정한다. 개인
+   * 프로젝트가 아니면 빈 집합(조회하지 않는다).
+   */
+  public Set<Long> disallowedAmong(ProjectRow project, Collection<AssigneeInfo> users) {
+    if (!project.isPersonal()) return Set.of();
+    List<Long> agentIds =
+        users.stream().filter(u -> UserKind.isAgent(u.kind())).map(AssigneeInfo::id).toList();
+    return disallowedAgents(project, agentIds);
   }
 }

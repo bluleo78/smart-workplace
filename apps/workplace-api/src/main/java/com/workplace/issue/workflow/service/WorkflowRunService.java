@@ -913,9 +913,12 @@ public class WorkflowRunService {
             .findVersionRefById(run.versionId())
             .orElseThrow(WorkflowException::notFound);
     WorkflowModel model = model(run.versionId());
+    WorkflowMemberLookup.RunActive runActive = memberLookup.runActiveOf(project);
     RunRoleMembers members =
-        assignmentLookup.membersOf(
-            model, memberLookup.activeMembersOf(project.id()), version.workflowId());
+        assignmentLookup
+            .membersOf(model, runActive.active(), version.workflowId())
+            // 개인 프로젝트의 지정 불가 AI 는 열린 노드 후보에서만 뺀다(WP-2714) — 역할·직접 지정 노드는 그대로.
+            .withOpenExcluded(runActive.openExcluded());
     return snapshot(issue, run, version.workflowId(), version.versionNo(), model, members);
   }
 
