@@ -118,8 +118,8 @@ public class WorkflowReassignService {
       throw WorkflowException.fromViolation(MoveViolation.assigneeUnchanged());
     }
     // AI 관리자가 일을 시작할 수 없는(꺼짐·새 작업 받기 꺼짐) AI 로 바꾸면 일이 멈추므로 쓰기 전에 거절한다(WP-2482).
-    // 새로 더하는 담당만 본다 — 남겨 두는 지금 담당 때문에 도울 AI 를 더하는 변경까지 막지 않게.
-    availabilityGuard.check(actorId, node, next, previous);
+    // 「이미 맡은 사람」은 이동과 같은 이슈 담당 기준이다(판정 규칙은 가드의 rejectReason).
+    availabilityGuard.check(actorId, node, next, before.issueAssignees());
 
     // 4. 쓰기
     Instant now = WorkflowRunService.now();
