@@ -65,7 +65,10 @@ export function ProjectListRow(props: RowProps) {
           {projectInitial(p.key)}
         </span>
         <span className="min-w-0">
-          <span className="block truncate text-sm font-semibold">{p.name}</span>
+          {/* 긴 이름은 truncate 로 잘리므로 전체 이름을 title 툴팁으로 보인다(WP-2731) */}
+          <span className="block truncate text-sm font-semibold" title={p.name}>
+            {p.name}
+          </span>
           <span className="block text-xs text-muted-foreground">{p.key}</span>
         </span>
       </Link>
@@ -183,7 +186,10 @@ function ProjectListRowMobile({ project: p, fav, onToggleFav }: RowProps) {
           {projectInitial(p.key)}
         </span>
         <span className="min-w-0 flex-1">
-          <span className="block truncate text-[15px] font-semibold">{p.name}</span>
+          {/* 긴 이름은 truncate 로 잘리므로 전체 이름을 title 툴팁으로 보인다(WP-2731) */}
+          <span className="block truncate text-[15px] font-semibold" title={p.name}>
+            {p.name}
+          </span>
           <span
             data-testid={`project-row-meta-${p.key}`}
             className="mt-0.5 flex items-center gap-1.5 text-xs text-muted-foreground"
