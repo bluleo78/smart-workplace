@@ -272,6 +272,12 @@ gw_older_than_min() {
   [ -n "$(find "$1" -maxdepth 0 -mmin "+$2" 2>/dev/null)" ]
 }
 
+# 경로 $1 이 마지막으로 바뀐 지 $2 분이 안 됐으면 0 — gw_older_than_min 의 짝인 긍정 판정이다. find 가 경로를 -mmin 안으로 찾았을 때만 참이라 없는 경로·find 실패·시각을 못 읽는 경우는 모두 1(「최근 아님」)이다.
+# 「낡지 않음」(! gw_older_than_min)으로 읽으면 이런 실패가 최근으로 읽혀 안 좋은 쪽(죽은 작업을 가리는 쪽)으로 기운다 — 최근이어야 뭔가를 하는 판정은 이 쪽을 쓴다(WP-2715 리뷰 후속).
+gw_newer_than_min() {
+  [ -n "$(find "$1" -maxdepth 0 -mmin "-$2" 2>/dev/null)" ]
+}
+
 # 경로가 마지막으로 바뀐 지 1분이 넘었으면 0 — 잠금의 「주인 없이 1분」 판정(gw_older_than_min 1).
 gw_older_than_1min() {
   gw_older_than_min "$1" 1
