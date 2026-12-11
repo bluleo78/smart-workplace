@@ -856,7 +856,8 @@ public class WorkflowRunService {
             questionMessageId != null,
             // onError 조치가 아닌 이동이다
             false,
-            // WP-2711: 넘겨받는 외부 AI 의 작업 행 note(「앞 노드(결과) → 지금 노드」)용 — 이름이 없으면 키로 대신한다
+            // WP-2711: 넘겨받는 외부 AI 의 작업 행 note(「앞 노드(결과) → 지금 노드」)용 — 노드 이름이 없으면 키로 대신하고, 결과
+            // 이름은 outcomeLabel 이 정한다
             new WorkflowRunWriter.Handoff(
                 WorkflowMigrationCheck.nodeName(from, from.key()),
                 WorkflowRunWriter.outcomeLabel(outcome))));

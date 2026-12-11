@@ -462,9 +462,9 @@ public class AgentWorkRepository {
       if (values.stepsTotal() != null)
         step = step.set(AGENT_WORK.STEPS_TOTAL, values.stepsTotal().shortValue());
     }
-    // note 는 종료 값(values)이 정한다 — 지우라 했으면 NULL, 새 note 가 있으면 그 값. 그 외에는 마지막 보고 note 를 유지하되, 아직 시작하지
-    // 않은
-    // 작업 예정(SUBMITTED) 행이 note 없이 곧장 닫히면 워크플로우가 남긴 「넘어온 경로」(WP-2711)는 끝난 행에 의미가 없으니 함께 지운다.
+    // note 는 종료 값(values)이 정한다 — 지우라 했으면 NULL, 새 note 가 있으면 그 값. 그 외에는 마지막 보고 note 를 유지하되,
+    // 아직 시작하지 않은 작업 예정(SUBMITTED) 행이 note 없이 곧장 닫히면 워크플로우가 남긴 「넘어온 경로」(WP-2711)는 끝난 행에 의미가
+    // 없으니 함께 지운다.
     // SET 식의 컬럼은 갱신 전 행의 값이라, 일괄 종료(이슈 완료 등)도 행마다 자기 상태로 판정한다.
     if (values != null && values.clearNote()) {
       step = step.setNull(AGENT_WORK.NOTE);
