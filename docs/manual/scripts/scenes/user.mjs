@@ -810,10 +810,12 @@ export const scenes = [
       await openDriveSpace(page);
       await byTestId(page, 'drive-new-folder').click();
       const d = dialog(page);
-      await d.getByPlaceholder('폴더 이름').fill('디자인 시안');
+      // WP-2738: 이름 칸은 placeholder 대신 보이는 라벨 「폴더 이름」으로 찾는다.
+      const nameField = d.getByLabel('폴더 이름');
+      await nameField.fill('디자인 시안');
       await capture(page, rec, 'drive-3', {
         dialog: d,
-        name: d.getByPlaceholder('폴더 이름'),
+        name: nameField,
         submit: d.getByRole('button', { name: '만들기' }),
       });
       await closeDialog(page);

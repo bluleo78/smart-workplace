@@ -52,7 +52,7 @@ routes: [/drive/recent, /drive/spaces/:spaceId, /drive/attachments, /drive/starr
 
 ![새 폴더 창](shots/user/drive-3.png){crop=dialog marks=name,submit@r}
 
-1. 폴더 이름을 넣습니다.
+1. **폴더 이름** 칸에 이름을 넣습니다.
 2. **만들기** 를 누릅니다. 지금 보고 있는 폴더 안에 새 폴더가 생깁니다.
 
 ## 파일을 정리한다
