@@ -1,5 +1,6 @@
 // 담당 바꾸기 창(WP-2242) — 후보(역할 구성원)·지금 담당 처음 체크·바꾸기 비활성·요청 본문·STALE·후보 없음 안내.
 // WP-2698: 범위 ANY — 부제·프로젝트 구성원 후보(비활성·지정 불가 제외)·빈 안내와 프로젝트 설정 링크.
+// WP-2718 후속: 지정표 조회 실패는 빈 안내 대신 실패·다시 시도, 노드 키가 지금 정의에 없거나 unused 면 맞는 문구.
 // WP-2718: view 를 못 읽은 폴백 — ROLE 은 비활성·지정 불가 제외, DIRECT 는 직접 지정 지정표에서 후보를 만들고 지정표 조회 중·실패·workflowId 없음도 지킨다.
 import { screen, waitFor, within } from '@testing-library/react'
 import { delay, http, HttpResponse } from 'msw'
@@ -18,10 +19,12 @@ const model = {
 }
 const cur = [{ id: 1, username: '김', name: '김', kind: 'HUMAN' as const }]
 
-function setup(opts: { memberList?: object[]; status?: number; body?: object; assignees?: typeof cur; roleUsernames?: string[]; viewStatus?: number; roleKey?: string | null; scope?: 'ROLE' | 'DIRECT' | 'ANY'; reassignCandidates?: { id: number; username: string; name: string; kind: 'HUMAN' | 'AGENT' }[]; workflowId?: number; assignments?: { users: { id: number; username: string; name: string; active: boolean }[] } | { status: number } | 'pending' } = {}) {
+function setup(opts: { memberList?: object[]; status?: number; body?: object; assignees?: typeof cur; roleUsernames?: string[]; viewStatus?: number; roleKey?: string | null; scope?: 'ROLE' | 'DIRECT' | 'ANY'; reassignCandidates?: { id: number; username: string; name: string; kind: 'HUMAN' | 'AGENT' }[]; workflowId?: number; assignments?: { users: { id: number; username: string; name: string; active: boolean }[]; nodeKey?: string; unused?: boolean } | { status: number } | 'pending' } = {}) {
   const posts: Record<string, unknown>[] = []
   // 직접 지정 지정표 조회 횟수(WP-2718) — workflowId 가 없으면 읽지 않는다는 것을 호출 카운터로 확인한다.
   const assignmentCalls = { count: 0 }
+  // 이미 읽은 지정표를 다시 읽을 때만 실패시키는 스위치(WP-2718 후속)
+  const ctl = { failAssignments: false }
   const onDone = vi.fn()
   const m = opts.roleUsernames ? { ...model, roles: [{ key: 'dev', name: '개발자', memberUsernames: opts.roleUsernames }] } : model
   const r = renderScreen(
@@ -37,10 +40,11 @@ function setup(opts: { memberList?: object[]; status?: number; body?: object; as
         // 직접 지정 지정표(WP-2718) — DIRECT 폴백이 후보를 푸는 유일한 출처
         http.get(`${API}/workflows/:wid/assignments`, async () => {
           assignmentCalls.count += 1
+          if (ctl.failAssignments) return HttpResponse.json({ message: 'x' }, { status: 500 })
           const a = opts.assignments
           if (a === 'pending') await delay('infinite')
           if (typeof a === 'object' && 'status' in a) return HttpResponse.json({ message: 'x' }, { status: a.status })
-          return HttpResponse.json({ roles: [], nodes: [{ key: 'impl', name: '구현', users: typeof a === 'object' && 'users' in a ? a.users : [], unused: false }], warnings: [] })
+          return HttpResponse.json({ roles: [], nodes: [{ key: typeof a === 'object' && 'nodeKey' in a && a.nodeKey ? a.nodeKey : 'impl', name: '구현', users: typeof a === 'object' && 'users' in a ? a.users : [], unused: typeof a === 'object' && 'unused' in a ? a.unused === true : false }], warnings: [] })
         }),
         http.post(`${API}/issues/7/workflow/reassign`, async ({ request }) => {
           posts.push((await request.json()) as Record<string, unknown>)
@@ -49,7 +53,7 @@ function setup(opts: { memberList?: object[]; status?: number; body?: object; as
       ],
     },
   )
-  return { ...r, posts, onDone, assignmentCalls }
+  return { ...r, posts, onDone, assignmentCalls, ctl }
 }
 
 describe('담당 바꾸기 창', () => {
@@ -207,8 +211,47 @@ describe('담당 바꾸기 창', () => {
     expect(screen.queryByText(/바꿀 수 있는 다른 구성원이 없어요/)).not.toBeInTheDocument()
   })
 
-  test('directFallback_assignmentsFails_showsGuide', async () => {
-    setup({ roleKey: null, viewStatus: 500, workflowId: 3, assignments: { status: 500 } })
+  test('directFallback_assignmentsFails_showsLoadErrorAndRetry_notEmptyGuide', async () => {
+    // 지정표 조회가 실패하면 후보를 모르는 것 — 「사람을 더해 주세요」 빈 안내로 설정을 고치러 보내지 않고 실패와 다시 시도를 보인다(WP-2718 후속).
+    const { user, assignmentCalls } = setup({ roleKey: null, viewStatus: 500, workflowId: 3, assignments: { status: 500 } })
+    expect(await screen.findByRole('alert')).toHaveTextContent('후보를 불러오지 못했어요.')
+    expect(screen.queryByText(/직접 지정에 사람을 더해 주세요\./)).not.toBeInTheDocument()
+    expect(screen.queryByRole('link', { name: '워크플로우 열기' })).not.toBeInTheDocument()
+    const before = assignmentCalls.count
+    await user.click(screen.getByRole('button', { name: '다시 시도' }))
+    await waitFor(() => expect(assignmentCalls.count).toBeGreaterThan(before))
+  })
+
+  test('directFallback_refetchFailsButAssignmentsCached_stillListsCandidates', async () => {
+    // 이미 읽은 지정표를 다시 읽다 실패해도 캐시 값으로 후보를 보인다 — 실패 화면이 쓸 수 있는 후보를 가리지 않는다(WP-2718 후속).
+    const users = [{ id: 1, username: '김', name: '김', active: true }, { id: 2, username: '박', name: '박', active: true }]
+    const { queryClient, ctl, assignmentCalls } = setup({ roleKey: null, viewStatus: 500, workflowId: 3, assignments: { users }, memberList: [member(1, '김'), member(2, '박')] })
+    expect(await screen.findByRole('checkbox', { name: '박' })).toBeInTheDocument()
+    ctl.failAssignments = true
+    const before = assignmentCalls.count
+    await queryClient.refetchQueries({ queryKey: ['workflows'] })
+    await waitFor(() => expect(assignmentCalls.count).toBeGreaterThan(before))
+    expect(screen.queryByText('후보를 불러오지 못했어요.')).not.toBeInTheDocument()
+    expect(screen.getByRole('checkbox', { name: '박' })).toBeInTheDocument()
+  })
+
+  test('directFallback_nodeMissingOrUnusedInLiveAssignments_showsStaleNodeGuide', async () => {
+    // 실행이 고정한 버전의 노드 키가 지금 지정표에 없으면(키가 바뀜) 사람을 더하라는 안내가 맞지 않다 — 맞는 문구를 보인다(WP-2718 후속).
+    setup({ roleKey: null, viewStatus: 500, workflowId: 3, assignments: { users: [], nodeKey: 'renamed' } })
+    expect(await screen.findByText(/직접 지정 노드가 아니라 후보를 찾을 수 없어요/)).toBeInTheDocument()
+    expect(screen.queryByText(/직접 지정에 사람을 더해 주세요\./)).not.toBeInTheDocument()
+  })
+
+  test('directFallback_nodeUnused_showsStaleNodeGuide_evenWithOldUsers', async () => {
+    const users = [{ id: 2, username: '박', name: '박', active: true }]
+    setup({ roleKey: null, viewStatus: 500, workflowId: 3, assignments: { users, unused: true } })
+    expect(await screen.findByText(/직접 지정 노드가 아니라 후보를 찾을 수 없어요/)).toBeInTheDocument()
+    expect(screen.queryByRole('checkbox', { name: '박' })).not.toBeInTheDocument()
+  })
+
+  test('directFallback_assignedNodeWithNoUsers_showsAddPeopleGuide', async () => {
+    // 줄이 있고 사용 중인데 지정 인원이 비었으면 그때는 사람을 더하라는 기존 안내가 맞다.
+    setup({ roleKey: null, viewStatus: 500, workflowId: 3, assignments: { users: [] } })
     expect(await screen.findByText(/직접 지정에 사람을 더해 주세요\./)).toBeInTheDocument()
   })
 

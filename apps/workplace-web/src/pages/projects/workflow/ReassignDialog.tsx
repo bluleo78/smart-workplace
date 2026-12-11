@@ -59,6 +59,9 @@ const SCOPE_COPY: Record<ReassignScope, { list: string; empty: string; linkText:
   ANY: { list: '프로젝트 구성원', empty: '바꿀 수 있는 다른 구성원이 없어요. 프로젝트에 구성원을 더해 주세요.', linkText: '프로젝트 설정', linkPath: 'settings' },
 }
 
+/** 실행이 고정한 옛 버전의 노드가 지금 워크플로우 정의에 직접 지정 노드로 없을 때의 안내(WP-2718 후속) — 사람을 더하라는 말이 맞지 않는다. */
+const STALE_NODE_COPY = '이 노드는 지금 워크플로우 정의에서 직접 지정 노드가 아니라 후보를 찾을 수 없어요. 워크플로우 담당 지정을 확인해 주세요.'
+
 function ReassignContent({ node, model, scope, ...rest }: Omit<Props, 'open' | 'onOpenChange'> & { onClose: () => void }) {
   const role = model?.roles.find((r) => r.key === node.roleKey)
   // 부제는 범위(scope)로 정한다(WP-2698) — 역할 / 노드 직접 지정(WP-2697) / 프로젝트 구성원 누구나. 없는 「담당 역할」로 읽히지 않게.
@@ -99,7 +102,13 @@ function ReassignBody({
   // 훅은 늘 부르고 id 를 undefined 로 주어 끈다(LIVE 로 풀리거나 view 로딩 중이거나 DIRECT 가 아니면 읽지 않는다).
   const directFallback = scope === 'DIRECT' && fallback
   const assignments = useWorkflowAssignments(directFallback ? workflowId : undefined)
-  const directIds = entryOf(assignments.data, 'NODE', node.key)?.users.map((u) => u.id)
+  // 지정표 줄이 없거나 unused 면(실행이 고정한 옛 버전의 노드 키가 지금 정의에서 바뀌었거나 직접 지정이 아니게 됨) 후보를 못 푼다 — 빈 안내와 가려 맞는 문구를 보인다(WP-2718 후속).
+  const directEntry = entryOf(assignments.data, 'NODE', node.key)
+  const directStale = directFallback && assignments.isSuccess && (directEntry == null || directEntry.unused)
+  const directIds = directStale ? undefined : directEntry?.users.map((u) => u.id)
+  // 지정표를 한 번도 못 읽고 실패(403·500·네트워크)했으면 후보를 모르는 것이지 「후보 없음」이 아니다 — 설정을 고치라는 빈 안내 대신 다시 읽게 한다(WP-2718 후속).
+  // 이미 읽어 둔 지정표가 있으면(편집기·앞서 연 창) 다시 읽기가 실패해도 그 값으로 후보를 보인다 — 값이 없을 때만 실패로 본다.
+  const assignmentsFailed = directFallback && workflowId != null && assignments.isError && assignments.data == null
   // 후보 — ANY 면 담당자 후보 공용 판정(assigneeCandidates): 지정 가능한(assignable !== false, WP-2639) 프로젝트 구성원, 지금 담당은 지정 불가여도 남겨 뺄 수 있게.
   // 다만 비활성은 지금 담당이어도 뺀다 — 서버는 보낸 담당이 모두 활성 구성원이어야 받는다(비활성이 섞이면 422). live 면 그 값 그대로(id·이름·종류),
   // 아니면 역할 구성원 중 프로젝트 구성원으로 풀리는 사람(대소문자 구분 없이, 서버와 같게).
@@ -123,7 +132,7 @@ function ReassignBody({
   // 후보가 지금 담당뿐(또는 없음)이면 바꿀 수 없다 — 안내와 워크플로우 열기 링크.
   // DIRECT 폴백은 지정표 조회가 끝나야(실패 포함, workflowId 가 없으면 읽을 게 없어 끝난 것) 안내를 보인다 — 조회 중에 성급히 「다른 구성원 없음」으로 읽히지 않게.
   const assignmentsSettled = !directFallback || workflowId == null || !assignments.isPending
-  const noOther = (useLive || members.isSuccess) && assignmentsSettled && !candidates.some((m) => !currentIds.includes(m.userId))
+  const noOther = (useLive || members.isSuccess) && assignmentsSettled && !assignmentsFailed && !candidates.some((m) => !currentIds.includes(m.userId))
   const copy = SCOPE_COPY[scope]
   const sameAsNow = picked.length === currentIds.length && picked.every((id) => currentIds.includes(id))
   const canSubmit = picked.length > 0 && !sameAsNow && !reassign.isPending
@@ -159,10 +168,16 @@ function ReassignBody({
   return (
     <>
       <div className="space-y-3 text-sm">
-        {noOther ? (
+        {assignmentsFailed ? (
+          <div className="space-y-1">
+            {/* 지정표를 못 읽었다 — 후보를 모르니 설정 안내 대신 실패와 다시 시도를 보인다 */}
+            <p role="alert" className="text-destructive">후보를 불러오지 못했어요.</p>
+            <Button type="button" variant="outline" size="sm" disabled={assignments.isFetching} onClick={() => void assignments.refetch()}>다시 시도</Button>
+          </div>
+        ) : noOther ? (
           <div className="space-y-1">
             {/* 범위별 안내와 링크 — 역할·직접 지정은 워크플로우 담당 지정으로, 구성원 누구나는 프로젝트 설정으로 보낸다(WP-2697·WP-2698) */}
-            <p className="text-muted-foreground">{copy.empty}</p>
+            <p className="text-muted-foreground">{directStale ? STALE_NODE_COPY : copy.empty}</p>
             <Link className="text-primary hover:underline" to={`/projects/${projectKey}/${copy.linkPath}`}>{copy.linkText}</Link>
           </div>
         ) : (
