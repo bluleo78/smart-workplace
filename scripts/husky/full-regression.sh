@@ -32,6 +32,7 @@ HOOK_DIR=$(dirname "$0")
 . "$HOOK_DIR/gate-scope.sh"
 . "$HOOK_DIR/verified-trees.sh"
 . "$HOOK_DIR/stage-record.sh"
+. "$HOOK_DIR/test-residue.sh"
 
 if [ -n "$FULL_REGRESSION_CMD" ] && [ -z "$PREPUSH_VERIFIED_FILE" ]; then
   echo "[full-regression] FULL_REGRESSION_CMD 는 테스트 전용 — PREPUSH_VERIFIED_FILE 없이 쓰면 공유 기록에 가짜 통과가 남는다" >&2
@@ -106,6 +107,8 @@ done
 echo "[full-regression] 단계:$STAGE_LINE"
 
 if [ -n "$FULL_REGRESSION_CMD" ]; then
+  # 가짜 회귀도 진짜와 같이 명령 전에 지난 테스트 찌꺼기를 지운다(WP-2702).
+  clear_test_residue
   sh -c "$FULL_REGRESSION_CMD"
 else
   # 게이트 전체를 저장소 전역 락 하나로 감싼다 — 워크트리 간 동시 실행이 겹치면 여기서 대기 (WP-98).
@@ -115,6 +118,7 @@ else
     set -e
     . "$HOOK_DIR/stage-record.sh"
     . "$HOOK_DIR/noncode.sh"
+    . "$HOOK_DIR/test-residue.sh"
     # 지금 HEAD·작업 트리가 회귀를 시작한 그 커밋과 같은가 — 락을 기다리는 동안이나 단계 도중 커밋·편집이 있었으면 기록·건너뛰기를 믿지 않는다.
     same_tree() {
       [ "$CLEAN_AT_START" = 1 ] && [ "$(git rev-parse HEAD)" = "$HEAD_AT_START" ] && git diff --quiet HEAD -- &&
@@ -195,6 +199,8 @@ else
     stage_api_gradle() {
       (cd apps/workplace-api && ./gradlew test -PnoCoverage -PtestForks=2 -x generateJooq -x jacocoTestReport --build-cache --configuration-cache) || return $?
     }
+    # 락을 잡은 뒤 단계 전에 지난 테스트 찌꺼기를 지운다 — 락 밖에서 지우면 같은 워크트리의 다른 게이트 실행 결과를 지울 수 있다(WP-2702).
+    clear_test_residue
     run_stage typecheck stage_typecheck
     if want web; then
       run_stage web-vitest stage_web_vitest
