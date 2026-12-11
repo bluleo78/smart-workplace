@@ -385,6 +385,28 @@ describe('일정 만들기·수정·삭제', () => {
     await waitFor(() => expect(screen.getByTestId(`calendar-cell-${DAY}`)).toHaveFocus())
   })
 
+  // WP-2669 리뷰 후속 — 주·일 보기 종일 칸의 「+N」 도 같다: 단추가 없으면 role=group 종일 칸으로 폴백하고, 그 칸이 초점을 받아야 한다.
+  test('주 보기 종일 「+N」 단추가 없어 종일 칸으로 폴백한 일정을 삭제해도 초점이 body 가 아니라 그 종일 칸으로 간다 (WP-2669 리뷰 후속)', async () => {
+    const DAY = '2026-06-10'
+    const dayEvents = [1, 2, 3, 4, 5].map((n) =>
+      calendarEvent({ id: n, title: `종일 ${n}`, allDay: true, startsAt: `${DAY}T00:00:00+09:00`, endsAt: '2026-06-11T00:00:00+09:00' }),
+    )
+    const { user, requests } = await renderCalendar({ events: dayEvents })
+    await user.click(screen.getByTestId('calendar-view-week-btn'))
+    await user.click(await screen.findByTestId(`calendar-more-${DAY}`))
+    const popover = await screen.findByTestId(`calendar-more-popover-${DAY}`)
+    // 팝오버가 열린 동안 「+N」 단추가 사라진 상황을 흉내 낸다 — 날짜로 찾는 표지만 지운다.
+    screen.getByTestId(`calendar-more-${DAY}`).removeAttribute('data-more-trigger')
+    await user.click(within(popover).getByTestId('calendar-more-event-5'))
+    await screen.findByTestId('calendar-event-dialog')
+    await user.click(screen.getByTestId('calendar-form-delete'))
+    await user.click(await screen.findByTestId('calendar-confirm-delete-confirm'))
+    await waitFor(() => expect(requests.deletes).toHaveLength(1))
+    await waitFor(() => expect(screen.queryByTestId('calendar-event-dialog')).not.toBeInTheDocument())
+
+    await waitFor(() => expect(document.querySelector(`[data-move-kind="day"][data-move-day="${DAY}"]`)).toHaveFocus())
+  })
+
   // WP-2606 리뷰 후속 4 — 삭제는 연 칩이 곧 사라지므로 칩에 먼저 초점을 주지 않고 바로 칸으로 보낸다.
   test('삭제 성공 뒤 초점은 사라질 칩을 거치지 않고 바로 날짜 칸으로 간다 (WP-2606 리뷰 후속)', async () => {
     const { user, requests } = await renderCalendar({ events: [calendarEvent({ id: 1 })] })

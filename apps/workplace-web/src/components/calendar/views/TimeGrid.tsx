@@ -225,6 +225,8 @@ export function TimeGrid({
               aria-label={`${dayColumnLabel(day)} 종일`}
               data-move-day={format(day, 'yyyy-MM-dd')}
               data-move-kind="day"
+              // 「+N」 팝오버에서 연 일정을 지워 「+N」 이 사라지면 초점이 이 칸으로 폴백한다 — 칸이 초점을 받을 수 있어야 body 로 떨어지지 않는다(WP-2669 리뷰 후속).
+              tabIndex={-1}
               className="flex-1 min-w-0 border-l min-h-[28px] p-0.5 space-y-0.5 select-none"
             >
               {allDayEvts.slice(0, cap.shownEvents).map((e) => (
