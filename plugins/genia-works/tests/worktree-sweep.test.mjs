@@ -973,8 +973,8 @@ test('worktree-sweep remove: 정리 도중 잠금이 다른 주인에게 넘어�
   assert.equal(r.stdout, `removed ${w}\n`);
   // 새 주인의 잠금은 그대로 남는다.
   assert.equal(readFileSync(state(main, 'sweep.lock', 'owner'), 'utf8'), 'other-owner-key\n');
-  // 임시 파일은 owner 와 상관없이 지운다.
-  assert.deepEqual(readdirSync(tmp), []);
+  // 임시 파일(mktemp 이름 tmp.*)은 owner 와 상관없이 지운다 — 다른 도구가 TMPDIR 에 남긴 파일은 보지 않는다.
+  assert.deepEqual(readdirSync(tmp).filter((n) => n.startsWith('tmp.')), []);
 });
 
 test('worktree-sweep remove: 내가 잡은 sweep.lock 은 끝날 때 풀리고, owner 파일이 없으면 오류 없이 끝나되 잠금 폴더는 남긴다 (WP-2712)', (t) => {
