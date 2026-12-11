@@ -162,6 +162,13 @@ test('계정이 없으면 「계정 없음」 안내와 숨은 h1, 탭 제목은
   renderMail('/mail', { accounts: [] })
   expect(await screen.findByTestId('mail-empty-accounts')).toBeInTheDocument()
   expect(screen.getByRole('heading', { level: 1, name: '메일' })).toBeInTheDocument()
+  // WP-2461: 데스크톱도 §B 4요소 — 제목 + 버튼 스타일 CTA(모바일과 같은 문구·이동 대상). CTA 는 Button asChild + Link 이므로 역할은 link다.
+  expect(screen.getByText('연결된 메일 계정이 없습니다')).toBeInTheDocument()
+  expect(screen.getByText('메일 계정을 연결하면 받은편지함을 여기서 볼 수 있어요.')).toBeInTheDocument()
+  expect(screen.getByRole('link', { name: '메일 계정 연결' })).toHaveAttribute('href', '/settings/mail')
+  // WP-2461 redo: 데스크톱 CTA 도 모바일과 같은 testid — 어떤 분기에서도 같은 식별자로 찾는다.
+  expect(screen.getByTestId('mail-connect-account')).toBeInTheDocument()
+  expect(screen.getByTestId('mail-connect-account').closest('a')).toHaveAttribute('href', '/settings/mail')
   await waitFor(() => expect(document.title).toBe('메일 · Gen:iA Works'))
 })
 
