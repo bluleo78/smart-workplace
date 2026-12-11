@@ -1586,6 +1586,26 @@ test('fulltest-green: 풀테스트가 도는 동안 IDLE 이 WORKING 으로 바�
   assert.ok(step2.includes('WP-2412') && step2.includes('gw-status IDLE') && step2.includes('WORKING'));
 });
 
+// WP-2715 — 이슈 키 bg-job 이 도는 동안의 gw-status IDLE 도 스크립트가 그 이슈의 WORKING 으로 바꿔 보고한다는 안내.
+test('ref-rules: 이슈 bg-job 이 도는 동안 gw-status IDLE 이 WORKING 으로 바뀐다는 안내가 있다 (WP-2715)', () => {
+  const r = workLoopRaw('ref-rules.md');
+  // 「오래 걸리는 작업」 절 안에 있어야 한다 — 다른 절의 WORKING 언급으로 통과하지 않게 절을 좁힌다.
+  const bg = section(r, '\n## 오래 걸리는 작업\n', '\n## 셸 명령\n');
+  assert.ok(bg.includes('WP-2715') && bg.includes('gw-status IDLE') && bg.includes('WORKING'));
+  // 하트비트가 나갈 때만 이슈 키를 싣는다는 것, 상한은 이슈 작업 480분(GW_STATUS_ISSUE_JOB_MAX_MIN)·풀테스트 180분(GW_STATUS_JOB_MAX_MIN)이라는 것, 서버 DRAIN·RESTART 는 이슈 작업도 HOLD 로 바꿔 낸다는 것.
+  assert.ok(bg.includes('하트비트') && bg.includes('GW_STATUS_ISSUE_JOB_MAX_MIN') && bg.includes('GW_STATUS_JOB_MAX_MIN'));
+  assert.ok(bg.includes('DRAIN') && bg.includes('RESTART') && bg.includes('HOLD'));
+  assert.ok(bg.includes('8시간') && bg.includes('3시간'));
+});
+
+test('fulltest-green: 풀테스트 bg-job 도 이슈 bg-job 과 같다는 안내가 WP-2412 문장에 붙어 있다 (WP-2715)', () => {
+  const g = workLoopRaw('fulltest-green.md');
+  const step2 = section(g, '\n2. **띄우기**', '\n3. **통과**');
+  assert.ok(step2.includes('WP-2715'));
+  // 이슈 bg-job 도 같다 — 상한·키 규칙은 ref-rules.md 를 따른다.
+  assert.ok(step2.includes('이슈 bg-job 도 같다') && step2.includes('ref-rules.md'));
+});
+
 // WP-2444 — green 을 옮긴 뒤 이번에 들어간 이슈를 update_review_notes 로 「출시 대기」 보고한다(실패해도 green 처리는 계속).
 test('fulltest-green: green 이동 뒤 출시 대기 보고를 하고 실패해도 이어 간다 (WP-2444)', () => {
   const g = workLoopRaw('fulltest-green.md');

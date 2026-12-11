@@ -3,7 +3,9 @@
 # work-loop 가 하위 에이전트로 오래 일해 report_agent_work 를 못 보내도 서버가 「반응 없음」으로 멈추지 않게, mod 가 부른다 —
 # 도구를 시작할 때(tool.call 훅, 10분 간격 판정)와, 도구가 도는 동안에는 session.start 의 공용 타이머(10분, 마지막으로 시작한 도구 기준 최대 3시간 — 10분 단위로 센다, WP-2369)가 판정한다.
 # - 응답 204(또는 200)면 성공이고 아무것도 내지 않는다. 그 밖(옛 서버 404 포함)·닿지 못함은 표준 오류에 한 줄만 알린다.
-# - 신원이 AI 키가 아니거나 이슈 키 형식이 아니면 조용히 끝난다. 어떤 경우에도 종료 0 — 하트비트 실패가 일을 막지 않는다.
+# - 신원이 AI 키가 아니거나 이슈 키 형식이 아니면 조용히 끝난다(보내지 않았으니 성공 기록도 남기지 않는다). 어떤 경우에도 종료 0 — 하트비트 실패가 일을 막지 않는다.
+# - 환경변수 GW_HEARTBEAT_OK_FILE 이 있으면 응답 200·204 를 받았을 때만 그 파일을 만들거나 갱신한다(WP-2715 리뷰 후속) — bg-job 곁 루프가 넘겨,
+#   gw-status 가 「하트비트가 실제로 나간다」를 오류 줄이 비어 있음(보내지 않고 0 으로 끝나는 경우도 비어 남는다)이 아니라 이 성공 기록으로 알게 한다.
 # 키는 gw-status 와 같은 방식(gw_identity_key·gw_api_url·GENIA_WORKS_TENANT)으로 읽고, 명령줄 인자(ps 에 보인다)·출력에 싣지 않는다.
 here=$(cd "$(dirname "$0")" && pwd)
 . "$here/gw-lib.sh"
@@ -17,7 +19,11 @@ key=$(gw_identity_key) || key=""
 gw_api_request "$key" 5 10 -X PUT -H 'Content-Type: application/json' -d "{\"issueKey\":\"$issue\"}" \
   "$(gw_api_url)/agent-runtime/me/heartbeat"
 case "$GW_CODE" in
-  200 | 204) ;;
+  200 | 204)
+    # 성공 기록 — 쓰지 못해도 일을 막지 않는다.
+    # (: 는 특수 내장이라 리다이렉션이 실패하면 셸이 끝나므로 하위 셸에서 해 종료 0 과 오류 줄 없음을 지킨다.)
+    [ -z "${GW_HEARTBEAT_OK_FILE:-}" ] || ( : > "$GW_HEARTBEAT_OK_FILE" ) 2>/dev/null
+    ;;
   *) echo "gw-heartbeat: 하트비트 실패(HTTP ${GW_CODE:-000})" >&2 ;;
 esac
 exit 0
