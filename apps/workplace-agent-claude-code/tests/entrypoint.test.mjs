@@ -391,14 +391,48 @@ test('claudeJsonLockWaitsThenFailsOnFreshLock', (t) => {
   assert.ok(existsSync(L)); // 남의 잠금은 unlock 이 지우지 않는다
 });
 
-// 숫자가 아닌 시도 횟수는 기본값으로 돌아가 — 빈 잠금이면 그래도 잡는다.
+// 숫자가 아니거나 너무 긴(산술이 넘치는) 시도 횟수는 기본값으로 돌아가 — 빈 잠금이면 그래도 잡는다.
 test('claudeJsonLockIgnoresNonNumericTries', (t) => {
   const f = fixture(t);
   const L = f.d('home', 'cj.lock');
-  for (const v of ['abc', '']) {
+  for (const v of ['abc', '', '99999999999999999999']) {
     const r = callLib({ ...f.env, GENIA_CLAUDE_JSON_LOCK_TRIES: v }, `claude_json_lock "${L}" && claude_json_unlock && [ ! -e "${L}" ]`);
     assert.equal(r.status, 0, r.stderr);
   }
+});
+
+// 앞자리 0 인 횟수(08·09)는 8진수 산술 오류 없이 10진수로 센다(WP-2725 리뷰 후속).
+test('claudeJsonLockCountsLeadingZeroTriesAsDecimal', (t) => {
+  const f = fixture(t);
+  const L = f.d('home', 'cj.lock');
+  mkdirSync(L);
+  for (const v of ['08']) {
+    const r = callLib({ ...f.env, GENIA_CLAUDE_JSON_LOCK_TRIES: v }, `claude_json_lock "${L}"`);
+    assert.equal(r.status, 1, r.stderr);
+    assert.match(r.stderr, /시간 초과/);
+    assert.doesNotMatch(r.stderr, /value too great|base/);
+  }
+  // 0 을 뗀 뒤에 길이를 본다 — 00020 은 20번(약 2초)이지 기본값 150번(15초)이 아니다.
+  const t0 = Date.now();
+  const r = callLib({ ...f.env, GENIA_CLAUDE_JSON_LOCK_TRIES: '00020' }, `claude_json_lock "${L}"`);
+  assert.equal(r.status, 1, r.stderr);
+  assert.ok(Date.now() - t0 < 10000, `${Date.now() - t0}ms`);
+  // 0 만이면 한 번만 시도한다.
+  const r0 = callLib({ ...f.env, GENIA_CLAUDE_JSON_LOCK_TRIES: '000' }, `claude_json_lock "${L}"`);
+  assert.equal(r0.status, 1, r0.stderr);
+});
+
+// 종료 신호(on_term)는 칸을 정리하기 전에 내가 쥔 ~/.claude.json 잠금부터 푼다 — 칸의 claude 가 종료하며 설정을 저장할 때 기다리지 않게(WP-2725 리뷰 후속).
+test('onTermReleasesClaudeJsonLockBeforeStoppingPanes', (t) => {
+  const f = fixture(t);
+  const L = f.d('home', 'cj.lock');
+  const r = callLib(
+    f.env,
+    `claude_json_lock "${L}" && abort_boot() { :; } && kill_disk_sweep() { :; } && stop_all() { if [ -e "${L}" ]; then echo held; else echo free; fi; } && on_term`,
+  );
+  assert.equal(r.status, 0, r.stderr);
+  assert.equal(r.stdout, 'free\n');
+  assert.ok(!existsSync(L));
 });
 
 test('claudeJsonLockTakesOverStaleLock', (t) => {
