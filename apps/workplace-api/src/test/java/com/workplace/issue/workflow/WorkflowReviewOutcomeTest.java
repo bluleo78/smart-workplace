@@ -165,8 +165,9 @@ class WorkflowReviewOutcomeTest extends IntegrationTestBase {
     var row = activeRow(issue);
     assertThat(row).isNotNull();
     assertThat(row.get(AGENT_WORK.STATE)).isEqualTo("SUBMITTED");
-    // 옛 review 라벨(머지됨)은 지워지고 WP-2711 의 「앞(결과) → 지금」 경로가 대신 남는다
-    assertThat(row.get(AGENT_WORK.NOTE)).isEqualTo("작업(next) → 후속");
+    // 옛 review 라벨(머지됨)은 지워지고 WP-2711 의 「앞(결과) → 지금」 경로가 대신 남는다 — next 결과는 정의에 이름이 없어
+    // 영문 키를 괄호에 드러내지 않고 「앞 → 지금」으로 쓴다(WP-2711 리뷰 후속)
+    assertThat(row.get(AGENT_WORK.NOTE)).isEqualTo("작업 → 후속");
   }
 
   /** 그 이슈에서 봇의 진행 중 agent_work 행. 없으면 null. */
