@@ -105,9 +105,9 @@ public class AiTaskRepository {
    *
    * <p>가족 값(WP-1800) — familyKey 는 가족 머리 id(자기가 머리면 자기 id), familyHead 는 머리면 0·하위면 1,
    * familyRank·familySortAt 은 가족 안 최소 순위·최근 정렬 시각, familySize 는 필터 적용 후 가족 행 수(1 이면 하위 없음),
-   * familyHeadNumber 는 가족 머리 이슈 번호, familyLiveAt 은 가족 안 살아 있는 작업의 마지막 보고 시각 최댓값(없으면 null),
-   * familyStale 은 머리 자신이 무소식이고 familyLiveAt 도 무소식 기준({@link AgentWorkRepository#STALE_AFTER})보다
-   * 오래됐을 때만 참.
+   * familyHeadNumber 는 가족 머리 이슈 번호, familyLiveAt 은 가족 안 각 이슈의 마지막 보고 시각(보고가 끊기지 않은 기록이 있으면 그 기록들,
+   * 없으면 살아 있는 기록 전체 — WP-2689) 최댓값(없으면 null), familyStale 은 머리 자신이 무소식이고 familyLiveAt 도 무소식
+   * 기준({@link AgentWorkRepository#STALE_AFTER})보다 오래됐을 때만 참.
    */
   public record AiTaskRow(
       IssueRow row,
@@ -203,6 +203,8 @@ public class AiTaskRepository {
     final Condition issueMine;
     final Field<Boolean> hasLiveCol;
     final Field<Integer> liveRank;
+
+    /** 살아 있는 작업의 마지막 보고 시각 — 보고가 끊기지 않은 기록이 있으면 그 기록들만, 없을 때만 끊긴 기록까지(WP-2689, 순위와 같은 집합). */
     final Field<OffsetDateTime> liveAt;
 
     /** 살아 있는 작업의 마지막 소식(보고·하트비트 중 늦은 쪽, WP-2352) — 가족 무소식 판정 전용. */
@@ -282,14 +284,16 @@ public class AiTaskRepository {
       // 끊긴 기록으로 되돌아간다(끊긴 WORKING 하나뿐이면 여전히 WORKING 으로 잡힌다).
       Condition fresh = live.andNot(AgentWorkRepository.stale());
       Condition anyFresh = DSL.condition(DSL.boolOr(fresh)); // 칩마다 다시 만들지 않고 한 번만 만든다
+      cols.add(freshFirst(c -> min(stateRankCase()).filterWhere(c), fresh, live).as("w_live_rank"));
+      // 정렬·마지막 보고 시각도 순위와 같은 기록 집합으로(WP-2689 리뷰 후속) — 끊긴 기록의 더 늦은 보고 시각이 대표(fresh) 기록 대신
+      // 정렬·화면 시각을 잡지 않게 한다.
       cols.add(
-          DSL.coalesce(
-                  min(stateRankCase()).filterWhere(fresh), min(stateRankCase()).filterWhere(live))
-              .as("w_live_rank"));
-      cols.add(max(AGENT_WORK.UPDATED_AT).filterWhere(live).as("w_live_at"));
+          freshFirst(c -> max(AGENT_WORK.UPDATED_AT).filterWhere(c), fresh, live).as("w_live_at"));
       // 마지막 소식(WP-2352) — 보고(updated_at)와 하트비트(heartbeat_at) 중 늦은 쪽. 가족 무소식 판정이 stale() 과 같은 기준으로
       // 읽는다.
       // 정렬·화면의 마지막 보고 시각(w_live_at)은 하트비트마다 흔들리면 안 되므로 따로 둔다.
+      // 이 값은 fresh 집합으로 좁히지 않는다 — 끊긴 기록의 소식은 늘 무소식 기준보다 오래돼, 모든 살아 있는 기록의 최댓값이 기준을 넘는지와
+      // fresh 기록의 최댓값이 넘는지가 같은 답이다(WP-2689 리뷰 후속에서 확인).
       cols.add(
           max(DSL.greatest(
                   AGENT_WORK.UPDATED_AT,
@@ -299,8 +303,14 @@ public class AiTaskRepository {
       cols.add(DSL.boolOr(live.and(human)).as("w_human_live"));
       if (!all) cols.add(DSL.boolOr(live.and(mine)).as("w_my_live"));
       // 살아 있는 작업 중 무소식(작업 중인데 마지막 보고가 2시간 넘게 지남)이 있는지 — 가족 머리의 무소식 판정에 쓴다(WP-1800).
+      // 순위·시각과 같은 집합 규칙(WP-2689) — 보고가 끊기지 않은 기록이 하나라도 있으면 그 기록이 대표라 무소식이 아니다.
       if (withLiveStale) {
-        cols.add(DSL.boolOr(live.and(AgentWorkRepository.stale())).as("w_live_stale"));
+        cols.add(
+            field(
+                    anyFresh
+                        .not()
+                        .and(DSL.condition(DSL.boolOr(live.and(AgentWorkRepository.stale())))))
+                .as("w_live_stale"));
       }
       // 사람 차례(WP-2265) — 바깥 ISSUE 만 참조하는 스칼라 서브쿼리(범위 조건 포함).
       Condition turnScope =
@@ -902,6 +912,15 @@ public class AiTaskRepository {
                     // 가족 최근 보고 — 살아 있는 작업이 없으면 NULL.
                     r.get(rFamilyLiveAt) == null ? null : r.get(rFamilyLiveAt).toInstant(),
                     Boolean.TRUE.equals(r.get(familyStale))));
+  }
+
+  /**
+   * 대표 기록 집합 규칙(WP-2689) — 보고가 끊기지 않은 기록(fresh)이 있으면 그 기록들로, 없을 때만 살아 있는 기록 전체로 집계한다. 순위·마지막 보고 시각이
+   * 같은 집합을 보게 한 곳에 둔다(집계 안 FILTER 에는 집계 조건을 쓸 수 없어 coalesce 로 고른다).
+   */
+  private static <T> Field<T> freshFirst(
+      java.util.function.Function<Condition, Field<T>> agg, Condition fresh, Condition live) {
+    return DSL.coalesce(agg.apply(fresh), agg.apply(live));
   }
 
   /**

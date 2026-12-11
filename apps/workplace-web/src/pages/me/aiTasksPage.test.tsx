@@ -5,8 +5,9 @@
 // e2e/pages/me/ai-tasks.spec.ts 에서 옮겼다. 폭에 따른 접기·헤더 정렬·표 넘침(@layout)·다시 시도 초점(@input)·
 // 대표 행 구조(@wiring)는 E2E 에 남는다.
 // 페이지 컴포넌트(AiDelegatedTasksPage)를 renderScreen 으로 띄운다 — 앱 셸·라우트가 필요 없다(빈 상태 「AI 배정하기」 이동은 location() 으로 본다).
-import { screen, waitFor, within } from '@testing-library/react'
+import { render, screen, waitFor, within } from '@testing-library/react'
 import { http, HttpResponse } from 'msw'
+import { MemoryRouter } from 'react-router-dom'
 import { afterEach, describe, expect, test, vi } from 'vitest'
 
 import { STALE_TOOLTIP } from '@/lib/agentWork'
@@ -28,6 +29,8 @@ import { familyRows } from '../../../e2e/fixtures/ai-tasks-family'
 import { GROUPED_ROWS } from '../../../e2e/fixtures/ai-tasks-groups'
 import { projectRows } from '../../../e2e/fixtures/ai-tasks-projects'
 import AiDelegatedTasksPage from './AiDelegatedTasksPage'
+import { AiTasksMobileList } from './aiTasks/AiTasksMobileList'
+import { AiTasksTable } from './aiTasks/AiTasksTable'
 
 const human: UserSummary = { id: 1, username: 'kim', name: '김사람', kind: 'HUMAN' }
 const LIST = '/api/v1/me/ai-tasks'
@@ -722,5 +725,23 @@ describe('AI 위임 작업 AI별 보기', () => {
   test('불러오기 실패는 오류 안내', async () => {
     renderAgents('/me/ai-tasks?view=agents', ROSTER, 500)
     expect(await screen.findByTestId('ai-agents-error')).toHaveTextContent('AI 현황을 불러오지 못했습니다')
+  })
+})
+
+// 무소식(WP-2689) — /me/ai-tasks 는 마지막 보고 칸(AgentLastReport)이 경고를 그리므로 상태 배지에는 무소식 표시를 달지 않는다(두 번 나오지 않게).
+describe('stale 대표 작업 행', () => {
+  const bot = { id: 9, username: 'bot', name: '봇', kind: 'AGENT' as const }
+  const staleIssue = () =>
+    createIssue({ id: 801, number: 21, projectKey: 'WP', assignees: [bot], agentWork: [createAgentWork({ worker: bot, state: 'WORKING', stale: true, updatedAt: minutesAgo(300) })] })
+
+  test.each([
+    ['데스크톱 표', <AiTasksTable key="t" items={[staleIssue()]} />],
+    ['모바일 목록', <AiTasksMobileList key="m" items={[staleIssue()]} />],
+  ])('%s — 배지에는 무소식 표시가 없고 마지막 보고 칸에 하나만 있다', (_n, ui) => {
+    render(<MemoryRouter>{ui}</MemoryRouter>)
+    expect(screen.queryByTestId('ai-row-801-state-stale')).toBeNull()
+    expect(screen.queryByTestId('agent-stale-mark')).toBeNull()
+    expect(screen.getAllByTitle(STALE_TOOLTIP)).toHaveLength(1)
+    expect(screen.getByTestId('ai-row-801-last')).toHaveAttribute('title', STALE_TOOLTIP)
   })
 })
