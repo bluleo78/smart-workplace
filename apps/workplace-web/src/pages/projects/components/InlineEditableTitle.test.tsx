@@ -374,3 +374,28 @@ describe('InlineEditableTitle 한글 IME (WP-331)', () => {
     expect(onSave).toHaveBeenCalledWith('수정된 제목')
   })
 })
+
+const LONG = '작업 상세 창 머리에 들어가는 아주 긴 제목입니다 말줄임으로 잘려도 호버하면 전체 제목을 볼 수 있어야 합니다 그래서 title 속성이 필요합니다 끝'
+
+describe('InlineEditableTitle 말줄임 툴팁(WP-2728)', () => {
+  it('데스크톱 한 줄 말줄임 제목은 title 로 전체 제목을 보인다', () => {
+    renderWithProviders(<InlineEditableTitle title={LONG} onSave={vi.fn()} disabled={false} />)
+    const el = screen.getByText(LONG)
+    expect(el).toHaveAttribute('title', LONG)
+    expect(el).toHaveClass('truncate')
+  })
+
+  it('제목이 바뀌면 title 도 새 제목이다', () => {
+    const { rerender } = renderWithProviders(<InlineEditableTitle title={LONG} onSave={vi.fn()} disabled={false} />)
+    rerender(<InlineEditableTitle title="새 제목" onSave={vi.fn()} disabled={false} />)
+    expect(screen.getByText('새 제목')).toHaveAttribute('title', '새 제목')
+  })
+
+  it('wrap·모바일 표시에는 title 을 달지 않는다', () => {
+    const { unmount } = renderWithProviders(<InlineEditableTitle title={LONG} onSave={vi.fn()} disabled={false} wrap />)
+    expect(screen.getByText(LONG)).not.toHaveAttribute('title')
+    unmount()
+    renderWithProviders(<InlineEditableTitle title={LONG} onSave={vi.fn()} disabled={false} commitOnBlur={false} />)
+    expect(screen.getByText(LONG)).not.toHaveAttribute('title')
+  })
+})

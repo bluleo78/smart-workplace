@@ -185,11 +185,19 @@ export function InlineEditableTitle({
   useEditBarControls(editing, { save: () => commit(), cancel, disabled }, onEditingChange);
 
   if (!editing) {
+    // 데스크톱 한 줄 말줄임 표시인가 — 정렬·말줄임 클래스·호버 툴팁이 같은 판정을 쓴다(WP-2728).
+    const truncated = commitOnBlur && !wrap;
     const display = (
       // 모바일은 긴 제목을 3줄까지 보여준다(한 줄 말줄임이면 편집에 들어가야만 전체를 읽을 수 있었다). 연필은 첫 줄 높이에 맞춘다.
       // 데스크톱 wrap(WP-462)은 줄 수 제한 없이 전부 보이고, 연필은 첫 줄 가운데(leading-8 32px 기준 mt-1.5)에 맞춘다.
-      <span className={cn('flex min-w-0 gap-1', commitOnBlur && !wrap ? 'items-center' : 'items-start')}>
-        <span className={cn(!commitOnBlur ? 'line-clamp-3 break-words' : wrap ? 'min-w-0 break-words' : 'truncate')}>{title}</span>
+      <span className={cn('flex min-w-0 gap-1', truncated ? 'items-center' : 'items-start')}>
+        {/* 말줄임(truncate)일 때만 호버로 전체 제목을 보인다 — wrap·모바일은 이미 전부(또는 3줄) 보인다(WP-2728). */}
+        <span
+          className={cn(!commitOnBlur ? 'line-clamp-3 break-words' : wrap ? 'min-w-0 break-words' : 'truncate')}
+          title={truncated ? title : undefined}
+        >
+          {title}
+        </span>
         <button
           ref={editButtonRef}
           type="button"

@@ -75,6 +75,8 @@ export function PersonalChecklistRow({ projectKey, issue }: { projectKey: string
           aria-haspopup="dialog"
           aria-expanded={isOpen}
           data-testid={`personal-task-open-${issue.number}`}
+          // 한 줄 말줄임으로 잘린 제목을 호버로 전체 확인(WP-2728, EpicSidePanel·MobileBoard 와 같은 처리).
+          title={issue.title}
           className={cn(
             'truncate rounded text-left text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
             isMobile ? 'min-w-[7rem]' : 'min-w-[8rem]',
