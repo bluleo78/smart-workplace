@@ -625,8 +625,10 @@ class WorkflowUnresponsiveTest extends IntegrationTestBase {
     runDue(t);
     assertThat(notRunningSince(bot)).isEqualTo(t);
 
-    // 실행 중으로 돌아옴 — 칸이 비고 멈추지 않는다.
+    // 실행 중으로 돌아옴 — Pod 가 이 회차 기준 10분 넘게(10분 + 1초) 계속 살아 있어 유예를 채웠으니 칸이 비고 멈추지 않는다 (WP-2756).
     setRuntime(bot, "RUN", "RUNNING");
+    setPodStartedAt(
+        bot, t.plus(Duration.ofMinutes(5)).minus(Duration.ofMinutes(10)).minusSeconds(1));
     runDue(t.plus(Duration.ofMinutes(5)));
     assertThat(notRunningSince(bot)).isNull();
     assertThat(runStatus(issue)).isEqualTo("RUNNING");
@@ -643,6 +645,36 @@ class WorkflowUnresponsiveTest extends IntegrationTestBase {
     runDue(again.plus(Duration.ofMinutes(31)));
     assertThat(runStatus(issue)).isEqualTo("SUSPENDED");
     assertThat(events(issue).getFirst().get("message").asString()).contains("깨운 뒤 31분");
+  }
+
+  @Test
+  @DisplayName(
+      "꺼진 뒤 10분 안에 짧게 복귀했다 다시 꺼지면 처음 꺼진 시각을 지켜 그 시각부터 31분에 멈춘다 — 복귀 흉내로 시계가 리셋되지 않는다 (WP-2756)")
+  void shortRecovery_keepsSince_thenPickupFromFirstStop() {
+    long bot = agent("EXTERNAL");
+    long issue = started(agentYaml(bot, "", ""));
+    agentConnectionRepository.touch(List.of(bot));
+    manageWith(bot, "STOP", "STOPPED");
+    Instant t = enteredAt(issue, "work").plus(Duration.ofMinutes(31));
+    runDue(t);
+    assertThat(notRunningSince(bot)).isEqualTo(t);
+
+    // 5분 뒤 RUNNING 이지만 Pod 는 1분 전 시작(유예 10분 안) — 칸 T 를 지키고 멈추지도 않는다.
+    Instant back = t.plus(Duration.ofMinutes(5));
+    setRuntime(bot, "RUN", "RUNNING");
+    setPodStartedAt(bot, back.minus(Duration.ofMinutes(1)));
+    runDue(back);
+    assertThat(notRunningSince(bot)).isEqualTo(t);
+    assertThat(runStatus(issue)).isEqualTo("RUNNING");
+
+    // 다시 꺼짐 — 처음 꺼진 T 에서 31분 뒤 회차에 PICKUP 으로 멈춘다. 사유 경과도 T 부터다.
+    setRuntime(bot, "STOP", "STOPPED");
+    runDue(t.plus(Duration.ofMinutes(31)));
+    assertThat(notRunningSince(bot)).isEqualTo(t);
+    assertThat(runStatus(issue)).isEqualTo("SUSPENDED");
+    JsonNode p = events(issue).getFirst();
+    assertThat(p.get("rule").asString()).isEqualTo("PICKUP");
+    assertThat(p.get("message").asString()).contains("깨운 뒤 31분");
   }
 
   @Test
@@ -694,6 +726,14 @@ class WorkflowUnresponsiveTest extends IntegrationTestBase {
     dsl.update(AGENT_RUNTIME_SETTING)
         .set(AGENT_RUNTIME_SETTING.DESIRED, desired)
         .set(AGENT_RUNTIME_SETTING.PHASE, phase)
+        .where(AGENT_RUNTIME_SETTING.AGENT_USER_ID.eq(bot))
+        .execute();
+  }
+
+  /** managed AI 의 Pod 시작 시각(started_at)을 직접 쓴다 — 회복 유예(10분) 판정 입력이다 (WP-2756). */
+  private void setPodStartedAt(long bot, Instant at) {
+    dsl.update(AGENT_RUNTIME_SETTING)
+        .set(AGENT_RUNTIME_SETTING.STARTED_AT, at.atOffset(ZoneOffset.UTC))
         .where(AGENT_RUNTIME_SETTING.AGENT_USER_ID.eq(bot))
         .execute();
   }

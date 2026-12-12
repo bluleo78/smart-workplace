@@ -5,6 +5,7 @@ import com.workplace.agentruntime.repository.AgentRuntimeSettingRepository;
 import com.workplace.agentruntime.repository.AgentRuntimeSettingRepository.Row;
 import com.workplace.global.ai.AgentRuntimeSummaries;
 import com.workplace.global.ai.AgentRuntimeSummary;
+import java.time.Duration;
 import java.time.Instant;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
@@ -23,6 +24,16 @@ import org.springframework.transaction.annotation.Transactional;
 @Service
 @RequiredArgsConstructor
 public class AgentRuntimeSummariesImpl implements AgentRuntimeSummaries {
+
+  /**
+   * 살아 있지 않게 된 시각을 비우거나 다시 세기 전에 요구하는 「계속 살아 있던 시간」(WP-2756). Kubernetes 의 CrashLoopBackOff 가 10분
+   * 이상 안정적으로 돈 컨테이너의 백오프를 초기화하는 기준과 맞춘 값이다.
+   *
+   * <p>한계: 「살아 있던 시간」은 지금 Pod 의 시작({@code started_at} = Pod {@code status.startTime})으로 잰다. Pod 가
+   * 새로 만들어지는 경우(축출·노드 유실·STOP→RUN·실패 Pod 교체)에는 정확하지만, 같은 Pod 안에서 컨테이너만 되풀이해 재시작하는 CrashLoopBackOff
+   * 는 {@code startTime} 이 바뀌지 않아 잡지 못한다(칸 추가 없이 가기로 한 범위 — 컨테이너 시작 시각 보고는 후속 과제).
+   */
+  static final Duration RECOVERY_GRACE = Duration.ofMinutes(10);
 
   private final AgentRuntimeSettingRepository settings;
 
@@ -46,30 +57,63 @@ public class AgentRuntimeSummariesImpl implements AgentRuntimeSummaries {
               paneBlocked,
               running,
               r.agentIssueKeys(),
-              // 살아 있으면 칸에 남은 값이 있어도 없는 것으로 본다(다음 recordLiveness 가 비우기 전의 틈).
+              // 살아 있으면 칸에 남은 값이 있어도 없는 것으로 본다(유예 안이면 칸이 남을 수 있는 틈).
               running || since == null ? null : since.toInstant()));
     }
     return result;
   }
 
   /**
-   * 모든 설정 행의 running 을 {@link #summariesOf} 와 같은 식으로 계산해 「살아 있지 않게 된 시각」 칸을 맞춘다(WP-2753). 살아 있는데 값이
-   * 있으면 비우고, 살아 있지 않은데 값이 없으면 {@code now} 로 기록한다. 이미 값이 있으면 처음 본 시각을 지키고, 바뀐 행만 UPDATE 한다.
+   * 모든 설정 행의 running 을 {@link #summariesOf} 와 같은 식으로 계산해 「살아 있지 않게 된 시각」 칸을 맞춘다(WP-2753·WP-2756).
+   * 칸을 쓸 때는 읽은 값과 같을 때만 쓰는 조건부 쓰기({@code setNotRunningSinceIfUnchanged})로 다른 회차·경로가 그 사이 바꾼 값을 덮지
+   * 않는다.
+   *
+   * <p>판정(행마다):
+   *
+   * <ol>
+   *   <li>살아 있고 칸에 값이 있으면 — 지금 Pod 시작({@code started_at})을 모르거나 시작 후 {@link #RECOVERY_GRACE} 이상 지났을
+   *       때만 비운다. 유예 안이면 둔다. 짧게 복귀했다 곧 다시 죽는 Pod 가 매번 값을 지워 처음 멈춘 시각을 잃지 않게 하려는 것이다(같은 Pod 안의 컨테이너
+   *       재시작은 {@code started_at} 이 안 바뀌어 잡지 못한다 — {@link #RECOVERY_GRACE} 한계 참고).
+   *   <li>살아 있지 않고 값이 없으면 {@code now} 로 기록한다.
+   *   <li>살아 있지 않고 값이 있으면 — 칸 이후 시작한 Pod({@code started_at} &gt; 칸)가 시작 후 유예 이상 살았다 꺼진 흔적(마지막 보고가
+   *       시작 + 유예 이상)이면, 샘플 사이에 한 번 회복했다 새로 멈춘 것이라 {@code now} 로 다시 센다. 아니면 처음 본 시각을 지킨다.
+   * </ol>
+   *
+   * <p>살아 있고 값이 없으면 쓰지 않는다.
    */
   @Override
   @Transactional
   public void recordLiveness(Instant now) {
     OffsetDateTime at = OffsetDateTime.ofInstant(now, ZoneOffset.UTC);
+    // 이 시각 이전에 시작한 Pod 만 「유예 이상 계속 살아 있음」 — 회차마다 한 번만 계산한다.
+    OffsetDateTime graceCutoff = at.minus(RECOVERY_GRACE);
     List<Row> rows = settings.findAll();
     for (Row r : rows) {
       boolean running = isRunning(r, paneBlocked(r));
-      boolean hasSince = r.notRunningSince() != null;
-      if (running && hasSince) {
-        settings.setNotRunningSince(r.agentUserId(), null);
-      } else if (!running && !hasSince) {
-        settings.setNotRunningSince(r.agentUserId(), at);
+      OffsetDateTime since = r.notRunningSince();
+      if (running) {
+        OffsetDateTime started = r.startedAt();
+        if (since != null && (started == null || !started.isAfter(graceCutoff))) {
+          settings.setNotRunningSinceIfUnchanged(r.agentUserId(), since, null);
+        }
+      } else if (since == null || livedThroughGraceAfter(r, since)) {
+        // 값이 없으면 처음 꺼진 시각으로, 있으면 샘플 사이 재장애로 보고 now 로 쓴다(읽은 값 `since` 와 같을 때만).
+        settings.setNotRunningSinceIfUnchanged(r.agentUserId(), since, at);
       }
     }
+  }
+
+  /**
+   * 칸({@code since}) 이후 시작한 Pod 가 시작 후 {@link #RECOVERY_GRACE} 이상 살았는지 — 마지막 보고 시각이 시작 + 유예 이상이면 참.
+   * 시각을 모르거나 칸 이전에 시작한(옛) Pod 면 거짓이다.
+   */
+  private static boolean livedThroughGraceAfter(Row r, OffsetDateTime since) {
+    OffsetDateTime started = r.startedAt();
+    OffsetDateTime reported = r.agentReportedAt();
+    return started != null
+        && started.isAfter(since)
+        && reported != null
+        && !reported.isBefore(started.plus(RECOVERY_GRACE));
   }
 
   /** 칸 막힘 = 화면 규칙 또는 적용 판정 규칙(지금 도는 Pod 기준) — 즉시 적용 중 화면 규칙이 못 보는 옛 Pod 막힘도 멈춤으로 본다. */

@@ -62,15 +62,45 @@ class AgentRuntimeSummariesLivenessTest extends IntegrationTestBase {
         .execute();
   }
 
+  /** 지금 Pod 가 시작된 시각(started_at)을 직접 쓴다 — null 이면 비운다. */
+  private void startedAt(OffsetDateTime at) {
+    dsl.update(AGENT_RUNTIME_SETTING)
+        .set(AGENT_RUNTIME_SETTING.STARTED_AT, at)
+        .where(AGENT_RUNTIME_SETTING.AGENT_USER_ID.eq(agent))
+        .execute();
+  }
+
+  /** 에이전트가 마지막으로 보고한 시각(agent_reported_at)을 직접 쓴다 — null 이면 비운다. */
+  private void reportedAt(OffsetDateTime at) {
+    dsl.update(AGENT_RUNTIME_SETTING)
+        .set(AGENT_RUNTIME_SETTING.AGENT_REPORTED_AT, at)
+        .where(AGENT_RUNTIME_SETTING.AGENT_USER_ID.eq(agent))
+        .execute();
+  }
+
   private OffsetDateTime since() {
     return settings.find(agent).map(Row::notRunningSince).orElse(null);
   }
 
-  /** 살아 있는(RUN·RUNNING) 행에 값이 남아 있으면 비운다 — 살아 있음이면 NULL. */
+  /**
+   * 살아 있는(RUN·RUNNING) 행에 값이 남아 있으면 비운다 — 살아 있음이면 NULL. 시드가 started_at 을 비워 두므로 이 테스트는 「started_at
+   * null 경로」(시작 시각을 몰라 유예를 못 재니 바로 비움)를 본다.
+   */
   @Test
   void running_clearsSince() {
     phase("RUNNING");
     settings.setNotRunningSince(agent, T0);
+
+    summaries.recordLiveness(T1.toInstant());
+
+    assertThat(since()).isNull();
+  }
+
+  /** 살아 있는 행(RUNNING)에 칸이 원래 비어 있으면 Pod 시작이 유예 안(1분 전)이어도 비어 있는 채로 둔다 — 쓰지 않는다. */
+  @Test
+  void running_noSince_staysNull() {
+    phase("RUNNING");
+    startedAt(T1.minusMinutes(1));
 
     summaries.recordLiveness(T1.toInstant());
 
@@ -95,6 +125,121 @@ class AgentRuntimeSummariesLivenessTest extends IntegrationTestBase {
 
     summaries.recordLiveness(T1.toInstant());
 
+    assertThat(since().toInstant()).isEqualTo(T0.toInstant());
+  }
+
+  /** 유예 안(AC1): 살아 있어도 Pod 시작이 10분 안이면 칸을 남긴다 — 짧은 복귀로는 처음 본 시각을 지우지 않는다. */
+  @Test
+  void running_withinGrace_keepsSince() {
+    phase("RUNNING");
+    settings.setNotRunningSince(agent, T0);
+    startedAt(T0.plusSeconds(30));
+
+    summaries.recordLiveness(T0.plusMinutes(1).toInstant());
+
+    assertThat(since().toInstant()).isEqualTo(T0.toInstant());
+  }
+
+  /** 유예 경계(AC2): 시작 + 10분 − 1초는 남기고 정각은 비운다. 비운 뒤 다시 멈추면 그 시각을 새로 기록한다. */
+  @Test
+  void running_afterGrace_clearsSince_thenStopRecordsNew() {
+    OffsetDateTime s = T0.plusMinutes(3);
+    phase("RUNNING");
+    settings.setNotRunningSince(agent, T0);
+    startedAt(s);
+
+    summaries.recordLiveness(
+        s.plus(AgentRuntimeSummariesImpl.RECOVERY_GRACE).minusSeconds(1).toInstant());
+    assertThat(since().toInstant()).isEqualTo(T0.toInstant());
+
+    summaries.recordLiveness(s.plus(AgentRuntimeSummariesImpl.RECOVERY_GRACE).toInstant());
+    assertThat(since()).isNull();
+
+    phase("STARTING");
+    summaries.recordLiveness(s.plusMinutes(20).toInstant());
+    assertThat(since().toInstant()).isEqualTo(s.plusMinutes(20).toInstant());
+  }
+
+  /**
+   * 크래시 루프(AC3): 5분 주기로 Pod 가 새로 떴다 죽어도(RUNNING 샘플은 유예 안) 처음 멈춘 시각 T0 가 끝까지 남는다. 회차마다 {@code
+   * started_at} 이 새 Pod 의 시작으로 바뀌는 경우다 — 같은 Pod 안에서 컨테이너만 재시작하면 {@code started_at} 이 안 바뀌어 이 규칙이 잡지
+   * 못한다(한계, {@code RECOVERY_GRACE} 참고).
+   */
+  @Test
+  void crashLoop_keepsFirstStoppedAt() {
+    settings.setNotRunningSince(agent, T0);
+
+    for (int i = 0; i < 5; i++) {
+      OffsetDateTime start = T0.plusMinutes(1 + 5L * i);
+      startedAt(start);
+
+      phase("RUNNING");
+      summaries.recordLiveness(start.plusMinutes(3).toInstant());
+      assertThat(since().toInstant()).isEqualTo(T0.toInstant());
+
+      phase("STARTING");
+      reportedAt(start.plusMinutes(3));
+      summaries.recordLiveness(start.plusMinutes(4).toInstant());
+      assertThat(since().toInstant()).isEqualTo(T0.toInstant());
+    }
+  }
+
+  /** 시작 시각을 모르면(AC4) 유예를 잴 수 없어 살아 있는 즉시 비운다 — 옛 동작 그대로. */
+  @Test
+  void running_startedAtNull_clearsImmediately() {
+    phase("RUNNING");
+    settings.setNotRunningSince(agent, T0);
+    startedAt(null);
+
+    summaries.recordLiveness(T0.plusMinutes(1).toInstant());
+
+    assertThat(since()).isNull();
+  }
+
+  /** 샘플 사이 재장애(AC5): 칸 이후 시작한 새 Pod 가 10분 정각 살았다 꺼졌으면 now 로 다시 센다. 같은 입력은 멱등. */
+  @Test
+  void notRunning_longLivedNewPod_restampsNow() {
+    phase("STARTING");
+    settings.setNotRunningSince(agent, T0);
+    OffsetDateTime started = T0.plusMinutes(5);
+    startedAt(started);
+    reportedAt(started.plus(AgentRuntimeSummariesImpl.RECOVERY_GRACE));
+
+    summaries.recordLiveness(T0.plusMinutes(30).toInstant());
+    assertThat(since().toInstant()).isEqualTo(T0.plusMinutes(30).toInstant());
+
+    summaries.recordLiveness(T0.plusMinutes(31).toInstant());
+    assertThat(since().toInstant()).isEqualTo(T0.plusMinutes(30).toInstant());
+  }
+
+  /** 샘플 사이 재장애 아님(AC5 뒤쪽): 10분 1초 모자라게 살았거나, 옛 Pod 이거나, 시각을 모르면 칸을 그대로 둔다. */
+  @Test
+  void notRunning_shortLivedNewPod_keepsSince() {
+    phase("STARTING");
+    settings.setNotRunningSince(agent, T0);
+    OffsetDateTime started = T0.plusMinutes(5);
+    Instant now = T0.plusMinutes(30).toInstant();
+
+    startedAt(started);
+    reportedAt(started.plus(AgentRuntimeSummariesImpl.RECOVERY_GRACE).minusSeconds(1));
+    summaries.recordLiveness(now);
+    assertThat(since().toInstant()).isEqualTo(T0.toInstant());
+
+    // 옛 Pod(started ≤ 칸): 오래 살았어도 칸 이전 시작이라 새 장애가 아니다.
+    startedAt(T0);
+    reportedAt(T0.plusMinutes(20));
+    summaries.recordLiveness(now);
+    assertThat(since().toInstant()).isEqualTo(T0.toInstant());
+
+    // 시각을 모르면 새 Pod 인지 알 수 없어 건드리지 않는다.
+    startedAt(null);
+    reportedAt(null);
+    summaries.recordLiveness(now);
+    assertThat(since().toInstant()).isEqualTo(T0.toInstant());
+
+    startedAt(started);
+    reportedAt(null);
+    summaries.recordLiveness(now);
     assertThat(since().toInstant()).isEqualTo(T0.toInstant());
   }
 
