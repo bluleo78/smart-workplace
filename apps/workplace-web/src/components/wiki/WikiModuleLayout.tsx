@@ -27,6 +27,7 @@ export function WikiModuleLayout() {
   const isMobile = useIsMobile()
   const { pathname } = useLocation()
   useRecordLastSpace()
+  useWarmWikiEditorWhenIdle()
   return (
     <>
       <ResponsiveModuleLayout sidebar={<WikiSidebar />} widthKey="wiki" rootPath={MOBILE_TABS.wiki.path} title="노트" listClassName={mobileWikiListClass} listContext={<WikiListScreenContext />} />
@@ -54,6 +55,20 @@ function WikiListScreenContext() {
   )
   useRegisterAiScreenContext(ctx)
   return null
+}
+
+/**
+ * 노트 화면에 들어오면 한가할 때 에디터 코드를 한 번 덥힌다(WP-2790) — 첫 노트 열기 클릭에 붙던 TipTap·ProseMirror 첫 실행 비용을 클릭 밖으로 옮긴다.
+ * requestIdleCallback 이 없는 환경(Safari·jsdom)에서는 건너뛰고, 화면을 떠나면 예약을 취소한다. 덥히기 실패는 노트 열기에 영향이 없다.
+ */
+function useWarmWikiEditorWhenIdle() {
+  useEffect(() => {
+    if (typeof window.requestIdleCallback !== 'function') return
+    const id = window.requestIdleCallback(() => {
+      void import('./wikiEditorWarmup').then((m) => m.warmWikiEditor()).catch(() => {})
+    }, { timeout: 4000 })
+    return () => window.cancelIdleCallback(id)
+  }, [])
 }
 
 /** 모바일 /wiki 진입 시에만 마운트 — 마지막 본 페이지의 공간(없으면 첫 공간) 목록으로 이동. 그리는 것은 없다. */

@@ -1,7 +1,7 @@
 import { useQuery } from '@tanstack/react-query'
 import { isAxiosError } from 'axios'
 import { BookOpen, FileQuestion } from 'lucide-react'
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useDeferredValue, useEffect, useMemo, useRef, useState } from 'react'
 import { Navigate, useNavigate } from 'react-router-dom'
 
 import { AiLabel } from '@/components/ai/AiLabel'
@@ -46,6 +46,9 @@ export function WikiPageView({
   recordLastVisited?: boolean
 }) {
   const { data: page, isLoading, isError, error, isSuccess, isFetching } = useWikiPage(pageId)
+  // 에디터 마운트는 미룬 값으로(WP-2790) — 조회 결과 알림은 동기 렌더라 에디터 트리 전체가 한 작업으로 그려졌다.
+  // 미룬 값은 낮은 우선순위로 다시 그려 렌더가 쪼개져 양보한다. 그동안은 skeleton 을 그대로 둔다.
+  const deferredPage = useDeferredValue(page)
   // 이번 방문에서 조회 성공을 확인했는지 — 캐시만으로는 확인하지 않고, 노트가 바뀌면(노트 없음 포함) 버린다(WP-296).
   // 렌더 중 상태 갱신(바뀌었을 때만)으로 같은 렌더에 반영한다 — effect 로 미루면 한 프레임 동안 예전 확인으로 그린다.
   const [confirmState, setConfirmState] = useState<ConfirmedLoadState>({ pageId: null, confirmed: false })
@@ -155,6 +158,8 @@ export function WikiPageView({
   if (page.spaceId !== spaceId) return <Navigate to={routes.pagePath(page.spaceId, page.id)} replace />
   // 「HTML 문서」(WP-1307)는 블록 편집기(동기화 서버) 대신 원본을 격리 iframe 으로 그리는 화면 — 서버가 동기화 접근을 409 로 막는다.
   if (isHtmlPage(page)) return <WikiHtmlDocumentView key={page.id} page={page} spaceId={spaceId} />
+  // 지연 마운트(WP-2790) — 미룬 값이 이 노트를 따라잡을 때까지 skeleton 을 유지한다(같은 노트를 다시 조회해 객체만 바뀐 때는 id 가 같아 그대로 통과).
+  if (deferredPage?.id !== page.id) return <WikiPageSkeleton testId="wiki-page-skeleton" />
   return <WikiEditor key={page.id} page={page} spaceId={spaceId} />
 }
 
