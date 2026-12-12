@@ -861,4 +861,36 @@ describe('열린 채 다른 일정 칩 열기(WP-2745)', () => {
       expect(location()).toBe('/calendar?eventId=7')
     })
   })
+
+  // 리뷰 후속(WP-2745, PR #2698 리뷰): 주소 전이가 닿기 전 렌더(editing=연 일정, 주소=앞 일정 from)에서
+  // dialogOpen 이 editing.id === eventIdParam 을 요구하면 창이 한 렌더 닫혔다 다시 열려 폼이 다시 마운트된다(초점 이동·입력 잃음).
+  // 전이 중에도 창이 마운트된 채 남아야 하므로, 칩을 누른 뒤 창 DOM 이 한 번이라도 떼어졌는지(MutationObserver)로 본다.
+  test('다른 일정 칩으로 바꾸는 동안 일정 창이 한 번도 닫히지(DOM 에서 떼어지지) 않는다', async () => {
+    const { location } = await renderOpenedA()
+
+    // 창 DOM 이 떼어지는 변이를 모은다 — 닫혔다 다시 열리면 폼(calendar-form-title)이 떼어졌다 다시 붙는다.
+    const form = screen.getByTestId('calendar-form-title')
+    let removed = false
+    const collect = (records: MutationRecord[]) => {
+      for (const r of records) {
+        r.removedNodes.forEach((n) => {
+          if (n === form || (n instanceof HTMLElement && n.contains(form))) removed = true
+        })
+      }
+    }
+    const observer = new MutationObserver(collect)
+    observer.observe(document.body, { childList: true, subtree: true })
+
+    try {
+      fireEvent.click((await screen.findAllByTestId('calendar-event-8'))[0])
+      await waitFor(() => expect(formTitle()).toBe('일정 B'))
+      await waitFor(() => expect(location()).toBe('/calendar?eventId=8'))
+      await settleQuietly()
+      // takeRecords 로 아직 전달 안 된 변이까지 모아 판정한다.
+      collect(observer.takeRecords())
+      expect(removed).toBe(false)
+    } finally {
+      observer.disconnect()
+    }
+  })
 })

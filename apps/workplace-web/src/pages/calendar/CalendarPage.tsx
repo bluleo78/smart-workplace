@@ -422,8 +422,13 @@ export function CalendarPage() {
   /* eslint-enable react-hooks/refs */
   // 수정 창 열림 — 새 일정 창은 따로 있어 여기엔 관여하지 않는다.
   // 재조회가 끝나기 전(needFetch)에는 스냅숏이 신뢰받지 않아 열지 않는다 — 결과가 와서 editing 이 갱신되면 그제야 한 번에 연다(WP-2682·WP-2686).
+  // WP-2745 리뷰 후속: 열기 전이 중 렌더(openInTransit — editing 은 연 일정, 주소는 아직 앞 일정)에서도 창을 연 채로 둔다 —
+  // editing.id === eventIdParam 만 보면 이 렌더에서 창이 한 번 닫혔다 전이가 닿으면 다시 열려 폼이 다시 마운트된다(초점 이동·입력 잃음).
   const dialogOpen =
-    eventIdParam != null && editing?.id === eventIdParam && suspendedId !== eventIdParam && !needFetch
+    eventIdParam != null &&
+    (editing?.id === eventIdParam || openInTransit) &&
+    suspendedId !== eventIdParam &&
+    !needFetch
   // 주소 전이의 refs 갱신과 「닫힘 표식」 정리(WP-2686 리뷰 3·5) — 「낡은 회차」 판정은 위 렌더 중 조정이 했고,
   // 여기서는 다음 전이를 가할 기록만 바꾼다. 표식은 전이를 확정한 뒤(지금 effect)에만 거둔다 —
   // 칩 열기는 스냅숏 바꾸기(동기)와 주소 바꾸기(전이)로 두 번 그려져, 앞 렌더에서 먼저 비우면
