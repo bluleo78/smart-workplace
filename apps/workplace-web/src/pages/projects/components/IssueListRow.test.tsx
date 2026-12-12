@@ -198,3 +198,18 @@ describe('데스크톱 목록 — 트리 하위 행(WP-2652)', () => {
     expect(screen.getByTestId('issue-row-12-parent')).toBeInTheDocument();
   });
 });
+
+// WP-2776 — 말줄임(truncate)으로 잘리는 이슈 키·제목은 호버로 전체를 읽을 수 있게 title 을 단다.
+describe('데스크톱 목록 — 잘린 키 툴팁(WP-2776)', () => {
+  it('키 칸에 전체 키를 title 로 단다(제목 링크 툴팁은 WP-2775)', () => {
+    const issue = createIssue({ number: 7, title: '아주 긴 이슈 제목' });
+    renderWithProviders(
+      <table>
+        <tbody>
+          <IssueRow issue={issue} projectKey="WP" selected={false} onToggleSelect={() => {}} columns={{ defs: [], left: [], right: [] }} />
+        </tbody>
+      </table>,
+    );
+    expect(screen.getByTestId('issue-row-7-key')).toHaveAttribute('title', 'WP-7');
+  });
+});

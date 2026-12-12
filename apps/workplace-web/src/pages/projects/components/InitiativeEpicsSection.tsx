@@ -65,7 +65,8 @@ function EpicRow({
       data-testid={`initiative-epic-row-${epic.key}`}
     >
       <span className="shrink-0 font-mono text-xs text-muted-foreground">{epic.key}</span>
-      <Link to={`/projects/${epic.projectKey}/issues/${epic.number}`} className="min-w-0 flex-1 truncate hover:underline">
+      {/* WP-2776 — 말줄임으로 잘리는 제목은 호버로 전체를 읽게 title 을 단다. */}
+      <Link to={`/projects/${epic.projectKey}/issues/${epic.number}`} className="min-w-0 flex-1 truncate hover:underline" title={epic.title}>
         {epic.title}
       </Link>
       <IssueStatusBadge status={epic.status as IssueStatus} name={epic.statusName} />
@@ -234,7 +235,8 @@ export function InitiativeEpicsSection({
                       data-testid={`initiative-open-row-${it.key}`}
                     >
                       <span className="shrink-0 font-mono text-xs text-muted-foreground">{it.key}</span>
-                      <Link to={`/projects/${it.projectKey}/issues/${it.number}`} className="min-w-0 flex-1 truncate hover:underline">
+                      {/* WP-2776 — 말줄임으로 잘리는 제목은 호버로 전체를 읽게 title 을 단다. */}
+                      <Link to={`/projects/${it.projectKey}/issues/${it.number}`} className="min-w-0 flex-1 truncate hover:underline" title={it.title}>
                         {it.title}
                       </Link>
                       <span className="shrink-0 text-xs text-muted-foreground">{it.epicKey}</span>

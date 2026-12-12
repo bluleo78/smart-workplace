@@ -252,3 +252,11 @@ describe('사이클 상세', () => {
     expect(await screen.findByText('사이클 결과를 불러오지 못했어요.')).toBeInTheDocument()
   })
 })
+
+// WP-2776 — 말줄임(truncate)으로 잘리는 이슈 제목은 호버로 전체를 읽을 수 있게 title 을 단다.
+describe('사이클 상세 — 잘린 제목 툴팁(WP-2776)', () => {
+  test('이슈 행 제목에 전체 제목을 title 로 단다', async () => {
+    open(cycleReviewApi(endedReview()))
+    expect(await screen.findByText('결제 API')).toHaveAttribute('title', '결제 API')
+  })
+})

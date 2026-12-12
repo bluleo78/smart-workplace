@@ -91,6 +91,8 @@ function ChildRow({ it, projectKey }: { it: IssueResponse; projectKey: string })
       </span>
       <Link
         to={`/projects/${childKey}/issues/${it.number}`}
+        // WP-2776 — 말줄임으로 잘리는 제목은 호버로 전체를 읽게 title 을 단다.
+        title={it.title}
         // 완료·취소 하위는 목록·카드와 같이 제목을 흐리게(취소는 삭선까지) — 상태 범주로만 정한다(WP-2101).
         // hover:underline 이 삭선을 덮지 않게 취소 제목은 호버 때 밑줄·삭선을 함께 둔다(목록 행 IssueListRow 와 같은 규칙).
         className={cn('min-w-0 flex-1 truncate hover:underline', CLOSED_TITLE_HOVER_DECORATION, issueClosedTitleClass(it.status))}

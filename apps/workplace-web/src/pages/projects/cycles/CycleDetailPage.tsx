@@ -266,6 +266,8 @@ function ReviewRow({
         <span className="shrink-0 text-xs text-muted-foreground tabular-nums">{it.key}</span>
         {/* 첫 줄은 아이콘·키·제목(제목만 말줄임). 취소된 이슈 제목은 흐리게. */}
         <span
+          // WP-2776 — 말줄임으로 잘리는 제목은 호버로 전체를 읽게 title 을 단다.
+          title={it.title}
           className={cn(
             'min-w-0 flex-1 truncate text-sm',
             !isMobile && 'basis-48',

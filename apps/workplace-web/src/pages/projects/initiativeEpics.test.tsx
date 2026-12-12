@@ -182,3 +182,17 @@ describe('이슈 상세 연결', () => {
     expect(requests.count('GET', /initiative-summary/)).toBe(0)
   })
 })
+
+// WP-2776 — 말줄임(truncate)으로 잘리는 에픽·미완료 이슈 제목은 호버로 전체를 읽을 수 있게 title 을 단다.
+describe('InitiativeEpicsSection — 잘린 제목 툴팁(WP-2776)', () => {
+  test('에픽 행·미완료 이슈 행 제목 링크에 전체 제목을 title 로 단다', async () => {
+    renderSection([
+      http.get(`${BASE}/initiative-summary`, () => HttpResponse.json(summary())),
+      http.get(`${BASE}/initiative-open-issues`, () => HttpResponse.json({ items: [openIssue(10)], nextCursor: null })),
+    ])
+    const epicRowEl = await screen.findByTestId('initiative-epic-row-CLA-2805')
+    expect(within(epicRowEl).getByRole('link', { name: '결제 개편' })).toHaveAttribute('title', '결제 개편')
+    const openRow = await screen.findByTestId('initiative-open-row-CLA-10')
+    expect(within(openRow).getByRole('link', { name: '미완료 10' })).toHaveAttribute('title', '미완료 10')
+  })
+})
