@@ -30,6 +30,7 @@ export function MessageComposer({
   archived = false,
   blockedNotice,
   ariaLabel = '채팅 메시지 작성',
+  sendDisabled = false,
 }: {
   // 첨부 사전 업로드 대상 채널.
   channelId: number
@@ -49,6 +50,8 @@ export function MessageComposer({
   blockedNotice?: string
   // 입력칸의 접근 가능한 이름 — 같은 화면에 작성기가 둘(본문·스레드 답글)일 때 구분하려 호출처가 넘긴다(WP-2518).
   ariaLabel?: string
+  // 보내기만 막는다 — 입력한 글은 남겨 복사할 수 있다(스레드 루트가 답글을 받지 못하는 경우, WP-2716). 입력기를 숨기는 disabled·blockedNotice 와 다르다.
+  sendDisabled?: boolean
 }) {
   // 첨부 초안 상태 — 파일 사전 업로드(pending) + 드라이브 링크(pendingDrive) + 개인 스페이스(드라이브 피커 시작 위치).
   // uploadFn 으로 팀 채팅 업로드 API 주입 (#358 공유 훅).
@@ -118,7 +121,7 @@ export function MessageComposer({
         disableWhenEmpty
         placeholder={MESSAGE_PLACEHOLDER}
         submitLabel={uploading ? '업로드 중…' : '보내기'}
-        submitDisabled={uploading}
+        submitDisabled={uploading || sendDisabled}
         // 서식 기호까지 센 저장 본문(마크다운) 기준 — 서버 상한과 같은 기준이다(WP-101).
         maxLength={4000}
         overLimitMessage={chatOverLimitMessage}

@@ -1,7 +1,7 @@
 // 우측 스레드 패널 — 부모 메시지 + 답글 목록 + 답글 컴포저. 부모는 채널 메시지 캐시에서 찾고,
 // 답글은 useThreadReplies. 답글 작성은 useCreateReply(낙관적).
 import { MessageSquare, X } from 'lucide-react'
-import { useEffect } from 'react'
+import { useEffect, useState } from 'react'
 
 import { MessageComposer } from '@/components/chat/MessageComposer'
 import { MessageList } from '@/components/chat/MessageList'
@@ -14,6 +14,7 @@ import { useMarkThreadRead } from '@/hooks/queries/useMarkThreadRead'
 import { useThreadReplies } from '@/hooks/queries/useThreadReplies'
 import { useIsMobile } from '@/hooks/useIsMobile'
 import { channelHashName } from '@/lib/channelHashName'
+import { isThreadParentRejected } from '@/lib/threadParentRejected'
 import { cn } from '@/lib/utils'
 import type { MessageResponse, UserKind } from '@/types/messaging'
 
@@ -34,6 +35,12 @@ interface ThreadPanelProps {
   onClose: () => void
 }
 
+/** 루트가 삭제된 것으로 알려진 경우의 안내 문구. */
+const DELETED_ROOT_NOTICE = '삭제된 메시지에는 답글을 달 수 없습니다'
+
+/** 서버가 스레드 부모로 거절했을 때의 안내 — 같은 400 이 삭제 외(다른 채널·이미 답글·없음)에도 나므로 원인을 단정하지 않는다. */
+const REJECTED_ROOT_NOTICE = '이 메시지에는 답글을 달 수 없습니다'
+
 export function ThreadPanel({ channelId, channelName, isDm = false, parent, members, me, archived, blockedNotice, canMarkRead = true, onClose }: ThreadPanelProps) {
   const isMobile = useIsMobile()
   const { data } = useThreadReplies(parent.id)
@@ -42,7 +49,13 @@ export function ThreadPanel({ channelId, channelName, isDm = false, parent, memb
   const reply = useCreateReply(channelId, parent.id, me)
   const markThreadRead = useMarkThreadRead(channelId)
   // 삭제된 루트에는 서버가 답글을 400 으로 거절하므로 작성기 대신 안내를 보인다. DM 정지 안내가 있으면 그쪽이 우선(WP-2716).
-  const composerNotice = blockedNotice ?? (parent.deleted ? '삭제된 메시지에는 답글을 달 수 없습니다' : undefined)
+  const composerNotice = blockedNotice ?? (parent.deleted ? DELETED_ROOT_NOTICE : undefined)
+  // 스레드 인박스에서 연 스레드는 루트가 채널 캐시에 없으면 인박스가 넘긴 사본(deleted:false)을 써서 삭제를 모른다.
+  // 그때 서버가 답글을 400(스레드 부모 부적합)으로 거절하면 같은 안내로 바꾼다 — 루트를 따로 읽는 단건 API 가 없어 이 쪽이 더 작고 확실하다.
+  // 작성기는 그대로 두어(교체하면 입력한 글이 사라진다) 안내만 위에 덧붙인다. 어느 루트에서 거절됐는지 id 로 들어 스레드를 바꾸면 자연히 풀린다(WP-2716).
+  const [rejectedRootId, setRejectedRootId] = useState<number | null>(null)
+  const serverRejectedRoot = rejectedRootId === parent.id
+  const rootDeleted = parent.deleted || serverRejectedRoot
 
   // 패널을 열 때 1회 + 열린 채 신호가 바뀔 때마다 읽음 처리한다 — 표시 답글 도달 수(replies.length)와
   // 내 미읽음 수(unreadReplyCount)가 따로 렌더로 도착해도(어느 순서든) 커버된다.
@@ -118,7 +131,7 @@ export function ThreadPanel({ channelId, channelName, isDm = false, parent, memb
             /* 답글 0건일 때 빈 공백 대신 안내 메시지 표시. 보관된 채널은 답글을 쓸 수 없으니 답글을 권하지 않는다(WP-843). */
             <div className="flex flex-col items-center gap-2 py-8 text-center text-sm text-muted-foreground">
               <MessageSquare className="h-6 w-6" />
-              {archived || parent.deleted ? (
+              {archived || rootDeleted ? (
                 <p>답글이 없습니다.</p>
               ) : (
                 <>
@@ -130,6 +143,11 @@ export function ThreadPanel({ channelId, channelName, isDm = false, parent, memb
           }
         />
       </div>
+      {serverRejectedRoot && !composerNotice && (
+        <p role="alert" className="border-t px-3 pt-2 text-sm text-muted-foreground" data-testid="thread-root-deleted-notice">
+          {REJECTED_ROOT_NOTICE}
+        </p>
+      )}
       <MessageComposer
         channelId={channelId}
         members={members}
@@ -137,12 +155,20 @@ export function ThreadPanel({ channelId, channelName, isDm = false, parent, memb
         // WP-2518: 본문 작성기와 입력칸 이름을 구분한다
         ariaLabel="스레드 답글 작성"
         blockedNotice={composerNotice}
+        // 거절된 루트엔 다시 보내도 같은 400 이라 보내기를 막는다. 입력한 글은 남아 복사할 수 있다.
+        sendDisabled={serverRejectedRoot}
         onSend={(body, fileIds, driveFileIds) =>
-          reply.mutateAsync({
-            body,
-            fileIds,
-            driveFileIds: driveFileIds.length ? driveFileIds : undefined,
-          })
+          reply
+            .mutateAsync({
+              body,
+              fileIds,
+              driveFileIds: driveFileIds.length ? driveFileIds : undefined,
+            })
+            .catch((err: unknown) => {
+              // 서버가 이 메시지를 스레드 부모로 거절한 400 만 안내로 바꾼다. 그대로 다시 던져 작성기가 입력(초안)을 지우지 않게 한다.
+              if (isThreadParentRejected(err)) setRejectedRootId(parent.id)
+              throw err
+            })
         }
       />
     </aside>

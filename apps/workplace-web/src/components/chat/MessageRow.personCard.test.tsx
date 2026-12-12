@@ -223,4 +223,21 @@ describe('삭제된 메시지의 스레드 진입 (WP-2716)', () => {
     renderRow({ onOpenThread: vi.fn() })
     expect(screen.getByTestId('message-reply-11')).toBeInTheDocument()
   })
+
+  // 보일 단추가 하나도 없으면 툴바 상자를 그리지 않는다 — 호버에 빈 테두리·그림자 상자가 뜨던 회귀.
+  test('반응 없는 남의 삭제된 메시지는 툴바 상자를 그리지 않는다 (WP-2716)', () => {
+    renderRow({ messageOverride: { deleted: true, reactions: [] }, onOpenThread: vi.fn() })
+    expect(screen.queryByTestId('message-toolbar-11')).toBeNull()
+  })
+
+  test('반응이 있는 삭제된 메시지는 「반응한 사람 보기」 때문에 툴바가 남는다 (WP-2716)', () => {
+    renderRow({ messageOverride: { deleted: true, reactions: [{ emoji: '👍', count: 1, reactedByMe: false }] as never }, onOpenThread: vi.fn() })
+    expect(screen.getByTestId('message-toolbar-11')).toBeInTheDocument()
+    expect(screen.getByTestId('message-reactors-11')).toBeInTheDocument()
+  })
+
+  test('대조: 미삭제 메시지는 툴바가 있다 (WP-2716)', () => {
+    renderRow({ onOpenThread: vi.fn() })
+    expect(screen.getByTestId('message-toolbar-11')).toBeInTheDocument()
+  })
 })

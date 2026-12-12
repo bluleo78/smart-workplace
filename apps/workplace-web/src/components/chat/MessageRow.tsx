@@ -203,14 +203,20 @@ export function MessageRow({
   const linkMenuTarget = !touchShell && !isPending && !m.deleted ? linkTarget : undefined
 
   // 터치 셸에선 툴바 자체를 그리지 않는다 — 같은 작업은 길게 누르기 시트가 맡는다(탭 한 번으로 툴바가 뜨던 #884 터치 경로 대체).
-  const toolbar = !isEditing && !touchShell && (
+  // 툴바 단추별 표시 조건 — JSX 와 아래 hasToolbarButtons 가 같은 값을 쓰게 한 번만 계산한다(WP-2716).
+  const showEmoji = !isPending && !readOnly && !m.deleted // 낙관적 미확정(id<0)·읽기 전용·삭제된 메시지엔 리액션 불가(WP-665)
+  const showReactors = !isPending && m.reactions.length > 0 // 반응한 사람 보기(WP-106)
+  const showThread = !!onOpenThread && !isPending && !m.deleted // 삭제된 메시지는 스레드를 열 수 없다(서버 400)
+  // 보일 단추가 하나도 없으면(반응 없는 남의 삭제된 메시지 등) 툴바 상자를 그리지 않는다 — 빈 테두리·그림자 상자가 호버에 뜨던 것을 막는다.
+  const hasToolbarButtons = showEmoji || showReactors || showThread || canEdit || !!linkMenuTarget
+  const toolbar = !isEditing && !touchShell && hasToolbarButtons && (
     <div
       data-testid={`message-toolbar-${m.id}`}
       data-message-toolbar=""
       className={`${toolbarPosition} ${MESSAGE_TOOLBAR_CLASS}`}
     >
       {/* 낙관적 미확정 메시지(id<0)엔 리액션 불가 — 음수 id 로 POST 하면 실패하므로 숨김. 삭제된 메시지도 서버가 새 리액션을 거절한다(WP-665). */}
-      {!isPending && !readOnly && !m.deleted && (
+      {showEmoji && (
         <EmojiPicker
           testIdPrefix={`message-${m.id}`}
           onPick={onToggleReaction}
@@ -218,7 +224,7 @@ export function MessageRow({
       )}
       {/* 반응한 사람 보기(WP-106) — 호버 카드 안 링크는 키보드로 닿지 않고(Radix 가 tabindex=-1), 넓은 터치 기기엔 호버가 없어
           툴바(키보드 포커스·터치 탭으로 드러남)에 같은 경로를 둔다. 첫 이모지 탭으로 연다. 반응이 있는 확정 메시지만. */}
-      {!isPending && m.reactions.length > 0 && (
+      {showReactors && (
         <Button
           size="icon"
           variant="ghost"
@@ -232,7 +238,7 @@ export function MessageRow({
         </Button>
       )}
       {/* 삭제된 메시지는 스레드를 열 수 없다(서버 400) — 단추를 숨긴다. 이미 달린 답글 링크는 따로 남는다(WP-2716). */}
-      {onOpenThread && !isPending && !m.deleted && (
+      {showThread && (
         <Button
           size="icon"
           variant="ghost"

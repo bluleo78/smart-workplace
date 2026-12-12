@@ -1,7 +1,8 @@
 // WP-1470(그룹 DM 스레드 미읽음 배지 잔존) 회귀 테스트 — 열려 둔 패널에 답글이 "표시"되면 스레드 읽음 처리가 다시 발화해야 한다.
 // 수정 전 코드는 읽음 효과 deps 가 [parent.id] 뿐이라 답글 도착이 트리거가 아니었다(수정 본체는 Task 2 소유 — 이 파일은 계약을 고정만 한다).
 // 데이터 훅은 vi.mock 으로 끊고, 이중(double)은 실제 훅 계약(미읽음 ≤0 이면 생략)을 미러링해 "유효 발화"만 기록한다.
-import { screen } from '@testing-library/react'
+import { fireEvent, screen, waitFor } from '@testing-library/react'
+import { AxiosError } from 'axios'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type { MentionCandidate } from '@/components/mentions/types'
@@ -13,6 +14,7 @@ import { ThreadPanel } from './ThreadPanel'
 const mocks = vi.hoisted(() => ({
   replies: [] as MessageResponse[],
   markThreadRead: vi.fn(),
+  replyMutate: vi.fn(),
 }))
 
 // 답글 목록은 호출마다 현재 mocks.replies 를 그대로 돌려준다 — 도달 수를 시험을 바꿔 제어.
@@ -33,7 +35,7 @@ vi.mock('@/hooks/queries/useMarkThreadRead', () => ({
 }))
 
 vi.mock('@/hooks/queries/useCreateReply', () => ({
-  useCreateReply: () => ({ mutateAsync: vi.fn() }),
+  useCreateReply: () => ({ mutateAsync: mocks.replyMutate }),
 }))
 
 // 패널이 그리는 자식은 관심사가 아니다 — 답글 "표시 수"는 성분이 계산해 효과에 넣으므로, 프로바이더 무거운 실제
@@ -43,8 +45,18 @@ vi.mock('@/components/chat/MessageList', () => ({
   MessageList: ({ messages, emptyState }: { messages: unknown[]; emptyState?: React.ReactNode }) => (messages.length === 0 ? (emptyState ?? null) : null),
 }))
 vi.mock('@/components/chat/MessageComposer', () => ({
-  MessageComposer: ({ ariaLabel, blockedNotice }: { ariaLabel?: string; blockedNotice?: string }) =>
-    blockedNotice ? <p>{blockedNotice}</p> : <textarea aria-label={ariaLabel} />,
+  MessageComposer: ({ ariaLabel, blockedNotice, onSend, sendDisabled }: { ariaLabel?: string; blockedNotice?: string; sendDisabled?: boolean; onSend?: (b: string, f: number[], d: number[]) => Promise<unknown> | void }) =>
+    blockedNotice ? (
+      <p>{blockedNotice}</p>
+    ) : (
+      <>
+        <textarea aria-label={ariaLabel} defaultValue="쓰던 답글" />
+        {/* 실제 작성기처럼 전송 실패(reject)는 삼키고 초안(위 textarea)을 그대로 둔다 */}
+        <button type="button" disabled={sendDisabled} onClick={() => void Promise.resolve(onSend?.('쓰던 답글', [], [])).catch(() => {})}>
+          보내기
+        </button>
+      </>
+    ),
 }))
 
 function makeParent(overrides: { id?: number; unreadReplyCount?: number; deleted?: boolean } = {}) {
@@ -213,5 +225,52 @@ describe('ThreadPanel 삭제된 루트 (WP-2716)', () => {
     renderPanel()
     expect(screen.getByRole('textbox', { name: '스레드 답글 작성' })).toBeTruthy()
     expect(screen.getByText('첫 번째 답글을 남겨보세요.')).toBeTruthy()
+  })
+})
+
+// 인박스에서 연 스레드는 루트 사본이 deleted:false 라 작성기가 남는다 — 서버 400 을 받으면 안내로 바꾸되 입력한 글은 버리지 않는다.
+describe('ThreadPanel 서버가 거절한 루트 (WP-2716)', () => {
+  const NOTICE = '이 메시지에는 답글을 달 수 없습니다'
+  function rejection(status: number, message: string) {
+    return new AxiosError('fail', 'ERR_BAD_REQUEST', undefined, undefined, {
+      status,
+      data: { message },
+    } as never)
+  }
+  beforeEach(() => {
+    vi.clearAllMocks()
+    mocks.replies = []
+  })
+
+  it('스레드 부모 부적합 400 이면 안내를 보이고 작성기와 입력은 남긴다', async () => {
+    mocks.replyMutate.mockRejectedValue(rejection(400, '스레드를 달 수 없는 메시지입니다 — 없거나 삭제됐거나 다른 채널의 메시지이거나 이미 답글입니다'))
+    renderPanel()
+    expect(screen.queryByText(NOTICE)).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: '보내기' }))
+    await waitFor(() => expect(screen.getByText(NOTICE)).toBeTruthy())
+    const box = screen.getByRole('textbox', { name: '스레드 답글 작성' }) as HTMLTextAreaElement
+    expect(box.value).toBe('쓰던 답글')
+    expect(screen.getByText('답글이 없습니다.')).toBeTruthy()
+    // 같은 400 이 다시 나지 않게 보내기는 막힌다 — 두 번째로 눌러도 요청이 가지 않는다.
+    expect((screen.getByRole('button', { name: '보내기' }) as HTMLButtonElement).disabled).toBe(true)
+    fireEvent.click(screen.getByRole('button', { name: '보내기' }))
+    expect(mocks.replyMutate).toHaveBeenCalledTimes(1)
+  })
+
+  it('다른 400(본문 검증 등)은 안내로 바꾸지 않는다', async () => {
+    mocks.replyMutate.mockRejectedValue(rejection(400, '본문이 비어 있습니다'))
+    renderPanel()
+    fireEvent.click(screen.getByRole('button', { name: '보내기' }))
+    await waitFor(() => expect(mocks.replyMutate).toHaveBeenCalled())
+    expect(screen.queryByText(NOTICE)).toBeNull()
+  })
+
+  it('다른 스레드로 바뀌면 안내가 풀린다', async () => {
+    mocks.replyMutate.mockRejectedValue(rejection(400, '스레드를 달 수 없는 메시지입니다'))
+    const { rerender } = renderPanel()
+    fireEvent.click(screen.getByRole('button', { name: '보내기' }))
+    await waitFor(() => expect(screen.getByText(NOTICE)).toBeTruthy())
+    rerender(panelElement({ parent: makeParent({ id: 2 }) }))
+    expect(screen.queryByText(NOTICE)).toBeNull()
   })
 })

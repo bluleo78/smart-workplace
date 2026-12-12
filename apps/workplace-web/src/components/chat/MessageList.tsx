@@ -28,7 +28,7 @@ import { useUpdateMessage } from '@/hooks/queries/useUpdateMessage'
 import { useIsTouchShell } from '@/hooks/useIsTouchShell'
 import { useListFocusRescue } from '@/hooks/useListFocusRescue'
 import { useMessageListLongPress } from '@/hooks/useMessageListLongPress'
-import { useMessageSheet } from '@/hooks/useMessageSheet'
+import { useCloseSheetWhenUnopenable, useMessageSheet } from '@/hooks/useMessageSheet'
 import { useProgressiveRows } from '@/hooks/useProgressiveRows'
 import { type ToolbarRowProps, useToolbarReveal } from '@/hooks/useToolbarReveal'
 import { CATCHUP_TOP_ANCHOR_ID } from '@/lib/chatEntryAnchor'
@@ -330,6 +330,8 @@ export function MessageList({ messages, channelId, currentUserId, members, onOpe
     openReactors,
   )
   const target = sheet.target
+  // 열린 시트의 대상이 실시간으로 삭제돼 열 작업이 없어지면 시트를 닫는다(WP-2716).
+  useCloseSheetWhenUnopenable(sheet, sheetOpenable)
   // 읽은 사람 얼굴을 붙일 자리(메시지 id → 사람들) — 사람마다 그 사람이 읽은 내 마지막 메시지 한 곳(WP-1176).
   // 툴바 hover·시트 상태로 자주 다시 그리므로 메시지·읽음 위치가 바뀔 때만 다시 계산한다.
   const readers = useMemo(
