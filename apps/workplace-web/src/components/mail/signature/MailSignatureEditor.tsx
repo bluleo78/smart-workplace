@@ -14,7 +14,7 @@ import { ACCEPTED_IMAGE_TYPES } from '@/lib/imageUpload';
 import { toPastedSignatureHtml } from '@/lib/mailSignaturePaste';
 
 import { LinkUrlDialog } from '../MailComposer';
-import { applyLink } from '../mailEditorLink';
+import { applyLink, LINK_URL_ERROR_MESSAGE } from '../mailEditorLink';
 import { ToolbarButton } from '../MailToolbarButton';
 import { signatureEditorExtensions } from './signatureEditorExtensions';
 
@@ -78,6 +78,8 @@ export const MailSignatureEditor = forwardRef<MailSignatureEditorHandle, MailSig
   function MailSignatureEditor({ initialHtml, onChange, onRichPaste }, ref) {
     const [linkDialog, setLinkDialog] = useState(false);
     const [linkUrl, setLinkUrl] = useState('');
+    /** 링크 주소 오류 문구 — 작성창과 같이, 거절된 주소를 확인했을 때만 채운다(WP-2710). */
+    const [linkError, setLinkError] = useState<string | null>(null);
     const fileInputRef = useRef<HTMLInputElement>(null);
     // editorProps·onUpdate 는 에디터를 만들 때 한 번 정해지므로 최신 콜백을 ref 로 넘긴다.
     const onChangeRef = useRef(onChange);
@@ -165,17 +167,24 @@ export const MailSignatureEditor = forwardRef<MailSignatureEditorHandle, MailSig
       }
     }
 
-    /** 링크 대화상자를 닫고 입력값을 비운다. */
+    /** 링크 대화상자를 닫고 입력값·오류를 비운다. */
     function closeLinkDialog() {
       setLinkDialog(false);
       setLinkUrl('');
+      setLinkError(null);
     }
 
-    /** 링크 대화상자 확인 — 닫고 작성창과 같은 규칙(applyLink)으로 링크를 걸거나 푼다. */
+    /** 주소 입력이 바뀌면 이전 오류를 지운다. */
+    function changeLinkUrl(next: string) {
+      setLinkUrl(next);
+      setLinkError(null);
+    }
+
+    /** 링크 대화상자 확인 — 작성창과 같은 규칙(applyLink)으로 걸거나 풀고, 거절되면 닫지 않고 오류를 알린다(WP-2710). */
     function confirmLink() {
       if (!editor) return;
-      closeLinkDialog();
-      applyLink(editor, linkUrl);
+      if (applyLink(editor, linkUrl)) closeLinkDialog();
+      else setLinkError(LINK_URL_ERROR_MESSAGE);
     }
 
     if (!editor) return null;
@@ -231,9 +240,10 @@ export const MailSignatureEditor = forwardRef<MailSignatureEditorHandle, MailSig
         <LinkUrlDialog
           open={linkDialog}
           url={linkUrl}
-          onUrlChange={setLinkUrl}
+          onUrlChange={changeLinkUrl}
           onConfirm={confirmLink}
           onCancel={closeLinkDialog}
+          error={linkError}
           testId="signature-link-dialog"
         />
       </div>

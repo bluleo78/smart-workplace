@@ -5,7 +5,7 @@ import { Editor } from '@tiptap/core';
 import StarterKit from '@tiptap/starter-kit';
 import { afterEach, expect, test } from 'vitest';
 
-import { MailLink } from './mailEditorLink';
+import { applyLink, isAllowedLinkHref, MailLink, normalizeLinkHref } from './mailEditorLink';
 import { signatureEditorExtensions } from './signature/signatureEditorExtensions';
 
 // jsdom 에는 ClipboardEvent 가 없다 — ProseMirror pasteHTML/pasteText 가 만드는 붙여넣기 이벤트만 흉내 낸다(clipboardData 없음).
@@ -81,4 +81,60 @@ test('작성창 — 본문(인용·임시저장)에 이미 있는 링크 뒤에�
   ed.commands.insertContent(' ');
   expect(ed.getHTML()).toContain('href="https://example.com/sig"');
   expect(ed.getHTML()).not.toContain('href="http://example.com"');
+});
+
+// 링크 주소 검사(WP-2710) — 허용 스킴(http·https·mailto·tel)만 통과하고, 그 밖·스킴 없는 주소는 거절한다.
+test.each([
+  ['https://example.com', true],
+  ['http://example.com/a?b=1', true],
+  ['HTTPS://EXAMPLE.COM', true],
+  ['  https://example.com  ', true],
+  ['mailto:a@b.co', true],
+  ['tel:+82-10-1234-5678', true],
+  ['javascript:alert(1)', false],
+  ['data:text/html,x', false],
+  ['vbscript:x', false],
+  ['not-a-url', false],
+  ['ht!tp://bad', false],
+  ['', false],
+])('isAllowedLinkHref(%j) = %s', (href, expected) => {
+  expect(isAllowedLinkHref(href)).toBe(expected);
+});
+
+test('applyLink — 허용 주소는 true 로 링크를 걸고, 허용되지 않는 주소는 false 로 걸지 않는다', () => {
+  const ed = composerEditor();
+  ed.commands.setContent('<p>본문</p>');
+  ed.commands.selectAll();
+  expect(applyLink(ed, 'javascript:alert(1)')).toBe(false);
+  expect(ed.getHTML()).not.toContain('href');
+  expect(applyLink(ed, ' https://example.com ')).toBe(true);
+  expect(ed.getHTML()).toContain('href="https://example.com"');
+});
+
+// 스킴 없이 도메인만 친 주소는 https:// 를 붙여 살리고, 도메인이 아닌 글은 그대로 둔다(그 뒤 검사에서 거절).
+test.each([
+  ['www.naver.com', 'https://www.naver.com'],
+  [' example.com/path?a=1 ', 'https://example.com/path?a=1'],
+  ['localhost', 'localhost'],
+  ['not-a-url', 'not-a-url'],
+  ['javascript:alert(1)', 'javascript:alert(1)'],
+  ['https://example.com', 'https://example.com'],
+])('normalizeLinkHref(%j) = %j', (href, expected) => {
+  expect(normalizeLinkHref(href)).toBe(expected);
+});
+
+test('applyLink — 스킴 없는 도메인은 https:// 를 붙여 건다', () => {
+  const ed = composerEditor();
+  ed.commands.setContent('<p>본문</p>');
+  ed.commands.selectAll();
+  expect(applyLink(ed, 'www.naver.com')).toBe(true);
+  expect(ed.getHTML()).toContain('href="https://www.naver.com"');
+});
+
+test('applyLink — 빈 주소는 링크를 풀고 true', () => {
+  const ed = composerEditor();
+  ed.commands.setContent('<p><a href="https://example.com">본문</a></p>');
+  ed.commands.selectAll();
+  expect(applyLink(ed, '  ')).toBe(true);
+  expect(ed.getHTML()).not.toContain('href');
 });

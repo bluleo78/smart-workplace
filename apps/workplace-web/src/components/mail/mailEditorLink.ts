@@ -6,17 +6,46 @@ import type { Fragment, MarkType } from '@tiptap/pm/model';
 import { Plugin } from '@tiptap/pm/state';
 import type { Editor } from '@tiptap/react';
 
+/** 링크 주소가 허용되지 않을 때 대화상자에 보이는 안내(WP-2710) — 작성창·서명 편집기가 같은 문구를 쓴다. */
+export const LINK_URL_ERROR_MESSAGE =
+  '사용할 수 없는 주소예요. http://, https://, mailto:, tel: 로 시작하는 주소를 입력해 주세요';
+
+/**
+ * 링크 주소로 쓸 수 있는가(WP-2710) — http·https·mailto·tel 스킴(대소문자 무시)만 허용한다.
+ * javascript:·data: 같은 실행형 스킴과 스킴 없는 글자(not-a-url)를 걸러, 메일 본문에 위험하거나 깨진 링크가 들어가지 않게 한다.
+ * 앞뒤 공백은 무시하고, 빈 문자열은 여기서 거절한다(빈 주소=링크 풀기는 applyLink 가 따로 처리).
+ */
+export function isAllowedLinkHref(url: string): boolean {
+  return /^(https?:\/\/|mailto:|tel:)\S+$/i.test(url.trim());
+}
+
+/** 스킴 없이 도메인으로 시작하는 주소(www.naver.com·example.com/path) — 점이 든 호스트 + 선택 포트·경로. */
+const BARE_HOST_RE = /^[a-z0-9-]+(\.[a-z0-9-]+)+(:\d+)?([/?#]\S*)?$/i;
+
+/**
+ * 입력 주소를 링크 주소로 다듬는다(WP-2710) — 스킴 없이 도메인만 친 글(www.naver.com)은 https:// 를 붙여 살리고,
+ * 그 밖은 앞뒤 공백만 뺀다. 이전에는 스킴 없는 글이 상대 경로 href 로 걸려 죽은 링크가 됐다.
+ */
+export function normalizeLinkHref(url: string): string {
+  const href = url.trim();
+  return BARE_HOST_RE.test(href) ? `https://${href}` : href;
+}
+
 /**
  * 링크 대화상자 확인 — 빈 주소면 커서 자리 링크를 풀고, 아니면 선택 영역(커서가 링크 안이면 그 링크 전체)에 건다.
  * 주소 앞뒤 공백은 뺀다.
+ *
+ * 성공 여부를 돌려준다(WP-2710): 허용되지 않는 주소거나 Tiptap setLink 가 거절하면 false — 부르는 쪽이 대화상자를
+ * 닫지 않고 오류를 알린다. 이전에는 결과를 버려 잘못된 주소를 확인해도 대화상자가 조용히 닫혔다.
  */
-export function applyLink(editor: Editor, url: string): void {
-  const href = url.trim();
+export function applyLink(editor: Editor, url: string): boolean {
+  const href = normalizeLinkHref(url);
   if (href === '') {
     editor.chain().focus().unsetLink().run();
-    return;
+    return true;
   }
-  editor.chain().focus().extendMarkRange('link').setLink({ href }).run();
+  if (!isAllowedLinkHref(href)) return false;
+  return editor.chain().focus().extendMarkRange('link').setLink({ href }).run();
 }
 
 /** 조각(붙여 넣은 내용) 안에 이미 링크 mark 가 걸린 글자가 있는가. */
