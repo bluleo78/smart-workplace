@@ -1,7 +1,7 @@
 // 내가 멤버인 프로젝트 목록 — 모니터링 리스트(배지·진행률·멤버·즐겨찾기).
 import { ArrowUpDown, FolderOpen, Plus } from 'lucide-react'
 import type { ReactNode } from 'react'
-import { createContext, useCallback, useContext, useMemo, useState } from 'react'
+import { createContext, useCallback, useContext, useDeferredValue, useMemo, useState } from 'react'
 
 import { emptyStateDescriptionClass, emptyStateIconClass, emptyStateTitleClass } from '@/components/layout/empty-state'
 import { Page, pageGutterClass } from '@/components/layout/Page'
@@ -17,6 +17,12 @@ import { ProjectCreateDialog } from './components/ProjectCreateDialog'
 import { ProjectListRow } from './components/ProjectListRow'
 
 type SortKey = 'recent' | 'name'
+
+/**
+ * 이름순 비교기 — 한 번만 만들어 재사용한다(WP-2761). `a.localeCompare(b, 'ko')` 는 비교마다 로케일 비교기를 다시 거치는데,
+ * 200건 정렬은 비교만 약 1,500번이라 저사양 CPU 에서 정렬 한 번의 비용에 보태진다. 결과 순서는 `localeCompare(…, 'ko')` 와 같다.
+ */
+const nameCollator = new Intl.Collator('ko')
 
 /** 생성 다이얼로그를 여는 함수 — 머리글·빈 상태 단추가 받아 쓴다(값이 바뀌지 않아 받는 쪽이 다시 그려지지 않는다). */
 const OpenProjectCreateContext = createContext<() => void>(() => {})
@@ -66,20 +72,28 @@ export default function ProjectListPage() {
   const { data, isLoading, isError, refetch } = useAllProjects()
   const { favs, isFav, toggle } = useProjectFavorites()
 
+  // 목록 순서는 눌린 정렬을 한 박자 늦게 따라간다(WP-2761) — 토글 글자(「정렬: 이름순」)가 먼저 그려지고, 200행을 다시 늘어놓는
+  // 비용(스타일·레이아웃·페인트)은 그 뒤 끊어 가며 한다. 같은 값에서 멈춰 있을 때는 곧바로 같은 값이 되어 화면이 달라지지 않는다.
+  const listSort = useDeferredValue(sort)
+
   // 정렬: 즐겨찾기 핀 우선 → 선택 정렬(최근 활동순/이름순). 전부 받은 목록 기준(WP-863).
   const sorted = useMemo(() => {
-    const items = [...(data?.content ?? [])]
-    const cmp = (a: typeof items[number], b: typeof items[number]) =>
-      sort === 'name'
-        ? a.name.localeCompare(b.name, 'ko')
-        : new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime()
-    items.sort(cmp)
+    const received = data?.content ?? []
+    // 이름순은 한 번 만든 비교기로, 최근순은 시각을 한 번씩만 읽어 붙여 정렬한 뒤 벗긴다(비교마다 Date 를 만들지 않는다).
+    // 두 경우 모두 같은 값이면 받은 순서를 유지한다(안정 정렬).
+    const items =
+      listSort === 'name'
+        ? [...received].sort((a, b) => nameCollator.compare(a.name, b.name))
+        : received
+            .map((p) => [new Date(p.updatedAt).getTime(), p] as const)
+            .sort((a, b) => b[0] - a[0])
+            .map(([, p]) => p)
     // 즐겨찾기 핀은 팀 프로젝트만(개인은 즐겨찾기 불가 — 스테일 항목 방지).
     const isPinned = (p: typeof items[number]) => p.type !== 'PERSONAL' && isFav(p.key)
     const pinned = items.filter(isPinned)
     const rest = items.filter((p) => !isPinned(p))
     return { pinned, rest }
-  }, [data, sort, favs])
+  }, [data, listSort, favs])
 
   return (
     <ProjectCreateScope>
