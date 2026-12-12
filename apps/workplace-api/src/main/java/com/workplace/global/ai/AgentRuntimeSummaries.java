@@ -1,5 +1,6 @@
 package com.workplace.global.ai;
 
+import java.time.Instant;
 import java.util.Collection;
 import java.util.Map;
 
@@ -15,4 +16,12 @@ public interface AgentRuntimeSummaries {
    * @param agentIds AI 사용자 id 들
    */
   Map<Long, AgentRuntimeSummary> summariesOf(Collection<Long> agentIds);
+
+  /**
+   * 모든 설정 행의 running 을 계산해 「살아 있지 않게 된 시각」 칸을 맞춘다(WP-2753) — 살아 있는데 값이 있으면 비우고, 살아 있지 않은데 값이 없으면
+   * {@code now} 로 기록한다(이미 있으면 처음 본 시각을 지킨다). 값이 바뀐 행만 쓴다. 감시 회차 시작에 한 번 부른다.
+   *
+   * @param now 이번 회차의 시각
+   */
+  void recordLiveness(Instant now);
 }

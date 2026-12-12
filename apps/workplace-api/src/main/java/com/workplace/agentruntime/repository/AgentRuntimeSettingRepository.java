@@ -103,7 +103,9 @@ public class AgentRuntimeSettingRepository {
       OffsetDateTime paneBlockedPodStartedAt,
       String paneBlockedPodUid,
       @With boolean acceptNewWork,
-      @With Integer slotLimit) {
+      @With Integer slotLimit,
+      /** 살아 있지 않게 된 시각(WP-2753) — 살아 있거나 기록이 없으면 null. {@code recordLiveness} 가 쓴다. */
+      OffsetDateTime notRunningSince) {
 
     /** 아직 반영하지 않은 generation 이 있는지 — generation ≠ 마지막 관찰 generation(뜬 적 없으면 늘 참). */
     public boolean hasUnappliedGeneration() {
@@ -157,7 +159,8 @@ public class AgentRuntimeSettingRepository {
         r.get(AGENT_RUNTIME_SETTING.ACCEPT_NEW_WORK),
         Optional.ofNullable(r.get(AGENT_RUNTIME_SETTING.SLOT_LIMIT))
             .map(Short::intValue)
-            .orElse(null));
+            .orElse(null),
+        r.get(AGENT_RUNTIME_SETTING.NOT_RUNNING_SINCE));
   }
 
   /**
@@ -186,6 +189,17 @@ public class AgentRuntimeSettingRepository {
     return dsl.selectFrom(AGENT_RUNTIME_SETTING)
         .where(AGENT_RUNTIME_SETTING.AGENT_USER_ID.in(agentUserIds))
         .fetch(this::map);
+  }
+
+  /**
+   * 「살아 있지 않게 된 시각」 칸을 쓴다(WP-2753). {@code null} 이면 칸을 비운다(살아 있음). 이 칸만 건드린다 — generation·updated_*
+   * 는 올리지 않는다(감시의 관찰 기록이지 설정 변경이 아니다).
+   */
+  public void setNotRunningSince(long agentUserId, OffsetDateTime at) {
+    dsl.update(AGENT_RUNTIME_SETTING)
+        .set(AGENT_RUNTIME_SETTING.NOT_RUNNING_SINCE, at)
+        .where(AGENT_RUNTIME_SETTING.AGENT_USER_ID.eq(agentUserId))
+        .execute();
   }
 
   /** 이 워크스페이스의 모든 실행 설정 — AI id 순(WP-1254 — 관리자 AI 목록의 실행 상태 요약). 다른 워크스페이스의 행은 RLS 로 보이지 않는다. */
