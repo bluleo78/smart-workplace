@@ -491,8 +491,12 @@ export function useIssueCreateForm({
 
   // 제목이 비거나 공백만 남으면 AI 제안 이유를 지운다 — 옛 제목 기준 이유가 새 제목 아래 다시 뜨지 않게 한다.
   // 제목을 비우지 않고 고치기만 하면 이유를 남긴다(제안 직후 제목이 그대로여도 안 지워진다)(WP-2771).
+  // 제목이 비워진 횟수(titleBlankCount)도 센다 — 제안 응답이 오기 전에 제목을 비웠다 다시 채운 경우를 응답 쪽이 알아보는 표시다(WP-2771).
+  const titleBlankCount = useRef(0);
   useEffect(() => {
-    if ((titleValue ?? '').trim() === '') setClassifyReason(null);
+    if ((titleValue ?? '').trim() !== '') return;
+    titleBlankCount.current += 1;
+    setClassifyReason(null);
   }, [titleValue]);
 
   // AI 제안 핸들러 — 현재 폼 제목·본문으로 분류 요청.
@@ -502,6 +506,8 @@ export function useIssueCreateForm({
     const body = watch('body') ?? '';
     // 요청을 보낸 시점의 프로젝트 — 응답이 올 때 아직 같은 프로젝트인지 견주는 기준(WP-2780).
     const requestedKey = projectKey;
+    // 요청 시점에 제목이 비워진 횟수 — 응답 때 같지 않으면 그사이 제목을 비운 적이 있어 이유는 옛 제목 기준이다(WP-2771).
+    const blankCountAtRequest = titleBlankCount.current;
     classify.mutate(
       { title, body },
       {
@@ -518,9 +524,9 @@ export function useIssueCreateForm({
           // 우선순위 덮어쓰기 — AI 제안도 사람 선택처럼 쳐 이후 템플릿 기본값이 덮지 않게 한다(라벨은 AI 가 안 건드린다).
           priorityTouched.current = true;
           setValue('priority', result.priority);
-          // 응답이 오기 전에 제목을 비웠다면 이유를 세우지 않는다 — 제목 비움 effect 가 이미 지운 뒤라, 늦게 온 응답이 옛 제목 기준 이유를
-          // 되살려 새 제목 아래에 띄우지 않게 한다(WP-2771).
-          if ((watch('title') ?? '').trim() !== '') setClassifyReason(result.reason);
+          // 응답을 기다리는 사이 제목을 비운 적이 있으면(지금 새 제목이 들어 있어도) 이유를 세우지 않는다 — 제목 비움 effect 가
+          // 이미 지운 뒤라, 늦게 온 응답이 옛 제목 기준 이유를 되살려 새 제목 아래에 띄우지 않게 한다(WP-2771).
+          if (titleBlankCount.current === blankCountAtRequest) setClassifyReason(result.reason);
         },
         // 서버 문구를 우선한다 — AI 연동 꺼짐(409 AI_DISABLED, WP-1640)·비서 없음(422)의 이유가 보이게.
         onError: (e) => {
