@@ -363,7 +363,7 @@ describe('에이전트 목록 — 안내 배너·개인 비서 표시', () => {
     openList(() => [agent({ isActive: false })])
     const banner = await screen.findByTestId('workspace-assistant-empty')
     expect(banner).toHaveAttribute('data-kind', 'enableFirst')
-    expect(banner).toHaveTextContent('공통 비서 미지정 — 에이전트를 사용으로 켜고 실행 방식을 내부로 바꿔야 지정할 수 있음')
+    expect(banner).toHaveTextContent('공통 비서 미지정 — 사용으로 켜거나, 외부 실행이면 내부로 바꿔야 지정할 수 있음')
   })
 
   // 「개인 비서 표시」를 바꿔 새 목록을 받는 동안에도 이전 목록으로 배너를 둔다 — 사라졌다 다시 생기지 않는다(WP-2480 리뷰 후속).

@@ -31,10 +31,10 @@ interface Props {
   onCreateOpenChange: (open: boolean) => void;
 }
 
-/** 공통 비서 지정 배너 문구 — 종류별(WP-2480). enableFirst 는 사용 중지·외부 실행 에이전트만 있어 서버가 지정을 거절하므로 먼저 바꿀 것(사용 켜기·내부 실행)을 한 줄로 안내한다. */
+/** 공통 비서 지정 배너 문구 — 종류별(WP-2480). enableFirst 는 사용 중지·외부 실행 에이전트만 있어 서버가 지정을 거절하므로 먼저 바꿀 것(사용 켜기, 외부 실행이면 내부로)을 조건을 두어 한 줄로 안내한다. */
 const DESIGNATION_BANNER_TEXT: Record<AssistantDesignationBanner, string> = {
   designate: '공통 비서 미지정',
-  enableFirst: '공통 비서 미지정 — 에이전트를 사용으로 켜고 실행 방식을 내부로 바꿔야 지정할 수 있음',
+  enableFirst: '공통 비서 미지정 — 사용으로 켜거나, 외부 실행이면 내부로 바꿔야 지정할 수 있음',
 };
 
 /** 표 열 수(에이전트·실행 방식·계정·상태·실행 환경·생성일) — 로딩·오류·빈 행의 colSpan. 폭에 따라 숨는 열이 있어도 가장 넓을 때 기준. */

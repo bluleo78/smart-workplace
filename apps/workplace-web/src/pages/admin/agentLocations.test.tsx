@@ -136,7 +136,7 @@ test('목록 — 기본 배지·설명·연결 알약·실행 중/최대가 행�
 test('목록 — 긴 설명은 줄바꿈이 켜져 「⋯」 메뉴를 화면 밖으로 밀지 않는다 (WP-2762)', async () => {
   await renderLocations()
   const desc = within(screen.getByTestId('agent-location-row-1')).getByText('iacloud-prod · genia-agents 네임스페이스')
-  expect(desc).toHaveClass('whitespace-normal', 'break-words')
+  expect(desc).toHaveClass('whitespace-normal', '[overflow-wrap:anywhere]')
 })
 
 test('이 환경의 AI — 이름은 상세 링크·지금 상태 글자가 붙고, 셋을 넘으면 「외 N명」, 없으면 안내', async () => {
