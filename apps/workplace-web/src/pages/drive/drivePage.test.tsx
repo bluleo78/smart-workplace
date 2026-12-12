@@ -2096,3 +2096,28 @@ describe('폴더를 찾을 수 없음 (WP-2569)', () => {
     expect(screen.queryByTestId('drive-items-error')).toBeNull()
   })
 })
+
+describe('선택 도구막대 버튼 호버 (WP-2751)', () => {
+  // 클래스 약속만 고정한다 — jsdom 은 enabled:·disabled:·hover: 변형을 계산하지 못해 실제 밑줄·커서는 라이브 검증(실제 브라우저 호버)이 잰다.
+  test('보관된 공간의 선택 도구막대는 비활성 이동·삭제에 호버 밑줄이 없다', async () => {
+    const { user } = await openDrive(
+      { folders: [], files: [createFile({ id: 20, name: 'memo.txt' })] },
+      { handlers: [http.get(`${API}/spaces/${SPACE_ID}`, () => HttpResponse.json(createSpace({ archived: true })))] },
+    )
+    await user.click(await screen.findByRole('checkbox', { name: 'memo.txt 선택' }))
+    const toolbar = screen.getByTestId('bulk-toolbar')
+    // 공간 메타가 비동기로 도착해야 archived 가 반영된다 — 읽기 전용 배너가 뜰 때까지 기다린다
+    await screen.findByTestId('drive-readonly-banner')
+    // 비활성 버튼은 호버해도 밑줄·눌림 커서를 내지 않는다(밑줄은 enabled: 변형으로만 건다)
+    for (const id of ['bulk-move', 'bulk-delete']) {
+      const btn = within(toolbar).getByTestId(id)
+      expect(btn).toBeDisabled()
+      expect(btn).toHaveClass('enabled:hover:underline', 'disabled:cursor-not-allowed')
+      expect(btn).not.toHaveClass('hover:underline')
+    }
+    // 활성 버튼은 호버 밑줄이 그대로 있다
+    const zip = within(toolbar).getByTestId('bulk-zip')
+    expect(zip).toBeEnabled()
+    expect(zip).toHaveClass('enabled:hover:underline')
+  })
+})
