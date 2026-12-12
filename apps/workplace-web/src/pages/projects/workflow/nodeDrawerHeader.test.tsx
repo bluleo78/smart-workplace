@@ -172,6 +172,17 @@ it('rename_enterWhileComposing_doesNotCommit', async () => {
   expect(screen.getByLabelText('노드 이름')).toBeInTheDocument()
 })
 
+// WP-2750 — 긴 이름은 말줄임으로 잘리지만 호버하면 전체가 보이도록 제목 h3 에 화면 글자와 같은 title 을 준다
+it('header_longName_titleShowsFullName', () => {
+  const LONG = '이름'.repeat(30)
+  const initial = YAML.replace('    name: 개발\n', `    name: ${LONG}\n`)
+  expect(initial).not.toBe(YAML)
+  renderWithProviders(<Harness nodeKey="build" initial={initial} />)
+  const heading = screen.getByRole('heading', { level: 3, name: LONG })
+  expect(heading).toHaveClass('truncate')
+  expect(heading).toHaveAttribute('title', LONG)
+})
+
 it('startNode_hasNoMenu_noTabs', () => {
   renderWithProviders(<Harness nodeKey="start" />)
   const drawer = screen.getByRole('complementary', { name: '노드 설정' })

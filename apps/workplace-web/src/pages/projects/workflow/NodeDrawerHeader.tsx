@@ -99,7 +99,7 @@ export function NodeDrawerHeader({ type, name, readOnly, onRename, menu, narrow 
         />
       ) : (
         <>
-          <h3 className="ml-1 min-w-0 truncate text-sm font-semibold">{name}</h3>
+          <h3 className="ml-1 min-w-0 truncate text-sm font-semibold" title={name}>{name}</h3>
           <Button type="button" variant="ghost" size={iconSize} className="shrink-0 text-muted-foreground" aria-label="이름 고치기" disabled={readOnly} onClick={start}>
             <Pencil className="size-3.5" />
           </Button>

@@ -241,6 +241,43 @@ it('addNode_fromMenu_callsOnChangeWithNewNode', async () => {
   expect(await screen.findByRole('heading', { level: 3, name: '새 사람 차례' })).toBeInTheDocument()
 })
 
+// WP-2750 — 긴 이름은 말줄임으로 잘리지만 호버하면 전체 이름이 보여야 한다 — 카드 이름 span 에 화면 글자와 같은 title
+it('nodeCard_longName_titleShowsFullName', async () => {
+  const LONG = '이름'.repeat(30)
+  renderWithProviders(<Harness initial={FIXTURE} />)
+  await userEvent.click(screen.getByRole('button', { name: '+ 노드' }))
+  await userEvent.click(await screen.findByRole('menuitem', { name: '사람 차례' }))
+  // 방금 만든 노드의 이름을 60자 이상으로 고친다(서랍 머리 ✎)
+  await renameNode(LONG)
+  expect(await screen.findByRole('heading', { level: 3, name: LONG })).toBeInTheDocument()
+  await waitFor(() => expect(flowNode('human_1')).not.toBeNull())
+  const card = flowNode('human_1')!.querySelector<HTMLElement>('[data-shape="card"]')!
+  const nameSpan = within(card).getByText(LONG)
+  expect(nameSpan).toHaveClass('truncate')
+  expect(nameSpan).toHaveAttribute('title', LONG)
+})
+
+// WP-2750 — 이름이 없는 노드는 키를 화면에 보인다 — title 도 키와 같아야 툴팁이 거짓이 되지 않는다
+it('nodeCard_noName_titleIsKey', () => {
+  const y = `schema: genia/workflow@1
+name: 이름 없는 노드
+roles:
+  lead: { name: 팀장 }
+nodes:
+  start: { type: start }
+  bare:
+    type: human_task
+    role: lead
+start:
+  - { when: { assigneeRole: lead }, to: bare }
+`
+  renderWithProviders(<Harness initial={y} />)
+  const card = flowNode('bare')!.querySelector<HTMLElement>('[data-shape="card"]')!
+  const nameSpan = within(card).getByText('bare')
+  expect(nameSpan).toHaveClass('truncate')
+  expect(nameSpan).toHaveAttribute('title', 'bare')
+})
+
 it('nodeDrawer_editsInstructionsRoleOutputs', async () => {
   const onYaml = vi.fn()
   renderWithProviders(<Harness initial={FIXTURE} onYaml={onYaml} />)
@@ -1081,6 +1118,22 @@ it('questionNode_rendersPill', async () => {
   expect(within(pill as HTMLElement).getByText('개발 질문 답변')).toHaveClass('truncate')
   // 그려진 크기는 배치 계산의 알약 크기(높이 40)와 같다 — 카드 크기(64)가 아니다
   expect((pill as HTMLElement).style.height).toBe('40px')
+})
+
+// WP-2750 — 질문 알약 이름에도 카드와 같은 값(화면 글자)의 title 을 붙인다
+it('questionPill_longName_titleShowsFullName', async () => {
+  const LONG = '이름'.repeat(30)
+  // dev_ask 를 실제 YAML 노드로 만든 문서여야 서랍이 열린다(파생 질문 노드는 서랍을 열지 않는다)
+  renderWithProviders(<Harness initial={addAskPath(RECOVERY, 'dev')} />)
+  fireEvent.click(screen.getByRole('button', { name: '질문 경로' }))
+  await waitFor(() => expect(flowNode('dev_ask')).not.toBeNull())
+  fireEvent.click(within(flowNode('dev_ask')!).getByText('개발 질문 답변'))
+  expect(await screen.findByRole('heading', { level: 3, name: '개발 질문 답변' })).toBeInTheDocument()
+  await renameNode(LONG)
+  const pill = flowNode('dev_ask')!.querySelector<HTMLElement>('[data-shape="pill"]')!
+  const nameSpan = within(pill).getByText(LONG)
+  expect(nameSpan).toHaveClass('truncate')
+  expect(nameSpan).toHaveAttribute('title', LONG)
 })
 
 it('questionEdge_thinMutedDotted', async () => {
