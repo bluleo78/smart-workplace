@@ -651,13 +651,16 @@ stamp_now() {
   return 0
 }
 
-# drop_if_input <키> — 입력 받음 표시(input-<키>, gw-clear-mark seen 이 남긴다)가 있으면 wake-next 와 함께 지우고 0, 없으면 1(WP-2720).
+# drop_if_input <키> — 입력 받음 표시(input-<키>, gw-clear-mark seen 이 남긴다)가 있으면 wake-next 를 지우고 0, 없으면 1(WP-2720).
 # 표시는 seen 이 잠금을 잡아도 남기고(WP-2741) handoff 가 넘길 때 지우므로, 넘긴 뒤 남은 표시는 넘긴 뒤 들어온 입력이다.
+# 표시 자체는 handoff 가 새 입력인지 가르게 두고, 낡은 것(loop·회차를 연 입력·유예 밖·깨진 것)만 지운다 — 새 입력 표시까지 지우면
+# 새 입력 직후 handoff 앞에서 sweep·judge 가 돌 때 handoff 가 그 입력을 모르고 넘겨 일하는 칸을 IDLE 로 덮는다(WP-2741 리뷰 후속).
 # 키 잠금(poke-<키>.lock)을 쥔 채 부른다 — seen 이 잠금을 못 잡아 wake-next 를 못 지웠어도, 입력이 들어온 칸의 wake-next 는 judge·poke·sweep 중 잠금을 잡은 첫 쪽이
 # 결국 지운다(남겨 두면 판정 none 이 wake-next 를 다시 써 일하는 칸을 IDLE 로 덮는다 — WP-2330 이 막은 문제).
 drop_if_input() {
   [ -f "$state/input-$1" ] || return 1
-  rm -f "$state/wake-next-$1" "$state/input-$1"
+  rm -f "$state/wake-next-$1"
+  handoff_input_fresh "$1" "$(date +%s)" || rm -f "$state/input-$1"
   return 0
 }
 
@@ -692,7 +695,7 @@ judge() {
         # 남은 틈(다시 본 뒤~보고 사이, 보고 중 들어온 입력)은 칸의 다음 상태 보고가 바로잡는다. GW_JUDGE_PRE_REPORT 는 그 틈을 시험에서 만드는 테스트 전용 훅(인자 없음, 출력·실패 무시).
         [ -n "${GW_JUDGE_PRE_REPORT:-}" ] && "$GW_JUDGE_PRE_REPORT" </dev/null >/dev/null 2>&1
         jd_now=
-        read -r jd_now < "$state/wake-next-$jd_key" 2>/dev/null || :
+        read -r jd_now 2>/dev/null < "$state/wake-next-$jd_key" || :
         if [ ! -f "$state/input-$jd_key" ] && [ "$jd_now" = "$jd_e" ]; then
           GENIA_WORKS_AGENT_DIR="$aidir" GENIA_WORKS_PROJECT="$jd_key" GENIA_WORKS_AS="$name" "${GW_STATUS:-$here/gw-status}" IDLE "" "$jd_iso" </dev/null >/dev/null 2>&1
         else
@@ -710,20 +713,22 @@ judge() {
   return 0
 }
 
-# handoff_input_fresh <키> <handoff 시작 에포크> — 입력 받음 표시(input-<키>)가 handoff 직전에 들어온 새 입력이면 0, 아니면(없음·깨짐·낡음) 1(WP-2741).
-# 표시는 「<에포크> <loop|notice|human>」 — loop 는 이 회차를 연 /loop 라 새 입력이 아니다. 종류 없는 옛 형식은 시각만으로 가른다:
-# handoff 시작보다 유예(GW_HANDOFF_INPUT_GRACE_SEC, 기본 120초) 안이면 새 입력, 더 오래됐으면 낡음. 미래 시각(음수 나이)은 새 입력으로 본다.
+# handoff_input_fresh <키> <기준 에포크> — 입력 받음 표시(input-<키>)가 기준 시각(handoff 시작·sweep 의 지금) 직전에 들어온 새 입력이면 0, 아니면(없음·깨짐·낡음) 1(WP-2741).
+# 표시는 「<에포크> <loop|notice|human> [open]」 — loop 는 이 회차를 연 /loop 라 새 입력이 아니다. open 은 seen 이 표시를 쓸 때 wake-next 가 있었다는 뜻이다 —
+# 넘겨받아 쉬던 칸에 들어와 이번 회차를 연 입력이라 새 입력이 아니다(회차가 120초 안에 끝나도 낡은 것으로 본다). 회차 도중 들어온 입력은 표시를 새로 써 open 이 없다.
+# 종류 없는 옛 형식은 시각만으로 가른다: 기준 시각보다 유예(GW_HANDOFF_INPUT_GRACE_SEC, 기본 120초) 안이면 새 입력, 더 오래됐으면 낡음. 미래 시각(음수 나이)은 새 입력으로 본다.
 # 유예를 넉넉히 둔 까닭: 새 입력을 낡다고 잘못 보면 판정이 일하는 칸을 IDLE 로 덮고, 낡은 것을 새것으로 잘못 보면 칸이 스스로 다음 확인을 걸 뿐이라 해가 작다.
 # 받아들인 오판: 바쁜 칸에 poke 가 넣은 안내(notice)는 그 회차 안에서 이미 읽혔어도 유예 안이면 새 입력으로 본다 — 다음 확인이 한 번 더 걸릴 뿐이다(최종 리뷰).
 handoff_input_fresh() {
   [ -f "$state/input-$1" ] || return 1
-  hf_t= hf_kind=
-  read -r hf_t hf_kind _ < "$state/input-$1" 2>/dev/null || :
+  hf_t= hf_kind= hf_open=
+  read -r hf_t hf_kind hf_open _ 2>/dev/null < "$state/input-$1" || :
   case "$hf_t" in '' | *[!0-9]*) return 1 ;; esac
   # 앞자리 0 은 뗀다 — 산술 확장이 8진수로 읽어 「08」 같은 깨진 표시에서 하위 셸째 죽지 않게(gw_dir_lock 과 같은 방식, 최종 리뷰).
   hf_t=${hf_t#"${hf_t%%[!0]*}"}
   hf_t=${hf_t:-0}
   [ "$hf_kind" != loop ] || return 1
+  [ "$hf_open" != open ] || return 1
   hf_grace=${GW_HANDOFF_INPUT_GRACE_SEC:-120}
   case "$hf_grace" in '' | *[!0-9]*) hf_grace=120 ;; esac
   [ $(($2 - hf_t)) -le "$hf_grace" ]
