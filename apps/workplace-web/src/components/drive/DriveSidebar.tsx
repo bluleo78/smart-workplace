@@ -339,7 +339,7 @@ export function DriveSidebar() {
         </NavLink>
         <div className="my-3 border-t" />
         {/* 공간 섹션 헤더 — 팀 공간 생성 액션을 섹션 헤더에 배치(표준 사이드바 패턴) */}
-        <div className="flex items-center justify-between px-3">
+        <div className="flex items-center justify-between px-3" data-testid="drive-spaces-header">
           <span className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
             공간
           </span>
@@ -348,7 +348,8 @@ export function DriveSidebar() {
             aria-label="팀 공간 만들기"
             onClick={() => setSpaceDialogOpen(true)}
             // 16px 아이콘만 있는 버튼 — 터치에서는 눌림 영역만 넓힌다(WP-734).
-            className={`text-muted-foreground hover:text-foreground ${HIT_AREA_COARSE}`}
+            // WP-2767: WCAG 2.5.8 최소 타겟 24px — 박스를 size-6 으로 키우고 음수 여백(-my-1 -mr-1)으로 상쇄해 「공간」 머리 줄 높이는 그대로 둔다.
+            className={`inline-flex size-6 -my-1 -mr-1 items-center justify-center rounded text-muted-foreground hover:text-foreground ${HIT_AREA_COARSE}`}
           >
             <Plus className="h-4 w-4" />
           </button>

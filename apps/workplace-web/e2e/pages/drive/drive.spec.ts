@@ -291,6 +291,26 @@ test('선택 도구막대 — 이동·ZIP·삭제·선택 해제 버튼은 최�
   }).toPass()
 })
 
+// WP-2767 — 사이드바 「공간」 머리의 「팀 공간 만들기」 + 단추는 박스가 16×16 이라 최소 타겟 24px(WCAG 2.5.8)에 못 미쳤다.
+// 박스만 키우고 음수 여백으로 상쇄하므로 머리 줄 높이는 그대로여야 한다 — 구현 전 실측 높이(HEADER_H)와 같은지 함께 본다.
+// 박스 크기는 jsdom 이 못 재서 실제 브라우저에 둔다(@layout).
+test('사이드바 「팀 공간 만들기」 단추는 최소 터치 타겟 24×24 이상이고 「공간」 머리 높이는 그대로다 (WP-2767)', { tag: '@layout' }, async ({ authenticatedPage: page }) => {
+  const HEADER_H = 16 // 구현 전 실측값(px) — text-xs 줄 높이 16.
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await stubSpaces(page)
+  await stubItems(page, () => ({ folders: [createFolder({ id: 10, name: '문서함' })], files: [createFile({ id: 20, name: 'report.pdf' })] }))
+  await page.goto(`/drive/spaces/${SPACE_ID}`)
+  await expect(page.getByTestId('drive-page')).toBeVisible()
+
+  await expect(async () => {
+    const headerBox = await measureBox(page.getByTestId('drive-spaces-header'), '공간 머리 줄')
+    expect(Math.abs(headerBox.height - HEADER_H), `머리 줄 높이 ${headerBox.height}`).toBeLessThanOrEqual(1)
+    const box = await measureBox(page.getByRole('button', { name: '팀 공간 만들기' }), '팀 공간 만들기')
+    expect(box.width, '단추 너비').toBeGreaterThanOrEqual(24)
+    expect(box.height, '단추 높이').toBeGreaterThanOrEqual(24)
+  }).toPass()
+})
+
 // WP-643 — 단일 파일 업로드 중 버튼에 진행률(%)을 보인다. 라우트 가로채기에선 실제 전송 진행 이벤트가 한 번에 끝나므로,
 // 업로드 XHR 의 upload 객체에 42% 진행 이벤트를 직접 흘려(브라우저가 보내는 것과 같은 ProgressEvent) 표시를 확인한다.
 // 실제 XHR 업로드 진행 이벤트가 필요해 E2E 에 둔다(@platform) — jsdom+MSW 의 XHR 은 upload 진행 이벤트를 흘리지 못한다.
