@@ -231,7 +231,8 @@ export function MessageRow({
           <Users className="h-3 w-3" />
         </Button>
       )}
-      {onOpenThread && !isPending && (
+      {/* 삭제된 메시지는 스레드를 열 수 없다(서버 400) — 단추를 숨긴다. 이미 달린 답글 링크는 따로 남는다(WP-2716). */}
+      {onOpenThread && !isPending && !m.deleted && (
         <Button
           size="icon"
           variant="ghost"

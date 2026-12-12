@@ -38,10 +38,16 @@ vi.mock('@/hooks/queries/useCreateReply', () => ({
 
 // 패널이 그리는 자식은 관심사가 아니다 — 답글 "표시 수"는 성분이 계산해 효과에 넣으므로, 프로바이더 무거운 실제
 // 컴포넌트 대신 named export 이중으로 렌더를 가볍게 유지한다.
-vi.mock('@/components/chat/MessageList', () => ({ MessageList: () => null }))
-vi.mock('@/components/chat/MessageComposer', () => ({ MessageComposer: ({ ariaLabel }: { ariaLabel?: string }) => <textarea aria-label={ariaLabel} /> }))
+// 빈 안내(emptyState)·막힘 안내(blockedNotice)는 WP-2716 이 확인하므로 이중이 그린다.
+vi.mock('@/components/chat/MessageList', () => ({
+  MessageList: ({ messages, emptyState }: { messages: unknown[]; emptyState?: React.ReactNode }) => (messages.length === 0 ? (emptyState ?? null) : null),
+}))
+vi.mock('@/components/chat/MessageComposer', () => ({
+  MessageComposer: ({ ariaLabel, blockedNotice }: { ariaLabel?: string; blockedNotice?: string }) =>
+    blockedNotice ? <p>{blockedNotice}</p> : <textarea aria-label={ariaLabel} />,
+}))
 
-function makeParent(overrides: { id?: number; unreadReplyCount?: number } = {}) {
+function makeParent(overrides: { id?: number; unreadReplyCount?: number; deleted?: boolean } = {}) {
   return {
     id: 1,
     channelId: 7,
@@ -72,7 +78,7 @@ function makeReply(id: number) {
 const ME: { id: number; name: string; kind: UserKind } = { id: 1, name: '나', kind: 'HUMAN' }
 const MEMBERS: MentionCandidate[] = [{ userId: 2, username: 'hana', name: '김하나', kind: 'HUMAN' }]
 
-function panelElement({ parent, canMarkRead }: { parent?: MessageResponse; canMarkRead?: boolean } = {}) {
+function panelElement({ parent, canMarkRead, blockedNotice }: { parent?: MessageResponse; canMarkRead?: boolean; blockedNotice?: string } = {}) {
   return (
     <ThreadPanel
       channelId={7}
@@ -83,12 +89,13 @@ function panelElement({ parent, canMarkRead }: { parent?: MessageResponse; canMa
       // 열람 전용 아님(기본) — 저장소가 요구하는 명시 전달.
       archived={false}
       canMarkRead={canMarkRead}
+      blockedNotice={blockedNotice}
       onClose={() => {}}
     />
   )
 }
 
-function renderPanel(overrides: { parent?: MessageResponse; canMarkRead?: boolean } = {}) {
+function renderPanel(overrides: { parent?: MessageResponse; canMarkRead?: boolean; blockedNotice?: string } = {}) {
   return renderWithProviders(panelElement(overrides))
 }
 
@@ -169,5 +176,42 @@ describe('ThreadPanel — 열린 채 답글 도착 시 스레드 읽음 처리(W
     rerender(panelElement({ parent: makeParent({ id: 9, unreadReplyCount: 2 }) }))
     expect(mocks.markThreadRead).toHaveBeenCalledTimes(2)
     expect(mocks.markThreadRead).toHaveBeenLastCalledWith(9, 2)
+  })
+})
+
+describe('ThreadPanel 삭제된 루트 (WP-2716)', () => {
+  const NOTICE = '삭제된 메시지에는 답글을 달 수 없습니다'
+  beforeEach(() => {
+    vi.clearAllMocks()
+    mocks.replies = []
+  })
+
+  it('루트가 삭제됐으면 작성기 대신 안내를 보인다', () => {
+    renderPanel({ parent: makeParent({ deleted: true }) })
+    expect(screen.getByText(NOTICE)).toBeTruthy()
+    expect(screen.queryByRole('textbox', { name: '스레드 답글 작성' })).toBeNull()
+    expect(screen.queryByText('첫 번째 답글을 남겨보세요.')).toBeNull()
+    expect(screen.getByText('답글이 없습니다.')).toBeTruthy()
+  })
+
+  it('열린 채 루트가 삭제되면 안내로 바뀐다', () => {
+    const { rerender } = renderPanel()
+    expect(screen.getByRole('textbox', { name: '스레드 답글 작성' })).toBeTruthy()
+    rerender(panelElement({ parent: makeParent({ deleted: true }) }))
+    expect(screen.getByText(NOTICE)).toBeTruthy()
+    expect(screen.queryByRole('textbox', { name: '스레드 답글 작성' })).toBeNull()
+  })
+
+  it('DM 정지 안내가 있으면 그것이 우선이다', () => {
+    const blocked = '비활성화된 구성원이라 메시지를 보낼 수 없습니다'
+    renderPanel({ parent: makeParent({ deleted: true }), blockedNotice: blocked })
+    expect(screen.getByText(blocked)).toBeTruthy()
+    expect(screen.queryByText(NOTICE)).toBeNull()
+  })
+
+  it('미삭제 루트는 작성기가 있고 답글 권유가 보인다', () => {
+    renderPanel()
+    expect(screen.getByRole('textbox', { name: '스레드 답글 작성' })).toBeTruthy()
+    expect(screen.getByText('첫 번째 답글을 남겨보세요.')).toBeTruthy()
   })
 })

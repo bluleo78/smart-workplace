@@ -12,7 +12,7 @@ import { DateDivider } from '@/components/chat/DateDivider'
 import { MessageActionSheet } from '@/components/chat/MessageActionSheet'
 import { MessageRow } from '@/components/chat/MessageRow'
 import { useScrollDistanceKeeper } from '@/components/chat/messageScrollContext'
-import { buildMessageSheetActions, messagePreview,type MessageSheetHandlers } from '@/components/chat/messageSheetActions'
+import { buildMessageSheetActions, hasMessageSheetActions, messagePreview, type MessageSheetHandlers } from '@/components/chat/messageSheetActions'
 import { UnreadDivider } from '@/components/chat/UnreadDivider'
 import { messagePlainText } from '@/components/mentions/parseMessageSegments'
 import type { MentionCandidate } from '@/components/mentions/types'
@@ -315,9 +315,14 @@ export function MessageList({ messages, channelId, currentUserId, members, onOpe
     readOnly,
     linkTarget: linkTargetFor,
   }
-  // 확정 메시지는 반응 줄이 늘 있으므로 시트를 열 수 있다. 수정 중인 행은 제외(C2 — 에디터의 선택·붙여넣기 메뉴 유지).
+  // 반응 가능 — 쓰기 가능·확정·미삭제 메시지만(삭제된 메시지엔 서버가 새 리액션을 거절한다, WP-665).
+  // 시트의 이모지 줄과 시트를 열 수 있는지 판정이 같은 규칙을 쓰게 한곳에 둔다(WP-2716).
+  const canReact = (m: MessageResponse) => !readOnly && m.id >= 0 && !m.deleted
+  // 시트는 반응 줄이 있거나 열 작업이 하나라도 있을 때만 연다.
+  // 삭제된 메시지는 둘 다 없을 수 있어 빈 시트가 열리던 것을 막는다(WP-2716). 수정 중인 행은 제외(C2 — 에디터의 선택·붙여넣기 메뉴 유지).
   // 미전송(음수 id) 행은 위임 훅이 먼저 걸러낸다.
-  const sheetOpenable = (m: MessageResponse) => m.id >= 0 && m.id !== editingId
+  const sheetOpenable = (m: MessageResponse) =>
+    m.id >= 0 && m.id !== editingId && (canReact(m) || hasMessageSheetActions(m, sheetHandlers))
   const longPress = useMessageListLongPress(
     touchShell,
     (id) => ordered.some((m) => m.id === id && sheetOpenable(m)),
@@ -407,7 +412,7 @@ export function MessageList({ messages, channelId, currentUserId, members, onOpe
             open={sheet.open}
             onClose={sheet.close}
             // 삭제된 메시지엔 새 리액션을 달 수 없다(서버 400, WP-665) — 이모지 줄을 숨긴다.
-            onReact={!readOnly && target && target.id >= 0 && !target.deleted ? (emoji) => toggle(target, emoji) : undefined}
+            onReact={target && canReact(target) ? (emoji) => toggle(target, emoji) : undefined}
             actions={target ? buildMessageSheetActions(target, sheetHandlers) : []}
             preview={target ? messagePreview(target.authorName, target.body, target.mentions) : undefined}
           />

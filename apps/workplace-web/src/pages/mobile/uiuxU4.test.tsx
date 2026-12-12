@@ -25,17 +25,24 @@ import IssueDetailPage from '../projects/IssueDetailPage'
 // 터치 셸 — 툴바 대신 작업 시트를 쓰는 조건.
 mockViewport()
 
-test('삭제된 메시지의 작업 시트엔 이모지 줄이 없고 스레드 작업만 남는다 (WP-665)', async () => {
+test('삭제된 메시지엔 「메시지 작업」 단추가 없고 길게 눌러도 시트가 열리지 않는다 — 살아 있는 메시지는 열린다 (WP-665, WP-2716)', async () => {
   const deleted = createMessage({
     id: 30, channelId: 1, authorId: 20, authorName: '동료', body: '(삭제됨)', deleted: true, replyCount: 1, createdAt: '2026-09-30T03:00:00Z',
   })
-  const { user } = renderMobileRoute('/chat/channels/:id', <ChannelPage />, { path: '/chat/channels/1', handlers: channelMessageHandlers([deleted]) })
+  const alive = createMessage({
+    id: 31, channelId: 1, authorId: 20, authorName: '동료', body: '살아 있는 메시지', createdAt: '2026-09-30T03:01:00Z',
+  })
+  const { user } = renderMobileRoute('/chat/channels/:id', <ChannelPage />, { path: '/chat/channels/1', handlers: channelMessageHandlers([deleted, alive]) })
   const row = await screen.findByTestId('message-30')
-  await user.click(within(row).getByRole('button', { name: '메시지 작업' }))
-  const sheet = await screen.findByTestId('message-action-sheet')
-  await waitFor(() => expect(within(sheet).getByTestId('message-action-thread')).toBeInTheDocument())
-  expect(within(sheet).queryByTestId('message-action-react-👍')).not.toBeInTheDocument()
-  expect(within(sheet).queryByTestId('message-action-react-more')).not.toBeInTheDocument()
+  const aliveRow = await screen.findByTestId('message-31')
+  // 삭제된 메시지는 열 작업이 없어(WP-2716: 스레드 답글 막음, WP-665: 반응 불가) 접근성 단추도 시트도 없다.
+  expect(within(row).queryByRole('button', { name: '메시지 작업' })).not.toBeInTheDocument()
+  longPressBody('message-body-30')
+  await settleAbsence()
+  expect(screen.queryByTestId('message-action-sheet')).not.toBeInTheDocument()
+  // 대조 — 살아 있는 메시지는 같은 길로 시트가 열린다.
+  await user.click(within(aliveRow).getByRole('button', { name: '메시지 작업' }))
+  expect(await screen.findByTestId('message-action-sheet')).toBeInTheDocument()
 })
 
 /**

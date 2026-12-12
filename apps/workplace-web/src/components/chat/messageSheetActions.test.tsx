@@ -100,3 +100,13 @@ describe('messageSheetActions 이슈 채팅 변형', () => {
     expect(buildMessageSheetActions(msg(20), handlers).map((a) => a.key)).toEqual(['copy'])
   })
 })
+
+// WP-2716: 삭제된 메시지에는 스레드 행을 두지 않는다.
+describe('messageSheetActions 삭제된 메시지 (WP-2716)', () => {
+  it('삭제된 메시지에는 스레드 행을 두지 않는다', () => {
+    const deleted = { id: 10, authorId: 2, deleted: true, body: '', mentions: [] }
+    const handlers = { currentUserId: 1, onThread: vi.fn(), onEdit: vi.fn(), onDelete: vi.fn() }
+    expect(buildMessageSheetActions(deleted, handlers).map((a) => a.key)).not.toContain('thread')
+    expect(hasMessageSheetActions(deleted, handlers)).toBe(false)
+  })
+})

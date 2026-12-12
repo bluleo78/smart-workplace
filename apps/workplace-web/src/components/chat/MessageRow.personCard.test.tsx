@@ -35,13 +35,14 @@ function LongPressList({ onOpen, children }: { onOpen: (id: number) => void; chi
   return <div data-testid="message-list" {...longPress}>{children}</div>
 }
 
-function renderRow({ id = 11, currentUserId = 1, authorId = 7, startsGroup = true, authorKind = 'HUMAN' as 'HUMAN' | 'AGENT', authorName = '김민수', onOpenSheet = vi.fn() } = {}) {
+function renderRow({ id = 11, currentUserId = 1, authorId = 7, startsGroup = true, authorKind = 'HUMAN' as 'HUMAN' | 'AGENT', authorName = '김민수', onOpenSheet = vi.fn(), messageOverride = {} as Partial<ReturnType<typeof createMessage>>, onOpenThread = undefined as ((id: number) => void) | undefined } = {}) {
   server.use(...cardHandlers)
   const noop = vi.fn()
   return renderScreen(
     <LongPressList onOpen={onOpenSheet}>
     <MessageRow
-      message={createMessage({ id, authorId, authorName, authorKind })}
+      message={createMessage({ id, authorId, authorName, authorKind, ...messageOverride })}
+      onOpenThread={onOpenThread}
       channelId={1}
       currentUserId={currentUserId}
       members={[]}
@@ -207,5 +208,19 @@ describe('전송 중 낙관 말풍선(WP-1860)', () => {
     const label = screen.getByTestId('message-pending--2')
     expect(label).toHaveTextContent('전송 중…')
     expect(label).toHaveAttribute('role', 'status')
+  })
+})
+
+// WP-2716: 삭제된 메시지는 스레드를 열 수 없다(서버 400) — 툴바 「스레드」 단추를 숨기고, 이미 달린 답글 링크는 남긴다.
+describe('삭제된 메시지의 스레드 진입 (WP-2716)', () => {
+  test('삭제된 메시지 툴바에는 「스레드」 단추가 없고 답글 링크는 남는다 (WP-2716)', () => {
+    renderRow({ messageOverride: { deleted: true, replyCount: 2 }, onOpenThread: vi.fn() })
+    expect(screen.queryByTestId('message-reply-11')).toBeNull()
+    expect(screen.getByText(/답글 2개/)).toBeInTheDocument()
+  })
+
+  test('대조: 미삭제 메시지에는 「스레드」 단추가 있다', () => {
+    renderRow({ onOpenThread: vi.fn() })
+    expect(screen.getByTestId('message-reply-11')).toBeInTheDocument()
   })
 })
