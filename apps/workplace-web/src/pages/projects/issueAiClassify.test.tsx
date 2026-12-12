@@ -149,7 +149,8 @@ test('제안을 받은 뒤 제목을 비우지 않고 고치면 이유가 그대
 })
 
 // WP-2771: 요청을 보낸 뒤 응답이 오기 전에 제목을 비우면, 늦게 온 응답이 옛 제목 기준 이유를 되살려 새 제목 아래에 띄우지 않는다.
-test('제안 응답이 제목을 비운 뒤에 도착해도 새 제목 아래에 옛 이유가 뜨지 않는다', async () => {
+// 응답 전에 새 제목까지 채운 경우도 같다 — 응답 시점의 제목이 비었는지가 아니라 그사이 비운 적이 있는지를 본다.
+async function expectLateResponseDoesNotRestoreReason(newTitleBeforeRelease: boolean) {
   let release!: () => void
   const gate = new Promise<void>((resolve) => {
     release = resolve
@@ -171,14 +172,25 @@ test('제안 응답이 제목을 비운 뒤에 도착해도 새 제목 아래에
   await user.click(title)
   await user.paste('로그인 버튼 클릭 시 500 오류')
   await user.click(await within(dialog).findByTestId('ai-classify-btn'))
-  // 응답을 잡아 둔 채 제목을 비운 뒤 풀어 준다.
+  // 응답을 잡아 둔 채 제목을 비우고(필요하면 새 제목까지 채운 뒤) 풀어 준다.
   await user.clear(title)
+  if (newTitleBeforeRelease) await user.paste('다른 제목')
   release()
   // 우선순위 제안은 그대로 적용된다 — 응답이 처리된 뒤에 아래를 단언한다.
   await waitFor(() => expect(dialog.querySelector('#issue-priority')).toHaveTextContent('높음'))
-  await user.click(title)
-  await user.paste('다른 제목')
+  if (!newTitleBeforeRelease) {
+    await user.click(title)
+    await user.paste('다른 제목')
+  }
   expect(within(dialog).queryByTestId('ai-classify-reason')).not.toBeInTheDocument()
+}
+
+test('제안 응답이 제목을 비운 뒤에 도착해도 새 제목 아래에 옛 이유가 뜨지 않는다', async () => {
+  await expectLateResponseDoesNotRestoreReason(false)
+})
+
+test('제안 응답을 기다리는 중 제목을 비우고 새 제목까지 넣어도 옛 이유가 뜨지 않는다', async () => {
+  await expectLateResponseDoesNotRestoreReason(true)
 })
 
 test('생성 대화상자 — AI 제안이 실패하면 오류 토스트를 띄우고 폼은 그대로 열려 있다', async () => {
