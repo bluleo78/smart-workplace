@@ -106,6 +106,10 @@ public class AgentRuntimeSummariesImpl implements AgentRuntimeSummaries {
   /**
    * 칸({@code since}) 이후 시작한 Pod 가 시작 후 {@link #RECOVERY_GRACE} 이상 살았는지 — 마지막 보고 시각이 시작 + 유예 이상이면 참.
    * 시각을 모르거나 칸 이전에 시작한(옛) Pod 면 거짓이다.
+   *
+   * <p>agent_reported_at 은 칸 행 reported_at 의 최대값을 넘지 않고, 칸 행 reported_at 을 앞으로 미는 것은 상태 보고뿐이다. 칸 막힘
+   * 보고는 칸을 다시 합칠 뿐 새 시각을 쓰지 않아 막힌 Pod 는 이 조건을 채우지 못한다(WP-2760). 다만 합치며 낡은·옛 Pod 칸이 빠지면 값이 내려가거나 비고,
+   * 새 Pod 관찰 보고도 값을 비우므로 늘 커지기만 하는 값으로 보지 않는다.
    */
   private static boolean livedThroughGraceAfter(Row r, OffsetDateTime since) {
     OffsetDateTime started = r.startedAt();
