@@ -269,3 +269,39 @@ describe('MailComposer 서식 토글', () => {
     expect(screen.getByTestId('mail-composer-body')).toBeInTheDocument()
   })
 })
+
+
+// 링크 삽입 대화상자(WP-2710) — 허용되지 않는 주소는 조용히 닫지 않고 오류를 알리며 열어 둔다.
+describe('MailComposer 링크 삽입 오류', () => {
+  it('javascript: 주소는 대화상자를 연 채 오류를 보이고, https:// 로 고치면 오류가 사라지고 닫힌다', async () => {
+    const user = userEvent.setup()
+    renderWithProviders(<MailComposer onChange={vi.fn()} layout="dock" />)
+    await user.click(screen.getByRole('button', { name: '링크' }))
+    const input = screen.getByTestId('link-url-input')
+    await user.click(input)
+    await user.paste('javascript:alert(1)')
+    await user.click(screen.getByTestId('link-url-confirm'))
+    expect(screen.getByTestId('link-url-dialog')).toBeInTheDocument()
+    expect(screen.getByTestId('link-url-error')).toHaveTextContent('사용할 수 없는 주소예요')
+    expect(input).toHaveAttribute('aria-invalid', 'true')
+    await user.clear(input)
+    expect(screen.queryByTestId('link-url-error')).toBeNull()
+    await user.paste('https://example.com')
+    await user.click(screen.getByTestId('link-url-confirm'))
+    await waitFor(() => expect(screen.queryByTestId('link-url-dialog')).toBeNull())
+  })
+
+  it('오류 뒤 취소하고 다시 열면 오류가 남지 않는다', async () => {
+    const user = userEvent.setup()
+    renderWithProviders(<MailComposer onChange={vi.fn()} layout="dock" />)
+    await user.click(screen.getByRole('button', { name: '링크' }))
+    await user.click(screen.getByTestId('link-url-input'))
+    await user.paste('not-a-url')
+    await user.click(screen.getByTestId('link-url-confirm'))
+    expect(screen.getByTestId('link-url-error')).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: '취소' }))
+    await waitFor(() => expect(screen.queryByTestId('link-url-dialog')).toBeNull())
+    await user.click(screen.getByRole('button', { name: '링크' }))
+    expect(screen.queryByTestId('link-url-error')).toBeNull()
+  })
+})

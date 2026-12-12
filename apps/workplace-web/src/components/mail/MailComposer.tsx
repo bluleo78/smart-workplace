@@ -29,7 +29,7 @@ import { dropForeignPastedImages, PASTED_IMAGE_DOWNSCALE, pastedImageIds, pasted
 import { cn } from '@/lib/utils';
 
 import { hasPendingImage, insertImagePlaceholders } from '../mentions/richImageNode';
-import { applyLink, MailLink } from './mailEditorLink';
+import { applyLink, LINK_URL_ERROR_MESSAGE, MailLink } from './mailEditorLink';
 import { MAIL_FORMAT_EXTENSIONS } from './mailFormatExtensions';
 import { MailFormatRow } from './MailFormatRow';
 import { MailFormatSheet } from './MailFormatSheet';
@@ -135,7 +135,7 @@ const PANEL_RESERVE: Record<MobilePanel, { testId: string; className: string }> 
 
 /**
  * 링크 주소 입력 다이얼로그(window.prompt 대체, #148) — 작성창과 서명 편집기가 같이 쓴다. 주소 값은 부르는 쪽이 들고,
- * Enter·확인은 onConfirm, 취소·바깥 닫기는 onCancel 로 알린다.
+ * Enter·확인은 onConfirm, 취소·바깥 닫기는 onCancel 로 알린다. error 가 있으면 입력칸 아래에 알리고 대화상자는 열어 둔다(WP-2710).
  */
 export function LinkUrlDialog({
   open,
@@ -143,6 +143,7 @@ export function LinkUrlDialog({
   onUrlChange,
   onConfirm,
   onCancel,
+  error,
   testId = 'link-url-dialog',
 }: {
   open: boolean;
@@ -150,9 +151,13 @@ export function LinkUrlDialog({
   onUrlChange: (url: string) => void;
   onConfirm: () => void;
   onCancel: () => void;
+  /** 주소 오류 문구(없으면 null) — 확인이 거절됐을 때 부모가 채운다. */
+  error?: string | null;
   /** 대화상자 data-testid — 서명 편집기는 작성창과 다른 값을 쓴다. */
   testId?: string;
 }) {
+  // 오류 문구 id — 작성창·서명 편집기 대화상자가 함께 떠도 겹치지 않게 인스턴스마다 만든다.
+  const errorId = useId();
   return (
     <Dialog
       open={open}
@@ -177,8 +182,15 @@ export function LinkUrlDialog({
           placeholder="https://"
           autoFocus
           aria-label="링크 주소"
+          aria-invalid={error ? true : undefined}
+          aria-describedby={error ? errorId : undefined}
           data-testid="link-url-input"
         />
+        {error && (
+          <p id={errorId} role="alert" className="text-sm text-destructive" data-testid="link-url-error">
+            {error}
+          </p>
+        )}
         <DialogFooter>
           <Button variant="outline" onClick={onCancel}>
             취소
@@ -233,6 +245,8 @@ export const MailComposer = forwardRef<MailComposerHandle, MailComposerProps>(
   const [tablePanelOpen, setTablePanelOpen] = useState(false);
   const tablePanelId = useId();
   const [linkUrl, setLinkUrl] = useState('');
+  /** 링크 주소 오류 문구 — 허용되지 않는 주소를 확인했을 때만 채우고, 입력이 바뀌거나 닫으면 비운다(WP-2710). */
+  const [linkError, setLinkError] = useState<string | null>(null);
   // 붙여넣기 처리기 — editorProps 는 에디터를 만들 때 한 번 정해지므로 최신 함수(에디터·업로드)를 ref 로 넘긴다.
   const insertImagesRef = useRef<(files: File[]) => boolean>(() => false);
   const uploadSeq = useRef(0);
@@ -535,24 +549,32 @@ export const MailComposer = forwardRef<MailComposerHandle, MailComposerProps>(
       <LinkUrlDialog
         open={linkDialog}
         url={linkUrl}
-        onUrlChange={setLinkUrl}
+        onUrlChange={changeLinkUrl}
         onConfirm={confirmLink}
         onCancel={closeLinkDialog}
+        error={linkError}
       />
     </div>
   );
 
-  /** 링크 다이얼로그를 닫고 입력값을 비운다. */
+  /** 링크 다이얼로그를 닫고 입력값·오류를 비운다. */
   function closeLinkDialog() {
     setLinkDialog(false);
     setLinkUrl('');
+    setLinkError(null);
   }
 
-  /** 링크 다이얼로그 확인 — 닫고 지금 입력값으로 링크를 걸거나 푼다(applyLink). */
+  /** 주소 입력이 바뀌면 이전 오류를 지운다 — 고치는 중에 오류가 남아 있지 않게. */
+  function changeLinkUrl(next: string) {
+    setLinkUrl(next);
+    setLinkError(null);
+  }
+
+  /** 링크 다이얼로그 확인 — 걸리거나 풀리면 닫고, 허용되지 않는 주소면 닫지 않고 오류를 알린다(WP-2710). */
   function confirmLink() {
     if (!editor) return; // editor 는 JSX 내부에서만 호출되지만 타입 안전을 위해 가드.
-    closeLinkDialog();
-    applyLink(editor, linkUrl);
+    if (applyLink(editor, linkUrl)) closeLinkDialog();
+    else setLinkError(LINK_URL_ERROR_MESSAGE);
   }
 },
 )
