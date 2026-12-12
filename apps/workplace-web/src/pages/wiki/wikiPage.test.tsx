@@ -660,7 +660,7 @@ describe('노트 공유 — 공유하는 쪽', () => {
     await user.click(within(screen.getByTestId('wiki-share-confirm')).getByRole('button', { name: '해제' }))
     await waitFor(() => expect(within(dialog).queryByTestId('wiki-share-url')).not.toBeInTheDocument())
     expect(deletes()).toHaveLength(1)
-    await user.click(within(dialog).getByRole('button', { name: '완료' }))
+    await user.click(within(dialog).getByTestId('wiki-share-close'))
     await waitFor(() => expect(screen.getByTestId('wiki-share-button')).toHaveTextContent(/^공유$/))
     await waitFor(() => expect(screen.queryByTestId(`wiki-tree-shared-${SHARE_PAGE}`)).not.toBeInTheDocument())
   })

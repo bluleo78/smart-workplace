@@ -444,3 +444,24 @@ describe('상위 공유 상속(WP-987)', () => {
     expect(confirm).not.toHaveTextContent('스페이스 멤버는 그대로 볼 수 있습니다')
   })
 })
+
+// 닫기 단추 문구·바로 적용 안내(WP-2700) — 「완료」 는 저장 단추로 읽혔고, 저장은 즉시 적용이라 없다.
+describe('닫기 단추와 바로 적용 안내', () => {
+  it('푸터 닫기 단추는 「닫기」이고 누르면 창이 닫힌다', async () => {
+    const onOpenChange = vi.fn()
+    state.data = baseState()
+    renderWithProviders(
+      <WikiShareDialog open onOpenChange={onOpenChange} pageId={5} spaceId={1} pageTitle="로드맵" childCount={3} onOpenPage={() => {}} />,
+    )
+    const close = screen.getByTestId('wiki-share-close')
+    expect(close).toHaveTextContent('닫기')
+    await userEvent.click(close)
+    expect(onOpenChange).toHaveBeenCalledWith(false)
+    expect(screen.queryByRole('button', { name: '완료' })).not.toBeInTheDocument()
+  })
+
+  it('공유가 꺼진 상태에서도 「바로 적용됩니다」 안내가 보인다', async () => {
+    renderDialog(baseState({ share: null }))
+    expect(await screen.findByTestId('wiki-share-apply-hint')).toHaveTextContent('바로 적용됩니다')
+  })
+})

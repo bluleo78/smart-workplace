@@ -168,7 +168,7 @@ test.describe('노트 공유 — 공유하는 쪽', () => {
     await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe(url)
 
     // 저장 결과가 화면 곳곳에 돌아온다 — 헤더 「공유 중」, 트리의 링크 표시.
-    await dialogOf(page).getByRole('button', { name: '완료' }).click()
+    await dialogOf(page).getByTestId('wiki-share-close').click()
     await expect(page.getByTestId('wiki-share-button')).toHaveText('공유 중')
     await expect(page.getByTestId(`wiki-tree-shared-${PAGE}`)).toHaveAttribute('data-mark', 'own')
   })
@@ -292,7 +292,7 @@ test.describe('노트 공유 — 사람·팀 추가 목록(WP-1048)', () => {
 })
 
 // 긴 이름 넘침(WP-1068) — 띄어쓰기 없는 긴 부서·사람 이름이 줄 안에서 말줄임되지 않아 공유 창 내용이 옆으로 늘어나,
-// 「링크로 공유」 스위치·빼기·「완료」가 창 밖으로 밀렸다. 폭·잘림은 jsdom 이 잴 수 없어 실제 브라우저로 본다.
+// 「링크로 공유」 스위치·빼기·「닫기」가 창 밖으로 밀렸다. 폭·잘림은 jsdom 이 잴 수 없어 실제 브라우저로 본다.
 test.describe('노트 공유 — 긴 이름(WP-1068)', () => {
   const longDept = '아주긴부서이름'.repeat(15).slice(0, 100)
   const longPerson = '아주긴사람이름'.repeat(8).slice(0, 50)
@@ -329,12 +329,12 @@ test.describe('노트 공유 — 긴 이름(WP-1068)', () => {
       const box = (await dialog.boundingBox())!
       expect(box.x).toBeGreaterThan(0)
       expect(box.x + box.width).toBeLessThan(viewport.width)
-      // 스위치·빼기·완료·요청 승인이 모두 창 안에 있다.
+      // 스위치·빼기·닫기·요청 승인이 모두 창 안에 있다.
       for (const target of [
         dialog.getByRole('switch').first(),
         dialog.getByRole('button', { name: `${longDept} 빼기` }),
         dialog.getByRole('button', { name: `${longPerson} 빼기` }),
-        dialog.getByRole('button', { name: '완료' }),
+        dialog.getByTestId('wiki-share-close'),
         dialog.getByTestId('wiki-share-requests').getByRole('button').last(),
       ]) {
         await expect(target).toBeVisible()
