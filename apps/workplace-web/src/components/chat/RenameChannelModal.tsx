@@ -1,6 +1,6 @@
 // 채널 이름 변경 모달. 현재 이름을 기본값으로. 성공 시 닫힘(상세 무효화로 헤더 갱신).
 // mode='unarchive' 면 같은 이름의 공개 채널 때문에 거절된 보관 해제를 새 이름으로 다시 한다(WP-1084) — 이름 바꾸기와 해제를 한 요청으로.
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useId, useRef, useState } from 'react'
 
 import { ChannelNameInput } from '@/components/chat/ChannelNameInput'
 import { Button } from '@/components/ui/button'
@@ -61,7 +61,20 @@ export function RenameChannelModal({
   // 80자 초과는 maxLength 로 자르지 않고 안내를 보이며 저장만 막는다(WP-2582) — 이름 바꾸기·보관 해제 공통.
   const tooLong = isChannelNameTooLong(name)
   const limitHint = useFieldHint(tooLong)
-  const canSubmit = !!normalizeSingleLine(name) && !unchanged && !tooLong && !pending
+  // 이름 필수 안내(WP-2773) — 공백·제로폭만 든 이름도 서버 정규화 기준으로 빈 이름이라 비어 있는 것으로 본다.
+  // 「지금 이름 그대로」로 잠기는 경우는 이름이 채워진 상태라 필수 안내 대상이 아니다. 같은 값을 저장 조건에도 쓴다.
+  const nameMissing = normalizeSingleLine(name) === ''
+  const requiredHintId = useId()
+  const canSubmit = !nameMissing && !unchanged && !tooLong && !pending
+  // 입력·저장 단추가 함께 가리키는 활성 안내 id — 이름 필수 안내를 앞에 두고 길이 안내·서버 오류는 그대로 잇는다.
+  const describedBy =
+    [
+      nameMissing ? requiredHintId : null,
+      tooLong ? limitHint.id : null,
+      nameError ? 'rename-channel-name-error' : null,
+    ]
+      .filter(Boolean)
+      .join(' ') || undefined
   // 요청 진행 중 표시 — pending 은 다음 렌더에야 바뀌므로, 같은 틱에 두 번 제출(Enter 자동 반복·Enter 뒤 클릭)되면
   // 둘 다 canSubmit 을 통과한다. ref 는 즉시 바뀌어 두 번째 제출을 막는다.
   const inFlight = useRef(false)
@@ -129,19 +142,28 @@ export function RenameChannelModal({
             onKeyDown={(e) => enterKey.handleEnter(e, () => void submit())}
             // 서버 오류와 길이 초과 중 하나라도 있으면 오류 칸으로 표시한다.
             aria-invalid={!!nameError || tooLong}
-            // 활성인 안내만 잇는다 — 없는 id 를 가리키지 않게(길이 안내·서버 오류 둘 다 있으면 함께).
-            aria-describedby={
-              [tooLong ? limitHint.id : null, nameError ? 'rename-channel-name-error' : null].filter(Boolean).join(' ') ||
-              undefined
-            }
+            aria-required="true"
+            // 활성인 안내만 잇는다 — 없는 id 를 가리키지 않게(필수·길이 안내·서버 오류 중 있는 것만 함께).
+            aria-describedby={describedBy}
           />
+          {/* 이름이 비면 필요한 입력을 알리는 안내 — 오류색·aria-invalid 는 쓰지 않는다(WP-2773). */}
+          {nameMissing && (
+            <p id={requiredHintId} data-testid="rename-channel-name-required" className="text-sm text-muted-foreground">
+              이름을 입력하세요.
+            </p>
+          )}
           <ChannelNameLimitHint name={name} id={limitHint.id} testIdPrefix="rename-channel-name" />
           <FormError id="rename-channel-name-error" data-testid="rename-channel-name-error">
             {nameError}
           </FormError>
         </div>
         <DialogFooter>
-          <Button data-testid="rename-channel-submit" disabled={!canSubmit} onClick={() => void submit()}>
+          <Button
+            data-testid="rename-channel-submit"
+            disabled={!canSubmit}
+            aria-describedby={nameMissing ? requiredHintId : undefined}
+            onClick={() => void submit()}
+          >
             {isUnarchive ? (pending ? '해제 중…' : '보관 해제') : pending ? '저장 중…' : '저장'}
           </Button>
         </DialogFooter>
