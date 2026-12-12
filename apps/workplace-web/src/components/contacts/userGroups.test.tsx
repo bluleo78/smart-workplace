@@ -3,7 +3,7 @@
 // 관리자 전용 노출, 400/409 오류 토스트·인라인 오류는 브라우저 없이 판정되므로 e2e/pages/contacts/user-groups.spec.ts 에서 옮겼다.
 // 조직도 선택 → 트리·직속 멤버 배선(@wiring)과 긴 이름이 창 폭을 넘지 않는 것(@layout)은 그 E2E 가 지킨다.
 // 사이드바 트리와 본문 그룹 뷰가 URL ?group 으로 이어지므로 모듈 레이아웃 + ContactsPage 를 renderScreen 으로 띄운다(testkit-b8).
-import { fireEvent, screen, waitFor } from '@testing-library/react'
+import { fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { http, HttpResponse, type RequestHandler } from 'msw'
 import { expect, test, vi } from 'vitest'
 
@@ -316,4 +316,26 @@ test('404 그룹을 다시 부르는 동안에도 없음 안내를 유지한다 
   release()
   await refetch
   expect(await screen.findByTestId('group-not-found')).toBeInTheDocument()
+})
+
+// WP-2746 — 구성원 찾기 결과 행의 이름은 말줄임(truncate)이라 긴 이름의 뒷부분이 잘린다 — 호버 title 로 전체 이름을 읽게 한다.
+test('그룹 만들기 — 구성원 찾기 결과 행의 긴 이름에 title 이 붙는다 (WP-2746)', async () => {
+  const longName = '매우긴이름을가진연락처' + '최종검토의견취합본'.repeat(8)
+  const { user } = await open('/contacts', [
+    http.get('/api/v1/contacts', ({ request }) =>
+      HttpResponse.json(
+        makePage(
+          new URL(request.url).searchParams.get('search')
+            ? [{ type: 'MEMBER', id: 1, name: longName, email: 'kim@example.com', title: null, organization: null, isFavorite: false }]
+            : [],
+        ),
+      ),
+    ),
+    ...base(),
+  ])
+  await user.click(screen.getByTestId('group-create'))
+  await screen.findByTestId('group-form-dialog')
+  fireEvent.change(screen.getByTestId('g-member-search'), { target: { value: '매우긴' } })
+  const row = await screen.findByTestId('g-member-result-MEMBER-1')
+  expect(within(row).getByText(longName, { exact: false })).toHaveAttribute('title', longName)
 })

@@ -790,3 +790,23 @@ describe('검색 결과 스크린리더 안내 (WP-1943)', () => {
     expect(region().textContent).toBe('')
   })
 })
+
+// WP-2746 — 행의 이름·보조 줄은 말줄임(truncate)이라 긴 글은 뒷부분이 잘린다. 호버 title 로 전체를 읽게 한다(WP-2736 과 같은 방식).
+test('목록 행 — 긴 이름과 보조 줄에 전체 글 title 이 붙는다 (WP-2746)', async () => {
+  const longName = '매우긴이름을가진연락처최종검토의견취합본최종검토의견취합본최종검토의견취합본최종검토의견취합본최종검토의견취합본최종검토의견취합본최종검토의견취합본최종검토의견취합본'
+  const longMail = 'very.long.address.segmentsegmentsegmentsegmentsegmentsegmentsegmentsegmentsegmentsegment@example-corporation-with-long-domain.com'
+  const items = [
+    external({ id: 300, name: longName, email: longMail }),
+    // 이메일·조직·직함이 모두 없는 연락처 — 보조 줄이 비어 title 도 없어야 한다(빈 툴팁 방지).
+    external({ id: 301, name: '이름뿐', email: null, organization: null, title: null }),
+  ]
+  renderContacts('/contacts', { handlers: [emptyTree(), facetsHandler(), listHandler([], () => items)] })
+  const longRow = await screen.findByTestId('contact-row-EXTERNAL-300')
+  expect(within(longRow).getByText(longName)).toHaveAttribute('title', longName)
+  expect(within(longRow).getByText(longMail)).toHaveAttribute('title', longMail)
+  const emptyRow = screen.getByTestId('contact-row-EXTERNAL-301')
+  const nameSpan = within(emptyRow).getByText('이름뿐')
+  expect(nameSpan).toHaveAttribute('title', '이름뿐')
+  // 이름 span 의 다음 형제 = 비어 있는 보조 줄 span.
+  expect(nameSpan.nextElementSibling!).not.toHaveAttribute('title')
+})

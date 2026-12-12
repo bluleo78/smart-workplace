@@ -218,7 +218,8 @@ export function GroupForm({
                     className="flex w-full items-center justify-between gap-2 px-3 py-2 text-left text-sm hover:bg-accent/50"
                   >
                     {/* min-w-0: flex 자식은 기본 min-width:auto 라 truncate 가 안 먹어 긴 이름이 창을 옆으로 늘렸다(WP-548) */}
-                    <span className="min-w-0 truncate">
+                    {/* WP-2746: 말줄임(truncate)으로 잘린 긴 이름을 호버 title 로 전체 읽게 한다(아래 선택 칩과 같은 방식). */}
+                    <span className="min-w-0 truncate" title={c.name}>
                       {c.name}{' '}
                       <span className="text-xs text-muted-foreground">
                         {c.type === 'MEMBER' ? '멤버' : '외부'}

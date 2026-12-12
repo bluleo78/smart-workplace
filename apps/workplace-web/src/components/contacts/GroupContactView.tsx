@@ -103,6 +103,9 @@ export function GroupContactView({ groupId, selected, onSelect, search = '', onS
             {rows.map((m) => {
               const active = selected?.type === m.targetType && selected?.id === m.targetId
               const sub = m.email || m.organization || m.title || ''
+              // 보조 줄에 그려지는 글 전체(소속 경로 › · 이메일 등) — 말줄임으로 잘린 뒷부분을 호버 title 로 읽게 한다(WP-2746).
+              const pathText = m.groupPath.join(' › ')
+              const subLine = [pathText, sub].filter(Boolean).join(' · ')
               // 리더 지정은 조직도 조직의 직속 구성원(MEMBER)에만 — 검색 결과의 하위 조직 사람은 그 조직에서 바꾼다.
               const canToggleLeader =
                 isAdmin && detail.visibility === 'SHARED' && m.targetType === 'MEMBER' && m.groupId === groupId
@@ -131,7 +134,8 @@ export function GroupContactView({ groupId, selected, onSelect, search = '', onS
                   </span>
                   <span className="min-w-0 flex-1">
                     <span className="flex min-w-0 items-center gap-1.5">
-                      <span className="truncate text-sm font-medium">{m.name}</span>
+                      {/* WP-2746: 말줄임(truncate)으로 잘린 긴 이름을 호버 title 로 전체 읽게 한다(WP-2736 과 같은 방식). */}
+                      <span className="truncate text-sm font-medium" title={m.name}>{m.name}</span>
                       {m.leader && (
                         <span
                           data-testid={`group-member-leader-${m.targetType}-${m.targetId}`}
@@ -143,10 +147,10 @@ export function GroupContactView({ groupId, selected, onSelect, search = '', onS
                       )}
                     </span>
                     {/* 하위 조직 사람은 소속 경로를 앞에 — 「그 그룹에 없는 사람」처럼 보이지 않게(WP-1000). */}
-                    <span className="block truncate text-xs text-muted-foreground">
+                    <span className="block truncate text-xs text-muted-foreground" title={subLine || undefined}>
                       {m.groupPath.length > 0 && (
                         <span data-testid={`group-member-path-${m.targetType}-${m.targetId}`}>
-                          {m.groupPath.join(' › ')}
+                          {pathText}
                           {sub && ' · '}
                         </span>
                       )}
