@@ -400,6 +400,9 @@ export function useIssueCreateForm({
 
   // dialog가 열릴 때 폼 상태 초기화 — 닫혀있는 동안 react-hook-form 상태가 유지되므로 재열기 시 reset 필요.
   useEffect(() => {
+    // 기다리던 AI 제안 요청을 놓는다(WP-2783) — 닫을 때도 한다. reset 은 이 요청의 응답 콜백(onSuccess)을 끊어, 닫았다 같은 프로젝트로
+    // 다시 열어도 늦게 온 옛 응답이 새 빈 폼에 유형·우선순위·이유를 넣지 않고, 새 폼의 AI 제안 단추도 옛 요청이 끝날 때까지 잠겨 있지 않는다.
+    classify.reset();
     // 업로드 상태는 열 때·닫힐 때 모두 거둔다 — 편집칸은 닫히면서 버려져(올리던 이미지도 함께) 알림이 오지 않고, 열 때마다 새로 만들어진다.
     // 닫힐 때 거두지 않으면 다시 열린 첫 렌더에 옛 값(true)이 남아 잠깐 hasContent·isSubmitting 이 true 가 된다.
     uploadingRef.current = false;
@@ -421,6 +424,8 @@ export function useIssueCreateForm({
   useEffect(() => {
     if (prevProjectKey.current === projectKey) return;
     prevProjectKey.current = projectKey;
+    // 닫힌 채 바뀐 키도 기다리던 AI 제안 요청을 놓는다 — 프로젝트를 바꿨다 되돌려도(A→B→A) 옛 응답이 폼에 들어가지 않는다(WP-2783, 위 열기 effect 와 같은 이유).
+    classify.reset();
     if (!open) return;
     const { title, body } = form.getValues();
     reset({ priority: 'MID', title, body });
