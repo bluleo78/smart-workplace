@@ -223,13 +223,15 @@ export function CreateIssueChips({
             )}
         </div>
         <div className="flex shrink-0 items-center gap-2 border-l py-2 pr-4 pl-2">
-          {/* ✦ AI — 시트를 열지 않으므로 포커스 왕복 없이 키보드를 유지한다(누를 때 포커스 이동만 막음). */}
+          {/* ✦ AI — 시트를 열지 않으므로 포커스 왕복 없이 키보드를 유지한다(누를 때 포커스 이동만 막음).
+              제목이 없어 비활성인 동안에는 그 사유 안내를 잇는다 — 칩 줄엔 안내를 두지 않고 시트 본문에 두므로 id 로만 연결(WP-2729). */}
           <button
             type="button"
             data-testid="create-chip-ai"
             {...keepFocusProps}
             onClick={handleClassify}
             disabled={!title.trim() || classify.isPending}
+            aria-describedby={!title.trim() ? 'create-ai-disabled-reason' : undefined}
             className={cn(MOBILE_CHIP, 'text-ai-accent disabled:opacity-50')}
           >
             {classify.isPending ? '제안 중…' : '✦ AI 제안'}

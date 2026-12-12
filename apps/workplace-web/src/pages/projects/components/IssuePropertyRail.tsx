@@ -147,6 +147,8 @@ export function IssuePropertyRail({
   // 제안은 우선순위·유형·라벨을 바꾸므로 워크플로 권한이 없으면 숨긴다 — 비멤버가 누르면 셋 다 403 인데 성공 토스트가 떴다(WP-503).
   const aiButton = onAiClassify !== undefined && canEditWorkflow && (
     <AiClassifyButton
+      /* 레일은 이미 있는 이슈를 편집하는 곳이라 제목은 늘 채워져 있다 — 그래서 hasTitle 을 항상 true 로 둔다.
+         그 아래 비활성 사유 안내(WP-2729)는 제목이 없을 때만 뜨므로 이 레일에서는 뜰 일이 없다. */
       hasTitle={true}
       isPending={isAiClassifying ?? false}
       reason={aiClassifyReason}

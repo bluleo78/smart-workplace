@@ -194,7 +194,16 @@ export function MobileIssueCreateSheet({ projectKey, open, onOpenChange, persona
               {f.statusNote && <p className="text-sm text-muted-foreground" data-testid="create-status-note">상태: {f.statusNote}</p>}
               {startDate && <p className="text-sm text-muted-foreground">시작일 {formatDateMonthDay(startDate)}</p>}
               {errors.startDate && <p role="alert" className="text-sm text-destructive">{errors.startDate.message}</p>}
-              {f.classifyReason && <p data-testid="create-ai-reason" className="line-clamp-2 text-xs text-muted-foreground">✦ {f.classifyReason}</p>}
+              {/* 비활성 사유 안내(WP-2729) — 모바일은 「✦ AI 제안」 칩이 곧 단추라 데스크톱 대화상자와 같은 한 줄로 이유를 알린다.
+                  칩 줄(가로 한 줄)이 아니라 이유 서브텍스트 자리에 두어 기존 배치를 깨지 않는다. 접수 전용엔 칩이 없어 안 그린다. */}
+              {!f.intakeOnly && !title.trim() && (
+                <p id="create-ai-disabled-reason" data-testid="create-ai-disabled-reason" className="text-xs text-muted-foreground">
+                  제목을 입력하면 제안을 받을 수 있어요
+                </p>
+              )}
+              {/* 제안 이유 서브텍스트 — 제목이 있을 때만 그린다. classifyReason 은 제목이 바뀌어도 초기화되지 않아
+                  제목을 지운 뒤에도 남는데, 그러면 위 비활성 안내와 두 줄이 겹쳐 뜬다(WP-2729). */}
+              {title.trim() && f.classifyReason && <p data-testid="create-ai-reason" className="line-clamp-2 text-xs text-muted-foreground">✦ {f.classifyReason}</p>}
               {/* AI 에게 맡기기(WP-1315) — 설명 아래 늘 보이는 한 줄(데스크톱은 마감일 아래). 「만들기만」은 헤더 주 버튼 대신 여기 둔다. */}
               {!f.intakeOnly && (
                 <div className="space-y-2">

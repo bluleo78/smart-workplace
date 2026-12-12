@@ -100,6 +100,32 @@ test('생성 대화상자 — 제목이 있어야 AI 제안이 켜지고, 제안
   await waitFor(() => expect(onOpenChange).toHaveBeenCalledWith(false))
 })
 
+// WP-2729: 제목이 없어 비활성인 동안 사유 안내가 뜨고, 단추 aria-describedby 가 그 안내를 가리킨다(WP-2598 방식).
+test('제목이 없으면 비활성 사유 안내가 뜨고, 제목을 채우면 사라진다', async () => {
+  const { user } = renderCreateDialog()
+  const dialog = await screen.findByRole('dialog', {}, { timeout: SCREEN_LOAD_TIMEOUT })
+  const btn = await within(dialog).findByTestId('ai-classify-btn')
+  expect(btn).toBeDisabled()
+  const hint = await within(dialog).findByTestId('ai-classify-disabled-reason')
+  expect(hint).toHaveTextContent('제목을 입력하면 제안을 받을 수 있어요')
+  // 보이는 안내 id 만 잇는다 — 안내가 없으면 속성 자체가 빠진다(WP-2598 규약).
+  expect(btn.getAttribute('aria-describedby')).toBe(hint.id)
+  // 제목을 채우면 안내가 사라지고 aria-describedby 속성도 제거된다.
+  await user.click(within(dialog).getByLabelText(/^제목/))
+  await user.paste('제목')
+  expect(within(dialog).queryByTestId('ai-classify-disabled-reason')).not.toBeInTheDocument()
+  expect(btn).not.toHaveAttribute('aria-describedby')
+  // 제안을 받은 뒤 제목을 지워도 안내와 reason 서브텍스트가 겹쳐 뜨지 않는다(WP-2729) —
+  // classifyReason 은 제목이 바뀌어도 초기화되지 않아 두 줄이 동시에 나올 수 있다.
+  await user.click(btn)
+  expect(await within(dialog).findByTestId('ai-classify-reason')).toHaveTextContent('500 오류')
+  await user.clear(within(dialog).getByLabelText(/^제목/))
+  expect(within(dialog).queryByTestId('ai-classify-reason')).not.toBeInTheDocument()
+  const hintAgain = within(dialog).getByTestId('ai-classify-disabled-reason')
+  expect(hintAgain).toHaveTextContent('제목을 입력하면 제안을 받을 수 있어요')
+  expect(btn.getAttribute('aria-describedby')).toBe(hintAgain.id)
+})
+
 test('생성 대화상자 — AI 제안이 실패하면 오류 토스트를 띄우고 폼은 그대로 열려 있다', async () => {
   const { user, onOpenChange } = renderCreateDialog(502)
   const dialog = await screen.findByRole('dialog', {}, { timeout: SCREEN_LOAD_TIMEOUT })
@@ -147,6 +173,26 @@ test('편집 속성 레일 — AI 연동이 꺼져 있으면(409 AI_DISABLED) �
   expect(await screen.findByText('AI 연동이 꺼져 있어 분류를 제안할 수 없어요.')).toBeInTheDocument()
   expect(screen.queryByTestId('ai-classify-reason')).not.toBeInTheDocument()
   expect(writes).toEqual([])
+})
+
+// WP-2729: 편집 속성 레일(공용 컴포넌트 두 번째 진입점) — 제목이 있는 동안에는 안내가 없다.
+test('편집 속성 레일 — 제목이 있으면 비활성 사유 안내가 뜨지 않는다', async () => {
+  const detail = createIssueDetail({
+    summary: createIssue({ projectKey: KEY, number: 1, title: '기존 이슈 제목', priority: 'LOW' }),
+    body: '기존 본문',
+  })
+  await openIssueDetailScreen({
+    key: KEY,
+    number: 1,
+    detail,
+    project: { type: 'TEAM' },
+    handlers: [...projectMetaHandlers],
+  })
+  // 단추가 그려진 뒤에 판정한다 — 레일이 아직 안 그려져 있으면 안내 없는 것으로 통과해 버린다.
+  const btn = await screen.findByTestId('ai-classify-btn')
+  expect(btn).toBeEnabled() // 제목이 있어 활성이다 — 비활성 사유 안내가 뜰 일이 없다.
+  expect(screen.queryByTestId('ai-classify-disabled-reason')).not.toBeInTheDocument()
+  expect(btn).not.toHaveAttribute('aria-describedby')
 })
 
 test('편집 속성 레일 — 제안의 우선순위·유형·라벨을 각각 적용하고 토스트는 통합 1개만 띄운다(#578)', async () => {
