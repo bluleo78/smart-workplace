@@ -54,6 +54,8 @@ export function ChannelSidebar() {
   const isMobile = useIsMobile()
   // 셀프 DM(참여자가 나뿐) — 모바일 행 미리보기용
   const selfDm = dms?.find((dm) => isSelfDm(dm, myId))
+  // self-DM 행 이름 — 모바일·데스크톱 칸 글과 데스크톱 호버 title(WP-2748)이 같은 값을 쓰게 한 곳에서 만든다.
+  const selfName = user?.name ? `${user.name} (나)` : '나'
   // 행별 "지금 열린 대화" 판정 — 선택 표시(className)와 보조기기 aria-current 가 같은 값을 쓰게 한 곳에 둔다(WP-368).
   // 셀프 DM 은 /chat/dms/self 가 실제 DM id 로 리다이렉트하므로 그 id 로 열려 있어도 활성이다.
   const channelActive = (cid: number) => !isDmRoute && activeId === cid
@@ -239,7 +241,7 @@ export function ChannelSidebar() {
               testKey="self"
               active={selfActive}
               icon={<UserAvatar user={{ id: myId, username: user?.username ?? '', name: user?.name ?? '나' }} size="lg" />}
-              name={user?.name ? `${user.name} (나)` : '나'}
+              name={selfName}
               preview={previewLine(selfDm?.lastMessage, { meId: myId, isOneToOneDm: true })}
               empty={!selfDm?.lastMessage}
               at={selfDm?.lastMessage?.createdAt}
@@ -262,7 +264,8 @@ export function ChannelSidebar() {
               user={{ id: myId, username: user?.username ?? '', name: user?.name ?? '나' }}
               size="xs"
             />
-            <span className="truncate">{user?.name ? `${user.name} (나)` : '나'}</span>
+            {/* WP-2748: 이름이 말줄임으로 잘려도 호버 title 로 전체를 읽게 한다 — 칸 글과 같은 값(selfName)을 쓴다. */}
+            <span className="truncate" title={selfName}>{selfName}</span>
           </Link>
           )}
           {dms
@@ -270,6 +273,8 @@ export function ChannelSidebar() {
             .map((dm) => {
               // 1:1 은 상대 아바타, 그룹은 앞의 두 상대를 반씩 나눈 아바타로 DM 을 시각 구분(WP-1466 — 첫 상대만 그리면 그 사람과의 1:1 방과 같아 보였다).
               const people = dmAvatarPeople(dm, myId)
+              // 행 이름 — 칸 글과 호버 title(WP-2748)이 같은 값이 되도록 한 번만 계산한다.
+              const name = dmDisplayName(dm, myId)
               if (isMobile) {
                 return (
                   <MobileConversationRow
@@ -279,7 +284,7 @@ export function ChannelSidebar() {
                     testKey={String(dm.id)}
                     active={dmActive(dm.id)}
                     icon={people.length > 0 ? <DmAvatar people={people} size="lg" /> : <MessageSquare className="h-5 w-5" />}
-                    name={dmDisplayName(dm, myId)}
+                    name={name}
                     nameAdornment={
                       dm.participants.some((p) => p.kind === 'AGENT' && p.userId !== myId) ? <AgentBadge size="xs" /> : undefined
                     }
@@ -313,7 +318,8 @@ export function ChannelSidebar() {
                   <MessageSquare className="h-4 w-4 shrink-0" />
                 )}
                 {/* min-w-0 — flex item 기본값(min-width:auto)만으로는 truncate가 실제로 축소되지 않음(#711) */}
-                <span className="min-w-0 truncate">{dmDisplayName(dm, myId)}</span>
+                {/* WP-2748: 말줄임으로 잘린 DM 이름을 호버 title 로 전체 표시 — 칸 글과 같은 값(name)을 쓴다. */}
+                <span className="min-w-0 truncate" title={name}>{name}</span>
                 {/* 상대 중 AGENT 가 있으면 보라색 봇 배지 표시 */}
                 {dm.participants.some((p) => p.kind === 'AGENT' && p.userId !== myId) && (
                   <AgentBadge size="xs" />
