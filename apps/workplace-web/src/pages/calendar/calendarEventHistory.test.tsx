@@ -257,6 +257,82 @@ describe('캘린더 일정 상세의 닫기 히스토리(WP-208)', () => {
     expect(screen.queryByText(TRANSIENT)).not.toBeInTheDocument()
     await waitFor(() => expect(location()).toBe('/calendar'))
   })
+
+  // WP-2788: 같은 화면 세션에서 한 번 열어 캐시된 일정이 그사이 삭제·회수돼도, 같은 딥링크로 다시 들어오면 재조회 결과를 따른다.
+  // 404·403 이면 캐시된 옛 일정으로 창을 열지 않고 「찾을 수 없음」 안내 + eventId 제거. 5xx 같은 일시 오류면 캐시로 연다.
+  const CACHED = calendarEvent({ id: 999, title: '캐시될 일정', startsAt: '2026-06-11T01:00:00Z', endsAt: '2026-06-11T02:00:00Z' })
+
+  /** 첫 조회는 200(캐시를 채운다), 두 번째부터는 second 가 응답하게 하고 한 번 열었다 닫은 상태로 만든다. */
+  async function openOnceThenClose(second: () => Response) {
+    let calls = 0
+    const rendered = await renderCalendar(
+      { events: [EVENT] },
+      {
+        path: '/apps',
+        handlers: [
+          http.get('/api/v1/calendar/events/999', () => {
+            calls += 1
+            return calls === 1 ? HttpResponse.json(CACHED) : second()
+          }),
+        ],
+      },
+    )
+    await pushInApp('/calendar?eventId=999')
+    const dialog = await screen.findByTestId('calendar-event-dialog')
+    await rendered.user.click(within(dialog).getByRole('button', { name: '취소' }))
+    await waitFor(() => expect(screen.queryByTestId('calendar-event-dialog')).not.toBeInTheDocument())
+    await waitFor(() => expect(rendered.location()).toBe('/apps'))
+    // 스냅숏(editing)을 다른 일정으로 바꿔 둔다 — 같은 id 의 스냅숏이 남아 있으면 재조회 자체가 일어나지 않아, 이 테스트가 겨냥하는
+    // 「스냅숏은 다르고 react-query 캐시에만 옛 일정이 남은」 재진입을 만든다.
+    await pushInApp('/calendar')
+    await rendered.user.click(await screen.findByTestId('calendar-event-42'))
+    await rendered.user.click(within(await screen.findByTestId('calendar-event-dialog')).getByRole('button', { name: '취소' }))
+    await waitFor(() => expect(screen.queryByTestId('calendar-event-dialog')).not.toBeInTheDocument())
+    await waitFor(() => expect(rendered.location()).toBe('/calendar'))
+    // 캐시는 남기되 낡은 것으로 만든다(앱 기본 staleTime 30초가 지난 뒤의 재진입) — 안 그러면 신선한 캐시를 그대로 써 재조회가 없다.
+    await act(async () => {
+      await rendered.queryClient.invalidateQueries({ predicate: (q) => (q.state.data as { id?: number } | undefined)?.id === 999, refetchType: 'none' })
+    })
+    return { ...rendered, calls: () => calls }
+  }
+
+  test.each([
+    ['404', 404],
+    ['403', 403],
+  ])('캐시된 일정이 삭제된 뒤(%s) 같은 딥링크로 다시 들어오면 일정 창 대신 「찾을 수 없음」 안내를 보인다(WP-2788)', async (_name, status) => {
+    const { location, calls } = await openOnceThenClose(() => HttpResponse.json({ message: 'gone' }, { status }))
+    await pushInApp('/calendar?eventId=999')
+    expect(await screen.findByText(NOT_FOUND)).toBeInTheDocument()
+    expect(calls()).toBeGreaterThanOrEqual(2)
+    expect(screen.queryByTestId('calendar-event-dialog')).not.toBeInTheDocument()
+    await waitFor(() => expect(location()).toBe('/calendar'))
+    expect(screen.queryByTestId('calendar-event-dialog')).not.toBeInTheDocument()
+  })
+
+  test('캐시된 일정이 있고 재조회가 5xx 이면 캐시된 일정 창이 열리고 일시 오류 토스트는 없다(WP-2788)', async () => {
+    const { location } = await openOnceThenClose(() => HttpResponse.json({ message: 'bad gateway' }, { status: 502 }))
+    await pushInApp('/calendar?eventId=999')
+    expect(await screen.findByTestId('calendar-event-dialog')).toBeInTheDocument()
+    expect(location()).toBe('/calendar?eventId=999')
+    expect(screen.queryByText(TRANSIENT)).not.toBeInTheDocument()
+    expect(screen.queryByText(NOT_FOUND)).not.toBeInTheDocument()
+  })
+
+  test('캐시된 일정이 있고 재조회가 200(내용 바뀜)이면 새 내용으로 열린다(WP-2788)', async () => {
+    await openOnceThenClose(() => HttpResponse.json({ ...CACHED, title: '바뀐 제목' }))
+    await pushInApp('/calendar?eventId=999')
+    const dialog = await screen.findByTestId('calendar-event-dialog')
+    await waitFor(() => expect(within(dialog).getByTestId('calendar-form-title')).toHaveValue('바뀐 제목'))
+  })
+
+  // 재조회가 같은 내용으로 끝나면 deepLinkEvent 참조가 그대로(구조 공유)라 effect 가 그것만으로는 다시 돌지 않는다 —
+  // 「첫 재조회가 끝났다」 표시(deepLinkReady)가 켜지며 다시 돌아야 창이 열린다(영영 안 열리는 회귀 방지, WP-2788).
+  test('캐시된 일정이 있고 재조회가 같은 내용의 200 이어도 창이 열린다(WP-2788)', async () => {
+    await openOnceThenClose(() => HttpResponse.json(CACHED))
+    await pushInApp('/calendar?eventId=999')
+    const dialog = await screen.findByTestId('calendar-event-dialog')
+    expect(within(dialog).getByTestId('calendar-form-title')).toHaveValue('캐시될 일정')
+  })
 })
 
 describe('바깥 화면에서 연 일정(마크 없는 진입)', () => {

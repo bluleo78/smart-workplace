@@ -834,10 +834,26 @@ export function CalendarPage() {
   // 「재조회 중이 아닌 실패」 하나로 합쳐 effect 의존성에 둔다 — isFetching 을 따로 넣으면 성공한 일정의 백그라운드 재조회(창 포커스 등)마다
   // effect 가 다시 돌아 진행 중이던 회차 찾기가 취소되고 창을 다시 연다(WP-2764 리뷰 후속). 합친 값은 재조회가 오가도 거짓 그대로다.
   const deepLinkFailed = deepLinkIsError && !deepLinkFetching
+  // 「이 딥링크의 첫 재조회가 끝났다」는 표시(WP-2788) — 캐시된 옛 일정이 남아 있으면 재조회가 끝나기 전에 그 캐시로 창을 열어 버려,
+  // 재조회가 404·403 으로 끝나도 실패 안내를 못 탄다(창이 열리면 needFetch 가 꺼져 조회 결과를 더는 보지 않는다).
+  // isFetching 을 그대로 effect 의존성에 넣을 수 없다(위 이유 — 백그라운드 재조회마다 회차 찾기가 취소된다). 그래서 이 id 로 처음
+  // 「재조회 중이 아님」이 관찰된 때 한 번 켜고(캐시가 신선해 재조회가 없으면 곧바로 켜진다) 주소가 바뀌거나 조회가 끝날 때(needFetch 꺼짐)까지
+  // 그대로 둔다 — 그 뒤의 백그라운드 재조회에는 바뀌지 않고, 응답이 같은 내용이라 deepLinkEvent 참조가 그대로여도 이 값이 켜지며 effect 가 다시 돈다.
+  const [readyFor, setReadyFor] = useState<number | null>(null)
+  if (needFetch && eventIdParam != null && !deepLinkFetching && readyFor !== eventIdParam) setReadyFor(eventIdParam)
+  else if (!needFetch && readyFor !== null) setReadyFor(null)
+  const deepLinkReady = eventIdParam != null && readyFor === eventIdParam
   useEffect(() => {
     if (!needFetch) return
     let cancelled = false
-    if (deepLinkEvent && deepLinkEvent.id === eventIdParam) {
+    // WP-2788: 같은 주소로 다시 들어오면 캐시된 옛 일정이 남아 있다. 캐시만 보고 열면 재조회가 끝나기 전에 옛 일정으로 창을 열어 버리고,
+    // 재조회가 404·403 으로 끝나도 실패 분기에 닿지 못한다(data 가 있어 else if 에서 가려진다). 그래서
+    // (1) 첫 재조회가 끝나기 전(deepLinkReady 전)에는 아직 열지 않고 기다리고, (2) 끝났을 때 404·403 이면 캐시를 쓰지 않고 「없음」 안내를 탄다.
+    // 5xx·네트워크 같은 일시 오류는 일정이 있는데 잠시 못 가져온 것이라 캐시로 연다(열어도 틀리지 않는다).
+    // 한계: 캐시가 아직 신선하면(앱 기본 staleTime 30초) 재조회가 없고, 오프라인이라 재조회가 멈춘 경우도 같아 캐시로 연다.
+    const hasEvent = deepLinkEvent != null && deepLinkEvent.id === eventIdParam
+    const gone = deepLinkFailed && isNotFoundOrForbiddenError(deepLinkError)
+    if (hasEvent && deepLinkReady && !gone) {
       // 그 일정(마스터 또는 찾은 회차)의 날짜로 이동해 상세를 연다.
       // searched — 회차 찾기의 기록: 「찾은 회차」는 null(지운다), 「회차 없음·조회 실패」는 그 주소의 키(닫힘에서 지워진다).
       const openEvent = (ev: CalendarEvent, searched: string | null = null) => {
@@ -870,7 +886,7 @@ export function CalendarPage() {
           .then((r) => r.data.find((e) => e.masterEventId === eventIdParam && e.occurrenceDate != null && new Date(e.occurrenceDate).getTime() === target))
           .then(settle, () => settle(undefined))
       }
-    } else if (deepLinkFailed) {
+    } else if (deepLinkFailed && (!hasEvent || gone)) {
       // 404·403 은 삭제됐거나 권한이 없어 다시 시도해도 같다. 그 밖(5xx·네트워크·408·429 등)은 일정이 있는데 잠시 못 가져온 것이다(WP-2764) —
       // 「없음」으로 안내하면 틀리므로 일시 오류로 안내하고 「다시 시도」를 둔다.
       // 어느 쪽이든 주소의 eventId(와 occurrence)는 지운다 — 남기면 창이 닫힌 채 eventId 만 있어 다음 일정 탭이 push 가 아닌 replace 가 되고
@@ -920,7 +936,7 @@ export function CalendarPage() {
     }
     // location.state 는 실패 시점 값만 필요 — 의존성에 넣으면 무관한 state 변경마다 재평가된다.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [needFetch, deepLinkEvent, deepLinkFailed, deepLinkError, eventIdParam, occurrenceParam])
+  }, [needFetch, deepLinkEvent, deepLinkFailed, deepLinkReady, deepLinkError, eventIdParam, occurrenceParam])
 
   // WP-2764: 일시 오류 토스트는 일정 창이 열리면(다시 시도 성공·다른 일정 열기) 낡았다 — 거둔다. 화면을 떠날 때도 거둔다.
   // 실패 effect 의 정리 함수나 eventId 바뀜에 묶지 않는다 — 실패 때마다 eventId 를 지우므로 방금 띄운 토스트까지 sonner 의 지연된 dismiss 가 지운다.
