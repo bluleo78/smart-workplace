@@ -3,6 +3,7 @@ package com.workplace.agentruntime.service;
 import com.workplace.agentruntime.dto.Desired;
 import com.workplace.agentruntime.repository.AgentRuntimeSettingRepository;
 import com.workplace.agentruntime.repository.AgentRuntimeSettingRepository.Row;
+import com.workplace.agentruntime.repository.AgentRuntimeSlotRepository;
 import com.workplace.global.ai.AgentRuntimeSummaries;
 import com.workplace.global.ai.AgentRuntimeSummary;
 import java.time.Duration;
@@ -75,8 +76,9 @@ public class AgentRuntimeSummariesImpl implements AgentRuntimeSummaries {
    *       때만 비운다. 유예 안이면 둔다. 짧게 복귀했다 곧 다시 죽는 Pod 가 매번 값을 지워 처음 멈춘 시각을 잃지 않게 하려는 것이다(같은 Pod 안의 컨테이너
    *       재시작은 {@code started_at} 이 안 바뀌어 잡지 못한다 — {@link #RECOVERY_GRACE} 한계 참고).
    *   <li>살아 있지 않고 값이 없으면 {@code now} 로 기록한다.
-   *   <li>살아 있지 않고 값이 있으면 — 칸 이후 시작한 Pod({@code started_at} &gt; 칸)가 시작 후 유예 이상 살았다 꺼진 흔적(마지막 보고가
-   *       시작 + 유예 이상)이면, 샘플 사이에 한 번 회복했다 새로 멈춘 것이라 {@code now} 로 다시 센다. 아니면 처음 본 시각을 지킨다.
+   *   <li>살아 있지 않고 값이 있으면 — 칸 이후 시작한 Pod({@code started_at} 이 칸보다 시계 여유 30초 넘게 뒤)가 시작 후 유예 이상 살았다
+   *       꺼진 흔적(마지막 보고가 시작 + 유예 이상)이면, 샘플 사이에 한 번 회복했다 새로 멈춘 것이라 {@code now} 로 다시 센다. 아니면 처음 본 시각을
+   *       지킨다.
    * </ol>
    *
    * <p>살아 있고 값이 없으면 쓰지 않는다.
@@ -106,12 +108,16 @@ public class AgentRuntimeSummariesImpl implements AgentRuntimeSummaries {
   /**
    * 칸({@code since}) 이후 시작한 Pod 가 시작 후 {@link #RECOVERY_GRACE} 이상 살았는지 — 마지막 보고 시각이 시작 + 유예 이상이면 참.
    * 시각을 모르거나 칸 이전에 시작한(옛) Pod 면 거짓이다.
+   *
+   * <p>「칸 이후 시작」 비교에는 {@link AgentRuntimeSlotRepository#podStartCutoff} 여유(30초)를 쓴다 — {@code
+   * started_at} 은 runner·kubelet 시계, 칸({@code since})은 API 시계라 어긋날 수 있어, 같은 Pod 가 시계 차이만으로 칸 이후에
+   * 시작한 새 Pod 로 보이지 않게 한다({@link AgentRuntimeStatusResolver} 와 같은 규칙).
    */
   private static boolean livedThroughGraceAfter(Row r, OffsetDateTime since) {
     OffsetDateTime started = r.startedAt();
     OffsetDateTime reported = r.agentReportedAt();
     return started != null
-        && started.isAfter(since)
+        && since.isBefore(AgentRuntimeSlotRepository.podStartCutoff(started))
         && reported != null
         && !reported.isBefore(started.plus(RECOVERY_GRACE));
   }

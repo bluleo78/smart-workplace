@@ -7,6 +7,7 @@ import com.workplace.agentruntime.dto.CreateAgentLocationRequest;
 import com.workplace.agentruntime.dto.PutAgentRuntimeSettingRequest;
 import com.workplace.agentruntime.repository.AgentRuntimeSettingRepository;
 import com.workplace.agentruntime.repository.AgentRuntimeSettingRepository.Row;
+import com.workplace.agentruntime.repository.AgentRuntimeSlotRepository;
 import com.workplace.global.ai.AgentRuntimeSummaries;
 import com.workplace.global.ai.AgentRuntimeSummary;
 import com.workplace.global.tenant.TenantContext;
@@ -78,6 +79,14 @@ class AgentRuntimeSummariesLivenessTest extends IntegrationTestBase {
         .execute();
   }
 
+  /** 칸(not_running_since)을 직접 시드한다 — 운영 코드의 조건부 쓰기를 거치지 않고 테스트 전제를 만든다(WP-2756). */
+  private void setSince(OffsetDateTime at) {
+    dsl.update(AGENT_RUNTIME_SETTING)
+        .set(AGENT_RUNTIME_SETTING.NOT_RUNNING_SINCE, at)
+        .where(AGENT_RUNTIME_SETTING.AGENT_USER_ID.eq(agent))
+        .execute();
+  }
+
   private OffsetDateTime since() {
     return settings.find(agent).map(Row::notRunningSince).orElse(null);
   }
@@ -89,7 +98,7 @@ class AgentRuntimeSummariesLivenessTest extends IntegrationTestBase {
   @Test
   void running_clearsSince() {
     phase("RUNNING");
-    settings.setNotRunningSince(agent, T0);
+    setSince(T0);
 
     summaries.recordLiveness(T1.toInstant());
 
@@ -121,7 +130,7 @@ class AgentRuntimeSummariesLivenessTest extends IntegrationTestBase {
   @Test
   void notRunning_keepsExistingSince() {
     phase("STARTING");
-    settings.setNotRunningSince(agent, T0);
+    setSince(T0);
 
     summaries.recordLiveness(T1.toInstant());
 
@@ -132,7 +141,7 @@ class AgentRuntimeSummariesLivenessTest extends IntegrationTestBase {
   @Test
   void running_withinGrace_keepsSince() {
     phase("RUNNING");
-    settings.setNotRunningSince(agent, T0);
+    setSince(T0);
     startedAt(T0.plusSeconds(30));
 
     summaries.recordLiveness(T0.plusMinutes(1).toInstant());
@@ -145,7 +154,7 @@ class AgentRuntimeSummariesLivenessTest extends IntegrationTestBase {
   void running_afterGrace_clearsSince_thenStopRecordsNew() {
     OffsetDateTime s = T0.plusMinutes(3);
     phase("RUNNING");
-    settings.setNotRunningSince(agent, T0);
+    setSince(T0);
     startedAt(s);
 
     summaries.recordLiveness(
@@ -167,7 +176,7 @@ class AgentRuntimeSummariesLivenessTest extends IntegrationTestBase {
    */
   @Test
   void crashLoop_keepsFirstStoppedAt() {
-    settings.setNotRunningSince(agent, T0);
+    setSince(T0);
 
     for (int i = 0; i < 5; i++) {
       OffsetDateTime start = T0.plusMinutes(1 + 5L * i);
@@ -188,7 +197,7 @@ class AgentRuntimeSummariesLivenessTest extends IntegrationTestBase {
   @Test
   void running_startedAtNull_clearsImmediately() {
     phase("RUNNING");
-    settings.setNotRunningSince(agent, T0);
+    setSince(T0);
     startedAt(null);
 
     summaries.recordLiveness(T0.plusMinutes(1).toInstant());
@@ -200,7 +209,7 @@ class AgentRuntimeSummariesLivenessTest extends IntegrationTestBase {
   @Test
   void notRunning_longLivedNewPod_restampsNow() {
     phase("STARTING");
-    settings.setNotRunningSince(agent, T0);
+    setSince(T0);
     OffsetDateTime started = T0.plusMinutes(5);
     startedAt(started);
     reportedAt(started.plus(AgentRuntimeSummariesImpl.RECOVERY_GRACE));
@@ -212,11 +221,31 @@ class AgentRuntimeSummariesLivenessTest extends IntegrationTestBase {
     assertThat(since().toInstant()).isEqualTo(T0.plusMinutes(30).toInstant());
   }
 
+  /** 시계 여유(WP-2756): 시작이 칸보다 30초 이내로만 뒤면 같은 Pod 로 보고 지키고, 30초를 넘게 뒤면 새 Pod 로 보고 다시 센다. */
+  @Test
+  void notRunning_startedWithinClockSkew_keepsSince() {
+    phase("STARTING");
+    setSince(T0);
+    Instant now = T0.plusMinutes(30).toInstant();
+
+    OffsetDateTime withinSkew = T0.plus(AgentRuntimeSlotRepository.POD_START_CLOCK_SKEW_GRACE);
+    startedAt(withinSkew);
+    reportedAt(withinSkew.plus(AgentRuntimeSummariesImpl.RECOVERY_GRACE));
+    summaries.recordLiveness(now);
+    assertThat(since().toInstant()).isEqualTo(T0.toInstant());
+
+    OffsetDateTime pastSkew = withinSkew.plusSeconds(1);
+    startedAt(pastSkew);
+    reportedAt(pastSkew.plus(AgentRuntimeSummariesImpl.RECOVERY_GRACE));
+    summaries.recordLiveness(now);
+    assertThat(since().toInstant()).isEqualTo(now);
+  }
+
   /** 샘플 사이 재장애 아님(AC5 뒤쪽): 10분 1초 모자라게 살았거나, 옛 Pod 이거나, 시각을 모르면 칸을 그대로 둔다. */
   @Test
   void notRunning_shortLivedNewPod_keepsSince() {
     phase("STARTING");
-    settings.setNotRunningSince(agent, T0);
+    setSince(T0);
     OffsetDateTime started = T0.plusMinutes(5);
     Instant now = T0.plusMinutes(30).toInstant();
 
@@ -247,7 +276,7 @@ class AgentRuntimeSummariesLivenessTest extends IntegrationTestBase {
   @Test
   void summariesOf_carriesNotRunningSince() {
     phase("STARTING");
-    settings.setNotRunningSince(agent, T0);
+    setSince(T0);
     AgentRuntimeSummary notRunning = summaries.summariesOf(List.of(agent)).get(agent);
     assertThat(notRunning.running()).isFalse();
     assertThat(notRunning.notRunningSince()).isEqualTo(Instant.from(T0));

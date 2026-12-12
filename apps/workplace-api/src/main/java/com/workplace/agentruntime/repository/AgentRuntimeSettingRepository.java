@@ -192,23 +192,11 @@ public class AgentRuntimeSettingRepository {
   }
 
   /**
-   * 「살아 있지 않게 된 시각」 칸을 쓴다(WP-2753). {@code null} 이면 칸을 비운다(살아 있음). 이 칸만 건드린다 — generation·updated_*
-   * 는 올리지 않는다(감시의 관찰 기록이지 설정 변경이 아니다).
-   *
-   * <p>무조건 쓰기라 테스트 시드용이다 — 운영 코드는 동시 회차를 덮지 않는 {@link #setNotRunningSinceIfUnchanged} 를
-   * 쓴다(WP-2756).
-   */
-  public void setNotRunningSince(long agentUserId, OffsetDateTime at) {
-    dsl.update(AGENT_RUNTIME_SETTING)
-        .set(AGENT_RUNTIME_SETTING.NOT_RUNNING_SINCE, at)
-        .where(AGENT_RUNTIME_SETTING.AGENT_USER_ID.eq(agentUserId))
-        .execute();
-  }
-
-  /**
-   * 「살아 있지 않게 된 시각」 칸을 읽은 값({@code expected})과 같을 때만 {@code next} 로 쓴다(WP-2756). 둘 다 {@code null} 일
-   * 수 있다 — {@code null} 끼리도 같은 값으로 본다({@code IS NOT DISTINCT FROM}). 동시 회차·다른 인스턴스가 먼저 바꿨으면 0행 — 처음
-   * 본 시각을 덮지 않는다. {@link #setNotRunningSince} 와 같이 이 칸만 건드린다(generation·updated_* 는 올리지 않는다).
+   * 「살아 있지 않게 된 시각」 칸(WP-2753)을 읽은 값({@code expected})과 같을 때만 {@code next} 로 쓴다(WP-2756). 둘 다
+   * {@code null} 일 수 있다 — {@code null} 끼리도 같은 값으로 본다({@code IS NOT DISTINCT FROM}). {@code next} 가
+   * {@code null} 이면 칸을 비운다(살아 있음). 동시 회차·다른 인스턴스가 먼저 바꿨으면 0행 — 처음 본 시각을 덮지 않는다. 이 칸만 건드린다 —
+   * generation·updated_* 는 올리지 않는다(감시의 관찰 기록이지 설정 변경이 아니다). 무조건 덮어쓰는 쓰기는 두지 않는다 — 테스트 시드는 dsl 로 직접
+   * 한다.
    *
    * @return 바뀐 행 수(0 또는 1)
    */
