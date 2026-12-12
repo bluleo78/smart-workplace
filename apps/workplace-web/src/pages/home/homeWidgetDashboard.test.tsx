@@ -57,7 +57,8 @@ type Data = {
   events?: CalendarEvent[]
   /** 캘린더 목록 — 기본은 id 1 하나(팩토리 일정의 calendarId 가 목록에 들어 있게). */
   calendars?: Calendar[]
-  notifications?: NotificationResponse[]
+  /** 알림 — 함수면 지금까지 읽음 요청한 id(reads)를 받아 서버처럼 읽음 상태를 반영해 돌려준다(WP-2781). */
+  notifications?: NotificationResponse[] | ((reads: string[]) => NotificationResponse[])
   mail?: MailSummary | (() => MailSummary)
   messaging?: MessagingSummary
   priority?: PriorityItemsResponse
@@ -87,7 +88,10 @@ function home(initial: DashboardLayout, data: Data = {}) {
     // 홈 오늘 일정이 캘린더 표시 설정으로 거르려 목록을 함께 조회한다(WP-2199)
     http.get(`${API}/calendars`, () => HttpResponse.json(data.calendars ?? [calendar({ id: 1 })])),
     http.get(`${API}/calendar/events`, () => HttpResponse.json(data.events ?? [calendarEvent({ id: 1, title: '스탠드업 미팅' })])),
-    http.get(`${API}/notifications`, () => HttpResponse.json(data.notifications ?? [notif({ id: 1 })])),
+    http.get(`${API}/notifications`, () => {
+      const n = data.notifications ?? [notif({ id: 1 })]
+      return HttpResponse.json(typeof n === 'function' ? n(state.reads) : n)
+    }),
     http.get(`${API}/notifications/unread-count`, () => HttpResponse.json({ count: 1 })),
     http.post(`${API}/notifications/:id/read`, ({ params }) => {
       state.reads.push(String(params.id))
@@ -102,6 +106,11 @@ function home(initial: DashboardLayout, data: Data = {}) {
     http.get(`${API}/me/priority-items`, () => HttpResponse.json(data.priority ?? { items: [] })),
   ]
   return { state, handlers }
+}
+
+/** 읽음 요청(reads)을 반영해 read 를 돌려주는 알림 목록 — 읽음 처리 뒤 재조회에서 행이 빠지게 한다(WP-2781). */
+function readAware(list: NotificationResponse[]) {
+  return (reads: string[]) => list.map((n) => ({ ...n, read: reads.includes(String(n.id)) || reads.includes('all') }))
 }
 
 /** 인박스 패널 열림 상태를 드러내는 탐침 — 실제 패널(AppRail)은 이 화면 밖이다. */
@@ -257,6 +266,63 @@ test('알림 위젯 — 행 ✓ 는 그 알림을, 「모두 읽음」은 read-a
   expect(all).toHaveTextContent('모두 읽음')
   await user.click(all)
   await waitFor(() => expect(state.reads).toContain('all'))
+})
+
+/** 「내 차례」 알림 n건(3건까지) — id·이슈 번호 41부터, 제목 첫째·둘째·셋째 알림(WP-2781). */
+function assignedNotifs(n: number) {
+  const titles = ['첫째 알림', '둘째 알림', '셋째 알림']
+  return titles.slice(0, n).map((issueTitle, i) => notif({ id: 41 + i, issueId: 41 + i, issueNumber: 41 + i, issueTitle }))
+}
+
+/** 대상 단추에 키보드 포커스를 두고 Enter 로 누른다. */
+async function pressByKeyboard(user: ReturnType<typeof renderHome>['user'], el: HTMLElement) {
+  act(() => el.focus())
+  await user.keyboard('{Enter}')
+}
+
+test('알림 위젯 — 가운데 행을 키보드로 읽음 처리하면 포커스가 같은 자리에 온 다음 행 링크로 옮겨 간다 (WP-2781)', async () => {
+  const { user } = renderHome(layout(['notifications']), { notifications: readAware(assignedNotifs(3)) })
+  const acks = await screen.findAllByTestId('dash-notif-ack')
+  await pressByKeyboard(user, acks[1])
+  await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('link', { name: /알림 열기: .*셋째 알림/ })))
+})
+
+test('알림 위젯 — 마지막 행을 읽음 처리하면 포커스가 바로 앞 행 링크로 옮겨 간다 (WP-2781)', async () => {
+  const { user } = renderHome(layout(['notifications']), { notifications: readAware(assignedNotifs(3)) })
+  const acks = await screen.findAllByTestId('dash-notif-ack')
+  await pressByKeyboard(user, acks[2])
+  await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('link', { name: /알림 열기: .*둘째 알림/ })))
+})
+
+test('알림 위젯 — 하나뿐인 행을 읽음 처리해 빈 상태가 되면 「알림 설정」 링크로 옮겨 간다 (WP-2781)', async () => {
+  const { user } = renderHome(layout(['notifications']), { notifications: readAware(assignedNotifs(1)) })
+  await pressByKeyboard(user, await screen.findByTestId('dash-notif-ack'))
+  const empty = await screen.findByTestId('dash-notif-empty')
+  await waitFor(() => expect(document.activeElement).toBe(within(empty).getByRole('link', { name: /알림 설정/ })))
+})
+
+test('알림 위젯 — 「모두 읽음」으로 빈 상태가 되면 「알림 설정」 링크로 옮겨 간다 (WP-2781)', async () => {
+  const { user } = renderHome(layout(['notifications']), { notifications: readAware(assignedNotifs(3)) })
+  await pressByKeyboard(user, await screen.findByTestId('dash-notif-ack-all'))
+  const empty = await screen.findByTestId('dash-notif-empty')
+  await waitFor(() => expect(document.activeElement).toBe(within(empty).getByRole('link', { name: /알림 설정/ })))
+})
+
+test('알림 위젯 — 위젯 밖에서 읽어 재조회로 행이 빠질 때는 포커스를 끌어오지 않는다 (WP-2781 코드 리뷰)', async () => {
+  const { user, state, queryClient } = renderHome(layout(['notifications']), { notifications: readAware(assignedNotifs(3)) })
+  const acks = await screen.findAllByTestId('dash-notif-ack')
+  // 위젯에서 첫 행을 읽음 처리 — 복구가 둘째 알림 링크로 옮긴다(복구 훅이 그 링크를 기억한다).
+  await pressByKeyboard(user, acks[0])
+  const second = screen.getByRole('link', { name: /알림 열기: .*둘째 알림/ })
+  await waitFor(() => expect(document.activeElement).toBe(second))
+  // 사용자가 빈 곳을 눌러 포커스를 놓는다(body).
+  act(() => second.blur())
+  expect(document.activeElement).toBe(document.body)
+  // 다른 기기·인박스에서 둘째 알림을 읽어 재조회로 그 행이 빠진다.
+  state.reads.push('42')
+  await act(() => queryClient.invalidateQueries())
+  await waitFor(() => expect(screen.queryByRole('link', { name: /알림 열기: .*둘째 알림/ })).not.toBeInTheDocument())
+  expect(document.activeElement).toBe(document.body)
 })
 
 test('알림 위젯 — 빈 상태는 제목·설명·「알림 설정」 CTA(/settings/notifications) 하나와 primary 아이콘을 보인다 (WP-1853·1939)', async () => {
