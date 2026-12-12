@@ -3,7 +3,7 @@
 // E2E 에서 옮김 — e2e/pages/inbox.spec.ts (딥링크 실패 처리 #659·WP-208·WP-1703) · e2e/pages/mobile/back-calendar.spec.ts (유효한 딥링크의 ESC 닫기).
 // 알림 → 일정 상세가 실제로 열리는 흐름은 inbox.spec.ts 의 @flow 가 지킨다.
 // 일정 열기는 ?eventId push, 닫기(뒤로·취소·저장 완료)는 연 시점으로 되돌린다. 마크 없이 바깥에서 들어온 일정은 닫기가 -1 로 출발 화면을 간다.
-import { act, screen, waitFor, within } from '@testing-library/react'
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { http, HttpResponse } from 'msw'
 import { describe, expect, test } from 'vitest'
 
@@ -212,6 +212,36 @@ describe('캘린더 일정 상세의 닫기 히스토리(WP-208)', () => {
     await waitFor(() => expect(screen.queryByText(TRANSIENT)).not.toBeInTheDocument())
     // 열어 둔 일정은 그대로다(낡은 토스트가 주소를 덮어쓰지 않는다).
     expect(location()).toBe('/calendar?eventId=42')
+  })
+
+  // WP-2764 리뷰 후속: 딥링크 창이 열리면 새 일정 만들기 창이 닫힌다(WP-2544) — 쓰던 새 일정 폼을 잃지 않게 다시 시도는 그때 열지 않는다.
+  test('새 일정 창이 열려 있으면 다시 시도는 창도 입력도 건드리지 않고 토스트를 남긴다', async () => {
+    let calls = 0
+    const { user, location } = await renderCalendar(
+      { events: [EVENT] },
+      {
+        path: '/apps',
+        handlers: [
+          http.get('/api/v1/calendar/events/999', () => {
+            calls += 1
+            return HttpResponse.json({ message: 'bad gateway' }, { status: 502 })
+          }),
+        ],
+      },
+    )
+    await pushInApp('/calendar?eventId=999')
+    expect(await screen.findByText(TRANSIENT)).toBeInTheDocument()
+    await waitFor(() => expect(location()).toBe('/calendar'))
+    await user.click(screen.getByTestId('calendar-new-event'))
+    await user.type(await screen.findByTestId('calendar-form-title'), '쓰던 새 일정')
+    // 모달이 열려 있어 바깥 클릭은 포인터 이벤트로는 막힌다 — 토스트 단추를 직접 눌러 본다.
+    fireEvent.click(screen.getByRole('button', { name: '다시 시도' }))
+    // 재조회·주소 이동이 없고, 쓰던 폼이 그대로이며, 토스트도 남는다. 「일어나지 않음」 확인이라 고정 대기가 불가피하다(WP-82) — 재조회 요청·이동이 나갈 시간을 준다.
+    await new Promise((r) => setTimeout(r, 300))
+    expect(calls).toBe(1)
+    expect(location()).toBe('/calendar')
+    expect((screen.getByTestId('calendar-form-title') as HTMLInputElement).value).toBe('쓰던 새 일정')
+    expect(screen.getByText(TRANSIENT)).toBeInTheDocument()
   })
 
   test('403 이면 일시 오류가 아니라 찾을 수 없음 안내이고 eventId 를 지운다', async () => {
