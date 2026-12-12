@@ -45,6 +45,16 @@ export function hasOpenMark(state: unknown, key: string): boolean {
 }
 
 /**
+ * 열림 마크의 값(열 때 심은 idx) — 같은 출처의 push 인지 값으로 비교할 때 쓴다(WP-2686 반려 3차).
+ * 마크가 없으면 null. `location.key` 는 state 모드 겹침 push(AI 패널·시트)마다 새로 생겨 같은 항목도 다르게 보이고,
+ * 마크 값은 겹침 push 가 state 를 이어받아 그대로라 출처를 가리는 데 쓸 수 있다.
+ */
+export function readOpenMark(state: unknown, key: string): number | null {
+  const v = asState(state)?.[markKey(key)]
+  return typeof v === 'number' ? v : null
+}
+
+/**
  * 어느 화면이든 「열기」(push)로 연 항목인가 — 키를 모르는 쪽이 state 에 열림 마크가 하나라도 있는지 본다.
  * 같은 주소에 표식만 단 시트·오버레이 push(state 모드)를 링크로 같은 주소에 다시 들어온 push 와 가를 때 쓴다(WP-2083 — 이슈 목록 기억).
  */

@@ -20,11 +20,15 @@ fixClock()
 const EVENT = calendarEvent({ id: 42, title: '분기 경영 실적 리뷰', startsAt: '2026-06-11T01:00:00Z', endsAt: '2026-06-11T02:00:00Z' })
 const OCCURRENCES = recurringCalendarEvent(5, ['2026-06-15T01:00:00Z', '2026-06-22T01:00:00Z'], { title: '주간 스탠드업' })
 
+/** push 로 쌓인 새 히스토리 항목의 key — push 마다 달라야 한다(주소로 key 를 만들면 같은 주소를 두 번 push 했을 때
+ * 같은 key 가 돼 새 항목을 가리지 못한다 — WP-2686 반려 3차 지적 3, calendarSeriesLink 와 같은 규칙). */
+let pushSeq = 0
+
 /** 앱 안 링크 클릭(알림·홈 위젯)과 같은 push — react-router 가 쓰는 state 형식(key·idx+1, 열림 마크 없음)으로 기록하고 popstate 로 알린다. */
 async function pushInApp(url: string) {
   act(() => {
     const prev = window.history.state as { idx?: number } | null
-    window.history.pushState({ usr: null, key: `app${url}`, idx: (prev?.idx ?? 0) + 1 }, '', url)
+    window.history.pushState({ usr: null, key: `app${++pushSeq}`, idx: (prev?.idx ?? 0) + 1 }, '', url)
     window.dispatchEvent(new PopStateEvent('popstate', { state: window.history.state }))
   })
   await settleHistory()

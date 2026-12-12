@@ -82,7 +82,7 @@ import { canMoveEvent, type MovedRange, moveRequestBody } from '@/lib/calendarMo
 import { isOtherOccurrence } from '@/lib/calendarOccurrence'
 import { RECURRING_TAGS_NOTE } from '@/lib/calendarTag'
 import { isEventConflict } from '@/lib/eventConflict'
-import { parseId } from '@/lib/historyParam'
+import { hasAnyOpenMark, parseId, readOpenMark } from '@/lib/historyParam'
 import { failedWithoutData } from '@/lib/queryFailure'
 import { cn } from '@/lib/utils'
 import type {
@@ -267,6 +267,93 @@ export function CalendarPage() {
   // 마지막으로 연 일정 스냅숏 — 반복 회차는 마스터 id 를 공유해 URL(eventId)만으로는 회차 날짜를 알 수 없다.
   // 다이얼로그가 닫힌 뒤에도 남겨 두어 범위 선택·삭제 확인 다이얼로그가 읽는다.
   const [editing, setEditing] = useState<CalendarEvent | null>(null)
+  // WP-2686: 대화상자가 닫힌 뒤 남는 반복 회차 스냅숏 — ?eventId 만 있는 링크(시리즈)가 그 회차를 다시 쓰지 않게 하는 표식.
+  // 「닫힘 = eventId 있음 → 없음 전이」에서 남은 스냅숏이 회차면 켜고, openEdit 으로 다시 열면 끈다. needFetch 가 이 값을 본다.
+  const [staleOccurrence, setStaleOccurrence] = useState(false)
+  // 마지막으로 회차를 찾으려 한 주소(` eventId : occurrence `) — 못 찾아 마스터로 연 뒤 같은 주소로 되풀이해 찾지 않게 한다.
+  // 안 그러면 마스터 스냅숏 + ?occurrence 링크가 needFetch 를 영원히 켜 두어 대화상자가 뜨지 않는다(무한 재조회 방지, WP-2686).
+  // 「찾은 회차」에는 기록하지 않고(리뷰 1 — 기록이 남으면 다음 같은 링크가 마스터로 열린다), 닫힘에서 지운다(리뷰 1·4).
+  const [searchedOccurrence, setSearchedOccurrence] = useState<string | null>(null)
+  // 전이를 가려내기 위한 직전 주소 값 — 렌더 중에 읽어 낡은 회차를 그 자리에서 막는다(WP-2686 리뷰 4 — 아래 렌더 중 조정).
+  const prevEventIdRef = useRef(eventIdParam)
+  // ?occurrence 소실 전이를 가려내기 위한 직전 occurrence 인자 — 같은 곳에 쓴다(WP-2686 리뷰 3).
+  const prevOccurrenceRef = useRef(occurrenceParam)
+  // openEdit(칩 클릭)이 남은 ?occurrence 를 지운 전이임을 표시 — 그 직후의 소실은 「낡은 회차」로 보지 않는다(칩이 그 회차라서다).
+  const skipOccurrenceDropRef = useRef(false)
+  // 스냅숏을 연 히스토리 항목(location.key) — 재조회를 건너뛸 수 있는 자리는 그 항목뿐이다(WP-2686 리뷰 3).
+  // 열림 마크는 항목에 남아 있어도 editing 은 모든 항목이 공유한다 — 칩 A 항목에서 앱 안 링크로 회차 B 를 연 뒤
+  // A 항목으로 돌아오면, 마크가 있어도 B 는 A 의 스냅숏이 아니다.
+  const snapshotKeyRef = useRef<string | null>(null)
+  // 그 항목의 열림 마크 idx — location.key 는 state 모드 겹침 push(AI 패널·시트)마다 새로 생겨 같은 항목도 다르게 보인다.
+  // 마크 값은 겹침 push 가 state 를 이어받아 그대로라, key 대신 출처를 가리는 축으로 쓴다(WP-2686 반려 3차 지적 1).
+  const snapshotMarkRef = useRef<number | null>(null)
+  // 그 항목의 주소 인자(이벤트 id·occurrence) — 「같은 항목」 판정은 전이 1회뿐인 직전 key 가 아니라
+  // 스냅숏이 기억한 인자와 매 렌더 비교해야 한다(같은 위치의 다음 렌더에서 판정이 반전되지 않게, WP-2686 반려 3차 리뷰 ①).
+  const snapshotArgsRef = useRef<{ eventId: typeof eventIdParam; occurrence: typeof occurrenceParam } | null>(null)
+  // openEdit 이 주소까지 바꾸는 열기(새 항목 push·?occurrence 삭제 replace) — 스냅숏 커밋과 주소 커밋이 따로 떨어질 수 있어
+  // 스냅숏 커밋에선 확정하지 않고 주소가 바뀐 뒤(아래 location.key effect)에 항목 key 로 확정한다.
+  // 주소를 안 바꾸는 열기(같은 일정이 이미 열린 상태 → planOpen none)면 아래 effect 가 그대로 확정한다.
+  const pendingOpenKeyRef = useRef(false)
+  useEffect(() => {
+    if (!pendingOpenKeyRef.current) {
+      snapshotKeyRef.current = editing ? location.key : null
+      snapshotMarkRef.current = editing ? readOpenMark(location.state, 'eventId') : null
+      snapshotArgsRef.current = editing ? { eventId: eventIdParam, occurrence: occurrenceParam } : null
+    }
+    // location.key 는 의도적으로 빼고 쓴다 — 갱신하면 지금 항목을 기억하는 일이 아니라 지금 항목으로 옮기는 일이 된다.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [editing])
+  useEffect(() => {
+    // openEdit 의 주소 전이가 도착했다 — 방금 연 스냅숏의 항목으로 확정한다(위 effect 는 키를 기다리느라 건너뛴다).
+    if (!pendingOpenKeyRef.current) return
+    pendingOpenKeyRef.current = false
+    snapshotKeyRef.current = editing ? location.key : null
+    snapshotMarkRef.current = editing ? readOpenMark(location.state, 'eventId') : null
+    snapshotArgsRef.current = editing ? { eventId: eventIdParam, occurrence: occurrenceParam } : null
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- 주소(항목)가 바뀔 때만 확정한다
+  }, [location.key])
+  // 주소 전이를 렌더 중에 잡는다(WP-2686 리뷰 4) — useEffect 로 잡으면 낡은 회차 대화상자가 한 번 그려졌다 닫혀
+  // 깜빡임·초점 이동·입력 손실이 생긴다. suspendedId 와 같은 렌더 중 조정이다(전이의 refs 갱신은 아래 effect 가 한다).
+  /* eslint-disable react-hooks/refs -- 렌더 중 직전 주소(ref)로만 전이를 가린다: ref 는 재렌더를 못 일으키지만 전이(주소 변화)마다 어차피 다시 그려지므로, 직전 값 읽기에 쓰는 것은 안전하다. */
+  // 갱신할 값과 값 비교 — 렌더 중 setState 는 값이 같아도 다시 그리므로(React 19, 렌더 단계 갱신에는 동일값 bailout 이 없다)
+  // 두 전이가 같은 값을 되풀이해 set 하면 무한 렌더가 된다. 달라졌을 때만 건넨다.
+  const nextStale = editing?.id === eventIdParam && editing.occurrenceDate != null
+  // (1) 같은 일정을 유지한 채 ?occurrence 만 없어진 전이 — openEdit(칩 클릭)이 지운 것이면 건너뛴다(방금 누른 칩이 그 회차다).
+  //     회차 대화상자를 연 채 앱 안 링크가 ?eventId 로만 바뀐 전이도 낡은 회차로 본다(리뷰 3) —
+  //     eventId 가 null 을 거치지 않아 닫힘 분기에 들지 않아 여기서 따로 켠다. 그대로 두면 staleOccurrence 가 안 켜져
+  //     회의록 칸까지 붙은 회차 스냅숏이 시리즈 주소에서 그대로 보인다.
+  if (
+    prevEventIdRef.current != null &&
+    prevEventIdRef.current === eventIdParam &&
+    prevOccurrenceRef.current != null &&
+    occurrenceParam == null &&
+    !skipOccurrenceDropRef.current &&
+    nextStale !== staleOccurrence
+  ) {
+    setStaleOccurrence(nextStale)
+  }
+  // (2) 같은 주소의 새 히스토리 항목 — 칩으로 연 회차가 떠 있는 동안(주소는 ?eventId 뿐이라 소실 전이에 들지 않는다)
+  //     열림 마크 없는 앱 안 링크를 받으면 시리즈 링크다(WP-2686 리뷰 2). 칩으로 연 항목은 마크가 있어 여기에 걸리지 않는다.
+  //     state 모드 겹침 push(AI 패널·시트)는 표식이 하나라도 단 새 항목이라 실제 주소 이동이 아니고(WP-2686 반려 3차 지적 2),
+  //     그 겹침을 지운 pop 은 스냅숏을 연 항목으로 되돌아오는 것이라 둘 다 여기에 걸리지 않는다 —
+  //     안 그러면 알림 링크로 연 회차에서 AI 패널만 열었다 닫아도 staleOccurrence 가 켜져 편집 중 마스터로 갈린다.
+  if (
+    prevEventIdRef.current != null &&
+    prevEventIdRef.current === eventIdParam &&
+    prevOccurrenceRef.current == null &&
+    occurrenceParam == null &&
+    // 스냅숏이 아직 안 잡혔을 때(회차 상세가 처음 내려와 editing 이 바뀐 첫 렌더 등)는 비교할 항목이 없다 —
+    // 그때 key 차이를 봐 버리면 마크 없는 진입이 「시리즈 링크」로 오투되어 staleOccurrence 가 켜지고,
+    // 오탐 재조회 사이클과 창 깜빡임이 생긴다(WP-2686 반려 3차).
+    snapshotKeyRef.current != null &&
+    snapshotKeyRef.current !== location.key &&
+    !hasAnyOpenMark(location.state) &&
+    nextStale !== staleOccurrence
+  ) {
+    setStaleOccurrence(nextStale)
+  }
+  /* eslint-enable react-hooks/refs */
+  // 스냅숏을 연 항목은 위 두 effect(스냅숏·주소 도착)가 기억한다 — 렌더 중 ref 쓰기는 두 번 그려질 때 어긋나기 때문이다.
   // 2단계 다이얼로그(삭제 확인·반복 범위 선택) 동안 EventDialog 만 숨기는 표식 — 그 일정 id.
   // 히스토리는 건드리지 않는다: 바깥(알림·홈)에서 열린 일정은 마크가 없어 닫기가 -1 로 캘린더를 떠나고,
   // 페이지가 언마운트되면 확인 다이얼로그가 뜨지 못해 삭제·수정이 유실된다. 닫기는 2단계가 성공한 뒤에만.
@@ -274,11 +361,87 @@ export function CalendarPage() {
   // URL 이 다른 일정·닫힘으로 바뀌면 표식을 푼다(렌더 중 조정) — forward 로 같은 일정에 돌아와도 다시 열린다.
   if (suspendedId != null && suspendedId !== eventIdParam) setSuspendedId(null)
   // 열린 회차(스냅숏)가 주소의 ?occurrence 와 다른 순간인가 — 같은 시리즈 다른 회차로 옮겨 가 다시 찾아야 하는 상태(WP-2682).
-  // 반복 회차는 모두 마스터 id 를 같이 쓰므로 id 만으로는 못 가린다. needFetch·dialogOpen·두 번째 단계 취소가 같은 값을 쓴다.
+  // 반복 회차는 모두 마스터 id 를 같이 쓴다 — id 만으로는 못 가린다. needFetch·dialogOpen·두 번째 단계 취소가 같은 값을 쓴다.
   const otherOccurrence = eventIdParam != null && isOtherOccurrence(editing?.occurrenceDate, occurrenceParam)
+  // 같은 주소의 키(` eventId : occurrence `) — 표식이 이 키를 기억·비교한다. 형식을 한 곳에서만 만들 때 표식이 어긋나지 않는다.
+  const occurrenceKey = eventIdParam != null && occurrenceParam != null ? `${eventIdParam}:${occurrenceParam}` : null
+  // 반대 방향(WP-2686): 열린 쪽이 마스터(occurrenceDate 없음)인데 주소가 ?occurrence 를 가리키면 그 회차를 다시 찾는다 —
+  // isOtherOccurrence 는 마스터를 「다르지 않음」으로 보아(WP-2682 — 회차를 못 찾아 마스터로 연 뒤 무한 재조회를 막기 위함)
+  // 그대로 두면 마스터 스냅숏이 남은 채 회차 링크를 받아 앞서 본 마스터를 그대로 연다.
+  // 마지막으로 찾으려 한 주소와 같으면(찾았거나, 못 찾아 마스터로 연 뒤) 다시 찾지 않는다 — 무한 재조회와 창 영구 닫힘을 막는다.
+  const wantsOccurrence =
+    occurrenceKey != null &&
+    editing != null &&
+    editing.id === eventIdParam &&
+    editing.occurrenceDate == null &&
+    searchedOccurrence !== occurrenceKey
+  // 회차를 다시 찾아야 하는 순간(위 어느 경우) — 재조회 동안 앞 스냅숏이 보였다가 결과로 갈려 바뀌지 않게 창을 닫아 둔다.
+  const refetchingOccurrence = otherOccurrence || wantsOccurrence
+  // WP-2686: ?eventId 진입이 재조회(needFetch)를 기다리는 동안에는 창을 닫힌 채 둔다 —
+  // 재조회 중에 남은 스냅숏으로 대화상자가 열리면(응답이 와서 갈아끼워질 때까지 구 회차가 보인다)
+  // 「회차 스냅숏을 쓰지 않고 시리즈를 연다」는 수용 기준을 어긴다. 결과가 온 뒤 한 번에 연다(냉 딥링크와 같은 UX).
+  // dialogOpen 보다 앞에 선언해야 참조할 수 있다(선언 순서).
+  // 링크가 회차 없는 시리즈(?eventId 만)면 남은 회차 스냅숏을 다시 쓰지 않고 시리즈를 다시 찾는다 —
+  // 회차 칩(openEdit)은 표식을 꺼뜨리므로 여기에 걸리지 않고, 재조회 결과가 마스터면
+  // ` editing?.occurrenceDate != null ` 이 거짓이 되어 이 마지막 조건이 스스로 꺼진다(무한 재조회 방지).
+  // 남은 회차 스냅숏이 지금 항목의 것인가 — needFetch 의 마지막 갈래가 재조회를 켤 자리를 정한다(WP-2686 반려 3차 지적 1).
+  // 「그 항목」을 key 만으로 가르면 안 된다 — state 모드 겹침 push(AI 패널·시트)는 같은 주소에 새 key 를 하나 더 쌓아
+  // 저장 안 한 편집·두 번째 단계(범위 선택·삭제 확인)를 재조회로 날린다. 그래서 ① key 가 같으면(앞으로 가기 포함) 같은 항목,
+  // ② 열림 마크 idx 가 같으면 같은 열림 출처(겹침 push 도 state 를 이어받아 마크가 그대로다),
+  // ③ 주소 인자가 그대로이고 표식만 단 항목이면 state 모드 겹침 push — 셋 중 하나면 같은 항목으로 본다.
+  // 그 밖(마크 없는 새 항목의 앱 안 링크 등)은 다른 항목이라 재조회한다(리뷰 3·2차 지적 2).
+  /* eslint-disable react-hooks/refs -- 렌더 중 ref(스냅숏 출처) 비교로 재조회 여부를 정한다: ref 는 재렌더를 못 일으키지만
+     전이마다 어차피 다시 그려지므로 직전·스냅숏 값 읽기에 쓰는 것은 안전하다(위 렌더 중 조정과 같다). */
+  const snapshotBelongsToItem =
+    snapshotKeyRef.current === location.key ||
+    (snapshotMarkRef.current != null && snapshotMarkRef.current === readOpenMark(location.state, 'eventId')) ||
+    (snapshotArgsRef.current != null &&
+      snapshotArgsRef.current.eventId === eventIdParam &&
+      snapshotArgsRef.current.occurrence === occurrenceParam &&
+      hasAnyOpenMark(location.state))
+  const needFetch =
+    eventIdParam != null &&
+    (editing?.id !== eventIdParam ||
+      refetchingOccurrence ||
+      // 남은 회차 스냅숏이 지금 항목의 것이 아닐 때만 다시 찾는다(WP-2686 리뷰 3) —
+      // 칩으로 연 항목(스냅숏을 그 항목에서 연다)으로 닫고 앞으로 가면(주소는 ?eventId 뿐이라 시리즈 링크와 같은 모양)
+      // 같은 항목이라 재조회하지 않고 그 회차를 다시 연다. 반대로 다른 항목(앱 안 링크)에서 온 회차는 그 항목의 것이 아니다.
+      // 열림 마크는 항목에 남아 있어도 editing 은 모든 항목이 공유하므로 마크 유무로는 이걸 가를 수 없다(리뷰 3).
+      (staleOccurrence && editing?.occurrenceDate != null && occurrenceParam == null && !snapshotBelongsToItem))
+  /* eslint-enable react-hooks/refs */
   // 수정 창 열림 — 새 일정 창은 따로 있어 여기엔 관여하지 않는다.
-  // 같은 시리즈 다른 회차를 다시 찾는 동안은 앞 회차 대화상자를 숨긴다 — 그사이 저장·노트·RSVP 가 앞 회차로 가지 않게(WP-2682).
-  const dialogOpen = eventIdParam != null && editing?.id === eventIdParam && suspendedId !== eventIdParam && !otherOccurrence
+  // 재조회가 끝나기 전(needFetch)에는 스냅숏이 신뢰받지 않아 열지 않는다 — 결과가 와서 editing 이 갱신되면 그제야 한 번에 연다(WP-2682·WP-2686).
+  const dialogOpen =
+    eventIdParam != null && editing?.id === eventIdParam && suspendedId !== eventIdParam && !needFetch
+  // 주소 전이의 refs 갱신과 「닫힘 표식」 정리(WP-2686 리뷰 3·5) — 「낡은 회차」 판정은 위 렌더 중 조정이 했고,
+  // 여기서는 다음 전이를 가할 기록만 바꾼다. 표식은 전이를 확정한 뒤(지금 effect)에만 거둔다 —
+  // 칩 열기는 스냅숏 바꾸기(동기)와 주소 바꾸기(전이)로 두 번 그려져, 앞 렌더에서 먼저 비우면
+  // 뒤 렌더의 실제 소실을 놓치고 칩으로 연 회차가 시리즈로 갈린다(리뷰 2 재발).
+  // 닫힘(eventId 있음 → 없음)에는 남은 스냅숏이 「그 일정의 회차」일 때만 표식을 정한다(리뷰 5) —
+  // 딥링크 404·권한 없음으로 eventId 가 지워진 자리(스냅숏이 다른 일정)에서는 건드리지 않는다.
+  // 건드리지 않는 쪽이 안전하다 — 이미 켜진 표식이 꺼지면 그 뒤의 시리즈 링크가 남은 회차 스냅숏을 그대로 다시 쓴다.
+  // 회차 찾기 기록(searchedOccurrence)은 어떤 닫힘에서든 지운다 — 같은 링크를 다음 방문에서 다시 찾는다(리뷰 1·4).
+  // openEdit 표식(skipOccurrenceDropRef)은 닫힘·다른 일정 전이에서도 비운다(리뷰 5) —
+  // 안 그러면 그 항목에 남은 표식이 다음 소실 전이를 오탐해 회차 스냅숏을 시리즈로 갈린다.
+  useEffect(() => {
+    const prevEventId = prevEventIdRef.current
+    const prevOccurrence = prevOccurrenceRef.current
+    prevEventIdRef.current = eventIdParam
+    prevOccurrenceRef.current = occurrenceParam
+    if (prevEventId != null && eventIdParam == null) {
+      if (editing?.id === prevEventId) setStaleOccurrence(editing.occurrenceDate != null)
+      setSearchedOccurrence(null)
+      skipOccurrenceDropRef.current = false
+      return
+    }
+    if (prevEventId == null || prevEventId !== eventIdParam) {
+      skipOccurrenceDropRef.current = false
+      return
+    }
+    if (prevOccurrence == null || occurrenceParam != null) return
+    // 같은 일정을 유지한 채 ?occurrence 만 없어진 전이 — 낡은 회차 판정은 렌더 중 조정(1) 이 미리 했고, 표식만 거둔다.
+    skipOccurrenceDropRef.current = false
+  }, [eventIdParam, occurrenceParam, location.key, editing])
   // 수정 창이 열리면 새 일정 창을 닫는다(WP-2544) — 새 일정을 연 채 브라우저 앞으로 가기로 이전 일정(editing 스냅숏 잔존)이 열려도 두 창이 겹치지 않게.
   // openNew 에서 setEditing(null) 로 막으면 클릭 경로에 페이지 setState 가 들어가 월 보기가 다시 그려지므로, 열림 쪽에서 닫는다.
   useEffect(() => {
@@ -293,9 +456,11 @@ export function CalendarPage() {
   const [pendingMove, setPendingMove] = useState<{ event: CalendarEvent; body: CalendarEventRequest } | null>(null)
   // 단일 일정 삭제 확인 다이얼로그 표시 여부
   const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false)
-  // 두 번째 단계(범위 선택·삭제 확인)가 앞 회차로 떠 있는 동안 주소가 다른 회차로 바뀌면 그 단계를 취소한다(렌더 중 조정, WP-2682) —
-  // 남겨 두면 재조회가 editing 을 새 회차로 바꾼 뒤 「이 일정만」 저장·삭제가 앞 회차의 내용으로 새 회차에 간다.
-  if (otherOccurrence && (suspendedId != null || scopeMode != null || pendingBody != null || confirmDeleteOpen)) {
+  // 두 번째 단계(범위 선택·삭제 확인)가 떠 있는 동안 주소가 재조회(needFetch)를 기다리게 되면 그 단계를 취소한다(렌더 중 조정, WP-2682·WP-2686 리뷰 1) —
+  // 남겨 두면 재조회가 editing 을 다른 회차·마스터로 바꾼 뒤 「이 일정만」 저장·삭제가 앞 회차의 내용으로 간다.
+  // 회차가 바뀌는 경우(WP-2682)뿐 아니라 남은 회차 스냅숏이 시리즈 주소에 남은 경우(staleOccurrence 경로)도
+  // 재조회가 editing 을 바꾸니 같은 취소를 건다 — refetchingOccurrence 만 보면 후자에서 단계가 남아 유실 위험이다(WP-2686 리뷰 1).
+  if (needFetch && (suspendedId != null || scopeMode != null || pendingBody != null || confirmDeleteOpen)) {
     setSuspendedId(null)
     setScopeMode(null)
     setPendingBody(null)
@@ -303,8 +468,8 @@ export function CalendarPage() {
   }
   // 회차가 달라 창이 숨으면 닫힘 초점 복원이 앞 회차 칩으로 가지 않게 연 요소 기억을 비운다.
   useEffect(() => {
-    if (otherOccurrence) openerRef.current = null
-  }, [otherOccurrence])
+    if (refetchingOccurrence) openerRef.current = null
+  }, [refetchingOccurrence])
 
   // 캘린더 컨테이너 CRUD 다이얼로그 상태.
   const [calEditOpen, setCalEditOpen] = useState(false)
@@ -525,10 +690,18 @@ export function CalendarPage() {
       forgetPending.current?.()
     }
     createHandle?.close()
+    // WP-2686: 칩·직접 열기로 다시 열면(회차든 마스터든) 그 순간의 스냅숏이 정상 — 이전 닫힘의 「낡은 회차」 표식과
+    // 회차 찾기 기록을 함께 끈다(리뷰 1 — editing 이 그 회차가 아닌 것으로 바뀌면 기록을 지운다).
+    setStaleOccurrence(false)
+    setSearchedOccurrence(null)
     setEditing(e)
     if (eventIdParam === e.id && searchParams.has('occurrence')) {
       // 같은 시리즈 회차는 id 가 같아 eventParam.open 이 아무것도 안 한다 — 남은 ?occurrence(다시 찾는 중인 회차)를 지워야
       // 진행 중인 재조회가 방금 누른 회차를 덮지 않는다(effect 의존성 occurrenceParam 이 바뀌어 cancelled 된다, WP-2682).
+      // 이 지움은 「?occurrence 소실 → 낡은 회차」 전이로 오인되지 않게 표시를 남긴다(WP-2686 리뷰 3 — 칩이 그 회차다).
+      skipOccurrenceDropRef.current = true
+      // 주소가 바뀐다(occurrence 삭제 replace) — 새(바뀐) 항목의 key 로 스냅숏 항목을 확정한다.
+      pendingOpenKeyRef.current = true
       setSearchParams(
         (prev) => {
           const next = new URLSearchParams(prev)
@@ -538,6 +711,8 @@ export function CalendarPage() {
         { replace: true, state: location.state },
       )
     } else {
+      // 다른 일정으로 여는 주소 전이(닫힘 push·다른 일정 replace)도 확정을 미룬다 — 같은 일정 열림(planOpen none)은 주소가 안 바뀌어 즉시 확정 대상이다.
+      if (eventIdParam !== e.id) pendingOpenKeyRef.current = true
       eventParam.open(String(e.id))
     }
   }
@@ -625,36 +800,45 @@ export function CalendarPage() {
   // 삭제됐거나 권한이 없으면(404/403) 토스트로 안내하고 eventId(와 occurrence)만 replace 로 지운다(다른 쿼리·router state 유지).
   // 토스트가 곧 '없음' 상태라 닫을 다이얼로그가 없다 — 스펙 §6 '조용한 replace 금지'의 허용 예외(WP-208).
   // 남겨 두면 다음 일정 탭이 push 가 아닌 replace 가 되어(이미 열린 값으로 판정) 그 다이얼로그를 닫을 때 -1 로 캘린더를 떠난다.
-  // WP-2682: 반복 회차는 모두 마스터 id 를 같이 쓴다 — id 만 보면 같은 시리즈의 다른 회차(대화상자를 닫아도 스냅숏이 남는다)가
-  // 열려 있을 때 ?occurrence 가 다른 회차를 가리켜도 다시 찾지 않고 엉뚱한 회차를 연다. 그래서 열린 회차의 순간이 링크와 다르면 다시 찾는다.
-  const needFetch = eventIdParam != null && (editing?.id !== eventIdParam || otherOccurrence)
+  // needFetch 는 dialogOpen 위에 선언해 두었다(WP-2686) — 재조회가 끝나기 전엔 창을 닫아 스냅숏을 쓰지 않기 때문이다.
+  // 거기 적힌 조건이 곧 이 조회의 조건이다 — 반복 회차는 모두 마스터 id 를 같이 쓰므로(WP-2682) id 만, 또는 회차·마스터 스냅숏과
+  // 주소의 ?occurrence·없음이 어긋나면(WP-2686) 다시 찾는다.
   const { data: deepLinkEvent, isError: deepLinkFailed } = useCalendarEvent(needFetch ? eventIdParam : null)
   useEffect(() => {
     if (!needFetch) return
     let cancelled = false
     if (deepLinkEvent && deepLinkEvent.id === eventIdParam) {
       // 그 일정(마스터 또는 찾은 회차)의 날짜로 이동해 상세를 연다.
-      const openEvent = (ev: CalendarEvent) => {
+      // searched — 회차 찾기의 기록: 「찾은 회차」는 null(지운다), 「회차 없음·조회 실패」는 그 주소의 키(닫힘에서 지워진다).
+      const openEvent = (ev: CalendarEvent, searched: string | null = null) => {
         // 딥링크로 열면 연 칩이 없다 — 이전에 기억한 요소가 남아 엉뚱한 곳으로 초점이 가지 않게 비운다(WP-2604).
         openerRef.current = null
         setAnchor(startOfDay(new Date(ev.startsAt)))
         createHandle?.close()
         setEditing(ev)
+        // WP-2686: 재조회 결과로 다시 열면 「낡은 회차」 표식을 끈다 — 서버가 회차형 응답(계약 이탈)이어도
+        // needFetch 가 두 번째 조건에 영구 켜져 대화상자가 영원히 안 열리는 경로를 막는다.
+        setStaleOccurrence(false)
+        setSearchedOccurrence(searched)
       }
       const target = occurrenceParam ? new Date(occurrenceParam).getTime() : Number.NaN
+      // 회차를 찾지 못한 경우의 마무리 — 「찾았을 때」는 기록하지 않고(리뷰 1 — 기록이 남으면 다음 같은 링크가 마스터로
+      // 열린다), 「회차 없음·인자가 날짜가 아님·목록 조회 일시 실패」만 기록한다(리뷰 4). 기록은 닫힘에서 지워져(리뷰 1·4)
+      // 다음 방문에서는 다시 찾는다 — 새로고침 전까지 같은 링크가 늘 마스터로만 열리지 않는다.
+      const settle = (occ: CalendarEvent | undefined) => {
+        if (cancelled) return
+        // 못 찾았어도 빈 화면·오류 없이 마스터로 연다(기존 동작).
+        if (occ) openEvent(occ, null)
+        else openEvent(deepLinkEvent, occurrenceKey)
+      }
       if (Number.isNaN(target)) {
-        openEvent(deepLinkEvent)
+        settle(undefined)
       } else {
         // 회차 시각은 문자열이 아니라 순간(getTime)으로 비교한다 — 목록 API 는 0초를 줄여 '…T01:00Z' 로 쓸 수 있어 링크의 '…T01:00:00Z' 와 글자가 다르다.
         calendarApi
           .list(new Date(target).toISOString(), new Date(target + 24 * 60 * 60 * 1000).toISOString())
           .then((r) => r.data.find((e) => e.masterEventId === eventIdParam && e.occurrenceDate != null && new Date(e.occurrenceDate).getTime() === target))
-          .catch(() => undefined)
-          .then((occ) => {
-            if (cancelled) return
-            // 못 찾거나 조회가 실패해도 빈 화면·오류 없이 마스터로 연다(기존 동작).
-            openEvent(occ ?? deepLinkEvent)
-          })
+          .then(settle, () => settle(undefined))
       }
     } else if (deepLinkFailed) {
       toast.error('일정을 찾을 수 없거나 접근 권한이 없습니다')
