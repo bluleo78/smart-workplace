@@ -1,6 +1,6 @@
 import { zodResolver } from '@hookform/resolvers/zod';
 import { isAxiosError } from 'axios';
-import { useEffect } from 'react';
+import { useEffect, useRef } from 'react';
 import { useForm } from 'react-hook-form';
 import { toast } from 'sonner';
 
@@ -11,6 +11,8 @@ import {
 import { FormField } from '@/components/ui/form-field';
 import { Input } from '@/components/ui/input';
 import { Textarea } from '@/components/ui/textarea';
+import { FOCUSABLE } from '@/hooks/useDialogFocusRestore';
+import { useMountAfterPaint } from '@/hooks/useMountAfterPaint';
 
 import { useCreateProject } from '../../../hooks/queries/useProjects';
 import { extractApiError, handleApiError } from '../../../lib/api-error';
@@ -42,6 +44,16 @@ export function ProjectCreateDialog({
     reset({ type: 'TEAM' });
   }, [open, reset]);
 
+  // 양식은 첫 페인트 뒤에 그린다(WP-2761) — 「+ 새 프로젝트」 클릭 처리 안에서 폼·입력칸을 한꺼번에 마운트하면 목록이 긴 화면에서 창이 늦게 뜬다.
+  // 제목·닫기만 먼저 보이고 두 프레임(길어야 200ms) 안에 양식이 붙는다. 닫을 때는 `useMountAfterPaint` 가 true 를 유지해 닫힘 애니메이션 동안 양식이 사라지지 않는다.
+  // Radix 는 열릴 때 첫 포커스 가능 요소(양식이 아직 없어 닫기 단추나 창 자체)로 포커스를 주므로, 양식이 붙는 순간 첫 칸으로 옮겨 열자마자 키보드로 쓸 수 있게 한다.
+  const fieldsReady = useMountAfterPaint(open);
+  const formRef = useRef<HTMLFormElement>(null);
+  useEffect(() => {
+    if (!open || !fieldsReady) return;
+    formRef.current?.querySelector<HTMLElement>(FOCUSABLE)?.focus();
+  }, [open, fieldsReady]);
+
   const onSubmit = async (data: CreateProjectFormData) => {
     try {
       // PERSONAL 은 key 를 보내지 않는다(서버가 자동 생성). TEAM·OPEN 은 key 포함.
@@ -67,7 +79,8 @@ export function ProjectCreateDialog({
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent>
         <DialogHeader><DialogTitle>새 프로젝트</DialogTitle><DialogDescription className="sr-only">새 프로젝트</DialogDescription></DialogHeader>
-        <form onSubmit={handleSubmit(onSubmit)} className="space-y-4">
+        {fieldsReady && (
+        <form ref={formRef} onSubmit={handleSubmit(onSubmit)} className="space-y-4">
           <div className="space-y-1">
             <span className="text-sm font-medium">유형</span>
             {/* 유형 토글 — TEAM(팀 공유) | PERSONAL(개인 전용) | OPEN(공개 접수함). MemberSearchPopover 필터와 같은 모양.
@@ -106,6 +119,7 @@ export function ProjectCreateDialog({
             <Button type="submit" disabled={create.isPending}>{create.isPending ? '생성 중…' : '생성'}</Button>
           </DialogFooter>
         </form>
+        )}
       </DialogContent>
     </Dialog>
   );

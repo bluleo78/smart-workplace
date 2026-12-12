@@ -36,6 +36,8 @@ async function openCreateDialog(post?: Parameters<typeof http.post>[1]) {
   const view = renderScreen(<CreateDialogHost />, { path: '/projects', handlers })
   await view.user.click(await screen.findByRole('button', { name: '+ 새 프로젝트' }))
   await screen.findByRole('dialog', { name: '새 프로젝트' })
+  // 양식은 첫 페인트 뒤(최대 200ms)에 붙는다(WP-2761) — 붙을 때까지 기다린 뒤 돌려준다.
+  await screen.findByLabelText(/^이름/)
   return view
 }
 
@@ -127,7 +129,8 @@ test('Escape 로 닫고 다시 열면 key·이름 입력이 비어 있다 (#178)
   await waitFor(() => expect(screen.queryByRole('dialog', { name: '새 프로젝트' })).not.toBeInTheDocument())
   await user.click(screen.getByRole('button', { name: '+ 새 프로젝트' }))
   await screen.findByRole('dialog', { name: '새 프로젝트' })
-  expect(screen.getByLabelText(/^key \(예: WP\)/)).toHaveValue('')
+  // 다시 열어도 양식은 첫 페인트 뒤에 붙는다(WP-2761).
+  expect(await screen.findByLabelText(/^key \(예: WP\)/)).toHaveValue('')
   expect(screen.getByLabelText(/^이름/)).toHaveValue('')
 })
 

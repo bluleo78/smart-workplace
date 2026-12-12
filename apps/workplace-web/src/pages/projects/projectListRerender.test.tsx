@@ -82,7 +82,8 @@ describe('프로젝트 목록 다이얼로그 열기', () => {
     const empty = await screen.findByTestId('projects-empty')
     await user.click(within(empty).getByRole('button', { name: '새 프로젝트 만들기' }))
     const dialog = await screen.findByRole('dialog', { name: '새 프로젝트' })
-    await user.type(within(dialog).getByRole('textbox', { name: /^이름/ }), '입력 중')
+    // 양식은 첫 페인트 뒤에 붙으므로(WP-2761) 이름 칸이 생길 때까지 기다린다.
+    await user.type(await within(dialog).findByRole('textbox', { name: /^이름/ }), '입력 중')
 
     // 다른 사람이 나를 프로젝트에 넣어 목록을 다시 받으면 빈 상태가 사라지고 행이 생긴다.
     projects = [createProject({ id: 1, key: 'AAA' })]

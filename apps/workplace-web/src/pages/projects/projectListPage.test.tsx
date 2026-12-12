@@ -80,6 +80,8 @@ async function openCreateDialog(api = projectsApi([createProject()])) {
   const view = renderProjects('/projects', { handlers: api.handlers })
   await view.user.click(await screen.findByRole('button', { name: '+ 새 프로젝트' }))
   const dialog = await screen.findByRole('dialog', { name: '새 프로젝트' })
+  // 양식은 첫 페인트 뒤(최대 200ms)에 붙는다(WP-2761) — 붙을 때까지 기다린 뒤 돌려준다.
+  await within(dialog).findByLabelText(/^이름/)
   return { ...view, api, dialog }
 }
 

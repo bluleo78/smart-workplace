@@ -1,5 +1,6 @@
 // 프로젝트 목록의 단일 행 — 컬러 배지·유형 칩·진행률 바·멤버 아바타 스택·즐겨찾기 토글.
 import { Star } from 'lucide-react'
+import { memo } from 'react'
 import { Link } from 'react-router-dom'
 
 import { useIsMobile } from '@/hooks/useIsMobile'
@@ -34,7 +35,13 @@ function rowBasics(p: ProjectResponse) {
   }
 }
 
-export function ProjectListRow(props: RowProps) {
+/**
+ * 프로젝트 목록 한 줄 — `memo` 로 감싸 props(project·fav·onToggleFav)가 그대로면 다시 그리지 않는다(WP-2761).
+ * 정렬 토글은 페이지를 다시 그리며 같은 프로젝트 객체를 새 순서로 넘기므로, 감싸지 않으면 200행이 전부 다시 계산된다
+ * (CPU 4배·200건에서 정렬 토글 184~248ms). `fav` 는 불리언이고 `onToggleFav` 는 훅이 안정된 참조로 주어 비교가 값 그대로다.
+ * 화면 폭이 바뀔 때는 행 안의 `useIsMobile` 구독이 직접 다시 그리므로 memo 가 막지 않는다.
+ */
+export const ProjectListRow = memo(function ProjectListRow(props: RowProps) {
   const isMobile = useIsMobile()
   if (isMobile) return <ProjectListRowMobile {...props} />
 
@@ -142,7 +149,7 @@ export function ProjectListRow(props: RowProps) {
       )}
     </div>
   )
-}
+})
 
 // 모바일(WP-197) — 64px 한 줄 행. 데스크톱 5열 그리드는 좁은 폭에서 진행 라벨·아바타가 잘려 정보가 사라졌다.
 // 별 버튼은 <a> 안에 둘 수 없어 Link 의 형제로 두고, Link 가 나머지 폭 전체를 덮어 행 어디를 눌러도 상세로 간다.
