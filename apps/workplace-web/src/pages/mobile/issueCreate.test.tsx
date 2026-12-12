@@ -183,6 +183,31 @@ describe('모바일 이슈 생성 시트', () => {
     // ✦ 는 시트를 열지 않으므로 제목 포커스(=키보드)를 빼앗지 않는다.
     expect(title).toHaveFocus()
   })
+
+  test('제목이 없으면 ✦ AI 제안 칩이 비활성이고 사유 안내가 뜨고, 제목을 채우면 사라진다(WP-2729)', async () => {
+    // 모바일은 데스크톱 AiClassifyButton 을 쓰지 않으므로 시트 본문에 같은 문구의 안내를 둔다 —
+    // 칩 줄(가로 한 줄)은 그대로 두고, 칩 aria-describedby 가 본문 안내를 잇는다.
+    const { user } = await openSheet()
+    const chip = screen.getByTestId('create-chip-ai')
+    expect(chip).toBeDisabled()
+    const hint = await screen.findByTestId('create-ai-disabled-reason')
+    expect(hint).toHaveTextContent('제목을 입력하면 제안을 받을 수 있어요')
+    expect(chip.getAttribute('aria-describedby')).toBe(hint.id)
+
+    // 제목을 채우면 칩이 켜지고 안내·aria-describedby 가 함께 사라진다.
+    fireEvent.change(screen.getByTestId('issue-create-title'), { target: { value: '결제 버튼 누르면 500 오류' } })
+    await waitFor(() => expect(chip).toBeEnabled())
+    expect(screen.queryByTestId('create-ai-disabled-reason')).not.toBeInTheDocument()
+    expect(chip).not.toHaveAttribute('aria-describedby')
+
+    // 제안을 받은 뒤 제목을 지워도 안내와 이유 서브텍스트가 겹쳐 뜨지 않는다 — classifyReason 은 초기화되지 않는다(WP-2729).
+    await user.click(chip)
+    await waitFor(() => expect(screen.getByTestId('create-ai-reason')).toBeInTheDocument())
+    fireEvent.change(screen.getByTestId('issue-create-title'), { target: { value: '' } })
+    await waitFor(() => expect(chip).toBeDisabled())
+    expect(screen.queryByTestId('create-ai-reason')).not.toBeInTheDocument()
+    expect(screen.getByTestId('create-ai-disabled-reason')).toHaveTextContent('제목을 입력하면 제안을 받을 수 있어요')
+  })
 })
 
 describe('모바일 이슈 생성 시트 — 개인 프로젝트', () => {
