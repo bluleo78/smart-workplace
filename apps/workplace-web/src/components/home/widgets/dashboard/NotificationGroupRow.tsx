@@ -85,6 +85,8 @@ export function NotificationGroupRow({
     <li
       className="group flex items-start gap-2 rounded px-1 py-1.5 hover:bg-muted/50"
       data-testid="dash-notif-row"
+      // 포커스 복구 훅(useListFocusRescue)의 행 표식 — 테스트 id 와 따로 둔다(WP-2781).
+      data-dash-notif-row=""
     >
       <Icon
         className="mt-0.5 h-4 w-4 shrink-0 text-muted-foreground"
@@ -92,6 +94,8 @@ export function NotificationGroupRow({
       />
       <Link
         to={group.target}
+        // 포커스 복구가 행에서 집는 열기 링크 표식(WP-2781).
+        data-dash-notif-open=""
         // 미읽음을 인박스(WP-1844)처럼 「읽지 않음, 」으로 알린다 — aria-label 이 내용을 덮으므로 sr-only 대신 이름에 넣는다(WP-1887).
         aria-label={`${group.read ? "" : "읽지 않음, "}알림 열기: ${group.label}`}
         // 열기 = 읽음 처리(InboxPanel과 동일). 이동과 함께 그룹 미읽음을 read 처리.
