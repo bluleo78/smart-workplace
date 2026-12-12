@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import { isConfirmedLoad, trackConfirmedLoad, wikiPageViewMode } from './wikiPageViewMode'
+import { holdEditorMount, isConfirmedLoad, trackConfirmedLoad, wikiPageViewMode } from './wikiPageViewMode'
 
 // 노트 본문 자리 분기 — 특히 이 화면에서 불러온 노트가 재조회에서 실패(삭제 SSE 뒤 404 등)해도 에디터를 갈아치우지 않는다(WP-296).
 describe('wikiPageViewMode', () => {
@@ -68,5 +68,16 @@ describe('trackConfirmedLoad', () => {
   it('확인 뒤 재조회가 실패해도 확인은 유지한다', () => {
     const s = { pageId: 19, confirmed: true }
     expect(trackConfirmedLoad(s, { ...ok, isSuccess: false })).toBe(s)
+  })
+})
+
+describe('holdEditorMount — 에디터 마운트 지연(WP-2790)', () => {
+  it('미룬 노트가 비어 있는 첫 도착에는 에디터 마운트를 미룬다', () => {
+    expect(holdEditorMount(undefined)).toBe(true)
+    expect(holdEditorMount(null)).toBe(true)
+  })
+
+  it('이미 노트를 그리던 중 다른 노트로 바뀔 때(미룬 값이 이전 노트)·같은 노트 재조회에는 걸지 않는다', () => {
+    expect(holdEditorMount(10)).toBe(false)
   })
 })

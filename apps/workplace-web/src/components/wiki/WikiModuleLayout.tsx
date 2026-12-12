@@ -64,10 +64,16 @@ function WikiListScreenContext() {
 function useWarmWikiEditorWhenIdle() {
   useEffect(() => {
     if (typeof window.requestIdleCallback !== 'function') return
+    // 화면을 떠난 뒤에 import 가 끝나도 덥히지 않는다 — 떠난 뒤 다른 화면에서 에디터를 만들지 않게.
+    let cancelled = false
+    // timeout 을 주지 않는다 — 바빠도 정해진 시각에 강제로 도는 것이 덥히기가 막으려는 긴 작업이다. 한가할 때가 오지 않으면 덥히지 않는다.
     const id = window.requestIdleCallback(() => {
-      void import('./wikiEditorWarmup').then((m) => m.warmWikiEditor()).catch(() => {})
-    }, { timeout: 4000 })
-    return () => window.cancelIdleCallback(id)
+      void import('./wikiEditorWarmup').then((m) => { if (!cancelled) m.warmWikiEditor() }).catch(() => {})
+    })
+    return () => {
+      cancelled = true
+      window.cancelIdleCallback(id)
+    }
   }, [])
 }
 

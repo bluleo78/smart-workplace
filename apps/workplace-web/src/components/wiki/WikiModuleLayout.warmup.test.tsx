@@ -2,6 +2,9 @@
 import { http, HttpResponse } from 'msw'
 import { afterEach, expect, test, vi } from 'vitest'
 
+const warm = vi.hoisted(() => vi.fn())
+vi.mock('./wikiEditorWarmup', () => ({ warmWikiEditor: warm }))
+
 import { renderMobileModule } from '@/test/kits/mobile/mobileScreen'
 import { mockViewport } from '@/test/viewport'
 
@@ -28,7 +31,8 @@ test('requestIdleCallback 이 있으면 한 번 예약하고 떠날 때 취소�
   Object.assign(window, { requestIdleCallback: ric, cancelIdleCallback: cic })
   const view = renderLayout()
   expect(ric).toHaveBeenCalledTimes(1)
-  expect(ric).toHaveBeenCalledWith(expect.any(Function), { timeout: 4000 })
+  // timeout 없이 한가할 때만 — 바빠도 강제로 도는 긴 작업을 만들지 않는다.
+  expect(ric).toHaveBeenCalledWith(expect.any(Function))
   view.unmount()
   expect(cic).toHaveBeenCalledWith(7)
 })
@@ -36,4 +40,25 @@ test('requestIdleCallback 이 있으면 한 번 예약하고 떠날 때 취소�
 test('requestIdleCallback 이 없는 환경에서는 오류 없이 건너뛴다', () => {
   const view = renderLayout()
   expect(() => view.unmount()).not.toThrow()
+})
+
+test('예약 콜백이 불리면 덥히기를 한다', async () => {
+  let cb: (() => void) | undefined
+  Object.assign(window, { requestIdleCallback: (f: () => void) => ((cb = f), 1), cancelIdleCallback: vi.fn() })
+  warm.mockClear()
+  const view = renderLayout()
+  cb?.()
+  await vi.waitFor(() => expect(warm).toHaveBeenCalledTimes(1))
+  view.unmount()
+})
+
+test('콜백이 불린 뒤라도 import 가 끝나기 전에 화면을 떠나면 덥히지 않는다', async () => {
+  let cb: (() => void) | undefined
+  Object.assign(window, { requestIdleCallback: (f: () => void) => ((cb = f), 1), cancelIdleCallback: vi.fn() })
+  warm.mockClear()
+  const view = renderLayout()
+  cb?.()
+  view.unmount()
+  await new Promise((r) => setTimeout(r, 50))
+  expect(warm).not.toHaveBeenCalled()
 })
