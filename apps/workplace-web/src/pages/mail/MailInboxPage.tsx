@@ -1381,6 +1381,17 @@ const OLDER_RETRY_BASE_MS = 30_000
 const OLDER_RETRY_MAX_MS = 5 * 60_000
 
 /**
+ * 목록 결과 안내 문구(WP-2769) — 0건은 검색어가 있으면 「검색 결과가 없습니다.」, 없으면 빈 메일함이라 「메일이 없습니다.」.
+ * 안 읽은 메일만 보기의 0건은 빈 메일함으로 들리지 않게 「읽지 않은 메일이 없습니다.」.
+ * 다음 페이지·더 오래된 메일이 더 있으면 지금 건수가 전부가 아니므로 「N건 이상」으로 말한다.
+ */
+function mailListResultText(count: number | undefined, searching: boolean, unreadOnly: boolean, hasMore: boolean | undefined): string {
+  if (count == null) return ''
+  if (count === 0) return searching ? '검색 결과가 없습니다.' : unreadOnly ? '읽지 않은 메일이 없습니다.' : '메일이 없습니다.'
+  return hasMore ? `메일 ${count}건 이상` : `메일 ${count}건`
+}
+
+/**
  * 받은편지함/보낸편지함 — 좌측 메시지 목록(검색·동기화) + 우측 본문(마스터-디테일).
  * 계정은 /mail/:accountId 로 선택하며, accountId 가 없으면 첫 계정으로 리다이렉트한다.
  * 폴더 토글: ?folder=sent → SENT, 기본 INBOX.
@@ -1745,6 +1756,8 @@ function MailInbox() {
   const olderWaiting = olderWait != null
   // 기다림이 끝난(목록이 다시 받아진) 기록은 없는 것과 같다 — 상태를 따로 지우지 않아도 아래 판정이 알아서 다시 묻게 한다.
   const olderStatus = typeof olderRaw === 'string' ? olderRaw : undefined
+  // 결과 공지(WP-2769)용 — 다음 페이지나 더 오래된 서버 메일함이 남아 있으면 지금 건수는 전부가 아니다.
+  const listHasMore = !!hasNextPage || (olderFolder != null && olderStatus !== 'done')
   // 응답 시점의 목록 dataUpdatedAt — 요청 중에 목록이 다시 받아졌으면 그 값으로 적어야 곧바로 한 번 더 묻지 않는다.
   const listUpdatedAtRef = useLatest(listUpdatedAt)
   const olderMail = useFetchOlderMail(accountIdNum)
@@ -2442,6 +2455,16 @@ function MailInbox() {
               }
             />
           )}
+          {/* WP-2769 검색·보기 조건이 바뀌어 목록이 다시 그려지면 건수(0건이면 없음)를 스크린리더에 알린다 — 시각 사용자는 목록이
+              바로 바뀌지만 보조기기 사용자는 결과가 바뀐 줄 모른다. 첫 진입·조회 중·조회 실패에는 알리지 않는다(ResultStatus 규칙).
+              조건 키에 view.key 는 넣지 않는다 — 첫 진입에 분류 사용 여부가 정해지며 보기(업무→받은편지함)가 바뀌어 첫 진입이 안내돼 버린다. */}
+          {/* 지금 건수가 전부가 아닌 경우 — 다음 페이지 또는 더 오래된 서버 메일함이 남음(「N건 이상」) */}
+          <ResultStatus
+            conditionKey={JSON.stringify({ accountId, search, unreadOnly: view.unreadOnly })}
+            ready={!isLoading && !listPending && !listFailed && !listFetching}
+            text={mailListResultText(messages?.length, search !== '', view.unreadOnly, listHasMore)}
+            testId="mail-list-result-status"
+          />
           {/* WP-1682 휴지통 보기 — 메일함 상태 줄 위에 「휴지통 비우기」 줄(서버 휴지통 수·진행 + 단추). */}
           {folderView && currentFolder?.role === 'TRASH' && accountIdNum != null && (
             <MailTrashEmptyRow accountId={accountIdNum} folder={currentFolder} listEmpty={(messages?.length ?? 0) === 0} />
