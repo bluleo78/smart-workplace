@@ -16,7 +16,7 @@ import { findChatBundle, issueChatBundle } from '@/components/viewer/viewerItems
 import { useIsTouchShell } from '@/hooks/useIsTouchShell';
 import { useListFocusRescue } from '@/hooks/useListFocusRescue';
 import { useMessageListLongPress } from '@/hooks/useMessageListLongPress';
-import { useMessageSheet } from '@/hooks/useMessageSheet';
+import { useCloseSheetWhenUnopenable, useMessageSheet } from '@/hooks/useMessageSheet';
 
 import { DateDivider } from '../../../../components/chat/DateDivider';
 import { Button } from '../../../../components/ui/button';
@@ -138,6 +138,8 @@ export function ChatMessageList({
   }, [lastId, onMarkRead]);
 
   const target = sheet.target;
+  // 열린 시트의 대상이 실시간으로 삭제돼 열 작업이 없어지면 시트를 닫는다(WP-2716).
+  useCloseSheetWhenUnopenable(sheet, sheetOpenable);
   // WP-279: 열린 첨부 키(cmsg:{메시지}:…) → 이 목록에 그린 그 메시지의 묶음(앞으로가기·드라이브에서 돌아오기 뒤에도 다시 연다).
   const resolveAttachment = useCallback(
     (key: string) => findChatBundle(key, 'cmsg', messages, (m) => issueChatBundle(m.threadId, m)),

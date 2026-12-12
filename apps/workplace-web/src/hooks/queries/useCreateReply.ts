@@ -4,6 +4,7 @@ import { type InfiniteData, type QueryClient, useMutation, useQueryClient } from
 
 import { messagingApi } from '../../api/messaging';
 import { handleApiError } from '../../lib/api-error';
+import { isThreadParentRejected } from '../../lib/threadParentRejected';
 import type { MessagePage, MessageResponse, UserKind } from '../../types/messaging';
 import { withLatestLinkPreviews } from './linkPreviewCache';
 import { messagingKeys } from './messagingKeys';
@@ -104,6 +105,8 @@ export function useCreateReply(channelId: number, parentMessageId: number, me: M
       if (ctx) removeOptimisticRow(qc, messagingKeys.thread(parentMessageId), ctx.tempId);
       // onMutate 가 표시만 남기고 실패했으면(ctx 없음) 표시를 풀고 목록을 되살린다.
       else finishOptimisticSend(qc, messagingKeys.thread(parentMessageId));
+      // 스레드 부모 거절(400)은 ThreadPanel 이 안내로 알리므로 같은 오류를 토스트로 또 띄우지 않는다(WP-2716).
+      if (isThreadParentRejected(err)) return;
       handleApiError(err, '답글 전송에 실패했습니다');
     },
   });

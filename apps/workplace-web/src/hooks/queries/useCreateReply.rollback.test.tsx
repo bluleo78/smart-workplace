@@ -3,6 +3,7 @@
 // (useCreateReply.test.ts 는 node 환경이라 renderHook 이 불가 — 훅을 렌더하는 이 테스트는 .tsx 로 분리.)
 import { type InfiniteData, QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { act, renderHook } from '@testing-library/react'
+import { AxiosError } from 'axios'
 import type { ReactNode } from 'react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -12,7 +13,8 @@ import { useCreateReply } from './useCreateReply'
 
 const { createMessage } = vi.hoisted(() => ({ createMessage: vi.fn() }))
 vi.mock('../../api/messaging', () => ({ messagingApi: { createMessage } }))
-vi.mock('../../lib/api-error', () => ({ handleApiError: vi.fn() }))
+const { handleApiError } = vi.hoisted(() => ({ handleApiError: vi.fn() }))
+vi.mock('../../lib/api-error', () => ({ handleApiError }))
 
 const CH = 504
 const PARENT = 9500
@@ -216,5 +218,31 @@ describe('useCreateReply — 실패 시 낙관 답글 되돌리기', () => {
     await fetching // B 의 onMutate 가 조회를 취소했다
     await act(async () => { b.resolve({ data: msg({ id: 502 }) }); await pb })
     expect(inv).toHaveBeenCalledTimes(2)
+  })
+})
+
+// 스레드 부모 거절 400 은 ThreadPanel 안내가 알리므로 오류 토스트를 또 띄우지 않는다(WP-2716). 다른 실패는 그대로 토스트.
+describe('useCreateReply — 스레드 부모 거절 400 의 토스트 (WP-2716)', () => {
+  beforeEach(() => { createMessage.mockReset(); handleApiError.mockClear() })
+  const rejection = (status: number, message: string) =>
+    new AxiosError('fail', 'ERR_BAD_REQUEST', undefined, undefined, { status, data: { message } } as never)
+  async function send(err: unknown) {
+    createMessage.mockImplementation(() => Promise.reject(err))
+    const qc = new QueryClient()
+    const wrapper = ({ children }: { children: ReactNode }) => <QueryClientProvider client={qc}>{children}</QueryClientProvider>
+    const { result } = renderHook(() => useCreateReply(CH, PARENT, ME), { wrapper })
+    await act(async () => { await result.current.mutateAsync({ body: '답글' }).catch(() => {}) })
+    return qc
+  }
+
+  it('스레드 부모 거절 400 이면 토스트를 띄우지 않고 임시 답글은 걷는다', async () => {
+    const qc = await send(rejection(400, '스레드를 달 수 없는 메시지입니다 — 없거나 삭제됐거나'))
+    expect(handleApiError).not.toHaveBeenCalled()
+    expect(threadItems(qc).filter((m) => m.id < 0)).toEqual([])
+  })
+
+  it('다른 400 은 토스트를 띄운다', async () => {
+    await send(rejection(400, '본문이 비어 있습니다'))
+    expect(handleApiError).toHaveBeenCalledTimes(1)
   })
 })

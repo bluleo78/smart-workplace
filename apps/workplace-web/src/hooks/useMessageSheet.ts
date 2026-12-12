@@ -11,3 +11,16 @@ export function useMessageSheet<T extends { id: number }>(items: T[]) {
   // 대상이 목록에서 사라지면(삭제·채널 이동) 열림 표식이 남아 있어도 닫힌 것으로 본다.
   return { target, open: !!state?.open && target !== undefined, show, close }
 }
+
+/**
+ * 열린 시트의 대상이 실시간으로 삭제되는 등 열 작업이 없어지면(isOpenable 거짓) 시트를 닫는다 — 안 닫으면 빈 시트가 남는다(WP-2716).
+ * 두 목록(팀 채팅 MessageList·이슈 채팅 ChatMessageList)이 같은 규칙을 쓰도록 한곳에 둔다.
+ * 시트 대상·열림은 useMessageSheet 가 쥐므로 그 결과(sheet)를 받는다. 판정 함수는 시트 작업 묶음 뒤에야 만들어져 훅 호출 순서상 따로 부른다.
+ * 렌더 중 상태 조정(React 권장 패턴) — 효과로 미루면 한 프레임 동안 빈 시트가 그려질 수 있다. close 는 열림 표식만 내려 닫힘 애니메이션을 지킨다.
+ */
+export function useCloseSheetWhenUnopenable<T extends { id: number }>(
+  sheet: { open: boolean; target: T | undefined; close: () => void },
+  isOpenable: (item: T) => boolean,
+) {
+  if (sheet.open && sheet.target && !isOpenable(sheet.target)) sheet.close()
+}

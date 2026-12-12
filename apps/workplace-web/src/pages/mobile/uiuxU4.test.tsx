@@ -7,17 +7,23 @@
 // 앱 셸을 보지 않으므로 채널·이슈 상세·채팅 라우트만 renderScreen 으로 띄운다(WP-1002).
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { http, HttpResponse } from 'msw'
+import { useState } from 'react'
 import { describe, expect, test, vi } from 'vitest'
 
+import { MessageList } from '@/components/chat/MessageList'
 import { ChatComposer } from '@/pages/projects/components/chat/ChatComposer'
+import { ChatMessageList } from '@/pages/projects/components/chat/ChatMessageList'
 import { API, renderChat } from '@/test/kits/chat/testkit-b5'
 import { channelMessageHandlers, ISSUE_KEY, issueChatHandlers } from '@/test/kits/mobile/chatHistory'
 import { renderMobileRoute, renderMobileScreen } from '@/test/kits/mobile/mobileScreen'
+import { server } from '@/test/msw/server'
 import { settleAbsence } from '@/test/nextFrames'
 import { settleHistory } from '@/test/renderPage'
+import { renderScreen } from '@/test/renderScreen'
 import { testAuthValue } from '@/test/renderWithProviders'
 import { mockViewport } from '@/test/viewport'
 
+import { createChatMessage } from '../../../e2e/factories/chat.factory'
 import { createDm, createDmParticipant, createMessage } from '../../../e2e/factories/messaging.factory'
 import ChannelPage from '../chat/ChannelPage'
 import IssueDetailPage from '../projects/IssueDetailPage'
@@ -43,6 +49,53 @@ test('삭제된 메시지엔 「메시지 작업」 단추가 없고 길게 눌�
   // 대조 — 살아 있는 메시지는 같은 길로 시트가 열린다.
   await user.click(within(aliveRow).getByRole('button', { name: '메시지 작업' }))
   expect(await screen.findByTestId('message-action-sheet')).toBeInTheDocument()
+})
+
+// 열려 있는 시트의 대상이 실시간으로 삭제되면 빈 시트가 남지 않고 닫힌다(WP-2716).
+test('열린 작업 시트의 대상이 삭제되면 시트가 닫힌다 (WP-2716)', async () => {
+  const alive = createMessage({ id: 41, channelId: 1, authorId: 20, authorName: '동료', body: '곧 지워질 메시지', createdAt: '2026-09-30T03:00:00Z' })
+  let setDeleted: (v: boolean) => void = () => {}
+  function Harness() {
+    const [deleted, set] = useState(false)
+    setDeleted = set
+    return <MessageList channelId={1} currentUserId={1} members={[]} messages={[deleted ? { ...alive, deleted: true, body: '' } : alive]} />
+  }
+  server.use(http.get(`${API}/app-links/hosts`, () => HttpResponse.json([])), http.get(`${API}/app-links`, () => HttpResponse.json([])))
+  const { user } = renderScreen(<Harness />)
+  await user.click(await screen.findByRole('button', { name: '메시지 작업' }))
+  expect(await screen.findByTestId('message-action-sheet')).toBeInTheDocument()
+  act(() => setDeleted(true))
+  await waitFor(() => expect(screen.queryByTestId('message-action-sheet')).not.toBeInTheDocument())
+})
+
+// 이슈 채팅도 같은 규칙 — 시트를 연 본인 메시지가 실시간으로 삭제되면 시트가 닫힌다(WP-2716).
+test('이슈 채팅 열린 시트의 대상이 삭제되면 시트가 닫힌다 (WP-2716)', async () => {
+  const mine = createChatMessage({ id: 51, authorId: 1, body: '곧 지워질 내 메시지', createdAt: '2026-09-30T03:00:00Z' })
+  let setDeleted: (v: boolean) => void = () => {}
+  function Harness() {
+    const [deleted, set] = useState(false)
+    setDeleted = set
+    return (
+      <ChatMessageList
+        messages={[deleted ? { ...mine, deleted: true, body: '' } : mine]}
+        currentUserId={1}
+        hasMore={false}
+        isFetchingMore={false}
+        onLoadMore={() => {}}
+        onEdit={() => {}}
+        onDelete={() => {}}
+        onMarkRead={() => {}}
+        editingMessageId={null}
+        renderEditor={() => null}
+        questionWorks={new Map()}
+      />
+    )
+  }
+  const { user } = renderScreen(<Harness />)
+  await user.click(await screen.findByRole('button', { name: '메시지 작업' }))
+  expect(await screen.findByTestId('message-action-sheet')).toBeInTheDocument()
+  act(() => setDeleted(true))
+  await waitFor(() => expect(screen.queryByTestId('message-action-sheet')).not.toBeInTheDocument())
 })
 
 /**
