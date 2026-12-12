@@ -14,6 +14,7 @@ import {
   planOpen,
   planUnmarkedEntry,
   readHistoryParam,
+  readOpenMark,
   type RouterState,
   stripHistoryKey,
 } from './historyParam'
@@ -240,6 +241,22 @@ describe('hasOpenMark', () => {
   it('콜드 딥링크(state 없음)·다른 키 마크는 false', () => {
     expect(hasOpenMark(null, 'messageId')).toBe(false)
     expect(hasOpenMark({ [markKey('contact')]: 1 }, 'messageId')).toBe(false)
+  })
+})
+
+describe('readOpenMark — 마크 값(열림 출처 idx) 비교(WP-2686 반려 3차)', () => {
+  it('마크가 있으면 값을, 없으면 null 을 준다', () => {
+    expect(readOpenMark({ [markKey('eventId')]: 4 }, 'eventId')).toBe(4)
+    expect(readOpenMark(null, 'eventId')).toBeNull()
+    expect(readOpenMark({ aiOpen: 'side', [markKey('aiOpen')]: 2 }, 'eventId')).toBeNull()
+    expect(readOpenMark({ [markKey('eventId')]: '4' }, 'eventId')).toBeNull()
+  })
+  it('state 모드 겹침 push 는 이전 state 를 이어받아 마크 값이 그대로다', () => {
+    const opened = planOpen({ search: '', state: null, idx: 1 }, 'eventId', '5')
+    expect(opened.kind).toBe('push')
+    const overlay = { ...(opened.kind === 'push' ? opened.state : {}), [markKey('aiOpen')]: 3 }
+    expect(readOpenMark(overlay, 'eventId')).toBe(readOpenMark(opened.kind === 'push' ? opened.state : null, 'eventId'))
+    expect(hasAnyOpenMark(overlay)).toBe(true)
   })
 })
 
