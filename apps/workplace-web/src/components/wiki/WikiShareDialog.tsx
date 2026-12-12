@@ -496,6 +496,11 @@ export function WikiShareDialog({
             />
           </div>
 
+          {/* 설정은 저장 단추 없이 바로 적용된다 — 푸터 단추를 「닫기」로 바꾸고도 저장 단추로 읽히지 않도록 스위치 아래에 따로 알린다(WP-2700). */}
+          <p className="text-xs text-muted-foreground" data-testid="wiki-share-apply-hint">
+            바로 적용됩니다
+          </p>
+
           {share && state && (
             <div className="space-y-4">
               {/* 링크 주소 + 복사 — 가장 자주 하는 일이라 맨 위에 둔다. 아래 한 줄은 링크가 실제로 쓰이는지. */}
@@ -818,8 +823,8 @@ export function WikiShareDialog({
             ) : (
               <span />
             )}
-            <Button variant="outline" onClick={() => onOpenChange(false)}>
-              완료
+            <Button variant="outline" data-testid="wiki-share-close" onClick={() => onOpenChange(false)}>
+              닫기
             </Button>
           </DialogFooter>
         </DialogContent>
