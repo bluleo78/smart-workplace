@@ -177,3 +177,38 @@ test('실행 환경 탭은 휴대폰 폭에서 긴 설명이 줄바꿈되고 「
   const box = (await menu.boundingBox())!
   expect(box.x + box.width).toBeLessThanOrEqual(page.viewportSize()!.width)
 })
+
+// WP-2762 리뷰 후속: 하이픈·공백 없는 긴 이름·URL 은 break-words 로는 표의 최소 폭을 못 줄여 「⋯」 가 밀렸다 — overflow-wrap:anywhere 로 끊는다.
+test('실행 환경 탭은 하이픈·공백 없는 긴 이름·설명이어도 가로로 넘치지 않고 「⋯」 가 화면 안에 있다', { tag: '@layout' }, async ({ adminPage: page }) => {
+  await stubAgents(page)
+  const long = 'iacloudproductiongeniaagentsnamespaceverylongclusternamewithouthyphens'
+  await page.route('**/api/v1/admin/agent-locations', (r) =>
+    r.request().method() === 'GET'
+      ? r.fulfill({
+          json: [
+            {
+              id: 1,
+              name: long,
+              description: 'https://genia-works.iacloud.kr/settings/agents/locations/' + long + long,
+              isDefault: false,
+              capacity: 4,
+              quotaCapacity: null,
+              used: 0,
+              agents: [],
+              settingCount: 0,
+              connection: 'CONNECTED',
+              lastSeenAt: null,
+              tokenPrefix: 'rt_abcd',
+              metricsAvailable: true,
+            },
+          ],
+        })
+      : r.fallback(),
+  )
+  await page.goto('/settings/agents/locations')
+  const menu = page.getByTestId('agent-location-menu-1')
+  await expect(menu).toBeVisible()
+  await expectNoHorizontalOverflow(page)
+  const box = (await menu.boundingBox())!
+  expect(box.x + box.width).toBeLessThanOrEqual(page.viewportSize()!.width)
+})

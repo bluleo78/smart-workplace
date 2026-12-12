@@ -107,11 +107,11 @@ export function AgentLocationsTab({ createOpen, onCreateOpenChange }: Props) {
                   <TableRow key={l.id} data-testid={`agent-location-row-${l.id}`} className="align-top">
                     <TableCell className="whitespace-normal">
                       <div className="flex flex-wrap items-center gap-2">
-                        <span className="font-medium break-words whitespace-normal">{l.name}</span>
+                        <span className="font-medium [overflow-wrap:anywhere] whitespace-normal">{l.name}</span>
                         {l.isDefault && <Badge variant="secondary">기본</Badge>}
                       </div>
-                      {/* 표 칸은 줄바꿈을 막으므로(whitespace-nowrap) 긴 설명이 한 줄로 늘어 「⋯」 메뉴를 화면 밖으로 밀었다(WP-2762) — 설명만 줄바꿈을 켠다. */}
-                      {l.description && <p className="mt-0.5 text-xs break-words whitespace-normal text-muted-foreground">{l.description}</p>}
+                      {/* 표 칸은 줄바꿈을 막으므로(whitespace-nowrap) 긴 설명이 한 줄로 늘어 「⋯」 메뉴를 화면 밖으로 밀었다(WP-2762) — 설명만 줄바꿈을 켠다. 하이픈·공백 없는 긴 낱말(긴 이름·URL)도 끊도록 break-words 가 아니라 overflow-wrap:anywhere(자동 표 레이아웃의 최소 폭을 줄인다). */}
+                      {l.description && <p className="mt-0.5 text-xs [overflow-wrap:anywhere] whitespace-normal text-muted-foreground">{l.description}</p>}
                       {quotaShort !== null && <QuotaCapacityNote quotaCapacity={quotaShort} testId={`agent-location-quota-capacity-${l.id}`} />}
                       {/* 모바일 전용 — 숨긴 연결·최대 AI 수·AI 열의 값 */}
                       <div className="mt-1.5 space-y-1 md:hidden" data-testid={`agent-location-meta-${l.id}`}>
@@ -322,7 +322,7 @@ function quotaShortBy(l: AgentLocation): number | null {
  */
 function QuotaCapacityNote({ quotaCapacity, testId }: { quotaCapacity: number; testId: string }) {
   return (
-    <p className="mt-1 flex items-center gap-1 text-xs break-words whitespace-normal text-warning-text" data-testid={testId}>
+    <p className="mt-1 flex items-center gap-1 text-xs [overflow-wrap:anywhere] whitespace-normal text-warning-text" data-testid={testId}>
       <AlertTriangle className="size-3 shrink-0" aria-hidden />
       <span>클러스터 상한으로는 {quotaCapacity}명까지 띄울 수 있습니다</span>
     </p>
