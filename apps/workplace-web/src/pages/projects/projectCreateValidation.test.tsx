@@ -6,10 +6,10 @@
 // 프로젝트 목록 화면 배선은 e2e/pages/projects/project-list.spec.ts 의 @wiring 이 지킨다.
 // 닫았다 다시 열면 입력이 남지 않음(#178)과 비밀번호 관리자 메뉴 클릭에 닫히지 않음(WP-96)은
 // e2e/pages/dialog-state-reset.spec.ts · dialog-password-manager.spec.ts 에서 옮겼다(WP-982).
-import { fireEvent, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, screen, waitFor } from '@testing-library/react'
 import { http, HttpResponse } from 'msw'
 import { useState } from 'react'
-import { expect, test } from 'vitest'
+import { afterEach, describe, expect, test, vi } from 'vitest'
 
 import { Button } from '@/components/ui/button'
 import { ProjectCreateDialog } from '@/pages/projects/components/ProjectCreateDialog'
@@ -157,4 +157,102 @@ test('비밀번호 관리자 메뉴를 눌러도 대화상자가 닫히지 않�
   } finally {
     host.remove()
   }
+})
+
+// ───────────────────────────────────────────────────────────────────────────
+// 양식을 첫 페인트 뒤에 마운트한다(WP-2761) — 원래 projectCreateDialogMount.test.tsx 였고 「파일을 잘게 나누지 않는다」에 따라 여기로 합쳤다.
+// 클릭 처리 안에서 폼·입력칸을 한꺼번에 그리면 목록이 긴 화면에서 창이 늦게 뜨므로, 열린 직후에는 제목·닫기만 그리고
+// 두 프레임(최대 200ms) 뒤 양식이 붙는다. 붙는 순간 포커스가 Radix 가 준 자리(창 자체·닫기 단추)에 있을 때만 양식 첫 칸으로 옮기고,
+// 이미 양식 안이거나 다른 곳으로 옮겨진 포커스는 건드리지 않는다.
+// ───────────────────────────────────────────────────────────────────────────
+
+/** 위 CreateDialogHost 만 띄운다 — 목록 GET 만 받는다. */
+function renderHost() {
+  return renderScreen(<CreateDialogHost />, {
+    path: '/projects',
+    handlers: [http.get('/api/v1/projects', () => HttpResponse.json(createPageResponse([createProject()])))],
+  })
+}
+
+/** 열기 단추를 동기로 누른다 — `user.click` 은 안에서 타이머를 기다려 양식이 붙을 수 있어 「누른 직후」 상태를 볼 수 없다. */
+async function clickOpen() {
+  fireEvent.click(await screen.findByRole('button', { name: '+ 새 프로젝트' }))
+}
+
+describe('양식 늦게 붙이기(WP-2761)', () => {
+  afterEach(() => {
+    vi.restoreAllMocks()
+  })
+
+  test('열린 직후에는 제목·닫기만 있고 양식은 첫 페인트 뒤에 붙으며, 붙으면 포커스가 양식 첫 칸으로 간다', async () => {
+    renderHost()
+    await clickOpen()
+
+    // 누른 직후(같은 틱) — 창은 떠 있고 양식은 아직 없다.
+    expect(screen.getByRole('dialog', { name: '새 프로젝트' })).toBeInTheDocument()
+    expect(screen.queryByLabelText(/^이름/)).not.toBeInTheDocument()
+    expect(document.querySelector('form')).toBeNull()
+
+    // 두 프레임(최대 200ms) 뒤 양식이 붙고, 포커스는 양식 안의 첫 단추(유형 「팀」)로 옮겨진다.
+    await screen.findByLabelText(/^이름/)
+    await waitFor(() => expect(screen.getByTestId('project-type-TEAM')).toHaveFocus())
+    expect(document.querySelector('form')).toContainElement(document.activeElement as HTMLElement)
+  })
+
+  test('양식이 붙기 전에 Esc 로 닫아도 오류 없이 닫히고, 다시 열면 이름 칸이 비어 있다', async () => {
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => {})
+    renderHost()
+    await clickOpen()
+    expect(screen.queryByLabelText(/^이름/)).not.toBeInTheDocument()
+
+    // 양식이 붙기 전(같은 틱)에 닫는다.
+    fireEvent.keyDown(document.activeElement ?? document.body, { key: 'Escape' })
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: '새 프로젝트' })).not.toBeInTheDocument())
+    // 대기 중이던 프레임·타이머가 지나가도 닫힌 창에 양식이 새로 붙지 않는다.
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 250))
+    })
+    expect(document.querySelector('form')).toBeNull()
+
+    await clickOpen()
+    expect(await screen.findByLabelText(/^이름/)).toHaveValue('')
+    expect(screen.getByLabelText(/^key \(예: WP\)/)).toHaveValue('')
+    expect(errors).not.toHaveBeenCalled()
+  })
+
+  test('양식이 붙은 뒤 사용자가 옮긴 포커스는 되가져가지 않고 입력한 값이 유지된다', async () => {
+    const { user } = renderHost()
+    await clickOpen()
+    const name = await screen.findByLabelText(/^이름/)
+    await waitFor(() => expect(screen.getByTestId('project-type-TEAM')).toHaveFocus())
+
+    // 사용자가 이름 칸으로 옮겨 입력 — 이미 양식 안이라 이후 다시 그려져도 첫 칸으로 되돌리지 않는다.
+    await user.click(name)
+    await user.paste('내 프로젝트')
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 250))
+    })
+    expect(name).toHaveFocus()
+    expect(name).toHaveValue('내 프로젝트')
+  })
+
+  test('양식이 붙기 전에 포커스가 Radix 가 준 자리 밖으로 옮겨졌으면 양식 첫 칸으로 끌어오지 않는다', async () => {
+    renderHost()
+    await clickOpen()
+    expect(document.querySelector('form')).toBeNull()
+
+    // 창 안의 다른 요소(안내 글)로 포커스를 옮긴다 — 닫기 단추·창 자체가 아니다.
+    const description = document.querySelector<HTMLElement>('[data-slot="dialog-description"]')!
+    description.tabIndex = -1
+    description.focus()
+    expect(description).toHaveFocus()
+
+    await screen.findByLabelText(/^이름/)
+    // 양식이 붙은 뒤 두 프레임이 더 지나가도 포커스는 옮겨 둔 자리에 그대로다.
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 250))
+    })
+    expect(description).toHaveFocus()
+    expect(screen.getByTestId('project-type-TEAM')).not.toHaveFocus()
+  })
 })
