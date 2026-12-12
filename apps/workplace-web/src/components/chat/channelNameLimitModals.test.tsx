@@ -65,6 +65,53 @@ describe('채널 만들기', () => {
   })
 })
 
+describe('채널 만들기 — 이름 필수 안내(WP-2772)', () => {
+  /** 모달을 열고 뜰 때까지 기다린다. */
+  async function openModal() {
+    renderScreen(<CreateChannelModal open onOpenChange={() => {}} />, { path: '/chat', handlers: [] })
+    await screen.findByTestId('create-channel-modal')
+  }
+
+  test('빈 이름이면 안내가 보이고 입력·단추가 그 안내를 aria-describedby 로 가리킨다', async () => {
+    await openModal()
+    const hint = screen.getByTestId('create-channel-name-required')
+    expect(hint).toHaveTextContent('이름을 입력하세요')
+    const input = screen.getByTestId('create-channel-name')
+    expect(input).toHaveAttribute('aria-required', 'true')
+    expect(input.getAttribute('aria-describedby')).toContain(hint.id)
+    expect(input).not.toHaveAttribute('aria-invalid', 'true')
+    const submit = screen.getByTestId('create-channel-submit')
+    expect(submit).toBeDisabled()
+    expect(submit).toHaveAttribute('aria-describedby', hint.id)
+  })
+
+  test('공백만·제로폭만 입력해도 안내가 유지된다', async () => {
+    await openModal()
+    setValue('create-channel-name', '   ')
+    expect(screen.getByTestId('create-channel-name-required')).toBeInTheDocument()
+    setValue('create-channel-name', '\u200B\u2800')
+    expect(screen.getByTestId('create-channel-name-required')).toBeInTheDocument()
+  })
+
+  test('이름을 입력하면 안내와 describedby 가 사라지고 만들기가 활성이다', async () => {
+    await openModal()
+    setValue('create-channel-name', '마케팅')
+    expect(screen.queryByTestId('create-channel-name-required')).not.toBeInTheDocument()
+    expect(screen.getByTestId('create-channel-name')).not.toHaveAttribute('aria-describedby')
+    const submit = screen.getByTestId('create-channel-submit')
+    expect(submit).not.toHaveAttribute('aria-describedby')
+    expect(submit).toBeEnabled()
+  })
+
+  test('85자면 필수 안내는 없고 길이 안내 id 만 describedby 에 있다', async () => {
+    await openModal()
+    setValue('create-channel-name', N85)
+    expect(screen.queryByTestId('create-channel-name-required')).not.toBeInTheDocument()
+    const limit = screen.getByTestId('create-channel-name-limit-error')
+    expect(screen.getByTestId('create-channel-name').getAttribute('aria-describedby')).toBe(limit.id)
+  })
+})
+
 describe('채널 만들기 — 리뷰 후속', () => {
   test('서버 정규화 기준으로 세므로 NFD 한글 80자는 막지 않는다', async () => {
     renderScreen(<CreateChannelModal open onOpenChange={() => {}} />, { path: '/chat', handlers: [] })
