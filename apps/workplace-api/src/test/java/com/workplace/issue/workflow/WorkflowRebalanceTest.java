@@ -75,7 +75,8 @@ class WorkflowRebalanceTest extends WorkflowRebalanceTestBase {
     assertThat(visit.getAssigneeIds()).containsExactly(a);
     assertThat(issueAssignees(issue)).contains(a);
     assertThat(workState(issue, a)).isEqualTo("SUBMITTED");
-    assertThat(visit.getWorkflowAssignedIds()).doesNotContain(b);
+    // 원래 AI 는 사람이 넣은 이슈 담당이라 워크플로우 담당(workflow_assigned_ids)이 아니다.
+    assertThat(visit.getWorkflowAssignedIds()).doesNotContain(a, b);
     applicationEvents.clear();
 
     assertThat(runDue(visit, 31)).isGreaterThanOrEqualTo(1);
@@ -84,8 +85,8 @@ class WorkflowRebalanceTest extends WorkflowRebalanceTestBase {
     assertThat(after.getId()).isEqualTo(visit.getId());
     assertThat(after.getAssigneeIds()).containsExactly(b);
     assertThat(issueAssignees(issue)).contains(b).doesNotContain(a);
-    // 받을 AI 는 워크플로우가 이슈 담당에 넣은 사람으로 남아 노드를 떠날 때 빠진다.
-    assertThat(after.getWorkflowAssignedIds()).contains(b).doesNotContain(a);
+    // 원래 AI 가 사람이 넣은 담당이었으니 받을 AI 도 사람이 넣은 자리처럼 이슈 담당에만 둔다 — 노드를 떠나도 이슈에서 빠지지 않게.
+    assertThat(after.getWorkflowAssignedIds()).doesNotContain(a, b);
     assertThat(lastWorkState(issue, a)).isEqualTo("CANCELED");
     // 깨우기 — 노드 진입 이벤트(새 AI)와 그 다리가 연 새 AI 의 시작 전 작업 행.
     List<WorkflowNodeEntered> entered =
@@ -110,6 +111,28 @@ class WorkflowRebalanceTest extends WorkflowRebalanceTestBase {
     assertThat(p.get("assignees").get(0).asLong()).isEqualTo(b);
     assertThat(p.get("actor").isNull()).isTrue();
     assertThat(runRevision(issue)).isEqualTo(1);
+  }
+
+  @Test
+  @DisplayName("① 원래 AI 가 워크플로우가 넣은 담당이면 받을 AI 가 그 자리(workflow_assigned_ids)를 이어받는다")
+  void moves_receiverTakesWorkflowSlot_whenOriginalWasWorkflowAssigned() {
+    long a = managed("RUN", true, 1, "MID");
+    long b = managed("RUN", true, 2, "MID");
+    fillSlots(a, 1);
+    long issue = started(yaml(List.of(a, b), "    rebalance: { after: PT30M }\n"), a);
+    NodeRunRecord visit = visit(issue);
+    // 워크플로우가 a 를 이슈 담당에 넣은 경우로 맞춘다.
+    dsl.update(NODE_RUN)
+        .set(NODE_RUN.WORKFLOW_ASSIGNED_IDS, new Long[] {a})
+        .where(NODE_RUN.ID.eq(visit.getId()))
+        .execute();
+
+    assertThat(runDue(visit(issue), 31)).isGreaterThanOrEqualTo(1);
+
+    NodeRunRecord after = visit(issue);
+    assertThat(after.getAssigneeIds()).containsExactly(b);
+    assertThat(issueAssignees(issue)).contains(b).doesNotContain(a);
+    assertThat(after.getWorkflowAssignedIds()).contains(b).doesNotContain(a);
   }
 
   @Test
