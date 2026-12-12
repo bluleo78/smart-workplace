@@ -7,6 +7,8 @@ import type { ReactNode } from 'react'
 import { BrowserRouter, MemoryRouter, useLocation } from 'react-router-dom'
 import { describe, expect, test } from 'vitest'
 
+import { withStaleHistoryKey } from '@/test/history'
+
 import { useHistoryParam } from './useHistoryParam'
 
 function wrapper(entries: string[]) {
@@ -73,5 +75,58 @@ describe('useHistoryParam — key 없는 항목이 이어져도 위치마다 편
     expect(result.current.location.pathname).toBe('/projects/WP/issues/2')
     // 편 결과 — 열린 항목에 마크가 있다(펴지 않고 건너뛴 게 아니다).
     expect(result.current.location.state).toEqual({ 'historyParam:chat': expect.any(Number) })
+  })
+})
+
+// WP-2745 — open 의 반환값: 주소 전이를 실제로 일으켰는지. 호출부(일정 페이지)가 「전이 대기」 기록을 이 값으로만 남긴다 —
+// 전이가 안 일어났는데 기록을 남기면 주소가 안 바뀌는 채 기록이 영구히 남아 재조회가 꺼진다.
+describe('useHistoryParam — open 이 주소 전이를 일으켰는지 돌려준다 (WP-2745)', () => {
+  test('닫힌 상태에서 열면 true 이고 주소가 바뀐다, 이미 같은 값이면 false 이고 주소는 그대로다', async () => {
+    window.history.replaceState(null, '', '/calendar')
+    const { result } = renderHook(
+      () => ({ param: useHistoryParam('eventId'), location: useLocation() }),
+      { wrapper: ({ children }: { children: ReactNode }) => <BrowserRouter>{children}</BrowserRouter> },
+    )
+
+    // 닫힘 → 열기(push) — 전이를 일으켰다.
+    let navigated: boolean | undefined
+    act(() => {
+      navigated = result.current.param.open('7')
+    })
+    expect(navigated).toBe(true)
+    await waitFor(() => expect(result.current.param.value).toBe('7'))
+    expect(result.current.location.search).toBe('?eventId=7')
+
+    // 열린 상태에서 다른 값 — replace 전이도 true 다.
+    act(() => {
+      navigated = result.current.param.open('8')
+    })
+    expect(navigated).toBe(true)
+    await waitFor(() => expect(result.current.param.value).toBe('8'))
+
+    // 같은 값을 다시 열면 계획이 none — 전이가 없으므로 false.
+    act(() => {
+      navigated = result.current.param.open('8')
+    })
+    expect(navigated).toBe(false)
+    expect(result.current.location.search).toBe('?eventId=8')
+  })
+
+  test('브라우저 key 가 라우터 위치와 어긋난 낡은 위치에서는 false 이고 주소도 그대로다', async () => {
+    // 브라우저 key 를 일부러 어긋나게 둔다 — 이전 전이가 아직 안 닿은 낡은 위치를 흉내 낸다(MemoryRouter 의 위치 key 와 절대 같지 않은 값).
+    // withStaleHistoryKey 가 끝나면(단언이 실패해도) 원래 state 로 되돌린다.
+    await withStaleHistoryKey(() => {
+      const { result } = renderHook(
+        () => ({ param: useHistoryParam('eventId'), location: useLocation() }),
+        { wrapper: wrapper(['/calendar', '/calendar?eventId=7']) },
+      )
+
+      let navigated: boolean | undefined
+      act(() => {
+        navigated = result.current.param.open('8')
+      })
+      expect(navigated).toBe(false)
+      expect(result.current.location.search).toBe('?eventId=7')
+    })
   })
 })

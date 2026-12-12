@@ -9,7 +9,7 @@ import { act, fireEvent, screen, waitFor } from '@testing-library/react'
 import { http, HttpResponse } from 'msw'
 import { describe, expect, test } from 'vitest'
 
-import { settleHistory } from '@/test/history'
+import { settleHistory, withStaleHistoryKey } from '@/test/history'
 import { fixClock, renderCalendar } from '@/test/kits/calendar/calendarPageKit'
 import { server } from '@/test/msw/server'
 
@@ -678,5 +678,187 @@ describe('회차 스냅숏 재사용 막기(WP-2686)', () => {
     expect(screen.getByTestId('calendar-event-dialog')).toBeInTheDocument()
     expect(screen.queryByTestId('event-note-pick')).toBeInTheDocument()
     expect(location()).toBe('/calendar?eventId=5')
+  })
+})
+
+// WP-2745 — 일정 A 창이 열린 채(딥링크 재조회 캐시에 A 상세가 남은 상태) 다른 일정의 칩을 누르면
+// openEdit 이 editing 을 동기로 바꾸지만 주소(?eventId)는 라우터 전이로 나중에 닿는다. 그 사이 한 렌더에서
+// needFetch 가 켜져 캐시된 A 가 editing 을 A 로 되돌리고, 다음 렌더는 5 의 마스터를 연다 — 누른 회차가 아니라 앞 일정·마스터가 열렸다.
+describe('열린 채 다른 일정 칩 열기(WP-2745)', () => {
+  // 일정 상세 폼의 제목 입력값 — WP-2745 테스트들이 열린 일정을 가르는 신호로 읽는다.
+  const formTitle = () => (screen.getByTestId('calendar-form-title') as HTMLInputElement).value
+
+  const A = calendarEvent({ id: 7, title: '일정 A', startsAt: '2026-06-12T01:00:00Z', endsAt: '2026-06-12T02:00:00Z' })
+  const B = calendarEvent({ id: 8, title: '일정 B', startsAt: '2026-06-16T01:00:00Z', endsAt: '2026-06-16T02:00:00Z' })
+  // 반복 일정의 마스터 칩(occurrenceDate 없음) — 회차 칩이 아닌 「마스터로 여는」 경로용.
+  const M = calendarEvent({
+    id: 9,
+    title: '매월 정례 회의',
+    recurrenceRule: 'FREQ=MONTHLY',
+    occurrenceDate: null,
+    startsAt: '2026-06-18T01:00:00Z',
+    endsAt: '2026-06-18T02:00:00Z',
+  })
+  // 공용 — ?eventId=7 딥링크로 A 를 연 상태(딥링크 재조회 캐시에 A 상세가 채워진 채)에서 시작한다.
+  // detail 은 7 → A, 8 → B, 9 → 반복 마스터 M, 그 밖(5)은 마스터를 돌려줘 덮어쓰기가 일어나면 제목·회의록 칸이 달라져 드러난다.
+  // WP-2745: 단건 조회가 간 id(detailIds)를 모아 둔다 — 「앞 일정 A(7)·시리즈 마스터(5)가 다시 조회되지 않는다」를 열기 직전 기준선(baseline) 대비로 본다.
+  async function renderOpenedA() {
+    const detailIds: number[] = []
+    const view = await renderCalendar(
+      {
+        events: [A, B, M, ...recurringCalendarEvent(MASTER_ID, OCC, { title: '주간 스탠드업' })],
+        detail: (id) => {
+          detailIds.push(id)
+          return id === 7 ? A : id === 8 ? B : id === 9 ? M : MASTER
+        },
+      },
+      { path: '/calendar?eventId=7' },
+    )
+    await screen.findByTestId('calendar-event-dialog')
+    await waitFor(() => expect(formTitle()).toBe('일정 A'))
+    // 열기 직전 시점의 조회 수 — 이후 늘어난 조회만 본다.
+    const baseline = detailIds.length
+    return { ...view, detailsSince: () => detailIds.slice(baseline) }
+  }
+
+  test('A 를 딥링크로 열어 상세가 캐시된 채 회차 칩 C 를 누르면 C(회차)가 열리고 A·마스터로 덮이지 않는다', async () => {
+    // A 가 딥링크로 열려 상세가 캐시된 상태에서 시작한다(공용 도우미 renderOpenedA).
+    const { location } = await renderOpenedA()
+
+    // A 창이 열린 채 반복 일정 5 의 회차 칩 C 를 누른다 — 모달이 배경 포인터를 막으므로 user 대신 fireEvent 로 누른다(위 AI 패널 테스트와 같다).
+    fireEvent.click((await screen.findAllByTestId(`calendar-event-5-${OCC[0]}`))[0])
+
+    // C(회차)가 열렸다 — 회의록 칸이 있고 제목이 5 의 것이며 주소는 ?eventId=5 다.
+    await waitFor(() => expect(screen.queryByTestId('event-note-pick')).toBeInTheDocument())
+    await waitFor(() => expect(formTitle()).toBe('주간 스탠드업'))
+    await waitFor(() => expect(location()).toBe('/calendar?eventId=5'))
+
+    // 잠잠해진 뒤에도 같다 — 앞 일정 7 로 되돌았다가 5 의 마스터로 다시 열리는 경합을 잡는다.
+    await settleQuietly()
+    expect(screen.getByTestId('calendar-event-dialog')).toBeInTheDocument()
+    expect(screen.queryByTestId('event-note-pick')).toBeInTheDocument()
+    expect(formTitle()).toBe('주간 스탠드업')
+    expect(location()).toBe('/calendar?eventId=5')
+  })
+
+  test('다른 일정(마스터가 아닌 단일 일정 B) 칩을 눌러도 B 가 열리고 앞 일정 A 로 덮이지 않는다', async () => {
+    const { location, detailsSince } = await renderOpenedA()
+
+    // A 창이 열린 채 단일 일정 B 의 칩을 누른다 — 모달이 배경 포인터를 막으므로 fireEvent 로 누른다.
+    fireEvent.click((await screen.findAllByTestId('calendar-event-8'))[0])
+
+    // B 가 열렸고 주소는 ?eventId=8 이다 — 캐시된 A 로 되돌아가지 않는다.
+    await waitFor(() => expect(formTitle()).toBe('일정 B'))
+    await waitFor(() => expect(location()).toBe('/calendar?eventId=8'))
+
+    // 잠잠해진 뒤에도 같다.
+    await settleQuietly()
+    expect(screen.getByTestId('calendar-event-dialog')).toBeInTheDocument()
+    expect(formTitle()).toBe('일정 B')
+    expect(location()).toBe('/calendar?eventId=8')
+    // 앞 일정 A(7)·시리즈 마스터(5)는 다시 조회되지 않았다 — 되돌림의 원인인 재조회가 안 켜졌다는 직접 증거.
+    expect(detailsSince()).not.toContain(7)
+    expect(detailsSince()).not.toContain(5)
+  })
+
+  test('같은 시리즈 회차 C 를 연 뒤 다른 회차 칩을 누르면 누른 회차가 열린다', async () => {
+    const { location, requests } = await renderOpenedA()
+
+    // A → 회차 OCC[0] 을 연다 — 이 첫 클릭은 pendingOpen({id:5, from:7}) 경로(WP-2745 수정 경로)다.
+    fireEvent.click((await screen.findAllByTestId(`calendar-event-5-${OCC[0]}`))[0])
+    await waitFor(() => expect(screen.queryByTestId('event-note-pick')).toBeInTheDocument())
+    await waitFor(() => expect(location()).toBe('/calendar?eventId=5'))
+    // 회차 구분 신호 — 회의록 칸은 열린 회차의 occurrenceDate 키로 조회된다. 지금은 OCC[0] 이다.
+    await waitFor(() => expect(requests.noteGets.at(-1)?.searchParams.get('occurrenceDate')).toBe(OCC[0]))
+
+    // 같은 시리즈의 다른 회차 OCC[1] 칩을 누른다 — 이 두 번째 클릭이 이 테스트가 따로 가르는 경로다: 주소의 id(5)가 이미 같아
+    // open 이 전이를 안 일으키므로 pendingOpen 을 남기지 않고, editing 만 바뀐다(기존 WP-2682 경로). 첫 클릭의 pendingOpen 은 이미 지워졌다.
+    fireEvent.click((await screen.findAllByTestId(`calendar-event-5-${OCC[1]}`))[0])
+
+    // 누른 회차 OCC[1] 이 열렸다 — 회의록 칸 조회 키가 OCC[0] 에서 OCC[1] 로 바뀐다(앞 회차에 머물면 이 단언이 실패한다).
+    await waitFor(() => expect(requests.noteGets.at(-1)?.searchParams.get('occurrenceDate')).toBe(OCC[1]))
+    // 회차 표지가 남고(마스터로 바뀌지 않는다) 주소는 그대로 ?eventId=5 다.
+    await waitFor(() => expect(screen.queryByTestId('event-note-pick')).toBeInTheDocument())
+    expect(location()).toBe('/calendar?eventId=5')
+
+    // 잠잠해진 뒤에도 같다 — 마스터·앞 회차로 되돌지 않는다.
+    await settleQuietly()
+    expect(screen.getByTestId('calendar-event-dialog')).toBeInTheDocument()
+    expect(screen.queryByTestId('event-note-pick')).toBeInTheDocument()
+    expect(requests.noteGets.at(-1)?.searchParams.get('occurrenceDate')).toBe(OCC[1])
+    expect(location()).toBe('/calendar?eventId=5')
+  })
+
+  test('칩으로 일정을 바꾼 뒤 앱 안 링크로 앞 일정 주소(?eventId=7)에 돌아오면 A 가 다시 열린다', async () => {
+    const { location } = await renderOpenedA()
+
+    // A → 회차 칩 C 를 연다 — 이때 pendingOpen({id:5, from:7}) 이 생겼다가 주소가 5 로 가면 렌더 중 조정으로 지워져야 한다.
+    fireEvent.click((await screen.findAllByTestId(`calendar-event-5-${OCC[0]}`))[0])
+    await waitFor(() => expect(screen.queryByTestId('event-note-pick')).toBeInTheDocument())
+    await waitFor(() => expect(formTitle()).toBe('주간 스탠드업'))
+    // 주소가 5 에 닿아야 렌더 중 조정이 기록을 지운다 — 닿기 전에 push 하면 이 테스트가 해제 경로를 안 거친다.
+    await waitFor(() => expect(location()).toBe('/calendar?eventId=5'))
+
+    // 앱 안 링크(알림·홈 위젯과 같음)로 앞 일정 주소에 돌아온다 — 기록이 남아 있으면 재조회가 영구히 막혀 A 가 안 열린다.
+    await pushInApp('/calendar?eventId=7')
+    await waitFor(() => expect(formTitle()).toBe('일정 A'))
+    expect(screen.getByTestId('calendar-event-dialog')).toBeInTheDocument()
+  })
+
+  test('창이 안 열린 상태에서 칩을 눌러 여는 경로는 그대로다', async () => {
+    const { location } = await renderCalendar(
+      { events: [A, B, ...recurringCalendarEvent(MASTER_ID, OCC, { title: '주간 스탠드업' })], detail: (id) => (id === 7 ? A : id === 8 ? B : MASTER) },
+      { path: '/calendar' },
+    )
+    expect(screen.queryByTestId('calendar-event-dialog')).not.toBeInTheDocument()
+
+    // ?eventId 없이 회차 칩을 누르면(pendingOpen 을 안 쓰는 경로) 회차가 열린다.
+    fireEvent.click((await screen.findAllByTestId(`calendar-event-5-${OCC[0]}`))[0])
+    await screen.findByTestId('calendar-event-dialog')
+    await waitFor(() => expect(screen.queryByTestId('event-note-pick')).toBeInTheDocument())
+    await waitFor(() => expect(location()).toBe('/calendar?eventId=5'))
+
+    await settleQuietly()
+    expect(screen.queryByTestId('event-note-pick')).toBeInTheDocument()
+    expect(formTitle()).toBe('주간 스탠드업')
+    expect(location()).toBe('/calendar?eventId=5')
+  })
+
+  test('A 가 열린 채 반복 일정의 마스터 칩(회차 아님)을 누르면 마스터가 열리고 앞 일정 A 로 덮이지 않는다', async () => {
+    const { location, detailsSince } = await renderOpenedA()
+
+    // A 창이 열린 채 마스터 칩(occurrenceDate 없음 — 회차 칩이 아닌 열기 경로)을 누른다.
+    fireEvent.click((await screen.findAllByTestId('calendar-event-9'))[0])
+
+    // 마스터가 열렸고(회차 표지 없음) 주소는 ?eventId=9 다.
+    await waitFor(() => expect(formTitle()).toBe('매월 정례 회의'))
+    await waitFor(() => expect(location()).toBe('/calendar?eventId=9'))
+    expect(screen.queryByTestId('event-note-pick')).not.toBeInTheDocument()
+
+    // 잠잠해진 뒤에도 같고, 앞 일정 A(7)는 다시 조회되지 않았다.
+    await settleQuietly()
+    expect(screen.getByTestId('calendar-event-dialog')).toBeInTheDocument()
+    expect(formTitle()).toBe('매월 정례 회의')
+    expect(location()).toBe('/calendar?eventId=9')
+    expect(detailsSince()).not.toContain(7)
+  })
+
+  // 열기가 주소를 안 바꾼 경우(낡은 위치라 useHistoryParam.open 이 무동작) pendingOpen 이 남으면
+  // 주소는 ?eventId=7 에 머문 채 재조회가 영구히 꺼져 누른 일정 B 가 창에 남는다 — 기록을 안 남겨야 A 로 되돌아온다.
+  test('열기가 주소를 안 바꾸면(낡은 위치) 전이 대기 기록이 남지 않아 주소가 가리키는 A 로 되돌아온다', async () => {
+    const { location } = await renderOpenedA()
+
+    // 브라우저 history key 를 라우터 위치 key 와 어긋나게 둔 채 누른다 — 앞선 전이가 아직 안 닿은 낡은 위치를 흉내 낸다(open 이 null 스냅숏으로 무동작).
+    // 끝나면(단언이 실패해도) 원래 state 로 되돌아간다 — 같은 jsdom 창을 뒤 테스트가 쓴다.
+    await withStaleHistoryKey(async () => {
+      fireEvent.click((await screen.findAllByTestId('calendar-event-8'))[0])
+
+      // 주소는 안 바뀌고(?eventId=7) 창은 주소가 가리키는 A 로 돌아온다 — 기록이 남았다면 B 가 남은 채 영구히 멈춘다.
+      await waitFor(() => expect(formTitle()).toBe('일정 A'))
+      await settleQuietly()
+      expect(screen.getByTestId('calendar-event-dialog')).toBeInTheDocument()
+      expect(formTitle()).toBe('일정 A')
+      expect(location()).toBe('/calendar?eventId=7')
+    })
   })
 })
