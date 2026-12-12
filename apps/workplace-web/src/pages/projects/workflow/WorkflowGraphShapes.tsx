@@ -277,14 +277,18 @@ function NodeShape({ data, selected }: { data: FlowNodeData; selected: boolean }
       >{badge}{mark}</div>
     )
   }
+  // 이름·툴팁을 한 자리에서 고른다 — 카드·알약과 같은 label 이라 화면 글자와 title 이 어긋나지 않는다(WP-2750 리뷰 후속)
+  const label = node.name ?? node.key
+  // 공통 복구 안내는 툴팁에 이름을 앞에 두고 이어 붙인다 — 안내 문구만으로 긴 이름을 읽지 못하게
+  const title = commonRecovery ? `${label} — ${COMMON_RECOVERY_BADGE}` : label
   // 도형은 칠의 링·테두리를 도형 자체에 두고(위), 루트에는 흐림(안 간 노드)만 준다 — 이름까지 링으로 감싸지 않게(WP-2237).
   // 루트 폭은 nodeSize(도형 + 이름 길이)에 딱 맞으므로 ✓/×·머문 시간은 줄에 넣지 않고 absolute 로 얹는다 — 넣으면 이름이 0폭(…)이 된다
   return (
     <div data-paint={paint} className={cn('relative flex items-center', paint === 'unvisited' && paintCls)} style={{ width: size.width, height: size.height, gap: SHAPE_LABEL_GAP }}>
       <SideHandles shape />
       {shape}
-      <span className="min-w-0 truncate text-xs font-medium" title={commonRecovery ? COMMON_RECOVERY_BADGE : undefined}>
-        {node.name ?? node.key}
+      <span className="min-w-0 truncate text-xs font-medium" title={title}>
+        {label}
       </span>
       {/* 머문 시간은 이름 아래(이름 시작 x 에 맞춤) — 도형 아래 손잡이·선과 겹치지 않게 도형 오른쪽으로 비켜 둔다 */}
       <DurationText duration={duration} since={durationSince} className={FLOATING_DURATION_CLASS} style={{ left: SHAPE_SIZE + SHAPE_LABEL_GAP }} />
