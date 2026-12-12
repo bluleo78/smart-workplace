@@ -122,7 +122,9 @@ import { useFolderNavigation } from './useFolderNavigation'
 const MOBILE_BULK_BAR_H = 'calc(3.5rem + 1px)'
 // WP-2737: 데스크톱 선택 도구막대 버튼의 최소 타겟(24×24, WCAG 2.5.8·디자인 시스템). 글자만 있는 링크형 버튼이 20px 였다.
 // 박스만 min-h-6/min-w-6 로 키우고 -my-0.5/-mx-1 + px-1 로 상쇄해 글자 위치·버튼 간격·도구막대 높이는 그대로 둔다.
-const BULK_TOOLBAR_BTN = 'inline-flex min-h-6 min-w-6 items-center justify-center -my-0.5 -mx-1 rounded px-1 hover:underline'
+// WP-2751: 비활성 버튼(보관된 공간의 이동·삭제)이 호버하면 밑줄이 생겨 누를 수 있는 것처럼 보였다 — 밑줄은 enabled: 로만 걸고 커서는 not-allowed.
+const BULK_TOOLBAR_BTN =
+  'inline-flex min-h-6 min-w-6 items-center justify-center -my-0.5 -mx-1 rounded px-1 enabled:hover:underline disabled:cursor-not-allowed'
 
 // 데스크톱 행 hover 액션 묶음(폴더·파일 공용) — 평소엔 숨기고 hover·키보드 포커스(group-kbd)일 때만 보인다.
 // ⋯ 메뉴가 열린 동안에도 보인다(has-data-[state=open]) — 메뉴가 열리면 바깥 포인터가 막혀 hover 가 풀리는데,
