@@ -46,10 +46,11 @@ function MessageRows({ items }: { items: EmailMessageSummary[] }) {
             <span className="w-10 shrink-0 text-xs text-muted-foreground">
               {shortDate(m.receivedAt)}
             </span>
-            <span className="w-24 shrink-0 truncate text-xs text-muted-foreground">
+            {/* 잘린 보낸이·제목은 호버로 전체를 읽게 title 을 단다(WP-2754). */}
+            <span className="w-24 shrink-0 truncate text-xs text-muted-foreground" title={sender(m)}>
               {sender(m)}
             </span>
-            <span className={`flex-1 truncate ${m.seen ? '' : 'font-medium'}`}>
+            <span className={`flex-1 truncate ${m.seen ? '' : 'font-medium'}`} title={mailDisplaySubject(m)}>
               {mailDisplaySubject(m)}
             </span>
             {/* 받은 기밀 메일 배지 — 메일함 목록 행과 같은 배지(WP-2030 리뷰 후속). 제목 머리말 「[기밀]」 은 위에서 뺐다. */}

@@ -70,7 +70,8 @@ export default function WikiWidget({
                   className="flex items-center gap-2 py-2 text-sm hover:text-ai-accent"
                 >
                   <BookText className="size-4 shrink-0 text-muted-foreground" aria-hidden />
-                  <span className="truncate">{s.name}</span>
+                  {/* 말줄임으로 잘린 스페이스 이름을 호버로 끝까지 읽게 한다(WP-2754) */}
+                  <span className="truncate" title={s.name}>{s.name}</span>
                 </Link>
               </li>
             ))}
@@ -121,7 +122,8 @@ export default function WikiWidget({
                 className="flex items-center gap-2 py-2 text-sm hover:text-ai-accent"
               >
                 <BookText className="size-4 shrink-0 text-muted-foreground" aria-hidden />
-                <span className="truncate">{p.title}</span>
+                {/* 말줄임으로 잘린 페이지 제목을 호버로 끝까지 읽게 한다(WP-2754) */}
+                <span className="truncate" title={p.title}>{p.title}</span>
               </Link>
             </li>
           ))}
