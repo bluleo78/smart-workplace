@@ -47,11 +47,20 @@ export function ProjectCreateDialog({
   // 양식은 첫 페인트 뒤에 그린다(WP-2761) — 「+ 새 프로젝트」 클릭 처리 안에서 폼·입력칸을 한꺼번에 마운트하면 목록이 긴 화면에서 창이 늦게 뜬다.
   // 제목·닫기만 먼저 보이고 두 프레임(길어야 200ms) 안에 양식이 붙는다. 닫을 때는 `useMountAfterPaint` 가 true 를 유지해 닫힘 애니메이션 동안 양식이 사라지지 않는다.
   // Radix 는 열릴 때 첫 포커스 가능 요소(양식이 아직 없어 닫기 단추나 창 자체)로 포커스를 주므로, 양식이 붙는 순간 첫 칸으로 옮겨 열자마자 키보드로 쓸 수 있게 한다.
+  // 다만 포커스가 아직 Radix 가 준 자리(창 자체·닫기 단추·본문)일 때만 옮긴다 — 그 밖(이미 양식 안이거나 창 밖)에 있는 포커스는 사용자·다른 UI 가 옮긴 것이라 끌어오지 않는다.
   const fieldsReady = useMountAfterPaint(open);
   const formRef = useRef<HTMLFormElement>(null);
   useEffect(() => {
     if (!open || !fieldsReady) return;
-    formRef.current?.querySelector<HTMLElement>(FOCUSABLE)?.focus();
+    const form = formRef.current;
+    if (!form) return;
+    const active = document.activeElement;
+    const content = form.closest('[data-slot="dialog-content"]');
+    const radixGiven =
+      !active || active === document.body || active === content ||
+      (content?.contains(active) === true && active.matches('[data-slot="dialog-close"]'));
+    if (!radixGiven) return;
+    form.querySelector<HTMLElement>(FOCUSABLE)?.focus();
   }, [open, fieldsReady]);
 
   const onSubmit = async (data: CreateProjectFormData) => {
