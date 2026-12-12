@@ -1,5 +1,5 @@
 // 채널 생성 모달 — 이름 입력 + 공개/비공개 토글. 성공 시 새 채널로 라우팅.
-import { useRef, useState } from 'react'
+import { useId, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 
 import { ChannelNameInput } from '@/components/chat/ChannelNameInput'
@@ -48,7 +48,11 @@ export function CreateChannelModal({
   const limitHint = useFieldHint(tooLong)
   // 서버가 저장할 값(한 줄 정규화) 기준으로 빈 이름을 가른다 — 제로폭 문자만 든 이름이 활성으로 보이지 않게(WP-2582 후속).
   const normalizedName = normalizeSingleLine(name)
-  const canSubmit = normalizedName !== '' && !tooLong && !create.isPending
+  const nameMissing = normalizedName === ''
+  const canSubmit = !nameMissing && !tooLong && !create.isPending
+  // 이름이 비어 「만들기」가 비활성인 사유를 보이는 문구로 알린다(WP-2772, WCAG 3.3.1·4.1.2).
+  // 오류가 아니라 안내라 오류색·aria-invalid 는 쓰지 않는다(CycleFormDialog WP-2598 과 같은 패턴).
+  const nameRequiredId = useId()
 
   const submit = async () => {
     const trimmed = normalizedName
@@ -103,13 +107,21 @@ export function CreateChannelModal({
               placeholder="예: 마케팅"
               // 서버 오류와 길이 초과 중 하나라도 있으면 오류 칸으로 표시한다.
               aria-invalid={!!nameError || tooLong}
+              // 필수 입력임을 보조기기에 알린다(WP-2772).
+              aria-required={true}
               // 활성인 안내만 잇는다 — 길이 안내·서버 오류 둘 다 있으면 함께(없는 id 를 가리키지 않게).
               aria-describedby={
-                [tooLong ? limitHint.id : null, nameError ? 'create-channel-name-error' : null].filter(Boolean).join(' ') ||
+                [nameMissing ? nameRequiredId : null, tooLong ? limitHint.id : null, nameError ? 'create-channel-name-error' : null].filter(Boolean).join(' ') ||
                 undefined
               }
             />
             <ChannelNameLimitHint name={name} id={limitHint.id} testIdPrefix="create-channel-name" />
+            {/* 빈 이름일 때만 그린다 — 빈 요소가 flex gap 여백을 만들지 않게 조건부 렌더(WP-2772). */}
+            {nameMissing && (
+              <p id={nameRequiredId} data-testid="create-channel-name-required" className="text-sm text-muted-foreground">
+                이름을 입력하세요.
+              </p>
+            )}
             <FormError id="create-channel-name-error" data-testid="create-channel-name-error">{nameError}</FormError>
           </div>
           <div className="flex items-center justify-between">
@@ -129,6 +141,8 @@ export function CreateChannelModal({
           <Button
             data-testid="create-channel-submit"
             disabled={!canSubmit}
+            // 비활성 사유(이름 필수)를 단추에서도 읽히게 잇는다(WP-2772).
+            aria-describedby={nameMissing ? nameRequiredId : undefined}
             onClick={() => void submit()}
           >
             {create.isPending ? '생성 중…' : '만들기'}
