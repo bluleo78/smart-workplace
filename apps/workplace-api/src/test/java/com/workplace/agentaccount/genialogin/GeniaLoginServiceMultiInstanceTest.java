@@ -44,7 +44,8 @@ class GeniaLoginServiceMultiInstanceTest extends IntegrationTestBase {
 
   private static final String STATE = "st-SECRET-multi-instance";
   private static final String AUTHORIZE_URL = "https://login.example.test/authorize?client=x";
-  private static final Instant TOKEN_EXPIRES = Instant.parse("2026-12-12T00:00:00Z");
+  // 토큰 만료는 테스트가 도는 때보다 늘 먼 미래여야 한다 — 고정 날짜가 지나면 「진행 만료 < 토큰 만료」 단언이 깨진다.
+  private static final Instant TOKEN_EXPIRES = Instant.parse("2099-12-31T00:00:00Z");
 
   @Autowired GeniaLoginClient client;
   @Autowired AgentAccountService accountService;
