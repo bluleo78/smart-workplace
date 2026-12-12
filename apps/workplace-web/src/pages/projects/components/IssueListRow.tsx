@@ -215,6 +215,8 @@ const IssueRowCells = memo(function IssueRowCells({
   shownParent: IssueResponse['parent'] | null;
   treeChild: boolean;
 }) {
+  // 키 칸 글자와 말줄임 툴팁(title)이 같은 값을 쓰게 한 번만 만든다(WP-2776).
+  const issueKey = `${projectKey}-${it.number}`;
   return (
     <>
       <td className="py-2">
@@ -232,7 +234,7 @@ const IssueRowCells = memo(function IssueRowCells({
             </span>
           )}
           {it.type && <IssueTypeBadge type={it.type} size="sm" iconOnly />}
-          <span className="min-w-0 truncate" data-testid={`issue-row-${it.number}-key`}>{projectKey}-{it.number}</span>
+          <span className="min-w-0 truncate" title={issueKey} data-testid={`issue-row-${it.number}-key`}>{issueKey}</span>
         </span>
       </td>
       {/* pr-2 — 말줄임된 제목이 다음 칸(담당자 아바타 등)에 붙지 않게 간격을 둔다.

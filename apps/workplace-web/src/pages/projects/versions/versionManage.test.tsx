@@ -328,3 +328,16 @@ describe('버전 만들기·고치기 — 덜 넣은 날짜 (WP-1644)', () => {
     )
   })
 })
+
+// WP-2776 — 말줄임(truncate)으로 잘리는 이슈 제목은 호버로 전체를 읽을 수 있게 title 을 단다.
+describe('버전 상세 — 잘린 제목 툴팁(WP-2776)', () => {
+  test('이슈 행 제목에 전체 제목을 title 로 단다', async () => {
+    const api = versionApi({ versions: [createVersion({ id: 1, name: '1.0.0' })] })
+    renderScreen(atRoute('/projects/:key/versions/:versionId', <VersionDetailPage />), {
+      path: `/projects/${KEY}/versions/1`,
+      handlers: [...api.handlers, ...shellHandlers],
+    })
+    const row = await screen.findByTestId('version-issue-1')
+    expect(within(row).getByText('결제 모듈 개편')).toHaveAttribute('title', '결제 모듈 개편')
+  })
+})

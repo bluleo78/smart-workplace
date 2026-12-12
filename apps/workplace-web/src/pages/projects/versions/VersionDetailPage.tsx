@@ -250,7 +250,10 @@ function IssueRow({
         <span className="shrink-0 text-xs text-muted-foreground tabular-nums">
           {projectKey}-{it.number}
         </span>
-        <span className="min-w-0 flex-1 basis-48 truncate text-sm">{it.title}</span>
+        {/* WP-2776 — 말줄임으로 잘리는 제목은 호버로 전체를 읽게 title 을 단다. */}
+        <span className="min-w-0 flex-1 basis-48 truncate text-sm" title={it.title}>
+          {it.title}
+        </span>
         {also.length > 0 && (
           <span className="text-xs text-muted-foreground" data-testid={`version-issue-${it.number}-also`}>
             {also.map((n) => `${n} 에도 포함`).join(' · ')}

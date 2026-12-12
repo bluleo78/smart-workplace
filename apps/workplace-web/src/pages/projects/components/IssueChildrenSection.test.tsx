@@ -361,3 +361,11 @@ describe('IssueChildrenSection — 에픽 하위 추가', () => {
     expect(rows.map((r) => r.dataset.testid)).toEqual(['child-row-1', 'child-row-3'])
   })
 })
+
+// WP-2776 — 말줄임(truncate)으로 잘리는 하위 제목은 호버로 전체를 읽을 수 있게 title 을 단다.
+describe('IssueChildrenSection — 잘린 제목 툴팁(WP-2776)', () => {
+  it('하위 제목 링크에 전체 제목을 title 로 단다', async () => {
+    renderSection(() => [child(20, 'TODO', '아주 긴 하위 이슈 제목')], { parentTypeName: 'TASK' })
+    expect(await screen.findByRole('link', { name: '아주 긴 하위 이슈 제목' })).toHaveAttribute('title', '아주 긴 하위 이슈 제목')
+  })
+})
