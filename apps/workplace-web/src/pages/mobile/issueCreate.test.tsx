@@ -200,13 +200,18 @@ describe('모바일 이슈 생성 시트', () => {
     expect(screen.queryByTestId('create-ai-disabled-reason')).not.toBeInTheDocument()
     expect(chip).not.toHaveAttribute('aria-describedby')
 
-    // 제안을 받은 뒤 제목을 지워도 안내와 이유 서브텍스트가 겹쳐 뜨지 않는다 — classifyReason 은 초기화되지 않는다(WP-2729).
+    // 제안을 받은 뒤 제목을 지워도 안내와 이유 서브텍스트가 겹쳐 뜨지 않는다 — 제목을 비우면 훅이 이유도 지운다(WP-2729·WP-2771).
     await user.click(chip)
     await waitFor(() => expect(screen.getByTestId('create-ai-reason')).toBeInTheDocument())
     fireEvent.change(screen.getByTestId('issue-create-title'), { target: { value: '' } })
     await waitFor(() => expect(chip).toBeDisabled())
     expect(screen.queryByTestId('create-ai-reason')).not.toBeInTheDocument()
     expect(screen.getByTestId('create-ai-disabled-reason')).toHaveTextContent('제목을 입력하면 제안을 받을 수 있어요')
+
+    // 새 제목을 넣어도 옛 이유가 되살아나지 않는다(WP-2771).
+    fireEvent.change(screen.getByTestId('issue-create-title'), { target: { value: '새 제목' } })
+    await waitFor(() => expect(chip).toBeEnabled())
+    expect(screen.queryByTestId('create-ai-reason')).not.toBeInTheDocument()
   })
 })
 

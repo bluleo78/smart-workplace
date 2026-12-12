@@ -201,8 +201,8 @@ export function MobileIssueCreateSheet({ projectKey, open, onOpenChange, persona
                   제목을 입력하면 제안을 받을 수 있어요
                 </p>
               )}
-              {/* 제안 이유 서브텍스트 — 제목이 있을 때만 그린다. classifyReason 은 제목이 바뀌어도 초기화되지 않아
-                  제목을 지운 뒤에도 남는데, 그러면 위 비활성 안내와 두 줄이 겹쳐 뜬다(WP-2729). */}
+              {/* 제안 이유 서브텍스트 — 제목이 있을 때만 그린다. 제목을 비우면 훅이 이유를 지우지만,
+                  지우기 전 한 번의 렌더에서도 위 비활성 안내와 겹치지 않게 가드를 둔다(WP-2729·WP-2771). */}
               {title.trim() && f.classifyReason && <p data-testid="create-ai-reason" className="line-clamp-2 text-xs text-muted-foreground">✦ {f.classifyReason}</p>}
               {/* AI 에게 맡기기(WP-1315) — 설명 아래 늘 보이는 한 줄(데스크톱은 마감일 아래). 「만들기만」은 헤더 주 버튼 대신 여기 둔다. */}
               {!f.intakeOnly && (
