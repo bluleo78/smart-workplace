@@ -69,7 +69,10 @@ export default function CalendarWidget({
                 <span className="w-12 shrink-0 text-xs text-muted-foreground">
                   {ev.allDay ? '종일' : formatLocalClockTime24(ev.startsAt)}
                 </span>
-                <span className="flex-1 truncate">{ev.title}</span>
+                {/* 말줄임(truncate)으로 잘린 제목을 호버로 전부 읽게 title 에 전체 제목을 단다(WP-2752) */}
+                <span className="flex-1 truncate" title={ev.title}>
+                  {ev.title}
+                </span>
               </Link>
             </li>
           ))}

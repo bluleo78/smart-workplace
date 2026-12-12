@@ -88,7 +88,8 @@ export default function IssueListWidget({
                   // group — 끝난 이슈의 흐린 제목이 행에 올리면 또렷해지게 한다(WP-2101).
                   className="group flex items-center justify-between gap-2 hover:text-ai-accent"
                 >
-                  <span className="truncate text-sm">
+                  {/* 말줄임(truncate)으로 잘린 「키 제목」을 호버 title 로 전부 읽게 한다(WP-2752). */}
+                  <span className="truncate text-sm" title={`${it.projectKey}-${it.number} ${it.title}`}>
                     <span className="text-muted-foreground">
                       {it.projectKey}-{it.number}
                     </span>{' '}
