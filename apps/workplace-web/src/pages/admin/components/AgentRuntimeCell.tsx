@@ -3,8 +3,8 @@
 // - 상태: Works 가 실행하는 AI 면 상태 알약 + 한 줄(이슈 키·다음 확인·오류 사유), 외부는 마지막 접속 시각(+ 옛 플러그인이면 「업데이트 필요」, WP-1707),
 //   기본은 「—」.
 // - 실행 환경: Works 가 실행하는 AI 면 기본 환경이어도 이름(서버가 실제 실행 위치 이름을 싣는다), 그 밖은 「—」.
-// 행 높이를 한 줄로 맞추려고 세 칸 모두 줄바꿈 없이 가로로 놓고, 긴 글은 잘라 title 로 전부 보인다.
-// 모바일은 이름 아래 줄에 배지·알약만(AgentRuntimeMetaBadge).
+// 행 높이를 맞추려고 칸마다 줄바꿈 없이 가로로 놓고, 긴 글은 잘라 title 로 전부 보인다.
+// 모바일은 에이전트 칸 오른쪽 두 줄에 알약·배지만(AgentMobileRuntime, WP-2762).
 // 「실행 방식」 옆 「계정」 칸(AgentAccountCell, WP-1513)도 여기 둔다 — 같은 한 줄·「—」 규칙을 따른다.
 
 import { TriangleAlert } from 'lucide-react';
@@ -17,7 +17,6 @@ import { runtimeNotice, statusDetail, statusPill } from '../../../lib/agentRunti
 import type { AgentResponse } from '../../../types/agent';
 import type { AgentAccountResponse } from '../../../types/agentAccount';
 import type { AgentRuntimeSummary } from '../../../types/agentRuntime';
-import { NewWorkPausedBadge } from './NewWorkPausedBadge';
 
 interface Props {
   agent: AgentResponse;
@@ -76,8 +75,20 @@ function newWorkPaused(summary: AgentRuntimeSummary): boolean {
 }
 
 /**
+ * 「새 작업 안 받음」 경고 아이콘(WP-2762) — 목록은 칸·줄이 좁아 배지 대신 상태 옆 아이콘 하나로 알린다(모바일·데스크톱 같음).
+ * 글자 없이 아이콘만이라 title·aria-label 로 이름을 준다.
+ */
+function NewWorkPausedIcon({ 'data-testid': testId }: { 'data-testid'?: string }) {
+  return (
+    <span className="shrink-0 text-warning-text" role="img" title="새 작업 안 받음" aria-label="새 작업 안 받음" data-testid={testId}>
+      <TriangleAlert className="size-3.5" aria-hidden />
+    </span>
+  );
+}
+
+/**
  * 「업데이트 필요」 배지(WP-1707) — 외부 AI 가 보고한 플러그인이 이 릴리스의 버전보다 낮을 때만(판정은 pluginUpdateInfo 한 곳).
- * 목록 상태 칸과 모바일 이름 아래 줄이 같이 쓴다. title 로 「플러그인 0.1.49 → 0.1.51」을 보인다.
+ * 목록 상태 칸과 모바일 오른쪽 둘째 줄이 같이 쓴다. title 로 「플러그인 0.1.49 → 0.1.51」을 보인다.
  */
 export function PluginUpdateBadge({ agent, ...rest }: { agent: AgentResponse; 'data-testid'?: string }) {
   const info = pluginUpdateInfo(agent);
@@ -115,7 +126,7 @@ export function AgentRunStateCell({ agent, summary }: Props) {
       <StatusBadge type={pill.type} data-testid={`agent-runtime-status-${agent.id}`}>
         {pill.label}
       </StatusBadge>
-      {newWorkPaused(summary) && <NewWorkPausedBadge data-testid={`agent-new-work-paused-${agent.id}`} />}
+      {newWorkPaused(summary) && <NewWorkPausedIcon data-testid={`agent-new-work-paused-${agent.id}`} />}
       {detail && (
         <span
           className={DETAIL_CLASS[detail.kind]}
@@ -148,23 +159,59 @@ export function AgentRunLocationCell({ agent, summary }: Props) {
   );
 }
 
-/** 모바일 이름 아래 줄 — 배지 + (작업 공간이면) 상태 알약과 「새 작업 안 받음」, (외부면) 「업데이트 필요」. */
-export function AgentRuntimeMetaBadge({ agent, summary }: Props) {
+/**
+ * 모바일(768px 미만) 에이전트 칸 오른쪽 두 줄(WP-2762) — 1줄 상태 알약(+ 경고 아이콘, 외부는 마지막 접속), 2줄 유형·실행 방식 배지(+ 「업데이트 필요」).
+ * 기본 실행 AI 는 상태 자리를 비운다(「—」 안 씀). 줄 높이를 고정(h-5)해 상태가 없어도 모든 행이 같은 두 줄 높이다.
+ * 처리 중 이슈 키·다음 확인은 데스크톱 상태 칸에만 둔다. 데스크톱 칸과 testid 가 겹치지 않게 컨테이너(agent-meta-N)에만 단다.
+ */
+export function AgentMobileRuntime({ agent, summary }: Props) {
+  return (
+    <div className="flex max-w-[55%] shrink-0 flex-col items-end gap-0.5 md:hidden" data-testid={`agent-meta-${agent.id}`}>
+      <div className="flex h-5 max-w-full items-center gap-1 overflow-hidden">
+        <MobileStateLine agent={agent} summary={summary} />
+      </div>
+      <div className="flex h-5 max-w-full items-center gap-1 overflow-hidden whitespace-nowrap">
+        {/* 「업데이트 필요」는 잘리면 안 되는 경고라 맨 앞에 둔다 — 좁은 폭에서는 뒤쪽 배지가 잘린다. */}
+        {!summary && <PluginUpdateBadge agent={agent} />}
+        <AgentTypeBadge agent={agent} />
+        <RuntimeBadge agent={agent} summary={summary} />
+      </div>
+    </div>
+  );
+}
+
+/** 모바일 1줄 — Works 실행 AI 는 상태 알약(+ 새 작업 안 받음 아이콘), 외부는 마지막 접속, 기본은 비움. */
+function MobileStateLine({ agent, summary }: Props) {
   if (!summary) {
-    // 외부 AI 가 옛 플러그인이면 실행 방식 배지 옆에 「업데이트 필요」(WP-1707) — 목록 상태 칸과 같은 배지.
-    return (
-      <>
-        <RuntimeBadge agent={agent} summary={null} />
-        <PluginUpdateBadge agent={agent} />
-      </>
-    );
+    if (agent.runMode !== 'EXTERNAL') return null;
+    return <span className="truncate text-xs text-muted-foreground">{externalKeyStatusText(agent.lastKeyUsedAt)}</span>;
   }
   const pill = statusPill(summary.status, summary.agentState);
   return (
     <>
-      <RuntimeBadge agent={agent} summary={summary} />
       <StatusBadge type={pill.type}>{pill.label}</StatusBadge>
-      {newWorkPaused(summary) && <NewWorkPausedBadge />}
+      {newWorkPaused(summary) && <NewWorkPausedIcon />}
     </>
   );
+}
+
+/**
+ * 에이전트 유형 배지 — 「공통」·「개인」만(WP-2762). 일반은 기본값이라 표시하지 않는다(null).
+ * 개인 비서의 소유자 이름은 「개인 · 김민수」로 글자에 둔다 — 터치 화면에서는 title 이 보이지 않는다. 길면 말줄임(전체는 title).
+ * 표의 이름 옆과 모바일 둘째 줄이 같이 쓴다.
+ */
+export function AgentTypeBadge({ agent }: { agent: AgentResponse }) {
+  if (agent.type === 'WORKSPACE') {
+    // 공통 비서 = 이 화면의 초점이므로 채워진 primary 배지로 강조.
+    return <Badge variant="default">공통</Badge>;
+  }
+  if (agent.type === 'PERSONAL') {
+    const owner = agent.ownerName ?? '소유자 미상';
+    return (
+      <Badge variant="secondary" className="max-w-28 min-w-0 md:max-w-40" title={`개인 · ${owner}`}>
+        <span className="truncate">개인 · {owner}</span>
+      </Badge>
+    );
+  }
+  return null;
 }

@@ -363,7 +363,7 @@ describe('에이전트 목록 — 안내 배너·개인 비서 표시', () => {
     openList(() => [agent({ isActive: false })])
     const banner = await screen.findByTestId('workspace-assistant-empty')
     expect(banner).toHaveAttribute('data-kind', 'enableFirst')
-    expect(banner).toHaveTextContent('에이전트를 사용으로 켜고 외부 실행이면 실행 방식을 내부로 바꾼 뒤 공통 비서로 지정하세요')
+    expect(banner).toHaveTextContent('공통 비서 미지정 — 에이전트를 사용으로 켜고 실행 방식을 내부로 바꿔야 지정할 수 있음')
   })
 
   // 「개인 비서 표시」를 바꿔 새 목록을 받는 동안에도 이전 목록으로 배너를 둔다 — 사라졌다 다시 생기지 않는다(WP-2480 리뷰 후속).
@@ -395,7 +395,7 @@ describe('에이전트 목록 — 안내 배너·개인 비서 표시', () => {
   })
 
   // WP-2476 — 0건이면 추가 안내는 표 빈 행 하나뿐이다(배너·힌트와 3중으로 반복하지 않는다).
-  const EMPTY_MSG = '아직 에이전트가 없어요. 「+ 새 에이전트」로 추가한 뒤 공통 비서로 지정하세요.'
+  const EMPTY_MSG = '에이전트 없음'
   test('에이전트가 없으면 표 빈 행 하나로만 추가 안내를 보인다', async () => {
     openList(() => [])
     const table = await screen.findByRole('table', { name: '에이전트 목록' })
@@ -445,12 +445,13 @@ describe('에이전트 목록 — 안내 배너·개인 비서 표시', () => {
     expect(includes).toEqual([null])
     await user.click(screen.getByTestId('include-personal-toggle'))
     expect(await screen.findByTestId('agent-row-9')).toBeInTheDocument()
-    expect(screen.getByTestId('agent-type-9')).toHaveTextContent('개인')
-    expect(screen.getByTestId('agent-type-9')).toHaveTextContent('양동희')
-    const row5 = screen.getByTestId('agent-row-5')
-    expect(row5).toHaveTextContent('ws_bot')
-    expect(row5).not.toHaveTextContent('@ws_bot')
-    expect(screen.getByTestId('agent-type-5')).toHaveTextContent('일반')
+    // 개인 배지에 소유자 이름이 글자로 보인다(터치 화면은 title 을 볼 수 없다, WP-2762)
+    expect(screen.getByTestId('agent-type-9')).toHaveTextContent('개인 · 양동희')
+    // 아이디 열은 없고 이름 아래 둘째 줄에 아이디·이메일(WP-2762)
+    expect(screen.getByTestId('agent-contact-5')).toHaveTextContent('ws_bot · ai@bot.local')
+    // 일반은 기본값이라 배지를 보이지 않는다(WP-2762)
+    expect(screen.queryByTestId('agent-type-5')).not.toBeInTheDocument()
+    expect(screen.queryByText('일반')).not.toBeInTheDocument()
     expect(includes).toEqual([null, 'true'])
     expect(screen.getByTestId('include-personal-toggle')).toBeChecked()
     // 다시 끄면 개인 비서가 사라진다(includePersonal 없는 조회 결과).
@@ -503,7 +504,7 @@ describe('개인 비서의 공통 비서 지정 (WP-1170)', () => {
   // 연결도 없고 둘 버튼도 없으면 빈 버튼 줄(flex gap)이 틈을 남기지 않게 그리지 않는다.
   test('연결이 없는 개인 비서는 빈 버튼 줄을 그리지 않는다', async () => {
     openSection({ ws: unassigned(), credential: null, canConfigure: false })
-    await screen.findByText('아직 연결하지 않았어요.')
+    await screen.findByText('AI 계정 연결 없음')
     const section = screen.getByTestId('agent-connection-section')
     expect(section.querySelector('div.flex.gap-2:empty')).toBeNull()
     expect(screen.queryByTestId('oauth-token-register')).not.toBeInTheDocument()

@@ -93,7 +93,7 @@ export function AgentBasicInfoSection({ agent }: { agent: AgentResponse }) {
     <SettingsSection
       data-help="agent.profile"
       title="기본 정보"
-      description={personal ? OWNER_MANAGED : '목록과 담당자 고르기에 보이는 모습이에요.'}
+      description={personal ? OWNER_MANAGED : undefined}
       data-testid="agent-basic-section"
     >
       {personal ? (
@@ -113,6 +113,8 @@ export function AgentBasicInfoSection({ agent }: { agent: AgentResponse }) {
         <>
           <AvatarEditor
             testId="agent-avatar"
+            // 목록과 같은 AI 모양(둥근 네모·AI 색·이름 첫 글자, WP-2762)
+            variant="ai"
             userId={agent.id}
             name={agent.name}
             avatarUrl={avatarUrl}
@@ -141,7 +143,7 @@ export function AgentBasicInfoSection({ agent }: { agent: AgentResponse }) {
             />
             {/* 칸 바로 옆에서 알아야 하는 주의라 매뉴얼 도움말로 옮기지 않는다. */}
             <p id="agent-username-help" className="text-xs text-muted-foreground">
-              @멘션과 이 AI 를 띄운 도구의 접속에 쓰여요. 바꾸면 예전 아이디로 한 멘션은 이 AI 에게 가지 않아요.
+              바꾸면 예전 아이디 멘션은 가지 않음
             </p>
           </div>
           <Button
@@ -347,7 +349,7 @@ export function AgentDutySection({ agent }: { agent: AgentResponse }) {
     <SettingsSection
       data-help="agent.work"
       title="맡은 일과 지시"
-      description={personal ? OWNER_MANAGED : '이 AI 가 무엇을 맡는지, 일할 때 무엇을 따르는지예요.'}
+      description={personal ? OWNER_MANAGED : undefined}
       data-testid="agent-duty-section"
     >
       <div className="space-y-1.5">
@@ -359,7 +361,7 @@ export function AgentDutySection({ agent }: { agent: AgentResponse }) {
           maxLength={AGENT_DESCRIPTION_MAX}
           rows={3}
           disabled={personal}
-          placeholder={personal ? undefined : '예: 코드 리뷰를 맡습니다. 변경 이유와 빠진 테스트를 보고 이슈 댓글로 남깁니다.'}
+          placeholder={personal ? undefined : '예: 코드 리뷰'}
           onChange={(e) => description.set(e.target.value)}
         />
         {/* 칸 설명은 매뉴얼 도움말(맡은 일과 지시를 적는다)로 옮겼다(WP-1281·WP-1507) — 글자 수만 남긴다. */}
@@ -378,7 +380,7 @@ export function AgentDutySection({ agent }: { agent: AgentResponse }) {
           maxLength={AGENT_INSTRUCTIONS_MAX}
           rows={6}
           disabled={personal}
-          placeholder={personal ? undefined : '예:\n- 기획 이슈는 반드시 다른 서비스 사례를 조사해 근거와 링크를 붙인다.\n- 화면이 바뀌면 바뀌기 전·후 시안을 함께 올린다.'}
+          placeholder={personal ? undefined : '예: 화면이 바뀌면 시안을 함께 올린다'}
           onChange={(e) => instructions.set(e.target.value)}
         />
         {/* 지시가 무엇인지는 매뉴얼 도움말에 있다 — 맡은 일 칸처럼 글자 수만 남긴다. */}
@@ -475,7 +477,7 @@ function repoLabel(url: string | null): string {
 export function AgentRepoSection({ agent }: { agent: AgentResponse }) {
   const projects = useAgentRuntimeProjects(agent.id);
   return (
-    <SettingsSection data-help="agent.repos" title="코드 저장소" description="이 AI 가 맡는 프로젝트예요." data-testid="agent-repo-section">
+    <SettingsSection data-help="agent.repos" title="코드 저장소" data-testid="agent-repo-section">
       {projects.isLoading ? (
         <Skeleton className="h-10 w-full max-w-2xl" />
       ) : projects.data && projects.data.length > 0 ? (
@@ -492,7 +494,7 @@ export function AgentRepoSection({ agent }: { agent: AgentResponse }) {
           ))}
         </ul>
       ) : (
-        <p className="text-sm text-muted-foreground">맡는 프로젝트가 없어요.</p>
+        <p className="text-sm text-muted-foreground">맡는 프로젝트 없음</p>
       )}
       {/* 무엇이 나오는지·외부 AI 의 GitHub 로그인 안내는 매뉴얼 도움말(맡는 프로젝트를 확인한다)로 옮겼다(WP-1281·WP-1507). */}
       <Link to="/projects" className="inline-block text-xs text-primary hover:underline">
@@ -508,7 +510,7 @@ export function AgentDangerSection({ agent }: { agent: AgentResponse }) {
   const remove = useDeleteAgent();
   const [open, setOpen] = useState(false);
   return (
-    <SettingsSection data-help="agent.danger" tone="danger" title="위험 구역" description="이 AI 와 접속 키를 지워요." data-testid="agent-danger-section">
+    <SettingsSection data-help="agent.danger" tone="danger" title="위험 구역" data-testid="agent-danger-section">
       <Button
         variant="outline"
         className="text-destructive hover:text-destructive"

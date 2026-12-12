@@ -125,7 +125,7 @@ export function AgentAiAccountGroup({
           </span>
         </div>
       ) : (
-        <p className="text-sm text-muted-foreground">아직 연결하지 않았어요.</p>
+        <p className="text-sm text-muted-foreground">AI 계정 연결 없음</p>
       )}
 
       {/* WP-1170: 개인 비서인데 연결도 없으면 둘 단추가 없다 — 빈 줄이 틈을 남기지 않게 그리지 않는다. */}
@@ -160,7 +160,7 @@ export function AgentAiAccountGroup({
       {/* WP-1163: 개인 비서는 연결 등록·다시 연결과 공통 비서 지정을 주인만 정한다 — 단추·스위치 대신 안내. */}
       {!canConfigure && (
         <p className="text-xs text-muted-foreground" data-testid="connection-personal-hint">
-          이 AI 의 AI 계정은 주인이 관리해요.
+          AI 계정은 주인이 관리
         </p>
       )}
 
@@ -342,11 +342,11 @@ export function WorkspaceAssistantGroup({ agentUserId, canConfigure }: Props) {
               {/* 토큰 등록 안내는 관리자가 연결을 정할 수 있을 때만 — 개인 비서는 주인만 연결한다(WP-1170). */}
               {canConfigure && isCurrent && ws && !ws.hasActiveToken ? (
                 <p data-testid="workspace-assistant-warn" className="text-xs text-destructive">
-                  이 비서에 연결된 AI 계정이 없어요. 위 AI 계정을 연결해야 공통 비서가 답할 수 있어요.
+                  연결된 AI 계정 없음 — 공통 비서가 답할 수 없음
                 </p>
               ) : !hasToken && !isCurrent ? (
                 <p data-testid="workspace-assistant-token-gate" className="text-xs text-muted-foreground">
-                  AI 계정을 먼저 연결해야 공통 비서로 지정할 수 있어요.
+                  AI 계정 연결 후 지정 가능
                 </p>
               ) : null}
             </div>
@@ -389,7 +389,7 @@ export function WorkspaceAssistantGroup({ agentUserId, canConfigure }: Props) {
                     data-testid="workspace-assistant-model-empty"
                     className="text-xs text-muted-foreground"
                   >
-                    고를 수 있는 모델이 없어요. AI 계정 연결이 정상인지 확인하세요.
+                    고를 수 있는 모델 없음
                   </p>
                 ) : null}
               </div>

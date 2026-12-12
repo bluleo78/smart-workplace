@@ -147,7 +147,7 @@ const PROBE_FALLBACK = '모델 목록을 불러오지 못했습니다. 모델 id
 
 test('미등록 → anthropic 토큰 등록 → payload 는 provider·token 뿐이고 등록 상태(뱃지·재발급·회수)로 바뀐다', async () => {
   const { user, state } = await renderSection(null)
-  expect(screen.getByText('아직 연결하지 않았어요.')).toBeInTheDocument()
+  expect(screen.getByText('AI 계정 연결 없음')).toBeInTheDocument()
 
   await user.click(screen.getByTestId('oauth-token-register'))
   expect(await screen.findByRole('heading', { name: 'AI 연결하기' })).toBeInTheDocument()
@@ -298,7 +298,7 @@ test('회수 확인창에서 취소하면 DELETE 가 없고, 확인하면 DELETE
   await user.click(await screen.findByTestId('oauth-revoke-confirm'))
   expect(await screen.findByText('AI 계정 연결을 끊었습니다.')).toBeInTheDocument()
   expect(state.deletes).toBe(1)
-  expect(await screen.findByText('아직 연결하지 않았어요.')).toBeInTheDocument()
+  expect(await screen.findByText('AI 계정 연결 없음')).toBeInTheDocument()
   expect(screen.getByTestId('oauth-token-register')).toBeInTheDocument()
 })
 
@@ -375,7 +375,7 @@ test('개인 비서(canConfigure=false)는 재발급·연결하기·공통 비�
   })
   expect(await screen.findByTestId('credential-provider-badge')).toHaveTextContent('Claude 구독')
   expect(screen.getByTestId('connection-personal-hint')).toHaveTextContent(
-    '이 AI 의 AI 계정은 주인이 관리해요.',
+    'AI 계정은 주인이 관리',
   )
   expect(screen.queryByTestId('oauth-token-reissue')).not.toBeInTheDocument()
   expect(screen.queryByTestId('agent-connection-assistant-toggle')).not.toBeInTheDocument()
@@ -385,7 +385,7 @@ test('개인 비서(canConfigure=false)는 재발급·연결하기·공통 비�
   expect(await screen.findByText('AI 계정 연결을 끊었습니다.')).toBeInTheDocument()
   expect(api.state.deletes).toBe(1)
   // 회수 뒤에도 관리자가 새로 연결할 수 없다.
-  expect(await screen.findByText('아직 연결하지 않았어요.')).toBeInTheDocument()
+  expect(await screen.findByText('AI 계정 연결 없음')).toBeInTheDocument()
   expect(screen.queryByTestId('oauth-token-register')).not.toBeInTheDocument()
   expect(api.state.posts).toEqual([])
 })

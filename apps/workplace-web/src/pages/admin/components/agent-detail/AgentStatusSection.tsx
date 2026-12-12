@@ -81,7 +81,6 @@ export function AgentStatusSection({ agent, worksRun }: Props) {
     <SettingsSection
       data-help="agent.status"
       title="상태"
-      description="이 AI 를 쓸 수 있는지, 그리고 지금 무엇을 하는지예요."
       data-testid="agent-status-section"
     >
       <UseToggle agent={agent} running={worksRun?.saved?.desired === 'RUN'} />
@@ -129,9 +128,9 @@ function UseToggle({ agent, running }: { agent: AgentResponse; running: boolean 
   const [confirmOpen, setConfirmOpen] = useState(false);
   const lockReason =
     agent.type === 'PERSONAL'
-      ? '이 AI 는 주인이 관리해요.'
+      ? '주인이 관리'
       : agent.type === 'WORKSPACE' && agent.isActive
-        ? '공통 비서 지정을 먼저 풀어 주세요.'
+        ? '공통 비서 지정을 먼저 풀어야 함'
         : null;
 
   const setActive = async (active: boolean) => {
@@ -151,7 +150,7 @@ function UseToggle({ agent, running }: { agent: AgentResponse; running: boolean 
     <>
       <SettingsToggleRow
         label="사용"
-        description={lockReason ?? '사용을 중지하면 이 워크스페이스에 접속하거나 일할 수 없어요.'}
+        description={lockReason ?? undefined}
         data-testid="agent-use-toggle"
         data-help="agent.status.use"
         control={
@@ -415,7 +414,6 @@ function RunGroup({ agent, run }: { agent: AgentResponse; run: WorksRun }) {
         <div className="max-w-2xl">
           <SettingsToggleRow
             label="새 작업 받기"
-            description="끄면 하던 작업은 마치고, 새 이슈는 가져가지 않아요."
             data-testid="agent-accept-new-work"
             data-help="agent.status.new-work"
             control={
@@ -454,17 +452,17 @@ function RunGroup({ agent, run }: { agent: AgentResponse; run: WorksRun }) {
               <li className="flex flex-wrap items-center gap-x-2" data-testid="agent-runtime-check-account">
                 {accountCheck ? <UnknownMark /> : <CheckMark ok={accountOk} />}
                 <span>{accountLabel(account)} 연결</span>
-                {accountCheck === 'loading' && <span className="text-xs text-muted-foreground">— 확인하고 있어요</span>}
+                {accountCheck === 'loading' && <span className="text-xs text-muted-foreground">— 확인 중</span>}
                 {accountCheck === 'error' && (
                   <span className="text-xs text-muted-foreground" data-testid="agent-runtime-check-account-error">
-                    — 계정 정보를 불러오지 못했어요
+                    — 계정 정보를 불러오지 못함
                   </span>
                 )}
                 {accountCheck == null && !accountOk && (
                   <span className="text-xs text-muted-foreground">
                     {connected
-                      ? `— ${accountLabel(connected)}${subjectParticle(accountLabel(connected))} 연결돼 있어요. 아래 실행 › AI 계정에서 바꿔 주세요`
-                      : '— 아래 실행 › AI 계정에서 계정을 골라 주세요'}
+                      ? `— ${accountLabel(connected)} 연결됨 · 실행 › AI 계정에서 변경`
+                      : '— 실행 › AI 계정에서 선택'}
                   </span>
                 )}
               </li>
@@ -475,7 +473,7 @@ function RunGroup({ agent, run }: { agent: AgentResponse; run: WorksRun }) {
                 <span>저장소 연결</span>
                 {missingRepoHosts.length > 0 && (
                   <span className="text-xs text-muted-foreground">
-                    — {missingRepoHosts.join(', ')} 가 연결돼 있지 않아요. 아래 실행 › 저장소 연결에서 연결해 주세요
+                    — {missingRepoHosts.join(', ')} 연결 필요
                   </span>
                 )}
               </li>
@@ -490,7 +488,7 @@ function RunGroup({ agent, run }: { agent: AgentResponse; run: WorksRun }) {
               ) : (
                 <span>
                   맡는 프로젝트{' '}
-                  <span className="text-xs text-muted-foreground">— 이 AI 가 멤버이고 저장소가 연결된 프로젝트가 없어요</span>{' '}
+                  <span className="text-xs text-muted-foreground">— 멤버이고 저장소가 연결된 프로젝트 없음</span>{' '}
                   <Link to="/projects" className="text-xs text-primary hover:underline">
                     프로젝트에 추가하러 가기
                   </Link>
@@ -506,7 +504,7 @@ function RunGroup({ agent, run }: { agent: AgentResponse; run: WorksRun }) {
                 </>
               ) : (
                 <>
-                  <span>실행 환경이 없어요</span>
+                  <span>실행 환경 없음</span>
                   <Link to="/settings/agents/locations" className="text-xs text-primary hover:underline">
                     실행 환경 추가
                   </Link>
@@ -519,7 +517,7 @@ function RunGroup({ agent, run }: { agent: AgentResponse; run: WorksRun }) {
               className="max-w-2xl rounded-md border border-warning/40 bg-warning/10 px-3 py-2 text-xs text-foreground"
               data-testid="agent-runtime-unsaved"
             >
-              실행 › 작업 설정에 저장하지 않은 변경이 있어요({draft.dirtyLabels.join(', ')}).
+              저장하지 않은 작업 설정 변경({draft.dirtyLabels.join(', ')})
             </p>
           )}
         </>
@@ -646,7 +644,7 @@ function SlotLimitRow({ agentId, saved, running }: { agentId: number; saved: Age
     <div className="max-w-2xl">
       <SettingsToggleRow
         label="동시 진행"
-        description={`한 번에 맡는 이슈 수예요.${running && slotsUsed != null ? ` 지금 ${slotsUsed}개 진행 중` : ''}`}
+        description={running && slotsUsed != null ? `${slotsUsed}개 진행 중` : undefined}
         data-testid="agent-slot-limit"
         control={
           <Select value={String(value)} onValueChange={onChange} disabled={mut.isPending}>

@@ -25,6 +25,11 @@ interface AvatarEditorProps {
   reset: () => Promise<void>
   /** 테스트 식별자 접두 — 한 화면에 둘 이상 있어도 구분되게. */
   testId?: string
+  /**
+   * 아바타 모양(WP-2762) — 기본 'person' 은 사람 색 원·이니셜(프로필). 'ai' 는 에이전트 목록과 같은 둥근 네모·AI 색(bg-ai-accent-subtle·text-ai-accent)·이름 첫 글자 —
+   * 에이전트 상세 「기본 정보」가 켜서 목록과 같은 사람처럼 보이게 한다. 올린 이미지도 같은 틀(둥근 네모)에 담긴다.
+   */
+  variant?: 'person' | 'ai'
 }
 
 /** 고른 파일과 그 objectURL — 자르기 창을 여는 동안만 있다. */
@@ -34,7 +39,8 @@ type Pending = { file: File; url: string }
  * 파일을 고르면 형식·크기(5MB)를 먼저 보고, 맞으면 자르기 창을 연다. 가로·세로(128px 이상)는 창이 이미지를 읽은 뒤 본다.
  * 같은 파일을 다시 고를 수 있게 고른 뒤 입력 값을 비운다.
  */
-export function AvatarEditor({ userId, name, avatarUrl, upload, reset, testId = 'avatar-editor' }: AvatarEditorProps) {
+export function AvatarEditor({ userId, name, avatarUrl, upload, reset, testId = 'avatar-editor', variant = 'person' }: AvatarEditorProps) {
+  const isAi = variant === 'ai'
   const inputRef = useRef<HTMLInputElement>(null)
   const [pending, setPending] = useState<Pending | null>(null)
   const [error, setError] = useState<string | null>(null)
@@ -88,11 +94,15 @@ export function AvatarEditor({ userId, name, avatarUrl, upload, reset, testId = 
       {/* 지금 아바타 — 80px. 이미지는 256px 벌을 받는다(2배 규칙). */}
       <span
         data-testid={`${testId}-preview`}
-        className="relative flex size-20 shrink-0 items-center justify-center rounded-full bg-presence text-2xl font-semibold text-presence-foreground"
-        style={presenceStyle(userId)}
+        className={
+          isAi
+            ? 'relative flex size-20 shrink-0 items-center justify-center rounded-md bg-ai-accent-subtle text-2xl font-semibold text-ai-accent'
+            : 'relative flex size-20 shrink-0 items-center justify-center rounded-full bg-presence text-2xl font-semibold text-presence-foreground'
+        }
+        style={isAi ? undefined : presenceStyle(userId)}
       >
-        <AvatarPicture avatarUrl={avatarUrl} name={name} px={80}>
-          {avatarInitials(name)}
+        <AvatarPicture avatarUrl={avatarUrl} name={name} px={80} className={isAi ? 'rounded-md' : undefined}>
+          {isAi ? name.slice(0, 1) : avatarInitials(name)}
         </AvatarPicture>
       </span>
       <div className="min-w-0 flex-1 space-y-2">

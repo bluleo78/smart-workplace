@@ -1,4 +1,5 @@
 // 에이전트 화면 「목록」 탭(WP-1281) — 표에서 행을 누르면 상세 페이지(/settings/agents/:id)로 간다(예전 오른쪽 시트는 없앴다).
+// 폭별 배치(WP-2762): 모든 행은 이름/이메일 두 줄 고정, 모바일은 오른쪽에 상태·유형·실행 방식 두 줄, 데스크톱은 열 정리.
 // 화면에는 목록과 지금 해야 할 일(공통 비서 지정 배너 — 0건 추가 안내는 표 빈 행, WP-2476)만 두고, 왜·주의는 매뉴얼 15장 도움말 절(agents.list 층, WP-1507)로 옮겼다.
 
 import { useMemo, useState } from 'react';
@@ -21,7 +22,7 @@ import { useWorkspaceAssistant } from '../../../hooks/queries/useAssistant';
 import { type AssistantDesignationBanner, assistantDesignationBanner } from '../../../lib/agentAssistantBanner';
 import type { AgentResponse } from '../../../types/agent';
 import type { AgentAccountResponse } from '../../../types/agentAccount';
-import { AgentAccountCell, AgentRunLocationCell, AgentRunModeCell, AgentRunStateCell, AgentRuntimeMetaBadge } from './AgentRuntimeCell';
+import { AgentAccountCell, AgentMobileRuntime, AgentRunLocationCell, AgentRunModeCell, AgentRunStateCell, AgentTypeBadge } from './AgentRuntimeCell';
 import { NewAgentDialog } from './NewAgentDialog';
 
 interface Props {
@@ -30,12 +31,19 @@ interface Props {
   onCreateOpenChange: (open: boolean) => void;
 }
 
-/** 공통 비서 지정 배너 문구 — 종류별(WP-2480). enableFirst 는 사용 중지·외부 실행 에이전트만 있어 서버가 지정을 거절하므로 먼저 바꿀 것을 안내한다(리뷰 후속). */
+/** 공통 비서 지정 배너 문구 — 종류별(WP-2480). enableFirst 는 사용 중지·외부 실행 에이전트만 있어 서버가 지정을 거절하므로 먼저 바꿀 것(사용 켜기·내부 실행)을 한 줄로 안내한다. */
 const DESIGNATION_BANNER_TEXT: Record<AssistantDesignationBanner, string> = {
-  designate: '아직 공통 비서가 없어요. AI 계정이 연결된 에이전트를 골라 공통 비서로 지정하세요.',
-  enableFirst:
-    '아직 공통 비서가 없어요. 지금은 지정할 수 있는 에이전트가 없으니, 에이전트를 사용으로 켜고 외부 실행이면 실행 방식을 내부로 바꾼 뒤 공통 비서로 지정하세요.',
+  designate: '공통 비서 미지정',
+  enableFirst: '공통 비서 미지정 — 에이전트를 사용으로 켜고 실행 방식을 내부로 바꿔야 지정할 수 있음',
 };
+
+/** 표 열 수(에이전트·실행 방식·계정·상태·실행 환경·생성일) — 로딩·오류·빈 행의 colSpan. 폭에 따라 숨는 열이 있어도 가장 넓을 때 기준. */
+const COLUMN_COUNT = 6;
+
+/** 에이전트 칸 둘째 줄 — 아이디(멘션 handle)와 이메일. 이메일이 없거나 아이디와 같으면 하나만. */
+function agentContact(a: AgentResponse): string {
+  return a.email && a.email !== a.username ? `${a.username} · ${a.email}` : a.username;
+}
 
 export function AgentListTab({ createOpen, onCreateOpenChange }: Props) {
   const navigate = useNavigate();
@@ -110,35 +118,33 @@ export function AgentListTab({ createOpen, onCreateOpenChange }: Props) {
           <TableHeader>
             <TableRow>
               <TableHead>에이전트</TableHead>
-              {/* 좁은 화면은 나머지 열을 숨기고 이름 아래 한 줄로 모은다 — 표가 휴대폰 폭을 넘었다(WP-639) */}
-              <TableHead className="hidden md:table-cell">아이디</TableHead>
-              <TableHead className="hidden md:table-cell">유형</TableHead>
-              {/* 실행 방식·상태·실행 환경을 세 열로 나눴다(WP-1513) — 한 칸에 쌓으면 행마다 높이가 달라졌다. */}
+              {/* 폭별 열(WP-2762) — 768~1279px 은 에이전트·실행 방식·상태, 1280px~ 에 계정·실행 환경, 1536px~ 에 생성일.
+                  모바일(768 미만)은 에이전트 칸 안 오른쪽에 상태·유형·실행 방식을 두 줄로 모은다. 「아이디」 열은 에이전트 칸 둘째 줄로 합쳤다. */}
               <TableHead className="hidden md:table-cell">실행 방식</TableHead>
               {/* 묶인 AI 계정 이름(WP-1513) — 어느 계정으로 도는지 상세에 들어가지 않고 본다. */}
-              <TableHead className="hidden md:table-cell">계정</TableHead>
+              <TableHead className="hidden xl:table-cell">계정</TableHead>
               <TableHead className="hidden md:table-cell">상태</TableHead>
-              <TableHead className="hidden md:table-cell">실행 환경</TableHead>
-              <TableHead className="hidden md:table-cell">생성일</TableHead>
+              <TableHead className="hidden xl:table-cell">실행 환경</TableHead>
+              <TableHead className="hidden 2xl:table-cell">생성일</TableHead>
             </TableRow>
           </TableHeader>
           <TableBody>
             {agents.isLoading ? (
               <TableRow>
-                <TableCell colSpan={8} className="py-8 text-center text-muted-foreground">
+                <TableCell colSpan={COLUMN_COUNT} className="py-8 text-center text-muted-foreground">
                   로딩 중…
                 </TableCell>
               </TableRow>
             ) : agents.isError ? (
               <TableRow>
-                <TableCell colSpan={8} className="py-8 text-center text-destructive">
+                <TableCell colSpan={COLUMN_COUNT} className="py-8 text-center text-destructive">
                   목록을 불러오지 못했습니다
                 </TableCell>
               </TableRow>
             ) : isEmpty ? (
               <TableEmptyRow
-                colSpan={8}
-                message="아직 에이전트가 없어요. 「+ 새 에이전트」로 추가한 뒤 공통 비서로 지정하세요."
+                colSpan={COLUMN_COUNT}
+                message="에이전트 없음"
                 emptyAction={
                   hasHiddenPersonal ? (
                     <span data-testid="agent-personal-hint" className="text-xs">
@@ -157,64 +163,65 @@ export function AgentListTab({ createOpen, onCreateOpenChange }: Props) {
                   // 키보드·스크린 리더는 이름 링크가 진입점(RoleListPage 와 같은 방식)
                   onClick={() => navigate(`/settings/agents/${a.id}`)}
                 >
-                  <TableCell>
-                    <div className="flex items-start gap-2.5 md:items-center">
-                      {/* 아바타 — 올린 이미지(WP-1222) 또는 이름 첫 글자. AGENT 정체성 색(ai-accent)·둥근 네모. */}
+                  <TableCell className="w-full max-w-0">
+                    {/* 모든 폭에서 이름/이메일 두 줄 고정(WP-2762) — 긴 글은 말줄임, title 로 전체. max-w-0 은 칸이 내용 폭으로 늘어 표가 넘치는 것을 막는다. */}
+                    <div className="flex items-center gap-2.5">
+                      {/* 아바타 — 올린 이미지(WP-1222) 또는 이름 첫 글자. AGENT 정체성 색(ai-accent)·둥근 네모, 32px. */}
                       <span
-                        className="relative flex h-7 w-7 shrink-0 items-center justify-center rounded-md bg-ai-accent-subtle text-xs font-semibold text-ai-accent"
+                        className="relative flex size-8 shrink-0 items-center justify-center rounded-md bg-ai-accent-subtle text-sm font-semibold text-ai-accent"
                         aria-hidden
                         data-testid={`agent-avatar-${a.id}`}
                       >
-                        <AvatarPicture userId={a.id} name={a.name} px={28} className="rounded-md">
+                        <AvatarPicture userId={a.id} name={a.name} px={32} className="rounded-md">
                           {a.name.slice(0, 1)}
                         </AvatarPicture>
                       </span>
-                      <div className="min-w-0">
-                        {/* 행 onClick 과 겹쳐 두 번 이동하지 않게 전파를 막는다. 링크 글자 = 이름 그대로(낭독기 「이름, 링크」).
-                            overflow 를 자르는 부모가 없어 포커스 링이 잘리지 않는다(WP-2529).
-                            inline-block — 긴 이름이 두 줄로 꺾여도 포커스 링이 줄마다 조각나지 않고 한 상자로 둘러진다(WP-2529 리뷰 후속) */}
-                        <Link
-                          to={`/settings/agents/${a.id}`}
-                          onClick={(e) => e.stopPropagation()}
-                          className={`inline-block max-w-full align-top font-medium break-words whitespace-normal md:whitespace-nowrap ${ROW_ENTRY_LINK_CLASS}`}
-                        >
-                          {a.name}
-                        </Link>
-                        {/* 사용 중지된 AI(삭제 때 기록이 남아 정지된 경우 포함, WP-705) — 상세의 「사용」으로 다시 쓸 수 있다. */}
-                        {!a.isActive && (
-                          <Badge variant="secondary" className="ml-2 align-middle" data-testid={`agent-inactive-${a.id}`}>
-                            사용 중지
-                          </Badge>
-                        )}
-                        {/* 모바일 전용 — 숨긴 아이디·유형·실행 방식·상태 열의 값(WP-639, 실행 환경은 상세에서) */}
-                        <div
-                          className="mt-1 flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground md:hidden"
-                          data-testid={`agent-meta-${a.id}`}
-                        >
-                          <span className="max-w-[60vw] truncate">{a.username}</span>
-                          <AgentTypeBadge agent={a} />
-                          <AgentRuntimeMetaBadge agent={a} summary={summaryOf(a.id)} />
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-center gap-1.5">
+                          {/* 행 onClick 과 겹쳐 두 번 이동하지 않게 전파를 막는다. 링크 글자 = 이름 그대로(낭독기 「이름, 링크」).
+                              말줄임(truncate)은 링크 자신에 둔다 — 부모에 두면 포커스 링이 잘린다(WP-2529). */}
+                          <Link
+                            to={`/settings/agents/${a.id}`}
+                            onClick={(e) => e.stopPropagation()}
+                            title={a.name}
+                            className={`min-w-0 truncate font-medium ${ROW_ENTRY_LINK_CLASS}`}
+                          >
+                            {a.name}
+                          </Link>
+                          {/* 사용 중지된 AI(삭제 때 기록이 남아 정지된 경우 포함, WP-705) — 상세의 「사용」으로 다시 쓸 수 있다. */}
+                          {!a.isActive && (
+                            <Badge variant="secondary" className="shrink-0" data-testid={`agent-inactive-${a.id}`}>
+                              사용 중지
+                            </Badge>
+                          )}
+                          {/* 데스크톱 — 이름 옆 공통·개인 배지(일반은 표시 안 함). 모바일은 오른쪽 둘째 줄에 있다. */}
+                          {(a.type === 'WORKSPACE' || a.type === 'PERSONAL') && (
+                            <span className="hidden shrink-0 md:inline-flex" data-testid={`agent-type-${a.id}`}>
+                              <AgentTypeBadge agent={a} />
+                            </span>
+                          )}
+                        </div>
+                        {/* 아이디 · 이메일 — 한 줄 말줄임 */}
+                        <div className="truncate text-xs text-muted-foreground" title={agentContact(a)} data-testid={`agent-contact-${a.id}`}>
+                          {agentContact(a)}
                         </div>
                       </div>
+                      <AgentMobileRuntime agent={a} summary={summaryOf(a.id)} />
                     </div>
-                  </TableCell>
-                  <TableCell className="hidden text-muted-foreground md:table-cell">{a.username}</TableCell>
-                  <TableCell className="hidden md:table-cell" data-testid={`agent-type-${a.id}`}>
-                    <AgentTypeBadge agent={a} />
                   </TableCell>
                   <TableCell className="hidden md:table-cell" data-testid={`agent-runtime-cell-${a.id}`}>
                     <AgentRunModeCell agent={a} summary={summaryOf(a.id)} />
                   </TableCell>
-                  <TableCell className="hidden md:table-cell" data-testid={`agent-account-cell-${a.id}`}>
+                  <TableCell className="hidden xl:table-cell" data-testid={`agent-account-cell-${a.id}`}>
                     <AgentAccountCell agentId={a.id} account={accountByAgentId.get(a.id) ?? null} />
                   </TableCell>
                   <TableCell className="hidden md:table-cell" data-testid={`agent-runtime-state-cell-${a.id}`}>
                     <AgentRunStateCell agent={a} summary={summaryOf(a.id)} />
                   </TableCell>
-                  <TableCell className="hidden md:table-cell" data-testid={`agent-runtime-location-cell-${a.id}`}>
+                  <TableCell className="hidden xl:table-cell" data-testid={`agent-runtime-location-cell-${a.id}`}>
                     <AgentRunLocationCell agent={a} summary={summaryOf(a.id)} />
                   </TableCell>
-                  <TableCell className="hidden text-xs text-muted-foreground md:table-cell">
+                  <TableCell className="hidden text-xs text-muted-foreground 2xl:table-cell">
                     {formatDateOnly(a.createdAt)}
                   </TableCell>
                 </TableRow>
@@ -227,23 +234,4 @@ export function AgentListTab({ createOpen, onCreateOpenChange }: Props) {
       <NewAgentDialog open={createOpen} onOpenChange={onCreateOpenChange} />
     </div>
   );
-}
-
-/** 에이전트 유형 배지 — 표의 유형 열과 모바일 이름 아래 줄이 같이 쓴다. */
-export function AgentTypeBadge({ agent }: { agent: AgentResponse }) {
-  if (agent.type === 'WORKSPACE') {
-    // 공통 비서 = 이 화면의 초점이므로 채워진 primary 배지로 강조.
-    return <Badge variant="default">공통</Badge>;
-  }
-  if (agent.type === 'PERSONAL') {
-    // 개인 비서 = secondary 배지 + 소유자 이름(누구의 비서인지). 줄바꿈 방지.
-    return (
-      <span className="inline-flex items-center gap-1.5 whitespace-nowrap">
-        <Badge variant="secondary">개인</Badge>
-        <span className="text-xs text-muted-foreground">{agent.ownerName ?? '소유자 미상'}</span>
-      </span>
-    );
-  }
-  // 일반 에이전트 = 가장 낮은 강조의 outline 배지.
-  return <Badge variant="outline">일반</Badge>;
 }

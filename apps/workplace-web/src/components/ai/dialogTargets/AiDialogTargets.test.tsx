@@ -98,7 +98,7 @@ describe('AI 창 열기 등록부', () => {
       </Shell>,
       { handlers },
     )
-    await screen.findByText('아직 연결하지 않았어요.')
+    await screen.findByText('AI 계정 연결 없음')
     expect(lookup!('agent.run.account')).toBeNull()
     expect(store!.get()?.help?.dialogs).toBeUndefined()
   })
@@ -126,7 +126,7 @@ describe('AI 창 열기 등록부', () => {
       </Shell>,
       { handlers },
     )
-    await screen.findByText('아직 연결하지 않았어요.')
+    await screen.findByText('AI 계정 연결 없음')
     expect(lookup!('agent.run.account')).toBeNull()
   })
 })

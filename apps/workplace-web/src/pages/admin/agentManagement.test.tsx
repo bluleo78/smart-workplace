@@ -1412,8 +1412,8 @@ test('공통 비서는 다른 실행 방식 카드가 모두 막히고 「기본
   expect(basic).toHaveAttribute('aria-checked', 'true')
   expect(screen.getByTestId('agent-run-mode-EXTERNAL')).toBeDisabled()
   expect(screen.getByTestId('agent-run-mode-claude-code')).toBeDisabled()
-  expect(screen.getByTestId('agent-run-mode-lock')).toHaveTextContent('공통 비서는 기본 방식으로만 돌아요')
-  expect(screen.getByTestId('agent-run-mode-lock')).toHaveTextContent('공통 비서 지정을 먼저 풀어 주세요')
+  expect(screen.getByTestId('agent-run-mode-lock')).toHaveTextContent('공통 비서는 기본 방식만 가능')
+  expect(screen.getByTestId('agent-run-mode-lock')).toHaveTextContent('지정을 먼저 풀어야 바꿀 수 있음')
 })
 
 // ── WP-1075: 역할 할당·사용 상태가 구성원 화면에서 에이전트 상세로 옮겨 왔다 ──
@@ -1426,7 +1426,7 @@ test('일반 에이전트 상세 — AI 에게 줄 수 없는 역할은 빠지�
     expect(el!.querySelector('#role-1')).not.toBeNull()
     return el!
   })
-  expect(within(access).getByText('AI 에게는 관리자 역할이나 관리 권한이 든 역할을 줄 수 없어요', { exact: false })).toBeInTheDocument()
+  expect(within(access).getByText('관리자 역할·관리 권한이 든 역할은 줄 수 없음', { exact: false })).toBeInTheDocument()
   // 보이는 역할: USER·AGENT·VIEWER, 숨는 역할: ADMIN·HR(관리 권한).
   for (const id of [1, 3, 5]) expect(document.getElementById(`role-${id}`)).toBeInTheDocument()
   for (const id of [2, 4]) expect(document.getElementById(`role-${id}`)).not.toBeInTheDocument()
@@ -1452,7 +1452,7 @@ test('상태 — 사용 끄기는 확인창을 거쳐 active=false 로 저장되
   await waitFor(() => expect(calls.actives).toEqual([{ active: false }]))
   // 상세 머리에 배지, 정지된 AI 에는 새 키를 발급하지 않고(남은 키 폐기는 가능) AI 계정은 보기만.
   await waitFor(() => expect(screen.getByRole('switch', { name: '사용' })).not.toBeChecked())
-  expect(await screen.findByTestId('key-issue-blocked')).toHaveTextContent('사용 중지된 AI 에는 새 키를 발급하지 않아요')
+  expect(await screen.findByTestId('key-issue-blocked')).toHaveTextContent('사용 중지된 AI 는 새 키를 발급할 수 없음')
   expect(screen.queryByTestId('key-issue-form')).not.toBeInTheDocument()
   expect(screen.getByTestId('key-revoke-1')).toBeInTheDocument()
   expect(screen.queryByTestId('oauth-token-register')).not.toBeInTheDocument()
@@ -1467,7 +1467,7 @@ test('공통 비서 상세 — 사용 스위치는 막혀 있고 지정 해제�
   const toggle = await screen.findByRole('switch', { name: '사용' })
   expect(toggle).toBeChecked()
   expect(toggle).toBeDisabled()
-  expect(within(screen.getByTestId('agent-use-toggle')).getByText('공통 비서 지정을 먼저 풀어 주세요.')).toBeInTheDocument()
+  expect(within(screen.getByTestId('agent-use-toggle')).getByText('공통 비서 지정을 먼저 풀어야 함')).toBeInTheDocument()
   expect(calls.actives).toEqual([])
 })
 
@@ -1486,7 +1486,7 @@ test('개인 비서 상세 — 역할 할당·위험 구역이 없고 사용 스
   await renderDetail(106, { extraAgents: [PERSONAL] })
   const toggle = await screen.findByRole('switch', { name: '사용' })
   expect(toggle).toBeDisabled()
-  expect(within(screen.getByTestId('agent-use-toggle')).getByText('이 AI 는 주인이 관리해요.')).toBeInTheDocument()
+  expect(within(screen.getByTestId('agent-use-toggle')).getByText('주인이 관리')).toBeInTheDocument()
   expect(document.querySelector('[data-help="agent.roles"]')).toBeNull()
   expect(screen.queryByTestId('agent-delete-106')).not.toBeInTheDocument()
   expect(screen.queryByText('역할 할당')).not.toBeInTheDocument()
@@ -1497,10 +1497,10 @@ test('개인 비서 상세 — 역할 할당·위험 구역이 없고 사용 스
 test('개인 비서 상세에는 키 발급 폼 대신 안내가 보이고 키 목록은 그대로다 (WP-1153)', async () => {
   await renderDetail(106, { extraAgents: [PERSONAL] })
   const keys = await screen.findByTestId('agent-keys-block')
-  expect(within(keys).getByTestId('key-issue-blocked')).toHaveTextContent('개인 비서의 키는 관리자가 발급할 수 없어요')
+  expect(within(keys).getByTestId('key-issue-blocked')).toHaveTextContent('개인 비서의 키는 관리자가 발급할 수 없음')
   expect(within(keys).queryByTestId('key-issue-form')).not.toBeInTheDocument()
   expect(within(keys).queryByRole('button', { name: '키 발급' })).not.toBeInTheDocument()
-  expect(await within(keys).findByText('아직 발급한 키가 없어요')).toBeInTheDocument()
+  expect(await within(keys).findByText('발급한 키 없음')).toBeInTheDocument()
 })
 
 // WP-1162: 개인 비서의 남은 키는 인증되지 않으니 표에서 「활성」처럼 보이지 않게 「사용 불가」로 적고, 회수 안내를 붙인다.
@@ -1510,14 +1510,14 @@ test('개인 비서의 남은 키는 「사용 불가」로 보이고 폐기 안
   const keys = await screen.findByTestId('agent-keys-block')
   expect(await within(keys).findByTestId('key-unusable-7')).toHaveTextContent('사용 불가')
   expect(within(keys).getByTestId('key-revoke-7')).toBeInTheDocument()
-  expect(within(keys).getByTestId('key-issue-blocked')).toHaveTextContent('폐기해 정리하세요')
+  expect(within(keys).getByTestId('key-issue-blocked')).toHaveTextContent('폐기해 정리')
 })
 
 // WP-1162: 목록을 못 불러와도 안내는 늘 보인다 — 예전에는 남은 키 유무로 안내를 켜고 꺼서 실패 때 숨겨졌다. WP-1281 에서 안내 문구가 늘 같아졌다.
 test('개인 비서 키 목록을 불러오지 못해도 폐기 안내가 보인다 (WP-1162)', async () => {
   await renderDetail(106, { extraAgents: [PERSONAL], personalKeys: 'error' })
   const keys = await screen.findByTestId('agent-keys-block')
-  expect(within(keys).getByTestId('key-issue-blocked')).toHaveTextContent('폐기해 정리하세요')
+  expect(within(keys).getByTestId('key-issue-blocked')).toHaveTextContent('폐기해 정리')
 })
 
 // 일반 AI 의 회수 안 된 키는 회수 칸이 비어 있고 「사용 불가」가 붙지 않는다.

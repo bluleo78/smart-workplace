@@ -1,4 +1,4 @@
-// 「새 작업 안 받음」 표시(WP-1514) — 에이전트 상세 「실행」 묶음과 목록 「상태」 칸이 함께 쓴다.
+// 「새 작업 안 받음」 표시(WP-1514) — 에이전트 상세 「실행」 묶음이 쓴다(목록은 경고 아이콘 NewWorkPausedIcon).
 
 import { StatusBadge } from '@/components/ui/status-badge';
 
