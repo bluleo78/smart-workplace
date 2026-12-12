@@ -305,6 +305,8 @@ function IssueRowTitleLink({ issue: it, to, menuOpen }: { issue: IssueResponse; 
     <Link
       to={to}
       onClick={(e) => e.stopPropagation()}
+      // WP-2775 — truncate 로 잘린 제목의 뒷부분을 호버(title)로 읽게 한다. 접근 이름은 링크 텍스트라 스크린리더 중복 낭독은 없다.
+      title={it.title}
       // min-w-[8rem] — 칩·레이블이 제목을 밀어내지 않게(WP-194). 칩을 숨기는 14rem 미만 칸에선 하한을 풀어 하위 배지가 칸 밖으로 넘치지 않게 한다(WP-943).
       className={cn(
         'min-w-[8rem] truncate rounded hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring @max-[14rem]:min-w-0',
