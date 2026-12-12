@@ -65,6 +65,23 @@ final class WorkflowModelBuilder {
     }
   }
 
+  /** rebalance 맵의 after 기간 글(ISO-8601)을 확인한다(맵이 아니거나 off·비어 있으면 건너뜀, WP-2778). */
+  private static void checkRebalanceDuration(Node node, List<String> base, ParseSession s) {
+    if (field(node, "after") instanceof ScalarNode d
+        && YamlScalars.kind(d) != YamlScalars.Kind.NULL
+        && parseDuration(d.getValue()) == null) {
+      List<String> path = new ArrayList<>(base);
+      path.add("after");
+      s.errorAt(
+          "DURATION_INVALID",
+          () ->
+              "기간 '"
+                  + ParseSession.clip(d.getValue())
+                  + "' 을(를) 읽을 수 없습니다. 0 보다 긴 ISO-8601 기간(예: PT30M, PT1H)으로 적어 주세요.",
+          path);
+    }
+  }
+
   /** 형태가 어긋났을 수 있는 트리에서 기간과 maxVisits 값을 느슨하게 확인한다(없거나 모양이 틀리면 건너뜀). */
   static void checkValues(Node root, ParseSession s) {
     checkUnresponsiveDurations(
@@ -93,6 +110,8 @@ final class WorkflowModelBuilder {
           field(t.getValueNode(), "unresponsive"),
           List.of("nodes", key.getValue(), "unresponsive"),
           s);
+      checkRebalanceDuration(
+          field(t.getValueNode(), "rebalance"), List.of("nodes", key.getValue(), "rebalance"), s);
       if (field(t.getValueNode(), "maxVisits") instanceof ScalarNode mv
           && YamlScalars.kind(mv) == YamlScalars.Kind.INT
           && Long.parseLong(mv.getValue()) > Integer.MAX_VALUE) {
@@ -295,7 +314,8 @@ final class WorkflowModelBuilder {
             str(f.get("returnTo")),
             "direct".equals(str(f.get("assign"))),
             unresponsive(f.get("unresponsive")),
-            bool(f.get("irreversible"))));
+            bool(f.get("irreversible")),
+            rebalance(f.get("rebalance"))));
 
     if (askRole != null) {
       expandAsk(key, askKey, str(f.get("name")), askRole, nodes, s);
@@ -475,6 +495,20 @@ final class WorkflowModelBuilder {
         optionalDuration(f.get("pickupBusy")),
         optionalDuration(f.get("silence")),
         false);
+  }
+
+  /**
+   * rebalance 를 옮긴다(WP-2778). 없으면 null, 스칼라 {@code off} 면 재배정 끔, 맵이면 after 기간(적지 않은 칸은 null = 기본
+   * 30분, 형식 오류도 null — 오류는 checkValues 가 알린다). 그 밖의 스칼라는 null(스키마 검사가 알린다).
+   */
+  private static WorkflowModel.Rebalance rebalance(Node node) {
+    if (node == null) {
+      return null;
+    }
+    if (node instanceof ScalarNode) {
+      return "off".equals(str(node)) ? new WorkflowModel.Rebalance(null, true) : null;
+    }
+    return new WorkflowModel.Rebalance(optionalDuration(entries(node).get("after")), false);
   }
 
   /** 기간 칸(없거나 글이 아니거나 읽을 수 없으면 null). */

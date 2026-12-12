@@ -18,11 +18,14 @@ import com.workplace.user.dto.AgentRuntime;
 import com.workplace.user.repository.UserRepository;
 import com.workplace.user.repository.UserRepository.ActiveAgent;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 import java.util.stream.Collectors;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.HttpStatus;
@@ -91,9 +94,40 @@ public class AgentAvailabilityService {
           if (a == null) notFound.add(original);
           else resolved.add(a);
         });
-    if (resolved.isEmpty()) return new AgentAvailabilityResponse(List.of(), notFound);
+    return new AgentAvailabilityResponse(judge(resolved), notFound);
+  }
 
-    // 풀린 id 로만 읽는다(agent_connection 은 전역 표라 다른 워크스페이스 id 를 넣지 않게). 각 표는 한 번씩.
+  /**
+   * id 로 묻는 AI 가용성(WP-2778 다시 나누기) — 서버 작업이 노드 후보(id)를 이름으로 바꾸지 않고 {@link #get} 과 같은 판정을 읽게 한다. 이
+   * 워크스페이스({@link TenantContext}) 활성 AI 만 결과에 담고(사람·없는·비활성 id 는 빠진다), 이름 수 상한은 두지 않는다(서버 안 호출).
+   *
+   * @return AI id → 판정(입력 순서)
+   */
+  @Transactional(readOnly = true)
+  public Map<Long, Agent> byIds(Collection<Long> ids) {
+    if (ids.isEmpty()) return Map.of();
+    Set<Long> wanted = new HashSet<>(ids);
+    List<ActiveAgent> resolved =
+        userRepository.findActiveAgents(TenantContext.require()).stream()
+            .filter(a -> wanted.contains(a.id()))
+            .toList();
+    List<Agent> judged = judge(resolved);
+    Map<Long, Agent> byId = new HashMap<>();
+    for (int i = 0; i < resolved.size(); i++) byId.put(resolved.get(i).id(), judged.get(i));
+    Map<Long, Agent> ordered = new LinkedHashMap<>();
+    for (Long id : ids) {
+      Agent a = byId.get(id);
+      if (a != null) ordered.putIfAbsent(id, a);
+    }
+    return ordered;
+  }
+
+  /**
+   * 풀린 AI 들을 판정한다(입력 순서) — {@link #get}·{@link #byIds} 가 같은 규칙을 쓰게 한 곳에 둔다. 풀린 id 로만
+   * 읽는다(agent_connection 은 전역 표라 다른 워크스페이스 id 를 넣지 않게). 각 표는 한 번씩.
+   */
+  private List<Agent> judge(List<ActiveAgent> resolved) {
+    if (resolved.isEmpty()) return List.of();
     List<Long> ids = resolved.stream().map(ActiveAgent::id).toList();
     Map<Long, LastSeen> lastSeen = agentConnectionRepository.findLastSeen(ids);
     Map<Long, AgentRuntimeSummary> settings = agentRuntimeSummaries.summariesOf(ids);
@@ -118,7 +152,7 @@ public class AgentAvailabilityService {
               limits.get(a.id()),
               latestTools.get(a.id())));
     }
-    return new AgentAvailabilityResponse(agents, notFound);
+    return agents;
   }
 
   /** AI 한 명의 칸을 채우고 판정한다 — 판정은 STOPPED → OFFLINE → NOT_ACCEPTING → SLOTS_FULL 중 처음 맞는 것. */

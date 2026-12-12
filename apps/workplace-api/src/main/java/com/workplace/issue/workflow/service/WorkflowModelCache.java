@@ -97,7 +97,8 @@ public class WorkflowModelCache {
                         n.returnTo(),
                         n.assignDirect(),
                         n.unresponsive(),
-                        n.irreversible())));
+                        n.irreversible(),
+                        n.rebalance())));
     return new WorkflowModel(
         m.schema(),
         m.name(),

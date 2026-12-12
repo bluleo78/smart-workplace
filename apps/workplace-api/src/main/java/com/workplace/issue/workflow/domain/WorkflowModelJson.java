@@ -298,6 +298,16 @@ public final class WorkflowModelJson {
     if (n.irreversible()) {
       o.put("irreversible", true);
     }
+    // 재배정 설정(WP-2778) — 없으면 키를 쓰지 않는다. 기간을 적지 않은 {} 는 빈 객체로 남겨 기본 30분 뜻을 지킨다.
+    if (n.rebalance() != null) {
+      ObjectNode r = o.putObject("rebalance");
+      if (n.rebalance().after() != null) {
+        r.put("after", n.rebalance().after().toString());
+      }
+      if (n.rebalance().off()) {
+        r.put("off", true);
+      }
+    }
     return o;
   }
 
@@ -357,7 +367,15 @@ public final class WorkflowModelJson {
         text(o, "returnTo"),
         o.path("assignDirect").asBoolean(false),
         o.hasNonNull("unresponsive") ? readUnresponsive(o.get("unresponsive")) : null,
-        o.path("irreversible").asBoolean(false));
+        o.path("irreversible").asBoolean(false),
+        o.hasNonNull("rebalance") ? readRebalance(o.get("rebalance")) : null);
+  }
+
+  /** 재배정 설정을 읽는다 — 없는 칸은 null(기본 30분)·false. */
+  private static WorkflowModel.Rebalance readRebalance(JsonNode o) {
+    return new WorkflowModel.Rebalance(
+        o.hasNonNull("after") ? Duration.parse(text(o, "after")) : null,
+        o.path("off").asBoolean(false));
   }
 
   /**

@@ -204,6 +204,21 @@ public class WorkflowRunRepository {
         == 1;
   }
 
+  /**
+   * 열린 방문의 workflow_assigned_ids(워크플로우가 이슈 담당에 넣은 사람)를 바꾼다(WP-2778 다시 나누기) — 노드를 떠날 때 이 목록의 사람만 이슈
+   * 담당에서 빠지므로, 담당을 다른 AI 로 옮길 때 새로 넣은 AI 도 떠날 때 빠지게 맞춘다. 닫힌 방문이면 바꾸지 않는다.
+   *
+   * @return 바꿨는지
+   */
+  public boolean replaceNodeRunWorkflowAssigned(long nodeRunId, List<Long> workflowAssignedIds) {
+    return dsl.update(NODE_RUN)
+            .set(NODE_RUN.WORKFLOW_ASSIGNED_IDS, workflowAssignedIds.toArray(Long[]::new))
+            .where(NODE_RUN.ID.eq(nodeRunId))
+            .and(NODE_RUN.LEFT_AT.isNull())
+            .execute()
+        == 1;
+  }
+
   /** 노드 방문을 연다(들어간 시각 = {@code enteredAt}). 같은 (실행, 노드, 방문 번호) 나 열린 방문이 둘이면 DB 제약이 막는다. */
   public NodeRunRow insertNodeRun(
       long runId,
