@@ -14,10 +14,14 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doReturn;
+import static org.mockito.Mockito.doThrow;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 
+import com.workplace.agentruntime.repository.AgentRuntimeSettingRepository;
+import com.workplace.agentruntime.repository.AgentRuntimeSettingRepository.Row;
+import com.workplace.global.ai.AgentRuntimeSummaries;
 import com.workplace.global.realtime.AgentConnectionRepository;
 import com.workplace.global.security.JwtTokenProvider;
 import com.workplace.global.tenant.TenantContext;
@@ -74,6 +78,7 @@ class WorkflowUnresponsiveTest extends IntegrationTestBase {
   @Autowired MockMvc mvc;
   @Autowired ObjectMapper om;
   @Autowired DSLContext dsl;
+  @Autowired AgentRuntimeSettingRepository settings;
   @Autowired JwtTokenProvider jwt;
   @Autowired ProjectService projectService;
   @Autowired ProjectMemberRepository projectMemberRepository;
@@ -87,6 +92,9 @@ class WorkflowUnresponsiveTest extends IntegrationTestBase {
 
   /** 멈춤 쓰기를 끝낸 직후(알림 이벤트 발행 직전)에 테넌트 문맥을 비우는 시험용 스파이(WP-2427). */
   @MockitoSpyBean WorkflowAgentWorkBridge bridge;
+
+  /** 시각 기록 실패 시험용 스파이(WP-2753) — 평소엔 실제 구현을 부른다. */
+  @MockitoSpyBean AgentRuntimeSummaries agentRuntimeSummaries;
 
   /** 프로젝트 OWNER(관리자). */
   private long pm;
@@ -562,7 +570,11 @@ class WorkflowUnresponsiveTest extends IntegrationTestBase {
     agentConnectionRepository.touch(List.of(bot));
     manageWith(bot, "STOP", "STOPPED");
 
-    runDue(enteredAt(issue, "work").plus(Duration.ofMinutes(31)));
+    // WP-2753: 꺼진 시각을 감시가 처음 본 때부터 센다 — 첫 회차(들어간 시각)에 시각을 찍은 뒤 31분 뒤에 멈춘다.
+    Instant entered = enteredAt(issue, "work");
+    runDue(entered);
+    assertThat(runStatus(issue)).isEqualTo("RUNNING");
+    runDue(entered.plus(Duration.ofMinutes(31)));
 
     assertThat(runStatus(issue)).isEqualTo("SUSPENDED");
     JsonNode p = events(issue).getFirst();
@@ -570,6 +582,81 @@ class WorkflowUnresponsiveTest extends IntegrationTestBase {
     assertThat(p.get("thresholdMinutes").asLong()).isEqualTo(30);
     assertThat(p.get("agents").get(0).get("busyKeys").isArray()).isTrue();
     assertThat(p.get("agents").get(0).get("busyKeys")).isEmpty();
+  }
+
+  @Test
+  @DisplayName(
+      "꺼진 managed AI 는 대기 노드가 이미 오래됐어도 감시가 꺼진 것을 처음 본 시각부터 센다 — 첫 회차는 멈추지 않고 31분 뒤 멈춘다 (WP-2753)")
+  void notRunningManaged_countsFromFirstObservation() {
+    long bot = agent("EXTERNAL");
+    long issue = started(agentYaml(bot, "", ""));
+    agentConnectionRepository.touch(List.of(bot));
+    manageWith(bot, "STOP", "STOPPED");
+    // 대기 노드는 이미 시작 기준(30분)을 넘겼다 — Pod 재시작·축출 직후와 같은 상황.
+    Instant t = enteredAt(issue, "work").plus(Duration.ofMinutes(31));
+
+    // 첫 회차: 꺼진 것을 처음 봐 시각을 찍는다. 멈추지 않는다.
+    runDue(t);
+    assertThat(runStatus(issue)).isEqualTo("RUNNING");
+    assertThat(notRunningSince(bot)).isEqualTo(t);
+    assertUntouched(issue);
+
+    // 처음 본 지 29분 — 아직 기준 전.
+    runDue(t.plus(Duration.ofMinutes(29)));
+    assertThat(runStatus(issue)).isEqualTo("RUNNING");
+    assertThat(notRunningSince(bot)).isEqualTo(t);
+
+    // 처음 본 지 31분 — 기준을 넘겨 PICKUP 으로 멈춘다. 문구의 경과도 처음 본 시각부터다.
+    runDue(t.plus(Duration.ofMinutes(31)));
+    assertThat(runStatus(issue)).isEqualTo("SUSPENDED");
+    JsonNode p = events(issue).getFirst();
+    assertThat(p.get("rule").asString()).isEqualTo("PICKUP");
+    assertThat(p.get("message").asString()).contains("깨운 뒤 31분");
+  }
+
+  @Test
+  @DisplayName("다시 실행 중이 되면 시각 칸이 비고, 다시 꺼지면 그 새 시각부터 센다 (WP-2753)")
+  void backToRunning_clearsSince_thenRestampsOnNextStop() {
+    long bot = agent("EXTERNAL");
+    long issue = started(agentYaml(bot, "", ""));
+    agentConnectionRepository.touch(List.of(bot));
+    manageWith(bot, "STOP", "STOPPED");
+    Instant t = enteredAt(issue, "work").plus(Duration.ofMinutes(31));
+    runDue(t);
+    assertThat(notRunningSince(bot)).isEqualTo(t);
+
+    // 실행 중으로 돌아옴 — 칸이 비고 멈추지 않는다.
+    setRuntime(bot, "RUN", "RUNNING");
+    runDue(t.plus(Duration.ofMinutes(5)));
+    assertThat(notRunningSince(bot)).isNull();
+    assertThat(runStatus(issue)).isEqualTo("RUNNING");
+
+    // 다시 꺼짐 — 새로 본 시각이 기준이라 처음 꺼졌던 때부터 오래 지났어도 바로 멈추지 않는다.
+    setRuntime(bot, "STOP", "STOPPED");
+    Instant again = t.plus(Duration.ofMinutes(40));
+    runDue(again);
+    assertThat(notRunningSince(bot)).isEqualTo(again);
+    assertThat(runStatus(issue)).isEqualTo("RUNNING");
+    runDue(again.plus(Duration.ofMinutes(29)));
+    assertThat(runStatus(issue)).isEqualTo("RUNNING");
+
+    runDue(again.plus(Duration.ofMinutes(31)));
+    assertThat(runStatus(issue)).isEqualTo("SUSPENDED");
+    assertThat(events(issue).getFirst().get("message").asString()).contains("깨운 뒤 31분");
+  }
+
+  @Test
+  @DisplayName("시각 기록이 실패해도 감시는 멈추지 않고 계속 돈다 (WP-2753)")
+  void recordLivenessFailure_doesNotStopMonitoring() {
+    long bot = agent("EXTERNAL");
+    long issue = started(agentYaml(bot, "", ""));
+    Instant entered = enteredAt(issue, "work");
+    // 설정 행이 없는 외부 AI(끊김) — 시각 기록과 무관하게 기존 PICKUP 규칙으로 멈춘다.
+    doThrow(new IllegalStateException("시험용 실패")).when(agentRuntimeSummaries).recordLiveness(any());
+
+    runDue(entered.plus(Duration.ofMinutes(31)));
+
+    assertThat(runStatus(issue)).isEqualTo("SUSPENDED");
   }
 
   @Test
@@ -601,6 +688,21 @@ class WorkflowUnresponsiveTest extends IntegrationTestBase {
   }
 
   // ───────────────────────── 시험 도우미 ─────────────────────────
+
+  /** managed AI 의 원하는 상태·관찰 단계를 바꾼다(행은 이미 있다). */
+  private void setRuntime(long bot, String desired, String phase) {
+    dsl.update(AGENT_RUNTIME_SETTING)
+        .set(AGENT_RUNTIME_SETTING.DESIRED, desired)
+        .set(AGENT_RUNTIME_SETTING.PHASE, phase)
+        .where(AGENT_RUNTIME_SETTING.AGENT_USER_ID.eq(bot))
+        .execute();
+  }
+
+  /** 실행 설정 행의 「살아 있지 않게 된 시각」 칸(없으면 null). */
+  private Instant notRunningSince(long bot) {
+    OffsetDateTime v = settings.find(bot).map(Row::notRunningSince).orElse(null);
+    return v == null ? null : v.toInstant();
+  }
 
   /** 시각을 고정하고 감시를 한 번 돌린다. */
   private int runDue(Instant now) {

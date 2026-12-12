@@ -298,6 +298,13 @@ public class AgentRuntimeSetting extends TableImpl<AgentRuntimeSettingRecord> {
      */
     public final TableField<AgentRuntimeSettingRecord, OffsetDateTime> BASISLESS_POD_STARTED_RAW = createField(DSL.name("basisless_pod_started_raw"), SQLDataType.TIMESTAMPWITHTIMEZONE(6), this, "basisless_pod_uid 표시를 남긴 그 보고의 걸리기 전 Pod 시작(raw) — 회복 근거다. 표시 자리의 재시작 회복(WP-2032)은 새 보고의 걸리기 전 시작이 이 값보다 늦을 때만 받는다(같은 노드 시계). 표시와 함께 지워지고, 회복 ADOPT 때 새 값으로 갱신된다. null 이면 마이그레이션 전 표시라 첫 회복 보고로 값을 세운다.");
 
+    /**
+     * The column <code>public.agent_runtime_setting.not_running_since</code>.
+     * 살아 있음(desired RUN · phase RUNNING · 칸 안 막힘)이 아니게 된 것을 감시가 처음 본
+     * 시각(WP-2753). 살아 있으면 NULL — 감시 회차 시작에 기록·비운다
+     */
+    public final TableField<AgentRuntimeSettingRecord, OffsetDateTime> NOT_RUNNING_SINCE = createField(DSL.name("not_running_since"), SQLDataType.TIMESTAMPWITHTIMEZONE(6), this, "살아 있음(desired RUN · phase RUNNING · 칸 안 막힘)이 아니게 된 것을 감시가 처음 본 시각(WP-2753). 살아 있으면 NULL — 감시 회차 시작에 기록·비운다");
+
     private AgentRuntimeSetting(Name alias, Table<AgentRuntimeSettingRecord> aliased) {
         this(alias, aliased, (Field<?>[]) null, null);
     }

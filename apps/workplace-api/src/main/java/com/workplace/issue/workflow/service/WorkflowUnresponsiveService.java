@@ -145,6 +145,17 @@ public class WorkflowUnresponsiveService {
     // 프로젝트 id → 프로젝트 키 — 이슈 키(managed 판정)를 방문마다 다시 읽지 않는다.
     Map<Long, Optional<String>> projectKeys = new HashMap<>();
     int suspended = 0;
+    // 방문 판정 전에 managed AI 의 「살아 있지 않게 된 시각」을 먼저 기록한다(WP-2753) — Pod 재시작·축출 직후 꺼져 있던 AI 를 감시가 처음
+    // 본 때부터 시작 기준을 세려는 것이다. 기록 실패가 감시 전체를 막지 않게 경고만 남기고 계속한다.
+    try {
+      visitTx.execute(
+          s -> {
+            agentRuntimeSummaries.recordLiveness(now);
+            return null;
+          });
+    } catch (Exception e) {
+      log.warn("[workflow-unresponsive] 살아 있지 않게 된 시각 기록 실패 — 감시는 계속함", e);
+    }
     // TIMER_ESCALATE 가 남은 방문도 봐야 하므로 타이머 후보가 아닌 전용 조회를 쓴다.
     List<NodeRunRow> visits = visitTx.execute(s -> runRepository.findActiveNodeRunsOfRunningRuns());
     for (NodeRunRow visit : visits) {
@@ -598,7 +609,9 @@ public class WorkflowUnresponsiveService {
               held,
               issueKey,
               row == null ? null : row.heartbeatAt(),
-              limits.get(a.id())));
+              limits.get(a.id()),
+              // 살아 있지 않게 된 시각(WP-2753) — 실행 설정 행이 없는 외부·내부 AI 는 null.
+              summary != null ? summary.notRunningSince() : null));
     }
     return facts;
   }

@@ -8,6 +8,7 @@ import java.time.Instant;
 import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
 import java.util.List;
+import lombok.With;
 
 /**
  * 담당 AI 반응 없음 순수 판정(WP-2249, 설계 「감시」) — 워크플로우 agent_task 방문에서 담당 AI 한 명이 「시작 안 함」·「소식 없음」인지와 멈춘 까닭
@@ -58,6 +59,8 @@ public final class UnresponsiveRules {
    * @param issueKey 감시하는 이 이슈의 키
    * @param rowHeartbeatAt 그 행의 마지막 하트비트 시각(WP-2352, AI 가 살아 있다고 알린 시각 — 행 없거나 없으면 null)
    * @param limit 담당 AI 가 묶인 Claude 계정의 사용 한도 사실(WP-2401, 계정에 묶이지 않았으면 null)
+   * @param notRunningSince 담당 AI 가 살아 있지 않게 된 시각(WP-2753, 실행 설정 요약의 not_running_since — 살아 있거나 기록
+   *     없으면 null). 시작 안 함 기준 시각을 「들어간 시각」과 이 값 중 늦은 것으로 잡는 데 쓴다
    */
   public record AgentFacts(
       long id,
@@ -72,7 +75,8 @@ public final class UnresponsiveRules {
       List<String> issueKeys,
       String issueKey,
       Instant rowHeartbeatAt,
-      AgentAccountLimit limit) {
+      AgentAccountLimit limit,
+      @With Instant notRunningSince) {
     /** 키 목록을 불변으로(null 은 빈 목록). */
     public AgentFacts {
       issueKeys = issueKeys == null ? List.of() : List.copyOf(issueKeys);
@@ -81,6 +85,17 @@ public final class UnresponsiveRules {
     /** 이 이슈 일을 시작했는지 — 진행 행이 있고 SUBMITTED(시작 전)가 아니다. 시작 안 함 판정과 한도 대기 해제가 같은 기준을 쓴다(WP-2596). */
     public boolean started() {
       return rowState != null && !AgentWorkState.SUBMITTED.equals(rowState);
+    }
+
+    /**
+     * 시작 안 함을 세는 기준 시각(WP-2753) — 담당 AI 가 살아 있지 않고 꺼진 시각이 {@code enteredAt} 보다 늦으면 꺼진 시각, 아니면
+     * {@code enteredAt}. 꺼져 있던 AI 가 방문 중에 다시 꺼졌을 때 「깨운 뒤」 시간이 이미 꺼져 있던 때까지 쌓여 바로 반응 없음이 되지 않게, 꺼진
+     * 때부터 새로 센다. {@code enteredAt} 은 서비스가 한도 해제를 반영해 넘긴 기준일 수 있어 그대로 하한으로 쓴다.
+     */
+    public Instant pickupBase(Instant enteredAt) {
+      return !alive && notRunningSince != null && notRunningSince.isAfter(enteredAt)
+          ? notRunningSince
+          : enteredAt;
     }
   }
 
@@ -119,7 +134,8 @@ public final class UnresponsiveRules {
    *
    * <ul>
    *   <li>행 없음·SUBMITTED → 시작 안 함 후보: 담당 AI 가 살아 있으면({@code alive}, WP-2596) 얼마가 지나도 반응 있음(다른 일로 바빠
-   *       못 집었을 뿐), 살아 있지 않으면 들어간 시각 + pickup 이 지났을 때 반응 없음(PICKUP)
+   *       못 집었을 뿐), 살아 있지 않으면 기준 시각 + pickup 이 지났을 때 반응 없음(PICKUP) — 기준 시각은 들어간 시각과 꺼진 시각 중 늦은
+   *       것이다({@link AgentFacts#pickupBase}, WP-2753)
    *   <li>WORKING → 소식 없음 후보: 마지막 소식 + silence 가 지났고 (외부 AI 가 꺼짐 || managed 인데 이 이슈 키를 들고 있지 않음)
    *   <li>그 밖(SCHEDULED·WAITING·INPUT_REQUIRED·BLOCKED·AUTH_REQUIRED 등) → 반응 있음
    * </ul>
@@ -140,7 +156,7 @@ public final class UnresponsiveRules {
   private static Verdict judgeBase(AgentFacts f, Unresponsive u, Instant enteredAt, Instant now) {
     String state = f.rowState();
     if (!f.started()) {
-      if (enteredAt.plus(u.pickup()).isAfter(now)) {
+      if (f.pickupBase(enteredAt).plus(u.pickup()).isAfter(now)) {
         return Verdict.ofAlive();
       }
       // 살아 있는 AI 는 아직 못 집은 것이지 반응 없음이 아니다 — 큐에 일이 쌓여 바빠도 멈추지 않는다(WP-2596). 다만 계정이 사용 한도에 닿아
@@ -179,7 +195,8 @@ public final class UnresponsiveRules {
   }
 
   /**
-   * 반응 없음 AI 한 명의 까닭 문구(기획안 표). 경과 시간은 판정 기준 시각(시작 안 함은 들어간 시각, 소식 없음은 마지막 소식)부터 지금까지다.
+   * 반응 없음 AI 한 명의 까닭 문구(기획안 표). 경과 시간은 판정 기준 시각(시작 안 함은 들어간 시각과 꺼진 시각 중 늦은 것, 소식 없음은 마지막 소식)부터
+   * 지금까지다.
    *
    * <ul>
    *   <li>PICKUP 「담당 AI {이름} 깨운 뒤 {n}분 동안 시작 안 함 · 마지막 접속 {HH:mm}」
@@ -196,7 +213,7 @@ public final class UnresponsiveRules {
       case PICKUP ->
           who
               + "깨운 뒤 "
-              + Duration.between(enteredAt, now).toMinutes()
+              + Duration.between(f.pickupBase(enteredAt), now).toMinutes()
               + "분 동안 시작 안 함 · "
               + lastSeen(f);
       case PICKUP_BUSY ->

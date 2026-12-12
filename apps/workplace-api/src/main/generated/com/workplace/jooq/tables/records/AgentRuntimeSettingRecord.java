@@ -655,6 +655,24 @@ public class AgentRuntimeSettingRecord extends UpdatableRecordImpl<AgentRuntimeS
         return (OffsetDateTime) get(41);
     }
 
+    /**
+     * Setter for <code>public.agent_runtime_setting.not_running_since</code>.
+     * 살아 있음(desired RUN · phase RUNNING · 칸 안 막힘)이 아니게 된 것을 감시가 처음 본
+     * 시각(WP-2753). 살아 있으면 NULL — 감시 회차 시작에 기록·비운다
+     */
+    public void setNotRunningSince(OffsetDateTime value) {
+        set(42, value);
+    }
+
+    /**
+     * Getter for <code>public.agent_runtime_setting.not_running_since</code>.
+     * 살아 있음(desired RUN · phase RUNNING · 칸 안 막힘)이 아니게 된 것을 감시가 처음 본
+     * 시각(WP-2753). 살아 있으면 NULL — 감시 회차 시작에 기록·비운다
+     */
+    public OffsetDateTime getNotRunningSince() {
+        return (OffsetDateTime) get(42);
+    }
+
     // -------------------------------------------------------------------------
     // Primary key information
     // -------------------------------------------------------------------------
@@ -678,7 +696,7 @@ public class AgentRuntimeSettingRecord extends UpdatableRecordImpl<AgentRuntimeS
     /**
      * Create a detached, initialised AgentRuntimeSettingRecord
      */
-    public AgentRuntimeSettingRecord(Long tenantId, Long agentUserId, String templateName, String templateVersion, Long locationId, JSONB config, String desired, String applyMode, Long generation, Long observedGeneration, String phase, String observedMessage, Integer cpuMillicores, Long memoryBytes, OffsetDateTime startedAt, OffsetDateTime observedAt, String agentState, String agentIssueKey, OffsetDateTime agentNextCheckAt, OffsetDateTime agentReportedAt, Long updatedBy, OffsetDateTime createdAt, OffsetDateTime updatedAt, String[] agentIssueKeys, Boolean acceptNewWork, String runtimeImage, String runtimePluginVersion, Short slotLimit, String paneBlockedMessage, OffsetDateTime paneBlockedAt, Long paneBlockedGeneration, OffsetDateTime reportedPodStartedAt, OffsetDateTime paneBlockedPodStartedAt, Long failedGeneration, String observedPodUid, String previousPodUid, String agentReportedPodUid, OffsetDateTime agentReportedPodStartedAt, String paneBlockedPodUid, String basislessPodUid, OffsetDateTime basislessMarkedAt, OffsetDateTime basislessPodStartedRaw) {
+    public AgentRuntimeSettingRecord(Long tenantId, Long agentUserId, String templateName, String templateVersion, Long locationId, JSONB config, String desired, String applyMode, Long generation, Long observedGeneration, String phase, String observedMessage, Integer cpuMillicores, Long memoryBytes, OffsetDateTime startedAt, OffsetDateTime observedAt, String agentState, String agentIssueKey, OffsetDateTime agentNextCheckAt, OffsetDateTime agentReportedAt, Long updatedBy, OffsetDateTime createdAt, OffsetDateTime updatedAt, String[] agentIssueKeys, Boolean acceptNewWork, String runtimeImage, String runtimePluginVersion, Short slotLimit, String paneBlockedMessage, OffsetDateTime paneBlockedAt, Long paneBlockedGeneration, OffsetDateTime reportedPodStartedAt, OffsetDateTime paneBlockedPodStartedAt, Long failedGeneration, String observedPodUid, String previousPodUid, String agentReportedPodUid, OffsetDateTime agentReportedPodStartedAt, String paneBlockedPodUid, String basislessPodUid, OffsetDateTime basislessMarkedAt, OffsetDateTime basislessPodStartedRaw, OffsetDateTime notRunningSince) {
         super(AgentRuntimeSetting.AGENT_RUNTIME_SETTING);
 
         setTenantId(tenantId);
@@ -723,6 +741,7 @@ public class AgentRuntimeSettingRecord extends UpdatableRecordImpl<AgentRuntimeS
         setBasislessPodUid(basislessPodUid);
         setBasislessMarkedAt(basislessMarkedAt);
         setBasislessPodStartedRaw(basislessPodStartedRaw);
+        setNotRunningSince(notRunningSince);
         resetTouchedOnNotNull();
     }
 }

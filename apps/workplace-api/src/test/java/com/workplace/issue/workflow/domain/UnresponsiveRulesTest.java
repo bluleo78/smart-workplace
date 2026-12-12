@@ -118,7 +118,7 @@ class UnresponsiveRulesTest {
     AgentFacts f =
         new AgentFacts(
             7L, "봇", true, false, null, "WORKING", ENTERED, false, false, List.of(), "WP-9", null,
-            null);
+            null, null);
     Verdict v = judge(f, Duration.ofMinutes(61));
     assertThat(UnresponsiveRules.message(f, v, ENTERED, ENTERED.plus(Duration.ofMinutes(61))))
         .endsWith("· 마지막 접속 없음");
@@ -175,13 +175,14 @@ class UnresponsiveRulesTest {
             List.of(),
             "WP-9",
             null,
+            null,
             null);
     assertThat(judge(submitted, Duration.ofMinutes(10)).unresponsive()).isFalse();
     // 꺼짐으로 보지 않으므로 비managed 내부 AI 의 긴 작업 중은 소식 없음이 아니다.
     AgentFacts working =
         new AgentFacts(
             7L, "봇", false, false, null, "WORKING", ENTERED, true, false, List.of(), "WP-9", null,
-            null);
+            null, null);
     assertThat(judge(working, Duration.ofHours(10)).unresponsive()).isFalse();
   }
 
@@ -201,6 +202,7 @@ class UnresponsiveRulesTest {
             false,
             List.of(),
             "WP-9",
+            null,
             null,
             null);
     assertThat(judge(f, Duration.ofMinutes(59)).unresponsive()).isFalse();
@@ -283,7 +285,8 @@ class UnresponsiveRulesTest {
   /** 오프라인 외부 AI 의 WORKING 행 — 행 갱신·하트비트 시각만 바꾼다. */
   private static AgentFacts wh(Instant rowAt, Instant beat) {
     return new AgentFacts(
-        7L, "봇", true, false, SEEN, "WORKING", rowAt, false, false, List.of(), "WP-9", beat, null);
+        7L, "봇", true, false, SEEN, "WORKING", rowAt, false, false, List.of(), "WP-9", beat, null,
+        null);
   }
 
   /** 계정 한도 사실 — 상태만 바꿔 쓴다. */
@@ -306,7 +309,8 @@ class UnresponsiveRulesTest {
         f.issueKeys(),
         f.issueKey(),
         f.rowHeartbeatAt(),
-        limit);
+        limit,
+        f.notRunningSince());
   }
 
   @Test
@@ -374,6 +378,66 @@ class UnresponsiveRulesTest {
     assertThat(v.rule()).isEqualTo(UnresponsiveRules.PICKUP);
   }
 
+  @Test
+  @DisplayName("꺼진 시각이 들어간 시각보다 늦으면 꺼진 시각부터 센다 — 꺼진 지 10분이면 반응 있음(WP-2753)")
+  void notRunningSince_laterThanEntered_countsFromIt() {
+    AgentFacts f =
+        external("SUBMITTED", false, false, List.of())
+            .withNotRunningSince(ENTERED.plus(Duration.ofMinutes(40)));
+    assertThat(judge(f, Duration.ofMinutes(50)).alive()).isTrue();
+    // 꺼진 시각 + 30분 = 70분 — 경계(이상)에서 PICKUP
+    assertThat(judge(f, Duration.ofMinutes(69)).alive()).isTrue();
+    assertThat(judge(f, Duration.ofMinutes(70)).rule()).isEqualTo(UnresponsiveRules.PICKUP);
+  }
+
+  @Test
+  @DisplayName("꺼진 시각부터 30분이 지나면 PICKUP 이고 문구도 꺼진 시각부터 센다(WP-2753)")
+  void notRunningSince_pickupAndMessageCountFromIt() {
+    AgentFacts f =
+        external("SUBMITTED", false, false, List.of())
+            .withNotRunningSince(ENTERED.plus(Duration.ofMinutes(40)));
+    Instant now = ENTERED.plus(Duration.ofMinutes(71));
+    Verdict v = UnresponsiveRules.judge(f, U, ENTERED, now);
+    assertThat(v.unresponsive()).isTrue();
+    assertThat(v.rule()).isEqualTo(UnresponsiveRules.PICKUP);
+    assertThat(v.threshold()).isEqualTo(Duration.ofMinutes(30));
+    assertThat(UnresponsiveRules.message(f, v, ENTERED, now))
+        .isEqualTo("담당 AI 봇 깨운 뒤 31분 동안 시작 안 함 · 마지막 접속 08:55");
+  }
+
+  @Test
+  @DisplayName("꺼진 시각 기록이 없으면(null) 들어간 시각부터 센다 — 지금과 같음(WP-2753)")
+  void notRunningSince_null_countsFromEntered() {
+    AgentFacts f = external("SUBMITTED", false, false, List.of()).withNotRunningSince(null);
+    assertThat(judge(f, Duration.ofMinutes(31)).rule()).isEqualTo(UnresponsiveRules.PICKUP);
+    assertThat(judge(f, Duration.ofMinutes(29)).alive()).isTrue();
+  }
+
+  @Test
+  @DisplayName("꺼진 시각이 들어간 시각보다 이르면 들어간 시각부터 센다(WP-2753)")
+  void notRunningSince_earlierThanEntered_countsFromEntered() {
+    AgentFacts f =
+        external("SUBMITTED", false, false, List.of())
+            .withNotRunningSince(ENTERED.minus(Duration.ofMinutes(10)));
+    assertThat(judge(f, Duration.ofMinutes(29)).alive()).isTrue();
+    Instant now = ENTERED.plus(Duration.ofMinutes(31));
+    Verdict v = UnresponsiveRules.judge(f, U, ENTERED, now);
+    assertThat(v.rule()).isEqualTo(UnresponsiveRules.PICKUP);
+    assertThat(UnresponsiveRules.message(f, v, ENTERED, now))
+        .isEqualTo("담당 AI 봇 깨운 뒤 31분 동안 시작 안 함 · 마지막 접속 08:55");
+  }
+
+  @Test
+  @DisplayName("살아 있는 AI 는 꺼진 시각을 보지 않는다 — 한도 대기 기준은 들어간 시각부터(WP-2753)")
+  void notRunningSince_ignoredWhenAlive() {
+    AgentFacts f =
+        withLimit(
+            external("SUBMITTED", true, true, List.of())
+                .withNotRunningSince(ENTERED.plus(Duration.ofMinutes(40))),
+            limit("LIMIT_REACHED"));
+    assertThat(judge(f, Duration.ofMinutes(31)).limitWait()).isTrue();
+  }
+
   private static Verdict judge(AgentFacts f, Duration elapsed) {
     return UnresponsiveRules.judge(f, U, ENTERED, ENTERED.plus(elapsed));
   }
@@ -382,19 +446,20 @@ class UnresponsiveRulesTest {
   private static AgentFacts external(
       String state, boolean online, boolean alive, List<String> keys) {
     return new AgentFacts(
-        7L, "봇", true, online, SEEN, state, ENTERED, alive, false, keys, "WP-9", null, null);
+        7L, "봇", true, online, SEEN, state, ENTERED, alive, false, keys, "WP-9", null, null, null);
   }
 
   /** 내부 AI — 접속 개념이 없고 늘 살아 있다. */
   private static AgentFacts internal(String state) {
     return new AgentFacts(
-        7L, "봇", false, false, null, state, ENTERED, true, false, List.of(), "WP-9", null, null);
+        7L, "봇", false, false, null, state, ENTERED, true, false, List.of(), "WP-9", null, null,
+        null);
   }
 
   /** managed 외부 AI(Works 가 띄움). */
   private static AgentFacts managed(
       String state, boolean online, boolean alive, List<String> keys, String issueKey) {
     return new AgentFacts(
-        7L, "봇", true, online, SEEN, state, ENTERED, alive, true, keys, issueKey, null, null);
+        7L, "봇", true, online, SEEN, state, ENTERED, alive, true, keys, issueKey, null, null, null);
   }
 }
