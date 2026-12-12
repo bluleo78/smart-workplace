@@ -141,6 +141,92 @@ describe('캘린더 일정 상세의 닫기 히스토리(WP-208)', () => {
     expect(screen.queryByTestId('calendar-event-dialog')).not.toBeInTheDocument()
     expect(screen.getByTestId('calendar-view-month')).toBeInTheDocument()
   })
+
+  // WP-2764: 404·403 만 「없음」이다 — 5xx·네트워크 같은 일시 오류는 일정이 있는데 잠시 못 가져온 것이라 다르게 안내하고 「다시 시도」를 둔다.
+  // 어느 쪽이든 eventId 는 지운다(남기면 다음 일정 탭이 replace 가 되어 닫기 -1 로 캘린더를 떠난다).
+  const TRANSIENT = '일정을 불러오지 못했습니다. 잠시 후 다시 시도해 주세요'
+  const NOT_FOUND = '일정을 찾을 수 없거나 접근 권한이 없습니다'
+
+  test.each([
+    ['502', () => HttpResponse.json({ message: 'bad gateway' }, { status: 502 })],
+    ['네트워크 오류', () => HttpResponse.error()],
+  ])('%s 로 실패하면 일시 오류 토스트가 남고 eventId 를 지우며 일정 탭 후 닫아도 캘린더에 남는다', async (_name, respond) => {
+    const { user, location } = await renderCalendar(
+      { events: [EVENT] },
+      { path: '/apps', handlers: [http.get('/api/v1/calendar/events/999', respond)] },
+    )
+    await pushInApp('/calendar?eventId=999')
+    expect(await screen.findByText(TRANSIENT)).toBeInTheDocument()
+    expect(screen.queryByText(NOT_FOUND)).not.toBeInTheDocument()
+    await waitFor(() => expect(location()).toBe('/calendar'))
+    // 토스트가 곧바로 거둬지면 「다시 시도」를 누를 수 없다 — 라이브에서 정리 함수의 dismiss 가 새 토스트를 지웠다(그 증상을 지킨다).
+    await new Promise((r) => setTimeout(r, 300))
+    expect(screen.getByText(TRANSIENT)).toBeInTheDocument()
+    expect(document.querySelector('[data-sonner-toast][data-removed="true"]')).toBeNull()
+    expect(screen.queryByTestId('calendar-event-dialog')).not.toBeInTheDocument()
+
+    // 일시 오류 → 다른 일정 열기 → 취소 — 캘린더에 남는다(/apps 로 빠지지 않는다).
+    await user.click(await screen.findByTestId('calendar-event-42'))
+    await user.click(within(await screen.findByTestId('calendar-event-dialog')).getByRole('button', { name: '취소' }))
+    await waitFor(() => expect(location()).toBe('/calendar'))
+    expect(screen.queryByTestId('calendar-event-dialog')).not.toBeInTheDocument()
+  })
+
+  test('일시 오류 토스트의 다시 시도는 같은 일정을 다시 조회해 열고, 닫으면 처음 링크처럼 출발 화면으로 돌아간다', async () => {
+    let calls = 0
+    const { user, location } = await renderCalendar(
+      { events: [EVENT] },
+      {
+        path: '/apps',
+        handlers: [
+          http.get('/api/v1/calendar/events/999', () => {
+            calls += 1
+            // 첫 조회만 일시 오류 — 다시 시도의 재조회는 성공한다.
+            if (calls === 1) return HttpResponse.json({ message: 'bad gateway' }, { status: 502 })
+            return HttpResponse.json(calendarEvent({ id: 999, title: '재조회 일정', startsAt: '2026-06-11T01:00:00Z', endsAt: '2026-06-11T02:00:00Z' }))
+          }),
+        ],
+      },
+    )
+    await pushInApp('/calendar?eventId=999')
+    await user.click(await screen.findByRole('button', { name: '다시 시도' }))
+    expect(await screen.findByTestId('calendar-event-dialog')).toBeInTheDocument()
+    expect(location()).toBe('/calendar?eventId=999')
+    expect(calls).toBeGreaterThanOrEqual(2)
+    // 다시 시도는 처음 들어온 딥링크와 같은 모양(마크 없는 진입)으로 다시 건다 — 닫으면 처음 링크가 성공했을 때처럼 출발 화면(-1)으로 간다.
+    await user.click(within(screen.getByTestId('calendar-event-dialog')).getByRole('button', { name: '취소' }))
+    await waitFor(() => expect(location()).toBe('/apps'))
+    expect(screen.queryByTestId('calendar-event-dialog')).not.toBeInTheDocument()
+  })
+
+  test('일시 오류 토스트가 떠 있는 동안 다른 일정을 열면 토스트를 거두고, 그 뒤 낡은 다시 시도는 없다', async () => {
+    const { user, location } = await renderCalendar(
+      { events: [EVENT] },
+      { path: '/apps', handlers: [http.get('/api/v1/calendar/events/999', () => HttpResponse.json({ message: 'bad gateway' }, { status: 502 }))] },
+    )
+    await pushInApp('/calendar?eventId=999')
+    expect(await screen.findByText(TRANSIENT)).toBeInTheDocument()
+    await waitFor(() => expect(location()).toBe('/calendar'))
+    await user.click(await screen.findByTestId('calendar-event-42'))
+    await screen.findByTestId('calendar-event-dialog')
+    await waitFor(() => expect(screen.queryByText(TRANSIENT)).not.toBeInTheDocument())
+    // 열어 둔 일정은 그대로다(낡은 토스트가 주소를 덮어쓰지 않는다).
+    expect(location()).toBe('/calendar?eventId=42')
+  })
+
+  test('403 이면 일시 오류가 아니라 찾을 수 없음 안내이고 eventId 를 지운다', async () => {
+    const { location } = await renderCalendar(
+      { events: [EVENT] },
+      {
+        path: '/apps',
+        handlers: [http.get('/api/v1/calendar/events/999', () => HttpResponse.json({ message: 'forbidden' }, { status: 403 }))],
+      },
+    )
+    await pushInApp('/calendar?eventId=999')
+    expect(await screen.findByText(NOT_FOUND)).toBeInTheDocument()
+    expect(screen.queryByText(TRANSIENT)).not.toBeInTheDocument()
+    await waitFor(() => expect(location()).toBe('/calendar'))
+  })
 })
 
 describe('바깥 화면에서 연 일정(마크 없는 진입)', () => {
