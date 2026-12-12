@@ -486,3 +486,14 @@ describe('팀 공간 ⋯ 메뉴', () => {
     expect(screen.queryByTestId('drive-member-add-trigger')).not.toBeInTheDocument()
   })
 })
+
+// WP-2767 리뷰 후속 — 「팀 공간 만들기」 단추는 박스가 이미 24px 라 터치 영역은 사방 5px(TIGHT)만 넓힌다.
+// 10px(COARSE)면 머리 줄 아래 첫 공간 행 위쪽을 덮는다. ::after 기하는 jsdom 이 못 재므로 클래스로 지킨다.
+describe('팀 공간 만들기 단추 터치 영역 (WP-2767)', () => {
+  test('터치 영역은 TIGHT(사방 5px)이고 COARSE(10px)가 아니다', async () => {
+    renderScreen(<DriveSidebar />, { path: '/drive', handlers: driveHandlers({ space: null }) })
+    const btn = await screen.findByRole('button', { name: '팀 공간 만들기' })
+    expect(btn.className).toContain('pointer-coarse:after:-inset-[5px]')
+    expect(btn.className).not.toContain('pointer-coarse:after:-inset-2.5')
+  })
+})

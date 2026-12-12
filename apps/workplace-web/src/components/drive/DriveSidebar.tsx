@@ -37,7 +37,7 @@ import { useSingleLineEnter } from '@/hooks/useSingleLineEnter'
 import { extractApiError } from '@/lib/api-error'
 import { canManageDriveSpace, hasDriveSpaceMembers, partitionSpaces,spaceDisplayName } from '@/lib/driveSpaces'
 import { formatFileSize } from '@/lib/formatters'
-import { HIT_AREA_COARSE } from '@/lib/hitArea'
+import { HIT_AREA_COARSE_TIGHT } from '@/lib/hitArea'
 import { failedWithoutData } from '@/lib/queryFailure'
 import { SELECTED_NAV_CLASS } from '@/lib/selectionStyles'
 import { cn } from '@/lib/utils'
@@ -349,7 +349,8 @@ export function DriveSidebar() {
             onClick={() => setSpaceDialogOpen(true)}
             // 16px 아이콘만 있는 버튼 — 터치에서는 눌림 영역만 넓힌다(WP-734).
             // WP-2767: WCAG 2.5.8 최소 타겟 24px — 박스를 size-6 으로 키우고 음수 여백(-my-1 -mr-1)으로 상쇄해 「공간」 머리 줄 높이는 그대로 둔다.
-            className={`inline-flex size-6 -my-1 -mr-1 items-center justify-center rounded text-muted-foreground hover:text-foreground ${HIT_AREA_COARSE}`}
+            // 박스가 이미 24px 라 터치 영역은 사방 5px(TIGHT)만 넓힌다 — 10px 면 아래 첫 공간 행 위쪽을 덮는다.
+            className={`inline-flex size-6 -my-1 -mr-1 items-center justify-center rounded text-muted-foreground hover:text-foreground ${HIT_AREA_COARSE_TIGHT}`}
           >
             <Plus className="h-4 w-4" />
           </button>
