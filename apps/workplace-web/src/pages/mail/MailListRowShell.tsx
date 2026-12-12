@@ -47,6 +47,8 @@ export function MailListRowShell({
   subject: string
   preview: string
 }) {
+  // WP-2742: 제목 칸은 truncate 로 뒷부분이 잘리므로, 마우스를 올리면 전체 글을 읽게 칸 글과 같은 글(제목 없으면 「(제목 없음)」)을 title 로 붙인다.
+  const subjectText = mailSubjectText(subject)
   return (
     <div
       data-testid={testId}
@@ -94,7 +96,9 @@ export function MailListRowShell({
           </DropdownMenuContent>
         </DropdownMenu>
       </span>
-      <span className={cn('truncate text-sm', !hasMailSubject(subject) && 'text-muted-foreground')}>{mailSubjectText(subject)}</span>
+      <span title={subjectText} className={cn('truncate text-sm', !hasMailSubject(subject) && 'text-muted-foreground')}>
+        {subjectText}
+      </span>
       {preview && (
         <span aria-hidden="true" className="truncate text-xs text-muted-foreground">
           {preview}

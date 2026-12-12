@@ -301,8 +301,11 @@ function MessageRow({
 }) {
   const navigate = useNavigate()
   const [menuAt, setMenuAt] = useState<RowLinkMenuAnchor | null>(null)
+  // WP-2742: 보낸사람·제목 칸 글 — 말줄임으로 잘린 뒷부분을 읽게 칸의 title 에도 같은 글을 쓴다(칸·title 이 어긋나지 않게 한 번만 계산).
+  const fromLabel = m.fromName || m.fromAddress || '(보낸사람 없음)'
+  const displaySubject = mailDisplaySubject(m)
   // WP-2542 끌어 옮기기 — 끌기가 켜진 보기(데스크톱·옮길 곳 있는 보기)에서만 포인터 리스너가 붙는다. 끌기 중 원본 행은 흐려진다.
-  const { setNodeRef: setDragRef, dragListeners, dragClass } = useMailRowDrag({ id: m.id, subject: mailDisplaySubject(m) })
+  const { setNodeRef: setDragRef, dragListeners, dragClass } = useMailRowDrag({ id: m.id, subject: displaySubject })
   // WP-146: 회신필요 판정은 행마다 한 번만 계산. 서버 메일함 보기에서는 AI 배지를 모두 끈다(WP-961).
   const needsReply = aiSignalsVisible && isNeedsReply(m)
   const aiCategory = aiSignalsVisible ? m.aiCategory : null
@@ -365,7 +368,7 @@ function MessageRow({
             <input
               type="checkbox"
               data-testid={`mail-row-select-${m.id}`}
-              aria-label={`${m.fromName || m.fromAddress || '(보낸사람 없음)'} ${mailDisplaySubject(m)} 메일 선택`}
+              aria-label={`${fromLabel} ${displaySubject} 메일 선택`}
               checked={checked}
               // 상태는 onClick 이 바꾼다(Shift 여부를 알아야 해서) — 제어 입력이 요구하는 onChange 는 빈 함수.
               onChange={() => {}}
@@ -387,17 +390,19 @@ function MessageRow({
             data-testid={`mail-row-open-${m.id}`}
             // a11y(#699): 발신자+제목만으로 accessible name 구성 — 스니펫/AI배지/날짜까지 섞이면 장문화되어 SR 청취성 저하(WCAG 1.3.1/4.1.2).
             // WP-1325: 외부 메일은 이름 뒤에 「외부」를 붙여 화면 읽기 프로그램에도 태그와 같은 정보를 준다.
-            aria-label={`${m.fromName || m.fromAddress || '(보낸사람 없음)'}${m.externalSender ? ' (외부)' : ''} ${mailDisplaySubject(m)}${m.confidential ? ' (기밀)' : ''}`}
+            aria-label={`${fromLabel}${m.externalSender ? ' (외부)' : ''} ${displaySubject}${m.confidential ? ' (기밀)' : ''}`}
             aria-current={open ? 'true' : undefined}
             className="flex min-w-0 flex-1 items-center gap-1.5 text-left outline-none"
           >
+            {/* WP-2742: 말줄임(truncate)으로 잘린 긴 이름의 뒷부분을 마우스를 올려 읽게 칸 글과 같은 title 을 붙인다. */}
             <span
+              title={fromLabel}
               className={cn(
                 'min-w-0 truncate text-sm',
                 m.seen ? 'text-foreground' : 'font-semibold',
               )}
             >
-              {m.fromName || m.fromAddress || '(보낸사람 없음)'}
+              {fromLabel}
             </span>
             {/* WP-1325: 외부 메일만 「외부」 태그 — Outlook·Gmail 처럼 내부 메일은 표시하지 않아 목록을 덜 시끄럽게 하고 외부를 눈에 띄게 한다.
                 외부 = 보낸 사람이 이 워크스페이스 구성원이 아님(서버 판정, 도메인 추정 없음). */}
@@ -446,9 +451,10 @@ function MessageRow({
             {formatReceivedAt(m.receivedAt)}
           </span>
         </span>
-        <span className={cn('truncate text-sm', m.seen ? 'text-muted-foreground' : 'font-medium')}>
+        {/* WP-2742: 말줄임으로 잘린 긴 제목을 마우스로 읽게 칸 글(머리말을 뺀 표시 제목)과 같은 title 을 붙인다. */}
+        <span title={displaySubject} className={cn('truncate text-sm', m.seen ? 'text-muted-foreground' : 'font-medium')}>
           {/* WP-2030: 받은 기밀 메일은 서버가 붙인 「[기밀]」 머리말을 빼고 아래 배지로 보인다. */}
-          {mailDisplaySubject(m)}
+          {displaySubject}
         </span>
         {m.snippet && (
           <span
