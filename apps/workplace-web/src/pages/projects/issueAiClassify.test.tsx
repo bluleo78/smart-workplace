@@ -4,8 +4,9 @@
 // 브라우저 없이 판정되므로 e2e/pages/issues/issue-ai-classify.spec.ts 에서 옮겼다(그 spec 은 지웠다).
 // 이슈 목록·상세 화면 배선은 각 화면 spec 의 @wiring 이 지킨다. 적용 결과 → 토스트 문구 규칙은 lib/aiClassifyResult.test.ts 몫이다.
 // 제안 유형이 상위를 풀 때 유형 PATCH 를 스킵하고 토스트에 이유를 덧붙이는지(WP-2097)는 편집 속성 레일 테스트가 본다.
-import { screen, waitFor, within } from '@testing-library/react'
+import { fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { http, HttpResponse } from 'msw'
+import { useState } from 'react'
 import { expect, test, vi } from 'vitest'
 
 import { openIssueDetailScreen } from '@/test/kits/projects/issueDetailScreen'
@@ -396,4 +397,87 @@ test('편집 속성 레일 — 적용된 제안이 하나도 없어도 유형 �
   expect(screen.queryByText('AI 제안을 적용했습니다')).not.toBeInTheDocument()
   // 이유 서브텍스트는 그대로 채워져 있다 — 왜 건너뛰었는지도 함께 보인다.
   expect(screen.getByTestId('ai-classify-reason')).toHaveTextContent('500 오류')
+})
+
+/** 프로젝트 하나의 하위 조회 핸들러 — 유형·라벨은 값, 나머지(멤버·컴포넌트 등)는 빈 목록. */
+function projectHandlers(key: string, types: ReturnType<typeof systemTypes>) {
+  return [
+    http.get(`/api/v1/projects/${key}/types`, () => HttpResponse.json(types)),
+    http.get(`/api/v1/projects/${key}/labels`, () => HttpResponse.json(LABELS)),
+    http.get(`/api/v1/projects/${key}`, () => HttpResponse.json(createProject({ key, type: 'TEAM' }))),
+    http.get(`/api/v1/projects/${key}/:sub`, () => HttpResponse.json([])),
+  ]
+}
+
+/** 대화상자의 projectKey 를 버튼으로 바꿀 수 있는 하네스 — renderScreen 의 rerender 는 공급자를 떨구므로 상태를 안에서 쥔다. */
+function ProjectSwitchHarness() {
+  const [key, setKey] = useState(KEY)
+  return (
+    <>
+      <button type="button" onClick={() => setKey('OTHER')}>프로젝트 바꾸기</button>
+      <IssueCreateDialog projectKey={key} open onOpenChange={() => {}} />
+    </>
+  )
+}
+
+// WP-2780: 「AI 제안 받기」 응답이 오기 전에 창 안에서 프로젝트를 바꾸면, 늦게 온 응답(옛 프로젝트 기준 유형·우선순위·이유)이
+// 새 프로젝트 폼에 그대로 적용되던 결함. 늦은 응답은 버려져야 하고 새 프로젝트 폼은 기본값 그대로여야 한다.
+test('생성 대화상자 — AI 제안 응답 전에 프로젝트를 바꾸면 늦게 온 응답은 새 프로젝트 폼에 적용되지 않는다(WP-2780)', async () => {
+  // OTHER 의 유형은 TEST 와 이름은 같고 id 만 다르다(+1000) — 옛 프로젝트 목록으로 맞춘 값이 새 폼에 들어가면 id 로 드러난다.
+  const otherTypes = systemTypes().map((t) => ({ ...t, id: t.id + 1000 }))
+  const otherTaskId = otherTypes.find((t) => t.name === 'TASK')!.id
+  // 테스트가 쥐고 있다가 푸는 문 — 분류 요청이 서버에 닿은 뒤에도 응답을 늦춘다.
+  let release!: () => void
+  const gate = new Promise<void>((resolve) => { release = resolve })
+  let arrived!: () => void
+  const requestArrived = new Promise<void>((resolve) => { arrived = resolve })
+  let otherTypesServed!: () => void
+  const otherTypesLoaded = new Promise<void>((resolve) => { otherTypesServed = resolve })
+  const creates: Record<string, unknown>[] = []
+
+  const { user } = renderScreen(<ProjectSwitchHarness />, {
+    path: `/projects/${KEY}`,
+    handlers: [
+      http.post(`/api/v1/projects/${KEY}/issues/ai-classify`, async () => {
+        arrived()
+        await gate
+        return HttpResponse.json({ type: 'BUG', priority: 'HIGH', labels: [], reason: 'X 프로젝트 제안' })
+      }),
+      ...projectHandlers(KEY, systemTypes()),
+      // OTHER 유형 목록을 내준 시점을 알린다 — 새 폼 기본값(TASK)이 채워질 때를 가늠하는 기준.
+      http.get('/api/v1/projects/OTHER/types', () => {
+        otherTypesServed()
+        return HttpResponse.json(otherTypes)
+      }),
+      ...projectHandlers('OTHER', otherTypes),
+      http.post('/api/v1/projects/OTHER/issues', async ({ request }) => {
+        creates.push((await request.json()) as Record<string, unknown>)
+        return HttpResponse.json(createIssue({ projectKey: 'OTHER', title: '제목' }))
+      }),
+    ],
+  })
+  const dialog = await screen.findByRole('dialog', {}, { timeout: SCREEN_LOAD_TIMEOUT })
+  const aiBtn = await within(dialog).findByTestId('ai-classify-btn')
+  await user.click(within(dialog).getByLabelText(/^제목/))
+  await user.paste('제목')
+  await user.click(aiBtn)
+  // 분류 요청이 서버에 닿았지만 응답은 아직 — 이 사이에 프로젝트를 바꾼다.
+  await requestArrived
+  // 모달이 바깥을 inert 로 막아 접근성 트리·포인터 클릭이 닿지 않는다 — 하네스 단추는 글자로 찾아 직접 클릭 이벤트를 보낸다.
+  fireEvent.click(screen.getByText('프로젝트 바꾸기'))
+  // OTHER 유형 목록이 와서 폼 기본값(TASK)을 채울 때까지 — 유형 칸이 「태스크」로 보인다.
+  await otherTypesLoaded
+  await waitFor(() => expect(dialog.querySelector('#issue-type')).toHaveTextContent('태스크'))
+
+  // 이제 옛 프로젝트의 응답을 푼다 — 요청이 끝나 버튼이 다시 활성(분석 중 해제)이 될 때까지 기다린다.
+  release()
+  await waitFor(() => expect(within(dialog).getByTestId('ai-classify-btn')).toBeEnabled())
+
+  // 늦은 응답은 새 폼에 들어가지 않는다 — 이유 없음, 우선순위는 기본 MID(보통).
+  expect(within(dialog).queryByTestId('ai-classify-reason')).not.toBeInTheDocument()
+  expect(dialog.querySelector('#issue-priority')).toHaveTextContent('보통')
+  // 만든 payload 도 OTHER 의 TASK id + MID — TEST 목록 기준 값(BUG·HIGH)이 실리지 않는다.
+  await user.click(within(dialog).getByRole('button', { name: '생성' }))
+  await waitFor(() => expect(creates).toHaveLength(1))
+  expect(creates[0]).toMatchObject({ typeId: otherTaskId, priority: 'MID' })
 })
