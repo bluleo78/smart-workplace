@@ -146,13 +146,13 @@ export function RenameChannelModal({
             // 활성인 안내만 잇는다 — 없는 id 를 가리키지 않게(필수·길이 안내·서버 오류 중 있는 것만 함께).
             aria-describedby={describedBy}
           />
-          {/* 이름이 비면 필요한 입력을 알리는 안내 — 오류색·aria-invalid 는 쓰지 않는다(WP-2773). */}
+          <ChannelNameLimitHint name={name} id={limitHint.id} testIdPrefix="rename-channel-name" />
+          {/* 이름이 비면 필요한 입력을 알리는 안내 — 오류색·aria-invalid 는 쓰지 않는다(WP-2773). 글자 수 안내 아래에 둬 채널 만들기 창과 순서를 맞춘다. */}
           {nameMissing && (
             <p id={requiredHintId} data-testid="rename-channel-name-required" className="text-sm text-muted-foreground">
               이름을 입력하세요.
             </p>
           )}
-          <ChannelNameLimitHint name={name} id={limitHint.id} testIdPrefix="rename-channel-name" />
           <FormError id="rename-channel-name-error" data-testid="rename-channel-name-error">
             {nameError}
           </FormError>
