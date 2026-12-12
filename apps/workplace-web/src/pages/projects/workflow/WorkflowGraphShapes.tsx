@@ -176,6 +176,8 @@ function NodeCard({ data, selected }: { data: FlowNodeData; selected: boolean })
   const marks = (askHost || ask ? 1 : 0) + (problem ? 1 : 0)
   // 담당 줄은 접근 이름(nodeAriaLabel)과 같은 함수로 만들어 화면 글자와 스크린리더 이름이 어긋나지 않게 한다(WP-2052)
   const actor = nodeActorLabel(node, roleName)
+  // 이름 글자와 호버 툴팁이 같은 값을 쓰게 한 자리에서만 고른다(WP-2750)
+  const label = node.name ?? node.key
   return (
     <div
       data-shape="card"
@@ -188,7 +190,7 @@ function NodeCard({ data, selected }: { data: FlowNodeData; selected: boolean })
       <div className="flex min-w-0 flex-col justify-center overflow-hidden">
         <div className={cn('flex min-w-0 items-center gap-2 font-medium', ask === 'waiting' ? 'pr-20' : marks === 1 ? 'pr-5' : marks === 2 && 'pr-10')}>
           <NodeKindIcon type={node.type} />
-          <span className="truncate">{node.name ?? node.key}</span>
+          <span className="truncate" title={label}>{label}</span>
           <PaintMark paint={paint} />
         </div>
         {(actor || commonRecovery || duration) && (
@@ -217,6 +219,8 @@ function NodeQuestionPill({ data, selected }: { data: FlowNodeData; selected: bo
   const size = nodeSize(node, { question: true })
   // 오른쪽 위 표식 수 — 이름이 그 밑으로 들어가지 않게 그만큼 비운다(카드와 같은 규칙)
   const marks = (askHost ? 1 : 0) + (problem ? 1 : 0)
+  // 이름 글자와 호버 툴팁이 같은 값을 쓰게 한 자리에서만 고른다(WP-2750)
+  const label = node.name ?? node.key
   return (
     <div
       data-shape="pill"
@@ -229,7 +233,7 @@ function NodeQuestionPill({ data, selected }: { data: FlowNodeData; selected: bo
     >
       <SideHandles />
       <NodeKindIcon type={node.type} className="size-3.5 shrink-0" />
-      <span className="min-w-0 truncate">{node.name ?? node.key}</span>
+      <span className="min-w-0 truncate" title={label}>{label}</span>
       {/* ✓/×·머문 시간은 흐름 밖에 얹는다 — 알약 폭이 이름에 딱 맞아 줄 안에 두면 이름이 잘린다(WP-2237) */}
       <PaintMark paint={paint} className={FLOATING_MARK_CLASS} />
       <DurationText duration={duration} since={durationSince} className={cn(FLOATING_DURATION_CLASS, 'left-1/2 -translate-x-1/2')} />
