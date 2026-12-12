@@ -263,7 +263,7 @@ describe('캘린더 일정 상세의 닫기 히스토리(WP-208)', () => {
   const CACHED = calendarEvent({ id: 999, title: '캐시될 일정', startsAt: '2026-06-11T01:00:00Z', endsAt: '2026-06-11T02:00:00Z' })
 
   /** 첫 조회는 200(캐시를 채운다), 두 번째부터는 second 가 응답하게 하고 한 번 열었다 닫은 상태로 만든다. */
-  async function openOnceThenClose(second: () => Response) {
+  async function openOnceThenClose(second: () => Response, opts?: { keepFresh?: boolean }) {
     let calls = 0
     const rendered = await renderCalendar(
       { events: [EVENT] },
@@ -289,10 +289,13 @@ describe('캘린더 일정 상세의 닫기 히스토리(WP-208)', () => {
     await rendered.user.click(within(await screen.findByTestId('calendar-event-dialog')).getByRole('button', { name: '취소' }))
     await waitFor(() => expect(screen.queryByTestId('calendar-event-dialog')).not.toBeInTheDocument())
     await waitFor(() => expect(rendered.location()).toBe('/calendar'))
-    // 캐시는 남기되 낡은 것으로 만든다(앱 기본 staleTime 30초가 지난 뒤의 재진입) — 안 그러면 신선한 캐시를 그대로 써 재조회가 없다.
-    await act(async () => {
-      await rendered.queryClient.invalidateQueries({ predicate: (q) => (q.state.data as { id?: number } | undefined)?.id === 999, refetchType: 'none' })
-    })
+    // 기본은 캐시를 낡은 것으로 만든다(앱 기본 staleTime 30초가 지난 뒤의 재진입). keepFresh(WP-2789)면 낡게 만들지 않고
+    // 30초 안 재진입(캐시가 신선한 채)을 재현한다 — 딥링크 조회가 staleTime 0 이라 두 경우 모두 재조회해야 한다.
+    if (!opts?.keepFresh) {
+      await act(async () => {
+        await rendered.queryClient.invalidateQueries({ predicate: (q) => (q.state.data as { id?: number } | undefined)?.id === 999, refetchType: 'none' })
+      })
+    }
     return { ...rendered, calls: () => calls }
   }
 
@@ -307,6 +310,27 @@ describe('캘린더 일정 상세의 닫기 히스토리(WP-208)', () => {
     expect(screen.queryByTestId('calendar-event-dialog')).not.toBeInTheDocument()
     await waitFor(() => expect(location()).toBe('/calendar'))
     expect(screen.queryByTestId('calendar-event-dialog')).not.toBeInTheDocument()
+  })
+
+  test.each([
+    ['404', 404],
+    ['403', 403],
+  ])('캐시가 신선한 채(30초 안) 같은 딥링크로 다시 들어와도 다시 조회해 「찾을 수 없음」 안내를 보인다(%s, WP-2789)', async (_name, status) => {
+    const { location, calls } = await openOnceThenClose(() => HttpResponse.json({ message: 'gone' }, { status }), { keepFresh: true })
+    // 다시 들어온 진입이 제 요청을 한 번 보냈는지 본다 — 앞 진입의 요청 수와 섞이지 않게 진입 전 값과 비교한다.
+    const before = calls()
+    await pushInApp('/calendar?eventId=999')
+    expect(await screen.findByText(NOT_FOUND)).toBeInTheDocument()
+    expect(calls()).toBe(before + 1)
+    expect(screen.queryByTestId('calendar-event-dialog')).not.toBeInTheDocument()
+    await waitFor(() => expect(location()).toBe('/calendar'))
+  })
+
+  test('캐시가 신선한 채 다시 들어와 재조회가 200(내용 바뀜)이면 새 내용으로 열린다(WP-2789)', async () => {
+    await openOnceThenClose(() => HttpResponse.json({ ...CACHED, title: '바뀐 제목' }), { keepFresh: true })
+    await pushInApp('/calendar?eventId=999')
+    const dialog = await screen.findByTestId('calendar-event-dialog')
+    await waitFor(() => expect(within(dialog).getByTestId('calendar-form-title')).toHaveValue('바뀐 제목'))
   })
 
   test('캐시된 일정이 있고 재조회가 5xx 이면 캐시된 일정 창이 열리고 일시 오류 토스트는 없다(WP-2788)', async () => {
