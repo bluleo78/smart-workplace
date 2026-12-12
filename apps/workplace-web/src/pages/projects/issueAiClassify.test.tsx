@@ -11,6 +11,7 @@ import { expect, test, vi } from 'vitest'
 
 import { openIssueDetailScreen } from '@/test/kits/projects/issueDetailScreen'
 import { SCREEN_LOAD_TIMEOUT } from '@/test/kits/projects/routeScreen'
+import { gate } from '@/test/loadErrorRetry'
 import { renderScreen } from '@/test/renderScreen'
 
 import { createIssue, createIssueDetail } from '../../../e2e/factories/issue.factory'
@@ -415,6 +416,7 @@ function ProjectSwitchHarness() {
   return (
     <>
       <button type="button" onClick={() => setKey('OTHER')}>프로젝트 바꾸기</button>
+      <button type="button" onClick={() => setKey(KEY)}>원래 프로젝트로</button>
       <IssueCreateDialog projectKey={key} open onOpenChange={() => {}} />
     </>
   )
@@ -480,4 +482,73 @@ test('생성 대화상자 — AI 제안 응답 전에 프로젝트를 바꾸면 
   await user.click(within(dialog).getByRole('button', { name: '생성' }))
   await waitFor(() => expect(creates).toHaveLength(1))
   expect(creates[0]).toMatchObject({ typeId: otherTaskId, priority: 'MID' })
+})
+
+/**
+ * 늦게 응답하는 AI 제안 핸들러 + 하네스 렌더 — 요청이 서버에 닿은 뒤에도 release 를 부를 때까지 응답을 쥔다.
+ * startClassify 는 제목을 넣고 「AI 제안 받기」를 눌러 요청이 서버에 닿을 때까지 기다린 뒤 대화상자를 돌려준다.
+ * flushLateResponse 는 쥔 응답을 풀고 실제로 내보낸 뒤, 옛 응답의 콜백이 돌 틈을 준다 — 「일어나지 않음」 확인이라 조건 대기로 갈음할 수 없어 고정 대기를 둔다.
+ */
+function renderGatedSwitchHarness(respond: () => Response) {
+  const response = gate()
+  const arrived = gate()
+  const served = gate()
+  const otherTypes = systemTypes().map((t) => ({ ...t, id: t.id + 1000 }))
+  const { user } = renderScreen(<ProjectSwitchHarness />, {
+    path: `/projects/${KEY}`,
+    handlers: [
+      http.post(`/api/v1/projects/${KEY}/issues/ai-classify`, async () => {
+        arrived.release()
+        await response.promise
+        served.release()
+        return respond()
+      }),
+      ...projectHandlers(KEY, systemTypes()),
+      ...projectHandlers('OTHER', otherTypes),
+    ],
+  })
+  const startClassify = async () => {
+    const dialog = await screen.findByRole('dialog', {}, { timeout: SCREEN_LOAD_TIMEOUT })
+    await user.click(within(dialog).getByLabelText(/^제목/))
+    await user.paste('제목')
+    await user.click(await within(dialog).findByTestId('ai-classify-btn'))
+    await arrived.promise
+    return dialog
+  }
+  const flushLateResponse = async () => {
+    response.release()
+    await served.promise
+    await new Promise((resolve) => setTimeout(resolve, 300))
+  }
+  return { startClassify, flushLateResponse }
+}
+
+// WP-2780 후속: 프로젝트를 바꿨다가 요청 중에 원래 프로젝트로 되돌아와도(A→B→A) 옛 응답이 새 폼에 들어가지 않아야 한다.
+// 요청 시점 키와 현재 키를 견주는 방식은 되돌아오면 같은 키라 옛 응답을 통과시킨다 — 요청 자체를 놓는 방식이어야 막힌다.
+test('생성 대화상자 — AI 제안 응답 전에 프로젝트를 바꿨다 되돌려도 늦게 온 응답은 폼에 적용되지 않는다(WP-2780)', async () => {
+  const { startClassify, flushLateResponse } = renderGatedSwitchHarness(() =>
+    HttpResponse.json({ type: 'BUG', priority: 'HIGH', labels: [], reason: '옛 요청 제안' }),
+  )
+  const dialog = await startClassify()
+  // 모달이 바깥을 inert 로 막아 포인터 클릭이 닿지 않는다 — 하네스 단추는 직접 클릭 이벤트를 보낸다.
+  fireEvent.click(screen.getByText('프로젝트 바꾸기'))
+  fireEvent.click(screen.getByText('원래 프로젝트로'))
+
+  await flushLateResponse()
+  expect(within(dialog).queryByTestId('ai-classify-reason')).not.toBeInTheDocument()
+  expect(dialog.querySelector('#issue-priority')).toHaveTextContent('보통')
+})
+
+// 늦게 온 실패 응답도 새 폼과 무관하다 — 오류 토스트가 뜨지 않고, 요청 중이던 「분석 중」 상태가 풀려 새 폼에서 바로 다시 제안받을 수 있다.
+test('생성 대화상자 — AI 제안 응답 전에 프로젝트를 바꾸면 늦게 온 실패 토스트도 뜨지 않고 단추가 풀린다(WP-2780)', async () => {
+  const { startClassify, flushLateResponse } = renderGatedSwitchHarness(() =>
+    HttpResponse.json({ error: 'issue_classify_failed' }, { status: 500 }),
+  )
+  const dialog = await startClassify()
+  fireEvent.click(screen.getByText('프로젝트 바꾸기'))
+  // 응답을 풀기 전에 이미 단추가 풀려 있다 — 옛 요청이 끝나기를 기다리지 않는다.
+  await waitFor(() => expect(within(dialog).getByTestId('ai-classify-btn')).toBeEnabled())
+
+  await flushLateResponse()
+  expect(screen.queryByText('AI 제안을 받지 못했습니다')).not.toBeInTheDocument()
 })

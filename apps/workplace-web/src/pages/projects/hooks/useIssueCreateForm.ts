@@ -421,6 +421,10 @@ export function useIssueCreateForm({
   useEffect(() => {
     if (prevProjectKey.current === projectKey) return;
     prevProjectKey.current = projectKey;
+    // 닫힌 채 바뀐 키도 기다리던 AI 제안 요청을 놓는다 — 프로젝트를 바꿨다 되돌려도(A→B→A) 옛 응답이 폼에 들어가지 않는다(WP-2780).
+    // reset 은 요청의 응답 콜백(onSuccess·onError)을 끊어 늦게 온 옛 프로젝트 기준 유형·우선순위·이유가 새 폼에 들어가지 않게 하고,
+    // 새 폼의 AI 제안 단추가 옛 요청이 끝날 때까지 「분석 중」으로 잠기는 것도 푼다.
+    classify.reset();
     if (!open) return;
     const { title, body } = form.getValues();
     reset({ priority: 'MID', title, body });
@@ -434,13 +438,6 @@ export function useIssueCreateForm({
     // 템플릿도 프로젝트마다 달라 고름을 비운다. 직전 템플릿 원문 기록은 유지 — 손대지 않은 본문은 새 프로젝트 템플릿으로 바뀌고 가짜 「바꾸기」 안내가 안 뜬다.
     resetTemplateState(true);
   }, [projectKey, open, form, reset]);
-
-  // 지금 폼이 가리키는 프로젝트 키 — AI 제안 응답이 늦게 도착했을 때 요청 시점의 프로젝트와 같은지 견주는 데 쓴다(WP-2780).
-  // 렌더 중에 ref 를 쓰면 React Compiler 규칙에 걸리므로 effect 에서 갱신한다.
-  const latestProjectKey = useRef(projectKey);
-  useEffect(() => {
-    latestProjectKey.current = projectKey;
-  }, [projectKey]);
 
   // 유형 목록 로드 시 기본값 세팅 — name === 'TASK' 우선, 없으면 첫 항목.
   useEffect(() => {
@@ -495,16 +492,10 @@ export function useIssueCreateForm({
   const handleClassify = () => {
     const title = watch('title') ?? '';
     const body = watch('body') ?? '';
-    // 요청을 보낸 시점의 프로젝트 — 응답이 올 때 아직 같은 프로젝트인지 견주는 기준(WP-2780).
-    const requestedKey = projectKey;
     classify.mutate(
       { title, body },
       {
         onSuccess: (result) => {
-          // 응답을 기다리는 사이 창 안에서 프로젝트를 바꿨으면 이 응답은 옛 프로젝트 기준이라 버린다.
-          // 프로젝트 변경 초기화는 제목·본문을 남겨 응답 처리가 그대로 도는데, 옛 프로젝트 types.data 로 고른
-          // typeId·우선순위·이유가 새 프로젝트 폼에 들어가 버리기 때문이다.
-          if (requestedKey !== latestProjectKey.current) return;
           // 유형 제안 — 개인 프로젝트(personal=true)는 result.type 이 null 이므로 skip.
           if (result.type && types.data) {
             const matched = types.data.find((t) => t.name === result.type);
