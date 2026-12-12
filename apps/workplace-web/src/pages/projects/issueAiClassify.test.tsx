@@ -8,6 +8,8 @@ import { screen, waitFor, within } from '@testing-library/react'
 import { http, HttpResponse } from 'msw'
 import { expect, test, vi } from 'vitest'
 
+import { renderCreateDialog as renderCreateDialogWithButton } from '@/test/kits/projects/issueCreateDialogScreen'
+import { projectSwitchApi } from '@/test/kits/projects/issueCreateProjectSwitch'
 import { openIssueDetailScreen } from '@/test/kits/projects/issueDetailScreen'
 import { SCREEN_LOAD_TIMEOUT } from '@/test/kits/projects/routeScreen'
 import { renderScreen } from '@/test/renderScreen'
@@ -342,4 +344,104 @@ test('편집 속성 레일 — 적용된 제안이 하나도 없어도 유형 �
   expect(screen.queryByText('AI 제안을 적용했습니다')).not.toBeInTheDocument()
   // 이유 서브텍스트는 그대로 채워져 있다 — 왜 건너뛰었는지도 함께 보인다.
   expect(screen.getByTestId('ai-classify-reason')).toHaveTextContent('500 오류')
+})
+
+// WP-2783: 쥐고 있던 AI 제안 응답이 폼 초기화(닫았다 다시 열기·프로젝트 왕복) 뒤에 늦게 도착해도 새 폼에 들어가지 않는지 보는 두 테스트의 공용 도우미.
+
+/** 분류 응답을 쥐고 있다가 release 로 푸는 핸들러 — requests() 는 지금까지 들어온 요청 수. */
+function gatedClassifyHandler(projectKey: string) {
+  let release!: () => void
+  const gate = new Promise<void>((resolve) => {
+    release = resolve
+  })
+  let count = 0
+  const handler = http.post(`/api/v1/projects/${projectKey}/issues/ai-classify`, async () => {
+    count += 1
+    await gate
+    return HttpResponse.json(SUGGESTION)
+  })
+  return { handler, release, requests: () => count }
+}
+
+type Gated = ReturnType<typeof gatedClassifyHandler>
+type User = ReturnType<typeof renderScreen>['user']
+
+/** 제목을 쓰고 AI 제안 단추를 눌러, 응답을 쥔 채 요청이 서버(핸들러)에 닿을 때까지 기다린다. */
+async function typeTitleAndRequestClassify(user: User, dialog: HTMLElement, gated: Gated) {
+  // 제목 아래 칸은 첫 페인트 뒤에 그려진다(WP-2531) — AI 제안 버튼이 나타날 때까지 기다린다.
+  await within(dialog).findByTestId('ai-classify-btn')
+  await typeTitle(user, dialog)
+  await user.click(within(dialog).getByTestId('ai-classify-btn'))
+  await waitFor(() => expect(gated.requests()).toBe(1))
+}
+
+/** 제목 칸에 값을 붙여 넣는다 — 키 하나하나가 상관없다. */
+async function typeTitle(user: User, dialog: HTMLElement) {
+  await user.click(within(dialog).getByLabelText(/^제목/))
+  await user.paste('로그인 버튼 클릭 시 500 오류')
+}
+
+/** 쥐고 있던 옛 응답을 풀고 처리될 틈을 준 뒤, 폼에 아무것도 들어가지 않았는지 본다(이유 문구 없음·우선순위 기본값 그대로). */
+async function releaseAndExpectIgnored(gated: Gated, dialog: HTMLElement) {
+  gated.release()
+  // 부재 확인이라 응답이 처리될 틈을 준다(조건으로 기다릴 양성 신호가 없다).
+  await new Promise((resolve) => setTimeout(resolve, 300))
+  // 응답이 적용됐다면 이유 문구가 보이고 우선순위가 HIGH 로 바뀐다 — 둘 다 단언한다.
+  expect(within(dialog).queryByTestId('ai-classify-reason')).not.toBeInTheDocument()
+  expect(dialog.querySelector('#issue-priority')).toHaveTextContent('보통')
+}
+
+// WP-2783: 응답을 기다리는 중 창을 닫고 같은 프로젝트로 다시 열면, 늦게 온 옛 응답이 새 빈 폼에 들어가지 않는다.
+// 사용자가 하듯 Esc → 「버리기」로 닫고 「+ 새 이슈」로 다시 연다(키트 renderCreateDialog 의 열기/닫기 배선).
+test('생성 대화상자 — AI 제안 응답을 기다리다 닫고 같은 프로젝트로 다시 열면 늦게 온 응답이 새 폼에 들어가지 않는다(WP-2783)', async () => {
+  const gated = gatedClassifyHandler(KEY)
+  const { user } = renderCreateDialogWithButton(KEY, [gated.handler])
+  const openButton = await screen.findByRole('button', { name: '+ 새 이슈' }, { timeout: SCREEN_LOAD_TIMEOUT })
+  await user.click(openButton)
+  const dialog = await screen.findByRole('dialog', { name: '새 이슈' })
+  await typeTitleAndRequestClassify(user, dialog, gated)
+
+  // 응답이 오기 전에 닫았다가(제목이 있어 버림 확인이 뜬다) 같은 프로젝트로 다시 연다.
+  await user.keyboard('{Escape}')
+  await user.click(await screen.findByTestId('issue-create-discard-confirm'))
+  await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+  await user.click(openButton)
+  const reopened = await screen.findByRole('dialog', { name: '새 이슈' })
+  await within(reopened).findByTestId('ai-classify-btn')
+  // 다시 열면 제목이 비어 단추가 비활성이다 — 제목을 다시 써서, 옛 요청의 「분석 중」 잠금이 남지 않았는지(classify.reset) 의미 있게 본다.
+  await typeTitle(user, reopened)
+  expect(within(reopened).getByTestId('ai-classify-btn')).toBeEnabled()
+
+  // 옛 응답이 이제 도착한다 — 새 폼에는 아무것도 들어가지 않아야 한다.
+  await releaseAndExpectIgnored(gated, reopened)
+})
+
+// WP-2783: 응답을 기다리는 중 프로젝트를 바꿨다 되돌려도(A→B→A) 옛 응답이 새 폼에 들어가지 않는다 — 키 비교로는 왕복을 못 잡는다.
+// 프로젝트 고르기 칸이 있는 창(selectProject)에서 사용자가 하듯 알파 → 베타 → 알파로 고른다.
+test('생성 대화상자 — AI 제안 응답을 기다리다 프로젝트를 바꿨다 되돌려도 늦게 온 응답이 새 폼에 들어가지 않는다(WP-2783)', async () => {
+  const gated = gatedClassifyHandler('ALPHA')
+  const api = projectSwitchApi()
+  const { user } = renderScreen(<IssueCreateDialog projectKey="" selectProject open onOpenChange={() => {}} />, {
+    handlers: [gated.handler, ...api.handlers],
+  })
+  const title = await screen.findByLabelText(/제목/, {}, { timeout: SCREEN_LOAD_TIMEOUT })
+  const dialog = title.closest<HTMLElement>('[role="dialog"]')!
+  const field = () => within(dialog).getByRole('combobox', { name: '프로젝트' })
+  const pickProject = async (name: string) => {
+    await user.click(field())
+    await user.click(await screen.findByRole('option', { name }))
+    await waitFor(() => expect(field()).toHaveTextContent(name))
+  }
+  expect(field()).toHaveTextContent('알파 팀')
+  await typeTitleAndRequestClassify(user, dialog, gated)
+
+  // 응답이 오기 전에 프로젝트를 베타로 바꿨다가 알파로 되돌린다.
+  await pickProject('베타 팀')
+  await pickProject('알파 팀')
+  // 프로젝트를 바꿔도 제목은 남는다 — 옛 요청의 「분석 중」 잠금이 남지 않고 단추가 다시 활성이다(classify.reset).
+  expect(within(dialog).getByLabelText(/^제목/)).toHaveValue('로그인 버튼 클릭 시 500 오류')
+  expect(within(dialog).getByTestId('ai-classify-btn')).toBeEnabled()
+
+  // 옛 응답이 이제 도착한다 — 프로젝트 변경 초기화는 제목·본문을 남기므로 적용됐다면 눈에 보인다.
+  await releaseAndExpectIgnored(gated, dialog)
 })
