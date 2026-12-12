@@ -125,7 +125,9 @@ function DriveUsageBlock({ quota }: { quota: DriveQuota }) {
           aria-controls={expanded ? breakdownId : undefined}
           data-testid="drive-usage-toggle"
           onClick={() => setExpanded((v) => !v)}
-          className="-mx-1 mb-1 flex w-[calc(100%+0.5rem)] items-center justify-between rounded-md px-1 py-0.5 text-xs text-muted-foreground hover:bg-accent/50 hover:text-foreground"
+          // WP-2768: 박스 높이를 WCAG 2.5.8 최소 타겟 24px 로 키운다(min-h-6). 위·아래로 늘어난 4px 은
+          // 음수 위 여백(-mt-0.5)과 아래 여백(mb-0.5 로 줄임)으로 상쇄해 푸터 높이·막대 위치는 그대로 둔다.
+          className="-mx-1 -mt-0.5 mb-0.5 flex min-h-6 w-[calc(100%+0.5rem)] items-center justify-between rounded-md px-1 text-xs text-muted-foreground hover:bg-accent/50 hover:text-foreground"
         >
           <span className="flex items-center gap-1">
             저장 공간

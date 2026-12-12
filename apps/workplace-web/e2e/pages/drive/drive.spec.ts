@@ -311,6 +311,41 @@ test('사이드바 「팀 공간 만들기」 단추는 최소 터치 타겟 24�
   }).toPass()
 })
 
+// WP-2768 — 사이드바 푸터 「저장 공간」 펼침 단추는 py-0.5 만 있어 박스 높이가 20px 였다(WCAG 2.5.8 최소 타겟 24px 미달).
+// min-h-6 으로 키우되 음수 위 여백으로 상쇄하므로 푸터(drive-usage-bar) 높이와 막대(drive-usage-fill) 위치는 그대로여야 한다 — 구현 전 실측값과 같은지 함께 본다.
+// 박스 크기는 jsdom 이 못 재서 실제 브라우저에 둔다(@layout).
+test('사이드바 「저장 공간」 펼침 단추는 최소 타겟 24px 이상이고 푸터 높이는 그대로다 (WP-2768)', { tag: '@layout' }, async ({ authenticatedPage: page }) => {
+  const FOOTER_H = 63 // 구현 전 실측값(px)
+  const FILL_Y = 37 // 구현 전 실측값(px) — 푸터 위쪽 기준 막대 y.
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await stubSpaces(page)
+  await stubItems(page, () => ({ folders: [], files: [] }))
+  // stubSpaces 의 quota(내역 없음)를 내역이 든 응답으로 덮는다 — 나중에 등록한 라우트가 먼저 처리된다.
+  await page.route(
+    (u) => u.pathname === '/api/v1/drive/quota',
+    (r) =>
+      r.fulfill({
+        json: {
+          usedBytes: 3145728,
+          quotaBytes: 10737418240,
+          breakdown: { drive: 1048576, trash: 0, wiki: 1048576, issue: 524288, issueChat: 0, otherAttachments: 0, unlinked: 524288 },
+        },
+      }),
+  )
+  await page.goto(`/drive/spaces/${SPACE_ID}`)
+  const toggle = page.getByTestId('drive-usage-toggle')
+  await expect(toggle).toBeVisible()
+
+  await expect(async () => {
+    const box = await measureBox(toggle, 'drive-usage-toggle')
+    const footer = await measureBox(page.getByTestId('drive-usage-bar'), 'drive-usage-bar')
+    const fill = await measureBox(page.getByTestId('drive-usage-fill'), 'drive-usage-fill')
+    expect(Math.abs(footer.height - FOOTER_H), `푸터 높이 ${footer.height}`).toBeLessThanOrEqual(1)
+    expect(Math.abs(fill.y - footer.y - FILL_Y), `막대 y ${fill.y - footer.y}`).toBeLessThanOrEqual(1)
+    expect(box.height, '저장 공간 단추 높이').toBeGreaterThanOrEqual(24)
+  }).toPass()
+})
+
 // WP-643 — 단일 파일 업로드 중 버튼에 진행률(%)을 보인다. 라우트 가로채기에선 실제 전송 진행 이벤트가 한 번에 끝나므로,
 // 업로드 XHR 의 upload 객체에 42% 진행 이벤트를 직접 흘려(브라우저가 보내는 것과 같은 ProgressEvent) 표시를 확인한다.
 // 실제 XHR 업로드 진행 이벤트가 필요해 E2E 에 둔다(@platform) — jsdom+MSW 의 XHR 은 upload 진행 이벤트를 흘리지 못한다.
