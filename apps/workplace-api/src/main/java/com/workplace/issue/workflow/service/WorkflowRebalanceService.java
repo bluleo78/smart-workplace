@@ -352,8 +352,9 @@ public class WorkflowRebalanceService {
 
   /**
    * 옮기기 쓰기 — 방문 담당을 받을 AI 로 바꾸고 이슈 담당에서 원래 AI 를 빼고 받을 AI 를 넣는다. 원래 AI 가 워크플로우가 넣은 담당
-   * (workflow_assigned_ids)이었으면 그 자리를 받을 AI 로 바꿔(받을 AI 가 이미 이슈 담당이 아니었을 때) 노드를 떠날 때 받을 AI 가 이슈 담당에서
-   * 빠지게 한다. 행위자는 시스템(null)이고 payload reason 은 rebalance, 댓글은 「[재할당] …」 한 건이다.
+   * (workflow_assigned_ids)이었을 때만 그 자리를 받을 AI 로 바꾼다(받을 AI 가 이미 이슈 담당이 아니었을 때). 사람이 이슈 담당으로 넣은 AI
+   * 였으면 받을 AI 도 이슈 담당에만 넣어 노드를 떠나도 이슈에 개발 AI 담당이 남게 한다. 행위자는 시스템(null)이고 payload reason 은
+   * rebalance, 댓글은 「[재할당] …」 한 건이다.
    */
   private void write(
       ProjectRow project, IssueRow issue, RunRow run, NodeRunRow visit, Plan plan, Instant now) {
@@ -362,9 +363,12 @@ public class WorkflowRebalanceService {
     List<Long> currentIssueAssignees = plan.snapshot().issueAssignees();
     Set<Long> nextW = new LinkedHashSet<>(visit.workflowAssignedIds());
     boolean originalWasWorkflowAssigned = nextW.remove(originalId);
-    boolean receiverJoinsIssue = !currentIssueAssignees.contains(receiverId);
-    if (receiverJoinsIssue) nextW.add(receiverId);
-    boolean wChanged = originalWasWorkflowAssigned || receiverJoinsIssue;
+    // 받을 AI 는 원래 AI 가 워크플로우 담당일 때만 그 자리를 이어받는다 — 사람이 이슈 담당으로 넣은 원래 AI 였다면 받을 AI 도
+    // 이슈 담당에만 넣어(workflow_assigned_ids 에 더하지 않음) 노드를 떠날 때 이슈에서 빠지지 않게 한다.
+    boolean receiverTakesWorkflowSlot =
+        originalWasWorkflowAssigned && !currentIssueAssignees.contains(receiverId);
+    if (receiverTakesWorkflowSlot) nextW.add(receiverId);
+    boolean wChanged = originalWasWorkflowAssigned;
     // 기다린 시간은 옮길지 정한 기준 시각(들어간 시각 또는 이 방문의 마지막 담당 변경)부터 잰다 — 판정과 문구가 같은 시각을 보게.
     long minutes = Duration.between(plan.base(), now).toMinutes();
     String body =
