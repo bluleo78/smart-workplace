@@ -1,6 +1,6 @@
 // 메시지 작업 시트(MessageActionSheet)의 작업 행 정의 — 팀 채팅·이슈 채팅이 같은 문구·아이콘·순서·권한을 쓰도록 한곳에 둔다.
 // 순서 규칙: 스레드 → 복사 → 링크 복사 → 채팅·이슈로 보내기 → 수정 → 미리보기 지우기 → 삭제(파괴적 작업은 맨 아래).
-// 권한은 툴바와 같다: 스레드는 확정 메시지, 수정·삭제는 본인·미삭제·확정 메시지. 복사는 본문이 있는 미삭제 메시지.
+// 권한은 툴바와 같다: 스레드는 확정·미삭제 메시지(삭제된 메시지의 스레드는 서버가 400 — WP-2716), 수정·삭제는 본인·미삭제·확정 메시지. 복사는 본문이 있는 미삭제 메시지.
 import { Copy, Link2Off, MessageSquare, Pencil, Trash2 } from 'lucide-react'
 import { toast } from 'sonner'
 
@@ -54,7 +54,7 @@ function permissions(
   const confirmed = m.id >= 0 // 낙관적 미확정(음수 id)은 서버 작업 불가.
   const edit = !readOnly && m.authorId === currentUserId && !m.deleted && confirmed
   return {
-    thread: !!onThread && confirmed,
+    thread: !!onThread && confirmed && !m.deleted,
     copy: !m.deleted && m.body.trim() !== '',
     edit,
     // 미리보기 지우기는 수정과 같은 권한(작성자 본인·확정·미삭제·쓰기 가능) + 미리보기나 앱 링크 카드(WP-896)가 있을 때.

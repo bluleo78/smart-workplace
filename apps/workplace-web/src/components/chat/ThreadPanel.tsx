@@ -41,6 +41,8 @@ export function ThreadPanel({ channelId, channelName, isDm = false, parent, memb
   const replies = (data?.pages.flatMap((p) => p.items) ?? []).slice().reverse()
   const reply = useCreateReply(channelId, parent.id, me)
   const markThreadRead = useMarkThreadRead(channelId)
+  // 삭제된 루트에는 서버가 답글을 400 으로 거절하므로 작성기 대신 안내를 보인다. DM 정지 안내가 있으면 그쪽이 우선(WP-2716).
+  const composerNotice = blockedNotice ?? (parent.deleted ? '삭제된 메시지에는 답글을 달 수 없습니다' : undefined)
 
   // 패널을 열 때 1회 + 열린 채 신호가 바뀔 때마다 읽음 처리한다 — 표시 답글 도달 수(replies.length)와
   // 내 미읽음 수(unreadReplyCount)가 따로 렌더로 도착해도(어느 순서든) 커버된다.
@@ -116,7 +118,7 @@ export function ThreadPanel({ channelId, channelName, isDm = false, parent, memb
             /* 답글 0건일 때 빈 공백 대신 안내 메시지 표시. 보관된 채널은 답글을 쓸 수 없으니 답글을 권하지 않는다(WP-843). */
             <div className="flex flex-col items-center gap-2 py-8 text-center text-sm text-muted-foreground">
               <MessageSquare className="h-6 w-6" />
-              {archived ? (
+              {archived || parent.deleted ? (
                 <p>답글이 없습니다.</p>
               ) : (
                 <>
@@ -134,7 +136,7 @@ export function ThreadPanel({ channelId, channelName, isDm = false, parent, memb
         archived={archived}
         // WP-2518: 본문 작성기와 입력칸 이름을 구분한다
         ariaLabel="스레드 답글 작성"
-        blockedNotice={blockedNotice}
+        blockedNotice={composerNotice}
         onSend={(body, fileIds, driveFileIds) =>
           reply.mutateAsync({
             body,
