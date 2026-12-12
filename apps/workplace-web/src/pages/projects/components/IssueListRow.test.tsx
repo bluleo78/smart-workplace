@@ -127,6 +127,31 @@ describe('선택 변경 리렌더(WP-2072)', () => {
   });
 });
 
+// WP-2775 — 제목이 truncate 로 잘려도 호버로 전체를 읽을 수 있게 제목 링크에 title 을 단다.
+describe('데스크톱 목록 제목 툴팁(WP-2775)', () => {
+  it.each([
+    ['IN_PROGRESS', '짧은 제목'],
+    ['DONE', '아주 긴 제목 '.repeat(20).trim()],
+    ['CANCELED', '취소된 이슈의 제목'],
+  ] as const)('%s 상태의 제목 링크 title 이 이슈 제목과 같다', (status, title) => {
+    const issue = createIssue({ status, title });
+    renderWithProviders(
+      <table>
+        <tbody>
+          <IssueRow
+            issue={issue}
+            projectKey="WP"
+            selected={false}
+            onToggleSelect={() => {}}
+            columns={{ defs: [], left: [], right: [] }}
+          />
+        </tbody>
+      </table>,
+    );
+    expect(screen.getByRole('link', { name: issue.title })).toHaveAttribute('title', issue.title);
+  });
+});
+
 // WP-2346 — 목록 기본 범위에 하위 태스크가 섞여 오므로, SUBTASK 행에 부모 칩(키·제목·부모 링크)이 그려져야 한다.
 describe('데스크톱 목록 — 하위 태스크 행의 부모 칩', () => {
   it('SUBTASK 행에 부모 칩이 나오고 부모 상세로 링크한다', () => {
