@@ -128,3 +128,56 @@ describe.each(['rename', 'unarchive'] as const)('이름 바꾸기 모달 (%s)', 
     expect(screen.getByTestId('rename-channel-submit')).toBeEnabled()
   })
 })
+
+// WP-2773 — 이름 바꾸기·보관 해제 모달의 「이름을 입력하세요.」 필수 안내.
+// 이름이 비면(공백·제로폭만 포함) 안내를 보이고 입력 aria-required·입력/저장 단추 aria-describedby 로 잇는다.
+// 오류색(aria-invalid)은 쓰지 않으며, 「지금 이름 그대로」로 잠긴 경우는 이름 필수가 아니므로 안내가 없다.
+describe.each(['rename', 'unarchive'] as const)('이름 바꾸기 모달 이름 필수 안내 (%s)', (mode) => {
+  const HINT = 'rename-channel-name-required'
+  const open = async () => {
+    renderScreen(<RenameChannelModal channelId={5} currentName="기존" mode={mode} open onOpenChange={() => {}} />, {
+      path: '/chat',
+      handlers: [],
+    })
+    await screen.findByTestId('rename-channel-modal')
+  }
+
+  test('이름을 비우면 안내가 보이고 입력·저장 단추가 안내를 가리키며 오류색은 쓰지 않는다', async () => {
+    await open()
+    // 열자마자는 현재 이름이 채워져 있어 안내가 없다.
+    expect(screen.queryByTestId(HINT)).toBeNull()
+    setValue('rename-channel-name', '')
+    const hint = screen.getByTestId(HINT)
+    expect(hint).toHaveTextContent('이름을 입력하세요.')
+    const input = screen.getByTestId('rename-channel-name')
+    expect(input).toHaveAttribute('aria-required', 'true')
+    expect(input).toHaveAttribute('aria-describedby', hint.id)
+    expect(input).not.toHaveAttribute('aria-invalid', 'true')
+    const submit = screen.getByTestId('rename-channel-submit')
+    expect(submit).toHaveAttribute('aria-describedby', hint.id)
+    expect(submit).toBeDisabled()
+  })
+
+  test.each([['공백만', '   '], ['제로폭만', '\u200B\u2800']])('%s 넣어도 안내가 유지된다', async (_label, value) => {
+    await open()
+    setValue('rename-channel-name', value)
+    expect(screen.getByTestId(HINT)).toBeInTheDocument()
+    expect(screen.getByTestId('rename-channel-submit')).toBeDisabled()
+  })
+
+  test('새 이름을 입력하면 안내·describedby 가 사라지고 저장이 활성이 된다', async () => {
+    await open()
+    setValue('rename-channel-name', '')
+    setValue('rename-channel-name', '새이름')
+    expect(screen.queryByTestId(HINT)).toBeNull()
+    expect(screen.getByTestId('rename-channel-name')).not.toHaveAttribute('aria-describedby')
+    expect(screen.getByTestId('rename-channel-submit')).not.toHaveAttribute('aria-describedby')
+    expect(screen.getByTestId('rename-channel-submit')).toBeEnabled()
+  })
+
+  test('현재 이름 그대로라 잠겼을 때는 안내가 없다', async () => {
+    await open()
+    expect(screen.getByTestId('rename-channel-submit')).toBeDisabled()
+    expect(screen.queryByTestId(HINT)).toBeNull()
+  })
+})
