@@ -318,3 +318,19 @@ describe('알림 읽음·보관 반향 중복 조회 거르기 (WP-2619)', () =>
     await waitFor(() => expect(n).toEqual({ count: 2, list: 2 }))
   })
 })
+
+describe('모두 읽음 mutateAsync 재진입 막기 (WP-2781 리뷰 후속)', () => {
+  it('처리 중에 다시 부른 mutateAsync 는 요청을 보내지 않고 거절된다', async () => {
+    const g = gate()
+    let posts = 0
+    mockNotifications(async () => { posts += 1; await g.promise; return new HttpResponse(null, { status: 204 }) })
+    const n = { count: 0, list: 0 }
+    const { result } = await setup(n)
+    const first = result.current.readAll.mutateAsync(undefined)
+    const second = result.current.readAll.mutateAsync(undefined)
+    await expect(second).rejects.toThrow()
+    g.open()
+    await first
+    expect(posts).toBe(1)
+  })
+})

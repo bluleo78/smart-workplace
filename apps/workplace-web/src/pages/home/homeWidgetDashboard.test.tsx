@@ -13,6 +13,7 @@ import { NotificationGroupRow } from '@/components/home/widgets/dashboard/Notifi
 import { InboxProvider, useInboxPanel } from '@/components/layout/InboxContext'
 import { formatRelativeTime } from '@/lib/formatters'
 import { groupNotifications } from '@/lib/notifGrouping'
+import { server } from '@/test/msw/server'
 import { renderScreen } from '@/test/renderScreen'
 import type { Calendar, CalendarEvent } from '@/types/calendar'
 import type { DashboardLayout, DashboardWidgetConfig, MailSummary, MessagingSummary } from '@/types/dashboard'
@@ -323,6 +324,61 @@ test('알림 위젯 — 위젯 밖에서 읽어 재조회로 행이 빠질 때�
   await act(() => queryClient.invalidateQueries())
   await waitFor(() => expect(screen.queryByRole('link', { name: /알림 열기: .*둘째 알림/ })).not.toBeInTheDocument())
   expect(document.activeElement).toBe(document.body)
+})
+
+test('알림 위젯 — 읽음 처리가 실패하면 복구 대기를 끄고, 나중의 재조회로 행이 빠져도 포커스를 끌어오지 않는다 (WP-2781 리뷰 후속)', async () => {
+  const { user, state, queryClient } = renderHome(layout(['notifications']), { notifications: readAware(assignedNotifs(3)) })
+  server.use(http.post(`${API}/notifications/:id/read`, () => new HttpResponse(null, { status: 500 })))
+  const acks = await screen.findAllByTestId('dash-notif-ack')
+  // 첫 행 읽음이 실패한다 — 행은 그대로라 포커스는 단추에 남는다. 실패 뒤 재조회가 끝나면 복구 대기가 꺼져야 한다.
+  await pressByKeyboard(user, acks[0])
+  // 요청이 끝난 뒤 그 재조회가 끝나기를 기다린다 — 순서를 바꾸면 요청 중의 isFetching 0 을 먼저 보고 재조회 도중에 넘어간다(코드 리뷰).
+  await waitFor(() => expect(queryClient.isMutating()).toBe(0))
+  await waitFor(() => expect(queryClient.isFetching()).toBe(0))
+  // 사용자가 빈 곳을 눌러 포커스를 놓는다(body).
+  act(() => (document.activeElement as HTMLElement | null)?.blur())
+  expect(document.activeElement).toBe(document.body)
+  // 다른 기기에서 첫 알림을 읽어 재조회로 그 행(기억된 단추가 있던 행)이 빠진다 — 위젯으로 포커스를 끌어오면 안 된다.
+  state.reads.push('41')
+  await act(() => queryClient.invalidateQueries())
+  await waitFor(() => expect(screen.queryByRole('link', { name: /알림 열기: .*첫째 알림/ })).not.toBeInTheDocument())
+  expect(document.activeElement).toBe(document.body)
+})
+
+test('알림 위젯 — 앞서 누른 읽음 요청이 늦게 끝나 행이 빠져도 포커스를 잇는다 (WP-2781 리뷰 후속)', async () => {
+  const { user, state } = renderHome(layout(['notifications']), { notifications: readAware(assignedNotifs(3)) })
+  // 셋째 알림 읽음 요청만 붙잡아 두었다가 나중에 풀어 준다.
+  let release: () => void = () => {}
+  const held = new Promise<void>((r) => { release = r })
+  server.use(
+    http.post(`${API}/notifications/43/read`, async () => {
+      await held
+      state.reads.push('43')
+      return new HttpResponse(null, { status: 204 })
+    }),
+  )
+  const acks = await screen.findAllByTestId('dash-notif-ack')
+  // 셋째 행 「읽음」(늦게 끝남) → 둘째 행 「읽음」(바로 끝남) — 둘째 행이 빠지면 같은 자리인 셋째 행 링크로 간다.
+  await pressByKeyboard(user, acks[2])
+  await pressByKeyboard(user, acks[1])
+  const third = screen.getByRole('link', { name: /알림 열기: .*셋째 알림/ })
+  await waitFor(() => expect(screen.queryByRole('link', { name: /알림 열기: .*둘째 알림/ })).not.toBeInTheDocument())
+  await waitFor(() => expect(document.activeElement).toBe(third))
+  // 이제 셋째 요청이 끝나 그 행이 빠진다 — 포커스가 body 로 떨어지지 않고 남은 첫째 행 링크로 간다.
+  release()
+  await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('link', { name: /알림 열기: .*첫째 알림/ })))
+})
+
+test('알림 위젯 — 클릭이 포커스를 주지 않는 브라우저에서도 누른 행 자리로 포커스를 잇는다 (WP-2781 리뷰 후속)', async () => {
+  renderHome(layout(['notifications']), { notifications: readAware(assignedNotifs(3)) })
+  const acks = await screen.findAllByTestId('dash-notif-ack')
+  // 앞서 첫 행 링크에 포커스가 있었고(복구 훅이 그 링크를 기억), 단추를 눌러도 포커스가 body 로만 간다(Safari 의 마우스 클릭).
+  const first = screen.getByRole('link', { name: /알림 열기: .*첫째 알림/ })
+  act(() => first.focus())
+  act(() => first.blur())
+  // jsdom 의 click 은 포커스를 옮기지 않는다 — Safari 처럼 포커스 없이 둘째 행 「읽음」을 누른다.
+  act(() => acks[1].click())
+  await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('link', { name: /알림 열기: .*셋째 알림/ })))
 })
 
 test('알림 위젯 — 빈 상태는 제목·설명·「알림 설정」 CTA(/settings/notifications) 하나와 primary 아이콘을 보인다 (WP-1853·1939)', async () => {

@@ -19,7 +19,7 @@ import { toastNotificationReadError } from './notificationReadError'
  * 두 번 가고, 두 번째 mutate 가 첫 호출의 호출별 onSuccess(포커스 옮기기)를 덮어 성공 토스트가 두 장 뜨거나 두 번째만 실패했을 때
  * 성공·실패 토스트가 함께 뜨고 포커스가 BODY 로 떨어졌다. 그래서 mutate 를 동기 ref 로 감싸 처리 중(끝날 때까지 — 성공 땐 무효화
  * 재조회까지)에 온 호출은 버린다. 이 훅을 쓰는 모든 버튼(알림 제목 행·모바일 머리·홈 알림 위젯)이 함께 막힌다.
- * 막는 것은 mutate 뿐이다 — mutateAsync 를 쓰는 곳이 없어 감싸지 않았다. 쓰게 되면 같은 ref 로 함께 감싼다.
+ * mutateAsync 도 같은 ref 로 막는다 — 처리 중에 온 호출은 요청을 보내지 않고 거절된 약속을 돌려준다(홈 알림 위젯이 호출마다 끝남을 세려고 쓴다, WP-2781 리뷰 후속).
  * WP-2619: 요청 전에 「전체」 변경을 등록하고 onSettled 에서 푼다 — 서버의 ids 없는 SSE 반향이 onSuccess 의 직접 재조회와 겹쳐 두 번 조회되던 것을 거른다.
  * 성공 토스트의 고정 id 는 같은 토스트가 떠 있는 동안 다시 성공해도 쌓이지 않게 하는 마지막 안전판이다.
  */
@@ -45,7 +45,7 @@ export function useMarkAllNotificationsRead() {
       inFlight.current = false
     },
   })
-  const { mutate: rawMutate } = mutation
+  const { mutate: rawMutate, mutateAsync: rawMutateAsync } = mutation
   const mutate = useCallback<typeof rawMutate>(
     (variables, options) => {
       if (inFlight.current) return
@@ -54,5 +54,13 @@ export function useMarkAllNotificationsRead() {
     },
     [rawMutate],
   )
-  return { ...mutation, mutate }
+  const mutateAsync = useCallback<typeof rawMutateAsync>(
+    (variables, options) => {
+      if (inFlight.current) return Promise.reject(new Error('모두 읽음 처리 중'))
+      inFlight.current = true
+      return rawMutateAsync(variables, options)
+    },
+    [rawMutateAsync],
+  )
+  return { ...mutation, mutate, mutateAsync }
 }
