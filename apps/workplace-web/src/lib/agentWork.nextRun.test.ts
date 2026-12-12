@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 
 import { nextRunLabel } from './agentWork'
 
@@ -13,25 +13,25 @@ describe('nextRunLabel', () => {
     expect(nextRunLabel('2026-10-18T04:00:00Z', now)).toMatchObject({ kind: 'due', text: '곧 시작' })
     expect(nextRunLabel('2026-10-18T05:30:00Z', now)).toMatchObject({ kind: 'due', text: '곧 시작' })
   })
-  it('같은 KST 날이면 오늘 HH:mm 이후', () => {
+  it('기본 TZ=KST 아래서 같은 날이면 오늘 HH:mm 이후', () => {
     expect(nextRunLabel('2026-10-18T07:30:00Z', now)).toMatchObject({ kind: 'at', text: '오늘 16:30 이후' })
   })
-  it('KST 자정 경계 — UTC 로는 같은 날이어도 KST 다음 날이면 내일', () => {
+  it('기본 TZ=KST 아래서 자정 경계 — UTC 로는 같은 날이어도 KST 다음 날이면 내일', () => {
     expect(nextRunLabel('2026-10-18T15:00:00Z', now).text).toBe('내일 00:00 이후')
     expect(nextRunLabel('2026-10-18T14:59:00Z', now).text).toBe('오늘 23:59 이후')
     expect(nextRunLabel('2026-10-19T00:00:00Z', now).text).toBe('내일 09:00 이후')
   })
-  it('기준 시각이 KST 자정 직전이어도 내일 판정은 KST 날짜로', () => {
+  it('기본 TZ=KST 아래서 기준 시각이 자정 직전이어도 다음 날 시각은 내일이다', () => {
     const lateNow = new Date('2026-10-18T14:50:00Z') // 10/18 23:50 KST
     expect(nextRunLabel('2026-10-18T15:30:00Z', lateNow).text).toBe('내일 00:30 이후')
   })
-  it('모레 이후는 월/일(요일) — 요일은 KST 날짜 기준, 한 자리 월·일은 zero-pad 하지 않는다', () => {
+  it('기본 TZ=KST 아래서 모레 이후는 월/일(요일) — 한 자리 월·일은 zero-pad 하지 않는다', () => {
     expect(nextRunLabel('2026-10-21T00:00:00Z', now).text).toBe('10/21(수) 09:00 이후')
     expect(nextRunLabel('2026-11-03T00:05:00Z', now).text).toBe('11/3(화) 09:05 이후')
     // 10/20 22:00Z = 10/21 07:00 KST → 수요일.
     expect(nextRunLabel('2026-10-20T22:00:00Z', now).text).toBe('10/21(수) 07:00 이후')
   })
-  it('다른 해(KST)면 연도를 붙인다 — 연말 경계 포함', () => {
+  it('기본 TZ=KST 아래서 다른 해면 연도를 붙인다 — 연말 경계 포함', () => {
     expect(nextRunLabel('2027-01-05T00:00:00Z', now).text).toBe('2027/1/5(화) 09:00 이후')
     // 12/31 15:30Z = 2027-01-01 00:30 KST → 다음 해(UTC 로는 아직 올해).
     expect(nextRunLabel('2026-12-31T15:30:00Z', now).text).toBe('2027/1/1(금) 00:30 이후')
@@ -43,10 +43,44 @@ describe('nextRunLabel', () => {
   it('해석할 수 없는 값은 없는 것과 같다', () => {
     expect(nextRunLabel('not-a-date', now).kind).toBe('none')
   })
-  it('절대시각은 KST YYYY-MM-DD HH:mm', () => {
+  it('절대시각은 기기 YYYY-MM-DD HH:mm — 기본 TZ=KST 아래라 값은 KST 와 같다', () => {
     expect(nextRunLabel('2026-10-19T00:00:00Z', now).absolute).toBe('2026-10-19 09:00')
     expect(nextRunLabel('2026-12-31T15:05:00Z', now).absolute).toBe('2027-01-01 00:05')
     expect(nextRunLabel('2026-10-18T04:00:00Z', now).absolute).toBe('2026-10-18 13:00')
     expect(nextRunLabel('x', now).absolute).toBeNull()
+  })
+})
+
+// WP-2709 — 날짜 경계(오늘/내일)와 시각을 KST 가 아니라 기기(UTC)로 잡는다.
+describe('nextRunLabel — 기기 시간대가 UTC 일 때', () => {
+  const originalTz = process.env.TZ
+  beforeEach(() => { process.env.TZ = 'UTC' })
+  afterEach(() => { if (originalTz === undefined) delete process.env.TZ; else process.env.TZ = originalTz })
+
+  const now = new Date('2026-10-18T05:30:00Z') // UTC 10/18 05:30 (KST 로면 14:30)
+  it('오늘 판정은 기기 날짜로 — KST 로면 내일 05:00', () => {
+    expect(nextRunLabel('2026-10-18T20:00:00Z', now).text).toBe('오늘 20:00 이후')
+  })
+  it('자정 경계도 기기 날짜로 — KST 로면 23:30 이 다음 날이 된다', () => {
+    expect(nextRunLabel('2026-10-18T23:30:00Z', now).text).toBe('오늘 23:30 이후')
+    expect(nextRunLabel('2026-10-19T00:30:00Z', now).text).toBe('내일 00:30 이후')
+  })
+  it('절대시각도 기기(UTC) 날짜·시각이다', () => {
+    expect(nextRunLabel('2026-10-19T00:30:00Z', now).absolute).toBe('2026-10-19 00:30')
+    expect(nextRunLabel('2026-10-21T00:00:00Z', now).text).toBe('10/21(수) 00:00 이후')
+  })
+})
+
+// WP-2709 — 내일 판정은 로컬 자정 산술이어야 한다. 2026-03-08 은 미국 동부 DST 전환일이라
+// 그 앞날(now)에서 24시간을 더하면 달력상 다음 날이 아니라 그 다음 날이 된다.
+describe('nextRunLabel — DST 가 있는 시간대', () => {
+  const originalTz = process.env.TZ
+  beforeEach(() => { process.env.TZ = 'America/New_York' })
+  afterEach(() => { if (originalTz === undefined) delete process.env.TZ; else process.env.TZ = originalTz })
+
+  it('내일은 24시간 뒤가 아니라 로컬 자정 하루 뒤 날이다', () => {
+    const now = new Date(2026, 2, 7, 23, 30) // 로컬 2026-03-07 23:30 — 하루 뒤에 DST 전환
+    expect(now.getTimezoneOffset()).toBe(300) // 전제: 로컬이 실제로 뉴욕(EST = UTC-5)
+    expect(nextRunLabel('2026-03-08T14:00:00Z', now).text).toBe('내일 10:00 이후')
   })
 })

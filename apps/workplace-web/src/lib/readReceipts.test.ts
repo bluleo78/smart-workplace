@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 
 import type { ChannelReadState, MessageResponse } from '../types/messaging'
 import { applyReadEvent, readAtLabel, readersByMessage } from './readReceipts'
@@ -58,14 +58,43 @@ describe('applyReadEvent', () => {
 })
 
 describe('readAtLabel', () => {
-  // 2026-10-29 14:00 KST
+  // 기준 시각 — 2026-10-29 14:00. vitest 기본 TZ=Asia/Seoul 아래서 기기 시각 = KST 라 이 케이스들이 통과한다(기기 시간대 증명은 아래 TZ 변형 케이스).
   const now = new Date('2026-10-29T05:00:00Z')
 
-  it('오늘은 시각, 어제는 「어제」, 올해는 날짜, 시각을 모르면 「읽음」', () => {
+  it('기본 TZ=KST 아래서 오늘은 시각, 어제는 「어제」, 올해는 날짜, 시각을 모르면 「읽음」', () => {
     expect(readAtLabel('2026-10-29T03:47:00Z', now)).toBe('오후 12:47에 읽음')
     expect(readAtLabel('2026-10-28T03:47:00Z', now)).toBe('어제 읽음')
     expect(readAtLabel('2026-10-20T03:47:00Z', now)).toBe('10월 20일에 읽음')
     expect(readAtLabel(null, now)).toBe('읽음')
     expect(readAtLabel('nope', now)).toBe('읽음')
+  })
+})
+
+// WP-2709 — 기본 TZ=Asia/Seoul 아래서는 기기 == KST 라 기존 케이스로는 기기 시간대를 못 증명한다.
+// KST 와 다른 시간대로 바꿔 오늘/어제 경계와 시각 둘 다 기기 기준임을 가른다(공전하는 빈 테스트 방지).
+describe('readAtLabel — 기기 시간대가 KST 가 아닐 때(WP-2709)', () => {
+  const originalTz = process.env.TZ
+  beforeEach(() => { process.env.TZ = 'UTC' })
+  afterEach(() => {
+    if (originalTz === undefined) delete process.env.TZ
+    else process.env.TZ = originalTz
+  })
+
+  // 기준: 2026-10-29 05:00Z — 기기(UTC) 10/29 05:00, KST 면 10/29 14:00.
+  const now = new Date('2026-10-29T05:00:00Z')
+
+  it('TZ=UTC 이 실제로 적용됐는지 먼저 확인한다(공전 방지)', () => {
+    expect(now.getTimezoneOffset()).toBe(0) // KST 면 -540
+    expect(now.getHours()).toBe(5) // KST 면 14
+  })
+
+  it('KST 면 오늘 시각이어도 기기(UTC) 날이면 「어제 읽음」이다', () => {
+    // 2026-10-28T20:00:00Z — KST 10/29 05:00(오늘 → 「오전 5:00에 읽음」) / 기기 UTC 10/28 20:00(어제).
+    expect(readAtLabel('2026-10-28T20:00:00Z', now)).toBe('어제 읽음')
+  })
+
+  it('오늘 시각도 기기(UTC) 시각이다 — KST 로면 「오후 12:47에 읽음」', () => {
+    // 2026-10-29T03:47:00Z — 기기 UTC 10/29 03:47(오늘) / KST 10/29 12:47(오늘, 오후).
+    expect(readAtLabel('2026-10-29T03:47:00Z', now)).toBe('오전 3:47에 읽음')
   })
 })

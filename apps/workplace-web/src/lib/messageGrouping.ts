@@ -22,8 +22,8 @@ export function shouldStartNewGroup(
 }
 
 /**
- * curr 앞에 날짜 구분선을 넣을지 — 첫 메시지이거나 직전 메시지와 KST 날짜가 다르면 true(#338).
- * 서버 시각은 UTC 라 그대로 날짜를 자르면 KST 자정~09시 메시지가 전날로 묶인다 — getDateKey 가 KST 로 변환한다.
+ * curr 앞에 날짜 구분선을 넣을지 — 첫 메시지이거나 직전 메시지와 기기 날짜가 다르면 true(#338).
+ * 서버 시각은 UTC 이므로 기기가 KST 면 그대로 날짜를 잘라 자정~09시 메시지가 전날로 묶인다 — getDateKey 는 기기 로컬 날짜를 써서 같은 채팅의 구분선·시각과 한 기준이다(WP-2709).
  */
 export function startsNewDay(
   prev: Pick<MessageResponse, 'createdAt'> | null,

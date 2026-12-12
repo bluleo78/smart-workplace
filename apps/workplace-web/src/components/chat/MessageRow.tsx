@@ -45,7 +45,7 @@ import { useRestoreFocusOnExit } from '@/hooks/useRestoreFocusOnExit'
 import type { ToolbarRowProps } from '@/hooks/useToolbarReveal'
 import { parseAppLink, visibleAppLinks } from '@/lib/appLinks'
 import { BODY_TEXT_CLASS } from '@/lib/bodyFontSize'
-import { formatClockTime, formatClockTimeCompact } from '@/lib/formatters'
+import { formatClockTime, formatLocalClockTime24 } from '@/lib/formatters'
 import { itemActionLabel } from '@/lib/itemActionLabel'
 import { messageDomId } from '@/lib/messageLinkJump'
 import type { ShareTarget } from '@/lib/shareTarget'
@@ -448,7 +448,8 @@ export function MessageRow({
                 className={`shrink-0 self-start pt-2 ${HOVER_TIME_REVEAL_CLASS}`}
                 data-testid={`message-hovertime-${m.id}`}
               >
-                {formatClockTimeCompact(m.createdAt)}
+                {/* 24시간 "HH:mm" — 오전/오후 접두어가 없어 좁은 거터(40px)에 한 줄로 들어간다(줄바꿈→박스 점프 방지). */}
+                {formatLocalClockTime24(m.createdAt)}
               </span>
             )}
             {/* 본인 컬럼 — 우측 정렬, 말풍선 최대 폭 75%. 아바타·이름은 그리지 않는다. */}
@@ -493,7 +494,7 @@ export function MessageRow({
                     className={`block pt-px text-right ${HOVER_TIME_REVEAL_CLASS}`}
                     data-testid={`message-hovertime-${m.id}`}
                   >
-                    {formatClockTimeCompact(m.createdAt)}
+                    {formatLocalClockTime24(m.createdAt)}
                   </span>
                 )}
               </div>

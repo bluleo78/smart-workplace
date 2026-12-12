@@ -2,7 +2,7 @@
 import { ISSUE_CHAT_QUERY } from '@/lib/issueChatParam'
 
 import type { AgentWorkState, AgentWorkView, IssueResponse, WorkflowSuspendedView, WorkflowTurnView } from '../types/issue'
-import { kstParts, kstWeekday, parseUtcDate, sameDay } from './formatters'
+import { localParts, parseUtcDate, sameDay, WEEKDAY_KO } from './formatters'
 import { ownLookup } from './ownLookup'
 import { suspendReasonText } from './suspendReason'
 
@@ -79,11 +79,11 @@ export const STALE_TOOLTIP = '2시간 넘게 보고가 없어요'
 /** 다음 회차 예정 시각이 2시간 넘게 지났는데 시작하지 않았을 때(overdue) 툴팁. */
 export const OVERDUE_TOOLTIP = '예정 시각이 2시간 넘게 지났어요'
 
-/** 다음 회차 시작 예정 라벨(WP-450). kind: none=시각 없음/해석 불가, due=이미 지남, at=아직 남음(text 가 「… 이후」). absolute 는 KST 「YYYY-MM-DD HH:mm」(시각이 있을 때). */
+/** 다음 회차 시작 예정 라벨(WP-450). kind: none=시각 없음/해석 불가, due=이미 지남, at=아직 남음(text 가 「… 이후」). absolute 는 기기(브라우저 로컬) 「YYYY-MM-DD HH:mm」(시각이 있을 때). */
 export type NextRunLabel = { kind: 'none' | 'due' | 'at'; text: string; absolute: string | null }
 
 /**
- * SCHEDULED 작업이 언제 이어지는지 사람 말로. 날짜 경계는 KST 기준(다른 KST 포매터와 같다), 시각은 24시간제 zero-pad.
+ * SCHEDULED 작업이 언제 이어지는지 사람 말로. 날짜 경계는 기기(브라우저 로컬) 기준(WP-2709 — 원칙 WP-2574), 시각은 24시간제 zero-pad.
  * 「이후」는 정확한 시작이 아니라 그 시각부터 가능하다는 뜻.
  * - 없음 → 「다른 작업 뒤 이어서」 · 이미 지남 → 「곧 시작」
  * - 오늘 → 「오늘 15:00 이후」 · 내일 → 「내일 09:00 이후」 · 올해 → 「10/21(수) 09:00 이후」 · 다른 해 → 「2027/1/5(화) 09:00 이후」
@@ -93,20 +93,21 @@ export function nextRunLabel(nextRunAt: string | null | undefined, now: Date = n
   if (!nextRunAt) return none
   const at = parseUtcDate(nextRunAt)
   if (Number.isNaN(at.getTime())) return none
-  const t = kstParts(at)
+  const t = localParts(at)
   const pad = (n: number) => String(n).padStart(2, '0')
   const clock = `${pad(t.h)}:${pad(t.min)}`
   const absolute = `${t.y}-${pad(t.m)}-${pad(t.d)} ${clock}`
   if (at.getTime() <= now.getTime()) return { kind: 'due', text: '곧 시작', absolute }
-  const n = kstParts(now)
+  const n = localParts(now)
   if (sameDay(t, n)) return { kind: 'at', text: `오늘 ${clock} 이후`, absolute }
-  // Asia/Seoul 은 DST 가 없어 달력상 다음 날 = 내일.
-  const next = new Date(Date.UTC(n.y, n.m - 1, n.d + 1))
-  if (sameDay(t, { ...n, y: next.getUTCFullYear(), m: next.getUTCMonth() + 1, d: next.getUTCDate() })) {
+  // 내일 판정은 24시간을 더하지 않고 로컬 자정 산술로 한다 — 기기 시간대에는 DST 가 있어 24시간 뒤가 같은 시각이 아니고, 달력상 다음 날과 어긋날 수 있다.
+  const tomorrow = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1)
+  if (sameDay(t, localParts(tomorrow))) {
     return { kind: 'at', text: `내일 ${clock} 이후`, absolute }
   }
   const year = t.y === n.y ? '' : `${t.y}/`
-  return { kind: 'at', text: `${year}${t.m}/${t.d}(${kstWeekday(t)}) ${clock} 이후`, absolute }
+  // at 은 기기 날짜로 이미 파싱됐으므로 getDay() 가 그 날의 요일이다(WEEKDAY_KO 한 글자).
+  return { kind: 'at', text: `${year}${t.m}/${t.d}(${WEEKDAY_KO[at.getDay()]}) ${clock} 이후`, absolute }
 }
 
 const TOOL_LABEL: Record<string, string> = { 'claude-code': 'Claude Code', cursor: 'Cursor' }
