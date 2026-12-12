@@ -44,21 +44,23 @@ function ScheduledRow({
   onCancel: () => void
 }) {
   const recipients = scheduledRecipientsLabel(d.to)
+  // WP-2742: 칸에 그리는 글(받는 사람이 없으면 「받는사람 없음」) — 말줄임으로 잘려도 호버 title 로 전체를 읽게 같은 글을 쓴다.
+  const recipientsText = recipients || '받는사람 없음'
   const at = formatScheduleLabel(new Date(d.sendAt), now)
   return (
     <MailListRowShell
       testId="mail-scheduled-row"
       rowAttrs={{ 'data-draft-id': d.id }}
       onOpen={onOpen}
-      openLabel={`예약 ${at} ${recipients || '받는사람 없음'} ${mailSubjectText(d.subject)}`}
+      openLabel={`예약 ${at} ${recipientsText} ${mailSubjectText(d.subject)}`}
       lead={
         <>
           <span data-testid="mail-scheduled-at" className="flex shrink-0 items-center gap-1 text-xs font-semibold text-primary">
             <Clock className="h-3.5 w-3.5" aria-hidden="true" />
             {at}
           </span>
-          <span className={cn('min-w-0 flex-1 truncate text-sm', !recipients && 'text-muted-foreground')}>
-            {recipients || '받는사람 없음'}
+          <span className={cn('min-w-0 flex-1 truncate text-sm', !recipients && 'text-muted-foreground')} title={recipientsText}>
+            {recipientsText}
           </span>
         </>
       }

@@ -34,18 +34,20 @@ function DraftRow({
   deleting: boolean
 }) {
   const recipients = draftRecipientsLabel(d.to)
+  // WP-2742: 칸에 그리는 글(받는 사람이 없으면 「받는사람 없음」) — 말줄임으로 잘려도 호버 title 로 전체를 읽게 같은 글을 쓴다.
+  const recipientsText = recipients || '받는사람 없음'
   return (
     <MailListRowShell
       testId={`mail-draft-row-${d.id}`}
       onOpen={onOpen}
       openTestId={`mail-draft-row-open-${d.id}`}
-      openLabel={`임시저장 ${recipients || '받는사람 없음'} ${mailSubjectText(d.subject)}`}
+      openLabel={`임시저장 ${recipientsText} ${mailSubjectText(d.subject)}`}
       lead={
         <>
           {/* 임시저장 표식 — 보낸 메일·받은 메일과 한눈에 구분되게 빨간 글자(Gmail 의 Draft 표식과 같은 역할). */}
           <span className="shrink-0 text-xs font-semibold text-destructive-text">임시저장</span>
-          <span className={cn('min-w-0 flex-1 truncate text-sm', !recipients && 'text-muted-foreground')}>
-            {recipients || '받는사람 없음'}
+          <span className={cn('min-w-0 flex-1 truncate text-sm', !recipients && 'text-muted-foreground')} title={recipientsText}>
+            {recipientsText}
           </span>
         </>
       }
