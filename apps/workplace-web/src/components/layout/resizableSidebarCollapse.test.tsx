@@ -247,6 +247,18 @@ describe('ResizableSidebar 접기', () => {
     renderSidebar('mail')
     expect(frame().style.width).toBe('224px')
   })
+
+  it('접기 단추는 최소 타깃 크기 24×24 를 만족한다(WP-2766, SC 2.5.8)', () => {
+    renderSidebar()
+    const collapse = screen.getByTestId('sidebar-collapse')
+    expect(collapse.className).toContain('size-6')
+    expect(collapse.className).not.toContain('size-5')
+    expect(collapse.className).toContain('-right-1.5')
+    fireEvent.click(collapse)
+    const expand = screen.getByTestId('sidebar-expand')
+    expect(expand.className).toContain('size-6')
+    expect(expand.className).not.toContain('size-5')
+  })
 })
 
 /**

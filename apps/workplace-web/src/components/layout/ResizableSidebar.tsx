@@ -143,7 +143,7 @@ export function ResizableSidebar({
         />
       )}
       {/* 접기/펼치기 단추 하나 — 상태에 따라 아이콘·이름·위치만 바꿔 같은 요소를 유지한다(포커스 보존). */}
-      {/* 펼침: 오른쪽 경계에 걸친 작은 원형. 접힘: 12px 띠 가운데(absolute 라 레이아웃을 밀지 않는다). */}
+      {/* 펼침: 오른쪽 경계에 걸친 24px 원형(WCAG 2.2 SC 2.5.8 최소 타깃 크기, WP-2766). 접힘: 12px 띠 가운데(absolute 라 레이아웃을 밀지 않는다). */}
       {collapsible && (
         <button
           ref={toggleButtonRef}
@@ -154,8 +154,8 @@ export function ResizableSidebar({
           title={`${collapsed ? '보조 패널 펼치기' : '보조 패널 접기'} (${isMacLike() ? '⌘' : 'Ctrl'}+\\)`}
           onClick={toggleCollapsed}
           className={cn(
-            'absolute top-16 z-10 flex size-5 items-center justify-center rounded-full border bg-background text-muted-foreground shadow-sm hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring',
-            collapsed ? 'left-1/2 -translate-x-1/2' : '-right-2.5',
+            'absolute top-16 z-10 flex size-6 items-center justify-center rounded-full border bg-background text-muted-foreground shadow-sm hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring',
+            collapsed ? 'left-1/2 -translate-x-1/2' : '-right-1.5',
           )}
         >
           {collapsed ? <ChevronsRight className="size-3" aria-hidden /> : <ChevronsLeft className="size-3" aria-hidden />}
