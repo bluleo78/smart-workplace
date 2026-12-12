@@ -76,8 +76,8 @@ function ProjectItem({ project }: { project: ProjectResponse }) {
         className="flex items-center gap-2 py-2 text-sm hover:text-ai-accent"
       >
         <FolderKanban className="size-4 shrink-0 text-muted-foreground" aria-hidden />
-        {/* 프로젝트명 */}
-        <span className="flex-1 truncate font-medium">{project.name}</span>
+        {/* 프로젝트명 — 말줄임으로 잘리므로 호버로 끝까지 읽게 한다(WP-2754) */}
+        <span className="flex-1 truncate font-medium" title={project.name}>{project.name}</span>
         {/* 프로젝트 키 */}
         <span className="shrink-0 text-xs text-muted-foreground">{project.key}</span>
       </Link>

@@ -71,7 +71,8 @@ export default function DriveWidget({
                   className="flex items-center gap-2 py-2 text-sm hover:text-ai-accent"
                 >
                   <HardDrive className="size-4 shrink-0 text-muted-foreground" aria-hidden />
-                  <span className="flex-1 truncate font-medium">{space.name}</span>
+                  {/* 말줄임으로 잘린 이름을 호버로 끝까지 읽게 title 을 단다(WP-2754). */}
+                  <span className="flex-1 truncate font-medium" title={space.name}>{space.name}</span>
                   {/* 스페이스 유형 표식 — 영문 enum 대신 한국어(WP-522). */}
                   <span className="shrink-0 text-xs text-muted-foreground">{driveSpaceTypeLabel(space.type)}</span>
                 </Link>
@@ -133,7 +134,8 @@ export default function DriveWidget({
                 className="flex items-center gap-2 py-2 text-sm hover:text-ai-accent"
               >
                 <Folder className="size-4 shrink-0 text-muted-foreground" aria-hidden />
-                <span className="flex-1 truncate font-medium">{folder.name}</span>
+                {/* 잘린 폴더명 호버 title(WP-2754). */}
+                <span className="flex-1 truncate font-medium" title={folder.name}>{folder.name}</span>
               </Link>
             </li>
           ))}
@@ -146,7 +148,8 @@ export default function DriveWidget({
                 className="flex items-center gap-2 py-2 text-sm hover:text-ai-accent"
               >
                 <File className="size-4 shrink-0 text-muted-foreground" aria-hidden />
-                <span className="flex-1 truncate font-medium">{file.name}</span>
+                {/* 잘린 파일명 호버 title(WP-2754). */}
+                <span className="flex-1 truncate font-medium" title={file.name}>{file.name}</span>
               </Link>
             </li>
           ))}

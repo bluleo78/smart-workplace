@@ -68,13 +68,17 @@ export default function ContactsWidget({
               >
                 <Contact className="size-4 shrink-0 text-muted-foreground" aria-hidden />
                 {/* 이름 */}
-                <span className="w-24 shrink-0 truncate font-medium">{c.name}</span>
+                <span className="w-24 shrink-0 truncate font-medium" title={c.name}>{c.name}</span>
                 {/* 조직·직책 — 둘 다 없으면 공백 */}
-                <span className="w-28 shrink-0 truncate text-xs text-muted-foreground">
+                {/* 잘린 값은 title 로 읽게 하되, 값이 없으면 빈 title 을 달지 않는다(WP-2754). */}
+                <span
+                  className="w-28 shrink-0 truncate text-xs text-muted-foreground"
+                  title={[c.organization, c.title].filter(Boolean).join(' / ') || undefined}
+                >
                   {[c.organization, c.title].filter(Boolean).join(' / ')}
                 </span>
                 {/* 이메일 */}
-                <span className="flex-1 truncate text-xs text-muted-foreground">
+                <span className="flex-1 truncate text-xs text-muted-foreground" title={c.email ?? undefined}>
                   {c.email ?? ''}
                 </span>
               </Link>

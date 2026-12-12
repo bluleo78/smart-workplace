@@ -84,7 +84,8 @@ function WikiPageContent({ pageId }: { pageId: number }) {
           aria-label={`노트 페이지: ${detail.title}`}
         >
           <BookText className="size-4 shrink-0 text-muted-foreground" aria-hidden />
-          <span className="truncate text-sm">{detail.title}</span>
+          {/* 말줄임으로 잘린 제목을 호버로 끝까지 읽게 한다(WP-2754) */}
+          <span className="truncate text-sm" title={detail.title}>{detail.title}</span>
         </Link>
         {/* 본문 snippet — 마크다운 기호 제거 후 최대 200자 */}
         {snippet && (

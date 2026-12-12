@@ -46,6 +46,8 @@ export default function ActivityWidget({
               <Link
                 to={`/projects/${a.projectKey}/issues/${a.issueNumber}`}
                 className="truncate hover:text-ai-accent"
+                // 잘린 이슈 제목을 호버로 읽게 한다(WP-2754).
+                title={a.issueTitle}
               >
                 {a.issueTitle}
               </Link>

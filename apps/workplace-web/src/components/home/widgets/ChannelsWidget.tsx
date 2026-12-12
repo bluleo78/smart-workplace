@@ -64,7 +64,8 @@ export default function ChannelsWidget({
                 className="flex items-center gap-2 py-2 text-sm hover:text-ai-accent"
               >
                 <MessageSquare className="size-4 shrink-0 text-muted-foreground" aria-hidden />
-                <span className="flex-1 truncate">{ch.name}</span>
+                {/* 잘린 채널명은 호버로 전체를 읽게 title 을 단다(WP-2754). */}
+                <span className="flex-1 truncate" title={ch.name}>{ch.name}</span>
                 {/* 채널 종류 배지 — CHANNEL / DM 구분 */}
                 <Badge variant="secondary" className="shrink-0 text-xs">
                   {kindLabel(ch.kind)}
