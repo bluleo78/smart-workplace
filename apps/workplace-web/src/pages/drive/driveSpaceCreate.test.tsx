@@ -175,6 +175,37 @@ test('이미 있는 이름이면 409 메시지를 인라인으로 보이고 대�
   expect(location()).not.toBe(`/drive/spaces/${NEW_SPACE_ID}`)
 })
 
+// WP-2749: placeholder 만으로는 이름 칸에 접근 가능한 이름이 없고 오류 문단도 칸과 이어지지 않았다 — 보이는 라벨 + aria-describedby 로 잇는다.
+test('팀 공간 이름 칸에 보이는 라벨 「공간 이름」이 있고 오류 문단과 이어진다', async () => {
+  const { user } = await openCreateDialog({
+    handlers: [
+      http.post('/api/v1/drive/spaces', () =>
+        HttpResponse.json({ message: '이미 존재하는 공간 이름입니다: 중복 공간' }, { status: 409 }),
+      ),
+    ],
+  })
+  const input = screen.getByTestId('space-name-input')
+  // 라벨로 칸을 찾을 수 있고, placeholder 가 라벨을 대신하지 않는다.
+  expect(screen.getByLabelText('공간 이름')).toBe(input)
+  expect(input).not.toHaveAttribute('placeholder')
+  // 오류가 없을 때는 aria-invalid·aria-describedby 가 없다.
+  expect(input).not.toHaveAttribute('aria-invalid')
+  expect(input).not.toHaveAttribute('aria-describedby')
+
+  await user.type(input, '중복 공간')
+  await user.click(screen.getByTestId('space-name-confirm'))
+  const error = await screen.findByTestId('space-name-error')
+  expect(input).toHaveAttribute('aria-invalid', 'true')
+  expect(error.id).not.toBe('')
+  expect(input).toHaveAttribute('aria-describedby', error.id)
+
+  // 다시 입력하면 오류가 걷히고 연결도 풀린다.
+  setInputValue(input, '다른 이름')
+  await waitFor(() => expect(screen.queryByTestId('space-name-error')).not.toBeInTheDocument())
+  expect(input).not.toHaveAttribute('aria-invalid')
+  expect(input).not.toHaveAttribute('aria-describedby')
+})
+
 // WP-1901: 제출 실패 안내는 나타나는 순간 스크린리더가 읽도록 role=alert 여야 한다.
 test('공간 만들기 실패 안내는 alert 로 읽힌다', async () => {
   const { user } = await openCreateDialog({

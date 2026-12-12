@@ -30,7 +30,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog'
-import { FormError } from '@/components/ui/form-field'
+import { FormError, FormField } from '@/components/ui/form-field'
 import { Input } from '@/components/ui/input'
 import { RenameDialog } from '@/components/ui/rename-dialog'
 import { useSingleLineEnter } from '@/hooks/useSingleLineEnter'
@@ -223,6 +223,9 @@ export function DriveSidebar() {
   const [creating, setCreating] = useState(false)
   // 이름 중복(409) 인라인 에러 — 컨테이너류 이름 하드 차단 정책(#688/#696/#803).
   const [spaceNameError, setSpaceNameError] = useState<string | null>(null)
+  // 라벨(htmlFor)·입력(id)·오류 문단(id)을 잇는 id — 사이드바가 두 번 그려져도 겹치지 않게 useId 로 만든다(WP-2749).
+  const spaceFieldId = useId()
+  const spaceErrorId = `${spaceFieldId}-error`
   // 이름 칸 Enter 처리(WP-1928) — 한글 조합 Enter·macOS Chrome 의 꼬리 Enter 는 글자 확정용이지 제출이 아니므로, 훅이 거른 뒤에만 제출을 부른다(SC 3.2.2).
   const enterKey = useSingleLineEnter()
   // 드라이브 쿼터 — 사이드바 하단 저장 공간 블록 (#81, WP-1391). TanStack Query 전환(#820) —
@@ -467,17 +470,20 @@ export function DriveSidebar() {
             <DialogTitle>새 팀 공간</DialogTitle>
             <DialogDescription className="sr-only">새 팀 공간</DialogDescription>
           </DialogHeader>
-          <Input
-            value={spaceName}
-            onChange={(e) => { setSpaceName(e.target.value); setSpaceNameError(null) }}
-            onCompositionEnd={enterKey.onCompositionEnd}
-            onKeyDown={(e) => enterKey.handleEnter(e, () => void submitCreate())}
-            placeholder="공간 이름"
-            autoFocus
-            aria-invalid={!!spaceNameError}
-            data-testid="space-name-input"
-          />
-          <FormError data-testid="space-name-error">{spaceNameError}</FormError>
+          {/* WP-2749: placeholder 가 라벨을 대신하면 입력 중 안내가 사라지고 스크린 리더가 칸 이름을 못 읽는다 — 보이는 라벨을 붙인다.
+              오류 문단은 칸 밖에 그리고 externalErrorId 로 칸의 aria-invalid·aria-describedby 에 잇는다. */}
+          <FormField label="공간 이름" htmlFor={spaceFieldId} externalErrorId={spaceNameError ? spaceErrorId : undefined}>
+            <Input
+              id={spaceFieldId}
+              value={spaceName}
+              onChange={(e) => { setSpaceName(e.target.value); setSpaceNameError(null) }}
+              onCompositionEnd={enterKey.onCompositionEnd}
+              onKeyDown={(e) => enterKey.handleEnter(e, () => void submitCreate())}
+              autoFocus
+              data-testid="space-name-input"
+            />
+          </FormField>
+          <FormError id={spaceErrorId} data-testid="space-name-error">{spaceNameError}</FormError>
           <DialogFooter>
             <Button
               variant="outline"
