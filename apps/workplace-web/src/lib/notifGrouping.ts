@@ -13,6 +13,7 @@ import {
   isMentionLike,
   isOAuthAppConnectedType,
   isPersonalAssistantRevokedType,
+  issueTitleOrFallback,
   isWikiShareType,
   isWorkflowTurnType,
   MAIL_TODO_DELAYED_LABEL,
@@ -22,6 +23,7 @@ import {
   OAUTH_APP_LABEL,
   PERSONAL_ASSISTANT_LABEL,
 } from "@/components/home/notifTarget";
+import { formatIssueKey } from "@/lib/issueKey";
 import type { NotificationResponse } from "@/types/notification";
 
 // 알림 섹션 — 행동 필요(mine) vs 참고(updates).
@@ -119,9 +121,12 @@ function repTitle(n: NotificationResponse): string {
   if (isOAuthAppConnectedType(n)) return OAUTH_APP_LABEL; // WP-1686
   if (isMailSendFailedType(n)) return mailSendFailedLabel(n); // WP-1786
   if (isMailTodoDelayedType(n)) return MAIL_TODO_DELAYED_LABEL; // WP-2394
-  if (isWikiShareType(n)) return n.wikiPageTitle ?? "노트";
-  if (isCalendarType(n)) return n.eventTitle ?? "일정 알림";
-  return `${n.projectKey}-${n.issueNumber} · ${n.issueTitle}`;
+  // 빈 문자열도 폴백한다(WP-2782 코드 리뷰) — 빈 제목이면 행 제목과 접근 이름이 비어 무슨 알림인지 알 수 없다.
+  if (isWikiShareType(n)) return n.wikiPageTitle || "노트";
+  if (isCalendarType(n)) return n.eventTitle || "일정 알림";
+  // WP-2782: 이슈 키가 비어 오면 제목만, 제목이 비어 오면 「알림」 — 「null-null · null」이 새지 않게 한다.
+  const keyPrefix = n.projectKey && n.issueNumber != null ? `${formatIssueKey(n.projectKey, n.issueNumber)} · ` : "";
+  return keyPrefix + issueTitleOrFallback(n);
 }
 
 // 델타 요약 문자열 — 종류별 건수를 고정 순서로 합친다.
@@ -236,6 +241,7 @@ function deltaSummary(group: NotificationResponse[]): string {
         c > 1 ? `개인 비서 로그인 만료 ${c}건` : "개인 비서 로그인 만료",
       ); // WP-2175
   }
+  // 프런트가 모르는 새 종류만 있으면 빈 문자열 — 행이 구분점을 빼고 시간만 보인다(WP-2782 코드 리뷰).
   return parts.join(" · ");
 }
 

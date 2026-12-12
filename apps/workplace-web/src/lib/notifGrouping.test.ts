@@ -528,4 +528,45 @@ describe('groupNotifications', () => {
     expect(mine[0].deltaSummary).toBe('회신 대기 지연 2건')
     expect(mine[0].repType).toBe('MAIL_TODO_DELAYED')
   })
+
+  // WP-2782 — 서버가 이슈 필드를 null 로 보내도 제목·라벨에 「null」이 새지 않는다.
+  describe('이슈 필드가 비어 온 알림의 제목·라벨 폴백 (WP-2782)', () => {
+    const title = (over: Partial<NotificationResponse>) => {
+      const g = groupNotifications([notif({ type: 'ASSIGNED', ...over })]).mine[0]
+      return { title: g.title, label: g.label }
+    }
+
+    it('이슈 필드가 모두 null 이면 「알림」', () => {
+      const r = title({ projectKey: null, issueNumber: null, issueTitle: null } as unknown as Partial<NotificationResponse>)
+      expect(r).toEqual({ title: '알림', label: '알림' })
+    })
+
+    it('제목만 null 이면 「WP-7 · 알림」', () => {
+      expect(title({ issueTitle: null } as unknown as Partial<NotificationResponse>).title).toBe('WP-7 · 알림')
+    })
+
+    it('번호가 null 이면 제목만', () => {
+      expect(title({ issueNumber: null, issueTitle: '제목' } as unknown as Partial<NotificationResponse>).title).toBe('제목')
+    })
+
+    it('빈 제목(키 없음)은 「알림」', () => {
+      const r = title({ projectKey: null, issueNumber: null, issueTitle: '' } as unknown as Partial<NotificationResponse>)
+      expect(r.title).toBe('알림')
+    })
+
+    it('정상 알림은 그대로', () => {
+      expect(title({})).toEqual({ title: 'WP-7 · 리뷰 요청 이슈', label: '리뷰 요청 이슈' })
+    })
+
+    it('모르는 새 종류만 있으면 요약은 빈 문자열(행이 구분점을 뺀다)', () => {
+      const g = groupNotifications([notif({ type: 'FOO_NEW' as NotificationResponse['type'], projectKey: null, issueNumber: null, issueTitle: null } as unknown as Partial<NotificationResponse>)])
+      expect([...g.mine, ...g.updates][0].deltaSummary).toBe('')
+    })
+
+    it('빈 일정 제목도 「일정 알림」', () => {
+      const g = groupNotifications([notif({ type: 'CALENDAR_INVITED', eventId: 5, eventTitle: '' })])
+      const row = [...g.mine, ...g.updates][0]
+      expect({ title: row.title, label: row.label }).toEqual({ title: '일정 알림', label: '일정 알림' })
+    })
+  })
 })

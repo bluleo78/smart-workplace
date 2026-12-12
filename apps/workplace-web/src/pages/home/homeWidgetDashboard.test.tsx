@@ -219,6 +219,29 @@ test('알림 위젯 행 — 미읽음·섞인 그룹 링크 이름은 「읽지 
   expect(screen.getByRole('link', { name: '읽지 않음, 알림 열기: 섞인 알림' })).toBeInTheDocument()
 })
 
+test('알림 위젯 행 — 이슈 필드가 null 로 온 알림도 「null」 없이 「알림」으로 읽는다 (WP-2782)', () => {
+  const bad = notif({ id: 61, projectKey: null, issueNumber: null, issueTitle: null } as unknown as Partial<NotificationResponse> & { id: number })
+  renderScreen(
+    <ul>
+      <NotificationGroupRow group={groupNotifications([bad]).mine[0]} onAck={() => {}} />
+    </ul>,
+  )
+  expect(screen.getByRole('listitem').textContent).not.toMatch(/null/)
+  expect(screen.getByRole('link', { name: '읽지 않음, 알림 열기: 알림' })).toBeInTheDocument()
+  expect(screen.getByRole('button', { name: '읽음 처리: 알림' })).toBeInTheDocument()
+})
+
+test('알림 위젯 행 — 모르는 새 종류라 요약이 비면 둘째 줄이 구분점으로 시작하지 않는다 (WP-2782)', () => {
+  const unknown = notif({ id: 62, type: 'FOO_NEW' as NotificationResponse['type'], projectKey: null, issueNumber: null, issueTitle: null } as unknown as Partial<NotificationResponse> & { id: number })
+  const g = groupNotifications([unknown])
+  renderScreen(
+    <ul>
+      <NotificationGroupRow group={[...g.mine, ...g.updates][0]} onAck={() => {}} />
+    </ul>,
+  )
+  expect(screen.getByTestId('dash-notif-meta').textContent).toBe(formatRelativeTime(unknown.createdAt))
+})
+
 test('알림 위젯 행 — 둘째 줄(행위자·에이전트·변경 요약·시간)을 접근 설명으로 읽는다 (WP-1891)', () => {
   // 링크 이름(aria-label)은 짧게 두고, 시각적 둘째 줄은 aria-describedby 설명으로 이어져야 한다.
   const groupOf = (n: NotificationResponse) => groupNotifications([n]).mine[0]
