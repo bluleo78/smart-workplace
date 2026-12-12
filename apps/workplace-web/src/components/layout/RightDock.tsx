@@ -23,7 +23,7 @@ import {
   HELP_SPLIT_MIN,
 } from '@/components/help/helpPanelStorage'
 import { LazyHelpPanel } from '@/components/help/LazyHelpPanel'
-import { resizeHandleClass, useResizeHandle } from '@/hooks/useResizeHandle'
+import { handleFocusRingClass, resizeHandleClass, useResizeHandle } from '@/hooks/useResizeHandle'
 import { cn } from '@/lib/utils'
 
 /** 도움말 패널 폭 변수 — index.css 의 --right-dock-width 가 AI 폭과 더한다(위 「오른쪽 칸 폭 계약」). */
@@ -169,7 +169,8 @@ function SplitHandle({ containerRef, helpId }: { containerRef: RefObject<HTMLDiv
       onPointerDown={onPointerDown}
       onKeyDown={onKeyDown}
       // 보이는 선은 1px 경계 + 4px 잡는 띠, 잡는 영역은 투명 ::after 로 위아래 4px 씩 넓힌다(세로 손잡이 resizeHandleClass 와 같은 감각).
-      className="relative z-10 h-1 shrink-0 cursor-row-resize touch-none border-t outline-none after:absolute after:inset-x-0 after:-inset-y-1 after:content-[''] hover:bg-primary/20 focus-visible:bg-primary/40 active:bg-primary/30"
+      // 키보드 포커스 링은 세로 손잡이와 같은 handleFocusRingClass 다.
+      className={`relative z-10 h-1 shrink-0 cursor-row-resize touch-none border-t after:absolute after:inset-x-0 after:-inset-y-1 after:content-[''] hover:bg-primary/20 focus-visible:bg-primary/40 ${handleFocusRingClass} active:bg-primary/30`}
     />
   )
 }

@@ -8,6 +8,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { AIAssistantProvider, useAssistant } from '@/components/ai/AIAssistantContext'
 import { HelpPanelProvider, useHelpPanel } from '@/components/help/HelpPanelContext'
+import { handleFocusRingClass } from '@/hooks/useResizeHandle'
 import { helpBundleHandlers } from '@/test/kits/help/helpBundleKit'
 import { renderScreen } from '@/test/renderScreen'
 
@@ -214,6 +215,16 @@ describe('RightDock', () => {
     expect(handle).toHaveAttribute('aria-valuenow', '20')
     expect(help).toHaveStyle({ flex: '0 0 20%' })
     expect(window.localStorage.getItem('help-dock-split')).toBe('0.2')
+  })
+
+  it('위아래 손잡이는 키보드 포커스 링을 그린다 — outline-none 만 달면 배경 틴트뿐이라 포커스가 안 보인다(WP-2758)', async () => {
+    const { user } = renderDock()
+    await user.click(screen.getByRole('button', { name: '도움말 토글' }))
+    await user.click(screen.getByRole('button', { name: 'AI 토글' }))
+    const handle = await screen.findByTestId('dock-split-handle')
+    const tokens = handle.className.split(/\s+/)
+    expect(tokens).toEqual(expect.arrayContaining(handleFocusRingClass.split(/\s+/)))
+    expect(tokens.some((t) => /(^|:)outline-(none|hidden)$/.test(t))).toBe(false)
   })
 
   it('위아래 손잡이를 끄는 동안은 도움말 칸 높이만 바꾸고, 놓을 때 한 번 상태로 반영해 기억한다', async () => {

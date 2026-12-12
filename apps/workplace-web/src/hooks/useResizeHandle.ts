@@ -15,11 +15,19 @@ export const DRAG_THRESHOLD = 2
 const RESIZING_ATTR = 'data-panel-resizing'
 
 /**
+ * 키보드 포커스(:focus-visible)에만 그리는 2px outline — --ring 색. 폭 조절 손잡이(resizeHandleClass)와 높이 조절 손잡이(RightDock)가 함께 쓴다(WP-2758, SC 2.4.7).
+ * 4px 안팎 얇은 요소는 배경 틴트(focus-visible:bg-primary/40)만으로는 대비 3:1 에 못 미친다. outline 은 레이아웃을 건드리지 않는다.
+ * `outline-none` 은 같은 요소에 함께 달지 않는다 — Tailwind 4 에서 --tw-outline-style: none 을 세워 이 outline 의 style 을 죽인다.
+ */
+export const handleFocusRingClass = 'focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-ring'
+
+/**
  * 손잡이 공통 모양 — 보이는 선은 4px, 잡는 영역은 투명 ::after 로 좌우 4px 씩 넓힌다.
  * touch-none: 데스크톱 화면의 터치 끌기(iPad 가로 등)가 스크롤·뒤로가기 제스처로 가로채이지 않게. 위치(left/right)는 호출처가 붙인다.
+ * 키보드 포커스에는 handleFocusRingClass 의 링이 그려지고, 마우스 포커스에는 링이 없다.
  */
 export const resizeHandleClass =
-  "absolute top-0 z-10 h-full w-1 cursor-col-resize touch-none outline-none after:absolute after:inset-y-0 after:-inset-x-1 after:content-[''] hover:bg-primary/20 focus-visible:bg-primary/40 active:bg-primary/30"
+  `absolute top-0 z-10 h-full w-1 cursor-col-resize touch-none after:absolute after:inset-y-0 after:-inset-x-1 after:content-[''] hover:bg-primary/20 focus-visible:bg-primary/40 ${handleFocusRingClass} active:bg-primary/30`
 
 interface ResizeHandleOptions {
   /** 손잡이가 패널의 어느 쪽 경계에 있나 — right(왼쪽에 붙은 목록): 오른쪽으로 끌면 넓어짐, left(오른쪽에 붙은 패널): 왼쪽으로 끌면 넓어짐. */
