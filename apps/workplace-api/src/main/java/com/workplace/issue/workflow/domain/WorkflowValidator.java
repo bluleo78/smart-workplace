@@ -513,6 +513,7 @@ public final class WorkflowValidator {
       checkFieldsAllowed(k, n);
       checkRequired(i, k, n);
       checkUnresponsiveAndIrreversible(k, n);
+      checkRebalance(k, n);
     }
 
     for (int u = 0; u < n.use().size(); u++) {
@@ -628,8 +629,12 @@ public final class WorkflowValidator {
   private void checkFieldsAllowed(String k, WorkflowModel.Node n) {
     Set<String> allowed = ALLOWED.getOrDefault(n.type(), Set.of());
     for (String field : NODE_FIELDS) {
-      // unresponsive·irreversible 는 전용 코드(UNRESPONSIVE_NOT_AGENT_TASK·IRREVERSIBLE_NOT_TASK)로 알린다.
-      if (field.equals("unresponsive") || field.equals("irreversible")) {
+      // unresponsive·irreversible·rebalance 는 전용
+      // 코드(UNRESPONSIVE_NOT_AGENT_TASK·IRREVERSIBLE_NOT_TASK·
+      // REBALANCE_NOT_AGENT_TASK)로 알린다.
+      if (field.equals("unresponsive")
+          || field.equals("irreversible")
+          || field.equals("rebalance")) {
         continue;
       }
       if (allowed.contains(field) || !(hasValue(n, field) || src.has(path("nodes", k, field)))) {
@@ -674,6 +679,32 @@ public final class WorkflowValidator {
     }
   }
 
+  /**
+   * rebalance 는 agent_task 에만(REBALANCE_NOT_AGENT_TASK), after 는 5분
+   * 이상(REBALANCE_TOO_SHORT)이다(WP-2778).
+   *
+   * <p>왜: 사람 작업·분기 노드에는 옮길 AI 담당이 없고, 너무 짧은 기준은 정상 시작 전에 담당을 바꿔 버린다(unresponsive 와 같은 하한).
+   */
+  private void checkRebalance(String k, WorkflowModel.Node n) {
+    if (n.rebalance() == null) {
+      return;
+    }
+    if (!"agent_task".equals(n.type())) {
+      error(
+          "REBALANCE_NOT_AGENT_TASK",
+          () -> q(n.type()) + " 노드에는 'rebalance' 를 쓸 수 없습니다. AI 작업(agent_task) 노드에만 적을 수 있습니다.",
+          path("nodes", k, "rebalance"),
+          k);
+    } else if (n.rebalance().after() != null
+        && n.rebalance().after().compareTo(UNRESPONSIVE_MIN) < 0) {
+      error(
+          "REBALANCE_TOO_SHORT",
+          () -> "rebalance.after 은(는) 5분 이상이어야 합니다.",
+          path("nodes", k, "rebalance", "after"),
+          k);
+    }
+  }
+
   /** 기간 칸마다 5분 미만이면 UNRESPONSIVE_TOO_SHORT(적지 않은 칸은 건너뜀). */
   private void checkUnresponsiveDurations(
       WorkflowModel.Unresponsive u, List<String> base, String nodeKey) {
@@ -714,6 +745,7 @@ public final class WorkflowValidator {
       case "assign" -> n.assignDirect();
       case "unresponsive" -> n.unresponsive() != null;
       case "irreversible" -> n.irreversible();
+      case "rebalance" -> n.rebalance() != null;
       default -> false;
     };
   }
