@@ -54,8 +54,8 @@ const TOKEN_MAX = 2048;
 
 /** 대화상자 안내 — 어떤 토큰을 만들어 붙이는지. */
 const KIND_HINT: Record<RepoKind, string> = {
-  GITHUB: '대상 저장소의 Contents·Pull requests 쓰기 권한이 있는 토큰이에요.',
-  GITLAB: 'api·write_repository 범위의 토큰이에요.',
+  GITHUB: 'Contents·Pull requests 쓰기 권한 토큰',
+  GITLAB: 'api·write_repository 범위 토큰',
 };
 
 /** 대화상자가 열린 이유 — 행에서 열면 호스트가 정해져 있고(row), 「다른 호스트 추가」는 호스트를 직접 적는다(null). */
@@ -86,7 +86,7 @@ export function AgentRepoConnectionGroup({ agentUserId }: { agentUserId: number 
       {loading ? (
         <p className="text-sm text-muted-foreground">불러오는 중…</p>
       ) : rows.length === 0 ? (
-        <p className="text-sm text-muted-foreground">연결할 저장소가 아직 없어요. 맡는 프로젝트에 저장소를 연결하거나 호스트를 직접 추가해 주세요.</p>
+        <p className="text-sm text-muted-foreground">연결할 저장소 없음</p>
       ) : (
         <ul className="max-w-2xl divide-y rounded-md border">
           {rows.map((row) => (
@@ -257,8 +257,7 @@ function RepoDialog({ agentUserId, row, onClose }: { agentUserId: number; row: R
         <DialogHeader>
           <DialogTitle>{row?.credential ? `${row.host} 다시 연결` : row ? `${row.host} 연결하기` : '저장소 호스트 추가'}</DialogTitle>
           <DialogDescription>
-            이 AI 가 코드를 받고 PR 을 올릴 때 쓰는 토큰이에요. 저장하면 입력한 값은 다시 표시되지 않아요.
-            {row?.credential ? ' 이전 토큰은 자동으로 해제돼요.' : null}
+            저장한 토큰은 다시 표시되지 않음{row?.credential ? ' · 이전 토큰은 해제됨' : null}
           </DialogDescription>
         </DialogHeader>
         <div className="space-y-4">
@@ -305,7 +304,7 @@ function RepoDialog({ agentUserId, row, onClose }: { agentUserId: number; row: R
             />
             {/* 호스트 형식 검증은 입력하는 도중에 뜨는 안내라 polite 로 읽히게 한다(WP-1901 리뷰) — role=alert 는 제출 실패에만. */}
             <FieldError id={hostHint.id} className="text-xs">
-              {hostError ? 'https:// 나 경로 없이 호스트 이름만 적어 주세요. 예: github.com' : null}
+              {hostError ? '호스트 이름만 입력 (예: github.com)' : null}
             </FieldError>
           </div>
           <div className="space-y-1.5">

@@ -117,7 +117,7 @@ export function AgentAccountsTab({ createOpen, onCreateOpenChange }: Props) {
             ) : accounts.isLoading ? (
               <TableSkeletonRows columns={COLUMNS} rows={3} />
             ) : rows.length === 0 ? (
-              <TableEmptyRow colSpan={COLUMNS} message="아직 계정이 없어요. 「+ 계정 추가」로 AI 가 쓸 계정을 넣으세요." />
+              <TableEmptyRow colSpan={COLUMNS} message="계정 없음" />
             ) : (
               // 처리기는 setState 그대로 넘긴다(참조 고정) — 줄마다 새 함수를 만들면 메모한 줄이 늘 다시 그려진다(WP-1693).
               rows.map((a) => <AccountRow key={a.id} account={a} now={now} onEdit={setEditing} onDelete={setDeleting} />)

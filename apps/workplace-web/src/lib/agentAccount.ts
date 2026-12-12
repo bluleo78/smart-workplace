@@ -80,10 +80,3 @@ export const ACCOUNT_SWITCHED_TOAST_SUFFIX: Record<AccountChangeWhen, string> = 
   now: '',
   stopped: ' 다음에 시작할 때 적용돼요.',
 };
-
-/** 「AI 계정」 묶음 옆 꼬리표 — 고르기 창·토스트와 같은 갈래의 말(WP-1515·WP-2020). */
-export const ACCOUNT_HOW: Record<AccountChangeWhen, string> = {
-  atIdle: '실행 중이면 쉴 때 적용',
-  stopped: '다음에 시작할 때 반영',
-  now: '바로 반영',
-};

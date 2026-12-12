@@ -100,13 +100,13 @@ const stateCell = (id: number) => screen.getByTestId(`agent-runtime-state-cell-$
 const locationCell = (id: number) => screen.getByTestId(`agent-runtime-location-cell-${id}`)
 const accountCell = (id: number) => screen.getByTestId(`agent-account-cell-${id}`)
 
-test('「실행」 한 열 대신 「실행 방식 | 계정 | 상태 | 실행 환경」 열이고 나머지 열은 그대로다 (WP-1513)', async () => {
+test('열은 「에이전트 | 실행 방식 | 계정 | 상태 | 실행 환경 | 생성일」 — 「아이디」·「유형」 열은 없다 (WP-1513·WP-2762)', async () => {
   await renderList()
   const table = screen.getByRole('table', { name: '에이전트 목록' })
   const headers = within(table)
     .getAllByRole('columnheader')
     .map((h) => h.textContent)
-  expect(headers).toEqual(['에이전트', '아이디', '유형', '실행 방식', '계정', '상태', '실행 환경', '생성일'])
+  expect(headers).toEqual(['에이전트', '실행 방식', '계정', '상태', '실행 환경', '생성일'])
 })
 
 test('「계정」 칸 — 묶인 계정 이름을 보이고, 이메일 없는 계정은 이름 전체를 title 로 (WP-1513)', async () => {
@@ -231,8 +231,36 @@ test('「새 작업 받기」를 끈 AI 는 상태 칸에 「새 작업 안 받�
       createSummary(24, { status: 'RUNNING', agentState: 'IDLE', acceptNewWork: true }),
     ],
   })
-  expect(within(stateCell(23)).getByTestId('agent-new-work-paused-23')).toHaveTextContent('새 작업 안 받음')
-  expect(within(stateCell(24)).queryByText('새 작업 안 받음')).not.toBeInTheDocument()
+  // 배지 대신 상태 옆 경고 아이콘 — 글자가 없으니 title·aria-label 이 이름이다(WP-2762)
+  const icon = within(stateCell(23)).getByTestId('agent-new-work-paused-23')
+  expect(icon).toHaveAttribute('title', '새 작업 안 받음')
+  expect(icon).toHaveAccessibleName('새 작업 안 받음')
+  expect(within(stateCell(24)).queryByRole('img', { name: '새 작업 안 받음' })).not.toBeInTheDocument()
+  // 모바일 둘째 줄 오른쪽 블록에도 같은 아이콘이 상태 알약 옆에 있다.
+  expect(within(screen.getByTestId('agent-meta-23')).getByRole('img', { name: '새 작업 안 받음' })).toBeInTheDocument()
+  expect(within(screen.getByTestId('agent-meta-24')).queryByRole('img', { name: '새 작업 안 받음' })).not.toBeInTheDocument()
+})
+
+test('에이전트 칸 — 이름 아래 한 줄에 아이디·이메일, 긴 글은 title 로 전체, 「일반」 배지는 어디에도 없다 (WP-2762)', async () => {
+  await renderList()
+  expect(screen.getByTestId('agent-contact-23')).toHaveTextContent('working')
+  expect(screen.getByTestId('agent-contact-23')).toHaveClass('truncate')
+  expect(screen.getByRole('link', { name: '작업봇' })).toHaveAttribute('title', '작업봇')
+  expect(screen.queryByText('일반')).not.toBeInTheDocument()
+})
+
+test('모바일 오른쪽 두 줄 — 1줄 상태 알약, 2줄 실행 방식 배지. 기본 AI 는 상태 자리를 비우고 「—」를 쓰지 않는다 (WP-2762)', async () => {
+  await renderList()
+  const working = screen.getByTestId('agent-meta-23')
+  expect(working).toHaveTextContent('작업 중')
+  expect(working).toHaveTextContent('Claude Code')
+  // 처리 중 이슈 키·다음 확인은 데스크톱 상태 칸에만 있다.
+  expect(working).not.toHaveTextContent('WD-319')
+  const plain = screen.getByTestId('agent-meta-21')
+  expect(plain).toHaveTextContent(/^기본$/)
+  expect(plain).not.toHaveTextContent('—')
+  // 외부 AI 는 1줄에 마지막 접속.
+  expect(screen.getByTestId('agent-meta-22')).toHaveTextContent('마지막 접속 5분 전')
 })
 
 test('종료됐거나 종료 중인 AI 는 「새 작업 받기」가 꺼져 있어도 배지가 없다 (WP-1514)', async () => {

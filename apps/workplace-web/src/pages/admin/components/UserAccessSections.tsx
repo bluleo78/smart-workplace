@@ -187,7 +187,7 @@ export function UserRolesSection({
       title="역할 할당"
       description={
         user.kind === 'AGENT'
-          ? '이 AI 에게 줄 역할을 골라요. AI 에게는 관리자 역할이나 관리 권한이 든 역할을 줄 수 없어요.'
+          ? '관리자 역할·관리 권한이 든 역할은 줄 수 없음'
           : '이 구성원에게 줄 역할을 골라요.'
       }
     >

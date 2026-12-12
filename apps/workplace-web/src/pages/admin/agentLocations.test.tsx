@@ -133,6 +133,12 @@ test('목록 — 기본 배지·설명·연결 알약·실행 중/최대가 행�
   expect(screen.getByTestId('agent-location-seats-3')).toHaveTextContent('0 / 2')
 })
 
+test('목록 — 긴 설명은 줄바꿈이 켜져 「⋯」 메뉴를 화면 밖으로 밀지 않는다 (WP-2762)', async () => {
+  await renderLocations()
+  const desc = within(screen.getByTestId('agent-location-row-1')).getByText('iacloud-prod · genia-agents 네임스페이스')
+  expect(desc).toHaveClass('whitespace-normal', 'break-words')
+})
+
 test('이 환경의 AI — 이름은 상세 링크·지금 상태 글자가 붙고, 셋을 넘으면 「외 N명」, 없으면 안내', async () => {
   const agents = [11, 12, 13, 14, 15].map((id) => ({ id, name: `AI ${id}` }))
   await renderLocations({ initial: [createLocation({ agents, settingCount: 5 }), createLocation({ id: 2, name: 'PoC', isDefault: false })] })
@@ -144,13 +150,13 @@ test('이 환경의 AI — 이름은 상세 링크·지금 상태 글자가 붙�
   // 상태 글자는 실행 요약(summaries)에서 — 요약이 있는 AI 11 만
   await waitFor(() => expect(cell).toHaveTextContent('AI 11· 작업 중'))
   expect(cell).not.toHaveTextContent('AI 12· ')
-  expect(screen.getByTestId('agent-location-agents-2')).toHaveTextContent('아직 이 실행 환경을 쓰는 AI 가 없어요')
+  expect(screen.getByTestId('agent-location-agents-2')).toHaveTextContent('AI 없음')
 })
 
 test('실행 환경이 없으면 빈 안내', async () => {
   const api = locationApi([])
   renderScreen(<AgentLocationsPage />, { path: '/settings/agents/locations', handlers: api.handlers })
-  expect(await screen.findByText(/아직 실행 환경이 없어요/)).toBeInTheDocument()
+  expect(await screen.findByText('실행 환경 없음')).toBeInTheDocument()
 })
 
 test('사용량을 잴 수 없는 실행 환경만 연결 배지 옆에 「사용량 측정 안 됨」 — 모름(null)·잴 수 있음은 표시 없음 (WP-1280)', async () => {

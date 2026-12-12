@@ -156,7 +156,7 @@ export function AgentKeysSection({
             ) : (keys.data ?? []).length === 0 ? (
               <tr>
                 <td colSpan={6} className="py-4 text-center text-muted-foreground">
-                  아직 발급한 키가 없어요
+                  발급한 키 없음
                 </td>
               </tr>
             ) : (

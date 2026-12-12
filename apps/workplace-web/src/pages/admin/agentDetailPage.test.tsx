@@ -229,8 +229,8 @@ describe('실행 방식별 섹션 구성', () => {
     await screen.findByTestId('agent-ai-account-group')
     expect(presentSections()).toEqual(['agent.status', 'agent.profile', 'agent.work', 'agent.run'])
     expect(screen.getByRole('switch', { name: '사용' })).toBeDisabled()
-    expect(screen.getByTestId('agent-use-toggle')).toHaveTextContent('주인이 관리해요')
-    expect(screen.getByTestId('agent-run-mode-lock')).toHaveTextContent('개인 비서는 기본 방식으로만 돌아요')
+    expect(screen.getByTestId('agent-use-toggle')).toHaveTextContent('주인이 관리')
+    expect(screen.getByTestId('agent-run-mode-lock')).toHaveTextContent('개인 비서는 기본 방식만 가능')
     expect(screen.getByTestId('agent-run-mode-EXTERNAL')).toBeDisabled()
     // 공통 비서 지정 블록 없음(예전 지정이 남지 않은 개인 비서)
     expect(screen.queryByTestId('agent-assistant-group')).not.toBeInTheDocument()
@@ -244,13 +244,13 @@ describe('실행 방식별 섹션 구성', () => {
     const personal = createAgent(400, { type: 'PERSONAL', ownerName: '홍길동', name: '홍길동의 비서' })
     const { unmount } = await renderDetail({ agent: personal, keys: [] })
     const note = await screen.findByTestId('key-issue-blocked')
-    await screen.findByText(/아직 발급한 키가 없어요/)
-    expect(note).toHaveTextContent('개인 비서의 키는 관리자가 발급할 수 없어요.')
-    expect(note).not.toHaveTextContent('폐기해 정리하세요')
+    await screen.findByText(/발급한 키 없음/)
+    expect(note).toHaveTextContent('개인 비서의 키는 관리자가 발급할 수 없음')
+    expect(note).not.toHaveTextContent('폐기해 정리')
     unmount()
 
     await renderDetail({ agent: personal, keys: [{ ...NOW_KEY, id: 7, managed: false, expiresAt: null }] })
-    await waitFor(() => expect(screen.getByTestId('key-issue-blocked')).toHaveTextContent('남은 키로는 접속되지 않으니 폐기해 정리하세요.'))
+    await waitFor(() => expect(screen.getByTestId('key-issue-blocked')).toHaveTextContent('남은 키는 접속되지 않음 — 폐기해 정리'))
   })
 
   test('공통 비서 — 실행 방식은 「기본」 고정(다른 카드는 막힘)이고 공통 비서 묶음에 지정됨이 보인다', async () => {
@@ -335,7 +335,7 @@ describe('Works 실행 AI — 시작 막힘·접속 키 교체 시각', () => {
     expect(screen.getByTestId('agent-runtime-stop')).toHaveTextContent('종료')
     expect(screen.queryByTestId('agent-runtime-start')).not.toBeInTheDocument()
     // 실행 중에는 방식 카드를 바꿀 수 없다.
-    expect(screen.getByTestId('agent-run-mode-lock')).toHaveTextContent('실행 중에는 바꿀 수 없어요')
+    expect(screen.getByTestId('agent-run-mode-lock')).toHaveTextContent('실행 중에는 바꿀 수 없음')
   })
 
   test('여러 칸이 일하면 상태 카드에 현재 이슈 링크가 모두 보인다 (WP-1409)', async () => {
@@ -532,7 +532,7 @@ describe('Works 실행 AI — 시작 막힘·접속 키 교체 시각', () => {
     test('「동시 진행」 행에 「지금 2개 진행 중」이 보인다', async () => {
       await renderDetail(works({ settings: { [id]: heldSetting(working()) }, slots: { [id]: { used: 2, limit: 1 } } }))
       const row = await screen.findByTestId('agent-slot-limit')
-      await waitFor(() => expect(row).toHaveTextContent('지금 2개 진행 중'))
+      await waitFor(() => expect(row).toHaveTextContent('2개 진행 중'))
     })
 
     // 화면 참고 근거도 실행 중과 같게 — 알약은 「오류」라 차단 보고를 「AI 상태」로 따로 싣는다.
@@ -669,7 +669,7 @@ describe('Works 실행 AI — 시작 막힘·접속 키 교체 시각', () => {
       queryClient.setQueryData(aiAgentsKeys.scope('ALL'), { agents: [], slotLimit: 5 })
       const row = await screen.findByTestId('agent-slot-limit')
       expect(row).toHaveTextContent('동시 진행')
-      await waitFor(() => expect(row).toHaveTextContent('한 번에 맡는 이슈 수예요. 지금 1개 진행 중'))
+      await waitFor(() => expect(row).toHaveTextContent('1개 진행 중'))
       const trigger = screen.getByRole('combobox', { name: '동시 진행' })
       expect(trigger).toHaveTextContent('1개 (기본)')
       await user.click(trigger)
@@ -678,7 +678,7 @@ describe('Works 실행 AI — 시작 막힘·접속 키 교체 시각', () => {
       await waitFor(() => expect(calls.slotLimits).toEqual([{ slotLimit: 2 }]))
       await waitFor(() => expect(queryClient.getQueryState(aiAgentsKeys.scope('ALL'))?.isInvalidated).toBe(true))
       await waitFor(() => expect(screen.getByRole('combobox', { name: '동시 진행' })).toHaveTextContent('2개'))
-      expect(screen.getByTestId('agent-slot-limit')).toHaveTextContent('지금 1개 진행 중')
+      expect(screen.getByTestId('agent-slot-limit')).toHaveTextContent('1개 진행 중')
       // 실행 요청은 가지 않는다 — 다시 띄우지 않는다.
       expect(calls.actions).toEqual([])
       await user.click(screen.getByRole('combobox', { name: '동시 진행' }))
@@ -690,8 +690,8 @@ describe('Works 실행 AI — 시작 막힘·접속 키 교체 시각', () => {
     test('종료된 AI 에도 「동시 진행」 행이 보이고 「지금 n개」 말은 없으며 자리 조회도 부르지 않는다', async () => {
       const { calls } = await renderDetail(works({ settings: { [id]: createSetting(id, { status: 'OFF', desired: 'STOP' }) }, slots: { [id]: { used: 2, limit: 1 } } }))
       const row = await screen.findByTestId('agent-slot-limit')
-      expect(row).toHaveTextContent('한 번에 맡는 이슈 수예요.')
-      expect(row).not.toHaveTextContent('지금')
+      expect(row).toHaveTextContent('동시 진행')
+      expect(row).not.toHaveTextContent('진행 중')
       expect(screen.getByRole('combobox', { name: '동시 진행' })).toHaveTextContent('1개 (기본)')
       expect(calls.slotsReads).toBe(0)
       expect(calls.rosterReads).toBe(0)
@@ -701,8 +701,8 @@ describe('Works 실행 AI — 시작 막힘·접속 키 교체 시각', () => {
       const { calls } = await renderDetail(works({ settings: { [id]: running() }, slots: { [id]: 'error' } }))
       const row = await screen.findByTestId('agent-slot-limit')
       await waitFor(() => expect(calls.slotsReads).toBeGreaterThan(0))
-      expect(row).toHaveTextContent('한 번에 맡는 이슈 수예요.')
-      expect(row).not.toHaveTextContent('지금')
+      expect(row).toHaveTextContent('동시 진행')
+      expect(row).not.toHaveTextContent('진행 중')
       expect(screen.getByRole('combobox', { name: '동시 진행' })).toHaveTextContent('1개 (기본)')
     })
 
@@ -710,12 +710,12 @@ describe('Works 실행 AI — 시작 막힘·접속 키 교체 시각', () => {
       const slots: Record<number, { used: number; limit: number } | 'error'> = { [id]: { used: 1, limit: 1 } }
       const { calls, queryClient } = await renderDetail(works({ settings: { [id]: running() }, slots }))
       const row = await screen.findByTestId('agent-slot-limit')
-      await waitFor(() => expect(row).toHaveTextContent('지금 1개 진행 중'))
+      await waitFor(() => expect(row).toHaveTextContent('1개 진행 중'))
       slots[id] = 'error'
       const readsBefore = calls.slotsReads
       await queryClient.refetchQueries({ queryKey: ['agent-runtime', 'slots'] })
       await waitFor(() => expect(calls.slotsReads).toBeGreaterThan(readsBefore))
-      await waitFor(() => expect(row).not.toHaveTextContent('지금'))
+      await waitFor(() => expect(row).not.toHaveTextContent('진행 중'))
     })
 
     // 30초 주기가 곧 다음 시도라 훅이 재시도하지 않는다(WP-1781) — 기본 재시도를 켜 둬도 한 번만 읽고 문구를 뺀다.
@@ -724,11 +724,11 @@ describe('Works 실행 AI — 시작 막힘·접속 키 교체 시각', () => {
       // 운영처럼 조회 재시도(3회)를 켠 클라이언트로 띄운다 — 훅이 스스로 재시도를 꺼야 통과한다(WP-1781).
       const { calls, queryClient } = await renderDetail({ ...works({ settings: { [id]: running() }, slots }), queryRetry: 3 })
       const row = await screen.findByTestId('agent-slot-limit')
-      await waitFor(() => expect(row).toHaveTextContent('지금 1개 진행 중'))
+      await waitFor(() => expect(row).toHaveTextContent('1개 진행 중'))
       slots[id] = 'error'
       const before = calls.slotsReads
       await queryClient.refetchQueries({ queryKey: ['agent-runtime', 'slots'] })
-      await waitFor(() => expect(row).not.toHaveTextContent('지금'))
+      await waitFor(() => expect(row).not.toHaveTextContent('진행 중'))
       expect(calls.slotsReads).toBe(before + 1) // 재시도하지 않는다
     })
 
@@ -952,7 +952,7 @@ describe('Works 실행 AI — 시작 막힘·접속 키 교체 시각', () => {
     const note = await screen.findByTestId('agent-key-next-rotation')
     expect(note).toHaveTextContent(`다음 교체 ${formatDateMonthDayPadded('2026-12-13T12:00:00Z')} 무렵`)
     expect(note).not.toHaveTextContent(formatDateMonthDayPadded('2026-12-20T12:00:00Z'))
-    expect(within(screen.getByTestId('agent-managed-keys-group')).getByText('Works 가 관리')).toBeInTheDocument()
+    expect(within(screen.getByTestId('agent-managed-keys-group')).queryByText('Works 가 관리')).not.toBeInTheDocument()
   })
 })
 
@@ -976,7 +976,7 @@ describe('Works 실행 AI — 저장소 연결(WP-1268)', () => {
     await renderDetail(works())
     const group = await screen.findByTestId('agent-repo-group')
     expect(group).toHaveTextContent('저장소 연결')
-    expect(group).toHaveTextContent('바로 반영')
+    expect(group).not.toHaveTextContent('반영')
     const github = await screen.findByTestId('agent-repo-row-github.com')
     expect(github).toHaveTextContent('GitHub')
     expect(github).toHaveTextContent('WD · WP 프로젝트 저장소')
@@ -1017,7 +1017,7 @@ describe('Works 실행 AI — 저장소 연결(WP-1268)', () => {
     expect(within(dialog).getByTestId('agent-repo-host')).toHaveValue('gitlab.iacloud.kr')
     expect(within(dialog).getByTestId('agent-repo-host')).toHaveAttribute('readonly')
     expect(within(dialog).getByTestId('agent-repo-kind-gitlab')).toBeChecked()
-    expect(dialog).toHaveTextContent('api·write_repository 범위의 토큰')
+    expect(dialog).toHaveTextContent('api·write_repository 범위 토큰')
     const save = within(dialog).getByTestId('agent-repo-save')
     await user.type(within(dialog).getByTestId('agent-repo-token'), 'short')
     expect(save).toBeDisabled()
@@ -1034,7 +1034,7 @@ describe('Works 실행 AI — 저장소 연결(WP-1268)', () => {
     const { user, calls } = await renderDetail(works())
     await user.click(await screen.findByTestId('agent-repo-reconnect-github.com'))
     let dialog = await screen.findByTestId('agent-repo-dialog')
-    expect(dialog).toHaveTextContent('Contents·Pull requests 쓰기 권한이 있는 토큰')
+    expect(dialog).toHaveTextContent('Contents·Pull requests 쓰기 권한 토큰')
     await user.type(within(dialog).getByTestId('agent-repo-token'), 'github_pat_0123456789abcdef')
     await user.click(within(dialog).getByTestId('agent-repo-save'))
     await waitFor(() => expect(calls.repoRegisters).toEqual([{ kind: 'GITHUB', host: 'github.com', token: 'github_pat_0123456789abcdef' }]))
@@ -1051,12 +1051,12 @@ describe('Works 실행 AI — 저장소 연결(WP-1268)', () => {
     const host = within(dialog).getByTestId('agent-repo-host')
     await user.type(host, 'https://git.example.com')
     expect(within(dialog).getByTestId('agent-repo-save')).toBeDisabled()
-    expect(dialog).toHaveTextContent('호스트 이름만 적어 주세요')
+    expect(dialog).toHaveTextContent('호스트 이름만 입력')
     // WP-1901 리뷰 반려 — 형식 검증은 입력하는 도중의 안내라 polite(status) 이고 호스트 칸이 가리킨다.
     expect(within(dialog).queryByRole('alert')).toBeNull()
-    expect(within(dialog).getByText(/호스트 이름만 적어 주세요/)).toHaveAttribute('role', 'status')
+    expect(within(dialog).getByText(/호스트 이름만 입력/)).toHaveAttribute('role', 'status')
     expect(host).toHaveAttribute('aria-invalid', 'true')
-    expect(host.getAttribute('aria-describedby')).toBe(within(dialog).getByText(/호스트 이름만 적어 주세요/).id)
+    expect(host.getAttribute('aria-describedby')).toBe(within(dialog).getByText(/호스트 이름만 입력/).id)
     await user.clear(host)
     await user.type(host, ' GHE.GitHub.example.com ')
     expect(within(dialog).getByTestId('agent-repo-kind-github')).toBeChecked()
@@ -1240,7 +1240,7 @@ describe('Works 실행 AI — 저장소 연결(WP-1268)', () => {
   test('켜기 전 확인 — 연결 안 된 호스트를 알리고 시작을 「저장소를 먼저 연결해 주세요」로 막는다(Claude 다음·프로젝트 앞)', async () => {
     await renderDetail(works())
     const item = await screen.findByTestId('agent-runtime-check-repos')
-    await waitFor(() => expect(item).toHaveTextContent('gitlab.iacloud.kr 가 연결돼 있지 않아요. 아래 실행 › 저장소 연결에서 연결해 주세요'))
+    await waitFor(() => expect(item).toHaveTextContent('gitlab.iacloud.kr 연결 필요'))
     expect(screen.getByTestId('agent-runtime-start')).toBeDisabled()
     expect(screen.getByTestId('agent-run-group')).toHaveTextContent('저장소를 먼저 연결해 주세요')
     const checks = screen.getByTestId('agent-runtime-checks')
@@ -1471,14 +1471,14 @@ describe('작업 공간 AI 의 계정 고르기(WP-1451)', () => {
     await renderDetail(claude())
     const group = await screen.findByTestId('agent-ai-account-group')
     expect(await within(group).findByTestId('agent-account-picker-empty')).toHaveTextContent(
-      '이 방식은 Claude 구독 계정으로 일해요. 아직 고른 계정이 없습니다.',
+      'Claude 구독 계정 필요 — 고른 계정 없음',
     )
     expect(within(group).getByTestId('agent-account-pick')).toHaveTextContent('계정 고르기')
     expect(screen.queryByTestId('agent-account-picker-error')).not.toBeInTheDocument()
     // 옛 연결 칸(AI 별 연결 등록)은 작업 공간 AI 에 더는 없다
     expect(screen.queryByTestId('oauth-token-register')).not.toBeInTheDocument()
     await waitFor(() => expect(screen.getByTestId('agent-run-group')).toHaveTextContent('Claude 구독을 먼저 연결해 주세요'))
-    expect(screen.getByTestId('agent-runtime-check-account')).toHaveTextContent('아래 실행 › AI 계정에서 계정을 골라 주세요')
+    expect(screen.getByTestId('agent-runtime-check-account')).toHaveTextContent('실행 › AI 계정에서 선택')
   })
 
   test('고른 계정 — 라벨·종류·상태와 5시간·주간 사용률(계정 탭과 같은 막대 색), 옛 연결이 없어도 시작이 열린다', async () => {
@@ -1551,7 +1551,7 @@ describe('작업 공간 AI 의 계정 고르기(WP-1451)', () => {
   test('맞는 계정이 없으면 고를 줄 대신 안내와 계정 탭으로 가는 링크', async () => {
     const { user } = await renderDetail(codex({ accounts: ACCOUNTS.filter((a) => a.provider !== 'chatgpt') }))
     const dialog = await openChooser(user)
-    expect(await within(dialog).findByTestId('agent-account-choose-empty')).toHaveTextContent('고를 수 있는 ChatGPT 로그인 계정이 없어요.')
+    expect(await within(dialog).findByTestId('agent-account-choose-empty')).toHaveTextContent('고를 수 있는 ChatGPT 로그인 계정 없음')
     expect(within(dialog).queryAllByRole('radio')).toHaveLength(0)
     expect(within(dialog).getByRole('link', { name: '계정 탭에서 먼저 추가' })).toHaveAttribute('href', '/settings/agents/accounts')
     expect(within(dialog).getByTestId('agent-account-choose-confirm')).toBeDisabled()
@@ -1580,9 +1580,9 @@ describe('작업 공간 AI 의 계정 고르기(WP-1451)', () => {
   test('로그인 계정 방식(Codex)에 맞지 않는 계정이 묶여 있으면 바꾸라고 알리고 시작은 「ChatGPT 로그인」으로 막힌다', async () => {
     // 옛 연결이 ChatGPT 여도 묶인 계정이 먼저다(서버 runner 계약과 같다)
     await renderDetail(codex({ boundAccounts: { [id]: 1 }, credentials: { [id]: 'chatgpt' } }))
-    expect(await screen.findByTestId('agent-account-picker-mismatch')).toHaveTextContent('이 방식은 ChatGPT 로그인 계정으로 일해요')
+    expect(await screen.findByTestId('agent-account-picker-mismatch')).toHaveTextContent('ChatGPT 로그인 계정으로 바꿔야 함')
     await waitFor(() => expect(screen.getByTestId('agent-run-group')).toHaveTextContent('ChatGPT 로그인을 먼저 연결해 주세요'))
-    expect(screen.getByTestId('agent-runtime-check-account')).toHaveTextContent('Claude 구독이 연결돼 있어요')
+    expect(screen.getByTestId('agent-runtime-check-account')).toHaveTextContent('Claude 구독 연결됨')
   })
 
   test('고른 계정이 있는 AI 의 실행 방식을 바꾸면 확인 창에 그 계정의 연결이 풀린다고 알린다(서버가 묶음을 푼다)', async () => {
@@ -1614,7 +1614,7 @@ describe('작업 공간 AI 의 계정 고르기(WP-1451)', () => {
     await renderDetail(claude({ credentials: { [id]: 'anthropic' } }))
     const group = await screen.findByTestId('agent-ai-account-group')
     expect(await within(group).findByTestId('agent-account-picker-legacy')).toHaveTextContent(
-      '예전 방식으로 연결된 Claude 구독 키가 있어요 — 계정을 고르면 그 계정으로 바뀝니다',
+      '예전 방식 Claude 구독 키 연결됨',
     )
     expect(within(group).queryByTestId('agent-account-picker-empty')).not.toBeInTheDocument()
     expect(within(group).getByTestId('agent-account-pick')).toHaveTextContent('계정 고르기')
@@ -1628,16 +1628,16 @@ describe('작업 공간 AI 의 계정 고르기(WP-1451)', () => {
     // Claude Code 방식인데 옛 연결은 ChatGPT — 받는 중에 이걸로 판정하면 「ChatGPT 로그인이 연결돼 있어요」가 잘못 뜬다
     await renderDetail(claude({ credentials: { [id]: 'chatgpt' }, holdBoundGet: hold }))
     const check = await screen.findByTestId('agent-runtime-check-account')
-    await waitFor(() => expect(check).toHaveTextContent('확인하고 있어요'))
+    await waitFor(() => expect(check).toHaveTextContent('확인 중'))
     expect(check).not.toHaveTextContent('연결돼 있어요')
-    expect(screen.getByTestId('agent-run-group')).toHaveTextContent('계정 정보를 확인하고 있어요')
+    expect(screen.getByTestId('agent-run-group')).toHaveTextContent('확인 중')
     release()
-    await waitFor(() => expect(screen.getByTestId('agent-runtime-check-account')).toHaveTextContent('ChatGPT 로그인이 연결돼 있어요'))
+    await waitFor(() => expect(screen.getByTestId('agent-runtime-check-account')).toHaveTextContent('ChatGPT 로그인 연결됨'))
   })
 
   test('고른 계정을 불러오지 못하면(404 가 아닌 실패) 옛 연결로 판정하지 않고 「계정 정보를 불러오지 못했어요」만', async () => {
     await renderDetail(claude({ credentials: { [id]: 'chatgpt' }, failBoundGet: 500 }))
-    expect(await screen.findByTestId('agent-runtime-check-account-error')).toHaveTextContent('계정 정보를 불러오지 못했어요')
+    expect(await screen.findByTestId('agent-runtime-check-account-error')).toHaveTextContent('계정 정보를 불러오지 못함')
     expect(screen.getByTestId('agent-runtime-check-account')).not.toHaveTextContent('연결돼 있어요')
     expect(screen.getByTestId('agent-run-group')).not.toHaveTextContent('먼저 연결해 주세요')
     expect(screen.getByTestId('agent-runtime-start')).toBeDisabled()
@@ -1667,15 +1667,15 @@ describe('작업 공간 AI 의 계정 고르기(WP-1451)', () => {
     expect(await within(group).findByTestId('agent-account-bound-label')).toHaveTextContent('Claude 팀 A')
     expect(within(group).getByTestId('agent-account-bound')).toHaveTextContent('Claude 구독')
     expect(within(group).getByTestId('agent-account-bound-five-hour')).toHaveTextContent('42%')
-    expect(group).not.toHaveTextContent('아직 연결하지 않았어요')
+    expect(group).not.toHaveTextContent('AI 계정 연결 없음')
     expect(within(group).queryByTestId('agent-account-pick')).not.toBeInTheDocument()
   })
 
   test('사용 중지된 작업 공간 AI 에 고른 계정이 없으면 빈 줄만 — 고르기 단추는 없다', async () => {
     await renderDetail(claude({ agent: createAgent(id, { runtime: 'EXTERNAL', runMode: 'WORKSPACE', isActive: false }) }))
     const group = await screen.findByTestId('agent-ai-account-group')
-    expect(await within(group).findByTestId('agent-account-picker-empty')).toHaveTextContent('아직 고른 계정이 없습니다.')
-    expect(group).not.toHaveTextContent('아직 연결하지 않았어요')
+    expect(await within(group).findByTestId('agent-account-picker-empty')).toHaveTextContent('고른 계정 없음')
+    expect(group).not.toHaveTextContent('AI 계정 연결 없음')
     expect(within(group).queryByTestId('agent-account-pick')).not.toBeInTheDocument()
   })
 
@@ -1690,15 +1690,14 @@ describe('작업 공간 AI 의 계정 고르기(WP-1451)', () => {
     expect(screen.queryByTestId('agent-runtime-check-account-error')).not.toBeInTheDocument()
   })
 
-  test('AI 계정 꼬리표 — 꺼져 있으면 고르기 창·토스트와 같은 「다음에 시작할 때」 갈래다 (WP-2020)', async () => {
+  test('AI 계정 묶음에 꼬리표 없음 — 꺼져 있으면 고르기 창 안내가 「다음에 시작할 때」 갈래다 (WP-2020)', async () => {
     await renderDetail(claude({ boundAccounts: { [id]: 1 } }))
     const off = await screen.findByTestId('agent-ai-account-group')
-    expect(off).toHaveTextContent('다음에 시작할 때 반영')
-    expect(off).not.toHaveTextContent('바로 반영')
+    expect(off).not.toHaveTextContent('반영')
     expect(off).not.toHaveTextContent('쉴 때 적용')
   })
 
-  test('AI 계정 꼬리표 — 저장한 실행 설정이 없을 때(saved 없음)에도 「다음에 시작할 때 반영」 (WP-2020 리뷰 후속)', async () => {
+  test('AI 계정 묶음에 꼬리표 없음 — 저장한 실행 설정이 없을 때(saved 없음)에도 고르기 창 안내는 「다음에 시작할 때」 (WP-2020 리뷰 후속)', async () => {
     // 저장 설정이 없으면 페이지는 실행 묶음 자체를 그리지 않아, worksRun 을 직접 줘 saved 없음을 재현한다 —
     // AgentRunSection 의 계산(appliesAtIdle=false·stopped=true)이 「다음에 시작할 때」로 떨어지는지 지킨다.
     const runtime = agentRuntimeApi({ accounts: ACCOUNTS, projects: PROJECTS, repoCredentials: [repoCred(1, 'github.com')] })
@@ -1716,36 +1715,34 @@ describe('작업 공간 AI 의 계정 고르기(WP-1451)', () => {
       },
     )
     const group = await screen.findByTestId('agent-ai-account-group')
-    expect(group).toHaveTextContent('다음에 시작할 때 반영')
-    expect(group).not.toHaveTextContent('바로 반영')
+    expect(group).not.toHaveTextContent('반영')
     expect(group).not.toHaveTextContent('쉴 때 적용')
     // 고르기 창 안내도 같은 갈래인지 한 테스트에서 같이 본다(WP-2020).
     const dialog = await openChooser(user)
     expect(within(dialog).getByTestId('agent-account-switch-notice')).toHaveTextContent(STOPPED_NOTICE)
   })
 
-  test('AI 계정 꼬리표 — 실행 중이고 쉬는 중이 아닐 때는 작업 설정처럼 「실행 중이면 쉴 때 적용」 (WP-1515)', async () => {
+  test('AI 계정 묶음에 꼬리표 없음 — 실행 중이고 쉬는 중이 아닐 때는 고르기 창에 「쉴 때」 안내 (WP-1515)', async () => {
     const observed = createObserved({ agentState: 'WORKING' })
     // 서버 RolloutPolicy 는 일하는 중에 accountChangeAppliesNow=false 를 준다 — 화면은 이 값만 읽는다(WP-2000).
     const { user } = await renderDetail(
       claude({ boundAccounts: { [id]: 1 }, settings: { [id]: createSetting(id, { status: 'RUNNING', desired: 'RUN', accountChangeAppliesNow: false, observed }) } }),
     )
     const on = await screen.findByTestId('agent-ai-account-group')
-    expect(on).toHaveTextContent('실행 중이면 쉴 때 적용')
-    expect(on).not.toHaveTextContent('바로 반영')
+    expect(on).not.toHaveTextContent('반영')
     // 꼬리표와 고르는 창이 같은 갈래인지 한 테스트에서 같이 본다(WP-2020).
     const dialog = await openChooser(user)
     expect(within(dialog).getByTestId('agent-account-switch-notice')).toHaveTextContent(AT_IDLE_NOTICE)
   })
 
-  test('AI 계정 꼬리표 — 쉬는 중(IDLE)이라 바로 다시 뜨는 실행 중 AI 는 고르기 창 「다시 시작돼요」와 같은 「바로 반영」 (WP-2020)', async () => {
+  test('AI 계정 묶음에 꼬리표 없음 — 쉬는 중(IDLE)이라 바로 다시 뜨는 실행 중 AI 는 고르기 창에 「다시 시작돼요」 (WP-2020)', async () => {
     const observed = createObserved({ agentState: 'IDLE' })
     // 서버는 쉬는 중에 accountChangeAppliesNow=true 를 준다 — 화면은 observed 가 아니라 이 값만 읽는다(WP-2000).
     const { user } = await renderDetail(
       claude({ boundAccounts: { [id]: 1 }, settings: { [id]: createSetting(id, { status: 'RUNNING', desired: 'RUN', accountChangeAppliesNow: true, observed }) } }),
     )
     const on = await screen.findByTestId('agent-ai-account-group')
-    expect(on).toHaveTextContent('바로 반영')
+    expect(on).not.toHaveTextContent('반영')
     expect(on).not.toHaveTextContent('쉴 때 적용')
     expect(on).not.toHaveTextContent('다음에 시작할 때')
     const dialog = await openChooser(user)
@@ -1824,7 +1821,7 @@ describe('작업 공간 AI 의 계정 고르기(WP-1451)', () => {
       claude({ boundAccounts: { [id]: 1 }, settings: { [id]: createSetting(id, { status: 'OFF', observed: createObserved({ agentState: 'WORKING' }) }) } }),
     )
     await screen.findByTestId('agent-account-bound')
-    expect(await screen.findByTestId('agent-ai-account-group')).toHaveTextContent('다음에 시작할 때 반영')
+    expect(await screen.findByTestId('agent-ai-account-group')).not.toHaveTextContent('반영')
     const dialog = await openChooser(user)
     expect(within(dialog).getByTestId('agent-account-switch-notice')).toHaveTextContent(STOPPED_NOTICE)
   })
@@ -1836,7 +1833,7 @@ describe('작업 공간 AI 의 계정 고르기(WP-1451)', () => {
     )
     await screen.findByTestId('agent-account-bound')
     // 묶음 꼬리표도 같은 판정 조건 — 창·토스트와 어긋나지 않는다.
-    expect(await screen.findByTestId('agent-ai-account-group')).toHaveTextContent('바로 반영')
+    expect(await screen.findByTestId('agent-ai-account-group')).not.toHaveTextContent('반영')
     const dialog = await openChooser(user)
     expect(within(dialog).getByTestId('agent-account-switch-notice')).toHaveTextContent(NOW_NOTICE)
     await user.click(await within(dialog).findByTestId('agent-account-option-3'))
@@ -1851,7 +1848,7 @@ describe('작업 공간 AI 의 계정 고르기(WP-1451)', () => {
       claude({ boundAccounts: { [id]: 1 }, settings: { [id]: createSetting(id, { status: 'FAILED', desired: 'STOP' }) } }),
     )
     await screen.findByTestId('agent-account-bound')
-    expect(await screen.findByTestId('agent-ai-account-group')).toHaveTextContent('다음에 시작할 때 반영')
+    expect(await screen.findByTestId('agent-ai-account-group')).not.toHaveTextContent('반영')
     const dialog = await openChooser(user)
     expect(within(dialog).getByTestId('agent-account-switch-notice')).toHaveTextContent(STOPPED_NOTICE)
     await user.click(await within(dialog).findByTestId('agent-account-option-3'))
@@ -1866,7 +1863,7 @@ describe('작업 공간 AI 의 계정 고르기(WP-1451)', () => {
       claude({ boundAccounts: { [id]: 1 }, settings: { [id]: createSetting(id, { status: 'STOPPING' }) } }),
     )
     await screen.findByTestId('agent-account-bound')
-    expect(await screen.findByTestId('agent-ai-account-group')).toHaveTextContent('다음에 시작할 때 반영')
+    expect(await screen.findByTestId('agent-ai-account-group')).not.toHaveTextContent('반영')
     const dialog = await openChooser(user)
     expect(within(dialog).getByTestId('agent-account-switch-notice')).toHaveTextContent(STOPPED_NOTICE)
   })

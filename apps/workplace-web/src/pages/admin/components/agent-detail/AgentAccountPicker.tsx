@@ -35,7 +35,7 @@ import type { CredentialProvider } from '@/types/providerCredential';
 
 import { AccountStatusCell, AccountUsagePair } from '../AgentAccountUsageParts';
 
-// 안내(ACCOUNT_SWITCH_NOTICE)·토스트 덧말(ACCOUNT_SWITCHED_TOAST_SUFFIX) 문구는 lib/agentAccount 에 한곳에서 둔다 — 꼬리표와 같은 갈래(WP-1515·WP-2020).
+// 안내(ACCOUNT_SWITCH_NOTICE)·토스트 덧말(ACCOUNT_SWITCHED_TOAST_SUFFIX) 문구는 lib/agentAccount 에 한곳에서 둔다(WP-1515·WP-2020).
 
 /** 계정 탭 주소 — 맞는 계정이 없을 때 먼저 추가하러 보낸다. */
 const ACCOUNTS_TAB_PATH = '/settings/agents/accounts';
@@ -80,17 +80,16 @@ export function AgentAccountPicker({ agentUserId, required, readOnly = false, ap
       ) : legacyProvider ? (
         // 고른 계정은 없지만 예전 방식의 키가 남아 있다 — 「계정 없음」으로 보이면 키가 사라진 줄 안다. 고르면 서버가 그 계정으로 바꾼다.
         <p className="text-sm text-muted-foreground" data-testid="agent-account-picker-legacy">
-          예전 방식으로 연결된 {accountLabel(legacyProvider)} 키가 있어요
-          {readOnly ? '' : ' — 계정을 고르면 그 계정으로 바뀝니다'}
+          예전 방식 {accountLabel(legacyProvider)} 키 연결됨
         </p>
       ) : (
         <p className="text-sm text-muted-foreground" data-testid="agent-account-picker-empty">
-          {required != null && `이 방식은 ${accountLabel(required)} 계정으로 일해요. `}아직 고른 계정이 없습니다.
+          {required != null && `${accountLabel(required)} 계정 필요 — `}고른 계정 없음
         </p>
       )}
       {mismatch && required != null && (
         <p className="rounded-md bg-warning-subtle px-3 py-2 text-xs text-warning" data-testid="agent-account-picker-mismatch">
-          이 방식은 {accountLabel(required)} 계정으로 일해요. 지금 계정으로는 일하지 못하니 바꿔 주세요.
+          {accountLabel(required)} 계정으로 바꿔야 함
         </p>
       )}
       {/* 보기 전용·방식 정의 모름이면 고르지 않는다 — 고를 종류(required)를 모르면 창이 맞는 계정을 거를 수 없다. */}
@@ -176,7 +175,7 @@ function ChooseAccountDialog({
         <DialogHeader>
           <DialogTitle>계정 고르기</DialogTitle>
           <DialogDescription>
-            이 방식은 {kind}으로 일해요. 계정 목록에서 이 AI 가 쓸 계정을 고르세요.
+            {kind} 선택
           </DialogDescription>
         </DialogHeader>
 
@@ -194,7 +193,7 @@ function ChooseAccountDialog({
           <p className="text-sm text-muted-foreground">불러오는 중…</p>
         ) : fitting.length === 0 ? (
           <div className="space-y-2 text-sm" data-testid="agent-account-choose-empty">
-            <p className="text-muted-foreground">고를 수 있는 {kind}이 없어요.</p>
+            <p className="text-muted-foreground">고를 수 있는 {kind} 없음</p>
             <Link to={ACCOUNTS_TAB_PATH} className="text-primary hover:underline" data-testid="agent-account-choose-add-link">
               계정 탭에서 먼저 추가
             </Link>

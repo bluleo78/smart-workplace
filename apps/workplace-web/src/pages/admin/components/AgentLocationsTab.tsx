@@ -1,4 +1,5 @@
 // 에이전트 화면 「실행 환경」 탭(WP-1281) — 예전 「AI 실행 위치」 화면(WP-1256)을 옮겼다. 실행 환경 = 연결 프로그램을 설치한 클러스터 네임스페이스 하나.
+// 설명·이름은 줄바꿈한다(WP-2762 — 390px 에서 「⋯」 메뉴가 밀려나지 않게).
 // 표(이름·설명·기본·연결 상태·이 환경의 AI·최대 AI 수) + 「+ 실행 환경 추가」(머리 단추) → 연결 토큰 1회 표시 + 설치 순서 + ⋯ 메뉴(기본 지정·이름/최대 AI 수·토큰 재발급·삭제).
 // 화면 위 설명 문단과 설치 문제 해결은 매뉴얼 15장 도움말 절(agents.locations 층, WP-1507)로 옮겼다 — 칸·대화상자의 data-help 가 그 절로 잇는다.
 
@@ -84,7 +85,7 @@ export function AgentLocationsTab({ createOpen, onCreateOpenChange }: Props) {
           <TableHeader>
             <TableRow>
               <TableHead>실행 환경</TableHead>
-              {/* 좁은 화면은 연결·AI·최대 AI 수 열을 숨기고 이름 아래 줄로 모은다(에이전트 목록과 같은 방식). */}
+              {/* 좁은 화면은 연결·AI·최대 AI 수 열을 숨기고 이름 아래 줄로 모은다. */}
               <TableHead className="hidden md:table-cell">연결</TableHead>
               <TableHead className="hidden md:table-cell">AI</TableHead>
               <TableHead className="hidden text-right md:table-cell">최대 AI 수</TableHead>
@@ -95,7 +96,7 @@ export function AgentLocationsTab({ createOpen, onCreateOpenChange }: Props) {
             {locations.isLoading ? (
               <TableSkeletonRows columns={5} rows={3} />
             ) : rows.length === 0 ? (
-              <TableEmptyRow colSpan={5} message="아직 실행 환경이 없어요. 「+ 실행 환경 추가」로 만드세요." />
+              <TableEmptyRow colSpan={5} message="실행 환경 없음" />
             ) : (
               rows.map((l) => {
                 const pill = connectionPill(l.connection);
@@ -104,12 +105,13 @@ export function AgentLocationsTab({ createOpen, onCreateOpenChange }: Props) {
                 const reported = l.lastSeenAt ? `${formatRelativeTime(l.lastSeenAt)} 보고` : null;
                 return (
                   <TableRow key={l.id} data-testid={`agent-location-row-${l.id}`} className="align-top">
-                    <TableCell>
+                    <TableCell className="whitespace-normal">
                       <div className="flex flex-wrap items-center gap-2">
-                        <span className="font-medium">{l.name}</span>
+                        <span className="font-medium break-words whitespace-normal">{l.name}</span>
                         {l.isDefault && <Badge variant="secondary">기본</Badge>}
                       </div>
-                      {l.description && <p className="mt-0.5 text-xs text-muted-foreground">{l.description}</p>}
+                      {/* 표 칸은 줄바꿈을 막으므로(whitespace-nowrap) 긴 설명이 한 줄로 늘어 「⋯」 메뉴를 화면 밖으로 밀었다(WP-2762) — 설명만 줄바꿈을 켠다. */}
+                      {l.description && <p className="mt-0.5 text-xs break-words whitespace-normal text-muted-foreground">{l.description}</p>}
                       {quotaShort !== null && <QuotaCapacityNote quotaCapacity={quotaShort} testId={`agent-location-quota-capacity-${l.id}`} />}
                       {/* 모바일 전용 — 숨긴 연결·최대 AI 수·AI 열의 값 */}
                       <div className="mt-1.5 space-y-1 md:hidden" data-testid={`agent-location-meta-${l.id}`}>
@@ -138,7 +140,7 @@ export function AgentLocationsTab({ createOpen, onCreateOpenChange }: Props) {
                       {l.agents.length > 0 ? (
                         <LocationAgents agents={l.agents} summaryById={summaryById} />
                       ) : (
-                        <span className="text-xs text-muted-foreground">아직 이 실행 환경을 쓰는 AI 가 없어요</span>
+                        <span className="text-xs text-muted-foreground">AI 없음</span>
                       )}
                     </TableCell>
                     <TableCell className="hidden text-right md:table-cell" data-testid={`agent-location-seats-${l.id}`}>
@@ -320,7 +322,7 @@ function quotaShortBy(l: AgentLocation): number | null {
  */
 function QuotaCapacityNote({ quotaCapacity, testId }: { quotaCapacity: number; testId: string }) {
   return (
-    <p className="mt-1 flex items-center gap-1 text-xs text-warning-text" data-testid={testId}>
+    <p className="mt-1 flex items-center gap-1 text-xs break-words whitespace-normal text-warning-text" data-testid={testId}>
       <AlertTriangle className="size-3 shrink-0" aria-hidden />
       <span>클러스터 상한으로는 {quotaCapacity}명까지 띄울 수 있습니다</span>
     </p>

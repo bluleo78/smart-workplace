@@ -332,7 +332,7 @@ test('좁은 폭 카드 — 계정 칸 안에 유형·상태(+이유)·사용률
 
 test('계정이 없으면 빈 안내', async () => {
   await renderAccounts([])
-  const empty = await screen.findByText(/아직 계정이 없어요/)
+  const empty = await screen.findByText(/계정 없음/)
   // 칸 수(8)만큼 걸친다
   expect(empty.closest('td')).toHaveAttribute('colspan', '8')
 })
