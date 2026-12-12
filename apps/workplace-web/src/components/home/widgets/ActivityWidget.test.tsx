@@ -67,3 +67,14 @@ test('이슈 이력 표의 모든 종류가 원본 문자열이 아닌 공용 �
     expect(rows[i], t).not.toContain(t)
   })
 })
+
+// WP-2754: 잘린 이슈 제목 링크를 호버로 읽게 title 을 단다.
+test('활동 목록의 이슈 제목 링크에 title 이 붙는다', () => {
+  const page = {
+    items: [
+      { id: 1, actorKind: 'USER', actorName: '홍길동', eventType: 'ISSUE_CREATED', projectKey: 'WP', issueNumber: 1, issueTitle: '아주 긴 활동 이슈 제목' },
+    ],
+  } as unknown as ActivityPage
+  renderScreen(<ActivityWidget previewData={page} />)
+  expect(screen.getByTitle('아주 긴 활동 이슈 제목')).toHaveClass('truncate')
+})

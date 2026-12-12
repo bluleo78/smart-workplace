@@ -78,7 +78,7 @@ export default function ContactsWidget({
                   {[c.organization, c.title].filter(Boolean).join(' / ')}
                 </span>
                 {/* 이메일 */}
-                <span className="flex-1 truncate text-xs text-muted-foreground" title={c.email ?? undefined}>
+                <span className="flex-1 truncate text-xs text-muted-foreground" title={c.email || undefined}>
                   {c.email ?? ''}
                 </span>
               </Link>
