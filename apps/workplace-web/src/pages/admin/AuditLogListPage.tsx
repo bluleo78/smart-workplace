@@ -261,6 +261,8 @@ export default function AuditLogListPage() {
   const queryClient = useQueryClient();
   const [exporting, setExporting] = useState(false);
   const exportingRef = useRef(false);
+  // 빈 상태 「검색 초기화」 뒤 포커스를 이을 검색칸(WP-2786)
+  const searchRef = useRef<HTMLInputElement>(null);
   const overLimit = totalElements != null && totalElements > AUDIT_EXPORT_LIMIT;
   // 첫 조회 전·0건·상한 초과·받는 중에는 누를 수 없다. 총 건수가 없으면(조회 실패) 보낼 근거가 없어 같이 막는다.
   const exportDisabled = exporting || totalElements == null || totalElements === 0 || overLimit;
@@ -313,6 +315,7 @@ export default function AuditLogListPage() {
           placeholder="설명으로 검색..."
           value={search}
           onChange={setSearch}
+          inputRef={searchRef}
           className="basis-full sm:basis-0"
         />
 
@@ -468,6 +471,8 @@ export default function AuditLogListPage() {
                         setResult('');
                         setStartDate('');
                         setEndDate('');
+                        // 눌린 단추가 사라져 포커스가 body 로 떨어지므로 검색칸으로 잇는다(WP-2786)
+                        searchRef.current?.focus();
                       }
                     : undefined
                 }
