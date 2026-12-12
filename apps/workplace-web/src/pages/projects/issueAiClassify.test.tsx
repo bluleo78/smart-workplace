@@ -116,7 +116,7 @@ test('제목이 없으면 비활성 사유 안내가 뜨고, 제목을 채우면
   expect(within(dialog).queryByTestId('ai-classify-disabled-reason')).not.toBeInTheDocument()
   expect(btn).not.toHaveAttribute('aria-describedby')
   // 제안을 받은 뒤 제목을 지워도 안내와 reason 서브텍스트가 겹쳐 뜨지 않는다(WP-2729) —
-  // classifyReason 은 제목이 바뀌어도 초기화되지 않아 두 줄이 동시에 나올 수 있다.
+  // 제목을 비우면 이유도 지워지므로 새 제목을 넣어도 옛 이유가 다시 뜨지 않는다(WP-2771).
   await user.click(btn)
   expect(await within(dialog).findByTestId('ai-classify-reason')).toHaveTextContent('500 오류')
   await user.clear(within(dialog).getByLabelText(/^제목/))
@@ -124,6 +124,60 @@ test('제목이 없으면 비활성 사유 안내가 뜨고, 제목을 채우면
   const hintAgain = within(dialog).getByTestId('ai-classify-disabled-reason')
   expect(hintAgain).toHaveTextContent('제목을 입력하면 제안을 받을 수 있어요')
   expect(btn.getAttribute('aria-describedby')).toBe(hintAgain.id)
+  // 새 제목을 넣어도 옛 제목 기준 이유는 되살아나지 않는다(WP-2771).
+  await user.click(within(dialog).getByLabelText(/^제목/))
+  await user.paste('새 제목')
+  expect(within(dialog).queryByTestId('ai-classify-reason')).not.toBeInTheDocument()
+})
+
+test('제안을 받은 뒤 제목을 비우지 않고 고치면 이유가 그대로 남는다', async () => {
+  const { user } = renderCreateDialog()
+  const dialog = await screen.findByRole('dialog', {}, { timeout: SCREEN_LOAD_TIMEOUT })
+  await user.click(within(dialog).getByLabelText(/^제목/))
+  await user.paste('로그인 버튼 클릭 시 500 오류')
+  await user.click(within(dialog).getByTestId('ai-classify-btn'))
+  expect(await within(dialog).findByTestId('ai-classify-reason')).toHaveTextContent('500 오류')
+  // 제목 끝에 글자를 더해도 비지 않았으므로 이유는 유지된다.
+  await user.click(within(dialog).getByLabelText(/^제목/))
+  await user.paste('!')
+  expect(within(dialog).getByTestId('ai-classify-reason')).toHaveTextContent('500 오류')
+  // 공백만 남기면 빈 제목으로 보고 이유를 지운다.
+  await user.clear(within(dialog).getByLabelText(/^제목/))
+  await user.paste('   ')
+  expect(within(dialog).queryByTestId('ai-classify-reason')).not.toBeInTheDocument()
+})
+
+// WP-2771: 요청을 보낸 뒤 응답이 오기 전에 제목을 비우면, 늦게 온 응답이 옛 제목 기준 이유를 되살려 새 제목 아래에 띄우지 않는다.
+test('제안 응답이 제목을 비운 뒤에 도착해도 새 제목 아래에 옛 이유가 뜨지 않는다', async () => {
+  let release!: () => void
+  const gate = new Promise<void>((resolve) => {
+    release = resolve
+  })
+  const { user } = renderScreen(<IssueCreateDialog projectKey={KEY} open onOpenChange={vi.fn()} />, {
+    path: `/projects/${KEY}`,
+    handlers: [
+      ...projectMetaHandlers,
+      http.post(`/api/v1/projects/${KEY}/issues/ai-classify`, async () => {
+        await gate
+        return HttpResponse.json(SUGGESTION)
+      }),
+      http.get(`/api/v1/projects/${KEY}`, () => HttpResponse.json(createProject({ key: KEY, type: 'TEAM' }))),
+      http.get(`/api/v1/projects/${KEY}/:sub`, () => HttpResponse.json([])),
+    ],
+  })
+  const dialog = await screen.findByRole('dialog', {}, { timeout: SCREEN_LOAD_TIMEOUT })
+  const title = within(dialog).getByLabelText(/^제목/)
+  await user.click(title)
+  await user.paste('로그인 버튼 클릭 시 500 오류')
+  await user.click(await within(dialog).findByTestId('ai-classify-btn'))
+  // 응답을 잡아 둔 채 제목을 비운 뒤 풀어 준다.
+  await user.clear(title)
+  release()
+  // 우선순위 제안은 그대로 적용된다 — 응답이 처리된 뒤에 아래를 단언한다.
+  await waitFor(() => expect(dialog.querySelector('#issue-priority')).toHaveTextContent('높음'))
+  await user.click(title)
+  await user.paste('다른 제목')
+  expect(within(dialog).queryByTestId('ai-classify-reason')).not.toBeInTheDocument()
 })
 
 test('생성 대화상자 — AI 제안이 실패하면 오류 토스트를 띄우고 폼은 그대로 열려 있다', async () => {

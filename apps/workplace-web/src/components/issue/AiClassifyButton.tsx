@@ -72,9 +72,8 @@ export function AiClassifyButton({
         </p>
       )}
 
-      {/* 제안 이유 서브텍스트 — 제안 후에만 표시하고 제목이 있을 때만 그린다. classifyReason 은 제목이
-          바뀌어도 초기화되지 않아 제목을 지운 뒤에도 남는데, 그러면 위 비활성 안내와 두 줄이 겹쳐 뜬다
-          — 한 화면에 한 줄만 보이게 reason 도 제목이 없으면 감춘다(WP-2729). */}
+      {/* 제안 이유 서브텍스트 — 제안 후에만 표시하고 제목이 있을 때만 그린다. 제목을 비우면 훅이 이유를
+          지우지만, 지우기 전 한 번의 렌더에서도 위 비활성 안내와 두 줄이 겹치지 않게 가드를 둔다(WP-2729·WP-2771). */}
       {hasTitle && reason && (
         <p
           className="text-xs text-muted-foreground flex items-start gap-1 animate-in fade-in slide-in-from-top-1 duration-200"

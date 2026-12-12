@@ -477,6 +477,12 @@ export function useIssueCreateForm({
   const projectLocked = uploading || hasOwnImage;
   useUnsavedChangesWarning(open && hasContent);
 
+  // 제목이 비거나 공백만 남으면 AI 제안 이유를 지운다 — 옛 제목 기준 이유가 새 제목 아래 다시 뜨지 않게 한다.
+  // 제목을 비우지 않고 고치기만 하면 이유를 남긴다(제안 직후 제목이 그대로여도 안 지워진다)(WP-2771).
+  useEffect(() => {
+    if ((titleValue ?? '').trim() === '') setClassifyReason(null);
+  }, [titleValue]);
+
   // AI 제안 핸들러 — 현재 폼 제목·본문으로 분류 요청.
   // 성공 시 type/priority 덮어쓰기, reason 표시. AI 제안 실패해도 폼 동작 보존.
   const handleClassify = () => {
@@ -494,7 +500,9 @@ export function useIssueCreateForm({
           // 우선순위 덮어쓰기 — AI 제안도 사람 선택처럼 쳐 이후 템플릿 기본값이 덮지 않게 한다(라벨은 AI 가 안 건드린다).
           priorityTouched.current = true;
           setValue('priority', result.priority);
-          setClassifyReason(result.reason);
+          // 응답이 오기 전에 제목을 비웠다면 이유를 세우지 않는다 — 제목 비움 effect 가 이미 지운 뒤라, 늦게 온 응답이 옛 제목 기준 이유를
+          // 되살려 새 제목 아래에 띄우지 않게 한다(WP-2771).
+          if ((watch('title') ?? '').trim() !== '') setClassifyReason(result.reason);
         },
         // 서버 문구를 우선한다 — AI 연동 꺼짐(409 AI_DISABLED, WP-1640)·비서 없음(422)의 이유가 보이게.
         onError: (e) => {
