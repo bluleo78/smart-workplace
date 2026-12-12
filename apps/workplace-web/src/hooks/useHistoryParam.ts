@@ -39,8 +39,12 @@ export interface UseHistoryParamOptions extends HistoryParamOptions {
 export interface HistoryParam {
   /** 현재 값(상태의 단일 원천). 닫혀 있으면 null. 마크 없는 진입을 펴려고 기다리는 동안도 null. */
   value: string | null
-  /** 열기·전환 — 닫힌 상태면 push, 열린 상태면 replace. */
-  open: (value: string) => void
+  /**
+   * 열기·전환 — 닫힌 상태면 push, 열린 상태면 replace.
+   * 반환값(WP-2745): 주소 전이를 실제로 일으켰으면 true. 이미 같은 값이라 계획이 none 이거나, 브라우저 key 가 어긋난
+   * 낡은 위치(앞선 전이가 아직 안 닿음)라 아무것도 안 했으면 false — 전이 도착을 기다리는 호출부가 이 값으로 대기 여부를 가른다.
+   */
+  open: (value: string) => boolean
   /** 닫기 — 마크 → 연 시점 직전, 마크 없고 idx>0 → -1(unmarkedClose='replace' 면 키만 지움), 콜드 → 키만 지우고 replace. */
   close: () => void
 }
@@ -102,9 +106,15 @@ export function useHistoryParam(key: string, opts: UseHistoryParamOptions = {}):
   }, [location.key, location.search, location.state])
 
   const open = useCallback(
-    (next: string) => {
+    (next: string): boolean => {
       const snap = snapshot()
-      if (snap) run(planOpen(snap, key, next, { clear, mode }))
+      // 낡은 위치면 무동작 — 전이가 없으므로 false(WP-2745).
+      if (!snap) return false
+      const plan = planOpen(snap, key, next, { clear, mode })
+      // 같은 값을 다시 여는 'none' 계획도 전이가 없다 — 호출부가 안 올 전이를 기다리지 않게 false.
+      if (plan.kind === 'none') return false
+      run(plan)
+      return true
     },
     [snapshot, run, key, clear, mode],
   )

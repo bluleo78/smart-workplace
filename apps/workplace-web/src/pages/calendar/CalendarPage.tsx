@@ -269,6 +269,10 @@ export function CalendarPage() {
   // 마지막으로 연 일정 스냅숏 — 반복 회차는 마스터 id 를 공유해 URL(eventId)만으로는 회차 날짜를 알 수 없다.
   // 다이얼로그가 닫힌 뒤에도 남겨 두어 범위 선택·삭제 확인 다이얼로그가 읽는다.
   const [editing, setEditing] = useState<CalendarEvent | null>(null)
+  // WP-2745: openEdit 이 다른 일정(from 주소에서 id 로)을 열었으나 주소 전이가 아직 안 닿은 사이를 가리키는 기록.
+  // setEditing 은 동기로 커밋되고 ?eventId 는 라우터 전이로 나중에 커밋돼, 그 사이 한 렌더에서 editing.id !== eventIdParam 이 된다.
+  // 그 렌더가 재조회(needFetch)를 켜면 캐시된 앞 일정이 editing 을 되돌려 누른 일정이 덮인다 — 이 기록이 그 첫 갈래만 막는다.
+  const [pendingOpen, setPendingOpen] = useState<{ id: number; from: number | null } | null>(null)
   // WP-2686: 대화상자가 닫힌 뒤 남는 반복 회차 스냅숏 — ?eventId 만 있는 링크(시리즈)가 그 회차를 다시 쓰지 않게 하는 표식.
   // 「닫힘 = eventId 있음 → 없음 전이」에서 남은 스냅숏이 회차면 켜고, openEdit 으로 다시 열면 끈다. needFetch 가 이 값을 본다.
   const [staleOccurrence, setStaleOccurrence] = useState(false)
@@ -401,9 +405,14 @@ export function CalendarPage() {
       snapshotArgsRef.current.eventId === eventIdParam &&
       snapshotArgsRef.current.occurrence === occurrenceParam &&
       hasAnyOpenMark(location.state))
+  // WP-2745: 주소가 열기 전 값(from)을 벗어나면(전이가 닿았거나 다른 곳으로 갔다) 기록을 지운다(렌더 중 조정, suspendedId 와 같은 방식) —
+  // 안 지우면 나중에 뒤로 가기로 from 에 돌아왔을 때 재조회가 영구히 막힌다.
+  if (pendingOpen != null && eventIdParam !== pendingOpen.from) setPendingOpen(null)
+  // 「열기 전이 중」 렌더(editing 은 연 일정, 주소는 아직 from) — 이때의 id 불일치는 재조회 사유가 아니다(pendingOpen 선언부 참고).
+  const openInTransit = pendingOpen != null && eventIdParam === pendingOpen.from && editing?.id === pendingOpen.id
   const needFetch =
     eventIdParam != null &&
-    (editing?.id !== eventIdParam ||
+    ((editing?.id !== eventIdParam && !openInTransit) ||
       refetchingOccurrence ||
       // 남은 회차 스냅숏이 지금 항목의 것이 아닐 때만 다시 찾는다(WP-2686 리뷰 3) —
       // 칩으로 연 항목(스냅숏을 그 항목에서 연다)으로 닫고 앞으로 가면(주소는 ?eventId 뿐이라 시리즈 링크와 같은 모양)
@@ -713,9 +722,15 @@ export function CalendarPage() {
         { replace: true, state: location.state },
       )
     } else {
-      // 다른 일정으로 여는 주소 전이(닫힘 push·다른 일정 replace)도 확정을 미룬다 — 같은 일정 열림(planOpen none)은 주소가 안 바뀌어 즉시 확정 대상이다.
-      if (eventIdParam !== e.id) pendingOpenKeyRef.current = true
-      eventParam.open(String(e.id))
+      // WP-2745: open 이 주소 전이를 일으켰을 때만 대기 기록을 남긴다 — 낡은 위치라 무동작이거나 계획이 none(같은 일정)이면 기다릴 전이·location.key 가 없다.
+      // 그때 남기면 pendingOpenKeyRef 는 다음 열기·닫기의 스냅숏 확정을 건너뛰게 하고, pendingOpen 은 주소가 앞 일정(from)에 머문 채 재조회를 영구히 꺼 창이 닫혀 있게 한다.
+      // - pendingOpenKeyRef: 다른 일정으로 여는 전이(닫힘 push·다른 일정 replace)가 닿을 때까지 스냅숏 확정을 미룬다.
+      // - pendingOpen: 창이 열린 채(eventIdParam 있음) 다른 일정을 열 때만 — 재조회 억제 사유는 선언부 주석 참고. 창이 안 열린 상태는 불일치 렌더가 없다.
+      const navigated = eventParam.open(String(e.id))
+      if (navigated && eventIdParam !== e.id) {
+        pendingOpenKeyRef.current = true
+        if (eventIdParam != null) setPendingOpen({ id: e.id, from: eventIdParam })
+      }
     }
   }
 
