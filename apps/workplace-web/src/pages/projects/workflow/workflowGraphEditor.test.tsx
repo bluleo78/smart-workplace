@@ -1,7 +1,7 @@
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import type { Editor } from '@tiptap/core'
-import { type Connection, ConnectionMode, type Edge, getViewportForBounds } from '@xyflow/react'
+import { type Connection, ConnectionMode, type Edge, getViewportForBounds, NodeChangeset } from '@xyflow/react'
 import { http, HttpResponse } from 'msw'
 import { useMemo, useState } from 'react'
 import { afterEach, beforeAll, beforeEach, expect, it, vi } from 'vitest'
@@ -81,7 +81,7 @@ vi.mock('sonner', async (importOriginal) => {
 
 // ReactFlow 속성(connectionMode·onConnect·edges)을 가로채려고 감싼다 — jsdom 에서는 끌어 잇기를 흉내 낼 수 없다(WP-2089).
 const captured = vi.hoisted(() => ({
-  props: null as null | { connectionMode?: unknown; onConnect?: (c: Connection) => void; edges?: Edge[] },
+  props: null as null | { connectionMode?: unknown; onConnect?: (c: Connection) => void; edges?: Edge[]; onNodesChange?: (changes: NodeChangeset) => void },
 }))
 // 시야 이동(setViewport)을 기록하고, viewport 를 주면 getViewport 가 그 값을 돌려준다 — 노드 보이기 이동의 기준 시야를 보는 테스트용(WP-2184 리뷰).
 // 비어 있으면(null) 실제 값 그대로라 다른 테스트에는 영향이 없다.
@@ -722,6 +722,53 @@ function fixtureGraph(yaml: string) {
 it('dragStop_writesRoundedLayout', () => {
   const out = moveManyFromDrag(FIXTURE, [{ id: 'dev', position: { x: 100.4, y: 200.6 } }])
   expect(doc(out).layout.dev).toEqual({ x: 100, y: 201 })
+})
+
+// WP-2805 리뷰 — 끌기가 끝났는데 YAML 이 안 바뀐 경우(layout 절이 없는 문서 등) 노드가 끌린 자리에 남지 않고 파생 자리로 돌아온다.
+// 파생 노드가 안정돼(stableElements) 렌더마다 setNodes 가 돌지 않으므로 끌기 종료 때 직접 되돌려야 한다.
+const nodeTransform = (id: string) => document.querySelector<HTMLElement>(`.react-flow__node[data-id="${id}"]`)!.style.transform
+// 실제 브라우저(xyflow 13.0.3)가 보내는 순서 — 끌기 중 dragging:true 위치 변경이 먼저 오고, 놓을 때 같은 자리의 dragging:false 변경이 온다(WP-2805 라이브 확인).
+const dropNode = (id: string, x: number, y: number) => {
+  act(() => { captured.props!.onNodesChange!(new NodeChangeset([{ id, type: 'position', position: { x, y }, dragging: true }])) })
+  act(() => { captured.props!.onNodesChange!(new NodeChangeset([{ id, type: 'position', position: { x, y }, dragging: false }])) })
+}
+
+const SAVED_LAYOUT = FIXTURE + `layout:
+  start: { x: 0, y: 0 }
+  triage: { x: 0, y: 100 }
+  dev: { x: 0, y: 200 }
+  plan_ok: { x: 0, y: 300 }
+  done: { x: 0, y: 400 }
+`
+
+it('dragEnd_yamlUnchanged_nodeReturnsToDerivedPosition', async () => {
+  // 반올림하면 저장된 자리와 같은 자리에 놓았다 — YAML 이 그대로라 파생 노드도 그대로다
+  const onYaml = vi.fn()
+  renderWithProviders(<Harness initial={SAVED_LAYOUT} onYaml={onYaml} />)
+  await screen.findByLabelText('개발, AI · developer')
+  const before = nodeTransform('dev')
+  dropNode('dev', 0.3, 200.2)
+  expect(onYaml).not.toHaveBeenCalled()
+  await waitFor(() => expect(nodeTransform('dev')).toBe(before))
+})
+
+it('dragEnd_yamlChanged_nodeStaysAtDroppedPosition', async () => {
+  // 놓은 자리가 다르면 YAML 로 쓰이고 노드는 그 자리에 남는다(되돌리지 않는다)
+  const saved = SAVED_LAYOUT
+  const onYaml = vi.fn()
+  renderWithProviders(<Harness initial={saved} onYaml={onYaml} />)
+  await screen.findByLabelText('개발, AI · developer')
+  dropNode('dev', 300, 500)
+  expect(onYaml).toHaveBeenCalledTimes(1)
+  await waitFor(() => expect(nodeTransform('dev')).toContain('300px,500px'))
+})
+
+it('dragEnd_readOnly_nodeReturnsToDerivedPosition', async () => {
+  renderWithProviders(<Harness initial={FIXTURE} readOnly />)
+  await screen.findByLabelText('개발, AI · developer')
+  const before = nodeTransform('dev')
+  dropNode('dev', 777, 888)
+  await waitFor(() => expect(nodeTransform('dev')).toBe(before))
 })
 
 it('connect_fromAgentTask_addsNextOutcome', () => {

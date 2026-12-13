@@ -5,7 +5,7 @@ import {
   useInternalNode,
 } from '@xyflow/react'
 import { Check, Info, MessageCircle, X } from 'lucide-react'
-import { type CSSProperties, useEffect, useRef, useState } from 'react'
+import { type CSSProperties, memo, useEffect, useRef, useState } from 'react'
 
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/overlay/popover'
 import { Button } from '@/components/ui/button'
@@ -297,12 +297,15 @@ function NodeShape({ data, selected }: { data: FlowNodeData; selected: boolean }
   )
 }
 
-/** ReactFlow 사용자 정의 노드 — 질문 노드는 알약, 그 밖은 종류에 따라 카드·마름모·원을 고른다(nodeSize 와 같은 순서). */
-export function WorkflowNodeView({ data, selected }: NodeProps<Node<FlowNodeData>>) {
+/**
+ * ReactFlow 사용자 정의 노드 — 질문 노드는 알약, 그 밖은 종류에 따라 카드·마름모·원을 고른다(nodeSize 와 같은 순서).
+ * memo(WP-2805): props 가 그대로면 다시 그리지 않는다 — 참조 안정화는 stableElements.ts.
+ */
+export const WorkflowNodeView = memo(function WorkflowNodeView({ data, selected }: NodeProps<Node<FlowNodeData>>) {
   if (data.question) return <NodeQuestionPill data={data} selected={selected} />
   if (isShapeNode(data.node)) return <NodeShape data={data} selected={selected} />
   return <NodeCard data={data} selected={selected} />
-}
+})
 
 export interface RoutedEdgeData extends Record<string, unknown> {
   label: string
@@ -332,8 +335,9 @@ export interface RoutedEdgeData extends Record<string, unknown> {
  * 왜 곡선인가(WP-2184 리뷰 후속): 이 PR 전에 「자동 정렬」로 저장한 워크플로우는 새 배치와 좌표가 달라 늘 이 경로로 그려지는데,
  * 꺾은선(smoothstep)이면 「선은 부드러운 곡선」이 그 워크플로우에서만 보이지 않는다.
  * 지금 자리는 ReactFlow 의 sourceX/Y(손잡이 좌표)가 아니라 스토어의 노드 position 으로 본다 — 배치 결과와 같은 기준(왼쪽 위)이다.
+ * memo(WP-2805): props 가 그대로면 다시 그리지 않는다 — 참조 안정화는 stableElements.ts.
  */
-export function RoutedEdge(props: EdgeProps<Edge<RoutedEdgeData, 'routed'>>) {
+export const RoutedEdge = memo(function RoutedEdge(props: EdgeProps<Edge<RoutedEdgeData, 'routed'>>) {
   const { source, target, sourceX, sourceY, targetX, targetY, sourcePosition, targetPosition, data, markerEnd } = props
   const from = useInternalNode(source)
   const to = useInternalNode(target)
@@ -389,7 +393,7 @@ export function RoutedEdge(props: EdgeProps<Edge<RoutedEdgeData, 'routed'>>) {
       )}
     </>
   )
-}
+})
 
 /** 범례의 표면(불투명 bg-popover 상자) + 항목 줄 + 공통 복구 안내 한 줄 — 넓은 폭 카드와 좁은 폭 팝오버가 같은 모양을 쓰고 className 만 다르다. */
 function LegendBody({ commonRecoveryName, className, testId }: { commonRecoveryName: string | null; className?: string; testId?: string }) {

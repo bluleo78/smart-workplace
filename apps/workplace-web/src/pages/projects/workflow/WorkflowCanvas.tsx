@@ -20,7 +20,9 @@ import { stopFlowKeys } from './flowKeys'
 import { edgeAriaLabel, GRAPH_ARIA_LABEL_CONFIG_READONLY, nodeAriaLabel } from './graphA11y'
 import { drawnEdge, edgeTangent, flowHandles, isShapeNode, nodeSize, routedPoints } from './graphLayout'
 import { parseWorkflowGraph, placeNodes, type WorkflowGraph } from './graphYaml'
+import { useStableElements } from './stableElements'
 import { useInitialRefit } from './useInitialRefit'
+import { useOffscreenNodeFocus } from './useOffscreenNodeFocus'
 import { type FitMode, fitViewportFor, INITIAL_FIT_VIEW_OPTIONS, MAX_ZOOM, MIN_ZOOM } from './workflowFit'
 import { type FlowNodeData, GraphLegend, RoutedEdge, type RoutedEdgeData, WorkflowNodeView } from './WorkflowGraphShapes'
 
@@ -34,6 +36,16 @@ import { type FlowNodeData, GraphLegend, RoutedEdge, type RoutedEdgeData, Workfl
 export const nodeTypes = { workflow: WorkflowNodeView }
 // eslint-disable-next-line react-refresh/only-export-components -- 위와 같다
 export const edgeTypes = { routed: RoutedEdge }
+/**
+ * 화면 밖 노드를 그리지 않기 시작하는 노드 수(WP-2805) — 노드 121개 그래프를 처음 열 때 모든 노드·선을 DOM 에 올리느라 메인 스레드가 길게 멈췄다.
+ * 이 수 미만의 작은 그래프는 지금처럼 전부 DOM 에 둔다(키보드 Tab·접근성·E2E 가 전부 그려진 노드를 전제로 하고, 가상화 이득도 작다).
+ */
+export const VIRTUALIZE_MIN_NODES = 40
+/** 노드 수 기준으로 xyflow onlyRenderVisibleElements 를 켤지 — 편집기·읽기 전용 캔버스가 같은 기준을 쓴다 */
+// eslint-disable-next-line react-refresh/only-export-components -- 편집기·읽기 전용 캔버스가 함께 쓰는 판정이라 캔버스 조각과 같은 파일에 둔다(WP-2805)
+export function shouldVirtualize(nodeCount: number): boolean {
+  return nodeCount >= VIRTUALIZE_MIN_NODES
+}
 /** 간선 끝 화살표 — 위→아래 흐름의 방향을 보인다. */
 const EDGE_MARKER = { type: MarkerType.ArrowClosed, width: 16, height: 16 }
 const BACK_EDGE_MARKER = { ...EDGE_MARKER, color: 'var(--warning-text)' }
@@ -152,7 +164,7 @@ export function useFlowElements(graph: WorkflowGraph, { showAsk, selected = null
   // 화면에 그리는 노드는 보이는 것(view.nodes)뿐이다 — 접혀 숨은 질문 노드는 positions 에도 없다.
   // width·height 를 배치 계산의 nodeSize 와 같게 주어 그려진 상자가 겹침 검사의 상자와 똑같게 한다.
   // 질문 노드(layout.questionKeys)는 알약 크기 — 크기·손잡이 모두 같은 질문 여부로 잰다(WP-2184)
-  const nodes: Node<FlowNodeData>[] = useMemo(() => view.nodes.map((n) => {
+  const freshNodes: Node<FlowNodeData>[] = useMemo(() => view.nodes.map((n) => {
     const question = layout.questionKeys.has(n.key)
     const size = nodeSize(n, { question })
     const roleName = n.role ? roleNames.get(n.role) ?? n.role : undefined
@@ -189,11 +201,14 @@ export function useFlowElements(graph: WorkflowGraph, { showAsk, selected = null
       connectable: n.virtual ? false : undefined,
     }
   }), [view, layout, positions, roleNames, selected, showAsk, problemLevels, overlay])
+  // 입력(problems·지정표·실행 칠)이 새 객체로 바뀌어 위에서 노드를 다시 만들어도 내용이 같은 노드는 이전 객체를 유지한다(WP-2805) —
+  // 안 그러면 ReactFlow 가 모든 노드를 바뀐 것으로 보고 전부 다시 그린다. 바뀐 노드(선택·문제 수준 등)만 새 객체가 된다.
+  const nodes = useStableElements(freshNodes)
   // 간선은 배치 결과(평행 간선을 합치고 숨길 선을 뺀 것)를 그대로 쓴다. 배치 때 양 끝 자리를 실어 옮겼는지 판정하게 한다.
   // 선 이름용 「노드 키 → 표시 이름」 맵(WP-2052)
   const nodeNames = useMemo(() => new Map(graph.nodes.map((n) => [n.key, n.name ?? n.key])), [graph.nodes])
   // 선 모양(곡선·장애물 검사)은 배치에만 달렸다 — 실행 칠과 나눠, 머문 시간이 바뀔 때 모든 선을 다시 계산하지 않는다
-  const baseEdges: Edge<RoutedEdgeData>[] = useMemo(() => {
+  const freshEdges: Edge<RoutedEdgeData>[] = useMemo(() => {
     const shapeKeys = new Set(view.nodes.filter(isShapeNode).map((n) => n.key))
     // 출발·도착 쌍마다 ask 가 아닌 선이 있는지 — 선마다 view.edges 를 훑지 않도록 미리 모은다
     const pairKey = (from: string, to: string) => `${from}\u0000${to}`
@@ -230,14 +245,19 @@ export function useFlowElements(graph: WorkflowGraph, { showAsk, selected = null
       }
     })
   }, [layout, view, nodeNames, positions])
+  // 선도 노드와 같다 — 내용이 같은 선은 이전 객체를 유지해 다시 그려지지 않게 한다(WP-2805)
+  const baseEdges = useStableElements(freshEdges)
   // 실행이 실제로 지나간 선(WP-2237) — 그 선과 화살촉만 성공색으로 덧입힌다
-  const edges = useMemo(() => (traversed ? baseEdges.map((edge) => (traversed.has(edgeKey(edge.source, edge.target))
+  const freshTraversedEdges = useMemo(() => (traversed ? baseEdges.map((edge) => (traversed.has(edgeKey(edge.source, edge.target))
     ? { ...edge, markerEnd: TRAVERSED_EDGE_MARKER, data: { ...edge.data!, traversed: true } }
     : edge)) : baseEdges), [baseEdges, traversed])
+  const edges = useStableElements(freshTraversedEdges)
   const commonRecoveryName = view.commonErrorTo
     ? (graph.nodes.find((n) => n.key === view.commonErrorTo)?.name ?? view.commonErrorTo)
     : null
-  return { nodes, edges, view, layout, positions, commonRecoveryName }
+  // freshNodes — 입력이 바뀔 때마다 새로 만든 노드 배열. 노드 객체는 값 기준으로 안정화돼(nodes) 내용이 같으면 참조가 안 바뀌지만,
+  // 처음 맞춤 재시도(useInitialRefit)는 「그래프가 다시 계산됐다」는 신호가 필요해 이 배열을 retryKey 로 쓴다(YAML 갱신 때 막혔던 맞춤을 다시 시도)
+  return { nodes, edges, view, layout, positions, commonRecoveryName, freshNodes }
 }
 
 
@@ -260,10 +280,15 @@ function ReadOnlyCanvas({ graph, run, ariaLabel }: { graph: WorkflowGraph; run?:
   const canvasRef = useRef<HTMLDivElement>(null)
   // 질문 경로 펼침 — 편집기와 같은 기본(접힘)
   const [showAsk, setShowAsk] = useState(false)
-  const { nodes, edges, commonRecoveryName } = useFlowElements(graph, { showAsk, run })
+  const { nodes, edges, commonRecoveryName, freshNodes } = useFlowElements(graph, { showAsk, run })
   // 사용자가 시야를 만졌는지 — 만지지 않았으면 캔버스 크기가 바뀔 때 다시 맞춘다(편집기와 같은 규칙, WP-2178)
   const viewTouched = useRef(false)
   const markViewTouched = useCallback(() => { viewTouched.current = true }, [])
+  // 노드가 많으면 화면 밖 노드를 그리지 않는다(WP-2805) — 그려지지 않은 노드로 Tab 이 닿도록 처리기를 건다.
+  // Tab 으로 시야를 옮기는 것도 사용자가 시야를 옮긴 것과 같아 markViewTouched 를 건다 — 안 그러면 뒤이은 크기 변화 다시 맞춤이
+  // 시야를 처음 맞춤으로 되돌려 초점을 준 노드가 다시 시야 밖으로 밀린다(편집기와 같다).
+  const virtualize = shouldVirtualize(nodes.length)
+  const onOffscreenTab = useOffscreenNodeFocus(virtualize, markViewTouched)
   // 자동 다시 맞춤의 배율 범위(WP-2282) — 처음·만지기 전은 80%~120%(initial), 「맞춤」 단추를 누른 뒤로는 전체 범위(full)
   const fitMode = useRef<FitMode>('initial')
   // 처음 맞춤과 같은 시야로 지금 바로 맞춘다 — 편집기 fitNow 와 같은 계산(ReactFlow fitView() 는 노드 갱신까지 미뤄질 수 있다)
@@ -284,7 +309,7 @@ function ReadOnlyCanvas({ graph, run, ariaLabel }: { graph: WorkflowGraph; run?:
     fitNow()
   }, [fitNow])
   // 노드를 다 잰 뒤 한 번 처음 맞춤 — 편집기와 같은 규칙(WP-2282, useInitialRefit)
-  const markInitialRefitDone = useInitialRefit(fitNow, viewTouched, false, nodes)
+  const markInitialRefitDone = useInitialRefit(fitNow, viewTouched, false, freshNodes, virtualize)
   // 세 칸 보기의 칸 폭이 바뀌거나 창 크기가 바뀌면 줄어든 캔버스에 다시 맞춘다 — 계속 바뀌는 크기 변화라 애니메이션 없이(0)
   useEffect(() => {
     const canvas = canvasRef.current
@@ -313,6 +338,8 @@ function ReadOnlyCanvas({ graph, run, ariaLabel }: { graph: WorkflowGraph; run?:
           maxZoom={MAX_ZOOM}
           // 사용자가 일으킨 이동(event 있음)만 센다 — 프로그램 이동(맞춤)은 event 가 null
           onMoveStart={(event) => { if (event) markViewTouched() }}
+          onlyRenderVisibleElements={virtualize}
+          onKeyDown={onOffscreenTab}
           nodesDraggable={false}
           nodesConnectable={false}
           elementsSelectable={false}

@@ -33,9 +33,10 @@ import { NodeInstructionEditor } from './NodeInstructionEditor'
 import { OverviewDrawer } from './OverviewDrawer'
 import { useInitialRefit } from './useInitialRefit'
 import { useNarrowWidth } from './useNarrowWidth'
+import { useOffscreenNodeFocus } from './useOffscreenNodeFocus'
 import { nodeScreenRect, revealOffset, visibleAboveSheet } from './viewportReveal'
 import {
-  ASK_ON_CLASS, edgeTypes, FloatingPanel, nodeTypes, TOOL_BUTTON_CLASS, useFlowElements, ZoomControls,
+  ASK_ON_CLASS, edgeTypes, FloatingPanel, nodeTypes, shouldVirtualize, TOOL_BUTTON_CLASS, useFlowElements, ZoomControls,
 } from './WorkflowCanvas'
 import { type FitMode, fitViewportFor, INITIAL_FIT_VIEW_OPTIONS, MAX_ZOOM, MIN_ZOOM, TOOLS_TOP_INSET } from './workflowFit'
 import { type FlowNodeData, GraphLegend } from './WorkflowGraphShapes'
@@ -195,14 +196,18 @@ function Canvas({ yaml, readOnly, onChange, graph, drawer, onDrawerChange, probl
     for (const key of assignMissing) if (!levels.has(key)) levels.set(key, 'WARNING')
     return levels
   }, [byNode, assignMissing])
-  const { nodes: derivedNodes, edges, positions, commonRecoveryName } = useFlowElements(graph, { showAsk, selected, problemLevels })
+  const { nodes: derivedNodes, edges, positions, commonRecoveryName, freshNodes } = useFlowElements(graph, { showAsk, selected, problemLevels })
   // 드래그 중 노드가 커서를 따라오려면 ReactFlow 가 바뀐 좌표를 들고 있어야 한다(v12 의 제어 노드는 onNodesChange 가 적용해야 움직인다).
   // YAML 에서 만든 노드가 바뀌면 지역 상태를 다시 맞춘다 — 드래그가 끝나면 moveManyFromDrag 가 YAML 을 고쳐 같은 좌표로 수렴한다.
   const [nodes, setNodes, onNodesChange] = useNodesState<Node<FlowNodeData>>(derivedNodes)
+  // 노드가 많으면 화면 밖 노드를 그리지 않는다(WP-2805) — 그려지지 않은 노드는 Tab 으로 닿지 못하므로, 다음·이전 노드가 화면 밖이면
+  // 시야를 그 노드로 옮겨 그려지게 한 뒤 초점을 준다. 사용자가 시야를 옮긴 것과 같아 크기 변화 다시 맞춤이 되돌리지 않게 markViewTouched 를 건다.
+  const virtualize = shouldVirtualize(derivedNodes.length)
+  const offscreenTab = useOffscreenNodeFocus(virtualize, markViewTouched)
   useEffect(() => { setNodes(derivedNodes) }, [derivedNodes, setNodes])
   // 노드를 다 잰 뒤 한 번 처음 맞춤(WP-2282, useInitialRefit) — 서랍이 열린 채 쟀으면(딥 링크) 이 한 번은 쓰고 넘긴다.
   // 서랍을 연 동안의 노드 보이기 이동을 닫을 때 되돌리지 않게 — 좁은 폭 시트 닫기 다시 맞춤은 따로 있다(WP-2282 리뷰).
-  const markInitialRefitDone = useInitialRefit(fitNow, viewTouched, drawer !== null, derivedNodes)
+  const markInitialRefitDone = useInitialRefit(fitNow, viewTouched, drawer !== null, freshNodes, virtualize)
   // 노드를 캔버스 안에 들이는 시야 이동 — 지금 캔버스 크기 기준으로 그 노드 상자를 재서 벗어난 만큼만 옮긴다(effect 와 크기 변화 뒤 재맞춤이 함께 쓴다)
   const applyReveal = useCallback((key: string) => {
     const canvas = canvasRef.current
@@ -404,6 +409,8 @@ function Canvas({ yaml, readOnly, onChange, graph, drawer, onDrawerChange, probl
   // 드래그를 시작할 때도 노드를 선택하므로, 선택 변경을 패널 열기로 받으면 노드를 끌기만 해도 패널이 열린다(마우스 동작을 바꾸면 안 된다).
   // 노드 wrapper 의 keydown 은 ReactFlow 루트로 버블링되므로 여기서 받아 눌린 곳의 노드(data-id)를 찾는다.
   function onKeyDown(e: KeyboardEvent<HTMLDivElement>) {
+    // 가상화한 그래프에서 화면 밖 다음 노드로 Tab — 처리하면 기본 이동을 막는다(아래 Enter·Space·Esc 판정과 겹치지 않는 키)
+    offscreenTab(e)
     const target = e.target as HTMLElement
     if (closeDrawerOnEscape(e)) return
     const nodeId = target.closest('.react-flow__node')?.getAttribute('data-id') ?? null
@@ -444,14 +451,27 @@ function Canvas({ yaml, readOnly, onChange, graph, drawer, onDrawerChange, probl
   // v13 의 변경 묶음은 배열이 아니라 Changeset 이라 getByType 으로 position 변경만 꺼낸다
   const handleNodesChange: OnNodesChange<Node<FlowNodeData>> = (changes) => {
     onNodesChange(changes)
-    // 질문 경로를 펼친 보기는 보기 전용 배치라 그 좌표를 저장하지 않는다
-    if (readOnly || showAsk) return
-    const moved = changes.getByType('position')
-      .filter((c) => c.dragging === false && c.position && realKeys.has(c.id))
+    // 끌기가 끝난 노드(dragging:false) — 키보드 이동도 같은 변경으로 온다
+    const dropped = changes.getByType('position').filter((c) => c.dragging === false && c.position)
+    if (dropped.length === 0) return
+    // 질문 경로를 펼친 보기는 보기 전용 배치라 그 좌표를 저장하지 않는다 — 놓인 자리를 그대로 두지 않고 파생 자리로 되돌린다
+    if (readOnly || showAsk) { restoreDerivedPositions(dropped.map((c) => c.id)); return }
+    const moved = dropped
+      .filter((c) => realKeys.has(c.id))
       .map((c) => ({ id: c.id, position: c.position! }))
-    if (moved.length === 0) return
-    const next = moveManyFromDrag(yaml, moved)
+    const next = moved.length === 0 ? yaml : moveManyFromDrag(yaml, moved)
     if (next !== yaml) onChange(next)
+    // YAML 이 안 바뀌었으면(layout 절이 없는 문서 등) 파생 노드가 그대로라 위 setNodes 효과가 다시 돌지 않는다 —
+    // 안 되돌리면 노드가 놓인 자리에 남아 YAML·저장 자리와 화면이 어긋난다. 파생 노드가 안정돼(stableElements) 생긴 일이라 직접 되돌린다.
+    else restoreDerivedPositions(dropped.map((c) => c.id))
+  }
+  // 지역 노드 상태의 해당 노드 자리를 파생 노드(YAML·배치가 정한 자리)로 되돌린다 — 끌기 종료 때 YAML 이 바뀌지 않은 경우용
+  const restoreDerivedPositions = (ids: string[]) => {
+    const idSet = new Set(ids)
+    setNodes((current) => current.map((node) => {
+      const derived = idSet.has(node.id) ? derivedNodes.find((d) => d.id === node.id) : undefined
+      return derived ? { ...node, position: derived.position } : node
+    }))
   }
   // 지워진 노드(YAML 쪽 편집·삭제)를 가리키는 서랍은 그리지 않는다.
   // 질문 경로를 접어 화면에서 사라진 노드도 서랍을 닫는다 — 보이지 않는 노드를 고치는 서랍이 남지 않게.
@@ -490,6 +510,7 @@ function Canvas({ yaml, readOnly, onChange, graph, drawer, onDrawerChange, probl
             ariaLabelConfig={readOnly ? GRAPH_ARIA_LABEL_CONFIG_READONLY : GRAPH_ARIA_LABEL_CONFIG}
             onKeyDown={onKeyDown}
             onKeyDownCapture={onKeyDownCapture}
+            onlyRenderVisibleElements={virtualize}
             nodeTypes={nodeTypes}
             edgeTypes={edgeTypes}
             fitView
