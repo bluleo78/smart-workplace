@@ -297,4 +297,43 @@ class WorkflowSchemaTest {
     assertThat(WorkflowYamlParser.parse(bad).problems())
         .anyMatch(p -> p.code().startsWith("SCHEMA_"));
   }
+
+  @Test
+  @DisplayName("스키마는 노드 rebalance(after·{}·off)를 허용하고 모르는 값은 막는다(WP-2778)")
+  void rebalanceField_allowed() {
+    String yaml =
+        """
+        schema: genia/workflow@1
+        roles:
+          owner: {}
+        nodes:
+          start: { type: start }
+          end: { type: end }
+          a:
+            type: agent_task
+            rebalance: { after: PT45M }
+            outcomes: { done: { to: b } }
+          b:
+            type: agent_task
+            rebalance: off
+            outcomes: { done: { to: c } }
+          c:
+            type: agent_task
+            rebalance: {}
+            outcomes: { done: { to: end } }
+        start:
+          - { when: { assigneeRole: owner }, to: a }
+        """;
+
+    assertThat(WorkflowYamlParser.parse(yaml).problems())
+        .noneMatch(p -> p.code().startsWith("SCHEMA_"));
+
+    assertThat(
+            WorkflowYamlParser.parse(yaml.replace("rebalance: off", "rebalance: maybe")).problems())
+        .anyMatch(p -> p.code().startsWith("SCHEMA_"));
+    assertThat(
+            WorkflowYamlParser.parse(yaml.replace("after: PT45M", "after: PT45M, extra: 1"))
+                .problems())
+        .anyMatch(p -> p.code().startsWith("SCHEMA_"));
+  }
 }

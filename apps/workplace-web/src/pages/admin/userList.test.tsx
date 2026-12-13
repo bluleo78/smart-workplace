@@ -644,3 +644,41 @@ test('역할을 고른 뒤 역할 목록 다시 읽기가 실패해도 필터·�
   await user.click(screen.getByTestId('filter-chip-role-remove'))
   await waitFor(() => expect(screen.getByTestId('user-list-total')).toHaveTextContent('총 3명'))
 })
+
+test('0건 안내의 검색 초기화를 누르면 검색칸에 포커스한다 (WP-2786)', async () => {
+  const api = memberApi()
+  const { user } = renderUserList(<UserListPage />, { path: '/settings/users', handlers: api.handlers })
+  const box = await screen.findByPlaceholderText('이름 또는 아이디로 검색...')
+  await user.click(box)
+  await user.paste('없는사람')
+  const reset = await screen.findByRole('button', { name: '검색 초기화' })
+  reset.focus()
+  await user.keyboard('{Enter}')
+  await waitFor(() => expect(box).toHaveValue(''))
+  expect(document.activeElement).toBe(box)
+})
+
+test('역할 필터 빈 상태의 검색 초기화·필터 지우기도 검색칸으로 (WP-2786)', async () => {
+  const api = rolesUsersApi([ROLE_ROWS[1]]) // USER 만 있어 PROJECT_MANAGER 로 거르면 0건
+  const { user } = renderUserList(<UserListPage />, { path: '/settings/users', handlers: [api.handler] })
+  const box = await screen.findByPlaceholderText('이름 또는 아이디로 검색...')
+  await screen.findByRole('link', { name: '김하나' })
+  await user.click(screen.getByTestId('add-filter-trigger'))
+  await user.click(await screen.findByTestId('add-filter-facet-role'))
+  await user.click(await screen.findByTestId('facet-value-role-3'))
+  await user.keyboard('{Escape}')
+  await user.click(box)
+  await user.paste('x')
+
+  const reset = await screen.findByRole('button', { name: '검색 초기화' })
+  reset.focus()
+  await user.keyboard('{Enter}')
+  await waitFor(() => expect(box).toHaveValue(''))
+  expect(document.activeElement).toBe(box)
+
+  const clear = await screen.findByRole('button', { name: '필터 지우기' })
+  clear.focus()
+  await user.keyboard('{Enter}')
+  await screen.findByRole('link', { name: '김하나' })
+  expect(document.activeElement).toBe(box)
+})

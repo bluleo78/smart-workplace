@@ -3,7 +3,7 @@
 // E2E 에서 옮김 — e2e/pages/inbox.spec.ts (딥링크 실패 처리 #659·WP-208·WP-1703) · e2e/pages/mobile/back-calendar.spec.ts (유효한 딥링크의 ESC 닫기).
 // 알림 → 일정 상세가 실제로 열리는 흐름은 inbox.spec.ts 의 @flow 가 지킨다.
 // 일정 열기는 ?eventId push, 닫기(뒤로·취소·저장 완료)는 연 시점으로 되돌린다. 마크 없이 바깥에서 들어온 일정은 닫기가 -1 로 출발 화면을 간다.
-import { act, screen, waitFor, within } from '@testing-library/react'
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { http, HttpResponse } from 'msw'
 import { describe, expect, test } from 'vitest'
 
@@ -140,6 +140,198 @@ describe('캘린더 일정 상세의 닫기 히스토리(WP-208)', () => {
     await waitFor(() => expect(location()).toBe('/calendar'))
     expect(screen.queryByTestId('calendar-event-dialog')).not.toBeInTheDocument()
     expect(screen.getByTestId('calendar-view-month')).toBeInTheDocument()
+  })
+
+  // WP-2764: 404·403 만 「없음」이다 — 5xx·네트워크 같은 일시 오류는 일정이 있는데 잠시 못 가져온 것이라 다르게 안내하고 「다시 시도」를 둔다.
+  // 어느 쪽이든 eventId 는 지운다(남기면 다음 일정 탭이 replace 가 되어 닫기 -1 로 캘린더를 떠난다).
+  const TRANSIENT = '일정을 불러오지 못했습니다. 잠시 후 다시 시도해 주세요'
+  const NOT_FOUND = '일정을 찾을 수 없거나 접근 권한이 없습니다'
+
+  test.each([
+    ['502', () => HttpResponse.json({ message: 'bad gateway' }, { status: 502 })],
+    ['네트워크 오류', () => HttpResponse.error()],
+  ])('%s 로 실패하면 일시 오류 토스트가 남고 eventId 를 지우며 일정 탭 후 닫아도 캘린더에 남는다', async (_name, respond) => {
+    const { user, location } = await renderCalendar(
+      { events: [EVENT] },
+      { path: '/apps', handlers: [http.get('/api/v1/calendar/events/999', respond)] },
+    )
+    await pushInApp('/calendar?eventId=999')
+    expect(await screen.findByText(TRANSIENT)).toBeInTheDocument()
+    expect(screen.queryByText(NOT_FOUND)).not.toBeInTheDocument()
+    await waitFor(() => expect(location()).toBe('/calendar'))
+    // 토스트가 곧바로 거둬지면 「다시 시도」를 누를 수 없다 — 라이브에서 정리 함수의 dismiss 가 새 토스트를 지웠다(그 증상을 지킨다).
+    await new Promise((r) => setTimeout(r, 300))
+    expect(screen.getByText(TRANSIENT)).toBeInTheDocument()
+    expect(document.querySelector('[data-sonner-toast][data-removed="true"]')).toBeNull()
+    expect(screen.queryByTestId('calendar-event-dialog')).not.toBeInTheDocument()
+
+    // 일시 오류 → 다른 일정 열기 → 취소 — 캘린더에 남는다(/apps 로 빠지지 않는다).
+    await user.click(await screen.findByTestId('calendar-event-42'))
+    await user.click(within(await screen.findByTestId('calendar-event-dialog')).getByRole('button', { name: '취소' }))
+    await waitFor(() => expect(location()).toBe('/calendar'))
+    expect(screen.queryByTestId('calendar-event-dialog')).not.toBeInTheDocument()
+  })
+
+  test('일시 오류 토스트의 다시 시도는 같은 일정을 다시 조회해 열고, 닫으면 처음 링크처럼 출발 화면으로 돌아간다', async () => {
+    let calls = 0
+    const { user, location } = await renderCalendar(
+      { events: [EVENT] },
+      {
+        path: '/apps',
+        handlers: [
+          http.get('/api/v1/calendar/events/999', () => {
+            calls += 1
+            // 첫 조회만 일시 오류 — 다시 시도의 재조회는 성공한다.
+            if (calls === 1) return HttpResponse.json({ message: 'bad gateway' }, { status: 502 })
+            return HttpResponse.json(calendarEvent({ id: 999, title: '재조회 일정', startsAt: '2026-06-11T01:00:00Z', endsAt: '2026-06-11T02:00:00Z' }))
+          }),
+        ],
+      },
+    )
+    await pushInApp('/calendar?eventId=999')
+    await user.click(await screen.findByRole('button', { name: '다시 시도' }))
+    expect(await screen.findByTestId('calendar-event-dialog')).toBeInTheDocument()
+    expect(location()).toBe('/calendar?eventId=999')
+    expect(calls).toBeGreaterThanOrEqual(2)
+    // 다시 시도는 처음 들어온 딥링크와 같은 모양(마크 없는 진입)으로 다시 건다 — 닫으면 처음 링크가 성공했을 때처럼 출발 화면(-1)으로 간다.
+    await user.click(within(screen.getByTestId('calendar-event-dialog')).getByRole('button', { name: '취소' }))
+    await waitFor(() => expect(location()).toBe('/apps'))
+    expect(screen.queryByTestId('calendar-event-dialog')).not.toBeInTheDocument()
+  })
+
+  test('일시 오류 토스트가 떠 있는 동안 다른 일정을 열면 토스트를 거두고, 그 뒤 낡은 다시 시도는 없다', async () => {
+    const { user, location } = await renderCalendar(
+      { events: [EVENT] },
+      { path: '/apps', handlers: [http.get('/api/v1/calendar/events/999', () => HttpResponse.json({ message: 'bad gateway' }, { status: 502 }))] },
+    )
+    await pushInApp('/calendar?eventId=999')
+    expect(await screen.findByText(TRANSIENT)).toBeInTheDocument()
+    await waitFor(() => expect(location()).toBe('/calendar'))
+    await user.click(await screen.findByTestId('calendar-event-42'))
+    await screen.findByTestId('calendar-event-dialog')
+    await waitFor(() => expect(screen.queryByText(TRANSIENT)).not.toBeInTheDocument())
+    // 열어 둔 일정은 그대로다(낡은 토스트가 주소를 덮어쓰지 않는다).
+    expect(location()).toBe('/calendar?eventId=42')
+  })
+
+  // WP-2764 리뷰 후속: 딥링크 창이 열리면 새 일정 만들기 창이 닫힌다(WP-2544) — 쓰던 새 일정 폼을 잃지 않게 다시 시도는 그때 열지 않는다.
+  test('새 일정 창이 열려 있으면 다시 시도는 창도 입력도 건드리지 않고 토스트를 남긴다', async () => {
+    let calls = 0
+    const { user, location } = await renderCalendar(
+      { events: [EVENT] },
+      {
+        path: '/apps',
+        handlers: [
+          http.get('/api/v1/calendar/events/999', () => {
+            calls += 1
+            return HttpResponse.json({ message: 'bad gateway' }, { status: 502 })
+          }),
+        ],
+      },
+    )
+    await pushInApp('/calendar?eventId=999')
+    expect(await screen.findByText(TRANSIENT)).toBeInTheDocument()
+    await waitFor(() => expect(location()).toBe('/calendar'))
+    await user.click(screen.getByTestId('calendar-new-event'))
+    await user.type(await screen.findByTestId('calendar-form-title'), '쓰던 새 일정')
+    // 모달이 열려 있어 바깥 클릭은 포인터 이벤트로는 막힌다 — 토스트 단추를 직접 눌러 본다.
+    fireEvent.click(screen.getByRole('button', { name: '다시 시도' }))
+    // 재조회·주소 이동이 없고, 쓰던 폼이 그대로이며, 토스트도 남는다. 「일어나지 않음」 확인이라 고정 대기가 불가피하다(WP-82) — 재조회 요청·이동이 나갈 시간을 준다.
+    await new Promise((r) => setTimeout(r, 300))
+    expect(calls).toBe(1)
+    expect(location()).toBe('/calendar')
+    expect((screen.getByTestId('calendar-form-title') as HTMLInputElement).value).toBe('쓰던 새 일정')
+    expect(screen.getByText(TRANSIENT)).toBeInTheDocument()
+  })
+
+  test('403 이면 일시 오류가 아니라 찾을 수 없음 안내이고 eventId 를 지운다', async () => {
+    const { location } = await renderCalendar(
+      { events: [EVENT] },
+      {
+        path: '/apps',
+        handlers: [http.get('/api/v1/calendar/events/999', () => HttpResponse.json({ message: 'forbidden' }, { status: 403 }))],
+      },
+    )
+    await pushInApp('/calendar?eventId=999')
+    expect(await screen.findByText(NOT_FOUND)).toBeInTheDocument()
+    expect(screen.queryByText(TRANSIENT)).not.toBeInTheDocument()
+    await waitFor(() => expect(location()).toBe('/calendar'))
+  })
+
+  // WP-2788: 같은 화면 세션에서 한 번 열어 캐시된 일정이 그사이 삭제·회수돼도, 같은 딥링크로 다시 들어오면 재조회 결과를 따른다.
+  // 404·403 이면 캐시된 옛 일정으로 창을 열지 않고 「찾을 수 없음」 안내 + eventId 제거. 5xx 같은 일시 오류면 캐시로 연다.
+  const CACHED = calendarEvent({ id: 999, title: '캐시될 일정', startsAt: '2026-06-11T01:00:00Z', endsAt: '2026-06-11T02:00:00Z' })
+
+  /** 첫 조회는 200(캐시를 채운다), 두 번째부터는 second 가 응답하게 하고 한 번 열었다 닫은 상태로 만든다. */
+  async function openOnceThenClose(second: () => Response) {
+    let calls = 0
+    const rendered = await renderCalendar(
+      { events: [EVENT] },
+      {
+        path: '/apps',
+        handlers: [
+          http.get('/api/v1/calendar/events/999', () => {
+            calls += 1
+            return calls === 1 ? HttpResponse.json(CACHED) : second()
+          }),
+        ],
+      },
+    )
+    await pushInApp('/calendar?eventId=999')
+    const dialog = await screen.findByTestId('calendar-event-dialog')
+    await rendered.user.click(within(dialog).getByRole('button', { name: '취소' }))
+    await waitFor(() => expect(screen.queryByTestId('calendar-event-dialog')).not.toBeInTheDocument())
+    await waitFor(() => expect(rendered.location()).toBe('/apps'))
+    // 스냅숏(editing)을 다른 일정으로 바꿔 둔다 — 같은 id 의 스냅숏이 남아 있으면 재조회 자체가 일어나지 않아, 이 테스트가 겨냥하는
+    // 「스냅숏은 다르고 react-query 캐시에만 옛 일정이 남은」 재진입을 만든다.
+    await pushInApp('/calendar')
+    await rendered.user.click(await screen.findByTestId('calendar-event-42'))
+    await rendered.user.click(within(await screen.findByTestId('calendar-event-dialog')).getByRole('button', { name: '취소' }))
+    await waitFor(() => expect(screen.queryByTestId('calendar-event-dialog')).not.toBeInTheDocument())
+    await waitFor(() => expect(rendered.location()).toBe('/calendar'))
+    // 캐시는 남기되 낡은 것으로 만든다(앱 기본 staleTime 30초가 지난 뒤의 재진입) — 안 그러면 신선한 캐시를 그대로 써 재조회가 없다.
+    await act(async () => {
+      await rendered.queryClient.invalidateQueries({ predicate: (q) => (q.state.data as { id?: number } | undefined)?.id === 999, refetchType: 'none' })
+    })
+    return { ...rendered, calls: () => calls }
+  }
+
+  test.each([
+    ['404', 404],
+    ['403', 403],
+  ])('캐시된 일정이 삭제된 뒤(%s) 같은 딥링크로 다시 들어오면 일정 창 대신 「찾을 수 없음」 안내를 보인다(WP-2788)', async (_name, status) => {
+    const { location, calls } = await openOnceThenClose(() => HttpResponse.json({ message: 'gone' }, { status }))
+    await pushInApp('/calendar?eventId=999')
+    expect(await screen.findByText(NOT_FOUND)).toBeInTheDocument()
+    expect(calls()).toBeGreaterThanOrEqual(2)
+    expect(screen.queryByTestId('calendar-event-dialog')).not.toBeInTheDocument()
+    await waitFor(() => expect(location()).toBe('/calendar'))
+    expect(screen.queryByTestId('calendar-event-dialog')).not.toBeInTheDocument()
+  })
+
+  test('캐시된 일정이 있고 재조회가 5xx 이면 캐시된 일정 창이 열리고 일시 오류 토스트는 없다(WP-2788)', async () => {
+    const { location } = await openOnceThenClose(() => HttpResponse.json({ message: 'bad gateway' }, { status: 502 }))
+    await pushInApp('/calendar?eventId=999')
+    expect(await screen.findByTestId('calendar-event-dialog')).toBeInTheDocument()
+    expect(location()).toBe('/calendar?eventId=999')
+    expect(screen.queryByText(TRANSIENT)).not.toBeInTheDocument()
+    expect(screen.queryByText(NOT_FOUND)).not.toBeInTheDocument()
+  })
+
+  test('캐시된 일정이 있고 재조회가 200(내용 바뀜)이면 새 내용으로 열린다(WP-2788)', async () => {
+    await openOnceThenClose(() => HttpResponse.json({ ...CACHED, title: '바뀐 제목' }))
+    await pushInApp('/calendar?eventId=999')
+    const dialog = await screen.findByTestId('calendar-event-dialog')
+    await waitFor(() => expect(within(dialog).getByTestId('calendar-form-title')).toHaveValue('바뀐 제목'))
+  })
+
+  // 재조회가 같은 내용으로 끝나면 deepLinkEvent 참조가 그대로(구조 공유)라 effect 가 그것만으로는 다시 돌지 않는다 —
+  // 「첫 재조회가 끝났다」 표시(deepLinkReady)가 켜지며 다시 돌아야 창이 열린다(영영 안 열리는 회귀 방지, WP-2788).
+  test('캐시된 일정이 있고 재조회가 같은 내용의 200 이어도 창이 열린다(WP-2788)', async () => {
+    await openOnceThenClose(() => HttpResponse.json(CACHED))
+    await pushInApp('/calendar?eventId=999')
+    const dialog = await screen.findByTestId('calendar-event-dialog')
+    expect(within(dialog).getByTestId('calendar-form-title')).toHaveValue('캐시될 일정')
   })
 })
 

@@ -3009,6 +3009,59 @@ class WorkflowValidatorTest {
   }
 
   @Test
+  @DisplayName(
+      "rebalance 는 agent_task 에만(REBALANCE_NOT_AGENT_TASK), after 는 5분 이상(REBALANCE_TOO_SHORT)이다(WP-2778)")
+  void rebalanceRules() {
+    String human =
+        wf(
+            ROLES_OWNER,
+            START_NODE
+                + "  work:\n    type: human_task\n    role: owner\n    rebalance: { after: PT10M }\n"
+                + "    outcomes: { done: { to: end } }\n"
+                + END_NODE,
+            START_TO_WORK);
+    assertThat(with(validate(human), "REBALANCE_NOT_AGENT_TASK")).hasSize(1);
+    assertThat(with(validate(human), "NODE_FIELD_NOT_ALLOWED")).isEmpty();
+
+    // 끄는 표기(off)도 agent_task 밖에서는 쓸 수 없다 — 사람 노드에 적힌 off 는 뜻 없는 설정이라 알린다.
+    String humanOff =
+        wf(
+            ROLES_OWNER,
+            START_NODE
+                + "  work:\n    type: human_task\n    role: owner\n    rebalance: off\n"
+                + "    outcomes: { done: { to: end } }\n"
+                + END_NODE,
+            START_TO_WORK);
+    assertThat(with(validate(humanOff), "REBALANCE_NOT_AGENT_TASK")).hasSize(1);
+
+    String shortAgent =
+        wf(
+            ROLES_OWNER,
+            START_NODE
+                + "  work:\n    type: agent_task\n    role: owner\n    rebalance: { after: PT1M }\n"
+                + "    outcomes: { done: { to: end } }\n"
+                + END_NODE,
+            START_TO_WORK);
+    assertThat(with(validate(shortAgent), "REBALANCE_TOO_SHORT")).hasSize(1);
+    assertThat(with(validate(shortAgent), "REBALANCE_NOT_AGENT_TASK")).isEmpty();
+
+    for (String ok : java.util.List.of("{ after: PT5M }", "{}", "off")) {
+      String doc =
+          wf(
+              ROLES_OWNER,
+              START_NODE
+                  + "  work:\n    type: agent_task\n    role: owner\n    rebalance: "
+                  + ok
+                  + "\n    outcomes: { done: { to: end } }\n"
+                  + END_NODE,
+              START_TO_WORK);
+      assertThat(validate(doc))
+          .extracting(WorkflowProblem::code)
+          .doesNotContain("REBALANCE_TOO_SHORT", "REBALANCE_NOT_AGENT_TASK");
+    }
+  }
+
+  @Test
   @DisplayName("review 는 에이전트 노드 결과에만 쓸 수 있고 1~40자여야 한다(WP-2364)")
   void outcomeReview_rules() {
     String human =

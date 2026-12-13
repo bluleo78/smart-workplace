@@ -38,6 +38,8 @@ export function EventChip({
     <button
       type="button"
       data-testid={testId}
+      // 말줄임으로 잘린 긴 제목을 호버로 끝까지 읽게 한다(WP-2744). 거절 배지는 칩에 이미 보이니 제목만.
+      title={e.title}
       {...dragHandlers}
       onClick={(ev) => {
         ev.stopPropagation()

@@ -233,6 +233,8 @@ export function TimeGrid({
                 <button
                   key={`${e.id}-${e.occurrenceDate ?? 'single'}`}
                   data-testid={`calendar-event-${e.occurrenceDate ? `${e.id}-${e.occurrenceDate}` : e.id}`}
+                  // 말줄임으로 잘린 긴 제목을 호버로 끝까지 읽게 한다(WP-2744).
+                  title={e.title}
                   {...move.bind(e, day, 'day')}
                   onClick={() => {
                     if (move.consumeClick()) return
@@ -386,10 +388,14 @@ export function TimeGrid({
                 // 테두리 늘이기 손잡이(WP-1518) — 옮길 수 있는 일정만, 어느 조각에 둘지는 resizeHandles 가 정한다.
                 const handles = onMoveEvent && (!canMoveEvent || canMoveEvent(e)) ? resizeHandles(e, day, height) : null
                 const declined = isDeclinedByMe(e)
+                // 블록에 보이는 글(시각 라벨 + 제목) — 툴팁도 같은 글을 써서 둘이 어긋나지 않게 한 번만 만든다(WP-2744).
+                const blockText = `${timedSegmentLabel(e, day)} ${e.title}`
                 return (
                   <button
                     key={`${e.id}-${e.occurrenceDate ?? 'single'}`}
                     data-testid={`calendar-event-${e.occurrenceDate ? `${e.id}-${e.occurrenceDate}` : e.id}`}
+                    // 칩에 보이는 글과 같은 툴팁 — 잘린 긴 제목을 호버로 읽는다(WP-2744).
+                    title={blockText}
                     style={{
                       position: 'absolute',
                       top,
@@ -409,7 +415,7 @@ export function TimeGrid({
                     <ExtraTagDots event={e} />
                     {/* 거절한 일정(WP-2149)은 흐림 + 「거절」 배지 + 시각 라벨·제목 취소선 */}
                     {/* WP-1910: 여러 날 일정은 조각마다 그날에 맞는 라벨 — 24시간 HH:mm, 로컬 타임존(WP-1909) — (시작일 시작 시각·이어지는 날 M/d부터·마지막 날 ~끝 시각) */}
-                    <DeclinedTitle declined={declined}>{timedSegmentLabel(e, day)} {e.title}</DeclinedTitle>
+                    <DeclinedTitle declined={declined}>{blockText}</DeclinedTitle>
                     {handles &&
                       RESIZE_EDGES.filter((edge) => handles[edge]).map((edge) => (
                         <span

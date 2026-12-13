@@ -400,6 +400,9 @@ export function useIssueCreateForm({
 
   // dialog가 열릴 때 폼 상태 초기화 — 닫혀있는 동안 react-hook-form 상태가 유지되므로 재열기 시 reset 필요.
   useEffect(() => {
+    // 기다리던 AI 제안 요청을 놓는다(WP-2783) — 닫을 때도 한다. reset 은 이 요청의 응답 콜백(onSuccess)을 끊어, 닫았다 같은 프로젝트로
+    // 다시 열어도 늦게 온 옛 응답이 새 빈 폼에 유형·우선순위·이유를 넣지 않고, 새 폼의 AI 제안 단추도 옛 요청이 끝날 때까지 잠겨 있지 않는다.
+    classify.reset();
     // 업로드 상태는 열 때·닫힐 때 모두 거둔다 — 편집칸은 닫히면서 버려져(올리던 이미지도 함께) 알림이 오지 않고, 열 때마다 새로 만들어진다.
     // 닫힐 때 거두지 않으면 다시 열린 첫 렌더에 옛 값(true)이 남아 잠깐 hasContent·isSubmitting 이 true 가 된다.
     uploadingRef.current = false;
@@ -421,6 +424,10 @@ export function useIssueCreateForm({
   useEffect(() => {
     if (prevProjectKey.current === projectKey) return;
     prevProjectKey.current = projectKey;
+    // 닫힌 채 바뀐 키도 기다리던 AI 제안 요청을 놓는다 — 프로젝트를 바꿨다 되돌려도(A→B→A) 옛 응답이 폼에 들어가지 않는다(WP-2780·WP-2783).
+    // reset 은 요청의 응답 콜백(onSuccess·onError)을 끊어 늦게 온 옛 프로젝트 기준 유형·우선순위·이유가 새 폼에 들어가지 않게 하고,
+    // 새 폼의 AI 제안 단추가 옛 요청이 끝날 때까지 「분석 중」으로 잠기는 것도 푼다.
+    classify.reset();
     if (!open) return;
     const { title, body } = form.getValues();
     reset({ priority: 'MID', title, body });
@@ -477,11 +484,23 @@ export function useIssueCreateForm({
   const projectLocked = uploading || hasOwnImage;
   useUnsavedChangesWarning(open && hasContent);
 
+  // 제목이 비거나 공백만 남으면 AI 제안 이유를 지운다 — 옛 제목 기준 이유가 새 제목 아래 다시 뜨지 않게 한다.
+  // 제목을 비우지 않고 고치기만 하면 이유를 남긴다(제안 직후 제목이 그대로여도 안 지워진다)(WP-2771).
+  // 제목이 비워진 횟수(titleBlankCount)도 센다 — 제안 응답이 오기 전에 제목을 비웠다 다시 채운 경우를 응답 쪽이 알아보는 표시다(WP-2771).
+  const titleBlankCount = useRef(0);
+  useEffect(() => {
+    if ((titleValue ?? '').trim() !== '') return;
+    titleBlankCount.current += 1;
+    setClassifyReason(null);
+  }, [titleValue]);
+
   // AI 제안 핸들러 — 현재 폼 제목·본문으로 분류 요청.
   // 성공 시 type/priority 덮어쓰기, reason 표시. AI 제안 실패해도 폼 동작 보존.
   const handleClassify = () => {
     const title = watch('title') ?? '';
     const body = watch('body') ?? '';
+    // 요청 시점에 제목이 비워진 횟수 — 응답 때 같지 않으면 그사이 제목을 비운 적이 있어 이유는 옛 제목 기준이다(WP-2771).
+    const blankCountAtRequest = titleBlankCount.current;
     classify.mutate(
       { title, body },
       {
@@ -494,7 +513,9 @@ export function useIssueCreateForm({
           // 우선순위 덮어쓰기 — AI 제안도 사람 선택처럼 쳐 이후 템플릿 기본값이 덮지 않게 한다(라벨은 AI 가 안 건드린다).
           priorityTouched.current = true;
           setValue('priority', result.priority);
-          setClassifyReason(result.reason);
+          // 응답을 기다리는 사이 제목을 비운 적이 있으면(지금 새 제목이 들어 있어도) 이유를 세우지 않는다 — 제목 비움 effect 가
+          // 이미 지운 뒤라, 늦게 온 응답이 옛 제목 기준 이유를 되살려 새 제목 아래에 띄우지 않게 한다(WP-2771).
+          if (titleBlankCount.current === blankCountAtRequest) setClassifyReason(result.reason);
         },
         // 서버 문구를 우선한다 — AI 연동 꺼짐(409 AI_DISABLED, WP-1640)·비서 없음(422)의 이유가 보이게.
         onError: (e) => {

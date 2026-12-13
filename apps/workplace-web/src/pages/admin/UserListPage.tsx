@@ -1,5 +1,5 @@
 import { useQuery } from '@tanstack/react-query';
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 
 import { type FacetDef, FacetFilter, type FilterValue } from '@/components/filter';
@@ -91,9 +91,20 @@ function RoleBadges({ roles }: { roles: UserListItem['roles'] }) {
 export default function UserListPage() {
   const navigate = useNavigate();
   const [search, setSearch] = useState('');
+  // 빈 상태의 「검색 초기화」·「필터 지우기」는 눌리면 사라져 포커스가 body 로 떨어진다 — 검색칸으로 이어 준다(WP-2786, ChannelBrowser 와 같은 규칙).
+  const searchRef = useRef<HTMLInputElement>(null);
+  const resetSearch = () => {
+    setSearch('');
+    searchRef.current?.focus();
+  };
   const debouncedSearch = useDebounceValue(search, 300);
   // 역할 필터(WP-2633) — 역할 하나(없으면 전체). 검색어와 함께 걸린다.
   const [pickedRoleId, setRoleId] = useState<number | undefined>(undefined);
+  // 빈 상태 「필터 지우기」도 사라지는 단추라 resetSearch 와 같이 검색칸으로 포커스를 잇는다(WP-2786).
+  const clearRoleFilter = () => {
+    setRoleId(undefined);
+    searchRef.current?.focus();
+  };
   // 필터 옵션 — AGENT 역할은 뺀다(이 화면은 사람만 보인다, WP-1075).
   // 역할 화면에서 역할을 만들거나 지운 뒤에도 낡지 않게 캐시를 남기지 않는다(staleTime·gcTime 0 — 화면에 들어올 때마다 다시 읽는다).
   const rolesQuery = useQuery({
@@ -158,6 +169,7 @@ export default function UserListPage() {
           placeholder="이름 또는 아이디로 검색..."
           value={search}
           onChange={setSearch}
+          inputRef={searchRef}
         />
         {/* 역할 필터(WP-2633) — 감사 로그 화면과 같은 단일 값 FacetFilter */}
         {showRoleFilter && <FacetFilter facets={facets} value={filterValue} onChange={handleFilterChange} />}
@@ -243,11 +255,11 @@ export default function UserListPage() {
                 message="조건에 맞는 구성원이 없습니다."
                 emptyAction={
                   <div className="flex gap-2">
-                    <Button variant="outline" size="sm" onClick={() => setRoleId(undefined)}>
+                    <Button variant="outline" size="sm" onClick={clearRoleFilter}>
                       필터 지우기
                     </Button>
                     {search && (
-                      <Button variant="outline" size="sm" onClick={() => setSearch('')}>
+                      <Button variant="outline" size="sm" onClick={resetSearch}>
                         검색 초기화
                       </Button>
                     )}
@@ -259,7 +271,7 @@ export default function UserListPage() {
                 colSpan={3}
                 message="사용자가 없습니다."
                 searchKeyword={debouncedSearch || undefined}
-                onResetSearch={search ? () => setSearch('') : undefined}
+                onResetSearch={search ? resetSearch : undefined}
               />
             )}
           </TableBody>

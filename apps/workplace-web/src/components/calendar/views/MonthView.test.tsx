@@ -371,3 +371,38 @@ describe('MonthView 거절 일정 (WP-2149)', () => {
     expect(within(dialog).getByTestId('calendar-event-declined-badge')).toBeInTheDocument()
   })
 })
+
+// 긴 제목 툴팁 (WP-2744) — 칩이 말줄임으로 잘려도 호버(title)로 전체 제목을 읽는다.
+describe('MonthView 긴 제목 툴팁 (WP-2744)', () => {
+  const LONG = '긴 제목 '.repeat(20).trim()
+
+  function renderDay(events: CalendarEvent[]) {
+    return renderWithProviders(
+      <MonthView events={events} issueDues={[]} anchor={new Date(2026, 10, 1)} onCreateAt={vi.fn()} onSelectEvent={vi.fn()} onSelectIssue={vi.fn()} />,
+    )
+  }
+
+  it('월 칸 칩의 title 이 전체 제목이다', () => {
+    renderDay([calendarEvent({ id: 1, title: LONG, startsAt: '2026-11-21T01:00:00Z', endsAt: '2026-11-21T02:00:00Z' })])
+    expect(screen.getByTestId('calendar-event-1')).toHaveAttribute('title', LONG)
+  })
+
+  it('거절한 일정의 title 도 제목 그대로다(「거절」 없음)', () => {
+    renderDay([calendarEvent({ id: 2, title: LONG, startsAt: '2026-11-21T03:00:00Z', endsAt: '2026-11-21T04:00:00Z', myRsvpStatus: 'DECLINED' })])
+    expect(screen.getByTestId('calendar-event-2')).toHaveAttribute('title', LONG)
+  })
+
+  it('「+N」 팝오버 안 칩의 title 도 그 일정 제목이다', async () => {
+    const user = userEvent.setup()
+    // 측정 전에는 칸당 3개만 그려 5건째부터 넘친다 — 긴 제목 일정을 맨 뒤에 둔다.
+    const fillers = [3, 4, 5, 6, 7].map((n) =>
+      calendarEvent({ id: n, title: `채움 ${n}`, startsAt: `2026-11-21T0${n - 2}:00:00Z`, endsAt: `2026-11-21T0${n - 2}:30:00Z` }),
+    )
+    const late = calendarEvent({ id: 9, title: LONG, startsAt: '2026-11-21T14:00:00Z', endsAt: '2026-11-21T15:00:00Z' })
+    renderDay([...fillers, late])
+    await user.click(screen.getByTestId('calendar-more-2026-11-21'))
+    const dialog = await screen.findByRole('dialog')
+    const chips = within(dialog).getAllByTestId(/^calendar-more-event-/)
+    expect(chips.map((c) => c.getAttribute('title'))).toContain(LONG)
+  })
+})

@@ -28,6 +28,7 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.function.Supplier;
 import java.util.stream.Collectors;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
@@ -128,11 +129,48 @@ public class WorkflowReassignService {
     // 「이미 맡은 사람」은 이동과 같은 이슈 담당 기준이다(판정 규칙은 가드의 rejectReason).
     availabilityGuard.check(actorId, node, next, before.issueAssignees());
 
-    // 4. 쓰기
-    Instant now = WorkflowRunService.now();
-    // 이슈 담당은 바꾸지 않는다 — 단계 화면을 새로 그리게 갱신 알림만 낸다(복구와 같은 방식).
-    writer.applyAssignees(actorId, project, issue, Set.of(), Set.of());
-    Long commentId = commentId(actorId, issue.id(), node, previous, next, req.comment());
+    // 4. 쓰기 — 이슈 담당은 바꾸지 않는다(단계 화면을 새로 그리게 갱신 알림만 낸다, 복구와 같은 방식).
+    writeVisitAssignees(
+        new VisitAssigneeWrite(
+            actorId,
+            project,
+            issue,
+            run,
+            node,
+            visit,
+            next,
+            Set.of(),
+            Set.of(),
+            null,
+            null,
+            () -> commentId(actorId, issue.id(), node, previous, next, req.comment())),
+        WorkflowRunService.now());
+    return views.build(
+        runService.snapshot(issue, runRepository.findRun(run.id()).orElseThrow(), before));
+  }
+
+  /**
+   * 방문 담당 바꾸기의 쓰기 한 묶음 — 관리자 담당 바꾸기({@link #reassign})와 다시 나누기({@link WorkflowRebalanceService},
+   * WP-2778)가 같은 순서·같은 이벤트 모양으로 쓰게 한 곳에 둔다. 부르는 쪽이 이슈 행을 잠그고 실행·방문을 검증한 뒤, 같은 트랜잭션에서 부른다.
+   *
+   * <p>순서: 이슈 담당 교체(바뀌는 것이 없으면 갱신 알림만) → 댓글(담당 교체 뒤 — 댓글 알림이 새 담당에게 가게) → 실행 revision 올리기 → 방문
+   * 담당(필요하면 workflow_assigned_ids 도) 교체 → NODE_ASSIGNEES_CHANGED 한 건 → AI 노드면 빠진 AI 작업 CANCELED → 새
+   * 담당 깨우기(AI, 멈춘 실행 제외)·ASSIGNED 알림(사람).
+   *
+   * <p>이슈 담당 교체는 워크플로우 경로({@code IssueAssigneeService#applyWorkflowChange})라 WP-2407 다리({@code
+   * onIssueAssigneesRemoved})를 울리지 않는다 — 그래서 이슈 담당에서 AI 를 빼도 담당 변경 이벤트는 여기서 쓰는 한 건만 남는다.
+   *
+   * @throws com.workplace.issue.workflow.exception.WorkflowException revision·방문이 그사이 바뀌었으면 409
+   *     STALE
+   */
+  void writeVisitAssignees(VisitAssigneeWrite w, Instant now) {
+    RunRow run = w.run();
+    NodeRunRow visit = w.visit();
+    Node node = w.node();
+    List<Long> previous = visit.assigneeIds();
+    List<Long> next = w.next();
+    writer.applyAssignees(w.actorId(), w.project(), w.issue(), w.issueAdd(), w.issueRemove());
+    Long commentId = w.comment().get();
     // revision 만 올린다(상태·노드·context 는 그대로) — 낡은 expectedRevision 의 이동이 바뀐 담당 위에 겹치지 않게 막는다.
     if (!runRepository.compareAndAdvance(
         run.id(), run.revision(), run.status(), run.currentNode(), run.contextJson(), null)) {
@@ -141,25 +179,29 @@ public class WorkflowReassignService {
     if (!runRepository.replaceNodeRunAssignees(visit.id(), next)) {
       throw runService.staleNow(run);
     }
-    writer.event(
-        run.id(),
-        WorkflowRunWriter.NODE_ASSIGNEES_CHANGED,
+    if (w.nextWorkflowAssigned() != null) {
+      runRepository.replaceNodeRunWorkflowAssigned(visit.id(), w.nextWorkflowAssigned());
+    }
+    Map<String, Object> payload =
         WorkflowRunWriter.map(
             "node", node.key(),
             "nodeRunId", visit.id(),
             "previous", List.copyOf(previous),
             "assignees", List.copyOf(next),
-            "actor", actorId,
-            "commentId", commentId),
-        actorId,
-        now);
+            "actor", w.actorId(),
+            "commentId", commentId);
+    // 선택 칸 reason — 사람이 바꾼 것(관리자 담당 바꾸기)은 싣지 않아 이전 이벤트 모양을 지킨다.
+    if (w.reason() != null) {
+      payload.put("reason", w.reason());
+    }
+    writer.event(run.id(), WorkflowRunWriter.NODE_ASSIGNEES_CHANGED, payload, w.actorId(), now);
     // 새로 들어온 담당에게 알린다(남는 담당은 건드리지 않는다) — AI 는 노드 진입 이벤트(깨우기), 사람은 ASSIGNED 인박스 알림.
     List<Long> removed = previous.stream().filter(id -> !next.contains(id)).toList();
     List<Long> added = next.stream().filter(id -> !previous.contains(id)).toList();
     boolean agentNode = NodeTypes.AGENT_TASK.equals(node.type());
     if (agentNode) {
       // 빠진 AI 의 작업은 넘겨준 것이라 CANCELED — 미룬 실패도 비운다(조치의 담당 넘기기와 같은 일).
-      agentWorkBridge.handOffNodeAgents(issue.id(), removed);
+      agentWorkBridge.handOffNodeAgents(w.issue().id(), removed);
     }
     // 멈춘(SUSPENDED) 실행의 AI 노드는 이동이 막혀 깨워도 헛돈다 — 깨우기는 건너뛰고 관리자 조치(다시 시도)가 깨우게 둔다.
     boolean suspendedAgent = agentNode && "SUSPENDED".equals(run.status());
@@ -167,11 +209,11 @@ public class WorkflowReassignService {
       // AI 노드 깨우기라 사람 차례 알림은 없다(WP-2267 turnNotice — 사람 노드만 참).
       writer.nodeEntered(
           run.id(),
-          issue.id(),
+          w.issue().id(),
           node.key(),
           node.type(),
           added,
-          actorId,
+          w.actorId(),
           Set.of(),
           false,
           // 차례 알림을 끄므로 행위자 제외 여부는 쓰이지 않는다(WP-2267 actorMoved)
@@ -181,11 +223,34 @@ public class WorkflowReassignService {
     } else if (!added.isEmpty() && !agentNode) {
       // 사람 노드 — 진입 이벤트의 소비자(다리)는 AI 노드만 보므로, 새로 들어온 담당 사람은 ASSIGNED 알림 이벤트로 알린다(이슈 담당이어도
       // 담당 바꾸기는 일반 담당 지정 이벤트를 내지 않아 이 알림이 유일하다). 알림은 커밋 뒤 구독자가 만든다.
-      writer.assigneesChanged(issue.id(), added, actorId);
+      writer.assigneesChanged(w.issue().id(), added, w.actorId());
     }
-    return views.build(
-        runService.snapshot(issue, runRepository.findRun(run.id()).orElseThrow(), before));
   }
+
+  /**
+   * {@link #writeVisitAssignees} 의 입력.
+   *
+   * @param actorId 바꾼 사람 — 시스템(다시 나누기)이면 null
+   * @param next 방문의 새 담당
+   * @param issueAdd 이슈 담당에 넣을 사람(지금 담당이 아닌 사람만 실제로 들어간다)
+   * @param issueRemove 이슈 담당에서 뺄 사람(지금 담당인 사람만 실제로 빠진다)
+   * @param nextWorkflowAssigned 방문의 새 workflow_assigned_ids — null 이면 건드리지 않는다
+   * @param reason NODE_ASSIGNEES_CHANGED payload 의 reason — null 이면 싣지 않는다
+   * @param comment 이슈 댓글을 쓰고 그 id 를 돌려준다(없으면 null) — 이슈 담당 교체 뒤에 부른다
+   */
+  record VisitAssigneeWrite(
+      Long actorId,
+      ProjectRow project,
+      IssueRow issue,
+      RunRow run,
+      Node node,
+      NodeRunRow visit,
+      List<Long> next,
+      Set<Long> issueAdd,
+      Set<Long> issueRemove,
+      List<Long> nextWorkflowAssigned,
+      String reason,
+      Supplier<Long> comment) {}
 
   /**
    * 이슈 댓글 「[담당 변경] &lt;노드 이름&gt;: &lt;앞&gt; → &lt;새&gt; (&lt;바꾼 사람&gt;) — &lt;남길 말&gt;」 — 이슈 이력에서

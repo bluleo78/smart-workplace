@@ -1,4 +1,4 @@
-// AI 위임 작업 「AI별」 보기 본문(WP-1201) — 툴바(범위·보기) + 상태별 칩 + AI 명단(데스크톱 표 / 모바일 카드).
+// AI 위임 작업 「AI별」 보기 본문(WP-1201) — 상태별 칩 + AI 명단(데스크톱 표 / 모바일 카드).
 // 범위(나와 관련·전체)는 이슈별 보기와 같은 URL 값(scope)을, 상태 필터는 roster 값을 쓴다.
 import { useMemo } from 'react'
 import { useSearchParams } from 'react-router-dom'
@@ -12,7 +12,6 @@ import { parseRosterState, ROSTER_LABEL, rosterCounts, rosterRows, type RosterSt
 import { buildAiAgentsContext } from '@/lib/aiScreenContext/builders/issue'
 import { failedWithoutData } from '@/lib/queryFailure'
 
-import { AiTasksToolbar } from '../aiTasks/AiTasksToolbar'
 import { AiRosterChips, AiRosterMobileList, AiRosterTable } from './AiRoster'
 
 export function AiAgentsView({ scope }: { scope: 'mine' | 'all' }) {
@@ -45,7 +44,6 @@ export function AiAgentsView({ scope }: { scope: 'mine' | 'all' }) {
 
   return (
     <>
-      <AiTasksToolbar view="agents" scope={scope} />
       {failedWithoutData(query) ? (
         <LoadErrorState
           title="AI 현황을 불러오지 못했습니다"

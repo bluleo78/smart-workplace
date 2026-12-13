@@ -1340,6 +1340,39 @@ class WorkflowYamlParserTest {
   }
 
   @Test
+  @DisplayName("rebalance: { after: PT45M } 는 45분, {} 는 기본 30분, off·미기재는 null 이다(WP-2778)")
+  void parsesRebalance() {
+    WorkflowModel m = parse(unresponsiveDoc("", "    rebalance: { after: PT45M }\n", "")).model();
+    assertThat(m.rebalanceAfter(m.nodes().get("work"))).isEqualTo(Duration.ofMinutes(45));
+
+    ParseResult empty = parse(unresponsiveDoc("", "    rebalance: {}\n", ""));
+    assertThat(empty.problems()).isEmpty();
+    assertThat(empty.model().rebalanceAfter(empty.model().nodes().get("work")))
+        .isEqualTo(WorkflowModel.Rebalance.DEFAULT_AFTER)
+        .isEqualTo(Duration.ofMinutes(30));
+
+    ParseResult off = parse(unresponsiveDoc("", "    rebalance: off\n", ""));
+    assertThat(off.problems()).isEmpty();
+    assertThat(off.model().nodes().get("work").rebalance().off()).isTrue();
+    assertThat(off.model().rebalanceAfter(off.model().nodes().get("work"))).isNull();
+
+    ParseResult none = parse(unresponsiveDoc("", "", ""));
+    assertThat(none.model().nodes().get("work").rebalance()).isNull();
+    assertThat(none.model().rebalanceAfter(none.model().nodes().get("work"))).isNull();
+    // agent_task 가 아닌 노드·null 은 대상이 아니다.
+    assertThat(none.model().rebalanceAfter(none.model().nodes().get("review"))).isNull();
+    assertThat(none.model().rebalanceAfter(null)).isNull();
+  }
+
+  @Test
+  @DisplayName("rebalance.after 가 ISO-8601 이 아니면 DURATION_INVALID 다(WP-2778)")
+  void rebalanceDurationInvalid() {
+    ParseResult r = parse(unresponsiveDoc("", "    rebalance: { after: 30m }\n", ""));
+
+    assertThat(codes(r)).contains("DURATION_INVALID");
+  }
+
+  @Test
   @DisplayName("결과의 review 칸을 읽고, 칸이 없으면 null 이다(WP-2364)")
   void outcomeReview_readsOrNull() {
     String yaml =

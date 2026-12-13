@@ -384,8 +384,8 @@ export function InboxList({
               <button
                 type="button"
                 data-testid="inbox-mark-all"
-                // 알림 없거나 모두 읽음 상태면 비활성화, 처리 중이면 aria-disabled(markAllButtonProps).
-                {...markAllButtonProps(markAll, items.length === 0 || unread === 0)}
+                // 알림 없거나 모두 읽음 상태면 비활성화, 처리 중이면 aria-disabled(lockedActionProps).
+                {...lockedActionProps(markAll, items.length === 0 || unread === 0)}
                 className="text-xs text-muted-foreground hover:text-foreground disabled:cursor-not-allowed disabled:opacity-50 aria-disabled:cursor-not-allowed aria-disabled:opacity-50"
               >
                 모두 읽음
@@ -393,10 +393,10 @@ export function InboxList({
               <button
                 type="button"
                 data-testid="inbox-archive-read"
-                onClick={() => archiveRead.mutate()}
-                // 받은 목록에 읽은 알림이 하나도 없거나 처리 중이면 비활성화(서버는 목록 밖의 읽은 알림까지 모두 보관한다)
-                disabled={!hasReadNotification(items) || archiveRead.isPending}
-                className="text-xs text-muted-foreground hover:text-foreground disabled:cursor-not-allowed disabled:opacity-50"
+                // 받은 목록에 읽은 알림이 하나도 없으면 비활성화(서버는 목록 밖의 읽은 알림까지 모두 보관한다), 처리 중이면 aria-disabled(lockedActionProps).
+                {...lockedActionProps(archiveRead, !hasReadNotification(items))}
+                // 처리 중 표시는 옆 「모두 읽음」과 같은 클래스 — 모바일 머리(ArchiveReadButton)는 그쪽 「모두 읽음」과 맞춰 다르다(글자색이 달라 흐림 정도를 따로 둔다, WP-2784).
+                className="text-xs text-muted-foreground hover:text-foreground disabled:cursor-not-allowed disabled:opacity-50 aria-disabled:cursor-not-allowed aria-disabled:opacity-50"
               >
                 읽은 알림 보관
               </button>
@@ -681,18 +681,21 @@ export function InboxList({
 }
 
 /**
- * 모두 읽음을 실행하고, 성공하면 포커스를 알림 목록 영역으로 옮긴다(WP-1845).
- * 성공 뒤 안 읽음이 0 이 되어 버튼이 native disabled 가 되면 포커스가 BODY 로 떨어져 키보드·스크린리더 사용자가 위치를 잃기 때문이다.
+ * 모두 읽음·읽은 알림 보관(WP-2784 부터 공용)을 실행하고, 성공하면 포커스를 알림 목록 영역으로 옮긴다(WP-1845).
+ * 성공 뒤 대상(안 읽음·읽은 알림)이 0 이 되어 버튼이 native disabled 가 되면 포커스가 BODY 로 떨어져 키보드·스크린리더 사용자가 위치를 잃기 때문이다.
  * 처리 중 호출은 훅의 mutate 가 버린다 — isPending 이 아직 반영되기 전인 같은 틱 연타까지(WP-1961). 그래서 연속 호출이 없어
  * 호출별 onSuccess 가 덮이지 않고, 실패 땐 포커스가 버튼에 그대로 남는다.
  * 옮기는 조건: 포커스가 갈 곳을 잃었거나(focusLost), 아직 누른 버튼에 있는데 그 버튼이 실제로 native disabled 가 됐을 때
- * (비활성 요소에서 포커스를 빼지 않는 브라우저·jsdom). 그 사이 새 안 읽음이 와서 버튼이 여전히 눌리면 포커스를 버튼에 둔다 —
+ * (비활성 요소에서 포커스를 빼지 않는 브라우저·jsdom). 그 사이 대상이 새로 생겨 버튼이 여전히 눌리면 포커스를 버튼에 둔다 —
  * 멀쩡한 컨트롤에서 포커스를 빼앗지 않는다. aria-disabled 는 이 버튼에서 「처리 중」만 뜻하고 성공 뒤엔 풀리므로 판정에 넣지 않는다.
  * 처리 중 사용자가 다른 곳으로 옮겼으면 빼앗지 않는다.
  */
-function markAllAndRefocus(markAll: ReturnType<typeof useMarkAllNotificationsRead>, trigger: HTMLButtonElement) {
-  markAll.mutate(undefined, {
-    // rAF 한 번 + 매크로태스크 한 번 뒤 — React 가 안 읽음 0 으로 다시 그려 버튼이 비활성이 된 DOM 을 보고 판단한다.
+function mutateAndRefocus(
+  mutation: { mutate: (v: undefined, o: { onSuccess: () => void }) => void },
+  trigger: HTMLButtonElement,
+) {
+  mutation.mutate(undefined, {
+    // rAF 한 번 + 매크로태스크 한 번 뒤 — React 가 대상 0 으로 다시 그려 버튼이 비활성이 된 DOM 을 보고 판단한다.
     // rAF 만으로는 재조회 결과의 커밋보다 먼저 돌 수 있어(jsdom 에서 확인) 버튼이 아직 활성으로 보인다 — 그러면 비활성 여부를
     // 잘못 읽어 포커스를 옮기지 못한다. 그 뒤 태스크로 한 번 더 미뤄 커밋된 DOM 을 본다.
     onSuccess: () =>
@@ -706,15 +709,18 @@ function markAllAndRefocus(markAll: ReturnType<typeof useMarkAllNotificationsRea
 }
 
 /**
- * 두 「모두 읽음」 버튼(제목 행·모바일 머리)이 함께 쓰는 잠금·클릭 속성 — 규칙을 한 곳에 둔다(WP-1845).
- * 대상 없음(알림 없음·안 읽음 0)은 native disabled, 처리 중은 aria-disabled(native disabled 는 브라우저가 포커스를 빼서
- * 실패 뒤 포커스가 BODY 에 남는다 — useRestoreFocusOnExit 와 같은 규칙).
+ * 「모두 읽음」·「읽은 알림 보관」 버튼(각각 제목 행·모바일 머리)이 함께 쓰는 잠금·클릭 속성 — 규칙을 한 곳에 둔다(WP-1845, WP-2784).
+ * 대상 없음(안 읽음 0·읽은 알림 없음)은 native disabled, 처리 중은 aria-disabled(native disabled 는 브라우저가 포커스를 빼서
+ * 실패 뒤 포커스가 BODY 에 남는다 — useRestoreFocusOnExit 와 같은 규칙). 성공해 대상이 0 이 되면 mutateAndRefocus 가 목록 영역으로 잇는다.
  */
-function markAllButtonProps(markAll: ReturnType<typeof useMarkAllNotificationsRead>, nothingToRead: boolean) {
+function lockedActionProps(
+  mutation: Parameters<typeof mutateAndRefocus>[0] & { isPending: boolean },
+  nothingToDo: boolean,
+) {
   return {
-    onClick: (e: React.MouseEvent<HTMLButtonElement>) => markAllAndRefocus(markAll, e.currentTarget),
-    disabled: nothingToRead,
-    "aria-disabled": markAll.isPending || undefined,
+    onClick: (e: React.MouseEvent<HTMLButtonElement>) => mutateAndRefocus(mutation, e.currentTarget),
+    disabled: nothingToDo,
+    "aria-disabled": mutation.isPending || undefined,
   };
 }
 
@@ -731,7 +737,7 @@ export function MarkAllReadButton() {
     <button
       type="button"
       data-testid="inbox-mark-all"
-      {...markAllButtonProps(markAll, items.length === 0 || unread === 0)}
+      {...lockedActionProps(markAll, items.length === 0 || unread === 0)}
       title="모두 읽음"
       className={cn(
         narrowHeaderActionClass,
@@ -746,7 +752,7 @@ export function MarkAllReadButton() {
 }
 
 /**
- * 모바일 알림 화면 헤더용 '읽은 알림 보관'(WP-1689) — InboxList 제목 행의 버튼과 같은 규칙(읽은 알림 없음·처리 중이면 비활성)·testid.
+ * 모바일 알림 화면 헤더용 '읽은 알림 보관'(WP-1689) — InboxList 제목 행의 버튼과 같은 규칙(lockedActionProps — 읽은 알림 없음은 비활성, 처리 중은 aria-disabled, WP-2784)·testid.
  * 누르면 확인 없이 보관하고 「보관했습니다 · 되돌리기」 토스트(훅이 띄운다). 목록과 같은 쿼리 키로 캐시를 공유한다.
  */
 export function ArchiveReadButton() {
@@ -757,10 +763,14 @@ export function ArchiveReadButton() {
     <button
       type="button"
       data-testid="inbox-archive-read"
-      onClick={() => archiveRead.mutate()}
-      disabled={!hasReadNotification(items) || archiveRead.isPending}
+      {...lockedActionProps(archiveRead, !hasReadNotification(items))}
       title="읽은 알림 보관"
-      className={narrowHeaderActionClass}
+      // 처리 중 표시는 같은 머리의 MarkAllReadButton 과 같은 클래스 — 머리 단추는 기본 글자색이 진해 흐린 색·opacity-60 으로 바꾼다.
+      // 데스크톱 제목 행 단추는 이미 흐린 글자라 opacity-50 만 쓴다(WP-2784 리뷰 후속 — 다르게 둔 까닭).
+      className={cn(
+        narrowHeaderActionClass,
+        "aria-disabled:cursor-not-allowed aria-disabled:text-muted-foreground aria-disabled:opacity-60",
+      )}
     >
       {/* WP-1731: 위 '모두 읽음' 과 같은 규칙 — 좁은 폭에서만 아이콘. */}
       <Archive aria-hidden className="hidden h-5 w-5 max-[360px]:block" />

@@ -5,6 +5,7 @@ import { act, screen, waitFor } from '@testing-library/react'
 import { http, HttpResponse } from 'msw'
 import { describe, expect, test } from 'vitest'
 
+import { calendarKeys } from '@/hooks/queries/calendarKeys'
 import { fixClock, renderCalendar } from '@/test/kits/calendar/calendarPageKit'
 
 import { calendarEvent, recurringCalendarEvent } from '../../../e2e/factories/calendar.factory'
@@ -55,6 +56,57 @@ describe('캘린더 딥링크 ?occurrence', () => {
     await waitFor(() => expect(requests.noteGets.at(-1)?.searchParams.get('occurrenceDate')).toBe('2026-12-02T01:00Z'))
     // B 창(12-02 01:00Z 부터) 목록 조회가 실제로 나갔다
     expect(lists.some((p) => p.get('from') === '2026-12-02T01:00:00.000Z')).toBe(true)
+  })
+
+  // WP-2764 리뷰 후속: 일정 조회의 백그라운드 재조회(창 포커스 등)가 끝날 때마다 딥링크 effect 가 다시 돌면
+  // 진행 중이던 회차 찾기가 취소되고 목록 조회가 한 번 더 나간다 — 재조회가 오가도 회차 찾기는 한 번이다.
+  test('회차를 찾는 동안 일정 재조회가 오가도 회차 목록 조회는 한 번만 나간다', async () => {
+    // 월 보기의 목록 조회도 같은 API 라 회차 찾기 조회(그 회차 시각부터 하루)만 센다.
+    const lists: URLSearchParams[] = []
+    let details = 0
+    let release: () => void = () => {}
+    const gate = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    // 두 번째 일정 조회(백그라운드 재조회)는 잡아 둬 「재조회 중」 상태가 렌더에 실제로 나타나게 한다.
+    let releaseDetail: () => void = () => {}
+    const detailGate = new Promise<void>((resolve) => {
+      releaseDetail = resolve
+    })
+    const gated = http.get('/api/v1/calendar/events', async ({ request }) => {
+      const p = new URL(request.url).searchParams
+      if (p.get('from') === '2026-11-25T01:00:00.000Z') {
+        lists.push(p)
+        await gate
+      }
+      return HttpResponse.json(recurringCalendarEvent(7, ['2026-11-18T01:00Z', '2026-11-25T01:00Z', '2026-12-02T01:00Z']))
+    })
+    const { queryClient } = await renderCalendar(
+      {
+        detail: async () => {
+          details += 1
+          if (details >= 2) await detailGate
+          return MASTER
+        },
+      },
+      { path: `/calendar?eventId=7&occurrence=${encodeURIComponent(LINK_OCC)}`, handlers: [gated] },
+    )
+    await waitFor(() => expect(lists).toHaveLength(1))
+    // 창 포커스·무효화가 일으키는 것과 같다 — 열린 일정 조회가 백그라운드로 다시 나갔다 끝난다(테스트 클라이언트는 포커스 재조회를 꺼 둬 직접 건다).
+    let refetch!: Promise<unknown>
+    act(() => {
+      refetch = queryClient.refetchQueries({ queryKey: calendarKeys.event(7) })
+    })
+    await waitFor(() => expect(details).toBe(2))
+    // 「재조회 중」 렌더가 effect 를 다시 돌릴 시간을 준다 — 일어나지 않음 확인이라 고정 대기가 불가피하다(WP-82).
+    await new Promise((r) => setTimeout(r, 50))
+    await act(async () => {
+      releaseDetail()
+      await refetch
+    })
+    release()
+    await screen.findByTestId('calendar-event-dialog')
+    expect(lists).toHaveLength(1)
   })
 
   // WP-2682 리뷰: 범위 선택이 회차 A 로 떠 있는 동안 ?occurrence 만 B 로 바뀌면 그 선택은 취소돼야 한다 — A 의 내용이 B 에 저장되지 않게.

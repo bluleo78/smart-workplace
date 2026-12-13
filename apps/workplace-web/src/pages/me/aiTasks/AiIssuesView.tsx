@@ -1,4 +1,4 @@
-// AI 위임 작업 「이슈별」 보기 본문(WP-377) — 툴바(범위·facet·보기) + AI 진행 빠른 필터 칩 + 이슈 목록(무한 스크롤).
+// AI 위임 작업 「이슈별」 보기 본문(WP-377) — AI 진행 빠른 필터 칩 + 이슈 목록(무한 스크롤).
 // 조회는 서버 조건(/me/ai-tasks: 범위·AI 진행 상태·facet)이고 정렬도 서버 순서(급한 순) 그대로 쓴다.
 // 칩 건수·AI 화면 컨텍스트 건수는 /me/ai-tasks/counts 에서 받는다(로드된 행 수가 아니라 서버 건수).
 import { useMemo } from 'react'
@@ -13,12 +13,10 @@ import { useIsMobile } from '@/hooks/useIsMobile'
 import { buildAiTasksContext } from '@/lib/aiScreenContext/builders/issue'
 import { failedWithoutData } from '@/lib/queryFailure'
 
-import { MeTaskFilterBar } from '../MeTaskFilterBar'
 import { aiTaskParams, QUICK_STATE_META, QUICK_STATES } from './aiTaskParams'
 import { AiTasksEmptyState } from './AiTasksEmptyState'
 import { AiTasksMobileList } from './AiTasksMobileList'
 import { AiTasksTable } from './AiTasksTable'
-import { AiTasksToolbar } from './AiTasksToolbar'
 import { ToggleChips } from './ToggleChips'
 
 export function AiIssuesView({ scrollEl }: { scrollEl: HTMLDivElement | null }) {
@@ -67,7 +65,6 @@ export function AiIssuesView({ scrollEl }: { scrollEl: HTMLDivElement | null }) 
 
   return (
     <>
-      <AiTasksToolbar view="issues" scope={scope} filters={<MeTaskFilterBar />} />
       <ToggleChips chips={chips} label="AI 진행 빠른 필터" testIds={{ row: 'ai-quick-chips', chip: 'ai-quick', count: 'ai-quick-count' }} />
       {failedWithoutData(query) ? (
         // 첫 페이지 실패만 오류 화면 — 다음 페이지 실패는 받은 행을 두고 LoadMoreFooter 가 다시 시도를 보인다.

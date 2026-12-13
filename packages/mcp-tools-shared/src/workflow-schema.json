@@ -56,7 +56,7 @@
     "start": ["type", "name"],
     "end": ["type", "name"],
     "decision": ["type", "name", "conditions", "default"],
-    "agent_task": ["type", "name", "role", "assign", "instructions", "use", "requires", "outputs", "outcomes", "maxVisits", "timeout", "onError", "unresponsive", "irreversible", "ask"],
+    "agent_task": ["type", "name", "role", "assign", "instructions", "use", "requires", "outputs", "outcomes", "maxVisits", "timeout", "onError", "unresponsive", "irreversible", "rebalance", "ask"],
     "human_task": ["type", "name", "role", "assign", "instructions", "use", "outputs", "outcomes", "maxVisits", "timeout", "onError", "irreversible", "returnTo"]
   },
   "$defs": {
@@ -114,6 +114,13 @@
             { "$ref": "#/$defs/Unresponsive" }
           ]
         },
+        "rebalance": {
+          "description": "agent_task: 담당 AI 가 이 시간 안에 일을 시작하지 못하면 같은 역할의 다른 AI 로 옮긴다(ISO-8601, 5분 이상). {} 면 기본 PT30M, off·생략이면 옮기지 않는다.",
+          "oneOf": [
+            { "const": "off" },
+            { "$ref": "#/$defs/Rebalance" }
+          ]
+        },
         "irreversible": { "type": "boolean", "description": "task 노드: 이 노드를 지나면 되돌릴 수 없는 일(배포·발송 등)이 일어난다는 표시. 이전으로 옮길 때 확인을 받는다." },
         "returnTo": { "type": "string", "description": "human_task: 답하면 돌아갈 질문한 노드" },
         "ask": { "$ref": "#/$defs/AskSpec" }
@@ -162,6 +169,13 @@
         "pickup": { "type": "string", "description": "시작 안 함 기준 — 0 보다 큰 ISO-8601 기간(5분 이상, 기본 PT30M)" },
         "pickupBusy": { "type": "string", "description": "담당 AI 가 바쁠 때의 시작 안 함 기준 — WP-2596 이후 호환용으로 받기만 하고 판정에는 쓰지 않음(5분 이상, 기본 PT3H)" },
         "silence": { "type": "string", "description": "소식 없음 기준(5분 이상, 기본 PT60M)" }
+      }
+    },
+    "Rebalance": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "after": { "type": "string", "description": "재배정까지 기다리는 ISO-8601 기간(5분 이상, 기본 PT30M)" }
       }
     },
     "Timeout": {

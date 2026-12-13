@@ -3,7 +3,7 @@ import { act, fireEvent, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { HOUR_SLOT_PX } from '@/lib/calendar'
+import { HOUR_SLOT_PX, timedSegmentLabel } from '@/lib/calendar'
 import { renderWithProviders } from '@/test/renderWithProviders'
 import type { IssueDueMarker } from '@/types/calendar'
 
@@ -313,5 +313,20 @@ describe('종일 칸 최대 3줄(WP-2669)', () => {
     await user.click(screen.getByTestId('calendar-more-2026-11-21'))
     await user.click(screen.getByTestId('calendar-more-popover-2026-11-21'))
     expect(onCreateAt).not.toHaveBeenCalled()
+  })
+})
+
+// 긴 제목 툴팁 (WP-2744) — 칩이 잘려도 호버(title)로 전체 제목을 읽는다.
+describe('TimeGrid 긴 제목 툴팁 (WP-2744)', () => {
+  const LONG = '긴 제목 '.repeat(20).trim()
+
+  it('시간 블록 title 은 시각 라벨 + 제목, 종일 칩 title 은 제목이다', () => {
+    const timed = calendarEvent({ id: 1, title: LONG, startsAt: '2026-11-21T01:00:00Z', endsAt: '2026-11-21T02:00:00Z' })
+    const allDay = calendarEvent({ id: 2, title: LONG, allDay: true, startsAt: '2026-11-21T00:00:00+09:00', endsAt: '2026-11-22T00:00:00+09:00' })
+    renderWithProviders(
+      <TimeGrid events={[timed, allDay]} issueDues={[]} anchor={new Date(2026, 10, 21)} onCreateAt={vi.fn()} onSelectEvent={vi.fn()} onSelectIssue={vi.fn()} testid="calendar-view-week" days={weekOf(15)} />,
+    )
+    expect(screen.getByTestId('calendar-event-1')).toHaveAttribute('title', `${timedSegmentLabel(timed, new Date(2026, 10, 21))} ${LONG}`)
+    expect(screen.getByTestId('calendar-event-2')).toHaveAttribute('title', LONG)
   })
 })

@@ -567,6 +567,24 @@ function renderAgents(path: string, agents = ROSTER, status = 200, body?: unknow
 }
 
 describe('AI 위임 작업 AI별 보기', () => {
+  test('뷰 전환을 키보드로 누르면 포커스가 그 버튼에 남는다(WP-2785)', async () => {
+    const { user } = renderAgents('/me/ai-tasks')
+    await screen.findByTestId('ai-row-412')
+    const agentsBtn = screen.getByTestId('ai-view-agents')
+    agentsBtn.focus()
+    await user.keyboard('{Enter}')
+    await screen.findByTestId('ai-agent-11')
+    expect(screen.getByTestId('ai-view-agents')).toBe(agentsBtn)
+    expect(agentsBtn).toHaveFocus()
+
+    const issuesBtn = screen.getByTestId('ai-view-issues')
+    issuesBtn.focus()
+    await user.keyboard('{Enter}')
+    await screen.findByTestId('ai-row-412')
+    expect(screen.getByTestId('ai-view-issues')).toBe(issuesBtn)
+    expect(issuesBtn).toHaveFocus()
+  })
+
   test('보기 전환 아이콘을 누르면 URL 에 view=agents, 이슈 필터·빠른 칩은 숨고 범위 그대로 AI 현황을 부른다', async () => {
     const { user, location, seen } = renderAgents('/me/ai-tasks')
     await screen.findByTestId('ai-row-412')

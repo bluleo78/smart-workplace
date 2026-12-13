@@ -318,3 +318,22 @@ describe('알림 읽음·보관 반향 중복 조회 거르기 (WP-2619)', () =>
     await waitFor(() => expect(n).toEqual({ count: 2, list: 2 }))
   })
 })
+
+describe('보관 성공 뒤 재조회 중 다른 탭 변경 반영 (WP-2784 리뷰 후속)', () => {
+  it('보관 성공 직후 재조회가 끝나기 전에 온 다른 알림의 반향은 삼키지 않고 다시 받는다', async () => {
+    const n = mockNotifications()
+    const { qc, result } = await setup(n)
+    // 성공 뒤 무효화 재조회(목록)를 붙잡아 onSuccess 가 돌려준 promise 가 끝나지 않은 동안을 만든다.
+    const listGate = gate()
+    server.use(http.get('/api/v1/notifications', async () => { n.list += 1; await listGate.promise; return HttpResponse.json([]) }))
+    result.current.archive.mutate()
+    // 보관 응답(archivedIds 31·32)은 왔고 목록 재조회가 붙잡혀 있다.
+    await waitFor(() => expect(n.list).toBe(1))
+    await waitFor(() => expect(n.count).toBe(1))
+    // 다른 탭이 읽은 알림 99 의 반향 — 내 보관(31·32)과 무관하니 걸러지면 안 된다.
+    echo(qc, [99])
+    await waitFor(() => expect(n.count).toBe(2), { timeout: 2000 })
+    listGate.open()
+    await waitFor(() => expect(result.current.archive.isSuccess).toBe(true))
+  })
+})

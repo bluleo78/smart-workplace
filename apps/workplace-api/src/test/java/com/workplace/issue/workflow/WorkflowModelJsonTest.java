@@ -452,6 +452,43 @@ class WorkflowModelJsonTest {
   }
 
   @Test
+  @DisplayName("rebalance 는 JSON 으로 왕복하고, 미설정이면 키를 쓰지 않는다(WP-2778)")
+  void rebalance_roundTrip() {
+    String yaml =
+        "schema: genia/workflow@1\nroles:\n  owner: {}\n"
+            + "nodes:\n  start: { type: start }\n  end: { type: end }\n"
+            + "  w:\n    type: agent_task\n    rebalance: { after: PT45M }\n"
+            + "    outcomes: { done: { to: x } }\n"
+            + "  x:\n    type: agent_task\n    rebalance: {}\n"
+            + "    outcomes: { done: { to: y } }\n"
+            + "  y:\n    type: agent_task\n    rebalance: off\n"
+            + "    outcomes: { done: { to: end } }\n"
+            + "start:\n  - { when: { assigneeRole: owner }, to: w }\n";
+    WorkflowModel model = WorkflowYamlParser.parse(yaml).model();
+    assertThat(model).isNotNull();
+
+    WorkflowModel back = WorkflowModelJson.read(WorkflowModelJson.write(model));
+
+    assertThat(back).isEqualTo(model);
+    assertThat(back.rebalanceAfter(back.nodes().get("w")))
+        .isEqualTo(java.time.Duration.ofMinutes(45));
+    assertThat(back.rebalanceAfter(back.nodes().get("x")))
+        .isEqualTo(java.time.Duration.ofMinutes(30));
+    assertThat(back.nodes().get("y").rebalance().off()).isTrue();
+    assertThat(back.rebalanceAfter(back.nodes().get("y"))).isNull();
+
+    String plainJson =
+        WorkflowModelJson.write(
+            WorkflowYamlParser.parse(
+                    yaml.replace("    rebalance: { after: PT45M }\n", "")
+                        .replace("    rebalance: {}\n", "")
+                        .replace("    rebalance: off\n", ""))
+                .model());
+    assertThat(plainJson).doesNotContain("rebalance");
+    assertThat(WorkflowModelJson.read(plainJson).nodes().get("w").rebalance()).isNull();
+  }
+
+  @Test
   @DisplayName(
       "unresponsive·irreversible·defaults 는 JSON 으로 왕복하고, 새 칸 없는 옛 JSON 은 null·false 로 읽는다(WP-2246)")
   void unresponsive_roundTrip() {

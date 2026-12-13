@@ -261,6 +261,8 @@ public class AgentPaneReportService {
    * <p>관찰한 Pod 시작(started_at)이 없으면 시각 없는 옛 칸은 가를 수 없다(시각 없는 칸의 기준은 관찰값이다 — WP-2010 R1). 이때 AI 상태까지
    * 비어 있으면 합쳐 봐야 이미 지운 상태가 그 칸에서 되살아날 뿐이라, 합치지 않고 차단을 쓴 뒤의 행을 읽는다. AI 상태가 남아 있으면 시각 있는 옛 칸을 빼야 하므로
    * 합친다.
+   *
+   * <p>칸 행 reported_at 을 쓰지 않는다 — WP-2756 재장애 판정이 이 성질에 기댄다(WP-2760).
    */
   private Row mergeSlotsOnBlock(
       long userId, Row before, OffsetDateTime basisAfter, OffsetDateTime now) {

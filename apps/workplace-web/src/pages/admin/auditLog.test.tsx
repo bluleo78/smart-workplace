@@ -456,3 +456,17 @@ test('export_refetchesListAfterSuccess — 내보내기가 성공하면 목록�
   await new Promise((resolve) => setTimeout(resolve, 50))
   expect(fail.listUrls).toHaveLength(1)
 })
+
+test('감사 로그 검색 초기화를 누르면 검색칸에 포커스한다 (WP-2786)', async () => {
+  const api = auditApi()
+  api.handlers[0] = http.get('/api/v1/admin/audit-logs', () => HttpResponse.json(createPageResponse([])))
+  const { user } = renderScreen(<AuditLogListPage />, { path: '/settings/audit-logs', handlers: api.handlers })
+  const box = await screen.findByPlaceholderText('설명으로 검색...')
+  await user.click(box)
+  await user.paste('없는설명')
+  const reset = await screen.findByRole('button', { name: '검색 초기화' })
+  reset.focus()
+  await user.keyboard('{Enter}')
+  await waitFor(() => expect(box).toHaveValue(''))
+  expect(document.activeElement).toBe(box)
+})

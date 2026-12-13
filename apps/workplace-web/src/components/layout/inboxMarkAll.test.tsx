@@ -185,3 +185,111 @@ describe('알림 창 모두 읽음 토스트', () => {
     expect(document.activeElement).toBe(tab)
   })
 })
+
+/**
+ * 읽은 알림 보관 화면 — 알림 2건(1 안 읽음·2 읽음). 보관 뒤 목록은 keepRead 가 아니면 id 1 만 돌려
+ * 읽은 알림이 0 이 되어 버튼이 native disabled 가 된다. archive 로 보관 핸들러를 갈아 끼운다.
+ */
+function renderArchiveInbox(
+  opts: { archive?: HttpHandler; beforeArchive?: () => Promise<void>; onArchive?: () => void; keepRead?: boolean } = {},
+) {
+  let archived = false
+  const archive =
+    opts.archive ??
+    http.post('/api/v1/notifications/archive-read', async () => {
+      opts.onArchive?.()
+      await opts.beforeArchive?.()
+      archived = true
+      return HttpResponse.json({ archivedIds: [2] })
+    })
+  return renderScreen(<InboxHarness />, {
+    path: '/',
+    handlers: [
+      http.get('/api/v1/notifications', () =>
+        HttpResponse.json(archived && !opts.keepRead ? [notif({ id: 1 })] : [notif({ id: 1 }), notif({ id: 2, read: true })]),
+      ),
+      http.get('/api/v1/notifications/archived', () => HttpResponse.json([])),
+      http.get('/api/v1/notifications/unread-count', () => HttpResponse.json({ count: 1 })),
+      http.get('/api/v1/push/config', () => HttpResponse.json({ enabled: false, vapidPublicKey: null })),
+      archive,
+    ],
+  })
+}
+
+describe('알림 창 읽은 알림 보관 포커스 (WP-2784)', () => {
+  test('보관 뒤 버튼이 비활성이 되면 포커스가 목록 영역으로 간다', async () => {
+    const { user } = renderArchiveInbox()
+    await screen.findAllByTestId('inbox-item')
+    const button = screen.getByTestId('inbox-archive-read')
+    button.focus()
+    await user.keyboard('{Enter}')
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByTestId('inbox-scroll-area')))
+    expect(button).toBeDisabled()
+  })
+
+  test('처리 중엔 aria-disabled 이고 실패 뒤 포커스가 버튼에 남는다', async () => {
+    let release: () => void = () => {}
+    const gate = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    const { user } = renderArchiveInbox({
+      archive: http.post('/api/v1/notifications/archive-read', async () => {
+        await gate
+        return new HttpResponse(null, { status: 500 })
+      }),
+    })
+    await screen.findAllByTestId('inbox-item')
+    const button = screen.getByTestId('inbox-archive-read')
+    button.focus()
+    await user.keyboard('{Enter}')
+    await waitFor(() => expect(button).toHaveAttribute('aria-disabled', 'true'))
+    expect(button).toBeEnabled()
+    release()
+    expect(await screen.findByText('보관하지 못했습니다')).toBeInTheDocument()
+    await afterRefocusCheck()
+    expect(document.activeElement).toBe(button)
+  })
+
+  test('보관이 성공해도 읽은 알림이 남아 버튼이 눌리면 포커스는 버튼에 남는다', async () => {
+    const { user } = renderArchiveInbox({ keepRead: true })
+    await screen.findAllByTestId('inbox-item')
+    const button = screen.getByTestId('inbox-archive-read')
+    button.focus()
+    await user.keyboard('{Enter}')
+    expect(await screen.findByText('보관했습니다')).toBeInTheDocument()
+    await waitFor(() => expect(button).not.toHaveAttribute('aria-disabled'))
+    await afterRefocusCheck()
+    expect(button).toBeEnabled()
+    expect(document.activeElement).toBe(button)
+  })
+
+  test('처리 중 다른 곳에 포커스를 옮겼으면 빼앗지 않는다', async () => {
+    let release: () => void = () => {}
+    const gate = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    const { user } = renderArchiveInbox({ beforeArchive: () => gate })
+    await screen.findAllByTestId('inbox-item')
+    await user.click(screen.getByTestId('inbox-archive-read'))
+    const tab = screen.getByTestId('inbox-tab-archive')
+    tab.focus()
+    release()
+    await waitFor(() => expect(screen.getByTestId('inbox-archive-read')).toBeDisabled())
+    await afterRefocusCheck()
+    expect(document.activeElement).toBe(tab)
+  })
+
+  test('같은 틱에 두 번 눌러도 보관 요청은 한 번', async () => {
+    let calls = 0
+    renderArchiveInbox({ onArchive: () => { calls += 1 } })
+    await screen.findAllByTestId('inbox-item')
+    const btn = screen.getByTestId('inbox-archive-read')
+    act(() => {
+      btn.click()
+      btn.click()
+    })
+    expect(await screen.findByText('보관했습니다')).toBeInTheDocument()
+    await afterRefocusCheck()
+    expect(calls).toBe(1)
+  })
+})

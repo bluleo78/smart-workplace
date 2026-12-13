@@ -95,6 +95,23 @@ public record WorkflowModel(
   }
 
   /**
+   * 노드에 실제로 적용되는 재배정 대기 시간(WP-2778). agent_task 이고 rebalance 가 있으며 off 가 아니면 적은 after(없으면 기본 30분),
+   * 그 밖(노드·rebalance 가 null, agent_task 아님, off)에는 null — 재배정하지 않는다.
+   *
+   * <p>왜: 재배정 감시기가 노드마다 같은 규칙으로 「꺼짐/기간」을 읽게 한다. defaults 는 두지 않는다(노드가 켜야만 동작).
+   */
+  public Duration rebalanceAfter(Node node) {
+    if (node == null
+        || !NodeTypes.AGENT_TASK.equals(node.type())
+        || node.rebalance() == null
+        || node.rebalance().off()) {
+      return null;
+    }
+    Duration after = node.rebalance().after();
+    return after != null ? after : Rebalance.DEFAULT_AFTER;
+  }
+
+  /**
    * 실제로 적용되는 트리거 목록. 키가 없으면(null) 기본인 수동 시작 + 담당 지정(역할 거르기 없음)이고, 빈 목록이면 트리거 없음이다.
    *
    * <p>왜: 트리거 도입 전에 게시된 정의는 키가 없는데 지금과 똑같이 수동·담당 지정으로 시작해야 한다.
@@ -234,7 +251,53 @@ public record WorkflowModel(
       String returnTo,
       boolean assignDirect,
       Unresponsive unresponsive,
-      boolean irreversible) {
+      boolean irreversible,
+      Rebalance rebalance) {
+    /**
+     * 옛 18칸 생성자 — rebalance 는 null(적지 않음 = 재배정 안 함)이다. 왜: 새 칸을 모르는 호출부·시험이 같은 모양으로 노드를 만들게 해
+     * JSON·게시본과 하위 호환을 지킨다(WP-2778). 노드를 옮겨 만드는 main 코드는 정식 생성자로 이 칸을 그대로 넘겨야 한다.
+     */
+    public Node(
+        String key,
+        String type,
+        String name,
+        String roleKey,
+        String instructions,
+        List<String> use,
+        List<String> requires,
+        Map<String, OutputSpec> outputs,
+        LinkedHashMap<String, Outcome> outcomes,
+        List<Condition> conditions,
+        String defaultTo,
+        Integer maxVisits,
+        Timeout timeout,
+        Target onError,
+        String returnTo,
+        boolean assignDirect,
+        Unresponsive unresponsive,
+        boolean irreversible) {
+      this(
+          key,
+          type,
+          name,
+          roleKey,
+          instructions,
+          use,
+          requires,
+          outputs,
+          outcomes,
+          conditions,
+          defaultTo,
+          maxVisits,
+          timeout,
+          onError,
+          returnTo,
+          assignDirect,
+          unresponsive,
+          irreversible,
+          null);
+    }
+
     /**
      * 옛 16칸 생성자 — unresponsive 는 null(적지 않음)·irreversible 은 false 다. 왜: 새 칸을 모르는 호출부·시험이 같은 모양으로
      * 노드를 만들게 해 JSON·게시본과 하위 호환을 지킨다(WP-2246). 노드를 옮겨 만드는 main 코드는 정식 생성자로 두 칸을 그대로 넘겨야 한다.
@@ -274,7 +337,8 @@ public record WorkflowModel(
           returnTo,
           assignDirect,
           null,
-          false);
+          false,
+          null);
     }
 
     /**
@@ -694,6 +758,18 @@ public record WorkflowModel(
           silence != null ? silence : fallback.silence(),
           off);
     }
+  }
+
+  /**
+   * 담당 AI 「재배정」 설정(WP-2778) — 담당이 이 시간 안에 일을 시작하지 못하면 같은 역할의 다른 AI 로 옮길 때의 기준. null(노드에 적지 않음)이면
+   * 재배정 안 함이다. {@code {}} 처럼 기간을 생략하면 {@link #DEFAULT_AFTER} 를 쓴다. 기간은 ISO-8601 이다.
+   *
+   * @param after 재배정까지 기다리는 시간(null 이면 기본 30분)
+   * @param off 재배정 끔({@code rebalance: off})
+   */
+  public record Rebalance(Duration after, boolean off) {
+    /** 기간을 적지 않았을 때의 기본 — 30분. */
+    public static final Duration DEFAULT_AFTER = Duration.ofMinutes(30);
   }
 
   /** 기한: 지나면 {@code then}(remind|escalate). */
