@@ -61,10 +61,26 @@ export function trackConfirmedLoad(
   return prev
 }
 
+/** 이 노트를 불러오는 동안(isLoading)을 이번 화면에서 봤는지 — 캐시에서 바로 나온 노트와 네트워크로 처음 도착한 노트를 가른다(WP-2790). */
+export type NetworkArrivalState = { pageId: number | null; sawLoading: boolean }
+
 /**
- * 에디터 마운트를 미룰지(WP-2790) — 미룬 노트(useDeferredValue)가 아직 비어 있을 때만 참이다(노트가 없던 상태의 첫 도착).
- * 이미 노트를 그리던 중 다른 노트로 바뀌면 미룬 값이 이전 노트라 거짓 — skeleton 이 끼면서 이전 에디터가 내려가 깜박이지 않게 한다.
+ * 네트워크 도착 추적 — 노트가 바뀌면 초기화하고, 불러오는 중을 한 번이라도 보면 참으로 둔다.
+ * 바뀐 것이 없으면 같은 객체를 돌려준다(렌더 중 상태 갱신이 무한히 돌지 않게, trackConfirmedLoad 와 같은 방식).
  */
-export function holdEditorMount(deferredPageId: number | null | undefined): boolean {
-  return deferredPageId == null
+export function trackNetworkArrival(
+  prev: NetworkArrivalState,
+  i: { pageId: number | null; isLoading: boolean },
+): NetworkArrivalState {
+  if (prev.pageId !== i.pageId) return { pageId: i.pageId, sawLoading: i.isLoading }
+  return !prev.sawLoading && i.isLoading ? { pageId: i.pageId, sawLoading: true } : prev
+}
+
+/**
+ * 에디터 마운트를 미룰지(WP-2790) — 이번 화면에서 이 노트를 불러오는 동안을 보았고(네트워크로 처음 도착) 미룬 노트(useDeferredValue)가 아직 비어 있을 때만 참이다.
+ * 참이면 도착 렌더에서 skeleton 을 두고 에디터 트리는 낮은 우선순위의 다음 렌더로 넘겨 한 작업이 쪼개진다.
+ * 캐시에서 바로 나온 노트(불러오는 중을 보지 않음)는 미루지 않는다. 캐시 없는 노트로 옮겨 불러온 뒤 도착하는 경우는 첫 도착처럼 미룬다.
+ */
+export function holdEditorMount(i: { sawLoading: boolean; deferredPageId: number | null | undefined }): boolean {
+  return i.sawLoading && i.deferredPageId == null
 }

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import { holdEditorMount, isConfirmedLoad, trackConfirmedLoad, wikiPageViewMode } from './wikiPageViewMode'
+import { holdEditorMount, isConfirmedLoad, trackConfirmedLoad, trackNetworkArrival, wikiPageViewMode } from './wikiPageViewMode'
 
 // 노트 본문 자리 분기 — 특히 이 화면에서 불러온 노트가 재조회에서 실패(삭제 SSE 뒤 404 등)해도 에디터를 갈아치우지 않는다(WP-296).
 describe('wikiPageViewMode', () => {
@@ -71,13 +71,38 @@ describe('trackConfirmedLoad', () => {
   })
 })
 
-describe('holdEditorMount — 에디터 마운트 지연(WP-2790)', () => {
-  it('미룬 노트가 비어 있는 첫 도착에는 에디터 마운트를 미룬다', () => {
-    expect(holdEditorMount(undefined)).toBe(true)
-    expect(holdEditorMount(null)).toBe(true)
+describe('trackNetworkArrival — 네트워크 도착 추적(WP-2790)', () => {
+  const init = { pageId: null, sawLoading: false }
+
+  it('불러오는 중을 보면 참이 되고, 이후 도착해도 유지한다', () => {
+    const loading = trackNetworkArrival(init, { pageId: 5, isLoading: true })
+    expect(loading).toEqual({ pageId: 5, sawLoading: true })
+    expect(trackNetworkArrival(loading, { pageId: 5, isLoading: false })).toBe(loading)
   })
 
-  it('이미 노트를 그리던 중 다른 노트로 바뀔 때(미룬 값이 이전 노트)·같은 노트 재조회에는 걸지 않는다', () => {
-    expect(holdEditorMount(10)).toBe(false)
+  it('캐시에서 바로 나온 노트(불러오는 중을 보지 않음)는 거짓이다', () => {
+    const cached = trackNetworkArrival(init, { pageId: 5, isLoading: false })
+    expect(cached).toEqual({ pageId: 5, sawLoading: false })
+    expect(trackNetworkArrival(cached, { pageId: 5, isLoading: false })).toBe(cached)
+  })
+
+  it('노트가 바뀌면 초기화한다 — 이전 노트의 불러오는 중이 새 노트로 새지 않는다', () => {
+    const loadedA = { pageId: 5, sawLoading: true }
+    expect(trackNetworkArrival(loadedA, { pageId: 6, isLoading: false })).toEqual({ pageId: 6, sawLoading: false })
+  })
+})
+
+describe('holdEditorMount — 에디터 마운트 지연(WP-2790)', () => {
+  it('네트워크로 처음 도착했고 미룬 노트가 비어 있으면 미룬다', () => {
+    expect(holdEditorMount({ sawLoading: true, deferredPageId: undefined })).toBe(true)
+    expect(holdEditorMount({ sawLoading: true, deferredPageId: null })).toBe(true)
+  })
+
+  it('캐시에서 바로 나온 노트는 미룬 값이 비어 있어도 미루지 않는다(오류·공간 첫 화면에서 돌아올 때)', () => {
+    expect(holdEditorMount({ sawLoading: false, deferredPageId: undefined })).toBe(false)
+  })
+
+  it('미룬 값이 따라잡았거나 이전 노트면 미루지 않는다', () => {
+    expect(holdEditorMount({ sawLoading: true, deferredPageId: 10 })).toBe(false)
   })
 })

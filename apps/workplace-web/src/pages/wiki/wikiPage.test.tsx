@@ -9,6 +9,7 @@ import { act, screen, waitFor, within } from '@testing-library/react'
 import { http, HttpResponse, type RequestHandler } from 'msw'
 import { afterEach, describe, expect, test, vi } from 'vitest'
 
+import { isEditorWarm, resetEditorWarmForTest } from '@/components/wiki/wikiEditorWarmState'
 import { isShareExpired } from '@/components/wiki/wikiShare'
 import { wikiLastVisitedKey,writeWikiLastVisited } from '@/lib/wikiLastVisited'
 import { htmlScriptsCheckHandlers } from '@/test/kits/wiki/htmlScriptsCheck'
@@ -249,6 +250,67 @@ describe('공간 첫 화면', () => {
     expect(screen.queryByText('불러오는 중…')).not.toBeInTheDocument()
     release()
     expect(await screen.findByTestId('wiki-page-header')).toBeInTheDocument()
+    expect(screen.queryByTestId('wiki-page-skeleton')).not.toBeInTheDocument()
+  })
+
+})
+
+// ── 노트 열기 직후(WP-2790) — 캐시 경로 지연 마운트·에디터 마운트의 「데워짐」 표시 ─────────────
+
+describe('노트 열기 직후(WP-2790)', () => {
+  afterEach(() => resetEditorWarmForTest())
+
+  // 실제 에디터가 떠 있으면(딥링크로 바로 연 노트) 유휴 덥히기를 건너뛴다: 마운트가 「데워짐」을 표시한다.
+  test('노트 에디터가 마운트되면 유휴 덥히기를 건너뛰도록 데워짐을 표시한다(WP-2790)', async () => {
+    open({
+      path: '/wiki/spaces/1/pages/300',
+      tree: () => [wikiPageSummary({ id: 300, title: '열 노트' })],
+      detail: (id) => wikiPageDetail({ id, title: '열 노트' }),
+    })
+    expect(await screen.findByTestId('wiki-page-header')).toBeInTheDocument()
+    expect(isEditorWarm()).toBe(true)
+  })
+
+  // 캐시에서 다시 여는 노트에 skeleton 이 붙지 않는다(WP-2790) — 화면 수준 회귀 지킨다.
+  // holdEditorMount 는 네트워크로 처음 도착한 노트만 미루고(sawLoading), 캐시에서 바로 오는 노트는 미루지 않는다 —
+  // 그 진리표는 wikiPageViewMode.test.ts 가 본다. 여기는 두 캐시 재경로(공간 화면 거쳐 뒤로 가기, 트리에서 다시 열기)에서
+  // 본문 자리에 skeleton 이 한 번이라도 붙지 않아(본문이 비었다 붙는 깜박임 없음)를 실제 화면에서 확인한다.
+  test('캐시로 다시 여는 노트에는 skeleton 이 붙지 않는다(WP-2790)', async () => {
+    const { user, location } = open({
+      path: '/wiki/spaces/1/pages/300',
+      tree: () => [wikiPageSummary({ id: 300, title: '캐시 노트' })],
+      detail: (id) => wikiPageDetail({ id, title: '캐시 노트' }),
+    })
+    // 첫 열기는 네트워크 도착이라 skeleton 을 거친다 — 관측은 그 뒤(캐시 경로)부터.
+    await screen.findByTestId('wiki-page-header')
+    await user.click(await screen.findByTestId('wiki-breadcrumb-space'))
+    await waitFor(() => expect(location()).toBe('/wiki/spaces/1'))
+    expect(await screen.findByTestId('wiki-empty-state')).toBeInTheDocument()
+    // 재경로에서 skeleton 이 붙는 횟수를 센다 — 붙었다 바로 떨어져도 관측 기록(MutationRecord)은 남는다.
+    const added = (records: MutationRecord[]) => {
+      for (const r of records)
+        for (const n of r.addedNodes)
+          if (n instanceof Element && (n.matches('[data-testid="wiki-page-skeleton"]') || n.querySelector('[data-testid="wiki-page-skeleton"]'))) return true
+      return false
+    }
+    let skeletonAdded = false
+    const observer = new MutationObserver((records) => {
+      if (added(records)) skeletonAdded = true
+    })
+    observer.observe(document.body, { childList: true, subtree: true })
+    // ① 뒤로 가기로 다시 열기(이벤트 밖 재렌더 경로).
+    act(() => window.history.back())
+    expect(await screen.findByTestId('wiki-page-header')).toBeInTheDocument()
+    expect(location()).toBe('/wiki/spaces/1/pages/300')
+    // ② 트리에서 다시 열기(클릭 경로).
+    await user.click(await screen.findByTestId('wiki-breadcrumb-space'))
+    await waitFor(() => expect(location()).toBe('/wiki/spaces/1'))
+    expect(await screen.findByTestId('wiki-empty-state')).toBeInTheDocument()
+    await user.click(await screen.findByTestId('wiki-tree-open-300'))
+    expect(await screen.findByTestId('wiki-page-header')).toBeInTheDocument()
+    if (added(observer.takeRecords())) skeletonAdded = true
+    observer.disconnect()
+    expect(skeletonAdded).toBe(false)
     expect(screen.queryByTestId('wiki-page-skeleton')).not.toBeInTheDocument()
   })
 })

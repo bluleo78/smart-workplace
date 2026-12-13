@@ -73,6 +73,7 @@ import { anchorPosition, toRelative } from './wikiCollabPosition'
 import { type CreatedIssue,WikiCreateIssueDialog } from './WikiCreateIssueDialog'
 import { WikiDeletePageDialog } from './WikiDeletePageDialog'
 import { wikiEditorExtensions } from './wikiEditorExtensions'
+import { markEditorWarm } from './wikiEditorWarmState'
 import { WikiHtmlBlockScopeProvider, WikiHtmlScriptBar } from './wikiHtmlBlockSecurity'
 import { type WikiHtmlEmbedAi, WikiHtmlEmbedAiProvider } from './WikiHtmlEmbedAiContext'
 import { WikiHtmlFileInput } from './WikiHtmlFileInput'
@@ -193,6 +194,8 @@ export function WikiEditor(props: WikiEditorProps) {
 }
 
 function WikiEditorBody({ page, spaceId, share }: WikiEditorProps) {
+  // 실제 에디터가 떴으면 같은 코드가 이미 한 번 돈 것 — 유휴 덥히기를 건너뛰게 표시한다(WP-2790).
+  useEffect(() => { markEditorWarm() }, [])
   const navigate = useNavigate()
   const routes = useWikiRoutes()
   const location = useLocation()
