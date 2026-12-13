@@ -371,7 +371,9 @@ public class MessageService {
     threadReadRepo.markRead(rootId, callerId, maxReply);
   }
 
-  /** 채널 멤버가 uptoMessageId 까지 읽음 표시. watermark 가 앞으로 갔을 때만 AFTER_COMMIT SSE 발행. */
+  /**
+   * 채널 멤버가 uptoMessageId 까지 읽음 표시. watermark 가 앞으로 갔고, 그 구간에 남이 쓴 메시지가 있을 때만 AFTER_COMMIT SSE 발행.
+   */
   @Transactional
   public void markRead(long callerId, long channelId, long uptoMessageId) {
     ensureMember(channelId, callerId);
@@ -380,12 +382,19 @@ public class MessageService {
     long upto = Math.min(uptoMessageId, messageRepo.maxIdInChannel(channelId));
     if (upto <= 0) return;
     // 위치가 실제로 앞으로 갔을 때만 알린다 — 같은·앞 위치의 다시 읽음(스크롤·탭 복귀)마다 전 멤버에게 SSE 를 뿌리지 않게(WP-1176).
+    // 이전 위치를 미리 읽어, 새로 덮은 구간에 남이 쓴 메시지가 있을 때만 이벤트를 낸다(WP-2796). 본인 메시지만 덮는 읽음(보내기 직후 자동
+    // 읽음 포함)은 배지·표시가 바뀌지 않아 반향되면 프론트가 같은 목록을 두 번 다시 받는다. watermark 는 올려야 한다 — 캐치업「안 읽은」은
+    // 본인 작성분도 세므로. prev 는 update 전에 읽는다(같은 트랜잭션 안 read-then-update).
+    long prev = memberRepo.findLastReadMessageId(channelId, callerId);
     memberRepo
         .markRead(channelId, callerId, upto)
         .ifPresent(
-            readAt ->
+            readAt -> {
+              if (messageRepo.countByOthersInRange(channelId, callerId, prev, upto) > 0) {
                 publisher.publishEvent(
-                    new MessageReadEvent(channelId, callerId, upto, readAt.toInstant())));
+                    new MessageReadEvent(channelId, callerId, upto, readAt.toInstant()));
+              }
+            });
   }
 
   /**

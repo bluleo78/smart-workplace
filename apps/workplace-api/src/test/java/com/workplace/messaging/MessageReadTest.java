@@ -8,6 +8,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import com.workplace.messaging.dto.ChannelResponse;
 import com.workplace.messaging.dto.CreateMessageRequest;
 import com.workplace.messaging.exception.ChannelNotMemberException;
+import com.workplace.messaging.outbound.MessagingDomainEvents.MessageReadEvent;
 import com.workplace.messaging.repository.ChannelRepository;
 import com.workplace.messaging.service.ChannelService;
 import com.workplace.messaging.service.MessageService;
@@ -17,16 +18,20 @@ import org.jooq.DSLContext;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.test.context.event.ApplicationEvents;
+import org.springframework.test.context.event.RecordApplicationEvents;
 import org.springframework.transaction.annotation.Transactional;
 
 /** 읽음 추적(markRead watermark) + 채널 unread-count 집계 통합 테스트. */
 @Transactional
+@RecordApplicationEvents
 class MessageReadTest extends IntegrationTestBase {
 
   @Autowired DSLContext dsl;
   @Autowired ChannelService channelService;
   @Autowired MessageService messageService;
   @Autowired ChannelRepository channelRepo;
+  @Autowired ApplicationEvents events;
 
   private long author;
   private long reader;
@@ -141,5 +146,61 @@ class MessageReadTest extends IntegrationTestBase {
 
     assertThatThrownBy(() -> messageService.markRead(stranger, channelId, m1))
         .isInstanceOf(ChannelNotMemberException.class);
+  }
+
+  /**
+   * 본인 메시지만 새로 덮은 읽음은 watermark 는 올리되 읽음 이벤트를 내지 않는다(WP-2796) — 본인 메시지는 미읽음 배지·상대 읽음 표시에 나오지 않아,
+   * 이벤트 반향은 프론트가 채널 목록을 두 번 다시 받는 것밖에 없다. watermark 는 올려야 캐치업「안 읽은」에 본인 글이 안 잡힌다.
+   */
+  @Test
+  void markRead_ownMessageOnly_advancesWatermarkWithoutReadEvent() {
+    long own = messageService.create(reader, channelId, new CreateMessageRequest("mine")).id();
+
+    long eventsBefore = events.stream(MessageReadEvent.class).count();
+    messageService.markRead(reader, channelId, own);
+
+    assertThat(lastRead(reader)).isEqualTo(own);
+    assertThat(events.stream(MessageReadEvent.class).count()).isEqualTo(eventsBefore);
+  }
+
+  /** 남이 쓴 메시지를 새로 덮은 읽음은 그대로 이벤트를 낸다 — 미읽음 배지 재계산·DM 상대 읽음 표시 갱신용(WP-2796). */
+  @Test
+  void markRead_othersMessageCovered_publishesReadEvent() {
+    long m1 = messageService.create(author, channelId, new CreateMessageRequest("by-other")).id();
+
+    long eventsBefore = events.stream(MessageReadEvent.class).count();
+    messageService.markRead(reader, channelId, m1);
+
+    assertThat(events.stream(MessageReadEvent.class).count()).isEqualTo(eventsBefore + 1);
+  }
+
+  /** 남이 쓴 메시지가 구간에 있어도 전부 삭제됐으면 이벤트를 내지 않는다 — 배지·읽음 표시에 안 나오기 때문(WP-2796). */
+  @Test
+  void markRead_onlyDeletedCovered_omitsReadEvent() {
+    long m1 = messageService.create(author, channelId, new CreateMessageRequest("temp")).id();
+    messageService.delete(author, m1); // soft delete — author 본인만 지울 수 있다
+
+    long eventsBefore = events.stream(MessageReadEvent.class).count();
+    messageService.markRead(reader, channelId, m1);
+
+    assertThat(lastRead(reader)).isEqualTo(m1);
+    assertThat(events.stream(MessageReadEvent.class).count()).isEqualTo(eventsBefore);
+  }
+
+  /**
+   * 이미 읽은 위치가 있는 채널에서 본인 메시지만 더 덮어도 이벤트를 내지 않는다(WP-2796) — 구간의 아랫끝이 이전 위치(prev)여야 한다. 0 부터 세면 남이 쓴
+   * 옛 메시지(m1) 가 구간에 남아 매번 이벤트가 난다.
+   */
+  @Test
+  void markRead_ownMessageAfterPriorRead_omitsReadEvent() {
+    long m1 = messageService.create(author, channelId, new CreateMessageRequest("other's")).id();
+    messageService.markRead(reader, channelId, m1); // 이전 위치 = m1 (남이 쓴 메시지 — 이벤트 1회 발행)
+    long own = messageService.create(reader, channelId, new CreateMessageRequest("mine")).id();
+
+    long eventsBefore = events.stream(MessageReadEvent.class).count();
+    messageService.markRead(reader, channelId, own);
+
+    assertThat(lastRead(reader)).isEqualTo(own);
+    assertThat(events.stream(MessageReadEvent.class).count()).isEqualTo(eventsBefore);
   }
 }
