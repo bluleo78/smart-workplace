@@ -45,7 +45,7 @@ async function setupIssueStubs(page: Page, detailRef: DetailRef) {
     (url) => url.pathname === `/api/v1/projects/${PROJECT_KEY}/labels`,
     (route) => route.fulfill({ status: 200, contentType: 'application/json', body: '[]' }),
   );
-  // 하위 태스크 섹션의 자식 검색 — 응답이 없으면 「로딩 중…」이 늦게 사라지며 코멘트 목록을 한 줄 밀어,
+  // 하위 태스크 섹션의 자식 검색 — 응답이 없으면 하위 로딩 스켈레톤이 늦게 사라지며 코멘트 목록을 밀어,
   // 칩 위에 둔 마우스가 칩에서 빠져 호버 카드가 닫힌다.
   await page.route(
     (url) => url.pathname === `/api/v1/projects/${PROJECT_KEY}/issues`,
@@ -111,7 +111,7 @@ async function openWith(
   await page.goto(`/projects/${PROJECT_KEY}/issues/${ISSUE_NUMBER}`);
   await expect(page.getByText(comments[0].body).first()).toBeVisible();
   // 위 섹션 로딩이 끝나 코멘트 목록 위치가 굳은 뒤 hover 한다(레이아웃 이동으로 호버가 풀리지 않게).
-  await expect(page.getByText('로딩 중…')).toHaveCount(0);
+  await expect(page.getByRole('status', { name: '하위 이슈 불러오는 중' })).toHaveCount(0);
   return detailRef;
 }
 

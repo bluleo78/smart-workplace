@@ -18,6 +18,7 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from '../../../components/ui/alert-dialog';
+import { Skeleton } from '../../../components/ui/skeleton';
 import { driveViewerKey, fileViewerKey } from '../../../components/viewer/viewerItems';
 import { useDeleteIssueAttachment } from '../../../hooks/queries/useDeleteIssueAttachment';
 import { useIssueAttachments } from '../../../hooks/queries/useIssueAttachments';
@@ -37,6 +38,7 @@ export function IssueAttachmentList({
   isOwner,
   layout = 'list',
   driveLinksOnly = false,
+  expectedCount,
   onPreview,
 }: {
   projectKey: string;
@@ -47,6 +49,11 @@ export function IssueAttachmentList({
   layout?: 'list' | 'strip';
   /** true 면 드라이브 링크만 렌더 (업로드 첨부 제외). 스트립에서 분리 렌더 시 사용. */
   driveLinksOnly?: boolean;
+  /**
+   * 업로드 첨부 개수(상세 summary.attachmentCount, 드라이브 링크는 세지 않는다) — strip 로딩 중 칩 한 줄 높이를 미리 잡는 데만 쓴다(WP-2806).
+   * 0 이거나 모르면 자리를 잡지 않는다.
+   */
+  expectedCount?: number;
   /** 이름 클릭 — 묶음 키(`file:{fileId}`·`drive:{driveFileId}`)로 부모가 통합 뷰어를 연다. */
   onPreview: (key: string) => void;
 }) {
@@ -78,7 +85,20 @@ export function IssueAttachmentList({
 
   // driveLinksOnly 모드: driveQ 만, 업로드 모드: q 만 기다림 (서로 독립, 파트A #80 Fix).
   if (driveLinksOnly ? driveQ.isLoading : q.isLoading) {
-    return <p className="text-xs text-muted-foreground py-2">로딩 중…</p>;
+    // 드라이브 링크 줄은 개수를 몰라 자리를 잡지 않는다 — 「로딩 중…」 줄을 두면 두 줄이 다른 시점에 사라지며 아래가 밀렸다.
+    // 업로드 strip 은 개수를 알면 칩 한 줄(최종 칩 행 ≈ 30px) 높이를 먼저 잡아, 첨부가 도착해도 아래가 밀리지 않게 한다.
+    if (driveLinksOnly || layout !== 'strip' || !expectedCount) return null;
+    return (
+      <div
+        role="status"
+        aria-busy="true"
+        aria-label="첨부 불러오는 중"
+        data-testid="attachment-list-skeleton"
+        className="flex min-h-[30px] flex-wrap items-center gap-2"
+      >
+        <Skeleton className="h-[26px] w-32 motion-reduce:animate-none" />
+      </div>
+    );
   }
   const items = q.data ?? [];
   const links = driveQ.data ?? [];

@@ -31,6 +31,7 @@ export function IssueBodyImage({ projectKey, src, alt }: { projectKey: string; s
 function AuthIssueImage({ src, fileId, alt }: { src: string; fileId: number; alt: string }) {
   const { url, isError, blob } = useApiBlobUrl(src)
   const [open, setOpen] = useState(false)
+  const [loaded, setLoaded] = useState(false)
   if (isError) {
     return (
       <span className="inline-flex items-center gap-1 rounded-md border border-dashed border-border px-2 py-1 text-xs text-muted-foreground">
@@ -38,13 +39,31 @@ function AuthIssueImage({ src, fileId, alt }: { src: string; fileId: number; alt
       </span>
     )
   }
-  if (!url) return <span role="img" aria-label={alt} className="inline-block h-32 w-48 animate-pulse rounded-md bg-muted" />
+  // 로딩 자리표시 — 최종 이미지(ISSUE_BODY_IMAGE_CLASS + my-2)와 같은 폭 상한(max-w-full)·높이 상한(max-h-[480px])·여백을 쓰고
+  // 16:9 종횡비 박스로 잡아, 이미지가 도착할 때 아래 내용이 밀리는 양을 줄인다(WP-2806).
+  // 실제 크기를 모르는 이미지용 최소안이라 종횡비가 다르면 이동은 남는다. 모션 줄이기 설정에서는 pulse 를 끈다.
+  // blob 주소가 와도 <img> 가 디코딩되기 전에는 높이가 0 이라, 자리표시를 바로 지우면 아래가 한 번 당겨졌다 다시 밀린다(쌍 시프트).
+  // 그래서 <img> 는 숨겨 둔 채 먼저 불러오고(display:none 이미지도 load 가 난다), load 되는 같은 커밋에서 자리표시와 맞바꾼다.
+  const placeholder = (
+    <span
+      role={url ? undefined : 'img'}
+      aria-label={url ? undefined : alt}
+      aria-hidden={url ? true : undefined}
+      data-testid="issue-body-image-placeholder"
+      className="block aspect-video w-full max-h-[480px] max-w-full animate-pulse rounded-md bg-muted motion-reduce:animate-none my-2"
+    />
+  )
+  if (!url) return placeholder
   return (
     <>
+      {!loaded && placeholder}
       <img
         src={url}
         alt={alt}
-        className={`my-2 cursor-zoom-in ${ISSUE_BODY_IMAGE_CLASS}`}
+        className={`my-2 cursor-zoom-in ${ISSUE_BODY_IMAGE_CLASS}${loaded ? '' : ' hidden'}`}
+        onLoad={() => setLoaded(true)}
+        // 디코딩 실패여도 자리표시를 영원히 두지 않고 깨진 이미지로 넘긴다.
+        onError={() => setLoaded(true)}
         onClick={() => setOpen(true)}
       />
       {open && (

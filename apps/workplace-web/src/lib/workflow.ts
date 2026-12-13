@@ -4,6 +4,7 @@ import { type QueryClient, skipToken, useIsMutating, useMutation, useQuery, useQ
 
 import { client } from '@/api/client'
 import { issueWorkflowKeys } from '@/hooks/queries/issueWorkflowKeys'
+import { fetchIssueWorkflow } from '@/hooks/queries/prefetchIssueWorkflow'
 import { issueKeys } from '@/hooks/queries/useIssues'
 import { workflowRunKeys } from '@/hooks/queries/workflowRunKeys'
 import { apiErrorResponse, extractApiError, extractApiErrorCode } from '@/lib/api-error'
@@ -289,7 +290,7 @@ export function useIssueWorkflow(issueId: number | undefined) {
     queryFn:
       issueId == null
         ? skipToken
-        : ({ signal }) => client.get<IssueWorkflowView>(`/issues/${issueId}/workflow`, { signal }).then((r) => r.data),
+        : ({ signal }) => fetchIssueWorkflow(issueId, signal),
   })
 }
 

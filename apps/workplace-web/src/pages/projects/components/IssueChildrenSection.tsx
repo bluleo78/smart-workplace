@@ -23,6 +23,7 @@ import {
 } from '@/components/overlay/select';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
+import { Skeleton } from '@/components/ui/skeleton';
 import { CHILDREN_PAGE_SIZE } from '@/lib/fetchAllChildren';
 import { convertTargetTypes } from '@/lib/issueTypeSubtaskConvert';
 import { keepFocusProps } from '@/lib/keepFocus';
@@ -101,6 +102,34 @@ function ChildRow({ it, projectKey }: { it: IssueResponse; projectKey: string })
       </Link>
       {showAi ? <AiDelegationBadge issue={it} /> : <IssueStatusBadge status={it.status} name={it.statusName} />}
     </li>
+  );
+}
+
+// 로딩 스켈레톤 행 수 상한 — 하위가 많아도 이 이상은 미리 잡지 않는다(응답 뒤 실제 행 수와 다르면 어차피 어긋나므로 과예약을 막는다).
+const CHILDREN_SKELETON_MAX_ROWS = 5;
+
+/**
+ * 하위 목록 로딩 자리 — 열린 하위 수 min(childCount - childDoneCount, 5) 행 + 끝난 하위가 있으면 「완료 n건」 토글 줄 한 칸.
+ * 왜 열린 수인가: 로딩 조회(state=open)는 열린 하위만 받으므로 childCount 전체를 쓰면 완료 하위만큼 과다 예약해 도착 때 오히려 줄어든다.
+ * 왜 토글 줄을 잡는가: childDoneCount > 0 이면 목록 아래에 「완료 n건」 줄(text-xs 한 줄 16px)이 section 의 space-y-2(8px) 간격으로 붙는다.
+ * 행 높이 22px + 행 간격 4px(`space-y-1`)는 최종 `ul` 의 실측(3행 74px)에 맞춘 값이다. 열린 행도 토글 줄도 없으면 자리 없음.
+ */
+function ChildrenSkeleton({ childCount, childDoneCount }: { childCount: number; childDoneCount: number }) {
+  const rows = Math.min(Math.max(childCount - childDoneCount, 0), CHILDREN_SKELETON_MAX_ROWS);
+  const closedLine = childDoneCount > 0;
+  if (rows === 0 && !closedLine) return null;
+  return (
+    // space-y-2 — 실제 섹션에서 목록과 「완료 n건」 줄 사이 간격(8px)과 같다.
+    <div role="status" aria-busy="true" aria-label="하위 이슈 불러오는 중" className="space-y-2">
+      {rows > 0 && (
+        <div className="space-y-1">
+          {Array.from({ length: rows }, (_, i) => (
+            <Skeleton key={i} data-testid="children-skeleton-row" className="h-[22px] w-full motion-reduce:animate-none" />
+          ))}
+        </div>
+      )}
+      {closedLine && <Skeleton data-testid="children-skeleton-closed" className="h-4 w-16 motion-reduce:animate-none" />}
+    </div>
   );
 }
 
@@ -248,7 +277,8 @@ export function IssueChildrenSection({
         // 실패 먼저 — 다시 시도하면 status 가 pending 으로 돌아가 안내·초점을 잃는다(WP-1820, lib/queryFailure).
         <LoadErrorState variant="inline" title="하위 이슈를 불러오지 못했습니다" queries={[children]} testId="children-load-error" />
       ) : children.isLoading ? (
-        <p className="text-xs text-muted-foreground">로딩 중…</p>
+        // 열린 하위 수(+끝난 하위가 있으면 「완료 n건」 줄)만큼 자리를 먼저 잡아, 목록이 도착해도 아래 활동·추가 폼이 밀리지 않게 한다(WP-2806). 0 이면 자리 없음.
+        <ChildrenSkeleton childCount={childCount} childDoneCount={childDoneCount} />
       ) : items.length === 0 && hiddenCount === 0 && closedCount === 0 ? null : (
         <>
           {(items.length > 0 || hiddenCount > 0) && (
