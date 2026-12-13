@@ -58,6 +58,20 @@ vi.mock('@/components/ai/MarkdownMessage', async (importOriginal) => {
     },
   }
 })
+// 삭제 확인 문구 계산 횟수(WP-2803) — 문구는 messagePlainText 로 만들므로 호출 횟수가 곧 계산 횟수다.
+// 실제 구현을 그대로 감싸 값은 바꾸지 않고 세기만 한다. 이 목록 화면에서 messagePlainText 를 쓰는 곳은 삭제 문구뿐이다.
+const messagePlainTextSpy = vi.hoisted(() => vi.fn())
+beforeEach(() => messagePlainTextSpy.mockClear())
+vi.mock('@/components/mentions/parseMessageSegments', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/components/mentions/parseMessageSegments')>()
+  return {
+    ...actual,
+    messagePlainText: (...args: Parameters<typeof actual.messagePlainText>) => {
+      messagePlainTextSpy(...args)
+      return actual.messagePlainText(...args)
+    },
+  }
+})
 // 반응자 전체 보기 오버레이 — 열린 대상(코멘트 id)만 적어 보이게 바꿔, 반응 칩이 자기 코멘트의 오버레이를
 // 여는지(시그니처 회귀) 판정한다(WP-2073).
 vi.mock('@/components/reactions/ReactorsOverlay', async () => {
@@ -802,5 +816,50 @@ describe('IssueCommentList — 코멘트 행 메모이제이션 (WP-2073)', () =
     await user.click(await screen.findByTestId('reaction-hover-all-2', {}, { timeout: 3000 }))
 
     expect(await screen.findByTestId('reactors-overlay-target')).toHaveTextContent(/^2$/)
+  })
+})
+
+describe('IssueCommentList — 삭제 확인 문구는 열릴 때만 만든다 (WP-2803)', () => {
+  it('렌더만 했을 때_삭제문구_계산_0회 — 내 코멘트가 여럿이어도 열기 전에는 만들지 않는다', () => {
+    renderList([
+      createComment({ id: 1, authorKind: 'HUMAN', authorId: 1, body: '내 첫 코멘트 <@99>' }),
+      createComment({ id: 2, authorKind: 'HUMAN', authorId: 1, body: '내 둘째 코멘트' }),
+      createComment({ id: 3, authorId: 2, body: '남의 코멘트' }),
+    ])
+
+    expect(screen.getAllByRole('button', { name: '코멘트 삭제' })).toHaveLength(2)
+    expect(messagePlainTextSpy).not.toHaveBeenCalled()
+  })
+
+  it('삭제를_누르면_그때_계산된_문구가_보인다 — 이미지 있는 코멘트는 「이미지 N개」 안내가 붙는다', async () => {
+    // 본문 이미지 썸네일이 그려지며 내려받는 요청 — 이 테스트는 문구만 보므로 빈 이미지로 받아 준다.
+    server.use(http.get('/api/v1/projects/:key/issue-images/:id', () => new HttpResponse(null, { status: 204 })))
+    renderList([
+      createComment({
+        id: 1,
+        authorKind: 'HUMAN',
+        authorId: 1,
+        body: '![a](/api/v1/projects/WP/issue-images/11)\n![b](/api/v1/projects/WP/issue-images/12)\n담당 <@1>',
+      }),
+      createComment({ id: 2, authorKind: 'HUMAN', authorId: 1, body: '다른 내 코멘트' }),
+    ])
+    expect(messagePlainTextSpy).not.toHaveBeenCalled()
+
+    await userEvent.setup().click(screen.getAllByRole('button', { name: '코멘트 삭제' })[0])
+
+    const dialog = await screen.findByRole('alertdialog')
+    expect(dialog).toHaveTextContent('코멘트에 넣은 이미지 2개도 본문이나 다른 코멘트에서 쓰지 않으면 함께 삭제됩니다.')
+    expect(dialog).toHaveTextContent('"[이미지] [이미지] 담당 @Test…" 코멘트를')
+    // 열린 코멘트 하나만 계산한다 — 다른 행은 여전히 계산하지 않는다.
+    expect(messagePlainTextSpy).toHaveBeenCalled()
+    expect(messagePlainTextSpy.mock.calls.every(([body]) => String(body).includes('[이미지]'))).toBe(true)
+  })
+
+  it('이미지 없는 코멘트는 열었을 때 기본 안내(이름 포함)가 그대로 보인다', async () => {
+    renderList([createComment({ id: 1, authorKind: 'HUMAN', authorId: 1, body: '짧은 코멘트' })])
+
+    await userEvent.setup().click(screen.getByRole('button', { name: '코멘트 삭제' }))
+
+    expect(await screen.findByRole('alertdialog')).toHaveTextContent('"짧은 코멘트" 코멘트를 정말 삭제하시겠습니까? 이 작업은 되돌릴 수 없습니다.')
   })
 })

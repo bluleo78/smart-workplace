@@ -7,11 +7,13 @@
 import { useState } from 'react';
 
 import { Button } from '@/components/ui/button';
+import { Skeleton } from '@/components/ui/skeleton';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import type { ActivityOrder } from '@/lib/activityOrder';
 import { TOGGLE_ON_CLASS } from '@/lib/selectionStyles';
 
 import { useIssueDevelopment } from '../../../hooks/queries/useIssueDevelopment';
+import { useDeferredMount } from '../../../hooks/useDeferredMount';
 import type { IssueCommentResponse, IssueHistoryEntry, IssueScheduleSource } from '../../../types/issue';
 import { useActivityOrder } from '../hooks/useActivityOrder';
 import { IssueActivityTimeline } from './IssueActivityTimeline';
@@ -23,6 +25,17 @@ const ORDER_OPTIONS: { value: ActivityOrder; label: string }[] = [
   { value: 'oldest', label: '오래된 순' },
   { value: 'newest', label: '최신순' },
 ];
+
+/** 코멘트 목록이 올라오기 전 자리 — 코멘트 수만큼(최대 5줄) 높이를 잡아 목록이 올라올 때 화면이 덜 튄다. */
+function IssueCommentListSkeleton({ count }: { count: number }) {
+  return (
+    <div role="status" aria-busy="true" aria-label="코멘트 불러오는 중" className="space-y-3">
+      {Array.from({ length: count }, (_, i) => (
+        <Skeleton key={i} className="h-16 w-full motion-reduce:animate-none" />
+      ))}
+    </div>
+  );
+}
 
 export function IssueBodyTabs({
   projectKey,
@@ -66,6 +79,9 @@ export function IssueBodyTabs({
   createdAt?: string;
 }) {
   const [order, setOrder] = useActivityOrder();
+  // 코멘트 목록·작성칸(마크다운 렌더·에디터)은 첫 페인트 뒤 transition 으로 올린다 — 첫 진입 한 덩어리 render 를 쪼개 정지를 줄인다(WP-2803).
+  // 코멘트가 없으면 그릴 게 작아 지연할 이유가 없으니 훅이 곧바로 true 를 돌려준다(재렌더 없음). 한 번 올라온 뒤에는 forceMount 로 그대로 유지한다.
+  const showCommentList = useDeferredMount(comments.length > 0);
   // 이력 탭을 보던 중에 같은 이슈의 코멘트 링크를 열면 코멘트 탭으로 돌린다 — 숨은 탭에는 목록이 없어 스크롤할 곳이 없다.
   // linkedCommentId 는 목록이 처리하면 부모가 비우므로, 남아 있는 동안만 렌더 중에 탭을 맞춘다.
   const [tab, setTab] = useState('comments');
@@ -107,21 +123,25 @@ export function IssueBodyTabs({
         {/* forceMount: Radix 가 비활성 탭을 unmount 하면 작성 중인 코멘트 초안이 날아감.
             data-[state=inactive]:hidden 으로 비활성 시 시각적으로만 숨기고 DOM 유지. */}
         <TabsContent value="comments" className="pt-4 data-[state=inactive]:hidden" forceMount>
-          <IssueCommentList
-            projectKey={projectKey}
-            issueNumber={issueNumber}
-            issueId={issueId}
-            comments={comments}
-            canReact={canReact}
-            hideComposer={hideComposer}
-            commentLocked={commentLocked}
-            order={order}
-            scrollToCommentId={scrollToCommentId}
-            onScrolledToComment={onScrolledToComment}
-            linkedCommentId={linkedCommentId}
-            onLinkedCommentHandled={onLinkedCommentHandled}
-            onBodyPosted={onBodyPosted}
-          />
+          {showCommentList ? (
+            <IssueCommentList
+              projectKey={projectKey}
+              issueNumber={issueNumber}
+              issueId={issueId}
+              comments={comments}
+              canReact={canReact}
+              hideComposer={hideComposer}
+              commentLocked={commentLocked}
+              order={order}
+              scrollToCommentId={scrollToCommentId}
+              onScrolledToComment={onScrolledToComment}
+              linkedCommentId={linkedCommentId}
+              onLinkedCommentHandled={onLinkedCommentHandled}
+              onBodyPosted={onBodyPosted}
+            />
+          ) : (
+            <IssueCommentListSkeleton count={Math.min(comments.length, 5)} />
+          )}
         </TabsContent>
         <TabsContent value="activity" className="pt-4">
           <IssueActivityTimeline

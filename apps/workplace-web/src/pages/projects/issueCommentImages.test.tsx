@@ -28,6 +28,8 @@ test('코멘트 본문 이미지를 누르면 뷰어 대화상자로 크게 열�
 
 test('삭제 확인창이 함께 지워질 이미지 수를 알리고, 미리보기는 URL 대신 [이미지] 로 줄인다', async () => {
   const { user } = await openIssueDetail({ detail: createIssueDetail({ comments: [withImage()] }), handlers: [imageHandler] })
+  // 코멘트 목록은 첫 페인트 뒤에 마운트된다(WP-2803) — 올라온 뒤에 누른다.
+  await screen.findByRole('region', { name: '코멘트' })
   await user.click(within(firstComment()).getByRole('button', { name: '코멘트 삭제' }))
   const dialog = await screen.findByRole('alertdialog')
   expect(dialog).toHaveTextContent('이미지 1개도 본문이나 다른 코멘트에서 쓰지 않으면 함께 삭제됩니다')

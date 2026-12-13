@@ -72,6 +72,26 @@ function withCommentMentions(members: MentionUser[], mentions: MentionResponse[]
   return [...fromServer, ...members.filter((m) => !ids.has(m.id))];
 }
 
+/** 삭제 확인창에 쓰는 글 — 이름(미리보기)과, 이미지 안내가 붙을 때만 있는 전체 설명. */
+type DeleteText = { itemName: string; deleteDescription?: string };
+
+/**
+ * 코멘트 삭제 확인 문구를 만든다(WP-362·WP-1134). 값·문구는 예전에 렌더마다 만들던 것과 같고, 확인창이 열릴 때만 부른다(WP-2803).
+ */
+function buildDeleteDescription(comment: IssueCommentResponse, projectKey: string, commentMentionUsers: MentionUser[]): DeleteText {
+  // 미리보기는 이미지 마크다운을 '[이미지]' 로 줄여 보여 준다 — 긴 URL 이 20자를 다 차지하지 않게(WP-362).
+  // 멘션 토큰 <@id> 는 본문 칩과 같은 이름표로 「@이름」 평문으로 바꾼다 — 확인 창에 토큰 원문이 보이지 않게(WP-1134).
+  const preview = messagePlainText(withImagePlaceholders(comment.body, projectKey), commentMentionUsers);
+  const itemName = preview.slice(0, 20) + (preview.length > 20 ? '…' : '');
+  // 코멘트에 넣은 이미지도 지워질 수 있다는 안내 — 본문·다른 코멘트에서도 쓰는 이미지는 서버가 남기므로 조건을 함께 적는다.
+  const imageCount = countApiImages(comment.body, projectKey);
+  const deleteDescription =
+    imageCount > 0
+      ? `"${itemName}" 코멘트를 정말 삭제하시겠습니까? 코멘트에 넣은 이미지 ${imageCount}개도 본문이나 다른 코멘트에서 쓰지 않으면 함께 삭제됩니다. 이 작업은 되돌릴 수 없습니다.`
+      : undefined;
+  return { itemName, deleteDescription };
+}
+
 // 개별 코멘트 항목 — 본인 HUMAN 코멘트에만 수정·삭제 액션 제공.
 // memo(WP-2073): 페이지 레벨 상태(타이틀·본문 편집, 탭 전환 등)가 바뀌어 목록이 다시 그려져도 props 가 같으면
 // 이 행은 다시 그려지지 않는다 — 코멘트 200개가 전부 다시 그려져 INP 가 늘어나지 않게(렌더 윈도우와 함께 쓰는 성능 잠금).
@@ -189,16 +209,15 @@ const CommentItem = memo(function CommentItem({
     }
   };
 
-  // 미리보기는 이미지 마크다운을 '[이미지]' 로 줄여 보여 준다 — 긴 URL 이 20자를 다 차지하지 않게(WP-362).
-  // 멘션 토큰 <@id> 는 본문 칩과 같은 이름표로 「@이름」 평문으로 바꾼다 — 확인 창에 토큰 원문이 보이지 않게(WP-1134).
-  const preview = messagePlainText(withImagePlaceholders(comment.body, projectKey), commentMentionUsers);
-  const itemName = preview.slice(0, 20) + (preview.length > 20 ? '…' : '');
-  // 코멘트에 넣은 이미지도 지워질 수 있다는 안내 — 본문·다른 코멘트에서도 쓰는 이미지는 서버가 남기므로 조건을 함께 적는다.
-  const imageCount = countApiImages(comment.body, projectKey);
-  const deleteDescription =
-    imageCount > 0
-      ? `"${itemName}" 코멘트를 정말 삭제하시겠습니까? 코멘트에 넣은 이미지 ${imageCount}개도 본문이나 다른 코멘트에서 쓰지 않으면 함께 삭제됩니다. 이 작업은 되돌릴 수 없습니다.`
-      : undefined;
+  // 삭제 확인 문구는 확인창이 열려 있는 동안만 만든다(WP-2803) — 렌더마다 만들면 코멘트 수만큼 마크다운 정리·멘션 치환이
+  // 이슈 상세 첫 렌더에 얹혀 정지가 길어진다(내 코멘트가 아니면 창 자체가 없는데도 계산했다). 닫히는 애니메이션 동안
+  // 문구가 비어 깜빡이지 않게 마지막으로 만든 값은 남겨 둔다(렌더 중 파생 상태 — 값이 바뀔 때만 갱신).
+  const [shownDelete, setShownDelete] = useState<DeleteText | null>(null);
+  const liveDelete = confirmOpen ? buildDeleteDescription(comment, projectKey, commentMentionUsers) : null;
+  if (liveDelete && (shownDelete?.itemName !== liveDelete.itemName || shownDelete.deleteDescription !== liveDelete.deleteDescription)) {
+    setShownDelete(liveDelete);
+  }
+  const { itemName, deleteDescription } = liveDelete ?? shownDelete ?? { itemName: '' };
   // AGENT 코멘트 마크다운의 이미지 렌더러 — MarkdownMessage 가 이 함수로 img 컴포넌트를 memo 하므로 렌더마다 새로 만들지 않는다
   // (새로 만들면 이미지가 리마운트돼 열린 뷰어가 닫히고 썸네일이 다시 깜빡인다).
   const renderImage = useCallback(
@@ -325,6 +344,8 @@ const CommentItem = memo(function CommentItem({
                 itemName={itemName}
                 description={deleteDescription}
                 onConfirm={handleDelete}
+                open={confirmOpen}
+                onOpenChange={setConfirmOpen}
                 trigger={
                   <Button
                     variant="ghost"
