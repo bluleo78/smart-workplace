@@ -4,7 +4,7 @@
 // 왜: 오타·제목 수정을 위해 이슈를 삭제·재생성해야 하는 불편 해소 (#117).
 //     이슈 상세 페이지와 개인 작업 드로어가 동일 편집 UI 를 공유하도록 공용화 (#718).
 import { Pencil } from 'lucide-react';
-import { type FocusEvent, type KeyboardEvent, type ReactNode, useEffect, useRef, useState } from 'react';
+import { type FocusEvent, type KeyboardEvent, type ReactNode, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { toast } from 'sonner';
 
 import { IssueEditNotice } from '@/components/issue/IssueEditConflictBanner';
@@ -24,6 +24,9 @@ import { HIT_EXPAND } from './mobile/chipStyles';
 
 // 서버 제목 길이 상한(updateIssueSchema max 200)과 같다 — 입력 단계에서 막아 400 토스트로 알게 되지 않게(WP-459).
 const TITLE_MAX_LENGTH = 200;
+
+/** 계산된 스타일의 px 값을 숫자로 — 읽지 못하면(계산 전·jsdom) 0. */
+const px = (value: string) => Number.parseFloat(value) || 0;
 
 /** 저장할 제목 — trim 후 비었거나(zod min(1) 위반) 지금 제목과 같으면(불변 요청) 저장할 것이 없어 null. commit·overwrite 가 같은 판정을 쓴다. */
 const titleToSave = (draft: string, title: string): string | null => {
@@ -77,16 +80,39 @@ export function InlineEditableTitle({
 }) {
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState(title);
-  // 무엇을: 편집 진입 때 잰 표시 제목 폭 — 편집 입력 칸의 최소 폭(min-width 인라인 스타일)으로 쓴다.
+  // 무엇을: 편집 진입 때 잰 표시 제목 폭(글자 칸 기준) — 편집 입력 칸의 최소 폭(min-width 인라인 스타일)으로 쓴다.
   // 왜: 입력 칸은 max-w-md(448px)로 묶여 있어 표시 제목보다 좁아져 긴 제목이 편집 중 잘렸다(WP-2774).
   //     잰 폭은 경로마다 다르다 — 작업 상세(truncate)는 말줄임에 막힌 폭, 이슈 상세(wrap)는 본문 열 전체 폭.
   //     0(숨은 요소·jsdom 에서 측정 실패)이면 minWidth 를 주지 않아 기존 동작 그대로다.
   const [editMinWidth, setEditMinWidth] = useState(0);
+  // 무엇을: 편집 입력 칸 좌우 padding·border 합(px) — Input 은 border-box 라 이 값도 min-width 안에 들어간다.
+  // 왜: 표시 폭을 그대로 min-width 로 주면 글자 칸이 그만큼(약 26px) 좁아 표시보다 뒷부분이 더 잘렸다(WP-2774 리뷰 2).
+  //     입력이 그려진 뒤 자기 박스에서 직접 읽어 ui/input.tsx 의 padding·border 가 바뀌어도 어긋나지 않는다.
+  const [inputChrome, setInputChrome] = useState(0);
   // 표시 모드 텍스트 span — 편집 진입 시 이 span 이 차지하던 폭을 잰다(감싸개·연필이 아니라 제목 텍스트 자체).
   const displayRef = useRef<HTMLSpanElement | null>(null);
+  // 편집 칸 — 글꼴을 빌려 넣는 글의 폭을 재고(아래 measureInputTextWidth) 저장 실패 재개 때 포커스를 다시 맞춘다.
+  const inputRef = useRef<HTMLInputElement | null>(null);
   // 무엇을: 표시 제목 실측 폭 — 잴 수 없으면(숨은 요소·jsdom) 0.
-  // 왜: 측정식이 편집 진입·저장 실패 재개 두 곳에 반복되던 것을 한 헬퍼로 모았다(WP-2774).
-  const measureDisplayWidth = () => displayRef.current?.getBoundingClientRect().width ?? 0;
+  // 왜: offsetWidth(레이아웃 폭)를 쓴다 — getBoundingClientRect().width 는 변환을 반영해 창 zoom-in 애니메이션 중
+  //     편집에 들어가면 약 5% 좁게 잡혀 입력 칸이 표시보다 작아졌고(WP-2774 리뷰 1), offsetWidth 는 변환에 흔들리지 않는다.
+  const measureDisplayWidth = () => displayRef.current?.offsetWidth ?? 0;
+  // 무엇을: 지금 편집 칸과 같은 글꼴로 글 한 줄이 차지할 폭을 잰다 — 편집 모드에선 표시 span 이 그려지지 않아 displayRef 로 못 재기 때문.
+  // 왜: 409 뒤 「최신 제목으로 다시 쓰기」로 긴 글을 넣어도 앞서 잰(짧은 옛 제목) 폭에겐 잘렸다(WP-2774 리뷰 3).
+  //     감싸개 밖에 붙였다 떼는 스팬을 쓰고 offsetWidth 로 재서 문서 밖·변환에도 흔들리지 않으며, 잴 글이 없으면 0.
+  const measureInputTextWidth = (text: string): number => {
+    const el = inputRef.current;
+    if (!el || !text) return 0;
+    const s = getComputedStyle(el);
+    const probe = document.createElement('span');
+    probe.setAttribute('data-title-width-probe', '');
+    probe.style.cssText = `position:absolute;left:-99999px;top:0;white-space:nowrap;visibility:hidden;font-family:${s.fontFamily};font-size:${s.fontSize};font-weight:${s.fontWeight};font-style:${s.fontStyle};letter-spacing:${s.letterSpacing};`;
+    probe.textContent = text;
+    document.body.appendChild(probe);
+    const width = probe.offsetWidth;
+    probe.remove();
+    return width;
+  };
   // 무엇을: Escape 직후 발생하는 blur 가 저장을 트리거하지 않도록 1회 스킵 플래그.
   // 왜: setDraft 는 비동기라 blur 핸들러가 stale 값을 보므로, ref 로 결정적으로 취소를 처리.
   const skipCommitRef = useRef(false);
@@ -144,7 +170,13 @@ export function InlineEditableTitle({
   // 충돌 안내 [최신 제목으로 다시 쓰기] — 입력칸을 최신 값으로 바꾼다(제목은 짧아 내 글을 따로 남기지 않는다).
   const takeLatest = () => {
     const latest = onTakeLatest?.() ?? null;
-    if (latest !== null) setDraft(latest);
+    if (latest === null) return;
+    setDraft(latest);
+    // 넣는 글이 앞서 잰 폭(짧은 옛 제목)보다 길면 최소 폭을 그에 맞게 넓힌다 — 좁은 칸에 긴 최신 제목이 잘렸다(WP-2774 리뷰 3).
+    // 편집 중이라 표시 span 을 못 재는 대신 지금 편집 칸 글꼴로 재고, 좁은 글로 바뀌는 경우엔 앞 폭을 그대로 둔다
+    // (입력 칸이 갑자기 줄어 방금 넣은 글이 다시 잘리지 않게). 측정 0(실패)이면 아무것도 바꾸지 않는다.
+    const width = measureInputTextWidth(latest);
+    if (width > 0) setEditMinWidth((prev) => Math.max(prev, width));
   };
   // 충돌 안내 [내 글로 덮어쓰기] 확인 뒤 — 훅이 기준을 옮긴 다음 지금 입력으로 바로 다시 저장한다.
   const overwrite = () => {
@@ -189,10 +221,20 @@ export function InlineEditableTitle({
 
   // 입력 포커스 — 저장 실패로 편집을 다시 열 때는 아직 저장 중(disabled)이라 autoFocus 가 먹지 않아
   // 포커스가 body 로 빠지고, 그 상태의 Esc 가 편집 취소 대신 「뒤로」로 상세를 떠났다(WP-459). 입력이 풀리면 다시 맞춘다.
-  const inputRef = useRef<HTMLInputElement | null>(null);
   useEffect(() => {
     if (editing && !disabled) (inputRef.current ?? textareaRef.current)?.focus();
   }, [editing, disabled]);
+
+  // 편집 칸이 그려진 뒤 좌우 padding·border 를 읽는다 — 박스 모양은 고정이라 진입 때 한 번이면 충분하다.
+  // border-box 라 min-width 안에 padding·border 가 함께 들어가므로, 글자 칸이 표시 폭과 같으려면 그만큼 더해야 한다(WP-2774 리뷰 2).
+  // 레이아웃 이펙트라 그리기 전에 반영되므로 표시 폭과 어긋난 칸이 한 틱도 보이지 않고, 스타일을 읽어 ui/input.tsx 가 바뀌어도 따라 간다.
+  useLayoutEffect(() => {
+    if (!editing) return;
+    const el = inputRef.current;
+    if (!el) return;
+    const s = getComputedStyle(el);
+    setInputChrome(px(s.paddingLeft) + px(s.paddingRight) + px(s.borderLeftWidth) + px(s.borderRightWidth));
+  }, [editing]);
 
   // 편집이 끝나면(Esc 취소·Enter 저장) 입력칸이 사라져 포커스가 body 로 빠졌다 — 「제목 편집」 버튼으로 돌린다(WP-813).
   const editButtonRef = useRef<HTMLButtonElement | null>(null);
@@ -278,11 +320,12 @@ export function InlineEditableTitle({
       data-testid="issue-title-input"
       className="h-8 max-w-md"
       // 표시 제목이 차지하던 폭을 최소 폭으로 — 인라인 min-width 는 max-w-md(max-width)를 이긴다(WP-2774).
-      // min(잰 폭, 100%) 로 두어 컨테이너(제목 열)보다 넓어지지 않는다 — 고정 px 만 주면 편집 중
+      // 잰 폭(글자 칸)에 좌우 padding·border(inputChrome)를 더한다 — border-box 라 빼면 글자 칸이 표시보다 약 26px 좁다(WP-2774 리뷰 2).
+      // min(…, 100%) 로 두어 컨테이너(제목 열)보다 넓어지지 않는다 — 고정 px 만 주면 편집 중
       // 창 축소·AI 옆 패널 열기로 열이 좁아질 때 입력 칸이 밖으로 넘친다(WP-2774 리뷰 1).
       // CSS 는 min-width > max-width 면 max-width 를 min-width 로 올리므로 max-width:100% 를 덧붙이는 방식은 막지 못한다.
       // 측정 0 이하면 스타일 없음 — 짧은 제목·측정 실패 때 기존 max-w-md 입력 칸 그대로.
-      style={editMinWidth > 0 ? { minWidth: `min(${editMinWidth}px, 100%)` } : undefined}
+      style={editMinWidth > 0 ? { minWidth: `min(${editMinWidth + inputChrome}px, 100%)` } : undefined}
       value={draft}
       disabled={disabled}
       onChange={(e) => setDraft(e.target.value)}
