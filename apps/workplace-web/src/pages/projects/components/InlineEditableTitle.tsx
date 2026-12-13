@@ -77,12 +77,25 @@ export function InlineEditableTitle({
 }) {
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState(title);
+  // 무엇을: 편집 진입 때 잰 표시 제목 폭 — 편집 입력 칸의 최소 폭(min-width 인라인 스타일)으로 쓴다.
+  // 왜: 입력 칸은 max-w-md(448px)로 묶여 있어 표시 제목보다 좁아져 긴 제목이 편집 중 잘렸다(WP-2774).
+  //     잰 폭은 경로마다 다르다 — 작업 상세(truncate)는 말줄임에 막힌 폭, 이슈 상세(wrap)는 본문 열 전체 폭.
+  //     0(숨은 요소·jsdom 에서 측정 실패)이면 minWidth 를 주지 않아 기존 동작 그대로다.
+  const [editMinWidth, setEditMinWidth] = useState(0);
+  // 표시 모드 텍스트 span — 편집 진입 시 이 span 이 차지하던 폭을 잰다(감싸개·연필이 아니라 제목 텍스트 자체).
+  const displayRef = useRef<HTMLSpanElement | null>(null);
+  // 무엇을: 표시 제목 실측 폭 — 잴 수 없으면(숨은 요소·jsdom) 0.
+  // 왜: 측정식이 편집 진입·저장 실패 재개 두 곳에 반복되던 것을 한 헬퍼로 모았다(WP-2774).
+  const measureDisplayWidth = () => displayRef.current?.getBoundingClientRect().width ?? 0;
   // 무엇을: Escape 직후 발생하는 blur 가 저장을 트리거하지 않도록 1회 스킵 플래그.
   // 왜: setDraft 는 비동기라 blur 핸들러가 stale 값을 보므로, ref 로 결정적으로 취소를 처리.
   const skipCommitRef = useRef(false);
 
-  // 무엇을: 편집 진입 — 현재 값으로 draft 시드.
+  // 무엇을: 편집 진입 — 현재 값으로 draft 시드하고, 표시 제목이 차지하던 폭을 입력 최소 폭으로 잰다.
+  // 왜: Esc 취소 후 재진입마다 새로 재서 이전 폭이 남지 않게(WP-2774). 저장 실패 재개는 enter() 를 거치지 않는다
+  //     (draft 를 초기화하면 입력한 제목이 사라진다) — commit 의 .then 이 max(앞 값, 새로 잰 값) 으로 잇는다.
   const enter = () => {
+    setEditMinWidth(measureDisplayWidth());
     setDraft(title);
     setEditing(true);
     onEditStart?.();
@@ -117,8 +130,15 @@ export function InlineEditableTitle({
       return;
     }
     void Promise.resolve(onSave(trimmed)).then((ok) => {
-      if (ok === false) setEditing(true);
-      else onEditEnd?.();
+      if (ok === false) {
+        // 재개는 표시 모드가 잠깐 그려지기도 전이라 ref 가 없을 수 있고(0), 409 면 옛 제목을 다시 잰다 —
+        // 둘 다 앞서 잰 폭을 잃게 해(0 이면 스타일이 통째로 없어지고, 짧은 옛 제목이면 다시 줄어들어)
+        // 사용자가 쓴 긴 초안이 잘린다. 앞 값과 새로 잰 값 중 큰 값을 유지한다(WP-2774 리뷰 2).
+        // 측정은 updater 밖에서 한 번만 — DOM 읽기는 순수 updater 로 두지 않는다(StrictMode 이중 호출 대비).
+        const remeasured = measureDisplayWidth();
+        setEditMinWidth((prev) => Math.max(prev, remeasured));
+        setEditing(true);
+      } else onEditEnd?.();
     });
   };
   // 충돌 안내 [최신 제목으로 다시 쓰기] — 입력칸을 최신 값으로 바꾼다(제목은 짧아 내 글을 따로 남기지 않는다).
@@ -193,6 +213,7 @@ export function InlineEditableTitle({
       <span className={cn('flex min-w-0 gap-1', truncated ? 'items-center' : 'items-start')}>
         {/* 말줄임(truncate)일 때만 호버로 전체 제목을 보인다 — wrap·모바일은 이미 전부(또는 3줄) 보인다(WP-2728). */}
         <span
+          ref={displayRef}
           className={cn(!commitOnBlur ? 'line-clamp-3 break-words' : wrap ? 'min-w-0 break-words' : 'truncate')}
           title={truncated ? title : undefined}
         >
@@ -256,6 +277,12 @@ export function InlineEditableTitle({
       aria-label="이슈 제목"
       data-testid="issue-title-input"
       className="h-8 max-w-md"
+      // 표시 제목이 차지하던 폭을 최소 폭으로 — 인라인 min-width 는 max-w-md(max-width)를 이긴다(WP-2774).
+      // min(잰 폭, 100%) 로 두어 컨테이너(제목 열)보다 넓어지지 않는다 — 고정 px 만 주면 편집 중
+      // 창 축소·AI 옆 패널 열기로 열이 좁아질 때 입력 칸이 밖으로 넘친다(WP-2774 리뷰 1).
+      // CSS 는 min-width > max-width 면 max-width 를 min-width 로 올리므로 max-width:100% 를 덧붙이는 방식은 막지 못한다.
+      // 측정 0 이하면 스타일 없음 — 짧은 제목·측정 실패 때 기존 max-w-md 입력 칸 그대로.
+      style={editMinWidth > 0 ? { minWidth: `min(${editMinWidth}px, 100%)` } : undefined}
       value={draft}
       disabled={disabled}
       onChange={(e) => setDraft(e.target.value)}

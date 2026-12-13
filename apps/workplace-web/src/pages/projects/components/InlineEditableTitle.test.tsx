@@ -1,7 +1,8 @@
 // InlineEditableTitle 컴포넌트 테스트 — 모바일(textarea) 경로의 200자 제한과 저장 실패 뒤 재포커스(WP-459).
 // 한글 IME 합성 이벤트(조합 Enter·꼬리 Enter·Safari 229·조합 중 Esc)는 맨 아래 describe — E2E 에서 옮김 — e2e/pages/projects/issue-title-body-edit.spec.ts
 // (실제 IME 가 아니라 E2E 도 합성 이벤트였다). 데스크톱(Input) 경로 Esc·저장 실패는 issueDetailEdit.test.tsx 가 지킨다.
-import { act, fireEvent, screen } from '@testing-library/react'
+// 표시 제목 폭 → 편집 입력 minWidth 는 「제목 편집 폭 (WP-2774)」 describe.
+import { act, fireEvent, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { toast } from 'sonner'
 import { describe, expect, it, vi } from 'vitest'
@@ -372,6 +373,130 @@ describe('InlineEditableTitle 한글 IME (WP-331)', () => {
     expect(input).toHaveValue('수정된 제목')
     fireEnterAfterImeWindow(input)
     expect(onSave).toHaveBeenCalledWith('수정된 제목')
+  })
+})
+
+// 제목 편집 입력 칸 폭(WP-2774) — 표시 모드의 텍스트 span 이 차지하던 폭을 편집 진입 때 재어 입력 minWidth 로 쓴다.
+// 잰 폭은 min(잰 폭, 100%) 로 준다 — 고정 px 만 주면 편집 중 컨테이너가 좁아지면 열 밖으로 넘긴다(WP-2774 리뷰 1).
+// jsdom 은 레이아웃이 없어(측정 0) 폭을 mock 으로 준다.
+describe('InlineEditableTitle 제목 편집 폭 (WP-2774)', () => {
+  /** jsdom 에 없는 레이아웃 — getBoundingClientRect 가 돌려줄 폭을 가진 DOMRect. */
+  const rectOf = (width: number): DOMRect =>
+    ({ width, height: 32, top: 0, left: 0, right: width, bottom: 32, x: 0, y: 0, toJSON: () => {} }) as DOMRect
+
+  /** 입력 칸에 들어가는 최소 폭 — 컨테이너 폭(100%)을 넘지 않게 min() 로 묶는다(WP-2774 리뷰 1). */
+  const minWidthOf = (width: number) => `min(${width}px, 100%)`
+
+  /** 표시 제목 텍스트 span 의 실측 폭을 mock 으로 준다 — 표시 모드가 다시 마운트되면(Esc 취소 후 재진입) 새로 불러야 한다(요소 단위 mock 은 재마운트로 사라진다). */
+  const mockDisplayWidth = (width: number) => {
+    screen.getByText('긴 제목 반복...').getBoundingClientRect = () => rectOf(width)
+  }
+
+  it('표시 제목이 차지하던 폭을 편집 입력 칸의 최소 폭으로 쓴다', async () => {
+    const user = userEvent.setup()
+    renderWithProviders(<InlineEditableTitle title="긴 제목 반복..." onSave={vi.fn()} disabled={false} />)
+    mockDisplayWidth(768)
+    await user.click(screen.getByTestId('issue-title-edit'))
+    expect(screen.getByTestId('issue-title-input').style.minWidth).toBe(minWidthOf(768))
+  })
+
+  // 짧은 제목 회귀(Review Focus 1) — 측정 0이면 minWidth 를 주지 않아 기존 max-w-md 입력 칸이 그대로다.
+  it('표시 폭을 잴 수 없으면(0) 기존 입력 칸 폭(max-w-md)을 그대로 둔다', async () => {
+    const user = userEvent.setup()
+    renderWithProviders(<InlineEditableTitle title="짧은 제목" onSave={vi.fn()} disabled={false} />)
+    await user.click(screen.getByTestId('issue-title-edit'))
+    expect(screen.getByTestId('issue-title-input').style.minWidth).toBe('')
+  })
+
+  // 편집 재진입(Review Focus 4) — Esc 로 끝낸 뒤 다시 편집하면 그때 표시 폭을 새로 잰다(제목이 바뀌었을 수 있으므로).
+  it('Esc 취소 후 다시 편집하면 그때 표시 폭을 다시 잰다', async () => {
+    const user = userEvent.setup()
+    renderWithProviders(<InlineEditableTitle title="긴 제목 반복..." onSave={vi.fn(async () => true)} disabled={false} />)
+    mockDisplayWidth(768)
+    await user.click(screen.getByTestId('issue-title-edit'))
+    expect(screen.getByTestId('issue-title-input').style.minWidth).toBe(minWidthOf(768))
+
+    // Esc 로 취소하면 표시 모드가 다시 마운트된다 — 두 번째 폭을 새로 준 뒤 재진입해 폭이 따라 갔는지 본다.
+    fireEvent.keyDown(screen.getByTestId('issue-title-input'), { key: 'Escape' })
+    mockDisplayWidth(640)
+    await user.click(screen.getByTestId('issue-title-edit'))
+    expect(screen.getByTestId('issue-title-input').style.minWidth).toBe(minWidthOf(640))
+  })
+
+  // 저장 실패 재개(WP-2774 리뷰 2) — 재측정이 앞 값보다 작아도 앞서 잰 폭을 잃지 않는다.
+  // 409 로 다시 열면 짧은 옛 제목을 다시 잰다 — 그대로 두면 사용자가 쓴 긴 초안이 잘린다.
+  it('저장 실패로 다시 열면 재측정이 좁아져도 앞서 잰 폭을 유지한다', async () => {
+    const user = userEvent.setup()
+    let width = 768
+    const spanRect = vi.spyOn(HTMLSpanElement.prototype, 'getBoundingClientRect').mockImplementation(() => rectOf(width))
+    try {
+      const onSave = vi.fn(async () => false)
+      renderWithProviders(<InlineEditableTitle title="긴 제목 반복..." onSave={onSave} disabled={false} />)
+      await user.click(screen.getByTestId('issue-title-edit'))
+      expect(screen.getByTestId('issue-title-input').style.minWidth).toBe(minWidthOf(768))
+
+      width = 640 // 저장 실패로 다시 열리는 시점에 잡힌 표시 폭(짧은 옛 제목) — 앞 값보다 작다
+      fireEvent.change(screen.getByTestId('issue-title-input'), { target: { value: '수정된 제목' } })
+      fireEvent.blur(screen.getByTestId('issue-title-input'))
+      await waitFor(() => expect(onSave).toHaveBeenCalledWith('수정된 제목'))
+      expect(screen.getByTestId('issue-title-input').style.minWidth).toBe(minWidthOf(768))
+    } finally {
+      spanRect.mockRestore()
+    }
+  })
+
+  // 저장 실패 재개(WP-2774 리뷰 2) — 표시 모드가 커밋되기 전이라 표시 span 이 아직 없으면 측정이 0이다.
+  // 0 으로 덮어쓰면 minWidth 스타일이 통째로 사라져 폭이 다시 max-w-md(448px)로 줄어든다.
+  it('저장 실패로 다시 열 때 측정이 0이어도 앞서 잰 폭을 지우지 않는다', async () => {
+    const user = userEvent.setup()
+    let width = 768
+    const spanRect = vi.spyOn(HTMLSpanElement.prototype, 'getBoundingClientRect').mockImplementation(() => rectOf(width))
+    try {
+      const onSave = vi.fn(async () => false)
+      renderWithProviders(<InlineEditableTitle title="긴 제목 반복..." onSave={onSave} disabled={false} />)
+      await user.click(screen.getByTestId('issue-title-edit'))
+      expect(screen.getByTestId('issue-title-input').style.minWidth).toBe(minWidthOf(768))
+
+      width = 0 // 표시 모드가 아직 그려지지 않아 잴 요소가 없는 때
+      fireEvent.change(screen.getByTestId('issue-title-input'), { target: { value: '수정된 제목' } })
+      fireEvent.blur(screen.getByTestId('issue-title-input'))
+      await waitFor(() => expect(onSave).toHaveBeenCalledWith('수정된 제목'))
+      expect(screen.getByTestId('issue-title-input').style.minWidth).toBe(minWidthOf(768))
+    } finally {
+      spanRect.mockRestore()
+    }
+  })
+
+  // 저장 실패 재개(WP-2774 리뷰 2) — 첫 측정이 0(측정 실패)이었다가 재개 때 잡히면 새로 잰 폭을 쓴다(max(0, m) = m).
+  it('앞 측정이 0이었다면 저장 실패 재개 때 새로 잰 폭을 반영한다', async () => {
+    const user = userEvent.setup()
+    let width = 0 // 진입 시엔 표시 span 을 못 잰 때
+    const spanRect = vi.spyOn(HTMLSpanElement.prototype, 'getBoundingClientRect').mockImplementation(() => rectOf(width))
+    try {
+      const onSave = vi.fn(async () => false)
+      renderWithProviders(<InlineEditableTitle title="긴 제목 반복..." onSave={onSave} disabled={false} />)
+      await user.click(screen.getByTestId('issue-title-edit'))
+      expect(screen.getByTestId('issue-title-input').style.minWidth).toBe('')
+
+      width = 768 // 재개 시점에 표시 모드가 그려져 제대로 잡힌 폭
+      fireEvent.change(screen.getByTestId('issue-title-input'), { target: { value: '수정된 제목' } })
+      fireEvent.blur(screen.getByTestId('issue-title-input'))
+      await waitFor(() => expect(onSave).toHaveBeenCalledWith('수정된 제목'))
+      expect(screen.getByTestId('issue-title-input').style.minWidth).toBe(minWidthOf(768))
+    } finally {
+      spanRect.mockRestore()
+    }
+  })
+
+  // 다른 호출부(Review Focus 3) — 이슈 상세는 heading·wrap 으로 감싼 제목도 측정 대상은 같은 텍스트 span.
+  it('heading·wrap 으로 감싼 제목에서도 텍스트 span 을 재서 입력 칸 폭으로 쓴다', async () => {
+    const user = userEvent.setup()
+    renderWithProviders(
+      <InlineEditableTitle title="긴 제목 반복..." onSave={vi.fn()} disabled={false} wrap heading={(c) => <h1>{c}</h1>} />,
+    )
+    mockDisplayWidth(768)
+    await user.click(screen.getByTestId('issue-title-edit'))
+    expect(screen.getByTestId('issue-title-input').style.minWidth).toBe(minWidthOf(768))
   })
 })
 
