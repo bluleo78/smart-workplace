@@ -93,6 +93,8 @@ export function IssueAttachmentStrip({
         currentUserId={currentUserId}
         isOwner={isOwner}
         layout="strip"
+        // 로딩 중 칩 한 줄 자리를 잡는다(WP-2806) — attachmentCount 는 업로드 첨부만 센다(드롭존 한도와 같은 값).
+        expectedCount={attachmentCount}
         onPreview={attachmentViewer.onPreview}
       />
       {/* 모바일(WP-2118): 드롭존이 없으므로 같은 남은 개수 힌트(1~5)·한도 도달 문구를 첨부 단추 위에 보인다.

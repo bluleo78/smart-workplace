@@ -100,7 +100,7 @@ export default function IssueDetailPage() {
   const navigate = useNavigate();
   // 개인 프로젝트 여부 판별 — 개인 프로젝트의 이슈는 풀페이지 대신 패널로 귀결시킨다.
   const project = useProject(key);
-  const issueQuery = useIssue(key, issueNumber);
+  const issueQuery = useIssue(key, issueNumber, { prefetchWorkflow: true });
   const { data, isLoading, error, refetch } = issueQuery;
   // 탭 제목 — 「{키-번호} {제목}」(WP-814). 불러오기 전에는 주소 기본값(작업 관리).
   useDocumentTitle([data && `${data.summary.projectKey}-${data.summary.number} ${data.summary.title}`]);

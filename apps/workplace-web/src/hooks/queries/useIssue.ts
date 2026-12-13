@@ -1,6 +1,6 @@
 // 이슈 단건 조회 + 수정 mutation 훅.
 
-import { queryOptions, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { type QueryClient, queryOptions, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { isAxiosError } from 'axios';
 
 import { issuesApi } from '../../api/issues';
@@ -8,6 +8,7 @@ import { handleApiError, isVersionConflictError } from '../../lib/api-error';
 import type { IssueDetailResponse, UpdateIssueRequest } from '../../types/issue';
 import { issueKeyStatusKeys } from './issueKeyStatusKeys';
 import { invalidateParentDetail } from './parentDetailInvalidation';
+import { prefetchIssueWorkflow } from './prefetchIssueWorkflow';
 import { cycleProgressKey } from './useCycles';
 import { issueKeys } from './useIssues';
 import { projectOverviewKey } from './useProjectOverview';
@@ -17,10 +18,16 @@ import { refreshStatusesIfGone } from './useProjectStatuses';
  * 이슈 상세 조회 정의(키 + 조회 함수) — useIssue 와 첫 진입 미리 요청(useInitialIssuePrefetch, WP-2074)이 같은 정의를 써서
  * 캐시 키·응답 모양이 어긋나지 않게 한다.
  */
-export function issueDetailQuery(projectKey: string, number: number) {
+export function issueDetailQuery(projectKey: string, number: number, qc?: QueryClient) {
   return queryOptions({
     queryKey: issueKeys.detail(projectKey, number),
-    queryFn: () => issuesApi.get(projectKey, number).then(r => r.data),
+    queryFn: () =>
+      issuesApi.get(projectKey, number).then(r => {
+        // WP-2806: 상세 응답 직후 워크플로우 실행을 미리 받는다 — 상세가 그려진 뒤에야 요청하면 「내 차례」 배너가 늦게 끼어들어 본문이 밀린다.
+        // 기다리지 않는다(상세 반환을 늦추지 않음). qc 를 안 준 호출자(fetchLatestIssueValues 등)는 부가 요청 없이 그대로 동작한다.
+        if (qc) void prefetchIssueWorkflow(qc, r.data.summary.id);
+        return r.data;
+      }),
   });
 }
 
@@ -39,9 +46,14 @@ function affectsCycleProgress(req: UpdateIssueRequest): boolean {
   );
 }
 
-export function useIssue(projectKey: string, number: number) {
+/**
+ * options.prefetchWorkflow — true 면 상세 응답 직후 워크플로우 실행도 미리 받는다(WP-2806). 이슈 상세 화면(IssueDetailPage)만 켠다 —
+ * 홈 위젯·개인 할 일·채팅 섹션 같은 다른 호출자는 워크플로우를 쓰지 않으니 부가 요청을 내지 않는다.
+ */
+export function useIssue(projectKey: string, number: number, options?: { prefetchWorkflow?: boolean }) {
+  const qc = useQueryClient();
   return useQuery({
-    ...issueDetailQuery(projectKey, number),
+    ...issueDetailQuery(projectKey, number, options?.prefetchWorkflow ? qc : undefined),
     enabled: !!projectKey && Number.isFinite(number),
   });
 }

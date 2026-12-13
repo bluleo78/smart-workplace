@@ -7,9 +7,9 @@ import { http, HttpResponse } from 'msw'
 import { describe, expect, test } from 'vitest'
 
 import { setRichBody } from '@/test/kits/projects/issueDetailRef'
-import { recordRequests } from '@/test/kits/projects/issueDetailStubs'
+import { issueDetailHandlers, recordRequests } from '@/test/kits/projects/issueDetailStubs'
 import { openIssueDetail } from '@/test/kits/projects/openIssueDetail'
-import { PAGE_LOAD_TIMEOUT } from '@/test/renderPage'
+import { PAGE_LOAD_TIMEOUT, renderPage } from '@/test/renderPage'
 import type { IssueDetailResponse } from '@/types/issue'
 import type { LabelSummary } from '@/types/label'
 
@@ -69,6 +69,42 @@ describe('AI 작업 단계 그룹 배선 (WP-1989)', () => {
     expect(requested).toContain('100')
     // 지금 단계 담당이 나(로그인 사용자)이므로 상세 본문 위에 「내 차례」 배너가 보인다(배선: meId=user.id).
     expect(await screen.findByTestId('issue-workflow-banner')).toBeInTheDocument()
+    // WP-2806: 상세 응답 직후 미리 받은 조회와 useIssueWorkflow 가 같은 키를 쓰므로 워크플로우 요청은 정확히 1건이다(중복 요청 없음).
+    expect(requested.filter((id) => id === '100')).toHaveLength(1)
+  })
+})
+
+describe('워크플로우 미리 받기 순서 (WP-2806)', () => {
+  test('issueDetail_workflowFetchStartsBeforeBannerObserverMounts', async () => {
+    const me = { id: 1, username: 'admin', name: '관리자', kind: 'HUMAN' as const }
+    const view = {
+      runId: 5, status: 'WAITING', revision: 1, workflowId: 3, versionNo: 2,
+      currentNode: { key: 'ask', name: '질문 답변', type: 'human_task', roleKey: null, assignees: [me], enteredAt: new Date().toISOString(), nodeRunStatus: 'ACTIVE', instructions: null },
+      outcomes: [], path: [], remainingNodeKeys: [], context: {},
+    }
+    const detailHandlers = issueDetailHandlers({ key: KEY, detail: detailWith({ id: 100 }) })
+    const page = renderPage(`/projects/${KEY}/issues/1`, {
+      handlers: [
+        http.get('/api/v1/issues/:id/workflow', () => HttpResponse.json(view)),
+        http.get('/api/v1/projects/1/workflows', () =>
+          HttpResponse.json([{ id: 3, name: 'AI 개발 흐름', enabled: true, activeVersionNo: 2, draftChanged: false }])),
+        http.get('/api/v1/workflows/3/versions/2', () => HttpResponse.json({}, { status: 404 })),
+        ...detailHandlers,
+      ],
+    })
+    // 캐시 이벤트를 렌더 직후(상세 응답 전)에 구독한다 — 워크플로우 조회의 「처음 관찰자가 붙는 순간」 상태를 기록한다.
+    // 미리 받기가 있으면 그 순간 이미 요청이 나가 있거나(fetching) 값이 있다. 없으면 관찰자가 붙은 뒤에야 요청이 시작돼 idle 이다.
+    const stateAtFirstObserver: Array<{ fetchStatus: string; hasData: boolean }> = []
+    page.queryClient.getQueryCache().subscribe((event) => {
+      const key = event.query.queryKey
+      if (key[0] !== 'issue-workflow' || key[1] !== 100) return
+      if (event.type === 'observerAdded' && stateAtFirstObserver.length === 0) {
+        stateAtFirstObserver.push({ fetchStatus: event.query.state.fetchStatus, hasData: event.query.state.data !== undefined })
+      }
+    })
+    expect(await screen.findByTestId('issue-workflow-banner', {}, { timeout: PAGE_LOAD_TIMEOUT })).toBeInTheDocument()
+    expect(stateAtFirstObserver).toHaveLength(1)
+    expect(stateAtFirstObserver[0].fetchStatus === 'fetching' || stateAtFirstObserver[0].hasData).toBe(true)
   })
 })
 

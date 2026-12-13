@@ -31,7 +31,7 @@ export function startInitialIssuePrefetch(queryClient: QueryClient, pathname: st
   // 상세 주소가 아니면 done 을 세우지 않는다 — /login 에서 시작해 상세로 이동하는 경우처럼 나중 호출(셸 훅)이 요청할 수 있어야 한다.
   if (!target) return;
   done = true;
-  const query = issueDetailQuery(target.projectKey, target.number);
+  const query = issueDetailQuery(target.projectKey, target.number, queryClient);
   // 재시도는 앱 전역 정책(shouldRetryQuery — 5xx·네트워크 1회) 그대로 둔다 — 청크가 먼저 와 페이지의 useIssue 가 이 진행 중 요청에 붙으면
   // 이 요청의 재시도 설정을 따르므로, 여기서 재시도를 끄면 일시 5xx 에 페이지가 재시도 없이 오류 화면을 낸다.
   void queryClient.prefetchQuery(query).then(() => {

@@ -6,12 +6,17 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { resetInitialIssuePrefetchForTest, startInitialIssuePrefetch } from './useInitialIssuePrefetch'
 
 const fetcher = vi.fn()
+const passedQc: unknown[] = []
 vi.mock('./queries/useIssue', () => ({
-  issueDetailQuery: (projectKey: string, number: number) => ({
-    queryKey: ['issue-test', projectKey, number],
-    queryFn: () => fetcher(projectKey, number),
-    retry: false,
-  }),
+  issueDetailQuery: (projectKey: string, number: number, qc?: unknown) => {
+    // 세 번째 인자(qc)를 기록해 첫 주소 미리 받기가 클라이언트를 넘기는지(워크플로우 prefetch 용) 단언한다(WP-2806).
+    passedQc.push(qc)
+    return {
+      queryKey: ['issue-test', projectKey, number],
+      queryFn: () => fetcher(projectKey, number),
+      retry: false,
+    }
+  },
 }))
 
 function newClient() {
@@ -21,6 +26,7 @@ function newClient() {
 beforeEach(() => {
   resetInitialIssuePrefetchForTest()
   fetcher.mockReset()
+  passedQc.length = 0
   window.history.pushState({}, '', '/')
 })
 
@@ -33,6 +39,8 @@ describe('startInitialIssuePrefetch', () => {
     startInitialIssuePrefetch(client)
     await vi.waitFor(() => expect(client.getQueryData(['issue-test', 'WP', 7])).toEqual({ ok: true }))
     expect(fetcher).toHaveBeenCalledTimes(1)
+    // 워크플로우 미리 받기를 위해 queryClient 를 issueDetailQuery 에 넘긴다(WP-2806)
+    expect(passedQc).toContain(client)
   })
 
   it('startInitialIssuePrefetch_noopOffDetailPath', () => {

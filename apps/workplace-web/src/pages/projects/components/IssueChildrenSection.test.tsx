@@ -126,7 +126,7 @@ describe('IssueChildrenSection — WP-1820 조회 실패 뒤 다시 시도', () 
     expect(screen.queryByTestId('children-closed-load-error')).toBeNull()
   })
 
-  it('WP-1820 첫 진입 로딩 중에는 실패 전이라 「로딩 중…」을 보인다', async () => {
+  it('WP-1820 첫 진입 로딩 중에는 실패 전이라 실패 안내 없이 불러오는 중 스켈레톤을 보인다', async () => {
     const { promise, release } = gate()
     renderSection(() => [child(10, 'TODO', '하위')], {
       parentTypeName: 'TASK',
@@ -137,7 +137,8 @@ describe('IssueChildrenSection — WP-1820 조회 실패 뒤 다시 시도', () 
         }),
       ],
     })
-    expect(await screen.findByText('로딩 중…')).toBeInTheDocument()
+    expect(await screen.findByRole('status', { name: '하위 이슈 불러오는 중' })).toBeInTheDocument()
+    expect(screen.queryByText('로딩 중…')).toBeNull()
     expect(screen.queryByTestId('children-load-error')).toBeNull()
     await act(async () => { release() })
     expect(await screen.findByTestId('child-row-10')).toBeInTheDocument()
@@ -367,5 +368,109 @@ describe('IssueChildrenSection — 잘린 제목 툴팁(WP-2776)', () => {
   it('하위 제목 링크에 전체 제목을 title 로 단다', async () => {
     renderSection(() => [child(20, 'TODO', '아주 긴 하위 이슈 제목')], { parentTypeName: 'TASK' })
     expect(await screen.findByRole('link', { name: '아주 긴 하위 이슈 제목' })).toHaveAttribute('title', '아주 긴 하위 이슈 제목')
+  })
+})
+
+// WP-2806 — 하위 목록이 도착하기 전 열린 하위 수(childCount - childDoneCount)만큼 행 높이를, 끝난 하위가 있으면 「완료 n건」 줄 자리를 잡아 아래 활동·추가 폼이 밀리지 않게 한다.
+describe('IssueChildrenSection — 로딩 자리(WP-2806)', () => {
+  it('childCount=3 이면 응답 전에 스켈레톤 3행이 있고, 응답이 오면 사라지고 행 3개가 나온다', async () => {
+    const { promise, release } = gate()
+    renderSection(() => [child(1), child(2), child(3)], {
+      parentTypeName: 'TASK',
+      extra: [
+        http.get(CHILDREN, async () => {
+          await promise
+          return undefined
+        }),
+      ],
+    })
+    const skeleton = await screen.findByRole('status', { name: '하위 이슈 불러오는 중' })
+    expect(skeleton).toHaveAttribute('aria-busy', 'true')
+    expect(skeleton.querySelectorAll('[data-slot="skeleton"]')).toHaveLength(3)
+    await act(async () => { release() })
+    expect(await screen.findByTestId('child-row-1')).toBeInTheDocument()
+    expect(screen.getByTestId('child-row-2')).toBeInTheDocument()
+    expect(screen.getByTestId('child-row-3')).toBeInTheDocument()
+    expect(screen.queryByRole('status', { name: '하위 이슈 불러오는 중' })).toBeNull()
+  })
+
+  /** 응답을 쥐고 스켈레톤을 띄운다 — 개수만 다르게 준다. */
+  async function renderLoading(childCount: number, childDoneCount: number) {
+    const { promise, release } = gate()
+    renderSection(() => [child(1)], {
+      parentTypeName: 'TASK',
+      childCount,
+      childDoneCount,
+      extra: [
+        http.get(CHILDREN, async () => {
+          await promise
+          return undefined
+        }),
+      ],
+    })
+    return { release }
+  }
+
+  it('열린 하위만 센다 — childCount 10·완료 9 면 행 1개 + 「완료 n건」 줄 자리', async () => {
+    const { release } = await renderLoading(10, 9)
+    const skeleton = await screen.findByRole('status', { name: '하위 이슈 불러오는 중' })
+    expect(within(skeleton).getAllByTestId('children-skeleton-row')).toHaveLength(1)
+    expect(within(skeleton).getByTestId('children-skeleton-closed')).toBeInTheDocument()
+    await act(async () => { release() })
+  })
+
+  it('끝난 하위가 없으면(3·0) 행 3개만 있고 완료 줄 자리는 없다', async () => {
+    const { release } = await renderLoading(3, 0)
+    const skeleton = await screen.findByRole('status', { name: '하위 이슈 불러오는 중' })
+    expect(within(skeleton).getAllByTestId('children-skeleton-row')).toHaveLength(3)
+    expect(within(skeleton).queryByTestId('children-skeleton-closed')).toBeNull()
+    await act(async () => { release() })
+  })
+
+  it('전부 끝났으면(3/3) 행 없이 「완료 n건」 줄 자리만 잡는다', async () => {
+    const { release } = await renderLoading(3, 3)
+    const skeleton = await screen.findByRole('status', { name: '하위 이슈 불러오는 중' })
+    expect(within(skeleton).queryAllByTestId('children-skeleton-row')).toHaveLength(0)
+    expect(within(skeleton).getByTestId('children-skeleton-closed')).toBeInTheDocument()
+    await act(async () => { release() })
+  })
+
+  it('childCount 가 많아도 스켈레톤은 5행까지만 잡는다', async () => {
+    const { promise, release } = gate()
+    renderSection(() => [child(1)], {
+      parentTypeName: 'TASK',
+      childCount: 40,
+      childDoneCount: 0,
+      extra: [
+        http.get(CHILDREN, async () => {
+          await promise
+          return undefined
+        }),
+      ],
+    })
+    const skeleton = await screen.findByRole('status', { name: '하위 이슈 불러오는 중' })
+    expect(skeleton.querySelectorAll('[data-slot="skeleton"]')).toHaveLength(5)
+    await act(async () => { release() })
+  })
+
+  it('childCount=0 이면 로딩 중에 아무것도 그리지 않는다', async () => {
+    const { promise, release } = gate()
+    const { container } = renderSection(() => [], {
+      parentTypeName: 'TASK',
+      childCount: 0,
+      childDoneCount: 0,
+      extra: [
+        http.get(CHILDREN, async () => {
+          await promise
+          return undefined
+        }),
+      ],
+    })
+    // 섹션 머리(헤딩)가 그려진 뒤에도 스켈레톤·「로딩 중…」은 없다.
+    expect(await screen.findByRole('heading', { name: '하위 태스크' })).toBeInTheDocument()
+    expect(screen.queryByRole('status')).toBeNull()
+    expect(screen.queryByText('로딩 중…')).toBeNull()
+    expect(container.querySelector('[data-slot="skeleton"]')).toBeNull()
+    await act(async () => { release() })
   })
 })
