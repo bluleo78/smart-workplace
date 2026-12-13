@@ -375,6 +375,22 @@ describe('본문 인라인 수정 (#117)', () => {
   })
 })
 
+describe('긴 본문 렌더 지연 (WP-2803)', () => {
+  test('긴_본문_이슈도_결국_본문과_편집_단추가_나오고_스켈레톤은_남지_않는다', async () => {
+    await openEditable({ body: `긴 본문 시작 ${'가'.repeat(2100)}` })
+    expect(await screen.findByText(/긴 본문 시작/)).toBeInTheDocument()
+    expect(await screen.findByRole('button', { name: '본문 편집' })).toBeInTheDocument()
+    expect(screen.queryByRole('status', { name: '본문 불러오는 중' })).not.toBeInTheDocument()
+  })
+
+  test('짧은_본문은_지연_없이_본문이_바로_있다', async () => {
+    await openEditable({ body: '짧은 본문 확인' })
+    expect(screen.getByText('짧은 본문 확인')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: '본문 편집' })).toBeInTheDocument()
+    expect(screen.queryByRole('status', { name: '본문 불러오는 중' })).not.toBeInTheDocument()
+  })
+})
+
 describe('본문 초안 — SPA 이탈 뒤 뒤로 가기 재진입 (#824)', () => {
   // beforeunload 로 못 막는 SPA 내부 이동(브레드크럼 링크 이탈 → 뒤로 가기)에서도 자동 저장된 초안으로 작업을 복구한다.
   // E2E 에서 옮김 — e2e/pages/projects/issue-title-body-edit.spec.ts (jsdom 세션 히스토리가 실제 뒤로 가기를 재현한다).

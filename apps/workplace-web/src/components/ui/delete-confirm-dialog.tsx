@@ -43,10 +43,14 @@ interface BaseProps {
   'data-help'?: string;
 }
 
-/** 트리거 모드(트리거 버튼이 연다) 또는 controlled 모드(모바일 액션 시트처럼 트리거 밖에서 연다, WP-223) — 둘 중 하나만. */
+/**
+ * 트리거 모드(트리거 버튼이 연다) 또는 controlled 모드(모바일 액션 시트처럼 트리거 밖에서 연다, WP-223).
+ * 트리거 모드도 open·onOpenChange 를 함께 줄 수 있다(WP-2803) — 열림 상태를 호출부가 알아야 하지만(열릴 때만 문구를 계산)
+ * 닫을 때 포커스를 트리거로 돌려주는 Radix 동작은 그대로 쓰고 싶은 경우.
+ */
 type DeleteConfirmDialogProps = BaseProps & (
   | { trigger: ReactNode; open?: never; onOpenChange?: never }
-  | { trigger?: never; open: boolean; onOpenChange: (open: boolean) => void }
+  | { trigger?: ReactNode; open: boolean; onOpenChange: (open: boolean) => void } // open·onOpenChange 는 짝으로만(한쪽만 주면 닫히지 않는 창이 된다)
 );
 
 export function DeleteConfirmDialog({

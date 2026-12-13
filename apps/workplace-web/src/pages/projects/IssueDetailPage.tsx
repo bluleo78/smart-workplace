@@ -40,7 +40,7 @@ import type { ShareTarget } from '@/lib/shareTarget';
 import { cn } from '@/lib/utils';
 
 import { AgentWorkCard } from '../../components/issue/agentWork/AgentWorkCard';
-import { InlineEditableBody } from '../../components/issue/InlineEditableBody';
+import { DeferredBody } from '../../components/issue/DeferredBody';
 import { IssueInstantContextCard } from '../../components/issue/IssueInstantContextCard';
 import { IssueTypeSelectPopover, type ParentLink } from '../../components/issueTypes/IssueTypeSelectPopover';
 import { MobileSheetShell } from '../../components/mobile/MobileSheetShell';
@@ -702,7 +702,8 @@ export default function IssueDetailPage() {
               {/* 본문 섹션 — 본문 + 첨부. 섹션 레이블 "본문" = 디자인 시스템 heading-group(H4) 토큰. */}
               <section aria-label="본문" className="space-y-2">
                 <h2 className="text-base leading-6 font-medium">본문</h2>
-                <InlineEditableBody
+                {/* 긴 본문은 첫 페인트 뒤에 마운트(WP-2803) — 짧은 본문은 바로 InlineEditableBody. */}
+                <DeferredBody
                   body={body}
                   onSave={(b) => patch({ body: b, version: versioned.baseVersion('body') })}
                   conflict={versioned.conflict('body')}
