@@ -346,9 +346,10 @@ describe('회차 스냅숏 재사용 막기(WP-2686)', () => {
     await waitFor(() => expect(screen.queryByTestId('event-note-pick')).not.toBeInTheDocument())
     expect(location()).toBe('/calendar?eventId=5')
     // 다시 찾는 동작은 한 번뿐이다(무한 재조회 없음) — 같은 일정이라 캐시로 바로 열리면 0회, 딥링크 조회(staleTime 0)가 다시
-    // 서버로 가면 1회다(그래도 마스터로 갈린다). 둘 다 정상이라 「0회 또는 1회」 모두 허용하고, 둘 다 넘으면 되풀이 조회다.
+    // 서버로 가면 1회, 다시 열린 편집 창의 상세 조회(WP-2791, staleTime 0)가 한 번 더 가면 2회다(그래도 마스터로 갈린다).
+    // 셋 다 정상이라 「최대 2회」까지 허용하고, 그보다 많으면 되풀이 조회다(WP-2789·WP-2791 머지가 겹쳐 풀테스트에서 드러났다).
     await settleQuietly()
-    expect(detailGets).toBeLessThanOrEqual(detailAfterOpen + 1)
+    expect(detailGets).toBeLessThanOrEqual(detailAfterOpen + 2)
   })
 
   // 리뷰 4(WP-2686 · PR #2621) — 회차 목록 조회가 일시 실패해도 창은 마스터로 떠야 하고(기록이 없으면 needFetch 가 꺼지지 않아 창이 안 뜬다),
