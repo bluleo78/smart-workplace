@@ -824,3 +824,36 @@ test.describe('알림 위젯 — 터치 태블릿(≥1024px) 오터치 방지', 
     await expect.poll(() => page.url()).not.toBe(before)
   })
 })
+
+// ── 알림 위젯 포커스 복구 (WP-2781) ───────────────────────────────────────────
+// 실제 브라우저에서 키보드로 「읽음」을 눌러 행이 빠질 때 포커스가 body 로 떨어지지 않고 같은 자리 행 링크로 이어지는지 본다(@input).
+// 세부 경우(마지막 행·빈 상태·실패·위젯 밖 재조회)는 src/pages/home/homeWidgetDashboard.test.tsx 가 지킨다.
+test('알림 위젯 — 가운데 행 「읽음」을 키보드로 누르면 포커스가 다음 행 링크로 옮겨 간다 (WP-2781)', { tag: '@input' }, async ({
+  authenticatedPage: page,
+}) => {
+  await mockWidgets(page)
+  const reads = new Set<number>()
+  const titles = ['첫째 알림', '둘째 알림', '셋째 알림']
+  const list = (): NotificationResponse[] =>
+    titles.map((issueTitle, i) => ({ ...notifications()[0], id: 41 + i, issueId: 41 + i, issueNumber: 41 + i, issueTitle, read: reads.has(41 + i) }))
+  // 읽음 요청을 기억해 다음 목록 조회에서 그 알림을 읽음으로 돌려준다 — 서버처럼 재조회로 행이 빠진다.
+  await page.route(
+    (url) => url.pathname === '/api/v1/notifications',
+    (route) => (route.request().method() === 'GET' ? route.fulfill({ json: list() }) : route.fallback()),
+  )
+  await page.route(
+    (url) => /^\/api\/v1\/notifications\/\d+\/read$/.test(url.pathname),
+    (route) => {
+      reads.add(Number(new URL(route.request().url()).pathname.split('/')[4]))
+      return route.fulfill({ status: 204 })
+    },
+  )
+  await mockApi(page, 'GET', '/api/v1/me/dashboard', layout(['notifications']))
+  await page.goto('/')
+  const acks = page.getByTestId('dash-notif-ack')
+  await expect(acks).toHaveCount(3)
+  await acks.nth(1).focus()
+  await page.keyboard.press('Enter')
+  await expect(page.getByRole('link', { name: /알림 열기: .*둘째 알림/ })).toHaveCount(0)
+  await expect(page.getByRole('link', { name: /알림 열기: .*셋째 알림/ })).toBeFocused()
+})
