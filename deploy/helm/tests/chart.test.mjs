@@ -107,11 +107,25 @@ test('agentPluginVersion 은 api 의 AGENT_PLUGIN_VERSION 으로 들어가고, �
 });
 
 test('api.aiTimeouts 는 api 의 WORKPLACE_AI_TIMEOUT_OVERRIDES 로 키 정렬해 이어 들어가고, 비면 환경변수를 두지 않는다 (WP-2111)', () => {
-  const r = render('-f', IMAGES, '--set', 'api.aiTimeouts.WORK_PROFILE=3m', '--set', 'api.aiTimeouts.HOME_PRIORITY_CLASSIFY=90s');
+  // 운영 values 의 aiTimeouts 와 섞이지 않게 --set-json 으로 맵 전체를 바꾼다.
+  const r = render('-f', IMAGES, '--set-json', 'api.aiTimeouts={"WORK_PROFILE":"3m","HOME_PRIORITY_CLASSIFY":"90s"}');
   assert.ok(r.ok, r.err);
   assert.match(docs(r.out).get('Deployment/api'),
     /- name: WORKPLACE_AI_TIMEOUT_OVERRIDES\n\s+value: "HOME_PRIORITY_CLASSIFY=90s,WORK_PROFILE=3m"/);
-  assert.doesNotMatch(BASE_DOCS.get('Deployment/api'), /WORKPLACE_AI_TIMEOUT_OVERRIDES/);
+  // 운영 values 는 aiTimeouts 를 채워 두므로(WP-2800) "비어 있는" 경우는 null 로 비워서 확인한다.
+  const empty = render('-f', IMAGES, '--set', 'api.aiTimeouts=null');
+  assert.ok(empty.ok, empty.err);
+  assert.doesNotMatch(docs(empty.out).get('Deployment/api'), /WORKPLACE_AI_TIMEOUT_OVERRIDES/);
+});
+
+test('운영 values 의 api.aiTimeouts 가 mimo 지연 대응 8개 값으로 렌더된다 (WP-2800)', () => {
+  // 12-11 부터 mimo 단발 호출이 느려져(p90 20초 → 80~120초) 코드 기본 상한에서 호출이 끊긴다 — 운영 상한을 올린 값이
+  // 키 알파벳 순 한 문자열로 api 에 들어가는지 정확히 고정한다(JUnit AiCallTimeoutsTest 가 같은 문자열을 파서로 읽는다).
+  const expected = 'DRIVE_SUMMARIZE=180s,HOME_PRIORITY_CLASSIFY=300s,MAIL_ANALYZE_CONTENT=300s,'
+    + 'MAIL_ANALYZE_PERSONAL=300s,MAIL_CLASSIFY_BATCH=300s,PROJECT_STATUS=300s,WIKI_SUMMARIZE=180s,WORK_PROFILE=480s';
+  // BASE 는 운영 values 위에 얹은 정상 렌더라 따로 렌더하지 않고 그 결과를 쓴다.
+  assert.match(BASE_DOCS.get('Deployment/api'),
+    new RegExp(`- name: WORKPLACE_AI_TIMEOUT_OVERRIDES\\n\\s+value: "${expected}"`));
 });
 
 test('api.aiTimeouts 값에 단위가 없으면 렌더가 실패한다 (WP-2111)', () => {
