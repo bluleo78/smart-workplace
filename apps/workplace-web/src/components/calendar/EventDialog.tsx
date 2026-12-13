@@ -45,6 +45,7 @@ import { Textarea } from '@/components/ui/textarea'
 import { calendarKeys } from '@/hooks/queries/calendarKeys'
 import { useCalendarEvent } from '@/hooks/queries/useCalendarEvent'
 import {
+  changeCount,
   useInviteAttendees,
   useRemoveAttendee,
 } from '@/hooks/queries/useCalendarMutations'
@@ -54,7 +55,7 @@ import { useEventNote, useLinkEventNote, useUnlinkEventNote } from '@/hooks/quer
 import { useAuth } from '@/hooks/useAuth'
 import { noOtherDialogCovers } from '@/hooks/useDialogFocusRestore'
 import { useMountAfterPaint } from '@/hooks/useMountAfterPaint'
-import { isNotFoundOrForbiddenError } from '@/lib/api-error'
+import { apiErrorStatus, isNotFoundOrForbiddenError } from '@/lib/api-error'
 import { editOutlookGuard, hasWritableOutlook, INVITED_CALENDAR_LABEL, isOutlookCalendar, recurrenceCalendarSwitch, worksCalendarId } from '@/lib/calendar'
 // 폼 스키마·요청 조립·편집 가능 판정은 @/lib/calendarEventForm 의 순수 함수(WP-412)
 import {
@@ -216,20 +217,45 @@ export function EventDialog({
   // 한 열림에서 한 번만 처리한다(표식) — 호출부 onOpenChange 가 매 렌더 새 참조라 effect 가 다시 돌아,
   // 무효화→재조회→새 오류로 이어지는 되풀이가 라우터 닫힘 전이(startTransition)를 밀어 창이 닫히지 않았다.
   // 토스트 id 로 같은 안내가 중복해 뜨지 않는다. 대화상자 안에서 직접 삭제한 뒤엔 open 이 false 라 여기 안 걸린다.
+  // 리뷰 후속 1 — 같은 키에 남은 지난 열림의 404·403 은 이번 재조회가 끝나기 전 첫 렌더에서부터 isError 여서
+  // 재조회가 끝나기 전에 닫혔다. 재조회가 끝난 오류(isFetching 아님)이자 이번 열림 시각 이후에 난 오류만 처리한다.
+  // 리뷰 후속 2 — 이번 열림에서 내가 만든 변경(저장·참석자·RSVP) 뒤에 온 403 은 그 변경이 원인이라(예: 내 참석을 지운 뒤)
+  // 「찾을 수 없거나 접근 권한이 없습니다」 안내를 띄우지 않고 조용히 닫는다 — 방금 한 일이 잘못된 것처럼 보이지 않게.
+  // 목록 무효화는 그대로 둬 내 목록에서 빠지게 한다.
   const notFoundHandledRef = useRef(false)
+  /** 이번 열림의 시작 시각 — 지난 열림의 캐시 오류(이보다 오래됨)와 이번 재조회의 오류를 가른다(WP-2791 리뷰 후속 1). */
+  const openedAtRef = useRef(0)
+  /** 열림 순간까지 쌓인 캘린더 쓰기 뮤테이션 수 — 이보다 많아졌으면 이번 열림에서 내가 만든 변경이 있다(리뷰 후속 2). */
+  const changeCountAtOpenRef = useRef(0)
   useEffect(() => {
-    if (!open) {
-      // 닫힌 동안 표식을 비워 다음 열림에서 다시 처리한다.
-      notFoundHandledRef.current = false
+    if (open) {
+      openedAtRef.current = Date.now()
+      changeCountAtOpenRef.current = changeCount(queryClient)
       return
     }
+    // 닫힌 동안 표식을 비워 다음 열림에서 다시 처리한다.
+    openedAtRef.current = 0
+    notFoundHandledRef.current = false
+  }, [open, queryClient])
+  // 리뷰 후속 1 — 재조회가 끝난 오류(isFetching 아님)이자 이번 열림 시각 이후에 난 오류만 처리한다.
+  useEffect(() => {
+    if (!open) return
     if (!(isEdit && detailQuery.isError && isNotFoundOrForbiddenError(detailQuery.error))) return
+    if (detailQuery.isFetching) return // 재조회가 아직 끝나지 않았다
+    if (detailQuery.errorUpdatedAt < openedAtRef.current) return // 지난 열림의 캐시 오류다
     if (notFoundHandledRef.current) return
     notFoundHandledRef.current = true
-    toast.error('일정을 찾을 수 없거나 접근 권한이 없습니다', { id: 'calendar-event-not-found' })
+    // 리뷰 후속 2 — 403 이고 이번 열림에서 내가 만든 변경이 있을 때만 안내를 뺀다(방금 한 일이 잘못된 것처럼 보이지 않게 —
+    // 예: RSVP 거절로 권한이 사라짐). 404 는 언제나 안내한다 — 내 변경으로 일정을 지울 수 없고(삭제는 확인 대화상자 경로가
+    // open 을 먼저 끈다), 남이 지운 404 를 조용히 닫으면 이유를 알 수 없다.
+    const suppressToast =
+      apiErrorStatus(detailQuery.error) === 403 && changeCount(queryClient) > changeCountAtOpenRef.current
+    if (!suppressToast) {
+      toast.error('일정을 찾을 수 없거나 접근 권한이 없습니다', { id: 'calendar-event-not-found' })
+    }
     void queryClient.invalidateQueries({ queryKey: calendarKeys.all })
     onOpenChange(false)
-  }, [open, isEdit, detailQuery.isError, detailQuery.error, queryClient, onOpenChange])
+  }, [open, isEdit, detailQuery.isError, detailQuery.error, detailQuery.isFetching, detailQuery.errorUpdatedAt, queryClient, onOpenChange])
   // detailEvent 가 있으면 그것을, 없으면 prop event 를 사용 (생성 모드 / 로딩 중).
   // 시각은 누른 회차(목록 이벤트)에서 — 반복 일정의 상세는 시리즈 마스터라, 그대로 쓰면 11/6 회차를 눌러도 첫 회차 날짜가 보였다(WP-708).
   const eventWithDetail =
