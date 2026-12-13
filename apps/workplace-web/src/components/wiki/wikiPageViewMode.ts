@@ -60,3 +60,11 @@ export function trackConfirmedLoad(
   if (!prev.confirmed && isConfirmedLoad(i)) return { pageId: i.pageId, confirmed: true }
   return prev
 }
+
+/**
+ * 에디터 마운트를 미룰지(WP-2790) — 미룬 노트(useDeferredValue)가 아직 비어 있을 때만 참이다(노트가 없던 상태의 첫 도착).
+ * 이미 노트를 그리던 중 다른 노트로 바뀌면 미룬 값이 이전 노트라 거짓 — skeleton 이 끼면서 이전 에디터가 내려가 깜박이지 않게 한다.
+ */
+export function holdEditorMount(deferredPageId: number | null | undefined): boolean {
+  return deferredPageId == null
+}
