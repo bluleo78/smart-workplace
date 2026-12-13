@@ -49,3 +49,36 @@ test('접속자 상태·문서 리스너·스크롤 고정처럼 전역 상태�
     expect(created.names).not.toContain(skipped)
   }
 })
+
+test('이미 데워졌으면(실제 에디터가 먼저 떴으면) 에디터를 만들지 않는다', async () => {
+  const { markEditorWarm } = await import('./wikiEditorWarmState')
+  markEditorWarm()
+  const { warmWikiEditor } = await import('./wikiEditorWarmup')
+  warmWikiEditor()
+  expect(created.count).toBe(0)
+})
+
+test('덥힌 뒤 document.head 와 document 리스너에 흔적이 남지 않는다', async () => {
+  const headBefore = document.head.innerHTML
+  const added: string[] = []
+  const removed: string[] = []
+  const add = vi.spyOn(document, 'addEventListener').mockImplementation((type: string) => void added.push(type))
+  const remove = vi.spyOn(document, 'removeEventListener').mockImplementation((type: string) => void removed.push(type))
+  // head 를 실물로 받으면서 기록한다 — 덥히기 내용(페이지 스타일)이 WikiHtmlScope 의 범위 <style> 주입 경로를 실제로 탔는지 봐야
+  // 「흔적 없음」 단언이 의미가 있다(주입 경로를 안 탄 채로 통과하던 빈 단언을 막는다, WP-2790 리뷰).
+  const observer = new MutationObserver(() => {})
+  observer.observe(document.head, { childList: true })
+  const { warmWikiEditor } = await import('./wikiEditorWarmup')
+  warmWikiEditor()
+  const headRecords = observer.takeRecords()
+  observer.disconnect()
+  add.mockRestore()
+  remove.mockRestore()
+  // 범위 <style> 이 head 에 한 번은 들어갔다 — 안 들어갔다면 덥히기 내용이 경로를 못 탄 것이니 실패로 안다.
+  const styleAppended = headRecords.some((r) => [...r.addedNodes].some((n) => n instanceof HTMLStyleElement && n.hasAttribute('data-wiki-html-scope-style')))
+  expect(styleAppended).toBe(true)
+  // 넣었어도 에디터를 버릴 때 치운다(head 가 처음과 끝에 같다).
+  expect(document.head.innerHTML).toBe(headBefore)
+  // 리스너는 거둔 것과 남긴 것이 같다(종류별 개수가 같다).
+  for (const type of new Set(added)) expect(removed.filter((t) => t === type).length).toBe(added.filter((t) => t === type).length)
+})

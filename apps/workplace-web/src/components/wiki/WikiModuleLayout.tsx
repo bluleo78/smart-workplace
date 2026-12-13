@@ -14,7 +14,11 @@ import { norm } from '@/lib/mobile/routes'
 import { MOBILE_TABS } from '@/lib/mobile/tabs'
 import { writeWikiLastVisited } from '@/lib/wikiLastVisited'
 
+import { isEditorWarm } from './wikiEditorWarmState'
 import { WikiSidebar } from './WikiSidebar'
+
+/** 덥히기를 시작하는 데 필요한 최소 한가한 시간(ms) — 이보다 모자라면 다음 한가한 때로 미룬다(WP-2790). */
+const WARM_MIN_IDLE_MS = 30
 
 /**
  * 위키 모듈 레이아웃 — 좌측 스페이스/페이지 트리 + Outlet(에디터/뷰).
@@ -60,16 +64,27 @@ function WikiListScreenContext() {
 /**
  * 노트 화면에 들어오면 한가할 때 에디터 코드를 한 번 덥힌다(WP-2790) — 첫 노트 열기 클릭에 붙던 TipTap·ProseMirror 첫 실행 비용을 클릭 밖으로 옮긴다.
  * requestIdleCallback 이 없는 환경(Safari·jsdom)에서는 건너뛰고, 화면을 떠나면 예약을 취소한다. 덥히기 실패는 노트 열기에 영향이 없다.
+ * 이미 데워졌으면(실제 에디터가 떠 있음 포함) 건너뛰고, 남은 한가한 시간이 모자라면 다음 한가한 때로 미룬다 — 편집 중 긴 작업을 만들지 않게.
  */
 function useWarmWikiEditorWhenIdle() {
   useEffect(() => {
     if (typeof window.requestIdleCallback !== 'function') return
     // 화면을 떠난 뒤에 import 가 끝나도 덥히지 않는다 — 떠난 뒤 다른 화면에서 에디터를 만들지 않게.
     let cancelled = false
+    let id = 0
     // timeout 을 주지 않는다 — 바빠도 정해진 시각에 강제로 도는 것이 덥히기가 막으려는 긴 작업이다. 한가할 때가 오지 않으면 덥히지 않는다.
-    const id = window.requestIdleCallback(() => {
+    const schedule = () => {
+      id = window.requestIdleCallback(run)
+    }
+    const run = (deadline: IdleDeadline) => {
+      if (isEditorWarm()) return
+      if (deadline.timeRemaining() < WARM_MIN_IDLE_MS) {
+        schedule()
+        return
+      }
       void import('./wikiEditorWarmup').then((m) => { if (!cancelled) m.warmWikiEditor() }).catch(() => {})
-    })
+    }
+    schedule()
     return () => {
       cancelled = true
       window.cancelIdleCallback(id)

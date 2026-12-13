@@ -3,8 +3,7 @@ import * as Y from 'yjs'
 
 import { NOTE_BODY_CLASS } from '../../lib/bodyFontSize'
 import { wikiEditorExtensions } from './wikiEditorExtensions'
-
-let warmed = false
+import { isEditorWarm, markEditorWarm } from './wikiEditorWarmState'
 
 /**
  * 덥히기 에디터에서 뺄 확장 — 접속자 상태(awareness)·문서 리스너·스크롤 고정·링크 칩 조회처럼 화면·전역 상태에 닿는 것들(WP-2790 리뷰).
@@ -18,8 +17,8 @@ const WARM_SKIP_EXTENSIONS = new Set(['wikiPresenceCursors', 'wikiAiMarkers', 'w
  * 동기화 문서는 빈 Y.Doc(서버 연결 없음), 화면 상태를 쥔 확장(멘션·슬래시·표 단축키)은 빈 확장으로 대신한다.
  */
 export function warmWikiEditor(): void {
-  if (warmed) return
-  warmed = true
+  if (isEditorWarm()) return
+  markEditorWarm()
   const host = document.createElement('div')
   host.setAttribute('aria-hidden', 'true')
   host.inert = true
@@ -36,7 +35,11 @@ export function warmWikiEditor(): void {
       extensions: wikiEditorExtensions({ doc, awareness: null, mention: stub('warmMention'), slash: stub('warmSlash'), tableShortcuts: stub('warmTable') })
         .filter((e) => !WARM_SKIP_EXTENSIONS.has(e.name)),
     })
-    editor.commands.setContent('<h1>a</h1><h2>b</h2><p>c <strong>d</strong> <em>e</em></p><ul><li><p>f</p></li></ul><ol><li><p>g</p></li></ol>')
+    // 페이지 스타일 노드까지 넣어 덥힌다(WP-2790 리뷰) — WikiHtmlScope 가 head 에 범위 <style> 을 넣었다 빼는 경로,
+    // 페이지 스타일 칩 NodeView 도 화면 없이 한 번 그려진다. 노트에 페이지 스타일이 있을 때 첫 열기 비용이 클릭 밖으로 옮겨진다.
+    editor.commands.setContent(
+      '<style data-wp-style>.warm-note{color:#123456}</style><h1>a</h1><h2>b</h2><p>c <strong>d</strong> <em>e</em></p><ul><li><p>f</p></li></ul><ol><li><p>g</p></li></ol>',
+    )
     // 배치를 한 번 강제해 첫 스타일 계산·글자 배치를 클릭 밖에서 치른다.
     void host.offsetHeight
   } catch {
