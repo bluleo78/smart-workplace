@@ -88,12 +88,16 @@ function poolKeyFor(i: RunnerInput, { vision, limit }: OpencodeModelSettings): s
   return `${i.agentId}:${i.mcp.profile}:${i.mcp.onBehalfOfId}:${i.mcp.onBehalfOfTenantId ?? '-'}:${i.model}:${String(vision)}${limitKey}${variantKey}${selfKey}:${promptKey}`;
 }
 
+// WP-2801: 세션 생성에 제목을 넘긴다 — opencode 는 제목 없는 세션의 첫 프롬프트에서 제목 생성 요청을
+// 본 작업과 별도로 모델에 하나 더 보내는데, 그 제목은 어디에도 쓰이지 않아 순수 낭비다.
+const SESSION_TITLE = 'workplace-ai-agent';
+
 // 세션 생성 + 이벤트 구독 — 풀에서 재사용한 서버든 새로 스폰한 서버든 동일하게 거친다. 실패 시
 // (session.create 실패 또는 event.subscribe 실패) 그대로 throw 하고, 풀 사용 여부에 따른
 // 재시도 판단은 호출부(stream())가 한다.
 // query.directory: 인스턴스 디렉터리(WP-236). undefined 면 서버 기본(프로세스 cwd).
 async function openSession(opencode: OpencodeHandle, query: { directory: string } | undefined) {
-  const created = await opencode.client.session.create({ query });
+  const created = await opencode.client.session.create({ body: { title: SESSION_TITLE }, query });
   if (!created.data) {
     throw new Error(`${OPENCODE_SESSION_CREATE_FAILED}: ${JSON.stringify(created.error)}`);
   }
