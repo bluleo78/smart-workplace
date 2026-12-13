@@ -226,6 +226,30 @@ export function parseWorkflowGraph(yaml: string): { graph: WorkflowGraph } | { e
   return { graph: readGraph(doc) }
 }
 
+/** 파싱 결과 캐시의 최대 개수 — 오래된 것부터 버린다(graphLayout 의 LAYOUT_CACHE_MAX 와 같은 크기·방식). */
+const PARSE_CACHE_MAX = 8
+/** 원문 YAML → 파싱 결과 캐시. Map 은 삽입 순서를 지켜 맨 앞이 가장 오래 안 쓰인 항목이다. */
+const parseCache = new Map<string, { graph: WorkflowGraph } | { error: string }>()
+
+/**
+ * parseWorkflowGraph 의 읽기 전용 경로용 캐시판 — 같은 원문이면 같은 결과 객체(성공·오류 모두)를 돌려준다.
+ * 실행 행을 누를 때마다 `key=runId` 로 캔버스가 다시 마운트되어 같은 게시본 YAML 을 매번 47ms 씩 다시 파싱했기 때문(WP-2810 recon).
+ * 읽기 전용 경로 전용 — 결과 객체를 호출자들이 공유하므로 고치면 안 된다. 편집기는 변이하므로 parseWorkflowGraph 를 쓴다.
+ */
+export function parseWorkflowGraphCached(yaml: string): { graph: WorkflowGraph } | { error: string } {
+  const hit = parseCache.get(yaml)
+  if (hit) {
+    // 다시 쓴 항목을 맨 뒤(가장 최근)로 옮긴다
+    parseCache.delete(yaml)
+    parseCache.set(yaml, hit)
+    return hit
+  }
+  const result = parseWorkflowGraph(yaml)
+  parseCache.set(yaml, result)
+  if (parseCache.size > PARSE_CACHE_MAX) parseCache.delete(parseCache.keys().next().value as string)
+  return result
+}
+
 /** 이미 파싱한 문서에서 그래프를 읽는다 — 문서를 또 파싱하지 않으려고 편집 함수도 이걸 쓴다. */
 function readGraph(doc: Document): WorkflowGraph {
   const root = js(doc)

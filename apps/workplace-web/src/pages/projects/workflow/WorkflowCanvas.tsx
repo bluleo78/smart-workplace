@@ -19,7 +19,7 @@ import {
 import { stopFlowKeys } from './flowKeys'
 import { edgeAriaLabel, GRAPH_ARIA_LABEL_CONFIG_READONLY, nodeAriaLabel } from './graphA11y'
 import { drawnEdge, edgeTangent, flowHandles, isShapeNode, nodeSize, routedPoints } from './graphLayout'
-import { parseWorkflowGraph, placeNodes, type WorkflowGraph } from './graphYaml'
+import { parseWorkflowGraphCached, placeNodes, type WorkflowGraph } from './graphYaml'
 import { useInitialRefit } from './useInitialRefit'
 import { type FitMode, fitViewportFor, INITIAL_FIT_VIEW_OPTIONS, MAX_ZOOM, MIN_ZOOM } from './workflowFit'
 import { type FlowNodeData, GraphLegend, RoutedEdge, type RoutedEdgeData, WorkflowNodeView } from './WorkflowGraphShapes'
@@ -341,7 +341,7 @@ function ReadOnlyCanvas({ graph, run, ariaLabel }: { graph: WorkflowGraph; run?:
  * run 을 주면 그 실행을 칠한다(지나옴·지금·실패·안 감, 머문 시간, 지나간 선, 접힌 질문 단계 표식). YAML 문법 오류면 그래프 대신 안내 한 줄.
  */
 export function WorkflowCanvas({ yaml, run, ariaLabel = '워크플로우 그래프' }: { yaml: string; run?: CanvasRun; ariaLabel?: string }) {
-  const parsed = useMemo(() => parseWorkflowGraph(yaml), [yaml])
+  const parsed = useMemo(() => parseWorkflowGraphCached(yaml), [yaml])
   if (!('graph' in parsed)) return <p role="alert">YAML 에 문법 오류가 있어 그래프로 볼 수 없습니다.</p>
   return (
     <ReactFlowProvider>

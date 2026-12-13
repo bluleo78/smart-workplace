@@ -1,6 +1,6 @@
 // 워크플로우 실행 상세 — 그래프 칠하기·머리, 사람 차례 배너, 조치 창, 이동 기록(WP-1991).
 // 그래프는 실행 버전 원문(versions/<run.versionNo>)을 공용 읽기 전용 캔버스로 그리고, 이동 기록은 상세 밖 형제 칸이다(WP-2237).
-import { screen, waitFor, within } from '@testing-library/react'
+import { act, screen, waitFor, within } from '@testing-library/react'
 import { http, HttpResponse } from 'msw'
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 
@@ -9,6 +9,29 @@ import { mkAskModel, mkModel } from '@/test/kits/projects/workflowRunFixtures'
 import { renderScreen } from '@/test/renderScreen'
 
 import { WorkflowRunDetail } from './WorkflowRunDetail'
+
+// WP-2810: 캔버스 지연 마운트 신호를 테스트에서 붙잡아 둘 수 있게 한다 — force 가 null 이면 실제 훅(첫 페인트 뒤 true), boolean 이면 그 값으로 고정.
+// 값을 바꾸면 구독 중인 화면이 다시 그려지도록 작은 외부 저장소로 둔다(renderScreen 의 rerender 는 공급자를 벗겨 쓸 수 없다).
+const deferred = vi.hoisted(() => {
+  const listeners = new Set<() => void>()
+  const state = { force: null as boolean | null }
+  return {
+    get: () => state.force,
+    set: (v: boolean | null) => { state.force = v; listeners.forEach((l) => l()) },
+    subscribe: (l: () => void) => { listeners.add(l); return () => { listeners.delete(l) } },
+  }
+})
+vi.mock('@/hooks/useDeferredMount', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/hooks/useDeferredMount')>()
+  const react = await import('react')
+  return {
+    useDeferredMount: (enabled?: boolean) => {
+      const real = actual.useDeferredMount(enabled)
+      const force = react.useSyncExternalStore(deferred.subscribe, deferred.get)
+      return force ?? real
+    },
+  }
+})
 
 const base = '/api/v1'
 
@@ -119,7 +142,7 @@ function setup(body: object | (() => object), opts: { canManage?: boolean; canRe
 }
 
 describe('실행 상세', () => {
-  afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks() })
+  afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks(); deferred.set(null) })
 
   it('runDetail_paintsPassedCurrentUnvisited', async () => {
     setup(detail('WAITING'))
@@ -141,6 +164,39 @@ describe('실행 상세', () => {
     await waitFor(() => expect(document.querySelectorAll('[data-traversed="true"]')).toHaveLength(1))
     const id = document.querySelector('[data-traversed="true"]')!.closest('.react-flow__edge')!.getAttribute('data-id')
     expect(id?.startsWith('a->b')).toBe(true)
+  })
+
+  // WP-2810: 행 클릭 직후 한 덩어리 render 를 쪼갠다 — 캔버스는 첫 페인트 뒤에 올라오고, 그 사이 칸은 스켈레톤이 채운다.
+  it('지연_중에는_그래프_스켈레톤_캔버스는_없다', async () => {
+    deferred.set(false)
+    setup(detail('WAITING'))
+    const skeleton = await screen.findByRole('status', { name: '그래프 불러오는 중' })
+    expect(skeleton).toHaveAttribute('aria-busy', 'true')
+    expect(screen.queryByLabelText('WP-70 실행 그래프')).not.toBeInTheDocument()
+    expect(screen.queryByTestId('workflow-canvas')).not.toBeInTheDocument()
+  })
+
+  it('지연이_끝나면_캔버스가_나온다', async () => {
+    deferred.set(false)
+    setup(detail('WAITING'))
+    await screen.findByRole('status', { name: '그래프 불러오는 중' })
+    act(() => deferred.set(true))
+    expect(await screen.findByTestId('workflow-canvas')).toBeInTheDocument()
+    expect(screen.queryByRole('status', { name: '그래프 불러오는 중' })).not.toBeInTheDocument()
+  })
+
+  it('버전_오류면_지연_없이_오류_안내', async () => {
+    deferred.set(false)
+    setup(detail('WAITING'), { versionFails: () => true })
+    expect(await screen.findByText(/실행 버전을 불러오지 못했습니다\./, undefined, { timeout: 10000 })).toBeVisible()
+    expect(screen.queryByRole('status', { name: '그래프 불러오는 중' })).not.toBeInTheDocument()
+  })
+
+  // 실제 훅 — 목 없이: 첫 페인트 뒤 transition 으로 캔버스가 나오고, 나온 뒤에는 스켈레톤이 남지 않는다(행 전환은 부모의 key=runId 리마운트라 같은 경로).
+  it('realHook_afterFirstPaint_showsCanvasAndNoSkeleton', async () => {
+    setup(detail('WAITING'))
+    expect(await screen.findByLabelText('WP-70 실행 그래프')).toBeInTheDocument()
+    expect(screen.queryByRole('status', { name: '그래프 불러오는 중' })).not.toBeInTheDocument()
   })
 
   it('runDetail_versionLoadFails_showsErrorAndRetries', async () => {

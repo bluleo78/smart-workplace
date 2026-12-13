@@ -7,7 +7,11 @@ import { mkModel } from '@/test/kits/projects/workflowRunFixtures'
 import { server } from '@/test/msw/server'
 import { renderScreen } from '@/test/renderScreen'
 
+import { warmWorkflowGraph } from './graphWarm'
 import { WorkflowRuns } from './WorkflowRuns'
+
+// 예열(WP-2810) — 실제 dagre 를 돌리지 않고 어떤 원문으로 불렀는지만 본다(예열 자체는 graphWarm.test.ts).
+vi.mock('./graphWarm', () => ({ warmWorkflowGraph: vi.fn() }))
 
 const base = '/api/v1'
 
@@ -334,16 +338,48 @@ it('runs_legacyRunsViewParam_showsList', async () => {
   expect(screen.queryByRole('button', { name: '그래프에 모아 보기' })).toBeNull()
 })
 
-// 노드 거르기가 없으면 칩이 없으니 게시본(versions/<활성 버전>)을 읽지 않는다(WP-2237 리뷰).
-it('runs_noNodeFilter_doesNotFetchPublishedVersion', async () => {
+// 게시본은 칩 이름과 그래프 예열(WP-2810)이 함께 쓴다 — 노드 거르기가 없어도 한 번 읽어 목록이 열려 있는 동안 배치를 데운다.
+// WorkflowTab 이 같은 쿼리 키로 이미 읽었으면 캐시를 공유해 이 요청은 생기지 않는다(여기서는 단독 렌더라 한 번).
+it('runs_publishedVersion_warmsGraphOnce', async () => {
   let versionCalls = 0
+  vi.mocked(warmWorkflowGraph).mockClear()
   setup()
   server.use(http.get(base + '/workflows/42/versions/2', () => {
     versionCalls += 1
     return HttpResponse.json({ versionNo: 2, sourceYaml: YAML, model: mkModel() })
   }))
   await screen.findByText('제목 1')
+  await waitFor(() => expect(warmWorkflowGraph).toHaveBeenCalledWith(YAML))
+  expect(warmWorkflowGraph).toHaveBeenCalledTimes(1)
+  expect(versionCalls).toBe(1)
+})
+
+// 노드 거르기(칩)와 예열이 같은 쿼리를 쓴다 — 요청은 한 번이다.
+it('runs_nodeFilter_sharesVersionQueryWithWarm', async () => {
+  let versionCalls = 0
+  vi.mocked(warmWorkflowGraph).mockClear()
+  setup(undefined, { search: '&node=b' })
+  server.use(http.get(base + '/workflows/42/versions/2', () => {
+    versionCalls += 1
+    return HttpResponse.json({ versionNo: 2, sourceYaml: YAML, model: mkModel() })
+  }))
+  expect(await screen.findByText('노드: 검토')).toBeVisible()
+  await waitFor(() => expect(warmWorkflowGraph).toHaveBeenCalledWith(YAML))
+  expect(versionCalls).toBe(1)
+})
+
+// 게시본이 없으면(활성 버전 없음) 버전도 요청하지 않고 예열도 하지 않는다.
+it('runs_noActiveVersion_noWarmNoVersionRequest', async () => {
+  let versionCalls = 0
+  vi.mocked(warmWorkflowGraph).mockClear()
+  setup(undefined, { activeVersionNo: null })
+  server.use(http.get(base + '/workflows/42/versions/:no', () => {
+    versionCalls += 1
+    return HttpResponse.json({ versionNo: 2, sourceYaml: YAML, model: mkModel() })
+  }))
+  await screen.findByText('제목 1')
   expect(versionCalls).toBe(0)
+  expect(warmWorkflowGraph).not.toHaveBeenCalled()
 })
 
 /** 실행 2(WP-2) — 버전 3 에 걸린 실행. 버전 3 원문에는 실행 1 의 버전에 없는 노드 c(정리)가 있다. */

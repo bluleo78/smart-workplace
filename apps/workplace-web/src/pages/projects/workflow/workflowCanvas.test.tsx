@@ -1,6 +1,7 @@
 // 읽기 전용 워크플로우 캔버스(WP-2237) — 편집 도구 없이 그래프를 그리고, 실행 한 건을 노드 칠·지나간 선·질문 표식으로 칠한다.
 import { act, fireEvent, screen, waitFor } from '@testing-library/react'
 import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
+import { parseDocument } from 'yaml'
 
 import { formatDurationMs } from '@/lib/formatters'
 import type { WorkflowNodeRun, WorkflowRunDetail } from '@/lib/workflowRuns'
@@ -40,6 +41,12 @@ vi.mock('@xyflow/react', async (importOriginal) => {
       }), [flow])
     },
   }
+})
+
+// WP-2810 — 같은 YAML 로 캔버스를 다시 마운트해도 문서를 다시 파싱하지 않는지 세려고 원본을 그대로 부르는 spy 로 감싼다
+vi.mock('yaml', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('yaml')>()
+  return { ...actual, parseDocument: vi.fn(actual.parseDocument) }
 })
 
 beforeEach(() => {
@@ -123,6 +130,17 @@ function renderCanvas(props: Parameters<typeof WorkflowCanvas>[0]) {
 }
 
 describe('WorkflowCanvas', () => {
+  // WP-2810 — 실행 행을 누를 때마다 key=runId 로 캔버스가 다시 마운트되지만 같은 게시본 YAML 은 한 번만 파싱한다
+  it('remountWithSameYaml_parsesOnlyOnce', () => {
+    const yaml = `${YAML}# remount-cache-case\n`
+    vi.mocked(parseDocument).mockClear()
+    const first = renderCanvas({ yaml })
+    first.unmount()
+    renderCanvas({ yaml })
+    expect(screen.getByText('분류')).toBeInTheDocument()
+    expect(parseDocument).toHaveBeenCalledTimes(1)
+  })
+
   it('withoutRun_drawsNodes_noPaint_onlyViewTools', () => {
     renderCanvas({ yaml: YAML })
     // 바깥은 배율 도구의 @3xl/editor 기준(@container/editor), 바로 안쪽은 범례의 @xl/canvas 기준(@container/canvas)

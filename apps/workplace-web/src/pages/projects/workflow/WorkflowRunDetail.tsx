@@ -4,14 +4,16 @@
 // 실행이 걸린 버전(run.versionNo)의 원문을 그린다 — 게시 버전이 바뀌어도 그 실행이 지난 그림 그대로 보이게.
 import { useQueryClient } from '@tanstack/react-query'
 import { MoreHorizontal } from 'lucide-react'
-import { type ReactNode, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
+import { type ComponentProps, type ReactNode, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { toast } from 'sonner'
 
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/overlay/dropdown-menu'
 import { Button } from '@/components/ui/button'
+import { Skeleton } from '@/components/ui/skeleton'
 import { useProjectMembers } from '@/hooks/queries/useProjectMembers'
 import { invalidateRunListAndCounts, useWorkflowRun } from '@/hooks/queries/useWorkflowRuns'
+import { useDeferredMount } from '@/hooks/useDeferredMount'
 import { focusRow } from '@/hooks/useListFocusRescue'
 import { useResetOnChange } from '@/hooks/useResetOnChange'
 import { actionRequiredTitle, issueChatPath } from '@/lib/agentWork'
@@ -72,6 +74,21 @@ const RUN_LOG_EVENT_STYLE: Record<RunLogEvent['kind'], { testId: string; dot: st
   limitWait: { testId: 'run-move-limit-wait', ...NEUTRAL_RUN_LOG_STYLE },
   limitCleared: { testId: 'run-move-limit-cleared', ...NEUTRAL_RUN_LOG_STYLE },
   migrated: { testId: 'run-move-migrated', ...NEUTRAL_RUN_LOG_STYLE },
+}
+
+/** 캔버스가 올라오기 전(첫 페인트 전)까지 캔버스 칸을 채우는 자리표시 — 같은 칸 높이를 그대로 써서 올라올 때 레이아웃이 흔들리지 않는다. 움직임 줄이기 설정이면 맥동을 끈다. */
+function GraphSkeleton() {
+  return <Skeleton role="status" aria-busy="true" aria-label="그래프 불러오는 중" className="h-full w-full rounded-none motion-reduce:animate-none" />
+}
+
+/**
+ * 실행 그래프 캔버스를 첫 페인트 뒤 transition 으로 올린다(WP-2810) — 클릭 직후 한 덩어리 render 를 쪼갠다.
+ * 지연 훅을 이 자식에서 부르는 이유: 원문(version.data)이 도착한 때 마운트되므로, 부모가 먼저 마운트돼 훅이 이미 true 인 채로
+ * 원문이 늦게 오는 경우(캐시 없음)에도 도착 시점의 render 가 스켈레톤 → 캔버스 둘로 나뉜다.
+ */
+function DeferredRunCanvas(props: ComponentProps<typeof WorkflowCanvas>) {
+  const ready = useDeferredMount()
+  return ready ? <WorkflowCanvas {...props} /> : <GraphSkeleton />
 }
 
 /** 가운데 칸 공통 모양 — 넓은 폭에서 칸 안에서 스크롤하고 왼쪽 경계선을 긋는다(세 칸 보기, WP-2237). */
@@ -288,7 +305,8 @@ export function WorkflowRunDetail({ runId, workflowId, projectKey, canManage, ca
               실행 버전을 불러오지 못했습니다. <Button variant="link" size="sm" onClick={() => void version.refetch()}>다시 불러오기</Button>
             </p>
           ) : version.data ? (
-            <WorkflowCanvas yaml={version.data.sourceYaml} run={canvasRun} ariaLabel={`${run.issueKey} 실행 그래프`} />
+            // 버전 오류·로딩 문구는 지연 없이 바로 보이고, 원문이 와 있을 때만 첫 페인트 전까지 스켈레톤으로 칸을 채운다.
+            <DeferredRunCanvas yaml={version.data.sourceYaml} run={canvasRun} ariaLabel={`${run.issueKey} 실행 그래프`} />
           ) : (
             <p className="p-3 text-sm text-muted-foreground">실행 버전을 불러오는 중…</p>
           )}

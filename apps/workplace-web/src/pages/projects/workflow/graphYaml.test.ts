@@ -26,6 +26,7 @@ import {
   nextTriggerKind,
   parseMaxVisits,
   parseWorkflowGraph,
+  parseWorkflowGraphCached,
   placeNodes,
   readDecisionConditions,
   readNodeDetail,
@@ -2131,5 +2132,48 @@ describe('review 칸 보존(WP-2364)', () => {
     const out = doc(updateNode(WITH_REVIEW, 'plan_ok', { outcomes })).nodes.plan_ok.outcomes
     expect(out.merged.review).toBe('머지됨')
     expect(out.approve).toBeUndefined()
+  })
+})
+
+describe('parseWorkflowGraphCached (WP-2810 읽기 전용 경로 파싱 캐시)', () => {
+  it('parseWorkflowGraphCached_같은_문자열이면_같은_객체', () => {
+    const a = parseWorkflowGraphCached(FIXTURE)
+    const b = parseWorkflowGraphCached(FIXTURE)
+    expect('graph' in a).toBe(true)
+    expect(a).toBe(b)
+  })
+
+  it('parseWorkflowGraphCached_다른_문자열은_다른_결과', () => {
+    const a = parseWorkflowGraphCached(FIXTURE)
+    const b = parseWorkflowGraphCached(`${FIXTURE}# 다른 원문\n`)
+    expect(a).not.toBe(b)
+  })
+
+  it('parseWorkflowGraphCached_오류_yaml도_같은_결과', () => {
+    const a = parseWorkflowGraphCached('nodes: [\n')
+    const b = parseWorkflowGraphCached('nodes: [\n')
+    expect('error' in a).toBe(true)
+    expect(a).toBe(b)
+  })
+
+  it('parseWorkflowGraphCached_캐시_상한_넘으면_오래된_것부터_밀려난다', () => {
+    const first = parseWorkflowGraphCached(`${FIXTURE}# lru-0\n`)
+    for (let i = 1; i <= 8; i++) parseWorkflowGraphCached(`${FIXTURE}# lru-${i}\n`)
+    // 9개를 넣었으니 가장 오래된 첫 yaml 은 밀려나 새로 파싱한다
+    expect(parseWorkflowGraphCached(`${FIXTURE}# lru-0\n`)).not.toBe(first)
+  })
+
+  it('parseWorkflowGraphCached_다시_읽은_항목은_밀려나지_않는다', () => {
+    const first = parseWorkflowGraphCached(`${FIXTURE}# touch-0\n`)
+    for (let i = 1; i <= 7; i++) parseWorkflowGraphCached(`${FIXTURE}# touch-${i}\n`)
+    // 첫 항목을 다시 읽어 최근으로 올린 뒤 한 개 더 넣어도 첫 항목은 남고 touch-1 이 밀려난다
+    expect(parseWorkflowGraphCached(`${FIXTURE}# touch-0\n`)).toBe(first)
+    parseWorkflowGraphCached(`${FIXTURE}# touch-8\n`)
+    expect(parseWorkflowGraphCached(`${FIXTURE}# touch-0\n`)).toBe(first)
+  })
+
+  it('parseWorkflowGraph_는_매번_새_객체', () => {
+    // 편집기는 결과를 변이·재파싱하므로 원래 함수는 캐시하지 않는다
+    expect(parseWorkflowGraph(FIXTURE)).not.toBe(parseWorkflowGraph(FIXTURE))
   })
 })
