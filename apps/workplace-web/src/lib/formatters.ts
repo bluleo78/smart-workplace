@@ -657,8 +657,9 @@ export function formatDurationMs(ms: number): string {
   return s > 0 ? `${m}분 ${s}초` : `${m}분`;
 }
 
-// 날짜 비교·표기 기준 타임존 — Asia/Seoul 고정(CI 타임존 비의존). 목록 행 시간 등 KST 표면이 이 기준을 쓴다.
-// 채팅 표면 시각·날짜 구분선·기록 날짜 묶음 이름은 기기 시간이라 이 기준이 아니다(WP-2709).
+// 날짜 비교·표기 기준 타임존 — Asia/Seoul 고정(CI 타임존 비의존). 개요 카드·드라이브 최근·타임라인·반복 일정 등
+// KST 로 고정한 표면이 이 기준을 쓴다. 목록 행 시간(formatListTime)은 기기 시간이라 이 기준이 아니다(WP-2787, 원칙 WP-2574).
+// 채팅 표면 시각·날짜 구분선·기록 날짜 묶음 이름도 기기 시간이다(WP-2709).
 const LIST_TZ = 'Asia/Seoul'
 // 표기 문구는 ICU 로케일 데이터(small-icu 에선 ko 누락 → "PM 1:05")에 기대지 않고, 숫자 부품만 뽑아 직접 조립한다.
 const listTimeParts = new Intl.DateTimeFormat('en-US', {
@@ -685,7 +686,7 @@ export function localParts(date: Date): Ymdhm {
 
 export const sameDay = (a: Ymdhm, b: Ymdhm) => a.y === b.y && a.m === b.m && a.d === b.d
 
-/** KST 날짜 t 가 now 기준 오늘·어제인가(아니면 null) — 목록 행 시간·개요 카드 등 KST 표면이 같은 판정을 쓴다. */
+/** KST 날짜 t 가 now 기준 오늘·어제인가(아니면 null) — 개요 카드·드라이브 공유 목록 등 KST 표면이 같은 판정을 쓴다. */
 export function kstDayRelative(t: Ymdhm, now: Date): 'today' | 'yesterday' | null {
   if (sameDay(t, kstParts(now))) return 'today'
   // Asia/Seoul 은 DST 가 없으므로 24시간 전의 날짜 = 어제.
@@ -704,16 +705,17 @@ export function localDayRelative(t: Ymdhm, now: Date): 'today' | 'yesterday' | n
 
 /**
  * 목록 행 오른쪽 시간 — 오늘은 시각, 어제는 "어제", 올해는 "M월 D일", 그 이전은 "YYYY. M. D.".
- * 메신저 목록 관례(최근일수록 정밀). 무효 입력이면 빈 문자열(칸을 비운다).
+ * 메신저 목록 관례(최근일수록 정밀). 기기(브라우저 로컬) 날짜 기준으로 판정한다(WP-2787 — 원칙 WP-2574).
+ * 무효 입력이면 빈 문자열(칸을 비운다).
  */
 export function formatListTime(at: string, now: Date = new Date()): string {
   const date = parseUtcDate(at)
   if (Number.isNaN(date.getTime())) return ''
-  const t = kstParts(date)
-  const rel = kstDayRelative(t, now)
+  const t = localParts(date)
+  const rel = localDayRelative(t, now)
   if (rel === 'today') return koClockLabel(t.h, t.min)
   if (rel === 'yesterday') return '어제'
-  if (t.y === kstParts(now).y) return `${t.m}월 ${t.d}일`
+  if (t.y === localParts(now).y) return `${t.m}월 ${t.d}일`
   return `${t.y}. ${t.m}. ${t.d}.`
 }
 
