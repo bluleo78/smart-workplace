@@ -19,7 +19,7 @@ import {
   Upload,
   X,
 } from 'lucide-react'
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate, useParams } from 'react-router-dom'
 import { toast } from 'sonner'
 
@@ -174,6 +174,15 @@ function filterByName(list: DriveItemList, term: string): DriveItemList {
     folders: list.folders.filter((f) => f.name.toLowerCase().includes(t)),
     files: list.files.filter((f) => f.name.toLowerCase().includes(t)),
   }
+}
+
+// 원소가 같으면 이전 Set 인스턴스를 그대로 돌려준다 — 거르기 입력마다 새 Set 이 만들어져 행 묶음(rowsJsx) 의존성이 바뀌는 것을 막는다.
+function useSameMembers(next: Set<number>): Set<number> {
+  // 렌더 중 state 조정 — ref 를 렌더에서 쓰지 않고, 원소가 달라졌을 때만 보관한 Set 을 바꾼다.
+  const [kept, setKept] = useState(next)
+  if (kept === next || (kept.size === next.size && [...next].every((id) => kept.has(id)))) return kept
+  setKept(next)
+  return next
 }
 
 // breadcrumb 접기 — 4개 초과면 [첫, null(…), 마지막2개]. null 은 생략 표식.
@@ -362,6 +371,12 @@ export function DrivePage({ spaceId: spaceIdProp }: { spaceId?: number } = {}) {
 
   // 화면에 그리는 목록 — 거르기가 있으면 이름이 맞는 항목만(WP-1356). 폴더 전환 중 placeholder(이전 폴더)도 같은 기준으로 거른다.
   const shownItems = useMemo(() => filterByName(items, filterTerm), [items, filterTerm])
+  // WP-2792: 행 묶음(rowsJsx)이 그리는 목록만 한 박자 늦게 따라가게 한다. 폴더 6 + 파일 151 행을 한 번에 그리면 행당 훅·hover 묶음(⋯ 메뉴 Radix 루트)
+  // 렌더가 한 작업으로 ~100ms @4× 메인 스레드를 막는다. 비긴급 값으로 두면 데이터 도착·거르기 입력 같은 긴급 렌더는 가볍게 끝나고,
+  // 행 렌더는 React 가 5ms 마다 양보하며 시간을 나눠 한다. 건수 표시·빈 목록 안내·선택·강조·전체선택 판정은 즉시 값(shownItems·viewItems)을 그대로 쓴다.
+  const rowItems = useDeferredValue(shownItems)
+  // 행 DOM 이 shownItems 를 따라잡았는가 — 행이 그려진 뒤에야 할 수 있는 일(도착 강조 스크롤·포커스 복구)이 이 값을 기다린다.
+  const rowsSettled = rowItems === shownItems
   // WP-63: 선택은 재조회(원격 무효화 등)로 지워지지 않으므로, 현재 보이는 목록에서 사라진 항목은
   // 선택 집합과 현재 뷰(거르기가 있으면 거른 목록) id 의 교집합으로 걸러 쓴다.
   // 선택 수·벌크 작업 body·전체선택 판정·체크 상태 모두 이 걸러진 집합을 기준으로 한다 — 거르기로 숨은 항목이 일괄 이동·삭제에 섞이지 않게.
@@ -373,7 +388,8 @@ export function DrivePage({ spaceId: spaceIdProp }: { spaceId?: number } = {}) {
   // 판정은 화면에 실제로 그린 행(거르기 뒤)으로, 캐시된 목록이면 재조회가 끝난 뒤에 한다(낡은 목록에 방금 옮긴 파일이 없을 수 있다).
   // 임베드(채널 파일 드로워)는 주소 규칙이 달라 판정하지 않는다(ready 거짓).
   const highlightedFileId = useDriveRowHighlight({
-    ready: !embedded && listSettled,
+    // 강조 행으로 스크롤하려면 그 행이 DOM 에 있어야 하므로 행이 따라잡은 뒤(rowsSettled)에 판정한다.
+    ready: !embedded && listSettled && rowsSettled,
     query: itemsQuery,
     files: viewItems.files,
     scope: selLocation,
@@ -415,14 +431,18 @@ export function DrivePage({ spaceId: spaceIdProp }: { spaceId?: number } = {}) {
     return { starred, onToggle: () => void setStar('FILE', f.id, !starred) }
   }
   // 렌더마다 Set 을 새로 만들지 않도록 입력(뷰 목록·선택 집합)이 바뀔 때만 다시 계산한다.
-  const visibleSelFiles = useMemo(() => {
-    const ids = new Set(viewItems.files.map((f) => f.id))
-    return new Set([...selFiles].filter((id) => ids.has(id)))
-  }, [viewItems.files, selFiles])
-  const visibleSelFolders = useMemo(() => {
-    const ids = new Set(viewItems.folders.map((f) => f.id))
-    return new Set([...selFolders].filter((id) => ids.has(id)))
-  }, [viewItems.folders, selFolders])
+  const visibleSelFiles = useSameMembers(
+    useMemo(() => {
+      const ids = new Set(viewItems.files.map((f) => f.id))
+      return new Set([...selFiles].filter((id) => ids.has(id)))
+    }, [viewItems.files, selFiles]),
+  )
+  const visibleSelFolders = useSameMembers(
+    useMemo(() => {
+      const ids = new Set(viewItems.folders.map((f) => f.id))
+      return new Set([...selFolders].filter((id) => ids.has(id)))
+    }, [viewItems.folders, selFolders]),
+  )
   const selCount = visibleSelFiles.size + visibleSelFolders.size
 
   // WP-216: 모바일(<lg) 행 액션 — 행마다 ⋮ 로 여는 액션 시트 + 길게 누르기로 들어가는 다중 선택 모드.
@@ -912,16 +932,32 @@ export function DrivePage({ spaceId: spaceIdProp }: { spaceId?: number } = {}) {
   // 목록 영역은 평소 포커스를 받지 않는다 — 돌려받는 순간에만 tabindex=-1 을 달고 포커스를 잃으면 뗀다
   // (늘 달아 두면 빈 곳 클릭이 body 대신 이 영역을 활성 요소로 만들어 body 를 「포커스 없음」으로 보는 다른 복구 로직을 어긋나게 한다).
   const listRegionRef = useRef<HTMLDivElement>(null)
-  function restoreFocusToList() {
-    setTimeout(() => {
-      const region = listRegionRef.current
-      const active = document.activeElement
-      if (region == null || (active != null && active !== document.body)) return
-      region.setAttribute('tabindex', '-1')
-      region.addEventListener('blur', () => region.removeAttribute('tabindex'), { once: true })
-      region.focus()
-    }, 0)
+  // 행이 따라잡은 뒤(rowsSettled)에만 판정한다 — 그 전엔 이동한 행이 아직 있어 포커스가 트리거에 남아 있다. 못 한 요청은 pending 으로 남겨 아래 효과가 잇는다.
+  const focusRestorePending = useRef(false)
+  const rowsSettledRef = useRef(true)
+  function focusListIfLost() {
+    const region = listRegionRef.current
+    const active = document.activeElement
+    if (region == null || (active != null && active !== document.body)) return
+    region.setAttribute('tabindex', '-1')
+    region.addEventListener('blur', () => region.removeAttribute('tabindex'), { once: true })
+    region.focus()
   }
+  // 기다리는 요청이 있고 행이 따라잡았을 때만 요청을 거두고 판정한다. 행이 낡았으면 요청을 남겨 따라잡는 커밋의 효과가 이어받는다.
+  function flushFocusRestore() {
+    if (!focusRestorePending.current || !rowsSettledRef.current) return
+    focusRestorePending.current = false
+    focusListIfLost()
+  }
+  function restoreFocusToList() {
+    focusRestorePending.current = true
+    setTimeout(flushFocusRestore, 0)
+  }
+  // 매 커밋 뒤 최신 따라잡음 여부를 기록하고, 기다리던 복구가 있으면 행이 따라잡은 이 커밋 뒤에 한 틱 미뤄 판정한다(Radix 포커스 복귀 타이머 뒤).
+  useEffect(() => {
+    rowsSettledRef.current = rowsSettled
+    if (rowsSettled && focusRestorePending.current) setTimeout(flushFocusRestore, 0)
+  })
 
   // 창에서 고른 대상 폴더 이름 — 경로 끝 폴더, 루트면 공간 이름.
   function pickedTargetName(path: string[]) {
@@ -1289,7 +1325,7 @@ export function DrivePage({ spaceId: spaceIdProp }: { spaceId?: number } = {}) {
   const rowsJsx = useMemo(
     () => (
       <>
-        {shownItems.folders.map((f) => (
+        {rowItems.folders.map((f) => (
           <DrivePressRow
             key={`folder-${f.id}`}
             {...rowPress('folder', f.id)}
@@ -1331,7 +1367,7 @@ export function DrivePage({ spaceId: spaceIdProp }: { spaceId?: number } = {}) {
             )}
           </DrivePressRow>
         ))}
-        {shownItems.files.map((f) => (
+        {rowItems.files.map((f) => (
           <DrivePressRow
             key={`file-${f.id}`}
             {...rowPress('file', f.id)}
@@ -1397,7 +1433,7 @@ export function DrivePage({ spaceId: spaceIdProp }: { spaceId?: number } = {}) {
       </>
     ),
     // eslint-disable-next-line react-hooks/exhaustive-deps -- 렌더 함수는 rowLive 로 최신을 부르는 다리라 의존성이 아니다(WP-2536).
-    [shownItems, isMobile, mobileSelecting, tabletRowMenu, visibleSelFiles, visibleSelFolders, highlightedFileId, space, readOnlyRole, validSid],
+    [rowItems, isMobile, mobileSelecting, tabletRowMenu, visibleSelFiles, visibleSelFolders, highlightedFileId, space, readOnlyRole, validSid],
   )
 
   // WP-529: 공간을 열 수 없으면 목록·업로드 대신 「찾을 수 없음」 상태 — 프로젝트·노트와 같은 ResourceErrorState.
