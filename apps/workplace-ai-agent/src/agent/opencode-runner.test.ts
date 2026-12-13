@@ -1053,7 +1053,7 @@ describe('OpencodeRunner.stream', () => {
     await handle.done;
 
     const query = { directory: '/att-root/3' }; // baseInput agentId=3 — 에이전트별 루트
-    expect(sessionCreate).toHaveBeenCalledWith({ query });
+    expect(sessionCreate).toHaveBeenCalledWith({ body: { title: 'workplace-ai-agent' }, query });
     expect(eventSubscribe).toHaveBeenCalledWith({ query });
     expect(sessionPromptAsync).toHaveBeenCalledWith(expect.objectContaining({ query }));
     expect(sessionAbort).toHaveBeenCalledWith({ path: { id: 'sess-1' }, query });
@@ -1068,7 +1068,7 @@ describe('OpencodeRunner.stream', () => {
     await new OpencodeRunner().stream(baseInput({ allowFileRead: true, cwd: '/att-root/3/chat-agent-5-x' }), () => {}).done;
 
     const query = { directory: '/att-root/3/chat-agent-5-x' };
-    expect(sessionCreate).toHaveBeenCalledWith({ query });
+    expect(sessionCreate).toHaveBeenCalledWith({ body: { title: 'workplace-ai-agent' }, query });
     expect(sessionPromptAsync).toHaveBeenCalledWith(expect.objectContaining({ query }));
   });
 
@@ -1079,8 +1079,19 @@ describe('OpencodeRunner.stream', () => {
 
     await new OpencodeRunner().stream(baseInput(), () => {}).done;
 
-    expect(sessionCreate).toHaveBeenCalledWith({ query: undefined });
+    expect(sessionCreate).toHaveBeenCalledWith({ body: { title: 'workplace-ai-agent' }, query: undefined });
     expect(eventSubscribe).toHaveBeenCalledWith({ query: undefined });
+  });
+
+  // WP-2801: 제목 없는 세션은 첫 프롬프트에서 제목 생성 요청을 모델에 하나 더 보낸다 — 제목을 넘겨 낭비를 막는다.
+  it('session.create 에 제목(body.title)을 넘긴다', async () => {
+    const es = makeEventStream();
+    eventSubscribe.mockResolvedValue({ stream: es.stream });
+    es.push({ type: 'session.idle', properties: { sessionID: 'sess-1' } });
+
+    await new OpencodeRunner().stream(baseInput(), () => {}).done;
+
+    expect(sessionCreate).toHaveBeenCalledWith({ body: { title: 'workplace-ai-agent' }, query: undefined });
   });
 
   it('promptAsync 를 splitOpencodeModel 결과 + agent:primary + userMessage 로 호출', async () => {
