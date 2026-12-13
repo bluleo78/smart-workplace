@@ -63,6 +63,32 @@ class AiCallTimeoutsTest {
     assertThat(t.timeoutMs(MAIL_ANALYZE_CONTENT)).isEqualTo(120_000);
   }
 
+  /**
+   * WP-2800: 운영(values.prod.yaml)이 렌더하는 WORKPLACE_AI_TIMEOUT_OVERRIDES 문자열을 실제 파서로 읽는다. 문자열은 helm
+   * 차트 테스트(chart.test.mjs)가 고정한 렌더 결과(키 알파벳 순)의 사본이다 — 운영 값을 바꾸면 차트 테스트와 함께 손으로 맞춘다(자동 연동은 없다). 값이
+   * 호출별 허용 상한을 넘으면 API 가 부팅 때 실패하므로 「운영 값이 코드 허용 범위 안」이라는 증명이다.
+   */
+  @Test
+  void prodRenderedOverridesParseWithoutError() {
+    String rendered =
+        "DRIVE_SUMMARIZE=180s,HOME_PRIORITY_CLASSIFY=300s,MAIL_ANALYZE_CONTENT=300s,"
+            + "MAIL_ANALYZE_PERSONAL=300s,MAIL_CLASSIFY_BATCH=300s,PROJECT_STATUS=300s,"
+            + "WIKI_SUMMARIZE=180s,WORK_PROFILE=480s";
+
+    AiCallTimeouts t = new AiCallTimeouts(rendered);
+
+    assertThat(t.timeoutMs(DRIVE_SUMMARIZE)).isEqualTo(180_000);
+    assertThat(t.timeoutMs(HOME_PRIORITY_CLASSIFY)).isEqualTo(300_000);
+    assertThat(t.timeoutMs(MAIL_ANALYZE_CONTENT)).isEqualTo(300_000);
+    assertThat(t.timeoutMs(MAIL_ANALYZE_PERSONAL)).isEqualTo(300_000);
+    assertThat(t.timeoutMs(MAIL_CLASSIFY_BATCH)).isEqualTo(300_000);
+    assertThat(t.timeoutMs(PROJECT_STATUS)).isEqualTo(300_000);
+    assertThat(t.timeoutMs(WIKI_SUMMARIZE)).isEqualTo(180_000);
+    assertThat(t.timeoutMs(WORK_PROFILE)).isEqualTo(480_000);
+    // WORK_PROFILE 480s 는 허용 최대(8분)와 같은 값 — 검증이 초과(>)만 막고 경계는 허용함을 남긴다.
+    assertThat(WORK_PROFILE.maxOverride()).isEqualTo(Duration.ofMinutes(8));
+  }
+
   @Test
   void blankMeansNoOverride() {
     for (String v : new String[] {"", "   ", null}) {
