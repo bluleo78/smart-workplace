@@ -5,7 +5,7 @@
 // 행을 누르면 시트가 아니라 상세 페이지(/settings/agents/:id)로 이동한다(상세 섹션은 agentDetailPage.test.tsx).
 import { screen, waitFor, within } from '@testing-library/react'
 import { http, HttpResponse } from 'msw'
-import { expect, test } from 'vitest'
+import { afterAll, beforeAll, expect, test, vi } from 'vitest'
 
 import { renderScreen } from '@/test/renderScreen'
 import type { AgentResponse } from '@/types/agent'
@@ -20,11 +20,21 @@ import {
 } from '../../test/kits/admin/agentRuntime'
 import AgentManagementPage from './AgentManagementPage'
 
+// 2026-11-02(월) 12:00 KST — 「다음 확인」 fixture(11/2 12:30)와 같은 날이어야 오늘 판정으로 시각만 나온다(WP-2797).
+const NOW = new Date(2026, 10, 2, 12, 0)
+
+// 시계(Date)를 NOW 로 고정한다 — 흘러가던 오늘 기준으로 날짜가 붙어 「다음 확인」 문구가 매번 달라지기 때문이다(타이머는 실제).
+beforeAll(() => {
+  vi.useFakeTimers({ toFake: ['Date'] })
+  vi.setSystemTime(NOW)
+})
+afterAll(() => vi.useRealTimers())
+
 const AGENTS: AgentResponse[] = [
   createAgent(21, { username: 'plain', name: '기본봇' }),
   // 외부인데 아직 한 번도 접속하지 않은 AI
   createAgent(28, { username: 'fresh', name: '새외부봇', runtime: 'EXTERNAL', runMode: 'EXTERNAL' }),
-  createAgent(22, { username: 'ext', name: '외부봇', runtime: 'EXTERNAL', runMode: 'EXTERNAL', lastKeyUsedAt: new Date(Date.now() - 5 * 60_000).toISOString() }),
+  createAgent(22, { username: 'ext', name: '외부봇', runtime: 'EXTERNAL', runMode: 'EXTERNAL', lastKeyUsedAt: new Date(NOW.getTime() - 5 * 60_000).toISOString() }),
   // 작업 공간 AI 는 DB 에 EXTERNAL 로 저장되지만 서버가 runMode=WORKSPACE 로 판정해 내려준다.
   createAgent(23, { username: 'working', name: '작업봇', runtime: 'EXTERNAL', runMode: 'WORKSPACE' }),
   createAgent(24, { username: 'pending', name: '대기봇', runtime: 'EXTERNAL', runMode: 'WORKSPACE' }),

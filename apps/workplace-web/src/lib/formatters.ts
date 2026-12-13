@@ -510,6 +510,24 @@ export function formatTodayOrMonthDayClock(dateStr: string | null | undefined, n
 }
 
 /**
+ * 로컬 시각에 날짜를 함께 — 오늘이면 `HH:mm`, 내일이면 `내일 HH:mm`, 같은 해의 다른 날이면 `M/d(요일) HH:mm`,
+ * 다른 해면 `yyyy/M/d(요일) HH:mm`(WP-2797). AI 상태 「다음 확인」처럼 시각만으로는 다른 날 예정이 오늘처럼 읽히는 표기용.
+ * 날짜 경계는 기기(브라우저 로컬) 기준(WP-2709), 내일 판정은 로컬 자정 산술(DST 안전), 시각은 24시간제 zero-pad.
+ * null/undefined/무효 입력 → '-'.
+ */
+export function formatLocalDayClock24(dateStr: string | null | undefined, now: Date = new Date()): string {
+  const d = parseUtcDate(dateStr);
+  if (Number.isNaN(d.getTime())) return '-';
+  const t = localParts(d);
+  const n = localParts(now);
+  if (sameDay(t, n)) return clock24(d);
+  const tomorrow = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1);
+  if (sameDay(t, localParts(tomorrow))) return `내일 ${clock24(d)}`;
+  const year = t.y === n.y ? '' : `${t.y}/`;
+  return `${year}${t.m}/${t.d}(${WEEKDAY_KO[d.getDay()]}) ${clock24(d)}`;
+}
+
+/**
  * 로컬 시각을 24시간 「HH:mm」로 — 시·분을 항상 2자리로 직접 조립한다(ICU 로케일 비의존).
  * 캘린더 전체가 24시간 표기로 통일돼 있어(WP-1909) 상세·초대·노트 문구가 모두 같은 모양을 쓴다.
  */

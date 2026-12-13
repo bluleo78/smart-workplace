@@ -47,6 +47,7 @@ test('isRunningStatus — 켜는 중·켜짐·적용 대기만 켜진 상태', (
   expect(['OFF', 'STOPPING', 'FAILED'].some((s) => isRunningStatus(s as never))).toBe(false)
 })
 
+// TZ 전제: vitest 는 TZ=Asia/Seoul 고정이라(vitest.config.ts) 로컬 시각 == KST 다 — now·기대 문구(「12:30」)는 그 전제로 만든다.
 describe('statusDetail — 상태 옆 한 줄', () => {
   const base = { status: 'RUNNING', agentState: null, agentIssueKey: null, agentNextCheckAt: null, message: null } as const
   test('실패면 사유(없으면 null)', () => {
@@ -80,8 +81,15 @@ describe('statusDetail — 상태 옆 한 줄', () => {
     })
   })
   test('대기면 「다음 확인 HH:mm」(KST), 시각이 없으면 null', () => {
-    expect(statusDetail({ ...base, agentState: 'IDLE', agentNextCheckAt: '2026-11-02T03:30:00Z' })).toEqual({ kind: 'nextCheck', text: '다음 확인 12:30' })
+    expect(statusDetail({ ...base, agentState: 'IDLE', agentNextCheckAt: '2026-11-02T03:30:00Z', now: new Date(2026, 10, 2, 12, 0) })).toEqual({ kind: 'nextCheck', text: '다음 확인 12:30' })
     expect(statusDetail({ ...base, agentState: 'IDLE' })).toBeNull()
+  })
+  test('다음 확인 — 내일이면 날짜를 함께(WP-2797)', () => {
+    const now = new Date(2026, 11, 13, 20, 0)
+    expect(statusDetail({ ...base, agentState: 'IDLE', agentNextCheckAt: '2026-12-14T00:30:00+09:00', now }))
+      .toEqual({ kind: 'nextCheck', text: '다음 확인 내일 00:30' })
+    expect(statusDetail({ ...base, agentState: 'IDLE', agentNextCheckAt: '2026-12-15T09:00:00+09:00', now }))
+      .toEqual({ kind: 'nextCheck', text: '다음 확인 12/15(화) 09:00' })
   })
   test('보고가 없으면 null', () => {
     expect(statusDetail(base)).toBeNull()

@@ -10,7 +10,7 @@ import type {
   LocationConnection,
 } from '../types/agentRuntime';
 import { AGENT_STATE_LABEL } from './agentWork';
-import { formatLocalClockTime24 } from './formatters';
+import { formatLocalDayClock24 } from './formatters';
 
 export interface StatusPill {
   label: string;
@@ -71,7 +71,8 @@ export function currentIssueKeys(s: { agentIssueKey?: string | null; agentIssueK
 }
 
 /**
- * 상태 옆 한 줄 — 작업 중·차단됨이면 처리 중 이슈 키(여러 칸이 일하면 「첫 키 외 n건」, 전부는 keys — WP-1409), 대기면 「다음 확인 HH:mm」, 실패면 사유. 보일 것이 없으면 null.
+ * 상태 옆 한 줄 — 작업 중·차단됨이면 처리 중 이슈 키(여러 칸이 일하면 「첫 키 외 n건」, 전부는 keys — WP-1409),
+ * 대기면 「다음 확인」+formatLocalDayClock24 표기(오늘이 아니면 날짜까지 — WP-2797), 실패면 사유. 보일 것이 없으면 null.
  */
 export function statusDetail(s: {
   status: AgentRuntimeStatus;
@@ -81,6 +82,8 @@ export function statusDetail(s: {
   agentIssueKeys?: string[] | null;
   agentNextCheckAt: string | null | undefined;
   message: string | null | undefined;
+  /** 「다음 확인」 날짜 판정의 기준 시각 — 기본은 지금, 테스트에서 고정한다. */
+  now?: Date;
 }): StatusDetail | null {
   if (s.status === 'FAILED') return s.message ? { kind: 'error', text: s.message } : null;
   if (s.status !== 'RUNNING' && s.status !== 'APPLY_PENDING') return null;
@@ -89,7 +92,7 @@ export function statusDetail(s: {
     if (keys.length > 0) return { kind: 'issue', text: keys.length > 1 ? `${keys[0]} 외 ${keys.length - 1}건` : keys[0], keys };
   }
   if (s.agentState === 'IDLE' && s.agentNextCheckAt)
-    return { kind: 'nextCheck', text: `다음 확인 ${formatLocalClockTime24(s.agentNextCheckAt)}` };
+    return { kind: 'nextCheck', text: `다음 확인 ${formatLocalDayClock24(s.agentNextCheckAt, s.now)}` };
   return null;
 }
 
