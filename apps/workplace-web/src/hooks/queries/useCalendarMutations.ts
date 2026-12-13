@@ -8,6 +8,25 @@ import { isEventConflict } from '../../lib/eventConflict'
 import type { CalendarEvent, CalendarEventRequest, EditScope, RsvpStatus } from '../../types/calendar'
 import { calendarKeys } from './calendarKeys'
 
+/**
+ * 캘린더 쓰기 뮤테이션 공통 키(WP-2791 리뷰 후속) — 「이번 열림에서 내가 만른 변경이 있었는가」를
+ * `changeCount` 로 세기 위한 것이다. 편집 창은 이 표식으로 저장·참석자·RSVP 뒤에 온 403 을
+ * 다시 열 때의 404·403 안내와 가른다.
+ */
+export const CALENDAR_MUTATION_KEY = ['calendar', 'change'] as const
+
+/**
+ * 지금까지 이 QueryClient 에서 **성공한** 캘린더 쓰기 뮤테이션 수.
+ * 성공한 것만 센다 — 실패한 저장·RSVP 는 결과가 바뀐 게 아니라서 이후의 403 을 가릴 이유가 없다.
+ * 멈춰 있는(isMutating 이 0 인) 순간에도 캐시에 남아 있어 「열림 이후에 내가 만든 변경이 있었는가」를
+ * 뮤테이션이 끝난 뒤에도 셀 수 있고, 무효화 재조회는 성공 이후에 걸리므로 순서도 맞다(WP-2791 리뷰 후속 2).
+ * 단, 멀티 쿼리 클라이언트의 기본 gcTime(5분) 뒤엔 캐시에서 빠질 수 있다 — 그때 카운트는 줄기만 하므로
+ * 판정은 「안내를 뺀다」 쪽으로만 어긋나지 않는다(오히려 안내가 뜨는 방향, 안전한 쪽).
+ */
+export function changeCount(qc: QueryClient): number {
+  return qc.getMutationCache().findAll({ mutationKey: CALENDAR_MUTATION_KEY, status: 'success' }).length
+}
+
 // scope/occurrenceDate 를 쿼리 파라미터로 정리 — 값이 있을 때만 포함(반복 일정에서만 전달).
 // occurrenceDate 는 서버가 준 불투명 문자열을 그대로 echo.
 // expectedUpdatedAt 은 수정 충돌 감지용(WP-1920) — 있을 때만 싣는다.
@@ -52,6 +71,7 @@ export function applyFreshVersion(qc: QueryClient, updated: CalendarEvent | unde
 export function useCreateEvent() {
   const qc = useQueryClient()
   return useMutation({
+    mutationKey: CALENDAR_MUTATION_KEY,
     mutationFn: (body: CalendarEventRequest) =>
       calendarApi.create(body).then((r) => r.data),
     onSuccess: () => {
@@ -65,6 +85,7 @@ export function useCreateEvent() {
 export function useUpdateEvent() {
   const qc = useQueryClient()
   return useMutation({
+    mutationKey: CALENDAR_MUTATION_KEY,
     // scope/occurrenceDate 미지정 시 단일 일정 수정(서버 기본 scope=ALL).
     mutationFn: ({
       id,
@@ -103,6 +124,7 @@ export function useUpdateEvent() {
 export function useDeleteEvent() {
   const qc = useQueryClient()
   return useMutation({
+    mutationKey: CALENDAR_MUTATION_KEY,
     // scope/occurrenceDate 미지정 시 단일 일정 삭제(서버 기본 scope=ALL).
     mutationFn: ({
       id,
@@ -129,6 +151,7 @@ export function useDeleteEvent() {
 export function useInviteAttendees(eventId: number) {
   const qc = useQueryClient()
   return useMutation({
+    mutationKey: CALENDAR_MUTATION_KEY,
     mutationFn: (userIds: number[]) =>
       calendarApi.invite(eventId, userIds).then((r) => r.data),
     onSuccess: () => {
@@ -143,6 +166,7 @@ export function useInviteAttendees(eventId: number) {
 export function useRemoveAttendee(eventId: number) {
   const qc = useQueryClient()
   return useMutation({
+    mutationKey: CALENDAR_MUTATION_KEY,
     mutationFn: (userId: number) =>
       calendarApi.removeAttendee(eventId, userId).then((r) => r.data),
     onSuccess: () => {
@@ -157,6 +181,7 @@ export function useRemoveAttendee(eventId: number) {
 export function useRsvp(eventId: number) {
   const qc = useQueryClient()
   return useMutation({
+    mutationKey: CALENDAR_MUTATION_KEY,
     mutationFn: (status: RsvpStatus) =>
       calendarApi.rsvp(eventId, status).then((r) => r.data),
     onSuccess: () => {

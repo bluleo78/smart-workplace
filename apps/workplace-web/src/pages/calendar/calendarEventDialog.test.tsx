@@ -10,14 +10,14 @@
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import type { UserEvent } from '@testing-library/user-event'
 import { http, HttpResponse } from 'msw'
-import { describe, expect, test } from 'vitest'
+import { describe, expect, test, vi } from 'vitest'
 
 import { INCOMPLETE_DATE_MESSAGE } from '@/lib/dateInput'
 import { setBadInput } from '@/test/dateInput'
-import { fixClock, renderCalendar } from '@/test/kits/calendar/calendarPageKit'
+import { fixClock, NOW, renderCalendar } from '@/test/kits/calendar/calendarPageKit'
 import type { CalendarEvent } from '@/types/calendar'
 
-import { calendarEvent, recurringCalendarEvent } from '../../../e2e/factories/calendar.factory'
+import { attendee, calendarEvent, recurringCalendarEvent } from '../../../e2e/factories/calendar.factory'
 
 fixClock()
 
@@ -1092,5 +1092,87 @@ describe('다시 연 편집 대화상자의 삭제·권한 없음 안내 (WP-279
     await waitFor(() => expect(screen.queryByTestId('calendar-event-1')).not.toBeInTheDocument())
     await waitFor(() => expect(requests.deletes).toHaveLength(1))
     expect(screen.queryByText(GONE)).not.toBeInTheDocument()
+  })
+
+  // 리뷰 후속 1 — 같은 키에 남은 지난 열림의 404·403 은 재조회가 끝나기 전 첫 렌더에서부터 isError 여서,
+  // 재조회가 200 으로 끝나기 전에 오류가 떠 있는 동안에 이미 창을 닫아버렸다.
+  test('지난 열림의 캐시 오류만으로는 닫히지 않고, 이번 재조회가 성공하면 열린 채다 (WP-2791 리뷰 후속)', async () => {
+    const { ctl, handler } = switchableDetail()
+    const { user } = await renderCalendar({ events: [calendarEvent({ id: 1, title: '팀 회의' })] }, { handlers: [handler] })
+
+    // 1번 열림: 정상(200) — 닫는다
+    await openEvent(user, 'calendar-event-1')
+    await waitFor(() => expect(ctl.calls).toBe(1))
+    await user.keyboard('{Escape}')
+    await waitFor(() => expect(screen.queryByTestId('calendar-event-dialog')).not.toBeInTheDocument())
+
+    // 2번 열림: 서버가 404 — 안내 후 닫히고, 오류가 그 키에 남는다
+    ctl.status = 404
+    await user.click((await screen.findAllByTestId('calendar-event-1'))[0])
+    expect(await screen.findByText(GONE)).toBeInTheDocument()
+    await waitFor(() => expect(screen.queryByTestId('calendar-event-dialog')).not.toBeInTheDocument())
+    // 남은 안내 토스트가 3번의 단언과 섞이지 않게 먼저 없어진다(sonner 기본 4초)
+    await waitFor(() => expect(screen.queryByText(GONE)).not.toBeInTheDocument(), { timeout: 6000 })
+
+    // 3번 열림: 서버가 다시 200 — 남은 오류 때문에 재조회가 끝나기 전에 닫히면 안 된다
+    ctl.status = 200
+    vi.setSystemTime(new Date(NOW.getTime() + 60_000)) // 지난 열림의 오류 시각과 이번 열림을 가른다(고정 시계)
+    const callsBeforeReopen = ctl.calls // 404 안내가 건낸 무효화 재조회까지 셀 수 있으므로 3번 열림분을 따로 센다
+    await user.click((await screen.findAllByTestId('calendar-event-1'))[0])
+    await screen.findByTestId('calendar-event-dialog')
+    await waitFor(() => expect(ctl.calls).toBeGreaterThanOrEqual(callsBeforeReopen + 1))
+    expect(screen.getByTestId('calendar-event-dialog')).toBeInTheDocument()
+    expect(screen.queryByText(GONE)).not.toBeInTheDocument()
+  })
+
+  // 리뷰 후속 2 — 창이 열려 있는 동안 내가 만든 변경(저장·참석자·RSVP) 뒤의 무효화 재조회도 같은 안내로 닫혔다.
+  /** RSVP 거절을 마치는 순간 상세 조회가 status 로 바뀌는 초대 일정 시나리오 — 403·404 두 갈래가 공통으로 쓴다. */
+  async function rsvpThenDetailGone(status: number) {
+    const ctl = { detailStatus: 200, rsvp: 0 }
+    // 초대받은 일정(내 캘린더 목록 밖) — 읽기 전용 상세가 열리고 RSVP 줄이 보인다
+    const invited = calendarEvent({
+      id: 1,
+      calendarId: 77,
+      calendarName: '초대받은 일정',
+      myRole: 'ATTENDEE',
+      myRsvpStatus: 'NEEDS_ACTION',
+      attendees: [attendee('ATTENDEE', 1), attendee('ORGANIZER', 2)],
+    })
+    const handlers = [
+      http.patch('/api/v1/calendar/events/:id/rsvp', () => {
+        ctl.rsvp++
+        // 내 응답을 받은 뒤 상세가 사라진(403: 권한 회수 / 404: 남이 지움) 상황 — 이어지는 상세 재조회가 실패한다
+        ctl.detailStatus = status
+        return new HttpResponse(null, { status: 204 })
+      }),
+      http.get('/api/v1/calendar/events/:id', () => {
+        if (ctl.detailStatus !== 200) return HttpResponse.json({ message: 'x' }, { status: ctl.detailStatus })
+        return HttpResponse.json(invited)
+      }),
+    ]
+    const { user } = await renderCalendar({ events: [invited] }, { handlers })
+    await openEvent(user, 'calendar-event-1')
+    const rsvpRow = await screen.findByTestId('event-detail-rsvp')
+    await user.click(within(rsvpRow).getByTestId('rsvp-btn-declined'))
+    await waitFor(() => expect(ctl.rsvp).toBe(1))
+    return { user, ctl }
+  }
+
+  // RSVP 거절로 권한이 사라져 403 이 난 경우, 조작은 성공했는데 오류 안내가 뜨면 그 성공이 잘못된 것처럼 보인다.
+  test('내 변경(RSVP) 직후 상세가 403 이면 「찾을 수 없거나」 안내 없이 닫힌다 (WP-2791 리뷰 후속)', async () => {
+    await rsvpThenDetailGone(403)
+    // 재조회가 403 으로 끝나면 창은 닫히되 「찾을 수 없거나」 안내는 뜨지 않는다(RSVP 성공 안내는 그대로다)
+    await waitFor(() => expect(screen.queryByTestId('calendar-event-dialog')).not.toBeInTheDocument())
+    expect(screen.queryByText(GONE)).not.toBeInTheDocument()
+    expect(await screen.findByText('참석 여부를 업데이트했습니다')).toBeInTheDocument()
+  })
+
+  // 리뷰 후속 2 의 반대 갈래 — 내 변경으로 일정을 지울 수 없으므로(삭제는 확인 대화상자 경로가 open 을 먼저 끈다),
+  // 열림 중에 난 404 는 남이 지운 것이다. 이유를 알리지 않고 닫히면 왜 사라졌는지 모른다 — 404 는 언제나 안내한다.
+  test('내 변경 직후 상세가 404 면 「찾을 수 없거나」 안내하고 닫힌다 (WP-2791 리뷰 후속)', async () => {
+    await rsvpThenDetailGone(404)
+    await waitFor(() => expect(screen.queryByTestId('calendar-event-dialog')).not.toBeInTheDocument())
+    expect(await screen.findByText(GONE)).toBeInTheDocument()
+    expect(await screen.findByText('참석 여부를 업데이트했습니다')).toBeInTheDocument()
   })
 })
