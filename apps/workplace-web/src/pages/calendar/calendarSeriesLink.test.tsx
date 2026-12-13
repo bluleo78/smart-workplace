@@ -337,8 +337,8 @@ describe('회차 스냅숏 재사용 막기(WP-2686)', () => {
     await screen.findByTestId('calendar-event-dialog')
     await waitFor(() => expect(screen.queryByTestId('event-note-pick')).not.toBeInTheDocument())
     expect(location()).toBe('/calendar?eventId=5')
-    // 다시 찾는 동작은 한 번뿐이다(무한 재조회 없음) — 앞 딥링크 조회가 캐시(staleTime 30s)에 남아 있으면
-    // 서버로 다시 안 가므로(그래도 마스터로 갈린다) 「0회 또는 1회」 모두 허용한다. 둘 다 넘으면 되풀이 조회다.
+    // 다시 찾는 동작은 한 번뿐이다(무한 재조회 없음) — 같은 일정이라 캐시로 바로 열리면 0회, 딥링크 조회(staleTime 0)가 다시
+    // 서버로 가면 1회다(그래도 마스터로 갈린다). 둘 다 정상이라 「0회 또는 1회」 모두 허용하고, 둘 다 넘으면 되풀이 조회다.
     await settleQuietly()
     expect(detailGets).toBeLessThanOrEqual(detailAfterOpen + 1)
   })
