@@ -378,19 +378,26 @@ describe('InlineEditableTitle 한글 IME (WP-331)', () => {
 
 // 제목 편집 입력 칸 폭(WP-2774) — 표시 모드의 텍스트 span 이 차지하던 폭을 편집 진입 때 재어 입력 minWidth 로 쓴다.
 // 잰 폭은 min(잰 폭, 100%) 로 준다 — 고정 px 만 주면 편집 중 컨테이너가 좁아지면 열 밖으로 넘긴다(WP-2774 리뷰 1).
+// 측정은 offsetWidth(레이아웃 폭)다 — getBoundingClientRect 는 변환(zoom 애니메이션)을 반영해 좁게 잡혔다(WP-2774 리뷰 1).
 // jsdom 은 레이아웃이 없어(측정 0) 폭을 mock 으로 준다.
 describe('InlineEditableTitle 제목 편집 폭 (WP-2774)', () => {
-  /** jsdom 에 없는 레이아웃 — getBoundingClientRect 가 돌려줄 폭을 가진 DOMRect. */
-  const rectOf = (width: number): DOMRect =>
-    ({ width, height: 32, top: 0, left: 0, right: width, bottom: 32, x: 0, y: 0, toJSON: () => {} }) as DOMRect
-
   /** 입력 칸에 들어가는 최소 폭 — 컨테이너 폭(100%)을 넘지 않게 min() 로 묶는다(WP-2774 리뷰 1). */
   const minWidthOf = (width: number) => `min(${width}px, 100%)`
 
-  /** 표시 제목 텍스트 span 의 실측 폭을 mock 으로 준다 — 표시 모드가 다시 마운트되면(Esc 취소 후 재진입) 새로 불러야 한다(요소 단위 mock 은 재마운트로 사라진다). */
+  /** 표시 제목 텍스트 span 의 레이아웃 폭을 mock 으로 준다 — 표시 모드가 다시 마운트되면(Esc 취소 후 재진입) 새로 불러야 한다(요소 단위 mock 은 재마운트로 사라진다). */
   const mockDisplayWidth = (width: number) => {
-    screen.getByText('긴 제목 반복...').getBoundingClientRect = () => rectOf(width)
+    Object.defineProperty(screen.getByText('긴 제목 반복...'), 'offsetWidth', { configurable: true, value: width })
   }
+
+  /**
+   * 레이아웃 폭 mock — 표시 span 과 「넣는 글」 프브가 `read` 한 폭을 돌려준다(jsdom 은 레이아웃이 없어 늘 0).
+   * 컴포넌트는 입력 칸의 offsetWidth 를 읽지 않고(글자 칸은 getComputedStyle 로 재므로) 다른 요소도 폭으로 보지 않아
+   * 프로토타입 전체에 걸어도 되고, 요소 단위 목(재마운트로 사라진다) 대신 재마운트 뒤에도 유지된다.
+   */
+  const mockLayoutWidth = (read: (el: HTMLElement) => number) =>
+    vi.spyOn(HTMLElement.prototype, 'offsetWidth', 'get').mockImplementation(function (this: HTMLElement) {
+      return read(this)
+    })
 
   it('표시 제목이 차지하던 폭을 편집 입력 칸의 최소 폭으로 쓴다', async () => {
     const user = userEvent.setup()
@@ -423,12 +430,97 @@ describe('InlineEditableTitle 제목 편집 폭 (WP-2774)', () => {
     expect(screen.getByTestId('issue-title-input').style.minWidth).toBe(minWidthOf(640))
   })
 
+  // 입력 칸 좌우 padding·border(WP-2774 리뷰 2) — border-box 라 min-width 안에 함께 들어간다.
+  // 표시 폭만 넣으면 글자 칸이 그만큼 좁아 표시보다 뒷부분이 더 잘린다 — padding·border 를 더해 글자 칸이 표시 폭과 같게 한다.
+  it('입력 칸의 좌우 padding·border 를 더해 글자 칸이 표시 폭과 같게 한다', async () => {
+    const user = userEvent.setup()
+    // px-3(12×2) + border(1×2) = 26px — 본문 448 에 합치면 border-box 474.
+    const realGetComputedStyle = window.getComputedStyle.bind(window)
+    const computed = vi.spyOn(window, 'getComputedStyle').mockImplementation(
+      (el: Element, pseudo?: string | null) =>
+        el.tagName === 'INPUT'
+          ? ({
+              paddingLeft: '12px',
+              paddingRight: '12px',
+              borderLeftWidth: '1px',
+              borderRightWidth: '1px',
+            } as unknown as CSSStyleDeclaration)
+          : realGetComputedStyle(el, pseudo),
+    )
+    try {
+      renderWithProviders(<InlineEditableTitle title="긴 제목 반복..." onSave={vi.fn()} disabled={false} />)
+      mockDisplayWidth(768)
+      await user.click(screen.getByTestId('issue-title-edit'))
+      expect(screen.getByTestId('issue-title-input').style.minWidth).toBe(minWidthOf(768 + 26))
+    } finally {
+      computed.mockRestore()
+    }
+  })
+
+  // 409 뒤 「최신 제목으로 다시 쓰기」(WP-2774 리뷰 3) — 긴 최신 제목을 넣어도 앞서 잰(짧은 옛 제목) 폭에겐 잘렸다.
+  // 편집 모드에선 표시 span 이 그려지지 않으므로, 넣는 글을 편집 칸 글꼴로 재어 최소 폭을 넓힌다.
+  it('최신 제목으로 다시 쓰기로 긴 글을 넣으면 칸을 그 글 폭에 맞게 넓힌다', async () => {
+    const user = userEvent.setup()
+    const LATEST = '다른 사람이 먼저 저장해 두고 간 아주 긴 최신 제목입니다 잘리면 안 되므로 칸을 넓혀야 한다'
+    const offset = mockLayoutWidth(() => 300) // 표시 제목(짧은 옛 제목)이 차지하던 폭
+    try {
+      renderWithProviders(
+        <InlineEditableTitle
+          title="짧은 옛 제목"
+          onSave={vi.fn()}
+          disabled={false}
+          conflict={{ latest: LATEST, latestVersion: 2 }}
+          onTakeLatest={() => LATEST}
+        />,
+      )
+      await user.click(screen.getByTestId('issue-title-edit'))
+      expect(screen.getByTestId('issue-title-input').style.minWidth).toBe(minWidthOf(300))
+
+      // 넣는 글의 폭(1200)을 프브(span)에서 재므로 mockLayoutWidth 의 read 로 함께 준다.
+      offset.mockImplementation(function (this: HTMLElement) {
+        return this.hasAttribute('data-title-width-probe') ? 1200 : 300
+      })
+      await user.click(screen.getByTestId('issue-edit-conflict-title-take-latest'))
+      expect(screen.getByTestId('issue-title-input')).toHaveValue(LATEST)
+      expect(screen.getByTestId('issue-title-input').style.minWidth).toBe(minWidthOf(1200))
+    } finally {
+      offset.mockRestore()
+    }
+  })
+
+  // 같은 takeLatest 의 반대 방향 — 좁은 최신 제목을 넣어도 앞서 잰 폭은 유지한다(입력 칸이 갑자기 줄지 않게).
+  // max(앞 값, 새 폭) 중 앞 값을 지우면 이 회귀가 드러나지 않는다.
+  it('최신 제목이 더 짧아도 앞서 잰 폭을 줄이지 않는다', async () => {
+    const user = userEvent.setup()
+    const LATEST = '짧은 최신 제목'
+    const offset = mockLayoutWidth((el) => (el.hasAttribute('data-title-width-probe') ? 80 : 768))
+    try {
+      renderWithProviders(
+        <InlineEditableTitle
+          title="긴 제목 반복..."
+          onSave={vi.fn()}
+          disabled={false}
+          conflict={{ latest: LATEST, latestVersion: 2 }}
+          onTakeLatest={() => LATEST}
+        />,
+      )
+      await user.click(screen.getByTestId('issue-title-edit'))
+      expect(screen.getByTestId('issue-title-input').style.minWidth).toBe(minWidthOf(768))
+
+      await user.click(screen.getByTestId('issue-edit-conflict-title-take-latest'))
+      expect(screen.getByTestId('issue-title-input')).toHaveValue(LATEST)
+      expect(screen.getByTestId('issue-title-input').style.minWidth).toBe(minWidthOf(768))
+    } finally {
+      offset.mockRestore()
+    }
+  })
+
   // 저장 실패 재개(WP-2774 리뷰 2) — 재측정이 앞 값보다 작아도 앞서 잰 폭을 잃지 않는다.
   // 409 로 다시 열면 짧은 옛 제목을 다시 잰다 — 그대로 두면 사용자가 쓴 긴 초안이 잘린다.
   it('저장 실패로 다시 열면 재측정이 좁아져도 앞서 잰 폭을 유지한다', async () => {
     const user = userEvent.setup()
     let width = 768
-    const spanRect = vi.spyOn(HTMLSpanElement.prototype, 'getBoundingClientRect').mockImplementation(() => rectOf(width))
+    const offset = mockLayoutWidth(() => width)
     try {
       const onSave = vi.fn(async () => false)
       renderWithProviders(<InlineEditableTitle title="긴 제목 반복..." onSave={onSave} disabled={false} />)
@@ -441,7 +533,7 @@ describe('InlineEditableTitle 제목 편집 폭 (WP-2774)', () => {
       await waitFor(() => expect(onSave).toHaveBeenCalledWith('수정된 제목'))
       expect(screen.getByTestId('issue-title-input').style.minWidth).toBe(minWidthOf(768))
     } finally {
-      spanRect.mockRestore()
+      offset.mockRestore()
     }
   })
 
@@ -450,7 +542,7 @@ describe('InlineEditableTitle 제목 편집 폭 (WP-2774)', () => {
   it('저장 실패로 다시 열 때 측정이 0이어도 앞서 잰 폭을 지우지 않는다', async () => {
     const user = userEvent.setup()
     let width = 768
-    const spanRect = vi.spyOn(HTMLSpanElement.prototype, 'getBoundingClientRect').mockImplementation(() => rectOf(width))
+    const offset = mockLayoutWidth(() => width)
     try {
       const onSave = vi.fn(async () => false)
       renderWithProviders(<InlineEditableTitle title="긴 제목 반복..." onSave={onSave} disabled={false} />)
@@ -463,7 +555,7 @@ describe('InlineEditableTitle 제목 편집 폭 (WP-2774)', () => {
       await waitFor(() => expect(onSave).toHaveBeenCalledWith('수정된 제목'))
       expect(screen.getByTestId('issue-title-input').style.minWidth).toBe(minWidthOf(768))
     } finally {
-      spanRect.mockRestore()
+      offset.mockRestore()
     }
   })
 
@@ -471,7 +563,7 @@ describe('InlineEditableTitle 제목 편집 폭 (WP-2774)', () => {
   it('앞 측정이 0이었다면 저장 실패 재개 때 새로 잰 폭을 반영한다', async () => {
     const user = userEvent.setup()
     let width = 0 // 진입 시엔 표시 span 을 못 잰 때
-    const spanRect = vi.spyOn(HTMLSpanElement.prototype, 'getBoundingClientRect').mockImplementation(() => rectOf(width))
+    const offset = mockLayoutWidth(() => width)
     try {
       const onSave = vi.fn(async () => false)
       renderWithProviders(<InlineEditableTitle title="긴 제목 반복..." onSave={onSave} disabled={false} />)
@@ -484,7 +576,7 @@ describe('InlineEditableTitle 제목 편집 폭 (WP-2774)', () => {
       await waitFor(() => expect(onSave).toHaveBeenCalledWith('수정된 제목'))
       expect(screen.getByTestId('issue-title-input').style.minWidth).toBe(minWidthOf(768))
     } finally {
-      spanRect.mockRestore()
+      offset.mockRestore()
     }
   })
 
