@@ -209,6 +209,14 @@ export function notifTarget(n: NotificationResponse): string {
   return '/me/tasks/assigned'
 }
 
+/** 이슈 정보가 비어 온 알림(서버가 이슈 필드를 null 로 보낸 경우)의 제목 폴백(WP-2782). */
+export const NOTIF_FALLBACK_TITLE = '알림'
+
+/** 이슈 제목 — null·undefined·빈 문자열이면 「알림」. 문자열 「null」이 화면·접근 이름에 새지 않게 한다(WP-2782). */
+export function issueTitleOrFallback(n: NotificationResponse): string {
+  return n.issueTitle || NOTIF_FALLBACK_TITLE
+}
+
 /** 행에 표시할 제목 — 캘린더 알림은 일정 제목, 노트 공유 알림은 노트 제목, 개인 비서 연결 해제는 「개인 비서」(WP-1170), 개인 비서 로그인 만료는 예정·만료 라벨(WP-2175), 새 앱 연결은 「앱 연결」(WP-1686), 메일 보내기 실패는 메일 제목(WP-1786), 그 외는 이슈 제목. */
 export function notifLabel(n: NotificationResponse): string {
   if (isPersonalAssistantRevokedType(n)) return PERSONAL_ASSISTANT_LABEL
@@ -218,8 +226,9 @@ export function notifLabel(n: NotificationResponse): string {
   if (isOAuthAppConnectedType(n)) return OAUTH_APP_LABEL // WP-1686
   if (isMailSendFailedType(n)) return mailSendFailedLabel(n) // WP-1786
   if (isMailTodoDelayedType(n)) return MAIL_TODO_DELAYED_LABEL // WP-2394
-  if (isWikiShareType(n)) return n.wikiPageTitle ?? '노트'
-  return isCalendarType(n) ? (n.eventTitle ?? '일정 알림') : n.issueTitle
+  // 빈 문자열도 폴백한다 — 접근 이름이 「알림 열기: 」로 비지 않게(WP-2782 코드 리뷰).
+  if (isWikiShareType(n)) return n.wikiPageTitle || '노트'
+  return isCalendarType(n) ? (n.eventTitle || '일정 알림') : issueTitleOrFallback(n)
 }
 
 /**

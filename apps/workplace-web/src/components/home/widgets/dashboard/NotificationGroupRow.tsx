@@ -134,7 +134,8 @@ export function NotificationGroupRow({
           <AgentActorBadge kind={group.hasAgent ? "AGENT" : null} />
           {" "}
           <span data-testid="dash-notif-meta" className="min-w-0 truncate">
-            {group.deltaSummary} · {formatRelativeTime(group.latestAt)}
+            {/* 모르는 새 종류만 있으면 요약이 비어 구분점이 앞에 남지 않게 빈 칸을 거른다(WP-2782). */}
+            {[group.deltaSummary, formatRelativeTime(group.latestAt)].filter(Boolean).join(" · ")}
           </span>
         </span>
       </Link>
