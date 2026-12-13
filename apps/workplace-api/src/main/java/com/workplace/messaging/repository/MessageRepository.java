@@ -380,6 +380,24 @@ public class MessageRepository {
   }
 
   /**
+   * (fromExclusive, uptoInclusive] 구간에서 남이 쓴 미삭제 메시지 수(WP-2796) — 읽음 위치가 이런 메시지를 새로 덮을 때만 읽음 이벤트를
+   * 낸다. 본인 메시지는 배지·읽음 표시에 없어 이벤트가 불필요하다. 답글은 미삭제 기준 배지 집계(본문만 센다)와 달리 읽음 표시(DM)에 남을 수 있어 여기서는 센다 —
+   * 남이 쓴 답글만 덮은 읽음도 반향하는 쪽이 안전하다. 미삭제만 제외한다 — 다 지워진 구간은 배지·표시에 아무것도 안 바뀐다.
+   */
+  public int countByOthersInRange(
+      long channelId, long readerId, long fromExclusive, long uptoInclusive) {
+    return dsl.fetchCount(
+        MESSAGE,
+        MESSAGE
+            .CHANNEL_ID
+            .eq(channelId)
+            .and(MESSAGE.DELETED_AT.isNull())
+            .and(MESSAGE.ID.gt(fromExclusive))
+            .and(MESSAGE.ID.le(uptoInclusive))
+            .and(MESSAGE.AUTHOR_ID.ne(readerId)));
+  }
+
+  /**
    * since 초과·beforeId 미만의 미삭제 채널 본문 메시지 중 userId 를 멘션한 가장 최근 limit 건(오래된→최신) — 캐치업 「내 차례」를 요약 상한
    * 밖(요약 창보다 오래된) 미읽음에서도 찾는다(WP-1183). 창 안의 멘션이 상한을 다 쓰지 않게 beforeId 로 자른다.
    */

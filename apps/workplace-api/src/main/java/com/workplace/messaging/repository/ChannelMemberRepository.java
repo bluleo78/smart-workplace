@@ -143,6 +143,18 @@ public class ChannelMemberRepository {
   }
 
   /**
+   * markRead 로 옮기기 「전」 위치를 읽는다. 새로 덮은 구간에 남이 쓴 메시지가 있는지 판정해 읽음 이벤트를 낼지 고르는 데 쓴다(WP-2796). 행이 없으면 0.
+   */
+  public long findLastReadMessageId(long channelId, long userId) {
+    var row =
+        dsl.select(coalesce(CHANNEL_MEMBER.LAST_READ_MESSAGE_ID, inline(0L)))
+            .from(CHANNEL_MEMBER)
+            .where(CHANNEL_MEMBER.CHANNEL_ID.eq(channelId).and(CHANNEL_MEMBER.USER_ID.eq(userId)))
+            .fetchOne();
+    return row == null ? 0L : row.value1();
+  }
+
+  /**
    * DM 읽음 표시(WP-1176) — caller 를 뺀 사람(HUMAN) 멤버의 읽은 위치·시각. 아직 아무것도 읽지 않은 멤버(위치 NULL)는 뺀다. AI 멤버는 읽음
    * 표시 대상이 아니라 뺀다(대화를 사람처럼 「읽지」 않는다). joined_at 오름차순.
    */
