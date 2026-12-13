@@ -350,13 +350,14 @@ export function formatDateKey(d: Date): string {
 }
 
 /**
- * KST 기준 날짜 키를 반환한다 (YYYY-MM-DD 형식).
- * 채팅 날짜 구분선 삽입 시 인접 메시지의 날짜 비교에 사용된다(이슈 #338).
- * 날짜로 읽지 못하면 빈 문자열 — Invalid Date 를 Intl.format 에 넘기면 RangeError 로 채팅 화면 전체가 깨졌다(WP-2046).
+ * 기기(브라우저 로컬) 기준 날짜 키(YYYY-MM-DD)를 반환한다 (WP-2709).
+ * 채팅 날짜 구분선 삽입 시 인접 메시지의 날짜 비교에 사용된다(이슈 #338) — 구분선 라벨·메시지 시각과 한 기준이어야 한다(WP-833).
+ * WP-833 이 요구한 것은 한 기준으로 통일이었고, 그 기준을 기기(WP-2574)로 옮겨도 통일은 지켜진다.
+ * 날짜로 읽지 못하면 빈 문자열 — Invalid Date 를 format 에 넘기면 RangeError 로 채팅 화면 전체가 깨졌다(WP-2046).
  */
 export function getDateKey(dateStr: string): string {
   const d = parseUtcDate(dateStr);
-  return Number.isNaN(d.getTime()) ? '' : kstDateKey(d);
+  return Number.isNaN(d.getTime()) ? '' : formatDateKey(d);
 }
 
 export function formatFileSize(bytes: number): string {
@@ -472,37 +473,24 @@ export function formatDuration(startedAt: string, completedAt: string | null): s
 }
 
 /**
- * 메시지 거품용 시각 — `오전/오후 H:mm` (KST). 채팅 타임스탬프에 사용.
- * parseUtcDate 로 서버 LocalDateTime(UTC) 을 정확히 파싱하고, timeZone 을 Asia/Seoul 로 고정해
- * CI 로케일/타임존에 비의존하도록 한다. 오전/오후도 ICU 에 맡기지 않고 직접 붙인다 —
+ * 메시지 거품용 시각 — `오전/오후 H:mm` (기기 시간, WP-2709 — 원칙 WP-2574). 채팅 타임스탬프에 사용.
+ * parseUtcDate 로 서버 LocalDateTime(UTC) 을 정확히 파싱하고, 시각 부품은 기기(브라우저 로컬) 타임존으로 뽑는다.
+ * 오전/오후도 ICU 에 맡기지 않고 직접 붙인다 —
  * Node 24(ICU 78)는 ko-KR 오전/오후를 「AM/PM」으로 낸다(WP-1029).
  */
 export function formatClockTime(dateStr: string | null | undefined): string {
   if (!dateStr) return '-';
   const d = parseUtcDate(dateStr);
   if (Number.isNaN(d.getTime())) return '-';
-  const t = kstParts(d);
+  const t = localParts(d);
   return koClockLabel(t.h, t.min);
 }
 
 /**
- * 컴팩트 시각(24시간 "HH:mm") — 채팅 메시지 좌측 거터의 hover 시각용.
- * 오전/오후 접두어가 없어 좁은 거터(40px)에 한 줄로 들어간다(줄바꿈→박스 점프 방지).
- */
-export function formatClockTimeCompact(dateStr: string | null | undefined): string {
-  if (!dateStr) return '-';
-  const d = parseUtcDate(dateStr);
-  if (Number.isNaN(d.getTime())) return '-';
-  return new Intl.DateTimeFormat('ko-KR', {
-    hour: '2-digit', minute: '2-digit', hour12: false, timeZone: 'Asia/Seoul',
-  }).format(d);
-}
-
-/**
- * 컴팩트 시각(24시간 "HH:mm") — 브라우저 로컬 타임존 기준(#828).
- * `formatClockTimeCompact` 와 표기는 같지만 타임존을 고정하지 않는다 — 캘린더 화면은 날짜 판정·배치를
- * 모두 로컬 타임존으로 하므로 시각만 Asia/Seoul 로 고정하면 비-KST 사용자에게 날짜/시각이 어긋난다.
- * 홈 캘린더/일정 위젯처럼 로컬 날짜와 함께 쓰는 곳에 사용. null/undefined/무효 입력 → '-'.
+ * 컴팩트 시각(24시간 `HH:mm`) — 기기(브라우저 로컬) 타임존 기준. 채팅 메시지 거터 hover 시각과 AI 「다음 확인」 시각이 같은 기준이다(WP-2709 — 원칙 WP-2574).
+ * 캘린더 화면은 날짜 판정·배치를 모두 로컬 타임존으로 하므로 시각만 Asia/Seoul 로 고정하면
+ * 비-KST 사용자에게 날짜/시각이 어긋난다(#828) — 홈 캘린더/일정 위젯처럼 로컬 날짜와 함께 쓰는 곳에 사용.
+ * null/undefined/무효 입력 → '-'.
  */
 export function formatLocalClockTime24(dateStr: string | null | undefined): string {
   // ICU(hour12:false)는 엔진에 따라 자정을 「24:05」로 내므로(WP-1029 류) clock24 로 직접 조립한다.
@@ -593,7 +581,7 @@ export function formatMonthDayWeekdayClock24(dateStr: string | null | undefined,
 /**
  * 시각 2자리 12시간제 — "오후 02:30" (브라우저 로컬 타임존, #828).
  * 시(時)가 zero-pad 되어 폭이 일정 — 메일 목록(오늘 수신)용.
- * `formatClockTime`("오후 2:30", Asia/Seoul 고정)과 달리 zero-pad·로컬 타임존. null/undefined/무효 입력 → '-'.
+ * `formatClockTime`("오후 2:30")과 다른 점은 zero-pad뿐이다 — 둘 다 기기(브라우저 로컬) 시간이라(WP-2709) 타임존 차이는 없다. null/undefined/무효 입력 → '-'.
  * 오전/오후는 ICU 에 맡기지 않고 직접 붙인다(WP-1029 — ICU 78 은 ko-KR 에도 「AM/PM」).
  */
 export function formatClockTimePadded(dateStr: string | null | undefined): string {
@@ -669,7 +657,8 @@ export function formatDurationMs(ms: number): string {
   return s > 0 ? `${m}분 ${s}초` : `${m}분`;
 }
 
-// 날짜 비교·표기 기준 타임존 — 기존 formatClockTime 과 같은 Asia/Seoul 고정(CI 타임존 비의존).
+// 날짜 비교·표기 기준 타임존 — Asia/Seoul 고정(CI 타임존 비의존). 목록 행 시간 등 KST 표면이 이 기준을 쓴다.
+// 채팅 표면 시각·날짜 구분선·기록 날짜 묶음 이름은 기기 시간이라 이 기준이 아니다(WP-2709).
 const LIST_TZ = 'Asia/Seoul'
 // 표기 문구는 ICU 로케일 데이터(small-icu 에선 ko 누락 → "PM 1:05")에 기대지 않고, 숫자 부품만 뽑아 직접 조립한다.
 const listTimeParts = new Intl.DateTimeFormat('en-US', {
@@ -685,13 +674,31 @@ export function kstParts(date: Date): Ymdhm {
   return { y: o.year, m: o.month, d: o.day, h: o.hour % 24, min: o.minute }
 }
 
+/**
+ * 기기(브라우저 로컬) 타임존 기준 연·월·일·시·분 숫자 부품(WP-2709 — 원칙 WP-2574).
+ * Intl 을 쓰지 않는다 — 런타임 로컬 타임존을 그대로 따르고 ICU 로케일 데이터(WP-1029)와도 무관하다.
+ * `formatDateTime`(WP-2692)와 같은 방식.
+ */
+export function localParts(date: Date): Ymdhm {
+  return { y: date.getFullYear(), m: date.getMonth() + 1, d: date.getDate(), h: date.getHours(), min: date.getMinutes() }
+}
+
 export const sameDay = (a: Ymdhm, b: Ymdhm) => a.y === b.y && a.m === b.m && a.d === b.d
 
-/** KST 날짜 t 가 now 기준 오늘·어제인가(아니면 null) — 목록 시간·날짜 묶음 이름·이슈 채팅 시각이 같은 판정을 쓴다. */
+/** KST 날짜 t 가 now 기준 오늘·어제인가(아니면 null) — 목록 행 시간·개요 카드 등 KST 표면이 같은 판정을 쓴다. */
 export function kstDayRelative(t: Ymdhm, now: Date): 'today' | 'yesterday' | null {
   if (sameDay(t, kstParts(now))) return 'today'
   // Asia/Seoul 은 DST 가 없으므로 24시간 전의 날짜 = 어제.
   if (sameDay(t, kstParts(new Date(now.getTime() - 86_400_000)))) return 'yesterday'
+  return null
+}
+
+/** 기기 시간 날짜 t 가 now 기준 오늘·어제인가(아니면 null) — 채팅 날짜 구분선 등 기기 시간 표면용(WP-2709 — 원칙 WP-2574). */
+export function localDayRelative(t: Ymdhm, now: Date): 'today' | 'yesterday' | null {
+  if (sameDay(t, localParts(now))) return 'today'
+  // 24시간을 빼지 않는 까닭: 기기 시간대에는 DST 가 있어 24시간 전이 두 날 전이 될 수 있다.
+  const yesterday = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 1)
+  if (sameDay(t, localParts(yesterday))) return 'yesterday'
   return null
 }
 
@@ -718,17 +725,20 @@ export function kstWeekday(t: Pick<Ymdhm, 'y' | 'm' | 'd'>): string {
 }
 
 /**
- * 기록 목록의 날짜 묶음 이름(WP-385) — 오늘·어제, 올해면 "10월 9일 금요일", 다른 해면 "2025년 10월 9일 목요일" (Asia/Seoul).
- * 요일은 KST 연·월·일로 직접 계산한다(ICU 로케일 데이터에 기대지 않는다 — formatListTime 과 같은 이유). 무효 입력이면 빈 문자열.
+ * 기록 목록의 날짜 묶음 이름(WP-385) — 오늘·어제, 올해면 "10월 9일 금요일", 다른 해면 "2025년 10월 9일 목요일".
+ * 같은 기록의 항목 시각(formatClockTime)과 한 기준이어야 한다 — KST 제목 아래 기기 시각이 놓이면 WP-833 과 같은 모순이라
+ * 기기(브라우저 로컬) 날짜로 판정한다(WP-2709 — 원칙 WP-2574).
+ * 요일은 로컬 날짜 부품으로 직접 계산한다(ICU 로케일 데이터에 기대지 않는다 — formatListTime 과 같은 이유). 무효 입력이면 빈 문자열.
  */
 export function formatDayGroupLabel(at: string, now: Date = new Date()): string {
   const date = parseUtcDate(at)
   if (Number.isNaN(date.getTime())) return ''
-  const t = kstParts(date)
-  const rel = kstDayRelative(t, now)
+  const t = localParts(date)
+  const rel = localDayRelative(t, now)
   if (rel) return rel === 'today' ? '오늘' : '어제'
-  const day = `${t.m}월 ${t.d}일 ${kstWeekday(t)}요일`
-  return t.y === kstParts(now).y ? day : `${t.y}년 ${day}`
+  // getDay() 는 로컬 타임존 기준이라 localParts(t) 와 같은 날의 요일이다.
+  const day = `${t.m}월 ${t.d}일 ${WEEKDAY_KO[date.getDay()]}요일`
+  return t.y === localParts(now).y ? day : `${t.y}년 ${day}`
 }
 
 /**

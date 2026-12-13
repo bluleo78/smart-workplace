@@ -18,7 +18,7 @@ import { useAppLinkCard } from '@/hooks/queries/useAppLinks'
 import { APP_LINK_KIND_LABEL, type AppLink } from '@/lib/appLinks'
 import { allDayLocalDate } from '@/lib/calendar'
 import { channelHashName } from '@/lib/channelHashName'
-import { formatDateKey, formatDateTimeMinute, formatFileSize, formatInstantMonthDay, formatListTime } from '@/lib/formatters'
+import { formatDateKey, formatDateTimeMinute, formatFileSize, formatInstantMonthDay } from '@/lib/formatters'
 import { priorityLabel } from '@/lib/issueGrouping'
 import { mimeFromFilename } from '@/lib/mimeFromFilename'
 import { IssueStatusBadge } from '@/pages/projects/components/IssueStatusBadge'
@@ -123,7 +123,8 @@ function CardBody({ data, testId }: { data: AppLinkCardData; testId: string }) {
     case 'MESSAGE': {
       // 채널은 #이름, DM 은 상대 이름 — 대화 목록과 같은 표기. 본문 앞부분은 따옴표 없이 제목 자리에 둔다.
       const where = data.channelName ? (data.channelKind === 'DM' ? data.channelName : channelHashName(data.channelName)) : undefined
-      const meta = [data.authorName, data.sentAt ? formatListTime(data.sentAt) : ''].filter(Boolean).join(' · ')
+      // 발신 시각도 EVENT·MAIL 과 같은 기기 시간 절대 표기(formatDateTimeMinute) — KST 고정(formatListTime)이면 같은 카드 안에서 표기가 갈린다(WP-2709).
+      const meta = [data.authorName, data.sentAt ? formatDateTimeMinute(data.sentAt) : ''].filter(Boolean).join(' · ')
       return (
         <TitledCardBody icon={<MessageSquare className="h-3.5 w-3.5 shrink-0" aria-hidden />} head={withPart('메시지', where)} data={data} testId={testId} meta={meta} />
       )
