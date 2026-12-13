@@ -3,8 +3,9 @@ import { CalendarDays, MapPin } from 'lucide-react';
 import { EmptyState } from '@/components/layout/EmptyState';
 import { Skeleton } from '@/components/ui/skeleton';
 import { useCalendarEvent } from '@/hooks/queries/useCalendarEvent';
+import { isNotFoundOrForbiddenError } from '@/lib/api-error';
 import { formatDateMonthDay, formatLocalClockRange24, formatLocalClockTime24, isNextMidnightEnd } from '@/lib/formatters';
-import { showsLoadError } from '@/lib/queryFailure';
+import { showsLoadError, useFailureKindWithoutData } from '@/lib/queryFailure';
 
 import { WidgetError } from './WidgetError';
 import { WidgetFrame } from './WidgetFrame';
@@ -32,6 +33,10 @@ export default function EventWidget({ params }: { params?: Record<string, unknow
   const query = useCalendarEvent(eventId);
   const { data, isLoading, refetch } = query;
 
+  // WP-2791: 다시 열었을 때 일정이 삭제됐거나 볼 권한이 없어 404·403 이면 다시 시도로 풀리지 않으므로 안내만 보인다(DriveWidget WP-2576 방식).
+  // 다시 부르는 동안 안내가 바뀌지 않게 훅으로 판정을 잇는다 — 훅이라 early return 앞에 둔다.
+  const gone = useFailureKindWithoutData(query, eventId, isNotFoundOrForbiddenError) === true;
+
   // eventId 누락 — 정적 파라미터 오류: 재시도 버튼 없이 안내 메시지만 표시.
   if (eventId === undefined) {
     return (
@@ -41,6 +46,20 @@ export default function EventWidget({ params }: { params?: Record<string, unknow
           title="일정 ID가 없습니다"
           description="일정 ID를 지정하여 다시 요청해 보세요."
           testId="event-error"
+          variant="widget"
+        />
+      </WidgetFrame>
+    );
+  }
+
+  if (gone) {
+    return (
+      <WidgetFrame title="일정 상세">
+        <EmptyState
+          icon={CalendarDays}
+          title="일정을 찾을 수 없습니다"
+          description="삭제됐거나 볼 권한이 없습니다."
+          testId="event-gone"
           variant="widget"
         />
       </WidgetFrame>

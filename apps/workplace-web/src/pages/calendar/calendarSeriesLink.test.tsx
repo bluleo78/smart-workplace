@@ -5,6 +5,8 @@
 // 못 찾아 마스터로 연 뒤 같은 주소로 또 찾지 않아야 한다(무한 재조회 방지).
 // 재조회는 detail 모킹 카운터의 「닫은 시점 대비 증가분」으로, 무엇이 열렸는지(회차 vs 마스터)는 회의록 칸(event-note-pick)으로 판정한다 —
 // 상세 창의 자체 조회(['calendar','event',id])와 딥링크 재조회(['calendar','events',id])는 쿼리 키가 달라 따로 센다.
+// 상세 훅은 staleTime 0(WP-2791 — 다시 열 때 삭제·권한 상실을 재확인한다)이라 대화상자 (재)열림·재활성마다 상세 조회가 한 번 더 간다 —
+// 세는 값은 「그 열림에서 한 번의 재조회」를 전제로 한다. 그보다 많으면 창이 열린 뒤 도는 재조회라 실패다.
 import { act, fireEvent, screen, waitFor } from '@testing-library/react'
 import { http, HttpResponse } from 'msw'
 import { describe, expect, test } from 'vitest'
@@ -108,9 +110,9 @@ describe('회차 스냅숏 재사용 막기(WP-2686)', () => {
     await waitFor(() => expect(requests.noteGets.length).toBe(noteAfterClose))
     // 주소의 검색부(location() 은 pathname + search)에 eventId=5 가 남는다.
     expect(location()).toBe('/calendar?eventId=5')
-    // 재조회는 딥링크 한 번뿐이다 — 창이 열린 뒤 늦게 걸리는 재조회가 한 번 더 나올 시간을 준 뒤 최종 재단언한다.
+    // 재조회는 딥링크 한 번과 다시 열린 상세 창의 재조회 한 번뿐이다 — 창이 열린 뒤 늦게 걸리는 재조회가 더 나올 시간을 준 뒤 최종 재단언한다.
     await settleQuietly()
-    expect(detailGets).toBe(detailAfterClose + 1)
+    expect(detailGets).toBe(detailAfterClose + 2)
   })
 
   test('회차 칩으로 다시 여는 것은 시리즈로 바꾸지 않는다', async () => {
@@ -133,11 +135,14 @@ describe('회차 스냅숏 재사용 막기(WP-2686)', () => {
     await waitFor(() => expect(screen.queryByTestId('calendar-event-dialog')).not.toBeInTheDocument())
     const detailAfterClose2 = detailGets
 
-    // 같은 회차 칩을 다시 연다 — 재조회 없이 회차 스냅숏이 그대로 유지되어야 한다(시리즈 마스터로 바꾸지 않는다).
+    // 같은 회차 칩을 다시 연다 — 다시 열 때 상세를 한 번 다시 조회하지만(WP-2791) 회차 스냅숏이 그대로 유지되어야 한다(시리즈 마스터로 바꾸지 않는다).
     await user.click((await screen.findAllByTestId(`calendar-event-5-${OCC[0]}`))[0])
     await screen.findByTestId('calendar-event-dialog')
-    expect(detailGets).toBe(detailAfterClose2)
+    await waitFor(() => expect(detailGets).toBe(detailAfterClose2 + 1))
     await waitFor(() => expect(screen.queryByTestId('event-note-pick')).toBeInTheDocument())
+    // 재조회는 다시 열림 하나에서 한 번뿐이다 — 창이 열린 뒤 도는 재조회가 더 있으면 실패한다.
+    await settleQuietly()
+    expect(detailGets).toBe(detailAfterClose2 + 1)
   })
 
   // 팀장 추가 요청(WP-2686) — 위와 반대 방향: 마스터(occurrenceDate 없음) 스냅숏이 남은 채 ?occurrence 링크를 받으면
@@ -257,10 +262,13 @@ describe('회차 스냅숏 재사용 막기(WP-2686)', () => {
     // 브라우저 앞으로 가기 — 칩으로 연 항목으로 돌아온다.
     act(() => window.history.forward())
     await settleHistory()
-    // 그 회차가 다시 열려야 한다(재조회 없이 — 재조회하면 마스터로 바뀌어 회의록 칸이 사라진다).
+    // 그 회차가 다시 열려야 한다 — 회의록 칸이 회차 스냅숏 그대로 남는지(시리즈로 바뀌지 않는지)를 본다.
     await screen.findByTestId('calendar-event-dialog')
     await waitFor(() => expect(screen.queryByTestId('event-note-pick')).toBeInTheDocument())
-    expect(detailGets).toBe(detailAfterForwardBase)
+    // 앞으로 가 다시 열 때도 상세 재조회는 한 번뿐이다(WP-2791 — 재조회는 스냅숏을 바꾸지 않는다).
+    await waitFor(() => expect(detailGets).toBe(detailAfterForwardBase + 1))
+    await settleQuietly()
+    expect(detailGets).toBe(detailAfterForwardBase + 1)
   })
 
   // 리뷰 2 와 같은 회귀의 다른 갈래 — 회차 재검색이 걸린 동안 다른 회차 칩을 누르면 그 회차가 남아야 한다.
@@ -512,7 +520,8 @@ describe('회차 스냅숏 재사용 막기(WP-2686)', () => {
     await screen.findByTestId('calendar-event-dialog')
     await waitFor(() => expect(screen.queryByTestId('event-note-pick')).not.toBeInTheDocument())
     await settleQuietly()
-    expect(detailGets).toBe(detailAfterOpen + 1)
+    // 딥링크 재조회 한 번과 대화상자에 다시 걸린 상세 조회 한 번(WP-2791) — 그보다 더 늘어나지 않는다.
+    expect(detailGets).toBe(detailAfterOpen + 2)
   })
 
   // 리뷰 2차 지적 3(WP-2686 · PR #2621) — 열림 마크는 항목에 남아 있어도 editing 은 모든 항목이 공유한다.

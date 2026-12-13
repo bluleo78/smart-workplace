@@ -1041,3 +1041,56 @@ describe('덜 넣은 날짜 안내 (WP-1916 리뷰 후속)', () => {
     expect(requests.posts).toHaveLength(0)
   })
 })
+
+// WP-2791 — 같은 일정을 다시 열 때 서버에서 이미 지워졌거나 권한이 없어졌으면 안내하고 닫는다.
+// 앱 QueryClient 와 같은 staleTime 30_000 으로 도는 renderScreen 이라, 상세 훅의 staleTime 0 이 없으면 캐시가 그대로 쓰여 안내가 안 뜬다.
+describe('다시 연 편집 대화상자의 삭제·권한 없음 안내 (WP-2791)', () => {
+  const GONE = '일정을 찾을 수 없거나 접근 권한이 없습니다'
+
+  /** 상세 GET 의 응답 상태를 테스트 중에 바꿀 수 있는 핸들러 — 호출 횟수도 센다. */
+  function switchableDetail() {
+    const ctl = { status: 200, calls: 0 }
+    const handler = http.get('/api/v1/calendar/events/:id', ({ params }) => {
+      ctl.calls++
+      if (ctl.status !== 200) return HttpResponse.json({ message: 'x' }, { status: ctl.status })
+      return HttpResponse.json(calendarEvent({ id: Number(params.id), title: '팀 회의' }))
+    })
+    return { ctl, handler }
+  }
+
+  async function openCloseReopen(status: number) {
+    const { ctl, handler } = switchableDetail()
+    const { user } = await renderCalendar({ events: [calendarEvent({ id: 1, title: '팀 회의' })] }, { handlers: [handler] })
+    await openEvent(user, 'calendar-event-1')
+    await waitFor(() => expect(ctl.calls).toBe(1))
+    await user.keyboard('{Escape}')
+    await waitFor(() => expect(screen.queryByTestId('calendar-event-dialog')).not.toBeInTheDocument())
+    ctl.status = status
+    await user.click((await screen.findAllByTestId('calendar-event-1'))[0])
+    return { user, ctl }
+  }
+
+  test.each([404, 403])('다시 열 때 상세가 %i 면 토스트로 안내하고 대화상자를 닫는다', async (status) => {
+    const { ctl } = await openCloseReopen(status)
+    expect(await screen.findByText(GONE)).toBeInTheDocument()
+    await waitFor(() => expect(screen.queryByTestId('calendar-event-dialog')).not.toBeInTheDocument())
+    expect(ctl.calls).toBeGreaterThanOrEqual(2)
+  })
+
+  test('다시 열 때 상세가 500 이면 안내 없이 대화상자가 열린 채다', async () => {
+    const { ctl } = await openCloseReopen(500)
+    await waitFor(() => expect(ctl.calls).toBeGreaterThanOrEqual(2))
+    expect(screen.getByTestId('calendar-event-dialog')).toBeInTheDocument()
+    expect(screen.queryByText(GONE)).not.toBeInTheDocument()
+  })
+
+  test('대화상자에서 삭제를 마쳐도 「찾을 수 없거나」 토스트는 뜨지 않는다', async () => {
+    const { user, requests } = await renderCalendar({ events: [calendarEvent({ id: 1 })] })
+    await openEvent(user, 'calendar-event-1')
+    await user.click(screen.getByTestId('calendar-form-delete'))
+    await user.click(await screen.findByTestId('calendar-confirm-delete-confirm'))
+    await waitFor(() => expect(screen.queryByTestId('calendar-event-1')).not.toBeInTheDocument())
+    await waitFor(() => expect(requests.deletes).toHaveLength(1))
+    expect(screen.queryByText(GONE)).not.toBeInTheDocument()
+  })
+})

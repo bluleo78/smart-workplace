@@ -3,9 +3,11 @@
 // 폼은 이름표 대신 아이콘 줄(배치 B — Google·Outlook·Notion 방식)이고, 상세 보기(EventDetailView)와 같은 아이콘·순서다:
 // 제목 → 시간(종일·반복) → 장소 → 참석자 → 알림 → 캘린더(점을 눌러 색) → 태그 → 설명.
 import { zodResolver } from '@hookform/resolvers/zod'
+import { useQueryClient } from '@tanstack/react-query'
 import { AlignLeft, Bell, Calendar as CalendarIcon, Clock, MapPin, NotebookText, Repeat, Users } from 'lucide-react'
 import { type ComponentProps, useEffect, useRef, useState } from 'react'
 import { type Control, Controller, useForm, useWatch } from 'react-hook-form'
+import { toast } from 'sonner'
 
 import { useAiPanelAwareDialog } from '@/components/ai/useAiPanelAwareDialog'
 import { AttendeeSection, type SelectedMember } from '@/components/calendar/AttendeeSection'
@@ -40,6 +42,7 @@ import {
 import { FormError } from '@/components/ui/form-field'
 import { Input } from '@/components/ui/input'
 import { Textarea } from '@/components/ui/textarea'
+import { calendarKeys } from '@/hooks/queries/calendarKeys'
 import { useCalendarEvent } from '@/hooks/queries/useCalendarEvent'
 import {
   useInviteAttendees,
@@ -51,6 +54,7 @@ import { useEventNote, useLinkEventNote, useUnlinkEventNote } from '@/hooks/quer
 import { useAuth } from '@/hooks/useAuth'
 import { noOtherDialogCovers } from '@/hooks/useDialogFocusRestore'
 import { useMountAfterPaint } from '@/hooks/useMountAfterPaint'
+import { isNotFoundOrForbiddenError } from '@/lib/api-error'
 import { editOutlookGuard, hasWritableOutlook, INVITED_CALENDAR_LABEL, isOutlookCalendar, recurrenceCalendarSwitch, worksCalendarId } from '@/lib/calendar'
 // 폼 스키마·요청 조립·편집 가능 판정은 @/lib/calendarEventForm 의 순수 함수(WP-412)
 import {
@@ -205,6 +209,27 @@ export function EventDialog({
   // 편집 모드에서 상세 데이터(attendees 포함) 로드 — 목록 이벤트에는 attendees 가 없음 (이슈 #489)
   const detailQuery = useCalendarEvent(isEdit && open ? event?.id : undefined)
   const detailEvent = detailQuery.data
+  const queryClient = useQueryClient()
+  // WP-2791: 다시 열었을 때 상세 조회가 404·403 이면(삭제·권한 회수) 캐시된 옛 내용으로 편집하지 못하게 —
+  // 토스트로 알리고 캘린더 목록(calendarKeys.all)을 무효화해 사라진 일정이 목록에서도 빠지게 한 뒤 창을 닫는다.
+  // 404·403 이 아닌 실패(500·네트워크)는 잠그지 않는다 — 지금처럼 열린 채 쓸 수 있게(WP-1748).
+  // 한 열림에서 한 번만 처리한다(표식) — 호출부 onOpenChange 가 매 렌더 새 참조라 effect 가 다시 돌아,
+  // 무효화→재조회→새 오류로 이어지는 되풀이가 라우터 닫힘 전이(startTransition)를 밀어 창이 닫히지 않았다.
+  // 토스트 id 로 같은 안내가 중복해 뜨지 않는다. 대화상자 안에서 직접 삭제한 뒤엔 open 이 false 라 여기 안 걸린다.
+  const notFoundHandledRef = useRef(false)
+  useEffect(() => {
+    if (!open) {
+      // 닫힌 동안 표식을 비워 다음 열림에서 다시 처리한다.
+      notFoundHandledRef.current = false
+      return
+    }
+    if (!(isEdit && detailQuery.isError && isNotFoundOrForbiddenError(detailQuery.error))) return
+    if (notFoundHandledRef.current) return
+    notFoundHandledRef.current = true
+    toast.error('일정을 찾을 수 없거나 접근 권한이 없습니다', { id: 'calendar-event-not-found' })
+    void queryClient.invalidateQueries({ queryKey: calendarKeys.all })
+    onOpenChange(false)
+  }, [open, isEdit, detailQuery.isError, detailQuery.error, queryClient, onOpenChange])
   // detailEvent 가 있으면 그것을, 없으면 prop event 를 사용 (생성 모드 / 로딩 중).
   // 시각은 누른 회차(목록 이벤트)에서 — 반복 일정의 상세는 시리즈 마스터라, 그대로 쓰면 11/6 회차를 눌러도 첫 회차 날짜가 보였다(WP-708).
   const eventWithDetail =
