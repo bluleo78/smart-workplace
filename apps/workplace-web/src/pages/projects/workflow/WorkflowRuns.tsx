@@ -3,7 +3,7 @@
 // 좁은 폭(@3xl/runs 미만)은 한 칸씩 — 실행을 고르기 전에는 목록만, 고르면 목록을 숨기고 상세(그래프 위, 이동 기록 아래)만 보인다.
 import { useQueryClient } from '@tanstack/react-query'
 import { X } from 'lucide-react'
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
 
 import { ResultStatus } from '@/components/ResultStatus'
@@ -16,6 +16,7 @@ import { runDetailOpenedText, type RunFilters, type WorkflowRunItem } from '@/li
 import { useWorkflowVersion } from '@/lib/workflows'
 
 import { assigneeLabel } from './assigneeLabel'
+import { warmWorkflowGraph } from './graphWarm'
 import { WorkflowRunDetail } from './WorkflowRunDetail'
 import { runsNodeFromParam, workflowTabSearch } from './workflowView'
 
@@ -47,9 +48,15 @@ export function WorkflowRuns({ workflowId, projectKey, activeVersionNo, canManag
   const nodeFilter = runsNodeFromParam(params)
   // 노드를 거른 채 열면(서랍 「모두 보기」) 「전체」 탭으로 — 「진행 중」이면 그 노드를 떠난 실행이 빠져 「모두」가 아니다
   const [tab, setTab] = useState<RunTab>(() => (nodeFilter ? 'ALL' : 'ACTIVE'))
+  // 게시본(활성 버전) 하나를 칩의 노드 이름과 그래프 예열이 함께 쓴다 — 칩이 없어도 읽는다(WP-2810).
+  // 왜: 행을 누를 때 읽기 전용 캔버스가 dagre 배치(123ms)를 돌려 클릭 직후 화면이 멈췄다. 그 비용을 목록이 열려 있는 한가한 때로 옮긴다(recon).
+  // WorkflowTab 이 같은 쿼리 키(workflowKeys.version)로 이미 읽었으면 캐시를 공유해 요청이 늘지 않는다. 게시본이 없으면(null) 묻지도 데우지도 않는다.
+  const published = useWorkflowVersion(workflowId, activeVersionNo)
+  const publishedYaml = published.data?.sourceYaml
+  useEffect(() => {
+    if (publishedYaml) return warmWorkflowGraph(publishedYaml)
+  }, [publishedYaml])
   // 칩의 노드 이름을 게시본 모델에서 찾는다 — 없으면(모델에 없는 키·아직 불러오는 중) 키 글자 그대로.
-  // 칩이 없으면(노드 거르기 없음) 게시본을 읽을 까닭이 없어 묻지 않는다.
-  const published = useWorkflowVersion(workflowId, nodeFilter ? activeVersionNo : null)
   const nodeName = nodeFilter ? published.data?.model.nodes.find((n) => n.key === nodeFilter)?.name ?? nodeFilter : null
   const queryFilters: RunFilters = { node: nodeFilter ?? undefined, status: tab === 'ALL' ? undefined : tab }
 
