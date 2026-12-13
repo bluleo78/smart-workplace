@@ -84,8 +84,8 @@ export function versionSheetSections(versions: TimelineVersionMarker[]): {
 }
 
 /**
- * 버전 시트 날짜 — 오늘·어제는 말로, 그 밖은 「10월 17일」(올해가 아니면 연도까지). 오늘·어제·올해 판정은 다른 목록
- * (목록 시각·날짜 묶음 이름)과 같은 KST 달력(kstDayRelative·formatDateOnlyMonthDay)으로 한다.
+ * 버전 시트 날짜 — 오늘·어제는 말로, 그 밖은 「10월 17일」(올해가 아니면 연도까지). 오늘·어제·올해 판정은 개요 카드·날짜
+ * 묶음 이름과 같은 KST 달력(kstDayRelative·formatDateOnlyMonthDay)으로 한다.
  */
 export function versionSheetDateLabel(date: string, now: Date = new Date()): string {
   const [y, m, d] = date.split('-').map(Number);
