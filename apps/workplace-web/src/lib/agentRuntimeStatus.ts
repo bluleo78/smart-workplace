@@ -10,7 +10,7 @@ import type {
   LocationConnection,
 } from '../types/agentRuntime';
 import { AGENT_STATE_LABEL } from './agentWork';
-import { formatClockTimeCompact } from './formatters';
+import { formatLocalClockTime24 } from './formatters';
 
 export interface StatusPill {
   label: string;
@@ -89,7 +89,7 @@ export function statusDetail(s: {
     if (keys.length > 0) return { kind: 'issue', text: keys.length > 1 ? `${keys[0]} 외 ${keys.length - 1}건` : keys[0], keys };
   }
   if (s.agentState === 'IDLE' && s.agentNextCheckAt)
-    return { kind: 'nextCheck', text: `다음 확인 ${formatClockTimeCompact(s.agentNextCheckAt)}` };
+    return { kind: 'nextCheck', text: `다음 확인 ${formatLocalClockTime24(s.agentNextCheckAt)}` };
   return null;
 }
 

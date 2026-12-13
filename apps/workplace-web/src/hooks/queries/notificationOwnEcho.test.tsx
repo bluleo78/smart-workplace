@@ -337,3 +337,19 @@ describe('보관 성공 뒤 재조회 중 다른 탭 변경 반영 (WP-2784 리�
     await waitFor(() => expect(result.current.archive.isSuccess).toBe(true))
   })
 })
+
+describe('모두 읽음 mutateAsync 재진입 막기 (WP-2781 리뷰 후속)', () => {
+  it('처리 중에 다시 부른 mutateAsync 는 요청을 보내지 않고 거절된다', async () => {
+    const g = gate()
+    let posts = 0
+    mockNotifications(async () => { posts += 1; await g.promise; return new HttpResponse(null, { status: 204 }) })
+    const n = { count: 0, list: 0 }
+    const { result } = await setup(n)
+    const first = result.current.readAll.mutateAsync(undefined)
+    const second = result.current.readAll.mutateAsync(undefined)
+    await expect(second).rejects.toThrow()
+    g.open()
+    await first
+    expect(posts).toBe(1)
+  })
+})

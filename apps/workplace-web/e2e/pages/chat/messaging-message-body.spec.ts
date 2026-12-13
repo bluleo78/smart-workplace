@@ -700,6 +700,10 @@ test.describe('메시지 좌/우 분리 — 터치', () => {
 const HOVERTIME_CHANNEL_ID = 703
 
 test.describe('후속 줄 hover 시각', () => {
+  // 타임존 고정 — hover 시각은 기기 시간으로 렌더링되므로, 핀하지 않으면 UTC 러너에서 13:00:30Z 가
+  // 그대로 13:00 으로 나와 기대값 22:00 과 어긋난다. Asia/Seoul 로 고정해 기기 시각 = KST 를 만든다.
+  test.use({ timezoneId: 'Asia/Seoul' })
+
   test('컴팩트 24h 포맷 + 호버 전 opacity 0 → 호버 시 1 (행 높이 불변)', { tag: '@input' }, async ({
     authenticatedPage: page,
   }) => {
@@ -739,7 +743,7 @@ test.describe('후속 줄 hover 시각', () => {
     await expect(page.getByTestId('message-list')).toBeVisible()
 
     const hoverTime = page.getByTestId('message-hovertime-41')
-    // 13:00:30Z = KST 22:00 → 컴팩트 24h "22:00"(오전/오후 없음, 한 줄).
+    // timezoneId 핀(Asia/Seoul) 아래서 기기 시각 = KST → 13:00:30Z = 기기 22:00 → 기기 시간 24h "22:00"(오전/오후 없음, 한 줄).
     await expect(hoverTime).toHaveText('22:00')
     // 호버 전: opacity 0 (자리는 차지하되 보이지 않음 — display:none 아님이라 행 높이 고정).
     await expect(hoverTime).toHaveCSS('opacity', '0')

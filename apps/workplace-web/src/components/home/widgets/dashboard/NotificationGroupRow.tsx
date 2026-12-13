@@ -146,7 +146,11 @@ export function NotificationGroupRow({
           data-testid="dash-notif-ack"
           aria-label={`읽음 처리: ${group.label}`}
           title="읽음 처리"
-          onClick={() => onAck(group.unreadIds)}
+          onClick={(e) => {
+            // 클릭이 포커스를 주지 않는 브라우저(Safari·macOS Firefox)에서도 위젯의 포커스 복구가 이 행을 기억하게 먼저 포커스한다(WP-2781 리뷰 후속).
+            e.currentTarget.focus();
+            onAck(group.unreadIds);
+          }}
           className="mt-0.5 shrink-0 rounded border px-2 py-0.5 text-xs text-muted-foreground opacity-0 transition-opacity hover:bg-muted hover:text-foreground focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/50 group-hover:opacity-100 pointer-coarse:pointer-events-none"
         >
           읽음

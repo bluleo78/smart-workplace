@@ -1,5 +1,5 @@
 import { Bell } from 'lucide-react'
-import { useCallback, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 
 import { useInboxPanel } from '@/components/layout/InboxContext'
 import { Skeleton } from '@/components/ui/skeleton'
@@ -64,7 +64,10 @@ export default function NotificationsBody({
   // 이 위젯의 읽음 처리(행 ✓·「모두 읽음」)로 행이 빠질 때만 복구한다. 다른 기기·인박스에서 읽어 재조회로 행이 빠질 때는
   // 사용자가 빈 곳을 눌러 포커스를 놓은 뒤일 수 있어, 그때 위젯으로 포커스를 끌어오지 않는다(코드 리뷰 지적, WP-2781).
   // 읽음 처리를 누르면 켜고, 복구로든 사용자 이동으로든 위젯 안에 포커스가 들어오면 끈다. 꺼져 있는 동안은 복구 훅에 고정 키를 넘겨 효과가 돌지 않게 한다.
-  const [awaitingRescue, setAwaitingRescue] = useState(false)
+  // 리뷰 후속(WP-2781): 켜진 채 남지 않게 단계로 둔다 — pending(요청 중) → settled(요청 끝, 재조회 기다림) → idle.
+  // 실패했거나 행이 빠지지 않았거나 복구할 곳을 못 찾아도 재조회가 끝나면 아래 효과가 끈다 — 나중의 다른 재조회가 위젯 밖 포커스를 끌어오지 않게.
+  const [rescuePhase, setRescuePhase] = useState<'idle' | 'pending' | 'settled'>('idle')
+  const awaitingRescue = rescuePhase !== 'idle'
   const rescueKey = awaitingRescue ? [...mine, ...updates].map((g) => g.key).join('|') : ''
   const setRescueList = useListFocusRescue(rescueKey, emptyCtaLink, DASH_NOTIF_ROW_SELECTOR, rowLink)
   const wrapperRef = useCallback(
@@ -74,6 +77,29 @@ export default function NotificationsBody({
     },
     [setRescueList],
   )
+  // 요청이 끝나고 재조회도 끝났으면 끈다. 복구 훅의 효과보다 뒤에 선언해, 행이 빠진 그 렌더에서 복구가 먼저 돌고 난 뒤 끈다.
+  useEffect(() => {
+    // 렌더 중 값으로 끄면(파생) 행이 빠진 그 렌더에서 키가 비어 복구가 돌지 못한다 — 복구 효과 뒤에 끄려고 효과로 둔다.
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    if (rescuePhase === 'settled' && !list.isFetching) setRescuePhase('idle')
+  }, [rescuePhase, list.isFetching])
+  // 이 위젯이 보낸 읽음 요청 중 아직 안 끝난 수. 마지막 요청이 끝나야(성공·실패) settled 로 넘긴다 — 앞 요청이 늦게 끝나 행이 빠질 때도 복구한다.
+  // mutate 의 호출별 onSettled 는 마지막 호출만 불려(TanStack Query) 겹친 요청을 셀 수 없어, 호출마다 끝나는 mutateAsync 의 약속으로 센다(코드 리뷰, WP-2781 리뷰 후속).
+  const inFlightAcks = useRef(0)
+  const trackAck = (request: Promise<unknown>) => {
+    inFlightAcks.current += 1
+    setRescuePhase('pending')
+    // 실패 안내는 읽음 훅이 맡는다 — 여기서는 끝난 것만 센다.
+    void request.catch(() => {}).finally(() => {
+      inFlightAcks.current -= 1
+      // 이미 복구돼 꺼졌으면(위젯 안으로 포커스가 들어옴) 다시 켜지 않는다.
+      if (inFlightAcks.current === 0) setRescuePhase((p) => (p === 'idle' ? 'idle' : 'settled'))
+    })
+  }
+  // 위젯 안으로 포커스가 들어오면(복구로든 사용자 이동으로든) 끈다. 단 남은 요청이 있으면 그 요청으로 행이 빠질 때도 복구해야 해 켜 둔다.
+  const onWidgetFocus = () => {
+    if (inFlightAcks.current === 0) setRescuePhase('idle')
+  }
 
   // 실패 안내는 로딩보다 먼저 본다 — 다시 부르는 동안에도 안내를 그대로 둬야 다시 시도의 초점이 남는다(WP-881).
   if (!previewData && showsLoadError(list))
@@ -88,15 +114,14 @@ export default function NotificationsBody({
 
   // 그룹의 미읽음 id 들을 한 번에 read 처리 — 훅이 모두 끝난 뒤 한 번만 무효화해 재조회한다(WP-2619 리뷰 후속: id 마다 부르면 N번 조회).
   const ack = (ids: number[]) => {
-    setAwaitingRescue(true)
-    markRead.mutate(ids)
+    trackAck(markRead.mutateAsync(ids))
   }
 
   // 정직한 빈 상태: 미읽음이 전혀 없을 때만 축하형. 다음 행동은 알림 설정(WP-1853).
   // 다 읽음 = 긍정 빈 상태라 아이콘을 primary 로 둔다(06 §B 예외).
   if (!hasUnread)
     return (
-      <div ref={wrapperRef} onFocus={() => setAwaitingRescue(false)}>
+      <div ref={wrapperRef} onFocus={onWidgetFocus}>
         <WidgetEmptyState
           icon={Bell}
           tone="positive"
@@ -109,16 +134,17 @@ export default function NotificationsBody({
     )
 
   return (
-    <div ref={wrapperRef} onFocus={() => setAwaitingRescue(false)}>
+    <div ref={wrapperRef} onFocus={onWidgetFocus}>
       <div data-testid="dash-notif">
         {/* 상단 우측: 전체 읽음 처리 — InboxPanel과 동일 카피("모두 읽음")로 통일 (#665) */}
         <div className="mb-2 flex justify-end">
           <button
             type="button"
             data-testid="dash-notif-ack-all"
-            onClick={() => {
-              setAwaitingRescue(true)
-              markAll.mutate()
+            onClick={(e) => {
+              // 클릭이 포커스를 주지 않는 브라우저(Safari·macOS Firefox)에서도 복구 훅이 누른 단추를 기억하게 먼저 포커스한다(WP-2781 리뷰 후속).
+              e.currentTarget.focus()
+              trackAck(markAll.mutateAsync(undefined))
             }}
             disabled={!hasUnread || markAll.isPending}
             // 글자 높이(20px)만큼만 눌려 터치에서는 위아래로 넓힌다(WP-734).

@@ -28,5 +28,10 @@ export function useCalendarEvent(id: number | null) {
     queryFn: () => calendarApi.get(id as number).then((r) => r.data),
     enabled: id != null,
     retry: false,
+    // 딥링크로 들어올 때마다 서버 상태를 따른다 — 앱 기본 staleTime(30초) 안에 다시 들어와도 신선한 캐시를 쓰지 않고 재조회해
+    // 그 사이 삭제·권한 상실이 반영되게 한다(WP-2789). 연 뒤엔 호출부가 id 를 null 로 꺼 추가 요청은 없다.
+    staleTime: 0,
+    // 다시 연결될 때 재조회하지 않는다 — 회차 찾기(목록 조회) 도중 이 조회가 다시 돌면 호출부 effect 가 다시 걸려 찾던 결과를 버리고 목록을 또 부른다.
+    refetchOnReconnect: false,
   })
 }

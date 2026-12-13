@@ -1,7 +1,8 @@
-import { describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 
 import type { MessageResponse } from '@/types/messaging'
 
+import { getDateKey } from './formatters'
 import { shouldStartNewGroup, startsNewDay } from './messageGrouping'
 
 function msg(over: Partial<MessageResponse>): MessageResponse {
@@ -61,15 +62,44 @@ describe('startsNewDay', () => {
   it('첫 메시지 앞에는 항상 구분선', () => {
     expect(startsNewDay(null, msg({ createdAt: '2026-06-01T01:00:00Z' }))).toBe(true)
   })
-  it('같은 KST 날짜면 구분선 없음, 날짜가 바뀌면 구분선', () => {
+  it('기본 TZ=KST 아래서 같은 날짜면 구분선 없음, 날짜가 바뀌면 구분선', () => {
     const day1a = msg({ createdAt: '2026-06-01T01:00:00Z' })
     const day1b = msg({ createdAt: '2026-06-01T10:00:00Z' }) // KST 6/1 19:00
     const day2 = msg({ createdAt: '2026-06-02T03:00:00Z' })
     expect(startsNewDay(day1a, day1b)).toBe(false)
     expect(startsNewDay(day1b, day2)).toBe(true)
   })
-  it('UTC 로는 같은 날이어도 KST 자정을 넘으면 새 날', () => {
+  it('기본 TZ=KST 아래서 UTC 로는 같은 날이어도 자정을 넘으면 새 날', () => {
     // 6/1 14:00Z = KST 6/1 23:00, 6/1 16:00Z = KST 6/2 01:00
     expect(startsNewDay(msg({ createdAt: '2026-06-01T14:00:00Z' }), msg({ createdAt: '2026-06-01T16:00:00Z' }))).toBe(true)
+  })
+})
+
+describe('getDateKey — 기기 날짜 키(WP-2709)', () => {
+  const originalTz = process.env.TZ
+  beforeEach(() => { process.env.TZ = 'UTC' })
+  afterEach(() => { if (originalTz === undefined) delete process.env.TZ; else process.env.TZ = originalTz })
+  it('KST 가 아니라 기기(UTC) 날짜로 자른다', () => {
+    expect(getDateKey('2026-10-22T16:28:00Z')).toBe('2026-10-22') // KST 로면 2026-10-23
+    expect(getDateKey('2026-10-22T23:59:59Z')).toBe('2026-10-22')
+    expect(getDateKey('nope')).toBe('')
+  })
+})
+
+// WP-2709 — 구분선 삽입 경계는 기기 날짜로 잡는다: KST 고정이면 기기(UTC)의 날짜 경계와 어긋나 구분선 위치가 달라진다.
+describe('기기 시간대가 KST 가 아니어도 날짜 경계는 기기 날짜다(WP-2709)', () => {
+  const originalTz = process.env.TZ
+  beforeEach(() => { process.env.TZ = 'UTC' })
+  afterEach(() => { if (originalTz === undefined) delete process.env.TZ; else process.env.TZ = originalTz })
+
+  it('UTC 자정을 넘긴 두 메시지는 새 날이다', () => {
+    const prev = msg({ createdAt: '2026-10-22T23:30:00' }) // 타임존 없음 → UTC
+    const curr = msg({ createdAt: '2026-10-23T00:30:00' })
+    expect(startsNewDay(prev, curr)).toBe(true) // KST 로면 둘 다 10/23 → false
+  })
+  it('같은 기기 날 안에서는 새 날이 아니다 — KST 로는 날이 갈려 새 날이 되는 짝', () => {
+    // UTC 10/22 14:00·16:00 은 둘 다 기기(UTC) 10/22 이지만, KST 로는 10/22 23:00 과 10/23 01:00 이다.
+    expect(new Date('2026-10-22T16:00:00Z').getHours()).toBe(16) // 전제: 로컬이 실제로 UTC
+    expect(startsNewDay(msg({ createdAt: '2026-10-22T14:00:00' }), msg({ createdAt: '2026-10-22T16:00:00' }))).toBe(false)
   })
 })

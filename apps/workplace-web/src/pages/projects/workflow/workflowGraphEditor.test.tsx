@@ -17,7 +17,7 @@ import { computeGraphLayout, drawnEdge, SHAPE_SIZE } from './graphLayout'
 import { addAskPath, autoLayout, connectFromFlow, moveManyFromDrag, parseWorkflowGraph, placeNodes, REFUSE_NO_ROLE, REFUSE_SELF, type WorkflowGraph } from './graphYaml'
 import { FIT_VIEW_OPTIONS, INITIAL_FIT_VIEW_OPTIONS, INITIAL_MAX_ZOOM, INITIAL_MIN_ZOOM, MAX_ZOOM, MIN_ZOOM } from './workflowFit'
 import { WorkflowGraphEditor } from './WorkflowGraphEditor'
-import { ASK_TIP } from './WorkflowGraphShapes'
+import { ASK_TIP, COMMON_RECOVERY_BADGE } from './WorkflowGraphShapes'
 
 // 서랍의 「역할」 절이 담당 지정표를 읽는다(WP-2261) — 기본은 빈 지정표
 beforeEach(() => server.use(http.get('/api/v1/workflows/42/assignments', () => HttpResponse.json({ roles: [], nodes: [], warnings: [] }))))
@@ -276,6 +276,71 @@ start:
   const nameSpan = within(card).getByText('bare')
   expect(nameSpan).toHaveClass('truncate')
   expect(nameSpan).toHaveAttribute('title', 'bare')
+})
+
+// WP-2750 리뷰 후속 — 분기(마름모) 노드 긴 이름도 카드와 같은 label 의 title 을 가진다(호버로 전체 이름)
+it('shapeNode_branchLongName_titleShowsFullName', () => {
+  const LONG = '이름'.repeat(30)
+  const y = `schema: genia/workflow@1
+name: 분기 노드 툴팁
+roles:
+  lead: { name: 팀장 }
+nodes:
+  start: { type: start }
+  pick:
+    type: decision
+    name: ${LONG}
+    conditions:
+      - { when: { assigneeRole: lead }, to: start }
+    default: start
+start:
+  - { when: { assigneeRole: lead }, to: pick }
+`
+  renderWithProviders(<Harness initial={y} />)
+  const shapeNode = flowNode('pick')!
+  expect(shapeNode.querySelector('[data-shape="diamond"]')).not.toBeNull()
+  const nameSpan = within(shapeNode).getByText(LONG)
+  expect(nameSpan).toHaveClass('truncate')
+  expect(nameSpan).toHaveAttribute('title', LONG)
+})
+
+// WP-2750 리뷰 후속 — 공통 복구 목적지가 도형 노드면 툴팁은 이름을 앞에 두고 복구 안내를 이어 붙인다(이름만으로 잘린 이름을 읽지 못하게)
+it('shapeNode_commonRecovery_titleKeepsNameFirst', () => {
+  const LONG = '이름'.repeat(30)
+  const y = `schema: genia/workflow@1
+name: 공통 복구 도형
+roles:
+  lead: { name: 팀장 }
+nodes:
+  start: { type: start }
+  a:
+    type: agent_task
+    name: 작업A
+    role: lead
+    onError: { to: pick }
+    outcomes:
+      done: { to: pick }
+  b:
+    type: agent_task
+    name: 작업B
+    role: lead
+    onError: { to: pick }
+    outcomes:
+      done: { to: pick }
+  pick:
+    type: decision
+    name: ${LONG}
+    conditions:
+      - { when: { assigneeRole: lead }, to: a }
+    default: a
+start:
+  - { when: { assigneeRole: lead }, to: a }
+`
+  renderWithProviders(<Harness initial={y} />)
+  const shapeNode = flowNode('pick')!
+  expect(shapeNode.querySelector('[data-shape="diamond"]')).not.toBeNull()
+  const nameSpan = within(shapeNode).getByText(LONG)
+  expect(nameSpan).toHaveAttribute('title', `${LONG} — ${COMMON_RECOVERY_BADGE}`)
 })
 
 it('nodeDrawer_editsInstructionsRoleOutputs', async () => {

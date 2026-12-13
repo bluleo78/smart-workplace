@@ -1,7 +1,7 @@
 // DM 읽음 표시(WP-1176) — 읽은 사람 얼굴을 어느 메시지 아래에 붙일지, 실시간 읽음 이벤트로 목록을 어떻게 고칠지, 읽은 시각 문구.
 // 화면(ReadReceipts·MessageList)과 실시간 처리(useMessageStream)가 같은 규칙을 쓰도록 순수 함수로 둔다.
 import type { ChannelReadState, MessageResponse } from '../types/messaging'
-import { formatListTime, kstDayRelative, kstParts, parseUtcDate } from './formatters'
+import { localClockParts, localDayRelative, localParts, parseUtcDate } from './formatters'
 
 /**
  * 메시지 id → 그 아래에 얼굴을 붙일 사람들. 각 사람은 「그 사람이 읽은 내 메시지 중 가장 뒤의 것」 한 곳에만 붙는다 —
@@ -52,13 +52,21 @@ export function applyReadEvent(
 }
 
 /**
- * 읽은 시각 문구 — 「오후 12:47에 읽음」(오늘), 「어제 읽음」, 「10월 28일에 읽음」(올해), 「2025. 10. 28.에 읽음」.
+ * 읽은 시각 문구 — 기기(브라우저 로컬) 시간 기준 「오후 12:47에 읽음」(오늘), 「어제 읽음」, 「10월 28일에 읽음」(올해), 「2025. 10. 28.에 읽음」.
+ * 바로 위 메시지 시각과 날짜 구분선이 기기 시간이라, 읽음 문구도 KST 고정이면 그 둘과 어긋난다(WP-833 급 모순 방지, WP-2709).
  * 시각을 모르면(이 기능 전에 읽음) 「읽음」.
  */
 export function readAtLabel(readAt: string | null, now: Date = new Date()): string {
   if (!readAt) return '읽음'
   const d = parseUtcDate(readAt)
   if (Number.isNaN(d.getTime())) return '읽음'
-  if (kstDayRelative(kstParts(d), now) === 'yesterday') return '어제 읽음'
-  return `${formatListTime(readAt, now)}에 읽음`
+  const t = localParts(d)
+  const rel = localDayRelative(t, now)
+  if (rel === 'yesterday') return '어제 읽음'
+  if (rel === 'today') {
+    const { meridiem, clock } = localClockParts(d)
+    return `${meridiem} ${clock}에 읽음`
+  }
+  if (t.y === localParts(now).y) return `${t.m}월 ${t.d}일에 읽음`
+  return `${t.y}. ${t.m}. ${t.d}.에 읽음`
 }

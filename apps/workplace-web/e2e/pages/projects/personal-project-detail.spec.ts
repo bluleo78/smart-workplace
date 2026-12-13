@@ -1,6 +1,6 @@
 // 개인 프로젝트 전용 상세 화면 E2E — 브라우저가 있어야 판정되는 것만 남긴다(WP-971).
 // 셸 배선·섹션 제목 글자 변환(@wiring), 서랍·모달 Esc 뒤 포커스 복원·날짜 칸 키 입력(@input),
-// 상세 모달·채팅 서랍 기하·스크롤·무한 로드·팝오버·요약 줄 기하(@layout).
+// 상세 모달·채팅 서랍 기하·스크롤·무한 로드·팝오버·요약 줄 기하·제목 편집 입력 폭(@layout).
 // 뷰 토글·상세 모달·행 다시 열기(history)·상태 목록 Esc 겹침·메모 편집·채팅 서랍 URL·URL 상태·리다이렉트·빈/오류 상태·행 표시·
 // 완료 토글/제목 편집/빠른 추가 payload·409 회복·검색/필터/그룹 쿼리 파라미터·지금 실행 끝남 감지(10초 폴링)의 로직은
 // 페이지·컴포넌트 테스트 src/pages/projects/personalProjectDetail.test.tsx·TaskRecurrenceField.test.tsx 가 지킨다.
@@ -76,11 +76,11 @@ test('개인 프로젝트는 전용 셸과 팀 툴바(개인 옵션)를 렌더�
   await expect(page.getByTestId('page-header').getByRole('link', { name: '워크플로우' })).toHaveCount(0);
 });
 
-// 상세 진입 공통 — 단건 + chat 모킹. number 기본값=1.
-async function mockTaskDetail(page: import('@playwright/test').Page, number = 1) {
+// 상세 진입 공통 — 단건 + chat 모킹. number 기본값=1, 제목 기본값=「블로그 초안」(WP-2774 — 긴 제목 회귀는 title 로 바꿔 쓴다).
+async function mockTaskDetail(page: import('@playwright/test').Page, number = 1, title = '블로그 초안') {
   const label = createLabel({ id: 5, name: '긴급' });
   const detail = createIssueDetail({
-    summary: createIssue({ projectKey: KEY, number, title: '블로그 초안', labels: [toLabelSummary(label)] }),
+    summary: createIssue({ projectKey: KEY, number, title, labels: [toLabelSummary(label)] }),
     body: '서론은 짧게',
   });
   await mockApi(page, 'GET', `/api/v1/projects/${KEY}/issues/${number}`, detail);
@@ -637,4 +637,26 @@ test('완료 토글 클릭 영역은 32×32 이고 행 높이는 32px 이다 (WP
   expect(box.x + box.width).toBeLessThan((await boxOf(bars)).x);
   const nextRow = page.getByTestId('personal-task-row-2');
   expect(box.y + box.height).toBeLessThanOrEqual((await boxOf(nextRow)).y);
+});
+
+// WP-2774 — 제목 편집 입력 칸이 max-w-md(448px)로 묶여 표시 제목 폭보다 좁아지지 않는다.
+// 표시 제목이 컨테이너 폭까지 늘어 말줄임되는 긴 제목에서 편집 진입 뒤 입력 칸 폭을 잰다 — 폭 기하는 jsdom 이 못 잰다(@layout).
+test('제목 편집 입력 칸이 표시 제목 폭보다 좁아지지 않는다(WP-2774)', { tag: '@layout' }, async ({ authenticatedPage: page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  // 컨테이너 폭을 가득 채워 말줄임으로 잘릴 만큼 긴 제목(반복해 100자 이상).
+  const title = '제목 편집 입력 칸이 표시 제목 폭보다 좁아지지 않는지 확인하는 긴 제목 반복 문구 — 상세 머리를 한 줄로 가득 채운다 '.repeat(2);
+  await mockPersonal(page, [createIssue({ projectKey: KEY, number: 1, title })]);
+  await mockTaskDetail(page, 1, title);
+  await page.goto(`/projects/${KEY}?task=1`);
+
+  // 표시 제목 텍스트 span — 편집 진입 후 unmount 되므로 폭을 먼저 구해 둔다.
+  // 연필(편집 버튼)의 형제 span 안에서만 잡는다 — 페이지 전체 getByText 는 목록 행 제목·머리의 sr-only 접근성 제목과 겹쳐 strict 모드로 못 잰다.
+  const display = page.getByTestId('issue-title-edit').locator('..').getByText(title, { exact: true });
+  const displayBox = await boxOf(display);
+  // 제목이 실제로 컨테이너 폭을 채워 잘린다 — 좁게 줄어든 제목이면 이 단언이 공허하기 때문이다.
+  expect(await display.evaluate((el) => el.scrollWidth > el.clientWidth), '표시 제목이 말줄임으로 잘린다').toBe(true);
+
+  await page.getByTestId('issue-title-edit').click();
+  const inputBox = await boxOf(page.getByTestId('issue-title-input'));
+  expect(inputBox.width, `표시 ${displayBox.width}px vs 편집 ${inputBox.width}px`).toBeGreaterThanOrEqual(displayBox.width - 1);
 });
