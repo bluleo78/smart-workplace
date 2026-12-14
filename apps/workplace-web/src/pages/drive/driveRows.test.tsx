@@ -18,13 +18,16 @@ import type { DriveFile, DriveFolder, DriveSpace } from '@/types/drive'
 import { createFile, createFolder, createSpace, createVersion, personalSpace } from '../../../e2e/factories/drive.factory'
 
 // 행 렌더 횟수 — DrivePressRow 를 얇게 감싸 호출될 때마다 센다(행이 다시 그려지면 이 함수가 다시 불린다, WP-2537). 다른 테스트에는 그대로 통과시킨다.
-const rowRenders = vi.hoisted(() => ({ count: 0 }))
+const rowRenders = vi.hoisted(() => ({ count: 0, recording: false, countTextAtRender: [] as (string | null)[] }))
 vi.mock('@/components/drive/DrivePressRow', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@/components/drive/DrivePressRow')>()
   return {
     ...actual,
     DrivePressRow: (props: Parameters<typeof actual.DrivePressRow>[0]) => {
       rowRenders.count++
+      // 행이 그려지는 순간 화면(DOM)에 떠 있는 「N개 중 M개」 — 행 렌더가 긴급 렌더와 같은 커밋인지 뒤로 미뤄졌는지 가른다(WP-2792).
+      // 이 값을 쓰는 테스트 하나만 recording 을 켠다 — 나머지 행 렌더마다 DOM 을 뒤지지 않게.
+      if (rowRenders.recording) rowRenders.countTextAtRender.push(document.querySelector('[data-testid="drive-filter-count"]')?.textContent ?? null)
       return actual.DrivePressRow(props)
     },
   }
@@ -32,6 +35,8 @@ vi.mock('@/components/drive/DrivePressRow', async (importOriginal) => {
 
 afterEach(() => {
   rowRenders.count = 0
+  rowRenders.recording = false
+  rowRenders.countTextAtRender = []
 })
 
 const SPACE_ID = 1
@@ -563,5 +568,43 @@ describe('긴 이름 툴팁', () => {
     await openDrive({ folders: [createFolder({ id: 10, name: longFolder })], files: [createFile({ id: 20, name: longFile })] })
     expect(await screen.findByText(longFolder)).toHaveAttribute('title', longFolder)
     expect(await screen.findByText(longFile)).toHaveAttribute('title', longFile)
+  })
+})
+
+describe('행이 많은 목록의 행 렌더', () => {
+  // WP-2792: 폴더 6 + 파일 151 행을 한 번에 그리면 첫 진입에 메인 스레드가 ~100ms @4× 막혔다. 행 렌더를 긴급 렌더(건수·입력)에서 떼어
+  // 비긴급으로 돌려 React 가 시간을 나누게 한다 — 대신 모든 행은 결국 그려져야 하고, 입력·건수는 행을 기다리지 않는다.
+  const bigFiles = Array.from({ length: 160 }, (_, i) => createFile({ id: 1000 + i, name: `문서-${String(i + 1).padStart(3, '0')}.txt` }))
+  const rowCount = () => document.querySelectorAll('[data-testid^="drive-row-file-"]').length
+  // 행 160개를 모두 그린 드라이브를 연다.
+  async function openBigDrive() {
+    const opened = await openDrive({ folders: [], files: bigFiles })
+    await waitFor(() => expect(rowCount()).toBe(160), { timeout: PAGE_LOAD_TIMEOUT })
+    return opened
+  }
+
+  test('행이 160개여도 모두 그려지고, 거르기를 넣었다 비워도 다시 모두 그려진다', async () => {
+    const { user } = await openBigDrive()
+    await user.click(screen.getByTestId('drive-filter-input'))
+    await user.paste('-15')
+    // 문서-150~159 → 10개
+    await waitFor(() => expect(rowCount()).toBe(10))
+    expect(screen.getByTestId('drive-filter-count')).toHaveTextContent('160개 중 10개')
+    await user.clear(screen.getByTestId('drive-filter-input'))
+    await waitFor(() => expect(rowCount()).toBe(160))
+  })
+
+  test('거르기를 넣으면 건수가 먼저 바뀌고 행은 그 뒤 따로 그려진다 — 행 렌더가 긴급 렌더에 묶이지 않는다', async () => {
+    const { user } = await openBigDrive()
+    // 늦은 공간 응답이 행 묶음 의존성(space)을 바꿔 행을 다시 그리는 일이 끝난 뒤(문서 제목에 공간 이름이 오른 뒤)부터 센다.
+    await waitFor(() => expect(document.title).toContain('팀 공간'), { timeout: PAGE_LOAD_TIMEOUT })
+    await user.click(screen.getByTestId('drive-filter-input'))
+    rowRenders.countTextAtRender = []
+    rowRenders.recording = true
+    await user.paste('-15')
+    await waitFor(() => expect(rowCount()).toBe(10))
+    // 거른 행들이 그려진 모든 순간에 화면의 건수는 이미 새 값이다. 행 렌더가 긴급 렌더와 같은 커밋이면 건수 칸이 아직 없거나 옛 값이다.
+    expect(rowRenders.countTextAtRender.length).toBeGreaterThan(0)
+    expect(rowRenders.countTextAtRender.every((t) => t === '160개 중 10개')).toBe(true)
   })
 })
