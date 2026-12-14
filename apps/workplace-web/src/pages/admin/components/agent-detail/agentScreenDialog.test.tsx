@@ -4,7 +4,6 @@ import { act, screen } from '@testing-library/react'
 import { http, HttpResponse } from 'msw'
 import { describe, expect, test, vi } from 'vitest'
 
-import { expectToggleLook } from '@/test/kits/projects/listBoard'
 import { renderScreen } from '@/test/renderScreen'
 
 import { AgentScreenDialog } from './AgentScreenDialog'
@@ -52,10 +51,17 @@ const session = http.post('/api/v1/admin/agents/100/screen-sessions', () =>
   HttpResponse.json({ sessionId: 's-1', ticket: 'tk 1', expiresAt: '2026-11-03T00:00:30Z' }, { status: 201 }),
 )
 
-function open(handlers = [session]) {
+function open(handlers = [session], workingKeys: string[] = []) {
   FakeSocket.last = null
   return renderScreen(
-    <AgentScreenDialog agentUserId={100} agentName="Kodi" open onOpenChange={() => {}} openSocket={(url) => new FakeSocket(url) as unknown as WebSocket} />,
+    <AgentScreenDialog
+      agentUserId={100}
+      agentName="Kodi"
+      open
+      onOpenChange={() => {}}
+      workingKeys={workingKeys}
+      openSocket={(url) => new FakeSocket(url) as unknown as WebSocket}
+    />,
     { handlers },
   )
 }
@@ -70,11 +76,10 @@ describe('AgentScreenDialog', () => {
     open()
     const ws = await socket()
     expect(ws.url).toBe(`ws://${window.location.host}/api/v1/admin/agent-screen?ticket=tk%201`)
-    expect(screen.getByTestId('agent-screen-phase')).toHaveTextContent('연결 중')
+    expect(screen.getByTestId('agent-screen-status')).toHaveTextContent('연결 중')
     ws.frame({ type: 'status', state: 'attached' })
     ws.frame({ type: 'input', enabled: false, allowed: true })
-    expect(screen.getByTestId('agent-screen-phase')).toHaveTextContent('연결됨')
-    expect(screen.getByTestId('agent-screen-mode')).toHaveTextContent('보기 전용')
+    expect(screen.getByTestId('agent-screen-status')).toHaveTextContent('보기 전용')
     expect(screen.getByTestId('agent-screen-input-on')).toBeInTheDocument()
   })
 
@@ -105,14 +110,19 @@ describe('AgentScreenDialog', () => {
     expect(screen.getByRole('alert')).toHaveTextContent('다른 관리자가 이미 입력 중이에요')
   })
 
-  test('창 탭은 고른 창만 토글 켜짐 모양이고, 다른 창을 고르면 따라 옮겨 간다 (WP-2166)', async () => {
+  test('창 탭은 고른 창만 밑줄 켜짐 모양이고, 다른 창을 고르면 따라 옮겨 간다 (WP-2166·WP-2827)', async () => {
     open()
     const ws = await socket()
     ws.frame({ type: 'status', state: 'attached' })
     const win = (index: number, active: boolean) => ({ index, name: 'w' + index, width: 100, height: 30, active })
     ws.frame({ type: 'windows', items: [win(0, true), win(1, false)] })
     const look = () => {
-      for (const tab of screen.getAllByRole('tab')) expectToggleLook(tab, tab.getAttribute('aria-selected') === 'true')
+      for (const tab of screen.getAllByRole('tab')) {
+        const on = tab.getAttribute('aria-selected') === 'true'
+        expect(tab).toHaveClass(on ? 'border-primary' : 'border-transparent')
+        expect(tab).toHaveClass(on ? 'text-foreground' : 'text-muted-foreground')
+        expect(tab).not.toHaveClass(on ? 'border-transparent' : 'border-primary')
+      }
     }
     expect(screen.getAllByRole('tab').map((t) => t.getAttribute('aria-selected'))).toEqual(['true', 'false'])
     look()
@@ -136,6 +146,162 @@ describe('AgentScreenDialog', () => {
     FakeSocket.last = null
     await user.click(screen.getByRole('button', { name: '다시 연결' }))
     expect(await socket()).not.toBe(ws)
-    expect(screen.getByTestId('agent-screen-phase')).toHaveTextContent('연결 중')
+    expect(screen.getByTestId('agent-screen-status')).toHaveTextContent('연결 중')
+  })
+
+  test('머리는 한 줄 — 데스크톱 제목과 글자 없는 아이콘 닫기 단추', async () => {
+    open()
+    await socket()
+    expect(screen.getByRole('dialog')).toHaveAccessibleName('작업 화면 · Kodi')
+    const close = screen.getByRole('button', { name: '닫기' })
+    expect(close.textContent).toBe('')
+  })
+
+  test('상태 알약 하나가 연결 중 → 보기 전용 → 입력 중 → 끊김을 점 색과 함께 보인다', async () => {
+    open()
+    const ws = await socket()
+    const pill = () => screen.getByTestId('agent-screen-status')
+    const dot = () => pill().querySelector('[data-testid="agent-screen-status-dot"]')!
+    expect(pill()).toHaveTextContent('연결 중')
+    expect(dot()).toHaveClass('bg-muted-foreground')
+    ws.frame({ type: 'status', state: 'attached' })
+    ws.frame({ type: 'input', enabled: false, allowed: true })
+    expect(pill()).toHaveTextContent('보기 전용')
+    expect(dot()).toHaveClass('bg-success')
+    ws.frame({ type: 'input', enabled: true, allowed: true })
+    expect(pill()).toHaveTextContent('입력 중')
+    expect(dot()).toHaveClass('bg-success')
+    ws.frame({ type: 'status', state: 'ended', reason: '끝' })
+    expect(pill()).toHaveTextContent('끊김')
+    expect(dot()).toHaveClass('bg-destructive')
+  })
+
+  describe('칸 탭', () => {
+    const win = (index: number, name: string, active: boolean) => ({ index, name, width: 100, height: 30, active })
+    const pane = (id: string, key: string, active: boolean) => ({ id, key, active })
+    const panesFrame = [pane('%1', 'WD', true), pane('%2', 'WP', false)]
+    const paneSends = (ws: FakeSocket) => ws.sent.filter((s) => typeof s === 'string' && JSON.parse(s as string).type === 'pane')
+    const names = () => screen.getAllByRole('tab').map((t) => t.textContent)
+
+    /** 연결 → 작업 창(0)·알림 창(1) → 작업 창의 칸 목록까지 받은 상태 */
+    async function attachedWithPanes(workingKeys: string[], panes = panesFrame) {
+      const ctx = open([session], workingKeys)
+      const ws = await socket()
+      ws.frame({ type: 'status', state: 'attached' })
+      ws.frame({ type: 'windows', items: [win(0, 'work', true), win(1, 'events', false)] })
+      ws.frame({ type: 'panes', items: panes })
+      return { ...ctx, ws }
+    }
+
+    test('일하는 칸이 맨 앞, 점이 붙고, 알림 창 탭이 뒤따른다', async () => {
+      await attachedWithPanes(['WP'])
+      expect(names()).toEqual(['WP', 'WD', '알림'])
+      const [wp, wd] = screen.getAllByRole('tab')
+      expect(wp.querySelector('[data-working]')).toHaveClass('bg-success')
+      expect(wd.querySelector('[data-working]')).toBeNull()
+    })
+
+    test('일하는 칸이 없으면 점 없이 첫 칸이 고른 탭이다', async () => {
+      const { ws } = await attachedWithPanes([])
+      expect(names()).toEqual(['WD', 'WP', '알림'])
+      expect(screen.getByRole('tab', { name: 'WD' })).toHaveAttribute('aria-selected', 'true')
+      expect(document.querySelector('[data-working]')).toBeNull()
+      // active 는 tmux 포커스일 뿐 확대 여부가 아니다 — 첫 칸에도 정확히 한 번 보낸다
+      expect(paneSends(ws)).toEqual([JSON.stringify({ type: 'pane', id: '%1' })])
+    })
+
+    test('처음 칸 목록을 받으면 일하는 칸을 한 번만 고르고, 같은 목록을 또 받아도 다시 보내지 않는다', async () => {
+      const { ws } = await attachedWithPanes(['WP'])
+      expect(paneSends(ws)).toEqual([JSON.stringify({ type: 'pane', id: '%2' })])
+      ws.frame({ type: 'panes', items: panesFrame })
+      expect(paneSends(ws)).toHaveLength(1)
+      // 관리자가 다른 칸을 고른 뒤 주기로 오는 목록에도 끌려가지 않는다
+      ws.frame({ type: 'panes', items: [pane('%1', 'WD', true), pane('%2', 'WP', false)] })
+      expect(paneSends(ws)).toHaveLength(1)
+    })
+
+    test('일하는 칸이 이미 active 여도 pane 을 정확히 한 번 보낸다(active 는 포커스일 뿐 확대 여부가 아니다)', async () => {
+      const { ws } = await attachedWithPanes(['WP'], [pane('%1', 'WD', false), pane('%2', 'WP', true)])
+      expect(paneSends(ws)).toEqual([JSON.stringify({ type: 'pane', id: '%2' })])
+      ws.frame({ type: 'panes', items: [pane('%1', 'WD', false), pane('%2', 'WP', true)] })
+      expect(paneSends(ws)).toHaveLength(1)
+    })
+
+    test('다시 연결하면 처음 고르기를 한 번 더 한다', async () => {
+      const { ws, user } = await attachedWithPanes(['WP'])
+      expect(paneSends(ws)).toHaveLength(1)
+      ws.frame({ type: 'status', state: 'ended', reason: '끝' })
+      FakeSocket.last = null
+      await user.click(screen.getByRole('button', { name: '다시 연결' }))
+      const ws2 = await socket()
+      ws2.frame({ type: 'status', state: 'attached' })
+      ws2.frame({ type: 'windows', items: [win(0, 'work', true), win(1, 'events', false)] })
+      ws2.frame({ type: 'panes', items: panesFrame })
+      expect(paneSends(ws2)).toEqual([JSON.stringify({ type: 'pane', id: '%2' })])
+    })
+
+    test('칸 탭을 누르면 그 칸을 고른다', async () => {
+      const { ws, user } = await attachedWithPanes(['WP'])
+      ws.sent.length = 0
+      await user.click(screen.getByRole('tab', { name: 'WD' }))
+      expect(ws.sent).toEqual([JSON.stringify({ type: 'pane', id: '%1' })])
+    })
+
+    /** 알림 창(1)으로 옮겨 간 상태 — 작업 창 칸 기억은 남아 탭이 사라지지 않는다 */
+    async function inEventsWindow() {
+      const ctx = await attachedWithPanes(['WP'])
+      ctx.ws.frame({ type: 'windows', items: [win(0, 'work', false), win(1, 'events', true)] })
+      ctx.ws.frame({ type: 'panes', items: [pane('%9', '', true)] })
+      expect(names()).toEqual(['WP', 'WD', '알림'])
+      expect(screen.getByRole('tab', { name: '알림' })).toHaveAttribute('aria-selected', 'true')
+      ctx.ws.sent.length = 0
+      return ctx
+    }
+
+    test('다른 창에 있을 때 칸 탭을 누르면 window 만 보내고, 그 창이 지금 창이 되면 pane 을 한 번 보낸다', async () => {
+      const { ws, user } = await inEventsWindow()
+      await user.click(screen.getByRole('tab', { name: 'WP' }))
+      expect(ws.sent).toEqual([JSON.stringify({ type: 'window', index: 0 })])
+      // 아직 옛 창(1)이 지금 창인 windows 프레임에는 보내지 않는다
+      ws.frame({ type: 'windows', items: [win(0, 'work', false), win(1, 'events', true)] })
+      expect(paneSends(ws)).toEqual([])
+      ws.frame({ type: 'windows', items: [win(0, 'work', true), win(1, 'events', false)] })
+      expect(ws.sent).toEqual([JSON.stringify({ type: 'window', index: 0 }), JSON.stringify({ type: 'pane', id: '%2' })])
+      // 대기는 비워졌다 — 같은 프레임을 또 받아도 더 보내지 않는다
+      ws.frame({ type: 'windows', items: [win(0, 'work', true), win(1, 'events', false)] })
+      expect(paneSends(ws)).toHaveLength(1)
+    })
+
+    test('대기 중 다른 창 탭을 누르면 대기를 버린다 — 이후 작업 창이 active 가 되어도 pane 을 보내지 않는다', async () => {
+      const { ws, user } = await inEventsWindow()
+      await user.click(screen.getByRole('tab', { name: 'WP' }))
+      await user.click(screen.getByRole('tab', { name: '알림' }))
+      ws.frame({ type: 'windows', items: [win(0, 'work', true), win(1, 'events', false)] })
+      expect(paneSends(ws)).toEqual([])
+    })
+
+    test('대기 중 다시 연결하면 대기를 버린다', async () => {
+      const { ws, user } = await inEventsWindow()
+      await user.click(screen.getByRole('tab', { name: 'WP' }))
+      ws.frame({ type: 'status', state: 'ended', reason: '끝' })
+      FakeSocket.last = null
+      await user.click(screen.getByRole('button', { name: '다시 연결' }))
+      const ws2 = await socket()
+      ws2.frame({ type: 'status', state: 'attached' })
+      ws2.frame({ type: 'windows', items: [win(0, 'work', false), win(1, 'events', true)] })
+      ws2.frame({ type: 'windows', items: [win(0, 'work', true), win(1, 'events', false)] })
+      expect(paneSends(ws2)).toEqual([])
+    })
+
+    test('칸 목록이 없는 옛 이미지는 창 탭 작업·알림을 그대로 쓴다', async () => {
+      const { user } = open()
+      const ws = await socket()
+      ws.frame({ type: 'status', state: 'attached' })
+      ws.frame({ type: 'windows', items: [win(0, 'work', true), win(1, 'events', false)] })
+      expect(names()).toEqual(['작업', '알림'])
+      ws.sent.length = 0
+      await user.click(screen.getByRole('tab', { name: '알림' }))
+      expect(ws.sent).toEqual([JSON.stringify({ type: 'window', index: 1 })])
+    })
   })
 })

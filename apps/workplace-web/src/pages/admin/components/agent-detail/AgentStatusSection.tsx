@@ -50,7 +50,7 @@ import {
   statusPill,
   usageLine,
 } from '../../../../lib/agentRuntimeStatus';
-import { canViewScreen } from '../../../../lib/agentScreen';
+import { canViewScreen, workingPaneKeys } from '../../../../lib/agentScreen';
 import { handleApiError } from '../../../../lib/api-error';
 import { issuePath } from '../../../../lib/appUrl';
 import { parseIssueKeyQuery } from '../../../../lib/sendToChat';
@@ -231,6 +231,8 @@ function RunGroup({ agent, run, modeTitle }: { agent: AgentResponse; run: WorksR
 
   const status = saved?.status ?? 'OFF';
   const observed = saved?.observed ?? null;
+  // 일하는 칸 키 — 이슈 표기와 같은 규칙(칸별 목록이 비면 옛 서버의 agentIssueKey 하나). 창의 처음 칸 고르기는 연결마다 한 번이라 매 렌더 새 배열이어도 된다.
+  const workingKeys = workingPaneKeys(observed);
   const running = isRunningStatus(status);
   // 원하는 상태가 RUN 인데 실패면 자리는 이미 잡혀 있어 「재시작」·「종료」 단추를 보인다(하던 일이 있으면 확인 창은 아래 게이트가 맡는다).
   const failedOn = status === 'FAILED' && saved?.desired === 'RUN';
@@ -436,7 +438,15 @@ function RunGroup({ agent, run, modeTitle }: { agent: AgentResponse; run: WorksR
           </div>
         )}
       </div>
-      {screenOpen && <AgentScreenDialog agentUserId={agent.id} agentName={agent.name} open={screenOpen} onOpenChange={setScreenOpen} />}
+      {screenOpen && (
+        <AgentScreenDialog
+          agentUserId={agent.id}
+          agentName={agent.name}
+          open={screenOpen}
+          onOpenChange={setScreenOpen}
+          workingKeys={workingKeys}
+        />
+      )}
 
       {/* 설정 상자(WP-2823) — 「새 작업 받기」·「동시 진행」을 한 상자에 모은다(진행 중 문구와 자리 조회는 뺐다). */}
       {(acceptSwitchShown || saved != null) && (
