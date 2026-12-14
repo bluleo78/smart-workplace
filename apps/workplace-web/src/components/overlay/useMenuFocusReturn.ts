@@ -10,7 +10,16 @@
 import { useState } from 'react'
 
 import { FOCUSABLE } from '@/hooks/useDialogFocusRestore'
-import { focusLost } from '@/hooks/useRestoreFocusOnExit'
+import { focusLostOrDetached } from '@/hooks/useRestoreFocusOnExit'
+
+/**
+ * 메뉴를 연 행·카드가 리마운트돼도 같은 요소를 다시 찾기 위한 키 속성(WP-2844).
+ * 카드·행 루트에 이슈 키 등을 달아 두면, 상태 변경으로 카드가 다른 컬럼에 새로 그려져도 같은 키의 새 요소로 초점을 돌려준다.
+ */
+export const MENU_ORIGIN_ATTR = 'data-menu-origin'
+
+/** 끊긴 origin 을 같은 키로 다시 찾는 최대 시도 횟수(닫힘 뒤 첫 프레임 + 다음 프레임 한 번). */
+const MAX_RELOCATE_ATTEMPTS = 2
 
 /** 메뉴를 열 때 붙잡아 두는 값 — 닫힘 재렌더에서는 호출부 상태(예: 메뉴 대상)가 비어 origin prop 이 사라질 수 있다. */
 interface OpenedAt {
@@ -18,6 +27,8 @@ interface OpenedAt {
   remembered: HTMLElement | null
   /** 메뉴를 연 행·카드·줄 또는 ⋯ 단추 */
   origin: HTMLElement | null
+  /** 열 때 origin(또는 그 조상)에서 읽은 MENU_ORIGIN_ATTR 값 — origin 이 끊겼을 때 같은 요소를 다시 찾는 키 */
+  originKey: string | null
 }
 
 /**
@@ -30,7 +41,7 @@ interface OpenedAt {
 export function useMenuFocusReturn(open: boolean, origin?: HTMLElement | null): { onCloseAutoFocus: (e: Event) => void } {
   // 직전 렌더의 open — 첫 렌더가 이미 open 이어도 "열림 전환"으로 보도록 false 로 시작한다.
   const [prevOpen, setPrevOpen] = useState(false)
-  const [openedAt, setOpenedAt] = useState<OpenedAt>({ remembered: null, origin: null })
+  const [openedAt, setOpenedAt] = useState<OpenedAt>({ remembered: null, origin: null, originKey: null })
 
   // 렌더 중에 전환을 감지한다(「이전 prop 저장」 패턴). effect 는 Radix 가 초점을 메뉴 안으로 옮긴 뒤에
   // 돌 수 있어 그때는 이미 늦기 때문이다. 열린 동안의 재렌더는 prevOpen 이 true 라 덮어쓰지 않는다.
@@ -41,6 +52,7 @@ export function useMenuFocusReturn(open: boolean, origin?: HTMLElement | null): 
       setOpenedAt({
         remembered: active instanceof HTMLElement && active !== document.body ? active : null,
         origin: origin ?? null,
+        originKey: origin?.closest(`[${MENU_ORIGIN_ATTR}]`)?.getAttribute(MENU_ORIGIN_ATTR) ?? null,
       })
     }
   }
@@ -49,17 +61,25 @@ export function useMenuFocusReturn(open: boolean, origin?: HTMLElement | null): 
     // Radix 기본 복귀(0 크기 앵커로 초점)는 막는다.
     e.preventDefault()
     // 항목이 연 입력기·대화상자는 다음 프레임 안에 초점을 가져가므로 한 프레임 기다린 뒤 본다.
-    requestAnimationFrame(() => {
-      if (!focusLost()) return
-      for (const el of focusCandidates(openedAt.remembered, openedAt.origin)) {
-        // tabindex 없는 div 같은 요소는 건너뛴다 — 브라우저는 focus() 를 무시하지만 jsdom 은 초점을 줘 버려
-        // 테스트에서 실제 동작과 어긋나므로, 브라우저가 초점을 주는 요소인지 먼저 본다.
-        if (!el.isConnected || !(el.hasAttribute('tabindex') || el.matches(FOCUSABLE))) continue
-        // 화면이 행으로 튀지 않게 스크롤 없이. 숨은 ⋯ 처럼 그래도 초점을 못 받으면 다음 후보로 넘어간다.
-        el.focus({ preventScroll: true })
-        if (document.activeElement === el) return
-      }
-    })
+    const attempt = (n: number) => {
+      requestAnimationFrame(() => {
+        // 끊긴 요소가 아직 activeElement 로 남는 프레임도 「잃음」으로 본다(WP-2055 와 같은 판정).
+        if (!focusLostOrDetached()) return
+        const { remembered, origin, originKey } = openedAt
+        // 상태 변경으로 카드가 리마운트되면 열 때의 origin 이 끊긴다 — 같은 키의 새 요소를 먼저 찾는다.
+        // 먼저 찾는 까닭: 우클릭으로 열었으면 기억한 요소가 카드 밖(검색 칸 등)일 수 있어, 예전 후보 순서대로면 그리로 간다.
+        if (originKey !== null && (origin === null || !origin.isConnected)) {
+          if (tryRelocated(originKey)) return
+          // 새 요소가 아직 안 그려졌을 수 있어 한 번만 더 본다(그때도 초점 잃음으로 확인한다).
+          if (n < MAX_RELOCATE_ATTEMPTS) {
+            attempt(n + 1)
+            return
+          }
+        }
+        tryFocus(focusCandidates(remembered, origin))
+      })
+    }
+    attempt(1)
   }
 
   return { onCloseAutoFocus }
@@ -83,4 +103,32 @@ function* focusCandidates(remembered: HTMLElement | null, origin: HTMLElement | 
   const first = origin.querySelector<HTMLElement>(FOCUSABLE)
   if (first) yield first
   if (remembered && !inside) yield remembered
+}
+
+/**
+ * 후보를 차례로 시도해 초점을 줬으면 true.
+ * tabindex 없는 div 같은 요소는 건너뛴다 — 브라우저는 focus() 를 무시하지만 jsdom 은 초점을 줘 버려
+ * 테스트에서 실제 동작과 어긋나므로, 브라우저가 초점을 주는 요소인지 먼저 본다.
+ */
+function tryFocus(candidates: Iterable<HTMLElement>): boolean {
+  for (const el of candidates) {
+    if (!el.isConnected || !(el.hasAttribute('tabindex') || el.matches(FOCUSABLE))) continue
+    // 화면이 행으로 튀지 않게 스크롤 없이. 숨은 ⋯ 처럼 그래도 초점을 못 받으면 다음 후보로 넘어간다.
+    el.focus({ preventScroll: true })
+    if (document.activeElement === el) return true
+  }
+  return false
+}
+
+/**
+ * 같은 키(MENU_ORIGIN_ATTR)를 가진 문서 안의 요소로 초점을 돌려줬으면 true.
+ * 키를 선택자에 끼우지 않고 속성값을 직접 비교한다 — 따옴표 등이 든 키도 안전하고, 테스트 DOM(happy-dom)이
+ * CSS.escape 가 만든 \" 를 못 읽는 경우도 피한다.
+ * 같은 이슈가 여러 번 그려질 수 있어(담당자로 묶은 보드 등) 문서 순서대로 시도하고, 접힌 묶음처럼 초점을 못 받으면 다음 것으로 넘어간다.
+ */
+function tryRelocated(key: string): boolean {
+  for (const el of document.querySelectorAll<HTMLElement>(`[${MENU_ORIGIN_ATTR}]`)) {
+    if (el.getAttribute(MENU_ORIGIN_ATTR) === key && tryFocus(focusCandidates(null, el))) return true
+  }
+  return false
 }

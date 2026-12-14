@@ -29,6 +29,17 @@ describe('데스크톱 보드 카드 제목', () => {
   });
 });
 
+it('보드 카드에는 메뉴 초점 복귀용 이슈 키를 달고 드래그 고스트에는 달지 않는다(WP-2844)', () => {
+  const issue = createIssue();
+
+  const { unmount } = renderWithProviders(<IssueCard projectKey="WP" issue={issue} />);
+  expect(screen.getByTestId(`issue-card-${issue.number}`)).toHaveAttribute('data-menu-origin', `WP-${issue.number}`);
+  unmount();
+
+  renderWithProviders(<IssueCard projectKey="WP" issue={issue} asOverlay />);
+  expect(screen.getByTestId('issue-card-drag-overlay')).not.toHaveAttribute('data-menu-origin');
+});
+
 it('메뉴가 열린 종료 카드 제목의 전경색을 복원한다', () => {
   const issue = createIssue({ status: 'DONE' });
 

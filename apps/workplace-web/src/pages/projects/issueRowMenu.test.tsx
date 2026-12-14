@@ -286,6 +286,22 @@ describe('이슈 카드 메뉴 — 보드', () => {
     await waitFor(() => expect(api.calls).toEqual([{ method: 'PATCH', path: `${ISSUES}/8/status`, body: { statusId: 3 } }]))
   })
 
+  test('키보드로 카드 ⋯ 메뉴에서 상태를 바꿔 카드가 다른 컬럼으로 옮겨도 초점이 그 카드의 ⋯ 단추로 돌아온다(WP-2844)', async () => {
+    const { user } = await open('board')
+    // 열 때의 ⋯ 단추는 상태가 바뀌면 옛 컬럼에서 사라진다 — 카드의 data-menu-origin(이슈 키)로 새 카드를 다시 찾아야 한다.
+    act(() => screen.getByTestId('issue-card-8-menu').focus())
+    await user.keyboard('{Enter}')
+    expect(await screen.findByTestId('issue-row-menu')).toBeInTheDocument()
+    await openSubmenu(user, 'row-menu-status')
+    // 마지막 상태 고르기도 키보드로(하위 메뉴 항목에 초점 → Enter) — 키보드 흐름 그대로 초점이 돌아오는지 본다.
+    ;(await screen.findByTestId('row-menu-status-2')).focus()
+    await user.keyboard('{Enter}')
+    // 진행 중 컬럼으로 옮겨진 같은 키의 카드를 기다린다.
+    const moved = await within(screen.getByTestId('board-col-2')).findByTestId('issue-card-8')
+    const menuButton = within(moved).getByRole('button', { name: `${KEY}-8 작업 메뉴` })
+    await waitFor(() => expect(document.activeElement).toBe(menuButton))
+  })
+
   test('카드 우클릭으로도 같은 메뉴가 열린다', async () => {
     const { user } = await open('board')
     await user.pointer({ keys: '[MouseRight]', target: screen.getByTestId('issue-card-7') })

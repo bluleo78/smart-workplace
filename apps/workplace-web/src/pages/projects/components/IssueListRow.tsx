@@ -8,6 +8,7 @@ import { Link, useNavigate } from 'react-router-dom';
 import { useIssueIntentPrefetch } from '@/hooks/queries/useIssueIntentPrefetch';
 import { useIsMobile } from '@/hooks/useIsMobile';
 import { useLongPressCapture } from '@/hooks/useLongPressCapture';
+import { formatIssueKey } from '@/lib/issueKey';
 
 import { IssueLabelMeta } from '../../../components/issue/IssueLabelMeta';
 import { ChildProgress } from '../../../components/issues/ChildProgress';
@@ -161,6 +162,8 @@ export const IssueRow = memo(function IssueRow({
       onFocus={intent.onFocus}
       onPointerDown={onPointerDown}
       onClick={() => navigate(to)}
+      // 메뉴를 연 행이 리마운트돼도 메뉴 훅이 같은 이슈 키의 새 행으로 초점을 돌려주게 한다(WP-2844).
+      data-menu-origin={formatIssueKey(rowProjectKey, it.number)}
       className={cn(
         'group row-divider hover:bg-accent cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring',
         menuOpen && 'bg-accent',
