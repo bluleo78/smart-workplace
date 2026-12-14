@@ -15,6 +15,12 @@ import {
 
 import type { UnreadKind } from '@/hooks/useAppUnreadCounts'
 
+// 레일 링크·단추의 키보드 포커스 링(WP-2840) — 브라우저 기본 1px 아웃라인 대신 2px 링을 그려 포커스 위치를 또렷하게 한다.
+// :focus-visible 만 걸어 마우스 클릭에는 링이 남지 않는다. 레일 전 항목이 같은 모양이도록 한 곳에 둔다.
+// 색은 디자인 토큰의 사이드바 포커스 링(--sidebar-ring)을 쓴다 — 레일은 bg-sidebar 위에 그려진다.
+// scroll-my-1 — Tab 이 스크롤되는 메뉴 목록 끝으로 항목을 끌어올 때 4px 여유를 둬 바깥 링이 목록 가장자리에 잘리지 않게 한다.
+export const RAIL_FOCUS_RING = 'scroll-my-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sidebar-ring'
+
 export interface RailItem {
   label: string
   href: string
