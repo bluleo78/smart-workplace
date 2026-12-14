@@ -330,6 +330,8 @@ function RunGroup({ agent, run, modeTitle }: { agent: AgentResponse; run: WorksR
   const usageUnknown = metricsUnavailable(saved?.effectiveLocation);
   // ⋯ 메뉴의 「작업 화면 보기」(WP-1277) — 작업 공간이 떠 있을 때만(시작 중·종료 중·오류는 붙을 화면이 없다)
   const showScreenItem = canViewScreen(status);
+  // 경고 줄 — 줄인 문구가 원문과 다르면 원문을 화면 읽기 전용으로 함께 둔다.
+  const shortNotice = notice ? shortRuntimeNotice(notice) : null;
 
   return (
     <div className="space-y-3 border-t pt-4" data-testid="agent-run-group" data-help="agent.status.run">
@@ -383,7 +385,8 @@ function RunGroup({ agent, run, modeTitle }: { agent: AgentResponse; run: WorksR
                   <Ellipsis aria-hidden />
                 </Button>
               </DropdownMenuTrigger>
-              <DropdownMenuContent align="end">
+              {/* 메뉴는 포털로 그려져 agent-run-group 의 data-help 를 물려받지 못하니 메뉴 본문에 한 번 단다 — 항목이 늘어도 따라간다(WP-2823 리뷰 후속). */}
+              <DropdownMenuContent align="end" data-help="agent.status.run">
                 {showScreenItem && (
                   <DropdownMenuItem onSelect={() => setScreenOpen(true)} data-testid="agent-screen-open" data-help="agent.status.screen">
                     <MonitorPlay aria-hidden />
@@ -410,7 +413,7 @@ function RunGroup({ agent, run, modeTitle }: { agent: AgentResponse; run: WorksR
         {/* 2줄 — 실행 중이면 사용량 한 줄(잴 수 없는 실행 환경이면 「사용량 알 수 없음」, 이유는 title). 실패는 실행 환경 이름만. */}
         {running && observed && (
           <p
-            className="truncate text-xs text-muted-foreground tabular-nums"
+            className="min-w-0 break-words text-xs text-muted-foreground tabular-nums"
             data-testid="agent-runtime-usage"
             title={usageUnknown ? METRICS_UNAVAILABLE_REASON : undefined}
           >
@@ -430,9 +433,14 @@ function RunGroup({ agent, run, modeTitle }: { agent: AgentResponse; run: WorksR
           <p className="truncate text-xs text-muted-foreground">실행 환경 {saved.effectiveLocation.name}</p>
         )}
         {notice && (
-          <div className="flex items-start gap-1.5 text-xs text-warning-text" data-testid="agent-runtime-notice" title={notice}>
+          <div className="flex items-start gap-1.5 text-xs text-warning-text" data-testid="agent-runtime-notice">
             <TriangleAlert className="mt-px size-3.5 shrink-0" aria-hidden />
-            <span className="truncate">{shortRuntimeNotice(notice)}</span>
+            {/* 자르지 않고 줄바꿈한다 — 형식 밖(줄이지 못한) 긴 알림도 키보드·화면 읽기·터치로 끝까지 읽게(WP-2823 리뷰 후속). */}
+            <span className="min-w-0 break-words">
+              {shortNotice}
+              {/* 줄인 문구와 원문이 다르면 원문(컨테이너 이름 등)을 화면 읽기 전용으로 함께 둔다 — 마우스 전용 title 대신. */}
+              {shortNotice !== notice && <span className="sr-only"> — {notice}</span>}
+            </span>
           </div>
         )}
       </div>
