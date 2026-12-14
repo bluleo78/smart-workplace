@@ -23,6 +23,10 @@ public record UpdateExternalContactRequest(
         @Pattern(
             regexp = AccountIdentifierRules.ASCII_ONLY,
             message = AccountIdentifierRules.EMAIL_ASCII_ONLY_MESSAGE)
+        // 도메인에 점이 없거나 규칙에 없는 글자가 있는 주소는 거절한다(WP-2832)
+        @Pattern(
+            regexp = AccountIdentifierRules.EMAIL_FORMAT,
+            message = AccountIdentifierRules.EMAIL_FORMAT_MESSAGE)
         String email,
     @Size(max = 40) String phone,
     @Size(max = 120) String organization,

@@ -110,6 +110,27 @@ class ContactControllerTest extends WebMvcSliceTestBase {
         100L, "박외부", "p@x.com", null, null, null, null, "PERSONAL", true, false, null, null);
   }
 
+  /** 잘못된 이메일이 생성·수정 엔드포인트 모두에서 같은 문구로 400 이 나는지 확인한다(WP-779·WP-2832 이메일 검증 테스트 공용). */
+  private void assertEmailRejectedCreateAndPatch(String email, String message) throws Exception {
+    mockMvc
+        .perform(
+            post("/api/v1/contacts/external")
+                .header("Authorization", "Bearer v")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(
+                    "{\"name\":\"박외부\",\"email\":\"" + email + "\",\"visibility\":\"PERSONAL\"}"))
+        .andExpect(status().isBadRequest())
+        .andExpect(jsonPath("$.errors.email").value(message));
+    mockMvc
+        .perform(
+            patch("/api/v1/contacts/external/100")
+                .header("Authorization", "Bearer v")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"email\":\"" + email + "\"}"))
+        .andExpect(status().isBadRequest())
+        .andExpect(jsonPath("$.errors.email").value(message));
+  }
+
   @Test
   void createExternal_withWritePermission_returns201() throws Exception {
     when(permissionService.getUserPermissions(1L))
@@ -186,24 +207,31 @@ class ContactControllerTest extends WebMvcSliceTestBase {
         .thenReturn(Set.of("contact:read", "contact:write"));
     String message = "이메일은 영문·숫자·기호로만 쓸 수 있습니다(보이지 않는 글자나 다른 문자 체계의 글자는 쓸 수 없습니다)";
     for (String c : List.of("​", "⠀", "͏", "﻿")) {
-      String email = "a" + c + "1@dup.com";
-      mockMvc
-          .perform(
-              post("/api/v1/contacts/external")
-                  .header("Authorization", "Bearer v")
-                  .contentType(MediaType.APPLICATION_JSON)
-                  .content(
-                      "{\"name\":\"박외부\",\"email\":\"" + email + "\",\"visibility\":\"PERSONAL\"}"))
-          .andExpect(status().isBadRequest())
-          .andExpect(jsonPath("$.errors.email").value(message));
-      mockMvc
-          .perform(
-              patch("/api/v1/contacts/external/100")
-                  .header("Authorization", "Bearer v")
-                  .contentType(MediaType.APPLICATION_JSON)
-                  .content("{\"email\":\"" + email + "\"}"))
-          .andExpect(status().isBadRequest())
-          .andExpect(jsonPath("$.errors.email").value(message));
+      assertEmailRejectedCreateAndPatch("a" + c + "1@dup.com", message);
+    }
+    // 도메인에 키릴 글자가 끼어 형식 규칙(WP-2832)에도 걸릴 만한 값도 ASCII 문구 하나로 정해진다 — 형식 규칙이 ASCII 밖 값을 넘기므로
+    assertEmailRejectedCreateAndPatch("a@х.com", message);
+    when(service.update(eq(1L), eq(100L), any(), anyBoolean())).thenReturn(sampleDetail());
+    mockMvc
+        .perform(
+            patch("/api/v1/contacts/external/100")
+                .header("Authorization", "Bearer v")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"email\":\"\"}"))
+        .andExpect(status().isOk());
+  }
+
+  /**
+   * WP-2832: `%%%@%%` 처럼 도메인에 점이 없고 규칙에 없는 글자만 있는 주소는 생성·수정 모두 400 — jakarta @Email 은 @ 개수와 비어 있지
+   * 않음만 판정해 그대로 저장됐다. 점이 하나도 없는 도메인(`user@example`)도 같은 문구로 거절한다. 수정의 빈 문자열(값 비우기)은 그대로 허용한다.
+   */
+  @Test
+  void externalEmailWithoutValidDomain_createAndPatch_return400() throws Exception {
+    when(permissionService.getUserPermissions(1L))
+        .thenReturn(Set.of("contact:read", "contact:write"));
+    String message = "올바른 이메일 주소가 아닙니다";
+    for (String email : List.of("%%%@%%", "a@%%", "user@example")) {
+      assertEmailRejectedCreateAndPatch(email, message);
     }
     when(service.update(eq(1L), eq(100L), any(), anyBoolean())).thenReturn(sampleDetail());
     mockMvc
@@ -213,6 +241,17 @@ class ContactControllerTest extends WebMvcSliceTestBase {
                 .contentType(MediaType.APPLICATION_JSON)
                 .content("{\"email\":\"\"}"))
         .andExpect(status().isOk());
+    // 긍정 경계 — + 태그·서브도메인까지 갖춘 주소는 여전히 201 (형식 검증이 통과 주소를 막지 않는지)
+    when(service.create(eq(1L), any(), anyBoolean())).thenReturn(sampleDetail());
+    mockMvc
+        .perform(
+            post("/api/v1/contacts/external")
+                .header("Authorization", "Bearer v")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(
+                    "{\"name\":\"박외부\",\"email\":\"first.last+tag@sub.example.co.kr\","
+                        + "\"visibility\":\"PERSONAL\"}"))
+        .andExpect(status().isCreated());
   }
 
   @Test
