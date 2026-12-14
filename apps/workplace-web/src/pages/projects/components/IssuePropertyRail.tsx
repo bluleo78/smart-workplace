@@ -3,6 +3,7 @@
 // 왜: 9개 속성이 단일 스크롤에 나열되어 과밀한 기존 aside 를 해소(#343).
 // 첨부 섹션은 Task 2 에서, 활동 섹션은 Task 3 에서 본문 탭으로 이동 완료.
 
+import { PropertyField } from '@/components/property/PropertyField';
 import { isClosedStatus } from '@/lib/issueGrouping';
 
 import { IssueComponentsField } from '../../../components/components/IssueComponentsField';
@@ -306,8 +307,7 @@ export function IssuePropertyRail({
         defaultOpen={true}
         testId="property-group-planning"
       >
-        <div className="space-y-1">
-          <span className="text-xs font-medium text-muted-foreground">시작일</span>
+        <PropertyField label="시작일">
           <DatePickerPopover
             value={startDate}
             testIdPrefix="start-date"
@@ -322,10 +322,9 @@ export function IssuePropertyRail({
               })
             }
           />
-        </div>
+        </PropertyField>
         {variant === 'rail' && (
-          <div className="space-y-1">
-            <span className="text-xs font-medium text-muted-foreground">마감일</span>
+          <PropertyField label="마감일">
             <DueDatePickerPopover
               value={dueDate}
               disabled={updatePending || !canEditWorkflow}
@@ -338,7 +337,7 @@ export function IssuePropertyRail({
                 })
               }
             />
-          </div>
+          </PropertyField>
         )}
         {/* 시간(WP-2306) — 마감일 다음·사이클 앞. 시트(모바일)는 마감일처럼 칩(시간 칩 → 시트)이 맡으므로 레일에서만 그린다. */}
         {variant === 'rail' && issueDetail && (
@@ -351,13 +350,11 @@ export function IssuePropertyRail({
           />
         )}
         {/* 사이클 피커 — 이슈에 연결된 사이클 조회·변경 */}
-        <section data-testid="issue-cycles-section">
-          <h3 className="mb-1 text-xs font-medium text-muted-foreground">사이클</h3>
+        <PropertyField label="사이클" testId="issue-cycles-section">
           <CyclePickerPopover projectKey={projectKey} issueNumber={issueNumber} disabled={!canEditWorkflow} />
-        </section>
+        </PropertyField>
         {/* 마일스톤 피커 — 이슈당 단일 마일스톤 연결(#620) */}
-        <section data-testid="issue-milestone-section">
-          <h3 className="mb-1 text-xs font-medium text-muted-foreground">마일스톤</h3>
+        <PropertyField label="마일스톤" testId="issue-milestone-section">
           <MilestonePickerPopover
             projectKey={projectKey}
             value={milestoneId}
@@ -366,7 +363,7 @@ export function IssuePropertyRail({
               onPatch(id === null ? { clearMilestone: true } : { milestoneId: id })
             }
           />
-        </section>
+        </PropertyField>
       </IssuePropertyGroup>
 
       {/* AI 에게 맡기기(WP-1314) — 담당 AI·실행 일정·다음 실행·멈춤. 개인 작업 상세의 같은 칸을 팀 이슈에도 둔다(레일·모바일 「＋ 속성」 시트 모두).

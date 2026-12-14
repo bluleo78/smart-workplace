@@ -6,6 +6,7 @@ import {
   overflowAwarePercent,
   parseDuration,
   parseRemainingDuration,
+  timeSummaryText,
 } from './timeTracking';
 
 // 파서 사례표 전체는 mcp-tools-shared duration.test.ts — 여기는 다시 내보낸 것이 이어졌는지만 본다.
@@ -58,5 +59,18 @@ describe('overflowAwarePercent', () => {
   it('전체가 0 이하면 null', () => {
     expect(overflowAwarePercent(10, 0)).toBeNull();
     expect(overflowAwarePercent(10, -5)).toBeNull();
+  });
+});
+
+describe('timeSummaryText', () => {
+  it('예상이 있으면 「쓴 / 예상 예상」, 쓴 값 0 도 같은 짧은 꼴(0m)', () => {
+    expect(timeSummaryText(90, 240)).toBe('1h 30m / 4h 예상');
+    expect(timeSummaryText(0, 240)).toBe('0m / 4h 예상');
+  });
+  it('예상이 없거나 0 이면 쓴 값만, 둘 다 없으면 null', () => {
+    expect(timeSummaryText(90, null)).toBe('1h 30m');
+    expect(timeSummaryText(90, 0)).toBe('1h 30m');
+    expect(timeSummaryText(0, null)).toBeNull();
+    expect(timeSummaryText(0, 0)).toBeNull();
   });
 });

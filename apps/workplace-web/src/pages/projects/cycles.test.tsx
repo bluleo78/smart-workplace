@@ -905,7 +905,9 @@ async function openIssue(cycles: CycleResponse[], attached: CycleSummary[]) {
       }),
     ],
   })
-  await screen.findByTestId('cycle-picker-trigger', {}, { timeout: SCREEN_LOAD_TIMEOUT })
+  const trigger = await screen.findByTestId('cycle-picker-trigger', {}, { timeout: SCREEN_LOAD_TIMEOUT })
+  // 붙은 사이클을 읽은 뒤에야 트리거가 열린다(WP-2835).
+  await waitFor(() => expect(trigger).toBeEnabled())
   return { ...view, puts }
 }
 
@@ -945,6 +947,131 @@ describe('사이클 피커 — 이슈 상세', () => {
     await user.click(linked)
     await user.keyboard('{Escape}')
     await waitFor(() => expect(puts).toEqual([{ cycleIds: [] }]))
+  })
+
+  // WP-2835 — 사이클 값은 입력칸(트리거) 안에 보인다. 칸 밖 칩 줄은 없다.
+  test('붙은 사이클이 없으면 트리거는 「없음」이고 「사이클」 글자는 없다', async () => {
+    await openIssue([createCycle()], [])
+    const trigger = screen.getByTestId('cycle-picker-trigger')
+    expect(await within(trigger).findByText('없음')).toBeInTheDocument()
+    expect(trigger).not.toHaveTextContent('사이클')
+    expect(screen.queryByRole('button', { name: '사이클' })).not.toBeInTheDocument()
+  })
+
+  test('붙은 사이클을 읽지 못하면 「없음」으로 단정하지 않고 트리거를 잠근다(기존 연결 보호)', async () => {
+    let served = false
+    renderScreen(<CyclePickerPopover projectKey={KEY} issueNumber={1} />, {
+      path: `/projects/${KEY}/issues/1`,
+      handlers: [
+        http.get(CYCLES, () => HttpResponse.json([createCycle()])),
+        http.get(`${ISSUE}/cycles`, () => {
+          served = true
+          return HttpResponse.json({ message: '오류' }, { status: 500 })
+        }),
+      ],
+    })
+    const trigger = await screen.findByTestId('cycle-picker-trigger', {}, { timeout: SCREEN_LOAD_TIMEOUT })
+    // 실패 응답 뒤에도 트리거는 잠겨 있고(열어 저장하면 붙어 있던 사이클이 지워진다) 값 자리는 비어 있다 — 예전엔 빈 목록으로 읽어 「없음」을 그렸다.
+    await waitFor(() => expect(served).toBe(true))
+    await waitFor(() => expect(trigger).toBeDisabled())
+    expect(trigger).not.toHaveTextContent('없음')
+  })
+
+  // WP-2835 리뷰 — 오류는 칸 안에 짧은 문구 + 다시 시도, 접근 이름엔 못 읽은 이유.
+  test('붙은 사이클 조회가 실패하면 칸 안에 오류 문구와 「다시 시도」, 다시 시도하면 값이 나온다', async () => {
+    let fail = true
+    const { user } = renderScreen(<CyclePickerPopover projectKey={KEY} issueNumber={1} />, {
+      path: `/projects/${KEY}/issues/1`,
+      handlers: [
+        http.get(CYCLES, () => HttpResponse.json([createCycle({ id: 3, name: '9월 스프린트' })])),
+        http.get(`${ISSUE}/cycles`, () =>
+          fail ? HttpResponse.json({ message: '오류' }, { status: 500 }) : HttpResponse.json([{ id: 3, name: '9월 스프린트', status: 'ACTIVE' }]),
+        ),
+      ],
+    })
+    const error = await screen.findByTestId('cycle-load-error', {}, { timeout: SCREEN_LOAD_TIMEOUT })
+    expect(error).toHaveTextContent('불러오지 못했어요')
+    // 접근 이름은 「붙은 것 없음」처럼 읽히지 않고 못 읽은 이유를 말한다.
+    expect(screen.getByTestId('cycle-picker-trigger')).toHaveAccessibleName('사이클 편집: 불러오지 못함')
+    expect(screen.getByTestId('cycle-picker-trigger')).toBeDisabled()
+    // 이유 글은 비활성 버튼 안이라 키보드로 닿지 않는다 — 「다시 시도」의 설명으로 잇는다.
+    expect(screen.getByRole('button', { name: '다시 시도' })).toHaveAccessibleDescription('불러오지 못했어요')
+    fail = false
+    await user.click(screen.getByRole('button', { name: '다시 시도' }))
+    expect(await screen.findByRole('button', { name: '사이클 편집: 9월 스프린트' })).toBeEnabled()
+    expect(screen.queryByTestId('cycle-load-error')).not.toBeInTheDocument()
+  })
+
+  test('값을 읽은 뒤 재조회가 실패해도 칩을 그대로 보이고 잠그지 않는다', async () => {
+    let fail = false
+    const { queryClient } = renderScreen(<CyclePickerPopover projectKey={KEY} issueNumber={1} />, {
+      path: `/projects/${KEY}/issues/1`,
+      handlers: [
+        http.get(CYCLES, () => HttpResponse.json([createCycle({ id: 3, name: '9월 스프린트' })])),
+        http.get(`${ISSUE}/cycles`, () =>
+          fail ? HttpResponse.json({ message: '오류' }, { status: 500 }) : HttpResponse.json([{ id: 3, name: '9월 스프린트', status: 'ACTIVE' }]),
+        ),
+      ],
+    })
+    const trigger = await screen.findByRole('button', { name: '사이클 편집: 9월 스프린트' }, { timeout: SCREEN_LOAD_TIMEOUT })
+    await waitFor(() => expect(trigger).toBeEnabled())
+    fail = true
+    await queryClient.invalidateQueries({ queryKey: ['issueCycles', KEY, 1] })
+    await waitFor(() => expect(queryClient.getQueryState(['issueCycles', KEY, 1])?.fetchStatus).toBe('idle'))
+    // 데이터가 있으니 오류 칸으로 바뀌지 않는다.
+    expect(queryClient.getQueryState(['issueCycles', KEY, 1])?.status).toBe('error')
+    expect(screen.queryByTestId('cycle-load-error')).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: '사이클 편집: 9월 스프린트' })).toBeEnabled()
+    expect(screen.getByTestId('issue-cycle-chip-3')).toHaveTextContent('9월 스프린트')
+  })
+
+  test('붙은 사이클을 불러오는 중에는 접근 이름이 「불러오는 중」이다', async () => {
+    renderScreen(<CyclePickerPopover projectKey={KEY} issueNumber={1} />, {
+      path: `/projects/${KEY}/issues/1`,
+      handlers: [
+        http.get(CYCLES, () => HttpResponse.json([])),
+        http.get(`${ISSUE}/cycles`, () => new Promise<Response>(() => {})),
+      ],
+    })
+    const trigger = await screen.findByTestId('cycle-picker-trigger', {}, { timeout: SCREEN_LOAD_TIMEOUT })
+    expect(trigger).toHaveAccessibleName('사이클 편집: 불러오는 중')
+  })
+
+  test('두 개는 칩 둘이 트리거 안에 보이고 「외」 는 붙지 않는다', async () => {
+    const attached = [
+      { id: 1, name: 'EIS-14', status: 'ACTIVE' as const },
+      { id: 2, name: 'EIS-15', status: 'ACTIVE' as const },
+    ]
+    await openIssue(attached.map((a) => createCycle(a)), attached)
+    const trigger = await screen.findByRole('button', { name: '사이클 편집: EIS-14, EIS-15' })
+    expect(within(trigger).getByTestId('issue-cycle-chip-1')).toHaveTextContent('EIS-14')
+    expect(within(trigger).getByTestId('issue-cycle-chip-2')).toHaveTextContent('EIS-15')
+    expect(trigger).not.toHaveTextContent('외')
+  })
+
+  test('한 개는 트리거 안 칩으로 보이고 트리거 밖에는 칩이 없다', async () => {
+    await openIssue(
+      [createCycle({ id: 3, name: '9월 스프린트' })],
+      [{ id: 3, name: '9월 스프린트', status: 'ACTIVE' }],
+    )
+    const trigger = await screen.findByRole('button', { name: '사이클 편집: 9월 스프린트' })
+    expect(within(trigger).getByTestId('issue-cycle-chip-3')).toHaveTextContent('9월 스프린트')
+    expect(screen.getAllByTestId('issue-cycle-chip-3')).toHaveLength(1)
+    expect(trigger).not.toHaveTextContent('없음')
+  })
+
+  test('세 개는 「<첫 이름> 외 2」 로 줄여 읽힌다', async () => {
+    const attached = [
+      { id: 1, name: 'EIS-14', status: 'ACTIVE' as const },
+      { id: 2, name: 'EIS-15', status: 'ACTIVE' as const },
+      { id: 3, name: 'EIS-16', status: 'ACTIVE' as const },
+    ]
+    await openIssue(attached.map((a) => createCycle(a)), attached)
+    const trigger = await screen.findByRole('button', { name: /^사이클 편집: EIS-14/ })
+    expect(trigger).toHaveTextContent('EIS-14 외 2')
+    expect(within(trigger).queryByTestId('issue-cycle-chip-2')).not.toBeInTheDocument()
+    // 접근 이름의 값 조각 = 화면 글자(Label in Name) — 이름을 모두 늘어놓지 않는다.
+    expect(trigger).toHaveAccessibleName('사이클 편집: EIS-14 외 2')
   })
 })
 

@@ -148,6 +148,19 @@ describe('속성 칩 — 문구·조건부 렌더', () => {
       expect(screen.getByTestId('mobile-prop-time')).toHaveTextContent(/^시간$/)
     })
 
+    test('예상 0 은 「0m / 0m」 가 아니라 예상 없음처럼 보인다', async () => {
+      await open({ over: { estimateMinutes: 0, spentMinutes: 330, remainingMinutes: null } })
+      expect(screen.getByTestId('mobile-prop-time')).toHaveTextContent(/^시간 5h 30m$/)
+    })
+
+    test('시트 안 「시간」 절은 제목을 화면에 또 그리지 않는다(접근 이름은 유지)', async () => {
+      await open({ over: { estimateMinutes: 480, spentMinutes: 60, remainingMinutes: 420 }, extra: worklogs })
+      fireEvent.click(screen.getByTestId('mobile-prop-time'))
+      const sheet = await screen.findByTestId('issue-time-sheet')
+      expect(within(sheet).getByRole('group', { name: '시간' })).toBeInTheDocument()
+      expect(within(sheet).getByText('시간', { selector: 'span' })).toHaveClass('sr-only')
+    })
+
     test('칩을 누르면 시트가 열리고 안에 「시간」 절과 「+ 기록」 이 있다', async () => {
       await open({ over: { estimateMinutes: 480, spentMinutes: 60, remainingMinutes: 420 }, detailOver: { viewerCanLogTime: true }, extra: worklogs })
       expect(screen.queryByTestId('issue-time-sheet')).not.toBeInTheDocument()

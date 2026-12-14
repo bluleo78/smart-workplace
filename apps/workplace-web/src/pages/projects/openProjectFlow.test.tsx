@@ -32,6 +32,8 @@ describe('OPEN 이슈 상세 권한', () => {
     await openDetail({ viewerIsMember: false, viewerCanEditContent: true, viewerCanEditWorkflow: false, viewerCanDelete: false })
     expect(screen.getByTestId('issue-title-edit')).toBeEnabled()
     expect(screen.getByTestId('issue-status-select')).toBeDisabled()
+    // 사이클 조회가 끝나(트리거 안 「없음」) 잠긴 이유가 권한뿐일 때만 비활성 단언이 의미가 있다 — 로딩 중 잠금과 구분.
+    expect(await within(screen.getByTestId('cycle-picker-trigger')).findByText('없음')).toBeInTheDocument()
     expect(screen.getByTestId('cycle-picker-trigger')).toBeDisabled()
     expect(screen.getByTestId('issue-parent-edit')).toBeDisabled()
     expect(screen.queryByTestId('issue-delete')).not.toBeInTheDocument()
