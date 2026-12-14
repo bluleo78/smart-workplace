@@ -478,6 +478,25 @@ it('게시 전 초안 저장에서 오류를 받으면 편집기로 돌아가 �
   expect(publishRequest).not.toHaveBeenCalled()
 })
 
+// WP-2813 — 충돌 배너가 뜬 동안에는 저장·되돌리기·게시가 잠기므로 그래프 편집 도구도 함께 잠긴다.
+it('충돌 배너가 뜬 동안 그래프 편집 도구도 잠긴다', async () => {
+  renderWorkflow()
+  server.use(
+    http.post('/api/v1/workflows/validate', () => HttpResponse.json({ problems: [] })),
+    http.put('/api/v1/workflows/42/draft', () => HttpResponse.json({ errors: { code: 'WORKFLOW_DRAFT_CONFLICT' } }, { status: 409 })),
+  )
+  await workflowYamlBox()
+  // 대조 — 충돌 전에는 그래프의 「+ 노드」가 활성이다(없거나 처음부터 잠겨 있으면 이 테스트가 헛돈다).
+  await userEvent.click(screen.getByRole('tab', { name: '그래프' }))
+  expect(await screen.findByRole('button', { name: '+ 노드' })).toBeEnabled()
+  await userEvent.click(screen.getByRole('tab', { name: 'YAML' }))
+  await typeWorkflowYaml('name: 로컬 충돌\nnodes:\n  review: {}')
+  await userEvent.click(screen.getByRole('button', { name: '초안 저장' }))
+  expect(await screen.findByRole('button', { name: '최신 초안 불러오기' })).toBeVisible()
+  await userEvent.click(screen.getByRole('tab', { name: '그래프' }))
+  await waitFor(() => expect(screen.getByRole('button', { name: '+ 노드' })).toBeDisabled())
+})
+
 it('nonManager_readOnly', async () => {
   renderWorkflow({ manager: false })
   expect(await screen.findByRole('link', { name: '워크플로우' })).toBeVisible()

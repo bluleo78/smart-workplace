@@ -126,8 +126,14 @@ it('draftConflict_showsReloadPrompt', async () => {
   const reload = await screen.findByRole('button', { name: '최신 초안 불러오기' })
   expect(saveBody).toEqual({ yaml: 'name: 내가 수정', expectedDraftUpdatedAt: draftTime })
   expect(readWorkflowYaml()).toBe('name: 내가 수정')
+  // WP-2813 — 충돌 배너가 떠 있는 동안 YAML 편집기는 읽기 전용이라 더 입력해도 내용이 그대로다.
+  expect(await workflowYamlBox()).toHaveAttribute('aria-readonly', 'true')
+  await typeWorkflowYaml('name: 충돌 뒤 입력')
+  expect(readWorkflowYaml()).toBe('name: 내가 수정')
   fireEvent.click(reload)
   await waitFor(() => expect(readWorkflowYaml()).toBe('name: 서버에서 수정'))
+  // 최신 초안을 불러와 충돌이 풀리면 편집기도 다시 편집할 수 있다.
+  await waitFor(async () => expect(await workflowYamlBox()).not.toHaveAttribute('aria-readonly'))
 })
 
 it('검증 중 그래프로 바꿔도 실패를 확인하고 다시 검증한 뒤 게시할 수 있다', async () => {
