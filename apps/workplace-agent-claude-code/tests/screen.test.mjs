@@ -28,11 +28,16 @@ function fixture(t) {
   return { tmux, run, env };
 }
 
-/** 가짜 터미널(script)로 attach 를 띄운다 — exec 의 tty 자리. */
-function attach(f, args) {
-  const cmd = [screen, 'attach', ...args].map((a) => `'${a}'`).join(' ');
-  const argv = process.platform === 'darwin' ? ['-q', '/dev/null', 'sh', '-c', `stty cols 90 rows 30; ${cmd}`] : ['-qc', `stty cols 90 rows 30; ${cmd}`, '/dev/null'];
-  return spawn('script', argv, { env: f.env, stdio: 'ignore' });
+/** 가짜 터미널(script)로 attach 를 띄운다 — exec 의 tty 자리. env 로 환경변수를 덮어쓸 수 있다. */
+function attach(f, args, env = {}) {
+  return inTty(f, [screen, 'attach', ...args].map((a) => `'${a}'`).join(' '), env);
+}
+
+/** 가짜 터미널(script, 90x30)에서 셸 명령 한 줄을 돌린다 — macOS·리눅스의 script 인자 차이를 한곳에 둔다. */
+function inTty(f, cmd, env = {}) {
+  const line = `stty cols 90 rows 30; ${cmd}`;
+  const argv = process.platform === 'darwin' ? ['-q', '/dev/null', 'sh', '-c', line] : ['-qc', line, '/dev/null'];
+  return spawn('script', argv, { env: { ...f.env, ...env }, stdio: 'ignore' });
 }
 
 async function waitFor(fn, ms = 5000) {
@@ -79,7 +84,9 @@ test('attach: 읽기 전용 보기 세션 — 보는 동안 창이 관리자 크
 test('attach --input: read-only 없이 붙고, 남은 보기 세션(붙은 클라이언트 없음)은 치운다', async (t) => {
   const f = fixture(t);
   f.tmux('new-session', '-d', '-t', '=kodi_dev', '-s', 'gw-view-old');
-  const p = attach(f, ['s-2', '--input', '--window', '1']);
+  // 치우는 것은 만든 지 기준 시간을 넘긴 것뿐이다 — 기준을 0 으로 내리고 1초 이상 묵힌다
+  await sleep(1100);
+  const p = attach(f, ['s-2', '--input', '--window', '1'], { GW_VIEW_STALE_SEC: '0' });
   t.after(() => p.kill());
   const flags = await waitFor(() => f.tmux('list-clients', '-F', '#{client_session} #{client_flags}').stdout.trim());
   assert.match(flags, /^gw-view-s-2 /);
@@ -245,6 +252,7 @@ test('pane: 보기 세션이 아직 없으면(다시 붙는 중) 생길 때까�
   const done = new Promise((res) => r.on('exit', res));
   await sleep(500);
   f.tmux('new-session', '-d', '-t', '=kodi_dev', '-s', 'gw-view-s-14');
+  f.tmux('set-option', '-t', '=gw-view-s-14:', '@gw_ready', '1');
   assert.equal(await done, 0);
   assert.equal(zoomed(f), `1 ${p1}`);
 });
@@ -253,6 +261,7 @@ test('pane: 확대 잠금을 다른 정리가 쥐고 있으면 풀릴 때까지 
   const f = fixture(t);
   const [, p1] = splitWp(f);
   f.tmux('new-session', '-d', '-t', '=kodi_dev', '-s', 'gw-view-s-15');
+  f.tmux('set-option', '-t', '=gw-view-s-15:', '@gw_ready', '1');
   const tmp = mkdtempSync(join(tmpdir(), 'gw-lock-'));
   const env = { ...f.env, TMPDIR: tmp };
   // leave 가 확대를 푸는 중인 것처럼 같은 잠금 파일을 1초 쥔다
@@ -305,4 +314,92 @@ test('attach: 보기 세션에 상태 줄이 없고 AI 세션은 그대로', asy
   await waitFor(() => f.tmux('has-session', '-t', '=gw-view-s-5').status === 0);
   assert.ok(await waitFor(() => f.tmux('show-options', '-v', '-t', '=gw-view-s-5:', 'status').stdout.trim() === 'off'));
   assert.notEqual(f.tmux('show-options', '-v', '-t', '=kodi_dev:', 'status').stdout.trim(), 'off');
+});
+
+const ready = (f, view) => f.tmux('show-options', '-v', '-t', `=${view}:`, '@gw_ready').stdout.trim();
+
+test('attach: 창 선택·칸 확대를 마치면 보기 세션에 @gw_ready 1', async (t) => {
+  const f = fixture(t);
+  const [, p1] = splitWp(f);
+  const p = attach(f, ['s-20', '--window', '0', '--pane', p1]);
+  t.after(() => p.kill());
+  assert.ok(await waitFor(() => f.tmux('list-clients', '-F', '#{client_session}').stdout.trim() === 'gw-view-s-20'));
+  assert.equal(ready(f, 'gw-view-s-20'), '1');
+  assert.equal(zoomed(f), `1 ${p1}`);
+  // 준비 표시는 보기 세션에만 단다
+  assert.equal(ready(f, 'kodi_dev'), '');
+});
+
+test('attach: --pane 칸이 없어도 @gw_ready 는 단다', async (t) => {
+  const f = fixture(t);
+  splitWp(f);
+  const p = attach(f, ['s-21', '--pane', '%999']);
+  t.after(() => p.kill());
+  assert.ok(await waitFor(() => f.tmux('list-clients', '-F', '#{client_session}').stdout.trim() === 'gw-view-s-21'));
+  assert.equal(ready(f, 'gw-view-s-21'), '1');
+});
+
+test('pane: 보기 세션이 있어도 준비 표시 전에는 확대하지 않고, 표시가 달리면 확대한다', async (t) => {
+  const f = fixture(t);
+  const [p0, p1] = splitWp(f);
+  f.tmux('new-session', '-d', '-t', '=kodi_dev', '-s', 'gw-view-s-22');
+  const r = spawn(screen, ['pane', 's-22', p1], { env: f.env, stdio: 'ignore' });
+  const done = new Promise((res) => r.on('exit', res));
+  await sleep(300);
+  assert.equal(zoomed(f), `0 ${p0}`, '준비 표시 전에 확대했다');
+  f.tmux('set-option', '-t', '=gw-view-s-22:', '@gw_ready', '1');
+  assert.equal(await done, 0);
+  assert.equal(zoomed(f), `1 ${p1}`);
+});
+
+test('select: 준비 표시를 기다린 뒤 창을 바꾼다', async (t) => {
+  const f = fixture(t);
+  f.tmux('new-session', '-d', '-t', '=kodi_dev', '-s', 'gw-view-s-23');
+  const r = spawn(screen, ['select', 's-23', '1'], { env: f.env, stdio: 'ignore' });
+  const done = new Promise((res) => r.on('exit', res));
+  await sleep(300);
+  assert.equal(f.tmux('display-message', '-p', '-t', '=gw-view-s-23:', '#{window_index}').stdout.trim(), '0', '준비 표시 전에 창을 바꿨다');
+  f.tmux('set-option', '-t', '=gw-view-s-23:', '@gw_ready', '1');
+  assert.equal(await done, 0);
+  assert.equal(f.tmux('display-message', '-p', '-t', '=gw-view-s-23:', '#{window_index}').stdout.trim(), '1');
+});
+
+test('pane: 준비 표시가 끝내 없으면 3초 뒤 그대로 확대한다', async (t) => {
+  const f = fixture(t);
+  const [, p1] = splitWp(f);
+  f.tmux('new-session', '-d', '-t', '=kodi_dev', '-s', 'gw-view-s-24');
+  const started = Date.now();
+  const r = spawn(screen, ['pane', 's-24', p1], { env: f.env, stdio: 'ignore' });
+  const code = await new Promise((res) => r.on('exit', res));
+  assert.equal(code, 0);
+  assert.ok(Date.now() - started >= 2500, '3초를 기다리지 않았다');
+  assert.equal(zoomed(f), `1 ${p1}`);
+});
+
+test('attach: 붙지 않은 지 얼마 안 된 남의 보기 세션은 두고, 오래된 것만 치운다', async (t) => {
+  const f = fixture(t);
+  f.tmux('new-session', '-d', '-t', '=kodi_dev', '-s', 'gw-view-young');
+  const p = attach(f, ['s-25']);
+  t.after(() => p.kill());
+  assert.ok(await waitFor(() => f.tmux('list-clients', '-F', '#{client_session}').stdout.trim() === 'gw-view-s-25'));
+  assert.equal(f.tmux('has-session', '-t', '=gw-view-young').status, 0, '새 보기 세션을 지웠다');
+  await sleep(1100);
+  const q = attach(f, ['s-26'], { GW_VIEW_STALE_SEC: '0' });
+  t.after(() => q.kill());
+  assert.ok(await waitFor(() => f.tmux('has-session', '-t', '=gw-view-young').status !== 0), '오래된 보기 세션이 남았다');
+});
+
+test('attach: 한 번 붙었다 클라이언트 없이 남은 보기 세션(비정상 종료)은 기준 시간 전이라도 바로 치운다', async (t) => {
+  const f = fixture(t);
+  f.tmux('new-session', '-d', '-t', '=kodi_dev', '-s', 'gw-view-crashed');
+  // 클라이언트를 붙였다 떼어 「붙은 적 있음」(session_last_attached)을 남긴다 — agent-screen 이 leave 없이 죽은 자리.
+  const c = inTty(f, `TERM=xterm-256color '${f.env.GW_TMUX}' attach-session -t =gw-view-crashed`);
+  assert.ok(await waitFor(() => f.tmux('list-clients', '-F', '#{client_session}').stdout.trim() === 'gw-view-crashed'));
+  c.kill('SIGKILL');
+  f.tmux('detach-client', '-s', '=gw-view-crashed');
+  assert.ok(await waitFor(() => f.tmux('list-clients').stdout.trim() === ''));
+  const p = attach(f, ['s-27']);
+  t.after(() => p.kill());
+  assert.ok(await waitFor(() => f.tmux('list-clients', '-F', '#{client_session}').stdout.trim() === 'gw-view-s-27'));
+  assert.notEqual(f.tmux('has-session', '-t', '=gw-view-crashed').status, 0, '비정상 종료로 남은 보기 세션이 남았다');
 });

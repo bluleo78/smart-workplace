@@ -2,6 +2,7 @@
 // AI Pod 에 exec 로 이미지의 agent-screen 을 붙여 바이트를 잇는다. 실행 환경으로 들어오는 포트를 열지 않는다(runner 가 바깥으로만 연다).
 // 프레임: 바이너리 = 터미널 바이트(Pod→Works 는 출력, Works→Pod 는 입력), 텍스트 = JSON 제어(계약 문서 agent-runner-api.md 「작업 화면」).
 // 칸(pane) 프레임: 서버→브라우저 {type:'panes',items:[{id,key,active}]}(agent-screen panes — 옛 이미지는 안 보냄), 브라우저→서버 {type:'pane',id:'%N'}(칸 확대).
+// 창·칸 고르기는 붙는 중(다시 붙기 — 입력 허용 전환 등)에는 아직 없는 보기 세션에 걸지 않고 기억만 해 두었다가 붙은 뒤 건다(창 select 먼저, 끝나면 칸 pane).
 // 보기 전용은 agent-screen 이 tmux read-only 로 붙고, 이쪽도 입력 바이트를 버린다(Works 가 막는 것과 함께 세 겹).
 import { Writable, PassThrough, type Readable } from 'node:stream';
 import type { Logger } from './works/events.js';
@@ -139,6 +140,7 @@ export async function openScreen(deps: ScreenDeps, req: ScreenRequest): Promise<
   // 지금 붙은 exec 와 그 상태 — 입력 허용을 바꾸면 끊고 다시 붙는다(tmux read-only 는 붙을 때 정해진다).
   let handle: ExecHandle | null = null;
   let input = false;
+  // 마지막으로 고른 창 번호 — 붙는 중 고른 것은 기억만 하고 붙은 뒤 select 로 건다(attach --window 로 넘긴 값과 다르면).
   let window: number | null = null;
   // 마지막으로 고른 칸 id(검사를 통과한 것) — 다시 붙으면 새 보기 세션이 만들어지고 agent-screen attach 는 붙은 보기가 없을 때
   // 남은 확대를 안전망으로 풀기 때문에, 입력 허용 전환 같은 다시 붙기 뒤에는 이 칸을 다시 확대해야 한다. 창을 바꾸면 비운다(칸은 창의 것).
@@ -249,25 +251,45 @@ export async function openScreen(deps: ScreenDeps, req: ScreenRequest): Promise<
     }
   };
 
-  // 보기 세션 v 에서 칸 확대를 한 번 돌리고 끝나면 목록을 다시 보낸다(칸을 고른 직후 — 다시 붙을 때는 attach --pane 이 한다).
-  const runPane = (v: string, id: string): void => {
-    deps.exec
-      .run({
-        pod,
-        command: [AGENT_SCREEN, 'pane', v, id],
-        stdin: null,
-        stdout: new Writable({ write: (_c, _e, cb) => cb() }),
-        tty: false,
-        onExit: () => void sendWindows(true),
-      })
-      .catch(() => undefined);
+  // 창·칸 고르기(select·pane) exec 를 한 줄로 세운다 — 따로 띄우면 두 agent-screen 이 준비 표시를 기다린 뒤 잠금을 순서 없이 다퉈,
+  // 앞서 고른 것이 나중에 걸릴 수 있다(붙은 직후 미뤄 둔 select 가 도는 사이 새로 고른 창 등). 앞 exec 가 끝나야 다음 exec 를 띄워 고른 순서대로 걸리게 한다.
+  // exec 를 띄우지 못해도(던짐) 줄은 이어 가고 뒤처리(after)도 부른다 — 뒤따르는 칸 걸기·목록 다시 보내기가 버려지지 않게.
+  let controlChain: Promise<void> = Promise.resolve();
+  const runControl = (command: string[], after: () => void): void => {
+    controlChain = controlChain.then(
+      () =>
+        new Promise<void>((resolve) => {
+          // 앞 exec 를 기다리는 동안 화면이 닫혔으면 띄우지 않는다 — 지워지는 보기 세션에 exec 를 쌓지 않게.
+          if (closed) return resolve();
+          // onExit 와 띄우기 실패(catch)가 함께 와도 뒤처리는 한 번만 한다.
+          let settled = false;
+          const done = () => {
+            if (settled) return;
+            settled = true;
+            resolve();
+            if (!closed) after();
+          };
+          deps.exec
+            .run({ pod, command, stdin: null, stdout: new Writable({ write: (_c, _e, cb) => cb() }), tty: false, onExit: done })
+            .catch(done);
+        }),
+    );
   };
+
+  // 보기 세션 v 에서 칸 확대를 한 번 돌리고 끝나면 목록을 다시 보낸다(칸을 고른 직후 — 다시 붙을 때는 attach --pane 이 한다).
+  const runPane = (v: string, id: string): void => runControl([AGENT_SCREEN, 'pane', v, id], () => void sendWindows(true));
+
+  // 보기 세션 v 에서 창 선택을 한 번 돌리고 끝나면 after 를 부른다(화면이 닫혔으면 부르지 않는다) — 보통은 목록 다시 보내기,
+  // 붙은 뒤 반영에서는 「창을 먼저 바꾼 다음 칸을 건다」(창이 바뀌기 전에 칸을 걸면 다른 창의 칸에 걸린다).
+  const runSelect = (v: string, index: number, after: () => void): void => runControl([AGENT_SCREEN, 'select', v, String(index)], after);
 
   const attach = async () => {
     const mine = ++generation;
     view = `${req.sessionId}-${mine}`;
     // --pane 으로 넘긴 칸 — 붙는 동안 다른 칸을 고르면 붙은 뒤 그 칸을 다시 건다.
     const sentPane = pane;
+    // --window 로 넘긴 창 — 붙는 동안 다른 창을 고르면 붙은 뒤 그 창을 다시 고른다.
+    const sentWindow = window;
     // 고른 칸이 있으면 --pane 으로 넘겨 agent-screen 이 보기 세션을 만든 바로 뒤 같은 프로세스에서 확대하게 한다(다시 붙기 — 입력 허용 전환 등 — 뒤에도 칸 확대 유지).
     const command = [
       AGENT_SCREEN,
@@ -300,9 +322,15 @@ export async function openScreen(deps: ScreenDeps, req: ScreenRequest): Promise<
     status('attached');
     // allowed — 화면이 「입력 허용」 단추를 보일지 정한다(실행 환경이 허용하지 않으면 숨긴다).
     socket.send(JSON.stringify({ type: 'input', enabled: input, allowed: deps.allowInput }));
-    // 붙는 동안 고른 칸이 있으면 이제 건다(agent-screen pane 은 보기 세션이 생길 때까지 잠깐 기다린다).
-    if (pane != null && pane !== sentPane) runPane(view, pane);
-    else void sendWindows(true);
+    // 붙는 동안 고른 창·칸이 있으면 이제 건다(agent-screen select·pane 은 보기 세션이 생길 때까지 잠깐 기다린다).
+    // 창을 바꿨으면 select 가 끝난 뒤에 칸을 건다 — 이 회차의 보기 세션 이름을 잡아 두고, 그사이 닫히거나 또 다시 붙었으면(mine !== generation) 칸은 걸지 않는다.
+    const v = view;
+    const applyPane = () => (pane != null && pane !== sentPane ? runPane(v, pane) : void sendWindows(true));
+    if (window != null && window !== sentWindow) {
+      runSelect(v, window, () => {
+        if (mine === generation) applyPane();
+      });
+    } else applyPane();
   };
 
   timer = setInterval(() => void sendWindows(), deps.windowsIntervalMs ?? WINDOWS_INTERVAL_MS);
@@ -328,16 +356,8 @@ export async function openScreen(deps: ScreenDeps, req: ScreenRequest): Promise<
       // 창을 바꾸면 고른 칸 기억을 버린다 — 다시 붙을 때 다른 창의 칸을 확대하지 않게. 같은 창을 다시 고른 것은 바꾼 것이 아니라 둔다.
       if (msg.index !== window) pane = null;
       window = msg.index as number;
-      void deps.exec
-        .run({
-          pod,
-          command: [AGENT_SCREEN, 'select', view, String(window)],
-          stdin: null,
-          stdout: new Writable({ write: (_c, _e, cb) => cb() }),
-          tty: false,
-          onExit: () => void sendWindows(true),
-        })
-        .catch(() => undefined);
+      // 붙는 중(handle 없음)이면 아직 없는 보기 세션에 걸지 않고 기억만 해 두었다가 붙은 뒤 건다.
+      if (handle) runSelect(view, window, () => void sendWindows(true));
     } else if (msg.type === 'pane' && typeof msg.id === 'string' && /^%\d{1,9}$/.test(msg.id)) {
       // 칸 확대 — 보기 세션에서 그 칸을 확대한다. id 모양을 검사해 명령 인자에 이상한 문자가 들어가지 않게.
       // 검사를 통과한 id 를 기억해 두었다가 다시 붙은 뒤 같은 칸을 확대한다.
