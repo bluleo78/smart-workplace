@@ -381,8 +381,8 @@ public class AgentScreenRelay {
   // ---------------------------------------------------------------- 프레임
 
   /**
-   * runner → 브라우저: 바이너리(터미널 출력)·텍스트(status·windows·input·error) 모두 그대로 넘긴다. 단 {@code input} 프레임은
-   * 넘기기 전에 입력 상태를 맞춘다 — 입력은 runner 가 켰다고 알린 뒤에만 열린 것으로 본다(위치가 입력을 허용하지 않으면 runner 가 켜지 않는다).
+   * runner → 브라우저: 바이너리(터미널 출력)·텍스트(status·windows·panes·input·error) 모두 그대로 넘긴다. 단 {@code input}
+   * 프레임은 넘기기 전에 입력 상태를 맞춘다 — 입력은 runner 가 켰다고 알린 뒤에만 열린 것으로 본다(위치가 입력을 허용하지 않으면 runner 가 켜지 않는다).
    */
   void fromRunner(UUID id, WebSocketMessage<?> message) {
     Pair p = pairs.get(id);
@@ -498,7 +498,7 @@ public class AgentScreenRelay {
     }
   }
 
-  /** 브라우저 → runner 텍스트: resize·window 는 그대로, input 은 허용 판정 뒤 넘기고, 모르는 종류는 버린다. */
+  /** 브라우저 → runner 텍스트: resize·window·pane(칸 고르기) 은 그대로, input 은 허용 판정 뒤 넘기고, 모르는 종류는 버린다. */
   void fromBrowserText(UUID id, TextMessage message) {
     Pair p = pairs.get(id);
     if (p == null || p.closed.get()) return;
@@ -511,7 +511,7 @@ public class AgentScreenRelay {
     }
     String type = node.path("type").asString("");
     switch (type) {
-      case "resize", "window" -> send(p, p.runner, message);
+      case "resize", "window", "pane" -> send(p, p.runner, message);
       case "input" -> {
         JsonNode enabled = node.get("enabled");
         if (enabled == null || !enabled.isBoolean()) return;

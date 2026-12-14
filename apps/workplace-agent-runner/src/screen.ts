@@ -1,6 +1,7 @@
 // 작업 화면 보기(WP-1277) — Works 가 SSE 로 「화면 열기」(agent-runtime.screen)를 알리면 runner 가 Works 쪽으로 화면 전용 WebSocket 을 열고,
 // AI Pod 에 exec 로 이미지의 agent-screen 을 붙여 바이트를 잇는다. 실행 환경으로 들어오는 포트를 열지 않는다(runner 가 바깥으로만 연다).
 // 프레임: 바이너리 = 터미널 바이트(Pod→Works 는 출력, Works→Pod 는 입력), 텍스트 = JSON 제어(계약 문서 agent-runner-api.md 「작업 화면」).
+// 칸(pane) 프레임: 서버→브라우저 {type:'panes',items:[{id,key,active}]}(agent-screen panes — 옛 이미지는 안 보냄), 브라우저→서버 {type:'pane',id:'%N'}(칸 확대).
 // 보기 전용은 agent-screen 이 tmux read-only 로 붙고, 이쪽도 입력 바이트를 버린다(Works 가 막는 것과 함께 세 겹).
 import { Writable, PassThrough, type Readable } from 'node:stream';
 import type { Logger } from './works/events.js';
@@ -82,6 +83,22 @@ export function parseWindows(out: string): ScreenWindow[] {
     .map(([i, name, w, h, a]) => ({ index: Number(i), name, width: Number(w), height: Number(h), active: a === '1' }));
 }
 
+/** 칸 한 개 — agent-screen panes 의 한 줄(칸 id·칸 이름표(key, 없으면 빈 문자열)·확대해 보는 칸). */
+export interface ScreenPane {
+  id: string;
+  key: string;
+  active: boolean;
+}
+
+/** agent-screen panes 출력(칸 id `%N`·이름표·보는 칸 1|0, 탭 구분)을 읽는다. 모양이 틀린 줄은 버린다. */
+export function parsePanes(out: string): ScreenPane[] {
+  return out
+    .split('\n')
+    .map((l) => l.split('\t'))
+    .filter((c) => c.length === 3 && /^%\d+$/.test(c[0]))
+    .map(([id, key, a]) => ({ id, key, active: a === '1' }));
+}
+
 /** exec 오류를 관리자에게 보일 한 줄로 — 옛 차트(pods/exec 권한 없음)는 고칠 방법까지. */
 export function execFailureReason(message: string): string {
   if (/\b403\b|forbidden/i.test(message)) return '실행 환경 runner 에 작업 화면 권한(pods/exec)이 없어요 — runner 차트를 업그레이드하세요';
@@ -123,6 +140,9 @@ export async function openScreen(deps: ScreenDeps, req: ScreenRequest): Promise<
   let handle: ExecHandle | null = null;
   let input = false;
   let window: number | null = null;
+  // 마지막으로 고른 칸 id(검사를 통과한 것) — 다시 붙으면 새 보기 세션이 만들어지고 agent-screen attach 는 붙은 보기가 없을 때
+  // 남은 확대를 안전망으로 풀기 때문에, 입력 허용 전환 같은 다시 붙기 뒤에는 이 칸을 다시 확대해야 한다. 창을 바꾸면 비운다(칸은 창의 것).
+  let pane: string | null = null;
   let closed = false;
   let timer: ReturnType<typeof setInterval> | null = null;
   // 붙을 때마다 올린다 — 입력 허용을 바꾸려고 끊은 옛 exec 의 onExit(늦게 올 수 있다)가 새 화면을 닫지 않게,
@@ -178,17 +198,13 @@ export async function openScreen(deps: ScreenDeps, req: ScreenRequest): Promise<
     return;
   }
 
-  // 창 목록 — 조회가 겹치지 않게 하나씩 돌리고(느린 Pod 에 exec 가 쌓이지 않게), 바뀐 때만 보낸다(창 고르기·다시 붙기 뒤에는 꼭 보낸다).
+  // 창·칸 목록 — 조회가 겹치지 않게 하나씩 돌리고(느린 Pod 에 exec 가 쌓이지 않게), 바뀐 때만 보낸다(창·칸 고르기·다시 붙기 뒤에는 꼭 보낸다).
   let windowsBusy = false;
   let windowsAgain = false;
   let lastWindows = '';
-  const sendWindows = async (force = false): Promise<void> => {
-    if (windowsBusy) {
-      // 도는 중에 창 고르기 등으로 꼭 보내야 하면 끝난 뒤 한 번 더 돈다.
-      windowsAgain ||= force;
-      return;
-    }
-    windowsBusy = true;
+  let lastPanes = '';
+  // 짧은 agent-screen 명령을 한 번 돌려 stdout 을 모은다 — 실패해도 던지지 않고 지금까지 모은 것(대개 빈 문자열)을 돌려준다.
+  const capture = async (command: string[]): Promise<string> => {
     let out = '';
     const sink = new Writable({
       write(chunk: Buffer, _e, cb) {
@@ -197,15 +213,35 @@ export async function openScreen(deps: ScreenDeps, req: ScreenRequest): Promise<
       },
     });
     await new Promise<void>((resolve) => {
-      deps.exec
-        .run({ pod, command: [AGENT_SCREEN, 'windows', view], stdin: null, stdout: sink, tty: false, onExit: () => resolve() })
-        .catch(() => resolve());
+      deps.exec.run({ pod, command, stdin: null, stdout: sink, tty: false, onExit: () => resolve() }).catch(() => resolve());
     });
+    return out;
+  };
+  const sendWindows = async (force = false): Promise<void> => {
+    if (windowsBusy) {
+      // 도는 중에 창 고르기 등으로 꼭 보내야 하면 끝난 뒤 한 번 더 돈다.
+      windowsAgain ||= force;
+      return;
+    }
+    windowsBusy = true;
+    // 같은 busy 잠금 안에서 창·칸을 조회한다. 다시 붙기로 보기 세션이 바뀌어도 이 회차는 조회 시작 때의 view 로 둘 다 조회한다.
+    const v = view;
+    // 두 조회는 서로 기다릴 필요가 없어 함께 돌린다(잠금은 한 회차 단위라 겹쳐 쌓이지 않는다).
+    const [out, panesOut] = await Promise.all([capture([AGENT_SCREEN, 'windows', v]), capture([AGENT_SCREEN, 'panes', v])]);
     windowsBusy = false;
     const frame = JSON.stringify({ type: 'windows', items: parseWindows(out) });
     if (!closed && (force || frame !== lastWindows)) {
       lastWindows = frame;
       socket.send(frame);
+    }
+    // 칸 목록 — panes 를 모르는 옛 이미지(빈 출력)·칸이 없는 때는 프레임을 보내지 않아 화면이 칸 고르기를 숨긴다.
+    const panes = parsePanes(panesOut);
+    if (!closed && panes.length > 0) {
+      const paneFrame = JSON.stringify({ type: 'panes', items: panes });
+      if (force || paneFrame !== lastPanes) {
+        lastPanes = paneFrame;
+        socket.send(paneFrame);
+      }
     }
     if (windowsAgain && !closed) {
       windowsAgain = false;
@@ -213,10 +249,32 @@ export async function openScreen(deps: ScreenDeps, req: ScreenRequest): Promise<
     }
   };
 
+  // 보기 세션 v 에서 칸 확대를 한 번 돌리고 끝나면 목록을 다시 보낸다(칸을 고른 직후 — 다시 붙을 때는 attach --pane 이 한다).
+  const runPane = (v: string, id: string): void => {
+    deps.exec
+      .run({
+        pod,
+        command: [AGENT_SCREEN, 'pane', v, id],
+        stdin: null,
+        stdout: new Writable({ write: (_c, _e, cb) => cb() }),
+        tty: false,
+        onExit: () => void sendWindows(true),
+      })
+      .catch(() => undefined);
+  };
+
   const attach = async () => {
     const mine = ++generation;
     view = `${req.sessionId}-${mine}`;
-    const command = [AGENT_SCREEN, 'attach', view, ...(input ? ['--input'] : []), ...(window != null ? ['--window', String(window)] : [])];
+    // 고른 칸이 있으면 --pane 으로 넘겨 agent-screen 이 보기 세션을 만든 바로 뒤 같은 프로세스에서 확대하게 한다(다시 붙기 — 입력 허용 전환 등 — 뒤에도 칸 확대 유지).
+    const command = [
+      AGENT_SCREEN,
+      'attach',
+      view,
+      ...(input ? ['--input'] : []),
+      ...(window != null ? ['--window', String(window)] : []),
+      ...(pane != null ? ['--pane', pane] : []),
+    ];
     stdin.end();
     stdin = new PassThrough();
     term = newTerm();
@@ -251,7 +309,7 @@ export async function openScreen(deps: ScreenDeps, req: ScreenRequest): Promise<
       if (input) stdin.write(data);
       return;
     }
-    let msg: { type?: string; cols?: number; rows?: number; index?: number; enabled?: boolean };
+    let msg: { type?: string; cols?: number; rows?: number; index?: number; id?: unknown; enabled?: boolean };
     try {
       msg = JSON.parse(data.toString('utf8'));
     } catch {
@@ -264,6 +322,7 @@ export async function openScreen(deps: ScreenDeps, req: ScreenRequest): Promise<
       term.emit('resize');
     } else if (msg.type === 'window' && Number.isInteger(msg.index) && (msg.index as number) >= 0) {
       window = msg.index as number;
+      pane = null; // 창을 바꾸면 고른 칸 기억을 버린다 — 다시 붙을 때 다른 창의 칸을 확대하지 않게
       void deps.exec
         .run({
           pod,
@@ -274,6 +333,11 @@ export async function openScreen(deps: ScreenDeps, req: ScreenRequest): Promise<
           onExit: () => void sendWindows(true),
         })
         .catch(() => undefined);
+    } else if (msg.type === 'pane' && typeof msg.id === 'string' && /^%\d{1,9}$/.test(msg.id)) {
+      // 칸 확대 — 보기 세션에서 그 칸을 확대한다. id 모양을 검사해 명령 인자에 이상한 문자가 들어가지 않게.
+      // 검사를 통과한 id 를 기억해 두었다가 다시 붙은 뒤 같은 칸을 확대한다.
+      pane = msg.id;
+      runPane(view, msg.id);
     } else if (msg.type === 'input' && typeof msg.enabled === 'boolean' && msg.enabled !== input) {
       if (msg.enabled && !deps.allowInput) {
         socket.send(JSON.stringify({ type: 'error', message: '이 실행 환경은 작업 화면 입력을 허용하지 않아요' }));

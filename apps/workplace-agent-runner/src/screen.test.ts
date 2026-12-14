@@ -1,7 +1,7 @@
 // 작업 화면 중계(WP-1277) — 가짜 Works 소켓·가짜 exec 로 붙기·출력·입력 막기·입력 허용 다시 붙기·창 고르기·끝내기를 본다.
 import { describe, expect, it, vi } from 'vitest';
 import type { Readable, Writable } from 'node:stream';
-import { AGENT_SCREEN, execFailureReason, openScreen, openScreenCount, parseWindows, type ExecHandle, type PodExec, type ScreenSocket } from './screen.js';
+import { AGENT_SCREEN, execFailureReason, openScreen, openScreenCount, parsePanes, parseWindows, type ExecHandle, type PodExec, type ScreenSocket } from './screen.js';
 import { screenSocketUrl } from './works/screenSocket.js';
 
 const log = { info: vi.fn(), warn: vi.fn(), error: vi.fn() };
@@ -51,6 +51,8 @@ interface Run {
 class FakeExec implements PodExec {
   runs: Run[] = [];
   windowsOut = '0\tWP\t240\t60\t1\n1\tevents\t240\t60\t0\n';
+  /** agent-screen panes 출력 — 기본은 빈 문자열(panes 를 모르는 옛 이미지). */
+  panesOut = '';
   failAttach: Error | null = null;
   async run(opts: Omit<Run, 'closed'> & { pod: string }): Promise<ExecHandle> {
     const r: Run = { ...opts, closed: false };
@@ -60,7 +62,11 @@ class FakeExec implements PodExec {
       opts.stdout.write(Buffer.from(this.windowsOut));
       queueMicrotask(() => opts.onExit(null));
     }
-    if (opts.command[1] === 'select') queueMicrotask(() => opts.onExit(null));
+    if (opts.command[1] === 'panes') {
+      opts.stdout.write(Buffer.from(this.panesOut));
+      queueMicrotask(() => opts.onExit(null));
+    }
+    if (opts.command[1] === 'select' || opts.command[1] === 'pane') queueMicrotask(() => opts.onExit(null));
     return { close: () => (r.closed = true) };
   }
   attaches() {
@@ -215,6 +221,93 @@ describe('openScreen', () => {
     socket.remoteClose();
   });
 
+  it('sendsPanesAfterWindowsWhenImageListsThem', async () => {
+    const exec = new FakeExec();
+    exec.panesOut = '%1\tWP\t1\n%2\tWD\t0\n';
+    const { socket } = await open(exec);
+    expect(exec.runs.some((r) => r.command.join(' ') === `${AGENT_SCREEN} panes s-1-1`)).toBe(true);
+    const frames = socket.json();
+    expect(frames).toContainEqual({
+      type: 'panes',
+      items: [
+        { id: '%1', key: 'WP', active: true },
+        { id: '%2', key: 'WD', active: false },
+      ],
+    });
+    // windows 다음에 panes 순서
+    expect(frames.findIndex((j) => j.type === 'windows')).toBeLessThan(frames.findIndex((j) => j.type === 'panes'));
+    socket.remoteClose();
+  });
+
+  it('skipsPanesFrameForOldImage', async () => {
+    const { socket } = await open(); // panesOut 빈 문자열
+    const frames = socket.json();
+    expect(frames.some((j) => j.type === 'panes')).toBe(false);
+    expect(frames.some((j) => j.type === 'windows')).toBe(true);
+    socket.remoteClose();
+  });
+
+  it('paneFrameRunsAgentScreenPaneAndResendsLists', async () => {
+    const exec = new FakeExec();
+    exec.panesOut = '%1\tWP\t1\n%2\tWD\t0\n';
+    const { socket } = await open(exec);
+    const panesFrames = () => socket.json().filter((j) => j.type === 'panes').length;
+    expect(panesFrames()).toBe(1);
+    socket.text({ type: 'pane', id: '%2' });
+    await new Promise((r) => setTimeout(r, 0));
+    expect(exec.runs.some((r) => r.command.join(' ') === `${AGENT_SCREEN} pane s-1-1 %2`)).toBe(true);
+    // 같은 내용이어도 고른 뒤에는 다시 보낸다
+    expect(panesFrames()).toBe(2);
+    // 모양이 틀린 id 는 exec 없음
+    const before = exec.runs.length;
+    socket.text({ type: 'pane', id: '2;rm' });
+    socket.text({ type: 'pane' });
+    socket.text({ type: 'pane', id: 2 });
+    await new Promise((r) => setTimeout(r, 0));
+    expect(exec.runs).toHaveLength(before);
+    socket.remoteClose();
+  });
+
+  it('reattachPassesSelectedPaneToAttachButNotAfterWindowChange', async () => {
+    const exec = new FakeExec();
+    exec.panesOut = '%1\tWP\t1\n%2\tWD\t0\n';
+    const { socket } = await open(exec);
+    const paneRuns = () => exec.runs.filter((r) => r.command[1] === 'pane').map((r) => r.command);
+    socket.text({ type: 'pane', id: '%2' });
+    await new Promise((r) => setTimeout(r, 0));
+    expect(paneRuns()).toEqual([[AGENT_SCREEN, 'pane', 's-1-1', '%2']]);
+    // 입력 허용으로 다시 붙으면 attach 가 --pane 으로 같은 칸을 새 보기 세션에서 확대한다(따로 pane 을 돌리지 않는다)
+    socket.text({ type: 'input', enabled: true });
+    await new Promise((r) => setTimeout(r, 10));
+    expect(exec.attaches()[1].command).toEqual([AGENT_SCREEN, 'attach', 's-1-2', '--input', '--pane', '%2']);
+    expect(paneRuns()).toHaveLength(1);
+    // 창을 고르면 칸 기억을 버리니 이후 다시 붙기에는 --pane 이 없다
+    socket.text({ type: 'window', index: 1 });
+    await new Promise((r) => setTimeout(r, 0));
+    socket.text({ type: 'input', enabled: false });
+    await new Promise((r) => setTimeout(r, 10));
+    expect(exec.attaches()).toHaveLength(3);
+    expect(exec.attaches()[2].command).toEqual([AGENT_SCREEN, 'attach', 's-1-3', '--window', '1']);
+    socket.remoteClose();
+  });
+
+  it('periodicPollSendsPanesOnlyWhenChanged', async () => {
+    const socket = new FakeSocket();
+    const exec = new FakeExec();
+    exec.panesOut = '%1\tWP\t1\n';
+    await openScreen(
+      { connect: async () => socket, exec, findAgentPod: async () => 'agent-7', log, allowInput: false, windowsIntervalMs: 5 },
+      { sessionId: 's-p', agentUserId: 7 },
+    );
+    await new Promise((r) => setTimeout(r, 40));
+    const panesFrames = () => socket.json().filter((j) => j.type === 'panes').length;
+    expect(panesFrames()).toBe(1);
+    exec.panesOut = '%1\tWP\t0\n%2\tWD\t1\n';
+    await new Promise((r) => setTimeout(r, 40));
+    expect(panesFrames()).toBe(2);
+    socket.remoteClose();
+  });
+
   it('resizeEmitsTerminalSizeForTheExecTty', async () => {
     const { socket, exec } = await open();
     const term = exec.attaches()[0].stdout as Writable & { rows: number; columns: number };
@@ -288,6 +381,12 @@ describe('openScreen', () => {
 describe('helpers', () => {
   it('parseWindowsSkipsMalformedLines', () => {
     expect(parseWindows('0\tWP\t240\t60\t1\nbad\n2\tx\ty\t1\t0\n')).toEqual([{ index: 0, name: 'WP', width: 240, height: 60, active: true }]);
+  });
+  it('parsePanesSkipsMalformedLines', () => {
+    expect(parsePanes('%1\tWP\t1\n%2\t\t0\nbad\n3\tX\t1\n')).toEqual([
+      { id: '%1', key: 'WP', active: true },
+      { id: '%2', key: '', active: false },
+    ]);
   });
   it('execFailureReasonDefaultsToGenericLine', () => {
     expect(execFailureReason('socket hang up')).toBe('작업 화면 연결이 끊겼어요');
