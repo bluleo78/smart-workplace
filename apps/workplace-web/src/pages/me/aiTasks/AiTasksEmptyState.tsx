@@ -47,11 +47,12 @@ export function AiTasksEmptyState({ filtered, doneView }: { filtered: boolean; d
     )
 
   // AI 작업 자체가 없음 — 공용 빈 상태 4요소(아이콘·제목·설명·액션, DS 06 §B).
+  // 담당만 지정한 이슈는 목록에 나오지 않으므로(WP-2833) 설명은 「작업이 시작돼야 보인다」 기준으로 쓴다.
   return (
     <ListEmptyState
       icon={Bot}
       title="AI가 진행 중인 작업이 없어요"
-      description="내 이슈의 담당자에 AI 구성원을 추가하면 여기에 표시돼요."
+      description="AI 가 작업을 시작한 이슈만 여기에 표시돼요."
       action={{ label: '내 작업에서 AI 배정하기', onClick: () => navigate('/me/tasks/assigned'), testId: 'ai-empty-assign' }}
       testId="ai-row-empty"
     />

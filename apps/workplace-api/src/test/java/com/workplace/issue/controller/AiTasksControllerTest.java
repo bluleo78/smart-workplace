@@ -668,9 +668,12 @@ class AiTasksControllerTest extends IntegrationTestBase {
     assertThat(titles(getJson("/api/v1/me/ai-tasks"))).containsExactlyInAnyOrder("a", "b");
   }
 
-  /** WP-2817: 열린 AI 담당 이슈는 착수 전에도 미완료 목록에 나오지만 작업 상태별 목록과 건수에는 들지 않는다. */
+  /**
+   * WP-2833: 담당만 AI 로 지정된 시작 전 이슈(작업 기록도 진행 중 워크플로우 실행도 없음)는 미완료에 나오지 않는다. 진행 중 실행이 있으면 나오되 작업 상태별
+   * 목록과 건수에는 들지 않고(WP-2817), 끝나거나 취소된 실행만 남은 이슈는 나오지 않는다.
+   */
   @Test
-  void 작업기록이_없는_AI담당_이슈는_열려있으면_미완료에_나온다() throws Exception {
+  void 작업기록도_실행도_없는_AI담당_이슈는_미완료에_나오지_않는다_WP2833() throws Exception {
     long open = issue("open-no-record", me);
     assign(open, agent);
     assign(issue("others-open-no-record", other), agent);
@@ -682,9 +685,19 @@ class AiTasksControllerTest extends IntegrationTestBase {
         projectService.create(other, new CreateProjectRequest(uniqueKey("PV"), "P-priv", "x"));
     assign(issueIn(inaccessible.id(), "inaccessible-no-record", me), agent);
 
-    assertThat(titles(getJson("/api/v1/me/ai-tasks?scope=ALL")))
-        .containsExactlyInAnyOrder("open-no-record", "others-open-no-record");
-    assertThat(titles(getJson("/api/v1/me/ai-tasks"))).containsExactly("open-no-record");
+    // 담당만 지정된 시작 전 이슈는 기본·전체 목록과 건수 어디에도 없다.
+    assertThat(titles(getJson("/api/v1/me/ai-tasks?scope=ALL"))).isEmpty();
+    assertThat(titles(getJson("/api/v1/me/ai-tasks"))).isEmpty();
+    assertThat(counts("/api/v1/me/ai-tasks/counts")).isEqualTo(counts(0, 0, 0, 0, 0, 0));
+    assertThat(counts("/api/v1/me/ai-tasks/counts?scope=ALL")).isEqualTo(counts(0, 0, 0, 0, 0, 0));
+
+    // 실행만 있고 작업 기록은 없는 이슈 — 진행 중 실행(AI 노드라 사람 차례 아님)이어도 미완료에 보인다.
+    long runOnly = issue("run-only", me);
+    assign(runOnly, agent);
+    humanTurn(runOnly, "RUNNING", "develop", agent, "agent_task", null, null);
+
+    assertThat(titles(getJson("/api/v1/me/ai-tasks"))).containsExactly("run-only");
+    assertThat(titles(getJson("/api/v1/me/ai-tasks?scope=ALL"))).containsExactly("run-only");
     String activeStates = String.join(",", AgentWorkState.ACTIVE);
     assertThat(titles(getJson("/api/v1/me/ai-tasks?scope=ALL&agentState=" + activeStates)))
         .isEmpty();
@@ -693,18 +706,37 @@ class AiTasksControllerTest extends IntegrationTestBase {
     assertThat(titles(getJson("/api/v1/me/ai-tasks?scope=ALL&agentState=" + DONE_STATES)))
         .isEmpty();
     assertThat(counts("/api/v1/me/ai-tasks/counts")).isEqualTo(counts(1, 0, 0, 0, 0, 0));
-    assertThat(counts("/api/v1/me/ai-tasks/counts?scope=ALL")).isEqualTo(counts(2, 0, 0, 0, 0, 0));
+    assertThat(counts("/api/v1/me/ai-tasks/counts?scope=ALL")).isEqualTo(counts(1, 0, 0, 0, 0, 0));
 
-    // 착수한 이슈는 기본 목록과 해당 작업 상태에서 각각 한 번만 센다.
-    long live = issue("live", me);
-    assign(live, agent);
-    work(live, agent, "WORKING");
+    // 끝나거나 취소된 실행만 남고 작업 기록이 없으면 돌고 있는 일이 없으므로 보이지 않는다 — 「시작 전」으로 영영 남지 않게.
+    long endedRunOnly = issue("ended-run-only", me);
+    assign(endedRunOnly, agent);
+    humanTurn(endedRunOnly, "COMPLETED", "develop", agent, "agent_task", null, null);
+    long canceledRunOnly = issue("canceled-run-only", me);
+    assign(canceledRunOnly, agent);
+    humanTurn(canceledRunOnly, "CANCELED", "develop", agent, "agent_task", null, null);
 
-    assertThat(titles(getJson("/api/v1/me/ai-tasks?scope=ALL")))
-        .containsExactlyInAnyOrder("open-no-record", "others-open-no-record", "live");
+    assertThat(titles(getJson("/api/v1/me/ai-tasks"))).containsExactly("run-only");
+    assertThat(counts("/api/v1/me/ai-tasks/counts")).isEqualTo(counts(1, 0, 0, 0, 0, 0));
+
+    // 닫힌 이슈는 실행이 있어도 보이지 않는다.
+    long closedRunOnly = issue("closed-run-only", me);
+    assign(closedRunOnly, agent);
+    setStatus(closedRunOnly, "DONE");
+    humanTurn(closedRunOnly, "RUNNING", "develop", agent, "agent_task", null, null);
+
+    assertThat(titles(getJson("/api/v1/me/ai-tasks"))).containsExactly("run-only");
+
+    // 작업 기록만 있는 이슈(실행 없음)도 보이고, 해당 작업 상태 목록에 한 번만 든다.
+    long workOnly = issue("workon-only", me);
+    assign(workOnly, agent);
+    work(workOnly, me, "WORKING");
+
+    assertThat(titles(getJson("/api/v1/me/ai-tasks")))
+        .containsExactlyInAnyOrder("run-only", "workon-only");
     assertThat(titles(getJson("/api/v1/me/ai-tasks?scope=ALL&agentState=WORKING")))
-        .containsExactly("live");
-    assertThat(counts("/api/v1/me/ai-tasks/counts?scope=ALL")).isEqualTo(counts(3, 0, 0, 0, 1, 0));
+        .containsExactly("workon-only");
+    assertThat(counts("/api/v1/me/ai-tasks/counts?scope=ALL")).isEqualTo(counts(2, 0, 0, 0, 1, 0));
   }
 
   @Test
@@ -779,9 +811,10 @@ class AiTasksControllerTest extends IntegrationTestBase {
   /** 급한 순 — 답변 필요·검토 필요·막힘·작업 중·대기 중(WP-1024)·다음 회차 대기·일시 중지. */
   @Test
   void sortsByUrgency_inputReviewBlockedWorkingWaitingScheduledPaused() throws Exception {
-    // 일부러 급한 순과 다른 순서로 만든다. 작업 기록 없는 AI 담당 이슈(none)는 맨 뒤에 온다(WP-2817).
+    // 일부러 급한 순과 다른 순서로 만든다. 작업 기록 없이 실행만 있는 AI 담당 이슈(none)는 맨 뒤에 온다(WP-2817·WP-2833).
     long none = issue("none", me);
     assign(none, agent);
+    humanTurn(none, "RUNNING", "develop", agent, "agent_task", null, null);
     work(issue("paused", other), me, "PAUSED");
     work(issue("working", other), me, "WORKING");
     work(issue("scheduled", other), me, "SCHEDULED");
