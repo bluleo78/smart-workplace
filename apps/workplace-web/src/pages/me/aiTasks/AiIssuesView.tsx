@@ -1,7 +1,7 @@
 // AI 위임 작업 「이슈별」 보기 본문(WP-377) — AI 진행 빠른 필터 칩 + 이슈 목록(무한 스크롤).
 // 조회는 서버 조건(/me/ai-tasks: 범위·AI 진행 상태·facet)이고 정렬도 서버 순서(급한 순) 그대로 쓴다.
 // 칩 건수·AI 화면 컨텍스트 건수는 /me/ai-tasks/counts 에서 받는다(로드된 행 수가 아니라 서버 건수).
-import { useMemo } from 'react'
+import { useMemo, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
 
 import { useRegisterAiScreenContext } from '@/components/ai/screen-context/useAiScreenContext'
@@ -59,9 +59,16 @@ export function AiIssuesView({ scrollEl }: { scrollEl: HTMLDivElement | null }) 
     }),
   ]
 
-  const items = query.data?.pages.flatMap((p) => p.items ?? []).filter((x) => x != null) ?? []
+  // 쪽 데이터가 바뀔 때만 새 배열 — 다른 상태(칩·건수) 변화로 매번 새 배열이 되어 표가 다시 그려지지 않게(WP-2804).
+  const pages = query.data?.pages
+  const items = useMemo(() => pages?.flatMap((p) => p.items ?? []).filter((x) => x != null) ?? [], [pages])
   // 마지막 페이지까지 받은 뒤에만 빈 상태 — 스트리밍 중 깜빡임 방지(InfiniteIssueList 와 같은 기준).
   const empty = items.length === 0 && !query.hasNextPage && !query.isFetching
+  // 표가 행을 나눠 붙이기를 다시 시작할 기준(WP-2804) — 지금 화면의 데이터를 낳은 조회 조건의 키.
+  // keepPreviousData 가 이전 조건의 행을 아직 보이는 동안(isPlaceholderData)은 키를 바꾸지 않는다. 렌더 중 상태 갱신 패턴.
+  const listKey = JSON.stringify(list)
+  const [dataKey, setDataKey] = useState(listKey)
+  if (!query.isPlaceholderData && dataKey !== listKey) setDataKey(listKey)
 
   return (
     <>
@@ -84,7 +91,7 @@ export function AiIssuesView({ scrollEl }: { scrollEl: HTMLDivElement | null }) 
       ) : isMobile ? (
         <AiTasksMobileList items={items} />
       ) : (
-        <AiTasksTable items={items} done={state === 'DONE'} />
+        <AiTasksTable items={items} done={state === 'DONE'} resetKey={dataKey} />
       )}
       {/* 목록 끝 — 자동 로드, 다음 페이지 실패 시에만 다시 시도(공용 LoadMoreFooter). */}
       <LoadMoreFooter query={query} root={scrollEl} data-testid="ai-row-more" />

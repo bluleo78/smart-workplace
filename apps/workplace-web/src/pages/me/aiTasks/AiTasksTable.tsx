@@ -3,7 +3,7 @@
 // 행 순서는 서버가 준 급한 순 그대로(클라이언트 재정렬 금지 — 무한 스크롤 페이지 경계와 어긋나지 않게).
 // 프로젝트별 구간(WP-426): 서버가 프로젝트 단위로 이어 준 행을 머리 줄(배지·이름·키 · 건수) 아래에 묶어 그린다.
 // 에픽 묶음은 서버가 묶음 단위로 정렬해 연속으로 준다(WP-375) — 화면은 묶음 머리 + 들여쓴 하위 행으로 그린다.
-import { Fragment, type ReactNode } from 'react'
+import { Fragment, memo, type ReactNode, useDeferredValue, useEffect, useMemo } from 'react'
 import { Link } from 'react-router-dom'
 
 import {
@@ -22,6 +22,7 @@ import { IssueStatusIcon } from '@/components/issues/IssueStatusIcon'
 import { ParentChip } from '@/components/issues/ParentChip'
 import { IssueTypeBadge } from '@/components/issueTypes/IssueTypeBadge'
 import { AssigneeAvatar } from '@/components/users/UserAvatar'
+import { useResetOnChange } from '@/hooks/useResetOnChange'
 import { agentToolLabel, displayState, humanTurnOnly, primaryWork, progressView, reportLine, stateLinkPath } from '@/lib/agentWork'
 import { LIST_HEAD_CELL_CLASS } from '@/lib/listStyles'
 import { splitByProject } from '@/lib/projectRuns'
@@ -31,6 +32,12 @@ import type { AgentWorkView, IssueResponse } from '@/types/issue'
 
 import { type AiTaskEntry, familyLastReport, familyReportAt, groupAiTasks } from './aiTaskGroups'
 import { EpicHeadTitle, NoEpicHeadTitle } from './EpicHeadTitle'
+
+/** 행 점진 마운트(WP-2804) — 처음에 붙이는 행 수와, 이어서 한 걸음마다 더 붙이는 행 수·걸음 사이 간격.
+ *  간격 0 이면 두 걸음이 한 작업으로 이어 붙어(실측 103ms) 나눈 효과가 사라지므로 한 프레임(16ms)을 두어 그리기·입력에 양보한다. */
+const INITIAL_ROWS = 40
+const ROWS_STEP = 40
+const ROWS_STEP_DELAY_MS = 16
 
 const DASH = <span className="text-muted-foreground">—</span>
 
@@ -141,8 +148,9 @@ function AiCells({ it, tid }: { it: IssueResponse | null; tid: string }) {
 }
 
 /** 일반 행 — inGroup 이면 제목 칸만 들여쓴다. 에픽 묶음 하위는 부모 칩을 숨기고(이슈 목록 groupBy epic 의 hideEpic 과 같은 규칙),
- *  「에픽 없음」 묶음 하위(showParent — 다른 프로젝트 에픽·비에픽 부모, WP-1211)는 머리가 부모를 말하지 않으니 칩을 남긴다. */
-function AiTaskRow({ it, inGroup, showParent = !inGroup, depth = 1 }: { it: IssueResponse; inGroup: boolean; showParent?: boolean; depth?: 1 | 2 }) {
+ *  「에픽 없음」 묶음 하위(showParent — 다른 프로젝트 에픽·비에픽 부모, WP-1211)는 머리가 부모를 말하지 않으니 칩을 남긴다.
+ *  memo — props 가 원시값·같은 행 객체 참조라 얕은 비교로 충분해, 쪽이 붙거나 필터를 되돌려도 안 바뀐 행은 건너뛴다(WP-2804). */
+const AiTaskRow = memo(function AiTaskRow({ it, inGroup, showParent = !inGroup, depth = 1 }: { it: IssueResponse; inGroup: boolean; showParent?: boolean; depth?: 1 | 2 }) {
   const tid = `ai-row-${it.id}`
   return (
     <tr className="row-divider hover:bg-accent" data-testid={tid}>
@@ -179,7 +187,7 @@ function AiTaskRow({ it, inGroup, showParent = !inGroup, depth = 1 }: { it: Issu
       <AiCells it={it} tid={tid} />
     </tr>
   )
-}
+})
 
 /** 묶음 머리 줄 — 앞 4칸(상태·우선순위·ID·제목)을 합쳐 제목 조각(에픽 「Layers · 키 · 제목 · └ n/m」, 「에픽 없음」 「대시 · 에픽 없음 · n건」 — WP-1211),
  *  뒤 6칸은 에픽 자신의 AI 작업(없거나 「에픽 없음」이면 비움). */
@@ -204,8 +212,25 @@ function groupHead(e: Exclude<AiTaskEntry, { kind: 'row' }>) {
   return <GroupHeadRow tid={tid} head={e.head}><EpicHeadTitle epic={e.epic} tid={tid} /></GroupHeadRow>
 }
 
-/** done — 완료 보기(WP-396): 마지막 칸이 마지막 보고 대신 종료 시각이라 칸 제목을 「종료」로 바꾼다. */
-export function AiTasksTable({ items, done = false }: { items: IssueResponse[]; done?: boolean }) {
+/** done — 완료 보기(WP-396): 마지막 칸이 마지막 보고 대신 종료 시각이라 칸 제목을 「종료」로 바꾼다.
+ *  resetKey — 목록을 낳은 조회 조건(칩·범위·facet)의 키. 바뀌면 행을 앞에서부터 다시 나눠 붙인다(WP-2804). */
+export function AiTasksTable({ items, done = false, resetKey = '' }: { items: IssueResponse[]; done?: boolean; resetKey?: string }) {
+  // 큰 목록(141행)의 재렌더를 React 가 양보하며 그리게 지연 값으로 받는다 — 입력·클릭 응답이 먼저(INP). 항목 순서는 서버 순서 그대로.
+  const shown = useDeferredValue(items)
+  // 한 번에 141행을 붙이면 commit 이 길어 INP 가 나빠지므로 서버 순서의 앞부분만 먼저 붙이고 나머지는 걸음마다 잇는다(무한 스크롤과 같은 모양 — 묶음 머리·구간이 어긋나지 않는다).
+  // 조회 조건이 바뀐 목록만 처음부터 다시 붙인다 — 백그라운드 재조회로 행이 늘거나 주는 것(작업 완료·새 급한 행·쪽 추가)까지 되돌리면 141행이 40행으로 접혀 스크롤 위치가 눌린다.
+  const key = useDeferredValue(resetKey)
+  const [limit, setLimit] = useResetOnChange(key, INITIAL_ROWS)
+  useEffect(() => {
+    if (limit >= shown.length) return
+    // useProgressiveRows 는 뒤에서부터 한 번만 붙고 리셋 키가 없어 쓰지 않는다 — 앞에서부터 붙이고 실측한 16ms 간격을 쓴다.
+    const timer = setTimeout(() => setLimit(limit + ROWS_STEP), ROWS_STEP_DELAY_MS)
+    return () => clearTimeout(timer)
+  }, [limit, setLimit, shown.length])
+  const runs = useMemo(
+    () => splitByProject(shown.slice(0, limit)).map((run) => ({ run, entries: groupAiTasks(run.items) })),
+    [shown, limit],
+  )
   return (
     <div className="@container/ai overflow-x-auto" data-testid="ai-tasks-table">
       {/* table-fixed — 제목·최근 보고 두 칸이 남는 폭을 나눠 갖고 말줄임한다(긴 글이 표를 밀어내지 않게). */}
@@ -232,7 +257,7 @@ export function AiTasksTable({ items, done = false }: { items: IssueResponse[]; 
           </tr>
         </thead>
         {/* 구간 key 는 키 + 첫 행 id — 같은 프로젝트가 떨어져 두 번 나와도(이론상) 중복되지 않게. */}
-        {splitByProject(items).map((run, i) => {
+        {runs.map(({ run, entries }, i) => {
           const tid = `ai-project-${run.key}-head`
           return (
             <tbody key={`${run.key}-${run.items[0].id}`} data-testid={`ai-project-${run.key}`}>
@@ -245,7 +270,7 @@ export function AiTasksTable({ items, done = false }: { items: IssueResponse[]; 
                 <td className={PROGRESS_COL_CLASS} />
                 <td className={TOOL_COL_CLASS} />
               </tr>
-              {groupAiTasks(run.items).map((e) =>
+              {entries.map((e) =>
                 e.kind === 'row' ? (
                   <AiTaskRow key={e.issue.id} it={e.issue} inGroup={false} />
                 ) : (

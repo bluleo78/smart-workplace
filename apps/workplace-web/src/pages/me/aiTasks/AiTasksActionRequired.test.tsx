@@ -1,7 +1,7 @@
 // 조치 필요 행(WP-2362) — 멈춘 워크플로우 실행(workflowSuspended)이 있는 이슈를 AI 위임 작업 표·모바일 카드가 빨간 「조치 필요」로 그린다.
 import { render, screen } from '@testing-library/react'
 import { MemoryRouter } from 'react-router-dom'
-import { describe, expect, test } from 'vitest'
+import { describe, expect, test, vi } from 'vitest'
 
 import { createAgentWork } from '../../../../e2e/factories/agentWork.factory'
 import { createIssue } from '../../../../e2e/factories/issue.factory'
@@ -9,6 +9,19 @@ import { actionRequiredNote, displayState, humanTurnOnly, stateLinkPath } from '
 import type { IssueResponse, WorkflowSuspendedView } from '../../../types/issue'
 import { AiTasksMobileList } from './AiTasksMobileList'
 import { AiTasksTable } from './AiTasksTable'
+
+// 행이 그려진 횟수를 세려고 우선순위 막대의 호출 횟수를 센다 — 행마다 한 번 그려지는 자식이고, 원래 컴포넌트를 그대로 그린다(WP-2804).
+const { priorityBarsRender } = vi.hoisted(() => ({ priorityBarsRender: vi.fn() }))
+vi.mock('@/components/issues/IssuePriorityBars', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/components/issues/IssuePriorityBars')>()
+  return {
+    ...actual,
+    IssuePriorityBars: (props: Parameters<typeof actual.IssuePriorityBars>[0]) => {
+      priorityBarsRender(props.priority)
+      return <actual.IssuePriorityBars {...props} />
+    },
+  }
+})
 
 const bot = { id: 9, username: 'bot', name: '봇', kind: 'AGENT' as const }
 
@@ -132,5 +145,77 @@ describe('조치 필요 행 렌더', () => {
     expect(screen.getByTestId('ai-row-702-tool')).toHaveTextContent('Claude Code')
     expect(screen.getByTestId('ai-row-702-progress')).toHaveTextContent('3/5')
     expect(screen.getByTestId('ai-row-702-last')).toHaveTextContent('5시간 전')
+  })
+})
+
+describe('표 재렌더 절약(WP-2804)', () => {
+  // 표의 일반 행 id 목록(화면 순서) — 행 안쪽 칸의 testid(ai-row-<id>-state 등)는 걸러낸다.
+  function rowIds(): string[] {
+    return screen.queryAllByTestId(/^ai-row-\d+$/).map((el) => el.getAttribute('data-testid')!.replace('ai-row-', ''))
+  }
+  function makeRows(startId: number, count: number): IssueResponse[] {
+    return Array.from({ length: count }, (_, i) =>
+      createIssue({ id: startId + i, number: startId + i, projectKey: 'WP', assignees: [bot], agentWork: undefined, workflowSuspended: suspended() }),
+    )
+  }
+  function table(items: IssueResponse[], resetKey?: string) {
+    return (
+      <MemoryRouter>
+        <AiTasksTable items={items} resetKey={resetKey} />
+      </MemoryRouter>
+    )
+  }
+
+  test('페이지가 이어 붙어도 기존 행은 다시 그려지지 않고 새 행만 그려진다', async () => {
+    const base = makeRows(801, 3)
+    const extra = makeRows(804, 1)[0]
+    priorityBarsRender.mockClear()
+    const { rerender } = render(table(base))
+    expect(priorityBarsRender).toHaveBeenCalledTimes(3)
+    // 같은 행 객체 + 새 행 1개를 담은 새 배열(무한 스크롤로 다음 페이지가 붙은 모양).
+    rerender(table([...base, extra]))
+    expect(await screen.findByTestId('ai-row-804')).toBeInTheDocument()
+    // 3(처음) + 1(새 행) — 기존 3행을 다시 그렸다면 6 이상.
+    expect(priorityBarsRender).toHaveBeenCalledTimes(4)
+  })
+
+  test('큰 목록은 앞 40행만 먼저 붙고 나머지가 서버 순서대로 이어 붙는다', async () => {
+    const rows = makeRows(1000, 100)
+    render(table(rows))
+    // act 직후에는 INITIAL_ROWS(40)행까지만 — 한 번에 100행을 붙이면 commit 이 길어 INP 가 나빠진다.
+    expect(rowIds()).toHaveLength(40)
+    expect(await screen.findByTestId('ai-row-1099')).toBeInTheDocument()
+    // 모두 붙은 뒤에도 서버 순서 그대로(앞에서부터).
+    expect(rowIds()).toEqual(rows.map((r) => String(r.id)))
+  })
+
+  test('resetKey 가 바뀌면(조회 조건 전환·복귀) 같은 행이어도 다시 앞 40행부터 붙는다', async () => {
+    const rows = makeRows(1000, 100)
+    const { rerender } = render(table(rows, 'all'))
+    expect(await screen.findByTestId('ai-row-1099')).toBeInTheDocument()
+    rerender(table(rows, 'working'))
+    expect(rowIds()).toEqual(rows.slice(0, 40).map((r) => String(r.id)))
+    expect(await screen.findByTestId('ai-row-1099')).toBeInTheDocument()
+    expect(rowIds()).toEqual(rows.map((r) => String(r.id)))
+  })
+
+  test('같은 resetKey 에서 목록이 줄고 늘고 첫 행이 바뀌고 쪽이 붙어도(백그라운드 재조회) 붙은 행은 접히지 않는다', async () => {
+    const rows = makeRows(1000, 100)
+    const { rerender } = render(table(rows, 'all'))
+    expect(await screen.findByTestId('ai-row-1099')).toBeInTheDocument()
+    // 단계마다 동기로 붙은 행 수가 목록 길이와 같다 — 40행으로 접히면 사용자의 스크롤 위치가 눌린다.
+    const urgent = makeRows(3000, 1)
+    const more = makeRows(1100, 10)
+    const steps = [
+      rows.slice(0, 99), // 작업 하나가 끝나 줄어듦
+      rows, // 다시 늘어남
+      [...urgent, ...rows], // 새 급한 행이 맨 앞에 생겨 첫 행이 바뀜
+      [...urgent, ...rows, ...more], // 다음 쪽이 뒤에 붙음
+    ]
+    for (const list of steps) {
+      rerender(table(list, 'all'))
+      expect(rowIds()).toHaveLength(list.length)
+    }
+    expect(screen.getByTestId('ai-row-1109')).toBeInTheDocument()
   })
 })
