@@ -17,9 +17,11 @@ const INPUT_CLASS = 'h-8 w-full px-2 sm:w-auto pointer-coarse:h-11'
 interface Props {
   form: UseFormReturn<EventFormValues>
   allDay: boolean
+  /** 칸이 가리킬 오류 문구 요소 id — 있으면 해당 칸 input 의 aria-describedby 로 달아 스크린리더가 이유를 함께 읽게 한다(WP-2853). */
+  errorIds?: { start?: string; end?: string }
 }
 
-export function EventRangeInputs({ form, allDay }: Props) {
+export function EventRangeInputs({ form, allDay, errorIds }: Props) {
   const [start, end] = useWatch({ control: form.control, name: ['start', 'end'] })
   const dates = allDay ? allDayDisplayDates(start, end) : null
   // 칸 요소를 잡아 제출 전·검사 뒤 validity.badInput 을 직접 읽는다(값은 '' 로 올라 폼 상태로는 가를 수 없다 — lib/dateInput).
@@ -66,6 +68,7 @@ export function EventRangeInputs({ form, allDay }: Props) {
       id: `ev-${name}`,
       'data-testid': `calendar-form-${name}`,
       'aria-invalid': !!form.formState.errors[name],
+      'aria-describedby': errorIds?.[name],
       className: INPUT_CLASS,
     }
     if (dates) {
