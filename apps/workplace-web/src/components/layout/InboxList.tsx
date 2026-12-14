@@ -3,6 +3,7 @@
 // 헤더(모두 읽음·읽은 알림 보관) + 푸시 유도 배너 + 무한스크롤 목록. 기존 testid 를 그대로 유지한다.
 import { Archive, Bell, CheckCheck } from "lucide-react";
 import {
+  type ButtonHTMLAttributes,
   type KeyboardEvent,
   useCallback,
   useEffect,
@@ -24,6 +25,7 @@ import {
   isWikiShareType,
   isWorkflowTurnType,
   mailSendFailedLabel,
+  notifIssueTarget,
   notifTarget,
 } from "@/components/home/notifTarget";
 import { EmptyState } from "@/components/layout/EmptyState";
@@ -39,6 +41,7 @@ import { Button } from "@/components/ui/button";
 import { LoadMoreFooter } from "@/components/ui/load-more-footer";
 import { AgentActorBadge } from "@/components/users/AgentBadge";
 import { useArchiveReadNotifications } from "@/hooks/queries/useArchiveReadNotifications";
+import { useIssueIntentPrefetch } from "@/hooks/queries/useIssueIntentPrefetch";
 import { useMarkAllNotificationsRead } from "@/hooks/queries/useMarkAllNotificationsRead";
 import { useMarkNotificationRead } from "@/hooks/queries/useMarkNotificationRead";
 import {
@@ -62,6 +65,16 @@ import {
 import { showsLoadError } from "@/lib/queryFailure";
 import { cn, objectParticle } from "@/lib/utils";
 import type { NotificationResponse } from "@/types/notification";
+
+/**
+ * 인박스 행 버튼 — 행에 손이 닿는 시점(호버로 잠깐 머묾·포커스·누름)에 이슈 상세·워크플로우를 먼저 받는다(WP-2816).
+ * 왜 따로 뺐나: 훅(useIssueIntentPrefetch)은 행마다 타이머를 가져야 해서 목록 map 안에서 부를 수 없다.
+ * 열면 이슈 화면으로 가는 알림만 받는다(notifIssueTarget 이 null 이면 핸들러가 아무 일도 안 한다).
+ */
+function InboxItemButton({ n, ...props }: { n: NotificationResponse } & ButtonHTMLAttributes<HTMLButtonElement>) {
+  const intent = useIssueIntentPrefetch(notifIssueTarget(n));
+  return <button type="button" {...props} {...intent} />;
+}
 
 /**
  * 인박스 행의 한 줄 말줄임 보조 줄(WP-2468) — 좁은 폭에서 truncate 로 잘린 제목·문구를 호버(title)로 전부 읽게 한다.
@@ -471,8 +484,8 @@ export function InboxList({
                   data-inbox-row-id={n.id}
                   className={cn(isArchive && "flex items-stretch")}
                 >
-                  <button
-                    type="button"
+                  <InboxItemButton
+                    n={n}
                     data-testid="inbox-item"
                     onClick={() => onRowClick(n)}
                     // WP-1844: relative — 안의 sr-only(absolute)가 스크롤 영역 밖 기준으로 잡혀 페이지 넘침을 만들지 않게 한다.
@@ -642,7 +655,7 @@ export function InboxList({
                         className="mt-1 h-2 w-2 shrink-0 rounded-full bg-primary"
                       />
                     )}
-                  </button>
+                  </InboxItemButton>
                   {isArchive && (
                     // 보관함 줄 단추 — 줄 버튼 안에 넣을 수 없어 형제로 둔다(버튼 안 버튼 금지). 이동 없이 그 id 만 되돌린다.
                     <button
