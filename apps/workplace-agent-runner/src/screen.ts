@@ -57,6 +57,8 @@ export interface ScreenDeps {
   allowInput: boolean;
   /** 창 목록을 다시 보내는 주기(ms) — 창이 생기고 없어지는 것을 따라간다. */
   windowsIntervalMs?: number;
+  /** 창·칸 고르기 exec 한 단계의 제한 시간(ms) — 넘으면 그 exec 를 닫고 다음 단계로 넘어간다(테스트가 줄인다). */
+  controlStepTimeoutMs?: number;
 }
 
 /** 이미지의 agent-screen 경로(계약 문서 「작업 화면」). */
@@ -65,6 +67,12 @@ const SESSION_ID = /^[A-Za-z0-9-]{1,64}$/;
 /** 한 runner 가 동시에 이어 주는 화면 수 — 관리자 실수·버그로 exec 가 쌓이지 않게. */
 export const MAX_SCREENS = 10;
 const WINDOWS_INTERVAL_MS = 15_000;
+/**
+ * 창·칸 고르기 한 단계 제한 시간 — 단계를 시작한 때부터 잰다(exec 열기가 멈춘 것도 잡게). agent-screen select·pane 은 스스로 준비 표시 3초·잠금 5초 안에 끝나므로
+ * exec 열기 몇 초를 더해도 넉넉하다 — 이 시간이 지났다는 것은 거의 늘 원격 명령은 끝났는데 스트림이 닫히지 않은 경우다(그래서 다음 단계와 잠금을 다투지 않는다).
+ * 끝나지 않는 exec 하나가 뒤 고르기를 모두 막지 않게 하는 마지막 안전망이다(WP-2831 리뷰 후속).
+ */
+const CONTROL_STEP_TIMEOUT_MS = 30_000;
 
 /** 창 한 개 — agent-screen windows 의 한 줄. */
 export interface ScreenWindow {
@@ -152,6 +160,10 @@ export async function openScreen(deps: ScreenDeps, req: ScreenRequest): Promise<
   // 새로 붙은 보기 세션을 지우지 않게 회차마다 다른 세션에 붙는다.
   let generation = 0;
   let view = `${req.sessionId}-0`;
+  // 이번 세대의 끊개 — 다시 붙거나(attach) 닫히면(finish) 끊는다. 창·칸 고르기 단계(runControl)는 넣은 때의 끊개를 잡아,
+  // 끊기면 줄에서 기다리던 단계는 건너뛰고 도는 단계는 exec 를 닫고 끝낸다(뒤처리 없이) — 새 세대의 고르기가 지워지는 보기 세션의 단계를 기다리지 않게.
+  // finish 가 Pod 조회 중에도 불릴 수 있어 여기서 미리 둔다.
+  let generationCtl = new AbortController();
   let stdin = new PassThrough();
   // tty 크기 — exec 가 rows·columns 가 있는 stdout 을 보고 'resize' 로 크기를 보낸다(client-node TerminalSizeQueue).
   // exec 마다 새 stdout 을 만든다 — Exec 가 stdout 에 단 'resize' 듣기가 옛 exec 에 남아 쌓이지 않게.
@@ -173,6 +185,7 @@ export async function openScreen(deps: ScreenDeps, req: ScreenRequest): Promise<
     if (closed) return;
     closed = true;
     if (timer) clearInterval(timer);
+    generationCtl.abort();
     handle?.close();
     stdin.end();
     if (reason) status('ended', reason);
@@ -254,24 +267,46 @@ export async function openScreen(deps: ScreenDeps, req: ScreenRequest): Promise<
   // 창·칸 고르기(select·pane) exec 를 한 줄로 세운다 — 따로 띄우면 두 agent-screen 이 준비 표시를 기다린 뒤 잠금을 순서 없이 다퉈,
   // 앞서 고른 것이 나중에 걸릴 수 있다(붙은 직후 미뤄 둔 select 가 도는 사이 새로 고른 창 등). 앞 exec 가 끝나야 다음 exec 를 띄워 고른 순서대로 걸리게 한다.
   // exec 를 띄우지 못해도(던짐) 줄은 이어 가고 뒤처리(after)도 부른다 — 뒤따르는 칸 걸기·목록 다시 보내기가 버려지지 않게.
+  // 단계마다 제한 시간을 둔다 — 끝나지 않는 exec(스트림이 닫히지 않음) 하나가 그 화면의 뒤 고르기를 모두 막지 않게, 시간이 지나면 그 exec 를 닫고 다음 단계로 넘어간다.
+  // 단계는 줄에 넣은 때의 세대 끊개(generationCtl)를 잡는다 — 다시 붙기 전 옛 보기 세션 앞으로 쌓인 단계는 다시 붙은 뒤 돌지 않고(뒤처리도 하지 않고) 건너뛰고,
+  // 도는 단계는 exec 를 닫고 끝낸다. 새 세대의 고르기는 attach 가 --window·--pane 과 붙은 뒤 반영으로 다시 건다.
   let controlChain: Promise<void> = Promise.resolve();
   const runControl = (command: string[], after: () => void): void => {
+    const { signal } = generationCtl;
     controlChain = controlChain.then(
       () =>
         new Promise<void>((resolve) => {
-          // 앞 exec 를 기다리는 동안 화면이 닫혔으면 띄우지 않는다 — 지워지는 보기 세션에 exec 를 쌓지 않게.
-          if (closed) return resolve();
-          // onExit 와 띄우기 실패(catch)가 함께 와도 뒤처리는 한 번만 한다.
+          // 앞 exec 를 기다리는 동안 화면이 닫혔거나 다시 붙었으면 띄우지 않는다 — 지워지는 보기 세션에 exec 를 쌓지 않게.
+          if (signal.aborted) return resolve();
+          // onExit·띄우기 실패(catch)·시간 초과·끊김이 겹쳐 와도 뒤처리는 한 번만 한다.
           let settled = false;
+          let abandoned = false;
+          let h: ExecHandle | null = null;
           const done = () => {
             if (settled) return;
             settled = true;
+            clearTimeout(timer);
+            signal.removeEventListener('abort', abandon);
             resolve();
-            if (!closed) after();
+            if (!signal.aborted) after();
           };
+          // 끝내고 exec 를 닫는다 — 시간 초과·끊김. 아직 exec 가 열리지 않았으면 열린 뒤 바로 닫는다(아래 then).
+          const abandon = () => {
+            abandoned = true;
+            h?.close();
+            done();
+          };
+          const timer = setTimeout(() => {
+            deps.log.warn('작업 화면 창·칸 고르기가 제한 시간 안에 끝나지 않아 닫고 넘어갑니다', { sessionId: req.sessionId, step: command[1] });
+            abandon();
+          }, deps.controlStepTimeoutMs ?? CONTROL_STEP_TIMEOUT_MS);
+          signal.addEventListener('abort', abandon, { once: true });
           deps.exec
             .run({ pod, command, stdin: null, stdout: new Writable({ write: (_c, _e, cb) => cb() }), tty: false, onExit: done })
-            .catch(done);
+            .then((x) => {
+              h = x;
+              if (abandoned) x.close();
+            }, done);
         }),
     );
   };
@@ -286,6 +321,9 @@ export async function openScreen(deps: ScreenDeps, req: ScreenRequest): Promise<
   const attach = async () => {
     const mine = ++generation;
     view = `${req.sessionId}-${mine}`;
+    // 옛 보기 세션 앞으로 쌓이고 도는 고르기는 끊는다 — 새 세대의 고르기가 그것을 기다리지 않게.
+    generationCtl.abort();
+    generationCtl = new AbortController();
     // --pane 으로 넘긴 칸 — 붙는 동안 다른 칸을 고르면 붙은 뒤 그 칸을 다시 건다.
     const sentPane = pane;
     // --window 로 넘긴 창 — 붙는 동안 다른 창을 고르면 붙은 뒤 그 창을 다시 고른다.
