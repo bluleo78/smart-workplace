@@ -1,5 +1,5 @@
 // FilterLine — 슬롯 순서·둘째 줄 생략·toolbar 역할 검증 (WP-1355)
-import { fireEvent, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it } from 'vitest';
 
 import { FilterLine } from './FilterLine';
@@ -113,12 +113,17 @@ describe('FilterLine', () => {
       sw: Object.getOwnPropertyDescriptor(proto, 'scrollWidth'),
       cw: Object.getOwnPropertyDescriptor(proto, 'clientWidth'),
     };
+    let measurementReads = 0;
     // 스크롤 영역(overflow-x-auto 클래스를 가진 요소)만 폭을 흉내 낸다
     const mockWidths = (scrollWidth: number, clientWidth: number) => {
       Object.defineProperty(proto, 'scrollWidth', {
         configurable: true,
         get() {
-          return (this as HTMLElement).className.includes('overflow-x-auto') ? scrollWidth : 0;
+          if ((this as HTMLElement).className.includes('overflow-x-auto')) {
+            measurementReads += 1;
+            return scrollWidth;
+          }
+          return 0;
         },
       });
       Object.defineProperty(proto, 'clientWidth', {
@@ -128,24 +133,36 @@ describe('FilterLine', () => {
         },
       });
     };
+    const waitForScheduledMeasurement = async () => {
+      await act(
+        () =>
+          new Promise<void>((resolve) => {
+            requestAnimationFrame(() => requestAnimationFrame(() => resolve()));
+          }),
+      );
+    };
     afterEach(() => {
+      measurementReads = 0;
       if (orig.sw) Object.defineProperty(proto, 'scrollWidth', orig.sw);
       else delete (proto as unknown as Record<string, unknown>).scrollWidth;
       if (orig.cw) Object.defineProperty(proto, 'clientWidth', orig.cw);
       else delete (proto as unknown as Record<string, unknown>).clientWidth;
     });
 
-    it('넘치지 않으면 페이드가 없다', () => {
+    it('넘치지 않으면 지연 폭 측정 뒤에도 페이드가 없다', async () => {
       mockWidths(300, 300);
       render(<FilterLine keyword={<input />} chips={<button>chip</button>} />);
+      await waitForScheduledMeasurement();
+      expect(measurementReads).toBeGreaterThan(0);
       expect(screen.queryByTestId('filter-line-chips-fade')).toBeNull();
       expect(screen.queryByTestId('filter-line-rest-fade')).toBeNull();
     });
 
-    it('넘치면 페이드가 있고(pointer-events-none·aria-hidden), 끝까지 스크롤하면 사라진다', () => {
+    it('넘치면 페이드가 있고(pointer-events-none·aria-hidden), 끝까지 스크롤하면 사라진다', async () => {
       mockWidths(500, 300);
       render(<FilterLine keyword={<input />} chips={<button>chip</button>} />);
-      const fade = screen.getByTestId('filter-line-chips-fade');
+      // 잼이 paint 이후 두 겹 rAF 로 예약되므로 동기 단언은 이기지 못한다 — 비동기로 기다린다
+      const fade = await screen.findByTestId('filter-line-chips-fade');
       expect(fade).toHaveClass('pointer-events-none');
       expect(fade).toHaveAttribute('aria-hidden', 'true');
       expect(screen.getByTestId('filter-line-rest-fade')).toBeInTheDocument();

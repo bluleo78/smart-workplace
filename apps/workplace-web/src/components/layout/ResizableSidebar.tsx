@@ -93,7 +93,7 @@ export function ResizableSidebar({
     const container = frameRef.current?.parentElement
     if (!container) return
     const measure = () => setLimit(sidebarMaxFor(container.clientWidth))
-    measure()
+    // 즉시 잼을 하지 않는다 — 브라우저가 먼저 레이아웃을 계산한 뒤 ResizeObserver 가 알려 주므로 강제 재레이아웃이 없다(WP-2793).
     const observer = new ResizeObserver(measure)
     observer.observe(container)
     return () => observer.disconnect()
