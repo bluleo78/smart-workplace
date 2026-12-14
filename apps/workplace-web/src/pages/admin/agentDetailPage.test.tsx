@@ -929,12 +929,12 @@ describe('Works 실행 AI — 시작 막힘·접속 키 교체 시각', () => {
     expect(hint).toHaveAttribute('tabindex', '0')
     expect(within(hint).getByRole('img')).toHaveAccessibleName('사용량을 잴 수 없는 이유')
     expect(hint).not.toHaveAttribute('title')
-    // 키보드로 닿으면 툴팁이 눈에는 이유를 보이되, 화면 읽기(role=tooltip → aria-describedby)에는 짧은 이름만 낸다 — 이유가 두 번 읽히지 않는다.
+    // 키보드로 닿으면 툴팁이 눈에는 이유를 보이되, 화면 읽기에는 아이콘의 짧은 이름 한 번만 — 같은 글을 설명(aria-describedby)으로 다시 내지 않는다(WP-2836 리뷰 후속).
     act(() => hint.focus())
     const tip = await screen.findByRole('tooltip')
     expect(tip).toHaveTextContent('사용량을 잴 수 없는 이유')
     expect(tip.textContent).not.toContain('metrics-server')
-    expect(hint).toHaveAccessibleDescription('사용량을 잴 수 없는 이유')
+    expect(hint).not.toHaveAttribute('aria-describedby')
     // 눈에 보이는 툴팁 본문에는 이유가 있다(줄의 화면 읽기 글 + 툴팁 본문 = 2).
     expect(screen.getAllByText(/metrics-server/)).toHaveLength(2)
   })
