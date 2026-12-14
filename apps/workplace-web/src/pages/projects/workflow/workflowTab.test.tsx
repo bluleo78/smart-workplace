@@ -60,6 +60,28 @@ it('이름이 공백뿐이면 요청 없이 이유를 알린다', async () => {
   expect(screen.getByRole('dialog')).toBeInTheDocument()
 })
 
+it('이름을 비운 채 만들기를 누르면 브라우저 말풍선 대신 같은 앱 안내를 보이고 요청하지 않는다', async () => {
+  const { dialog, bodies } = await openCreateDialog()
+  const input = within(dialog).getByLabelText('이름')
+  // 브라우저 기본 검증을 끄고 필수 표시는 aria-required 로만 둔다(WP-2598 관례)
+  expect(input.closest('form')).toHaveAttribute('novalidate')
+  expect(input).not.toHaveAttribute('required')
+  expect(input).toHaveAttribute('aria-required', 'true')
+  fireEvent.click(within(dialog).getByRole('button', { name: '만들기' }))
+  const alert = await within(dialog).findByRole('alert')
+  expect(alert).toHaveTextContent('이름을 입력해 주세요')
+  expect(bodies).toHaveLength(0)
+  expect(input).toHaveAttribute('aria-invalid', 'true')
+  expect(input).toHaveAttribute('aria-describedby', alert.id)
+  expect(input).toHaveFocus()
+  // 글자를 넣으면 안내가 걷히고 그 이름으로 만든다
+  fireEvent.change(input, { target: { value: '탐색' } })
+  expect(within(dialog).queryByRole('alert')).toBeNull()
+  fireEvent.click(within(dialog).getByRole('button', { name: '만들기' }))
+  await waitFor(() => expect(bodies).toHaveLength(1))
+  expect(bodies[0]).toMatchObject({ name: '탐색' })
+})
+
 it('이름이 제로폭 문자뿐이어도 같은 안내를 보이고 요청하지 않는다', async () => {
   const { dialog, bodies } = await openCreateDialog()
   fireEvent.change(within(dialog).getByLabelText('이름'), { target: { value: '\u200B' } })

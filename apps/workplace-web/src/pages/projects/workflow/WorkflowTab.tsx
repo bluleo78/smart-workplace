@@ -312,7 +312,8 @@ function CreateWorkflowForm({ onCancel, onCreate, onEdit, busy, error }: {
   const message = nameError ?? error
   const messageId = useId()
   return (
-    <form className="space-y-4" onSubmit={(event) => {
+    // WP-2857: 브라우저 기본 검증(required 말풍선)이 먼저 뜨면 check() 의 앱 안내가 돌지 않는다 — noValidate 로 끄고 필수 표시는 aria-required 로 둔다
+    <form noValidate className="space-y-4" onSubmit={(event) => {
       event.preventDefault()
       const name = normalizeSingleLine(String(new FormData(event.currentTarget).get('name') ?? ''))
       // 제로폭·한글 채움 문자는 trim 으로 안 걸러지므로 눈에 보이는 글자만 남긴 값을 검사한다
@@ -324,7 +325,7 @@ function CreateWorkflowForm({ onCancel, onCreate, onEdit, busy, error }: {
         <Input
           name="name"
           maxLength={100}
-          required
+          aria-required="true"
           disabled={busy}
           // 글자를 고치기 시작하면 검증 안내와 서버 오류를 함께 걷는다
           ref={inputRef}
