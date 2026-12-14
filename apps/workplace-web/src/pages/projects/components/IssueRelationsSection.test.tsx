@@ -170,7 +170,8 @@ describe('IssueRelationsSection — 다른 프로젝트 차단', () => {
     hidden.forEach((h) => {
       expect(h).toHaveTextContent('볼 수 없는 이슈')
       expect(within(h).queryByRole('link')).not.toBeInTheDocument()
-      expect(within(h).queryByRole('button')).not.toBeInTheDocument()
+      // 상태 아이콘 트리거는 단추 역할이라(WP-2841) 제거 단추만 없는지 이름으로 본다.
+      expect(within(h).queryByRole('button', { name: /제거/ })).not.toBeInTheDocument()
     })
   })
 

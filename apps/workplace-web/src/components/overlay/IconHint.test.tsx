@@ -4,6 +4,7 @@ import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { IconHint } from '@/components/overlay/IconHint'
+import { iconHintTriggerName, nameRepeatsText } from '@/components/overlay/iconHintTriggerName'
 
 // 포인터 종류를 테스트마다 바꾼다.
 const coarse = vi.hoisted(() => ({ value: true }))
@@ -51,6 +52,134 @@ describe('IconHint', () => {
     // 툴팁 분기는 키보드로 닿게 포커스 받는 span 이다.
     expect(trigger.tagName).toBe('SPAN')
     expect(trigger).toHaveAttribute('tabindex', '0')
+    // 포커스 자리가 단추 역할을 가져 보조기기가 이름을 읽는다(WP-2841).
+    expect(trigger).toHaveAttribute('role', 'button')
+  })
+
+  describe('정밀 포인터의 트리거 이름·설명 (WP-2841)', () => {
+    beforeEach(() => {
+      coarse.value = false
+    })
+
+    it('정밀 포인터: 아이콘 이름이 label 과 같으면 단추 이름은 그 이름이고 설명은 붙지 않는다', async () => {
+      render(
+        <IconHint label="연결됨">
+          <svg role="img" aria-label="연결됨" />
+        </IconHint>,
+      )
+      const trigger = screen.getByRole('button', { name: '연결됨' })
+      await userEvent.tab()
+      expect(trigger).toHaveFocus()
+      // 툴팁이 열린 뒤에도 설명이 붙지 않아야 빈 단언이 아니다.
+      await screen.findByRole('tooltip')
+      expect(trigger).not.toHaveAttribute('aria-describedby')
+    })
+
+    it('정밀 포인터: 보이는 글자가 있으면 이름은 글자, label 은 설명이다', async () => {
+      render(
+        <IconHint label="metrics-server 를 설치하세요">
+          <span>사용량 측정 안 됨</span>
+        </IconHint>,
+      )
+      await userEvent.tab()
+      expect(screen.getByRole('button', { name: '사용량 측정 안 됨' })).toHaveAccessibleDescription(
+        /metrics-server 를 설치하세요/,
+      )
+    })
+
+    it('정밀 포인터: 내용 이름이 없으면 label 이 이름이 되고 설명은 붙지 않는다', async () => {
+      render(
+        <IconHint label="도움말">
+          <svg aria-hidden="true" />
+        </IconHint>,
+      )
+      const trigger = screen.getByRole('button', { name: '도움말' })
+      await userEvent.tab()
+      expect(trigger).toHaveFocus()
+      await screen.findByRole('tooltip')
+      expect(trigger).not.toHaveAttribute('aria-describedby')
+    })
+
+    it('정밀 포인터: detail 이 있으면 설명을 남긴다', async () => {
+      render(
+        <IconHint label="홍길동" detail={<span>3분 전</span>}>
+          <svg role="img" aria-label="홍길동" />
+        </IconHint>,
+      )
+      await userEvent.tab()
+      await screen.findByRole('tooltip')
+      expect(screen.getByRole('button', { name: '홍길동' })).toHaveAccessibleDescription(/3분 전/)
+    })
+
+    it('정밀 포인터: 이름 「상태: 검토 중」 이 label 「검토 중」 을 담으면 설명이 붙지 않는다', async () => {
+      render(
+        <IconHint label="검토 중">
+          <svg role="img" aria-label="상태: 검토 중" />
+        </IconHint>,
+      )
+      await userEvent.tab()
+      await screen.findByRole('tooltip')
+      const trigger = screen.getByRole('button', { name: '상태: 검토 중' })
+      expect(trigger).not.toHaveAttribute('aria-describedby')
+    })
+
+    it('정밀 포인터: 이름이 label 과 detail 의 글을 모두 담으면 detail 이 있어도 설명이 붙지 않는다', async () => {
+      render(
+        <IconHint label="김민준" detail={<span>오후 12:47</span>}>
+          <svg role="img" aria-label="김민준 오후 12:47에 읽음" />
+        </IconHint>,
+      )
+      await userEvent.tab()
+      await screen.findByRole('tooltip')
+      const trigger = screen.getByRole('button', { name: '김민준 오후 12:47에 읽음' })
+      expect(trigger).not.toHaveAttribute('aria-describedby')
+    })
+
+    it('정밀 포인터: 이름에 없는 정보가 툴팁에 있으면 설명을 남긴다', async () => {
+      render(
+        <IconHint label="김민준, 이서연" detail={<span>오후 12:47</span>}>
+          <svg role="img" aria-label="그 밖에 2명이 읽음" />
+        </IconHint>,
+      )
+      await userEvent.tab()
+      await screen.findByRole('tooltip')
+      expect(screen.getByRole('button', { name: '그 밖에 2명이 읽음' })).toHaveAccessibleDescription(/김민준, 이서연/)
+    })
+  })
+
+  it('iconHintTriggerName: aria-hidden 은 건너뛰고 sr-only 글자는 이름에 넣으며 요소 경계에 공백을 둔다', () => {
+    const el = document.createElement('div')
+    el.innerHTML =
+      '<span>+3<span class="sr-only">사이클 3개 더: A, B</span><svg aria-hidden="true"><title>x</title></svg></span>'
+    expect(iconHintTriggerName(el.firstElementChild!)).toBe('+3 사이클 3개 더: A, B')
+  })
+
+  it('iconHintTriggerName: hidden 속성 요소는 건너뛰고 img 는 alt 를 쓴다', () => {
+    const el = document.createElement('div')
+    el.innerHTML = '<span><img alt="검토 중" /><span hidden>숨은 글</span></span>'
+    expect(iconHintTriggerName(el.firstElementChild!)).toBe('검토 중')
+  })
+
+  it('nameRepeatsText: 낱말 단위로 담을 때만 참이다 — 다른 낱말의 일부는 거짓', () => {
+    expect(nameRepeatsText('연결됨', '연결됨')).toBe(true)
+    expect(nameRepeatsText('상태: 검토 중', '검토 중')).toBe(true)
+    // 한글 조사가 바로 붙는 것은 같은 낱말로 본다.
+    expect(nameRepeatsText('김민준 오후 12:47에 읽음', '김민준 오후 12:47')).toBe(true)
+    // 앞 글자가 붙은 다른 낱말(미완료)·숫자의 일부(10)는 되풀이가 아니다.
+    expect(nameRepeatsText('상태: 미완료', '완료')).toBe(false)
+    expect(nameRepeatsText('10명 읽음', '1')).toBe(false)
+    expect(nameRepeatsText('사용량 측정 안 됨', 'metrics-server 를 설치하세요')).toBe(false)
+    expect(nameRepeatsText('아무 이름', '')).toBe(false)
+  })
+
+  it('정밀 포인터: detail 이 없으면 툴팁 글을 재는 숨은 사본을 body 에 그리지 않는다', () => {
+    coarse.value = false
+    render(
+      <IconHint label="연결됨">
+        <svg role="img" aria-label="연결됨" />
+      </IconHint>,
+    )
+    expect(document.body.querySelectorAll(':scope > span[hidden]')).toHaveLength(0)
   })
 
   it('정밀 포인터에서 srLabel 을 주면 포커스로 툴팁이 열려도 같은 짧은 이름을 설명으로 다시 내지 않는다 (WP-2836 리뷰 후속)', async () => {
