@@ -73,6 +73,8 @@ describe('IssueLinkRow — 상태 표시', () => {
     await userEvent.tab()
     expect(screen.getByTestId('issue-link-status-5')).toHaveFocus()
     expect(await screen.findByRole('tooltip')).toHaveTextContent('검토 중')
+    // 아이콘 이름 「상태: 검토 중」 이 툴팁 글을 담으므로 설명으로 같은 글을 다시 읽지 않는다(WP-2841).
+    expect(screen.getByTestId('issue-link-status-5')).not.toHaveAttribute('aria-describedby')
   })
 
   it('터치 기기: 상태 아이콘을 탭하면 상태 이름이 팝오버로 보인다', async () => {
@@ -95,6 +97,7 @@ describe('IssueLinkRow — 볼 수 없는 이슈', () => {
     expect(row).toHaveTextContent('볼 수 없는 이슈')
     expect(screen.getByRole('img', { name: '상태: 검토 중' })).toBeInTheDocument()
     expect(screen.queryByRole('link')).not.toBeInTheDocument()
-    expect(screen.queryByRole('button')).not.toBeInTheDocument()
+    // 상태 아이콘 트리거는 단추 역할이라(WP-2841) 제거 단추만 없는지 이름으로 본다.
+    expect(screen.queryByRole('button', { name: /제거/ })).not.toBeInTheDocument()
   })
 })
