@@ -76,8 +76,8 @@ import org.springframework.stereotype.Repository;
  * 요청이 종료 상태만 묻는지(terminal states 만 있고 active 가 없음 — 화면이 미완료/완료 두 보기를 배타적으로 요청)로 판정한다({@link
  * #search} 의 {@code liveTieBreak}).
  *
- * <p>WP-396 부터 보기가 둘로 나뉜다 — 미완료(기본: 진행 중 작업이 있는 이슈)와 완료(진행 중 작업 없이 종료 작업이 있는 이슈, 최근 종료순). 작업
- * 기록(agent_work)이 하나도 없는 이슈는 AI 담당이어도 어느 보기에도 나오지 않는다.
+ * <p>WP-396 부터 보기가 둘로 나뉜다 — 미완료(기본: 진행 중 작업·사람 차례·멈춘 실행이 있거나, 착수 전 열린 AI 담당 이슈)와 완료(진행 중 작업 없이 종료
+ * 작업이 있는 이슈, 최근 종료순).
  */
 @Repository
 @RequiredArgsConstructor
@@ -185,8 +185,8 @@ public class AiTaskRepository {
   /**
    * 이슈 1건의 AI 작업 요약(WP-396) — 바깥 ISSUE 행마다 LATERAL 로 agent_work 를 <b>한 번만</b> 훑어(issue_id 인덱스)
    * 미완료·완료 판정, 정렬 키, 대표 종료 작업까지 모두 집계한다. 이슈 단위 "나와 관련" 조건(EXISTS)도 이 안에서 한 번만 계산해 컬럼으로 쓴다 — 바깥에서
-   * 조건마다 되풀이하지 않게. HAVING count(*) > 0 이라 작업 기록이 없는 이슈는 요약 행이 없어 조인에서 바로 빠진다 — 이 LATERAL 자체가 "작업 기록
-   * 있음" 사전 필터다(issue_id 인덱스 한 번 조회로 끝나고, 이슈 단위 EXISTS 등 선택 목록은 HAVING 을 통과한 이슈에만 계산된다).
+   * 조건마다 되풀이하지 않게. 작업 기록이 없어도 집계할 수 있도록 한 행에서 작업 기록을 왼쪽 조인한다. AI 담당·사람 차례·멈춘 실행이 모두 없는 무작업 이슈는 요약
+   * 행을 남기지 않는다.
    *
    * <p>"진행 중"은 {@link AgentWorkRepository#liveWork} 와 같은 정의 — ended_at IS NULL 이면 상태와 무관하게 진행 중이고,
    * 이슈가 종료(DONE·CANCELED)되면 아니다. 급한 순위(ACTIVE 목록)는 정렬·칩에만 쓴다.
@@ -201,6 +201,7 @@ public class AiTaskRepository {
     final boolean all;
     final Condition delegated;
     final Condition issueMine;
+    final Field<Integer> workCount;
     final Field<Boolean> hasLiveCol;
     final Field<Integer> liveRank;
 
@@ -267,7 +268,8 @@ public class AiTaskRepository {
         boolean withDoneIds,
         boolean withLiveStale) {
       this.all = all;
-      Condition live = AgentWorkRepository.liveRow();
+      // 왼쪽 조인으로 만든 빈 행도 ended_at 이 NULL 이므로 실제 작업 id 가 있는지 확인한다.
+      Condition live = AGENT_WORK.ID.isNotNull().and(AgentWorkRepository.liveRow());
       Condition ended = AGENT_WORK.ENDED_AT.isNotNull().and(AGENT_WORK.STATE.in(terminal));
       Condition human = USER.KIND.eq(UserKind.HUMAN);
       Condition mine = human.and(AGENT_WORK.WORKER_ID.eq(callerId));
@@ -325,33 +327,28 @@ public class AiTaskRepository {
       if (!all) addDone(cols, "my", ended.and(mine), withDoneIds);
       liveStateSets.forEach(
           (key, states) -> cols.add(liveChip(fresh, live, anyFresh, states).as("w_live_" + key)));
-      cols.add(count().as("w_cnt"));
-      // 사람 차례 서브쿼리는 안쪽 집계에서 한 번만 평가하고(w_turn_at), 바깥 WHERE 가 그 값을 재사용해 요약 행을 남긴다(WP-2265).
+      Field<Integer> workCountColumn = count(AGENT_WORK.ID).as("w_cnt");
+      cols.add(workCountColumn);
       Table<?> inner =
           select(cols)
-              .from(AGENT_WORK)
-              .join(USER)
-              .on(USER.ID.eq(AGENT_WORK.WORKER_ID))
-              .where(AGENT_WORK.ISSUE_ID.eq(ISSUE.ID))
+              .from(selectOne().asTable("aw_seed"))
+              .leftJoin(AGENT_WORK.join(USER).on(USER.ID.eq(AGENT_WORK.WORKER_ID)))
+              .on(AGENT_WORK.ISSUE_ID.eq(ISSUE.ID))
               .asTable("aw_in");
-      table =
-          DSL.lateral(
-                  select(inner.asterisk())
-                      .from(inner)
-                      // 작업 기록이 없는 이슈는 요약 행 자체가 없다 → 조인에서 빠진다(사전 필터). 어느 보기든 작업 기록을 요구한다.
-                      // 작업 기록이 없어도 사람 차례(활성 실행이 사람 노드)면 요약 행을 남긴다(WP-2265).
-                      .where(
-                          inner
-                              .field("w_cnt", Integer.class)
-                              .gt(0)
-                              .or(inner.field("w_turn_at", OffsetDateTime.class).isNotNull())
-                              // 멈춘 실행(조치 필요)도 작업 기록 없이 행을 남긴다(WP-2362).
-                              .or(inner.field("w_susp_at", OffsetDateTime.class).isNotNull())))
-              .as("aw");
+      // AI 담당과 워크플로우 상태를 재사용해 작업 기록이 없는 이슈의 요약 행도 남긴다.
+      Condition keepSummary =
+          inner
+              .field(workCountColumn)
+              .gt(0)
+              .or(DSL.condition(inner.field("w_agent_assigned", Boolean.class)))
+              .or(inner.field("w_turn_at", OffsetDateTime.class).isNotNull())
+              .or(inner.field("w_susp_at", OffsetDateTime.class).isNotNull());
+      table = DSL.lateral(select(inner.asterisk()).from(inner).where(keepSummary)).as("aw");
       Condition agentAssignedCol = DSL.condition(table.field("w_agent_assigned", Boolean.class));
       issueMine =
           all ? DSL.trueCondition() : DSL.condition(table.field("w_issue_mine", Boolean.class));
       delegated = all ? agentAssignedCol : agentAssignedCol.and(issueMine);
+      workCount = table.field(workCountColumn);
       hasLiveCol = table.field("w_has_live", Boolean.class);
       liveRank = table.field("w_live_rank", Integer.class);
       liveAt = table.field("w_live_at", OffsetDateTime.class);
@@ -408,10 +405,16 @@ public class AiTaskRepository {
       return DSL.condition(hasLiveCol);
     }
 
-    /** 미완료 보기 — 살아 있는 작업이 있고, AI 담당이거나 / 내 이슈에서 사람 작업이 진행 중이거나 / 내 사람 작업이 진행 중. */
+    /** 미완료 보기 — 범위에 맞는 진행 중 작업·사람 차례·멈춘 실행과 작업 기록이 없는 열린 AI 담당 이슈. */
     Condition open() {
-      Condition c = delegated.or(issueMine.and(DSL.condition(humanLive)));
-      return hasLive().and(all ? c : c.or(DSL.condition(myLive))).or(liveTurn).or(liveSusp);
+      Condition liveScope = delegated.or(issueMine.and(DSL.condition(humanLive)));
+      // 종료 작업이 있는 이슈는 기존 완료 판정을 따르므로 착수 전 분기는 작업 기록이 0건인 경우에만 적용한다.
+      Condition unstarted = delegated.and(workCount.eq(0)).and(AgentWorkRepository.issueOpen());
+      return hasLive()
+          .and(all ? liveScope : liveScope.or(DSL.condition(myLive)))
+          .or(unstarted)
+          .or(liveTurn)
+          .or(liveSusp);
     }
 
     /** 완료 보기 — 살아 있는 작업이 없고(미완료와 배타), 근거별 후보 안에 요청한 종료 상태의 종료 작업이 있음. */
@@ -1000,8 +1003,8 @@ public class AiTaskRepository {
 
   /**
    * 보기 조건(WP-396). 상태 필터가 없으면 미완료 기본 보기. 진행 상태는 그 상태의 진행 중 작업이 있는 미완료 행(w.liveIn[FILTER]), 종료 상태는
-   * 완료 보기이며 둘이 섞이면 OR. 조치 필요(ACTION_REQUIRED, WP-2362)는 멈춘 실행이 있는 미완료 행이고 역시 OR 로 더해진다. 작업 기록이 하나도
-   * 없는 이슈는 어느 보기에도 걸리지 않아 목록 밖이다 — AI 작업 범위(DELEGATED·ASSISTED)도 이 보기 조건 안에 있다.
+   * 완료 보기이며 둘이 섞이면 OR. 조치 필요(ACTION_REQUIRED, WP-2362)는 멈춘 실행이 있는 미완료 행이고 역시 OR 로 더해진다. 착수 전 AI 담당
+   * 이슈는 기본 미완료 보기에만 포함된다(WP-2817).
    */
   private static Condition viewCondition(
       WorkSummary w, List<String> active, List<String> terminal, boolean actionRequired) {
