@@ -3,6 +3,7 @@
 import { describe, expect, it } from 'vitest'
 
 import { appUrl, calendarEventPath, driveFolderPath, issuePath, mailMessagePath, wikiPagePath } from './appUrl'
+import { wikiSpaceShareTarget } from './shareTarget'
 
 describe('appUrl', () => {
   it('앱 안 경로를 지금 origin 의 절대 URL 로 만든다', () => {
@@ -32,5 +33,13 @@ describe('대상별 경로', () => {
   it('드라이브 폴더 — 공간 루트면 folderId 를 붙이지 않는다', () => {
     expect(driveFolderPath(5, null)).toBe('/drive/spaces/5')
     expect(driveFolderPath(5, 8)).toBe('/drive/spaces/5?folderId=8')
+  })
+})
+
+// 노트 스페이스 링크 대상(WP-2860) — appUrl 이 window 를 읽어 jsdom 인 이 파일에 둔다(shareTarget.test 는 node).
+describe('wikiSpaceShareTarget', () => {
+  it('지금 화면의 주소 규칙이 준 경로로 space 대상을 만든다', () => {
+    expect(wikiSpaceShareTarget('/wiki/spaces/5', '설계')).toEqual({ kind: 'space', url: appUrl('/wiki/spaces/5'), title: '설계' })
+    expect(wikiSpaceShareTarget('/projects/WP/notes', '설계').url).toBe(`${window.location.origin}/projects/WP/notes`)
   })
 })

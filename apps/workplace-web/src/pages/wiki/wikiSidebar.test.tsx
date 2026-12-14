@@ -1001,6 +1001,27 @@ test('VIEWER 에게는 「HTML 파일로 새 노트」가 없다', async () => {
   expect(screen.queryByTestId('wiki-space-import-html')).not.toBeInTheDocument()
 })
 
+// ── 스페이스 ⋯ › 링크 복사(WP-2860) ─────────────────────────────────────────
+
+test('⋯ 메뉴의 「링크 복사」는 스페이스 주소를 복사하고 토스트로 알린다', async () => {
+  const { user } = openTeam()
+  await screen.findByText('회의록')
+  await user.click(screen.getByTestId('wiki-space-menu'))
+  await user.click(await screen.findByRole('menuitem', { name: '링크 복사' }))
+  await waitFor(async () => expect(await navigator.clipboard.readText()).toBe(`${window.location.origin}/wiki/spaces/2`))
+  expect(await screen.findByText('링크를 복사했어요')).toBeInTheDocument()
+})
+
+test('읽기 전용(VIEWER) 스페이스에도 「링크 복사」가 있다', async () => {
+  const { user } = open({
+    spaces: () => [wikiSpace({ id: 1, type: 'TEAM', name: '팀 노트', ownerId: 9, role: 'VIEWER' })],
+    tree: () => [wikiPageSummary({ id: 310, title: '문서' })],
+  })
+  await screen.findByTestId('wiki-tree-row-310')
+  await user.click(screen.getByTestId('wiki-space-menu'))
+  expect(await screen.findByTestId('wiki-space-copy-link')).toHaveTextContent('링크 복사')
+})
+
 // ── 새 노트 ▾ › HTML 문서(WP-1307) ───────────────────────────────────────────
 
 /** 「HTML 문서」 만들기 요청을 모으는 핸들러 — 응답은 kind HTML 상세. */

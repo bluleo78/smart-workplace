@@ -8,8 +8,10 @@ import { AiLabel } from '@/components/ai/AiLabel'
 import { useRegisterAiScreenContext } from '@/components/ai/screen-context/useAiScreenContext'
 import { emptyStateDescriptionClass, emptyStateIconClass, emptyStateTitleClass } from '@/components/layout/empty-state'
 import { ResourceErrorState } from '@/components/layout/ResourceErrorState'
+import { useRegisterShareTarget } from '@/components/share/useRegisterShareTarget'
 import { Button } from '@/components/ui/button'
 import { buildWikiContext } from '@/lib/aiScreenContext/builders/wiki'
+import { wikiSpaceShareTarget } from '@/lib/shareTarget'
 import { cn } from '@/lib/utils'
 
 import { wikiApi } from '../../api/wiki'
@@ -77,6 +79,13 @@ export function WikiPageView({
     [spaceId, spaceName, pageId, isError, page],
   )
   useRegisterAiScreenContext(screenContext)
+  // WP-2860: 노트를 열지 않은 스페이스 첫 화면의 ⇧⌘, 대상 — 스페이스 링크. 노트를 열면 null(WikiEditor 가 노트를 등록),
+  // 이름(spaceName)은 목록에 보이는 스페이스에만 있다 — 이름이 없으면(로딩 중·볼 수 없는 스페이스) null. early return 앞에 둔다(훅 순서).
+  const spaceShareTarget = useMemo(
+    () => (pageId == null && spaceName != null ? wikiSpaceShareTarget(routes.spacePath(spaceId), spaceName) : null),
+    [pageId, spaceId, spaceName, routes],
+  )
+  useRegisterShareTarget(spaceShareTarget)
   // 탭 제목 — 노트를 열었으면 「{노트 제목} · 노트」, 공간 첫 화면이면 「{공간} · 노트」(WP-814).
   useDocumentTitle([
     pageId != null ? (page?.id === pageId && !isError ? page.title || '제목 없음' : null) : spaceName,
