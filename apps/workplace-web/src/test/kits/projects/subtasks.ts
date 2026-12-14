@@ -29,7 +29,11 @@ export const subtaskBadgeChildren = () => [
 ]
 
 const noAiBadge = (row: HTMLElement) => expect(row.querySelector('[data-testid^="ai-delegation-badge-"]')).toBeNull()
-const hasIcon = (row: HTMLElement, name: string) => within(row).getByRole('img', { name })
+// 상태 아이콘의 모양(svg)을 돌려준다 — 툴팁을 단 줄(WP-2825)은 이름(role=img)을 감싸는 span 이 갖고 모양 svg 는 그 안의 장식이라, 모양 클래스는 svg 에서 본다.
+const hasIcon = (row: HTMLElement, name: string) => {
+  const icon = within(row).getByRole('img', { name })
+  return icon instanceof SVGElement ? icon : (icon.querySelector('svg') ?? icon)
+}
 
 /** 행별 상태 아이콘·AI 배지 기대값 — 데스크톱·모바일이 같은 판정을 쓴다. 상태 배지([data-status])는 줄에 없다. */
 export async function expectSubtaskBadges() {
