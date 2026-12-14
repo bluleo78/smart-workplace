@@ -254,6 +254,16 @@ class ContactControllerTest extends WebMvcSliceTestBase {
         .andExpect(status().isCreated());
   }
 
+  /**
+   * WP-2837: 로컬 파트에 연속 점이 있는 주소(`a..b@x.com`)는 생성·수정 모두 400 — 웹 폼과 같은 한 규칙(EMAIL_FORMAT)으로 거절한다.
+   */
+  @Test
+  void externalEmailWithInvalidLocalPart_createAndPatch_return400() throws Exception {
+    when(permissionService.getUserPermissions(1L))
+        .thenReturn(Set.of("contact:read", "contact:write"));
+    assertEmailRejectedCreateAndPatch("a..b@x.com", "올바른 이메일 주소가 아닙니다");
+  }
+
   @Test
   void createExternal_invalidVisibility_returns400() throws Exception {
     // visibility 의 @Pattern(SHARED|PERSONAL) 위반 → 400
