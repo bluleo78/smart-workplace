@@ -228,7 +228,25 @@ export function parseWorkflowGraph(yaml: string): { graph: WorkflowGraph } | { e
 
 /** 파싱 결과 캐시의 최대 개수 — 오래된 것부터 버린다(graphLayout 의 LAYOUT_CACHE_MAX 와 같은 크기·방식). */
 const PARSE_CACHE_MAX = 8
-/** 원문 YAML → 파싱 결과 캐시. Map 은 삽입 순서를 지켜 맨 앞이 가장 오래 안 쓰인 항목이다. */
+
+/**
+ * 원문 YAML 을 키로 한 작은 LRU 메모 — 있으면 돌려주며 맨 뒤(가장 최근)로 옮기고, 없으면 만들어 넣고 넘치면 가장 오래된 것을 버린다.
+ * Map 은 삽입 순서를 지켜 맨 앞이 가장 오래 안 쓰인 항목이다. 값이 null 이어도 캐시된 값이다(미스는 undefined 로만 가른다).
+ */
+function lruMemo<V>(cache: Map<string, V>, yaml: string, make: () => V): V {
+  const hit = cache.get(yaml)
+  if (hit !== undefined) {
+    cache.delete(yaml)
+    cache.set(yaml, hit)
+    return hit
+  }
+  const value = make()
+  cache.set(yaml, value)
+  if (cache.size > PARSE_CACHE_MAX) cache.delete(cache.keys().next().value as string)
+  return value
+}
+
+/** 원문 YAML → 파싱 결과 캐시. */
 const parseCache = new Map<string, { graph: WorkflowGraph } | { error: string }>()
 
 /**
@@ -237,17 +255,22 @@ const parseCache = new Map<string, { graph: WorkflowGraph } | { error: string }>
  * 읽기 전용 경로 전용 — 결과 객체를 호출자들이 공유하므로 고치면 안 된다. 편집기는 변이하므로 parseWorkflowGraph 를 쓴다.
  */
 export function parseWorkflowGraphCached(yaml: string): { graph: WorkflowGraph } | { error: string } {
-  const hit = parseCache.get(yaml)
-  if (hit) {
-    // 다시 쓴 항목을 맨 뒤(가장 최근)로 옮긴다
-    parseCache.delete(yaml)
-    parseCache.set(yaml, hit)
-    return hit
-  }
-  const result = parseWorkflowGraph(yaml)
-  parseCache.set(yaml, result)
-  if (parseCache.size > PARSE_CACHE_MAX) parseCache.delete(parseCache.keys().next().value as string)
-  return result
+  return lruMemo(parseCache, yaml, () => parseWorkflowGraph(yaml))
+}
+
+/** 원문 YAML → 평문 루트(파싱 오류면 null) 캐시. */
+const rootCache = new Map<string, Json | null>()
+
+/**
+ * 읽기 전용 경로가 같은 원문을 반복 파싱하던 비용을 없앤다 — 개요 서랍 마운트마다 3~4회 다시 파싱했다(WP-2812 recon).
+ * 파싱 오류면 null, 아니면 `js(parseDocument(yaml))` 평문 루트를 돌려준다. 결과를 호출자들이 공유하므로 고치면 안 된다
+ * (readRoles·roleUsages 는 읽기만 하고 결과는 매번 새로 만든다).
+ */
+function readRootCached(yaml: string): Json | null {
+  return lruMemo(rootCache, yaml, () => {
+    const doc = parseDocument(yaml)
+    return doc.errors.length > 0 ? null : js(doc)
+  })
 }
 
 /** 이미 파싱한 문서에서 그래프를 읽는다 — 문서를 또 파싱하지 않으려고 편집 함수도 이걸 쓴다. */
@@ -1841,9 +1864,9 @@ const NEW_ROLE_NAME = '새 역할'
 
 /** roles 맵을 문서 순서대로 읽는다 — 파싱 오류·roles 없음·맵이 아님이면 빈 목록. */
 export function readRoles(yaml: string): RoleEntry[] {
-  const doc = parseDocument(yaml)
-  if (doc.errors.length > 0) return []
-  const roles = js(doc).roles
+  const root = readRootCached(yaml)
+  if (!root) return []
+  const roles = root.roles
   if (!isPlain(roles)) return []
   return Object.entries(roles).map(([key, r]) => {
     const name = isPlain(r) ? str(r.name) : undefined
@@ -1859,8 +1882,8 @@ export function readRoles(yaml: string): RoleEntry[] {
  */
 export function roleUsages(yaml: string): Map<string, RoleUsage> {
   const usages = new Map<string, RoleUsage>()
-  const doc = parseDocument(yaml)
-  if (doc.errors.length > 0) return usages
+  const root = readRootCached(yaml)
+  if (!root) return usages
   // key 가 문자열일 때만 그 역할의 집계를 만들어 돌려준다
   const of = (key: unknown): RoleUsage | null => {
     if (typeof key !== 'string') return null
@@ -1875,7 +1898,6 @@ export function roleUsages(yaml: string): Map<string, RoleUsage> {
     const usage = of(key)
     if (usage) usage.other++
   }
-  const root = js(doc)
   if (Array.isArray(root.start)) {
     for (const c of root.start) if (isPlain(c) && isPlain(c.when)) countOther(str(c.when.assigneeRole))
   }
