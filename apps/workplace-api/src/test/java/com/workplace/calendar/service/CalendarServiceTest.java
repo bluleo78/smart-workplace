@@ -98,16 +98,40 @@ class CalendarServiceTest extends IntegrationTestBase {
         .isInstanceOf(CalendarNotFoundException.class);
   }
 
-  /** 이미 큰 position 이 저장돼 있어도 말미 배치가 정수 오버플로로 음수가 돼 맨 앞에 오지 않는다(WP-747). */
+  /** 이미 상한을 넘는 position 이 저장돼 있어도 말미 배치가 계약 상한(10000) 안에서 정해진다(WP-747 오버플로 → WP-2830). */
   @Test
-  void create_appends_without_overflow_after_max_position() {
+  void create_appends_clamped_to_contract_max_after_oversized_position() {
     long u = user();
     service.ensureDefault(u);
-    long big = repo.insert(u, "끝", "blue", false, Integer.MAX_VALUE);
+    repo.insert(u, "끝", "blue", false, Integer.MAX_VALUE);
     var created = service.create(u, new CalendarRequest("다음", "blue", null));
-    assertThat(created.position()).isGreaterThanOrEqualTo(0);
+    assertThat(created.position()).isEqualTo(CalendarRequest.MAX_POSITION);
+  }
+
+  /** 상한(10000)에 도달하면 말미 배치는 10000 에서 멈추고(같은 값은 id 순), 그 값을 되쓰도 된다(WP-2830). */
+  @Test
+  void create_appends_stop_at_contract_max_and_round_trip() {
+    long u = user();
+    service.ensureDefault(u);
+    service.create(u, new CalendarRequest("최대순서", "blue", 10000));
+    var next = service.create(u, new CalendarRequest("다음 캘린더", "blue", null));
+    assertThat(next.position()).isEqualTo(10000);
+    var updated =
+        service.update(u, next.id(), new CalendarRequest("다음 캘린더2", "blue", next.position()));
+    assertThat(updated.position()).isEqualTo(10000);
+    var again = service.create(u, new CalendarRequest("그다음", "blue", null));
+    assertThat(again.position()).isEqualTo(10000);
     var ids = service.list(u).stream().map(c -> c.id()).toList();
-    assertThat(ids.indexOf(created.id())).isGreaterThan(ids.indexOf(big));
+    assertThat(ids.indexOf(next.id())).isLessThan(ids.indexOf(again.id()));
+  }
+
+  /** 기본 캘린더 없이 음수 position(WP-747 유산 행)만 남아 있어도 말미 배치가 계약 하단(0) 밖으로 내려가지 않는다(WP-2830). */
+  @Test
+  void create_appends_never_below_contract_min() {
+    long u = user();
+    repo.insert(u, "옛날", "blue", false, -5);
+    var created = service.create(u, new CalendarRequest("다음", "blue", null));
+    assertThat(created.position()).isZero();
   }
 
   /** position 은 0~10000 만 받는다 — 음수·최댓값이 그대로 저장되던 것을 400 으로 거절한다(WP-747). */
