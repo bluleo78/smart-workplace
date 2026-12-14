@@ -13,8 +13,9 @@ import { clickRetryAndExpectErrorKept, gate } from '@/test/loadErrorRetry'
 import { renderScreen } from '@/test/renderScreen'
 import type { IssueResponse } from '@/types/issue'
 
+import { agentWorker, createAgentWork } from '../../../../e2e/factories/agentWork.factory'
 import { createIssue } from '../../../../e2e/factories/issue.factory'
-import { makeEpicType, makeSubtaskType, systemTypes } from '../../../../e2e/factories/issueType.factory'
+import { makeEpicType, makeSubtaskType, makeTaskType, systemTypes } from '../../../../e2e/factories/issueType.factory'
 import { createProject } from '../../../../e2e/factories/project.factory'
 import { IssueChildrenSection } from './IssueChildrenSection'
 
@@ -197,7 +198,8 @@ describe('IssueChildrenSection — 열린 하위만, 「완료 n건」 접기', 
     const closed = await screen.findByTestId('children-closed-list')
     await waitFor(() => expect(within(closed).getAllByTestId(/^child-row-\d+$/)).toHaveLength(54))
     expect(within(closed).getAllByTestId(/^child-row-\d+$/)[0]).toHaveAttribute('data-testid', 'child-row-1')
-    expect(within(closed).getByTestId('child-row-1').querySelector('[data-status]')).toBeInTheDocument()
+    // 끝난 줄도 상태 아이콘으로 상태를 보인다(WP-2825).
+    expect(within(within(closed).getByTestId('child-row-1')).getByRole('img', { name: /^상태: / })).toBeInTheDocument()
     expect(requests.of('GET', CHILDREN).map((r) => r.search.get('state'))).toEqual(['open', 'closed'])
     // 열린 목록은 그대로 위에 남는다.
     expect(screen.getByTestId('child-row-55')).toBeInTheDocument()
@@ -472,5 +474,42 @@ describe('IssueChildrenSection — 로딩 자리(WP-2806)', () => {
     expect(screen.queryByText('로딩 중…')).toBeNull()
     expect(container.querySelector('[data-slot="skeleton"]')).toBeNull()
     await act(async () => { release() })
+  })
+})
+
+describe('IssueChildrenSection — 하위 줄 상태 아이콘과 AI 진행 배지(WP-2825)', () => {
+  it('줄 앞에 상태 아이콘이 유형 아이콘보다 먼저 오고 상태 배지(IssueStatusBadge)는 없다', async () => {
+    renderSection(() => [{ ...child(10, 'IN_PROGRESS'), type: makeTaskType() }, child(11, 'TODO')], { parentTypeName: 'TASK' })
+    const row = await screen.findByTestId('child-row-10')
+    const icon = within(row).getByRole('img', { name: '상태: 진행 중' })
+    const type = row.querySelector('[data-testid="child-row-key"]')!
+    expect(icon.compareDocumentPosition(type) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    // 유형 아이콘(IssueTypeBadge)이 있으면 그보다도 앞이다.
+    const typeBadge = row.querySelector('[data-testid^="issue-type-badge-"]')!
+    expect(icon.compareDocumentPosition(typeBadge) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    expect(within(screen.getByTestId('child-row-11')).getByRole('img', { name: '상태: 할 일' })).toBeInTheDocument()
+    expect(row.querySelector('[data-status]')).toBeNull()
+    expect(within(screen.getByTestId('child-row-11')).queryByTestId('ai-delegation-badge-11')).toBeNull()
+  })
+
+  it('프로젝트 상태 이름이 있으면 그 이름을 읽는다', async () => {
+    renderSection(() => [createIssue({ id: 12, number: 12, status: 'IN_PROGRESS', statusName: '검수 중' })], { parentTypeName: 'TASK' })
+    expect(await screen.findByRole('img', { name: '상태: 검수 중' })).toBeInTheDocument()
+  })
+
+  it('AI 가 작업 중인 하위만 오른쪽에 「작업 중」 배지가 있고, stale 이면 무소식 표시가 붙는다', async () => {
+    renderSection(
+      () => [
+        createIssue({ id: 20, number: 20, status: 'IN_PROGRESS', assignees: [agentWorker], agentWork: [createAgentWork({ state: 'WORKING' })] }),
+        createIssue({ id: 21, number: 21, status: 'IN_PROGRESS', assignees: [agentWorker], agentWork: [createAgentWork({ state: 'WORKING', stale: true })] }),
+        createIssue({ id: 22, number: 22, status: 'TODO', assignees: [agentWorker], agentWork: [] }),
+      ],
+      { parentTypeName: 'TASK' },
+    )
+    const badge = await screen.findByTestId('ai-delegation-badge-20')
+    expect(badge).toHaveTextContent('작업 중')
+    expect(screen.queryByTestId('ai-delegation-badge-20-stale')).toBeNull()
+    expect(screen.getByTestId('ai-delegation-badge-21-stale')).toBeInTheDocument()
+    expect(screen.queryByTestId('ai-delegation-badge-22')).toBeNull()
   })
 })

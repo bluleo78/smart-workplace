@@ -12,8 +12,9 @@ import { childrenResolver } from '@/test/kits/projects/children'
 import { recordRequests } from '@/test/kits/projects/issueDetailStubs'
 import { renderScreen } from '@/test/renderScreen'
 
+import { agentWorker, createAgentWork } from '../../../e2e/factories/agentWork.factory'
 import { createIssue, createIssueDetail, createIssueSearchResponse } from '../../../e2e/factories/issue.factory'
-import { makeEpicType, systemTypes } from '../../../e2e/factories/issueType.factory'
+import { makeEpicType, makeTaskType, systemTypes } from '../../../e2e/factories/issueType.factory'
 import { createProject } from '../../../e2e/factories/project.factory'
 
 const API = '/api/v1'
@@ -161,5 +162,52 @@ describe('에픽 하위 목록 — 다른 프로젝트 하위', () => {
       },
     )
     expect(await screen.findByTestId('child-hidden-count')).toHaveTextContent('볼 수 없는 하위 1건')
+  })
+
+  // WP-2825 — 하위 줄 앞은 상태 아이콘(유형 아이콘보다 앞), 오른쪽은 AI 가 일하는 상태 배지만.
+  test('유형이 섞인 하위 줄마다 상태 아이콘이 유형 아이콘 앞에 있고, AI 작업 중인 하위에만 「작업 중」 배지가 보인다', async () => {
+    const epic = { number: 1, title: '분기 에픽', type: makeEpicType() }
+    renderScreen(
+      <IssueChildrenSection projectKey="WP" parentNumber={1} parentTypeName="EPIC" parentStatus="TODO" childCount={4} childDoneCount={0} />,
+      {
+        path: '/projects/WP/issues/1',
+        handlers: [
+          http.get(`${API}/projects/WP`, () => HttpResponse.json(createProject({ key: 'WP' }))),
+          http.get(`${API}/projects/WP/types`, () => HttpResponse.json(systemTypes())),
+          http.get(
+            `${API}/projects/WP/issues/1/children`,
+            childrenResolver(() => [
+              // AI 가 일하는 중 · AI 담당이지만 기록 없음 · 진행 중 · 다른 프로젝트 하위(할 일)
+              createIssue({
+                id: 2, number: 2, title: 'AI 가 하는 하위', status: 'IN_PROGRESS', parent: epic, type: makeTaskType(),
+                agentWork: [createAgentWork({ worker: agentWorker, state: 'WORKING' })],
+              }),
+              createIssue({ id: 3, number: 3, title: '기록 없는 AI 담당 하위', status: 'TODO', parent: epic, assignees: [agentWorker] }),
+              createIssue({ id: 4, number: 4, title: '진행 중 하위', status: 'IN_PROGRESS', parent: epic }),
+              createIssue({ id: 70, projectKey: 'PLAN', number: 7, title: '다른 프로젝트 하위', status: 'TODO', parent: { ...epic, projectKey: 'WP' } }),
+            ]),
+          ),
+        ],
+      },
+    )
+    const working = await screen.findByTestId('child-row-2')
+    const icon = within(working).getByRole('img', { name: '상태: 진행 중' })
+    const keyEl = working.querySelector('[data-testid="child-row-key"]')!
+    // 줄 순서: 상태 아이콘이 키(child-row-key) 앞에 온다.
+    expect(icon.compareDocumentPosition(keyEl) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    expect(within(working).getByTestId('ai-delegation-badge-2')).toHaveTextContent('작업 중')
+
+    // AI 담당 기록이 없는 하위는 배지가 없다 — 상태는 아이콘만.
+    const noRecord = screen.getByTestId('child-row-3')
+    expect(within(noRecord).getByRole('img', { name: '상태: 할 일' })).toBeInTheDocument()
+    expect(noRecord.querySelector('[data-testid^="ai-delegation-badge-"]')).toBeNull()
+    expect(within(screen.getByTestId('child-row-4')).getByRole('img', { name: '상태: 진행 중' })).toBeInTheDocument()
+    expect(screen.getByTestId('child-row-4').querySelector('[data-testid^="ai-delegation-badge-"]')).toBeNull()
+
+    // 다른 프로젝트 하위도 같은 모양이다.
+    const other = screen.getByTestId('child-row-PLAN-7')
+    expect(within(other).getByRole('img', { name: '상태: 할 일' })).toBeInTheDocument()
+    expect(other.querySelector('[data-testid^="ai-delegation-badge-"]')).toBeNull()
+    expect(screen.getByTestId('issue-children-section').querySelector('[data-status]')).toBeNull()
   })
 })

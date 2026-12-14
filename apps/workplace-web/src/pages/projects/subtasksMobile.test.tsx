@@ -1,5 +1,5 @@
 // 하위 태스크 행 AI 배지(WP-374) — 모바일 폭(375~390px) 화면 테스트(WP-980, WP-1002).
-// 행당 배지 하나(열린 AI 행은 AI 배지, 그 외는 상태배지) 판정이 모바일 행에서도 같은지 본다 — e2e/pages/projects/subtasks.spec.ts 의
+// 줄 앞은 상태 아이콘이고 AI 가 일하는 하위만 AI 배지가 붙는 판정이 모바일 행에서도 같은지 본다 — e2e/pages/projects/subtasks.spec.ts 의
 // 모바일 375px 변형에서 옮겼다. 뷰포트는 파일 하나에 하나라 데스크톱(subtasks.test.tsx)과 나눈다.
 // 배지는 하위 목록 섹션(IssueChildrenSection)이 그리므로 그 섹션만 renderScreen 으로 띄운다 — 이슈 상세 화면·앱 셸은 건너뛴다.
 import { screen } from '@testing-library/react'
@@ -17,7 +17,7 @@ import { createProject } from '../../../e2e/factories/project.factory'
 
 mockViewport()
 
-test('하위 태스크 행 — AI 관여 열린 행은 AI 배지, 그 외는 상태배지 (모바일)', async () => {
+test('하위 태스크 행 — 상태 아이콘, AI 가 일하는 하위만 AI 배지 (모바일)', async () => {
   // 부모 TASK(1번, 하위 5개 중 1개 완료) 상세의 하위 섹션 — 하위 목록 API(/children, WP-1684)가 열린 넷·끝난 하나로 나눠 준다.
   renderScreen(
     <IssueChildrenSection projectKey="WP" parentNumber={1} parentTypeName="TASK" parentStatus="TODO" childCount={5} childDoneCount={1} />,
