@@ -54,13 +54,15 @@ class FakeExec implements PodExec {
   /** agent-screen panes 출력 — 기본은 빈 문자열(panes 를 모르는 옛 이미지). */
   panesOut = '';
   failAttach: Error | null = null;
+  /** true 면 windows 조회가 출력만 쓰고 끝나지(onExit) 않는다 — 멈춘 조회 흉내(WP-2838). */
+  hangWindows = false;
   async run(opts: Omit<Run, 'closed'> & { pod: string }): Promise<ExecHandle> {
     const r: Run = { ...opts, closed: false };
     this.runs.push(r);
     if (opts.command[1] === 'attach' && this.failAttach) throw this.failAttach;
     if (opts.command[1] === 'windows') {
       opts.stdout.write(Buffer.from(this.windowsOut));
-      queueMicrotask(() => opts.onExit(null));
+      if (!this.hangWindows) queueMicrotask(() => opts.onExit(null));
     }
     if (opts.command[1] === 'panes') {
       opts.stdout.write(Buffer.from(this.panesOut));
@@ -232,6 +234,7 @@ describe('openScreen', () => {
     const frames = socket.json();
     expect(frames).toContainEqual({
       type: 'panes',
+      window: 0, // 같은 회차 windows 의 보는 창 번호(WP-2838)
       items: [
         { id: '%1', key: 'WP', active: true },
         { id: '%2', key: 'WD', active: false },
@@ -571,6 +574,184 @@ describe('openScreen', () => {
     expect(exec.attaches()[1].command).toEqual([AGENT_SCREEN, 'attach', 's-1-2', '--input', '--window', '0']);
     expect(selectRuns(exec)).toEqual([[AGENT_SCREEN, 'select', 's-1-1', '0']]);
     socket.remoteClose();
+  });
+
+  // WP-2838 — panes 프레임에 같은 회차 windows 의 보는 창 번호를 싣고, 창·칸 조회도 고르기 줄에 세운다. 칸 고르기 요청은 창 번호까지 받는다.
+  describe('windowStamp', () => {
+    const listRuns = (exec: FakeExec) => exec.runs.filter((r) => r.command[1] === 'windows' || r.command[1] === 'panes').length;
+    const controlOrder = (exec: FakeExec) =>
+      exec.runs.filter((r) => r.command[1] === 'select' || r.command[1] === 'pane').map((r) => r.command.slice(1).join(' '));
+
+    it('sendsPanesWithTheActiveWindowIndex', async () => {
+      const exec = new FakeExec();
+      exec.panesOut = '%1\tWP\t1\n';
+      const { socket } = await open(exec);
+      expect(socket.json().filter((j) => j.type === 'panes')).toEqual([
+        { type: 'panes', window: 0, items: [{ id: '%1', key: 'WP', active: true }] },
+      ]);
+      socket.remoteClose();
+    });
+
+    it('omitsWindowWhenNoWindowIsActive', async () => {
+      const exec = new FakeExec();
+      exec.panesOut = '%1\tWP\t1\n';
+      exec.windowsOut = '0\tWP\t240\t60\t0\n1\tevents\t240\t60\t0\n';
+      const { socket } = await open(exec);
+      const frames = socket.json().filter((j) => j.type === 'panes');
+      expect(frames).toHaveLength(1);
+      expect('window' in frames[0]).toBe(false);
+      socket.remoteClose();
+    });
+
+    it('pollDuringSelectWaitsAndStampsTheNewWindow', async () => {
+      const exec = new SlowExec();
+      exec.holdSelect = true;
+      exec.panesOut = '%1\tWP\t1\n';
+      const { socket } = await open(exec, 'agent-7', true, { windowsIntervalMs: 5 });
+      socket.text({ type: 'window', index: 1 });
+      await tick(0);
+      const before = listRuns(exec);
+      // select 가 도는 동안 주기 조회가 여러 번 와도 조회 exec 는 새로 뜨지 않는다(줄에서 기다림)
+      await tick(40);
+      expect(listRuns(exec)).toBe(before);
+      // tmux 가 그 사이 창 1 로 바뀐 것으로 흉내 — select 가 끝난 뒤의 조회가 새 창 번호를 싣는다
+      exec.windowsOut = '0\tWP\t240\t60\t0\n1\tevents\t240\t60\t1\n';
+      exec.releaseSelect.shift()?.();
+      await tick(20);
+      const panes = socket.json().filter((j) => j.type === 'panes');
+      expect(panes.at(-1)?.window).toBe(1);
+      expect(panes[0].window).toBe(0);
+      socket.remoteClose();
+    });
+
+    it('paneWithWindowQueuesSelectThenPaneSynchronously', async () => {
+      const exec = new FakeExec();
+      const { socket } = await open(exec);
+      socket.text({ type: 'pane', id: '%5', window: 1 });
+      await tick(0);
+      expect(controlOrder(exec)).toEqual(['select s-1-1 1', 'pane s-1-1 %5']);
+      socket.remoteClose();
+
+      // select 가 끝나기 전에 연달아 와도 A 의 pane 이 B 의 select 앞에 선다
+      const held = new SlowExec();
+      held.holdSelect = true;
+      const second = await open(held);
+      second.socket.text({ type: 'pane', id: '%5', window: 1 });
+      second.socket.text({ type: 'pane', id: '%1', window: 0 });
+      await tick(0);
+      expect(controlOrder(held)).toEqual(['select s-1-1 1']);
+      held.releaseSelect.shift()?.();
+      await tick(0);
+      expect(controlOrder(held)).toEqual(['select s-1-1 1', 'pane s-1-1 %5', 'select s-1-1 0']);
+      held.releaseSelect.shift()?.();
+      await tick(0);
+      expect(controlOrder(held)).toEqual(['select s-1-1 1', 'pane s-1-1 %5', 'select s-1-1 0', 'pane s-1-1 %1']);
+      second.socket.remoteClose();
+    });
+
+    it('paneWithWindowWhileReattachingIsAppliedAfterAttach', async () => {
+      const exec = new SlowExec();
+      const { socket } = await open(exec);
+      socket.text({ type: 'input', enabled: true });
+      await tick(0);
+      socket.text({ type: 'pane', id: '%5', window: 1 });
+      await tick(0);
+      expect(controlOrder(exec)).toEqual([]);
+      exec.pending.forEach((r) => r());
+      await tick();
+      expect(controlOrder(exec)).toEqual(['select s-1-2 1', 'pane s-1-2 %5']);
+      socket.remoteClose();
+    });
+
+    it('paneWithSameWindowSendsNoSelect', async () => {
+      const exec = new FakeExec();
+      const { socket } = await open(exec);
+      socket.text({ type: 'window', index: 0 });
+      await tick(0);
+      socket.text({ type: 'pane', id: '%1', window: 0 });
+      await tick(0);
+      expect(controlOrder(exec)).toEqual(['select s-1-1 0', 'pane s-1-1 %1']);
+      socket.remoteClose();
+    });
+
+    it('paneWithInvalidWindowIgnoresTheWindow', async () => {
+      const exec = new FakeExec();
+      const { socket } = await open(exec);
+      socket.text({ type: 'pane', id: '%1', window: -1 });
+      socket.text({ type: 'pane', id: '%1', window: '1' });
+      socket.text({ type: 'pane', id: '%1', window: 1.5 });
+      await tick(0);
+      expect(controlOrder(exec)).toEqual(['pane s-1-1 %1', 'pane s-1-1 %1', 'pane s-1-1 %1']);
+      // 창 기억은 그대로 — 다시 붙을 때 --window 가 없다
+      socket.text({ type: 'input', enabled: true });
+      await tick();
+      expect(exec.attaches()[1].command).toEqual([AGENT_SCREEN, 'attach', 's-1-2', '--input', '--pane', '%1']);
+      socket.remoteClose();
+    });
+
+    it('stuckListCaptureTimesOutAndNextControlRuns', async () => {
+      const exec = new FakeExec();
+      exec.hangWindows = true;
+      exec.panesOut = '%1\tWP\t1\n';
+      const { socket } = await open(exec, 'agent-7', true, { controlStepTimeoutMs: 20 });
+      socket.text({ type: 'pane', id: '%1' });
+      await tick(0);
+      expect(controlOrder(exec)).toEqual([]);
+      await tick(60);
+      expect(controlOrder(exec)).toEqual(['pane s-1-1 %1']);
+      expect(exec.runs.find((r) => r.command[1] === 'windows')?.closed).toBe(true);
+      socket.remoteClose();
+    });
+
+    // 특정 보기 세션의 windows 조회만 끝나지 않게 하는 가짜 — 다시 붙기 전 옛 보기 세션의 멈춘 조회를 흉내(WP-2838 리뷰 후속). 다시 붙는 중은 SlowExec 이 붙잡는다.
+    class HangOldViewList extends SlowExec {
+      hangView = 's-1-1';
+      async run(opts: Parameters<FakeExec['run']>[0]): Promise<ExecHandle> {
+        this.hangWindows = opts.command[1] === 'windows' && opts.command[2] === this.hangView;
+        return super.run(opts);
+      }
+    }
+
+    it('hungListOnOldViewIsEndedOnReattachSoNewSelectDoesNotWaitForTimeout', async () => {
+      // 제한 시간은 기본(30초)으로 둔다 — 다시 붙기만으로 옛 조회가 끝나야 하고 시간 초과에 기대면 이 시험이 시간 안에 못 끝난다
+      const exec = new HangOldViewList();
+      exec.panesOut = '%1\tWP\t1\n';
+      const { socket } = await open(exec);
+      const oldList = exec.runs.find((r) => r.command[1] === 'windows' && r.command[2] === 's-1-1')!;
+      expect(oldList.closed).toBe(false);
+      // 입력 허용을 바꿔 다시 붙는다(붙잡힘) — 붙는 중 다른 창을 골라 붙은 뒤 select 가 돌게 한다
+      socket.text({ type: 'input', enabled: true });
+      await tick(0);
+      socket.text({ type: 'window', index: 1 });
+      await tick(0);
+      // 다시 붙기 시작과 함께 옛 세대의 멈춘 조회를 닫는다
+      expect(oldList.closed).toBe(true);
+      exec.pending.forEach((r) => r());
+      await tick(20);
+      expect(controlOrder(exec)).toEqual(['select s-1-2 1']);
+      socket.remoteClose();
+    });
+
+    it('listRacingReattachDropsItsStaleResultAndSendsFreshFramesAfterIt', async () => {
+      const exec = new HangOldViewList();
+      exec.windowsOut = '0\tOLD\t240\t60\t1\n';
+      exec.panesOut = '%1\tOLD\t1\n';
+      const { socket } = await open(exec);
+      socket.text({ type: 'input', enabled: true });
+      await tick(0);
+      // 다시 붙은 뒤의 새 보기 세션은 다른 창 목록을 돌려준다
+      exec.windowsOut = '0\tNEW\t240\t60\t0\n1\tNEW2\t240\t60\t1\n';
+      exec.panesOut = '%7\tNEW\t1\n';
+      exec.pending.forEach((r) => r());
+      await tick(20);
+      // 옛 조회의 결과(빈 출력·옛 목록)는 버렸고, 다시 붙은 뒤 새 목록이 한 번 나갔다
+      const windows = socket.json().filter((j) => j.type === 'windows');
+      expect(windows).toHaveLength(1);
+      expect(windows[0].items.map((w: { name: string }) => w.name)).toEqual(['NEW', 'NEW2']);
+      const panes = socket.json().filter((j) => j.type === 'panes');
+      expect(panes).toEqual([{ type: 'panes', window: 1, items: [{ id: '%7', key: 'NEW', active: true }] }]);
+      socket.remoteClose();
+    });
   });
 
   it('periodicPollSendsPanesOnlyWhenChanged', async () => {
