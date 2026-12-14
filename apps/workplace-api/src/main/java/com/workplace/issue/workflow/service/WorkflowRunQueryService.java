@@ -33,6 +33,9 @@ import com.workplace.issue.workflow.repository.WorkflowVersionRow;
 import com.workplace.project.dto.ProjectRow;
 import com.workplace.project.repository.ProjectRepository;
 import com.workplace.project.service.ProjectAccessGuard;
+import com.workplace.user.dto.UserKind;
+import com.workplace.user.dto.UserResponse;
+import com.workplace.user.repository.UserRepository;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.LinkedHashSet;
@@ -84,6 +87,8 @@ public class WorkflowRunQueryService {
   private final ObjectMapper objectMapper;
   // 질문 첫 줄의 멘션 토큰(<@id>)을 @이름으로 바꾸는 데 쓴다(WP-2093 — AgentWorkReportService 의 note 첫 줄과 같은 변환).
   private final UserMentionHydrator mentionHydrator;
+  // nodeType 생략 시 호출자 종류(AI/사람)로 기본 노드 종류를 가르려고 읽는다(WP-2814).
+  private final UserRepository userRepository;
 
   /** 내 차례 응답 상한(WP-1991) — 오래 기다린 순으로 이만큼만 준다. */
   public static final int MY_TURNS_MAX = 200;
@@ -317,19 +322,21 @@ public class WorkflowRunQueryService {
 
   /**
    * 내 차례(WP-1991) — 모든 프로젝트에서 내가 담당인 활성 사람 노드(human_task), 오래 기다린 순 최대 {@link #MY_TURNS_MAX}. 읽을 수
-   * 없는 프로젝트는 빼고(에러 없이), 노드 종류·이름은 실행이 고정한 버전 모델로 판정한다. 사람 요약은 한 번에 읽는다.
+   * 없는 프로젝트는 빼고(에러 없이), 노드 종류·이름은 실행이 고정한 버전 모델로 판정한다. 사람 요약은 한 번에 읽는다. 호출자 종류와 무관하게 늘 사람 노드다(호출자
+   * 종류별 기본값은 3인자 오버로드).
    */
   public List<MyWorkflowTurn> myTurns(long callerId) {
     return myTurns(callerId, NodeTypes.HUMAN_TASK, null);
   }
 
   /**
-   * 내 차례를 노드 종류·프로젝트로 좁혀 읽는다(WP-2255). {@code nodeType} 은 human_task(기본)·agent_task 만 받고 그 밖은 400
-   * 이다. agent_task 는 내가 지금 노드 담당(node_run 담당)인 활성 AI 노드를 이슈 담당과 무관하게 돌려준다. {@code projectKey} 가 비어
-   * 있지 않으면 그 프로젝트만. 판정·권한·정렬은 사람 노드와 같은 코드를 쓴다.
+   * 내 차례를 노드 종류·프로젝트로 좁혀 읽는다(WP-2255). {@code nodeType} 은 human_task·agent_task 만 받고 그 밖은 400 이다.
+   * 생략(null·빈 값)하면 호출자가 AI 면 agent_task, 사람이면 human_task 가 기본이다(WP-2814 — AI 가 인자 없이 불러도 자기 노드가
+   * 나오게). 명시한 값은 호출자 종류와 무관하게 그대로 쓴다. agent_task 는 내가 지금 노드 담당(node_run 담당)인 활성 AI 노드를 이슈 담당과 무관하게
+   * 돌려준다. {@code projectKey} 가 비어 있지 않으면 그 프로젝트만. 판정·권한·정렬은 사람 노드와 같은 코드를 쓴다.
    */
   public List<MyWorkflowTurn> myTurns(long callerId, String nodeType, String projectKey) {
-    String type = nodeType == null || nodeType.isBlank() ? NodeTypes.HUMAN_TASK : nodeType;
+    String type = nodeType == null || nodeType.isBlank() ? defaultNodeType(callerId) : nodeType;
     if (!NodeTypes.HUMAN_TASK.equals(type) && !NodeTypes.AGENT_TASK.equals(type)) {
       throw WorkflowException.invalidNodeType();
     }
@@ -397,6 +404,17 @@ public class WorkflowRunQueryService {
               t.model().nodes().get(r.nodeKey()).returnTo() != null));
     }
     return List.copyOf(out);
+  }
+
+  /** nodeType 생략 시 기본 — 호출자가 AI(AGENT)면 agent_task, 그 밖(사람·조회 불가)은 human_task. */
+  private String defaultNodeType(long callerId) {
+    boolean agent =
+        userRepository
+            .findById(callerId)
+            .map(UserResponse::kind)
+            .filter(UserKind::isAgent)
+            .isPresent();
+    return agent ? NodeTypes.AGENT_TASK : NodeTypes.HUMAN_TASK;
   }
 
   /**

@@ -297,6 +297,37 @@ class MyWorkflowTurnsApiTest extends IntegrationTestBase {
   }
 
   @Test
+  @DisplayName("AI 호출자가 nodeType 없이 부르면 자기 AI 노드만 준다 — 사람 노드는 없다(WP-2814)")
+  void myTurns_agentCaller_defaultsToAgentNodes() {
+    long agent = agentMember();
+    Instant t = Instant.now().minus(1, ChronoUnit.HOURS);
+    long agentRun = seedRun(keyA, wfA, "RUNNING", "dev", agent, t);
+    seedRun(keyA, wfA, "WAITING", "confirm", agent, t.plusSeconds(60));
+
+    JsonNode items = ok(get(API + "/me/workflow-turns"), agent).get("items");
+
+    assertThat(items).hasSize(1);
+    assertThat(items.get(0).get("runId").asLong()).isEqualTo(agentRun);
+    assertThat(items.get(0).get("nodeKey").asString()).isEqualTo("dev");
+  }
+
+  @Test
+  @DisplayName("AI 호출자가 nodeType=human_task 를 명시하면 그대로 사람 노드만 준다(WP-2814)")
+  void myTurns_agentCaller_explicitHumanTask() {
+    long agent = agentMember();
+    Instant t = Instant.now().minus(1, ChronoUnit.HOURS);
+    seedRun(keyA, wfA, "RUNNING", "dev", agent, t);
+    long humanRun = seedRun(keyA, wfA, "WAITING", "confirm", agent, t.plusSeconds(60));
+
+    JsonNode items =
+        ok(get(API + "/me/workflow-turns").param("nodeType", "human_task"), agent).get("items");
+
+    assertThat(items).hasSize(1);
+    assertThat(items.get(0).get("runId").asLong()).isEqualTo(humanRun);
+    assertThat(items.get(0).get("nodeKey").asString()).isEqualTo("confirm");
+  }
+
+  @Test
   @DisplayName("projectKey 를 주면 그 프로젝트의 차례만 준다(WP-2255)")
   void myTurns_projectKeyFilter() {
     Instant t = Instant.now().minus(1, ChronoUnit.HOURS);
@@ -395,6 +426,16 @@ class MyWorkflowTurnsApiTest extends IntegrationTestBase {
   private long human() {
     long id = withMembership(TestFixtures.createHuman(dsl));
     TestFixtures.grantRole(dsl, id, "USER");
+    return id;
+  }
+
+  /** AI(AGENT) 사용자를 테넌트에 넣고 두 프로젝트의 구성원으로 추가한다 — 읽기 판정을 통과해야 차례가 나온다. */
+  private long agentMember() {
+    long id = withMembership(TestFixtures.createAgentNoToken(dsl));
+    TestFixtures.grantRole(dsl, id, "USER");
+    for (String k : List.of(keyA, keyB)) {
+      projectService.addMember(pm, k, new AddMemberRequest(id, "MEMBER"));
+    }
     return id;
   }
 

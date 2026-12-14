@@ -1416,7 +1416,7 @@ export interface WorkflowToolClient {
   migrateWorkflowRuns(workflowId: number, body: MigrateWorkflowRunsBody): Promise<WorkflowRunsMigrateResult>;
   /** POST /issues/{id}/workflow/reassign — 진행 중 노드의 담당 바꾸기(WP-2242). 새 실행 뷰를 돌려준다. */
   reassignIssueWorkflow(issueKey: string, body: ReassignWorkflowBody): Promise<IssueWorkflowViewRow>;
-  /** GET /me/workflow-turns?nodeType&projectKey — 내가 담당인 활성 노드(기본 사람 노드, agent_task 면 AI 노드). 응답의 items 를 돌려준다. */
+  /** GET /me/workflow-turns?nodeType&projectKey — 내가 담당인 활성 노드(nodeType 을 생략하면 호출자가 AI 일 때 AI 노드, 사람일 때 사람 노드 — WP-2814). 응답의 items 를 돌려준다. */
   listMyWorkflowTurns(params: { nodeType?: 'human_task' | 'agent_task'; projectKey?: string }): Promise<MyWorkflowTurnRow[]>;
   /** GET /projects/{pid}/workflows — 프로젝트 키 → id 는 getProject 로 얻는다. */
   listWorkflows(projectKey: string): Promise<WorkflowSummaryRow[]>;
