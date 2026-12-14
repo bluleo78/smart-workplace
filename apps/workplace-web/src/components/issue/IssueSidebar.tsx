@@ -269,9 +269,13 @@ export function IssueSidebar({ compact = false }: { compact?: boolean }) {
                 data-testid="sidebar-create-project"
                 aria-label="새 프로젝트"
                 onClick={() => setCreateOpen(true)}
+                // 넓은 분기: 히트 영역을 32×32 로 넓힌다(디자인 시스템 10장 §I 최소 32px, WP-2842).
+                // 음수 여백(-my-1 -mr-1)으로 머리 줄 높이 24px 와 ＋ 아이콘 자리는 예전(p-1)과 같게 둔다.
                 className={cn(
                   'text-muted-foreground hover:text-foreground',
-                  compact ? 'flex w-full justify-center rounded-md py-2 hover:bg-accent/50' : 'p-1',
+                  compact
+                    ? 'flex w-full justify-center rounded-md py-2 hover:bg-accent/50'
+                    : '-my-1 -mr-1 inline-flex size-8 items-center justify-center rounded-md hover:bg-accent/50',
                 )}
               >
                 <Plus className="h-4 w-4" />
