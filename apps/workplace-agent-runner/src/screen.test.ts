@@ -703,7 +703,7 @@ describe('openScreen', () => {
     it('listWhoseWindowsTimesOutSendsNoFramesAndCarriesForceToTheNextRound', async () => {
       const exec = new FakeExec();
       exec.panesOut = '%1\tWP\t1\n';
-      const { socket } = await open(exec, 'agent-7', true, { controlStepTimeoutMs: 20, windowsIntervalMs: 200 });
+      const { socket } = await open(exec, 'agent-7', true, { controlStepTimeoutMs: 20, listStepTimeoutMs: 20, windowsIntervalMs: 200 });
       const frames = () => socket.json().filter((j) => j.type === 'windows' || j.type === 'panes');
       const before = frames().length;
       // 칸을 고른 뒤의(force) 조회는 windows 가 끝나지 않고 출력도 없다 — 시간 초과로 끝난다
@@ -725,7 +725,7 @@ describe('openScreen', () => {
     it('listWhosePanesTimesOutStillSendsTheFinishedWindows', async () => {
       const exec = new FakeExec();
       exec.panesOut = '%1\tWP\t1\n';
-      const { socket } = await open(exec, 'agent-7', true, { controlStepTimeoutMs: 20 });
+      const { socket } = await open(exec, 'agent-7', true, { controlStepTimeoutMs: 20, listStepTimeoutMs: 20 });
       const panesBefore = socket.json().filter((j) => j.type === 'panes').length;
       exec.hangPanes = true;
       exec.windowsOut = '0\tWP\t240\t60\t0\n1\tevents\t240\t60\t1\n';
@@ -751,7 +751,7 @@ describe('openScreen', () => {
     it('panesTimeoutAfterAPickCarriesThePanesForceToTheNextRound', async () => {
       const exec = new FakeExec();
       exec.panesOut = '%1\tWP\t1\n';
-      const { socket } = await open(exec, 'agent-7', true, { controlStepTimeoutMs: 20, windowsIntervalMs: 200 });
+      const { socket } = await open(exec, 'agent-7', true, { controlStepTimeoutMs: 20, listStepTimeoutMs: 20, windowsIntervalMs: 200 });
       const panesCount = () => socket.json().filter((j) => j.type === 'panes').length;
       const before = panesCount();
       exec.hangPanes = true;
@@ -785,13 +785,46 @@ describe('openScreen', () => {
       const exec = new FakeExec();
       exec.hangWindows = true;
       exec.panesOut = '%1\tWP\t1\n';
-      const { socket } = await open(exec, 'agent-7', true, { controlStepTimeoutMs: 20 });
+      const { socket } = await open(exec, 'agent-7', true, { controlStepTimeoutMs: 20, listStepTimeoutMs: 20 });
       socket.text({ type: 'pane', id: '%1' });
       await tick(0);
       expect(controlOrder(exec)).toEqual([]);
       await tick(60);
       expect(controlOrder(exec)).toEqual(['pane s-1-1 %1']);
       expect(exec.runs.find((r) => r.command[1] === 'windows')?.closed).toBe(true);
+      socket.remoteClose();
+    });
+
+    // WP-2843 — 목록 조회는 고르기(기본 30초)보다 짧은 자기 제한 시간으로 끝난다. 고르기 제한 시간은 기본으로 두고 목록 것만 줄여,
+    // 끝나지 않는 windows 조회 뒤에도 다음 주기 새로 고침이 돌아 목록을 보내는지 본다(완료 기준).
+    it('hungWindowsListEndsOnTheListTimeoutAndTheNextRefreshSendsTheList', async () => {
+      const exec = new FakeExec();
+      exec.hangWindows = true;
+      const { socket } = await open(exec, 'agent-7', true, { listStepTimeoutMs: 20, windowsIntervalMs: 100 });
+      const windowsFrames = () => socket.json().filter((j) => j.type === 'windows');
+      await tick(60);
+      // 첫 조회는 목록 제한 시간으로 닫혔고, 못 읽은 회차라 빈 목록을 보내지 않았다
+      expect(exec.runs.find((r) => r.command[1] === 'windows')?.closed).toBe(true);
+      expect(windowsFrames()).toEqual([]);
+      exec.hangWindows = false;
+      await tick(150);
+      // 다음 주기 조회가 돌아 목록을 보냈다(잠금이 풀렸다)
+      expect(windowsFrames().some((j) => j.items.length === 2)).toBe(true);
+      socket.remoteClose();
+    });
+
+    it('hungPanesListEndsOnTheListTimeoutAndTheNextRefreshSendsThePanes', async () => {
+      const exec = new FakeExec();
+      exec.panesOut = '%1\tWP\t1\n';
+      exec.hangPanes = true;
+      const { socket } = await open(exec, 'agent-7', true, { listStepTimeoutMs: 20, windowsIntervalMs: 100 });
+      const panesFrames = () => socket.json().filter((j) => j.type === 'panes');
+      await tick(60);
+      expect(exec.runs.find((r) => r.command[1] === 'panes')?.closed).toBe(true);
+      expect(panesFrames()).toEqual([]);
+      exec.hangPanes = false;
+      await tick(150);
+      expect(panesFrames()).toEqual([{ type: 'panes', window: 0, items: [{ id: '%1', key: 'WP', active: true }] }]);
       socket.remoteClose();
     });
 
