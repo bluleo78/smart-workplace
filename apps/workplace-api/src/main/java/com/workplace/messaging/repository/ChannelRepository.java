@@ -15,6 +15,7 @@ import com.workplace.messaging.dto.DmResponse;
 import java.time.OffsetDateTime;
 import java.util.Comparator;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 import lombok.RequiredArgsConstructor;
@@ -29,6 +30,12 @@ import org.springframework.stereotype.Repository;
 @Repository
 @RequiredArgsConstructor
 public class ChannelRepository {
+
+  /**
+   * 채널 이름 잠금 전용 classId(WP-2820) — 2-인자 pg_advisory_xact_lock(classId, hash). 다른 잠금 classId 와 겹치지
+   * 않는 값.
+   */
+  private static final int CHANNEL_NAME_LOCK_CLASS = 2820;
 
   private final DSLContext dsl;
 
@@ -51,6 +58,21 @@ public class ChannelRepository {
   /** 채널 존재 여부 확인. */
   public boolean exists(long channelId) {
     return dsl.fetchExists(dsl.selectOne().from(CHANNEL).where(CHANNEL.ID.eq(channelId)));
+  }
+
+  /**
+   * 같은 이름 채널 만들기를 차례로 세우는 잠금(WP-2820, 트랜잭션 종료 시 해제) — 위키 {@code
+   * WikiSpaceRepository#lockTeamSpaceName} 과 같은 방식. 이름 검사({@link #existsVisibleChannelName})와 저장
+   * 사이가 벌어져 있어 동시 요청이 모두 「없음」으로 읽고 함께 저장하는 TOCTOU 가 생긴다. 공개 채널은 DB 인덱스(V191)가 막지만 비공개는 사람마다 볼 수 있는
+   * 범위가 달라 인덱스로 걸 수 없어 같은 이름이 여러 개 만들어졌다. 키는 검사와 같은 다듬은·대소문자 무시 이름이고, classId 는 기존
+   * 잠금(55·358·772·7720 등)과 겹치지 않게 2820. hashtext 충돌은 서로 다른 이름이 잠깐 줄 서는 것뿐이라 정합성에는 영향이 없다.
+   */
+  public void lockChannelName(String name) {
+    dsl.execute(
+        "SELECT pg_advisory_xact_lock(?, hashtext(?))",
+        CHANNEL_NAME_LOCK_CLASS,
+        // 기기 언어(예: 터키어 I/İ)에 따라 키가 갈리지 않게 Locale.ROOT 로 소문자화한다.
+        name.strip().toLowerCase(Locale.ROOT));
   }
 
   /**

@@ -72,7 +72,8 @@ public class ChannelService {
   @Transactional
   public ChannelResponse create(long callerId, String rawName, String visibility) {
     String name = normalizeName(rawName);
-    if (channelRepo.existsVisibleChannelName(name, callerId, null)) {
+    // 같은 이름 동시 생성이 검사와 저장 사이에 끼어들지 못하게 이름별로 줄 세운다(WP-2820).
+    if (isNameTaken(name, callerId, null)) {
       throw new ChannelNameDuplicatedException(name);
     }
     String vis = normalizeVisibility(visibility);
@@ -181,7 +182,8 @@ public class ChannelService {
       // 겹친 채널에 「새 이름으로 보관 해제」 창을 띄우는데 그 창은 「보관된 채널만」으로 거절돼 막다른 길이 된다(WP-1149).
       if (!channelRepo.isArchived(channelId)) return;
       String current = channelRepo.findName(channelId).orElse("");
-      if (channelRepo.existsVisibleChannelName(current, callerId, channelId)) {
+      // 같은 이름으로 동시에 해제·개명·생성하는 요청과 검사~해제 사이를 줄 세운다(WP-2820).
+      if (isNameTaken(current, callerId, channelId)) {
         throw new ChannelUnarchiveNameTakenException();
       }
     }
@@ -217,11 +219,21 @@ public class ChannelService {
    * 호출처가 한다.
    */
   private void applyRename(long callerId, long channelId, String name) {
-    if (channelRepo.existsVisibleChannelName(name, callerId, channelId)) {
+    if (isNameTaken(name, callerId, channelId)) {
       throw new ChannelNameDuplicatedException(name);
     }
     channelRepo.rename(channelId, name);
     publisher.publishEvent(new ChannelRenamedEvent(channelId, name, Instant.now()));
+  }
+
+  /**
+   * 이름 겹침 검사(#688·WP-590) — 그 이름의 잠금을 먼저 잡고 견준다(WP-2820). 검사와 그 뒤 저장 사이에 같은 이름 요청이 끼면 둘 다 「없음」으로 읽어
+   * 같은 이름 채널이 여러 개 생기므로, 잠금 없이 검사하는 경로가 생기지 않게 둘을 이 한 곳에 묶는다. 잠금은 트랜잭션이 끝날 때 풀리므로 호출처는 같은 트랜잭션에서
+   * 저장까지 마쳐야 한다. excludeId 는 이름을 바꾸는 채널 자신(생성은 null).
+   */
+  private boolean isNameTaken(String name, long callerId, Long excludeId) {
+    channelRepo.lockChannelName(name);
+    return channelRepo.existsVisibleChannelName(name, callerId, excludeId);
   }
 
   /** 채널 자체 변경(updated) 발행 — 공개 여부는 현재 상세 조회로 판단한다. */
