@@ -12,6 +12,7 @@ import com.workplace.calendar.dto.NoteKey;
 import com.workplace.calendar.dto.OnlineMeeting;
 import com.workplace.calendar.exception.CalendarEventConflictException;
 import com.workplace.calendar.exception.CalendarEventNotFoundException;
+import com.workplace.calendar.exception.CalendarNotFoundException;
 import com.workplace.calendar.exception.EventNotOrganizerException;
 import com.workplace.calendar.exception.ExternalCalendarWriteException;
 import com.workplace.calendar.exception.ExternalCalendarWriteInTransactionException;
@@ -223,7 +224,18 @@ public class CalendarEventService {
     final String extId = externalId;
     CalendarEventResponse created =
         txTemplate.execute(
-            s -> doCreateLocal(callerId, target.calendarId(), req, extId, notifyAttendees));
+            s -> {
+              long calendarId = target.calendarId();
+              // WP-2821: 요청이 캘린더를 고르지 않았다면(기본·선호 캘린더, WP-2169) 그 캘린더가 ①과 ③ 사이에 삭제됐을 수 있다 — 404 대신
+              // 삭제된 선호 캘린더처럼 Works 캘린더로 다시 해석한다. Graph 로 이미 만든 외부 일정은 대상이 바뀌면 안 되므로 로컬 대상일 때만이다.
+              if (req.calendarId() == null
+                  && !target.externalWritable()
+                  && !calendarService.tryLockCalendarForEventWrite(callerId, calendarId)) {
+                calendarId =
+                    reresolveLocalCreateTarget(callerId, req, allowExternalDefault, calendarId);
+              }
+              return doCreateLocal(callerId, calendarId, req, extId, notifyAttendees);
+            });
     // ④ M365 일정의 태그(WP-801) — Outlook 범주 써 넣기는 Graph 를 거쳐 tx 밖에서 한다.
     if (extId == null || !hasNewTags(req)) return created;
     try {
@@ -235,6 +247,20 @@ public class CalendarEventService {
       log.warn("새 M365 일정의 Outlook 범주 써 넣기 실패 — 태그 없이 둔다. eventId={}", created.id(), e);
       return txTemplate.execute(s -> get(callerId, created.id()));
     }
+  }
+
+  /**
+   * 생략된 캘린더가 삭제돼 다시 해석한다(WP-2821) — 같은 해석(resolveTargetCalendarId)을 한 번 더 하되, 결과가 평범한 로컬 캘린더가 아니면
+   * (없거나 외부 동기화 캘린더) 이미 정해진 로컬 저장 경로를 바꾸지 않고 원래의 404 를 낸다. 호출자 트랜잭션
+   * 안(allowExternalDefault=false)에서도 예외 없이 된다 — 잠금 실패를 예외로 흘리지 않고 boolean 으로 받았기 때문이다.
+   */
+  private long reresolveLocalCreateTarget(
+      long callerId, CalendarEventRequest req, boolean allowExternalDefault, long deletedId) {
+    Long resolved = resolveTargetCalendarId(callerId, req, allowExternalDefault, true);
+    if (resolved == null || calendarRepo.isExternal(resolved)) {
+      throw new CalendarNotFoundException(deletedId);
+    }
+    return resolved;
   }
 
   /** 새 일정 요청에 붙일 태그가 있는가 — 빈 목록은 뗄 것도 없는 새 일정이라 아무것도 하지 않는다. */
@@ -269,6 +295,9 @@ public class CalendarEventService {
       CalendarEventRequest req,
       String externalId,
       boolean notifyAttendees) {
+    // WP-2821: insert 전에 대상 캘린더 행을 KEY SHARE 로 잠가 캘린더 삭제(FOR UPDATE)와 직렬화한다. 삭제가 먼저면 404,
+    // 생성이 먼저면 삭제가 기다렸다가 이 일정도 기본 캘린더로 옮긴다. 잠금은 이 tx 커밋까지 유지된다.
+    calendarService.lockCalendarForEventWrite(callerId, calendarId);
     long id =
         (externalId == null)
             ? repo.insert(callerId, calendarId, req)
@@ -1189,7 +1218,11 @@ public class CalendarEventService {
                 // 행을 잠근 뒤 external_id 를 다시 본다(WP-2155) — 사전검증 뒤 같은 일정이 이미 연결됐으면
                 // (동시 저장·버전 없는 AI/MCP 재요청) 덮어쓰면 앞서 만든 Outlook 일정이 고아가 된다. 409 로 끝내고
                 // 방금 만든 쪽은 아래에서 지운다. 전환 대상은 override 가 아닌 단일 일정이라 자기 행만 잠근다
-                // (lockSeriesFor 와 같은 순서).
+                // (lockSeriesFor 와 같은 순서). 대상 캘린더는 일정 행보다 먼저 잠근다 — 캘린더 → 일정 행이 삭제와 같은 순서다(WP-2821).
+                // 잠그는 캘린더는 아래 doUpdateLocal 이 잠글 것과 같다(요청이 지정한 캘린더) — 그쪽은 이미 쥔 잠금이라 기다리지 않는다.
+                if (req.calendarId() != null) {
+                  calendarService.lockCalendarForEventWrite(callerId, req.calendarId());
+                }
                 repo.lockForUpdate(id);
                 var ref =
                     repo.findExternalRef(id)
@@ -1250,6 +1283,9 @@ public class CalendarEventService {
       EditScope scope,
       OffsetDateTime occurrenceDate,
       OffsetDateTime expectedUpdatedAt) {
+    // WP-2821: 잠금 순서는 캘린더 삭제와 같게 캘린더 → 일정 행이다(삭제는 캘린더 FOR UPDATE 뒤 소속 일정 행을 잠근다). 일정 행을 먼저 잠그고
+    // 아래 resolveCalendarId 에서 캘린더를 잠그면 삭제와 서로 역순으로 기다려 교착(40P01)이 난다. 그래서 행 잠금 전에 캘린더를 먼저 잡는다.
+    Long preLockedCalendarId = lockCalendarBeforeEventRow(callerId, id, req, scope);
     CalendarEventResponse target =
         lockAndRecheckOccurrence(
                 callerId,
@@ -1258,6 +1294,7 @@ public class CalendarEventService {
                 occurrenceDate,
                 isMovingShiftRequest(scope, occurrenceDate, req))
             .target();
+    requirePreLockedCalendar(req, scope, target, preLockedCalendarId);
     // 로컬 일정의 버전 비교는 여기 한 곳뿐이다 — 잠금 아래에서 보므로 거의 동시에 들어온 두 저장 중 뒤의 것은 앞 저장이 올린
     // updatedAt 을 읽고 막힌다(WP-1920).
     requireVersion(callerId, target, occurrenceDate, expectedUpdatedAt);
@@ -2462,6 +2499,50 @@ public class CalendarEventService {
   }
 
   /**
+   * 일정 수정이 나중에 resolveCalendarId 로 잠글 캘린더를, 일정 행을 잠그기 전에 미리 잠근다(WP-2821). 대상은 resolveCalendarId 가
+   * 받을 값과 같다 — 요청이 calendarId 를 주면 그 캘린더, 아니면 반복 일정의 THIS·THIS_AND_FOLLOWING 수정에서 시리즈 마스터의 현재
+   * 캘린더(override 행이 새로 생기거나 새 마스터가 같은 캘린더에 들어간다). 그 밖의 수정은 캘린더를 다시 정하지 않으므로 잠그지 않는다(외부 캘린더 일정 수정이
+   * 거짓 404 가 되지 않게). 잠금 없는 사전 조회로 정하므로, 일정이 없으면 건너뛰어 기존 코드가 늘 하던 404 를 내게 한다. 사전 조회와 행 잠금 사이에 대상이
+   * 바뀌면 행 잠금 뒤 {@link #requirePreLockedCalendar} 가 409 로 끝낸다 — 새 캘린더를 행 잠금 뒤에 잠그면 삭제와 역순이 된다.
+   *
+   * @return 잠근 캘린더 id, 잠그지 않았으면 null
+   */
+  private Long lockCalendarBeforeEventRow(
+      long callerId, long id, CalendarEventRequest req, EditScope scope) {
+    Long calendarId = req.calendarId();
+    if (calendarId == null) {
+      Optional<CalendarEventResponse> current = repo.findById(callerId, id);
+      if (current.isEmpty()) return null;
+      if (!inheritsCalendar(current.get(), scope)) return null;
+      calendarId = current.get().calendarId();
+      // 상속한 캘린더는 사용자가 고른 게 아니다 — 그 캘린더 삭제가 먼저 끝났으면 404 대신 마스터가 옮겨 간 현재 캘린더(기본 캘린더)를 다시 읽어
+      // 잠근다. 요청이 직접 지정한 캘린더는 아래에서 그대로 404 가 된다.
+      if (calendarService.tryLockCalendarForEventWrite(callerId, calendarId)) return calendarId;
+      Optional<CalendarEventResponse> reread = repo.findById(callerId, id);
+      if (reread.isEmpty()) return null;
+      calendarId = reread.get().calendarId();
+    }
+    calendarService.lockCalendarForEventWrite(callerId, calendarId);
+    return calendarId;
+  }
+
+  /** 수정이 일정의 현재 캘린더를 이어받아 새 행을 만드는가 — 반복 일정의 THIS·THIS_AND_FOLLOWING(오버라이드·새 마스터). */
+  private static boolean inheritsCalendar(CalendarEventResponse event, EditScope scope) {
+    return event.recurrenceRule() != null && scope != EditScope.ALL;
+  }
+
+  /**
+   * 행 잠금 뒤 다시 본 일정이 미리 잠근 캘린더와 같은 캘린더를 쓰는지 확인한다(WP-2821). 사전 조회와 행 잠금 사이에 다른 수정이 일정을 옮기거나 반복으로 바꿨으면
+   * resolveCalendarId 가 새 캘린더를 행 잠금 뒤에 잠가 삭제와 교착할 수 있으므로, 그 전에 409(다시 불러와 저장)로 끝낸다.
+   */
+  private static void requirePreLockedCalendar(
+      CalendarEventRequest req, EditScope scope, CalendarEventResponse target, Long locked) {
+    if (req.calendarId() != null) return; // 요청이 지정한 캘린더는 이미 그대로 잠갔다
+    Long needed = inheritsCalendar(target, scope) ? target.calendarId() : null;
+    if (needed != null && !needed.equals(locked)) throw new CalendarEventConflictException();
+  }
+
+  /**
    * 원본 행을 잠그고 다시 읽어 회차 식별자를 재검증한 뒤 돌려준다 — 로컬 수정·삭제의 쓰기 tx 첫 단계(WP-761).
    *
    * <p>사전검증(checkUpdatable/validateDeletable)은 잠금 없이 별도 tx 에서 돌아, 같은 회차를 동시에 나누거나 지우는 요청이 모두 통과했다.
@@ -2592,6 +2673,8 @@ public class CalendarEventService {
     if (calendarId == null) {
       return calendarService.ensureDefault(callerId);
     }
+    // WP-2821: 이동·새 마스터 insert 직전에 행을 잠가 캘린더 삭제와 직렬화한다(없으면 404). 호출 경로 모두 쓰기 tx 안이다.
+    calendarService.lockCalendarForEventWrite(callerId, calendarId);
     calendarService.requireWritableCalendar(callerId, calendarId);
     return calendarId;
   }

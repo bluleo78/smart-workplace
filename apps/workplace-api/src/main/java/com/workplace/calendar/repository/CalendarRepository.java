@@ -12,6 +12,8 @@ import lombok.RequiredArgsConstructor;
 import org.jooq.Condition;
 import org.jooq.DSLContext;
 import org.jooq.Record;
+import org.jooq.Record1;
+import org.jooq.SelectConditionStep;
 import org.jooq.impl.DSL;
 import org.springframework.stereotype.Repository;
 
@@ -96,10 +98,28 @@ public class CalendarRepository {
 
   /** 소유자 id(권한 검증용). */
   public Optional<Long> findOwnerId(long id) {
-    return dsl.select(CALENDAR.OWNER_ID)
-        .from(CALENDAR)
-        .where(CALENDAR.ID.eq(id))
-        .fetchOptional(CALENDAR.OWNER_ID);
+    return ownerIdOf(id).fetchOptional(CALENDAR.OWNER_ID);
+  }
+
+  /** 캘린더 하나의 소유자 id 조회 — 잠금 없는 읽기와 두 잠금 읽기가 같은 쿼리를 쓴다. */
+  private SelectConditionStep<Record1<Long>> ownerIdOf(long id) {
+    return dsl.select(CALENDAR.OWNER_ID).from(CALENDAR).where(CALENDAR.ID.eq(id));
+  }
+
+  /**
+   * 소유자 id 를 읽으며 캘린더 행을 쓰기 잠금(FOR UPDATE)한다 — 캘린더 삭제용(WP-2821). 삭제는 일정을 기본 캘린더로 옮긴 뒤 행을 지우는데(ON
+   * DELETE CASCADE), 이 잠금이 그 사이에 같은 캘린더로 들어오는 일정 쓰기({@link #lockForEventWrite})를 삭제 커밋까지 세워 둔다.
+   */
+  public Optional<Long> lockForUpdate(long id) {
+    return ownerIdOf(id).forUpdate().fetchOptional(CALENDAR.OWNER_ID);
+  }
+
+  /**
+   * 소유자 id 를 읽으며 캘린더 행을 FOR KEY SHARE 로 잠근다 — 일정 생성·이동용(WP-2821). 일정 쓰기끼리는 서로 막지 않고(KEY SHARE 는
+   * 공유), 삭제의 FOR UPDATE 와만 충돌해 삭제 중인 캘린더로 일정이 들어가 CASCADE 로 사라지는 것을 막는다.
+   */
+  public Optional<Long> lockForEventWrite(long id) {
+    return ownerIdOf(id).forKeyShare().fetchOptional(CALENDAR.OWNER_ID);
   }
 
   /** 기본 캘린더 여부. */

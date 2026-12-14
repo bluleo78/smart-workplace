@@ -16,6 +16,7 @@ import com.workplace.global.realtime.ResourceChangedEvent;
 import java.util.List;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
 /** 개인 캘린더(컨테이너) 유스케이스. 소유자 전용 CRUD + 기본 캘린더 보장(ensureDefault) + 삭제 시맨틱. */
@@ -131,6 +132,10 @@ public class CalendarService {
    */
   @Transactional
   public void delete(long callerId, long id) {
+    // WP-2821: 일정 이동 → 행 삭제(CASCADE) 사이에 같은 캘린더로 일정이 들어오면 201 받은 일정이 지워졌다. 행을 먼저 FOR UPDATE 로 잡아
+    // 일정 쓰기(lockCalendarForEventWrite)가 삭제 커밋 뒤에 404 로 끝나게 한다. 없거나 남의 것이면 404(존재 은닉).
+    // 읽기 전용·외부·기본 캘린더 거부는 잠그기 전에 판정한다 — 거부될 삭제가 행을 잠가 그 캘린더로의 일정 쓰기(메일 초대·동기화 포함)를 세우지 않게.
+    // 이 속성들은 사용자 삭제로 바뀌지 않으므로 잠금 뒤 다시 보지 않고, 존재·소유만 잠금 아래에서 다시 확인한다.
     requireOwnedCalendar(callerId, id);
     if (repo.isReadOnly(id)) throw new ReadOnlyCalendarException(id);
     if (repo.isExternal(id)) {
@@ -139,6 +144,8 @@ public class CalendarService {
     if (repo.isDefault(id)) {
       throw new DefaultCalendarDeletionException();
     }
+    long ownerId = repo.lockForUpdate(id).orElseThrow(() -> new CalendarNotFoundException(id));
+    if (ownerId != callerId) throw new CalendarNotFoundException(id);
     long defaultId = ensureDefault(callerId);
     repo.moveEventsToCalendar(id, defaultId);
     repo.delete(id);
@@ -159,6 +166,31 @@ public class CalendarService {
     // 일정만 지워지고 캘린더는 남으므로 updated (['calendar'] prefix 무효화로 일정 목록도 갱신).
     changeNotifier.calendarChanged(
         ResourceChangedEvent.OP_UPDATED, calendarId, callerId, attendeeIds, callerId);
+  }
+
+  /**
+   * 일정 쓰기(생성·이동) 직전에 대상 캘린더 행을 FOR KEY SHARE 로 잠그며 소유를 확인한다(WP-2821). 삭제 중인 캘린더면 삭제가 끝날 때까지 기다렸다가
+   * 행이 없어 404 가 된다. 반드시 일정 쓰기 트랜잭션 안에서 불러, 잠금이 일정 insert 커밋까지 유지되게 한다.
+   *
+   * <p>잠금은 호출자 트랜잭션이 끝날 때까지만 유지되므로, 트랜잭션 밖 호출은 잠금이 곧바로 풀려 의미가 없다 — MANDATORY 로 실패하게 한다. 잠금 순서는 삭제와
+   * 같게 캘린더 → 일정 행이어야 한다(일정 행을 먼저 잠근 뒤 부르면 삭제와 역순이 되어 교착).
+   */
+  @Transactional(propagation = Propagation.MANDATORY)
+  public void lockCalendarForEventWrite(long callerId, long calendarId) {
+    // 같은 클래스 안 호출이라 프록시를 거치지 않는다 — MANDATORY 는 이 메서드 진입에서 이미 확인됐다.
+    if (!tryLockCalendarForEventWrite(callerId, calendarId)) {
+      throw new CalendarNotFoundException(calendarId);
+    }
+  }
+
+  /**
+   * {@link #lockCalendarForEventWrite} 와 같되 캘린더가 없거나 남의 것이면 예외 대신 false 를 돌려준다(WP-2821). 예외가 서비스
+   * 프록시를 지나면 호출자 트랜잭션이 rollback-only 로 표시돼 같은 트랜잭션에서 다른 캘린더로 다시 시도할 수 없으므로, 요청이 캘린더를 고르지 않아 상속·선호값을
+   * 쓰는 호출이 삭제된 캘린더 대신 다시 해석할 때만 쓴다.
+   */
+  @Transactional(propagation = Propagation.MANDATORY)
+  public boolean tryLockCalendarForEventWrite(long callerId, long calendarId) {
+    return repo.lockForEventWrite(calendarId).map(ownerId -> ownerId == callerId).orElse(false);
   }
 
   /** 소유 캘린더 검증 — 미존재/비소유 모두 404(존재 은닉). 일정 chokepoint 도 사용. */
