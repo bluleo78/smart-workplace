@@ -150,6 +150,40 @@ function isPaneTabWindow(panes: AgentScreenPane[] | undefined): panes is AgentSc
 }
 
 /**
+ * 자동 칸 고르기 단계(연결마다 처음부터) — none: 아직 안 함 · fallback: 일하는 칸이 없어 첫 칸(id)만 골라 둠
+ * (seen = 서버가 그 칸을 active 로 알려 왔는지) · done: 끝(일하는 칸을 골랐거나, 관리자가 탭을 눌렀거나, 입력을 켰거나, 다른 칸으로 옮겨 갔다).
+ */
+export type AutoPickStep = { step: 'none' } | { step: 'fallback'; id: string; seen: boolean } | { step: 'done' };
+export const AUTO_PICK_START: AutoPickStep = { step: 'none' };
+export const AUTO_PICK_DONE: AutoPickStep = { step: 'done' };
+
+/**
+ * 지금 창의 칸 목록을 받을 때 자동 칸 고르기 한 걸음 — 다음 단계와 보낼 칸 id(없으면 null).
+ * 일하는 칸이 있으면 그 칸을 고르고 끝, 없으면 처음 한 번 첫 칸을 골라 둔다(fallback). fallback 에서는 일하는 칸이 처음 생길 때 한 번 다시 고른다.
+ * 다만 fallback 중 입력을 켰거나(치는 키가 다른 칸으로 가지 않게), 골라 둔 첫 칸이 active 인 것을 본 뒤 다른 칸이 active 가 되면(입력 중 tmux 키 등) 다시 고르지 않고 끝낸다.
+ * 첫 칸을 보낸 직후 아직 옛 active 를 알려 오는 목록에는 끝내지 않는다 — seen 뒤에 옮겨 갔을 때만.
+ */
+export function nextAutoPick(
+  prev: AutoPickStep,
+  panes: AgentScreenPane[] | undefined,
+  workingKeys: readonly string[],
+  input: boolean,
+): { next: AutoPickStep; paneId: string | null } {
+  if (prev.step === 'done' || !isPaneTabWindow(panes)) return { next: prev, paneId: null };
+  let next = prev;
+  if (prev.step === 'fallback') {
+    const active = panes.find((p) => p.active);
+    const seen = prev.seen || active?.id === prev.id;
+    if (input || (seen && active && active.id !== prev.id)) return { next: AUTO_PICK_DONE, paneId: null };
+    next = { ...prev, seen };
+  }
+  const working = workingKeys.map((k) => panes.find((p) => p.key === k)).find((p) => p);
+  if (working) return { next: AUTO_PICK_DONE, paneId: working.id };
+  if (prev.step === 'none') return { next: { step: 'fallback', id: panes[0].id, seen: panes[0].active }, paneId: panes[0].id };
+  return { next, paneId: null };
+}
+
+/**
  * 화면 위쪽 탭 목록 — 창 순서대로.
  * 칸 탭 창은 칸마다 탭(이름 = key, 키 없는 칸은 「칸 n」, n 은 그 창 안 1부터 위치)을 만들고,
  * 일하는 칸(workingKeys 에 key 가 있음)을 먼저 둔다(안정 정렬 — 나머지 순서는 그대로).

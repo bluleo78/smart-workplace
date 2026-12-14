@@ -25,7 +25,11 @@ import {
   activeScreenWindow,
   type AgentScreenFrame,
   type AgentScreenState,
+  AUTO_PICK_DONE,
+  AUTO_PICK_START,
+  type AutoPickStep,
   INITIAL_SCREEN_STATE,
+  nextAutoPick,
   parseScreenFrame,
   reduceScreen,
   screenSocketClosed,
@@ -90,8 +94,8 @@ export function AgentScreenDialog({
   const [host, setHost] = useState<HTMLDivElement | null>(null);
   const termRef = useRef<Terminal | null>(null);
   const socketRef = useRef<WebSocket | null>(null);
-  // 처음 일하는 칸 고르기를 이번 연결에서 이미 했는지 — 연결마다 한 번만 해야 관리자가 고른 칸이 주기로 오는 panes 에 끌려가지 않는다.
-  const pickedPaneRef = useRef(false);
+  // 이번 연결의 자동 칸 고르기 단계(nextAutoPick) — done 뒤에는 고르지 않아야 관리자가 고른 칸이 주기로 오는 panes 에 끌려가지 않는다.
+  const autoPickRef = useRef<AutoPickStep>(AUTO_PICK_START);
   // 다른 창의 칸 탭을 눌러 window 를 보낸 뒤 그 창이 지금 창이 되기를 기다리는 칸 — runner 는 exec 를 순서 없이 돌려 window·pane 을 연달아 보내면 pane 이 옛 창에서 실패할 수 있다.
   const pendingPaneRef = useRef<{ windowIndex: number; paneId: string } | null>(null);
 
@@ -104,7 +108,7 @@ export function AgentScreenDialog({
   useEffect(() => {
     if (!open || !host) return;
     let disposed = false;
-    pickedPaneRef.current = false;
+    autoPickRef.current = AUTO_PICK_START;
     pendingPaneRef.current = null;
     dispatch({ kind: 'reset' });
     const term = new Terminal({ fontSize: 13, convertEol: false, cursorBlink: false, disableStdin: false, scrollback: 0 });
@@ -167,17 +171,16 @@ export function AgentScreenDialog({
   const tabs = screenTabs(state, workingKeys);
   const selected = selectedScreenTab(tabs, state);
 
-  // 처음 일하는 칸 고르기 — 지금 창이 칸 탭 창으로 처음 확인된 때 연결마다 정확히 한 번, 일하는 칸(없으면 첫 칸)을 고른다.
+  // 자동 칸 고르기 — 지금 창의 칸 목록·일하는 칸·입력 상태가 바뀔 때마다 한 걸음(nextAutoPick). 일하는 칸(없으면 첫 칸)을 고르고,
+  // 쉬는 중에 열었으면 일하는 칸이 처음 생길 때 한 번 다시 고른다.
   // active 는 tmux 의 포커스 칸일 뿐 확대 여부가 아니라 active 여부와 상관없이 보낸다(runner 의 zoom_pane 은 다시 불러도 안전하고 한 칸 창은 확대하지 않는다).
   // 끝난 상태의 옛 칸 목록(다시 연결 직전)으로는 하지 않는다 — 새 연결의 목록을 기다린다.
   useEffect(() => {
-    if (pickedPaneRef.current || state.phase === 'ended' || !current) return;
-    const panes = state.panesByWindow[current.index];
-    if (!panes?.some((p) => p.key !== '')) return;
-    pickedPaneRef.current = true;
-    const target = workingKeys.map((k) => panes.find((p) => p.key === k)).find((p) => p) ?? panes[0];
-    if (target) send({ type: 'pane', id: target.id });
-  }, [state.phase, state.panesByWindow, current, workingKeys, send]);
+    if (state.phase === 'ended' || !current) return;
+    const { next, paneId } = nextAutoPick(autoPickRef.current, state.panesByWindow[current.index], workingKeys, state.input);
+    autoPickRef.current = next;
+    if (paneId) send({ type: 'pane', id: paneId });
+  }, [state.phase, state.panesByWindow, state.input, current, workingKeys, send]);
 
   // 대기 중인 칸 고르기 — windows 프레임으로 그 창이 지금 창이 되면 그때 pane 을 한 번 보내고 대기를 비운다.
   useEffect(() => {
@@ -189,6 +192,8 @@ export function AgentScreenDialog({
 
   /** 탭 누름 — 같은 창 칸 탭은 pane 만, 다른 창 칸 탭은 window 만 보내고 칸은 그 창이 지금 창이 된 뒤에 고른다(순서 보장), 창 탭은 창만 옮긴다. 새로 누른 탭이 이전 대기를 이긴다. */
   const selectTab = (t: ScreenTab) => {
+    // 관리자가 고른 뒤에는 자동 고르기를 멈춘다 — 일하는 칸이 나중에 생겨도, 처음 보는 창으로 옮겨도 고른 칸을 끌어가지 않는다.
+    autoPickRef.current = AUTO_PICK_DONE;
     pendingPaneRef.current = null;
     if (t.kind === 'pane') {
       if (t.windowIndex === current?.index) {
@@ -235,8 +240,9 @@ export function AgentScreenDialog({
           </div>
         </div>
 
-        {/* 탭 줄 — 칸 탭(프로젝트 키)과 창 탭(알림 등). 일하는 칸은 앞에 두고 초록 점을 붙인다. 좁으면 가로로 민다. */}
-        {tabs.length > 0 && (
+        {/* 탭 줄 — 칸 탭(프로젝트 키)과 창 탭(알림 등). 일하는 칸은 앞에 두고 초록 점을 붙인다. 좁으면 가로로 민다.
+            탭이 하나뿐이면(창 하나뿐인 옛 이미지) 누를 것이 없어 줄을 감춘다. */}
+        {tabs.length > 1 && (
           <div className={cn('flex shrink-0 gap-1 overflow-x-auto border-b px-3', HIDE_SCROLLBAR)} role="tablist" aria-label="화면">
             {tabs.map((t) => {
               const isSelected = t === selected; // selectedScreenTab 은 같은 tabs 배열의 원소를 돌려준다

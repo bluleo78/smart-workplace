@@ -2,6 +2,7 @@
 // 세션을 못 열거나 끊기면 이유와 「다시 연결」이 뜨는지 본다. 터미널(xterm)은 jsdom 에서 그릴 수 없어 빈 가짜로 바꾼다.
 import { act, screen } from '@testing-library/react'
 import { http, HttpResponse } from 'msw'
+import { useEffect, useState } from 'react'
 import { describe, expect, test, vi } from 'vitest'
 
 import { renderScreen } from '@/test/renderScreen'
@@ -51,19 +52,22 @@ const session = http.post('/api/v1/admin/agents/100/screen-sessions', () =>
   HttpResponse.json({ sessionId: 's-1', ticket: 'tk 1', expiresAt: '2026-11-03T00:00:30Z' }, { status: 201 }),
 )
 
+/** 일하는 칸 키를 연 뒤에 바꿀 수 있게 상태로 든 창 — AI 가 쉬다가 일을 시작하는 경우를 setWorking 으로 흉내 낸다(WP-2827 리뷰 후속). */
+let setWorking: (keys: string[]) => void = () => {}
+// openSocket 은 연결 효과의 의존값이라 렌더마다 새 함수면 다시 연결된다 — 모듈 한 곳에 둔다.
+const openFakeSocket = (url: string) => new FakeSocket(url) as unknown as WebSocket
+function WorkingHarness({ initial }: { initial: string[] }) {
+  const [keys, setKeys] = useState(initial)
+  // 렌더 중에 모듈 변수를 바꾸지 않게 효과에서 넘긴다(react-hooks/globals).
+  useEffect(() => {
+    setWorking = setKeys
+  }, [])
+  return <AgentScreenDialog agentUserId={100} agentName="Kodi" open onOpenChange={() => {}} workingKeys={keys} openSocket={openFakeSocket} />
+}
+
 function open(handlers = [session], workingKeys: string[] = []) {
   FakeSocket.last = null
-  return renderScreen(
-    <AgentScreenDialog
-      agentUserId={100}
-      agentName="Kodi"
-      open
-      onOpenChange={() => {}}
-      workingKeys={workingKeys}
-      openSocket={(url) => new FakeSocket(url) as unknown as WebSocket}
-    />,
-    { handlers },
-  )
+  return renderScreen(<WorkingHarness initial={workingKeys} />, { handlers })
 }
 
 async function socket() {
@@ -247,6 +251,65 @@ describe('AgentScreenDialog', () => {
       expect(ws.sent).toEqual([JSON.stringify({ type: 'pane', id: '%1' })])
     })
 
+    test('쉬는 중에 열어 첫 칸을 고른 뒤 일하는 칸이 처음 생기면 그 칸으로 한 번 다시 고른다 (WP-2827 리뷰 후속)', async () => {
+      const { ws } = await attachedWithPanes([])
+      expect(paneSends(ws)).toEqual([JSON.stringify({ type: 'pane', id: '%1' })])
+      // 일하는 칸이 아직 없는 동안 주기로 오는 목록에는 첫 칸을 또 보내지 않는다
+      ws.frame({ type: 'panes', items: panesFrame })
+      expect(paneSends(ws)).toHaveLength(1)
+      act(() => setWorking(['WP']))
+      expect(paneSends(ws)).toEqual([JSON.stringify({ type: 'pane', id: '%1' }), JSON.stringify({ type: 'pane', id: '%2' })])
+      expect(screen.getByRole('tab', { name: 'WP' })).toHaveAttribute('aria-selected', 'false')
+      // 다시 고른 뒤에는 끝 — 일하는 칸이 바뀌거나 목록이 또 와도 보내지 않는다
+      act(() => setWorking(['WD']))
+      ws.frame({ type: 'panes', items: panesFrame })
+      expect(paneSends(ws)).toHaveLength(2)
+    })
+
+    test('입력을 켠 뒤에는 일하는 칸이 생겨도 칸을 옮기지 않는다 — 치는 키가 다른 칸으로 가지 않게', async () => {
+      const { ws } = await attachedWithPanes([])
+      ws.frame({ type: 'input', enabled: true, allowed: true })
+      act(() => setWorking(['WP']))
+      expect(paneSends(ws)).toEqual([JSON.stringify({ type: 'pane', id: '%1' })])
+    })
+
+    test('골라 둔 첫 칸에서 다른 칸으로 옮겨 간 뒤에는 일하는 칸이 생겨도 다시 고르지 않는다', async () => {
+      const { ws } = await attachedWithPanes([])
+      // 첫 칸(%1)이 active 인 것을 본 뒤 tmux 키로 %3 으로 옮겼다
+      ws.frame({ type: 'panes', items: [pane('%1', 'WD', false), pane('%2', 'WP', false), pane('%3', 'WX', true)] })
+      act(() => setWorking(['WP']))
+      expect(paneSends(ws)).toEqual([JSON.stringify({ type: 'pane', id: '%1' })])
+    })
+
+    test('첫 칸을 보낸 직후 아직 옛 active 를 알려 오는 목록에는 다시 고르기를 끝내지 않는다', async () => {
+      // 처음 목록에서 active 는 %2 — 첫 칸 %1 을 보냈지만 runner 가 아직 반영하지 않은 목록이 한 번 더 온다
+      const stale = [pane('%1', 'WD', false), pane('%2', 'WP', true)]
+      const { ws } = await attachedWithPanes([], stale)
+      expect(paneSends(ws)).toEqual([JSON.stringify({ type: 'pane', id: '%1' })])
+      ws.frame({ type: 'panes', items: stale })
+      // 아직 끝나지 않았다 — 일하는 칸이 생기면 그 칸으로 다시 고른다
+      act(() => setWorking(['WP']))
+      expect(paneSends(ws)).toEqual([JSON.stringify({ type: 'pane', id: '%1' }), JSON.stringify({ type: 'pane', id: '%2' })])
+    })
+
+    test('관리자가 탭을 누른 뒤에는 일하는 칸이 생겨도 자동으로 고르지 않는다', async () => {
+      const { ws, user } = await attachedWithPanes([])
+      await user.click(screen.getByRole('tab', { name: 'WP' }))
+      ws.sent.length = 0
+      act(() => setWorking(['WD']))
+      ws.frame({ type: 'panes', items: panesFrame })
+      expect(paneSends(ws)).toEqual([])
+    })
+
+    test('창 탭으로 처음 보는 창에 옮긴 뒤에도 그 창 칸을 자동으로 확대하지 않는다', async () => {
+      const { ws, user } = await attachedWithPanes([])
+      await user.click(screen.getByRole('tab', { name: '알림' }))
+      ws.sent.length = 0
+      ws.frame({ type: 'windows', items: [win(0, 'work', false), win(1, 'events', true)] })
+      ws.frame({ type: 'panes', items: [pane('%7', 'WX', false), pane('%8', 'WY', false)] })
+      expect(paneSends(ws)).toEqual([])
+    })
+
     /** 알림 창(1)으로 옮겨 간 상태 — 작업 창 칸 기억은 남아 탭이 사라지지 않는다 */
     async function inEventsWindow() {
       const ctx = await attachedWithPanes(['WP'])
@@ -302,6 +365,16 @@ describe('AgentScreenDialog', () => {
       ws.sent.length = 0
       await user.click(screen.getByRole('tab', { name: '알림' }))
       expect(ws.sent).toEqual([JSON.stringify({ type: 'window', index: 1 })])
+    })
+
+    test('탭이 하나뿐이면(창 하나뿐인 옛 이미지) 탭 줄을 감춘다', async () => {
+      open()
+      const ws = await socket()
+      ws.frame({ type: 'status', state: 'attached' })
+      ws.frame({ type: 'windows', items: [win(0, 'work', true)] })
+      expect(screen.queryByRole('tablist')).not.toBeInTheDocument()
+      ws.frame({ type: 'windows', items: [win(0, 'work', true), win(1, 'events', false)] })
+      expect(screen.getByRole('tablist')).toBeInTheDocument()
     })
   })
 })

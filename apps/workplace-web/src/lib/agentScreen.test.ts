@@ -3,8 +3,11 @@ import { describe, expect, it } from 'vitest';
 
 import {
   activeScreenWindow,
+  AUTO_PICK_DONE,
+  AUTO_PICK_START,
   canViewScreen,
   INITIAL_SCREEN_STATE,
+  nextAutoPick,
   parseScreenFrame,
   reduceScreen,
   screenSocketClosed,
@@ -200,5 +203,40 @@ describe('workingPaneKeys', () => {
   it('칸별 목록이 비면(옛 서버) agentIssueKey 하나로 고른다', () => {
     expect(workingPaneKeys({ agentIssueKey: 'WP-12', agentIssueKeys: [] })).toEqual(['WP']);
     expect(workingPaneKeys({ agentIssueKey: 'WP-12' })).toEqual(['WP']);
+  });
+});
+
+describe('nextAutoPick — 자동 칸 고르기 한 걸음 (WP-2827 리뷰 후속)', () => {
+  const pane = (id: string, key: string, active: boolean) => ({ id, key, active });
+  const two = [pane('%1', 'WD', true), pane('%2', 'WP', false)];
+
+  it('일하는 칸이 있으면 그 칸을 고르고 끝낸다', () => {
+    expect(nextAutoPick(AUTO_PICK_START, two, ['WP'], false)).toEqual({ next: AUTO_PICK_DONE, paneId: '%2' });
+  });
+
+  it('일하는 칸이 없으면 첫 칸을 골라 두고(fallback), 같은 목록에는 다시 보내지 않는다', () => {
+    const first = nextAutoPick(AUTO_PICK_START, two, [], false);
+    expect(first).toEqual({ next: { step: 'fallback', id: '%1', seen: true }, paneId: '%1' });
+    expect(nextAutoPick(first.next, two, [], false)).toEqual({ next: first.next, paneId: null });
+  });
+
+  it('fallback 에서 일하는 칸이 처음 생기면 한 번 다시 고른다', () => {
+    expect(nextAutoPick({ step: 'fallback', id: '%1', seen: true }, two, ['WP'], false)).toEqual({ next: AUTO_PICK_DONE, paneId: '%2' });
+  });
+
+  it('fallback 에서 입력을 켰으면 다시 고르지 않고 끝낸다', () => {
+    expect(nextAutoPick({ step: 'fallback', id: '%1', seen: true }, two, ['WP'], true)).toEqual({ next: AUTO_PICK_DONE, paneId: null });
+  });
+
+  it('골라 둔 칸이 active 인 것을 본 뒤 다른 칸이 active 면 끝내고, 보기 전의 옛 active 에는 끝내지 않는다', () => {
+    const moved = [pane('%1', 'WD', false), pane('%2', 'WP', true)];
+    expect(nextAutoPick({ step: 'fallback', id: '%1', seen: true }, moved, [], false)).toEqual({ next: AUTO_PICK_DONE, paneId: null });
+    expect(nextAutoPick({ step: 'fallback', id: '%1', seen: false }, moved, [], false)).toEqual({ next: { step: 'fallback', id: '%1', seen: false }, paneId: null });
+  });
+
+  it('끝났거나 칸 탭 창이 아니면(키 없는 칸뿐·목록 없음) 아무것도 하지 않는다', () => {
+    expect(nextAutoPick(AUTO_PICK_DONE, two, ['WP'], false)).toEqual({ next: AUTO_PICK_DONE, paneId: null });
+    expect(nextAutoPick(AUTO_PICK_START, [pane('%9', '', true)], [], false)).toEqual({ next: AUTO_PICK_START, paneId: null });
+    expect(nextAutoPick(AUTO_PICK_START, undefined, [], false)).toEqual({ next: AUTO_PICK_START, paneId: null });
   });
 });
