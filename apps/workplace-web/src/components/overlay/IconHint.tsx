@@ -8,12 +8,15 @@ import { useIsCoarsePointer } from '@/hooks/useIsCoarsePointer'
 
 export function IconHint({
   label,
+  srLabel,
   detail,
   children,
   'data-testid': testId,
 }: {
   /** 툴팁·팝오버에 보일 이름. */
   label: string
+  /** 화면 읽기용 짧은 이름(팝오버 대화상자 이름·툴팁이 읽히는 글). 없으면 label — 긴 label 이 두 번 읽히지 않게(WP-2836). */
+  srLabel?: string
   /** 이름 아래에 덧붙일 내용(읽음 표시의 읽은 시각·사람 목록, WP-1176). 없으면 이름만. */
   detail?: ReactNode
   /** 이름을 붙일 아이콘. */
@@ -44,7 +47,7 @@ export function IconHint({
           </button>
         </PopoverTrigger>
         {/* 팝오버 대화상자가 이름을 갖게 label 을 준다(detail 은 이름에 섞지 않는다, WP-2075). */}
-        <PopoverContent aria-label={label} className="w-auto px-3 py-1.5 text-xs">{content}</PopoverContent>
+        <PopoverContent aria-label={srLabel ?? label} className="w-auto px-3 py-1.5 text-xs">{content}</PopoverContent>
       </Popover>
     )
   }
@@ -64,7 +67,7 @@ export function IconHint({
             {children}
           </span>
         </TooltipTrigger>
-        <TooltipContent>{content}</TooltipContent>
+        <TooltipContent aria-label={srLabel}>{content}</TooltipContent>
       </Tooltip>
     </TooltipProvider>
   )
