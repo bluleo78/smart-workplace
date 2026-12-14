@@ -56,10 +56,19 @@ class FakeExec implements PodExec {
   failAttach: Error | null = null;
   /** true 면 windows 조회가 출력만 쓰고 끝나지(onExit) 않는다 — 멈춘 조회 흉내(WP-2838). */
   hangWindows = false;
+  /** true 면 panes 조회가 끝나지 않는다(WP-2838 리뷰 후속). */
+  hangPanes = false;
+  /** true 면 windows 조회가 출력 없이 오류로 끝난다 — 세션이 다시 뜨는 중 흉내(WP-2838 리뷰 후속). */
+  failWindows = false;
   async run(opts: Omit<Run, 'closed'> & { pod: string }): Promise<ExecHandle> {
     const r: Run = { ...opts, closed: false };
     this.runs.push(r);
     if (opts.command[1] === 'attach' && this.failAttach) throw this.failAttach;
+    if (opts.command[1] === 'windows' && this.failWindows) {
+      queueMicrotask(() => opts.onExit('command terminated with exit code 3'));
+      return { close: () => (r.closed = true) };
+    }
+    if (opts.command[1] === 'panes' && this.hangPanes) return { close: () => (r.closed = true) };
     if (opts.command[1] === 'windows') {
       opts.stdout.write(Buffer.from(this.windowsOut));
       if (!this.hangWindows) queueMicrotask(() => opts.onExit(null));
@@ -663,14 +672,15 @@ describe('openScreen', () => {
       socket.remoteClose();
     });
 
-    it('paneWithSameWindowSendsNoSelect', async () => {
+    it('paneWithSameWindowStillSelectsThatWindow', async () => {
+      // 같은 창이어도 select 를 다시 건다(WP-2838 리뷰 후속 — 기억과 실제 창이 어긋났을 때 바로잡게)
       const exec = new FakeExec();
       const { socket } = await open(exec);
       socket.text({ type: 'window', index: 0 });
       await tick(0);
       socket.text({ type: 'pane', id: '%1', window: 0 });
       await tick(0);
-      expect(controlOrder(exec)).toEqual(['select s-1-1 0', 'pane s-1-1 %1']);
+      expect(controlOrder(exec)).toEqual(['select s-1-1 0', 'select s-1-1 0', 'pane s-1-1 %1']);
       socket.remoteClose();
     });
 
@@ -686,6 +696,88 @@ describe('openScreen', () => {
       socket.text({ type: 'input', enabled: true });
       await tick();
       expect(exec.attaches()[1].command).toEqual([AGENT_SCREEN, 'attach', 's-1-2', '--input', '--pane', '%1']);
+      socket.remoteClose();
+    });
+
+    // WP-2838 리뷰 후속 1 — 시간 초과로 끝난 조회의(대개 빈) 출력을 진짜 목록으로 보내면 windows [] 가 웹의 탭을 모두 지운다.
+    it('listWhoseWindowsTimesOutSendsNoFramesAndCarriesForceToTheNextRound', async () => {
+      const exec = new FakeExec();
+      exec.panesOut = '%1\tWP\t1\n';
+      const { socket } = await open(exec, 'agent-7', true, { controlStepTimeoutMs: 20, windowsIntervalMs: 200 });
+      const frames = () => socket.json().filter((j) => j.type === 'windows' || j.type === 'panes');
+      const before = frames().length;
+      // 칸을 고른 뒤의(force) 조회는 windows 가 끝나지 않고 출력도 없다 — 시간 초과로 끝난다
+      exec.windowsOut = '';
+      exec.hangWindows = true;
+      socket.text({ type: 'pane', id: '%1' });
+      await tick(80);
+      expect(frames()).toHaveLength(before);
+      // 다음 주기 조회는 끝나고 목록이 같아도, 넘겨받은 force 로 한 번 보낸다
+      exec.windowsOut = '0\tWP\t240\t60\t1\n1\tevents\t240\t60\t0\n';
+      exec.hangWindows = false;
+      await tick(250);
+      const sent = frames().slice(before);
+      expect(sent.some((j) => j.type === 'windows' && j.items.length === 2)).toBe(true);
+      expect(sent.some((j) => j.type === 'windows' && j.items.length === 0)).toBe(false);
+      socket.remoteClose();
+    });
+
+    it('listWhosePanesTimesOutStillSendsTheFinishedWindows', async () => {
+      const exec = new FakeExec();
+      exec.panesOut = '%1\tWP\t1\n';
+      const { socket } = await open(exec, 'agent-7', true, { controlStepTimeoutMs: 20 });
+      const panesBefore = socket.json().filter((j) => j.type === 'panes').length;
+      exec.hangPanes = true;
+      exec.windowsOut = '0\tWP\t240\t60\t0\n1\tevents\t240\t60\t1\n';
+      socket.text({ type: 'window', index: 1 });
+      await tick(80);
+      const windows = socket.json().filter((j) => j.type === 'windows');
+      expect(windows.at(-1)?.items.find((w: { active: boolean }) => w.active)?.index).toBe(1);
+      expect(socket.json().filter((j) => j.type === 'panes')).toHaveLength(panesBefore);
+      socket.remoteClose();
+    });
+
+    it('listWhoseWindowsExitsWithErrorSendsNoEmptyWindows', async () => {
+      // 세션이 다시 뜨는 중 등으로 windows 가 오류로 끝나면(출력 없음) 빈 목록을 보내지 않는다
+      const exec = new FakeExec();
+      const { socket } = await open(exec);
+      exec.failWindows = true;
+      socket.text({ type: 'window', index: 1 });
+      await tick(20);
+      expect(socket.json().some((j) => j.type === 'windows' && j.items.length === 0)).toBe(false);
+      socket.remoteClose();
+    });
+
+    it('panesTimeoutAfterAPickCarriesThePanesForceToTheNextRound', async () => {
+      const exec = new FakeExec();
+      exec.panesOut = '%1\tWP\t1\n';
+      const { socket } = await open(exec, 'agent-7', true, { controlStepTimeoutMs: 20, windowsIntervalMs: 200 });
+      const panesCount = () => socket.json().filter((j) => j.type === 'panes').length;
+      const before = panesCount();
+      exec.hangPanes = true;
+      socket.text({ type: 'pane', id: '%1' });
+      await tick(80);
+      expect(panesCount()).toBe(before);
+      // 다음 주기 조회의 칸 목록이 앞과 같아도 넘겨받은 force 로 한 번 보낸다
+      exec.hangPanes = false;
+      await tick(250);
+      expect(panesCount()).toBe(before + 1);
+      socket.remoteClose();
+    });
+
+    // WP-2838 리뷰 후속 2 — 창 번호가 실린 칸 요청은 기억한 창과 같아도 select 를 건다(앞 select 가 시간 초과·늦게 걸려 기억이 어긋나도 바로잡게).
+    it('paneWithWindowAlwaysSelectsEvenAfterATimedOutSelect', async () => {
+      const exec = new SlowExec();
+      exec.holdSelect = true;
+      const { socket } = await open(exec, 'agent-7', true, { controlStepTimeoutMs: 20 });
+      socket.text({ type: 'pane', id: '%5', window: 1 });
+      // select 가 끝나지 않아 시간 초과 — pane 은 그 뒤 돈다
+      await tick(60);
+      expect(controlOrder(exec)).toEqual(['select s-1-1 1', 'pane s-1-1 %5']);
+      exec.holdSelect = false;
+      socket.text({ type: 'pane', id: '%5', window: 1 });
+      await tick(20);
+      expect(controlOrder(exec)).toEqual(['select s-1-1 1', 'pane s-1-1 %5', 'select s-1-1 1', 'pane s-1-1 %5']);
       socket.remoteClose();
     });
 
