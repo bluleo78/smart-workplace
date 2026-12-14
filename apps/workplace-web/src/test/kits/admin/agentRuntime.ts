@@ -9,7 +9,6 @@ import type {
   AgentRepoCredential,
   AgentRuntimeProject,
   AgentRuntimeSetting,
-  AgentRuntimeSlots,
   AgentRuntimeSummary,
   AgentTemplate,
   PutAgentRuntimeSettingRequest,
@@ -234,8 +233,6 @@ export interface RuntimeApiOptions {
   /** 에이전트 id → 저장된 설정. 없으면 404(기본·외부). */
   settings?: Record<number, AgentRuntimeSetting>
   summaries?: AgentRuntimeSummary[]
-  /** 에이전트 id → AI 한 명 자리 조회 응답(WP-1775). 'error' 면 500, 없으면 used 0·limit 5. */
-  slots?: Record<number, AgentRuntimeSlots | 'error'>
   locations?: AgentLocation[]
   templates?: AgentTemplate[]
   projects?: AgentRuntimeProject[]
@@ -310,12 +307,11 @@ export function agentRuntimeApi(opts: RuntimeApiOptions = {}) {
       settings[id] = { ...(settings[id] ?? createSetting(id)), acceptNewWork: body.acceptNewWork }
       return HttpResponse.json(settings[id])
     }),
-    // AI 한 명의 자리(WP-1775) — 옛 상세 「지금 n개 진행 중」용. 상세는 WP-2823 부터 부르지 않는다(AI별 화면 등 다른 곳이 쓴다).
-    http.get(`${API}/admin/agents/:id/runtime-setting/slots`, ({ params }) => {
+    // AI 한 명의 자리(WP-1775) — 옛 상세 「지금 n개 진행 중」용 엔드포인트. 웹은 WP-2823 부터 아무 곳에서도 부르지 않는다 —
+    // 상세가 다시 부르기 시작하면 잡도록 호출 수만 센다(slotsReads 가 0 인지 본다).
+    http.get(`${API}/admin/agents/:id/runtime-setting/slots`, () => {
       calls.slotsReads += 1
-      const s = opts.slots?.[Number(params.id)]
-      if (s === 'error') return HttpResponse.json({ message: 'boom' }, { status: 500 })
-      return HttpResponse.json(s ?? { used: 0, limit: 5 })
+      return HttpResponse.json({ used: 0, limit: 5 })
     }),
     // 「동시 진행」(WP-1754) — 고른 값(null 이면 기본)을 설정에 반영하고 적용값(effective)을 다시 계산해 돌려준다.
     http.put(`${API}/admin/agents/:id/runtime-setting/slot-limit`, async ({ params, request }) => {

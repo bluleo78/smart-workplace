@@ -351,10 +351,22 @@ describe('Works 실행 AI — 시작 막힘·접속 키 교체 시각', () => {
     const message = 'agent 컨테이너가 다시 시작됐습니다 — 메모리 한도 초과(OOMKilled) · 11-19 11:43'
     const observed = createObserved({ agentState: 'IDLE', message })
     await renderDetail(works({ settings: { [id]: createSetting(id, { status: 'RUNNING', desired: 'RUN', observed }) } }))
-    // 긴 원문은 줄이고(shortRuntimeNotice) 원문은 title 로 둔다(WP-2823)
+    // 긴 원문은 줄이고(shortRuntimeNotice) 원문은 화면 읽기 전용 글로 함께 둔다(WP-2823 리뷰 후속 — 마우스 전용 title 대신)
     const notice = await screen.findByTestId('agent-runtime-notice')
     expect(notice).toHaveTextContent('메모리 한도로 재시작됨 · 11-19 11:43')
-    expect(notice).toHaveAttribute('title', message)
+    expect(notice.querySelector('.sr-only')).toHaveTextContent(message)
+    expect(notice).not.toHaveAttribute('title')
+  })
+
+  test('형식 밖 긴 경고는 자르지 않고 원문 전체가 화면 글로 남는다 (WP-2823 리뷰 후속)', async () => {
+    const message = '노드 압박으로 작업 공간이 다른 노드로 옮겨졌습니다 — 디스크 사용량이 임계값을 넘어 kubelet 이 축출했습니다'
+    const observed = createObserved({ agentState: 'IDLE', message })
+    await renderDetail(works({ settings: { [id]: createSetting(id, { status: 'RUNNING', desired: 'RUN', observed }) } }))
+    const notice = await screen.findByTestId('agent-runtime-notice')
+    expect(notice).toHaveTextContent(message)
+    // title(마우스 전용)에 기대지 않는다 — 잘림(truncate) 없이 줄바꿈하고, 줄인 것이 없으니 원문을 다시 읽히지 않는다.
+    expect(notice.querySelector('.truncate')).toBeNull()
+    expect(notice.querySelector('.sr-only')).toBeNull()
   })
 
   test('오류면 경고 한 줄 없이 기존 오류 사유만 보인다 (WP-1794)', async () => {
@@ -577,7 +589,7 @@ describe('Works 실행 AI — 시작 막힘·접속 키 교체 시각', () => {
 
     // 「n개 진행 중」 문구는 없앴다(WP-2823) — 자리 조회도 부르지 않는다.
     test('「동시 진행」 행에 진행 중 문구가 없고 자리 조회도 부르지 않는다', async () => {
-      const { calls } = await renderDetail(works({ settings: { [id]: heldSetting(working()) }, slots: { [id]: { used: 2, limit: 1 } } }))
+      const { calls } = await renderDetail(works({ settings: { [id]: heldSetting(working()) } }))
       const row = await screen.findByTestId('agent-slot-limit')
       expect(row).not.toHaveTextContent('진행 중')
       expect(calls.slotsReads).toBe(0)
@@ -711,9 +723,9 @@ describe('Works 실행 AI — 시작 막힘·접속 키 교체 시각', () => {
   describe('동시 진행', () => {
     const running = () => createSetting(id, { status: 'RUNNING', desired: 'RUN', observed: createObserved({ agentState: 'IDLE' }) })
 
-    // 「지금 n개 진행 중」은 AI 한 명 자리 조회(/runtime-setting/slots, WP-1775) — 상세를 그려도 전체 AI 목록(/me/ai-agents)을 읽지 않는다.
+    // 상세는 AI 한 명 자리 조회(/runtime-setting/slots)도, 전체 AI 목록(/me/ai-agents)도 읽지 않는다(WP-2823).
     test('실행 중이면 「동시 진행」 행에 「1개」(기본 표시 없음)가 보이고, 진행 중 문구는 없으며, 2개를 고르면 PUT {slotLimit:2}, 기본값을 다시 고르면 {slotLimit:null} — /me/ai-agents 는 부르지 않는다', async () => {
-      const { user, calls, queryClient } = await renderDetail(works({ settings: { [id]: running() }, slots: { [id]: { used: 1, limit: 1 } } }))
+      const { user, calls, queryClient } = await renderDetail(works({ settings: { [id]: running() } }))
       // AI별 막대용 캐시(WP-1754) — 상세는 구독하지 않지만, 상한을 바꾸면 무효화돼 AI별 화면이 다시 읽어야 한다.
       queryClient.setQueryData(aiAgentsKeys.scope('ALL'), { agents: [], slotLimit: 5 })
       const row = await screen.findByTestId('agent-slot-limit')
@@ -746,7 +758,7 @@ describe('Works 실행 AI — 시작 막힘·접속 키 교체 시각', () => {
     })
 
     test('종료된 AI 에도 「동시 진행」 행이 보이고 「지금 n개」 말은 없으며 자리 조회도 부르지 않는다', async () => {
-      const { calls } = await renderDetail(works({ settings: { [id]: createSetting(id, { status: 'OFF', desired: 'STOP' }) }, slots: { [id]: { used: 2, limit: 1 } } }))
+      const { calls } = await renderDetail(works({ settings: { [id]: createSetting(id, { status: 'OFF', desired: 'STOP' }) } }))
       const row = await screen.findByTestId('agent-slot-limit')
       expect(row).toHaveTextContent('동시 진행')
       expect(row).not.toHaveTextContent('진행 중')
@@ -897,6 +909,8 @@ describe('Works 실행 AI — 시작 막힘·접속 키 교체 시각', () => {
     const card = await screen.findByTestId('agent-run-card')
     const usage = within(card).getByTestId('agent-runtime-usage')
     expect(usage).toHaveTextContent('CPU 0.3/8코어 · 메모리 2.4 / 16 GiB · 운영')
+    // 좁은 화면에서도 실행 환경 이름까지 보이게 자르지 않고 줄바꿈한다(WP-2823 리뷰 후속).
+    expect(usage).not.toHaveClass('truncate')
     expect(screen.queryByTestId('agent-runtime-stats')).not.toBeInTheDocument()
     expect(screen.queryByTestId('agent-runtime-metrics-unavailable')).not.toBeInTheDocument()
   })
@@ -2110,6 +2124,9 @@ describe('도움말 문맥 — 실행 방식·유형마다 섹션·묶음·대�
     })
     await openRunMenu(user)
     expectHelpTarget(await screen.findByTestId('agent-screen-open'), 'agent.status.screen')
+    // 메뉴는 포털이라 실행 묶음의 도움말을 물려받지 못한다 — 메뉴 본문에 단 값을 재시작·종료가 따르는지 본다(WP-2823 리뷰 후속).
+    expectHelpTarget(screen.getByTestId('agent-runtime-restart'), 'agent.status.run')
+    expectHelpTarget(screen.getByTestId('agent-runtime-stop'), 'agent.status.run')
     await user.click(await screen.findByTestId('agent-runtime-stop'))
     expectHelpTarget(await screen.findByRole('alertdialog'), 'agent.status.run')
     await user.keyboard('{Escape}')
