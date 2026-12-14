@@ -21,5 +21,23 @@ public final class AccountIdentifierRules {
   public static final String EMAIL_ASCII_ONLY_MESSAGE =
       "이메일은 영문·숫자·기호로만 쓸 수 있습니다(보이지 않는 글자나 다른 문자 체계의 글자는 쓸 수 없습니다)";
 
+  /**
+   * 이메일 형식 — 로컬 파트와 도메인을 함께 판정한다(WP-2832). jakarta {@code @Email} 은 점 없는 도메인(`%%%@%%` 처럼)을 그대로
+   * 통과시켰다. 빈 문자열(값 비우기)은 허용한다.
+   *
+   * <p>맨 앞의 길이 선행 검사({@code (?=.{3,255}$)})는 필드의 {@code @Size(max = 255)} 와 같은 상한이다. 자바 정규식은 도메인 그룹
+   * {@code (...\.)+} 의 반복마다 재귀해서, 점이 아주 많은 긴 입력이면 StackOverflowError 가 나 400 대신 500 이 된다. Bean
+   * Validation 은 {@code @Size} 가 실패해도 이 검사를 멈추지 않으므로, 정규식이 긴 입력에서 곧바로 실패하도록 길이부터 본다.
+   *
+   * <p>ASCII 밖 글자가 섞인 값은 이 규칙이 통과시키고 {@link #ASCII_ONLY} 혼자 판정한다 — 두 규칙이 함께 실패하면 오류 처리기가 필드마다 하나만
+   * 남겨 어느 문구가 나올지 정해지지 않아서다(보이지 않는 글자를 알려 주는 WP-779 문구가 지워지지 않게). 마지막 라벨(최상위 도메인)은 영문으로 시작해야 해서
+   * {@code a@127.0.0.1} 같은 맨 IP 주소도 거절한다.
+   */
+  public static final String EMAIL_FORMAT =
+      "^$|^(?=.*[^\\x00-\\x7F]).*$|^(?=.{3,255}$)[^\\s@]+@([A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?\\.)+[A-Za-z]([A-Za-z0-9-]*[A-Za-z0-9])?$";
+
+  /** {@link #EMAIL_FORMAT} 위반 메시지 — 기존 {@code @Email} 문구와 같다(사용자가 보는 문구가 바뀌지 않게). */
+  public static final String EMAIL_FORMAT_MESSAGE = "올바른 이메일 주소가 아닙니다";
+
   private AccountIdentifierRules() {}
 }

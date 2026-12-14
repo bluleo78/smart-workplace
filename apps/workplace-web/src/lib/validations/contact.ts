@@ -4,13 +4,27 @@ import { z } from 'zod'
 /** 외부 연락처 메모 상한 — 서버 ExternalContactRequest.notes @Size 와 같다(WP-546). */
 export const CONTACT_NOTES_MAX = 2000
 
+/**
+ * 외부 연락처 이메일 형식 — 서버 AccountIdentifierRules.EMAIL_FORMAT 과 같은 규칙(WP-2832).
+ * 도메인은 점으로 이은 영문·숫자·하이픈 라벨이고 최상위 라벨은 영문으로 시작해야 한다. 폼이 더 느슨하면
+ * 서버가 400 으로 거절해 칸 옆 안내 대신 오류 응답을 보게 되므로 같은 판정을 미리 한다.
+ * ASCII 밖 글자는 서버가 따로 안내하므로(WP-779) 여기서는 막지 않고 넘긴다.
+ */
+const EMAIL_FORMAT =
+  /^(?=.{3,255}$)[^\s@]+@([A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?\.)+[A-Za-z]([A-Za-z0-9-]*[A-Za-z0-9])?$/
+
+/** 이메일 칸 판정 — 빈 값(선택 입력)·ASCII 밖 글자가 섞인 값은 통과, 나머지는 서버와 같은 형식만. */
+export function isValidContactEmail(value: string): boolean {
+  return value === '' || /\P{ASCII}/u.test(value) || EMAIL_FORMAT.test(value)
+}
+
 export const externalContactSchema = z.object({
   name: z.string().trim().min(1, '이름을 입력하세요').max(120, '120자 이내'),
   email: z
     .string()
     .trim()
     .max(255, '255자 이내')
-    .refine((v) => v === '' || /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v), '유효한 이메일을 입력하세요'),
+    .refine(isValidContactEmail, '유효한 이메일을 입력하세요'),
   phone: z.string().trim().max(40, '40자 이내'),
   organization: z.string().trim().max(120, '120자 이내'),
   title: z.string().trim().max(100, '100자 이내'),
