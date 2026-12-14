@@ -232,7 +232,7 @@ test('파일/폴더 행 액션 — 기본 숨김·호버 표시, 키보드 Tab·
 // WP-1782 — 접힌 묶음은 Tab 순서에 남기려 렌더는 하되 폭 0·포인터 꺼짐이어야 한다. 폭이 남거나 gap 을 남기면
 // 이름 칸이 줄어들고(예전 display:none 과 다른 레이아웃) 보이지 않는 버튼이 클릭을 가로챈다.
 // 같은 1440 뷰포트·같은 공간 — 폴더 행·파일 행·열 헤더의 「이름」 칸이 같은 x 에서 시작하는지(폴더 행만 px-1 이 빠져 4px 어긋나던 것)도 한 goto 로 잇는다(WP-2419).
-test('숨은 행 액션은 폭 0·포인터 꺼짐이고 행 간격도 거두며, 폴더·파일 행·열 헤더 이름 칸이 같은 x 다 (WP-1782)', { tag: '@layout' }, async ({ authenticatedPage: page }) => {
+test('숨은 행 액션은 폭 0·포인터 꺼짐이고 행 간격도 거두며, 폴더·파일 행·열 헤더 이름 칸이 같은 x 다, 전체선택 체크박스도 행 체크박스와 같은 x 다 (WP-1782·WP-2846)', { tag: '@layout' }, async ({ authenticatedPage: page }) => {
   await page.setViewportSize({ width: 1440, height: 900 })
   await stubSpaces(page)
   await stubItems(page, () => ({ folders: [createFolder({ id: 10, name: '문서함' })], files: [createFile({ id: 20, name: 'report.pdf' })] }))
@@ -263,6 +263,8 @@ test('숨은 행 액션은 폭 0·포인터 꺼짐이고 행 간격도 거두며
   const fileName = row.getByText('report.pdf', { exact: true })
   await expectStartAligned(folderName, fileName)
   await expectStartAligned(page.getByTestId('drive-column-header').getByText('이름', { exact: true }), fileName)
+  // WP-2846: 전체선택 체크박스가 행 체크박스와 같은 x 에 있어야 목록 세로줄이 한 줄로 맞는다.
+  await expectStartAligned(page.getByTestId('select-all'), page.getByTestId('select-file-20'))
 })
 
 // WP-2737 — 데스크톱 선택 도구막대의 이동·ZIP·삭제·선택 해제는 글자만 있는 링크형 버튼이라 박스 높이가 20px 였다(최소 타겟 24px 미달).
