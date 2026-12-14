@@ -7,6 +7,7 @@ import type { Page } from '@playwright/test';
 
 import type { IssueDetailResponse, IssueResponse } from '../../../src/types/issue';
 import { createChatThread } from '../../factories/chat.factory';
+import { createIssueRecurrence } from '../../factories/issueRecurrence.factory';
 import { createIssue, createIssueDetail, createIssueSearchResponse } from '../../factories/issue.factory';
 import { makeEpicType, makeTaskType, systemTypes } from '../../factories/issueType.factory';
 import { createProject } from '../../factories/project.factory';
@@ -210,6 +211,61 @@ test.describe('＋ 속성 시트', () => {
       return el.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2));
     });
     expect(onTop).toBe(true);
+  });
+
+  // WP-2829 — 맡기기 상태 줄(상태 문구 + 「지금 실행」)이 390px 에서 한 줄에 상자 안으로 들어간다. 실제 폭·줄바꿈이라 jsdom 이 잴 수 없다.
+  test('「AI 에게 맡기기」 상태 줄이 한 줄이고 상자 안·화면 안에 든다(WP-2829)', { tag: ['@layout'] }, async ({ authenticatedPage: page }) => {
+    await mockDetail(page);
+    // 한 번만 일정 + 지난 실행 기록 + 긴 다음 실행 문구가 나오는 값
+    await page.route((u) => u.pathname === `${BASE}/recurrence`, (r) => r.fulfill(json(createIssueRecurrence({
+      rrule: 'FREQ=ONCE;DATE=2030-11-03', time: '08:30', agentName: 'AI 이슈 관리자',
+      nextRunAt: '2030-11-03T08:30:00+09:00', lastRunAt: '2030-10-20T08:30:00+09:00',
+    }))));
+    await openDetail(page);
+    await page.getByTestId('mobile-prop-more').click();
+    const sheet = page.getByTestId('issue-more-props-sheet');
+    const box = sheet.getByTestId('task-recurrence-box');
+    const row = sheet.getByTestId('task-recurrence-status-row');
+    const runNow = sheet.getByTestId('task-recurrence-run-now');
+    await expect(runNow).toBeVisible();
+    const [b, r, s, n] = [await box.boundingBox(), await row.boundingBox(), await sheet.getByTestId('task-recurrence-status').boundingBox(), await runNow.boundingBox()];
+    // 상태 문구와 「지금 실행」 의 세로 중심이 같다(2px 이내) — 한 줄 상태가 단추와 가운데 맞춰진다
+    expect(Math.abs((s!.y + s!.height / 2) - (n!.y + n!.height / 2))).toBeLessThanOrEqual(2);
+    // 둘 다 상자 가로 범위 안, 상자는 화면(390px) 안
+    for (const x of [r!, s!, n!]) {
+      expect(x.x).toBeGreaterThanOrEqual(b!.x);
+      expect(x.x + x.width).toBeLessThanOrEqual(b!.x + b!.width + 0.5);
+    }
+    expect(b!.x + b!.width).toBeLessThanOrEqual(390);
+  });
+
+  // WP-2829 — 실패한 한 번만 예약의 긴 실패 사유는 잘리지 않고 자기 칸 안에서 줄바꿈되며, 「지금 실행」 은 같은 줄 오른쪽에 남는다.
+  test('「AI 에게 맡기기」 긴 실패 문구는 줄바꿈되고 「지금 실행」 이 아래로 밀리지 않는다(WP-2829)', { tag: ['@layout'] }, async ({ authenticatedPage: page }) => {
+    await mockDetail(page);
+    await page.route((u) => u.pathname === `${BASE}/recurrence`, (r) => r.fulfill(json(createIssueRecurrence({
+      rrule: 'FREQ=ONCE;DATE=2030-11-03', time: '08:30', agentName: 'AI 이슈 관리자', enabled: false, consecutiveFailures: 1,
+      nextRunAt: null, lastRunAt: '2030-11-03T08:30:00+09:00',
+    }))));
+    await openDetail(page);
+    await page.getByTestId('mobile-prop-more').click();
+    const sheet = page.getByTestId('issue-more-props-sheet');
+    const box = sheet.getByTestId('task-recurrence-box');
+    const status = sheet.getByTestId('task-recurrence-status');
+    const runNow = sheet.getByTestId('task-recurrence-run-now');
+    await expect(runNow).toBeVisible();
+    await expect(status).toContainText('실행이 실패했거나 결과가 오지 않았습니다');
+    const [b, s, n] = [await box.boundingBox(), await status.boundingBox(), await runNow.boundingBox()];
+    // 「지금 실행」 은 상태 문구의 첫 줄과 같은 줄 — 문구 아래로 떨어지지 않았다
+    expect(n!.y).toBeLessThan(s!.y + s!.height);
+    // 단추·문구 모두 상자 안, 상자는 화면(390px) 안
+    for (const x of [s!, n!]) {
+      expect(x.x).toBeGreaterThanOrEqual(b!.x);
+      expect(x.x + x.width).toBeLessThanOrEqual(b!.x + b!.width + 0.5);
+    }
+    expect(b!.x + b!.width).toBeLessThanOrEqual(390);
+    // 상자 안에서 가로로 넘치는 것이 없다
+    const overflow = await box.evaluate((el) => el.scrollWidth - el.clientWidth);
+    expect(overflow).toBeLessThanOrEqual(0);
   });
 
   // WP-2057 — 시트가 열리면 초점이 시트 안으로 들어와 Tab 이 시트 밖으로 새지 않고, 닫으면 연 단추로 돌아온다.

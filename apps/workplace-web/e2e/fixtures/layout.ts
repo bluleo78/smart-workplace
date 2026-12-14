@@ -30,6 +30,17 @@ export async function expectEndAligned(a: Locator, b: Locator, tol = 1) {
   expect(Math.abs(ea - eb), `끝 x 차이: ${ea} vs ${eb}`).toBeLessThanOrEqual(tol)
 }
 
+// 「AI 에게 맡기기」 상자(TaskRecurrenceField, WP-2829) 안쪽 끝 여백 — 상태 줄 px-2.5(10px) + 상자 테두리 1px.
+// 「지금 실행」 오른쪽 끝이 상자 오른쪽 끝에서 정확히 이만큼 안에 있어야 한다(ml-auto 가 빠지면 잡힌다).
+export const RECURRENCE_BOX_INNER_INSET = 11
+
+/** inner 의 오른쪽 끝이 outer 의 오른쪽 끝에서 inset 만큼 안쪽인지(±tol) — 상자 안쪽 여백을 지킨 오른쪽 끝 맞춤. */
+export async function expectEndInset(inner: Locator, outer: Locator, inset: number, tol = 1) {
+  const [bi, bo] = await Promise.all([boxOf(inner), boxOf(outer)])
+  const gap = bo.x + bo.width - (bi.x + bi.width)
+  expect(Math.abs(gap - inset), `오른쪽 끝 안쪽 여백: ${gap} (기대 ${inset})`).toBeLessThanOrEqual(tol)
+}
+
 /** 칼럼과 그것을 담은 영역의 좌우 여백·칼럼 폭 — 가운데 정렬(좌≈우)·폭 상한 단언용(노트 본문, WP-793). */
 export async function columnGaps(column: Locator, container: Locator) {
   const [c, o] = await Promise.all([boxOf(column), boxOf(container)])

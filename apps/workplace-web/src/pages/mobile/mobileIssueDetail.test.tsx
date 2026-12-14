@@ -411,6 +411,95 @@ describe('＋ 속성 시트', () => {
     }
   })
 
+  // WP-2829 — 시트는 기본 카드 + AI 카드 + 일정… 순서. 카드 밖에 뜬 줄이 없고 AI 조작 셋이 AI 카드 하나에 모인다.
+  describe('기본 카드·AI 카드 구성', () => {
+    const wfHandlers = [
+      http.get('/api/v1/issues/7/workflow', () =>
+        HttpResponse.json({
+          runId: 5, status: 'WAITING', revision: 1, workflowId: 3, versionNo: 2,
+          currentNode: { key: 'ask', name: '질문 답변', type: 'human_task', roleKey: null, assignees: [], enteredAt: new Date().toISOString(), nodeRunStatus: 'ACTIVE', instructions: null },
+          outcomes: [], path: [], remainingNodeKeys: [], context: {},
+        })),
+      http.get(`/api/v1/projects/${KEY}/workflows`, () =>
+        HttpResponse.json([{ id: 3, name: 'AI 개발 흐름', enabled: true, activeVersionNo: 2, draftChanged: false }])),
+      http.get('/api/v1/workflows/3/versions/2', () => HttpResponse.json({}, { status: 404 })),
+      http.get('/api/v1/workflow-runs/5', () =>
+        HttpResponse.json({ run: { runId: 5, startedBy: null, startedAt: new Date().toISOString(), status: 'WAITING' }, nodeRuns: [], events: [], model: null })),
+    ]
+    const openSheet = async (opts: Opts = {}) => {
+      const view = await open(opts)
+      await view.user.click(screen.getByTestId('mobile-prop-more'))
+      const sheet = await screen.findByTestId('issue-more-props-sheet')
+      return { ...view, sheet }
+    }
+    const follows = (a: HTMLElement, b: HTMLElement) => Boolean(a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING)
+
+    test('기본 카드에 유형·보고자가 먼저 있고 카드 밖에는 없다', async () => {
+      const { sheet } = await openSheet()
+      const basic = within(sheet).getByTestId('property-sheet-basic')
+      const type = within(basic).getByTestId('issue-more-props-type')
+      const reporter = within(basic).getByTestId('issue-more-props-reporter')
+      expect(follows(type, reporter)).toBe(true)
+      expect(sheet.querySelectorAll('[data-testid="issue-more-props-type"]')).toHaveLength(1)
+    })
+
+    test('카드 순서는 기본 → AI → 일정 → 분류, 단독 워크플로우·맡기기 그룹은 없고 AI 제안 단추는 하나', async () => {
+      const { sheet } = await openSheet({ extra: wfHandlers })
+      const basic = within(sheet).getByTestId('property-sheet-basic')
+      const ai = await within(sheet).findByTestId('property-group-ai')
+      const planning = within(sheet).getByTestId('property-group-planning')
+      const classification = within(sheet).getByTestId('property-group-classification')
+      expect(basic.nextElementSibling).toBe(ai)
+      expect(follows(ai, planning)).toBe(true)
+      expect(follows(planning, classification)).toBe(true)
+      expect(within(sheet).queryByTestId('property-group-workflow')).not.toBeInTheDocument()
+      expect(within(sheet).queryByTestId('property-group-ai-handoff')).not.toBeInTheDocument()
+      expect(within(sheet).getAllByTestId('ai-classify-btn')).toHaveLength(1)
+    })
+
+    test('AI 카드 안 순서는 작업 단계 → AI 에게 맡기기 → AI 제안 받기, 구분선 2개', async () => {
+      const { sheet } = await openSheet({ extra: wfHandlers })
+      const ai = await within(sheet).findByTestId('property-group-ai')
+      const wf = await within(ai).findByTestId('sheet-ai-workflow')
+      const handoff = within(ai).getByTestId('sheet-ai-handoff')
+      const classify = within(ai).getByTestId('ai-classify-btn')
+      expect(wf).toHaveTextContent('작업 단계')
+      expect(handoff).toHaveTextContent('AI 에게 맡기기')
+      expect(follows(wf, handoff)).toBe(true)
+      expect(follows(handoff, classify)).toBe(true)
+      // 구분선은 첫 절을 뺀 절마다 하나 — 보이는 절 3개면 2개.
+      expect(ai.querySelectorAll('section:not(:first-child)')).toHaveLength(2)
+    })
+
+    test('워크플로우가 없으면 「작업 단계」 절이 없고 구분선은 1개', async () => {
+      const { sheet } = await openSheet()
+      const ai = await within(sheet).findByTestId('property-group-ai')
+      expect(within(ai).queryByTestId('sheet-ai-workflow')).not.toBeInTheDocument()
+      expect(ai).not.toHaveTextContent('작업 단계')
+      expect(ai.querySelectorAll('section:not(:first-child)')).toHaveLength(1)
+    })
+
+    test('편집 권한이 없으면 AI 제안 단추가 없고 구분선은 줄어든다', async () => {
+      const { sheet } = await openSheet({ extra: wfHandlers, detailOver: { viewerCanEditWorkflow: false } })
+      const ai = await within(sheet).findByTestId('property-group-ai')
+      await within(ai).findByTestId('sheet-ai-workflow')
+      expect(within(ai).queryByTestId('ai-classify-btn')).not.toBeInTheDocument()
+      expect(ai.querySelectorAll('section:not(:first-child)')).toHaveLength(1)
+    })
+
+    test('AI 카드를 접으면 시트를 닫고 다시 열어도 접혀 있다', async () => {
+      const { user, sheet } = await openSheet()
+      const ai = await within(sheet).findByTestId('property-group-ai')
+      await user.click(within(ai).getByRole('button', { name: /^AI$/ }))
+      expect(localStorage.getItem('issue-sheet:ai')).not.toBeNull()
+      await user.keyboard('{Escape}')
+      await waitFor(() => expect(screen.queryByTestId('issue-more-props-sheet')).not.toBeInTheDocument())
+      await user.click(screen.getByTestId('mobile-prop-more'))
+      const again = await within(await screen.findByTestId('issue-more-props-sheet')).findByTestId('property-group-ai')
+      expect(within(again).queryByTestId('sheet-ai-handoff')).not.toBeInTheDocument()
+    })
+  })
+
   test('서브태스크는 시트에 부모 슬롯이 있고, 그 링크로 다른 이슈로 가면 시트가 닫힌다', async () => {
     const target = createIssueDetail({ summary: createIssue({ id: 3, number: 3, projectKey: KEY, type: makeTaskType(), title: '선행 작업' }), body: '' })
     const { user, location } = await open({

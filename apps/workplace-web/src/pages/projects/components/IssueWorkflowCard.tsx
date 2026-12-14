@@ -12,7 +12,7 @@ import { Button } from '@/components/ui/button'
 import { useWorkflowRun } from '@/hooks/queries/useWorkflowRuns'
 import { issueChatPath } from '@/lib/agentWork'
 import { buildWorkflowStepRows, type WorkflowStepRow, type WorkflowStepState } from '@/lib/issueWorkflowSteps'
-import { type RecoverDialogHold, useRecoverDialogHold } from '@/lib/useRecoverDialogHold'
+import type { RecoverDialogHold } from '@/lib/useRecoverDialogHold'
 import { cn, withRo } from '@/lib/utils'
 import {
   canCancelRunningStatus,
@@ -32,7 +32,6 @@ import {
   suspendReasonText,
   useAssignPreview,
   useIssueWorkflow,
-  useIssueWorkflowCardVisible,
   useRecoverRequestPending,
 } from '@/lib/workflow'
 import { reassignScopeOf, useProjectWorkflows, useWorkflowVersion, type WorkflowModel } from '@/lib/workflows'
@@ -42,20 +41,11 @@ import { IssueMigrateDialog } from '../workflow/IssueMigrateDialog'
 import { ReassignDialog } from '../workflow/ReassignDialog'
 import { IssuePropertyGroup } from './IssuePropertyGroup'
 import { RecoverActions } from './RecoverActions'
+import { useWorkflowGroupShown } from './useWorkflowGroupShown'
 
 /** 레일의 「AI 작업 단계」 그룹 — 카드를 보일 때만 그룹 머리째 그린다(숨길 때 레일은 예전과 한 줄도 다르지 않다). */
 export function IssueWorkflowGroup(props: IssueWorkflowCardProps) {
-  const visible = useIssueWorkflowCardVisible(props.issueId, props.projectId)
-  // 조치 창 유지 상태를 그룹에서 쥔다(WP-2439 리뷰 후속) — 실행이 없어지고 켜진 워크플로우도 없어 그룹이 숨을 조건이 돼도,
-  // 보낸 창(실패 오류가 남은 창)이 있으면 그룹·카드를 내리지 않아 창과 오류가 사라지지 않게.
-  const hold = useRecoverDialogHold()
-  const hidden = !visible && !hold.retained
-  const { openRevision, close } = hold
-  // WP-2442: 보내지 않은 창이 열린 채 그룹이 숨으면 카드가 내려가 카드의 닫기 효과가 돌지 않는다.
-  // 그대로 두면 openRevision 이 남아, 그룹이 멈춘 실행으로 다시 보일 때 창이 옛 revision 으로 저절로 뜬다 — 숨을 때 여기서 닫는다.
-  useEffect(() => {
-    if (hidden && openRevision !== null) close()
-  }, [hidden, openRevision, close])
+  const { hidden, hold } = useWorkflowGroupShown(props.issueId, props.projectId)
   if (hidden) return null
   return (
     <IssuePropertyGroup
@@ -69,7 +59,7 @@ export function IssueWorkflowGroup(props: IssueWorkflowCardProps) {
   )
 }
 
-interface IssueWorkflowCardProps {
+export interface IssueWorkflowCardProps {
   issueId: number
   projectKey: string
   projectId: number
