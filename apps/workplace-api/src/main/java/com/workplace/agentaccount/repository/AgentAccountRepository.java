@@ -12,8 +12,11 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import lombok.RequiredArgsConstructor;
+import org.jooq.CaseValueStep;
+import org.jooq.CaseWhenStep;
 import org.jooq.Condition;
 import org.jooq.DSLContext;
+import org.jooq.Field;
 import org.jooq.Record;
 import org.jooq.impl.DSL;
 import org.springframework.stereotype.Repository;
@@ -98,9 +101,21 @@ public class AgentAccountRepository {
         .set(AGENT_ACCOUNT.CREATED_BY, createdBy)
         .set(AGENT_ACCOUNT.SERVER_REFRESH_READY, serverRefreshReady)
         .set(AGENT_ACCOUNT.WORKSPACE_ID, workspaceId)
+        .set(AGENT_ACCOUNT.SORT_ORDER, nextSortOrder())
         .returning(AGENT_ACCOUNT.ID)
         .fetchOne()
         .getId();
+  }
+
+  /**
+   * 새 계정이 설 맨 끝 순서(WP-2822) — 살아 있는 계정의 최대 sort_order + 1. RLS 가 테넌트를 한정하므로 워크스페이스 안의 맨 끝이다. 순서가 아직
+   * 없는(NULL) 계정만 있으면 1 부터 시작한다.
+   */
+  private Field<Long> nextSortOrder() {
+    return dsl.select(DSL.coalesce(DSL.max(AGENT_ACCOUNT.SORT_ORDER), 0L).plus(1L))
+        .from(AGENT_ACCOUNT)
+        .where(AGENT_ACCOUNT.REVOKED_AT.isNull())
+        .asField();
   }
 
   /** 폐기되지 않은 계정 한 건(없거나 폐기·다른 워크스페이스면 empty). */
@@ -119,12 +134,50 @@ public class AgentAccountRepository {
         .fetchOptional(this::mapRow);
   }
 
-  /** 이 워크스페이스의 폐기되지 않은 계정 전부(id 오름차순). */
+  /**
+   * 이 워크스페이스의 폐기되지 않은 계정 전부 — 관리자가 정한 표시 순서(sort_order), 순서가 없는(NULL — 롤링 배포 중 구 파드가 만든) 계정은 맨 끝에
+   * id 순(WP-2822).
+   */
   public List<AgentAccountRow> findAllActive() {
     return dsl.selectFrom(AGENT_ACCOUNT)
         .where(AGENT_ACCOUNT.REVOKED_AT.isNull())
-        .orderBy(AGENT_ACCOUNT.ID)
+        .orderBy(AGENT_ACCOUNT.SORT_ORDER.asc().nullsLast(), AGENT_ACCOUNT.ID.asc())
         .fetch(this::mapRow);
+  }
+
+  /**
+   * 폐기되지 않은 계정 id 전부를 행 잠금(FOR UPDATE)과 함께 id 순으로 읽는다(WP-2822) — 순서 저장 확인과 쓰기 사이에 폐기·다른 순서 저장이 끼어
+   * 순서가 겹치거나 빠지지 않게 직렬화한다. 새 등록(INSERT)은 막지 못하지만 max+1 로 맨 끝에 붙어 순서를 깨지 않는다. 순서 저장끼리는 같은 id 순으로 잠가
+   * 교착하지 않는다.
+   */
+  public List<Long> lockActiveIds() {
+    return dsl.select(AGENT_ACCOUNT.ID)
+        .from(AGENT_ACCOUNT)
+        .where(AGENT_ACCOUNT.REVOKED_AT.isNull())
+        .orderBy(AGENT_ACCOUNT.ID)
+        .forUpdate()
+        .fetch(AGENT_ACCOUNT.ID);
+  }
+
+  /**
+   * 주어진 순서대로 sort_order 를 1.. 로 다시 매긴다(WP-2822). updated_at 은 바꾸지 않는다 — 순서는 계정 내용의 변경이 아니라, 갱신 시각을
+   * 쓰는 곳(변경 감지·표시)을 흔들지 않는다.
+   */
+  public void updateSortOrders(List<Long> orderedIds) {
+    if (orderedIds.isEmpty()) return;
+    // 한 문장으로 — 계정마다 UPDATE 를 보내면 잠금을 쥔 채 왕복이 계정 수만큼 늘어난다(ProjectStatusRepository.updatePositions 와
+    // 같은 CASE 방식).
+    CaseValueStep<Long> c = DSL.choose(AGENT_ACCOUNT.ID);
+    CaseWhenStep<Long, Long> step = null;
+    for (int i = 0; i < orderedIds.size(); i++) {
+      Long id = orderedIds.get(i);
+      Field<Long> order = DSL.val((long) (i + 1));
+      step = step == null ? c.when(id, order) : step.when(id, order);
+    }
+    dsl.update(AGENT_ACCOUNT)
+        .set(AGENT_ACCOUNT.SORT_ORDER, step.otherwise(AGENT_ACCOUNT.SORT_ORDER))
+        .where(AGENT_ACCOUNT.ID.in(orderedIds).and(AGENT_ACCOUNT.REVOKED_AT.isNull()))
+        .execute();
   }
 
   /** 이 워크스페이스의 폐기되지 않은 계정 중 주어진 종류만(id 오름차순) — 서버 로그인 갱신(WP-1450)이 갱신할 종류만 SQL 에서 고른다. */

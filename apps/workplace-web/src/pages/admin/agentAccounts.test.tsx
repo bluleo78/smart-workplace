@@ -165,12 +165,12 @@ test('다른 탭에서 「계정」 탭을 누르면 /settings/agents/accounts �
   expect(screen.getByTestId('agent-account-new')).toHaveTextContent('+ 계정 추가')
 })
 
-test('칸 머리말 — 계정·유형·5시간·주간·쓰는 AI·상태·사용량 확인·메뉴(화면 읽기 전용)', async () => {
+test('칸 머리말 — 순서·계정·유형·5시간·주간·쓰는 AI·상태·사용량 확인·메뉴(화면 읽기 전용)', async () => {
   await renderAccounts()
   await screen.findByTestId('agent-account-row-1')
   const heads = screen.getAllByRole('columnheader')
-  expect(heads.map((h) => h.textContent)).toEqual(['계정', '유형', '5시간', '주간', '쓰는 AI', '상태', '사용량 확인', '메뉴'])
-  expect(within(heads[7]).getByText('메뉴')).toHaveClass('sr-only')
+  expect(heads.map((h) => h.textContent)).toEqual(['순서', '계정', '유형', '5시간', '주간', '쓰는 AI', '상태', '사용량 확인', '메뉴'])
+  expect(within(heads[8]).getByText('메뉴')).toHaveClass('sr-only')
   // 넓은 화면은 칸 너비를 고정 비율로 — 긴 값이 옆 칸을 밀지 않게
   expect(screen.getByRole('table', { name: 'AI 계정 목록' })).toHaveClass('xl:table-fixed')
 })
@@ -333,8 +333,8 @@ test('좁은 폭 카드 — 계정 칸 안에 유형·상태(+이유)·사용률
 test('계정이 없으면 빈 안내', async () => {
   await renderAccounts([])
   const empty = await screen.findByText(/계정 없음/)
-  // 칸 수(8)만큼 걸친다
-  expect(empty.closest('td')).toHaveAttribute('colspan', '8')
+  // 칸 수(9)만큼 걸친다
+  expect(empty.closest('td')).toHaveAttribute('colspan', '9')
 })
 
 test('목록을 못 받으면 오류 문구 — 「다시 시도」로 다시 받으면 줄이 보인다', async () => {
@@ -346,7 +346,7 @@ test('목록을 못 받으면 오류 문구 — 「다시 시도」로 다시 �
     ],
   })
   expect(await screen.findByTestId('agent-account-error')).toHaveTextContent('계정 목록을 불러오지 못했습니다')
-  expect(screen.getByTestId('agent-account-error').closest('td')).toHaveAttribute('colspan', '8')
+  expect(screen.getByTestId('agent-account-error').closest('td')).toHaveAttribute('colspan', '9')
   fail = false
   await user.click(screen.getByTestId('agent-account-error-retry'))
   expect(await screen.findByTestId('agent-account-row-1')).toBeInTheDocument()
@@ -474,6 +474,33 @@ test('60초 다시 받기·1분 시계에는 시각 글자만 새로 그리고, 
     vi.useFakeTimers({ toFake: ['Date'] })
     vi.setSystemTime(NOW)
   }
+})
+
+test('다시 받기에서 한 계정만 바뀌면 그 줄의 상태 배지만 다시 계산한다 — 끌기 목록을 더해도 다른 줄의 메모 칸은 그대로(WP-2822·WP-1693)', async () => {
+  // 두 번째 응답부터 1번 계정의 사용률만 바뀐다 — 2번은 구조 공유로 같은 참조로 남는다.
+  let round = 0
+  const list = () => [
+    createAccount({
+      id: 1,
+      usage: createUsage({ status: 'OK', fiveHour: { usedPercent: round === 0 ? 10 : 20, resetsAt: '2026-11-09T01:40:00Z', observedAt: null } }),
+    }),
+    createAccount({ id: 2, provider: 'opencode', label: 'OpenCode', agents: [], usage: createUsage({ status: 'UNLIMITED' }) }),
+  ]
+  const { queryClient } = renderScreen(<AgentManagementPage />, {
+    path: '/settings/agents/accounts',
+    handlers: [http.get(API, () => HttpResponse.json(list()))],
+  })
+  await screen.findByTestId('agent-account-row-2')
+  const pill = vi.mocked(usageLib.accountStatusPill)
+  const callsBefore = pill.mock.calls.length
+  round = 1
+  // 1분 시계(now)는 그대로 두고 목록만 다시 받는다 — 시계가 돌면 모든 줄이 시각 글자를 새로 그리는 것이 정상이라 섞이지 않게.
+  await act(async () => {
+    await queryClient.invalidateQueries({ queryKey: agentAccountKeys.list() })
+  })
+  await waitFor(() => expect(pill.mock.calls.length).toBeGreaterThan(callsBefore))
+  // 바뀐 1번 줄의 배지 두 벌(표·좁은 폭 카드)만 다시 계산했다 — 2번 줄까지 했다면 네 번이다.
+  expect(pill.mock.calls.length - callsBefore).toBe(2)
 })
 
 // ── 계정 추가·수정·삭제 창 ───────────────────────────────────────────────────────
@@ -1140,4 +1167,117 @@ test('Enter — 짧은 토큰으로 같은 틱에 Enter 를 두 번 눌러도 �
   await letStrayRequestArrive()
   expect(screen.getAllByText('토큰이 너무 짧습니다 (최소 32자)')).toHaveLength(1)
   expect(calls.creates).toEqual([])
+})
+
+// ── 순서 바꾸기(WP-2822) ─────────────────────────────────────────────────────────
+// ⋯ 메뉴 「위로/아래로 이동」(끌기의 키보드·모바일 대체) → PUT /order 본문·낙관적 순서·실패 롤백, 손잡이 칸은 md 이상에서만.
+// 끌기 자체(포인터 좌표)는 jsdom 이 잴 수 없어 E2E(@input)가 본다.
+
+/** 열고 닫는 문 — 응답을 쥐고 있다가(await gate.promise) 테스트가 원하는 때 놓는다. */
+function deferred() {
+  let open!: () => void
+  const promise = new Promise<void>((resolve) => {
+    open = resolve
+  })
+  return { promise, open }
+}
+
+/**
+ * 계정 a,b,c(id 1,2,3) 목록 — PUT /order 를 모으고, 성공하면 서버 목록 순서도 바꾼다(다시 받아도 새 순서).
+ * putGate — PUT 응답을 이 문이 열릴 때까지 쥔다(낙관적 순서가 응답 전에 보이는지 보려고).
+ * refetchGate — PUT 이 한 번이라도 온 뒤의 목록 GET 응답을 이 문이 열릴 때까지 쥔다(롤백이 다시 받기와 무관하게 먼저 일어나는지 보려고).
+ */
+function renderOrderable(opts: { putStatus?: number; putGate?: Promise<void>; refetchGate?: Promise<void> } = {}) {
+  let list = [
+    createAccount({ id: 1, label: 'Claude A', agents: [] }),
+    createAccount({ id: 2, label: 'Claude B', agents: [] }),
+    createAccount({ id: 3, label: 'Claude C', agents: [] }),
+  ]
+  const puts: unknown[] = []
+  const view = renderScreen(<AgentManagementPage />, {
+    path: '/settings/agents/accounts',
+    handlers: [
+      http.get(API, async () => {
+        if (puts.length > 0) await opts.refetchGate
+        return HttpResponse.json(list)
+      }),
+      http.put(`${API}/order`, async ({ request }) => {
+        const body = (await request.json()) as { accountIds: number[] }
+        puts.push(body)
+        await opts.putGate
+        if (opts.putStatus && opts.putStatus >= 400) return HttpResponse.json({ status: opts.putStatus, message: '서버 오류' }, { status: opts.putStatus })
+        list = body.accountIds.map((id) => list.find((a) => a.id === id)!)
+        return HttpResponse.json(list)
+      }),
+    ],
+  })
+  return { ...view, puts }
+}
+
+/** 화면에 그려진 계정 줄의 id 순서. */
+const rowOrder = () => screen.getAllByTestId(/^agent-account-row-\d+$/).map((r) => Number(r.getAttribute('data-testid')!.split('-').pop()))
+
+test('순서 — 메뉴 「아래로 이동」은 PUT 에 새 순서를 보내고, 응답을 기다리지 않고 줄이 바로 바뀐다(낙관적)', async () => {
+  const putGate = deferred()
+  const { user, puts } = renderOrderable({ putGate: putGate.promise })
+  await screen.findByTestId('agent-account-row-1')
+  expect(rowOrder()).toEqual([1, 2, 3])
+  await user.click(screen.getByTestId('agent-account-menu-1'))
+  await user.click(await screen.findByTestId('agent-account-move-down-1'))
+  await waitFor(() => expect(puts).toEqual([{ accountIds: [2, 1, 3] }]))
+  // PUT 응답이 아직 안 왔는데(문이 닫힘) 줄은 이미 새 순서다 — 다시 받기로 맞춘 것이 아니다.
+  expect(rowOrder()).toEqual([2, 1, 3])
+  putGate.open()
+  await waitFor(() => expect(rowOrder()).toEqual([2, 1, 3]))
+})
+
+test('순서 — 메뉴 「위로 이동」은 한 칸 위로 올린다', async () => {
+  const { user, puts } = renderOrderable()
+  await screen.findByTestId('agent-account-row-3')
+  await user.click(screen.getByTestId('agent-account-menu-3'))
+  await user.click(await screen.findByTestId('agent-account-move-up-3'))
+  await waitFor(() => expect(puts).toEqual([{ accountIds: [1, 3, 2] }]))
+  await waitFor(() => expect(rowOrder()).toEqual([1, 3, 2]))
+})
+
+test('순서 — 첫 줄 「위로 이동」·끝 줄 「아래로 이동」은 비활성이고 보내지 않는다', async () => {
+  const { user, puts } = renderOrderable()
+  await screen.findByTestId('agent-account-row-1')
+  await user.click(screen.getByTestId('agent-account-menu-1'))
+  const up = await screen.findByTestId('agent-account-move-up-1')
+  expect(up).toHaveAttribute('aria-disabled', 'true')
+  expect(screen.getByTestId('agent-account-move-down-1')).not.toHaveAttribute('aria-disabled', 'true')
+  await user.keyboard('{Escape}')
+  await user.click(screen.getByTestId('agent-account-menu-3'))
+  expect(await screen.findByTestId('agent-account-move-down-3')).toHaveAttribute('aria-disabled', 'true')
+  expect(puts).toEqual([])
+})
+
+test('순서 — 저장이 실패하면 다시 받기를 기다리지 않고 원래 순서로 돌아가고 오류 토스트가 뜬다(롤백)', async () => {
+  const putGate = deferred()
+  const refetchGate = deferred()
+  // 서버 목록은 늘 원래 순서 — 다시 받기가 순서를 되돌린 것으로 보이지 않게, 그 응답은 문이 열릴 때까지 쥔다.
+  const { user, puts } = renderOrderable({ putStatus: 500, putGate: putGate.promise, refetchGate: refetchGate.promise })
+  await screen.findByTestId('agent-account-row-1')
+  await user.click(screen.getByTestId('agent-account-menu-1'))
+  await user.click(await screen.findByTestId('agent-account-move-down-1'))
+  await waitFor(() => expect(puts).toHaveLength(1))
+  expect(rowOrder()).toEqual([2, 1, 3]) // 실패 전 — 낙관적 순서
+  putGate.open() // PUT 500
+  expect(await screen.findByText('순서를 바꾸지 못했어요')).toBeInTheDocument()
+  // 다시 받기 응답은 아직 쥐고 있다 — 그런데도 줄은 원래 순서다(onError 롤백).
+  expect(rowOrder()).toEqual([1, 2, 3])
+  refetchGate.open()
+  await waitFor(() => expect(rowOrder()).toEqual([1, 2, 3]))
+})
+
+test('순서 — 손잡이 칸은 md 이상에서만 보이고 손잡이 이름에 계정 라벨이 든다', async () => {
+  renderOrderable()
+  await screen.findByTestId('agent-account-row-1')
+  const heads = screen.getAllByRole('columnheader')
+  expect(heads[0]).toHaveTextContent('순서')
+  expect(heads[0]).toHaveClass('hidden', 'md:table-cell')
+  const handle = screen.getByTestId('agent-account-drag-1')
+  expect(handle).toHaveAttribute('aria-label', '순서 바꾸기: Claude A')
+  expect(handle.closest('td')).toHaveClass('hidden', 'md:table-cell')
 })

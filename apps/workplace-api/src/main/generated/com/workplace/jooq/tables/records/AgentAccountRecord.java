@@ -262,6 +262,20 @@ public class AgentAccountRecord extends UpdatableRecordImpl<AgentAccountRecord> 
         return (String) get(16);
     }
 
+    /**
+     * Setter for <code>public.agent_account.sort_order</code>.
+     */
+    public void setSortOrder(Long value) {
+        set(17, value);
+    }
+
+    /**
+     * Getter for <code>public.agent_account.sort_order</code>.
+     */
+    public Long getSortOrder() {
+        return (Long) get(17);
+    }
+
     // -------------------------------------------------------------------------
     // Primary key information
     // -------------------------------------------------------------------------
@@ -285,7 +299,7 @@ public class AgentAccountRecord extends UpdatableRecordImpl<AgentAccountRecord> 
     /**
      * Create a detached, initialised AgentAccountRecord
      */
-    public AgentAccountRecord(Long id, Long tenantId, String provider, String label, String encryptedSecret, Long secretVersion, String accountEmail, OffsetDateTime lastRefreshedAt, String status, String fingerprint, Long createdBy, OffsetDateTime createdAt, OffsetDateTime updatedAt, OffsetDateTime revokedAt, Long loginRevision, Boolean serverRefreshReady, String workspaceId) {
+    public AgentAccountRecord(Long id, Long tenantId, String provider, String label, String encryptedSecret, Long secretVersion, String accountEmail, OffsetDateTime lastRefreshedAt, String status, String fingerprint, Long createdBy, OffsetDateTime createdAt, OffsetDateTime updatedAt, OffsetDateTime revokedAt, Long loginRevision, Boolean serverRefreshReady, String workspaceId, Long sortOrder) {
         super(AgentAccount.AGENT_ACCOUNT);
 
         setId(id);
@@ -305,6 +319,7 @@ public class AgentAccountRecord extends UpdatableRecordImpl<AgentAccountRecord> 
         setLoginRevision(loginRevision);
         setServerRefreshReady(serverRefreshReady);
         setWorkspaceId(workspaceId);
+        setSortOrder(sortOrder);
         resetTouchedOnNotNull();
     }
 }

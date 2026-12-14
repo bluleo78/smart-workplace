@@ -153,6 +153,11 @@ public class AgentAccount extends TableImpl<AgentAccountRecord> {
      */
     public final TableField<AgentAccountRecord, String> WORKSPACE_ID = createField(DSL.name("workspace_id"), SQLDataType.VARCHAR(128), this, "");
 
+    /**
+     * The column <code>public.agent_account.sort_order</code>.
+     */
+    public final TableField<AgentAccountRecord, Long> SORT_ORDER = createField(DSL.name("sort_order"), SQLDataType.BIGINT, this, "");
+
     private AgentAccount(Name alias, Table<AgentAccountRecord> aliased) {
         this(alias, aliased, (Field<?>[]) null, null);
     }

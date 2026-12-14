@@ -1,5 +1,6 @@
 package com.workplace.agentaccount.controller;
 
+import com.workplace.agentaccount.dto.AgentAccountOrderRequest;
 import com.workplace.agentaccount.dto.AgentAccountRequest;
 import com.workplace.agentaccount.dto.AgentAccountResponse;
 import com.workplace.agentaccount.dto.AgentAccountUpdateRequest;
@@ -18,6 +19,7 @@ import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PatchMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
@@ -50,6 +52,18 @@ public class AdminAgentAccountController {
   @RequirePermission("user:write")
   public List<AgentAccountResponse> list() {
     return service.list();
+  }
+
+  /**
+   * 표시 순서 저장 — 살아 있는 계정 전부를 새 순서대로 한 번씩 보낸다(WP-2822). 맞지 않으면 409 (AGENT_ACCOUNT_ORDER_MISMATCH).
+   * 순서는 워크스페이스 전체에서 하나다. 응답은 새 순서의 목록.
+   */
+  @PutMapping("/order")
+  @RequireWebSession
+  @RequirePermission("user:write")
+  public List<AgentAccountResponse> reorder(
+      Authentication auth, @Valid @RequestBody AgentAccountOrderRequest req) {
+    return service.reorder((Long) auth.getPrincipal(), req.accountIds());
   }
 
   /** 계정 한 건 — 없으면 404. */

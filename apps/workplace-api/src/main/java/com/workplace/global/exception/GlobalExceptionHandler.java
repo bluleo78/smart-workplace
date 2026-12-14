@@ -512,6 +512,7 @@ public class GlobalExceptionHandler {
     com.workplace.global.security.AgentOnlyException.class,
     com.workplace.agentaccount.exception.AgentAccountNotFoundException.class,
     com.workplace.agentaccount.exception.AgentAccountInUseException.class,
+    com.workplace.agentaccount.exception.AgentAccountOrderMismatchException.class,
     com.workplace.agentaccount.exception.AgentAccountDuplicateException.class,
     com.workplace.agentaccount.exception.AgentAccountBindingException.class,
     com.workplace.agentaccount.exception.GeniaLoginNotFoundException.class,
