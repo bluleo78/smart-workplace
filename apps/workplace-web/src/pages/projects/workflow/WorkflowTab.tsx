@@ -728,12 +728,14 @@ function SelectedWorkflow({ renderPicker, detail, canManage, isLoggingOut, draft
 
   // 전환 중에도 같은 정의로 돌아오면 쓰기 응답이 올 때까지 입력을 막는다.
   const busy = useIsMutating({ mutationKey: workflowKeys.detail(id), exact: true }) > 0
+  // 편집 잠금 — 저장 중·로그아웃 중·초안 충돌 배너 중에는 입력을 막는다. 편집기·그래프·검사 배지가 한 값을 써서 컨트롤마다 잠금이 갈리지 않게 한다(WP-2813).
+  const editLocked = busy || isLoggingOut || conflict
   // 그래프 편집기(개요 서랍·노드 배지)에 내리는 검사 결과 — 배지와 같은 값이라 두 곳이 어긋나지 않는다(WP-2091)
   // 노드 배지 계산은 편집기가 problems 배열로 메모하므로 묶음 객체 자체는 매 렌더 새로 만들어도 된다
   const graphProblems: GraphProblems = {
     problems: badgeProblems, checking: validation.pending, failed: validation.failed, stale: badgeStale, onRetry: validation.retry,
     // 헤더 배지와 같은 판정 — 충돌 중에는 개요 목록의 「질문 경로 추가」도 끈다
-    readOnly: busy || isLoggingOut || conflict,
+    readOnly: editLocked,
   }
   // 배지에 보이는 진단으로 판정한다 — 검사 중에는 problems 가 비어도 배지는 지난 결과의 ERROR 를 보이므로,
   // 그 동안도 게시를 오래가는 막힘으로 쳐 오류 배지 옆에 변경 없음 사유가 함께 뜨지 않게 한다(검사가 끝나면 새 결과로 다시 판정)
@@ -886,8 +888,8 @@ function SelectedWorkflow({ renderPicker, detail, canManage, isLoggingOut, draft
   // 되돌리기·초안 저장은 로컬 편집이 있을 때만 쓸 수 있으므로 그때만 그린다 — 꺼진 단추가 글자처럼 남지 않게(WP-2133)
   const draftActions = edit && (
     <>
-      <Button size="sm" variant="ghost" disabled={busy || conflict || isLoggingOut} {...draftActionFocus.triggerProps(() => updateDraft(id, null))}>되돌리기</Button>
-      <Button size="sm" variant="outline" disabled={busy || conflict || isLoggingOut} {...draftActionFocus.triggerProps(() => writeFromDraftAction({ type: 'save' }))}>초안 저장</Button>
+      <Button size="sm" variant="ghost" disabled={editLocked} {...draftActionFocus.triggerProps(() => updateDraft(id, null))}>되돌리기</Button>
+      <Button size="sm" variant="outline" disabled={editLocked} {...draftActionFocus.triggerProps(() => writeFromDraftAction({ type: 'save' }))}>초안 저장</Button>
     </>
   )
 
@@ -899,7 +901,7 @@ function SelectedWorkflow({ renderPicker, detail, canManage, isLoggingOut, draft
       stale={badgeStale}
       announce={view !== 'yaml'}
       failed={validation.failed}
-      readOnly={busy || isLoggingOut || conflict}
+      readOnly={editLocked}
       onRetry={validation.retry}
       onAddAskPath={(nodeKey) => editDraft(addAskPath(yaml, nodeKey))}
       onOpenYaml={openYamlDiagnostics}
@@ -978,7 +980,7 @@ function SelectedWorkflow({ renderPicker, detail, canManage, isLoggingOut, draft
           <WorkflowGraphEditor
             yaml={yaml}
             parsed={parsedGraph}
-            readOnly={busy || isLoggingOut}
+            readOnly={editLocked}
             onChange={editDraft}
             onOpenYaml={openYamlDiagnostics}
             drawer={drawer}
@@ -1013,7 +1015,7 @@ function SelectedWorkflow({ renderPicker, detail, canManage, isLoggingOut, draft
               editorRef={editorRef}
               problems={problems}
               onChange={editDraft}
-              readOnly={busy || isLoggingOut}
+              readOnly={editLocked}
             />) : <YamlEditorPlaceholder />}
             <WorkflowProblemsPanel
               problems={problems}
