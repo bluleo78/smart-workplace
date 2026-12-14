@@ -25,6 +25,7 @@ import {
 } from '../../../e2e/factories/agentWork.factory'
 import { createAiAgentsResponse, createAiAgentStatus, createAiAgentWork } from '../../../e2e/factories/aiAgent.factory'
 import { createIssue, createIssueSearchResponse } from '../../../e2e/factories/issue.factory'
+import { makeEpicType } from '../../../e2e/factories/issueType.factory'
 import { familyRows } from '../../../e2e/fixtures/ai-tasks-family'
 import { GROUPED_ROWS } from '../../../e2e/fixtures/ai-tasks-groups'
 import { projectRows } from '../../../e2e/fixtures/ai-tasks-projects'
@@ -763,5 +764,108 @@ describe('stale 대표 작업 행', () => {
     expect(screen.queryByTestId('agent-stale-mark')).toBeNull()
     expect(screen.getAllByTitle(STALE_TOOLTIP)).toHaveLength(1)
     expect(screen.getByTestId('ai-row-801-last')).toHaveAttribute('title', STALE_TOOLTIP)
+  })
+})
+
+// 행 ⋯ 메뉴(WP-2834) — 표·모바일 목록 모든 행 끝에 ⋯ 가 있고, 서버가 viewerCanCancel 로 표시한 행에서만 「작업 기록 정리…」가 보인다.
+describe('AI 위임 작업 행 ⋯ 메뉴(WP-2834)', () => {
+  const cancelUrl = (n: number) => `/api/v1/projects/WP/issues/${n}/agent-work/9/cancel`
+  /** 끊긴(정리 가능) 행 하나 + 정리 불가 행 하나. */
+  const stuckRows = (): IssueResponse[] => [
+    createIssue({
+      id: 901, number: 901, projectKey: 'WP', title: '끊긴 작업', status: 'IN_PROGRESS', assignees: [agent],
+      agentWork: [createAgentWork({ state: 'WORKING', stale: true, viewerCanCancel: true })],
+    }),
+    createIssue({
+      id: 902, number: 902, projectKey: 'WP', title: '정상 작업', status: 'IN_PROGRESS', assignees: [agent],
+      agentWork: [createAgentWork({ state: 'WORKING', viewerCanCancel: false })],
+    }),
+  ]
+
+  test('표의 모든 행에 ⋯ 가 있고, viewerCanCancel 행에서만 「작업 기록 정리…」가 보인다', async () => {
+    const { user } = renderAiTasks('/me/ai-tasks', stuckRows())
+    await screen.findByTestId('ai-row-901')
+    expect(screen.getByTestId('ai-row-901-more')).toBeInTheDocument()
+    expect(screen.getByTestId('ai-row-902-more')).toBeInTheDocument()
+
+    await user.click(screen.getByTestId('ai-row-901-more'))
+    expect(await screen.findByTestId('ai-row-901-cancel-9')).toHaveTextContent('작업 기록 정리…')
+    await user.keyboard('{Escape}')
+    await waitFor(() => expect(screen.queryByTestId('ai-row-901-menu')).not.toBeInTheDocument())
+
+    await user.click(screen.getByTestId('ai-row-902-more'))
+    await screen.findByTestId('ai-row-902-menu')
+    expect(screen.queryByTestId('ai-row-902-cancel-9')).not.toBeInTheDocument()
+  })
+
+  test('⋯ 는 칸을 더하지 않는다 — 표 헤더 수는 그대로 10', async () => {
+    renderAiTasks('/me/ai-tasks', stuckRows())
+    await screen.findByTestId('ai-row-901')
+    expect(document.querySelectorAll('thead th')).toHaveLength(10)
+  })
+
+  test('정리하면 목록을 다시 읽어 그 행이 빠진다', async () => {
+    let listCalls = 0
+    const calls: string[] = []
+    const handlers = [
+      http.get(LIST, () => {
+        listCalls += 1
+        return HttpResponse.json(createIssueSearchResponse(listCalls === 1 ? stuckRows() : stuckRows().slice(1)))
+      }),
+      http.get(COUNTS, () => HttpResponse.json(createAiTaskCounts({ all: 2 }))),
+      http.post(cancelUrl(901), () => (calls.push('post'), HttpResponse.json({ canceled: true }))),
+    ]
+    const { user } = renderScreen(<AiDelegatedTasksPage />, { path: '/me/ai-tasks', handlers })
+    await screen.findByTestId('ai-row-901')
+    await user.click(screen.getByTestId('ai-row-901-more'))
+    await user.click(await screen.findByTestId('ai-row-901-cancel-9'))
+    await user.click(within(await screen.findByRole('alertdialog')).getByTestId('agent-work-9-cancel-confirm'))
+    await waitFor(() => expect(calls).toEqual(['post']))
+    await waitFor(() => expect(screen.queryByTestId('ai-row-901')).not.toBeInTheDocument())
+    expect(screen.getByTestId('ai-row-902')).toBeInTheDocument()
+    expect(listCalls).toBeGreaterThanOrEqual(2)
+  })
+
+  test('모바일 목록 행에도 ⋯ 가 있고 같은 조건으로 「작업 기록 정리…」가 보인다', async () => {
+    const { user } = renderScreen(<AiTasksMobileList items={stuckRows()} />)
+    expect(screen.getByTestId('ai-row-902-more')).toBeInTheDocument()
+    await user.click(screen.getByTestId('ai-row-901-more'))
+    expect(await screen.findByTestId('ai-row-901-cancel-9')).toHaveTextContent('작업 기록 정리…')
+    await user.keyboard('{Escape}')
+    await waitFor(() => expect(screen.queryByTestId('ai-row-901-menu')).not.toBeInTheDocument())
+    await user.click(screen.getByTestId('ai-row-902-more'))
+    await screen.findByTestId('ai-row-902-menu')
+    expect(screen.queryByTestId('ai-row-902-cancel-9')).not.toBeInTheDocument()
+  })
+
+  // 모바일 에픽 묶음 머리 — 에픽 자신의 AI 작업이 있으면(상태·무소식·마지막 보고를 보이므로) ⋯ 가 있고, 「에픽 없음」 묶음에는 없다.
+  test('모바일 에픽 묶음 머리에도 ⋯ 와 「작업 기록 정리…」가 있고, 「에픽 없음」 머리에는 ⋯ 가 없다', async () => {
+    const epicType = makeEpicType()
+    const rows = [
+      createIssue({
+        id: 910, number: 910, projectKey: 'WP', title: '끊긴 에픽', type: epicType, status: 'IN_PROGRESS', assignees: [agent],
+        aiGroup: { epicNumber: 910, size: 2, epicChildCount: 1, epicChildDoneCount: 0 },
+        agentWork: [createAgentWork({ state: 'WORKING', stale: true, viewerCanCancel: true })],
+      }),
+      createIssue({
+        id: 911, number: 911, projectKey: 'WP', title: '하위 작업', status: 'IN_PROGRESS', assignees: [agent],
+        parent: { number: 910, title: '끊긴 에픽', type: epicType, status: 'IN_PROGRESS' },
+        aiGroup: { epicNumber: 910, size: 2, epicChildCount: 1, epicChildDoneCount: 0 },
+        agentWork: [createAgentWork({ state: 'WORKING' })],
+      }),
+      createIssue({
+        id: 920, number: 920, projectKey: 'WP', title: '에픽 없는 작업', status: 'IN_PROGRESS', assignees: [agent],
+        aiGroup: { epicNumber: null, size: 1, epicChildCount: 0, epicChildDoneCount: 0 },
+        agentWork: [createAgentWork({ state: 'WORKING' })],
+      }),
+    ]
+    const { user } = renderScreen(<AiTasksMobileList items={rows} />)
+    expect(screen.getByTestId('ai-epic-910')).toBeInTheDocument()
+    const more = within(screen.getByTestId('ai-epic-910')).getByTestId('ai-row-910-more')
+    await user.click(more)
+    expect(await screen.findByTestId('ai-row-910-cancel-9')).toHaveTextContent('작업 기록 정리…')
+    await user.keyboard('{Escape}')
+    const noEpic = screen.getByTestId('ai-no-epic-WP')
+    expect(within(noEpic).queryByRole('button', { name: '더 보기' })).not.toBeInTheDocument()
   })
 })

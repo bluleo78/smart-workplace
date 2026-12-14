@@ -17,6 +17,7 @@ import com.workplace.global.tenant.TenantContext;
 import com.workplace.global.util.SingleLineTitles;
 import com.workplace.issue.domain.ChildLevel;
 import com.workplace.issue.domain.IssueKeys;
+import com.workplace.issue.dto.AgentWorkView;
 import com.workplace.issue.dto.CreateIssueRequest;
 import com.workplace.issue.dto.IssueAiContext;
 import com.workplace.issue.dto.IssueCardRef;
@@ -1318,9 +1319,12 @@ public class IssueService {
         // 끊긴 AI 작업 정리(WP-2690) — 정리 API 와 같은 규칙(담당자·보고자·OWNER·ADMIN, 작업자 본인은 행마다라 제외). 정리할 행(무소식·지난
         // 예정)이 있을 때만 판정한다 — 단추가 없는 대부분의 상세 조회에 역할 조회를 더하지 않으려는 것이다.
         summaryResponse.agentWork() != null
-            && summaryResponse.agentWork().stream().anyMatch(w -> w.stale() || w.overdue())
+            && summaryResponse.agentWork().stream().anyMatch(AgentWorkView::cleanable)
             && agentWorkCancelService.viewerCanCancel(
-                project, row, assignees.stream().map(UserSummary::id).toList(), callerId));
+                row,
+                assignees.stream().map(UserSummary::id).toList(),
+                callerId,
+                () -> accessGuard.viewerRole(project, callerId)));
   }
 
   /**

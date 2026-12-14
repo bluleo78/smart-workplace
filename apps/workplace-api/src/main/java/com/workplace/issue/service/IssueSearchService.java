@@ -86,6 +86,7 @@ public class IssueSearchService {
   private final UserRepository userRepository;
   // WP-377: 목록 항목에 진행 중 AI 작업을 싣는다.
   private final AgentWorkService agentWorkService;
+  private final AgentWorkCancelService agentWorkCancelService;
   private final ProjectAccessGuard accessGuard;
   // #841: 라벨·유형 이름, username 필터 토큰 → id 해석(해석 불가 시 400).
   private final IssueFilterResolver filterResolver;
@@ -583,7 +584,9 @@ public class IssueSearchService {
     // Phase 4c — custom field 값 batch (N+1 회피).
     var fieldsByIssue = fieldValueRepository.findByIssueIds(issueIds);
     // WP-377 — 진행 중 AI 작업 batch (N+1 회피).
-    var agentWorkByIssue = agentWorkService.viewsByIssueIds(issueIds);
+    var agentWorkByIssue =
+        agentWorkCancelService.flagCancelable(
+            viewerId, rows, assigneesByIssue, agentWorkService.viewsByIssueIds(issueIds));
     // WP-270 — 보고자(reporterId distinct 일괄)·사이클 batch (N+1 회피). 사용자 행이 없으면 reporter 는 null(생략).
     Map<Long, UserSummary> reporterById =
         userRepository

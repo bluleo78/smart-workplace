@@ -8,6 +8,7 @@ import { Link } from 'react-router-dom';
 import { AgentNextRun, AgentStateBadge } from '@/components/ai/agentWork/AgentWorkBits';
 import { AiIcon } from '@/components/ai/AiIcon';
 import { relTime } from '@/components/ai/relTime';
+import { AgentWorkRowMenu } from '@/components/issue/agentWork/AgentWorkRowMenu';
 import { RecurrenceMarker } from '@/components/issue/recurrence/RecurrenceMarker';
 import { AssigneeAvatar } from '@/components/users/UserAvatar';
 import { useHistoryParam } from '@/hooks/useHistoryParam';
@@ -63,7 +64,6 @@ function BoxRow({
   const isOpen = taskParam.value === String(issue.number);
   const className = cn(
     'flex min-h-11 w-full min-w-0 items-center gap-2.5 rounded-md px-2 py-1.5 text-left hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
-    variant === 'strip' && 'w-64 shrink-0 border bg-card',
     isOpen && 'bg-accent',
   );
   const body = (
@@ -88,24 +88,33 @@ function BoxRow({
       </span>
     </>
   );
-  if (cardTo)
-    return (
-      <Link to={cardTo(issue)} className={className} data-testid={`ai-box-row-${issue.number}`}>
-        {body}
-      </Link>
-    );
-  return (
+  // 행 전체가 button/Link 라 ⋯ 메뉴(WP-2834)는 그 자식이 될 수 없다(상호작용 요소 중첩 금지) — flex 래퍼 안의 형제로 오른쪽에 둔다.
+  // hover·선택 스타일은 래퍼가 아니라 행에 그대로 둔다. 카드(strip)의 테두리·배경·폭은 ⋯ 까지 감싸도록 래퍼가 가진다.
+  const rowTestId = `ai-box-row-${issue.number}`;
+  const menu = <AgentWorkRowMenu issue={issue} testId={rowTestId} />;
+  const wrapperClassName = cn('flex min-w-0 items-center gap-0.5', variant === 'strip' ? 'w-64 shrink-0 rounded-md border bg-card pr-1' : 'w-full');
+  const row = cardTo ? (
+    <Link to={cardTo(issue)} className={className} data-testid={rowTestId}>
+      {body}
+    </Link>
+  ) : (
     <button
       type="button"
       aria-haspopup="dialog"
       aria-expanded={isOpen}
       onClick={() => (isOpen ? taskParam.close() : taskParam.open(String(issue.number)))}
       className={className}
-      data-testid={`ai-box-row-${issue.number}`}
+      data-testid={rowTestId}
       data-project={projectKey}
     >
       {body}
     </button>
+  );
+  return (
+    <div className={wrapperClassName}>
+      {row}
+      {menu}
+    </div>
   );
 }
 

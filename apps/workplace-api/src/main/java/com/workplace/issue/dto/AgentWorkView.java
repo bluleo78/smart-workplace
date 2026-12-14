@@ -27,7 +27,12 @@ public record AgentWorkView(
     /** 종료 시각 — 종료 작업(AI 위임 작업 「완료」 보기의 대표)만 있고 진행 중이면 JSON 에서 생략(WP-396). */
     @JsonInclude(JsonInclude.Include.NON_NULL) Instant endedAt,
     /** 다음 실행 시각 — 다음 회차 대기(SCHEDULED)이고 시각을 정했을 때만 있고 아니면 JSON 에서 생략(WP-450). */
-    @JsonInclude(JsonInclude.Include.NON_NULL) Instant nextRunAt) {
+    @JsonInclude(JsonInclude.Include.NON_NULL) Instant nextRunAt,
+    /**
+     * 조회자가 이 행(무소식·지난 예정)을 「작업 기록 정리」로 닫을 수 있는지(WP-2834) — 정리 API 와 같은 규칙. 정리할 행이 아니면 늘 false 이고,
+     * 목록 조립 (assembleItems)이 정리할 행에 한해 채운다.
+     */
+    boolean viewerCanCancel) {
 
   /** 저장 행 + 작업자 → 뷰. stale·overdue 는 DB 시계로 조회 시 계산된 값을 그대로 쓴다(앱 서버 시계 차이 배제). */
   public static AgentWorkView of(AgentWorkWithWorker w) {
@@ -45,6 +50,31 @@ public record AgentWorkView(
         w.stale(),
         w.overdue(),
         r.endedAt(),
-        r.nextRunAt());
+        r.nextRunAt(),
+        false);
+  }
+
+  /** 「작업 기록 정리」 대상인지(WP-2834) — 무소식(stale)이거나 지난 예정(overdue)인 진행 행. 판정 대상을 가르는 한 곳이다. */
+  public boolean cleanable() {
+    return stale || overdue;
+  }
+
+  /** 정리 가능 여부만 바꾼 사본(WP-2834) — 권한은 조회자마다 달라 저장 행에서 만든 뷰에 목록 조립이 나중에 얹는다. */
+  public AgentWorkView withViewerCanCancel(boolean v) {
+    return new AgentWorkView(
+        worker,
+        tool,
+        state,
+        note,
+        progress,
+        stepsDone,
+        stepsTotal,
+        startedAt,
+        updatedAt,
+        stale,
+        overdue,
+        endedAt,
+        nextRunAt,
+        v);
   }
 }

@@ -2,7 +2,7 @@
 // 조회는 /me/ai-tasks(목록)·/me/ai-tasks/counts(칩 건수) 서버 조건으로 하고, 화면은 서버 순서를 그대로 그린다.
 // 무소식 툴팁·범위/빠른 필터 칩 → URL·요청·칩 건수·완료 칩 배지 톤·빈/조건 빈 상태·필터 지우기·「AI 배정하기」 이동·
 // 첫 페이지 실패·다음 페이지 이어 붙이기·에픽/프로젝트 묶음 구조·다음 회차 대기는 src/pages/me/aiTasksPage.test.tsx(vitest 화면 테스트)가 지킨다.
-// 여기에는 대표 행 구조·AI별 보기(@wiring), 다시 시도 초점(@input), 헤더 정렬·표 넘침·좁은 폭 접기·들여쓰기·글자 크기(@layout)만 둔다.
+// 여기에는 대표 행 구조·AI별 보기(@wiring), 다시 시도 초점·⋯ 메뉴 키보드 초점 복귀(@input), 헤더 정렬·표 넘침·좁은 폭 접기·들여쓰기·글자 크기(@layout)만 둔다.
 import type { Page } from '@playwright/test'
 
 import { expect, test } from '../../fixtures/auth.fixture'
@@ -379,4 +379,74 @@ test('AI별 보기로 바꾸면 AI 현황 API 결과가 AI 한 줄씩 보인다'
   await expect(page.getByTestId('ai-agent-11-work-WP-1090')).toBeVisible()
   await expect(page).toHaveURL(/[?&]view=agents/)
   expect(agents.lastRequest()?.searchParams.get('scope')).toBe('MINE')
+})
+
+// 행 ⋯ 메뉴(WP-2834) — 마지막 칸에 「무소식 아이콘 + 시각 + ⋯」가 한 줄로 들어가야 한다(가장 긴 「23시간 전」 무소식 행 기준).
+// 글자가 줄바꿈하거나 ⋯ 와 겹치거나 칸 밖으로 넘치면 정리 대상 행(끊긴 기록)이 가장 먼저 깨진다.
+const STALE_LONG = createIssue({
+  id: 460, number: 460, title: '끊긴 지 오래된 작업', status: 'IN_PROGRESS', assignees: [agent],
+  agentWork: [createAgentWork({ worker: agent, state: 'WORKING', stale: true, viewerCanCancel: true, updatedAt: minutesAgo(23 * 60 + 20) })],
+})
+for (const width of [1024, 1280, 1440, 2560]) {
+  test.describe(`AI 위임 작업 마지막 칸 ⋯ @${width}px`, { tag: '@layout' }, () => {
+    test.use({ viewport: { width, height: 900 } })
+    test('무소식 「23시간 전」 행에서 시각은 한 줄이고 ⋯ 와 겹치지 않으며 칸 안에 든다', async ({ authenticatedPage: page }) => {
+      await setup(page, [STALE_LONG, ...ROWS])
+      await page.goto('/me/ai-tasks')
+      const last = page.getByTestId('ai-row-460-last')
+      const more = page.getByTestId('ai-row-460-more')
+      await expect(last).toBeVisible()
+      await expect(last).toContainText('23시간 전')
+      const l = (await last.boundingBox())!
+      const m = (await more.boundingBox())!
+      const cell = (await page.getByTestId('ai-row-460').locator('td').last().boundingBox())!
+      // 한 줄 — 글자 크기 12px 의 줄 높이(16px) 근처, 두 줄이면 32px 이상.
+      expect(l.height).toBeLessThanOrEqual(20)
+      // 겹침 없음 — 시각 오른쪽 끝 ≤ ⋯ 왼쪽 끝.
+      expect(l.x + l.width).toBeLessThanOrEqual(m.x + 0.5)
+      // 칸 안 — ⋯ 가 칸 오른쪽 끝을 넘지 않고 시각이 칸 왼쪽에서 시작한다.
+      expect(m.x + m.width).toBeLessThanOrEqual(cell.x + cell.width + 0.5)
+      expect(l.x).toBeGreaterThanOrEqual(cell.x - 0.5)
+      // 표 자체도 가로로 넘치지 않는다.
+      const { scrollWidth, clientWidth } = await page.getByTestId('ai-tasks-table').evaluate((el) => ({ scrollWidth: el.scrollWidth, clientWidth: el.clientWidth }))
+      if (width >= 1280) expect(scrollWidth).toBeLessThanOrEqual(clientWidth)
+    })
+  })
+}
+
+// 행 ⋯ 메뉴 키보드(WP-2834) — Tab → Enter(메뉴) → ArrowDown(작업 기록 정리…) → Enter(확인 창) → Escape 로 닫으면 초점이 ⋯ 로 돌아온다.
+// jsdom 은 Radix 가 초점을 거두는 시점을 재현하지 못해 실제 브라우저로만 판정된다.
+test('⋯ 메뉴를 키보드로 열어 작업 기록 정리 확인 창을 열고 닫으면 초점이 ⋯ 로 돌아온다', { tag: '@input' }, async ({ authenticatedPage: page }) => {
+  await setup(page, [STALE_LONG, ...ROWS])
+  await page.goto('/me/ai-tasks')
+  const more = page.getByTestId('ai-row-460-more')
+  await expect(more).toBeVisible()
+
+  // Tab 으로 ⋯ 까지 — 행 제목 링크에서 출발해 다음 초점 칸으로 옮긴다(표 안 초점 칸 수에 묶이지 않게 상한만 둔다).
+  await page.getByTestId('ai-row-460').getByRole('link', { name: '끊긴 지 오래된 작업' }).focus()
+  for (let i = 0; i < 8; i++) {
+    if (await more.evaluate((el) => el === document.activeElement)) break
+    await page.keyboard.press('Tab')
+  }
+  await expect(more).toBeFocused()
+
+  // Enter 로 메뉴 → ArrowDown 으로 「작업 기록 정리…」 → Enter 로 확인 창.
+  await page.keyboard.press('Enter')
+  const menu = page.getByTestId('ai-row-460-menu')
+  await expect(menu).toBeVisible()
+  const item = page.getByTestId(`ai-row-460-cancel-${agent.id}`)
+  for (let i = 0; i < 6; i++) {
+    if (await item.evaluate((el) => el === document.activeElement || el.hasAttribute('data-highlighted'))) break
+    await page.keyboard.press('ArrowDown')
+  }
+  await expect(item).toHaveAttribute('data-highlighted', '')
+  await page.keyboard.press('Enter')
+  await expect(page.getByText('작업 기록을 정리할까요?')).toBeVisible()
+  await expect(page.getByTestId(`agent-work-${agent.id}-cancel-confirm`)).toBeVisible()
+
+  // 닫으면(Escape) 초점이 ⋯ 로 — body 로 빠지지 않는다. 행도 그대로.
+  await page.keyboard.press('Escape')
+  await expect(page.getByText('작업 기록을 정리할까요?')).toHaveCount(0)
+  await expect(more).toBeFocused()
+  await expect(page.getByTestId('ai-row-460')).toBeVisible()
 })
