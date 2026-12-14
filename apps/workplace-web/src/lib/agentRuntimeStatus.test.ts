@@ -5,7 +5,6 @@ import { CLAUDE_TEMPLATE, createLocation, DEFAULT_TEMPLATE } from '../test/kits/
 import {
   configWithDefaults,
   connectionPill,
-  formatCpu,
   formatMemory,
   formatUptime,
   freeSeats,
@@ -15,8 +14,10 @@ import {
   metricsUnavailable,
   parseMemoryQuantity,
   runtimeNotice,
+  shortRuntimeNotice,
   statusDetail,
   statusPill,
+  usageLine,
   workResourceText,
 } from './agentRuntimeStatus'
 
@@ -97,12 +98,6 @@ describe('statusDetail — 상태 옆 한 줄', () => {
 })
 
 describe('자원 표기', () => {
-  test('formatCpu — 밀리코어를 코어로, 모르면 -', () => {
-    expect(formatCpu(4200)).toBe('4.2 코어')
-    expect(formatCpu(0)).toBe('0.0 코어')
-    expect(formatCpu(null)).toBe('-')
-    expect(formatCpu(undefined)).toBe('-')
-  })
   test('parseMemoryQuantity — 이진·십진 단위와 접미사 없는 바이트', () => {
     expect(parseMemoryQuantity('8Gi')).toBe(8 * 1024 ** 3)
     expect(parseMemoryQuantity('512Mi')).toBe(512 * 1024 ** 2)
@@ -237,5 +232,44 @@ describe('쿼터 거절 — 오류 알약과 사유 (WP-1819)', () => {
   test('FAILED + 쿼터 사유 → 「오류」 알약, 상세는 그 문구 그대로', () => {
     expect(statusPill('FAILED', null)).toEqual({ label: '오류', type: 'error' })
     expect(statusDetail({ status: 'FAILED', agentState: null, agentIssueKey: null, agentNextCheckAt: null, message: reason })).toEqual({ kind: 'error', text: reason })
+  })
+})
+
+describe('usageLine — 요약 카드의 사용량 한 줄 (WP-2823)', () => {
+  const base = { unknown: false, cpuMillicores: 300, memoryBytes: 2.4 * 1024 ** 3, cpuLimit: '8', memoryLimit: '16Gi', locationName: 'iacloud-k8s' }
+
+  test('상한이 있으면 CPU·메모리에 상한을 붙이고 실행 환경 이름을 잇는다', () => {
+    expect(usageLine(base)).toBe('CPU 0.3/8코어 · 메모리 2.4 / 16 GiB · iacloud-k8s')
+  })
+  test('CPU 상한이 밀리코어면 코어로, 1GiB 미만 메모리 상한은 소수 한 자리로 보인다', () => {
+    expect(usageLine({ ...base, cpuLimit: '500m' })).toContain('CPU 0.3/0.5코어')
+    expect(usageLine({ ...base, memoryBytes: 0.2 * 1024 ** 3, memoryLimit: '256Mi' })).toContain('메모리 0.2 / 0.3 GiB')
+  })
+  test('상한·실행 환경이 없으면 값만', () => {
+    expect(usageLine({ ...base, cpuLimit: null, memoryLimit: null, locationName: null })).toBe('CPU 0.3코어 · 메모리 2.4 GiB')
+  })
+  test('값을 모르는 칸은 상한 없이 「-」', () => {
+    expect(usageLine({ ...base, cpuMillicores: null, memoryBytes: null })).toBe('CPU - · 메모리 - · iacloud-k8s')
+  })
+  test('사용량을 알 수 없으면 한 문구로', () => {
+    expect(usageLine({ ...base, unknown: true })).toBe('사용량 알 수 없음 · iacloud-k8s')
+    expect(usageLine({ ...base, unknown: true, locationName: null })).toBe('사용량 알 수 없음')
+  })
+})
+
+describe('shortRuntimeNotice — 재시작 경고 줄이기 (WP-2823)', () => {
+  test('메모리 한도 초과는 「메모리 한도로 재시작됨」', () => {
+    expect(shortRuntimeNotice('agent 컨테이너가 다시 시작됐습니다 — 메모리 한도 초과(OOMKilled) · 11-19 11:43')).toBe('메모리 한도로 재시작됨 · 11-19 11:43')
+  })
+  test('그 밖의 사유는 괄호로', () => {
+    expect(shortRuntimeNotice('agent 컨테이너가 다시 시작됐습니다 — Error(exit 1) · 11-19 11:43')).toBe('재시작됨(Error(exit 1)) · 11-19 11:43')
+  })
+  test('형식 밖 글은 그대로', () => {
+    expect(shortRuntimeNotice('무언가 다른 알림')).toBe('무언가 다른 알림')
+  })
+  test(' / 로 합친 알림은 조각마다 줄여 다시 잇는다', () => {
+    expect(
+      shortRuntimeNotice('agent 컨테이너가 다시 시작됐습니다 — 메모리 한도 초과(OOMKilled) · 11-19 11:43 / 파드가 쫓겨났어요'),
+    ).toBe('메모리 한도로 재시작됨 · 11-19 11:43 / 파드가 쫓겨났어요')
   })
 })

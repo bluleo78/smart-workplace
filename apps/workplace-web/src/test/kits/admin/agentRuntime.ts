@@ -224,7 +224,7 @@ export interface RuntimeCalls {
   slotLimits: { slotLimit: number | null }[]
   /** GET /me/ai-agents 호출 수(WP-1775) — 에이전트 상세가 전체 AI 목록을 읽지 않는지(0) 본다. */
   rosterReads: number
-  /** GET /admin/agents/:id/runtime-setting/slots 호출 수(WP-1775) — 실행 중일 때만 읽는지 본다. 상한을 바꿔도 다시 읽지 않고, 문구는 진행 수만 쓴다(WP-1781). */
+  /** GET /admin/agents/:id/runtime-setting/slots 호출 수(WP-1775) — 상세는 「n개 진행 중」 문구를 없애(WP-2823) 더는 부르지 않으니 0 인지 본다. */
   slotsReads: number
   /** 호출 순서 — 「삭제 → 실행 방식 PUT」처럼 순서를 볼 때 */
   order: string[]
@@ -310,7 +310,7 @@ export function agentRuntimeApi(opts: RuntimeApiOptions = {}) {
       settings[id] = { ...(settings[id] ?? createSetting(id)), acceptNewWork: body.acceptNewWork }
       return HttpResponse.json(settings[id])
     }),
-    // AI 한 명의 자리(WP-1775) — 상세 「지금 n개 진행 중」.
+    // AI 한 명의 자리(WP-1775) — 옛 상세 「지금 n개 진행 중」용. 상세는 WP-2823 부터 부르지 않는다(AI별 화면 등 다른 곳이 쓴다).
     http.get(`${API}/admin/agents/:id/runtime-setting/slots`, ({ params }) => {
       calls.slotsReads += 1
       const s = opts.slots?.[Number(params.id)]

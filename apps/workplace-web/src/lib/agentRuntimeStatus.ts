@@ -50,7 +50,7 @@ export function isRunningStatus(status: AgentRuntimeStatus): boolean {
 
 /**
  * 시작 실패가 쉴 때까지 미뤄진 상태인지(WP-2000) — 켜져 있는데(desired RUN) 실패(FAILED)이고 서버 판정이 「쉴 때 적용」(AT_IDLE)이다.
- * 하던 일이 있어 서버가 바꾸지 않고 기다리는 중이라, 화면은 이때도 실행 중처럼 「지금 n개 진행 중」·차단 근거·끊기 확인을 보인다.
+ * 하던 일이 있어 서버가 바꾸지 않고 기다리는 중이라, 화면은 이때도 실행 중처럼 차단 근거·끊기 확인을 보인다.
  * 판정은 서버 pendingApply 만 따른다 — 화면이 실패 사유를 읽어 따로 정하지 않는다.
  */
 export function isFailureHeldUntilIdle(
@@ -106,12 +106,6 @@ export function runtimeNotice(s: { status: AgentRuntimeStatus; message: string |
   return s.message || null;
 }
 
-/** CPU 사용량 — 밀리코어 → 「1.2 코어」. 모르면 「-」. */
-export function formatCpu(millicores: number | null | undefined): string {
-  if (millicores == null) return '-';
-  return `${(millicores / 1000).toFixed(1)} 코어`;
-}
-
 const GIB = 1024 ** 3;
 
 /** 쿠버네티스 메모리 수량(8Gi·512Mi·16G) → 바이트. 해석 못 하면 null. */
@@ -125,12 +119,67 @@ export function parseMemoryQuantity(q: string | null | undefined): number | null
   return Number(m[1]) * (m[2] ? unit[m[2]] : 1);
 }
 
-/** 메모리 사용량 — 「3.0 / 16 GiB」(상한을 알면) 또는 「3.0 GiB」. 모르면 「-」. */
+
+/** CPU 상한 표기(WP-2823) — 밀리코어(500m)는 코어(0.5)로 바꾸고 숫자는 그대로. 해석 못 하면 원문. */
+function cpuLimitCores(q: string): string {
+  const m = /^(\d+(?:\.\d+)?)m$/.exec(q.trim());
+  return m ? String(Number(m[1]) / 1000) : q;
+}
+
+/** 메모리 상한 GiB 표기(WP-2823) — 1GiB 미만(256Mi)이 0 으로 반올림되지 않게 정수가 아니면 소수 한 자리. 해석 못 하면 null. */
+function memoryLimitGib(q: string | null | undefined): string | null {
+  const bytes = parseMemoryQuantity(q);
+  if (!bytes) return null;
+  const gib = bytes / GIB;
+  return Number.isInteger(gib) ? String(gib) : gib.toFixed(1);
+}
+
+/** 메모리 사용량 — 「3.0 / 16 GiB」(상한을 알면, 1GiB 미만 상한은 소수 한 자리) 또는 「3.0 GiB」. 모르면 「-」. */
 export function formatMemory(bytes: number | null | undefined, limit: string | null | undefined): string {
   if (bytes == null) return '-';
   const used = (bytes / GIB).toFixed(1);
-  const max = parseMemoryQuantity(limit);
-  return max ? `${used} / ${Math.round(max / GIB)} GiB` : `${used} GiB`;
+  const max = memoryLimitGib(limit);
+  return max ? `${used} / ${max} GiB` : `${used} GiB`;
+}
+
+/**
+ * 요약 카드의 사용량 한 줄(WP-2823) — 「CPU 0.3/8코어 · 메모리 2.4 / 16 GiB · 실행 환경」.
+ * unknown 이면(사용량을 못 잼) 「사용량 알 수 없음」. 값을 모르는 칸은 상한 없이 「-」, 상한이 없으면 값만, 실행 환경 이름이 없으면 뺀다.
+ */
+export function usageLine(o: {
+  unknown: boolean;
+  cpuMillicores: number | null | undefined;
+  memoryBytes: number | null | undefined;
+  cpuLimit: string | null | undefined;
+  memoryLimit: string | null | undefined;
+  locationName: string | null | undefined;
+}): string {
+  if (o.unknown) return ['사용량 알 수 없음', o.locationName].filter(Boolean).join(' · ');
+  const cpu =
+    o.cpuMillicores == null
+      ? 'CPU -'
+      : `CPU ${(o.cpuMillicores / 1000).toFixed(1)}${o.cpuLimit ? `/${cpuLimitCores(o.cpuLimit)}` : ''}코어`;
+  const memory = `메모리 ${formatMemory(o.memoryBytes, o.memoryLimit)}`;
+  return [cpu, memory, o.locationName].filter(Boolean).join(' · ');
+}
+
+/** agent-runner 재시작 알림(observe.ts restartNotice) 한 조각의 모양 — 「<컨테이너> 컨테이너가 다시 시작됐습니다 — <사유> · MM-DD HH:mm」. */
+const RESTART_NOTICE = /^.+? 컨테이너가 다시 시작됐습니다 — (.+) · (\d{2}-\d{2} \d{2}:\d{2})$/;
+
+/**
+ * 요약 카드용 짧은 경고(WP-2823) — 재시작 알림을 「메모리 한도로 재시작됨 · 11-19 11:43」·「재시작됨(사유) · 시각」으로 줄인다.
+ * 「 / 」 로 합친 알림은 조각마다 줄여 다시 잇고, 형식 밖 글은 그대로 둔다(긴 원문은 화면이 따로 보인다).
+ */
+export function shortRuntimeNotice(message: string): string {
+  return message
+    .split(' / ')
+    .map((part) => {
+      const m = RESTART_NOTICE.exec(part);
+      if (!m) return part;
+      const why = m[1] === '메모리 한도 초과(OOMKilled)' ? '메모리 한도로 재시작됨' : `재시작됨(${m[1]})`;
+      return `${why} · ${m[2]}`;
+    })
+    .join(' / ');
 }
 
 /** 켜진 시간 — 시작 시각부터 지금까지 「1시간 12분」「8분」. 모르면 「-」. */
@@ -203,13 +252,6 @@ export function locationDeleteBlockReason(l: Pick<AgentLocation, 'isDefault' | '
 /** 쿠버네티스 메모리 수량을 화면 표기로 — 16Gi → 16GiB, 512Mi → 512MiB. 그 밖은 그대로. */
 function memoryText(q: string): string {
   return /i$/.test(q) ? `${q}B` : q;
-}
-
-/** 최대 자원 한 줄 — 「8코어 · 16GiB」. 상한이 없으면 null. */
-export function resourceLimitText(t: AgentTemplate): string | null {
-  const r = t.resources;
-  if (!r || (!r.cpuLimit && !r.memoryLimit)) return null;
-  return [r.cpuLimit && `${r.cpuLimit}코어`, r.memoryLimit && memoryText(r.memoryLimit)].filter(Boolean).join(' · ');
 }
 
 /**

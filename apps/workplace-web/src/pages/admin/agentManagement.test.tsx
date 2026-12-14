@@ -1629,8 +1629,9 @@ test('AI 아바타 — 목록에 올린 이미지가 보이고, 상세에서 바
   expect(await screen.findByText('아바타를 바꿨습니다.')).toBeInTheDocument()
   // 표를 다시 받아 미리보기가 새 이미지가 된다.
   await waitFor(() => expect(listReads()).toBeGreaterThan(readsBefore))
+  // AI 미리보기는 56px(WP-2823) — 2배 규칙으로 128 크기를 받는다.
   await waitFor(() =>
-    expect(within(section).getByTestId('agent-avatar-preview').querySelector('img')).toHaveAttribute('src', '/api/v1/avatars/100/new/256'),
+    expect(within(section).getByTestId('agent-avatar-preview').querySelector('img')).toHaveAttribute('src', '/api/v1/avatars/100/new/128'),
   )
   expect(within(section).getByRole('button', { name: '기본으로 되돌리기' })).toBeInTheDocument()
 })

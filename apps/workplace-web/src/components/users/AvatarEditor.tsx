@@ -41,6 +41,9 @@ type Pending = { file: File; url: string }
  */
 export function AvatarEditor({ userId, name, avatarUrl, upload, reset, testId = 'avatar-editor', variant = 'person' }: AvatarEditorProps) {
   const isAi = variant === 'ai'
+  // AI 는 작은 모양(WP-2823) — 미리보기 56px·작은 단추, 사람(프로필)은 80px·기본 단추 그대로.
+  const px = isAi ? 56 : 80
+  const btnSize = isAi ? 'sm' : 'default'
   const inputRef = useRef<HTMLInputElement>(null)
   const [pending, setPending] = useState<Pending | null>(null)
   const [error, setError] = useState<string | null>(null)
@@ -90,30 +93,39 @@ export function AvatarEditor({ userId, name, avatarUrl, upload, reset, testId = 
   }
 
   return (
-    <div className="flex flex-wrap items-start gap-4" data-testid={testId}>
-      {/* 지금 아바타 — 80px. 이미지는 256px 벌을 받는다(2배 규칙). */}
+    // WP-2823: AI 는 작은 아바타(56px)와 가운데 정렬 — 기본 정보 카드를 낮춘다. 사람(프로필)은 80px·위 정렬 그대로.
+    <div className={isAi ? 'flex flex-wrap items-center gap-4' : 'flex flex-wrap items-start gap-4'} data-testid={testId}>
+      {/* 지금 아바타 — 사람 80px·AI 56px. 이미지는 2배 벌을 받는다(2배 규칙). */}
       <span
         data-testid={`${testId}-preview`}
         className={
           isAi
-            ? 'relative flex size-20 shrink-0 items-center justify-center rounded-md bg-ai-accent-subtle text-2xl font-semibold text-ai-accent'
+            ? 'relative flex size-14 shrink-0 items-center justify-center rounded-md bg-ai-accent-subtle text-lg font-semibold text-ai-accent'
             : 'relative flex size-20 shrink-0 items-center justify-center rounded-full bg-presence text-2xl font-semibold text-presence-foreground'
         }
         style={isAi ? undefined : presenceStyle(userId)}
       >
-        <AvatarPicture avatarUrl={avatarUrl} name={name} px={80} className={isAi ? 'rounded-md' : undefined}>
+        <AvatarPicture avatarUrl={avatarUrl} name={name} px={px} className={isAi ? 'rounded-md' : undefined}>
           {isAi ? name.slice(0, 1) : avatarInitials(name)}
         </AvatarPicture>
       </span>
       <div className="min-w-0 flex-1 space-y-2">
         <div className="flex flex-wrap gap-2">
-          <Button type="button" onClick={() => inputRef.current?.click()} disabled={resetting} data-testid={`${testId}-change`}>
+          <Button
+            type="button"
+            variant={isAi ? 'outline' : 'default'}
+            size={btnSize}
+            onClick={() => inputRef.current?.click()}
+            disabled={resetting}
+            data-testid={`${testId}-change`}
+          >
             이미지 바꾸기
           </Button>
           {avatarUrl && (
             <Button
               type="button"
               variant="outline"
+              size={btnSize}
               className="text-destructive hover:text-destructive"
               onClick={() => void onReset()}
               disabled={resetting}
@@ -135,7 +147,8 @@ export function AvatarEditor({ userId, name, avatarUrl, upload, reset, testId = 
           data-testid={`${testId}-file`}
           onChange={onFileChange}
         />
-        <p className="text-xs text-muted-foreground">PNG·JPEG·GIF·WebP, 5MB 이하 — 정사각으로 잘라 저장합니다</p>
+        {/* AI 는 형식 안내를 그리지 않는다(WP-2823) — 잘못된 파일은 아래 오류 줄이 알린다. */}
+        {!isAi && <p className="text-xs text-muted-foreground">PNG·JPEG·GIF·WebP, 5MB 이하 — 정사각으로 잘라 저장합니다</p>}
         {error && (
           <p id={errorId} role="alert" className="text-sm text-destructive" data-testid={errorId}>
             {error}

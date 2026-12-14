@@ -4,6 +4,7 @@
 // 확인창·PUT payload 같은 섹션별 동작은 agentManagement.test.tsx 가 본다. 섹션·묶음·대화상자가 매뉴얼 15장 도움말 절(data-help)로
 // 이어지는지와 AI 화면 참고(매뉴얼 요약 + 에이전트 대상)는 아래 「도움말 문맥」 묶음이 본다(WP-1507).
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
+import type { UserEvent } from '@testing-library/user-event'
 import { http, HttpResponse, type RequestHandler } from 'msw'
 import { Route, Routes } from 'react-router-dom'
 import { beforeEach, describe, expect, test } from 'vitest'
@@ -134,6 +135,15 @@ async function renderDetail({ agent, keys = [], agentResponse, readyTestId = 'ag
   return { ...view, ...runtime, modelCalls }
 }
 
+/**
+ * 「실행」 카드의 ⋯ 메뉴를 연다(WP-2823) — 작업 화면 보기·재시작·종료는 메뉴 안에 있어 누르기 전에 연다.
+ * Radix DropdownMenu 는 포인터 클릭으로 열린다(jsdom 에서도 userEvent 클릭이면 충분).
+ */
+async function openRunMenu(user: UserEvent) {
+  await user.click(await screen.findByTestId('agent-run-menu'))
+  await screen.findByRole('menu')
+}
+
 describe('실행 방식별 섹션 구성', () => {
   test('SERVER(기본) — 저장소 섹션 없이 6개, 실행은 AI 계정·접속 키(발급 폼)이고 작업 설정·마지막 접속은 없다', async () => {
     await renderDetail({ agent: createAgent(100, { name: '내부봇', username: 'ai-dev' }) })
@@ -141,6 +151,9 @@ describe('실행 방식별 섹션 구성', () => {
     expect(presentSections()).toEqual(['agent.status', 'agent.profile', 'agent.roles', 'agent.work', 'agent.run', 'agent.danger'])
     // 머리 배지는 방식 이름(기본)
     expect(screen.getByTestId('agent-detail-page')).toHaveTextContent('@ai-dev')
+    // 작업 공간이 아니면 방식 이름이 머리 배지로 남는다(WP-2823)
+    expect(within(screen.getByRole('heading', { level: 1 })).getByTestId('agent-badge')).toBeInTheDocument()
+    expect(screen.getByTestId('agent-detail-page').textContent).toContain('기본')
     expect(screen.getByRole('radio', { name: /기본/ })).toBeChecked()
     expect(screen.queryByTestId('agent-work-settings-group')).not.toBeInTheDocument()
     expect(screen.queryByTestId('agent-last-access')).not.toBeInTheDocument()
@@ -166,7 +179,8 @@ describe('실행 방식별 섹션 구성', () => {
     expect(screen.queryByTestId('key-issue-form')).not.toBeInTheDocument()
     expect(screen.queryByTestId('agent-last-access')).not.toBeInTheDocument()
     // 머리 배지 = 저장된 방식의 카드 제목
-    expect(screen.getByTestId('agent-detail-page')).toHaveTextContent('Claude Code')
+    // 방식 이름은 머리가 아니라 「실행 · Claude Code」 제목에 있다(WP-2823)
+    expect(screen.getByTestId('agent-run-group')).toHaveTextContent('실행 · Claude Code')
     // 작업 설정 칸은 방식 정의대로(모델·추론 강도·대기열 라벨 + 실행 환경)
     expect(screen.getByTestId('agent-runtime-config-model')).toBeInTheDocument()
     expect(screen.getByTestId('agent-runtime-config-queue')).toHaveValue('AI 개발팀')
@@ -181,6 +195,7 @@ describe('실행 방식별 섹션 구성', () => {
     expect(await screen.findByTestId('external-connect-card')).toBeInTheDocument()
     expect(presentSections()).toEqual([...SECTION])
     expect(screen.getByTestId('agent-last-access')).toHaveTextContent('아직 접속 안 함')
+    expect(screen.getByTestId('agent-detail-page')).toHaveTextContent('외부')
     expect(screen.queryByTestId('agent-ai-account-group')).not.toBeInTheDocument()
     expect(screen.queryByTestId('agent-work-settings-group')).not.toBeInTheDocument()
     expect(await screen.findByTestId('key-issue-form')).toBeInTheDocument()
@@ -264,6 +279,26 @@ describe('실행 방식별 섹션 구성', () => {
   })
 })
 
+describe('AI 기본 정보 — 작은 아바타·아이디 안내(WP-2823)', () => {
+  test('아바타는 size-14 에 형식 안내가 없고, 아이디 안내는 아이디를 바꿨을 때만 보인다', async () => {
+    await renderDetail({ agent: createAgent(100, { name: '내부봇', username: 'ai-dev' }) })
+    const preview = await screen.findByTestId('agent-avatar-preview')
+    expect(preview).toHaveClass('size-14')
+    expect(screen.getByTestId('agent-avatar-change')).toBeVisible()
+    expect(screen.queryByText(/PNG·JPEG·GIF·WebP/)).not.toBeInTheDocument()
+
+    const input = screen.getByTestId('agent-username-input')
+    expect(screen.queryByText('예전 아이디 멘션은 끊김')).not.toBeInTheDocument()
+    expect(input).not.toHaveAttribute('aria-describedby')
+    fireEvent.change(input, { target: { value: 'ai-dev2' } })
+    const help = await screen.findByText('예전 아이디 멘션은 끊김')
+    expect(input).toHaveAttribute('aria-describedby', help.id)
+    fireEvent.change(input, { target: { value: 'ai-dev' } })
+    await waitFor(() => expect(screen.queryByText('예전 아이디 멘션은 끊김')).not.toBeInTheDocument())
+    expect(input).not.toHaveAttribute('aria-describedby')
+  })
+})
+
 describe('Works 실행 AI — 시작 막힘·접속 키 교체 시각', () => {
   const id = 200
   const works = (over: Partial<Opts> = {}): Opts => ({
@@ -316,7 +351,10 @@ describe('Works 실행 AI — 시작 막힘·접속 키 교체 시각', () => {
     const message = 'agent 컨테이너가 다시 시작됐습니다 — 메모리 한도 초과(OOMKilled) · 11-19 11:43'
     const observed = createObserved({ agentState: 'IDLE', message })
     await renderDetail(works({ settings: { [id]: createSetting(id, { status: 'RUNNING', desired: 'RUN', observed }) } }))
-    expect(await screen.findByTestId('agent-runtime-notice')).toHaveTextContent(message)
+    // 긴 원문은 줄이고(shortRuntimeNotice) 원문은 title 로 둔다(WP-2823)
+    const notice = await screen.findByTestId('agent-runtime-notice')
+    expect(notice).toHaveTextContent('메모리 한도로 재시작됨 · 11-19 11:43')
+    expect(notice).toHaveAttribute('title', message)
   })
 
   test('오류면 경고 한 줄 없이 기존 오류 사유만 보인다 (WP-1794)', async () => {
@@ -328,11 +366,16 @@ describe('Works 실행 AI — 시작 막힘·접속 키 교체 시각', () => {
 
   test('실행 중이면 시작 대신 재시작·종료가 보이고, 상태 알약은 AI 보고(작업 중)를 따른다', async () => {
     const setting = createSetting(id, { status: 'RUNNING', desired: 'RUN', observed: createObserved({ agentState: 'WORKING', agentIssueKey: 'WD-319' }) })
-    await renderDetail(works({ settings: { [id]: setting } }))
+    const { user } = await renderDetail(works({ settings: { [id]: setting } }))
     expect(await screen.findByTestId('agent-runtime-status')).toHaveTextContent('작업 중')
     expect(screen.getByTestId('agent-runtime-detail')).toHaveTextContent('WD-319')
+    // 재시작·종료는 「실행」 카드의 ⋯ 메뉴 안에 있다(WP-2823) — 열기 전에는 DOM 에 없다.
+    expect(screen.queryByTestId('agent-runtime-restart')).not.toBeInTheDocument()
+    await openRunMenu(user)
+    expect(await screen.findByTestId('agent-screen-open')).toHaveTextContent('작업 화면 보기')
     expect(screen.getByTestId('agent-runtime-restart')).toHaveTextContent('재시작')
     expect(screen.getByTestId('agent-runtime-stop')).toHaveTextContent('종료')
+    expect(screen.getAllByRole('menuitem')).toHaveLength(3)
     expect(screen.queryByTestId('agent-runtime-start')).not.toBeInTheDocument()
     // 실행 중에는 방식 카드를 바꿀 수 없다.
     expect(screen.getByTestId('agent-run-mode-lock')).toHaveTextContent('실행 중에는 바꿀 수 없음')
@@ -350,6 +393,7 @@ describe('Works 실행 AI — 시작 막힘·접속 키 교체 시각', () => {
   test('일하는 중 재시작 확인 창은 일하는 이슈를 모두 적는다 (WP-1409)', async () => {
     const observed = createObserved({ agentState: 'WORKING', agentIssueKey: 'HR-2', agentIssueKeys: ['HR-2', 'WP-1'] })
     const { user } = await renderDetail(works({ settings: { [id]: createSetting(id, { status: 'RUNNING', desired: 'RUN', observed }) } }))
+    await openRunMenu(user)
     await user.click(await screen.findByTestId('agent-runtime-restart'))
     const dialog = await screen.findByRole('alertdialog')
     expect(dialog).toHaveTextContent('지금 재시작할까요?')
@@ -362,6 +406,7 @@ describe('Works 실행 AI — 시작 막힘·접속 키 교체 시각', () => {
   test('실행 중 작업 중은 재시작을 확인한다', async () => {
     const observed = createObserved({ agentState: 'WORKING' })
     const { user, calls } = await renderDetail(works({ settings: { [id]: createSetting(id, { status: 'RUNNING', desired: 'RUN', observed }) } }))
+    await openRunMenu(user)
     await user.click(await screen.findByTestId('agent-runtime-restart'))
     const dialog = await screen.findByRole('alertdialog')
     expect(dialog).toHaveTextContent('지금 재시작할까요?')
@@ -375,6 +420,7 @@ describe('Works 실행 AI — 시작 막힘·접속 키 교체 시각', () => {
   test('실행 중 차단됨도 재시작을 확인한다', async () => {
     const observed = createObserved({ agentState: 'BLOCKED', agentIssueKeys: ['WP-1234'] })
     const { user, calls } = await renderDetail(works({ settings: { [id]: createSetting(id, { status: 'RUNNING', desired: 'RUN', observed }) } }))
+    await openRunMenu(user)
     await user.click(await screen.findByTestId('agent-runtime-restart'))
     const dialog = await screen.findByRole('alertdialog')
     expect(dialog).toHaveTextContent('지금 재시작할까요?')
@@ -403,6 +449,7 @@ describe('Works 실행 AI — 시작 막힘·접속 키 교체 시각', () => {
   test('실행 중 아이들은 재시작을 확인 없이 바로 보낸다', async () => {
     const observed = createObserved({ agentState: 'IDLE' })
     const { user, calls } = await renderDetail(works({ settings: { [id]: createSetting(id, { status: 'RUNNING', desired: 'RUN', observed }) } }))
+    await openRunMenu(user)
     await user.click(await screen.findByTestId('agent-runtime-restart'))
     await waitFor(() => expect(calls.actions).toEqual(['restart']))
     expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument()
@@ -498,8 +545,8 @@ describe('Works 실행 AI — 시작 막힘·접속 키 교체 시각', () => {
     await renderDetail(works({ settings: { [id]: createSetting(id, { status: 'APPLY_PENDING', desired: 'RUN', pendingApply: 'NOW', observed }) } }))
     expect(await screen.findByText(NEW_COPY)).toBeInTheDocument()
     expect(screen.queryByTestId('agent-runtime-apply-pending')).not.toBeInTheDocument()
-    expect(screen.getByTestId('agent-screen-open')).toBeInTheDocument()
-    expect(screen.getByTestId('agent-runtime-stats')).toHaveTextContent('CPU')
+    expect(screen.getByTestId('agent-run-menu')).toBeInTheDocument()
+    expect(screen.getByTestId('agent-runtime-usage')).toHaveTextContent('CPU')
   })
 
   test('시작 중 + 서버 NOW + startedAt 이면 새 문구와 경고 줄, 배너는 없다 (WP-2000)', async () => {
@@ -528,11 +575,12 @@ describe('Works 실행 AI — 시작 막힘·접속 키 교체 시각', () => {
       createSetting(id, { status: 'FAILED', desired: 'RUN', pendingApply, observed })
     const working = () => createObserved({ agentState: 'WORKING', agentIssueKey: 'WD-319', message: 'ImagePullBackOff', startedAt: '2026-01-01T00:00:00Z' })
 
-    // 쉴 때로 미룬 실패는 하던 일이 있는 AI 라 실행 중처럼 「지금 n개 진행 중」을 보인다 — 자리 조회도 켜진다.
-    test('「동시 진행」 행에 「지금 2개 진행 중」이 보인다', async () => {
-      await renderDetail(works({ settings: { [id]: heldSetting(working()) }, slots: { [id]: { used: 2, limit: 1 } } }))
+    // 「n개 진행 중」 문구는 없앴다(WP-2823) — 자리 조회도 부르지 않는다.
+    test('「동시 진행」 행에 진행 중 문구가 없고 자리 조회도 부르지 않는다', async () => {
+      const { calls } = await renderDetail(works({ settings: { [id]: heldSetting(working()) }, slots: { [id]: { used: 2, limit: 1 } } }))
       const row = await screen.findByTestId('agent-slot-limit')
-      await waitFor(() => expect(row).toHaveTextContent('2개 진행 중'))
+      expect(row).not.toHaveTextContent('진행 중')
+      expect(calls.slotsReads).toBe(0)
     })
 
     // 화면 참고 근거도 실행 중과 같게 — 알약은 「오류」라 차단 보고를 「AI 상태」로 따로 싣는다.
@@ -549,7 +597,7 @@ describe('Works 실행 AI — 시작 막힘·접속 키 교체 시각', () => {
       expect(screen.getByTestId('agent-runtime-detail')).toHaveTextContent('ImagePullBackOff')
       expect(screen.getByTestId('agent-runtime-apply-pending')).toBeInTheDocument()
       expect(screen.getByTestId('agent-runtime-apply-now')).toBeInTheDocument()
-      expect(screen.queryByTestId('agent-runtime-stats')).not.toBeInTheDocument()
+      expect(screen.queryByTestId('agent-runtime-usage')).not.toBeInTheDocument()
       expect(screen.queryByText(/째/)).not.toBeInTheDocument()
     })
 
@@ -616,6 +664,7 @@ describe('Works 실행 AI — 시작 막힘·접속 키 교체 시각', () => {
   test('옛 서버 응답(agentIssueKeys 없음)이면 확인 창은 agentIssueKey 하나로 적는다 (WP-1409)', async () => {
     const observed = createObserved({ agentState: 'WORKING', agentIssueKey: 'WD-319' })
     const { user } = await renderDetail(works({ settings: { [id]: createSetting(id, { status: 'RUNNING', desired: 'RUN', observed }) } }))
+    await openRunMenu(user)
     await user.click(await screen.findByTestId('agent-runtime-restart'))
     expect(await screen.findByRole('alertdialog')).toHaveTextContent('WD-319')
   })
@@ -663,28 +712,37 @@ describe('Works 실행 AI — 시작 막힘·접속 키 교체 시각', () => {
     const running = () => createSetting(id, { status: 'RUNNING', desired: 'RUN', observed: createObserved({ agentState: 'IDLE' }) })
 
     // 「지금 n개 진행 중」은 AI 한 명 자리 조회(/runtime-setting/slots, WP-1775) — 상세를 그려도 전체 AI 목록(/me/ai-agents)을 읽지 않는다.
-    test('실행 중이면 「동시 진행」 행에 「1개 (기본)」과 설명·지금 n개 진행 중이 보이고, 2개를 고르면 PUT {slotLimit:2}, 기본값을 다시 고르면 {slotLimit:null} — /me/ai-agents 는 부르지 않는다', async () => {
+    test('실행 중이면 「동시 진행」 행에 「1개」(기본 표시 없음)가 보이고, 진행 중 문구는 없으며, 2개를 고르면 PUT {slotLimit:2}, 기본값을 다시 고르면 {slotLimit:null} — /me/ai-agents 는 부르지 않는다', async () => {
       const { user, calls, queryClient } = await renderDetail(works({ settings: { [id]: running() }, slots: { [id]: { used: 1, limit: 1 } } }))
       // AI별 막대용 캐시(WP-1754) — 상세는 구독하지 않지만, 상한을 바꾸면 무효화돼 AI별 화면이 다시 읽어야 한다.
       queryClient.setQueryData(aiAgentsKeys.scope('ALL'), { agents: [], slotLimit: 5 })
       const row = await screen.findByTestId('agent-slot-limit')
       expect(row).toHaveTextContent('동시 진행')
-      await waitFor(() => expect(row).toHaveTextContent('1개 진행 중'))
+      expect(row).not.toHaveTextContent('진행 중')
       const trigger = screen.getByRole('combobox', { name: '동시 진행' })
-      expect(trigger).toHaveTextContent('1개 (기본)')
+      // 선택값에는 「(기본)」을 붙이지 않고, 목록 항목에만 붙인다(WP-2823).
+      expect(trigger).toHaveTextContent(/^1개$/)
       await user.click(trigger)
       expect(within(await screen.findByRole('listbox')).getAllByRole('option').map((o) => o.textContent)).toEqual(['1개 (기본)', '2개', '3개', '5개', '10개', '15개', '20개'])
       await user.click(screen.getByRole('option', { name: '2개' }))
       await waitFor(() => expect(calls.slotLimits).toEqual([{ slotLimit: 2 }]))
       await waitFor(() => expect(queryClient.getQueryState(aiAgentsKeys.scope('ALL'))?.isInvalidated).toBe(true))
       await waitFor(() => expect(screen.getByRole('combobox', { name: '동시 진행' })).toHaveTextContent('2개'))
-      expect(screen.getByTestId('agent-slot-limit')).toHaveTextContent('1개 진행 중')
+      expect(screen.getByTestId('agent-slot-limit')).not.toHaveTextContent('진행 중')
       // 실행 요청은 가지 않는다 — 다시 띄우지 않는다.
       expect(calls.actions).toEqual([])
       await user.click(screen.getByRole('combobox', { name: '동시 진행' }))
       await user.click(await screen.findByRole('option', { name: '1개 (기본)' }))
       await waitFor(() => expect(calls.slotLimits).toEqual([{ slotLimit: 2 }, { slotLimit: null }]))
       expect(calls.rosterReads).toBe(0)
+      expect(calls.slotsReads).toBe(0)
+    })
+
+    test('「새 작업 받기」와 「동시 진행」은 같은 설정 상자(agent-run-settings) 안에 있다 (WP-2823)', async () => {
+      await renderDetail(works({ settings: { [id]: running() } }))
+      const box = await screen.findByTestId('agent-run-settings')
+      expect(within(box).getByTestId('agent-accept-new-work')).toBeInTheDocument()
+      expect(within(box).getByTestId('agent-slot-limit')).toBeInTheDocument()
     })
 
     test('종료된 AI 에도 「동시 진행」 행이 보이고 「지금 n개」 말은 없으며 자리 조회도 부르지 않는다', async () => {
@@ -692,44 +750,9 @@ describe('Works 실행 AI — 시작 막힘·접속 키 교체 시각', () => {
       const row = await screen.findByTestId('agent-slot-limit')
       expect(row).toHaveTextContent('동시 진행')
       expect(row).not.toHaveTextContent('진행 중')
-      expect(screen.getByRole('combobox', { name: '동시 진행' })).toHaveTextContent('1개 (기본)')
+      expect(screen.getByRole('combobox', { name: '동시 진행' })).toHaveTextContent(/^1개$/)
       expect(calls.slotsReads).toBe(0)
       expect(calls.rosterReads).toBe(0)
-    })
-
-    test('자리 조회가 실패하면(500) 실행 중이어도 「지금 n개」 말 없이 행은 보인다', async () => {
-      const { calls } = await renderDetail(works({ settings: { [id]: running() }, slots: { [id]: 'error' } }))
-      const row = await screen.findByTestId('agent-slot-limit')
-      await waitFor(() => expect(calls.slotsReads).toBeGreaterThan(0))
-      expect(row).toHaveTextContent('동시 진행')
-      expect(row).not.toHaveTextContent('진행 중')
-      expect(screen.getByRole('combobox', { name: '동시 진행' })).toHaveTextContent('1개 (기본)')
-    })
-
-    test('보이던 「지금 n개」도 다시 읽기가 실패하면 낡은 수를 남기지 않고 뺀다', async () => {
-      const slots: Record<number, { used: number; limit: number } | 'error'> = { [id]: { used: 1, limit: 1 } }
-      const { calls, queryClient } = await renderDetail(works({ settings: { [id]: running() }, slots }))
-      const row = await screen.findByTestId('agent-slot-limit')
-      await waitFor(() => expect(row).toHaveTextContent('1개 진행 중'))
-      slots[id] = 'error'
-      const readsBefore = calls.slotsReads
-      await queryClient.refetchQueries({ queryKey: ['agent-runtime', 'slots'] })
-      await waitFor(() => expect(calls.slotsReads).toBeGreaterThan(readsBefore))
-      await waitFor(() => expect(row).not.toHaveTextContent('진행 중'))
-    })
-
-    // 30초 주기가 곧 다음 시도라 훅이 재시도하지 않는다(WP-1781) — 기본 재시도를 켜 둬도 한 번만 읽고 문구를 뺀다.
-    test('재시도가 켜져 있어도 자리 조회가 실패하면 바로 「지금 n개」를 뺀다', async () => {
-      const slots: Record<number, { used: number; limit: number } | 'error'> = { [id]: { used: 1, limit: 1 } }
-      // 운영처럼 조회 재시도(3회)를 켠 클라이언트로 띄운다 — 훅이 스스로 재시도를 꺼야 통과한다(WP-1781).
-      const { calls, queryClient } = await renderDetail({ ...works({ settings: { [id]: running() }, slots }), queryRetry: 3 })
-      const row = await screen.findByTestId('agent-slot-limit')
-      await waitFor(() => expect(row).toHaveTextContent('1개 진행 중'))
-      slots[id] = 'error'
-      const before = calls.slotsReads
-      await queryClient.refetchQueries({ queryKey: ['agent-runtime', 'slots'] })
-      await waitFor(() => expect(row).not.toHaveTextContent('진행 중'))
-      expect(calls.slotsReads).toBe(before + 1) // 재시도하지 않는다
     })
 
     test('20개를 고르면 PUT {slotLimit:20} 이고 트리거에 20개가 보인다 (WP-2239)', async () => {
@@ -769,6 +792,7 @@ describe('Works 실행 AI — 시작 막힘·접속 키 교체 시각', () => {
   test('일하는 중에 「종료」를 누르면 확인 창 — 취소면 요청 없음, 「종료」면 POST stop 한 번 (WP-1514)', async () => {
     const observed = createObserved({ agentState: 'WORKING', agentIssueKey: 'WP-1489', agentIssueKeys: ['WP-1489', 'WP-12'] })
     const { user, calls } = await renderDetail(works({ settings: { [id]: createSetting(id, { status: 'RUNNING', desired: 'RUN', observed }) } }))
+    await openRunMenu(user)
     await user.click(await screen.findByTestId('agent-runtime-stop'))
     let dialog = await screen.findByRole('alertdialog')
     expect(within(dialog).getByText('AI 200 을 종료할까요?')).toBeInTheDocument()
@@ -778,7 +802,8 @@ describe('Works 실행 AI — 시작 막힘·접속 키 교체 시각', () => {
     await waitFor(() => expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument())
     expect(calls.actions).toEqual([])
 
-    await user.click(screen.getByTestId('agent-runtime-stop'))
+    await openRunMenu(user)
+    await user.click(await screen.findByTestId('agent-runtime-stop'))
     dialog = await screen.findByRole('alertdialog')
     await user.click(within(dialog).getByRole('button', { name: '종료' }))
     await waitFor(() => expect(calls.actions).toEqual(['stop']))
@@ -787,6 +812,7 @@ describe('Works 실행 AI — 시작 막힘·접속 키 교체 시각', () => {
   test('알약 설명이 이슈 키가 아니어도(막힘) 현재 이슈 키가 있으면 종료 확인 창이 뜬다 (WP-1514)', async () => {
     const observed = createObserved({ agentState: 'BLOCKED', agentIssueKeys: ['WP-5'] })
     const { user, calls } = await renderDetail(works({ settings: { [id]: createSetting(id, { status: 'RUNNING', desired: 'RUN', observed }) } }))
+    await openRunMenu(user)
     await user.click(await screen.findByTestId('agent-runtime-stop'))
     const dialog = await screen.findByRole('alertdialog')
     expect(dialog).toHaveTextContent('하던 작업 WP-5 가 끊기고')
@@ -796,6 +822,7 @@ describe('Works 실행 AI — 시작 막힘·접속 키 교체 시각', () => {
   test('일하지 않는 중(이슈 키 없음)에 「종료」를 누르면 확인 창 없이 바로 POST stop (WP-1514)', async () => {
     const observed = createObserved({ agentState: 'IDLE' })
     const { user, calls } = await renderDetail(works({ settings: { [id]: createSetting(id, { status: 'RUNNING', desired: 'RUN', observed }) } }))
+    await openRunMenu(user)
     await user.click(await screen.findByTestId('agent-runtime-stop'))
     await waitFor(() => expect(calls.actions).toEqual(['stop']))
     expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument()
@@ -805,6 +832,7 @@ describe('Works 실행 AI — 시작 막힘·접속 키 교체 시각', () => {
   test('차단됐는데 이슈 키가 없으면 종료를 확인한다', async () => {
     const observed = createObserved({ agentState: 'BLOCKED' })
     const { user, calls } = await renderDetail(works({ settings: { [id]: createSetting(id, { status: 'RUNNING', desired: 'RUN', observed }) } }))
+    await openRunMenu(user)
     await user.click(await screen.findByTestId('agent-runtime-stop'))
     const dialog = await screen.findByRole('alertdialog')
     expect(dialog).toHaveTextContent('AI 200 을 종료할까요?')
@@ -818,6 +846,7 @@ describe('Works 실행 AI — 시작 막힘·접속 키 교체 시각', () => {
   test('실행 중 이슈 키가 있으면 종료를 확인한다', async () => {
     const observed = createObserved({ agentState: 'IDLE', agentIssueKeys: ['WP-1234'] })
     const { user, calls } = await renderDetail(works({ settings: { [id]: createSetting(id, { status: 'RUNNING', desired: 'RUN', observed }) } }))
+    await openRunMenu(user)
     await user.click(await screen.findByTestId('agent-runtime-stop'))
     const dialog = await screen.findByRole('alertdialog')
     expect(dialog).toHaveTextContent('하던 작업 WP-1234 가 끊기고')
@@ -850,34 +879,105 @@ describe('Works 실행 AI — 시작 막힘·접속 키 교체 시각', () => {
     await waitFor(() => expect(calls.actions).toEqual(['stop']))
   })
 
-  test('작업 화면 보기는 작업 공간이 떠 있을 때(실행 중·쉴 때 적용 대기)만 보인다 (WP-1277)', async () => {
-    await renderDetail(works({ settings: { [id]: createSetting(id, { status: 'RUNNING', desired: 'RUN', observed: createObserved({ agentState: 'WORKING' }) }) } }))
-    expect(await screen.findByTestId('agent-screen-open')).toHaveTextContent('작업 화면 보기')
+  // ⋯ 메뉴(WP-2823) — 작업 화면 보기·재시작·종료는 「실행」 카드의 메뉴 안에 있다.
+  const runningSetting = (over: Parameters<typeof createSetting>[1] = {}) =>
+    createSetting(id, { status: 'RUNNING', desired: 'RUN', observed: createObserved({ agentState: 'WORKING' }), ...over })
+
+  test('머리 제목은 이름만 담고 방식 이름은 「실행 · <방식>」 제목에 있다 (WP-2823)', async () => {
+    await renderDetail(works({ settings: { [id]: runningSetting() } }))
+    const group = await screen.findByTestId('agent-run-group')
+    expect(within(group).getByRole('heading', { name: '실행 · Claude Code' })).toBeInTheDocument()
+    const frame = screen.getByTestId('agent-detail-page')
+    expect(within(frame).getByRole('heading', { level: 1 })).not.toHaveTextContent('Claude Code')
   })
 
-  test('꺼져 있거나 시작 중이면 작업 화면 보기가 없다', async () => {
-    await renderDetail(works({ settings: { [id]: createSetting(id, { status: 'STARTING', desired: 'RUN' }) } }))
+  test('실행 중이면 요약 카드에 사용량 한 줄(CPU 0.3/상한코어 · 메모리 · 환경)이 보이고 옛 stats 칸은 없다 (WP-2823)', async () => {
+    const observed = createObserved({ agentState: 'WORKING', agentIssueKey: 'WD-319', cpuMillicores: 300, memoryBytes: 2.4 * 1024 ** 3 })
+    await renderDetail(works({ settings: { [id]: runningSetting({ observed }) } }))
+    const card = await screen.findByTestId('agent-run-card')
+    const usage = within(card).getByTestId('agent-runtime-usage')
+    expect(usage).toHaveTextContent('CPU 0.3/8코어 · 메모리 2.4 / 16 GiB · 운영')
+    expect(screen.queryByTestId('agent-runtime-stats')).not.toBeInTheDocument()
+    expect(screen.queryByTestId('agent-runtime-metrics-unavailable')).not.toBeInTheDocument()
+  })
+
+  test('실행 환경이 사용량을 잴 수 없다고 알려 왔으면 사용량 줄이 「사용량 알 수 없음」으로 시작하고 이유는 title 에 있다 (WP-1280·WP-2823)', async () => {
+    const blind = runningSetting({ effectiveLocation: createLocation({ metricsAvailable: false }) })
+    await renderDetail(works({ settings: { [id]: blind } }))
+    const usage = await screen.findByTestId('agent-runtime-usage')
+    expect(usage.textContent).toMatch(/^사용량 알 수 없음/)
+    expect(usage).toHaveAttribute('title', expect.stringContaining('metrics-server'))
+    expect(usage.textContent).toContain('metrics-server')
+  })
+
+  test('실행 중이면 메뉴에 작업 화면 보기·재시작·종료 셋이 있다 (WP-2823)', async () => {
+    const { user } = await renderDetail(works({ settings: { [id]: runningSetting() } }))
+    await openRunMenu(user)
+    expect((await screen.findAllByRole('menuitem')).map((m) => m.textContent)).toEqual(['작업 화면 보기', '재시작', '종료'])
+  })
+
+  test('재시작 요청이 진행 중이면 메뉴를 다시 열어도 종료 항목이 비활성이다 (WP-2823)', async () => {
+    // 응답이 오지 않는 재시작 요청 — pendingReq 동안 종료 항목은 막혀야 한다(옛 종료 단추와 같다).
+    const pendingRestart = http.post(`/api/v1/admin/agents/:id/runtime-setting/restart`, () => new Promise<never>(() => {}))
+    const { user } = await renderDetail(works({ settings: { [id]: runningSetting({ observed: createObserved({ agentState: 'IDLE' }) }) }, extraHandlers: [pendingRestart] }))
+    await openRunMenu(user)
+    await user.click(await screen.findByTestId('agent-runtime-restart'))
+    await waitFor(() => expect(screen.queryByRole('menu')).not.toBeInTheDocument())
+    await openRunMenu(user)
+    const stop = await screen.findByTestId('agent-runtime-stop')
+    await waitFor(() => expect(stop).toHaveAttribute('aria-disabled', 'true'))
+  })
+
+  test('실행 중인데 아직 보고가 없으면 둘째 줄에 실행 환경 이름이 보인다 (WP-2823)', async () => {
+    await renderDetail(works({ settings: { [id]: runningSetting({ observed: null }) } }))
+    const card = await screen.findByTestId('agent-run-card')
+    await waitFor(() => expect(card).toHaveTextContent('실행 환경 운영'))
+    expect(screen.queryByTestId('agent-runtime-usage')).not.toBeInTheDocument()
+  })
+
+  test('시작 중이면 붙을 작업 화면이 없어 메뉴에 작업 화면 보기가 없다 (WP-1277)', async () => {
+    const { user } = await renderDetail(works({ settings: { [id]: createSetting(id, { status: 'STARTING', desired: 'RUN' }) } }))
     expect(await screen.findByTestId('agent-runtime-status')).toBeInTheDocument()
+    await openRunMenu(user)
+    expect((await screen.findAllByRole('menuitem')).map((m) => m.textContent)).toEqual(['재시작', '종료'])
     expect(screen.queryByTestId('agent-screen-open')).not.toBeInTheDocument()
   })
 
-  test('실행 환경이 사용량을 잴 수 없다고 알려 왔으면 CPU·메모리는 「알 수 없음」과 이유 한 줄, 잴 수 있으면 값만 보인다 (WP-1280)', async () => {
-    const observed = createObserved({ agentState: 'WORKING', agentIssueKey: 'WD-319', cpuMillicores: 1200, memoryBytes: 3 * 1024 ** 3 })
-    const blind = createSetting(id, { status: 'RUNNING', desired: 'RUN', observed, effectiveLocation: createLocation({ metricsAvailable: false }) })
-    await renderDetail(works({ settings: { [id]: blind } }))
-    const stats = await screen.findByTestId('agent-runtime-stats')
-    expect(stats).toHaveTextContent('CPU알 수 없음')
-    expect(stats).toHaveTextContent('메모리알 수 없음')
-    expect(screen.getByTestId('agent-runtime-metrics-unavailable')).toHaveTextContent('이 실행 환경에는 사용량을 재는 metrics-server 가 없어요.')
+  test('쉴 때 적용 대기(APPLY_PENDING)면 작업 화면 보기가 메뉴에 있다 (WP-1277)', async () => {
+    const { user } = await renderDetail(works({ settings: { [id]: createSetting(id, { status: 'APPLY_PENDING', desired: 'RUN', pendingApply: 'AT_IDLE', observed: createObserved({ agentState: 'IDLE' }) }) } }))
+    await openRunMenu(user)
+    expect(await screen.findByTestId('agent-screen-open')).toHaveTextContent('작업 화면 보기')
   })
 
-  test('사용량을 잴 수 있는 실행 환경이면 CPU·메모리 값이 보이고 이유 줄은 없다', async () => {
+  test('종료됨(OFF)이면 ⋯ 메뉴가 없다 (WP-2823)', async () => {
+    await renderDetail(works())
+    expect(await screen.findByTestId('agent-runtime-status')).toHaveTextContent('종료됨')
+    expect(screen.queryByTestId('agent-run-menu')).not.toBeInTheDocument()
+  })
+
+  test('실패(FAILED, 원하는 상태 RUN)면 메뉴에 재시작·종료가 없고 재시작 단추가 바로 보인다 (WP-2823)', async () => {
+    await renderDetail(works({ settings: { [id]: createSetting(id, { status: 'FAILED', desired: 'RUN', observed: createObserved({ message: 'ImagePullBackOff' }) }) } }))
+    expect(await screen.findByTestId('agent-runtime-start')).toHaveTextContent('재시작')
+    expect(screen.queryByTestId('agent-runtime-restart')).not.toBeInTheDocument()
+    expect(screen.queryByTestId('agent-run-menu')).not.toBeInTheDocument()
+  })
+
+  test('메뉴의 「작업 화면 보기」를 누르면 작업 화면 대화상자가 열린다 (WP-1277·WP-2823)', async () => {
+    // 대화상자가 여는 화면 세션은 409 로 끝내 소켓·터미널 없이 대화상자 열림만 본다(연결은 agentScreenDialog.test 가 본다).
+    server.use(http.post(`/api/v1/admin/agents/${id}/screen-sessions`, () => HttpResponse.json({ message: '실행 중인 AI 만 작업 화면을 볼 수 있어요' }, { status: 409 })))
+    const { user } = await renderDetail(works({ settings: { [id]: runningSetting() } }))
+    await openRunMenu(user)
+    await user.click(await screen.findByTestId('agent-screen-open'))
+    expect(await screen.findByTestId('agent-screen-dialog')).toBeInTheDocument()
+  })
+
+  test('사용량을 잴 수 있는 실행 환경이면 CPU·메모리 값이 줄에 보인다', async () => {
     const observed = createObserved({ agentState: 'WORKING', agentIssueKey: 'WD-319', cpuMillicores: 1200, memoryBytes: 3 * 1024 ** 3 })
-    await renderDetail(works({ settings: { [id]: createSetting(id, { status: 'RUNNING', desired: 'RUN', observed }) } }))
-    const stats = await screen.findByTestId('agent-runtime-stats')
-    expect(stats).toHaveTextContent('1.2 코어')
-    expect(stats).toHaveTextContent('3.0 GiB')
-    expect(screen.queryByTestId('agent-runtime-metrics-unavailable')).not.toBeInTheDocument()
+    await renderDetail(works({ settings: { [id]: runningSetting({ observed }) } }))
+    const usage = await screen.findByTestId('agent-runtime-usage')
+    expect(usage).toHaveTextContent('CPU 1.2/8코어')
+    expect(usage).toHaveTextContent('메모리 3.0 / 16 GiB')
+    expect(usage).not.toHaveAttribute('title')
   })
 
   test('저장된 실행 환경은 꽉 찼어도 초안에서 「워크스페이스 기본」을 고르면 기본 환경 자리로 판정해 시작이 열린다', async () => {
@@ -1931,12 +2031,10 @@ describe('도움말 문맥 — 실행 방식·유형마다 섹션·묶음·대�
     {
       name: 'WORKSPACE(Claude Code, 실행 중)',
       opts: () => ({ agent: workspace(), settings: { [id]: running }, claudeFor: [id], repoCredentials: [repoCred(1, 'github.com')], projects: PROJECTS }),
-      ready: 'agent-screen-open',
+      ready: 'agent-run-menu',
       roles: true,
       map: {
         'agent-run-group': 'agent.status.run',
-        'agent-runtime-stop': 'agent.status.run',
-        'agent-screen-open': 'agent.status.screen',
         'agent-accept-new-work': 'agent.status.new-work',
         'agent-ai-account-group': 'agent.run.account.pick',
         'agent-repo-group': 'agent.run.repo',
@@ -2010,6 +2108,8 @@ describe('도움말 문맥 — 실행 방식·유형마다 섹션·묶음·대�
       claudeFor: [id],
       repoCredentials: [repoCred(1, 'github.com')],
     })
+    await openRunMenu(user)
+    expectHelpTarget(await screen.findByTestId('agent-screen-open'), 'agent.status.screen')
     await user.click(await screen.findByTestId('agent-runtime-stop'))
     expectHelpTarget(await screen.findByRole('alertdialog'), 'agent.status.run')
     await user.keyboard('{Escape}')

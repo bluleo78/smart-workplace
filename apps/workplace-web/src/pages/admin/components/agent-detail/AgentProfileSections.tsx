@@ -138,13 +138,15 @@ export function AgentBasicInfoSection({ agent }: { agent: AgentResponse }) {
               data-testid="agent-username-input"
               value={username.value}
               maxLength={50}
-              aria-describedby="agent-username-help"
+              aria-describedby={username.changed ? 'agent-username-help' : undefined}
               onChange={(e) => username.set(e.target.value)}
             />
-            {/* 칸 바로 옆에서 알아야 하는 주의라 매뉴얼 도움말로 옮기지 않는다. */}
-            <p id="agent-username-help" className="text-xs text-muted-foreground">
-              바꾸면 예전 아이디 멘션은 가지 않음
-            </p>
+            {/* 칸 바로 옆에서 알아야 하는 주의라 매뉴얼 도움말로 옮기지 않는다. 아이디를 바꿨을 때만 보인다(WP-2823). */}
+            {username.changed && (
+              <p id="agent-username-help" className="text-xs text-warning-text">
+                예전 아이디 멘션은 끊김
+              </p>
+            )}
           </div>
           <Button
             disabled={!dirty || !valid || rename.isPending}

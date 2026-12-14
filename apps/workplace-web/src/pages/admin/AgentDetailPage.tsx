@@ -185,6 +185,7 @@ function AgentDetailView({
   return (
     <AgentDetailFrame
       backButton={backButton}
+      // 모바일은 Page.Header 가 meta 를 그리지 않아, AI 표식(에이전트 배지)을 이름 옆 제목에 둔다(WP-2823).
       title={
         <span className="flex min-w-0 items-center gap-2">
           <span className="truncate">{agent.name}</span>
@@ -193,8 +194,9 @@ function AgentDetailView({
       }
       meta={
         <span className="flex items-center gap-2 text-sm text-muted-foreground">
-          {usernameHandle(agent.username)}
-          {modeTitle && <Badge variant="secondary">{modeTitle}</Badge>}
+          {/* 작업 공간 방식의 이름은 「실행 · 방식」 제목이 보이니 여기선 빼고(WP-2823), 그 밖(기본·외부)은 이 배지가 유일한 표기다. */}
+          <span>{usernameHandle(agent.username)}</span>
+          {agent.runMode !== 'WORKSPACE' && modeTitle && <Badge variant="secondary">{modeTitle}</Badge>}
           {!agent.isActive && <Badge variant="outline">사용 중지</Badge>}
         </span>
       }
@@ -220,7 +222,7 @@ function AgentDetailView({
       }}
     >
       {staleNotice}
-      <AgentStatusSection agent={agent} worksRun={worksRun} />
+      <AgentStatusSection agent={agent} worksRun={worksRun} modeTitle={modeTitle ?? null} />
       <AgentBasicInfoSection agent={agent} />
       {!personal && <AgentRolesSection agent={agent} />}
       <AgentDutySection agent={agent} />

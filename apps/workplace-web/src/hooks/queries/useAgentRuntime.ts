@@ -9,7 +9,6 @@ import {
   deleteAgentLocation,
   deleteAgentRuntimeSetting,
   getAgentRuntimeSetting,
-  getAgentRuntimeSlots,
   listAgentLocations,
   listAgentRuntimeProjects,
   listAgentRuntimeSummaries,
@@ -31,7 +30,7 @@ import type { PutAgentRuntimeSettingRequest, RepoKind } from '../../types/agentR
 import { agentRuntimeKeys, agentRuntimeLiveKeys } from './agentRuntimeKeys';
 import { agentAccountKeys } from './useAgentAccounts';
 import { agentKeys } from './useAgents';
-import { AI_AGENTS_REFRESH_MS, aiAgentsKeys } from './useAiAgents';
+import { aiAgentsKeys } from './useAiAgents';
 
 export { agentRuntimeKeys };
 
@@ -43,19 +42,6 @@ export function useAgentTemplates() {
 // enabled — 에이전트 상세는 실행 방식을 안 뒤에만 부른다(기본 방식 AI 는 실행 설정이 없어 404 를 부르지 않게).
 export function useAgentRuntimeSetting(userId: number, enabled = true) {
   return useQuery({ queryKey: agentRuntimeKeys.setting(userId), queryFn: () => getAgentRuntimeSetting(userId), enabled });
-}
-
-// AI 한 명의 동시 진행 자리(WP-1775) — 실행 중일 때만 읽고 주기 갱신한다(꺼진 AI 는 「지금 n개」를 보이지 않는다).
-// 작업 상태 변화(이슈 모듈)는 실행 설정 변경 알림으로 오지 않아 주기 갱신이 필요하고, 그 주기는 AI 진행 공용 주기(AI_AGENTS_REFRESH_MS)를 쓴다(WP-1781).
-// 재시도하지 않는다 — 주기 갱신이 곧 다음 시도라, 실패하면 바로 「지금 n개」를 빼고 다음 주기를 기다린다(WP-1781).
-export function useAgentRuntimeSlots(userId: number, running: boolean) {
-  return useQuery({
-    queryKey: agentRuntimeKeys.slots(userId),
-    queryFn: () => getAgentRuntimeSlots(userId),
-    enabled: running,
-    retry: false,
-    refetchInterval: running ? AI_AGENTS_REFRESH_MS : false,
-  });
 }
 
 export function useAgentRuntimeProjects(userId: number, enabled = true) {
