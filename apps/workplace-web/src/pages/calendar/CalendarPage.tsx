@@ -1,6 +1,6 @@
 import { addDays, addMonths, format, isSameMonth, startOfDay, startOfMonth } from 'date-fns'
 import { ChevronDown, Plus } from 'lucide-react'
-import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
+import { startTransition, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { useLocation, useNavigate, useSearchParams } from 'react-router-dom'
 import { toast } from 'sonner'
 
@@ -226,7 +226,12 @@ export function CalendarPage() {
   const occurrenceParam = searchParams.get('occurrence')
   // 표시 설정·마지막 보기는 사용자·워크스페이스별 저장(WP-701). 캘린더 화면은 로그인 뒤에만 열리므로 user 가 있다.
   const { user, activeTenant } = useAuth()
-  const storageOwner = { userId: user?.id ?? 0, tenantId: activeTenant?.tenantId ?? null }
+  // 표시 설정 저장 주체 — 렌더마다 새 객체가 되면 이를 쓰는 사이드바 토글 핸들러의 useCallback 이 흔들려 메모가 무용지물이 되므로(WP-2799),
+  // 값(user·테넌트)이 같을 때는 참조를 유지한다.
+  const storageOwner = useMemo(
+    () => ({ userId: user?.id ?? 0, tenantId: activeTenant?.tenantId ?? null }),
+    [user?.id, activeTenant?.tenantId],
+  )
   // 모바일(<lg): 오늘/‹/› 와 뷰 전환(단일 select)을 헤더 아래 도구 줄로 내린다(U2-5) — 390px 헤더에선 제목이 잘린다.
   const isMobile = useIsMobile()
   // 첫 보기 — 마지막으로 쓴 보기(WP-948), 없으면 모바일은 일정 목록(WP-136: 월 칩이 두세 글자로 잘려 읽히지 않음), 데스크톱은 월.
@@ -248,6 +253,9 @@ export function CalendarPage() {
   // 지금 시각 — 목록은 지금 선·흐림 때문에 분 단위, 다른 모바일 보기는 헤더 연도 라벨만 쓰므로 날짜 단위(새해 경계 갱신), 데스크톱은 멈춤.
   const { now, resumeCount } = useMinuteNow(mobileAgenda ? 'minute' : isMobile ? 'day' : null)
   const todayKey = startOfDay(now).getTime()
+  // 월 뷰는 메모돼 있으므로 오늘 날짜가 바뀔 때만 숫자 키를 바꾼다. 데스크톱은 useMinuteNow 가 멈춰 있어
+  // 부모가 먼저 다시 그려질 때 현재 날짜를 읽고, 모바일은 일 단위 hook 이 자정·앱 복귀를 따라간다(WP-2799).
+  const viewTodayKey = startOfDay(isMobile ? now : new Date()).getTime()
   // 자정 따라가기(아래 렌더 중 판정) 기록 — 마지막으로 확인한 오늘·화면 복귀 횟수, 스크롤 중이라 따라가지 않고 남긴 (지난) 오늘(stale).
   const [follow, setFollow] = useState<{ todayKey: number; resumeCount: number; stale: number | null }>({
     todayKey,
@@ -617,19 +625,26 @@ export function CalendarPage() {
   const update = useUpdateEvent()
   const remove = useDeleteEvent()
 
-  // issueDues / invited 토글(keyof Pick 으로 타입 안전).
-  const toggleLayer = (key: keyof Pick<CalendarLayers, 'issueDues' | 'invited'>, value: boolean) => {
-    const next = { ...layers, [key]: value }
-    saveLayers(storageOwner, next)
-    setLayers(next)
-  }
+  // issueDues / invited 토글(keyof Pick 으로 타입 안전) — 사이드바 prop 이므로 렌더마다 새 함수가 되지 않게 참조를 고정한다(WP-2799).
+  // deps 에 setState 가 들어가는 건 린트(react-hooks/preserve-manual-memoization)가 요구해서다 — setState 는 참조가 고정이라 동작 영향은 없다.
+  const toggleLayer = useCallback(
+    (key: keyof Pick<CalendarLayers, 'issueDues' | 'invited'>, value: boolean) => {
+      const next = { ...layers, [key]: value }
+      saveLayers(storageOwner, next)
+      setLayers(next)
+    },
+    [layers, storageOwner, setLayers],
+  )
 
-  // 캘린더 컨테이너 표시 토글.
-  const onToggleCalendar = (id: number) => {
-    const next = toggleCalendar(layers, id)
-    saveLayers(storageOwner, next)
-    setLayers(next)
-  }
+  // 캘린더 컨테이너 표시 토글 — 위와 같은 이유로 참조를 고정한다(WP-2799).
+  const onToggleCalendar = useCallback(
+    (id: number) => {
+      const next = toggleCalendar(layers, id)
+      saveLayers(storageOwner, next)
+      setLayers(next)
+    },
+    [layers, storageOwner, setLayers],
+  )
 
   // 방향(dir)과 현재 뷰에 따라 anchor 이동
   const step = (dir: 1 | -1) =>
@@ -684,13 +699,26 @@ export function CalendarPage() {
     if (mobileAgenda) resetAgenda()
   }
 
+  // 사이드바 미니 달력에서 날짜 선택 — 본문 anchor 만 옮긴다(시트 접기 없음). 사이드바 prop 이라 참조를 고정한다(WP-2799).
+  const selectSidebarDate = useCallback((d: Date) => setAnchor(startOfDay(d)), [])
+
   // 새 일정 시작 시각 기본값 — 작업주에서 주말이면 보이는 평일로 연다(workWeekNewStart, WP-1815).
-  const newStartDefault = (start?: Date) => start ?? (view === 'workweek' ? workWeekNewStart(anchor, new Date()) : undefined)
+  const newStartDefault = useCallback(
+    (start?: Date) => start ?? (view === 'workweek' ? workWeekNewStart(anchor, new Date()) : undefined),
+    [view, anchor],
+  )
 
   // 새 일정 창 열기 (시작·종료 시각 선택 시 전달) — 페이지 상태를 바꾸지 않고 창 컴포넌트에 맡긴다(WP-2544).
-  const openNew = (start?: Date, end?: Date) => {
-    createHandle?.open(newStartDefault(start), end)
-  }
+  // 사이드바 [새 일정] 단추 prop 이므로 참조를 고정한다(WP-2799) — 핸들·보기·anchor 가 바뀔 때만 새로 만든다.
+  const openNew = useCallback(
+    (start?: Date, end?: Date) => {
+      createHandle?.open(newStartDefault(start), end)
+    },
+    [createHandle, newStartDefault],
+  )
+  // 사이드바 단추용 — onClick 이 MouseEvent 를 첫 인자로 넘기므로 openNew 에 그대로 대면 start 가 이벤트가 된다(원래 인라인 화살표가 막던 일).
+  // 인자는 받지 않는 고정 함수로 따로 둔다(WP-2799).
+  const openNewEvent = useCallback(() => openNew(), [openNew])
 
   // 주소에서 일정이 빠지면(최종 닫힘) 연 요소 기억을 비운다 — 기억은 한 열림 동안만 쓴다. 비워 두지 않으면 뒤로·앞으로 가기로
   // 같은 일정을 다시 열 때(openEdit 을 거치지 않음) 예전 칩으로 초점이 간다. EventDialog 가 닫히는 순간 값을 이미 잡아 둔다.
@@ -700,48 +728,90 @@ export function CalendarPage() {
   }, [eventIdParam])
 
   // 기존 일정 열기 — 스냅숏을 남기고 ?eventId 를 push(이미 열린 상태면 replace).
-  const openEdit = (e: CalendarEvent) => {
-    // 연 요소(칩)를 기억한다(WP-2604) — 삭제 확인·범위 선택을 거쳐 일정 창이 다시 마운트돼도 최종 닫힘에서 초점을 돌려주려고.
-    // 창이 열려 있거나 삭제 확인 등으로 잠시 숨은 동안 다른 일정으로 바꿀 땐(replace) 처음 연 요소를 그대로 둔다.
-    // 딥링크 일정을 불러오는 중처럼 주소만 있고 창이 아직 안 열렸을 땐(dialogOpen 거짓·숨김 아님) 눌린 칩을 기억한다.
-    if (!dialogOpen && suspendedId == null) {
-      openerRef.current = openerOutsidePopover(currentRestoreTarget())
-      pendingRestore.current = null
-      forgetPending.current?.()
-    }
-    createHandle?.close()
-    // WP-2686: 칩·직접 열기로 다시 열면(회차든 마스터든) 그 순간의 스냅숏이 정상 — 이전 닫힘의 「낡은 회차」 표식과
-    // 회차 찾기 기록을 함께 끈다(리뷰 1 — editing 이 그 회차가 아닌 것으로 바뀌면 기록을 지운다).
-    setStaleOccurrence(false)
-    setSearchedOccurrence(null)
-    setEditing(e)
-    if (eventIdParam === e.id && searchParams.has('occurrence')) {
-      // 같은 시리즈 회차는 id 가 같아 eventParam.open 이 아무것도 안 한다 — 남은 ?occurrence(다시 찾는 중인 회차)를 지워야
-      // 진행 중인 재조회가 방금 누른 회차를 덮지 않는다(effect 의존성 occurrenceParam 이 바뀌어 cancelled 된다, WP-2682).
-      // 이 지움은 「?occurrence 소실 → 낡은 회차」 전이로 오인되지 않게 표시를 남긴다(WP-2686 리뷰 3 — 칩이 그 회차다).
-      skipOccurrenceDropRef.current = true
-      // 주소가 바뀐다(occurrence 삭제 replace) — 새(바뀐) 항목의 key 로 스냅숏 항목을 확정한다.
-      pendingOpenKeyRef.current = true
-      setSearchParams(
-        (prev) => {
-          const next = new URLSearchParams(prev)
-          next.delete('occurrence')
-          return next
-        },
-        { replace: true, state: location.state },
-      )
-    } else {
-      // WP-2745: open 이 주소 전이를 일으켰을 때만 대기 기록을 남긴다 — 낡은 위치라 무동작이거나 계획이 none(같은 일정)이면 기다릴 전이·location.key 가 없다.
-      // 그때 남기면 pendingOpenKeyRef 는 다음 열기·닫기의 스냅숏 확정을 건너뛰게 하고, pendingOpen 은 주소가 앞 일정(from)에 머문 채 재조회를 영구히 꺼 창이 닫혀 있게 한다.
-      // - pendingOpenKeyRef: 다른 일정으로 여는 전이(닫힘 push·다른 일정 replace)가 닿을 때까지 스냅숏 확정을 미룬다.
-      // - pendingOpen: 창이 열린 채(eventIdParam 있음) 다른 일정을 열 때만 — 재조회 억제 사유는 선언부 주석 참고. 창이 안 열린 상태는 불일치 렌더가 없다.
-      const navigated = eventParam.open(String(e.id))
-      if (navigated && eventIdParam !== e.id) {
-        pendingOpenKeyRef.current = true
-        if (eventIdParam != null) setPendingOpen({ id: e.id, from: eventIdParam })
+  // WP-2799: 스냅숏 상태 갱신(setEditing 등)과 주소 전이를 한 startTransition 안에 넣어 한 번만 다시 그린다 —
+  // setEditing 은 동기 커밋이라(주소 전이는 라우터가 startTransition 으로 따로 감싼다) 각각 전체 페이지를 그려
+  // 칩 열기마다 월 보기가 두 번(「두 번 그려진다」) 그려지던 것을 같은 전이 레인에 실려 한 커밋으로 합친다.
+  // pendingOpen·skipOccurrenceDropRef·staleOccurrence 흐름은 그대로다 — pendingOpen 은 합쳐진 첫 렌더의
+  // 「주소가 이미 도착」 판정(openInTransit 선언부)으로 바로 정리된다.
+  // eventParam 은 렌더마다 새 리터럴이라 deps 에 그 자체를 두면 openEdit 이 매 렌더 새로 만들어진다 —
+  // 안에서 부르는 open(참조 고정 useCallback)만 끊어 쓴다. exhaustive-deps 가 메서드 호출 dep 는 뿌리 식별자를 요구한다(WP-2799).
+  const openParam = eventParam.open
+  const openEditRef = useRef<(event: CalendarEvent) => void>(() => {})
+  // 달력 뷰에 건네는 핸들러는 주소가 바뀌어도 같은 참조로 둔다 — 날짜 칩의 포커스 로빙 갱신과
+  // 주소 전이 렌더가 겹칠 때 뷰 props 변경으로 그리드를 다시 그리지 않게 한다(WP-2799 리뷰).
+  const openEdit = useCallback((event: CalendarEvent) => openEditRef.current(event), [])
+  // 전이로 연 일정 id — 주소 전이가 아직 커밋되지 않은 동안(한두 프레임) 다른 칩을 또 누르면 앞 렌더의 낡은
+  // dialogOpen·eventIdParam 으로 판정해 히스토리를 한 번 더 push 하고 처음 연 요소를 덮는다(코드 리뷰). 그 사이의 두 번째 열기는
+  // 무시하고, 주소가 바뀌면(eventIdParam 변경) 푼다.
+  const openingRef = useRef<CalendarEvent['id'] | null>(null)
+  useEffect(() => {
+    openingRef.current = null
+  }, [eventIdParam])
+  const handleOpenEdit = useCallback(
+    (e: CalendarEvent) => {
+      if (openingRef.current != null) return
+      // 연 요소(칩)를 기억한다(WP-2604) — 삭제 확인·범위 선택을 거쳐 일정 창이 다시 마운트돼도 최종 닫힘에서 초점을 돌려주려고.
+      // 창이 열려 있거나 삭제 확인 등으로 잠시 숨은 동안 다른 일정으로 바꿀 땐(replace) 처음 연 요소를 그대로 둔다.
+      // 딥링크 일정을 불러오는 중처럼 주소만 있고 창이 아직 안 열렸을 땐(dialogOpen 거짓·숨김 아님) 눌린 칩을 기억한다.
+      if (!dialogOpen && suspendedId == null) {
+        openerRef.current = openerOutsidePopover(currentRestoreTarget())
+        pendingRestore.current = null
+        forgetPending.current?.()
       }
-    }
-  }
+      createHandle?.close()
+      startTransition(() => {
+        // WP-2686: 칩·직접 열기로 다시 열면(회차든 마스터든) 그 순간의 스냅숏이 정상 — 이전 닫힘의 「낡은 회차」 표식과
+        // 회차 찾기 기록을 함께 끈다(리뷰 1 — editing 이 그 회차가 아닌 것으로 바뀌면 기록을 지운다).
+        setStaleOccurrence(false)
+        setSearchedOccurrence(null)
+        setEditing(e)
+        if (eventIdParam === e.id && searchParams.has('occurrence')) {
+          // 같은 시리즈 회차는 id 가 같아 eventParam.open 이 아무것도 안 한다 — 남은 ?occurrence(다시 찾는 중인 회차)를 지워야
+          // 진행 중인 재조회가 방금 누른 회차를 덮지 않는다(effect 의존성 occurrenceParam 이 바뀌어 cancelled 된다, WP-2682).
+          // 이 지움은 「?occurrence 소실 → 낡은 회차」 전이로 오인되지 않게 표시를 남긴다(WP-2686 리뷰 3 — 칩이 그 회차다).
+          skipOccurrenceDropRef.current = true
+          // 주소가 바뀐다(occurrence 삭제 replace) — 새(바뀐) 항목의 key 로 스냅숏 항목을 확정한다.
+          pendingOpenKeyRef.current = true
+          setSearchParams(
+            (prev) => {
+              const next = new URLSearchParams(prev)
+              next.delete('occurrence')
+              return next
+            },
+            { replace: true, state: location.state },
+          )
+        } else {
+          // WP-2745: open 이 주소 전이를 일으켰을 때만 대기 기록을 남긴다 — 낡은 위치라 무동작이거나 계획이 none(같은 일정)이면 기다릴 전이·location.key 가 없다.
+          // 그때 남기면 pendingOpenKeyRef 는 다음 열기·닫기의 스냅숏 확정을 건너뛰게 하고, pendingOpen 은 주소가 앞 일정(from)에 머문 채 재조회를 영구히 꺼 창이 닫혀 있게 한다.
+          // - pendingOpenKeyRef: 다른 일정으로 여는 전이(닫힘 push·다른 일정 replace)가 닿을 때까지 스냅숏 확정을 미룬다.
+          // - pendingOpen: 창이 열린 채(eventIdParam 있음) 다른 일정을 열 때만 — 재조회 억제 사유는 선언부 주석 참고. 창이 안 열린 상태는 불일치 렌더가 없다.
+          const navigated = openParam(String(e.id))
+          if (navigated && eventIdParam !== e.id) {
+            openingRef.current = e.id
+            pendingOpenKeyRef.current = true
+            if (eventIdParam != null) setPendingOpen({ id: e.id, from: eventIdParam })
+          }
+        }
+      })
+    },
+    [
+      dialogOpen,
+      suspendedId,
+      createHandle,
+      eventIdParam,
+      searchParams,
+      setSearchParams,
+      location.state,
+      openParam,
+      setEditing,
+      setStaleOccurrence,
+      setSearchedOccurrence,
+      setPendingOpen,
+    ],
+  )
+  useLayoutEffect(() => {
+    openEditRef.current = handleOpenEdit
+  }, [handleOpenEdit])
 
   // 수정 다이얼로그 닫기 — ‹·ESC·바깥 클릭·취소·저장 완료 공통. 연 히스토리 항목을 되돌린다(새 일정 창은 자기가 닫는다).
   const closeDialog = () => {
@@ -1063,19 +1133,21 @@ export function CalendarPage() {
     setSuspendedId(null)
   }
 
-  // 이슈 마감 칩 클릭 → 해당 이슈 상세로 이동(읽기전용 오버레이).
-  const openIssue = (m: IssueDueMarker) =>
-    navigate(`/projects/${m.projectKey}/issues/${m.number}`)
+  // 이슈 마감 칩 클릭 → 해당 이슈 상세로 이동(읽기전용 오버레이) — viewProps 참조를 고정하기 위한 useCallback(WP-2799).
+  const openIssue = useCallback(
+    (m: IssueDueMarker) => navigate(`/projects/${m.projectKey}/issues/${m.number}`),
+    [navigate],
+  )
 
-  // 캘린더 컨테이너 추가/수정 핸들러.
-  const openAddCalendar = () => {
+  // 캘린더 컨테이너 추가/수정 핸들러 — 사이드바 prop 이라 참조를 고정한다(WP-2799, setState 만 쓰므로 대상 없음).
+  const openAddCalendar = useCallback(() => {
     setEditingCal(null)
     setCalEditOpen(true)
-  }
-  const openEditCalendar = (c: Calendar) => {
+  }, [setEditingCal, setCalEditOpen])
+  const openEditCalendar = useCallback((c: Calendar) => {
     setEditingCal(c)
     setCalEditOpen(true)
-  }
+  }, [setEditingCal, setCalEditOpen])
   // 추가·저장 — 끝을 기다릴 수 있게 Promise 를 돌려준다(창이 같은 제출을 두 번 보내지 않도록 막고 실패 때만 푼다, WP-1623).
   // 성공하면 창을 닫고, 실패는 훅이 토스트로 알린 뒤 거절로 돌려준다.
   const submitCalendar = async (body: CalendarRequest) => {
@@ -1099,8 +1171,8 @@ export function CalendarPage() {
     deleteCal.mutate(deletingCal.id, { onSuccess: () => setDeletingCal(null) })
   }
 
-  // 케밥 "모든 일정 삭제" → 확인 다이얼로그 오픈.
-  const openResetCalendar = (c: Calendar) => setResettingCal(c)
+  // 케밥 "모든 일정 삭제" → 확인 다이얼로그 오픈 — 사이드바 prop 참조 고정(WP-2799).
+  const openResetCalendar = useCallback((c: Calendar) => setResettingCal(c), [setResettingCal])
   // 확인 → 리셋 실행 후 다이얼로그 닫기.
   const confirmResetCalendar = () => {
     if (!resettingCal) return
@@ -1118,17 +1190,29 @@ export function CalendarPage() {
     deleteTag.mutate(deletingTag.id, { onSuccess: () => setDeletingTag(null) })
   }
 
+  // 사이드바 태그 행이 여는 창들 — 인라인 화살표 대신 참조를 고정한 함수(WP-2799, setState 만 쓴다).
+  const openAddTag = useCallback(() => setTagEdit({ open: true, tag: null }), [setTagEdit])
+  const openEditTag = useCallback((tag: CalendarTag) => setTagEdit({ open: true, tag }), [setTagEdit])
+  const openTagFeed = useCallback((tag: CalendarTag) => setFeedTagId(tag.id), [setFeedTagId])
+
   // 일정을 끌어 다른 날짜·시간에 놓았다(WP-1328) — 목록 일정의 필드로 수정 바디를 만들어 시각만 바꿔 저장한다.
   // 화면을 먼저 옮기지 않는다(낙관적 갱신 없음): 실패하면 훅이 오류 토스트를 띄우고 일정은 원래 자리에 남으며, 성공하면 목록을 다시 받는다.
   // 반복 회차는 일정 창 수정처럼 범위(이 일정만·이후·전체)를 고른 뒤 회차 날짜와 함께 보낸다. 범위 창을 취소하면 옮기지 않는다.
-  const moveEvent = (e: CalendarEvent, range: MovedRange) => {
-    const body = moveRequestBody(e, range)
-    if (e.occurrenceDate != null) {
-      setPendingMove({ event: e, body })
-      return
-    }
-    update.mutate({ id: e.id, body, expectedUpdatedAt: e.updatedAt })
-  }
+  // mutation 결과(update)는 렌더마다 새 객체라 deps 에 그 자체를 두면 moveEvent 가 매 렌더 새로 만들어진다 —
+  // 참조가 고정인 mutate 만 끊어 쓴다(OutlookDefaultPrompt 와 같은 방식, exhaustive-deps 가 메서드 호출 dep 는 뿌리 식별자를 요구, WP-2799).
+  const updateMutate = update.mutate
+  const moveEvent = useCallback(
+    (e: CalendarEvent, range: MovedRange) => {
+      const body = moveRequestBody(e, range)
+      if (e.occurrenceDate != null) {
+        setPendingMove({ event: e, body })
+        return
+      }
+      updateMutate({ id: e.id, body, expectedUpdatedAt: e.updatedAt })
+    },
+    // mutate 는 참조가 고정이라 viewProps 메모이제이션이 매 렌더 무너지지 않는다(WP-2799).
+    [setPendingMove, updateMutate],
+  )
   const pickMoveScope = (scope: EditScope) => {
     if (!pendingMove) return
     const { event: e, body } = pendingMove
@@ -1142,17 +1226,24 @@ export function CalendarPage() {
     setPendingMove(null)
   }
 
-  const viewProps = {
-    events: visibleEvents,
-    issueDues: layers.issueDues ? issueDues : [],
-    anchor,
-    onSelectEvent: openEdit,
-    onSelectIssue: openIssue,
-    onCreateAt: openNew,
-    // 끌어 옮기기는 데스크톱(마우스·펜)만 — 모바일 보기는 스와이프와 겹쳐 켜지 않는다(뷰도 터치 포인터는 끌지 않는다).
-    onMoveEvent: isMobile ? undefined : moveEvent,
-    canMoveEvent: (e: CalendarEvent) => canMoveEvent(e, calendars),
-  }
+  // 격자·목록 뷰 공통 props — 리터럴(매 렌더 새 객체) 대신 메모이제이션해 참조를 고정한다(WP-2799).
+  // deps 는 안에 참조되는 값 그대로다 — openNew·openEdit·openIssue·moveEvent 는 모두 useCallback 으로 참조가 고정돼 있어
+  // 이 메모는 값(anchor·events 등)이 바뀔 때만 다시 만든다(Task 2·3).
+  const viewProps = useMemo(
+    () => ({
+      events: visibleEvents,
+      issueDues: layers.issueDues ? issueDues : [],
+      anchor,
+      todayKey: viewTodayKey,
+      onSelectEvent: openEdit,
+      onSelectIssue: openIssue,
+      onCreateAt: openNew,
+      // 끌어 옮기기는 데스크톱(마우스·펜)만 — 모바일 보기는 스와이프와 겹쳐 켜지 않는다(뷰도 터치 포인터는 끌지 않는다).
+      onMoveEvent: isMobile ? undefined : moveEvent,
+      canMoveEvent: (e: CalendarEvent) => canMoveEvent(e, calendars),
+    }),
+    [visibleEvents, layers.issueDues, issueDues, anchor, viewTodayKey, openEdit, openIssue, openNew, isMobile, moveEvent, calendars],
+  )
 
   // 오늘/이전/다음 — 데스크톱은 헤더 제목 앞(icon 슬롯), 모바일은 헤더 아래 도구 줄 왼쪽에 둔다.
   const navControls = (
@@ -1224,9 +1315,9 @@ export function CalendarPage() {
         widthKey="calendar"
         sidebar={
           <CalendarSidebar
-            onNew={() => openNew()}
+            onNew={openNewEvent}
             anchor={anchor}
-            onSelectDate={(d) => setAnchor(startOfDay(d))}
+            onSelectDate={selectSidebarDate}
             layers={layers}
             onToggleLayer={toggleLayer}
             calendars={calendars}
@@ -1234,10 +1325,10 @@ export function CalendarPage() {
             onAddCalendar={openAddCalendar}
             onEditCalendar={openEditCalendar}
             onResetCalendar={openResetCalendar}
-            onAddTag={() => setTagEdit({ open: true, tag: null })}
-            onEditTag={(tag) => setTagEdit({ open: true, tag })}
+            onAddTag={openAddTag}
+            onEditTag={openEditTag}
             onDeleteTag={setDeletingTag}
-            onOpenTagFeed={(tag) => setFeedTagId(tag.id)}
+            onOpenTagFeed={openTagFeed}
             markedDates={markedDates}
             hideMiniCalendar={isMobile}
           />

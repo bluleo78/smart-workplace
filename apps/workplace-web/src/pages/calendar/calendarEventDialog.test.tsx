@@ -710,8 +710,8 @@ describe('종일', () => {
       events: [calendarEvent({ id: 1, title: '워크숍', allDay: true, startsAt: '2026-06-11T00:00:00Z', endsAt: '2026-06-13T00:00:00Z' })],
     })
     await user.click((await screen.findAllByTestId('calendar-event-1'))[0])
-    await screen.findByTestId('calendar-event-dialog')
-    expect(screen.getByTestId('calendar-form-start')).toHaveValue('2026-06-11')
+    // 제목 아래 칸은 첫 페인트 뒤 붙는다(WP-2799) — 붙기를 기다린 뒤 값 확인·고친다
+    expect(await screen.findByTestId('calendar-form-start')).toHaveValue('2026-06-11')
     expect(screen.getByTestId('calendar-form-end')).toHaveValue('2026-06-12')
 
     setValue('calendar-form-end', '2026-06-14')
@@ -791,7 +791,8 @@ describe('종일', () => {
   test('종일을 켰다 끄면 원래 시각으로 돌아오고 그 시각으로 저장된다 (WP-711)', async () => {
     const { user, requests } = await renderCalendar({ events: [calendarEvent({ id: 1, title: '주간 회의' })] })
     await user.click((await screen.findAllByTestId('calendar-event-1'))[0])
-    await screen.findByTestId('calendar-event-dialog')
+    // 제목 아래 칸은 첫 페인트 뒤 붙는다(WP-2799) — 붙기를 기다린 뒤 쓴다
+    await screen.findByTestId('calendar-form-start')
     // 종일을 켜고 끄면 칸 종류(날짜 ↔ 날짜·시각)가 바뀌어 요소가 새로 그려진다 — 매번 다시 찾는다.
     const startInput = () => screen.getByTestId('calendar-form-start') as HTMLInputElement
     const endInput = () => screen.getByTestId('calendar-form-end') as HTMLInputElement
@@ -960,7 +961,8 @@ describe('폼이 담을 수 없는 반복 규칙 (WP-708)', () => {
   async function openLocked() {
     const view = await renderCalendar({ events: mondayWednesday() })
     await view.user.click(await screen.findByTestId(`calendar-event-${MASTER_ID}-${OCC_DATES[0]}`))
-    await screen.findByTestId('calendar-event-dialog')
+    // 제목 아래 칸은 첫 페인트 뒤 붙는다(WP-2799) — 잠긴 규칙 줄이 붙기를 기다린 뒤 쓴다(뒤이어 freq 가 없다는 단언이 「아직 안 붙어서」가 아니라 「잠겨서」인지 확실히 하기)
+    await screen.findByTestId('calendar-form-recurrence-locked')
     return view
   }
 

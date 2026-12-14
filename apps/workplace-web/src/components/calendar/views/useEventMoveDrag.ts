@@ -70,15 +70,24 @@ export function useEventMoveDrag({
   onMoveEvent?: (event: CalendarEvent, range: MovedRange) => void
   canMoveEvent?: (event: CalendarEvent) => boolean
 }) {
+  // setPreview 는 setDrag 로만 부른다 — 직접 부르면 previewRef 와 화면 상태가 어긋나 아래 건너뛰기가 틀린다.
   const [preview, setPreview] = useState<MovePreview | null>(null)
   // 처리기는 ref 의 최신 값을 읽는다 — 빠르게 끌면 다시 그리기 전에 pointerup 이 온다(만들기 끌기와 같은 이유).
   const dragRef = useRef<MoveDrag | null>(null)
+  // 미리보기의 마지막 값 — setState 값이 그대로면 dispatch 를 아예 부르지 않는다(아래 setDrag 참조).
+  const previewRef = useRef<MovePreview | null>(null)
   // 끌기를 마친 시각 — 그 직후(SUPPRESS_CLICK_MS 안) 같은 제스처의 click 이 일정을 열거나 새 일정을 만들지 않게 막는다. 0 이면 막지 않는다.
   const suppressClickRef = useRef(0)
 
   const setDrag = (next: MoveDrag | null) => {
     dragRef.current = next
-    setPreview(next?.moved && !next.cancelled ? { event: next.event, range: next.range } : null)
+    const nextPreview = next?.moved && !next.cancelled ? { event: next.event, range: next.range } : null
+    // 미리보기가 그대로면(칩을 누르고 뗀 정도의 무시 가능한 호출) dispatch 를 건너뛴다 — React 은 값이 변하지
+    // 않는 setState 를 조기 반환(eager bail)하면서도 Sync 레인 업데이트를 훅 큐에 남기고, 그 직후 열리는
+    // 일정 창의 전환(startTransition) 렌더는 그 레인을 건너뛰어 월 보기를 한 번 더 그리게 만들었다(WP-2799).
+    if (previewRef.current === nextPreview) return
+    previewRef.current = nextPreview
+    setPreview(nextPreview)
   }
 
   const consumeClick = () => {

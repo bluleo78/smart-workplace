@@ -1,5 +1,6 @@
 // 캘린더 2차 사이드바 — 미니 캘린더 + 개인 캘린더별 토글 + 기타(이슈 마감/초대 일정) 토글.
 import { CalendarCheck, CalendarDays, MoreHorizontal, Pencil, Plus, Trash2 } from 'lucide-react'
+import { memo, useMemo } from 'react'
 
 import { CalendarTagSection } from '@/components/calendar/CalendarTagSection'
 import { miniCalendarDotClass } from '@/components/calendar/miniCalendarClass'
@@ -63,8 +64,9 @@ interface CalendarSidebarProps {
   hideMiniCalendar?: boolean
 }
 
-/** 캘린더 2차 사이드바 — 타이틀 + 새 일정 + 미니 캘린더 + 캘린더별 토글 + 기타 토글. */
-export function CalendarSidebar({
+/** 캘린더 2차 사이드바 — 타이틀 + 새 일정 + 미니 캘린더 + 캘린더별 토글 + 기타 토글.
+ *  React.memo — CalendarPage 가 다시 그려져도(일정 창 열기·주소 전이) 사이드바 prop 이 그대로면 미니 달력까지 다시 그리지 않는다(WP-2799). */
+export const CalendarSidebar = memo(function CalendarSidebar({
   onNew,
   anchor,
   onSelectDate,
@@ -89,6 +91,8 @@ export function CalendarSidebar({
   // 쓰기 가능한 캘린더만 — 동기화로 기본 캘린더가 읽기 전용이 되면 설정을 다시 읽기 전에도 배지가 Works 로 옮긴다(새 일정 창과 같은 기준).
   const defaultCalendarId = useDefaultCalendarId(calendars, { writableOnly: true })
   const setDefault = useUpdateCalendarSettings()
+  // 미니 달력 점 표식 — 리터럴로 매 렌더 새 prop 을 만들지 않게 markedDates 참조가 같을 땐 다시 계산하지 않는다(WP-2799).
+  const modifiers = useMemo(() => ({ hasItems: markedDates }), [markedDates])
   return (
     // 랜드마크 이름(WP-1774) — 스크린리더가 사이드바를 구분하도록 접근 이름을 붙인다.
     <aside aria-label="캘린더 사이드바" className="flex w-56 shrink-0 flex-col overflow-y-auto border-r bg-sidebar/40">
@@ -112,7 +116,7 @@ export function CalendarSidebar({
             onSelect={(d) => d && onSelectDate(d)}
             onMonthChange={onSelectDate}
             className="w-full px-2 pb-2 [--cell-size:1.75rem]"
-            modifiers={{ hasItems: markedDates }}
+            modifiers={modifiers}
             modifiersClassNames={{ hasItems: miniCalendarDotClass }}
           />
         </div>
@@ -341,4 +345,4 @@ export function CalendarSidebar({
       </div>
     </aside>
   )
-}
+})

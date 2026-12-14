@@ -67,6 +67,55 @@ function mockRects() {
 describe('HeaderDensityProvider', () => {
   afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals() })
 
+  it('포털 삽입으로 깨어난 관찰자는 다음 프레임에 한 번만 밀도를 잰다', async () => {
+    stubRo()
+    const requestFrame = vi.fn<(callback: FrameRequestCallback) => number>().mockReturnValue(1)
+    vi.stubGlobal('requestAnimationFrame', requestFrame)
+    const view = render(<HeaderDensityProvider><Fixture mounted chipMounted={false} /></HeaderDensityProvider>)
+    const rect = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+      const left = this.hasAttribute('data-ai-chip') ? 120 : 0
+      return { left, right: left + 100, width: 100 } as DOMRect
+    })
+
+    await act(async () => {
+      view.rerender(<HeaderDensityProvider><Fixture mounted /></HeaderDensityProvider>)
+      // body 포털과 헤더가 같은 프레임에 바뀌어 두 관찰자가 모두 깨어난다.
+      screen.getByRole('banner').append(document.createElement('span'))
+      expect(rect).not.toHaveBeenCalled()
+    })
+
+    expect(rect).not.toHaveBeenCalled()
+    expect(screen.getByRole('status').textContent).toBe('false/false')
+    expect(requestFrame).toHaveBeenCalledTimes(1)
+    act(() => { requestFrame.mock.calls[0][0](0) })
+    expect(rect).toHaveBeenCalled()
+    expect(screen.getByRole('status').textContent).toBe('true/false')
+  })
+
+  it('숨은 탭처럼 프레임이 오지 않아도 짧은 대비 타이머로 한 번 잰다', async () => {
+    stubRo()
+    // rAF 가 끝내 불리지 않는 상황(백그라운드 탭) — 예약만 받고 콜백은 돌리지 않는다.
+    const requestFrame = vi.fn<(callback: FrameRequestCallback) => number>().mockReturnValue(1)
+    vi.stubGlobal('requestAnimationFrame', requestFrame)
+    const cancelFrame = vi.fn()
+    vi.stubGlobal('cancelAnimationFrame', cancelFrame)
+    const view = render(<HeaderDensityProvider><Fixture mounted chipMounted={false} /></HeaderDensityProvider>)
+    const rect = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+      const left = this.hasAttribute('data-ai-chip') ? 120 : 0
+      return { left, right: left + 100, width: 100 } as DOMRect
+    })
+
+    await act(async () => {
+      view.rerender(<HeaderDensityProvider><Fixture mounted /></HeaderDensityProvider>)
+    })
+    expect(rect).not.toHaveBeenCalled()
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 150)) })
+    expect(rect).toHaveBeenCalled()
+    expect(screen.getByRole('status').textContent).toBe('true/false')
+    // 타이머가 먼저 재면 남은 프레임 예약은 거둔다.
+    expect(cancelFrame).toHaveBeenCalledWith(1)
+  })
+
   it('제공자 이후 나타난 헤더와 포털을 측정해 접은 다음 동그라미로 줄인다', async () => {
     vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
       const left = this.hasAttribute('data-ai-chip') ? 120 : 0

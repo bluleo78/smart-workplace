@@ -30,6 +30,8 @@ export interface ViewProps {
   // 내게 할당된 이슈 마감일 오버레이(읽기전용). 일정과 별도로 렌더링.
   issueDues: IssueDueMarker[]
   anchor: Date
+  /** 로컬 오늘 날짜의 자정 시각 — 월 뷰 메모가 오늘 표시·기본 포커스의 날짜 경계를 따라가게 한다(WP-2799). */
+  todayKey?: number
   onSelectEvent: (e: CalendarEvent) => void
   onSelectIssue: (marker: IssueDueMarker) => void
   // end 는 주·작업주·일 보기에서 시간 구간을 끌어 고른 경우만(WP-949) — 없으면 기본 길이로 연다.
