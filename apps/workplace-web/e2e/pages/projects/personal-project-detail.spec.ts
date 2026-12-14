@@ -11,7 +11,7 @@ import { createLabel, toLabelSummary } from '../../factories/label.factory';
 import { createProject } from '../../factories/project.factory';
 import { mockApi } from '../../fixtures/api-mock';
 import { expect, test } from '../../fixtures/auth.fixture';
-import { boxOf, expectEndAligned, expectScheduleChipGrid } from '../../fixtures/layout';
+import { boxOf, expectEndAligned, expectEndInset, expectScheduleChipGrid, RECURRENCE_BOX_INNER_INSET } from '../../fixtures/layout';
 import { trackRequests } from '../../fixtures/requests';
 import { pauseClockAhead } from '../../fixtures/clock';
 import { expectStays } from '../../fixtures/wait';
@@ -533,13 +533,14 @@ test('「AI 에게 맡기기」 카드는 위 칸과 오른쪽 끝이 같고, �
   await mockApi(page, 'GET', `/api/v1/projects/${KEY}/issues/1/recurrence`, createIssueRecurrence());
   await page.goto(`/projects/${KEY}?task=1`);
 
-  const trigger = page.getByTestId('task-recurrence-trigger');
+  // WP-2829: 상자(task-recurrence-box)가 카드 — 트리거와 상태 줄이 그 안에 든다. 버튼 끝은 상자 안쪽 여백(px-2.5 + 테두리 1px) 안이다.
+  const box = page.getByTestId('task-recurrence-box');
   const runNow = page.getByTestId('task-recurrence-run-now');
   const statusRow = page.getByTestId('task-recurrence-status-row');
   await expect(runNow).toBeVisible();
   // 카드 끝 = 위 칸(상태 고르기) 끝, 버튼 끝 = 카드 끝.
-  await expectEndAligned(trigger, page.getByTestId('personal-task-rail').getByTestId('issue-status-select'));
-  await expectEndAligned(runNow, trigger);
+  await expectEndAligned(box, page.getByTestId('personal-task-rail').getByTestId('issue-status-select'));
+  await expectEndInset(runNow, box, RECURRENCE_BOX_INNER_INSET);
   const [b, row, text] = await Promise.all([
     boxOf(runNow),
     boxOf(statusRow),
@@ -615,7 +616,8 @@ test('「다음 실행」 문구가 없어도 지금 실행 버튼 끝은 카드
   const runNow = page.getByTestId('task-recurrence-run-now');
   await expect(runNow).toBeVisible();
   await expect(page.getByTestId('task-recurrence-status-row').getByTestId('task-recurrence-status')).toHaveCount(0);
-  await expectEndAligned(runNow, page.getByTestId('task-recurrence-trigger'));
+  // WP-2829: 버튼 끝은 상자 끝에서 안쪽 여백(px-2.5 + 테두리 1px) 안이다.
+  await expectEndInset(runNow, page.getByTestId('task-recurrence-box'), RECURRENCE_BOX_INNER_INSET);
 });
 
 // WP-1925 — 완료 토글 클릭 타겟 32×32(디자인 기준), 행 높이 32px 는 그대로.

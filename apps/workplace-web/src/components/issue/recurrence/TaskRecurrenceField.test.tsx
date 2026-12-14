@@ -1,6 +1,6 @@
 // 「AI 에게 맡기기」 칸의 「지금 실행」(WP-1313) — 일정이 있으면 버튼이 보이고, 누르면 test-runs 를 POST 하고 「결과는 채팅에 남는다」 토스트와
 // 함께 「실행 중…」으로 잠긴다. 남의 개인 비서 일정·읽기 전용 이슈는 잠그고 이유를 보이며, 서버 409 문구는 토스트로 보인다.
-import { act, fireEvent, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { http, HttpResponse } from 'msw'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
@@ -43,6 +43,21 @@ function setup(initial: IssueRecurrence | null, post: { status: number; message?
   })
   return { ...view, state }
 }
+
+describe('TaskRecurrenceField 상태 줄(WP-2829)', () => {
+  it('실패한 한 번만 예약은 실패 사유 전체를 줄바꿈으로 보이고 「지금 실행」 은 같은 줄에 둔다', async () => {
+    setup(recurrence({ rrule: 'FREQ=ONCE;DATE=2030-11-03', enabled: false, consecutiveFailures: 1 }))
+    const status = await screen.findByTestId('task-recurrence-status')
+    // 말줄임(truncate) 없이 전체 문구가 그려진다.
+    expect(status).toHaveTextContent('실패함 — 실행이 실패했거나 결과가 오지 않았습니다')
+    expect(status).not.toHaveClass('truncate')
+    expect(status).toHaveClass('break-words')
+    // 「지금 실행」 은 같은 상태 줄 안, 오른쪽 끝.
+    const row = screen.getByTestId('task-recurrence-status-row')
+    expect(within(row).getByTestId('task-recurrence-status')).toBe(status)
+    expect(within(row).getByTestId('task-recurrence-run-now')).toBeInTheDocument()
+  })
+})
 
 describe('TaskRecurrenceField 「지금 실행」(WP-1313)', () => {
   it('누르면 test-runs 를 보내고 토스트와 함께 「실행 중…」으로 잠긴다', async () => {
@@ -213,6 +228,43 @@ describe('TaskRecurrenceField 직접 실행(WP-2291)', () => {
   it('지금 실행을 누르면 test-runs 를 보낸다', async () => {
     const { user, state } = setup(recurrence({ rrule: 'FREQ=MANUAL' }))
     await user.click(await screen.findByTestId('task-recurrence-run-now'))
+    await waitFor(() => expect(state.posts).toBe(1))
+  })
+})
+
+// WP-2829: 일정이 있으면 트리거와 상태 줄(다음 실행·지금 실행)이 테두리 하나인 상자(task-recurrence-box) 안에 함께 든다.
+describe('TaskRecurrenceField 상자 안 상태 줄(WP-2829)', () => {
+  it('일정이 있으면 상자 안에 트리거와 상태 줄이 있고, 상태 줄에 상태 문구와 지금 실행이 든다', async () => {
+    setup(recurrence({ nextRunAt: '2099-01-05T00:00:00Z' }))
+    const box = await screen.findByTestId('task-recurrence-box')
+    const row = within(box).getByTestId('task-recurrence-status-row')
+    expect(within(box).getByTestId('task-recurrence-trigger')).toBeInTheDocument()
+    expect(within(row).getByTestId('task-recurrence-status')).toBeInTheDocument()
+    expect(within(row).getByTestId('task-recurrence-run-now')).toHaveTextContent('지금 실행')
+    // 트리거와 상태 줄 사이 구분선 — 사라지면 한 덩어리로 뭉쳐 보인다.
+    expect(row).toHaveClass('border-t')
+  })
+
+  it('상태 문구가 없으면 상태 줄에는 지금 실행만 있고 상자 안이다', async () => {
+    setup(recurrence({ nextRunAt: null }))
+    const box = await screen.findByTestId('task-recurrence-box')
+    const row = within(box).getByTestId('task-recurrence-status-row')
+    expect(within(row).queryByTestId('task-recurrence-status')).toBeNull()
+    expect(within(row).getByTestId('task-recurrence-run-now')).toBeInTheDocument()
+  })
+
+  it('일정이 없으면 상자도 상태 줄도 없고 「안 함」 트리거 하나다', async () => {
+    setup(null)
+    await waitFor(() => expect(screen.getByTestId('task-recurrence-trigger')).toBeEnabled())
+    expect(screen.queryByTestId('task-recurrence-box')).toBeNull()
+    expect(screen.queryByTestId('task-recurrence-status-row')).toBeNull()
+    expect(screen.getByTestId('task-recurrence-trigger')).toHaveTextContent(/^안 함$/)
+  })
+
+  it('상자 안의 지금 실행을 누르면 실행 요청을 한 번 보낸다', async () => {
+    const { user, state } = setup(recurrence())
+    const box = await screen.findByTestId('task-recurrence-box')
+    await user.click(within(box).getByTestId('task-recurrence-run-now'))
     await waitFor(() => expect(state.posts).toBe(1))
   })
 })

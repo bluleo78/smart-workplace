@@ -3,6 +3,8 @@
 // 왜: 9개 속성이 단일 스크롤에 나열되어 과밀한 기존 aside 를 해소(#343).
 // 첨부 섹션은 Task 2 에서, 활동 섹션은 Task 3 에서 본문 탭으로 이동 완료.
 
+import type { ReactNode } from 'react';
+
 import { PropertyField } from '@/components/property/PropertyField';
 import { isClosedStatus } from '@/lib/issueGrouping';
 
@@ -43,6 +45,7 @@ import { IssuePrioritySelect } from './IssuePrioritySelect';
 import { IssuePropertyGroup } from './IssuePropertyGroup';
 import { AddIssueRelationButton, IssueRelationsSection } from './IssueRelationsSection';
 import { IssueReporterField, type ReporterEdit } from './IssueReporterField';
+import { IssueSheetAiGroup } from './IssueSheetAiGroup';
 import { IssueStatusSelect } from './IssueStatusSelect';
 import { IssueWorkflowGroup } from './IssueWorkflowCard';
 import { MilestonePickerPopover } from './MilestonePickerPopover';
@@ -99,6 +102,8 @@ interface IssuePropertyRailProps {
   };
   /** 상세 응답 — 「시간」 절(WP-2306)이 예상·쓴·남은 값과 기록 권한을 읽는다. 없으면 절을 그리지 않는다. */
   issueDetail?: IssueDetailResponse;
+  /** 시트 기본 카드 맨 앞에 넣을 유형·보고자 줄(WP-2829) — variant=sheet 일 때만 쓴다. */
+  sheetBasics?: ReactNode;
 }
 
 export function IssuePropertyRail({
@@ -141,6 +146,7 @@ export function IssuePropertyRail({
   variant = 'rail',
   workflow,
   issueDetail,
+  sheetBasics,
 }: IssuePropertyRailProps) {
   // 상태 선택지 — 프로젝트 상태 목록(WP-808). 시트(variant=sheet)는 상태 칩이 맡지만 같은 캐시라 추가 요청은 없다.
   const statuses = useProjectStatusList(projectKey);
@@ -157,6 +163,17 @@ export function IssuePropertyRail({
       fullWidth
     />
   );
+  // 「AI 작업 단계」 카드 props — 레일 그룹과 시트 AI 카드가 같은 값을 쓴다(WP-2829). 워크플로우를 쓰지 않는 이슈면 undefined.
+  const workflowCardProps = workflow && {
+    issueId: workflow.issueId,
+    projectKey,
+    projectId: workflow.projectId,
+    issueNumber,
+    canEdit: canEditWorkflow,
+    isManager: workflow.isManager,
+    closed: isClosedStatus(status),
+    assigneeIds: assignees.map((u) => u.id),
+  };
   // 분류 그룹 배지 — 라벨 수.
   const classificationCount = labels.length;
   // 커스텀 필드 그룹 배지 — 값이 채워진 필드 수는 섹션이 자체 관리하므로 정의 수 기준.
@@ -270,34 +287,33 @@ export function IssuePropertyRail({
         </IssuePropertyGroup>
       ) : (
         <>
-          {aiButton}
-          {/* 시트(모바일)는 첫 묶음을 그리지 않으므로 구성요소 행을 단독으로 둔다 — 칩 줄엔 구성요소 칩이 없다. */}
-          <IssueComponentsField
-            projectKey={projectKey}
-            issueNumber={issueNumber}
-            current={components}
-            disabled={!canEditWorkflow}
+          {/* 시트(모바일) 기본 카드(WP-2829) — 유형·보고자(sheetBasics)·구성요소·수정/영향 버전을 카드 하나에 모은다. 칩 줄엔 구성요소 칩이 없다.
+              왜: 카드 밖에 줄이 떠 있으면 위계가 둘이 된다. 줄이 스스로 숨어도 카드는 남는다. */}
+          <div className="space-y-3 rounded-xl border bg-card px-4 py-3" data-testid="property-sheet-basic">
+            {sheetBasics}
+            <IssueComponentsField
+              projectKey={projectKey}
+              issueNumber={issueNumber}
+              current={components}
+              disabled={!canEditWorkflow}
+            />
+            {/* 수정 버전·영향 버전(WP-888) — 구성요소 바로 아래 두 줄. 보관 안 된 버전이 없는 프로젝트면 줄이 스스로 숨는다. 붙이기는 구성요소와 같은 워크플로 권한. */}
+            <IssueVersionsField projectKey={projectKey} issueNumber={issueNumber} kind="fix" current={fixVersions} disabled={!canEditWorkflow} />
+            <IssueVersionsField projectKey={projectKey} issueNumber={issueNumber} kind="affects" current={affectsVersions} disabled={!canEditWorkflow} />
+          </div>
+          {/* AI 카드(WP-2829) — 작업 단계 · AI 에게 맡기기 · AI 제안 받기. 시트는 레일의 단독 workflow·ai-handoff 그룹을 그리지 않는다. */}
+          <IssueSheetAiGroup
+            workflow={workflowCardProps}
+            recurrence={{ projectKey, number: issueNumber, disabled: !canEditWorkflow }}
+            aiButton={aiButton}
           />
-          {/* 수정 버전·영향 버전(WP-888) — 구성요소 바로 아래 두 줄. 보관 안 된 버전이 없는 프로젝트면 줄이 스스로 숨는다. 붙이기는 구성요소와 같은 워크플로 권한. */}
-          <IssueVersionsField projectKey={projectKey} issueNumber={issueNumber} kind="fix" current={fixVersions} disabled={!canEditWorkflow} />
-          <IssueVersionsField projectKey={projectKey} issueNumber={issueNumber} kind="affects" current={affectsVersions} disabled={!canEditWorkflow} />
         </>
       )}
 
       {/* AI 작업 단계(WP-1989) — 상태·담당 바로 뒤. 워크플로우를 켜지 않은 프로젝트(실행도 없음)면 그룹째 그리지 않는다. 이슈 상태와는 별개 축. */}
-      {workflow && (
+      {variant === 'rail' && workflowCardProps && (
         // key=이슈 id(WP-2442) — 라우트에 key 가 없어 캐시된 다른 이슈로 옮겨도 레일이 다시 마운트되지 않는다. 카드 안 조치 창 유지 상태가 새 이슈로 넘어가지 않도록 이슈마다 새로 시작한다.
-        <IssueWorkflowGroup
-          key={workflow.issueId}
-          issueId={workflow.issueId}
-          projectKey={projectKey}
-          projectId={workflow.projectId}
-          issueNumber={issueNumber}
-          canEdit={canEditWorkflow}
-          isManager={workflow.isManager}
-          closed={isClosedStatus(status)}
-          assigneeIds={assignees.map((u) => u.id)}
-        />
+        <IssueWorkflowGroup key={workflowCardProps.issueId} {...workflowCardProps} />
       )}
 
       {/* 그룹 2: 일정 — 기본 펼침 */}
@@ -366,16 +382,18 @@ export function IssuePropertyRail({
         </PropertyField>
       </IssuePropertyGroup>
 
-      {/* AI 에게 맡기기(WP-1314) — 담당 AI·실행 일정·다음 실행·멈춤. 개인 작업 상세의 같은 칸을 팀 이슈에도 둔다(레일·모바일 「＋ 속성」 시트 모두).
+      {/* AI 에게 맡기기(WP-1314) — 담당 AI·실행 일정·다음 실행·멈춤. 개인 작업 상세의 같은 칸을 팀 이슈에도 둔다(레일 — 모바일 시트는 AI 카드 안 절로 그린다, WP-2829).
           이슈를 고칠 수 없으면 잠그고, 남의 개인 비서 일정은 편집기가 읽기 전용으로 연다. */}
-      <IssuePropertyGroup
-        title="AI 에게 맡기기"
-        storageKey="issue-rail:ai-handoff"
-        defaultOpen={true}
-        testId="property-group-ai-handoff"
-      >
-        <TaskRecurrenceField projectKey={projectKey} number={issueNumber} disabled={!canEditWorkflow} />
-      </IssuePropertyGroup>
+      {variant === 'rail' && (
+        <IssuePropertyGroup
+          title="AI 에게 맡기기"
+          storageKey="issue-rail:ai-handoff"
+          defaultOpen={true}
+          testId="property-group-ai-handoff"
+        >
+          <TaskRecurrenceField projectKey={projectKey} number={issueNumber} disabled={!canEditWorkflow} />
+        </IssuePropertyGroup>
+      )}
 
       {/* 그룹 3: 분류 — 라벨. 기본 접힘, 비어있지 않으면 배지 표시 */}
       <IssuePropertyGroup

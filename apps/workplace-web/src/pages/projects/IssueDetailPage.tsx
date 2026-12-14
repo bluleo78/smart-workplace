@@ -2,7 +2,7 @@
 
 import { useQueryClient } from '@tanstack/react-query';
 import { BookmarkPlus, Eye, EyeOff, FileQuestion, MoreHorizontal, Trash2 } from 'lucide-react';
-import { useCallback, useMemo, useRef, useState } from 'react';
+import { type ReactNode, useCallback, useMemo, useRef, useState } from 'react';
 import { Navigate, useLocation, useNavigate, useParams } from 'react-router-dom';
 import { toast } from 'sonner';
 
@@ -481,7 +481,7 @@ export default function IssueDetailPage() {
   );
 
   // 속성 레일 — 데스크톱 aside(variant=rail)와 모바일 ＋ 속성 시트(variant=sheet)가 같은 컴포넌트를 공유한다.
-  const renderRail = (variant: 'rail' | 'sheet') => (
+  const renderRail = (variant: 'rail' | 'sheet', sheetBasics?: ReactNode) => (
             <IssuePropertyRail
               projectKey={key}
               issueNumber={issueNumber}
@@ -522,6 +522,7 @@ export default function IssueDetailPage() {
               variant={variant}
               // 「시간」 절(WP-2306) — 상세 응답의 예상·쓴·남은 값과 기록 권한.
               issueDetail={data}
+              sheetBasics={sheetBasics}
               // AI 작업 단계 카드(WP-1989) — 시작은 담당 지정이 한다(WP-2120).
               workflow={
                 project.data
@@ -529,6 +530,28 @@ export default function IssueDetailPage() {
                   : undefined
               }
             />
+  );
+
+  // 모바일 시트 기본 카드 맨 위(WP-2829) — 유형·보고자.
+  const sheetBasics = (
+    <>
+      {/* 유형은 레일에 없고 모바일 제목 아래 유형 줄도 칩 줄로 대체됐으므로 시트 기본 카드 맨 위에서 편집한다(WP-2829). */}
+      {summary.type && (
+        <div className="flex items-center justify-between gap-2" data-testid="issue-more-props-type">
+          <span className="text-xs font-medium text-muted-foreground">유형</span>
+          <IssueTypeSelectPopover
+            projectKey={key}
+            issueNumber={issueNumber}
+            current={summary.type}
+            disabled={!canEditWorkflow}
+            parentLink={parentLink}
+            childCount={summary.childCount}
+          />
+        </div>
+      )}
+      {/* 보고자(WP-272) — 시트는 상태·담당 그룹을 숨기므로 유형 바로 아래 같은 라벨↔값 행으로 둔다. */}
+      <IssueReporterField reporter={data.reporter} scheduleSource={data.scheduleSource} createdAt={summary.createdAt} layout="sheet" edit={reporterEdit} />
+    </>
   );
 
   return (
@@ -833,23 +856,7 @@ export default function IssueDetailPage() {
         >
           <div className="min-h-0 flex-1 space-y-4 overflow-y-auto px-4 pb-4">
             {lockedNotice && <WorkflowLockedHint message={lockedNotice} variant="line" />}
-            {/* 유형은 레일에 없고 모바일 제목 아래 유형 줄도 칩 줄로 대체됐으므로 시트 맨 위에서 편집한다. */}
-            {summary.type && (
-              <div className="flex items-center justify-between gap-2" data-testid="issue-more-props-type">
-                <span className="text-xs font-medium text-muted-foreground">유형</span>
-                <IssueTypeSelectPopover
-                  projectKey={key}
-                  issueNumber={issueNumber}
-                  current={summary.type}
-                  disabled={!canEditWorkflow}
-                  parentLink={parentLink}
-                  childCount={summary.childCount}
-                />
-              </div>
-            )}
-            {/* 보고자(WP-272) — 시트는 상태·담당 그룹을 숨기므로 유형 바로 아래 같은 라벨↔값 행으로 둔다. */}
-            <IssueReporterField reporter={data.reporter} scheduleSource={data.scheduleSource} createdAt={summary.createdAt} layout="sheet" edit={reporterEdit} />
-            {renderRail('sheet')}
+            {renderRail('sheet', sheetBasics)}
           </div>
         </MobileSheetShell>
       )}

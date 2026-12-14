@@ -5,7 +5,7 @@
 // beforeunload 경고는 페이지 테스트 src/pages/projects/issueDetailLayout.test.tsx 가 지킨다(WP-980).
 
 import { expect, test } from '../../fixtures/auth.fixture';
-import { expectEndAligned } from '../../fixtures/layout';
+import { expectEndAligned, expectEndInset, RECURRENCE_BOX_INNER_INSET } from '../../fixtures/layout';
 import { mockApi } from '../../fixtures/api-mock';
 import { createChatMessage, createChatThread } from '../../factories/chat.factory';
 import { createIssueRecurrence } from '../../factories/issueRecurrence.factory';
@@ -314,10 +314,10 @@ test('팀 이슈 레일 「AI 에게 맡기기」 카드 끝이 마일스톤 칸
   await mockApi(page, 'GET', `/api/v1/projects/${PROJECT_KEY}/issues/${ISSUE_NUMBER}/recurrence`, createIssueRecurrence());
   await page.goto(`/projects/${PROJECT_KEY}/issues/${ISSUE_NUMBER}`);
 
-  const trigger = page.getByTestId('task-recurrence-trigger');
+  // WP-2829: 일정이 있으면 트리거·상태 줄이 한 상자 안에 든다 — 상자 끝이 마일스톤 칸 끝과 같고, 버튼 끝은 상자 안쪽 여백(px-2.5 + 테두리 1px) 안이다.
+  const box = page.getByTestId('task-recurrence-box');
   const runNow = page.getByTestId('task-recurrence-run-now');
   await expect(runNow).toBeVisible();
-  // 카드 끝 = 마일스톤 칸 끝, 버튼 끝 = 카드 끝.
-  await expectEndAligned(trigger, page.getByTestId('issue-milestone-section').getByRole('button').first());
-  await expectEndAligned(runNow, trigger);
+  await expectEndAligned(box, page.getByTestId('issue-milestone-section').getByRole('button').first());
+  await expectEndInset(runNow, box, RECURRENCE_BOX_INNER_INSET);
 });
