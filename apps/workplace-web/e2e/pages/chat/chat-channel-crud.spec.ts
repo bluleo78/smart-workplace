@@ -86,24 +86,31 @@ test.describe('messaging 채널 헤더·아카이브', () => {
   })
 
   // WP-2463: 헤더의 「파일」 단추가 「설정」 단추보다 4px 낮아(28px vs 32px) 나란히 놓으면 들쭉날쭉했다.
-  // 둘 다 shadcn Button size="sm"(h-8 = 32px) 이어야 한다 — 클래스 문자열이 아니라 실제 렌더 높이·세로 위치를 잰다(jsdom 은 레이아웃을 못 잰다).
-  test('헤더 파일·설정 단추는 높이 32px 로 같고 위아래가 맞는다 (WP-2463)', { tag: '@layout' }, async ({ authenticatedPage: page }) => {
-    const ch = createChannel({ id: 47, name: '단추높이', role: 'OWNER', member: true })
+  // WP-2850: 멤버 수 단추도 raw button 이라 26×20px 로 같은 줄 단추보다 낮고 최소 32×32 히트 영역에 미달했다.
+  // 셋 다 shadcn Button size="sm"(h-8 = 32px) 이어야 한다 — 클래스 문자열이 아니라 실제 렌더 크기·세로 위치를 잰다(jsdom 은 레이아웃을 못 잰다).
+  test('헤더 멤버·파일·설정 단추는 높이 32px 로 같고 위아래가 맞는다 (WP-2463·WP-2850)', { tag: '@layout' }, async ({ authenticatedPage: page }) => {
+    const ch = createChannel({ id: 47, name: '단추높이', role: 'OWNER', member: true, memberCount: 3 })
     await stubChannelView(page, ch)
     await page.goto('/chat/channels/47')
 
+    const members = page.getByTestId('channel-members-btn')
     const files = page.getByTestId('channel-files-button')
     const settings = page.getByTestId('channel-settings-btn')
-    // 두 단추가 그려진 뒤에야 측정이 의미 있다 — 조건 대기(stableBox 가 null 도 다시 잰다).
+    // 단추가 그려진 뒤에야 측정이 의미 있다 — 조건 대기(stableBox 가 null 도 다시 잰다).
+    await expect(members).toBeVisible()
     await expect(files).toBeVisible()
     await expect(settings).toBeVisible()
 
+    const membersBox = await stableBox(members)
     const filesBox = await stableBox(files)
     const settingsBox = await stableBox(settings)
-    // 높이가 둘 다 32px(size="sm") 로 같다.
+    // 높이가 모두 32px(size="sm") 로 같고, 멤버 단추는 폭도 최소 히트 영역(32px) 이상이다.
+    expect(membersBox.height).toBe(32)
     expect(filesBox.height).toBe(32)
     expect(settingsBox.height).toBe(32)
+    expect(membersBox.width).toBeGreaterThanOrEqual(32)
     // 같은 줄에서 위쪽(y)이 같아 위아래가 맞는다.
     expect(filesBox.y).toBeCloseTo(settingsBox.y, 0)
+    expect(membersBox.y).toBeCloseTo(filesBox.y, 0)
   })
 })

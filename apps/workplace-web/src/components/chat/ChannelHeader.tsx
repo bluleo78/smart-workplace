@@ -209,9 +209,12 @@ export function ChannelHeader({
                 보관됨
               </Badge>
             )}
-            <button
+            {/* 같은 meta 슬롯·헤더 줄 단추 높이를 32px 로 맞춤(WP-2850) — raw button 은 20px 라 파일·설정 단추보다 낮았다. */}
+            <Button
               type="button"
-              className="ml-2 flex shrink-0 items-center gap-1 text-sm text-muted-foreground hover:text-foreground"
+              size="sm"
+              variant="ghost"
+              className="ml-2 text-muted-foreground"
               data-testid="channel-members-btn"
               aria-label={membersLabel}
               title={membersLabel}
@@ -219,7 +222,7 @@ export function ChannelHeader({
             >
               <Users className="h-4 w-4" />
               <span data-testid="channel-header-membercount">{channel.memberCount}</span>
-            </button>
+            </Button>
           </>
         }
         actions={
