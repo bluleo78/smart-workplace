@@ -1,8 +1,11 @@
 package com.workplace.calendar.controller;
 
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
@@ -96,6 +99,39 @@ class CalendarControllerTest extends WebMvcSliceTestBase {
         .andExpect(status().isCreated())
         .andExpect(jsonPath("$.name").value("업무"))
         .andExpect(jsonPath("$.color").value("red"));
+  }
+
+  /** position 10001 은 계약 상한(10000)을 넘으므로 400 — 검증이 컨트롤러 앞에서 걸러 서비스가 불리지 않는다(WP-2830). */
+  @Test
+  void post_position_over_contract_max_returns400() throws Exception {
+    mockMvc
+        .perform(
+            post("/api/v1/calendars")
+                .header("Authorization", "Bearer v")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"name\":\"초과\",\"color\":\"blue\",\"position\":10001}"))
+        .andExpect(status().isBadRequest())
+        .andExpect(jsonPath("$.errors.position").value("캘린더 순서는 0~10000 이어야 합니다"));
+    // callerId 는 primitive long 이라 any() 대신 anyLong() — any() 의 null 언박싱이 NPE 가 된다.
+    verify(service, never()).create(anyLong(), any());
+  }
+
+  /** position 10000 은 계약 상한 안이므로 201 — 상한 값 자체는 계속 쓸 수 있다(WP-2830). */
+  @Test
+  void post_position_at_contract_max_returns201() throws Exception {
+    when(service.create(eq(1L), any()))
+        .thenReturn(
+            new CalendarResponse(2L, "최대순서", "blue", false, 10000, false, null, null, true));
+
+    mockMvc
+        .perform(
+            post("/api/v1/calendars")
+                .header("Authorization", "Bearer v")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"name\":\"최대순서\",\"color\":\"blue\",\"position\":10000}"))
+        .andExpect(status().isCreated())
+        .andExpect(jsonPath("$.position").value(10000));
+    verify(service).create(eq(1L), any());
   }
 
   @Test
