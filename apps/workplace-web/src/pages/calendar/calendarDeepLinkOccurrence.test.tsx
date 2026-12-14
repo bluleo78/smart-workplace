@@ -52,7 +52,8 @@ describe('캘린더 딥링크 ?occurrence', () => {
     await waitFor(() => expect(screen.queryByTestId('calendar-event-dialog')).not.toBeInTheDocument())
     release()
     await screen.findByTestId('calendar-event-dialog')
-    expect((screen.getByTestId('calendar-form-start') as HTMLInputElement).value.startsWith('2026-12-02')).toBe(true)
+    // 제목 아래 칸은 첫 페인트 뒤 붙는다(WP-2799) — 붙기를 기다린 뒤 회차 값 확인
+    expect(((await screen.findByTestId('calendar-form-start')) as HTMLInputElement).value.startsWith('2026-12-02')).toBe(true)
     await waitFor(() => expect(requests.noteGets.at(-1)?.searchParams.get('occurrenceDate')).toBe('2026-12-02T01:00Z'))
     // B 창(12-02 01:00Z 부터) 목록 조회가 실제로 나갔다
     expect(lists.some((p) => p.get('from') === '2026-12-02T01:00:00.000Z')).toBe(true)
@@ -126,9 +127,9 @@ describe('캘린더 딥링크 ?occurrence', () => {
       window.history.pushState({}, '', `/calendar?eventId=7&occurrence=${encodeURIComponent('2026-12-02T01:00:00Z')}`)
       window.dispatchEvent(new PopStateEvent('popstate'))
     })
-    // B 를 다시 찾아 열린 뒤에도 범위 선택은 없고 저장 요청도 없다
+    // B 를 다시 찾아 열린 뒤에도 범위 선택은 없고 저장 요청도 없다 — 제목 아래 칸은 첫 페인트 뒤 붙는다(WP-2799)
     await screen.findByTestId('calendar-event-dialog')
-    expect((screen.getByTestId('calendar-form-start') as HTMLInputElement).value.startsWith('2026-12-02')).toBe(true)
+    expect(((await screen.findByTestId('calendar-form-start')) as HTMLInputElement).value.startsWith('2026-12-02')).toBe(true)
     expect(screen.queryByTestId('calendar-recurrence-scope-dialog')).not.toBeInTheDocument()
     expect(requests.patches).toHaveLength(0)
   })
@@ -154,8 +155,8 @@ describe('캘린더 딥링크 ?occurrence', () => {
     })
     await waitFor(() => expect(screen.queryByTestId('calendar-event-dialog')).not.toBeInTheDocument())
     await user.click((await screen.findAllByTestId('calendar-event-7-2026-11-18T01:00Z'))[0])
-    await screen.findByTestId('calendar-event-dialog')
-    expect((screen.getByTestId('calendar-form-start') as HTMLInputElement).value.startsWith('2026-11-18')).toBe(true)
+    // 제목 아래 칸은 첫 페인트 뒤 붙는다(WP-2799) — 붙기를 기다린 뒤 회차 값 확인
+    expect(((await screen.findByTestId('calendar-form-start')) as HTMLInputElement).value.startsWith('2026-11-18')).toBe(true)
     release()
     // 붙잡았던 B 응답이 풀려도 C 그대로 — 한 번 더 그려질 시간을 준다
     await new Promise((r) => setTimeout(r, 100))

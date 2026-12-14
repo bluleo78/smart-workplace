@@ -1,3 +1,5 @@
+// 주의: shadcn 생성 파일이지만 한국어 라벨(WP-652·793·1548)과 포맷터 캐시(WP-2799)를 손으로 더했다.
+// `npx shadcn` 으로 다시 생성하면 이 변경이 사라지니, 다시 생성한 뒤 라벨·cachedDateFormatter 호출을 되살린다.
 import * as React from "react"
 import {
   ChevronDownIcon,
@@ -12,6 +14,7 @@ import {
 import { ko } from "date-fns/locale"
 
 import { cn } from "@/lib/utils"
+import { cachedDateFormatter } from "@/lib/dateFormatterCache"
 import { Button, buttonVariants } from "@/components/ui/button"
 
 function Calendar({
@@ -43,10 +46,10 @@ function Calendar({
         labelMonthDropdown: () => "월 선택",
         labelYearDropdown: () => "연도 선택",
         labelGrid: (date) =>
-          date.toLocaleDateString("ko-KR", { year: "numeric", month: "long" }),
-        labelWeekday: (date) => date.toLocaleDateString("ko-KR", { weekday: "long" }),
+          cachedDateFormatter("ko-KR", { year: "numeric", month: "long" }).format(date),
+        labelWeekday: (date) => cachedDateFormatter("ko-KR", { weekday: "long" }).format(date),
         labelDayButton: (date) =>
-          date.toLocaleDateString("ko-KR", { year: "numeric", month: "long", day: "numeric", weekday: "long" }),
+          cachedDateFormatter("ko-KR", { year: "numeric", month: "long", day: "numeric", weekday: "long" }).format(date),
         ...labels,
       }}
       showOutsideDays={showOutsideDays}
@@ -59,7 +62,7 @@ function Calendar({
       captionLayout={captionLayout}
       formatters={{
         formatMonthDropdown: (date) =>
-          date.toLocaleString("default", { month: "short" }),
+          cachedDateFormatter("default", { month: "short" }).format(date),
         ...formatters,
       }}
       classNames={{
@@ -215,7 +218,9 @@ function CalendarDayButton({
       ref={ref}
       variant="ghost"
       size="icon"
-      data-day={day.date.toLocaleDateString()}
+      // 기존 toLocaleDateString()(기본 로케일·옵션 없음)과 같은 출력 — "default" 태그는
+      // 미지원 로케일로 판정돼 기본 로케일로 폴백한다(ECMA-402 ResolveLocale, WP-2799).
+      data-day={cachedDateFormatter("default", {}).format(day.date)}
       data-selected-single={
         modifiers.selected &&
         !modifiers.range_start &&

@@ -1,8 +1,8 @@
 // 월간 뷰 — 7열 × 6행(42칸) 달력 그리드.
 // monthMatrix()로 일요일 시작 6주를 생성한다.
-import { format, isSameMonth, isToday } from 'date-fns'
+import { format, isSameDay, isSameMonth } from 'date-fns'
 import { ko } from 'date-fns/locale'
-import { useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { memo, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
 
 import { IssueDueChip } from '@/components/calendar/IssueDueChip'
 import { dayKey, eventsByDayKey, eventsOnDay, issueDuesOnDay, monthMatrix } from '@/lib/calendar'
@@ -23,7 +23,7 @@ import { isMovingEvent, useEventMoveDrag } from './useEventMoveDrag'
 const NO_EVENTS: CalendarEvent[] = []
 
 // 월간 뷰 컴포넌트
-export function MonthView({
+export const MonthView = memo(function MonthView({
   events,
   issueDues,
   anchor,
@@ -50,7 +50,10 @@ export function MonthView({
   // 고른 칸은 그때의 달과 함께 둔다 — 달이 바뀌면 사라진 날짜를 가리키지 않게 기본값으로 읽는다(다시 set 하지 않음).
   const monthKey = format(anchor, 'yyyy-MM')
   const [focusPick, setFocusPick] = useState<{ key: string; index: number } | null>(null)
-  const focusIndex = focusPick?.key === monthKey ? focusPick.index : defaultMonthFocusIndex(cells, anchor, new Date())
+  // todayKey 는 부모가 날짜 경계에서 메모를 무효화한다. 내부 초점 이동만으로 다시 그릴 때도
+  // 최신 날짜를 읽어 데스크톱에서 자정 뒤 오늘 표식과 기본 탭 정지점을 갱신한다(WP-2799).
+  const today = new Date()
+  const focusIndex = focusPick?.key === monthKey ? focusPick.index : defaultMonthFocusIndex(cells, anchor, today)
   const setFocusIndex = (index: number) => setFocusPick({ key: monthKey, index })
   // 칸 설명(aria-describedby) id 접두 — 날짜(yyyy-MM-dd)를 붙여 칸마다 유일하게 한다.
   const descId = useId()
@@ -127,7 +130,7 @@ export function MonthView({
                 const visible = dayEvents.slice(0, visibleEvents)
                 const visibleDueMarkers = dayDues.slice(0, visibleDues)
                 const inMonth = isSameMonth(day, anchor)
-                const today = isToday(day)
+                const isCurrentDay = isSameDay(day, today)
                 // 스크린리더용 그날 요약 — 화면에 다 못 그려도 전체 개수. 둘 다 0 이면 설명을 잇지 않는다.
                 const summary = [
                   dayEvents.length > 0 ? `일정 ${dayEvents.length}개` : null,
@@ -141,7 +144,7 @@ export function MonthView({
                   <div
                     key={dateLabel}
                     role="gridcell"
-                    aria-label={calendarDayLabel(day, today)}
+                    aria-label={calendarDayLabel(day, isCurrentDay)}
                     aria-describedby={summary ? summaryId : undefined}
                     tabIndex={idx === focusIndex ? 0 : -1}
                     onFocus={() => {
@@ -196,7 +199,7 @@ export function MonthView({
                     {/* 날짜 숫자 — 오늘은 primary 원형 강조 */}
                     <div
                       className={`text-xs mb-1 w-6 h-6 flex items-center justify-center rounded-full ${
-                        today
+                        isCurrentDay
                           ? 'bg-primary text-primary-foreground font-bold'
                           : inMonth
                             ? ''
@@ -258,4 +261,4 @@ export function MonthView({
       </div>
     </div>
   )
-}
+})

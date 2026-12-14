@@ -155,11 +155,9 @@ export function EventDialog({
   restoreFocusTo,
 }: EventDialogProps) {
   const isEdit = !!event
-  // 새 일정 창은 제목·저장 단추까지 먼저 그리고 그 아래 칸은 첫 페인트 뒤에 마운트한다(WP-2544) —
-  // 클릭 처리 안에서 폼 전체(셀렉트·날짜·참석자·태그 등)를 마운트하면 창이 보이는 것이 늦어졌다(측정값).
-  // 칸이 붙기 전 제출해도 폼 값(열 때 reset 한 기본값)으로 그대로 검증·저장된다. 수정 창은 늦추지 않는다.
-  const fieldsReady = useMountAfterPaint(open && !isEdit)
-  const showFields = isEdit || fieldsReady
+  // 생성 창(WP-2544)과 수정 창(WP-2799)은 제목과 저장 단추를 먼저 그리고 나머지 칸을 첫 페인트 뒤에 붙인다.
+  // 클릭 처리 중 폼 전체를 마운트하면 창이 늦게 보인다. 칸이 붙기 전에 제출하면 열 때 reset 한 폼 값으로 검증·저장한다.
+  const showFields = useMountAfterPaint(open)
   const { user } = useAuth()
 
   // 개인 캘린더 목록 — 드롭다운에 표시. 로드 전은 빈 배열.
@@ -701,7 +699,7 @@ export function EventDialog({
                 <FormError>{form.formState.errors.title?.message}</FormError>
               </div>
 
-              {/* 제목 아래 칸 — 새 일정은 첫 페인트 뒤에 붙는다(WP-2544, 위 showFields 주석) */}
+              {/* 제목 아래 칸 — 첫 페인트 뒤에 붙는다(WP-2544·WP-2799, 위 showFields 주석) */}
               {showFields && (<>
 
               {/* 회의 참가 — 주최자는 보기 화면 없이 편집 폼을 열므로 여기에도 둔다. 기존 일정(상세 로드 뒤)에만 — 새 일정엔 회의 정보가 없다(WP-710) */}

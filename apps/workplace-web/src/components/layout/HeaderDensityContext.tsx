@@ -98,18 +98,37 @@ export function HeaderDensityProvider({ children }: { children: ReactNode }) {
         actions = nextActions
         for (const element of [header, chip, left, actions]) if (element) ro.observe(element)
       }
+    }
+    let rafId: number | null = null
+    let fallbackId: ReturnType<typeof setTimeout> | undefined
+    // 포털이 삽입된 직후 레이아웃을 강제로 읽지 않도록 body·헤더의 변경 알림을 한 프레임에 모은다(WP-2799).
+    // 관찰 대상 교체(attach)는 레이아웃을 읽지 않으니 바로 하고, 크기 측정만 미룬다 — 숨은 탭에서는 rAF 가 돌지 않으므로
+    // 짧은 타이머를 함께 걸어 먼저 오는 쪽에서 한 번만 잰다(useMountAfterPaint 의 대비와 같은 이유, 코드 리뷰).
+    const runScheduled = () => {
+      if (rafId !== null) cancelAnimationFrame(rafId)
+      clearTimeout(fallbackId)
+      rafId = null
       measure()
+    }
+    const scheduleMeasure = () => {
+      attach()
+      if (rafId !== null) return
+      rafId = requestAnimationFrame(runScheduled)
+      fallbackId = setTimeout(runScheduled, 100)
     }
     // 페이지 교체 시 이전 페이지의 상태와 이동량을 물려주지 않는다.
     // eslint-disable-next-line react-hooks/set-state-in-effect
     setState(expanded)
     attach()
-    const bodyObserver = new MutationObserver(attach)
+    measure()
+    const bodyObserver = new MutationObserver(scheduleMeasure)
     bodyObserver.observe(document.body, { childList: true })
-    const headerObserver = new MutationObserver(attach)
+    const headerObserver = new MutationObserver(scheduleMeasure)
     if (header) headerObserver.observe(header, { childList: true, subtree: true, attributes: true, attributeFilter: ['data-ai-has-auxiliary-actions'] })
     window.addEventListener('resize', measureNowAndSettled)
     return () => {
+      if (rafId !== null) cancelAnimationFrame(rafId)
+      clearTimeout(fallbackId)
       clearTimeout(timer)
       clearTimeout(trailing)
       ro.disconnect()
