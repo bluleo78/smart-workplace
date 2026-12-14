@@ -70,8 +70,9 @@ public class WorkflowRunController {
   }
 
   /**
-   * 내 작업 「내 차례」(WP-1991) — 내가 담당인 활성 노드, 오래 기다린 순. 읽을 수 없는 프로젝트는 뺀다. nodeType(human_task
-   * 기본·agent_task, 그 밖은 400)·projectKey(선택)로 좁힌다(WP-2255).
+   * 내 작업 「내 차례」(WP-1991) — 내가 담당인 활성 노드, 오래 기다린 순. 읽을 수 없는 프로젝트는 뺀다.
+   * nodeType(human_task·agent_task, 그 밖은 400; 생략하면 호출자가 AI 면 agent_task, 사람이면 human_task —
+   * WP-2814)·projectKey(선택)로 좁힌다(WP-2255).
    */
   @GetMapping("/me/workflow-turns")
   @RequirePermission("project:read")

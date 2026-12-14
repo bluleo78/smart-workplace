@@ -85,7 +85,8 @@ export const reassignIssueWorkflowInput = z.object({
   // 겨눈 실행(get_issue_workflow 의 runId) — 주면 지금 실행이 그 실행일 때만 바꾼다(실행이 바뀐 뒤 옛 노드를 건드리지 않게).
   runId: nullAsOmitted(z.number().int().positive()),
 });
-// WP-2242: 내 차례 조회 — nodeType 을 안 주면 사람 노드(human_task), agent_task 면 AI 노드(이슈 담당이 아니어도 노드 담당인 것까지).
+// WP-2242: 내 차례 조회 — nodeType 을 안 주면 호출자가 AI 일 때 agent_task, 사람일 때 human_task(WP-2814), 명시하면 그대로.
+// agent_task 는 이슈 담당이 아니어도 노드 담당인 AI 노드까지 준다.
 export const listMyWorkflowTurnsInput = z.object({
   nodeType: nullAsOmitted(z.enum(['human_task', 'agent_task'])),
   projectKey: nullAsOmitted(z.string().min(1)),
@@ -750,7 +751,7 @@ export function buildWorkflowTools(
       app: 'issue',
       kind: 'read',
       description:
-        'Workflow nodes assigned to me now (my turn), oldest first. nodeType human_task (default) or agent_task (AI nodes, even when not issue assignee); projectKey narrows.',
+        'Workflow nodes assigned to me now (my turn), oldest first. nodeType human_task or agent_task (AI nodes, even when not issue assignee); when omitted, defaults to agent_task if the caller is an AI, human_task if a person; projectKey narrows.',
       inputSchema: listMyWorkflowTurnsInput,
       async handler(args) {
         const { nodeType, projectKey } = listMyWorkflowTurnsInput.parse(args);
