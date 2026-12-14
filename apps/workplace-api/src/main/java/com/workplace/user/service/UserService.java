@@ -395,7 +395,8 @@ public class UserService {
    *
    * <p>계정 생성 + 멤버십(MEMBER) + RBAC 역할(관리자=ADMIN/일반=USER)을 단일 트랜잭션으로 처리한다. 멤버십 직위는 항상 MEMBER — 워크스페이스
    * OWNER 는 셀프서비스로 부여하지 않는다. RBAC 역할 부여(user_role insert)는 현재 테넌트 GUC 하에서 일어난다(RLS). 계정 생성 + 역할 부여는
-   * 민감 작업이라 createAgent 와 동일하게 감사 로그를 남긴다.
+   * 민감 작업이라 createAgent 와 동일하게 감사 로그를 남긴다. 부여할 역할은 {@link RoleGrantGuard} 로 호출자 권한 안인지
+   * 검증한다(WP-2819).
    */
   @Transactional
   public MemberResponse createMember(CreateMemberRequest req, Long callerId) {
@@ -425,6 +426,14 @@ public class UserService {
     if (email != null && userRepository.existsByEmail(email)) {
       throw new EmailAlreadyExistsException("이미 사용 중인 이메일입니다.");
     }
+    // WP-2819: 역할을 먼저 조회해 부여 가드를 통과시킨다. WP-599(setUserRoles)와 같은 기준 — ADMIN 이 아니면 자기에게 없는 권한이
+    // 담긴 역할(예: ADMIN)로는 구성원을 만들 수 없다. 계정 저장 전에 거절해 롤백에 기대지 않는다(계정 행이 남지 않음).
+    Long roleId =
+        roleRepository
+            .findByName(req.role())
+            .orElseThrow(() -> new IllegalStateException("역할이 없습니다: " + req.role()))
+            .id();
+    roleGrantGuard.requireCanChangeRoles(callerId, List.of(), List.of(roleId));
     // 계정 생성 — 로그인이 검증하는 동일 인코더로. SSO 전용은 password=NULL(비밀번호 로그인 불가).
     String encoded = ssoOnly ? null : passwordEncoder.encode(req.password());
     // WP-572: 이름 앞뒤 공백·보이지 않는 문자를 다듬고, 비거나 제어 문자가 섞인 이름은 거절한다.
@@ -434,12 +443,7 @@ public class UserService {
     // 멤버십 직위는 항상 MEMBER.
     membershipRepository.createWithRole(user.id(), tenantId, "ACTIVE", "MEMBER");
 
-    // RBAC 역할 부여 — 현재 테넌트 GUC 하 user_role insert.
-    Long roleId =
-        roleRepository
-            .findByName(req.role())
-            .orElseThrow(() -> new IllegalStateException("역할이 없습니다: " + req.role()))
-            .id();
+    // RBAC 역할 부여 — 현재 테넌트 GUC 하 user_role insert. 역할 검증은 위에서 끝났다.
     userRepository.setRoles(user.id(), List.of(roleId));
 
     // 감사 로그 — MEMBER_CREATED (createAgent 의 AGENT_CREATED 와 동형).

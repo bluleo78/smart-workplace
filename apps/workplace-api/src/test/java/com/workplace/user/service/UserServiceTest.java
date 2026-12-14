@@ -368,6 +368,13 @@ class UserServiceTest extends IntegrationTestBase {
   @Test
   void createMember_trimsName() {
     // WP-572: 관리자 구성원 추가도 이름 앞뒤 공백을 다듬어 저장한다.
+    // WP-2819: 구성원 생성은 역할 부여 가드를 거치므로 호출자를 실제 관리자(ADMIN 역할)로 둔다.
+    dsl.insertInto(USER_ROLE)
+        .set(USER_ROLE.USER_ID, testUserId)
+        .set(
+            USER_ROLE.ROLE_ID,
+            dsl.select(ROLE.ID).from(ROLE).where(ROLE.NAME.eq("ADMIN")).fetchOne(ROLE.ID))
+        .execute();
     MemberResponse created =
         userService.createMember(
             new CreateMemberRequest(

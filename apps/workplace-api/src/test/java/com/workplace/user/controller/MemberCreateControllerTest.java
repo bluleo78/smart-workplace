@@ -1,6 +1,7 @@
 package com.workplace.user.controller;
 
 import static com.workplace.jooq.Tables.MEMBERSHIP;
+import static com.workplace.jooq.Tables.PERMISSION;
 import static com.workplace.jooq.Tables.ROLE;
 import static com.workplace.jooq.Tables.USER;
 import static com.workplace.jooq.Tables.USER_ROLE;
@@ -12,8 +13,10 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import com.workplace.auth.dto.LoginRequest;
 import com.workplace.auth.service.AuthService;
 import com.workplace.global.security.JwtTokenProvider;
+import com.workplace.role.service.RoleService;
 import com.workplace.support.IntegrationTestBase;
 import com.workplace.user.dto.CreateMemberRequest;
+import java.util.List;
 import java.util.UUID;
 import org.hamcrest.Matchers;
 import org.jooq.DSLContext;
@@ -38,6 +41,7 @@ class MemberCreateControllerTest extends IntegrationTestBase {
   @Autowired ObjectMapper objectMapper;
   @Autowired AuthService authService;
   @Autowired JwtTokenProvider jwtTokenProvider;
+  @Autowired RoleService roleService;
 
   private static final Long TENANT_ID = 1L; // application-test.yml 의 기본 테넌트
 
@@ -238,6 +242,41 @@ class MemberCreateControllerTest extends IntegrationTestBase {
                 .contentType("application/json")
                 .content(json))
         .andExpect(status().isForbidden());
+  }
+
+  /**
+   * WP-2819: user:write + role:assign 두 권한만 가진 비ADMIN 이 role=ADMIN 으로 구성원을 만들면 403 이고 계정이 만들어지지 않는다
+   * (PUT /users/{id}/roles 의 WP-599 가드와 같은 기준). 서비스가 던진 AccessDeniedException 이 HTTP 403 으로 매핑되는지도
+   * 함께 본다.
+   */
+  @Test
+  void createMember_nonAdminWithWriteAndAssign_adminRole_returns403_andCreatesNothing()
+      throws Exception {
+    Long adminId = seedUserWithRole("admin", "ADMIN");
+    Long managerRole = roleService.createRole("WP2819_MANAGER", null, adminId).id();
+    List<Long> permissionIds =
+        dsl.select(PERMISSION.ID)
+            .from(PERMISSION)
+            .where(PERMISSION.CODE.in("user:write", "role:assign"))
+            .fetch(PERMISSION.ID);
+    roleService.setRolePermissions(managerRole, permissionIds, adminId);
+    Long managerId = seedUserWithRole("manager", "USER");
+    dsl.insertInto(USER_ROLE)
+        .set(USER_ROLE.USER_ID, managerId)
+        .set(USER_ROLE.ROLE_ID, managerRole)
+        .execute();
+    String username = uniqueUsername("escalate");
+    String json =
+        objectMapper.writeValueAsString(
+            new CreateMemberRequest(username, null, "상승", "Password123", "ADMIN"));
+
+    mvc.perform(
+            post("/api/v1/users")
+                .header("Authorization", tokenFor(managerId))
+                .contentType("application/json")
+                .content(json))
+        .andExpect(status().isForbidden());
+    assertThat(dsl.fetchCount(USER, USER.USERNAME.eq(username))).isZero();
   }
 
   /** WP-181: 비밀번호 구성원도 아이디가 이메일이 아니면(예: max.lee) 400 이고 계정이 만들어지지 않는다. */

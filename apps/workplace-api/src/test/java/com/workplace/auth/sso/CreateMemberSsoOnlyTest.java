@@ -1,7 +1,9 @@
 package com.workplace.auth.sso;
 
+import static com.workplace.jooq.Tables.ROLE;
 import static com.workplace.jooq.Tables.TENANT;
 import static com.workplace.jooq.Tables.USER;
+import static com.workplace.jooq.Tables.USER_ROLE;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.authentication;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
@@ -36,6 +38,13 @@ class CreateMemberSsoOnlyTest extends SsoIntegrationTestBase {
     dsl.update(TENANT).set(TENANT.SSO_ENABLED, true).where(TENANT.ID.eq(tenantId)).execute();
     adminId = SsoTestData.user(dsl, SsoTestData.uniqueEmail("admin"), "hash");
     SsoTestData.member(dsl, adminId, tenantId);
+    // WP-2819: 구성원 생성은 역할 부여 가드(DB 의 ADMIN 역할 기준)를 거치므로 호출자에게 실제 ADMIN 역할을 준다.
+    dsl.insertInto(USER_ROLE)
+        .set(USER_ROLE.USER_ID, adminId)
+        .set(
+            USER_ROLE.ROLE_ID,
+            dsl.select(ROLE.ID).from(ROLE).where(ROLE.NAME.eq("ADMIN")).fetchOne(ROLE.ID))
+        .execute();
   }
 
   private UsernamePasswordAuthenticationToken admin() {

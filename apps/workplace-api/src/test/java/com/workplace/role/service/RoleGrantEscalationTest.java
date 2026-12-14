@@ -10,6 +10,8 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import com.workplace.global.tenant.TenantContext;
 import com.workplace.support.IntegrationTestBase;
 import com.workplace.tenant.repository.MembershipRepository;
+import com.workplace.user.dto.CreateMemberRequest;
+import com.workplace.user.dto.MemberResponse;
 import com.workplace.user.service.UserService;
 import java.util.List;
 import org.jooq.DSLContext;
@@ -106,6 +108,55 @@ class RoleGrantEscalationTest extends IntegrationTestBase {
     Long r = customRole("ANY");
     List<Long> all = dsl.select(PERMISSION.ID).from(PERMISSION).fetch(PERMISSION.ID);
     roleService.setRolePermissions(r, all, adminId);
+  }
+
+  /** WP-2819 — user:write+role:assign 만 가진 구성원이 구성원 생성으로 ADMIN 계정을 만드는 권한 상승을 막는다. */
+  @Test
+  void memberCreator_cannotCreateAdminMember() {
+    Long managerRole = customRole("MEMBER_MANAGER", "user:write", "role:assign");
+    Long u = insertMember("wp2819-creator@example.com");
+    userService.setUserRoles(u, List.of(managerRole), adminId);
+
+    assertThatThrownBy(
+            () ->
+                userService.createMember(
+                    new CreateMemberRequest(
+                        "wp2819-esc@example.com", null, "에스컬", "Password123", "ADMIN"),
+                    u))
+        .isInstanceOf(AccessDeniedException.class)
+        .hasMessage("자신에게 없는 권한이 담긴 역할은 주거나 뺄 수 없습니다");
+    // 계정 저장 전에 거절하므로 계정 행이 남지 않아야 한다.
+    assertThat(dsl.fetchCount(USER, USER.USERNAME.eq("wp2819-esc@example.com"))).isZero();
+  }
+
+  /** WP-2819 — 호출자 권한 안의 역할이면 비관리자도 구성원을 만들 수 있다. */
+  @Test
+  void memberCreator_canCreateMemberWithRoleWithinOwnPermissions() {
+    Long managerRole = customRole("MEMBER_MANAGER", "user:write", "role:assign");
+    customRole("WP2819_VIEWER", "user:write");
+    Long u = insertMember("wp2819-creator2@example.com");
+    userService.setUserRoles(u, List.of(managerRole), adminId);
+
+    MemberResponse created =
+        userService.createMember(
+            new CreateMemberRequest(
+                "wp2819-ok@example.com", null, "정상", "Password123", "WP2819_VIEWER"),
+            u);
+
+    assertThat(created.role()).isEqualTo("WP2819_VIEWER");
+    assertThat(roleNames(created.userId())).containsExactly("WP2819_VIEWER");
+  }
+
+  /** WP-2819 — ADMIN 은 제한 없이 ADMIN 구성원을 만들 수 있다. */
+  @Test
+  void admin_canCreateAdminMember() {
+    MemberResponse created =
+        userService.createMember(
+            new CreateMemberRequest(
+                "wp2819-admin-made@example.com", null, "관리자", "Password123", "ADMIN"),
+            adminId);
+
+    assertThat(created.role()).isEqualTo("ADMIN");
   }
 
   private Long customRole(String name, String... codes) {
