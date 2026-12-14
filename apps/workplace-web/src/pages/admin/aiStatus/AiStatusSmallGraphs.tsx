@@ -51,8 +51,11 @@ const SmallGraphCard = memo(function SmallGraphCard({
   )
 })
 
-/** 작은 그래프 그리드 — 정의 kind(line|bar)에 따라 차트를 고르고 카드마다 모델의 aria-label·포매터를 그대로 쓴다. */
-export function AiStatusSmallGraphs({
+/**
+ * 작은 그래프 그리드 — 정의 kind(line|bar)에 따라 차트를 고르고 카드마다 모델의 aria-label·포매터를 그대로 쓴다.
+ * memo 로 감싼다(WP-2808): 페이지가 종류별 표 단계를 여는 틱에 그리드까지 다시 그려지지 않게 한다(props 는 응답 참조·구간 길이뿐).
+ */
+export const AiStatusSmallGraphs = memo(function AiStatusSmallGraphs({
   series,
   bucketSeconds,
 }: {
@@ -90,4 +93,4 @@ export function AiStatusSmallGraphs({
       ))}
     </div>
   )
-}
+})

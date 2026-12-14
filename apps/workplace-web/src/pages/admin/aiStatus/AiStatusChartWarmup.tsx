@@ -1,14 +1,14 @@
 // 「AI 현황 › 개요」 차트 준비 자리(WP-1824 · WP-2079) — 데이터가 오기 전 골격 단계에서 감춘 차트를 한 번 그려
 // Recharts 첫 실행 비용(V8 최초 실행 컴파일·티어업)을 데이터보다 먼저 치른다. 이 비용은 첫 차트가 혼자 떠안으면
 // ~200ms 긴 태스크가 되지만(데이터 도착 직후), 먼저 실행해 둔 뒤에는 같은 자리가 4~5배 짧다.
-// 두 칸의 자리가 모두 내려앉으면(그림, 또는 오류 화면) onWarmed 로 알린다 — 페이지는 이 신호로 차트 단계를 열어,
+// 두 칸은 한 틱에 하나씩 그린다 — 선 칸이 내려앉은 다음 틱에 막대 칸(WP-2808). 두 칸의 자리가 모두 내려앉으면(그림, 또는 오류 화면) onWarmed 로 알린다 — 페이지는 이 신호로 차트 단계를 열어,
 // 청크가 응답보다 늦어도 준비가 데이터 뒤로 밀리지 않게 한다(WP-2079 3라운드).
 // 껍데기(lazy)를 그대로 쓰므로 `.impl` 정적 import 는 없다 — 로드는 각 껍데기의 안쪽 Suspense 가 맡으므로 바깥 Suspense 는
 // 걸리는 일이 없어 두지 않는다. 차트 오류는 두 갈래로 오는데(껍데기 안쪽 경계가 잡아 오류 화면으로 내려앉히거나, 껍데기 밖으로
 // 새거나) 어느 쪽이든 「준비는 끝났다」로 쳐 완료 신호를 보낸다(4라운드) — 오류로 자리가 멈추면 차트 단계가 영영 안 열린다.
 // 자리는 화면 밖 고정 위치 + aria-hidden 이라 문구·레이아웃·testid 에 영향이 없고, 준비가 끝나거나 청크가 실패하면
 // 페이지가 저절로 없앤다.
-import { Component, type ReactNode, useCallback, useEffect, useRef } from 'react'
+import { Component, type ReactNode, useCallback, useEffect, useRef, useState } from 'react'
 
 import type { ChartSeries } from '@/components/metrics/chartTypes'
 import { StackedBarChart } from '@/components/metrics/StackedBarChart'
@@ -75,6 +75,11 @@ export function AiStatusChartWarmup({ onWarmed }: AiStatusChartWarmupProps) {
   const lineRef = useRef<HTMLDivElement>(null)
   const barRef = useRef<HTMLDivElement>(null)
   const signaledRef = useRef(false)
+  // 막대 칸을 그릴 차례인지(WP-2808) — 두 차트의 첫 실행을 한 태스크에 몰면 그 태스크가 긴 태스크가 되므로,
+  // 선 칸이 내려앉은 다음 틱(0ms 타이머)에 막대 칸을 그려 첫 실행 비용을 두 태스크로 나눈다(임의의 지연값 없음).
+  const [barTurn, setBarTurn] = useState(false)
+  // 관찰자가 읽는 막대 차례 — 상태만 쓰면 barTurn 이 바뀔 때마다 관찰자를 끊고 다시 만들어야 해서 ref 로 함께 둔다
+  const barTurnRef = useRef(false)
 
   // 신호는 한 번만 — 자리 관찰자와 오류 경계가 같은 길을 쓰므로 두 곳이 같은 신호를 두 번 보내지 않는다.
   // 그리기 여부를 보지 않는 길이라 오류 경계가 부를 수 있다(오류 화면엔 그림이 없으니까).
@@ -89,18 +94,40 @@ export function AiStatusChartWarmup({ onWarmed }: AiStatusChartWarmupProps) {
     if (!root) return undefined
     // 자리가 그림(svg)으로 내려앉았거나 오류 화면(다시 시도 단추)으로 내려앉았으면 더 기다릴 일이 없다 —
     // 오류 화면엔 그림이 없어 그대로 두면 신호가 영영 안 오는데(4라운드), 그 자리는 그릴 만큼 그린 것으로 친다
+    // 선 칸 껍데기의 끝 상태는 그림(svg)·오류 화면(단추)·빈 상태(aria-label 이 「데이터 없음」으로 끝나는 요소) 셋이다 — 로딩 Skeleton 만 아직이다.
+    // 빈 상태는 준비 행(값 있음)에선 안 오지만, 와도 막대 타이머가 영영 안 잡히지 않게 끝난 것으로 친다.
     const slotSettled = (slot: HTMLDivElement | null) =>
-      !!slot?.querySelector('svg') || !!slot?.querySelector('button')
-    // 두 칸이 모두 내려앉아야 첫 실행 비용이 선결된다 — 한쪽만으로는 반쪽만 치른다
-    const bothSettled = () => slotSettled(lineRef.current) && slotSettled(barRef.current)
+      !!slot && (!!slot.querySelector('svg, button') || !!slot.querySelector('[aria-label$="데이터 없음"]'))
+    // 선 칸이 한 번 내려앉으면 다시 보지 않는다(래치)
+    let lineSettled = false
+    // 막대 칸 차례를 여는 타이머 — 선 칸이 내려앉은 뒤 한 번만 잡는다(정리 때 함께 지운다)
+    let barTimer: number | undefined
     const notify = () => {
-      if (signaledRef.current || !bothSettled()) return
+      if (!lineSettled) {
+        lineSettled = slotSettled(lineRef.current)
+        if (!lineSettled) return
+      }
+      if (!barTurnRef.current) {
+        if (barTimer === undefined) {
+          barTimer = window.setTimeout(() => {
+            barTurnRef.current = true
+            setBarTurn(true)
+          }, 0)
+        }
+        return
+      }
+      // 두 칸이 모두 내려앉아야 첫 실행 비용이 선결된다 — 한쪽만으로는 반쪽만 치른다
+      if (!slotSettled(barRef.current)) return
       signal()
+      observer.disconnect() // 신호는 한 번뿐이라 더 지켜볼 일이 없다
     }
     const observer = new MutationObserver(notify)
     observer.observe(root, { childList: true, subtree: true })
     notify() // 청크가 먼저 도착해 마운트와 함께 그려지는 경우를 위한 최초 확인
-    return () => observer.disconnect()
+    return () => {
+      observer.disconnect()
+      window.clearTimeout(barTimer)
+    }
   }, [signal])
 
   return (
@@ -123,13 +150,16 @@ export function AiStatusChartWarmup({ onWarmed }: AiStatusChartWarmupProps) {
           />
         </div>
         <div ref={barRef} style={{ width: 360, height: 200 }}>
-          <StackedBarChart
-            data={WARMUP_ROWS}
-            xKey={X_KEY}
-            series={WARMUP_SERIES}
-            valueFormatter={formatNumber}
-            aria-label="차트 준비(막대)"
-          />
+          {/* 막대 칸은 선 칸 다음 틱에 그린다(WP-2808) — 자리(고정 크기 div)는 처음부터 두어 배치가 바뀌지 않는다 */}
+          {barTurn && (
+            <StackedBarChart
+              data={WARMUP_ROWS}
+              xKey={X_KEY}
+              series={WARMUP_SERIES}
+              valueFormatter={formatNumber}
+              aria-label="차트 준비(막대)"
+            />
+          )}
         </div>
       </WarmupChartBoundary>
     </div>

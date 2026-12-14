@@ -178,3 +178,76 @@ describe('StackedBarChart 키보드 드릴다운 (WP-1822 후속)', () => {
     expect(screen.queryAllByRole('button')).toHaveLength(0)
   })
 })
+
+describe('StackedBarChart 막대 출력 고정 (WP-2808 — <Rectangle> 대신 직접 그리는 path)', () => {
+  it('누를 수 있는 막대 조각: g(button) 의 접근성 속성과 안쪽 path 속성이 이전 <Rectangle> 출력과 같다', () => {
+    render(
+      <StackedBarChartImpl<Row>
+        data={rows}
+        xKey="day"
+        series={two}
+        aria-label="분포"
+        width={400}
+        height={200}
+        xFormatter={(v) => `${String(v)}일`}
+        valueFormatter={(v) => `${v}건`}
+        onBarClick={() => {}}
+      />,
+    )
+    const btns = screen.getAllByRole('button')
+    expect(btns.map((b) => b.getAttribute('aria-label'))).toEqual(['1일 계열A 1건', '2일 계열A 3건', '1일 계열B 2건', '2일 계열B 1건'])
+    for (const btn of btns) {
+      expect(btn.tagName.toLowerCase()).toBe('g')
+      expect(btn.getAttribute('tabindex')).toBe('0')
+      expect(btn.getAttribute('class')).toBe('cursor-pointer outline-none focus-visible:[&>path]:stroke-ring')
+      // Recharts 가 감싸는 층(recharts-inactive-bar → recharts-bar-rectangle)도 그대로다
+      expect(btn.parentElement?.getAttribute('class')).toBe('recharts-layer recharts-inactive-bar')
+      expect(btn.parentElement?.parentElement?.getAttribute('class')).toBe('recharts-layer recharts-bar-rectangle')
+      expect(btn.children).toHaveLength(1)
+    }
+    const paths = btns.map((b) => b.querySelector('path')!)
+    // 아래 계열(A)은 각진 막대(radius="0"), 위 계열(B)은 위 끝을 둥글게(radius 속성 없음) — <Rectangle> 과 같은 속성 이름·순서
+    // 막대 path 가 받는 속성은 이 목록(name·fill·stroke·stroke-width·cursor + 위치·class·d)이 전부다 — 새 SVG 속성을 넘기려면 renderBarPath 와 이 목록을 함께 고친다
+    expect(paths[0].getAttributeNames()).toEqual(['name', 'fill', 'stroke', 'stroke-width', 'cursor', 'x', 'y', 'width', 'height', 'radius', 'class', 'd'])
+    expect(paths[2].getAttributeNames()).toEqual(['name', 'fill', 'stroke', 'stroke-width', 'cursor', 'x', 'y', 'width', 'height', 'class', 'd'])
+    expect(paths[0]).toHaveAttribute('name', '계열A')
+    expect(paths[0]).toHaveAttribute('fill', 'var(--color-a)')
+    expect(paths[0]).toHaveAttribute('stroke', 'var(--background)')
+    expect(paths[0]).toHaveAttribute('stroke-width', '2')
+    expect(paths[0]).toHaveAttribute('cursor', 'pointer')
+    expect(paths[0]).toHaveAttribute('radius', '0')
+    expect(paths[0]).toHaveAttribute('class', 'recharts-rectangle')
+    expect(paths[0].getAttribute('d')).toMatch(/^M [\d.]+,[\d.]+ h [\d.]+ v [\d.]+ h -[\d.]+ Z$/)
+    expect(paths[2].getAttribute('d')).toMatch(/^M[\d.]+,[\d.]+A 4,4,0,0,1,/)
+  })
+
+  it('누를 수 없는 막대는 g 없이 path 만, cursor 속성도 없다', () => {
+    const { container } = render(
+      <StackedBarChartImpl<Row> data={rows} xKey="day" series={two} aria-label="분포" width={400} height={200} />,
+    )
+    const layers = container.querySelectorAll('.recharts-inactive-bar')
+    expect(layers.length).toBe(4)
+    for (const layer of layers) {
+      expect(layer.children).toHaveLength(1)
+      expect(layer.firstElementChild?.tagName.toLowerCase()).toBe('path')
+      expect(layer.firstElementChild?.hasAttribute('cursor')).toBe(false)
+    }
+  })
+
+  it('값이 0 인 조각은 아무것도 그리지 않는다(빈 층만 남는다)', () => {
+    const { container } = render(
+      <StackedBarChartImpl<Row>
+        data={[{ day: '1', a: 2, b: 0 }]}
+        xKey="day"
+        series={two}
+        aria-label="분포"
+        width={400}
+        height={200}
+        onBarClick={() => {}}
+      />,
+    )
+    expect(screen.getAllByRole('button')).toHaveLength(1)
+    const empty = [...container.querySelectorAll('.recharts-inactive-bar')].filter((l) => l.children.length === 0)
+    expect(empty).toHaveLength(1)
+  })
+})
