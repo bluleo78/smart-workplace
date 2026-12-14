@@ -1,6 +1,6 @@
 // 하위 태스크(SUBTASK) 도메인 — 페이지 테스트(WP-980).
 // 인라인 추가 POST payload·목록 갱신, 행 hover 클래스, 부모 변경 PATCH, TASK → SUBTASK 유형 변경의 부모 번호 단계,
-// 행 AI 배지와 상태배지 택일(WP-374), 응답 전 입력한 다음 제목 보존(WP-467)은 브라우저 없이 판정되므로
+// 하위 행 AI 배지 판정(WP-374, 상태 아이콘과 AI 배지만 — WP-2825), 응답 전 입력한 다음 제목 보존(WP-467)은 브라우저 없이 판정되므로
 // e2e/pages/projects/subtasks.spec.ts 에서 옮겼다. 그 spec 에는 긴 부모 제목·보고자 말줄임(WP-805, @layout)이 남는다.
 // 모바일 폭의 AI 배지는 subtasksMobile.test.tsx 가 본다.
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
@@ -40,7 +40,7 @@ function openParent(children: () => ReturnType<typeof createIssue>[], onCreate?:
 }
 
 describe('SUBTASK', () => {
-  test('비SUBTASK 진입 → 자식 섹션·「상위 에픽」 슬롯 → 인라인 추가 POST payload + 목록 갱신 + StatusBadge', async () => {
+  test('비SUBTASK 진입 → 자식 섹션·「상위 에픽」 슬롯 → 인라인 추가 POST payload + 목록 갱신 + 상태 아이콘(StatusBadge 없음)', async () => {
     const requests = recordRequests()
     let created: ReturnType<typeof asSubtask>[] = []
     const { user } = await openParent(
@@ -62,8 +62,9 @@ describe('SUBTASK', () => {
     await waitFor(() => expect(requests.bodies('POST', ISSUES)).toEqual([{ title: '첫 자식', typeId: 5, parentNumber: 1 }]))
     const row = await screen.findByTestId('child-row-100')
     expect(row).toHaveTextContent('첫 자식')
-    // 상태 배지는 시맨틱 StatusBadge(type=pending) — raw Badge variant 회귀(#668).
-    expect(row.querySelector('[data-status]')).toHaveAttribute('data-status', 'pending')
+    // 줄 앞은 상태 아이콘(할 일)이고 상태 배지(StatusBadge)는 없다(WP-2825).
+    expect(within(row).getByRole('img', { name: '상태: 할 일' })).toBeInTheDocument()
+    expect(row.querySelector('[data-status]')).toBeNull()
   })
 
   test('하위 태스크 행 컨테이너에 hover:bg-accent/50 클래스가 붙는다 (#305)', async () => {
@@ -170,8 +171,8 @@ describe('SUBTASK', () => {
     expect(await screen.findByTestId('parent-badge-3')).toBeInTheDocument()
   })
 
-  // WP-374 — 행당 배지는 하나: 열린 행에 AI 배지가 있으면 그것, 그 외(끝난 행·AI 관여 없는 열린 행)는 상태배지.
-  test('하위 태스크 행 — AI 관여 열린 행은 AI 배지, 그 외는 상태배지 (데스크톱)', async () => {
+  // WP-374 · WP-2825 — 줄 앞은 상태 아이콘, AI 진행 중 작업이 있는 하위만 AI 배지. 상태 배지(StatusBadge)는 줄에 없다.
+  test('하위 태스크 행 — 상태 아이콘, AI 가 일하는 하위만 AI 배지 (데스크톱)', async () => {
     await openParent(subtaskBadgeChildren)
     await expectSubtaskBadges()
   })

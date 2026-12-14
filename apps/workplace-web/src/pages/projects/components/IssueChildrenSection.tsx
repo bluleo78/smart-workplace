@@ -12,7 +12,8 @@ import { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { toast } from 'sonner';
 
-import { AiDelegationBadge, delegationState } from '@/components/ai/agentWork/AiDelegationBadge';
+import { AgentStateBadge } from '@/components/ai/agentWork/AgentWorkBits';
+import { IssueStatusIcon } from '@/components/issues/IssueStatusIcon';
 import { LoadErrorState } from '@/components/LoadErrorState';
 import {
   Select,
@@ -24,6 +25,7 @@ import {
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Skeleton } from '@/components/ui/skeleton';
+import { displayStale } from '@/lib/agentWork';
 import { CHILDREN_PAGE_SIZE } from '@/lib/fetchAllChildren';
 import { convertTargetTypes } from '@/lib/issueTypeSubtaskConvert';
 import { keepFocusProps } from '@/lib/keepFocus';
@@ -39,12 +41,11 @@ import { useProject } from '../../../hooks/queries/useProjects';
 import { useIsMobile } from '../../../hooks/useIsMobile';
 import { handleApiError } from '../../../lib/api-error';
 import { CLOSED_TITLE_HOVER_DECORATION, issueClosedTitleClass } from '../../../lib/issueClosedTitle';
-import { isClosedStatus } from '../../../lib/issueGrouping';
 import { formatIssueKey } from '../../../lib/issueKey';
 import { getIssueTypeLabel } from '../../../lib/issueTypeLabels';
 import { isIntakeOnly } from '../../../lib/projectPermissions';
 import type { ChildrenState, IssueResponse } from '../../../types/issue';
-import { IssueStatusBadge } from './IssueStatusBadge';
+import { childRowAiState } from './childRowBadge';
 
 /**
  * 하위 목록 한 갈래(열린/끝난)를 100건씩 받는 무한 조회(WP-1684).
@@ -68,11 +69,11 @@ function flattenPages(pages: { items?: IssueResponse[] }[] | undefined): IssueRe
   return (pages ?? []).flatMap((p) => p?.items ?? []);
 }
 
-/** 하위 한 줄 — 유형·키·제목 링크·배지(행당 하나). 열린·끝난 목록이 같은 모양을 쓴다. */
+/** 하위 한 줄 — 상태 아이콘·유형·키·제목 링크·AI 진행 배지. 열린·끝난 목록이 같은 모양을 쓴다. */
 function ChildRow({ it, projectKey }: { it: IssueResponse; projectKey: string }) {
-  // 행당 배지는 최대 1개(WP-374) — 열린 행에 AI 배지(진행·시작 전·위임)가 있으면 상태배지 대신 그것,
-  // 그 외(끝난 행·AI 관여 없는 열린 행)는 상태배지. 할 일/진행 중 구분은 진행률 바로 알 수 없어 남긴다.
-  const showAi = !isClosedStatus(it.status) && delegationState(it) !== null;
+  // 상태는 줄 앞 아이콘이 맡고(WP-2825), 오른쪽에는 AI 가 지금 하는 일(작업 중·답변 필요 등) 배지만 둔다.
+  // 끝난 행·시작 전·AI 관여 없는 행은 배지가 없다(판정은 childRowAiState).
+  const state = childRowAiState(it);
   // 키는 늘 제목 앞에 전체 키(WP-12)로 보인다(WP-1635) — 제목만으로는 어느 이슈인지 알 수 없고, 검색·비교에 쓰는 형태 그대로 보인다.
   // 다른 프로젝트 하위(WP-1039)는 그 프로젝트 키로 보이고 그 프로젝트로 잇는다.
   const childKey = it.projectKey || projectKey;
@@ -85,6 +86,8 @@ function ChildRow({ it, projectKey }: { it: IssueResponse; projectKey: string })
       data-testid={otherProject ? `child-row-${issueKey}` : `child-row-${it.number}`}
     >
       <span className="text-muted-foreground">└</span>
+      {/* 상태 아이콘 — 모양은 범주, 색·읽는 이름은 프로젝트 상태 기준. */}
+      <IssueStatusIcon status={it.status} name={it.statusName} color={it.statusColor} className="size-4" />
       {it.type && <IssueTypeBadge type={it.type} size="sm" iconOnly />}
       {/* 키는 텍스트 — 행의 링크는 제목 하나만(탭 순서·스크린리더 중복 방지). */}
       <span className="shrink-0 font-mono text-xs text-muted-foreground" data-testid="child-row-key">
@@ -100,7 +103,9 @@ function ChildRow({ it, projectKey }: { it: IssueResponse; projectKey: string })
       >
         {it.title}
       </Link>
-      {showAi ? <AiDelegationBadge issue={it} /> : <IssueStatusBadge status={it.status} name={it.statusName} />}
+      {state && (
+        <AgentStateBadge state={state} stale={displayStale(it)} data-testid={`ai-delegation-badge-${it.number}`} />
+      )}
     </li>
   );
 }
