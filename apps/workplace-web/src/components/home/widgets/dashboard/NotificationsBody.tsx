@@ -61,11 +61,12 @@ export default function NotificationsBody({
     () => wrapper.current?.querySelector<HTMLElement>('[data-testid="dash-notif-empty"] a') ?? null,
     [],
   )
-  // 이 위젯의 읽음 처리(행 ✓·「모두 읽음」)로 행이 빠질 때만 복구한다. 다른 기기·인박스에서 읽어 재조회로 행이 빠질 때는
-  // 사용자가 빈 곳을 눌러 포커스를 놓은 뒤일 수 있어, 그때 위젯으로 포커스를 끌어오지 않는다(코드 리뷰 지적, WP-2781).
+  // 이 위젯의 읽음 처리(행 ✓·「모두 읽음」)로 행이 빠질 때만 복구한다(WP-2781). 다른 기기·인박스에서 읽어 재조회로 행이 빠질 때는
+  // 사용자가 빈 곳을 눌러 포커스를 놓은 뒤일 수 있어, 그때 위젯으로 포커스를 끌어오지 않는다.
   // 읽음 처리를 누르면 켜고, 복구로든 사용자 이동으로든 위젯 안에 포커스가 들어오면 끈다. 꺼져 있는 동안은 복구 훅에 고정 키를 넘겨 효과가 돌지 않게 한다.
-  // 리뷰 후속(WP-2781): 켜진 채 남지 않게 단계로 둔다 — pending(요청 중) → settled(요청 끝, 재조회 기다림) → idle.
-  // 실패했거나 행이 빠지지 않았거나 복구할 곳을 못 찾아도 재조회가 끝나면 아래 효과가 끈다 — 나중의 다른 재조회가 위젯 밖 포커스를 끌어오지 않게.
+  // 켜진 채 남지 않게 단계로 둔다 — pending(요청 중) → settled(요청 끝, 반영·재조회 정리 기다림) → idle.
+  // 읽음 성공은 목록을 다시 받지 않고 캐시에서 그 행만 고쳐(WP-2802) 행이 빠지는 시점이 요청이 끝난 직후다. isFetching 은 실패 경로·다른 재조회가 떠 있을 때만 참이다.
+  // 실패했거나 행이 빠지지 않았거나 복구할 곳을 못 찾아도 조회가 잠잠해지면 아래 효과가 끈다 — 나중의 다른 재조회가 위젯 밖 포커스를 끌어오지 않게.
   const [rescuePhase, setRescuePhase] = useState<'idle' | 'pending' | 'settled'>('idle')
   const awaitingRescue = rescuePhase !== 'idle'
   const rescueKey = awaitingRescue ? [...mine, ...updates].map((g) => g.key).join('|') : ''
@@ -77,7 +78,7 @@ export default function NotificationsBody({
     },
     [setRescueList],
   )
-  // 요청이 끝나고 재조회도 끝났으면 끈다. 복구 훅의 효과보다 뒤에 선언해, 행이 빠진 그 렌더에서 복구가 먼저 돌고 난 뒤 끈다.
+  // 요청이 끝나고 진행 중인 조회도 없으면 끈다(성공 경로는 캐시가 이미 고쳐져 있어 바로 꺼질 수 있다). 복구 훅의 효과보다 뒤에 선언해, 행이 빠진 그 렌더에서 복구가 먼저 돌고 난 뒤 끈다.
   useEffect(() => {
     // 렌더 중 값으로 끄면(파생) 행이 빠진 그 렌더에서 키가 비어 복구가 돌지 못한다 — 복구 효과 뒤에 끄려고 효과로 둔다.
     // eslint-disable-next-line react-hooks/set-state-in-effect
@@ -112,7 +113,8 @@ export default function NotificationsBody({
       </div>
     )
 
-  // 그룹의 미읽음 id 들을 한 번에 read 처리 — 훅이 모두 끝난 뒤 한 번만 무효화해 재조회한다(WP-2619 리뷰 후속: id 마다 부르면 N번 조회).
+  // 그룹의 미읽음 id 들을 한 번에 read 처리 — 훅이 모두 끝난 뒤 한 번만 반영한다(WP-2619 리뷰 후속: id 마다 부르면 N번 조회).
+  // 모두 성공이면 목록 캐시의 그 행들만 읽음으로 고치고 안 읽은 수만 다시 받는다(WP-2802). 일부 실패면 무효화로 서버 값에 맞춘다.
   const ack = (ids: number[]) => {
     trackAck(markRead.mutateAsync(ids))
   }

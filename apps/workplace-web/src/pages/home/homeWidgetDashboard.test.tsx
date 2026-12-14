@@ -282,9 +282,11 @@ test('알림 위젯 행 — 둘째 줄(행위자·에이전트·변경 요약·�
 })
 
 test('알림 위젯 — 행 ✓ 는 그 알림을, 「모두 읽음」은 read-all 을 요청한다', async () => {
-  const { user, state } = renderHome(layout(['notifications']))
+  // WP-2802: 읽음 성공은 재조회 없이 캐시에서 그 행만 읽음으로 고친다 — 안 읽은 알림이 하나뿐이면 ✓ 뒤에 위젯이 빈 상태가 되어
+  // 「모두 읽음」이 사라진다. 첫 ✓ 뒤에도 안 읽은 행이 남도록 2건을 둔다(서버 모킹은 읽음을 반영하지 않는다).
+  const { user, state } = renderHome(layout(['notifications']), { notifications: assignedNotifs(2) })
   await user.click((await screen.findAllByTestId('dash-notif-ack'))[0])
-  await waitFor(() => expect(state.reads).toEqual(['1']))
+  await waitFor(() => expect(state.reads).toEqual(['41']))
   // InboxPanel 헤더와 같은 카피(#665).
   const all = screen.getByTestId('dash-notif-ack-all')
   expect(all).toHaveTextContent('모두 읽음')

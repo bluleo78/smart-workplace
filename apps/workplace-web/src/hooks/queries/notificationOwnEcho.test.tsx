@@ -89,10 +89,10 @@ describe('알림 읽음·보관 반향 중복 조회 거르기 (WP-2619)', () =>
     const { qc, result } = await setup(n)
     result.current.read.mutate(12)
     await waitFor(() => expect(result.current.read.isSuccess).toBe(true))
-    await waitFor(() => expect(n).toEqual({ count: 1, list: 1 }))
+    await waitFor(() => expect(n).toEqual({ count: 1, list: 0 }))
     echo(qc, [12])
     await wait(BATCH_WAIT_MS)
-    expect(n).toEqual({ count: 1, list: 1 })
+    expect(n).toEqual({ count: 1, list: 0 })
   })
 
   it('응답보다 반향이 먼저 와도 한 번씩만 받는다', async () => {
@@ -106,9 +106,9 @@ describe('알림 읽음·보관 반향 중복 조회 거르기 (WP-2619)', () =>
     expect(n).toEqual({ count: 0, list: 0 })
     g.open()
     await waitFor(() => expect(result.current.read.isSuccess).toBe(true))
-    await waitFor(() => expect(n).toEqual({ count: 1, list: 1 }))
+    await waitFor(() => expect(n).toEqual({ count: 1, list: 0 }))
     await wait(BATCH_WAIT_MS)
-    expect(n).toEqual({ count: 1, list: 1 })
+    expect(n).toEqual({ count: 1, list: 0 })
   })
 
   it('모두 읽음 뒤 ids 빈 반향이 와도 한 번씩만 받는다', async () => {
@@ -182,9 +182,9 @@ describe('알림 읽음·보관 반향 중복 조회 거르기 (WP-2619)', () =>
     const { qc, result } = await setup(n)
     result.current.read.mutate(12)
     await waitFor(() => expect(result.current.read.isSuccess).toBe(true))
-    await waitFor(() => expect(n).toEqual({ count: 1, list: 1 }))
+    await waitFor(() => expect(n).toEqual({ count: 1, list: 0 }))
     echo(qc, [99])
-    await waitFor(() => expect(n).toEqual({ count: 2, list: 2 }))
+    await waitFor(() => expect(n).toEqual({ count: 2, list: 1 }))
   })
 
   it('내 읽음이 등록돼 있어도 새 알림(created) 이벤트는 다시 받는다', async () => {
@@ -192,9 +192,9 @@ describe('알림 읽음·보관 반향 중복 조회 거르기 (WP-2619)', () =>
     const { qc, result } = await setup(n)
     result.current.read.mutate(12)
     await waitFor(() => expect(result.current.read.isSuccess).toBe(true))
-    await waitFor(() => expect(n).toEqual({ count: 1, list: 1 }))
+    await waitFor(() => expect(n).toEqual({ count: 1, list: 0 }))
     handleResourceEvent(qc, { resource: 'notification', op: 'created', ids: [12], actorId: 7, scopeType: 'user', scopeId: 7 })
-    await waitFor(() => expect(n).toEqual({ count: 2, list: 2 }))
+    await waitFor(() => expect(n).toEqual({ count: 2, list: 1 }))
   })
 
   it('읽음 실패(500) 뒤에도 3초가 지나면 같은 id 반향을 다시 받는다', async () => {
@@ -219,9 +219,9 @@ describe('알림 읽음·보관 반향 중복 조회 거르기 (WP-2619)', () =>
     const { qc, result } = await setup(n)
     result.current.read.mutate(12)
     await waitFor(() => expect(result.current.read.isSuccess).toBe(true))
-    await waitFor(() => expect(n).toEqual({ count: 1, list: 1 }))
+    await waitFor(() => expect(n).toEqual({ count: 1, list: 0 }))
     echo(qc, [12])
-    await waitFor(() => expect(n).toEqual({ count: 2, list: 2 }))
+    await waitFor(() => expect(n).toEqual({ count: 2, list: 1 }))
   })
 
   it('읽음 응답이 changed 1 이면 같은 id 반향은 여전히 거른다', async () => {
@@ -230,10 +230,10 @@ describe('알림 읽음·보관 반향 중복 조회 거르기 (WP-2619)', () =>
     const { qc, result } = await setup(n)
     result.current.read.mutate(12)
     await waitFor(() => expect(result.current.read.isSuccess).toBe(true))
-    await waitFor(() => expect(n).toEqual({ count: 1, list: 1 }))
+    await waitFor(() => expect(n).toEqual({ count: 1, list: 0 }))
     echo(qc, [12])
     await wait(BATCH_WAIT_MS)
-    expect(n).toEqual({ count: 1, list: 1 })
+    expect(n).toEqual({ count: 1, list: 0 })
   })
 
   it('모두 읽음 응답이 changed 0 이면 끝난 직후 ids 빈 반향(다른 탭의 모두 읽음)을 다시 받는다', async () => {
@@ -259,7 +259,7 @@ describe('알림 읽음·보관 반향 중복 조회 거르기 (WP-2619)', () =>
   })
 
   // WP-2619 리뷰 후속 4: 홈 위젯 묶음 확인은 id 마다 POST 하되 안 읽은 수·목록은 한 번만 다시 받는다.
-  it('묶음 읽음은 id 마다 POST 하고 안 읽은 수·목록은 한 번씩만 받으며, 그 id 들의 반향도 거른다', async () => {
+  it('묶음 읽음은 id 마다 POST 하고 안 읽은 수만 한 번 받고 목록은 다시 받지 않으며, 그 id 들의 반향도 거른다', async () => {
     const n = mockNotifications()
     const posted: string[] = []
     server.use(
@@ -271,13 +271,13 @@ describe('알림 읽음·보관 반향 중복 조회 거르기 (WP-2619)', () =>
     const { qc, result } = await setup(n)
     result.current.readMany.mutate([1, 2, 3])
     await waitFor(() => expect(result.current.readMany.isSuccess).toBe(true))
-    await waitFor(() => expect(n).toEqual({ count: 1, list: 1 }))
+    await waitFor(() => expect(n).toEqual({ count: 1, list: 0 }))
     expect(posted.sort()).toEqual(['1', '2', '3'])
     echo(qc, [1])
     echo(qc, [2])
     echo(qc, [3])
     await wait(BATCH_WAIT_MS)
-    expect(n).toEqual({ count: 1, list: 1 })
+    expect(n).toEqual({ count: 1, list: 0 })
   })
 
   it('묶음 읽음 중 일부가 실패하면 실패 토스트를 띄우고 한 번 다시 받는다', async () => {
