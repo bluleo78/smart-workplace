@@ -18,6 +18,8 @@ import { useAuth } from '@/hooks/useAuth'
 import { useWorkspaceOptions } from '@/hooks/useWorkspaceOptions'
 import { cn, initialOf } from '@/lib/utils'
 
+import { RAIL_FOCUS_RING } from './appRailModules'
+
 export function WorkspaceSwitcher({ expanded = false }: { expanded?: boolean }) {
   const { selectTenant } = useAuth()
   // 드롭다운이 열릴 때만 멤버십 목록을 페치(매 페이지 마운트 시 페치 방지) — 모바일 계정 시트와 같은 훅.
@@ -44,6 +46,7 @@ export function WorkspaceSwitcher({ expanded = false }: { expanded?: boolean }) 
                 // 데스크톱: p-1 고정으로 아바타 위치 불변(justify 전환 제거). 모바일: p-2.
                 'flex w-full items-center gap-2 rounded-md p-2 text-sm transition-colors hover:bg-accent/50',
                 'lg:p-1',
+                RAIL_FOCUS_RING,
               )}
             >
               <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md bg-primary text-primary-foreground font-semibold">

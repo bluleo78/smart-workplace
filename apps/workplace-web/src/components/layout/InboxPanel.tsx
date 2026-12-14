@@ -13,6 +13,8 @@ import { useUnreadCount } from '@/hooks/queries/useUnreadCount'
 import { unreadLabel } from '@/hooks/useAppUnreadCounts'
 import { cn } from '@/lib/utils'
 
+import { RAIL_FOCUS_RING } from './appRailModules'
+
 /**
  * 팝오버 본문 — 보기(알림|보관함) 상태를 들고 InboxList 에 내려준다(WP-1690).
  * PopoverContent 가 닫히면 언마운트되므로 다시 열면 늘 '알림' 에서 시작한다(기존 동작 유지).
@@ -39,8 +41,9 @@ export function InboxPanel({ expanded = false }: { expanded?: boolean }) {
               data-testid="inbox-trigger"
               className={cn(
                 // 데스크톱: pl-[10px] 고정으로 아이콘 위치 불변(NavLink와 동일 좌표). 모바일: px-3 py-2.
-                'relative flex w-full items-center gap-3 rounded-md px-3 py-2 text-muted-foreground transition-all duration-200 hover:bg-accent/50 hover:text-accent-foreground',
+                'relative flex w-full items-center gap-3 rounded-md px-3 py-2 text-muted-foreground transition-colors duration-200 hover:bg-accent/50 hover:text-accent-foreground',
                 'lg:pl-[10px] lg:pr-2',
+                RAIL_FOCUS_RING,
               )}
             >
               <span className="relative flex h-5 w-5 shrink-0 items-center justify-center">

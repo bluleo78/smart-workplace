@@ -11,6 +11,7 @@ import { describe, expect, test, vi } from 'vitest'
 
 import { AIAssistantProvider } from '@/components/ai/AIAssistantContext'
 import { AppRail } from '@/components/layout/AppRail'
+import { RAIL_FOCUS_RING } from '@/components/layout/appRailModules'
 import { InboxProvider } from '@/components/layout/InboxContext'
 import { WHATS_NEW_STORAGE_KEY } from '@/lib/releaseNotes'
 import { controlIntersection } from '@/test/kits/layout'
@@ -78,6 +79,29 @@ function renderRail({ handlers = [], activeTenant = null, selectTenant, ...count
 }
 
 describe('레일 항목', () => {
+  // WP-2840: 브라우저 기본 1px 아웃라인만 남던 레일 링크·단추에 공용 2px 포커스 링 클래스가 달린다.
+  test('레일 링크 9개와 레일 단추가 키보드 포커스 링(focus-visible ring-2)을 갖는다 (WP-2840)', async () => {
+    renderRail({ activeTenant: TENANT_A })
+    const rail = await screen.findByTestId('app-rail')
+    const links = within(within(rail).getByRole('navigation', { name: '주 내비게이션' })).getAllByRole('link')
+    expect(links).toHaveLength(9)
+    // 상수에서 클래스를 꺼내 쓴다 — 상수를 고칠 때 테스트를 따로 고치지 않게(실제 계산된 링은 E2E 가 본다).
+    const ring = RAIL_FOCUS_RING.split(' ')
+    for (const link of links) expect(link).toHaveClass(...ring)
+    // 기본이 축소 상태라 rail-toggle 이 있고, rail-collapse 는 lg:hidden 이어도 DOM 에 있다 — 있는 것은 모두 본다.
+    for (const id of ['rail-toggle', 'rail-collapse', 'inbox-trigger', 'workspace-switcher', 'rail-user-menu']) {
+      expect(screen.getByTestId(id)).toHaveClass(...ring)
+    }
+  })
+
+  // WP-2840: 햄버거는 레일 밖 bg-background 위에 떠 있어 배경 토큰과 짝인 본문 링 토큰(ring-ring)을 쓴다(지금 값은 --sidebar-ring 과 같지만 토큰 짝을 맞춘다).
+  test('모바일 햄버거는 레일 밖 배경이라 본문 링 색(ring-ring)을 쓴다 (WP-2840)', async () => {
+    renderRail({ activeTenant: TENANT_A })
+    const toggle = await screen.findByTestId('rail-mobile-toggle')
+    expect(toggle).toHaveClass('focus-visible:outline-none', 'focus-visible:ring-2', 'focus-visible:ring-ring')
+    expect(toggle).not.toHaveClass('focus-visible:ring-sidebar-ring')
+  })
+
   // WP-1774: 레일 aside·nav 가 이름 없는 랜드마크로 남지 않게 한다.
   test('레일은 「앱 메뉴」 complementary 안의 「주 내비게이션」 navigation 이다(WP-1774)', async () => {
     renderRail()

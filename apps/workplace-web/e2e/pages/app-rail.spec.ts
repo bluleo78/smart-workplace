@@ -65,6 +65,22 @@ test('첫 Tab 은 「본문 바로가기」이고 Enter 로 본문으로 건너�
   await expect(page).toHaveURL(/\/$/) // 주소에 #main-content 가 붙지 않는다
 })
 
+// WP-2840 — 키보드로 닿은 레일 링크는 브라우저 기본 아웃라인 대신 2px 링(box-shadow)을 보인다. 계산된 스타일은 실브라우저에서만 판정된다.
+test('앱 레일 — 키보드로 닿은 레일 링크는 2px 포커스 링을 보인다 (WP-2840)', { tag: '@input' }, async ({ authenticatedPage: page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await page.goto('/')
+  const home = page.getByTestId('rail-link-/')
+  await expect(home).toBeVisible()
+  // 첫 Tab 은 「본문 바로가기」 — 홈 링크가 포커스될 때까지 최대 5번 누른다.
+  for (let i = 0; i < 5; i++) {
+    await page.keyboard.press('Tab')
+    if (await home.evaluate((el) => el === document.activeElement)) break
+  }
+  await expect(home).toBeFocused()
+  await expect(home).toHaveCSS('outline-style', 'none')
+  await expect(home).toHaveCSS('box-shadow', /0px 0px 0px 2px/)
+})
+
 // WP-368 — 활성 레일 항목의 막대는 공용 selection-bar 가 그리고, nav-active-indicator 가 CSS 변수(위아래 25% 인셋·다크 그라데이션·glow)만
 // 바꾼다. 변수 정리 전과 같은 모양인지 계산된 ::before 스타일로 고정한다.
 for (const scheme of ['light', 'dark'] as const) {

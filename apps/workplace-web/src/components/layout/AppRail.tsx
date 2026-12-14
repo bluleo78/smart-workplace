@@ -20,7 +20,7 @@ import {
 import { unreadLabel, useAppUnreadCounts } from '@/hooks/useAppUnreadCounts'
 import { cn } from '@/lib/utils'
 
-import { isRailItemActive, RAIL_MODULES, type RailItem } from './appRailModules'
+import { isRailItemActive, RAIL_FOCUS_RING, RAIL_MODULES, type RailItem } from './appRailModules'
 import { AppRailUserMenu } from './AppRailUserMenu'
 import { BrandLogo } from './BrandLogo'
 import { BrandMark } from './BrandMark'
@@ -63,8 +63,10 @@ function RailLink({
           className={cn(
             // 모바일: px-3 기본. 데스크톱: pl-[10px] 고정으로 아이콘 위치 불변
             // (nav p-2=8px + pl-[10px] = 18px → 56px 레일 중앙 일치, 확장 시도 동일 좌표).
-            'flex items-center gap-3 rounded-md px-3 py-2 text-sm font-medium transition-all duration-200',
+            // 색만 전환한다 — transition-all 이면 포커스 링(box-shadow)까지 200ms 에 걸쳐 번져 보인다(WP-2840).
+            'flex items-center gap-3 rounded-md px-3 py-2 text-sm font-medium transition-colors duration-200',
             'lg:pl-[10px] lg:pr-2',
+            RAIL_FOCUS_RING,
             active
               // 막대는 공용 selection-bar 가 그리고, nav-active-indicator 가 레일 전용 변수(인셋·다크 그라데이션)만 바꾼다.
               ? 'bg-accent text-accent-foreground selection-bar nav-active-indicator'
@@ -143,7 +145,8 @@ export function AppRail() {
         type="button"
         aria-label="메뉴 열기"
         data-testid="rail-mobile-toggle"
-        className="fixed left-3 top-3 z-30 rounded-md border bg-background p-2 lg:hidden"
+        // 햄버거는 레일 밖 bg-background 위에 떠 있어 배경 토큰과 짝인 본문 링 토큰(ring-ring)을 쓴다(지금 값은 --sidebar-ring 과 같지만 토큰 짝을 맞춘다). 고정 위치라 스크롤 여유(scroll-my-1)는 두지 않는다 (WP-2840)
+        className="fixed left-3 top-3 z-30 rounded-md border bg-background p-2 lg:hidden focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
         onClick={() => setMobileOpen(true)}
       >
         <Menu className="h-5 w-5" />
@@ -184,7 +187,7 @@ export function AppRail() {
                   aria-label="메뉴 펼치기"
                   aria-expanded={false}
                   data-testid="rail-toggle"
-                  className="hidden shrink-0 rounded-md transition-opacity hover:opacity-80 lg:flex"
+                  className={cn('hidden shrink-0 rounded-md transition-opacity hover:opacity-80 lg:flex', RAIL_FOCUS_RING)}
                 >
                   <BrandMark />
                 </button>
@@ -206,6 +209,7 @@ export function AppRail() {
                 data-testid="rail-collapse"
                 className={cn(
                   'shrink-0 rounded-md transition-opacity hover:opacity-80',
+                  RAIL_FOCUS_RING,
                   expanded ? 'flex' : 'flex lg:hidden',
                 )}
               >

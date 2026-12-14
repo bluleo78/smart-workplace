@@ -24,6 +24,8 @@ import { useThemeToggle } from '@/hooks/useThemeToggle'
 import { presenceStyle } from '@/lib/collab/presence'
 import { cn, displayNameOf, initialOf } from '@/lib/utils'
 
+import { RAIL_FOCUS_RING } from './appRailModules'
+
 // 새 소식 창은 처음 열 때 불러온다(WP-970) — 릴리스 노트 마크다운 렌더러(react-markdown·remark)가 앱 첫 부팅에 실리지 않게.
 const WhatsNewDialog = lazy(() => import('@/components/whats-new/WhatsNewDialog').then((m) => ({ default: m.WhatsNewDialog })))
 
@@ -52,6 +54,7 @@ export function AppRailUserMenu({ expanded = false }: { expanded?: boolean }) {
                 // 데스크톱: p-1 고정으로 아바타 위치 불변(justify 전환 제거). 모바일: p-2.
                 'flex w-full items-center gap-2 rounded-md p-2 text-sm transition-colors hover:bg-accent/50',
                 'lg:p-1',
+                RAIL_FOCUS_RING,
               )}
             >
               {/* 내 아바타 — 올린 이미지(WP-1222) 또는 다른 사람 아바타와 같은 사람 색(bg-presence + presenceStyle, WP-318) + 이니셜. 사용자 로드 전엔 아이콘. */}
