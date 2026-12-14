@@ -109,6 +109,8 @@ test.describe('/settings/agents/:id 작업 화면 보기', () => {
 
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.goto('/settings/agents/100');
+    // 작업 화면 보기는 「실행」 카드의 ⋯ 메뉴 안에 있다(WP-2823)
+    await page.getByTestId('agent-run-menu').click();
     await page.getByTestId('agent-screen-open').click();
     const dialog = page.getByTestId('agent-screen-dialog');
     await expect(dialog.getByTestId('agent-screen-phase')).toHaveText('연결됨');

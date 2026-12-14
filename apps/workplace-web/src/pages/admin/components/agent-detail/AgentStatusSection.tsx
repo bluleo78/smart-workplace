@@ -4,11 +4,12 @@
 // 보고한 플러그인 버전(옛 버전이면 「업데이트 필요」, WP-1707)을 보인다.
 // 도움말 문맥(WP-1507): 섹션·스위치·묶음·확인 창에 매뉴얼 15장 agent.status 층의 data-help 를 글자 그대로 단다.
 
-import { Check, Info, Minus, MonitorPlay, TriangleAlert, X } from 'lucide-react';
+import { Check, Ellipsis, Minus, MonitorPlay, Power, RotateCw, TriangleAlert, X } from 'lucide-react';
 import { Fragment, useState } from 'react';
 import { Link } from 'react-router-dom';
 
 import { SettingsSection, SettingsToggleRow } from '@/components/layout/SettingsSection';
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/overlay/dropdown-menu';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/overlay/select';
 import {
   AlertDialog,
@@ -28,7 +29,6 @@ import { Switch } from '@/components/ui/switch';
 import { usersApi } from '../../../../api/users';
 import {
   useAgentRuntimeAction,
-  useAgentRuntimeSlots,
   useInvalidateRuntime,
   useSaveAgentRuntimeSetting,
   useSetAgentAcceptNewWork,
@@ -38,18 +38,17 @@ import { accountLabel } from '../../../../lib/agentAccount';
 import { externalKeyStatusText, pluginUpdateInfo } from '../../../../lib/agentRuntime';
 import {
   currentIssueKeys,
-  formatCpu,
-  formatMemory,
   formatUptime,
   isFailureHeldUntilIdle,
   isRunningStatus,
   locationCapacityText,
   METRICS_UNAVAILABLE_REASON,
   metricsUnavailable,
-  resourceLimitText,
   runtimeNotice,
+  shortRuntimeNotice,
   statusDetail,
   statusPill,
+  usageLine,
 } from '../../../../lib/agentRuntimeStatus';
 import { canViewScreen } from '../../../../lib/agentScreen';
 import { handleApiError } from '../../../../lib/api-error';
@@ -74,9 +73,11 @@ export interface WorksRun {
 interface Props {
   agent: AgentResponse;
   worksRun: WorksRun | null;
+  /** 지금 실행 방식 이름(기본·Claude Code 등) — 「실행 · <방식>」 제목에 붙인다(WP-2823). 방식 정의를 받는 중이면 null. */
+  modeTitle: string | null;
 }
 
-export function AgentStatusSection({ agent, worksRun }: Props) {
+export function AgentStatusSection({ agent, worksRun, modeTitle }: Props) {
   return (
     <SettingsSection
       data-help="agent.status"
@@ -84,7 +85,7 @@ export function AgentStatusSection({ agent, worksRun }: Props) {
       data-testid="agent-status-section"
     >
       <UseToggle agent={agent} running={worksRun?.saved?.desired === 'RUN'} />
-      {agent.runMode === 'WORKSPACE' && worksRun && <RunGroup agent={agent} run={worksRun} />}
+      {agent.runMode === 'WORKSPACE' && worksRun && <RunGroup agent={agent} run={worksRun} modeTitle={modeTitle} />}
       {agent.runMode === 'EXTERNAL' && (
         <div className="space-y-1 border-t pt-4 text-sm">
           {/* 목록 「실행」 열과 같은 문구(마지막 접속 5분 전·아직 접속 안 함). */}
@@ -216,7 +217,7 @@ type NowConfirm =
  * 「실행」 묶음 — 상태 종류: 종료됨 · 시작 중 · 작업 중 · 대기 중 · 차단됨 · 오류 · 종료 중(statusPill).
  * 꺼져 있으면 실행 전 확인(Claude 연결 · 저장소 연결 · 맡는 프로젝트 · 실행 환경 여유)과 시작, 저장 안 한 작업 설정이 있으면 「저장하고 시작」.
  */
-function RunGroup({ agent, run }: { agent: AgentResponse; run: WorksRun }) {
+function RunGroup({ agent, run, modeTitle }: { agent: AgentResponse; run: WorksRun; modeTitle: string | null }) {
   const { template, saved, draft } = run;
   const save = useSaveAgentRuntimeSetting(agent.id);
   const action = useAgentRuntimeAction(agent.id);
@@ -291,7 +292,6 @@ function RunGroup({ agent, run }: { agent: AgentResponse; run: WorksRun }) {
     useAgentStartChecks(agent, run);
   const dirty = draft?.dirty ?? false;
   const pendingReq = save.isPending || action.isPending;
-  const limit = resourceLimitText(template);
 
   // 시작 — 저장 안 한 작업 설정이 있으면 먼저 저장하고 시작한다.
   const onStart = () => {
@@ -328,109 +328,141 @@ function RunGroup({ agent, run }: { agent: AgentResponse; run: WorksRun }) {
   const onRestart = () => (interrupts ? openNowConfirm('restart', () => action.mutate('restart')) : action.mutate('restart'));
   // 실제로 도는 실행 환경이 사용량을 잴 수 없다고 알려 왔으면 CPU·메모리를 「알 수 없음」으로(WP-1280)
   const usageUnknown = metricsUnavailable(saved?.effectiveLocation);
+  // ⋯ 메뉴의 「작업 화면 보기」(WP-1277) — 작업 공간이 떠 있을 때만(시작 중·종료 중·오류는 붙을 화면이 없다)
+  const showScreenItem = canViewScreen(status);
 
   return (
     <div className="space-y-3 border-t pt-4" data-testid="agent-run-group" data-help="agent.status.run">
-      <h3 className="text-sm font-semibold">실행</h3>
-      <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-        <StatusBadge type={pill.type} data-testid="agent-runtime-status">
-          {pill.label}
-        </StatusBadge>
-        {newWorkPaused && <NewWorkPausedBadge data-testid="agent-new-work-paused" />}
-        {detail &&
-          (detail.kind === 'issue' ? (
-            // 여러 칸이 일하면 현재 이슈를 모두 링크로 — 형식이 아닌 키는 링크 없이 글자만.
-            <span className="font-mono text-xs" data-testid="agent-runtime-detail">
-              {detail.keys.map((key, i) => {
-                const path = issueKeyPath(key);
-                return (
-                  <Fragment key={key}>
-                    {i > 0 && <span className="text-muted-foreground"> · </span>}
-                    {path ? (
-                      <Link to={path} className="text-primary hover:underline">
-                        {key}
-                      </Link>
-                    ) : (
-                      key
-                    )}
-                  </Fragment>
-                );
-              })}
-            </span>
-          ) : (
-            <span className={cn('text-xs', detail.kind === 'error' ? 'text-destructive' : 'text-muted-foreground')} data-testid="agent-runtime-detail">
-              {detail.text}
-            </span>
-          ))}
-        {stateNote && <span className="text-xs text-muted-foreground">{stateNote}</span>}
-        {working && observed?.startedAt && (
-          <span className="text-xs text-muted-foreground">{formatUptime(observed.startedAt, new Date())}째</span>
-        )}
-        {(running || failedOn) && saved?.effectiveLocation && (
-          <span className="ml-auto text-xs text-muted-foreground">실행 환경 {saved.effectiveLocation.name}</span>
-        )}
-        {/* 작업 화면 보기(WP-1277) — 작업 공간이 떠 있을 때만(시작 중·종료 중·오류는 붙을 화면이 없다) */}
-        {canViewScreen(status) && (
-          <Button size="xs" variant="outline" className={cn(!saved?.effectiveLocation && 'ml-auto')} onClick={() => setScreenOpen(true)} data-testid="agent-screen-open" data-help="agent.status.screen">
-            <MonitorPlay aria-hidden />
-            작업 화면 보기
-          </Button>
-        )}
-      </div>
-      {notice && (
-        <div className="flex items-start gap-1.5 text-xs text-warning-text" data-testid="agent-runtime-notice">
-          <TriangleAlert className="mt-px size-3.5 shrink-0" aria-hidden />
-          <span>{notice}</span>
-        </div>
-      )}
-      {screenOpen && <AgentScreenDialog agentUserId={agent.id} agentName={agent.name} open={screenOpen} onOpenChange={setScreenOpen} />}
-
-      {running && observed && (
-        <div className="space-y-1.5">
-          <dl className="grid max-w-md grid-cols-3 gap-2" data-testid="agent-runtime-stats">
-            {[
-              ['CPU', usageUnknown ? '알 수 없음' : formatCpu(observed.cpuMillicores)],
-              ['메모리', usageUnknown ? '알 수 없음' : formatMemory(observed.memoryBytes, null)],
-              ['최대', limit ?? '-'],
-            ].map(([k, v]) => (
-              <div key={k} className="min-w-0 rounded-md bg-muted/50 px-3 py-2">
-                <dt className="text-xs text-muted-foreground">{k}</dt>
-                <dd className="truncate text-sm font-medium tabular-nums">{v}</dd>
-              </div>
+      <h3 className="text-sm font-semibold">
+        실행
+        {modeTitle && <span className="font-normal text-muted-foreground"> · {modeTitle}</span>}
+      </h3>
+      {/* 요약 카드(WP-2823) — 1줄 상태·이슈·경과 + ⋯ 메뉴, 2줄 사용량(또는 실패 때 실행 환경), 3줄 재시작 경고. 설정은 아래 별도 상자. */}
+      <div data-testid="agent-run-card" className="max-w-2xl space-y-1.5 rounded-md border px-3 py-2.5">
+        <div className="flex items-start gap-2">
+          <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-2 gap-y-1">
+          <StatusBadge type={pill.type} data-testid="agent-runtime-status">
+            {pill.label}
+          </StatusBadge>
+          {newWorkPaused && <NewWorkPausedBadge data-testid="agent-new-work-paused" />}
+          {detail &&
+            (detail.kind === 'issue' ? (
+              // 여러 칸이 일하면 현재 이슈를 모두 링크로 — 형식이 아닌 키는 링크 없이 글자만.
+              <span className="font-mono text-xs" data-testid="agent-runtime-detail">
+                {detail.keys.map((key, i) => {
+                  const path = issueKeyPath(key);
+                  return (
+                    <Fragment key={key}>
+                      {i > 0 && <span className="text-muted-foreground"> · </span>}
+                      {path ? (
+                        <Link to={path} className="text-primary hover:underline">
+                          {key}
+                        </Link>
+                      ) : (
+                        key
+                      )}
+                    </Fragment>
+                  );
+                })}
+              </span>
+            ) : (
+              <span className={cn('text-xs', detail.kind === 'error' ? 'text-destructive' : 'text-muted-foreground')} data-testid="agent-runtime-detail">
+                {detail.text}
+              </span>
             ))}
-          </dl>
-          {/* 사용량을 잴 수 없는 실행 환경(WP-1280) — 「아직 측정 전」과 구분되게 이유를 한 줄로 */}
-          {usageUnknown && (
-            <p className="flex items-center gap-1.5 text-xs text-muted-foreground" data-testid="agent-runtime-metrics-unavailable">
-              <Info className="size-3.5 shrink-0" aria-hidden />
-              {METRICS_UNAVAILABLE_REASON}
-            </p>
+          {stateNote && <span className="text-xs text-muted-foreground">{stateNote}</span>}
+          {working && observed?.startedAt && (
+            <span className="text-xs text-muted-foreground">{formatUptime(observed.startedAt, new Date())}째</span>
+          )}
+          </div>
+          {/* ⋯ 메뉴 — 작업 화면 보기(WP-1277, 작업 공간이 떠 있을 때만)·재시작·종료. 항목이 없으면 트리거도 그리지 않는다. */}
+          {(showScreenItem || running) && (
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <Button variant="ghost" size="icon-sm" className="shrink-0" aria-label="실행 메뉴" data-testid="agent-run-menu">
+                  <Ellipsis aria-hidden />
+                </Button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end">
+                {showScreenItem && (
+                  <DropdownMenuItem onSelect={() => setScreenOpen(true)} data-testid="agent-screen-open" data-help="agent.status.screen">
+                    <MonitorPlay aria-hidden />
+                    작업 화면 보기
+                  </DropdownMenuItem>
+                )}
+                {running && (
+                  <>
+                    <DropdownMenuItem disabled={pendingReq} onSelect={onRestart} data-testid="agent-runtime-restart">
+                      <RotateCw aria-hidden />
+                      재시작
+                    </DropdownMenuItem>
+                    <DropdownMenuSeparator />
+                    <DropdownMenuItem variant="destructive" disabled={pendingReq} onSelect={onStop} data-testid="agent-runtime-stop">
+                      <Power aria-hidden />
+                      종료
+                    </DropdownMenuItem>
+                  </>
+                )}
+              </DropdownMenuContent>
+            </DropdownMenu>
           )}
         </div>
-      )}
+        {/* 2줄 — 실행 중이면 사용량 한 줄(잴 수 없는 실행 환경이면 「사용량 알 수 없음」, 이유는 title). 실패는 실행 환경 이름만. */}
+        {running && observed && (
+          <p
+            className="truncate text-xs text-muted-foreground tabular-nums"
+            data-testid="agent-runtime-usage"
+            title={usageUnknown ? METRICS_UNAVAILABLE_REASON : undefined}
+          >
+            {usageLine({
+              unknown: usageUnknown,
+              cpuMillicores: observed.cpuMillicores,
+              memoryBytes: observed.memoryBytes,
+              cpuLimit: template.resources?.cpuLimit,
+              memoryLimit: template.resources?.memoryLimit,
+              locationName: saved?.effectiveLocation?.name,
+            })}
+            {/* title 은 마우스 없이는 못 보니 이유를 화면 읽기 전용 글로도 둔다(WP-2823). */}
+            {usageUnknown && <span className="sr-only"> {METRICS_UNAVAILABLE_REASON}</span>}
+          </p>
+        )}
+        {(failedOn || (running && !observed)) && saved?.effectiveLocation && (
+          <p className="truncate text-xs text-muted-foreground">실행 환경 {saved.effectiveLocation.name}</p>
+        )}
+        {notice && (
+          <div className="flex items-start gap-1.5 text-xs text-warning-text" data-testid="agent-runtime-notice" title={notice}>
+            <TriangleAlert className="mt-px size-3.5 shrink-0" aria-hidden />
+            <span className="truncate">{shortRuntimeNotice(notice)}</span>
+          </div>
+        )}
+      </div>
+      {screenOpen && <AgentScreenDialog agentUserId={agent.id} agentName={agent.name} open={screenOpen} onOpenChange={setScreenOpen} />}
 
-      {/* 「새 작업 받기」 스위치(WP-1514) — 끄면 다시 띄우지 않고 하던 일만 마친 뒤 새 이슈를 가져가지 않는다. 종료 전에 끄면 일이 끊기지 않는다. */}
-      {acceptSwitchShown && (
-        <div className="max-w-2xl">
-          <SettingsToggleRow
-            label="새 작업 받기"
-            data-testid="agent-accept-new-work"
-            data-help="agent.status.new-work"
-            control={
-              <Switch
-                checked={acceptNewWork}
-                onCheckedChange={(next) => acceptMut.mutate(next)}
-                disabled={acceptMut.isPending}
-                aria-label="새 작업 받기"
+      {/* 설정 상자(WP-2823) — 「새 작업 받기」·「동시 진행」을 한 상자에 모은다(진행 중 문구와 자리 조회는 뺐다). */}
+      {(acceptSwitchShown || saved != null) && (
+        <div data-testid="agent-run-settings" className="max-w-2xl divide-y rounded-md border px-3">
+          {/* 「새 작업 받기」 스위치(WP-1514) — 끄면 다시 띄우지 않고 하던 일만 마친 뒤 새 이슈를 가져가지 않는다. 종료 전에 끄면 일이 끊기지 않는다. */}
+          {acceptSwitchShown && (
+            <div className="py-2">
+              <SettingsToggleRow
+                label="새 작업 받기"
+                data-testid="agent-accept-new-work"
+                data-help="agent.status.new-work"
+                control={
+                  <Switch
+                    checked={acceptNewWork}
+                    onCheckedChange={(next) => acceptMut.mutate(next)}
+                    disabled={acceptMut.isPending}
+                    aria-label="새 작업 받기"
+                  />
+                }
               />
-            }
-          />
+            </div>
+          )}
+          {/* 「동시 진행」(WP-1754) — 한 번에 맡는 이슈 수. 실행 설정이 있으면 켜져 있든 종료됐든 고를 수 있다(종료된 AI 도 다음 시작부터 적용). */}
+          {saved != null && <SlotLimitRow agentId={agent.id} saved={saved} />}
         </div>
       )}
-
-      {/* 「동시 진행」(WP-1754) — 한 번에 맡는 이슈 수. 실행 설정이 있으면 켜져 있든 종료됐든 고를 수 있다(종료된 AI 도 다음 시작부터 적용).
-          확인 창 게이트의 `live` 와 달리 자리 표시는 기존 범위 유지 — 미룬 실패(held)까지만 자리 조회를 켠다. */}
-      {saved != null && <SlotLimitRow agentId={agent.id} saved={saved} running={running || held} />}
 
       {applyHeld && (
         <div
@@ -524,18 +556,12 @@ function RunGroup({ agent, run }: { agent: AgentResponse; run: WorksRun }) {
       )}
 
       <div className="flex flex-wrap items-center gap-2">
-        {(running || failedOn) && (
+        {failedOn && (
           <>
-            {/* 실행 중이면 지금 설정으로 다시 띄우고(확인 창 ①), 실패면 고친 설정을 저장하고 다시 켠다 — 하던 일이 있으면 둘 다 확인 창을 먼저 거친다. */}
-            {running ? (
-              <Button size="sm" variant="outline" disabled={pendingReq} onClick={onRestart} data-testid="agent-runtime-restart">
-                재시작
-              </Button>
-            ) : (
-              <Button size="sm" variant="outline" disabled={pendingReq || (draft?.missingRequired ?? false)} onClick={onRetryClick} data-testid="agent-runtime-start">
-                재시작
-              </Button>
-            )}
+            {/* 실행 중의 재시작·종료는 요약 카드 ⋯ 메뉴로 옮겼다(WP-2823). 실패면 고친 설정을 저장하고 다시 켠다 — 하던 일이 있으면 확인 창을 먼저 거친다. */}
+            <Button size="sm" variant="outline" disabled={pendingReq || (draft?.missingRequired ?? false)} onClick={onRetryClick} data-testid="agent-runtime-start">
+              재시작
+            </Button>
             <Button size="sm" variant="outline" disabled={pendingReq} onClick={onStop} data-testid="agent-runtime-stop">
               종료
             </Button>
@@ -623,15 +649,11 @@ const SLOT_LIMIT_CHOICES = [1, 2, 3, 5, 10, 15, 20];
 
 /**
  * 「동시 진행」 행(WP-1754) — 이 AI 가 한 번에 맡는 이슈 수. 템플릿 기본값을 고르면 null 을 보내 「기본을 따름」으로 되돌린다.
- * 바꿔도 다시 띄우지 않고, 이미 맡은 이슈는 마친 뒤 새 상한이 적용된다. 「지금 n개 진행 중」의 n 은 AI 한 명의 자리 조회(WP-1775 —
- * AI별 현황과 같은 기준) — 전체 AI 목록(/me/ai-agents?scope=ALL)을 읽지 않는다. 실행 중일 때만 읽고, 못 받으면 그 말을 뺀다.
+ * 바꿔도 다시 띄우지 않고, 이미 맡은 이슈는 마친 뒤 새 상한이 적용된다.
+ * 「지금 n개 진행 중」 설명과 그 자리 조회는 뺐다(WP-2823) — 요약 카드를 줄이려는 정돈이라 행은 값 고르기만 한다.
  */
-function SlotLimitRow({ agentId, saved, running }: { agentId: number; saved: AgentRuntimeSetting; running: boolean }) {
+function SlotLimitRow({ agentId, saved }: { agentId: number; saved: AgentRuntimeSetting }) {
   const mut = useSetAgentSlotLimit(agentId);
-  // 실행 중일 때만 AI 진행 공용 주기마다 받는다(WP-1781) — 꺼졌거나 못 받으면 undefined 라 「지금 n개」 말을 뺀다.
-  const slots = useAgentRuntimeSlots(agentId, running);
-  // 다시 읽기가 실패하면 낡은 수를 보이지 않고 문구를 뺀다.
-  const slotsUsed = running && !slots.isError ? slots.data?.used : undefined;
   // 요청 중이면 보낸 값을 바로 보인다(null 은 기본값). 실패하면 진행 중 값이 사라져 저장된 값으로 돌아간다.
   const value = mut.isPending ? (mut.variables ?? saved.defaultSlotLimit) : saved.effectiveSlotLimit;
   // 지금 값과 템플릿 기본값이 선택지 밖이어도(템플릿·API 는 1~20 아무 값이나 줄 수 있다, WP-2239) 목록에 끼워 기본으로 되돌릴 수 있게 한다.
@@ -641,15 +663,15 @@ function SlotLimitRow({ agentId, saved, running }: { agentId: number; saved: Age
     mut.mutate(n === saved.defaultSlotLimit ? null : n);
   };
   return (
-    <div className="max-w-2xl">
+    <div className="py-2">
       <SettingsToggleRow
         label="동시 진행"
-        description={running && slotsUsed != null ? `${slotsUsed}개 진행 중` : undefined}
         data-testid="agent-slot-limit"
         control={
           <Select value={String(value)} onValueChange={onChange} disabled={mut.isPending}>
             <SelectTrigger className="w-32" aria-label="동시 진행" data-testid="agent-slot-limit-select">
-              <SelectValue />
+              {/* 선택값에는 「(기본)」을 붙이지 않는다(WP-2823) — 목록 항목에만 붙는다. */}
+              <SelectValue>{value}개</SelectValue>
             </SelectTrigger>
             <SelectContent>
               {choices.map((n) => (

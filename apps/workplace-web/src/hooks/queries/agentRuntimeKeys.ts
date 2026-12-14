@@ -3,9 +3,6 @@ export const agentRuntimeKeys = {
   all: ['agent-runtime'] as const,
   templates: ['agent-runtime', 'templates'] as const,
   setting: (userId: number) => ['agent-runtime', 'setting', userId] as const,
-  // 동시 진행 자리(WP-1775) — 'setting' 아래에 두지 않는다(실행 상태 변경 무효화 때마다 다시 읽을 필요는 없다).
-  // 자리 수는 agent_work 기준이라 실행 세대(generation)로 나누지 않는다(WP-1781).
-  slots: (userId: number) => ['agent-runtime', 'slots', userId] as const,
   projects: (userId: number) => ['agent-runtime', 'projects', userId] as const,
   repoCredentials: (userId: number) => ['agent-runtime', 'repo-credentials', userId] as const,
   summaries: ['agent-runtime', 'summaries'] as const,
