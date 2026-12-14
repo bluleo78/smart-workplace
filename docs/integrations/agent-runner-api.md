@@ -217,10 +217,11 @@ Works 가 그 AI 의 키(`ak_…`)를 새로 발급해 **원문을 이 응답으
    | 방향 | 종류 | 내용 |
    |---|---|---|
    | runner → Works | 바이너리 | 터미널 출력. 그대로 브라우저로 간다 |
-   | runner → Works | 텍스트 | `{"type":"status","state":"attached"\|"ended","reason"?}` · `{"type":"windows","items":[{"index","name","width","height","active"}]}` · `{"type":"input","enabled":bool,"allowed":bool}` · `{"type":"error","message"}` — 그대로 브라우저로 간다 |
-   | Works → runner | 텍스트 | `{"type":"resize","cols","rows"}` · `{"type":"window","index"}` · `{"type":"input","enabled":bool}` (브라우저 요청을 그대로). 그 밖의 종류는 Works 가 버린다 |
+   | runner → Works | 텍스트 | `{"type":"status","state":"attached"\|"ended","reason"?}` · `{"type":"windows","items":[{"index","name","width","height","active"}]}` · `{"type":"panes","items":[{"id","key","active"}]}`(칸 목록이 있는 이미지만) · `{"type":"input","enabled":bool,"allowed":bool}` · `{"type":"error","message"}` — 그대로 브라우저로 간다 |
+   | Works → runner | 텍스트 | `{"type":"resize","cols","rows"}` · `{"type":"window","index"}` · `{"type":"pane","id"}` · `{"type":"input","enabled":bool}` (브라우저 요청을 그대로). 그 밖의 종류는 Works 가 버린다 |
    | Works → runner | 바이너리 | 키 입력. **runner 가 `{"type":"input","enabled":true}` 를 보낸 뒤에만** 온다 |
 
+   - 칸 확대(`pane`)는 보기 세션의 tmux zoom 이라 보는 동안 AI 창도 그 칸이 확대되고, 화면을 닫으면 되돌린다. 되돌리기는 exec 가 끝날 때(agent-screen 의 HUP/TERM trap)에 기대며, 신호 없이 프로세스가 남으면 보는 관리자가 없는 상태의 다음 attach 가 풀어 준다. 다시 붙을 때(예: 입력 허용 전환)는 runner 가 고른 칸을 `agent-screen attach --pane <칸 id>` 로 넘겨 새 보기 세션에서 바로 다시 확대한다. 다른 관리자가 그 창을 보고 있거나 다시 붙는 중인 보기 세션이 남아 있으면 확대를 풀지 않는다.
    - **입력은 runner 가 켰다고 알릴 때 열린다.** 브라우저의 `{"type":"input","enabled":true}` 는 runner 로 넘길 뿐이고, Works 는 runner 가 `{"type":"input","enabled":true,…}` 를 보낸 순간부터 키 입력을 넘기며 그때 세션 기록(`input_enabled_at/by`)과 감사 로그 「작업 화면 입력 허용」을 남긴다. 위치가 입력을 허용하지 않으면(차트 `screen.allowInput` 끔) runner 는 `{"type":"error","message":"이 실행 환경은 작업 화면 입력을 허용하지 않아요"}` 로 답하고 켜지 않는다. runner 가 `enabled:false` 를 보내면(또는 브라우저가 끄기를 보내면 바로) 키 입력을 다시 버린다.
    - 같은 AI 의 다른 화면이 이미 입력 중이면 Works 는 브라우저의 켜기 요청을 runner 로 넘기지 않고 브라우저에 `{"type":"error","message":"다른 관리자가 이미 입력 중이에요"}` 를 보낸다. 그 사이 runner 가 켰다고 알려 와도 Works 는 runner 에 `{"type":"input","enabled":false}` 를 보내고 그 알림을 넘기지 않는다.
    - 넘긴 키 입력은 약 1초마다 감사 기록(`agent_screen_input`, 제어 문자는 `\x1b` 표기)에 남는다. 세션당 1MB 까지이고, 넘으면 「[기록 상한 — 이후 입력은 기록하지 않음]」 한 줄을 남기고 기록만 멈춘다(입력은 계속 넘긴다).

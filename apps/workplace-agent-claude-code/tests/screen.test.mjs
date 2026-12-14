@@ -60,12 +60,12 @@ test('attach: 읽기 전용 보기 세션 — 보는 동안 창이 관리자 크
   t.after(() => p.kill());
   const flags = await waitFor(() => f.tmux('list-clients', '-F', '#{client_session} #{client_flags}').stdout.trim());
   assert.match(flags, /^gw-view-s-1 .*read-only/);
-  // 보는 동안은 관리자 터미널(90x30, 상태 줄 1)에 맞춘다
-  await waitFor(() => f.tmux('display-message', '-p', '-t', '=kodi_dev:0', '#{window_width}x#{window_height}').stdout.trim() === '90x29');
+  // 보는 동안은 관리자 터미널(90x30, 보기 세션은 상태 줄을 끈다)에 맞춘다
+  await waitFor(() => f.tmux('display-message', '-p', '-t', '=kodi_dev:0', '#{window_width}x#{window_height}').stdout.trim() === '90x30');
 
   assert.equal(f.run('select', 's-1', '1').status, 0);
   const lines = f.run('windows', 's-1').stdout.trim().split('\n');
-  assert.deepEqual(lines, ['0\tWP\t90\t29\t0', '1\tevents\t90\t29\t1']);
+  assert.deepEqual(lines, ['0\tWP\t90\t30\t0', '1\tevents\t90\t30\t1']);
   // AI 세션의 현재 창은 그대로
   assert.equal(f.tmux('display-message', '-p', '-t', '=kodi_dev:', '#{window_index}').stdout.trim(), '0');
 
@@ -93,4 +93,173 @@ test('사용법: 세션 id·창 번호 형식이 아니면 2', (t) => {
   assert.equal(f.run('attach', 'a;b').status, 2);
   assert.equal(f.run('select', 's-1', 'x').status, 2);
   assert.equal(f.run('nope').status, 2);
+  // 칸 id 는 %숫자 만
+  assert.equal(f.run('pane', 's-1', '3').status, 2);
+  assert.equal(f.run('pane', 's-1', '%x').status, 2);
+  assert.equal(f.run('panes', 'a;b').status, 2);
+});
+
+/** WP 창(0)에 칸을 하나 더 두고 칸 키를 단다 — [p0, p1] 칸 id 를 돌려준다. */
+function splitWp(f) {
+  f.tmux('split-window', '-d', '-t', '=kodi_dev:0', 'sleep 600');
+  const [p0, p1] = f.tmux('list-panes', '-t', '=kodi_dev:0', '-F', '#{pane_id}').stdout.trim().split('\n');
+  f.tmux('set-option', '-p', '-t', p0, '@gw_key', 'WP');
+  f.tmux('set-option', '-p', '-t', p1, '@gw_key', 'WD');
+  return [p0, p1];
+}
+const zoomed = (f, win = '=kodi_dev:0') => f.tmux('display-message', '-p', '-t', win, '#{window_zoomed_flag} #{pane_id}').stdout.trim();
+const prev = (f) => f.tmux('show-options', '-w', '-v', '-t', '=kodi_dev:0', '@gw_view_prev').stdout.trim();
+
+test('panes: 보기 세션 지금 창의 칸 id·키·보는 칸', async (t) => {
+  const f = fixture(t);
+  const [p0, p1] = splitWp(f);
+  const p = attach(f, ['s-3']);
+  t.after(() => p.kill());
+  await waitFor(() => f.tmux('has-session', '-t', '=gw-view-s-3').status === 0);
+  const r = f.run('panes', 's-3');
+  assert.equal(r.status, 0, r.stderr);
+  assert.deepEqual(r.stdout.trim().split('\n'), [`${p0}\tWP\t1`, `${p1}\tWD\t0`]);
+  f.tmux('kill-session', '-t', '=kodi_dev');
+  assert.equal(f.run('panes', 's-3').status, 3);
+});
+
+test('pane: 고른 칸만 확대하고, 닫으면 확대와 원래 칸을 되돌린다', async (t) => {
+  const f = fixture(t);
+  const [p0, p1] = splitWp(f);
+  const p = attach(f, ['s-3']);
+  t.after(() => p.kill());
+  await waitFor(() => f.tmux('has-session', '-t', '=gw-view-s-3').status === 0);
+  let r = f.run('pane', 's-3', p1);
+  assert.equal(r.status, 0, r.stderr);
+  assert.equal(zoomed(f), `1 ${p1}`);
+  assert.equal(prev(f), p0);
+  // 다른 칸으로 바꿔도 원래 칸(p0)은 처음 것을 유지
+  assert.equal(f.run('pane', 's-3', p0).status, 0);
+  assert.equal(zoomed(f), `1 ${p0}`);
+  assert.equal(prev(f), p0);
+  p.kill('SIGHUP');
+  assert.ok(await waitFor(() => zoomed(f) === `0 ${p0}`), '확대가 풀리지 않았다');
+  assert.ok(await waitFor(() => prev(f) === ''), '@gw_view_prev 가 남았다');
+});
+
+test('pane: 다른 관리자가 아직 보고 있으면 한 명이 나가도 확대를 유지하고, 마지막이 나가면 되돌린다', async (t) => {
+  const f = fixture(t);
+  const [p0, p1] = splitWp(f);
+  const a = attach(f, ['s-5']);
+  const b = attach(f, ['s-6']);
+  t.after(() => { a.kill(); b.kill(); });
+  await waitFor(() => f.tmux('list-clients').stdout.trim().split('\n').filter(Boolean).length === 2);
+  assert.equal(f.run('pane', 's-5', p1).status, 0);
+  assert.equal(zoomed(f), `1 ${p1}`);
+  a.kill('SIGHUP');
+  assert.ok(await waitFor(() => f.tmux('has-session', '-t', '=gw-view-s-5').status !== 0), 's-5 보기 세션이 남았다');
+  // s-6 이 아직 붙어 있으니 확대와 원래 칸 표시를 그대로 둔다
+  assert.equal(zoomed(f), `1 ${p1}`);
+  assert.equal(prev(f), p0);
+  b.kill('SIGHUP');
+  assert.ok(await waitFor(() => zoomed(f) === `0 ${p0}`), '마지막 관리자가 나갔는데 확대가 풀리지 않았다');
+  assert.ok(await waitFor(() => prev(f) === ''), '@gw_view_prev 가 남았다');
+});
+
+test('select: 확대된 창을 떠나면 그 창을 되돌린다', async (t) => {
+  const f = fixture(t);
+  const [p0, p1] = splitWp(f);
+  const p = attach(f, ['s-3']);
+  t.after(() => p.kill());
+  await waitFor(() => f.tmux('has-session', '-t', '=gw-view-s-3').status === 0);
+  assert.equal(f.run('pane', 's-3', p1).status, 0);
+  assert.equal(f.run('select', 's-3', '1').status, 0);
+  assert.equal(zoomed(f), `0 ${p0}`);
+});
+
+test('select: 다른 관리자가 그 창을 보고 있으면 떠나도 확대를 두고, leave 가 남은 보기 세션이 있으면 풀지 않는다', async (t) => {
+  const f = fixture(t);
+  const [p0, p1] = splitWp(f);
+  const a = attach(f, ['s-7']);
+  const b = attach(f, ['s-8']);
+  t.after(() => { a.kill(); b.kill(); });
+  await waitFor(() => f.tmux('list-clients').stdout.trim().split('\n').filter(Boolean).length === 2);
+  assert.equal(f.run('pane', 's-7', p1).status, 0);
+  // s-8 이 창 0 을 보고 있으니 s-8 이 아닌 s-7 이 창을 떠나도 확대는 그대로다
+  assert.equal(f.run('select', 's-7', '1').status, 0);
+  assert.equal(zoomed(f), `1 ${p1}`);
+  // 붙기 전의 보기 세션(입력 허용을 바꿔 다시 붙는 중)이 남아 있으면 마지막 관리자가 나가도 확대를 풀지 않는다
+  f.tmux('new-session', '-d', '-t', '=kodi_dev', '-s', 'gw-view-s-8-2');
+  a.kill('SIGHUP');
+  b.kill('SIGHUP');
+  assert.ok(await waitFor(() => f.tmux('list-clients').stdout.trim() === ''), '클라이언트가 남았다');
+  assert.ok(await waitFor(() => f.tmux('has-session', '-t', '=gw-view-s-8').status !== 0), 's-8 보기 세션이 남았다');
+  assert.equal(zoomed(f), `1 ${p1}`);
+  assert.equal(prev(f), p0);
+});
+
+test('attach --pane: 보기 세션을 만든 뒤 그 칸을 확대해 붙고, 없는 칸이면 확대 없이 붙는다', async (t) => {
+  const f = fixture(t);
+  const [p0, p1] = splitWp(f);
+  const p = attach(f, ['s-9', '--pane', p1]);
+  t.after(() => p.kill());
+  assert.ok(await waitFor(() => f.tmux('list-clients', '-F', '#{client_session}').stdout.trim() === 'gw-view-s-9'));
+  assert.ok(await waitFor(() => zoomed(f) === `1 ${p1}`), '고른 칸이 확대되지 않았다');
+  assert.equal(prev(f), p0);
+  p.kill('SIGHUP');
+  assert.ok(await waitFor(() => zoomed(f) === `0 ${p0}`), '닫은 뒤 확대가 풀리지 않았다');
+  const q = attach(f, ['s-10', '--pane', '%999']);
+  t.after(() => q.kill());
+  assert.ok(await waitFor(() => f.tmux('list-clients', '-F', '#{client_session}').stdout.trim() === 'gw-view-s-10'), '없는 칸이면 붙지 못했다');
+  assert.equal(zoomed(f), `0 ${p0}`);
+});
+
+test('leave: 닫는 중 신호가 또 와도 정리를 끝까지 해 확대를 되돌린다', async (t) => {
+  const f = fixture(t);
+  const [p0, p1] = splitWp(f);
+  const p = attach(f, ['s-11']);
+  t.after(() => p.kill());
+  await waitFor(() => f.tmux('has-session', '-t', '=gw-view-s-11').status === 0);
+  assert.equal(f.run('pane', 's-11', p1).status, 0);
+  // exec 가 끊길 때처럼 HUP 를 겹쳐 보낸다(가짜 터미널과 agent-screen 프로세스 양쪽)
+  p.kill('SIGHUP');
+  spawnSync('pkill', ['-HUP', '-f', 'agent-screen attach s-11']);
+  assert.ok(await waitFor(() => zoomed(f) === `0 ${p0}`), '겹친 신호에 정리가 끊겨 확대가 남았다');
+  assert.ok(await waitFor(() => prev(f) === ''), '@gw_view_prev 가 남았다');
+});
+
+test('pane: 칸 하나인 창은 확대하지 않고 0', async (t) => {
+  const f = fixture(t);
+  const p = attach(f, ['s-3']);
+  t.after(() => p.kill());
+  await waitFor(() => f.tmux('has-session', '-t', '=gw-view-s-3').status === 0);
+  assert.equal(f.run('select', 's-3', '1').status, 0);
+  const id = f.tmux('list-panes', '-t', '=kodi_dev:1', '-F', '#{pane_id}').stdout.trim();
+  const r = f.run('pane', 's-3', id);
+  assert.equal(r.status, 0, r.stderr);
+  assert.match(zoomed(f, '=kodi_dev:1'), /^0 /);
+});
+
+test('pane: 그 창에 없는 칸은 2', async (t) => {
+  const f = fixture(t);
+  splitWp(f);
+  const p = attach(f, ['s-3']);
+  t.after(() => p.kill());
+  await waitFor(() => f.tmux('has-session', '-t', '=gw-view-s-3').status === 0);
+  assert.equal(f.run('pane', 's-3', '%999').status, 2);
+});
+
+test('attach 가 남은 확대를 되돌린다', async (t) => {
+  const f = fixture(t);
+  const [p0, p1] = splitWp(f);
+  f.tmux('resize-pane', '-Z', '-t', p1);
+  f.tmux('set-option', '-w', '-t', '=kodi_dev:0', '@gw_view_prev', p0);
+  assert.equal(zoomed(f), `1 ${p1}`);
+  const p = attach(f, ['s-4']);
+  t.after(() => p.kill());
+  assert.ok(await waitFor(() => zoomed(f) === `0 ${p0}`), '남은 확대가 풀리지 않았다');
+});
+
+test('attach: 보기 세션에 상태 줄이 없고 AI 세션은 그대로', async (t) => {
+  const f = fixture(t);
+  const p = attach(f, ['s-5']);
+  t.after(() => p.kill());
+  await waitFor(() => f.tmux('has-session', '-t', '=gw-view-s-5').status === 0);
+  assert.ok(await waitFor(() => f.tmux('show-options', '-v', '-t', '=gw-view-s-5:', 'status').stdout.trim() === 'off'));
+  assert.notEqual(f.tmux('show-options', '-v', '-t', '=kodi_dev:', 'status').stdout.trim(), 'off');
 });

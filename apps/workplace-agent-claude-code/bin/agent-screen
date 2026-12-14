@@ -1,15 +1,20 @@
 #!/usr/bin/env bash
 # agent-screen — 관리자 화면의 「작업 화면 보기」(WP-1277)가 runner 의 Pod exec 로 부르는 진입점. AI 의 tmux 세션을 관리자에게 보여 준다.
 #
-#   agent-screen attach <세션 id> [--input] [--window <번호>]   # 보기 세션을 만들어 붙는다(exec 의 tty 가 관리자 터미널이 된다)
+#   agent-screen attach <세션 id> [--input] [--window <번호>] [--pane <칸 id>]   # 보기 세션을 만들어 붙는다(exec 의 tty 가 관리자 터미널이 된다)
 #   agent-screen windows [<세션 id>]                           # 창 목록 「번호<탭>이름<탭>폭<탭>높이<탭>보는 창(1|0)」 한 줄씩
 #   agent-screen select <세션 id> <번호>                       # 그 보기 세션의 창만 바꾼다(AI 의 현재 창은 그대로)
+#   agent-screen panes [<세션 id>]                             # 보기 세션 지금 창의 칸 목록 「칸 id<탭>키<탭>보는 칸(1|0)」 한 줄씩(키 = 칸의 @gw_key, 프로젝트 키·WD 등)
+#   agent-screen pane <세션 id> <칸 id>                        # 그 칸만 창 가득 확대해 보여 준다(칸이 하나뿐인 창은 확대하지 않는다)
 #
 # 보기 세션 gw-view-<세션 id> 는 attach 마다 하나다(runner 는 다시 붙을 때마다 다른 id 「<화면>-<회차>」를 넘긴다 — 옛 attach 의 정리가 새 보기 세션을 지우지 않게).
 # 이 보기 세션은 AI 세션과 창을 함께 쓰는 묶인 세션(new-session -t)이다 — 관리자가 창을 바꿔도 AI 의 현재 창은 바뀌지 않는다.
 # 보기 전용은 tmux 의 read-only 클라이언트로 붙는다(runner·API 가 입력을 막는 것과 함께 두는 이중 방어). --input 이면 read-only 없이 붙는다.
 # 보는 동안 AI 창은 관리자 터미널 크기를 따른다(kubectl exec … tmux attach 와 같다) — AI 크기(240열)에 맞춰 글자를 줄이면 읽을 수 없다.
 # Claude Code 는 크기가 바뀌면 다시 그릴 뿐 하는 일은 같다. 마지막 관리자가 나가면 창을 기본 크기로 되돌린다(AI 칸이 관리자 크기로 남지 않게).
+# 칸 확대(resize-pane -Z)는 창의 상태라 AI 세션도 같은 창을 확대로 보게 된다 — 그래서 확대 전에 원래 보던 칸을 창 옵션 @gw_view_prev 에 적어 두고,
+# 창을 떠나거나(select)·마지막 관리자가 나가거나(leave)·새로 붙을 때 보는 관리자가 없으면(attach) 확대를 풀고 원래 칸으로 되돌린다.
+# 보기 세션은 상태 줄을 끈다 — 관리자 화면에는 창 목록이 따로 있어 tmux 상태 줄이 공간만 차지한다(AI 세션의 상태 줄은 그대로).
 # 붙은 tmux 가 끝나면(관리자가 닫음·runner 가 exec 를 끊음) 보기 세션을 지운다. 비정상 종료로 남은 보기 세션은 다음 attach 가 치운다(붙은 클라이언트가 없는 것만).
 #
 # 종료 코드: 0 · 2 사용법 · 3 AI 의 tmux 세션이 없음(아직 띄우는 중이거나 꺼짐)
@@ -19,7 +24,7 @@ tmux=${GW_TMUX:-tmux}
 DEFAULT_SIZE=240x60
 
 usage() {
-  echo "사용법: agent-screen attach <세션 id> [--input] [--window <번호>] | windows [<세션 id>] | select <세션 id> <번호>" >&2
+  echo "사용법: agent-screen attach <세션 id> [--input] [--window <번호>] [--pane <칸 id>] | windows [<세션 id>] | select <세션 id> <번호> | panes [<세션 id>] | pane <세션 id> <칸 id>" >&2
   exit 2
 }
 
@@ -27,19 +32,81 @@ usage() {
 # 플러그인 gw_tmux_name 과 같은 규칙 — tmux 는 세션 이름의 . 과 : 를 쓸 수 없다.
 session=$(printf '%s' "$GENIA_AGENT_NAME" | tr '.:' '__')
 
-# 보기 세션을 지우고, 다른 관리자가 보고 있지 않으면 AI 창을 기본 크기로 되돌린다.
+# 붙어 있는(클라이언트가 있는) 보기 세션 수.
+attached_views() {
+  "$tmux" list-sessions -F '#{session_name} #{session_attached}' 2>/dev/null | awk '$1 ~ /^gw-view-/ && $2 > 0' | wc -l
+}
+
+# 남은 보기 세션 수(붙었든 아니든) — 입력 허용을 바꿔 다시 붙을 때 새 보기 세션은 만들어졌지만 아직 클라이언트가 붙기 전일 수 있다.
+# 그때 늦게 끝난 옛 attach 의 leave 가 확대를 풀면 runner 가 다시 걸어 둔 칸 확대가 사라지므로, 확대 풀기는 보기 세션이 하나도 없을 때만 한다.
+any_views() {
+  "$tmux" list-sessions -F '#{session_name}' 2>/dev/null | grep -c '^gw-view-'
+}
+
+# 다른 붙은 보기 세션(자기 것 $2 빼고)이 그 창($1)을 지금 보고 있는지 — 확대는 창 단위라 남이 보는 창을 떠난다고 풀면 그 관리자 화면도 풀린다.
+watched_by_others() {
+  "$tmux" list-sessions -F '#{session_name} #{session_attached} #{window_id}' 2>/dev/null |
+    awk -v me="$2" -v w="$1" '$1 ~ /^gw-view-/ && $1 != me && $2 > 0 && $3 == w' | grep -q .
+}
+
+# 그 창의 칸 확대를 풀고 원래 보던 칸(@gw_view_prev)으로 되돌린다 — pane 명령이 적어 둔 표시가 없으면 아무것도 하지 않는다.
+unzoom() {
+  local win=$1 prev
+  prev=$("$tmux" show-options -w -v -t "$win" @gw_view_prev 2>/dev/null)
+  [ -n "$prev" ] || return 0
+  [ "$("$tmux" display-message -p -t "$win" '#{window_zoomed_flag}' 2>/dev/null)" = 1 ] && "$tmux" resize-pane -Z -t "$win" >/dev/null 2>&1
+  # 원래 칸이 그새 사라졌으면(AI 가 칸을 닫음) 고르지 않는다 — 없는 칸을 고르면 tmux 가 오류를 낸다.
+  "$tmux" list-panes -t "$win" -F '#{pane_id}' 2>/dev/null | grep -qx "$prev" && "$tmux" select-pane -t "$prev" >/dev/null 2>&1
+  "$tmux" set-option -w -u -t "$win" @gw_view_prev >/dev/null 2>&1
+  return 0
+}
+
+# AI 세션의 모든 창에 unzoom — 보는 관리자가 없을 때 확대가 AI 화면에 남지 않게 한다.
+unzoom_all() {
+  "$tmux" list-windows -t "=$session" -F '#{window_id}' 2>/dev/null | while read -r uz_id; do
+    unzoom "$uz_id"
+  done
+}
+
+# 보기 세션을 지우고, 다른 관리자가 보고 있지 않으면 확대를 풀고 AI 창을 기본 크기로 되돌린다.
 leave() {
+  # 정리 중에 신호가 또 오면(exec 가 끊기며 HUP 가 둘 이상 오는 등) trap 의 exit 가 정리를 중간에 끊어 확대·크기가 AI 창에 남는다 — 정리하는 동안은 무시한다.
+  trap '' HUP TERM INT
   "$tmux" kill-session -t "=$view" >/dev/null 2>&1
-  others=$("$tmux" list-sessions -F '#{session_name} #{session_attached}' 2>/dev/null | awk '$1 ~ /^gw-view-/ && $2 > 0' | wc -l)
+  others=$(attached_views)
   [ "$others" -eq 0 ] || return 0
+  [ "$(any_views)" -eq 0 ] && unzoom_all
   w=${DEFAULT_SIZE%x*} h=${DEFAULT_SIZE#*x}
   "$tmux" list-windows -t "=$session" -F '#{window_id}' 2>/dev/null | while read -r id; do
     "$tmux" resize-window -t "$id" -x "$w" -y "$h" >/dev/null 2>&1
   done
 }
 
+# 보기 세션($1)의 지금 창에서 칸($2)을 확대한다 — pane 명령과 attach --pane 이 함께 쓴다. 그 창에 없는 칸이면 2 로 끝낸다.
+zoom_pane() {
+  local zview=$1 zid=$2 win panes
+  win=$("$tmux" display-message -p -t "=$zview:" '#{window_id}' 2>/dev/null)
+  # 창 id 를 못 읽으면(보기 세션이 사라진 경합) 되돌릴 표시(@gw_view_prev) 없이 확대하지 않도록 여기서 끝낸다.
+  [ -n "$win" ] || { echo "agent-screen: 보기 세션이 없습니다($zview)" >&2; exit 2; }
+  # 보기 세션 지금 창에 없는 칸(다른 창의 칸·닫힌 칸)은 받지 않는다. 칸 목록은 한 번만 읽어 칸 수 세기에도 쓴다.
+  panes=$("$tmux" list-panes -t "$win" -F '#{pane_id}' 2>/dev/null)
+  printf '%s\n' "$panes" | grep -qx "$zid" || { echo "agent-screen: 그 칸이 없습니다($zid)" >&2; exit 2; }
+  # 처음 칸을 고를 때만 원래 보던 칸을 적어 둔다(칸을 바꿔 가며 봐도 처음 것을 유지).
+  if [ -z "$("$tmux" show-options -w -v -t "$win" @gw_view_prev 2>/dev/null)" ]; then
+    "$tmux" set-option -w -t "$win" @gw_view_prev "$("$tmux" display-message -p -t "=$zview:" '#{pane_id}')"
+  fi
+  # 이미 확대돼 있으면 풀고 고른 칸으로 옮긴다(resize-pane -Z 는 토글이다).
+  [ "$("$tmux" display-message -p -t "$win" '#{window_zoomed_flag}')" = 1 ] && "$tmux" resize-pane -Z -t "$win" >/dev/null 2>&1
+  "$tmux" select-pane -t "$zid" >/dev/null 2>&1
+  # 칸이 하나뿐이면 확대할 것이 없다.
+  [ "$(printf '%s\n' "$panes" | wc -l)" -le 1 ] || "$tmux" resize-pane -Z -t "$zid" >/dev/null 2>&1
+  return 0
+}
+
 valid_id() { case "$1" in '' | *[!A-Za-z0-9-]*) usage ;; esac; }
 valid_num() { case "$1" in '' | *[!0-9]*) usage ;; esac; }
+# 칸 id 는 tmux 의 %숫자 꼴만 받는다(명령 인자로 그대로 넘기므로).
+valid_pane() { case "$1" in %*) valid_num "${1#%}" ;; *) usage ;; esac; }
 need_session() {
   "$tmux" has-session -t "=$session" 2>/dev/null || { echo "agent-screen: AI 의 작업 화면이 아직 없습니다($session)" >&2; exit 3; }
 }
@@ -53,11 +120,12 @@ case "$cmd" in
     sid=${1:-}
     valid_id "$sid"
     shift
-    input='' window=''
+    input='' window='' zpane=''
     while [ $# -gt 0 ]; do
       case "$1" in
         --input) input=1; shift ;;
         --window) [ $# -ge 2 ] || usage; valid_num "$2"; window=$2; shift 2 ;;
+        --pane) [ $# -ge 2 ] || usage; valid_pane "$2"; zpane=$2; shift 2 ;;
         *) usage ;;
       esac
     done
@@ -71,8 +139,15 @@ case "$cmd" in
     "$tmux" list-sessions -F '#{session_name} #{session_attached}' 2>/dev/null | while read -r name attached; do
       case "$name" in gw-view-*) [ "$attached" = 0 ] && [ "$name" != "$view" ] && "$tmux" kill-session -t "=$name" >/dev/null 2>&1 ;; esac
     done
+    # 보는 관리자가 아무도 없으면 비정상 종료로 남은 확대를 풀어 AI 화면을 되돌린다.
+    [ "$(attached_views)" -eq 0 ] && unzoom_all
     "$tmux" has-session -t "=$view" 2>/dev/null || "$tmux" new-session -d -t "=$session" -s "$view" || exit 3
+    # 보기 세션만 상태 줄을 끈다(세션 옵션이라 AI 세션에는 영향이 없다).
+    "$tmux" set-option -t "=$view:" status off >/dev/null 2>&1
     [ -n "$window" ] && "$tmux" select-window -t "=$view:$window" >/dev/null 2>&1
+    # 다시 붙을 때(입력 허용 전환 등) 고른 칸을 보기 세션을 만든 바로 뒤 같은 프로세스에서 확대한다 — 따로 부르면 세션이 생기기 전이라 실패할 수 있다.
+    # 칸이 그새 사라졌으면 확대 없이 붙는다(하위 셸이라 zoom_pane 의 exit 가 attach 를 끝내지 않는다).
+    [ -z "$zpane" ] || ( zoom_pane "$view" "$zpane" ) >/dev/null 2>&1
     trap 'leave' EXIT
     trap 'exit 0' HUP TERM INT
     export TERM=xterm-256color
@@ -102,7 +177,31 @@ case "$cmd" in
     [ $# -eq 2 ] || usage
     valid_id "$1"
     valid_num "$2"
+    # 확대된 창을 떠나면 그 창을 되돌린다(같은 창을 다시 고르는 것은 떠나는 것이 아니다). 다른 관리자가 그 창을 보고 있으면 그 화면의 확대를 지키려 두고,
+    # 마지막으로 떠나는 관리자나 leave 가 되돌린다.
+    target=$("$tmux" display-message -p -t "=gw-view-$1:$2" '#{window_id}' 2>/dev/null)
+    [ -n "$target" ] || { echo "agent-screen: 그 창이 없습니다($2)" >&2; exit 2; }
+    current=$("$tmux" display-message -p -t "=gw-view-$1:" '#{window_id}' 2>/dev/null)
+    [ -z "$current" ] || [ "$current" = "$target" ] || watched_by_others "$current" "gw-view-$1" || unzoom "$current"
     "$tmux" select-window -t "=gw-view-$1:$2" >/dev/null 2>&1 || { echo "agent-screen: 그 창이 없습니다($2)" >&2; exit 2; }
+    ;;
+
+  panes)
+    sid=${1:-}
+    [ -z "$sid" ] || valid_id "$sid"
+    need_session
+    # 보기 세션이 있으면 그 세션의 지금 창, 없으면 AI 세션의 현재 창.
+    target="=$session:"
+    [ -z "$sid" ] || ! "$tmux" has-session -t "=gw-view-$sid" 2>/dev/null || target="=gw-view-$sid:"
+    # tmux 는 -F 의 탭을 _ 로 바꿔 내므로 | 로 받는다(칸 키는 프로젝트 키·WD 라 | 가 없다. 키 없는 칸은 빈 값).
+    "$tmux" list-panes -t "$target" -F '#{pane_id}|#{@gw_key}|#{pane_active}' 2>/dev/null | tr '|' '\t'
+    ;;
+
+  pane)
+    [ $# -eq 2 ] || usage
+    valid_id "$1"
+    valid_pane "$2"
+    zoom_pane "gw-view-$1" "$2"
     ;;
 
   *) usage ;;
