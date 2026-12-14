@@ -2,16 +2,13 @@
 import { describe, expect, it, test } from 'vitest'
 
 import {
-  deriveHtmlLock,
   htmlByteLength,
   htmlDocumentTitle,
   htmlDocumentTitleForFile,
   htmlDownloadFileName,
-  htmlLockBannerText,
   isHtmlPage,
-  sameInstant,
-  UNLOCKED_HTML_LOCK,
 } from './wikiHtmlDocument'
+import { deriveHtmlLock, htmlLockBannerText, sameInstant, UNLOCKED_HTML_LOCK } from './wikiHtmlLock'
 
 test('kind 가 HTML 일 때만 HTML 문서다 — 없으면(구버전 서버) 노트', () => {
   expect(isHtmlPage({ kind: 'HTML' })).toBe(true)
