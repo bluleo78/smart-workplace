@@ -266,6 +266,8 @@ export async function openScreen(deps: ScreenDeps, req: ScreenRequest): Promise<
   const attach = async () => {
     const mine = ++generation;
     view = `${req.sessionId}-${mine}`;
+    // --pane 으로 넘긴 칸 — 붙는 동안 다른 칸을 고르면 붙은 뒤 그 칸을 다시 건다.
+    const sentPane = pane;
     // 고른 칸이 있으면 --pane 으로 넘겨 agent-screen 이 보기 세션을 만든 바로 뒤 같은 프로세스에서 확대하게 한다(다시 붙기 — 입력 허용 전환 등 — 뒤에도 칸 확대 유지).
     const command = [
       AGENT_SCREEN,
@@ -298,7 +300,9 @@ export async function openScreen(deps: ScreenDeps, req: ScreenRequest): Promise<
     status('attached');
     // allowed — 화면이 「입력 허용」 단추를 보일지 정한다(실행 환경이 허용하지 않으면 숨긴다).
     socket.send(JSON.stringify({ type: 'input', enabled: input, allowed: deps.allowInput }));
-    void sendWindows(true);
+    // 붙는 동안 고른 칸이 있으면 이제 건다(agent-screen pane 은 보기 세션이 생길 때까지 잠깐 기다린다).
+    if (pane != null && pane !== sentPane) runPane(view, pane);
+    else void sendWindows(true);
   };
 
   timer = setInterval(() => void sendWindows(), deps.windowsIntervalMs ?? WINDOWS_INTERVAL_MS);
@@ -321,8 +325,9 @@ export async function openScreen(deps: ScreenDeps, req: ScreenRequest): Promise<
       Object.assign(term, size);
       term.emit('resize');
     } else if (msg.type === 'window' && Number.isInteger(msg.index) && (msg.index as number) >= 0) {
+      // 창을 바꾸면 고른 칸 기억을 버린다 — 다시 붙을 때 다른 창의 칸을 확대하지 않게. 같은 창을 다시 고른 것은 바꾼 것이 아니라 둔다.
+      if (msg.index !== window) pane = null;
       window = msg.index as number;
-      pane = null; // 창을 바꾸면 고른 칸 기억을 버린다 — 다시 붙을 때 다른 창의 칸을 확대하지 않게
       void deps.exec
         .run({
           pod,
@@ -336,8 +341,9 @@ export async function openScreen(deps: ScreenDeps, req: ScreenRequest): Promise<
     } else if (msg.type === 'pane' && typeof msg.id === 'string' && /^%\d{1,9}$/.test(msg.id)) {
       // 칸 확대 — 보기 세션에서 그 칸을 확대한다. id 모양을 검사해 명령 인자에 이상한 문자가 들어가지 않게.
       // 검사를 통과한 id 를 기억해 두었다가 다시 붙은 뒤 같은 칸을 확대한다.
+      // 붙는 중(handle 없음)이면 아직 없는 보기 세션에 걸지 않고 기억만 해 두었다가 붙은 뒤 건다.
       pane = msg.id;
-      runPane(view, msg.id);
+      if (handle) runPane(view, msg.id);
     } else if (msg.type === 'input' && typeof msg.enabled === 'boolean' && msg.enabled !== input) {
       if (msg.enabled && !deps.allowInput) {
         socket.send(JSON.stringify({ type: 'error', message: '이 실행 환경은 작업 화면 입력을 허용하지 않아요' }));
