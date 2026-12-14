@@ -294,7 +294,9 @@ function TimePropChip({ projectKey, detail, canLog }: { projectKey: string; deta
   const [open, setOpen] = useState(false);
   const { summary } = detail;
   const spent = summary.spentMinutes ?? 0;
-  const estimate = summary.estimateMinutes ?? null;
+  // 예상 0 은 예상 없음과 같다(데스크톱 timeSummaryText 와 같은 규칙) — 「0m / 0m」 로 보이지 않게.
+  const rawEstimate = summary.estimateMinutes ?? null;
+  const estimate = rawEstimate != null && rawEstimate > 0 ? rawEstimate : null;
   // 칩에 그리는 값 글자 — 접근 이름에도 같은 문자열을 붙인다(WP-853).
   const valueText = [spent > 0 ? formatMinutesShort(spent) : null, estimate != null ? formatMinutesShort(estimate) : null];
   const text = estimate != null ? `${valueText[0] ?? '0m'} / ${valueText[1]}` : valueText[0];
@@ -319,6 +321,7 @@ function TimePropChip({ projectKey, detail, canLog }: { projectKey: string; deta
               number={summary.number}
               canEdit={detail.viewerCanEditWorkflow ?? false}
               canLog={canLog}
+              inline
             />
           )}
         </div>

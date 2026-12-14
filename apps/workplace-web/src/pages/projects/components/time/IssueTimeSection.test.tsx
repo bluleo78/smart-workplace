@@ -78,7 +78,7 @@ function timeApi(initial: { time: Time; logs?: IssueWorklog[]; canLog?: boolean;
 }
 
 /** 실제 상세 화면처럼 상세 조회 결과를 절에 넘긴다 — 권한은 상세 플래그에서 읽는다. */
-function Host({ canEdit = true }: { canEdit?: boolean }) {
+function Host({ canEdit = true, inline = true }: { canEdit?: boolean; inline?: boolean }) {
   const { data } = useIssue(KEY, NUMBER)
   if (!data) return null
   return (
@@ -88,11 +88,12 @@ function Host({ canEdit = true }: { canEdit?: boolean }) {
       number={NUMBER}
       canEdit={canEdit}
       canLog={data.viewerCanLogTime ?? false}
+      inline={inline}
     />
   )
 }
 
-function renderTime(api: ReturnType<typeof timeApi>, props: { canEdit?: boolean } = {}) {
+function renderTime(api: ReturnType<typeof timeApi>, props: { canEdit?: boolean; inline?: boolean } = {}) {
   return renderScreen(<Host {...props} />, { handlers: api.handlers })
 }
 
@@ -109,13 +110,19 @@ describe('이슈 상세 「시간」 절 (WP-2306)', () => {
     expect(await screen.findByTestId('issue-time-rollup')).toHaveTextContent('하위 포함 예상 6시간 · 쓴 4시간 · 남은 3시간')
   })
 
-  test('합계 예상이 없으면 「예상 —」·「남은 —」로 보인다', async () => {
+  test('시간 제목이 칸(group)의 이름이 된다', async () => {
+    renderTime(timeApi({ time: { estimateMinutes: null, spentMinutes: 0, remainingMinutes: null } }))
+    const group = await screen.findByRole('group', { name: '시간' })
+    expect(group).toHaveAttribute('data-testid', 'issue-time-section')
+  })
+
+  test('합계 예상이 없으면 「예상 없음」·「남은 없음」으로 보인다', async () => {
     const api = timeApi({
       time: { estimateMinutes: null, spentMinutes: 0, remainingMinutes: null },
       timeRollup: { estimateMinutes: null, spentMinutes: 240, remainingMinutes: null, childCount: 1 },
     })
     renderTime(api)
-    expect(await screen.findByTestId('issue-time-rollup')).toHaveTextContent('하위 포함 예상 — · 쓴 4시간 · 남은 —')
+    expect(await screen.findByTestId('issue-time-rollup')).toHaveTextContent('하위 포함 예상 없음 · 쓴 4시간 · 남은 없음')
   })
 
   test('timeRollup 이 없거나 null 이면 줄이 없다', async () => {
@@ -185,13 +192,13 @@ describe('이슈 상세 「시간」 절 (WP-2306)', () => {
     expect(cell('remaining')).toHaveTextContent('0분')
   })
 
-  test('예상이 없으면 막대가 없고 남은 칸은 「—」다', async () => {
+  test('예상이 없으면 막대가 없고 남은 칸은 「없음」이다', async () => {
     const api = timeApi({ time: { estimateMinutes: null, spentMinutes: 90, remainingMinutes: null } })
     renderTime(api)
 
     expect(await screen.findByTestId('issue-time-spent')).toHaveTextContent('1시간 30분')
-    expect(cell('estimate')).toHaveTextContent('—')
-    expect(cell('remaining')).toHaveTextContent('—')
+    expect(cell('estimate')).toHaveTextContent('없음')
+    expect(cell('remaining')).toHaveTextContent('없음')
     expect(screen.queryByRole('progressbar')).not.toBeInTheDocument()
   })
 
@@ -209,7 +216,7 @@ describe('이슈 상세 「시간」 절 (WP-2306)', () => {
 
     await waitFor(() => expect(api.calls.issuePatches).toEqual([expect.objectContaining({ clearEstimate: true })]))
     await waitFor(() => expect(screen.queryByRole('progressbar')).not.toBeInTheDocument())
-    expect(cell('remaining')).toHaveTextContent('—')
+    expect(cell('remaining')).toHaveTextContent('없음')
   })
 
   test('예상 칸에 읽을 수 없는 시간을 넣으면 오류를 보이고 저장하지 않는다', async () => {
@@ -505,8 +512,168 @@ describe('이슈 상세 「시간」 절 (WP-2306)', () => {
 
     await waitFor(() => expect(api.calls.deletes).toEqual([5]))
     await waitFor(() => expect(api.calls.detail).toBeGreaterThan(detailCalls))
-    await waitFor(() => expect(cell('spent')).toHaveTextContent('—'))
+    await waitFor(() => expect(cell('spent')).toHaveTextContent('없음'))
     expect(cell('remaining')).toHaveTextContent('8시간')
     expect(screen.queryByTestId(/^issue-time-recent-/)).not.toBeInTheDocument()
+  })
+})
+
+// WP-2835 — 레일: 다른 필드와 같은 칸 하나에 요약, 칸을 누르면 세부가 팝오버로 열린다(모바일 시트는 inline 으로 위에서 이미 지킨다).
+describe('이슈 상세 「시간」 칸 — 레일 요약 + 팝오버 (WP-2835)', () => {
+  const rail = (api: ReturnType<typeof timeApi>, props: { canEdit?: boolean } = {}) => renderTime(api, { ...props, inline: false })
+
+  test.each([
+    ['예상이 있으면 「쓴 / 예상 예상」', { estimateMinutes: 240, spentMinutes: 90, remainingMinutes: 150 }, '1h 30m / 4h 예상'],
+    ['예상이 있고 쓴 값이 없으면 「0m / 예상 예상」', { estimateMinutes: 240, spentMinutes: 0, remainingMinutes: 240 }, '0m / 4h 예상'],
+    ['예상이 없으면 쓴 값만', { estimateMinutes: null, spentMinutes: 90, remainingMinutes: null }, '1h 30m'],
+    ['둘 다 없으면 흐린 「없음」', { estimateMinutes: null, spentMinutes: 0, remainingMinutes: null }, '없음'],
+  ])('요약: %s', async (_name, time, expected) => {
+    rail(timeApi({ time }))
+    const summary = await screen.findByTestId('issue-time-summary')
+    expect(summary).toHaveTextContent(new RegExp(`^${expected}$`))
+    if (expected === '없음') expect(within(summary).getByText('없음')).toHaveClass('text-muted-foreground')
+    // 세부는 칸을 누르기 전엔 레일에 없다 — 요약만 보인다.
+    expect(screen.queryByTestId('issue-time-estimate')).not.toBeInTheDocument()
+    expect(screen.queryByText('—')).not.toBeInTheDocument()
+  })
+
+  test('칸을 누르면 팝오버에 예상·쓴·남은·막대·최근 기록·하위 포함 합계가 열린다', async () => {
+    const api = timeApi({
+      time: { estimateMinutes: 480, spentMinutes: 330, remainingMinutes: 150 },
+      logs: [worklog({ id: 1, note: '재현' })],
+      timeRollup: { estimateMinutes: 600, spentMinutes: 400, remainingMinutes: 200, childCount: 1 },
+    })
+    const { user } = rail(api)
+    await user.click(await screen.findByTestId('issue-time-trigger'))
+    const pop = await screen.findByRole('dialog', { name: '시간 세부' })
+    expect(within(pop).getByTestId('issue-time-estimate')).toHaveTextContent('8시간')
+    expect(within(pop).getByTestId('issue-time-spent')).toHaveTextContent('5시간 30분')
+    expect(within(pop).getByTestId('issue-time-remaining')).toHaveTextContent('2시간 30분')
+    expect(within(pop).getByRole('progressbar', { name: '쓴 시간 진행률' })).toHaveAttribute('aria-valuenow', '68')
+    expect(await within(pop).findByTestId('issue-time-recent-1')).toHaveTextContent('재현')
+    expect(within(pop).getByTestId('issue-time-rollup')).toBeInTheDocument()
+  })
+
+  test('팝오버 안에서 예상을 고치면 PATCH 를 보내고 요약이 바뀐다', async () => {
+    const api = timeApi({ time: { estimateMinutes: 240, spentMinutes: 90, remainingMinutes: 150 } })
+    const { user } = rail(api)
+    await user.click(await screen.findByTestId('issue-time-trigger'))
+    await user.click(await screen.findByRole('button', { name: /예상 시간 고치기/ }))
+    api.state.time = { estimateMinutes: 120, spentMinutes: 90, remainingMinutes: 30 }
+    const input = screen.getByRole('textbox', { name: '예상 시간' })
+    await user.clear(input)
+    await user.type(input, '2h{Enter}')
+    await waitFor(() => expect(api.calls.issuePatches).toEqual([expect.objectContaining({ estimateMinutes: 120 })]))
+    await waitFor(() => expect(screen.getByTestId('issue-time-summary')).toHaveTextContent('1h 30m / 2h 예상'))
+  })
+
+  test('칸 안 오른쪽 끝 「+ 기록」은 칸 누름과 따로 기록 창을 연다(팝오버는 열리지 않는다)', async () => {
+    const api = timeApi({ time: { estimateMinutes: 480, spentMinutes: 0, remainingMinutes: 480 } })
+    const { user } = rail(api)
+    const log = await screen.findByTestId('issue-time-log')
+    // 중첩 button 이 아니다 — 칸 트리거와 형제.
+    expect(screen.getByTestId('issue-time-trigger')).not.toContainElement(log)
+    await user.click(log)
+    const dialog = await screen.findByRole('dialog', { name: '작업 기록' })
+    expect(screen.queryByRole('dialog', { name: '시간 세부' })).not.toBeInTheDocument()
+    await user.type(within(dialog).getByLabelText('쓴 시간'), '3h')
+    await user.click(within(dialog).getByRole('button', { name: '저장' }))
+    await waitFor(() => expect(api.calls.posts).toEqual([{ workDate: kstDateKey(new Date()), minutes: 180 }]))
+  })
+
+  test('기록 권한이 없으면 칸에 「+ 기록」이 없다', async () => {
+    rail(timeApi({ time: { estimateMinutes: 480, spentMinutes: 0, remainingMinutes: 480 }, canLog: false }))
+    await screen.findByTestId('issue-time-summary')
+    expect(screen.queryByTestId('issue-time-log')).not.toBeInTheDocument()
+  })
+
+  test('팝오버의 「전체 보기」는 팝오버를 닫고 전체 기록 창을 연다', async () => {
+    const logs = [worklog({ id: 5, minutes: 180, note: '재현' })]
+    const api = timeApi({ time: { estimateMinutes: 480, spentMinutes: 180, remainingMinutes: 300 }, logs })
+    const { user } = rail(api)
+    await user.click(await screen.findByTestId('issue-time-trigger'))
+    await user.click(await screen.findByRole('button', { name: '전체 보기' }))
+    const list = await screen.findByRole('dialog', { name: '작업 기록 전체' })
+    expect(within(list).getByTestId('worklog-row-5')).toBeInTheDocument()
+    expect(screen.queryByRole('dialog', { name: '시간 세부' })).not.toBeInTheDocument()
+  })
+
+  test('쓴 시간이 예상을 넘으면 요약 글자가 경고색(진행 막대와 같은 토큰)이다', async () => {
+    rail(timeApi({ time: { estimateMinutes: 120, spentMinutes: 150, remainingMinutes: 0 } }))
+    const summary = await screen.findByTestId('issue-time-summary')
+    expect(summary).toHaveTextContent('2h 30m / 2h 예상')
+    expect(summary).toHaveClass('text-warning')
+  })
+
+  test('예상 안에서는 요약이 경고색이 아니다', async () => {
+    rail(timeApi({ time: { estimateMinutes: 240, spentMinutes: 90, remainingMinutes: 150 } }))
+    expect(await screen.findByTestId('issue-time-summary')).not.toHaveClass('text-warning')
+  })
+
+  test('팝오버에서 예상 편집 중 Esc 는 편집만 취소하고 팝오버는 닫히지 않으며 저장도 안 한다', async () => {
+    const api = timeApi({ time: { estimateMinutes: 240, spentMinutes: 90, remainingMinutes: 150 } })
+    const { user } = rail(api)
+    await user.click(await screen.findByTestId('issue-time-trigger'))
+    await user.click(await screen.findByRole('button', { name: /예상 시간 고치기/ }))
+    const input = screen.getByRole('textbox', { name: '예상 시간' })
+    await user.clear(input)
+    await user.type(input, '9h')
+    await user.keyboard('{Escape}')
+    // 편집 입력만 사라지고 팝오버는 남는다.
+    expect(screen.queryByRole('textbox', { name: '예상 시간' })).not.toBeInTheDocument()
+    expect(screen.getByRole('dialog', { name: '시간 세부' })).toBeInTheDocument()
+    expect(screen.getByTestId('issue-time-estimate')).toHaveTextContent('4시간')
+    expect(api.calls.issuePatches).toEqual([])
+    // 편집 중이 아닐 때의 Esc 는 팝오버를 닫는다.
+    await user.keyboard('{Escape}')
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: '시간 세부' })).not.toBeInTheDocument())
+    expect(api.calls.issuePatches).toEqual([])
+  })
+
+  // WP-2835 재리뷰 — 바깥을 눌러 팝오버가 닫혀도 편집 중인 예상을 잃지 않는다.
+  test('예상 편집 중 팝오버 바깥을 누르면 유효한 값을 저장하고 닫힌다', async () => {
+    const api = timeApi({ time: { estimateMinutes: 240, spentMinutes: 90, remainingMinutes: 150 } })
+    const { user } = rail(api)
+    await user.click(await screen.findByTestId('issue-time-trigger'))
+    await user.click(await screen.findByRole('button', { name: /예상 시간 고치기/ }))
+    const input = screen.getByRole('textbox', { name: '예상 시간' })
+    await user.clear(input)
+    await user.type(input, '2h')
+    await user.click(document.body)
+    await waitFor(() => expect(api.calls.issuePatches).toEqual([expect.objectContaining({ estimateMinutes: 120 })]))
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: '시간 세부' })).not.toBeInTheDocument())
+  })
+
+  test('예상 편집 중 바깥을 눌렀을 때 무효 입력은 저장하지 않고 버린다', async () => {
+    const api = timeApi({ time: { estimateMinutes: 240, spentMinutes: 90, remainingMinutes: 150 } })
+    const { user } = rail(api)
+    await user.click(await screen.findByTestId('issue-time-trigger'))
+    await user.click(await screen.findByRole('button', { name: /예상 시간 고치기/ }))
+    const input = screen.getByRole('textbox', { name: '예상 시간' })
+    await user.clear(input)
+    await user.type(input, 'abc')
+    await user.click(document.body)
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: '시간 세부' })).not.toBeInTheDocument())
+    expect(api.calls.issuePatches).toEqual([])
+  })
+
+  test('예상 0 은 팝오버에서도 「없음」으로 보인다(요약과 같게)', async () => {
+    const api = timeApi({ time: { estimateMinutes: 0, spentMinutes: 90, remainingMinutes: null } })
+    const { user } = rail(api)
+    await user.click(await screen.findByTestId('issue-time-trigger'))
+    const pop = await screen.findByRole('dialog', { name: '시간 세부' })
+    expect(within(pop).getByTestId('issue-time-estimate')).toHaveTextContent('없음')
+    expect(within(pop).getByTestId('issue-time-estimate')).not.toHaveTextContent('0분')
+    expect(screen.getByTestId('issue-time-summary')).toHaveTextContent('1h 30m')
+  })
+
+  test('예상 0 에서 편집기를 열고 그냥 바깥을 누르면 지우기 요청을 보내지 않는다', async () => {
+    const api = timeApi({ time: { estimateMinutes: 0, spentMinutes: 90, remainingMinutes: null } })
+    const { user } = rail(api)
+    await user.click(await screen.findByTestId('issue-time-trigger'))
+    await user.click(await screen.findByRole('button', { name: /예상 시간 고치기/ }))
+    await user.click(document.body)
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: '시간 세부' })).not.toBeInTheDocument())
+    expect(api.calls.issuePatches).toEqual([])
   })
 })

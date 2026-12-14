@@ -33,6 +33,18 @@ export function formatMinutesShort(m: number): string {
 }
 
 /**
+ * 시간 칸 요약(WP-2835) — 예상이 있으면 「<쓴> / <예상> 예상」(쓴 값이 없으면 0m), 예상이 없고 쓴 값이 있으면 쓴 값만,
+ * 둘 다 없으면 null(호출 쪽이 흐린 「없음」을 그린다). 짧은 꼴(5h 30m)이라 좁은 속성 레일 칸에 한 줄로 들어간다.
+ */
+export function timeSummaryText(spentMinutes: number, estimateMinutes: number | null): string | null {
+  // 예상 0 은 예상 없음과 같다(막대·남은 시간 규칙과 맞춤). 쓴 값 0 도 같은 짧은 꼴(0m)로 — 단위가 섞이지 않게.
+  if (estimateMinutes != null && estimateMinutes > 0) {
+    return `${formatMinutesShort(spentMinutes)} / ${formatMinutesShort(estimateMinutes)} 예상`;
+  }
+  return spentMinutes > 0 ? formatMinutesShort(spentMinutes) : null;
+}
+
+/**
  * 넘침이 숨지 않는 비율(%) = part ÷ whole — 넘치지 않으면 내림, 넘치면 올림, 상한 없음(125 가능). 반올림하면 996/1000·1004/1000 이
  * 모두 100% 가 되어 문구로만 알리는 넘침이 경계에서 숨는다. 정수 나눗셈이라 부동소수 오차(29% → 28.999…)도 없다. whole 이 0 이하면 null.
  * 사이클 담은 양(capacitySummary)·내 작업 개요 「추정 대비 실제」·이슈 상세 시간 절이 쓴다.
