@@ -86,8 +86,8 @@ function ChildRow({ it, projectKey }: { it: IssueResponse; projectKey: string })
       data-testid={otherProject ? `child-row-${issueKey}` : `child-row-${it.number}`}
     >
       <span className="text-muted-foreground">└</span>
-      {/* 상태 아이콘 — 모양은 범주, 색·읽는 이름은 프로젝트 상태 기준. */}
-      <IssueStatusIcon status={it.status} name={it.statusName} color={it.statusColor} className="size-4" />
+      {/* 상태 아이콘 — 모양은 범주, 색·읽는 이름은 프로젝트 상태 기준. 아이콘만 보이는 줄이라 마우스를 올리면 상태 이름 툴팁(WP-2825 리뷰 후속). */}
+      <IssueStatusIcon status={it.status} name={it.statusName} color={it.statusColor} className="size-4" tooltip />
       {it.type && <IssueTypeBadge type={it.type} size="sm" iconOnly />}
       {/* 키는 텍스트 — 행의 링크는 제목 하나만(탭 순서·스크린리더 중복 방지). */}
       <span className="shrink-0 font-mono text-xs text-muted-foreground" data-testid="child-row-key">
