@@ -231,7 +231,7 @@ function RunGroup({ agent, run, modeTitle }: { agent: AgentResponse; run: WorksR
 
   const status = saved?.status ?? 'OFF';
   const observed = saved?.observed ?? null;
-  // 일하는 칸 키 — 이슈 표기와 같은 규칙(칸별 목록이 비면 옛 서버의 agentIssueKey 하나). 창의 처음 칸 고르기는 연결마다 한 번이라 매 렌더 새 배열이어도 된다.
+  // 일하는 칸 키 — 이슈 표기와 같은 규칙(칸별 목록이 비면 옛 서버의 agentIssueKey 하나). 매 렌더 새 배열이어도 된다 — 창의 자동 칸 고르기(nextAutoPick)는 같은 입력에 다시 보내지 않는다.
   const workingKeys = workingPaneKeys(observed);
   const running = isRunningStatus(status);
   // 원하는 상태가 RUN 인데 실패면 자리는 이미 잡혀 있어 「재시작」·「종료」 단추를 보인다(하던 일이 있으면 확인 창은 아래 게이트가 맡는다).
