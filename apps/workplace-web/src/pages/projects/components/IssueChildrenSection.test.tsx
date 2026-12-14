@@ -497,6 +497,13 @@ describe('IssueChildrenSection — 하위 줄 상태 아이콘과 AI 진행 배�
     expect(await screen.findByRole('img', { name: '상태: 검수 중' })).toBeInTheDocument()
   })
 
+  it('상태 아이콘에 마우스를 올리면 상태 이름이 툴팁(title)으로 보인다 — 프로젝트 상태 이름이 있으면 그 이름(리뷰 후속)', async () => {
+    renderSection(() => [child(10, 'IN_PROGRESS'), createIssue({ id: 12, number: 12, status: 'IN_PROGRESS', statusName: '검수 중' })], { parentTypeName: 'TASK' })
+    const row = await screen.findByTestId('child-row-10')
+    expect(within(row).getByRole('img', { name: '상태: 진행 중' })).toHaveAttribute('title', '상태: 진행 중')
+    expect(within(screen.getByTestId('child-row-12')).getByRole('img', { name: '상태: 검수 중' })).toHaveAttribute('title', '상태: 검수 중')
+  })
+
   it('AI 가 작업 중인 하위만 오른쪽에 「작업 중」 배지가 있고, stale 이면 무소식 표시가 붙는다', async () => {
     renderSection(
       () => [
