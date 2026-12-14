@@ -333,6 +333,26 @@ test('상세 패널 별 토글 — 추가 요청', async () => {
   expect(posts[0].body).toMatchObject({ targetType: 'EXTERNAL', targetId: 100 })
 })
 
+// WP-2854: 목록·상세 별 단추가 같은 32×32 클래스(size-8)를 쓴다 — 두 크기(24·28)로 갈라지지 않게.
+test('목록·상세 별 단추가 같은 32×32 단추 클래스를 쓴다', async () => {
+  renderContacts('/contacts?contact=external:100', {
+    handlers: [
+      emptyTree(),
+      listHandler([], () => [external()]),
+      http.get('/api/v1/contacts/external/100', () => HttpResponse.json(externalDetail({ isFavorite: false }))),
+    ],
+  })
+  const listFav = await screen.findByTestId('contact-fav-EXTERNAL-100')
+  await screen.findByTestId('contact-detail-external')
+  const detailFav = screen.getByTestId('contact-detail-fav')
+  for (const el of [listFav, detailFav]) {
+    expect(el).toHaveClass('size-8', 'inline-flex', 'items-center', 'justify-center', 'shrink-0')
+    expect(el).not.toHaveClass('p-1')
+  }
+  expect(listFav).toHaveClass('opacity-0', 'group-hover:opacity-100', 'pointer-coarse:pointer-events-none')
+  expect(detailFav).toHaveClass('hover:bg-accent')
+})
+
 // ── 외부 연락처 CRUD ─────────────────────────────────────────────
 
 /** 「새 외부 연락처」 대화상자를 연다. */

@@ -17,6 +17,7 @@ import { useFavoritePending, useToggleFavorite } from '../../hooks/queries/useFa
 import type { ExternalContactDetail, MemberDetail } from '../../types/contact'
 import { PersonActionButtons } from '../users/personCard/PersonActionButtons'
 import { ExternalContactFormDialog } from './ExternalContactFormDialog'
+import { FAVORITE_TOGGLE_CLASS } from './favoriteToggle'
 
 // 라벨-값 한 줄. 값이 없으면 '-'. multiline 이면 값의 줄바꿈을 보존한다(WP-2223: 여러 줄 메모가 한 줄로 뭉침).
 function Row({ label, value, multiline }: { label: string; value: string | null | undefined; multiline?: boolean }) {
@@ -132,7 +133,7 @@ export function ContactDetailPanel({
             onClick={() => {
               if (!favoritePending) toggle.mutate({ targetType: selected.type, targetId: selected.id, isFavorite: m.isFavorite })
             }}
-            className="shrink-0 rounded p-1 hover:bg-accent"
+            className={cn(FAVORITE_TOGGLE_CLASS, 'hover:bg-accent')}
           >
             <Star className={cn('h-5 w-5', m.isFavorite && 'fill-yellow-400 text-yellow-400')} />
           </button>
@@ -169,7 +170,7 @@ export function ContactDetailPanel({
               onClick={() => {
                 if (!favoritePending) toggle.mutate({ targetType: selected.type, targetId: selected.id, isFavorite: e.isFavorite })
               }}
-              className="shrink-0 rounded p-1 hover:bg-accent"
+              className={cn(FAVORITE_TOGGLE_CLASS, 'hover:bg-accent')}
             >
               <Star className={cn('h-5 w-5', e.isFavorite && 'fill-yellow-400 text-yellow-400')} />
             </button>

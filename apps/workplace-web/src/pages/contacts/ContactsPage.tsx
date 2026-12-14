@@ -31,6 +31,7 @@ import { andParticle, cn } from '@/lib/utils'
 
 import { ContactDetailPanel } from '../../components/contacts/ContactDetailPanel'
 import { ExternalContactFormDialog } from '../../components/contacts/ExternalContactFormDialog'
+import { FAVORITE_TOGGLE_CLASS } from '../../components/contacts/favoriteToggle'
 import { GroupContactView } from '../../components/contacts/GroupContactView'
 import { findGroupPath, findNode, parseGroupId } from '../../components/contacts/groupTree.helpers'
 import type { ContactSelection } from '../../hooks/queries/useContactDetail'
@@ -104,7 +105,8 @@ const ContactRow = memo(function ContactRow({
           if (!favoritePending) toggle.mutate({ targetType: c.type, targetId: c.id, isFavorite: c.isFavorite })
         }}
         className={cn(
-          'shrink-0 rounded p-1 transition-opacity',
+          FAVORITE_TOGGLE_CLASS,
+          'transition-opacity',
           // 행 안 키보드 초점(group-kbd)에서도 보인다 — 투명한 채 초점만 가 있으면 어디 있는지 알 수 없다(WP-844). 그룹 트리와 같은 규칙.
           c.isFavorite ? 'opacity-100' : 'opacity-0 group-hover:opacity-100 group-kbd:opacity-100 pointer-coarse:pointer-events-none',
         )}
