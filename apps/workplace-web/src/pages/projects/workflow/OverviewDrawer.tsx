@@ -1,3 +1,5 @@
+import { useDeferredValue } from 'react'
+
 import type { WorkflowProblem } from '@/lib/workflows'
 
 import type { GraphProblems } from './drawerModel'
@@ -39,6 +41,9 @@ export function OverviewDrawer({ yaml, graph, problems, readOnly, workflowName, 
 }) {
   // 편집기 readOnly(저장 중·로그아웃)에 더해 부모의 판정(충돌 포함)도 따른다 — 헤더 배지와 같게
   const sectionReadOnly = readOnly || problems.readOnly === true
+  // 「역할」 절은 서랍 틀·문제 절이 그려진 다음 렌더에 마운트한다(WP-2812) — 열기 클릭 이벤트 안 렌더를 줄여 첫 열기 응답을 짧게 한다.
+  // 초기값(false)으로 첫 렌더를 그린 뒤 React 가 true 로 한 번 더 그린다(RolesSection 은 첫 렌더가 무겁다).
+  const rolesReady = useDeferredValue(true, false)
   return (
     <DrawerShell
       label="워크플로우 개요"
@@ -48,7 +53,7 @@ export function OverviewDrawer({ yaml, graph, problems, readOnly, workflowName, 
       onClose={onClose}
     >
       <ProblemsSection problems={problems} graph={graph} readOnly={sectionReadOnly} yaml={yaml} savedYaml={savedYaml} workflowId={workflowId} projectKey={projectKey} onChange={onChange} onSelectProblem={onSelectProblem} onAddAskPath={onAddAskPath} />
-      <RolesSection yaml={yaml} graph={graph} problems={problems.problems} savedYaml={savedYaml} workflowId={workflowId} readOnly={readOnly} projectKey={projectKey} onChange={onChange} />
+      {rolesReady && <RolesSection yaml={yaml} graph={graph} problems={problems.problems} savedYaml={savedYaml} workflowId={workflowId} readOnly={readOnly} projectKey={projectKey} onChange={onChange} />}
     </DrawerShell>
   )
 }

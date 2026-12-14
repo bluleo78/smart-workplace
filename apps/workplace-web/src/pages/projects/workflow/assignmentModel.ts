@@ -5,7 +5,7 @@
 import { sameUsername } from '@/lib/utils'
 import type { AssignmentEntry, AssignmentKind, AssignmentUser, WorkflowAssignments } from '@/lib/workflows'
 
-import { parseWorkflowGraph } from './graphYaml'
+import { parseWorkflowGraphCached } from './graphYaml'
 
 /** 지정표에서 역할·노드 키에 맞는 줄을 찾는다(없으면 undefined). */
 export function entryOf(view: WorkflowAssignments | undefined, kind: AssignmentKind, key: string): AssignmentEntry | undefined {
@@ -77,7 +77,8 @@ export function resolveMembers(
 export function savedAssignableKeys(savedYaml: string | undefined): { roles: Set<string>; nodes: Set<string> } {
   const out = { roles: new Set<string>(), nodes: new Set<string>() }
   if (!savedYaml) return out
-  const parsed = parseWorkflowGraph(savedYaml)
+  // 읽기만 하므로 캐시판을 쓴다 — 같은 초안을 마운트마다 다시 파싱하지 않는다(WP-2812)
+  const parsed = parseWorkflowGraphCached(savedYaml)
   if ('error' in parsed) return out
   for (const r of parsed.graph.roles) out.roles.add(r.key)
   for (const n of parsed.graph.nodes) if (n.assign === 'direct') out.nodes.add(n.key)
