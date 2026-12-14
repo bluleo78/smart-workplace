@@ -674,6 +674,35 @@ describe('제목 검증 오류 안내 (WP-1901)', () => {
     await user.paste('점심')
     await waitFor(() => expect(screen.queryByRole('alert')).toBeNull())
   })
+
+  test('제목 오류 문구를 제목 칸이 aria-describedby 로 가리키고, 제목을 채우면 연결이 풀린다 (WP-2853)', async () => {
+    const { user } = await openNew('')
+    await user.click(screen.getByTestId('calendar-form-submit'))
+    await screen.findByRole('alert')
+    const title = screen.getByTestId('calendar-form-title')
+    expect(title).toHaveAttribute('aria-invalid', 'true')
+    expect(title).toHaveAccessibleDescription('제목을 입력하세요')
+    await user.click(title)
+    await user.paste('점심')
+    await waitFor(() => expect(screen.queryByRole('alert')).toBeNull())
+    expect(title).not.toHaveAttribute('aria-describedby')
+    expect(title).not.toHaveAccessibleDescription()
+  })
+})
+
+describe('장소·설명 오류 안내 연결 (WP-2853)', () => {
+  test('장소·설명 길이 초과 오류 문구를 각 칸이 aria-describedby 로 가리킨다 (WP-2853)', async () => {
+    const { user, requests } = await openNew('긴 글')
+    await user.click(screen.getByTestId('calendar-form-location'))
+    await user.paste('가'.repeat(201))
+    await user.click(screen.getByTestId('calendar-form-description'))
+    await user.paste('나'.repeat(10001))
+    await user.click(screen.getByTestId('calendar-form-submit'))
+    await screen.findByText('장소는 200자 이하여야 합니다')
+    expect(screen.getByTestId('calendar-form-location')).toHaveAccessibleDescription('장소는 200자 이하여야 합니다')
+    expect(screen.getByTestId('calendar-form-description')).toHaveAccessibleDescription('설명은 10000자 이하여야 합니다')
+    expect(requests.posts).toHaveLength(0)
+  })
 })
 
 describe('종일', () => {
@@ -758,6 +787,18 @@ describe('종일', () => {
     await user.click(screen.getByTestId('calendar-form-submit'))
     expect(await screen.findByText('종료일은 시작일보다 앞설 수 없습니다')).toBeInTheDocument()
     expect(requests.posts).toHaveLength(0)
+  })
+
+  // WP-2853 — 순서 오류 문구를 종료 칸이 aria-describedby 로 가리킨다(시작 칸은 오류가 없어 연결이 없다).
+  test('시작·종료 순서 오류 문구를 종료 칸이 aria-describedby 로 가리킨다 (WP-2853)', async () => {
+    const { user } = await openNew('연결')
+    await user.click(screen.getByTestId('calendar-form-allday'))
+    setValue('calendar-form-end', '2026-06-09')
+    await user.click(screen.getByTestId('calendar-form-submit'))
+    await screen.findByText('종료일은 시작일보다 앞설 수 없습니다')
+    const end = screen.getByTestId('calendar-form-end')
+    expect(end).toHaveAccessibleDescription('종료일은 시작일보다 앞설 수 없습니다')
+    expect(screen.getByTestId('calendar-form-start')).not.toHaveAttribute('aria-describedby')
   })
 
   // WP-1090 — 앞선 종료일을 고르면 칸도 그 날로 남고(시작일로 바꿔 보이지 않음), 같은 날로 다시 고르면 오류가 풀려 저장된다.
@@ -896,6 +937,20 @@ describe('반복 입력 → 요청', () => {
     expect(requests.posts).toHaveLength(0)
   })
 
+  test('반복 간격·횟수 오류 문구를 각 칸이 가리킨다 (WP-2853)', async () => {
+    const { user } = await openNew('주간 회의')
+    setValue('calendar-form-start', '2026-06-15T09:00')
+    setValue('calendar-form-end', '2026-06-15T09:30')
+    await pick(user, 'calendar-form-recurrence-freq', '매주')
+    await pick(user, 'calendar-form-recurrence-end', '횟수')
+    setValue('calendar-form-recurrence-interval', '')
+    setValue('calendar-form-recurrence-count', '')
+    await user.click(screen.getByTestId('calendar-form-submit'))
+    await screen.findByText('간격은 1 이상이어야 합니다')
+    expect(screen.getByTestId('calendar-form-recurrence-interval')).toHaveAccessibleDescription('간격은 1 이상이어야 합니다')
+    expect(screen.getByTestId('calendar-form-recurrence-count')).toHaveAccessibleDescription('횟수는 1 이상이어야 합니다')
+  })
+
   // WP-1916 리뷰 후속 — 막혔던 두 칸을 채우면 안내가 사라지고(aria-invalid 풀림) 저장까지 이어진다.
   test('간격·횟수를 채우면 안내가 사라지고 저장 성공까지 이어진다 (WP-1916)', async () => {
     const { user, requests } = await openNew('격주 스프린트')
@@ -937,6 +992,17 @@ describe('반복 입력 → 요청', () => {
     expect(screen.getByTestId('calendar-form-recurrence-until')).toHaveAttribute('aria-invalid', 'true')
     expect(screen.getByTestId('calendar-event-dialog')).toBeInTheDocument()
     expect(requests.posts).toHaveLength(0)
+  })
+
+  test('반복 종료 날짜 오류 문구를 종료 날짜 칸이 가리킨다 (WP-2853)', async () => {
+    const { user } = await openNew('주간 회의')
+    await pick(user, 'calendar-form-recurrence-freq', '매주')
+    await pick(user, 'calendar-form-recurrence-end', '날짜까지')
+    setValue('calendar-form-recurrence-until', '')
+    await user.click(screen.getByTestId('calendar-form-submit'))
+    await screen.findByText('종료 날짜를 입력하세요')
+    const until = screen.getByTestId('calendar-form-recurrence-until')
+    expect(until).toHaveAccessibleDescription('종료 날짜를 입력하세요')
   })
 
   // #114 — 종료 날짜가 시작일보다 이르면 고아 반복이 저장되던 문제.

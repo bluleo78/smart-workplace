@@ -54,6 +54,7 @@ import { useCreateMeetingNote } from '@/hooks/queries/useCreateMeetingNote'
 import { useEventNote, useLinkEventNote, useUnlinkEventNote } from '@/hooks/queries/useEventNote'
 import { useAuth } from '@/hooks/useAuth'
 import { noOtherDialogCovers } from '@/hooks/useDialogFocusRestore'
+import { useFieldHint } from '@/hooks/useFieldHint'
 import { useMountAfterPaint } from '@/hooks/useMountAfterPaint'
 import { apiErrorStatus, isNotFoundOrForbiddenError } from '@/lib/api-error'
 import { editOutlookGuard, hasWritableOutlook, INVITED_CALENDAR_LABEL, isOutlookCalendar, recurrenceCalendarSwitch, worksCalendarId } from '@/lib/calendar'
@@ -338,6 +339,16 @@ export function EventDialog({
     },
   })
 
+  // 오류 문구(FormError)와 그 칸을 잇는다 — 칸이 오류 문구를 aria-describedby 로 가리켜 스크린리더가 이유를 함께 읽는다(WP-2853)
+  const formErrors = form.formState.errors
+  const titleHint = useFieldHint(!!formErrors.title)
+  const startHint = useFieldHint(!!formErrors.start)
+  const endHint = useFieldHint(!!formErrors.end)
+  const intervalHint = useFieldHint(!!formErrors.recurrenceInterval)
+  const untilHint = useFieldHint(!!formErrors.recurrenceUntil)
+  const countHint = useFieldHint(!!formErrors.recurrenceCount)
+  const locationHint = useFieldHint(!!formErrors.location)
+  const descriptionHint = useFieldHint(!!formErrors.description)
   // 화면이 따라 그리는 칸만 구독한다 — form.watch 는 어느 칸이 바뀌어도(제목 한 글자마다) 다이얼로그 전체를 다시 그렸다(WP-801).
   const [watchedCalendarId, color, recurrenceFreq, recurrenceEnd, reminderMinutes, allDay] = useWatch({
     control: form.control,
@@ -689,14 +700,14 @@ export function EventDialog({
                   id="ev-title"
                   data-testid="calendar-form-title"
                   aria-label="제목"
-                  aria-invalid={!!form.formState.errors.title}
+                  {...titleHint.inputProps}
                   placeholder="제목 추가"
                   autoComplete="off"
                   className="h-auto rounded-none border-0 border-b border-border bg-transparent px-0 pt-0.5 pb-2 text-lg font-semibold shadow-none focus-visible:border-ring focus-visible:ring-0 md:text-lg dark:bg-transparent"
                   {...form.register('title')}
                 />
                 {/* 검증 오류는 공용 FormError(role=alert)로 — 화면을 못 보는 사용자도 저장이 막힌 이유를 듣는다(WP-1901). 빈 값이면 아무것도 그리지 않는다 */}
-                <FormError>{form.formState.errors.title?.message}</FormError>
+                <FormError id={titleHint.id}>{form.formState.errors.title?.message}</FormError>
               </div>
 
               {/* 제목 아래 칸 — 첫 페인트 뒤에 붙는다(WP-2544·WP-2799, 위 showFields 주석) */}
@@ -710,12 +721,16 @@ export function EventDialog({
               {/* 시간 — 시작·종료 한 줄(휴대폰은 한 줄씩 전체 폭: 반 폭이면 datetime-local 값이 날짜에서 잘려 시각이 안 보였다 WP-635),
                   그 아래 종일·반복. 반복을 시간 옆에 두는 건 상세 보기(시간 아래 반복 문구)와 같은 자리다. */}
               <EventFormRow icon={Clock}>
-                <EventRangeInputs form={form} allDay={allDay} />
+                <EventRangeInputs
+                  form={form}
+                  allDay={allDay}
+                  errorIds={{ start: startHint.inputProps['aria-describedby'], end: endHint.inputProps['aria-describedby'] }}
+                />
                 {/* 시작·종료 안내도 칸마다 따로 그린다 — 한 줄에서 `??` 로 하나만 고르면 뒤 칸 오류가 앞 칸에 가려진다(반복 칸과 같은 까닭, WP-1916 리뷰 후속). */}
                 {(form.formState.errors.start || form.formState.errors.end) && (
                   <div className="space-y-1">
-                    <FormError>{form.formState.errors.start?.message}</FormError>
-                    <FormError>{form.formState.errors.end?.message}</FormError>
+                    <FormError id={startHint.id}>{form.formState.errors.start?.message}</FormError>
+                    <FormError id={endHint.id}>{form.formState.errors.end?.message}</FormError>
                   </div>
                 )}
 
@@ -831,7 +846,7 @@ export function EventDialog({
                         min={1}
                         data-testid="calendar-form-recurrence-interval"
                         aria-label={`${recurrenceUnitLabel(recurrenceFreq)}마다`}
-                        aria-invalid={!!form.formState.errors.recurrenceInterval}
+                        {...intervalHint.inputProps}
                         className="h-8 w-16 px-2 pointer-coarse:h-11"
                         {...form.register('recurrenceInterval', { valueAsNumber: true })}
                       />
@@ -864,7 +879,7 @@ export function EventDialog({
                           type="date"
                           data-testid="calendar-form-recurrence-until"
                           aria-label="종료 날짜"
-                          aria-invalid={!!form.formState.errors.recurrenceUntil}
+                          {...untilHint.inputProps}
                           className="h-8 w-auto px-2 pointer-coarse:h-11"
                           {...form.register('recurrenceUntil')}
                         />
@@ -878,7 +893,7 @@ export function EventDialog({
                             min={1}
                             data-testid="calendar-form-recurrence-count"
                             aria-label="반복 횟수"
-                            aria-invalid={!!form.formState.errors.recurrenceCount}
+                            {...countHint.inputProps}
                             className="h-8 w-16 px-2 pointer-coarse:h-11"
                             {...form.register('recurrenceCount', { valueAsNumber: true })}
                           />
@@ -892,9 +907,9 @@ export function EventDialog({
                       form.formState.errors.recurrenceUntil ||
                       form.formState.errors.recurrenceCount) && (
                       <div className="space-y-1">
-                        <FormError>{form.formState.errors.recurrenceInterval?.message}</FormError>
-                        <FormError>{form.formState.errors.recurrenceUntil?.message}</FormError>
-                        <FormError>{form.formState.errors.recurrenceCount?.message}</FormError>
+                        <FormError id={intervalHint.id}>{form.formState.errors.recurrenceInterval?.message}</FormError>
+                        <FormError id={untilHint.id}>{form.formState.errors.recurrenceUntil?.message}</FormError>
+                        <FormError id={countHint.id}>{form.formState.errors.recurrenceCount?.message}</FormError>
                       </div>
                     )}
                   </>
@@ -920,12 +935,12 @@ export function EventDialog({
                   id="ev-location"
                   data-testid="calendar-form-location"
                   aria-label="장소"
-                  aria-invalid={!!form.formState.errors.location}
+                  {...locationHint.inputProps}
                   placeholder="장소 추가"
                   className="h-8 px-2.5 pointer-coarse:h-11"
                   {...form.register('location')}
                 />
-                <FormError>{form.formState.errors.location?.message}</FormError>
+                <FormError id={locationHint.id}>{form.formState.errors.location?.message}</FormError>
               </EventFormRow>
 
               {/* 참석자 — 생성 모드: 로컬 선택, 편집 모드: 상세 attendees + 즉시 invite/remove (이슈 #489) */}
@@ -1098,12 +1113,12 @@ export function EventDialog({
                   id="ev-description"
                   data-testid="calendar-form-description"
                   aria-label="설명"
-                  aria-invalid={!!form.formState.errors.description}
+                  {...descriptionHint.inputProps}
                   placeholder="설명 추가"
                   className="field-sizing-content min-h-16 resize-none px-2.5 py-1.5 pointer-coarse:py-2.5"
                   {...form.register('description')}
                 />
-                <FormError>{form.formState.errors.description?.message}</FormError>
+                <FormError id={descriptionHint.id}>{form.formState.errors.description?.message}</FormError>
               </EventFormRow>
 
               {/* 회의록 — 새 일정은 고른 노트를 들고 있다 저장 뒤 잇고, 기존 일정은 연결·해제가 바로 반영된다. 기존 일정은 조회가 끝나야 그린다(「노트 연결」이 번쩍이지 않게).
