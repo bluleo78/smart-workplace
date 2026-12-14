@@ -92,9 +92,10 @@ export function ResizableSidebar({
   useEffect(() => {
     const container = frameRef.current?.parentElement
     if (!container) return
-    const measure = () => setLimit(sidebarMaxFor(container.clientWidth))
-    measure()
-    const observer = new ResizeObserver(measure)
+    // 첫 알림과 이후 크기 변경의 측정값을 재사용해 동기 레이아웃 조회를 피한다.
+    const observer = new ResizeObserver(([entry]) => {
+      if (entry) setLimit(sidebarMaxFor(entry.contentRect.width))
+    })
     observer.observe(container)
     return () => observer.disconnect()
   }, [])

@@ -1,6 +1,6 @@
 // ResizableSidebar 접기(WP-2270)·폭 조절(WP-878) — 접기·펼치기 단추, 앱별 기억, Ctrl+\ 단축키, 손잡이 끌기·키보드·두 번 누르기를 jsdom 에서 판정한다.
-// 40% 상한(틀의 부모 clientWidth)은 jsdom 에서 0 이라 잴 수 없다 — e2e/pages/layout/sidebar-resize.spec.ts 의 좁은 창 테스트가 본다.
-import { cleanup, fireEvent, render, screen } from '@testing-library/react'
+// 실제 좁은 창의 배치는 e2e/pages/layout/sidebar-resize.spec.ts 에서, 관찰값에 따른 접근성 상한은 여기서 검증한다.
+import { act, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { ResizableSidebar } from './ResizableSidebar'
@@ -20,6 +20,7 @@ beforeEach(() => localStorage.clear())
 afterEach(() => {
   localStorage.clear()
   vi.restoreAllMocks()
+  vi.unstubAllGlobals()
   document.body.innerHTML = ''
 })
 
@@ -279,6 +280,45 @@ function dragHandle(dx: number) {
   fireEvent.pointerUp(window, { clientX: 500 + dx, pointerId: 1 })
 }
 
+it('부모 폭의 첫 관찰값과 변경값으로 접근성 상한을 갱신한다', () => {
+  let notifyResize!: (width: number) => void
+  const observe = vi.fn<(target: Element) => void>()
+  const disconnect = vi.fn()
+  // jsdom 은 레이아웃을 계산하지 않으므로 관찰자가 받은 부모의 내용 영역 폭을 직접 전달한다.
+  vi.stubGlobal('ResizeObserver', class implements ResizeObserver {
+    constructor(callback: ResizeObserverCallback) {
+      notifyResize = (width) => {
+        const target = observe.mock.calls[0][0]
+        callback([{ target, contentRect: new DOMRectReadOnly(0, 0, width, 0) } as ResizeObserverEntry], this)
+      }
+    }
+
+    observe = observe
+    disconnect = disconnect
+    unobserve = vi.fn()
+  })
+  const clientWidth = vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(2000)
+  const { container, unmount } = renderSidebar()
+
+  expect(clientWidth).not.toHaveBeenCalled()
+  expect(observe).toHaveBeenCalledWith(container)
+
+  act(() => {
+    notifyResize(800)
+  })
+  expect(handle().getAttribute('aria-valuemax')).toBe('320')
+
+  act(() => {
+    notifyResize(300)
+  })
+  expect(handle().getAttribute('aria-valuemax')).toBe('180')
+  expect(handle().getAttribute('aria-valuenow')).toBe('180')
+  expect(clientWidth).not.toHaveBeenCalled()
+
+  unmount()
+  expect(disconnect).toHaveBeenCalledOnce()
+})
+
 describe('ResizableSidebar 폭 조절', () => {
   // 다섯 테스트 공통 — 폭을 재는 스텁을 깔고 contacts 틀을 띄운다.
   beforeEach(() => {
@@ -315,11 +355,7 @@ describe('ResizableSidebar 폭 조절', () => {
 
   it('←→ 로 한 칸(16px)씩, Home·End 로 최소·최대 폭으로 바꾸고 저장한다', () => {
     vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(2000)
-    // 상한은 마운트 때 부모 폭으로 잡히므로 스텁 뒤에 틀을 다시 띄운다(beforeEach 가 띄운 것은 치운다).
-    cleanup()
-    renderSidebar('contacts')
     // 손잡이는 키보드로 닿는 separator 다 — 접근 이름과 tab 정지 여부를 함께 본다.
-    // 부모 폭은 jsdom 에서 0 이라 상한(limit)이 최소로 눌린다 — 넓은 앱 영역으로 스텁해 aria-valuenow 가 실제 폭을 따라가게 한다.
     const sep = screen.getByRole('separator', { name: '목록 폭 조절' })
     expect(sep).toBe(handle())
     expect(sep.getAttribute('tabindex')).toBe('0')
