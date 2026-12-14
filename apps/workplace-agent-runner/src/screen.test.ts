@@ -291,6 +291,54 @@ describe('openScreen', () => {
     socket.remoteClose();
   });
 
+  it('reselectingTheSameWindowKeepsTheSelectedPane', async () => {
+    // 리뷰 후속 — 같은 창을 다시 고른 것은 창을 바꾼 것이 아니라 칸 기억을 두고, 다시 붙을 때 --pane 으로 넘긴다
+    const exec = new FakeExec();
+    exec.panesOut = '%1\tWP\t1\n%2\tWD\t0\n';
+    const { socket } = await open(exec);
+    socket.text({ type: 'window', index: 0 });
+    socket.text({ type: 'pane', id: '%2' });
+    socket.text({ type: 'window', index: 0 });
+    await new Promise((r) => setTimeout(r, 0));
+    socket.text({ type: 'input', enabled: true });
+    await new Promise((r) => setTimeout(r, 10));
+    expect(exec.attaches()[1].command).toEqual([AGENT_SCREEN, 'attach', 's-1-2', '--input', '--window', '0', '--pane', '%2']);
+    socket.remoteClose();
+  });
+
+  it('paneChosenWhileReattachingIsAppliedAfterAttach', async () => {
+    // 리뷰 후속 — 다시 붙는 중(exec 를 여는 중)에 고른 칸은 아직 없는 보기 세션에 걸지 않고, 붙은 뒤 새 보기 세션에 건다
+    class SlowExec extends FakeExec {
+      pending: (() => void)[] = [];
+      async run(opts: Parameters<FakeExec['run']>[0]): Promise<ExecHandle> {
+        if (opts.command[1] === 'attach' && this.runs.some((r) => r.command[1] === 'attach')) {
+          await new Promise<void>((r) => this.pending.push(r));
+        }
+        return super.run(opts);
+      }
+    }
+    const exec = new SlowExec();
+    exec.panesOut = '%1\tWP\t1\n%2\tWD\t0\n';
+    const { socket } = await open(exec);
+    const paneRuns = () => exec.runs.filter((r) => r.command[1] === 'pane').map((r) => r.command);
+    socket.text({ type: 'pane', id: '%1' });
+    await new Promise((r) => setTimeout(r, 0));
+    socket.text({ type: 'input', enabled: true });
+    socket.text({ type: 'pane', id: '%2' });
+    await new Promise((r) => setTimeout(r, 0));
+    // 붙는 중이라 아직 pane 을 돌리지 않는다(처음 고른 %1 한 번뿐)
+    expect(paneRuns()).toEqual([[AGENT_SCREEN, 'pane', 's-1-1', '%1']]);
+    exec.pending.forEach((r) => r());
+    await new Promise((r) => setTimeout(r, 10));
+    // attach 는 붙기 시작할 때의 칸(%1)을 --pane 으로 받았고, 붙은 뒤 새로 고른 %2 를 새 보기 세션에 건다
+    expect(exec.attaches()[1].command).toEqual([AGENT_SCREEN, 'attach', 's-1-2', '--input', '--pane', '%1']);
+    expect(paneRuns()).toEqual([
+      [AGENT_SCREEN, 'pane', 's-1-1', '%1'],
+      [AGENT_SCREEN, 'pane', 's-1-2', '%2'],
+    ]);
+    socket.remoteClose();
+  });
+
   it('periodicPollSendsPanesOnlyWhenChanged', async () => {
     const socket = new FakeSocket();
     const exec = new FakeExec();

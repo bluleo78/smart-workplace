@@ -223,6 +223,49 @@ test('leave: 닫는 중 신호가 또 와도 정리를 끝까지 해 확대를 �
   assert.ok(await waitFor(() => prev(f) === ''), '@gw_view_prev 가 남았다');
 });
 
+test('leave: 다른 관리자가 다른 창을 보고 있어도 내가 확대하고 떠난 창은 되돌린다', async (t) => {
+  const f = fixture(t);
+  const [p0, p1] = splitWp(f);
+  const a = attach(f, ['s-12']);
+  const b = attach(f, ['s-13', '--window', '1']);
+  t.after(() => { a.kill(); b.kill(); });
+  await waitFor(() => f.tmux('list-clients').stdout.trim().split('\n').filter(Boolean).length === 2);
+  assert.equal(f.run('pane', 's-12', p1).status, 0);
+  assert.equal(zoomed(f), `1 ${p1}`);
+  // s-13 은 창 1 을 보고 있으니 s-12 가 나가면 아무도 보지 않는 창 0 의 확대를 푼다
+  a.kill('SIGHUP');
+  assert.ok(await waitFor(() => zoomed(f) === `0 ${p0}`), '다른 창을 보는 관리자가 있다고 확대가 남았다');
+  assert.equal(prev(f), '');
+});
+
+test('pane: 보기 세션이 아직 없으면(다시 붙는 중) 생길 때까지 잠깐 기다렸다 확대한다', async (t) => {
+  const f = fixture(t);
+  const [, p1] = splitWp(f);
+  const r = spawn(screen, ['pane', 's-14', p1], { env: f.env, stdio: 'ignore' });
+  const done = new Promise((res) => r.on('exit', res));
+  await sleep(500);
+  f.tmux('new-session', '-d', '-t', '=kodi_dev', '-s', 'gw-view-s-14');
+  assert.equal(await done, 0);
+  assert.equal(zoomed(f), `1 ${p1}`);
+});
+
+test('pane: 확대 잠금을 다른 정리가 쥐고 있으면 풀릴 때까지 기다린다', { skip: spawnSync('sh', ['-c', 'command -v flock']).status !== 0 && 'flock 없음' }, async (t) => {
+  const f = fixture(t);
+  const [, p1] = splitWp(f);
+  f.tmux('new-session', '-d', '-t', '=kodi_dev', '-s', 'gw-view-s-15');
+  const tmp = mkdtempSync(join(tmpdir(), 'gw-lock-'));
+  const env = { ...f.env, TMPDIR: tmp };
+  // leave 가 확대를 푸는 중인 것처럼 같은 잠금 파일을 1초 쥔다
+  const holder = spawn('flock', ['-x', join(tmp, 'gw-screen-kodi_dev.lock'), 'sleep', '1'], { stdio: 'ignore' });
+  t.after(() => holder.kill());
+  await sleep(200);
+  const started = Date.now();
+  const r = spawnSync(screen, ['pane', 's-15', p1], { env, encoding: 'utf8' });
+  assert.equal(r.status, 0, r.stderr);
+  assert.ok(Date.now() - started >= 500, '잠금을 기다리지 않았다');
+  assert.equal(zoomed(f), `1 ${p1}`);
+});
+
 test('pane: 칸 하나인 창은 확대하지 않고 0', async (t) => {
   const f = fixture(t);
   const p = attach(f, ['s-3']);
