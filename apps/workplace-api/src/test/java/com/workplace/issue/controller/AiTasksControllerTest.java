@@ -17,6 +17,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 
 import com.workplace.global.security.JwtTokenProvider;
+import com.workplace.issue.dto.AgentWorkState;
 import com.workplace.issue.repository.IssueRepository;
 import com.workplace.issue.support.IssueSeeds;
 import com.workplace.project.dto.CreateProjectRequest;
@@ -667,24 +668,43 @@ class AiTasksControllerTest extends IntegrationTestBase {
     assertThat(titles(getJson("/api/v1/me/ai-tasks"))).containsExactlyInAnyOrder("a", "b");
   }
 
-  /** WP-396: 작업 기록(agent_work)이 하나도 없는 AI 담당 이슈는 미완료에도 완료에도 나오지 않는다 — 열린 이슈든 닫힌 이슈든. */
+  /** WP-2817: 열린 AI 담당 이슈는 착수 전에도 미완료 목록에 나오지만 작업 상태별 목록과 건수에는 들지 않는다. */
   @Test
-  void 작업기록이_없는_AI담당_이슈는_미완료에도_완료에도_없다() throws Exception {
+  void 작업기록이_없는_AI담당_이슈는_열려있으면_미완료에_나온다() throws Exception {
     long open = issue("open-no-record", me);
     assign(open, agent);
+    assign(issue("others-open-no-record", other), agent);
     long closed = issue("closed-no-record", me);
     assign(closed, agent);
     setStatus(closed, "DONE");
+    issue("unassigned-no-record", me);
+    var inaccessible =
+        projectService.create(other, new CreateProjectRequest(uniqueKey("PV"), "P-priv", "x"));
+    assign(issueIn(inaccessible.id(), "inaccessible-no-record", me), agent);
+
+    assertThat(titles(getJson("/api/v1/me/ai-tasks?scope=ALL")))
+        .containsExactlyInAnyOrder("open-no-record", "others-open-no-record");
+    assertThat(titles(getJson("/api/v1/me/ai-tasks"))).containsExactly("open-no-record");
+    String activeStates = String.join(",", AgentWorkState.ACTIVE);
+    assertThat(titles(getJson("/api/v1/me/ai-tasks?scope=ALL&agentState=" + activeStates)))
+        .isEmpty();
+    assertThat(titles(getJson("/api/v1/me/ai-tasks?scope=ALL&agentState=ACTION_REQUIRED")))
+        .isEmpty();
+    assertThat(titles(getJson("/api/v1/me/ai-tasks?scope=ALL&agentState=" + DONE_STATES)))
+        .isEmpty();
+    assertThat(counts("/api/v1/me/ai-tasks/counts")).isEqualTo(counts(1, 0, 0, 0, 0, 0));
+    assertThat(counts("/api/v1/me/ai-tasks/counts?scope=ALL")).isEqualTo(counts(2, 0, 0, 0, 0, 0));
+
+    // 착수한 이슈는 기본 목록과 해당 작업 상태에서 각각 한 번만 센다.
     long live = issue("live", me);
     assign(live, agent);
     work(live, agent, "WORKING");
 
-    assertThat(titles(getJson("/api/v1/me/ai-tasks?scope=ALL"))).containsExactly("live");
-    assertThat(titles(getJson("/api/v1/me/ai-tasks?scope=ALL&agentState=" + DONE_STATES)))
-        .isEmpty();
-    assertThat(counts("/api/v1/me/ai-tasks/counts?scope=ALL"))
-        .containsEntry("all", 1)
-        .containsEntry("done", 0);
+    assertThat(titles(getJson("/api/v1/me/ai-tasks?scope=ALL")))
+        .containsExactlyInAnyOrder("open-no-record", "others-open-no-record", "live");
+    assertThat(titles(getJson("/api/v1/me/ai-tasks?scope=ALL&agentState=WORKING")))
+        .containsExactly("live");
+    assertThat(counts("/api/v1/me/ai-tasks/counts?scope=ALL")).isEqualTo(counts(3, 0, 0, 0, 1, 0));
   }
 
   @Test
@@ -759,7 +779,7 @@ class AiTasksControllerTest extends IntegrationTestBase {
   /** 급한 순 — 답변 필요·검토 필요·막힘·작업 중·대기 중(WP-1024)·다음 회차 대기·일시 중지. */
   @Test
   void sortsByUrgency_inputReviewBlockedWorkingWaitingScheduledPaused() throws Exception {
-    // 일부러 급한 순과 다른 순서로 만든다. 작업 기록 없는 AI 담당 이슈(none)는 목록 밖(WP-396).
+    // 일부러 급한 순과 다른 순서로 만든다. 작업 기록 없는 AI 담당 이슈(none)는 맨 뒤에 온다(WP-2817).
     long none = issue("none", me);
     assign(none, agent);
     work(issue("paused", other), me, "PAUSED");
@@ -776,7 +796,14 @@ class AiTasksControllerTest extends IntegrationTestBase {
         it -> states.add(it.has("agentWork") ? it.at("/agentWork/0/state").asString() : null));
     assertThat(states)
         .containsExactly(
-            "INPUT_REQUIRED", "REVIEW", "BLOCKED", "WORKING", "WAITING", "SCHEDULED", "PAUSED");
+            "INPUT_REQUIRED",
+            "REVIEW",
+            "BLOCKED",
+            "WORKING",
+            "WAITING",
+            "SCHEDULED",
+            "PAUSED",
+            null);
   }
 
   /** WP-1024: 대기 중 칩 — 건수에 잡히고 agentState=WAITING 으로 목록이 걸러진다(미완료에도 포함, 다음 회차 대기와 따로 센다). */
