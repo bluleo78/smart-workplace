@@ -14,6 +14,7 @@ import {
   AgentToolChip,
 } from '@/components/ai/agentWork/AgentWorkBits'
 import { relTime } from '@/components/ai/relTime'
+import { AgentWorkRowMenu } from '@/components/issue/agentWork/AgentWorkRowMenu'
 import { ProjectRunHead } from '@/components/issue/ProjectRunHead'
 import { RecurrenceMarker } from '@/components/issue/recurrence/RecurrenceMarker'
 import { ChildProgress } from '@/components/issues/ChildProgress'
@@ -43,11 +44,11 @@ const DASH = <span className="text-muted-foreground">—</span>
 
 /*
  * 좁은 폭 접기(WP-917) — 표 래퍼(@container/ai) 폭으로 판정한다(사이드바 펼침·접힘에 따라 같은 화면 폭에서도 표 폭이 달라서).
- * 제목 외 고정 칸 합은 45.25rem — 제목 칸 15rem 을 지키려면 60.25rem 미만에서 에이전트 유형(7rem)을 먼저 숨기고,
+ * 제목 외 고정 칸 합은 45.25rem(WP-2834: 마지막 보고 칸을 「무소식 아이콘 + 23시간 전 + ⋯」 한 줄 몫 6.5rem 으로 넓힌 2rem 은 담당자 3rem·최근 보고 1rem 감소로 상쇄 — 임계값 불변) — 제목 칸 15rem 을 지키려면 60.25rem 미만에서 에이전트 유형(7rem)을 먼저 숨기고,
  * 53.25rem 미만에서 진행률(5rem)을 숨겨 AI 진행 배지에 합친다. th·td(에픽 머리 줄의 빈 칸 포함)가 같은 클래스를 써야 칸이 밀리지 않는다.
- * 최근 보고를 넓히는 기준(11rem → 16rem)도 화면 폭이 아니라 표 폭 65.25rem(= 60.25 + 5)이다 — 앱 레일을 펼친 1440 화면에서도 제목 15rem 이 남게.
+ * 최근 보고를 넓히는 기준(10rem → 15rem)도 화면 폭이 아니라 표 폭 65.25rem(= 60.25 + 5)이다 — 앱 레일을 펼친 1440 화면에서도 제목 15rem 이 남게.
  * 3단계 — 진행률을 합친 단계의 고정 칸은 34.75rem(AI 진행이 합친 배지 몫 7.25rem 으로 넓어짐)이라 49.75rem(= 34.75 + 15) 미만에서는
- * 최근 보고를 11rem → 5.5rem 으로 줄인다(한 줄 말줄임 + title 툴팁). 그때 고정 칸 29.25rem — 1024 기본 배치(표 712px = 44.5rem)에서 제목 15.25rem.
+ * 최근 보고를 10rem → 4.5rem 으로 줄인다(한 줄 말줄임 + title 툴팁). 그때 고정 칸 29.25rem — 1024 기본 배치(표 712px = 44.5rem)에서 제목 15.25rem.
  */
 const TOOL_COL_CLASS = 'hidden @min-[60.25rem]/ai:table-cell'
 const PROGRESS_COL_CLASS = 'hidden @min-[53.25rem]/ai:table-cell'
@@ -120,7 +121,7 @@ function AiCells({ it, tid }: { it: IssueResponse | null; tid: string }) {
           </>
         ) : DASH}
       </td>
-      {/* overflow-hidden — 3단계(5.5rem)에서 줄지 않는 예정 라벨이 옆 칸으로 넘치지 않게 자른다(전체는 각 title 툴팁). */}
+      {/* overflow-hidden — 3단계(4.5rem)에서 줄지 않는 예정 라벨이 옆 칸으로 넘치지 않게 자른다(전체는 각 title 툴팁). */}
       <td className="overflow-hidden pr-4">
         {/* 다음 회차 대기 — 예정 라벨을 최근 보고 앞에 두고 보고는 남는 폭에서 말줄임(한 줄). */}
         <div className="flex min-w-0 items-center gap-1.5">
@@ -135,13 +136,19 @@ function AiCells({ it, tid }: { it: IssueResponse | null; tid: string }) {
       <td className={PROGRESS_COL_CLASS}>{w ? <AgentProgress w={w} data-testid={`${tid}-progress`} /> : DASH}</td>
       <td className="pr-2"><AiTaskAssignee issue={it} work={w} testId={`${tid}-assignee`} /></td>
       <td className={TOOL_COL_CLASS}>{w?.tool ? <AgentToolChip tool={w.tool} className="max-w-full" data-testid={`${tid}-tool`} /> : DASH}</td>
-      {/* 가족 머리 행은 하위까지 본 가장 최근 보고 시각·정체 여부로 보인다(WP-1800). */}
+      {/* 가족 머리 행은 하위까지 본 가장 최근 보고 시각·정체 여부로 보인다(WP-1800).
+          행 ⋯ 메뉴(WP-2834)는 칸을 더하지 않고(헤더 수·e2e 열 수 유지) 이 마지막 칸 오른쪽 끝에 한 줄 flex 로 놓는다 — 줄어들지 않고 보고 시각만 줄어든다. */}
       <td>
-        {lastAt ? (
-          <span className="text-xs text-muted-foreground" title={`마지막 보고 ${relTime(lastAt)}`} data-testid={`${tid}-last`}>
-            {relTime(lastAt)}
-          </span>
-        ) : w && w.state !== 'SUBMITTED' ? <AgentLastReport w={familyLastReport(it, w)} data-testid={`${tid}-last`} /> : DASH}
+        <div className="flex min-w-0 items-center justify-between gap-1.5">
+          <div className="min-w-0">
+            {lastAt ? (
+              <span className="whitespace-nowrap text-xs text-muted-foreground" title={`마지막 보고 ${relTime(lastAt)}`} data-testid={`${tid}-last`}>
+                {relTime(lastAt)}
+              </span>
+            ) : w && w.state !== 'SUBMITTED' ? <AgentLastReport w={familyLastReport(it, w)} className="whitespace-nowrap" data-testid={`${tid}-last`} /> : DASH}
+          </div>
+          <AgentWorkRowMenu issue={it} testId={tid} />
+        </div>
       </td>
     </>
   )
@@ -248,12 +255,12 @@ export function AiTasksTable({ items, done = false, resetKey = '' }: { items: Is
             {/* 진행률을 배지에 합치는 좁은 폭에서는 「검토 필요 100%」가 다음 칸을 덮지 않게 92px → 7.25rem 으로 넓힌다. */}
             <th className={cn(LIST_HEAD_CELL_CLASS, 'w-[7.25rem] @min-[53.25rem]/ai:w-[92px]')}>AI 진행</th>
             {/* 묶음 들여쓰기·부모 칩이 들어오는 제목 칸에 폭을 더 준다 — 최근 보고는 고정 폭(말줄임 + title 툴팁).
-                표 49.75rem 미만 5.5rem(3단계) · 기본 11rem · 65.25rem 이상은 예정 라벨 몫만큼 16rem. */}
-            <th className={cn(LIST_HEAD_CELL_CLASS, 'w-[5.5rem] @min-[49.75rem]/ai:w-44 @min-[65.25rem]/ai:w-64')}>최근 보고</th>
+                표 49.75rem 미만 4.5rem(3단계) · 기본 10rem · 65.25rem 이상은 예정 라벨 몫만큼 15rem. */}
+            <th className={cn(LIST_HEAD_CELL_CLASS, 'w-[4.5rem] @min-[49.75rem]/ai:w-40 @min-[65.25rem]/ai:w-60')}>최근 보고</th>
             <th className={cn(LIST_HEAD_CELL_CLASS, 'w-20', PROGRESS_COL_CLASS)}>진행률</th>
-            <th className={cn(LIST_HEAD_CELL_CLASS, 'w-16')}>담당자</th>
+            <th className={cn(LIST_HEAD_CELL_CLASS, 'w-12')}>담당자</th>
             <th className={cn(LIST_HEAD_CELL_CLASS, 'w-28', TOOL_COL_CLASS)}>에이전트 유형</th>
-            <th className={cn(LIST_HEAD_CELL_CLASS, 'w-[72px]')}>{done ? '종료' : '마지막 보고'}</th>
+            <th className={cn(LIST_HEAD_CELL_CLASS, 'w-[6.5rem]')}>{done ? '종료' : '마지막 보고'}</th>
           </tr>
         </thead>
         {/* 구간 key 는 키 + 첫 행 id — 같은 프로젝트가 떨어져 두 번 나와도(이론상) 중복되지 않게. */}

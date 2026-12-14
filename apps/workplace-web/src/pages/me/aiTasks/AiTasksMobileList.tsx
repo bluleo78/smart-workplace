@@ -15,6 +15,7 @@ import {
   AgentToolChip,
 } from '@/components/ai/agentWork/AgentWorkBits'
 import { relTime } from '@/components/ai/relTime'
+import { AgentWorkRowMenu } from '@/components/issue/agentWork/AgentWorkRowMenu'
 import { ProjectRunHead } from '@/components/issue/ProjectRunHead'
 import { RecurrenceMarker } from '@/components/issue/recurrence/RecurrenceMarker'
 import { IssueStatusIcon } from '@/components/issues/IssueStatusIcon'
@@ -86,6 +87,8 @@ function MobileRow({ it, depth = 1, showParent = false }: { it: IssueResponse; d
               )}
             </div>
             <AiTaskAssignee issue={it} work={w} />
+            {/* 행 ⋯ 메뉴(WP-2834) — 담당자 뒤 줄 끝. 줄어들지 않는다. */}
+            <AgentWorkRowMenu issue={it} testId={tid} />
           </div>
           {note && (
             <p className="mt-1 truncate text-xs text-muted-foreground" title={note} data-testid={`${tid}-note`}>
@@ -107,7 +110,11 @@ function MobileGroupHead({ tid, head, children }: { tid: string; head: IssueResp
   const { note, lastAt } = head ? reportLine(head) : { note: undefined, lastAt: undefined }
   return (
     <li className="border-b bg-muted/40 px-1 py-2" data-testid={tid}>
-      <div className="flex min-h-7 min-w-0 items-center gap-1.5">{children}</div>
+      <div className="flex min-h-7 min-w-0 items-center gap-1.5">
+        {children}
+        {/* 에픽 자신의 AI 작업이 있는 머리(head 있음)만 ⋯ 메뉴(WP-2834) — 상태·무소식·마지막 보고를 보이는 만큼 끊긴 기록도 여기서 정리한다. 「에픽 없음」 묶음(head 없음)은 제외. */}
+        {head && <AgentWorkRowMenu issue={head} testId={`ai-row-${head.id}`} />}
+      </div>
       {head && state && (
         <div className="mt-1 flex min-w-0 items-center gap-1.5 pl-[22px] text-xs text-muted-foreground" data-testid={`${tid}-meta`}>
           {/* 묶음 머리에는 AgentLastReport 칸이 없어 무소식 경고가 여기뿐이다(WP-2689) — 표·행과 같은 가족 기준(familyLastReport)으로 넘긴다. */}

@@ -1,5 +1,5 @@
 // WP-2636 AI 위임 상자 데스크톱 화면 테스트 — 한 파일 = 뷰포트 하나라 모바일은 별도 파일이다.
-import { screen, within } from '@testing-library/react'
+import { screen, waitFor, within } from '@testing-library/react'
 import { http, HttpResponse } from 'msw'
 import { describe, expect, it } from 'vitest'
 
@@ -44,7 +44,7 @@ describe('AiDelegationBox', () => {
   it('기본은 펼침 — 머리 button 은 aria-expanded, 정렬은 사람이 할 일 먼저', () => {
     renderScreen(<AiDelegationBox projectKey={KEY} items={items} />)
     expect(screen.getByTestId('ai-box-head')).toHaveAttribute('aria-expanded', 'true')
-    const rows = screen.getAllByTestId(/^ai-box-row-/)
+    const rows = screen.getAllByTestId(/^ai-box-row-\d+$/)
     expect(rows.map((r) => r.getAttribute('data-testid'))).toEqual(['ai-box-row-2', 'ai-box-row-1'])
     expect(screen.getByTestId('ai-box-count')).toHaveTextContent('2')
   })
@@ -161,5 +161,98 @@ describe('PersonalChecklistView 상자 쿼리', () => {
     })
     expect(await screen.findByTestId('ai-box-error')).toBeInTheDocument()
     expect(await screen.findByTestId('personal-task-row-9')).toBeInTheDocument()
+  })
+})
+
+// 행 ⋯ 메뉴(WP-2834) — 행 전체가 button(?task) 또는 Link(cardTo)라 ⋯ 는 형제로 놓이고, 누른다고 행이 열리거나 이동하면 안 된다.
+describe('AiDelegationBox 행 ⋯ 메뉴(WP-2834)', () => {
+  const BASE = `/api/v1/projects/${KEY}/issues`
+  const stuck = (n: number): IssueResponse =>
+    createIssue({
+      projectKey: KEY, number: n, id: n, title: `위임 작업 ${n}`, status: 'IN_PROGRESS', assignees: [agentWorker],
+      agentWork: [createAgentWork({ state: 'WORKING', stale: true, viewerCanCancel: true })],
+    })
+  const cancelUrl = (n: number) => `/api/v1/projects/${KEY}/issues/${n}/agent-work/9/cancel`
+
+  it('행마다 ⋯ 가 있고, 정리 불가 행에는 「작업 기록 정리…」가 없다', async () => {
+    const { user } = renderScreen(<AiDelegationBox projectKey={KEY} items={[stuck(1), delegated(2)]} />)
+    expect(screen.getByTestId('ai-box-row-1-more')).toBeInTheDocument()
+    expect(screen.getByTestId('ai-box-row-2-more')).toBeInTheDocument()
+    await user.click(screen.getByTestId('ai-box-row-2-more'))
+    await screen.findByTestId('ai-box-row-2-menu')
+    expect(screen.queryByTestId('ai-box-row-2-cancel-9')).not.toBeInTheDocument()
+  })
+
+  it('⋯ 는 행 button 의 자식이 아닌 형제다(button 안에 button 을 넣지 않는다)', () => {
+    renderScreen(<AiDelegationBox projectKey={KEY} items={[stuck(1)]} />)
+    const row = screen.getByTestId('ai-box-row-1')
+    expect(row.contains(screen.getByTestId('ai-box-row-1-more'))).toBe(false)
+  })
+
+  it('⋯·「작업 기록 정리…」·확인 창 「닫기」를 눌러도 ?task 가 바뀌지 않는다(상세가 열리지 않는다)', async () => {
+    const { user, location } = renderScreen(<AiDelegationBox projectKey={KEY} items={[stuck(1)]} />, { path: `/projects/${KEY}` })
+    await user.click(screen.getByTestId('ai-box-row-1-more'))
+    expect(location()).not.toContain('task=')
+    await user.click(await screen.findByTestId('ai-box-row-1-cancel-9'))
+    expect(location()).not.toContain('task=')
+    await user.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: '닫기' }))
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument())
+    expect(location()).not.toContain('task=')
+    expect(screen.getByTestId('ai-box-row-1')).toHaveAttribute('aria-expanded', 'false')
+  })
+
+  it('cardTo 가 있는(링크 행) 상자에서도 ⋯ 클릭이 이동하지 않는다', async () => {
+    const { user, location } = renderScreen(
+      <AiDelegationBox projectKey={KEY} items={[stuck(1)]} cardTo={(i) => `/projects/${KEY}/issues/${i.number}`} />,
+      { path: `/projects/${KEY}` },
+    )
+    await user.click(screen.getByTestId('ai-box-row-1-more'))
+    await user.click(await screen.findByTestId('ai-box-row-1-cancel-9'))
+    await user.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: '닫기' }))
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument())
+    expect(location()).toBe(`/projects/${KEY}`)
+  })
+
+  it('정리하면 상자를 다시 읽어 행이 빠진다', async () => {
+    let calls = 0
+    const posted: string[] = []
+    const { user } = renderScreen(
+      <PersonalChecklistView projectKey={KEY} filters={parseFilters(new URLSearchParams())} groupBy={null} scrollRoot={null} onCreate={() => {}} />,
+      {
+        handlers: [
+          http.get(BASE, ({ request }) => {
+            if (new URL(request.url).searchParams.get('aiDelegation') !== 'only') return HttpResponse.json(createIssueSearchResponse([]))
+            calls += 1
+            return HttpResponse.json(createIssueSearchResponse(calls === 1 ? [stuck(1), delegated(2)] : [delegated(2)]))
+          }),
+          http.post(cancelUrl(1), () => (posted.push('post'), HttpResponse.json({ canceled: true }))),
+        ],
+      },
+    )
+    await screen.findByTestId('ai-box-row-1')
+    await user.click(screen.getByTestId('ai-box-row-1-more'))
+    await user.click(await screen.findByTestId('ai-box-row-1-cancel-9'))
+    await user.click(within(await screen.findByRole('alertdialog')).getByTestId('agent-work-9-cancel-confirm'))
+    await waitFor(() => expect(posted).toEqual(['post']))
+    await waitFor(() => expect(screen.queryByTestId('ai-box-row-1')).not.toBeInTheDocument())
+    expect(screen.getByTestId('ai-box-row-2')).toBeInTheDocument()
+  })
+
+  it('strip 변형(보드 띠 카드)에서도 ⋯ 가 있고 Link 행의 형제이며 이동하지 않는다', async () => {
+    const { user, location } = renderScreen(
+      <AiDelegationBox projectKey={KEY} items={[stuck(1)]} variant="strip" cardTo={(i) => `/projects/${KEY}/issues/${i.number}`} />,
+      { path: `/projects/${KEY}` },
+    )
+    const row = screen.getByTestId('ai-box-row-1')
+    const more = screen.getByTestId('ai-box-row-1-more')
+    expect(row.tagName).toBe('A')
+    expect(row.contains(more)).toBe(false)
+    // 카드 래퍼가 행과 ⋯ 를 함께 감싼다.
+    expect(row.parentElement).toContainElement(more)
+    await user.click(more)
+    await user.click(await screen.findByTestId('ai-box-row-1-cancel-9'))
+    await user.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: '닫기' }))
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument())
+    expect(location()).toBe(`/projects/${KEY}`)
   })
 })

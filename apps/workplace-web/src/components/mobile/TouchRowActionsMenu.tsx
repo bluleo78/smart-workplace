@@ -4,7 +4,7 @@
 // 이 컴포넌트는 폭에 따라 시트/드롭다운으로 분기만 한다 — 호출 측이 터치(coarse·모바일 폭)일 때만 렌더하고,
 // 마우스 데스크톱은 기존 hover 아이콘을 그대로 그린다.
 import { MoreHorizontal } from 'lucide-react'
-import { type SyntheticEvent, useState } from 'react'
+import { useState } from 'react'
 
 import { ActionMenuItems } from '@/components/ActionMenuItems'
 import { MobileActionSheet, type MobileSheetAction } from '@/components/mobile/MobileActionSheet'
@@ -14,6 +14,7 @@ import {
   DropdownMenuTrigger,
 } from '@/components/overlay/dropdown-menu'
 import { useIsMobile } from '@/hooks/useIsMobile'
+import { stop } from '@/lib/stopPropagation'
 import { cn } from '@/lib/utils'
 
 interface Props {
@@ -36,8 +37,6 @@ interface Props {
    */
   isolateEvents?: boolean
 }
-
-const stop = (e: SyntheticEvent) => e.stopPropagation()
 
 /**
  * 44px 터치 행 트리거 공용 클래스 — 이 메뉴와, 공유 시트를 따로 여는 휴대폰 행 ⋮(DrivePage)가 같은 모양을 쓴다.

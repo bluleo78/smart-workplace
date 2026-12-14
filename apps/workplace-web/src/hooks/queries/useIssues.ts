@@ -68,7 +68,7 @@ export function useCreateIssue(projectKey: string) {
 }
 
 // 끊긴 AI 작업 기록 정리(WP-2690) — 성공·409(방금 새 보고가 와서 정리 안 됨)·404(이미 정리됐거나 사라짐) 모두 칸이 낡았으니
-// 상세와 AI 위임 작업 목록을 다시 받는다. 409 는 안내 토스트, 그 밖의 실패(404 포함)는 서버 문구의 일반 오류 토스트.
+// 상세·AI 위임 작업 목록·프로젝트 이슈 목록을 다시 받는다. 409 는 안내 토스트, 그 밖의 실패(404 포함)는 서버 문구의 일반 오류 토스트.
 export function useCancelAgentWork(projectKey: string, number: number) {
   const qc = useQueryClient();
   return useMutation({
@@ -80,6 +80,8 @@ export function useCancelAgentWork(projectKey: string, number: number) {
     onSettled: () => {
       qc.invalidateQueries({ queryKey: issueKeys.detail(projectKey, number) });
       qc.invalidateQueries({ queryKey: ['ai-tasks'] });
+      // 프로젝트 이슈 목록 행의 「AI 진행」·정리 가능 표시도 낡았다(WP-2834).
+      qc.invalidateQueries({ queryKey: issueKeys.search(projectKey) });
     },
   });
 }

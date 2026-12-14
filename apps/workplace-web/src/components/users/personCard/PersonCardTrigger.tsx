@@ -4,17 +4,17 @@
 //    처리기 차례로 합쳐 부르므로(Slot mergeProps) 여기서 전파를 막아도 Tab 순환은 그대로다. 카드 안쪽(PersonCardBody)에서 막으면 FocusScope 가 못 받는다.
 //  - 카드 안 pointerup 도 막는다 — 이슈 챗 행의 터치 툴바 드러내기(useToolbarReveal 의 onPointerUp)가 카드 탭에 반응하지 않게.
 //    pointerdown 은 막지 않는다 — React 의 전파 막기는 document 까지 막아, Radix DismissableLayer 가 「안쪽 누름」 표식을 못 지워 다음 바깥 누르기가 무시된다.
-import { type ReactNode, type SyntheticEvent, useRef, useState } from 'react'
+import { type ReactNode, useRef, useState } from 'react'
 
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/overlay/popover'
 import { Sheet, SheetContent, SheetDescription, SheetTitle } from '@/components/ui/sheet'
 import { useIsMobile } from '@/hooks/useIsMobile'
+import { stop } from '@/lib/stopPropagation'
 import { cn } from '@/lib/utils'
 
 import { PersonCardBody } from './PersonCardBody'
 import type { PersonRef } from './usePersonCard'
 
-const stop = (e: SyntheticEvent) => e.stopPropagation()
 // 카드 틀(팝오버·시트 공통)이 막는 이벤트 — 포털 안 클릭·키·pointerup·우클릭이 React 조상으로 올라가지 않게.
 // 우클릭(onContextMenu)은 메시지 행의 링크 메뉴가 카드 위 우클릭에 열리지 않게 하려는 것이다(WP-1768). 막는 것은 전파뿐이라 브라우저 기본 메뉴는 그대로다.
 const STOP_PROPS = { onClick: stop, onKeyDown: stop, onPointerUp: stop, onContextMenu: stop }

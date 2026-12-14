@@ -113,6 +113,8 @@ export interface AgentWorkView {
   stale: boolean;
   // 다음 회차 대기(SCHEDULED)인데 예정 시각이 2시간 넘게 지나도록 시작하지 않았으면 true(WP-450).
   overdue?: boolean;
+  // 이 행을 보는 사람이 「작업 기록 정리」를 할 수 있으면 true(WP-2834) — 목록 응답(/me/ai-tasks·프로젝트 이슈 목록)만 싣고, 서버가 stale·overdue 와 권한(취소 API 와 같은 규칙)으로 정한다. 웹은 다시 계산하지 않는다.
+  viewerCanCancel?: boolean;
   // 다음 회차 시작 예정 시각(ISO) — SCHEDULED 에서만 의미가 있다. 없으면 「다른 작업 뒤 이어서」(WP-450).
   nextRunAt?: string | null;
   // 종료 시각 — 종료 작업(완료 보기의 대표)만, 진행 중이면 서버가 생략한다(WP-396).

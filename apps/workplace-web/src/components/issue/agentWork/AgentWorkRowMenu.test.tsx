@@ -1,0 +1,148 @@
+// 목록 행 ⋯ 메뉴의 「작업 기록 정리…」(WP-2834) — 보이는 조건(서버가 준 viewerCanCancel), 작업자별 항목,
+// 확인 창·정리 요청·쿼리 무효화, 클릭 전파 차단(링크·버튼 행 안에 둬도 행이 안 열린다)을 MSW 로 본다.
+import { act, screen, waitFor, within } from '@testing-library/react'
+import { http, HttpResponse } from 'msw'
+import { useState } from 'react'
+import { describe, expect, test, vi } from 'vitest'
+
+import { renderScreen } from '@/test/renderScreen'
+import type { AgentWorkView, IssueResponse } from '@/types/issue'
+
+import { createAgentWork } from '../../../../e2e/factories/agentWork.factory'
+import { createIssue } from '../../../../e2e/factories/issue.factory'
+import { AgentWorkRowMenu } from './AgentWorkRowMenu'
+
+const TID = 'row'
+const worker = (id: number, name: string) => ({ id, username: `bot${id}`, name, kind: 'AGENT' as const, active: true })
+const cancelUrl = (id: number) => `/api/v1/projects/WP/issues/5/agent-work/${id}/cancel`
+const stuck = (id: number, name: string, canCancel = true) =>
+  createAgentWork({ worker: worker(id, name), stale: true, viewerCanCancel: canCancel })
+
+function issueWith(...agentWork: AgentWorkView[]): IssueResponse {
+  return createIssue({ projectKey: 'WP', number: 5, title: '끊긴 이슈', agentWork })
+}
+
+describe('AgentWorkRowMenu', () => {
+  test('⋯ 를 누르면 링크 복사·키 복사·채팅·이슈로 보내기… 가 보인다', async () => {
+    const { user } = renderScreen(<AgentWorkRowMenu issue={issueWith(stuck(7, '클로드'))} testId={TID} />)
+    const more = screen.getByTestId('row-more')
+    expect(more).toHaveAccessibleName('더 보기')
+    expect(more).toHaveAttribute('aria-haspopup', 'menu')
+    await user.click(more)
+    const menu = await screen.findByTestId('row-menu')
+    expect(within(menu).getByText('링크 복사')).toBeInTheDocument()
+    expect(within(menu).getByText('키 복사')).toBeInTheDocument()
+    expect(within(menu).getByText(/채팅·이슈로 보내기/)).toBeInTheDocument()
+  })
+
+  test('viewerCanCancel 항목이 있으면 「작업 기록 정리…」가 보이고, 없으면 안 보인다', async () => {
+    const first = renderScreen(<AgentWorkRowMenu issue={issueWith(stuck(7, '클로드'))} testId={TID} />)
+    await first.user.click(screen.getByTestId('row-more'))
+    expect(await screen.findByTestId('row-cancel-7')).toHaveTextContent('작업 기록 정리…')
+    first.unmount()
+
+    const second = renderScreen(<AgentWorkRowMenu issue={issueWith(stuck(7, '클로드', false), createAgentWork({ worker: worker(8, '제미니') }))} testId={TID} />)
+    await second.user.click(screen.getByTestId('row-more'))
+    await screen.findByTestId('row-menu')
+    expect(screen.queryByTestId('row-cancel-7')).not.toBeInTheDocument()
+    expect(screen.queryByTestId('row-cancel-8')).not.toBeInTheDocument()
+    expect(screen.queryByText(/작업 기록 정리/)).not.toBeInTheDocument()
+  })
+
+  test('끊긴 작업자가 둘이면 이름 붙은 항목 둘 — 두 번째를 골라 정리하면 그 작업자 cancel URL 만 호출된다', async () => {
+    const calls: number[] = []
+    const handlers = [7, 8].map((id) => http.post(cancelUrl(id), () => (calls.push(id), HttpResponse.json({ canceled: true }))))
+    const { user } = renderScreen(<AgentWorkRowMenu issue={issueWith(stuck(7, '클로드'), stuck(8, '제미니'))} testId={TID} />, { handlers })
+    await user.click(screen.getByTestId('row-more'))
+    expect(await screen.findByTestId('row-cancel-7')).toHaveTextContent('작업 기록 정리… (클로드)')
+    expect(screen.getByTestId('row-cancel-8')).toHaveTextContent('작업 기록 정리… (제미니)')
+    await user.click(screen.getByTestId('row-cancel-8'))
+    const dialog = await screen.findByRole('alertdialog')
+    expect(within(dialog).getByText(/제미니 의 「작업 중」 기록을/)).toBeInTheDocument()
+    await user.click(within(dialog).getByTestId('agent-work-8-cancel-confirm'))
+    await waitFor(() => expect(calls).toEqual([8]))
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument())
+  })
+
+  test("정리를 누르면 cancel API 호출 후 ['ai-tasks'] 와 ['issues','search','WP'] 쿼리가 무효화된다", async () => {
+    const calls: string[] = []
+    const { user, queryClient } = renderScreen(<AgentWorkRowMenu issue={issueWith(stuck(7, '클로드'))} testId={TID} />, {
+      handlers: [http.post(cancelUrl(7), () => (calls.push('post'), HttpResponse.json({ canceled: true })))],
+    })
+    const invalidate = vi.spyOn(queryClient, 'invalidateQueries')
+    await user.click(screen.getByTestId('row-more'))
+    await user.click(await screen.findByTestId('row-cancel-7'))
+    await user.click(within(await screen.findByRole('alertdialog')).getByTestId('agent-work-7-cancel-confirm'))
+    await waitFor(() => expect(calls).toEqual(['post']))
+    await waitFor(() => {
+      const keys = invalidate.mock.calls.map((c) => c[0]?.queryKey)
+      expect(keys).toContainEqual(['ai-tasks'])
+      expect(keys).toContainEqual(['issues', 'search', 'WP'])
+    })
+  })
+
+  test('닫기를 누르면 API 를 부르지 않고 초점이 ⋯ 로 돌아온다', async () => {
+    const calls: string[] = []
+    const { user } = renderScreen(<AgentWorkRowMenu issue={issueWith(stuck(7, '클로드'))} testId={TID} />, {
+      handlers: [http.post(cancelUrl(7), () => (calls.push('x'), HttpResponse.json({ canceled: true })))],
+    })
+    await user.click(screen.getByTestId('row-more'))
+    await user.click(await screen.findByTestId('row-cancel-7'))
+    await user.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: '닫기' }))
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument())
+    await waitFor(() => expect(screen.getByTestId('row-more')).toHaveFocus())
+    expect(calls).toEqual([])
+  })
+
+  test('부모 onClick 이 있는 요소 안에 두어도 ⋯·항목·확인 창 클릭이 부모 onClick 을 부르지 않는다', async () => {
+    const parentClick = vi.fn()
+    const { user } = renderScreen(
+      // 개인 위임 상자 행처럼 행 전체가 클릭 대상인 자리 — 행이 열리면 안 된다.
+      <div role="button" tabIndex={0} onClick={parentClick} onKeyDown={parentClick}>
+        <AgentWorkRowMenu issue={issueWith(stuck(7, '클로드'))} testId={TID} />
+      </div>,
+      { handlers: [http.post(cancelUrl(7), () => HttpResponse.json({ canceled: true }))] },
+    )
+    await user.click(screen.getByTestId('row-more'))
+    await user.click(await screen.findByTestId('row-cancel-7'))
+    const dialog = await screen.findByRole('alertdialog')
+    await user.click(within(dialog).getByText('작업 기록을 정리할까요?'))
+    await user.click(within(dialog).getByTestId('agent-work-7-cancel-confirm'))
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument())
+    expect(parentClick).not.toHaveBeenCalled()
+  })
+
+  test('409 면 「방금 새 보고가 와서 정리하지 않았습니다」 토스트', async () => {
+    const { user } = renderScreen(<AgentWorkRowMenu issue={issueWith(stuck(7, '클로드'))} testId={TID} />, {
+      handlers: [http.post(cancelUrl(7), () => HttpResponse.json({ message: 'x' }, { status: 409 }))],
+    })
+    await user.click(screen.getByTestId('row-more'))
+    await user.click(await screen.findByTestId('row-cancel-7'))
+    await user.click(within(await screen.findByRole('alertdialog')).getByTestId('agent-work-7-cancel-confirm'))
+    expect(await screen.findByText('방금 새 보고가 와서 정리하지 않았습니다')).toBeInTheDocument()
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument())
+  })
+
+  test('정리 중(pending) 다시 렌더돼 viewerCanCancel 이 false 가 되어도 확인 창이 유지되고 끝나면 닫힌다', async () => {
+    let release: () => void = () => {}
+    const gate = new Promise<void>((r) => (release = r))
+    let setIssue: (i: IssueResponse) => void = () => {}
+    function Harness() {
+      const [issue, set] = useState(issueWith(stuck(7, '클로드')))
+      setIssue = set
+      return <AgentWorkRowMenu issue={issue} testId={TID} />
+    }
+    const { user } = renderScreen(<Harness />, {
+      handlers: [http.post(cancelUrl(7), async () => (await gate, HttpResponse.json({ canceled: true })))],
+    })
+    await user.click(screen.getByTestId('row-more'))
+    await user.click(await screen.findByTestId('row-cancel-7'))
+    await user.click(within(await screen.findByRole('alertdialog')).getByTestId('agent-work-7-cancel-confirm'))
+    // 요청이 걸린 채 목록이 다시 읽혀 이 행의 정리 가능 표시가 사라진다.
+    act(() => setIssue(issueWith(stuck(7, '클로드', false))))
+    expect(screen.getByRole('alertdialog')).toBeInTheDocument()
+    expect(screen.getByTestId('agent-work-7-cancel-confirm')).toBeDisabled()
+    release()
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument())
+  })
+})

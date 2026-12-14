@@ -1937,6 +1937,147 @@ class AiTasksControllerTest extends IntegrationTestBase {
     return DriverManager.getConnection(pg.getJdbcUrl(), pg.getUsername(), pg.getPassword());
   }
 
+  // ---------------------------------------------------------------- 정리 가능 여부
+  // viewerCanCancel(WP-2834)
+
+  /** 프로젝트 멤버로 사람 사용자를 더한다 — 이슈의 담당·보고자는 아니다. */
+  private long member(String prefix) {
+    long id = createUser(prefix);
+    projectMemberRepository.insert(projectId, id, "MEMBER");
+    return id;
+  }
+
+  /**
+   * 무소식(3시간 전 마지막 보고) WORKING 행이 있는 이슈 — 작업자·담당자 중 하나는 AI(agent) — AI 위임 목록은 AI 가 담당인 이슈만 담는다 —,
+   * 보고자는 other, 사람 담당자는 asg 다. 프로젝트 OWNER 는 me 이고 담당·보고자가 아니다.
+   */
+  private long staleIssue(String title, long asg) {
+    long id = issue(title, other);
+    assign(id, asg);
+    assign(id, agent);
+    work(id, agent, "WORKING", Instant.now().minus(Duration.ofHours(3)));
+    return id;
+  }
+
+  /** 응답 행 title 의 agentWork[0].viewerCanCancel — 사용자 userId 로 조회한다. */
+  private boolean canCancelAs(long userId, String url, String title) throws Exception {
+    JsonNode page = getJsonAs(userId, url);
+    JsonNode w = rowOf(page, title).get("agentWork").get(0);
+    assertThat(w.has("viewerCanCancel")).as("viewerCanCancel 필드").isTrue();
+    return w.get("viewerCanCancel").asBoolean();
+  }
+
+  private static final String ALL_URL = "/api/v1/me/ai-tasks?scope=ALL&size=100";
+
+  /** 무소식 행은 담당자·보고자·프로젝트 OWNER·작업자 본인에게 true. */
+  @Test
+  void viewerCanCancel_staleRow_trueForAssigneeReporterOwnerWorkerSelf() throws Exception {
+    long asg = member("ai-asg");
+    staleIssue("stale", asg);
+    // 작업자 본인(AI)도 프로젝트 멤버여야 목록을 읽는다.
+    projectMemberRepository.insert(projectId, agent, "MEMBER");
+
+    assertThat(canCancelAs(asg, ALL_URL, "stale")).as("담당자").isTrue();
+    assertThat(canCancelAs(other, ALL_URL, "stale")).as("보고자").isTrue();
+    assertThat(canCancelAs(me, ALL_URL, "stale")).as("프로젝트 OWNER").isTrue();
+    assertThat(canCancelAs(agent, ALL_URL, "stale")).as("작업자 본인(AI)").isTrue();
+  }
+
+  /** 프로젝트 이슈 검색(aiDelegation=only) 주소 — /me/ai-tasks 와 같은 agentWork 조립을 쓰는 다른 목록이다. */
+  private String projectSearchUrl() {
+    String key =
+        dsl.select(com.workplace.jooq.Tables.PROJECT.KEY)
+            .from(com.workplace.jooq.Tables.PROJECT)
+            .where(com.workplace.jooq.Tables.PROJECT.ID.eq(projectId))
+            .fetchOne(com.workplace.jooq.Tables.PROJECT.KEY);
+    return "/api/v1/projects/" + key + "/issues?aiDelegation=only&size=100";
+  }
+
+  /** 이슈 검색 목록도 같은 플래그를 싣는다 — 담당자·OWNER·보고자 true, 일반 멤버 false. 회사 ADMIN 은 비멤버여도 true(우회). */
+  @Test
+  void viewerCanCancel_projectIssueSearch_sameRule() throws Exception {
+    long asg = member("ai-asg");
+    long plain = member("ai-plain");
+    staleIssue("stale", asg);
+    long admin = createUser("ai-admin");
+    Long adminRole = dsl.select(ROLE.ID).from(ROLE).where(ROLE.NAME.eq("ADMIN")).fetchOne(ROLE.ID);
+    dsl.insertInto(USER_ROLE)
+        .set(USER_ROLE.USER_ID, admin)
+        .set(USER_ROLE.ROLE_ID, adminRole)
+        .execute();
+    String url = projectSearchUrl();
+
+    assertThat(canCancelAs(asg, url, "stale")).as("담당자").isTrue();
+    assertThat(canCancelAs(other, url, "stale")).as("보고자").isTrue();
+    assertThat(canCancelAs(me, url, "stale")).as("OWNER").isTrue();
+    assertThat(canCancelAs(admin, url, "stale")).as("회사 ADMIN(비멤버)").isTrue();
+    assertThat(canCancelAs(plain, url, "stale")).as("일반 멤버").isFalse();
+  }
+
+  /** 담당·보고 아닌 일반 멤버는 false — 정리 API 가 403 으로 거절할 사람에게 단추를 보이지 않는다. */
+  @Test
+  void viewerCanCancel_staleRow_falseForPlainMember() throws Exception {
+    staleIssue("stale", member("ai-asg"));
+    long plain = member("ai-plain");
+
+    assertThat(canCancelAs(plain, ALL_URL, "stale")).isFalse();
+  }
+
+  /** AI 담당자가 다른 작업자의 무소식 행을 보면 false — 정리 API 는 AI 호출자의 남의 행 정리를 거절한다. */
+  @Test
+  void viewerCanCancel_staleRow_falseForAgentCallerOnOthersRow() throws Exception {
+    long asg = member("ai-asg");
+    long id = staleIssue("stale", asg);
+    long agent2 = createAgentUser("ai-agent2");
+    projectMemberRepository.insert(projectId, agent2, "MEMBER");
+    assign(id, agent2);
+
+    assertThat(canCancelAs(agent2, ALL_URL, "stale")).isFalse();
+  }
+
+  /** 예정 시각이 3시간 전에 지난 SCHEDULED 행도 정리 대상 — 담당자 true. */
+  @Test
+  void viewerCanCancel_overdueScheduled_true() throws Exception {
+    long asg = member("ai-asg");
+    long id = issue("overdue", other);
+    assign(id, asg);
+    assign(id, agent);
+    work(id, agent, "SCHEDULED");
+    dsl.update(AGENT_WORK)
+        .set(AGENT_WORK.NEXT_RUN_AT, OffsetDateTime.now().minusHours(3))
+        .where(AGENT_WORK.ISSUE_ID.eq(id))
+        .execute();
+
+    assertThat(canCancelAs(asg, ALL_URL, "overdue")).isTrue();
+  }
+
+  /** 정상 진행 중(무소식 아님) 행은 권한자에게도 false — 정리할 행이 아니다. */
+  @Test
+  void viewerCanCancel_normalRow_false() throws Exception {
+    long asg = member("ai-asg");
+    long id = issue("normal", other);
+    assign(id, asg);
+    assign(id, agent);
+    work(id, agent, "WORKING", Instant.now());
+
+    assertThat(canCancelAs(asg, ALL_URL, "normal")).isFalse();
+    assertThat(canCancelAs(me, ALL_URL, "normal")).isFalse();
+  }
+
+  /** 「완료」 보기의 끝난 대표 기록은 false — 이미 끝났다. */
+  @Test
+  void viewerCanCancel_endedRepresentative_false() throws Exception {
+    long asg = member("ai-asg");
+    long id = issue("ended", other);
+    assign(id, asg);
+    assign(id, agent);
+    endedWork(id, agent, "COMPLETED", Instant.now().minus(Duration.ofHours(3)));
+
+    String url = "/api/v1/me/ai-tasks?scope=ALL&size=100&agentState=" + DONE_STATES;
+    assertThat(canCancelAs(asg, url, "ended")).isFalse();
+    assertThat(canCancelAs(me, url, "ended")).isFalse();
+  }
+
   /** USER 역할이 부여된 사람 사용자 시드. */
   private long createUser(String prefix) {
     String suffix = UUID.randomUUID().toString().substring(0, 8);
@@ -2071,6 +2212,27 @@ class AiTasksControllerTest extends IntegrationTestBase {
 
   private int status(String url) throws Exception {
     return perform(url).getResponse().getStatus();
+  }
+
+  /** 테넌트 멤버십을 이미 준 사용자(중복 삽입 방지). */
+  private final java.util.Set<Long> membershipGiven = new java.util.HashSet<>();
+
+  /** 사용자 userId 로 조회한다(WP-2834 — 조회자마다 달라지는 권한 플래그 검사용). */
+  private JsonNode getJsonAs(long userId, String url) throws Exception {
+    // 프로젝트 이슈 검색은 project:read 권한이 필요하다 — 테넌트 클레임 토큰과 그 테넌트의 ACTIVE 멤버십으로 권한을 읽게 한다.
+    if (membershipGiven.add(userId)) withMembership(userId);
+    var res =
+        mvc.perform(
+                get(url)
+                    .header(
+                        "Authorization",
+                        "Bearer "
+                            + jwtTokenProvider.generateAccessToken(userId, "user-" + userId, 1L)))
+            .andReturn()
+            .getResponse();
+    String body = res.getContentAsString(java.nio.charset.StandardCharsets.UTF_8);
+    assertThat(res.getStatus()).as("user " + userId + " " + body).isEqualTo(200);
+    return om.readTree(body);
   }
 
   private JsonNode getJson(String url) throws Exception {
