@@ -101,16 +101,16 @@ export function ChannelSidebar() {
       </div>
 
       <div className="flex-1 overflow-y-auto p-3">
-        {/* 채널 섹션 헤더 — 탐색/생성 액션을 섹션 헤더에 배치(표준 사이드바 패턴) */}
+        {/* 채널 섹션 헤더 — 탐색/생성 액션을 섹션 헤더에 배치(표준 사이드바 패턴).
+            단추는 주 동작이라 최소 32px(icon-sm) — WP-2851 */}
         <div className="flex items-center justify-between px-3">
           <span className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
             채널
           </span>
           <div className="flex gap-1">
             <Button
-              size="icon"
+              size="icon-sm"
               variant="ghost"
-              className="h-6 w-6"
               data-testid="channel-browse-btn"
               aria-label="채널 탐색"
               onClick={() => setBrowseOpen(true)}
@@ -118,9 +118,8 @@ export function ChannelSidebar() {
               <Search className="h-4 w-4" />
             </Button>
             <Button
-              size="icon"
+              size="icon-sm"
               variant="ghost"
-              className="h-6 w-6"
               data-testid="channel-create-btn"
               aria-label="채널 만들기"
               onClick={() => setCreateOpen(true)}
@@ -214,15 +213,14 @@ export function ChannelSidebar() {
           </nav>
         )}
 
-        {/* DM 섹션 헤더 — 내 DM 목록 + 새 메시지 버튼. */}
+        {/* DM 섹션 헤더 — 내 DM 목록 + 새 메시지 버튼(주 동작이라 최소 32px icon-sm — WP-2851). */}
         <div className="mt-5 flex items-center justify-between px-3">
           <span className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
             메시지
           </span>
           <Button
-            size="icon"
+            size="icon-sm"
             variant="ghost"
-            className="h-6 w-6"
             data-testid="dm-new-btn"
             aria-label="새 메시지"
             asChild

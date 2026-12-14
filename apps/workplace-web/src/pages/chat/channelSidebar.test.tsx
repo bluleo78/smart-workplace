@@ -252,3 +252,16 @@ describe('랜드마크 이름(WP-1774)', () => {
     expect(screen.queryByRole('navigation', { name: '채널 목록' })).toBeNull()
   })
 })
+
+// WP-2851: 채널·메시지 섹션 헤더 단추(채널 탐색·만들기·새 메시지)는 주 동작이라 최소 32px(icon-sm) 여야 한다.
+describe('채널·메시지 섹션 헤더 단추 크기(WP-2851)', () => {
+  test('채널 탐색·만들기·새 메시지 단추는 icon-sm(32px) 이고 24px 덮어쓰기가 없다', async () => {
+    renderChat('/chat', { auth })
+    for (const id of ['channel-browse-btn', 'channel-create-btn', 'dm-new-btn']) {
+      const btn = await screen.findByTestId(id)
+      expect(btn).toHaveAttribute('data-size', 'icon-sm')
+      expect(btn).not.toHaveClass('h-6')
+      expect(btn).not.toHaveClass('w-6')
+    }
+  })
+})
