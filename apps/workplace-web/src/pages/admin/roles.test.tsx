@@ -487,3 +487,17 @@ test('마지막 행을 지우면 초점이 앞 행 이름 링크로 간다 (WP-2
   await waitFor(() => expect(screen.queryByRole('link', { name: 'VIEWER' })).not.toBeInTheDocument())
   await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('link', { name: 'EDITOR' })))
 })
+
+test('역할 목록 표의 마지막 열 머리는 스크린 리더용 이름 「작업」을 갖는다 (WP-2861)', async () => {
+  renderScreen(<RoleListPage />, {
+    path: '/settings/roles',
+    handlers: [http.get('/api/v1/roles', () => HttpResponse.json(ROLES))],
+  })
+  const table = await screen.findByRole('table', { name: '역할 목록' })
+  await screen.findByRole('link', { name: 'EDITOR' })
+  const heads = within(table).getAllByRole('columnheader')
+  expect(heads.map((h) => h.textContent)).toEqual(['이름', '유형', '설명', '작업'])
+  expect(within(heads[3]).getByText('작업')).toHaveClass('sr-only')
+  // 글자만이 아니라 보조 기술이 읽는 열 이름으로도 확인한다 — aria-hidden 등으로 가려지면 실패하게
+  expect(within(table).getByRole('columnheader', { name: '작업' })).toBe(heads[3])
+})
