@@ -28,6 +28,12 @@ export async function updateAgentAccount(id: number, body: AgentAccountUpdateReq
   return data;
 }
 
+// 계정 순서 저장(WP-2822) — 활성 계정 id 전부를 새 순서로 보낸다. 응답은 새 순서의 전체 목록, 목록이 달라졌으면 409(AGENT_ACCOUNT_ORDER_MISMATCH).
+export async function reorderAgentAccounts(accountIds: number[]): Promise<AgentAccountResponse[]> {
+  const { data } = await client.put<AgentAccountResponse[]>('/admin/agent-accounts/order', { accountIds });
+  return data;
+}
+
 // 계정 폐기 — 이 계정을 쓰는 AI 가 있으면 409.
 export async function deleteAgentAccount(id: number): Promise<void> {
   await client.delete<void>(`/admin/agent-accounts/${id}`);

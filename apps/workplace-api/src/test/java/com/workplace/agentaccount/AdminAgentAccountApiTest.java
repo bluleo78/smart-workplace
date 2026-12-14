@@ -1,5 +1,6 @@
 package com.workplace.agentaccount;
 
+import static com.workplace.jooq.Tables.AUDIT_LOG;
 import static com.workplace.support.TestFixtures.BOM;
 import static com.workplace.support.TestFixtures.NBSP;
 import static com.workplace.support.TestFixtures.ZWSP;
@@ -9,6 +10,7 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -433,6 +435,139 @@ class AdminAgentAccountApiTest extends IntegrationTestBase {
     update(foreign, new AgentAccountUpdateRequest("가로채기", null, null, null, null))
         .andExpect(status().isNotFound());
     call(delete(BASE + "/" + foreign), admin).andExpect(status().isNotFound());
+  }
+
+  /** 토큰이 계정마다 달라야 같은 키 중복(409)에 걸리지 않는다 — 글자 하나로 구분한 가짜 토큰. */
+  private static String tokenOf(char c) {
+    return "sk-ant-oat01-" + String.valueOf(c).repeat(40);
+  }
+
+  /** 순서 저장 요청 — {@code PUT /order}. */
+  private ResultActions putOrder(long caller, Long... ids) throws Exception {
+    return call(
+        put(BASE + "/order")
+            .contentType(MediaType.APPLICATION_JSON)
+            .content(om.writeValueAsString(Map.of("accountIds", List.of(ids)))),
+        caller);
+  }
+
+  /** 목록 응답의 id 들(응답 순서 그대로). */
+  private List<Long> listIds() throws Exception {
+    List<Long> out = new java.util.ArrayList<>();
+    json(call(get(BASE), admin).andExpect(status().isOk()))
+        .forEach(n -> out.add(n.get("id").asLong()));
+    return out;
+  }
+
+  /** 응답 본문 배열의 id 들. */
+  private List<Long> idsOf(ResultActions r) throws Exception {
+    List<Long> out = new java.util.ArrayList<>();
+    json(r).forEach(n -> out.add(n.get("id").asLong()));
+    return out;
+  }
+
+  @Test
+  void listKeepsRegistrationOrderAndNewAccountGoesLast() throws Exception {
+    long a = registerAnthropic(tokenOf('A'), "a");
+    long b = registerAnthropic(tokenOf('B'), "b");
+    long c = registerAnthropic(tokenOf('C'), "c");
+
+    assertThat(listIds()).containsExactly(a, b, c);
+  }
+
+  @Test
+  void reorderSavesAndListReturnsNewOrder() throws Exception {
+    long a = registerAnthropic(tokenOf('A'), "a");
+    long b = registerAnthropic(tokenOf('B'), "b");
+    long c = registerAnthropic(tokenOf('C'), "c");
+
+    ResultActions res = putOrder(admin, c, a, b).andExpect(status().isOk());
+
+    assertThat(idsOf(res)).containsExactly(c, a, b);
+    assertThat(listIds()).containsExactly(c, a, b);
+    long d = registerAnthropic(tokenOf('D'), "d");
+    assertThat(listIds()).containsExactly(c, a, b, d);
+  }
+
+  @Test
+  void reorderKeepsOrderAfterRevoke() throws Exception {
+    long a = registerAnthropic(tokenOf('A'), "a");
+    long b = registerAnthropic(tokenOf('B'), "b");
+    long c = registerAnthropic(tokenOf('C'), "c");
+    putOrder(admin, c, a, b).andExpect(status().isOk());
+
+    call(delete(BASE + "/" + a), admin).andExpect(status().isNoContent());
+
+    assertThat(listIds()).containsExactly(c, b);
+  }
+
+  @Test
+  void reorderRejectsMismatchedSet() throws Exception {
+    long a = registerAnthropic(tokenOf('A'), "a");
+    long b = registerAnthropic(tokenOf('B'), "b");
+    long c = registerAnthropic(tokenOf('C'), "c");
+
+    putOrder(admin, a, b)
+        .andExpect(status().isConflict())
+        .andExpect(jsonPath("$.errors.code").value("AGENT_ACCOUNT_ORDER_MISMATCH"));
+    putOrder(admin, a, b, c, 99999L)
+        .andExpect(status().isConflict())
+        .andExpect(jsonPath("$.errors.code").value("AGENT_ACCOUNT_ORDER_MISMATCH"));
+
+    assertThat(listIds()).containsExactly(a, b, c);
+  }
+
+  @Test
+  void reorderRejectsDuplicateIds() throws Exception {
+    long a = registerAnthropic(tokenOf('A'), "a");
+    long b = registerAnthropic(tokenOf('B'), "b");
+    registerAnthropic(tokenOf('C'), "c");
+
+    putOrder(admin, a, a, b)
+        .andExpect(status().isConflict())
+        .andExpect(jsonPath("$.errors.code").value("AGENT_ACCOUNT_ORDER_MISMATCH"));
+  }
+
+  @Test
+  void reorderRejectsNullAccountIds() throws Exception {
+    registerAnthropic(tokenOf('A'), "a");
+
+    // accountIds 가 빠지거나 null 이면 @NotNull 검증이 400 으로 막는다(409 순서 불일치가 아니다)
+    call(put(BASE + "/order").contentType(MediaType.APPLICATION_JSON).content("{}"), admin)
+        .andExpect(status().isBadRequest());
+    call(
+            put(BASE + "/order")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"accountIds\":null}"),
+            admin)
+        .andExpect(status().isBadRequest());
+  }
+
+  @Test
+  void reorderWritesAuditRow() throws Exception {
+    long a = registerAnthropic(tokenOf('A'), "a");
+    long b = registerAnthropic(tokenOf('B'), "b");
+
+    putOrder(admin, b, a).andExpect(status().isOk());
+
+    // 순서 저장 한 번에 감사 행이 정확히 한 건 — 이 워크스페이스·이 관리자 기준
+    assertThat(
+            dsl.fetchCount(
+                AUDIT_LOG,
+                AUDIT_LOG
+                    .TENANT_ID
+                    .eq(1L)
+                    .and(AUDIT_LOG.USER_ID.eq(admin))
+                    .and(AUDIT_LOG.ACTION_TYPE.eq("AGENT_ACCOUNT_REORDERED"))))
+        .isEqualTo(1);
+  }
+
+  @Test
+  void reorderRequiresAdmin() throws Exception {
+    long a = registerAnthropic(tokenOf('A'), "a");
+    long member = TestFixtures.activeMemberOfCurrentTenant(dsl, TestFixtures.createHuman(dsl));
+
+    putOrder(member, a).andExpect(status().isForbidden());
   }
 
   @Test

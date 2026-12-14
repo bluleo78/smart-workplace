@@ -9,6 +9,7 @@ import com.workplace.agentaccount.dto.AgentAccountUpdateRequest;
 import com.workplace.agentaccount.exception.AgentAccountDuplicateException;
 import com.workplace.agentaccount.exception.AgentAccountInUseException;
 import com.workplace.agentaccount.exception.AgentAccountNotFoundException;
+import com.workplace.agentaccount.exception.AgentAccountOrderMismatchException;
 import com.workplace.agentaccount.repository.AgentAccountBindingRepository;
 import com.workplace.agentaccount.repository.AgentAccountRepository;
 import com.workplace.agentaccount.usage.AgentAccountUsageProperties;
@@ -39,10 +40,12 @@ import java.time.Instant;
 import java.time.OffsetDateTime;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.Set;
 import java.util.function.Function;
 import java.util.stream.Collectors;
 import lombok.RequiredArgsConstructor;
@@ -145,10 +148,38 @@ public class AgentAccountService {
     return get(id);
   }
 
-  /** 이 워크스페이스의 살아 있는 계정 전부(id 오름차순) — 쓰는 AI 목록을 붙인다. */
+  /** 이 워크스페이스의 살아 있는 계정 전부(표시 순서 sort_order, 없으면 id 순 — WP-2822) — 쓰는 AI 목록을 붙인다. */
   @Transactional(readOnly = true)
   public List<AgentAccountResponse> list() {
     return toResponses(accounts.findAllActive());
+  }
+
+  /**
+   * 계정 표시 순서를 저장한다(WP-2822) — 살아 있는 계정 전부를 한 번씩 담은 목록만 받는다. 활성 행을 먼저 잠근 뒤 크기·중복·집합을 비교하므로 확인과 쓰기
+   * 사이에 폐기·다른 순서 저장이 끼어들지 못한다(새 등록은 맨 끝에 붙어 순서를 깨지 않는다). 하나라도 맞지 않으면 409({@link
+   * AgentAccountOrderMismatchException}). 저장 뒤 새 순서의 목록을 돌려준다.
+   */
+  @Transactional
+  public List<AgentAccountResponse> reorder(Long callerId, List<Long> accountIds) {
+    List<Long> current = accounts.lockActiveIds();
+    Set<Long> requested = new HashSet<>(accountIds);
+    // 중복이 없고 집합이 같아야 「전부를 한 번씩」이다(둘이 맞으면 길이도 같다)
+    if (requested.size() != accountIds.size() || !requested.equals(new HashSet<>(current))) {
+      throw new AgentAccountOrderMismatchException();
+    }
+    accounts.updateSortOrders(accountIds);
+    // 계정이 하나도 없으면 바꿀 순서도 남길 기록도 없다
+    if (!accountIds.isEmpty()) {
+      // 대상이 계정 하나가 아니라 목록 전체라 첫 계정을 대표 id 로, 전체 순서는 메타로 싣는다
+      logAudit(
+          callerId,
+          "AGENT_ACCOUNT_REORDERED",
+          "agent_account",
+          String.valueOf(accountIds.getFirst()),
+          "AI 계정 순서 변경",
+          Map.of("account_ids", accountIds.toString()));
+    }
+    return list();
   }
 
   /** 계정 한 건 — 없거나 폐기·다른 워크스페이스면 404. */

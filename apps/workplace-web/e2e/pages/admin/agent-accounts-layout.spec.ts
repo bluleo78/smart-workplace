@@ -125,7 +125,8 @@ test.describe('/settings/agents/accounts 표 칸 배치', () => {
       const row = page.getByTestId(`agent-account-row-${id}`);
       const badge = page.getByTestId(`agent-account-type-badge-${id}`);
       await expect(badge).toBeVisible();
-      await expectInside(badge, row.locator('td').first(), `줄 ${id} 이름 옆 배지`);
+      // 계정 칸 = 배지를 담은 칸(맨 앞 칸은 순서 손잡이 칸이라 first() 로 고르지 않는다 — WP-2822).
+      await expectInside(badge, row.locator('td', { has: badge }), `줄 ${id} 이름 옆 배지`);
     }
   });
 });

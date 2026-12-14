@@ -3,6 +3,7 @@
 // 성공·실패 토스트는 호출 측(창)에서 한다. 여기는 캐시 무효화만.
 
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { toast } from 'sonner';
 
 import {
   bindAgentAccount,
@@ -10,6 +11,7 @@ import {
   deleteAgentAccount,
   getAgentBoundAccount,
   listAgentAccounts,
+  reorderAgentAccounts,
   updateAgentAccount,
 } from '../../api/agentAccounts';
 import { isNotFoundError } from '../../lib/api-error';
@@ -87,6 +89,39 @@ export function useDeleteAgentAccount() {
   return useMutation({
     mutationFn: (id: number) => deleteAgentAccount(id),
     onSuccess: () => qc.invalidateQueries({ queryKey: agentAccountKeys.all }),
+  });
+}
+
+/**
+ * 계정 순서 바꾸기(WP-2822) — 낙관적 갱신. 끌어 놓거나 메뉴로 옮긴 즉시 목록 캐시를 새 순서로 두고,
+ * 실패하면 되돌리며 토스트로 알린다(useReorderProjectStatuses 와 같은 방식). 끝나면(성공·실패) 서버 목록으로 맞춘다 —
+ * 그 사이 다른 관리자가 계정을 더하거나 지운 것(409 순서 불일치 포함)도 반영된다.
+ * 두 번 연달아 옮길 때 앞 저장의 다시 받기·롤백이 뒤 이동을 덮거나 서버에 순서가 뒤바뀌어 도착하지 않게
+ * 같은 scope 로 저장을 차례로 보낸다(TanStack Query v5, useMailSettings 와 같은 방식).
+ */
+export function useReorderAgentAccounts() {
+  const qc = useQueryClient();
+  const key = agentAccountKeys.list();
+  return useMutation({
+    scope: { id: 'agent-account-order' },
+    mutationFn: (accountIds: number[]) => reorderAgentAccounts(accountIds),
+    onMutate: async (accountIds) => {
+      // 진행 중인 조회(60초 다시 받기)가 낙관적 값을 덮어쓰지 않게 먼저 멈춘다.
+      await qc.cancelQueries({ queryKey: key });
+      const previous = qc.getQueryData<AgentAccountResponse[]>(key);
+      if (previous) {
+        const byId = new Map(previous.map((a) => [a.id, a]));
+        const ordered = accountIds.map((id) => byId.get(id)).filter((a): a is AgentAccountResponse => !!a);
+        // id 가 어긋나면(그 사이 목록이 바뀜) 낙관 갱신하지 않는다 — 서버가 409 로 거절하고 다시 받는다.
+        if (ordered.length === previous.length) qc.setQueryData<AgentAccountResponse[]>(key, ordered);
+      }
+      return { previous };
+    },
+    onError: (_err, _ids, ctx) => {
+      if (ctx?.previous) qc.setQueryData(key, ctx.previous);
+      toast.error('순서를 바꾸지 못했어요');
+    },
+    onSettled: () => qc.invalidateQueries({ queryKey: agentAccountKeys.all }),
   });
 }
 
