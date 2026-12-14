@@ -1279,7 +1279,8 @@ export function DrivePage({ spaceId: spaceIdProp }: { spaceId?: number } = {}) {
     if (total === 0 || (isMobile && !mobileSelecting)) return null
     const allSelected = selCount > 0 && selCount === total
     return (
-      <div className="mb-1 flex items-center gap-2 px-0.5 text-sm text-muted-foreground">
+      // WP-2846: 행·열 머리와 같은 안쪽 여백(px-1)을 써야 전체선택 체크박스 x 가 행 체크박스와 맞는다.
+      <div className="mb-1 flex items-center gap-2 px-1 text-sm text-muted-foreground">
         <SelectAllCheckbox
           checked={allSelected}
           // 일부만 고르면 「일부 선택」(WP-1071) — 누르면 전체를 고른다
