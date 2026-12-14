@@ -182,8 +182,8 @@ interface MessageListProps {
   emptyState?: React.ReactNode
   // 이 메시지 id 바로 앞에 "여기까지 읽음" 구분선을 그린다. null/미전달이면 안 그림.
   unreadDividerBeforeId?: number | null
-  // 캐치업 카드 슬롯. 구분선 위치에 같이 렌더(구분선이 로드뷰 밖이면 목록 상단). 미전달이면 안 그림.
-  catchupSlot?: React.ReactNode
+  // 구분선 옆이나 목록 상단의 캐치업 슬롯을 현재 행 완료 상태로 그린다. 대상 행이 붙은 뒤 원문 이동을 허용한다.
+  renderCatchup?: (rowsDone: boolean) => React.ReactNode
   // 메시지 첫 조회가 끝났는지(WP-279) — 거짓이면 첨부 뷰어 호스트가 "그 메시지가 없다"로 판단해 열림 표식을 지우지 않는다.
   // 미전달 = 이미 받은 목록(스레드 부모 단건 등).
   ready?: boolean
@@ -191,25 +191,32 @@ interface MessageListProps {
   readOnly?: boolean
   // DM 읽음 표시(WP-1176) — 대화 상대들의 읽은 위치·시각. 주면 각 사람이 읽은 내 마지막 메시지 아래에 얼굴을 붙인다(DM 만 준다).
   readStates?: ChannelReadState[]
+  // 진입 앵커 판단과 행 렌더가 끝났을 때만 마지막 메시지 읽음 감시를 시작한다(WP-2795).
+  markReadReady?: boolean
   // 탭이 보일 때만 읽음 처리(WP-1176) — 상대 화면에 읽음이 뜨는 DM 이 켠다. 백그라운드 탭에 쌓인 메시지를 읽은 것으로 치지 않는다.
   markReadWhenVisible?: boolean
   // 메시지 링크를 딸 대화의 종류(WP-1236) — 주면 메시지마다 「링크 복사·채팅·이슈로 보내기」(⋯·우클릭·길게 누르기)가 생긴다. true 면 /chat/dms 주소.
   linkDm?: boolean
-  // 끝(최신) 행부터 나눠 그린다(WP-2550) — 긴 대화를 열 때 행을 한꺼번에 마운트해 메인 스레드가 1초 넘게 멈추던 것을 막는다.
-  // 채널·DM 화면만 켠다. 기본 false(스레드 칸 등은 그대로 전부 그린다).
+  // 긴 대화 행을 나눠 그린다(WP-2550) — 채널·DM 화면에서만 켜고 기본 false(스레드 칸 등은 그대로 전부 그린다).
   progressive?: boolean
+  // 상단 진입 앵커일 때 오래된 행부터 나눠 그린다 — 최신 미읽음 행을 먼저 노출하지 않는다(WP-2795).
+  progressiveFromStart?: boolean
   // 나눠 그리기가 끝났는지 알린다(WP-2550) — complete 가 바뀔 때마다, 처음 값도 한 번. 부모가 스크롤 보정 시점을 잡는 데 쓴다.
   onRowsComplete?: (complete: boolean) => void
 }
 
-export function MessageList({ messages, channelId, currentUserId, members, onOpenThread, disableMarkRead, emptyState, unreadDividerBeforeId, catchupSlot, ready = true, readOnly = false, readStates, markReadWhenVisible = false, linkDm, progressive = false, onRowsComplete }: MessageListProps) {
+export function MessageList({ messages, channelId, currentUserId, members, onOpenThread, disableMarkRead, emptyState, unreadDividerBeforeId, renderCatchup, ready = true, readOnly = false, readStates, markReadReady = true, markReadWhenVisible = false, linkDm, progressive = false, progressiveFromStart = false, onRowsComplete }: MessageListProps) {
   // 페이지는 DESC 로 쌓이므로 화면에는 ASC(오래된 위)로 뒤집어 보여준다.
-  const ordered = [...messages].reverse()
-  // WP-2550: progressive 면 앞쪽 hidden 행은 아직 마운트하지 않는다. 길게 누르기·시트·읽음 표시 등 다른 경로는 계속 전체 ordered 를 쓴다.
+  const ordered = useMemo(() => [...messages].reverse(), [messages])
+  // WP-2550: progressive 면 선택한 방향의 hidden 행은 아직 마운트하지 않는다. 다른 경로는 계속 전체 ordered 를 쓴다.
   // 묶음이 위에 붙어도 보던 위치를 지킨다(WP-2550 리뷰 후속, 까닭은 messageScrollContext.ts) — 묶음 setState 직전에 재고(save),
   // 묶음이 붙은 이 커밋의 레이아웃 이펙트(페인트 전)에서 되돌린다(restore). 재 두지 않은 커밋이면 restore 는 아무것도 하지 않는다.
   const scrollKeeper = useScrollDistanceKeeper()
-  const { hidden, complete } = useProgressiveRows(ordered.length, progressive, scrollKeeper.save)
+  const { hidden, complete, fromStart } = useProgressiveRows(ordered.length, progressive, {
+    beforeChunk: scrollKeeper.save,
+    fromStart: progressiveFromStart,
+  })
+  const visibleRows = fromStart ? ordered.slice(0, ordered.length - hidden) : ordered.slice(hidden)
   useLayoutEffect(() => {
     scrollKeeper.restore()
   }, [hidden, scrollKeeper])
@@ -218,9 +225,10 @@ export function MessageList({ messages, channelId, currentUserId, members, onOpe
   // 조회가 끝나기 전엔 완료로 알리지 않는다(WP-2550) — 로딩 중엔 행이 0개라 complete 가 true 인데, 그대로 알리면 메시지가 도착하는
   // 렌더에 부모의 sentinel·링크 이동이 15행만 그려진 채 켜진다. 조회가 끝난 빈 대화는 곧바로 true(스레드 링크가 「없음」을 알리게).
   const rowsDone = ready && complete
+  const catchupSlot = renderCatchup?.(rowsDone)
   useEffect(() => {
     onRowsCompleteRef.current?.(rowsDone)
-  }, [rowsDone])
+  }, [onRowsCompleteRef, rowsDone])
   // WP-279: 열린 첨부 키(msg:{메시지}:…) → 이 목록에 그린 그 메시지의 묶음. 앞으로가기·드라이브에서 돌아오기 뒤에도 키만으로 다시 연다.
   const resolveAttachment = useCallback(
     (key: string) => findChatBundle(key, 'msg', messages, (m) => teamChatBundle(channelId, m)),
@@ -251,7 +259,7 @@ export function MessageList({ messages, channelId, currentUserId, members, onOpe
     (id: number, emoji: string) => {
       if (ordered.some((m) => m.id === id)) setReactorsTarget({ id, emoji, open: true })
     },
-    [ordered],
+    [ordered, setReactorsTarget],
   )
   const reactorsMessage = reactorsTarget ? ordered.find((m) => m.id === reactorsTarget.id) : undefined
   // 반응이 모두 사라지거나 메시지가 목록을 떠나 오버레이가 자동으로 숨겨지면 open 도 같이 내린다 — onOpenChange 가 불리지 않아
@@ -270,7 +278,8 @@ export function MessageList({ messages, channelId, currentUserId, members, onOpe
 
   useEffect(() => {
     const el = lastRef.current
-    if (disableMarkRead || !el || lastId === null || lastId < 0) return // 패널 렌더·낙관적·빈 목록 제외
+    // 완료 콜백이 부모를 갱신하기 전에도 현재 행 묶음이 다 붙었는지 직접 확인한다.
+    if (disableMarkRead || !markReadReady || !rowsDone || !el || lastId === null || lastId < 0) return
     // markReadWhenVisible 이면 탭이 보일 때만 읽음 처리하고, 마지막 메시지가 화면에 걸친 채 탭이 다시 보이면 그때 읽음 처리한다.
     // 채널은 지금처럼 보이면 바로 읽음이다.
     let intersecting = false
@@ -290,7 +299,7 @@ export function MessageList({ messages, channelId, currentUserId, members, onOpe
       io.disconnect()
       document.removeEventListener('visibilitychange', markIfSeen)
     }
-  }, [lastId, markRead, disableMarkRead, markReadWhenVisible])
+  }, [lastId, markRead, disableMarkRead, markReadReady, markReadWhenVisible, rowsDone])
 
   const startDelete = (m: MessageResponse) => deleteMessageWithUndo(() => remove.mutate(m.id))
   // 키보드로 지운 메시지가 「(삭제됨)」으로 다시 그려지며 삭제 버튼이 사라져 포커스가 body 로 빠졌다 — 그 메시지 행으로 잇는다(WP-832).
@@ -371,9 +380,9 @@ export function MessageList({ messages, channelId, currentUserId, members, onOpe
         {catchupSlot != null && unreadDividerBeforeId == null && (
           <div id={CATCHUP_TOP_ANCHOR_ID}>{catchupSlot}</div>
         )}
-        {ordered.slice(hidden).map((m, i) => {
+        {visibleRows.map((m, i) => {
           // 전체 ordered 기준 인덱스 — isLast·startsGroup·날짜 구분선이 숨긴 행 때문에 달라지지 않게(처음 보이는 행도 연속 행 레이아웃 유지).
-          const idx = i + hidden
+          const idx = fromStart ? i : i + hidden
           const isLast = idx === ordered.length - 1
           const prev = idx > 0 ? ordered[idx - 1] : null
           const startsGroup = shouldStartNewGroup(prev, m)

@@ -175,23 +175,30 @@ export default function ChannelPage() {
     if (latest > 0) jumpToMessage(latest)
   }
 
-  const catchupSlot = showCatchupCard ? (
-    <ChannelCatchupCard
-      data={catchup.data}
-      isLoading={catchup.isLoading}
-      isError={catchup.isError}
-      onConfirm={confirmCatchup}
-      onClose={() => setCatchupDismissed(true)}
-      onJumpToMessage={jumpToMessage}
-    />
-  ) : showCatchupButton ? (
-    <div className="mx-4 my-2">
-      <CatchupSummarizeButton onClick={() => setCatchupManual(true)} />
-    </div>
-  ) : null
+  // 목록에 현재 보이는 행 묶음을 기준으로 원문 이동과 확인을 활성화한다.
+  const renderCatchup = (rowsDone: boolean) => {
+    if (showCatchupCard) {
+      return (
+        <ChannelCatchupCard
+          data={catchup.data}
+          isLoading={catchup.isLoading}
+          isError={catchup.isError}
+          actionsDisabled={!rowsDone}
+          onConfirm={confirmCatchup}
+          onClose={() => setCatchupDismissed(true)}
+          onJumpToMessage={jumpToMessage}
+        />
+      )
+    }
+    return showCatchupButton ? (
+      <div className="mx-4 my-2">
+        <CatchupSummarizeButton onClick={() => setCatchupManual(true)} />
+      </div>
+    ) : null
+  }
   // 진입 앵커(WP-2550) — 링크 메시지 > 미읽음 구분선 > 캐치업 카드·버튼. 앵커가 있으면 그 행을 바로 찾아가야 하고 최신 행이 먼저 보이면
   // 안 되므로(최신 행이 보이면 자동 읽음 처리돼 캐치업이 무의미해진다, WP-256) 스크롤 앵커와 나눠 그리기 끄기가 같은 값을 쓴다.
-  const entryAnchor = messageAnchor ?? chatEntryAnchor(unreadDividerBeforeId, catchupSlot != null)
+  const entryAnchor = messageAnchor ?? chatEntryAnchor(unreadDividerBeforeId, showCatchupCard || showCatchupButton)
 
   // user 가 없으면 작성 비활성 대비 기본값. 정상 흐름에선 ProtectedRoute 가 user 를 보장한다.
   const me = user
@@ -263,14 +270,17 @@ export default function ChannelPage() {
           <MessageScrollArea
             depKey={`${messages.length}:${messages[0]?.id ?? 0}`}
             initialAnchor={entryAnchor}
+            anchorPending={!messagesLoaded}
             // 맨 위로 올리면 앞 페이지를 받아 붙인다(WP-1471) — 링크 점프(useConversationLinkJump)와 같은 무한 조회를 공유한다.
             older={messagesQuery}
             contentReady={rowsComplete}
           >
             <MessageList
               messages={messages}
-              // 앵커(링크·미읽음 구분선·캐치업 카드)가 있으면 그 행을 바로 찾아가야 하므로 나눠 그리지 않는다(WP-2550).
-              progressive={entryAnchor == null}
+              // 상단 캐치업 앵커는 고정 래퍼가 먼저 있으므로 오래된 행부터 나눠 그린다. 중심 앵커는 즉시 찾아야 해 기존처럼 한 번에 그린다.
+              progressive={entryAnchor == null || entryAnchor.align === 'start'}
+              progressiveFromStart={entryAnchor?.align === 'start'}
+              markReadReady={messagesLoaded && rowsComplete && !detail.isPending}
               onRowsComplete={setRowsComplete}
               linkDm={false}
               // 첫 조회 전엔 첨부 뷰어 열림 표식을 지우지 않는다(새로고침 뒤 다시 열기, WP-279).
@@ -283,7 +293,7 @@ export default function ChannelPage() {
               // 멤버가 아닌 열람자(보관된 공개 채널, WP-621)는 읽음 상태가 없다 — 읽음 표시 요청을 보내지 않는다.
               disableMarkRead={!channel.member}
               unreadDividerBeforeId={unreadDividerBeforeId}
-              catchupSlot={catchupSlot}
+              renderCatchup={renderCatchup}
               emptyState={
                 data ? (
                   <ChatEmptyState

@@ -17,6 +17,8 @@ interface Props {
   data?: ChannelCatchupResponse
   isLoading: boolean
   isError: boolean
+  // 원문과 최신 행이 아직 그려지는 동안 스크롤 동작을 막는다.
+  actionsDisabled?: boolean
   onConfirm: () => void
   onClose: () => void
   onJumpToMessage: (messageId: number) => void
@@ -27,6 +29,7 @@ export function ChannelCatchupCard({
   data,
   isLoading,
   isError,
+  actionsDisabled = false,
   onConfirm,
   onClose,
   onJumpToMessage,
@@ -97,8 +100,9 @@ export function ChannelCatchupCard({
                       <b>{m.authorName}</b>님이 회신을 기다려요 — “{m.snippet}”
                       <button
                         type="button"
+                        disabled={actionsDisabled}
                         onClick={() => onJumpToMessage(m.messageId)}
-                        className="ml-1 text-[11px] text-ai-accent hover:underline"
+                        className="ml-1 text-[11px] text-ai-accent enabled:hover:underline disabled:opacity-50"
                       >
                         · 원문 보기
                       </button>
@@ -132,7 +136,7 @@ export function ChannelCatchupCard({
                           <CircleCheck className="h-3.5 w-3.5 text-ai-accent" />
                           결정된 것
                         </div>
-                        <GroupList groups={summary.decisions} className="text-foreground" onJumpToMessage={onJumpToMessage} />
+                        <GroupList groups={summary.decisions} className="text-foreground" actionsDisabled={actionsDisabled} onJumpToMessage={onJumpToMessage} />
                       </section>
                     )}
                     {summary.discussion.length > 0 && (
@@ -142,7 +146,7 @@ export function ChannelCatchupCard({
                           <MessagesSquare className="h-3.5 w-3.5 text-ai-accent" />
                           오간 이야기
                         </div>
-                        <GroupList groups={summary.discussion} className="text-muted-foreground" onJumpToMessage={onJumpToMessage} />
+                        <GroupList groups={summary.discussion} className="text-muted-foreground" actionsDisabled={actionsDisabled} onJumpToMessage={onJumpToMessage} />
                       </section>
                     )}
                   </div>
@@ -167,7 +171,7 @@ export function ChannelCatchupCard({
           {summary && (
             <>
               <span className="min-w-0 flex-1 truncate text-[11px] text-muted-foreground">AI 요약 · {catchupBasisLabel(summary)}</span>
-              <Button size="sm" className="shrink-0" onClick={onConfirm} data-testid="catchup-confirm">
+              <Button size="sm" className="shrink-0" disabled={actionsDisabled} onClick={onConfirm} data-testid="catchup-confirm">
                 확인했어요 → 최신으로 ↓
               </Button>
             </>
@@ -182,10 +186,12 @@ export function ChannelCatchupCard({
 function GroupList({
   groups,
   className,
+  actionsDisabled,
   onJumpToMessage,
 }: {
   groups: ChannelCatchupResponse['decisions']
   className: string
+  actionsDisabled: boolean
   onJumpToMessage: (messageId: number) => void
 }) {
   return (
@@ -196,8 +202,9 @@ function GroupList({
           {g.sourceMessageIds.length > 0 && (
             <button
               type="button"
+              disabled={actionsDisabled}
               onClick={() => onJumpToMessage(g.sourceMessageIds[0])}
-              className="ml-1 text-[11px] text-ai-accent hover:underline"
+              className="ml-1 text-[11px] text-ai-accent enabled:hover:underline disabled:opacity-50"
             >
               · 원문 {g.sourceMessageIds.length}건
             </button>
