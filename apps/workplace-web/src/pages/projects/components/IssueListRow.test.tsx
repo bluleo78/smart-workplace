@@ -245,6 +245,24 @@ describe('데스크톱 목록 — 잘린 키 툴팁(WP-2776)', () => {
   });
 });
 
+// WP-2844 — 메뉴 초점 복귀용 키 속성: 행이 리마운트돼도 같은 이슈의 새 행을 찾는 열쇠.
+describe('데스크톱 목록 — 메뉴 초점 복귀 키(WP-2844)', () => {
+  it('행에 「프로젝트키-번호」 data-menu-origin 을 단다(다른 프로젝트 행은 그 프로젝트 키)', () => {
+    const own = createIssue({ id: 201, number: 7 });
+    const other = createIssue({ id: 202, number: 9, projectKey: 'OT' });
+    renderWithProviders(
+      <table>
+        <tbody>
+          <IssueRow issue={own} projectKey="WP" selected={false} onToggleSelect={() => {}} columns={{ defs: [], left: [], right: [] }} />
+          <IssueRow issue={other} projectKey="WP" selected={false} onToggleSelect={() => {}} columns={{ defs: [], left: [], right: [] }} />
+        </tbody>
+      </table>,
+    );
+    expect(screen.getByTestId('issue-row-7').closest('tr')).toHaveAttribute('data-menu-origin', 'WP-7');
+    expect(screen.getByTestId('issue-row-9').closest('tr')).toHaveAttribute('data-menu-origin', 'OT-9');
+  });
+});
+
 // WP-2816 — 행에 손이 닿는 시점(호버·포커스·누름)에 이슈 상세·워크플로우를 먼저 받는다. 요청 수는 MSW 핸들러 카운터로 센다.
 describe('목록 행 의도 시점 미리 받기(WP-2816)', () => {
   const issue = createIssue({ id: 100, projectKey: 'WP', number: 5 });

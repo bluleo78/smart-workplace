@@ -1,7 +1,7 @@
 // useMenuFocusReturn — 메뉴를 닫은 뒤 아무도 초점을 가져가지 않았으면 연 요소로 돌려준다(WP-1778).
 import { act, render } from '@testing-library/react'
 import { useEffect } from 'react'
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it } from 'vitest'
 
 import { useMenuFocusReturn } from './useMenuFocusReturn'
 
@@ -226,6 +226,113 @@ describe('useMenuFocusReturn', () => {
       await nextFrame()
       expect(document.activeElement).toBe(q('input2'))
       row.remove()
+    })
+  })
+
+  describe('origin 이 리마운트되면(WP-2844)', () => {
+    /** 키가 붙은 origin(⋯ 단추 포함)을 만든다. */
+    function makeKeyed(key: string, testid: string) {
+      const origin = document.createElement('div')
+      origin.setAttribute('data-menu-origin', key)
+      const more = document.createElement('button')
+      more.setAttribute('aria-haspopup', 'menu')
+      more.setAttribute('data-testid', testid)
+      origin.appendChild(more)
+      return { origin, more }
+    }
+
+    /** 메뉴를 연 뒤(초점은 more 에 둔다) 닫을 준비까지 하고 핸들러를 부른다. 호출 전에 DOM 을 바꾸는 쪽은 테스트다. */
+    function openThenClose(handleRef: { current: Handle | null }, origin: HTMLElement, focusEl: HTMLElement, rerender: (ui: React.ReactElement) => void) {
+      focusEl.focus()
+      rerender(<Harness open handleRef={handleRef} origin={origin} />)
+      rerender(<Harness open={false} handleRef={handleRef} />)
+    }
+
+    // 테스트가 문서에 붙인 상자 — 단언이 실패해도 다음 테스트의 다시 찾기(문서 전체 조회)에 남지 않게 afterEach 에서 지운다.
+    const hosts: HTMLElement[] = []
+    afterEach(() => {
+      for (const h of hosts.splice(0)) h.remove()
+    })
+
+    function scenario(opts: { key: string; originIsMore?: boolean; attachAfterFirstFrame?: boolean; attach?: boolean; focusOtherAfterFirstTry?: boolean; rememberOutside?: boolean }) {
+      const handleRef = { current: null as Handle | null }
+      const host1 = document.createElement('section')
+      const host2 = document.createElement('section')
+      document.body.append(host1, host2)
+      hosts.push(host1, host2)
+      const { origin, more } = makeKeyed(opts.key, 'more-old')
+      host1.appendChild(origin)
+      const { rerender } = render(<Harness open={false} handleRef={handleRef} />)
+      // rememberOutside: 우클릭처럼 열 때 초점이 카드 밖(검색 칸 등)에 있던 경우.
+      openThenClose(handleRef, opts.originIsMore ? more : origin, opts.rememberOutside ? q('input2') : more, rerender)
+      // 메뉴가 초점을 가져갔다 닫힌 상황을 흉내 낸다 — 카드 밖 칸에 초점이 남아 있지 않게 비운다.
+      if (opts.rememberOutside) q('input2').blur()
+      // 닫기 직전: 카드가 다른 컬럼으로 리마운트 — 옛 origin 은 끊기고 같은 키의 새 요소가 다른 부모에 붙는다.
+      origin.remove()
+      const fresh = makeKeyed(opts.key, 'more-new')
+      const attachNew = () => host2.appendChild(fresh.origin)
+      if (opts.attach !== false && !opts.attachAfterFirstFrame) attachNew()
+      handleRef.current!.onCloseAutoFocus(new Event('x', { cancelable: true }))
+      // 첫 프레임(훅의 첫 시도) 뒤에 새 요소가 붙는 상황 — 훅의 rAF 보다 늦게 등록한 rAF 라 그 뒤에 돈다.
+      // focusOtherAfterFirstTry 면 같은 시점에 다른 요소가 초점을 가져가, 둘째 시도의 focusLost 재확인을 지키게 한다.
+      if (opts.attachAfterFirstFrame) requestAnimationFrame(() => { attachNew(); if (opts.focusOtherAfterFirstTry) q('input2').focus() })
+      return { handleRef, host1, host2, attachNew, cleanup: () => { host1.remove(); host2.remove() } }
+    }
+
+    it('열 때의 ⋯ 단추와 origin 이 모두 끊겨도 같은 data-menu-origin 의 새 요소 ⋯ 단추로 돌려준다', async () => {
+      const s = await scenario({ key: 'P1-3' })
+      await nextFrame()
+      expect(document.activeElement).toBe(q('more-new'))
+      s.cleanup()
+    })
+
+    it('열 때 초점이 카드 밖(우클릭)이었어도 카드 밖 요소보다 같은 키의 새 카드 ⋯ 단추로 먼저 돌려준다', async () => {
+      scenario({ key: 'P1-3', rememberOutside: true })
+      await nextFrame()
+      expect(document.activeElement).toBe(q('more-new'))
+    })
+
+    it('origin 이 ⋯ 단추 자체여도 closest 로 키를 얻는다', async () => {
+      const s = await scenario({ key: 'P1-3', originIsMore: true })
+      await nextFrame()
+      expect(document.activeElement).toBe(q('more-new'))
+      s.cleanup()
+    })
+
+    it('첫 프레임에 새 요소가 아직 없으면 다음 프레임에 찾는다', async () => {
+      const s = await scenario({ key: 'P1-3', attachAfterFirstFrame: true })
+      await nextFrame()
+      await nextFrame()
+      expect(document.activeElement).toBe(q('more-new'))
+      s.cleanup()
+    })
+
+    it('같은 키 요소가 없으면 아무것도 하지 않고 재시도도 멈춘다', async () => {
+      const s = await scenario({ key: 'P1-3', attach: false })
+      await nextFrame()
+      await nextFrame()
+      await nextFrame() // 재시도(둘째 시도)까지 끝나도록 한 프레임 더 둔다
+      expect(document.activeElement).toBe(document.body)
+      s.attachNew() // 재시도가 끝난 뒤에 붙으면 찾지 않는다
+      await nextFrame()
+      expect(document.activeElement).toBe(document.body)
+      s.cleanup()
+    })
+
+    it('키에 따옴표가 있어도 찾는다', async () => {
+      const s = await scenario({ key: 'a"b-1' })
+      await nextFrame()
+      expect(document.activeElement).toBe(q('more-new'))
+      s.cleanup()
+    })
+
+    it('다음 프레임에 다른 요소가 초점을 가지면 다시 찾지 않는다', async () => {
+      const s = await scenario({ key: 'P1-3', attachAfterFirstFrame: true, focusOtherAfterFirstTry: true })
+      await nextFrame()
+      await nextFrame()
+      await nextFrame() // 둘째 시도까지 끝나도록
+      expect(document.activeElement).toBe(q('input2'))
+      s.cleanup()
     })
   })
 })

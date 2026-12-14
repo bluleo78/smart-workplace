@@ -10,6 +10,7 @@ import { Link } from 'react-router-dom';
 import { useIsMobile } from '@/hooks/useIsMobile';
 import { useLongPressCapture } from '@/hooks/useLongPressCapture';
 import { DRAGGABLE_ISSUE_ROLE_DESCRIPTION, useSortableItem } from '@/lib/dnd/useSortableItem';
+import { formatIssueKey } from '@/lib/issueKey';
 import { HIDDEN_PARENT_LABEL, parentIssueKey } from '@/lib/parentRef';
 
 import { ComponentChips } from '../../../components/components/ComponentChip';
@@ -138,6 +139,9 @@ export function IssueCard({
       }`}
       // 오버레이는 별도 testid — 원본 카드와 testid 가 겹치면 드래그 중 카드 조회가 모호해진다.
       data-testid={asOverlay ? 'issue-card-drag-overlay' : `issue-card-${issue.number}`}
+      // 상태를 바꾸면 카드가 다른 컬럼으로 리마운트돼 ⋯ 단추가 끊긴다 — 메뉴 훅이 같은 이슈 키의 새 카드를 다시 찾게 한다(WP-2844). 드래그 고스트는 제외.
+      // 여러 프로젝트를 섞어 보이는 보드에서도 키가 겹치지 않게 이슈 자신의 프로젝트 키를 쓴다(목록 행과 같은 규칙).
+      data-menu-origin={asOverlay ? undefined : formatIssueKey(issue.projectKey ?? projectKey, issue.number)}
     >
       {/* 드래그 핸들 — hover 시만 표시. pointer-events-none 으로 클릭/드래그 방해 없음. */}
       {!asOverlay && (
