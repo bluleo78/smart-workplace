@@ -39,6 +39,33 @@ class AccountIdentifierRulesTest {
     assertThat(EMAIL.matcher(value).matches()).isFalse();
   }
 
+  /** 로컬 파트·도메인 라벨 규칙 위반은 거부한다(WP-2837) — 연속·앞뒤 점, 원자에 없는 글자, 따옴표, 길이 상한 초과. */
+  @ParameterizedTest
+  @ValueSource(
+      strings = {"a..b@x.com", ".a@x.com", "a.@x.com", "a,b@x.com", "a<b@x.com", "\"a\"@x.com"})
+  void rejectsInvalidLocalPart(String value) {
+    assertThat(EMAIL.matcher(value).matches()).isFalse();
+  }
+
+  /** 로컬 파트 65자·도메인 라벨 64자는 거부하고, 각각 64자·63자는 받는다(경계). */
+  @Test
+  void enforcesLengthBoundaries() {
+    assertThat(EMAIL.matcher("a".repeat(65) + "@x.com").matches()).isFalse();
+    assertThat(EMAIL.matcher("a@" + "b".repeat(64) + ".com").matches()).isFalse();
+    assertThat(EMAIL.matcher("a".repeat(64) + "@x.com").matches()).isTrue();
+    assertThat(EMAIL.matcher("a@" + "b".repeat(63) + ".com").matches()).isTrue();
+  }
+
+  /**
+   * 전체 255자 안에서 점으로 나뉜 로컬 파트가 64자를 넘으면 거절한다 — 길이 선행 검사는 통과하고 로컬 파트 64자 선행 검사가 막는 경우다. 이 64자 검사가 빠지면
+   * 이 테스트가 실패한다.
+   */
+  @Test
+  void rejectsDottedLocalPartOver64WithinTotalLimit() {
+    String value = "a.".repeat(40) + "a@x.com";
+    assertThat(EMAIL.matcher(value).matches()).isFalse();
+  }
+
   /** 점이 아주 많은 긴 입력도 StackOverflowError 없이 거절한다(길이 선행 검사). */
   @Test
   void rejectsVeryLongInputWithoutStackOverflow() {
@@ -58,7 +85,14 @@ class AccountIdentifierRulesTest {
   @ParameterizedTest
   @EmptySource
   @ValueSource(
-      strings = {"p@x.com", "first.last+tag@sub.example.co.kr", "a@my-host.co.kr", "a@123.com"})
+      strings = {
+        "p@x.com",
+        "first.last+tag@sub.example.co.kr",
+        "a@my-host.co.kr",
+        "a@123.com",
+        "o'brien@x.com",
+        "a_b-c@x.com"
+      })
   void acceptsValidAddress(String value) {
     assertThat(EMAIL.matcher(value).matches()).isTrue();
   }
