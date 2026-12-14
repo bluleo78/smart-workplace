@@ -2,9 +2,10 @@
 // 행 전체 클릭으로 상세 이동(#234), 체크박스로 다중 선택(#606).
 
 import { useDraggable } from '@dnd-kit/core';
-import { createContext, memo, type MouseEvent, useCallback, useContext } from 'react';
+import { createContext, memo, type MouseEvent, type PointerEvent, useCallback, useContext } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 
+import { useIssueIntentPrefetch } from '@/hooks/queries/useIssueIntentPrefetch';
 import { useIsMobile } from '@/hooks/useIsMobile';
 import { useLongPressCapture } from '@/hooks/useLongPressCapture';
 
@@ -30,6 +31,9 @@ export const ISSUE_LIST_COLUMN_COUNT_MOBILE = 6;
 
 // 행 단위 선택 여부 — 제목 링크만 구독한다. 셀 묶음(IssueRowCells)이 selected 를 props 로 받으면 전체선택 때 모든 행의 셀이 다시 그려진다(WP-2072).
 const RowSelectedContext = createContext(false);
+
+// 행 누름(pointerdown) 핸들러 모양 — dnd-kit 리스너·길게 누르기(useLongPressCapture)·미리 받기를 한 핸들러로 잇기 위한 타입(WP-2816).
+type PointerDownHandler = ((e: PointerEvent<HTMLTableRowElement>) => void) | undefined;
 
 // 리스트 행 — 평탄/그룹 렌더가 공유 (DRY). 행 전체 클릭 → 상세(#234).
 // #606: 체크박스 컬럼 추가 — 클릭 시 stopPropagation 으로 행 네비게이션과 분리.
@@ -128,12 +132,34 @@ export const IssueRow = memo(function IssueRow({
     ? (e: MouseEvent<HTMLTableRowElement>) => openRowMenuAtPointer(e, it, onOpenMenu)
     : undefined;
 
+  // 행에 손이 닿는 시점(호버로 잠깐 머묾·포커스·누름)에 이슈 상세·워크플로우를 먼저 받는다(WP-2816) — 클릭 뒤 직렬로 받던 구간을 줄인다.
+  // 호버는 지연 뒤에만 받아 긴 목록을 쓸어 지날 때 행마다 요청이 나가지 않는다. 이미 받았거나 진행 중이면 건너뛰므로 세 이벤트가 겹쳐도 요청은 한 번이다.
+  const intent = useIssueIntentPrefetch({ projectKey: rowProjectKey, number: it.number, issueId: it.id });
+  // 누름 핸들러 — 드래그(dnd-kit)·길게 누르기(press)가 이미 쓰는 onPointerDown 은 예전처럼 하나만 이긴다(press 우선).
+  // 기존 핸들러를 먼저 부르고 미리 받기는 그 뒤에 한다 — 드래그·길게 누르기가 미리 받기에 기대지 않게(미리 받기가 던져도 그 둘은 이미 시작됐다).
+  const basePointerDown = (press as { onPointerDown?: PointerDownHandler }).onPointerDown ?? (dragProps as { onPointerDown?: PointerDownHandler }).onPointerDown;
+  // 선택 모드의 탭은 선택을 토글할 뿐 이슈를 열지 않으므로 미리 받지 않는다.
+  const onPointerDown = (e: PointerEvent<HTMLTableRowElement>) => {
+    basePointerDown?.(e);
+    if (!selectionMode) intent.onPointerDown(e);
+  };
+  // 벗어남 핸들러 — 길게 누르기(press)가 이미 onPointerLeave 로 타이머를 취소한다. 그것을 덮어쓰지 않고 먼저 부른 뒤 호버 대기를 취소한다.
+  const basePointerLeave = (press as { onPointerLeave?: (e: PointerEvent<HTMLTableRowElement>) => void }).onPointerLeave;
+  const onPointerLeave = (e: PointerEvent<HTMLTableRowElement>) => {
+    basePointerLeave?.(e);
+    intent.onPointerLeave();
+  };
+
   return (
     <tr
       ref={ref}
       {...dragProps}
       {...press}
       {...(desktopContextMenu && { onContextMenu: desktopContextMenu })}
+      onPointerEnter={intent.onPointerEnter}
+      onPointerLeave={onPointerLeave}
+      onFocus={intent.onFocus}
+      onPointerDown={onPointerDown}
       onClick={() => navigate(to)}
       className={cn(
         'group row-divider hover:bg-accent cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring',

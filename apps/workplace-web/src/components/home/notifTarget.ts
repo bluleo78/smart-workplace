@@ -1,5 +1,6 @@
 // 알림 라우팅/표시 공용 유틸 — InboxPanel·알림 위젯·합성 레이어가 공유한다.
 // (NotificationsBody 의 로컬 함수를 추출해 규칙이 드리프트되지 않게 단일화.)
+import type { IssueRef } from '@/hooks/queries/prefetchIssueOnIntent'
 import { issueChatPath } from '@/lib/agentWork'
 import { calendarEventPath } from '@/lib/appUrl'
 import { CONNECTED_APPS_PATH } from '@/lib/connectedApps'
@@ -207,6 +208,22 @@ export function notifTarget(n: NotificationResponse): string {
     return `/projects/${n.projectKey}/issues/${n.issueNumber}`
   }
   return '/me/tasks/assigned'
+}
+
+/** 이슈 상세 미리 받기에 필요한 식별자(WP-2816) — prefetchIssueOnIntent 의 IssueRef 그대로. */
+export type NotifIssueTarget = IssueRef
+
+/**
+ * 알림을 열면 이슈 화면으로 가는 경우에만 그 이슈 식별자를 돌려준다(WP-2816) — 행에 손이 닿는 시점에 상세·워크플로우를 미리 받는 근거.
+ * 이슈 id·프로젝트 키·번호 중 하나라도 없으면 null. 캘린더·노트·계정 알림처럼 이슈 키가 남아 있어도 이동 대상이 이슈가 아닌 알림도 null
+ * (notifTarget 이 이슈 상세 경로를 돌려줄 때만 인정해, 이동 규칙이 바뀌어도 어긋나지 않게 한다).
+ */
+// target: 이미 구한 notifTarget(n) 이 있으면 넘겨 다시 계산하지 않는다(묶음 만들기에서 함께 구함).
+export function notifIssueTarget(n: NotificationResponse, target: string = notifTarget(n)): NotifIssueTarget | null {
+  if (n.issueId == null || !n.projectKey || n.issueNumber == null) return null
+  const base = `/projects/${n.projectKey}/issues/${n.issueNumber}`
+  if (target !== base && !target.startsWith(`${base}?`)) return null
+  return { projectKey: n.projectKey, number: n.issueNumber, issueId: n.issueId }
 }
 
 /** 이슈 정보가 비어 온 알림(서버가 이슈 필드를 null 로 보낸 경우)의 제목 폴백(WP-2782). */

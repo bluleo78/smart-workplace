@@ -23,6 +23,7 @@ import { useId } from "react";
 import { Link } from "react-router-dom";
 
 import { AgentActorBadge } from "@/components/users/AgentBadge";
+import { useIssueIntentPrefetch } from "@/hooks/queries/useIssueIntentPrefetch";
 import { formatRelativeTime } from "@/lib/formatters";
 import { actorNameMinWidthEm } from "@/lib/notifActorMinWidth";
 import type { NotifGroup } from "@/lib/notifGrouping";
@@ -81,6 +82,9 @@ export function NotificationGroupRow({
   const Icon = TYPE_ICON[group.repType] ?? FALLBACK_ICON;
   // 둘째 줄(행위자·변경 요약·시간)을 링크의 접근 설명으로 잇기 위한 id(WP-1891).
   const descId = useId();
+  // 링크에 손이 닿는 시점(호버로 잠깐 머묾·포커스·누름)에 이슈 상세·워크플로우를 먼저 받는다(WP-2816) — 클릭 뒤 직렬로 받던 구간을 줄인다.
+  // 열면 이슈 화면으로 가는 그룹(issueTarget 이 있음)만 — 없으면 핸들러가 아무 일도 안 한다.
+  const intent = useIssueIntentPrefetch(group.issueTarget ?? null);
   return (
     <li
       className="group flex items-start gap-2 rounded px-1 py-1.5 hover:bg-muted/50"
@@ -100,6 +104,7 @@ export function NotificationGroupRow({
         aria-label={`${group.read ? "" : "읽지 않음, "}알림 열기: ${group.label}`}
         // 열기 = 읽음 처리(InboxPanel과 동일). 이동과 함께 그룹 미읽음을 read 처리.
         onClick={() => onAck(group.unreadIds)}
+        {...intent}
         // aria-label 이 링크 내용을 덮어 둘째 줄이 안 읽히므로, 이름은 짧게 두고 둘째 줄을 설명으로 잇는다(WP-1891).
         aria-describedby={descId}
         className="min-w-0 flex-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/50"

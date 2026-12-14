@@ -17,6 +17,9 @@ import { NOT_CONNECTED_DEV_SYNC } from '../../../e2e/factories/projectDevSync.fa
 import { seedStatuses } from '../../../e2e/factories/projectStatus.factory'
 import { createEmptyWorkProfile } from '../../../e2e/factories/workProfile.factory'
 
+/** 이슈 워크플로우 실행 없음 응답(WP-1989) — 셸 기본 핸들러와 행 미리 받기 기본 핸들러(issuePrefetchDefaults, WP-2816)가 같은 모양을 쓴다. */
+export const NO_ISSUE_WORKFLOW_RUN = { runId: null, status: null, revision: 0, workflowId: null, versionNo: null, currentNode: null, outcomes: [], path: [], remainingNodeKeys: [], context: {} }
+
 export const MOCK_USER_ROLE: RoleResponse = { id: 2, name: 'USER', description: '일반 사용자', isSystem: true }
 export const MOCK_ADMIN_ROLE: RoleResponse = { id: 1, name: 'ADMIN', description: '시스템 관리자', isSystem: true }
 
@@ -156,9 +159,7 @@ export const shellHandlers = [
   // 워크플로우 탭 가시성은 프로젝트 화면에서 확인한다 — 기본은 등록된 정의 없음.
   http.get(`${API}/projects/:id/workflows`, () => HttpResponse.json([])),
   // 이슈의 워크플로우 실행(WP-1989) — 이슈 상세 레일이 늘 부른다. 기본은 실행 없음(켜지지 않은 프로젝트 = 카드 없음).
-  http.get(`${API}/issues/:id/workflow`, () =>
-    HttpResponse.json({ runId: null, status: null, revision: 0, workflowId: null, versionNo: null, currentNode: null, outcomes: [], path: [], remainingNodeKeys: [], context: {} }),
-  ),
+  http.get(`${API}/issues/:id/workflow`, () => HttpResponse.json(NO_ISSUE_WORKFLOW_RUN)),
   // 프로젝트 설정 「리포트」의 정기 리포트 줄(WP-1483, WP-1654 위치 필드) — 서버 기본값(꺼짐·매주·월요일·09:00, 템플릿 없음, 기본 저장 위치 「리포트」, 읽기 전용).
   // 설정 화면을 띄우는 다른 테스트가 모킹 누락으로 깨지지 않게 깐다. 줄 자체의 판정은 ReportSettings.test.tsx.
   http.get(`${API}/projects/:key/report-settings`, () =>

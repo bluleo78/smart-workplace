@@ -18,6 +18,8 @@ import {
   isWorkflowTurnType,
   MAIL_TODO_DELAYED_LABEL,
   mailSendFailedLabel,
+  type NotifIssueTarget,
+  notifIssueTarget,
   notifLabel,
   notifTarget,
   OAUTH_APP_LABEL,
@@ -37,6 +39,7 @@ export interface NotifGroup {
   title: string; // 표시용 'WP-7 · 리뷰 요청 이슈'
   label: string; // 딥링크/aria 라벨 '리뷰 요청 이슈'
   target: string; // notifTarget 딥링크
+  issueTarget: NotifIssueTarget | null; // 열면 이슈 화면으로 가는 그룹의 이슈 식별자 — 행에 손이 닿을 때 미리 받는 근거(WP-2816)
   deltaSummary: string; // '코멘트 2건 · 상태 변경'
   actorName: string | null; // 대표 행위자명(REMINDER/시스템이면 null)
   hasAgent: boolean; // 그룹에 AI(AGENT) 행위자 포함 여부
@@ -268,13 +271,16 @@ export function groupNotifications(
     const section: NotifSection = arr.some((n) => notifSection(n) === "mine")
       ? "mine"
       : "updates";
+    // 이동 주소는 한 번만 구해 issueTarget 판정에도 넘긴다(WP-2816).
+    const target = notifTarget(rep);
     groups.push({
       key,
       section,
       repType: rep.type,
       title: repTitle(rep),
       label: notifLabel(rep), // 딥링크/aria 라벨 — 제목만(인박스 행 제목과 같은 notifLabel)
-      target: notifTarget(rep),
+      target,
+      issueTarget: notifIssueTarget(rep, target),
       deltaSummary: deltaSummary(arr),
       actorName: rep.actorName,
       hasAgent: arr.some((n) => n.actorKind === "AGENT"),

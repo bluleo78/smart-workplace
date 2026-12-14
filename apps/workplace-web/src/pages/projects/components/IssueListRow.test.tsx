@@ -1,9 +1,15 @@
-import { screen } from '@testing-library/react';
+import { DndContext, PointerSensor, useSensor, useSensors } from '@dnd-kit/core';
+import { act, fireEvent, screen, waitFor } from '@testing-library/react';
+import { http, HttpResponse } from 'msw';
 import { describe, expect, it, vi } from 'vitest';
 
+import { INTENT_PREFETCH_DELAY_MS } from '@/hooks/queries/useIssueIntentPrefetch';
+import { countIssueRequests as countAllIssueRequests, NO_ISSUE_REQUESTS } from '@/test/msw/issueRequestCounter';
+import { server } from '@/test/msw/server';
+import { renderScreen } from '@/test/renderScreen';
 import { renderWithProviders } from '@/test/renderWithProviders';
 
-import { createIssue } from '../../../../e2e/factories/issue.factory';
+import { createIssue, createIssueDetail } from '../../../../e2e/factories/issue.factory';
 import { makeSubtaskType, makeTaskType } from '../../../../e2e/factories/issueType.factory';
 import type { IssueListColumnDef } from './issueListColumnDefs';
 import { IssueRow } from './IssueListRow';
@@ -236,5 +242,187 @@ describe('데스크톱 목록 — 잘린 키 툴팁(WP-2776)', () => {
       </table>,
     );
     expect(screen.getByTestId('issue-row-7-key')).toHaveAttribute('title', 'WP-7');
+  });
+});
+
+// WP-2816 — 행에 손이 닿는 시점(호버·포커스·누름)에 이슈 상세·워크플로우를 먼저 받는다. 요청 수는 MSW 핸들러 카운터로 센다.
+describe('목록 행 의도 시점 미리 받기(WP-2816)', () => {
+  const issue = createIssue({ id: 100, projectKey: 'WP', number: 5 });
+  const detail = createIssueDetail({ summary: issue });
+
+  // 와일드카드로 센다 — 엉뚱한 주소로 나간 요청도 잡히고, 경로까지 볼 수 있다.
+  const countIssueRequests = () => countAllIssueRequests(detail);
+
+  const renderRow = (target = issue) =>
+    renderScreen(
+      <table>
+        <tbody>
+          <IssueRow issue={target} projectKey="WP" selected={false} onToggleSelect={() => {}} columns={{ defs: [], left: [], right: [] }} />
+        </tbody>
+      </table>,
+      { path: '/' },
+    );
+
+  it('행에 포인터를 올리면 상세와 워크플로우를 받는다', async () => {
+    const counts = countIssueRequests();
+    const { user } = renderRow();
+    await user.hover(screen.getByTestId('issue-row-5'));
+    await waitFor(() => expect(counts).toMatchObject({ detail: 1, workflow: 1, paths: expect.arrayContaining(['/api/v1/projects/WP/issues/5', '/api/v1/issues/100/workflow']) }));
+  });
+
+  it('포인터를 올렸다가 지연 안에 벗어나면 요청하지 않는다(스치기만 한 행)', async () => {
+    const counts = countIssueRequests();
+    const { user } = renderRow();
+    await user.hover(screen.getByTestId('issue-row-5'));
+    await user.unhover(screen.getByTestId('issue-row-5'));
+    await new Promise((r) => setTimeout(r, INTENT_PREFETCH_DELAY_MS + 60));
+    expect(counts).toEqual(NO_ISSUE_REQUESTS);
+  });
+
+  // 행의 onPointerLeave 는 길게 누르기 취소(useLongPressCapture)가 이미 쓴다 — 미리 받기를 더해도 벗어나면 길게 누르기가 취소돼야 한다.
+  it('길게 누르는 중 행을 벗어나면 길게 누르기는 여전히 취소된다', async () => {
+    countIssueRequests();
+    const onLongPress = vi.fn();
+    renderScreen(
+      <table>
+        <tbody>
+          <IssueRow issue={issue} projectKey="WP" selected={false} onToggleSelect={() => {}} onLongPress={onLongPress} columns={{ defs: [], left: [], right: [] }} />
+        </tbody>
+      </table>,
+      { path: '/' },
+    );
+    const row = screen.getByTestId('issue-row-5');
+    fireEvent.pointerDown(row, { clientX: 10, clientY: 10 });
+    fireEvent.pointerLeave(row);
+    // LONG_PRESS_MS(500ms) 를 넘겨도 발동하지 않는다.
+    await new Promise((r) => setTimeout(r, 700));
+    expect(onLongPress).not.toHaveBeenCalled();
+  });
+
+  // 행 안 제목 링크에 키보드 포커스가 오면 곧 열 신호로 보고 받는다(체크박스·메뉴 버튼 포커스는 아래 테스트처럼 받지 않는다).
+  it('제목 링크에 키보드 포커스가 가면 받는다', async () => {
+    const counts = countIssueRequests();
+    renderRow();
+    const link = screen.getByTestId('issue-row-5').querySelector('a');
+    expect(link).not.toBeNull();
+    act(() => link!.focus());
+    await waitFor(() => expect(counts).toMatchObject({ detail: 1, workflow: 1 }));
+  });
+
+  it('호버·포커스·누름이 겹쳐도 요청은 한 번씩이다', async () => {
+    const counts = countIssueRequests();
+    const { user } = renderRow();
+    const row = screen.getByTestId('issue-row-5');
+    await user.hover(row);
+    await user.pointer({ keys: '[MouseLeft>]', target: row });
+    await user.tab();
+    await waitFor(() => expect(counts).toMatchObject({ detail: 1, workflow: 1 }));
+    await new Promise((r) => setTimeout(r, 30));
+    expect(counts).toMatchObject({ detail: 1, workflow: 1 });
+  });
+
+  it('hover 없이 pointerdown 만으로도 상세와 워크플로우를 한 번씩 받는다(마우스 누름)', async () => {
+    const counts = countIssueRequests();
+    renderRow();
+    fireEvent.pointerDown(screen.getByTestId('issue-row-5'));
+    await waitFor(() => expect(counts).toMatchObject({ detail: 1, workflow: 1 }));
+    await new Promise((r) => setTimeout(r, 30));
+    expect(counts).toMatchObject({ detail: 1, workflow: 1 });
+  });
+
+  // 선택 모드의 탭은 선택만 토글하고 이슈를 열지 않는다 — 미리 받지 않는다(/code-review 지적, WP-2816).
+  it('선택 모드에서 누르면 미리 받지 않는다', async () => {
+    const counts = countIssueRequests();
+    renderScreen(
+      <table>
+        <tbody>
+          <IssueRow issue={issue} projectKey="WP" selected={false} selectionMode onToggleSelect={() => {}} columns={{ defs: [], left: [], right: [] }} />
+        </tbody>
+      </table>,
+      { path: '/' },
+    );
+    fireEvent.pointerDown(screen.getByTestId('issue-row-5'));
+    await new Promise((r) => setTimeout(r, INTENT_PREFETCH_DELAY_MS + 60));
+    expect(counts).toEqual(NO_ISSUE_REQUESTS);
+  });
+
+  // 체크박스로 여러 행을 고를 때 포커스가 행으로 올라와도 미리 받지 않는다(/code-review 지적, WP-2816).
+  it('체크박스에 포커스가 가면 미리 받지 않는다', async () => {
+    const counts = countIssueRequests();
+    renderRow();
+    screen.getByTestId('issue-row-5').querySelector('input[type="checkbox"]')?.dispatchEvent(new FocusEvent('focusin', { bubbles: true }));
+    await new Promise((r) => setTimeout(r, INTENT_PREFETCH_DELAY_MS + 60));
+    expect(counts).toEqual(NO_ISSUE_REQUESTS);
+  });
+
+  // 길게 누르기(useLongPressCapture)도 onPointerDown 을 쓴다 — 미리 받기를 더해도 길게 누르기는 그대로 발동하고, 미리 받기도 돈다.
+  it('길게 누르기를 넘기면 onLongPress 가 불리고 미리 받기도 돈다', async () => {
+    const counts = countIssueRequests();
+    const onLongPress = vi.fn();
+    renderScreen(
+      <table>
+        <tbody>
+          <IssueRow issue={issue} projectKey="WP" selected={false} onToggleSelect={() => {}} onLongPress={onLongPress} columns={{ defs: [], left: [], right: [] }} />
+        </tbody>
+      </table>,
+      { path: '/' },
+    );
+    fireEvent.pointerDown(screen.getByTestId('issue-row-5'), { clientX: 10, clientY: 10 });
+    // LONG_PRESS_MS(500ms) 가 지나야 발동한다 — 그 전에는 불리지 않는다.
+    expect(onLongPress).not.toHaveBeenCalled();
+    await waitFor(() => expect(onLongPress).toHaveBeenCalledTimes(1), { timeout: 2000 });
+    expect(onLongPress).toHaveBeenCalledWith(issue);
+    await waitFor(() => expect(counts).toMatchObject({ detail: 1, workflow: 1 }));
+  });
+
+  // 데스크톱 드래그(dnd-kit PointerSensor)도 행의 onPointerDown 리스너로 시작한다 — 미리 받기를 더해도 끌기는 시작되고, 미리 받기도 돈다.
+  it('드래그 가능한 행은 끌기가 시작되고 미리 받기도 돈다', async () => {
+    const counts = countIssueRequests();
+    const onDragStart = vi.fn();
+    function DragHarness() {
+      const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 5 } }));
+      return (
+        <DndContext sensors={sensors} onDragStart={onDragStart}>
+          <table>
+            <tbody>
+              <IssueRow issue={issue} projectKey="WP" selected={false} onToggleSelect={() => {}} canDrag columns={{ defs: [], left: [], right: [] }} />
+            </tbody>
+          </table>
+        </DndContext>
+      );
+    }
+    renderScreen(<DragHarness />, { path: '/' });
+    const row = screen.getByTestId('issue-row-5');
+    // dnd-kit 은 주 포인터(isPrimary)의 왼쪽 버튼 누름만 받고, 5px 넘게 움직여야 끌기를 시작한다.
+    fireEvent.pointerDown(row, { isPrimary: true, button: 0, clientX: 10, clientY: 10 });
+    fireEvent.pointerMove(document, { isPrimary: true, clientX: 30, clientY: 30 });
+    await waitFor(() => expect(onDragStart).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(counts).toMatchObject({ detail: 1, workflow: 1 }));
+    // 끌기를 끝낸다 — dnd-kit 이 document 에 건 click 억제·포인터 리스너가 다음 테스트의 클릭을 삼키지 않게.
+    fireEvent.pointerUp(document, { isPrimary: true, clientX: 30, clientY: 30 });
+    await new Promise((r) => setTimeout(r, 50));
+  });
+
+  it('여러 프로젝트 목록에서는 행 자신의 프로젝트 키로 받는다', async () => {
+    const other = createIssue({ id: 200, projectKey: 'OPS', number: 9 });
+    let detailHit = 0;
+    server.use(
+      http.get('/api/v1/projects/OPS/issues/9', () => {
+        detailHit += 1;
+        return HttpResponse.json(createIssueDetail({ summary: other }));
+      }),
+      http.get('/api/v1/issues/200/workflow', () => HttpResponse.json({ runId: 9, status: 'WAITING', revision: 1 })),
+    );
+    const { user } = renderRow(other);
+    await user.hover(screen.getByTestId('issue-row-9'));
+    await waitFor(() => expect(detailHit).toBe(1));
+  });
+
+  it('행을 클릭하면 그대로 상세로 이동한다', async () => {
+    countIssueRequests();
+    const { user, location } = renderRow();
+    await user.hover(screen.getByTestId('issue-row-5'));
+    await user.click(screen.getByTestId('issue-row-5'));
+    await waitFor(() => expect(location()).toBe('/projects/WP/issues/5'));
   });
 });

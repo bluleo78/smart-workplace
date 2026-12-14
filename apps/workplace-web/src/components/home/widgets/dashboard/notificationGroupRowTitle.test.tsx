@@ -18,6 +18,7 @@ function group(over: Partial<NotifGroup> = {}): NotifGroup {
     title: `WP-7 · ${long}`,
     label: long,
     target: '/issues/7',
+    issueTarget: null,
     deltaSummary: '코멘트 2건',
     actorName: '김개발',
     hasAgent: false,
