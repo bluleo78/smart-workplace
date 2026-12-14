@@ -943,7 +943,7 @@ test('dockerfilesShareGlabAndNpmTarFixes', () => {
     assert.match(d, /test "\$\(node -p "require\(process\.argv\[1\]\)\.version" "\$npm_tar\/package\.json"\)" = "\$\{NPM_TAR_VERSION\}"/, `${app} 판 확인`);
   }
   // kubectl 은 운영·PoC 서버(v1.36)와 같은 minor 로 고정한다(WP-2448) — 배포 담당 AI 가 쓰는 claude-code 이미지의 값을 본다.
-  assert.equal(arg(dockerfiles[0][1], 'KUBECTL_VERSION'), 'v1.36.7');});
+  assert.equal(arg(dockerfiles[0][1], 'KUBECTL_VERSION'), 'v1.36.8');});
 
 test('dockerfilesBakePlaywrightCliWithHeadlessChromium', () => {
   // 화면 탐색 스킬은 브라우저를 playwright-cli 로만 다룬다 — 두 작업 공간 이미지 모두 손으로 깔지 않고 바로 쓰게 굳힌다(WP-1404).

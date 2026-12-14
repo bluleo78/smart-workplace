@@ -5,8 +5,10 @@
 # 떠다니는 18-debian13 태그는 2026-09 에 설치 레이아웃이 /opt/postgresql/18 → /usr/lib/postgresql/18
 # 로 바뀌었고, 두 이미지를 다른 시점에 받으면 레이아웃·ABI 가 어긋날 수 있다.
 # 올릴 때는 두 값을 같은 릴리스로 함께 교체한다(digest: docker buildx imagetools inspect <image>).
-ARG PG_BUILD_IMAGE=dhi.io/postgres:18.7-debian13-dev@sha256:f7b76bc47693f72690e18534d01c90e29d06093cfc84d80ad1f63a6a0bb06919
-ARG PG_RUNTIME_IMAGE=dhi.io/postgres:18.7-debian13@sha256:fee58cb16a92cd44da1d1b049d95f4e2eca19aeab1963f88867849b16cfd7033
+# DHI 는 같은 태그를 보안 수정으로 다시 빌드한다 — digest 를 고정했으므로 마이너가 그대로여도 digest 를 따로 올려야 수정이 들어온다
+# (WP-2863: 18.7 의 12-12 재빌드로 glibc 2.41-12+deb13u6·openssl 3.5.10 을 받음).
+ARG PG_BUILD_IMAGE=dhi.io/postgres:18.7-debian13-dev@sha256:c66d51c4e58f90689b74f70c98a8b97777765ddb74901b07bd43aabaf32dc210
+ARG PG_RUNTIME_IMAGE=dhi.io/postgres:18.7-debian13@sha256:932602a621bc7cfe5b717cf51ea28393bd31e9aff2270cced05177ee44279d7c
 
 FROM ${PG_BUILD_IMAGE} AS build
 

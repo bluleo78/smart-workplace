@@ -22,9 +22,9 @@ ARG GLAB_SHA256_AMD64=e2eba0ce951b1cdf96b7f7b5a81a6048df38f7ee9b62013c771cfbf9c8
 ARG GLAB_SHA256_ARM64=8d11f94990025840e659f9578dde2ca2baf9f33cfc4d32a2a0cb499b64e8c4e1
 # kubectl(WP-2136) — 배포 담당 AI 가 허용 목록 ServiceAccount(WP-2135)로 운영에 반영할 때 쓴다. 다른 AI 는 토큰이 없어 써도 아무것도 못 한다.
 # 운영·PoC 서버(v1.36)와 같은 minor 로 고정한다(kubectl 은 서버와 ±1 minor 까지 맞는다 — 클러스터를 올리면 함께 올린다).
-ARG KUBECTL_VERSION=v1.36.7
-ARG KUBECTL_SHA256_AMD64=b08f96b43904747897fe569b3c51056b00ddfc67847f6db1bf9fe0c9583a2d26
-ARG KUBECTL_SHA256_ARM64=4e83edb4cc75beae9dc7cfb42be71899d5397a7b6a2384fbe1ae163d4f544aaf
+ARG KUBECTL_VERSION=v1.36.8
+ARG KUBECTL_SHA256_AMD64=ce77dd448bc306a1dee7b5913fa805b2dd1d6039340b8032b17be1b1c0c79f4d
+ARG KUBECTL_SHA256_ARM64=3ad73beb978d0457a1f5368c79dd8bbc0b2205bce24ed74c7a14c305bb7b7beb
 # helm(WP-2263) — 배포 담당 AI 가 release.mjs 로 운영에 반영할 때 쓴다(helm 이 없으면 release.mjs 가 ENOENT 로 실패한다).
 # 운영 리허설이 Helm 4 라 같은 계열로 고정한다 — 올릴 때 아래 두 해시도 같이 바꾼다.
 ARG HELM_VERSION=v4.3.2
