@@ -14,6 +14,7 @@ import {
 } from '@/components/ui/dialog'
 import { DisabledReasonTooltip } from '@/components/ui/disabled-reason-tooltip'
 import { Input } from '@/components/ui/input'
+import { Skeleton } from '@/components/ui/skeleton'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip'
 import { useWorkflowRunCounts } from '@/hooks/queries/useWorkflowRuns'
@@ -44,6 +45,7 @@ import type { DrawerState, GraphProblems } from './drawerModel'
 import { addAskPath, parseWorkflowGraph } from './graphYaml'
 import { MigrateRunsDialog } from './MigrateRunsDialog'
 import { PublishDialog } from './PublishDialog'
+import { StagedGraphMount } from './StagedGraphMount'
 import { HEADER_NARROW_WIDTH, useNarrowWidth } from './useNarrowWidth'
 import { WorkflowCanvas } from './WorkflowCanvas'
 import { WorkflowEnableSwitch } from './WorkflowEnableSwitch'
@@ -975,6 +977,12 @@ function SelectedWorkflow({ renderPicker, detail, canManage, isLoggingOut, draft
         {view === 'graph' && (<>
         <h2 className="sr-only">그래프</h2>
         {canManage ? (
+          // WP-2815: 큰 그래프(노드 40개 이상)는 배치 예열 task 를 사이에 끼워 파싱·배치·편집기 마운트를 서로 다른 task 로 나눈다(작은 그래프·오류는 바로 편집기).
+          // 스켈레톤은 편집기 최소 높이와 같게 두어 마운트 때 레이아웃이 튀지 않게 한다.
+          <StagedGraphMount
+            parsed={parsedGraph}
+            skeleton={<Skeleton role="status" aria-busy="true" aria-label="그래프 불러오는 중" data-testid="workflow-graph-staging" className="h-full min-h-[24rem] w-full rounded-md motion-reduce:animate-none" />}
+          >
           <WorkflowGraphEditor
             yaml={yaml}
             parsed={parsedGraph}
@@ -991,6 +999,7 @@ function SelectedWorkflow({ renderPicker, detail, canManage, isLoggingOut, draft
             onRenameWorkflow={renameWorkflow}
             onDeleteWorkflow={() => setDeleteOpen(true)}
           />
+          </StagedGraphMount>
         ) : (
           <PublishedWorkflow mode="graph" published={published} hasVersion={activeVersionNo !== null} editor={editorRef} />
         )}
