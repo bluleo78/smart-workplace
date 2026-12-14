@@ -4,12 +4,13 @@
 // 보고한 플러그인 버전(옛 버전이면 「업데이트 필요」, WP-1707)을 보인다.
 // 도움말 문맥(WP-1507): 섹션·스위치·묶음·확인 창에 매뉴얼 15장 agent.status 층의 data-help 를 글자 그대로 단다.
 
-import { Check, Ellipsis, Minus, MonitorPlay, Power, RotateCw, TriangleAlert, X } from 'lucide-react';
+import { Check, Ellipsis, Info, Minus, MonitorPlay, Power, RotateCw, TriangleAlert, X } from 'lucide-react';
 import { Fragment, useState } from 'react';
 import { Link } from 'react-router-dom';
 
 import { SettingsSection, SettingsToggleRow } from '@/components/layout/SettingsSection';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/overlay/dropdown-menu';
+import { IconHint } from '@/components/overlay/IconHint';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/overlay/select';
 import {
   AlertDialog,
@@ -62,6 +63,9 @@ import { AgentScreenDialog } from './AgentScreenDialog';
 import { confirmSituation, keyObjectParticle, keySubjectParticle } from './confirmSituation';
 import { useAgentStartChecks } from './useAgentStartChecks';
 import type { WorkSettingsDraft } from './useWorkSettingsDraft';
+
+/** 사용량 줄 ⓘ 힌트의 짧은 이름 — 아이콘·툴팁·터치 팝오버가 화면 읽기에 이 이름만 내고, 이유는 줄의 화면 읽기 글로 한 번만 읽힌다(WP-2836). */
+const USAGE_REASON_NAME = '사용량을 잴 수 없는 이유';
 
 /** Works 가 실행하는 AI 의 실행 정보 — 상세 페이지가 한 번 읽어 상태·실행 섹션에 함께 내려준다. */
 export interface WorksRun {
@@ -410,24 +414,33 @@ function RunGroup({ agent, run, modeTitle }: { agent: AgentResponse; run: WorksR
             </DropdownMenu>
           )}
         </div>
-        {/* 2줄 — 실행 중이면 사용량 한 줄(잴 수 없는 실행 환경이면 「사용량 알 수 없음」, 이유는 title). 실패는 실행 환경 이름만. */}
+        {/* 2줄 — 실행 중이면 사용량 한 줄(잴 수 없는 실행 환경이면 「사용량 알 수 없음」, 이유는 줄의 화면 읽기 글과 옆 ⓘ 힌트). 실패는 실행 환경 이름만. */}
         {running && observed && (
-          <p
-            className="min-w-0 break-words text-xs text-muted-foreground tabular-nums"
-            data-testid="agent-runtime-usage"
-            title={usageUnknown ? METRICS_UNAVAILABLE_REASON : undefined}
-          >
-            {usageLine({
-              unknown: usageUnknown,
-              cpuMillicores: observed.cpuMillicores,
-              memoryBytes: observed.memoryBytes,
-              cpuLimit: template.resources?.cpuLimit,
-              memoryLimit: template.resources?.memoryLimit,
-              locationName: saved?.effectiveLocation?.name,
-            })}
-            {/* title 은 마우스 없이는 못 보니 이유를 화면 읽기 전용 글로도 둔다(WP-2823). */}
-            {usageUnknown && <span className="sr-only"> {METRICS_UNAVAILABLE_REASON}</span>}
-          </p>
+          <div className="flex min-w-0 items-start gap-2">
+            <p
+              className="min-w-0 break-words text-xs text-muted-foreground tabular-nums"
+              data-testid="agent-runtime-usage"
+            >
+              {usageLine({
+                unknown: usageUnknown,
+                cpuMillicores: observed.cpuMillicores,
+                memoryBytes: observed.memoryBytes,
+                cpuLimit: template.resources?.cpuLimit,
+                memoryLimit: template.resources?.memoryLimit,
+                locationName: saved?.effectiveLocation?.name,
+              })}
+              {/* 화면 읽기가 이유를 읽는 곳은 여기 하나다 — 줄을 차례로 읽어도(가상 커서) 늘 들린다. title 은 두지 않는다(두 번 읽힘, WP-2836). */}
+              {usageUnknown && <span className="sr-only"> {METRICS_UNAVAILABLE_REASON}</span>}
+            </p>
+            {/* 눈으로는 ⓘ 힌트로 이유를 본다 — 마우스 hover·키보드 포커스는 툴팁, 터치는 탭 팝오버(IconHint).
+                화면 읽기에는 아이콘·툴팁·팝오버 대화상자가 모두 짧은 이름(「사용량을 잴 수 없는 이유」)만 내 이유가 줄의 글과 겹쳐 읽히지 않는다(WP-2836 리뷰).
+                gap-2 — IconHint 터치 단추가 음수 여백으로 넓힌 누름 자리가 옆 글자에 닿지 않게. */}
+            {usageUnknown && (
+              <IconHint label={METRICS_UNAVAILABLE_REASON} srLabel={USAGE_REASON_NAME} data-testid="agent-runtime-usage-reason">
+                <Info className="mt-px size-3.5 text-muted-foreground" role="img" aria-label={USAGE_REASON_NAME} />
+              </IconHint>
+            )}
+          </div>
         )}
         {(failedOn || (running && !observed)) && saved?.effectiveLocation && (
           <p className="truncate text-xs text-muted-foreground">실행 환경 {saved.effectiveLocation.name}</p>

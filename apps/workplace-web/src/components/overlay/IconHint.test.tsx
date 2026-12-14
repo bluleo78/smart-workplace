@@ -1,4 +1,4 @@
-// IconHint 판정 — 터치 팝오버가 label 을 이름으로 가진 대화상자로 열리는지(WP-2075).
+// IconHint 판정 — 터치 팝오버가 label(또는 srLabel, WP-2836)을 이름으로 가진 대화상자로 열리는지(WP-2075).
 import { render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
@@ -23,6 +23,18 @@ describe('IconHint', () => {
     await userEvent.click(screen.getByTestId('hint'))
     // detail 은 이름에 섞이지 않는다.
     expect(screen.getByRole('dialog', { name: '연결됨' })).toHaveAccessibleName('연결됨')
+  })
+
+  it('srLabel 을 주면 터치 팝오버 대화상자 이름은 그것이고 label 은 본문으로 보인다 (WP-2836)', async () => {
+    // 긴 설명을 label 로 줄 때 — 대화상자 이름이 짧은 이름이라 설명이 이름으로 한 번 더 읽히지 않는다.
+    render(
+      <IconHint label="이 실행 환경에는 metrics-server 가 없어요" srLabel="사용량을 잴 수 없는 이유" data-testid="hint">
+        <svg role="img" aria-label="사용량을 잴 수 없는 이유" />
+      </IconHint>,
+    )
+    await userEvent.click(screen.getByTestId('hint'))
+    const dialog = screen.getByRole('dialog', { name: '사용량을 잴 수 없는 이유' })
+    expect(dialog).toHaveTextContent('이 실행 환경에는 metrics-server 가 없어요')
   })
 
   it('정밀 포인터에서는 눌러도 팝오버 대화상자가 아니라 포커스 받는 툴팁 트리거다', async () => {

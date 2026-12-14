@@ -1,9 +1,11 @@
 // 모바일 관리자 에이전트 상세 딥링크(WP-209 → WP-1281) — 페이지 테스트(WP-971).
+// 터치에서 사용량 줄 ⓘ 힌트(WP-2836)가 이름 있는 단추로 열리고 이유를 한 번만 보이는지도 여기서 본다(모바일 뷰포트가 이 파일에 있다).
 // 예전엔 ?agent=<id> 로 오른쪽 시트를 열었다. WP-1281 에서 상세가 페이지(/settings/agents/:id)가 되어 옛 딥링크는 그 페이지로 넘어가고
 // (알림·문서에 남은 링크가 계속 열린다), 없는 에이전트는 찾을 수 없음 안내가 된다. 시트를 닫는 동작(닫기 → ?agent 만 지움)은 시트와 함께 없어졌다.
 // 브라우저 뒤로가기(goBack)로 목록에 돌아가는 것(@platform)은 E2E 에 남는다.
 // 라우트(:id)가 필요해 목록·상세 두 라우트를 renderScreen 으로 띄운다(관리자 라우트 가드는 보지 않는다, WP-1002).
-import { screen } from '@testing-library/react'
+import { screen, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
 import { http, HttpResponse } from 'msw'
 import { Route, Routes } from 'react-router-dom'
 import { describe, expect, test } from 'vitest'
@@ -12,7 +14,7 @@ import { AIAssistantProvider } from '@/components/ai/AIAssistantContext'
 import { renderScreen } from '@/test/renderScreen'
 import { mockViewport } from '@/test/viewport'
 
-import { agentRuntimeApi } from '../../test/kits/admin/agentRuntime'
+import { agentRuntimeApi, createAgent, createLocation, createObserved, createSetting } from '../../test/kits/admin/agentRuntime'
 import AgentDetailPage from '../admin/AgentDetailPage'
 import AgentManagementPage from '../admin/AgentManagementPage'
 
@@ -82,5 +84,40 @@ describe('에이전트 상세 딥링크', () => {
     const { location } = renderScreen(<Screens />, { path: '/settings/agents?agent=999', ...admin })
     expect(await screen.findByTestId('agent-detail-notfound')).toHaveTextContent('에이전트를 찾을 수 없어요')
     expect(location()).toBe('/settings/agents/999')
+  })
+})
+
+describe('사용량 줄 ⓘ 힌트 — 터치 (WP-2836)', () => {
+  const id = 200
+  const agent = createAgent(id, { runtime: 'EXTERNAL', runMode: 'WORKSPACE' })
+  // 실행 중이지만 실행 환경에 metrics-server 가 없어 사용량을 잴 수 없다.
+  const blind = createSetting(id, {
+    status: 'RUNNING',
+    desired: 'RUN',
+    observed: createObserved({ agentState: 'WORKING' }),
+    effectiveLocation: createLocation({ metricsAvailable: false }),
+  })
+  const handlers = [
+    http.get('/api/v1/admin/agents/:id', () => HttpResponse.json(agent)),
+    http.get('/api/v1/admin/agents/:id/keys', () => HttpResponse.json([])),
+    http.get('/api/v1/admin/agents/:id/models', () => HttpResponse.json({ models: [] })),
+    http.get('/api/v1/admin/workspace-assistant', () =>
+      HttpResponse.json({ agentUserId: null, agentName: null, hasActiveToken: false, model: null, thinkingDepth: null }),
+    ),
+    http.get('/api/v1/users/:id', () => HttpResponse.json({ ...agent, roles: [] })),
+    http.get('/api/v1/roles', () => HttpResponse.json([])),
+    ...agentRuntimeApi({ settings: { [id]: blind }, claudeFor: [id] }).handlers,
+  ]
+
+  // 터치 분기는 팝오버 단추다 — 단추가 「단추」로만 읽히지 않게 짧은 이름을 갖고, 연 팝오버 대화상자 이름도 같은 짧은 이름이다(이유 전체를 이름으로 두 번 읽지 않는다).
+  test('ⓘ 는 「사용량을 잴 수 없는 이유」 단추이고 누르면 같은 이름의 대화상자에 이유가 보인다', async () => {
+    renderScreen(<Screens />, { path: `/settings/agents/${id}`, auth: { isAdmin: true, hasRole: () => true }, handlers })
+    const hint = await screen.findByTestId('agent-runtime-usage-reason')
+    expect(hint.tagName).toBe('BUTTON')
+    expect(hint).toHaveAccessibleName('사용량을 잴 수 없는 이유')
+    await userEvent.click(hint)
+    const dialog = await screen.findByRole('dialog', { name: '사용량을 잴 수 없는 이유' })
+    expect(dialog.textContent?.split('metrics-server').length).toBe(2) // 이유는 본문에 정확히 한 번
+    expect(within(dialog).queryByRole('img')).toBeNull()
   })
 })

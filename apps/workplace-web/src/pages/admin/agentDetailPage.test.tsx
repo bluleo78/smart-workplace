@@ -915,13 +915,28 @@ describe('Works 실행 AI — 시작 막힘·접속 키 교체 시각', () => {
     expect(screen.queryByTestId('agent-runtime-metrics-unavailable')).not.toBeInTheDocument()
   })
 
-  test('실행 환경이 사용량을 잴 수 없다고 알려 왔으면 사용량 줄이 「사용량 알 수 없음」으로 시작하고 이유는 title 에 있다 (WP-1280·WP-2823)', async () => {
+  test('실행 환경이 사용량을 잴 수 없다고 알려 왔으면 사용량 줄이 「사용량 알 수 없음」으로 시작하고 이유는 줄의 화면 읽기 글로 한 번만 읽힌다 — title 없음, ⓘ 힌트는 짧은 이름만 (WP-1280·WP-2823·WP-2836)', async () => {
     const blind = runningSetting({ effectiveLocation: createLocation({ metricsAvailable: false }) })
     await renderDetail(works({ settings: { [id]: blind } }))
     const usage = await screen.findByTestId('agent-runtime-usage')
     expect(usage.textContent).toMatch(/^사용량 알 수 없음/)
-    expect(usage).toHaveAttribute('title', expect.stringContaining('metrics-server'))
-    expect(usage.textContent).toContain('metrics-server')
+    expect(usage).not.toHaveAttribute('title')
+    // 줄을 차례로 읽어도 이유가 들리게 화면 읽기 글로 정확히 한 번 둔다.
+    expect(usage.textContent?.split('metrics-server').length).toBe(2)
+    expect(usage.querySelector('.sr-only')).toHaveTextContent('metrics-server')
+    // 힌트(마우스 분기: 포커스 받는 span)는 이름 없는 자리가 아니다 — 아이콘이 짧은 이름을 준다.
+    const hint = screen.getByTestId('agent-runtime-usage-reason')
+    expect(hint).toHaveAttribute('tabindex', '0')
+    expect(within(hint).getByRole('img')).toHaveAccessibleName('사용량을 잴 수 없는 이유')
+    expect(hint).not.toHaveAttribute('title')
+    // 키보드로 닿으면 툴팁이 눈에는 이유를 보이되, 화면 읽기(role=tooltip → aria-describedby)에는 짧은 이름만 낸다 — 이유가 두 번 읽히지 않는다.
+    act(() => hint.focus())
+    const tip = await screen.findByRole('tooltip')
+    expect(tip).toHaveTextContent('사용량을 잴 수 없는 이유')
+    expect(tip.textContent).not.toContain('metrics-server')
+    expect(hint).toHaveAccessibleDescription('사용량을 잴 수 없는 이유')
+    // 눈에 보이는 툴팁 본문에는 이유가 있다(줄의 화면 읽기 글 + 툴팁 본문 = 2).
+    expect(screen.getAllByText(/metrics-server/)).toHaveLength(2)
   })
 
   test('실행 중이면 메뉴에 작업 화면 보기·재시작·종료 셋이 있다 (WP-2823)', async () => {
