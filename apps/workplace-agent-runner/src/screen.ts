@@ -60,6 +60,8 @@ export interface ScreenDeps {
   windowsIntervalMs?: number;
   /** 창·칸 고르기 exec 한 단계의 제한 시간(ms) — 넘으면 그 exec 를 닫고 다음 단계로 넘어간다(테스트가 줄인다). */
   controlStepTimeoutMs?: number;
+  /** 창·칸 목록 조회 한 회차의 제한 시간(ms) — 넘으면 열린 exec 를 닫고 그 회차 프레임은 보내지 않는다(테스트가 줄인다, WP-2843). */
+  listStepTimeoutMs?: number;
 }
 
 /** 이미지의 agent-screen 경로(계약 문서 「작업 화면」). */
@@ -74,6 +76,12 @@ const WINDOWS_INTERVAL_MS = 15_000;
  * 끝나지 않는 exec 하나가 뒤 고르기를 모두 막지 않게 하는 마지막 안전망이다(WP-2831 리뷰 후속).
  */
 const CONTROL_STEP_TIMEOUT_MS = 30_000;
+/**
+ * 창·칸 목록 조회 한 회차 제한 시간 — tmux 목록만 읽어 보통 1초 안에 끝난다. 조회도 고르기 줄에 서므로(WP-2838) 끝나지 않는 조회가
+ * 사용자가 고른 창·칸을 고르기 제한 시간(30초)만큼 붙잡지 않게 따로 짧게 두고, 목록 새로 고침 주기(15초)보다 짧게 해 멈춘 조회 하나가
+ * 다음 주기를 건너뛰게 하지 않는다(WP-2843). 시간 초과는 exec 연결만 닫는다 — Pod 안의 agent-screen 은 스스로 끝날 때까지 남는다.
+ */
+const LIST_STEP_TIMEOUT_MS = 10_000;
 
 /** 창 한 개 — agent-screen windows 의 한 줄. */
 export interface ScreenWindow {
@@ -288,7 +296,12 @@ export async function openScreen(deps: ScreenDeps, req: ScreenRequest): Promise<
   // 붙은 뒤 반영으로 다시 건다. 끝나면 after(명령별 출력, 끊김 여부, 명령별 끝남 여부)를 한 번 부른다 — 끊긴 단계의 출력은 빈 문자열이다(옛 보기 세션 것이라 쓰이지 않는다).
   // 명령별 끝남 여부는 시간 초과로 닫은 명령의 출력이 진짜 결과가 아님을 알린다(WP-2838 리뷰 후속 — 조회가 못 읽은 목록을 보내지 않게).
   let controlChain: Promise<void> = Promise.resolve();
-  const runStep = (commands: string[][], label: string, after: (outs: string[], aborted: boolean, exited: boolean[]) => void): void => {
+  const runStep = (
+    commands: string[][],
+    label: string,
+    timeoutMs: number,
+    after: (outs: string[], aborted: boolean, exited: boolean[]) => void,
+  ): void => {
     const { signal } = generationCtl;
     controlChain = controlChain.then(
       () =>
@@ -321,7 +334,7 @@ export async function openScreen(deps: ScreenDeps, req: ScreenRequest): Promise<
           const timer = setTimeout(() => {
             deps.log.warn(`작업 화면 창·칸 ${label}가 제한 시간 안에 끝나지 않아 닫고 넘어갑니다`, { sessionId: req.sessionId, step: commands[0][1] });
             abandon();
-          }, deps.controlStepTimeoutMs ?? CONTROL_STEP_TIMEOUT_MS);
+          }, timeoutMs);
           signal.addEventListener('abort', abandon, { once: true });
           commands.forEach((command, i) => {
             let exited = false;
@@ -352,16 +365,20 @@ export async function openScreen(deps: ScreenDeps, req: ScreenRequest): Promise<
 
   // 고르기 단계(select·pane) 하나 — 끊기지 않고 끝나면(시간 초과 포함) after 를 부른다.
   const runControl = (command: string[], after: () => void): void =>
-    runStep([command], '고르기', (_outs, aborted) => {
+    runStep([command], '고르기', deps.controlStepTimeoutMs ?? CONTROL_STEP_TIMEOUT_MS, (_outs, aborted) => {
       if (!aborted) after();
     });
 
   // 보기 세션 v 의 창·칸 목록 조회 한 회차(windows·panes 를 함께) — 결과는 [windows 출력, panes 출력]. 던지지 않는다(띄우지 못한 것은 빈 출력).
   // windows 가 오류 없이 끝나지 않았거나(시간 초과·오류·띄우기 실패) 끊긴 회차는 null, panes 만 그렇다면 panes 자리가 null 이다(WP-2838 리뷰 후속).
+  // 제한 시간은 고르기보다 짧은 목록 조회용을 쓴다(WP-2843).
   const runList = (v: string): Promise<[string, string | null] | null> =>
     new Promise((resolveList) =>
-      runStep([[AGENT_SCREEN, 'windows', v], [AGENT_SCREEN, 'panes', v]], '조회', ([out, panesOut], aborted, [windowsDone, panesDone]) =>
-        resolveList(aborted || !windowsDone ? null : [out, panesDone ? panesOut : null]),
+      runStep(
+        [[AGENT_SCREEN, 'windows', v], [AGENT_SCREEN, 'panes', v]],
+        '조회',
+        deps.listStepTimeoutMs ?? LIST_STEP_TIMEOUT_MS,
+        ([out, panesOut], aborted, [windowsDone, panesDone]) => resolveList(aborted || !windowsDone ? null : [out, panesDone ? panesOut : null]),
       ),
     );
 
