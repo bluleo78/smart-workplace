@@ -5,7 +5,7 @@
 #   agent-screen windows [<세션 id>]                           # 창 목록 「번호<탭>이름<탭>폭<탭>높이<탭>보는 창(1|0)」 한 줄씩
 #   agent-screen select <세션 id> <번호>                       # 그 보기 세션의 창만 바꾼다(AI 의 현재 창은 그대로)
 #   agent-screen panes [<세션 id>]                             # 보기 세션 지금 창의 칸 목록 「칸 id<탭>키<탭>보는 칸(1|0)」 한 줄씩(키 = 칸의 @gw_key, 프로젝트 키·WD 등)
-#   agent-screen pane <세션 id> <칸 id>                        # 그 칸만 창 가득 확대해 보여 준다(칸이 하나뿐인 창은 확대하지 않는다)
+#   agent-screen pane <세션 id> <칸 id>                        # 그 칸만 창 가득 확대해 보여 준다(칸이 하나뿐인 창은 확대하지 않는다). 보기 세션이 준비 표시(@gw_ready)를 달 때까지 3초 안에서 기다린다(select 도 같다)
 #
 # 보기 세션 gw-view-<세션 id> 는 attach 마다 하나다(runner 는 다시 붙을 때마다 다른 id 「<화면>-<회차>」를 넘긴다 — 옛 attach 의 정리가 새 보기 세션을 지우지 않게).
 # 이 보기 세션은 AI 세션과 창을 함께 쓰는 묶인 세션(new-session -t)이다 — 관리자가 창을 바꿔도 AI 의 현재 창은 바뀌지 않는다.
@@ -15,7 +15,10 @@
 # 칸 확대(resize-pane -Z)는 창의 상태라 AI 세션도 같은 창을 확대로 보게 된다 — 그래서 확대 전에 원래 보던 칸을 창 옵션 @gw_view_prev 에 적어 두고,
 # 창을 떠나거나(select)·관리자가 나가 그 창을 보는 보기 세션이 없거나(leave)·새로 붙을 때 보는 관리자가 없으면(attach) 확대를 풀고 원래 칸으로 되돌린다(세션별 잠금 안에서).
 # 보기 세션은 상태 줄을 끈다 — 관리자 화면에는 창 목록이 따로 있어 tmux 상태 줄이 공간만 차지한다(AI 세션의 상태 줄은 그대로).
-# 붙은 tmux 가 끝나면(관리자가 닫음·runner 가 exec 를 끊음) 보기 세션을 지운다. 비정상 종료로 남은 보기 세션은 다음 attach 가 치운다(붙은 클라이언트가 없는 것만).
+# attach 는 창 선택·--pane 확대를 마친 뒤 보기 세션에 준비 표시(세션 옵션 @gw_ready=1)를 단다 — 다시 붙는 중에 runner 가 부른 pane·select 가
+# 아직 만드는 중인 보기 세션을 건드려 attach 의 창 선택·확대에 덮이지 않도록, 둘은 이 표시를 기다린 뒤 잠금을 잡는다(끝내 없으면 3초 뒤 그대로 한다).
+# 붙은 tmux 가 끝나면(관리자가 닫음·runner 가 exec 를 끊음) 보기 세션을 지운다. 비정상 종료로 남은 보기 세션은 다음 attach 가 치운다
+# (붙은 클라이언트가 없고, 한 번 붙었던 것이거나 만든 지 GW_VIEW_STALE_SEC(기본 60)초가 지난 것만 — 아직 한 번도 붙지 않은 남의 새 보기 세션(다시 붙는 중)은 두고, 자기 것도 치우지 않는다).
 #
 # 종료 코드: 0 · 2 사용법 · 3 AI 의 tmux 세션이 없음(아직 띄우는 중이거나 꺼짐)
 set -u
@@ -31,6 +34,19 @@ usage() {
 [ -n "${GENIA_AGENT_NAME:-}" ] || { echo "agent-screen: GENIA_AGENT_NAME 이 없습니다" >&2; exit 2; }
 # 플러그인 gw_tmux_name 과 같은 규칙 — tmux 는 세션 이름의 . 과 : 를 쓸 수 없다.
 session=$(printf '%s' "$GENIA_AGENT_NAME" | tr '.:' '__')
+
+# 보기 세션 $1 이 준비 표시(@gw_ready=1)를 달 때까지 0.1초씩 30번(3초) 기다린다 — 다시 붙는 중 attach 가 보기 세션을 만들고 창·칸을 고르는 사이에
+# pane·select 가 끼어들면 attach 가 그 선택을 덮는다. 끝내 안 달려도(attach 가 죽었거나 옛 attach) 실패하지 않고 그대로 진행해 늘 0 을 돌려준다.
+wait_ready() {
+  local n=0
+  while [ "$n" -lt 30 ]; do
+    # 세션이 없으면 show-options 가 실패해 빈 값이라 has-session 을 따로 부르지 않는다(기다림마다 tmux 한 번).
+    [ "$("$tmux" show-options -v -t "=$1:" @gw_ready 2>/dev/null)" = 1 ] && return 0
+    sleep 0.1
+    n=$((n + 1))
+  done
+  return 0
+}
 
 # 붙어 있는(클라이언트가 있는) 보기 세션 수.
 attached_views() {
@@ -167,9 +183,18 @@ case "$cmd" in
     "$tmux" list-windows -t "=$session" -F '#{window_id}' 2>/dev/null | while read -r w; do
       "$tmux" set-option -w -u -t "$w" window-size >/dev/null 2>&1
     done
-    # 남은 보기 세션 정리 — 붙은 클라이언트가 없는 gw-view-* 만(다른 관리자가 보고 있는 것은 둔다).
-    "$tmux" list-sessions -F '#{session_name} #{session_attached}' 2>/dev/null | while read -r name attached; do
-      case "$name" in gw-view-*) [ "$attached" = 0 ] && [ "$name" != "$view" ] && "$tmux" kill-session -t "=$name" >/dev/null 2>&1 ;; esac
+    # 남은 보기 세션 정리 — 붙은 클라이언트가 없는 gw-view-* 가운데 한 번 붙었던 것(비정상 종료로 남음 — session_last_attached 가 있다)이나
+    # 만든 지 기준 시간(GW_VIEW_STALE_SEC, 기본 60초)이 지난 것만 지운다. 한 번도 붙지 않은 새 보기 세션은 다시 붙는 중인 남의 것일 수 있어 둔다
+    # (지우면 그쪽 attach 가 3 으로 끝난다). 남은 보기 세션은 보는 창으로 세어 확대를 붙잡으므로 붙었던 것은 기다리지 않고 바로 치운다. 숫자가 아닌 기준은 60 으로 본다.
+    stale=${GW_VIEW_STALE_SEC:-60}
+    case "$stale" in '' | *[!0-9]*) stale=60 ;; esac
+    now=$(date +%s)
+    # 붙은 적 없는 세션의 session_last_attached 는 빈 값이라 | 로 나눠 읽는다(빈칸 나누기는 빈 값을 건너뛴다).
+    "$tmux" list-sessions -F '#{session_name}|#{session_attached}|#{session_created}|#{session_last_attached}' 2>/dev/null | while IFS='|' read -r name attached created last; do
+      case "$name" in gw-view-*) ;; *) continue ;; esac
+      [ "$attached" = 0 ] && [ "$name" != "$view" ] || continue
+      [ -n "$last" ] || [ $((now - created)) -gt "$stale" ] || continue
+      "$tmux" kill-session -t "=$name" >/dev/null 2>&1
     done
     # 아무도 보지 않는 창에 비정상 종료로 남은 확대를 풀어 AI 화면을 되돌린다(붙지 않은 보기 세션은 위에서 치웠다).
     with_zoom_lock unzoom_unviewed "$view"
@@ -180,6 +205,8 @@ case "$cmd" in
     # 다시 붙을 때(입력 허용 전환 등) 고른 칸을 보기 세션을 만든 바로 뒤 같은 프로세스에서 확대한다 — 따로 부르면 세션이 생기기 전이라 실패할 수 있다.
     # 칸이 그새 사라졌으면 확대 없이 붙는다(하위 셸이라 zoom_pane 의 exit 가 attach 를 끝내지 않는다).
     [ -z "$zpane" ] || ( with_zoom_lock zoom_pane "$view" "$zpane" ) >/dev/null 2>&1
+    # 창 선택·확대를 마쳤다는 표시 — 기다리던 pane·select 가 이제 잠금을 잡고 진행한다(--pane 칸이 없어 확대하지 못했어도 단다).
+    "$tmux" set-option -t "=$view:" @gw_ready 1 >/dev/null 2>&1
     trap 'leave' EXIT
     trap 'exit 0' HUP TERM INT
     export TERM=xterm-256color
@@ -209,6 +236,8 @@ case "$cmd" in
     [ $# -eq 2 ] || usage
     valid_id "$1"
     valid_num "$2"
+    # 다시 붙는 중이면 attach 가 --window 로 고르는 창에 덮이지 않게 준비 표시를 먼저 기다린다(pane 과 같다).
+    wait_ready "gw-view-$1"
     with_zoom_lock select_view "$1" "$2"
     ;;
 
@@ -227,12 +256,8 @@ case "$cmd" in
     [ $# -eq 2 ] || usage
     valid_id "$1"
     valid_pane "$2"
-    # 다시 붙는 중이면 새 보기 세션이 아직 없을 수 있다 — 3초까지 생기기를 기다린다(그사이 고른 칸이 버려지지 않게).
-    n=0
-    while [ "$n" -lt 30 ] && ! "$tmux" has-session -t "=gw-view-$1" 2>/dev/null; do
-      sleep 0.1
-      n=$((n + 1))
-    done
+    # 다시 붙는 중이면 새 보기 세션이 아직 없거나 attach 가 창·칸을 고르는 중일 수 있다 — 3초까지 준비 표시를 기다린다(그사이 고른 칸이 버려지지 않게).
+    wait_ready "gw-view-$1"
     with_zoom_lock zoom_pane "gw-view-$1" "$2"
     ;;
 

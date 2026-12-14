@@ -339,6 +339,146 @@ describe('openScreen', () => {
     socket.remoteClose();
   });
 
+  // 두 번째 attach 의 run 을 풀어 줄 때까지 붙잡는 가짜 — 다시 붙는 중(handle 없음)을 만든다. holdSelect 면 select 의 onExit 도 붙잡는다.
+  class SlowExec extends FakeExec {
+    pending: (() => void)[] = [];
+    holdSelect = false;
+    releaseSelect: (() => void)[] = [];
+    async run(opts: Parameters<FakeExec['run']>[0]): Promise<ExecHandle> {
+      if (opts.command[1] === 'attach' && this.runs.some((r) => r.command[1] === 'attach')) {
+        await new Promise<void>((r) => this.pending.push(r));
+      }
+      if (opts.command[1] === 'select' && this.holdSelect) {
+        const onExit = opts.onExit;
+        this.releaseSelect.push(() => onExit(null));
+        const r = { ...opts, closed: false };
+        this.runs.push(r);
+        return { close: () => (r.closed = true) };
+      }
+      return super.run(opts);
+    }
+  }
+  const selectRuns = (exec: FakeExec) => exec.runs.filter((r) => r.command[1] === 'select').map((r) => r.command);
+  const paneRunsOf = (exec: FakeExec) => exec.runs.filter((r) => r.command[1] === 'pane').map((r) => r.command);
+  const tick = (ms = 10) => new Promise((r) => setTimeout(r, ms));
+
+  it('windowChosenWhileReattachingIsSelectedAfterAttach', async () => {
+    // WP-2831 — 다시 붙는 중에 고른 창은 아직 없는 보기 세션에 select 하지 않고, 붙은 뒤 새 보기 세션에 건다
+    const exec = new SlowExec();
+    const { socket } = await open(exec);
+    socket.text({ type: 'input', enabled: true });
+    await tick(0);
+    socket.text({ type: 'window', index: 1 });
+    await tick(0);
+    expect(selectRuns(exec)).toEqual([]);
+    exec.pending.forEach((r) => r());
+    await tick();
+    expect(selectRuns(exec)).toEqual([[AGENT_SCREEN, 'select', 's-1-2', '1']]);
+    socket.remoteClose();
+  });
+
+  it('controlExecsRunOneAtATimeInChosenOrder', async () => {
+    // WP-2831 — 앞 select 가 끝나기 전에 고른 창·칸은 앞 exec 가 끝난 뒤에 띄운다(따로 띄우면 잠금 다툼으로 앞 선택이 나중에 걸릴 수 있다)
+    const exec = new SlowExec();
+    exec.holdSelect = true;
+    const { socket } = await open(exec);
+    socket.text({ type: 'window', index: 1 });
+    socket.text({ type: 'window', index: 0 });
+    socket.text({ type: 'pane', id: '%3' });
+    await tick();
+    expect(selectRuns(exec)).toEqual([[AGENT_SCREEN, 'select', 's-1-1', '1']]);
+    exec.releaseSelect.shift()?.();
+    await tick();
+    expect(selectRuns(exec)).toEqual([
+      [AGENT_SCREEN, 'select', 's-1-1', '1'],
+      [AGENT_SCREEN, 'select', 's-1-1', '0'],
+    ]);
+    expect(paneRunsOf(exec)).toEqual([]);
+    exec.releaseSelect.shift()?.();
+    await tick();
+    expect(paneRunsOf(exec)).toEqual([[AGENT_SCREEN, 'pane', 's-1-1', '%3']]);
+    socket.remoteClose();
+  });
+
+  it('windowThenPaneChosenWhileReattachingSelectsThenPanes', async () => {
+    // WP-2831 — 창·칸을 모두 붙는 중에 골랐으면 select 를 먼저 돌리고, 그 select 가 끝난 뒤에야 pane 을 건다
+    const exec = new SlowExec();
+    exec.holdSelect = true;
+    const { socket } = await open(exec);
+    socket.text({ type: 'input', enabled: true });
+    await tick(0);
+    socket.text({ type: 'window', index: 1 });
+    socket.text({ type: 'pane', id: '%5' });
+    await tick(0);
+    expect(selectRuns(exec)).toEqual([]);
+    expect(paneRunsOf(exec)).toEqual([]);
+    exec.pending.forEach((r) => r());
+    await tick();
+    expect(selectRuns(exec)).toEqual([[AGENT_SCREEN, 'select', 's-1-2', '1']]);
+    // select 가 아직 끝나지 않았으니 pane 은 없다
+    expect(paneRunsOf(exec)).toEqual([]);
+    exec.releaseSelect.forEach((r) => r());
+    await tick();
+    expect(paneRunsOf(exec)).toEqual([[AGENT_SCREEN, 'pane', 's-1-2', '%5']]);
+    const order = exec.runs.map((r) => r.command[1]);
+    expect(order.indexOf('select')).toBeLessThan(order.indexOf('pane'));
+    socket.remoteClose();
+  });
+
+  it('paneAfterSelectIsSkippedWhenScreenClosedMeanwhile', async () => {
+    // select 가 끝나기 전에 화면이 닫히면 뒤따르는 pane 을 보내지 않는다
+    const exec = new SlowExec();
+    exec.holdSelect = true;
+    const { socket } = await open(exec);
+    socket.text({ type: 'input', enabled: true });
+    await tick(0);
+    socket.text({ type: 'window', index: 1 });
+    socket.text({ type: 'pane', id: '%5' });
+    exec.pending.forEach((r) => r());
+    await tick();
+    socket.remoteClose();
+    exec.releaseSelect.forEach((r) => r());
+    await tick();
+    expect(paneRunsOf(exec)).toEqual([]);
+  });
+
+  it('paneAfterSelectIsSkippedWhenAnotherReattachStartedMeanwhile', async () => {
+    // select 가 끝나기 전에 또 다시 붙기가 시작되면 옛 회차의 pane 은 보내지 않는다
+    const exec = new SlowExec();
+    exec.holdSelect = true;
+    const { socket } = await open(exec);
+    socket.text({ type: 'input', enabled: true });
+    await tick(0);
+    socket.text({ type: 'window', index: 1 });
+    socket.text({ type: 'pane', id: '%5' });
+    exec.pending.forEach((r) => r());
+    await tick();
+    // select 가 도는 중 입력 허용을 끈다 — 세 번째 attach(붙잡힘)
+    socket.text({ type: 'input', enabled: false });
+    await tick(0);
+    exec.releaseSelect.forEach((r) => r());
+    await tick();
+    expect(paneRunsOf(exec)).toEqual([]);
+    socket.remoteClose();
+  });
+
+  it('sameWindowWhileReattachingSendsNoSelect', async () => {
+    // WP-2831 — 첫 붙기에서 이미 고른 창을 다시 붙는 중 또 고르면 attach --window 가 이미 그 창이라 select 를 더 보내지 않는다
+    const exec = new SlowExec();
+    const { socket } = await open(exec);
+    socket.text({ type: 'window', index: 0 });
+    await tick(0);
+    expect(selectRuns(exec)).toEqual([[AGENT_SCREEN, 'select', 's-1-1', '0']]);
+    socket.text({ type: 'input', enabled: true });
+    await tick(0);
+    socket.text({ type: 'window', index: 0 });
+    exec.pending.forEach((r) => r());
+    await tick();
+    expect(exec.attaches()[1].command).toEqual([AGENT_SCREEN, 'attach', 's-1-2', '--input', '--window', '0']);
+    expect(selectRuns(exec)).toEqual([[AGENT_SCREEN, 'select', 's-1-1', '0']]);
+    socket.remoteClose();
+  });
+
   it('periodicPollSendsPanesOnlyWhenChanged', async () => {
     const socket = new FakeSocket();
     const exec = new FakeExec();

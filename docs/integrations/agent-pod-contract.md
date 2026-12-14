@@ -89,8 +89,8 @@ runner 는 `managed-by=genia-agent-runner` 라벨이 붙고 **`genia.works/locat
 ## 작업 화면 (WP-1277)
 
 - 이미지는 `/opt/genia/bin/agent-screen` 을 둔다. runner 는 관리자 화면의 「작업 화면 보기」를 이을 때만 agent 컨테이너에 exec 로 이것을 부른다(runner Role `pods/exec`).
-  - `attach <세션 id> [--input] [--window <번호>]`(tty): AI tmux 세션(`GENIA_AGENT_NAME` 의 `.`·`:` 을 `_` 로)과 창을 함께 쓰는 보기 세션 `gw-view-<세션 id>` 를 만들어 붙는다. `--input` 이 없으면 tmux read-only 클라이언트다. 끝나면 보기 세션을 지우고, 비정상으로 남은 보기 세션(붙은 클라이언트 없음)은 다음 attach 가 치운다. runner 는 붙을 때마다 「<화면 세션 id>-<회차>」를 세션 id 로 넘긴다 — 입력 허용을 바꿔 다시 붙을 때 옛 exec 의 정리가 새 보기 세션을 지우지 않게.
-  - `windows [<세션 id>]`: 「번호·이름·폭·높이·보는 창(1|0)」 탭 구분 한 줄씩. `select <세션 id> <번호>`: 보기 세션의 창만 바꾼다(AI 의 현재 창은 그대로).
+  - `attach <세션 id> [--input] [--window <번호>] [--pane <칸 id>]`(tty): AI tmux 세션(`GENIA_AGENT_NAME` 의 `.`·`:` 을 `_` 로)과 창을 함께 쓰는 보기 세션 `gw-view-<세션 id>` 를 만들어 붙는다. `--input` 이 없으면 tmux read-only 클라이언트다. 창 선택·칸 확대를 마치면 보기 세션에 준비 표시(세션 옵션 `@gw_ready`=1)를 단다. 끝나면 보기 세션을 지우고, 비정상으로 남은 보기 세션(붙은 클라이언트 없고, 한 번 붙었던 것이거나 만든 지 60초 넘음 — `GW_VIEW_STALE_SEC`)은 다음 attach 가 치운다(아직 한 번도 붙지 않은 — 다시 붙는 중인 — 다른 관리자의 새 보기 세션은 두려고, WP-2831). runner 는 `select`·`pane` exec 를 한 줄로 세워 앞 exec 가 끝난 뒤 다음을 띄운다. runner 는 붙을 때마다 「<화면 세션 id>-<회차>」를 세션 id 로 넘긴다 — 입력 허용을 바꿔 다시 붙을 때 옛 exec 의 정리가 새 보기 세션을 지우지 않게.
+  - `windows [<세션 id>]`: 「번호·이름·폭·높이·보는 창(1|0)」 탭 구분 한 줄씩. `select <세션 id> <번호>`: 보기 세션의 창만 바꾼다(AI 의 현재 창은 그대로). `panes [<세션 id>]`·`pane <세션 id> <칸 id>`: 칸 목록·칸 확대. `select`·`pane` 은 보기 세션의 준비 표시를 3초까지 기다린다 — 다시 붙는 중 고른 것이 attach 의 선택보다 나중에 걸리게(WP-2831).
   - 보는 동안 AI 창은 관리자 터미널 크기를 따른다(`kubectl exec … tmux attach` 와 같다). 마지막 관리자가 나가면 창을 기본 크기 240x60 으로 되돌린다.
   - 종료 코드 3 = AI 의 tmux 세션이 아직 없음.
 
