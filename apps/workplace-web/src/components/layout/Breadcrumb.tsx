@@ -190,7 +190,7 @@ export function Breadcrumb({
       const startWidth = (measure.firstElementChild as HTMLElement | null)?.offsetWidth ?? 0
       setNarrow(startWidth + 80 + CURRENT_MIN_WIDTH > room ? 2 : 1)
     }
-    check()
+    // 즉시 잼을 하지 않는다 — 브라우저가 먼저 레이아웃을 계산한 뒤 ResizeObserver 가 알려 주므로 강제 재레이아웃이 없다(WP-2793).
     const ro = new ResizeObserver(check)
     ro.observe(nav)
     ro.observe(measure)
