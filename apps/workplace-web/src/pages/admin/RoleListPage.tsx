@@ -123,7 +123,10 @@ export default function RoleListPage() {
                   데스크톱도 같은 문제라 설명 열이 남는 폭만 받고 넘치면 …로 자른다(WP-2592, UserListPage 와 같은 방식: 헤더 w-full + 셀 max-w-0 truncate) */}
               <TableHead className="hidden md:table-cell">유형</TableHead>
               <TableHead className="hidden w-full md:table-cell">설명</TableHead>
-              <TableHead className="w-[60px]" />
+              {/* WP-2861: 삭제 단추만 있는 빈 머리라 스크린 리더가 열 이름을 읽지 못했다 — 이슈 목록과 같이 sr-only 「작업」을 둔다(보이는 모양은 그대로) */}
+              <TableHead className="w-[60px]">
+                <span className="sr-only">작업</span>
+              </TableHead>
             </TableRow>
           </TableHeader>
           <TableBody ref={bodyRef}>
