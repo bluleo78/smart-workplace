@@ -5,7 +5,7 @@
 // 일정 열기는 ?eventId push, 닫기(뒤로·취소·저장 완료)는 연 시점으로 되돌린다. 마크 없이 바깥에서 들어온 일정은 닫기가 -1 로 출발 화면을 간다.
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { http, HttpResponse } from 'msw'
-import { describe, expect, test } from 'vitest'
+import { beforeEach, describe, expect, test } from 'vitest'
 
 import { AIAssistantProvider } from '@/components/ai/AIAssistantContext'
 import { CalendarPage } from '@/pages/calendar/CalendarPage'
@@ -16,6 +16,14 @@ import { renderScreen } from '@/test/renderScreen'
 import { calendarEvent, recurringCalendarEvent } from '../../../e2e/factories/calendar.factory'
 
 fixClock()
+
+// CalendarPage 는 내려갈 때 일시 오류 토스트(id calendar-deeplink-transient)를 dismiss 한다. sonner 는 dismiss 를
+// requestAnimationFrame 뒤 Toaster 에 알리고, Toaster 는 또 한 프레임 뒤에 지운다. 앞 테스트의 이 지연 dismiss 가
+// 다음 테스트가 같은 id 로 띄운 새 토스트를 지우지 않도록, 매 테스트 전에 두 프레임을 먼저 흘려보낸다(WP-2807).
+// 풀테스트에서 보고된 토스트 실패를 로컬에서 재현하지는 못했다 — 이 순서 섞임을 막는 예방이다. 다시 나면 그 실행 로그로 원인을 다시 본다.
+beforeEach(async () => {
+  await new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve())))
+})
 
 const EVENT = calendarEvent({ id: 42, title: '분기 경영 실적 리뷰', startsAt: '2026-06-11T01:00:00Z', endsAt: '2026-06-11T02:00:00Z' })
 const OCCURRENCES = recurringCalendarEvent(5, ['2026-06-15T01:00:00Z', '2026-06-22T01:00:00Z'], { title: '주간 스탠드업' })
@@ -262,9 +270,15 @@ describe('캘린더 일정 상세의 닫기 히스토리(WP-208)', () => {
   // 404·403 이면 캐시된 옛 일정으로 창을 열지 않고 「찾을 수 없음」 안내 + eventId 제거. 5xx 같은 일시 오류면 캐시로 연다.
   const CACHED = calendarEvent({ id: 999, title: '캐시될 일정', startsAt: '2026-06-11T01:00:00Z', endsAt: '2026-06-11T02:00:00Z' })
 
-  /** 첫 조회는 200(캐시를 채운다), 두 번째부터는 second 가 응답하게 하고 한 번 열었다 닫은 상태로 만든다. */
+  /**
+   * 첫 진입은 200(캐시를 채운다)으로 열었다 닫고, 도우미가 끝난 뒤(재진입)부터는 second 가 응답하게 한다.
+   * 응답 전환을 요청 순번(calls === 1)에 묶으면 첫 진입에서 열린 편집 창의 재조회(WP-2791, staleTime 0)가 두 번째 응답을
+   * 가로채 창을 닫는다 — 그래서 첫 진입을 닫고 다시 들어올 때부터 바꾼다(WP-2807).
+   */
   async function openOnceThenClose(second: () => Response, opts?: { keepFresh?: boolean }) {
     let calls = 0
+    // 도우미가 끝나 재진입 단계가 되면 true — 그 전(첫 진입·스냅숏 바꾸기)의 모든 조회는 CACHED 로 답한다.
+    let reentered = false
     const rendered = await renderCalendar(
       { events: [EVENT] },
       {
@@ -272,7 +286,7 @@ describe('캘린더 일정 상세의 닫기 히스토리(WP-208)', () => {
         handlers: [
           http.get('/api/v1/calendar/events/999', () => {
             calls += 1
-            return calls === 1 ? HttpResponse.json(CACHED) : second()
+            return reentered ? second() : HttpResponse.json(CACHED)
           }),
         ],
       },
@@ -296,6 +310,7 @@ describe('캘린더 일정 상세의 닫기 히스토리(WP-208)', () => {
         await rendered.queryClient.invalidateQueries({ predicate: (q) => (q.state.data as { id?: number } | undefined)?.id === 999, refetchType: 'none' })
       })
     }
+    reentered = true
     return { ...rendered, calls: () => calls }
   }
 
