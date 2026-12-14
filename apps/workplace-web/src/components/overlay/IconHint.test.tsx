@@ -52,4 +52,31 @@ describe('IconHint', () => {
     expect(trigger.tagName).toBe('SPAN')
     expect(trigger).toHaveAttribute('tabindex', '0')
   })
+
+  it('정밀 포인터에서 srLabel 을 주면 포커스로 툴팁이 열려도 같은 짧은 이름을 설명으로 다시 내지 않는다 (WP-2836 리뷰 후속)', async () => {
+    coarse.value = false
+    render(
+      <IconHint label="이 실행 환경에는 metrics-server 가 없어요" srLabel="사용량을 잴 수 없는 이유" data-testid="hint">
+        <svg role="img" aria-label="사용량을 잴 수 없는 이유" />
+      </IconHint>,
+    )
+    const trigger = screen.getByTestId('hint')
+    await userEvent.tab()
+    expect(trigger).toHaveFocus()
+    // 툴팁이 열린 뒤에 봐야 빈 단언이 아니다(Radix 는 열렸을 때만 aria-describedby 를 준다).
+    expect(await screen.findByRole('tooltip')).toHaveTextContent('사용량을 잴 수 없는 이유')
+    expect(trigger).not.toHaveAttribute('aria-describedby')
+  })
+
+  it('정밀 포인터에서 srLabel 이 없으면 툴팁 설명을 그대로 둔다', async () => {
+    coarse.value = false
+    render(
+      <IconHint label="연결됨" data-testid="hint">
+        <svg aria-label="상태" />
+      </IconHint>,
+    )
+    await userEvent.tab()
+    await screen.findByRole('tooltip')
+    expect(screen.getByTestId('hint')).toHaveAccessibleDescription(/연결됨/)
+  })
 })
