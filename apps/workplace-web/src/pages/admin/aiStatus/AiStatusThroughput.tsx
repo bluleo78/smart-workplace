@@ -1,7 +1,7 @@
 // AI 현황 개요의 처리량 자리(WP-1824) — 종류별 처리량을 쌓은 막대로 그리고, 토큰·건수 단위를 나눠 보여 준다.
 // 모바일 폭에서는 막대를 12개 이하로 다시 묶는다(mergeChartRows — 단위 합은 표시용 재배치일 뿐 지표 재집계가 아니다, 설계 §5-6 1).
 // 막대를 누르면 그 시간대의 처리 이력(/settings/ai-status/history?from=…&to=…)으로 간다 — 묶은 막대는 묶은 구간 전체다(WP-1824 리뷰).
-import { useCallback, useMemo, useState } from 'react'
+import { memo, useCallback, useMemo, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 
 import type { AiStatusPeriod, Throughput } from '@/api/aiStatus'
@@ -33,8 +33,13 @@ const UNIT_OPTIONS: { value: AiStatusUnit; label: string }[] = [
 /** 모바일 폭의 막대 수 상한 — 넘으면 이웃 구간을 묶는다(설계 §5-6 1). */
 const MOBILE_MAX_BARS = 12
 
-/** 처리량 블록 — 단위 상태만 이 컴포넌트가 들고, 행·계열·재묶음은 모델 순수 함수에 맡긴다. */
-export function AiStatusThroughput({
+/**
+ * 처리량 블록 — 단위 상태만 이 컴포넌트가 들고, 행·계열·재묶음은 모델 순수 함수에 맡긴다.
+ * memo 로 감싼다(WP-2808): 페이지가 단계(작은 그래프·종류별 표)를 한 틱씩 늘릴 때마다 다시 그려지는데,
+ * props(응답 참조·기간·구간 길이·창 끝)는 그대로라 막대 125개짜리 차트를 매 틱 통째로 다시 그릴 이유가 없다 —
+ * 그 재렌더가 뒤 단계 틱마다 수백 ms 긴 태스크로 붙어 있었다.
+ */
+export const AiStatusThroughput = memo(function AiStatusThroughput({
   throughput,
   period,
   bucketSeconds,
@@ -86,4 +91,4 @@ export function AiStatusThroughput({
       </ChartCard>
     </div>
   )
-}
+})

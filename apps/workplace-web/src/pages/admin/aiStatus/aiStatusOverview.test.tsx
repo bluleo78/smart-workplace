@@ -83,6 +83,23 @@ vi.mock('./AiStatusChartWarmup', async () => {
   }
 })
 
+/**
+ * 처리량 차트 렌더 횟수(WP-2808) — 막대 차트 껍데기를 실제 구현 그대로 두고, 처리량 카드가 그린 것(aria-label 이 「처리량」 으로 끝남)의
+ * 렌더 호출만 센다. 처리량 블록이 단계 틱마다 다시 그려지면(memo 가 빠지면) 막대 125개짜리 차트가 통째로 다시 그려져 긴 태스크가 된다.
+ */
+const throughputRenders = vi.hoisted(() => ({ count: 0 }))
+
+vi.mock('@/components/metrics/StackedBarChart', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/components/metrics/StackedBarChart')>()
+  return {
+    ...actual,
+    StackedBarChart: ((props: Parameters<typeof actual.StackedBarChart>[0]) => {
+      if (props['aria-label'].endsWith('처리량')) throughputRenders.count += 1
+      return actual.StackedBarChart(props)
+    }) as typeof actual.StackedBarChart,
+  }
+})
+
 /** 데스크톱 폭(1024)에서 시작하는 뷰포트 — 모바일 재묶음 테스트가 390 으로 좁혔다가 되돌린다(파일당 한 뷰포트). */
 const viewport = mockResizableViewport({ width: 1024, height: 768, pointer: 'fine' })
 
@@ -722,6 +739,24 @@ describe('블록 단계 노출 (WP-2079)', () => {
     expect(screen.getByTestId('ai-status-kinds')).toBeInTheDocument()
   })
 
+  test('처리량 차트는 이어지는 단계 틱(작은 그래프·종류별)에도 다시 그려지지 않는다(WP-2808)', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    throughputRenders.count = 0
+    renderOverview()
+    await runUntilData()
+    // 처리량 단계가 열려 처음 그려질 때까지 — 이 시점의 렌더 횟수가 기준이다
+    await stepBlock()
+    await stepBlock()
+    expect(screen.getByTestId('ai-status-throughput')).toBeInTheDocument()
+    const afterFirstPaint = throughputRenders.count
+    expect(afterFirstPaint).toBeGreaterThan(0)
+    // 작은 그래프 → 종류별 표 단계가 이어져도 같은 props 의 처리량 차트는 다시 그려지지 않는다(memo)
+    await stepBlock()
+    await stepBlock()
+    expect(screen.getByTestId('ai-status-kinds')).toBeInTheDocument()
+    expect(throughputRenders.count).toBe(afterFirstPaint)
+  })
+
   test('타이머를 끝까지 진행하면 지표·경고·처리량·작은 그래프·종류별이 모두 그려진다', async () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
     renderOverview()
@@ -847,8 +882,9 @@ describe('차트 준비 자리 (WP-2079 3라운드)', () => {
     expect(screen.queryByTestId('card-runs')).not.toBeInTheDocument()
     // 자리만 있는(스켈레톤) 상태로는 부족하다 — 차트 출력이 실제로 나와야 Recharts 첫 실행 비용을 미리 치른다(WP-2079)
     await waitFor(() => expect(warmupSlot.querySelectorAll('svg').length).toBeGreaterThan(0))
-    // 두 차트(선·막대)가 모두 그려졌다
-    expect(within(warmupSlot).getAllByRole('img', { hidden: true })).toHaveLength(2)
+    // 두 차트(선·막대)가 모두 그려졌다 — 막대 칸은 선 칸이 내려앉은 다음 틱에 그려지므로(WP-2808, 첫 실행 비용을
+    // 두 태스크로 나눔) 첫 svg 직후가 아니라 막대 칸이 들어올 때까지 기다려 본다
+    await waitFor(() => expect(within(warmupSlot).getAllByRole('img', { hidden: true })).toHaveLength(2))
     // 그려진 뒤에는 준비가 끝난 것이므로 응답을 기다리지 않고 자리를 저절로 없앤다 —
     // 두 차트의 출력이 페이지의 준비 완료 신호까지 이어졌다는 증거다(WP-2079 3라운드)
     await waitFor(() => expect(screen.queryByTestId('ai-status-chart-warmup')).not.toBeInTheDocument())

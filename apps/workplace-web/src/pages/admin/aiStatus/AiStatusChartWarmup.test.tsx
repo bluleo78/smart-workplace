@@ -70,6 +70,40 @@ test('두 차트의 출력이 실제로 자리 안에 그려진 뒤 준비 완�
   expect(onWarmed).toHaveBeenCalledTimes(1)
 })
 
+test('막대 칸은 선 칸이 내려앉은 다음 틱에 그려지고, 준비 완료 신호는 두 칸이 모두 내려앉은 뒤에만 간다(WP-2808)', async () => {
+  const slotOf = (index: number) =>
+    document.querySelectorAll<HTMLElement>('[data-testid="ai-status-chart-warmup"] > div')[index] as HTMLElement | undefined
+  // 신호가 간 순간 막대 칸에 그림이 있었는지 — 신호 시점의 자리 상태를 그대로 적어 둔다
+  let barDrawnAtSignal: boolean | undefined
+  const onWarmed = vi.fn(() => {
+    barDrawnAtSignal = !!slotOf(1)?.querySelector('svg')
+  })
+  // 선 칸이 내려앉는 바로 그 변경에서 막대 칸·신호 상태를 적는다 — 청크가 이미 올라와 있으면 선 칸은 render 안에서
+  // 곧바로 그려지므로 관찰자는 render 전에 문서 전체에 건다(변경 관찰자는 변경 직후 마이크로태스크로 불린다)
+  let barDrawnWhenLineSettled: boolean | undefined
+  let signaledWhenLineSettled: boolean | undefined
+  const observer = new MutationObserver(() => {
+    if (barDrawnWhenLineSettled === undefined && slotOf(0)?.querySelector('svg')) {
+      barDrawnWhenLineSettled = !!slotOf(1)?.querySelector('svg')
+      signaledWhenLineSettled = onWarmed.mock.calls.length > 0
+    }
+  })
+  observer.observe(document.body, { childList: true, subtree: true })
+  try {
+    render(<AiStatusChartWarmup onWarmed={onWarmed} />)
+    // 자리 둘(선·막대)은 처음부터 있다 — 막대 칸 자리는 비어 있을 뿐 배치는 그대로다
+    expect(slotOf(1)).toBeDefined()
+    await waitFor(() => expect(onWarmed).toHaveBeenCalledTimes(1))
+  } finally {
+    observer.disconnect()
+  }
+  // 선 칸이 내려앉은 순간 막대 칸은 비어 있었고 신호도 아직이었다 — 같은 틱에 두 차트를 그리지 않는다
+  expect(barDrawnWhenLineSettled).toBe(false)
+  expect(signaledWhenLineSettled).toBe(false)
+  // 신호가 간 순간에는 막대 칸도 그려져 있었다 — 두 칸이 모두 내려앉은 뒤에만 신호가 간다
+  expect(barDrawnAtSignal).toBe(true)
+})
+
 test('껍데기 렌더가 오류로 터져도 준비 완료 신호를 한 번만 보낸다(WP-2079 4라운드)', async () => {
   consoleError = vi.spyOn(console, 'error').mockImplementation(() => {})
   faultSwitch.shellError = true
