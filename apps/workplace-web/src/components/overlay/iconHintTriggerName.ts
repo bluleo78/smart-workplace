@@ -37,12 +37,17 @@ export function iconHintTriggerName(el: Element): string {
 
 /** 글자·숫자(낱말 안쪽) — 이 글자가 맞닿으면 낱말 경계가 아니다. */
 const WORD_CHAR = /[\p{L}\p{N}]/u
-/** 뒤 경계에서 낱말 안쪽으로 보는 글자 — 라틴 글자·숫자만. 한글이 바로 붙는 것은 조사(「…에 읽음」)라 경계로 본다. */
-const TRAILING_WORD_CHAR = /[A-Za-z0-9]/
+/**
+ * 글 바로 뒤에 붙어도 낱말 경계로 보는 꼬리 — 높임 「님」 다음에 뜻을 바꾸지 않는 조사(자리·때·딸림·보냄: 에·에서·에게·한테·께·으로·로·부터·까지·의)
+ * 하나와 보조사(은·는·도·만) 하나까지, 그 뒤가 끝이거나 낱말 밖 글자일 때만(「…에 읽음」·「…님에게는」).
+ * 아무 한글이나 꼬리로 보면 「상태: 완료되지 않음」 이 「완료」 를 담은 것으로 잘못 보아 설명을 끈다(WP-2841 리뷰 후속).
+ * 이·가·은·는·을·를·와·과·도·만 이 바로 붙는 것은 뒤에 뜻을 바꾸는 말(「완료가 아님」)이 올 수 있어 경계로 보지 않는다 — 그때는 설명을 남긴다(겹쳐 읽는 쪽이 정보를 잃는 쪽보다 낫다).
+ */
+const TRAILING_PARTICLE = /^님?(?:(?:에서|에게|한테|께서|께|으로|부터|까지|에|의|로)(?:은|는|도|만)?)?(?![\p{L}\p{N}])/u
 
 /**
  * 이름(name)이 글(text)을 낱말 단위로 되풀이하는지 — 이름에 글이 들어 있고, 그 앞이 처음·낱말 밖 글자이며
- * 그 뒤가 끝·라틴 글자/숫자가 아닌 글자일 때. 그냥 포함(includes)이면 「상태: 미완료」 가 「완료」, 「10명」 이 「1」 을
+ * 그 뒤가 끝·낱말 밖 글자·알려진 조사(뒤가 다시 경계)일 때. 그냥 포함(includes)이면 「상태: 미완료」 가 「완료」, 「10명」 이 「1」 을
  * 담은 것으로 잘못 보아 다른 뜻의 설명까지 꺼 버린다(WP-2841 리뷰).
  */
 export function nameRepeatsText(name: string, text: string): boolean {
@@ -52,8 +57,10 @@ export function nameRepeatsText(name: string, text: string): boolean {
     const at = name.indexOf(text, from)
     if (at < 0) return false
     const before = at === 0 ? '' : name[at - 1]
-    const after = name[at + text.length] ?? ''
-    if (!WORD_CHAR.test(before) && !TRAILING_WORD_CHAR.test(after)) return true
+    const rest = name.slice(at + text.length)
+    // 뒤 경계: 끝·낱말 밖 글자, 또는 알려진 조사 하나 뒤 경계.
+    const afterOk = rest === '' || !WORD_CHAR.test(rest[0]) || TRAILING_PARTICLE.test(rest)
+    if (!WORD_CHAR.test(before) && afterOk) return true
     from = at + 1
   }
 }

@@ -1,6 +1,7 @@
 // IconHint 판정 — 터치 팝오버가 label(또는 srLabel, WP-2836)을 이름으로 가진 대화상자로 열리는지(WP-2075).
-import { render, screen } from '@testing-library/react'
+import { act, render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
+import { useState } from 'react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { IconHint } from '@/components/overlay/IconHint'
@@ -135,6 +136,52 @@ describe('IconHint', () => {
       expect(trigger).not.toHaveAttribute('aria-describedby')
     })
 
+    it('정밀 포인터: 내용 이름이 없고 detail 이 있으면 이름은 label, 설명은 detail 글만이다 (WP-2841 리뷰 후속)', async () => {
+      render(
+        <IconHint label="도움말" detail={<span>자세한 안내 글</span>}>
+          <svg aria-hidden="true" />
+        </IconHint>,
+      )
+      await userEvent.tab()
+      await screen.findByRole('tooltip')
+      const trigger = screen.getByRole('button', { name: '도움말' })
+      // label 을 이름과 설명에서 두 번 읽지 않는다.
+      expect(trigger).toHaveAccessibleDescription('자세한 안내 글')
+    })
+
+    it('정밀 포인터: 열린 동안 detail 글이 스스로 바뀌면 설명도 따라 바뀐다', async () => {
+      function Ticking() {
+        const [n, setN] = useState(3)
+        return (
+          <button type="button" onClick={() => setN(4)}>
+            {n}분 전
+          </button>
+        )
+      }
+      render(
+        <IconHint label="홍길동" detail={<Ticking />}>
+          <svg role="img" aria-label="홍길동" />
+        </IconHint>,
+      )
+      await userEvent.tab()
+      await screen.findByRole('tooltip')
+      const trigger = screen.getByRole('button', { name: '홍길동' })
+      expect(trigger).toHaveAccessibleDescription('3분 전')
+      act(() => screen.getByRole('button', { name: '3분 전' }).click())
+      expect(trigger).toHaveAccessibleDescription('4분 전')
+    })
+
+    it('정밀 포인터: 이름이 label 만 담으면 설명은 detail 글만이다', async () => {
+      render(
+        <IconHint label="홍길동" detail={<span>3분 전</span>}>
+          <svg role="img" aria-label="홍길동" />
+        </IconHint>,
+      )
+      await userEvent.tab()
+      await screen.findByRole('tooltip')
+      expect(screen.getByRole('button', { name: '홍길동' })).toHaveAccessibleDescription('3분 전')
+    })
+
     it('정밀 포인터: 이름에 없는 정보가 툴팁에 있으면 설명을 남긴다', async () => {
       render(
         <IconHint label="김민준, 이서연" detail={<span>오후 12:47</span>}>
@@ -167,19 +214,30 @@ describe('IconHint', () => {
     expect(nameRepeatsText('김민준 오후 12:47에 읽음', '김민준 오후 12:47')).toBe(true)
     // 앞 글자가 붙은 다른 낱말(미완료)·숫자의 일부(10)는 되풀이가 아니다.
     expect(nameRepeatsText('상태: 미완료', '완료')).toBe(false)
+    // 뒤에 붙은 한글은 알려진 조사(뒤가 다시 경계)일 때만 경계다 (WP-2841 리뷰 후속)
+    expect(nameRepeatsText('상태: 완료되지 않음', '완료')).toBe(false)
+    expect(nameRepeatsText('검토 중으로 바뀜', '검토 중')).toBe(true)
+    expect(nameRepeatsText('김민준에게 보냄', '김민준')).toBe(true)
+    expect(nameRepeatsText('김민준이다', '김민준')).toBe(false)
+    expect(nameRepeatsText('김민준님 오후 12:47에 읽음', '김민준')).toBe(true)
+    expect(nameRepeatsText('김민준에게는 보임', '김민준')).toBe(true)
+    expect(nameRepeatsText('완료가 아님', '완료')).toBe(false)
+    expect(nameRepeatsText('완료를 기다림', '완료')).toBe(false)
     expect(nameRepeatsText('10명 읽음', '1')).toBe(false)
     expect(nameRepeatsText('사용량 측정 안 됨', 'metrics-server 를 설치하세요')).toBe(false)
     expect(nameRepeatsText('아무 이름', '')).toBe(false)
   })
 
-  it('정밀 포인터: detail 이 없으면 툴팁 글을 재는 숨은 사본을 body 에 그리지 않는다', () => {
+  it('정밀 포인터: detail 이 있어도 툴팁 글을 재는 숨은 사본을 body 에 그리지 않는다 (WP-2841 리뷰 후속)', () => {
     coarse.value = false
     render(
-      <IconHint label="연결됨">
-        <svg role="img" aria-label="연결됨" />
+      <IconHint label="김민준" detail={<span data-testid="read-at">오후 12:47</span>}>
+        <svg role="img" aria-label="김민준" />
       </IconHint>,
     )
-    expect(document.body.querySelectorAll(':scope > span[hidden]')).toHaveLength(0)
+    // 닫힌 동안에는 툴팁 내용이 어디에도 그려지지 않는다 — 많이 그려지는 읽음 표시의 DOM·testid 가 늘지 않게.
+    expect(document.body.querySelectorAll('span[hidden]')).toHaveLength(0)
+    expect(screen.queryByTestId('read-at')).toBeNull()
   })
 
   it('정밀 포인터에서 srLabel 을 주면 포커스로 툴팁이 열려도 같은 짧은 이름을 설명으로 다시 내지 않는다 (WP-2836 리뷰 후속)', async () => {
