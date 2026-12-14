@@ -142,6 +142,15 @@ const INBOX_VIEW_PANEL_ID = "inbox-view-panel";
 /** 알림 행 표식 — 포커스 복구 훅의 행 선택자. 채팅 메시지 표식(data-message-id)과 겹치지 않게 따로 둔다(WP-1845). */
 const INBOX_ROW_SELECTOR = "[data-inbox-row-id]";
 
+/**
+ * 알림 창 머리의 「모두 읽음」·「읽은 알림 보관」 공통 모양 — text-xs 글자 높이(약 16px)만으로는 누르기 좁아,
+ * 보이지 않는 ::after 로 히트 영역을 위아래 8px·좌우 6px 넓혀 32px 높이로 만든다(WP-2855, PushPromptBanner ACTION_CLASS 와 같은 패턴).
+ * absolute 라 머리 높이는 그대로이고, 좌우 6px 씩이라 두 단추 사이 gap-3(12px) 안에서 맞닿기만 하고 겹치지 않는다.
+ * 처리 중 표시(aria-disabled)는 모바일 머리(ArchiveReadButton)와 다르다 — 이쪽은 이미 흐린 글자라 opacity-50 만 쓴다(WP-2784).
+ */
+const PANEL_HEADER_ACTION_CLASS =
+  "relative text-xs text-muted-foreground hover:text-foreground disabled:cursor-not-allowed disabled:opacity-50 aria-disabled:cursor-not-allowed aria-disabled:opacity-50 after:absolute after:-inset-x-1.5 after:-inset-y-2 after:content-['']";
+
 /** 보기 탭 단추의 id — 패널의 aria-labelledby 가 가리킨다(WP-1843). */
 function inboxViewTabId(v: InboxView): string {
   return `inbox-view-tab-${v}`;
@@ -399,7 +408,7 @@ export function InboxList({
                 data-testid="inbox-mark-all"
                 // 알림 없거나 모두 읽음 상태면 비활성화, 처리 중이면 aria-disabled(lockedActionProps).
                 {...lockedActionProps(markAll, items.length === 0 || unread === 0)}
-                className="text-xs text-muted-foreground hover:text-foreground disabled:cursor-not-allowed disabled:opacity-50 aria-disabled:cursor-not-allowed aria-disabled:opacity-50"
+                className={PANEL_HEADER_ACTION_CLASS}
               >
                 모두 읽음
               </button>
@@ -408,8 +417,7 @@ export function InboxList({
                 data-testid="inbox-archive-read"
                 // 받은 목록에 읽은 알림이 하나도 없으면 비활성화(서버는 목록 밖의 읽은 알림까지 모두 보관한다), 처리 중이면 aria-disabled(lockedActionProps).
                 {...lockedActionProps(archiveRead, !hasReadNotification(items))}
-                // 처리 중 표시는 옆 「모두 읽음」과 같은 클래스 — 모바일 머리(ArchiveReadButton)는 그쪽 「모두 읽음」과 맞춰 다르다(글자색이 달라 흐림 정도를 따로 둔다, WP-2784).
-                className="text-xs text-muted-foreground hover:text-foreground disabled:cursor-not-allowed disabled:opacity-50 aria-disabled:cursor-not-allowed aria-disabled:opacity-50"
+                className={PANEL_HEADER_ACTION_CLASS}
               >
                 읽은 알림 보관
               </button>

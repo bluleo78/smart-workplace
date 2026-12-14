@@ -572,3 +572,27 @@ describe('읽음 처리 실패 안내(WP-1842)', () => {
     expect(screen.getAllByText('읽음 처리하지 못했습니다')).toHaveLength(1)
   })
 })
+
+describe('알림 창 머리 단추 히트 영역(WP-2855)', () => {
+  // jsdom 은 계산 크기를 못 재므로 ::after 확장 클래스로 지킨다(실제 크기는 라이브에서 잰다).
+  const HIT_CLASSES = ['relative', 'after:absolute', 'after:-inset-y-2', 'after:-inset-x-1.5', "after:content-['']"]
+
+  test('「모두 읽음」·「읽은 알림 보관」은 ::after 로 히트 영역을 32px 높이로 넓히는 클래스를 가진다', async () => {
+    renderInbox()
+    await screen.findAllByTestId('inbox-item')
+    for (const id of ['inbox-mark-all', 'inbox-archive-read']) {
+      const { classList } = screen.getByTestId(id)
+      for (const c of HIT_CLASSES) expect(classList.contains(c)).toBe(true)
+    }
+  })
+
+  test('알림이 없어 비활성이어도 같은 히트 영역 클래스를 쓴다', async () => {
+    renderInbox({ inbox: [] })
+    await screen.findByTestId('inbox-empty')
+    for (const id of ['inbox-mark-all', 'inbox-archive-read']) {
+      const btn = screen.getByTestId(id)
+      expect(btn).toBeDisabled()
+      expect(btn.classList.contains('after:-inset-y-2')).toBe(true)
+    }
+  })
+})
