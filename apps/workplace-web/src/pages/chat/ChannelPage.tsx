@@ -11,9 +11,9 @@ import { CatchupSummarizeButton } from '@/components/chat/CatchupSummarizeButton
 import { ChannelCatchupCard } from '@/components/chat/ChannelCatchupCard'
 import { ChannelHeader } from '@/components/chat/ChannelHeader'
 import { ChannelMembersPanel } from '@/components/chat/ChannelMembersPanel'
+import { ChannelMessageComposer } from '@/components/chat/ChannelMessageComposer'
 import { ChatEmptyActionButton } from '@/components/chat/ChatEmptyActionButton'
 import { ChatEmptyState } from '@/components/chat/ChatEmptyState'
-import { MessageComposer } from '@/components/chat/MessageComposer'
 import { MessageList } from '@/components/chat/MessageList'
 import { MessageScrollArea } from '@/components/chat/MessageScrollArea'
 import { RenameChannelModal } from '@/components/chat/RenameChannelModal'
@@ -314,7 +314,7 @@ export default function ChannelPage() {
           )}
           {/* 아카이브 채널이면 composer 비활성. */}
           <div ref={composerRef} className="contents">
-            <MessageComposer
+            <ChannelMessageComposer
               channelId={channel.id}
               members={mentionMembers}
               archived={channel.archived}

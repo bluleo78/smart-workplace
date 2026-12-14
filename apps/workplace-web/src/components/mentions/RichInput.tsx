@@ -40,6 +40,7 @@ import { BodyHistory } from './bodyHistory';
 import { bodyTextToSlice, sliceToBodyText } from './bodyModeClipboard';
 import { chatFormattingExtensions } from './chatFormatting';
 import { ChatFormatToggle, ChatFormatToolbar } from './ChatFormatToolbar';
+import { FORMAT_TOOLBAR_KEY } from './formatToolbarPreference';
 import { MentionList, type MentionListHandle, mentionOptionId } from './MentionList';
 import { bodyToDoc, serializeToBody } from './mentionSerialize';
 import {
@@ -202,8 +203,8 @@ export interface RichInputHandle {
   mentionUsers: () => MentionUser[];
 }
 
-/** 서식 도구 줄 열림 상태 저장 키 — 채팅 입력창 전체가 하나를 공유한다(한 번 열어 두면 어느 채팅에서나 열려 있게). */
-const FORMAT_TOOLBAR_KEY = 'chat-format-toolbar-open';
+/** 하위 호환을 위해 기존 저장 키 내보내기를 유지한다. */
+export { FORMAT_TOOLBAR_KEY } from './formatToolbarPreference';
 
 export function RichInput({
   members,

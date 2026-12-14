@@ -39,6 +39,8 @@ routes: [/chat, /chat/new, /chat/channels/:id, /chat/threads/inbox, /chat/dms/:i
 
 ## 메시지를 보낸다
 
+채널을 열면 화면 아래에 입력칸 자리가 먼저 보입니다. 입력칸이 나타나면 메시지를 쓸 수 있습니다.
+
 ![메시지 입력칸 — 첨부 메뉴를 연 모습](shots/user/chat-2.png){crop=attach+menu+format+input+send marks=attach,format,input}
 
 1. 파일을 붙이려면 「+」 를 누르고 **파일 첨부** 또는 **드라이브에서 링크** 를 고릅니다.
