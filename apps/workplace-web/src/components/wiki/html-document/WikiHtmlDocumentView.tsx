@@ -36,12 +36,8 @@ import { useWikiRoutes } from '../WikiRoutesContext'
 import { canManageShare, countDescendants } from '../wikiShare'
 import { WikiShareDialog } from '../WikiShareDialog'
 import { useHtmlEditSession, useWikiHtmlLock } from './useHtmlEditSession'
-import {
-  downloadHtmlSource,
-  holderLabel,
-  htmlLockBannerText,
-  rejectOversizedHtmlSource,
-} from './wikiHtmlDocument'
+import { downloadHtmlSource, rejectOversizedHtmlSource } from './wikiHtmlDocument'
+import { holderLabel, htmlLockBannerText } from './wikiHtmlLock'
 import { WikiHtmlRevisionDialog } from './WikiHtmlRevisionDialog'
 import { WikiHtmlVisualEditor, type WikiHtmlVisualEditorHandle } from './WikiHtmlVisualEditor'
 

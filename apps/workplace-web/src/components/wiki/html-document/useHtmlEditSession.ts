@@ -12,7 +12,7 @@ import { handleApiError } from '@/lib/api-error'
 import { wikiApi } from '../../../api/wiki'
 import { wikiKeys } from '../../../hooks/queries/wikiKeys'
 import type { WikiHtmlDraftInfo, WikiHtmlLockStatus, WikiPageDetail, WikiRole } from '../../../types/wiki'
-import { deriveHtmlLock, holderLabel, HTML_DRAFT_KEPT_TAIL, sameInstant, UNLOCKED_HTML_LOCK } from './wikiHtmlDocument'
+import { deriveHtmlLock, holderLabel, HTML_DRAFT_KEPT_TAIL, sameInstant, UNLOCKED_HTML_LOCK } from './wikiHtmlLock'
 
 /** 편집 중 신호 간격(ms) — 이 사이에 입력이 있었을 때만 보낸다(입력이 없으면 서버의 10분 규칙이 흐른다). 창이 갑자기 닫히면 이만큼까지 잃을 수 있다. */
 export const HTML_EDIT_HEARTBEAT_MS = 30_000

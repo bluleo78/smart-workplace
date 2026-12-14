@@ -6,7 +6,7 @@
 
 import type { InfiniteData, QueryClient } from '@tanstack/react-query';
 
-import { UNLOCKED_HTML_LOCK } from '../components/wiki/html-document/wikiHtmlDocument';
+import { UNLOCKED_HTML_LOCK } from '../components/wiki/html-document/wikiHtmlLock';
 import { subtreeIds } from '../components/wiki/wikiMoveTargets';
 import type {
   WikiHtmlLockStatus,
