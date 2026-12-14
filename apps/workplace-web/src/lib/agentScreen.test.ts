@@ -8,7 +8,10 @@ import {
   parseScreenFrame,
   reduceScreen,
   screenSocketClosed,
+  screenTabs,
   screenWindowLabel,
+  selectedScreenTab,
+  workingPaneKeys,
 } from './agentScreen';
 
 const win = (index: number, name: string, active = false) => ({ index, name, width: 240, height: 60, active });
@@ -68,5 +71,134 @@ describe('helpers', () => {
     expect(canViewScreen('RUNNING')).toBe(true);
     expect(canViewScreen('APPLY_PENDING')).toBe(true);
     for (const s of ['OFF', 'STARTING', 'STOPPING', 'FAILED']) expect(canViewScreen(s)).toBe(false);
+  });
+});
+
+describe('panes 프레임·칸 기억', () => {
+  it('panes 프레임은 id 가 %N 인 항목만 남긴다', () => {
+    expect(parseScreenFrame('{"type":"panes","items":[{"id":"%1","key":"WP","active":true},{"id":"x","key":"WD","active":false}]}')).toEqual({
+      type: 'panes',
+      items: [{ id: '%1', key: 'WP', active: true }],
+    });
+  });
+
+  it('panes 는 지금 창 index 에 기억하고, windows 가 줄면 사라진 창의 기억을 버린다', () => {
+    let s = reduceScreen(INITIAL_SCREEN_STATE, { type: 'windows', items: [win(0, 'work', true), win(1, 'events')] });
+    s = reduceScreen(s, {
+      type: 'panes',
+      items: [
+        { id: '%1', key: 'WP', active: true },
+        { id: '%2', key: 'WD', active: false },
+      ],
+    });
+    expect(s.panesByWindow[0]).toHaveLength(2);
+    s = reduceScreen(s, { type: 'windows', items: [win(1, 'events', true)] });
+    expect(s.panesByWindow).not.toHaveProperty('0');
+  });
+
+  // runner 는 windows·panes 를 동시에 읽어 창 바꾸기와 겹치면 옛 창 표시 뒤에 새 창의 칸이 올 수 있다(경합).
+  const keyed = [
+    { id: '%1', key: 'WD', active: true },
+    { id: '%2', key: 'WP', active: false },
+  ];
+  it('키 있는 칸을 기억한 창에 키 없는 칸 목록이 오면(알림 창 칸이 섞임) 기억을 지킨다', () => {
+    let s = reduceScreen(INITIAL_SCREEN_STATE, { type: 'windows', items: [win(0, 'work', true), win(1, 'events')] });
+    s = reduceScreen(s, { type: 'panes', items: keyed });
+    s = reduceScreen(s, { type: 'panes', items: [{ id: '%9', key: '', active: true }] });
+    expect(s.panesByWindow[0]).toEqual(keyed);
+  });
+
+  it('같은 칸 id 가 다른 창 기억에 있으면 그 창 기억을 버린다(한 칸은 한 창에만)', () => {
+    // 알림 창을 보던 중 작업 창으로 바꾸는 사이 작업 창 칸이 알림 창 index 로 잘못 들어온 뒤, 바른 프레임이 온다
+    let s = reduceScreen(INITIAL_SCREEN_STATE, { type: 'windows', items: [win(0, 'work'), win(1, 'events', true)] });
+    s = reduceScreen(s, { type: 'panes', items: keyed });
+    expect(s.panesByWindow[1]).toEqual(keyed);
+    s = reduceScreen(s, { type: 'windows', items: [win(0, 'work', true), win(1, 'events')] });
+    s = reduceScreen(s, { type: 'panes', items: keyed });
+    expect(s.panesByWindow).toEqual({ 0: keyed });
+    expect(screenTabs(s, ['WP']).map((t) => t.label)).toEqual(['WP', 'WD', '알림']);
+  });
+
+  it('지금 창이 없으면 panes 를 무시한다', () => {
+    const s = reduceScreen(INITIAL_SCREEN_STATE, { type: 'panes', items: [{ id: '%1', key: 'WP', active: true }] });
+    expect(s.panesByWindow).toEqual({});
+  });
+});
+
+describe('screenTabs / selectedScreenTab', () => {
+  const windows = [win(0, 'work', true), win(1, 'events')];
+
+  it('칸 탭 창은 일하는 칸을 먼저 두고, 칸 탭이 없는 창은 창 탭이다', () => {
+    const panesByWindow = {
+      0: [
+        { id: '%1', key: 'WD', active: true },
+        { id: '%2', key: 'WP', active: false },
+      ],
+    };
+    expect(screenTabs({ windows, panesByWindow }, ['WP'])).toEqual([
+      { kind: 'pane', windowIndex: 0, paneId: '%2', label: 'WP', working: true },
+      { kind: 'pane', windowIndex: 0, paneId: '%1', label: 'WD', working: false },
+      { kind: 'window', windowIndex: 1, label: '알림' },
+    ]);
+  });
+
+  it('다른 창의 키 없는 칸 목록은 그 창을 창 탭으로 둔다', () => {
+    const tabs = screenTabs({ windows, panesByWindow: { 1: [{ id: '%9', key: '', active: true }] } }, []);
+    expect(tabs[1]).toEqual({ kind: 'window', windowIndex: 1, label: '알림' });
+  });
+
+  it('칸 기억이 없으면(옛 이미지) 창마다 창 탭이다', () => {
+    expect(screenTabs({ windows, panesByWindow: {} }, [])).toEqual([
+      { kind: 'window', windowIndex: 0, label: '작업' },
+      { kind: 'window', windowIndex: 1, label: '알림' },
+    ]);
+  });
+
+  it('키 없는 칸은 「칸 n」 으로 부른다', () => {
+    const tabs = screenTabs(
+      {
+        windows,
+        panesByWindow: {
+          0: [
+            { id: '%1', key: 'WP', active: true },
+            { id: '%2', key: '', active: false },
+          ],
+        },
+      },
+      [],
+    );
+    expect(tabs[1]).toMatchObject({ kind: 'pane', paneId: '%2', label: '칸 2' });
+  });
+
+  it('선택 탭: 지금 창이 칸 탭 창이면 active 칸, 아니면 창 탭', () => {
+    const panesByWindow = {
+      0: [
+        { id: '%1', key: 'WP', active: true },
+        { id: '%2', key: 'WD', active: false },
+      ],
+    };
+    const tabs = screenTabs({ windows, panesByWindow }, []);
+    expect(selectedScreenTab(tabs, { windows, panesByWindow })).toMatchObject({ kind: 'pane', paneId: '%1' });
+    const w1 = [win(0, 'work'), win(1, 'events', true)];
+    const tabs1 = screenTabs({ windows: w1, panesByWindow }, []);
+    expect(selectedScreenTab(tabs1, { windows: w1, panesByWindow })).toEqual({ kind: 'window', windowIndex: 1, label: '알림' });
+  });
+
+  it('active 칸이 없으면 그 창 첫 칸 탭을 고른다', () => {
+    const panesByWindow = { 0: [{ id: '%1', key: 'WP', active: false }] };
+    const tabs = screenTabs({ windows, panesByWindow }, []);
+    expect(selectedScreenTab(tabs, { windows, panesByWindow })).toMatchObject({ kind: 'pane', paneId: '%1' });
+  });
+});
+
+describe('workingPaneKeys', () => {
+  it('이슈 키에서 프로젝트 키를 뽑고 중복을 뺀다', () => {
+    expect(workingPaneKeys({ agentIssueKeys: ['WP-12', 'WD-3', 'WP-9'] })).toEqual(['WP', 'WD']);
+    expect(workingPaneKeys(undefined)).toEqual([]);
+  });
+
+  it('칸별 목록이 비면(옛 서버) agentIssueKey 하나로 고른다', () => {
+    expect(workingPaneKeys({ agentIssueKey: 'WP-12', agentIssueKeys: [] })).toEqual(['WP']);
+    expect(workingPaneKeys({ agentIssueKey: 'WP-12' })).toEqual(['WP']);
   });
 });

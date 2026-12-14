@@ -1,12 +1,22 @@
 // 작업 화면 보기(WP-1277) — Works 의 작업 화면 WebSocket 제어 프레임 읽기·상태 전이·창 이름·글자 크기 같은 순수 판정.
 // 바이너리 프레임은 터미널 바이트라 여기서 다루지 않는다(xterm 이 그대로 그린다).
 
+import { currentIssueKeys } from './agentRuntimeStatus';
+
 /** AI tmux 창 한 개 — runner 가 agent-screen windows 로 읽어 보낸다. */
 export interface AgentScreenWindow {
   index: number;
   name: string;
   width: number;
   height: number;
+  active: boolean;
+}
+
+/** 한 창 안의 tmux 칸(pane) — runner 가 panes 프레임으로 보낸다. key 는 칸에 붙은 @gw_key(프로젝트 키), 없으면 빈 문자열. */
+export interface AgentScreenPane {
+  /** tmux 칸 id (예: %3) */
+  id: string;
+  key: string;
   active: boolean;
 }
 
@@ -18,17 +28,23 @@ export interface AgentScreenState {
   /** 이 실행 환경이 입력을 허용하는지(runner 차트 screen.allowInput) — 아니면 「입력 허용」 단추를 숨긴다. */
   inputAllowed: boolean;
   windows: AgentScreenWindow[];
+  /**
+   * 창 index → 그 창에서 마지막으로 받은 칸 목록. panes 프레임은 보는 창의 칸만 주므로
+   * 창을 옮길 때마다 그 창 몫을 기억해 두어 다른 창의 칸 탭도 만들 수 있게 한다.
+   */
+  panesByWindow: Record<number, AgentScreenPane[]>;
   reason: string | null;
   /** 잠깐 보이는 오류(예: 다른 관리자가 입력 중) — 연결은 유지. */
   notice: string | null;
 }
 
-export const INITIAL_SCREEN_STATE: AgentScreenState = { phase: 'connecting', input: false, inputAllowed: false, windows: [], reason: null, notice: null };
+export const INITIAL_SCREEN_STATE: AgentScreenState = { phase: 'connecting', input: false, inputAllowed: false, windows: [], panesByWindow: {}, reason: null, notice: null };
 
 /** 서버가 보내는 텍스트 프레임. 모르는 type 은 null. */
 export type AgentScreenFrame =
   | { type: 'status'; state: 'attached' | 'ended'; reason?: string }
   | { type: 'windows'; items: AgentScreenWindow[] }
+  | { type: 'panes'; items: AgentScreenPane[] }
   | { type: 'input'; enabled: boolean; allowed: boolean }
   | { type: 'error'; message: string };
 
@@ -57,6 +73,13 @@ export function parseScreenFrame(text: string): AgentScreenFrame | null {
     );
     return { type: 'windows', items };
   }
+  // 칸 목록 — 옛 이미지는 이 프레임을 보내지 않는다. id 는 tmux 칸 id(%숫자) 모양만 받는다
+  if (f.type === 'panes' && Array.isArray(f.items)) {
+    const items = f.items
+      .filter((p): p is AgentScreenPane => !!p && typeof p.id === 'string' && /^%\d+$/.test(p.id) && typeof p.key === 'string' && typeof p.active === 'boolean')
+      .map((p) => ({ id: p.id, key: p.key, active: p.active }));
+    return { type: 'panes', items };
+  }
   // allowed 가 없으면(옛 runner) 허용하지 않은 것으로 본다
   if (f.type === 'input' && typeof f.enabled === 'boolean') return { type: 'input', enabled: f.enabled, allowed: f.allowed === true };
   if (f.type === 'error' && typeof f.message === 'string') return { type: 'error', message: f.message };
@@ -71,8 +94,27 @@ export function reduceScreen(state: AgentScreenState, frame: AgentScreenFrame): 
       return frame.state === 'attached'
         ? { ...state, phase: 'attached', reason: null }
         : { ...state, phase: 'ended', input: false, reason: frame.reason ?? '작업 화면 연결이 끊겼어요' };
-    case 'windows':
-      return { ...state, windows: frame.items };
+    case 'windows': {
+      // 사라진 창의 칸 기억은 버린다 — 같은 index 가 새 창에 재사용돼도 옛 칸이 남지 않게
+      const alive = new Set(frame.items.map((w) => w.index));
+      const panesByWindow = Object.fromEntries(Object.entries(state.panesByWindow).filter(([index]) => alive.has(Number(index))));
+      return { ...state, windows: frame.items, panesByWindow };
+    }
+    case 'panes': {
+      // panes 프레임은 보는 창(지금 창)의 칸 목록이다 — 지금 창을 모르면 어느 창 것인지 알 수 없어 무시
+      const current = activeScreenWindow(state.windows);
+      if (!current) return state;
+      // runner 는 windows·panes 를 동시에 읽어, 창 바꾸기와 겹치면 옛 창 표시 뒤에 새 창의 칸이 올 수 있다.
+      // (1) 키 있는 칸을 기억한 창에 키 없는 칸만 오면 알림 창 칸이 섞인 것으로 보고 기억을 지킨다.
+      const prev = state.panesByWindow[current.index];
+      if (isPaneTabWindow(prev) && !isPaneTabWindow(frame.items)) return state;
+      // (2) 칸 id 는 한 창에만 있다 — 같은 id 를 가진 다른 창의 기억은 잘못 들어온 것이라 버린다(중복 탭 방지).
+      const ids = new Set(frame.items.map((p) => p.id));
+      const others = Object.entries(state.panesByWindow).filter(
+        ([index, panes]) => Number(index) !== current.index && !panes.some((p) => ids.has(p.id)),
+      );
+      return { ...state, panesByWindow: { ...Object.fromEntries(others), [current.index]: frame.items } };
+    }
     case 'input':
       return { ...state, input: frame.enabled, inputAllowed: frame.allowed, notice: null };
     case 'error':
@@ -85,12 +127,76 @@ export function screenSocketClosed(state: AgentScreenState): AgentScreenState {
   return state.phase === 'ended' ? state : { ...state, phase: 'ended', input: false, reason: '작업 화면 연결이 끊겼어요' };
 }
 
-/** 창 탭 이름 — 알림 감시 창(events)은 「알림」, 그 밖은 tmux 창 이름(프로젝트 키) 그대로. */
+/** 창 탭 이름 — 알림 감시 창(events)은 「알림」, 작업 창(work)은 「작업」, 그 밖은 tmux 창 이름(프로젝트 키) 그대로. */
 export function screenWindowLabel(name: string): string {
-  return name === 'events' ? '알림' : name;
+  if (name === 'events') return '알림';
+  if (name === 'work') return '작업';
+  return name;
 }
 
 /** 지금 보는 창 — active 가 없으면 첫 창. */
 export function activeScreenWindow(windows: AgentScreenWindow[]): AgentScreenWindow | null {
   return windows.find((w) => w.active) ?? windows[0] ?? null;
+}
+
+/** 탭 한 개 — pane: 칸 하나(칸 탭 창), window: 창 하나(칸 목록이 없거나 키 있는 칸이 없는 창). */
+export type ScreenTab =
+  | { kind: 'pane'; windowIndex: number; paneId: string; label: string; working: boolean }
+  | { kind: 'window'; windowIndex: number; label: string };
+
+/** 칸 탭 창인가 — 기억된 칸 중 key 가 있는 것이 하나라도 있어야 한다(키 없는 칸뿐이면 창 탭으로 둔다). */
+function isPaneTabWindow(panes: AgentScreenPane[] | undefined): panes is AgentScreenPane[] {
+  return !!panes && panes.some((p) => p.key !== '');
+}
+
+/**
+ * 화면 위쪽 탭 목록 — 창 순서대로.
+ * 칸 탭 창은 칸마다 탭(이름 = key, 키 없는 칸은 「칸 n」, n 은 그 창 안 1부터 위치)을 만들고,
+ * 일하는 칸(workingKeys 에 key 가 있음)을 먼저 둔다(안정 정렬 — 나머지 순서는 그대로).
+ */
+export function screenTabs(state: Pick<AgentScreenState, 'windows' | 'panesByWindow'>, workingKeys: readonly string[]): ScreenTab[] {
+  const tabs: ScreenTab[] = [];
+  for (const w of state.windows) {
+    const panes = state.panesByWindow[w.index];
+    if (!isPaneTabWindow(panes)) {
+      tabs.push({ kind: 'window', windowIndex: w.index, label: screenWindowLabel(w.name) });
+      continue;
+    }
+    const paneTabs = panes.map((p, i) => ({
+      kind: 'pane' as const,
+      windowIndex: w.index,
+      paneId: p.id,
+      label: p.key !== '' ? p.key : `칸 ${i + 1}`,
+      working: workingKeys.includes(p.key), // workingKeys 에는 빈 키가 없다
+    }));
+    // Array.prototype.sort 는 안정 정렬이라 같은 쪽끼리 원래 순서가 유지된다
+    paneTabs.sort((a, b) => Number(b.working) - Number(a.working));
+    tabs.push(...paneTabs);
+  }
+  return tabs;
+}
+
+/**
+ * 지금 선택된 탭 — 지금 창이 칸 탭 창이면 그 창의 active 칸(없으면 첫 칸), 아니면 지금 창의 창 탭.
+ * 지금 창이 없거나 맞는 탭이 없으면 null.
+ */
+export function selectedScreenTab(tabs: ScreenTab[], state: Pick<AgentScreenState, 'windows' | 'panesByWindow'>): ScreenTab | null {
+  const current = activeScreenWindow(state.windows);
+  if (!current) return null;
+  const inWindow = tabs.filter((t) => t.windowIndex === current.index);
+  const panes = inWindow.filter((t): t is Extract<ScreenTab, { kind: 'pane' }> => t.kind === 'pane');
+  if (panes.length === 0) return inWindow.find((t) => t.kind === 'window') ?? null;
+  const activeId = state.panesByWindow[current.index]?.find((p) => p.active)?.id;
+  return panes.find((t) => t.paneId === activeId) ?? panes[0];
+}
+
+/** 일하는 칸의 key 목록 — 진행 중 이슈 키(WP-12)의 마지막 `-` 앞부분(프로젝트 키), 중복 제외. */
+export function workingPaneKeys(observed: { agentIssueKey?: string | null; agentIssueKeys?: string[] | null } | null | undefined): string[] {
+  const keys = new Set<string>();
+  // 이슈 표기와 같은 규칙 — 칸별 목록이 비면(옛 서버 응답) agentIssueKey 하나를 쓴다
+  for (const k of currentIssueKeys(observed ?? {})) {
+    const dash = k.lastIndexOf('-');
+    if (dash > 0) keys.add(k.slice(0, dash));
+  }
+  return [...keys];
 }
