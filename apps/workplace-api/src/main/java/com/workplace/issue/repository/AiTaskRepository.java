@@ -200,6 +200,10 @@ public class AiTaskRepository {
     final Table<?> table;
     final boolean all;
     final Condition delegated;
+
+    /** {@link #hasActiveWorkflowRun()} 결과 컬럼(WP-2833). */
+    final Condition hasRun;
+
     final Condition issueMine;
     final Field<Integer> workCount;
     final Field<Boolean> hasLiveCol;
@@ -276,6 +280,7 @@ public class AiTaskRepository {
       List<SelectField<?>> cols = new ArrayList<>();
       // 이슈 단위 조건 — 바깥 ISSUE 만 참조해 집계와 무관하게 LATERAL 실행당 한 번 계산된다.
       cols.add(field(agentAssigned()).as("w_agent_assigned"));
+      cols.add(field(hasActiveWorkflowRun()).as("w_has_run"));
       if (!all) cols.add(field(issueMine(callerId)).as("w_issue_mine"));
       // 살아 있는 작업 — 진행 중 행이 있고 이슈 미종료(AgentWorkRepository.liveWork 와 같은 정의). 한 번만 계산해 판정·정렬이 컬럼으로
       // 쓴다.
@@ -348,6 +353,7 @@ public class AiTaskRepository {
       issueMine =
           all ? DSL.trueCondition() : DSL.condition(table.field("w_issue_mine", Boolean.class));
       delegated = all ? agentAssignedCol : agentAssignedCol.and(issueMine);
+      hasRun = DSL.condition(table.field("w_has_run", Boolean.class));
       workCount = table.field(workCountColumn);
       hasLiveCol = table.field("w_has_live", Boolean.class);
       liveRank = table.field("w_live_rank", Integer.class);
@@ -405,11 +411,18 @@ public class AiTaskRepository {
       return DSL.condition(hasLiveCol);
     }
 
-    /** 미완료 보기 — 범위에 맞는 진행 중 작업·사람 차례·멈춘 실행과 작업 기록이 없는 열린 AI 담당 이슈. */
+    /**
+     * 미완료 보기 — 범위에 맞는 진행 중 작업·사람 차례·멈춘 실행과, 작업 기록은 없지만 워크플로우 실행이 있는 열린 AI 담당 이슈.
+     *
+     * <p>WP-2833: 담당만 AI 로 지정되고 아무것도 시작되지 않은 이슈(작업 기록도 진행 중 실행도 없음)는 위임 작업이 아니므로 뺀다. 작업 기록 0건 분기는
+     * 진행 중인 실행만 인정한다 — 끝나거나 취소된 실행만 남은 이슈는 돌고 있는 일이 없어 「시작 전」으로 영영 남기 때문이다. 끝난 실행 뒤 검토·출시를 기다리는 이슈는
+     * 작업 기록(종료 작업)이 있어 이 분기와 무관하게 완료 판정을 따른다.
+     */
     Condition open() {
       Condition liveScope = delegated.or(issueMine.and(DSL.condition(humanLive)));
       // 종료 작업이 있는 이슈는 기존 완료 판정을 따르므로 착수 전 분기는 작업 기록이 0건인 경우에만 적용한다.
-      Condition unstarted = delegated.and(workCount.eq(0)).and(AgentWorkRepository.issueOpen());
+      Condition unstarted =
+          delegated.and(workCount.eq(0)).and(hasRun).and(AgentWorkRepository.issueOpen());
       return hasLive()
           .and(all ? liveScope : liveScope.or(DSL.condition(myLive)))
           .or(unstarted)
@@ -557,6 +570,20 @@ public class AiTaskRepository {
             .on(USER.ID.eq(ISSUE_ASSIGNEE.USER_ID))
             .where(ISSUE_ASSIGNEE.ISSUE_ID.eq(ISSUE.ID))
             .and(USER.KIND.eq(UserKind.AGENT)));
+  }
+
+  /**
+   * 진행 중인 워크플로우 실행(RUNNING·WAITING·SUSPENDED)이 있는 이슈(바깥 ISSUE, WP-2833).
+   *
+   * <p>작업 기록이 없는 AI 담당 이슈 중 지금 워크플로우가 돌고 있는 이슈만 AI 위임 작업으로 보려는 판정이다. 끝나거나(COMPLETED) 취소된(CANCELED)
+   * 실행만 남은 이슈는 돌고 있는 일이 없으므로 넣지 않는다 — 넣으면 「시작 전」으로 목록·건수에 계속 남는다.
+   */
+  private static Condition hasActiveWorkflowRun() {
+    return exists(
+        selectOne()
+            .from(WORKFLOW_RUN)
+            .where(WORKFLOW_RUN.ISSUE_ID.eq(ISSUE.ID))
+            .and(WORKFLOW_RUN.STATUS.in(WorkflowRunRepository.ACTIVE_STATUSES)));
   }
 
   /** "나와 관련" 이슈 단위 조건(WP-395) — 내가 보고자이거나 담당자. AI별 보기({@link AiAgentRepository})도 같은 기준을 쓴다. */

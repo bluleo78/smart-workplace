@@ -331,7 +331,7 @@ describe('AI 위임 작업 빈·실패 상태', () => {
     const empty = await screen.findByTestId('ai-row-empty')
     expect(empty.querySelector('svg')).not.toBeNull()
     expect(empty).toHaveTextContent('AI가 진행 중인 작업이 없어요')
-    expect(empty).toHaveTextContent('내 이슈의 담당자에 AI 구성원을 추가하면 여기에 표시돼요.')
+    expect(empty).toHaveTextContent('AI 가 작업을 시작한 이슈만 여기에 표시돼요.')
     expect(screen.getByTestId('ai-empty-assign')).toHaveTextContent(/^내 작업에서 AI 배정하기$/)
     expect(screen.queryByTestId('ai-empty-reset')).not.toBeInTheDocument()
 
