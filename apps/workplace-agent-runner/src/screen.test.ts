@@ -1,7 +1,7 @@
 // 작업 화면 중계(WP-1277) — 가짜 Works 소켓·가짜 exec 로 붙기·출력·입력 막기·입력 허용 다시 붙기·창 고르기·끝내기를 본다.
 import { describe, expect, it, vi } from 'vitest';
 import type { Readable, Writable } from 'node:stream';
-import { AGENT_SCREEN, execFailureReason, openScreen, openScreenCount, parsePanes, parseWindows, type ExecHandle, type PodExec, type ScreenSocket } from './screen.js';
+import { AGENT_SCREEN, execFailureReason, openScreen, openScreenCount, parsePanes, parseWindows, type ExecHandle, type PodExec, type ScreenDeps, type ScreenSocket } from './screen.js';
 import { screenSocketUrl } from './works/screenSocket.js';
 
 const log = { info: vi.fn(), warn: vi.fn(), error: vi.fn() };
@@ -74,9 +74,12 @@ class FakeExec implements PodExec {
   }
 }
 
-async function open(exec = new FakeExec(), pod: string | null = 'agent-7', allowInput = true) {
+async function open(exec = new FakeExec(), pod: string | null = 'agent-7', allowInput = true, more: Partial<ScreenDeps> = {}) {
   const socket = new FakeSocket();
-  await openScreen({ connect: async () => socket, exec, findAgentPod: async () => pod, log, allowInput, windowsIntervalMs: 60_000 }, { sessionId: 's-1', agentUserId: 7 });
+  await openScreen(
+    { connect: async () => socket, exec, findAgentPod: async () => pod, log, allowInput, windowsIntervalMs: 60_000, ...more },
+    { sessionId: 's-1', agentUserId: 7 },
+  );
   await new Promise((r) => setTimeout(r, 0));
   return { socket, exec };
 }
@@ -358,6 +361,15 @@ describe('openScreen', () => {
       return super.run(opts);
     }
   }
+  /** select 를 붙잡는 가짜로 열고 창 1 을 고른 상태 — 그 select 가 도는 중이다. */
+  async function openWithRunningSelect(more: Partial<ScreenDeps> = {}) {
+    const exec = new SlowExec();
+    exec.holdSelect = true;
+    const { socket } = await open(exec, 'agent-7', true, more);
+    socket.text({ type: 'window', index: 1 });
+    await new Promise((r) => setTimeout(r, 10));
+    return { exec, socket, select: exec.runs.find((r) => r.command[1] === 'select')! };
+  }
   const selectRuns = (exec: FakeExec) => exec.runs.filter((r) => r.command[1] === 'select').map((r) => r.command);
   const paneRunsOf = (exec: FakeExec) => exec.runs.filter((r) => r.command[1] === 'pane').map((r) => r.command);
   const tick = (ms = 10) => new Promise((r) => setTimeout(r, ms));
@@ -398,6 +410,88 @@ describe('openScreen', () => {
     await tick();
     expect(paneRunsOf(exec)).toEqual([[AGENT_SCREEN, 'pane', 's-1-1', '%3']]);
     socket.remoteClose();
+  });
+
+  it('controlStepThatNeverEndsIsClosedAfterTimeoutAndNextStepRuns', async () => {
+    // WP-2831 리뷰 후속 — 끝나지 않는 select 하나가 뒤 고르기를 모두 막지 않게, 제한 시간이 지나면 그 exec 를 닫고 다음 단계로 넘어간다
+    const { exec, socket, select } = await openWithRunningSelect({ controlStepTimeoutMs: 30 });
+    socket.text({ type: 'pane', id: '%3' });
+    await tick();
+    expect(paneRunsOf(exec)).toEqual([]);
+    await tick(60);
+    expect(select.closed).toBe(true);
+    expect(paneRunsOf(exec)).toEqual([[AGENT_SCREEN, 'pane', 's-1-1', '%3']]);
+    socket.remoteClose();
+  });
+
+  it('controlStepWhoseExecNeverOpensTimesOutAndALateOpenIsClosed', async () => {
+    // exec 열기 자체가 멈춰도 제한 시간이 단계 시작부터 재므로 뒤 고르기가 막히지 않고, 늦게 열린 exec 는 바로 닫는다
+    let openSelect: ((h: ExecHandle) => void) | null = null;
+    const late = { closed: false };
+    class HangingOpen extends FakeExec {
+      async run(opts: Parameters<FakeExec['run']>[0]): Promise<ExecHandle> {
+        if (opts.command[1] === 'select') return new Promise<ExecHandle>((r) => (openSelect = r));
+        return super.run(opts);
+      }
+    }
+    const exec = new HangingOpen();
+    const { socket } = await open(exec, 'agent-7', true, { controlStepTimeoutMs: 30 });
+    socket.text({ type: 'window', index: 1 });
+    socket.text({ type: 'pane', id: '%3' });
+    await tick(60);
+    expect(paneRunsOf(exec)).toEqual([[AGENT_SCREEN, 'pane', 's-1-1', '%3']]);
+    openSelect!({ close: () => (late.closed = true) });
+    await tick(0);
+    expect(late.closed).toBe(true);
+    socket.remoteClose();
+  });
+
+  it('controlStepsQueuedBeforeReattachAreSkippedAfterIt', async () => {
+    // WP-2831 리뷰 후속 — 다시 붙기 전 옛 보기 세션 앞으로 쌓인 단계는 다시 붙은 뒤 돌지 않는다(새 세대는 attach --window 가 건다)
+    const exec = new SlowExec();
+    exec.holdSelect = true;
+    const { socket } = await open(exec);
+    socket.text({ type: 'window', index: 1 });
+    socket.text({ type: 'window', index: 0 });
+    await tick();
+    expect(selectRuns(exec)).toEqual([[AGENT_SCREEN, 'select', 's-1-1', '1']]);
+    // 앞 select 가 도는 사이 입력 허용을 바꿔 다시 붙는다(붙잡힘) — 쌓여 있던 select 0 은 옛 세대
+    socket.text({ type: 'input', enabled: true });
+    await tick(0);
+    exec.releaseSelect.shift()?.();
+    await tick();
+    expect(selectRuns(exec)).toEqual([[AGENT_SCREEN, 'select', 's-1-1', '1']]);
+    exec.pending.forEach((r) => r());
+    await tick();
+    // 새 보기 세션은 --window 0 으로 붙어 따로 select 하지 않는다
+    expect(exec.attaches().at(-1)?.command).toEqual([AGENT_SCREEN, 'attach', 's-1-2', '--input', '--window', '0']);
+    expect(selectRuns(exec)).toEqual([[AGENT_SCREEN, 'select', 's-1-1', '1']]);
+    socket.remoteClose();
+  });
+
+  it('runningOldGenerationStepIsClosedOnReattachSoNewSelectDoesNotWait', async () => {
+    // WP-2831 리뷰 후속 — 다시 붙으면 옛 보기 세션 앞으로 도는 고르기를 닫아, 새 세대의 select 가 그것을 기다리지 않는다
+    const { exec, socket, select: old } = await openWithRunningSelect();
+    expect(old.closed).toBe(false);
+    socket.text({ type: 'input', enabled: true });
+    await tick(0);
+    expect(old.closed).toBe(true);
+    // 붙는 중 다른 창을 고른다 — 붙은 뒤 새 보기 세션에 select 가 바로 돈다(옛 select 를 풀어 주지 않아도)
+    exec.holdSelect = false;
+    socket.text({ type: 'window', index: 0 });
+    exec.pending.forEach((r) => r());
+    await tick();
+    expect(selectRuns(exec)).toEqual([
+      [AGENT_SCREEN, 'select', 's-1-1', '1'],
+      [AGENT_SCREEN, 'select', 's-1-2', '0'],
+    ]);
+    socket.remoteClose();
+  });
+
+  it('closingTheScreenClosesARunningControlStep', async () => {
+    const { socket, select } = await openWithRunningSelect();
+    socket.remoteClose();
+    expect(select.closed).toBe(true);
   });
 
   it('windowThenPaneChosenWhileReattachingSelectsThenPanes', async () => {
