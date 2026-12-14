@@ -33,18 +33,24 @@ export interface AgentScreenState {
    * 창을 옮길 때마다 그 창 몫을 기억해 두어 다른 창의 칸 탭도 만들 수 있게 한다.
    */
   panesByWindow: Record<number, AgentScreenPane[]>;
+  /**
+   * 이 연결에서 창 번호(window)가 실린 panes 프레임을 한 번이라도 받았는가 — 받았으면 runner 가 pane 프레임의 window 를 알아듣는다
+   * (창을 먼저 옮기고 칸을 확대). 못 받았으면 옛 runner 라 window·pane 을 따로 순서 맞춰 보내야 한다. 연결마다 false 에서 시작한다.
+   */
+  paneWindowKnown: boolean;
   reason: string | null;
   /** 잠깐 보이는 오류(예: 다른 관리자가 입력 중) — 연결은 유지. */
   notice: string | null;
 }
 
-export const INITIAL_SCREEN_STATE: AgentScreenState = { phase: 'connecting', input: false, inputAllowed: false, windows: [], panesByWindow: {}, reason: null, notice: null };
+export const INITIAL_SCREEN_STATE: AgentScreenState = { phase: 'connecting', input: false, inputAllowed: false, windows: [], panesByWindow: {}, paneWindowKnown: false, reason: null, notice: null };
 
 /** 서버가 보내는 텍스트 프레임. 모르는 type 은 null. */
 export type AgentScreenFrame =
   | { type: 'status'; state: 'attached' | 'ended'; reason?: string }
   | { type: 'windows'; items: AgentScreenWindow[] }
-  | { type: 'panes'; items: AgentScreenPane[] }
+  // window: 이 칸 목록이 속한 창 index — 옛 runner 는 보내지 않는다(없으면 지금 창의 것으로 본다)
+  | { type: 'panes'; window?: number; items: AgentScreenPane[] }
   | { type: 'input'; enabled: boolean; allowed: boolean }
   | { type: 'error'; message: string };
 
@@ -78,12 +84,23 @@ export function parseScreenFrame(text: string): AgentScreenFrame | null {
     const items = f.items
       .filter((p): p is AgentScreenPane => !!p && typeof p.id === 'string' && /^%\d+$/.test(p.id) && typeof p.key === 'string' && typeof p.active === 'boolean')
       .map((p) => ({ id: p.id, key: p.key, active: p.active }));
-    return { type: 'panes', items };
+    // 창 번호는 0 이상 정수일 때만 싣는다 — 그 밖의 값(음수·문자열·소수)은 없는 것으로 본다
+    const window = Number.isInteger(f.window) && (f.window as number) >= 0 ? (f.window as number) : undefined;
+    return { type: 'panes', ...(window !== undefined ? { window } : {}), items };
   }
   // allowed 가 없으면(옛 runner) 허용하지 않은 것으로 본다
   if (f.type === 'input' && typeof f.enabled === 'boolean') return { type: 'input', enabled: f.enabled, allowed: f.allowed === true };
   if (f.type === 'error' && typeof f.message === 'string') return { type: 'error', message: f.message };
   return null;
+}
+
+/**
+ * 창 index 의 칸 기억을 items 로 바꾼다. (2) 칸 id 는 한 창에만 있다 — 같은 id 를 가진 다른 창의 기억은 잘못 들어온 것이라 버린다(중복 탭 방지).
+ */
+function putWindowPanes(panesByWindow: Record<number, AgentScreenPane[]>, index: number, items: AgentScreenPane[]): Record<number, AgentScreenPane[]> {
+  const ids = new Set(items.map((p) => p.id));
+  const others = Object.entries(panesByWindow).filter(([i, panes]) => Number(i) !== index && !panes.some((p) => ids.has(p.id)));
+  return { ...Object.fromEntries(others), [index]: items };
 }
 
 /** 프레임 → 다음 상태. 끝난 뒤에 온 프레임은 무시한다. */
@@ -101,19 +118,17 @@ export function reduceScreen(state: AgentScreenState, frame: AgentScreenFrame): 
       return { ...state, windows: frame.items, panesByWindow };
     }
     case 'panes': {
-      // panes 프레임은 보는 창(지금 창)의 칸 목록이다 — 지금 창을 모르면 어느 창 것인지 알 수 없어 무시
+      // 창 번호가 실려 있으면 그 창의 칸 목록이다 — 지금 창과 달라도, 지금 창을 몰라도 그 창에 둔다.
+      // runner 가 창마다 칸을 따로 읽어 보내 경합으로 섞이지 않으니 추측 규칙 (1)(키 없는 칸 목록 무시)은 쓰지 않고 목록을 그대로 따른다.
+      if (frame.window !== undefined) return { ...state, paneWindowKnown: true, panesByWindow: putWindowPanes(state.panesByWindow, frame.window, frame.items) };
+      // 옛 runner 호환 — 창 번호가 없으면 보는 창(지금 창)의 칸 목록이다. 지금 창을 모르면 어느 창 것인지 알 수 없어 무시
       const current = activeScreenWindow(state.windows);
       if (!current) return state;
       // runner 는 windows·panes 를 동시에 읽어, 창 바꾸기와 겹치면 옛 창 표시 뒤에 새 창의 칸이 올 수 있다.
-      // (1) 키 있는 칸을 기억한 창에 키 없는 칸만 오면 알림 창 칸이 섞인 것으로 보고 기억을 지킨다.
+      // 옛 runner 호환 (1) 키 있는 칸을 기억한 창에 키 없는 칸만 오면 알림 창 칸이 섞인 것으로 보고 기억을 지킨다.
       const prev = state.panesByWindow[current.index];
       if (isPaneTabWindow(prev) && !isPaneTabWindow(frame.items)) return state;
-      // (2) 칸 id 는 한 창에만 있다 — 같은 id 를 가진 다른 창의 기억은 잘못 들어온 것이라 버린다(중복 탭 방지).
-      const ids = new Set(frame.items.map((p) => p.id));
-      const others = Object.entries(state.panesByWindow).filter(
-        ([index, panes]) => Number(index) !== current.index && !panes.some((p) => ids.has(p.id)),
-      );
-      return { ...state, panesByWindow: { ...Object.fromEntries(others), [current.index]: frame.items } };
+      return { ...state, panesByWindow: putWindowPanes(state.panesByWindow, current.index, frame.items) };
     }
     case 'input':
       return { ...state, input: frame.enabled, inputAllowed: frame.allowed, notice: null };

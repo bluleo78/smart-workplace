@@ -1,7 +1,8 @@
 // 작업 화면 보기(WP-1277) — Works 가 SSE 로 「화면 열기」(agent-runtime.screen)를 알리면 runner 가 Works 쪽으로 화면 전용 WebSocket 을 열고,
 // AI Pod 에 exec 로 이미지의 agent-screen 을 붙여 바이트를 잇는다. 실행 환경으로 들어오는 포트를 열지 않는다(runner 가 바깥으로만 연다).
 // 프레임: 바이너리 = 터미널 바이트(Pod→Works 는 출력, Works→Pod 는 입력), 텍스트 = JSON 제어(계약 문서 agent-runner-api.md 「작업 화면」).
-// 칸(pane) 프레임: 서버→브라우저 {type:'panes',items:[{id,key,active}]}(agent-screen panes — 옛 이미지는 안 보냄), 브라우저→서버 {type:'pane',id:'%N'}(칸 확대).
+// 칸(pane) 프레임: 서버→브라우저 {type:'panes',window?:N,items:[{id,key,active}]}(agent-screen panes — 옛 이미지는 안 보냄. window 는 같은 회차 windows 의 보는 창 번호 —
+// 칸 목록이 어느 창의 것인지 웹이 경합을 추측하지 않고 알게 한다, WP-2838), 브라우저→서버 {type:'pane',id:'%N',window?:N}(칸 확대 — window 가 지금 창과 다르면 창을 먼저 고른 뒤 확대).
 // 창·칸 고르기는 붙는 중(다시 붙기 — 입력 허용 전환 등)에는 아직 없는 보기 세션에 걸지 않고 기억만 해 두었다가 붙은 뒤 건다(창 select 먼저, 끝나면 칸 pane).
 // 보기 전용은 agent-screen 이 tmux read-only 로 붙고, 이쪽도 입력 바이트를 버린다(Works 가 막는 것과 함께 세 겹).
 import { Writable, PassThrough, type Readable } from 'node:stream';
@@ -92,7 +93,10 @@ export function parseWindows(out: string): ScreenWindow[] {
     .map(([i, name, w, h, a]) => ({ index: Number(i), name, width: Number(w), height: Number(h), active: a === '1' }));
 }
 
-/** 칸 한 개 — agent-screen panes 의 한 줄(칸 id·칸 이름표(key, 없으면 빈 문자열)·확대해 보는 칸). */
+/**
+ * 칸 한 개 — agent-screen panes 의 한 줄(칸 id·칸 이름표(key, 없으면 빈 문자열)·확대해 보는 칸). 칸은 창의 것이라 panes 프레임이
+ * 같은 회차 windows 의 보는 창 번호(window)를 함께 싣는다(WP-2838) — 웹이 지금 보이는 칸 목록이 어느 창의 것인지 추측하지 않게.
+ */
 export interface ScreenPane {
   id: string;
   key: string;
@@ -106,6 +110,11 @@ export function parsePanes(out: string): ScreenPane[] {
     .map((l) => l.split('\t'))
     .filter((c) => c.length === 3 && /^%\d+$/.test(c[0]))
     .map(([id, key, a]) => ({ id, key, active: a === '1' }));
+}
+
+/** 창 번호 값 — 0 이상 정수면 그 수, 아니면 null(브라우저가 보낸 window·index 검사). */
+export function windowIndex(v: unknown): number | null {
+  return Number.isInteger(v) && (v as number) >= 0 ? (v as number) : null;
 }
 
 /** exec 오류를 관리자에게 보일 한 줄로 — 옛 차트(pods/exec 권한 없음)는 고칠 방법까지. */
@@ -218,19 +227,25 @@ export async function openScreen(deps: ScreenDeps, req: ScreenRequest): Promise<
   let windowsAgain = false;
   let lastWindows = '';
   let lastPanes = '';
-  // 짧은 agent-screen 명령을 한 번 돌려 stdout 을 모은다 — 실패해도 던지지 않고 지금까지 모은 것(대개 빈 문자열)을 돌려준다.
-  const capture = async (command: string[]): Promise<string> => {
-    let out = '';
-    const sink = new Writable({
-      write(chunk: Buffer, _e, cb) {
-        out += chunk.toString('utf8');
-        cb();
-      },
-    });
-    await new Promise<void>((resolve) => {
-      deps.exec.run({ pod, command, stdin: null, stdout: sink, tty: false, onExit: () => resolve() }).catch(() => resolve());
-    });
-    return out;
+  // 한 회차 조회 결과로 windows·panes 프레임을 보낸다(바뀐 때만, force 면 늘).
+  const sendLists = (out: string, panesOut: string, force: boolean): void => {
+    const windows = parseWindows(out);
+    const frame = JSON.stringify({ type: 'windows', items: windows });
+    if (!closed && (force || frame !== lastWindows)) {
+      lastWindows = frame;
+      socket.send(frame);
+    }
+    // 칸 목록 — panes 를 모르는 옛 이미지(빈 출력)·칸이 없는 때는 프레임을 보내지 않아 화면이 칸 고르기를 숨긴다.
+    // 같은 회차 windows 의 보는 창 번호를 싣는다(보는 창이 없으면 키를 넣지 않는다). 비교도 이 번호를 포함한 프레임 문자열로 한다.
+    const panes = parsePanes(panesOut);
+    if (!closed && panes.length > 0) {
+      const active = windows.find((w) => w.active);
+      const paneFrame = JSON.stringify({ type: 'panes', ...(active ? { window: active.index } : {}), items: panes });
+      if (force || paneFrame !== lastPanes) {
+        lastPanes = paneFrame;
+        socket.send(paneFrame);
+      }
+    }
   };
   const sendWindows = async (force = false): Promise<void> => {
     if (windowsBusy) {
@@ -239,77 +254,97 @@ export async function openScreen(deps: ScreenDeps, req: ScreenRequest): Promise<
       return;
     }
     windowsBusy = true;
-    // 같은 busy 잠금 안에서 창·칸을 조회한다. 다시 붙기로 보기 세션이 바뀌어도 이 회차는 조회 시작 때의 view 로 둘 다 조회한다.
+    // 같은 busy 잠금 안에서 창·칸을 조회한다. 조회는 고르기 줄(controlChain)에서 차례를 기다린 뒤 돈다 — 도는 select·pane 이 끝난 뒤의 상태를 읽어,
+    // windows 의 보는 창 번호가 같은 회차 panes 의 창과 어긋나지 않게(WP-2838).
     const v = view;
-    // 두 조회는 서로 기다릴 필요가 없어 함께 돌린다(잠금은 한 회차 단위라 겹쳐 쌓이지 않는다).
-    const [out, panesOut] = await Promise.all([capture([AGENT_SCREEN, 'windows', v]), capture([AGENT_SCREEN, 'panes', v])]);
+    const [out, panesOut] = await runList(v);
     windowsBusy = false;
-    const frame = JSON.stringify({ type: 'windows', items: parseWindows(out) });
-    if (!closed && (force || frame !== lastWindows)) {
-      lastWindows = frame;
-      socket.send(frame);
-    }
-    // 칸 목록 — panes 를 모르는 옛 이미지(빈 출력)·칸이 없는 때는 프레임을 보내지 않아 화면이 칸 고르기를 숨긴다.
-    const panes = parsePanes(panesOut);
-    if (!closed && panes.length > 0) {
-      const paneFrame = JSON.stringify({ type: 'panes', items: panes });
-      if (force || paneFrame !== lastPanes) {
-        lastPanes = paneFrame;
-        socket.send(paneFrame);
-      }
-    }
+    // 기다리는 사이 다시 붙어 보기 세션이 바뀌었으면(옛 세션은 지워졌다) 이 결과는 버린다 — 붙은 뒤 반영이 목록을 다시 보낸다(busy 였다면 windowsAgain).
+    if (v === view) sendLists(out, panesOut, force);
     if (windowsAgain && !closed) {
       windowsAgain = false;
       return sendWindows(true);
     }
   };
 
-  // 창·칸 고르기(select·pane) exec 를 한 줄로 세운다 — 따로 띄우면 두 agent-screen 이 준비 표시를 기다린 뒤 잠금을 순서 없이 다퉈,
-  // 앞서 고른 것이 나중에 걸릴 수 있다(붙은 직후 미뤄 둔 select 가 도는 사이 새로 고른 창 등). 앞 exec 가 끝나야 다음 exec 를 띄워 고른 순서대로 걸리게 한다.
-  // exec 를 띄우지 못해도(던짐) 줄은 이어 가고 뒤처리(after)도 부른다 — 뒤따르는 칸 걸기·목록 다시 보내기가 버려지지 않게.
-  // 단계마다 제한 시간을 둔다 — 끝나지 않는 exec(스트림이 닫히지 않음) 하나가 그 화면의 뒤 고르기를 모두 막지 않게, 시간이 지나면 그 exec 를 닫고 다음 단계로 넘어간다.
-  // 단계는 줄에 넣은 때의 세대 끊개(generationCtl)를 잡는다 — 다시 붙기 전 옛 보기 세션 앞으로 쌓인 단계는 다시 붙은 뒤 돌지 않고(뒤처리도 하지 않고) 건너뛰고,
-  // 도는 단계는 exec 를 닫고 끝낸다. 새 세대의 고르기는 attach 가 --window·--pane 과 붙은 뒤 반영으로 다시 건다.
+  // 창·칸 고르기(select·pane)와 창·칸 목록 조회 exec 를 한 줄(controlChain)로 세운다 — 따로 띄우면 두 agent-screen 이 준비 표시를 기다린 뒤 잠금을 순서 없이 다퉈,
+  // 앞서 고른 것이 나중에 걸릴 수 있다(붙은 직후 미뤄 둔 select 가 도는 사이 새로 고른 창 등). 앞 단계가 끝나야 다음 단계를 띄워 고른 순서대로 걸리게 한다.
+  // 목록 조회도 같은 줄에 서서 도는 select·pane 이 끝난 뒤의 상태를 읽는다 — windows 의 보는 창 번호가 같은 회차 panes 의 창과 어긋나지 않게(WP-2838,
+  // 보기 세션은 grouped 세션이라 현재 창이 우리 select 로만 바뀐다).
+  // 한 단계는 명령 여럿을 함께 띄우고(목록 조회는 windows·panes) 모두 끝나면 끝난다. exec 를 띄우지 못해도(던짐) 그 명령은 끝난 것으로 보고 줄을 이어 간다.
+  // 단계마다 제한 시간을 둔다(단계를 시작한 때부터) — 끝나지 않는 exec(스트림이 닫히지 않음) 하나가 그 화면의 뒤 단계를 모두 막지 않게, 시간이 지나면 열린 exec 를 닫고
+  // 그때까지 모은 출력으로 끝낸다. 단계는 줄에 넣은 때의 세대 끊개(generationCtl)를 잡는다 — 다시 붙기 전 옛 보기 세션 앞으로 쌓인 단계는 다시 붙은 뒤 띄우지 않고,
+  // 도는 단계는 exec 를 닫고 끝낸다(지워지는 보기 세션에 exec 를 쌓지 않고, 새 세대의 단계가 옛 단계를 기다리지 않게). 새 세대의 고르기는 attach 가 --window·--pane 과
+  // 붙은 뒤 반영으로 다시 건다. 끝나면 after(명령별 출력, 끊김 여부)를 한 번 부른다 — 끊긴 단계의 출력은 빈 문자열이다(옛 보기 세션 것이라 쓰이지 않는다).
   let controlChain: Promise<void> = Promise.resolve();
-  const runControl = (command: string[], after: () => void): void => {
+  const runStep = (commands: string[][], label: string, after: (outs: string[], aborted: boolean) => void): void => {
     const { signal } = generationCtl;
     controlChain = controlChain.then(
       () =>
         new Promise<void>((resolve) => {
-          // 앞 exec 를 기다리는 동안 화면이 닫혔거나 다시 붙었으면 띄우지 않는다 — 지워지는 보기 세션에 exec 를 쌓지 않게.
-          if (signal.aborted) return resolve();
-          // onExit·띄우기 실패(catch)·시간 초과·끊김이 겹쳐 와도 뒤처리는 한 번만 한다.
+          const outs = commands.map(() => '');
+          // 앞 단계를 기다리는 동안 화면이 닫혔거나 다시 붙었으면(닫기도 세대를 끊는다) 띄우지 않는다.
+          if (signal.aborted) {
+            resolve();
+            return after(outs, true);
+          }
+          // onExit·띄우기 실패·시간 초과·끊김이 겹쳐 와도 끝내기는 한 번만 한다.
           let settled = false;
-          let abandoned = false;
-          let h: ExecHandle | null = null;
+          let remaining = commands.length;
+          const closers: (() => void)[] = [];
           const done = () => {
             if (settled) return;
             settled = true;
             clearTimeout(timer);
             signal.removeEventListener('abort', abandon);
             resolve();
-            if (!signal.aborted) after();
+            // 그 시점까지 모은 출력의 사본으로 끝낸다 — 늦게 오는 출력이 이미 넘긴 결과를 바꾸지 않게.
+            after(signal.aborted ? commands.map(() => '') : [...outs], signal.aborted);
           };
-          // 끝내고 exec 를 닫는다 — 시간 초과·끊김. 아직 exec 가 열리지 않았으면 열린 뒤 바로 닫는다(아래 then).
+          // 열린 exec 를 닫고 끝낸다 — 시간 초과·끊김. 아직 열리지 않은 exec 는 열리는 대로 닫힌다(아래 then).
           const abandon = () => {
-            abandoned = true;
-            h?.close();
+            closers.forEach((c) => c());
             done();
           };
           const timer = setTimeout(() => {
-            deps.log.warn('작업 화면 창·칸 고르기가 제한 시간 안에 끝나지 않아 닫고 넘어갑니다', { sessionId: req.sessionId, step: command[1] });
+            deps.log.warn(`작업 화면 창·칸 ${label}가 제한 시간 안에 끝나지 않아 닫고 넘어갑니다`, { sessionId: req.sessionId, step: commands[0][1] });
             abandon();
           }, deps.controlStepTimeoutMs ?? CONTROL_STEP_TIMEOUT_MS);
           signal.addEventListener('abort', abandon, { once: true });
-          deps.exec
-            .run({ pod, command, stdin: null, stdout: new Writable({ write: (_c, _e, cb) => cb() }), tty: false, onExit: done })
-            .then((x) => {
-              h = x;
-              if (abandoned) x.close();
-            }, done);
+          commands.forEach((command, i) => {
+            let exited = false;
+            const exit = () => {
+              if (exited) return;
+              exited = true;
+              if (--remaining === 0) done();
+            };
+            const sink = new Writable({
+              write(chunk: Buffer, _e, cb) {
+                outs[i] += chunk.toString('utf8');
+                cb();
+              },
+            });
+            deps.exec.run({ pod, command, stdin: null, stdout: sink, tty: false, onExit: exit }).then((h) => {
+              // 이미 끝난 단계(시간 초과·끊김)에 늦게 열린 exec 는 바로 닫는다. 그 밖에는 시간 초과·끊김 때 닫도록 둔다(끝난 exec 는 닫지 않는다).
+              if (settled) h.close();
+              else closers.push(() => (exited ? undefined : h.close()));
+            }, exit);
+          });
         }),
     );
   };
+
+  // 고르기 단계(select·pane) 하나 — 끊기지 않고 끝나면(시간 초과 포함) after 를 부른다.
+  const runControl = (command: string[], after: () => void): void =>
+    runStep([command], '고르기', (_outs, aborted) => {
+      if (!aborted) after();
+    });
+
+  // 보기 세션 v 의 창·칸 목록 조회 한 회차(windows·panes 를 함께) — 결과는 [windows 출력, panes 출력]. 던지지 않는다(못 읽은 것은 빈 출력).
+  const runList = (v: string): Promise<[string, string]> =>
+    new Promise((resolveList) =>
+      runStep([[AGENT_SCREEN, 'windows', v], [AGENT_SCREEN, 'panes', v]], '조회', ([out, panesOut]) => resolveList([out, panesOut])),
+    );
 
   // 보기 세션 v 에서 칸 확대를 한 번 돌리고 끝나면 목록을 다시 보낸다(칸을 고른 직후 — 다시 붙을 때는 attach --pane 이 한다).
   const runPane = (v: string, id: string): void => runControl([AGENT_SCREEN, 'pane', v, id], () => void sendWindows(true));
@@ -379,7 +414,7 @@ export async function openScreen(deps: ScreenDeps, req: ScreenRequest): Promise<
       if (input) stdin.write(data);
       return;
     }
-    let msg: { type?: string; cols?: number; rows?: number; index?: number; id?: unknown; enabled?: boolean };
+    let msg: { type?: string; cols?: number; rows?: number; index?: number; id?: unknown; window?: unknown; enabled?: boolean };
     try {
       msg = JSON.parse(data.toString('utf8'));
     } catch {
@@ -390,7 +425,7 @@ export async function openScreen(deps: ScreenDeps, req: ScreenRequest): Promise<
       size.rows = Math.min(Math.max(msg.rows as number, 5), 200);
       Object.assign(term, size);
       term.emit('resize');
-    } else if (msg.type === 'window' && Number.isInteger(msg.index) && (msg.index as number) >= 0) {
+    } else if (msg.type === 'window' && windowIndex(msg.index) != null) {
       // 창을 바꾸면 고른 칸 기억을 버린다 — 다시 붙을 때 다른 창의 칸을 확대하지 않게. 같은 창을 다시 고른 것은 바꾼 것이 아니라 둔다.
       if (msg.index !== window) pane = null;
       window = msg.index as number;
@@ -400,8 +435,17 @@ export async function openScreen(deps: ScreenDeps, req: ScreenRequest): Promise<
       // 칸 확대 — 보기 세션에서 그 칸을 확대한다. id 모양을 검사해 명령 인자에 이상한 문자가 들어가지 않게.
       // 검사를 통과한 id 를 기억해 두었다가 다시 붙은 뒤 같은 칸을 확대한다.
       // 붙는 중(handle 없음)이면 아직 없는 보기 세션에 걸지 않고 기억만 해 두었다가 붙은 뒤 건다.
+      // window 가 오고(0 이상 정수) 지금 기억한 창과 다르면(WP-2838) 창을 먼저 고른 뒤 칸을 건다 — 웹이 칸 목록을 받은 창과 runner 의 창이 어긋나도
+      // 그 칸이 있는 창에서 확대되게. 창을 바꿨어도 이 칸은 그 창의 칸이라 칸 기억을 비우지 않는다. select·pane 을 동기로 연달아 줄에 넣어
+      // 그 사이 다른 고르기가 끼어들지 못하게 한다(select 의 뒤처리 안에서 넣으면 먼저 줄 선 다음 요청의 select 가 앞선다).
+      const w = windowIndex(msg.window);
+      const changed = w != null && w !== window;
       pane = msg.id;
-      if (handle) runPane(view, msg.id);
+      if (changed) window = w;
+      if (handle) {
+        if (changed) runSelect(view, w, () => {});
+        runPane(view, msg.id);
+      }
     } else if (msg.type === 'input' && typeof msg.enabled === 'boolean' && msg.enabled !== input) {
       if (msg.enabled && !deps.allowInput) {
         socket.send(JSON.stringify({ type: 'error', message: '이 실행 환경은 작업 화면 입력을 허용하지 않아요' }));

@@ -96,7 +96,8 @@ export function AgentScreenDialog({
   const socketRef = useRef<WebSocket | null>(null);
   // 이번 연결의 자동 칸 고르기 단계(nextAutoPick) — done 뒤에는 고르지 않아야 관리자가 고른 칸이 주기로 오는 panes 에 끌려가지 않는다.
   const autoPickRef = useRef<AutoPickStep>(AUTO_PICK_START);
-  // 다른 창의 칸 탭을 눌러 window 를 보낸 뒤 그 창이 지금 창이 되기를 기다리는 칸 — runner 는 exec 를 순서 없이 돌려 window·pane 을 연달아 보내면 pane 이 옛 창에서 실패할 수 있다.
+  // 옛 runner 전용 — 창 번호 있는 칸 목록(paneWindowKnown)을 받은 연결은 pane 프레임에 window 를 실어 한 번에 보내므로 쓰지 않는다.
+  // 다른 창의 칸 탭을 눌러 window 를 보낸 뒤 그 창이 지금 창이 되기를 기다리는 칸 — 옛 runner 는 exec 를 순서 없이 돌려 window·pane 을 연달아 보내면 pane 이 옛 창에서 실패할 수 있다.
   const pendingPaneRef = useRef<{ windowIndex: number; paneId: string } | null>(null);
 
   const send = useCallback((o: unknown) => {
@@ -182,7 +183,7 @@ export function AgentScreenDialog({
     if (paneId) send({ type: 'pane', id: paneId });
   }, [state.phase, state.panesByWindow, state.input, current, workingKeys, send]);
 
-  // 대기 중인 칸 고르기 — windows 프레임으로 그 창이 지금 창이 되면 그때 pane 을 한 번 보내고 대기를 비운다.
+  // 대기 중인 칸 고르기(옛 runner 호환) — windows 프레임으로 그 창이 지금 창이 되면 그때 pane 을 한 번 보내고 대기를 비운다.
   useEffect(() => {
     const pending = pendingPaneRef.current;
     if (!pending || state.phase === 'ended' || current?.index !== pending.windowIndex) return;
@@ -190,7 +191,11 @@ export function AgentScreenDialog({
     send({ type: 'pane', id: pending.paneId });
   }, [state.phase, current, send]);
 
-  /** 탭 누름 — 같은 창 칸 탭은 pane 만, 다른 창 칸 탭은 window 만 보내고 칸은 그 창이 지금 창이 된 뒤에 고른다(순서 보장), 창 탭은 창만 옮긴다. 새로 누른 탭이 이전 대기를 이긴다. */
+  /**
+   * 탭 누름 — 같은 창 칸 탭은 pane 만, 창 탭은 창만 옮긴다.
+   * 다른 창 칸 탭은 창 번호를 아는 연결이면 window 를 실은 pane 하나로 끝낸다(runner 가 창을 옮긴 뒤 칸을 확대한다).
+   * 옛 runner 는 window 만 보내고 칸은 그 창이 지금 창이 된 뒤에 고른다(순서 보장). 새로 누른 탭이 이전 대기를 이긴다.
+   */
   const selectTab = (t: ScreenTab) => {
     // 관리자가 고른 뒤에는 자동 고르기를 멈춘다 — 일하는 칸이 나중에 생겨도, 처음 보는 창으로 옮겨도 고른 칸을 끌어가지 않는다.
     autoPickRef.current = AUTO_PICK_DONE;
@@ -200,6 +205,11 @@ export function AgentScreenDialog({
         send({ type: 'pane', id: t.paneId });
         return;
       }
+      if (state.paneWindowKnown) {
+        send({ type: 'pane', id: t.paneId, window: t.windowIndex });
+        return;
+      }
+      // 옛 runner 호환 — window 프레임 뒤 그 창이 지금 창이 되면 pane 을 보낸다
       pendingPaneRef.current = { windowIndex: t.windowIndex, paneId: t.paneId };
     }
     send({ type: 'window', index: t.windowIndex });

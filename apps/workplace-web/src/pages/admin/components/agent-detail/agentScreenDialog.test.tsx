@@ -335,6 +335,45 @@ describe('AgentScreenDialog', () => {
       expect(paneSends(ws)).toHaveLength(1)
     })
 
+    test('창 번호 있는 칸 목록을 받은 연결에서는 다른 창 칸 탭을 누르면 window 를 붙인 pane 하나만 보낸다', async () => {
+      const { ws, user } = await attachedWithPanes(['WP'])
+      ws.frame({ type: 'panes', window: 0, items: panesFrame })
+      ws.frame({ type: 'windows', items: [win(0, 'work', false), win(1, 'events', true)] })
+      ws.frame({ type: 'panes', window: 1, items: [pane('%9', '', true)] })
+      expect(names()).toEqual(['WP', 'WD', '알림'])
+      ws.sent.length = 0
+      await user.click(screen.getByRole('tab', { name: 'WP' }))
+      expect(ws.sent).toEqual([JSON.stringify({ type: 'pane', id: '%2', window: 0 })])
+      // 창이 바뀌었다는 windows 프레임이 와도 pane 을 또 보내지 않는다(대기 칸이 없다)
+      ws.frame({ type: 'windows', items: [win(0, 'work', true), win(1, 'events', false)] })
+      expect(ws.sent).toHaveLength(1)
+    })
+
+    test('창 번호 있는 연결에서도 같은 창 칸 탭은 window 없이 pane 만 보낸다', async () => {
+      const { ws, user } = await attachedWithPanes(['WP'])
+      ws.frame({ type: 'panes', window: 0, items: panesFrame })
+      ws.sent.length = 0
+      await user.click(screen.getByRole('tab', { name: 'WD' }))
+      expect(ws.sent).toEqual([JSON.stringify({ type: 'pane', id: '%1' })])
+    })
+
+    test('다시 연결하면 창 번호를 안다는 기억을 버리고 옛 흐름으로 돌아간다', async () => {
+      const { ws, user } = await inEventsWindow()
+      ws.frame({ type: 'panes', window: 1, items: [pane('%9', '', true)] })
+      ws.frame({ type: 'status', state: 'ended', reason: '끝' })
+      FakeSocket.last = null
+      await user.click(screen.getByRole('button', { name: '다시 연결' }))
+      const ws2 = await socket()
+      ws2.frame({ type: 'status', state: 'attached' })
+      ws2.frame({ type: 'windows', items: [win(0, 'work', true), win(1, 'events', false)] })
+      ws2.frame({ type: 'panes', items: panesFrame })
+      ws2.frame({ type: 'windows', items: [win(0, 'work', false), win(1, 'events', true)] })
+      ws2.frame({ type: 'panes', items: [pane('%9', '', true)] })
+      ws2.sent.length = 0
+      await user.click(screen.getByRole('tab', { name: 'WP' }))
+      expect(ws2.sent).toEqual([JSON.stringify({ type: 'window', index: 0 })])
+    })
+
     test('대기 중 다른 창 탭을 누르면 대기를 버린다 — 이후 작업 창이 active 가 되어도 pane 을 보내지 않는다', async () => {
       const { ws, user } = await inEventsWindow()
       await user.click(screen.getByRole('tab', { name: 'WP' }))

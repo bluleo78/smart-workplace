@@ -85,6 +85,17 @@ describe('panes 프레임·칸 기억', () => {
     });
   });
 
+  it('panes 프레임의 창 번호는 0 이상 정수일 때만 싣는다', () => {
+    const item = '{"id":"%1","key":"WP","active":true}';
+    const items = [{ id: '%1', key: 'WP', active: true }];
+    expect(parseScreenFrame(`{"type":"panes","window":1,"items":[${item}]}`)).toEqual({ type: 'panes', window: 1, items });
+    expect(parseScreenFrame(`{"type":"panes","window":0,"items":[${item}]}`)).toEqual({ type: 'panes', window: 0, items });
+    for (const w of ['-1', '"1"', '1.5', 'null']) {
+      expect(parseScreenFrame(`{"type":"panes","window":${w},"items":[${item}]}`)).toEqual({ type: 'panes', items });
+    }
+    expect(parseScreenFrame(`{"type":"panes","items":[${item}]}`)).toEqual({ type: 'panes', items });
+  });
+
   it('panes 는 지금 창 index 에 기억하고, windows 가 줄면 사라진 창의 기억을 버린다', () => {
     let s = reduceScreen(INITIAL_SCREEN_STATE, { type: 'windows', items: [win(0, 'work', true), win(1, 'events')] });
     s = reduceScreen(s, {
@@ -125,6 +136,48 @@ describe('panes 프레임·칸 기억', () => {
   it('지금 창이 없으면 panes 를 무시한다', () => {
     const s = reduceScreen(INITIAL_SCREEN_STATE, { type: 'panes', items: [{ id: '%1', key: 'WP', active: true }] });
     expect(s.panesByWindow).toEqual({});
+  });
+
+  it('창 번호가 없으면(옛 runner) 지금 규칙을 쓴다 — paneWindowKnown 은 false 로 남는다', () => {
+    let s = reduceScreen(INITIAL_SCREEN_STATE, { type: 'windows', items: [win(0, 'work', true), win(1, 'events')] });
+    s = reduceScreen(s, { type: 'panes', items: keyed });
+    s = reduceScreen(s, { type: 'panes', items: [{ id: '%9', key: '', active: true }] });
+    expect(s.panesByWindow[0]).toEqual(keyed);
+    expect(s.paneWindowKnown).toBe(false);
+    expect(INITIAL_SCREEN_STATE.paneWindowKnown).toBe(false);
+  });
+
+  it('창 번호가 있으면 그 창에 둔다(지금 창과 달라도)', () => {
+    let s = reduceScreen(INITIAL_SCREEN_STATE, { type: 'windows', items: [win(0, 'work', true), win(1, 'events')] });
+    s = reduceScreen(s, { type: 'panes', window: 0, items: keyed });
+    const events = [{ id: '%9', key: '', active: true }];
+    s = reduceScreen(s, { type: 'panes', window: 1, items: events });
+    expect(s.panesByWindow[1]).toEqual(events);
+    expect(s.panesByWindow[0]).toEqual(keyed);
+    expect(s.paneWindowKnown).toBe(true);
+  });
+
+  it('창 번호가 있으면 키 없는 칸 목록도 그대로 따른다(키 있는 칸 기억을 지키지 않는다)', () => {
+    let s = reduceScreen(INITIAL_SCREEN_STATE, { type: 'windows', items: [win(0, 'work', true), win(1, 'events')] });
+    s = reduceScreen(s, { type: 'panes', window: 0, items: keyed });
+    const keyless = [{ id: '%9', key: '', active: true }];
+    s = reduceScreen(s, { type: 'panes', window: 0, items: keyless });
+    expect(s.panesByWindow[0]).toEqual(keyless);
+    // 키 있는 칸이 없으니 창 탭이 된다
+    expect(screenTabs(s, ['WP']).map((t) => t.kind)).toEqual(['window', 'window']);
+  });
+
+  it('창 번호가 있으면 지금 창을 몰라도 받는다', () => {
+    const s = reduceScreen(INITIAL_SCREEN_STATE, { type: 'panes', window: 0, items: keyed });
+    expect(s.panesByWindow).toEqual({ 0: keyed });
+    expect(s.paneWindowKnown).toBe(true);
+  });
+
+  it('창 번호가 있어도 같은 칸 id 를 가진 다른 창 기억은 버린다', () => {
+    let s = reduceScreen(INITIAL_SCREEN_STATE, { type: 'windows', items: [win(0, 'work', true), win(1, 'events')] });
+    s = reduceScreen(s, { type: 'panes', window: 1, items: keyed });
+    s = reduceScreen(s, { type: 'panes', window: 0, items: keyed });
+    expect(s.panesByWindow).toEqual({ 0: keyed });
   });
 });
 
