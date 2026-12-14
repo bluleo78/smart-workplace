@@ -8,8 +8,9 @@
 // 채팅 라우트만 renderScreen 으로 띄운다(testkit-b5).
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { http, type HttpHandler, HttpResponse } from 'msw'
-import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, onTestFinished, test, vi } from 'vitest'
 
+import { messagingKeys } from '@/hooks/queries/messagingKeys'
 import { UNDO_DELETE_DELAY_MS } from '@/lib/deleteWithUndo'
 import { API, chatEvents, ME_ID, renderChat } from '@/test/kits/chat/testkit-b5'
 import { setRichText } from '@/test/kits/projects/issueDetailRef'
@@ -18,7 +19,7 @@ import { clickRetryAndExpectErrorKept, gate } from '@/test/loadErrorRetry'
 import type { DriveLink } from '@/types/drive'
 import type { ChannelResponse, MessageAttachment, MessageResponse } from '@/types/messaging'
 
-import { createChannel, createChannelMember, createLinkPreview, createMessage, createReaction } from '../../../e2e/factories/messaging.factory'
+import { createChannel, createChannelMember, createDm, createLinkPreview, createMessage, createReaction } from '../../../e2e/factories/messaging.factory'
 
 /** 채널 하나를 연다 — 메시지는 서버처럼 최신이 앞(DESC)으로 준다. */
 function openChannel(channel: ChannelResponse, messages: MessageResponse[], opts: Omit<NonNullable<Parameters<typeof renderChat>[1]>, 'channels' | 'messages'> = {}) {
@@ -149,29 +150,102 @@ describe('긴 대화 나눠 그리기 (WP-2550)', () => {
   const many = (channelId: number, n: number) =>
     Array.from({ length: n }, (_, i) => createMessage({ id: n - i, channelId, authorId: 2, createdAt: `2026-06-01T03:${String((n - i) % 60).padStart(2, '0')}:00Z` }))
 
+  /** 실제 메시지 행이 읽음 감시 대상으로 등록된 순간의 행 수를 기록한다. */
+  function trackReadTargets() {
+    const registrations: { target: Element; rowCount: number }[] = []
+    const observe = vi.spyOn(IntersectionObserver.prototype, 'observe').mockImplementation((target) => {
+      if (target.hasAttribute('data-message-id')) {
+        registrations.push({ target, rowCount: screen.getAllByTestId(/^message-\d+$/).length })
+      }
+    })
+    onTestFinished(() => observe.mockRestore())
+    return registrations
+  }
+
   test('미읽음 경계가 있는 진입은 타이머 진행 없이 50행과 경계를 바로 그린다', async () => {
     openChannel(createChannel({ id: 78, lastReadMessageId: 10 }), many(78, 50))
     await screen.findByTestId('unread-divider')
     expect(screen.getAllByTestId(/^message-\d+$/)).toHaveLength(50)
   })
 
-  test('경계가 없으면 처음 15행 뒤 모든 행을 그린다', async () => {
-    openChannel(createChannel({ id: 79, lastReadMessageId: 50 }), many(79, 50))
-    // 처음 그려진 행 수를 잡는다 — 첫 마운트는 끝 15행이고, 나머지는 타이머 뒤에 그려진다(진행 중 관측은 첫 DOM 변화에서 일어난다).
-    let firstCount = 0
-    await waitFor(() => {
-      const n = screen.queryAllByTestId(/^message-\d+$/).length
-      if (firstCount === 0 && n > 0) firstCount = n
-      expect(n).toBe(50)
+  test('메시지 응답 전과 최신 15행만 보이는 동안에는 읽음 감시를 등록하지 않는다', async () => {
+    const id = 79
+    const messages = many(id, 50)
+    const response = gate()
+    onTestFinished(response.release)
+    const registrations = trackReadTargets()
+    openChannel(createChannel({ id, lastReadMessageId: 50 }), messages, {
+      handlers: [http.get(`${API}/messaging/channels/${id}/messages`, async () => {
+        await response.promise
+        return HttpResponse.json({ items: messages, nextCursor: null, hasMore: false })
+      })],
     })
-    expect(firstCount).toBe(15)
+
+    await screen.findByTestId('message-scroll-area')
+    expect(screen.queryAllByTestId(/^message-\d+$/)).toHaveLength(0)
+    expect(registrations).toEqual([])
+
+    response.release()
+    const latest = await screen.findByTestId('message-50')
+    expect(screen.getAllByTestId(/^message-\d+$/)).toHaveLength(15)
+    expect(registrations).toEqual([])
+    await waitFor(() => expect(registrations[0]).toEqual({ target: latest, rowCount: 50 }))
   })
 
-  // 캐치업 카드·버튼만 있고 구분선이 없는 진입(기준점 null)도 앵커 진입이다 — 최신 행이 먼저 보이면 자동 읽음 처리돼 카드가 무의미해진다(WP-256).
-  test('캐치업 카드 진입(구분선 없음)은 타이머 진행 없이 50행을 바로 그린다', async () => {
+  test('DM 상세가 늦어도 상단 캐치업은 오래된 15행부터 그리고 전체 렌더 뒤 최신 행을 감시한다', async () => {
+    const id = 81
+    const response = gate()
+    onTestFinished(response.release)
+    const registrations = trackReadTargets()
+    const { queryClient } = renderChat(`/chat/dms/${id}`, {
+      dms: [createDm({ id })],
+      messages: { [id]: many(id, 50) },
+      handlers: [http.get(`${API}/messaging/channels/${id}`, async () => {
+        await response.promise
+        return HttpResponse.json(createChannel({ id, kind: 'DM', lastReadMessageId: null }))
+      })],
+    })
+
+    await screen.findByTestId('dm-column')
+    await waitFor(() => expect(queryClient.getQueryState(messagingKeys.messages(id))?.status).toBe('success'))
+    expect(screen.queryByTestId('message-50')).not.toBeInTheDocument()
+    expect(registrations).toEqual([])
+
+    response.release()
+    await screen.findByTestId('catchup-card')
+    expect(screen.getAllByTestId(/^message-\d+$/)).toHaveLength(15)
+    expect(screen.getByTestId('message-1')).toBeInTheDocument()
+    expect(screen.queryByTestId('message-50')).not.toBeInTheDocument()
+    expect(registrations).toEqual([])
+    const latest = await screen.findByTestId('message-50')
+    await waitFor(() => expect(registrations[0]).toEqual({ target: latest, rowCount: 50 }))
+  })
+
+  test('DM 상세 첫 응답이 실패하면 메시지는 보여도 최신 행을 감시하지 않는다', async () => {
+    const id = 82
+    const registrations = trackReadTargets()
+    const { queryClient } = renderChat(`/chat/dms/${id}`, {
+      dms: [createDm({ id })],
+      messages: { [id]: many(id, 1) },
+      handlers: [http.get(`${API}/messaging/channels/${id}`, () => new HttpResponse(null, { status: 500 }))],
+    })
+
+    await waitFor(() => expect(queryClient.getQueryState(messagingKeys.detail(id))?.status).toBe('error'))
+    expect(await screen.findByTestId('message-1')).toBeInTheDocument()
+    expect(registrations).toEqual([])
+  })
+
+  // 캐치업 카드는 상단 앵커로 남기고 오래된 행부터 나눠 그린다 — 최신 행을 먼저 노출해 자동 읽음 처리되는 것도 막는다(WP-2795).
+  test('캐치업 카드 진입(구분선 없음)은 오래된 15행부터 나눠 그리고 카드를 유지한다', async () => {
     openChannel(createChannel({ id: 80, lastReadMessageId: null }), many(80, 50))
     await screen.findByTestId('catchup-card')
-    expect(screen.getAllByTestId(/^message-\d+$/)).toHaveLength(50)
+    const firstCount = screen.getAllByTestId(/^message-\d+$/).length
+    expect(firstCount).toBe(15)
+    expect(screen.getByTestId('message-1')).toBeInTheDocument()
+    expect(screen.getByTestId('message-15')).toBeInTheDocument()
+    expect(screen.queryByTestId('message-16')).not.toBeInTheDocument()
+    await waitFor(() => expect(screen.getAllByTestId(/^message-\d+$/)).toHaveLength(50))
+    expect(screen.getByTestId('catchup-card')).toBeInTheDocument()
   })
 })
 

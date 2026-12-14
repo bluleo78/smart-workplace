@@ -3,11 +3,13 @@
 // 브라우저 없이 판정되므로 e2e/pages/chat/channel-catchup.spec.ts·dm-catchup.spec.ts 에서 옮겼다.
 // 진입 시 카드 윗변 앵커·바닥 고정(스크롤 위치)은 그 spec 에 @layout 으로 남는다.
 // 채팅 라우트(사이드바 레이아웃 + 채널/DM 화면)만 renderScreen 으로 띄운다(testkit-b5).
-import { screen, waitFor, within } from '@testing-library/react'
+import { act, screen, waitFor, within } from '@testing-library/react'
 import { http, HttpResponse } from 'msw'
-import { describe, expect, test } from 'vitest'
+import { describe, expect, onTestFinished, test, vi } from 'vitest'
 
+import { messagingKeys } from '@/hooks/queries/messagingKeys'
 import { API, chatEvents, renderChat } from '@/test/kits/chat/testkit-b5'
+import { gate } from '@/test/loadErrorRetry'
 import type { ChannelCatchupResponse, ChannelResponse, MessageResponse } from '@/types/messaging'
 
 import { createChannel, createDm, createMessage } from '../../../e2e/factories/messaging.factory'
@@ -54,6 +56,20 @@ function openConv(kind: 'channel' | 'dm', detail: ChannelResponse, messages: Mes
     handlers,
     events: events?.handler,
   })
+}
+
+/** 메시지 행의 점진 렌더를 멈추고, 반환한 함수로 한 묶음씩 진행한다. */
+function holdProgressiveFrames() {
+  vi.useFakeTimers({ toFake: ['requestAnimationFrame', 'cancelAnimationFrame'] })
+  onTestFinished(() => {
+    vi.useRealTimers()
+  })
+  return async () => {
+    await act(async () => {
+      vi.advanceTimersToNextFrame()
+      await new Promise((resolve) => setTimeout(resolve, 0))
+    })
+  }
 }
 
 // 채널과 DM 은 같은 캐치업 게이트를 쓴다 — 두 표면 모두에서 같은 규칙을 지킨다.
@@ -122,6 +138,79 @@ describe.each([
     expect(await screen.findByText('출시일 6/30 확정')).toBeInTheDocument()
     expect(urls.at(-1)?.searchParams.get('since')).toBe('0')
     expect(screen.queryByTestId('unread-divider')).not.toBeInTheDocument()
+  })
+
+  test('캐시된 캐치업 카드의 원문과 확인 버튼은 최신 행이 붙은 뒤 작동한다', async () => {
+    const nextChunk = holdProgressiveFrames()
+    const scroll = vi.spyOn(Element.prototype, 'scrollIntoView')
+    onTestFinished(() => scroll.mockRestore())
+    const response = gate()
+    onTestFinished(response.release)
+    const messages = othersFromStart(id, 50)
+    const reads: unknown[] = []
+    const { queryClient } = openConv(kind, detail({ lastReadMessageId: null }), messages, [
+      http.get(`${API}/messaging/channels/${id}/messages`, async () => {
+        await response.promise
+        return HttpResponse.json({ items: messages, nextCursor: null, hasMore: false })
+      }),
+      http.post(`${API}/messaging/channels/${id}/read`, async ({ request }) => {
+        reads.push(await request.json())
+        return new HttpResponse(null, { status: 204 })
+      }),
+    ])
+    queryClient.setQueryData(messagingKeys.catchup(id, 0), {
+      unreadCount: 50,
+      decisions: [{ text: '결정', sourceMessageIds: [50] }],
+      yourTurn: [{ messageId: 50, authorName: '이수진', snippet: '검토 부탁해요' }],
+      discussion: [{ text: '논의', sourceMessageIds: [50] }],
+    } satisfies ChannelCatchupResponse)
+    response.release()
+
+    const confirm = await screen.findByTestId('catchup-confirm')
+    const card = screen.getByTestId('catchup-card')
+    const sources = within(card).getAllByRole<HTMLButtonElement>('button', { name: /원문/ })
+    expect(sources).toHaveLength(3)
+    expect(screen.getAllByTestId(/^message-\d+$/)).toHaveLength(15)
+    expect(screen.queryByTestId('message-50')).not.toBeInTheDocument()
+    act(() => {
+      sources.forEach((source) => source.click())
+      confirm.click()
+    })
+    expect(card).toBeInTheDocument()
+    for (const button of [...sources, confirm]) expect(button).toBeDisabled()
+    expect(scroll).not.toHaveBeenCalled()
+    expect(reads).toEqual([])
+
+    for (let i = 0; i < 4; i++) await nextChunk()
+    const latest = screen.getByTestId('message-50')
+    for (const source of sources) {
+      expect(source).toBeEnabled()
+      act(() => source.click())
+    }
+    expect(scroll.mock.contexts).toEqual([latest, latest, latest])
+    expect(confirm).toBeEnabled()
+    act(() => confirm.click())
+    expect(scroll.mock.contexts.at(-1)).toBe(latest)
+    expect(card).not.toBeInTheDocument()
+    await waitFor(() => expect(reads).toEqual([{ uptoMessageId: 50 }]))
+  })
+
+  test('점진 렌더 중 상단 캐치업 카드를 닫아도 오래된 행부터 이어서 그린다', async () => {
+    const nextChunk = holdProgressiveFrames()
+    openConv(kind, detail({ lastReadMessageId: null }), othersFromStart(id, 50))
+
+    const card = await screen.findByTestId('catchup-card')
+    const rows = () => screen.getAllByTestId(/^message-\d+$/)
+    const firstRows = rows()
+    expect(firstRows.map((row) => row.dataset.messageId)).toEqual(Array.from({ length: 15 }, (_, i) => String(i + 1)))
+
+    act(() => within(card).getByRole('button', { name: '닫기' }).click())
+    expect(card).not.toBeInTheDocument()
+    expect(rows().map((row) => row.dataset.messageId)).toEqual(Array.from({ length: 15 }, (_, i) => String(i + 1)))
+    rows().forEach((row, i) => expect(row).toBe(firstRows[i]))
+
+    await nextChunk()
+    expect(rows().map((row) => row.dataset.messageId)).toEqual(Array.from({ length: 25 }, (_, i) => String(i + 1)))
   })
 
   test('기준점 null 이고 미읽음 1~4건이면 요약 버튼이 뜬다', async () => {

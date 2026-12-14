@@ -48,7 +48,7 @@ test('새 DM — 상세가 늦게 와도 진입 시 카드가 화면 안, 자동
   ).sort((a, b) => b.id - a.id);
   const detail = createChannel({ id: DM_ID, kind: 'DM', member: true, lastReadMessageId: null });
   await setupDmStubs(page, detail);
-  // 상세는 메시지가 화면에 렌더된 뒤에만 응답(LIFO 로 setupDmStubs 의 상세 라우트를 덮음).
+  // 상세는 메시지 응답이 도착한 뒤에만 반환한다(LIFO 로 setupDmStubs 의 상세 라우트를 덮음).
   let releaseDetail!: () => void;
   const detailGate = new Promise<void>((r) => (releaseDetail = r));
   await page.route(
@@ -76,11 +76,17 @@ test('새 DM — 상세가 늦게 와도 진입 시 카드가 화면 안, 자동
     (route) => (route.request().method() === 'POST' ? route.fulfill({ status: 204 }) : route.fallback()),
   );
 
+  const messagesResponse = page.waitForResponse((response) =>
+    response.request().method() === 'GET' &&
+    new URL(response.url()).pathname === `/api/v1/messaging/channels/${DM_ID}/messages` &&
+    response.ok(),
+  );
   await page.goto(`/chat/dms/${DM_ID}`);
-  // 메시지가 먼저 렌더된 상태(상세 미도착 — 앵커 판단 보류)를 만든 뒤 상세를 흘려보낸다.
-  await expect(page.getByTestId('message-20')).toBeAttached();
+  // 메시지 행은 상세 이후에 그려지므로 HTTP 응답을 기준으로 순서를 제어한다.
+  await (await messagesResponse).finished();
   releaseDetail();
 
+  await expect(page.getByTestId('message-20')).toBeAttached();
   await expect(page.getByTestId('catchup-card')).toBeInViewport();
   await expect(page.getByTestId('message-20')).not.toBeInViewport();
   await expectStays(page, reads.count, 0, { ms: 1000 });

@@ -3,7 +3,7 @@
 import { act, screen } from '@testing-library/react'
 import { http, HttpResponse } from 'msw'
 import { useState } from 'react'
-import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, onTestFinished, test, vi } from 'vitest'
 
 import { server } from '@/test/msw/server'
 import { renderScreen } from '@/test/renderScreen'
@@ -32,7 +32,13 @@ function step(): void {
   })
 }
 
-function mount(props: { messages: MessageResponse[]; progressive?: boolean; ready?: boolean; onRowsComplete?: (c: boolean) => void }) {
+function mount(props: {
+  messages: MessageResponse[]
+  progressive?: boolean
+  progressiveFromStart?: boolean
+  ready?: boolean
+  onRowsComplete?: (c: boolean) => void
+}) {
   server.use(http.get('/api/v1/app-links/hosts', () => HttpResponse.json([])), http.get('/api/v1/app-links', () => HttpResponse.json([])))
   renderScreen(<MessageList channelId={CHANNEL_ID} currentUserId={1} members={members} {...props} />)
 }
@@ -41,7 +47,7 @@ function mount(props: { messages: MessageResponse[]; progressive?: boolean; read
  * 부모가 다시 그릴 때마다 새 onRowsComplete 함수·새 props 를 주는 테스트 부모 — 콜백 정체성이 바뀌어도 알림이 다시 나가지 않는지(WP-2550),
  * 조회 상태(ready·messages)가 바뀌는 순서를 재현한다. 반환의 update 로 props 를 바꾼다(renderScreen 의 감싸개를 지키려 rerender 대신 상태로).
  */
-function mountHarness(initial: { messages: MessageResponse[]; ready?: boolean }, calls: boolean[]) {
+function mountHarness(initial: { messages: MessageResponse[]; ready?: boolean; markReadReady?: boolean }, calls: boolean[]) {
   server.use(http.get('/api/v1/app-links/hosts', () => HttpResponse.json([])), http.get('/api/v1/app-links', () => HttpResponse.json([])))
   let update: (next: { messages: MessageResponse[]; ready?: boolean }) => void = () => {}
   function Harness() {
@@ -51,10 +57,22 @@ function mountHarness(initial: { messages: MessageResponse[]; ready?: boolean },
     return <MessageList channelId={CHANNEL_ID} currentUserId={1} members={members} progressive {...props} onRowsComplete={(c) => calls.push(c)} />
   }
   renderScreen(<Harness />)
-  return { update: (next: { messages: MessageResponse[]; ready?: boolean }) => act(() => update(next)) }
+  return { update: (next: { messages: MessageResponse[]; ready?: boolean; markReadReady?: boolean }) => act(() => update(next)) }
 }
 
 const rowIds = () => screen.queryAllByTestId(/^message-\d+$/).map((el) => el.getAttribute('data-testid'))
+
+/** 읽음 감시가 등록되는 커밋의 대상과 메시지 행 수를 기록한다. */
+function trackReadTargets() {
+  const observed: { target: string | null; rowCount: number }[] = []
+  const observe = vi.spyOn(IntersectionObserver.prototype, 'observe').mockImplementation((target) => {
+    if (target.hasAttribute('data-message-id')) {
+      observed.push({ target: target.getAttribute('data-testid'), rowCount: rowIds().length })
+    }
+  })
+  onTestFinished(() => observe.mockRestore())
+  return observed
+}
 
 describe('MessageList progressive', () => {
   beforeEach(() => {
@@ -71,6 +89,20 @@ describe('MessageList progressive', () => {
     expect(rowIds()).toContain('message-36')
     expect(rowIds()).not.toContain('message-35')
     for (let i = 0; i < 4; i++) step()
+    expect(rowIds()).toHaveLength(50)
+  })
+
+  test('start-anchored progressive rendering shows oldest rows first, then keeps chronological order', () => {
+    mount({ messages: makeMessages(50), progressive: true, progressiveFromStart: true })
+    expect(rowIds()).toHaveLength(15)
+    expect(rowIds()[0]).toBe('message-1')
+    expect(rowIds()).toContain('message-15')
+    expect(rowIds()).not.toContain('message-16')
+    step()
+    expect(rowIds()).toHaveLength(25)
+    expect(rowIds()[0]).toBe('message-1')
+    expect(rowIds()[24]).toBe('message-25')
+    for (let i = 0; i < 3; i++) step()
     expect(rowIds()).toHaveLength(50)
   })
 
@@ -118,6 +150,33 @@ describe('MessageList progressive', () => {
     for (let i = 0; i < 4; i++) step()
     expect(rowIds()).toHaveLength(50)
     expect(calls).toEqual([false, true])
+  })
+
+  test('markReadReady가 false인 동안은 마지막 행을 읽음 감시 대상으로 등록하지 않는다', () => {
+    const observed = trackReadTargets()
+    const { update } = mountHarness({ messages: makeMessages(50), ready: true, markReadReady: false }, [])
+    for (let i = 0; i < 4; i++) step()
+    expect(rowIds()).toHaveLength(50)
+    expect(observed).toEqual([])
+
+    update({ messages: makeMessages(50), ready: true, markReadReady: true })
+    expect(observed).toEqual([{ target: 'message-50', rowCount: 50 }])
+  })
+
+  test('조회가 끝난 빈 목록에 50건이 도착하면 외부 준비 상태가 참이어도 모든 행을 그린 뒤 감시한다', () => {
+    const observed = trackReadTargets()
+    const calls: boolean[] = []
+    const { update } = mountHarness({ messages: [], ready: true, markReadReady: true }, calls)
+    expect(calls).toEqual([true])
+    expect(observed).toEqual([])
+
+    update({ messages: makeMessages(50), ready: true, markReadReady: true })
+    expect(rowIds()).toHaveLength(15)
+    expect(rowIds()).toContain('message-50')
+    expect(observed).toEqual([])
+
+    for (let i = 0; i < 4; i++) step()
+    expect(observed).toEqual([{ target: 'message-50', rowCount: 50 }])
   })
 
   test('조회가 끝난 빈 대화는 곧바로 완료(true)를 알린다', () => {

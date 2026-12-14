@@ -149,23 +149,30 @@ export default function DmPage() {
     setCatchupDismissed(true)
     if (latest > 0) jumpToMessage(latest)
   }
-  const catchupSlot = showCatchupCard ? (
-    <ChannelCatchupCard
-      data={catchup.data}
-      isLoading={catchup.isLoading}
-      isError={catchup.isError}
-      onConfirm={confirmCatchup}
-      onClose={() => setCatchupDismissed(true)}
-      onJumpToMessage={jumpToMessage}
-    />
-  ) : showCatchupButton ? (
-    <div className="mx-4 my-2">
-      <CatchupSummarizeButton onClick={() => setCatchupManual(true)} />
-    </div>
-  ) : null
-  // 진입 앵커(WP-2550) — 링크 메시지 > 미읽음 구분선 > 캐치업 카드·버튼. 앵커가 있으면 그 행을 바로 찾아가야 하고 최신 행이 먼저 보이면
-  // 안 되므로(최신 행이 보이면 자동 읽음 처리돼 캐치업이 무의미해진다, WP-256) 스크롤 앵커와 나눠 그리기 끄기가 같은 값을 쓴다.
-  const entryAnchor = messageAnchor ?? chatEntryAnchor(unreadDividerBeforeId, catchupSlot != null)
+  // 목록에 현재 보이는 행 묶음을 기준으로 원문 이동과 확인을 활성화한다.
+  const renderCatchup = (rowsDone: boolean) => {
+    if (showCatchupCard) {
+      return (
+        <ChannelCatchupCard
+          data={catchup.data}
+          isLoading={catchup.isLoading}
+          isError={catchup.isError}
+          actionsDisabled={!rowsDone}
+          onConfirm={confirmCatchup}
+          onClose={() => setCatchupDismissed(true)}
+          onJumpToMessage={jumpToMessage}
+        />
+      )
+    }
+    return showCatchupButton ? (
+      <div className="mx-4 my-2">
+        <CatchupSummarizeButton onClick={() => setCatchupManual(true)} />
+      </div>
+    ) : null
+  }
+  // 진입 앵커 — 링크 메시지 > 미읽음 구분선 > 캐치업 카드·버튼. 두 응답이 끝나야 표시할 첫 행 묶음과 스크롤 위치를 정한다(WP-2795).
+  const entryAnchor = messageAnchor ?? chatEntryAnchor(unreadDividerBeforeId, showCatchupCard || showCatchupButton)
+  const entryPending = detail.isPending || !messagesLoaded
 
   // user 가 없으면 기본값. 정상 흐름에선 ProtectedRoute 가 user 를 보장한다.
   const me = user
@@ -255,29 +262,32 @@ export default function DmPage() {
         <MessageScrollArea
           depKey={`${messages.length}:${messages[0]?.id ?? 0}`}
           initialAnchor={entryAnchor}
-          anchorPending={detail.isPending}
+          anchorPending={entryPending}
           // 맨 위로 올리면 앞 페이지를 받아 붙인다(WP-1471) — 링크 점프(useConversationLinkJump)와 같은 무한 조회를 공유한다.
           older={messagesQuery}
           contentReady={rowsComplete}
         >
           <MessageList
-            messages={messages}
-            // 앵커(링크·미읽음 구분선·캐치업 카드)가 있으면 그 행을 바로 찾아가야 하므로 나눠 그리지 않는다(WP-2550).
-            progressive={entryAnchor == null}
+            messages={entryPending ? [] : messages}
+            // 상단 캐치업 앵커는 고정 래퍼가 먼저 있으므로 오래된 행부터 나눠 그린다. 중심 앵커는 즉시 찾아야 해 기존처럼 한 번에 그린다.
+            progressive={entryAnchor == null || entryAnchor.align === 'start'}
+            progressiveFromStart={entryAnchor?.align === 'start'}
+            // 상세 조회가 실패해도 메시지는 보여 주되, 읽음 기준점 없이 최신 행을 감시하지 않는다.
+            markReadReady={messagesLoaded && rowsComplete && detail.data !== undefined}
             onRowsComplete={setRowsComplete}
             linkDm
             // 첫 조회 전엔 첨부 뷰어 열림 표식을 지우지 않는다(새로고침 뒤 다시 열기, WP-279).
-            ready={messagesLoaded}
+            ready={!entryPending}
             channelId={dm.id}
             currentUserId={me.id}
             members={mentionMembers}
             onOpenThread={(id) => threadParam.open(String(id))}
             unreadDividerBeforeId={unreadDividerBeforeId}
-            catchupSlot={catchupSlot}
+            renderCatchup={renderCatchup}
             readStates={readStates}
             markReadWhenVisible
             emptyState={
-              data ? (
+              !entryPending ? (
                 <ChatEmptyState
                   icon={<MessageSquare className={emptyStateIconClass} />}
                   title={dmDisplayName(dm, me.id)}
