@@ -486,6 +486,20 @@ class AgentWorkCancelControllerTest extends AgentWorkTestSupport {
   }
 
   @Test
+  void 닫힌_이슈의_상세_플래그는_false() {
+    // 닫힌 이슈는 정리 API 가 404 — 상세 플래그도 같은 규칙으로 담당자에게 false(WP-2834 리뷰 후속). 작업 행은 그대로 두고 상태만 닫는다.
+    seedStaleWorking(agentId);
+    inTenantRun(
+        () ->
+            dsl.update(ISSUE)
+                .set(ISSUE.STATUS, "DONE")
+                .set(ISSUE.STATUS_ID, TestFixtures.defaultStatusId(ISSUE.PROJECT_ID, "DONE"))
+                .where(ISSUE.ID.eq(issueId))
+                .execute());
+    assertThat(flag(patToken)).isFalse();
+  }
+
+  @Test
   void 정리할_행이_없으면_상세_플래그는_false() {
     // 정상 진행 중인 행만 있으면 권한자에게도 플래그는 false — 단추가 없는 조회에 권한 계산을 더하지 않는다.
     seedActive(issueId, agentId, "WORKING");

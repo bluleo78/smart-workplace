@@ -66,6 +66,8 @@ public class AgentWorkCancelService {
         issueRepository
             .findByProjectAndNumberForUpdate(project.id(), number)
             .orElseThrow(() -> new IssueNotFoundException(projectKey, number));
+    // 닫힌 이슈의 작업은 이미 닫혔다 — 진행 행이 없는 것과 같이 404. 권한 판정보다 먼저 봐 403 이 아닌 404 로 답한다.
+    if (IssueStatuses.isClosed(issue.status())) throw new AgentWorkNotActiveException();
     // 권한 판정은 canCancelWork 한 곳이다 — 목록 행 플래그(flagCancelable)도 같은 규칙을 쓴다. AI 구성원 여부는 남의 행일 때만 읽는다.
     boolean allowed =
         canCancelWork(
@@ -76,8 +78,6 @@ public class AgentWorkCancelService {
             callerId != workerId && isAgent(callerId),
             () -> accessGuard.viewerRole(project, callerId));
     if (!allowed) throw new ProjectAccessDeniedException(DENIED);
-    // 닫힌 이슈의 작업은 이미 닫혔다 — 진행 행이 없는 것과 같이 404.
-    if (IssueStatuses.CLOSED.contains(issue.status())) throw new AgentWorkNotActiveException();
     var active =
         repository.findActive(issue.id(), workerId).orElseThrow(AgentWorkNotActiveException::new);
     if (!agentWorkService.cancelUnresponsive(issue, workerId, callerId)) {
@@ -100,8 +100,9 @@ public class AgentWorkCancelService {
 
   /**
    * 호출자가 이 작업자의 행을 정리할 수 있는지(WP-2834) — 자기 행(작업자 본인)은 누구든 되고, 남의 행은 {@link #viewerCanCancel} 권한자 중
-   * 사람만 된다. AI 구성원은 담당자여도 남의 기록을 정리하지 못한다(남의 끊긴 기록 정리는 사람 판단으로 둔다). 정리 요청({@link #cancel})과 목록 행
-   * 플래그({@link #flagCancelable})가 이 한 규칙을 쓴다.
+   * 사람만 된다. AI 구성원은 담당자여도 남의 기록을 정리하지 못한다(남의 끊긴 기록 정리는 사람 판단으로 둔다). 닫힌 이슈(완료·취소)는 아무도 못 한다 — 정리 API
+   * 가 404 로 거절하므로 목록에 단추를 보이지 않는다. 정리 요청({@link #cancel})과 목록 행 플래그({@link #flagCancelable})가 이 한
+   * 규칙을 쓴다.
    *
    * @param callerIsAgent 호출자가 AI 구성원인지 — 자기 행이면 쓰지 않는다
    * @param role 호출자의 프로젝트 역할 공급자 — 담당자·보고자로 이미 통과하면 부르지 않는다
@@ -113,17 +114,20 @@ public class AgentWorkCancelService {
       long workerId,
       boolean callerIsAgent,
       Supplier<String> role) {
-    if (callerId == workerId) return true;
+    // 자기 행은 viewerCanCancel 을 거치지 않으므로 닫힌 이슈를 여기서 거른다(남의 행은 viewerCanCancel 이 거른다).
+    if (callerId == workerId) return !IssueStatuses.isClosed(issue.status());
     return !callerIsAgent && viewerCanCancel(issue, assigneeIds, callerId, role);
   }
 
   /**
-   * 조회자가 이 이슈의 끊긴 AI 작업을 정리할 수 있는지 — 이슈 담당자 ∨ 보고자 ∨ 프로젝트 OWNER·회사 ADMIN. 상세 응답 플래그
+   * 조회자가 이 이슈의 끊긴 AI 작업을 정리할 수 있는지 — 열린 이슈이고 이슈 담당자 ∨ 보고자 ∨ 프로젝트 OWNER·회사 ADMIN. 상세 응답 플래그
    * (viewerCanCancelAgentWork)와 {@link #canCancelWork} 가 이 규칙을 쓴다. 작업자 본인은 행마다 달라 여기에 넣지 않는다. 역할은
    * 담당자·보고자가 아닐 때만 공급자로 읽는다(회사 ADMIN 조회 + 멤버십 조회가 비싸다).
    */
   public boolean viewerCanCancel(
       IssueRow issue, Collection<Long> assigneeIds, long callerId, Supplier<String> role) {
+    // 닫힌 이슈는 정리 API 가 404 로 거절한다 — 상세 플래그도 같은 규칙으로 false.
+    if (IssueStatuses.isClosed(issue.status())) return false;
     if (assigneeIds.contains(callerId)) return true;
     if (issue.reporterId() != null && issue.reporterId() == callerId) return true;
     String r = role.get();
@@ -187,7 +191,8 @@ public class AgentWorkCancelService {
                                   assigneeIds,
                                   viewerId,
                                   w.worker().id(),
-                                  viewerId != w.worker().id() && callerIsAgent.get(),
+                                  // Long 참조 비교(!=)는 캐시 밖(128 이상) id 에서 같은 사람도 다르다고 본다 — 값으로 비교한다.
+                                  !viewerId.equals(w.worker().id()) && callerIsAgent.get(),
                                   role))
                           : w)
               .toList());

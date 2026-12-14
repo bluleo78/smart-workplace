@@ -43,9 +43,10 @@ export const AgentWorkRowMenu = memo(function AgentWorkRowMenu({ issue, testId }
       <Button
         ref={moreRef}
         type="button"
-        size="icon"
+        // icon-sm(32px) — 터치·포인터 최소 타깃(WP-2834 리뷰 후속, WP-2851 과 같은 기준). 세로는 -my-1 로 줄 높이를 늘리지 않는다.
+        size="icon-sm"
         variant="ghost"
-        className="h-6 w-6"
+        className="-my-1"
         aria-label="더 보기"
         title="더 보기"
         aria-haspopup="menu"
@@ -56,7 +57,7 @@ export const AgentWorkRowMenu = memo(function AgentWorkRowMenu({ issue, testId }
           setAnchor(rowLinkMenuAnchorFromButton(e.currentTarget));
         }}
       >
-        <MoreHorizontal className="h-3 w-3" />
+        <MoreHorizontal className="size-4" />
       </Button>
       {/* 메뉴는 열린 동안만 그린다(목록 줄마다 메뉴를 늘 마운트하지 않는다). */}
       {anchor && (
