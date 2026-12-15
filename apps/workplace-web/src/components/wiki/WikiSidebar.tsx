@@ -16,7 +16,7 @@ import {
   sortableKeyboardCoordinates,
   verticalListSortingStrategy,
 } from '@dnd-kit/sortable'
-import { BookOpen, ChevronDown, ClipboardPaste, Clock, FileCode, FilePlus, FileText, FileUp, MoreHorizontal, Star } from 'lucide-react'
+import { BookOpen, ChevronDown, ClipboardPaste, Clock, FileCode, FilePlus, FileText, FileUp, MoreHorizontal, Plus, Star } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { NavLink, useLocation, useNavigate, useParams } from 'react-router-dom'
 import { toast } from 'sonner'
@@ -310,6 +310,13 @@ const SPACE_PLACEHOLDER = '노트 스페이스 선택'
 
 /** 주소에 공간이 없는 노트 화면 경로(「최근」·「즐겨찾기」) — 사이드바가 마지막 공간을 이어 보인다. */
 const WIKI_SPACELESS_ROUTES = ['/wiki/recent', '/wiki/starred']
+
+/**
+ * 「페이지」 머리 줄의 아이콘 단추(새 페이지 ＋·새로 만들 종류 ▾) 공통 클래스(WP-2845).
+ * 히트 영역 32px, 음수 세로 여백(-my-1)으로 머리 줄 높이(py-2 + 24)는 그대로 둔다. 터치는 44px 이라 여백을 없앤다.
+ */
+const PAGES_HEAD_ICON_BUTTON =
+  '-my-1 flex size-8 items-center justify-center rounded text-muted-foreground hover:bg-accent pointer-coarse:my-0 pointer-coarse:size-11'
 
 /**
  * 노트 사이드바. props 가 없으면 노트 앱처럼 주소(useParams)에서 공간·페이지를 읽는다.
@@ -877,16 +884,17 @@ export function WikiSidebar({
               <button
                 type="button"
                 onClick={() => createPage(null)}
-                className="rounded px-1.5 text-sm text-muted-foreground hover:bg-accent"
+                // WP-2845: 히트 영역 32px(머리 줄 높이는 그대로 — PAGES_HEAD_ICON_BUTTON, WP-2842 선례).
+                className={PAGES_HEAD_ICON_BUTTON}
                 aria-label="새 페이지"
               >
-                ＋
+                <Plus className="size-4" aria-hidden="true" />
               </button>
               <DropdownMenu>
                 <DropdownMenuTrigger
                   aria-label="새로 만들 종류"
                   data-testid="wiki-new-menu"
-                  className="flex h-6 w-5 items-center justify-center rounded text-muted-foreground hover:bg-accent pointer-coarse:size-11"
+                  className={PAGES_HEAD_ICON_BUTTON}
                 >
                   <ChevronDown className="h-3.5 w-3.5" aria-hidden="true" />
                 </DropdownMenuTrigger>
