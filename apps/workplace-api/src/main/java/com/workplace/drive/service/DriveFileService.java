@@ -979,7 +979,10 @@ public class DriveFileService {
       return row.spaceId();
     }
     requireNameFree(row.spaceId(), targetFolderId, row.name());
-    files.updateFolder(driveFileId, targetFolderId);
+    // 읽은 뒤 동시 폴더 삭제가 이 파일을 먼저 휴지통으로 보냈으면 0 건 — 덮어쓰지 않고 404 (WP-2894)
+    if (files.updateFolder(driveFileId, targetFolderId) == 0) {
+      throw new DriveFileNotFoundException(driveFileId);
+    }
     if (notify) {
       notifier.itemsChanged(OP_UPDATED, row.spaceId(), List.of(driveFileId), callerId);
     }

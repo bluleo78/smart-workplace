@@ -158,12 +158,20 @@ public class DriveFolderRepository {
     dsl.deleteFrom(DRIVE_FOLDER).where(DRIVE_FOLDER.ID.eq(folderId)).execute();
   }
 
-  /** 이동 — parent_id 변경(null = 공간 루트). */
-  public void updateParent(long folderId, Long targetParentId) {
-    dsl.update(DRIVE_FOLDER)
+  /**
+   * 이동 — parent_id 변경(null = 공간 루트). 살아 있는 행만 바꾸고 바꾼 행 수를 돌려준다.
+   *
+   * <p>TRASHED_AT IS NULL 조건을 UPDATE 자체에 둔 이유(WP-2894): 상위 폴더 삭제가 공간 구조 잠금(lockSpaceTree)을 쥔 채 이
+   * 폴더를 같은 op 의 하위(trash_root=false)로 휴지통 표시하고 커밋하면, 그 잠금을 기다리던 이동은 잠금 전에 읽은 '살아 있는' 폴더를 그대로 옮겨 휴지통
+   * 폴더가 살아 있는 부모 밑으로 가 버린다 — 휴지통 최상위도 아니고 op 의 최상위 폴더 밑도 아니라 서브트리째 닿을 수 없다. UPDATE 시점에 휴지통 행을 건너뛰어
+   * 0 건이 되게 하고, 호출자는 0 이면 이미 휴지통으로 간 폴더로 보고 404 로 처리한다.
+   */
+  public int updateParent(long folderId, Long targetParentId) {
+    return dsl.update(DRIVE_FOLDER)
         .set(DRIVE_FOLDER.PARENT_ID, targetParentId)
         .set(DRIVE_FOLDER.UPDATED_AT, DSL.currentOffsetDateTime())
         .where(DRIVE_FOLDER.ID.eq(folderId))
+        .and(DRIVE_FOLDER.TRASHED_AT.isNull())
         .execute();
   }
 
