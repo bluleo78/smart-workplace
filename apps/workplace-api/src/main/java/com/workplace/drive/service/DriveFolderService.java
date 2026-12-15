@@ -294,13 +294,14 @@ public class DriveFolderService {
    */
   @Transactional
   public long move(long callerId, long folderId, Long targetParentId, boolean notify) {
-    DriveFolderResponse self =
-        folders.findById(folderId).orElseThrow(() -> new DriveFolderNotFoundException(folderId));
     long spaceId =
         folders.findSpaceId(folderId).orElseThrow(() -> new DriveFolderNotFoundException(folderId));
     perms.requireRole(spaceId, callerId, "EDITOR");
     // 하위 여부 확인과 부모 변경 사이에 같은 공간의 다른 이동이 끼어들면 순환이 생긴다(WP-762) — 확인 전에 공간 구조를 잠근다.
     folders.lockSpaceTree(spaceId);
+    // WP-2894: 잠금 뒤에 다시 읽어 그사이 휴지통·개명·이동을 본다(findById 는 휴지통 행을 거르므로 휴지통이면 404).
+    DriveFolderResponse self =
+        folders.findById(folderId).orElseThrow(() -> new DriveFolderNotFoundException(folderId));
     validateTarget(spaceId, folderId, targetParentId);
     // 같은 부모로의 이동은 no-op — 자기 자신과의 이름 충돌로 인한 잘못된 409 방지
     if (java.util.Objects.equals(self.parentId(), targetParentId)) {
@@ -309,7 +310,10 @@ public class DriveFolderService {
     if (folders.existsInSpace(spaceId, targetParentId, self.name())) {
       throw new DriveDuplicateNameException(self.name());
     }
-    folders.updateParent(folderId, targetParentId);
+    // 잠금을 기다리는 동안 상위 폴더 삭제가 이 폴더를 휴지통으로 보냈으면 0 건이다(WP-2894) — 휴지통 폴더를 옮기지 않고 404 로 끝낸다.
+    if (folders.updateParent(folderId, targetParentId) == 0) {
+      throw new DriveFolderNotFoundException(folderId);
+    }
     if (notify) {
       notifier.itemsChanged(OP_UPDATED, spaceId, List.of(folderId), callerId);
     }

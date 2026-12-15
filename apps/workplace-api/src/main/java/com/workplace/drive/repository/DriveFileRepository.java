@@ -248,12 +248,19 @@ public class DriveFileRepository {
         .fetchMap(DRIVE_FILE.ID, DRIVE_FILE.TRASH_OP_ID);
   }
 
-  /** 이동 — 소속 폴더 변경(null = 공간 루트). */
-  public void updateFolder(long driveFileId, Long targetFolderId) {
-    dsl.update(DRIVE_FILE)
+  /**
+   * 이동 — 소속 폴더 변경(null = 공간 루트). 살아 있는 행만 바꾸고 바꾼 행 수를 돌려준다.
+   *
+   * <p>TRASHED_AT IS NULL 조건을 UPDATE 자체에 둔 이유(WP-2894): 폴더 삭제가 먼저 이 행을 휴지통 표시하고 아직 커밋 전이면 이 UPDATE
+   * 는 행 잠금을 기다린다. READ COMMITTED 에서는 잠금이 풀린 뒤 WHERE 를 다시 평가하므로, 먼저 커밋된 휴지통 행은 건너뛰어 0 건이 된다 — 호출자는 0
+   * 이면 이미 휴지통으로 간 파일로 보고 404 로 처리한다.
+   */
+  public int updateFolder(long driveFileId, Long targetFolderId) {
+    return dsl.update(DRIVE_FILE)
         .set(DRIVE_FILE.FOLDER_ID, targetFolderId)
         .set(DRIVE_FILE.UPDATED_AT, DSL.currentOffsetDateTime())
         .where(DRIVE_FILE.ID.eq(driveFileId))
+        .and(DRIVE_FILE.TRASHED_AT.isNull())
         .execute();
   }
 
