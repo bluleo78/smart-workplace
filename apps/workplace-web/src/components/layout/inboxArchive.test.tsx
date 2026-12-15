@@ -189,6 +189,66 @@ describe('알림 창 보관함 전환', () => {
     await expectNoRingAfterExternalEmpty(queryClient, panel)
   })
 
+  // 리뷰 후속 #2832 — 두 행을 키보드로 잇달아 되돌려 그사이 목록이 바뀌어도, 마지막으로 빠진 행이 키보드로 되돌린 것이면 링 표지를 단다.
+  test('두 행을 키보드로 잇달아 되돌리고 뒤 행이 마지막으로 빠지면 영역에 초점 링 표지가 달린다 (WP-2878)', async () => {
+    let rows = [notif({ id: 5 }), notif({ id: 6 })]
+    let releaseSecond = () => {}
+    const second = new Promise<void>((r) => (releaseSecond = r))
+    const { user } = renderInbox({ archived: rows })
+    server.use(
+      http.get('/api/v1/notifications/archived', () => HttpResponse.json(rows)),
+      http.post('/api/v1/notifications/unarchive', async ({ request }) => {
+        const { ids } = (await request.json()) as { ids: number[] }
+        if (ids.includes(6)) await second
+        rows = rows.filter((r) => !ids.includes(r.id))
+        return HttpResponse.json({ restoredIds: ids })
+      }),
+    )
+    await user.click(await screen.findByTestId('inbox-tab-archive'))
+    await waitFor(() => expect(screen.getAllByTestId('inbox-unarchive')).toHaveLength(2))
+    const [first, last] = screen.getAllByTestId('inbox-unarchive')
+    first.focus()
+    fireEvent.click(first, { detail: 0 })
+    last.focus()
+    fireEvent.click(last, { detail: 0 })
+    // 앞 행이 먼저 빠진다 — 초점은 뒤 행 단추에 그대로 있다.
+    await waitFor(() => expect(screen.getAllByTestId('inbox-item')).toHaveLength(1))
+    const panel = screen.getByRole('tabpanel')
+    releaseSecond()
+    await waitFor(() => expect(document.activeElement).toBe(panel))
+    expect(panel).toHaveAttribute('data-focus-ring')
+  })
+
+  test('앞 행을 키보드로, 뒤 행을 마우스로 되돌려 둘이 함께 빠지면 마지막 클릭(마우스)을 따라 링 표지가 없다 (WP-2878)', async () => {
+    let rows = [notif({ id: 5 }), notif({ id: 6 })]
+    let release = () => {}
+    const both = new Promise<void>((r) => (release = r))
+    const { user } = renderInbox({ archived: rows })
+    server.use(
+      http.get('/api/v1/notifications/archived', () => HttpResponse.json(rows)),
+      http.post('/api/v1/notifications/unarchive', async ({ request }) => {
+        const { ids } = (await request.json()) as { ids: number[] }
+        await both
+        rows = rows.filter((r) => !ids.includes(r.id))
+        return HttpResponse.json({ restoredIds: ids })
+      }),
+    )
+    await user.click(await screen.findByTestId('inbox-tab-archive'))
+    await waitFor(() => expect(screen.getAllByTestId('inbox-unarchive')).toHaveLength(2))
+    const [first, last] = screen.getAllByTestId('inbox-unarchive')
+    first.focus()
+    fireEvent.click(first, { detail: 0 })
+    last.focus()
+    // 마우스 클릭(detail 1, 초점은 :focus-visible 아님)
+    const original = Element.prototype.matches
+    vi.spyOn(last, 'matches').mockImplementation((s: string) => (s === ':focus-visible' ? false : original.call(last, s)))
+    fireEvent.click(last, { detail: 1 })
+    release()
+    const panel = screen.getByRole('tabpanel')
+    await waitFor(() => expect(document.activeElement).toBe(panel))
+    expect(panel).not.toHaveAttribute('data-focus-ring')
+  })
+
   // 모바일 모양(탭이 InboxList 밖)에서도 같은 결과 — 복구 훅과 InboxViewTabs 의 효과 순서가 바뀌어도 패널에 남는다.
   test('탭이 목록 밖(hideHeader)이어도 하나뿐인 행을 되돌리면 목록 영역으로 간다', async () => {
     const { user } = renderInbox({ archived: [notif({ id: 5 })], hideHeader: true })
