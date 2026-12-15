@@ -63,3 +63,35 @@ describe('스레드 모아보기 — 조회 실패(WP-1820)', () => {
     expect(await screen.findByText('새 스레드 답글이 없어요')).toBeInTheDocument()
   })
 })
+
+// WP-2852: 빈 상태 CTA — 카드 없을 때만 「새 메시지」 단추가 보이고 /chat/new 로 간다. 실패·카드 있음에서는 부재여야 한다.
+describe('스레드 받은 편지함 빈 상태 CTA(WP-2852)', () => {
+  test('빈 목록 — 「새 메시지」 단추가 보이고 href 는 /chat/new 다', async () => {
+    renderScreen(<ThreadsInboxPage />, {
+      path: '/chat/threads/inbox',
+      handlers: [dmsHandler(), http.get('/api/v1/messaging/threads/inbox', () => HttpResponse.json({ items: [], nextCursor: null, hasMore: false }))],
+    })
+    const link = await screen.findByTestId('threads-inbox-empty-new-message')
+    expect(link).toHaveAttribute('href', '/chat/new')
+    expect(link).toHaveTextContent('새 메시지')
+    expect(await screen.findByText('새 스레드 답글이 없어요')).toBeInTheDocument()
+  })
+
+  test('카드가 있으면 단추가 없다', async () => {
+    renderScreen(<ThreadsInboxPage />, {
+      path: '/chat/threads/inbox',
+      handlers: [dmsHandler(), http.get('/api/v1/messaging/threads/inbox', () => HttpResponse.json({ items: [createThreadInboxItem({ rootMessage: { id: 9 } })], nextCursor: null, hasMore: false }))],
+    })
+    expect(await screen.findByTestId('thread-inbox-card-9')).toBeInTheDocument()
+    expect(screen.queryByTestId('threads-inbox-empty-new-message')).toBeNull()
+  })
+
+  test('첫 조회 실패 — 실패 안내만, 단추는 없다', async () => {
+    renderScreen(<ThreadsInboxPage />, {
+      path: '/chat/threads/inbox',
+      handlers: [dmsHandler(), http.get('/api/v1/messaging/threads/inbox', () => HttpResponse.json({ message: 'x' }, { status: 500 }))],
+    })
+    expect(await screen.findByTestId('threads-inbox-error')).toBeInTheDocument()
+    expect(screen.queryByTestId('threads-inbox-empty-new-message')).toBeNull()
+  })
+})
