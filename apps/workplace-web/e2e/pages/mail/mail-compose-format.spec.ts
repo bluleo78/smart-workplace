@@ -59,6 +59,29 @@ test.describe('메일 작성 서식 (WP-1524)', () => {
     expect(Math.abs(b2.width - b1.width)).toBeLessThanOrEqual(1)
   })
 
+  // WP-2849 — 서식 단추는 36px(디자인 시스템 기본 아이콘 단추). 가장 긴 글꼴 이름을 골라도 단추가 눌려 작아지지 않고
+  // 둘째 줄이 넘치지 않는다(넘치는 단추는 다음 줄로 접힌다).
+  test('512px 작성창 서식 단추는 36px 이고 긴 글꼴을 골라도 눌리거나 넘치지 않는다(WP-2849)', { tag: '@layout' }, async ({ authenticatedPage: page }) => {
+    await openComposeWithFormatRow(page)
+    const row1 = page.getByTestId('mail-composer-toolbar')
+    const row2 = page.getByTestId('mail-composer-format-row')
+    await page.getByRole('button', { name: '글꼴' }).click()
+    await page.getByRole('menuitemradio', { name: 'Times New Roman' }).click()
+    for (const row of [row1, row2]) {
+      await expectNoOverflowX(row)
+      const rb = (await row.boundingBox())!
+      // 한 번에 잰다 — 모든 단추(「AI로 쓰기」 포함)가 높이 36, 폭 36 이상, 줄 오른쪽 끝 안.
+      const boxes = await row.getByRole('button').evaluateAll((els) =>
+        els.map((e) => ({ name: e.getAttribute('aria-label') ?? e.textContent, r: e.getBoundingClientRect().toJSON() as DOMRect })),
+      )
+      for (const { name, r } of boxes) {
+        expect(Math.round(r.height), `${name} 높이`).toBe(36)
+        expect(Math.round(r.width), `${name} 폭`).toBeGreaterThanOrEqual(36)
+        expect(r.x + r.width, `${name} 오른쪽 끝`).toBeLessThanOrEqual(rb.x + rb.width + 0.5)
+      }
+    }
+  })
+
   test('읽기 창으로 두 줄이 함께 위에 붙어 본문을 스크롤해도 보인다', { tag: '@layout' }, async ({ authenticatedPage: page }) => {
     await openComposeWithFormatRow(page)
     // 옛 「크게 보기」(가운데 큰 모달) 대신 「읽기 창으로」 — 같은 레이아웃 단언을 읽기 창에서도 그대로 쓴다(WP-1743).

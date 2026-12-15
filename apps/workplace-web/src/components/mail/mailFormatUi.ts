@@ -31,4 +31,5 @@ export function toggleLineHeight(picked: MailLineHeight, current: MailLineHeight
 }
 
 /** 서식 줄 상자 — 1행(작성창 도구 막대)과 둘째 줄이 한 도구 막대처럼 보이게 같은 모양을 쓴다. */
-export const MAIL_BOXED_ROW_CLASS = 'flex items-center gap-0.5 rounded-md border bg-muted/40 p-1'
+// flex-wrap(WP-2849) — 36px 단추가 줄을 넘치면(긴 글꼴 이름 등) 단추를 줄이지 않고 다음 줄로 접는다. 두 서식 줄이 같은 규칙을 쓴다.
+export const MAIL_BOXED_ROW_CLASS = 'flex flex-wrap items-center gap-0.5 rounded-md border bg-muted/40 p-1'
