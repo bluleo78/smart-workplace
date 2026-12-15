@@ -400,3 +400,10 @@ test('확인 창을 연 채 목록이 비었다가 다시 줄이 생겨도 확�
   expect(gets.count).toBe(3)
   expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument()
 })
+
+// WP-2866 — 마지막 동작 열 머리는 보이지 않는 「작업」 이름을 가진다(스크린 리더가 그 열의 뜻을 읽는다).
+test('마지막 동작 열 머리를 「작업」으로 읽는다 (WP-2866)', async () => {
+  open([oauthConnection({ id: 1 })])
+  const region = await screen.findByRole('region', { name: '연결된 앱' })
+  expect(within(region).getByRole('columnheader', { name: '작업' })).toBeInTheDocument()
+})

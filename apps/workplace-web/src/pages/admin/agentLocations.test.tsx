@@ -427,3 +427,9 @@ test('최대 AI 수가 클러스터 상한보다 크면 행에 경고 — 같거
   expect(screen.queryByTestId('agent-location-quota-capacity-2')).not.toBeInTheDocument()
   expect(screen.queryByTestId('agent-location-quota-capacity-3')).not.toBeInTheDocument()
 })
+
+// WP-2866 — 마지막 동작 열 머리는 보이지 않는 「작업」 이름을 가진다(스크린 리더가 그 열의 뜻을 읽는다).
+test('실행 환경 표의 마지막 동작 열 머리는 「작업」으로 읽힌다 (WP-2866)', async () => {
+  await renderLocations()
+  expect(screen.getByRole('columnheader', { name: '작업' })).toBeInTheDocument()
+})

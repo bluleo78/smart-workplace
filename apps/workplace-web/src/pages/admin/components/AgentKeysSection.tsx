@@ -143,7 +143,8 @@ export function AgentKeysSection({
               <th className="px-3 font-medium">발급</th>
               <th className="px-3 font-medium">마지막 사용</th>
               <th className="px-3 font-medium">상태</th>
-              <th className="px-3"></th>
+              {/* WP-2866: 동작 열 이름을 스크린 리더에 알린다 */}
+              <th className="px-3"><span className="sr-only">작업</span></th>
             </tr>
           </thead>
           <tbody>

@@ -88,4 +88,10 @@ describe('MemberManagement — 개인/팀 프로젝트 모드', () => {
     renderWithProviders(<MemberManagement data-help="project-settings.members" projectKey="WP" />)
     expect(screen.getByRole('combobox', { name: '나 역할' })).toBeInTheDocument()
   })
+
+  // WP-2866: 마지막 동작 열 머리는 보이지 않는 「작업」 이름을 가진다(스크린 리더가 그 열의 뜻을 읽는다).
+  it('동작 열 머리는 「작업」으로 읽힌다 (WP-2866)', () => {
+    renderWithProviders(<MemberManagement data-help="project-settings.members" projectKey="WP" />)
+    expect(screen.getByRole('columnheader', { name: '작업' })).toBeInTheDocument()
+  })
 })

@@ -326,7 +326,8 @@ export function MemberManagement({ projectKey, agentOnly = false, ownerId, canMa
                   역할 열까지 먹고 역할·「제거」가 한 칸씩 밀렸다(WP-1130). */}
               <th className="w-0 @min-[640px]:w-auto"><span className="hidden @min-[640px]:inline">이메일</span></th>
               <th>역할</th>
-              <th className="w-24"></th>
+              {/* WP-2866: 동작 열 이름을 스크린 리더에 알린다 */}
+              <th className="w-24"><span className="sr-only">작업</span></th>
             </tr>
           </thead>
           <tbody>

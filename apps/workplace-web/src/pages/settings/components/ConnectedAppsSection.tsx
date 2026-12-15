@@ -125,7 +125,8 @@ function ConnectedAppsTable({ rows, showError }: { rows: OAuthConnection[]; show
               <TableHead className="hidden md:table-cell">워크스페이스</TableHead>
               <TableHead className="hidden md:table-cell">연결</TableHead>
               <TableHead className="hidden md:table-cell">마지막 사용</TableHead>
-              <TableHead className="w-20"></TableHead>
+              {/* WP-2866: 동작 열 이름을 스크린 리더에 알린다 */}
+              <TableHead className="w-20"><span className="sr-only">작업</span></TableHead>
             </TableRow>
           </TableHeader>
           <TableBody>

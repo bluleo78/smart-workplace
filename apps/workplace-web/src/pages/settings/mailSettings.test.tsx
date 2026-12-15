@@ -674,3 +674,9 @@ describe('Outlook 연결 팝업', () => {
     expect(screen.queryByText(/팝업이 차단되었습니다/)).not.toBeInTheDocument()
   })
 })
+
+// WP-2866 — 마지막 동작 열 머리는 보이지 않는 「작업」 이름을 가진다(스크린 리더가 그 열의 뜻을 읽는다).
+test('마지막 동작 열 머리를 「작업」으로 읽는다 (WP-2866)', async () => {
+  await openMail({ accounts: [account()] })
+  expect(screen.getByRole('columnheader', { name: '작업' })).toBeInTheDocument()
+})

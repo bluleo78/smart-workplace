@@ -118,4 +118,11 @@ describe('VersionsPage', () => {
     renderPage();
     expect(screen.getAllByText('지남')).toHaveLength(1);
   });
+
+  // WP-2866: 마지막 동작 열 머리는 보이지 않는 「작업」 이름을 가진다(스크린 리더가 그 열의 뜻을 읽는다).
+  it('동작 열 머리는 「작업」으로 읽힌다 (WP-2866)', () => {
+    state.versions = [ver(1, 'v1.0', 'UNRELEASED')];
+    renderPage();
+    expect(screen.getByRole('columnheader', { name: '작업' })).toBeInTheDocument();
+  });
 });
