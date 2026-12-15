@@ -1183,8 +1183,10 @@ export function DrivePage({ spaceId: spaceIdProp }: { spaceId?: number } = {}) {
       // WP-2846: 행·열 머리와 같은 안쪽 여백(px-1)을 써야 전체선택 체크박스 x 가 행 체크박스와 맞는다.
       // WP-2873: 머리 줄(체크박스+「전체선택」 글자) 전체가 눌림 영역 — 컨테이너가 div 였어 label
       // 연결이 없어 글자를 눌러도 토글되지 않았다(글자 span 은 aria-hidden). min-h-6 −mt-0.5 ·mb-0.5
-      // 로 박스만 24px(WCAG 2.2 최소 타깃)로 키우고 줄 높이 20px·글자 세로 가운데는 그대로(WP-2737 방식).
-      <label className="mb-0.5 flex min-h-6 -mt-0.5 cursor-pointer items-center gap-2 px-1 text-sm text-muted-foreground">
+      // 로 박스만 24px(WCAG 2.2 최소 타깃)로 키우고 줄 높이·글자 세로 가운데는 그대로(WP-2737 방식).
+      // w-fit: 목록 폭 전체를 먹지 않게 — 오른쪽 빈 곳을 눌러도 토글되면 안 된다(리뷰 후속).
+      // select-none: 글자 더블클릭 때 선택 하이라이트가 남지게(리뷰 후속).
+      <label className="mb-0.5 flex w-fit min-h-6 -mt-0.5 cursor-pointer select-none items-center gap-2 px-1 text-sm text-muted-foreground">
         <SelectAllCheckbox
           checked={allSelected}
           // 일부만 고르면 「일부 선택」(WP-1071) — 누르면 전체를 고른다

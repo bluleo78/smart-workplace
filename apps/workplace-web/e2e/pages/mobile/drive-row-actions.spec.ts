@@ -138,6 +138,9 @@ test.describe('모바일 드라이브 행 액션', () => {
     await expect(async () => {
       const box = await measureBox(label, '전체선택 눌림 박스')
       expect(box.height).toBeGreaterThanOrEqual(24)
+      // 리뷰 후속: label 이 목록 폭 전체를 차지하면 오른쪽 빈 곳도 눌림 영역이 된다 — 내용 폭으로 좁혀졌는지 본다.
+      // 회귀 값(뷰포트 − 좌우 여백 32)과 내용 폭(~90px) 사이를 뷰포트에서 떨어뜨려 잡는다.
+      expect(box.width).toBeLessThan(page.viewportSize()!.width - 100)
     }).toPass()
     // 글자만 눌러도 전체선택(체크박스+글자, aria-hidden span) — 터치 타깃 이슈니 실제 모바일 입력 경로(tap)로 확인하고
     // 체크박스 좌표는 피한다.
@@ -266,5 +269,8 @@ test('데스크톱 폭에서는 전체선택 체크박스가 16px 그대로이�
     const a = await measureBox(all)
     expect(a.width).toBe(16)
     expect(a.height).toBe(16)
+    // 리뷰 후속: 데스크톱에서도 머리 label 은 목록 폭을 차지하면 오른쪽 빈 곳이 눌림 영역이 된다(w-fit).
+    const l = await measureBox(page.locator('label:has([data-testid="select-all"])'), '전체선택 눌림 박스')
+    expect(l.width).toBeLessThan(page.viewportSize()!.width - 100)
   }).toPass()
 })
