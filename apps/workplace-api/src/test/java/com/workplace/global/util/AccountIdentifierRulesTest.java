@@ -30,7 +30,6 @@ class AccountIdentifierRulesTest {
         "a@x..com",
         "a@my_host.com",
         "a@[127.0.0.1]",
-        "a b@x.com",
         "a@@x.com",
         "a@127.0.0.1",
         "x@1.2"
@@ -73,9 +72,25 @@ class AccountIdentifierRulesTest {
     assertThat(EMAIL.matcher(value).matches()).isFalse();
   }
 
-  /** ASCII 밖 글자가 섞인 값은 통과시켜 ASCII_ONLY 혼자 판정하게 한다 — 두 규칙이 함께 실패해 문구가 갈리지 않게. */
+  /**
+   * ASCII 밖·공백·제어 문자(인쇄되지 않는 글자)가 섞인 값은 통과시켜 ASCII_ONLY 혼자 판정하게 한다 — 두 규칙이 함께 실패해 문구가 갈리지
+   * 않게(WP-2865).
+   */
   @ParameterizedTest
-  @ValueSource(strings = {"a@х.com", "a@dup\u200B.com", "한글@x.com"})
+  @ValueSource(
+      strings = {
+        "a@х.com",
+        "a@dup\u200B.com",
+        "한글@x.com",
+        "a b@x.com",
+        "a\tb@x.com",
+        "a\u0001b@x.com",
+        "a\u007Fb@x.com",
+        " a@x.com",
+        "a\nb@x.com",
+        "a\rb@x.com",
+        "a@x.com\n"
+      })
   void leavesNonAsciiToAsciiOnlyRule(String value) {
     assertThat(EMAIL.matcher(value).matches()).isTrue();
     assertThat(value.matches(AccountIdentifierRules.ASCII_ONLY)).isFalse();
