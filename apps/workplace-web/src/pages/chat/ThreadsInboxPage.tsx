@@ -1,7 +1,7 @@
 // #65 2단계: 크로스채널 미읽음 스레드 인박스. 카드 클릭 → 해당 채널(DM 은 DM 화면) + 스레드 패널(?thread=).
 import { Inbox } from 'lucide-react'
 import { useMemo, useState } from 'react'
-import { useNavigate } from 'react-router-dom'
+import { Link, useNavigate } from 'react-router-dom'
 
 import { useRegisterAiScreenContext } from '@/components/ai/screen-context/useAiScreenContext'
 import { ChatEmptyState } from '@/components/chat/ChatEmptyState'
@@ -9,6 +9,7 @@ import { emptyStateIconClass } from '@/components/layout/empty-state'
 import { Page } from '@/components/layout/Page'
 import { LoadErrorState } from '@/components/LoadErrorState'
 import { messagePlainText } from '@/components/mentions/parseMessageSegments'
+import { Button } from '@/components/ui/button'
 import { LoadMoreFooter } from '@/components/ui/load-more-footer'
 import { useMyDms } from '@/hooks/queries/useMyDms'
 import { useThreadsInbox } from '@/hooks/queries/useThreadsInbox'
@@ -69,6 +70,12 @@ export default function ThreadsInboxPage() {
             icon={<Inbox className={emptyStateIconClass} />}
             title="새 스레드 답글이 없어요"
             description="내가 시작했거나 참여한 스레드에 새 답글이 달리면 여기에 모입니다."
+            // 빈 상태 CTA — 대화 첫 화면(ChannelListPage)의 「새 메시지」와 같은 단추(WP-2852, 디자인 시스템 06).
+            action={
+              <Button asChild size="sm" data-testid="threads-inbox-empty-new-message">
+                <Link to="/chat/new">새 메시지</Link>
+              </Button>
+            }
           />
         </Page.Body>
       ) : (
