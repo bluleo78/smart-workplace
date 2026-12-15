@@ -1279,7 +1279,7 @@ export function DrivePage({ spaceId: spaceIdProp }: { spaceId?: number } = {}) {
     if (total === 0 || (isMobile && !mobileSelecting)) return null
     const allSelected = selCount > 0 && selCount === total
     return (
-      <div className="mb-1 flex items-center gap-2 px-0.5 text-sm text-muted-foreground">
+      <div className="mb-1 flex items-center gap-2 px-1 text-sm text-muted-foreground">
         <SelectAllCheckbox
           checked={allSelected}
           // 일부만 고르면 「일부 선택」(WP-1071) — 누르면 전체를 고른다
@@ -1295,7 +1295,8 @@ export function DrivePage({ spaceId: spaceIdProp }: { spaceId?: number } = {}) {
           data-testid="select-all"
           // 옆의 "전체선택" 텍스트가 label 로 연결되어 있지 않아 accessible name 이 비어있었다 (#800).
           aria-label={allSelected ? '전체 선택 해제' : '전체 선택'}
-          className="h-4 w-4 shrink-0"
+          // 모바일 크기(20px)는 renderRowCheck 행 체크박스와 같은 값 — 한쪽만 바꾸면 머리·행이 어긋난다.
+          className={cn('h-4 w-4 shrink-0', isMobile && 'h-5 w-5')}
         />
         <span aria-hidden="true">전체선택</span>
       </div>
