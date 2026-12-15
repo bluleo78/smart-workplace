@@ -1,5 +1,7 @@
 // WP-2536: 드라이브 목록에서 미리보기(?preview)를 열고 닫아도 목록 행을 다시 그리지 않는다(행 묶음 useMemo) — 그리고 메모된 행이
 // 낡은 클로저를 부르지 않는다(선택 체크 반영·폴더 열기). 파일이 수백 개일 때 클릭 한 번이 행 전체 재렌더로 느려지던 것을 지킨다.
+// WP-2880: 행 선택·전체 선택·해제가 바뀌어도 선택과 무관한 행 본문(썸네일·이름 단추·작업 묶음)을 다시 그리지 않는다 — 같은 렌더 수 세기 목을 쓰므로 이 파일에 모은다.
+// 행 메모는 DrivePage 가 만드는 rowEnv·rowLive 와 함께 움직여야 의미가 있어 행 컴포넌트만 띄우지 않고 DrivePage 를 renderScreen(renderDrivePage)으로 띄운다.
 import { screen, waitFor } from '@testing-library/react'
 import { http, HttpResponse, type RequestHandler } from 'msw'
 import { describe, expect, test, vi } from 'vitest'
@@ -44,6 +46,15 @@ function renderList(starredIds: Set<number> = new Set(), extraHandlers: RequestH
   })
 }
 
+/** 목록을 띄우고, 공간 조회·목록이 잠잠해진 뒤의 썸네일 렌더 수를 기준값으로 돌려준다(이후 단언은 이 값과 같아야 한다). */
+async function renderSettledList() {
+  const view = renderList()
+  // 공간 조회가 끝난 뒤에 기준값을 잡는다 — 늦은 공간 응답이 행 의존성(space)을 바꿔 거짓 실패하지 않게.
+  await waitFor(() => expect(document.title).toContain('팀 공간'), { timeout: PAGE_LOAD_TIMEOUT })
+  await screen.findByTestId('thumb-23', {}, { timeout: PAGE_LOAD_TIMEOUT })
+  return { ...view, before: { ...thumbRenders.counts } }
+}
+
 /** 파일 a.txt 의 미리보기를 열었다가 Esc 로 닫는다 — 이후 단언은 「미리보기를 거친 뒤」의 메모된 행을 본다. */
 async function openThenClosePreview(user: ReturnType<typeof renderList>['user']) {
   await user.click(await screen.findByRole('button', { name: 'a.txt' }, { timeout: PAGE_LOAD_TIMEOUT }))
@@ -55,14 +66,8 @@ async function openThenClosePreview(user: ReturnType<typeof renderList>['user'])
 describe('미리보기를 여닫아도 목록 행이 안정적이다', () => {
   // 미리보기를 열면 ?preview URL 이 바뀌어 DrivePage 가 다시 그려지지만, 행 묶음은 그대로 둔다.
   test('미리보기를 열어도 파일 행을 다시 그리지 않는다', async () => {
-    const { user } = renderList()
-    // 공간 조회가 끝난 뒤(머리에 공간 이름이 문서 제목에 오른 뒤)에 기준값을 잡는다 — 늦은 공간 응답이 행 묶음 의존성(space)을 바꿔 거짓 실패하지 않게.
-    await waitFor(() => expect(document.title).toContain('팀 공간'), { timeout: PAGE_LOAD_TIMEOUT })
-    const nameBtn = await screen.findByRole('button', { name: 'a.txt' }, { timeout: PAGE_LOAD_TIMEOUT })
-    // 목록이 다 그려져 잠잠해진 뒤의 렌더 수 — 이후 미리보기를 열어도 같아야 한다.
-    await screen.findByTestId('thumb-23')
-    const before = { ...thumbRenders.counts }
-    await user.click(nameBtn)
+    const { user, before } = await renderSettledList()
+    await user.click(screen.getByRole('button', { name: 'a.txt' }))
     await screen.findByTestId('preview-body')
     expect(thumbRenders.counts).toEqual(before)
   })
@@ -100,5 +105,29 @@ describe('미리보기를 여닫아도 목록 행이 안정적이다', () => {
     await openThenClosePreview(user)
     await user.click(screen.getByRole('button', { name: '자료실' }))
     await waitFor(() => expect(location()).toContain('folderId=77'))
+  })
+})
+
+describe('선택이 바뀌어도 행 본문을 다시 그리지 않는다', () => {
+  test('행 하나를 선택해도 다른 행 본문을 다시 그리지 않는다', async () => {
+    const { user, before, location } = await renderSettledList()
+    await user.click(screen.getByTestId('select-file-22'))
+    expect(screen.getByTestId('select-file-22')).toBeChecked()
+    expect(screen.getByTestId('select-file-21')).not.toBeChecked()
+    // 22 도 포함 — 본문은 선택과 무관해 껍데기만 다시 그려진다.
+    expect(thumbRenders.counts).toEqual(before)
+    // 선택 뒤에도 메모된 행의 폴더 열기가 최신 함수(rowLive, WP-2536)로 동작한다.
+    await user.click(screen.getByRole('button', { name: '자료실' }))
+    await waitFor(() => expect(location()).toContain('folderId=77'))
+  })
+
+  test('전체 선택·해제에 행 본문을 다시 그리지 않는다', async () => {
+    const { user, before } = await renderSettledList()
+    await user.click(screen.getByTestId('select-all'))
+    for (const id of [21, 22, 23]) expect(screen.getByTestId(`select-file-${id}`)).toBeChecked()
+    expect(thumbRenders.counts).toEqual(before)
+    await user.click(screen.getByTestId('select-all'))
+    for (const id of [21, 22, 23]) expect(screen.getByTestId(`select-file-${id}`)).not.toBeChecked()
+    expect(thumbRenders.counts).toEqual(before)
   })
 })
