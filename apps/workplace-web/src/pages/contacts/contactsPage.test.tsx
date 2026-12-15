@@ -508,6 +508,47 @@ test('외부 연락처 삭제 — 확인 뒤 DELETE, 빈 상세와 목록 갱신
   expect(queryClient.getQueryState(contactKeys.external(100))?.isInvalidated).toBe(true)
 })
 
+// WP-2875: 삭제 확인 뒤 상세가 닫혀도 초점이 BODY 로 떨어지지 않고 인접 행 → 검색 칸으로 간다.
+// 확인 창이 닫히는 순간엔 지운 단추(트리거)가 살아 있어 Radix 가 거기로 초점을 돌리고, 삭제 성공 뒤 상세와 함께 사라지며 초점을 잃는다.
+async function deleteExternalAndConfirm(ids: number[], openId: number) {
+  const deleted = new Set<number>()
+  const view = renderContacts('/contacts', {
+    handlers: [
+      emptyTree(),
+      listHandler([], () => ids.filter((i) => !deleted.has(i)).map((i) => external({ id: i, name: `연락처${i}` }))),
+      http.get('/api/v1/contacts/external/:id', ({ params }) =>
+        HttpResponse.json(externalDetail({ id: Number(params.id), name: `연락처${params.id}` })),
+      ),
+      http.delete('/api/v1/contacts/external/:id', ({ params }) => {
+        deleted.add(Number(params.id))
+        return new HttpResponse(null, { status: 204 })
+      }),
+    ],
+  })
+  const row = await screen.findByTestId(`contact-row-EXTERNAL-${openId}`)
+  await view.user.click(within(row).getAllByRole('button')[0])
+  await view.user.click(await screen.findByTestId('contact-delete'))
+  const confirm = await screen.findByRole('alertdialog')
+  await view.user.click(within(confirm).getByRole('button', { name: '삭제' }))
+  return view
+}
+
+test('연락처를 삭제하면 초점이 다음 행으로 간다(WP-2875)', async () => {
+  await deleteExternalAndConfirm([100, 101], 100)
+  await waitFor(() => expect(within(screen.getByTestId('contact-row-EXTERNAL-101')).getAllByRole('button')[0]).toHaveFocus())
+  expect(document.activeElement).not.toBe(document.body)
+})
+
+test('마지막 행을 삭제하면 이전 행으로 간다(WP-2875)', async () => {
+  await deleteExternalAndConfirm([100, 101], 101)
+  await waitFor(() => expect(within(screen.getByTestId('contact-row-EXTERNAL-100')).getAllByRole('button')[0]).toHaveFocus())
+})
+
+test('하나뿐인 연락처를 삭제하면 검색 칸으로 간다(WP-2875)', async () => {
+  await deleteExternalAndConfirm([100], 100)
+  await waitFor(() => expect(screen.getByTestId('contact-search')).toHaveFocus())
+})
+
 // #790: 이름+이메일 중복은 409 소프트 경고 — 확인 창을 띄우고(생성 창 유지), 강행하면 force=true 로 다시 보내 저장한다.
 test('외부 연락처 생성 — 중복 409 면 확인 창 뒤 force=true 로 강행 저장한다', async () => {
   const posts: Recorded[] = []

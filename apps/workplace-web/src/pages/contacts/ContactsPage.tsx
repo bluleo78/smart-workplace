@@ -1,5 +1,5 @@
 import { Plus, SearchX, Star, Users, X } from 'lucide-react'
-import { memo, useCallback, useMemo, useState } from 'react'
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
 
 import { useRegisterAiScreenContext } from '@/components/ai/screen-context/useAiScreenContext'
@@ -21,8 +21,10 @@ import { useUserGroupDetail } from '@/hooks/queries/useUserGroupDetail'
 import { useHistoryParam } from '@/hooks/useHistoryParam'
 import { useIsMobile } from '@/hooks/useIsMobile'
 import { useLatest } from '@/hooks/useLatest'
+import { focusLostOrDetached } from '@/hooks/useRestoreFocusOnExit'
 import { useSearchDraft } from '@/hooks/useSearchDraft'
 import { buildContactsContext } from '@/lib/aiScreenContext/builders/contacts'
+import { pickContactAfterDelete } from '@/lib/contactDeleteFocus'
 import { decodeContactParam, encodeContactParam } from '@/lib/contactParam'
 import { contactResultAnnouncement, contactResultKey } from '@/lib/contactResultAnnouncement'
 import { failedWithoutData } from '@/lib/queryFailure'
@@ -341,6 +343,9 @@ function ContactSearchInput({
 }
 
 /** 통합 연락처 목록 + 마스터-디테일. 보기(type·group)는 ContactSidebar 와 URL searchParams 로 공유하고, 검색(q)은 목록 위 키워드 필터 줄이 쓴다(WP-976, WP-1355). */
+// WP-2875 연락처 삭제 뒤 초점 다시 확인 횟수 — 50ms × 8 ≈ 400ms, 확인 창 종료·목록 갱신을 넘긴다. 마지막 회차엔 인접 행이 없어도 대체로 옮긴다.
+const DELETE_FOCUS_MAX_TRIES = 8
+
 export function ContactsPage() {
   const [params, setParams] = useSearchParams()
   const search = params.get('q') ?? ''
@@ -426,6 +431,51 @@ export function ContactsPage() {
   const [listScrollEl, setListScrollEl] = useState<HTMLDivElement | null>(null)
 
   const items = data?.pages.flatMap((p) => p.items) ?? []
+  // WP-2875: 삭제 확인 뒤 초점 복귀. 확인 창이 닫히는 순간 Radix 가 아직 살아 있는 삭제 단추로 초점을 돌리고,
+  // 삭제 성공 뒤 상세가 닫히며 그 단추가 사라져 초점이 BODY 로 떨어진다 — 상세를 닫은 뒤 초점이 사라졌을 때만
+  // 인접 행(다음 → 이전) → 검색 칸 → 「새 외부 연락처」 로 옮긴다. 목록 갱신 지연을 위해 50ms 간격 최대 8회 다시 확인한다.
+  const deleteFocusTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
+  // 화면을 떠나면 남은 타이머를 정리한다(언마운트 뒤 focus 호출 방지).
+  useEffect(
+    () => () => {
+      if (deleteFocusTimer.current != null) clearTimeout(deleteFocusTimer.current)
+    },
+    [],
+  )
+  // 확인 시점의 렌더를 붙잡은 처리기라 최신 선택은 ref 로 본다 — 삭제를 기다리는 사이 다른 연락처를 열었으면 그 상세의 초점을 빼앗지 않는다.
+  const latestSelected = useLatest(selected)
+  const handleContactDeleted = (): void => {
+    const deleted = selected
+    const next = deleted ? pickContactAfterDelete(items, deleted) : null
+    contactParam.close()
+    if (deleteFocusTimer.current != null) clearTimeout(deleteFocusTimer.current)
+    let tries = 0
+    const attempt = (): void => {
+      deleteFocusTimer.current = null
+      // 본문·끊긴 요소(공용 focusLostOrDetached)에 더해, 사라질 상세 칸 안(아직 남은 삭제 단추)도 잃은 것으로 본다.
+      const lost = focusLostOrDetached() || document.activeElement?.closest('[data-testid="contact-detail"]') != null
+      // 사용자가 그사이 다른 곳(검색 칸 등)을 눌러 초점이 살아 있으면 빼앗지 않는다.
+      if (!lost) return
+      const now = latestSelected.current
+      if (now != null && (deleted == null || now.type !== deleted.type || now.id !== deleted.id)) return
+      // 인접 행이 그려졌으면 그 행, 없으면(인접 행 없음 또는 마지막 회차) 검색 칸 → 「새 외부 연락처」.
+      const row = next ? document.querySelector<HTMLElement>(`[data-testid="contact-row-${next.type}-${next.id}"] button`) : null
+      const useFallback = next == null || tries >= DELETE_FOCUS_MAX_TRIES - 1
+      const target =
+        row ??
+        (useFallback
+          ? (document.querySelector<HTMLElement>('[data-testid="contact-search"]') ??
+            document.querySelector<HTMLElement>('[data-testid="contact-create"]'))
+          : null)
+      if (target) {
+        target.focus()
+        // 초점이 실제로 옮겨졌을 때만 끝낸다 — 모바일은 상세가 닫히기(popstate) 전까지 목록이 숨어(display:none) focus 가 먹지 않으니 다시 확인한다.
+        if (document.activeElement === target) return
+      }
+      if (++tries < DELETE_FOCUS_MAX_TRIES) deleteFocusTimer.current = setTimeout(attempt, 50)
+    }
+    deleteFocusTimer.current = setTimeout(attempt, 50)
+  }
   // 0건일 때 검색·조직·직책 조건이 하나라도 있으면 「검색 결과 없음」, 없으면 진짜 빈 목록(WP-1869).
   // 검색어 앞뒤 공백은 보이는 문구·판정에서 뺀다(useSearchDraft 는 q 의 앞뒤 공백을 그대로 둔다 — 그룹 보기 문구와 같게).
   const shownQuery = search.trim()
@@ -627,7 +677,7 @@ export function ContactsPage() {
             {/* 모바일 상세 헤더 — ‹·연락처 이름·✦ 한 줄(탭바가 숨으므로 ✦ 포함). URL 이 탭 루트라 레이아웃 상세 분기 대신 직접 그린다. */}
             {/* 상세가 열렸을 때만 그린다 — 숨긴 채 늘 두면 그룹 보기 헤더의 ‹(mobile-back)와 testid 가 겹친다(WP-977). */}
             {isMobile && selected != null && <MobileDetailBar data-testid="contact-back" title={detailName} onBack={contactParam.close} />}
-            <ContactDetailPanel selected={selected} onDeleted={contactParam.close} onClose={contactParam.close} />
+            <ContactDetailPanel selected={selected} onDeleted={handleContactDeleted} onClose={contactParam.close} />
           </div>
         </Page.Body>
       </Page>
