@@ -1,11 +1,9 @@
-// 메일 상세 머리에 뜨는 수신 일시 표기(WP-1723) — 날짜·시각은 목록 행에만 있고 상세엔 없어
-// 열어 둔 메일의 수신 시각을 보려 목록으로 돌아가야 했다. 오늘은 「오늘 HH:mm」, 올해는
-// 「M/D (요일) HH:mm」, 그 외는 연도를 붙인다. 요일·연도·오늘 판정은 로컬 Date 기준으로 직접
-// 계산해 ICU(toLocale*) 로케일에 흔들리지 않게 한다.
-import { parseUtcDate, WEEKDAY_KO } from '@/lib/formatters'
-
-/** 두 자리 고정폭 — 시·분을 HH:mm 으로 (zero-pad). */
-const pad2 = (n: number) => String(n).padStart(2, '0')
+// 메일 상세 머리에 뜨는 수신 일시 표기(WP-1723·WP-2848) — 날짜·시각은 목록 행에만 있고 상세엔 없어
+// 열어 둔 메일의 수신 시각을 보려 목록으로 돌아가야 했다. 시각은 목록과 글자까지 같은 12시간제
+// 「오전/오후 hh:mm」(시 zero-pad, WP-2848), 오늘은 「오늘 …」, 올해는 「M/D (요일) …」, 그 외는
+// 연도를 붙인다. 요일·연도·오늘 판정은 로컬 Date 기준으로 직접 계산해 ICU(toLocale*) 로케일에
+// 흔들리지 않게 한다.
+import { clock12Padded, parseUtcDate, WEEKDAY_KO } from '@/lib/formatters'
 
 /**
  * 메일 수신(없으면 보낸) 일시 ISO 문자열을 상세 머리 표기로 바꾼다.
@@ -19,7 +17,7 @@ export function formatMailHeaderTime(iso: string | null, now?: Date): string {
   const received = parseUtcDate(iso)
   if (Number.isNaN(received.getTime())) return ''
   const base = now ?? new Date()
-  const clock = `${pad2(received.getHours())}:${pad2(received.getMinutes())}`
+  const clock = clock12Padded(received)
   // 요일·오늘 판정은 UTC 메일이어도 parseUtcDate 후 로컬 Date 기준 — 사용자가 보는 지역 날짜로 센다.
   const weekday = WEEKDAY_KO[received.getDay()]
   const isToday =

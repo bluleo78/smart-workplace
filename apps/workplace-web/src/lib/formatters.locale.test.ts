@@ -3,6 +3,7 @@
 import { describe, expect, it } from 'vitest'
 
 import {
+  clock12Padded,
   clock24,
   formatClockTimePadded,
   formatDateMonthDayPadded,
@@ -39,6 +40,23 @@ describe('formatClockTimePadded', () => {
   })
   it('무효 입력 → "-"', () => {
     for (const v of INVALID) expect(formatClockTimePadded(v)).toBe('-')
+  })
+})
+
+// WP-2848 — 메일 상세 머리 시각 12시간제 통일. Date 를 받는 목록 동일 표기 부품(시 zero-pad).
+describe('clock12Padded', () => {
+  it('시를 zero-pad 한 12시간제로 조립한다', () => {
+    expect(clock12Padded(new Date(2026, 5, 3, 9, 5))).toBe('오전 09:05')
+    expect(clock12Padded(new Date(2026, 5, 3, 14, 30))).toBe('오후 02:30')
+  })
+  it('목록 포매터와 같은 인스턴트에 같은 글자를 낸다', () => {
+    // TZ=Asia/Seoul(테스트 설정) 기준 로컬 오후 2:30 = 05:30Z — formatClockTimePadded 는 UTC 문자열을 받는다.
+    const d = new Date(2026, 5, 3, 14, 30)
+    expect(clock12Padded(d)).toBe(formatClockTimePadded('2026-06-03T05:30:00.000Z'))
+  })
+  it('자정은 오전 12:00, 정오는 오후 12:00', () => {
+    expect(clock12Padded(new Date(2026, 5, 1, 0, 0))).toBe('오전 12:00')
+    expect(clock12Padded(new Date(2026, 5, 5, 12, 0))).toBe('오후 12:00')
   })
 })
 
