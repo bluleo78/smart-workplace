@@ -340,12 +340,20 @@ export function MailComposeProvider({ children, popout = false }: { children: Re
       // 닫힐 때 되돌릴 트리거 — 클릭 처리 중이라 단추에 초점이 있다(없으면 body · Safari 클릭 무초점).
       // 회차가 열려 있는 동안의 재 열기에서는 덮지 않는다(WP-2871 리뷰 후속 3) — 한 회차(열기→닫기)의 복귀 대상은
       // 그 회차를 처음 연 요소이므로, 편집 중 다른 메일 답장처럼 다시 openCompose 해도 처음 트리거를 잃지 않는다.
+      // 다만 저장된 트리거가 없거나(null — 초점 없는 요소로 연 경우) 연결이 끊겼으면 쓸모없는 값이라,
+      // 지금 캡처한 새 값이 유효할 때만 덮어 쓴다(머지 후 리뷰 후속 3 — 가드가 쓸모없는 값을 지나치게 지키지 않게).
       // draftRef 는 아래 commit 이 갱신하기 전 값이라 지금 읽으면 "열려 있는 회차가 있는가"를 정확히 판정한다.
-      if (draftRef.current == null) {
+      const stored = triggerRef.current;
+      const keepFirst = draftRef.current != null && stored != null && stored.isConnected;
+      if (!keepFirst) {
         const captured = readActiveElement();
-        triggerRef.current = captured;
-        // 트리거가 오버레이(메뉴·팝오버·토스트) 안 요소면 오버레이 바깥 마지막 초점을 대체 후보로 함께 기록한다(WP-2871 리뷰 후속 2).
-        triggerFallbackRef.current = captureRestoreFallback(captured);
+        // 새 값이 유효할 때만 덮는다 — 회차 중 다시 열기에서 캡처가 비면(초점 없는 클릭) 기존 값(비었거나 끊긴 것)을 그대로 둔다.
+        // 새 회차(draftRef 없음)에서는 캡처가 비어도 그 회차의 값으로 정리한다(이전 회차 트리거가 남지 않게).
+        if (captured != null || draftRef.current == null) {
+          triggerRef.current = captured;
+          // 트리거가 오버레이(메뉴·팝오버·토스트) 안 요소면 오버레이 바깥 마지막 초점을 대체 후보로 함께 기록한다(WP-2871 리뷰 후속 2).
+          triggerFallbackRef.current = captureRestoreFallback(captured);
+        }
       }
       // 앞 회차 기록은 commit 이 정리하므로(미리 연 창 닫기) 새 기록은 그 뒤에 둔다.
       commit({ ...d, instanceId });

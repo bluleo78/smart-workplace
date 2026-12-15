@@ -109,6 +109,21 @@ test.describe('메일 작성·발송', () => {
     await expect(page.getByTestId('mail-compose-subject')).toBeFocused()
   })
 
+  // WP-2871 머지 후 리뷰 후속 2 — ✕ 로 닫으면 초점이 BODY 로 떨어지지 않고 연 트리거(「편지쓰기」)로 돌아온다.
+  // 작성창 닫기 뒤 초점 복귀는 CLAUDE.md 「테스트 종류 판정」의 @input 이다(jsdom 은 inert 를 구현하지 않아 모달 경로를 잴 수 없음).
+  test('작성창을 ✕ 로 닫으면 초점이 「편지쓰기」 단추로 돌아간다', { tag: '@input' }, async ({ authenticatedPage: page }) => {
+    await page.goto('/mail/1')
+    const composeNew = page.getByTestId('mail-compose-new')
+    await composeNew.click()
+    await expect(page.getByTestId('mail-compose-dock')).toBeVisible()
+
+    await page.getByRole('button', { name: '닫기' }).click()
+    await expect(page.getByTestId('mail-compose-dock')).toBeHidden()
+
+    // 닫힌 뒤 초점이 본문(BODY)으로 떨어지지 않는다 — 다음 Tab 이 페이지 맨 처음(건너뛰기 링크)부터 다시 시작하지 않는다.
+    await expect(composeNew).toBeFocused()
+  })
+
 })
 
 // WP-1743 — 데스크톱 작성창을 메일 읽기 자리로 옮긴다. 옛 「크게 보기」 가운데 큰 모달은 없어지고 그 자리를 읽기 창이 잇는다.
