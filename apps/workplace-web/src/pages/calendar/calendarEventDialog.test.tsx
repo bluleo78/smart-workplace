@@ -1223,24 +1223,26 @@ describe('다시 연 편집 대화상자의 삭제·권한 없음 안내 (WP-279
     const rsvpRow = await screen.findByTestId('event-detail-rsvp')
     await user.click(within(rsvpRow).getByTestId('rsvp-btn-declined'))
     await waitFor(() => expect(ctl.rsvp).toBe(1))
+    // RSVP 성공 토스트(sonner 4초 수명)는 여기서 바로 확인한다 — 이어지는 상세 재조회·대화상자 닫힘을 기다린 뒤에는
+    // 부하로 그 시간이 4초를 넘겨 토스트가 이미 사라져 있을 수 있다(WP-2892)
+    expect(await screen.findByText('참석 여부를 업데이트했습니다')).toBeInTheDocument()
     return { user, ctl }
   }
 
   // RSVP 거절로 권한이 사라져 403 이 난 경우, 조작은 성공했는데 오류 안내가 뜨면 그 성공이 잘못된 것처럼 보인다.
   test('내 변경(RSVP) 직후 상세가 403 이면 「찾을 수 없거나」 안내 없이 닫힌다 (WP-2791 리뷰 후속)', async () => {
     await rsvpThenDetailGone(403)
-    // 재조회가 403 으로 끝나면 창은 닫히되 「찾을 수 없거나」 안내는 뜨지 않는다(RSVP 성공 안내는 그대로다)
+    // 재조회가 403 으로 끝나면 창은 닫히되 「찾을 수 없거나」 안내는 뜨지 않는다(RSVP 성공 안내는 도우미가 이미 확인했다)
     await waitFor(() => expect(screen.queryByTestId('calendar-event-dialog')).not.toBeInTheDocument())
     expect(screen.queryByText(GONE)).not.toBeInTheDocument()
-    expect(await screen.findByText('참석 여부를 업데이트했습니다')).toBeInTheDocument()
   })
 
   // 리뷰 후속 2 의 반대 갈래 — 내 변경으로 일정을 지울 수 없으므로(삭제는 확인 대화상자 경로가 open 을 먼저 끈다),
   // 열림 중에 난 404 는 남이 지운 것이다. 이유를 알리지 않고 닫히면 왜 사라졌는지 모른다 — 404 는 언제나 안내한다.
   test('내 변경 직후 상세가 404 면 「찾을 수 없거나」 안내하고 닫힌다 (WP-2791 리뷰 후속)', async () => {
     await rsvpThenDetailGone(404)
-    await waitFor(() => expect(screen.queryByTestId('calendar-event-dialog')).not.toBeInTheDocument())
+    // GONE 토스트는 닫힘과 함께 뜨므로 먼저 찾아야 수명(4초) 안에 잡는다 — 닫힘 확인은 그 뒤에 한다
     expect(await screen.findByText(GONE)).toBeInTheDocument()
-    expect(await screen.findByText('참석 여부를 업데이트했습니다')).toBeInTheDocument()
+    await waitFor(() => expect(screen.queryByTestId('calendar-event-dialog')).not.toBeInTheDocument())
   })
 })
