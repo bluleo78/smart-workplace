@@ -1,6 +1,6 @@
 // 필터 팝오버 단계 전환 때 초점이 팝오버 안에 머문다(WP-2883).
 // 배경: 항목을 고르거나 뒤로 가면 눌린 단추가 사라져 초점이 BODY 로 떨어졌다. 키보드·마우스 모두 같은 결과여야 한다.
-import { screen } from '@testing-library/react'
+import { act, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { useState } from 'react'
 import { describe, expect, it, vi } from 'vitest'
@@ -15,6 +15,14 @@ const facets: FacetDef[] = [
   { key: 'status', label: '상태', options: [{ value: 'open', label: '열림' }, { value: 'done', label: '완료' }] },
   { key: 'assignee', label: '담당자', options: [{ value: 1, label: '김' }, { value: 2, label: '이' }] },
 ]
+
+/** Radix 의 닫힘 뒤 초점 복귀(언마운트 때 건 setTimeout(0))를 넘긴다 — 그 뒤에 건 타이머 두 번이 돌면 지났다(고정 시간 대기 아님). */
+async function flushRadixFocusReturn() {
+  await act(async () => {
+    await new Promise((r) => setTimeout(r, 0))
+    await new Promise((r) => setTimeout(r, 0))
+  })
+}
 
 /** 값을 실제로 반영하는 더 보기 줄 — 값을 건 항목이 칩으로 나가 「더 보기」 목록에서 빠지는 것까지 본다. */
 function StatefulBar({ facets: list, storageKey }: { facets: FacetDef[]; storageKey?: string }) {
@@ -141,17 +149,61 @@ describe('필터 팝오버 단계 전환 초점', () => {
     expect(document.activeElement).toBe(await screen.findByTestId('quick-filter-more-facet-label'))
   })
 
-  it('더 보기(칩 고정 없음) — 마지막 항목에 값을 걸어도 팝오버가 남고, 돌아오면 「더 보기」 단추로 초점이 간다', async () => {
+  /** 칩 고정 없는 줄에서 「더 보기」의 마지막 항목(담당자)에 값을 건 상태 — 더 보기 목록은 비었고 값 단계가 열려 있다. */
+  async function lastMoreItemFiltered() {
     const user = userEvent.setup()
     renderWithProviders(<StatefulBar facets={facets} />)
     await user.click(screen.getByTestId('quick-filter-more'))
     await user.click(await screen.findByTestId('quick-filter-more-facet-assignee'))
     await user.click(await screen.findByRole('checkbox', { name: /김/ }))
+    return user
+  }
+
+  it('더 보기(칩 고정 없음) — 마지막 항목에 값을 걸어도 팝오버가 남고, 돌아가면 팝오버를 닫고 그 항목의 칩으로 초점이 간다', async () => {
+    const user = await lastMoreItemFiltered()
     // 「담당자」가 칩으로 나가 더 보기 목록이 비어도 값 단계는 그대로 열려 있다(팝오버째 사라지며 초점이 BODY 로 떨어지지 않는다).
     const back = await screen.findByTestId('quick-filter-back')
     expect(document.activeElement).not.toBe(document.body)
     back.focus()
     await user.keyboard('{Enter}')
-    expect(document.activeElement).toBe(screen.getByTestId('quick-filter-more'))
+    // 조작 요소 없이 「모든 필터가 칩으로 보입니다」만 남는 팝오버를 열어 두지 않는다(리뷰 후속 2).
+    await waitFor(() => expect(screen.queryByTestId('quick-filter-back')).not.toBeInTheDocument())
+    expect(screen.queryByText('모든 필터가 칩으로 보입니다')).not.toBeInTheDocument()
+    expect(screen.queryByTestId('quick-filter-more')).not.toBeInTheDocument()
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByTestId('quick-filter-assignee-trigger')))
+  })
+
+  it('더 보기(칩 고정 없음) — 마지막 항목에 값을 건 뒤 Esc 로 닫으면 숨는 「더 보기」 대신 그 항목의 칩으로 초점이 간다(BODY 아님)', async () => {
+    const user = await lastMoreItemFiltered()
+    await user.keyboard('{Escape}')
+    await waitFor(() => expect(screen.queryByTestId('quick-filter-more')).not.toBeInTheDocument())
+    await flushRadixFocusReturn()
+    expect(document.activeElement).toBe(screen.getByTestId('quick-filter-assignee-trigger'))
+  })
+
+  it('더 보기(칩 고정 없음) — 마지막 항목에 값을 건 뒤 Tab 등으로 초점이 팝오버 밖 요소로 나가 닫히면 그 자리를 빼앗지 않는다', async () => {
+    const user = userEvent.setup()
+    renderWithProviders(
+      <>
+        <StatefulBar facets={facets} />
+        <input aria-label="바깥 검색" />
+      </>,
+    )
+    await user.click(screen.getByTestId('quick-filter-more'))
+    await user.click(await screen.findByTestId('quick-filter-more-facet-assignee'))
+    await user.click(await screen.findByRole('checkbox', { name: /김/ }))
+    const outside = screen.getByRole('textbox', { name: '바깥 검색' })
+    // 바깥 입력칸으로 초점이 옮겨지면 Radix 가 바깥 초점으로 보고 팝오버를 닫는다.
+    act(() => outside.focus())
+    await waitFor(() => expect(screen.queryByTestId('quick-filter-more')).not.toBeInTheDocument())
+    await flushRadixFocusReturn()
+    expect(document.activeElement).toBe(outside)
+  })
+
+  it('더 보기(칩 고정 없음) — 그 항목의 값을 풀어 다시 더 보기로 돌아가면 Esc 는 평소처럼 「더 보기」 단추로 돌아온다', async () => {
+    const user = await lastMoreItemFiltered()
+    await user.click(await screen.findByRole('checkbox', { name: /김/ }))
+    await user.keyboard('{Escape}')
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByTestId('quick-filter-more')))
   })
 })

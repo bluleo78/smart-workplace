@@ -4,7 +4,7 @@
 // 걸린 칩은 파란색 + 값 요약(「담당자: 김서준 +1 ×」), × 는 그 칩만 비운다. 덜 쓰는 facet 은 「더 보기 ＋」 안에 있고,
 // 거기서 칩을 고정·숨길 수 있다(화면별 localStorage). controlled(facets/value/onChange) — 검색·그룹·뷰는 호출부가 옆에 조합한다.
 import { ArrowLeft, ChevronDown, Plus, Search, X } from 'lucide-react';
-import { type ReactNode, useState } from 'react';
+import { type ReactNode, type RefObject, useRef, useState } from 'react';
 
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/overlay/popover';
 import { Checkbox } from '@/components/ui/checkbox';
@@ -131,6 +131,7 @@ function QuickChip({
               FILTER_FOCUS_RING,
             )}
             data-testid={`quick-filter-${facet.key}-trigger`}
+            data-quick-chip-trigger={facet.key}
           >
             <QuickChipLabel facet={facet} selected={selected} />
             {!active && <ChevronDown className="size-3.5 text-muted-foreground" aria-hidden />}
@@ -155,8 +156,30 @@ function QuickChip({
   );
 }
 
+/**
+ * 「더 보기」가 닫히며 숨을 때 초점을 옆 칩으로 옮긴다(WP-2883 리뷰 후속).
+ * 왜: 닫힌 렌더에서 「더 보기」 단추가 사라지면 Radix 가 초점을 돌려줄 트리거가 없어 BODY 로 떨어진다 — 닫기 전에 옮겨 둔다.
+ * 대상: 방금 값을 건 facet 의 칩(값을 걸어 칩으로 나간 그 항목), 없으면 줄의 마지막 칩.
+ * 초점이 이미 팝오버 밖으로 나갔으면(바깥 입력칸을 누름·Tab 으로 빠져나감) 사용자가 고른 곳이니 건드리지 않는다(리뷰 지적).
+ */
+function focusBesideMore(bar: HTMLElement | null, content: HTMLElement | null, facetKey: string | null) {
+  const current = document.activeElement;
+  if (current && current !== document.body && !content?.contains(current)) return;
+  const chips = Array.from(bar?.querySelectorAll<HTMLElement>('[data-quick-chip-trigger]') ?? []);
+  (chips.find((el) => el.dataset.quickChipTrigger === facetKey) ?? chips.at(-1))?.focus();
+}
+
 /** 「더 보기 ＋」 — 칩으로 안 보이는 facet 목록(고르면 같은 팝오버 안에서 값 목록으로) + 칩 고정·숨김. */
-function MoreButton({ q, value }: { q: ReturnType<typeof useQuickFilter>; value: Record<string, FacetValue[]> }) {
+function MoreButton({
+  q,
+  value,
+  barRef,
+}: {
+  q: ReturnType<typeof useQuickFilter>;
+  value: Record<string, FacetValue[]>;
+  /** 칩 줄 — 닫히며 숨을 때 초점을 넘길 칩을 여기서 찾는다. */
+  barRef: RefObject<HTMLDivElement | null>;
+}) {
   const [open, setOpen] = useState(false);
   // 고른 facet key — null 이면 facet 목록 단계. Radix 중첩 Popover 를 피해 한 팝오버 안에서 내용만 바꾼다.
   const [activeKey, setActiveKey] = useState<string | null>(null);
@@ -165,18 +188,21 @@ function MoreButton({ q, value }: { q: ReturnType<typeof useQuickFilter>; value:
   // 단계 전환 때 초점을 뒤로 단추/고른 항목 단추로 옮긴다(WP-2883).
   // 훅에는 실제로 보이는 단계의 키를 준다 — 고른 항목이 목록에서 사라져(항목 목록 변경) 값 단계가 닫히는 순간도 전환으로 보게(리뷰 지적).
   const { backRef, containerRef, triggerRef } = usePopoverStepFocus(active?.key ?? null, open);
+  // 팝오버 내용 — 닫을 때 초점이 아직 안에 있는지(Esc·뒤로) 밖으로 나갔는지 가른다.
+  const contentRef = useRef<HTMLDivElement | null>(null);
   // 칩 고정이 없는 줄에서 「더 보기」의 마지막 항목에 값을 걸면 그 항목이 칩으로 나가 더 보기 목록이 빈다 — 열려 있는 동안은
   // 팝오버를 남겨 두어 초점이 함께 사라지지 않게 하고, 닫혀 있을 때만 숨긴다(WP-2883 리뷰).
-  if (!open && q.more.length === 0 && !q.customizable) return null;
+  const hidesWhenClosed = q.more.length === 0 && !q.customizable;
+  // 팝오버 닫기 — 닫히면 숨을 단추라면 Esc·바깥 클릭·뒤로 어느 길이든 먼저 초점을 옆 칩으로 옮긴다(WP-2883 리뷰 후속).
+  const close = () => {
+    if (hidesWhenClosed) focusBesideMore(barRef.current, contentRef.current, activeKey);
+    setOpen(false);
+    setActiveKey(null);
+  };
+  if (!open && hidesWhenClosed) return null;
 
   return (
-    <Popover
-      open={open}
-      onOpenChange={(next) => {
-        setOpen(next);
-        if (!next) setActiveKey(null);
-      }}
-    >
+    <Popover open={open} onOpenChange={(next) => (next ? setOpen(true) : close())}>
       <PopoverTrigger asChild>
         <button
           ref={triggerRef}
@@ -191,7 +217,7 @@ function MoreButton({ q, value }: { q: ReturnType<typeof useQuickFilter>; value:
           <Plus className="size-3.5" aria-hidden />
         </button>
       </PopoverTrigger>
-      <PopoverContent className="w-64 p-2" align="start" aria-label="필터 항목 선택">
+      <PopoverContent ref={contentRef} className="w-64 p-2" align="start" aria-label="필터 항목 선택">
         {/* 단계 내용을 감싸는 초점 이동 기준 상자(WP-2883) — 클래스 없이 화면 모양은 그대로. */}
         <div ref={containerRef}>
           {active ? (
@@ -203,7 +229,8 @@ function MoreButton({ q, value }: { q: ReturnType<typeof useQuickFilter>; value:
                   'mb-1 inline-flex items-center gap-1 rounded-sm text-xs text-muted-foreground hover:text-foreground',
                   FILTER_FOCUS_RING,
                 )}
-                onClick={() => setActiveKey(null)}
+                // 돌아갈 항목도 칩 고정도 없으면 「모든 필터가 칩으로 보입니다」만 남은 빈 팝오버가 되니 닫는다(WP-2883 리뷰 후속).
+                onClick={() => (hidesWhenClosed ? close() : setActiveKey(null))}
                 data-testid="quick-filter-back"
               >
                 <ArrowLeft className="size-3" aria-hidden />
@@ -280,8 +307,9 @@ export function QuickFilterBar({
   const [openKey, setOpenKey] = useState<string | null>(null);
   const q = useQuickFilter(input, openKey);
   const { value } = input;
+  const barRef = useRef<HTMLDivElement | null>(null);
   return (
-    <div className="flex flex-wrap items-center gap-1.5" data-testid="quick-filter-bar">
+    <div ref={barRef} className="flex flex-wrap items-center gap-1.5" data-testid="quick-filter-bar">
       {q.chips.map((f) => (
         <QuickChip
           key={f.key}
@@ -294,7 +322,7 @@ export function QuickFilterBar({
       ))}
       {/* 「더 보기」·trailing 은 한 덩어리 — 고를 facet 도 고정 메뉴도 없으면(내 작업처럼 칩이 전부) 「더 보기」는 닫혀 있을 때 스스로 숨는다(MoreButton). */}
       <div className="flex shrink-0 items-center gap-1.5">
-        <MoreButton q={q} value={value} />
+        <MoreButton q={q} value={value} barRef={barRef} />
         {trailing}
       </div>
     </div>
