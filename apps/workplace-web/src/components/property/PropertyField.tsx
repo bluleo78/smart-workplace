@@ -27,14 +27,22 @@ export function PropertyField({
 }) {
   const autoId = useId();
   const headingId = labelId ?? `${autoId}-label`;
+  const labelEl = (
+    <span id={headingId} className={labelHidden ? 'sr-only' : 'text-xs font-medium text-muted-foreground'}>
+      {label}
+    </span>
+  );
   return (
     <div data-testid={testId} role="group" aria-labelledby={headingId}>
-      <div className="mb-1 flex min-h-6 items-center justify-between gap-2">
-        <span id={headingId} className={labelHidden ? 'sr-only' : 'text-xs font-medium text-muted-foreground'}>
-          {label}
-        </span>
-        {action}
-      </div>
+      {labelHidden && !action ? (
+        // 라벨을 숨기고 보조 동작도 없으면 라벨 줄(mb-1·min-h-6)을 그리지 않는다 — 빈 띠가 남지 않게 접근 이름만 둔다.
+        labelEl
+      ) : (
+        <div className="mb-1 flex min-h-6 items-center justify-between gap-2">
+          {labelEl}
+          {action}
+        </div>
+      )}
       {children}
     </div>
   );

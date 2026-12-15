@@ -56,6 +56,7 @@ export function MobileSheetShell({
   headerAction,
   autoFocus = false,
   restoreFocusForKeyboardOnly = false,
+  onEscapeKeyDown,
   children,
 }: {
   open: boolean;
@@ -72,6 +73,8 @@ export function MobileSheetShell({
   autoFocus?: boolean;
   /** 닫힘 포커스 복원을 키보드 사용자에게만 한다 — 연 요소가 툴팁 트리거라 터치 복원이 툴팁을 남기는 경우(WikiPresence). 기본(false)은 입력 수단과 무관하게 복원. */
   restoreFocusForKeyboardOnly?: boolean;
+  /** Esc 로 닫히기 전에 부른다 — preventDefault 하면 시트를 닫지 않는다(예: 편집 칸의 Esc 는 편집만 취소하게). */
+  onEscapeKeyDown?: (event: globalThis.KeyboardEvent) => void;
   children: ReactNode;
 }) {
   // 시트 컨텐츠 DOM — autoFocus 가 아닐 때 열림 초점을 여기로 옮긴다(SheetContent 는 ref 를 props 로 그대로 내려보낸다).
@@ -112,6 +115,7 @@ export function MobileSheetShell({
         onKeyDown={onKeyDown}
         onCloseAutoFocus={focusRestore.onCloseAutoFocus}
         onOpenAutoFocus={focusRestore.onOpenAutoFocus}
+        onEscapeKeyDown={onEscapeKeyDown}
       >
         {/* 입력 칸 autoFocus 가 초점을 옮기기 전에 연 요소를 잡는다(ui/DialogContent 와 같다). */}
         <DialogOpenerProbe onMount={focusRestore.captureOpener} />

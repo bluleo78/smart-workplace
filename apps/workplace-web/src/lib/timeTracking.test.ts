@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import {
+  effectiveEstimate,
   formatMinutes,
   formatMinutesShort,
   overflowAwarePercent,
@@ -72,5 +73,16 @@ describe('timeSummaryText', () => {
     expect(timeSummaryText(90, 0)).toBe('1h 30m');
     expect(timeSummaryText(0, null)).toBeNull();
     expect(timeSummaryText(0, 0)).toBeNull();
+  });
+});
+
+// WP-2835 — 예상 0 이하는 예상 없음과 같다(요약·예상 칸·하위 포함 줄·모바일 칩이 함께 쓴다).
+describe('effectiveEstimate', () => {
+  it('양수는 그대로, 0·음수·null·undefined 는 null', () => {
+    expect(effectiveEstimate(90)).toBe(90);
+    expect(effectiveEstimate(0)).toBeNull();
+    expect(effectiveEstimate(-5)).toBeNull();
+    expect(effectiveEstimate(null)).toBeNull();
+    expect(effectiveEstimate(undefined)).toBeNull();
   });
 });

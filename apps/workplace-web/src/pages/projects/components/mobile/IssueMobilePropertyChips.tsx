@@ -14,7 +14,7 @@ import { MobileSheetShell } from '@/components/mobile/MobileSheetShell';
 import { useIssueRecurrence } from '@/hooks/queries/useIssueRecurrence';
 import { aiHandoffLabel, recurrencePausedText } from '@/lib/issueRecurrence';
 import { parentTitleLabel } from '@/lib/parentRef';
-import { formatMinutesShort } from '@/lib/timeTracking';
+import { effectiveEstimate, formatMinutesShort } from '@/lib/timeTracking';
 import { cn } from '@/lib/utils';
 
 import { IssueStatusIcon } from '../../../../components/issues/IssueStatusIcon';
@@ -292,11 +292,17 @@ export function IssueMobilePropertyChips({
 // 시트 본문은 데스크톱 레일과 같은 「시간」 절(예상 고치기·+ 기록·전체 보기). 예상 고치기는 일정 칸과 같은 권한(canEditWorkflow)이라 칩의 disabled 와 별개로 절이 판정한다.
 function TimePropChip({ projectKey, detail, canLog }: { projectKey: string; detail: IssueDetailResponse; canLog: boolean }) {
   const [open, setOpen] = useState(false);
+  // 시트 안 「시간」 절이 등록하는 「편집 중 예상 저장」 — 시트를 닫기 전에 불러 입력을 잃지 않게 한다(닫히면 입력이 언마운트되어 blur 가 안 돈다).
+  const flushEstimateRef = useRef<(() => void) | null>(null);
+  /** 시트 닫기의 단일 경로 — 편집 중인 예상을 먼저 저장(유효·변경 시)한 뒤 닫는다. */
+  const closeSheet = () => {
+    flushEstimateRef.current?.();
+    setOpen(false);
+  };
   const { summary } = detail;
   const spent = summary.spentMinutes ?? 0;
   // 예상 0 은 예상 없음과 같다(데스크톱 timeSummaryText 와 같은 규칙) — 「0m / 0m」 로 보이지 않게.
-  const rawEstimate = summary.estimateMinutes ?? null;
-  const estimate = rawEstimate != null && rawEstimate > 0 ? rawEstimate : null;
+  const estimate = effectiveEstimate(summary.estimateMinutes);
   // 칩에 그리는 값 글자 — 접근 이름에도 같은 문자열을 붙인다(WP-853).
   const valueText = [spent > 0 ? formatMinutesShort(spent) : null, estimate != null ? formatMinutesShort(estimate) : null];
   const text = estimate != null ? `${valueText[0] ?? '0m'} / ${valueText[1]}` : valueText[0];
@@ -312,7 +318,14 @@ function TimePropChip({ projectKey, detail, canLog }: { projectKey: string; deta
         <Clock className="size-4 shrink-0" aria-hidden />
         <span className="max-w-40 truncate">{text ? `시간 ${text}` : '시간'}</span>
       </button>
-      <MobileSheetShell open={open} onClose={() => setOpen(false)} title="시간" description="예상·쓴·남은 시간과 작업 기록입니다." testId="issue-time-sheet">
+      <MobileSheetShell
+        open={open}
+        onClose={closeSheet}
+        // 예상 편집 중 Esc 는 편집만 취소한다 — 시트까지 닫히면 닫기 경로가 편집 값을 저장해 버린다(데스크톱 팝오버와 같은 규칙)
+        onEscapeKeyDown={(e) => {
+          if (e.target instanceof HTMLInputElement) e.preventDefault();
+        }}
+        title="시간" description="예상·쓴·남은 시간과 작업 기록입니다." testId="issue-time-sheet">
         <div className="min-h-0 flex-1 overflow-y-auto px-4 pb-4">
           {open && (
             <IssueTimeSection
@@ -322,6 +335,7 @@ function TimePropChip({ projectKey, detail, canLog }: { projectKey: string; deta
               canEdit={detail.viewerCanEditWorkflow ?? false}
               canLog={canLog}
               inline
+              flushRef={flushEstimateRef}
             />
           )}
         </div>

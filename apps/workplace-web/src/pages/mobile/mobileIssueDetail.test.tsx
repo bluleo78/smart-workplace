@@ -170,6 +170,41 @@ describe('속성 칩 — 문구·조건부 렌더', () => {
       expect(within(sheet).getByTestId('issue-time-log')).toBeInTheDocument()
     })
 
+    // WP-2835 리뷰 후속 — 시트를 닫으면 입력이 언마운트되어 blur 가 안 돈다. 닫기 전에 편집 중인 예상을 저장해야 한다.
+    test('시트에서 예상을 고치던 중 시트 바깥을 눌러 닫아도 유효한 값을 저장한다', async () => {
+      const { patches } = await open({
+        over: { estimateMinutes: 240, spentMinutes: 60, remainingMinutes: 180 },
+        detailOver: { viewerCanEditWorkflow: true },
+        extra: worklogs,
+      })
+      fireEvent.click(screen.getByTestId('mobile-prop-time'))
+      const sheet = await screen.findByTestId('issue-time-sheet')
+      fireEvent.click(within(sheet).getByRole('button', { name: /예상 시간 고치기/ }))
+      fireEvent.change(within(sheet).getByRole('textbox', { name: '예상 시간' }), { target: { value: '6h' } })
+      // 시트 바깥(오버레이) 누름 — Radix 는 pointerdown 으로 닫는다.
+      fireEvent.pointerDown(document.body)
+      await waitFor(() => expect(screen.queryByTestId('issue-time-sheet')).not.toBeInTheDocument())
+      await waitFor(() => expect(patches()).toEqual([expect.objectContaining({ body: expect.objectContaining({ estimateMinutes: 360 }) })]))
+    })
+
+    test('시트에서 예상 편집 중 Esc 는 편집만 취소하고 시트는 열린 채 저장하지 않는다', async () => {
+      const { patches } = await open({
+        over: { estimateMinutes: 240, spentMinutes: 60, remainingMinutes: 180 },
+        detailOver: { viewerCanEditWorkflow: true },
+        extra: worklogs,
+      })
+      fireEvent.click(screen.getByTestId('mobile-prop-time'))
+      const sheet = await screen.findByTestId('issue-time-sheet')
+      fireEvent.click(within(sheet).getByRole('button', { name: /예상 시간 고치기/ }))
+      const input = within(sheet).getByRole('textbox', { name: '예상 시간' })
+      fireEvent.change(input, { target: { value: '6h' } })
+      fireEvent.keyDown(input, { key: 'Escape' })
+      await waitFor(() => expect(within(sheet).queryByRole('textbox', { name: '예상 시간' })).not.toBeInTheDocument())
+      expect(screen.getByTestId('issue-time-sheet')).toBeInTheDocument()
+      await settleAbsence()
+      expect(patches()).toEqual([])
+    })
+
     test('기록 권한이 없으면 시트에 「+ 기록」 이 없다', async () => {
       await open({ over: { estimateMinutes: 480 }, detailOver: { viewerCanLogTime: false }, extra: worklogs })
       fireEvent.click(screen.getByTestId('mobile-prop-time'))
