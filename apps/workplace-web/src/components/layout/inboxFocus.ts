@@ -4,7 +4,7 @@
 /** 알림 목록 스크롤 영역(tabpanel)의 testid — 포커스 대상 탐색과 영역 속성에 같이 쓴다. */
 export const INBOX_SCROLL_TESTID = 'inbox-scroll-area'
 
-/** 초점 링을 강제로 그리는 표지 속성 — focusInboxList({ ring: true }) 가 달고 blur 때 뗀다(WP-2876). */
+/** 초점 링을 강제로 그리는 표지 속성 — focusInboxList·focusInboxArea({ ring: true }) 가 달고 blur 때 뗀다(WP-2876). */
 export const INBOX_FOCUS_RING_ATTR = 'data-focus-ring'
 
 /**
@@ -25,8 +25,18 @@ export const INBOX_SCROLL_FOCUS_RING_CLASS =
 export function focusInboxList(opts: { ring?: boolean } = {}): void {
   const el = document.querySelector<HTMLElement>(`[data-testid="${INBOX_SCROLL_TESTID}"]`)
   if (!el) return
+  focusInboxArea(el, opts)
+}
+
+/**
+ * 이미 손에 쥔 목록 영역에 초점을 두고, 필요하면 초점 링 표지를 단다(WP-2878).
+ * 왜 따로 뺐나: 보관함 「되돌리기」 복구는 InboxList 가 영역 요소를 직접 갖고 있어 문서 탐색 없이 같은 규칙(초점 + 표지 + blur 때 해제)을 써야 한다.
+ * focusInboxList 는 문서에서 영역을 찾아 이 함수를 부른다 — 규칙은 그대로다.
+ */
+export function focusInboxArea(el: HTMLElement, opts: { ring?: boolean } = {}): void {
   el.focus({ preventScroll: true })
-  // 키보드로 옮겨 온 초점이면 링 표지를 단다 — 프로그램 focus() 는 브라우저가 :focus-visible 로 치지 않아 링이 안 그려지기 때문이다(WP-2876).
+  // 키보드로 옮겨 온 초점이면 링 표지를 단다(WP-2876) — 브라우저는 마지막 입력이 키보드면 프로그램 focus() 도 :focus-visible 로 치지만(WP-2878 실측:
+  // Chromium·Firefox·WebKit), 마우스로 초점을 둔 단추를 Enter 로 누른 경우처럼 키보드로 치지 않는 때가 있어 표지로 확실히 그린다.
   // 초점이 실제로 옮겨졌을 때만 단다 — 숨은 영역처럼 focus() 가 먹지 않으면 blur 도 오지 않아 초점 없는 영역에 링이 남는다.
   // 이미 표지가 있으면 리스너를 다시 달지 않는다(앞서 단 리스너가 blur 때 뗀다).
   if (!opts.ring || document.activeElement !== el || el.hasAttribute(INBOX_FOCUS_RING_ATTR)) return

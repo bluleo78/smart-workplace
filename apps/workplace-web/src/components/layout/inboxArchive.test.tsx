@@ -1,14 +1,17 @@
 // 알림 창 「알림 | 보관함」 전환·보관함 목록·줄 되돌리기(WP-1690), 빈 상태 CTA·조회 실패 표시(WP-1848) — 화면 컴포넌트 테스트.
 // InboxList 만 renderScreen 으로 띄우고(Popover 없이), MSW 로 알림·보관함·되돌리기 API 를 모킹한다.
-import { screen, waitFor, within } from '@testing-library/react'
+import type { QueryClient } from '@tanstack/react-query'
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { http, HttpResponse } from 'msw'
 import { useState } from 'react'
 import { describe, expect, test, vi } from 'vitest'
 
 import { InboxList, type InboxView, InboxViewTabs } from '@/components/layout/InboxList'
+import { notificationKeys } from '@/hooks/queries/notificationKeys'
 import { controlIntersection } from '@/test/kits/layout'
 import { InboxHarness, inboxSupportHandlers, notif, renderInbox } from '@/test/kits/notifications/inboxTestKit'
 import { gate } from '@/test/loadErrorRetry'
+import { server } from '@/test/msw/server'
 import { renderScreen } from '@/test/renderScreen'
 
 /**
@@ -118,6 +121,72 @@ describe('알림 창 보관함 전환', () => {
     // 패널을 떠나도 복구가 tabindex 를 바꿔 두지 않는다 — 패널의 Tab 정지점 규칙(WP-1843) 그대로.
     screen.getByTestId('inbox-tab-archive').focus()
     expect(panel).toHaveAttribute('tabindex', '-1')
+  })
+
+  // 키보드(Enter 의 click — detail 0)로 되돌리면 복구된 영역에 초점 링 표지가 달리고, 마우스면 없다(WP-2878).
+  test('하나뿐인 행을 키보드로 되돌리면 영역에 초점 링 표지가 달리고, 다른 곳으로 옮기면 떨어진다 (WP-2878)', async () => {
+    const { user } = renderInbox({ archived: [notif({ id: 5 })] })
+    await user.click(await screen.findByTestId('inbox-tab-archive'))
+    const btn = await screen.findByTestId('inbox-unarchive')
+    const panel = screen.getByRole('tabpanel')
+    // 실제 키보드처럼 단추에 초점이 있어야, 행이 빠질 때 초점을 잃어 복구가 돈다.
+    btn.focus()
+    fireEvent.click(btn, { detail: 0 })
+    await waitFor(() => expect(document.activeElement).toBe(panel))
+    expect(panel).toHaveAttribute('data-focus-ring')
+    screen.getByTestId('inbox-tab-archive').focus()
+    expect(panel).not.toHaveAttribute('data-focus-ring')
+  })
+
+  test('하나뿐인 행을 마우스로 되돌리면 영역에 초점은 가되 초점 링 표지는 없다 (WP-2878)', async () => {
+    const { user } = renderInbox({ archived: [notif({ id: 5 })] })
+    await user.click(await screen.findByTestId('inbox-tab-archive'))
+    const btn = await screen.findByTestId('inbox-unarchive')
+    const panel = screen.getByRole('tabpanel')
+    // jsdom 은 :focus-visible 을 구분하지 못해 마우스 초점(거짓)을 흉내 낸다.
+    const original = Element.prototype.matches
+    vi.spyOn(btn, 'matches').mockImplementation((s: string) =>
+      s === ':focus-visible' ? false : original.call(btn, s),
+    )
+    await user.click(btn)
+    await waitFor(() => expect(document.activeElement).toBe(panel))
+    expect(panel).not.toHaveAttribute('data-focus-ring')
+  })
+
+  /** 보관함이 다른 까닭(다른 탭에서 되돌림)으로 비면 영역으로 초점이 복구되되 링 표지는 없어야 한다(WP-2878 리뷰). */
+  async function expectNoRingAfterExternalEmpty(queryClient: QueryClient, panel: HTMLElement) {
+    server.use(http.get('/api/v1/notifications/archived', () => HttpResponse.json([])))
+    await act(() => queryClient.invalidateQueries({ queryKey: notificationKeys.archived() }))
+    await waitFor(() => expect(document.activeElement).toBe(panel))
+    expect(panel).not.toHaveAttribute('data-focus-ring')
+  }
+
+  // 키보드 표지는 그 되돌리기의 복구에만 쓴다(WP-2878 리뷰) — 남은 표지가 나중에 다른 까닭으로 목록이 빌 때 링을 그리지 않게.
+  test('키보드로 앞 행을 되돌린 뒤 남은 행이 다시 받기로 빠지면 영역에 초점 링 표지가 없다 (WP-2878)', async () => {
+    const { user, queryClient } = renderInbox({ archived: [notif({ id: 5 }), notif({ id: 6 })] })
+    await user.click(await screen.findByTestId('inbox-tab-archive'))
+    await waitFor(() => expect(screen.getAllByTestId('inbox-unarchive')).toHaveLength(2))
+    const btn = screen.getAllByTestId('inbox-unarchive')[0]
+    btn.focus()
+    fireEvent.click(btn, { detail: 0 })
+    // 앞 행이 빠지고 초점은 남은 행으로 간다(행 복구 — 영역 복구가 아니다).
+    await waitFor(() => expect(screen.getAllByTestId('inbox-item')).toHaveLength(1))
+    const panel = screen.getByRole('tabpanel')
+    await waitFor(() => expect(panel.contains(document.activeElement)).toBe(true))
+    expect(document.activeElement).not.toBe(panel)
+    // 남은 행이 다른 까닭(다른 탭에서 되돌림)으로 빠진다 — 키보드 되돌리기가 아니므로 링 표지가 없어야 한다.
+    await expectNoRingAfterExternalEmpty(queryClient, panel)
+  })
+
+  test('키보드 되돌리기가 실패한 뒤 그 행이 다시 받기로 빠지면 영역에 초점 링 표지가 없다 (WP-2878)', async () => {
+    const { user, queryClient } = renderInbox({ archived: [notif({ id: 5 })], unarchiveFails: true })
+    await user.click(await screen.findByTestId('inbox-tab-archive'))
+    const btn = await screen.findByTestId('inbox-unarchive')
+    btn.focus()
+    fireEvent.click(btn, { detail: 0 })
+    expect(await screen.findByText('되돌리지 못했습니다')).toBeInTheDocument()
+    const panel = screen.getByRole('tabpanel')
+    await expectNoRingAfterExternalEmpty(queryClient, panel)
   })
 
   // 모바일 모양(탭이 InboxList 밖)에서도 같은 결과 — 복구 훅과 InboxViewTabs 의 효과 순서가 바뀌어도 패널에 남는다.
