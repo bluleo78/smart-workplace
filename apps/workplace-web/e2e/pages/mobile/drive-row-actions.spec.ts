@@ -127,6 +127,26 @@ test.describe('모바일 드라이브 행 액션', () => {
     }).toPass()
   })
 
+  // WP-2873: 머리 줄 높이는 20px 였다 — 글자까지 누를 수 있는 눌림 박스는 24px(WCAG 2.2 최소) 이상이어야 한다.
+  test('선택 모드 머리 — 「전체선택」 줄 눌림 박스가 24px 이상이고 글자를 눌러도 전체가 선택된다', { tag: ['@layout', '@input'] }, async ({ authenticatedPage: page }) => {
+    await stubDrive(page)
+    await page.goto(`/drive/spaces/${SPACE_ID}`)
+    await longPress(page, page.getByTestId('drive-row-file-70'))
+    const label = page.locator('label:has([data-testid="select-all"])')
+    await expect(label).toBeVisible()
+    // 단발 측정은 레이아웃이 그려지는 찰나를 못 기다린다 — 저장소 관례대로 toPass 재시도로 잰다(WP-2737).
+    await expect(async () => {
+      const box = await measureBox(label, '전체선택 눌림 박스')
+      expect(box.height).toBeGreaterThanOrEqual(24)
+    }).toPass()
+    // 글자만 눌러도 전체선택(체크박스+글자, aria-hidden span) — 터치 타깃 이슈니 실제 모바일 입력 경로(tap)로 확인하고
+    // 체크박스 좌표는 피한다.
+    await label.getByText('전체선택').tap()
+    await expect(page.getByTestId('select-all')).toBeChecked()
+    await expect(page.getByTestId('select-file-70')).toBeChecked()
+    await expect(page.getByTestId('select-folder-10')).toBeChecked()
+  })
+
   test('채널 파일 드로워에서도 ⋮ 시트와 선택 모드 하단 바가 화면 안에 보인다', { tag: '@layout' }, async ({ authenticatedPage: page }) => {
     const CH_SPACE = 8800
     await stubChannelMessages(page)
