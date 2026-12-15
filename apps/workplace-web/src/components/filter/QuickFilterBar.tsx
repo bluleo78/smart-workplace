@@ -160,11 +160,17 @@ function QuickChip({
  * 「더 보기」가 닫히며 숨을 때 초점을 옆 칩으로 옮긴다(WP-2883 리뷰 후속).
  * 왜: 닫힌 렌더에서 「더 보기」 단추가 사라지면 Radix 가 초점을 돌려줄 트리거가 없어 BODY 로 떨어진다 — 닫기 전에 옮겨 둔다.
  * 대상: 방금 값을 건 facet 의 칩(값을 걸어 칩으로 나간 그 항목), 없으면 줄의 마지막 칩.
+ * 「더 보기」 단추(trigger)로 다시 눌러 닫을 때도 초점이 트리거에 있다 — 이것도 팝오버 「안」으로 본다(WP-2889: 숨는 단추라 그대로 두면 BODY 로 떨어진다).
  * 초점이 이미 팝오버 밖으로 나갔으면(바깥 입력칸을 누름·Tab 으로 빠져나감) 사용자가 고른 곳이니 건드리지 않는다(리뷰 지적).
  */
-function focusBesideMore(bar: HTMLElement | null, content: HTMLElement | null, facetKey: string | null) {
+function focusBesideMore(
+  bar: HTMLElement | null,
+  content: HTMLElement | null,
+  trigger: HTMLElement | null,
+  facetKey: string | null,
+) {
   const current = document.activeElement;
-  if (current && current !== document.body && !content?.contains(current)) return;
+  if (current && current !== document.body && current !== trigger && !content?.contains(current)) return;
   const chips = Array.from(bar?.querySelectorAll<HTMLElement>('[data-quick-chip-trigger]') ?? []);
   (chips.find((el) => el.dataset.quickChipTrigger === facetKey) ?? chips.at(-1))?.focus();
 }
@@ -187,7 +193,7 @@ function MoreButton({
   const active = [...q.chips, ...q.more].find((f) => f.key === activeKey) ?? null;
   // 단계 전환 때 초점을 뒤로 단추/고른 항목 단추로 옮긴다(WP-2883).
   // 훅에는 실제로 보이는 단계의 키를 준다 — 고른 항목이 목록에서 사라져(항목 목록 변경) 값 단계가 닫히는 순간도 전환으로 보게(리뷰 지적).
-  const { backRef, containerRef, triggerRef } = usePopoverStepFocus(active?.key ?? null, open);
+  const { backRef, containerRef, triggerRef, itemRef } = usePopoverStepFocus(active?.key ?? null, open);
   // 팝오버 내용 — 닫을 때 초점이 아직 안에 있는지(Esc·뒤로) 밖으로 나갔는지 가른다.
   const contentRef = useRef<HTMLDivElement | null>(null);
   // 칩 고정이 없는 줄에서 「더 보기」의 마지막 항목에 값을 걸면 그 항목이 칩으로 나가 더 보기 목록이 빈다 — 열려 있는 동안은
@@ -195,7 +201,7 @@ function MoreButton({
   const hidesWhenClosed = q.more.length === 0 && !q.customizable;
   // 팝오버 닫기 — 닫히면 숨을 단추라면 Esc·바깥 클릭·뒤로 어느 길이든 먼저 초점을 옆 칩으로 옮긴다(WP-2883 리뷰 후속).
   const close = () => {
-    if (hidesWhenClosed) focusBesideMore(barRef.current, contentRef.current, activeKey);
+    if (hidesWhenClosed) focusBesideMore(barRef.current, contentRef.current, triggerRef.current, activeKey);
     setOpen(false);
     setActiveKey(null);
   };
@@ -279,6 +285,7 @@ function MoreButton({
                       )}
                       data-testid={`quick-filter-more-facet-${f.key}`}
                       data-facet-key={f.key}
+                      ref={itemRef}
                       onClick={() => setActiveKey(f.key)}
                     >
                       {f.label}

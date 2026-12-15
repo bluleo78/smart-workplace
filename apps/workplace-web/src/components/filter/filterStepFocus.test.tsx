@@ -2,7 +2,7 @@
 // 배경: 항목을 고르거나 뒤로 가면 눌린 단추가 사라져 초점이 BODY 로 떨어졌다. 키보드·마우스 모두 같은 결과여야 한다.
 import { act, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { useState } from 'react'
+import { type RefObject, useEffect, useState } from 'react'
 import { describe, expect, it, vi } from 'vitest'
 
 import { renderWithProviders } from '@/test/renderWithProviders'
@@ -30,7 +30,108 @@ function StatefulBar({ facets: list, storageKey }: { facets: FacetDef[]; storage
   return <QuickFilterBar facets={list} value={v} onChange={setV} defaultChips={['status']} storageKey={storageKey} />
 }
 
+const three: FacetDef[] = [
+  ...facets,
+  { key: 'reporter', label: '보고자', options: [{ value: 1, label: '박' }, { value: 2, label: '최' }] },
+]
+
+/** 값 반영이 늦는 줄 — onChange 를 바로 반영하지 않고 두었다가 commitRef.current() 로 반영한다(URL 갱신 지연 흉내, WP-2889). */
+function DeferredBar({
+  commitRef,
+  setRef,
+}: {
+  commitRef: RefObject<() => void>
+  /** 선택 — 값을 곧바로 바꾸는 통로(값 단계를 거치지 않고 항목이 사라지게 하는 테스트용). */
+  setRef?: RefObject<(v: Record<string, (string | number)[]>) => void>
+}) {
+  const [v, setV] = useState<Record<string, (string | number)[]>>({})
+  const [pending, setPending] = useState<Record<string, (string | number)[]> | null>(null)
+  // 렌더 중 ref 를 쓰지 않도록 효과에서 연결한다.
+  useEffect(() => {
+    if (setRef) setRef.current = setV
+    commitRef.current = () => {
+      if (pending) setV(pending)
+      setPending(null)
+    }
+  }, [setRef, commitRef, pending])
+  return <QuickFilterBar facets={three} value={v} onChange={setPending} defaultChips={['status']} />
+}
+
+/** 더 보기 → 담당자 → 「김」 체크박스에 Space(반영 대기) 까지 진행한다. */
+async function pickAssigneeDeferred() {
+  const user = userEvent.setup()
+  const commitRef: RefObject<() => void> = { current: () => {} }
+  renderWithProviders(
+    <>
+      <DeferredBar commitRef={commitRef} />
+      <input data-testid="outside" />
+    </>,
+  )
+  await user.click(screen.getByTestId('quick-filter-more'))
+  await user.click(await screen.findByTestId('quick-filter-more-facet-assignee'))
+  const box = await screen.findByRole('checkbox', { name: /김/ })
+  act(() => box.focus())
+  await user.keyboard(' ')
+  return { user, commitRef }
+}
+
 describe('필터 팝오버 단계 전환 초점', () => {
+  it('더 보기 — 값 반영이 늦어 뒤로 간 뒤 초점 항목이 칩으로 빠지면 남은 항목으로 초점이 간다 (WP-2889)', async () => {
+    const { user, commitRef } = await pickAssigneeDeferred()
+    act(() => screen.getByTestId('quick-filter-back').focus())
+    await user.keyboard('{Enter}')
+    expect(document.activeElement).toBe(await screen.findByTestId('quick-filter-more-facet-assignee'))
+    act(() => commitRef.current())
+    await waitFor(() => expect(screen.queryByTestId('quick-filter-more-facet-assignee')).not.toBeInTheDocument())
+    expect(document.activeElement).toBe(screen.getByTestId('quick-filter-more-facet-reporter'))
+  })
+
+  it('더 보기 — 반영 전에 바깥 입력칸으로 초점을 옮겼다면 반영돼도 빼앗지 않는다 (WP-2889)', async () => {
+    const { user, commitRef } = await pickAssigneeDeferred()
+    act(() => screen.getByTestId('quick-filter-back').focus())
+    await user.keyboard('{Enter}')
+    await screen.findByTestId('quick-filter-more-facet-assignee')
+    const outside = screen.getByTestId('outside')
+    act(() => outside.focus())
+    act(() => commitRef.current())
+    expect(document.activeElement).toBe(outside)
+  })
+
+  it('더 보기 — 뒤로 간 뒤 초점을 BODY 로 내려놓았다면(항목은 그대로 붙어 있음) 반영돼도 초점을 옮기지 않는다 (WP-2889)', async () => {
+    const { user, commitRef } = await pickAssigneeDeferred()
+    act(() => screen.getByTestId('quick-filter-back').focus())
+    await user.keyboard('{Enter}')
+    const item = await screen.findByTestId('quick-filter-more-facet-assignee')
+    expect(document.activeElement).toBe(item)
+    // 사용자가 일부러 초점을 내려놓음 — 요소는 아직 붙어 있다.
+    act(() => (document.activeElement as HTMLElement).blur())
+    expect(document.activeElement).toBe(document.body)
+    act(() => commitRef.current())
+    await waitFor(() => expect(screen.queryByTestId('quick-filter-more-facet-assignee')).not.toBeInTheDocument())
+    expect(document.activeElement).toBe(document.body)
+  })
+
+  it('더 보기 — 항목 목록에서 초점을 둔 항목이 값 단계 없이 늦게 빠져도 남은 항목으로 초점이 간다 (WP-2889)', async () => {
+    const user = userEvent.setup()
+    const commitRef: RefObject<() => void> = { current: () => {} }
+    const setRef: RefObject<(v: Record<string, (string | number)[]>) => void> = { current: () => {} }
+    renderWithProviders(<DeferredBar commitRef={commitRef} setRef={setRef} />)
+    await user.click(screen.getByTestId('quick-filter-more'))
+    const item = await screen.findByTestId('quick-filter-more-facet-assignee')
+    act(() => item.focus())
+    act(() => setRef.current({ assignee: [1] }))
+    await waitFor(() => expect(screen.queryByTestId('quick-filter-more-facet-assignee')).not.toBeInTheDocument())
+    expect(document.activeElement).toBe(screen.getByTestId('quick-filter-more-facet-reporter'))
+  })
+
+  it('더 보기 — 값 단계에서 반영돼도 뒤로 단추 초점을 그대로 둔다 (WP-2889)', async () => {
+    const { commitRef } = await pickAssigneeDeferred()
+    const back = screen.getByTestId('quick-filter-back')
+    act(() => back.focus())
+    act(() => commitRef.current())
+    expect(document.activeElement).toBe(await screen.findByTestId('quick-filter-back'))
+  })
+
   it('AddFilterButton — 항목을 고르면 초점이 뒤로 단추로 간다', async () => {
     const user = userEvent.setup()
     renderWithProviders(<AddFilterButton facets={facets} value={{}} onToggle={vi.fn()} />)
@@ -198,6 +299,46 @@ describe('필터 팝오버 단계 전환 초점', () => {
     await waitFor(() => expect(screen.queryByTestId('quick-filter-more')).not.toBeInTheDocument())
     await flushRadixFocusReturn()
     expect(document.activeElement).toBe(outside)
+  })
+
+  it('더 보기(칩 고정 없음) — 마지막 항목에 값을 건 뒤 「더 보기」 단추를 다시 눌러 닫으면 초점이 그 칩으로 간다 (WP-2889)', async () => {
+    const user = await lastMoreItemFiltered()
+    // 팝오버가 열린 채 초점이 트리거(「더 보기」 단추)에 있는 상태 — 단추로 닫으면 숨는 단추라 초점이 BODY 로 떨어지던 경로.
+    act(() => screen.getByTestId('quick-filter-more').focus())
+    await user.keyboard('{Enter}')
+    await waitFor(() => expect(screen.queryByTestId('quick-filter-more')).not.toBeInTheDocument())
+    await flushRadixFocusReturn()
+    expect(document.activeElement).toBe(screen.getByTestId('quick-filter-assignee-trigger'))
+  })
+
+  it('더 보기 — 칩 고정이 있는 줄에서 단추로 닫으면 단추에 초점이 남는다 (WP-2889)', async () => {
+    const user = userEvent.setup()
+    renderWithProviders(<StatefulBar facets={facets} storageKey="t-step-more-toggle" />)
+    await user.click(screen.getByTestId('quick-filter-more'))
+    await user.click(await screen.findByTestId('quick-filter-more-facet-assignee'))
+    await user.click(await screen.findByRole('checkbox', { name: /김/ }))
+    act(() => screen.getByTestId('quick-filter-more').focus())
+    await user.keyboard('{Enter}')
+    await flushRadixFocusReturn()
+    // 칩 고정이 있으면 단추가 남아 Radix 기본 복귀(트리거)가 그대로 동작한다.
+    expect(document.activeElement).toBe(screen.getByTestId('quick-filter-more'))
+  })
+
+  it('더 보기 — 항목에 초점을 둔 채 닫았다 BODY 초점으로 다시 열어도 훅이 초점을 옮기지 않는다 (WP-2889)', async () => {
+    const user = userEvent.setup()
+    renderWithProviders(<StatefulBar facets={facets} storageKey="t-step-reopen" />)
+    await user.click(screen.getByTestId('quick-filter-more'))
+    act(() => screen.getByTestId('quick-filter-more-facet-assignee').focus())
+    await user.keyboard('{Escape}')
+    await flushRadixFocusReturn()
+    // 닫힌 뒤 초점이 BODY 인 상태로 다시 열기 — 닫힐 때의 항목 기록이 남아 있으면 훅이 초점을 가로챈다.
+    act(() => (document.activeElement as HTMLElement | null)?.blur())
+    await user.click(screen.getByTestId('quick-filter-more'))
+    await screen.findByTestId('quick-filter-more-facet-assignee')
+    await flushRadixFocusReturn()
+    // Radix 기본 동작대로 팝오버 안이나 트리거에 있고, 훅이 닫힐 때의 항목(담당자)으로 옮기지 않는다.
+    expect(document.activeElement).not.toBe(document.body)
+    expect(document.activeElement).not.toBe(screen.getByTestId('quick-filter-more-facet-assignee'))
   })
 
   it('더 보기(칩 고정 없음) — 그 항목의 값을 풀어 다시 더 보기로 돌아가면 Esc 는 평소처럼 「더 보기」 단추로 돌아온다', async () => {
