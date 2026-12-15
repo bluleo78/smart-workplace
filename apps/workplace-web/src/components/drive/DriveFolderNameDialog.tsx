@@ -69,7 +69,6 @@ export function DriveFolderNameDialog({
   }
 
   // 핸들은 한 번만 만든다(deps []) — open 은 setState 만 쓰므로 낡을 값이 없다. 매 렌더 다시 만들면 페이지의 콜백 ref(state 세터)가 매번 불려 무한 갱신이 된다.
-  // eslint-disable-next-line react-hooks/exhaustive-deps
   useImperativeHandle(ref, () => ({ open: (next, input = '') => resetNameDialog(next, input) }), [])
 
   // 폴더 이름 다이얼로그 확인 — 생성/이름변경 API 호출 후 목록 갱신.
@@ -81,7 +80,7 @@ export function DriveFolderNameDialog({
   async function submitNameDialog() {
     if (!nameDialog || nameInFlightRef.current) return
     if (!nameInput) {
-      setNameError('폴더 이름을 입력해주세요.')
+      setNameError('폴더 이름을 입력해 주세요.')
       return
     }
     const dialog = nameDialog
