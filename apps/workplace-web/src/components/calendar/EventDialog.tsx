@@ -250,7 +250,9 @@ export function EventDialog({
     const suppressToast =
       apiErrorStatus(detailQuery.error) === 403 && changeCount(queryClient) > changeCountAtOpenRef.current
     if (!suppressToast) {
-      toast.error('일정을 찾을 수 없거나 접근 권한이 없습니다', { id: 'calendar-event-not-found' })
+      // 효과 단계에서 바로 띄우지 않고 다음 작업으로 미룬다(WP-2892) — sonner Toaster 는 토스트 목록이 바뀔 때마다 구독을 다시 거는데,
+      // 그 목록 변화(예: 방금 뜬 RSVP 성공 토스트)와 이 효과가 한 커밋에 들면 구독을 풀고 다시 거는 사이에 이 안내가 발행돼 사라진다.
+      setTimeout(() => toast.error('일정을 찾을 수 없거나 접근 권한이 없습니다', { id: 'calendar-event-not-found' }))
     }
     void queryClient.invalidateQueries({ queryKey: calendarKeys.all })
     onOpenChange(false)

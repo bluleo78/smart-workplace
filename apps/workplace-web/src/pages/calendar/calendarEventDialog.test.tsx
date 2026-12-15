@@ -10,16 +10,30 @@
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import type { UserEvent } from '@testing-library/user-event'
 import { http, HttpResponse } from 'msw'
-import { describe, expect, test, vi } from 'vitest'
+import { afterEach, describe, expect, test, vi } from 'vitest'
 
 import { INCOMPLETE_DATE_MESSAGE } from '@/lib/dateInput'
 import { setBadInput } from '@/test/dateInput'
 import { fixClock, NOW, renderCalendar } from '@/test/kits/calendar/calendarPageKit'
+import { settleAbsence } from '@/test/nextFrames'
 import type { CalendarEvent } from '@/types/calendar'
 
 import { attendee, calendarEvent, recurringCalendarEvent } from '../../../e2e/factories/calendar.factory'
 
 fixClock()
+
+// 토스트 수명 — 비우면 sonner 기본(4초). 토스트를 상세 재조회·닫힘 같은 느린 대기와 함께 봐야 하는 테스트는
+// 무한으로 바꿔, 부하로 대기가 4초를 넘어도 토스트가 먼저 사라지는 경주를 없앤다(WP-2892 리뷰 후속).
+const toastLife = vi.hoisted(() => ({ duration: undefined as number | undefined }))
+// 실제 앱 토스트 영역에 수명만 위 값으로 넘긴다.
+vi.mock('@/components/AppToaster', async (importOriginal) => {
+  const { AppToaster } = await importOriginal<typeof import('@/components/AppToaster')>()
+  return { AppToaster: () => <AppToaster duration={toastLife.duration} /> }
+})
+// 한 테스트가 늘린 토스트 수명이 다음 테스트로 새지 않게 기본으로 돌린다
+afterEach(() => {
+  toastLife.duration = undefined
+})
 
 
 // 반복 일정 — 마스터 id 와 6월 안의 주 단위 회차(월 보기에서 모두 보인다).
@@ -1114,6 +1128,8 @@ describe('덜 넣은 날짜 안내 (WP-1916 리뷰 후속)', () => {
 // 앱 QueryClient 와 같은 staleTime 30_000 으로 도는 renderScreen 이라, 상세 훅의 staleTime 0 이 없으면 캐시가 그대로 쓰여 안내가 안 뜬다.
 describe('다시 연 편집 대화상자의 삭제·권한 없음 안내 (WP-2791)', () => {
   const GONE = '일정을 찾을 수 없거나 접근 권한이 없습니다'
+  // 「안내가 뜨지 않는다」는 settleAbsence 뒤에 본다 — EventDialog 가 안내를 다음 작업으로 미루고(WP-2892) sonner 도 한 번 더 미뤄
+  // 그리므로, 닫힘 직후 바로 보면 잘못 뜬 안내도 아직 없어 거짓으로 통과한다.
 
   /** 상세 GET 의 응답 상태를 테스트 중에 바꿀 수 있는 핸들러 — 호출 횟수도 센다. */
   function switchableDetail() {
@@ -1149,6 +1165,7 @@ describe('다시 연 편집 대화상자의 삭제·권한 없음 안내 (WP-279
     const { ctl } = await openCloseReopen(500)
     await waitFor(() => expect(ctl.calls).toBeGreaterThanOrEqual(2))
     expect(screen.getByTestId('calendar-event-dialog')).toBeInTheDocument()
+    await settleAbsence()
     expect(screen.queryByText(GONE)).not.toBeInTheDocument()
   })
 
@@ -1159,6 +1176,7 @@ describe('다시 연 편집 대화상자의 삭제·권한 없음 안내 (WP-279
     await user.click(await screen.findByTestId('calendar-confirm-delete-confirm'))
     await waitFor(() => expect(screen.queryByTestId('calendar-event-1')).not.toBeInTheDocument())
     await waitFor(() => expect(requests.deletes).toHaveLength(1))
+    await settleAbsence()
     expect(screen.queryByText(GONE)).not.toBeInTheDocument()
   })
 
@@ -1190,12 +1208,15 @@ describe('다시 연 편집 대화상자의 삭제·권한 없음 안내 (WP-279
     await screen.findByTestId('calendar-event-dialog')
     await waitFor(() => expect(ctl.calls).toBeGreaterThanOrEqual(callsBeforeReopen + 1))
     expect(screen.getByTestId('calendar-event-dialog')).toBeInTheDocument()
+    await settleAbsence()
     expect(screen.queryByText(GONE)).not.toBeInTheDocument()
   })
 
   // 리뷰 후속 2 — 창이 열려 있는 동안 내가 만든 변경(저장·참석자·RSVP) 뒤의 무효화 재조회도 같은 안내로 닫혔다.
   /** RSVP 거절을 마치는 순간 상세 조회가 status 로 바뀌는 초대 일정 시나리오 — 403·404 두 갈래가 공통으로 쓴다. */
   async function rsvpThenDetailGone(status: number) {
+    // RSVP 성공·GONE 토스트를 재조회·닫힘 대기와 함께 보므로 수명을 무한으로 둬 sonner 4초 타이머와 경주하지 않게 한다
+    toastLife.duration = Infinity
     const ctl = { detailStatus: 200, rsvp: 0 }
     // 초대받은 일정(내 캘린더 목록 밖) — 읽기 전용 상세가 열리고 RSVP 줄이 보인다
     const invited = calendarEvent({
@@ -1223,8 +1244,7 @@ describe('다시 연 편집 대화상자의 삭제·권한 없음 안내 (WP-279
     const rsvpRow = await screen.findByTestId('event-detail-rsvp')
     await user.click(within(rsvpRow).getByTestId('rsvp-btn-declined'))
     await waitFor(() => expect(ctl.rsvp).toBe(1))
-    // RSVP 성공 토스트(sonner 4초 수명)는 여기서 바로 확인한다 — 이어지는 상세 재조회·대화상자 닫힘을 기다린 뒤에는
-    // 부하로 그 시간이 4초를 넘겨 토스트가 이미 사라져 있을 수 있다(WP-2892)
+    // RSVP 성공 토스트를 확인한다 — 수명을 무한으로 두어 이어지는 상세 재조회·대화상자 닫힘이 부하로 길어져도 남아 있다(WP-2892)
     expect(await screen.findByText('참석 여부를 업데이트했습니다')).toBeInTheDocument()
     return { user, ctl }
   }
@@ -1234,6 +1254,7 @@ describe('다시 연 편집 대화상자의 삭제·권한 없음 안내 (WP-279
     await rsvpThenDetailGone(403)
     // 재조회가 403 으로 끝나면 창은 닫히되 「찾을 수 없거나」 안내는 뜨지 않는다(RSVP 성공 안내는 도우미가 이미 확인했다)
     await waitFor(() => expect(screen.queryByTestId('calendar-event-dialog')).not.toBeInTheDocument())
+    await settleAbsence()
     expect(screen.queryByText(GONE)).not.toBeInTheDocument()
   })
 
@@ -1241,7 +1262,7 @@ describe('다시 연 편집 대화상자의 삭제·권한 없음 안내 (WP-279
   // 열림 중에 난 404 는 남이 지운 것이다. 이유를 알리지 않고 닫히면 왜 사라졌는지 모른다 — 404 는 언제나 안내한다.
   test('내 변경 직후 상세가 404 면 「찾을 수 없거나」 안내하고 닫힌다 (WP-2791 리뷰 후속)', async () => {
     await rsvpThenDetailGone(404)
-    // GONE 토스트는 닫힘과 함께 뜨므로 먼저 찾아야 수명(4초) 안에 잡는다 — 닫힘 확인은 그 뒤에 한다
+    // 대기 시간을 줄이려 GONE 토스트를 먼저 본다(수명은 도우미가 무한으로 두었다) — 닫힘 확인은 그 뒤에 한다
     expect(await screen.findByText(GONE)).toBeInTheDocument()
     await waitFor(() => expect(screen.queryByTestId('calendar-event-dialog')).not.toBeInTheDocument())
   })
