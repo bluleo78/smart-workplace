@@ -125,6 +125,18 @@ describe('이슈 상세 「시간」 절 (WP-2306)', () => {
     expect(await screen.findByTestId('issue-time-rollup')).toHaveTextContent('하위 포함 예상 없음 · 쓴 4시간 · 남은 없음')
   })
 
+  // WP-2835 리뷰 후속 — 합계 예상 0 도 위 예상 칸처럼 「없음」(「0분」이 아니다).
+  test('합계 예상이 0 이면 「예상 없음」으로 보인다', async () => {
+    const api = timeApi({
+      time: { estimateMinutes: null, spentMinutes: 0, remainingMinutes: null },
+      timeRollup: { estimateMinutes: 0, spentMinutes: 240, remainingMinutes: null, childCount: 1 },
+    })
+    renderTime(api)
+    const row = await screen.findByTestId('issue-time-rollup')
+    expect(row).toHaveTextContent('하위 포함 예상 없음 · 쓴 4시간 · 남은 없음')
+    expect(row).not.toHaveTextContent('0분')
+  })
+
   test('timeRollup 이 없거나 null 이면 줄이 없다', async () => {
     const api = timeApi({ time: { estimateMinutes: 60, spentMinutes: 0, remainingMinutes: 60 }, timeRollup: null })
     renderTime(api)

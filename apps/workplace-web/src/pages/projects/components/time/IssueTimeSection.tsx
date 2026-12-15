@@ -16,6 +16,7 @@ import { useIssueWorklogs } from '@/hooks/queries/useIssueWorklogs';
 import { formatDateOnlyMonthDay } from '@/lib/formatters';
 import { labelWithValue } from '@/lib/labelWithValue';
 import {
+  effectiveEstimate,
   formatMinutes,
   formatMinutesShort,
   MAX_ESTIMATE_MINUTES,
@@ -43,12 +44,17 @@ interface IssueTimeSectionProps {
   canLog: boolean;
   /** true 면 요약 칸·팝오버 없이 세부를 바로 펼친다 — 모바일 시트가 쓴다(시트 안에서 팝오버를 또 열지 않는다). */
   inline?: boolean;
+  /**
+   * 편집 중인 예상 값을 저장하는 함수를 담을 곳 — 절을 감싼 쪽(모바일 시트)이 닫기 전에 부르게 넘긴다.
+   * 시트가 닫히면 입력이 언마운트되어 blur 가 안 돌아 값을 잃는다(팝오버의 closeDetail 과 같은 까닭). 안 주면 절 안의 것을 쓴다.
+   */
+  flushRef?: { current: (() => void) | null };
 }
 
 /** 열린 기록 창 — 새 기록이거나 고칠 기록. */
 type WorklogDialogState = { mode: 'create' } | { mode: 'edit'; worklog: IssueWorklog } | null;
 
-export function IssueTimeSection({ issue, projectKey, number, canEdit, canLog, inline = false }: IssueTimeSectionProps) {
+export function IssueTimeSection({ issue, projectKey, number, canEdit, canLog, inline = false, flushRef }: IssueTimeSectionProps) {
   const { summary } = issue;
   // 구버전 서버 응답엔 세 칸이 없다 — 없음으로 읽는다.
   const estimate = summary.estimateMinutes ?? null;
@@ -60,13 +66,16 @@ export function IssueTimeSection({ issue, projectKey, number, canEdit, canLog, i
   const rollup = issue.timeRollup;
   /** 합계 줄 값 — 없음(null)은 「없음」. */
   const fmtOrNone = (m: number | null) => (m != null ? formatMinutes(m) : '없음');
+  /** 합계 줄 예상 — 0 이하도 「없음」(위 예상 칸·요약이 예상 0 을 예상 없음으로 보는 규칙과 맞춘다). */
+  const fmtEstimate = (m: number | null) => fmtOrNone(effectiveEstimate(m));
   const worklogs = useIssueWorklogs(projectKey, number);
   const logs = worklogs.data ?? [];
   const [dialog, setDialog] = useState<WorklogDialogState>(null);
   const [listOpen, setListOpen] = useState(false);
   const [detailOpen, setDetailOpen] = useState(false);
   // 편집 중인 예상 값을 저장하는 함수 — EstimateEditor 가 등록한다. 팝오버가 닫히면(바깥 누름 등) 입력이 언마운트되어 blur 가 안 도니 닫기 전에 부른다.
-  const flushEstimateRef = useRef<(() => void) | null>(null);
+  const ownFlushRef = useRef<(() => void) | null>(null);
+  const flushEstimateRef = flushRef ?? ownFlushRef;
   const summaryText = timeSummaryText(spent, estimate);
   // 「전체 보기」 — 기록이 셋 이상이거나, 두 줄 안에 고치거나 지울 수 있는 기록이 있을 때(고치기·지우기는 전체 보기 창에만 있다).
   const showAll = logs.length > RECENT_COUNT || logs.some((w) => w.canEdit || w.canDelete);
@@ -130,7 +139,7 @@ export function IssueTimeSection({ issue, projectKey, number, canEdit, canLog, i
 
       {rollup && (
         <p className="mt-1 text-xs text-muted-foreground tabular-nums" data-testid="issue-time-rollup">
-          하위 포함 예상 {fmtOrNone(rollup.estimateMinutes)}
+          하위 포함 예상 {fmtEstimate(rollup.estimateMinutes)}
           {' · '}쓴 {formatMinutes(rollup.spentMinutes)}
           {' · '}남은 {fmtOrNone(rollup.remainingMinutes)}
         </p>
@@ -292,8 +301,9 @@ function EstimateEditor({
   // Enter·Escape 로 닫은 뒤 일어나는 blur 가 다시 저장하지 않게 막는다(칸을 열 때 해제).
   const doneRef = useRef(false);
   // 예상 0 은 예상 없음과 같다(요약 timeSummaryText·막대 규칙과 맞춤) — 「0분」 대신 「없음」.
-  const hasEstimate = estimate != null && estimate > 0;
-  const label = hasEstimate ? formatMinutes(estimate) : <NoneValue />;
+  const shown = effectiveEstimate(estimate);
+  const hasEstimate = shown != null;
+  const label = shown != null ? formatMinutes(shown) : <NoneValue />;
 
   // 팝오버가 닫히기 직전 부모가 부른다 — 편집 중이고 아직 닫히지 않았으면 blur 와 같은 경로로 저장하되, 무효 입력은 오류 없이 버린다.
   useEffect(() => {
@@ -349,11 +359,11 @@ function EstimateEditor({
       <button
         type="button"
         className="-mx-1 block max-w-full truncate rounded px-1 text-left text-sm tabular-nums hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none disabled:opacity-50"
-        aria-label={`예상 시간 고치기 (${hasEstimate ? formatMinutes(estimate) : '없음'})`}
+        aria-label={`예상 시간 고치기 (${shown != null ? formatMinutes(shown) : '없음'})`}
         disabled={update.isPending}
         onClick={() => {
           doneRef.current = false;
-          setDraft(hasEstimate ? formatMinutesShort(estimate) : '');
+          setDraft(shown != null ? formatMinutesShort(shown) : '');
         }}
       >
         {label}

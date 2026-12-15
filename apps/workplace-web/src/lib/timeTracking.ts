@@ -32,14 +32,20 @@ export function formatMinutesShort(m: number): string {
   return joinHm(m, 'h', 'm', ' ');
 }
 
+/** 예상 값을 화면 규칙으로 고른다 — 0 이하는 예상 없음(null)과 같다(WP-2835: 요약·예상 칸·하위 포함 줄·모바일 칩이 같은 규칙을 쓴다). */
+export function effectiveEstimate(estimateMinutes: number | null | undefined): number | null {
+  return estimateMinutes != null && estimateMinutes > 0 ? estimateMinutes : null;
+}
+
 /**
  * 시간 칸 요약(WP-2835) — 예상이 있으면 「<쓴> / <예상> 예상」(쓴 값이 없으면 0m), 예상이 없고 쓴 값이 있으면 쓴 값만,
  * 둘 다 없으면 null(호출 쪽이 흐린 「없음」을 그린다). 짧은 꼴(5h 30m)이라 좁은 속성 레일 칸에 한 줄로 들어간다.
  */
 export function timeSummaryText(spentMinutes: number, estimateMinutes: number | null): string | null {
   // 예상 0 은 예상 없음과 같다(막대·남은 시간 규칙과 맞춤). 쓴 값 0 도 같은 짧은 꼴(0m)로 — 단위가 섞이지 않게.
-  if (estimateMinutes != null && estimateMinutes > 0) {
-    return `${formatMinutesShort(spentMinutes)} / ${formatMinutesShort(estimateMinutes)} 예상`;
+  const estimate = effectiveEstimate(estimateMinutes);
+  if (estimate != null) {
+    return `${formatMinutesShort(spentMinutes)} / ${formatMinutesShort(estimate)} 예상`;
   }
   return spentMinutes > 0 ? formatMinutesShort(spentMinutes) : null;
 }
