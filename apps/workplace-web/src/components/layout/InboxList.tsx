@@ -4,8 +4,12 @@
 import { Archive, Bell, CheckCheck } from "lucide-react";
 import {
   type ButtonHTMLAttributes,
+  createContext,
   type KeyboardEvent,
+  memo,
+  startTransition,
   useCallback,
+  useContext,
   useEffect,
   useMemo,
   useRef,
@@ -56,7 +60,10 @@ import {
   useUnarchivingIds,
 } from "@/hooks/queries/useUnarchiveNotification";
 import { useUnreadCount } from "@/hooks/queries/useUnreadCount";
+import { useLatestLayout } from "@/hooks/useLatest";
 import { useListFocusRescue } from "@/hooks/useListFocusRescue";
+import { useMinuteNow } from "@/hooks/useMinuteNow";
+import { useResetOnChange } from "@/hooks/useResetOnChange";
 import { focusLost, isKeyboardClick } from "@/hooks/useRestoreFocusOnExit";
 import { formatDateTimeMinute, formatRelativeTime } from "@/lib/formatters";
 import {
@@ -134,8 +141,249 @@ function hasReadNotification(items: NotificationResponse[]): boolean {
   return items.some((n) => n.read);
 }
 
+/**
+ * 알림 창이 열린 동안 1분마다 바뀌는 「지금」(WP-2886) — 상대 시각(「3분 전」)만 이 값을 구독한다.
+ * 왜 컨텍스트인가: 행(InboxRow)은 memo 라 부모가 다시 그려져도 다시 그려지지 않는다. 시각을 행 props 로 넘기면
+ * 1분마다 400행이 모두 다시 그려지므로, 작은 시각 칸만 컨텍스트로 다시 그린다.
+ */
+const InboxNowContext = createContext<Date | undefined>(undefined);
+
+/** 행의 상대 시각 칸 — InboxNowContext 의 지금으로 계산해, 창을 열어 둔 채 시간이 흘러도 따라간다(WP-2886). */
+function InboxRelativeTime({ createdAt }: { createdAt: string }) {
+  const now = useContext(InboxNowContext);
+  return <>{formatRelativeTime(createdAt, now)}</>;
+}
+
+/**
+ * 인박스 한 행(li) — 행 본문 분기·되돌리기 단추를 모은 memo 컴포넌트(WP-2886).
+ * 왜 따로 뺐나: 부모가 다시 그려질 때(다음 페이지 붙음·보기 전환 뒤 나머지 행 붙음) 이미 그린 400행을 전부 다시 만들지 않게 한다.
+ * props 가 모두 값이거나 안정 콜백이라 해당 알림·보기·되돌리기 진행 상태가 바뀐 행만 다시 그려진다.
+ * @param unarchiving 이 행을 되돌리는 요청이 진행 중인가(aria-disabled 표시)
+ * @param onOpen 행 클릭 — 읽음 처리 + 이동(부모가 최신 보기·이동 함수를 쥔 안정 콜백)
+ * @param onUnarchive 되돌리기 클릭(안정 콜백)
+ */
+const InboxRow = memo(function InboxRow({
+  n,
+  isArchive,
+  unarchiving,
+  onOpen,
+  onUnarchive,
+}: {
+  n: NotificationResponse;
+  isArchive: boolean;
+  unarchiving: boolean;
+  onOpen: (n: NotificationResponse) => void;
+  onUnarchive: (e: React.MouseEvent<HTMLButtonElement>, id: number) => void;
+}) {
+  return (
+    <li
+      // data-inbox-row-id: 포커스 복구 훅(useListFocusRescue)의 행 표식 — 행이 빠지면 같은 자리 행으로 포커스를 옮긴다(WP-1845).
+      // data-message-id 를 쓰지 않는다 — 메시지 링크 이동(useMessageLinkJump)이 문서 전체에서 그 표식을 찾아, 알림 창이 열려
+      // 있으면 같은 id 의 알림 행이 실제 메시지 대신 강조된다.
+      data-inbox-row-id={n.id}
+      // WP-2886: content-visibility:auto — 화면 밖 행의 배치·그리기를 브라우저가 건너뛴다(400행 목록 전환 시 비용 절감).
+      // contain-intrinsic-size 는 건너뛴 행이 차지할 대략 높이(auto 라 한 번 그린 뒤엔 실제 높이를 기억한다).
+      // overflow-clip-margin 4px: content-visibility 의 그리기 가둠이 행 밖으로 나간 초점 윤곽을 자르지 않게(Chromium). WebKit 은 이 값을 무시해 단추 윤곽을 안쪽(outline-offset -2px)으로 그린다(ProjectListRow 와 같은 방식).
+      className={cn("[content-visibility:auto] [contain-intrinsic-size:auto_60px] [overflow-clip-margin:4px]", isArchive && "flex items-stretch")}
+    >
+      <InboxItemButton
+        n={n}
+        data-testid="inbox-item"
+        onClick={() => onOpen(n)}
+        // WP-1844: relative — 안의 sr-only(absolute)가 스크롤 영역 밖 기준으로 잡혀 페이지 넘침을 만들지 않게 한다.
+        className={cn(
+          "relative flex w-full min-w-0 items-start gap-2 row-divider px-3 py-2 text-left text-sm hover:bg-accent/50 focus-visible:outline-offset-[-2px]",
+          !n.read && "bg-accent/20",
+        )}
+      >
+        {/* WP-1844: 안 읽음을 파란 점(색)으로만 알리면 스크린 리더가 구분하지 못한다 —
+            행 이름 맨 앞에 보이지 않는 「읽지 않음, 」을 넣는다(읽은 행은 넣지 않는다). */}
+        {!n.read && <span className="sr-only">읽지 않음, </span>}
+        {/* WP-2585: 긴 무공백 앱 이름·URL·행위자 이름이 행 폭을 넘어 목록이 가로로 넘치고 상대 시각과 겹치던 것을, 모든 갈래의 첫 줄에 한 번에 break-words 로 줄바꿈한다(각 span.font-medium 에는 더하지 않는다). */}
+        <span className="min-w-0 flex-1 break-words">
+          {n.type === "REMINDER" ? (
+            // 일정 리마인더 — 액터 없이 일정 제목 + 시작 시각 표시.
+            <>
+              <span className="font-medium">일정 알림</span>
+              <InboxMetaLine text={eventLineText(n)} />
+            </>
+          ) : isPersonalAssistantRevokedType(n) ? (
+            // 개인 비서 연결 해제(WP-1170) — 이슈 줄 없이 문구만. 행위자(관리자)가 있으면 이름 + 동작 문구,
+            // 없으면(일회성 정리) 「시스템님이」로 읽히지 않게 행위자 없는 문구.
+            n.actorName ? (
+              <>
+                <span className="font-medium">{n.actorName}</span>
+                <AgentActorBadge
+                  kind={n.actorKind}
+                  className="ml-1 align-middle"
+                />
+                <span className="text-muted-foreground">
+                  {notificationAction(n)}
+                </span>
+              </>
+            ) : (
+              <span className="font-medium">
+                {PERSONAL_ASSISTANT_REVOKED_NO_ACTOR}
+              </span>
+            )
+          ) : isAiLimitWaitType(n) ? (
+            // AI 사용 한도(WP-2108) — 서버가 만든 완성 문장(message)을 행위자 이름 접두 없이 그대로. 대상이 비서·AI 계정이라 이슈 줄도 없다.
+            <span className="font-medium">
+              {n.message ?? AI_LIMIT_WAIT_FALLBACK}
+            </span>
+          ) : isAgentNodeDiskType(n) ? (
+            // AI 실행 환경 디스크(WP-2361) — 행위자 없음·이슈 줄 없이 서버가 만든 완성 문장(message)만. 없으면 종류 라벨.
+            <span className="font-medium">
+              {n.message ?? notificationAction(n)}
+            </span>
+          ) : isAssistantLoginExpiryType(n) ? (
+            // 개인 비서 로그인 만료 예정·만료(WP-2175) — 행위자 없음·이슈 줄 없이 서버가 만든 완성 문장(message)만.
+            // 누르면 다시 로그인할 내 비서 설정으로 간다(notifTarget). message 가 없으면 종류 라벨로 폴백한다.
+            <span className="font-medium">
+              {n.message ?? notificationAction(n)}
+            </span>
+          ) : isOAuthAppConnectedType(n) ? (
+            // 새 앱 연결(WP-1686) — 행위자·이슈 줄 없이 앱 이름(message)과 끊기 안내만. 내가 한 일이 아니면 바로 끊게 한다.
+            <>
+              <span className="font-medium">
+                {n.message
+                  ? `${notificationAction(n)} — ${n.message}`
+                  : notificationAction(n)}
+              </span>
+              {/* 끊는 곳을 알려 주는 안내라 좁은 화면에서도 끝까지 보이게 한 줄 말줄임 대신 두 줄까지 감싼다(line-clamp 가 블록 상자를 만든다). */}
+              <span className="mt-0.5 line-clamp-2 break-words text-xs text-muted-foreground">
+                내가 연결하지 않았다면 설정 › API 토큰에서 끊어
+                주세요
+              </span>
+            </>
+          ) : isMailSendFailedType(n) ? (
+            // 메일 보내기 실패(WP-1786) — 행위자·이슈 줄 없이 상태 문구(보내지 못함 / 보냈는지 확인하지 못함)와 메일 제목만.
+            // 누르면 그 임시보관을 쓰기 창으로 연다(notifTarget).
+            <>
+              <span
+                data-testid="inbox-mail-send-failed"
+                className="font-medium"
+              >
+                {notificationAction(n)}
+              </span>
+              <InboxMetaLine text={mailSendFailedLabel(n)} />
+            </>
+          ) : isMailTodoDelayedType(n) ? (
+            // 회신 대기 지연(WP-2394) — 행위자·이슈 줄 없이 「회신 대기 지연」과 기다리는 할 일 제목(message)만.
+            // 누르면 할 일 화면의 「담은 할 일」 탭으로 간다(notifTarget).
+            <>
+              <span
+                data-testid="inbox-mail-todo-delayed"
+                className="font-medium"
+              >
+                {notificationAction(n)}
+              </span>
+              {n.message && (
+                <InboxMetaLine text={n.message} />
+              )}
+            </>
+          ) : isWikiShareType(n) ? (
+            // 노트 공유 알림(WP-579) — 문구에 노트 제목이 들어간다. 공유받음은 보낸 사람의 메시지를 한 줄 더 보인다.
+            <>
+              {n.type === "WIKI_SHARE_ACCESS_APPROVED" ? (
+                <span className="font-medium">
+                  {wikiShareText(n)}
+                </span>
+              ) : (
+                <>
+                  <span className="font-medium">
+                    {n.actorName ?? "시스템"}
+                  </span>
+                  <AgentActorBadge
+                    kind={n.actorKind}
+                    className="ml-1 align-middle"
+                  />
+                  <span className="text-muted-foreground">
+                    {wikiShareText(n)}
+                  </span>
+                </>
+              )}
+              {n.type === "WIKI_SHARED" && n.message && (
+                <InboxMetaLine text={n.message} testId="inbox-wiki-message" />
+              )}
+            </>
+          ) : isCalendarType(n) ? (
+            // 일정 초대/RSVP 변경 — 액터 + 동작 문구 + 일정 제목·시작 시각 표시(#489, #585).
+            <>
+              <span className="font-medium">
+                {n.actorName ?? "시스템"}
+              </span>
+              <AgentActorBadge
+                kind={n.actorKind}
+                className="ml-1 align-middle"
+              />
+              <span className="text-muted-foreground">
+                {notificationAction(n)}
+              </span>
+              <InboxMetaLine text={eventLineText(n)} />
+            </>
+          ) : isWorkflowTurnType(n) || n.type === "WORKFLOW_UNRESPONSIVE" ? (
+            // 워크플로우 차례 시작(WP-2267)·타이머(WP-1987)·반응 없음 멈춤(WP-2249) — 행위자 없는 시스템 알림. 「시스템님이」로 읽히지 않게 문구만 + 이슈 줄.
+            <>
+              <span className="font-medium">
+                {notificationAction(n)}
+              </span>
+              <InboxMetaLine text={issueLineText(n)} />
+            </>
+          ) : (
+            <>
+              <span className="font-medium">
+                {n.actorName ?? "시스템"}
+              </span>
+              <AgentActorBadge
+                kind={n.actorKind}
+                className="ml-1 align-middle"
+              />
+              <span className="text-muted-foreground">
+                {notificationAction(n)}
+              </span>
+              <InboxMetaLine text={issueLineText(n)} />
+            </>
+          )}
+        </span>
+        <span className="shrink-0 text-xs text-muted-foreground">
+          <InboxRelativeTime createdAt={n.createdAt} />
+        </span>
+        {!n.read && (
+          // WP-1844: 장식용 점 — 의미는 위 sr-only 문구가 전달하므로 보조기기에서 숨긴다.
+          <span
+            aria-hidden="true"
+            data-testid="inbox-unread-dot"
+            className="mt-1 h-2 w-2 shrink-0 rounded-full bg-primary"
+          />
+        )}
+      </InboxItemButton>
+      {isArchive && (
+        // 보관함 줄 단추 — 줄 버튼 안에 넣을 수 없어 형제로 둔다(버튼 안 버튼 금지). 이동 없이 그 id 만 되돌린다.
+        <button
+          type="button"
+          data-testid="inbox-unarchive"
+          onClick={(e) => onUnarchive(e, n.id)}
+          // 처리 중인 그 줄만 막는다 — 전체를 막으면 한 줄 되돌리는 동안 다른 줄 클릭이 소리 없이 무시된다.
+          // native disabled 대신 aria-disabled 로 잠근다 — 실패해 줄이 남으면 포커스가 이 버튼에 그대로 있게(WP-1845).
+          aria-disabled={unarchiving || undefined}
+          className="shrink-0 row-divider px-3 text-xs text-primary hover:bg-accent/50 focus-visible:outline-offset-[-2px] aria-disabled:opacity-50"
+        >
+          되돌리기
+        </button>
+      )}
+    </li>
+  );
+});
+
 /** 알림 창 보기 — 받은 알림(inbox) 또는 보관함(archive)(WP-1690). */
 export type InboxView = "inbox" | "archive";
+
+/**
+ * 보기를 바꾼 직후 먼저 그리는 행 수(WP-2886) — 400행을 한 번에 마운트하면 탭 클릭 뒤 긴 작업이 300ms 를 넘는다(라이브 실측,
+ * CPU 2배 감속: 알림 400건 기준 352ms). 앞 30행(첫 화면을 채우고도 남는다)만 먼저 그려 먼저 응답하고, 나머지는 전환 렌더로 붙인다(160ms).
+ */
+const INBOX_INITIAL_ROWS = 30;
 
 /** 보기 탭이 가리키는 패널(목록 영역)의 id — 탭의 aria-controls 와 패널의 id 가 같은 값을 쓴다(WP-1843). */
 // 이 파일 안(탭·목록)에서만 쓴다 — 컴포넌트 파일에서 컴포넌트가 아닌 것을 내보내면 Fast Refresh 가 전체 새로고침이 된다.
@@ -315,12 +563,18 @@ export function InboxList({
     () => flattenNotificationPages(data?.pages),
     [data?.pages],
   );
+  // WP-2886: 보기가 바뀌면 앞 INBOX_INITIAL_ROWS 행만 먼저 그리고, 나머지는 다음 커밋 뒤 전환(startTransition)으로 한 번에 붙인다.
+  // 전환 렌더는 양보 가능해 그 사이 입력(탭 클릭 등)이 끼어들 수 있다(라이브 400행·CPU 2배 감속: 복귀 클릭 352ms → 48ms).
+  const [limit, setLimit] = useResetOnChange(view, INBOX_INITIAL_ROWS);
+  useEffect(() => {
+    if (limit < items.length) startTransition(() => setLimit(Infinity));
+  }, [limit, items.length, setLimit]);
+  // 그릴 행 — 포커스 복구·모두 읽음 판정 등은 DOM 행·전체 items 를 기준으로 하므로 items 는 그대로 둔다.
+  const visibleItems = items.slice(0, limit);
   const unarchive = useUnarchiveNotification();
   // 요청이 진행 중인 줄 id 들 — 뮤테이션 캐시에서 모든 진행 중 호출을 읽는다(마지막 호출만 보면 앞 줄 잠금이 일찍 풀린다, WP-1845).
   // 성공한 줄은 훅이 끝나기 전에 캐시에서 빼므로 잠금이 풀릴 때 이미 목록에 없다(까닭은 useUnarchiveNotification 주석).
   const pendingIds = useUnarchivingIds();
-  // 그 줄을 되돌리는 중인지 — 클릭 무시와 aria-disabled 가 같은 판정을 쓴다.
-  const isUnarchiving = (id: number) => pendingIds.includes(id);
   /**
    * 한 줄을 되돌린다. 여러 줄을 함께 누를 수 있어 호출마다 따로 끝나는 mutateAsync 를 쓴다.
    * 실패 안내는 훅의 onError 토스트가 맡으니 여기서는 거부를 삼키기만 한다.
@@ -391,12 +645,32 @@ export function InboxList({
     [setRescueList],
   );
 
+  // 행 콜백(WP-2886) — memo 행(InboxRow)에 넘기므로 참조가 안정적이어야 한다. 렌더마다 바뀌는 값(보기·이동 함수·뮤테이션·진행 중 id)은
+  // 최신 ref 로 읽어 안정 콜백이 옛 값을 잡지 않게 한다(ref 는 layout effect 에서 맞춰져 다시 그린 직후 클릭도 최신 값을 본다).
+  const latest = useLatestLayout({ isArchive, goTo, markRead, pendingIds, startUnarchive });
+  // 상대 시각의 「지금」 — 창이 열려(조회 중) 있는 동안만 1분마다 갱신한다(WP-2886, InboxNowContext).
+  const { now } = useMinuteNow(enabled ? "minute" : null);
   // 행 클릭: (보관함이 아니고) 안읽음이면 읽음 처리 → onNavigate(패널 닫기 등) → 대상으로 이동.
   // 딥링크 규칙은 notifTarget() 공용 유틸과 동일(캘린더 알림→캘린더, 식별정보 없으면 인박스 대용 폴백).
-  const onRowClick = (n: NotificationResponse) => {
-    if (!isArchive && !n.read) markRead.mutate(n.id);
-    goTo(notifTarget(n));
-  };
+  const onRowClick = useCallback((n: NotificationResponse) => {
+    const cur = latest.current;
+    if (!cur.isArchive && !n.read) cur.markRead.mutate(n.id);
+    cur.goTo(notifTarget(n));
+  }, [latest]);
+  // 보관함 줄 되돌리기 클릭 — 처리 중인 줄은 무시하고, 받아들인 클릭의 키보드 여부를 기억한 뒤 되돌린다.
+  const onUnarchiveClick = useCallback(
+    (e: React.MouseEvent<HTMLButtonElement>, id: number) => {
+      e.stopPropagation();
+      const cur = latest.current;
+      // 처리 중인 그 줄은 클릭을 무시한다(aria-disabled). 행이 빠진 뒤 포커스는 목록의 포커스 복구 훅이 옮긴다.
+      if (cur.pendingIds.includes(id)) return;
+      // 받아들인 클릭이 키보드였는지 그 id 로 기억한다(WP-2878) — 그 행이 빠져 영역으로 초점이 갈 때 링 여부를 정한다.
+      unarchiveByKeyboard.current.delete(id);
+      unarchiveByKeyboard.current.set(id, isKeyboardClick(e));
+      cur.startUnarchive(id);
+    },
+    [latest],
+  );
 
   // 빈 상태 CTA 버튼 — 전체 화면(터치 규격)·팝오버(작은 윤곽선)가 크기·모양만 달리 같은 요소를 쓴다.
   // key={view}: 두 보기의 빈 상태가 같은 자리에 같은 버튼을 그려 React 가 DOM 버튼을 재사용하면, 눌린 버튼이 언마운트되지 않아
@@ -508,212 +782,17 @@ export function InboxList({
             action={<div className="mt-2">{emptyActionButton}</div>}
           />
         ) : (
-          <>
+          <InboxNowContext.Provider value={now}>
             <ul>
-              {items.map((n) => (
-                <li
+              {visibleItems.map((n) => (
+                <InboxRow
                   key={n.id}
-                  // data-inbox-row-id: 포커스 복구 훅(useListFocusRescue)의 행 표식 — 행이 빠지면 같은 자리 행으로 포커스를 옮긴다(WP-1845).
-                  // data-message-id 를 쓰지 않는다 — 메시지 링크 이동(useMessageLinkJump)이 문서 전체에서 그 표식을 찾아, 알림 창이 열려
-                  // 있으면 같은 id 의 알림 행이 실제 메시지 대신 강조된다.
-                  data-inbox-row-id={n.id}
-                  className={cn(isArchive && "flex items-stretch")}
-                >
-                  <InboxItemButton
-                    n={n}
-                    data-testid="inbox-item"
-                    onClick={() => onRowClick(n)}
-                    // WP-1844: relative — 안의 sr-only(absolute)가 스크롤 영역 밖 기준으로 잡혀 페이지 넘침을 만들지 않게 한다.
-                    className={cn(
-                      "relative flex w-full min-w-0 items-start gap-2 row-divider px-3 py-2 text-left text-sm hover:bg-accent/50",
-                      !n.read && "bg-accent/20",
-                    )}
-                  >
-                    {/* WP-1844: 안 읽음을 파란 점(색)으로만 알리면 스크린 리더가 구분하지 못한다 —
-                        행 이름 맨 앞에 보이지 않는 「읽지 않음, 」을 넣는다(읽은 행은 넣지 않는다). */}
-                    {!n.read && <span className="sr-only">읽지 않음, </span>}
-                    {/* WP-2585: 긴 무공백 앱 이름·URL·행위자 이름이 행 폭을 넘어 목록이 가로로 넘치고 상대 시각과 겹치던 것을, 모든 갈래의 첫 줄에 한 번에 break-words 로 줄바꿈한다(각 span.font-medium 에는 더하지 않는다). */}
-                    <span className="min-w-0 flex-1 break-words">
-                      {n.type === "REMINDER" ? (
-                        // 일정 리마인더 — 액터 없이 일정 제목 + 시작 시각 표시.
-                        <>
-                          <span className="font-medium">일정 알림</span>
-                          <InboxMetaLine text={eventLineText(n)} />
-                        </>
-                      ) : isPersonalAssistantRevokedType(n) ? (
-                        // 개인 비서 연결 해제(WP-1170) — 이슈 줄 없이 문구만. 행위자(관리자)가 있으면 이름 + 동작 문구,
-                        // 없으면(일회성 정리) 「시스템님이」로 읽히지 않게 행위자 없는 문구.
-                        n.actorName ? (
-                          <>
-                            <span className="font-medium">{n.actorName}</span>
-                            <AgentActorBadge
-                              kind={n.actorKind}
-                              className="ml-1 align-middle"
-                            />
-                            <span className="text-muted-foreground">
-                              {notificationAction(n)}
-                            </span>
-                          </>
-                        ) : (
-                          <span className="font-medium">
-                            {PERSONAL_ASSISTANT_REVOKED_NO_ACTOR}
-                          </span>
-                        )
-                      ) : isAiLimitWaitType(n) ? (
-                        // AI 사용 한도(WP-2108) — 서버가 만든 완성 문장(message)을 행위자 이름 접두 없이 그대로. 대상이 비서·AI 계정이라 이슈 줄도 없다.
-                        <span className="font-medium">
-                          {n.message ?? AI_LIMIT_WAIT_FALLBACK}
-                        </span>
-                      ) : isAgentNodeDiskType(n) ? (
-                        // AI 실행 환경 디스크(WP-2361) — 행위자 없음·이슈 줄 없이 서버가 만든 완성 문장(message)만. 없으면 종류 라벨.
-                        <span className="font-medium">
-                          {n.message ?? notificationAction(n)}
-                        </span>
-                      ) : isAssistantLoginExpiryType(n) ? (
-                        // 개인 비서 로그인 만료 예정·만료(WP-2175) — 행위자 없음·이슈 줄 없이 서버가 만든 완성 문장(message)만.
-                        // 누르면 다시 로그인할 내 비서 설정으로 간다(notifTarget). message 가 없으면 종류 라벨로 폴백한다.
-                        <span className="font-medium">
-                          {n.message ?? notificationAction(n)}
-                        </span>
-                      ) : isOAuthAppConnectedType(n) ? (
-                        // 새 앱 연결(WP-1686) — 행위자·이슈 줄 없이 앱 이름(message)과 끊기 안내만. 내가 한 일이 아니면 바로 끊게 한다.
-                        <>
-                          <span className="font-medium">
-                            {n.message
-                              ? `${notificationAction(n)} — ${n.message}`
-                              : notificationAction(n)}
-                          </span>
-                          {/* 끊는 곳을 알려 주는 안내라 좁은 화면에서도 끝까지 보이게 한 줄 말줄임 대신 두 줄까지 감싼다(line-clamp 가 블록 상자를 만든다). */}
-                          <span className="mt-0.5 line-clamp-2 break-words text-xs text-muted-foreground">
-                            내가 연결하지 않았다면 설정 › API 토큰에서 끊어
-                            주세요
-                          </span>
-                        </>
-                      ) : isMailSendFailedType(n) ? (
-                        // 메일 보내기 실패(WP-1786) — 행위자·이슈 줄 없이 상태 문구(보내지 못함 / 보냈는지 확인하지 못함)와 메일 제목만.
-                        // 누르면 그 임시보관을 쓰기 창으로 연다(notifTarget).
-                        <>
-                          <span
-                            data-testid="inbox-mail-send-failed"
-                            className="font-medium"
-                          >
-                            {notificationAction(n)}
-                          </span>
-                          <InboxMetaLine text={mailSendFailedLabel(n)} />
-                        </>
-                      ) : isMailTodoDelayedType(n) ? (
-                        // 회신 대기 지연(WP-2394) — 행위자·이슈 줄 없이 「회신 대기 지연」과 기다리는 할 일 제목(message)만.
-                        // 누르면 할 일 화면의 「담은 할 일」 탭으로 간다(notifTarget).
-                        <>
-                          <span
-                            data-testid="inbox-mail-todo-delayed"
-                            className="font-medium"
-                          >
-                            {notificationAction(n)}
-                          </span>
-                          {n.message && (
-                            <InboxMetaLine text={n.message} />
-                          )}
-                        </>
-                      ) : isWikiShareType(n) ? (
-                        // 노트 공유 알림(WP-579) — 문구에 노트 제목이 들어간다. 공유받음은 보낸 사람의 메시지를 한 줄 더 보인다.
-                        <>
-                          {n.type === "WIKI_SHARE_ACCESS_APPROVED" ? (
-                            <span className="font-medium">
-                              {wikiShareText(n)}
-                            </span>
-                          ) : (
-                            <>
-                              <span className="font-medium">
-                                {n.actorName ?? "시스템"}
-                              </span>
-                              <AgentActorBadge
-                                kind={n.actorKind}
-                                className="ml-1 align-middle"
-                              />
-                              <span className="text-muted-foreground">
-                                {wikiShareText(n)}
-                              </span>
-                            </>
-                          )}
-                          {n.type === "WIKI_SHARED" && n.message && (
-                            <InboxMetaLine text={n.message} testId="inbox-wiki-message" />
-                          )}
-                        </>
-                      ) : isCalendarType(n) ? (
-                        // 일정 초대/RSVP 변경 — 액터 + 동작 문구 + 일정 제목·시작 시각 표시(#489, #585).
-                        <>
-                          <span className="font-medium">
-                            {n.actorName ?? "시스템"}
-                          </span>
-                          <AgentActorBadge
-                            kind={n.actorKind}
-                            className="ml-1 align-middle"
-                          />
-                          <span className="text-muted-foreground">
-                            {notificationAction(n)}
-                          </span>
-                          <InboxMetaLine text={eventLineText(n)} />
-                        </>
-                      ) : isWorkflowTurnType(n) || n.type === "WORKFLOW_UNRESPONSIVE" ? (
-                        // 워크플로우 차례 시작(WP-2267)·타이머(WP-1987)·반응 없음 멈춤(WP-2249) — 행위자 없는 시스템 알림. 「시스템님이」로 읽히지 않게 문구만 + 이슈 줄.
-                        <>
-                          <span className="font-medium">
-                            {notificationAction(n)}
-                          </span>
-                          <InboxMetaLine text={issueLineText(n)} />
-                        </>
-                      ) : (
-                        <>
-                          <span className="font-medium">
-                            {n.actorName ?? "시스템"}
-                          </span>
-                          <AgentActorBadge
-                            kind={n.actorKind}
-                            className="ml-1 align-middle"
-                          />
-                          <span className="text-muted-foreground">
-                            {notificationAction(n)}
-                          </span>
-                          <InboxMetaLine text={issueLineText(n)} />
-                        </>
-                      )}
-                    </span>
-                    <span className="shrink-0 text-xs text-muted-foreground">
-                      {formatRelativeTime(n.createdAt)}
-                    </span>
-                    {!n.read && (
-                      // WP-1844: 장식용 점 — 의미는 위 sr-only 문구가 전달하므로 보조기기에서 숨긴다.
-                      <span
-                        aria-hidden="true"
-                        data-testid="inbox-unread-dot"
-                        className="mt-1 h-2 w-2 shrink-0 rounded-full bg-primary"
-                      />
-                    )}
-                  </InboxItemButton>
-                  {isArchive && (
-                    // 보관함 줄 단추 — 줄 버튼 안에 넣을 수 없어 형제로 둔다(버튼 안 버튼 금지). 이동 없이 그 id 만 되돌린다.
-                    <button
-                      type="button"
-                      data-testid="inbox-unarchive"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        // 처리 중인 그 줄은 클릭을 무시한다(aria-disabled). 행이 빠진 뒤 포커스는 목록의 포커스 복구 훅이 옮긴다.
-                        if (isUnarchiving(n.id)) return;
-                        // 받아들인 클릭이 키보드였는지 그 id 로 기억한다(WP-2878) — 그 행이 빠져 영역으로 초점이 갈 때 링 여부를 정한다.
-                        unarchiveByKeyboard.current.delete(n.id);
-                        unarchiveByKeyboard.current.set(n.id, isKeyboardClick(e));
-                        startUnarchive(n.id);
-                      }}
-                      // 처리 중인 그 줄만 막는다 — 전체를 막으면 한 줄 되돌리는 동안 다른 줄 클릭이 소리 없이 무시된다.
-                      // native disabled 대신 aria-disabled 로 잠근다 — 실패해 줄이 남으면 포커스가 이 버튼에 그대로 있게(WP-1845).
-                      aria-disabled={isUnarchiving(n.id) || undefined}
-                      className="shrink-0 row-divider px-3 text-xs text-primary hover:bg-accent/50 aria-disabled:opacity-50"
-                    >
-                      되돌리기
-                    </button>
-                  )}
-                </li>
+                  n={n}
+                  isArchive={isArchive}
+                  unarchiving={pendingIds.includes(n.id)}
+                  onOpen={onRowClick}
+                  onUnarchive={onUnarchiveClick}
+                />
               ))}
             </ul>
             {/* 다음 페이지 — 공용 푸터가 바닥 근처에서 자동 로드·「불러오는 중…」·실패 시 다시 시도를 맡는다(WP-1848).
@@ -724,7 +803,7 @@ export function InboxList({
               errorLabel="더 불러오지 못했습니다 — 다시 시도"
               data-testid="inbox-next-page"
             />
-          </>
+          </InboxNowContext.Provider>
         )}
       </div>
     </>
