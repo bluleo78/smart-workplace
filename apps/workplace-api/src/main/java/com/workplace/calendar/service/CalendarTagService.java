@@ -249,14 +249,28 @@ public class CalendarTagService {
   public void replaceAppTags(long callerId, long eventId, Collection<Long> tagIds) {
     Set<Long> wanted = normalize(tagIds);
     requireOwnedTags(callerId, wanted);
-    long masterId =
-        exceptionRepo
-            .findMasterOccurrenceByOverride(eventId)
-            .map(MasterOccurrence::eventId)
-            .orElse(eventId);
+    long masterId = tagMasterId(eventId);
     // 앱 태그는 사람마다 따로 붙는 개인 데이터라 일정의 공유 버전(updated_at)을 올리지 않는다(WP-1920) — 올리면 초대받은 사람이 자기 태그를 붙일 때
-    // 주최자의 열린 폼이 거짓 409 로 막힌다. 내 태그는 나만 바꾸므로 낡은 폼이 덮어쓸 다른 사람의 변경도 없다.
+    // 주최자의 열린 폼이 거짓 409 로 막힌다. 내 태그는 나만 바꾸므로 낡은 폼이 덮어쓸 다른 사람의 변경은 없다. 다만 같은 사람의 두 세션(두 탭·UI+AI)이
+    // 겹칠 수는 있어, 저장소가 사용자·일정 잠금으로 줄 세워 마지막 요청이 이기게 한다(WP-2897).
     tagRepo.replaceAppLinks(callerId, masterId, wanted);
+  }
+
+  /** 태그가 붙는 시리즈 마스터 id — 고친 회차(오버라이드) id 면 그 마스터, 아니면 eventId 그대로. */
+  private long tagMasterId(long eventId) {
+    return exceptionRepo
+        .findMasterOccurrenceByOverride(eventId)
+        .map(MasterOccurrence::eventId)
+        .orElse(eventId);
+  }
+
+  /**
+   * 일정 저장 경로가 일정·캘린더 행을 잠그기 <b>전에</b> 내 앱 태그 교체용 advisory 락을 미리 잡는다(WP-2897). 잠금 순서 advisory → 캘린더
+   * → 일정 행 — {@code CalendarTagRepository.lockAppTags} 참고. 키는 {@link #replaceAppTags} 와 같은 마스터 id 로
+   * 푼다. 호출자의 쓰기 트랜잭션 안에서 부른다.
+   */
+  public void lockAppTagsBeforeEventLock(long callerId, long eventId) {
+    tagRepo.lockAppTags(callerId, tagMasterId(eventId));
   }
 
   /**
