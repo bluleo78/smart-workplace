@@ -1,6 +1,5 @@
 package com.workplace.contacts.dto;
 
-import com.workplace.global.util.AccountIdentifierRules;
 import com.workplace.global.util.SingleLineTitles;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
@@ -13,17 +12,8 @@ import jakarta.validation.constraints.Size;
  */
 public record ExternalContactRequest(
     @NotBlank(message = "이름을 입력해 주세요") @Size(max = 120) String name,
-    // 보이지 않는 글자·다른 문자 체계 글자가 낀 이메일은 거절한다(WP-779) — @Email 은 이를 통과시켜 눈에 같은 주소가 따로 쌓이고 메일도 못 보냈다.
-    // 계정 이메일과 같은 규칙(AccountIdentifierRules, WP-780). 빈 문자열(값 비우기)은 허용한다.
-    @Size(max = 255)
-        @Pattern(
-            regexp = AccountIdentifierRules.EMAIL_ASCII_ONLY, // 256자 이상은 @Size 혼자 판정(WP-2869)
-            message = AccountIdentifierRules.EMAIL_ASCII_ONLY_MESSAGE)
-        // 로컬 파트·도메인 형식은 이 규칙 하나로 판정한다(WP-2832) — @Email 을 따로 두면 웹 폼이 두 규칙을 따라 할 수 없어 어긋났다(WP-2837)
-        @Pattern(
-            regexp = AccountIdentifierRules.EMAIL_FORMAT,
-            message = AccountIdentifierRules.EMAIL_FORMAT_MESSAGE)
-        String email,
+    // 길이·ASCII·형식을 한 제약이 차례로 보아 문구 하나만 낸다 — 규칙은 ExternalContactEmail(WP-2869). 빈 문자열(값 비우기)은 허용한다.
+    @ExternalContactEmail String email,
     @Size(max = 40) String phone,
     @Size(max = 120) String organization,
     @Size(max = 100) String title,

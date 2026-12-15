@@ -12,21 +12,22 @@ export const CONTACT_NOTES_MAX = 2000
  * 영문·숫자와 RFC 5322 atext 기호만 쓴다. 겹침 없는 구조라 점이 많은 긴 입력도 역추적이 폭주하지 않는다.
  * 도메인은 점으로 이은 영문·숫자·하이픈 라벨(각 63자 이내)이고 최상위 라벨은 영문으로 시작해야 한다. 폼이 더 느슨하면
  * 서버가 400 으로 거절해 칸 옆 안내 대신 오류 응답을 보게 되므로 같은 판정을 미리 한다.
- * 보이는 ASCII 밖 글자는 서버가 ASCII 문구로 따로 안내하므로(WP-779·WP-2865) 이 형식 판정에서는 넘긴다.
+ * 이 식 자체는 빈 값·255자 초과·보이는 ASCII 밖 글자를 거절한다 — 그런 값은 isValidContactEmail 이 이 식 전에 넘겨 길이·ASCII 문구가 맡는다
+ * (서버 ExternalContactEmailValidator 도 길이 → ASCII → 형식 순서, WP-779·WP-2865·WP-2869).
  */
 const EMAIL_FORMAT =
   /^(?=.{3,255}$)(?=[^@]{1,64}@)[A-Za-z0-9!#$%&'*+/=?^_`{|}~-]+(\.[A-Za-z0-9!#$%&'*+/=?^_`{|}~-]+)*@([A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?\.)+[A-Za-z]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?$/
 
 /**
- * 외부 연락처 이메일 상한 글자 수(WP-2869) — 서버 EMAIL_FORMAT 의 255 상한과 같다. 이 길이를 넘는 값은
- * 형식·ASCII 판정이 건너뛰고 길이 문구 하나만 낸다(같은 값에 안내가 둘 나오지 않게 하려는 경계 나누기).
+ * 외부 연락처 이메일 상한 글자 수(WP-2869) — 서버 ExternalContactEmailValidator 의 상한과 같고, 둘 다 UTF-16 단위(length)로 센다.
+ * 이 길이를 넘는 값은 형식·ASCII 판정이 건너뛰고 길이 문구 하나만 낸다 — 서버도 길이 → ASCII → 형식 순서로 처음 어긋난 문구 하나만 낸다.
  */
 export const CONTACT_EMAIL_MAX = 255
 
 /**
  * 이메일 칸에서 "보이는 ASCII(\x21-\x7E)" 밖의 글자 — 공백·탭·줄바꿈·제어 문자·DEL·ASCII 밖 글자(키릴 문자·너비 0 글자 등)(WP-2865).
- * 서버 외부 연락처 이메일의 AccountIdentifierRules.EMAIL_ASCII_ONLY(255자 이하에서 ^[\x21-\x7E]*$, 넘으면 길이 규칙에 맡김)와
- * EMAIL_FORMAT 우회 경계가 같아, 이런 글자가 하나라도 있으면 형식 판정은 건너뛰고 ASCII 문구 하나로만 안내한다(WP-2865·WP-2869).
+ * 서버 ExternalContactEmailValidator 가 형식보다 먼저 보는 ASCII 판정(AccountIdentifierRules.ASCII_ONLY)과 경계가 같아,
+ * 이런 글자가 하나라도 있으면 형식 판정은 건너뛰고 ASCII 문구 하나로만 안내한다(WP-2865·WP-2869).
  * trim 뒤에도 남는 안쪽 공백까지 잡는다.
  */
 const NON_PRINTABLE = /[^\x21-\x7E]/

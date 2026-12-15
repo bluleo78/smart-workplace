@@ -5,7 +5,6 @@ import static org.assertj.core.api.Assertions.assertThat;
 import java.util.regex.Pattern;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
-import org.junit.jupiter.params.provider.EmptySource;
 import org.junit.jupiter.params.provider.ValueSource;
 
 /**
@@ -16,35 +15,14 @@ import org.junit.jupiter.params.provider.ValueSource;
 class AccountIdentifierRulesTest {
   private static final Pattern EMAIL = Pattern.compile(AccountIdentifierRules.EMAIL_FORMAT);
 
-  /** WP-2869: 255자를 넘는 값은 형식·ASCII 규칙이 통과시켜 @Size 혼자 판정한다. 정확히 255자 정상 주소는 형식 규칙을 그대로 통과한다. */
+  /** 정확히 255자인 정상 주소는 통과하고, 256자는 맨 앞 길이 선행 검사가 거절한다. */
   @Test
-  void leavesOverlongEmailToSizeRule() {
-    Pattern ascii = Pattern.compile(AccountIdentifierRules.EMAIL_ASCII_ONLY);
-    for (String value :
-        new String[] {
-          "a".repeat(250) + "@x.com",
-          "a b" + "a".repeat(247) + "@x.com",
-          "\u0445" + "a".repeat(249) + "@x.com"
-        }) {
-      assertThat(value).hasSize(256);
-      assertThat(EMAIL.matcher(value).matches()).isTrue();
-      assertThat(ascii.matcher(value).matches()).isTrue();
-    }
+  void enforcesTotalLengthLimit() {
     String exact =
         "a".repeat(64) + "@" + "b".repeat(63) + "." + "c".repeat(63) + "." + "d".repeat(62);
     assertThat(exact).hasSize(255);
     assertThat(EMAIL.matcher(exact).matches()).isTrue();
-    assertThat(EMAIL.matcher(exact + "e").matches()).isTrue();
-  }
-
-  /** WP-2869: 255자 이하의 공백·ASCII 밖 글자는 EMAIL_ASCII_ONLY 가 그대로 거절한다. */
-  @Test
-  void emailAsciiOnlyStillRejectsShortNonPrintable() {
-    Pattern ascii = Pattern.compile(AccountIdentifierRules.EMAIL_ASCII_ONLY);
-    assertThat(ascii.matcher("a b@x.com").matches()).isFalse();
-    assertThat(ascii.matcher("a@\u0445.com").matches()).isFalse();
-    assertThat(ascii.matcher("a@x.com").matches()).isTrue();
-    assertThat(ascii.matcher("").matches()).isTrue();
+    assertThat(EMAIL.matcher(exact + "e").matches()).isFalse();
   }
 
   /** 도메인 형식이 아닌 값은 거부한다 — 점 없는 호스트, 하이픈·점 위치 오류, 밑줄, IP 리터럴, 공백, 이중 @ 등. */
@@ -96,42 +74,26 @@ class AccountIdentifierRulesTest {
     assertThat(EMAIL.matcher(value).matches()).isFalse();
   }
 
-  /**
-   * 점이 아주 많은 긴 입력도 StackOverflowError 없이 판정한다 — 256자 이상은 형식 규칙이 재귀 없이 통과시키고 @Size 가 거절한다(WP-2869).
-   */
+  /** 점이 아주 많은 긴 입력도 StackOverflowError 없이 거절한다 — 길이 선행 검사가 도메인 그룹 전에 막는다. */
   @Test
-  void passesVeryLongInputWithoutStackOverflow() {
+  void rejectsVeryLongInputWithoutStackOverflow() {
     String value = "a@" + "a.".repeat(20000) + "a";
-    assertThat(EMAIL.matcher(value).matches()).isTrue();
+    assertThat(EMAIL.matcher(value).matches()).isFalse();
   }
 
   /**
-   * ASCII 밖·공백·제어 문자(인쇄되지 않는 글자)가 섞인 값은 통과시켜 ASCII_ONLY 혼자 판정하게 한다 — 두 규칙이 함께 실패해 문구가 갈리지
-   * 않게(WP-2865).
+   * 공백·제어 문자·ASCII 밖 글자가 섞인 값은 형식 식도 거절한다 — 외부 연락처는 검증기가 ASCII 규칙을 먼저 보아 ASCII 문구를 낸다(WP-2869 리뷰
+   * 후속).
    */
   @ParameterizedTest
   @ValueSource(
-      strings = {
-        "a@х.com",
-        "a@dup\u200B.com",
-        "한글@x.com",
-        "a b@x.com",
-        "a\tb@x.com",
-        "a\u0001b@x.com",
-        "a\u007Fb@x.com",
-        " a@x.com",
-        "a\nb@x.com",
-        "a\rb@x.com",
-        "a@x.com\n"
-      })
-  void leavesNonAsciiToAsciiOnlyRule(String value) {
-    assertThat(EMAIL.matcher(value).matches()).isTrue();
-    assertThat(value.matches(AccountIdentifierRules.ASCII_ONLY)).isFalse();
+      strings = {"a@х.com", "a@dup\u200B.com", "한글@x.com", "a b@x.com", "a\tb@x.com", "a@x.com\n"})
+  void rejectsNonPrintable(String value) {
+    assertThat(EMAIL.matcher(value).matches()).isFalse();
   }
 
-  /** 정상 주소와 빈 문자열(선택 입력이라 통과해야 함)은 허용한다. */
+  /** 정상 주소는 허용한다(빈 값은 쓰는 쪽이 먼저 통과시킨다). */
   @ParameterizedTest
-  @EmptySource
   @ValueSource(
       strings = {
         "p@x.com",
