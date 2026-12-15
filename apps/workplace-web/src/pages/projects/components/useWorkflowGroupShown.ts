@@ -8,7 +8,10 @@ import { useIssueWorkflowCardVisible } from '@/lib/workflow'
  * 「AI 작업 단계」를 보일지(hidden)와 조치 창 유지 상태(hold) — 레일 그룹과 모바일 시트 AI 카드의 작업 단계 절이 같이 쓴다.
  * 왜: 두 곳이 같은 보임 규칙을 따라야 시트에서 창·오류가 사라지거나 옛 revision 창이 저절로 뜨는 일이 없다.
  */
-export function useWorkflowGroupShown(issueId: number, projectId: number): { hidden: boolean; hold: RecoverDialogHold } {
+export function useWorkflowGroupShown(
+  issueId: number | undefined,
+  projectId: number | undefined,
+): { hidden: boolean; hold: RecoverDialogHold } {
   const visible = useIssueWorkflowCardVisible(issueId, projectId)
   // 조치 창 유지 상태를 그룹에서 쥔다(WP-2439 리뷰 후속) — 실행이 없어지고 켜진 워크플로우도 없어 그룹이 숨을 조건이 돼도,
   // 보낸 창(실패 오류가 남은 창)이 있으면 그룹·카드를 내리지 않아 창과 오류가 사라지지 않게.

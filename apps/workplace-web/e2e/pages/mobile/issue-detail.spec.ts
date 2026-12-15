@@ -225,12 +225,20 @@ test.describe('＋ 속성 시트', () => {
     await page.getByTestId('mobile-prop-more').click();
     const sheet = page.getByTestId('issue-more-props-sheet');
     const box = sheet.getByTestId('task-recurrence-box');
+    const trigger = sheet.getByTestId('task-recurrence-trigger');
     const row = sheet.getByTestId('task-recurrence-status-row');
     const runNow = sheet.getByTestId('task-recurrence-run-now');
     await expect(runNow).toBeVisible();
-    const [b, r, s, n] = [await box.boundingBox(), await row.boundingBox(), await sheet.getByTestId('task-recurrence-status').boundingBox(), await runNow.boundingBox()];
+    const [b, r, s, n, t] = [await box.boundingBox(), await row.boundingBox(), await sheet.getByTestId('task-recurrence-status').boundingBox(), await runNow.boundingBox(), await trigger.boundingBox()];
     // 상태 문구와 「지금 실행」 의 세로 중심이 같다(2px 이내) — 한 줄 상태가 단추와 가운데 맞춰진다
     expect(Math.abs((s!.y + s!.height / 2) - (n!.y + n!.height / 2))).toBeLessThanOrEqual(2);
+    // 「한 줄」 배치 단언(WP-2829 리뷰 후속) — 상태 줄 높이는 단추+여백 정도에서 끝난다(줄바꿈·줄 겹침으로 늘어나지 않음),
+    // 상태 문구 자체도 한 줄(text-xs 한 줄 16px + 여유)이다.
+    expect(r!.height).toBeLessThanOrEqual(n!.height + 16);
+    expect(s!.height).toBeLessThanOrEqual(20);
+    // 상태 줄 y — 트리거 바로 아래에서 시작해 상자 안에서 끝난다(트리거와 겹치거나 상자 밖으로 새지 않는다).
+    expect(r!.y).toBeGreaterThanOrEqual(t!.y + t!.height - 3);
+    expect(r!.y + r!.height).toBeLessThanOrEqual(b!.y + b!.height + 0.5);
     // 둘 다 상자 가로 범위 안, 상자는 화면(390px) 안
     for (const x of [r!, s!, n!]) {
       expect(x.x).toBeGreaterThanOrEqual(b!.x);
