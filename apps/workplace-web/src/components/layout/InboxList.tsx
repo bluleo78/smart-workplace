@@ -782,6 +782,8 @@ export function InboxList({
             action={<div className="mt-2">{emptyActionButton}</div>}
           />
         ) : (
+          // 닫혀도 now 를 그대로 넘긴다 — 팝오버(InboxPanel)는 닫히면 본문을 언마운트해 낡을 틈이 퇴장 애니메이션뿐이고,
+          // enabled 로 값을 바꾸면 열고 닫을 때마다 모든 행의 시각 칸이 다시 그려진다(WP-2886).
           <InboxNowContext.Provider value={now}>
             <ul>
               {visibleItems.map((n) => (
@@ -800,6 +802,8 @@ export function InboxList({
             <LoadMoreFooter
               query={query}
               root={scrollEl}
+              // 보기 전환 직후 앞 행만 그린 동안은 자동 로드를 끈다 — 짧아진 목록에서 푸터가 보여 필요 없는 다음 페이지를 부르지 않게(WP-2886).
+              enabled={limit >= items.length}
               errorLabel="더 불러오지 못했습니다 — 다시 시도"
               data-testid="inbox-next-page"
             />
