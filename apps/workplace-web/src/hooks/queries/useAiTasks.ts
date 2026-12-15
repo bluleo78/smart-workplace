@@ -5,20 +5,24 @@ import { keepPreviousData, useInfiniteQuery, useQuery } from '@tanstack/react-qu
 import { type AiTaskCounts, fetchAiTaskCounts, fetchAiTasks } from '../../api/aiTasks'
 import type { IssueSearchResponse } from '../../types/issue'
 
-export function useAiTasks(params: Record<string, string>, size = 30) {
+// opts.enabled — false 면 조회하지 않는다(기본 true). 예: 결과 안내 영역이 AI별 보기에서 이 조회를 끈다(WP-2877).
+export function useAiTasks(params: Record<string, string>, size = 30, opts?: { enabled?: boolean }) {
   return useInfiniteQuery<IssueSearchResponse, Error>({
     queryKey: ['ai-tasks', 'list', params, size],
     initialPageParam: null as string | null,
     queryFn: ({ pageParam }) => fetchAiTasks(params, pageParam as string | null, size),
     getNextPageParam: (last) => last.nextCursor,
+    enabled: opts?.enabled,
     placeholderData: keepPreviousData,
   })
 }
 
-export function useAiTaskCounts(params: Record<string, string>) {
+// opts.enabled — false 면 조회하지 않는다(기본 true). 예: 결과 안내 영역이 AI별 보기에서 이 조회를 끈다(WP-2877).
+export function useAiTaskCounts(params: Record<string, string>, opts?: { enabled?: boolean }) {
   return useQuery<AiTaskCounts, Error>({
     queryKey: ['ai-tasks', 'counts', params],
     queryFn: () => fetchAiTaskCounts(params),
+    enabled: opts?.enabled,
     placeholderData: keepPreviousData,
   })
 }

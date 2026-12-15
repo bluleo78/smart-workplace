@@ -13,11 +13,13 @@ export const aiAgentsKeys = {
   scope: (scope: 'MINE' | 'ALL') => ['ai-agents', scope] as const,
 }
 
-export function useAiAgents(scope: 'MINE' | 'ALL') {
+// opts.enabled — false 면 조회도 30초 주기 갱신도 하지 않는다(기본 true). 예: 결과 안내 영역이 이슈별 보기에서 끈다(WP-2877).
+export function useAiAgents(scope: 'MINE' | 'ALL', opts?: { enabled?: boolean }) {
   return useQuery<AiAgentsResponse, Error>({
     queryKey: aiAgentsKeys.scope(scope),
     queryFn: () => fetchAiAgents(scope),
     placeholderData: keepPreviousData,
     refetchInterval: AI_AGENTS_REFRESH_MS,
+    enabled: opts?.enabled,
   })
 }
