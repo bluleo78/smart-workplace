@@ -294,10 +294,11 @@ export function WikiPageHeader({
       <DropdownMenuTrigger
         aria-label="페이지 메뉴"
         data-testid="wiki-page-menu"
-        // 모바일 병합 헤더에선 44px 터치 타깃(데스크톱은 기존 p-1).
+        // 모바일 병합 헤더에선 44px 터치 타깃, 데스크톱은 이웃(즐겨찾기·링크 복사)과 같은 36px(WP-2845).
+        // 터치 태블릿(데스크톱 배치·굵은 포인터)에선 이웃 즐겨찾기처럼 44px 로 맞춘다.
         className={cn(
-          'rounded p-1 text-muted-foreground hover:bg-accent hover:text-foreground',
-          isMobile && 'flex h-11 w-11 shrink-0 items-center justify-center p-0',
+          'flex shrink-0 items-center justify-center rounded text-muted-foreground hover:bg-accent hover:text-foreground',
+          isMobile ? 'h-11 w-11' : 'size-9 pointer-coarse:size-11',
         )}
       >
         <MoreHorizontal className="h-4 w-4" aria-hidden="true" />

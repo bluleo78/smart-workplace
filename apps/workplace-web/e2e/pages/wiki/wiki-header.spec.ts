@@ -276,3 +276,39 @@ test('노트 헤더 — 1600px·8단 깊은 경로도 nav 를 넘치지 않고 �
   await nav.getByTestId('breadcrumb-more').click()
   await expect(page.getByRole('menuitem')).toHaveText(tree.slice(0, 7).map((t) => t.title))
 })
+
+// WP-2845: 아이콘만 있는 단추의 히트 영역 — 사이드바 두 단추는 32px(헤더 줄 높이는 그대로), 페이지 메뉴는 이웃과 같은 36px.
+test('노트 아이콘 단추 — 새 페이지·새로 만들 종류 32px, 페이지 메뉴 36px (WP-2845)', { tag: '@layout' }, async ({
+  authenticatedPage: page,
+}) => {
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await setupRoutes(page)
+  await page.goto(`/wiki/spaces/${SPACE_ID}/pages/2`)
+
+  const newPage = page.getByRole('button', { name: '새 페이지', exact: true })
+  const newMenu = page.getByTestId('wiki-new-menu')
+  const pageMenu = page.getByTestId('wiki-page-menu')
+  const favorite = page.getByRole('button', { name: /즐겨찾기/ })
+  // 「페이지」 머리 줄 — 단추가 커져도 높이(py-2 16 + 24)는 40 에서 변하지 않아야 트리가 밀리지 않는다.
+  const headRow = newPage.locator('xpath=../..')
+
+  await expect(async () => {
+    const a = await measureBox(newPage, '새 페이지')
+    const b = await measureBox(newMenu, '새로 만들 종류')
+    const m = await measureBox(pageMenu, '페이지 메뉴')
+    const f = await measureBox(favorite, '즐겨찾기')
+    const row = await measureBox(headRow, '페이지 머리 줄')
+    expect(a.width).toBeGreaterThanOrEqual(32)
+    expect(a.height).toBeGreaterThanOrEqual(32)
+    expect(b.width).toBeGreaterThanOrEqual(32)
+    expect(b.height).toBeGreaterThanOrEqual(32)
+    expect(Math.abs(m.width - 36)).toBeLessThanOrEqual(0.5)
+    expect(Math.abs(m.height - 36)).toBeLessThanOrEqual(0.5)
+    expect(Math.abs(row.height - 40)).toBeLessThanOrEqual(0.5)
+    // 두 단추가 겹치지 않고 머리 줄(사이드바 폭) 밖으로 넘치지 않는다.
+    expect(a.x + a.width).toBeLessThanOrEqual(b.x + 0.5)
+    expect(b.x + b.width).toBeLessThanOrEqual(row.x + row.width + 0.5)
+    // 헤더 줄 높이가 바뀌어도 페이지 메뉴가 이웃 단추와 세로 가운데가 맞는다.
+    expect(Math.abs(m.y + m.height / 2 - (f.y + f.height / 2))).toBeLessThanOrEqual(1)
+  }).toPass()
+})
