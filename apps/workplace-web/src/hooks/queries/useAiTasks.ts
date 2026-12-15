@@ -5,24 +5,29 @@ import { keepPreviousData, useInfiniteQuery, useQuery } from '@tanstack/react-qu
 import { type AiTaskCounts, fetchAiTaskCounts, fetchAiTasks } from '../../api/aiTasks'
 import type { IssueSearchResponse } from '../../types/issue'
 
-// opts.enabled — false 면 조회하지 않는다(기본 true). 예: 결과 안내 영역이 AI별 보기에서 이 조회를 끈다(WP-2877).
-export function useAiTasks(params: Record<string, string>, size = 30, opts?: { enabled?: boolean }) {
+/** 목록 한 쪽 크기 — 보기(useAiTasks 기본값)와 안내 영역(aiTasksKeys.list 기본값)이 같은 키를 쓰게 한 곳에 둔다. */
+export const AI_TASKS_PAGE_SIZE = 30
+
+/** 쿼리 키 한 곳 — 결과 안내 영역(AiTasksResultStatus)이 관찰자 없이 같은 캐시 항목을 읽는다(WP-2877). */
+export const aiTasksKeys = {
+  list: (params: Record<string, string>, size = AI_TASKS_PAGE_SIZE) => ['ai-tasks', 'list', params, size] as const,
+  counts: (params: Record<string, string>) => ['ai-tasks', 'counts', params] as const,
+}
+
+export function useAiTasks(params: Record<string, string>, size = AI_TASKS_PAGE_SIZE) {
   return useInfiniteQuery<IssueSearchResponse, Error>({
-    queryKey: ['ai-tasks', 'list', params, size],
+    queryKey: aiTasksKeys.list(params, size),
     initialPageParam: null as string | null,
     queryFn: ({ pageParam }) => fetchAiTasks(params, pageParam as string | null, size),
     getNextPageParam: (last) => last.nextCursor,
-    enabled: opts?.enabled,
     placeholderData: keepPreviousData,
   })
 }
 
-// opts.enabled — false 면 조회하지 않는다(기본 true). 예: 결과 안내 영역이 AI별 보기에서 이 조회를 끈다(WP-2877).
-export function useAiTaskCounts(params: Record<string, string>, opts?: { enabled?: boolean }) {
+export function useAiTaskCounts(params: Record<string, string>) {
   return useQuery<AiTaskCounts, Error>({
-    queryKey: ['ai-tasks', 'counts', params],
+    queryKey: aiTasksKeys.counts(params),
     queryFn: () => fetchAiTaskCounts(params),
-    enabled: opts?.enabled,
     placeholderData: keepPreviousData,
   })
 }
