@@ -79,6 +79,7 @@ import {
   workWeekNewStart,
 } from '@/lib/calendar'
 import { headerMonthLabel } from '@/lib/calendarAgenda'
+import { CONFIRM_DELETE_DIALOG_TESTID, keepPendingWhileFocused } from '@/lib/calendarFocusRestore'
 import { canMoveEvent, type MovedRange, moveRequestBody } from '@/lib/calendarMove'
 import { isOtherOccurrence } from '@/lib/calendarOccurrence'
 import { RECURRING_TAGS_NOTE } from '@/lib/calendarTag'
@@ -823,15 +824,17 @@ export function CalendarPage() {
   // 연 칩이 아직 있으면 칩으로, 칩이 다시 그려져 바뀌었으면 같은 일정의 새 칩으로, 사라졌으면(삭제 포함) 그 칩이 있던 칸으로 — 키보드 사용자가 자리를 잃지 않게.
   // 초점이 이미 어딘가(사용자가 옮긴 곳)에 있으면 빼앗지 않고 비운다. 목록이 다시 그려지는 동안 칩이 아직 없을 수 있어 목록이 바뀔 때마다 다시 시도한다.
   // 초점을 줘도 기억을 비우지 않는다(given) — 칩은 목록이 갱신되며 바뀌거나 사라지고(모바일 날짜 묶음도 사라질 수 있다) 그때 초점이 다시 빠지므로, 그 뒤 다음 자리로 옮기려고.
-  const restorePending = (immediate = false) => {
+  // 돌려주는 값: 이번에 초점을 줬는지(받은 요소가 지금 초점을 쥐었는지) — 삭제 확인창 닫힘이 Radix 기본 복귀를 막을지 정한다(WP-2874).
+  const restorePending = (immediate = false): boolean => {
     const pending = pendingRestore.current
-    if (!pending) return
+    if (!pending) return false
     if (!focusLostOrDetached()) {
       // 초점이 이미 있다 — 방금 우리가 준 곳이면 목록이 갱신돼 그 요소가 사라질 때까지 지켜보고(회차 시각이 바뀌는 수정은 목록이 늦게 와 옛 칩이 먼저 초점을 받는다),
       // 아니면(사용자가 옮김·칩이 남음) 빼앗지 않고 끝낸다. 지켜보는 동안에도 사용자 입력이 오면 forget 이 거둔다.
       // 성공 직후(immediate)에는 아직 일정 창·팝오버가 초점을 쥐고 있을 수 있어 비우지 않는다 — 그 뒤 초점이 빠지면 그때 돌려준다.
-      if (!immediate && document.activeElement !== pending.given) pendingRestore.current = null
-      return
+      // 초점이 일정 삭제 확인창 안이면 비우지 않는다 — 재조회가 확인창 퇴장 애니메이션 중에 와도 확인창이 사라진 뒤 돌려줘야 한다(WP-2874).
+      if (!immediate && !keepPendingWhileFocused(document.activeElement, pending.given)) pendingRestore.current = null
+      return false
     }
     // 칩 → 같은 일정의 새 칩 → 칸 → 바깥 칸 순으로 아직 DOM 에 남은 첫 곳(모바일 목록은 그날 마지막 일정을 지우면 날짜 묶음도 사라져 목록 루트까지 올라간다).
     const chip = pending.el?.isConnected ? pending.el : findSameEventChip(pending.eventId, pending.areas)
@@ -844,6 +847,7 @@ export function CalendarPage() {
       focusRow(area)
       if (document.activeElement === area) pending.given = area
     }
+    return pending.given != null && document.activeElement === pending.given
   }
   useEffect(() => () => forgetPending.current?.(), [])
   // 목록이 새로 오면(저장·삭제 뒤 다시 그려짐) 한 번 더 — 칩이 다시 그려지거나 사라진 뒤의 자리로 돌려준다.
@@ -1104,6 +1108,12 @@ export function CalendarPage() {
     remove.mutate({ id: editing.id }, deleteCallbacks)
   }
 
+  // 삭제 확인창이 완전히 닫힌 뒤 초점(WP-2874) — 재조회가 확인창 퇴장 애니메이션보다 먼저 와 목록 effect 가 이미 돈 뒤라,
+  // 확인창 언마운트가 초점을 돌려줄 마지막 계기다. 기억이 없으면(취소·Esc·실패) 기본 복귀(일정 창)에 맡기고,
+  // 있으면 지금 돌려주고 초점이 우리가 준 곳에 닿았을 때만 Radix 의 기본 복귀(body·트리거)를 막는다.
+  const onConfirmDeleteCloseAutoFocus = (e: Event) => {
+    if (restorePending(true)) e.preventDefault()
+  }
   // 삭제 확인 닫힘(취소·ESC·바깥) — EventDialog 로 돌아간다.
   const onConfirmDeleteOpenChange = (o: boolean) => {
     setConfirmDeleteOpen(o)
@@ -1541,7 +1551,7 @@ export function CalendarPage() {
 
       {/* 단일 일정 삭제 확인 다이얼로그 */}
       <AlertDialog open={confirmDeleteOpen} onOpenChange={onConfirmDeleteOpenChange}>
-        <AlertDialogContent data-testid="calendar-confirm-delete-dialog">
+        <AlertDialogContent data-testid={CONFIRM_DELETE_DIALOG_TESTID} onCloseAutoFocus={onConfirmDeleteCloseAutoFocus}>
           <AlertDialogHeader>
             <AlertDialogTitle>일정 삭제</AlertDialogTitle>
             <AlertDialogDescription>

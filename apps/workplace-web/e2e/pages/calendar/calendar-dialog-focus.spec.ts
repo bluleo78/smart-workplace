@@ -5,6 +5,7 @@ import type { Page } from '@playwright/test'
 
 import type { CalendarEvent } from '../../../src/types/calendar'
 import { calendarEvent } from '../../factories/calendar.factory'
+import { restoreAnimations } from '../../fixtures/animations'
 import { expect, test } from '../../fixtures/auth.fixture'
 
 // GET 은 store 를 돌려주고, DELETE 는 store 에서 그 일정을 빼 204 로 답한다(WP-2606 — 삭제 뒤 목록 재조회가 칩을 뺀다). 그 밖은 통과.
@@ -78,5 +79,32 @@ test('일정 → 삭제 → 확인창 「삭제」가 성공하면 초점이 bod
   // 삭제되어 칩이 사라지고 창도 닫힌다 — 초점은 그 날짜 칸.
   await expect(page.getByTestId('calendar-event-1')).toHaveCount(0)
   await expect(page.getByTestId('calendar-event-dialog')).toBeHidden()
+  await expect(page.getByTestId(cellTestId!)).toBeFocused()
+})
+
+// WP-2874 — 확인창 「삭제」 뒤 목록 재조회가 확인창 퇴장 애니메이션이 끝나기 전에 오면, 재조회 효과가 「초점이 이미 확인 단추에 있다」며
+// 초점 복귀 기억을 비워 확인창이 사라진 뒤 초점이 body 로 떨어졌다. 픽스처의 애니메이션 끄기 스타일을 걷고 닫히는 확인창에만 퇴장 애니메이션을 넣어 그 순서를 만든다.
+test('확인창 퇴장 애니메이션보다 목록 재조회가 먼저 와도 삭제 뒤 초점이 body 가 아니라 날짜 칸으로 간다 (WP-2874)', { tag: '@input' }, async ({ authenticatedPage: page }) => {
+  await page.clock.setFixedTime(new Date('2026-06-10T03:00:00Z'))
+  await stubEvents(page, [calendarEvent()])
+  await page.goto('/calendar')
+
+  const chip = page.getByTestId('calendar-event-1').first()
+  const cell = page.locator('[role="gridcell"]', { has: chip })
+  const cellTestId = await cell.getAttribute('data-testid')
+  await chip.focus()
+  await page.keyboard.press('Enter')
+  await expect(page.getByTestId('calendar-event-dialog')).toBeVisible()
+  await page.getByTestId('calendar-form-delete').click()
+  await expect(page.getByTestId('calendar-confirm-delete-dialog')).toBeVisible()
+
+  // 확인창 퇴장 애니메이션을 1.5초로 늘린다 — 재조회 응답(즉시)이 확인창 언마운트보다 먼저 도착한다.
+  await restoreAnimations(page)
+  await page.addStyleTag({
+    content: '[data-testid="calendar-confirm-delete-dialog"][data-state="closed"] { animation-duration: 1.5s !important; }',
+  })
+  await page.getByTestId('calendar-confirm-delete-confirm').click()
+
+  await expect(page.getByTestId('calendar-confirm-delete-dialog')).toBeHidden({ timeout: 10_000 })
   await expect(page.getByTestId(cellTestId!)).toBeFocused()
 })
