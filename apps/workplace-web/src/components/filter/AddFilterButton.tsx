@@ -11,6 +11,7 @@ import { cn } from '@/lib/utils';
 import { FILTER_FOCUS_RING } from './focusRing';
 import { RemoteFacetValueList } from './RemoteFacetValueList';
 import type { FacetDef, FacetValue, FilterValue } from './types';
+import { usePopoverStepFocus } from './usePopoverStepFocus';
 
 /** 방향 고정 팝오버와 화면 끝 사이 여백(px). */
 const SIDE_EDGE_GAP = 12;
@@ -36,6 +37,9 @@ export function AddFilterButton({
   const active = facets.find((f) => f.key === activeKey) ?? null;
   // 칩으로만 보이는 facet(menuHidden)은 항목 목록에서 뺀다 — 고를 값이 없는 빈 항목이 생기지 않게(WP-2403).
   const menuFacets = facets.filter((f) => !f.menuHidden);
+  // 단계 전환 때 초점을 뒤로 단추/고른 항목 단추로 옮긴다(WP-2883).
+  // 훅에는 실제로 보이는 단계의 키를 준다 — 고른 항목이 목록에서 사라져(프로젝트 전환·비동기 로드) 값 단계가 닫히는 순간도 전환으로 보게(리뷰 지적).
+  const { backRef, containerRef, triggerRef } = usePopoverStepFocus(active?.key ?? null, open);
 
   // 팝오버를 닫을 때 항상 facet 목록 단계로 초기화.
   function handleOpenChange(next: boolean) {
@@ -46,7 +50,7 @@ export function AddFilterButton({
   return (
     <Popover open={open} onOpenChange={handleOpenChange}>
       <PopoverTrigger asChild>
-        <Button variant="outline" size="sm" data-testid="add-filter-trigger">
+        <Button ref={triggerRef} variant="outline" size="sm" data-testid="add-filter-trigger">
           <Plus className="h-4 w-4" />
           필터
         </Button>
@@ -64,7 +68,7 @@ export function AddFilterButton({
         avoidCollisions={side ? false : undefined}
         collisionPadding={edgeGap}
       >
-        <div className={cn(side && 'min-h-0 overflow-y-auto')}>
+        <div ref={containerRef} className={cn(side && 'min-h-0 overflow-y-auto')}>
           {active == null ? (
             <div className="space-y-0.5">
               {menuFacets.map((f) => (
@@ -73,6 +77,7 @@ export function AddFilterButton({
                   type="button"
                   className={cn('flex w-full items-center gap-2 rounded p-1.5 text-left text-sm hover:bg-accent', FILTER_FOCUS_RING)}
                   data-testid={`add-filter-facet-${f.key}`}
+                  data-facet-key={f.key}
                   onClick={() => setActiveKey(f.key)}
                 >
                   {f.label}
@@ -87,6 +92,7 @@ export function AddFilterButton({
           ) : (
             <div className="space-y-1">
               <button
+                ref={backRef}
                 type="button"
                 className={cn('mb-1 rounded text-xs text-muted-foreground hover:text-foreground', FILTER_FOCUS_RING)}
                 onClick={() => setActiveKey(null)}
