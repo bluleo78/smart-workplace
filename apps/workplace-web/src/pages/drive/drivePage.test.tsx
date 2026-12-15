@@ -1091,6 +1091,70 @@ describe('휴지통', () => {
     expect(restored).toBe(true)
   })
 
+  // WP-2868: 복원은 확인 창 없이 행 버튼에서 바로 일어나 행이 즉시 제거돼 초점이 body 로 떨어진다 —
+  // 완료를 상태 영역(토스트)에 문장으로 알리고 목록 영역으로 초점을 되돌린다(이동·복사와 같은 결).
+  test('복원 성공 — 완료 문구가 토스트로 뜨고 포커스가 목록 영역으로 돌아온다', async () => {
+    let restored = false
+    const { user } = await openDrive({ folders: [], files: [] }, {
+      handlers: [
+        http.get(`${API}/spaces/${SPACE_ID}/trash`, () => HttpResponse.json(restored ? { items: [] } : makeTrashList())),
+        http.post(`${API}/files/901/restore`, () => {
+          restored = true
+          return new HttpResponse(null, { status: 204 })
+        }),
+      ],
+    })
+    await user.click(screen.getByTestId('trash-toggle'))
+    const trash = await screen.findByTestId('trash-view')
+    await user.click(await within(trash).getByRole('button', { name: '복원' }))
+    const message = await screen.findByText('memo.txt을(를) 휴지통에서 복원했습니다')
+    expect(message.closest('[data-sonner-toaster]')).not.toBeNull()
+    expect(await screen.findByText('휴지통이 비어 있습니다')).toBeInTheDocument()
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByTestId('drive-dropzone')))
+  })
+
+  test('영구삭제 성공 — 완료 문구가 토스트로 뜨고 포커스가 목록 영역으로 돌아온다', async () => {
+    let purged = false
+    const { user } = await openDrive({ folders: [], files: [] }, {
+      handlers: [
+        http.get(`${API}/spaces/${SPACE_ID}/trash`, () => HttpResponse.json(purged ? { items: [] } : makeTrashList())),
+        http.delete(`${API}/files/901/purge`, () => {
+          purged = true
+          return new HttpResponse(null, { status: 204 })
+        }),
+      ],
+    })
+    await user.click(screen.getByTestId('trash-toggle'))
+    const trash = await screen.findByTestId('trash-view')
+    await user.click(await within(trash).findByRole('button', { name: '영구삭제' }))
+    await user.click(screen.getByTestId('drive-confirm-confirm'))
+    const message = await screen.findByText('memo.txt을(를) 영구 삭제했습니다')
+    expect(message.closest('[data-sonner-toaster]')).not.toBeNull()
+    expect(await screen.findByText('휴지통이 비어 있습니다')).toBeInTheDocument()
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByTestId('drive-dropzone')))
+  })
+
+  test('휴지통 비우기 성공 — 완료 문구가 토스트로 뜨고 포커스가 목록 영역으로 돌아온다', async () => {
+    let emptied = false
+    const { user } = await openDrive({ folders: [], files: [] }, {
+      handlers: [
+        http.get(`${API}/spaces/${SPACE_ID}/trash`, () => HttpResponse.json(emptied ? { items: [] } : makeTrashList())),
+        http.delete(`${API}/spaces/${SPACE_ID}/trash`, () => {
+          emptied = true
+          return new HttpResponse(null, { status: 204 })
+        }),
+      ],
+    })
+    await user.click(screen.getByTestId('trash-toggle'))
+    const trash = await screen.findByTestId('trash-view')
+    await user.click(await within(trash).findByTestId('empty-trash'))
+    await user.click(screen.getByTestId('drive-confirm-confirm'))
+    const message = await screen.findByText('휴지통을 비웠습니다')
+    expect(message.closest('[data-sonner-toaster]')).not.toBeNull()
+    expect(await screen.findByText('휴지통이 비어 있습니다')).toBeInTheDocument()
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByTestId('drive-dropzone')))
+  })
+
   // WP-2671: 영구 삭제 확인 문구는 이름 받침에 맞는 조사를 붙인다 — 영문으로 끝나는 memo.txt 는 「을(를)」.
   test('영구 삭제 확인창은 파일 이름 뒤에 받침에 맞는 조사를 붙인다', async () => {
     const { user } = await openDrive({ folders: [], files: [] }, { handlers: [trashHandler] })
@@ -1180,6 +1244,8 @@ describe('휴지통', () => {
     await user.click(await within(trash).findByRole('button', { name: '복원' }))
     expect(await screen.findByText('복원하지 못했습니다.')).toBeInTheDocument()
     expect(within(trash).getByText('memo.txt')).toBeInTheDocument()
+    // WP-2868: 실패는 오류 토스트만 — 완료 문구는 성공 분기에서만 뜬다.
+    expect(screen.queryByText(/복원했습니다/)).toBeNull()
   })
 })
 
@@ -1228,6 +1294,68 @@ describe('머리말·주소', () => {
     expect(screen.queryByTestId('drive-new-folder')).not.toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: '드라이브로' }))
     await waitFor(() => expect(location()).not.toMatch(/\/drive\/spaces\/999/))
+  })
+})
+
+// WP-2868: 삭제(단건·벌크) 성공은 목록에서 사라진 시각 변화만으로 끝내지 않고 상태 영역(sonner 토스트)에 문장으로 알린다.
+// 확인 창·선택 바 트리거가 사라져 초점이 body 로 떨어지면 목록 영역으로 되돌린다 — 이동·복사(WP-2517)와 같은 결.
+describe('삭제 완료 안내 (WP-2868)', () => {
+  // 벌크 삭제: 트리거는 선택 바 「삭제」 단추라 확인 뒤 선택이 풀리며 그대로 사라진다 — 목록 영역 복구가 유일한 대체.
+  test('벌크 삭제 성공 — 완료 문구가 토스트로 뜨고 포커스가 목록 영역으로 돌아온다', async () => {
+    const state: Items = { folders: [], files: [createFile({ id: 20, name: 'memo.txt' })] }
+    const { user } = await openDrive(() => state, {
+      handlers: [
+        http.delete(`${API}/spaces/${SPACE_ID}/items`, () => {
+          state.files = []
+          return new HttpResponse(null, { status: 204 })
+        }),
+      ],
+    })
+    await screen.findByText('memo.txt')
+    await user.click(screen.getByRole('checkbox', { name: '전체 선택' }))
+    await user.click(within(screen.getByTestId('bulk-toolbar')).getByTestId('bulk-delete'))
+    await user.click(screen.getByTestId('drive-confirm-confirm'))
+    const message = await screen.findByText('1개 항목을 휴지통으로 보냈습니다')
+    expect(message.closest('[data-sonner-toaster]')).not.toBeNull()
+    await waitFor(() => expect(screen.queryByText('memo.txt')).not.toBeInTheDocument())
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByTestId('drive-dropzone')))
+  })
+
+  // 행 ⋯ 메뉴 → 삭제: 확인 뒤 행이 제거되며 메뉴 트리거도 사라진다.
+  test('파일 삭제 성공 — 완료 문구가 토스트로 뜨고 포커스가 목록 영역으로 돌아온다', async () => {
+    const state: Items = { folders: [], files: [createFile({ id: 20, name: 'memo.txt' })] }
+    const { user } = await openDrive(() => state, {
+      handlers: [
+        http.delete(`${API}/files/20`, () => {
+          state.files = []
+          return new HttpResponse(null, { status: 204 })
+        }),
+      ],
+    })
+    await pickRowMenu(user, 'memo.txt', '삭제')
+    await user.click(screen.getByTestId('drive-confirm-confirm'))
+    const message = await screen.findByText('파일을 휴지통으로 보냈습니다')
+    expect(message.closest('[data-sonner-toaster]')).not.toBeNull()
+    await waitFor(() => expect(screen.queryByText('memo.txt')).not.toBeInTheDocument())
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByTestId('drive-dropzone')))
+  })
+
+  test('폴더 삭제 성공 — 완료 문구가 토스트로 뜨고 포커스가 목록 영역으로 돌아온다', async () => {
+    const state: Items = { folders: [createFolder({ id: 10, name: '문서' })], files: [] }
+    const { user } = await openDrive(() => state, {
+      handlers: [
+        http.delete(`${API}/folders/10`, () => {
+          state.folders = []
+          return new HttpResponse(null, { status: 204 })
+        }),
+      ],
+    })
+    await pickRowMenu(user, '문서', '삭제')
+    await user.click(screen.getByTestId('drive-confirm-confirm'))
+    const message = await screen.findByText('폴더를 휴지통으로 보냈습니다')
+    expect(message.closest('[data-sonner-toaster]')).not.toBeNull()
+    await waitFor(() => expect(screen.queryByText('문서')).not.toBeInTheDocument())
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByTestId('drive-dropzone')))
   })
 })
 

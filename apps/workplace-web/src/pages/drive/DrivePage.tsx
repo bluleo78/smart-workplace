@@ -884,6 +884,9 @@ export function DrivePage({ spaceId: spaceIdProp }: { spaceId?: number } = {}) {
           await driveApi.deleteFolder(id)
           invalidateQuota()
           await reloadAndClear()
+          // 삭제도 이동·복사처럼 성공을 상태 영역(토스트)에 알리고, 트리거가 사라져 목록으로 초점을 돌린다(WP-2868).
+          toast.success('폴더를 휴지통으로 보냈습니다')
+          restoreFocusToList()
         } catch (e) {
           handleApiError(e, '폴더를 삭제하지 못했습니다.')
         }
@@ -900,6 +903,9 @@ export function DrivePage({ spaceId: spaceIdProp }: { spaceId?: number } = {}) {
           await driveApi.deleteFile(id)
           invalidateQuota()
           await reloadAndClear()
+          // 삭제도 이동·복사처럼 성공을 상태 영역(토스트)에 알리고, 트리거가 사라져 목록으로 초점을 돌린다(WP-2868).
+          toast.success('파일을 휴지통으로 보냈습니다')
+          restoreFocusToList()
         } catch (e) {
           handleApiError(e, '파일을 삭제하지 못했습니다.')
         }
@@ -935,6 +941,11 @@ export function DrivePage({ spaceId: spaceIdProp }: { spaceId?: number } = {}) {
   // 행이 따라잡은 뒤(rowsSettled)에만 판정한다 — 그 전엔 이동한 행이 아직 있어 포커스가 트리거에 남아 있다. 못 한 요청은 pending 으로 남겨 아래 효과가 잇는다.
   const focusRestorePending = useRef(false)
   const rowsSettledRef = useRef(true)
+  // 확인 창이 아직 닫히는 동안 판정을 다시 미루는 최대 횟수(WP-2868) — 8회 × 50ms ≈ 400ms, Radix 종료 애니메이션(~300ms) 안에서 끝난다.
+  const FOCUS_RESTORE_MAX_TRIES = 8
+  const focusRestoreTries = useRef(0)
+  // 판정 체인은 하나만 — 커밋이 잦을 때마다 타이머를 새로 걸면 횟수 기준 상한을 일찍 소진한다(WP-2868).
+  const focusRestoreTimer = useRef<number | null>(null)
   function focusListIfLost() {
     const region = listRegionRef.current
     const active = document.activeElement
@@ -943,21 +954,50 @@ export function DrivePage({ spaceId: spaceIdProp }: { spaceId?: number } = {}) {
     region.addEventListener('blur', () => region.removeAttribute('tabindex'), { once: true })
     region.focus()
   }
+  // 이미 예약된 판정이 있으면 두 번째 체인을 만들지 않는다 — 기다리는 동안의 커밋은 이 체인 하나로 이어진다.
+  function scheduleFocusFlush(delay: number) {
+    if (focusRestoreTimer.current != null) return
+    focusRestoreTimer.current = window.setTimeout(() => {
+      focusRestoreTimer.current = null
+      flushFocusRestore()
+    }, delay)
+  }
   // 기다리는 요청이 있고 행이 따라잡았을 때만 요청을 거두고 판정한다. 행이 낡았으면 요청을 남겨 따라잡는 커밋의 효과가 이어받는다.
+  // 초점이 아직 본문이 아니면(확인 창 단추·행 단추가 아직 살아 있으면) 마감까지 판정을 미룬다 — 그 시점에 판정하면 가드에 막혀
+  // 패딩이 지워지고 곧 본문으로 떨어지는 순간을 놓친다(WP-2868: 영구삭제·휴지통 비우기). 초점이 다른 곳에 있으면 끝까지 안 건드린다.
   function flushFocusRestore() {
     if (!focusRestorePending.current || !rowsSettledRef.current) return
+    const active = document.activeElement
+    if (active != null && active !== document.body) {
+      if (focusRestoreTries.current < FOCUS_RESTORE_MAX_TRIES) {
+        focusRestoreTries.current += 1
+        scheduleFocusFlush(50)
+      } else {
+        focusRestorePending.current = false
+      }
+      return
+    }
     focusRestorePending.current = false
+    focusRestoreTries.current = 0
     focusListIfLost()
   }
   function restoreFocusToList() {
     focusRestorePending.current = true
-    setTimeout(flushFocusRestore, 0)
+    focusRestoreTries.current = 0
+    scheduleFocusFlush(0)
   }
   // 매 커밋 뒤 최신 따라잡음 여부를 기록하고, 기다리던 복구가 있으면 행이 따라잡은 이 커밋 뒤에 한 틱 미뤄 판정한다(Radix 포커스 복귀 타이머 뒤).
   useEffect(() => {
     rowsSettledRef.current = rowsSettled
-    if (rowsSettled && focusRestorePending.current) setTimeout(flushFocusRestore, 0)
+    if (rowsSettled && focusRestorePending.current) scheduleFocusFlush(0)
   })
+  // 화면이 사라지면 예약해 둔 판정 타이머를 끊는다 — 언마운트 뒤에 도는 판정은 아무것도 못하고 타이머만 남는다.
+  useEffect(
+    () => () => {
+      if (focusRestoreTimer.current != null) window.clearTimeout(focusRestoreTimer.current)
+    },
+    [],
+  )
 
   // 창에서 고른 대상 폴더 이름 — 경로 끝 폴더, 루트면 공간 이름.
   function pickedTargetName(path: string[]) {
@@ -1022,6 +1062,9 @@ export function DrivePage({ spaceId: spaceIdProp }: { spaceId?: number } = {}) {
           await driveApi.bulkDelete(sid, body)
           invalidateQuota()
           await reloadAndClear()
+          // 삭제도 이동·복사처럼 성공을 상태 영역(토스트)에 알리고, 선택 바(트리거)가 사라져 목록으로 초점을 돌린다(WP-2868).
+          toast.success(`${count}개 항목을 휴지통으로 보냈습니다`)
+          restoreFocusToList()
         } catch (e) {
           handleApiError(e, '삭제에 실패했습니다.')
         }
@@ -1143,6 +1186,9 @@ export function DrivePage({ spaceId: spaceIdProp }: { spaceId?: number } = {}) {
       // 사용량이 늘어난다. 삭제와 대칭으로 여기서도 무효화한다.
       invalidateQuota()
       await reloadTrash()
+      // 복원도 이동·복사처럼 성공을 상태 영역(토스트)에 알리고, 행이 즉시 제거돼 목록으로 초점을 돌린다(WP-2868).
+      toast.success(`${it.name}${objectParticle(it.name)} 휴지통에서 복원했습니다`)
+      restoreFocusToList()
     } catch (e) {
       handleApiError(e, '복원하지 못했습니다.')
     }
@@ -1157,6 +1203,9 @@ export function DrivePage({ spaceId: spaceIdProp }: { spaceId?: number } = {}) {
           if (it.type === 'FOLDER') await driveApi.purgeFolder(it.id)
           else await driveApi.purgeFile(it.id)
           await reloadTrash()
+          // 삭제·복원처럼 성공을 상태 영역(토스트)에 알리고, 트리거(확인 창)가 사라져 목록으로 초점을 돌린다(WP-2868).
+          toast.success(`${it.name}${objectParticle(it.name)} 영구 삭제했습니다`)
+          restoreFocusToList()
         } catch (e) {
           handleApiError(e, '영구 삭제하지 못했습니다.')
         }
@@ -1172,6 +1221,9 @@ export function DrivePage({ spaceId: spaceIdProp }: { spaceId?: number } = {}) {
         try {
           await driveApi.emptyTrash(sid)
           await reloadTrash()
+          // 삭제·복원처럼 성공을 상태 영역(토스트)에 알리고, 트리거(확인 창)가 사라져 목록으로 초점을 돌린다(WP-2868).
+          toast.success('휴지통을 비웠습니다')
+          restoreFocusToList()
         } catch (e) {
           handleApiError(e, '휴지통을 비우지 못했습니다.')
         }
