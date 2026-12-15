@@ -390,7 +390,7 @@ const STALE_LONG = createIssue({
 for (const width of [1024, 1280, 1440, 2560]) {
   test.describe(`AI 위임 작업 마지막 칸 ⋯ @${width}px`, { tag: '@layout' }, () => {
     test.use({ viewport: { width, height: 900 } })
-    test('무소식 「23시간 전」 행에서 시각은 한 줄이고 ⋯ 와 겹치지 않으며 칸 안에 든다', async ({ authenticatedPage: page }) => {
+    test('무소식 「23시간 전」 행에서 시각은 한 줄이고 32px ⋯ 와 겹치지 않으며 칸 안에 든다', async ({ authenticatedPage: page }) => {
       await setup(page, [STALE_LONG, ...ROWS])
       await page.goto('/me/ai-tasks')
       const last = page.getByTestId('ai-row-460-last')
@@ -402,6 +402,9 @@ for (const width of [1024, 1280, 1440, 2560]) {
       const cell = (await page.getByTestId('ai-row-460').locator('td').last().boundingBox())!
       // 한 줄 — 글자 크기 12px 의 줄 높이(16px) 근처, 두 줄이면 32px 이상.
       expect(l.height).toBeLessThanOrEqual(20)
+      // ⋯ 는 32×32px 이상 — 포인터·터치 최소 타깃(WP-2834 리뷰 후속).
+      expect(m.width).toBeGreaterThanOrEqual(32)
+      expect(m.height).toBeGreaterThanOrEqual(32)
       // 겹침 없음 — 시각 오른쪽 끝 ≤ ⋯ 왼쪽 끝.
       expect(l.x + l.width).toBeLessThanOrEqual(m.x + 0.5)
       // 칸 안 — ⋯ 가 칸 오른쪽 끝을 넘지 않고 시각이 칸 왼쪽에서 시작한다.
