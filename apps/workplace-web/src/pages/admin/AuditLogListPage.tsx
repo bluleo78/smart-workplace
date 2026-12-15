@@ -1,6 +1,6 @@
 import { useQueryClient } from '@tanstack/react-query';
 import { Download, Loader2 } from 'lucide-react';
-import { useRef, useState } from 'react';
+import { memo, useCallback, useMemo, useRef, useState } from 'react';
 import { toast } from 'sonner';
 
 import { exportAuditLogs } from '@/api/auditLogs';
@@ -40,6 +40,7 @@ import { formatDateTime, formatIpAddress, formatNumber } from '@/lib/formatters'
 import { flattenUniquePages } from '@/lib/offsetPaging';
 import { ROW_ENTRY_LINK_CLASS } from '@/lib/rowEntryLink';
 import { isSupportedDateKey, SUPPORTED_DATE_MAX, SUPPORTED_DATE_MIN, SUPPORTED_DATE_RANGE_MESSAGE } from '@/lib/supportedDate';
+import { cn } from '@/lib/utils';
 import type { AuditLogResponse } from '@/types/auditLog';
 
 import { AuditResultFilter } from './components/AuditResultFilter';
@@ -53,16 +54,19 @@ function AuditLogDetailDialog({
   log,
   open,
   onClose,
+  onClosed,
 }: {
   log: AuditLogResponse | null;
   open: boolean;
   onClose: () => void;
+  /** 닫힘이 끝나 모달이 body 의 pointer-events 를 되돌린 뒤 불린다(WP-2888 — 표 감싸개 해제 시점). */
+  onClosed?: () => void;
 }) {
   if (!log) return null;
 
   return (
     <Dialog open={open} onOpenChange={(v) => !v && onClose()}>
-      <DialogContent className="max-w-2xl">
+      <DialogContent className="max-w-2xl" onCloseAutoFocus={() => onClosed?.()}>
         <DialogHeader>
           <DialogTitle>감사 로그 상세</DialogTitle>
           <DialogDescription className="sr-only">감사 로그 상세</DialogDescription>
@@ -156,6 +160,70 @@ function AuditLogDetailDialog({
   );
 }
 
+/**
+ * 감사 로그 표의 한 행(WP-2888)
+ * - memo 로 감싸 상세 다이얼로그를 열고 닫을 때(부모 state 변경) 적재된 행 전체가 다시 그려지지 않게 한다.
+ *   log 는 쿼리 데이터 참조가 그대로이고 onOpen 은 안정된 콜백이라 props 가 같으면 건너뛴다.
+ */
+const AuditLogRow = memo(function AuditLogRow({
+  log,
+  onOpen,
+}: {
+  log: AuditLogResponse;
+  onOpen: (log: AuditLogResponse) => void;
+}) {
+  return (
+    // 행 클릭(마우스) 시 상세 보기 다이얼로그를 열어 truncate된 description 전문을 표시한다.
+    // 키보드·낭독기 진입점은 행이 아니라 액션 칸의 버튼이다 — 행에 tabIndex·aria-label 을 두면
+    // 표 구조(row/cell)가 가려진다(WP-2529).
+    <TableRow
+      className="row-hover cursor-pointer"
+      onClick={() => onOpen(log)}
+    >
+      {/* 모바일은 날짜·시각을 두 줄로 접어 표 폭을 줄인다(첫 공백 → 줄바꿈).
+          각 줄은 꺾지 않는다 — 칸이 좁으면 「2026- / 10-21」 로 꺾여 세 줄이 됐다(WP-639) */}
+      <TableCell className="whitespace-pre text-sm md:whitespace-nowrap">
+        {formatDateTime(log.actionTime).replace(' ', '\n')}
+      </TableCell>
+      <TableCell className="hidden font-medium md:table-cell">{log.username}</TableCell>
+      <TableCell>
+        {/* 상세 다이얼로그를 여는 버튼 — 키보드 Tab·Enter·Space 진입점(WP-2529).
+            행 onClick 버블링에 기대지 않고 자기 onClick 으로 연다(이름 링크와 같은 방식) — 전파를 막아 행 onClick 과
+            겹쳐 두 번 열리지 않게 한다. Enter·Space 도 클릭으로 바뀌어 이 핸들러가 받는다(WP-2529 리뷰 후속).
+            다이얼로그를 닫으면 Radix 가 직전 포커스(이 버튼)로 복원한다.
+            낭독기 이름은 보이는 액션 글자로 시작하고 누구의 기록인지·상세를 연다는 것을 덧붙인다 —
+            글자만이면 여러 행이 「생성, 버튼」으로 똑같이 읽혀 구별되지 않는다(WCAG 2.5.3 이름 안 라벨 유지) */}
+        <button
+          type="button"
+          aria-label={`${formatAuditAction(log.actionType)} — ${log.username} 상세 보기`}
+          onClick={(e) => {
+            e.stopPropagation()
+            onOpen(log)
+          }}
+          className={`text-left ${ROW_ENTRY_LINK_CLASS}`}
+        >
+          {formatAuditAction(log.actionType)}
+        </button>
+        {/* 모바일 전용 — 숨긴 사용자 열의 값. 긴 아이디는 잘라 표가 넘치지 않게 하고 전체 값은 상세 다이얼로그에 */}
+        <div className="max-w-[45vw] truncate text-xs text-muted-foreground md:hidden">{log.username}</div>
+      </TableCell>
+      <TableCell className="hidden md:table-cell">{formatAuditResource(log.resource)}</TableCell>
+      <TableCell className="hidden max-w-xs truncate md:table-cell">{log.description ?? '-'}</TableCell>
+      <TableCell>
+        <Badge variant={log.result === 'SUCCESS' ? 'default' : 'destructive'}>
+          {formatAuditResult(log.result)}
+        </Badge>
+      </TableCell>
+      <TableCell
+        className="hidden text-sm text-muted-foreground md:table-cell"
+        title={log.ipAddress ?? undefined}
+      >
+        {formatIpAddress(log.ipAddress)}
+      </TableCell>
+    </TableRow>
+  );
+});
+
 /** 감사 로그 목록 페이지 — 날짜 범위 필터 + 행 클릭 상세 보기 */
 export default function AuditLogListPage() {
   const [search, setSearch] = useState('');
@@ -186,6 +254,8 @@ export default function AuditLogListPage() {
   /** 상세 보기 다이얼로그 상태 */
   const [selectedLog, setSelectedLog] = useState<AuditLogResponse | null>(null);
   const [detailOpen, setDetailOpen] = useState(false);
+  /** 상세 다이얼로그가 떠 있는 동안(열림부터 닫힘 마무리까지) 표 감싸개가 pointer-events 를 스스로 정한다(WP-2888). */
+  const [tableShielded, setTableShielded] = useState(false);
 
   // 무한 스크롤(WP-182): 필터가 바뀌면 쿼리 키가 바뀌어 첫 페이지부터 다시 받는다.
   // 목록과 CSV 내보내기가 같은 조건을 쓰도록 한 번만 만든다(WP-2656).
@@ -201,7 +271,8 @@ export default function AuditLogListPage() {
   const logsQuery = useAuditLogs(queryParams);
   // 오류 행은 첫 페이지 실패만(isLoadingError) — LoadMoreFooter 참조
   const { data, isLoading, isLoadingError, isFetching } = logsQuery;
-  const logs = flattenUniquePages(data?.pages, (log) => log.id);
+  // 참조를 안정화해 상세 다이얼로그 여닫기 같은 무관한 렌더에서 목록을 다시 만들지 않는다(WP-2888).
+  const logs = useMemo(() => flattenUniquePages(data?.pages, (log) => log.id), [data?.pages]);
   const totalElements = data?.pages[0]?.totalElements;
   const scrollRoot = useSettingsScrollRoot();
 
@@ -300,11 +371,12 @@ export default function AuditLogListPage() {
     </Button>
   );
 
-  /** 행 클릭 → 상세 보기 다이얼로그 열기 */
-  const handleRowClick = (log: AuditLogResponse) => {
+  /** 행 클릭 → 상세 보기 다이얼로그 열기. setState 만 써서 참조가 변하지 않게 useCallback — 행 memo 가 깨지지 않는다(WP-2888) */
+  const handleRowClick = useCallback((log: AuditLogResponse) => {
     setSelectedLog(log);
     setDetailOpen(true);
-  };
+    setTableShielded(true);
+  }, []);
 
   return (
     <SettingsPage title="감사 로그" actions={exportButton} mobilePrimaryAction={exportButton} mobileActions={null}>
@@ -380,7 +452,15 @@ export default function AuditLogListPage() {
         )}
       </div>
 
-      <div className="rounded-md border">
+      {/* WP-2888: Radix 모달이 body 에 pointer-events:none 을 걸면 그 값을 상속하는 적재 행 전체의
+          스타일이 다시 계산돼 열기·닫기가 행 수에 비례해 늦다. 상세 다이얼로그가 떠 있는 동안만 감싸개가
+          auto 를 스스로 명시해 그 아래 상속 값이 바뀌지 않게 한다 — 그동안은 화면 전체 오버레이가 위를 덮어
+          바깥 누름 차단은 그대로다. 닫힘이 끝난 뒤(onCloseAutoFocus — body 가 이미 되돌아간 뒤)에 풀어
+          값이 같은 채로 넘어가게 하고, 오버레이 없는 모달 메뉴(머리 메뉴 등)가 열린 동안은 지금처럼 표 누름을 막는다(리뷰 지적). */}
+      <div
+        className={cn('rounded-md border', tableShielded && 'pointer-events-auto')}
+        data-testid="audit-log-table-wrap"
+      >
         <Table aria-label="감사 로그">
           <TableHeader>
             <TableRow>
@@ -405,57 +485,7 @@ export default function AuditLogListPage() {
                 </TableCell>
               </TableRow>
             ) : logs.length > 0 ? (
-              logs.map((log) => (
-                // 행 클릭(마우스) 시 상세 보기 다이얼로그를 열어 truncate된 description 전문을 표시한다.
-                // 키보드·낭독기 진입점은 행이 아니라 액션 칸의 버튼이다 — 행에 tabIndex·aria-label 을 두면
-                // 표 구조(row/cell)가 가려진다(WP-2529).
-                <TableRow
-                  key={log.id}
-                  className="row-hover cursor-pointer"
-                  onClick={() => handleRowClick(log)}
-                >
-                  {/* 모바일은 날짜·시각을 두 줄로 접어 표 폭을 줄인다(첫 공백 → 줄바꿈).
-                      각 줄은 꺾지 않는다 — 칸이 좁으면 「2026- / 10-21」 로 꺾여 세 줄이 됐다(WP-639) */}
-                  <TableCell className="whitespace-pre text-sm md:whitespace-nowrap">
-                    {formatDateTime(log.actionTime).replace(' ', '\n')}
-                  </TableCell>
-                  <TableCell className="hidden font-medium md:table-cell">{log.username}</TableCell>
-                  <TableCell>
-                    {/* 상세 다이얼로그를 여는 버튼 — 키보드 Tab·Enter·Space 진입점(WP-2529).
-                        행 onClick 버블링에 기대지 않고 자기 onClick 으로 연다(이름 링크와 같은 방식) — 전파를 막아 행 onClick 과
-                        겹쳐 두 번 열리지 않게 한다. Enter·Space 도 클릭으로 바뀌어 이 핸들러가 받는다(WP-2529 리뷰 후속).
-                        다이얼로그를 닫으면 Radix 가 직전 포커스(이 버튼)로 복원한다.
-                        낭독기 이름은 보이는 액션 글자로 시작하고 누구의 기록인지·상세를 연다는 것을 덧붙인다 —
-                        글자만이면 여러 행이 「생성, 버튼」으로 똑같이 읽혀 구별되지 않는다(WCAG 2.5.3 이름 안 라벨 유지) */}
-                    <button
-                      type="button"
-                      aria-label={`${formatAuditAction(log.actionType)} — ${log.username} 상세 보기`}
-                      onClick={(e) => {
-                        e.stopPropagation()
-                        handleRowClick(log)
-                      }}
-                      className={`text-left ${ROW_ENTRY_LINK_CLASS}`}
-                    >
-                      {formatAuditAction(log.actionType)}
-                    </button>
-                    {/* 모바일 전용 — 숨긴 사용자 열의 값. 긴 아이디는 잘라 표가 넘치지 않게 하고 전체 값은 상세 다이얼로그에 */}
-                    <div className="max-w-[45vw] truncate text-xs text-muted-foreground md:hidden">{log.username}</div>
-                  </TableCell>
-                  <TableCell className="hidden md:table-cell">{formatAuditResource(log.resource)}</TableCell>
-                  <TableCell className="hidden max-w-xs truncate md:table-cell">{log.description ?? '-'}</TableCell>
-                  <TableCell>
-                    <Badge variant={log.result === 'SUCCESS' ? 'default' : 'destructive'}>
-                      {formatAuditResult(log.result)}
-                    </Badge>
-                  </TableCell>
-                  <TableCell
-                    className="hidden text-sm text-muted-foreground md:table-cell"
-                    title={log.ipAddress ?? undefined}
-                  >
-                    {formatIpAddress(log.ipAddress)}
-                  </TableCell>
-                </TableRow>
-              ))
+              logs.map((log) => <AuditLogRow key={log.id} log={log} onOpen={handleRowClick} />)
             ) : (
               <TableEmptyRow
                 colSpan={7}
@@ -489,6 +519,7 @@ export default function AuditLogListPage() {
         log={selectedLog}
         open={detailOpen}
         onClose={() => setDetailOpen(false)}
+        onClosed={() => setTableShielded(false)}
       />
     </SettingsPage>
   );
