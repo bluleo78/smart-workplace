@@ -5,6 +5,7 @@
 // progressLabel 호출 수 mock 은 파일 단위라 이 테스트만 별도 파일로 둔다.
 import { act, fireEvent, renderHook, screen } from '@testing-library/react'
 import { http, HttpResponse } from 'msw'
+import { useEffect } from 'react'
 import { Link, Route, Routes } from 'react-router-dom'
 import { afterAll, afterEach, beforeAll, describe, expect, test, vi } from 'vitest'
 
@@ -36,13 +37,18 @@ const projects = createProjects(300)
 
 /** 흉내 낼 스크롤 영역 높이(px) — 61px 행 기준 맨 위에서 (800+400)/61 ≈ 20행이 그려진다. */
 const VIEWPORT_H = 800
+/** 지금 흉내 내는 스크롤 영역 높이 — 레이아웃 전(0)을 흉내 낼 테스트만 잠시 바꾸고 afterEach 가 되돌린다. */
+let viewportH = VIEWPORT_H
+afterEach(() => {
+  viewportH = VIEWPORT_H
+})
 const originalClientHeight = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'clientHeight')
 // 첫 마운트의 레이아웃 효과(useRowWindow)가 읽기 전에 깔아야 하므로 파일 전체에 건다. 이 파일 밖(전부 그리는 테스트)에는 영향이 없다.
 beforeAll(() => {
   Object.defineProperty(HTMLElement.prototype, 'clientHeight', {
     configurable: true,
     get(this: HTMLElement) {
-      return this.dataset.testid === 'page-body' ? VIEWPORT_H : 0
+      return this.dataset.testid === 'page-body' ? viewportH : 0
     },
   })
 })
@@ -55,6 +61,15 @@ function renderedKeys() {
   return screen
     .queryAllByTestId(/^project-row-(?!meta-)/)
     .map((row) => row.getAttribute('data-testid')!.replace('project-row-', ''))
+}
+
+/** 그려진 행 모두가 렌더 건너뛰기(content-visibility) 켜짐 여부와 aria-setsize 값이 같은지 본다 — 범위 전·후 판정에 쓴다(WP-2881 리뷰). */
+function expectRenderedRows({ skipRendering, setSize }: { skipRendering: boolean; setSize: string | null }) {
+  for (const key of renderedKeys()) {
+    const row = screen.getByTestId(`project-row-${key}`)
+    expect(row.className.includes('[content-visibility:auto]')).toBe(skipRendering)
+    expect(row.getAttribute('aria-setsize')).toBe(setSize)
+  }
 }
 
 function renderList() {
@@ -157,6 +172,33 @@ describe('프로젝트 목록 창 가림', () => {
     await vi.waitFor(() => expect(renderedKeys()).toContain('P150'))
     expect(renderedKeys()).not.toContain('P300')
   })
+  // 범위가 아직 없는 첫 렌더(레이아웃 전)도 창 렌더링과 같은 감싸개로 그려야 한다 — 감싸개가 다르면 범위가 생기는 순간 모든 행이 떼였다 다시 붙는다(WP-2881 리뷰 후속).
+  test('레이아웃 전에 전부 그린 행은 범위가 생겨도 다시 붙지 않고 그대로 남는다', async () => {
+    viewportH = 0
+    renderList()
+    await screen.findByTestId('project-row-P300')
+    // 범위 전에도 300행 모두가 data-index 감싸개 안에 그려진다. 첫 행은 정렬·머리글 가정 없이 DOM 에서 읽는다.
+    expect(renderedKeys()).toHaveLength(300)
+    const firstKey = renderedKeys()[0]
+    const before = screen.getByTestId(`project-row-${firstKey}`)
+    expect(before.closest('[data-index]')).not.toBeNull()
+    // 범위 전에는 전부 그리므로 렌더 건너뛰기(content-visibility)를 켠 채 둔다 — 꺼 두면 큰 목록 전체를 처음부터 레이아웃한다(WP-2881 리뷰).
+    // aria-setsize 도 범위가 생겨 일부만 그릴 때만 붙는다.
+    expectRenderedRows({ skipRendering: true, setSize: null })
+
+    // 영역이 생기고 스크롤 이벤트로 범위를 계산하면 창 밖 행만 빠지고 창 안 행은 같은 DOM 노드로 남는다.
+    viewportH = VIEWPORT_H
+    const body = screen.getByTestId('page-body')
+    await act(async () => {
+      fireEvent.scroll(body)
+    })
+    await vi.waitFor(() => expect(renderedKeys().length).toBeLessThan(100))
+    expect(screen.getByTestId(`project-row-${firstKey}`)).toBe(before)
+    expect(before.isConnected).toBe(true)
+    // 범위가 생긴 뒤 그려진 행은 건너뛰기를 끄고 전체 행 수·순번을 단다.
+    expectRenderedRows({ skipRendering: false, setSize: '300' })
+  })
+
   // 초점이 있는 행이 범위 밖으로 스크롤돼도 언마운트되지 않아야 한다 — 아니면 초점이 body 로 떨어져 키보드 사용자가 자리를 잃는다.
   test('즐겨찾기 별에 초점이 있는 채로 멀리 스크롤해도 그 행이 그대로 있고 초점도 유지된다', async () => {
     renderList()
@@ -241,6 +283,33 @@ describe('useProjectListWindow', () => {
     rerender({ items: many, scrollEl })
     expect(result.current.segments).not.toBeNull()
     expect(hasIndex(140)).toBe(false)
+  })
+
+  // 범위가 바뀔 때마다 크기를 다시 재는데, 같은 높이를 새 객체로 넣으면 한 번 더 그린다(WP-2881 리뷰 후속).
+  test('스크롤로 범위만 바뀌고 행 높이가 같으면 다시 재도 더 그리지 않는다', () => {
+    const scrollEl = makeScrollEl()
+    const items = rowItems(projects.slice(0, 150))
+    // 렌더마다 같은 목록 요소여야 한다(첫 행 70px) — 새 요소면 크기 재기 효과가 렌더마다 다시 돈다.
+    const listEl = makeListEl(70)
+    // 커밋된 렌더만 센다 — 같은 값 setState 는 React 가 컴포넌트를 한 번 불러 본 뒤 버리기도 해(커밋 없음) 호출 수로는 가를 수 없다.
+    let renders = 0
+    const { result } = renderHook(() => {
+      useEffect(() => {
+        renders += 1
+      })
+      return useProjectListWindow({ items, rowCount: items.length, scrollEl, listEl, headRef, isMobile: false, resetKey: 'recent' })
+    })
+    expect(result.current.offsets[1]).toBe(70)
+    const offsetsBefore = result.current.offsets
+    const rendersBefore = renders
+    act(() => {
+      scrollEl.scrollTop = 70 * 80
+      fireEvent.scroll(scrollEl)
+    })
+    expect(result.current.segments?.some((seg) => seg.kind === 'row' && seg.index === 80)).toBe(true)
+    // 범위 갱신 한 번만 커밋한다 — 다시 잰 같은 높이(70)로는 상태가 바뀌지 않는다.
+    expect(renders - rendersBefore).toBe(1)
+    expect(result.current.offsets).toBe(offsetsBefore)
   })
 
   test('목록 요소가 다시 붙으면(오류 → 다시 시도) 새 목록에서 행 높이를 다시 잰다', () => {

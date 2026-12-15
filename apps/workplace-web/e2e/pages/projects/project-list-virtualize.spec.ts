@@ -100,16 +100,12 @@ test.describe('프로젝트 목록 창 가림 레이아웃 (WP-2881)', { tag: ['
     const keyBefore = await firstVisibleKey()
     expect(keyBefore).not.toBeNull()
     const topBefore = await rowTopInBody(keyBefore!)
-    const scrollBefore = await body.evaluate((el) => el.scrollTop)
     const heightBefore = await body.evaluate((el) => el.scrollHeight)
 
     await star.click()
     // 목록이 다시 정렬될 때까지 기다린다 — 머리글 2개(24×2)와 행이 늘고 옮긴 행이 빠져 전체 높이가 달라진다.
     await expect.poll(async () => body.evaluate((el) => el.scrollHeight)).not.toBe(heightBefore)
-    const scrollAfter = await body.evaluate((el) => el.scrollTop)
     const keyAfter = await firstVisibleKey()
-    // 보고용 — 스크롤한 채 토글했을 때 위치·보이는 첫 행이 어떻게 움직이는지 관찰한다(점프 여부).
-    console.log(`[WP-2881] 즐겨찾기 전 scrollTop=${scrollBefore} 첫행=${keyBefore} / 후 scrollTop=${scrollAfter} 첫행=${keyAfter}`)
     // 보던 자리가 그대로다 — 맨 위에 머리글·핀 행이 끼어도 스크롤을 그만큼 옮겨 보던 첫 행이 첫 행으로 남는다(스크롤 기준점 유지).
     expect(keyAfter).toBe(keyBefore)
     // 같은 행일 뿐 아니라 같은 자리다 — 머리글 기본 높이가 실제와 달라 머리글이 창 밖일 때 8px 씩 튀던 회귀(WP-2881 리뷰)를 막는다.
