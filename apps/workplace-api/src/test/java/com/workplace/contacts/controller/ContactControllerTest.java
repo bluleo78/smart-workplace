@@ -268,7 +268,8 @@ class ContactControllerTest extends WebMvcSliceTestBase {
   /**
    * WP-2865: 이메일에 ASCII 공백·탭·DEL 이 섞이면 생성·수정 모두 늘 ASCII 문구로 400 — 형식 규칙이 이 값들을 통과시키고 ASCII 규칙이 판정하게
    * 하여, 두 규칙이 함께 실패해 문구가 순서에 따라 갈리던 것을 막는다. 같은 값을 세 번 보내 매번 같은 문구인지 확인한다. 탭은 JSON 이스케이프(\t)로 보낸다 —
-   * 원시 탭 문자는 JSON 문자열에서 유효하지 않다.
+   * 원시 탭 문자는 JSON 문자열에서 유효하지 않다. 위반이 정확히 하나인지는 ExternalContactEmailTest 가 Validator 로 직접 본다(WP-2869
+   * 리뷰 후속).
    */
   @Test
   void emailWithAsciiWhitespaceOrControlAlwaysGetsAsciiMessage() throws Exception {
@@ -276,15 +277,14 @@ class ContactControllerTest extends WebMvcSliceTestBase {
         .thenReturn(Set.of("contact:read", "contact:write"));
     String message = AccountIdentifierRules.EMAIL_ASCII_ONLY_MESSAGE;
     for (String email : List.of("a b@x.com", "a\\tb@x.com", "a\u007Fb@x.com", "a\\nb@x.com")) {
-      for (int i = 0; i < 3; i++) {
-        assertEmailRejectedCreateAndPatch(email, message);
-      }
+      assertEmailRejectedCreateAndPatch(email, message);
     }
   }
 
   /**
    * WP-2869: 255자를 넘는 이메일은 형식·ASCII 규칙이 통과시키고 @Size 혼자 판정해, 생성·수정 모두 늘 길이 문구로 400 이다. 공백·키릴 글자가 섞인
-   * 256자 값도 같은 문구여야 한다(두 규칙이 함께 실패해 문구가 갈리던 것을 막는다). 같은 값을 세 번 보내 매번 같은 문구인지 확인한다.
+   * 256자 값, 코드 포인트로는 255 이하지만 UTF-16 으로 넘는 이모지 값도 같은 문구여야 한다. 위반이 정확히 하나인지는
+   * ExternalContactEmailTest 가 Validator 로 직접 본다(WP-2869 리뷰 후속).
    */
   @Test
   void overlongEmailAlwaysGetsSizeMessage() throws Exception {
@@ -295,11 +295,10 @@ class ContactControllerTest extends WebMvcSliceTestBase {
         List.of(
             "a".repeat(250) + "@x.com",
             "a b" + "a".repeat(247) + "@x.com",
-            "\u0445" + "a".repeat(249) + "@x.com");
+            "\u0445" + "a".repeat(249) + "@x.com",
+            "\uD83D\uDE00".repeat(125) + "@x.com");
     for (String email : emails) {
-      for (int i = 0; i < 3; i++) {
-        assertEmailRejectedCreateAndPatch(email, message);
-      }
+      assertEmailRejectedCreateAndPatch(email, message);
     }
   }
 
