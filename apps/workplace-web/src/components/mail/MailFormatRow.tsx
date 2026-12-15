@@ -194,6 +194,19 @@ function GroupSeparator() {
 }
 
 /**
+ * 서식 묶음 하나(WP-2849 리뷰 후속) — 안에서는 접히지 않는다(flex 기본 nowrap). 줄이 넘치면 묶음 단위로만 다음 줄로 넘어가고,
+ * 앞 구분선은 뒤 묶음에 붙여 함께 넘어가게 해 구분선이 줄 끝에 홀로 남지 않는다.
+ */
+function FormatGroup({ separated = false, children }: { separated?: boolean; children: ReactNode }) {
+  return (
+    <div data-mail-format-group className="flex items-center gap-0.5">
+      {separated && <GroupSeparator />}
+      {children}
+    </div>
+  )
+}
+
+/**
  * 데스크톱 서식 둘째 줄. 커서 자리 서식은 useEditorState 로 구독해(readMailFormatState 결과가 바뀔 때만 다시 그림)
  * 트리거 글자(지금 글꼴·크기)·체크·내어쓰기 가능 여부에 반영한다.
  */
@@ -212,98 +225,100 @@ export function MailFormatRow({ editor, layout, id }: { editor: Editor; layout: 
   return (
     <div id={id} data-testid="mail-composer-format-row" className={MAIL_BOXED_ROW_CLASS}>
       {/* 글자 묶음 */}
-      <ChoiceMenu
-        label="글꼴"
-        trigger={
-          <>
-            <span className="max-w-24 truncate text-xs">{fontLabel}</span>
-            <ChevronDown />
-          </>
-        }
-        current={state.font}
-        options={FONT_OPTIONS}
-        onPick={(key) => editor.chain().focus().setMailFont(key).run()}
-      />
-      <ChoiceMenu
-        label="글자 크기"
-        trigger={
-          <>
-            <span className="text-xs">{sizeLabel}</span>
-            <ChevronDown />
-          </>
-        }
-        current={state.size}
-        options={SIZE_OPTIONS}
-        onPick={(key) => editor.chain().focus().setMailFontSize(key).run()}
-      />
-      <ToolbarButton
-        label="밑줄"
-        title="밑줄"
-        active={state.underline}
-        onClick={() => editor.chain().focus().toggleUnderline().run()}
-      >
-        <Underline />
-      </ToolbarButton>
-      <ColorMenu kind="color" current={state.color} onPick={(hex) => editor.chain().focus().setMailColor(hex).run()} />
-      <ColorMenu
-        kind="background"
-        current={state.background}
-        onPick={(hex) => editor.chain().focus().setMailBackground(hex).run()}
-      />
-
-      <GroupSeparator />
+      <FormatGroup>
+        <ChoiceMenu
+          label="글꼴"
+          trigger={
+            <>
+              <span className="max-w-24 truncate text-xs">{fontLabel}</span>
+              <ChevronDown />
+            </>
+          }
+          current={state.font}
+          options={FONT_OPTIONS}
+          onPick={(key) => editor.chain().focus().setMailFont(key).run()}
+        />
+        <ChoiceMenu
+          label="글자 크기"
+          trigger={
+            <>
+              <span className="text-xs">{sizeLabel}</span>
+              <ChevronDown />
+            </>
+          }
+          current={state.size}
+          options={SIZE_OPTIONS}
+          onPick={(key) => editor.chain().focus().setMailFontSize(key).run()}
+        />
+        <ToolbarButton
+          label="밑줄"
+          title="밑줄"
+          active={state.underline}
+          onClick={() => editor.chain().focus().toggleUnderline().run()}
+        >
+          <Underline />
+        </ToolbarButton>
+        <ColorMenu kind="color" current={state.color} onPick={(hex) => editor.chain().focus().setMailColor(hex).run()} />
+        <ColorMenu
+          kind="background"
+          current={state.background}
+          onPick={(hex) => editor.chain().focus().setMailBackground(hex).run()}
+        />
+      </FormatGroup>
 
       {/* 문단 묶음 */}
-      <ChoiceMenu
-        label="정렬"
-        trigger={<AlignIcon />}
-        current={state.align}
-        options={ALIGN_OPTIONS}
-        onPick={(v) => editor.chain().focus().setTextAlign(v).run()}
-      />
-      <ToolbarButton
-        label="내어쓰기"
-        title="내어쓰기"
-        disabled={!state.canOutdent}
-        onClick={() => editor.chain().focus().outdentMail().run()}
-      >
-        <ListIndentDecrease />
-      </ToolbarButton>
-      <ToolbarButton label="들여쓰기" title="들여쓰기" onClick={() => editor.chain().focus().indentMail().run()}>
-        <ListIndentIncrease />
-      </ToolbarButton>
-      <ChoiceMenu<MailLineHeight>
-        label="줄 간격"
-        trigger={<UnfoldVertical />}
-        current={state.lineHeight}
-        options={LINE_HEIGHT_OPTIONS}
-        // 지금 값을 다시 고르면 선언을 지운다(「선택 안 함 = 선언 없음」으로 돌아가는 길).
-        onPick={(v) => editor.chain().focus().setMailLineHeight(toggleLineHeight(v, state.lineHeight)).run()}
-      />
-
-      <GroupSeparator />
+      <FormatGroup separated>
+        <ChoiceMenu
+          label="정렬"
+          trigger={<AlignIcon />}
+          current={state.align}
+          options={ALIGN_OPTIONS}
+          onPick={(v) => editor.chain().focus().setTextAlign(v).run()}
+        />
+        <ToolbarButton
+          label="내어쓰기"
+          title="내어쓰기"
+          disabled={!state.canOutdent}
+          onClick={() => editor.chain().focus().outdentMail().run()}
+        >
+          <ListIndentDecrease />
+        </ToolbarButton>
+        <ToolbarButton label="들여쓰기" title="들여쓰기" onClick={() => editor.chain().focus().indentMail().run()}>
+          <ListIndentIncrease />
+        </ToolbarButton>
+        <ChoiceMenu<MailLineHeight>
+          label="줄 간격"
+          trigger={<UnfoldVertical />}
+          current={state.lineHeight}
+          options={LINE_HEIGHT_OPTIONS}
+          // 지금 값을 다시 고르면 선언을 지운다(「선택 안 함 = 선언 없음」으로 돌아가는 길).
+          onPick={(v) => editor.chain().focus().setMailLineHeight(toggleLineHeight(v, state.lineHeight)).run()}
+        />
+      </FormatGroup>
 
       {/* 표·지우기 묶음 */}
-      <Popover open={tableOpen} onOpenChange={setTableOpen}>
-        <PopoverTrigger asChild>
-          <TriggerButton aria-label="표 넣기" title="표 넣기">
-            <Table />
-          </TriggerButton>
-        </PopoverTrigger>
-        <PopoverContent align="start" aria-label="표 크기 선택" className="w-auto p-0" onCloseAutoFocus={keepEditorFocus}>
-          <MailTableGridPicker
-            max={MAIL_TABLE_GRID_MAX[layout]}
-            touch={false}
-            onPick={(rows, cols) => {
-              insertMailTable(editor, rows, cols)
-              setTableOpen(false)
-            }}
-          />
-        </PopoverContent>
-      </Popover>
-      <ToolbarButton label="서식 지우기" title="서식 지우기" onClick={() => editor.chain().focus().clearMailFormat().run()}>
-        <RemoveFormatting />
-      </ToolbarButton>
+      <FormatGroup separated>
+        <Popover open={tableOpen} onOpenChange={setTableOpen}>
+          <PopoverTrigger asChild>
+            <TriggerButton aria-label="표 넣기" title="표 넣기">
+              <Table />
+            </TriggerButton>
+          </PopoverTrigger>
+          <PopoverContent align="start" aria-label="표 크기 선택" className="w-auto p-0" onCloseAutoFocus={keepEditorFocus}>
+            <MailTableGridPicker
+              max={MAIL_TABLE_GRID_MAX[layout]}
+              touch={false}
+              onPick={(rows, cols) => {
+                insertMailTable(editor, rows, cols)
+                setTableOpen(false)
+              }}
+            />
+          </PopoverContent>
+        </Popover>
+        <ToolbarButton label="서식 지우기" title="서식 지우기" onClick={() => editor.chain().focus().clearMailFormat().run()}>
+          <RemoveFormatting />
+        </ToolbarButton>
+      </FormatGroup>
     </div>
   )
 }
