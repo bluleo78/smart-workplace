@@ -18,8 +18,10 @@ allowUnusedPatches: true
 # AI 에이전트 이미지가 `npm install -g` 로 까는 CLI(claude-code·codex·opencode 등)의 트리에는 닿지 않는다.
 # - cross-spawn < 7.1.0: CVE-2026-137199, CVE-2026-137198 (@opencode-ai/sdk 가 7.0.6 을 정확 고정해 상위 상향만으로는 풀리지 않는다)
 # - ws < 8.23.0: CVE-2026-140009
-# 메이저는 유지한다(cross-spawn 7.x, ws 8.x) — 지금 트리에 다른 메이저는 없고, 다른 메이저가 새로 들어오면 이 규칙이 잡지 않는다.
+# - @hono/node-server < 2.1.6: CVE-2026-118663, CVE-2026-126210, GHSA-frvp-7c67-39w9 (WP-2867: @modelcontextprotocol/sdk 1.32.x 는 `^1.19.9 || ^2.0.5` 를 허용해 lock 이 1.x 로 되돌아갈 수 있다 — 2.x 로 묶는다)
+# 메이저는 유지한다(cross-spawn 7.x, ws 8.x — @hono/node-server 만 예외) — 지금 트리에 다른 메이저는 없고, 다른 메이저가 새로 들어오면 이 규칙이 잡지 않는다.
 # 상위가 수정판으로 올리면 지운다.
 overrides:
   cross-spawn@>=7.0.0 <7.1.0: ^7.1.0
   ws@>=8.0.0 <8.23.0: ^8.23.0
+  '@hono/node-server@<2.1.6': ^2.1.6
