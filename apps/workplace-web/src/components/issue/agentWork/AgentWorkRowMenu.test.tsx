@@ -47,6 +47,61 @@ describe('AgentWorkRowMenu', () => {
     expect(screen.queryByTestId('row-link-menu-overlay')).not.toBeInTheDocument()
   })
 
+  test('덮개를 마우스로 누르는 동안(pointerdown·mousedown)은 메뉴·덮개가 남고, 누름이 끝난 click 에서 닫힌다(WP-2887 리뷰 후속)', async () => {
+    // pointerdown 에서 닫히면 덮개가 mouseup·click 전에 사라져, 그 click 이 아래 행에 닿을 수 있다(Firefox·Safari).
+    await openMenu()
+    const overlay = screen.getByTestId('row-link-menu-overlay')
+    fireEvent.pointerDown(overlay, { button: 0, pointerType: 'mouse' })
+    expect(screen.getByTestId('row-menu')).toBeInTheDocument()
+    // mousedown 기본 동작(초점 이동)을 막아 Radix 의 바깥 초점 닫기도 일어나지 않게 한다.
+    expect(fireEvent.mouseDown(overlay, { button: 0 })).toBe(false)
+    expect(screen.getByTestId('row-menu')).toBeInTheDocument()
+    expect(screen.getByTestId('row-link-menu-overlay')).toBe(overlay)
+    fireEvent.click(overlay)
+    await waitFor(() => expect(screen.queryByTestId('row-menu')).not.toBeInTheDocument())
+    expect(screen.queryByTestId('row-link-menu-overlay')).not.toBeInTheDocument()
+    await waitFor(() => expect(screen.getByTestId('row-more')).toHaveFocus())
+  })
+
+  test('덮개를 누르면 그 포인터를 덮개에 묶어, 메뉴 위로 끌어 놓아도 항목이 골라지지 않는다', async () => {
+    // jsdom 은 포인터 캡처로 대상을 바꾸지 않으므로 캡처 호출로 판정한다 — 실제 끌어 놓기는 라이브 검증에서 본다.
+    await openMenu()
+    const overlay = screen.getByTestId('row-link-menu-overlay')
+    const capture = vi.spyOn(overlay, 'setPointerCapture')
+    fireEvent.pointerDown(overlay, { button: 0, pointerType: 'mouse', pointerId: 7 })
+    expect(capture).toHaveBeenCalledWith(7)
+  })
+
+  test('덮개를 가운데 단추로 누르면(auxclick) 메뉴가 닫힌다', async () => {
+    await openMenu()
+    fireEvent(screen.getByTestId('row-link-menu-overlay'), new MouseEvent('auxclick', { bubbles: true, button: 1 }))
+    await waitFor(() => expect(screen.queryByTestId('row-menu')).not.toBeInTheDocument())
+  })
+
+  test('덮개를 오른쪽 단추로 눌러 auxclick 이 먼저 와도 덮개가 남고, 이어지는 contextmenu 에서 닫힌다', async () => {
+    // Windows 순서: mouseup → auxclick(button 2) → contextmenu. auxclick 에서 닫으면 contextmenu 가 아래 행에 닿는다.
+    await openMenu()
+    const overlay = screen.getByTestId('row-link-menu-overlay')
+    fireEvent(overlay, new MouseEvent('auxclick', { bubbles: true, button: 2 }))
+    expect(screen.getByTestId('row-menu')).toBeInTheDocument()
+    expect(screen.getByTestId('row-link-menu-overlay')).toBe(overlay)
+    expect(fireEvent.contextMenu(overlay)).toBe(false)
+    await waitFor(() => expect(screen.queryByTestId('row-menu')).not.toBeInTheDocument())
+  })
+
+  test('누르는 동안 온 contextmenu(macOS 순서)는 덮개를 남겼다가 누름이 끝나면(포인터 캡처가 풀리면) 닫는다', async () => {
+    await openMenu()
+    const overlay = screen.getByTestId('row-link-menu-overlay')
+    fireEvent.pointerDown(overlay, { button: 2, pointerType: 'mouse', pointerId: 3 })
+    expect(fireEvent.contextMenu(overlay)).toBe(false)
+    // mouseup·auxclick 이 아직 오지 않았으니 덮개가 남아 그것들을 받는다.
+    expect(screen.getByTestId('row-link-menu-overlay')).toBe(overlay)
+    fireEvent(overlay, new MouseEvent('auxclick', { bubbles: true, button: 2 }))
+    expect(screen.getByTestId('row-menu')).toBeInTheDocument()
+    fireEvent(overlay, new Event('lostpointercapture', { bubbles: true }))
+    await waitFor(() => expect(screen.queryByTestId('row-menu')).not.toBeInTheDocument())
+  })
+
   test('덮개에 온 contextmenu 는 브라우저 메뉴를 막고 메뉴를 닫는다', async () => {
     await openMenu()
     const notPrevented = fireEvent.contextMenu(screen.getByTestId('row-link-menu-overlay'))
