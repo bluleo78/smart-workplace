@@ -357,6 +357,60 @@ test('모두 읽음 취소 → 실행하지 않는다', async () => {
   expect(run.calls).toHaveLength(0)
 })
 
+test('모두 읽음 확인 → 닫히면 초점이 본문이 아니라 「안 읽은 메일만」 토글로 간다(WP-2872)', async () => {
+  const { handlers } = readStub()
+  const { count, run } = markAll(2)
+  const { user } = renderMail('/mail/1', { handlers: [count.handler, run.handler, ...handlers] })
+  await waitFor(() => expect(screen.getByTestId('mail-mark-all-read')).toBeEnabled())
+  await user.click(screen.getByTestId('mail-mark-all-read'))
+  await screen.findByTestId('mail-mark-all-dialog')
+  await user.click(screen.getByTestId('mail-mark-all-confirm'))
+  await waitFor(() => expect(screen.getByTestId('mail-unread-toggle')).toHaveFocus())
+  expect(document.activeElement).not.toBe(document.body)
+})
+
+test('회신필요 보기에서 확인하면 목록 스크롤 영역으로 간다(WP-2872)', async () => {
+  const { handlers } = readStub()
+  const { count, run } = markAll(1)
+  const { user } = renderMail('/mail/1?needsReply=true', {
+    handlers: [
+      count.handler,
+      run.handler,
+      http.get('/api/v1/mail/accounts/1/unread-counts', () => HttpResponse.json(unreadCounts({ inbox: 1, needsReply: 1 }))),
+      ...handlers,
+    ],
+  })
+  await waitFor(() => expect(screen.getByTestId('mail-mark-all-read')).toBeEnabled())
+  await user.click(screen.getByTestId('mail-mark-all-read'))
+  await screen.findByTestId('mail-mark-all-dialog')
+  await user.click(screen.getByTestId('mail-mark-all-confirm'))
+  await waitFor(() => expect(screen.getByTestId('mail-list-scroll')).toHaveFocus())
+})
+
+test('모두 읽음 확인 창을 취소하면 트리거로 돌아간다(WP-2872)', async () => {
+  const { handlers } = readStub()
+  const { count, run } = markAll(1)
+  const { user } = renderMail('/mail/1', { handlers: [count.handler, run.handler, ...handlers] })
+  await waitFor(() => expect(screen.getByTestId('mail-mark-all-read')).toBeEnabled())
+  await user.click(screen.getByTestId('mail-mark-all-read'))
+  await screen.findByTestId('mail-mark-all-dialog')
+  await user.click(screen.getByTestId('mail-mark-all-cancel'))
+  await waitFor(() => expect(screen.queryByTestId('mail-mark-all-dialog')).not.toBeInTheDocument())
+  await waitFor(() => expect(screen.getByTestId('mail-mark-all-read')).toHaveFocus())
+})
+
+test('모두 읽음 확인 창을 Esc 로 닫아도 트리거로 돌아간다(WP-2872)', async () => {
+  const { handlers } = readStub()
+  const { count, run } = markAll(1)
+  const { user } = renderMail('/mail/1', { handlers: [count.handler, run.handler, ...handlers] })
+  await waitFor(() => expect(screen.getByTestId('mail-mark-all-read')).toBeEnabled())
+  await user.click(screen.getByTestId('mail-mark-all-read'))
+  await screen.findByTestId('mail-mark-all-dialog')
+  await user.keyboard('{Escape}')
+  await waitFor(() => expect(screen.queryByTestId('mail-mark-all-dialog')).not.toBeInTheDocument())
+  await waitFor(() => expect(screen.getByTestId('mail-mark-all-read')).toHaveFocus())
+})
+
 // ── 보관·옮기기·삭제(mail-move, WP-962) ─────────────────────────────────────────────
 
 const FOLDERS: MailServerFolder[] = [

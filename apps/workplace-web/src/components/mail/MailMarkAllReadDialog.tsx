@@ -21,12 +21,17 @@ interface Props {
   mobile: boolean
   onConfirm: () => void
   onCancel: () => void
+  /**
+   * 닫힐 때 초점 복귀(WP-2872). 확인 직후엔 isPending·건수 0 으로 트리거가 disabled 라
+   * Radix 기본 복귀가 BODY 로 떨어진다 — 호출부가 기본 복귀를 막고 살아 있는 대상으로 옮긴다.
+   */
+  onCloseAutoFocus?: (e: Event) => void
 }
 
-export function MailMarkAllReadDialog({ pending, scopeLabel, mobile, onConfirm, onCancel }: Props) {
+export function MailMarkAllReadDialog({ pending, scopeLabel, mobile, onConfirm, onCancel, onCloseAutoFocus }: Props) {
   return (
     <AlertDialog open={pending !== null} onOpenChange={(v) => !v && onCancel()}>
-      <AlertDialogContent data-testid="mail-mark-all-dialog">
+      <AlertDialogContent data-testid="mail-mark-all-dialog" onCloseAutoFocus={onCloseAutoFocus}>
         <AlertDialogHeader>
           <AlertDialogTitle>모두 읽음으로 표시할까요?</AlertDialogTitle>
           {/* 어절 단위 줄바꿈 — 좁은 화면에서 "반영됩니 / 다."처럼 한 글자만 넘어가지 않게. */}
