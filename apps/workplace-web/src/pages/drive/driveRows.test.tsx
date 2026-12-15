@@ -33,7 +33,30 @@ vi.mock('@/components/drive/DrivePressRow', async (importOriginal) => {
   }
 })
 
+// 거르기 줄이 커밋될 때마다(레이아웃 효과 — 같은 커밋 안, 다음 커밋 전) 건수 칸 글자와 그때의 행 수를 적는다(WP-2880).
+// 좁히는 방향은 남는 행이 메모돼 다시 그려지지 않으므로 행 렌더 순간 대신 「건수가 바뀐 커밋에 행이 몇 개 있었나」로 지연 렌더를 가른다.
+const filterCommits = vi.hoisted(() => ({ recording: false, log: [] as { countText: string | null; rows: number }[] }))
+vi.mock('@/components/filter/FilterLine', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/components/filter/FilterLine')>()
+  const { useLayoutEffect } = await import('react')
+  return {
+    ...actual,
+    FilterLine: (props: Parameters<typeof actual.FilterLine>[0]) => {
+      useLayoutEffect(() => {
+        if (!filterCommits.recording) return
+        filterCommits.log.push({
+          countText: document.querySelector('[data-testid="drive-filter-count"]')?.textContent ?? null,
+          rows: document.querySelectorAll('[data-testid^="drive-row-file-"]').length,
+        })
+      })
+      return actual.FilterLine(props)
+    },
+  }
+})
+
 afterEach(() => {
+  filterCommits.recording = false
+  filterCommits.log = []
   rowRenders.count = 0
   rowRenders.recording = false
   rowRenders.countTextAtRender = []
@@ -610,5 +633,18 @@ describe('행이 많은 목록의 행 렌더', () => {
     // 새 행들이 그려진 모든 순간에 건수 칸은 이미 거름이 풀린 값이다(옛 「160개 중 10개」가 아니다). 행 렌더가 긴급 렌더와 같은 커밋이면 옛 값이 남는다.
     expect(rowRenders.countTextAtRender.length).toBeGreaterThan(0)
     expect(rowRenders.countTextAtRender.every((t) => t !== '160개 중 10개')).toBe(true)
+  })
+
+  test('거르기로 좁히면 건수가 먼저 바뀌고 행은 그 뒤에 줄어든다 — 좁히는 쪽도 행 렌더가 긴급 렌더에 묶이지 않는다', async () => {
+    const { user } = await openBigDrive()
+    await waitFor(() => expect(document.title).toContain('팀 공간'), { timeout: PAGE_LOAD_TIMEOUT })
+    // WP-2880: 좁힐 때는 남는 행이 메모돼 다시 그려지지 않으니 행 렌더 순간을 셀 수 없다. 대신 건수 칸이 「160개 중 10개」가 된
+    // 첫 커밋에 행이 몇 개였는지 본다 — 행이 지연 렌더면 그 커밋에는 아직 160행, 긴급 렌더와 같은 커밋이면 이미 10행이다.
+    filterCommits.recording = true
+    await user.click(screen.getByTestId('drive-filter-input'))
+    await user.paste('-15')
+    await waitFor(() => expect(rowCount()).toBe(10))
+    const firstNarrowed = filterCommits.log.find((c) => c.countText === '160개 중 10개')
+    expect(firstNarrowed?.rows).toBe(160)
   })
 })
