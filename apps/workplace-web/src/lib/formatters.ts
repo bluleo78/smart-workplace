@@ -535,6 +535,11 @@ export function clock24(d: Date): string {
   return `${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
 }
 
+/** 로컬 시각을 12시간제 「오전/오후 hh:mm」로(시 zero-pad) 직접 조립한다(ICU 비의존) — 메일 상세 머리용. */
+export function clock12Padded(d: Date): string {
+  return koClockLabel(d.getHours(), d.getMinutes(), { padHour: true });
+}
+
 /** 시간 눈금 라벨 — 0~23 → 「00:00」…「23:00」(타임그리드 세로축, WP-1909). */
 export function formatHourLabel24(hour: number): string {
   return `${pad2(hour)}:00`;
@@ -603,7 +608,8 @@ export function formatMonthDayWeekdayClock24(dateStr: string | null | undefined,
  * 오전/오후는 ICU 에 맡기지 않고 직접 붙인다(WP-1029 — ICU 78 은 ko-KR 에도 「AM/PM」).
  */
 export function formatClockTimePadded(dateStr: string | null | undefined): string {
-  return formatLocaleOrDash(dateStr, (d) => koClockLabel(d.getHours(), d.getMinutes(), { padHour: true }));
+  // 조립은 공통 부품 clock12Padded 가 — 목록·상세가 같은 글자를 만든다(WP-2848).
+  return formatLocaleOrDash(dateStr, clock12Padded);
 }
 
 /**
