@@ -165,3 +165,109 @@ test('키보드로 모두 읽음을 누르면 복구된 목록 영역에 초점 
   await page.keyboard.press('Tab')
   await expect(area).not.toHaveAttribute('data-focus-ring')
 })
+
+// WP-2878 보관함 목 — 되돌리기 전에는 알림 1건, 되돌린 뒤에는 빈 목록을 돌려준다(하나뿐인 마지막 행이 사라지는 상황).
+// 마지막 행이 사라지면 초점이 목록 영역으로 복구되는데, 이 도착지에도 초점 링이 그려져야 한다.
+async function mockLastArchivedRow(page: import('@playwright/test').Page) {
+  let restored = false
+  await mockApi(page, 'GET', '/api/v1/notifications/unread-count', { count: 0 })
+  // 받은 목록 요청은 쿼리(?limit=20&offset=0)가 붙어 글롭이 맞지 않는다 — 경로 기준으로 모킹한다.
+  await mockApi(page, 'GET', '/api/v1/notifications', [])
+  await page.route(/\/api\/v1\/notifications\/archived(\?.*)?$/, (route) =>
+    route.fulfill({ json: restored ? [] : [notif({ id: 1, read: true })] }),
+  )
+  await page.route('**/api/v1/notifications/unarchive', (route) => {
+    restored = true
+    return route.fulfill({ json: { restoredIds: [1] } })
+  })
+}
+
+// WP-2878 — 키보드로 보관함의 하나뿐인 알림을 되돌리면 복구된 목록 영역에 초점 링이 그려지고 떠나면 사라진다.
+// 실제 키보드 초점(:focus-visible)과 계산된 outline 이 필요해 jsdom 으로는 못 본다.
+test('키보드로 보관함의 하나뿐인 알림을 되돌리면 복구된 목록 영역에 초점 링이 그려지고 벗어나면 사라진다 (WP-2878)', { tag: ['@input'] }, async ({
+  authenticatedPage: page,
+}) => {
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await mockLastArchivedRow(page)
+  await page.goto('/')
+  await page.getByTestId('inbox-trigger').click()
+  await page.getByTestId('inbox-tab-archive').click()
+  await expect(page.getByTestId('inbox-item').first()).toBeVisible()
+
+  // Tab 으로 행의 「되돌리기」 버튼에 도달해 Enter 로 누른다.
+  const unarchive = page.getByTestId('inbox-unarchive')
+  for (let i = 0; i < 30; i++) {
+    if (await unarchive.evaluate((el) => el === document.activeElement)) break
+    await page.keyboard.press('Tab')
+  }
+  await expect(unarchive).toBeFocused()
+  await page.keyboard.press('Enter')
+
+  const area = page.getByTestId('inbox-scroll-area')
+  await expect(area).toBeFocused()
+  // 되돌린 뒤에도 보기는 보관함 그대로여야 한다(받은 탭으로 옮겨 가지 않음).
+  await expect(page.getByTestId('inbox-tab-archive')).toHaveAttribute('aria-selected', 'true')
+  const outline = await area.evaluate((el) => {
+    const cs = getComputedStyle(el)
+    return { style: cs.outlineStyle, width: cs.outlineWidth }
+  })
+  expect(outline).toEqual({ style: 'solid', width: '2px' })
+
+  // 영역을 떠나면 링이 사라진다.
+  await page.keyboard.press('Tab')
+  await expect(area).not.toBeFocused()
+  expect(await area.evaluate((el) => getComputedStyle(el).outlineStyle)).toBe('none')
+})
+
+// WP-2878 — 마우스로 되돌리면 초점은 영역으로 가되 링은 그려지지 않는다(:focus-visible 이 아니므로).
+test('마우스로 되돌리면 복구된 목록 영역에 초점 링이 없다 (WP-2878)', { tag: ['@input'] }, async ({
+  authenticatedPage: page,
+}) => {
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await mockLastArchivedRow(page)
+  await page.goto('/')
+  await page.getByTestId('inbox-trigger').click()
+  await page.getByTestId('inbox-tab-archive').click()
+  await expect(page.getByTestId('inbox-item').first()).toBeVisible()
+
+  await page.getByTestId('inbox-unarchive').click()
+
+  const area = page.getByTestId('inbox-scroll-area')
+  await expect(area).toBeFocused()
+  expect(await area.evaluate((el) => getComputedStyle(el).outlineStyle)).toBe('none')
+})
+
+// WP-2878 — 마우스로 「되돌리기」에 초점만 둔 뒤 Enter 로 누르면, :focus-visible 이 아닌 경로여도 복구된 영역에 링 표지가 달려 그려진다.
+// Chromium 은 이 경우에도 :focus-visible 로 그려 outline 만으론 표지 경로를 가릴 수 없어 표지 속성으로 잰다.
+test('마우스로 초점만 준 「되돌리기」를 Enter 로 누르면 복구된 목록 영역에 초점 링 표지가 달린다 (WP-2878)', { tag: ['@input'] }, async ({
+  authenticatedPage: page,
+}) => {
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await mockLastArchivedRow(page)
+  await page.goto('/')
+  await page.getByTestId('inbox-trigger').click()
+  await page.getByTestId('inbox-tab-archive').click()
+  await expect(page.getByTestId('inbox-item').first()).toBeVisible()
+
+  // 누름을 단추 밖에서 떼어 click 이 나지 않게 한다 — 초점만 단추에 남는다.
+  const unarchive = page.getByTestId('inbox-unarchive')
+  const box = await unarchive.boundingBox()
+  if (!box) throw new Error('되돌리기 단추 위치를 알 수 없다')
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2)
+  await page.mouse.down()
+  await page.mouse.move(box.x - 40, box.y + box.height / 2)
+  await page.mouse.up()
+  await expect(unarchive).toBeFocused()
+  // 마우스로 되돌려지지 않았어야 Enter 경로를 잰다 — 행이 그대로 있다.
+  await expect(page.getByTestId('inbox-item')).toHaveCount(1)
+  await page.keyboard.press('Enter')
+
+  const area = page.getByTestId('inbox-scroll-area')
+  await expect(area).toBeFocused()
+  await expect(area).toHaveAttribute('data-focus-ring')
+  const outline = await area.evaluate((el) => {
+    const cs = getComputedStyle(el)
+    return { style: cs.outlineStyle, width: cs.outlineWidth }
+  })
+  expect(outline).toEqual({ style: 'solid', width: '2px' })
+})

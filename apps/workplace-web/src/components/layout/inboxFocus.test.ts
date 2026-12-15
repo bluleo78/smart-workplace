@@ -3,6 +3,7 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
 
 import {
+  focusInboxArea,
   focusInboxList,
   INBOX_FOCUS_RING_ATTR,
   INBOX_SCROLL_TESTID,
@@ -76,5 +77,26 @@ describe('focusInboxList 초점 링 (WP-2876)', () => {
   test('영역이 없으면 오류 없이 지나간다', () => {
     area.remove()
     expect(() => focusInboxList({ ring: true })).not.toThrow()
+  })
+})
+
+// WP-2878 — 영역 요소를 직접 쥔 호출부(보관함 되돌리기 복구)가 쓰는 같은 규칙.
+describe('focusInboxArea 초점 링 (WP-2878)', () => {
+  test('ring 이면 초점이 가고 표지가 달린다', () => {
+    focusInboxArea(area, { ring: true })
+    expect(document.activeElement).toBe(area)
+    expect(area.hasAttribute(INBOX_FOCUS_RING_ATTR)).toBe(true)
+  })
+
+  test('blur 하면 표지를 뗀다', () => {
+    focusInboxArea(area, { ring: true })
+    other.focus()
+    expect(area.hasAttribute(INBOX_FOCUS_RING_ATTR)).toBe(false)
+  })
+
+  test('ring 없이 부르면 표지가 없다', () => {
+    focusInboxArea(area)
+    expect(document.activeElement).toBe(area)
+    expect(area.hasAttribute(INBOX_FOCUS_RING_ATTR)).toBe(false)
   })
 })
