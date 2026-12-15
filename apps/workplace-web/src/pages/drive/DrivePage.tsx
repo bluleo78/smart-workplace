@@ -10,7 +10,6 @@ import {
   FolderX,
   History,
   Link2,
-  MoreVertical,
   Pencil,
   SearchX,
   Star,
@@ -29,7 +28,6 @@ import { Page, pageGutterClass } from '@/components/layout/Page'
 import { type ResourceErrorAction, ResourceErrorState } from '@/components/layout/ResourceErrorState'
 import { LoadErrorState } from '@/components/LoadErrorState'
 import { MobileActionSheet, type MobileSheetAction } from '@/components/mobile/MobileActionSheet'
-import { TOUCH_ROW_TRIGGER, TouchRowActionsMenu } from '@/components/mobile/TouchRowActionsMenu'
 import { SelectAllCheckbox } from '@/components/SelectAllCheckbox'
 import { CopyLinkButton } from '@/components/share/CopyLinkButton'
 import { rowLinkActions as linkActionsFor } from '@/components/share/shareSheetActions'
@@ -47,7 +45,6 @@ import {
 } from '@/components/ui/alert-dialog'
 import { Button } from '@/components/ui/button'
 import { RenameDialog } from '@/components/ui/rename-dialog'
-import { StatusBadge } from '@/components/ui/status-badge'
 import { useDocumentTitle } from '@/hooks/useDocumentTitle'
 import { useHistoryParam } from '@/hooks/useHistoryParam'
 import { useIsCoarsePointer } from '@/hooks/useIsCoarsePointer'
@@ -76,20 +73,16 @@ import {
 } from '@/lib/driveRowActions'
 import { isDriveSpaceReadOnly,spaceDisplayName } from '@/lib/driveSpaces'
 import { fileStemLength } from '@/lib/fileName'
-import { formatDateOnly, formatDateShort, formatFileSize } from '@/lib/formatters'
+import { formatDateShort } from '@/lib/formatters'
 import { parseId } from '@/lib/historyParam'
 import { failedWithoutData, useFailureKindWithoutData } from '@/lib/queryFailure'
-import { MULTI_SELECTED_ROW_CLASS } from '@/lib/selectionStyles'
 import type { ShareTarget } from '@/lib/shareTarget'
 import { cn, objectParticle } from '@/lib/utils'
 
 import { driveApi, type ShareTargetRef } from '../../api/drive'
 import { DriveCrumbCurrent, DriveCrumbDropButton, DriveDndProvider } from '../../components/drive/DriveDnd'
 import { DriveFolderNameDialog, type DriveFolderNameDialogHandle } from '../../components/drive/DriveFolderNameDialog'
-import { DrivePressRow } from '../../components/drive/DrivePressRow'
-import { DriveThumbnail } from '../../components/drive/DriveThumbnail'
 import { FolderPickerModal } from '../../components/drive/FolderPickerModal'
-import { RowOverflowMenu } from '../../components/drive/RowOverflowMenu'
 import { ShareLinkModal } from '../../components/drive/ShareLinkModal'
 import { useDriveUpload, useDriveUploadFloatingPanelHeight, useDriveUploadPanelLift } from '../../components/drive/upload/driveUploadContext'
 import { VersionHistoryModal } from '../../components/drive/VersionHistoryModal'
@@ -109,10 +102,11 @@ import { useDriveItems } from '../../hooks/queries/useDriveItems'
 import { useDriveSpace } from '../../hooks/queries/useDriveSpace'
 import { useSetDriveStar } from '../../hooks/queries/useDriveStars'
 import { useDriveTrash } from '../../hooks/queries/useDriveTrash'
-import type { DriveFile, DriveFolder, DriveFolderPathSegment, DriveItemList, DriveTrashItem } from '../../types/drive'
+import type { DriveFile, DriveFolderPathSegment, DriveItemList, DriveTrashItem } from '../../types/drive'
+import { DriveFileListRow, DriveFolderListRow, type DriveRowEnv, type RowTarget } from './DriveListRows'
 import { readDroppedTree } from './folderUpload'
 import { DRIVE_UPLOAD_LIMIT_TEXT } from './uploadLimit'
-import { DRIVE_ROW_HIGHLIGHT_CLASS, useDriveRowHighlight } from './useDriveRowHighlight'
+import { useDriveRowHighlight } from './useDriveRowHighlight'
 import { useFolderNavigation } from './useFolderNavigation'
 
 // 모바일 선택 막대(renderMobileBulkBar) 높이 — 위 테두리 1px + 위아래 여백 py-1.5(0.75rem) + 단추 min-h-11·size-11(2.75rem).
@@ -126,30 +120,6 @@ const MOBILE_BULK_BAR_H = 'calc(3.5rem + 1px)'
 const BULK_TOOLBAR_BTN =
   'inline-flex min-h-6 min-w-6 items-center justify-center -my-0.5 -mx-1 rounded px-1 enabled:hover:underline disabled:cursor-not-allowed'
 
-// 데스크톱 행 hover 액션 묶음(폴더·파일 공용) — 평소엔 숨기고 hover·키보드 포커스(group-kbd)일 때만 보인다.
-// ⋯ 메뉴가 열린 동안에도 보인다(has-data-[state=open]) — 메뉴가 열리면 바깥 포인터가 막혀 hover 가 풀리는데,
-// 그때 트리거가 숨으면 메뉴가 기준점을 잃고 화면 왼쪽 위로 튄다(WP-335).
-// display:none 이면 Tab 순간 blur 로 group-kbd 가 풀려 묶음이 사라지고 초점이 건너뛰어진다(body 로 떨어짐).
-// 그래서 숨김은 폭 0·투명·포인터 차단으로만 한다(WP-1782, GroupTree WP-844 와 같은 규칙) — 버튼이 Tab 순서에 남는다.
-// -ml-2 는 행의 gap-2 를 거둬, 숨은 동안에도 이름 폭이 달라지지 않게 한다.
-const ROW_HOVER_ACTIONS =
-  'flex w-0 -ml-2 overflow-hidden opacity-0 pointer-events-none items-center gap-0.5 ' +
-  'group-hover:w-auto group-hover:ml-0 group-hover:overflow-visible group-hover:opacity-100 group-hover:pointer-events-auto ' +
-  'group-kbd:w-auto group-kbd:ml-0 group-kbd:overflow-visible group-kbd:opacity-100 group-kbd:pointer-events-auto ' +
-  'has-data-[state=open]:w-auto has-data-[state=open]:ml-0 has-data-[state=open]:overflow-visible has-data-[state=open]:opacity-100 has-data-[state=open]:pointer-events-auto'
-
-/** 행 작업 대상 — 파일 또는 폴더 행. */
-type RowTarget = { kind: 'file'; item: DriveFile } | { kind: 'folder'; item: DriveFolder }
-
-// WP-363: 데스크톱 hover 묶음에 버튼으로 꺼내 둘 작업(rowActionsFor 의 key) — 나머지는 ⋯ 메뉴로 간다. label 은 인라인용 짧은 이름.
-const ROW_INLINE_ACTIONS: Record<RowTarget['kind'], { key: string; label: string; testId?: string }[]> = {
-  folder: [{ key: 'move', label: '이동' }],
-  file: [
-    { key: 'download', label: '다운로드' },
-    { key: 'share', label: '공유', testId: 'share-link-btn' },
-  ],
-}
-
 // WP-2522: 되돌리기 때 서버가 「그사이 항목이 다른 곳으로 옮겨짐」으로 거절하는 오류 코드.
 const DRIVE_MOVE_SOURCE_CHANGED = 'DRIVE_MOVE_SOURCE_CHANGED'
 
@@ -158,13 +128,6 @@ const MIN_SEARCH_ALL_LEN = 2
 
 // WP-63: 폴더 목록 미로드(조회 전·실패) 시 쓰는 빈 목록 — 매 렌더 새 객체를 만들지 않도록 모듈 상수로 둔다.
 const EMPTY_ITEMS: DriveItemList = { folders: [], files: [] }
-
-// WP-216: 모바일 행 둘째 줄 — 경로(또는 '폴더')·크기·수정일 중 있는 것만 ' · ' 로 잇는다(폴더는 크기 없음).
-function metaLine(folderPath: string | null | undefined, sizeBytes: number | null, updatedAt: string): string {
-  return [folderPath, sizeBytes == null ? null : formatFileSize(sizeBytes), formatDateOnly(updatedAt)]
-    .filter(Boolean)
-    .join(' · ')
-}
 
 // WP-1356: 이 폴더 거르기 — 이름에 거르기 글자가 들어간 폴더·파일만 남긴다(대소문자 무시 부분 일치). 빈 글자면 그대로 돌려준다.
 function filterByName(list: DriveItemList, term: string): DriveItemList {
@@ -227,11 +190,6 @@ function useDriveScreenContext(input: {
   }, [embedded, spaceId, spaceName, folderId, crumbs, q, folderCount, fileCount])
   useRegisterAiScreenContext(ctx)
 }
-
-// 목록 행(폴더·파일 공통)의 화면 밖 건너뛰기 — 화면 밖 행의 스타일·레이아웃·페인트 생략(모달이 열릴 때 문서 전체 계산에서 제외, WP-2533 선례).
-// 추정 높이는 padding·border 를 뺀 내용 높이다(py-2 16px 은 따로 더해짐 — 데스크톱 아이콘 32px, 모바일 min-h-14 56px 에서 40px) — 크게 잡으면 그린 행이 줄어 「드라이브에서 열기」 스크롤 목표가 어긋난다(WP-1732). 포커스 윤곽이 잘리지 않게 clip 여유 4px.
-const DRIVE_ROW_VISIBILITY_CLASS =
-  '[content-visibility:auto] [contain-intrinsic-size:auto_32px] max-lg:[contain-intrinsic-size:auto_40px] [overflow-clip-margin:4px]'
 
 /** 폴더 브라우저 — 브레드크럼 + 이 폴더 거르기(WP-1356) + 폴더·파일 목록 + 업로드/새폴더/이름변경/삭제/미리보기/다운로드.
  *  spaceId prop 이 오면 임베드(드로워) 모드 — 폴더 탐색은 드로워 안 `?filesFolder` 키(풀페이지 folderId 와 별도, push)로 보관한다(WP-207).
@@ -477,52 +435,6 @@ export function DrivePage({ spaceId: spaceIdProp }: { spaceId?: number } = {}) {
   // 선택이 있을 때만 상태를 바꾸므로 반복 렌더로 이어지지 않는다(렌더 중 자기 상태 보정).
   if (listGone && (selFiles.size > 0 || selFolders.size > 0)) clearSel()
 
-  // WP-216: 모바일 행의 길게 누르기·탭 핸들러. 길게 누르면 그 항목을 선택(선택 모드 진입), 선택 모드 중엔 탭도 선택 토글.
-  // 데스크톱은 빈 객체 — DrivePressRow 가 핸들러 없는 평범한 <li> 가 된다.
-  function rowPress(kind: 'file' | 'folder', id: number) {
-    if (!isMobile) return {}
-    const toggle = () =>
-      kind === 'file' ? setSelFiles((s) => toggleSel(s, id)) : setSelFolders((s) => toggleSel(s, id))
-    return { onLongPress: toggle, onTap: mobileSelecting ? toggle : undefined }
-  }
-
-  // 행 체크박스 — 데스크톱은 항상, 모바일은 선택 모드에서만. 모바일은 탭을 받지 않고(pointer-events-none) 행 탭(rowPress)으로
-  // 일원화한다: 체크박스 클릭을 행이 캡처에서 취소하면 브라우저가 checked 를 되돌려 표시와 상태가 어긋난다.
-  function renderRowCheck(kind: 'file' | 'folder', id: number, name: string) {
-    if (isMobile && !mobileSelecting) return null
-    const selected = kind === 'file' ? visibleSelFiles : visibleSelFolders
-    const setSel = kind === 'file' ? setSelFiles : setSelFolders
-    return (
-      <input
-        type="checkbox"
-        checked={selected.has(id)}
-        onChange={() => setSel((s) => toggleSel(s, id))}
-        // 체크박스에서 시작한 포인터가 행 끌어 옮기기(WP-364)로 이어지지 않게 한다(IssueListRow 와 동일).
-        onPointerDown={(e) => e.stopPropagation()}
-        data-testid={`select-${kind}-${id}`}
-        aria-label={`${name} 선택`}
-        className={cn('h-4 w-4 shrink-0', isMobile && 'pointer-events-none h-5 w-5')}
-      />
-    )
-  }
-
-  // 모바일 행 공통 클래스 — 길게 누를 때 iOS 텍스트 선택·콜아웃 억제, 선택 모드에서 선택된 행 강조(이슈 목록 선택 모드와 같은 MULTI_SELECTED_ROW_CLASS).
-  function rowSelectedClass(kind: 'file' | 'folder', id: number) {
-    if (!isMobile) return undefined
-    const selected = (kind === 'file' ? visibleSelFiles : visibleSelFolders).has(id)
-    return cn('select-none [-webkit-touch-callout:none]', mobileSelecting && selected && MULTI_SELECTED_ROW_CLASS)
-  }
-
-  // 모바일 행 둘째 줄 — 고정폭 크기·수정일 열 대신 이름 아래에 둔다. 보조 정보라 버튼의 접근 이름(=항목 이름)에서 뺀다.
-  function renderMetaLine(text: string) {
-    if (!isMobile) return null
-    return (
-      <span aria-hidden className="block truncate text-xs text-muted-foreground">
-        {text}
-      </span>
-    )
-  }
-
   // 파괴적 작업 확인 AlertDialog — 삭제/영구삭제/휴지통 비우기. window.confirm 대체 (#135).
   const [confirmDialog, setConfirmDialog] = useState<{
     title: string
@@ -749,70 +661,6 @@ export function DrivePage({ spaceId: spaceIdProp }: { spaceId?: number } = {}) {
     )
   }
 
-  // WP-216: 모바일 행 ⋮ 버튼 — 44px 터치 영역. 선택 모드에선 체크박스가 대신하므로 호출처가 숨긴다.
-  function renderRowMore(name: string, testKey: string, onOpen: () => void) {
-    return (
-      <button
-        type="button"
-        onClick={onOpen}
-        aria-label={`${name} 더보기`}
-        data-testid={`drive-row-more-${testKey}`}
-        className={cn('-my-1', TOUCH_ROW_TRIGGER)}
-      >
-        <MoreVertical className="size-5" aria-hidden />
-      </button>
-    )
-  }
-
-  // WP-237: 터치 태블릿 행 ⋯ — 휴대폰 ⋮ 와 같은 testid·같은 작업 목록을 드롭다운으로 연다.
-  function renderTabletRowMenu(name: string, testKey: string, actions: MobileSheetAction[]) {
-    return (
-      <TouchRowActionsMenu
-        title={name}
-        testId={`drive-row-more-${testKey}`}
-        itemTestId={(key) => `drive-row-action-${key}`}
-        triggerClassName="-my-1"
-        actions={actions}
-      />
-    )
-  }
-
-  // 데스크톱 행 hover 묶음 — rowActionsFor 목록을 인라인 버튼(ROW_INLINE_ACTIONS)과 ⋯ 메뉴로 나눠 그린다.
-  // 같은 목록에서 나누므로 비활성 조건이 한곳에만 있고, 삭제는 ⋯ 맨 아래 구분선 밑에 놓인다(WP-363).
-  // 호버 또는 키보드 포커스(focus-visible)일 때만 노출 — focus-within 이면 터치 탭으로도 열려 좁은 폭에서 이름 버튼이 접힌다(WP-207/208).
-  function renderHoverActions(target: RowTarget) {
-    const name = target.item.name
-    const actions = liveRowActions(target)
-    // VIEWER 의 폴더처럼 할 수 있는 작업이 없으면 묶음 자체를 그리지 않는다(WP-602).
-    if (actions.length === 0) return null
-    const inline = ROW_INLINE_ACTIONS[target.kind]
-    const overflow = actions.filter((a) => !inline.some((i) => i.key === a.key))
-    return (
-      <div
-        className={ROW_HOVER_ACTIONS}
-        {...(target.kind === 'file' ? { 'data-file-actions': '' } : { 'data-folder-actions': '' })}
-      >
-        {inline.map(({ key, label, testId }) => {
-          const a = actions.find((x) => x.key === key)
-          return a && (
-            <Button
-              key={key}
-              variant="ghost"
-              size="xs"
-              onClick={a.onSelect}
-              disabled={a.disabled}
-              aria-label={`${name} ${a.label}`}
-              data-testid={testId}
-            >
-              {label}
-            </Button>
-          )
-        })}
-        {overflow.length > 0 && <RowOverflowMenu triggerAriaLabel={`${name} 더보기`} items={overflow} />}
-      </div>
-    )
-  }
-
   // 줄 링크 작업(WP-1236) — 구성원용 앱 링크 복사(토스트에 「채팅으로 보내기」)와 앱 안으로 보내기. 외부 공유 링크(share)와 다르다.
   // 공간 주소를 아직 못 읽었으면(validSid 없음) 링크를 만들 수 없어 두지 않는다.
   function rowLinkActions(kind: 'file' | 'folder', path: (sid: number) => string, title: string): MobileSheetAction[] {
@@ -839,6 +687,7 @@ export function DrivePage({ spaceId: spaceIdProp }: { spaceId?: number } = {}) {
 
   // 행 작업 목록 — 휴대폰 ⋮ 시트(WP-216)·터치 태블릿 ⋯(WP-237)·데스크톱 hover 묶음(WP-363)이 모두 이 목록 하나를 쓴다.
   // 읽기 전용 공간(보관·보기 전용, WP-582)은 쓰기 작업, 원본 유실 파일은 바이트가 필요한 작업(다운로드·공유·복사)을 막는다.
+  // 주의(WP-2880): 메모된 행은 rowEnv 가 새로 만들어질 때만 이 목록(라벨·비활성)을 다시 읽는다 — 여기서 새 화면 상태를 읽게 되면 rowEnv 의존성에도 더한다.
   function rowActionsFor(target: RowTarget): MobileSheetAction[] {
     // 폴더는 읽기 전용 여부 하나로 모두 막힌다. 파일 비활성 판정은 driveRowActions 순수 함수가 맡는다(단위 테스트로 지킴, WP-413).
     if (target.kind === 'folder') {
@@ -1377,120 +1226,45 @@ export function DrivePage({ spaceId: spaceIdProp }: { spaceId?: number } = {}) {
     )
   }
 
+  // WP-2880: 행이 쓰는 화면 상태·동작 묶음 — 선택·강조는 빼고(껍데기 props) 행 출력을 바꾸는 값만 의존성에 둬, 선택이 바뀌어도 행 본문 메모가 산다.
+  // 모바일 선택 모드 진입(mobileSelecting)에는 ⋮ 단추가 숨고 체크박스가 나타나야 하므로 의존성에 둔다.
+  // 동작은 rowLive 로 누를 때의 최신 함수를 부르므로 렌더 함수(매 렌더 새 클로저)는 의존성에서 뺀다(WP-2536).
+  const rowEnv = useMemo<DriveRowEnv>(
+    () => ({
+      isMobile,
+      mobileSelecting,
+      tabletRowMenu,
+      toggleSel: (kind, id) =>
+        kind === 'file' ? setSelFiles((s) => toggleSel(s, id)) : setSelFolders((s) => toggleSel(s, id)),
+      openFolder: (id) => rowLive.current?.openFolder(id),
+      openFile: (f) => rowLive.current?.openFile(f),
+      rowActions: liveRowActions,
+      openSheet: setRowSheet,
+    }),
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- 렌더 함수는 rowLive 로 최신을 부르는 다리라 의존성이 아니다(WP-2536). space·readOnlyRole·validSid 는 작업 목록(rowActionsFor)을 바꾼다.
+    [isMobile, mobileSelecting, tabletRowMenu, space, readOnlyRole, validSid],
+  )
+
   // WP-2536: 행 묶음 메모 — 미리보기를 열면 ?preview URL 만 바뀌어 DrivePage 가 다시 그려지는데, 행 수백 개를 매번 다시 만들면 클릭이 느리다.
-  // 의존성에는 행 출력을 바꾸는 값만 둔다. 행 안 이벤트·작업 메뉴는 rowLive 로 누를 때의 최신 함수를 부르므로 렌더 함수(매 렌더 새 클로저)는 뺀다.
+  // 행 컴포넌트가 React.memo 라 선택·강조가 바뀐 행의 껍데기만 다시 그린다(WP-2880).
   const rowsJsx = useMemo(
     () => (
       <>
         {rowItems.folders.map((f) => (
-          <DrivePressRow
-            key={`folder-${f.id}`}
-            {...rowPress('folder', f.id)}
-            dragItem={driveDragItem('folder', f)}
-            data-testid={`drive-row-folder-${f.id}`}
-            className={cn(
-              // 파일 행·열 헤더(px-1)와 같은 안쪽 여백 — 이름 칸이 같은 x 에서 시작하고 모바일 아이콘·⋮ 세로줄도 맞는다.
-              'group flex items-center gap-2 px-1 py-2 max-lg:min-h-14',
-              DRIVE_ROW_VISIBILITY_CLASS,
-              rowSelectedClass('folder', f.id),
-            )}
-          >
-            {/* #82: 폴더 행 체크박스 — 멀티셀렉트용. 모바일은 선택 모드에서만 보인다(WP-216). */}
-            {renderRowCheck('folder', f.id, f.name)}
-            {/* 폴더 아이콘 — lucide Folder SVG로 파일 아이콘(DriveThumbnail)과 일관성 유지 */}
-            <Folder className="h-8 w-8 shrink-0 p-1 text-muted-foreground" aria-hidden />
-            <button
-              type="button"
-              onClick={() => rowLive.current?.openFolder(f.id)}
-              className="min-w-0 flex-1 text-left text-sm hover:underline"
-            >
-              {/* WP-2736: 말줄임으로 잘린 이름을 호버 title 로 전체 읽게 한다(홈·이슈·프로젝트 목록 WP-2727·2728·2731 과 같은 방식). */}
-              <span className="block truncate" title={f.name}>{f.name}</span>
-              {renderMetaLine(metaLine('폴더', null, f.updatedAt))}
-            </button>
-            {f.starred && <StarredMark testId={`drive-row-starred-folder-${f.id}`} />}
-            {/* #799: 폴더 행 — 크기 없음, 수정일만 표시. */}
-            <span className="w-20 shrink-0 text-right text-xs text-muted-foreground max-lg:hidden">—</span>
-            <span className="w-24 shrink-0 text-right text-xs text-muted-foreground max-lg:hidden">
-              {formatDateOnly(f.updatedAt)}
-            </span>
-            {isMobile ? (
-              // VIEWER 도 폴더 링크 작업(링크 복사·채팅·이슈로 보내기, WP-1236)이 있어 ⋮/⋯ 를 그린다(쓰기 작업은 rowActionsFor 가 뺀다).
-              !mobileSelecting && renderRowMore(f.name, `folder-${f.id}`, () => setRowSheet({ kind: 'folder', item: f }))
-            ) : tabletRowMenu ? (
-              renderTabletRowMenu(f.name, `folder-${f.id}`, liveRowActions({ kind: 'folder', item: f }))
-            ) : (
-              renderHoverActions({ kind: 'folder', item: f })
-            )}
-          </DrivePressRow>
+          <DriveFolderListRow key={`folder-${f.id}`} folder={f} selected={visibleSelFolders.has(f.id)} env={rowEnv} />
         ))}
         {rowItems.files.map((f) => (
-          <DrivePressRow
+          <DriveFileListRow
             key={`file-${f.id}`}
-            {...rowPress('file', f.id)}
-            dragItem={driveDragItem('file', f)}
-            data-testid={`drive-row-file-${f.id}`}
-            data-highlighted={highlightedFileId === f.id ? 'true' : undefined}
-            className={cn(
-              'group flex items-center gap-2 rounded px-1 py-2 hover:bg-accent/40 max-lg:min-h-14',
-              DRIVE_ROW_VISIBILITY_CLASS,
-              // 도착 강조(WP-1732) — data-highlighted="true" 동안만 켜지는 키프레임(움직임 줄이기면 고정 배경).
-              DRIVE_ROW_HIGHLIGHT_CLASS,
-              rowSelectedClass('file', f.id),
-            )}
-          >
-            {/* #82: 파일 행 체크박스 — 멀티셀렉트용. 모바일은 선택 모드에서만 보인다(WP-216). */}
-            {renderRowCheck('file', f.id, f.name)}
-            <DriveThumbnail fileId={f.id} category={f.category} mimeType={f.mimeType} name={f.name} available={!isDriveOriginalMissing(f)} />
-            <button
-              type="button"
-              onClick={() => rowLive.current?.openFile(f)}
-              className={cn(
-                'min-w-0 flex-1 text-left text-sm',
-                isDriveOriginalMissing(f) ? 'text-muted-foreground' : 'hover:underline',
-              )}
-            >
-              {/* WP-2736: 파일 행도 같은 이유로 이름에 title 을 단다(원본 유실 행 포함). */}
-              <span className="block truncate" title={f.name}>{f.name}</span>
-              {renderMetaLine(metaLine(null, f.sizeBytes, f.updatedAt))}
-            </button>
-            {f.starred && <StarredMark testId={`drive-row-starred-file-${f.id}`} />}
-            {/* #739: 원본 유실 배지 — 중립 경고 스타일(StatusBadge warning), AI 마커 계열(AiSignalBadge) 아님. */}
-            {isDriveOriginalMissing(f) && (
-              <StatusBadge type="warning" data-testid="missing-blob-badge" className="shrink-0">
-                원본 유실
-              </StatusBadge>
-            )}
-            {/* 버전 뱃지 — 버전이 2개 이상일 때만 표시(#79) */}
-            {f.versionCount > 1 && (
-              <span
-                className="rounded bg-muted px-1 text-xs text-muted-foreground"
-                data-testid="version-badge"
-              >
-                v{f.versionCount}
-              </span>
-            )}
-            {/* #799: 3열 — 크기/수정일. 모바일은 이름 아래 둘째 줄로 대신한다. */}
-            <span className="w-20 shrink-0 text-right text-xs text-muted-foreground max-lg:hidden">
-              {formatFileSize(f.sizeBytes)}
-            </span>
-            <span className="w-24 shrink-0 text-right text-xs text-muted-foreground max-lg:hidden">
-              {formatDateOnly(f.updatedAt)}
-            </span>
-            {/* 행 액션 — 휴대폰은 ⋮ 시트(WP-216), 터치 태블릿은 ⋯ 드롭다운(WP-237), 데스크톱은 hover 묶음(WP-363). */}
-            {isMobile ? (
-              !mobileSelecting && renderRowMore(f.name, `file-${f.id}`, () => setRowSheet({ kind: 'file', item: f }))
-            ) : tabletRowMenu ? (
-              renderTabletRowMenu(f.name, `file-${f.id}`, liveRowActions({ kind: 'file', item: f }))
-            ) : (
-              renderHoverActions({ kind: 'file', item: f })
-            )}
-          </DrivePressRow>
+            file={f}
+            selected={visibleSelFiles.has(f.id)}
+            highlighted={highlightedFileId === f.id}
+            env={rowEnv}
+          />
         ))}
       </>
     ),
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- 렌더 함수는 rowLive 로 최신을 부르는 다리라 의존성이 아니다(WP-2536).
-    [rowItems, isMobile, mobileSelecting, tabletRowMenu, visibleSelFiles, visibleSelFolders, highlightedFileId, space, readOnlyRole, validSid],
+    [rowItems, visibleSelFiles, visibleSelFolders, highlightedFileId, rowEnv],
   )
 
   // WP-529: 공간을 열 수 없으면 목록·업로드 대신 「찾을 수 없음」 상태 — 프로젝트·노트와 같은 ResourceErrorState.
@@ -1965,12 +1739,5 @@ export function DrivePage({ spaceId: spaceIdProp }: { spaceId?: number } = {}) {
         </AlertDialogContent>
       </AlertDialog>
     </Page>
-  )
-}
-
-/** 별표한 행 이름 옆 작은 별(WP-1698) — 장식이지만 화면낭독기에도 「별표함」으로 읽힌다. */
-function StarredMark({ testId }: { testId: string }) {
-  return (
-    <Star role="img" aria-label="별표함" data-testid={testId} className="h-3.5 w-3.5 shrink-0 fill-current text-primary" />
   )
 }

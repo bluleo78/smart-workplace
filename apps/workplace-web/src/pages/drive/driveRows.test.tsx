@@ -599,12 +599,16 @@ describe('행이 많은 목록의 행 렌더', () => {
     // 늦은 공간 응답이 행 묶음 의존성(space)을 바꿔 행을 다시 그리는 일이 끝난 뒤(문서 제목에 공간 이름이 오른 뒤)부터 센다.
     await waitFor(() => expect(document.title).toContain('팀 공간'), { timeout: PAGE_LOAD_TIMEOUT })
     await user.click(screen.getByTestId('drive-filter-input'))
-    rowRenders.countTextAtRender = []
-    rowRenders.recording = true
     await user.paste('-15')
     await waitFor(() => expect(rowCount()).toBe(10))
-    // 거른 행들이 그려진 모든 순간에 화면의 건수는 이미 새 값이다. 행 렌더가 긴급 렌더와 같은 커밋이면 건수 칸이 아직 없거나 옛 값이다.
+    // WP-2880: 행이 React.memo 라 거르기로 남은 행은 다시 그려지지 않는다(그리는 순간이 없다). 그래서 거름을 풀어 새로 붙는 150행이 그려지는 순간을 센다.
+    await waitFor(() => expect(screen.getByTestId('drive-filter-count')).toHaveTextContent('160개 중 10개'))
+    rowRenders.countTextAtRender = []
+    rowRenders.recording = true
+    await user.clear(screen.getByTestId('drive-filter-input'))
+    await waitFor(() => expect(rowCount()).toBe(160))
+    // 새 행들이 그려진 모든 순간에 건수 칸은 이미 거름이 풀린 값이다(옛 「160개 중 10개」가 아니다). 행 렌더가 긴급 렌더와 같은 커밋이면 옛 값이 남는다.
     expect(rowRenders.countTextAtRender.length).toBeGreaterThan(0)
-    expect(rowRenders.countTextAtRender.every((t) => t === '160개 중 10개')).toBe(true)
+    expect(rowRenders.countTextAtRender.every((t) => t !== '160개 중 10개')).toBe(true)
   })
 })
