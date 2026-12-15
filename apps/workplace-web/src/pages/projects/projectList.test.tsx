@@ -15,10 +15,11 @@ import { renderScreen } from '@/test/renderScreen'
 import { createProject } from '../../../e2e/factories/project.factory'
 import { createPageResponse } from '../../../e2e/fixtures/api-mock'
 
+// 프로젝트마다 id 를 다르게 준다 — 목록 행 키가 project.id 라(WP-2881) 같은 기본 id 면 키가 겹쳐 행이 중복으로 그려진다.
 const projects = [
-  createProject({ key: 'EX', name: '예제', type: 'TEAM', issueTotal: 18, issueDone: 11, memberCount: 4, memberNames: ['김하나', '이둘', '박셋'] }),
-  createProject({ key: 'EMP', name: '빈 프로젝트', type: 'TEAM', issueTotal: 0, issueDone: 0, memberCount: 1, memberNames: ['최멤버'] }),
-  createProject({ key: 'DONE1', name: '완료 프로젝트', type: 'TEAM', issueTotal: 12, issueDone: 12, memberCount: 2, memberNames: ['한', '서'] }),
+  createProject({ id: 1, key: 'EX', name: '예제', type: 'TEAM', issueTotal: 18, issueDone: 11, memberCount: 4, memberNames: ['김하나', '이둘', '박셋'] }),
+  createProject({ id: 2, key: 'EMP', name: '빈 프로젝트', type: 'TEAM', issueTotal: 0, issueDone: 0, memberCount: 1, memberNames: ['최멤버'] }),
+  createProject({ id: 3, key: 'DONE1', name: '완료 프로젝트', type: 'TEAM', issueTotal: 12, issueDone: 12, memberCount: 2, memberNames: ['한', '서'] }),
 ]
 
 /**
