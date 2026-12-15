@@ -156,7 +156,8 @@ function VersionRows({ rows, projectKey, canManage, today, isMobile, handlers }:
           <th className="py-2 pr-4 font-medium">진행</th>
           <th className="py-2 pr-4 font-medium">시작일</th>
           <th className="py-2 pr-4 font-medium">출시일</th>
-          <th className="w-11" />
+          {/* WP-2866: 동작 열 이름을 스크린 리더에 알린다 */}
+          <th className="w-11"><span className="sr-only">작업</span></th>
         </tr>
       </thead>
       <tbody>

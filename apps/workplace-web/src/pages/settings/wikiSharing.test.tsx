@@ -272,3 +272,10 @@ describe('앱 설정 › 노트(노트 공유)', () => {
     expect(screen.queryByTestId('wiki-share-table-revoke-selected')).not.toBeInTheDocument()
   })
 })
+
+// WP-2866 — 마지막 동작 열 머리는 보이지 않는 「작업」 이름을 가진다(스크린 리더가 그 열의 뜻을 읽는다).
+test('내 공유 표의 마지막 동작 열 머리를 「작업」으로 읽는다 (WP-2866)', async () => {
+  renderScreen(<MySharesPage />, { path: '/settings/my-shares', handlers: shareServer({ mine: MINE, all: ALL }).handlers })
+  expect(await screen.findByTestId('wiki-share-row-12')).toBeInTheDocument()
+  expect(screen.getByRole('columnheader', { name: '작업' })).toBeInTheDocument()
+})

@@ -89,7 +89,8 @@ export function AgentLocationsTab({ createOpen, onCreateOpenChange }: Props) {
               <TableHead className="hidden md:table-cell">연결</TableHead>
               <TableHead className="hidden md:table-cell">AI</TableHead>
               <TableHead className="hidden text-right md:table-cell">최대 AI 수</TableHead>
-              <TableHead className="w-10" />
+              {/* WP-2866: 동작 열 이름을 스크린 리더에 알린다 */}
+              <TableHead className="w-10"><span className="sr-only">작업</span></TableHead>
             </TableRow>
           </TableHeader>
           <TableBody>

@@ -1911,3 +1911,10 @@ test('에이전트 이름 링크 클릭은 한 번만 이동한다 (WP-2529)', a
   // 링크 클릭이 행 onClick 과 겹쳐 두 번 이동하지 않는다
   expect(window.history.length - before).toBe(1)
 })
+
+// WP-2866 — 키 표의 마지막 동작 열 머리는 보이지 않는 「작업」 이름을 가진다(스크린 리더가 그 열의 뜻을 읽는다).
+test('키 표의 마지막 동작 열 머리는 「작업」으로 읽힌다 (WP-2866)', async () => {
+  await renderDetail(106, { extraAgents: [PERSONAL] })
+  const keys = await screen.findByTestId('agent-keys-block')
+  expect(within(keys).getByRole('columnheader', { name: '작업' })).toBeInTheDocument()
+})

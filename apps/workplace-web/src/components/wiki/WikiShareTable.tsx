@@ -171,7 +171,8 @@ export function WikiShareTable({
             <TableHead className="hidden md:table-cell">만료</TableHead>
             <TableHead className="hidden md:table-cell">마지막 열람</TableHead>
             <TableHead className="hidden text-right md:table-cell">열람</TableHead>
-            <TableHead className="w-28" />
+            {/* WP-2866: 동작 열 이름을 스크린 리더에 알린다 */}
+            <TableHead className="w-28"><span className="sr-only">작업</span></TableHead>
           </TableRow>
         </TableHeader>
         <TableBody>

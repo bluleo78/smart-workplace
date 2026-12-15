@@ -410,3 +410,9 @@ test('토큰 발급 결과 창에는 Claude 앱 블록이 없다 (WP-1687)', asy
   expect(dialog.queryByText('Claude 앱에 연결')).toBeNull()
   expect(dialog.queryByTestId(/claude-app/)).toBeNull()
 })
+
+// WP-2866 — 마지막 동작 열 머리는 보이지 않는 「작업」 이름을 가진다(스크린 리더가 그 열의 뜻을 읽는다).
+test('마지막 동작 열 머리를 「작업」으로 읽는다 (WP-2866)', async () => {
+  await openTokens([{ ...base, id: 1, name: 'ci-token', tokenPrefix: 'swp_abc12', expiresAt: null }])
+  expect(await screen.findByRole('columnheader', { name: '작업' })).toBeInTheDocument()
+})
