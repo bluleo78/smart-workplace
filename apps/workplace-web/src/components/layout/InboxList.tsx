@@ -31,6 +31,7 @@ import {
 import { EmptyState } from "@/components/layout/EmptyState";
 import {
   focusInboxList,
+  INBOX_SCROLL_FOCUS_RING_CLASS,
   INBOX_SCROLL_TESTID,
 } from "@/components/layout/inboxFocus";
 import { PushPromptBanner } from "@/components/layout/PushPromptBanner";
@@ -55,7 +56,7 @@ import {
 } from "@/hooks/queries/useUnarchiveNotification";
 import { useUnreadCount } from "@/hooks/queries/useUnreadCount";
 import { useListFocusRescue } from "@/hooks/useListFocusRescue";
-import { focusLost } from "@/hooks/useRestoreFocusOnExit";
+import { focusLost, isKeyboardClick } from "@/hooks/useRestoreFocusOnExit";
 import { formatDateTimeMinute, formatRelativeTime } from "@/lib/formatters";
 import {
   AI_LIMIT_WAIT_FALLBACK,
@@ -444,7 +445,7 @@ export function InboxList({
         // footer root + 포커스 복구 훅의 목록(WP-1845)
         ref={scrollAreaRef}
         data-testid={INBOX_SCROLL_TESTID}
-        className={scrollClassName}
+        className={cn(scrollClassName, INBOX_SCROLL_FOCUS_RING_CLASS)}
       >
         {loadFailed ? (
           // 조회 실패 — 빈 상태로 보이면 「알림 설정」 문제로 오해하므로 공용 실패 안내(다시 시도)를 보인다(WP-1848).
@@ -714,6 +715,7 @@ export function InboxList({
 function mutateAndRefocus(
   mutation: { mutate: (v: undefined, o: { onSuccess: () => void }) => void },
   trigger: HTMLButtonElement,
+  ring: boolean,
 ) {
   mutation.mutate(undefined, {
     // rAF 한 번 + 매크로태스크 한 번 뒤 — React 가 대상 0 으로 다시 그려 버튼이 비활성이 된 DOM 을 보고 판단한다.
@@ -723,7 +725,7 @@ function mutateAndRefocus(
       requestAnimationFrame(() =>
         setTimeout(() => {
           const disabledTrigger = document.activeElement === trigger && trigger.disabled;
-          if (focusLost() || disabledTrigger) focusInboxList();
+          if (focusLost() || disabledTrigger) focusInboxList({ ring });
         }, 0),
       ),
   });
@@ -739,7 +741,9 @@ function lockedActionProps(
   nothingToDo: boolean,
 ) {
   return {
-    onClick: (e: React.MouseEvent<HTMLButtonElement>) => mutateAndRefocus(mutation, e.currentTarget),
+    // 링 표시 여부는 클릭 직후(mutate 전)에 정한다 — 키보드로 누른 단추면 링을 단다, 마우스면 달지 않는다(WP-2876).
+    onClick: (e: React.MouseEvent<HTMLButtonElement>) =>
+      mutateAndRefocus(mutation, e.currentTarget, isKeyboardClick(e)),
     disabled: nothingToDo,
     "aria-disabled": mutation.isPending || undefined,
   };
