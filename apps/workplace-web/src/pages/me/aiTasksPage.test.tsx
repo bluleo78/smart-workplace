@@ -955,6 +955,35 @@ describe('AI 위임 작업 결과 안내 (WP-2877)', () => {
     }
   })
 
+  // 리뷰 후속 #2831 — 페이지에 30초 넘게 머문 뒤에도 키가 그대로인 항목(칩만 바꿀 때의 건수, AI별 상태 필터의 명단)은
+  // 관찰자가 다시 받지 않으므로 기다리지 않고 읽는다. 시각 신선도는 보기가 막 다시 받으려는 항목(키·보기가 바뀐 때)에만 쓴다.
+  test('30초 넘게 머문 뒤 빠른 필터를 바꿔도 칩 건수를 읽는다', async () => {
+    const { user } = renderAiTasks()
+    await screen.findByTestId('ai-row-418')
+    await screen.findByTestId('ai-quick-count-blocked')
+    const realNow = Date.now.bind(Date)
+    const spy = vi.spyOn(Date, 'now').mockImplementation(() => realNow() + 31_000)
+    try {
+      await user.click(screen.getByTestId('ai-quick-blocked'))
+      await waitFor(() => expect(status()).toHaveTextContent(/^이슈별 · 차단됨 3건$/))
+    } finally {
+      spy.mockRestore()
+    }
+  })
+
+  test('30초 넘게 머문 뒤 AI별 상태 필터를 바꿔도 AI 수를 읽는다', async () => {
+    const { user } = renderAgents('/me/ai-tasks?view=agents&scope=all')
+    await screen.findByTestId('ai-agent-11')
+    const realNow = Date.now.bind(Date)
+    const spy = vi.spyOn(Date, 'now').mockImplementation(() => realNow() + 31_000)
+    try {
+      await user.click(screen.getByTestId('ai-roster-chip-needs'))
+      await waitFor(() => expect(status()).toHaveTextContent(/^AI별 · .+ 1명$/))
+    } finally {
+      spy.mockRestore()
+    }
+  })
+
   // 리뷰 후속 #2830 — 안내 영역이 쿼리 관찰자를 두면 안 쓰는 보기의 캐시가 gc 되지 않고 AI별 30초 갱신 타이머가 둘이 된다.
   // 영역은 캐시 상태만 구독하므로, 각 쿼리의 관찰자는 그 보기의 것 하나뿐이고 보기를 떠나면 0 이다.
   test('안내 영역은 쿼리 관찰자를 두지 않는다 — 관찰자는 보고 있는 보기의 것뿐이다', async () => {
