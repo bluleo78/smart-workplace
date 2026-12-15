@@ -62,7 +62,8 @@ export function AiDraftToolbarButton({
       onClick={onClick}
       className={cn(
         'ml-auto flex shrink-0 items-center rounded',
-        touch ? 'size-11 justify-center' : 'px-2 py-1',
+        // 데스크톱은 같은 줄 서식 단추(36px)와 높이를 맞춘다(WP-2849).
+        touch ? 'size-11 justify-center' : 'h-9 px-2',
         marked
           ? 'hover:bg-ai-accent-subtle'
           : 'gap-1 text-xs font-medium text-muted-foreground hover:bg-accent hover:text-foreground [&_svg]:size-3',

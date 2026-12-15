@@ -51,6 +51,7 @@ import { ToolbarButton } from './MailToolbarButton'
 
 /**
  * 메뉴·팝오버 트리거 단추 — ToolbarButton 과 같은 모양·초점 지키기. Radix Trigger(asChild)가 넘기는 props 를 그대로 받는다.
+ * 높이 36px(h-9)·최소 폭 36px(min-w-9) 로 아이콘 단추와 같은 크기 기준을 쓴다(WP-2849). 글꼴·크기 글자 트리거는 글자 때문에 36px 보다 넓어져도 된다.
  * open 이면 눌린 모양으로 칠해 지금 열린 메뉴를 보인다.
  */
 function TriggerButton({ className, children, ...props }: ComponentProps<'button'>) {
@@ -63,7 +64,7 @@ function TriggerButton({ className, children, ...props }: ComponentProps<'button
         e.preventDefault()
       }}
       className={cn(
-        'flex items-center gap-0.5 rounded p-1.5 text-muted-foreground hover:bg-accent hover:text-foreground [&_svg]:size-4',
+        'flex h-9 min-w-9 shrink-0 items-center justify-center gap-0.5 rounded px-1.5 text-muted-foreground hover:bg-accent hover:text-foreground [&_svg]:size-4',
         ghostToggleClass(props['aria-expanded'] === true),
         className,
       )}
