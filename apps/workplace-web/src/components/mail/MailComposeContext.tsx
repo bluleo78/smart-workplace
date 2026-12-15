@@ -13,6 +13,7 @@ import type { Dispatch, ReactNode, SetStateAction } from 'react';
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { toast } from 'sonner';
 
+import { MAIN_CONTENT_ID } from '@/components/layout/SkipToMainLink';
 import { mailSettingsKey, useMailSettings } from '@/hooks/queries/useMailSettings';
 import { getIsMobile } from '@/hooks/useIsMobile';
 import type { ComposeAttachment } from '@/lib/mailComposeAttachments';
@@ -20,6 +21,8 @@ import { openMailComposeWindow } from '@/lib/mailComposeChannel';
 import type { MailQuote } from '@/lib/mailQuote';
 import type { ComposeMode } from '@/types/mailDraft';
 import type { MailComposeDefault, MailUserSettings } from '@/types/mailSettings';
+
+import { captureRestoreFallback } from './mailComposeRestoreFocus';
 
 // 작성 종류는 임시저장 DTO 와 같은 값이라 types 에 두고 여기서 다시 내보낸다(기존 import 경로 호환).
 export type { ComposeMode };
@@ -233,11 +236,24 @@ function releasePendingWindow(record: PlacementRecord | null | undefined) {
   record.win?.close();
 }
 
+/** 지금 초점 요소 — 닫힘 복귀 대상이 될 수 없는 body(무초점·Safari 클릭 포함)는 null 로 준다(열 때 트리거 캡처와 닫힘 판정이 같은 기준을 쓴다). */
+function readActiveElement(): HTMLElement | null {
+  const active = document.activeElement;
+  return active instanceof HTMLElement && active !== document.body ? active : null;
+}
+
 /**
  * 도크 상태 provider. AppLayout 이 감싼다. popout 은 새 창 페이지(WP-1535)의 공급자 — 작성 방식 기본값을 읽지도 쓰지도 않는다.
  */
 export function MailComposeProvider({ children, popout = false }: { children: ReactNode; popout?: boolean }) {
   const [draft, setDraft] = useState<ComposeDraft | null>(null);
+  // 닫힐 때 되돌릴 트리거(WP-2871) — 열 때 초점이 있던 요소를 openCompose 가 기억한다(없으면 null).
+  const triggerRef = useRef<HTMLElement | null>(null);
+  // 트리거의 대체 복귀 후보(WP-2871 리뷰 후속 2) — 트리거가 오버레이(메뉴·팝오버·토스트) 안 요소라 닫힐 때 사라질 수 있으면,
+  // 오버레이 바깥 마지막 초점(mailComposeRestoreFocus 기록)을 함께 남겨 진짜 출발점으로 돌아가게 한다. 닫힘 후보 배열이 ① 트리거 바로 뒤에 읽는다.
+  const triggerFallbackRef = useRef<HTMLElement | null>(null);
+  // 직전 렌더에 작성이 열려 있었는가 — 닫힘 전환(non-null → null)을 판정하는 데 쓴다.
+  const hadDraftRef = useRef(false);
   // 작성 방식 기본값(WP-1744) — 조회만 여기서 띄운다(앱 셸이 늘 마운트하므로 클릭 전에 받아 둔다). 값은 클릭 처리 중 캐시에서 바로 읽는다
   // (구독한 값으로 openCompose 를 다시 만들면 설정이 도착할 때 openCompose 만 쓰는 모든 소비자가 다시 그려진다).
   useMailSettings({ enabled: !popout });
@@ -321,6 +337,16 @@ export function MailComposeProvider({ children, popout = false }: { children: Re
       // 기본값 「새 창」(WP-1744) — 클릭 처리 중인 지금 빈 창을 연다(효과에서 열면 클릭과 멀어져 팝업 차단을 더 받는다).
       // 막히면 null 을 남겨 도크 본체가 차단 안내를 띄우게 한다. 새 창 페이지·모바일 셸은 getComposeDefault 가 WINDOW 를 돌려주지 않는다.
       const win = mode === 'WINDOW' ? openMailComposeWindow() : undefined;
+      // 닫힐 때 되돌릴 트리거 — 클릭 처리 중이라 단추에 초점이 있다(없으면 body · Safari 클릭 무초점).
+      // 회차가 열려 있는 동안의 재 열기에서는 덮지 않는다(WP-2871 리뷰 후속 3) — 한 회차(열기→닫기)의 복귀 대상은
+      // 그 회차를 처음 연 요소이므로, 편집 중 다른 메일 답장처럼 다시 openCompose 해도 처음 트리거를 잃지 않는다.
+      // draftRef 는 아래 commit 이 갱신하기 전 값이라 지금 읽으면 "열려 있는 회차가 있는가"를 정확히 판정한다.
+      if (draftRef.current == null) {
+        const captured = readActiveElement();
+        triggerRef.current = captured;
+        // 트리거가 오버레이(메뉴·팝오버·토스트) 안 요소면 오버레이 바깥 마지막 초점을 대체 후보로 함께 기록한다(WP-2871 리뷰 후속 2).
+        triggerFallbackRef.current = captureRestoreFallback(captured);
+      }
       // 앞 회차 기록은 commit 이 정리하므로(미리 연 창 닫기) 새 기록은 그 뒤에 둔다.
       commit({ ...d, instanceId });
       const record: PlacementRecord | null = mode ? { instanceId, mode, win } : null;
@@ -420,6 +446,35 @@ export function MailComposeProvider({ children, popout = false }: { children: Re
   const setComposeHandlers = useCallback((h: ComposeHandlers | null) => {
     handlers.current = h;
   }, []);
+
+  // 작성창 닫힘 뒤 초점 복귀(WP-2871 — 디자인 시스템 H·F3) — 도크 본체는 draft 없으면 return null 로
+  // 언마운트되지 않아(호스트가 남는다) 정리 효과가 없다. 닫힘 커밋 뒤 DOM 이 반영된 시점에 판정한다.
+  // 패시브 효과(useEffect)로 두는 이유 — 모달 작성창이 열려 있는 동안 페이지 루트에 inert = true 가 걸리고
+  // (MailComposeDock inertPageArea), 그 해제 cleanup 은 passive 단계라 layout 단계의 복귀 focus() 가
+  // inert 서브트리에 막혀 무시된다. passive 로 두면 자식(도크) cleanup → 부모(provider) 효과 순서로
+  // inert 해제 뒤 복귀가 돈다.
+  useEffect(() => {
+    const open = draft != null;
+    if (hadDraftRef.current && !open && !popout) {
+      const active = readActiveElement();
+      // 초점이 body(또는 연결이 끊긴 요소)로 떨어졌을 때만 — 다른 곳에 초점이 있으면 건드리지 않는다.
+      if (active == null || !active.isConnected) {
+        // 후보 ① 연 트리거 ①′ 오버레이 밖 마지막 초점(트리거가 끊겼을 때) ② 사이드바 편지쓰기 ③ 본문 영역 — 숨은 요소는 focus 가 무시되니 초점을 확인하고 다음으로.
+        const candidates = [
+          triggerRef.current,
+          triggerFallbackRef.current,
+          document.querySelector<HTMLElement>('[data-testid="mail-compose-new"]'),
+          document.getElementById(MAIN_CONTENT_ID),
+        ];
+        for (const el of candidates) {
+          if (el == null || !el.isConnected) continue;
+          el.focus({ preventScroll: true });
+          if (document.activeElement === el) break;
+        }
+      }
+    }
+    hadDraftRef.current = open;
+  }, [draft, popout]);
 
   const value = useMemo(
     () => ({
