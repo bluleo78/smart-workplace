@@ -327,8 +327,8 @@ export function InboxList({
    */
   const startUnarchive = (id: number) => {
     unarchive.mutateAsync(id).catch(() => {
-      // 실패하면 행이 남아 복구가 돌지 않는다 — 기억을 지워 나중에 다른 까닭으로 목록이 빌 때 링을 그리지 않게(WP-2878).
-      keyboardUnarchiveFrom.current = null;
+      // 실패하면 행이 남아 복구가 돌지 않는다 — 그 id 만 잊어 나중에 다른 까닭으로 목록이 빌 때 링을 그리지 않게(WP-2878).
+      unarchiveByKeyboard.current.delete(id);
     });
   };
   const markRead = useMarkNotificationRead();
@@ -348,21 +348,24 @@ export function InboxList({
    * 옮긴다(WP-1848). 여기서 패널로 먼저 옮기면, 탭이 InboxList 밖(모바일 머리)에 있어 그 효과가 나중에 돌 때 body 가 아니라서
    * 탭으로 가지 못한다. 보기 전환으로 생긴 포커스 잃음은 탭이, 같은 보기 안에서 행이 빠진 것은 이 훅이 맡는다.
    */
-  // 키보드로 받아들인 「되돌리기」 클릭 때의 목록(마우스·실패면 null, WP-2878) — 복구 도착지(목록 영역)에 초점 링을 그릴지 정한다.
-  // 행이 빠진 커밋의 직전 목록(committedItems)이 이 목록과 같을 때만, 곧 그 클릭 뒤 첫 목록 변화일 때만 그 되돌리기의 결과로 본다 —
-  // 앞 행이 빠져 행으로 복구된 뒤나 실패한 뒤, 다른 까닭(다시 받기·다른 탭)으로 목록이 빌 때 링을 그리지 않게.
-  const keyboardUnarchiveFrom = useRef<NotificationResponse[] | null>(null);
+  // 받아들인 「되돌리기」 클릭의 알림 id → 키보드였는가(WP-2878, 리뷰 후속 #2832) — 복구 도착지(목록 영역)에 초점 링을 그릴지 정한다.
+  // 클릭 순서대로 두고(다시 누르면 맨 뒤로), 이번에 빠진 행 가운데 마지막으로 누른 것이 키보드였을 때만 링을 단다 —
+  // 여러 행을 잇달아 되돌려 그사이 목록이 바뀌어도 맞고, 키보드 뒤 마우스로 누른 행이 함께 빠지면 마우스를 따른다.
+  // 앞 행이 빠져 행으로 복구된 뒤·실패한 뒤 다른 까닭(다시 받기·다른 탭)으로 목록이 빌 때는 그 id 가 이미 빠져 링을 그리지 않는다.
+  // id 는 실패하면 빼고, 그 행이 목록에서 사라진 커밋이 끝나면(아래 효과) 빼며, 보기가 바뀌면 모두 잊는다.
+  const unarchiveByKeyboard = useRef(new Map<number, boolean>());
   // 직전 커밋의 목록 — 아래 효과가 복구 훅의 효과 뒤(선언 순서)에 갱신하므로 복구 때는 행이 빠지기 전 목록이다.
   const committedItems = useRef(items);
   const rescueFallback = useCallback(() => {
     if (committedView.current !== view || !scrollEl) return null;
-    // 키보드로 되돌렸으면 영역에 초점과 링 표지를 먼저 둔다(WP-2878). 훅의 focus() 는 이미 초점이라 아무 일 없다.
+    // 키보드로 되돌린 행이 방금 빠졌으면 영역에 초점과 링 표지를 먼저 둔다(WP-2878). 훅의 focus() 는 이미 초점이라 아무 일 없다.
     // 마우스는 링 없이 훅이 그대로 초점만 옮긴다. Firefox·WebKit 은 프로그램 focus() 를 :focus-visible 로 치지 않을 수 있어 표지로 확실히 그린다.
-    if (keyboardUnarchiveFrom.current !== null && keyboardUnarchiveFrom.current === committedItems.current) {
-      focusInboxArea(scrollEl, { ring: true });
-    }
+    const kept = new Set(items.map((n) => n.id));
+    const removed = new Set(committedItems.current.filter((n) => !kept.has(n.id)).map((n) => n.id));
+    const lastClick = [...unarchiveByKeyboard.current].filter(([id]) => removed.has(id)).at(-1);
+    if (lastClick?.[1]) focusInboxArea(scrollEl, { ring: true });
     return scrollEl;
-  }, [view, scrollEl]);
+  }, [view, scrollEl, items]);
   // 되돌리기로 행이 빠지면 포커스를 같은 자리 행(마지막이었으면 앞 행), 남은 행이 없으면 목록 영역으로 옮긴다(WP-1845).
   // 채팅·코멘트 목록과 같은 공용 훅(WP-832)을 쓴다. 목록 요소는 <ul> 이 아니라 스크롤 영역이다 — 마지막 행이 빠지면 <ul> 자체가
   // 빈 상태로 바뀌어 사라지므로, 거기 달면 훅이 목록을 잃어 fallback 까지 가지 못한다.
@@ -370,9 +373,14 @@ export function InboxList({
   // 복구 훅의 효과가 이번 커밋의 보기 비교를 마친 뒤 갱신한다(같은 컴포넌트의 효과는 선언 순서대로 돈다).
   useEffect(() => {
     committedView.current = view;
+    // 다른 보기의 목록에는 되돌린 알림이 다시 나타날 수 있다 — 그 보기에서 빠질 때 링을 그리지 않게 기록을 잊는다(WP-2878).
+    unarchiveByKeyboard.current.clear();
   }, [view]);
   useEffect(() => {
     committedItems.current = items;
+    // 목록에서 사라진 행의 키보드 기록을 지운다 — 복구 훅의 효과(위 선언) 뒤라 이번 복구는 그 기록을 읽었다.
+    const kept = new Set(items.map((n) => n.id));
+    for (const id of unarchiveByKeyboard.current.keys()) if (!kept.has(id)) unarchiveByKeyboard.current.delete(id);
   }, [items]);
   // 스크롤 영역 하나에 두 ref 를 단다 — footer root(state)와 복구 훅의 목록. 참조가 안정적이어야 렌더마다 null→요소로 다시 불리지 않는다.
   const scrollAreaRef = useCallback(
@@ -692,8 +700,9 @@ export function InboxList({
                         e.stopPropagation();
                         // 처리 중인 그 줄은 클릭을 무시한다(aria-disabled). 행이 빠진 뒤 포커스는 목록의 포커스 복구 훅이 옮긴다.
                         if (isUnarchiving(n.id)) return;
-                        // 받아들인 클릭이 키보드면 그때 목록을 기억한다(WP-2878) — 마지막 행이 빠져 영역으로 초점이 갈 때 링 여부를 정한다. 마우스면 null 로 덮는다.
-                        keyboardUnarchiveFrom.current = isKeyboardClick(e) ? items : null;
+                        // 받아들인 클릭이 키보드였는지 그 id 로 기억한다(WP-2878) — 그 행이 빠져 영역으로 초점이 갈 때 링 여부를 정한다.
+                        unarchiveByKeyboard.current.delete(n.id);
+                        unarchiveByKeyboard.current.set(n.id, isKeyboardClick(e));
                         startUnarchive(n.id);
                       }}
                       // 처리 중인 그 줄만 막는다 — 전체를 막으면 한 줄 되돌리는 동안 다른 줄 클릭이 소리 없이 무시된다.
