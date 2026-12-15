@@ -17,6 +17,13 @@ type RowProps = {
   project: ProjectResponse
   fav: boolean
   onToggleFav: (key: string) => void
+  // 창 렌더링 목록(WP-2881)에서 DOM 에 일부 행만 있어도 스크린리더가 전체 개수·위치를 알도록 행 루트에 붙인다.
+  // 둘 다 안 주면(창 렌더링 안 하는 일반 목록) undefined 라 React 가 속성을 붙이지 않는다.
+  setSize?: number
+  posInSet?: number
+  /** 창 렌더링 목록의 행인지(WP-2881) — 그렇다면 화면 밖 렌더 건너뛰기(content-visibility)를 끈다. 창 렌더링이 이미 화면 근처 행만 그리고,
+   *  건너뛴 덧그림 행은 실제 높이 대신 자리 높이를 내 창 렌더링의 높이 재기를 흐린다. */
+  windowed?: boolean
 }
 
 // 데스크톱·모바일 행이 공유하는 파생값 — 배지 색·완료율(바 너비와 라벨이 같은 값)·개인 여부.
@@ -45,7 +52,7 @@ export const ProjectListRow = memo(function ProjectListRow(props: RowProps) {
   const isMobile = useIsMobile()
   if (isMobile) return <ProjectListRowMobile {...props} />
 
-  const { project: p, fav, onToggleFav } = props
+  const { project: p, fav, onToggleFav, setSize, posInSet, windowed } = props
   const { c, pct, isPersonal } = rowBasics(p)
   // 표시한 아바타 수를 넘는 잔여 멤버 수 — 음수 방지(방어적).
   const extra = Math.max(0, p.memberCount - p.memberNames.length)
@@ -53,13 +60,19 @@ export const ProjectListRow = memo(function ProjectListRow(props: RowProps) {
   // 넷째 칸 140px = 아바타 최대 72px(3개 + 「+N」) + gap 8px + 시각 56px(w-14) + 여유 4px(WP-2458).
   // 아바타 수·크기나 시각 폭을 늘리면 이 칸도 함께 늘린다 — 넘치면 justify-end 라 아바타가 왼쪽 진행률 칸으로 밀린다.
   // 화면 밖 행은 스타일·레이아웃 계산을 건너뛴다(WP-2533) — 모달을 열 때 문서 전체를 다시 계산하는 비용을 줄인다.
-  // 61px 는 건너뛴 행의 자리 높이(1024~1440px 실측). 이 행은 lg(64rem) 이상에서만 그려진다 — useIsMobile 이 같은 `(width < 64rem)` 에서
-  // 모바일 행으로 바꾸므로 아래 max-lg: 두 줄 배치는 실제로 나오지 않아 높이를 따로 두지 않는다(WP-2533 리뷰).
+  // 건너뛴 행의 자리 높이는 61px(1024~1440px 실측)이어야 한다. contain-intrinsic-size 는 내용 상자 크기라 py-3(24px)·border-b(1px)가 더해지므로
+  // 36px 로 준다 — 61px 로 주면 건너뛴 행이 86px 로 놓여, 창 렌더링(WP-2881)이 새로 그린 행이 화면에 들어오며 61px 로 줄 때 보던 행이 밀렸다.
+  // 이 행은 lg(64rem) 이상에서만 그려진다 — useIsMobile 이 같은 `(width < 64rem)` 에서 모바일 행으로 바꾸므로 아래 max-lg: 두 줄 배치는 실제로 나오지 않아 높이를 따로 두지 않는다(WP-2533 리뷰).
   return (
     <div
       role="listitem"
+      aria-setsize={setSize}
+      aria-posinset={posInSet}
       data-testid={`project-row-${p.key}`}
-      className="grid grid-cols-[1.6fr_88px_150px_140px_40px] items-center gap-3 border-b px-4 py-3 [contain-intrinsic-size:auto_61px] [content-visibility:auto] hover:bg-accent/40 max-lg:grid-cols-[1fr_auto]"
+      className={cn(
+        'grid grid-cols-[1.6fr_88px_150px_140px_40px] items-center gap-3 border-b px-4 py-3 hover:bg-accent/40 max-lg:grid-cols-[1fr_auto]',
+        !windowed && '[contain-intrinsic-size:auto_36px] [content-visibility:auto]',
+      )}
     >
       {/* 프로젝트명 영역 — Link 로 감싸 행 클릭 시 상세 이동 */}
       <Link to={`/projects/${p.key}`} className="flex min-w-0 items-center gap-3">
@@ -153,7 +166,7 @@ export const ProjectListRow = memo(function ProjectListRow(props: RowProps) {
 
 // 모바일(WP-197) — 64px 한 줄 행. 데스크톱 5열 그리드는 좁은 폭에서 진행 라벨·아바타가 잘려 정보가 사라졌다.
 // 별 버튼은 <a> 안에 둘 수 없어 Link 의 형제로 두고, Link 가 나머지 폭 전체를 덮어 행 어디를 눌러도 상세로 간다.
-function ProjectListRowMobile({ project: p, fav, onToggleFav }: RowProps) {
+function ProjectListRowMobile({ project: p, fav, onToggleFav, setSize, posInSet }: RowProps) {
   const { c, pct, isPersonal } = rowBasics(p)
   // 보조줄 진행 정보 — OPEN 은 유형이 우선(이슈 0건이어도 「접수함」), 그 외 0건은 「이슈 없음」.
   const meta =
@@ -175,6 +188,8 @@ function ProjectListRowMobile({ project: p, fav, onToggleFav }: RowProps) {
   return (
     <div
       role="listitem"
+      aria-setsize={setSize}
+      aria-posinset={posInSet}
       data-testid={`project-row-${p.key}`}
       className="flex h-16 items-center border-b pl-4 pr-1 [contain-intrinsic-size:auto_64px] [content-visibility:auto]"
     >
