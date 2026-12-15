@@ -39,7 +39,7 @@ export function AddFilterButton({
   const menuFacets = facets.filter((f) => !f.menuHidden);
   // 단계 전환 때 초점을 뒤로 단추/고른 항목 단추로 옮긴다(WP-2883).
   // 훅에는 실제로 보이는 단계의 키를 준다 — 고른 항목이 목록에서 사라져(프로젝트 전환·비동기 로드) 값 단계가 닫히는 순간도 전환으로 보게(리뷰 지적).
-  const { backRef, containerRef, triggerRef } = usePopoverStepFocus(active?.key ?? null, open);
+  const { backRef, containerRef, triggerRef, itemRef } = usePopoverStepFocus(active?.key ?? null, open);
 
   // 팝오버를 닫을 때 항상 facet 목록 단계로 초기화.
   function handleOpenChange(next: boolean) {
@@ -75,6 +75,8 @@ export function AddFilterButton({
                 <button
                   key={f.key}
                   type="button"
+                  // WP-2889 와 같은 제거 감지 — 초점 항목이 facets 변경으로 빠지면 남은 항목으로 초점을 옮긴다.
+                  ref={itemRef}
                   className={cn('flex w-full items-center gap-2 rounded p-1.5 text-left text-sm hover:bg-accent', FILTER_FOCUS_RING)}
                   data-testid={`add-filter-facet-${f.key}`}
                   data-facet-key={f.key}

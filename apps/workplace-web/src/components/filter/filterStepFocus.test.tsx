@@ -347,4 +347,17 @@ describe('필터 팝오버 단계 전환 초점', () => {
     await user.keyboard('{Escape}')
     await waitFor(() => expect(document.activeElement).toBe(screen.getByTestId('quick-filter-more')))
   })
+
+  it('AddFilterButton — 초점을 둔 항목이 목록에서 빠지면 남은 항목으로 초점이 간다 (WP-2891)', async () => {
+    const user = userEvent.setup()
+    const onToggle = vi.fn()
+    const { rerender } = renderWithProviders(<AddFilterButton facets={facets} value={{}} onToggle={onToggle} />)
+    await user.click(screen.getByTestId('add-filter-trigger'))
+    const item = await screen.findByTestId('add-filter-facet-status')
+    item.focus()
+    // 프로젝트 전환·늦은 적재처럼 facets 가 바뀌어 초점 항목이 목록에서 빠진다.
+    rerender(<AddFilterButton facets={[facets[1]]} value={{}} onToggle={onToggle} />)
+    await waitFor(() => expect(screen.queryByTestId('add-filter-facet-status')).not.toBeInTheDocument())
+    expect(document.activeElement).toBe(screen.getByTestId('add-filter-facet-assignee'))
+  })
 })
