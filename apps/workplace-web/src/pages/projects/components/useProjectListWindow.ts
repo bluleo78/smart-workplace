@@ -47,10 +47,13 @@ type Options = {
 }
 
 type Result = {
-  /** 창 렌더링 중이면 그릴 조각(행·spacer), 아니면 null(전부 그린다 — 작은 목록·레이아웃 전). */
+  /** 창 렌더링이 켜졌으면 그릴 조각(행·spacer — 범위 전에는 전부), 아니면 null(작은 목록 — 감싸개 없이 전부 그린다). */
   segments: RowWindowSegment[] | null
   /** 창 렌더링이 켜졌는지(행 수 기준) — 초점 추적 핸들러를 달지 정한다. */
   windowEnabled: boolean
+  /** 그리는 범위가 계산됐는지 — 범위 전 첫 렌더는 조각이 있어도 전부 그리므로, 행의 렌더 건너뛰기(content-visibility)를 끄거나
+   *  aria-setsize·posinset 을 붙이는 것은 이것으로 정한다(WP-2881 리뷰 — 범위 전에 끄면 큰 목록 전체가 건너뛰기 없이 그려진다). */
+  ranged: boolean
   /** spacer 높이 계산용 누적 오프셋(항목 영역 기준). */
   offsets: readonly number[]
   onFocusCapture: (e: FocusEvent<HTMLElement>) => void
@@ -109,7 +112,8 @@ export function useProjectListWindow({ items, rowCount, scrollEl, listEl, headRe
       const head = headRef.current
       // 정렬 머리 줄 아랫면의 스크롤 내용 좌표 — 화면 좌표 차이에 지금 scrollTop 을 더해 스크롤 위치와 무관하게 만든다.
       const top = head ? head.getBoundingClientRect().bottom - scrollEl.getBoundingClientRect().top + scrollEl.scrollTop : 0
-      if (row > 0) setMeasuredRow({ mobile: isMobile, h: row })
+      // 같은 값이면 이전 객체를 그대로 돌려줘 다시 그리지 않는다 — 범위가 바뀔 때마다 다시 재므로 새 객체면 매번 1~2번 더 렌더된다(WP-2881 리뷰 후속).
+      if (row > 0) setMeasuredRow((prev) => (prev && prev.mobile === isMobile && prev.h === row ? prev : { mobile: isMobile, h: row }))
       if (header > 0) setHeaderH(header)
       setHeadOffset(Math.max(0, Math.round(top)))
       setHeightsMeasured(true)
@@ -137,14 +141,14 @@ export function useProjectListWindow({ items, rowCount, scrollEl, listEl, headRe
 
   // 창 렌더링 중에는 spacer 높이가 바뀌어도 브라우저가 스크롤 위치를 보정하지 않게 한다(overflow-anchor) — 보정은 useScrollAnchor 가 맡고,
   // 브라우저 보정이 겹치면 scroll 이 되먹임돼 범위가 흔들린다. 스크롤 요소는 Page.Body 소유라 style prop 대신 붙어 있는 동안만 직접 걸고 푼다.
-  const windowing = range !== null
+  const ranged = range !== null
   useLayoutEffect(() => {
-    if (!windowing || !scrollEl) return
+    if (!ranged || !scrollEl) return
     scrollEl.style.setProperty('overflow-anchor', 'none')
     return () => {
       scrollEl.style.removeProperty('overflow-anchor')
     }
-  }, [windowing, scrollEl])
+  }, [ranged, scrollEl])
 
   // 초점이 있는 항목의 키 — 창 밖으로 나가 DOM 에서 사라지면 키보드 초점이 body 로 떨어지므로 늘 그린다.
   // 창 렌더링이 켜지거나 꺼지면 비운다 — 꺼진 동안은 초점 핸들러가 떨어져(작은 목록) 뒤이은 blur 를 못 보므로, 다시 켜졌을 때
@@ -167,12 +171,15 @@ export function useProjectListWindow({ items, rowCount, scrollEl, listEl, headRe
     setFocusedKey(null)
   }, [setFocusedKey])
 
-  // 창 렌더링 조각 — 범위가 있을 때만 만든다. 초점 항목은 범위 밖이어도 고정해 그린다(키로 지금 인덱스를 다시 찾는다).
+  // 창 렌더링 조각 — 초점 항목은 범위 밖이어도 고정해 그린다(키로 지금 인덱스를 다시 찾는다).
+  // 범위가 아직 없는 첫 렌더(레이아웃 전)도 창이 켜졌으면 전부를 같은 조각으로 낸다 — null 로 내 호출 측이 감싸개 없는 마크업으로 그리면,
+  // 범위가 생기는 순간 감싸개가 달라져 React 가 모든 행을 떼고 다시 붙인다(WP-2881 리뷰 후속). 같은 감싸개·키면 범위 밖 행만 빠진다.
   const segments = useMemo(() => {
-    if (!range) return null
+    if (!windowEnabled) return null
+    if (!range) return windowedSegments(items.length, { start: 0, end: items.length }, new Set<number>())
     const pinnedIndex = focusedKey == null ? -1 : keys.indexOf(focusedKey)
     return windowedSegments(items.length, range, pinnedIndex >= 0 ? new Set([pinnedIndex]) : new Set<number>())
-  }, [range, focusedKey, keys, items.length])
+  }, [windowEnabled, range, focusedKey, keys, items.length])
 
-  return { segments, offsets, windowEnabled, onFocusCapture, onBlurCapture }
+  return { segments, offsets, windowEnabled, ranged, onFocusCapture, onBlurCapture }
 }

@@ -127,7 +127,7 @@ export default function ProjectListPage() {
   const [scrollEl, setScrollEl] = useState<HTMLDivElement | null>(null)
   const [listEl, setListEl] = useState<HTMLDivElement | null>(null)
   const headRef = useRef<HTMLDivElement>(null)
-  const { segments, offsets, windowEnabled, onFocusCapture, onBlurCapture } = useProjectListWindow({
+  const { segments, offsets, windowEnabled, ranged, onFocusCapture, onBlurCapture } = useProjectListWindow({
     items,
     rowCount,
     scrollEl,
@@ -137,16 +137,17 @@ export default function ProjectListPage() {
     resetKey: listSort,
   })
 
-  /** 항목 하나 — 머리글 또는 행. 창 렌더링 중이면 행에 전체 행 수·순번(aria-setsize·posinset)을 붙여 일부만 그려도 위치를 알린다. */
+  /** 항목 하나 — 머리글 또는 행. 범위가 생겨 일부만 그리면 행에 전체 행 수·순번(aria-setsize·posinset)을 붙여 위치를 알리고
+   *  렌더 건너뛰기(content-visibility)를 끈다. 범위 전 첫 렌더는 전부 그리므로 건너뛰기를 켠 채 둬 화면 밖 행의 레이아웃을 미룬다(WP-2881 리뷰). */
   const renderItem = (item: ProjectListItem) =>
     item.kind === 'row' ? (
       <ProjectListRow
         project={item.project}
         fav={item.fav}
         onToggleFav={toggle}
-        setSize={segments ? rowCount : undefined}
-        posInSet={segments ? item.pos : undefined}
-        windowed={segments !== null}
+        setSize={ranged ? rowCount : undefined}
+        posInSet={ranged ? item.pos : undefined}
+        windowed={ranged}
       />
     ) : (
       <ProjectGroupHeader kind={item.kind === 'favHeader' ? 'fav' : 'all'} />
@@ -213,7 +214,7 @@ export default function ProjectListPage() {
                     </div>
                   ),
                 )
-              : // 작은 목록(≤100)·레이아웃 전 — 전부 그린다(감싸개 없이 기존 마크업 그대로).
+              : // 작은 목록(≤100) — 전부 그린다(감싸개 없이 기존 마크업 그대로).
                 items.map((item) => <Fragment key={projectListItemKey(item)}>{renderItem(item)}</Fragment>)}
           </div>
         )}
