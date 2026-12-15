@@ -59,6 +59,7 @@ import { folderRangeDays } from '@/lib/mailFolders'
 import { markSeenInKept, mergeKeptRows, withOpenRow } from '@/lib/mailKeepRows'
 import { serverOlderFolder } from '@/lib/mailListPages'
 import { formatReceivedAt } from '@/lib/mailListTime'
+import { pickMarkAllCloseFocus } from '@/lib/mailMarkAllFocus'
 import { type MailMoveActions, mailMoveAvailability, mailMoveRowPatch, mailMoveTargets, mailMoveToastMessage, mailRowMoveScope, toggleReadLabel, withMovePatch } from '@/lib/mailMoveActions'
 import { scheduleMailMove, useMailMoveHidden, useMailMovePatches } from '@/lib/mailMoveQueue'
 import { isNeedsReply } from '@/lib/mailNeedsReply'
@@ -1663,6 +1664,8 @@ function MailInbox() {
   } | null>(null)
   // 보기/계정이 바뀌면(뒤로 가기 등) 열린 다이얼로그를 렌더 중에 비운다.
   if (markAllPending && markAllPending.key !== markAllKey) setMarkAllPending(null)
+  // WP-2872: 「읽음으로 표시」로 닫혔는지 — 닫힘 초점 복귀에서 곧 disabled 될 트리거를 건너뛰는 데 쓴다.
+  const markAllConfirmedRef = useRef(false)
   // 비동기 응답 시점의 현재 키 — 늦게 도착한 옛 보기 응답이 새 보기 다이얼로그를 덮거나 토스트를 띄우지 않게 버린다.
   const markAllKeyRef = useRef(markAllKey)
   useEffect(() => {
@@ -1683,6 +1686,8 @@ function MailInbox() {
         toast('안 읽은 메일이 없어요')
         return
       }
+      // 앞선 확인의 닫힘 복귀가 돌지 않아 남은 표지가 이번 취소·Esc 의 트리거 복귀를 막지 않게 열 때마다 지운다(WP-2872).
+      markAllConfirmedRef.current = false
       setMarkAllPending({ ...captured, count: r.count, asOf: r.asOf })
     } catch (e) {
       if (markAllKeyRef.current !== captured.key) return
@@ -2611,7 +2616,8 @@ function MailInbox() {
                     onClear={clearSelectionKeepFocus}
                   />
                 )}
-                <div ref={setListScroll} data-testid="mail-list-scroll" tabIndex={-1} className="flex-1 overflow-y-auto outline-none" {...longPress}>
+                {/* WP-2872 모두 읽음 확인 뒤 초점이 이 영역으로 오면(토글 없는 보기) 키보드 사용자에게 초점 링을 그린다. */}
+                <div ref={setListScroll} data-testid="mail-list-scroll" tabIndex={-1} className="flex-1 overflow-y-auto outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/40" {...longPress}>
                   {messages.map((m) => (
                     <MessageRow
                       key={m.id}
@@ -2721,12 +2727,24 @@ function MailInbox() {
         scopeLabel={markAllPending?.label ?? ''}
         mobile={isMobile}
         onCancel={() => setMarkAllPending(null)}
+        // WP-2872: 확인 직후엔 markAll.isPending·건수 0 으로 트리거가 disabled 라 Radix 복귀가 BODY 로 떨어진다.
+        // 닫힐 때 한 번, 살아 있는 대상(트리거 → 안 읽은 메일만 → 목록 영역)으로 초점을 옮긴다. 대상이 없으면 기본에 맡긴다.
+        onCloseAutoFocus={(e) => {
+          // 확인으로 닫힌 경우 트리거는 닫히는 순간엔 켜져 있어도 곧 disabled 가 되므로 건너뛴다.
+          const confirmed = markAllConfirmedRef.current
+          markAllConfirmedRef.current = false
+          const target = pickMarkAllCloseFocus(document, confirmed)
+          if (!target) return
+          e.preventDefault()
+          target.focus()
+        }}
         onConfirm={() => {
           // Radix 가 닫으며 onCancel 도 부르므로 pending 을 먼저 캡처한다.
           const p = markAllPending
           setMarkAllPending(null)
           // 누른 시점의 범위·asOf 만 쓴다(키가 같을 때만 열려 있으므로 계정도 같다).
           if (!p) return
+          markAllConfirmedRef.current = true
           const keptKeyAtRun = keepKey
           markAll.mutate(
             { ...p.scope, asOf: p.asOf },
