@@ -208,7 +208,7 @@ export function FolderPickerModal({
     const name = draft.name.trim()
     // 빈 이름은 요청하지 않고 DrivePage 새 폴더 대화상자와 같은 문구로 알린다.
     if (!name) {
-      setDraft({ ...draft, error: '폴더 이름을 입력해주세요.' })
+      setDraft({ ...draft, error: '폴더 이름을 입력해 주세요.' })
       return
     }
     setNewBusy(true)

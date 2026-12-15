@@ -407,7 +407,7 @@ describe('FolderPickerModal 새 폴더', () => {
   it('공백 이름은 요청하지 않고 안내 문구를 보이며 입력 줄을 유지한다', async () => {
     renderMove()
     await userEvent.type(await open(), '   {Enter}')
-    expect(await screen.findByTestId('folder-picker-new-error')).toHaveTextContent('폴더 이름을 입력해주세요.')
+    expect(await screen.findByTestId('folder-picker-new-error')).toHaveTextContent('폴더 이름을 입력해 주세요.')
     expect(posts).toHaveLength(0)
     expect(screen.getByTestId('folder-picker-new-input')).toBeInTheDocument()
   })

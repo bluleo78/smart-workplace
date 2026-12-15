@@ -238,7 +238,7 @@ describe('폴더 만들기·이름 변경', () => {
     await user.click(screen.getByRole('button', { name: '새 폴더' }))
     expect(await screen.findByTestId('folder-name-confirm')).toHaveTextContent('만들기')
     await user.click(screen.getByTestId('folder-name-confirm'))
-    expect(await screen.findByTestId('folder-name-error')).toHaveTextContent('폴더 이름을 입력해주세요')
+    expect(await screen.findByTestId('folder-name-error')).toHaveTextContent('폴더 이름을 입력해 주세요.')
     expect(screen.getByTestId('folder-name-input')).toBeInTheDocument()
     expect(posts).toHaveLength(0)
 
