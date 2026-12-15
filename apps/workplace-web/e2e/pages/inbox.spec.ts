@@ -126,3 +126,42 @@ test('이슈 챗 AI 질문·멘션 알림을 렌더하고, 클릭하면 이슈 �
   await expect(page.getByTestId('issue-chat-drawer')).toBeVisible()
 })
 
+
+// WP-2876 — 키보드로 「모두 읽음」을 눌러 초점이 목록 영역으로 복구되면 초점 링이 실제로 그려진다.
+// 실제 브라우저의 키보드 초점과 계산된 outline 이 필요해 jsdom 으로는 못 본다(outline-none 이 링을 지우던 결함의 회귀 방지).
+test('키보드로 모두 읽음을 누르면 복구된 목록 영역에 초점 링이 그려지고 Tab 으로 벗어나면 사라진다 (WP-2876)', { tag: ['@input'] }, async ({
+  authenticatedPage: page,
+}) => {
+  await page.setViewportSize({ width: 1440, height: 900 })
+  let unread = 1
+  await page.route('**/api/v1/notifications/unread-count', (route) => route.fulfill({ json: { count: unread } }))
+  await page.route('**/api/v1/notifications/read-all', (route) => {
+    unread = 0
+    return route.fulfill({ json: { changed: 1 } })
+  })
+  await mockApi(page, 'GET', '/api/v1/notifications', [notif({ id: 1 })])
+  await page.goto('/')
+  await page.getByTestId('inbox-trigger').click()
+  await expect(page.getByTestId('inbox-item').first()).toBeVisible()
+
+  // Tab 으로 「모두 읽음」에 도달한다(실제 키보드 초점 = :focus-visible).
+  const markAll = page.getByTestId('inbox-mark-all')
+  for (let i = 0; i < 30; i++) {
+    if (await markAll.evaluate((el) => el === document.activeElement)) break
+    await page.keyboard.press('Tab')
+  }
+  await expect(markAll).toBeFocused()
+  await page.keyboard.press('Enter')
+
+  const area = page.getByTestId('inbox-scroll-area')
+  await expect(area).toBeFocused()
+  await expect(area).toHaveAttribute('data-focus-ring', '')
+  const outline = await area.evaluate((el) => {
+    const cs = getComputedStyle(el)
+    return { style: cs.outlineStyle, width: cs.outlineWidth }
+  })
+  expect(outline).toEqual({ style: 'solid', width: '2px' })
+
+  await page.keyboard.press('Tab')
+  await expect(area).not.toHaveAttribute('data-focus-ring')
+})

@@ -26,6 +26,14 @@ export function isKeyboardFocused(el: Element | null): boolean {
 }
 
 /**
+ * 그 click 이 키보드로 눌린 것인지(WP-2876). detail 0 은 Enter·Space 가 낸 click 이고,
+ * 마우스로 초점을 준 뒤 키로 누르면 :focus-visible 이 아닌 브라우저(Safari·Firefox)가 있어 둘 다 본다.
+ */
+export function isKeyboardClick(e: { detail: number; currentTarget: Element | null }): boolean {
+  return e.detail === 0 || isKeyboardFocused(e.currentTarget);
+}
+
+/**
  * active 가 true → false 로 바뀐 직후, 포커스가 body 로 빠져 있으면 target 으로 돌린다.
  * 예: 편집 중(true) → 저장·취소(false) 뒤 「편집」 버튼으로. target 은 그 시점에 그려져 있어야 한다(효과는 커밋 뒤에 돈다).
  * target 이 곧바로 disabled 가 되면 브라우저가 포커스를 다시 빼므로, 저장 중 잠그는 버튼은 aria-disabled 로 잠근다.

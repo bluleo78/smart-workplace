@@ -3,7 +3,7 @@
 import { act, screen, waitFor } from '@testing-library/react'
 import { http, type HttpHandler,HttpResponse } from 'msw'
 import { useState } from 'react'
-import { describe, expect, test } from 'vitest'
+import { afterEach, describe, expect, test, vi } from 'vitest'
 
 import { InboxList, type InboxView } from '@/components/layout/InboxList'
 import { renderScreen } from '@/test/renderScreen'
@@ -215,6 +215,69 @@ function renderArchiveInbox(
     ],
   })
 }
+
+describe('알림 창 목록 영역 초점 링 (WP-2876)', () => {
+  afterEach(() => {
+    vi.restoreAllMocks()
+  })
+
+  /** button.matches 를 spy — jsdom 은 :focus-visible 을 구분하지 못해 키보드/마우스를 흉내 낸다. */
+  function spyFocusVisible(button: HTMLElement, visible: boolean) {
+    const original = Element.prototype.matches
+    vi.spyOn(button, 'matches').mockImplementation((s: string) =>
+      s === ':focus-visible' ? visible : original.call(button, s),
+    )
+  }
+
+  test('키보드로 누른 모두 읽음 뒤 목록 영역에 초점 링 표지가 달린다', async () => {
+    const { user } = renderInbox()
+    await screen.findAllByTestId('inbox-item')
+    const button = screen.getByTestId('inbox-mark-all')
+    button.focus()
+    spyFocusVisible(button, true)
+    await user.click(button)
+    const area = screen.getByTestId('inbox-scroll-area')
+    await waitFor(() => expect(document.activeElement).toBe(area))
+    expect(area).toHaveAttribute('data-focus-ring')
+  })
+
+  test('마우스로 누르면 표지를 달지 않는다', async () => {
+    const { user } = renderInbox()
+    await screen.findAllByTestId('inbox-item')
+    const button = screen.getByTestId('inbox-mark-all')
+    button.focus()
+    spyFocusVisible(button, false)
+    await user.click(button)
+    const area = screen.getByTestId('inbox-scroll-area')
+    await waitFor(() => expect(document.activeElement).toBe(area))
+    expect(area).not.toHaveAttribute('data-focus-ring')
+  })
+
+  // 마우스로 초점을 준 뒤 Enter 로 누르면 :focus-visible 이 아닌 브라우저가 있다 — 키보드 click(detail 0)도 키보드로 본다.
+  test(':focus-visible 이 아니어도 Enter 로 누르면 표지가 달린다', async () => {
+    const { user } = renderInbox()
+    await screen.findAllByTestId('inbox-item')
+    const button = screen.getByTestId('inbox-mark-all')
+    button.focus()
+    spyFocusVisible(button, false)
+    await user.keyboard('{Enter}')
+    const area = screen.getByTestId('inbox-scroll-area')
+    await waitFor(() => expect(document.activeElement).toBe(area))
+    expect(area).toHaveAttribute('data-focus-ring')
+  })
+
+  test('목록 영역은 링 클래스를 늘 갖는다', async () => {
+    renderInbox()
+    await screen.findAllByTestId('inbox-item')
+    const area = screen.getByTestId('inbox-scroll-area')
+    expect(area.className).toContain('data-[focus-ring]:outline-2')
+    expect(area.className).toContain('focus-visible:outline-2')
+    // Tailwind 4 의 outline-none/outline-hidden 은 --tw-outline-style 을 none 으로 덮어 링 규칙이 있어도 그려지지 않는다(실브라우저에서 확인).
+    const tokens = area.className.split(/\s+/)
+    expect(tokens).not.toContain('outline-none')
+    expect(tokens).not.toContain('outline-hidden')
+  })
+})
 
 describe('알림 창 읽은 알림 보관 포커스 (WP-2784)', () => {
   test('보관 뒤 버튼이 비활성이 되면 포커스가 목록 영역으로 간다', async () => {
