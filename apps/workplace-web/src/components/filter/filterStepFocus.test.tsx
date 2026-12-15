@@ -1,0 +1,157 @@
+// 필터 팝오버 단계 전환 때 초점이 팝오버 안에 머문다(WP-2883).
+// 배경: 항목을 고르거나 뒤로 가면 눌린 단추가 사라져 초점이 BODY 로 떨어졌다. 키보드·마우스 모두 같은 결과여야 한다.
+import { screen } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { useState } from 'react'
+import { describe, expect, it, vi } from 'vitest'
+
+import { renderWithProviders } from '@/test/renderWithProviders'
+
+import { AddFilterButton } from './AddFilterButton'
+import { QuickFilterBar } from './QuickFilterBar'
+import type { FacetDef } from './types'
+
+const facets: FacetDef[] = [
+  { key: 'status', label: '상태', options: [{ value: 'open', label: '열림' }, { value: 'done', label: '완료' }] },
+  { key: 'assignee', label: '담당자', options: [{ value: 1, label: '김' }, { value: 2, label: '이' }] },
+]
+
+/** 값을 실제로 반영하는 더 보기 줄 — 값을 건 항목이 칩으로 나가 「더 보기」 목록에서 빠지는 것까지 본다. */
+function StatefulBar({ facets: list, storageKey }: { facets: FacetDef[]; storageKey?: string }) {
+  const [v, setV] = useState<Record<string, (string | number)[]>>({})
+  return <QuickFilterBar facets={list} value={v} onChange={setV} defaultChips={['status']} storageKey={storageKey} />
+}
+
+describe('필터 팝오버 단계 전환 초점', () => {
+  it('AddFilterButton — 항목을 고르면 초점이 뒤로 단추로 간다', async () => {
+    const user = userEvent.setup()
+    renderWithProviders(<AddFilterButton facets={facets} value={{}} onToggle={vi.fn()} />)
+    await user.click(screen.getByTestId('add-filter-trigger'))
+    const item = await screen.findByTestId('add-filter-facet-status')
+    item.focus()
+    await user.keyboard('{Enter}')
+    const back = await screen.findByRole('button', { name: /← 상태/ })
+    expect(document.activeElement).toBe(back)
+    expect(document.activeElement).not.toBe(document.body)
+  })
+
+  it('AddFilterButton — 뒤로 단추로 돌아오면 고른 항목 단추로 초점이 간다', async () => {
+    const user = userEvent.setup()
+    renderWithProviders(<AddFilterButton facets={facets} value={{}} onToggle={vi.fn()} />)
+    await user.click(screen.getByTestId('add-filter-trigger'))
+    const item = await screen.findByTestId('add-filter-facet-status')
+    item.focus()
+    await user.keyboard('{Enter}')
+    await screen.findByRole('button', { name: /← 상태/ })
+    await user.keyboard('{Enter}')
+    expect(document.activeElement).toBe(await screen.findByTestId('add-filter-facet-status'))
+  })
+
+  it('AddFilterButton — 마우스로 골라도 같다', async () => {
+    const user = userEvent.setup()
+    renderWithProviders(<AddFilterButton facets={facets} value={{}} onToggle={vi.fn()} />)
+    await user.click(screen.getByTestId('add-filter-trigger'))
+    await user.click(await screen.findByTestId('add-filter-facet-assignee'))
+    expect(document.activeElement).toBe(await screen.findByRole('button', { name: /← 담당자/ }))
+  })
+
+  it('AddFilterButton — Esc 로 닫으면 초점이 트리거로 돌아온다(훅이 가로채지 않는다)', async () => {
+    const user = userEvent.setup()
+    renderWithProviders(<AddFilterButton facets={facets} value={{}} onToggle={vi.fn()} />)
+    await user.click(screen.getByTestId('add-filter-trigger'))
+    await user.click(await screen.findByTestId('add-filter-facet-status'))
+    await screen.findByRole('button', { name: /← 상태/ })
+    await user.keyboard('{Escape}')
+    expect(document.activeElement).toBe(screen.getByTestId('add-filter-trigger'))
+  })
+
+  it('더 보기 — 항목을 고르면 뒤로 단추, 돌아오면 그 항목 단추', async () => {
+    const user = userEvent.setup()
+    renderWithProviders(
+      <QuickFilterBar facets={facets} value={{}} onChange={vi.fn()} defaultChips={['status']} storageKey="t-step" />,
+    )
+    await user.click(screen.getByTestId('quick-filter-more'))
+    const item = await screen.findByTestId('quick-filter-more-facet-assignee')
+    item.focus()
+    await user.keyboard('{Enter}')
+    const back = await screen.findByTestId('quick-filter-back')
+    expect(document.activeElement).toBe(back)
+    await user.keyboard('{Enter}')
+    expect(document.activeElement).toBe(await screen.findByTestId('quick-filter-more-facet-assignee'))
+  })
+
+  it('더 보기 — 값을 걸어 칩으로 나간 항목에서 돌아오면 남은 첫 조작 요소로 초점이 간다(BODY·빈 상자 아님)', async () => {
+    const user = userEvent.setup()
+    renderWithProviders(<StatefulBar facets={facets} storageKey="t-step-fallback" />)
+    await user.click(screen.getByTestId('quick-filter-more'))
+    await user.click(await screen.findByTestId('quick-filter-more-facet-assignee'))
+    await user.click(await screen.findByRole('checkbox', { name: /김/ }))
+    const back = await screen.findByTestId('quick-filter-back')
+    back.focus()
+    await user.keyboard('{Enter}')
+    const active = document.activeElement as HTMLElement
+    expect(active).not.toBe(document.body)
+    // 링이 보이는 진짜 컨트롤이어야 한다 — 감싼 상자(div)에 두면 초점이 어디 있는지 보이지 않는다(리뷰 지적).
+    expect(active.matches('button, input, [role="checkbox"]')).toBe(true)
+    expect(screen.queryByTestId('quick-filter-more-facet-assignee')).not.toBeInTheDocument()
+  })
+
+  it('AddFilterButton — 값 단계가 열린 채 항목 목록이 바뀌어 옛 키가 남은 뒤 다른 항목을 골라도 초점이 뒤로 단추로 간다(키→키)', async () => {
+    const user = userEvent.setup()
+    const onToggle = vi.fn()
+    const { rerender } = renderWithProviders(<AddFilterButton facets={facets} value={{}} onToggle={onToggle} />)
+    await user.click(screen.getByTestId('add-filter-trigger'))
+    await user.click(await screen.findByTestId('add-filter-facet-status'))
+    await screen.findByRole('button', { name: /← 상태/ })
+    // 프로젝트 전환·비동기 로드처럼 항목 목록이 바뀌어 고른 「상태」가 사라진다 — 항목 목록이 다시 보이지만 activeKey 는 옛 키로 남는다.
+    rerender(<AddFilterButton facets={[facets[1]]} value={{}} onToggle={onToggle} />)
+    const item = await screen.findByTestId('add-filter-facet-assignee')
+    // 뒤로 단추가 사라지는 그 순간에도 초점이 항목 목록에 남는다(BODY 아님).
+    expect(document.activeElement).toBe(item)
+    item.focus()
+    await user.keyboard('{Enter}')
+    expect(document.activeElement).toBe(await screen.findByRole('button', { name: /← 담당자/ }))
+  })
+
+  it('AddFilterButton — 돌아왔을 때 고를 조작 요소가 하나도 없으면 팝오버를 연 단추로 초점이 간다(링 없는 상자 아님)', async () => {
+    const user = userEvent.setup()
+    const onToggle = vi.fn()
+    const { rerender } = renderWithProviders(<AddFilterButton facets={facets} value={{}} onToggle={onToggle} />)
+    await user.click(screen.getByTestId('add-filter-trigger'))
+    await user.click(await screen.findByTestId('add-filter-facet-status'))
+    // 모든 항목이 칩 전용(menuHidden)이 되어 돌아갈 항목 목록이 빈다 — 값 단계는 그대로 열려 있다.
+    rerender(<AddFilterButton facets={facets.map((f) => ({ ...f, menuHidden: true }))} value={{}} onToggle={onToggle} />)
+    const back = await screen.findByRole('button', { name: /← 상태/ })
+    back.focus()
+    await user.keyboard('{Enter}')
+    expect(document.activeElement).toBe(screen.getByTestId('add-filter-trigger'))
+  })
+
+  it('더 보기 — 칩으로 나간 항목에서 돌아오면 「칩으로 보이기」 체크박스보다 「다른 필터」의 남은 항목으로 초점이 간다', async () => {
+    const user = userEvent.setup()
+    const three: FacetDef[] = [...facets, { key: 'label', label: '라벨', options: [{ value: 'a', label: '가' }] }]
+    renderWithProviders(<StatefulBar facets={three} storageKey="t-step-other" />)
+    await user.click(screen.getByTestId('quick-filter-more'))
+    await user.click(await screen.findByTestId('quick-filter-more-facet-assignee'))
+    await user.click(await screen.findByRole('checkbox', { name: /김/ }))
+    const back = await screen.findByTestId('quick-filter-back')
+    back.focus()
+    await user.keyboard('{Enter}')
+    // 습관적인 Space 가 칩 고정을 풀지 않게 — 고정 체크박스가 아니라 남은 항목 단추에 둔다.
+    expect(document.activeElement).toBe(await screen.findByTestId('quick-filter-more-facet-label'))
+  })
+
+  it('더 보기(칩 고정 없음) — 마지막 항목에 값을 걸어도 팝오버가 남고, 돌아오면 「더 보기」 단추로 초점이 간다', async () => {
+    const user = userEvent.setup()
+    renderWithProviders(<StatefulBar facets={facets} />)
+    await user.click(screen.getByTestId('quick-filter-more'))
+    await user.click(await screen.findByTestId('quick-filter-more-facet-assignee'))
+    await user.click(await screen.findByRole('checkbox', { name: /김/ }))
+    // 「담당자」가 칩으로 나가 더 보기 목록이 비어도 값 단계는 그대로 열려 있다(팝오버째 사라지며 초점이 BODY 로 떨어지지 않는다).
+    const back = await screen.findByTestId('quick-filter-back')
+    expect(document.activeElement).not.toBe(document.body)
+    back.focus()
+    await user.keyboard('{Enter}')
+    expect(document.activeElement).toBe(screen.getByTestId('quick-filter-more'))
+  })
+})

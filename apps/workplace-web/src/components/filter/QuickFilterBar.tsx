@@ -15,6 +15,7 @@ import { facetSearchable, summarizeFacet } from './facetSummary';
 import { FacetValueList } from './FacetValueList';
 import { FILTER_FOCUS_RING, FILTER_FOCUS_WITHIN_RING } from './focusRing';
 import type { FacetDef, FacetValue } from './types';
+import { usePopoverStepFocus } from './usePopoverStepFocus';
 import { type QuickFilterInput, useQuickFilter } from './useQuickFilter';
 import { useRemoteQueryReset } from './useRemoteQueryReset';
 
@@ -161,6 +162,12 @@ function MoreButton({ q, value }: { q: ReturnType<typeof useQuickFilter>; value:
   const [activeKey, setActiveKey] = useState<string | null>(null);
   // 고른 facet 은 값이 걸리는 순간 칩으로 나가 「더 보기」 목록에서 빠지므로, 전체 facet 에서 찾는다(팝오버는 열린 채 남는다).
   const active = [...q.chips, ...q.more].find((f) => f.key === activeKey) ?? null;
+  // 단계 전환 때 초점을 뒤로 단추/고른 항목 단추로 옮긴다(WP-2883).
+  // 훅에는 실제로 보이는 단계의 키를 준다 — 고른 항목이 목록에서 사라져(항목 목록 변경) 값 단계가 닫히는 순간도 전환으로 보게(리뷰 지적).
+  const { backRef, containerRef, triggerRef } = usePopoverStepFocus(active?.key ?? null, open);
+  // 칩 고정이 없는 줄에서 「더 보기」의 마지막 항목에 값을 걸면 그 항목이 칩으로 나가 더 보기 목록이 빈다 — 열려 있는 동안은
+  // 팝오버를 남겨 두어 초점이 함께 사라지지 않게 하고, 닫혀 있을 때만 숨긴다(WP-2883 리뷰).
+  if (!open && q.more.length === 0 && !q.customizable) return null;
 
   return (
     <Popover
@@ -172,6 +179,7 @@ function MoreButton({ q, value }: { q: ReturnType<typeof useQuickFilter>; value:
     >
       <PopoverTrigger asChild>
         <button
+          ref={triggerRef}
           type="button"
           className={cn(
             'inline-flex h-8 items-center gap-1 rounded-md border border-dashed px-2.5 text-sm whitespace-nowrap text-muted-foreground hover:bg-accent hover:text-foreground',
@@ -184,73 +192,78 @@ function MoreButton({ q, value }: { q: ReturnType<typeof useQuickFilter>; value:
         </button>
       </PopoverTrigger>
       <PopoverContent className="w-64 p-2" align="start" aria-label="필터 항목 선택">
-        {active ? (
-          <div className="space-y-1">
-            <button
-              type="button"
-              className={cn(
-                'mb-1 inline-flex items-center gap-1 rounded-sm text-xs text-muted-foreground hover:text-foreground',
-                FILTER_FOCUS_RING,
+        {/* 단계 내용을 감싸는 초점 이동 기준 상자(WP-2883) — 클래스 없이 화면 모양은 그대로. */}
+        <div ref={containerRef}>
+          {active ? (
+            <div className="space-y-1">
+              <button
+                ref={backRef}
+                type="button"
+                className={cn(
+                  'mb-1 inline-flex items-center gap-1 rounded-sm text-xs text-muted-foreground hover:text-foreground',
+                  FILTER_FOCUS_RING,
+                )}
+                onClick={() => setActiveKey(null)}
+                data-testid="quick-filter-back"
+              >
+                <ArrowLeft className="size-3" aria-hidden />
+                {active.label}
+              </button>
+              <QuickFacetPanel
+                facet={active}
+                selected={value[active.key] ?? []}
+                onToggle={(v) => q.toggle(active.key, v)}
+                onClear={() => q.clear(active.key)}
+              />
+            </div>
+          ) : (
+            <div className="space-y-2">
+              {/* 칩 고정·숨김 — 체크한 facet 은 칩 줄에 바로 보인다. 값이 걸린 facet 은 숨겨도 걸려 있는 동안 칩으로 남는다.
+                  고정 목록을 위에 둔다 — 고정할 때마다 아래 「다른 필터」 목록이 줄어도 체크박스 자리가 밀리지 않게. */}
+              {q.customizable && (
+                <div className="space-y-0.5 border-b pb-2" data-testid="quick-filter-pins">
+                  <p className="px-1.5 pb-1 text-xs text-muted-foreground">칩으로 보이기</p>
+                  {q.all.map((f) => (
+                    <label
+                      key={f.key}
+                      className="flex cursor-pointer items-center gap-2 rounded p-1.5 text-sm hover:bg-accent"
+                      data-testid={`quick-filter-pin-${f.key}`}
+                    >
+                      <Checkbox
+                        checked={q.isPinned(f.key)}
+                        onCheckedChange={() => q.togglePin(f.key)}
+                        aria-label={`${f.label} 칩으로 보이기`}
+                      />
+                      {f.label}
+                    </label>
+                  ))}
+                </div>
               )}
-              onClick={() => setActiveKey(null)}
-              data-testid="quick-filter-back"
-            >
-              <ArrowLeft className="size-3" aria-hidden />
-              {active.label}
-            </button>
-            <QuickFacetPanel
-              facet={active}
-              selected={value[active.key] ?? []}
-              onToggle={(v) => q.toggle(active.key, v)}
-              onClear={() => q.clear(active.key)}
-            />
-          </div>
-        ) : (
-          <div className="space-y-2">
-            {/* 칩 고정·숨김 — 체크한 facet 은 칩 줄에 바로 보인다. 값이 걸린 facet 은 숨겨도 걸려 있는 동안 칩으로 남는다.
-                고정 목록을 위에 둔다 — 고정할 때마다 아래 「다른 필터」 목록이 줄어도 체크박스 자리가 밀리지 않게. */}
-            {q.customizable && (
-              <div className="space-y-0.5 border-b pb-2" data-testid="quick-filter-pins">
-                <p className="px-1.5 pb-1 text-xs text-muted-foreground">칩으로 보이기</p>
-                {q.all.map((f) => (
-                  <label
-                    key={f.key}
-                    className="flex cursor-pointer items-center gap-2 rounded p-1.5 text-sm hover:bg-accent"
-                    data-testid={`quick-filter-pin-${f.key}`}
-                  >
-                    <Checkbox
-                      checked={q.isPinned(f.key)}
-                      onCheckedChange={() => q.togglePin(f.key)}
-                      aria-label={`${f.label} 칩으로 보이기`}
-                    />
-                    {f.label}
-                  </label>
-                ))}
-              </div>
-            )}
-            {q.more.length > 0 ? (
-              <div className="space-y-0.5">
-                {q.customizable && <p className="px-1.5 pb-1 text-xs text-muted-foreground">다른 필터</p>}
-                {q.more.map((f) => (
-                  <button
-                    key={f.key}
-                    type="button"
-                    className={cn(
-                      'flex w-full items-center rounded p-1.5 text-left text-sm hover:bg-accent',
-                      FILTER_FOCUS_RING,
-                    )}
-                    data-testid={`quick-filter-more-facet-${f.key}`}
-                    onClick={() => setActiveKey(f.key)}
-                  >
-                    {f.label}
-                  </button>
-                ))}
-              </div>
-            ) : (
-              <p className="px-1.5 py-1 text-xs text-muted-foreground">모든 필터가 칩으로 보입니다</p>
-            )}
-          </div>
-        )}
+              {q.more.length > 0 ? (
+                <div className="space-y-0.5">
+                  {q.customizable && <p className="px-1.5 pb-1 text-xs text-muted-foreground">다른 필터</p>}
+                  {q.more.map((f) => (
+                    <button
+                      key={f.key}
+                      type="button"
+                      className={cn(
+                        'flex w-full items-center rounded p-1.5 text-left text-sm hover:bg-accent',
+                        FILTER_FOCUS_RING,
+                      )}
+                      data-testid={`quick-filter-more-facet-${f.key}`}
+                      data-facet-key={f.key}
+                      onClick={() => setActiveKey(f.key)}
+                    >
+                      {f.label}
+                    </button>
+                  ))}
+                </div>
+              ) : (
+                <p className="px-1.5 py-1 text-xs text-muted-foreground">모든 필터가 칩으로 보입니다</p>
+              )}
+            </div>
+          )}
+        </div>
       </PopoverContent>
     </Popover>
   );
@@ -279,9 +292,9 @@ export function QuickFilterBar({
           onOpenChange={(open) => setOpenKey((cur) => (open ? f.key : cur === f.key ? null : cur))}
         />
       ))}
-      {/* 「더 보기」·trailing 은 한 덩어리 — 고를 facet 도 고정 메뉴도 없으면(내 작업처럼 칩이 전부) 「더 보기」를 두지 않는다. */}
+      {/* 「더 보기」·trailing 은 한 덩어리 — 고를 facet 도 고정 메뉴도 없으면(내 작업처럼 칩이 전부) 「더 보기」는 닫혀 있을 때 스스로 숨는다(MoreButton). */}
       <div className="flex shrink-0 items-center gap-1.5">
-        {(q.more.length > 0 || q.customizable) && <MoreButton q={q} value={value} />}
+        <MoreButton q={q} value={value} />
         {trailing}
       </div>
     </div>
