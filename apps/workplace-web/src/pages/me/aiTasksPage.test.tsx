@@ -955,6 +955,27 @@ describe('AI 위임 작업 결과 안내 (WP-2877)', () => {
     }
   })
 
+  // 리뷰 후속 #2830 — 안내 영역이 쿼리 관찰자를 두면 안 쓰는 보기의 캐시가 gc 되지 않고 AI별 30초 갱신 타이머가 둘이 된다.
+  // 영역은 캐시 상태만 구독하므로, 각 쿼리의 관찰자는 그 보기의 것 하나뿐이고 보기를 떠나면 0 이다.
+  test('안내 영역은 쿼리 관찰자를 두지 않는다 — 관찰자는 보고 있는 보기의 것뿐이다', async () => {
+    const { user, queryClient } = renderAgents('/me/ai-tasks')
+    await screen.findByTestId('ai-row-412')
+    const observers = (key: readonly unknown[]) =>
+      queryClient.getQueryCache().findAll({ queryKey: key }).reduce((n, q) => n + q.getObserversCount(), 0)
+    expect(observers(['ai-tasks', 'counts'])).toBe(1)
+    expect(observers(['ai-tasks', 'list'])).toBe(1)
+
+    await user.click(screen.getByTestId('ai-view-agents'))
+    await screen.findByTestId('ai-agent-11')
+    await waitFor(() => expect(status()).toHaveTextContent(/^AI별 · 전체 4명$/))
+    expect(observers(['ai-agents'])).toBe(1)
+    expect(observers(['ai-tasks'])).toBe(0)
+
+    await user.click(screen.getByTestId('ai-view-issues'))
+    await screen.findByTestId('ai-row-412')
+    expect(observers(['ai-agents'])).toBe(0)
+  })
+
   test('건수 조회가 실패하면 읽지 않는다', async () => {
     const handlers = [
       http.get(LIST, () => HttpResponse.json(createIssueSearchResponse(ROWS))),
