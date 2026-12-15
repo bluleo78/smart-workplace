@@ -16,9 +16,16 @@ const EMAIL_FORMAT =
   /^(?=.{3,255}$)(?=[^@]{1,64}@)[A-Za-z0-9!#$%&'*+/=?^_`{|}~-]+(\.[A-Za-z0-9!#$%&'*+/=?^_`{|}~-]+)*@([A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?\.)+[A-Za-z]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?$/
 
 /**
+ * 외부 연락처 이메일 상한 글자 수(WP-2869) — 서버 EMAIL_FORMAT 의 255 상한과 같다. 이 길이를 넘는 값은
+ * 형식·ASCII 판정이 건너뛰고 길이 문구 하나만 낸다(같은 값에 안내가 둘 나오지 않게 하려는 경계 나누기).
+ */
+export const CONTACT_EMAIL_MAX = 255
+
+/**
  * 이메일 칸에서 "보이는 ASCII(\x21-\x7E)" 밖의 글자 — 공백·탭·줄바꿈·제어 문자·DEL·ASCII 밖 글자(키릴 문자·너비 0 글자 등)(WP-2865).
- * 서버 AccountIdentifierRules.ASCII_ONLY(^[\x21-\x7E]*$)와 EMAIL_FORMAT 우회 경계가 같아, 이런 글자가 하나라도 있으면
- * 형식 판정은 건너뛰고 ASCII 문구 하나로만 안내한다. trim 뒤에도 남는 안쪽 공백까지 잡는다.
+ * 서버 외부 연락처 이메일의 AccountIdentifierRules.EMAIL_ASCII_ONLY(255자 이하에서 ^[\x21-\x7E]*$, 넘으면 길이 규칙에 맡김)와
+ * EMAIL_FORMAT 우회 경계가 같아, 이런 글자가 하나라도 있으면 형식 판정은 건너뛰고 ASCII 문구 하나로만 안내한다(WP-2865·WP-2869).
+ * trim 뒤에도 남는 안쪽 공백까지 잡는다.
  */
 const NON_PRINTABLE = /[^\x21-\x7E]/
 
@@ -34,7 +41,8 @@ export const CONTACT_EMAIL_ASCII_MESSAGE =
  * (그 경우의 안내는 ASCII 문구가 맡는다), 나머지는 서버와 같은 형식만 본다(WP-2865).
  */
 export function isValidContactEmail(value: string): boolean {
-  return value === '' || NON_PRINTABLE.test(value) || EMAIL_FORMAT.test(value)
+  // WP-2869: 255자를 넘는 값은 길이 문구(max)가 맡으므로 형식 판정은 통과시킨다(한 값에 안내 하나만).
+  return value === '' || value.length > CONTACT_EMAIL_MAX || NON_PRINTABLE.test(value) || EMAIL_FORMAT.test(value)
 }
 
 export const externalContactSchema = z.object({
@@ -42,9 +50,10 @@ export const externalContactSchema = z.object({
   email: z
     .string()
     .trim()
-    .max(255, '255자 이내')
+    .max(CONTACT_EMAIL_MAX, `${CONTACT_EMAIL_MAX}자 이내`)
     // WP-2865: 보이는 ASCII 밖 글자는 형식 문구 전에 ASCII 문구로 거절해 한 값에 안내가 하나만 나게 한다.
-    .refine((value) => !NON_PRINTABLE.test(value), CONTACT_EMAIL_ASCII_MESSAGE)
+    // WP-2869: 255자를 넘는 값은 길이 문구가 맡으므로 이 판정도 건너뛴다.
+    .refine((value) => value.length > CONTACT_EMAIL_MAX || !NON_PRINTABLE.test(value), CONTACT_EMAIL_ASCII_MESSAGE)
     .refine(isValidContactEmail, '유효한 이메일을 입력하세요'),
   phone: z.string().trim().max(40, '40자 이내'),
   organization: z.string().trim().max(120, '120자 이내'),

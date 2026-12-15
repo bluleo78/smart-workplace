@@ -282,6 +282,27 @@ class ContactControllerTest extends WebMvcSliceTestBase {
     }
   }
 
+  /**
+   * WP-2869: 255자를 넘는 이메일은 형식·ASCII 규칙이 통과시키고 @Size 혼자 판정해, 생성·수정 모두 늘 길이 문구로 400 이다. 공백·키릴 글자가 섞인
+   * 256자 값도 같은 문구여야 한다(두 규칙이 함께 실패해 문구가 갈리던 것을 막는다). 같은 값을 세 번 보내 매번 같은 문구인지 확인한다.
+   */
+  @Test
+  void overlongEmailAlwaysGetsSizeMessage() throws Exception {
+    when(permissionService.getUserPermissions(1L))
+        .thenReturn(Set.of("contact:read", "contact:write"));
+    String message = "최대 255까지 입력할 수 있습니다";
+    List<String> emails =
+        List.of(
+            "a".repeat(250) + "@x.com",
+            "a b" + "a".repeat(247) + "@x.com",
+            "\u0445" + "a".repeat(249) + "@x.com");
+    for (String email : emails) {
+      for (int i = 0; i < 3; i++) {
+        assertEmailRejectedCreateAndPatch(email, message);
+      }
+    }
+  }
+
   @Test
   void createExternal_invalidVisibility_returns400() throws Exception {
     // visibility 의 @Pattern(SHARED|PERSONAL) 위반 → 400

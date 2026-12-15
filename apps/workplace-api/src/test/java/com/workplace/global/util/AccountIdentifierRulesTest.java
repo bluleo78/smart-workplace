@@ -16,6 +16,37 @@ import org.junit.jupiter.params.provider.ValueSource;
 class AccountIdentifierRulesTest {
   private static final Pattern EMAIL = Pattern.compile(AccountIdentifierRules.EMAIL_FORMAT);
 
+  /** WP-2869: 255자를 넘는 값은 형식·ASCII 규칙이 통과시켜 @Size 혼자 판정한다. 정확히 255자 정상 주소는 형식 규칙을 그대로 통과한다. */
+  @Test
+  void leavesOverlongEmailToSizeRule() {
+    Pattern ascii = Pattern.compile(AccountIdentifierRules.EMAIL_ASCII_ONLY);
+    for (String value :
+        new String[] {
+          "a".repeat(250) + "@x.com",
+          "a b" + "a".repeat(247) + "@x.com",
+          "\u0445" + "a".repeat(249) + "@x.com"
+        }) {
+      assertThat(value).hasSize(256);
+      assertThat(EMAIL.matcher(value).matches()).isTrue();
+      assertThat(ascii.matcher(value).matches()).isTrue();
+    }
+    String exact =
+        "a".repeat(64) + "@" + "b".repeat(63) + "." + "c".repeat(63) + "." + "d".repeat(62);
+    assertThat(exact).hasSize(255);
+    assertThat(EMAIL.matcher(exact).matches()).isTrue();
+    assertThat(EMAIL.matcher(exact + "e").matches()).isTrue();
+  }
+
+  /** WP-2869: 255자 이하의 공백·ASCII 밖 글자는 EMAIL_ASCII_ONLY 가 그대로 거절한다. */
+  @Test
+  void emailAsciiOnlyStillRejectsShortNonPrintable() {
+    Pattern ascii = Pattern.compile(AccountIdentifierRules.EMAIL_ASCII_ONLY);
+    assertThat(ascii.matcher("a b@x.com").matches()).isFalse();
+    assertThat(ascii.matcher("a@\u0445.com").matches()).isFalse();
+    assertThat(ascii.matcher("a@x.com").matches()).isTrue();
+    assertThat(ascii.matcher("").matches()).isTrue();
+  }
+
   /** 도메인 형식이 아닌 값은 거부한다 — 점 없는 호스트, 하이픈·점 위치 오류, 밑줄, IP 리터럴, 공백, 이중 @ 등. */
   @ParameterizedTest
   @ValueSource(
@@ -65,11 +96,13 @@ class AccountIdentifierRulesTest {
     assertThat(EMAIL.matcher(value).matches()).isFalse();
   }
 
-  /** 점이 아주 많은 긴 입력도 StackOverflowError 없이 거절한다(길이 선행 검사). */
+  /**
+   * 점이 아주 많은 긴 입력도 StackOverflowError 없이 판정한다 — 256자 이상은 형식 규칙이 재귀 없이 통과시키고 @Size 가 거절한다(WP-2869).
+   */
   @Test
-  void rejectsVeryLongInputWithoutStackOverflow() {
+  void passesVeryLongInputWithoutStackOverflow() {
     String value = "a@" + "a.".repeat(20000) + "a";
-    assertThat(EMAIL.matcher(value).matches()).isFalse();
+    assertThat(EMAIL.matcher(value).matches()).isTrue();
   }
 
   /**
