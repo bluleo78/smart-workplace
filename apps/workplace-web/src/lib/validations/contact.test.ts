@@ -1,7 +1,7 @@
 // 외부 연락처 이메일 판정 — 서버 EMAIL_FORMAT(WP-2832 도메인, WP-2837 로컬 파트)과 같은 경계에서 거절·통과하는지 지킨다.
 import { describe, expect, it } from 'vitest'
 
-import { externalContactSchema, isValidContactEmail } from './contact'
+import { CONTACT_EMAIL_ASCII_MESSAGE, externalContactSchema, isValidContactEmail } from './contact'
 
 describe('isValidContactEmail (WP-2832·WP-2837)', () => {
   it.each([
@@ -14,7 +14,6 @@ describe('isValidContactEmail (WP-2832·WP-2837)', () => {
     'a@x..com',
     'kim@my_host.com',
     'a@127.0.0.1',
-    'a b@x.com',
     'a@@x.com',
     'a..b@x.com',
     '.a@x.com',
@@ -44,12 +43,56 @@ describe('isValidContactEmail (WP-2832·WP-2837)', () => {
     'a@' + 'b'.repeat(63) + '.com',
     "o'brien@x.com",
     'a_b-c@x.com',
+    'a b@x.com',
+    'a\tb@x.com',
   ])(
-    '%s 는 통과한다(빈 값·ASCII 밖 글자는 서버 안내에 맡김)',
+    '%j 는 통과한다(빈 값, 공백·제어·ASCII 밖 글자는 ASCII 규칙에 맡겨 형식 판정을 건너뜀)',
     (value) => {
       expect(isValidContactEmail(value)).toBe(true)
     },
   )
+
+  // WP-2865: 공백·제어 문자가 섞인 값은 형식 판정이 아니라 ASCII 문구 하나로 거절한다(서버와 같은 경계).
+  it.each([
+    ['안쪽 공백', 'a b@x.com'],
+    ['탭', 'a\tb@x.com'],
+    ['제어 문자 U+0001', 'a\u0001b@x.com'],
+    ['줄바꿈', 'a\nb@x.com'],
+    ['DEL U+007F', 'a\u007Fb@x.com'],
+    ['키릴 문자 х U+0445', 'a@х.com'],
+    ['너비 0 공백 U+200B', 'a\u200Bb@x.com'],
+  ])(
+    '%s 가 섞인 값은 email 칸 ASCII 문구 하나로만 거절한다 (WP-2865)',
+    (_description, value) => {
+      const result = externalContactSchema.safeParse({
+        name: '박외부',
+        email: value,
+        phone: '',
+        organization: '',
+        title: '',
+        notes: '',
+        visibility: 'SHARED',
+      })
+      expect(result.success).toBe(false)
+      const emailIssues = result.error?.issues.filter((issue) => issue.path[0] === 'email') ?? []
+      expect(emailIssues).toHaveLength(1)
+      expect(emailIssues[0]?.message).toBe(CONTACT_EMAIL_ASCII_MESSAGE)
+    },
+  )
+
+  // WP-2865: 앞뒤 공백은 trim 으로 먼저 사라지므로 정상 주소로 통과한다.
+  it('앞뒤 공백이 있는 정상 주소는 trim 뒤 통과한다 (WP-2865)', () => {
+    const result = externalContactSchema.safeParse({
+      name: '박외부',
+      email: '  p@x.com  ',
+      phone: '',
+      organization: '',
+      title: '',
+      notes: '',
+      visibility: 'SHARED',
+    })
+    expect(result.success).toBe(true)
+  })
 
   it('스키마가 점이 겹친 로컬 파트를 칸 오류로 돌려준다(WP-2837)', () => {
     const result = externalContactSchema.safeParse({
