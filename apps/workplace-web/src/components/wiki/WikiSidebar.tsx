@@ -41,11 +41,13 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/overlay/select'
+import { copyShareLink } from '@/components/share/shareActions'
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip'
 import { useIsMobile } from '@/hooks/useIsMobile'
 import { useWikiLastSpaceKey } from '@/hooks/useWikiLastVisitedKey'
 import { parseId } from '@/lib/historyParam'
 import { failedWithoutData } from '@/lib/queryFailure'
+import { wikiSpaceShareTarget } from '@/lib/shareTarget'
 import { cn } from '@/lib/utils'
 import { readWikiLastVisited } from '@/lib/wikiLastVisited'
 import { groupWikiSpaces, isProjectWikiSpace } from '@/lib/wikiSpaceGroups'
@@ -833,6 +835,13 @@ export function WikiSidebar({
                     멤버
                   </DropdownMenuItem>
                 )}
+                {/* 링크 복사(WP-2860) — 임베디드·읽기 전용 포함 모든 스페이스에 보인다. 주소만 복사하므로 권한이 필요 없다. */}
+                <DropdownMenuItem
+                  data-testid="wiki-space-copy-link"
+                  onSelect={() => void copyShareLink(wikiSpaceShareTarget(routes.spacePath(selectedSpace.id), selectedSpace.name))}
+                >
+                  링크 복사
+                </DropdownMenuItem>
                 <DropdownMenuItem data-testid="wiki-space-shared-pages" onSelect={() => setSharedOpen(true)}>
                   공유 중인 페이지
                 </DropdownMenuItem>

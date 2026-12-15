@@ -11,6 +11,7 @@ import { afterEach, describe, expect, test, vi } from 'vitest'
 
 import { isEditorWarm, resetEditorWarmForTest } from '@/components/wiki/wikiEditorWarmState'
 import { isShareExpired } from '@/components/wiki/wikiShare'
+import { shareTargetStore } from '@/lib/shareTarget'
 import { wikiLastVisitedKey,writeWikiLastVisited } from '@/lib/wikiLastVisited'
 import { htmlScriptsCheckHandlers } from '@/test/kits/wiki/htmlScriptsCheck'
 import { attachSilentCollab,editorSideHandlers } from '@/test/kits/wiki/testkit-b3-msw'
@@ -251,6 +252,35 @@ describe('공간 첫 화면', () => {
     release()
     expect(await screen.findByTestId('wiki-page-header')).toBeInTheDocument()
     expect(screen.queryByTestId('wiki-page-skeleton')).not.toBeInTheDocument()
+  })
+
+  // WP-2860: ⇧⌘, 대상 — 스페이스 첫 화면은 스페이스 링크, 볼 수 없는 스페이스는 없음, 노트를 열면 노트 링크.
+  test('스페이스 첫 화면의 공유 대상은 스페이스 링크다(WP-2860)', async () => {
+    open({ path: '/wiki/spaces/1' })
+    await screen.findByTestId('wiki-empty-state')
+    await waitFor(() =>
+      expect(shareTargetStore.get()).toMatchObject({ kind: 'space', title: '내 위키', url: `${window.location.origin}/wiki/spaces/1` }),
+    )
+  })
+
+  // 목록에 없는 스페이스는 이름이 없어(spaceName null) 등록하지 않는다 — WikiPageView 의 spaceName 조건을 지우면 실패한다(WP-2860 리뷰)
+  test('볼 수 없는 스페이스 화면에서는 공유 대상을 등록하지 않는다(WP-2860)', async () => {
+    open({
+      path: '/wiki/spaces/8',
+      handlers: [http.get('/api/v1/wiki/spaces/8/pages', () => HttpResponse.json({ message: '없음' }, { status: 404 }))],
+    })
+    await screen.findAllByTestId('wiki-space-unavailable')
+    expect(shareTargetStore.get()).toBeNull()
+  })
+
+  test('노트를 열면 공유 대상은 스페이스가 아니라 노트다(WP-2860)', async () => {
+    open({
+      path: '/wiki/spaces/1/pages/300',
+      tree: () => [wikiPageSummary({ id: 300, title: '노트' })],
+      detail: (id) => wikiPageDetail({ id, title: '노트' }),
+    })
+    await screen.findByTestId('wiki-page-header')
+    await waitFor(() => expect(shareTargetStore.get()?.kind).toBe('page'))
   })
 
 })

@@ -5,7 +5,7 @@ import { appUrl, issuePath } from './appUrl'
 import { isMacLike } from './platform'
 
 /** 링크를 딸 수 있는 대상 종류. */
-export type ShareTargetKind = 'issue' | 'page' | 'file' | 'folder' | 'event' | 'mail' | 'message'
+export type ShareTargetKind = 'issue' | 'page' | 'file' | 'folder' | 'event' | 'mail' | 'message' | 'space'
 
 /** 지금 보는 대상 — 링크·이름·(이슈면) 키·(노트·드라이브면) 기존 외부 공유 창 열기. */
 export interface ShareTarget {
@@ -68,6 +68,14 @@ export function createShareTargetStore(): ShareTargetStore {
 /** 이슈 하나의 링크 대상 — 목록에서 고른 줄(WP-1236)이 쓴다. 키가 있어 ⌘. 「키 복사」도 된다. */
 export function issueShareTarget(projectKey: string, issueNumber: number, title: string): ShareTarget {
   return { kind: 'issue', url: appUrl(issuePath(projectKey, issueNumber)), title, key: `${projectKey}-${issueNumber}` }
+}
+
+/**
+ * 노트 스페이스의 링크 대상(WP-2860) — 사이드바 ⋯ 「링크 복사」와 스페이스 첫 화면 ⇧⌘, 가 쓴다.
+ * path 는 지금 화면의 주소 규칙(useWikiRoutes().spacePath)을 넘긴다 — 프로젝트 「노트」 탭이면 탭 주소를 복사해 받는 사람도 같은 탭으로 들어오게(경로 규칙을 한 곳 WikiRoutesContext 에 둔다).
+ */
+export function wikiSpaceShareTarget(path: string, name: string): ShareTarget {
+  return { kind: 'space', url: appUrl(path), title: name }
 }
 
 /** 앱 전역 대상 스토어 — 상세 화면(useRegisterShareTarget)과 단축키(useShareHotkeys)가 함께 쓴다. */
