@@ -6,7 +6,7 @@ import { toast } from 'sonner'
 
 import { contactsApi } from '../../api/contacts'
 import { handleApiError } from '../../lib/api-error'
-import type { ExternalContactRequest } from '../../types/contact'
+import type { ExternalContactRequest, UpdateExternalContactRequest } from '../../types/contact'
 import { contactKeys } from './contactKeys'
 import { userGroupKeys } from './userGroupKeys'
 
@@ -40,7 +40,7 @@ export function useUpdateExternalContact() {
       force,
     }: {
       id: number
-      body: ExternalContactRequest
+      body: UpdateExternalContactRequest
       force?: boolean
     }) => contactsApi.updateExternal(id, body, force).then((r) => r.data),
     onSuccess: () => {
