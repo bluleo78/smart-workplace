@@ -16,7 +16,20 @@ import type { EmailMessageSummary } from '@/types/mailMessage'
 
 import { detail, mailServerFolder, summary } from '../../../e2e/factories/mail.factory'
 
+// WP-2884 — 켜져 있는 동안 별 PUT(setMessageFlagged)이 곧바로 거부된다(토스트가 붙기 전에 실패하는 경합을 만든다).
+const flagFailNow = vi.hoisted(() => ({ on: false }))
+vi.mock('@/api/mailMessages', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/api/mailMessages')>()
+  return {
+    ...actual,
+    setMessageFlagged: (...args: Parameters<typeof actual.setMessageFlagged>) =>
+      flagFailNow.on ? Promise.reject(new Error('boom')) : actual.setMessageFlagged(...args),
+  }
+})
+
 afterEach(() => {
+  flagFailNow.on = false
+  vi.restoreAllMocks()
   vi.useRealTimers()
   // 옮기기 대기열은 모듈 상태 — 다음 테스트로 번지지 않게 비운다.
   resetMailMoveQueueForTest()
@@ -280,6 +293,27 @@ test('unstar toast goes away when the PUT fails (the error toast still shows)', 
   expect(await screen.findByText(/별표를 바꾸지 못했어요/)).toBeInTheDocument()
   await waitFor(() => expect(screen.queryByTestId('mail-unflag-toast')).not.toBeInTheDocument())
   // 실패라 행은 별표 그대로 돌아온다.
+  expect(await screen.findByTestId('mail-row-10')).toBeInTheDocument()
+})
+
+test('unstar toast goes away even when the PUT fails before the toast mounts (WP-2884)', async () => {
+  // sonner 는 토스트 추가를 setTimeout(0), 내리기를 requestAnimationFrame 두 번 뒤에 반영한다.
+  // PUT 이 추가보다 먼저 실패하면 내리기가 없는 토스트에 걸려 사라지고 토스트가 5초 남는다 — rAF 를 즉시로 돌려 그 순서를 만든다.
+  flagFailNow.on = true
+  // 프레임 id 는 고유하게 돌려준다 — 받은 id 로 cancelAnimationFrame 하는 코드가 엉뚱한 0 을 지우지 않게.
+  let frameId = 0
+  vi.spyOn(window, 'requestAnimationFrame').mockImplementation((cb) => {
+    queueMicrotask(() => cb(performance.now()))
+    frameId += 1
+    return frameId
+  })
+  const server = flaggedServer(ROWS)
+  const { user } = renderMail('/mail/1?flagged=true', { handlers: server.handlers })
+  await user.click(await screen.findByTestId('mail-row-star-10'))
+  expect(await screen.findByTestId('mail-unflag-toast')).toBeInTheDocument()
+  expect(await screen.findByText(/별표를 바꾸지 못했어요/)).toBeInTheDocument()
+  // 토스트 유지 시간(5000ms)보다 짧게 기다린다 — 내리기가 사라졌다면 여기서 실패한다.
+  await waitFor(() => expect(screen.queryByTestId('mail-unflag-toast')).not.toBeInTheDocument(), { timeout: 2000 })
   expect(await screen.findByTestId('mail-row-10')).toBeInTheDocument()
 })
 
