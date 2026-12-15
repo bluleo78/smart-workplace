@@ -213,6 +213,32 @@ test('길게 누르면 선택 모드 — 탭은 선택 토글, 하단 바로 일
   expect(screen.getByTestId('drive-row-more-file-70')).toBeInTheDocument()
 })
 
+// WP-2873: 머리 줄은 체크박스만 눌리지 않는다 — 옆 「전체선택」 글자를 눌러도 전체가 토글되고,
+// 체크박스를 직접 눌러도 한 번만 바뀐다(label 이 두 번 전달하지 않음).
+test('선택 모드 머리 — 「전체선택」 글자를 눌러도 전체가 토글되고 직접 눌러도 한 번만 바뀐다', async () => {
+  const { user } = await open()
+  longPress(screen.getByTestId('drive-row-file-70'))
+  await screen.findByTestId('bulk-toolbar')
+  expect(screen.getByTestId('select-all')).not.toBeChecked()
+  // #800 회귀 금지 — 접근 이름은 aria-label(「전체 선택」)이 label 텍스트보다 우선한다.
+  expect(screen.getByRole('checkbox', { name: '전체 선택' })).toBeInTheDocument()
+
+  await user.click(screen.getByText('전체선택'))
+  await waitFor(() => expect(screen.getByTestId('select-all')).toBeChecked())
+  expect(screen.getByTestId('select-folder-10')).toBeChecked()
+  expect(screen.getByTestId('select-file-70')).toBeChecked()
+
+  // 직접 클릭은 한 번만 반영된다 — 모바일은 선택이 0이 되는 순간 선택 모드(mobileSelecting)가 꺼져
+  // 머리 줄·하단 바·행 체크박스가 함께 unmount 된다. 두 번 토글돼 다시 전체 선택 상태가 되면 모드가
+  // 유지되어 이 단언이 깨진다.
+  await user.click(screen.getByTestId('select-all'))
+  await waitFor(() => expect(screen.queryByTestId('bulk-toolbar')).not.toBeInTheDocument())
+  expect(screen.queryByTestId('select-all')).not.toBeInTheDocument()
+  expect(screen.queryByTestId('select-file-70')).not.toBeInTheDocument()
+  // 렌더 붕괴가 아니라 선택 모드 해제만 확인한다 — 행은 그대로 남아 「더 보기」 단추가 살아 있다.
+  expect(screen.getByTestId('drive-row-more-file-70')).toBeInTheDocument()
+})
+
 // 휴대폰 폭에서는 끌어 옮기기를 켜지 않는다 — 길게 누르기 선택과 충돌하므로 행에 끌기 표식(aria-roledescription)이 없다.
 // 양성 대조(데스크톱 활성 공간 행에는 표식이 있음)는 src/pages/drive/driveRows.test.tsx 가 한다(파일당 뷰포트 하나).
 // 이 파일의 뷰포트는 터치(coarse)라 폭 판정(isMobile)과 터치 판정(isCoarse)이 함께 끄는 것을 본다 — 마우스 + 390px 단독 조합은 E2E 가 아니라 이 하네스로는 못 만든다.
