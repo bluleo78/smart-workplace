@@ -244,6 +244,35 @@ describe('LoadErrorState', () => {
   }
   const retryFocused = () => expect(document.activeElement).toBe(screen.getByRole('button', { name: '다시 시도' }))
 
+  // 다시 부르는 렌더(retrying)가 있었어도 내용이 비긴급 렌더(useDeferredValue)로 한 박자 늦게 그려지는 호출처(드라이브 목록, WP-2792) — WP-2870.
+  // area 안에 [전체 선택(안내가 사라지는 렌더에 즉시 그려지는 머리 체크박스), 머리말, 안내 또는 첫 항목].
+  function DeferredHarness({ phase }: { phase: 'failed' | 'retrying' | 'empty' | 'loaded' }) {
+    return (
+      <div data-testid="deferred-area">
+        {(phase === 'empty' || phase === 'loaded') && <button type="button">전체 선택</button>}
+        <button type="button">머리말</button>
+        {(phase === 'failed' || phase === 'retrying') && (
+          <LoadErrorState variant="inline" title="실패" onRetry={() => {}} retrying={phase === 'retrying'} testId="err" />
+        )}
+        {phase === 'loaded' && <button type="button">첫 항목</button>}
+      </div>
+    )
+  }
+
+  it('다시 부르는 렌더 뒤 안내가 사라졌는데 내용이 한 박자 늦게 그려지면(미뤄 그리는 목록) 그려진 뒤 첫 항목으로 옮긴다(WP-2870)', async () => {
+    const view = render(<DeferredHarness phase="failed" />)
+    const retry = screen.getByRole('button', { name: '다시 시도' })
+    retry.focus()
+    fireEvent.click(retry)
+    view.rerender(<DeferredHarness phase="retrying" />)
+    view.rerender(<DeferredHarness phase="empty" />)
+    await twoFrames()
+    // 아직 내용이 없어도 초점은 body 로 빠지지 않는다
+    expect(document.activeElement).not.toBe(document.body)
+    view.rerender(<DeferredHarness phase="loaded" />)
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('button', { name: '첫 항목' })))
+  })
+
   // 누른 직후 안내가 떼어지면 기다리지 않고 곧바로 한 곳에 초점을 둔다(body 로 빠지지 않게) — 그 뒤 새 안내·새 내용이 오면 거기로 옮긴다(WP-2587 2차 수정 요청).
   it('누른 직후 스켈레톤이 되어도 초점이 body 로 빠지지 않고, 새 안내가 뜨면 그 다시 시도로 옮긴다(WP-2587)', async () => {
     const view = press()

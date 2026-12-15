@@ -10,6 +10,7 @@
 // retrying 렌더 없이 사라지므로, 다시 시도를 눌렀다는 사실(retriedRef)도 함께 본다(WP-2580).
 // 누르자마자 떼어져 스켈레톤이 된 경우는 먼저 곧바로 두고, 새 내용이 그려지면(또 실패하면 새 안내가 뜨면) 지켜보다 거기로 옮긴다 —
 // 기다리기만 하면 내용이 이미 있는 화면은 초점이 body 에 남고, 머리말 단추에 두고 끝내면 새 안내가 떠도 거기 남는다 — 두고 나서 지켜보는 것이 둘을 함께 푼다(WP-2587).
+// 다시 부르는 렌더가 있었어도 안내 자리 뒤 요소를 못 고르면 같은 지켜보기로 넘긴다(WP-2870).
 // 쿼리를 넘기면(queries) 다시 시도·잠금을 거기서 꺼낸다 — 실패한 쿼리들을 모두 다시 부르고, 하나라도 부르는 중이면 잠근다.
 
 import { AlertTriangle, RefreshCw } from 'lucide-react'
@@ -80,6 +81,7 @@ export function LoadErrorState({
    * 안내가 놓인 자리가 남아 있어도 다시 부르던 중(또는 다시 시도를 누른 뒤)에 사라졌을 때만 옮긴다 — 그사이 주소가 바뀌었거나(뒤로 가기 등) 다시 부르던 중이 아니었으면 아무것도 하지 않는다(WP-2580).
    * 다만 같은 자리에 아직 실패 안내가 남아 있으면 다시 시도 성공이 아니어도, 초점이 body 로 빠졌을 때 그 다시 시도로 옮긴다(WP-2580 후속).
    * 다시 시도를 누르자마자 안내가 떼어진 경우(스켈레톤)는 새 내용이 그려질 때까지 지켜보며 이 함수를 여러 번 부를 수 있다 — 먼저 곧바로 한 곳(이 함수가 고른 요소·없으면 기본 순서)에 두고, 이후 지켜보는 동안에는 떼어진 요소·안내를 떼기 전부터 있던 요소·area 밖이나 안내 자리 앞 요소는 무시한 채 새로 더해진 요소만 받아 옮긴다. 이미 안내 자리 뒤 내용에 두었으면 새 행으로는 옮기지 않고 새 실패 안내만 따른다(WP-2587).
+   * 다시 부르는 렌더가 있었어도 다음 프레임에 안내 자리 뒤 요소를 못 골랐으면 같은 지켜보기를 한다(WP-2870).
    * 안내가 놓인 자리가 남아 있으면, null 일 때(고를 요소가 없으면) 기본 순서의 2)·3) 으로 내려간다 — 다시 시도 단추는 이미 사라져, 옮기지 않으면 초점이 body 로 빠진다.
    * 안내가 놓인 자리째 사라진 경우(표 행 안의 안내가 목록 행으로 바뀜 등)는 2)·3) 을 찾을 자리가 없어, 다시 부르던 중에 사라졌을 때만
    * 이 함수를 부르고 null 이면 옮기지 않는다(초점이 body 에 남는다) — 고르는 쪽이 늘 대체 대상을 돌려주게 한다. 그사이 주소가 바뀌었으면(뒤로 가기 등) 부르지 않는다(WP-2573).
@@ -126,12 +128,14 @@ export function LoadErrorState({
       // 다시 부르던 중(또는 다시 시도를 누른 뒤)이었고 주소가 그대로일 때만 「다시 시도 성공으로 사라짐」으로 본다.
       // 아니면(경로 이동·상세 닫힘·뒤로 가기 등) 2)·3)·focusAfterRetry 는 건드리지 않고 초점 처리를 화면 전환 쪽에 맡긴다(WP-2580).
       const wasRetrying = (retryingRef.current || retriedRef.current) && hrefRef.current === window.location.href
-      // 누름만으로 wasRetrying 인지(retrying 렌더 없이 안내가 떼어짐) — 새 내용이 아직 없을 수 있어 곧바로 두되 새 내용을 지켜본다(WP-2587)
-      const pressedOnly = !retryingRef.current
-      // 누름만 있었던 경우의 지켜보기용 — 안내를 떼는 지금(떼기 전) area 안에 이미 있던 요소 전부. 지켜보는 동안 이 요소들은 「새 내용」으로 치지 않고,
+      // 지켜보기용 — 안내를 떼는 지금(떼기 전) area 안에 이미 있던 요소 전부. 지켜보는 동안 이 요소들은 「새 내용」으로 치지 않고,
       // 그 뒤 더해진 노드(새 실패 안내·불러온 내용)만 새로 옮길 대상으로 본다 — 안내 뒤 바닥 링크·「더 보기」나 낡은 focusAfterRetry 가 돌려준 요소에 먼저 두었어도
       // 다시 실패하면 새 다시 시도로, 불러오면 첫 항목으로 옮기기 위해서다. 앞 형제(before) 위치에도 기대지 않아 before 가 다시 그려져 떼어져도 새 내용을 놓치지 않는다(WP-2587 리뷰 후속).
-      const existing = wasRetrying && pressedOnly ? new Set(area.querySelectorAll('*')) : null
+      // 다시 부르는 렌더가 있었는지 — 떼는 지금 값을 잡아 둔다(다음 프레임에는 testId 가 바뀌어 다시 걸린 효과가 ref 를 새로 썼을 수 있다)
+      const hadRetryingRender = retryingRef.current
+      // querySelectorAll 은 정적 목록이라 떼기 전 모습을 잡아 두고, 집합은 지켜보기를 시작할 때만 만든다 — 곧바로 옮기고 끝나는 흔한 경우엔 쓰지 않는다(WP-2870).
+      const nodesBeforeRemoval = wasRetrying ? area.querySelectorAll('*') : null
+      let existing: Set<Element> | null = null
       // 안내가 있던 자리 뒤의 요소인지 — 지켜보는 중 머리말 단추처럼 앞쪽에서 다시 그려진 요소를 새 내용으로 오인하지 않게 한다(WP-2587 리뷰 후속).
       // 앞 형제(before)가 남아 있으면 문서 위치로, 그것마저 다시 그려져 떼어졌으면 안내가 있던 자리의 순번(area 직계 자식 기준)으로 가른다.
       const slotIndex = Array.from(area.children).indexOf(root as Element)
@@ -171,11 +175,12 @@ export function LoadErrorState({
               : undefined
         return after ?? (fallbackFirst ? firstVisible(() => true) : undefined)
       }
-      // 누름만으로 떼어진 경우(retrying 렌더 없음) — 기다리지 않고 곧바로 한 곳에 초점을 두고(body 로 빠지지 않게), 그 뒤 WAIT_MS 동안 area 안 변화를 지켜본다.
+      // 누름만으로 떼어진 경우(retrying 렌더 없음), 또는 retrying 렌더가 있었어도 안내 자리 뒤 내용이 아직 그려지지 않은 경우(비긴급 렌더로 한 박자 늦는 목록, WP-2870) — 기다리지 않고 곧바로 한 곳에 초점을 두고(body 로 빠지지 않게), 그 뒤 WAIT_MS 동안 area 안 변화를 지켜본다.
       // 불러오기가 끝나 새 요소가 더해지면(새 실패 안내 → 새 다시 시도, 불러온 내용 → 안내 자리 뒤 첫 조작 요소) 초점이 아직 우리가 둔 곳일 때만 거기로 옮긴다.
       // 누른 순간에는 「내용이 이미 있는 채 안내만 사라진 화면」과 「아무것도 안 그리는 화면」을 DOM 으로 가를 수 없어 기다리면 앞 경우가 10초 동안 body 에 남는다 —
       // 먼저 두고 고친다(WP-2587 2차 수정 요청). 끝: 옮겼거나 / 사용자가 초점을 옮겼거나 / area 가 떼어졌거나 / 주소가 바뀌었거나 / WAIT_MS 가 지나면
       const placeAndWatch = () => {
+        existing = new Set(nodesBeforeRemoval ?? [])
         // 관찰·타이머 — 처음 둘 때는 아직 만들기 전이라 비어 있다
         const handles: { observer?: MutationObserver; timer?: ReturnType<typeof setTimeout> } = {}
         // 사용자가 키·포인터로 만지기 시작하면 더는 초점을 가져가지 않는다 — 그 뒤 우연히 더해진 노드에 초점을 빼앗기지 않게
@@ -250,12 +255,14 @@ export function LoadErrorState({
           if (stillFailing && visible(stillFailing) && focusLost()) stillFailing.focus()
           return
         }
-        if (!pressedOnly) {
-          // 다시 부르는 렌더가 있었다 — 새 내용이 이미 그려진 때다. 못 고르면 첫 조작 요소까지 내려간다
-          choose(true)?.focus()
+        // 다시 부르는 렌더가 있었으면 새 내용이 그려졌을 때가 많다 — 안내 자리 뒤 요소·남은 다시 시도를 고르면 곧바로 옮기고 끝낸다.
+        // 못 고르면(비긴급 렌더 useDeferredValue 등으로 내용이 한 박자 늦음) 첫 조작 요소(머리 체크박스)에 두고 끝내지 않고 아래 지켜보기로 간다(WP-2870).
+        const target = hadRetryingRender ? choose(false) : undefined
+        if (target) {
+          target.focus()
           return
         }
-        // 누름만 있었다 — 안내가 떼어진 직후라 새 내용이 아직 없을 수 있다. 지금 두고(머리말 단추·바닥 링크가 될 수 있다), 새 안내·새 내용이 오면 거기로 옮긴다(WP-2587).
+        // 누름만 있었다(또는 위에서 아직 못 골랐다) — 안내가 떼어진 직후라 새 내용이 아직 없을 수 있다. 지금 두고(머리말 단추·바닥 링크가 될 수 있다), 새 안내·새 내용이 오면 거기로 옮긴다(WP-2587).
         placeAndWatch()
       })
     }
