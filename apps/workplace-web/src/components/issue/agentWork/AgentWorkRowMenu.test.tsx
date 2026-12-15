@@ -1,10 +1,12 @@
 // 목록 행 ⋯ 메뉴의 「작업 기록 정리…」(WP-2834) — 보이는 조건(서버가 준 viewerCanCancel), 작업자별 항목,
 // 확인 창·정리 요청·쿼리 무효화, 클릭 전파 차단(링크·버튼 행 안에 둬도 행이 안 열린다)을 MSW 로 본다.
-import { act, screen, waitFor, within } from '@testing-library/react'
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { http, HttpResponse } from 'msw'
 import { useState } from 'react'
 import { describe, expect, test, vi } from 'vitest'
 
+import { RowLinkMenu } from '@/components/share/RowLinkMenu'
+import { issueShareTarget } from '@/lib/shareTarget'
 import { renderScreen } from '@/test/renderScreen'
 import type { AgentWorkView, IssueResponse } from '@/types/issue'
 
@@ -23,6 +25,72 @@ function issueWith(...agentWork: AgentWorkView[]): IssueResponse {
 }
 
 describe('AgentWorkRowMenu', () => {
+  // WP-2887: 메뉴를 비모달 + 투명 덮개로 열어 body 스타일 변경(전체 재계산)을 피한다.
+  const openMenu = async () => {
+    const r = renderScreen(<AgentWorkRowMenu issue={issueWith(stuck(7, '클로드'))} testId={TID} />)
+    await r.user.click(screen.getByTestId('row-more'))
+    await screen.findByTestId('row-menu')
+    return r
+  }
+
+  test('메뉴가 열린 동안 body 에 pointer-events·스크롤 잠금을 걸지 않는다(WP-2887)', async () => {
+    await openMenu()
+    expect(document.body.style.pointerEvents).toBe('')
+    expect(document.body).not.toHaveAttribute('data-scroll-locked')
+  })
+
+  test('덮개를 누르면 메뉴가 닫히고 초점이 ⋯ 로 돌아온다', async () => {
+    const { user } = await openMenu()
+    await user.click(screen.getByTestId('row-link-menu-overlay'))
+    await waitFor(() => expect(screen.queryByTestId('row-menu')).not.toBeInTheDocument())
+    await waitFor(() => expect(screen.getByTestId('row-more')).toHaveFocus())
+    expect(screen.queryByTestId('row-link-menu-overlay')).not.toBeInTheDocument()
+  })
+
+  test('덮개에 온 contextmenu 는 브라우저 메뉴를 막고 메뉴를 닫는다', async () => {
+    await openMenu()
+    const notPrevented = fireEvent.contextMenu(screen.getByTestId('row-link-menu-overlay'))
+    expect(notPrevented).toBe(false)
+    await waitFor(() => expect(screen.queryByTestId('row-menu')).not.toBeInTheDocument())
+  })
+
+  test('body 가 pointer-events:none 이어도 덮개는 누름을 받는다', async () => {
+    // user-event 는 body 가 none 이면 ⋯ 를 누르지 못하므로, 메뉴를 연 직후 모달이 건 상황을 만든다.
+    await openMenu()
+    document.body.style.pointerEvents = 'none'
+    try {
+      expect(screen.getByTestId('row-link-menu-overlay')).toHaveClass('pointer-events-auto')
+    } finally {
+      document.body.style.pointerEvents = ''
+    }
+  })
+
+  test('덮개 누름·우클릭은 부른 쪽(행·목록)의 onClick·onContextMenu 로 올라가지 않는다', async () => {
+    // RowLinkMenu 를 직접 띄운다 — AgentWorkRowMenu 는 감싼 span 이 이미 전파를 막아 덮개의 차단을 가린다.
+    const onRowClick = vi.fn()
+    const onRowContextMenu = vi.fn()
+    const onClose = vi.fn()
+    renderScreen(
+      <div onClick={onRowClick} onContextMenu={onRowContextMenu}>
+        <RowLinkMenu target={issueShareTarget('WP', 5, '끊긴 이슈')} anchor={{ x: 0, y: 0, align: 'end' }} onClose={onClose} testId="direct-menu" />
+      </div>,
+    )
+    const overlay = await screen.findByTestId('row-link-menu-overlay')
+    fireEvent.click(overlay)
+    fireEvent.contextMenu(overlay)
+    expect(onRowClick).not.toHaveBeenCalled()
+    expect(onRowContextMenu).not.toHaveBeenCalled()
+    expect(onClose).toHaveBeenCalled()
+  })
+
+  test('Esc 로 닫으면 초점이 ⋯ 로 돌아온다', async () => {
+    const { user } = await openMenu()
+    await user.keyboard('{Escape}')
+    await waitFor(() => expect(screen.queryByTestId('row-menu')).not.toBeInTheDocument())
+    expect(screen.queryByTestId('row-link-menu-overlay')).not.toBeInTheDocument()
+    await waitFor(() => expect(screen.getByTestId('row-more')).toHaveFocus())
+  })
+
   test('⋯ 를 누르면 링크 복사·키 복사·채팅·이슈로 보내기… 가 보인다', async () => {
     const { user } = renderScreen(<AgentWorkRowMenu issue={issueWith(stuck(7, '클로드'))} testId={TID} />)
     const more = screen.getByTestId('row-more')
