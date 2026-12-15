@@ -6,11 +6,13 @@ import java.sql.DriverManager;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.util.concurrent.Callable;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
 
@@ -28,26 +30,59 @@ public final class RowLockWaits {
    * pg_locks 를 본다.
    */
   public static void awaitLockWaiter(Future<?> waiter) throws Exception {
-    long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
+    awaitNotGranted(null, waiter);
+  }
+
+  /**
+   * {@link #awaitLockWaiter(Future)} 와 같되, waiter 가 자기 tx 커넥션에서 알려 준 pg_backend_pid() 의 대기만 본다(최대
+   * 10초). DB 전체의 「잠금 못 얻음」 수를 세면 같은 컨테이너를 쓰는 다른 세션의 대기에 속아 순서가 틀어질 수 있어서다. pid 를 알리기 전에 waiter 가
+   * 끝나면 그 결과(예외)를 드러내며 실패한다.
+   */
+  public static void awaitLockWaiter(CompletableFuture<Integer> pid, Future<?> waiter)
+      throws Exception {
+    int backendPid;
+    try {
+      backendPid = pid.get(10, TimeUnit.SECONDS);
+    } catch (TimeoutException e) {
+      // 요청이 예외로 일찍 끝났으면 시간 초과 대신 그 원인을 드러낸다.
+      if (waiter.isDone()) throw finishedBeforeLock(waiter);
+      throw new AssertionError("요청이 DB 세션을 열지 못했다");
+    }
+    awaitNotGranted(backendPid, waiter);
+  }
+
+  /** 풀 밖의 컨테이너 소유자 롤 커넥션 — 테스트 풀(최대 2)을 두 요청에 남겨 두려고 막는 tx·pg_locks 관측에 쓴다. 호출자가 닫는다. */
+  public static Connection ownerConnection() throws Exception {
     var db = PostgresTestContainer.INSTANCE;
-    try (Connection c =
-            DriverManager.getConnection(db.getJdbcUrl(), db.getUsername(), db.getPassword());
-        PreparedStatement ps =
-            c.prepareStatement("select count(*) from pg_locks where not granted")) {
+    return DriverManager.getConnection(db.getJdbcUrl(), db.getUsername(), db.getPassword());
+  }
+
+  /** backendPid 가 null 이면 DB 전체, 아니면 그 세션의 「잠금 못 얻음」이 생길 때까지 기다린다(최대 10초). */
+  private static void awaitNotGranted(Integer backendPid, Future<?> waiter) throws Exception {
+    long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
+    String sql =
+        "select count(*) from pg_locks where not granted"
+            + (backendPid == null ? "" : " and pid = ?");
+    try (Connection c = ownerConnection();
+        PreparedStatement ps = c.prepareStatement(sql)) {
+      if (backendPid != null) ps.setInt(1, backendPid);
       while (System.nanoTime() < deadline) {
         try (ResultSet rs = ps.executeQuery()) {
           if (rs.next() && rs.getLong(1) > 0) return;
         }
         // 잠금에 닿기 전에 끝났으면 기다릴 이유가 없다 — 결과(예외)를 그대로 보인다.
-        if (waiter.isDone()) {
-          Object result = waiter.get();
-          throw new AssertionError(
-              "잠금 대기 전에 끝났다: " + result, result instanceof Throwable t ? t : null);
-        }
+        if (waiter.isDone()) throw finishedBeforeLock(waiter);
         Thread.sleep(20); // 잠금 대기 진입을 관측하는 폴링 간격 — 조건 대기다.
       }
     }
-    throw new AssertionError("행 잠금을 기다리는 상태가 되지 않았다");
+    throw new AssertionError(
+        backendPid == null ? "행 잠금을 기다리는 상태가 되지 않았다" : "세션 " + backendPid + " 이 잠금 대기에 들어서지 않았다");
+  }
+
+  /** waiter 가 잠금 대기에 닿기 전에 끝났음을 알리는 오류 — 결과가 예외면 원인으로 달아 보인다. */
+  private static AssertionError finishedBeforeLock(Future<?> waiter) throws Exception {
+    Object result = waiter.get();
+    return new AssertionError("잠금 대기 전에 끝났다: " + result, result instanceof Throwable t ? t : null);
   }
 
   /** 잠금을 쥔 쪽이 release 신호를 기다린다(최대 10초). 신호가 오지 않으면 테스트를 실패시킨다. */
@@ -67,7 +102,22 @@ public final class RowLockWaits {
   public static Object race(
       PlatformTransactionManager txManager, long tenantId, Runnable first, Callable<Object> second)
       throws Exception {
-    return hold(txManager, tenantId, first, second, true, false);
+    return hold(txManager, tenantId, first, second, true, false, null);
+  }
+
+  /**
+   * {@link #race(PlatformTransactionManager, long, Runnable, Callable)} 와 같되 second 의 잠금 대기를 DB 전체가
+   * 아니라 second 가 알려 주는 세션(secondPid)으로 좁혀 확인한다. second 는 자기 tx 안에서 pg_backend_pid() 를 secondPid 로
+   * 알려야 한다.
+   */
+  public static Object race(
+      PlatformTransactionManager txManager,
+      long tenantId,
+      Runnable first,
+      Callable<Object> second,
+      CompletableFuture<Integer> secondPid)
+      throws Exception {
+    return hold(txManager, tenantId, first, second, true, false, secondPid);
   }
 
   /**
@@ -77,7 +127,7 @@ public final class RowLockWaits {
   public static Object raceRollingBack(
       PlatformTransactionManager txManager, long tenantId, Runnable first, Callable<Object> second)
       throws Exception {
-    return hold(txManager, tenantId, first, second, true, true);
+    return hold(txManager, tenantId, first, second, true, true, null);
   }
 
   /**
@@ -88,13 +138,13 @@ public final class RowLockWaits {
   public static Object whileHolding(
       PlatformTransactionManager txManager, long tenantId, Runnable first, Callable<Object> second)
       throws Exception {
-    return hold(txManager, tenantId, first, second, false, false);
+    return hold(txManager, tenantId, first, second, false, false, null);
   }
 
   /**
    * race·raceRollingBack·whileHolding 의 공용 몸체 — first 를 커밋 전에 멈춰 잠금을 쥐게 한 뒤 second 를 보낸다.
    * secondWaits 면 second 가 잠금 대기에 들어선 것을 확인한 뒤 first 를 커밋시키고 second 결과를, 아니면 first 가 잠금을 쥔 동안
-   * second 결과를 먼저 받고 first 를 커밋시킨다.
+   * second 결과를 먼저 받고 first 를 커밋시킨다. secondPid 가 있으면 잠금 대기를 그 세션으로 좁혀 본다.
    */
   private static Object hold(
       PlatformTransactionManager txManager,
@@ -102,7 +152,8 @@ public final class RowLockWaits {
       Runnable first,
       Callable<Object> second,
       boolean secondWaits,
-      boolean rollbackFirst)
+      boolean rollbackFirst,
+      CompletableFuture<Integer> secondPid)
       throws Exception {
     CountDownLatch firstDone = new CountDownLatch(1);
     CountDownLatch release = new CountDownLatch(1);
@@ -161,7 +212,8 @@ public final class RowLockWaits {
       }
       // second 가 first 의 잠금을 실제로 기다리는 상태가 된 뒤에 first 를 커밋시킨다 — sleep 으로 가정하면 부하에서 순서가
       // 어긋난다(WP-1646·1647).
-      awaitLockWaiter(f2);
+      if (secondPid == null) awaitLockWaiter(f2);
+      else awaitLockWaiter(secondPid, f2);
       release.countDown();
       f1.get(20, TimeUnit.SECONDS);
       return f2.get(20, TimeUnit.SECONDS);

@@ -1220,6 +1220,8 @@ public class CalendarEventService {
                 // 방금 만든 쪽은 아래에서 지운다. 전환 대상은 override 가 아닌 단일 일정이라 자기 행만 잠근다
                 // (lockSeriesFor 와 같은 순서). 대상 캘린더는 일정 행보다 먼저 잠근다 — 캘린더 → 일정 행이 삭제와 같은 순서다(WP-2821).
                 // 잠그는 캘린더는 아래 doUpdateLocal 이 잠글 것과 같다(요청이 지정한 캘린더) — 그쪽은 이미 쥔 잠금이라 기다리지 않는다.
+                // WP-2897: 잠금 순서 advisory → 캘린더 → 일정 행 — CalendarTagRepository.lockAppTags 참고.
+                tagService.lockAppTagsBeforeEventLock(callerId, id);
                 if (req.calendarId() != null) {
                   calendarService.lockCalendarForEventWrite(callerId, req.calendarId());
                 }
@@ -1283,6 +1285,9 @@ public class CalendarEventService {
       EditScope scope,
       OffsetDateTime occurrenceDate,
       OffsetDateTime expectedUpdatedAt) {
+    // WP-2897: 잠금 순서 advisory → 캘린더 → 일정 행 — CalendarTagRepository.lockAppTags 참고.
+    // 잠금 전에는 범위 분기를 알 수 없어 THIS_AND_FOLLOWING 에서도 미리 잡는다(내 일정·내 태그 단위 락이라 해가 없다).
+    if (req.tagIds() != null) tagService.lockAppTagsBeforeEventLock(callerId, id);
     // WP-2821: 잠금 순서는 캘린더 삭제와 같게 캘린더 → 일정 행이다(삭제는 캘린더 FOR UPDATE 뒤 소속 일정 행을 잠근다). 일정 행을 먼저 잠그고
     // 아래 resolveCalendarId 에서 캘린더를 잠그면 삭제와 서로 역순으로 기다려 교착(40P01)이 난다. 그래서 행 잠금 전에 캘린더를 먼저 잡는다.
     Long preLockedCalendarId = lockCalendarBeforeEventRow(callerId, id, req, scope);

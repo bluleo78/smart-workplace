@@ -7,6 +7,7 @@ import static com.workplace.jooq.Tables.CALENDAR_TAG;
 
 import com.workplace.calendar.dto.CalendarTagRef;
 import com.workplace.calendar.dto.CalendarTagResponse;
+import com.workplace.global.tenant.TenantContext;
 import java.time.OffsetDateTime;
 import java.util.ArrayList;
 import java.util.Collection;
@@ -268,8 +269,15 @@ public class CalendarTagRepository {
   /**
    * 한 일정의 이 사용자 APP 연결을 tagIds 와 같게 맞춘다 — 빠진 것은 지우고 새 것은 넣는다. 다른 사람의 태그 연결과 OUTLOOK 연결은 건드리지 않는다.
    * tagIds 는 모두 이 사용자 것이라고 서비스가 확인한 뒤 부른다.
+   *
+   * <p>같은 사용자가 같은 일정의 태그를 두 세션(두 탭·UI+AI)에서 동시에 바꾸면, 서로 상대의 미커밋 INSERT 를 못 본 채 DELETE 해 두 집합의 합집합이
+   * 남는다(lost update). 그래서 DELETE 전에 테넌트+사용자+일정 단위 advisory 락을 잡아 줄 세운다 — 락을 얻은 뒤의 DELETE 는 READ
+   * COMMITTED 라 앞 트랜잭션이 커밋한 행을 보므로 마지막 요청이 이긴다. 락은 트랜잭션 종료 때 풀리므로 반드시 호출자의 쓰기 트랜잭션 안에서 불러야 한다.
+   *
+   * <p>잠금 순서(advisory 락 → 캘린더 행 → 일정 행)와 그 이유는 {@link #lockAppTags} 참고.
    */
   public void replaceAppLinks(long userId, long eventId, Collection<Long> tagIds) {
+    lockAppTags(userId, eventId);
     var mine =
         DSL.select(CALENDAR_TAG.ID).from(CALENDAR_TAG).where(CALENDAR_TAG.USER_ID.eq(userId));
     var del =
@@ -281,6 +289,20 @@ public class CalendarTagRepository {
     if (!tagIds.isEmpty()) del = del.and(CALENDAR_EVENT_TAG.TAG_ID.notIn(tagIds));
     dsl.deleteFrom(CALENDAR_EVENT_TAG).where(del).execute();
     insertLinks(eventId, tagIds, SOURCE_APP);
+  }
+
+  /**
+   * 이 사용자·일정(시리즈 마스터 id)의 앱 태그 교체용 트랜잭션 advisory 락을 잡는다 — 같은 키는 이미 쥔 세션에서 재진입이라 즉시 통과한다. 키는
+   * 테넌트+사용자+일정 이다. 트랜잭션 종료 때 풀리므로 호출자의 쓰기 트랜잭션 안에서만 부른다.
+   *
+   * <p>잠금 순서는 advisory 락 → 캘린더 행 → 일정 행이다(WP-2897). {@link #replaceAppLinks} 의 INSERT 는 FK 때문에 일정
+   * 행에 FOR KEY SHARE 를 잡으므로, 태그만 바꾸는 요청은 advisory 락을 쥔 채 일정 행을 기다린다. 일정 저장 경로가 일정 행을 먼저 잠근 채 이 락을
+   * 기다리면 역순이 되어 교착(40P01)한다. 그래서 일정 저장 경로(update·Outlook 전환)는 캘린더·일정 행 잠금 전에 이 메서드로 같은 락을 미리 잡는다.
+   */
+  public void lockAppTags(long userId, long eventId) {
+    dsl.execute(
+        "SELECT pg_advisory_xact_lock(hashtext('calendar-event-app-tags'), hashtext(?))",
+        TenantContext.require() + ":" + userId + ":" + eventId);
   }
 
   /**
