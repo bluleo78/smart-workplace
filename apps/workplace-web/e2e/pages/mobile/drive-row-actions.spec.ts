@@ -106,6 +106,27 @@ test.describe('모바일 드라이브 행 액션', () => {
     await expect(bar).toContainText('1개 선택')
   })
 
+  test('선택 모드 머리 전체선택 체크박스는 행 체크박스와 같은 20px 이고 왼쪽 x 도 같은 줄이다', { tag: '@layout' }, async ({ authenticatedPage: page }) => {
+    await stubDrive(page)
+    await page.goto(`/drive/spaces/${SPACE_ID}`)
+    await longPress(page, page.getByTestId('drive-row-file-70'))
+    const all = page.getByTestId('select-all')
+    const rowCheck = page.getByTestId('select-file-70')
+    await expect(all).toBeVisible()
+    await expect(async () => {
+      const a = await measureBox(all)
+      const r = await measureBox(rowCheck)
+      expect(a.width).toBe(20)
+      expect(a.height).toBe(20)
+      expect(r.width).toBe(20)
+      expect(r.height).toBe(20)
+      expect(Math.abs(a.x - r.x)).toBeLessThanOrEqual(1) // 왼쪽 끝 한 줄(WP-2846)
+      // 머리 줄 글자와 세로 가운데가 같다(20px 줄 안에서 박스가 정확히 가운데)
+      const label = await measureBox(page.getByText('전체선택', { exact: true }))
+      expect(Math.abs((a.y + a.height / 2) - (label.y + label.height / 2))).toBeLessThanOrEqual(1)
+    }).toPass()
+  })
+
   test('채널 파일 드로워에서도 ⋮ 시트와 선택 모드 하단 바가 화면 안에 보인다', { tag: '@layout' }, async ({ authenticatedPage: page }) => {
     const CH_SPACE = 8800
     await stubChannelMessages(page)
@@ -211,4 +232,19 @@ test('모바일 단일 파일 업로드 — 탭바 위 접힌 패널에 진행 �
   await expect(panel).toContainText('업로드를 취소했어요 · 0개 완료')
   await expect(cancel).toHaveCount(0)
   resolveUpload()
+})
+
+// WP-2859: 모바일 선택 모드에서만 키운 전체선택 체크박스(20px)가 데스크톱까지 새는 것을 막는다.
+// useIsMobile 은 뷰포트 lg(1024px) 미만이므로 뷰포트만 1440 으로 바꾸면 데스크톱 판정이 된다.
+test('데스크톱 폭에서는 전체선택 체크박스가 16px 그대로이다', { tag: '@layout' }, async ({ authenticatedPage: page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await stubDrive(page)
+  await page.goto(`/drive/spaces/${SPACE_ID}`)
+  const all = page.getByTestId('select-all')
+  await expect(all).toBeVisible()
+  await expect(async () => {
+    const a = await measureBox(all)
+    expect(a.width).toBe(16)
+    expect(a.height).toBe(16)
+  }).toPass()
 })

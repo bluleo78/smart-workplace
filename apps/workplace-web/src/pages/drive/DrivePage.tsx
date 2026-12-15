@@ -1296,7 +1296,8 @@ export function DrivePage({ spaceId: spaceIdProp }: { spaceId?: number } = {}) {
           data-testid="select-all"
           // 옆의 "전체선택" 텍스트가 label 로 연결되어 있지 않아 accessible name 이 비어있었다 (#800).
           aria-label={allSelected ? '전체 선택 해제' : '전체 선택'}
-          className="h-4 w-4 shrink-0"
+          // 모바일 크기(20px)는 renderRowCheck 행 체크박스와 같은 값 — 한쪽만 바꾸면 머리·행이 어긋난다.
+          className={cn('h-4 w-4 shrink-0', isMobile && 'h-5 w-5')}
         />
         <span aria-hidden="true">전체선택</span>
       </div>
