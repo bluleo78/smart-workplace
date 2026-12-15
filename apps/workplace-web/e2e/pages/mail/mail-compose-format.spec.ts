@@ -59,12 +59,19 @@ test.describe('메일 작성 서식 (WP-1524)', () => {
     expect(Math.abs(b2.width - b1.width)).toBeLessThanOrEqual(1)
   })
 
-  // WP-2849 — 서식 단추는 36px(디자인 시스템 기본 아이콘 단추). 가장 긴 글꼴 이름을 골라도 단추가 눌려 작아지지 않고
-  // 둘째 줄이 넘치지 않는다(넘치는 단추는 다음 줄로 접힌다).
-  test('512px 작성창 서식 단추는 36px 이고 긴 글꼴을 골라도 눌리거나 넘치지 않는다(WP-2849)', { tag: '@layout' }, async ({ authenticatedPage: page }) => {
+  // WP-2849 — 서식 단추는 36px(디자인 시스템 기본 아이콘 단추). 기본 글꼴 512px 에서는 둘째 줄이 한 줄로 들어가고,
+  // 가장 긴 글꼴 이름을 골라도 단추가 눌려 작아지지 않는다 — 넘치면 묶음 단위로만 다음 줄로 접혀 구분선이 홀로 남지 않는다(리뷰 후속).
+  test('512px 작성창 서식 단추는 36px 이고 긴 글꼴을 골라도 묶음째 접힐 뿐 눌리지 않는다(WP-2849)', { tag: '@layout' }, async ({ authenticatedPage: page }) => {
     await openComposeWithFormatRow(page)
     const row1 = page.getByTestId('mail-composer-toolbar')
     const row2 = page.getByTestId('mail-composer-format-row')
+    /** 줄 안 단추들의 윗변(y) 종류 수 — 1 이면 한 줄. */
+    const buttonLines = (row: Locator) =>
+      row.getByRole('button').evaluateAll((els) => new Set(els.map((e) => Math.round(e.getBoundingClientRect().top))).size)
+    // 기본 글꼴 — 두 줄 모두 접히지 않는다(접히면 줄이 36px 만큼 높아진다).
+    expect(await buttonLines(row1)).toBe(1)
+    expect(await buttonLines(row2)).toBe(1)
+
     await page.getByRole('button', { name: '글꼴' }).click()
     await page.getByRole('menuitemradio', { name: 'Times New Roman' }).click()
     for (const row of [row1, row2]) {
@@ -80,6 +87,14 @@ test.describe('메일 작성 서식 (WP-1524)', () => {
         expect(r.x + r.width, `${name} 오른쪽 끝`).toBeLessThanOrEqual(rb.x + rb.width + 0.5)
       }
     }
+    // 긴 글꼴이면 둘째 줄은 실제로 접히고, 묶음 안에서는 접히지 않는다 — 묶음마다 구분선·단추의 세로 가운데가 같다
+    // (구분선은 뒤 묶음과 함께 넘어가 줄 끝에 홀로 남지 않는다).
+    expect(await buttonLines(row2)).toBeGreaterThan(1)
+    const groupLines = await row2.locator('[data-mail-format-group]').evaluateAll((groups) =>
+      groups.map((g) => new Set([...g.children].map((c) => { const r = c.getBoundingClientRect(); return Math.round(r.top + r.height / 2) })).size),
+    )
+    expect(groupLines.length).toBeGreaterThan(1)
+    expect(groupLines.every((n) => n === 1), `묶음별 줄 수 ${groupLines}`).toBe(true)
   })
 
   test('읽기 창으로 두 줄이 함께 위에 붙어 본문을 스크롤해도 보인다', { tag: '@layout' }, async ({ authenticatedPage: page }) => {
