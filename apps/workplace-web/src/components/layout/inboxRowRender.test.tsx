@@ -118,4 +118,31 @@ describe('알림 창 행 다시 그리기(WP-2886)', () => {
       vi.useRealTimers()
     }
   })
+
+  test('보기 전환 직후 앞 행만 그린 동안은 푸터가 다음 페이지를 부르지 않는다(리뷰 후속)', async () => {
+    const io = controlIntersection()
+    // 푸터 sentinel 을 지켜보기 시작한 순간의 행 수를 적는다 — 짧은 목록일 때 지켜보면 깊은 스크롤 위치에서 곧바로 다음 페이지를 부른다.
+    const observedAt: number[] = []
+    // controlIntersection 이 테스트마다 새 가짜 클래스를 깔고 끝나면 되돌리므로 그 프로토타입만 고쳐도 다른 테스트로 새지 않는다.
+    const Fake = globalThis.IntersectionObserver
+    const observe = Fake.prototype.observe
+    Fake.prototype.observe = function (this: IntersectionObserver, el: Element) {
+      if (el.getAttribute('data-testid') === 'inbox-next-page') observedAt.push(screen.queryAllByTestId('inbox-item').length)
+      return observe.call(this, el)
+    }
+    const { user } = renderScreen(<InboxHarness />, { path: '/', handlers: handlers(80) })
+    await screen.findAllByTestId('inbox-item')
+    // 3쪽(60행)까지만 불러온다 — 4쪽이 남아 돌아왔을 때도 푸터가 그려진다.
+    await waitFor(() => {
+      if (screen.getAllByTestId('inbox-item').length < 60) io.set(() => true)
+      expect(screen.getAllByTestId('inbox-item')).toHaveLength(60)
+    })
+    await user.click(screen.getByTestId('inbox-tab-archive'))
+    await screen.findByTestId('inbox-unarchive')
+    observedAt.length = 0
+    await user.click(screen.getByTestId('inbox-tab-inbox'))
+    await waitFor(() => expect(screen.getAllByTestId('inbox-item')).toHaveLength(60))
+    await waitFor(() => expect(observedAt.length).toBeGreaterThan(0))
+    expect(observedAt.every((n) => n === 60)).toBe(true)
+  })
 })
