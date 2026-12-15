@@ -1,6 +1,6 @@
 import { CSS } from '@dnd-kit/utilities'
 import { ChevronDown, ChevronRight, CornerDownRight, FileCode, Link2, Link2Off, MoreHorizontal, Plus, Star, Trash2 } from 'lucide-react'
-import { useCallback, useLayoutEffect, useRef } from 'react'
+import { memo, useCallback, useLayoutEffect, useRef } from 'react'
 
 import { AiSignalBadge } from '@/components/ai/AiSignalBadge'
 import { TouchRowActionsMenu } from '@/components/mobile/TouchRowActionsMenu'
@@ -24,31 +24,8 @@ import type { TreeShareMark } from './wikiShare'
 // 들여쓰기 1단계 폭(px) — 사이드바와 동일 값.
 const INDENT = 16
 
-/**
- * 노트 트리 행 — 접기 토글(자식 있을 때) + 제목(클릭=이동) + 호버 시 ＋(하위 생성)·⋯(이동…·삭제).
- * DnD 는 useSortable. PointerSensor distance:5 가 클릭과 드래그를 분리하므로 행 컨테이너에
- * listeners 를 두고, 내부 버튼은 stopPropagation 으로 이동/드래그와 분리한다.
- * 터치 기기(pointer: coarse)는 hover 가 없어 ＋·⋯ 클러스터에 닿을 수 없으므로 44px ⋯ 하나로 모은다(WP-237) —
- * 폭 <1024(휴대폰)는 액션 시트, ≥1024(태블릿)는 드롭다운. 마우스 데스크톱은 기존 hover 클러스터 그대로.
- */
-export function WikiTreeRow({
-  id,
-  title,
-  aiAttributed,
-  htmlDocument = false,
-  shareMark,
-  depth,
-  hasChildren,
-  collapsed,
-  selected,
-  onToggle,
-  onOpen,
-  onAddChild,
-  onRequestDelete,
-  onRequestMove,
-  onImportHtmlChild,
-  canEdit,
-}: {
+/** 행 props — 껍데기와 본문이 같이 쓴다. */
+type WikiTreeRowProps = {
   id: number
   title: string
   // #736: 이 페이지에 AI 생성 이력이 있는지 — true 면 제목 옆에 AiSignalBadge 노출.
@@ -71,7 +48,19 @@ export function WikiTreeRow({
   onImportHtmlChild?: (id: number) => void
   /** 이 공간에 쓸 수 있는지(WP-602) — 거짓(VIEWER)이면 하위 페이지·삭제 버튼을 감추고 끌어 옮기기를 끈다(눌러도 403). */
   canEdit: boolean
-}) {
+}
+
+/**
+ * 노트 트리 행 — 접기 토글(자식 있을 때) + 제목(클릭=이동) + 호버 시 ＋(하위 생성)·⋯(이동…·삭제).
+ * DnD 는 useSortable. PointerSensor distance:5 가 클릭과 드래그를 분리하므로 행 컨테이너에
+ * listeners 를 두고, 내부 버튼은 stopPropagation 으로 이동/드래그와 분리한다.
+ * 터치 기기(pointer: coarse)는 hover 가 없어 ＋·⋯ 클러스터에 닿을 수 없으므로 44px ⋯ 하나로 모은다(WP-237) —
+ * 폭 <1024(휴대폰)는 액션 시트, ≥1024(태블릿)는 드롭다운. 마우스 데스크톱은 기존 hover 클러스터 그대로.
+ * WP-2882: 이 컴포넌트는 껍데기(useSortable·루트 div·키 처리)만 맡고, 그 안은 memo 된 WikiTreeRowBody 가 그린다.
+ */
+export function WikiTreeRow(props: WikiTreeRowProps) {
+  // 껍데기가 쓰는 값만 꺼낸다 — 나머지는 본문에 그대로 넘긴다(WP-2882).
+  const { id, title, depth, canEdit, onOpen } = props
   // role: 'listitem' — dnd-kit 기본값(role="button")을 쓰면 행 안에 실제 button 3개(열기/자식추가/메뉴)가
   // 중첩되어 무효한 interactive-in-interactive 구조가 되고, accname 계산 시 세 버튼 이름이 하나로
   // 뒤섞여 낭독된다(#801). listitem 도 상호작용 역할이 아니고 콘텐츠 기반 이름 계산을 하지 않아 자손 버튼과 충돌하지 않으며,
@@ -111,6 +100,48 @@ export function WikiTreeRow({
     }
   }
   const style = { transform: CSS.Translate.toString(transform), transition }
+  return (
+    <div
+      ref={rootRef}
+      style={style}
+      // 편집 권한이 없으면(드래그 불가) dnd-kit 속성·리스너를 펼치지 않는다 — disabled 면 aria-disabled="true" 가 붙어 행과 그 안의
+      // 열기·접기 버튼까지 스크린리더에 「사용 불가」로 읽혔다(WP-713). 행 역할(listitem)만 남긴다.
+      {...(canEdit ? { ...attributes, ...listeners, onKeyDown: handleRowKeyDown } : { role: 'listitem' })}
+      // 화면 들여쓰기 단계(1부터) — 스크린리더가 「수준 N」으로 읽어 트리 깊이를 알린다(WP-2601).
+      aria-level={depth + 1}
+      aria-label={title || '제목 없음'}
+      data-testid={`wiki-tree-row-${id}`}
+      className={`group relative flex items-center ${isDragging ? 'opacity-50' : ''}`}
+    >
+      {/* 본문은 memo — 접기·펼치기로 dnd-kit 문맥이 바뀌어 이 껍데기가 다시 그려져도 props 가 같으면 건너뛴다(WP-2882). style·listeners 는 본문에 넘기지 않는다. */}
+      <WikiTreeRowBody {...props} />
+    </div>
+  )
+}
+
+/**
+ * 행 본문(WP-2882) — 토글·제목·배지·＋·⋯ 메뉴. 껍데기(WikiTreeRow)가 dnd-kit 문맥(useSortable) 변화로 매 클릭 다시 그려져도
+ * props(원시값·안정 콜백)가 같으면 memo 로 건너뛰어, 300행 트리에서 접기·펼치기 때 바뀐 행만 본문을 다시 그린다.
+ * 껍데기 값(style·listeners·transform)은 일부러 받지 않는다 — 매 렌더 새 객체라 memo 가 무력해진다.
+ */
+const WikiTreeRowBody = memo(function WikiTreeRowBody({
+  id,
+  title,
+  aiAttributed,
+  htmlDocument = false,
+  shareMark,
+  depth,
+  hasChildren,
+  collapsed,
+  selected,
+  onToggle,
+  onOpen,
+  onAddChild,
+  onRequestDelete,
+  onRequestMove,
+  onImportHtmlChild,
+  canEdit,
+}: WikiTreeRowProps) {
   const label = title || '제목 없음'
   // WP-1462 선택된(mount 되거나 막 선택된) 행을 트리 스크롤 영역 안으로 드러낸다 — 새로 연 페이지 행이 목록 밖에 남지 않게.
   // selected 에만 걸어 목록 재조회·끌기·접기에는 다시 굴리지 않는다.
@@ -129,135 +160,122 @@ export function WikiTreeRow({
   const { toggle: toggleStar } = useToggleWikiStar()
   const starLabel = starred ? '즐겨찾기 빼기' : '즐겨찾기'
   return (
-    <div
-      ref={rootRef}
-      style={style}
-      // 편집 권한이 없으면(드래그 불가) dnd-kit 속성·리스너를 펼치지 않는다 — disabled 면 aria-disabled="true" 가 붙어 행과 그 안의
-      // 열기·접기 버튼까지 스크린리더에 「사용 불가」로 읽혔다(WP-713). 행 역할(listitem)만 남긴다.
-      {...(canEdit ? { ...attributes, ...listeners, onKeyDown: handleRowKeyDown } : { role: 'listitem' })}
-      // 화면 들여쓰기 단계(1부터) — 스크린리더가 「수준 N」으로 읽어 트리 깊이를 알린다(WP-2601).
-      aria-level={depth + 1}
-      aria-label={label}
-      data-testid={`wiki-tree-row-${id}`}
-      className={`group relative flex items-center ${isDragging ? 'opacity-50' : ''}`}
-    >
-      <div ref={innerRef} className="flex w-full items-center" style={{ paddingLeft: depth * INDENT }}>
-        {hasChildren ? (
-          <button
-            type="button"
-            // 행마다 반복되는 버튼들 — 이름에 페이지 제목을 넣어 어느 페이지의 버튼인지 알 수 있게 한다(WP-923).
-            aria-label={`${label} ${collapsed ? '펼치기' : '접기'}`}
-            aria-expanded={!collapsed}
-            onClick={(e) => {
-              e.stopPropagation()
-              onToggle(id)
-            }}
-            className="flex h-6 w-6 shrink-0 items-center justify-center rounded text-muted-foreground hover:bg-accent"
-          >
-            {collapsed ? <ChevronRight className="h-3.5 w-3.5" /> : <ChevronDown className="h-3.5 w-3.5" />}
-          </button>
-        ) : (
-          <span className="h-6 w-6 shrink-0" />
-        )}
+    <div ref={innerRef} className="flex w-full items-center" style={{ paddingLeft: depth * INDENT }}>
+      {hasChildren ? (
         <button
           type="button"
-          onClick={() => onOpen(id)}
-          // 「더 보기」 뒤 포커스를 새로 보인 첫 자식으로 옮길 때 찾는 표식(WP-2526 리뷰 후속).
-          data-testid={`wiki-tree-open-${id}`}
-          data-open-page={id}
-          aria-current={selected ? 'page' : undefined}
-          className={cn(
-            'flex min-w-0 flex-1 items-center gap-1 rounded px-2 py-1 text-left text-sm hover:bg-accent',
-            selected && SELECTED_ROW_CLASS,
-          )}
+          // 행마다 반복되는 버튼들 — 이름에 페이지 제목을 넣어 어느 페이지의 버튼인지 알 수 있게 한다(WP-923).
+          aria-label={`${label} ${collapsed ? '펼치기' : '접기'}`}
+          aria-expanded={!collapsed}
+          onClick={(e) => {
+            e.stopPropagation()
+            onToggle(id)
+          }}
+          className="flex h-6 w-6 shrink-0 items-center justify-center rounded text-muted-foreground hover:bg-accent"
         >
-          {htmlDocument && <FileCode className="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />}
-          {/* WP-1440 — 깊은 단계에서 잘린 제목을 마우스로 확인. 버튼 이름과 같은 문자열이라 접근 이름은 바뀌지 않는다. */}
-          <span className="truncate" title={label}>
-            {label}
-          </span>
-          {htmlDocument && <WikiHtmlBadge testId={`wiki-tree-html-badge-${id}`} />}
-          {aiAttributed && (
-            <AiSignalBadge
-              variant="info"
-              reason="AI가 생성한 콘텐츠를 포함합니다"
-              data-testid={`wiki-tree-ai-badge-${id}`}
-              className="shrink-0"
-            >
-              AI
-            </AiSignalBadge>
-          )}
-          {shareMark && <ShareMarkIcon id={id} mark={shareMark} />}
+          {collapsed ? <ChevronRight className="h-3.5 w-3.5" /> : <ChevronDown className="h-3.5 w-3.5" />}
         </button>
-        {!canEdit ? null : coarse ? (
-          // 터치: 제목 옆 제자리(absolute 아님)에 ⋯ 하나 — 제목을 덮지 않는다(WP-237).
-          // 행의 DnD 리스너로 이벤트가 새지 않게 isolateEvents 로 버블링을 끊는다.
-          <TouchRowActionsMenu
-            title={label}
-            ariaLabel={`${label} 페이지 메뉴`}
-            testId={`wiki-tree-more-${id}`}
-            sheetTestId="wiki-tree-action-sheet"
-            isolateEvents
-            actions={[
-              { key: 'wiki-add-child', label: '하위 페이지 추가', icon: <Plus />, onSelect: () => onAddChild(id) },
-              ...(onImportHtmlChild
-                ? [{ key: 'wiki-import-html-child', label: 'HTML 파일로 하위 노트', icon: <FileCode />, onSelect: () => onImportHtmlChild(id) }]
-                : []),
-              { key: 'wiki-move', label: '이동…', icon: <CornerDownRight />, onSelect: requestMove },
-              { key: 'wiki-star', label: starLabel, icon: <Star />, onSelect: () => toggleStar(id, !starred) },
-              { key: 'wiki-delete', label: '삭제', icon: <Trash2 />, destructive: true, onSelect: requestDelete },
-            ]}
-          />
-        ) : (
-          <div className="absolute right-1 flex items-center gap-0.5 opacity-0 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100">
-            <button
-              type="button"
-              aria-label={`${label} 하위 페이지 추가`}
-              onClick={(e) => {
-                e.stopPropagation()
-                onAddChild(id)
-              }}
+      ) : (
+        <span className="h-6 w-6 shrink-0" />
+      )}
+      <button
+        type="button"
+        onClick={() => onOpen(id)}
+        // 「더 보기」 뒤 포커스를 새로 보인 첫 자식으로 옮길 때 찾는 표식(WP-2526 리뷰 후속).
+        data-testid={`wiki-tree-open-${id}`}
+        data-open-page={id}
+        aria-current={selected ? 'page' : undefined}
+        className={cn(
+          'flex min-w-0 flex-1 items-center gap-1 rounded px-2 py-1 text-left text-sm hover:bg-accent',
+          selected && SELECTED_ROW_CLASS,
+        )}
+      >
+        {htmlDocument && <FileCode className="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />}
+        {/* WP-1440 — 깊은 단계에서 잘린 제목을 마우스로 확인. 버튼 이름과 같은 문자열이라 접근 이름은 바뀌지 않는다. */}
+        <span className="truncate" title={label}>
+          {label}
+        </span>
+        {htmlDocument && <WikiHtmlBadge testId={`wiki-tree-html-badge-${id}`} />}
+        {aiAttributed && (
+          <AiSignalBadge
+            variant="info"
+            reason="AI가 생성한 콘텐츠를 포함합니다"
+            data-testid={`wiki-tree-ai-badge-${id}`}
+            className="shrink-0"
+          >
+            AI
+          </AiSignalBadge>
+        )}
+        {shareMark && <ShareMarkIcon id={id} mark={shareMark} />}
+      </button>
+      {!canEdit ? null : coarse ? (
+        // 터치: 제목 옆 제자리(absolute 아님)에 ⋯ 하나 — 제목을 덮지 않는다(WP-237).
+        // 행의 DnD 리스너로 이벤트가 새지 않게 isolateEvents 로 버블링을 끊는다.
+        <TouchRowActionsMenu
+          title={label}
+          ariaLabel={`${label} 페이지 메뉴`}
+          testId={`wiki-tree-more-${id}`}
+          sheetTestId="wiki-tree-action-sheet"
+          isolateEvents
+          actions={[
+            { key: 'wiki-add-child', label: '하위 페이지 추가', icon: <Plus />, onSelect: () => onAddChild(id) },
+            ...(onImportHtmlChild
+              ? [{ key: 'wiki-import-html-child', label: 'HTML 파일로 하위 노트', icon: <FileCode />, onSelect: () => onImportHtmlChild(id) }]
+              : []),
+            { key: 'wiki-move', label: '이동…', icon: <CornerDownRight />, onSelect: requestMove },
+            { key: 'wiki-star', label: starLabel, icon: <Star />, onSelect: () => toggleStar(id, !starred) },
+            { key: 'wiki-delete', label: '삭제', icon: <Trash2 />, destructive: true, onSelect: requestDelete },
+          ]}
+        />
+      ) : (
+        <div className="absolute right-1 flex items-center gap-0.5 opacity-0 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100">
+          <button
+            type="button"
+            aria-label={`${label} 하위 페이지 추가`}
+            onClick={(e) => {
+              e.stopPropagation()
+              onAddChild(id)
+            }}
+            className="flex h-6 w-6 items-center justify-center rounded bg-background text-muted-foreground hover:bg-accent hover:text-foreground"
+          >
+            <Plus className="h-3.5 w-3.5" />
+          </button>
+          <DropdownMenu>
+            <DropdownMenuTrigger
+              aria-label={`${label} 페이지 메뉴`}
+              onClick={(e) => e.stopPropagation()}
               className="flex h-6 w-6 items-center justify-center rounded bg-background text-muted-foreground hover:bg-accent hover:text-foreground"
             >
-              <Plus className="h-3.5 w-3.5" />
-            </button>
-            <DropdownMenu>
-              <DropdownMenuTrigger
-                aria-label={`${label} 페이지 메뉴`}
-                onClick={(e) => e.stopPropagation()}
-                className="flex h-6 w-6 items-center justify-center rounded bg-background text-muted-foreground hover:bg-accent hover:text-foreground"
-              >
-                <MoreHorizontal className="h-3.5 w-3.5" />
-              </DropdownMenuTrigger>
-              <DropdownMenuContent align="start" onClick={(e) => e.stopPropagation()}>
-                <DropdownMenuItem onSelect={requestMove}>
-                  <CornerDownRight />
-                  이동…
+              <MoreHorizontal className="h-3.5 w-3.5" />
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="start" onClick={(e) => e.stopPropagation()}>
+              <DropdownMenuItem onSelect={requestMove}>
+                <CornerDownRight />
+                이동…
+              </DropdownMenuItem>
+              {onImportHtmlChild && (
+                <DropdownMenuItem data-testid={`wiki-tree-import-html-${id}`} onSelect={() => onImportHtmlChild(id)}>
+                  <FileCode />
+                  HTML 파일로 하위 노트
                 </DropdownMenuItem>
-                {onImportHtmlChild && (
-                  <DropdownMenuItem data-testid={`wiki-tree-import-html-${id}`} onSelect={() => onImportHtmlChild(id)}>
-                    <FileCode />
-                    HTML 파일로 하위 노트
-                  </DropdownMenuItem>
-                )}
-                {/* 「즐겨찾기」는 기존 항목 순서를 건드리지 않고 「이동…」·HTML 항목 뒤, 삭제 구분선 앞에 둔다(WP-1765). */}
-                <DropdownMenuItem data-testid={`wiki-tree-star-${id}`} onSelect={() => toggleStar(id, !starred)}>
-                  <Star />
-                  {starLabel}
-                </DropdownMenuItem>
-                <DropdownMenuSeparator />
-                <DropdownMenuItem variant="destructive" onSelect={requestDelete}>
-                  <Trash2 />
-                  삭제
-                </DropdownMenuItem>
-              </DropdownMenuContent>
-            </DropdownMenu>
-          </div>
-        )}
-      </div>
+              )}
+              {/* 「즐겨찾기」는 기존 항목 순서를 건드리지 않고 「이동…」·HTML 항목 뒤, 삭제 구분선 앞에 둔다(WP-1765). */}
+              <DropdownMenuItem data-testid={`wiki-tree-star-${id}`} onSelect={() => toggleStar(id, !starred)}>
+                <Star />
+                {starLabel}
+              </DropdownMenuItem>
+              <DropdownMenuSeparator />
+              <DropdownMenuItem variant="destructive" onSelect={requestDelete}>
+                <Trash2 />
+                삭제
+              </DropdownMenuItem>
+            </DropdownMenuContent>
+          </DropdownMenu>
+        </div>
+      )}
     </div>
   )
-}
+})
 
 /** 트리 공유 표시의 읽는 이름·툴팁 — 표시 종류마다 하나. */
 const SHARE_MARK_LABEL: Record<TreeShareMark, string> = {

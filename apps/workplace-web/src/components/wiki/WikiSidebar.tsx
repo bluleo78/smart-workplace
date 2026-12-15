@@ -17,7 +17,7 @@ import {
   verticalListSortingStrategy,
 } from '@dnd-kit/sortable'
 import { BookOpen, ChevronDown, ClipboardPaste, Clock, FileCode, FilePlus, FileText, FileUp, MoreHorizontal, Star } from 'lucide-react'
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { NavLink, useLocation, useNavigate, useParams } from 'react-router-dom'
 import { toast } from 'sonner'
 
@@ -44,6 +44,7 @@ import {
 import { copyShareLink } from '@/components/share/shareActions'
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip'
 import { useIsMobile } from '@/hooks/useIsMobile'
+import { useLatestLayout } from '@/hooks/useLatest'
 import { useWikiLastSpaceKey } from '@/hooks/useWikiLastVisitedKey'
 import { parseId } from '@/lib/historyParam'
 import { failedWithoutData } from '@/lib/queryFailure'
@@ -459,6 +460,9 @@ export function WikiSidebar({
     [flatItems, activeId],
   )
 
+  // SortableContext items — id 배열을 dndItems 가 바뀔 때만 새로 만든다(WP-2882). 렌더마다 새 배열이면 dnd-kit 이 매번 항목 변경으로 본다.
+  const dndItemIds = useMemo(() => dndItems.map((i) => i.id), [dndItems])
+
   // 그릴 행 — 드래그 중에는 active 의 후손 행(화면 depth 가 더 깊은 연속 구간, 묶음 행 포함)과 「더 보기」·연/월 묶음 행을 뺀다.
   // dndItems(후손 제외)와 같은 집합의 페이지 행을 그리므로 SortableContext 항목과 어긋나지 않는다.
   const visibleRows = useMemo(() => {
@@ -560,6 +564,17 @@ export function WikiSidebar({
     expandParent(parentId)
     await createPage(parentId)
   }
+
+  // 행에 넘기는 콜백을 안정 참조로(WP-2882) — 렌더마다 새 함수면 행 본문 memo 가 매번 깨져 접기·펼치기에 300행이 다시 그려진다.
+  // latest ref 로 늘 최신 함수를 부르므로(spaceId 가 바뀐 뒤에도 옛 공간으로 가지 않는다) 참조는 한 번만 만든다.
+  // ref 는 useLatestLayout 으로 그리기 전에 고친다 — 공용 useLatest(passive effect)는 다시 그린 직후 클릭이 옛 함수를 부를 틈이 있다.
+  const latest = useLatestLayout({ toggleCollapse, openPage, addSubPage, pickHtmlFile, toggleGroup, showMore })
+  const stableToggleCollapse = useCallback((id: number) => latest.current.toggleCollapse(id), [latest])
+  const stableOpenPage = useCallback((id: number) => latest.current.openPage(id), [latest])
+  const stableAddSubPage = useCallback((id: number) => latest.current.addSubPage(id), [latest])
+  const stablePickHtmlFile = useCallback((id: number | null) => latest.current.pickHtmlFile(id), [latest])
+  const stableToggleGroup = useCallback((key: string, open: boolean) => latest.current.toggleGroup(key, open), [latest])
+  const stableShowMore = useCallback((key: string) => latest.current.showMore(key), [latest])
 
   // 삭제 확정 — 열려 있던 페이지가 삭제되면 스페이스 루트로 이동.
   const confirmDelete = () => {
@@ -955,7 +970,7 @@ export function WikiSidebar({
             onDragCancel={resetDnd}
           >
             <SortableContext
-              items={dndItems.map((i) => i.id)}
+              items={dndItemIds}
               strategy={verticalListSortingStrategy}
             >
               {/* 행 평면 배열을 목록으로 묶는다(WP-2601) — 행이 listitem 이라 부모 list 가 필요하다. DndContext 의 live region(status)이
@@ -971,7 +986,7 @@ export function WikiSidebar({
                         count={row.count}
                         open={row.open}
                         depth={row.displayDepth}
-                        onToggle={toggleGroup}
+                        onToggle={stableToggleGroup}
                       />
                     )
                   }
@@ -983,7 +998,7 @@ export function WikiSidebar({
                         parentId={row.parentId}
                         depth={row.displayDepth}
                         count={row.count}
-                        onClick={showMore}
+                        onClick={stableShowMore}
                       />
                     )
                   }
@@ -1001,12 +1016,12 @@ export function WikiSidebar({
                       hasChildren={item.hasChildren}
                       collapsed={collapsed.has(item.id)}
                       selected={item.id === activePageId}
-                      onToggle={toggleCollapse}
-                      onOpen={openPage}
-                      onAddChild={addSubPage}
+                      onToggle={stableToggleCollapse}
+                      onOpen={stableOpenPage}
+                      onAddChild={stableAddSubPage}
                       onRequestDelete={setDeleteTarget}
                       onRequestMove={setMoveTarget}
-                      onImportHtmlChild={pickHtmlFile}
+                      onImportHtmlChild={stablePickHtmlFile}
                       canEdit={canEdit}
                     />
                   )
