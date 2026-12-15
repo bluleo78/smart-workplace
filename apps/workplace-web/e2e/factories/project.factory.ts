@@ -25,6 +25,23 @@ export function createProject(overrides: Partial<ProjectResponse> = {}): Project
   };
 }
 
+/**
+ * 창 렌더링(WP-2881) 테스트용 프로젝트 n 건 — key `P001`…, 이름 `프로젝트 001`…, 번호가 클수록 updatedAt 이 최근이다.
+ * 최근순 첫 행은 마지막 번호, 이름순 첫 행은 P001 이라 정렬 결과를 키로 바로 확인할 수 있다(vitest·E2E 공용).
+ */
+export function createProjects(n: number): ProjectResponse[] {
+  const width = Math.max(3, String(n).length);
+  return Array.from({ length: n }, (_, i) => {
+    const num = String(i + 1).padStart(width, '0');
+    return createProject({
+      id: i + 1,
+      key: `P${num}`,
+      name: `프로젝트 ${num}`,
+      updatedAt: new Date(Date.UTC(2026, 0, 1, 0, i + 1)).toISOString(),
+    });
+  });
+}
+
 // 테스트용 프로젝트 멤버 객체 팩토리.
 export function createMember(overrides: Partial<MemberResponse> = {}): MemberResponse {
   const now = new Date().toISOString();

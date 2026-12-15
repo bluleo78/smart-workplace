@@ -26,4 +26,13 @@ describe('ProjectListRow (모바일)', () => {
     expect(screen.getByText(name)).toHaveClass('truncate')
     expect(screen.getByText(name)).toHaveAttribute('title', name)
   })
+
+  it('setSize 와 posInSet 을 주면 모바일 행에도 aria-setsize·aria-posinset 이 붙는다(WP-2881)', () => {
+    renderWithProviders(
+      <ProjectListRow project={createProject({ key: 'EX' })} fav={false} onToggleFav={() => {}} setSize={300} posInSet={5} />,
+    )
+    const row = screen.getByTestId('project-row-EX')
+    expect(row).toHaveAttribute('aria-setsize', '300')
+    expect(row).toHaveAttribute('aria-posinset', '5')
+  })
 })
