@@ -20,7 +20,7 @@ public record UpdateExternalContactRequest(
     // 계정 이메일과 같은 규칙(AccountIdentifierRules, WP-780). 빈 문자열(값 비우기)은 허용한다.
     @Size(max = 255)
         @Pattern(
-            regexp = AccountIdentifierRules.ASCII_ONLY,
+            regexp = AccountIdentifierRules.EMAIL_ASCII_ONLY, // 256자 이상은 @Size 혼자 판정(WP-2869)
             message = AccountIdentifierRules.EMAIL_ASCII_ONLY_MESSAGE)
         // 로컬 파트·도메인 형식은 이 규칙 하나로 판정한다(WP-2832) — @Email 을 따로 두면 웹 폼이 두 규칙을 따라 할 수 없어 어긋났다(WP-2837)
         @Pattern(

@@ -35,8 +35,13 @@ describe('isValidContactEmail (WP-2832·WP-2837)', () => {
   })
 
   // 아주 긴 값을 %s 로 찍으면 테스트 이름이 1만 자가 되므로 따로 짧은 이름을 준다.
-  it('점이 많은 아주 긴 로컬 파트도 멈추지 않고 거절한다', () => {
-    expect(isValidContactEmail('a.'.repeat(5000) + 'a@x.com')).toBe(false)
+  it('점이 많은 상한 가까운 로컬 파트도 멈추지 않고 거절한다', () => {
+    expect(isValidContactEmail('a.'.repeat(120) + 'a@x.com')).toBe(false)
+  })
+
+  // WP-2869: 상한을 넘는 아주 긴 값은 형식 정규식까지 가지 않고 곧바로 통과시킨다(길이 문구는 max 가 맡는다).
+  it('1만 자 넘는 값은 형식 판정 전에 길이로 넘긴다', () => {
+    expect(isValidContactEmail('a.'.repeat(5000) + 'a@x.com')).toBe(true)
   })
 
   it.each([
@@ -184,5 +189,36 @@ describe('저장된 이메일을 그대로 둔 수정 (WP-2837 리뷰 후속)', 
 
   it('저장된 이메일이 없고 칸도 비었으면 보낼 것이 없어 뺀다', () => {
     expect(toUpdateContactBody(form(''), null)).not.toHaveProperty('email')
+  })
+})
+
+// WP-2869: 255자를 넘는 이메일은 길이 문구 하나로만 거절한다(형식·ASCII 판정은 건너뛴다).
+describe('255자를 넘는 이메일 (WP-2869)', () => {
+  const base = { name: '박외부', phone: '', organization: '', title: '', notes: '', visibility: 'SHARED' as const }
+  // 정확히 256자(trim 뒤)인 세 값 — ASCII, 안쪽 공백, 키릴 문자
+  const longAscii = 'a'.repeat(250) + '@x.com'
+  const longSpace = 'a'.repeat(120) + ' ' + 'b'.repeat(129) + '@x.com'
+  const longCyrillic = '\u0430'.repeat(250) + '@x.com'
+
+  it.each([
+    ['ASCII', longAscii],
+    ['안쪽 공백', longSpace],
+    ['키릴 문자', longCyrillic],
+  ])('%s 256자 이메일은 email 칸 길이 문구 하나만 낸다', (_description, value) => {
+    expect(value.length).toBe(256)
+    const result = externalContactSchema.safeParse({ ...base, email: value })
+    expect(result.success).toBe(false)
+    const emailIssues = result.error?.issues.filter((issue) => issue.path[0] === 'email') ?? []
+    expect(emailIssues).toHaveLength(1)
+    expect(emailIssues[0]?.message).toBe('255자 이내')
+  })
+
+  it('정확히 255자인 정상 주소는 통과한다', () => {
+    const local = 'a'.repeat(64)
+    const domain = 'b'.repeat(63) + '.' + 'c'.repeat(63) + '.' + 'd'.repeat(58) + '.com'
+    const value = local + '@' + domain
+    expect(value.length).toBe(255)
+    const result = externalContactSchema.safeParse({ ...base, email: value })
+    expect(result.success).toBe(true)
   })
 })
