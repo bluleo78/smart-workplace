@@ -36,10 +36,22 @@ if (typeof document !== 'undefined') {
  * 통과해 ①′ 자리에서 멈추고 ② 사이드바 · ③ 본문 영역에 도달하지 못한다(초점이 본문에 정체되는 원 증상 재발).
  * 1차 캡처(openCompose)가 body 를 null 로 걸러 둔 것과 같은 판정이며, body 차단은 여기 한 곳에서만 한다.
  * primary 가 없으면(null → body 에서 열기) 대체 후보도 쓰지 않는다 — 1차와 같은 경로(사이드바 → 본문 영역)를 지킨다.
+ * 기록값이 오버레이를 여는 제어 요소가 아니면 null(WP-2871 머지 후 리뷰 후속 1) —
+ * 클릭이 초점을 주지 않는 브라우저(Safari)·초점 없는 요소로 연 팝오버면 기록이 오버레이와 무관한 옛 초점일 수 있어,
+ * 그걸 받으면 예전에 초점이 있던 엉뚱한 요소(검색칸 등)로 돌아가기 때문이다. 속성 "존재"만으로는 닫힌 검색
+ * 콤보박스(aria-expanded="false") 같은 기록도 통과하므로 값·연결까지 본다.
  */
 export function captureRestoreFallback(primary: HTMLElement | null): HTMLElement | null {
   if (primary == null || primary.closest(OVERLAY_SELECTOR) == null) return null;
-  // 기록값이 body 면 대체 후보로 주지 않는다(위 — 본문 정체 재발 방지, 1차 캡처와 같은 판정).
-  if (lastFocusOutsideOverlay === document.body) return null;
-  return lastFocusOutsideOverlay;
+  const recorded = lastFocusOutsideOverlay;
+  if (recorded == null) return null;
+  // 기록값이 body 면 대체 후보로 주지 않는다(본문 정체 재발 방지 — 1차 캡처가 body 를 null 로 걸러 둔 것과 같은 판정, body 차단은 여기 한 곳).
+  if (recorded === document.body) return null;
+  // 오버레이 제어 요소 검증 — 캡처는 오버레이가 열려 있는 동안(click 처리 중) 일어나 진짜 열기 단추는 aria-expanded="true" 이고,
+  // Radix 는 닫히면 false 로 바꾼다. aria-controls 는 그 오버레이와 연결된 요소일 때만 받는다(primary 의 조상이어야 한다).
+  if (recorded.getAttribute('aria-expanded') === 'true') return recorded;
+  const controlsId = recorded.getAttribute('aria-controls');
+  if (controlsId != null && document.getElementById(controlsId)?.contains(primary)) return recorded;
+  // 값·연결이 없는 기록(닫힌 콤보박스·오버레이와 무관한 요소)은 거부한다 — 복귀는 ② 사이드바 편지쓰기로 내려간다.
+  return null;
 }

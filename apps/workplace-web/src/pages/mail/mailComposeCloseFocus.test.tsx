@@ -112,6 +112,7 @@ test('작성창이 열린 채 다시 열어도 처음 연 트리거를 잃지 �
 test('오버레이 메뉴 안 요소에서 연 뒤 메뉴가 사라지면 메뉴를 연 단추로 돌아간다', async () => {
   const view = renderMail('/mail/1', { extra: <CtxProbe /> })
   const menuButton = document.createElement('button')
+  menuButton.setAttribute('aria-expanded', 'true') // 오버레이를 여는 제어 요소 — 진짜 열기 단추만 대체 후보로 받는다(머지 후 리뷰 후속 1)
   document.body.append(menuButton)
   menuButton.focus() // 오버레이 밖 마지막 초점 기록 — 메뉴를 연 단추가 진짜 출발점이다
   const menu = document.createElement('div')
@@ -126,4 +127,62 @@ test('오버레이 메뉴 안 요소에서 연 뒤 메뉴가 사라지면 메뉴
   await closeViaX(view)
   expect(document.activeElement).toBe(menuButton)
   menuButton.remove()
+})
+
+// 머지 후 리뷰 후속 1 — 오버레이를 여는 제어 요소가 아닌 기록은 받지 않는다.
+// Safari 처럼 클릭이 초점을 주지 않는 경우·초점 없는 요소로 오버레이를 열면 기록은 오버레이와 무관한 옛 초점이다.
+test('기록이 오버레이 제어 요소가 아니면 대체 후보로 쓰지 않고 사이드바로 돌아간다', async () => {
+  const view = renderMail('/mail/1', { extra: <CtxProbe /> })
+  const stale = document.createElement('button') // aria-* 없는 임의 요소 — 오버레이와 무관한 옛 초점
+  document.body.append(stale)
+  stale.focus()
+  const menu = document.createElement('div')
+  menu.setAttribute('role', 'menu')
+  const item = document.createElement('button')
+  menu.append(item)
+  document.body.append(menu)
+  item.focus()
+  openViaCtx()
+  await screen.findByTestId('mail-compose-dock')
+  menu.remove()
+  await closeViaX(view)
+  expect(document.activeElement).toBe(screen.getByTestId('mail-compose-new'))
+  stale.remove()
+})
+
+// 머지 후 리뷰 후속 1 — 닫힌 콤보박스처럼 aria-expanded 은 있지만 값이 "false" 인 기록도 받지 않는다.
+// 통합 검색(SearchPalette)·받는사람 콤보박스는 닫힌 상태에서도 속성을 갖고 있어, "속성 존재"만 보면 오버레이와 무관한 옛 초점으로 통과한다.
+test('aria-expanded 이 false 인 기록은 대체 후보로 쓰지 않는다', async () => {
+  const view = renderMail('/mail/1', { extra: <CtxProbe /> })
+  const closedCombo = document.createElement('button')
+  closedCombo.setAttribute('aria-expanded', 'false')
+  document.body.append(closedCombo)
+  closedCombo.focus() // 오버레이와 무관한 옛 초점 — 닫힌 콤보박스의 검색칸 등
+  const menu = document.createElement('div')
+  menu.setAttribute('role', 'menu')
+  const item = document.createElement('button')
+  menu.append(item)
+  document.body.append(menu)
+  item.focus()
+  openViaCtx()
+  await screen.findByTestId('mail-compose-dock')
+  menu.remove()
+  await closeViaX(view)
+  expect(document.activeElement).toBe(screen.getByTestId('mail-compose-new'))
+  closedCombo.remove()
+})
+
+// 머지 후 리뷰 후속 3 — 회차가 열려 있는 동안 저장된 트리거가 끊겼으면(쓸모없는 값) 새 초점으로 덮어 쓴다.
+// 앞 라운드 코드는 가드가 끊긴 옛 트리거를 그대로 지켜, 복귀가 사이드바로만 갔다.
+test('회차 중 저장된 트리거가 사라지면 다시 열 때 새 트리거를 받는다', async () => {
+  const view = renderMail('/mail/1', { extra: <CtxProbe /> })
+  const first = await openNew(view)
+  first.remove() // 처음 트리거가 DOM 에서 끊긴 채 회차가 열려 있다
+  const next = document.createElement('button')
+  document.body.append(next)
+  next.focus()
+  openViaCtx() // 저장된 것이 끊겼으니 새 값으로 덮는다
+  await closeViaX(view)
+  expect(document.activeElement).toBe(next)
+  next.remove()
 })
