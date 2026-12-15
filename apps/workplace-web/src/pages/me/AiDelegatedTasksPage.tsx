@@ -11,6 +11,7 @@ import { cn } from '@/lib/utils'
 import { AiAgentsView } from './aiAgents/AiAgentsView'
 import { AiIssuesView } from './aiTasks/AiIssuesView'
 import { aiTaskScope } from './aiTasks/aiTaskParams'
+import { AiTasksResultStatus } from './aiTasks/AiTasksResultStatus'
 import { AiTasksToolbar } from './aiTasks/AiTasksToolbar'
 import { MeTaskFilterBar } from './MeTaskFilterBar'
 
@@ -27,6 +28,8 @@ export default function AiDelegatedTasksPage() {
       <Page.Header title="AI 위임 작업" mobile="hidden" />
       <Page.Body className="space-y-4" scrollRef={setScrollEl}>
         <h1 className={cn(pageTitleClass, 'lg:hidden')}>AI 위임 작업</h1>
+        {/* WP-2877: 결과 안내 영역(sr-only) — 보기가 바뀌어도 언마운트되지 않게 페이지에 하나만 둔다. */}
+        <AiTasksResultStatus agents={agents} scope={scope} />
         {/* 툴바는 보기 위에 고정 — 보기 전환으로 언마운트되지 않아 누른 전환 버튼이 포커스를 유지한다. */}
         <AiTasksToolbar
           view={agents ? 'agents' : 'issues'}

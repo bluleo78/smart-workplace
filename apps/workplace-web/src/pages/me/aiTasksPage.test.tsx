@@ -869,3 +869,101 @@ describe('AI 위임 작업 행 ⋯ 메뉴(WP-2834)', () => {
     expect(within(noEpic).queryByRole('button', { name: '더 보기' })).not.toBeInTheDocument()
   })
 })
+
+// ---------------------------------------------------------------- 결과 안내 영역(WP-2877)
+
+describe('AI 위임 작업 결과 안내 (WP-2877)', () => {
+  const status = () => screen.getByTestId('ai-tasks-result-status')
+
+  test('첫 진입은 읽지 않고, 빠른 필터를 바꾸면 그 칩 건수를 읽는다', async () => {
+    const { user } = renderAiTasks()
+    await screen.findByTestId('ai-row-418')
+    await screen.findByTestId('ai-quick-count-blocked')
+    expect(status()).toHaveAttribute('role', 'status')
+    expect(status()).toHaveTextContent(/^$/)
+
+    await user.click(screen.getByTestId('ai-quick-blocked'))
+    await waitFor(() => expect(status()).toHaveTextContent(/^이슈별 · 차단됨 3건$/))
+  })
+
+  test('AI별 보기로 바꾸면 AI 수를 읽고, 이슈별에 있는 동안은 AI 현황을 부르지 않는다', async () => {
+    const { user, seen } = renderAgents('/me/ai-tasks')
+    await screen.findByTestId('ai-row-412')
+    expect(seen).toHaveLength(0)
+
+    await user.click(screen.getByTestId('ai-view-agents'))
+    await screen.findByTestId('ai-agent-11')
+    await waitFor(() => expect(status()).toHaveTextContent(/^AI별 · 전체 4명$/))
+  })
+
+  // 목록 첫 페이지가 500 이고 건수는 성공이면 화면은 오류 안내라 읽지 않는다(건수만 보고 읽으면 오류 화면에서 「차단됨 3건」을 읽는다).
+  test('목록 조회가 실패하면(건수는 성공) 읽지 않고 오류 안내가 보인다', async () => {
+    const handlers = [
+      http.get(LIST, () => HttpResponse.json({ message: 'boom' }, { status: 500 })),
+      http.get(COUNTS, () => HttpResponse.json(createAiTaskCounts({ all: 6, blocked: 3 }))),
+    ]
+    const { user } = renderScreen(<AiDelegatedTasksPage />, { path: '/me/ai-tasks', handlers })
+    await screen.findByTestId('ai-tasks-error')
+    await screen.findByTestId('ai-quick-count-blocked')
+    await user.click(screen.getByTestId('ai-quick-blocked'))
+    await waitFor(() => expect(screen.getByTestId('ai-quick-blocked')).toHaveAttribute('aria-pressed', 'true'))
+    await screen.findByTestId('ai-tasks-error')
+    expect(status()).toHaveTextContent(/^$/)
+  })
+
+  // 범위를 바꾸면 영역이 새 범위의 건수로 채워진다 — 범위별로 다른 counts 를 주어 이전 범위 값이 아님을 가른다.
+  test('범위를 전체로 바꾸면 새 범위의 건수를 읽는다', async () => {
+    const handlers = [
+      http.get(LIST, () => HttpResponse.json(createIssueSearchResponse(ROWS))),
+      http.get(COUNTS, ({ request }) =>
+        HttpResponse.json(
+          new URL(request.url).searchParams.get('scope') === 'ALL' ? createAiTaskCounts({ all: 9 }) : createAiTaskCounts({ all: 6 }),
+        ),
+      ),
+    ]
+    const { user } = renderScreen(<AiDelegatedTasksPage />, { path: '/me/ai-tasks', handlers })
+    await screen.findByTestId('ai-row-418')
+    await user.click(screen.getByTestId('ai-scope-all'))
+    await waitFor(() => expect(status()).toHaveTextContent(/^이슈별 · 미완료 9건$/))
+  })
+
+  // staleTime(30초)이 지난 캐시 범위로 돌아오면 캐시 값이 바로 오고 새로 받기가 뒤따른다 — 같은 키에선 한 번만 읽으므로 옛 건수가 아닌 새 건수를 읽어야 한다.
+  test('캐시된 범위로 돌아오면 옛 건수가 아니라 새로 받은 건수를 읽는다', async () => {
+    let mine = 6
+    const handlers = [
+      http.get(LIST, () => HttpResponse.json(createIssueSearchResponse(ROWS))),
+      http.get(COUNTS, ({ request }) =>
+        HttpResponse.json(
+          new URL(request.url).searchParams.get('scope') === 'ALL' ? createAiTaskCounts({ all: 9 }) : createAiTaskCounts({ all: mine }),
+        ),
+      ),
+    ]
+    const { user } = renderScreen(<AiDelegatedTasksPage />, { path: '/me/ai-tasks', handlers })
+    await screen.findByTestId('ai-row-418')
+    await user.click(screen.getByTestId('ai-scope-all'))
+    await waitFor(() => expect(status()).toHaveTextContent(/^이슈별 · 미완료 9건$/))
+
+    mine = 7
+    // 캐시를 낡게(staleTime 30초 경과) 만든다 — 시계만 31초 앞으로 민다.
+    const realNow = Date.now.bind(Date)
+    const spy = vi.spyOn(Date, 'now').mockImplementation(() => realNow() + 31_000)
+    try {
+      await user.click(screen.getByTestId('ai-scope-mine'))
+      await waitFor(() => expect(status()).toHaveTextContent(/^이슈별 · 미완료 7건$/))
+    } finally {
+      spy.mockRestore()
+    }
+  })
+
+  test('건수 조회가 실패하면 읽지 않는다', async () => {
+    const handlers = [
+      http.get(LIST, () => HttpResponse.json(createIssueSearchResponse(ROWS))),
+      http.get(COUNTS, () => HttpResponse.json({ message: 'boom' }, { status: 500 })),
+    ]
+    const { user } = renderScreen(<AiDelegatedTasksPage />, { path: '/me/ai-tasks', handlers })
+    await screen.findByTestId('ai-row-418')
+    await user.click(screen.getByTestId('ai-quick-blocked'))
+    await waitFor(() => expect(screen.getByTestId('ai-quick-blocked')).toHaveAttribute('aria-pressed', 'true'))
+    expect(status()).toHaveTextContent(/^$/)
+  })
+})
