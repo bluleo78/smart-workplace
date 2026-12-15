@@ -786,7 +786,7 @@ export function WikiSidebar({
               </SelectContent>
             </Select>
           )}
-          {/* 스페이스 ⋯ — 공유 중인 페이지(WP-579)는 모든 스페이스, 멤버(WP-582)·삭제(WP-580)는 팀 스페이스만. 드라이브 공간 줄 ⋯ 와 같은 자리. */}
+          {/* 스페이스 ⋯ — 링크 복사(WP-2860)·공유 중인 페이지(WP-579)는 모든 스페이스, 멤버(WP-582)·삭제(WP-580)는 팀 스페이스만. 드라이브 공간 줄 ⋯ 와 같은 자리. */}
           {selectedSpace && !spaceUnavailable && (
             <DropdownMenu>
               <DropdownMenuTrigger asChild>

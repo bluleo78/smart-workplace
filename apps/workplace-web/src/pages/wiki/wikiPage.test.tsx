@@ -15,6 +15,7 @@ import { shareTargetStore } from '@/lib/shareTarget'
 import { wikiLastVisitedKey,writeWikiLastVisited } from '@/lib/wikiLastVisited'
 import { htmlScriptsCheckHandlers } from '@/test/kits/wiki/htmlScriptsCheck'
 import { attachSilentCollab,editorSideHandlers } from '@/test/kits/wiki/testkit-b3-msw'
+import { gate } from '@/test/loadErrorRetry'
 import { renderScreen } from '@/test/renderScreen'
 import type {
   WikiBacklink,
@@ -273,12 +274,28 @@ describe('공간 첫 화면', () => {
     expect(shareTargetStore.get()).toBeNull()
   })
 
+  // 노트 상세 응답을 붙잡아 두고 그동안 공유 대상이 비어 있는지 본다 — 상세가 오면 에디터가 노트를 등록해 덮으므로,
+  // 붙잡지 않으면 WikiPageView 의 pageId == null 조건을 지워도 통과한다(WP-2860 리뷰 후속).
   test('노트를 열면 공유 대상은 스페이스가 아니라 노트다(WP-2860)', async () => {
+    const { promise: held, release } = gate()
     open({
       path: '/wiki/spaces/1/pages/300',
       tree: () => [wikiPageSummary({ id: 300, title: '노트' })],
-      detail: (id) => wikiPageDetail({ id, title: '노트' }),
+      handlers: [
+        http.get('/api/v1/wiki/pages/300', async () => {
+          await held
+          return HttpResponse.json(wikiPageDetail({ id: 300, title: '노트' }))
+        }),
+      ],
     })
+    try {
+      // 스페이스 ⋯ 메뉴는 스페이스 목록이 온 뒤에 그려진다 — 이때부터 스페이스 이름이 있어 조건이 없으면 스페이스를 등록한다.
+      await screen.findByTestId('wiki-space-menu')
+      expect(shareTargetStore.get()).toBeNull()
+    } finally {
+      // 단언이 실패해도 붙잡은 요청을 풀어 끝나지 않은 요청이 실패 원인을 가리지 않게 한다.
+      release()
+    }
     await screen.findByTestId('wiki-page-header')
     await waitFor(() => expect(shareTargetStore.get()?.kind).toBe('page'))
   })
