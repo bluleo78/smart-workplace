@@ -1442,3 +1442,84 @@ describe('행 본문 다시 그리기 범위·안정 콜백(WP-2882)', () => {
     await waitFor(() => expect(view.location()).toBe('/wiki/spaces/2/pages/201'))
   })
 })
+
+// ── 같은 틱 중복 생성 가드(WP-2893) ─────────────────────────────────────────
+// ＋ 단추의 disabled 는 re-render 후에 반영되므로 같은 틱 두 번째 클릭은 막지 못한다 — 훅의 동기(참조) 가드가 POST 를 1회로 잡는다.
+
+test('「새 페이지」를 같은 틱에 두 번 눌러도 페이지는 1건만 만든다(WP-2893)', async () => {
+  const creates: unknown[] = []
+  open({
+    tree: () => [wikiPageSummary({ id: 1, title: '제품 문서' })],
+    handlers: [
+      http.post('/api/v1/wiki/spaces/1/pages', async ({ request }) => {
+        creates.push(await request.json())
+        await new Promise((r) => setTimeout(r, 20))
+        return HttpResponse.json(wikiPageDetail({ id: 2, title: '' }), { status: 201 })
+      }),
+    ],
+  })
+  const btn = await screen.findByRole('button', { name: '새 페이지' })
+  // fireEvent 는 매번 다시 그려 두 번째 클릭이 disabled 에 막힌다 — 같은 틱 경합은 act 안에서 dispatchEvent 로 잡는다(WP-2893).
+  act(() => {
+    btn.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    btn.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+  })
+  await waitFor(() => expect(creates).toHaveLength(1))
+  await new Promise((r) => setTimeout(r, 50))
+  expect(creates).toHaveLength(1)
+})
+
+test('생성 400 뒤에는 다시 시도할 수 있다 — 가드가 실패에도 해제된다(WP-2893)', async () => {
+  const restore = swallowRejections()
+  onTestFinished(restore)
+  let failFirst = true
+  const creates: unknown[] = []
+  const { user } = open({
+    tree: () => [wikiPageSummary({ id: 1, title: '제품 문서' })],
+    handlers: [
+      http.post('/api/v1/wiki/spaces/1/pages', async ({ request }) => {
+        creates.push(await request.json())
+        if (failFirst) {
+          failFirst = false
+          return HttpResponse.json({ status: 400, message: '만들지 못했습니다' }, { status: 400 })
+        }
+        return HttpResponse.json(wikiPageDetail({ id: 2, title: '' }), { status: 201 })
+      }),
+    ],
+  })
+  const btn = await screen.findByRole('button', { name: '새 페이지' })
+  await user.click(btn)
+  await screen.findByText('만들지 못했습니다')
+  await user.click(btn)
+  await waitFor(() => expect(creates).toHaveLength(2))
+})
+
+// ── 생성 요청 중 비활성 표시(WP-2893) ────────────────────────────────────────
+// ＋ 단추·「노트」 메뉴가 요청 동안 disabled 임을 보여 주고, 완료되면 다시 눌린다 — 「빈 문서」 항목과 같은 패턴.
+
+test('「새 페이지」·「노트」 메뉴는 생성 요청 중 비활성이고 끝나면 다시 눌린다(WP-2893)', async () => {
+  // 응답 시점을 테스트가 정한다 — pending 상태를 안정적으로 잡기 위한 게이트.
+  let release: (() => void) | undefined
+  const gate = new Promise<void>((r) => {
+    release = r
+  })
+  const { user } = open({
+    tree: () => [wikiPageSummary({ id: 1, title: '제품 문서' })],
+    handlers: [
+      http.post('/api/v1/wiki/spaces/1/pages', async () => {
+        await gate
+        return HttpResponse.json(wikiPageDetail({ id: 2, title: '' }), { status: 201 })
+      }),
+    ],
+  })
+  const btn = await screen.findByRole('button', { name: '새 페이지' })
+  expect(btn).toBeEnabled()
+  await user.click(btn)
+  expect(btn).toBeDisabled()
+  // 같은 DropdownMenu 의 「노트」 항목도 요청 동안 비활성이다(「빈 문서」와 같은 표시).
+  // Radix 메뉴 항목은 div 라서 disabled 속성이 아니라 aria-disabled 로 비활성을 나타낸다(파일 내 기존 단언과 동일).
+  await user.click(screen.getByTestId('wiki-new-menu'))
+  expect(screen.getByTestId('wiki-new-note')).toHaveAttribute('aria-disabled', 'true')
+  release!()
+  await waitFor(() => expect(btn).toBeEnabled())
+})
