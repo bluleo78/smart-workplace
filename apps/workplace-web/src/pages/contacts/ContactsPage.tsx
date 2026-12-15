@@ -343,8 +343,13 @@ function ContactSearchInput({
 }
 
 /** 통합 연락처 목록 + 마스터-디테일. 보기(type·group)는 ContactSidebar 와 URL searchParams 로 공유하고, 검색(q)은 목록 위 키워드 필터 줄이 쓴다(WP-976, WP-1355). */
-// WP-2875 연락처 삭제 뒤 초점 다시 확인 횟수 — 50ms × 8 ≈ 400ms, 확인 창 종료·목록 갱신을 넘긴다. 마지막 회차엔 인접 행이 없어도 대체로 옮긴다.
+// WP-2875 연락처 삭제 뒤 초점 다시 확인(50ms 간격).
+// 옮기기 시도 — 8회 ≈ 400ms, 목록 갱신을 넘긴다. 마지막 회차엔 인접 행이 없어도 대체로 옮긴다.
 const DELETE_FOCUS_MAX_TRIES = 8
+// 상세가 닫히기를 기다리는 횟수 — 40회 ≈ 2초. 모바일 상세 닫기(popstate)가 느린 기기도 넘긴다.
+const DELETE_FOCUS_MAX_WAITS = 40
+// 옮긴 뒤 초점이 그대로인지 지켜보는 횟수 — 닫히는 확인 창이 늦게 트리거로 돌리는 초점을 다시 잡는다.
+const DELETE_FOCUS_HOLD_CHECKS = 3
 
 export function ContactsPage() {
   const [params, setParams] = useSearchParams()
@@ -449,33 +454,58 @@ export function ContactsPage() {
     const next = deleted ? pickContactAfterDelete(items, deleted) : null
     contactParam.close()
     if (deleteFocusTimer.current != null) clearTimeout(deleteFocusTimer.current)
+    let waits = 0
     let tries = 0
+    let held = 0
+    let placed: HTMLElement | null = null
+    const retry = (): void => {
+      deleteFocusTimer.current = setTimeout(attempt, 50)
+    }
     const attempt = (): void => {
       deleteFocusTimer.current = null
-      // 본문·끊긴 요소(공용 focusLostOrDetached)에 더해, 사라질 상세 칸 안(아직 남은 삭제 단추)도 잃은 것으로 본다.
-      const lost = focusLostOrDetached() || document.activeElement?.closest('[data-testid="contact-detail"]') != null
+      const now = latestSelected.current
+      // 삭제를 기다리는 사이 다른 연락처를 열었으면 그 상세의 초점을 빼앗지 않는다.
+      if (now != null && (deleted == null || now.type !== deleted.type || now.id !== deleted.id)) return
+      // 상세가 아직 닫히지 않았으면(모바일은 popstate 로 늦게 닫힌다) 목록이 숨어 옮길 곳이 없다 — 닫힐 때까지 기다린다.
+      if (now != null) {
+        if (++waits < DELETE_FOCUS_MAX_WAITS) retry()
+        return
+      }
+      // 옮긴 자리에 초점이 그대로면 몇 번 더 지켜본 뒤 끝낸다 — 닫히는 확인 창(Radix)이 늦게 트리거로 초점을 돌려도 다시 잡는다.
+      if (placed != null && document.activeElement === placed) {
+        if (++held < DELETE_FOCUS_HOLD_CHECKS) retry()
+        return
+      }
+      // 본문·끊긴 요소(공용 focusLostOrDetached)에 더해, 사라질 상세 칸 안·닫히는 확인 창 안도 잃은 것으로 본다.
+      const lost =
+        focusLostOrDetached() ||
+        document.activeElement?.closest('[data-testid="contact-detail"], [role="alertdialog"][data-state="closed"]') != null
       // 사용자가 그사이 다른 곳(검색 칸 등)을 눌러 초점이 살아 있으면 빼앗지 않는다.
       if (!lost) return
-      const now = latestSelected.current
-      if (now != null && (deleted == null || now.type !== deleted.type || now.id !== deleted.id)) return
-      // 인접 행이 그려졌으면 그 행, 없으면(인접 행 없음 또는 마지막 회차) 검색 칸 → 「새 외부 연락처」.
+      // 인접 행이 그려졌으면 그 행. 인접 행이 없거나 마지막 회차면 검색 칸 → 「새 외부 연락처」 도 차례로 시도한다.
+      // 같은 test id 가 화면 폭에 따라 여럿(숨은 것 포함)일 수 있어 모두 차례로 시도해 실제로 초점을 받은 것에서 멈춘다.
       const row = next ? document.querySelector<HTMLElement>(`[data-testid="contact-row-${next.type}-${next.id}"] button`) : null
-      const useFallback = next == null || tries >= DELETE_FOCUS_MAX_TRIES - 1
-      const target =
-        row ??
-        (useFallback
-          ? (document.querySelector<HTMLElement>('[data-testid="contact-search"]') ??
-            document.querySelector<HTMLElement>('[data-testid="contact-create"]'))
-          : null)
-      if (target) {
+      const fallbacks =
+        next == null || tries >= DELETE_FOCUS_MAX_TRIES - 1
+          ? [
+              ...document.querySelectorAll<HTMLElement>('[data-testid="contact-search"]'),
+              ...document.querySelectorAll<HTMLElement>('[data-testid="contact-create"]'),
+            ]
+          : []
+      for (const target of row ? [row, ...fallbacks] : fallbacks) {
         target.focus()
-        // 초점이 실제로 옮겨졌을 때만 끝낸다 — 모바일은 상세가 닫히기(popstate) 전까지 목록이 숨어(display:none) focus 가 먹지 않으니 다시 확인한다.
-        if (document.activeElement === target) return
+        if (document.activeElement === target) {
+          placed = target
+          held = 0
+          retry()
+          return
+        }
       }
-      if (++tries < DELETE_FOCUS_MAX_TRIES) deleteFocusTimer.current = setTimeout(attempt, 50)
+      if (++tries < DELETE_FOCUS_MAX_TRIES) retry()
     }
-    deleteFocusTimer.current = setTimeout(attempt, 50)
+    retry()
   }
+
   // 0건일 때 검색·조직·직책 조건이 하나라도 있으면 「검색 결과 없음」, 없으면 진짜 빈 목록(WP-1869).
   // 검색어 앞뒤 공백은 보이는 문구·판정에서 뺀다(useSearchDraft 는 q 의 앞뒤 공백을 그대로 둔다 — 그룹 보기 문구와 같게).
   const shownQuery = search.trim()
