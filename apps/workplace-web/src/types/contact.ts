@@ -62,3 +62,7 @@ export interface ExternalContactRequest {
   notes: string
   visibility: ContactVisibility
 }
+
+// 외부 연락처 부분 수정 요청 바디 (백엔드 UpdateExternalContactRequest) — 생략한 필드는 현재 값을 유지한다(#839).
+// 폼은 이메일이 저장된 값 그대로면 뺀다(WP-2837 리뷰 후속).
+export type UpdateExternalContactRequest = Omit<ExternalContactRequest, 'email'> & { email?: string }

@@ -1,6 +1,6 @@
 // 외부 연락처 생성/편집 모달. contact 가 있으면 편집 모드(프리필).
 import { zodResolver } from '@hookform/resolvers/zod'
-import { useEffect, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { type SubmitHandler,useForm } from 'react-hook-form'
 
 import {
@@ -32,8 +32,9 @@ import {
 } from '@/hooks/queries/useExternalContactMutations'
 import { cn } from '@/lib/utils'
 import {
+  buildExternalContactSchema,
   type ExternalContactFormData,
-  externalContactSchema,
+  toUpdateContactBody,
 } from '@/lib/validations/contact'
 import type { ContactVisibility, ExternalContactDetail } from '@/types/contact'
 
@@ -60,8 +61,10 @@ export function ExternalContactFormDialog({ open, onOpenChange, contact }: Props
   // 동일 이름+이메일이 이미 존재(409, #790) — 소프트 경고. null 이 아니면 확인 다이얼로그 표시.
   const [pendingDuplicate, setPendingDuplicate] = useState<ExternalContactFormData | null>(null)
 
+  // 수정이면 저장된 이메일을 넘겨, 그대로 둔 옛 형식 이메일(`"a"@x.com`)이 칸 오류로 저장을 막지 않게 한다(WP-2837 리뷰 후속).
+  const schema = useMemo(() => buildExternalContactSchema(contact?.email), [contact?.email])
   const form = useForm<ExternalContactFormData>({
-    resolver: zodResolver(externalContactSchema),
+    resolver: zodResolver(schema),
     defaultValues: EMPTY,
   })
 
@@ -88,7 +91,8 @@ export function ExternalContactFormDialog({ open, onOpenChange, contact }: Props
     if (create.isPending || update.isPending) return
     try {
       if (isEdit && contact) {
-        await update.mutateAsync({ id: contact.id, body: data })
+        // 그대로 둔 이메일은 바디에서 뺀다 — 서버도 생략한 필드는 현재 값으로 둔다(WP-2837 리뷰 후속)
+        await update.mutateAsync({ id: contact.id, body: toUpdateContactBody(data, contact.email) })
       } else {
         await create.mutateAsync({ body: data })
       }
@@ -108,7 +112,7 @@ export function ExternalContactFormDialog({ open, onOpenChange, contact }: Props
     const data = pendingDuplicate
     try {
       if (isEdit && contact) {
-        await update.mutateAsync({ id: contact.id, body: data, force: true })
+        await update.mutateAsync({ id: contact.id, body: toUpdateContactBody(data, contact.email), force: true })
       } else {
         await create.mutateAsync({ body: data, force: true })
       }

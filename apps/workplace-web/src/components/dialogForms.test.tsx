@@ -18,6 +18,7 @@ import type { Calendar, CalendarRequest } from '@/types/calendar'
 import type { RoleResponse } from '@/types/role'
 
 import { calendar as makeCalendar } from '../../e2e/factories/calendar.factory'
+import { externalDetail } from '../../e2e/factories/contacts.factory'
 import { createChannel } from '../../e2e/factories/messaging.factory'
 
 /** 응답을 붙잡아 두는 지연 — release() 전까지 요청이 끝나지 않아 「제출 중」 상태를 관찰할 수 있다. */
@@ -61,6 +62,71 @@ describe('외부 연락처 대화상자 — 필수 표시', () => {
     const label = dialog.querySelector('label[for="c-name"]') as HTMLElement
     expect(label).toHaveTextContent('*')
     expect(label.querySelector('span.text-destructive')).toHaveTextContent('*')
+  })
+})
+
+describe('외부 연락처 수정 — 저장된 옛 형식 이메일 (WP-2837 리뷰 후속)', () => {
+  // 규칙을 좁히기 전에 저장된 따옴표 로컬 파트 이메일. 지금 규칙으로는 거절되는 값이다.
+  const contact = externalDetail({ id: 7, name: '박외부', email: '"a"@x.com', phone: '010-1', visibility: 'SHARED' })
+
+  /** PATCH 바디·force 값을 모으는 핸들러와 함께 수정 대화상자를 띄운다. duplicateFirst 면 강행(force=true) 전까지 409 로 답한다. */
+  function renderEdit({ duplicateFirst = false } = {}) {
+    const bodies: unknown[] = []
+    const forced: string[] = []
+    const r = renderScreen(<ExternalContactFormDialog open onOpenChange={() => {}} contact={contact} />, {
+      handlers: [
+        http.patch('/api/v1/contacts/external/7', async ({ request }) => {
+          bodies.push(await request.json())
+          const force = new URL(request.url).searchParams.get('force') ?? ''
+          forced.push(force)
+          if (duplicateFirst && force !== 'true') return HttpResponse.json({ message: '중복' }, { status: 409 })
+          return HttpResponse.json({ ...contact, phone: '010-2' })
+        }),
+      ],
+    })
+    return { ...r, bodies, forced }
+  }
+
+  test('이메일을 그대로 두고 전화만 고치면 칸 오류 없이 저장되고 PATCH 에 이메일이 없다', async () => {
+    const { user, bodies } = renderEdit()
+    const phone = await screen.findByTestId('c-phone')
+    await user.clear(phone)
+    await user.paste('010-2')
+    await user.click(screen.getByTestId('c-save'))
+    await waitFor(() => expect(bodies).toHaveLength(1))
+    expect(bodies[0]).toMatchObject({ name: '박외부', phone: '010-2' })
+    expect(bodies[0]).not.toHaveProperty('email')
+    expect(screen.queryByText('유효한 이메일을 입력하세요')).not.toBeInTheDocument()
+  })
+
+  test('중복 경고(409) 뒤 「그래도 수정」으로 강행할 때도 그대로인 이메일은 PATCH 에 없다', async () => {
+    const { user, bodies, forced } = renderEdit({ duplicateFirst: true })
+    await user.click(await screen.findByTestId('c-save'))
+    await user.click(await screen.findByTestId('contact-duplicate-confirm'))
+    await waitFor(() => expect(bodies).toHaveLength(2))
+    expect(forced).toEqual(['false', 'true'])
+    expect(bodies[1]).toMatchObject({ name: '박외부' })
+    expect(bodies[1]).not.toHaveProperty('email')
+  })
+
+  test('이메일을 다른 잘못된 값으로 바꾸면 칸 아래 안내가 뜨고 요청하지 않는다', async () => {
+    const { user, bodies } = renderEdit()
+    const email = await screen.findByTestId('c-email')
+    await user.clear(email)
+    await user.paste('a..b@x.com')
+    await user.click(screen.getByTestId('c-save'))
+    expect(await screen.findByText('유효한 이메일을 입력하세요')).toBeInTheDocument()
+    expect(bodies).toHaveLength(0)
+  })
+
+  test('이메일을 올바른 새 값으로 바꾸면 PATCH 에 새 이메일을 보낸다', async () => {
+    const { user, bodies } = renderEdit()
+    const email = await screen.findByTestId('c-email')
+    await user.clear(email)
+    await user.paste('new@x.com')
+    await user.click(screen.getByTestId('c-save'))
+    await waitFor(() => expect(bodies).toHaveLength(1))
+    expect(bodies[0]).toMatchObject({ email: 'new@x.com' })
   })
 })
 
