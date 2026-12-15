@@ -10,6 +10,7 @@ import { describe, expect, onTestFinished, test } from 'vitest'
 import { WikiSidebar } from '@/components/wiki/WikiSidebar'
 import { wikiKeys } from '@/hooks/queries/wikiKeys'
 import { DRAGGABLE_PAGE_ROLE_DESCRIPTION } from '@/lib/dnd/useSortableItem'
+import { listenRenderProbe } from '@/lib/renderProbe'
 import { wikiLastSpaceKey, writeWikiLastVisited } from '@/lib/wikiLastVisited'
 import { fireAtTimeStamp } from '@/test/imeEvents'
 import { renderScreen } from '@/test/renderScreen'
@@ -1364,5 +1365,80 @@ describe('노트 트리 「더 보기」(WP-2526)', () => {
     expect(await screen.findByTestId('wiki-tree-row-500')).toBeInTheDocument()
     expect(screen.getByTestId('wiki-tree-row-110')).toBeInTheDocument()
     expect(screen.getByTestId('wiki-tree-show-more-1')).toHaveTextContent('1개 더 보기')
+  })
+})
+
+// ── 행 본문 다시 그리기 범위(WP-2882) ─────────────────────────────────────────
+// 접기·펼치기에 바뀐 행의 본문만 다시 그린다. 본문을 감싼 Profiler(onRenderProbe)가 알리는 id 로 센다 — 데이터 훅을 vi.mock 하지 않는다.
+
+describe('행 본문 다시 그리기 범위·안정 콜백(WP-2882)', () => {
+  const TEAM = wikiSpace({ id: 2, type: 'TEAM', name: '팀 노트', role: 'OWNER' })
+  const TREE = [
+    wikiPageSummary({ id: 1, title: '루트1', parentId: null, position: 0 }),
+    wikiPageSummary({ id: 2, title: '루트2', parentId: null, position: 1 }),
+    wikiPageSummary({ id: 3, title: '루트3', parentId: null, position: 2 }),
+    ...[1, 2, 3].flatMap((p) =>
+      [1, 2].map((n) => wikiPageSummary({ id: p * 10 + n, title: `하위${p}${n}`, parentId: p, position: n - 1 })),
+    ),
+  ]
+  const openTree = () =>
+    open({
+      spaces: () => [PERSONAL, TEAM],
+      tree: (id) => (id === 2 ? [wikiPageSummary({ id: 201, title: '팀페이지', parentId: null, position: 0 })] : TREE),
+    })
+
+  /** 다시 그려진 행 본문의 페이지 id 를 모은다 — 테스트가 끝나면 그만 듣는다. */
+  function recordBodyRenders() {
+    const ids: number[] = []
+    onTestFinished(listenRenderProbe((pid) => ids.push(Number(pid.replace('wiki-tree-row-body-', '')))))
+    return ids
+  }
+
+  /** 모든 행이 그려지고 늦게 오는 조회(즐겨찾기 id 등)까지 끝나 더는 다시 그릴 것이 없을 때까지 기다린다. */
+  async function settled(view: ReturnType<typeof openTree>) {
+    for (const p of TREE) await screen.findByTestId(`wiki-tree-row-${p.id}`)
+    await waitFor(() => expect(view.queryClient.isFetching() + view.queryClient.isMutating()).toBe(0))
+    // 조회가 끝난 뒤 남은 다시 그리기(결과 반영)까지 비운다.
+    await act(async () => {})
+  }
+
+  test('행 하나를 접으면 그 행 본문만 다시 그린다', async () => {
+    const view = openTree()
+    const renders = recordBodyRenders()
+    await settled(view)
+    renders.length = 0
+    await view.user.click(screen.getByRole('button', { name: '루트2 접기' }))
+    await waitFor(() => expect(screen.queryByTestId('wiki-tree-row-21')).not.toBeInTheDocument())
+    // StrictMode 이중 렌더가 있어도 id 집합으로 비교한다.
+    expect(new Set(renders)).toEqual(new Set([2]))
+  })
+
+  test('다시 펼치면 그 행 본문과 다시 나타난 하위만 그린다', async () => {
+    const view = openTree()
+    const renders = recordBodyRenders()
+    await settled(view)
+    await view.user.click(screen.getByRole('button', { name: '루트2 접기' }))
+    await waitFor(() => expect(screen.queryByTestId('wiki-tree-row-21')).not.toBeInTheDocument())
+    renders.length = 0
+    await view.user.click(screen.getByRole('button', { name: '루트2 펼치기' }))
+    await screen.findByTestId('wiki-tree-row-21')
+    await screen.findByTestId('wiki-tree-row-22')
+    expect(new Set(renders)).toEqual(new Set([2, 21, 22]))
+  })
+
+  test('행을 누르면 그 페이지가 열린다', async () => {
+    const { user, location } = openTree()
+    await user.click(await screen.findByTestId('wiki-tree-open-11'))
+    await waitFor(() => expect(location()).toBe('/wiki/spaces/1/pages/11'))
+  })
+
+  // 안정 콜백(한 번 만든 참조)이 옛 공간의 openPage 를 붙잡지 않는지 — 공간을 바꾼 뒤 연 행은 새 공간 주소로 간다.
+  test('공간을 바꾼 뒤 행을 누르면 새 공간의 페이지로 간다', async () => {
+    const view = openTree()
+    await settled(view)
+    await view.user.click(await screen.findByRole('combobox'))
+    await view.user.click(await screen.findByRole('option', { name: /팀 노트/ }))
+    await view.user.click(await screen.findByTestId('wiki-tree-open-201'))
+    await waitFor(() => expect(view.location()).toBe('/wiki/spaces/2/pages/201'))
   })
 })
