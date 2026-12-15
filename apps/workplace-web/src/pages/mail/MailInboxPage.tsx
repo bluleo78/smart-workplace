@@ -1643,8 +1643,11 @@ function MailInbox() {
       action: { label: '실행 취소', onClick: () => void applyFlag(id, true) },
     })
     // 별표 해제가 실패하면(PUT 오류) 해제하지 않았으니 「해제했습니다 · 실행 취소」를 내린다 — 오류 토스트는 훅이 띄운다.
+    // sonner 는 토스트 추가를 setTimeout 으로, 내리기를 requestAnimationFrame 으로 반영한다 — PUT 이 추가보다 먼저 실패해
+    // 곧바로 내리면 아직 없는 토스트에 걸려 사라지고 토스트가 duration 동안 남는다. 추가 타이머가 이미 예약돼 있으니
+    // 내리기를 setTimeout 한 번 뒤로 미뤄 추가 뒤에 처리되게 한다(WP-2884).
     void done.then((ok) => {
-      if (!ok) toast.dismiss(toastId)
+      if (!ok) setTimeout(() => toast.dismiss(toastId))
     })
   }
   // WP-187 모두 읽음 — 버튼 → 건수 조회(+asOf) → 확인 다이얼로그 → 실행.
