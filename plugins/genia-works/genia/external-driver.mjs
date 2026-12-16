@@ -19,7 +19,7 @@ const DEFAULT_URL = 'https://genia-works.iacloud.kr/mcp'
  *     ctx: { root(플러그인 폴더), log, version(플러그인 버전), mcpUrl, tenant, prompt(loopArgs) → work-loop 프롬프트,
  *            env(extra) → 프로그램에 넘길 환경(지금 환경 + extra(MCP 토큰 등) + 「깨우기는 실행기가」 표시, 사람의 내 토큰은 지운다) }
  *     run(loopArgs, key): 한 회차를 띄우고 { child, finish(code) → 마지막 답 } 을 돌려준다. 진행 요약 로그·대화 이어 받기는 run 이 맡는다.
- *     shutdown(): 종료 때 정리(임시 폴더 등).
+ *     shutdown(): 종료 때 정리(임시 폴더 등) — 신호·정상 종료·잡지 못한 예외 어느 쪽이든 한 번 불린다(동기여야 한다 — onceOnExit).
  */
 export function runExternalDriver({ name, command, setup }) {
   const root = join(dirname(fileURLToPath(import.meta.url)), '..')
@@ -53,7 +53,7 @@ export function runExternalDriver({ name, command, setup }) {
     }
   }
 
-  const { run, shutdown: cleanup } = setup({
+  const { run, shutdown } = setup({
     root,
     log,
     version,
@@ -120,7 +120,10 @@ export function runExternalDriver({ name, command, setup }) {
       : undefined,
   })
 
-  function shutdown() {
+  // 구동기 정리는 신호(stop)만이 아니라 정상 종료·잡지 못한 예외로 끝날 때도 한 번 돈다(WP-2913 리뷰 2차 — agy 는 이때 키 항목을 뺀다).
+  const cleanup = shutdown && onceOnExit(shutdown)
+
+  function stop() {
     exiting = true
     driver.stop()
     // 알림 감시의 재시작을 막고 감시 그룹째 끝낸다.
@@ -130,9 +133,9 @@ export function runExternalDriver({ name, command, setup }) {
     cleanup?.()
     process.exit(0)
   }
-  process.on('SIGTERM', shutdown)
-  process.on('SIGINT', shutdown)
-  process.on('SIGHUP', shutdown)
+  process.on('SIGTERM', stop)
+  process.on('SIGINT', stop)
+  process.on('SIGHUP', stop)
 
   // 알림 감시 — wake 줄은 기록하고 깨우며, fatal 줄(신원·인증 실패)은 기록만 하고 주기 확인으로 돈다. 그 밖에 끝나면 감시가 스스로 다시 뜬다.
   events = watchEvents({
@@ -146,4 +149,20 @@ export function runExternalDriver({ name, command, setup }) {
     onFatal: log,
   })
   driver.start(args)
+}
+
+/**
+ * 프로세스가 어떻게 끝나든 cleanup 을 한 번만 부르도록 'exit' 에 걸고, 직접 부를 수 있는 같은 함수를 돌려준다(WP-2913 리뷰 2차).
+ * 'exit' 는 잡지 못한 예외로 죽을 때도(기본 처리기가 스택을 찍은 뒤) 불리므로 uncaughtException 처리기는 걸지 않는다 — 기본 동작을 바꾸지 않게.
+ * 'exit' 처리기 안에서는 동기 작업만 도므로 cleanup 은 동기여야 한다.
+ */
+export function onceOnExit(cleanup, proc = process) {
+  let done = false
+  const once = () => {
+    if (done) return
+    done = true
+    cleanup()
+  }
+  proc.on('exit', once)
+  return once
 }

@@ -643,22 +643,40 @@ const collapseSlashes = (t) => (t.includes('//') || t.includes('/./') ? t.replac
 // ~/.gemini 아래 전부와 폴더 자체를 막고 .gemini/config/plugins/… 만 둔다(에이전트가 그 아래 스킬 파일을 읽는다). 그 안에
 // mcp_config.json(이 칸의 MCP 키 값)·hooks.json·구독 로그인 토큰과 대화 기록(antigravity-cli)이 있다.
 // 「.gemini 뒤가 /config/plugins/ 가 아니면 막는다」로 두어 파일·폴더 이름을 글롭·따옴표·중괄호로 쓴 글(`.gemini/c*/…`·`.gemini/co"nfig"/…`·
-// `config/{mcp_config,x}.json`·`grep -r … ~/.gemini`)도 걸린다(WP-2913 리뷰). `config/plugins/../` 같은 경로 우회는 막지 못한다(README 한계).
-const AGY_SECRET_PATHS = [/\.gemini(?!\/config\/plugins\/)(?:$|[^\w-])/]
+// `config/{mcp_config,x}.json`·`grep -r … ~/.gemini`)도 걸린다(WP-2913 리뷰). 폴더 이름 자체를 글롭·따옴표로 쓴 글(`~/.gem*/`·`~/.gem"ini"/`)은
+// .gemini 로 읽히지 않으므로, 키 파일 이름 mcp_config.json 은 경로 없이 이름만 나와도 막는다(`find ~ -name mcp_config.json` 포함 — WP-2913 리뷰 2차).
+// `config/plugins/../` 같은 경로 우회와 파일 이름까지 글롭·따옴표로 쓴 글(`mcp_conf*.json`)은 막지 못한다(README 한계).
+const AGY_SECRET_PATHS = [/\.gemini(?!\/config\/plugins\/)(?:$|[^\w-])/, /mcp_config\.json/]
+
+// 경로·명령이 아니라 글 내용이 담기는 인자 이름 — 파일 본문(CodeContent·ReplacementContent·ReplacementChunks)·커밋/챗 글·설명.
+// 내용은 읽기·실행 대상이 아니므로 보지 않는다 — 안 그러면 이 연동 코드나 README 를 고치거나 글에 .gemini 를 적기만 해도 막힌다(WP-2913 리뷰 2차 자체 검토).
+// 이름이 정확히 같을 때만 뺀다 — 부분 일치면 `NotebookPath`·`ContentPath` 같은 경로 인자까지 빠져 우회가 된다(WP-2913 리뷰 2차 /simplify).
+const CONTENT_KEYS = new Set([
+  'CodeContent', 'ReplacementContent', 'TargetContent', 'ReplacementChunks', 'Instruction', 'Description', // agy 파일 편집 도구
+  'body', 'content', 'message', 'note', 'comment', 'summary', 'title', 'text', // MCP 도구의 글 인자(챗·댓글·보고)
+])
+
+// 값 안의 문자열을 모두 모은다 — 배열·객체 안까지, 내용 인자(CONTENT_KEYS)는 빼고(깊이 제한 — 순환·지나치게 깊은 입력에 매달리지 않게).
+function collectStrings(value, out = [], depth = 0) {
+  if (typeof value === 'string') out.push(value)
+  else if (value && typeof value === 'object' && depth < 8) {
+    const isArray = Array.isArray(value)
+    for (const [k, v] of Object.entries(value)) if (isArray || !CONTENT_KEYS.has(k)) collectStrings(v, out, depth + 1)
+  }
+  return out
+}
 
 // 실행기마다 더 보는 것(WP-1410·2913) — 실행기를 줄 때만 보므로 genia·Codex 의 판정은 바뀌지 않는다.
-//   targetFields: 경로·명령으로 쓰이는 도구 인자 — OpenCode bash 의 workdir(명령이 도는 폴더), agy 의 run_command CommandLine·Cwd 와
-//                 파일·폴더 도구의 Path·AbsolutePath·TargetFile·SearchPath·DirectoryPath 등(대문자 시작이라 mod 필드에 걸리지 않는다).
+//   targetFields: 경로·명령으로 쓰이는 도구 인자 — OpenCode bash 의 workdir(명령이 도는 폴더).
 //                 「workdir=키 저장소, command=cat keys/x」처럼 명령에는 키 저장소가 보이지 않는 우회를 막는다.
-//   commandFields: 셸 명령이 담기는 인자 — 헤더 스크립트 실행 판정에 command 와 같이 쓴다(agy 는 CommandLine).
+//   allStrings: 인자의 모든 문자열 값(배열·중첩 포함, 글 내용 인자는 빼고)을 본다 — agy 는 도구·인자 이름이 버전마다 바뀌어 목록으로는 빠지는 인자가 생긴다(WP-2913 리뷰 2차).
 //   secretPaths: 그 실행기 고유의 비밀 경로(키 저장소처럼 막는다).
 // (OpenCode 1.18.31 도구 인자: bash command·workdir, read·write·edit·lsp filePath, glob pattern·path, grep pattern·path·include, list path —
 //  path·pattern 은 mod 와 같은 필드로, filePath 는 SCRIPT_FIELDS 로 이미 본다.)
 const CLI_GUARD_PROFILES = {
   opencode: { targetFields: ['workdir'] },
   antigravity: {
-    targetFields: ['CommandLine', 'Cwd', 'Path', 'AbsolutePath', 'TargetFile', 'SearchPath', 'DirectoryPath', 'SearchDirectory', 'Directory', 'File'],
-    commandFields: ['CommandLine'],
+    allStrings: true,
     secretPaths: AGY_SECRET_PATHS,
   },
 }
@@ -667,7 +685,7 @@ const CLI_GUARD_PROFILES = {
  * 키를 지키는 도구 차단 판정(KEY_PATH_DENY·HEADER_SCRIPT_DENY 대응) — 막아야 하면 사람에게 보일 이유, 아니면 undefined.
  * bash 는 헤더 스크립트 실행도 막는다(그 출력이 활성 AI 키다). 우회(다른 이름으로 복사해 실행 등)는 막지 못한다 — README 에 적는다.
  * cli: 부르는 실행기 — 없거나 genia 면 genia 문구(/gw-as 안내), opencode·codex 면 명령을 안내하지 않는 문구(RUNNER_*)를 낸다(WP-1410).
- *      실행기별로 더 보는 인자·비밀 경로는 CLI_GUARD_PROFILES 가 정한다(opencode workdir, antigravity CommandLine·Cwd·.gemini 경로).
+ *      실행기별로 더 보는 인자·비밀 경로는 CLI_GUARD_PROFILES 가 정한다(opencode workdir, antigravity 모든 문자열 인자·.gemini 경로·mcp_config.json).
  */
 export function toolBlockReason(toolName, input, { cli } = {}) {
   // genia 가 아닌 실행기(바깥 구동기 — codex·opencode)는 모두 /gw-as 같은 genia 명령이 없다.
@@ -679,18 +697,19 @@ export function toolBlockReason(toolName, input, { cli } = {}) {
   if (input && typeof input === 'object') {
     for (const k of [...SCRIPT_FIELDS, ...(profile.targetFields ?? [])]) if (typeof input[k] === 'string') texts.push(input[k])
     texts.push(...patchTargets(input.patchText))
+    if (profile.allStrings) collectStrings(input, texts)
   }
   // 모든 판정(키 저장소·실행기 비밀 경로·헤더 스크립트) 전에 겹친 `/`·`/./` 를 접는다(WP-2913 리뷰) — `~//.genia-works` 같은 표기 우회를 막는다.
-  const norm = texts.map(collapseSlashes)
+  // allStrings 는 위에서 이미 넣은 인자를 다시 모으므로 같은 글은 한 번만 본다.
+  const norm = [...new Set(texts)].map(collapseSlashes)
   if (norm.some(isKeyPath)) return keyDeny
   // 실행기 고유의 비밀 경로(WP-2913 — agy 의 키 설정·구독 토큰 폴더).
   const { secretPaths } = profile
   if (secretPaths && norm.some((t) => secretPaths.some((re) => re.test(t)))) return keyDeny
   // 셸 명령이 담기는 인자 — command 와, command 가 아닌 인자에 명령을 담는 실행기(agy run_command 의 CommandLine).
-  for (const k of ['command', ...(profile.commandFields ?? [])]) {
-    const cmd = input?.[k]
-    if (typeof cmd === 'string' && isHeaderScriptCall({ command: collapseSlashes(cmd) })) return headerDeny
-  }
+  // allStrings 실행기는 인자 이름이 바뀌어도 빠지지 않게 모은 문자열 모두를 명령처럼 본다(WP-2913 리뷰 2차 /simplify).
+  const commands = profile.allStrings ? norm : typeof input?.command === 'string' ? [collapseSlashes(input.command)] : []
+  if (commands.some((command) => isHeaderScriptCall({ command }))) return headerDeny
   // codemode 스크립트 안에서 헤더 스크립트를 부르는 것도 막는다(셸 명령처럼 실행 자리를 보지 않고 이름이 보이면).
   if (toolName === 'codemode' && texts.some((t) => /gw-(?:headers|session-key)\b/.test(t))) return headerDeny
   return undefined
