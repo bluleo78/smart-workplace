@@ -330,3 +330,24 @@ describe('TimeGrid 긴 제목 툴팁 (WP-2744)', () => {
     expect(screen.getByTestId('calendar-event-2')).toHaveAttribute('title', LONG)
   })
 })
+
+// 그날 끝(24시)까지 이어지는 조각의 아래쪽 틈 (WP-2927 리뷰 후속) — 리뷰 지적은 화면 결과("24:00 줄보다 2px 위에서 끝난다")
+// 였으므로 순수 함수가 아니라 렌더 결과를 재서 TimeGrid 까지 dayEnd 가 전달되는 것을 회귀로 잡는다.
+describe('그날 끝까지 이어지는 조각은 틈 없이 그려진다 (WP-2927 리뷰 후속)', () => {
+  it('자정 넘김 일정의 첫날 조각은 레이아웃 높이 그대로, 이어지는 날 조각·같은 날 일정은 2px 짧게', () => {
+    const crossing = calendarEvent({ id: 1, title: '밤 회의', startsAt: '2026-11-20T13:00:00Z', endsAt: '2026-11-20T16:30:00Z' })
+    const sameDay = calendarEvent({ id: 2, title: '오전 회의', startsAt: '2026-11-21T00:00:00Z', endsAt: '2026-11-21T01:00:00Z' })
+    renderWithProviders(
+      <TimeGrid events={[crossing, sameDay]} issueDues={[]} anchor={new Date(2026, 10, 21)} onCreateAt={vi.fn()} onSelectEvent={vi.fn()} onSelectIssue={vi.fn()} testid="calendar-view-week" days={weekOf(15)} />,
+    )
+    const [startDay, endDay] = screen.getAllByTestId('calendar-event-1')
+    // 11/20 22:00~24:00 — 그날 24시까지 그려지는 조각이라 틈 없이 레이아웃 높이(48px)를 그대로 쓴다.
+    expect(startDay.style.top).toBe(`${22 * HOUR_SLOT_PX}px`)
+    expect(startDay.style.height).toBe(`${2 * HOUR_SLOT_PX}px`)
+    // 11/21 00:00~01:30 — 날 안에서 끝나는 조각은 아래쪽으로 2px 줄어 틈이 생긴다.
+    expect(endDay.style.top).toBe('0px')
+    expect(endDay.style.height).toBe(`${1.5 * HOUR_SLOT_PX - 2}px`)
+    // 같은 날 일정(09:00~10:00)도 기본 규칙 그대로 틈이 있다.
+    expect(screen.getByTestId('calendar-event-2').style.height).toBe(`${HOUR_SLOT_PX - 2}px`)
+  })
+})

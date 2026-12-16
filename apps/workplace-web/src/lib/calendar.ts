@@ -185,17 +185,27 @@ const MIN_TIMED_BLOCK_PX = 16
 
 // 시간 그리드에서 타임드 일정 블록의 top·height(px) — 그 날에 걸친 구간만 그린다(WP-539). 자정을 넘기는 일정은 시작한 날엔
 // 시작~24시, 이어지는 날엔 0시~종료로 잘린다. 시·분만 보면 두 날 모두 시작 시각 위치의 최소 높이 조각이 됐다.
-export function timedEventBox(event: CalendarEvent, day: Date): { top: number; height: number } {
+// dayEnd 는 조각이 그날 24시까지 그려질 때(끝이 다음 날 0시 이상이라 그날 안으로 잘린 때) true — 아래에 그릴 날 칸이 없어
+// 그리기 틈을 두지 않는 조각 판정에 쓴다(WP-2927 리뷰 후속).
+export interface TimedEventBox {
+  top: number
+  height: number
+  dayEnd: boolean
+}
+
+export function timedEventBox(event: CalendarEvent, day: Date): TimedEventBox {
   const dayStart = startOfDay(day)
   const nextDay = addDays(dayStart, 1)
   const start = new Date(event.startsAt)
   const end = new Date(event.endsAt)
   // 그날 안으로 자른 시작·종료의 「시각(시간 단위)」 — 하루를 넘어가면 0시·24시로.
   const startHour = start <= dayStart ? 0 : hourOffset(start)
-  const endHour = end >= nextDay ? 24 : hourOffset(end)
+  const dayEnd = end >= nextDay
+  const endHour = dayEnd ? 24 : hourOffset(end)
   return {
     top: startHour * HOUR_SLOT_PX,
     height: Math.max((endHour - startHour) * HOUR_SLOT_PX, MIN_TIMED_BLOCK_PX),
+    dayEnd,
   }
 }
 
@@ -206,8 +216,11 @@ export const TIMED_BLOCK_GAP_PX = 2
  * 시간 블록의 그리기 높이(px) — 레이아웃 높이는 그대로 두고(겹침 판정·시작 위치 유지, WP-1154 재발 방지) 그리기에서만
  * 아래쪽을 2px 줄여 맞닿은 일정 사이에 2px 틈을 만든다(WP-2927). 위쪽을 줄이면 시각 줄·NowLine·초점 칸과 시작 위치가 어긋난다.
  * 최소 16px — 15·20분 일정(레이아웃 최소 16px)이 틈 때문에 더 작게 그려지지 않게 한다.
+ * atDayEnd(그날 24시까지 그려지는 조각)는 틈을 두지 않는다 — 아래에 맞닿을 일정이 없고(날 칸이 끝난 자리) 이어지는 날로
+ * 이어짐을 보여야 해서 레이아웃 높이를 그대로 그린다(WP-2927 리뷰 후속).
  */
-export function timedBlockDrawHeight(height: number): number {
+export function timedBlockDrawHeight(height: number, atDayEnd = false): number {
+  if (atDayEnd) return height
   return Math.max(MIN_TIMED_BLOCK_PX, height - TIMED_BLOCK_GAP_PX)
 }
 
@@ -243,6 +256,8 @@ export interface TimedEventLayout {
   event: CalendarEvent
   top: number
   height: number
+  /** 조각이 그날 24시까지 그려지는지 — 그리기 틈을 두지 않는 판정(WP-2927 리뷰 후속), timedEventBox 의 값을 그대로 넘긴다. */
+  dayEnd: boolean
   lane: number
   lanes: number
   span: number
@@ -262,7 +277,7 @@ export function layoutTimedEvents(events: CalendarEvent[], day: Date): TimedEven
     .map((event) => {
       const box = timedEventBox(event, day)
       const top = Math.round(box.top)
-      return { event, top, height: Math.round(box.top + box.height) - top, lane: 0, lanes: 1, span: 1 }
+      return { event, top, height: Math.round(box.top + box.height) - top, dayEnd: box.dayEnd, lane: 0, lanes: 1, span: 1 }
     })
     .sort((a, b) => a.top - b.top || b.height - a.height)
   let cluster: TimedEventLayout[] = []
