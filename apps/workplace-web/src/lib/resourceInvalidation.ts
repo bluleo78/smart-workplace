@@ -163,14 +163,19 @@ const RULES: Record<string, Rule> = {
     // 이름 변경·삭제로 볼 수 있는 저장 뷰 목록(프로젝트 이름·존재)이 달라진다 — 홈 위젯이 낡은 뷰에 매이지 않게(WP-2319).
     { queryKey: ACCESSIBLE_VIEWS_KEY },
     ...(p.op === 'deleted' ? MY_ISSUE_TARGETS : []),
+    // 프로젝트 삭제로 그 알림 행이 서버에서 지워지는데 별도 알림 이벤트가 없어, WP-83 처럼 삭제 이벤트에 알림 배지를 얹는다.
+    ...notificationsOnDelete(p),
   ],
   // 멤버 추가·역할 변경은 사이드바 프로젝트 목록(본인 추가)과 담당자 선택기(['projects',…] 아래)만 바꾼다.
   // 제거만 담당자 해제로 이슈 값을 바꾸므로 그때만 이슈 대상을 더한다.
-  'project-member': (p) =>
+  'project-member': (p) => [
+    { queryKey: ['projects'] },
     // 멤버를 잃으면 그 프로젝트의 뷰가 볼 수 있는 뷰 목록에서 빠진다(WP-2319).
-    p.op === 'deleted' && p.projectKey
-      ? [{ queryKey: ['projects'] }, { queryKey: ACCESSIBLE_VIEWS_KEY }, ...issueTargets(p.projectKey)]
-      : [{ queryKey: ['projects'] }, { queryKey: ACCESSIBLE_VIEWS_KEY }],
+    { queryKey: ACCESSIBLE_VIEWS_KEY },
+    ...(p.op === 'deleted' && p.projectKey ? issueTargets(p.projectKey) : []),
+    // 멤버 제거로 볼 수 없게 된 알림의 행이 서버에서 지워지는데 별도 알림 이벤트가 없어, 삭제 이벤트에 알림 배지를 얹는다(WP-2900).
+    ...notificationsOnDelete(p),
+  ],
   // 멤버로 둔 조직도 부서 행(WP-1057) — 부서 추가·제거·조직도 변경(부서 삭제·이동·구성원 감소·증가 — 증가는 새로 들어온 사람의 프로젝트 목록을 띄운다, WP-1166). 부서 목록(['projects','detail',pk,'member-groups'])과
   // 부서로 들어오는 사람이 바뀐 멤버(후보) 목록이 모두 ['projects'] 아래다. 빠진 사람의 담당 해제는 같이 오는 project-member/deleted 가 이슈 대상을 맡는다.
   'project-member-group': () => [{ queryKey: ['projects'] }, { queryKey: ACCESSIBLE_VIEWS_KEY }],

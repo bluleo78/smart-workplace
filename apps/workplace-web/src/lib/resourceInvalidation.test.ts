@@ -166,6 +166,16 @@ describe('프로젝트 설정 규칙 (WP-60)', () => {
     );
   });
 
+  it('project-member deleted → 알림 목록·배지도 다시 받는다(WP-2900)', () => {
+    expect(keysOf('project-member', 'deleted')).toContainEqual(['notifications']);
+    // projectKey 없이 온 삭제 이벤트에서도 알림 키는 나온다(이슈 대상만 projectKey 필요)
+    expect(
+      invalidationTargets({ resource: 'project-member', op: 'deleted' }).map((t) => t.queryKey),
+    ).toContainEqual(['notifications']);
+    expect(keysOf('project-member', 'created')).not.toContainEqual(['notifications']);
+    expect(keysOf('project-member', 'updated')).not.toContainEqual(['notifications']);
+  });
+
   it('project-member created/updated → projects 만 (담당자 해제가 없어 이슈 대상 불필요)', () => {
     expect(keysOf('project-member', 'created')).toEqual([['projects'], ['savedViews', '__accessible__']]);
     expect(keysOf('project-member', 'updated')).toEqual([['projects'], ['savedViews', '__accessible__']]);
@@ -296,6 +306,12 @@ describe('프로젝트 설정 규칙 (WP-60)', () => {
     );
     expect(keysOf('project', 'updated')).not.toContainEqual(['me-issues']);
     expect(keysOf('project', 'updated')).not.toContainEqual(['ai-tasks']);
+  });
+
+  it('project deleted → 알림 목록·배지도 다시 받는다(WP-2900)', () => {
+    expect(keysOf('project', 'deleted')).toContainEqual(['notifications']);
+    expect(keysOf('project', 'created')).not.toContainEqual(['notifications']);
+    expect(keysOf('project', 'updated')).not.toContainEqual(['notifications']);
   });
 });
 
