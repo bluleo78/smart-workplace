@@ -11,6 +11,7 @@ import com.workplace.jooq.tables.AgentAccountUsage;
 import com.workplace.jooq.tables.AgentAccountUsageCheck;
 import com.workplace.jooq.tables.AgentApiKey;
 import com.workplace.jooq.tables.AgentConnection;
+import com.workplace.jooq.tables.AgentListPosition;
 import com.workplace.jooq.tables.AgentLocation;
 import com.workplace.jooq.tables.AgentNodeDiskState;
 import com.workplace.jooq.tables.AgentRepoCredential;
@@ -276,6 +277,11 @@ public class Public extends SchemaImpl {
      * AI 사용자별 마지막 SSE 연결 확인 시각(파드 공유, 사용자당 1행)
      */
     public final AgentConnection AGENT_CONNECTION = AgentConnection.AGENT_CONNECTION;
+
+    /**
+     * 에이전트 목록 표시 순서 — 워크스페이스·에이전트마다 한 행
+     */
+    public final AgentListPosition AGENT_LIST_POSITION = AgentListPosition.AGENT_LIST_POSITION;
 
     /**
      * The table <code>public.agent_location</code>.
@@ -1347,6 +1353,7 @@ public class Public extends SchemaImpl {
             AgentAccountUsageCheck.AGENT_ACCOUNT_USAGE_CHECK,
             AgentApiKey.AGENT_API_KEY,
             AgentConnection.AGENT_CONNECTION,
+            AgentListPosition.AGENT_LIST_POSITION,
             AgentLocation.AGENT_LOCATION,
             AgentNodeDiskState.AGENT_NODE_DISK_STATE,
             AgentRepoCredential.AGENT_REPO_CREDENTIAL,

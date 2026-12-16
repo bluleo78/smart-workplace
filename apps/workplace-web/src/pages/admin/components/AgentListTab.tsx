@@ -2,22 +2,35 @@
 // 폭별 배치(WP-2762): 모든 행은 이름/이메일 두 줄 고정, 모바일은 오른쪽에 상태·유형·실행 방식 두 줄, 데스크톱은 열 정리.
 // 화면에는 목록과 지금 해야 할 일(공통 비서 지정 배너 — 0건 추가 안내는 표 빈 행, WP-2476)만 두고, 왜·주의는 매뉴얼 15장 도움말 절(agents.list 층, WP-1507)로 옮겼다.
 
-import { useMemo, useState } from 'react';
+import { CSS } from '@dnd-kit/utilities';
+import { ArrowDown, ArrowUp, GripVertical, MoreHorizontal } from 'lucide-react';
+import { type ReactNode, useCallback, useMemo, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from '@/components/overlay/dropdown-menu';
+import { moveBy, moveTo } from '@/components/sortable/order';
+import { SortableTable } from '@/components/sortable/SortableTable';
 import { Badge } from '@/components/ui/badge';
+import { Button } from '@/components/ui/button';
 import { Label } from '@/components/ui/label';
 import { Switch } from '@/components/ui/switch';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { TableEmptyRow } from '@/components/ui/table-empty';
+import { useSortableItem } from '@/lib/dnd/useSortableItem';
 import { formatDateOnly } from '@/lib/formatters';
 import { HIT_AREA_COARSE_TIGHT } from '@/lib/hitArea';
 import { ROW_ENTRY_LINK_CLASS } from '@/lib/rowEntryLink';
+import { cn } from '@/lib/utils';
 
 import { AvatarPicture } from '../../../components/users/AvatarPicture';
 import { useAgentAccounts } from '../../../hooks/queries/useAgentAccounts';
 import { useAgentRuntimeSummaries } from '../../../hooks/queries/useAgentRuntime';
-import { useAgents } from '../../../hooks/queries/useAgents';
+import { useAgents, useReorderAgents } from '../../../hooks/queries/useAgents';
 import { useWorkspaceAssistant } from '../../../hooks/queries/useAssistant';
 import { type AssistantDesignationBanner, assistantDesignationBanner } from '../../../lib/agentAssistantBanner';
 import type { AgentResponse } from '../../../types/agent';
@@ -37,8 +50,8 @@ const DESIGNATION_BANNER_TEXT: Record<AssistantDesignationBanner, string> = {
   enableFirst: '공통 비서 미지정 — 사용으로 켜거나, 외부 실행이면 내부로 바꿔야 지정할 수 있음',
 };
 
-/** 표 열 수(에이전트·실행 방식·계정·상태·실행 환경·생성일) — 로딩·오류·빈 행의 colSpan. 폭에 따라 숨는 열이 있어도 가장 넓을 때 기준. */
-const COLUMN_COUNT = 6;
+/** 표 열 수(손잡이·에이전트·실행 방식·계정·상태·실행 환경·생성일·⋯ 메뉴) — 로딩·오류·빈 행의 colSpan. 폭에 따라 숨는 열이 있어도 가장 넓을 때 기준. */
+const COLUMN_COUNT = 8;
 
 /** 에이전트 칸 둘째 줄 — 아이디(멘션 handle)와 이메일. 이메일이 없거나 아이디와 같으면 하나만. */
 function agentContact(a: AgentResponse): string {
@@ -65,6 +78,37 @@ export function AgentListTab({ createOpen, onCreateOpenChange }: Props) {
     for (const account of accounts.data ?? []) for (const bound of account.agents) map.set(bound.userId, account);
     return map;
   }, [accounts.data]);
+  // 순서(WP-2915) — 개인 비서를 뺀 에이전트만 순서 대상이다. 구성이 같으면 같은 배열을 유지해 줄이 불필요하게 다시 그려지지 않게 한다.
+  const saveOrder = useReorderAgents().mutate;
+  const regularKey = (agents.data ?? []).filter((a) => a.type !== 'PERSONAL').map((x) => x.id).join(',');
+  // 표 틀이 문자열 id 를 쓰므로 문자열 배열 하나만 둔다 — 숫자는 쓰는 자리에서 바꾼다.
+  const rowIds = useMemo(() => (regularKey ? regularKey.split(',') : []), [regularKey]);
+  // ⋯ 메뉴 위로(-1)/아래로(+1) 이동 — 맨 위·맨 아래 밖이면 moveBy 가 null 이라 보내지 않는다.
+  const onMoveBy = useCallback(
+    (id: number, delta: -1 | 1) => {
+      const next = moveBy(rowIds.map(Number), id, delta);
+      if (next) saveOrder(next);
+    },
+    [rowIds, saveOrder],
+  );
+  // 끌어 놓기 — 표 틀은 문자열 id 로 알려 주므로 숫자로 바꿔 계산한다.
+  const onDragMove = useCallback(
+    (activeId: string, overId: string) => {
+      const next = moveTo(rowIds.map(Number), Number(activeId), Number(overId));
+      if (next) saveOrder(next);
+    },
+    [rowIds, saveOrder],
+  );
+  // 스크린리더 낭독용 이름 — 줄 id → 에이전트 이름.
+  const nameById = useMemo(() => new Map((agents.data ?? []).map((x) => [String(x.id), x.name])), [agents.data]);
+  const announcements = useMemo(
+    () => ({
+      nameOf: (id: string) => nameById.get(id) ?? '에이전트',
+      positionOf: (id: string) => rowIds.indexOf(id) + 1,
+      instructions: 'Space 키로 에이전트를 집고, 위아래 방향키로 자리를 고른 뒤 Space 키로 놓으세요. Esc 키를 누르면 취소됩니다.',
+    }),
+    [nameById, rowIds],
+  );
   // 공통 비서 상태 — 표 배지 + 공통 비서 지정 배너.
   const ws = useWorkspaceAssistant();
   const isEmpty = !agents.isLoading && !agents.isError && (agents.data ?? []).length === 0;
@@ -114,9 +158,14 @@ export function AgentListTab({ createOpen, onCreateOpenChange }: Props) {
       </div>
 
       <div className="rounded-md border">
+        <SortableTable rowIds={rowIds} onMove={onDragMove} announcements={announcements}>
         <Table aria-label="에이전트 목록">
           <TableHeader>
             <TableRow>
+              {/* 손잡이 칸 — 좁은 폭(md 미만)은 끌기가 스크롤과 겹쳐 숨기고 ⋯ 메뉴가 대신한다. */}
+              <TableHead className="hidden w-8 md:table-cell">
+                <span className="sr-only">순서</span>
+              </TableHead>
               <TableHead>에이전트</TableHead>
               {/* 폭별 열(WP-2762) — 768~1279px 은 에이전트·실행 방식·상태, 1280px~ 에 계정·실행 환경, 1536px~ 에 생성일.
                   모바일(768 미만)은 에이전트 칸 안 오른쪽에 상태·유형·실행 방식을 두 줄로 모은다. 「아이디」 열은 에이전트 칸 둘째 줄로 합쳤다. */}
@@ -126,6 +175,9 @@ export function AgentListTab({ createOpen, onCreateOpenChange }: Props) {
               <TableHead className="hidden md:table-cell">상태</TableHead>
               <TableHead className="hidden xl:table-cell">실행 환경</TableHead>
               <TableHead className="hidden 2xl:table-cell">생성일</TableHead>
+              <TableHead className="w-14">
+                <span className="sr-only">메뉴</span>
+              </TableHead>
             </TableRow>
           </TableHeader>
           <TableBody>
@@ -155,13 +207,17 @@ export function AgentListTab({ createOpen, onCreateOpenChange }: Props) {
               />
             ) : (
               (agents.data ?? []).map((a) => (
-                <TableRow
+                <AgentRow
                   key={a.id}
-                  className="cursor-pointer"
-                  data-testid={`agent-row-${a.id}`}
+                  agent={a}
+                  // 개인 비서는 순서 대상이 아니다 — 맨 아래 이름순, 손잡이·⋯ 없음(빈 칸).
+                  movable={a.type !== 'PERSONAL'}
+                  isFirst={rowIds[0] === String(a.id)}
+                  isLast={rowIds[rowIds.length - 1] === String(a.id)}
+                  onMoveBy={onMoveBy}
                   // WP-2529: 행은 포커스 대상(tabindex·aria-label)이 아니다 — 마우스는 행 클릭,
                   // 키보드·스크린 리더는 이름 링크가 진입점(RoleListPage 와 같은 방식)
-                  onClick={() => navigate(`/settings/agents/${a.id}`)}
+                  onOpen={() => navigate(`/settings/agents/${a.id}`)}
                 >
                   <TableCell className="w-full max-w-0">
                     {/* 모든 폭에서 이름/이메일 두 줄 고정(WP-2762) — 긴 글은 말줄임, title 로 전체. max-w-0 은 칸이 내용 폭으로 늘어 표가 넘치는 것을 막는다. */}
@@ -224,14 +280,96 @@ export function AgentListTab({ createOpen, onCreateOpenChange }: Props) {
                   <TableCell className="hidden text-xs text-muted-foreground 2xl:table-cell">
                     {formatDateOnly(a.createdAt)}
                   </TableCell>
-                </TableRow>
+                </AgentRow>
               ))
             )}
           </TableBody>
         </Table>
+        </SortableTable>
       </div>
 
       <NewAgentDialog open={createOpen} onOpenChange={onCreateOpenChange} />
     </div>
+  );
+}
+
+/** 줄 공통 속성 — 줄 클릭 열기·순서 이동 처리. */
+interface AgentRowProps {
+  agent: AgentResponse;
+  /** 순서 대상 여부(개인 비서는 false). */
+  movable: boolean;
+  /** 순서 대상 중 맨 위 줄 — 「위로 이동」을 막는다. */
+  isFirst: boolean;
+  /** 순서 대상 중 맨 아래 줄 — 「아래로 이동」을 막는다. */
+  isLast: boolean;
+  onMoveBy: (id: number, delta: -1 | 1) => void;
+  onOpen: () => void;
+  children: ReactNode;
+}
+
+/** 줄 — 순서 대상이면 끌 수 있는 줄, 아니면 손잡이·⋯ 자리가 빈 줄. 훅이 조건부로 불리지 않게 둘을 나눈다. */
+function AgentRow(props: AgentRowProps) {
+  return props.movable ? <SortableAgentRow {...props} /> : <PlainAgentRow {...props} />;
+}
+
+/** 개인 비서 줄 — 손잡이·⋯ 칸은 비워 두고 줄 클릭은 상세로 간다. */
+function PlainAgentRow({ agent: a, onOpen, children }: AgentRowProps) {
+  return (
+    <TableRow className="cursor-pointer" data-testid={`agent-row-${a.id}`} onClick={onOpen}>
+      <TableCell className="hidden w-8 px-1 md:table-cell" />
+      {children}
+      <TableCell className="w-14" />
+    </TableRow>
+  );
+}
+
+/**
+ * 끌 수 있는 줄 — 손잡이(md 이상)에서만 끌기가 시작되고, 줄 끝 ⋯ 메뉴(위로/아래로 이동)는 좁은 폭·키보드 대체다.
+ * 손잡이·⋯ 칸·메뉴 항목의 누름은 줄 클릭(상세 이동)으로 번지지 않게 전파를 막는다(메뉴는 포털이라 React 이벤트가 줄까지 올라온다).
+ */
+function SortableAgentRow({ agent: a, isFirst, isLast, onMoveBy, onOpen, children }: AgentRowProps) {
+  const { attributes, listeners, setNodeRef, setActivatorNodeRef, transform, transition, isDragging } = useSortableItem({ id: String(a.id) });
+  return (
+    <TableRow
+      ref={setNodeRef}
+      style={{ transform: CSS.Translate.toString(transform), transition }}
+      className={cn('cursor-pointer', isDragging && 'relative z-10 bg-card shadow-md')}
+      data-testid={`agent-row-${a.id}`}
+      onClick={onOpen}
+    >
+      <TableCell className="hidden w-8 px-1 md:table-cell" onClick={(e) => e.stopPropagation()}>
+        <button
+          type="button"
+          ref={setActivatorNodeRef}
+          data-testid={`agent-drag-${a.id}`}
+          aria-label={`순서 바꾸기: ${a.name}`}
+          className="flex h-7 w-5 shrink-0 cursor-grab touch-none items-center justify-center rounded text-muted-foreground hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none active:cursor-grabbing"
+          {...attributes}
+          {...listeners}
+        >
+          <GripVertical className="h-4 w-4" />
+        </button>
+      </TableCell>
+      {children}
+      <TableCell className="w-14" onClick={(e) => e.stopPropagation()}>
+        <DropdownMenu>
+          <DropdownMenuTrigger asChild>
+            <Button variant="ghost" size="icon" aria-label={`${a.name} 메뉴`} data-testid={`agent-menu-${a.id}`}>
+              <MoreHorizontal className="size-4" />
+            </Button>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="end" onClick={(e) => e.stopPropagation()}>
+            <DropdownMenuItem disabled={isFirst} onSelect={() => onMoveBy(a.id, -1)} data-testid={`agent-move-up-${a.id}`}>
+              <ArrowUp />
+              위로 이동
+            </DropdownMenuItem>
+            <DropdownMenuItem disabled={isLast} onSelect={() => onMoveBy(a.id, 1)} data-testid={`agent-move-down-${a.id}`}>
+              <ArrowDown />
+              아래로 이동
+            </DropdownMenuItem>
+          </DropdownMenuContent>
+        </DropdownMenu>
+      </TableCell>
+    </TableRow>
   );
 }

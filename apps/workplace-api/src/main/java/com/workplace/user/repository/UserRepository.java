@@ -29,7 +29,9 @@ import org.jooq.Condition;
 import org.jooq.DSLContext;
 import org.jooq.Field;
 import org.jooq.Record;
+import org.jooq.Record1;
 import org.jooq.RecordMapper;
+import org.jooq.SelectSeekStep1;
 import org.jooq.Table;
 import org.jooq.impl.DSL;
 import org.springframework.stereotype.Repository;
@@ -250,9 +252,59 @@ public class UserRepository {
         .findFirst();
   }
 
+  /**
+   * 순서 저장 때 이 테넌트의 비개인 AGENT 멤버십 행을 잠그고 그 id 집합을 얻는다(WP-2915). 멤버십 상태(사용 중지 포함)와 무관하게 — 관리 목록이 사용
+   * 중지 에이전트도 보여 주므로 순서 집합에도 들어야 한다.
+   *
+   * <p>잠금 순서: 먼저 "user" 행을 FOR KEY SHARE 로(id 순) 잠근 뒤 멤버십 행을 FOR UPDATE 로 잠근다. 에이전트 하드 삭제는 "user"
+   * 행을 먼저 잠그고 멤버십· 순서 행으로 연쇄 삭제하는데, 순서 저장이 멤버십을 먼저 잠그면 뒤이은 INSERT 의 FK 검사(user 키 공유 잠금)가 삭제와 맞물려
+   * 교착할 수 있다. 같은 순서(user 먼저)로 잠가 삭제가 user 행에서 먼저 막히게 한다.
+   *
+   * <p>순서 저장끼리 같은 id 순으로 잠가 교착하지 않는다. FOR UPDATE 는 이미 있는 멤버십 행만 잠그므로 기존 에이전트의 제거·변경은 이 저장과 직렬화된다. 그
+   * 사이 새로 추가된 에이전트는 이번 저장의 집합에 들지 않고 맨 끝에 놓이며, 그 뒤 저장은 집합 불일치로 409 를 받는다.
+   */
+  public List<Long> lockOrderableAgentIds(long tenantId) {
+    // 1) user 행 KEY SHARE — 삭제와 같은 순서로 user 를 먼저 잡는다
+    orderableAgentIdsQuery(tenantId).forKeyShare().of(USER).fetch(USER.ID);
+    // 2) 멤버십 행 FOR UPDATE
+    return orderableAgentIdsQuery(tenantId).forUpdate().of(MEMBERSHIP).fetch(USER.ID);
+  }
+
+  /** 순서 대상 에이전트 id 를 id 순으로 읽는 SELECT — 두 잠금 문장이 같은 대상·순서를 쓰도록 한 곳에서 만든다(쿼리 객체는 문장마다 새로 만든다). */
+  private SelectSeekStep1<Record1<Long>, Long> orderableAgentIdsQuery(long tenantId) {
+    return dsl.select(USER.ID)
+        .from(USER)
+        .join(MEMBERSHIP)
+        .on(USER.ID.eq(MEMBERSHIP.USER_ID))
+        .where(workspaceAgents(tenantId, false))
+        .orderBy(USER.ID);
+  }
+
+  /**
+   * 이 테넌트의 에이전트 순서를 통째로 바꾼다(WP-2915) — 옛 위치 행을 지우고 요청 순서(0 부터)로 한 문장에 다시 넣는다. 부분 갱신보다 단순하고, 지워진
+   * 에이전트가 남긴 행도 함께 정리된다. 다른 워크스페이스의 행은 tenant_id 조건으로 건드리지 않는다.
+   */
+  public void replaceAgentOrder(long tenantId, List<Long> orderedIds) {
+    dsl.deleteFrom(AGENT_LIST_POSITION).where(AGENT_LIST_POSITION.TENANT_ID.eq(tenantId)).execute();
+    if (orderedIds.isEmpty()) return;
+    var insert =
+        dsl.insertInto(
+            AGENT_LIST_POSITION,
+            AGENT_LIST_POSITION.TENANT_ID,
+            AGENT_LIST_POSITION.AGENT_USER_ID,
+            AGENT_LIST_POSITION.SORT_ORDER);
+    for (int i = 0; i < orderedIds.size(); i++) {
+      insert = insert.values(tenantId, orderedIds.get(i), (long) i);
+    }
+    insert.execute();
+  }
+
   /** 관리 목록·상세가 같이 쓰는 AI 조회 — 조건만 다르다. */
   private List<AgentResponse> selectAgents(
       Long tenantId, Condition where, String latestPluginVersion) {
+    // 개인 비서 여부 — 정렬 키 두 곳이 같이 쓴다.
+    Condition isPersonalAssistant =
+        USER.USERNAME.startsWith(AgentUsernames.PERSONAL_ASSISTANT_PREFIX);
     // 개인 비서 소유자(사람) 이름을 얻기 위한 self-join: owner.personal_assistant_agent_id = agent.id.
     com.workplace.jooq.tables.User owner = USER.as("owner");
     // WP-1075: 사용을 중지한(멤버십 정지) AGENT 도 내려 준다 — 관리 화면이 「비활성」 배지로 구별하고 상세의 활성 상태로 다시 켠다.
@@ -318,8 +370,20 @@ public class UserRepository {
         // 플러그인 버전을 보고한 키(최대 1행, WP-1707) — 없어도 AI 는 나온다.
         .leftJoin(pluginKey)
         .on(trueCondition())
+        // WP-2915: 관리자가 정한 목록 순서 — 이 테넌트의 위치 행(PK 라 행이 늘지 않는다). 없으면 NULL.
+        .leftJoin(AGENT_LIST_POSITION)
+        .on(
+            AGENT_LIST_POSITION
+                .AGENT_USER_ID
+                .eq(USER.ID)
+                .and(AGENT_LIST_POSITION.TENANT_ID.eq(tenantId)))
         .where(where)
-        .orderBy(USER.NAME.asc(), USER.ID.asc())
+        // 정렬: 개인 비서는 맨 아래(이름순), 나머지는 저장한 순서 → 순서 없는 새 에이전트는 맨 끝에 id 순.
+        .orderBy(
+            DSL.when(isPersonalAssistant, 1).otherwise(0).asc(),
+            AGENT_LIST_POSITION.SORT_ORDER.asc().nullsLast(),
+            DSL.when(isPersonalAssistant, USER.NAME).asc(),
+            USER.ID.asc())
         .fetch(
             r -> {
               String username = r.get(USER.USERNAME);

@@ -116,7 +116,7 @@ test('열은 「에이전트 | 실행 방식 | 계정 | 상태 | 실행 환경 |
   const headers = within(table)
     .getAllByRole('columnheader')
     .map((h) => h.textContent)
-  expect(headers).toEqual(['에이전트', '실행 방식', '계정', '상태', '실행 환경', '생성일'])
+  expect(headers).toEqual(['순서', '에이전트', '실행 방식', '계정', '상태', '실행 환경', '생성일', '메뉴'])
 })
 
 test('「계정」 칸 — 묶인 계정 이름을 보이고, 이메일 없는 계정은 이름 전체를 title 로 (WP-1513)', async () => {
