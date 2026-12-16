@@ -29,7 +29,8 @@ setup_ca
 use_plugin || die "genia-works 플러그인(antigravity 구동기)을 찾지 못했습니다 — 이미지를 다시 빌드하세요"
 log "플러그인 $GW_SCRIPTS"
 # agy 가 실제로 도는지 부팅 때 한 번 본다(버전은 Dockerfile 의 ARG AGY_VERSION 으로 고정). 답이 없으면 칸의 agy 도 실패한다.
-agy_version=$("$AGY_BIN" --version 2>/dev/null </dev/null | head -n 1)
+# 시간 제한(AGY_VERSION_TIMEOUT)을 둔다 — agy 가 멈추면 부팅이 여기서 막히기 때문이다.
+agy_version=$(agy_version_line)
 if [ -n "$agy_version" ]; then
   log "Antigravity $agy_version"
 else

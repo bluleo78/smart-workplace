@@ -17,6 +17,7 @@ AGY_MODELS_INTERVAL=${AGY_MODELS_INTERVAL:-21600}                # 모델 목록
 AGY_MODELS_RETRY=${AGY_MODELS_RETRY:-600}                        # 보고에 실패했을 때 다시 해 볼 때까지(초) — 회차(60초)마다 경고하지 않게
 AGY_MODELS_TIMEOUT=${AGY_MODELS_TIMEOUT:-60}                     # agy models 를 기다리는 최대 초 — 넘으면 끊는다(감독이 멈추지 않게)
 AGY_STATUS_TIMEOUT=${AGY_STATUS_TIMEOUT:-30}                     # agy login --status 를 기다리는 최대 초 — 넘으면 로그인 안 됨으로 본다
+AGY_VERSION_TIMEOUT=${AGY_VERSION_TIMEOUT:-20}                   # 부팅 때 agy --version 을 기다리는 최대 초 — 넘으면 답이 없는 것으로 보고 부팅을 잇는다
 # using-superpowers 스킬 파일 — 이미지가 superpowers 를 ~/.agents/skills 아래에 둔다(전역 지시가 이 경로를 가리킨다).
 AGY_SUPERPOWERS_SKILL=${AGY_SUPERPOWERS_SKILL:-$HOME/.agents/skills/superpowers/using-superpowers/SKILL.md}
 # agy 의 구독 로그인 토큰 — 보관본 자리. 규칙은 lib.sh 의 seed_login_file, 영속 폴더는 antigravity_env 의 링크가 잇는다.
@@ -92,19 +93,31 @@ agy_signed_in() {
   bg_wait_timeout "$AGY_STATUS_TIMEOUT" "$AGY_BIN" login --status >/dev/null 2>&1 </dev/null
 }
 
+# 부팅 때 agy 가 실제로 도는지 — `agy --version` 의 첫 줄을 내보낸다(답이 없거나 실패하면 빈 줄). AGY_VERSION_TIMEOUT 초 안에 끝나야 한다 —
+# agy 가 멈추면 엔트리포인트가 여기서 막혀 칸을 영영 띄우지 못하기 때문이다(PR #2884 리뷰 후속).
+agy_version_line() {
+  bg_wait_timeout "$AGY_VERSION_TIMEOUT" "$AGY_BIN" --version 2>/dev/null </dev/null | head -n 1
+}
+
 # 한 감독 회차(SUPERVISE_TICKS)에서는 agy_signed_in 을 한 번만 부른다 — before_supervise·tick 의 can_launch·pane_blocked_reason 이 같은 회차에서 각자 부르면
 # agy 를 두세 번 띄우고, agy 가 멈추면 한 회차가 시간 제한의 몇 배로 늘기 때문이다. 결과를 회차 번호와 함께 남기고 같은 회차면 그 값을 다시 쓴다(다음 회차에 다시 판정).
 # 회차 밖(부팅 중·테스트의 직접 호출 — SUPERVISE_TICKS 가 0)에는 캐시하지 않는다.
 # 한 번 로그인이 확인된 뒤에는(AGY_SIGNED_EVER) 잠깐의 실패로 막지 않는다:
 #   - 칸의 agy 가 도는 중이면(agy_panes_busy) 묻지 않고 로그인된 것으로 본다 — 같은 토큰 파일·대화 DB 를 쓰는 agy 를 하나 더 띄우지 않게(로그인이
-#     풀렸으면 칸의 구동기 회차가 스스로 실패한다).
+#     풀렸으면 칸의 구동기 회차가 스스로 실패한다). 이 검사와 `login --status` 사이에 칸이 agy 를 막 띄우는 짧은 틈은 남는다 — Codex 와 같은
+#     설계이고, 두 agy 가 실제로 토큰을 함께 고치는지는 구독 로그인이 있어야 재므로 WP-2903 의 토큰 갱신 확인에서 본다.
 #   - 묻기가 실패해도 AGY_STATUS_FAILS_LIMIT(3)번 잇달아 실패할 때까지는 로그인된 것으로 본다 — 네트워크·부하로 한 번 늦은 것 때문에 칸 살피기를
 #     건너뛰고 관리 화면에 「막힘」을 깜빡이지 않게. 처음(한 번도 확인되지 않음)에는 한 번 실패로 막는다.
+#   - 「잇달아」는 성공 없이, 앞 실패에서 AGY_STATUS_FAILS_WINDOW 초 안에 다시 실패한 것이다. 칸이 도는 회차(묻지 않음)는 세기를 바꾸지 않는다 —
+#     칸이 돈다는 것만으로는 로그인이 살아 있는지 모르고(풀린 로그인도 OAuth 를 60초쯤 기다리며 돈다), 그 회차가 세기를 지우면 막힘이 숨는다.
+#     대신 긴 칸 작업으로 벌어진 떨어진 실패는 시간 창으로 거른다(PR #2884 리뷰 후속).
 AGY_STATUS_FAILS_LIMIT=${AGY_STATUS_FAILS_LIMIT:-3}
 AGY_SIGNED_TICK=""
 AGY_SIGNED_RC=1
 AGY_SIGNED_EVER=0
 AGY_STATUS_FAILS=0
+AGY_STATUS_FAILS_WINDOW=${AGY_STATUS_FAILS_WINDOW:-600} # 이 초 안에 이어진 실패만 잇단 실패로 센다(칸이 도는 회차는 묻지 않아 실패 사이가 벌어진다)
+AGY_STATUS_LAST_FAIL=""                                # 마지막으로 login --status 가 실패한 때(SECONDS)
 agy_signed_in_once_per_tick() {
   if [ "${SUPERVISE_TICKS:-0}" -gt 0 ] && [ "$AGY_SIGNED_TICK" = "$SUPERVISE_TICKS" ]; then
     return "$AGY_SIGNED_RC"
@@ -116,6 +129,11 @@ agy_signed_in_once_per_tick() {
     AGY_SIGNED_EVER=1
     AGY_STATUS_FAILS=0
   else
+    # 마지막 실패에서 AGY_STATUS_FAILS_WINDOW 초 넘게 지났으면 잇단 실패가 아니다 — 세기를 새로 한다(사이에 긴 칸 작업이 낀 떨어진 실패).
+    if [ -n "$AGY_STATUS_LAST_FAIL" ] && [ $((SECONDS - AGY_STATUS_LAST_FAIL)) -gt "$AGY_STATUS_FAILS_WINDOW" ]; then
+      AGY_STATUS_FAILS=0
+    fi
+    AGY_STATUS_LAST_FAIL=$SECONDS
     AGY_STATUS_FAILS=$((AGY_STATUS_FAILS + 1))
     if [ "$AGY_SIGNED_EVER" = 1 ] && [ "$AGY_STATUS_FAILS" -lt "$AGY_STATUS_FAILS_LIMIT" ]; then
       log "경고: agy login --status 가 실패했습니다($AGY_STATUS_FAILS/$AGY_STATUS_FAILS_LIMIT) — 잇달아 $AGY_STATUS_FAILS_LIMIT 번 실패하면 칸을 멈춥니다"
