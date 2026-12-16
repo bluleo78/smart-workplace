@@ -26,6 +26,7 @@ import { Switch } from '../../../components/ui/switch';
 import { useAuth } from '../../../hooks/useAuth';
 import { handleApiError } from '../../../lib/api-error';
 import { assignableRoles } from '../../../lib/assignableRoles';
+import { isMemberConflict } from '../../../lib/memberConflict';
 import type { RoleResponse } from '../../../types/role';
 import type { UserDetailResponse } from '../../../types/user';
 
@@ -65,11 +66,22 @@ export function UserActiveSection({
     }
     setIsToggling(true);
     try {
-      await usersApi.setUserActive(user.id, { active: !user.isActive });
+      // 화면이 본 활성 값을 함께 보낸다 — 그 사이 다른 관리자가 바꿨으면 서버가 409 MEMBER_CONFLICT 로 막는다(WP-2919).
+      await usersApi.setUserActive(user.id, { active: !user.isActive, expectedActive: user.isActive });
       // 성공 토스트는 두지 않는다 — 스위치·라벨이 곧 피드백이고, 우상단 토스트가 오른쪽 끝 스위치를 가린다(WP-397).
       onChanged(!user.isActive);
     } catch (error) {
+      // 서버 문구(충돌이면 「다른 관리자가 먼저…」)를 알린다.
       handleApiError(error, '상태 변경에 실패했습니다.');
+      // 충돌이면 최신 활성 값으로 스위치를 맞춘다(WP-2919). 다시 읽기가 실패해도 안내는 이미 떴다 — 화면은 다음 읽기 때 맞춰진다.
+      if (isMemberConflict(error)) {
+        try {
+          const { data: fresh } = await usersApi.getUserById(user.id);
+          onChanged(fresh.isActive);
+        } catch {
+          // 위 안내로 충분하다.
+        }
+      }
     } finally {
       setIsToggling(false);
     }
@@ -151,6 +163,9 @@ export function UserRolesSection({
 }) {
   const { user: currentUser } = useAuth();
   const [selectedRoleIds, setSelectedRoleIds] = useState(() => user.roles.map((r) => r.id));
+  // 체크 선택을 시드한 서버 역할 — 저장 때 「본 값」으로 보낸다(WP-2919). user prop 은 에이전트 상세처럼 쿼리 재조회로 바뀔 수 있는데,
+  // 그 값을 보내면 체크는 옛 값인 채 서버와 같아져 409 없이 다른 관리자의 변경을 덮는다. 그래서 선택과 같은 때에만 바꾼다.
+  const [baseRoleIds, setBaseRoleIds] = useState(() => user.roles.map((r) => r.id));
   const [isSaving, setIsSaving] = useState(false);
   const queryClient = useQueryClient();
   const isSelf = currentUser?.id === user.id;
@@ -166,16 +181,35 @@ export function UserRolesSection({
       return;
     }
     setIsSaving(true);
-    try {
-      await usersApi.setUserRoles(user.id, { roleIds: selectedRoleIds });
-      const { data: updated } = await usersApi.getUserById(user.id);
-      setSelectedRoleIds(updated.roles.map((r) => r.id));
-      onSaved(updated);
-      // 설정 › 구성원 목록의 역할 배지·필터가 옛 역할을 보이지 않게 목록 캐시를 새로 받는다(WP-2633).
+    // 서버의 지금 계정으로 화면을 맞춘다 — 선택도 서버 역할로 되돌려 낡은 체크가 남지 않게 하고, 설정 › 구성원 목록의 역할 배지·필터가
+    // 옛 역할을 보이지 않게 목록 캐시를 새로 받는다(WP-2633). 저장 성공 뒤와 충돌(WP-2919) 뒤가 함께 쓴다.
+    const refresh = async () => {
+      const { data: fresh } = await usersApi.getUserById(user.id);
+      const freshIds = fresh.roles.map((r) => r.id);
+      setSelectedRoleIds(freshIds);
+      setBaseRoleIds(freshIds);
+      onSaved(fresh);
       void queryClient.invalidateQueries({ queryKey: ['members'] });
+    };
+    // 다시 읽기의 성공 여부만 돌려준다 — 실패 처리는 부른 쪽마다 다르다.
+    const tryRefresh = () => refresh().then(() => true, () => false);
+    try {
+      try {
+        // 체크를 시드한 서버 역할(체크 선택도, 재조회된 prop 도 아님)을 본 값으로 보낸다 — 그 사이 다른 관리자가 바꿨으면 409 MEMBER_CONFLICT(WP-2919).
+        await usersApi.setUserRoles(user.id, { roleIds: selectedRoleIds, expectedRoleIds: baseRoleIds });
+      } catch (error) {
+        // 서버 문구(충돌이면 「다른 관리자가 먼저…」)를 알린다.
+        handleApiError(error, '역할 저장에 실패했습니다.');
+        // 충돌이면 최신 계정으로 다시 맞춘다. 다시 읽기가 실패해도 안내는 이미 떴다 — 화면은 다음 읽기 때 맞춰진다.
+        if (isMemberConflict(error)) await tryRefresh();
+        return;
+      }
       toast.success('역할이 저장되었습니다.');
-    } catch (error) {
-      handleApiError(error, '역할 저장에 실패했습니다.');
+      // 저장은 이미 됐다 — 다시 읽기 실패를 저장 실패로 보이지 않게 따로 알린다. 서버 역할은 이제 체크 선택과 같으니 그것을 기준으로 둔다.
+      if (!(await tryRefresh())) {
+        setBaseRoleIds(selectedRoleIds);
+        toast.error('역할은 저장했지만 최신 상태를 다시 읽지 못했어요. 새로 고침해 주세요.');
+      }
     } finally {
       setIsSaving(false);
     }

@@ -30,7 +30,7 @@ import { Switch } from '@/components/ui/switch';
 import { usersApi } from '../../../../api/users';
 import {
   useAgentRuntimeAction,
-  useInvalidateRuntime,
+  useInvalidateRuntimeAndWaitAgents,
   useSaveAgentRuntimeSetting,
   useSetAgentAcceptNewWork,
   useSetAgentSlotLimit,
@@ -54,6 +54,7 @@ import {
 import { canViewScreen, workingPaneKeys } from '../../../../lib/agentScreen';
 import { handleApiError } from '../../../../lib/api-error';
 import { issuePath } from '../../../../lib/appUrl';
+import { isMemberConflict } from '../../../../lib/memberConflict';
 import { parseIssueKeyQuery } from '../../../../lib/sendToChat';
 import { cn, subjectParticle } from '../../../../lib/utils';
 import type { AgentResponse } from '../../../../types/agent';
@@ -128,7 +129,7 @@ function PluginVersionLine({ agent }: { agent: AgentResponse }) {
  * 공통 비서는 지정을 먼저 풀어야 중지할 수 있고(서버도 409), 개인 비서는 주인이 관리해 관리자는 바꾸지 않는다(WP-1163).
  */
 function UseToggle({ agent, running }: { agent: AgentResponse; running: boolean }) {
-  const invalidateRuntime = useInvalidateRuntime();
+  const invalidateRuntime = useInvalidateRuntimeAndWaitAgents();
   const [pending, setPending] = useState(false);
   const [confirmOpen, setConfirmOpen] = useState(false);
   const lockReason =
@@ -141,11 +142,17 @@ function UseToggle({ agent, running }: { agent: AgentResponse; running: boolean 
   const setActive = async (active: boolean) => {
     setPending(true);
     try {
-      await usersApi.setUserActive(agent.id, { active });
+      // 화면이 본 값을 함께 보낸다 — 그 사이 다른 관리자가 바꿨으면 서버가 409 MEMBER_CONFLICT 로 막는다(WP-2919).
+      await usersApi.setUserActive(agent.id, { active, expectedActive: agent.isActive });
       // 목록의 「사용 중지」 배지·이 상세와, 사용 중지가 함께 멈춘 실행(상태·실행 환경 자리)을 같이 다시 읽는다.
-      invalidateRuntime();
+      // 에이전트 목록·상세 재조회가 끝나 agent.isActive 가 새 값이 된 뒤에 pending 을 푼다 — 먼저 풀면 빠른 두 번째 클릭이 낡은 expectedActive 로
+      // 거짓 409 를 만든다. 실행 상태 조회는 기다리지 않는다(실행기가 느려도 스위치가 오래 잠기지 않게).
+      await invalidateRuntime();
     } catch (e) {
+      // 서버 문구(충돌이면 「다른 관리자가 먼저…」)를 알린다.
       handleApiError(e, '사용 상태를 바꾸지 못했습니다.');
+      // 충돌이면 목록·상세를 다시 읽어 스위치를 최신 값으로 맞춘다(이 화면은 에이전트 캐시가 단일 원본이다, WP-2919).
+      if (isMemberConflict(e)) await invalidateRuntime();
     } finally {
       setPending(false);
     }

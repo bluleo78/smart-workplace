@@ -68,11 +68,22 @@ export function useAgentLocations(enabled = true) {
 // AI 계정(WP-1451)도 — 실행 방식을 바꾸면 서버가 고른 계정 묶음을 풀 수 있어(작업 공간을 떠나거나 맞지 않는 템플릿) 계정 목록(쓰는 AI 칸)과
 // AI 별 고른 계정(접두어 all 이 둘 다 덮는다)이 낡는다.
 export function useInvalidateRuntime() {
-  const qc = useQueryClient();
+  const invalidate = useInvalidateRuntimeAndWaitAgents();
+  // 기존 호출부는 기다리지 않는다(onSuccess 에 그대로 꽂혀도 뮤테이션이 재조회까지 붙들리지 않게 반환값을 버린다).
   return () => {
+    void invalidate();
+  };
+}
+
+// 위와 같은 무효화를 모두 걸되, 에이전트 목록·상세(agent.isActive 를 주는 조회) 재조회만 기다리는 판(WP-2919).
+// 낡은 값을 expected 로 보내는 저장(사용 스위치)이 재조회 반영 전에 다시 눌리지 않게 호출측이 await 한 뒤 입력을 푼다.
+// 실행 상태·위치·계정 조회는 기다리지 않는다 — 실행기가 느리면 스위치가 그만큼 오래 잠기기 때문이다.
+export function useInvalidateRuntimeAndWaitAgents() {
+  const qc = useQueryClient();
+  return async () => {
     for (const queryKey of agentRuntimeLiveKeys) void qc.invalidateQueries({ queryKey });
-    void qc.invalidateQueries({ queryKey: agentKeys.all });
     void qc.invalidateQueries({ queryKey: agentAccountKeys.all });
+    await qc.invalidateQueries({ queryKey: agentKeys.all });
   };
 }
 

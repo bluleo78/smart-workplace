@@ -1433,7 +1433,7 @@ test('일반 에이전트 상세 — AI 에게 줄 수 없는 역할은 빠지�
 
   await user.click(within(access).getByRole('checkbox', { name: /VIEWER/ }))
   await user.click(within(access).getByRole('button', { name: '역할 저장' }))
-  await waitFor(() => expect(calls.roleSaves).toEqual([{ roleIds: [3, 5] }]))
+  await waitFor(() => expect(calls.roleSaves).toEqual([{ roleIds: [3, 5], expectedRoleIds: [3] }]))
   expect(await screen.findByText('역할이 저장되었습니다.')).toBeInTheDocument()
 })
 
@@ -1449,7 +1449,7 @@ test('상태 — 사용 끄기는 확인창을 거쳐 active=false 로 저장되
   expect(dialog).toHaveTextContent('내부봇이 이 워크스페이스에 접속하거나 일할 수 없게 돼요.')
   await user.click(within(dialog).getByRole('button', { name: '사용 중지' }))
 
-  await waitFor(() => expect(calls.actives).toEqual([{ active: false }]))
+  await waitFor(() => expect(calls.actives).toEqual([{ active: false, expectedActive: true }]))
   // 상세 머리에 배지, 정지된 AI 에는 새 키를 발급하지 않고(남은 키 폐기는 가능) AI 계정은 보기만.
   await waitFor(() => expect(screen.getByRole('switch', { name: '사용' })).not.toBeChecked())
   expect(await screen.findByTestId('key-issue-blocked')).toHaveTextContent('사용 중지된 AI 는 새 키를 발급할 수 없음')
@@ -1460,6 +1460,27 @@ test('상태 — 사용 끄기는 확인창을 거쳐 active=false 로 저장되
   // 목록으로 돌아가면 배지가 붙어 있다.
   await user.click(screen.getByRole('button', { name: '목록으로 돌아가기' }))
   expect(await screen.findByTestId('agent-inactive-100')).toHaveTextContent('사용 중지')
+})
+
+// WP-2919 — 다른 관리자가 먼저 사용 상태를 바꿨으면 서버가 409 MEMBER_CONFLICT 로 막는다. 서버 문구를 띄우고 상세를 다시 읽어 스위치를 맞춘다.
+test('사용 스위치가 MEMBER_CONFLICT 면 서버 문구를 띄우고 에이전트를 다시 읽어 스위치를 최신으로 맞춘다 (WP-2919)', async () => {
+  const message = '다른 관리자가 먼저 이 구성원의 활성 상태를 바꿨습니다. 최신 상태를 확인한 뒤 다시 시도해 주세요.'
+  const live: AgentResponse = { ...base, id: 107, username: 'race_bot', name: '충돌봇', type: 'REGULAR', runtime: 'INTERNAL', runMode: 'SERVER', isActive: true }
+  const { user } = await renderDetail(107, { extraAgents: [live] })
+  const toggle = await screen.findByRole('switch', { name: '사용' })
+  expect(toggle).toBeChecked()
+  // 이 뒤의 읽기는 다른 관리자가 이미 중지한 상태를 돌려준다.
+  server.use(
+    http.put('/api/v1/users/:id/active', () =>
+      HttpResponse.json({ message, errors: { code: 'MEMBER_CONFLICT' } }, { status: 409 }),
+    ),
+    http.get('/api/v1/admin/agents/107', () => HttpResponse.json({ ...live, isActive: false })),
+  )
+  await user.click(toggle)
+  await user.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: '사용 중지' }))
+
+  expect(await screen.findByText(message)).toBeInTheDocument()
+  await waitFor(() => expect(screen.getByRole('switch', { name: '사용' })).not.toBeChecked())
 })
 
 test('공통 비서 상세 — 사용 스위치는 막혀 있고 지정 해제가 먼저라는 이유가 보인다 (WP-1075)', async () => {
@@ -1477,7 +1498,7 @@ test('사용 중지된 에이전트는 목록에 배지가 보이고, 상세에�
   const toggle = await screen.findByRole('switch', { name: '사용' })
   expect(toggle).not.toBeChecked()
   await user.click(toggle)
-  await waitFor(() => expect(calls.actives).toEqual([{ active: true }]))
+  await waitFor(() => expect(calls.actives).toEqual([{ active: true, expectedActive: false }]))
   expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument()
   await waitFor(() => expect(screen.getByRole('switch', { name: '사용' })).toBeChecked())
 })

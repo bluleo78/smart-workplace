@@ -4,7 +4,8 @@
 // 역할 저장 → PUT → 성공 토스트 배선 1건(@wiring)은 E2E 에 남는다.
 // useParams 가 id 를 읽으므로 UserDetailPage 를 라우트 패턴으로 감싸 renderScreen 으로 띄운다.
 import { screen, waitFor, within } from '@testing-library/react'
-import { http, HttpResponse } from 'msw'
+import { http, HttpResponse, type RequestHandler } from 'msw'
+import { useState } from 'react'
 import { Route, Routes } from 'react-router-dom'
 import { expect, test, vi } from 'vitest'
 
@@ -12,6 +13,7 @@ import { renderScreen } from '@/test/renderScreen'
 import type { RoleResponse } from '@/types/role'
 
 import { createRole, createUserDetail } from '../../../e2e/factories/auth.factory'
+import { UserRolesSection } from './components/UserAccessSections'
 import UserDetailPage from './UserDetailPage'
 
 const USER_ID = 4
@@ -43,7 +45,11 @@ const KIND_ROLES: RoleResponse[] = [
  * 상세·역할 목록과 쓰기 API. 역할 저장(PUT roles)·활성 변경(PUT active) 본문을 모은다.
  * 로그인 사용자는 testAuthValue(id 1) — 내 계정 상세는 id 1 로 연다.
  */
-function renderDetail(user = INITIAL_USER, roles: RoleResponse[] = ROLES_LIST) {
+function renderDetail(
+  user = INITIAL_USER,
+  roles: RoleResponse[] = ROLES_LIST,
+  overrides: RequestHandler[] = [],
+) {
   const calls = { roleSaves: [] as unknown[], actives: [] as unknown[] }
   const view = renderScreen(
     <Routes>
@@ -52,6 +58,8 @@ function renderDetail(user = INITIAL_USER, roles: RoleResponse[] = ROLES_LIST) {
     {
       path: `/settings/users/${user.id}`,
       handlers: [
+        // 앞선 핸들러가 이기므로 충돌 테스트가 PUT 실패·다시 읽기 응답을 덮어쓴다(WP-2919).
+        ...overrides,
         http.get(`/api/v1/users/${user.id}`, () => HttpResponse.json(user)),
         http.get('/api/v1/roles', () => HttpResponse.json(roles)),
         http.put(`/api/v1/users/${user.id}/roles`, async ({ request }) => {
@@ -93,7 +101,7 @@ test('활성 상태 끄기는 이 워크스페이스 범위로 안내하고, 확
   )
   await user.click(within(dialog).getByRole('button', { name: '비활성화' }))
 
-  await waitFor(() => expect(calls.actives).toEqual([{ active: false }]))
+  await waitFor(() => expect(calls.actives).toEqual([{ active: false, expectedActive: true }]))
   await waitFor(() => expect(screen.getByRole('switch', { name: '활성 상태' })).not.toBeChecked())
 })
 
@@ -135,4 +143,182 @@ test('상세를 열어도 React 중복 key 오류가 나지 않는다 (WP-1591)'
   } finally {
     errors.mockRestore()
   }
+})
+
+// WP-2919 — 저장 전에 다른 관리자가 먼저 바꿨으면 서버가 409 MEMBER_CONFLICT 로 막는다. 화면은 본 값을 같이 보내고, 충돌이면 최신으로 맞춘다.
+const ROLE_CONFLICT_MESSAGE = '다른 관리자가 먼저 이 구성원의 역할을 바꿨습니다. 최신 상태를 확인한 뒤 다시 저장해 주세요.'
+const ACTIVE_CONFLICT_MESSAGE = '다른 관리자가 먼저 이 구성원의 활성 상태를 바꿨습니다. 최신 상태를 확인한 뒤 다시 시도해 주세요.'
+
+test('역할 저장은 화면이 받은 역할 id 를 expectedRoleIds 로 보낸다 (WP-2919)', async () => {
+  const { user, calls } = renderDetail()
+  await user.click(await screen.findByRole('checkbox', { name: /ADMIN/ }))
+  await user.click(screen.getByRole('button', { name: '역할 저장' }))
+
+  // 체크한 선택([1, 2])이 아니라 처음 읽은 역할([1])이 본 값이다.
+  await waitFor(() => expect(calls.roleSaves).toEqual([{ roleIds: [1, 2], expectedRoleIds: [1] }]))
+})
+
+test('역할 저장이 MEMBER_CONFLICT 면 서버 문구를 띄우고 최신 역할로 체크를 되돌린다 (WP-2919)', async () => {
+  let gets = 0
+  const { user } = renderDetail(INITIAL_USER, ROLES_LIST, [
+    http.put(`/api/v1/users/${USER_ID}/roles`, () =>
+      HttpResponse.json({ message: ROLE_CONFLICT_MESSAGE, errors: { code: 'MEMBER_CONFLICT' } }, { status: 409 }),
+    ),
+    // 첫 읽기는 USER, 충돌 뒤 다시 읽기는 다른 관리자가 바꾼 ADMIN.
+    http.get(`/api/v1/users/${USER_ID}`, () => {
+      gets += 1
+      return HttpResponse.json(gets === 1 ? INITIAL_USER : { ...INITIAL_USER, roles: [ROLES_LIST[1]] })
+    }),
+  ])
+  await user.click(await screen.findByRole('checkbox', { name: /ADMIN/ }))
+  await user.click(screen.getByRole('button', { name: '역할 저장' }))
+
+  expect(await screen.findByText(ROLE_CONFLICT_MESSAGE)).toBeInTheDocument()
+  await waitFor(() => expect(screen.getByRole('checkbox', { name: /ADMIN/ })).toBeChecked())
+  expect(screen.getByRole('checkbox', { name: /USER/ })).not.toBeChecked()
+  expect(screen.queryByText('역할이 저장되었습니다.')).not.toBeInTheDocument()
+})
+
+test('역할 저장의 다른 오류는 다시 읽지 않고 기존 실패 문구를 띄운다 (WP-2919)', async () => {
+  let gets = 0
+  const { user } = renderDetail(INITIAL_USER, ROLES_LIST, [
+    http.put(`/api/v1/users/${USER_ID}/roles`, () => HttpResponse.json({}, { status: 400 })),
+    http.get(`/api/v1/users/${USER_ID}`, () => {
+      gets += 1
+      return HttpResponse.json(INITIAL_USER)
+    }),
+  ])
+  await user.click(await screen.findByRole('checkbox', { name: /ADMIN/ }))
+  await user.click(screen.getByRole('button', { name: '역할 저장' }))
+
+  expect(await screen.findByText('역할 저장에 실패했습니다.')).toBeInTheDocument()
+  expect(gets).toBe(1)
+})
+
+test('활성 스위치는 expectedActive 로 지금 본 값을 보낸다 (WP-2919)', async () => {
+  const { user, calls } = renderDetail()
+  await user.click(await screen.findByRole('switch', { name: '활성 상태' }))
+  await user.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: '비활성화' }))
+
+  await waitFor(() => expect(calls.actives).toEqual([{ active: false, expectedActive: true }]))
+})
+
+test('활성 스위치가 MEMBER_CONFLICT 면 문구를 띄우고 최신 상태로 갱신한다 (WP-2919)', async () => {
+  let gets = 0
+  const { user } = renderDetail(INITIAL_USER, ROLES_LIST, [
+    http.put(`/api/v1/users/${USER_ID}/active`, () =>
+      HttpResponse.json({ message: ACTIVE_CONFLICT_MESSAGE, errors: { code: 'MEMBER_CONFLICT' } }, { status: 409 }),
+    ),
+    // 다른 관리자가 이미 비활성으로 바꾼 뒤라 다시 읽으면 isActive=false.
+    http.get(`/api/v1/users/${USER_ID}`, () => {
+      gets += 1
+      return HttpResponse.json(gets === 1 ? INITIAL_USER : { ...INITIAL_USER, isActive: false })
+    }),
+  ])
+  const toggle = await screen.findByRole('switch', { name: '활성 상태' })
+  expect(toggle).toBeChecked()
+  await user.click(toggle)
+  await user.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: '비활성화' }))
+
+  expect(await screen.findByText(ACTIVE_CONFLICT_MESSAGE)).toBeInTheDocument()
+  await waitFor(() => expect(screen.getByRole('switch', { name: '활성 상태' })).not.toBeChecked())
+})
+
+test('활성 변경이 늦게 끝나도 그사이 저장한 역할을 되돌리지 않는다 — 다음 저장의 본 값이 새 역할이다 (WP-2919)', async () => {
+  // 활성 PUT 을 붙잡아 두고 그동안 역할을 저장한다. 활성 응답이 나중에 오면 옛 user 로 화면을 덮지 않아야
+  // 다음 역할 저장이 새 역할([1, 2])을 expectedRoleIds 로 보낸다(옛 [1] 이면 거짓 409).
+  let releaseActive: () => void = () => {}
+  const activeHeld = new Promise<void>((resolve) => {
+    releaseActive = resolve
+  })
+  let gets = 0
+  const roleSaves: unknown[] = []
+  const { user } = renderDetail(INITIAL_USER, ROLES_LIST, [
+    http.put(`/api/v1/users/${USER_ID}/active`, async () => {
+      await activeHeld
+      return new HttpResponse(null, { status: 204 })
+    }),
+    http.put(`/api/v1/users/${USER_ID}/roles`, async ({ request }) => {
+      roleSaves.push(await request.json())
+      return new HttpResponse(null, { status: 204 })
+    }),
+    // 첫 읽기는 USER, 역할 저장 뒤 다시 읽기는 USER+ADMIN.
+    http.get(`/api/v1/users/${USER_ID}`, () => {
+      gets += 1
+      return HttpResponse.json(gets === 1 ? INITIAL_USER : { ...INITIAL_USER, roles: ROLES_LIST })
+    }),
+  ])
+
+  await user.click(await screen.findByRole('switch', { name: '활성 상태' }))
+  await user.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: '비활성화' }))
+  await user.click(screen.getByRole('checkbox', { name: /ADMIN/ }))
+  await user.click(screen.getByRole('button', { name: '역할 저장' }))
+  expect(await screen.findByText('역할이 저장되었습니다.')).toBeInTheDocument()
+
+  releaseActive()
+  await waitFor(() => expect(screen.getByRole('switch', { name: '활성 상태' })).not.toBeChecked())
+
+  await user.click(screen.getByRole('button', { name: '역할 저장' }))
+  await waitFor(() => expect(roleSaves).toHaveLength(2))
+  expect(roleSaves[1]).toEqual({ roleIds: [1, 2], expectedRoleIds: [1, 2] })
+})
+
+test('역할 저장이 됐는데 다시 읽기만 실패하면 저장 실패가 아니라 다시 읽지 못했다고 알린다 (WP-2919)', async () => {
+  let gets = 0
+  const { user, calls } = renderDetail(INITIAL_USER, ROLES_LIST, [
+    // 첫 읽기(상세)는 성공, 저장 뒤 다시 읽기는 실패.
+    http.get(`/api/v1/users/${USER_ID}`, () => {
+      gets += 1
+      return gets === 1 ? HttpResponse.json(INITIAL_USER) : HttpResponse.json({}, { status: 500 })
+    }),
+  ])
+  await user.click(await screen.findByRole('checkbox', { name: /ADMIN/ }))
+  await user.click(screen.getByRole('button', { name: '역할 저장' }))
+
+  expect(await screen.findByText('역할이 저장되었습니다.')).toBeInTheDocument()
+  expect(await screen.findByText('역할은 저장했지만 최신 상태를 다시 읽지 못했어요. 새로 고침해 주세요.')).toBeInTheDocument()
+  expect(screen.queryByText('역할 저장에 실패했습니다.')).not.toBeInTheDocument()
+  // 다음 저장의 본 값은 방금 저장한 선택이다(서버 역할이 이제 그것이다).
+  await user.click(screen.getByRole('button', { name: '역할 저장' }))
+  await waitFor(() => expect(calls.roleSaves).toHaveLength(2))
+  expect(calls.roleSaves[1]).toEqual({ roleIds: [1, 2], expectedRoleIds: [1, 2] })
+})
+
+/**
+ * 에이전트 상세처럼 user prop 이 쿼리 재조회로 바뀌는 부모 — 「재조회」 단추가 다른 관리자의 변경이 반영된 계정으로 prop 을 바꾼다.
+ */
+function RefetchingParent({ refetched }: { refetched: typeof INITIAL_USER }) {
+  const [current, setCurrent] = useState(INITIAL_USER)
+  return (
+    <>
+      <button type="button" onClick={() => setCurrent(refetched)}>
+        재조회
+      </button>
+      <UserRolesSection user={current} allRoles={ROLES_LIST} onSaved={setCurrent} />
+    </>
+  )
+}
+
+test('편집 중 user prop 이 재조회로 바뀌어도 체크를 시드한 역할을 본 값으로 보내 409 를 받는다 (WP-2919)', async () => {
+  const roleSaves: unknown[] = []
+  // 다른 관리자가 ADMIN 을 더한 계정 — 재조회로 prop 이 이것이 된다.
+  const refetched = { ...INITIAL_USER, roles: [ROLES_LIST[0], ROLES_LIST[1]] }
+  const { user } = renderScreen(<RefetchingParent refetched={refetched} />, {
+    handlers: [
+      http.put(`/api/v1/users/${USER_ID}/roles`, async ({ request }) => {
+        roleSaves.push(await request.json())
+        return HttpResponse.json({ message: ROLE_CONFLICT_MESSAGE, errors: { code: 'MEMBER_CONFLICT' } }, { status: 409 })
+      }),
+      http.get(`/api/v1/users/${USER_ID}`, () => HttpResponse.json(refetched)),
+    ],
+  })
+  // 체크는 처음 계정([USER])으로 시드됐다. 그 뒤 prop 만 바뀐다.
+  await user.click(await screen.findByRole('button', { name: '재조회' }))
+  await user.click(screen.getByRole('button', { name: '역할 저장' }))
+
+  // prop 의 [1, 2] 가 아니라 체크를 시드한 [1] 이 본 값 — 그래서 서버가 충돌을 알아챈다.
+  await waitFor(() => expect(roleSaves).toEqual([{ roleIds: [1], expectedRoleIds: [1] }]))
+  expect(await screen.findByText(ROLE_CONFLICT_MESSAGE)).toBeInTheDocument()
+  // 충돌 뒤 최신 역할로 체크가 맞춰진다.
+  await waitFor(() => expect(screen.getByRole('checkbox', { name: /ADMIN/ })).toBeChecked())
 })

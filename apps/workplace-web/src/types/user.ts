@@ -33,10 +33,14 @@ export interface ChangePasswordRequest {
 
 export interface SetRolesRequest {
   roleIds: number[];
+  /** 화면이 본 현재 역할 id — 서버 값과 다르면 409 MEMBER_CONFLICT(다른 관리자가 먼저 바꿈, WP-2919). 생략하면 검사하지 않는다. */
+  expectedRoleIds?: number[];
 }
 
 export interface SetActiveRequest {
   active: boolean;
+  /** 화면이 본 현재 활성 값 — 서버 값과 다르면 409 MEMBER_CONFLICT(WP-2919). 생략하면 검사하지 않는다. */
+  expectedActive?: boolean;
 }
 
 // 설정 › 구성원 목록(GET /users, ADMIN 전용)의 행 — 역할 이름 배지용(WP-2633). 백엔드 UserListItemResponse 와 1:1.
