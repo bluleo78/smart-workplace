@@ -57,7 +57,8 @@ config:
   webBaseUrl: "https://genia-works.iacloud.kr"
   pushSubject: "mailto:dh.yang@iacloud.kr"
   # 사내 모델 서버(genia-code-server, DNS 가 사설 IP 192.168.190.52 를 돌려준다) — 내부망 차단 예외(WP-596).
-  modelUrlAllowedHosts: "genia-code-server.iacloud.kr"
+  # 192.168.190.30 은 운영에 수동 patch 로 먼저 들어간 사내 모델 서버 IP 직접 주소 — 차트와 어긋나 helm upgrade 가 소유권 충돌로 실패해 맞춤(WP-2924), 값 파일 분리는 WP-2907.
+  modelUrlAllowedHosts: "genia-code-server.iacloud.kr,192.168.190.30"
 
 aiAgent:
   # 2026-11-25: 2Gi 에서 opencode 서버 1개가 MCP 자식 포함 ~650MB(실측, 코드 주석의 380MB 가정보다 큼) — 동시 상한 3개
