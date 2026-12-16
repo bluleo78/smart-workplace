@@ -1222,8 +1222,8 @@ test('subagent-wait.md: Gen:iA Code 하위 에이전트 task 에 agent_report �
     assert.ok(!part.includes('agent_report'), `${label} 에 agent_report 가 새면 안 된다`);
   }
   // Codex 줄은 「같은 규칙」이 agent_report 까지 뜻하지 않는다고 밝힌다.
-  // runner 는 genia 확장도 포함하므로 이 줄은 Codex·OpenCode 로 한정하고 Gen:iA Code 는 위 항목대로 둔다.
-  includesAll(lineWith(wait, '- **Codex·OpenCode**'), ['`agent_report` 문구·회수는 쓰지 않는다', 'Gen:iA Code 는 깨우는 방식이 `runner`(genia 확장)여도 이 줄이 아니라 위 Gen:iA Code 항목대로 한다'], 'Codex·OpenCode');
+  // runner 는 genia 확장도 포함하므로 이 줄은 Codex·OpenCode·Antigravity 로 한정하고 Gen:iA Code 는 위 항목대로 둔다.
+  includesAll(lineWith(wait, '- **Codex·OpenCode·Antigravity**'), ['`agent_report` 문구·회수는 쓰지 않는다', 'Gen:iA Code 는 깨우는 방식이 `runner`(genia 확장)여도 이 줄이 아니라 위 Gen:iA Code 항목대로 한다'], 'Codex·OpenCode·Antigravity');
   // 모든 Subagent start 에 문구를 붙이고, 빠지면 세션 파일에서 회수해 커밋·워크트리를 확인한 뒤 쓴다(다시 띄우지 않는다).
   includesAll(section(wait, '- **Gen:iA Code**:', '\n- **Codex'), [
     '반드시 `agent_report` 도구를 불러',

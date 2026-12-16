@@ -240,7 +240,7 @@ tmux attach -t kodi
 - **준비**: genia 를 설치하고 로그인해 둡니다(`genia` 를 한 번 띄워 모델을 고르면 됩니다). `genia install` 로 따로 설치할 것은 없습니다 — 칸을 띄울 때 이 플러그인 폴더를 `genia -e` 로 함께 싣습니다(이 폴더의 `package.json` 이 genia 패키지 목록입니다 — 스킬·스크립트는 Claude Code 와 한 벌).
 - **예전 수동 등록 지우기**: `~/.genia/agent/mcp.json` 에 손으로 적은 `genia-works` 서버(토큰을 환경변수로 넘기던 방식)가 있으면 그 항목이 먼저 쓰여 신원 전환·키 보호가 듣지 않습니다. `genia mcp remove genia-works` 로 지웁니다(칸이 뜰 때 경고로도 알립니다).
 - **하는 일**: 확장(`genia/index.ts`)이 genia-works MCP 를 그 칸의 신원으로 연결하고(AI 키는 헤더 스크립트가 연결할 때 읽습니다), `/gw-loop <프로젝트 키>` 로 work-loop 를 반복합니다 — 쉬고 있을 때만 한 번 부르고, 스킬이 마지막 줄에 남긴 `GW-NEXT-CHECK` 시각에 다시 부르며, 알림 감시(`events` 창의 기록)에서 `wake` 줄이 오면 바로 부릅니다(일하는 중이면 끝난 뒤 한 번). 서버 작업 기록의 도구 이름은 `genia` 로 남습니다.
-- **하트비트**: Codex·OpenCode·Gen:iA Code 는 구동기·확장이 모델 턴 동안 10분마다 하트비트를 보냅니다(Claude Code 는 도구 호출 hook 이 보냅니다 — WP-2353, WP-2354).
+- **하트비트**: Codex·OpenCode·Antigravity·Gen:iA Code 는 구동기·확장이 모델 턴 동안 10분마다 하트비트를 보냅니다(Claude Code 는 도구 호출 hook 이 보냅니다 — WP-2353, WP-2354).
 - **키 보호**: 키 저장소 경로·헤더 스크립트에 닿는 도구 호출(bash·read·write·edit·codemode)을 막고, 키 모양이 든 입력은 버립니다. 내 토큰(`GENIA_WORKS_TOKEN`)은 genia 가 뜰 때 받아 두고 환경에서 지워 bash 도구가 물려받지 않습니다. Claude Code 와 같이 다른 이름으로 복사해 실행하는 우회까지 막지는 못합니다.
 - **명령**: `/gw-as <AI 이름|me>`(신원 전환 — 연결을 다시 맺습니다)·`/gw-logout`·`/gw-login`(등록된 키와 등록 방법 — 키는 터미널에서 `gw-keys add` 로만 넣습니다). 칸을 직접 띄울 때는 `GENIA_WORKS_AS=<AI 이름> genia -e <이 플러그인 폴더> "/gw-loop <프로젝트 키>"`.
 
@@ -260,6 +260,15 @@ tmux attach -t kodi
 - **준비**: OpenCode 를 설치하고 쓸 모델(공급자·기본 모델)을 OpenCode 설정에 정해 둡니다. 구동기는 사용자 설정 파일을 고치지 않고, MCP·무승인·키 보호 플러그인을 부를 때마다 `OPENCODE_CONFIG_CONTENT` 로 넘깁니다(OpenCode 가 전역 설정과 합칩니다).
 - **하는 일**: 쉬고 있을 때만 `opencode run --format json`(처음)·`opencode run --format json -s <세션>`(그 뒤 — 맥락이 이어집니다)으로 work-loop 스킬 파일을 가리켜 한 번 부르고, 마지막 답의 `GW-NEXT-CHECK` 시각에 다시 부릅니다. 알림 감시의 `wake` 줄이 오면 바로 부릅니다(부르는 중이면 끝난 뒤 한 번). 이어 받던 세션이 없어졌으면 다음엔 새 세션으로 부릅니다. 무승인 실행(`"permission": "allow"`)이므로 **이 AI 전용 칸에서만** 씁니다.
 - **키**: 칸 신원(`GENIA_WORKS_AS`)의 AI 키를 구동기가 읽어 opencode 프로세스의 환경 변수로만 넘깁니다 — 명령줄·설정 내용에는 없고(`{env:GENIA_WORKS_MCP_TOKEN}` 치환), 셸 도구에서는 키 보호 플러그인(`opencode/guard-plugin.js`)이 그 변수를 비웁니다. 같은 플러그인이 키 저장소·헤더 스크립트에 닿는 도구 호출(bash·read·write·edit·glob·grep·apply_patch)을 막습니다. Codex 와 같이 명령 안에서 경로를 조립해 읽거나(`printf` 로 만든 경로 등), 부모 프로세스 환경을 직접 읽거나, 다른 이름으로 복사해 실행하는 우회까지 막지는 못합니다. 서버 작업 기록의 도구 이름은 `opencode` 로 남습니다.
+
+### Antigravity 로 돌리기
+
+`/genia-works:start-agent <AI 이름> --cli antigravity --restart` 로 칸의 실행기를 Google Antigravity CLI(`agy`)로 바꿉니다. Codex·OpenCode 처럼 칸에서는 구동기 `scripts/gw-antigravity-loop` 가 돕니다.
+
+- **준비**: Works 가 띄우는 AI 의 작업 공간 이미지(WP-2914)가 `agy` 를 설치하고 Gemini 구독 로그인을 심습니다. 사람의 컴퓨터에서는 `agy` 를 설치하고 `agy login` 으로 로그인해 둡니다.
+- **하는 일**: 쉬고 있을 때만 `agy --output-format stream-json --dangerously-skip-permissions [--conversation <대화>] -p <work-loop 지시>` 로 한 번 부릅니다. 처음 부르면 시작 이벤트(init)의 `conversation_id` 를 받아 두었다가 그 뒤로는 `--conversation` 으로 이어 불러 맥락이 이어집니다. 마지막 답(result)의 `GW-NEXT-CHECK` 시각에 다시 부르고, 알림 감시의 `wake` 줄이 오면 바로 부릅니다(부르는 중이면 끝난 뒤 한 번). 무승인 실행(`--dangerously-skip-permissions`)이므로 **이 AI 전용 칸에서만** 씁니다.
+- **키**: agy 는 헤더의 `${VAR}` 를 치환하지 않아, 칸 신원(`GENIA_WORKS_AS`)의 AI 키를 구동기가 회차마다 `~/.gemini/config/mcp_config.json`(권한 600, 원자적으로 씀)에 값으로 적습니다. 그래서 키는 agy 프로세스의 환경 변수·명령줄에 없습니다. 그보다 먼저 `~/.gemini/config/hooks.json` 에 PreToolUse hook(`antigravity/guard.mjs`)을 등록하고(이게 실패하면 키를 쓰지 않습니다), 구동기가 끝나면 mcp_config.json 에서 키가 든 항목을 뺍니다(같은 HOME 에서 같은 AI 의 다른 프로젝트 칸이 아직 돌면 그대로 둡니다). 두 파일은 우리 항목(`genia-works` 서버·`gw-guard` 묶음)만 바꾸고 사람이 둔 다른 MCP 서버·hook 은 그대로 둡니다. 있는 파일이 JSON 으로 읽히지 않으면 덮어쓰지 않고 로그만 남깁니다(hooks.json 이 그러면 키도 쓰지 않습니다). 가드는 `run_command` 의 명령(`CommandLine`)과 도는 폴더(`Cwd`)를 함께 보고(인자가 JSON 글로 와도 풀어서 봅니다), 이 hook 이 키 저장소·헤더 스크립트·`~/.gemini` 아래 전부와 폴더 자체(로그인 토큰이 든 `antigravity-cli`·키가 든 `config` 포함, 단 스킬 파일이 있는 `config/plugins/` 는 제외)에 닿는 도구 호출을 막습니다. agy 의 hook 은 오류가 나면 통과시키므로, 가드는 늘 종료 0 으로 끝내고 거절은 표준 출력의 JSON 으로 알립니다(입력이 온전히 오면 stdin 이 닫히기를 기다리지 않고 바로 판정하고, 3초 안에 오지 않으면 막지 않고 끝냅니다 — 판정에 들어간 뒤에는 끊지 않습니다). `config/plugins/../` 같은 경로 우회까지 막지는 못합니다(다른 실행기와 같이 우회를 완전히 막지는 못합니다).
+- **한계**: agy 는 설정 위치를 바꿀 환경 변수가 없어(PoC), 구동기가 회차마다 그 OS 사용자의 `~/.gemini/config/mcp_config.json` 의 `genia-works` 항목을 이 칸의 키로 바꿉니다. 그래서 한 OS 사용자에서는 Antigravity AI 를 하나만 돌릴 수 있고(둘이면 마지막에 쓴 키로 둘 다 일합니다), 그동안 그 HOME 에서 사람이 띄운 agy 도 이 키와 가드를 씁니다. 작업 공간 이미지(Pod 하나에 AI 하나)에서 쓰는 것을 전제로 합니다.
 
 ### 반복 업무 맡기기 (본문 지시)
 

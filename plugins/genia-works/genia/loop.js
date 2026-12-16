@@ -635,30 +635,62 @@ function patchTargets(patchText) {
   return out
 }
 
-// 실행기마다 더 보는 도구 인자(WP-1410) — OpenCode bash 의 workdir(명령이 도는 폴더). 「workdir=키 저장소, command=cat keys/x」처럼
-// 명령에는 키 저장소가 보이지 않는 우회를 막는다. genia·Codex 의 판정은 바꾸지 않으려고 실행기를 줄 때만 본다.
+// 경로 표기 정리(WP-2913 리뷰) — `config//mcp_config.json`·`config/./mcp_config.json` 처럼 같은 파일을 다르게 쓴 글도 비밀 경로 판정에 걸리게
+// 겹친 `/` 와 `/./` 를 `/` 하나로 접는다. `..` 같은 다른 우회는 막지 못한다(README 의 한계).
+const collapseSlashes = (t) => (t.includes('//') || t.includes('/./') ? t.replace(/\/(?:\.?\/)+/g, '/') : t)
+
+// agy 가 건드리면 안 되는 곳(WP-2913) — antigravity 일 때만 본다. 읽히면 대화로 새므로 키 저장소처럼 막는다.
+// ~/.gemini 아래 전부와 폴더 자체를 막고 .gemini/config/plugins/… 만 둔다(에이전트가 그 아래 스킬 파일을 읽는다). 그 안에
+// mcp_config.json(이 칸의 MCP 키 값)·hooks.json·구독 로그인 토큰과 대화 기록(antigravity-cli)이 있다.
+// 「.gemini 뒤가 /config/plugins/ 가 아니면 막는다」로 두어 파일·폴더 이름을 글롭·따옴표·중괄호로 쓴 글(`.gemini/c*/…`·`.gemini/co"nfig"/…`·
+// `config/{mcp_config,x}.json`·`grep -r … ~/.gemini`)도 걸린다(WP-2913 리뷰). `config/plugins/../` 같은 경로 우회는 막지 못한다(README 한계).
+const AGY_SECRET_PATHS = [/\.gemini(?!\/config\/plugins\/)(?:$|[^\w-])/]
+
+// 실행기마다 더 보는 것(WP-1410·2913) — 실행기를 줄 때만 보므로 genia·Codex 의 판정은 바뀌지 않는다.
+//   targetFields: 경로·명령으로 쓰이는 도구 인자 — OpenCode bash 의 workdir(명령이 도는 폴더), agy 의 run_command CommandLine·Cwd 와
+//                 파일·폴더 도구의 Path·AbsolutePath·TargetFile·SearchPath·DirectoryPath 등(대문자 시작이라 mod 필드에 걸리지 않는다).
+//                 「workdir=키 저장소, command=cat keys/x」처럼 명령에는 키 저장소가 보이지 않는 우회를 막는다.
+//   commandFields: 셸 명령이 담기는 인자 — 헤더 스크립트 실행 판정에 command 와 같이 쓴다(agy 는 CommandLine).
+//   secretPaths: 그 실행기 고유의 비밀 경로(키 저장소처럼 막는다).
 // (OpenCode 1.18.31 도구 인자: bash command·workdir, read·write·edit·lsp filePath, glob pattern·path, grep pattern·path·include, list path —
 //  path·pattern 은 mod 와 같은 필드로, filePath 는 SCRIPT_FIELDS 로 이미 본다.)
-const CLI_TARGET_FIELDS = { opencode: ['workdir'] }
+const CLI_GUARD_PROFILES = {
+  opencode: { targetFields: ['workdir'] },
+  antigravity: {
+    targetFields: ['CommandLine', 'Cwd', 'Path', 'AbsolutePath', 'TargetFile', 'SearchPath', 'DirectoryPath', 'SearchDirectory', 'Directory', 'File'],
+    commandFields: ['CommandLine'],
+    secretPaths: AGY_SECRET_PATHS,
+  },
+}
 
 /**
  * 키를 지키는 도구 차단 판정(KEY_PATH_DENY·HEADER_SCRIPT_DENY 대응) — 막아야 하면 사람에게 보일 이유, 아니면 undefined.
  * bash 는 헤더 스크립트 실행도 막는다(그 출력이 활성 AI 키다). 우회(다른 이름으로 복사해 실행 등)는 막지 못한다 — README 에 적는다.
  * cli: 부르는 실행기 — 없거나 genia 면 genia 문구(/gw-as 안내), opencode·codex 면 명령을 안내하지 않는 문구(RUNNER_*)를 낸다(WP-1410).
- *      opencode 면 bash 의 workdir 도 검사한다.
+ *      실행기별로 더 보는 인자·비밀 경로는 CLI_GUARD_PROFILES 가 정한다(opencode workdir, antigravity CommandLine·Cwd·.gemini 경로).
  */
 export function toolBlockReason(toolName, input, { cli } = {}) {
   // genia 가 아닌 실행기(바깥 구동기 — codex·opencode)는 모두 /gw-as 같은 genia 명령이 없다.
   const external = Boolean(cli) && cli !== 'genia'
   const keyDeny = external ? RUNNER_KEY_PATH_DENY : GENIA_KEY_PATH_DENY
   const headerDeny = external ? RUNNER_HEADER_SCRIPT_DENY : GENIA_HEADER_SCRIPT_DENY
+  const profile = CLI_GUARD_PROFILES[cli] ?? {}
   const texts = [...toolTargets(input)]
   if (input && typeof input === 'object') {
-    for (const k of [...SCRIPT_FIELDS, ...(CLI_TARGET_FIELDS[cli] ?? [])]) if (typeof input[k] === 'string') texts.push(input[k])
+    for (const k of [...SCRIPT_FIELDS, ...(profile.targetFields ?? [])]) if (typeof input[k] === 'string') texts.push(input[k])
     texts.push(...patchTargets(input.patchText))
   }
-  if (texts.some(isKeyPath)) return keyDeny
-  if (isHeaderScriptCall(input)) return headerDeny
+  // 모든 판정(키 저장소·실행기 비밀 경로·헤더 스크립트) 전에 겹친 `/`·`/./` 를 접는다(WP-2913 리뷰) — `~//.genia-works` 같은 표기 우회를 막는다.
+  const norm = texts.map(collapseSlashes)
+  if (norm.some(isKeyPath)) return keyDeny
+  // 실행기 고유의 비밀 경로(WP-2913 — agy 의 키 설정·구독 토큰 폴더).
+  const { secretPaths } = profile
+  if (secretPaths && norm.some((t) => secretPaths.some((re) => re.test(t)))) return keyDeny
+  // 셸 명령이 담기는 인자 — command 와, command 가 아닌 인자에 명령을 담는 실행기(agy run_command 의 CommandLine).
+  for (const k of ['command', ...(profile.commandFields ?? [])]) {
+    const cmd = input?.[k]
+    if (typeof cmd === 'string' && isHeaderScriptCall({ command: collapseSlashes(cmd) })) return headerDeny
+  }
   // codemode 스크립트 안에서 헤더 스크립트를 부르는 것도 막는다(셸 명령처럼 실행 자리를 보지 않고 이름이 보이면).
   if (toolName === 'codemode' && texts.some((t) => /gw-(?:headers|session-key)\b/.test(t))) return headerDeny
   return undefined
