@@ -43,7 +43,8 @@ export const startIssueWorkflowInput = z.object({
   workflowName: nullAsOmitted(z.string().trim().min(1)),
   // 시작 단계(노드 키)·담당(username) — 둘 다 생략하면 시작 규칙대로(WP-2911). 규칙 밖 단계는 프로젝트 관리자만.
   startNode: nullAsOmitted(z.string().trim().min(1)),
-  assignees: nullAsOmitted(z.array(z.string().min(1))),
+  // 서버 StartWorkflowRequest.assigneeIds 의 @Size(max = 20) 와 같은 상한 — 넘으면 설명 없는 400 대신 여기서 막는다(리뷰 후속).
+  assignees: nullAsOmitted(z.array(z.string().min(1)).max(20)),
 });
 export const moveIssueWorkflowInput = z.object({
   issueKey: z.string().min(1),
@@ -632,7 +633,7 @@ export function buildWorkflowTools(
       // 같은 이슈에 다시 부르면 ALREADY_ACTIVE 로 거절된다 — 멱등이 아니다. 실행을 새로 만들 뿐 지우지 않아 destructive 도 아니다.
       hints: { destructive: false, idempotent: false },
       description:
-        'Starts a workflow on an issue. workflowName: omit if one enabled. Optional startNode (key), assignees (usernames); off-rule steps: manager only.',
+        'Starts an issue workflow. workflowName: omit if only one. Optional startNode (key), assignees (usernames); off-rule steps: manager only.',
       inputSchema: startIssueWorkflowInput,
       async handler(args) {
         const { issueKey, workflowName, startNode, assignees } = startIssueWorkflowInput.parse(args);

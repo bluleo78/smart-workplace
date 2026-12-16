@@ -290,6 +290,13 @@ describe('start_issue_workflow', () => {
     expect(c.startIssueWorkflow).not.toHaveBeenCalled();
   });
 
+  it('more than 20 assignees is rejected before calling server (WP-2911 리뷰 후속)', async () => {
+    const c = mockClient();
+    const many = Array.from({ length: 21 }, (_, i) => `u${i}`);
+    await expect(tool(c, 'start_issue_workflow').handler({ issueKey: 'WP-7', assignees: many })).rejects.toThrow();
+    expect(c.startIssueWorkflow).not.toHaveBeenCalled();
+  });
+
   it('without choice calls with workflowId only (WP-2911)', async () => {
     const c = mockClient();
     c.listWorkflows.mockResolvedValueOnce([wf(1, '개발', true, 1)]);
