@@ -5,9 +5,10 @@
 // (오프셋 = 128 + (칩폭-32)/2: 128px 는 동그라미 반폭 16 + 간격 8 + 검색 32 + 간격 8 + 「?」 32 + 간격 16 + 여백 16 — WP-1505 에서 「?」 자리 40px 를 더했다.)
 import { useLayoutEffect, useRef, useState } from 'react'
 
-import { AI_PAGE_ROOT_SELECTOR, TOP_CENTER_FRAME_SELECTOR } from '@/components/ai/aiPanelSurface'
+import { TOP_CENTER_FRAME_SELECTOR } from '@/components/ai/aiPanelSurface'
 
 import { useActiveDensityHeader, useHeaderDensity } from './HeaderDensityContext'
+import { createShellRootObserver, touchesFrame } from './shellRootObserver'
 
 /** 헤더 우측 액션 표식(Page.Header 의 data-ai-actions). */
 const ACTIONS_SELECTOR = '[data-ai-actions]'
@@ -110,8 +111,11 @@ export function useAiActionsWidth() {
       writeGeometry(target, geometry)
     }
     const ro = new ResizeObserver(update)
+    // WP-2925: 틀은 셸 직속이라 셸 직속 자식 변화도 본다. 헤더가 다른 셸로 옮겨지면 attach 가 관찰 대상을 옮긴다(WP-2934).
+    const shellObserver = createShellRootObserver((records) => { if (touchesFrame(records)) attach() })
     // 헤더와 포털이 각기 늦게 나타나도 두 요소를 함께 다시 연결한다.
-    const attach = () => {
+    function attach() {
+      shellObserver.track(header)
       const nextActions = header?.querySelector<HTMLElement>(ACTIONS_SELECTOR) ?? null
       const nextChip = document.querySelector<HTMLElement>(CHIP_SELECTOR)
       if (actions !== nextActions || chip !== nextChip) {
@@ -126,17 +130,20 @@ export function useAiActionsWidth() {
     attach()
     const bodyObserver = new MutationObserver(attach)
     bodyObserver.observe(document.body, { childList: true })
-    // WP-2925: 틀은 셸 직속이라 셸 직속 자식 변화도 본다(HeaderDensityContext 와 같은 이유).
-    const pageRoot = header?.closest(AI_PAGE_ROOT_SELECTOR)
-    if (pageRoot) bodyObserver.observe(pageRoot, { childList: true })
     const headerObserver = new MutationObserver(attach)
     if (header) headerObserver.observe(header, { childList: true, subtree: true })
-    window.addEventListener('resize', update)
+    // 크기 변화 경로도 잴 때마다 attach 로 지금 셸의 틀을 다시 찾는다(WP-2934).
+    const onResize = () => {
+      attach()
+      update()
+    }
+    window.addEventListener('resize', onResize)
     return () => {
       ro.disconnect()
       bodyObserver.disconnect()
+      shellObserver.disconnect()
       headerObserver.disconnect()
-      window.removeEventListener('resize', update)
+      window.removeEventListener('resize', onResize)
       // 대기 중인 rAF 를 취소하되 끈 전환은 되돌려 둔다.
       flushRestore()
     }
