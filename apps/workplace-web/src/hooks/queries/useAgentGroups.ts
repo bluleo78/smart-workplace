@@ -2,6 +2,7 @@
 // 소속·순서가 두 곳에 걸쳐 있기 때문이다.
 
 import { type QueryClient,useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useEffect, useRef } from "react";
 import { toast } from "sonner";
 
 import {
@@ -26,6 +27,26 @@ const NAME_TAKEN_CODE = "AGENT_GROUP_NAME_TAKEN";
 /** 그룹 목록 — 화면 순서대로. */
 export function useAgentGroups() {
   return useQuery({ queryKey: agentGroupKeys.all, queryFn: listAgentGroups });
+}
+
+/**
+ * 에이전트가 가리키는 그룹이 받은 그룹 목록에 없으면(다른 관리자가 만든 그룹) 그룹 목록을 다시 받는다(WP-2916 리뷰 후속).
+ * 같은 모르는 id 묶음은 한 번만 받는다 — 받아도 없으면 되풀이하지 않게. 모두 아는 그룹이 되면 기록이 비어, 나중에 같은 id 가 다시 모르는
+ * 그룹이 되면 또 받는다. 목록 탭(여러 에이전트)과 AI 상세(한 에이전트)가 같은 규칙을 쓴다.
+ */
+export function useRefetchGroupsIfUnknown(groupIds: readonly (number | null | undefined)[], groups: AgentGroup[] | undefined) {
+  const qc = useQueryClient();
+  const lastKey = useRef("");
+  // 그룹 목록을 받기 전에는 판단하지 않는다(null). 받은 뒤에는 모르는 id 를 정렬해 이은 문자열 — 효과의 의존값을 원시값으로 둔다.
+  const known = groups ? new Set(groups.map((g) => g.id)) : null;
+  const missingKey = known
+    ? [...new Set(groupIds.filter((id): id is number => id != null && !known.has(id)))].sort((a, b) => a - b).join(",")
+    : null;
+  useEffect(() => {
+    if (missingKey == null || missingKey === lastKey.current) return;
+    lastKey.current = missingKey;
+    if (missingKey !== "") void qc.invalidateQueries({ queryKey: agentGroupKeys.all });
+  }, [missingKey, qc]);
 }
 
 /** 두 목록(에이전트·그룹)을 다시 읽게 한다. */

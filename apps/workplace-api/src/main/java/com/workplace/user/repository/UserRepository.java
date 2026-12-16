@@ -301,6 +301,9 @@ public class UserRepository {
   /**
    * 이 테넌트의 에이전트 순서를 통째로 바꾼다(WP-2915) — 옛 위치 행을 지우고 요청 순서(0 부터)로 한 문장에 다시 넣는다. 부분 갱신보다 단순하고, 지워진
    * 에이전트가 남긴 행도 함께 정리된다. 다른 워크스페이스의 행은 tenant_id 조건으로 건드리지 않는다.
+   *
+   * <p>V397 주석의 「옛 파드와 함께 돌아도 안전」은 틀렸다(머지된 마이그레이션이라 checksum 때문에 여기서 바로잡는다, WP-2916 리뷰 후속) —
+   * group_id 를 모르는 옛 파드의 이 메서드는 행을 지우고 group_id 없이 다시 넣어 테넌트의 소속을 모두 지운다.
    */
   public void replaceAgentOrder(long tenantId, List<Long> orderedIds, List<Long> groupIds) {
     // WP-2916: 소속은 지우기 전에 읽어 둔다 — groupIds 가 없으면(옛 웹) 기존 소속을 그대로 보존한다.

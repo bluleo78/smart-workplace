@@ -2321,6 +2321,31 @@ describe('AI 상세 — 그룹 칸(WP-2916)', () => {
     await waitFor(() => expect(puts).toEqual([{ groupId: null }]))
   })
 
+  test('detail_staleGroup_noneSendsNullAndRefetches — 캐시에 없는 그룹 소속이면 고른 값 없이 보이고 「그룹 없음」으로 뺄 수 있다(리뷰 후속)', async () => {
+    let groupGets = 0
+    const puts: unknown[] = []
+    const extraHandlers = [
+      http.get('/api/v1/admin/agent-groups', () => {
+        groupGets += 1
+        return HttpResponse.json(GROUPS)
+      }),
+      http.put('/api/v1/admin/agents/:id/group', async ({ request }) => {
+        puts.push(await request.json())
+        return HttpResponse.json([])
+      }),
+    ]
+    await renderDetail({ agent: createAgent(100, { name: '내부봇', groupId: 77 }), extraHandlers })
+    const user = (await import('@testing-library/user-event')).default.setup()
+    const trigger = await screen.findByTestId('agent-group-select')
+    await waitFor(() => expect(trigger).toHaveTextContent('목록에 없는 그룹'))
+    // 모르는 그룹이라 목록을 한 번 다시 받는다(받아도 없으면 더 받지 않는다).
+    await waitFor(() => expect(groupGets).toBe(2))
+    await user.click(trigger)
+    await user.click(await screen.findByRole('option', { name: '그룹 없음' }))
+    await waitFor(() => expect(puts).toEqual([{ groupId: null }]))
+    expect(groupGets).toBeLessThanOrEqual(3)
+  })
+
   test('detail_personal_noGroupSelect — 개인 비서에는 그룹 칸이 없다', async () => {
     const { extraHandlers } = groupHandlers()
     await renderDetail({ agent: createAgent(400, { type: 'PERSONAL', ownerName: '홍길동', name: '홍길동의 비서' }), extraHandlers })

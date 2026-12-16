@@ -3,9 +3,8 @@
 // 화면에는 목록과 지금 해야 할 일(공통 비서 지정 배너 — 0건 추가 안내는 표 빈 행, WP-2476)만 두고, 왜·주의는 매뉴얼 15장 도움말 절(agents.list 층, WP-1507)로 옮겼다.
 
 import { CSS } from '@dnd-kit/utilities';
-import { useQueryClient } from '@tanstack/react-query';
 import { ArrowDown, ArrowUp, GripVertical, MoreHorizontal } from 'lucide-react';
-import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { type ReactNode, useCallback, useMemo, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 
 import {
@@ -31,10 +30,10 @@ import { cn } from '@/lib/utils';
 import { AvatarPicture } from '../../../components/users/AvatarPicture';
 import { useAgentAccounts } from '../../../hooks/queries/useAgentAccounts';
 import {
-  agentGroupKeys,
   useAgentGroups,
   useCreateAgentGroup,
   useDeleteAgentGroup,
+  useRefetchGroupsIfUnknown,
   useRenameAgentGroup,
   useReorderAgentGroups,
   useSetAgentGroup,
@@ -111,18 +110,9 @@ export function AgentListTab({ createOpen, onCreateOpenChange }: Props) {
   const [newGroup, setNewGroup] = useState<{ agentId?: number } | null>(null);
   const agentById = useMemo(() => new Map((agents.data ?? []).map((x) => [x.id, x])), [agents.data]);
   const regularAgents = useMemo(() => (agents.data ?? []).filter((a) => a.type !== 'PERSONAL'), [agents.data]);
-  // 목록의 에이전트가 캐시에 없는 그룹(다른 관리자가 만든 것)을 가리키면 그룹 목록을 다시 받는다 — 같은 id 묶음은 한 번만(받아도 없으면 반복하지 않게).
-  const qc = useQueryClient();
-  const staleGroupKey = useRef('');
-  useEffect(() => {
-    if (!groupsData) return;
-    const known = new Set(groupsData.map((g) => g.id));
-    const missing = [...new Set(regularAgents.map((a) => a.groupId).filter((id): id is number => id != null && !known.has(id)))].sort();
-    const key = missing.join(',');
-    if (key === staleGroupKey.current) return;
-    staleGroupKey.current = key;
-    if (missing.length > 0) void qc.invalidateQueries({ queryKey: agentGroupKeys.all });
-  }, [groupsData, regularAgents, qc]);
+  // 목록의 에이전트가 캐시에 없는 그룹(다른 관리자가 만든 것)을 가리키면 그룹 목록을 다시 받는다(상세와 같은 공용 훅).
+  const regularGroupIds = useMemo(() => regularAgents.map((a) => a.groupId), [regularAgents]);
+  useRefetchGroupsIfUnknown(regularGroupIds, groupsData);
   const personalAgents = useMemo(
     () => (agents.data ?? []).filter((a) => a.type === 'PERSONAL').sort((x, y) => x.name.localeCompare(y.name, 'ko')),
     [agents.data],
@@ -407,7 +397,6 @@ export function AgentListTab({ createOpen, onCreateOpenChange }: Props) {
                     canUp={a.type !== 'PERSONAL' && moveByInGroups(sortableRows, a.id, -1) !== null}
                     canDown={a.type !== 'PERSONAL' && moveByInGroups(sortableRows, a.id, 1) !== null}
                     groups={groups}
-                    groupId={row.groupId}
                     onMoveBy={onMoveBy}
                     onSetGroup={(groupId) => setGroup.mutate({ userId: a.id, groupId })}
                     onNewGroup={() => setNewGroup({ agentId: a.id })}
@@ -440,8 +429,6 @@ interface AgentRowProps {
   /** 아래로 갈 자리가 있는가 — 없으면 「아래로 이동」을 막는다. */
   canDown: boolean;
   groups: AgentGroup[];
-  /** 줄이 놓인 구역의 그룹 id(buildGroupedRows 가 정한 값 — 모르는 그룹 소속은 null). */
-  groupId: number | null;
   onMoveBy: (id: number, delta: -1 | 1) => void;
   /** 그룹 옮기기 — null 이면 그룹 없음. */
   onSetGroup: (groupId: number | null) => void;
@@ -471,7 +458,7 @@ function PlainAgentRow({ agent: a, onOpen, children }: AgentRowProps) {
  * 끌 수 있는 줄 — 손잡이(md 이상)에서만 끌기가 시작되고, 줄 끝 ⋯ 메뉴(위로/아래로 이동·그룹 옮기기)는 좁은 폭·키보드 대체다.
  * 손잡이·⋯ 칸·메뉴 항목의 누름은 줄 클릭(상세 이동)으로 번지지 않게 전파를 막는다(메뉴는 포털이라 React 이벤트가 줄까지 올라온다).
  */
-function SortableAgentRow({ agent: a, canUp, canDown, groups, groupId, onMoveBy, onSetGroup, onNewGroup, onOpen, children }: AgentRowProps) {
+function SortableAgentRow({ agent: a, canUp, canDown, groups, onMoveBy, onSetGroup, onNewGroup, onOpen, children }: AgentRowProps) {
   const { attributes, listeners, setNodeRef, setActivatorNodeRef, transform, transition, isDragging } = useSortableItem({ id: String(a.id) });
   return (
     <TableRow
@@ -511,7 +498,9 @@ function SortableAgentRow({ agent: a, canUp, canDown, groups, groupId, onMoveBy,
               <ArrowDown />
               아래로 이동
             </DropdownMenuItem>
-            <AgentGroupMenu agentId={a.id} currentGroupId={groupId} groups={groups} onSelect={onSetGroup} onNewGroup={onNewGroup} />
+            {/* 메뉴의 현재 소속은 줄이 놓인 구역(모르는 그룹이면 「그룹 없음」 구역)이 아니라 저장된 소속이다 — 캐시에 없는 그룹 소속이어도
+                「그룹 없음」을 골라 뺄 수 있게(WP-2916 리뷰 후속). */}
+            <AgentGroupMenu agentId={a.id} currentGroupId={a.groupId ?? null} groups={groups} onSelect={onSetGroup} onNewGroup={onNewGroup} />
           </DropdownMenuContent>
         </DropdownMenu>
       </TableCell>
