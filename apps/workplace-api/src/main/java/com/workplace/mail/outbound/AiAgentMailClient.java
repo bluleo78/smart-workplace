@@ -37,6 +37,9 @@ import org.springframework.web.client.RestClientException;
 @Slf4j
 public class AiAgentMailClient {
 
+  /** ai-agent 호출이 실패(HTTP 오류·연결 실패)했을 때 사용자에게 보이는 문구 — 두 실패 경로가 같은 글자를 쓰도록 한 곳에 둔다(WP-2957). */
+  private static final String AI_REQUEST_FAILED = "AI 요청에 실패했습니다. 잠시 후 다시 시도해주세요.";
+
   private final RestClient restClient;
   private final String internalToken;
 
@@ -88,11 +91,11 @@ public class AiAgentMailClient {
         throw new MailAiUnavailableException("AI 비서를 사용할 수 없어요. 잠시 후 다시 시도해주세요.", e);
       }
       log.error("ai-agent mail 실패: status={} body={}", e.getStatusCode(), b);
-      throw new MailAiException("AI 요청에 실패했어요. 잠시 후 다시 시도해주세요.", e);
+      throw new MailAiException(AI_REQUEST_FAILED, e);
     } catch (RestClientException e) {
       // 연결·읽기 실패는 ai-agent 재기동 중에도 난다 — 배치 호출부가 연속 횟수로 판단하므로 WARN(WP-166)
       log.warn("ai-agent mail 실패: {}", e.getMessage());
-      throw new MailAiException("AI 요청에 실패했어요. 잠시 후 다시 시도해주세요.", e);
+      throw new MailAiException(AI_REQUEST_FAILED, e);
     }
   }
 

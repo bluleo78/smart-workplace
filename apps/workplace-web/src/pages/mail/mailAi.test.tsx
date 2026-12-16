@@ -129,7 +129,7 @@ test('「AI 요약」 생성 중 다른 메일로 옮기면 결과는 원래 메
 })
 
 test('「AI 요약」 실패 — 서버 문구 토스트, 버튼은 남는다', async () => {
-  const msg = 'AI 요청에 실패했어요. 잠시 후 다시 시도해주세요.'
+  const msg = 'AI 요청에 실패했습니다. 잠시 후 다시 시도해주세요.'
   const flow = summaryFlow({ summary: null, status: 'SKIPPED' }, () => HttpResponse.json({ message: msg }, { status: 502 }))
   const { user } = renderAi(undefined, flow.handlers)
   await user.click(await screen.findByTestId('mail-row-7'))

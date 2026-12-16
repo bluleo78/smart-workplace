@@ -304,7 +304,7 @@ class MailCategoryControllerTest extends ExternalClientMockedTestBase {
     long m = mail(box, "업무");
     setCategory(box.userId(), m, "\"프로모션\"").andExpect(status().isOk());
     when(mailClient.learnCategory(any()))
-        .thenThrow(new MailAiException("AI 요청에 실패했어요.", new RuntimeException("404")));
+        .thenThrow(new MailAiException("AI 요청에 실패했습니다.", new RuntimeException("404")));
 
     learn(box.userId(), m, "업무", "프로모션")
         .andExpect(status().isOk())

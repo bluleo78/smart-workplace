@@ -252,7 +252,7 @@ class MailAiServiceTest extends ExternalClientMockedTestBase {
 
     assertThatThrownBy(() -> mailAiService.summarize(userId, msgId))
         .isInstanceOf(MailAiUnavailableException.class)
-        .hasMessageContaining("AI 비서가 아직 설정되지 않았어요");
+        .hasMessageContaining("AI 비서가 아직 설정되지 않았습니다");
     verify(mailClient, never()).analyzeContent(any());
   }
 
@@ -274,7 +274,7 @@ class MailAiServiceTest extends ExternalClientMockedTestBase {
     assertThatThrownBy(() -> mailAiService.summarize(userId, msgId))
         .isInstanceOf(MailAiUnavailableException.class)
         .hasMessageContaining("요약을 아직 만들 수 없어요")
-        .hasMessageNotContaining("설정되지 않았어요");
+        .hasMessageNotContaining("설정되지 않았");
   }
 
   /** M2: ③ 이 안 돈 메일에 강제 요약을 하면 category 도 함께 받아 채우고 같은 원본 사본의 ⑤ 를 재계산한다. */
