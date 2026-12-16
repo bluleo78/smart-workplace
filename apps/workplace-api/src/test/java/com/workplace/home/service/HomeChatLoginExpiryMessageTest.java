@@ -200,6 +200,13 @@ class HomeChatLoginExpiryMessageTest extends ExternalClientMockedTestBase {
     }
   }
 
+  /** WP-2948: 로그인 만료 안내 문구는 합니다체다 — 웹이 같은 글자를 사용자용 실패 사유로 받으므로 값을 고정한다. */
+  @Test
+  void 로그인_만료_문구는_웹이_받는_합니다체_글자다() {
+    assertThat(HomeChatService.LOGIN_EXPIRED_MESSAGE)
+        .isEqualTo("Gen:iA 로그인이 만료됐습니다 — 설정 › 개인 비서에서 다시 로그인해 주세요.");
+  }
+
   /** 본 목적 — 만료된 Gen:iA 자격의 비서 호출 실패는 일반 실패 대신 「로그인 만료」 문구로 안내한다(WP-2175). */
   @Test
   void 만료된_genia_자격증명이면_로그인_만료_문구를_쓴다() throws Exception {

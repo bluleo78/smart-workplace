@@ -244,7 +244,7 @@ public class AiAgentChatClient {
       //     onDone 을 부르지 않아 빈 행을 남기지 않고, onError 로 마감해 살아있는 emitter 가
       //     300s 타임아웃까지 매달리지 않게 한다.
       log.error("ai-agent home chat 스트림이 done 이벤트 없이 종료됨");
-      onError.accept(ChatError.plain("AI 응답이 완료되지 않았어요. 잠시 후 다시 시도해주세요."));
+      onError.accept(ChatError.plain("AI 응답이 완료되지 않았습니다. 잠시 후 다시 시도해주세요."));
 
     } catch (Exception e) {
       // 취소(Future.cancel(true))로 인한 인터럽트는 onError 콜백으로 뭉뚱그리지 않고 그대로
