@@ -177,6 +177,18 @@ describe('주 보기 시간 그리드에서 끌기', () => {
     expect(screen.queryByTestId('calendar-event-dialog')).not.toBeInTheDocument()
   })
 
+  // WP-2927 — 놓을 자리 미리보기도 실제 블록과 같은 그리기 높이로 그린다(레이아웃 48px − 아래 2px 틈 = 46px) —
+  // 놓기 전 블록과 놓을 자리의 아래 끝이 어긋나지 않게. 높이 계산 자체는 lib/calendar.test.ts 가 지킨다.
+  test('끄는 중 미리보기 높이는 실제 블록처럼 아래 2px 를 줄인 값이다', async () => {
+    const { user } = await renderCalendar({ events: [meeting] })
+    await user.click(screen.getByTestId('calendar-view-week-btn'))
+    const block = await within(await screen.findByTestId('calendar-view-week')).findByTestId('calendar-event-1')
+    const thursday = screen.getAllByTestId('calendar-day-column')[4]
+    drag(block, thursday, { dx: 0, dy: 48, up: false })
+    expect(screen.getByTestId('calendar-move-preview').style.height, '레이아웃 48px − 2px 틈').toBe('46px')
+    fireEvent.keyDown(window, { key: 'Escape' })
+  })
+
   // 작업주(WP-1815) — 같은 시간 그리드라 끌기가 그대로 동작하는지 지킨다(월~금 5열이라 월요일은 첫째 열).
   test('작업주에서 수요일 일정을 월요일 열로 끌어 놓으면 날짜·시각이 함께 바뀐다', async () => {
     const { user, requests } = await renderCalendar({ events: [meeting] })

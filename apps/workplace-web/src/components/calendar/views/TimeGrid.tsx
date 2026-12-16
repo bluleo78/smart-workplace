@@ -9,7 +9,7 @@ import { ExtraTagDots } from '@/components/calendar/ExtraTagDots'
 import { IssueDueChip } from '@/components/calendar/IssueDueChip'
 import { NowLine } from '@/components/calendar/NowLine'
 import { useMinuteNow } from '@/hooks/useMinuteNow'
-import { DRAG_THRESHOLD_PX, dragSlotRange, eventDisplayColor, eventsOnDay, HOUR_SLOT_PX, hourOffset, HOURS, initialGridScrollTop, issueDuesOnDay, layoutTimedEvents, nowLineTop, timedEventBox, timedEventColumnStyle, timedSegmentLabel } from '@/lib/calendar'
+import { DRAG_THRESHOLD_PX, dragSlotRange, eventDisplayColor, eventsOnDay, HOUR_SLOT_PX, hourOffset, HOURS, initialGridScrollTop, issueDuesOnDay, layoutTimedEvents, nowLineTop, timedBlockDrawHeight, timedEventBox, timedEventColumnStyle, timedSegmentLabel } from '@/lib/calendar'
 import { isDeclinedByMe } from '@/lib/calendarEventView'
 import { dayColumnLabel, defaultTimeSlot, nextTimeSlot, timeSlotLabel, type TimeSlotPos } from '@/lib/calendarGridNav'
 import { type MovedRange, type ResizeEdge, resizeHandles, withRange } from '@/lib/calendarMove'
@@ -293,6 +293,13 @@ export function TimeGrid({
         {days.map((day, dayIndex) => {
           // 열 이름과 그 열 시간 칸 24개 이름에 함께 쓴다 — 칸마다 날짜를 다시 format 하지 않게 열마다 한 번.
           const dayLabel = dayColumnLabel(day)
+          // 끌어 옮기는 시간 일정이 놓일 자리 상자(WP-1328) — 실제 블록과 같은 timedEventBox 를 쓰되 그리기 높이만
+          // 2px 줄여(WP-2927) 놓일 블록과 같은 아래쪽 틈 모양으로 미리 보이게 한다. 레이아웃 높이는 그대로다.
+          // 상자에 원본 이벤트를 함께 담아, 미리보기 조건(걸치는 날인지)이 한 곳에서만 판정되고 타입 좁혀짐도 그대로다.
+          const moveBox =
+            movedEvent && !movedEvent.allDay && eventsOnDay([movedEvent], day).length > 0
+              ? { event: movedEvent, ...timedEventBox(movedEvent, day) }
+              : null
           return (
             <div
               key={day.toISOString()}
@@ -401,7 +408,10 @@ export function TimeGrid({
                     style={{
                       position: 'absolute',
                       top,
-                      height,
+                      // 그리기 높이만 2px 줄여 아래쪽에 틈을 둔다(WP-2927) — top·레이아웃 높이는 그대로라 시작 시각 위치·
+                      // 겹침 판정·열 나누기가 어긋나지 않는다. 늘리기 손잡이는 블록 안 bottom-0 이라 줄인 아래 끝에 그대로 붙고,
+                      // 손잡이 개수 판정에 쓰는 resizeHandles 에는 레이아웃 높이(height)를 그대로 넘긴다.
+                      height: timedBlockDrawHeight(height),
                       // 겹친 묶음의 열 몫 안에서만 그린다 — 좁은 칸에서도 옆 날짜로 넘치지 않고, 오른쪽이 빈 일정은 넓힌다(WP-1154).
                       ...columnStyle,
                     }}
@@ -442,16 +452,17 @@ export function TimeGrid({
                 />
               )}
 
-              {/* 끌어 옮기는 타임드 일정이 놓일 자리 — 그날에 걸친 구간만(WP-1328). 포인터 이벤트를 막지 않아 놓을 열을 가리지 않는다. */}
-              {movedEvent && !movedEvent.allDay && eventsOnDay([movedEvent], day).length > 0 && (
+              {/* 끌어 옮기는 타임드 일정이 놓일 자리 — 그날에 걸친 구간만(WP-1328). 포인터 이벤트를 막지 않아 놓을 열을 가리지 않는다.
+                  높이는 실제 블록과 같은 규칙(2px 아래 틈, WP-2927)으로 그려 놓을 자리가 지금 미리보기와 다르지 않게 한다. */}
+              {moveBox && (
                 <div
                   data-testid="calendar-move-preview"
                   className="pointer-events-none absolute inset-x-0.5 z-10 overflow-hidden rounded border border-primary bg-primary/15 px-1 text-xs font-medium text-primary"
-                  style={timedEventBox(movedEvent, day)}
+                  style={{ top: moveBox.top, height: timedBlockDrawHeight(moveBox.height) }}
                 >
                   {/* 옮기기·늘이기 모두 놓이면 갈 시각 범위와 제목을 보인다(시각은 formatters 로만 그린다) */}
                   {/* 옮기기 미리보기도 24시간 HH:mm — 하루 안이면 자정 끝 24:00, 여러 날이면 양 끝에 날짜(WP-1909 리뷰 후속) */}
-                  {formatLocalMoveRange24(new Date(movedEvent.startsAt), new Date(movedEvent.endsAt))} {movedEvent.title}
+                  {formatLocalMoveRange24(new Date(moveBox.event.startsAt), new Date(moveBox.event.endsAt))} {moveBox.event.title}
                 </div>
               )}
             </div>
