@@ -101,3 +101,31 @@ describe('EventProposalCard 위임자 편집 칸 — 종일 제안 (WP-1120)', (
     expect(screen.getByTestId('event-proposal-starts-1')).toHaveValue('2026-11-06T10:00')
   })
 })
+
+describe('EventProposalCard 표시 형식 줄 (WP-2928)', () => {
+  it('기본이 아닌 표시 형식(미정)은 세 상태 모두에서 이름으로 보인다', () => {
+    const { unmount } = renderWithProviders(
+      <EventProposalCard proposal={{ ...pending, showAs: 'tentative' }} currentUserId={1} onConfirm={vi.fn()} onReject={() => {}} />,
+    )
+    expect(screen.getByTestId('event-proposal-show-as-1')).toHaveTextContent('표시 형식: 미정')
+    unmount()
+    renderCard({ ...pending, showAs: 'oof' }, 2)
+    expect(screen.getByTestId('event-proposal-pending-1')).toHaveTextContent('표시 형식: 부재 중')
+  })
+
+  it('승인한 제안(읽기 전용 요약)도 표시 형식을 보인다', () => {
+    const card = renderCard({ ...base, showAs: 'workingElsewhere' })
+    expect(card).toHaveTextContent('표시 형식: 다른 곳에서 작업 중')
+  })
+
+  it('busy 이거나 값이 없으면(옛 제안) 줄을 그리지 않는다', () => {
+    const { unmount } = renderWithProviders(
+      <EventProposalCard proposal={{ ...pending, showAs: 'busy' }} currentUserId={1} onConfirm={vi.fn()} onReject={() => {}} />,
+    )
+    expect(screen.queryByTestId('event-proposal-show-as-1')).toBeNull()
+    unmount()
+    renderCard({ ...pending, showAs: null })
+    expect(screen.queryByTestId('event-proposal-show-as-1')).toBeNull()
+    expect(screen.getByTestId('event-proposal-card-1')).not.toHaveTextContent('표시 형식')
+  })
+})

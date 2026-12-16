@@ -165,6 +165,7 @@ public abstract class CalendarNoteTestBase extends IntegrationTestBase {
                       null,
                       null,
                       null,
+                      null,
                       null))
               .id();
         });

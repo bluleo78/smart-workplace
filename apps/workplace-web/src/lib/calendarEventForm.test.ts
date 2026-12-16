@@ -11,6 +11,8 @@ import {
   eventEditability,
   eventFormSchema,
   type EventFormValues,
+  eventShowAsFormValue,
+  keepShowAsOnlyIfChanged,
   keepStoredAllDayInstants,
   normalizeAllDayRange,
   restoreTimedRange,
@@ -166,6 +168,7 @@ const base: EventFormValues = {
   calendarId: undefined,
   color: null,
   reminderMinutes: 'none',
+  showAs: 'busy',
   recurrenceFreq: 'NONE',
   recurrenceInterval: 1,
   recurrenceEnd: 'none',
@@ -492,5 +495,38 @@ describe('allDayFormValue / keepStoredAllDayInstants', () => {
     expect(keepStoredAllDayInstants(request, { allDay: true, start: '2026-06-11T00:00', end: '2026-06-14T00:00' }, synced)).toBe(request)
     expect(keepStoredAllDayInstants(request, { allDay: false, start: '2026-06-11T00:00', end: '2026-06-13T00:00' }, synced)).toBe(request)
     expect(keepStoredAllDayInstants(request, { allDay: true, start: '2026-06-11T00:00', end: '2026-06-13T00:00' }, null)).toBe(request)
+  })
+})
+
+describe('showAs — 표시 형식(WP-2928)', () => {
+  const opts = { isEdit: false, defaultCalendarId: 1, attendeeUserIds: [] }
+
+  it('toEventRequest 가 폼의 showAs 를 늘 싣는다', () => {
+    expect(toEventRequest({ ...base, showAs: 'oof' }, opts).showAs).toBe('oof')
+    expect(toEventRequest(base, opts).showAs).toBe('busy')
+  })
+
+  it('스키마는 다섯 값만 받고 그 밖은 거절한다', () => {
+    expect(eventFormSchema.safeParse({ ...base, showAs: 'tentative' }).success).toBe(true)
+    expect(eventFormSchema.safeParse({ ...base, showAs: 'away' }).success).toBe(false)
+  })
+
+  it('기존 이벤트 → 폼 값: showAs 가 없으면(옛 응답) busy', () => {
+    expect(eventShowAsFormValue({})).toBe('busy')
+    expect(eventShowAsFormValue({ showAs: null })).toBe('busy')
+    expect(eventShowAsFormValue({ showAs: 'free' })).toBe('free')
+  })
+})
+
+// WP-2928 — 수정 저장은 표시 형식을 바꾼 때만 싣는다
+describe('keepShowAsOnlyIfChanged', () => {
+  it('새 일정(initial null)이면 고른 값을 그대로 싣는다', () => {
+    expect(keepShowAsOnlyIfChanged({ title: 'a', showAs: 'busy' as const }, null)).toEqual({ title: 'a', showAs: 'busy' })
+  })
+  it('처음 값과 같으면 showAs 를 뺀다', () => {
+    expect(keepShowAsOnlyIfChanged({ title: 'a', showAs: 'tentative' as const }, 'tentative')).toEqual({ title: 'a' })
+  })
+  it('바꿨으면 바꾼 값을 싣는다 — busy 로 되돌린 것도 바꾼 것이다', () => {
+    expect(keepShowAsOnlyIfChanged({ title: 'a', showAs: 'busy' as const }, 'tentative')).toEqual({ title: 'a', showAs: 'busy' })
   })
 })

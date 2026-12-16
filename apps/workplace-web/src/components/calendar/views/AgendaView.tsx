@@ -8,7 +8,7 @@ import { EmptyState } from '@/components/layout/EmptyState'
 import { Button } from '@/components/ui/button'
 import { eventDisplayColor } from '@/lib/calendar'
 import { eventDate } from '@/lib/calendarAgenda'
-import { isDeclinedByMe } from '@/lib/calendarEventView'
+import { isDeclinedByMe, showAsLabel } from '@/lib/calendarEventView'
 import { resolvePalette } from '@/lib/calendarPalette'
 import { formatLocalClockTime24 } from '@/lib/formatters'
 import type { CalendarEvent, IssueDueMarker } from '@/types/calendar'
@@ -86,10 +86,8 @@ export function AgendaView({
               <span className="text-sm text-muted-foreground w-28 shrink-0">
                 {format(eventDate(row.event), 'M.d (EEE)', { locale: ko })}
               </span>
-              {/* 시간 — 종일 이벤트는 '종일' 표시. 캘린더 안 시각은 24시간 HH:mm 하나로(WP-1909) */}
-              <span className="text-sm text-muted-foreground w-16 shrink-0">
-                {row.event.allDay ? '종일' : formatLocalClockTime24(row.event.startsAt)}
-              </span>
+              {/* 시간 + 표시 형식 — 종일 이벤트는 '종일' 표시. 캘린더 안 시각은 24시간 HH:mm 하나로(WP-1909) */}
+              <EventTimeCell event={row.event} />
               {/* 색 점 — effectiveColor 기반. 거절한 일정(WP-2149)은 점을 흐리게 */}
               <span
                 className={`size-2 rounded-full shrink-0 self-center ${resolvePalette(eventDisplayColor(row.event)).dotClass} ${isDeclinedByMe(row.event) ? 'opacity-50' : ''}`}
@@ -125,5 +123,23 @@ export function AgendaView({
         )
       )}
     </div>
+  )
+}
+
+/**
+ * 시간 칸 — 시각 아래에 표시 형식 이름을 작은 둘째 줄로 붙인다(WP-2928).
+ * 기본(다른 용무 중)이면 이름이 없어 한 줄이고, 칸 폭(w-16)은 그대로라 색 점·제목 열이 모든 행에서 같은 자리에 선다.
+ */
+function EventTimeCell({ event }: { event: CalendarEvent }) {
+  const showAs = showAsLabel(event.showAs)
+  return (
+    <span className="text-sm text-muted-foreground w-16 shrink-0">
+      {event.allDay ? '종일' : formatLocalClockTime24(event.startsAt)}
+      {showAs && (
+        <span data-testid="agenda-show-as" className="block text-xs leading-snug break-keep">
+          {showAs}
+        </span>
+      )}
+    </span>
   )
 }

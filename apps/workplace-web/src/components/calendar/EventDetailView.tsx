@@ -2,7 +2,7 @@
 // 예전엔 편집 폼을 그대로 쓰고 칸만 disabled 로 막아, 칸 11개·설명 칸 안쪽 스크롤·누를 수 없는 링크가 생겼다.
 // Google·Outlook·Apple 처럼 보기와 편집을 나누고, 값이 없는 행(장소·알림·반복)은 행째 숨긴다.
 // EventDialog 의 DialogContent 안에 들어가며, 본문만 스크롤되고 응답(RSVP) 줄은 아래에 붙어 있다.
-import { AlignLeft, Bell, ChevronRight, Clock, MapPin, Users } from 'lucide-react'
+import { AlignLeft, Bell, ChevronRight, CircleDot, Clock, MapPin, Users } from 'lucide-react'
 import { type ReactNode, useState } from 'react'
 
 import { RsvpIcon } from '@/components/calendar/AttendeeSection'
@@ -28,6 +28,7 @@ import {
   recurrenceLabel,
   reminderLabel,
   rsvpSummary,
+  showAsLabel,
   sortAttendeesForView,
   splitMeetingBoilerplate,
 } from '@/lib/calendarEventView'
@@ -130,6 +131,8 @@ export function EventDetailView({ event, calendarLabel, readOnlyLabel, showRsvp,
   const time = eventTimeLines(event)
   const recurrence = recurrenceLabel(event)
   const reminder = reminderLabel(event.reminderMinutes)
+  // 표시 형식 — 기본(다른 용무 중)이면 null 이라 줄을 숨긴다(WP-2928)
+  const showAs = showAsLabel(event.showAs)
   const attendees = sortAttendeesForView(event.attendees ?? [], myUserId)
   const moreAttendees = useShowMore(attendees.length, ATTENDEE_PREVIEW)
   const visibleAttendees = attendees.slice(0, moreAttendees.limit)
@@ -251,6 +254,14 @@ export function EventDetailView({ event, calendarLabel, readOnlyLabel, showRsvp,
           {reminder && (
             <DetailRow icon={<Bell className="h-4 w-4" />} label="알림" testId="event-detail-reminder">
               {reminder}
+            </DetailRow>
+          )}
+
+          {showAs && (
+            // 아이콘만으로는 「미정」이 참석 응답(수락·미정)과 헷갈리므로 보이는 글에도 항목 이름을 함께 적는다
+            <DetailRow icon={<CircleDot className="h-4 w-4" />} label="표시 형식" testId="event-detail-show-as">
+              <span className="text-muted-foreground">표시 형식 · </span>
+              {showAs}
             </DetailRow>
           )}
 

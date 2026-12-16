@@ -45,12 +45,12 @@ const sampleEvents: CalendarEvent[] = [
   {
     id: 1, title: '주간 스탠드업', description: null, startsAt: '2026-07-03T00:00:00Z', endsAt: '2026-07-03T00:30:00Z',
     allDay: false, location: null, color: null, calendarId: 1, calendarName: '내 캘린더', effectiveColor: '#7c5cff',
-    reminderMinutes: null, recurrenceRule: null, createdAt: now, updatedAt: now,
+    reminderMinutes: null, recurrenceRule: null, showAs: 'busy', createdAt: now, updatedAt: now,
   },
   {
     id: 2, title: '분기 목표 리뷰', description: null, startsAt: '2026-07-03T05:00:00Z', endsAt: '2026-07-03T06:00:00Z',
     allDay: false, location: null, color: null, calendarId: 1, calendarName: '내 캘린더', effectiveColor: '#7c5cff',
-    reminderMinutes: null, recurrenceRule: null, createdAt: now, updatedAt: now,
+    reminderMinutes: null, recurrenceRule: null, showAs: 'busy', createdAt: now, updatedAt: now,
   },
 ]
 

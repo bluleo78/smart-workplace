@@ -133,7 +133,7 @@ class CalendarResetEventsTest extends IntegrationTestBase {
                   ext,
                   "e-ro",
                   new ExternalEventRow(
-                      "외부", null, S, S.plusHours(1), false, null, null, null, null, null));
+                      "외부", null, S, S.plusHours(1), false, null, null, null, null, null, null));
 
               assertThatThrownBy(() -> calendarService.resetEvents(ownerId, ext))
                   .isInstanceOf(ExternalCalendarResetNotAllowedException.class);
@@ -157,7 +157,7 @@ class CalendarResetEventsTest extends IntegrationTestBase {
                   ext,
                   "e-rw",
                   new ExternalEventRow(
-                      "외부", null, S, S.plusHours(1), false, null, null, null, null, null));
+                      "외부", null, S, S.plusHours(1), false, null, null, null, null, null, null));
 
               assertThatThrownBy(() -> calendarService.resetEvents(ownerId, ext))
                   .isInstanceOf(ExternalCalendarResetNotAllowedException.class);

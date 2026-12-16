@@ -196,6 +196,7 @@ class GraphCalendarSyncAttendeeNotifyTest extends ExternalClientMockedTestBase {
         null,
         null,
         null,
+        null,
         null);
   }
 

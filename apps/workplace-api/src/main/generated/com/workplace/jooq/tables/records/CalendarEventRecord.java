@@ -328,6 +328,22 @@ public class CalendarEventRecord extends UpdatableRecordImpl<CalendarEventRecord
         return (OffsetDateTime) get(21);
     }
 
+    /**
+     * Setter for <code>public.calendar_event.show_as</code>. 표시 형식
+     * free|workingElsewhere|tentative|busy|oof — NULL 은 busy 로 읽는다(WP-2928)
+     */
+    public void setShowAs(String value) {
+        set(22, value);
+    }
+
+    /**
+     * Getter for <code>public.calendar_event.show_as</code>. 표시 형식
+     * free|workingElsewhere|tentative|busy|oof — NULL 은 busy 로 읽는다(WP-2928)
+     */
+    public String getShowAs() {
+        return (String) get(22);
+    }
+
     // -------------------------------------------------------------------------
     // Primary key information
     // -------------------------------------------------------------------------
@@ -351,7 +367,7 @@ public class CalendarEventRecord extends UpdatableRecordImpl<CalendarEventRecord
     /**
      * Create a detached, initialised CalendarEventRecord
      */
-    public CalendarEventRecord(Long id, Long ownerId, String title, String description, OffsetDateTime startsAt, OffsetDateTime endsAt, Boolean allDay, String location, String color, OffsetDateTime createdAt, OffsetDateTime updatedAt, String recurrenceRule, Long tenantId, Long calendarId, String externalId, String icalUid, String onlineMeetingUrl, String seriesMasterId, String externalType, OffsetDateTime categoriesWrittenAt, Integer icalSequence, OffsetDateTime cancelledAt) {
+    public CalendarEventRecord(Long id, Long ownerId, String title, String description, OffsetDateTime startsAt, OffsetDateTime endsAt, Boolean allDay, String location, String color, OffsetDateTime createdAt, OffsetDateTime updatedAt, String recurrenceRule, Long tenantId, Long calendarId, String externalId, String icalUid, String onlineMeetingUrl, String seriesMasterId, String externalType, OffsetDateTime categoriesWrittenAt, Integer icalSequence, OffsetDateTime cancelledAt, String showAs) {
         super(CalendarEvent.CALENDAR_EVENT);
 
         setId(id);
@@ -376,6 +392,7 @@ public class CalendarEventRecord extends UpdatableRecordImpl<CalendarEventRecord
         setCategoriesWrittenAt(categoriesWrittenAt);
         setIcalSequence(icalSequence);
         setCancelledAt(cancelledAt);
+        setShowAs(showAs);
         resetTouchedOnNotNull();
     }
 }

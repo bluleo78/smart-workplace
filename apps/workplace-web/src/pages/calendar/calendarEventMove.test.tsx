@@ -73,6 +73,7 @@ describe('월 보기에서 다른 날로 끌기', () => {
       reminderMinutes: 10,
       recurrenceRule: null,
       calendarId: 1,
+      // 표시 형식은 싣지 않는다(toEqual 이라 showAs 가 있으면 실패) — 서버가 저장된 값을 지킨다(WP-2928)
     })
     // 끈 뒤의 click 은 일정을 열지 않고, 미리보기도 사라진다
     expect(screen.queryByTestId('calendar-event-dialog')).not.toBeInTheDocument()

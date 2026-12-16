@@ -54,6 +54,8 @@ export {
   type EventConflict,
   type ResolvedAttendees,
 } from './calendar-tools.js';
+// WP-2928: 일정 표시 형식 값 목록·타입·스키마(단일 출처는 show-as.ts).
+export { SHOW_AS_VALUES, showAsSchema, type ShowAs } from './show-as.js';
 export { findMemberByUsername, requireActiveMember, requireMember, type RequiredMember } from './member-tools.js';
 // WP-349: 확인 카드(propose_create_project·add_project_member·add_channel_member)가 직접 실행 도구와 같은 입력 스키마·본문 변환을 쓴다.
 export { addProjectMemberInput, createProjectInput, toCreateProjectBody } from './project-tools.js';

@@ -31,7 +31,21 @@ class GraphCalendarClientWriteTest {
         new GraphDateTime("2026-07-10T10:00:00", "UTC"),
         false,
         null,
+        null,
         null);
+  }
+
+  /** WP-2928 테스트용 — {@link #timed()} 와 같고 showAs 만 지정한 쓰기 페이로드. */
+  private GraphEventWrite timedShowAs(String showAs) {
+    return new GraphEventWrite(
+        "회의",
+        new GraphItemBody("text", "본문"),
+        new GraphDateTime("2026-07-10T09:00:00", "UTC"),
+        new GraphDateTime("2026-07-10T10:00:00", "UTC"),
+        false,
+        null,
+        null,
+        showAs);
   }
 
   @Test
@@ -73,6 +87,7 @@ class GraphCalendarClientWriteTest {
             new GraphDateTime("2026-06-29T02:51:00", "UTC"),
             false,
             null, // location 없음
+            null,
             null); // attendees 없음
     when(api.post(
             eq("tok"),
@@ -96,6 +111,40 @@ class GraphCalendarClientWriteTest {
     // 존재 필드는 정상 직렬화.
     assertThat(json.getValue()).contains("\"subject\":\"[스모크] 시각 일정 생성\"");
     assertThat(json.getValue()).contains("\"isAllDay\":false");
+  }
+
+  /** WP-2928 — 생성 페이로드에 표시 형식이 showAs 키로 실린다. */
+  @Test
+  void createEvent_serializes_showAs() {
+    when(api.post(
+            eq("tok"),
+            eq("/me/calendars/gcal/events"),
+            org.mockito.ArgumentMatchers.anyString(),
+            eq(GraphEventCreated.class)))
+        .thenReturn(new GraphEventCreated("NEW-SA"));
+    client.createEvent("tok", "gcal", timedShowAs("free"));
+
+    ArgumentCaptor<String> json = ArgumentCaptor.forClass(String.class);
+    verify(api)
+        .post(
+            eq("tok"),
+            eq("/me/calendars/gcal/events"),
+            json.capture(),
+            eq(GraphEventCreated.class));
+    assertThat(json.getValue()).contains("\"showAs\":\"free\"");
+  }
+
+  /** WP-2928 — 수정 PATCH 에도 showAs 가 실리고, 값이 null 이면 키 자체가 빠져 Outlook 의 현재 값을 건드리지 않는다. */
+  @Test
+  void updateEvent_serializes_showAs_and_omits_it_when_null() {
+    client.updateEvent("tok", "EV9", timedShowAs("oof"));
+    client.updateEvent("tok", "EV9", timedShowAs(null));
+
+    ArgumentCaptor<String> json = ArgumentCaptor.forClass(String.class);
+    verify(api, org.mockito.Mockito.times(2))
+        .patch(eq("tok"), eq("/me/events/EV9"), json.capture());
+    assertThat(json.getAllValues().get(0)).contains("\"showAs\":\"oof\"");
+    assertThat(json.getAllValues().get(1)).doesNotContain("showAs");
   }
 
   @Test
@@ -122,7 +171,8 @@ class GraphCalendarClientWriteTest {
             false,
             null,
             java.util.List.of(
-                new GraphAttendeeWrite(new GraphEmail("이연희", "yh@iacloud.kr"), "required")));
+                new GraphAttendeeWrite(new GraphEmail("이연희", "yh@iacloud.kr"), "required")),
+            null);
     when(api.post(
             eq("tok"),
             eq("/me/calendars/gcal/events"),
@@ -202,6 +252,7 @@ class GraphCalendarClientWriteTest {
             new GraphDateTime("2026-07-10T00:00:00", "UTC"),
             new GraphDateTime("2026-07-11T00:00:00", "UTC"), // half-open, 그대로
             true,
+            null,
             null,
             null);
     when(api.post(

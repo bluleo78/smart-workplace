@@ -6,6 +6,7 @@
 // 가공이 앱마다 클라이언트에 흩어져 있던 것이 드리프트의 원인이었다(연락처 id→userId 를 한쪽만 하던 식).
 import type { CurrentUserClient, ProjectMetaClient } from './resolve.js';
 import type { MAIL_CATEGORIES } from './schemas.js';
+import type { ShowAs } from './show-as.js';
 import type { STAGED_COPY_SOURCES } from './source-fields.js';
 
 /** 구성원 디렉터리 행(GET /members). 핸들러가 username·userId·name 을 읽으므로 그 필드만 타입으로 고정한다. */
@@ -452,6 +453,8 @@ export interface CalendarEventBody {
   color?: string | null;
   reminderMinutes?: number | null;
   recurrenceRule?: string | null;
+  /** 표시 형식(WP-2928): free|workingElsewhere|tentative|busy|oof. 생략하면 서버가 생성은 busy, 수정은 현재 값 유지로 처리한다. */
+  showAs?: ShowAs;
   /** 초대할 참석자 user id(생성 전용). 수정에 실으면 서버가 400 으로 거절한다 — 참석자 변경은 참석자 API 로. */
   attendeeUserIds?: number[];
 }

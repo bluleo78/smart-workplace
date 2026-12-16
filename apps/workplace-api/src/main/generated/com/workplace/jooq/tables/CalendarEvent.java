@@ -181,6 +181,12 @@ public class CalendarEvent extends TableImpl<CalendarEventRecord> {
      */
     public final TableField<CalendarEventRecord, OffsetDateTime> CANCELLED_AT = createField(DSL.name("cancelled_at"), SQLDataType.TIMESTAMPWITHTIMEZONE(6), this, "");
 
+    /**
+     * The column <code>public.calendar_event.show_as</code>. 표시 형식
+     * free|workingElsewhere|tentative|busy|oof — NULL 은 busy 로 읽는다(WP-2928)
+     */
+    public final TableField<CalendarEventRecord, String> SHOW_AS = createField(DSL.name("show_as"), SQLDataType.VARCHAR(20), this, "표시 형식 free|workingElsewhere|tentative|busy|oof — NULL 은 busy 로 읽는다(WP-2928)");
+
     private CalendarEvent(Name alias, Table<CalendarEventRecord> aliased) {
         this(alias, aliased, (Field<?>[]) null, null);
     }

@@ -156,6 +156,7 @@ class GraphCalendarSyncTest extends ExternalClientMockedTestBase {
             null,
             null,
             null,
+            null,
             null);
     when(graphCalendarClient.listCalendarView(eq("tok"), eq("gcal"), any(), any()))
         .thenReturn(List.of(allDay));
@@ -213,6 +214,7 @@ class GraphCalendarSyncTest extends ExternalClientMockedTestBase {
             null,
             null,
             null,
+            null,
             null);
     // subject = null
     GraphEvent nullSubject =
@@ -228,6 +230,7 @@ class GraphCalendarSyncTest extends ExternalClientMockedTestBase {
             null,
             null,
             false,
+            null,
             null,
             null,
             null,
@@ -306,6 +309,7 @@ class GraphCalendarSyncTest extends ExternalClientMockedTestBase {
         null,
         null,
         false,
+        null,
         null,
         null,
         null,
@@ -474,6 +478,82 @@ class GraphCalendarSyncTest extends ExternalClientMockedTestBase {
         .containsEntry("normal", OffsetDateTime.parse("2026-11-20T06:00:00Z"));
   }
 
+  /**
+   * WP-2928 — Graph showAs 가 저장 일정의 표시 형식으로 동기화된다. 다섯 값은 그대로, 알 수 없는 값(unknown)·누락(null)은 거른 뒤 응답에서
+   * busy 로 읽힌다.
+   */
+  @Test
+  void sync_maps_showAs_and_unknown_or_missing_reads_busy() {
+    when(graphTokenService.getAccessToken(ownerId, accountId)).thenReturn("tok");
+    when(graphCalendarClient.listCalendars("tok"))
+        .thenReturn(List.of(new GraphCalendar("gcal-sa", "업무", "auto", "", false, true, null)));
+    when(graphCalendarClient.listCalendarView(eq("tok"), eq("gcal-sa"), any(), any()))
+        .thenReturn(
+            List.of(
+                showAsEvent("sa-tentative", "tentative"),
+                showAsEvent("sa-unknown", "unknown"),
+                showAsEvent("sa-null", null)));
+
+    syncService.sync(ownerId, accountId);
+
+    Map<String, String> byTitle = showAsByTitle();
+    assertThat(byTitle)
+        .containsEntry("sa-tentative", "tentative")
+        .containsEntry("sa-unknown", "busy")
+        .containsEntry("sa-null", "busy");
+  }
+
+  /** WP-2928 — 다른 필드가 같고 showAs 만 바뀐 일정도 다시 동기화하면 갱신된다(differs 에 SHOW_AS 포함). */
+  @Test
+  void sync_updates_event_when_only_showAs_changes() {
+    when(graphTokenService.getAccessToken(ownerId, accountId)).thenReturn("tok");
+    when(graphCalendarClient.listCalendars("tok"))
+        .thenReturn(List.of(new GraphCalendar("gcal-sa2", "업무", "auto", "", false, true, null)));
+    when(graphCalendarClient.listCalendarView(eq("tok"), eq("gcal-sa2"), any(), any()))
+        .thenReturn(List.of(showAsEvent("sa-change", "busy")));
+    syncService.sync(ownerId, accountId);
+    assertThat(showAsByTitle()).containsEntry("sa-change", "busy");
+
+    when(graphCalendarClient.listCalendarView(eq("tok"), eq("gcal-sa2"), any(), any()))
+        .thenReturn(List.of(showAsEvent("sa-change", "oof")));
+    syncService.sync(ownerId, accountId);
+
+    assertThat(showAsByTitle()).containsEntry("sa-change", "oof");
+  }
+
+  /** WP-2928 테스트용 — 7월 20일 10~11시(UTC) 일정을 만들어 응답의 showAs 를 제목별로 모은다. */
+  private Map<String, String> showAsByTitle() {
+    return eventService
+        .list(
+            ownerId,
+            OffsetDateTime.parse("2026-07-01T00:00:00Z"),
+            OffsetDateTime.parse("2026-08-01T00:00:00Z"))
+        .stream()
+        .collect(Collectors.toMap(CalendarEventResponse::title, CalendarEventResponse::showAs));
+  }
+
+  /** WP-2928 테스트용 — 제목=id 이고 showAs 만 지정한 일정(7월 20일 10~11시 UTC). */
+  private static GraphEvent showAsEvent(String id, String showAs) {
+    return new GraphEvent(
+        id,
+        id,
+        null,
+        null,
+        gdt("2026-07-20T10:00:00.0000000", "UTC"),
+        gdt("2026-07-20T11:00:00.0000000", "UTC"),
+        false,
+        null,
+        null,
+        null,
+        false,
+        null,
+        null,
+        null,
+        null,
+        null,
+        showAs);
+  }
+
   /** WP-1710 테스트용 — 제목=id 인 단순 일정(참석자·본문 없음). */
   private static GraphEvent zeroLenEvent(String id, String start, String end, boolean allDay) {
     return new GraphEvent(
@@ -488,6 +568,7 @@ class GraphCalendarSyncTest extends ExternalClientMockedTestBase {
         null,
         null,
         false,
+        null,
         null,
         null,
         null,
@@ -514,6 +595,7 @@ class GraphCalendarSyncTest extends ExternalClientMockedTestBase {
         meeting,
         null,
         null,
+        null,
         null);
   }
 
@@ -534,7 +616,7 @@ class GraphCalendarSyncTest extends ExternalClientMockedTestBase {
             new com.workplace.mail.outbound.GraphCalendarClient.GraphEmail("주최", organizerEmail));
     return new com.workplace.mail.outbound.GraphCalendarClient.GraphEvent(
         id, "동기화 회의", "본문", null, start, end, false, null, organizer, attendees, false, null, null,
-        null, null, null);
+        null, null, null, null);
   }
 
   private com.workplace.mail.outbound.GraphCalendarClient.GraphEventAttendee attendee(
@@ -782,6 +864,7 @@ class GraphCalendarSyncTest extends ExternalClientMockedTestBase {
         null,
         null,
         categories,
+        null,
         null,
         null);
   }

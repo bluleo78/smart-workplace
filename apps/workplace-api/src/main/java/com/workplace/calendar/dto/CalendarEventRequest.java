@@ -7,6 +7,7 @@ import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
+import jakarta.validation.constraints.Pattern;
 import jakarta.validation.constraints.Size;
 import java.time.OffsetDateTime;
 import java.util.List;
@@ -23,6 +24,8 @@ import java.util.List;
  *     모두 뗀다. 태그는 시리즈 단위라 반복 일정은 범위와 상관없이 그 시리즈 마스터에 붙는다(「이후 모든 일정」이면 새로 나뉜 시리즈). 상한·판정은 {@code PUT
  *     /events/{id}/tags}(EventTagsRequest)와 같다 — 남의 태그 404, 범주를 써 넣을 수 없는 M365 일정 409(일정을 쓰기 전에 확인해
  *     일정도 바뀌지 않는다). M365 일정은 일정을 쓴 뒤 Outlook 범주로 써 넣는다.
+ * @param showAs 표시 형식(WP-2928) — free·workingElsewhere·tentative·busy·oof. null 이면 수정 때 기존 값을 유지하고,
+ *     생성 때는 NULL(읽을 때 busy)로 저장한다.
  */
 public record CalendarEventRequest(
     @NotBlank(message = "일정 제목을 입력해 주세요") @Size(max = 200) String title,
@@ -40,7 +43,9 @@ public record CalendarEventRequest(
     // 같은 id 를 수만 번 넣으면 요청 하나가 수 초 걸렸다(WP-794).
     @Size(max = 500, message = "참석자는 한 번에 500명까지 초대할 수 있습니다") List<Long> attendeeUserIds,
     Long calendarId,
-    @Size(max = 50) List<Long> tagIds) {
+    @Size(max = 50) List<Long> tagIds,
+    // 표시 형식(WP-2928) — 다섯 값만. null 은 「바꾸지 않음」이라 허용한다.
+    @Pattern(regexp = ShowAs.PATTERN, message = ShowAs.MESSAGE) String showAs) {
   public CalendarEventRequest {
     // 제목은 한 줄로 다듬는다 — 제로폭 문자만 있는 제목이 그대로 저장돼 빈 일정처럼 보였다(WP-671, WP-628 후속). 다듬어 비면 위 검증이 한국어로 거절한다
     title = SingleLineTitles.normalize(title);
@@ -74,7 +79,67 @@ public record CalendarEventRequest(
         recurrenceRule,
         attendeeUserIds,
         calendarId,
+        null,
         null);
+  }
+
+  /**
+   * 표시 형식 없이 만드는 생성자(WP-2928) — 태그는 보내되 showAs 를 모르는 서버 내부 호출자(테스트 등)용. showAs=null 이라 수정 때 표시 형식을
+   * 건드리지 않는다.
+   */
+  public CalendarEventRequest(
+      String title,
+      String description,
+      OffsetDateTime startsAt,
+      OffsetDateTime endsAt,
+      boolean allDay,
+      String location,
+      String color,
+      Integer reminderMinutes,
+      String recurrenceRule,
+      List<Long> attendeeUserIds,
+      Long calendarId,
+      List<Long> tagIds) {
+    this(
+        title,
+        description,
+        startsAt,
+        endsAt,
+        allDay,
+        location,
+        color,
+        reminderMinutes,
+        recurrenceRule,
+        attendeeUserIds,
+        calendarId,
+        tagIds,
+        null);
+  }
+
+  /** 표시 형식만 바꾼 사본(WP-2928) — 서비스가 반복 일정을 갈라 새 행을 만들 때, 요청에 값이 없으면 원본(마스터)의 표시 형식을 이어 받게 하려고 쓴다. */
+  public CalendarEventRequest withShowAs(String newShowAs) {
+    return new CalendarEventRequest(
+        title,
+        description,
+        startsAt,
+        endsAt,
+        allDay,
+        location,
+        color,
+        reminderMinutes,
+        recurrenceRule,
+        attendeeUserIds,
+        calendarId,
+        tagIds,
+        newShowAs);
+  }
+
+  /**
+   * 표시 형식이 없을 때만 {@code fallback} 으로 채운 값(WP-2928) — 요청에 값이 있으면 this 를 그대로 돌려준다. 새 행을 만드는 쪽(반복 회차
+   * 분리·시리즈 분할·로컬→Outlook 전환)이 「안 보낸 요청은 원본의 표시 형식을 이어 받는다」는 규칙을 같은 모양으로 쓰게 한다.
+   */
+  public CalendarEventRequest withShowAsIfAbsent(String fallback) {
+    return showAs != null ? this : withShowAs(fallback);
   }
 
   /** 태그만 뺀 사본(WP-2155) — tagIds=null 이라 태그를 건드리지 않는다. 로컬→Outlook 전환에서 태그를 Graph 연결 뒤 따로 쓰려고 쓴다. */
@@ -91,7 +156,8 @@ public record CalendarEventRequest(
         recurrenceRule,
         attendeeUserIds,
         calendarId,
-        null);
+        null,
+        showAs);
   }
 
   /** 종료가 시작보다 뒤인지 교차 검증 — 위반 시 400. */

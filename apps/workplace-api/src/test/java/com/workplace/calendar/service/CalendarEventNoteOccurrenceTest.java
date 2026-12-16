@@ -206,6 +206,7 @@ class CalendarEventNoteOccurrenceTest extends CalendarNoteTestBase {
                             null,
                             null,
                             null,
+                            null,
                             null))
                     .id());
     assertThat(again).isEqualTo(ext);

@@ -318,3 +318,25 @@ describe('일정 링크 복사(WP-1234)', () => {
     await waitFor(async () => expect(await navigator.clipboard.readText()).toBe(`${window.location.origin}/calendar?eventId=43`))
   })
 })
+
+// WP-2928 — 읽기 전용 상세 보기의 「표시 형식」 줄: busy(기본)가 아닐 때만 보인다.
+describe('읽기 전용 상세 — 표시 형식 (WP-2928)', () => {
+  async function openDetail(showAs: 'busy' | 'tentative') {
+    const ev = calendarEvent({ id: 42, title: 'M365 회의', calendarId: 10, calendarName: 'M365 캘린더', showAs })
+    const { user } = renderCalendarPage('/calendar', calendarHandlers({ calendars: [LOCAL, M365_READONLY], events: [ev] }))
+    await user.click(await screen.findByTestId('calendar-event-42'))
+    return screen.findByTestId('event-detail-view')
+  }
+
+  test('tentative 이면 「표시 형식」·「미정」 줄이 보인다', async () => {
+    const view = await openDetail('tentative')
+    const row = within(view).getByTestId('event-detail-show-as')
+    expect(row).toHaveTextContent('표시 형식')
+    expect(row).toHaveTextContent('미정')
+  })
+
+  test('busy 이면 줄이 없다', async () => {
+    const view = await openDetail('busy')
+    expect(within(view).queryByTestId('event-detail-show-as')).not.toBeInTheDocument()
+  })
+})

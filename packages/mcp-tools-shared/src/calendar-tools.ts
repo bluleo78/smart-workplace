@@ -10,6 +10,7 @@ import { findMemberByUsername } from './member-tools.js';
 import { errText } from './parse.js';
 import { nullAsOmitted } from './tool-definitions.js';
 import type { CurrentUserClient } from './resolve.js';
+import { showAsSchema } from './show-as.js';
 import type { CalendarEventBody, CalendarToolClient, MemberRow, MemberToolClient } from './tool-client.js';
 
 /**
@@ -189,6 +190,10 @@ interface EventDetail {
   attendees?: { userId: number | null; username?: string | null; name?: string | null; invitedByUserId?: number | null }[] | null;
 }
 
+// WP-2928: 일정 표시 형식 — 값 목록·타입·스키마는 show-as.ts 한 곳에 있고, 기존 import 경로가 깨지지 않게 여기서 다시 내보낸다.
+// 도구 설명에는 값의 뜻을 영어로 적는다(파일의 다른 설명과 같다). 뜻풀이는 create·update 가 같이 쓴다.
+export { SHOW_AS_VALUES, showAsSchema, type ShowAs } from './show-as.js';
+
 export const listEventsInput = z.object({ from: z.string().min(1), to: z.string().min(1) });
 // occurrenceDate(WP-1704): 반복 일정 회차의 노트를 보려면 필요하다 — 서버는 회차 없이 마스터를 주면 note 를 싣지 않는다.
 // get_event·unlink_event_note 가 같이 쓰고 link_event_note 가 pageId 를 더한다.
@@ -216,6 +221,7 @@ export const createEventInput = z.object({
   reminderMinutes: z.number().int().min(0).max(40320).optional(), // 상한 4주 — 서버와 같은 한도(WP-799)
   recurrenceRule: z.string().max(500).optional(),
   attendees: z.array(z.string().min(1)).optional(), // 초대할 구성원 username(주최자 본인은 넣지 않는다)
+  showAs: showAsSchema.optional(), // WP-2928: 표시 형식 — 생략하면 서버 기본 busy
   notify: z.boolean().default(true), // 노출 기준 N — 초대 알림을 보낼지
 });
 
@@ -236,6 +242,7 @@ export const updateEventInput = z.object({
   color: nullableToClear(z.string().max(32)),
   reminderMinutes: nullableToClear(z.number().int().min(0).max(40320)), // 상한 4주(WP-799)
   recurrenceRule: nullableToClear(z.string().max(500)),
+  showAs: nullAsOmitted(showAsSchema), // WP-2928: 생략(또는 null)은 현재 값 유지 — 비울 수 없는 값이라 nullableToClear 를 쓰지 않는다
   addAttendees: nullAsOmitted(z.array(z.string().min(1))), // 초대할 구성원 username
   removeAttendees: nullAsOmitted(z.array(z.string().min(1))), // 뺄 참석자 username
   notify: z.boolean().default(true), // 새 참석자에게 초대 알림을 보낼지
@@ -318,6 +325,7 @@ export function buildCalendarTools(client: CalendarToolsClient): SharedTool[] {
       hints: { destructive: false, idempotent: false },
       description:
         'Creates an event in my default new-event calendar (Works, or Outlook if I set it: written to M365); each call creates a new one. startsAt/endsAt: ISO-8601 with offset (none = +09:00). ' +
+        'showAs: how the slot shows me, default busy. ' +
         'attendees: member usernames from search_members (not me, no emails); notify:false skips Works notifications (Outlook still emails). recurrenceRule (always Works calendar): ' +
         'RFC 5545 RRULE. Returns {event, conflicts?}; conflicts = my events in that slot (not blocking).',
       inputSchema: createEventInput,
@@ -354,7 +362,8 @@ export function buildCalendarTools(client: CalendarToolsClient): SharedTool[] {
       hints: { destructive: true, idempotent: false, openWorld: true },
       description:
         'Updates an event I organize and/or its attendees; only given fields change; null clears (recurrenceRule:null ends ' +
-        'recurrence). Recurring: scope ALL; THIS/THIS_AND_FOLLOWING need occurrenceDate (from list_events) plus that ' +
+        'recurrence). showAs: omit to keep. ' +
+        'Recurring: scope ALL; THIS/THIS_AND_FOLLOWING need occurrenceDate (from list_events) plus that ' +
         "occurrence's startsAt/endsAt for field changes. addAttendees/removeAttendees: member usernames (not the organizer, no emails), " +
         'whole series; notify:false skips in-app invitations (external calendars may still email). M365-synced events change there too. Steps ' +
         'save separately ({ok, results}); attendee steps skip if fields fail.',
@@ -365,10 +374,10 @@ export function buildCalendarTools(client: CalendarToolsClient): SharedTool[] {
         const add = p.addAttendees ?? [];
         const remove = p.removeAttendees ?? [];
         const fieldKeys = [
-          'title', 'description', 'startsAt', 'endsAt', 'allDay', 'location', 'color', 'reminderMinutes', 'recurrenceRule',
+          'title', 'description', 'startsAt', 'endsAt', 'allDay', 'location', 'color', 'reminderMinutes', 'recurrenceRule', 'showAs',
         ] as const;
-        // title·startsAt·endsAt·allDay 는 비울 수 없어 null 을 생략으로 본다. 나머지는 null 도 변경(비움)이다.
-        const keepOnNull = new Set<string>(['title', 'startsAt', 'endsAt', 'allDay']);
+        // title·startsAt·endsAt·allDay·showAs 는 비울 수 없어 null 을 생략으로 본다(showAs 는 WP-2928). 나머지는 null 도 변경(비움)이다.
+        const keepOnNull = new Set<string>(['title', 'startsAt', 'endsAt', 'allDay', 'showAs']);
         const changesFields = fieldKeys.some((k) => (keepOnNull.has(k) ? p[k] != null : p[k] !== undefined));
         if (!changesFields && add.length === 0 && remove.length === 0) {
           throw new Error('바꿀 내용이 없습니다. 일정 필드나 addAttendees·removeAttendees 중 하나 이상을 주세요.');
@@ -418,7 +427,8 @@ export function buildCalendarTools(client: CalendarToolsClient): SharedTool[] {
         };
         if (changesFields) {
           // 서버 수정은 전체 교체라 생략한 필드를 현재 값으로 채워 보낸다(참석자는 싣지 않는다 — 서버가 거절한다).
-          const pick = <K extends (typeof fieldKeys)[number]>(k: K) => (p[k] !== undefined ? p[k] : cur[k]);
+          // showAs 는 현재 값으로 채우지 않으므로(WP-2928) pick 대상에서 뺀다 — EventDetail 에도 싣지 않는다.
+          const pick = <K extends Exclude<(typeof fieldKeys)[number], 'showAs'>>(k: K) => (p[k] !== undefined ? p[k] : cur[k]);
           const body: CalendarEventBody = {
             title: p.title ?? cur.title,
             description: pick('description'),
@@ -429,6 +439,9 @@ export function buildCalendarTools(client: CalendarToolsClient): SharedTool[] {
             color: pick('color'),
             reminderMinutes: pick('reminderMinutes'),
             recurrenceRule: pick('recurrenceRule'),
+            // WP-2928: 표시 형식은 호출자가 줬을 때만 싣는다. 생략하면 서버가 저장된 값을 그대로 둔다 — cur 는 회차 날짜 없이 읽은
+            // 마스터 값이라 거기서 채우면 THIS 수정이 회차 자신의 값을 덮고, 외부(Outlook)에서 온 NULL(알 수 없음)에 busy 가 박힌다.
+            ...(p.showAs != null ? { showAs: p.showAs } : {}),
           };
           const occurrenceDate = occurrenceOf(p.occurrenceDate);
           await run('fields', () => client.updateEvent(eventId, body, { scope, occurrenceDate }));

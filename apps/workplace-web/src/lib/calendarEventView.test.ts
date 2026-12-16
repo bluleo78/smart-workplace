@@ -9,6 +9,8 @@ import {
   recurrenceLabel,
   reminderLabel,
   rsvpSummary,
+  SHOW_AS_OPTIONS,
+  showAsLabel,
   sortAttendeesForView,
   splitMeetingBoilerplate,
   splitTextLinks,
@@ -329,5 +331,20 @@ describe('isDeclinedByMe (WP-2149)', () => {
 
   it.each(['ACCEPTED', 'TENTATIVE', null, undefined] as const)('%s 는 false', (s) => {
     expect(isDeclinedByMe({ myRsvpStatus: s })).toBe(false)
+  })
+})
+
+describe('showAsLabel · SHOW_AS_OPTIONS — 표시 형식(WP-2928)', () => {
+  it('기본값 busy·없음은 null, 그 외는 이름', () => {
+    expect(showAsLabel('tentative')).toBe('미정')
+    expect(showAsLabel('oof')).toBe('부재 중')
+    expect(showAsLabel('busy')).toBeNull()
+    expect(showAsLabel(undefined)).toBeNull()
+    expect(showAsLabel(null)).toBeNull()
+  })
+
+  it('선택지 이름·순서가 고정이다', () => {
+    expect(SHOW_AS_OPTIONS.map((o) => o.label)).toEqual(['약속 없음', '다른 곳에서 작업 중', '미정', '다른 용무 중', '부재 중'])
+    expect(SHOW_AS_OPTIONS.map((o) => o.value)).toEqual(['free', 'workingElsewhere', 'tentative', 'busy', 'oof'])
   })
 })

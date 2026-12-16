@@ -20,6 +20,7 @@ import {
   type FileBytes,
   type HttpRequestConfig,
   type SharedToolClient,
+  type ShowAs,
   viewUrl,
 } from '@smart-workplace/mcp-tools-shared';
 
@@ -197,6 +198,7 @@ export interface WorkplaceApiClient {
       location?: string;
       reminderMinutes?: number;
       recurrenceRule?: string;
+      showAs?: ShowAs; // WP-2928: 표시 형식(생략=busy)
       conflicts?: { id: number; title: string; startsAt: string; endsAt: string }[];
       attendeeUserIds?: number[]; // #852: 초대 참석자(username 을 해석한 user id)
       proposedByUserId: number;

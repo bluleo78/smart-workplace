@@ -713,6 +713,16 @@ exports[`buildSharedTools > 도구별 입력 JSON 스키마 스냅샷 1`] = `
           "minimum": 0,
           "type": "integer",
         },
+        "showAs": {
+          "enum": [
+            "free",
+            "workingElsewhere",
+            "tentative",
+            "busy",
+            "oof",
+          ],
+          "type": "string",
+        },
         "startsAt": {
           "minLength": 1,
           "type": "string",
@@ -4182,6 +4192,23 @@ exports[`buildSharedTools > 도구별 입력 JSON 스키마 스냅샷 1`] = `
             "ALL",
           ],
           "type": "string",
+        },
+        "showAs": {
+          "anyOf": [
+            {
+              "enum": [
+                "free",
+                "workingElsewhere",
+                "tentative",
+                "busy",
+                "oof",
+              ],
+              "type": "string",
+            },
+            {
+              "type": "null",
+            },
+          ],
         },
         "startsAt": {
           "anyOf": [

@@ -803,6 +803,28 @@ describe('createWorkplaceApiClient (Internal + X-On-Behalf-Of)', () => {
       expect(scope.isDone()).toBe(true);
     });
 
+    it('showAs 포함 시 body 에 함께 전달 (WP-2928)', async () => {
+      const scope = nock(BASE)
+        .matchHeader('x-on-behalf-of', String(AGENT_ID))
+        .post(`${PREFIX}/messaging/channels/9/proposals`, {
+          actionType: 'calendar.create_event',
+          title: '재택',
+          startsAt: '2026-07-01T10:00:00Z',
+          endsAt: '2026-07-01T11:00:00Z',
+          showAs: 'workingElsewhere',
+          proposedByUserId: 5,
+        })
+        .reply(201, {});
+      await newClient().proposeCreateEvent(AGENT_ID, 9, {
+        title: '재택',
+        startsAt: '2026-07-01T10:00:00Z',
+        endsAt: '2026-07-01T11:00:00Z',
+        showAs: 'workingElsewhere',
+        proposedByUserId: 5,
+      });
+      expect(scope.isDone()).toBe(true);
+    });
+
     it('선택 필드(allDay/location/parentMessageId) 포함 시 body 에 함께 전달', async () => {
       const scope = nock(BASE)
         .matchHeader('x-on-behalf-of', String(AGENT_ID))

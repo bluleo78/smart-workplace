@@ -1,5 +1,6 @@
 package com.workplace.messaging.dto;
 
+import com.workplace.calendar.dto.ShowAs;
 import com.workplace.global.time.SupportedDateTime;
 import com.workplace.issue.dto.IssuePriorities;
 import com.workplace.issue.dto.IssueTextLimits;
@@ -17,9 +18,9 @@ import java.util.List;
  * proposedByUserId = 위임자(트리거 actor) — 승인 권한자. parentMessageId = 스레드 미러(인라인이면 null).
  *
  * <p>이슈 전용: body·priority·projectKey. 일정 전용:
- * startsAt·endsAt·allDay·location·reminderMinutes·recurrenceRule·conflicts·attendeeUserIds. title 은
- * 두 actionType 공용(필수). attendeeUserIds 는 ai-agent 가 username 을 해석한 초대 참석자 id(#852) — 서버가 테넌트 구성원인지
- * 다시 검증한다.
+ * startsAt·endsAt·allDay·location·reminderMinutes·recurrenceRule·conflicts·attendeeUserIds·showAs.
+ * title 은 두 actionType 공용(필수). attendeeUserIds 는 ai-agent 가 username 을 해석한 초대 참석자 id(#852) — 서버가
+ * 테넌트 구성원인지 다시 검증한다.
  */
 public record CreateProposalRequest(
     // WP-726: 처리할 수 있는 두 종류만 — 임의 값(DELETE_ALL 등)이 이슈 생성 제안으로 저장·승인됐다.
@@ -44,4 +45,43 @@ public record CreateProposalRequest(
     @Min(0) @Max(value = 40320, message = "리마인더는 일정 4주 전까지만 설정할 수 있습니다") Integer reminderMinutes,
     @Size(max = 500) String recurrenceRule,
     List<EventConflictDto> conflicts,
-    List<Long> attendeeUserIds) {}
+    List<Long> attendeeUserIds,
+    // WP-2928: 표시 형식 — 승인하면 이 값으로 일정이 만들어진다. 없으면 기본(busy).
+    @Pattern(regexp = ShowAs.PATTERN, message = ShowAs.MESSAGE) String showAs) {
+
+  /** 표시 형식 없이 만드는 생성자(WP-2928) — showAs 를 모르는 기존 호출자(테스트 등)용. showAs=null 이라 승인 시 기본(busy)이다. */
+  public CreateProposalRequest(
+      String actionType,
+      String title,
+      String body,
+      String priority,
+      String projectKey,
+      Long proposedByUserId,
+      Long parentMessageId,
+      OffsetDateTime startsAt,
+      OffsetDateTime endsAt,
+      Boolean allDay,
+      String location,
+      Integer reminderMinutes,
+      String recurrenceRule,
+      List<EventConflictDto> conflicts,
+      List<Long> attendeeUserIds) {
+    this(
+        actionType,
+        title,
+        body,
+        priority,
+        projectKey,
+        proposedByUserId,
+        parentMessageId,
+        startsAt,
+        endsAt,
+        allDay,
+        location,
+        reminderMinutes,
+        recurrenceRule,
+        conflicts,
+        attendeeUserIds,
+        null);
+  }
+}

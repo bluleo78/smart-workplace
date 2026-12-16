@@ -187,6 +187,11 @@ describe('moveRequestBody — 수정 바디', () => {
     expect(body).not.toHaveProperty('tagIds')
     expect(body).not.toHaveProperty('attendeeUserIds')
   })
+
+  it('표시 형식 showAs 는 싣지 않는다 — 옮기기만으로 Outlook 에서 바꾼 값을 옛 동기화 값으로 되쓰지 않게(WP-2928)', () => {
+    const body = moveRequestBody(calendarEvent({ showAs: 'free' }), { startsAt: 'S', endsAt: 'E' })
+    expect(body).not.toHaveProperty('showAs')
+  })
 })
 
 describe('resizeTimedInGrid — 일정 테두리 늘이기(WP-1518)', () => {

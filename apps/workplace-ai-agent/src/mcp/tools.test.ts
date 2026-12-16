@@ -1623,6 +1623,16 @@ describe('messaging 위임 — propose_create_event', () => {
     );
   });
 
+  it('showAs 를 카드 본문(client.proposeCreateEvent)에 싣고, 다섯 값 밖이면 거절한다 (WP-2928)', async () => {
+    const c = client();
+    const t = find(buildTools(c, 42, 'messaging', undefined, { actorId: 7, channelId: 9 }), 'propose_create_event');
+    await t.handler({ ...args, showAs: 'workingElsewhere' });
+    expect(c.proposeCreateEvent).toHaveBeenCalledWith(42, 9, expect.objectContaining({ showAs: 'workingElsewhere' }));
+    // 한 번 올리면 같은 실행에서는 다시 올리지 않으므로(guard) 거절 확인은 새 도구로 한다.
+    const fresh = find(buildTools(client(), 42, 'messaging', undefined, { actorId: 7, channelId: 9 }), 'propose_create_event');
+    await expect(fresh.handler({ ...args, showAs: 'away' })).rejects.toThrow();
+  });
+
   it('#852: attendees(username) 를 attendeeUserIds 로 해석해 넘기고, 확정 못 하면 카드를 만들지 않는다', async () => {
     const c = client();
     c.sc.searchMembers.mockImplementation(async ({ search }: { search?: string }) =>
@@ -1702,6 +1712,14 @@ describe('propose_create_event (assistant)', () => {
       expect(w.summary).toBe(base.summary);
       expect(w.params).toMatchObject({ title: '팀 미팅', endsAt: '2026-06-26T02:00:00Z' });
       expect(w.params).not.toHaveProperty('summary');
+    });
+  });
+
+  it('showAs 를 사이드카 제안 params 에 싣는다 (WP-2928)', async () => {
+    await withSidecar(async (sidecar) => {
+      await find(buildTools(client(), 7, 'assistant'), 'propose_create_event').handler({ ...base, showAs: 'free' });
+      const [w] = readLines(sidecar);
+      expect(w.params.showAs).toBe('free');
     });
   });
 
@@ -1818,6 +1836,19 @@ describe('propose_update_event / propose_delete_event — eventId → params.id 
       const [w] = readLines(sidecar);
       expect(w.params).not.toHaveProperty('attendees');
       expect(w.params.scope).toBe('ALL'); // 기본값
+    });
+  });
+
+  it('propose_update_event 는 showAs 를 params 에 싣고, 생략하면 싣지 않는다 (WP-2928)', async () => {
+    await withSidecar(async (sidecar) => {
+      const t = find(buildTools(client(), 7, 'assistant'), 'propose_update_event');
+      const common = { eventId: 42, title: '팀 회의', startsAt: '2026-07-01T10:00:00+09:00', endsAt: '2026-07-01T11:00:00+09:00', summary: '#42 표시 형식' };
+      await t.handler({ ...common, showAs: 'oof' });
+      await t.handler(common);
+      const [w1, w2] = readLines(sidecar);
+      expect(w1.params.showAs).toBe('oof');
+      expect(w2.params).not.toHaveProperty('showAs');
+      await expect(t.handler({ ...common, showAs: 'away' })).rejects.toThrow();
     });
   });
 

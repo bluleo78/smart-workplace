@@ -106,8 +106,9 @@ public class ExternalCalendarRepository {
                 DSL.excluded(CALENDAR_EVENT.ONLINE_MEETING_URL)),
             CALENDAR_EVENT.SERIES_MASTER_ID.isDistinctFrom(
                 DSL.excluded(CALENDAR_EVENT.SERIES_MASTER_ID)),
-            CALENDAR_EVENT.EXTERNAL_TYPE.isDistinctFrom(
-                DSL.excluded(CALENDAR_EVENT.EXTERNAL_TYPE)));
+            CALENDAR_EVENT.EXTERNAL_TYPE.isDistinctFrom(DSL.excluded(CALENDAR_EVENT.EXTERNAL_TYPE)),
+            // 표시 형식만 바뀌어도 갱신 대상(WP-2928)
+            CALENDAR_EVENT.SHOW_AS.isDistinctFrom(DSL.excluded(CALENDAR_EVENT.SHOW_AS)));
     Optional<Long> written =
         dsl.insertInto(CALENDAR_EVENT)
             .set(CALENDAR_EVENT.OWNER_ID, ownerId)
@@ -123,6 +124,7 @@ public class ExternalCalendarRepository {
             .set(CALENDAR_EVENT.ONLINE_MEETING_URL, row.onlineMeetingUrl())
             .set(CALENDAR_EVENT.SERIES_MASTER_ID, row.seriesMasterId())
             .set(CALENDAR_EVENT.EXTERNAL_TYPE, row.externalType())
+            .set(CALENDAR_EVENT.SHOW_AS, row.showAs())
             // 부분 유니크 인덱스(WHERE external_id IS NOT NULL) 기준 충돌
             .onConflict(CALENDAR_EVENT.CALENDAR_ID, CALENDAR_EVENT.EXTERNAL_ID)
             .where(CALENDAR_EVENT.EXTERNAL_ID.isNotNull())
@@ -137,6 +139,7 @@ public class ExternalCalendarRepository {
             .set(CALENDAR_EVENT.ONLINE_MEETING_URL, row.onlineMeetingUrl())
             .set(CALENDAR_EVENT.SERIES_MASTER_ID, row.seriesMasterId())
             .set(CALENDAR_EVENT.EXTERNAL_TYPE, row.externalType())
+            .set(CALENDAR_EVENT.SHOW_AS, row.showAs())
             .set(CALENDAR_EVENT.UPDATED_AT, OffsetDateTime.now())
             // 값이 모두 같으면 갱신하지 않는다 — 행이 돌아오지 않는 것으로 「변화 없음」을 안다.
             .where(differs)
@@ -278,6 +281,9 @@ public class ExternalCalendarRepository {
    * <p>seriesMasterId·externalType: 반복 회의 회차·예외 회차의 Graph 시리즈 마스터 id 와 Graph 일정 종류(WP-716 —
    * singleInstance | occurrence | exception). 단일 일정의 마스터 id 는 null. 앱에서 시리즈 마스터에 범주를 써 넣은 뒤 Outlook
    * 에서 바뀌어 보이는 같은 시리즈의 occurrence 행만 태그를 함께 바꾸는 데 쓴다.
+   *
+   * <p>showAs: 표시 형식(WP-2928) — Graph showAs 를 {@code ShowAs.normalize} 로 거친 값. 알 수 없거나 없으면 null(읽을
+   * 때 busy). 동기화가 덮어쓰는 필드라 Outlook 에서 바꾼 값이 앱에도 반영된다.
    */
   public record ExternalEventRow(
       String title,
@@ -289,5 +295,6 @@ public class ExternalCalendarRepository {
       String iCalUid,
       String onlineMeetingUrl,
       String seriesMasterId,
-      String externalType) {}
+      String externalType,
+      String showAs) {}
 }

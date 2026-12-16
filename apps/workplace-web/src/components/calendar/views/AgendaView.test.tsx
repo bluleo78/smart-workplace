@@ -98,3 +98,30 @@ describe('AgendaView 빈 상태 (WP-2466)', () => {
     expect(screen.queryByTestId('calendar-agenda-empty')).toBeNull()
   })
 })
+
+// WP-2928 — 표시 형식: busy(기본)가 아닌 일정만 시간 옆에 이름을 보인다.
+describe('AgendaView 표시 형식 (WP-2928)', () => {
+  const at = { startsAt: '2026-11-21T01:00:00Z', endsAt: '2026-11-21T02:00:00Z' }
+
+  function setup() {
+    renderWithProviders(
+      <AgendaView
+        events={[
+          calendarEvent({ id: 1, title: '가제 회의', showAs: 'tentative', ...at }),
+          calendarEvent({ id: 2, title: '보통 회의', showAs: 'busy', ...at }),
+        ]}
+        issueDues={[]}
+        anchor={new Date(2026, 10, 21)}
+        onCreateAt={vi.fn()}
+        onSelectEvent={vi.fn()}
+        onSelectIssue={vi.fn()}
+      />,
+    )
+  }
+
+  it('tentative 일정 행에는 「미정」이 보이고 busy 행에는 없다', () => {
+    setup()
+    expect(within(screen.getByTestId('calendar-event-1')).getByTestId('agenda-show-as')).toHaveTextContent('미정')
+    expect(within(screen.getByTestId('calendar-event-2')).queryByTestId('agenda-show-as')).toBeNull()
+  })
+})

@@ -101,6 +101,8 @@ public class GraphCalendarClient {
    *     마스터에 써 넣는다
    * @param type Graph 일정 종류(WP-716) — singleInstance | occurrence | exception | seriesMaster. 태그를 써
    *     넣은 뒤 Outlook 이 실제로 바꿔 보일 로컬 행(같은 시리즈의 occurrence)을 고르는 데 쓴다. 응답에 없으면 null
+   * @param showAs Graph 표시 형식(WP-2928) — free | workingElsewhere | tentative | busy | oof |
+   *     unknown. 응답에 없거나 알 수 없는 값이면 동기화 단계에서 null(=busy)로 거른다
    */
   public record GraphEvent(
       String id,
@@ -118,7 +120,8 @@ public class GraphCalendarClient {
       GraphOnlineMeeting onlineMeeting,
       List<String> categories,
       String seriesMasterId,
-      String type) {}
+      String type,
+      String showAs) {}
 
   /** Graph onlineMeetingInfo 구조 — 참가 주소만 사용(WP-710). */
   public record GraphOnlineMeeting(String joinUrl) {}
@@ -152,6 +155,9 @@ public class GraphCalendarClient {
    * Graph 는 {@code "body": null} 을 받으면 400 ErrorInvalidRequest("The body of the item is invalid") 로
    * 거부한다. null 필드는 직렬화에서 생략해 키 자체를 빼야 한다(라이브 스모크에서 적발). {@code attendees} 도 null 이면 생략 — 참석자 없는 일정
    * 생성 시 Graph 오류 방지.
+   *
+   * <p>{@code showAs}(WP-2928): null 이면 키가 빠져 PATCH 가 Outlook 의 현재 표시 형식을 건드리지 않는다(앱이 값을 모르는 수정에서
+   * 덮어쓰지 않게).
    */
   @JsonInclude(JsonInclude.Include.NON_NULL)
   public record GraphEventWrite(
@@ -161,7 +167,8 @@ public class GraphCalendarClient {
       GraphDateTime end,
       boolean isAllDay,
       GraphLocation location,
-      List<GraphAttendeeWrite> attendees) {}
+      List<GraphAttendeeWrite> attendees,
+      String showAs) {}
 
   /** Graph 일정 쓰기 attendee — emailAddress + type("required"|"optional"). */
   public record GraphAttendeeWrite(GraphEmail emailAddress, String type) {}
@@ -242,7 +249,7 @@ public class GraphCalendarClient {
             + start
             + "&endDateTime="
             + end
-            + "&$select=id,subject,bodyPreview,body,start,end,isAllDay,location,organizer,attendees,isCancelled,iCalUId,onlineMeeting,categories,seriesMasterId,type"
+            + "&$select=id,subject,bodyPreview,body,start,end,isAllDay,location,organizer,attendees,isCancelled,iCalUId,onlineMeeting,categories,seriesMasterId,type,showAs"
             + "&$top=50";
     while (url != null) {
       GraphEventPage page = api.get(accessToken, url, GraphEventPage.class, BODY_AS_TEXT);

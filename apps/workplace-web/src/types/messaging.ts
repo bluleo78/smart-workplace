@@ -1,5 +1,6 @@
 // messaging 백엔드 DTO 와 1:1 매칭. 시간 필드는 ISO 8601 string, nullable 은 `... | null`.
 
+import type { ShowAs } from './calendar'
 import type { DriveLink } from './drive'
 
 export type UserKind = 'HUMAN' | 'AGENT';
@@ -114,6 +115,7 @@ export interface MessageProposal {
   allDay: boolean | null; // 하루종일 여부
   conflicts: { id: number; title: string; startsAt: string; endsAt: string }[] | null; // 서버 계산 충돌 일정 목록
   attendees: { userId: number; name: string }[] | null; // #852: 초대 참석자(주최자 제외). 승인 시 그대로 초대된다
+  showAs?: ShowAs | null; // 표시 형식(WP-2928). 없거나 busy 면 카드에 보이지 않는다
 }
 
 export interface MessageResponse {

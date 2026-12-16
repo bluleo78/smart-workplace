@@ -38,6 +38,8 @@ export function calendarEvent(over: Partial<CalendarEvent> = {}): CalendarEvent 
     effectiveColor: 'blue',
     reminderMinutes: null,
     recurrenceRule: null,
+    // 표시 형식(WP-2928) — 서버가 늘 주는 값, 기본 busy
+    showAs: 'busy',
     createdAt: '2026-06-10T01:00:00Z',
     updatedAt: '2026-06-10T01:00:00Z',
     ...over,

@@ -531,7 +531,9 @@ public class CalendarEventService {
         toGraphDateTime(req.endsAt(), req.allDay()),
         req.allDay(),
         location,
-        attendees);
+        attendees,
+        // 표시 형식(WP-2928) — 요청에 없으면 null 이라 직렬화에서 빠져 Outlook 값을 유지한다
+        req.showAs());
   }
 
   /**
@@ -1069,7 +1071,8 @@ public class CalendarEventService {
         m.tags(), // tags — 마스터 것을 따른다(applyTags 가 마스터 키로 다시 채움)
         m.tagsEditable(),
         m.outlookTagScope(),
-        null); // note — list/get 가 노트 카드를 따로 채운다(WP-1701)
+        null, // note — list/get 가 노트 카드를 따로 채운다(WP-1701)
+        m.showAs()); // showAs — 마스터 것을 따른다(WP-2928)
   }
 
   /**
@@ -1207,9 +1210,13 @@ public class CalendarEventService {
       throw new ExternalCalendarWriteInTransactionException();
     }
     CalendarTransport transport = transportFor(conv.account().provider());
+    // WP-2928: 요청이 표시 형식을 안 보냈으면(AI/MCP·일반 수정) 로컬 일정의 현재 값을 Outlook 에 만든다 — 안 그러면 Graph 가
+    // 기본 busy 로 만들고 다음 동기화가 로컬 값을 그 busy 로 덮는다. 현재 값은 사전검증(tx 안)에서 읽어 conv 에 실어 둔 것이라
+    // 여기서 tx 를 다시 열지 않는다.
+    CalendarEventRequest graphReq = req.withShowAsIfAbsent(conv.showAs());
     String externalId =
         transport.createEvent(
-            callerId, conv.account(), conv.externalCalendarId(), toGraphWrite(req, null));
+            callerId, conv.account(), conv.externalCalendarId(), toGraphWrite(graphReq, null));
     CalendarEventResponse converted;
     try {
       converted =
@@ -1389,23 +1396,29 @@ public class CalendarEventService {
 
   /**
    * 로컬→외부 전환 대상(WP-2155) — 옮겨 갈 외부 쓰기 캘린더와 그 계정·Graph 캘린더 id, 그리고 tx 안에서 정해 둔 내 사서함 여부와 전환 뒤
-   * Outlook 범주로 써 넣을 태그. 앞의 셋은 resolveConversionTarget 이, 뒤의 둘은 convertingCtx 가 채운다.
+   * Outlook 범주로 써 넣을 태그, 그리고 로컬 일정의 현재 표시 형식(WP-2928). 앞의 셋은 resolveConversionTarget 이, 뒤의 셋은
+   * convertingCtx 가 채운다.
    */
   private record ExternalConversion(
       long calendarId,
       EmailAccountResponse account,
       String externalCalendarId,
       boolean ownMailbox,
-      List<Long> tagIds) {
+      List<Long> tagIds,
+      String showAs) {
 
-    /** 대상만 정한 상태 — 태그 판정 전. */
+    /** 대상만 정한 상태 — 태그·표시 형식 판정 전. */
     ExternalConversion(long calendarId, EmailAccountResponse account, String externalCalendarId) {
-      this(calendarId, account, externalCalendarId, false, List.of());
+      this(calendarId, account, externalCalendarId, false, List.of(), null);
     }
 
-    /** 내 사서함 여부·써 넣을 태그를 실은 사본(WP-2155). */
-    ExternalConversion withTags(boolean ownMailbox, List<Long> tagIds) {
-      return new ExternalConversion(calendarId, account, externalCalendarId, ownMailbox, tagIds);
+    /**
+     * 내 사서함 여부·써 넣을 태그·로컬 일정의 현재 표시 형식을 실은 사본(WP-2155·WP-2928). showAs 는 요청이 값을 안 보냈을 때 Outlook 에
+     * 만들 값이다.
+     */
+    ExternalConversion withCurrent(boolean ownMailbox, List<Long> tagIds, String showAs) {
+      return new ExternalConversion(
+          calendarId, account, externalCalendarId, ownMailbox, tagIds, showAs);
     }
   }
 
@@ -1452,7 +1465,9 @@ public class CalendarEventService {
             .orElseGet(
                 () -> {
                   isNew[0] = true;
-                  return repo.insert(callerId, calId, overrideReq);
+                  // 표시 형식(WP-2928) — 요청에 없으면 마스터의 것을 이어 받는다(제목만 고친 회차가 busy 로 바뀌지 않게).
+                  return repo.insert(
+                      callerId, calId, overrideReq.withShowAsIfAbsent(master.showAs()));
                 });
     // override 는 항상 단일 일정(recurrenceRule=null) — 신규거나 시작시각이 바뀐 경우만 재계산.
     boolean scheduleChanged = isNew[0] || !Objects.equals(prevStartsAt[0], overrideReq.startsAt());
@@ -1513,7 +1528,8 @@ public class CalendarEventService {
     long calId =
         resolveCalendarId(
             callerId, req.calendarId() != null ? req.calendarId() : master.calendarId());
-    long newMasterId = repo.insert(callerId, calId, req);
+    // 표시 형식(WP-2928) — 요청에 없으면 잘려 나가는 마스터의 것을 새 시리즈가 이어 받는다.
+    long newMasterId = repo.insert(callerId, calId, req.withShowAsIfAbsent(master.showAs()));
     applyReminder(newMasterId, req.reminderMinutes(), req.startsAt(), req.recurrenceRule(), true);
     truncateExceptionsFrom(master.id(), occurrenceDate);
     // 기존 마스터의 참석자(ORGANIZER 포함)를 새 마스터에 복제. role/rsvp_status/invited_by 보존.
@@ -1579,7 +1595,8 @@ public class CalendarEventService {
         RecurrenceExpander.withCount(req.recurrenceRule(), remaining),
         req.attendeeUserIds(),
         req.calendarId(),
-        req.tagIds());
+        req.tagIds(),
+        req.showAs());
   }
 
   /**
@@ -2097,7 +2114,8 @@ public class CalendarEventService {
         e.tags(),
         e.tagsEditable(),
         e.outlookTagScope(),
-        e.note());
+        e.note(),
+        e.showAs());
   }
 
   /**
@@ -2407,7 +2425,8 @@ public class CalendarEventService {
       if (!move) return localCtx;
       throw new ExternalEventTagNotSupportedException();
     }
-    return ExternalWriteCtx.converting(cur.calendarId(), conv.withTags(ownMailbox, tagIds));
+    return ExternalWriteCtx.converting(
+        cur.calendarId(), conv.withCurrent(ownMailbox, tagIds, cur.showAs()));
   }
 
   /** RRULE 이 실제로 있는지 — null·공백은 「반복 아님」. */
@@ -2705,7 +2724,8 @@ public class CalendarEventService {
         null,
         null, // 오버라이드 일정은 단일이므로 참석자 인수 제거
         req.calendarId(), // calendarId 보존 — resolve 는 호출측에서 수행
-        req.tagIds());
+        req.tagIds(),
+        req.showAs());
   }
 
   /**
@@ -2828,7 +2848,8 @@ public class CalendarEventService {
         shift.recurrenceRule(),
         req.attendeeUserIds(),
         req.calendarId(),
-        req.tagIds());
+        req.tagIds(),
+        req.showAs());
   }
 
   /**

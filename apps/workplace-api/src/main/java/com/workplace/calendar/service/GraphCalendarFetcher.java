@@ -1,6 +1,7 @@
 package com.workplace.calendar.service;
 
 import com.workplace.calendar.CalendarPalette;
+import com.workplace.calendar.dto.ShowAs;
 import com.workplace.calendar.repository.CalendarTagRepository;
 import com.workplace.calendar.repository.EventAttendeeRepository;
 import com.workplace.calendar.repository.ExternalCalendarRepository;
@@ -554,7 +555,9 @@ public class GraphCalendarFetcher implements CalendarFetcher {
         evt.iCalUId(),
         mapJoinUrl(evt),
         Texts.blankToNull(evt.seriesMasterId()),
-        Texts.blankToNull(evt.type()));
+        Texts.blankToNull(evt.type()),
+        // 표시 형식(WP-2928) — Graph 값(unknown·없음 포함)을 앱 값으로 거른다. 거른 결과 null 은 busy 로 읽힌다.
+        ShowAs.normalize(evt.showAs()));
   }
 
   /**

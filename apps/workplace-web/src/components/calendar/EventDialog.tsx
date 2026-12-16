@@ -4,7 +4,7 @@
 // 제목 → 시간(종일·반복) → 장소 → 참석자 → 알림 → 캘린더(점을 눌러 색) → 태그 → 설명.
 import { zodResolver } from '@hookform/resolvers/zod'
 import { useQueryClient } from '@tanstack/react-query'
-import { AlignLeft, Bell, Calendar as CalendarIcon, Clock, MapPin, NotebookText, Repeat, Users } from 'lucide-react'
+import { AlignLeft, Bell, Calendar as CalendarIcon, CircleDot, Clock, MapPin, NotebookText, Repeat, Users } from 'lucide-react'
 import { type ComponentProps, useEffect, useRef, useState } from 'react'
 import { type Control, Controller, useForm, useWatch } from 'react-hook-form'
 import { toast } from 'sonner'
@@ -64,6 +64,8 @@ import {
   eventEditability,
   eventFormSchema,
   type EventFormValues as FormValues,
+  eventShowAsFormValue,
+  keepShowAsOnlyIfChanged,
   keepStoredAllDayInstants,
   normalizeAllDayRange,
   recurrenceToFormValues,
@@ -71,7 +73,7 @@ import {
   shouldShowRsvp,
   toEventRequest,
 } from '@/lib/calendarEventForm'
-import { attendeeDisplayName, attendeeKey, reminderLabel, sortAttendeesForView } from '@/lib/calendarEventView'
+import { attendeeDisplayName, attendeeKey, reminderLabel, SHOW_AS_OPTIONS, sortAttendeesForView } from '@/lib/calendarEventView'
 import { resolvePalette } from '@/lib/calendarPalette'
 import { changedTagIds, eventTagHint, newEventTagHint, TAG_HINT_SHARED_OUTLOOK } from '@/lib/calendarTag'
 import { INCOMPLETE_DATE_MESSAGE, isIncompleteDateInput } from '@/lib/dateInput'
@@ -87,7 +89,7 @@ import {
 } from '@/lib/meetingNote'
 import { isFormEditableRRule, parseRRule, recurrenceUnitLabel } from '@/lib/recurrence'
 import { cn } from '@/lib/utils'
-import type { CalendarEvent, CalendarEventRequest, CalendarTagRef } from '@/types/calendar'
+import { type CalendarEvent, type CalendarEventRequest, type CalendarTagRef,DEFAULT_SHOW_AS } from '@/types/calendar'
 import type { WikiSearchResult } from '@/types/wiki'
 
 // ────────────────────────────────────────────────────────────
@@ -331,6 +333,7 @@ export function EventDialog({
       location: '',
       description: '',
       reminderMinutes: 'none',
+      showAs: DEFAULT_SHOW_AS,
       recurrenceFreq: 'NONE',
       recurrenceInterval: 1,
       recurrenceEnd: 'none',
@@ -352,9 +355,9 @@ export function EventDialog({
   const locationHint = useFieldHint(!!formErrors.location)
   const descriptionHint = useFieldHint(!!formErrors.description)
   // 화면이 따라 그리는 칸만 구독한다 — form.watch 는 어느 칸이 바뀌어도(제목 한 글자마다) 다이얼로그 전체를 다시 그렸다(WP-801).
-  const [watchedCalendarId, color, recurrenceFreq, recurrenceEnd, reminderMinutes, allDay] = useWatch({
+  const [watchedCalendarId, color, recurrenceFreq, recurrenceEnd, reminderMinutes, showAs, allDay] = useWatch({
     control: form.control,
-    name: ['calendarId', 'color', 'recurrenceFreq', 'recurrenceEnd', 'reminderMinutes', 'allDay'],
+    name: ['calendarId', 'color', 'recurrenceFreq', 'recurrenceEnd', 'reminderMinutes', 'showAs', 'allDay'],
   })
   // 색 점의 「상속」 색 — 고른 캘린더의 색(목록 로드 전·내 목록에 없으면 일정의 실제 색)
   const selectedCalendar = calendars.find((c) => c.id === watchedCalendarId)
@@ -398,6 +401,8 @@ export function EventDialog({
         description: event.description ?? '',
         reminderMinutes: (event.reminderMinutes?.toString() ??
           'none') as FormValues['reminderMinutes'],
+        // 표시 형식(WP-2928) — 옛 응답이면 busy
+        showAs: eventShowAsFormValue(event),
         // 캘린더·색 복원 — color=null 이면 상속 칩 활성 상태로 복원
         calendarId: event.calendarId,
         color: event.color ?? null,
@@ -415,6 +420,7 @@ export function EventDialog({
         location: '',
         description: '',
         reminderMinutes: 'none',
+        showAs: DEFAULT_SHOW_AS,
         // 생성 모드: 기본 캘린더 프리필. calendars 로드 전이면 undefined 유지.
         calendarId: defaultCalendarId,
         color: null,
@@ -615,7 +621,9 @@ export function EventDialog({
           formTags.map((t) => t.id),
         )
       : null
-    const finalBody = tagIds ? { ...body, tagIds } : body
+    // 표시 형식도 바꾼 때만 싣는다(WP-2928) — 안 바꾼 저장이 Outlook 표시 형식을 옛 값으로 되쓰지 않게
+    const showAsBody = keepShowAsOnlyIfChanged(body, isEdit && event ? eventShowAsFormValue(event) : null)
+    const finalBody = tagIds ? { ...showAsBody, tagIds } : showAsBody
     // 새 일정에서 고른 노트는 호출 쪽이 만든 일정 id 로 잇는다 — 고르지 않았으면 인자를 늘리지 않는다(pendingNote 는 새 일정에서만 생긴다)
     // 만들기로 정해 둔 회의록은 저장 순간의 폼 값(시간·장소·참석자)으로 틀을 다시 만든다 — 창을 연 뒤 시간을 고칠 수 있다(WP-1702).
     // 제목도 사람이 고치지 않았으면 저장 순간의 일정 제목·날짜로 다시 만든다.
@@ -995,6 +1003,29 @@ export function EventDialog({
                     <SelectItem value="10">{reminderLabel(10)}</SelectItem>
                     <SelectItem value="60">{reminderLabel(60)}</SelectItem>
                     <SelectItem value="1440">{reminderLabel(1440)}</SelectItem>
+                  </SelectContent>
+                </Select>
+              </EventFormRow>
+
+              {/* 표시 형식(showAs) — 다른 사람에게 이 시간이 어떻게 보일지(WP-2928). 알림 바로 아래 한 줄, 기본 「다른 용무 중」.
+                  Outlook 연동 일정이면 저장할 때 Outlook 의 표시 형식에도 반영된다. */}
+              <EventFormRow icon={CircleDot}>
+                <Select value={showAs} onValueChange={(v) => form.setValue('showAs', v as FormValues['showAs'])}>
+                  <SelectTrigger
+                    id="ev-show-as"
+                    data-testid="calendar-form-show-as"
+                    aria-label="표시 형식"
+                    size="sm"
+                    className="pointer-coarse:min-h-11"
+                  >
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {SHOW_AS_OPTIONS.map((o) => (
+                      <SelectItem key={o.value} value={o.value}>
+                        {o.label}
+                      </SelectItem>
+                    ))}
                   </SelectContent>
                 </Select>
               </EventFormRow>

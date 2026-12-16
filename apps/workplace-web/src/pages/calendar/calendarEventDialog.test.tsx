@@ -1267,3 +1267,66 @@ describe('다시 연 편집 대화상자의 삭제·권한 없음 안내 (WP-279
     await waitFor(() => expect(screen.queryByTestId('calendar-event-dialog')).not.toBeInTheDocument())
   })
 })
+
+// WP-2928 — 「표시 형식」(showAs): 알림 바로 아래 선택. 기본 「다른 용무 중」, 고르면 요청 본문 showAs 로 간다.
+describe('표시 형식 (WP-2928)', () => {
+  test('새 일정 창의 「표시 형식」은 알림 다음 행에 있고 기본 「다른 용무 중」이며 옵션 다섯 개가 정해진 순서다', async () => {
+    const { user } = await openNew('점심')
+    const select = screen.getByTestId('calendar-form-show-as')
+    expect(screen.getByLabelText('표시 형식')).toBe(select)
+    expect(select).toHaveTextContent('다른 용무 중')
+    // 알림 바로 다음 칸 — 폼 칸(calendar-form-*)을 문서 순서로 늘어놓았을 때 이웃이다
+    const ids = Array.from(screen.getByTestId('calendar-event-dialog').querySelectorAll('[data-testid^="calendar-form-"]')).map((el) => el.getAttribute('data-testid'))
+    expect(ids.indexOf('calendar-form-show-as')).toBe(ids.indexOf('calendar-form-reminder') + 1)
+
+    await user.click(select)
+    const options = await screen.findAllByRole('option')
+    expect(options.map((o) => o.textContent)).toEqual(['약속 없음', '다른 곳에서 작업 중', '미정', '다른 용무 중', '부재 중'])
+  })
+
+  test('「미정」을 골라 저장하면 POST 본문 showAs 가 tentative 다', async () => {
+    const { user, requests } = await openNew('가제 회의')
+    await pick(user, 'calendar-form-show-as', '미정')
+    expect(screen.getByTestId('calendar-form-show-as')).toHaveTextContent('미정')
+    await user.click(screen.getByTestId('calendar-form-submit'))
+    await waitFor(() => expect(requests.posts).toHaveLength(1))
+    expect(requests.posts[0]).toMatchObject({ showAs: 'tentative' })
+  })
+
+  test('고르지 않고 저장하면 POST 본문 showAs 는 busy 다', async () => {
+    const { user, requests } = await openNew('기본값')
+    await user.click(screen.getByTestId('calendar-form-submit'))
+    await waitFor(() => expect(requests.posts).toHaveLength(1))
+    expect(requests.posts[0]).toMatchObject({ showAs: 'busy' })
+  })
+
+  test('showAs 가 tentative 인 일정의 고치기 창에는 「미정」이 골라져 있고, 안 바꾸고 저장하면 showAs 를 싣지 않는다', async () => {
+    const { user, requests } = await renderCalendar({ events: [calendarEvent({ id: 1, title: '가제', showAs: 'tentative' })] })
+    await openEvent(user, 'calendar-event-1')
+    expect(await screen.findByTestId('calendar-form-show-as')).toHaveTextContent('미정')
+    await user.click(screen.getByTestId('calendar-form-submit'))
+    await waitFor(() => expect(requests.patches).toHaveLength(1))
+    // 안 바꾼 표시 형식은 빼서 서버가 저장된 값을 지키고 Outlook 에도 되쓰지 않는다
+    expect(requests.patches[0].body).not.toHaveProperty('showAs')
+  })
+
+  test('고치기 창에서 「부재 중」으로 바꿔 저장하면 PATCH 본문 showAs 가 oof 다', async () => {
+    const { user, requests } = await renderCalendar({ events: [calendarEvent({ id: 1, title: '가제', showAs: 'tentative' })] })
+    await openEvent(user, 'calendar-event-1')
+    await user.click(await screen.findByTestId('calendar-form-show-as'))
+    await user.click(await screen.findByRole('option', { name: '부재 중' }))
+    await user.click(screen.getByTestId('calendar-form-submit'))
+    await waitFor(() => expect(requests.patches).toHaveLength(1))
+    expect(requests.patches[0].body).toMatchObject({ showAs: 'oof' })
+  })
+
+  test('showAs 가 없는 옛 응답의 일정은 「다른 용무 중」으로 열리고 그대로 저장하면 showAs 를 싣지 않는다', async () => {
+    const legacy = { ...calendarEvent({ id: 1, title: '옛 일정' }), showAs: undefined } as unknown as CalendarEvent
+    const { user, requests } = await renderCalendar({ events: [legacy] })
+    await openEvent(user, 'calendar-event-1')
+    expect(await screen.findByTestId('calendar-form-show-as')).toHaveTextContent('다른 용무 중')
+    await user.click(screen.getByTestId('calendar-form-submit'))
+    await waitFor(() => expect(requests.patches).toHaveLength(1))
+    expect(requests.patches[0].body).not.toHaveProperty('showAs')
+  })
+})
