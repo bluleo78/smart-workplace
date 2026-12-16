@@ -3,6 +3,7 @@
 
 import type {
   AgentAccountCreateRequest,
+  AgentAccountGroup,
   AgentAccountResponse,
   AgentAccountUpdateRequest,
   GeniaLoginResponse,
@@ -29,8 +30,46 @@ export async function updateAgentAccount(id: number, body: AgentAccountUpdateReq
 }
 
 // 계정 순서 저장(WP-2822) — 활성 계정 id 전부를 새 순서로 보낸다. 응답은 새 순서의 전체 목록, 목록이 달라졌으면 409(AGENT_ACCOUNT_ORDER_MISMATCH).
-export async function reorderAgentAccounts(accountIds: number[]): Promise<AgentAccountResponse[]> {
-  const { data } = await client.put<AgentAccountResponse[]>('/admin/agent-accounts/order', { accountIds });
+// groupIds 는 accountIds 와 같은 길이로 각 계정의 새 소속 그룹(null=그룹 없음, WP-2905). 빼면 서버가 소속을 그대로 둔다.
+export async function reorderAgentAccounts(accountIds: number[], groupIds?: (number | null)[]): Promise<AgentAccountResponse[]> {
+  const body = groupIds ? { accountIds, groupIds } : { accountIds };
+  const { data } = await client.put<AgentAccountResponse[]>('/admin/agent-accounts/order', body);
+  return data;
+}
+
+// 계정 그룹 목록(WP-2905) — 화면 순서대로.
+export async function listAgentAccountGroups(): Promise<AgentAccountGroup[]> {
+  const { data } = await client.get<AgentAccountGroup[]>('/admin/agent-account-groups');
+  return data;
+}
+
+// 그룹 만들기 — accountId 가 있으면 그 계정을 새 그룹에 바로 넣는다. 이름이 쓰였거나 「그룹 없음」이면 409(AGENT_ACCOUNT_GROUP_NAME_TAKEN).
+export async function createAgentAccountGroup(name: string, accountId?: number): Promise<AgentAccountGroup> {
+  const body = accountId != null ? { name, accountId } : { name };
+  const { data } = await client.post<AgentAccountGroup>('/admin/agent-account-groups', body);
+  return data;
+}
+
+// 그룹 이름 바꾸기 — 없으면 404, 이름이 쓰였으면 409.
+export async function renameAgentAccountGroup(id: number, name: string): Promise<AgentAccountGroup> {
+  const { data } = await client.patch<AgentAccountGroup>(`/admin/agent-account-groups/${id}`, { name });
+  return data;
+}
+
+// 그룹 순서 저장 — 모든 그룹 id 를 순서대로. 어긋나면 409(AGENT_ACCOUNT_GROUP_ORDER_MISMATCH).
+export async function reorderAgentAccountGroups(groupIds: number[]): Promise<AgentAccountGroup[]> {
+  const { data } = await client.put<AgentAccountGroup[]>('/admin/agent-account-groups/order', { groupIds });
+  return data;
+}
+
+// 그룹 지우기 — 소속 계정은 「그룹 없음」 맨 끝으로 간다.
+export async function deleteAgentAccountGroup(id: number): Promise<void> {
+  await client.delete<void>(`/admin/agent-account-groups/${id}`);
+}
+
+// 계정의 소속 그룹 바꾸기 — null 이면 그룹 없음. 그 그룹의 맨 끝에 놓인다. 응답은 새 순서의 전체 계정 목록.
+export async function setAgentAccountGroup(accountId: number, groupId: number | null): Promise<AgentAccountResponse[]> {
+  const { data } = await client.put<AgentAccountResponse[]>(`/admin/agent-accounts/${accountId}/group`, { groupId });
   return data;
 }
 

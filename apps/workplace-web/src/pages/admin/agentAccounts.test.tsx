@@ -5,7 +5,7 @@
 // 시각은 결정적으로 — vitest 는 TZ=Asia/Seoul 고정(vitest.config.ts), Date 는 2026-11-09(월) 10:00 KST 로 고정한다.
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { delay, http, HttpResponse } from 'msw'
-import { afterAll, beforeAll, expect, test, vi } from 'vitest'
+import { afterAll, beforeAll, beforeEach, expect, test, vi } from 'vitest'
 
 // WP-1693: 상태 배지가 다시 그려지는지 보려고 그 판정(배지 안에서만 부른다)을 그대로 통과시키며 지켜본다.
 vi.mock('@/lib/agentAccountUsage', async (importOriginal) => {
@@ -16,16 +16,21 @@ vi.mock('@/lib/agentAccountUsage', async (importOriginal) => {
 import { agentAccountKeys } from '@/hooks/queries/useAgentAccounts'
 import * as usageLib from '@/lib/agentAccountUsage'
 import { expectHelpTarget } from '@/test/kits/help/expectHelpTarget'
+import { server } from '@/test/msw/server'
 import { renderScreen, type ScreenUser } from '@/test/renderScreen'
 import type { AgentAccountResponse } from '@/types/agentAccount'
 
-import { createAccount, createUsage } from '../../test/kits/admin/agentAccounts'
+import { accountGroupsHandler, createAccount, createUsage } from '../../test/kits/admin/agentAccounts'
 import AgentManagementPage from './AgentManagementPage'
 
 const API = '/api/v1/admin/agent-accounts'
 // 2026-11-09(월) 10:00 KST
 const NOW = new Date('2026-11-09T01:00:00Z')
 
+// 계정 탭이 늘 부르는 그룹 목록 — 이 파일은 그룹을 보지 않으니 빈 목록(WP-2905). 그룹 화면은 agentAccountGroups.test.tsx.
+beforeEach(() => {
+  server.use(accountGroupsHandler())
+})
 beforeAll(() => {
   vi.useFakeTimers({ toFake: ['Date'] })
   vi.setSystemTime(NOW)

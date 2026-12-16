@@ -8,6 +8,7 @@ import com.workplace.jooq.Indexes;
 import com.workplace.jooq.Keys;
 import com.workplace.jooq.Public;
 import com.workplace.jooq.tables.AgentAccountBinding.AgentAccountBindingPath;
+import com.workplace.jooq.tables.AgentAccountGroup.AgentAccountGroupPath;
 import com.workplace.jooq.tables.AgentAccountLoginRefresh.AgentAccountLoginRefreshPath;
 import com.workplace.jooq.tables.AgentAccountUsage.AgentAccountUsagePath;
 import com.workplace.jooq.tables.AgentAccountUsageCheck.AgentAccountUsageCheckPath;
@@ -158,6 +159,12 @@ public class AgentAccount extends TableImpl<AgentAccountRecord> {
      */
     public final TableField<AgentAccountRecord, Long> SORT_ORDER = createField(DSL.name("sort_order"), SQLDataType.BIGINT, this, "");
 
+    /**
+     * The column <code>public.agent_account.group_id</code>. 소속 그룹(NULL = 그룹
+     * 없음, 그룹이 지워지면 NULL 로)
+     */
+    public final TableField<AgentAccountRecord, Long> GROUP_ID = createField(DSL.name("group_id"), SQLDataType.BIGINT, this, "소속 그룹(NULL = 그룹 없음, 그룹이 지워지면 NULL 로)");
+
     private AgentAccount(Name alias, Table<AgentAccountRecord> aliased) {
         this(alias, aliased, (Field<?>[]) null, null);
     }
@@ -227,7 +234,7 @@ public class AgentAccount extends TableImpl<AgentAccountRecord> {
 
     @Override
     public List<Index> getIndexes() {
-        return Arrays.asList(Indexes.IDX_AGENT_ACCOUNT_TENANT, Indexes.UQ_AGENT_ACCOUNT_FINGERPRINT);
+        return Arrays.asList(Indexes.IDX_AGENT_ACCOUNT_GROUP, Indexes.IDX_AGENT_ACCOUNT_TENANT, Indexes.UQ_AGENT_ACCOUNT_FINGERPRINT);
     }
 
     @Override
@@ -242,7 +249,7 @@ public class AgentAccount extends TableImpl<AgentAccountRecord> {
 
     @Override
     public List<ForeignKey<AgentAccountRecord, ?>> getReferences() {
-        return Arrays.asList(Keys.AGENT_ACCOUNT__AGENT_ACCOUNT_CREATED_BY_FKEY, Keys.AGENT_ACCOUNT__FK_AGENT_ACCOUNT_TENANT);
+        return Arrays.asList(Keys.AGENT_ACCOUNT__AGENT_ACCOUNT_CREATED_BY_FKEY, Keys.AGENT_ACCOUNT__AGENT_ACCOUNT_GROUP_ID_FKEY, Keys.AGENT_ACCOUNT__FK_AGENT_ACCOUNT_TENANT);
     }
 
     private transient UserPath _user;
@@ -255,6 +262,19 @@ public class AgentAccount extends TableImpl<AgentAccountRecord> {
             _user = new UserPath(this, Keys.AGENT_ACCOUNT__AGENT_ACCOUNT_CREATED_BY_FKEY, null);
 
         return _user;
+    }
+
+    private transient AgentAccountGroupPath _agentAccountGroup;
+
+    /**
+     * Get the implicit join path to the <code>public.agent_account_group</code>
+     * table.
+     */
+    public AgentAccountGroupPath agentAccountGroup() {
+        if (_agentAccountGroup == null)
+            _agentAccountGroup = new AgentAccountGroupPath(this, Keys.AGENT_ACCOUNT__AGENT_ACCOUNT_GROUP_ID_FKEY, null);
+
+        return _agentAccountGroup;
     }
 
     private transient TenantPath _tenant;

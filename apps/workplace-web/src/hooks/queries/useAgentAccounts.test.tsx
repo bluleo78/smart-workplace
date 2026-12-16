@@ -27,8 +27,8 @@ test('보낸 id 가 캐시 목록과 어긋나면 낙관적으로 바꾸지 않�
   let release!: () => void;
   vi.mocked(reorderAgentAccounts).mockReturnValue(new Promise((resolve) => (release = () => resolve([]))));
   const { qc, result } = setup();
-  act(() => result.current.mutate([1, 2, 9])); // 9 는 캐시에 없다
-  await waitFor(() => expect(reorderAgentAccounts).toHaveBeenCalledWith([1, 2, 9]));
+  act(() => result.current.mutate({ accountIds: [1, 2, 9] })); // 9 는 캐시에 없다
+  await waitFor(() => expect(reorderAgentAccounts).toHaveBeenCalledWith([1, 2, 9], undefined));
   expect(cachedIds(qc)).toEqual([1, 2, 3]);
   release();
 });
@@ -37,7 +37,7 @@ test('id 가 맞으면 응답 전에 캐시를 새 순서로 바꾼다', async (
   let release!: () => void;
   vi.mocked(reorderAgentAccounts).mockReturnValue(new Promise((resolve) => (release = () => resolve([]))));
   const { qc, result } = setup();
-  act(() => result.current.mutate([3, 1, 2]));
+  act(() => result.current.mutate({ accountIds: [3, 1, 2] }));
   await waitFor(() => expect(cachedIds(qc)).toEqual([3, 1, 2]));
   release();
 });

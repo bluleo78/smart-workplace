@@ -33,6 +33,11 @@ export const agentAccountKeys = {
   forAgent: (userId: number | null) => ['agentAccounts', 'agent', userId] as const,
 };
 
+/** 계정 그룹 목록 키(WP-2905) — 계정 순서 저장 훅과 useAgentAccountGroups 가 서로를 가져오지 않도록 여기 둔다(useAgentAccountGroups 가 다시 내보낸다). */
+export const agentAccountGroupKeys = {
+  all: ['agent-account-groups'] as const,
+};
+
 /** 계정 목록 — 60초마다 다시 받는다. */
 export function useAgentAccounts() {
   return useQuery({
@@ -92,6 +97,9 @@ export function useDeleteAgentAccount() {
   });
 }
 
+/** 순서 저장 입력 — groupIds 는 accountIds 와 같은 길이의 새 소속(null=그룹 없음), 빼면 소속 유지(WP-2905). */
+export type ReorderAgentAccountsInput = { accountIds: number[]; groupIds?: (number | null)[] };
+
 /**
  * 계정 순서 바꾸기(WP-2822) — 낙관적 갱신. 끌어 놓거나 메뉴로 옮긴 즉시 목록 캐시를 새 순서로 두고,
  * 실패하면 되돌리며 토스트로 알린다(useReorderProjectStatuses 와 같은 방식). 끝나면(성공·실패) 서버 목록으로 맞춘다 —
@@ -99,13 +107,19 @@ export function useDeleteAgentAccount() {
  * 두 번 연달아 옮길 때 앞 저장의 다시 받기·롤백이 뒤 이동을 덮거나 서버에 순서가 뒤바뀌어 도착하지 않게
  * 같은 scope 로 저장을 차례로 보낸다(TanStack Query v5, useMailSettings 와 같은 방식).
  */
+/** 계정 순서·소속 저장의 mutation scope — 순서 저장과 그룹 옮기기(useSetAgentAccountGroup)가 같은 차례로 서버에 가게 한다(WP-2905). */
+export const ACCOUNT_ORDER_SCOPE = 'agent-account-order';
+/** 같은 차례(scope)의 순서 저장·그룹 옮기기를 함께 세는 mutation 키 — 실패한 건이 마지막 대기 건일 때만 캐시를 되돌리게(WP-2905 리뷰 후속). */
+export const ACCOUNT_ORDER_MUTATION_KEY = ['agent-account-order'] as const;
+
 export function useReorderAgentAccounts() {
   const qc = useQueryClient();
   const key = agentAccountKeys.list();
   return useMutation({
-    scope: { id: 'agent-account-order' },
-    mutationFn: (accountIds: number[]) => reorderAgentAccounts(accountIds),
-    onMutate: async (accountIds) => {
+    mutationKey: ACCOUNT_ORDER_MUTATION_KEY,
+    scope: { id: ACCOUNT_ORDER_SCOPE },
+    mutationFn: ({ accountIds, groupIds }: ReorderAgentAccountsInput) => reorderAgentAccounts(accountIds, groupIds),
+    onMutate: async ({ accountIds, groupIds }) => {
       // 진행 중인 조회(60초 다시 받기)가 낙관적 값을 덮어쓰지 않게 먼저 멈춘다.
       await qc.cancelQueries({ queryKey: key });
       const previous = qc.getQueryData<AgentAccountResponse[]>(key);
@@ -113,7 +127,12 @@ export function useReorderAgentAccounts() {
         const byId = new Map(previous.map((a) => [a.id, a]));
         const ordered = accountIds.map((id) => byId.get(id)).filter((a): a is AgentAccountResponse => !!a);
         // id 가 어긋나면(그 사이 목록이 바뀜) 낙관 갱신하지 않는다 — 서버가 409 로 거절하고 다시 받는다.
-        if (ordered.length === previous.length) qc.setQueryData<AgentAccountResponse[]>(key, ordered);
+        if (ordered.length === previous.length) {
+          // groupIds 가 accountIds 와 같은 길이로 왔으면 각 줄의 groupId 도 함께 새 소속으로 바꾼다(WP-2905).
+          const regrouped =
+            groupIds && groupIds.length === accountIds.length ? ordered.map((a, i) => ({ ...a, groupId: groupIds[i] })) : ordered;
+          qc.setQueryData<AgentAccountResponse[]>(key, regrouped);
+        }
       }
       return { previous };
     },
@@ -121,7 +140,8 @@ export function useReorderAgentAccounts() {
       if (ctx?.previous) qc.setQueryData(key, ctx.previous);
       toast.error('순서를 바꾸지 못했어요');
     },
-    onSettled: () => qc.invalidateQueries({ queryKey: agentAccountKeys.all }),
+    // 소속이 바뀌었을 수 있고 그 사이 다른 관리자가 그룹을 지웠을 수도 있어 그룹 목록도 함께 다시 받는다.
+    onSettled: () => Promise.all([qc.invalidateQueries({ queryKey: agentAccountKeys.all }), qc.invalidateQueries({ queryKey: agentAccountGroupKeys.all })]),
   });
 }
 

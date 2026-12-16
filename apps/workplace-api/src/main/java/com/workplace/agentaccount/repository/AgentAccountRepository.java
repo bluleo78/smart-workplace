@@ -58,7 +58,8 @@ public class AgentAccountRepository {
         toInstant(r.get(AGENT_ACCOUNT.REVOKED_AT)),
         r.get(AGENT_ACCOUNT.LOGIN_REVISION),
         r.get(AGENT_ACCOUNT.SERVER_REFRESH_READY),
-        r.get(AGENT_ACCOUNT.WORKSPACE_ID));
+        r.get(AGENT_ACCOUNT.WORKSPACE_ID),
+        r.get(AGENT_ACCOUNT.GROUP_ID));
   }
 
   /** 「살아 있는 이 계정」 조건(id 일치 + 폐기 안 됨) — 단건 조회·잠금·수정·폐기가 같이 쓴다(살아 있음 규칙을 한 곳에). */
@@ -177,6 +178,56 @@ public class AgentAccountRepository {
     dsl.update(AGENT_ACCOUNT)
         .set(AGENT_ACCOUNT.SORT_ORDER, step.otherwise(AGENT_ACCOUNT.SORT_ORDER))
         .where(AGENT_ACCOUNT.ID.in(orderedIds).and(AGENT_ACCOUNT.REVOKED_AT.isNull()))
+        .execute();
+  }
+
+  /**
+   * 주어진 순서대로 sort_order 를 1.. 로 다시 매기면서 소속 그룹도 함께 저장한다(WP-2905) — groupIds 는 orderedIds 와 같은 길이로,
+   * null 원소는 「그룹 없음」이다. 순서와 소속을 한 문장으로 바꿔 둘이 어긋난 중간 상태가 보이지 않는다. updated_at 은 바꾸지 않는다({@link
+   * #updateSortOrders} 와 같다). 호출자가 그룹 id 의 존재(이 워크스페이스 것인지)를 이미 확인한 상태.
+   */
+  public void updateSortOrdersAndGroups(List<Long> orderedIds, List<Long> groupIds) {
+    if (orderedIds.isEmpty()) return;
+    // unnest 두 배열 + with ordinality 로 (id, 그룹, 순번)을 만들어 한꺼번에 갱신한다(null 그룹 원소도 그대로 들어간다)
+    dsl.execute(
+        """
+        update agent_account a
+           set sort_order = v.ord, group_id = v.gid
+          from unnest(?::bigint[], ?::bigint[]) with ordinality as v(id, gid, ord)
+         where a.id = v.id and a.revoked_at is null
+        """,
+        orderedIds.toArray(new Long[0]),
+        groupIds.toArray(new Long[0]));
+  }
+
+  /**
+   * 순서가 아직 없는(NULL — 롤링 배포 중 구 파드가 만든) 살아 있는 계정에 id 순으로 현재 최댓값 뒤의 순서를 채운다(WP-2905). 소속을 옮긴 계정이 그들
+   * 앞으로 끼어들지 않고, 목록이 NULL 을 맨 끝에 두는 규칙과 옮긴 뒤 순서가 어긋나지 않게 한다. 호출자가 계정 행 잠금({@link #lockActiveIds})을
+   * 잡은 상태.
+   */
+  public void materializeMissingSortOrders() {
+    dsl.execute(
+        """
+        update agent_account a
+           set sort_order = (select coalesce(max(sort_order), 0) from agent_account
+                              where revoked_at is null) + n.rn
+          from (select id, row_number() over (order by id) as rn
+                  from agent_account
+                 where revoked_at is null and sort_order is null) n
+         where a.id = n.id
+        """);
+  }
+
+  /**
+   * 계정을 그룹(null = 그룹 없음)으로 옮기고 전역 순서의 맨 끝(최댓값 + 1)에 둔다(WP-2905) — 화면이 그룹별로 나누므로 그 그룹의 맨 끝이 된다. 순서
+   * 없는 계정을 먼저 채워 옮긴 계정이 그들 앞에 서지 않게 한다. 호출자가 계정 행 잠금을 잡은 상태여야 최댓값 계산이 동시 저장과 어긋나지 않는다.
+   */
+  public void moveToEnd(long id, Long groupId) {
+    materializeMissingSortOrders();
+    dsl.update(AGENT_ACCOUNT)
+        .set(AGENT_ACCOUNT.GROUP_ID, groupId)
+        .set(AGENT_ACCOUNT.SORT_ORDER, nextSortOrder())
+        .where(activeById(id))
         .execute();
   }
 

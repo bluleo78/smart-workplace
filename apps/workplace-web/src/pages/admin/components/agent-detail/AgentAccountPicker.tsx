@@ -23,6 +23,7 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog';
 import { RadioGroup, RadioGroupItem } from '@/components/ui/radio-group';
+import { useAgentAccountGroups } from '@/hooks/queries/useAgentAccountGroups';
 import { useAgentAccounts, useAgentBoundAccount, useBindAgentAccount } from '@/hooks/queries/useAgentAccounts';
 import { useAgentProviderCredentialMeta } from '@/hooks/queries/useAgentProviderCredential';
 import { useMinuteNow } from '@/hooks/useMinuteNow';
@@ -34,6 +35,7 @@ import type { AgentAccountResponse } from '@/types/agentAccount';
 import type { CredentialProvider } from '@/types/providerCredential';
 
 import { AccountStatusCell, AccountUsagePair } from '../AgentAccountUsageParts';
+import { groupPickerAccounts } from './groupPickerAccounts';
 
 // 안내(ACCOUNT_SWITCH_NOTICE)·토스트 덧말(ACCOUNT_SWITCHED_TOAST_SUFFIX) 문구는 lib/agentAccount 에 한곳에서 둔다(WP-1515·WP-2020).
 
@@ -154,6 +156,9 @@ function ChooseAccountDialog({
   const bind = useBindAgentAccount(agentUserId);
   const [picked, setPicked] = useState<number | null>(currentId);
   const fitting = (accounts.data ?? []).filter((a) => fitsTemplate(a.provider, required));
+  // 계정 탭과 같은 그룹 순서로 소제목을 단다(WP-2905). 그룹 목록은 보조 정보라 못 받거나 받는 중이면 그룹 없는 평평한 목록으로 보인다 — 고르는 일을 막지 않는다.
+  const groups = useAgentAccountGroups().data;
+  const sections = groupPickerAccounts(fitting, groups ?? []);
   const kind = `${accountLabel(required)} 계정`;
   // 안내와 토스트가 같은 갈래를 고르게 한 번만 정한다(WP-1515·WP-2020).
   const switchWhen = accountChangeWhen(appliesAtIdle, stopped);
@@ -205,8 +210,17 @@ function ChooseAccountDialog({
             aria-label="쓸 계정"
             className="max-h-[50vh] gap-2 overflow-y-auto"
           >
-            {fitting.map((a) => (
-              <AccountOption key={a.id} account={a} agentUserId={agentUserId} current={a.id === currentId} now={now} />
+            {sections.map((section) => (
+              <div key={section.groupId ?? 'none'} className="space-y-2">
+                {section.name != null && (
+                  <p className="text-xs font-semibold text-muted-foreground" data-testid={`agent-account-choose-group-${section.groupId ?? 'none'}`}>
+                    {section.name}
+                  </p>
+                )}
+                {section.accounts.map((a) => (
+                  <AccountOption key={a.id} account={a} agentUserId={agentUserId} current={a.id === currentId} now={now} />
+                ))}
+              </div>
             ))}
           </RadioGroup>
         )}

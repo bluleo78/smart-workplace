@@ -10,7 +10,7 @@ import { AiScreenContextStoreContext, useRegisterAiScreenContext } from '@/compo
 import AgentManagementPage from '@/pages/admin/AgentManagementPage'
 import { AgentRepoConnectionGroup } from '@/pages/admin/components/agent-detail/AgentRepoConnectionGroup'
 import { AgentAiAccountGroup } from '@/pages/admin/components/AgentConnectionSection'
-import { createAccount } from '@/test/kits/admin/agentAccounts'
+import { accountGroupsHandler, createAccount } from '@/test/kits/admin/agentAccounts'
 import { createLocations } from '@/test/kits/admin/agentRuntime'
 import { helpBundleHandlers } from '@/test/kits/help/helpBundleKit'
 import { shellHandlers } from '@/test/msw/baseHandlers'
@@ -189,6 +189,8 @@ describe('계정 추가 창 등록', () => {
         path,
         handlers: [
           http.get('/api/v1/admin/agent-accounts', () => HttpResponse.json([createAccount()])),
+          // 계정 탭은 계정 그룹 목록도 받는다(WP-2905).
+          accountGroupsHandler(),
           http.get('/api/v1/admin/agent-locations', () => HttpResponse.json(createLocations())),
           http.get('/api/v1/admin/agent-runtime-summaries', () => HttpResponse.json([])),
         ],

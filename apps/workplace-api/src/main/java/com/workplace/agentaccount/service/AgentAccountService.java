@@ -7,10 +7,12 @@ import com.workplace.agentaccount.dto.AgentAccountResponse.BoundAgent;
 import com.workplace.agentaccount.dto.AgentAccountRow;
 import com.workplace.agentaccount.dto.AgentAccountUpdateRequest;
 import com.workplace.agentaccount.exception.AgentAccountDuplicateException;
+import com.workplace.agentaccount.exception.AgentAccountGroupNotFoundException;
 import com.workplace.agentaccount.exception.AgentAccountInUseException;
 import com.workplace.agentaccount.exception.AgentAccountNotFoundException;
 import com.workplace.agentaccount.exception.AgentAccountOrderMismatchException;
 import com.workplace.agentaccount.repository.AgentAccountBindingRepository;
+import com.workplace.agentaccount.repository.AgentAccountGroupRepository;
 import com.workplace.agentaccount.repository.AgentAccountRepository;
 import com.workplace.agentaccount.usage.AgentAccountUsageProperties;
 import com.workplace.agentaccount.usage.AgentAccountUsageRepository;
@@ -31,6 +33,7 @@ import com.workplace.auth.service.LoginInfoNormalizer;
 import com.workplace.auth.service.ProviderSecrets;
 import com.workplace.global.json.JsonMappers;
 import com.workplace.global.security.EncryptionService;
+import com.workplace.global.tenant.TenantContext;
 import com.workplace.global.util.CapabilityTokens;
 import com.workplace.global.util.Texts;
 import com.workplace.user.dto.UserResponse;
@@ -95,6 +98,7 @@ public class AgentAccountService {
 
   private final AgentAccountRepository accounts;
   private final AgentAccountBindingRepository bindings;
+  private final AgentAccountGroupRepository groups;
   private final UserRepository userRepository;
   private final EncryptionService encryptionService;
   private final AuditLogService auditLogService;
@@ -158,27 +162,78 @@ public class AgentAccountService {
    * 계정 표시 순서를 저장한다(WP-2822) — 살아 있는 계정 전부를 한 번씩 담은 목록만 받는다. 활성 행을 먼저 잠근 뒤 크기·중복·집합을 비교하므로 확인과 쓰기
    * 사이에 폐기·다른 순서 저장이 끼어들지 못한다(새 등록은 맨 끝에 붙어 순서를 깨지 않는다). 하나라도 맞지 않으면 409({@link
    * AgentAccountOrderMismatchException}). 저장 뒤 새 순서의 목록을 돌려준다.
+   *
+   * <p>WP-2905: groupIds 가 오면 순서와 함께 각 계정의 소속 그룹도 저장한다 — accountIds 와 길이가 다르면 400. 이 워크스페이스에 없는 그룹
+   * id(다른 관리자가 지운 그룹이 캐시에 남은 것·다른 워크스페이스 그룹)는 「그룹 없음」(null)으로 받는다 — 순서 저장 전체가 404 로 롤백되지 않게(리뷰 후속).
+   * 없으면(옛 웹) 소속을 그대로 둔다. 잠금은 계정 행 → 그룹 순서다.
    */
   @Transactional
-  public List<AgentAccountResponse> reorder(Long callerId, List<Long> accountIds) {
+  public List<AgentAccountResponse> reorder(
+      Long callerId, List<Long> accountIds, List<Long> groupIds) {
     List<Long> current = accounts.lockActiveIds();
     Set<Long> requested = new HashSet<>(accountIds);
     // 중복이 없고 집합이 같아야 「전부를 한 번씩」이다(둘이 맞으면 길이도 같다)
     if (requested.size() != accountIds.size() || !requested.equals(new HashSet<>(current))) {
       throw new AgentAccountOrderMismatchException();
     }
-    accounts.updateSortOrders(accountIds);
+    if (groupIds != null) {
+      if (groupIds.size() != accountIds.size()) {
+        throw new IllegalArgumentException("groupIds 는 accountIds 와 같은 길이여야 합니다");
+      }
+      Set<Long> existing = Set.copyOf(groups.lockGroups(TenantContext.require()));
+      // 없는 그룹은 그룹 없음으로 — 저장·감사 모두 바로잡은 값을 쓴다
+      groupIds =
+          groupIds.stream().map(gid -> gid != null && existing.contains(gid) ? gid : null).toList();
+      accounts.updateSortOrdersAndGroups(accountIds, groupIds);
+    } else {
+      accounts.updateSortOrders(accountIds);
+    }
     // 계정이 하나도 없으면 바꿀 순서도 남길 기록도 없다
     if (!accountIds.isEmpty()) {
       // 대상이 계정 하나가 아니라 목록 전체라 첫 계정을 대표 id 로, 전체 순서는 메타로 싣는다
+      Map<String, String> meta = new HashMap<>();
+      meta.put("account_ids", accountIds.toString());
+      // 소속을 함께 저장한 때만 그룹 열을 싣는다
+      if (groupIds != null) meta.put("group_ids", groupIds.toString());
       logAudit(
           callerId,
           "AGENT_ACCOUNT_REORDERED",
           "agent_account",
           String.valueOf(accountIds.getFirst()),
           "AI 계정 순서 변경",
-          Map.of("account_ids", accountIds.toString()));
+          meta);
     }
+    return list();
+  }
+
+  /**
+   * 계정을 그룹(null = 그룹 없음)으로 옮겨 그 그룹의 맨 끝에 둔다(WP-2905). 없거나 폐기된·다른 워크스페이스의 계정은 404, 이 워크스페이스에 없는 그룹은
+   * 404. 이미 그 그룹에 있으면 아무것도 바꾸지 않고(순서·감사 기록 없이) 목록만 돌려준다. 잠금은 순서 저장과 같은 순서(계정 행 → 그룹)로 잡아 교착을 피한다.
+   * 옮긴 뒤 정렬된 목록을 돌려준다.
+   */
+  @Transactional
+  public List<AgentAccountResponse> setAccountGroup(Long callerId, long accountId, Long groupId) {
+    // 계정 행을 먼저 잠근다 — 같은 계정의 폐기·순서 저장과 차례로 서고, 그 뒤 그룹을 잠근다
+    accounts.lockActiveIds();
+    AgentAccountRow row = requireActive(accountId);
+    List<Long> existing = groups.lockGroups(TenantContext.require());
+    if (groupId != null && !existing.contains(groupId)) {
+      throw new AgentAccountGroupNotFoundException();
+    }
+    Long previousGroupId = row.groupId();
+    // 같은 그룹으로의 이동은 바뀌는 것이 없다 — 순서를 흔들거나 기록을 남기지 않는다
+    if (Objects.equals(previousGroupId, groupId)) return list();
+    accounts.moveToEnd(accountId, groupId);
+    audit(
+        callerId,
+        "AGENT_ACCOUNT_GROUP_CHANGED",
+        accountId,
+        "AI 계정 소속 그룹 변경: " + row.label(),
+        row.provider(),
+        row.label(),
+        Map.of(
+            "previous_group_id", String.valueOf(previousGroupId),
+            "group_id", String.valueOf(groupId)));
     return list();
   }
 
@@ -657,7 +712,8 @@ public class AgentAccountService {
               r.createdAt(),
               r.updatedAt(),
               agents,
-              usageOf(r, snapshots.getOrDefault(r.id(), List.of()), checks.get(r.id()))));
+              usageOf(r, snapshots.getOrDefault(r.id(), List.of()), checks.get(r.id())),
+              r.groupId()));
     }
     return out;
   }

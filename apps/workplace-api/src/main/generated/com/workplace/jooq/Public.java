@@ -6,6 +6,7 @@ package com.workplace.jooq;
 
 import com.workplace.jooq.tables.AgentAccount;
 import com.workplace.jooq.tables.AgentAccountBinding;
+import com.workplace.jooq.tables.AgentAccountGroup;
 import com.workplace.jooq.tables.AgentAccountLoginRefresh;
 import com.workplace.jooq.tables.AgentAccountUsage;
 import com.workplace.jooq.tables.AgentAccountUsageCheck;
@@ -253,6 +254,11 @@ public class Public extends SchemaImpl {
      * The table <code>public.agent_account_binding</code>.
      */
     public final AgentAccountBinding AGENT_ACCOUNT_BINDING = AgentAccountBinding.AGENT_ACCOUNT_BINDING;
+
+    /**
+     * AI 계정 그룹 — 계정 목록을 묶는 이름 있는 묶음(워크스페이스별)
+     */
+    public final AgentAccountGroup AGENT_ACCOUNT_GROUP = AgentAccountGroup.AGENT_ACCOUNT_GROUP;
 
     /**
      * The table <code>public.agent_account_login_refresh</code>.
@@ -1354,6 +1360,7 @@ public class Public extends SchemaImpl {
         return Arrays.asList(
             AgentAccount.AGENT_ACCOUNT,
             AgentAccountBinding.AGENT_ACCOUNT_BINDING,
+            AgentAccountGroup.AGENT_ACCOUNT_GROUP,
             AgentAccountLoginRefresh.AGENT_ACCOUNT_LOGIN_REFRESH,
             AgentAccountUsage.AGENT_ACCOUNT_USAGE,
             AgentAccountUsageCheck.AGENT_ACCOUNT_USAGE_CHECK,

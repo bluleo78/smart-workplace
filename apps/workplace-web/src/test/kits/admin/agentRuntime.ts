@@ -3,7 +3,7 @@
 import { http, HttpResponse } from 'msw'
 
 import type { AgentResponse } from '@/types/agent'
-import type { AgentAccountResponse } from '@/types/agentAccount'
+import type { AgentAccountGroup, AgentAccountResponse } from '@/types/agentAccount'
 import type {
   AgentLocation,
   AgentRepoCredential,
@@ -249,6 +249,8 @@ export interface RuntimeApiOptions {
   failWrites?: { status: number; message: string }
   /** 계정 목록(GET /admin/agent-accounts, WP-1451) — 기본 빈 목록. */
   accounts?: AgentAccountResponse[]
+  /** 계정 그룹 목록(GET /admin/agent-account-groups, WP-2905) — 계정 고르기 창의 소제목. 기본 빈 목록(소제목 없음). */
+  accountGroups?: AgentAccountGroup[]
   /** 에이전트 id → 묶인 계정 id(accounts 안의 것). 없으면 묶인 계정 조회가 404(안 묶임). 고르면 여기에 반영돼 재조회에 보인다.
    *  묶인 계정의 종류가 옛 연결보다 먼저 모델 목록 원천이 된다(WP-1458). */
   boundAccounts?: Record<number, number>
@@ -363,6 +365,7 @@ export function agentRuntimeApi(opts: RuntimeApiOptions = {}) {
       return HttpResponse.json(credentialMeta(provider), { status: 201 })
     }),
     http.get(`${API}/admin/agent-accounts`, () => HttpResponse.json(accounts)),
+    http.get(`${API}/admin/agent-account-groups`, () => HttpResponse.json(opts.accountGroups ?? [])),
     http.get(`${API}/admin/agents/:id/agent-account`, async ({ params }) => {
       if (opts.holdBoundGet) await opts.holdBoundGet
       if (opts.failBoundGet) return HttpResponse.json({ message: '실패' }, { status: opts.failBoundGet })

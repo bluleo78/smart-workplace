@@ -4,6 +4,7 @@ import com.workplace.agentaccount.dto.AgentAccountOrderRequest;
 import com.workplace.agentaccount.dto.AgentAccountRequest;
 import com.workplace.agentaccount.dto.AgentAccountResponse;
 import com.workplace.agentaccount.dto.AgentAccountUpdateRequest;
+import com.workplace.agentaccount.dto.SetAgentAccountGroupRequest;
 import com.workplace.agentaccount.service.AgentAccountService;
 import com.workplace.global.security.RequireAdmin;
 import com.workplace.global.security.RequirePermission;
@@ -56,14 +57,27 @@ public class AdminAgentAccountController {
 
   /**
    * 표시 순서 저장 — 살아 있는 계정 전부를 새 순서대로 한 번씩 보낸다(WP-2822). 맞지 않으면 409 (AGENT_ACCOUNT_ORDER_MISMATCH).
-   * 순서는 워크스페이스 전체에서 하나다. 응답은 새 순서의 목록.
+   * 순서는 워크스페이스 전체에서 하나다. 응답은 새 순서의 목록. groupIds(WP-2905)를 함께 보내면 각 계정의 소속 그룹도 저장한다 — 길이가 다르면 400,
+   * 없는 그룹이면 404, 생략하면 소속을 그대로 둔다.
    */
   @PutMapping("/order")
   @RequireWebSession
   @RequirePermission("user:write")
   public List<AgentAccountResponse> reorder(
       Authentication auth, @Valid @RequestBody AgentAccountOrderRequest req) {
-    return service.reorder((Long) auth.getPrincipal(), req.accountIds());
+    return service.reorder((Long) auth.getPrincipal(), req.accountIds(), req.groupIds());
+  }
+
+  /**
+   * 계정의 소속 그룹 변경(WP-2905) — groupId 가 null 이면 「그룹 없음」. 그 그룹의 맨 끝에 놓고 정렬된 목록을 돌려준다. 없는 계정 404, 없는 그룹
+   * 404. 경로 {@code /{id}/group} 은 {@code /order} 와 겹치지 않는다.
+   */
+  @PutMapping("/{id}/group")
+  @RequireWebSession
+  @RequirePermission("user:write")
+  public List<AgentAccountResponse> setGroup(
+      Authentication auth, @PathVariable long id, @RequestBody SetAgentAccountGroupRequest req) {
+    return service.setAccountGroup((Long) auth.getPrincipal(), id, req.groupId());
   }
 
   /** 계정 한 건 — 없으면 404. */

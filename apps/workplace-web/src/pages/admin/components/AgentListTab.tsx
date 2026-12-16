@@ -500,7 +500,7 @@ function SortableAgentRow({ agent: a, canUp, canDown, groups, onMoveBy, onSetGro
             </DropdownMenuItem>
             {/* 메뉴의 현재 소속은 줄이 놓인 구역(모르는 그룹이면 「그룹 없음」 구역)이 아니라 저장된 소속이다 — 캐시에 없는 그룹 소속이어도
                 「그룹 없음」을 골라 뺄 수 있게(WP-2916 리뷰 후속). */}
-            <AgentGroupMenu agentId={a.id} currentGroupId={a.groupId ?? null} groups={groups} onSelect={onSetGroup} onNewGroup={onNewGroup} />
+            <AgentGroupMenu itemId={a.id} currentGroupId={a.groupId ?? null} groups={groups} onSelect={onSetGroup} onNewGroup={onNewGroup} />
           </DropdownMenuContent>
         </DropdownMenu>
       </TableCell>
