@@ -163,7 +163,7 @@ const RULES: Record<string, Rule> = {
     // 이름 변경·삭제로 볼 수 있는 저장 뷰 목록(프로젝트 이름·존재)이 달라진다 — 홈 위젯이 낡은 뷰에 매이지 않게(WP-2319).
     { queryKey: ACCESSIBLE_VIEWS_KEY },
     ...(p.op === 'deleted' ? MY_ISSUE_TARGETS : []),
-    // 프로젝트 삭제로 그 알림 행이 서버에서 지워지는데 별도 알림 이벤트가 없어, WP-83 처럼 삭제 이벤트에 알림 배지를 얹는다.
+    // 프로젝트 삭제로 그 알림이 읽기 필터로 목록·안 읽음 수에서 빠지는데(다시 들어오면 다시 보인다) 별도 알림 이벤트가 없어, WP-83 처럼 삭제 이벤트에 알림 배지를 얹는다.
     ...notificationsOnDelete(p),
   ],
   // 멤버 추가·역할 변경은 사이드바 프로젝트 목록과 담당자 선택기(['projects',…] 아래)를 바꾸고, 추가(created)는 옛 알림이 다시 세어져 알림 목록·안 읽음 배지 쿼리도 함께 무효화한다(WP-2909).
@@ -176,7 +176,7 @@ const RULES: Record<string, Rule> = {
     // 배지(안 읽음 수)가 옛 수로 남지 않게 함께 다시 받는다(WP-2909, WP-2900 deleted 의 반대 방향).
     ...(p.op === 'created' ? [{ queryKey: notificationKeys.all }] : []),
     ...(p.op === 'deleted' && p.projectKey ? issueTargets(p.projectKey) : []),
-    // 멤버 제거로 볼 수 없게 된 알림의 행이 서버에서 지워지는데 별도 알림 이벤트가 없어, 삭제 이벤트에 알림 배지를 얹는다(WP-2900).
+    // 멤버 제거로 볼 수 없게 된 알림이 읽기 필터로 목록·안 읽음 수에서 빠지는데(다시 들어오면 다시 보인다) 별도 알림 이벤트가 없어, 삭제 이벤트에 알림 배지를 얹는다(WP-2900).
     ...notificationsOnDelete(p),
   ],
   // 멤버로 둔 조직도 부서 행(WP-1057) — 부서 추가·제거·조직도 변경(부서 삭제·이동·구성원 감소·증가 — 증가는 새로 들어온 사람의 프로젝트 목록을 띄운다, WP-1166). 부서 목록(['projects','detail',pk,'member-groups'])과
