@@ -87,7 +87,7 @@ describe('modelFieldOptions', () => {
     expect(r.status).toBe('otherAccount')
     expect(values(r)).toEqual(['claude-haiku-4-5', 'opus', 'sonnet'])
     expect(r.hint).toBe(
-      '연결된 AI 계정이 이 실행 방식에 맞지 않아 기본 선택지를 보여요. Claude 구독 계정을 연결하면 그 계정의 모델이 보여요.',
+      '연결된 AI 계정이 이 실행 방식에 맞지 않아 기본 선택지를 보여 줍니다. Claude 구독 계정을 연결하면 그 계정의 모델이 보입니다.',
     )
   })
 
@@ -96,7 +96,7 @@ describe('modelFieldOptions', () => {
 
     expect(r.status).toBe('noAccount')
     expect(values(r)).toEqual(['opus', 'sonnet'])
-    expect(r.hint).toBe('고른 계정이 쓸 수 있는 모델이 보여요.')
+    expect(r.hint).toBe('고른 계정이 쓸 수 있는 모델이 보입니다.')
   })
 
   test('연결 조회 중이면 loading, 연결 조회가 실패하면 failed', () => {
@@ -123,7 +123,7 @@ describe('modelFieldOptions', () => {
 
     expect(r.status).toBe('awaitingReport')
     expect(values(r)).toEqual(['opus', 'sonnet'])
-    expect(r.hint).toBe('AI를 한 번 켜면 그 계정의 모델 목록이 보여요.')
+    expect(r.hint).toBe('AI를 한 번 켜면 그 계정의 모델 목록이 보입니다.')
     expect(r.hint).not.toContain('불러오지 못해')
   })
 
@@ -181,7 +181,7 @@ describe('modelFieldOptions', () => {
 })
 
 // WP-1410 — OpenCode 템플릿(account opencode): 서버가 OpenAI 호환 연결의 모델을 실시간으로 조회한다. 로그인 계정이 아니므로
-// 「AI를 한 번 켜면 목록이 보여요」(awaitingReport) 안내는 뜨지 않는다.
+// 「AI를 한 번 켜면 목록이 보입니다」(awaitingReport) 안내는 뜨지 않는다.
 describe('modelFieldOptions — OpenCode 템플릿(opencode 계정)', () => {
   const OPENCODE_FIELD: AgentTemplateConfigField = {
     key: 'model',

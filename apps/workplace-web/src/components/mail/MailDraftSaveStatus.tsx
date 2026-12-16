@@ -55,10 +55,10 @@ export function MailDraftSaveStatus({
       {text}
     </span>
   );
-  // 검증 오류 원인 — 모바일 한 줄(약 200px)에 「저장하지 못했어요 · 」까지 넣으면 원인이 잘려서, 모바일은 원인만 보인다(빨간 글씨라 실패임은 보인다).
+  // 검증 오류 원인 — 모바일 한 줄(약 200px)에 「저장하지 못했습니다 · 」까지 넣으면 원인이 잘려서, 모바일은 원인만 보인다(빨간 글씨라 실패임은 보인다).
   // 앞 문구는 화면에서만 감추고 낭독·title 에는 전체 문구를 남긴다.
   const invalidReason = reason ?? '내용을 확인해 주세요';
-  const invalidFull = `저장하지 못했어요 · ${invalidReason}`;
+  const invalidFull = `저장하지 못했습니다 · ${invalidReason}`;
   /** 상태마다 보일 내용 — 상태 하나에 한 갈래라 순서에 기대지 않는다. */
   const content = (): ReactNode => {
     switch (status) {
@@ -70,16 +70,16 @@ export function MailDraftSaveStatus({
       case 'inflight':
         return message(unsaved ? `${MAIL_ALREADY_SENDING} · ${INFLIGHT_UNSAVED_NOTE}` : MAIL_ALREADY_SENDING);
       case 'gone':
-        return message('다른 곳에서 보냈거나 버린 메일이에요');
+        return message('다른 곳에서 보냈거나 버린 메일입니다');
       case 'sentElsewhere': {
-        // 토스트(「이 메일은 다른 곳에서 보냈거나 지웠어요」)와 같은 줄이 겹쳐 보이지 않게 짧은 꼴로 쓴다(WP-1786 리뷰 후속).
-        const text = '다른 곳에서 보냈거나 지운 메일이에요';
+        // 토스트(「이 메일은 다른 곳에서 보냈거나 지웠습니다」)와 같은 줄이 겹쳐 보이지 않게 짧은 꼴로 쓴다(WP-1786 리뷰 후속).
+        const text = '다른 곳에서 보냈거나 지운 메일입니다';
         return message(unsaved ? `${text} · ${INFLIGHT_UNSAVED_NOTE}` : text);
       }
       case 'invalid':
         return mobile ? (
           <>
-            <span className="sr-only">저장하지 못했어요 · </span>
+            <span className="sr-only">저장하지 못했습니다 · </span>
             {message(invalidReason)}
           </>
         ) : (
@@ -88,14 +88,14 @@ export function MailDraftSaveStatus({
       case 'error':
         return (
           <>
-            {message('저장하지 못했어요 · ')}
+            {message('저장하지 못했습니다 · ')}
             {action('다시 시도', onRetry, 'mail-compose-save-retry')}
           </>
         );
       case 'conflict':
         return (
           <>
-            {message('다른 곳에서 고친 내용이 있어요 · ')}
+            {message('다른 곳에서 고친 내용이 있습니다 · ')}
             {action('다시 불러오기', onReload, 'mail-compose-save-reload')}
           </>
         );

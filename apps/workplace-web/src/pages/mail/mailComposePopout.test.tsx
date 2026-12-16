@@ -479,17 +479,17 @@ test('메인 창은 새 창의 sent 알림에 임시보관함 개수를 다시 �
 })
 
 // WP-1786 리뷰 후속 — 새 창이 다른 곳에서 보냈거나 지운 작성을 닫으면 그 안내는 연 메인 창이 띄운다(새 창은 곧 닫혀 못 본다). 다른 탭은 조용히 목록만.
-test('메인 창은 새 창의 sentElsewhere(Saved) 알림에 연 창일 때만 「이 메일은 다른 곳에서 보냈거나 지웠어요」를 띄운다', async () => {
+test('메인 창은 새 창의 sentElsewhere(Saved) 알림에 연 창일 때만 「이 메일은 다른 곳에서 보냈거나 지웠습니다」를 띄운다', async () => {
   renderPage('/mail/1?folder=sent', { handlers: mailBaseHandlers({ accounts: [mailAccount()] }) })
   await screen.findByTestId('mail-compose-new', {}, { timeout: PAGE_LOAD_TIMEOUT })
   const other = new BroadcastChannel(MAIL_COMPOSE_CHANNEL)
   other.postMessage(msg('sentElsewhere', { opener: 'another-tab' }))
   await new Promise((r) => setTimeout(r, 50))
-  expect(screen.queryByText('이 메일은 다른 곳에서 보냈거나 지웠어요')).not.toBeInTheDocument()
+  expect(screen.queryByText('이 메일은 다른 곳에서 보냈거나 지웠습니다')).not.toBeInTheDocument()
   other.postMessage(msg('sentElsewhereSaved', { opener: MAIL_COMPOSE_WINDOW_ID }))
   other.close()
-  expect(await screen.findByText('이 메일은 다른 곳에서 보냈거나 지웠어요')).toBeInTheDocument()
-  expect(screen.getByText('쓰던 변경은 새 임시저장으로 남겼어요')).toBeInTheDocument()
+  expect(await screen.findByText('이 메일은 다른 곳에서 보냈거나 지웠습니다')).toBeInTheDocument()
+  expect(screen.getByText('쓰던 변경은 새 임시저장으로 남겼습니다')).toBeInTheDocument()
 })
 
 // WP-1786 — 새 창은 보내자마자 닫히므로 되돌리기는 메인 창 토스트가 맡는다. 되돌리면 메인 창에 쓰기 창이 다시 열린다.
@@ -761,7 +761,7 @@ test('새 창 작성에서도 inflight 확인이 404 면 닫히고, 메인 창�
   await pauseThenDelete(post.handler, WITH_OPENER)
   // 새 창은 곧 닫혀 토스트를 못 보므로 여기선 띄우지 않고, 메인 창이 받을 sentElsewhereSaved 로 알린다(저장 못 한 변경을 새 임시저장으로 남겼다).
   await waitFor(() => expect(heard).toContainEqual(msg('sentElsewhereSaved', { opener: MAIL_COMPOSE_WINDOW_ID })), { timeout: 10000 })
-  expect(screen.queryByText('이 메일은 다른 곳에서 보냈거나 지웠어요')).not.toBeInTheDocument()
+  expect(screen.queryByText('이 메일은 다른 곳에서 보냈거나 지웠습니다')).not.toBeInTheDocument()
   expect(post.calls).toHaveLength(1)
   await waitFor(() => expect(close).toHaveBeenCalled())
 }, 20000)
@@ -773,8 +773,8 @@ test('메인 창이 듣고 있지 않으면 새 창이 「다른 곳에서 보�
   const post = record<MailDraftSaveRequest>('post', '/api/v1/mail/drafts', created)
   await pauseThenDelete(post.handler, WITH_OPENER)
   const notice = await screen.findByTestId('mail-compose-window-sent-elsewhere', {}, { timeout: 10000 })
-  expect(notice).toHaveTextContent('이 메일은 다른 곳에서 보냈거나 지웠어요')
-  expect(notice).toHaveTextContent('쓰던 변경은 새 임시저장으로 남겼어요')
+  expect(notice).toHaveTextContent('이 메일은 다른 곳에서 보냈거나 지웠습니다')
+  expect(notice).toHaveTextContent('쓰던 변경은 새 임시저장으로 남겼습니다')
   expect(within(notice).getByRole('button', { name: '창 닫기' })).toBeInTheDocument()
   await waitFor(() => expect(heard).toContainEqual(msg('sentElsewhereSaved', { opener: null })))
   expect(screen.queryByTestId('mail-compose-dock')).not.toBeInTheDocument()
@@ -792,7 +792,7 @@ test('다른 곳에서 보낸 작성을 닫다가 저장에 실패하면 이 창
   )
   const view = await pauseThenDelete(post.handler, WITH_OPENER)
   await waitFor(() => expect(post.calls).toHaveLength(1), { timeout: 10000 })
-  expect(await screen.findByText('이 메일은 다른 곳에서 보냈거나 지웠어요')).toBeInTheDocument()
+  expect(await screen.findByText('이 메일은 다른 곳에서 보냈거나 지웠습니다')).toBeInTheDocument()
   expect(await screen.findByText('창을 닫지 않았어요. 고치거나 잠시 뒤 다시 닫아 주세요')).toBeInTheDocument()
   expect(screen.getByTestId('mail-compose-dock')).toBeInTheDocument()
   expect(heard.some((m) => m.type === 'sentElsewhere' || m.type === 'sentElsewhereSaved' || m.type === 'saved')).toBe(false)

@@ -58,7 +58,7 @@ export function canDeleteSavedView(
 export function workflowLockedNotice(canEditWorkflow: boolean, canEditContent: boolean): string | null {
   if (canEditWorkflow) return null
   // 막히는 건 유형·상태뿐 아니라 담당자·라벨·의존성·커스텀 필드까지라 「속성」으로 묶어 말한다.
-  const base = '이슈 속성(유형·상태·일정 등)은 프로젝트 멤버만 바꿀 수 있어요.'
+  const base = '이슈 속성(유형·상태·일정 등)은 프로젝트 멤버만 바꿀 수 있습니다.'
   return canEditContent ? `${base} 바꿔야 하면 코멘트로 알려 주세요.` : base
 }
 

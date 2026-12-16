@@ -48,7 +48,7 @@ type RetryProps =
 
 export function LoadErrorState({
   title,
-  description = '일시적인 문제일 수 있어요. 잠시 뒤 다시 시도해 주세요.',
+  description = '일시적인 문제일 수 있습니다. 잠시 뒤 다시 시도해 주세요.',
   queries,
   onRetry: onRetryProp,
   retrying: retryingProp = false,

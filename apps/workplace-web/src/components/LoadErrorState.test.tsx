@@ -508,23 +508,23 @@ describe('LoadErrorState', () => {
   it('서버 문구가 있으면 block 설명을 그 문구로 바꾼다', () => {
     render(<LoadErrorState title="t" error={serverError(502, CRED)} onRetry={() => {}} testId="x" />)
     expect(screen.getByText(CRED)).toBeInTheDocument()
-    expect(screen.queryByText(/일시적인 문제일 수 있어요/)).toBeNull()
+    expect(screen.queryByText(/일시적인 문제일 수 있습니다/)).toBeNull()
   })
 
   it('5xx 내부 영문 문구면 기본 설명', () => {
     render(<LoadErrorState title="t" error={serverError(500, 'Internal Server Error')} onRetry={() => {}} testId="x" />)
-    expect(screen.getByText(/일시적인 문제일 수 있어요/)).toBeInTheDocument()
+    expect(screen.getByText(/일시적인 문제일 수 있습니다/)).toBeInTheDocument()
   })
 
   it('4xx 라도 한글 없는 프레임워크 문구면 기본 설명', () => {
     render(<LoadErrorState title="t" error={serverError(403, 'Access Denied')} onRetry={() => {}} testId="x" />)
-    expect(screen.getByText(/일시적인 문제일 수 있어요/)).toBeInTheDocument()
+    expect(screen.getByText(/일시적인 문제일 수 있습니다/)).toBeInTheDocument()
     expect(screen.queryByText('Access Denied')).toBeNull()
   })
 
   it('error 가 없으면 기본 설명', () => {
     render(<LoadErrorState title="t" onRetry={() => {}} testId="x" />)
-    expect(screen.getByText(/일시적인 문제일 수 있어요/)).toBeInTheDocument()
+    expect(screen.getByText(/일시적인 문제일 수 있습니다/)).toBeInTheDocument()
   })
 
   it.each(['banner', 'inline'] as const)('%s 도 서버 문구를 보인다', (variant) => {

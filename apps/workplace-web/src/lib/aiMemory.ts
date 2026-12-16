@@ -103,9 +103,9 @@ export function memoryActionText(
   return `${noun}에서 지움`;
 }
 
-/** 결과 줄 블록의 동작 문구 — 공용 저장(WP-386)은 「{공간} 공용 메모리에 기억했어요」, 개인 메모리는 memoryActionText 규칙. */
+/** 결과 줄 블록의 동작 문구 — 공용 저장(WP-386)은 「{공간} 공용 메모리에 기억했습니다」, 개인 메모리는 memoryActionText 규칙. */
 export function memoryBlockActionText(block: MemoryBlock): string {
-  if (block.action === 'shared') return `${block.spaceName} 공용 메모리에 기억했어요`;
+  if (block.action === 'shared') return `${block.spaceName} 공용 메모리에 기억했습니다`;
   return memoryActionText(block.action, block.scope);
 }
 
@@ -177,7 +177,7 @@ export function matchesMemoryQuery(m: AiMemoryItem, query: string): boolean {
 
 /** 고정 막힘 안내 — 데스크톱 툴팁·터치 토스트 공용(범위는 묶음 소제목이 이미 말한다). */
 export function pinFullHint(pinLimit: number): string {
-  return `이 범위는 고정이 ${pinLimit}개까지예요`;
+  return `이 범위는 고정이 ${pinLimit}개까지입니다`;
 }
 
 /** 화면에 그릴 묶음과 행 — 검색 질의로 거른 뒤 묶음 순서대로 앞에서부터 maxRows 행까지만 담는다(인피니트 스크롤). 행이 없는 묶음은 뺀다. */
@@ -253,7 +253,7 @@ export function defaultAddScope(full: ReadonlySet<AiMemoryScopeKey>): AiMemorySc
 
 /** 묶음 소제목 설명. */
 export function scopeDescription(key: AiMemoryScopeKey): string {
-  return key === 'COMMON' ? '모든 AI 대화에 반영돼요' : `${SCOPE_LABEL[key]} 화면의 AI 대화에만 반영돼요`;
+  return key === 'COMMON' ? '모든 AI 대화에 반영됩니다' : `${SCOPE_LABEL[key]} 화면의 AI 대화에만 반영됩니다`;
 }
 
 /** 두 메모리 항목의 필드가 모두 같은가 — 항목은 원시값 필드뿐이라 키마다 Object.is 로 비교한다(WP-1691). */

@@ -630,8 +630,8 @@ describe('알림 인박스', () => {
       2,
     )
     const items = await screen.findAllByTestId('inbox-item')
-    expect(items[0]).toHaveTextContent('김관리님이 내 개인 비서의 AI 연결을 해제했어요 — 다시 연결해 주세요')
-    expect(items[1]).toHaveTextContent('내 개인 비서의 AI 연결이 해제됐어요 — 다시 연결해 주세요')
+    expect(items[0]).toHaveTextContent('김관리님이 내 개인 비서의 AI 연결을 해제했습니다 — 다시 연결해 주세요')
+    expect(items[1]).toHaveTextContent('내 개인 비서의 AI 연결이 해제됐습니다 — 다시 연결해 주세요')
     expect(items[1]).not.toHaveTextContent('시스템')
     for (const item of items) expect(item).not.toHaveTextContent('null')
     await user.click(items[1])

@@ -883,7 +883,7 @@ const MailComposeDockBody = memo(function MailComposeDockBody({ aiFullscreen, po
   /**
    * 다른 곳에서 보냈거나 지운 작성을 닫는다(WP-1786 리뷰 후속) — 훅이 sentElsewhere 로 넘어가며(inflight 다시 확인·「다시 불러오기」가 404) 부르고,
    * 새 창이 저장하지 못해 남은 뒤의 ✕ 도 이리로 온다(closeWithSave 가 상태로 가린다). 남은 저장을 한 번 돌려 저장 못 한 변경만 새 임시저장으로 남기고,
-   * 안내 「이 메일은 다른 곳에서 보냈거나 지웠어요」를 한 번 띄운다(새로 남겼으면 덧붙임). 그 임시저장은 이미 없으니 「손대지 않은 새 창」의 지우기는 하지 않는다.
+   * 안내 「이 메일은 다른 곳에서 보냈거나 지웠습니다」를 한 번 띄운다(새로 남겼으면 덧붙임). 그 임시저장은 이미 없으니 「손대지 않은 새 창」의 지우기는 하지 않는다.
    * 조기 return 앞에 둔다 — 훅이 ref 로 부른다.
    */
   const closeSentElsewhere = () => {
@@ -1295,7 +1295,7 @@ const MailComposeDockBody = memo(function MailComposeDockBody({ aiFullscreen, po
       popout?.onDone('sent', draft.accountId, queued.draftId, sendAt);
     } catch (e) {
       // 다른 탭·창에서 이미 보내는 중(409 DRAFT_SENDING, WP-1786) — 이 메일은 실제로 나가는 중이라 실패도 임시보관함 저장도 아니다.
-      // 이 작성의 저장·보내기를 멈추고(상태 줄 「이 메일은 이미 보내는 중이에요」) 그대로 알린다.
+      // 이 작성의 저장·보내기를 멈추고(상태 줄 「이 메일은 이미 보내는 중입니다」) 그대로 알린다.
       if (isDraftSending(e)) {
         ticket.alreadySending();
         toast(MAIL_ALREADY_SENDING, { description: MAIL_ALREADY_SENDING_NOT_SENT_HERE });

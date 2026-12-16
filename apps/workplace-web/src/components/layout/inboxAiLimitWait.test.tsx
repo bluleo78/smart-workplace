@@ -58,6 +58,6 @@ describe('AI 사용 한도 알림 행 (WP-2108)', () => {
   test('문장이 비어 있으면 기본 문구', async () => {
     renderInbox({ inbox: [limit({ message: null })] })
     const row = await screen.findByTestId('inbox-item')
-    expect(within(row).getByText('AI 비서가 사용 한도에 걸렸어요')).toBeInTheDocument()
+    expect(within(row).getByText('AI 비서가 사용 한도에 걸렸습니다')).toBeInTheDocument()
   })
 })

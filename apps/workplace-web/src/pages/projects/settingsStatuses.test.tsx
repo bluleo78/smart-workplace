@@ -279,7 +279,7 @@ describe('설정 상태 — 삭제 창', () => {
     expect(within(dialog).queryByTestId('status-delete-warning')).not.toBeInTheDocument()
     await pickTarget(user, dialog, /^완료/)
     expect(await within(dialog).findByTestId('status-delete-warning')).toHaveTextContent(
-      '범주가 진행 중 → 완료로 바뀌어요. 이슈 3개가 완료로 처리되고 종료 시각이 기록돼요. 담당자에게 알림은 가지 않아요.',
+      '범주가 진행 중 → 완료로 바뀝니다. 이슈 3개가 완료로 처리되고 종료 시각이 기록됩니다. 담당자에게 알림은 가지 않습니다.',
     )
     expect(dialog).toHaveTextContent("저장된 뷰 2개의 필터도 '완료'로 바뀌어요")
     expect(within(dialog).getByTestId('status-delete-confirm')).toBeEnabled()

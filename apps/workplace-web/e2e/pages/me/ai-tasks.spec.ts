@@ -19,7 +19,7 @@ const human: UserSummary = { id: 1, username: 'kim', name: '김사람', kind: 'H
 
 const LIST = '/api/v1/me/ai-tasks'
 const COUNTS = '/api/v1/me/ai-tasks/counts'
-const STALE_TOOLTIP = '2시간 넘게 보고가 없어요'
+const STALE_TOOLTIP = '2시간 넘게 보고가 없습니다'
 
 // 서버가 급한 순으로 준 행 — 화면은 이 순서를 그대로 그린다(클라이언트 재정렬 금지).
 // 마지막 보고 시각은 relTime 버킷 경계(분·시간)를 피한 값으로 둔다(느린 실행에도 표기가 안 바뀌게).

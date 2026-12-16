@@ -41,7 +41,7 @@ export function ProtectedRoute() {
         <div className="space-y-2">
           <p className="text-lg font-semibold">서버에 연결하지 못했습니다</p>
           <p className="max-w-md text-sm text-muted-foreground">
-            잠시 서버에 닿지 않았어요. 로그인은 그대로 남아 있으니 잠시 뒤 다시 시도해 주세요.
+            잠시 서버에 닿지 않았습니다. 로그인은 그대로 남아 있으니 잠시 뒤 다시 시도해 주세요.
           </p>
         </div>
         <div className="flex flex-col items-center gap-2">

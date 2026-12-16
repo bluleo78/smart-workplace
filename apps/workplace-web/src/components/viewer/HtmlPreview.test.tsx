@@ -115,7 +115,7 @@ describe('HtmlPreview 보안 점검 줄', () => {
     const calls = mockApi(() => view({ status: 'FAILED' }))
     const user = userEvent.setup()
     renderWithProviders(<HtmlPreview html={SCRIPT_HTML} title="t" securityCheckPath={PATH} />)
-    expect(await screen.findByText('보안 점검을 하지 못했어요')).toBeInTheDocument()
+    expect(await screen.findByText('보안 점검을 하지 못했습니다')).toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: '다시 점검' }))
     await waitFor(() => expect(calls.post).toBe(1))
   })
@@ -128,7 +128,7 @@ describe('HtmlPreview 보안 점검 줄', () => {
     )
     const user = userEvent.setup()
     renderWithProviders(<HtmlPreview html={SCRIPT_HTML} title="t" securityCheckPath={PATH} />)
-    expect(await screen.findByText('보안 점검을 하지 못했어요')).toBeInTheDocument()
+    expect(await screen.findByText('보안 점검을 하지 못했습니다')).toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: '다시 점검' }))
     await waitFor(() => expect(calls.post).toBe(1))
   })
@@ -141,7 +141,7 @@ describe('HtmlPreview 보안 점검 줄', () => {
     const user = userEvent.setup()
     renderWithProviders(<HtmlPreview html={SCRIPT_HTML} title="t" securityCheckPath={PATH} />)
     await user.click(await screen.findByRole('button', { name: 'AI 보안 점검' }))
-    expect(await screen.findByText('보안 점검을 하지 못했어요')).toBeInTheDocument()
+    expect(await screen.findByText('보안 점검을 하지 못했습니다')).toBeInTheDocument()
     expect(screen.getByRole('button', { name: '다시 점검' })).toBeInTheDocument()
   })
 
@@ -159,7 +159,7 @@ describe('HtmlPreview 보안 점검 줄', () => {
   it('showsTextOnly_whenNoAi', async () => {
     mockApi(() => view({ reason: 'NO_AI' }))
     renderWithProviders(<HtmlPreview html={SCRIPT_HTML} title="t" securityCheckPath={PATH} />)
-    expect(await screen.findByText('보안 점검을 하지 못했어요')).toBeInTheDocument()
+    expect(await screen.findByText('보안 점검을 하지 못했습니다')).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: '다시 점검' })).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'AI 보안 점검' })).not.toBeInTheDocument()
   })
@@ -226,7 +226,7 @@ describe('HtmlPreview 보안 점검 줄', () => {
       await act(async () => { await vi.advanceTimersByTimeAsync(3000) })
     }
     // 줄·카드 모두 상한 도달 → 실패 문구.
-    expect(screen.getAllByText('보안 점검을 하지 못했어요')).toHaveLength(2)
+    expect(screen.getAllByText('보안 점검을 하지 못했습니다')).toHaveLength(2)
     await user.click(await screen.findByRole('button', { name: '다시 점검' }))
     await waitFor(() => expect(calls.post).toBe(1))
     // 카드도 진행 문구로 돌아온다(줄만 바뀌고 카드는 실패로 남지 않는다).

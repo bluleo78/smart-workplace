@@ -105,16 +105,16 @@ describe('assignHint 조사 (WP-2487)', () => {
     startRoles: [],
   })
   it('받침 있는 한글 이름은 「이」「을」을 쓴다', () => {
-    expect(assignHint(p('데모 개발', false), [])?.text).toBe('▶ 지정하면 「데모 개발」이 개발 단계부터 시작돼요')
-    expect(assignHint(p('데모 개발', true), [])?.text).toBe('⚠ 이 담당으로는 「데모 개발」을 시작할 수 없어 저장되지 않아요 · x')
+    expect(assignHint(p('데모 개발', false), [])?.text).toBe('▶ 지정하면 「데모 개발」이 개발 단계부터 시작됩니다')
+    expect(assignHint(p('데모 개발', true), [])?.text).toBe('⚠ 이 담당으로는 「데모 개발」을 시작할 수 없어 저장되지 않습니다 · x')
   })
   it('받침 없는 한글 이름은 「가」「를」을 쓴다', () => {
-    expect(assignHint(p('결함 탐색 플로우', false), [])?.text).toBe('▶ 지정하면 「결함 탐색 플로우」가 개발 단계부터 시작돼요')
-    expect(assignHint(p('결함 탐색 플로우', true), [])?.text).toBe('⚠ 이 담당으로는 「결함 탐색 플로우」를 시작할 수 없어 저장되지 않아요 · x')
+    expect(assignHint(p('결함 탐색 플로우', false), [])?.text).toBe('▶ 지정하면 「결함 탐색 플로우」가 개발 단계부터 시작됩니다')
+    expect(assignHint(p('결함 탐색 플로우', true), [])?.text).toBe('⚠ 이 담당으로는 「결함 탐색 플로우」를 시작할 수 없어 저장되지 않습니다 · x')
   })
   it('한글로 끝나지 않는 영문 이름은 「이(가)」「을(를)」을 쓴다', () => {
-    expect(assignHint(p('Bug Flow', false), [])?.text).toBe('▶ 지정하면 「Bug Flow」이(가) 개발 단계부터 시작돼요')
-    expect(assignHint(p('Bug Flow', true), [])?.text).toBe('⚠ 이 담당으로는 「Bug Flow」을(를) 시작할 수 없어 저장되지 않아요 · x')
+    expect(assignHint(p('Bug Flow', false), [])?.text).toBe('▶ 지정하면 「Bug Flow」이(가) 개발 단계부터 시작됩니다')
+    expect(assignHint(p('Bug Flow', true), [])?.text).toBe('⚠ 이 담당으로는 「Bug Flow」을(를) 시작할 수 없어 저장되지 않습니다 · x')
   })
 })
 

@@ -23,11 +23,11 @@ describe('mailReporterChoice', () => {
   })
 
   it('프로젝트를 볼 수 없거나 외부·내가 보낸 메일이면 고를 수 없고 이유를 준다', () => {
-    expect(mailReporterChoice(base, 'TEAM')).toMatchObject({ senderSelectable: false, defaultReporter: 'ME', reason: '보낸 사람이 이 프로젝트를 볼 수 없어 고를 수 없어요' })
+    expect(mailReporterChoice(base, 'TEAM')).toMatchObject({ senderSelectable: false, defaultReporter: 'ME', reason: '보낸 사람이 이 프로젝트를 볼 수 없어 고를 수 없습니다' })
     const external = { ...base, sender: { address: 'x@out.example', name: null, member: false, self: false } }
-    expect(mailReporterChoice(external, 'OPEN').reason).toBe('보낸 사람이 워크스페이스 구성원이 아니라 고를 수 없어요')
+    expect(mailReporterChoice(external, 'OPEN').reason).toBe('보낸 사람이 워크스페이스 구성원이 아니라 고를 수 없습니다')
     const self = { ...base, sender: { address: 'me@corp.example', name: null, member: false, self: true } }
-    expect(mailReporterChoice(self, 'OPEN').reason).toBe('내가 보낸 메일이에요')
+    expect(mailReporterChoice(self, 'OPEN').reason).toBe('내가 보낸 메일입니다')
   })
 
   it('구버전 서버(sender 없음)·초안 전에는 보고자 줄을 숨긴다', () => {

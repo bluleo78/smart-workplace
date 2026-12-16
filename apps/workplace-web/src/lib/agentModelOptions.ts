@@ -17,21 +17,21 @@ export type ModelOptionsStatus = 'loading' | 'live' | 'noAccount' | 'otherAccoun
 function hintOf(status: ModelOptionsStatus, account: CredentialProvider | null | undefined): string | null {
   switch (status) {
     case 'loading':
-      return '계정의 모델 목록을 불러오는 중이에요.'
+      return '계정의 모델 목록을 불러오는 중입니다.'
     case 'live':
       return null
     case 'noAccount':
-      return '고른 계정이 쓸 수 있는 모델이 보여요.'
+      return '고른 계정이 쓸 수 있는 모델이 보입니다.'
     case 'otherAccount':
       // 계정 이름은 화면 공통 표(accountLabel)에서 — AI 계정 묶음과 같은 이름으로 보인다.
       return account
-        ? `연결된 AI 계정이 이 실행 방식에 맞지 않아 기본 선택지를 보여요. ${accountLabel(account)} 계정을 연결하면 그 계정의 모델이 보여요.`
-        : '연결된 AI 계정이 이 실행 방식에 맞지 않아 기본 선택지를 보여요.'
+        ? `연결된 AI 계정이 이 실행 방식에 맞지 않아 기본 선택지를 보여 줍니다. ${accountLabel(account)} 계정을 연결하면 그 계정의 모델이 보입니다.`
+        : '연결된 AI 계정이 이 실행 방식에 맞지 않아 기본 선택지를 보여 줍니다.'
     case 'awaitingReport':
       // 로그인 계정은 서버가 목록을 조회할 수 없다 — Pod 안 프로그램이 보고해야 채워지므로 실패가 아니라 「켜면 보인다」로 안내한다.
-      return 'AI를 한 번 켜면 그 계정의 모델 목록이 보여요.'
+      return 'AI를 한 번 켜면 그 계정의 모델 목록이 보입니다.'
     case 'failed':
-      return '계정의 모델 목록을 불러오지 못해 기본 선택지를 보여요.'
+      return '계정의 모델 목록을 불러오지 못해 기본 선택지를 보여 줍니다.'
   }
 }
 
@@ -61,7 +61,7 @@ export interface AgentModelsQuery {
  * 「모델」 칸의 선택지·상태·도움말을 정한다.
  *
  * 1. 연결된 계정 종류가 템플릿 계정과 같고(그때만 조회한다) 목록이 비어 있지 않을 때만 실시간 목록을 쓴다 — 방식을 바꾸는 중이라 다른 계정이
- *    연결돼 있으면 조회하지 않고 otherAccount 로 알린다. 로그인 계정이 주는 빈 목록도 쓰지 않고 「AI 를 켜면 보여요」(awaitingReport)로 알린다.
+ *    연결돼 있으면 조회하지 않고 otherAccount 로 알린다. 로그인 계정이 주는 빈 목록도 쓰지 않고 「AI 를 켜면 보입니다」(awaitingReport)로 알린다.
  * 2. 정적 선택지(별칭 「Opus(최신)」 등)를 맨 앞에, 이어 실시간 목록을 두고 value 가 겹치면 앞의 것만 남긴다(WP-1405 Q1 → A).
  * 3. 저장값이 선택지에 없으면 맨 앞에 그대로 덧붙인다 — 트리거가 빈칸이 되지 않게(서버 withSavedModel 과 같은 규칙).
  *

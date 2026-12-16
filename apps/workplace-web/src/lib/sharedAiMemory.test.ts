@@ -54,13 +54,13 @@ describe('공간 쿼리 값', () => {
 
 describe('안내 문구', () => {
   it('조직은 관리자만 바꾼다, 공간은 권한에 따라', () => {
-    expect(spaceHint(space({ type: 'ORG', id: null, canManage: true }))).toContain('관리자만 쓰고 고칠 수 있고, AI는 바꾸지 않아요');
-    expect(spaceHint(space({ type: 'ORG', id: null, canManage: false, canAdd: false }))).toContain('관리자만 바꿀 수 있어요');
-    expect(spaceHint(space({ canManage: true }))).toContain('모든 항목을 고치고 지울 수 있어요');
+    expect(spaceHint(space({ type: 'ORG', id: null, canManage: true }))).toContain('관리자만 쓰고 고칠 수 있고, AI는 바꾸지 않습니다');
+    expect(spaceHint(space({ type: 'ORG', id: null, canManage: false, canAdd: false }))).toContain('관리자만 바꿀 수 있습니다');
+    expect(spaceHint(space({ canManage: true }))).toContain('모든 항목을 고치고 지울 수 있습니다');
     expect(spaceHint(space({ canManage: false }))).toContain('내가 추가했거나 요청한 항목만');
     expect(spaceHint(space({}))).toContain('팀 모두에게 적용되는 규칙만 적어 주세요');
-    expect(historyIntro(space({ canManage: true }))).toContain('항목마다 되돌릴 수 있어요');
-    expect(historyIntro(space({ canManage: false }))).toContain('내가 추가했거나 요청한 항목은 되돌릴 수 있어요');
+    expect(historyIntro(space({ canManage: true }))).toContain('항목마다 되돌릴 수 있습니다');
+    expect(historyIntro(space({ canManage: false }))).toContain('내가 추가했거나 요청한 항목은 되돌릴 수 있습니다');
   });
 });
 

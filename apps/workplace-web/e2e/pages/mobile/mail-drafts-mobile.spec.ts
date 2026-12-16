@@ -71,7 +71,7 @@ test('긴 저장 안내(충돌)는 상단 바 아이콘 위로 넘치지 않고 
   await page.clock.runFor(DEBOUNCE)
   const status = page.getByTestId('mail-compose-save-status')
   await expect(status).toHaveAttribute('data-status', 'conflict')
-  await expect(status).toContainText('다른 곳에서 고친 내용이 있어요')
+  await expect(status).toContainText('다른 곳에서 고친 내용이 있습니다')
 
   const s = (await status.boundingBox())!
   const d = (await page.getByTestId('mail-compose-discard').boundingBox())!
@@ -107,8 +107,8 @@ test('저장 검증 오류는 모바일에선 원인만 빨간 글씨로 잘리�
   const status = page.getByTestId('mail-compose-save-status')
   await expect(status).toHaveAttribute('data-status', 'invalid')
   // 낭독(텍스트)·title 은 전체 문구
-  await expect(status).toHaveText('저장하지 못했어요 · 받는사람이 너무 많아요')
-  await expect(status).toHaveAttribute('title', '저장하지 못했어요 · 받는사람이 너무 많아요')
+  await expect(status).toHaveText('저장하지 못했습니다 · 받는사람이 너무 많아요')
+  await expect(status).toHaveAttribute('title', '저장하지 못했습니다 · 받는사람이 너무 많아요')
   // 화면에 보이는 글은 원인만, 잘리지 않게 — 좁으면 2줄까지 줄바꿈한다(상단 바가 그만큼 높아진다, WP-1787 예약 ⋯ 추가 뒤)
   const visible = status.locator('[data-part="message"]')
   await expect(visible).toHaveText('받는사람이 너무 많아요')
@@ -121,7 +121,7 @@ test('저장 검증 오류는 모바일에선 원인만 빨간 글씨로 잘리�
   expect(s.x + s.width).toBeLessThanOrEqual(discard.x)
   const subject = (await page.getByTestId('mail-compose-subject').boundingBox())!
   expect(s.y + s.height).toBeLessThanOrEqual(subject.y)
-  await expect(status.locator('span.sr-only')).toHaveText(/저장하지 못했어요/)
+  await expect(status.locator('span.sr-only')).toHaveText(/저장하지 못했습니다/)
 })
 
 test('🗑 버리기는 상단 바 📎 왼쪽 44px — 누르면 DELETE 하고 「되돌리기」로 다시 연다', { tag: '@layout' }, async ({ authenticatedPage: page }) => {

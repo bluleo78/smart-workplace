@@ -429,7 +429,7 @@ export function useAssignPreview(issueId: number | undefined, userIds: number[],
 }
 
 /**
- * 담당 미리보기 → 안내 줄(WP-2120). 시작이 막히면(blocked) 「⚠ 저장되지 않아요」, 시작되면 「▶」 안내, 안 되는데 새로 더한 AI 가 있으면
+ * 담당 미리보기 → 안내 줄(WP-2120). 시작이 막히면(blocked) 「⚠ 저장되지 않습니다」, 시작되면 「▶」 안내, 안 되는데 새로 더한 AI 가 있으면
  * (활성 실행이 없을 때만) 「⚠」 경고, 아니면 줄 없음.
  * 경고의 이름은 AI username 의 @ 앞부분, 역할은 키를 쉼표로 잇는다.
  */
@@ -444,17 +444,17 @@ export function assignHint(
     return {
       kind: 'warn',
       // 조사(WP-2487) — 워크플로우 이름 받침에 맞춰 「을/를」(고정 「을」은 받침 없는 이름에서 틀린다), 한글로 끝나지 않으면 「을(를)」
-      text: `⚠ 이 담당으로는 「${name}」${objectParticle(name)} 시작할 수 없어 저장되지 않아요 · ${preview.blocked.message}`,
+      text: `⚠ 이 담당으로는 「${name}」${objectParticle(name)} 시작할 수 없어 저장되지 않습니다 · ${preview.blocked.message}`,
     }
   }
   if (preview.start) {
     // 조사(WP-2487) — 이름 받침에 맞춰 「이/가」(고정 「이」는 받침 없는 이름에서 틀린다), 한글로 끝나지 않으면 「이(가)」
-    return { kind: 'start', text: `▶ 지정하면 「${name}」${subjectParticle(name)} ${preview.start.stageName} 단계부터 시작돼요` }
+    return { kind: 'start', text: `▶ 지정하면 「${name}」${subjectParticle(name)} ${preview.start.stageName} 단계부터 시작됩니다` }
   }
   // 실행 중이면 AI 가 일하지 않는 이유는 시작 조건이 아니라 이미 실행 중이라서다 — 엉뚱한 조건을 대지 않는다.
   if (preview.active || addedAgents.length === 0) return null
   const names = addedAgents.map((u) => u.username.split('@')[0]).join(', ')
-  return { kind: 'warn', text: `⚠ 워크플로우가 켜진 프로젝트라 ${names} 는 이 할당으로 일하지 않아요${startConditionSuffix(preview.startRoles)}` }
+  return { kind: 'warn', text: `⚠ 워크플로우가 켜진 프로젝트라 ${names} 는 이 할당으로 일하지 않습니다${startConditionSuffix(preview.startRoles)}` }
 }
 
 /** 「 · 시작 조건: a, b 역할」 꼬리 — 역할이 없으면 빈 문자열. 팝오버 경고와 카드 안내가 같은 문구를 쓴다(WP-2120). */

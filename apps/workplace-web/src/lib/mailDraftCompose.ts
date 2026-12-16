@@ -224,19 +224,19 @@ export function composeFromDraft(
 }
 
 /** 이미 보내는 중인 메일 안내(WP-1786) — 작성창 상태 줄·보내기 거절·보내는 중인 행 열기가 같은 문구를 쓴다. */
-export const MAIL_ALREADY_SENDING = '이 메일은 이미 보내는 중이에요';
+export const MAIL_ALREADY_SENDING = '이 메일은 이미 보내는 중입니다';
 
 /**
  * 보내는 중으로 멈춘 작성(또는 충돌 「다시 불러오기」)이 다시 확인하니 그 행이 없다(404)(WP-1786 리뷰 후속). 다른 창이 보냈을 수도,
  * 보내기가 풀린 뒤 다른 곳에서 버렸을 수도 있어 둘 다 말한다. 작성창이 이 안내와 함께 닫힌다.
  */
-export const MAIL_SENT_OR_DELETED_ELSEWHERE = '이 메일은 다른 곳에서 보냈거나 지웠어요';
+export const MAIL_SENT_OR_DELETED_ELSEWHERE = '이 메일은 다른 곳에서 보냈거나 지웠습니다';
 
 /** 위 안내의 덧붙임 — 닫으며 저장 못 한 변경을 새 임시저장으로 남겼을 때. 앱 안 작성창·새 창(메인 창 알림·새 창 안내)이 같은 문구를 쓴다(WP-1786 리뷰 후속). */
-export const MAIL_SENT_ELSEWHERE_SAVED_DESC = '쓰던 변경은 새 임시저장으로 남겼어요';
+export const MAIL_SENT_ELSEWHERE_SAVED_DESC = '쓰던 변경은 새 임시저장으로 남겼습니다';
 
 /**
- * 「다른 곳에서 보냈거나 지웠어요」 안내 토스트 하나(WP-1786 리뷰 후속) — saved 면 저장 못 한 변경을 새 임시저장으로 남겼다는 덧붙임을 단다.
+ * 「다른 곳에서 보냈거나 지웠습니다」 안내 토스트 하나(WP-1786 리뷰 후속) — saved 면 저장 못 한 변경을 새 임시저장으로 남겼다는 덧붙임을 단다.
  * 앱 안 작성창(닫을 때)·메인 창(새 창의 알림을 받을 때)이 같은 모양으로 띄운다.
  */
 export function notifySentElsewhere(saved: boolean): void {
@@ -252,16 +252,16 @@ export function sentElsewhereNotice(saved: boolean): string {
 export const MAIL_ALREADY_SENDING_CHECK_SENT = '보낸편지함에서 확인해 주세요';
 
 /** 보내는 중 안내의 덧붙임 — 아직 대기(QUEUED)라 「되돌리기」를 둘 때 토스트 설명. */
-export const MAIL_ALREADY_SENDING_UNDO_REOPENS = '되돌리면 쓰기 창으로 다시 열어요';
+export const MAIL_ALREADY_SENDING_UNDO_REOPENS = '되돌리면 쓰기 창으로 다시 엽니다';
 
 /** 보내는 중 안내의 덧붙임 — 이 창의 보내기가 409 DRAFT_SENDING 으로 거절됐을 때 토스트 설명(작성창). */
-export const MAIL_ALREADY_SENDING_NOT_SENT_HERE = '다른 창에서 보낸 메일이라 여기서는 보내지 않았어요';
+export const MAIL_ALREADY_SENDING_NOT_SENT_HERE = '다른 창에서 보낸 메일이라 여기서는 보내지 않았습니다';
 
 /** 새 창 페이지가 보내는 중인 메일을 열지 않고 보이는 안내 한 문단 — 두 문장을 이어 쓴다. */
 export const MAIL_ALREADY_SENDING_NOTICE = `${MAIL_ALREADY_SENDING}. ${MAIL_ALREADY_SENDING_CHECK_SENT}.`;
 
 /** 보내는 중으로 멈춘 작성창에 이 창에서 저장하지 못한 변경이 남았을 때 상태 줄에 덧붙이는 안내(WP-1786 코드 리뷰) — 닫으면 새 임시저장으로 남는다. */
-export const INFLIGHT_UNSAVED_NOTE = '최근 변경은 저장하지 못했어요';
+export const INFLIGHT_UNSAVED_NOTE = '최근 변경은 저장하지 못했습니다';
 
 /**
  * 보내기 대기열에 올라 보내는 중인 행인가(WP-1786, QUEUED·SENDING). 이런 행은 쓰기 창으로 열지 않는다 — 열어 고치거나 다시 보내면

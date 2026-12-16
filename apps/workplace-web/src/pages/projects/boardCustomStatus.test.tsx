@@ -171,7 +171,7 @@ describe('보드 — 프로젝트 상태 컬럼', () => {
     expect(item).toHaveAttribute('aria-disabled', 'true')
     // 이유는 흐려지는 항목 밖에 또렷하게 두고 aria-describedby 로 잇는다(WP-809 디자이너 리뷰).
     const reason = screen.getByTestId('board-col-add-after-reason')
-    expect(reason).toHaveTextContent('상태는 프로젝트당 20개까지예요')
+    expect(reason).toHaveTextContent('상태는 프로젝트당 20개까지입니다')
     expect(item).toHaveAttribute('aria-describedby', reason.id)
     expect(screen.getByRole('menuitem', { name: '이름 변경' })).not.toHaveAttribute('aria-disabled', 'true')
     await user.keyboard('{Escape}')
@@ -180,7 +180,7 @@ describe('보드 — 프로젝트 상태 컬럼', () => {
     }
     // 감싼 칸에 포커스하면 같은 이유가 툴팁으로 뜬다.
     fireEvent.focus(screen.getByTestId('board-band-add-limit-TODO'))
-    expect(await screen.findByRole('tooltip')).toHaveTextContent('상태는 프로젝트당 20개까지예요')
+    expect(await screen.findByRole('tooltip')).toHaveTextContent('상태는 프로젝트당 20개까지입니다')
     expect(api.posts).toEqual([])
   })
 
@@ -202,7 +202,7 @@ describe('보드 — 프로젝트 상태 컬럼', () => {
     expect(screen.getByTestId('board-band-add-IN_PROGRESS')).toBe(add)
     expect(add.closest('[data-disabled-reason-wrapper]')).toBe(wrapper)
     expect(wrapper).toHaveAttribute('data-testid', 'board-band-add-limit-IN_PROGRESS')
-    const name = '진행 중에 상태 추가 — 상태는 프로젝트당 20개까지예요'
+    const name = '진행 중에 상태 추가 — 상태는 프로젝트당 20개까지입니다'
     expect(screen.getByRole('button', { name })).toBe(wrapper)
     // 안의 막힌 ＋ 는 따로 노출되지 않는다.
     expect(add.closest('[inert]')).not.toBeNull()

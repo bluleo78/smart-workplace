@@ -1348,7 +1348,7 @@ test('기본 → 외부 — PUT 뒤 「연결 방법」이 도움말 외부 도�
   await user.click(screen.getByTestId('agent-run-mode-apply'))
   const confirm = await screen.findByTestId('agent-run-mode-confirm')
   expect(confirm).toHaveTextContent('실행 방식을 외부로 바꿀까요?')
-  expect(confirm).toHaveTextContent('Works 는 이 AI의 이슈·멘션에 더는 바로 답하지 않아요.')
+  expect(confirm).toHaveTextContent('Works 는 이 AI의 이슈·멘션에 더는 바로 답하지 않습니다.')
   expect(calls.runtimes).toEqual([])
   await user.click(within(confirm).getByTestId('agent-run-mode-confirm-apply'))
 

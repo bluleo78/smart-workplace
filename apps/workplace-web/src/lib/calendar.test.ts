@@ -945,12 +945,12 @@ describe('editOutlookGuard (WP-2176)', () => {
   const base = { calendars, selectedCalendarId: 1 as number | undefined, recurring: false, hasTags: false, hasAttendees: false }
 
   it('안내 문구가 정해진 값이다', () => {
-    expect(EDIT_HINT_OUTLOOK_NO_RECURRENCE).toBe('Outlook 일정은 반복할 수 없어요')
-    expect(EDIT_HINT_RECURRING_TO_OUTLOOK).toBe('반복 일정은 Outlook 캘린더로 옮길 수 없어요')
-    expect(EDIT_HINT_TAGS_TO_SHARED_OUTLOOK).toBe('태그가 있는 일정은 공유·위임받은 Outlook 캘린더로 옮길 수 없어요')
-    expect(EDIT_HINT_OUTLOOK_EVENT_NO_MOVE).toBe('Outlook 일정은 다른 캘린더로 옮길 수 없어요')
-    expect(EDIT_HINT_ATTENDEES_TO_OUTLOOK).toBe('참석자가 있는 일정은 Outlook 캘린더로 옮길 수 없어요')
-    expect(EDIT_HINT_OUTLOOK_TARGET_NO_RECURRENCE).toBe('Outlook 캘린더로 옮기는 일정은 반복할 수 없어요')
+    expect(EDIT_HINT_OUTLOOK_NO_RECURRENCE).toBe('Outlook 일정은 반복할 수 없습니다')
+    expect(EDIT_HINT_RECURRING_TO_OUTLOOK).toBe('반복 일정은 Outlook 캘린더로 옮길 수 없습니다')
+    expect(EDIT_HINT_TAGS_TO_SHARED_OUTLOOK).toBe('태그가 있는 일정은 공유·위임받은 Outlook 캘린더로 옮길 수 없습니다')
+    expect(EDIT_HINT_OUTLOOK_EVENT_NO_MOVE).toBe('Outlook 일정은 다른 캘린더로 옮길 수 없습니다')
+    expect(EDIT_HINT_ATTENDEES_TO_OUTLOOK).toBe('참석자가 있는 일정은 Outlook 캘린더로 옮길 수 없습니다')
+    expect(EDIT_HINT_OUTLOOK_TARGET_NO_RECURRENCE).toBe('Outlook 캘린더로 옮기는 일정은 반복할 수 없습니다')
   })
   it('외부 일정은 규칙이 없으면 반복을 잠근다', () => {
     const g = editOutlookGuard({ ...base, event: { calendarId: 3, external: true, recurrenceRule: null }, selectedCalendarId: 3 })

@@ -19,13 +19,13 @@ export interface MailReporterChoice {
 export function mailReporterChoice(draft: MailIssueDraft | null, projectKey: string): MailReporterChoice {
   const sender = draft?.sender
   if (!draft || !sender) return { visible: false, senderSelectable: false, defaultReporter: 'ME', reason: null }
-  if (sender.self) return { visible: true, senderSelectable: false, defaultReporter: 'ME', reason: '내가 보낸 메일이에요' }
+  if (sender.self) return { visible: true, senderSelectable: false, defaultReporter: 'ME', reason: '내가 보낸 메일입니다' }
   if (!sender.member) {
-    return { visible: true, senderSelectable: false, defaultReporter: 'ME', reason: '보낸 사람이 워크스페이스 구성원이 아니라 고를 수 없어요' }
+    return { visible: true, senderSelectable: false, defaultReporter: 'ME', reason: '보낸 사람이 워크스페이스 구성원이 아니라 고를 수 없습니다' }
   }
   const project = draft.candidateProjects.find((p) => p.key === projectKey)
   if (!project?.senderSelectable) {
-    return { visible: true, senderSelectable: false, defaultReporter: 'ME', reason: '보낸 사람이 이 프로젝트를 볼 수 없어 고를 수 없어요' }
+    return { visible: true, senderSelectable: false, defaultReporter: 'ME', reason: '보낸 사람이 이 프로젝트를 볼 수 없어 고를 수 없습니다' }
   }
   return { visible: true, senderSelectable: true, defaultReporter: project.senderDefault ? 'SENDER' : 'ME', reason: null }
 }

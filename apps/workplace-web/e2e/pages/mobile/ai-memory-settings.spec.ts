@@ -104,5 +104,5 @@ test('고정이 가득이면 막힌 핀을 탭할 때 토스트가 뜨고, 핀·
   await blocked.scrollIntoViewIfNeeded()
   const box = await stableBox(blocked)
   await page.touchscreen.tap(box.x + box.width / 2, box.y + box.height / 2)
-  await expect(page.getByText('이 범위는 고정이 10개까지예요')).toBeVisible()
+  await expect(page.getByText('이 범위는 고정이 10개까지입니다')).toBeVisible()
 })

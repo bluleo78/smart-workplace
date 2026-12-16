@@ -251,7 +251,7 @@ function RunGroup({ agent, run, modeTitle }: { agent: AgentResponse; run: WorksR
   // 시작 실패가 쉴 때까지 미뤄진 상태(FAILED + 서버 판정 AT_IDLE) — 하던 일이 있어 서버가 바꾸지 않고 기다린다.
   // 이때도 지금 적용·재시작·종료는 하던 일을 끊으니 running 과 같은 확인을 거친다. 판정은 서버 pendingApply 만 따른다(WP-2000).
   const held = isFailureHeldUntilIdle(saved);
-  // 「바꾼 설정은 쉴 때 적용돼요」 배너 — 서버가 쉴 때로 미뤘을 때만(바로 적용이면 말하지 않는다).
+  // 「바꾼 설정은 쉴 때 적용됩니다」 배너 — 서버가 쉴 때로 미뤘을 때만(바로 적용이면 말하지 않는다).
   const applyHeld = saved?.pendingApply === 'AT_IDLE' && (status === 'APPLY_PENDING' || status === 'FAILED');
   // 서버가 바로 적용으로 판정해 새 설정으로 다시 띄우는 중 — 이미 한 번 떠 본 작업 공간(startedAt)이 있을 때만.
   const restartingWithNew = running && saved?.pendingApply === 'NOW' && observed?.startedAt != null;
@@ -508,7 +508,7 @@ function RunGroup({ agent, run, modeTitle }: { agent: AgentResponse; run: WorksR
           data-testid="agent-runtime-apply-pending"
         >
           {/* 작업 설정뿐 아니라 사람이 바꾼 AI 계정도 쉴 때 적용돼(WP-1515) 「작업」을 뺀 말로 둘 다 가리킨다. */}
-          <span className="flex-1">바꾼 설정은 쉴 때 적용돼요.</span>
+          <span className="flex-1">바꾼 설정은 쉴 때 적용됩니다.</span>
           <Button size="sm" variant="outline" disabled={pendingReq} onClick={onApplyNow} data-testid="agent-runtime-apply-now">
             지금 적용
           </Button>

@@ -38,6 +38,6 @@ export const PARENT_COPY: Record<ParentCandidateType, ParentCopy> = {
     none: '연결된 이니셔티브 없음',
     placeholder: '예: 3, 분기 계획 또는 PLAN-1 (비우면 해제)',
     loadingText: '이니셔티브를 불러오는 중…',
-    emptyText: '연결할 이니셔티브가 없어요',
+    emptyText: '연결할 이니셔티브가 없습니다',
   },
 };

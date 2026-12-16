@@ -33,9 +33,9 @@ export function runModeCards(templates: AgentTemplate[] | undefined): RunModeCar
       template: t,
     }));
   return [
-    { id: 'SERVER', mode: 'SERVER', title: '기본', description: 'Works 가 실행 · 이슈·멘션에 바로 답해요', template: null },
+    { id: 'SERVER', mode: 'SERVER', title: '기본', description: 'Works 가 실행 · 이슈·멘션에 바로 답합니다', template: null },
     ...worksRun,
-    { id: 'EXTERNAL', mode: 'EXTERNAL', title: '외부', description: '직접 띄운 AI 도구가 키로 접속해요', template: null },
+    { id: 'EXTERNAL', mode: 'EXTERNAL', title: '외부', description: '직접 띄운 AI 도구가 키로 접속합니다', template: null },
   ];
 }
 
@@ -98,26 +98,26 @@ export function modeChangeSummary(
   // 지금 작업 공간 방식에서 다른 카드로 옮기는가 — 고른 계정 풀기와 작업 설정 지우기가 같은 조건에서 출발한다.
   const leavingWorks = from.mode === 'WORKSPACE' && to.id !== from.id;
   const unbinds = bound != null && leavingWorks && (to.mode !== 'WORKSPACE' || !accountFits(bound.provider, to));
-  if (unbinds) lines.push(`고른 계정 「${bound.label}」(${accountLabel(bound.provider)}) 연결이 풀려요.`);
+  if (unbinds) lines.push(`고른 계정 「${bound.label}」(${accountLabel(bound.provider)}) 연결이 풀립니다.`);
   const leavesWithBound = unbinds && to.mode !== 'WORKSPACE';
-  if (!leavesWithBound && account && !accountFits(account, to)) lines.push(`AI 계정(${accountLabel(account)}) 연결이 해제돼요.`);
+  if (!leavesWithBound && account && !accountFits(account, to)) lines.push(`AI 계정(${accountLabel(account)}) 연결이 해제됩니다.`);
   if (leavingWorks) {
-    lines.push(`${fromTemplate?.card.title ?? from.title} 작업 설정(${workSettingNames(fromTemplate)})이 지워져요.`);
-    if (to.mode !== 'WORKSPACE') lines.push('Works 가 관리하던 접속 키는 폐기돼요.');
+    lines.push(`${fromTemplate?.card.title ?? from.title} 작업 설정(${workSettingNames(fromTemplate)})이 지워집니다.`);
+    if (to.mode !== 'WORKSPACE') lines.push('Works 가 관리하던 접속 키는 폐기됩니다.');
   }
   // 지시는 실행 방식과 상관없이 따르므로(WP-1368) 방식을 바꿔도 지시에 관한 안내는 없다.
   if (to.mode === 'SERVER' && from.mode !== 'SERVER') {
-    lines.push('Works 가 이 AI의 이슈·멘션에 바로 답해요. AI 계정을 연결해야 일할 수 있어요.');
+    lines.push('Works 가 이 AI의 이슈·멘션에 바로 답합니다. AI 계정을 연결해야 일할 수 있습니다.');
   }
   if (to.mode === 'EXTERNAL') {
-    if (from.mode === 'SERVER') lines.push('Works 는 이 AI의 이슈·멘션에 더는 바로 답하지 않아요.');
-    lines.push('직접 띄운 AI 도구가 이 AI의 키로 접속해 일해요. 바꾼 뒤 연결 방법을 따라 키를 발급해 주세요.');
-    if (from.mode === 'WORKSPACE') lines.push('코드는 그 도구를 띄운 컴퓨터의 GitHub 로그인으로 받아요.');
+    if (from.mode === 'SERVER') lines.push('Works 는 이 AI의 이슈·멘션에 더는 바로 답하지 않습니다.');
+    lines.push('직접 띄운 AI 도구가 이 AI의 키로 접속해 일합니다. 바꾼 뒤 연결 방법을 따라 키를 발급해 주세요.');
+    if (from.mode === 'WORKSPACE') lines.push('코드는 그 도구를 띄운 컴퓨터의 GitHub 로그인으로 받습니다.');
   }
   if (to.mode === 'WORKSPACE') {
-    if (from.mode === 'SERVER') lines.push('Works 는 이 AI의 이슈·멘션에 더는 바로 답하지 않고, 작업 공간을 띄워 일하게 해요.');
-    if (from.mode === 'EXTERNAL') lines.push('접속 키는 Works 가 만들어 관리해요. 직접 발급한 키는 그대로 남으니 쓰지 않으면 폐기해 주세요.');
-    lines.push('펼친 작업 설정으로 저장돼요. 실행은 저장한 뒤 상태에서 시작해요.');
+    if (from.mode === 'SERVER') lines.push('Works 는 이 AI의 이슈·멘션에 더는 바로 답하지 않고, 작업 공간을 띄워 일하게 합니다.');
+    if (from.mode === 'EXTERNAL') lines.push('접속 키는 Works 가 만들어 관리합니다. 직접 발급한 키는 그대로 남으니 쓰지 않으면 폐기해 주세요.');
+    lines.push('펼친 작업 설정으로 저장됩니다. 실행은 저장한 뒤 상태에서 시작합니다.');
   }
   return lines;
 }
@@ -150,14 +150,14 @@ export interface StartChecks {
 
 /** 시작을 막는 첫 이유 — 막히지 않으면 null. 위에서부터 고칠 순서대로 고른다. */
 export function startBlockReason(c: StartChecks): string | null {
-  if (c.inactive) return '사용 중지된 AI는 실행할 수 없어요';
-  if (c.account && c.accountCheck === 'loading') return '계정 정보를 확인하고 있어요';
-  if (c.account && c.accountCheck === 'error') return '계정 정보를 불러오지 못했어요';
+  if (c.inactive) return '사용 중지된 AI는 실행할 수 없습니다';
+  if (c.account && c.accountCheck === 'loading') return '계정 정보를 확인하고 있습니다';
+  if (c.account && c.accountCheck === 'error') return '계정 정보를 불러오지 못했습니다';
   if (c.account && !c.accountOk) return `${accountLabel(c.account)}${objectParticle(accountLabel(c.account))} 먼저 연결해 주세요`;
   if (c.needsRepos && c.missingRepoHosts.length > 0) return '저장소를 먼저 연결해 주세요';
   if (c.projectCount === 0) return '맡는 프로젝트를 먼저 정해 주세요';
   if (!c.hasLocation) return '실행 환경을 먼저 추가해 주세요';
-  if (!c.seatOk) return '실행 환경에 여유가 없어요';
+  if (!c.seatOk) return '실행 환경에 여유가 없습니다';
   if (c.missingRequired) return '작업 설정의 빈 칸을 채워 주세요';
   return null;
 }

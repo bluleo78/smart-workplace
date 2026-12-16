@@ -140,7 +140,7 @@ describe('buildDraftSavePayload', () => {
         chip({ key: 'forward-31', source: 'forward', id: 31 }),
         chip({ key: 'upload-1', id: 501 }),
         chip({ key: 'upload-2', status: 'uploading', progress: 40 }),
-        chip({ key: 'upload-3', status: 'error', error: '올리지 못했어요' }),
+        chip({ key: 'upload-3', status: 'error', error: '올리지 못했습니다' }),
         chip({ key: 'upload-4', id: 502 }),
       ],
     });

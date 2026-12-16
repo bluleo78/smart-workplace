@@ -617,12 +617,12 @@ export function shouldPromptOutlookDefault(args: {
   return 'mark'
 }
 
-export const EDIT_HINT_OUTLOOK_NO_RECURRENCE = 'Outlook 일정은 반복할 수 없어요'
-export const EDIT_HINT_RECURRING_TO_OUTLOOK = '반복 일정은 Outlook 캘린더로 옮길 수 없어요'
-export const EDIT_HINT_OUTLOOK_TARGET_NO_RECURRENCE = 'Outlook 캘린더로 옮기는 일정은 반복할 수 없어요'
-export const EDIT_HINT_TAGS_TO_SHARED_OUTLOOK = '태그가 있는 일정은 공유·위임받은 Outlook 캘린더로 옮길 수 없어요'
-export const EDIT_HINT_ATTENDEES_TO_OUTLOOK = '참석자가 있는 일정은 Outlook 캘린더로 옮길 수 없어요'
-export const EDIT_HINT_OUTLOOK_EVENT_NO_MOVE = 'Outlook 일정은 다른 캘린더로 옮길 수 없어요'
+export const EDIT_HINT_OUTLOOK_NO_RECURRENCE = 'Outlook 일정은 반복할 수 없습니다'
+export const EDIT_HINT_RECURRING_TO_OUTLOOK = '반복 일정은 Outlook 캘린더로 옮길 수 없습니다'
+export const EDIT_HINT_OUTLOOK_TARGET_NO_RECURRENCE = 'Outlook 캘린더로 옮기는 일정은 반복할 수 없습니다'
+export const EDIT_HINT_TAGS_TO_SHARED_OUTLOOK = '태그가 있는 일정은 공유·위임받은 Outlook 캘린더로 옮길 수 없습니다'
+export const EDIT_HINT_ATTENDEES_TO_OUTLOOK = '참석자가 있는 일정은 Outlook 캘린더로 옮길 수 없습니다'
+export const EDIT_HINT_OUTLOOK_EVENT_NO_MOVE = 'Outlook 일정은 다른 캘린더로 옮길 수 없습니다'
 
 export type EditOutlookGuard = {
   recurrenceLocked: boolean

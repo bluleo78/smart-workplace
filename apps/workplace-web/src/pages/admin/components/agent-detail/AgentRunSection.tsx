@@ -245,12 +245,12 @@ function PendingSwitch({
   const save = useSaveAgentRuntimeSetting(agent.id);
   const [confirmOpen, setConfirmOpen] = useState(false);
   const busy = setRuntime.isPending || useServer.isPending || save.isPending;
-  // 지금 연결된 AI 계정 — 새 방식이 그 계정으로 일하지 못하면 확인 창에 「연결이 해제돼요」를 보인다(끊기는 서버가 방식 변경과 함께 한다, WP-1296).
+  // 지금 연결된 AI 계정 — 새 방식이 그 계정으로 일하지 못하면 확인 창에 「연결이 해제됩니다」를 보인다(끊기는 서버가 방식 변경과 함께 한다, WP-1296).
   const credential = useAgentProviderCredentialMeta(agent.id);
   // 계정 목록에서 고른 계정(WP-1451) — 작업 공간 AI 만 묶이므로 그때만 묻는다(계정 고르기와 같은 캐시). 방식을 바꾸며 서버가 풀면 확인 창에 알린다.
   const bound = useAgentBoundAccount(from.mode === 'WORKSPACE' ? agent.id : null);
   const summary = modeChangeSummary(from, to, fromTemplate, credential.data?.provider ?? null, bound.data ?? null);
-  // 작업 공간에서 출발하면 고른 계정을 다 받기 전엔 요약에 「고른 계정 … 연결이 풀려요」가 빠질 수 있다 — 받을 때까지(성공·실패) 확정을 막는다.
+  // 작업 공간에서 출발하면 고른 계정을 다 받기 전엔 요약에 「고른 계정 … 연결이 풀립니다」가 빠질 수 있다 — 받을 때까지(성공·실패) 확정을 막는다.
   const boundLoading = from.mode === 'WORKSPACE' && bound.isPending;
 
   const apply = () => {

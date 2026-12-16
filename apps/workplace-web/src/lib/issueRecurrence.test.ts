@@ -156,7 +156,7 @@ describe('runNowState', () => {
   test('남의 개인 비서 일정은 주인만 — 읽기 전용·실행 중보다 먼저 그 이유를 보인다', () => {
     const s = runNowState({ ...r, editable: false, testRunning: true }, true, false)
     expect(s.disabled).toBe(true)
-    expect(s.reason).toBe('다른 사람의 개인 비서 일정이라 그 주인만 실행할 수 있어요')
+    expect(s.reason).toBe('다른 사람의 개인 비서 일정이라 그 주인만 실행할 수 있습니다')
   })
   test('읽기 전용 이슈는 잠근다', () => {
     expect(runNowState(r, true, false).reason).toContain('고칠 수 있는 사람만')

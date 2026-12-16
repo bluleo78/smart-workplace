@@ -88,12 +88,12 @@ describe('notificationAction — 워크플로우 되돌림 한도 (WP-1985)', ()
 describe('개인 비서 연결 해제 문구 (WP-1170)', () => {
   it('행위자가 있으면 이름 뒤에 붙는 해제 문구', () => {
     expect(notificationAction(n({ type: 'PERSONAL_ASSISTANT_REVOKED', actorName: '김관리' }))).toBe(
-      '님이 내 개인 비서의 AI 연결을 해제했어요 — 다시 연결해 주세요',
+      '님이 내 개인 비서의 AI 연결을 해제했습니다 — 다시 연결해 주세요',
     );
   });
 
   it('행위자 없는 문구는 주어 없이 해제됐다고 알린다', () => {
-    expect(PERSONAL_ASSISTANT_REVOKED_NO_ACTOR).toBe('내 개인 비서의 AI 연결이 해제됐어요 — 다시 연결해 주세요');
+    expect(PERSONAL_ASSISTANT_REVOKED_NO_ACTOR).toBe('내 개인 비서의 AI 연결이 해제됐습니다 — 다시 연결해 주세요');
   });
 });
 

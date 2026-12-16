@@ -429,7 +429,7 @@ test('기본값_새_창이어도_첨부를_올리는_중이면_옮기지_않고_
 
   expect(await screen.findByText('새 창으로 열지 못해 우측 하단에 열었어요')).toBeInTheDocument()
   // 이유는 알림 설명과 칩 목록 위 안내에 각각 보인다.
-  expect(screen.getAllByText('첨부를 올리는 중이에요. 다 올라가면 보낼 수 있어요.').length).toBeGreaterThanOrEqual(1)
+  expect(screen.getAllByText('첨부를 올리는 중입니다. 다 올라가면 보낼 수 있습니다.').length).toBeGreaterThanOrEqual(1)
   expect(win.close).toHaveBeenCalledTimes(1)
   // 임시저장하지도 주소를 옮기지도 않고, 우측 하단 창이 그대로 보인다.
   expect(post.calls).toHaveLength(0)

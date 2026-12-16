@@ -538,10 +538,10 @@ export function runNowState(
   if (!r) return { visible: false, disabled: true, reason: null, running: false };
   const running = r.testRunning === true || pending;
   if (r.editable === false) {
-    return { visible: true, disabled: true, reason: '다른 사람의 개인 비서 일정이라 그 주인만 실행할 수 있어요', running };
+    return { visible: true, disabled: true, reason: '다른 사람의 개인 비서 일정이라 그 주인만 실행할 수 있습니다', running };
   }
-  if (locked) return { visible: true, disabled: true, reason: '이 이슈를 고칠 수 있는 사람만 실행할 수 있어요', running };
-  if (running) return { visible: true, disabled: true, reason: '실행 중이에요 — 결과가 채팅에 남은 뒤 다시 실행할 수 있어요', running };
+  if (locked) return { visible: true, disabled: true, reason: '이 이슈를 고칠 수 있는 사람만 실행할 수 있습니다', running };
+  if (running) return { visible: true, disabled: true, reason: '실행 중입니다 — 결과가 채팅에 남은 뒤 다시 실행할 수 있습니다', running };
   return { visible: true, disabled: false, reason: null, running: false };
 }
 

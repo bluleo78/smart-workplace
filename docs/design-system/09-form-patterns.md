@@ -405,5 +405,5 @@ export type ExternalContactFormData = z.infer<typeof externalContactSchema>;
 
 폼형 설정 화면(`SettingsPage width="form"`)을 새로 만들면 화면 안 가이드 문구를 코드에 두지 않는다. 매뉴얼 해당 장에 절을 쓰고(manual-authoring 스킬 — 제목에 `{help=<id>}`), 화면은 `SettingsPage help={{ id, name }}` 을 넘기고 화면 칸에 `data-help="<id>"` 를 단다. 배치는 [03 §설정 화면 설명](03-spacing-layout.md), 구성은 [04 §A-3](04-components.md).
 
-- 문구 규칙(해요체, 코드로 확인한 사실만)은 매뉴얼 문체·용어 계약을 따른다.
+- 문구 규칙(합니다체, 코드로 확인한 사실만)은 매뉴얼 문체·용어 계약을 따르고, 어미 변환은 [06 §F 문구 문체](06-feedback-states.md)를 본다.
 - 대상에 따라 규칙이 다르면(팀 vs 개인 프로젝트) 절을 나눈다 — 한 문단에 조건을 섞지 않는다.

@@ -7,7 +7,7 @@ import { AiContent } from '../ai/AiContent'
 import { Button } from '../ui/button'
 
 /**
- * 점검 카드. 진행 중이면 안내, 실패면 실패 문구, 완료면 칩 + headline + 근거 목록 + 「AI 판단이라 틀릴 수 있어요」 꼬리.
+ * 점검 카드. 진행 중이면 안내, 실패면 실패 문구, 완료면 칩 + headline + 근거 목록 + 「AI 판단이라 틀릴 수 있습니다」 꼬리.
  * 근거는 주의·높음이면 「위협 근거」, 낮음이면 흐린 「참고 정보」로 나눠 보인다 — 위협이 아닌 것을 경고처럼 읽지 않게(WP-1283).
  * 지난 판정 기준의 결과면 안내와 「다시 점검」을 함께 둔다.
  * 조회는 패널 가용성 판정(usePanelAvailability)·안내 줄과 같은 쿼리 캐시를 쓴다.
@@ -21,7 +21,7 @@ export function SecurityCheckCard({ path }: { path: string }) {
       {inProgress ? (
         <p className="text-sm text-muted-foreground">AI가 점검하는 중…</p>
       ) : failed || !view || view.status !== 'DONE' || !view.risk ? (
-        <p className="text-sm text-muted-foreground">보안 점검을 하지 못했어요</p>
+        <p className="text-sm text-muted-foreground">보안 점검을 하지 못했습니다</p>
       ) : (
         <div className="space-y-2">
           <div className="flex items-start gap-2">
@@ -49,7 +49,7 @@ export function SecurityCheckCard({ path }: { path: string }) {
               </Button>
             </div>
           )}
-          <p className="text-xs text-muted-foreground">AI 판단이라 틀릴 수 있어요 · {formatDateTimeMinute(view.checkedAt)}</p>
+          <p className="text-xs text-muted-foreground">AI 판단이라 틀릴 수 있습니다 · {formatDateTimeMinute(view.checkedAt)}</p>
         </div>
       )}
     </AiContent>

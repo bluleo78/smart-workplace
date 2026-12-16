@@ -70,20 +70,20 @@ const NOUN: Record<Exclude<SharedSpaceType, 'ORG'>, string> = { PROJECT: '프로
 export function spaceHint(s: SharedMemorySpace): string {
   if (s.type === 'ORG') {
     return s.canManage
-      ? '조직의 모든 AI 대화에 반영돼요. 관리자만 쓰고 고칠 수 있고, AI는 바꾸지 않아요.'
-      : '조직의 모든 AI 대화에 반영돼요. 관리자만 바꿀 수 있어요.';
+      ? '조직의 모든 AI 대화에 반영됩니다. 관리자만 쓰고 고칠 수 있고, AI는 바꾸지 않습니다.'
+      : '조직의 모든 AI 대화에 반영됩니다. 관리자만 바꿀 수 있습니다.';
   }
-  const base = `이 ${NOUN[s.type]}에서 일하는 모든 AI가 읽어요. 대화에서 나온 팀 규칙은 AI가 기억하고 정리해요. 팀 모두에게 적용되는 규칙만 적어 주세요.`;
-  if (s.canManage) return `${base} 모든 항목을 고치고 지울 수 있어요.`;
-  return s.canAdd ? `${base} 고치기·지우기는 내가 추가했거나 요청한 항목만 할 수 있어요.` : base;
+  const base = `이 ${NOUN[s.type]}에서 일하는 모든 AI가 읽습니다. 대화에서 나온 팀 규칙은 AI가 기억하고 정리합니다. 팀 모두에게 적용되는 규칙만 적어 주세요.`;
+  if (s.canManage) return `${base} 모든 항목을 고치고 지울 수 있습니다.`;
+  return s.canAdd ? `${base} 고치기·지우기는 내가 추가했거나 요청한 항목만 할 수 있습니다.` : base;
 }
 
 /** 기록 대화상자 안내. */
 export function historyIntro(s: SharedMemorySpace): string {
-  if (s.canManage) return '최근 90일 동안 바뀐 내용이에요. 항목마다 되돌릴 수 있어요.';
+  if (s.canManage) return '최근 90일 동안 바뀐 내용입니다. 항목마다 되돌릴 수 있습니다.';
   return s.canAdd
-    ? '최근 90일 동안 바뀐 내용이에요. 내가 추가했거나 요청한 항목은 되돌릴 수 있어요.'
-    : '최근 90일 동안 바뀐 내용이에요.';
+    ? '최근 90일 동안 바뀐 내용입니다. 내가 추가했거나 요청한 항목은 되돌릴 수 있습니다.'
+    : '최근 90일 동안 바뀐 내용입니다.';
 }
 
 /** 행 메타(날짜 앞) — 대화에서 뽑힌 항목은 누구에게나 이름 없이. */

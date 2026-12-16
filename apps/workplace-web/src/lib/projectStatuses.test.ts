@@ -181,25 +181,25 @@ describe('프로젝트 상태 순서·삭제·색(WP-809)', () => {
     expect(isDefaultStatus(MIXED, byId(12))).toBe(false);
     const full = Array.from({ length: STATUS_LIMIT }, (_, i) => st(100 + i, `s${i}`, 'IN_PROGRESS', i));
     expect(STATUS_LIMIT).toBe(20);
-    expect(statusAddBlockedReason(full)).toBe('상태는 프로젝트당 20개까지예요');
+    expect(statusAddBlockedReason(full)).toBe('상태는 프로젝트당 20개까지입니다');
     expect(statusAddBlockedReason(full.slice(1))).toBeUndefined();
   });
 
   it('deletionWarning: 진행 중→완료 3개면 종료 시각 구절까지 넣는다', () => {
     expect(deletionWarning('IN_PROGRESS', 'DONE', 3)).toBe(
-      '범주가 진행 중 → 완료로 바뀌어요. 이슈 3개가 완료로 처리되고 종료 시각이 기록돼요. 담당자에게 알림은 가지 않아요.',
+      '범주가 진행 중 → 완료로 바뀝니다. 이슈 3개가 완료로 처리되고 종료 시각이 기록됩니다. 담당자에게 알림은 가지 않습니다.',
     );
     // 할 일 → 취소도 열린 → 종료라 구절이 붙는다.
-    expect(deletionWarning('TODO', 'CANCELED', 1)).toContain('취소로 처리되고 종료 시각이 기록돼요');
+    expect(deletionWarning('TODO', 'CANCELED', 1)).toContain('취소로 처리되고 종료 시각이 기록됩니다');
   });
 
   it('deletionWarning: 완료→취소는 종료 시각 구절 없이, 같은 범주는 null', () => {
     expect(deletionWarning('DONE', 'CANCELED', 2)).toBe(
-      '범주가 완료 → 취소로 바뀌어요. 이슈 2개가 취소로 처리돼요. 담당자에게 알림은 가지 않아요.',
+      '범주가 완료 → 취소로 바뀝니다. 이슈 2개가 취소로 처리됩니다. 담당자에게 알림은 가지 않습니다.',
     );
     // 진행 중은 받침이 있어 「으로」 — 종료 → 열린 범주도 구절이 없다.
     expect(deletionWarning('DONE', 'IN_PROGRESS', 4)).toBe(
-      '범주가 완료 → 진행 중으로 바뀌어요. 이슈 4개가 진행 중으로 처리돼요. 담당자에게 알림은 가지 않아요.',
+      '범주가 완료 → 진행 중으로 바뀝니다. 이슈 4개가 진행 중으로 처리됩니다. 담당자에게 알림은 가지 않습니다.',
     );
     expect(deletionWarning('IN_PROGRESS', 'IN_PROGRESS', 5)).toBeNull();
   });

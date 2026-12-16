@@ -40,12 +40,12 @@ export const COMPOSE_ATTACHMENT_TOTAL_MAX = ATTACHMENT_MAX_BYTES;
 const LIMIT_MB = COMPOSE_ATTACHMENT_TOTAL_MAX / (1024 * 1024);
 /** 합계 줄의 상한 — 공용 크기 포매터(formatFileSize)와 같은 "숫자 단위" 띄어쓰기("4.2 MB / 25 MB"). */
 export const COMPOSE_ATTACHMENT_LIMIT_LABEL = `${LIMIT_MB} MB`;
-/** 문장 안 상한 이름("25MB를 넘어요"·"25MB까지"). */
+/** 문장 안 상한 이름("25MB를 넘습니다"·"25MB까지"). */
 export const COMPOSE_ATTACHMENT_LIMIT_WORD = `${LIMIT_MB}MB`;
 /** 한도를 넘어 붙이지 못한 파일의 칩 사유. */
-export const OVER_LIMIT_MESSAGE = `${COMPOSE_ATTACHMENT_LIMIT_WORD}를 넘어요`;
+export const OVER_LIMIT_MESSAGE = `${COMPOSE_ATTACHMENT_LIMIT_WORD}를 넘습니다`;
 /** 서버·네트워크 실패의 칩 사유(다시 시도 가능). */
-export const UPLOAD_FAILED_MESSAGE = '올리지 못했어요';
+export const UPLOAD_FAILED_MESSAGE = '올리지 못했습니다';
 
 /** 합계에 드는 첨부 — 실패한 칩은 보내지 않으므로 뺀다(올리는 중은 곧 붙을 것이라 넣는다). */
 function counted(items: ComposeAttachment[]): ComposeAttachment[] {
@@ -140,14 +140,14 @@ export interface SendBlock {
  */
 export function sendBlock(items: ComposeAttachment[], reservedBytes = 0): SendBlock | null {
   if (items.some((a) => a.status === 'error')) {
-    return { reason: '올리지 못한 첨부를 빼거나 다시 시도해야 보낼 수 있어요.', tone: 'error' };
+    return { reason: '올리지 못한 첨부를 빼거나 다시 시도해야 보낼 수 있습니다.', tone: 'error' };
   }
   // 붙일 때마다 한도를 보지만, 전달로 연 순간 원본 첨부 + 본문 이미지가 이미 넘을 수 있다 — 서버 거절 전에 알린다.
   if (attachmentTotals(items, reservedBytes).bytes > COMPOSE_ATTACHMENT_TOTAL_MAX) {
-    return { reason: `첨부가 모두 ${COMPOSE_ATTACHMENT_LIMIT_WORD}를 넘어요. 첨부를 빼야 보낼 수 있어요.`, tone: 'error' };
+    return { reason: `첨부가 모두 ${COMPOSE_ATTACHMENT_LIMIT_WORD}를 넘습니다. 첨부를 빼야 보낼 수 있습니다.`, tone: 'error' };
   }
   if (items.some((a) => a.status === 'uploading')) {
-    return { reason: '첨부를 올리는 중이에요. 다 올라가면 보낼 수 있어요.', tone: 'pending' };
+    return { reason: '첨부를 올리는 중입니다. 다 올라가면 보낼 수 있습니다.', tone: 'pending' };
   }
   return null;
 }

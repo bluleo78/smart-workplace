@@ -83,9 +83,9 @@ export function accountChangeWhen(appliesAtIdle: boolean, stopped: boolean): Acc
  * 쉬는 중이거나, 시작에 실패했는데 하던 일이 없으면 바로 다시 시작한다(WP-2000). 꺼져 있으면 다음에 시작할 때 적용된다(WP-2020).
  */
 export const ACCOUNT_SWITCH_NOTICE: Record<AccountChangeWhen, string> = {
-  atIdle: '하던 작업이 있으면 마치고 쉴 때 새 계정으로 바뀌어요. 바로 바꾸려면 바꾼 뒤 「지금 적용」을 누르세요',
-  now: '바꾸면 이 AI의 작업 공간이 새 계정으로 다시 시작돼요',
-  stopped: '바꾸면 다음에 시작할 때 새 계정이 적용돼요',
+  atIdle: '하던 작업이 있으면 마치고 쉴 때 새 계정으로 바뀝니다. 바로 바꾸려면 바꾼 뒤 「지금 적용」을 누르세요',
+  now: '바꾸면 이 AI의 작업 공간이 새 계정으로 다시 시작됩니다',
+  stopped: '바꾸면 다음에 시작할 때 새 계정이 적용됩니다',
 };
 
 /**
@@ -93,7 +93,7 @@ export const ACCOUNT_SWITCH_NOTICE: Record<AccountChangeWhen, string> = {
  * 쉴 때 적용이면 아직 옛 계정으로 일하니 바뀐 시점을 오해하지 않게, 꺼진 AI 는 지금 작업 공간이 뜨지 않는다는 점을 덧말이 암시한다.
  */
 export const ACCOUNT_SWITCHED_TOAST_SUFFIX: Record<AccountChangeWhen, string> = {
-  atIdle: ' 쉴 때 적용돼요.',
+  atIdle: ' 쉴 때 적용됩니다.',
   now: '',
-  stopped: ' 다음에 시작할 때 적용돼요.',
+  stopped: ' 다음에 시작할 때 적용됩니다.',
 };

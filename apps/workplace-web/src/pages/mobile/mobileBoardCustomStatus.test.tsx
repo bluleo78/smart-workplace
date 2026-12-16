@@ -142,7 +142,7 @@ describe('모바일 보드 — 상태 탭 동작', () => {
     await user.click(await screen.findByTestId('board-tab-menu'))
     const item = await screen.findByTestId('mobile-action-status-add-after')
     expect(item).toBeDisabled()
-    expect(item).toHaveTextContent('상태는 프로젝트당 20개까지예요')
+    expect(item).toHaveTextContent('상태는 프로젝트당 20개까지입니다')
   })
 
   // 추가 — 시트 문구(현재 상태·범주), 30자 초과 오류는 요청 없이, 정상 이름은 { name, category, afterStatusId } 로 보내고

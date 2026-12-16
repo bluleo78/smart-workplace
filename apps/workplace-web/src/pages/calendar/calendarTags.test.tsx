@@ -77,7 +77,7 @@ describe('일정 상세 태그 줄', () => {
     })
     renderCalendarPage('/calendar?eventId=42', calendarHandlers({ calendars: CALENDARS, events: [ev], tags: TAGS }))
     expect(await screen.findByTestId('event-detail-tags-hint')).toHaveTextContent(
-      'Outlook 범주에서 가져온 태그예요 · Outlook에서 바꿀 수 있어요',
+      'Outlook 범주에서 가져온 태그입니다 · Outlook에서 바꿀 수 있습니다',
     )
     expect(chipNames()).toEqual(['사내 공유', '운영'])
     // 읽기 전용이라 「＋ 태그」가 없다
@@ -94,7 +94,7 @@ describe('일정 상세 태그 줄', () => {
       '/calendar?eventId=43',
       [put.handler, ...calendarHandlers({ calendars: CALENDARS, events: [ev], tags: TAGS })],
     )
-    expect(await screen.findByTestId('event-detail-tags-hint')).toHaveTextContent('Outlook 범주에도 함께 반영돼요 (없던 범주는 색 없이)')
+    expect(await screen.findByTestId('event-detail-tags-hint')).toHaveTextContent('Outlook 범주에도 함께 반영됩니다 (없던 범주는 색 없이)')
     expect(chipNames()).toEqual(['사내 공유'])
     await user.click(screen.getByTestId('event-detail-tag-add'))
     await user.click(within(await screen.findByTestId('calendar-tag-picker')).getByTestId('calendar-tag-option-2'))
@@ -109,7 +109,7 @@ describe('일정 상세 태그 줄', () => {
     })
     renderCalendarPage('/calendar?eventId=44', calendarHandlers({ calendars: CALENDARS, events: [ev], tags: TAGS }))
     expect(await screen.findByTestId('event-detail-tags-hint')).toHaveTextContent(
-      '반복 일정 전체의 Outlook 범주에 함께 반영돼요 (없던 범주는 색 없이)',
+      '반복 일정 전체의 Outlook 범주에 함께 반영됩니다 (없던 범주는 색 없이)',
     )
     expect(screen.getByTestId('event-detail-tag-add')).toBeInTheDocument()
   })
@@ -287,7 +287,7 @@ describe('편집·새 일정 폼의 태그(폼 상태, WP-801)', () => {
     await user.click(screen.getByTestId('calendar-form-submit'))
     const scope2 = await screen.findByTestId('calendar-recurrence-scope-dialog')
     expect(within(scope2).getByTestId('calendar-recurrence-scope-note')).toHaveTextContent(
-      '태그는 회차마다 따로 붙지 않고 반복 일정에 함께 붙어요',
+      '태그는 회차마다 따로 붙지 않고 반복 일정에 함께 붙습니다',
     )
     await user.click(within(scope2).getByTestId('calendar-recurrence-scope-following'))
 

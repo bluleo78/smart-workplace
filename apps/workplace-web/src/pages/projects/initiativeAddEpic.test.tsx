@@ -140,7 +140,7 @@ describe('에픽 상세 — 상위 이니셔티브', () => {
     await waitFor(() => expect(bodies).toEqual([{ parentKey: 'PLN-1' }]))
   })
 
-  test('후보가 없으면 「연결할 이니셔티브가 없어요」', async () => {
+  test('후보가 없으면 「연결할 이니셔티브가 없습니다」', async () => {
     const { user } = renderScreen(<IssueParentSlot projectKey="SYN" issueNumber={3} parent={null} isSubtask={false} isEpic />, {
       path: '/projects/SYN/issues/3',
       handlers: [
@@ -151,7 +151,7 @@ describe('에픽 상세 — 상위 이니셔티브', () => {
     })
     await user.click(screen.getByTestId('issue-parent-edit'))
     await user.type(await screen.findByTestId('parent-number-input'), '없는')
-    expect(await screen.findByText('연결할 이니셔티브가 없어요')).toBeInTheDocument()
+    expect(await screen.findByText('연결할 이니셔티브가 없습니다')).toBeInTheDocument()
   })
 
   test('에픽 상세 레일에 「상위 이니셔티브」 칸이 있다', async () => {
