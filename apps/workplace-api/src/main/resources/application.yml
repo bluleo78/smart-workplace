@@ -300,6 +300,15 @@ server:
     # multipart 파트 머리글 한도(WP-560). Tomcat 기본 512B 는 한글 150자 파일명(UTF-8 450B)만으로 넘쳐 작은 파일도 「크기 초과」로
     # 거절됐다. 8KB 면 파일명 약 2,700자(한글)까지 머리글을 받는다 — 저장 길이 한도는 파일 쪽에서 따로 다룬다.
     max-part-header-size: 8KB
+  # API JSON 응답만 압축한다(WP-2936) — mime-types 를 명시해 압축 범위를 API JSON 에서 멈춘다.
+  # Spring 기본 목록(text/html·text/plain·text/css·text/javascript·application/xml 등) 전체에 걸면
+  # 드라이브 파일·첨부·메일 첨부 다운로드가 gzip·chunked 로 바뀌어 Content-Length 가 사라지고,
+  # Resource 본문의 Range 206 도 Tomcat 이 상태 코드를 보지 않고 압축해 Content-Range 가 어긋난다.
+  # text/event-stream(SSE) 도 명시 목록에 없어 압축되지 않는다 — 넣으면 /api/v1/events 의 flush 가 밀린다.
+  # min-response-size 기본 2KB 유지.
+  compression:
+    enabled: true
+    mime-types: application/json,application/problem+json
 
 management:
   endpoints:
