@@ -1,5 +1,6 @@
 // 상단 가운데 고정 틀(WP-1324, 검색은 WP-1353 에서 팔레트로 교체) — AI 칩과 그 오른쪽 통합 검색·도움말(WP-1505) 단추가 함께 쓰는 자리.
 // 비서 없는 워크스페이스에서는 검색이 가운데, 도움말이 그 오른쪽에 선다.
+// WP-2925: 틀은 body 포털이 아니라 호출한 자리(AppLayout 의 레일과 본문 사이)에 그대로 그린다 — DOM 순서가 시각 순서(레일 → 칩·검색·「?」 → 본문)를 따라 Tab 순서가 맞는다. fixed 라 레이아웃에는 영향이 없다.
 // 칩만 있던 때 AIChip 이 맡던 위치 계산을 여기로 옮겼다 — AI 와 무관한 검색이 AI 칩 컴포넌트에 기대지 않게.
 // WP-1611: 앞 단계(접기·동그라미)를 다 써도 제목 자리가 모자라면(docked) 틀을 숨기고 같은 단추를 페이지 헤더 안(오른쪽 액션 앞)에 그린다.
 import { type ReactNode, useLayoutEffect, useRef, useState } from 'react';
@@ -25,7 +26,7 @@ const TOP_CENTER_POSITION =
   // 검색은 이 자리에서 펼치지 않고 가운데 모달 팔레트(SearchPalette)로 열리므로 이 틀의 크기에 영향이 없다.
   // 모바일은 AppRail 보정이 불필요하므로 left-1/2 유지.
   // WP-1261: pointer-events-auto — 패널이 닫힌 채 modal 다이얼로그(첨부 미리 보기 등)가 열리면 Radix 가 body 에
-  // pointer-events:none 을 거는데, body 직속 포털인 칩도 그 차단을 물려받아 눌리지 않았다. 칩만 다시 받게 한다
+  // pointer-events:none 을 거는데, 칩도 그 차단을 물려받아 눌리지 않았다(그때는 body 직속 포털, 지금은 셸 안이지만 body 상속은 같다). 칩만 다시 받게 한다
   // (data-ai-panel 이라 다이얼로그는 닫히지 않고, side 로 바뀌면 다이얼로그가 non-modal 로 다시 마운트돼 패널 옆으로 비켜선다).
   'fixed left-1/2 top-3 z-[70] -translate-x-1/2 transition-[left] duration-200 ease-in-out panel-resizing:transition-none lg:left-[min(calc(50%+28px),calc(100%-var(--right-dock-width)-150px),calc(100%-var(--right-dock-width)-var(--ai-actions-width,0px)-var(--ai-chip-offset,182px)))]';
 
@@ -69,7 +70,7 @@ export function TopCenterSlot({ children, trailing, densityChip = false }: {
   // 단추 묶음 상자는 마운트 동안 하나로 고정한다 — 포털 대상이 바뀌지 않아야 단추가 다시 마운트되지 않는다.
   const [chipBox] = useState(createButtonBox);
   const [trailingBox] = useState(createButtonBox);
-  // 헤더 우측 액션 폭을 --ai-actions-width 로 넘긴다(3 번째 min() 항) — 칩 포털이 body 직속이라 액션 폭을 CSS 로 알 수 없기 때문.
+  // 헤더 우측 액션 폭을 --ai-actions-width 로 넘긴다(3 번째 min() 항) — 틀이 헤더와 다른 가지(fixed)에 있어 액션 폭을 CSS 로 알 수 없기 때문.
   useAiActionsWidth();
   const { docked } = useHeaderDensity();
   const header = useActiveDensityHeader();
@@ -100,27 +101,24 @@ export function TopCenterSlot({ children, trailing, densityChip = false }: {
 
   return (
     <>
-      {createPortal(
-        // 헤더에 넣은 동안에도 틀은 마운트한 채 숨긴다(WP-1611) — 밀도 측정(HeaderDensityContext)이 이 틀의 자리로
-        // 「가운데로 돌아가면 남을 제목 자리」를 재고, useAiActionsWidth 도 계속 위치 변수를 넘긴다.
-        // 그동안 단추 상자는 헤더로 옮겨 가 있고 틀에는 같은 폭(32px 동그라미)의 빈 자리만 남는다 — 단추·testid 는 늘 한 곳에만 있다.
-        // 보이지도 눌리지도 읽히지도 않게(invisible·pointer-events-none·aria-hidden·inert).
-        <div
-          ref={frameRef}
-          data-ai-chip
-          data-ai-docked={dock ? '' : undefined}
-          aria-hidden={dock ? true : undefined}
-          inert={dock ? true : undefined}
-          className={cn(TOP_CENTER_POSITION, dock ? 'pointer-events-none invisible' : 'pointer-events-auto')}
-        >
-          {/* chipBox 가 들어오는 자리 — React 는 이 안에 아무것도 그리지 않는다(상자는 레이아웃 효과가 넣는다). */}
-          <div ref={chipSpotRef} className="contents" />
-          {dock && <span className="block h-8 w-8" data-ai-density-chip={densityChip ? '' : undefined} />}
-          {/* trailingBox 가 들어오는 자리. ml-2·gap-2(8px) — TOP_CENTER_POSITION 의 150px(칩 반폭 70 + 8 + 검색 32 + 8 + 「?」 32)와 맞물린다. */}
-          <div ref={trailingSpotRef} className="absolute left-full top-0 ml-2 flex gap-2" />
-        </div>,
-        document.body,
-      )}
+      {/* 헤더에 넣은 동안에도 틀은 마운트한 채 숨긴다(WP-1611) — 밀도 측정(HeaderDensityContext)이 이 틀의 자리로
+          「가운데로 돌아가면 남을 제목 자리」를 재고, useAiActionsWidth 도 계속 위치 변수를 넘긴다.
+          그동안 단추 상자는 헤더로 옮겨 가 있고 틀에는 같은 폭(32px 동그라미)의 빈 자리만 남는다 — 단추·testid 는 늘 한 곳에만 있다.
+          보이지도 눌리지도 읽히지도 않게(invisible·pointer-events-none·aria-hidden·inert). */}
+      <div
+        ref={frameRef}
+        data-ai-chip
+        data-ai-docked={dock ? '' : undefined}
+        aria-hidden={dock ? true : undefined}
+        inert={dock ? true : undefined}
+        className={cn(TOP_CENTER_POSITION, dock ? 'pointer-events-none invisible' : 'pointer-events-auto')}
+      >
+        {/* chipBox 가 들어오는 자리 — React 는 이 안에 아무것도 그리지 않는다(상자는 레이아웃 효과가 넣는다). */}
+        <div ref={chipSpotRef} className="contents" />
+        {dock && <span className="block h-8 w-8" data-ai-density-chip={densityChip ? '' : undefined} />}
+        {/* trailingBox 가 들어오는 자리. ml-2·gap-2(8px) — TOP_CENTER_POSITION 의 150px(칩 반폭 70 + 8 + 검색 32 + 8 + 「?」 32)와 맞물린다. */}
+        <div ref={trailingSpotRef} className="absolute left-full top-0 ml-2 flex gap-2" />
+      </div>
       {/* 단추는 위치와 상관없이 늘 같은 상자에 그린다 — 헤더 ↔ 가운데를 오가도 다시 마운트되지 않는다. */}
       {createPortal(children, chipBox)}
       {trailing != null && createPortal(trailing, trailingBox)}

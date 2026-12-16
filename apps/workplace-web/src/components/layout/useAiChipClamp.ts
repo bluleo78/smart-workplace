@@ -5,12 +5,14 @@
 // 이 훅은 그 결과인 칩 왼쪽 경계만 재므로 계산이 바뀌지 않는다.
 import { type RefObject, useLayoutEffect } from 'react'
 
+import { TOP_CENTER_FRAME_SELECTOR } from '@/components/ai/aiPanelSurface'
+
 /** 칩과 좌측 그룹 사이 최소 간격(px). */
 const CHIP_GAP = 16
 /** 칩이 아무리 가까워도 남기는 좌측 그룹 최소 폭(px) — 칩이 그룹보다 왼쪽에 있는 극단 배치 대비. */
 const MIN_GROUP_WIDTH = 120
 /** 상단 가운데 틀 표식(AIChip·TopCenterSlot 의 data-ai-chip — 비서가 없으면 검색 트리거 틀, WP-1324·WP-1353). */
-const CHIP_SELECTOR = '[data-ai-chip]'
+const CHIP_SELECTOR = TOP_CENTER_FRAME_SELECTOR
 /** 헤더 우측 액션 표식(Page.Header 의 data-ai-actions) — 액션 폭이 칩 left 를 결정한다(3 번째 min 항, WP-1415). */
 const ACTIONS_SELECTOR = '[data-ai-actions]'
 

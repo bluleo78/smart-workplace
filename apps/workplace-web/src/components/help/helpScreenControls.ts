@@ -1,7 +1,7 @@
 // 도움말 본문의 굵은 화면 문구 ↔ 실제 화면 버튼 잇기(WP-1505).
 // 매뉴얼은 화면 버튼 이름을 굵게 쓴다(「**토큰 다시 넣기** 를 누른다」). 본문 글자에 마우스를 올리면 같은 이름의 화면 버튼을 강조해
 // 어디를 누르라는 것인지 바로 보이게 한다. 반대 방향(버튼 포커스 → 본문 강조)은 포커스 신호를 다루는 WP-1506 몫이다(계획 「내가 정한 것」 11).
-import { AI_PANEL_SELECTOR, HELP_PANEL_SELECTOR } from '@/components/ai/aiPanelSurface'
+import { AI_PAGE_ROOT_SELECTOR, AI_PANEL_SELECTOR, HELP_PANEL_SELECTOR, TOP_CENTER_FRAME_SELECTOR } from '@/components/ai/aiPanelSurface'
 
 /**
  * 강조 후보 — 사람이 누를 수 있는 것만(글 조각·제목은 빼서 엉뚱한 곳이 빛나지 않게).
@@ -11,13 +11,15 @@ export const CONTROL_SELECTOR = 'button, a[href], [role="button"], [role="tab"],
 
 /**
  * 찾는 범위 — 앱 셸 페이지 영역([data-ai-page-root]: 레일·본문·오른쪽 도킹, 휴대폰은 탭 셸)과 상단 가운데 틀([data-ai-chip]: AI 칩·검색·「?」,
- * body 직속 포털이라 페이지 영역 밖). 굵은 글자에 마우스를 올릴 때마다 문서 전체를 훑지 않게 이 둘로 좁힌다.
+ * 앱 셸 안에 들어가면 페이지 영역과 겹친다 — searchRoots 가 겹침을 걷어 낸다). 굵은 글자에 마우스를 올릴 때마다 문서 전체를 훑지 않게 이 둘로 좁힌다.
  */
-const SEARCH_ROOT_SELECTOR = '[data-ai-page-root], [data-ai-chip]'
+const SEARCH_ROOT_SELECTOR = `${AI_PAGE_ROOT_SELECTOR}, ${TOP_CENTER_FRAME_SELECTOR}`
 
 /** 찾는 범위 요소들 — 앱 셸이 없으면(셸 밖 화면·단위 테스트) 문서 전체. */
 function searchRoots(): ParentNode[] {
-  const roots = [...document.querySelectorAll(SEARCH_ROOT_SELECTOR)]
+  const found = [...document.querySelectorAll(SEARCH_ROOT_SELECTOR)]
+  // 틀이 페이지 영역 안에 있으면 둘 다 잡혀 같은 단추를 두 번 돌려준다(WP-2925) — 다른 범위에 든 범위는 뺀다.
+  const roots = found.filter((el) => !found.some((other) => other !== el && other.contains(el)))
   return roots.length > 0 ? roots : [document]
 }
 

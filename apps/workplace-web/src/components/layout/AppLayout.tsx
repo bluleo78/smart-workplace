@@ -145,6 +145,14 @@ export function AppLayout() {
                     {/* WP-815: 첫 Tab 위치 — 레일을 건너뛰고 본문으로. */}
                     <SkipToMainLink />
                     <AppRail />
+                    {/* AI 칩 — fixed 상단 중앙, 데스크톱 전용(모바일은 탭바 가운데 AI 가 대신한다). 비서 있을 때만.
+                        WP-2925: DOM 순서가 Tab 순서라 레일과 본문 사이에 둔다(body 포털이면 본문 뒤로 밀렸다). 페이지 영역 inert 는 이 틀을 건너뛴다.
+                        WP-1353: 칩 오른쪽에 통합 검색 트리거(가운데 팔레트). 비서가 없으면 검색이 칩 자리에 선다.
+                        WP-1505: 검색 오른쪽에 도움말 「?」 — 비서가 있든 없든 검색 → 도움말 순서.
+                        WP-1611: 제목 자리가 모자라면 같은 단추가 페이지 헤더 안(오른쪽 액션 앞)으로 들어간다(TopCenterSlot). */}
+                    <TopCenterSlot densityChip={aiAvailable} trailing={aiAvailable ? <><SearchTrigger /><HelpTrigger /></> : <HelpTrigger />}>
+                      {aiAvailable ? <AIChip /> : <SearchTrigger />}
+                    </TopCenterSlot>
                     {/* tabIndex=-1 — 「본문 바로가기」가 포커스를 줄 수 있게(Tab 순서에는 들지 않음). 포커스 링은 그리지 않는다. */}
                     <main
                       id={MAIN_CONTENT_ID}
@@ -168,15 +176,6 @@ export function AppLayout() {
               </MessagingConnectionContext.Provider>
               </DashboardEditDraftProvider>
             </InboxProvider>
-            {/* AI 칩 — fixed 상단 중앙, 데스크톱 전용(모바일은 탭바 가운데 AI 가 대신한다). 비서 있을 때만.
-                WP-1353: 칩 오른쪽에 통합 검색 트리거(가운데 팔레트). 비서가 없으면 검색이 칩 자리에 선다.
-                WP-1505: 검색 오른쪽에 도움말 「?」 — 비서가 있든 없든 검색 → 도움말 순서.
-                WP-1611: 제목 자리가 모자라면 같은 단추가 페이지 헤더 안(오른쪽 액션 앞)으로 들어간다(TopCenterSlot). */}
-            {!isMobile && (
-              <TopCenterSlot densityChip={aiAvailable} trailing={aiAvailable ? <><SearchTrigger /><HelpTrigger /></> : <HelpTrigger />}>
-                {aiAvailable ? <AIChip /> : <SearchTrigger />}
-              </TopCenterSlot>
-            )}
             {/* WP-1356·WP-1354: 모바일은 상단 🔍 트리거 대신 탭 첫 화면 헤더 🔍·다른 화면이 openSearchPalette 로 열고, 전체 화면 검색은 이 호스트 하나가 그린다(뒤로 가기로 닫힘). */}
             {isMobile && <SearchPaletteHost />}
             {/* 메일 작성 도크 — fixed, 앱 전역. 처음 작성을 열 때 불러온다(WP-970). draft 없으면 null. AI 모드(전체화면이면 우측 하단으로 접는다)를 읽으므로 AI 공급자 안. */}

@@ -153,8 +153,8 @@ test(
     const rootInert = () =>
       page.evaluate(() => {
         const root = document.querySelector('[data-ai-page-root]')
-        // 오른쪽 도킹 칸(data-ai-dock)은 AI 패널이 늦게 그려져 칸 자체는 막지 않고 안으로 내려간다(inertPageArea) — 레일·본문·건너뛰기 링크만 본다.
-        return root ? Array.from(root.children).filter((el) => !el.matches('[data-ai-dock]')).map((el) => (el as HTMLElement).inert) : []
+        // 오른쪽 도킹 칸(data-ai-dock)은 AI 패널이 늦게 그려져 칸 자체는 막지 않고 안으로 내려간다(inertPageArea), 상단 틀(data-ai-chip, WP-2925)은 셸 안이어도 건너뛴다 — 레일·본문·건너뛰기 링크만 본다.
+        return root ? Array.from(root.children).filter((el) => !el.matches('[data-ai-dock], [data-ai-chip]')).map((el) => (el as HTMLElement).inert) : []
       })
     // 열기 전에는 막히지 않는다.
     expect((await rootInert()).length).toBeGreaterThan(0)
@@ -169,10 +169,10 @@ test(
 
     // 리뷰가 지적한 경로 — 팔레트 안 빈 곳(컨테이너)에 포커스가 간 뒤 Shift+Tab/Tab 을 눌러도 페이지 영역으로 가지 않는다.
     await palette.focus()
-    // 앞쪽 body 직속 단추(상단 틀)를 지나서도 페이지 안으로 들어가지 않는지 보도록 충분히 누른다.
+    // 상단 틀(셸 안이지만 inert 대상 아님)을 지나서도 레일·본문으로 들어가지 않는지 보도록 충분히 누른다.
     for (const key of [...Array(12).fill('Shift+Tab'), ...Array(12).fill('Tab')]) {
       await page.keyboard.press(key)
-      const inPage = await page.evaluate(() => !!document.activeElement?.closest('[data-ai-page-root]'))
+      const inPage = await page.evaluate(() => !!document.activeElement?.closest('[data-ai-page-root]') && !document.activeElement.closest('[data-ai-chip]'))
       expect(inPage, `${key} 뒤 포커스가 페이지 영역 안이면 안 된다`).toBe(false)
     }
 

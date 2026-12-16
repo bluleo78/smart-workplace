@@ -5,12 +5,14 @@
 // (오프셋 = 128 + (칩폭-32)/2: 128px 는 동그라미 반폭 16 + 간격 8 + 검색 32 + 간격 8 + 「?」 32 + 간격 16 + 여백 16 — WP-1505 에서 「?」 자리 40px 를 더했다.)
 import { useLayoutEffect, useRef, useState } from 'react'
 
+import { TOP_CENTER_FRAME_SELECTOR } from '@/components/ai/aiPanelSurface'
+
 import { useActiveDensityHeader, useHeaderDensity } from './HeaderDensityContext'
 
 /** 헤더 우측 액션 표식(Page.Header 의 data-ai-actions). */
 const ACTIONS_SELECTOR = '[data-ai-actions]'
 /** 상단 가운데 틀 표식(TopCenterSlot 의 data-ai-chip — 폭이 칩 폭과 같다, 검색은 absolute). */
-const CHIP_SELECTOR = '[data-ai-chip]'
+const CHIP_SELECTOR = TOP_CENTER_FRAME_SELECTOR
 
 /** 칩과 액션의 현재 폭(읽기만 — 쓰기와 섞으면 쓰기 뒤 읽기가 강제 레이아웃을 또 부른다, WP-2078). */
 function readGeometry(chip: HTMLElement, actions: HTMLElement | null) {
