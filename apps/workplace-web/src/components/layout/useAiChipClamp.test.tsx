@@ -24,7 +24,15 @@ describe('useAiChipClamp 셸 관찰(WP-2934)', () => {
   afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals() })
 
   function setup() {
-    vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} })
+    // ResizeObserver 콜백을 모아 두었다가 notifyRo 로 깨운다 — 헤더가 옮겨진 뒤의 크기 알림 경로를 재현한다.
+    const roCallbacks: (() => void)[] = []
+    vi.stubGlobal('ResizeObserver', class {
+      constructor(cb: ResizeObserverCallback) { roCallbacks.push(() => cb([], this as unknown as ResizeObserver)) }
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    })
+    const notifyRo = () => act(() => { for (const cb of roCallbacks) cb() })
     // 프레임 예약을 모아 두었다가 flush 로 실행한다 — 실제 rAF 처럼 예약 id 를 돌려준 뒤 나중에 불려야 schedule 의 중복 거름이 맞게 돈다.
     const frames: FrameRequestCallback[] = []
     vi.stubGlobal('requestAnimationFrame', (cb: FrameRequestCallback) => frames.push(cb))
@@ -32,7 +40,7 @@ describe('useAiChipClamp 셸 관찰(WP-2934)', () => {
     const flush = () => act(() => { for (const cb of frames.splice(0)) cb(0) })
     const rect = mockRects()
     const view = render(<Harness />)
-    return { rect, flush, shell: view.getByTestId('shell'), group: view.getByTestId('group') }
+    return { rect, flush, notifyRo, shell: view.getByTestId('shell'), group: view.getByTestId('group') }
   }
 
   /** 상단 가운데 틀 요소를 만든다. */
@@ -63,19 +71,48 @@ describe('useAiChipClamp 셸 관찰(WP-2934)', () => {
     expect(group.style.maxWidth).toBe('484px')
   })
 
-  it('헤더가 새 셸로 옮겨진 뒤 창 크기가 바뀌면 새 셸에 붙는 틀을 본다', async () => {
-    const { group, flush } = setup()
+  // 리뷰 후속: 실제 브라우저 순서 — 창 resize 가 셸 교체보다 먼저 오고, 헤더가 옮겨진 뒤에는 크기 알림(ResizeObserver)만 온다.
+  it('창 크기 변화 뒤 헤더가 새 셸로 옮겨지면 ResizeObserver 경로로 새 셸에 붙는 틀을 본다', async () => {
+    // 새 셸은 렌더 전에 붙여 둔다 — body 관찰자와 무관하게 회복 경로만 본다.
     const next = document.createElement('div')
     next.setAttribute('data-ai-page-root', '')
     document.body.append(next)
-    // NodeSlot 처럼 React 밖에서 헤더를 새 셸로 옮기고, 셸 전환에 따르는 창 크기 변화를 보낸다.
-    next.append(group.parentElement!)
-    act(() => { window.dispatchEvent(new Event('resize')) })
-    flush()
-    expect(group.style.maxWidth).toBe('')
-    await act(async () => { next.append(frameEl()); await Promise.resolve() })
-    flush()
-    expect(group.style.maxWidth).toBe('484px')
-    next.remove()
+    try {
+      const { group, flush, notifyRo } = setup()
+      // 셸 교체 커밋 전의 resize — 이때 track 은 아직 옛 셸을 본다.
+      act(() => { window.dispatchEvent(new Event('resize')) })
+      flush()
+      // NodeSlot 처럼 React 밖에서 헤더를 새 셸로 옮기고, 옮겨진 헤더의 크기 알림을 보낸다.
+      next.append(group.parentElement!)
+      await act(async () => { await Promise.resolve() })
+      notifyRo()
+      flush()
+      expect(group.style.maxWidth).toBe('')
+      await act(async () => { next.append(frameEl()); await Promise.resolve() })
+      flush()
+      expect(group.style.maxWidth).toBe('484px')
+    } finally {
+      next.remove()
+    }
+  })
+
+  it('셸이 바뀐 뒤에는 옛 셸에 붙은 틀 변화로 다시 재지 않는다', async () => {
+    const next = document.createElement('div')
+    next.setAttribute('data-ai-page-root', '')
+    document.body.append(next)
+    try {
+      const { rect, shell, group, flush, notifyRo } = setup()
+      next.append(group.parentElement!)
+      await act(async () => { await Promise.resolve() })
+      notifyRo()
+      flush()
+      const calls = rect.mock.calls.length
+      // 거름(touchesFrame)만으로 통과하지 않게 틀(data-ai-chip)을 옛 셸에 붙인다.
+      await act(async () => { shell.append(frameEl()); await Promise.resolve() })
+      flush()
+      expect(rect.mock.calls.length).toBe(calls)
+    } finally {
+      next.remove()
+    }
   })
 })

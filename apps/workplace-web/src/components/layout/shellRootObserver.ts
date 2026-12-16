@@ -19,8 +19,9 @@ export function touchesFrame(records: MutationRecord[]) {
  * 처음 잡은 셸에만 묶이면 셸이 바뀐 뒤 새 틀을 못 찾으므로, track 이 불릴 때마다
  * 요소의 현재 셸을 다시 확인해 달라졌을 때만 관찰 대상을 옮긴다.
  * attach 경로에서 불리므로 레이아웃을 읽지 않고 closest 만 쓴다(WP-2078/WP-2799).
- * track 을 부르는 것은 쓰는 쪽의 크기 변화 경로(창 resize·ResizeObserver)다 — lg 경계의 셸 전환은 늘 창 크기 변화와 함께 오므로
- * 그 경로에서 새 셸로 옮겨 간다(NodeSlot 의 재부모화 자체는 관찰할 수 있는 변화가 없다).
+ * track 을 부르는 것은 쓰는 쪽의 크기 변화 경로다. 창 resize 는 셸 교체 커밋보다 먼저 올 수 있어 그때는 아직 옛 셸을 보고,
+ * 실제로 새 셸로 옮기는 것은 헤더가 옮겨진 뒤 오는 ResizeObserver 알림 경로(측정 → track)다(WP-2934 리뷰 후속 —
+ * NodeSlot 의 재부모화 자체는 관찰할 수 있는 변화가 없고, 옮겨진 헤더·액션의 크기 알림이 그 계기다).
  */
 export function createShellRootObserver(callback: MutationCallback): {
   track(element: Element | null | undefined): boolean

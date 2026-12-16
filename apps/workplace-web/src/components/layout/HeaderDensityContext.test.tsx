@@ -154,53 +154,98 @@ describe('HeaderDensityProvider', () => {
   })
 
   // WP-2934: 헤더가 React 밖에서 다른 셸로 옮겨져도(NodeSlot 처럼) 새 셸의 틀을 다시 찾아야 한다.
-  it('헤더가 새 셸로 옮겨진 뒤 그 셸에 붙은 틀로 밀도를 다시 잰다', async () => {
+  // 리뷰 후속: 실제 브라우저 순서대로 창 resize 가 셸 교체보다 먼저 오고, 헤더가 옮겨진 뒤에는 그 크기 알림(ResizeObserver)만 온다.
+
+  /** 프레임 예약을 모아 두었다가 flush 로 실행한다 — 안정 대기(250ms) 재측정보다 먼저 판정해 RO 경로만으로 회복하는지 본다. */
+  function stubFrames() {
+    const frames: FrameRequestCallback[] = []
+    vi.stubGlobal('requestAnimationFrame', (cb: FrameRequestCallback) => frames.push(cb))
+    vi.stubGlobal('cancelAnimationFrame', () => {})
+    return { requestFrame: frames, flush: () => act(() => { for (const cb of frames.splice(0)) cb(0) }) }
+  }
+
+  /** 렌더 전에 body 에 붙여 둔 새 셸 — 렌더 뒤에 붙이면 body 관찰자 알림이 우연히 attach 를 불러 회복 경로를 가린다. */
+  function newShellEl() {
+    const shell = document.createElement('div')
+    shell.setAttribute('data-ai-page-root', '')
+    document.body.append(shell)
+    return shell
+  }
+
+  /** 밀도 칩을 품은 상단 가운데 틀. */
+  function chipEl() {
+    const chip = document.createElement('div')
+    chip.setAttribute('data-ai-chip', '')
+    const densityChip = document.createElement('button')
+    densityChip.setAttribute('data-ai-density-chip', '')
+    chip.append(densityChip)
+    return chip
+  }
+
+  it('창 크기 변화 뒤 헤더가 새 셸로 옮겨지면 RO 알림으로 새 셸을 따라가 그 셸에 붙은 틀로 밀도를 다시 잰다', async () => {
     vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
       const left = this.hasAttribute('data-ai-chip') ? 120 : 0
       return { left, right: left + 100, width: 100 } as DOMRect
     })
-    render(<HeaderDensityProvider><Fixture mounted chipMounted={false} /></HeaderDensityProvider>)
-    expect(screen.getByRole('status').textContent).toBe('false/false')
-    const newShell = document.createElement('div')
-    newShell.setAttribute('data-ai-page-root', '')
-    document.body.append(newShell)
+    const { flush } = stubFrames()
+    const ro = stubRo()
+    const newShell = newShellEl()
     try {
-      newShell.append(screen.getByRole('banner'))
-      // 틀이 붙기 전에 변경 알림이 먼저 지나가게 한다 — 틀이 이미 붙은 뒤 알림이 오면 옛 코드도 우연히 찾는다.
-      await act(async () => { await Promise.resolve() })
-      const chip = document.createElement('div')
-      chip.setAttribute('data-ai-chip', '')
-      const densityChip = document.createElement('button')
-      densityChip.setAttribute('data-ai-density-chip', '')
-      chip.append(densityChip)
-      newShell.append(chip)
+      render(<HeaderDensityProvider><Fixture mounted chipMounted={false} /></HeaderDensityProvider>)
+      expect(screen.getByRole('status').textContent).toBe('false/false')
+      // 셸 교체 커밋 전의 resize — 이때 attach 는 아직 옛 셸을 본다.
       act(() => { window.dispatchEvent(new Event('resize')) })
-      await waitFor(() => expect(screen.getByRole('status').textContent).toBe('true/false'))
+      const header = screen.getByRole('banner')
+      newShell.append(header)
+      await act(async () => { await Promise.resolve() })
+      // 옮겨진 헤더의 크기 알림이 새 셸로 옮길 계기다.
+      ro.notifyFor(header)
+      await act(async () => { newShell.append(chipEl()); await Promise.resolve() })
+      flush()
+      expect(screen.getByRole('status').textContent).toBe('true/false')
+    } finally {
+      newShell.remove()
+    }
+  })
+
+  it('창 크기 변화 뒤 헤더가 새 셸로 옮겨지면 액션 크기 알림으로 새 셸에 붙는 틀에 액션 폭을 넣는다(useAiActionsWidth)', async () => {
+    stubFrames()
+    mockRects()
+    const ro = stubRo({ auto: true })
+    const newShell = newShellEl()
+    try {
+      render(<HeaderDensityProvider><Fixture mounted chipMounted={false} /></HeaderDensityProvider>)
+      await act(async () => { await Promise.resolve() })
+      act(() => { window.dispatchEvent(new Event('resize')) })
+      const header = screen.getByRole('banner')
+      newShell.append(header)
+      await act(async () => { await Promise.resolve() })
+      ro.notifyFor(header.querySelector('[data-ai-actions]')!)
+      const chip = chipEl()
+      await act(async () => { newShell.append(chip); await Promise.resolve() })
+      await waitFor(() => expect(chip.style.getPropertyValue('--ai-actions-width')).toBe('100px'))
     } finally {
       newShell.remove()
     }
   })
 
   it('셸이 바뀐 뒤에는 옛 셸에 붙은 틀 변화로 깨지 않는다', async () => {
-    const requestFrame = vi.fn<(callback: FrameRequestCallback) => number>().mockReturnValue(1)
-    vi.stubGlobal('requestAnimationFrame', requestFrame)
+    const { requestFrame, flush } = stubFrames()
     mockRects()
-    render(<HeaderDensityProvider><Fixture mounted chipMounted={false} /></HeaderDensityProvider>)
-    const oldShell = document.querySelector('[data-ai-page-root]')!
-    const newShell = document.createElement('div')
-    newShell.setAttribute('data-ai-page-root', '')
-    document.body.append(newShell)
+    const ro = stubRo()
+    const newShell = newShellEl()
     try {
-      newShell.append(screen.getByRole('banner'))
-      // 크기 변화 경로가 attach 로 새 셸을 따라간다.
+      render(<HeaderDensityProvider><Fixture mounted chipMounted={false} /></HeaderDensityProvider>)
+      const oldShell = screen.getByRole('status').closest('[data-ai-page-root]')!
       act(() => { window.dispatchEvent(new Event('resize')) })
+      newShell.append(screen.getByRole('banner'))
       await act(async () => { await Promise.resolve() })
-      // 앞선 예약(body 에 새 셸이 붙은 알림)을 비워 대기 상태를 풀고 호출 기록을 지운다.
-      act(() => { for (const [callback] of requestFrame.mock.calls) callback(0) })
-      requestFrame.mockClear()
-      oldShell.append(document.createElement('div'))
-      await act(async () => { await Promise.resolve() })
-      expect(requestFrame).not.toHaveBeenCalled()
+      // 옮겨진 뒤의 RO 알림으로 두 관찰자(밀도·액션 폭)가 새 셸을 따라간다.
+      ro.notify()
+      flush()
+      // 거름(touchesFrame)만으로 통과하지 않게 평범한 div 가 아니라 틀(data-ai-chip)을 옛 셸에 붙인다.
+      await act(async () => { oldShell.append(chipEl()); await Promise.resolve() })
+      expect(requestFrame).toHaveLength(0)
     } finally {
       newShell.remove()
     }

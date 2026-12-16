@@ -43,7 +43,8 @@ export function useAiChipClamp(groupRef: RefObject<HTMLElement | null>, released
       if (e.target === chip && e.propertyName === 'left') schedule()
     }
 
-    // 칩은 셸 직속이라 헤더(그룹)가 속한 셸의 직속 자식 변화를 본다. 셸이 바뀌면 measure 가 관찰 대상을 옮긴다(WP-2934).
+    // 칩은 셸 직속이라 헤더(그룹)가 속한 셸의 직속 자식 변화를 본다. 셸이 바뀌면 measure 가 관찰 대상을 옮긴다(WP-2934) —
+    // 헤더가 옮겨진 뒤 그 크기 변화(ResizeObserver → schedule → measure → track)가 옮기는 경로다.
     const shellObserver = createShellRootObserver((records) => {
       if (touchesFrame(records)) schedule()
     })
@@ -99,7 +100,8 @@ export function useAiChipClamp(groupRef: RefObject<HTMLElement | null>, released
       if (touchesFrame(records)) schedule()
     })
     mutationObserver.observe(document.body, { childList: true })
-    // lg 경계의 셸 전환은 늘 창 크기 변화와 함께 온다 — 그때 그룹의 새 셸로 관찰을 옮기고, 셸이 바뀐 때만 다시 잰다(WP-2934).
+    // 창 resize 는 셸 교체 커밋보다 먼저 올 수 있어 여기서는 보통 옛 셸을 본다 — 관찰을 새 셸로 옮기는 것은 헤더가 옮겨진 뒤의
+    // ResizeObserver 경로(measure → track)다(WP-2934 리뷰 후속). 여기서는 이미 옮겨진 뒤 온 resize 만 잡아, 셸이 바뀐 때만 다시 잰다.
     // 셸이 그대로인 크기 변화는 위 ResizeObserver 가 잰다 — 여기서 또 재면 크기 변화마다 rect 읽기가 겹친다.
     const onResize = () => { if (shellObserver.track(group)) schedule() }
     window.addEventListener('resize', onResize)
