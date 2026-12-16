@@ -193,8 +193,10 @@ public class AuthService {
     if (suspendedTenantIds.isEmpty()) {
       logLogin(user, autoTenantId, "로그인 성공", null);
     } else {
+      // WP-2922: 정지 구성원은 비밀번호가 맞아도 들어가지 못하니 비밀번호 틀림(LoginFailureAuditor)과 같은
+      // LOGIN_FAILED/FAILURE 로 남긴다 — 결과 「실패」·액션 「로그인 실패」 필터 어느 쪽에서도 보이게.
       for (Long tid : suspendedTenantIds) {
-        logLogin(user, tid, "로그인 성공 (정지된 구성원)", null);
+        logAuth(user, tid, "LOGIN_FAILED", "로그인 차단 (정지된 구성원)", "FAILURE", null);
       }
     }
 
@@ -402,21 +404,27 @@ public class AuthService {
         .ifPresent(
             user -> {
               // 토큰에 워크스페이스가 있으면 그 워크스페이스에 남긴다(WP-598) — 로그인 기록과 같은 곳.
-              logAuth(user, TenantContext.get(), "LOGOUT", "로그아웃", null);
+              logAuth(user, TenantContext.get(), "LOGOUT", "로그아웃", "SUCCESS", null);
             });
   }
 
-  /** 로그인 감사 — {@link #logAuth} 의 LOGIN. */
+  /** 로그인 성공 감사 — {@link #logAuth} 의 LOGIN/SUCCESS. */
   private void logLogin(UserResponse user, Long tenantId, String description, Object metadata) {
-    logAuth(user, tenantId, "LOGIN", description, metadata);
+    logAuth(user, tenantId, "LOGIN", description, "SUCCESS", metadata);
   }
 
   /**
    * 인증 감사를 남긴다(#60/#92). 들어간 워크스페이스(tenantId)가 있으면 그 워크스페이스의 감사로 남겨 그 관리자 화면에 보이게 하고(WP-598), 아직
-   * 고르기 전(null)이면 지금처럼 워크스페이스 없는 행(운영자 열람)으로 남긴다.
+   * 고르기 전(null)이면 지금처럼 워크스페이스 없는 행(운영자 열람)으로 남긴다. result 는 SUCCESS/FAILURE(WP-2922 — 차단된 로그인은
+   * FAILURE).
    */
   private void logAuth(
-      UserResponse user, Long tenantId, String action, String description, Object metadata) {
+      UserResponse user,
+      Long tenantId,
+      String action,
+      String description,
+      String result,
+      Object metadata) {
     auditLogService.logInTenantOrGlobal(
         tenantId,
         user.id(),
@@ -425,7 +433,7 @@ public class AuthService {
         "auth",
         description,
         RequestInfo.current(),
-        "SUCCESS",
+        result,
         null,
         metadata);
   }
