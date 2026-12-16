@@ -42,7 +42,7 @@ public class PushContentService {
           e.tenantId(),
           category,
           "개인 비서 연결 해제",
-          e.actorId() == null ? "내 개인 비서의 AI 연결이 해제됐어요 — 다시 연결해 주세요" : actor + label(e.type()),
+          e.actorId() == null ? "내 개인 비서의 AI 연결이 해제됐습니다 — 다시 연결해 주세요" : actor + label(e.type()),
           "/settings/assistant",
           "personal-assistant-revoked",
           "normal",
@@ -64,7 +64,7 @@ public class PushContentService {
           e.tenantId(),
           category,
           "AI 사용 한도",
-          e.eventTitle() == null ? "AI 비서가 사용 한도에 걸렸어요" : e.eventTitle(),
+          e.eventTitle() == null ? "AI 비서가 사용 한도에 걸렸습니다" : e.eventTitle(),
           url,
           "ai-limit-wait",
           "normal",
@@ -78,7 +78,7 @@ public class PushContentService {
           e.tenantId(),
           category,
           "AI 실행 환경 디스크",
-          e.eventTitle() == null ? "AI 실행 환경 디스크가 부족해요" : e.eventTitle(),
+          e.eventTitle() == null ? "AI 실행 환경 디스크가 부족합니다" : e.eventTitle(),
           "/settings/agents/locations",
           "agent-node-disk-" + e.statusName(),
           "normal",
@@ -123,13 +123,15 @@ public class PushContentService {
     // 웹 MAIL_TODO_DELAYED_PATH(apps/workplace-web/src/components/home/notifTarget.ts)와 같은 글자여야 한다.
     // 제안마다 따로 쌓이지 않게 태그는 하나로 묶는다(여러 건이 한꺼번에 지연되면 기기에는 최신 하나만 남는다).
     if (e.type() == NotificationType.MAIL_TODO_DELAYED) {
+      // 지연 문구는 제목이 있든 없든 같은 문장이라 한 곳에 둔다(문구를 바꿀 때 두 갈래가 어긋나지 않게).
+      String delayed = "3영업일 동안 회신이 없습니다";
       return new PushMessage(
           e.tenantId(),
           category,
           "회신 대기 지연",
           e.eventTitle() == null
-              ? "3영업일 동안 회신이 없어요"
-              : Texts.truncateCodePoints(e.eventTitle(), 120) + " — 3영업일 동안 회신이 없어요",
+              ? delayed
+              : Texts.truncateCodePoints(e.eventTitle(), 120) + " — " + delayed,
           "/mail?folder=todos&tab=accepted",
           "mail-todo-delayed",
           "normal",
@@ -312,17 +314,17 @@ public class PushContentService {
       // AI 작업 상태 알림(WP-913) — 실패의 기본 문구는 FAILED, 거절(REJECTED)은 issueLabel 이 따로 고른다.
       case AI_REVIEW_REQUESTED -> "님이 검토를 요청했습니다";
       case AI_WORK_FAILED -> "님이 작업에 실패했습니다";
-      case PERSONAL_ASSISTANT_REVOKED -> "님이 내 개인 비서의 AI 연결을 해제했어요 — 다시 연결해 주세요";
+      case PERSONAL_ASSISTANT_REVOKED -> "님이 내 개인 비서의 AI 연결을 해제했습니다 — 다시 연결해 주세요";
       // 새 앱 연결(WP-1686)은 forInbox 가 전용 문구를 쓰고 이 문구는 쓰지 않는다 — switch 를 빠짐없이 두려고 채운다.
-      case OAUTH_APP_CONNECTED -> "새 앱이 연결됐어요";
+      case OAUTH_APP_CONNECTED -> "새 앱이 연결됐습니다";
       // 메일 발송 실패(WP-1786)도 forInbox 가 전용 문구를 쓴다 — switch 를 빠짐없이 두려고 채운다.
-      case MAIL_SEND_FAILED -> "메일을 보내지 못했어요";
+      case MAIL_SEND_FAILED -> "메일을 보내지 못했습니다";
       // 회신 대기 지연(WP-2394)도 forInbox 가 전용 문구를 쓴다 — switch 를 빠짐없이 두려고 채운다.
       case MAIL_TODO_DELAYED -> "회신 대기 지연";
       // AI 사용 한도 대기(WP-2108)도 forInbox 가 전용 문구를 쓴다 — switch 를 빠짐없이 두려고 채운다.
-      case AI_ASSISTANT_LIMIT_WAIT -> "AI 가 사용 한도에 걸렸어요";
+      case AI_ASSISTANT_LIMIT_WAIT -> "AI가 사용 한도에 걸렸습니다";
       // AI 실행 환경 디스크 압박(WP-2361)도 forInbox 가 전용 문구를 쓴다 — switch 를 빠짐없이 두려고 채운다.
-      case AGENT_NODE_DISK -> "AI 실행 환경 디스크가 부족해요";
+      case AGENT_NODE_DISK -> "AI 실행 환경 디스크가 부족합니다";
       // 개인 비서 Gen:iA 로그인 만료 7일 전·만료(WP-2175) — forInbox 에 전용 분기가 없어(이슈·일정 없음) 푸시로는 나가지 않고
       // 인박스·SSE fan-out 만 쓴다 — switch 를 빠짐없이 두려고 채운다.
       case PERSONAL_ASSISTANT_LOGIN_EXPIRING -> "곧 개인 비서 Gen:iA 로그인이 만료됩니다";

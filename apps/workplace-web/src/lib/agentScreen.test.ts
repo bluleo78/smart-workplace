@@ -26,9 +26,9 @@ describe('parseScreenFrame', () => {
     expect(parseScreenFrame('{"type":"input","enabled":true,"allowed":true}')).toEqual({ type: 'input', enabled: true, allowed: true });
     // allowed 가 없으면(옛 runner) 허용 안 함
     expect(parseScreenFrame('{"type":"input","enabled":false}')).toEqual({ type: 'input', enabled: false, allowed: false });
-    expect(parseScreenFrame('{"type":"error","message":"다른 관리자가 이미 입력 중이에요"}')).toEqual({
+    expect(parseScreenFrame('{"type":"error","message":"다른 관리자가 이미 입력 중입니다"}')).toEqual({
       type: 'error',
-      message: '다른 관리자가 이미 입력 중이에요',
+      message: '다른 관리자가 이미 입력 중입니다',
     });
     // 창 목록은 모양이 맞는 것만
     expect(parseScreenFrame(JSON.stringify({ type: 'windows', items: [win(0, 'WP', true), { index: 'x' }] }))).toEqual({
@@ -45,12 +45,12 @@ describe('reduceScreen', () => {
   it('connecting → attached → input on → ended clears input; frames after end are ignored', () => {
     let s = reduceScreen(INITIAL_SCREEN_STATE, { type: 'status', state: 'attached' });
     expect(s.phase).toBe('attached');
-    s = reduceScreen(s, { type: 'error', message: '다른 관리자가 이미 입력 중이에요' });
-    expect(s.notice).toBe('다른 관리자가 이미 입력 중이에요');
+    s = reduceScreen(s, { type: 'error', message: '다른 관리자가 이미 입력 중입니다' });
+    expect(s.notice).toBe('다른 관리자가 이미 입력 중입니다');
     s = reduceScreen(s, { type: 'input', enabled: true, allowed: true });
     expect(s).toMatchObject({ input: true, inputAllowed: true, notice: null });
-    s = reduceScreen(s, { type: 'status', state: 'ended', reason: 'AI 작업 공간이 떠 있지 않아요' });
-    expect(s).toMatchObject({ phase: 'ended', input: false, reason: 'AI 작업 공간이 떠 있지 않아요' });
+    s = reduceScreen(s, { type: 'status', state: 'ended', reason: 'AI 작업 공간이 떠 있지 않습니다' });
+    expect(s).toMatchObject({ phase: 'ended', input: false, reason: 'AI 작업 공간이 떠 있지 않습니다' });
     expect(reduceScreen(s, { type: 'status', state: 'attached' })).toBe(s);
   });
 

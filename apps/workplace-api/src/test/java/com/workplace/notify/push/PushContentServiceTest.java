@@ -283,7 +283,48 @@ class PushContentServiceTest extends IntegrationTestBase {
   @Test
   void forInbox_aiLimitWait_defaultBody() {
     assertThat(content.forInbox(limitWait("PERSONAL_ASSISTANT", null, null)).body())
-        .isEqualTo("AI 비서가 사용 한도에 걸렸어요");
+        .isEqualTo("AI 비서가 사용 한도에 걸렸습니다");
+  }
+
+  /** 개인 비서 연결 회수 — 행위자가 없으면 합니다체 기본 문구. */
+  @Test
+  void forInbox_personalAssistantRevoked_noActor_defaultBody() {
+    PushMessage m =
+        content.forInbox(
+            new InboxPushRequestedEvent(
+                1L,
+                NotificationType.PERSONAL_ASSISTANT_REVOKED,
+                PushCategory.MENTION,
+                List.of(1L),
+                null,
+                null,
+                null,
+                null,
+                null,
+                null));
+    assertThat(m.body()).isEqualTo("내 개인 비서의 AI 연결이 해제됐습니다 — 다시 연결해 주세요");
+  }
+
+  /** 회신 대기 지연 — 제안 제목이 없을 때와 있을 때 모두 합니다체. */
+  @Test
+  void forInbox_mailTodoDelayed_body() {
+    assertThat(content.forInbox(mailTodoDelayed(null)).body()).isEqualTo("3영업일 동안 회신이 없습니다");
+    assertThat(content.forInbox(mailTodoDelayed("견적 회신")).body())
+        .isEqualTo("견적 회신 — 3영업일 동안 회신이 없습니다");
+  }
+
+  private InboxPushRequestedEvent mailTodoDelayed(String title) {
+    return new InboxPushRequestedEvent(
+        1L,
+        NotificationType.MAIL_TODO_DELAYED,
+        PushCategory.MENTION,
+        List.of(1L),
+        null,
+        null,
+        null,
+        null,
+        title,
+        null);
   }
 
   /** NotificationService 가 내는 모양 그대로 — eventTitle=message, statusName=scope. */

@@ -45,18 +45,18 @@ public final class MailComposeLimits {
    */
   public static void requireWithin(
       List<String> to, List<String> cc, List<String> bcc, String subject) {
-    requireCount(to, "받는사람이 너무 많아요");
-    requireCount(cc, "참조가 너무 많아요");
-    requireCount(bcc, "숨은참조가 너무 많아요");
+    requireCount(to, "받는사람이 너무 많습니다");
+    requireCount(cc, "참조가 너무 많습니다");
+    requireCount(bcc, "숨은참조가 너무 많습니다");
     for (List<String> list : List.of(to, cc, bcc)) {
       for (String a : list) {
         if (a.length() > MAX_ADDRESS_LENGTH) {
-          throw new MailValidationException("주소가 너무 길어요");
+          throw new MailValidationException("주소가 너무 깁니다");
         }
       }
     }
     if (subject != null && subject.length() > MAX_SUBJECT_LENGTH) {
-      throw new MailValidationException("제목이 너무 길어요");
+      throw new MailValidationException("제목이 너무 깁니다");
     }
   }
 

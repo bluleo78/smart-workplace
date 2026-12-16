@@ -1283,7 +1283,7 @@ export class Reconciler {
   async findRunningAgentPod(agentUserId: number): Promise<string | null> {
     const desired = this.lastDesired;
     // desired 를 아직 못 받았으면(시작 직후·desired 조회가 계속 실패) Pod 가 떠 있는지 모른다 — null(떠 있지 않음)이 아니라
-    // 조회 실패로 던져 작업 화면이 「상태를 확인하지 못했어요」로 안내하게 한다(WP-2409)
+    // 조회 실패로 던져 작업 화면이 「상태를 확인하지 못했습니다」로 안내하게 한다(WP-2409)
     if (!desired) throw new Error('아직 desired 를 받지 못해 Pod 를 찾을 수 없습니다');
     // 조정 회차와 같은 목록 읽기 제한 시간(WP-2384) — 응답 없는 k8s 에 작업 화면 요청이 영영 쌓이지 않게
     const { resources } = await this.observeClusterTimed(desired.locationId);

@@ -55,7 +55,7 @@ public class AgentScreenForwarder {
   static final long CONNECT_TIMEOUT_SECONDS = 5;
 
   /**
-   * 이 파드가 멈춰 위쪽 다리를 닫을 때의 닫기 상태 — 주인 파드가 이 값을 보고 「관리자가 화면을 닫았어요」 대신 서버가 멈춘 까닭을 남긴다(4000~4999 는
+   * 이 파드가 멈춰 위쪽 다리를 닫을 때의 닫기 상태 — 주인 파드가 이 값을 보고 「관리자가 화면을 닫았습니다」 대신 서버가 멈춘 까닭을 남긴다(4000~4999 는
    * 애플리케이션 전용 값).
    */
   static final CloseStatus POD_SHUTDOWN = new CloseStatus(4001, "pod shutdown");

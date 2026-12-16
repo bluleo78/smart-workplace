@@ -85,7 +85,7 @@ describe('Reconciler', () => {
     seedRunningAgent(cluster, mine);
     seedRunningAgent(cluster, other, ctx.locationId + 1);
     const reconciler = makeReconciler(cluster, new FakeWorks(desired([mine])));
-    // desired 를 받기 전에는 떠 있는지 모른다 — null 이 아니라 조회 실패(작업 화면이 「확인하지 못했어요」로 안내)
+    // desired 를 받기 전에는 떠 있는지 모른다 — null 이 아니라 조회 실패(작업 화면이 「확인하지 못했습니다」로 안내)
     await expect(reconciler.findRunningAgentPod(7)).rejects.toThrow('아직 desired 를 받지 못해');
     await reconciler.reconcileOnce();
     const pod = cluster.get<V1Pod>('Pod', 'agent-7')!;

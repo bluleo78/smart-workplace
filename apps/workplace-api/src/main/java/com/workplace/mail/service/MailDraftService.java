@@ -356,7 +356,7 @@ public class MailDraftService {
         && (long) bodyHtml.length() * 3 > MailDraftSaveRequest.MAX_BODY_HTML_BYTES
         && bodyHtml.getBytes(StandardCharsets.UTF_8).length
             > MailDraftSaveRequest.MAX_BODY_HTML_BYTES) {
-      throw new MailValidationException("본문이 너무 길어요. 임시저장은 2MB까지 할 수 있어요");
+      throw new MailValidationException("본문이 너무 깁니다. 임시저장은 2MB까지 할 수 있습니다");
     }
     List<String> to = MailComposeLimits.clean(req.to());
     List<String> cc = MailComposeLimits.clean(req.cc());

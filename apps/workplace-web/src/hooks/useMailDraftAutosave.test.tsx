@@ -114,7 +114,7 @@ afterEach(() => {
 describe('shortSaveReason', () => {
   it('서버 문구의 첫 문장만 — 마침표는 뗀다, 비면 일반 안내', () => {
     expect(shortSaveReason('첨부 파일을 찾을 수 없어요. 만료됐을 수 있으니 파일을 다시 올려 주세요')).toBe('첨부 파일을 찾을 수 없어요');
-    expect(shortSaveReason('제목이 너무 길어요')).toBe('제목이 너무 길어요');
+    expect(shortSaveReason('제목이 너무 깁니다')).toBe('제목이 너무 깁니다');
     expect(shortSaveReason('')).toBe('내용을 확인해 주세요');
   });
 });
@@ -505,13 +505,13 @@ describe('useMailDraftAutosave', () => {
     const snap = { current: { payload: payload(), empty: false } };
     // 서버 상한 검사(MailComposeLimits)는 문구를 message 에 싣는다
     create
-      .mockRejectedValueOnce(apiError(400, undefined, undefined, '받는사람이 너무 많아요'))
+      .mockRejectedValueOnce(apiError(400, undefined, undefined, '받는사람이 너무 많습니다'))
       .mockResolvedValue({ id: 91, version: 1, updatedAt: '' });
     const { hook } = setup({ instanceId: 1 }, snap);
     act(() => hook.result.current.schedule());
     await elapse();
     expect(hook.result.current.status).toBe('invalid');
-    expect(hook.result.current.statusReason).toBe('받는사람이 너무 많아요');
+    expect(hook.result.current.statusReason).toBe('받는사람이 너무 많습니다');
     expect(hasUnsavedDraft(hook.result.current.status)).toBe(true);
     // 다시 시도·디바운스·닫기 모두 같은 내용을 다시 보내지 않는다
     act(() => hook.result.current.retry());
@@ -571,7 +571,7 @@ describe('useMailDraftAutosave', () => {
   it('검증 오류 중 보내기에 실패하면 다시 저장하지 않고 사유를 그대로 둔다 — 고치면 저장하고, 그때 네트워크 오류면 「다시 시도」가 산다', async () => {
     const snap = { current: { payload: payload(), empty: false } };
     create
-      .mockRejectedValueOnce(apiError(400, undefined, undefined, '제목이 너무 길어요'))
+      .mockRejectedValueOnce(apiError(400, undefined, undefined, '제목이 너무 깁니다'))
       .mockRejectedValueOnce(apiError(503))
       .mockResolvedValue({ id: 95, version: 1, updatedAt: '' });
     const { hook } = setup({ instanceId: 1 }, snap);
@@ -588,7 +588,7 @@ describe('useMailDraftAutosave', () => {
     await elapse(DRAFT_AUTOSAVE_DELAY_MS * 2);
     expect(create).toHaveBeenCalledTimes(1);
     expect(hook.result.current.status).toBe('invalid');
-    expect(hook.result.current.statusReason).toBe('제목이 너무 길어요');
+    expect(hook.result.current.statusReason).toBe('제목이 너무 깁니다');
 
     // 고치면 저장 — 네트워크 오류면 「다시 시도」가 산다(앞 검증 오류가 남지 않는다)
     snap.current = { payload: payload({ subject: '짧은 제목' }), empty: false };

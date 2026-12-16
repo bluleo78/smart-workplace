@@ -90,22 +90,22 @@ public class AgentScreenRelay {
    */
   static final Duration RENEW_INTERVAL = Duration.ofSeconds(30);
 
-  static final String REASON_RUNNER_JOIN = "실행 환경에 연결하지 못했어요";
-  static final String REASON_NOT_OPENED = "작업 화면을 열지 않았어요";
-  static final String REASON_BROWSER_CLOSED = "관리자가 화면을 닫았어요";
-  static final String REASON_RUNNER_CLOSED = "실행 환경과의 연결이 끊겼어요";
-  static final String REASON_IDLE = "30분 동안 주고받은 것이 없어 닫았어요";
-  static final String REASON_MAX = "4시간이 지나 닫았어요";
-  static final String REASON_SHUTDOWN = "서버가 멈춰 닫았어요";
+  static final String REASON_RUNNER_JOIN = "실행 환경에 연결하지 못했습니다";
+  static final String REASON_NOT_OPENED = "작업 화면을 열지 않았습니다";
+  static final String REASON_BROWSER_CLOSED = "관리자가 화면을 닫았습니다";
+  static final String REASON_RUNNER_CLOSED = "실행 환경과의 연결이 끊겼습니다";
+  static final String REASON_IDLE = "30분 동안 주고받은 것이 없어 닫았습니다";
+  static final String REASON_MAX = "4시간이 지나 닫았습니다";
+  static final String REASON_SHUTDOWN = "서버가 멈춰 닫았습니다";
   // 다른 파드가 넘겨 온 소켓의 퐁이 PONG_TIMEOUT 동안 없을 때 — 넘기던 파드가 사라졌다(WP-1978).
-  static final String REASON_POD_LINK_LOST = "서버 사이 연결이 끊겨 닫았어요";
+  static final String REASON_POD_LINK_LOST = "서버 사이 연결이 끊겨 닫았습니다";
   // 임대 갱신에서 행이 사라졌음(DB 장애가 임대보다 길어 다른 파드가 지움 등)을 알았을 때 — 다시 넣으면 상한을 넘을 수 있어 닫는다(WP-1978).
-  static final String REASON_ROUTE_LOST = "서버 사이 연결 정보를 잃어 닫았어요";
+  static final String REASON_ROUTE_LOST = "서버 사이 연결 정보를 잃어 닫았습니다";
   // 타이머 쓰기가 연속 이만큼(타이머 30번 — DB 호출이 늦으면 30초보다 길다) 실패하면 되돌려 모아 둔 덩어리 전부를 버린다 — 영구 실패 덩어리가 뒤 입력 전체를
   // 막고 닫을 때 세션 입력을 모두 잃는 것을 막는다.
   static final int MAX_FLUSH_RETRIES = 30;
-  static final String INPUT_TAKEN = "다른 관리자가 이미 입력 중이에요";
-  static final String INPUT_CHECK_FAILED = "입력 상태를 확인하지 못했어요";
+  static final String INPUT_TAKEN = "다른 관리자가 이미 입력 중입니다";
+  static final String INPUT_CHECK_FAILED = "입력 상태를 확인하지 못했습니다";
 
   /** 세션 하나의 중계 상태. 소켓은 동시 보내기에 안전하도록 {@link ConcurrentWebSocketSessionDecorator} 로 감싼 것이다. */
   static final class Pair {
@@ -423,7 +423,7 @@ public class AgentScreenRelay {
       service.recordInputEnabled(p.tenantId, p.id, p.agentUserId, p.openedBy);
     } catch (RuntimeException e) {
       log.warn("작업 화면 입력 허용 기록 실패 — 입력을 열지 않음 session={}", p.id, e);
-      rejectInput(p, "입력 허용을 기록하지 못했어요");
+      rejectInput(p, "입력 허용을 기록하지 못했습니다");
       return false;
     }
     // 기록하는 동안 같은 AI 의 다른 화면(다른 파드 것 포함)이 먼저 켰을 수 있다 — 표에서 확인과 켜기를 한 번에 한 뒤 연다.

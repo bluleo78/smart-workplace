@@ -381,7 +381,7 @@ class AgentScreenForwardTest extends IntegrationTestBase {
     assertThat(resize.get("cols").asInt()).isEqualTo(120);
   }
 
-  /** 넘기는 경로의 브라우저가 닫으면 주인 쪽 화면이 닫혀 runner 소켓도 닫히고 세션 행에 「관리자가 화면을 닫았어요」가 남는다. */
+  /** 넘기는 경로의 브라우저가 닫으면 주인 쪽 화면이 닫혀 runner 소켓도 닫히고 세션 행에 「관리자가 화면을 닫았습니다」가 남는다. */
   @Test
   void forward_browserClose_closesOwnerSession() throws Exception {
     Screen s = forwarded();
@@ -402,7 +402,7 @@ class AgentScreenForwardTest extends IntegrationTestBase {
                               .where(AGENT_SCREEN_SESSION.ID.eq(id))
                               .fetchOne());
               assertThat(row.getClosedAt()).isNotNull();
-              assertThat(row.getCloseReason()).isEqualTo("관리자가 화면을 닫았어요");
+              assertThat(row.getCloseReason()).isEqualTo("관리자가 화면을 닫았습니다");
             });
   }
 
@@ -459,7 +459,7 @@ class AgentScreenForwardTest extends IntegrationTestBase {
   }
 
   /**
-   * 넘기던 파드가 멈추며 위쪽 다리를 파드 멈춤 상태(4001)로 닫으면 주인은 「관리자가 화면을 닫았어요」 대신 서버 멈춤 까닭을 남긴다 — 내부 경로로 직접 붙어 그
+   * 넘기던 파드가 멈추며 위쪽 다리를 파드 멈춤 상태(4001)로 닫으면 주인은 「관리자가 화면을 닫았습니다」 대신 서버 멈춤 까닭을 남긴다 — 내부 경로로 직접 붙어 그
    * 상태로 닫아 본다.
    */
   @Test
@@ -483,7 +483,7 @@ class AgentScreenForwardTest extends IntegrationTestBase {
                               .where(AGENT_SCREEN_SESSION.ID.eq(sid))
                               .fetchOne());
               assertThat(row.getClosedAt()).isNotNull();
-              assertThat(row.getCloseReason()).isEqualTo("서버가 멈춰 닫았어요");
+              assertThat(row.getCloseReason()).isEqualTo("서버가 멈춰 닫았습니다");
             });
   }
 
