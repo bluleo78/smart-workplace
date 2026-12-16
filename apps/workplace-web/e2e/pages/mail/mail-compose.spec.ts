@@ -192,8 +192,8 @@ test.describe('메일 작성창 읽기 창 (WP-1743)', () => {
     await page.getByTestId('mail-compose-subject').fill('AI 와 함께')
     await page.getByTestId('mail-compose-to-pane').click()
     await expect.poll(() => hostInPane(page)).toBe(true)
-    // 뒤 화면이 잠기지 않는다 — 페이지 직접 자식에 inert 가 없고, 상단 칩도 그대로 눌린다(모달 배경이 없어졌다).
-    expect(await page.evaluate(() => document.querySelector('[data-ai-page-root] > [inert]') == null)).toBe(true)
+    // 뒤 화면이 잠기지 않는다 — 페이지 직접 자식에 inert 가 없고(상단 틀 [data-ai-chip] 은 헤더 넣기 동안 스스로 inert 라 뺀다, WP-2925), 상단 칩도 그대로 눌린다(모달 배경이 없어졌다).
+    expect(await page.evaluate(() => document.querySelector('[data-ai-page-root] > [inert]:not([data-ai-chip])') == null)).toBe(true)
     const chip = page.getByTestId('chat-launcher')
     await expectOnTop(page, chip, '[data-testid="chat-launcher"]')
     expect(await chip.evaluate((el) => el.closest('[inert]') != null)).toBe(false)

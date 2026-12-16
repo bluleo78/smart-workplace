@@ -2,6 +2,8 @@
 // 마지막 단계(docked, WP-1611)에서도 떠 있는 틀은 숨긴 채(visibility) 마운트돼 있어 같은 측정으로 복귀 시점을 판정한다.
 import { createContext, type ReactNode, useContext, useEffect, useState } from 'react'
 
+import { TOP_CENTER_FRAME_SELECTOR } from '@/components/ai/aiPanelSurface'
+
 import { HEADER_DOCK_SELECTOR, type HeaderDensityState, nextHeaderDensityState } from './headerDensity'
 
 const expanded: HeaderDensityState = { folded: false, circle: false, docked: false }
@@ -83,7 +85,7 @@ export function HeaderDensityProvider({ children }: { children: ReactNode }) {
       measure()
     }
     const attach = () => {
-      const nextChip = document.querySelector<HTMLElement>('[data-ai-chip]')
+      const nextChip = document.querySelector<HTMLElement>(TOP_CENTER_FRAME_SELECTOR)
       const nextLeft = header?.querySelector<HTMLElement>('[data-ai-left-group]') ?? null
       const nextActions = header?.querySelector<HTMLElement>('[data-ai-actions]') ?? null
       if (nextChip !== chip || nextLeft !== left || nextActions !== actions) {

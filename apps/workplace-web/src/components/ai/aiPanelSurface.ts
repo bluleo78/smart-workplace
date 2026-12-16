@@ -28,6 +28,13 @@ export function isNonPageSurface(el: Element): boolean {
   return el.closest(NON_PAGE_SELECTOR) !== null;
 }
 
+/**
+ * 상단 가운데 틀(AI 칩·검색·「?」) 표식 — 앱 셸 페이지 영역 안(레일과 본문 사이)에 그려지지만 페이지가 아니라 도움말·AI 를 쓰는 자리라
+ * 페이지 영역 inert 대상에서 뺀다(WP-2925) — body 직속 포털이던 때처럼, 떠 있는 틀의 칩·검색·「?」는 다이얼로그가 열려 있어도 쓸 수 있다.
+ * 헤더 넣기(docked) 동안 단추는 본문 헤더 안으로 옮겨 가 본문과 함께 inert 된다 — WP-2925 전과 같은 동작이다.
+ */
+export const TOP_CENTER_FRAME_SELECTOR = '[data-ai-chip]';
+
 /** 앱 셸의 페이지 영역 컨테이너 표식 — 자식 중 AI 패널이 아닌 것(AppRail·main)이 inert 대상. */
 export const AI_PAGE_ROOT_SELECTOR = '[data-ai-page-root]';
 
@@ -55,10 +62,13 @@ export function isInAiPanelDom(target: EventTarget | null): boolean {
   return target instanceof Element && target.closest(AI_PANEL_SELECTOR) !== null;
 }
 
+/** inert 하지 않고 건너뛸 페이지 영역 자식 — AI 표면과 상단 가운데 틀. */
+const INERT_SKIP_SELECTOR = `${AI_PANEL_SELECTOR}, ${TOP_CENTER_FRAME_SELECTOR}`;
+
 /**
  * 페이지 영역(앱 셸 컨테이너의 AI 패널 외 자식)에 inert 를 걸고, 해제 함수를 돌려준다.
  * non-modal 다이얼로그에서 Tab 이 흐린 페이지로 새거나 보조기기가 페이지를 읽는 것을 막는다.
- * 다이얼로그 포털·dim·AI 칩은 body 직속이라 대상이 아니다. 원래 inert 였던 요소는 건드리지 않는다.
+ * 다이얼로그 포털·dim 은 body 직속이라 대상이 아니고, 상단 가운데 틀(TOP_CENTER_FRAME_SELECTOR)은 셸 안에 있어도 건너뛴다. 원래 inert 였던 요소는 건드리지 않는다.
  */
 export function inertPageArea(): () => void {
   const root = document.querySelector(AI_PAGE_ROOT_SELECTOR);
@@ -68,7 +78,7 @@ export function inertPageArea(): () => void {
   const targets: HTMLElement[] = [];
   const collect = (parent: Element) => {
     for (const el of Array.from(parent.children)) {
-      if (!(el instanceof HTMLElement) || el.matches(AI_PANEL_SELECTOR)) continue;
+      if (!(el instanceof HTMLElement) || el.matches(INERT_SKIP_SELECTOR)) continue;
       if (el.matches(AI_DOCK_SELECTOR) || el.querySelector(AI_PANEL_SELECTOR)) collect(el);
       else if (!el.inert) targets.push(el);
     }

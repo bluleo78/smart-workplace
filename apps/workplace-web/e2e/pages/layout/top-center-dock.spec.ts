@@ -127,7 +127,7 @@ async function expectNoCollision(page: Page, ai: boolean) {
   }).toPass()
 }
 
-/** 넓은 폭에서는 가운데 떠 있는 틀로 보인다 — 숨김 표식이 없고, 단추가 헤더 밖(body 포털)에 있다. */
+/** 넓은 폭에서는 가운데 떠 있는 틀로 보인다 — 숨김 표식이 없고, 단추가 헤더 밖, 앱 셸 안(레일과 본문 사이의 [data-ai-chip])에 있다. */
 async function expectFloating(page: Page) {
   const frame = page.locator('[data-ai-chip]')
   await expect(frame).toBeVisible()
@@ -231,5 +231,24 @@ test.describe('상단 가운데 단추 헤더 넣기 — 왕복·포커스·검�
     await expect(page.locator('[data-ai-chip]').getByTestId('global-search-toggle')).toBeAttached()
     await expect(page.getByTestId('global-search')).toBeVisible()
     await expect(input).toHaveValue('헤더')
+  })
+})
+
+// WP-2925: 틀이 body 포털이면 DOM 순서상 본문 뒤라 Tab 이 시각 순서(레일 → 상단 칩·검색·「?」 → 본문)를 따르지 않았다.
+test.describe('상단 가운데 틀 Tab 순서', { tag: '@input' }, () => {
+  test('1440px — 「?」 다음 Tab 은 본문으로, 레일 마지막 요소 다음 Tab 은 상단 틀로 간다', async ({ authenticatedPage: page }) => {
+    await page.setViewportSize({ width: 1440, height: 900 })
+    await gotoIssue(page)
+    await expectFloating(page)
+    // (a) 「?」 → Tab → 본문(#main-content) 안
+    await page.getByTestId('help-toggle').focus()
+    await page.keyboard.press('Tab')
+    expect(await page.evaluate(() => !!document.activeElement?.closest('#main-content'))).toBe(true)
+    // (b) 레일의 마지막 포커스 요소 → Tab → 상단 틀 안(틀이 레일과 본문 사이에 있어야 맞는다. 포털이면 본문 쪽으로 간다)
+    await page.getByTestId('rail-user-menu').focus()
+    await page.keyboard.press('Tab')
+    expect(await page.evaluate(() => !!document.activeElement?.closest('[data-ai-chip]'))).toBe(true)
+    // 틀이 앱 셸(페이지 영역) 안에 있다
+    await expect(page.locator('[data-ai-page-root] > [data-ai-chip]')).toHaveCount(1)
   })
 })
