@@ -284,6 +284,35 @@ class RunnerAccountContractTest extends IntegrationTestBase {
         .isEqualTo("refresh-bound");
   }
 
+  /**
+   * Gemini 로그인 계정(WP-2902) — antigravity 템플릿 AI 에 묶으면 desired 에 login 참조(계정 버전)가 오고, runner 의 login
+   * 비밀값은 저장한 원문(키를 버리지 않은 JSON) 그대로다.
+   */
+  @Test
+  void geminiAccountBoundAgent_desiredHasLoginRef_secretIsStoredPlaintext() throws Exception {
+    String raw =
+        "{\"token\":{\"access_token\":\"a\",\"refresh_token\":\"secret-refresh-xyz\","
+            + "\"expiry\":\"2026-12-16T05:00:00Z\"},\"auth_method\":\"oauth\",\"unified\":{\"x\":1}}";
+    long login =
+        accountService
+            .register(admin, new AgentAccountRequest("gemini", null, null, null, raw, null))
+            .id();
+    long agent = agentWith("antigravity");
+    bind(agent, login);
+    run(agent);
+
+    assertThat(desiredVersion(agent, "login")).isEqualTo(secretVersion(login));
+    JsonNode s = secret(agent, "login");
+    assertThat(s.get("version").asLong()).isEqualTo(secretVersion(login));
+    JsonNode payload = om.readTree(s.get("payload").asString());
+    JsonNode input = om.readTree(raw);
+    assertThat(payload.propertyNames()).containsExactlyInAnyOrderElementsOf(input.propertyNames());
+    assertThat(payload.get("token").propertyNames())
+        .containsExactlyInAnyOrderElementsOf(input.get("token").propertyNames());
+    assertThat(payload.at("/token/refresh_token").asString()).isEqualTo("secret-refresh-xyz");
+    assertThat(payload.at("/unified/x").asInt()).isEqualTo(1);
+  }
+
   @Test
   void legacyCredentialUsedWhenUnbound() throws Exception {
     long c = agentWith("claude-code");

@@ -395,6 +395,25 @@ class LoginRefreshServiceTest extends IntegrationTestBase {
     assertThat(server.requests).isEmpty();
   }
 
+  /** Gemini(Antigravity) 계정은 서버가 갱신하지 않는다(WP-2902) — 임박·만료여도 호출 0, 상태·원문·갱신 기록 불변. */
+  @Test
+  void geminiAccount_isNotSelectedForRefresh() {
+    String raw =
+        "{\"token\":{\"access_token\":\"a\",\"refresh_token\":\"gem-refresh\","
+            + "\"expiry\":\""
+            + Instant.now().minusSeconds(60)
+            + "\"},\"auth_method\":\"oauth\"}";
+    long id = account("gemini", raw, "ACTIVE");
+    Map<String, Object> before = row(id);
+
+    assertThat(service.refreshDue()).isZero();
+    service.refreshOne(TENANT, id);
+
+    assertThat(server.requests).isEmpty();
+    assertThat(row(id)).isEqualTo(before);
+    assertThat(refreshRow(id)).isNull();
+  }
+
   @Test
   void tokensNeverAppearInLogsOrRecords() throws Exception {
     long id = account("chatgpt", authJson(inDays(1), Instant.now()), "ACTIVE");

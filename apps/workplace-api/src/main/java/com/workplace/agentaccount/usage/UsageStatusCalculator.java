@@ -10,7 +10,7 @@ import java.util.List;
  *
  * <ol>
  *   <li>계정이 RELOGIN_REQUIRED → {@link #RELOGIN_REQUIRED} — 조회 결과보다 「다시 로그인」이 먼저 할 일이다.
- *   <li>Gen:iA·OpenAI 호환 → {@link #UNLIMITED} — 조회하지 않는 종류(한도 없음).
+ *   <li>Gen:iA·Gemini·OpenAI 호환 → {@link #UNLIMITED} — 조회하지 않는 종류(한도 없음).
  *   <li>한 번도 시도하지 않음 → {@link #UNKNOWN}, 마지막 시도가 실패 → {@link #CHECK_FAILED}(이전 성공 값은 응답에 함께 실린다).
  *   <li>한 창이라도 100% 이상이거나 provider 가 한도 도달을 알림 → {@link #LIMIT_REACHED}.
  *   <li>두 창 중 최대 사용률이 임박 기준 이상 → {@link #NEAR_LIMIT}, 그 밖 → {@link #OK}.
@@ -40,7 +40,7 @@ public final class UsageStatusCalculator {
   /**
    * 상태를 계산한다.
    *
-   * @param provider 계정 종류(anthropic·chatgpt·genia·opencode)
+   * @param provider 계정 종류(anthropic·chatgpt·genia·gemini·opencode)
    * @param accountStatus 계정 상태(ACTIVE·NEEDS_CHECK·RELOGIN_REQUIRED)
    * @param snapshots 창별 마지막 성공 값(없으면 빈 목록)
    * @param check 조회 기록(없으면 null) — 마지막 사용 시각만 쓰인 행은 시도 시각이 비어 「시도 안 함」으로 본다
@@ -55,7 +55,9 @@ public final class UsageStatusCalculator {
       BigDecimal nearLimitPercent,
       Instant now) {
     if (RELOGIN_REQUIRED.equals(accountStatus)) return RELOGIN_REQUIRED;
-    if (AgentProviders.GENIA.equals(provider) || AgentProviders.OPENCODE.equals(provider)) {
+    if (AgentProviders.GENIA.equals(provider)
+        || AgentProviders.GEMINI.equals(provider)
+        || AgentProviders.OPENCODE.equals(provider)) {
       return UNLIMITED;
     }
     if (check == null || check.checkedAt() == null) return UNKNOWN;

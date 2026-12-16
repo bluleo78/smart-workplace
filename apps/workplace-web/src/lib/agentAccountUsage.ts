@@ -66,8 +66,8 @@ export function emptyWindowText(account: Pick<AgentAccountResponse, 'status' | '
   return usageLookupSucceeded(account) ? '값 없음' : EMPTY_GLYPH;
 }
 
-/** 한도를 조회하지 않는 종류 — OpenAI 호환·Gen:iA. 서버 UsageStatusCalculator 의 UNLIMITED 판정과 같다. */
-const UNLIMITED_PROVIDERS: readonly CredentialProvider[] = ['opencode', 'genia'];
+/** 한도를 조회하지 않는 종류 — OpenAI 호환·Gen:iA·Gemini. 서버 UsageStatusCalculator 의 UNLIMITED 판정과 같다. */
+const UNLIMITED_PROVIDERS: readonly CredentialProvider[] = ['opencode', 'genia', 'gemini'];
 
 /** 한도 없는 줄인지 — 5시간·주간 칸을 합쳐 「한도 없음」 한 번, 사용량 확인 칸은 「—」(조회하지 않는다). */
 export function isUnlimitedAccount(account: Pick<AgentAccountResponse, 'provider' | 'usage'>): boolean {

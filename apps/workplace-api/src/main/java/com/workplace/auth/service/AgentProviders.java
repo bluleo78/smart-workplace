@@ -11,8 +11,8 @@ import java.util.stream.Collectors;
  * 비서 연결 provider(ai_agent_credential.provider) 정규화 규칙 한 곳(WP-139) — 미기록(NULL, V119 이전 레거시)·미지정 요청은
  * anthropic 으로 본다. 등록 요청 기본값·이전 연결 비교·추천 모델 결정이 같은 규칙을 쓰게 모았다.
  *
- * <p>WP-1296·1297: 「로그인 정보」 계정(genia·chatgpt)과 실행 템플릿의 requires 값 → 계정(provider) 표도 여기 한 곳에 둔다 —
- * 레지스트리 검증·desired·연결 등록 검사가 같은 표를 본다.
+ * <p>WP-1296·1297: 「로그인 정보」 계정(genia·chatgpt·gemini)과 실행 템플릿의 requires 값 → 계정(provider) 표도 여기 한 곳에
+ * 둔다 — 레지스트리 검증·desired·연결 등록 검사가 같은 표를 본다.
  */
 public final class AgentProviders {
 
@@ -27,6 +27,9 @@ public final class AgentProviders {
 
   /** Codex 가 쓰는 ChatGPT 로그인 정보(auth.json). */
   public static final String CHATGPT = "chatgpt";
+
+  /** Antigravity(agy)가 쓰는 Gemini 로그인 정보(antigravity-oauth-token-unified 파일). */
+  public static final String GEMINI = "gemini";
 
   /** 계정을 누가 쓰는가 — SERVER: 서버(기본 실행 방식)가 직접 부른다, LOGIN: 그 프로그램 안에서만 쓰는 로그인 정보. */
   private enum Kind {
@@ -50,7 +53,8 @@ public final class AgentProviders {
           new Descriptor(ANTHROPIC, Kind.SERVER, "Claude 구독", "claude", false),
           new Descriptor(OPENCODE, Kind.SERVER, "OpenAI 호환", "opencode", true),
           new Descriptor(GENIA, Kind.LOGIN, "Gen:iA 로그인", "genia", true),
-          new Descriptor(CHATGPT, Kind.LOGIN, "ChatGPT 로그인", "chatgpt", true));
+          new Descriptor(CHATGPT, Kind.LOGIN, "ChatGPT 로그인", "chatgpt", true),
+          new Descriptor(GEMINI, Kind.LOGIN, "Gemini 로그인", "gemini", true));
 
   private static final Map<String, Descriptor> BY_PROVIDER =
       DESCRIPTORS.stream().collect(Collectors.toUnmodifiableMap(Descriptor::provider, d -> d));
@@ -64,7 +68,7 @@ public final class AgentProviders {
   /** 등록할 수 있는 provider 값 전부. */
   public static final Set<String> ALL = BY_PROVIDER.keySet();
 
-  /** 계정을 요구하는 requires 값(claude·genia·chatgpt·opencode). */
+  /** 계정을 요구하는 requires 값(claude·genia·chatgpt·gemini·opencode). */
   public static final Set<String> ACCOUNT_REQUIREMENTS = ACCOUNT_BY_REQUIREMENT.keySet();
 
   private AgentProviders() {}
@@ -86,9 +90,9 @@ public final class AgentProviders {
 
   /**
    * Pod 에 계정 정보를 파일(login-info)로 넘기는 계정인가(WP-1410) — 표의 {@code podLoginInfo} 칸(로그인 정보 계정
-   * genia·chatgpt 와 OpenCode 템플릿이 쓰는 OpenAI 호환 연결). OpenAI 호환은 종류(Kind)가 SERVER 로 남는다 — 서버가 모델을
-   * 실시간으로 조회하고 기본 방식도 쓰는 계정이라 {@link #isLogin} 이 되면 그 경로들이 깨진다. 그래서 「Pod 로 전달」 판정만 따로 둔다(runner 는
-   * provider 를 보지 않고 같은 login 비밀값 경로를 쓴다).
+   * genia·chatgpt·gemini 와 OpenCode 템플릿이 쓰는 OpenAI 호환 연결). OpenAI 호환은 종류(Kind)가 SERVER 로 남는다 — 서버가
+   * 모델을 실시간으로 조회하고 기본 방식도 쓰는 계정이라 {@link #isLogin} 이 되면 그 경로들이 깨진다. 그래서 「Pod 로 전달」 판정만 따로 둔다(runner
+   * 는 provider 를 보지 않고 같은 login 비밀값 경로를 쓴다).
    */
   public static boolean deliversLoginInfo(String provider) {
     Descriptor d = provider == null ? null : BY_PROVIDER.get(provider);

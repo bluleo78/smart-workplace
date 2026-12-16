@@ -31,6 +31,10 @@ const genia = (over: Record<string, unknown> = {}) =>
     genia: { type: 'oauth', access: 'at-fake', refresh: 'rt-fake', expires: 1_800_000_000_000, email: 'ai-dev@example.com', ...over },
   })
 
+/** Gemini(Antigravity) 토큰 파일 — 최상위 token 객체 안에 refresh_token. */
+const gemini = (token: Record<string, unknown> = { access_token: 'at-fake', refresh_token: 'rt-fake', expiry: '2026-12-16T05:00:00Z' }) =>
+  JSON.stringify({ token, auth_method: 'oauth', unified: { x: 1 } })
+
 describe('checkLoginInfo', () => {
   test('returnsNull_whenEmpty', () => {
     // 아직 넣지 않았으면 아무 안내도 하지 않는다
@@ -49,6 +53,19 @@ describe('checkLoginInfo', () => {
       reason: '로그인 정보가 너무 깁니다 (최대 16384자) — auth.json 내용만 넣었는지 확인하세요',
     })
     expect(checkLoginInfo(padded(LOGIN_INFO_MAX), 'chatgpt')).toMatchObject({ ok: true })
+  })
+
+  test('rejects_whenTooLong_geminiMentionsTokenFileNotAuthJson', () => {
+    // Gemini 는 auth.json 이 아니라 토큰 파일 — 문구가 그 파일을 가리킨다. Gen:iA 는 기존 문구 그대로
+    const long = JSON.stringify({ token: { refresh_token: 'r' }, pad: 'x'.repeat(LOGIN_INFO_MAX) })
+    expect(checkLoginInfo(long, 'gemini')).toEqual({
+      ok: false,
+      reason: '로그인 정보가 너무 깁니다 (최대 16384자) — 토큰 파일 내용만 넣었는지 확인하세요',
+    })
+    expect(checkLoginInfo(long, 'genia')).toEqual({
+      ok: false,
+      reason: '로그인 정보가 너무 깁니다 (최대 16384자) — auth.json 내용만 넣었는지 확인하세요',
+    })
   })
 
   test('readsAccountAndExpiry_whenChatgptLogin', () => {
@@ -117,5 +134,44 @@ describe('checkLoginInfo', () => {
     // 표시용 정보를 못 읽어도 연결은 막지 않는다
     const text = chatgpt({ tokens: { id_token: 'x', access_token: 'y', refresh_token: 'rt-fake' } })
     expect(checkLoginInfo(text, 'chatgpt')).toEqual({ ok: true, account: null, expiresAt: null })
+  })
+  test('acceptsWithoutAccountOrExpiry_whenGeminiLogin', () => {
+    // Gemini 파일에는 알아볼 계정·만료가 없다 — 비워 둔다
+    expect(checkLoginInfo(gemini(), 'gemini')).toEqual({ ok: true, account: null, expiresAt: null })
+  })
+
+  test('acceptsGeminiFile_withSurroundingWhitespaceAndNewlines', () => {
+    // 파일 끝 줄바꿈·앞뒤 공백이 붙어 와도 읽는다
+    expect(checkLoginInfo(`\n  ${gemini()}  \n\n`, 'gemini')).toEqual({ ok: true, account: null, expiresAt: null })
+  })
+
+  test('rejects_whenGeminiHasNoUsableRefreshToken', () => {
+    const reason = '로그인을 이어 갈 정보(갱신 토큰)가 없어요 — agy login 을 다시 해 주세요.'
+    expect(checkLoginInfo(gemini({ access_token: 'a' }), 'gemini')).toEqual({ ok: false, reason })
+    expect(checkLoginInfo(gemini({ refresh_token: '' }), 'gemini')).toEqual({ ok: false, reason })
+    expect(checkLoginInfo(gemini({ refresh_token: '   ' }), 'gemini')).toEqual({ ok: false, reason })
+    expect(checkLoginInfo(gemini({ refresh_token: 123 }), 'gemini')).toEqual({ ok: false, reason })
+    expect(checkLoginInfo(gemini({ refresh_token: null }), 'gemini')).toEqual({ ok: false, reason })
+  })
+
+  test('namesTheOtherProgram_whenGeminiAccountGetsAnotherFile', () => {
+    expect(checkLoginInfo(chatgpt(), 'gemini')).toEqual({ ok: false, reason: 'ChatGPT 로그인 정보예요 — Gemini 로그인 정보를 넣어 주세요.' })
+    expect(checkLoginInfo(genia(), 'gemini')).toEqual({ ok: false, reason: 'Gen:iA 로그인 정보예요 — Gemini 로그인 정보를 넣어 주세요.' })
+  })
+
+  test('rejects_whenGeminiAccountGetsUnknownShapeOrStringToken', () => {
+    const reason = 'Gemini 로그인 정보가 아니에요 — agy login 으로 로그인해 주세요.'
+    expect(checkLoginInfo('{"a":1}', 'gemini')).toEqual({ ok: false, reason })
+    expect(checkLoginInfo('{"token":"abc"}', 'gemini')).toEqual({ ok: false, reason })
+  })
+
+  test('rejects_whenGeminiAccountGetsNonObjectJson', () => {
+    expect(checkLoginInfo('not json', 'gemini')).toMatchObject({ ok: false, reason: expect.stringContaining('읽지 못했어요') })
+    expect(checkLoginInfo('[1]', 'gemini')).toMatchObject({ ok: false, reason: expect.stringContaining('읽지 못했어요') })
+  })
+
+  test('namesGemini_whenChatgptOrGeniaAccountGetsGeminiFile', () => {
+    expect(checkLoginInfo(gemini(), 'chatgpt')).toEqual({ ok: false, reason: 'Gemini 로그인 정보예요 — ChatGPT 로그인 정보를 넣어 주세요.' })
+    expect(checkLoginInfo(gemini(), 'genia')).toEqual({ ok: false, reason: 'Gemini 로그인 정보예요 — Gen:iA 로그인 정보를 넣어 주세요.' })
   })
 })

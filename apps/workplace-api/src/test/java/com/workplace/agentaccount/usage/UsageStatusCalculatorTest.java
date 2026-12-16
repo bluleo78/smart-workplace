@@ -84,6 +84,12 @@ class UsageStatusCalculatorTest {
   }
 
   @Test
+  void gemini_isUnlimited() {
+    assertThat(UsageStatusCalculator.status("gemini", "ACTIVE", List.of(), null, NEAR, T))
+        .isEqualTo("UNLIMITED");
+  }
+
+  @Test
   void noRecordIsUnknown() {
     assertThat(claude(List.of(), null)).isEqualTo("UNKNOWN");
     // 마지막 사용 시각만 쓰인 행(시도 시각 없음)도 아직 시도하지 않은 것이다

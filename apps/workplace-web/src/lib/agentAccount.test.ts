@@ -5,6 +5,7 @@ import { CLAUDE_TEMPLATE } from '../test/kits/admin/agentRuntime'
 import { accountChangeWhen, accountFits, accountLabel, isLoginProvider, loginProgram } from './agentAccount'
 
 const codexTemplate = { ...CLAUDE_TEMPLATE, name: 'codex', account: 'chatgpt' as const }
+const antigravityTemplate = { ...CLAUDE_TEMPLATE, name: 'antigravity', account: 'gemini' as const }
 
 describe('agentAccount', () => {
   test('labels_eachProvider', () => {
@@ -40,6 +41,19 @@ describe('agentAccount', () => {
     expect(accountFits('opencode', { mode: 'WORKSPACE', template: CLAUDE_TEMPLATE })).toBe(false)
     expect(accountFits('chatgpt', { mode: 'WORKSPACE', template: codexTemplate })).toBe(true)
     expect(accountFits('anthropic', { mode: 'WORKSPACE', template: codexTemplate })).toBe(false)
+  })
+
+  test('workspaceMode_geminiTemplate_fitsOnlyGeminiAccount', () => {
+    // WP-2902: Antigravity 템플릿은 Gemini 로그인 계정만 맞고, Gemini 계정은 기본 방식에 맞지 않는다
+    const card = { mode: 'WORKSPACE' as const, template: antigravityTemplate }
+    expect(accountFits('gemini', card)).toBe(true)
+    expect(accountFits('chatgpt', card)).toBe(false)
+    expect(accountFits('genia', card)).toBe(false)
+    expect(accountFits('anthropic', card)).toBe(false)
+    expect(accountFits('gemini', { mode: 'SERVER', template: null })).toBe(false)
+    expect(isLoginProvider('gemini')).toBe(true)
+    expect(accountLabel('gemini')).toBe('Gemini 로그인')
+    expect(loginProgram('gemini')).toBe('Antigravity')
   })
 
   test('workspaceMode_opencodeTemplate_fitsOnlyOpencodeAccount', () => {

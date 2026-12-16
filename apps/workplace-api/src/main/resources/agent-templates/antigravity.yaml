@@ -1,0 +1,45 @@
+# 「Antigravity」 템플릿(WP-2902) — Works 가 작업 공간에서 Antigravity CLI(agy)를 Gemini 구독 로그인으로 띄워 개발·테스트·PR 까지 맡긴다.
+# 이미지는 apps/workplace-agent-antigravity 를 릴리스가 빌드한 것이고(WP-2901), {appVersion} 은 API 가 자기 릴리스 버전으로 채운다.
+# AI 계정은 Gemini 로그인 정보(requires gemini → provider gemini — agy 의 ~/.gemini/antigravity-cli/antigravity-oauth-token-unified).
+# plugins 는 두지 않는다 — genia-works(agy 구동기)와 개발 절차 플러그인은 이미지 빌드 때 굳힌다.
+name: antigravity
+version: "1"
+kind: WORKSPACE
+card:
+  title: Antigravity
+  description: Gemini 구독으로 Antigravity 가 작업 공간에서 개발·테스트하고 PR 을 올립니다
+  skills: [개발, 테스트, PR]
+image: docker.io/iacloudops/genia-works-agent-antigravity:{appVersion}
+requires: [gemini, repo]
+config:
+  # 모델 slug — agy 설정의 model 로 들어간다. 화면은 선택지를 Pod 안 agy 가 보고한 그 계정의 모델 목록에서 채운다(optionsFrom, 엔트리포인트
+  # report_models → gw-models). 서버는 Gemini 로그인으로 직접 조회하지 않는다 — 갱신 토큰이 Pod 의 로그인과 어긋날 수 있다.
+  # 추론 강도(effort)는 모델 이름에 붙어 있다(예: gemini-4-neon-high) — 그래서 codex 와 달리 따로 고르는 effort 칸이 없다.
+  # options 는 보고가 오기 전(처음 띄우기 전·조회 실패)의 기본 선택지다.
+  - key: model
+    label: 모델
+    type: select
+    optionsFrom: account-models
+    options:
+      - { value: gemini-4-neon-high, label: Gemini 4 Neon High }
+    default: gemini-4-neon-high
+    required: true
+  - key: queue
+    label: 대기열 라벨
+    type: text
+    default: AI 개발팀
+    required: false
+# requests·limits 근거는 claude-code.yaml 주석과 같다 — 바꿀 때 다섯 템플릿을 함께 바꾼다.
+resources:
+  cpuRequest: "2"
+  memoryRequest: 4Gi
+  cpuLimit: "8"
+  memoryLimit: 16Gi
+  workDisk: 50Gi
+sidecars:
+  - name: dind
+    # 29.x digest 고정 — 27(alpine 3.21)은 CVE 가 쌓였다(WP-1574)
+    image: docker:29.9.3-dind@sha256:7bf70dcb85c822e3fa6f2d332143e474b99147b9d7b39102b0cfe8b04a7dd61b
+    privileged: true
+# 동시 진행 이슈 기본 상한(WP-1754) — AI 별로 관리 화면에서 덮어쓸 수 있다.
+slotLimit: 5
