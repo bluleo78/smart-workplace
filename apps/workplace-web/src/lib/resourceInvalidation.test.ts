@@ -172,23 +172,39 @@ describe('프로젝트 설정 규칙 (WP-60)', () => {
     expect(
       invalidationTargets({ resource: 'project-member', op: 'deleted' }).map((t) => t.queryKey),
     ).toContainEqual(['notifications']);
-    expect(keysOf('project-member', 'created')).not.toContainEqual(['notifications']);
-    expect(keysOf('project-member', 'updated')).not.toContainEqual(['notifications']);
   });
 
-  it('project-member created/updated → projects 만 (담당자 해제가 없어 이슈 대상 불필요)', () => {
-    expect(keysOf('project-member', 'created')).toEqual([['projects'], ['savedViews', '__accessible__']]);
+  it('project-member created → projects + 알림(WP-2909 — 재추가되면 배지가 옛 수로 남지 않는다)', () => {
+    expect(keysOf('project-member', 'created')).toEqual([
+      ['projects'],
+      ['savedViews', '__accessible__'],
+      ['notifications'],
+    ]);
+    expect(keysOf('project-member', 'created')).toContainEqual(['notifications']);
+  });
+
+  it('project-member updated(역할 변경) → projects 만 — 멤버십 여부가 바뀌지 않아 알림 불필요', () => {
     expect(keysOf('project-member', 'updated')).toEqual([['projects'], ['savedViews', '__accessible__']]);
+    expect(keysOf('project-member', 'updated')).not.toContainEqual(['notifications']);
   });
 
   it('이슈 갱신은 워크플로우 단계(issue-workflow)도 다시 읽게 한다 (WP-1989)', () => {
     expect(keysOf('issue', 'updated')).toContainEqual(['issue-workflow']);
   });
 
-  it('project-member-group → projects 만 (부서 목록·멤버 후보 목록이 그 아래, 담당 해제는 project-member/deleted 가 맡는다)', () => {
-    for (const op of ['created', 'updated', 'deleted'] as const) {
-      expect(keysOf('project-member-group', op)).toEqual([['projects'], ['savedViews', '__accessible__']]);
+  it('project-member-group created/updated → projects + 알림(부서로 들어오는 사람이 권한을 얻는다, WP-2909)', () => {
+    for (const op of ['created', 'updated'] as const) {
+      expect(keysOf('project-member-group', op)).toEqual([
+        ['projects'],
+        ['savedViews', '__accessible__'],
+        ['notifications'],
+      ]);
     }
+  });
+
+  it('project-member-group deleted → projects 만 (빠진 사람의 알림은 같이 오는 project-member deleted 가 맡는다)', () => {
+    expect(keysOf('project-member-group', 'deleted')).toEqual([['projects'], ['savedViews', '__accessible__']]);
+    expect(keysOf('project-member-group', 'deleted')).not.toContainEqual(['notifications']);
   });
 
   it('설정 수정·삭제의 이슈 대상은 목록·상세·내 이슈·워치만 (의존성·첨부·홈 위젯 제외)', () => {
