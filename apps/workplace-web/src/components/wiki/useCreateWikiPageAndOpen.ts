@@ -1,3 +1,4 @@
+import { useRef } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { toast } from 'sonner'
 
@@ -26,13 +27,23 @@ export function useCreateWikiPageAndOpen(spaceId: number | null) {
   const createPage = useCreatePage(spaceId ?? 0)
   const navigate = useNavigate()
   const routes = useWikiRoutes()
+  // 같은 틱 중복 호출 가드(WP-2893) — isPending 은 렌더 값이라 두 번째 클릭이 들어오는 시점엔 아직 false 다.
+  // 레퍼런스로 잡아 두 번째 dispatch 가 mutateAsync 까지 못 가게 막는다(＋ 단추의 disabled 는 re-render 후에야 반영된다).
+  const creatingRef = useRef(false)
   const create = async (parentId: number | null, withAiDraft = false) => {
     if (spaceId == null) return
-    // 실제 저장값은 빈 문자열 — "제목 없음"은 표시용 폴백일 뿐 초기 상태 값이 아니다.
-    const created = await createPage.mutateAsync({ parentId, title: '' })
-    navigate(routes.pagePath(spaceId, created.id), {
-      state: withAiDraft ? { wikiAiDraft: true } : undefined,
-    })
+    if (creatingRef.current) return // 진행 중 — 더블클릭 등 같은 틱 중복 요청은 받지 않는다.
+    creatingRef.current = true
+    try {
+      // 실제 저장값은 빈 문자열 — "제목 없음"은 표시용 폴백일 뿐 초기 상태 값이 아니다.
+      const created = await createPage.mutateAsync({ parentId, title: '' })
+      navigate(routes.pagePath(spaceId, created.id), {
+        state: withAiDraft ? { wikiAiDraft: true } : undefined,
+      })
+    } finally {
+      // 성공·실패 모두 해제한다 — 실패(400 등) 뒤에도 다음 시도가 살아나게(finally).
+      creatingRef.current = false
+    }
   }
   const createFromHtml = async (parentId: number | null, file: File) => {
     if (spaceId == null) return

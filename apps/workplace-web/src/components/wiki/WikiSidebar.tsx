@@ -902,6 +902,8 @@ export function WikiSidebar({
                 // WP-2845: 히트 영역 32px(머리 줄 높이는 그대로 — PAGES_HEAD_ICON_BUTTON, WP-2842 선례).
                 className={PAGES_HEAD_ICON_BUTTON}
                 aria-label="새 페이지"
+                // 생성 요청 중에는 비활성 — 같은 틱 중복 클릭은 훅 가드가 막고, 이어지는 클릭은 여기서 막는다(「빈 문서」 항목과 같은 표시, WP-2893).
+                disabled={createPending}
               >
                 <Plus className="size-4" aria-hidden="true" />
               </button>
@@ -914,7 +916,8 @@ export function WikiSidebar({
                   <ChevronDown className="h-3.5 w-3.5" aria-hidden="true" />
                 </DropdownMenuTrigger>
                 <DropdownMenuContent align="end" className="w-48">
-                  <DropdownMenuItem data-testid="wiki-new-note" onSelect={() => void createPage(null)}>
+                  {/* 생성 요청 중 비활성 — ＋ 단추와 같은 기준으로 중복 생성을 막는다(WP-2893). */}
+                  <DropdownMenuItem data-testid="wiki-new-note" disabled={createPending} onSelect={() => void createPage(null)}>
                     <FileText />
                     노트
                   </DropdownMenuItem>
