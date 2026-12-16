@@ -531,6 +531,9 @@ public class WorkflowRunService {
         throw WorkflowException.notManagerToStartAt();
       }
       Resolution chosen = AssigneeResolution.forChosen(node, requested, issueAssignees, members);
+      if (requested.isEmpty() && chosen.violation() != null) {
+        chosen = queueDefaultStart(model, issue, members, issueAssignees, startNode).orElse(chosen);
+      }
       if (chosen.violation() != null) {
         throw WorkflowException.fromViolation(chosen.violation());
       }
@@ -574,6 +577,30 @@ public class WorkflowRunService {
         resolution.assignees(),
         false,
         availabilityTargets(resolution.assignees(), requested, issueAssignees, false));
+  }
+
+  /**
+   * 고른 단계가 시작 규칙의 유형·라벨 대기열 도착 단계와 같고 담당을 주지 않았으면 규칙 시작({@link AssigneeResolution#forStart})과 같게 빈
+   * 담당 시작을 허용한다(WP-2911 리뷰 후속). 왜: 시작 창은 그 경우 기본값으로 단계만·빈 담당을 주는데(WP-2186 대기열), 그대로 보내면 고른 단계 경로가
+   * 후보 둘 이상에서 422 ASSIGNEE_REQUIRED 로 막혀 「기본값으로 바로 시작」이 안 된다. 그 밖이면 원래 판정을 그대로 돌려준다.
+   */
+  private Optional<Resolution> queueDefaultStart(
+      WorkflowModel model,
+      IssueRow issue,
+      RunRoleMembers members,
+      List<Long> issueAssignees,
+      String startNode) {
+    return ruleMatch(model, issue, members, issueAssignees)
+        .filter(StartMatch::byTypeOrLabel)
+        .flatMap(
+            match -> {
+              Route route =
+                  WorkflowRouting.route(model, match.to(), match.matched(), Map.of(), members);
+              return route.limitExceeded() || !startNode.equals(route.stopNode())
+                  ? Optional.empty()
+                  : Optional.of(
+                      AssigneeResolution.forStart(model, match, route, issueAssignees, members));
+            });
   }
 
   /**

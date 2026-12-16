@@ -359,18 +359,70 @@ class WorkflowStartChoiceApiTest extends IntegrationTestBase {
             .formatted(username(dev1), username(dev2));
     long wf = publish(yaml);
     long issue = issue();
-    long typeId =
-        dsl.select(ISSUE_TYPE_DEF.ID)
-            .from(ISSUE_TYPE_DEF)
-            .where(ISSUE_TYPE_DEF.PROJECT_ID.eq(projectId).and(ISSUE_TYPE_DEF.NAME.eq("TASK")))
-            .fetchSingle()
-            .value1();
-    dsl.update(ISSUE).set(ISSUE.TYPE_ID, typeId).where(ISSUE.ID.eq(issue)).execute();
+    typeTask(issue);
 
     JsonNode o = ok(get(optionsPath(issue, wf)), lead);
 
     assertThat(o.get("defaultNode").asString()).isEqualTo("dev");
     assertThat(longs(o.get("defaultAssigneeIds"))).isEmpty();
+  }
+
+  @Test
+  @DisplayName("유형 줄 대기열의 기본값(단계만, 담당 없음)으로 시작하면 후보가 둘이어도 빈 담당으로 시작한다(리뷰 후속)")
+  void start_chosenNode_labelRowQueueDefault_startsWithoutAssignee() {
+    String yaml =
+        """
+        schema: genia/workflow@1
+        name: 대기열 시작
+        roles:
+          developer: { members: ["%s", "%s"] }
+        nodes:
+          start: { type: start }
+          dev: { type: human_task, role: developer, outcomes: { done: { to: end } } }
+          end: { type: end }
+        start:
+          - { when: { issueType: TASK }, to: dev }
+        """
+            .formatted(username(dev1), username(dev2));
+    long wf = publish(yaml);
+    long issue = issue();
+    typeTask(issue);
+
+    // 창이 기본값 그대로 보내는 요청 — 단계만 있고 담당은 비어 있다.
+    JsonNode v = ok(startReq(issue, wf, false, "dev", null), lead);
+
+    assertThat(v.get("currentNode").get("key").asString()).isEqualTo("dev");
+    assertThat(ids(v.get("currentNode").get("assignees"))).isEmpty();
+    assertThat(issueAssignees(issue)).isEmpty();
+  }
+
+  @Test
+  @DisplayName("고른 단계 경로에서 시작 규칙과 다른 단계를 담당 없이 고르면(후보 둘) 여전히 422 ASSIGNEE_REQUIRED")
+  void start_chosenNode_otherNodeWithoutAssignee_stillRequiresAssignee() {
+    String yaml =
+        """
+        schema: genia/workflow@1
+        name: 대기열 아님
+        roles:
+          developer: { members: ["%s", "%s"] }
+          lead: { members: ["%s"] }
+        nodes:
+          start: { type: start }
+          triage: { type: human_task, role: lead, outcomes: { done: { to: dev } } }
+          dev: { type: human_task, role: developer, outcomes: { done: { to: end } } }
+          end: { type: end }
+        start:
+          - { when: { issueType: TASK }, to: triage }
+        """
+            .formatted(username(dev1), username(dev2), username(lead));
+    long wf = publish(yaml);
+    long issue = issue();
+    typeTask(issue);
+
+    JsonNode body = expect(startReq(issue, wf, false, "dev", null), pm, 422);
+
+    assertCode(body, "WORKFLOW_ASSIGNEE_REQUIRED");
+    assertThat(runStatuses(issue)).isEmpty();
   }
 
   @Test
@@ -488,6 +540,17 @@ class WorkflowStartChoiceApiTest extends IntegrationTestBase {
     long id = withMembership(TestFixtures.createHuman(dsl));
     TestFixtures.grantRole(dsl, id, "USER");
     return id;
+  }
+
+  /** 이슈 유형을 TASK 로 바꾼다 — 유형 줄 시작 규칙(대기열)을 맞추는 테스트용. */
+  private void typeTask(long issue) {
+    long typeId =
+        dsl.select(ISSUE_TYPE_DEF.ID)
+            .from(ISSUE_TYPE_DEF)
+            .where(ISSUE_TYPE_DEF.PROJECT_ID.eq(projectId).and(ISSUE_TYPE_DEF.NAME.eq("TASK")))
+            .fetchSingle()
+            .value1();
+    dsl.update(ISSUE).set(ISSUE.TYPE_ID, typeId).where(ISSUE.ID.eq(issue)).execute();
   }
 
   private String username(long userId) {
