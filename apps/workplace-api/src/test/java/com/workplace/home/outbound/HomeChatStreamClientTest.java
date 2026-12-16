@@ -224,6 +224,7 @@ class HomeChatStreamClientTest {
         node -> {},
         tn -> {});
 
-    assertThat(errorMsg.get()).contains("설정되지 않");
+    // WP-2952: 웹 USER_FACING_FAIL_REASONS 가 글자 그대로 맞춰 보므로 전체 문구로 단언한다.
+    assertThat(errorMsg.get()).isEqualTo("AI 홈 컴포저가 아직 설정되지 않았습니다. 관리자에게 문의해주세요.");
   }
 }

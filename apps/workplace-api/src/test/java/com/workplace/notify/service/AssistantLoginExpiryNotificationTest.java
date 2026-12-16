@@ -84,7 +84,7 @@ class AssistantLoginExpiryNotificationTest extends IntegrationTestBase {
         .satisfies(
             n -> {
               assertThat(n.type()).isEqualTo("PERSONAL_ASSISTANT_LOGIN_EXPIRED");
-              assertThat(n.message()).isEqualTo("개인 비서 Gen:iA 로그인이 만료됐어요 — 다시 로그인해야 비서를 쓸 수 있습니다");
+              assertThat(n.message()).isEqualTo("개인 비서 Gen:iA 로그인이 만료됐습니다 — 다시 로그인해야 비서를 쓸 수 있습니다");
               assertThat(n.actorId()).isNull();
             });
     // fan-out 검증 — 위와 같은 이유(모범: OAuthAppConnectedNotificationTest).

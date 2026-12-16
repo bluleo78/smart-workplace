@@ -748,7 +748,7 @@ public class NotificationService {
   public void createPersonalAssistantLoginExpiredAndFanOut(long ownerId) {
     NotificationType type = NotificationType.PERSONAL_ASSISTANT_LOGIN_EXPIRED;
     repo.insertAccountNotice(
-        ownerId, type, null, "개인 비서 Gen:iA 로그인이 만료됐어요 — 다시 로그인해야 비서를 쓸 수 있습니다");
+        ownerId, type, null, "개인 비서 Gen:iA 로그인이 만료됐습니다 — 다시 로그인해야 비서를 쓸 수 있습니다");
     registry.fanOut(List.of(ownerId), "notify.created", Map.of("type", type.name()));
     publishPush(type, PushCategory.of(type), List.of(ownerId), null, null, null);
   }

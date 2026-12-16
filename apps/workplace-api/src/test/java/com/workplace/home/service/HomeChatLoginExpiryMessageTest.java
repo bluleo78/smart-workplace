@@ -53,7 +53,7 @@ import org.springframework.transaction.PlatformTransactionManager;
 class HomeChatLoginExpiryMessageTest extends ExternalClientMockedTestBase {
 
   /** ai-agent 가 주는 일반 실패 문구 — AiAgentChatClient.GENERIC_ERROR 와 같은 값(프라이빗 상수라 테스트가 다시 적는다). */
-  private static final String GENERIC_ERROR = "AI 구성 요청에 실패했어요. 잠시 후 다시 시도해주세요.";
+  private static final String GENERIC_ERROR = "AI 구성 요청에 실패했습니다. 잠시 후 다시 시도해주세요.";
 
   @Autowired HomeChatService chatService;
   @Autowired AssistantResolver assistantResolver;

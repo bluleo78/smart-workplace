@@ -724,6 +724,20 @@ test('추가 — 로그인 정보를 직접 타이핑하면 칸이 그대로 남
   expect(within(dialog).queryByTestId('login-info-check')).not.toBeInTheDocument()
 })
 
+test('계정 추가·수정 창 설명과 로그인 정보 자리 표시는 합니다체다(WP-2952)', async () => {
+  const { user } = renderWritable({ list: [createAccount({ id: 1, provider: 'chatgpt', label: 'ChatGPT 개발', accountEmail: 'dev@example.com' })] })
+  await screen.findByTestId('agent-account-row-1')
+  const dialog = await openCreate(user)
+  expect(within(dialog).getByText('AI가 일할 때 쓸 계정을 넣습니다. 저장한 키는 다시 보이지 않습니다.')).toBeInTheDocument()
+  await user.click(within(dialog).getByTestId('agent-account-kind-chatgpt'))
+  expect(within(dialog).getByTestId('login-info-text').getAttribute('placeholder')).toMatch(/붙여 넣습니다$/)
+  await user.keyboard('{Escape}')
+  await waitFor(() => expect(screen.queryByTestId('agent-account-dialog')).not.toBeInTheDocument())
+  await pickRowMenu(user, 1, 'edit')
+  const edit = await screen.findByTestId('agent-account-dialog')
+  expect(within(edit).getByText('라벨을 바꾸거나 키를 새로 넣습니다. 지금 키는 다시 보이지 않습니다.')).toBeInTheDocument()
+})
+
 test('추가 — 같은 키가 이미 있으면(409) 서버 문구를 보이고 창은 남는다', async () => {
   const { user } = renderWritable({
     create: { status: 409, body: { status: 409, message: '같은 키의 계정이 이미 있어요 — 목록의 그 계정을 써 주세요', errors: { code: 'AGENT_ACCOUNT_DUPLICATE' } } },

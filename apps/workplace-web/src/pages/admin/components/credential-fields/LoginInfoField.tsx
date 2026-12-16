@@ -130,7 +130,7 @@ export function LoginInfoField({ provider, value, onChange, check }: Props) {
               e.preventDefault();
               void readFile(e.dataTransfer.files[0]);
             }}
-            placeholder={`${path} 파일을 끌어다 놓거나 내용을 붙여 넣어요`}
+            placeholder={`${path} 파일을 끌어다 놓거나 내용을 붙여 넣습니다`}
             className={cn('h-24 font-mono text-xs', dragging && 'border-primary')}
             spellCheck={false}
             autoComplete="off"

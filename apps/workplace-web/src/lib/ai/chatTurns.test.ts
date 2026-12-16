@@ -112,13 +112,23 @@ describe('userFacingFailReason', () => {
     expect(userFacingFailReason('Gen:iA 로그인이 만료됐습니다 — 설정 › 개인 비서에서 다시 로그인해 주세요.')).toBe(
       'Gen:iA 로그인이 만료됐습니다 — 설정 › 개인 비서에서 다시 로그인해 주세요.',
     );
-    expect(userFacingFailReason('AI 구성 요청에 실패했어요. 잠시 후 다시 시도해주세요.')).toBe(
-      'AI 구성 요청에 실패했어요. 잠시 후 다시 시도해주세요.',
+    expect(userFacingFailReason('AI 구성 요청에 실패했습니다. 잠시 후 다시 시도해주세요.')).toBe(
+      'AI 구성 요청에 실패했습니다. 잠시 후 다시 시도해주세요.',
+    );
+    // 앞뒤 공백이 붙어 와도 trim 한 문구를 돌려준다
+    expect(userFacingFailReason('  AI 구성 요청에 실패했습니다. 잠시 후 다시 시도해주세요.  ')).toBe(
+      'AI 구성 요청에 실패했습니다. 잠시 후 다시 시도해주세요.',
     );
     expect(userFacingFailReason('AI 응답이 완료되지 않았습니다. 잠시 후 다시 시도해주세요.')).toBe(
       'AI 응답이 완료되지 않았습니다. 잠시 후 다시 시도해주세요.',
     );
-    // 배포 사이 옛 서버가 보내는 해요체 문구도 그대로 돌려준다(WP-2948 — 다음 릴리스에서 지움).
+    // 배포 사이 옛 서버가 보내는 해요체 문구도 그대로 돌려준다(WP-2948·WP-2952 — 다음 릴리스에서 지움).
+    expect(userFacingFailReason('AI 구성 요청에 실패했어요. 잠시 후 다시 시도해주세요.')).toBe(
+      'AI 구성 요청에 실패했어요. 잠시 후 다시 시도해주세요.',
+    );
+    expect(userFacingFailReason('AI 홈 컴포저가 아직 설정되지 않았어요. 관리자에게 문의해주세요.')).toBe(
+      'AI 홈 컴포저가 아직 설정되지 않았어요. 관리자에게 문의해주세요.',
+    );
     expect(userFacingFailReason('Gen:iA 로그인이 만료됐어요 — 설정 › 개인 비서에서 다시 로그인해 주세요.')).toBe(
       'Gen:iA 로그인이 만료됐어요 — 설정 › 개인 비서에서 다시 로그인해 주세요.',
     );
@@ -127,8 +137,8 @@ describe('userFacingFailReason', () => {
     );
     expect(userFacingFailReason('채팅 처리 중 오류가 발생했습니다')).toBe('채팅 처리 중 오류가 발생했습니다');
     // 홈 컴포저 미설정(503) — 관리자 문의가 안내라 재시도 문구로 바뀌면 안 된다.
-    expect(userFacingFailReason('AI 홈 컴포저가 아직 설정되지 않았어요. 관리자에게 문의해주세요.')).toBe(
-      'AI 홈 컴포저가 아직 설정되지 않았어요. 관리자에게 문의해주세요.',
+    expect(userFacingFailReason('AI 홈 컴포저가 아직 설정되지 않았습니다. 관리자에게 문의해주세요.')).toBe(
+      'AI 홈 컴포저가 아직 설정되지 않았습니다. 관리자에게 문의해주세요.',
     );
   });
   // 앞의 것이 현재 서버 문구(합니다체), 뒤의 것은 배포 사이 옛 서버 문구(해요체) — 옛 앞머리를 지울 때 이 배열에서 한 줄만 뺀다.
