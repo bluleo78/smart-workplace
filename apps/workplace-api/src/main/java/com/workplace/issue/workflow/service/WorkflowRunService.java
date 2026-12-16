@@ -648,6 +648,7 @@ public class WorkflowRunService {
     // 기본값 — 시작 규칙이 정할 단계·담당.
     String defaultNode = null;
     List<Long> defaultAssignees = List.of();
+    boolean ruleStart = false;
     Optional<StartMatch> startMatch = ruleMatch(model, issue, members, issueAssignees);
     Route route = null;
     StartMatch match = null;
@@ -667,16 +668,25 @@ public class WorkflowRunService {
               : AssigneeResolution.forStart(model, match, route, issueAssignees, members);
       List<Long> pool = members.nodeIds(stop);
       boolean ok = resolution != null && resolution.violation() == null;
-      if (ok && !resolution.assignees().isEmpty()) {
+      boolean assigned = ok && !resolution.assignees().isEmpty();
+      boolean queueStart = ok && match.byTypeOrLabel();
+      // 규칙 시작이 기본값과 같은 결과를 낼 때만 참 — 담당을 정했거나, 유형·라벨 줄 대기열이라 빈 담당으로 시작하는 경우.
+      ruleStart = assigned || queueStart;
+      if (assigned) {
         defaultAssignees = resolution.assignees();
-      } else if (!(ok && match.byTypeOrLabel()) && !pool.isEmpty()) {
+      } else if (!queueStart && !pool.isEmpty()) {
         // 유형·라벨 줄 시작은 담당을 못 정하면 빈 담당으로 시작한다(WP-2186 대기열) — 후보 첫 사람을 권하지 않는다.
         // 그 밖(위반·매치 없음·빈 담당)은 후보 첫 사람을 권한다.
         defaultAssignees = List.of(pool.get(0));
       }
     }
     return new StartOptionsView(
-        version.workflowId(), isManager(project, actorId), nodes, defaultNode, defaultAssignees);
+        version.workflowId(),
+        isManager(project, actorId),
+        nodes,
+        defaultNode,
+        defaultAssignees,
+        ruleStart);
   }
 
   // ───────────────────────── 빈 노드 채우기 ─────────────────────────

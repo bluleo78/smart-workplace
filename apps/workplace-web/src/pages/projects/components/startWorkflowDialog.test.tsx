@@ -103,6 +103,39 @@ describe('StartWorkflowDialog', () => {
     await waitFor(() => expect(posted).toEqual([{ workflowId: 4, startNode: 'design', assigneeIds: [21] }]))
   })
 
+  // WP-2912 리뷰 후속 — 규칙 시작과 같은 기본값을 그대로 두면 「직접 고른 시작」 검사를 타지 않게 단계·담당을 빼고 보낸다.
+  test('서버가 ruleStart 라 하고 기본값을 그대로 두면 workflowId 만 보낸다', async () => {
+    const { user: u, posted } = setup({ options: { 3: options3(true, { ruleStart: true }) } })
+    await waitFor(() => expect(shown('start-assignee-select')).toHaveTextContent('김개발'))
+    await u.click(shown('start-workflow-submit'))
+    await waitFor(() => expect(posted).toEqual([{ workflowId: 3 }]))
+  })
+
+  test('ruleStart 기본값이 창을 연 사이 바뀌었으면 보내지 않고 새 기본값과 안내를 보인다', async () => {
+    let body: Record<string, unknown> = options3(true, { ruleStart: true })
+    const { user: u, posted } = setup()
+    const { server } = await import('@/test/msw/server')
+    server.use(http.get(`${API}/issues/7/workflow/start-options`, () => HttpResponse.json(body)))
+    await waitFor(() => expect(shown('start-assignee-select')).toHaveTextContent('김개발'))
+    // 다른 사람이 이슈 담당을 바꿔 규칙 기본 담당이 이개발이 됐다.
+    body = options3(true, { ruleStart: true, defaultAssigneeIds: [12] })
+    await u.click(shown('start-workflow-submit'))
+    expect(await screen.findByRole('alert')).toHaveTextContent('시작 기본값이 바뀌었어요')
+    await waitFor(() => expect(shown('start-assignee-select')).toHaveTextContent('이개발'))
+    expect(posted).toEqual([])
+    // 다시 누르면 새 기본값 그대로라 인자 없이 시작한다.
+    await u.click(shown('start-workflow-submit'))
+    await waitFor(() => expect(posted).toEqual([{ workflowId: 3 }]))
+  })
+
+  test('ruleStart 여도 담당을 바꾸면 고른 단계·담당을 보낸다', async () => {
+    const { user: u, posted } = setup({ options: { 3: options3(true, { ruleStart: true }) } })
+    await waitFor(() => expect(shown('start-assignee-select')).toHaveTextContent('김개발'))
+    await pick(u, 'start-assignee-select', '이개발')
+    await u.click(shown('start-workflow-submit'))
+    await waitFor(() => expect(posted).toEqual([{ workflowId: 3, startNode: 'dev', assigneeIds: [12] }]))
+  })
+
   test('단계를 바꾸면 담당은 그 단계 후보의 첫 사람이 된다', async () => {
     const { user: u, posted } = setup()
     await waitFor(() => expect(shown('start-assignee-select')).toHaveTextContent('김개발'))
@@ -296,6 +329,19 @@ describe('StartWorkflowDialog', () => {
     await u.click(shown('start-workflow-submit'))
     expect(await screen.findByRole('alert')).toHaveTextContent('이 단계 담당은 개발 역할이어야 해요')
     expect(onOpenChange).not.toHaveBeenCalledWith(false)
+  })
+
+  // WP-2912 리뷰 후속 — 4xx 뒤에는 선택지가 낡았을 수 있어 start-options 를 다시 읽는다(창이 최신 후보를 받는다).
+  test('시작이 4xx 로 거절되면 start-options 를 다시 읽는다', async () => {
+    const { user: u, requested } = setup({
+      startHandler: http.post(`${API}/issues/7/workflow/start`, () =>
+        HttpResponse.json({ message: '담당을 골라 주세요', errors: { code: 'WORKFLOW_ASSIGNEE_REQUIRED' } }, { status: 422 })),
+    })
+    await waitFor(() => expect(shown('start-assignee-select')).toHaveTextContent('김개발'))
+    const before = requested.length
+    await u.click(shown('start-workflow-submit'))
+    expect(await screen.findByRole('alert')).toHaveTextContent('담당을 골라 주세요')
+    await waitFor(() => expect(requested.length).toBeGreaterThan(before))
   })
 
   test('403 권한 오류도 서버 문구를 창 안에 보인다', async () => {

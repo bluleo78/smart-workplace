@@ -6,6 +6,7 @@ import { http, HttpResponse } from 'msw'
 import { describe, expect, test } from 'vitest'
 
 import { server } from '@/test/msw/server'
+import { QueriesLoaded } from '@/test/QueriesLoaded'
 import { renderWithProviders } from '@/test/renderWithProviders'
 
 import { IssueSheetAiGroup } from './IssueSheetAiGroup'
@@ -109,9 +110,9 @@ describe('IssueSheetAiGroup — workflow 유무 전환에 카드가 리마운트
     ['닫힌 이슈', { ...workflow, closed: true }, true],
   ])('실행이 없고 단추도 못 그리면(%s) 시트에 작업 단계 절이 없다', async (_n, wf, manual) => {
     server.use(...baseSheet, runView({}), manualList(manual))
-    renderWithProviders(sheet(wf))
+    renderWithProviders(<>{sheet(wf)}<QueriesLoaded issueId={7} projectId={9} /></>)
     await screen.findByTestId('sheet-ai-handoff')
-    await new Promise((r) => setTimeout(r, 100))
+    await screen.findByText('조회 반영됨')
     expect(screen.queryByTestId('sheet-ai-workflow')).not.toBeInTheDocument()
   })
 

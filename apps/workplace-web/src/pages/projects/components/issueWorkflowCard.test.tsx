@@ -1,7 +1,7 @@
 // 이슈 상세 「AI 작업 단계」 카드(WP-1989·WP-2160) — 한 단계 한 줄 타임라인(지나옴·지금·남은), 머리 줄 링크, 질문 대기 상자,
 // 「워크플로우 시작」 단추(WP-2912), 켜지지 않은 프로젝트의 숨김. 계산은 lib/issueWorkflowSteps 가 하므로 여기는 화면 결과만 본다.
 // 카드와 레일 그룹(IssueWorkflowGroup)만 renderScreen 으로 띄운다 — 이슈 상세 전체는 필요 없다.
-import { act, screen, waitFor, within } from '@testing-library/react'
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { delay, http, HttpResponse, type RequestHandler } from 'msw'
 import { useEffect, useState } from 'react'
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
@@ -10,6 +10,7 @@ import { useRecoverDialogHold } from '@/lib/useRecoverDialogHold'
 import { useIssueWorkflow } from '@/lib/workflow'
 import { useProjectWorkflows, workflowKeys } from '@/lib/workflows'
 import { gate } from '@/test/loadErrorRetry'
+import { QueriesLoaded } from '@/test/QueriesLoaded'
 import { renderScreen } from '@/test/renderScreen'
 
 import { IssueWorkflowCard, IssueWorkflowGroup } from './IssueWorkflowCard'
@@ -147,17 +148,20 @@ type CardProps = { canEdit?: boolean; isManager?: boolean; closed?: boolean }
 /** 카드만 띄운다 — 조치 창 유지 상태는 원래 그룹이 쥐고 넘기므로 여기서 대신 쥔다(WP-2439 리뷰 후속). */
 function CardOnly(props: CardProps) {
   const hold = useRecoverDialogHold()
+  const [startOpen, setStartOpen] = useState(false)
   return (
-    <IssueWorkflowCard issueId={7} projectKey="WP" projectId={9} issueNumber={7} canEdit={props.canEdit ?? true} isManager={props.isManager ?? false} closed={props.closed} hold={hold} />
+    <IssueWorkflowCard issueId={7} projectKey="WP" projectId={9} issueNumber={7} canEdit={props.canEdit ?? true} isManager={props.isManager ?? false} closed={props.closed} hold={hold} startDialog={{ open: startOpen, setOpen: setStartOpen }} />
   )
 }
 const card = (props: CardProps = {}) => <CardOnly {...props} />
+/** 카드와 조회 반영 탐침 — 고정 대기 대신 조회가 반영된 뒤 부재를 단언한다. */
+const cardLoaded = (props: CardProps = {}) => <><CardOnly {...props} /><QueriesLoaded issueId={7} projectId={9} /></>
 
 describe('AI 작업 단계 카드', () => {
   test('closedIssue_noRun_hidesStartButton', async () => {
-    renderScreen(card({ closed: true }), { path: '/projects/WP/issues/1', handlers: handlers(noRun, enabledList) })
+    renderScreen(cardLoaded({ closed: true }), { path: '/projects/WP/issues/1', handlers: handlers(noRun, enabledList) })
     await screen.findByTestId('issue-workflow-card')
-    await new Promise((r) => setTimeout(r, 100))
+    await screen.findByText('조회 반영됨')
     expect(screen.queryByRole('button', { name: '워크플로우 시작' })).not.toBeInTheDocument()
     expect(screen.queryByText('아직 워크플로우가 없어요.')).not.toBeInTheDocument()
   })
@@ -344,16 +348,16 @@ describe('AI 작업 단계 카드', () => {
   })
 
   test('startButton_withoutEditPermission_hidden', async () => {
-    renderScreen(card({ canEdit: false }), { handlers: handlers(noRun) })
+    renderScreen(cardLoaded({ canEdit: false }), { handlers: handlers(noRun) })
     await screen.findByTestId('issue-workflow-card')
-    await new Promise((r) => setTimeout(r, 100))
+    await screen.findByText('조회 반영됨')
     expect(startButton()).not.toBeInTheDocument()
   })
 
   test('startButton_noManualStartWorkflow_hidden', async () => {
-    renderScreen(card(), { handlers: handlers(noRun, [{ ...enabledList[0], manualStart: false }]) })
+    renderScreen(cardLoaded(), { handlers: handlers(noRun, [{ ...enabledList[0], manualStart: false }]) })
     await screen.findByTestId('issue-workflow-card')
-    await new Promise((r) => setTimeout(r, 100))
+    await screen.findByText('조회 반영됨')
     expect(startButton()).not.toBeInTheDocument()
   })
 
@@ -427,22 +431,43 @@ describe('AI 작업 단계 카드', () => {
   const group = (p: { canEdit?: boolean; closed?: boolean } = {}) => (
     <IssueWorkflowGroup issueId={7} projectKey="WP" projectId={9} issueNumber={7} canEdit={p.canEdit ?? true} isManager={false} closed={p.closed} />
   )
-  /** 두 조회가 반영된 뒤에 부재를 단언하도록 하는 탐침 — 응답 전 거짓 통과를 막는다. */
-  function LoadedProbe() {
-    const view = useIssueWorkflow(7)
-    const list = useProjectWorkflows(9)
-    return view.isSuccess && list.isSuccess ? <p>조회 반영됨</p> : null
-  }
 
   test.each([
     ['수동 시작 정의 없음', { canEdit: true }, [{ ...enabledList[0], manualStart: false }]],
     ['편집 권한 없음', { canEdit: false }, enabledList],
     ['닫힌 이슈', { canEdit: true, closed: true }, enabledList],
   ])('group_noRun_%s_hidesGroup', async (_n, p, list) => {
-    renderScreen(<><IssueWorkflowGroup issueId={7} projectKey="WP" projectId={9} issueNumber={7} canEdit={p.canEdit} isManager={false} closed={(p as { closed?: boolean }).closed} /><LoadedProbe /></>, { handlers: handlers(noRun, list) })
+    renderScreen(<><IssueWorkflowGroup issueId={7} projectKey="WP" projectId={9} issueNumber={7} canEdit={p.canEdit} isManager={false} closed={(p as { closed?: boolean }).closed} /><QueriesLoaded issueId={7} projectId={9} /></>, { handlers: handlers(noRun, list) })
     expect(await screen.findByText('조회 반영됨')).toBeInTheDocument()
     expect(screen.queryByText('AI 작업 단계')).not.toBeInTheDocument()
     expect(screen.queryByTestId('issue-workflow-card')).not.toBeInTheDocument()
+  })
+
+  // WP-2912 리뷰 후속 — 창이 열린 동안 시작 조건(편집 권한)이 바뀌어도 그룹·창이 내려가지 않고, 단추 대신 빈 상태 문구가 보인다.
+  test('group_startDialogOpen_canStartTurnsFalse_keepsDialogAndShowsEmptyText', async () => {
+    function Host() {
+      const [canEdit, setCanEdit] = useState(true)
+      return (
+        <>
+          <button type="button" onClick={() => setCanEdit(false)}>권한 잃기</button>
+          <IssueWorkflowGroup issueId={7} projectKey="WP" projectId={9} issueNumber={7} canEdit={canEdit} isManager={false} />
+        </>
+      )
+    }
+    const { user: u } = renderScreen(<Host />, {
+      handlers: [
+        ...handlers(noRun),
+        http.get(`${API}/issues/7/workflow/start-options`, () =>
+          HttpResponse.json({ workflowId: 3, manager: true, nodes: [], defaultNode: null, defaultAssigneeIds: [] })),
+      ],
+    })
+    await u.click(await screen.findByRole('button', { name: '워크플로우 시작' }))
+    expect(await screen.findByRole('dialog')).toBeInTheDocument()
+    // 모달이 바깥 포인터를 막으므로 사용자 클릭 대신 이벤트로 권한 변화를 낸다(시험용 토글 단추).
+    fireEvent.click(screen.getByText('권한 잃기'))
+    await waitFor(() => expect(screen.queryByTestId('issue-workflow-start-button')).not.toBeInTheDocument())
+    expect(screen.getByRole('dialog')).toBeInTheDocument()
+    expect(screen.getByText('실행 중인 워크플로우가 없어요.')).toBeInTheDocument()
   })
 
   test('group_endedRun_withoutEditPermission_showsGroupWithoutButton', async () => {

@@ -7,7 +7,7 @@ import { issueWorkflowKeys } from '@/hooks/queries/issueWorkflowKeys'
 import { fetchIssueWorkflow } from '@/hooks/queries/prefetchIssueWorkflow'
 import { issueKeys } from '@/hooks/queries/useIssues'
 import { workflowRunKeys } from '@/hooks/queries/workflowRunKeys'
-import { apiErrorResponse, extractApiError, extractApiErrorCode } from '@/lib/api-error'
+import { apiErrorResponse, apiErrorStatus, extractApiError, extractApiErrorCode, isPermanentClientStatus } from '@/lib/api-error'
 import { formatTodayOrMonthDayClock } from '@/lib/formatters'
 import { directionParticle, objectParticle, subjectParticle, withRo } from '@/lib/utils'
 
@@ -354,6 +354,8 @@ export interface StartOptions {
   nodes: StartNodeOption[]
   defaultNode: string | null
   defaultAssigneeIds: number[]
+  /** 인자 없는 시작(시작 규칙)이 기본 단계·담당과 똑같이 시작하는가 — 참이면 기본값 그대로일 때 startNode·assigneeIds 를 빼고 보낸다(WP-2912 리뷰 후속). 옛 서버는 없다 */
+  ruleStart?: boolean
 }
 
 /**
@@ -376,9 +378,10 @@ export function useStartOptions(issueId: number, workflowId: number | null) {
  * 워크플로우 시작(WP-2912) — 고른 정의·시작 단계·담당으로 새 실행을 만든다. 성공하면 실행 화면들을 무효화한다.
  * 이미 진행 중(409 WORKFLOW_ALREADY_ACTIVE)이면 카드가 낡은 것이므로 그때도 새로 읽고 onAlreadyActive 를 부른다(창 닫기 등은 호출한 쪽).
  * 이 오류는 여기서만 판별한다 — 호출한 쪽은 onAlreadyActive 가 불린 경우 다른 오류 문구를 내지 않는다.
+ * 그 밖의 4xx(422 담당 필수·403 관리자 아님 등)는 창의 선택지가 낡았을 수 있어 이 이슈의 start-options 를 무효화한다 — 열린 창이 최신 후보·기본값을 다시 받는다(WP-2912 리뷰 후속).
  */
 export function useStartIssueWorkflow(issueId: number, projectKey: string, options?: { onAlreadyActive?: () => void }) {
-  const { refresh } = useIssueWorkflowRefresh(issueId, projectKey)
+  const { refresh, qc } = useIssueWorkflowRefresh(issueId, projectKey)
   return useMutation({
     mutationFn: (v: { workflowId: number; startNode?: string; assigneeIds?: number[] }) =>
       client.post<IssueWorkflowView>(`/issues/${issueId}/workflow/start`, v).then((r) => r.data),
@@ -387,6 +390,8 @@ export function useStartIssueWorkflow(issueId: number, projectKey: string, optio
       if (extractApiErrorCode(e) === 'WORKFLOW_ALREADY_ACTIVE') {
         refresh()
         options?.onAlreadyActive?.()
+      } else if (isPermanentClientStatus(apiErrorStatus(e))) {
+        void qc.invalidateQueries({ queryKey: [...issueWorkflowKeys.startOptionsAll, issueId] })
       }
     },
   })
@@ -715,15 +720,32 @@ export interface StartSelection {
   assigneeId: number | null
   /** 사람이 직접 고른 담당이 유효한가 — 참이면 「외 N명」을 내지 않는다 */
   assigneePicked: boolean
+  /** 단계·담당을 서버 기본값 그대로 두었고 규칙 시작이 같은 결과를 내는가 — 참이면 시작 요청에서 startNode·assigneeIds 를 뺀다 */
+  ruleDefault: boolean
   /** 칸에 안 보이는 나머지 기본 담당 수 */
   extraAssignees: number
+}
+
+/**
+ * 시작 기본값(단계·담당·규칙 시작 여부)이 같은가(WP-2912 리뷰 후속) — 인자 없는 시작 직전에 다시 읽은 선택지와 비교한다.
+ * 어느 쪽이든 없으면(조회 실패) 같다고 보지 않는다.
+ */
+export function startDefaultsEqual(a: StartOptions | undefined, b: StartOptions | undefined): boolean {
+  if (!a || !b) return false
+  return (
+    a.defaultNode === b.defaultNode &&
+    a.ruleStart === b.ruleStart &&
+    a.defaultAssigneeIds.length === b.defaultAssigneeIds.length &&
+    a.defaultAssigneeIds.every((id, i) => id === b.defaultAssigneeIds[i])
+  )
 }
 
 /**
  * 「고른 값이 새 목록에 있으면 쓰고 없으면 기본값」 계산(WP-2912) — 단계·담당을 정한다(워크플로우는 resolveStartWorkflowId).
  * - 단계: 일반 구성원에게는 managerOnly 단계를 뺀다(관리자 여부는 서버 응답 manager 만 근거). 고른 단계가 목록에 없으면 버리고
  *   서버 기본 단계, 그것도 목록에 없으면(관리자 전용이라 빠짐) 첫 허용 단계.
- * - 담당: 직접 고른 값(후보에 없으면 버린다) > (사람이 단계를 바꾼 적 없고 서버 기본 단계 그대로면 서버 기본 담당 전부, 비어 있으면 대기열) > 후보 첫 사람.
+ * - 담당: 직접 고른 값(후보에 없으면 버린다) > (사람이 단계를 바꾼 적 없고 서버 기본 단계 그대로면 서버 기본 담당 중 후보에 있는 사람 전부, 비어 있으면 대기열) > 후보 첫 사람.
+ *   서버 기본 담당을 후보로 거르는 것은 낡은 기본값(후보에서 빠진 사람)을 보내 422 를 받지 않으려는 것이다 — 걸러 빠졌으면 규칙 기본값으로 보지 않는다.
  *   단계를 A→B→A 로 되돌렸다면 기본 단계여도 사람이 바꾼 것이라 후보 첫 사람이다.
  */
 export function resolveStartSelection(
@@ -736,10 +758,16 @@ export function resolveStartSelection(
   const nodeKey = validNode ?? (nodes.some((n) => n.key === data?.defaultNode) ? data?.defaultNode : nodes[0]?.key) ?? null
   const node = nodes.find((n) => n.key === nodeKey)
   const candidates = node?.candidates ?? []
-  const defaultIds: number[] =
-    validNode == null && nodeKey === data?.defaultNode ? (data?.defaultAssigneeIds ?? []) : candidates[0] ? [candidates[0].id] : []
+  const onDefaultNode = validNode == null && nodeKey === data?.defaultNode
+  const serverDefaults = data?.defaultAssigneeIds ?? []
+  const filteredDefaults = serverDefaults.filter((id) => candidates.some((u) => u.id === id))
+  const firstCandidate: number[] = candidates[0] ? [candidates[0].id] : []
+  // 서버 기본 담당 중 후보에서 빠진 사람이 있으면 낡은 기본값이다. 모두 빠졌으면 대기열로 보지 않고 후보 첫 사람을 권한다 — 빈 담당으로 보내 422 를 받지 않게.
+  const staleDefaults = filteredDefaults.length !== serverDefaults.length
+  const defaultIds: number[] = !onDefaultNode || (staleDefaults && filteredDefaults.length === 0) ? firstCandidate : filteredDefaults
   const validPicked = pickedAssignee !== undefined && candidates.some((u) => u.id === pickedAssignee) ? pickedAssignee : undefined
   const assigneeIds = validPicked != null ? [validPicked] : defaultIds
+  const ruleDefault = data?.ruleStart === true && onDefaultNode && validPicked == null && !staleDefaults
   return {
     nodes,
     nodeKey,
@@ -749,6 +777,7 @@ export function resolveStartSelection(
     assigneeId: assigneeIds[0] ?? null,
     assigneePicked: validPicked != null,
     extraAssignees: assigneeIds.length - 1,
+    ruleDefault,
   }
 }
 
