@@ -172,7 +172,6 @@ export function IssuePropertyRail({
     canEdit: canEditWorkflow,
     isManager: workflow.isManager,
     closed: isClosedStatus(status),
-    assigneeIds: assignees.map((u) => u.id),
   };
   // 분류 그룹 배지 — 라벨 수.
   const classificationCount = labels.length;
