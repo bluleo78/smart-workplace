@@ -66,7 +66,7 @@ export async function getStatusDeletionImpact(projectKey: string, id: number): P
   return data;
 }
 
-// 상태 삭제 — 이슈가 있으면 moveTo(옮길 상태)가 필요하다. 범주의 마지막 상태면 409 「범주의 마지막 상태는 지울 수 없어요」.
+// 상태 삭제 — 이슈가 있으면 moveTo(옮길 상태)가 필요하다. 범주의 마지막 상태면 409 「범주의 마지막 상태는 지울 수 없습니다」.
 export async function deleteProjectStatus(projectKey: string, id: number, moveTo?: number): Promise<void> {
   await client.delete(`/projects/${projectKey}/statuses/${id}`, {
     params: moveTo != null ? { moveTo } : undefined,

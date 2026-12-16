@@ -244,7 +244,7 @@ class ProjectStatusDeletionTest extends IntegrationTestBase {
   void 범주의_마지막상태는_409() {
     assertThatThrownBy(() -> delete(todo, null))
         .isInstanceOf(StatusLastInCategoryException.class)
-        .hasMessage("범주의 마지막 상태는 지울 수 없어요");
+        .hasMessage("범주의 마지막 상태는 지울 수 없습니다");
     assertThat(statusExists(todo)).isTrue();
   }
 
