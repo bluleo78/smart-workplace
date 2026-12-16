@@ -8,6 +8,7 @@ import static com.workplace.jooq.Tables.USER;
 import static com.workplace.jooq.Tables.USER_ROLE;
 import static com.workplace.support.TestFixtures.uniqueProjectKey;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.InstanceOfAssertFactories.THROWABLE;
 
 import com.workplace.global.tenant.TenantContext;
 import com.workplace.project.dto.AddMemberRequest;
@@ -105,8 +106,8 @@ class ProjectLastOwnerRaceTest extends IntegrationTestBase {
   }
 
   /**
-   * 같은 소유자를 거의 동시에 두 번 제거하면 나중 요청은 순차 호출과 같은 404 「멤버 없음」이다(WP-1603). 예전엔 잠금 전에 읽은 「대상은 OWNER」를 믿고,
-   * 잠금 뒤 줄어든 소유자 수(1)만 보고 사실과 다른 409 「소유자가 최소 1명」을 냈다.
+   * 같은 소유자를 거의 동시에 두 번 제거하면 나중 요청은 순차 호출과 같은 404(「프로젝트 멤버를 찾을 수 없습니다」)이다(WP-1603). 예전엔 잠금 전에 읽은
+   * 「대상은 OWNER」를 믿고, 잠금 뒤 줄어든 소유자 수(1)만 보고 사실과 다른 409 「소유자가 최소 1명」을 냈다.
    */
   @Test
   void 같은_소유자를_동시에_두_번_제거하면_나중_요청은_404() throws Exception {
@@ -117,7 +118,10 @@ class ProjectLastOwnerRaceTest extends IntegrationTestBase {
               projectService.removeMember(alice, projectKey, bob);
               return "removed";
             });
-    assertThat(r).isInstanceOf(ProjectNotFoundException.class);
+    assertThat(r)
+        .isInstanceOf(ProjectNotFoundException.class)
+        .asInstanceOf(THROWABLE)
+        .hasMessage(ProjectNotFoundException.MEMBER_NOT_FOUND_MESSAGE);
     assertThat(owners()).containsExactly(alice);
   }
 
@@ -150,7 +154,10 @@ class ProjectLastOwnerRaceTest extends IntegrationTestBase {
               projectService.removeMember(alice, projectKey, carol);
               return "removed";
             });
-    assertThat(r).isInstanceOf(ProjectNotFoundException.class);
+    assertThat(r)
+        .isInstanceOf(ProjectNotFoundException.class)
+        .asInstanceOf(THROWABLE)
+        .hasMessage(ProjectNotFoundException.MEMBER_NOT_FOUND_MESSAGE);
   }
 
   private List<Long> owners() {
