@@ -61,7 +61,7 @@ describe('SecurityCheckCard', () => {
   it('showsProgressText_whenChecking', async () => {
     serve(view({ status: 'CHECKING' }))
     renderWithProviders(<SecurityCheckCard path={PATH} />)
-    expect(await screen.findByText('AI 가 점검하는 중…')).toBeInTheDocument()
+    expect(await screen.findByText('AI가 점검하는 중…')).toBeInTheDocument()
   })
 
   it('showsFailureText_whenFailed', async () => {

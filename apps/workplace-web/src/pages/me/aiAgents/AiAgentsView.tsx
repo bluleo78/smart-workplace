@@ -59,9 +59,9 @@ export function AiAgentsView({ scope }: { scope: 'mine' | 'all' }) {
           {shown.length === 0 ? (
             <p className="py-12 text-center text-sm text-muted-foreground" data-testid="ai-agents-empty">
               {filter
-                ? '이 상태의 AI 가 없습니다.'
+                ? '이 상태의 AI가 없습니다.'
                 : scope === 'mine'
-                  ? '내 관련 이슈를 진행 중인 AI 가 없습니다. 「전체」에서 모든 AI 를 볼 수 있습니다.'
+                  ? '내 관련 이슈를 진행 중인 AI가 없습니다. 「전체」에서 모든 AI를 볼 수 있습니다.'
                   : 'AI 구성원이 없습니다.'}
             </p>
           ) : isMobile ? (

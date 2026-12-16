@@ -21,6 +21,8 @@ describe('securityChip', () => {
     expect(securityChip({ ...base, status: 'PENDING' }, ok)).toEqual({ kind: 'checking' })
     expect(securityChip({ ...base, status: 'CHECKING' }, ok)).toEqual({ kind: 'checking' })
     expect(securityChip(base, { ...ok, requesting: true })).toEqual({ kind: 'checking' })
+    // WP-2856: 점검 중 칩 문구도 「AI가」로 붙여 쓴다.
+    expect(chipText({ kind: 'checking' })).toBe('AI가 점검하는 중…')
   })
   it('failsWithRetry_whenPollingExhausted', () => {
     expect(securityChip({ ...base, status: 'CHECKING' }, { ...ok, pollingExhausted: true })).toEqual({ kind: 'failed', canRetry: true })

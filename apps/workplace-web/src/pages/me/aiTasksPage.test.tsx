@@ -332,7 +332,7 @@ describe('AI 위임 작업 빈·실패 상태', () => {
     const empty = await screen.findByTestId('ai-row-empty')
     expect(empty.querySelector('svg')).not.toBeNull()
     expect(empty).toHaveTextContent('AI가 진행 중인 작업이 없어요')
-    expect(empty).toHaveTextContent('AI 가 작업을 시작한 이슈만 여기에 표시돼요.')
+    expect(empty).toHaveTextContent('AI가 작업을 시작한 이슈만 여기에 표시돼요.')
     expect(screen.getByTestId('ai-empty-assign')).toHaveTextContent(/^내 작업에서 AI 배정하기$/)
     expect(screen.queryByTestId('ai-empty-reset')).not.toBeInTheDocument()
 
@@ -707,7 +707,7 @@ describe('AI 위임 작업 AI별 보기', () => {
 
     await user.click(screen.getByTestId('ai-roster-chip-blocked'))
     await screen.findByTestId('ai-agents-empty')
-    expect(screen.getByTestId('ai-agents-empty')).toHaveTextContent('이 상태의 AI 가 없습니다.')
+    expect(screen.getByTestId('ai-agents-empty')).toHaveTextContent('이 상태의 AI가 없습니다.')
 
     await user.click(screen.getByTestId('ai-roster-chip-blocked'))
     await waitFor(() => expect(new URL(location(), 'http://x').searchParams.has('roster')).toBe(false))
@@ -738,9 +738,9 @@ describe('AI 위임 작업 AI별 보기', () => {
     expect(screen.getByTestId('ai-roster-count-working')).toHaveTextContent(/^1$/)
   })
 
-  test('나와 관련에 AI 가 없으면 전체로 안내, 실패는 오류 안내', async () => {
+  test('나와 관련에 AI가 없으면 전체로 안내, 실패는 오류 안내', async () => {
     renderAgents('/me/ai-tasks?view=agents', [])
-    expect(await screen.findByTestId('ai-agents-empty')).toHaveTextContent('「전체」에서 모든 AI 를 볼 수 있습니다')
+    expect(await screen.findByTestId('ai-agents-empty')).toHaveTextContent('「전체」에서 모든 AI를 볼 수 있습니다')
   })
 
   test('불러오기 실패는 오류 안내', async () => {
