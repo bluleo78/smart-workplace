@@ -58,7 +58,7 @@ export function runnerInstallSteps(worksUrl: string, version: string, internalIp
         '  --set-file runnerToken=./runner-token.txt',
       ].join('\n'),
       note:
-        '차트는 저장소의 deploy/helm-agent-runner 입니다. AI 작업 폴더는 AI 가 뜬 노드의 /var/lib/genia-agents 아래에 생깁니다. ' +
+        '차트는 저장소의 deploy/helm-agent-runner 입니다. AI 작업 폴더는 AI가 뜬 노드의 /var/lib/genia-agents 아래에 생깁니다. ' +
         '설치하고 1분쯤 지나면 이 화면에서 「연결됨」으로 바뀝니다.',
     },
     {

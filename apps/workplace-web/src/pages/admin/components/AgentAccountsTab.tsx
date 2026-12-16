@@ -242,7 +242,7 @@ export function AgentAccountsTab({ createOpen, onCreateOpenChange }: Props) {
         entityName="계정"
         itemName={deleting?.label ?? ''}
         description={`「${deleting?.label ?? ''}」 계정을 삭제해요. 되돌릴 수 없어요.`}
-        impact={deleting && deleting.agents.length > 0 ? `이 계정을 쓰는 AI 가 ${deleting.agents.length}명 있어요 — ${IN_USE_MESSAGE}.` : null}
+        impact={deleting && deleting.agents.length > 0 ? `이 계정을 쓰는 AI가 ${deleting.agents.length}명 있어요 — ${IN_USE_MESSAGE}.` : null}
         contentTestId="agent-account-delete-dialog"
         confirmTestId="agent-account-delete-confirm"
         onConfirm={() => deleting && confirmDelete(deleting)}

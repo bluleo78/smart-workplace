@@ -530,7 +530,7 @@ export function AgentDangerSection({ agent }: { agent: AgentResponse }) {
               {objectParticle(agent.name)} 삭제할까요?
             </AlertDialogTitle>
             <AlertDialogDescription>
-              실행을 멈추고 접속 키를 모두 폐기한 뒤 지워요. 이 AI 가 남긴 기록이 있으면 지우지 않고 사용 중지로 바꿔요.
+              실행을 멈추고 접속 키를 모두 폐기한 뒤 지워요. 이 AI가 남긴 기록이 있으면 지우지 않고 사용 중지로 바꿔요.
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>

@@ -449,7 +449,7 @@ test('위험 구역 · 에이전트 삭제 — 확인창 문구(조사·사용 �
   const dialog = await screen.findByTestId('agent-confirm-dialog')
   // 조사는 이름 받침에 맞춘다 — 「내부봇」은 받침 있음 → 「을」(WP-679). 기록이 있으면 사용 중지한다고 미리 알린다(WP-705).
   expect(dialog).toHaveTextContent('내부봇을 삭제할까요?')
-  expect(dialog).toHaveTextContent('이 AI 가 남긴 기록이 있으면 지우지 않고 사용 중지로 바꿔요.')
+  expect(dialog).toHaveTextContent('이 AI가 남긴 기록이 있으면 지우지 않고 사용 중지로 바꿔요.')
   await user.click(within(dialog).getByTestId('agent-confirm-confirm'))
 
   expect(await screen.findByText('에이전트를 삭제했습니다')).toBeInTheDocument()

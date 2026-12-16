@@ -385,7 +385,7 @@ test('⋯ › 삭제 — 기본이 아니어도 이 환경을 고른 실행 설�
   const { user, calls } = await renderLocations({ initial })
   await user.click(screen.getByTestId('agent-location-menu-2'))
   const item = await screen.findByRole('menuitem', { name: /삭제/ })
-  expect(item).toHaveTextContent('이 실행 환경을 쓰는 AI 가 있어 지울 수 없어요')
+  expect(item).toHaveTextContent('이 실행 환경을 쓰는 AI가 있어 지울 수 없어요')
   expect(item).toHaveAttribute('aria-disabled', 'true')
   await user.click(item)
   expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument()

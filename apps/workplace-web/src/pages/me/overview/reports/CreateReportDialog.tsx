@@ -156,7 +156,7 @@ export function CreateReportDialog({ open, onOpenChange, onOpenSettings }: Creat
       <DialogContent data-testid="me-report-create" data-help="me.reports.create">
         <DialogHeader>
           <DialogTitle>보고서 만들기</DialogTitle>
-          <DialogDescription>숫자는 시스템이 세고 AI 가 글을 써 내 노트에 초안으로 남겨요. 고친 뒤 노트 공유로 내보내세요.</DialogDescription>
+          <DialogDescription>숫자는 시스템이 세고 AI가 글을 써 내 노트에 초안으로 남겨요. 고친 뒤 노트 공유로 내보내세요.</DialogDescription>
         </DialogHeader>
 
         <div className="space-y-4">

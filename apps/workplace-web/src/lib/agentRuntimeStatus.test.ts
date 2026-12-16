@@ -177,7 +177,7 @@ describe('locationDeleteBlockReason — 실행 환경을 지울 수 없는 이�
     expect(locationDeleteBlockReason({ isDefault: true, settingCount: 0 })).toBe('기본 실행 환경은 지울 수 없어요')
   })
   test('쓰는 실행 설정이 있으면 꺼져 있어도 막는다', () => {
-    expect(locationDeleteBlockReason({ isDefault: false, settingCount: 1 })).toBe('이 실행 환경을 쓰는 AI 가 있어 지울 수 없어요')
+    expect(locationDeleteBlockReason({ isDefault: false, settingCount: 1 })).toBe('이 실행 환경을 쓰는 AI가 있어 지울 수 없어요')
   })
   test('기본이면서 쓰는 설정도 있으면 기본 사유가 먼저', () => {
     expect(locationDeleteBlockReason({ isDefault: true, settingCount: 2 })).toBe('기본 실행 환경은 지울 수 없어요')

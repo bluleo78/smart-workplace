@@ -330,7 +330,7 @@ describe('모바일 이슈 생성 시트 — AI 에게 맡기기(WP-1315)', () =
     const { user, sheet } = await openPersonal({ agents: [] })
     fireEvent.change(screen.getByTestId('issue-create-title'), { target: { value: '회의록 정리' } })
     await user.click(within(sheet).getByTestId('create-ai-handoff-toggle'))
-    expect(await within(sheet).findByTestId('create-ai-handoff-no-agent')).toHaveTextContent('맡길 수 있는 AI 가 없습니다')
+    expect(await within(sheet).findByTestId('create-ai-handoff-no-agent')).toHaveTextContent('맡길 수 있는 AI가 없습니다')
     // WP-2563: 개인 프로젝트 — 구성원 조건 없이 내 AI 비서 만들기와 어시스턴트 링크(새 탭, 입력 중인 시트를 떠나지 않게).
     const notice = within(sheet).getByTestId('create-ai-handoff-no-agent')
     expect(notice).toHaveTextContent('내 AI 비서를 만들어 주세요')

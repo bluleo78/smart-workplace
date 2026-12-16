@@ -37,7 +37,7 @@ export function MailTodoLikelyDoneCard({
               {likelyDoneLabel(kind)}
             </Badge>
           ) : (
-            <AiSignalBadge variant="info" reason="AI 가 스레드의 새 메일을 보고 판단했습니다" data-testid={`mail-todo-likely-badge-${item.id}`}>
+            <AiSignalBadge variant="info" reason="AI가 스레드의 새 메일을 보고 판단했습니다" data-testid={`mail-todo-likely-badge-${item.id}`}>
               {likelyDoneLabel(kind)}
             </AiSignalBadge>
           )}

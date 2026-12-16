@@ -29,7 +29,7 @@ function hintOf(status: ModelOptionsStatus, account: CredentialProvider | null |
         : '연결된 AI 계정이 이 실행 방식에 맞지 않아 기본 선택지를 보여요.'
     case 'awaitingReport':
       // 로그인 계정은 서버가 목록을 조회할 수 없다 — Pod 안 프로그램이 보고해야 채워지므로 실패가 아니라 「켜면 보인다」로 안내한다.
-      return 'AI 를 한 번 켜면 그 계정의 모델 목록이 보여요.'
+      return 'AI를 한 번 켜면 그 계정의 모델 목록이 보여요.'
     case 'failed':
       return '계정의 모델 목록을 불러오지 못해 기본 선택지를 보여요.'
   }

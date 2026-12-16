@@ -308,7 +308,7 @@ describe('업무 프로파일', () => {
     // 상태줄 — 날짜 표기(오늘/n월 n일)는 지금 시각에 따라 다르므로 앞부분만 본다(정확한 표기는 workProfileModel.test.ts).
     expect(c.getByTestId('work-profile-status')).toHaveTextContent(/^이번 달 37건 분석 · /)
     expect(c.getByText(createWorkProfile().summary!)).toBeInTheDocument()
-    expect(c.getByText('AI 가 끝낸 이슈의 제목·본문·라벨·검토 기록을 읽고 씁니다. 나만 볼 수 있어요.')).toBeInTheDocument()
+    expect(c.getByText('AI가 끝낸 이슈의 제목·본문·라벨·검토 기록을 읽고 씁니다. 나만 볼 수 있어요.')).toBeInTheDocument()
     expect(c.getByTestId('work-profile-tasks')).toHaveTextContent('주요 업무기능 개발 12결함 수정 19')
     expect(c.getByTestId('work-profile-areas')).toHaveTextContent('자주 일한 영역이슈 트래커 9메일 4')
     // 역량 — 숫자 없이 이름만.

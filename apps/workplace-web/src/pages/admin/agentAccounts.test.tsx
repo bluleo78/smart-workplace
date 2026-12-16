@@ -849,7 +849,7 @@ test('삭제 — 쓰는 AI 가 있어 거절되면(409) 다른 계정으로 바�
   await pickRowMenu(user, 1, 'delete')
   const confirm = await screen.findByTestId('agent-account-delete-dialog')
   // 쓰는 AI 가 보이면 확인 창에서도 미리 알린다
-  expect(within(confirm).getByTestId('delete-impact')).toHaveTextContent('이 계정을 쓰는 AI 가 1명 있어요')
+  expect(within(confirm).getByTestId('delete-impact')).toHaveTextContent('이 계정을 쓰는 AI가 1명 있어요')
   await user.click(within(confirm).getByTestId('agent-account-delete-confirm'))
   await waitFor(() => expect(calls.deletes).toEqual(['1']))
   expect(await screen.findByText('쓰는 AI 에서 먼저 다른 계정으로 바꿔 주세요')).toBeInTheDocument()

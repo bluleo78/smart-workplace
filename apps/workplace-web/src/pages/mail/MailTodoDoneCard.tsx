@@ -25,7 +25,7 @@ export function MailTodoDoneCard({
         <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-2 gap-y-1">
           <span className="text-sm font-medium break-words">{item.title}</span>
           {/* 자동 완료는 AI 가 답장을 판정해 내린 결론 — AI 판단 신호 배지로 표시한다(WP-1529) */}
-          <AiSignalBadge variant="info" reason="AI 가 받은 답장을 보고 완료로 판정했습니다" data-testid={`mail-todo-auto-badge-${item.id}`}>
+          <AiSignalBadge variant="info" reason="AI가 받은 답장을 보고 완료로 판정했습니다" data-testid={`mail-todo-auto-badge-${item.id}`}>
             자동 완료
           </AiSignalBadge>
         </div>

@@ -446,7 +446,7 @@ export function WorkspaceAssistantGroup({ agentUserId, canConfigure }: Props) {
           <AlertDialogHeader>
             <AlertDialogTitle>연결 검증에 실패했습니다</AlertDialogTitle>
             <AlertDialogDescription>
-              이 에이전트의 AI 계정으로 모델을 확인하지 못했어요. 그래도 공통 비서로 지정하면 워크스페이스 전체가 AI 를 쓰지
+              이 에이전트의 AI 계정으로 모델을 확인하지 못했어요. 그래도 공통 비서로 지정하면 워크스페이스 전체가 AI를 쓰지
               못할 수 있어요. 계속할까요?
             </AlertDialogDescription>
           </AlertDialogHeader>
@@ -474,7 +474,7 @@ export function WorkspaceAssistantGroup({ agentUserId, canConfigure }: Props) {
           <AlertDialogHeader>
             <AlertDialogTitle>공통 비서 지정 해제</AlertDialogTitle>
             <AlertDialogDescription>
-              공통 비서 지정을 해제하면 개인 비서를 지정하지 않은 구성원은 AI 를 사용할 수
+              공통 비서 지정을 해제하면 개인 비서를 지정하지 않은 구성원은 AI를 사용할 수
               없게 됩니다. 계속하시겠습니까?
             </AlertDialogDescription>
           </AlertDialogHeader>

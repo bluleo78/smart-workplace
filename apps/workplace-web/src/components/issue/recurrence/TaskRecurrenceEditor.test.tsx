@@ -138,10 +138,10 @@ describe('TaskRecurrenceEditor 담당 AI(WP-1314)', () => {
   it('후보가 없으면 안내를 보이고 저장을 막는다', async () => {
     agents.options = []
     renderWithProviders(<TaskRecurrenceEditor projectKey="TM" number={3} recurrence={null} onDone={vi.fn()} />, { isAdmin: true })
-    expect(screen.getByTestId('task-recurrence-no-agent')).toHaveTextContent('맡길 수 있는 AI 가 없어요')
+    expect(screen.getByTestId('task-recurrence-no-agent')).toHaveTextContent('맡길 수 있는 AI가 없어요')
     // WP-2563: 세 조건을 모두 알리고 에이전트 설정으로 안내한다.
     const notice = screen.getByTestId('task-recurrence-no-agent')
-    expect(notice).toHaveTextContent('서버가 실행하는 AI 가 아래 조건을 모두 갖췄는지 확인해 주세요')
+    expect(notice).toHaveTextContent('서버가 실행하는 AI가 아래 조건을 모두 갖췄는지 확인해 주세요')
     expect(notice).toHaveTextContent('이 프로젝트의 구성원으로 들어 있음')
     expect(notice).toHaveTextContent('실행 방식이 내부(서버 실행)이고 활성 상태')
     expect(notice).toHaveTextContent('에이전트에 서버가 쓸 수 있는 AI 계정(키)이 연결되어 있음')
@@ -185,7 +185,7 @@ describe('TaskRecurrenceEditor 담당 AI(WP-1314)', () => {
     project.unknown = true
     renderWithProviders(<TaskRecurrenceEditor projectKey="ME" number={3} recurrence={null} onDone={vi.fn()} />)
     const notice = screen.getByTestId('task-recurrence-no-agent')
-    expect(notice).toHaveTextContent('맡길 수 있는 AI 가 없어요.')
+    expect(notice).toHaveTextContent('맡길 수 있는 AI가 없어요.')
     expect(notice).not.toHaveTextContent('관리자')
     expect(notice).not.toHaveTextContent('구성원')
     expect(screen.queryByTestId('task-recurrence-no-agent-ask-admin')).toBeNull()
@@ -376,7 +376,7 @@ describe('TaskRecurrenceEditor 직접 실행(WP-2291)', () => {
     expect(screen.queryByTestId('task-recurrence-time')).toBeNull()
     expect(screen.queryByTestId('task-recurrence-status')).toBeNull()
     expect(screen.getByTestId('task-recurrence-guide')).toHaveTextContent(
-      '설명이 AI 에게 주는 지시가 됩니다. 「지금 실행」을 누를 때만 담당 AI 가 이 작업을 하고, 결과는 이 작업의 채팅에 남습니다. 저장하면 담당 AI 가 담당자에 들어가요.',
+      '설명이 AI 에게 주는 지시가 됩니다. 「지금 실행」을 누를 때만 담당 AI가 이 작업을 하고, 결과는 이 작업의 채팅에 남습니다. 저장하면 담당 AI가 담당자에 들어가요.',
     )
 
     await userEvent.click(screen.getByRole('button', { name: '저장' }))
@@ -401,7 +401,7 @@ describe('TaskRecurrenceEditor 직접 실행(WP-2291)', () => {
 
   it('다른 칩의 안내는 그대로 「정한 시각마다」다', () => {
     open('FREQ=DAILY')
-    expect(screen.getByTestId('task-recurrence-guide')).toHaveTextContent('정한 시각마다 담당 AI 가 이 작업을 하고')
+    expect(screen.getByTestId('task-recurrence-guide')).toHaveTextContent('정한 시각마다 담당 AI가 이 작업을 하고')
   })
 
   it('저장된 직접 실행을 열면 그 칩이 눌려 있고 시각 칸이 없다 — 매일로 바꿔 저장하면 시각과 함께 보낸다', async () => {

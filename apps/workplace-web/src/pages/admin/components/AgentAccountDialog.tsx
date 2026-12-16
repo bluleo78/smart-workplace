@@ -265,7 +265,7 @@ export function AgentAccountDialog({ account, onClose }: Props) {
           <DialogDescription>
             {editing
               ? '라벨을 바꾸거나 키를 새로 넣어요. 지금 키는 다시 보이지 않아요.'
-              : 'AI 가 일할 때 쓸 계정을 넣어요. 저장한 키는 다시 보이지 않아요.'}
+              : 'AI가 일할 때 쓸 계정을 넣어요. 저장한 키는 다시 보이지 않아요.'}
           </DialogDescription>
         </DialogHeader>
         <div className="max-h-[65vh] space-y-4 overflow-y-auto">
@@ -329,7 +329,7 @@ export function AgentAccountDialog({ account, onClose }: Props) {
             <div className="flex items-center justify-between gap-2 border-t pt-3">
               <div>
                 <p className="text-sm font-medium">키 교체</p>
-                <p className="text-xs text-muted-foreground">새 키를 넣으면 이 계정을 쓰는 AI 가 다음 실행부터 새 키를 써요.</p>
+                <p className="text-xs text-muted-foreground">새 키를 넣으면 이 계정을 쓰는 AI가 다음 실행부터 새 키를 써요.</p>
               </div>
               <Button
                 type="button"

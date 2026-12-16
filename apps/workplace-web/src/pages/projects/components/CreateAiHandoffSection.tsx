@@ -49,7 +49,7 @@ export function CreateAiHandoffSection({ ai, disabled = false }: { ai: CreateAiH
             <span className="text-xs font-medium text-muted-foreground">담당 AI</span>
             {ai.agents.isError ? (
               <p role="alert" className="text-xs text-destructive">
-                맡길 수 있는 AI 를 불러오지 못했어요
+                맡길 수 있는 AI를 불러오지 못했어요
               </p>
             ) : (
               <>
@@ -60,7 +60,7 @@ export function CreateAiHandoffSection({ ai, disabled = false }: { ai: CreateAiH
                   </p>
                 )}
                 {noAgent ? (
-                  <NoRecurrenceAgentNotice lead="맡길 수 있는 AI 가 없습니다." testId="create-ai-handoff-no-agent" personal={ai.personal} />
+                  <NoRecurrenceAgentNotice lead="맡길 수 있는 AI가 없습니다." testId="create-ai-handoff-no-agent" personal={ai.personal} />
                 ) : (
                   <Select
                     value={ai.agentId == null ? '' : String(ai.agentId)}

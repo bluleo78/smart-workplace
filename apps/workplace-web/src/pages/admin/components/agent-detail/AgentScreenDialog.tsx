@@ -310,7 +310,7 @@ export function AgentScreenDialog({
             <AlertDialogHeader>
               <AlertDialogTitle>입력을 허용할까요?</AlertDialogTitle>
               <AlertDialogDescription>
-                치는 키가 AI 의 작업 화면에 그대로 갑니다. 이 AI 작업 공간에서 명령을 직접 실행하는 것과 같아 AI 가 하던 일이 바뀌거나 AI 의 비밀값에 닿을 수 있습니다. 입력한 내용은 감사 기록에 남습니다.
+                치는 키가 AI 의 작업 화면에 그대로 갑니다. 이 AI 작업 공간에서 명령을 직접 실행하는 것과 같아 AI가 하던 일이 바뀌거나 AI 의 비밀값에 닿을 수 있습니다. 입력한 내용은 감사 기록에 남습니다.
               </AlertDialogDescription>
             </AlertDialogHeader>
             <AlertDialogFooter>
