@@ -14,6 +14,7 @@ import java.time.Instant;
  * @param direct 직접 멤버 행이 있는가 — false 면 조직도 부서로만 들어온 사람(직접 제거·역할 변경 대상이 아니다)
  * @param assignable 이 프로젝트의 이슈 담당으로 새로 고를 수 있는가(WP-2639) — 개인 프로젝트에서 개인 비서·공용 비서가 아닌 AI 만 false(멤버
  *     목록 조회가 채운다, 그 밖에는 늘 true). 이미 담당인 사람은 화면이 칩으로 그대로 보이고 뺄 수 있다.
+ * @param agentGroup AI 가 속한 에이전트 그룹(WP-2917) — 멤버 목록 조회만 채운다. 사람·그룹 없는 AI·멤버 추가/역할 변경 응답은 null.
  */
 public record MemberResponse(
     Long userId,
@@ -24,11 +25,18 @@ public record MemberResponse(
     Instant createdAt,
     boolean active,
     boolean direct,
-    boolean assignable) {
+    boolean assignable,
+    MemberAgentGroup agentGroup) {
 
   /** 담당 가능 표시만 바꾼 사본 — 멤버 목록 조회가 개인 프로젝트의 허용 밖 AI 에 false 를 단다. */
   public MemberResponse withAssignable(boolean assignable) {
     return new MemberResponse(
-        userId, username, name, kind, role, createdAt, active, direct, assignable);
+        userId, username, name, kind, role, createdAt, active, direct, assignable, agentGroup);
+  }
+
+  /** 에이전트 그룹만 채운 사본 — 멤버 목록 조회가 AI 행에 설정의 그룹을 단다. */
+  public MemberResponse withAgentGroup(MemberAgentGroup agentGroup) {
+    return new MemberResponse(
+        userId, username, name, kind, role, createdAt, active, direct, assignable, agentGroup);
   }
 }

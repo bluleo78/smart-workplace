@@ -2,7 +2,7 @@
 // WP-1057 — 멤버 목록은 실효 멤버(직접 멤버 + 멤버로 둔 조직도 부서의 사람, direct=false)라 담당자·멘션·필터 후보가 그대로 쓴다.
 // 멤버로 둔 부서 행은 member-groups 로 따로 받는다. 부서를 더하고 빼면 들어오는 사람이 바뀌므로 멤버 목록도 함께 다시 받는다.
 
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { type QueryClient,useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 
 import { projectsApi } from '../../api/projects';
 import type { AddMemberRequest, UpdateMemberRoleRequest } from '../../types/project';
@@ -13,6 +13,23 @@ export const memberKeys = {
   // 멤버로 둔 조직도 부서(WP-1057) — projects 아래라 project-member·project-member-group 실시간 변경(['projects'] 무효화)에 함께 다시 받는다.
   groups: (projectKey: string) => [...projectKeys.detail(projectKey), 'member-groups'] as const,
 };
+
+/** invalidateAllProjectMembers 가 프로젝트 키 자리를 표시하는 값 — 실제 프로젝트 키와 겹치지 않는 글자. */
+const PROJECT_KEY_SLOT = '\u0000project-key';
+
+/**
+ * 모든 프로젝트의 구성원 목록을 다시 읽게 한다(WP-2917) — 구성원 응답이 AI 를 설정의 그룹·순서대로 보내고 그룹 이름을 실으므로,
+ * 설정에서 에이전트 순서·그룹을 바꾸면 이미 받아 둔 고르는 곳 목록(담당자·멘션·필터)이 옛 순서·꼬리표로 남지 않게 한다.
+ */
+export function invalidateAllProjectMembers(qc: QueryClient) {
+  return qc.invalidateQueries({
+    // memberKeys.all 의 모양(['projects','detail',<키>,'members'])에서 프로젝트 키 자리만 빼고 맞춘다 — 키 모양이 바뀌어도 함께 따라간다.
+    predicate: (q) => {
+      const shape = memberKeys.all(PROJECT_KEY_SLOT);
+      return q.queryKey.length === shape.length && shape.every((part, i) => part === PROJECT_KEY_SLOT || q.queryKey[i] === part);
+    },
+  });
+}
 
 export function useProjectMembers(projectKey: string) {
   return useQuery({

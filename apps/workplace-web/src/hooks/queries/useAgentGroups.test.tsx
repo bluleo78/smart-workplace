@@ -97,3 +97,16 @@ test('409 AGENT_GROUP_ORDER_MISMATCH 면 전용 문구를 고정 id 로 띄운�
     expect(toast.error).toHaveBeenCalledWith('그룹 목록이 바뀌어 다시 불러왔어요 — 다시 순서를 정해 주세요', { id: GROUP_REORDER_ERROR_TOAST_ID }),
   );
 });
+
+test('그룹을 만들면 받아 둔 프로젝트 구성원 목록도 낡음 표시한다(WP-2917) — 구성원 응답이 그룹 이름·순서를 싣는다', async () => {
+  vi.mocked(createAgentGroup).mockResolvedValue({ id: 3, name: '개발', sortOrder: 3 });
+  const qc = newClient();
+  const membersKey = ['projects', 'detail', 'WP', 'members'];
+  const otherKey = ['projects', 'detail', 'WP', 'member-groups'];
+  qc.setQueryData(membersKey, []);
+  qc.setQueryData(otherKey, []);
+  const { result } = renderHook(() => useCreateAgentGroup(), { wrapper: wrapperFor(qc) });
+  await act(() => result.current.mutateAsync({ name: '개발' }));
+  expect(qc.getQueryState(membersKey)?.isInvalidated).toBe(true);
+  expect(qc.getQueryState(otherKey)?.isInvalidated).toBe(false);
+});

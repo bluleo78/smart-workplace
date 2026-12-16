@@ -17,6 +17,7 @@ import { extractApiErrorCode, handleApiError, isConflictError } from "../../lib/
 import type { AgentGroup } from "../../types/agent";
 import { agentGroupKeys, agentKeys } from "./agentKeys";
 import { isLastPendingMutation } from "./isLastPendingMutation";
+import { invalidateAllProjectMembers } from "./useProjectMembers";
 
 // 키 팩토리는 agentKeys.ts — 기존 import 가 그대로 되도록 다시 내보낸다.
 export { agentGroupKeys };
@@ -53,6 +54,8 @@ export function useRefetchGroupsIfUnknown(groupIds: readonly (number | null | un
 function invalidateBoth(qc: QueryClient) {
   qc.invalidateQueries({ queryKey: agentKeys.all });
   qc.invalidateQueries({ queryKey: agentGroupKeys.all });
+  // 구성원 응답이 그룹 이름·순서를 실으므로 고르는 곳 목록도 다시 읽는다(WP-2917).
+  invalidateAllProjectMembers(qc);
 }
 
 /** 실패 토스트 — 이름 중복은 호출부가 보여 주므로 건너뛴다. */
@@ -125,7 +128,10 @@ export function useReorderAgentGroups() {
       );
     },
     onSettled: () => {
-      if (isLastPendingMutation(qc, GROUP_REORDER_MUTATION_KEY)) return qc.invalidateQueries({ queryKey: agentGroupKeys.all });
+      if (!isLastPendingMutation(qc, GROUP_REORDER_MUTATION_KEY)) return;
+      // 그룹 순서가 구성원 응답의 AI 순서를 정하므로 고르는 곳 목록도 다시 읽는다(WP-2917).
+      invalidateAllProjectMembers(qc);
+      return qc.invalidateQueries({ queryKey: agentGroupKeys.all });
     },
   });
 }

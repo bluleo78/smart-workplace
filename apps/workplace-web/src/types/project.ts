@@ -1,5 +1,6 @@
 // 프로젝트 관련 타입 — 백엔드 ProjectResponse 와 1:1 매칭. 변경 시 동기화 필수.
 
+import type { AgentGroup } from './agent';
 import type { UserKind } from './user';
 
 // 프로젝트 유형 — TEAM(팀 공유) | PERSONAL(개인 전용) | OPEN(공개 접수함). 백엔드 ProjectType 과 매칭.
@@ -59,6 +60,8 @@ export interface MemberResponse {
   // 직접 멤버 행인가(WP-1057) — false 면 멤버로 둔 조직도 부서(하위 부서 포함)로만 들어온 사람(역할 MEMBER). 담당자·멘션·필터 후보에는
   // 직접 멤버와 똑같이 쓰고, 멤버 관리 표는 직접 멤버 행만 보인다(부서는 부서 행으로). 예전 응답·목에는 없을 수 있다(없으면 직접 멤버).
   direct?: boolean;
+  // AI 구성원이 속한 에이전트 그룹(WP-2917) — 서버가 AI 를 설정의 그룹·순서대로 내리며 그룹 없는 AI·사람은 null. 예전 응답에는 없을 수 있다.
+  agentGroup?: AgentGroup | null;
 }
 
 // 프로젝트 멤버로 둔 조직도 부서 한 줄(WP-1057) — 「개발팀 · 12명 [조직]」. 역할은 늘 MEMBER(소유자는 사람에게만).

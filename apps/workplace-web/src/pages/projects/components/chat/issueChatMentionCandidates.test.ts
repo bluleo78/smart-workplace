@@ -26,6 +26,31 @@ describe('issueChatMentionCandidates', () => {
     ])
   })
 
+  it('프로젝트 AI 는 서버 순서([A2, A1])를 그대로 두고 agentGroup 을 보존한다(WP-2917)', () => {
+    const g1 = { id: 1, name: '개발', sortOrder: 1 }
+    const g2 = { id: 2, name: '운영', sortOrder: 2 }
+    const result = issueChatMentionCandidates(
+      [me],
+      [
+        createAgentMember({ userId: 52, username: 'a2', name: 'A2', agentGroup: g1 }),
+        createAgentMember({ userId: 51, username: 'a1', name: 'A1', agentGroup: g2 }),
+      ],
+      ME,
+    )
+    expect(result.filter((c) => c.kind === 'AGENT').map((c) => [c.userId, c.agentGroup])).toEqual([
+      [52, g1],
+      [51, g2],
+    ])
+  })
+
+  it('참여자에 든 AI 는 같은 userId 프로젝트 멤버의 agentGroup 을 가진다(WP-2917)', () => {
+    const g = { id: 1, name: '개발', sortOrder: 1 }
+    const joined = createChatMember({ userId: 50, username: 'codi', name: '코디', kind: 'AGENT' })
+    const result = issueChatMentionCandidates([me, joined], [createAgentMember({ userId: 50, username: 'codi', name: '코디', agentGroup: g })], ME)
+    expect(result.find((c) => c.userId === 50)?.agentGroup).toEqual(g)
+    expect(result.find((c) => c.userId === ME)?.agentGroup).toBeUndefined()
+  })
+
   it('이미 참여자인 AI 는 한 번만 — 참여자 쪽 값을 쓴다', () => {
     const joined = createChatMember({ userId: 50, username: 'codi', name: '코디(참여)', kind: 'AGENT' })
     const result = issueChatMentionCandidates([me, joined], [createAgentMember({ userId: 50, username: 'codi', name: '코디' })], ME)
