@@ -68,12 +68,12 @@ exit 0
 printf '%s\\n' "$*" >> "$FAKE_OUT/npx.log"
 exit 0
 `);
-  // 가짜 agy — --version(FAKE_AGY_BROKEN 이면 1), login --status(status-fail 이면 1, status-hang 이면 멈춤),
+  // 가짜 agy — --version(FAKE_AGY_BROKEN 이면 1, version-hang 이면 멈춤), login --status(status-fail 이면 1, status-hang 이면 멈춤),
   // models(FAKE_OUT/models.txt — models-fail 이 있으면 stderr 에 비밀 비슷한 줄을 내고 3, models.txt 가 없으면 로그인 안 됨 문구만 내고 1),
   // 그 밖(구동기가 부른다 — 칸 폴더 이름별로 받은 env·인자를 남기고 기다린다. AI 키는 값 대신 있음만 적는다).
   exe(d('bin', 'agy'), `#!/bin/sh
 case "$1" in
-  --version) [ -n "\${FAKE_AGY_BROKEN:-}" ] && exit 1; echo "1.5.32"; exit 0 ;;
+  --version) [ -n "\${FAKE_AGY_BROKEN:-}" ] && exit 1; [ -f "$FAKE_OUT/version-hang" ] && exec sleep 3573; echo "1.5.32"; exit 0 ;;
   login)
     [ "$2" = "--status" ] || exit 2
     n=$(cat "$FAKE_OUT/status-count" 2>/dev/null || echo 0); echo $((n + 1)) > "$FAKE_OUT/status-count"
@@ -432,9 +432,29 @@ test('agy login --status 가 답하지 않으면 제한 시간으로 끊고 막�
   assert.match(r.stdout, /Antigravity 로그인이 확인되지 않습니다\(agy login --status 실패\)/);
   assert.ok(f.statusCalls() >= 1);
   // 멈춘 가짜 agy(sleep 3571)를 남기지 않는다 — 제한 시간에 자손까지 끈다
-  const left = spawnSync('pgrep', ['-f', `^sleep 3571$`], { encoding: 'utf8' }).stdout.split('\n').filter(Boolean);
+  const left = h.sleepPids(3571);
   assert.deepEqual(left, []);
   assertNoSecrets(r.stdout + r.stderr);
+});
+
+test('agy --version 이 답하지 않으면 제한 시간으로 끊고 빈 줄을 내 부팅을 잇는다', (t) => {
+  const f = fixture(t);
+  writeFileSync(f.d('out', 'version-hang'), '');
+  const started = Date.now();
+  const r = callLib({ ...f.env, AGY_VERSION_TIMEOUT: '1' }, 'v=$(agy_version_line); echo "V=[$v]"');
+  assert.equal(r.status, 0, r.stderr);
+  assert.ok(Date.now() - started < 30000, '제한 시간(1초)으로 끊지 못했습니다');
+  assert.match(r.stdout, /V=\[\]/);
+  // 멈춘 가짜 agy(sleep 3573)를 남기지 않는다
+  const left = h.sleepPids(3573);
+  assert.deepEqual(left, []);
+});
+
+test('agy --version 이 답하면 첫 줄을 낸다', (t) => {
+  const f = fixture(t);
+  const r = callLib(f.env, 'echo "V=[$(agy_version_line)]"');
+  assert.equal(r.status, 0, r.stderr);
+  assert.match(r.stdout, /V=\[1\.5\.32\]/);
 });
 
 test('agy models 가 답하지 않으면 제한 시간으로 끊고 경고한다', (t) => {
@@ -451,7 +471,7 @@ test('agy models 가 답하지 않으면 제한 시간으로 끊고 경고한다
   assert.ok(wait > 590 && wait <= 600, `WAIT=${wait}`);
   assert.deepEqual(readdirSync(f.d('work', 'tmp')).filter((n) => n.startsWith('agy-models.')), []);
   // 멈춘 가짜 agy(sleep 3572)를 남기지 않는다 — 제한 시간에 자손까지 끈다
-  const left = spawnSync('pgrep', ['-f', '^sleep 3572$'], { encoding: 'utf8' }).stdout.split('\n').filter(Boolean);
+  const left = h.sleepPids(3572);
   assert.deepEqual(left, []);
   assertNoSecrets(r.stdout + r.stderr);
 });
@@ -525,6 +545,34 @@ test('칸의 agy 가 도는 동안은 agy login --status·agy models 를 더 띄
   assert.match(r.stderr, /칸의 agy 가 도는 중이라 모델 목록 묻기를 600 초 미룹니다/);
   assert.equal(f.modelsCalls(), 0);
   assert.equal(f.reports().length, 0);
+});
+
+// 감독 회차 하나 — 회차 번호를 정하고 can_launch 결과를 T<n>= 으로 낸다
+const tick = (n) => `SUPERVISE_TICKS=${n}; can_launch; echo "T${n}=$?"`;
+
+test('앞 실패에서 AGY_STATUS_FAILS_WINDOW 초 넘게 떨어진 실패는 잇단 실패로 세지 않는다', (t) => {
+  const f = fixture(t);
+  writeFileSync(f.d('run', 'login-info'), LOGIN);
+  const r = callLib(
+    { ...f.env, GENIA_LOGIN_VERSION: '11' }, // 기본 창 600초
+    [
+      `${BOOT} && seed_login`,
+      tick(1),
+      ': > "$FAKE_OUT/status-fail"',
+      tick(2),
+      tick(3),
+      'SECONDS=$((SECONDS + 700))', // 긴 칸 작업으로 실패 사이가 벌어졌다
+      tick(4),
+      tick(5),
+      tick(6),
+    ].join('\n'),
+  );
+  assert.equal(r.status, 0, r.stderr);
+  // 1/3·2/3 → 700초 뒤 실패는 다시 1/3 → 2/3 → 창 안의 세 번째 잇단 실패에 막는다
+  assert.match(r.stdout, /T1=0[\s\S]*T2=0[\s\S]*T3=0[\s\S]*T4=0[\s\S]*T5=0[\s\S]*T6=1/);
+  assert.equal((r.stderr.match(/실패했습니다\(1\/3\)/g) || []).length, 2, r.stderr);
+  assert.equal((r.stderr.match(/실패했습니다\(2\/3\)/g) || []).length, 2, r.stderr);
+  assertNoSecrets(r.stdout + r.stderr);
 });
 
 test('pane_blocked_reason 은 토큰이 없으면 연결 사유를, 로그인이 되면 1 을 돌려 사유 파일을 남긴다', (t) => {
