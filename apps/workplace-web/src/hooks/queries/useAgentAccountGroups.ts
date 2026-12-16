@@ -15,7 +15,7 @@ import {
 import { extractApiErrorCode, handleApiError, isConflictError } from '../../lib/api-error';
 import type { AgentAccountGroup, AgentAccountResponse } from '../../types/agentAccount';
 import { isLastPendingMutation } from './isLastPendingMutation';
-import { ACCOUNT_ORDER_MUTATION_KEY, ACCOUNT_ORDER_SCOPE, agentAccountGroupKeys, agentAccountKeys } from './useAgentAccounts';
+import { ACCOUNT_ORDER_MUTATION_KEY, ACCOUNT_ORDER_SCOPE, agentAccountGroupKeys, agentAccountKeys, invalidateAccountsAndGroups } from './useAgentAccounts';
 
 // 키 팩토리는 useAgentAccounts.ts(순서 저장 훅과 순환 import 를 피하려고) — 기존 꼴대로 이 파일에서도 가져갈 수 있게 다시 내보낸다.
 export { agentAccountGroupKeys };
@@ -28,10 +28,9 @@ export function useAgentAccountGroups() {
   return useQuery({ queryKey: agentAccountGroupKeys.all, queryFn: listAgentAccountGroups });
 }
 
-/** 두 목록(계정·그룹)을 다시 읽게 한다. */
+/** 두 목록(계정·그룹)을 다시 읽게 한다 — 기다리지 않는다. */
 function invalidateBoth(qc: QueryClient) {
-  qc.invalidateQueries({ queryKey: agentAccountKeys.all });
-  qc.invalidateQueries({ queryKey: agentAccountGroupKeys.all });
+  void invalidateAccountsAndGroups(qc);
 }
 
 /** 실패 처리 — 이름 중복(409)은 이름 입력(GroupNameInput)이 mutateAsync 로 받아 입력 아래에 보이므로 토스트에서 뺀다. 나머지는 토스트. */
@@ -140,13 +139,15 @@ export function useSetAgentAccountGroup() {
       if (previous) qc.setQueryData<AgentAccountResponse[]>(key, previous.map((a) => (a.id === accountId ? { ...a, groupId } : a)));
       return { previous };
     },
-    // 계정 한 개의 소속만 바뀌어 그룹 목록은 그대로 — 계정 목록만 다시 읽는다.
-    onSuccess: () => qc.invalidateQueries({ queryKey: agentAccountKeys.all }),
-    // 실패하면 되돌리되, 뒤에 같은 차례의 순서 저장·그룹 옮기기가 기다리면 그 낙관 갱신을 지우지 않게 다시 받기만 한다(WP-2905 리뷰 후속).
+    // 실패하면 되돌리되, 뒤에 같은 차례의 순서 저장·그룹 옮기기가 기다리면 그 낙관 갱신을 지우지 않게 두고 마지막 건의 다시 받기에 맡긴다(WP-2905 리뷰 후속).
     onError: (e, _vars, ctx) => {
       if (ctx?.previous && isLastPendingMutation(qc, ACCOUNT_ORDER_MUTATION_KEY)) qc.setQueryData(key, ctx.previous);
-      else void qc.invalidateQueries({ queryKey: agentAccountKeys.all });
       handleApiError(e, '그룹을 바꾸지 못했습니다');
+    },
+    // 대기 건이 남았으면 마지막 건에서만 다시 읽는다(서버 값이 대기 중인 낙관 값을 덮지 않게). 두 목록을 함께 읽는다 — 앞선 순서 저장이
+    // 대기 때문에 건너뛴 그룹 목록 다시 받기를 대신 맡고, 옮기려던 그룹이 그 사이 지워졌으면(404) 메뉴에서도 빠지게(WP-2905 리뷰 후속).
+    onSettled: () => {
+      if (isLastPendingMutation(qc, ACCOUNT_ORDER_MUTATION_KEY)) invalidateBoth(qc);
     },
   });
 }

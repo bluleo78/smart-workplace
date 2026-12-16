@@ -153,3 +153,88 @@ test('setGroup_errorWithQueuedReorder_keepsNewerOptimisticOrder', async () => {
     [1, 2],
   ]);
 });
+
+// 리뷰 후속: 순서 저장이 실패해도 뒤에 같은 차례로 기다리는 그룹 옮기기의 낙관 소속은 지우지 않는다.
+test('reorderAccounts_errorWithQueuedSetGroup_keepsNewerOptimisticGroup', async () => {
+  const qc = newClient();
+  qc.setQueryData(agentAccountKeys.list(), [createAccount({ id: 1, groupId: null }), createAccount({ id: 2, groupId: null })]);
+  let fail!: () => void;
+  vi.mocked(reorderAgentAccounts).mockReturnValue(new Promise((_resolve, reject) => (fail = () => reject(new Error('x')))));
+  vi.mocked(setAgentAccountGroup).mockReturnValue(new Promise(() => {}));
+  const { result } = renderHook(() => ({ setGroup: useSetAgentAccountGroup(), reorder: useReorderAgentAccounts() }), {
+    wrapper: wrapperFor(qc),
+  });
+  act(() => result.current.reorder.mutate({ accountIds: [2, 1] }));
+  await waitFor(() => expect(reorderAgentAccounts).toHaveBeenCalled());
+  act(() => result.current.setGroup.mutate({ accountId: 1, groupId: 2 }));
+  const groupsOf = () => qc.getQueryData<ReturnType<typeof createAccount>[]>(agentAccountKeys.list())?.map((a) => [a.id, a.groupId]);
+  await waitFor(() =>
+    expect(groupsOf()).toEqual([
+      [2, null],
+      [1, 2],
+    ]),
+  );
+  act(() => fail());
+  await waitFor(() => expect(toast.error).toHaveBeenCalled());
+  // 옛 스냅숏([1,null],[2,null])으로 되돌리지 않는다
+  expect(groupsOf()).toEqual([
+    [2, null],
+    [1, 2],
+  ]);
+});
+
+// 리뷰 후속: 대기 건이 남았으면 앞 건이 끝나도 목록을 다시 받지 않는다 — 서버 값이 대기 중 낙관 순서를 잠깐 덮지 않게. 마지막 건에서만 다시 받는다.
+test('reorderAccounts_settledWithQueuedSave_invalidatesOnlyAfterLast', async () => {
+  const qc = newClient();
+  qc.setQueryData(agentAccountKeys.list(), [createAccount({ id: 1 }), createAccount({ id: 2 })]);
+  const invalidate = vi.spyOn(qc, 'invalidateQueries');
+  const releases: (() => void)[] = [];
+  vi.mocked(reorderAgentAccounts).mockImplementation(() => new Promise((resolve) => releases.push(() => resolve([]))));
+  const { result } = renderHook(() => useReorderAgentAccounts(), { wrapper: wrapperFor(qc) });
+  act(() => result.current.mutate({ accountIds: [2, 1] }));
+  act(() => result.current.mutate({ accountIds: [1, 2] }));
+  await waitFor(() => expect(releases).toHaveLength(1));
+  act(() => releases[0]());
+  await waitFor(() => expect(releases).toHaveLength(2));
+  expect(invalidate).not.toHaveBeenCalled();
+  act(() => releases[1]());
+  await waitFor(() => expect(invalidate).toHaveBeenCalledWith({ queryKey: agentAccountKeys.all }));
+  expect(invalidate).toHaveBeenCalledWith({ queryKey: agentAccountGroupKeys.all });
+});
+
+// 리뷰 후속: 옮기려던 그룹이 그 사이 지워졌으면(404) 메뉴에 남지 않게 그룹 목록도 다시 받는다.
+test('setGroup_404GroupNotFound_refetchesGroups', async () => {
+  const qc = newClient();
+  qc.setQueryData(agentAccountKeys.list(), [createAccount({ id: 1, groupId: null })]);
+  const invalidate = vi.spyOn(qc, 'invalidateQueries');
+  vi.mocked(setAgentAccountGroup).mockRejectedValue({
+    isAxiosError: true,
+    response: { status: 404, data: { errors: { code: 'AGENT_ACCOUNT_GROUP_NOT_FOUND' } } },
+  });
+  const { result } = renderHook(() => useSetAgentAccountGroup(), { wrapper: wrapperFor(qc) });
+  act(() => result.current.mutate({ accountId: 1, groupId: 5 }));
+  await waitFor(() => expect(invalidate).toHaveBeenCalledWith({ queryKey: agentAccountGroupKeys.all }));
+});
+
+// 리뷰 후속: 순서 저장 뒤에 그룹 옮기기가 대기하면, 마지막에 끝나는 그룹 옮기기가 그룹 목록도 다시 받는다 — 그 사이 지워진 그룹이 남지 않게.
+test('reorderThenQueuedSetGroup_lastSettled_refetchesGroupsToo', async () => {
+  const qc = newClient();
+  qc.setQueryData(agentAccountKeys.list(), [createAccount({ id: 1, groupId: null }), createAccount({ id: 2, groupId: null })]);
+  const invalidate = vi.spyOn(qc, 'invalidateQueries');
+  let releaseReorder!: () => void;
+  let releaseSet!: () => void;
+  vi.mocked(reorderAgentAccounts).mockReturnValue(new Promise((resolve) => (releaseReorder = () => resolve([]))));
+  vi.mocked(setAgentAccountGroup).mockReturnValue(new Promise((resolve) => (releaseSet = () => resolve([]))));
+  const { result } = renderHook(() => ({ setGroup: useSetAgentAccountGroup(), reorder: useReorderAgentAccounts() }), {
+    wrapper: wrapperFor(qc),
+  });
+  act(() => result.current.reorder.mutate({ accountIds: [2, 1] }));
+  await waitFor(() => expect(reorderAgentAccounts).toHaveBeenCalled());
+  act(() => result.current.setGroup.mutate({ accountId: 1, groupId: 2 }));
+  act(() => releaseReorder());
+  await waitFor(() => expect(setAgentAccountGroup).toHaveBeenCalled());
+  expect(invalidate).not.toHaveBeenCalled();
+  act(() => releaseSet());
+  await waitFor(() => expect(invalidate).toHaveBeenCalledWith({ queryKey: agentAccountGroupKeys.all }));
+  expect(invalidate).toHaveBeenCalledWith({ queryKey: agentAccountKeys.all });
+});

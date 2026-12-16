@@ -2,7 +2,7 @@
 // 목록은 60초마다 다시 받는다 — 「N분 전」·「N시간 M분 뒤 초기화」가 낡지 않고, 서버가 주기적으로 잰 사용률을 따라가게.
 // 성공·실패 토스트는 호출 측(창)에서 한다. 여기는 캐시 무효화만.
 
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { type QueryClient, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 
 import {
@@ -21,6 +21,7 @@ import type {
   AgentAccountUpdateRequest,
 } from '../../types/agentAccount';
 import { agentRuntimeKeys } from './agentRuntimeKeys';
+import { isLastPendingMutation } from './isLastPendingMutation';
 import { providerModelsKeys } from './useAssistant';
 
 /** 계정 목록을 다시 받는 간격(ms). */
@@ -112,6 +113,11 @@ export const ACCOUNT_ORDER_SCOPE = 'agent-account-order';
 /** 같은 차례(scope)의 순서 저장·그룹 옮기기를 함께 세는 mutation 키 — 실패한 건이 마지막 대기 건일 때만 캐시를 되돌리게(WP-2905 리뷰 후속). */
 export const ACCOUNT_ORDER_MUTATION_KEY = ['agent-account-order'] as const;
 
+/** 계정·그룹 두 목록을 다시 읽는다 — 소속·순서가 두 곳에 걸쳐 있어 순서 저장·그룹 훅(useAgentAccountGroups)이 함께 쓴다. */
+export function invalidateAccountsAndGroups(qc: QueryClient) {
+  return Promise.all([qc.invalidateQueries({ queryKey: agentAccountKeys.all }), qc.invalidateQueries({ queryKey: agentAccountGroupKeys.all })]);
+}
+
 export function useReorderAgentAccounts() {
   const qc = useQueryClient();
   const key = agentAccountKeys.list();
@@ -137,11 +143,15 @@ export function useReorderAgentAccounts() {
       return { previous };
     },
     onError: (_err, _ids, ctx) => {
-      if (ctx?.previous) qc.setQueryData(key, ctx.previous);
+      // 뒤에 같은 차례의 순서 저장·그룹 옮기기가 기다리면 되돌리지 않는다 — 그 낙관 소속·순서를 지우지 않게. 마지막 건의 다시 받기가 맞춘다(WP-2905 리뷰 후속).
+      if (ctx?.previous && isLastPendingMutation(qc, ACCOUNT_ORDER_MUTATION_KEY)) qc.setQueryData(key, ctx.previous);
       toast.error('순서를 바꾸지 못했어요');
     },
     // 소속이 바뀌었을 수 있고 그 사이 다른 관리자가 그룹을 지웠을 수도 있어 그룹 목록도 함께 다시 받는다.
-    onSettled: () => Promise.all([qc.invalidateQueries({ queryKey: agentAccountKeys.all }), qc.invalidateQueries({ queryKey: agentAccountGroupKeys.all })]),
+    // 대기 건이 남았으면 다시 받지 않는다 — 서버 값이 대기 중인 낙관 순서를 잠깐 덮어 되돌아 보이지 않게, 마지막 건에서만(WP-2905 리뷰 후속).
+    onSettled: () => {
+      if (isLastPendingMutation(qc, ACCOUNT_ORDER_MUTATION_KEY)) return invalidateAccountsAndGroups(qc);
+    },
   });
 }
 
