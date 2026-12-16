@@ -427,7 +427,7 @@ test('기본값_새_창이어도_첨부를_올리는_중이면_옮기지_않고_
   await settingsLoaded(view, 'WINDOW')
   await view.user.click(screen.getByTestId('open-compose-uploading'))
 
-  expect(await screen.findByText('새 창으로 열지 못해 우측 하단에 열었어요')).toBeInTheDocument()
+  expect(await screen.findByText('새 창으로 열지 못해 우측 하단에 열었습니다')).toBeInTheDocument()
   // 이유는 알림 설명과 칩 목록 위 안내에 각각 보인다.
   expect(screen.getAllByText('첨부를 올리는 중입니다. 다 올라가면 보낼 수 있습니다.').length).toBeGreaterThanOrEqual(1)
   expect(win.close).toHaveBeenCalledTimes(1)
@@ -457,7 +457,7 @@ test('앞_회차가_보내는_중이어도_새_회차는_새_창으로_옮긴다
   await view.user.click(screen.getByTestId('open-compose'))
 
   await waitFor(() => expect(win.location.href).toContain('draftId=105'))
-  expect(screen.queryByText('보내는 중이에요')).not.toBeInTheDocument()
+  expect(screen.queryByText('보내는 중입니다')).not.toBeInTheDocument()
   expect(win.close).not.toHaveBeenCalled()
   forgetMailComposePopout(105)
 })
@@ -524,7 +524,7 @@ test('팝업이_막히고_첨부도_막힌_상태면_팝업_차단_안내를_보
   await view.user.click(screen.getByTestId('open-compose-uploading'))
   // 창이 없으면 막힘 이유가 아니라 팝업 차단 안내를 보인다.
   expect(await screen.findByText('팝업이 막혀 새 창으로 열지 못했어요')).toBeInTheDocument()
-  expect(screen.queryByText('새 창으로 열지 못해 우측 하단에 열었어요')).not.toBeInTheDocument()
+  expect(screen.queryByText('새 창으로 열지 못해 우측 하단에 열었습니다')).not.toBeInTheDocument()
 })
 
 test('새_창_옮기기_저장_중에_빈_창을_닫으면_빈_임시저장을_남기지_않는다', async () => {
@@ -613,7 +613,7 @@ test('미리_연_창을_닫은_뒤_첨부가_막혀도_안내하지_않고_우�
   await view.user.click(screen.getByTestId('open-compose-uploading'))
   await expectDocked()
   // 이미 닫힌 창에는 막힘 안내를 띄우지 않는다.
-  expect(screen.queryByText('새 창으로 열지 못해 우측 하단에 열었어요')).not.toBeInTheDocument()
+  expect(screen.queryByText('새 창으로 열지 못해 우측 하단에 열었습니다')).not.toBeInTheDocument()
 })
 
 test('작성기가_준비된_뒤_서명_조회가_10초_넘게_걸려도_새_창으로_옮긴다', async () => {

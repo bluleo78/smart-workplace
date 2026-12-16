@@ -33,8 +33,8 @@ export function mailListEmptyCopy({
   /** 지금 보는 보기의 이름(MailView.title) — 단추가 없는 보기에 쓴다 */
   viewTitle: string
 }): MailListEmptyCopy {
-  if (search) return { title: '검색 결과가 없어요', description: '다른 검색어로 찾아보세요.' }
-  if (folderParam === 'SENT') return { title: '보낸 메일이 없어요', description: '메일을 보내면 여기에 모여요.' }
-  if (showSyncControls) return { title: '받은 메일이 없어요', description: '새로고침 단추를 눌러보세요.' }
-  return { title: `${viewTitle} 메일이 없어요`, description: '이 보기에 보여 줄 메일이 없어요.' }
+  if (search) return { title: '검색 결과가 없습니다', description: '다른 검색어로 찾아보세요.' }
+  if (folderParam === 'SENT') return { title: '보낸 메일이 없습니다', description: '메일을 보내면 여기에 모입니다.' }
+  if (showSyncControls) return { title: '받은 메일이 없습니다', description: '새로고침 단추를 눌러보세요.' }
+  return { title: `${viewTitle} 메일이 없습니다`, description: '이 보기에 보여 줄 메일이 없습니다.' }
 }

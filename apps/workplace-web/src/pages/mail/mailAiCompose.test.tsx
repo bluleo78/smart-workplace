@@ -102,7 +102,7 @@ test('AI 꺼진 계정의 새 메일엔 AI 초안 진입이 없다', async () =>
   expect(screen.queryByTestId('mail-ai-compose-chip')).not.toBeInTheDocument()
 })
 
-test('칩 → 지시 → 초안 만들기: payload(지시·받는사람·참조·빈 제목), 본문은 줄마다 문단·제목 채움, 칩 대신 「AI 초안이에요」', async () => {
+test('칩 → 지시 → 초안 만들기: payload(지시·받는사람·참조·빈 제목), 본문은 줄마다 문단·제목 채움, 칩 대신 「AI 초안입니다」', async () => {
   const drafts = draftHandler()
   const view = renderAiCompose(drafts.handlers)
   const { user } = view
@@ -262,7 +262,7 @@ test('되돌리기 — AI 제목을 사용자가 고쳤으면 제목은 그대�
   expect(subject).toHaveValue('회의 일정 변경 요청 (수정)')
 })
 
-test('본문을 고치면 「AI 초안이에요」 줄이 사라지고, ✕ 는 AI 초안과 고친 내용을 임시저장한다(WP-577)', async () => {
+test('본문을 고치면 「AI 초안입니다」 줄이 사라지고, ✕ 는 AI 초안과 고친 내용을 임시저장한다(WP-577)', async () => {
   const drafts = draftHandler()
   const posts = record<{ mode: string; subject: string; bodyText: string }>('post', '/api/v1/mail/drafts', () =>
     HttpResponse.json({ id: 77, version: 1, updatedAt: '2026-10-21T01:00:00Z' }),

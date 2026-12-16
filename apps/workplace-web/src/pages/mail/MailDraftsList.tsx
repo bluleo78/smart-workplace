@@ -136,8 +136,8 @@ export function MailDraftsList({ accountId }: { accountId: number }) {
         testId="mail-drafts-empty"
         className="gap-2 py-16"
         icon={FilePen}
-        title="임시저장한 메일이 없어요"
-        description="쓰다가 닫은 메일은 여기에 저장돼요."
+        title="임시저장한 메일이 없습니다"
+        description="쓰다가 닫은 메일은 여기에 저장됩니다."
       />
     )
   }
@@ -161,7 +161,7 @@ export function MailDraftsDetailEmpty() {
       icon={FilePen}
       grouped
       title="임시저장한 메일을 고르세요"
-      description="누르면 작성창에서 이어 쓸 수 있어요"
+      description="누르면 작성창에서 이어 쓸 수 있습니다"
     />
   )
 }

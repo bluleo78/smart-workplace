@@ -195,7 +195,7 @@ test('다른 곳에서 보냈거나 버린 임시저장(gone)이면 ↗ 가 꺼�
     await act(() => vi.advanceTimersByTimeAsync(1500))
     await waitFor(() => expect(put.calls).toHaveLength(1))
     await waitFor(() => expect(screen.getByTestId('mail-compose-popout')).toBeDisabled())
-    expect(screen.getByTestId('mail-compose-popout')).toHaveAttribute('title', '다른 곳에서 보냈거나 버린 메일이라 새 창으로 열 수 없어요')
+    expect(screen.getByTestId('mail-compose-popout')).toHaveAttribute('title', '다른 곳에서 보냈거나 버린 메일이라 새 창으로 열 수 없습니다')
   } finally {
     vi.useRealTimers()
   }
@@ -542,8 +542,8 @@ test('새 창에서 예약 보내기를 고르면 sent 알림에 sendAt 을 싣�
   await waitFor(() => expect(heard).toContainEqual(msg('sent', { sentDraftId: 900, opener: MAIL_COMPOSE_WINDOW_ID, sendAt })))
 })
 
-// WP-1787 코드 리뷰 — 연 창이 없는 새 창에서 예약하면 그 창 안내도 「보냈어요」가 아니라 메인 창 토스트와 같은 「예약됨 · <시각>」이다.
-test('연 창이 없는 새 창에서 예약하면 창 안내가 「예약됨 · <시각>」이고 「메일을 보냈어요」는 보이지 않는다', async () => {
+// WP-1787 코드 리뷰 — 연 창이 없는 새 창에서 예약하면 그 창 안내도 「보냈습니다」가 아니라 메인 창 토스트와 같은 「예약됨 · <시각>」이다.
+test('연 창이 없는 새 창에서 예약하면 창 안내가 「예약됨 · <시각>」이고 「메일을 보냈습니다」는 보이지 않는다', async () => {
   vi.spyOn(window, 'close').mockImplementation(() => {})
   const at = new Date(2099, 0, 5, 9, 0).toISOString()
   const send = record<{ sendAt?: string }>('post', '/api/v1/mail/accounts/1/send', () => HttpResponse.json({ draftId: 900, sendAt: at }))
@@ -556,7 +556,7 @@ test('연 창이 없는 새 창에서 예약하면 창 안내가 「예약됨 ·
   // 안내의 시각은 실제로 고른 시각(보낸 sendAt)으로 만든다 — 메인 창 토스트와 같은 라벨.
   const label = formatScheduleLabel(new Date(send.calls[0].body.sendAt as string), new Date())
   expect(notice).toHaveTextContent(`예약됨 · ${label}`)
-  expect(notice).not.toHaveTextContent('메일을 보냈어요')
+  expect(notice).not.toHaveTextContent('메일을 보냈습니다')
   expect(screen.getByRole('button', { name: '예약 취소' })).toBeInTheDocument()
 })
 
@@ -719,7 +719,7 @@ test('되돌리기가 늦어 이미 보냈으면(409) 「이미 보냄」을 알
     fireEvent.click(screen.getByRole('button', { name: '되돌리기' }))
     releaseCancel()
     expect(await screen.findByText('이미 보냄')).toBeInTheDocument()
-    await waitFor(() => expect(screen.getByTestId('mail-compose-window-sent')).toHaveTextContent('메일을 되돌리지 못했어요'))
+    await waitFor(() => expect(screen.getByTestId('mail-compose-window-sent')).toHaveTextContent('메일을 되돌리지 못했습니다'))
     await act(() => vi.advanceTimersByTimeAsync(11_000))
     expect(close).not.toHaveBeenCalled()
     fireEvent.click(within(screen.getByTestId('mail-compose-window-sent')).getByRole('button', { name: '창 닫기' }))

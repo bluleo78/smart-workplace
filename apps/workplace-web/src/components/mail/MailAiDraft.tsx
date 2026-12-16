@@ -1,4 +1,4 @@
-// 새 메일 AI 초안(WP-576) 화면 조각 — 빈 본문 칩·툴바 버튼·지시 패널·"AI 초안이에요" 줄·생성 중 본문 자리.
+// 새 메일 AI 초안(WP-576) 화면 조각 — 빈 본문 칩·툴바 버튼·지시 패널·"AI 초안입니다" 줄·생성 중 본문 자리.
 // 상태는 useMailAiDraft 가 갖고, 이 파일은 그리기만 한다. AI 표식은 영역마다 한 번(AiLabel) — 안쪽 버튼엔 기능 아이콘만(디자인 시스템 §7.2).
 
 import { AlertTriangle, Loader2, PenLine, RotateCcw, Square, Undo2 } from 'lucide-react';
@@ -36,7 +36,7 @@ export function AiDraftChip({ onClick }: { onClick: () => void }) {
 /**
  * 서식 툴바 오른쪽 끝 「AI로 쓰기」. touch(모바일 하단 툴바)는 44px 정사각 아이콘 단추 — 글자 대신 aria-label 로 이름을 남긴다.
  * 모바일 줄이 굵게…링크·표 넣기·서식 일곱 단추 + 이 단추라 390px 에 글자까지는 들어가지 않는다(WP-1524).
- * marked=false — 지시 패널이나 「AI 초안이에요」 줄이 이미 AI 표식을 보이고 있을 때. AI 표식(✨·AI 색)은 영역마다 한 번이므로(디자인 시스템 §7.2)
+ * marked=false — 지시 패널이나 「AI 초안입니다」 줄이 이미 AI 표식을 보이고 있을 때. AI 표식(✨·AI 색)은 영역마다 한 번이므로(디자인 시스템 §7.2)
  * 버튼엔 기능 아이콘과 글자만 남긴다.
  */
 export function AiDraftToolbarButton({
@@ -74,7 +74,7 @@ export function AiDraftToolbarButton({
       )}
     >
       {touch ? (
-        // 아이콘만 — marked 면 AI 표식(AI 색 ✨), 아니면 기능 아이콘(표식은 패널·「AI 초안이에요」 줄이 이미 보인다).
+        // 아이콘만 — marked 면 AI 표식(AI 색 ✨), 아니면 기능 아이콘(표식은 패널·「AI 초안입니다」 줄이 이미 보인다).
         marked ? (
           <AiIcon aria-hidden className="text-ai-accent" />
         ) : (
@@ -230,11 +230,11 @@ export function AiDraftPanel({
       {hasBody && (
         <p className="flex items-center gap-1 text-xs text-warning-text" data-testid="mail-ai-compose-replace-warning">
           <AlertTriangle className="size-3 shrink-0" aria-hidden />
-          지금 본문을 AI 초안으로 바꿔요
+          지금 본문을 AI 초안으로 바꿉니다
         </p>
       )}
       <div className="flex flex-wrap items-center gap-2">
-        <span className="min-w-0 flex-1 text-xs text-muted-foreground">받는사람과 제목도 참고해요</span>
+        <span className="min-w-0 flex-1 text-xs text-muted-foreground">받는사람과 제목도 참고합니다</span>
         <div className="flex shrink-0 gap-2">
           <Button type="button" variant="ghost" size="sm" className={buttonClass} onClick={onCancel} data-testid="mail-ai-compose-cancel">
             취소
@@ -258,13 +258,13 @@ export function AiDraftPanel({
   );
 }
 
-/** 완료 뒤 본문 위 얇은 줄 「AI 초안이에요 · 다시 쓰기 · 되돌리기」 — 사용자가 본문을 고치면 걷힌다. */
+/** 완료 뒤 본문 위 얇은 줄 「AI 초안입니다 · 다시 쓰기 · 되돌리기」 — 사용자가 본문을 고치면 걷힌다. */
 export function AiDraftBar({ onRewrite, onUndo }: { onRewrite: () => void; onUndo: () => void }) {
   const action =
     'inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-xs text-muted-foreground hover:bg-accent hover:text-foreground pointer-coarse:py-2 [&_svg]:size-3';
   return (
     <div className="flex items-center gap-1.5" data-testid="mail-ai-compose-bar">
-      <AiLabel>AI 초안이에요</AiLabel>
+      <AiLabel>AI 초안입니다</AiLabel>
       <span aria-hidden className="text-xs text-muted-foreground">·</span>
       <button type="button" className={action} onClick={onRewrite} data-testid="mail-ai-compose-rewrite">
         <RotateCcw aria-hidden />

@@ -508,7 +508,7 @@ function MessageRow({
               // WP-1347: 재시도를 모두 소진한 최종 실패면 title 로만 알린다(배지 문구는 그대로).
               <span
                 data-testid={`mail-badge-pending-${m.id}`}
-                title={m.categoryFailed ? '분류하지 못했어요' : undefined}
+                title={m.categoryFailed ? '분류하지 못했습니다' : undefined}
                 className="rounded-full border border-dashed border-muted-foreground/50 px-2 py-0.5 text-xs leading-4 text-muted-foreground dark:border-muted-foreground/70"
               >
                 분류 전
@@ -538,13 +538,13 @@ type MailFolderState = 'loading' | 'folders-failed' | 'missing' | 'syncing' | 's
 const MAIL_FOLDER_PROGRESS = { title: '메일함을 가져오는 중…', description: '잠시만 기다려 주세요.' }
 const MAIL_FOLDER_STATE_COPY: Record<MailFolderState, { title: string; description?: string }> = {
   loading: MAIL_FOLDER_PROGRESS,
-  'folders-failed': { title: '메일함 목록을 불러오지 못했어요' },
-  missing: { title: '메일함을 찾을 수 없어요' },
+  'folders-failed': { title: '메일함 목록을 불러오지 못했습니다' },
+  missing: { title: '메일함을 찾을 수 없습니다' },
   syncing: MAIL_FOLDER_PROGRESS,
-  'sync-failed': { title: '메일함을 가져오지 못했어요' },
-  'list-failed': { title: '메일 목록을 불러오지 못했어요' },
-  'not-synced': { title: '아직 가져오지 않았어요' },
-  ready: { title: '이 메일함에 메일이 없어요' },
+  'sync-failed': { title: '메일함을 가져오지 못했습니다' },
+  'list-failed': { title: '메일 목록을 불러오지 못했습니다' },
+  'not-synced': { title: '아직 가져오지 않았습니다' },
+  ready: { title: '이 메일함에 메일이 없습니다' },
 }
 
 /**
@@ -569,7 +569,7 @@ function MailFolderStatusRow({
   const days = folder ? folderRangeDays(folder) : null
   let text = MAIL_FOLDER_STATE_COPY[state].title
   if (at) text = `${days != null ? `최근 ${days}일 · ` : ''}${formatRelativeTime(at)}에 가져옴`
-  else if (state === 'ready') text = '메일함을 가져왔어요'
+  else if (state === 'ready') text = '메일함을 가져왔습니다'
   const syncing = state === 'syncing'
   const disabled = syncing || !folder?.selectable
   return (
@@ -1861,7 +1861,7 @@ function MailInbox() {
       {/* WP-1878 리뷰 후속 — 메일이 있는 목록의 기다림은 푸터가 통째로 사라져 「더 없음」과 구별되지 않았다. 조용한 안내를 둔다
           (빈 목록은 빈 상태 문구가 이미 있어 두지 않는다). */}
       {olderWaiting && !hasNextPage && (messages?.length ?? 0) > 0 && (
-        <div data-testid="mail-list-older-waiting" role="status" className="py-3 text-center text-xs text-muted-foreground">이전 메일을 준비하는 중이에요</div>
+        <div data-testid="mail-list-older-waiting" role="status" className="py-3 text-center text-xs text-muted-foreground">이전 메일을 준비하는 중입니다</div>
       )}
       {olderFolder != null && olderStatus === 'done' && !hasNextPage && (
         <div data-testid="mail-list-no-older" className="py-3 text-center text-xs text-muted-foreground">더 이전 메일 없음</div>
@@ -2349,7 +2349,7 @@ function MailInbox() {
             className="flex-1"
             icon={Mail}
             title="연결된 메일 계정이 없습니다"
-            description="메일 계정을 연결하면 받은편지함을 여기서 볼 수 있어요."
+            description="메일 계정을 연결하면 받은편지함을 여기서 볼 수 있습니다."
             action={
               <Button asChild className="h-11 px-5" data-testid="mail-connect-account">
                 <Link to="/settings/mail">메일 계정 연결</Link>
@@ -2369,7 +2369,7 @@ function MailInbox() {
         icon={Mail}
         grouped
         title="연결된 메일 계정이 없습니다"
-        description="메일 계정을 연결하면 받은편지함을 여기서 볼 수 있어요."
+        description="메일 계정을 연결하면 받은편지함을 여기서 볼 수 있습니다."
         action={
           <Button asChild data-testid="mail-connect-account">
             <Link to="/settings/mail">메일 계정 연결</Link>
@@ -2539,8 +2539,8 @@ function MailInbox() {
                     className="gap-2 py-16"
                     icon={Check}
                     tone="positive"
-                    title="회신이 필요한 안 읽은 메일이 없어요 🎉"
-                    description="메일을 열면 회신필요에서 빠져요."
+                    title="회신이 필요한 안 읽은 메일이 없습니다 🎉"
+                    description="메일을 열면 회신필요에서 빠집니다."
                   />
                 ) : view.unreadOnly ? (
                   // WP-186: 안 읽은 메일만 보기 0건 — 보기별 문구.
@@ -2549,7 +2549,7 @@ function MailInbox() {
                     className="gap-2 py-16"
                     icon={Check}
                     tone="positive"
-                    title={view.kind === 'all' ? '안 읽은 메일이 없어요.' : `${view.title} 메일 중 안 읽은 메일이 없어요.`}
+                    title={view.kind === 'all' ? '안 읽은 메일이 없습니다.' : `${view.title} 메일 중 안 읽은 메일이 없습니다.`}
                     action={
                       <Button
                         variant="link"
@@ -2572,7 +2572,7 @@ function MailInbox() {
                     className="gap-2 py-16"
                     icon={Star}
                     title="별표한 메일 없음"
-                    description="메일 목록의 별을 누르면 여기에 모여요."
+                    description="메일 목록의 별을 누르면 여기에 모입니다."
                   />
                 ) : view.kind === 'category' ? (
                   // 분류 필터 적용 중 0건 — "받은 메일 없음" 과 구분되는 중립 문구.
@@ -2580,7 +2580,7 @@ function MailInbox() {
                     testId="mail-category-empty"
                     className="gap-2 py-16"
                     icon={Inbox}
-                    title="이 분류에 해당하는 메일이 없어요."
+                    title="이 분류에 해당하는 메일이 없습니다."
                   />
                 ) : (
                   <>

@@ -328,11 +328,11 @@ test('더 가져오기 중 필터를 지우면 현재 메일 목록 재조회가
     older.release()
     await waitFor(() => expect(list.calls.filter((call) => !call.url.searchParams.has('unread')).length).toBeGreaterThan(unfilteredCalls))
     expect(screen.getByTestId('mail-box-status-text')).toHaveTextContent('메일함을 가져오는 중…')
-    expect(screen.queryByText('이 메일함에 메일이 없어요')).not.toBeInTheDocument()
+    expect(screen.queryByText('이 메일함에 메일이 없습니다')).not.toBeInTheDocument()
 
     visibleRefresh.release()
     await waitFor(() => expect(screen.getByTestId('mail-box-status-text').textContent).toMatch(/^최근 90일 · .+에 가져옴$/))
-    expect(await screen.findByText('이 메일함에 메일이 없어요')).toBeInTheDocument()
+    expect(await screen.findByText('이 메일함에 메일이 없습니다')).toBeInTheDocument()
   } finally {
     older.release()
     visibleRefresh.release()
@@ -460,11 +460,11 @@ test('휴지통을 동기화하면 휴지통 수를 다시 받을 때까지 진�
   }
 })
 
-test('목록에 없는 메일함 id 는 「찾을 수 없어요」, 더 가져오기 비활성, 가져오기를 보내지 않는다', async () => {
+test('목록에 없는 메일함 id 는 「찾을 수 없습니다」, 더 가져오기 비활성, 가져오기를 보내지 않는다', async () => {
   const { handlers } = folderHandlers(() => folderList())
   const syncs = record('post', '/api/v1/mail/accounts/1/folders/:id/sync', () => HttpResponse.json(syncResult()))
   renderMail('/mail/1?box=404', { handlers: [syncs.handler, ...handlers] })
-  await waitFor(() => expect(screen.getByTestId('mail-box-status-text')).toHaveTextContent('메일함을 찾을 수 없어요'))
+  await waitFor(() => expect(screen.getByTestId('mail-box-status-text')).toHaveTextContent('메일함을 찾을 수 없습니다'))
   expect(screen.getByTestId('mail-box-older')).toBeDisabled()
   await act(() => new Promise((r) => setTimeout(r, 50)))
   expect(syncs.calls).toHaveLength(0)
@@ -505,7 +505,7 @@ test('메일함 안 읽은 수가 0 이면 모두 읽음이 꺼지고, 가져오
     ],
   })
   expect(await screen.findByText('메일 서버에 연결하지 못했습니다')).toBeInTheDocument()
-  await waitFor(() => expect(screen.getByTestId('mail-box-status-text')).toHaveTextContent('메일함을 가져오지 못했어요'))
+  await waitFor(() => expect(screen.getByTestId('mail-box-status-text')).toHaveTextContent('메일함을 가져오지 못했습니다'))
   expect(screen.getByTestId('mail-mark-all-read')).toBeDisabled()
 })
 
@@ -520,8 +520,8 @@ async function expectBoxState(statusText: string | RegExp, title: string) {
 }
 
 test.each([
-  { name: '조회 실패', response: () => new HttpResponse(null, { status: 500 }), text: '메일함 목록을 불러오지 못했어요' },
-  { name: '삭제된 주소', response: () => HttpResponse.json([]), text: '메일함을 찾을 수 없어요' },
+  { name: '조회 실패', response: () => new HttpResponse(null, { status: 500 }), text: '메일함 목록을 불러오지 못했습니다' },
+  { name: '삭제된 주소', response: () => HttpResponse.json([]), text: '메일함을 찾을 수 없습니다' },
 ])('폴더 조회가 대기하는 동안 0건을 확정하지 않고 $name 결과를 두 영역에 표시한다', async ({ response, text }) => {
   const folders = gate()
   const list = record('get', LIST, () => HttpResponse.json([]))
@@ -540,7 +540,7 @@ test.each([
       expect(queryClient.isFetching({ queryKey: ['mail-messages', 1] })).toBe(0)
     })
     const loading = await expectBoxState('메일함을 가져오는 중…', '메일함을 가져오는 중…')
-    expect(loading).not.toHaveTextContent('이 메일함에 메일이 없어요')
+    expect(loading).not.toHaveTextContent('이 메일함에 메일이 없습니다')
     expect(screen.getByTestId('mail-box-refresh')).toBeDisabled()
     folders.release()
     expect(await expectBoxState(text, text)).toBe(loading)
@@ -563,7 +563,7 @@ test.each(['메일함 목록', '메일 목록'])('빈 메일함의 %s 배경 재
   })
   const { queryClient } = renderMail('/mail/1?box=8', { handlers: [folders.handler, list.handler] })
   try {
-    const status = await expectBoxState(/^최근 90일 · .+에 가져옴$/, '이 메일함에 메일이 없어요')
+    const status = await expectBoxState(/^최근 90일 · .+에 가져옴$/, '이 메일함에 메일이 없습니다')
     const statusText = screen.getByTestId('mail-box-status-text')
     const previousText = statusText.textContent
     const previousLiveText = status.textContent
@@ -585,7 +585,7 @@ test.each(['메일함 목록', '메일 목록'])('빈 메일함의 %s 배경 재
 
     requery.release()
     await act(async () => refetch)
-    expect(await expectBoxState(/^최근 90일 · .+에 가져옴$/, '이 메일함에 메일이 없어요')).toBe(status)
+    expect(await expectBoxState(/^최근 90일 · .+에 가져옴$/, '이 메일함에 메일이 없습니다')).toBe(status)
   } finally {
     requery.release()
   }
@@ -603,7 +603,7 @@ test('메일함 목록의 배경 재조회 실패는 기존 메일함 빈 상태
   const list = record('get', LIST, () => HttpResponse.json([]))
   const { queryClient } = renderMail('/mail/1?box=8', { handlers: [folders.handler, list.handler] })
   try {
-    const status = await expectBoxState(/^최근 90일 · .+에 가져옴$/, '이 메일함에 메일이 없어요')
+    const status = await expectBoxState(/^최근 90일 · .+에 가져옴$/, '이 메일함에 메일이 없습니다')
     const statusText = screen.getByTestId('mail-box-status-text')
     let refetch!: Promise<void>
     await act(async () => {
@@ -614,7 +614,7 @@ test('메일함 목록의 배경 재조회 실패는 기존 메일함 빈 상태
     requery.release()
     await act(async () => refetch)
     expect(screen.getByTestId('mail-box-status-text')).toBe(statusText)
-    expect(await expectBoxState(/^최근 90일 · .+에 가져옴$/, '이 메일함에 메일이 없어요')).toBe(status)
+    expect(await expectBoxState(/^최근 90일 · .+에 가져옴$/, '이 메일함에 메일이 없습니다')).toBe(status)
     expect(screen.queryByTestId('mail-box-folders-error')).not.toBeInTheDocument()
   } finally {
     requery.release()
@@ -630,7 +630,7 @@ test('폴더와 메일 목록을 처음 받지 못해도 두 오류에 재시도
     : HttpResponse.json([]))
   const { user } = renderMail('/mail/1?box=5', { handlers: [folders.handler, list.handler] })
 
-  await expectBoxState('메일함 목록을 불러오지 못했어요', '메일함 목록을 불러오지 못했어요')
+  await expectBoxState('메일함 목록을 불러오지 못했습니다', '메일함 목록을 불러오지 못했습니다')
   expect(screen.getByTestId('mail-box-refresh')).toBeDisabled()
   const folderRetry = within(screen.getByTestId('mail-box-folders-error')).getByRole('button', { name: /다시 시도/ })
   expect(within(screen.getByTestId('mail-list-error')).getByRole('button', { name: /다시 시도/ })).toBeInTheDocument()
@@ -674,8 +674,8 @@ test.each(['syncing', 'sync-failed', 'missing'] as const)('%s 상태의 메일�
   const copy = state === 'syncing'
     ? '메일함을 가져오는 중…'
     : state === 'sync-failed'
-      ? '메일함을 가져오지 못했어요'
-      : '메일함을 찾을 수 없어요'
+      ? '메일함을 가져오지 못했습니다'
+      : '메일함을 찾을 수 없습니다'
 
   try {
     await expectBoxState(copy, copy)
@@ -735,11 +735,11 @@ test('동기화가 500으로 실패하면 빈 목록에서도 실패를 알리�
   try {
     const loading = await expectBoxState('메일함을 가져오는 중…', '메일함을 가져오는 중…')
     sync.release()
-    expect(await expectBoxState('메일함을 가져오지 못했어요', '메일함을 가져오지 못했어요')).toBe(loading)
+    expect(await expectBoxState('메일함을 가져오지 못했습니다', '메일함을 가져오지 못했습니다')).toBe(loading)
 
     retried = true
     await user.click(screen.getByTestId('mail-box-refresh'))
-    expect(await expectBoxState(/^최근 90일 · .+에 가져옴$/, '이 메일함에 메일이 없어요')).toBe(loading)
+    expect(await expectBoxState(/^최근 90일 · .+에 가져옴$/, '이 메일함에 메일이 없습니다')).toBe(loading)
   } finally {
     sync.release()
   }
@@ -750,7 +750,7 @@ test('동기화 성공이나 마지막 가져온 시각이 없으면 미동기�
   renderMail('/mail/1?box=8', {
     handlers: [http.get(FOLDERS, () => HttpResponse.json(folderList()))],
   })
-  await expectBoxState('아직 가져오지 않았어요', '아직 가져오지 않았어요')
+  await expectBoxState('아직 가져오지 않았습니다', '아직 가져오지 않았습니다')
 })
 
 test('빈 메일함의 동기화가 성공하면 시각이 없어도 확정된 0건을 알린다', async () => {
@@ -760,7 +760,7 @@ test('빈 메일함의 동기화가 성공하면 시각이 없어도 확정된 0
       http.post(BOX_SYNC, () => HttpResponse.json(syncResult({ fetched: 0, saved: 0, folderSyncedAt: null, syncedSince: null }))),
     ],
   })
-  await expectBoxState('메일함을 가져왔어요', '이 메일함에 메일이 없어요')
+  await expectBoxState('메일함을 가져왔습니다', '이 메일함에 메일이 없습니다')
 })
 
 /** 주소가 바뀐 첫 DOM을 읽는다. 레이아웃 이펙트는 자동 가져오기를 보내는 이펙트보다 먼저 실행된다. */
@@ -797,7 +797,7 @@ test('캐시에 0건인 메일함을 다시 열면 자동 동기화 요청 전 �
     ),
   })
   try {
-    await expectBoxState(/^최근 90일 · .+에 가져옴$/, '이 메일함에 메일이 없어요')
+    await expectBoxState(/^최근 90일 · .+에 가져옴$/, '이 메일함에 메일이 없습니다')
     await user.click(screen.getByTestId('mail-folder-inbox'))
     await waitFor(() => expect(location()).not.toContain('box=5'))
     captureReentry = true
@@ -808,7 +808,7 @@ test('캐시에 0건인 메일함을 다시 열면 자동 동기화 요청 전 �
     const loading = await expectBoxState('메일함을 가져오는 중…', '메일함을 가져오는 중…')
 
     reentrySync.release()
-    expect(await expectBoxState(/^최근 90일 · .+에 가져옴$/, '이 메일함에 메일이 없어요')).toBe(loading)
+    expect(await expectBoxState(/^최근 90일 · .+에 가져옴$/, '이 메일함에 메일이 없습니다')).toBe(loading)
   } finally {
     reentrySync.release()
   }
@@ -839,17 +839,17 @@ test.each([
     ],
   })
   try {
-    const ready = await expectBoxState(/^최근 90일 · .+에 가져옴$/, '이 메일함에 메일이 없어요')
+    const ready = await expectBoxState(/^최근 90일 · .+에 가져옴$/, '이 메일함에 메일이 없습니다')
     const previousListCalls = list.calls.length
     holdList = true
     await user.click(screen.getByTestId(button))
     await waitFor(() => expect(list.calls.length).toBeGreaterThan(previousListCalls))
     expect(await expectBoxState('메일함을 가져오는 중…', '메일함을 가져오는 중…')).toBe(ready)
     expect(within(ready).getByText('잠시만 기다려 주세요.', { exact: true })).toBeInTheDocument()
-    expect(ready).not.toHaveTextContent('이 메일함에 메일이 없어요')
+    expect(ready).not.toHaveTextContent('이 메일함에 메일이 없습니다')
     requery.release()
     if (result === 'failure') {
-      expect(await expectBoxState('메일 목록을 불러오지 못했어요', '메일 목록을 불러오지 못했어요')).toBe(ready)
+      expect(await expectBoxState('메일 목록을 불러오지 못했습니다', '메일 목록을 불러오지 못했습니다')).toBe(ready)
 
       retrying = true
       const retryButton = within(screen.getByTestId('mail-list-error')).getByRole('button', { name: /다시 시도/ })
@@ -860,7 +860,7 @@ test.each([
       })
       retry.release()
     }
-    expect(await expectBoxState(/^최근 90일 · .+에 가져옴$/, '이 메일함에 메일이 없어요')).toBe(ready)
+    expect(await expectBoxState(/^최근 90일 · .+에 가져옴$/, '이 메일함에 메일이 없습니다')).toBe(ready)
   } finally {
     requery.release()
     retry.release()
@@ -957,7 +957,7 @@ test('이전 메일이 아직 가져올 수 없음(running)이면 빈 목록에 
   // WP-1947: 규격 레이아웃(아이콘+제목+설명)으로 그려진다.
   const emptyBox = await screen.findByTestId('mail-list-empty')
   expect(emptyBox.querySelector('svg')).not.toBeNull()
-  expect(within(emptyBox).getByText('받은 메일이 없어요')).toBeInTheDocument()
+  expect(within(emptyBox).getByText('받은 메일이 없습니다')).toBeInTheDocument()
   expect(within(emptyBox).getByText('새로고침 단추를 눌러보세요.')).toBeInTheDocument()
   // 문구가 가리키는 단추가 실제로 그려진다 — 가리키는데 없던 것이 WP-1864 의 원래 실패 모드다.
   expect(screen.getByTestId('mail-sync')).toBeInTheDocument()
@@ -970,24 +970,24 @@ test('이전 메일이 아직 가져올 수 없음(running)이면 빈 목록에 
 
 // ── 빈 상태 문구 회귀 가드(WP-1864 리뷰) — 검색 0건·보낸편지함은 받은편지함 안내와 다른 문구를 쓴다 ─────
 
-test('검색 결과가 0건이면 「검색 결과가 없어요」와 「다른 검색어로 찾아보세요.」를 보인다 (WP-1864)', async () => {
+test('검색 결과가 0건이면 「검색 결과가 없습니다」와 「다른 검색어로 찾아보세요.」를 보인다 (WP-1864)', async () => {
   const list = record('get', LIST, () => HttpResponse.json([]))
   renderMail('/mail/1?q=없는검색어', { handlers: [list.handler] })
   const emptyBox = await screen.findByTestId('mail-list-empty')
   // 실제로 검색을 건 목록을 받아야 빈 상태다 — 받은편지함 기본 0건과 구분된다.
   expect(list.last().url.searchParams.get('query')).toBe('없는검색어')
-  expect(within(emptyBox).getByText('검색 결과가 없어요')).toBeInTheDocument()
+  expect(within(emptyBox).getByText('검색 결과가 없습니다')).toBeInTheDocument()
   expect(within(emptyBox).getByText('다른 검색어로 찾아보세요.')).toBeInTheDocument()
   expect(within(emptyBox).queryByText('새로고침 단추를 눌러보세요.')).not.toBeInTheDocument()
 })
 
-test('보낸편지함이 비어 있으면 「보낸 메일이 없어요」와 「메일을 보내면 여기에 모여요.」를 보인다 (WP-1864)', async () => {
+test('보낸편지함이 비어 있으면 「보낸 메일이 없습니다」와 「메일을 보내면 여기에 모입니다.」를 보인다 (WP-1864)', async () => {
   const list = record('get', LIST, () => HttpResponse.json([]))
   renderMail('/mail/1?folder=sent', { handlers: [list.handler] })
   const emptyBox = await screen.findByTestId('mail-list-empty')
   expect(list.last().url.searchParams.get('folder')).toBe('SENT')
-  expect(within(emptyBox).getByText('보낸 메일이 없어요')).toBeInTheDocument()
-  expect(within(emptyBox).getByText('메일을 보내면 여기에 모여요.')).toBeInTheDocument()
+  expect(within(emptyBox).getByText('보낸 메일이 없습니다')).toBeInTheDocument()
+  expect(within(emptyBox).getByText('메일을 보내면 여기에 모입니다.')).toBeInTheDocument()
   expect(within(emptyBox).queryByText('새로고침 단추를 눌러보세요.')).not.toBeInTheDocument()
   // 검색을 안 건 상태에서 mail-list-empty 를 그리고 동기화 단추(showSyncControls)가 없는 실제 보기는 보낸편지함뿐이다
   // (별표 모아 보기+검색도 이 빈 상태에 오지만 검색 문구로 간다 — 2026-11-23 실측). 단추가 없으니 단추 문구도 없다(WP-1864 리뷰 후속 ①).
@@ -1033,10 +1033,10 @@ test('running 으로 기다리던 중 목록이 다시 받아지면 이전 메�
   await waitFor(() => expect(olders.calls).toHaveLength(2))
 })
 
-test('메일이 있는 목록이 running 으로 기다리면 「이전 메일을 준비하는 중이에요」를 보이고, 빈 목록에는 두지 않는다 (WP-1878 리뷰 후속)', async () => {
+test('메일이 있는 목록이 running 으로 기다리면 「이전 메일을 준비하는 중입니다」를 보이고, 빈 목록에는 두지 않는다 (WP-1878 리뷰 후속)', async () => {
   const olders = record('post', OLDER, () => HttpResponse.json(olderResult({ running: true, hasMore: true })))
   renderMail('/mail/1', { messages: rows(1000, 999), handlers: [olders.handler] })
-  expect(await screen.findByTestId('mail-list-older-waiting')).toHaveTextContent('이전 메일을 준비하는 중이에요')
+  expect(await screen.findByTestId('mail-list-older-waiting')).toHaveTextContent('이전 메일을 준비하는 중입니다')
   // 기다림 안내는 「불러오는 중…」·「더 이전 메일 없음」과 함께 보이지 않는다.
   expect(screen.queryByText('불러오는 중…')).not.toBeInTheDocument()
   expect(screen.queryByTestId('mail-list-no-older')).not.toBeInTheDocument()

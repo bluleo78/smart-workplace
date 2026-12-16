@@ -63,7 +63,7 @@ async function openPanel(page: Page, instruction = INSTRUCTION) {
 
 test.describe('새 메일 AI 초안', () => {
 
-  test('AI 표식은 영역마다 한 번 — 패널이나 「AI 초안이에요」 줄이 있으면 툴바 「AI로 쓰기」엔 ✨ 가 없다', { tag: '@layout' }, async ({ authenticatedPage: page }) => {
+  test('AI 표식은 영역마다 한 번 — 패널이나 「AI 초안입니다」 줄이 있으면 툴바 「AI로 쓰기」엔 ✨ 가 없다', { tag: '@layout' }, async ({ authenticatedPage: page }) => {
     await mockMail(page)
     await mockDraft(page)
     await page.goto('/mail/1')
@@ -79,7 +79,7 @@ test.describe('새 메일 AI 초안', () => {
     await expect(sparkles).toHaveCount(0)
     await expect(toolbarButton).toHaveText('AI로 쓰기')
 
-    // 생성 뒤 「AI 초안이에요」 줄이 있는 동안도 버튼엔 표식이 없다.
+    // 생성 뒤 「AI 초안입니다」 줄이 있는 동안도 버튼엔 표식이 없다.
     await page.getByTestId('mail-ai-compose-instruction').fill(INSTRUCTION)
     await page.getByTestId('mail-ai-compose-generate').click()
     await expect(page.getByTestId('mail-ai-compose-bar')).toBeVisible()

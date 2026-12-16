@@ -295,7 +295,7 @@ describe('붙여넣은 서명 「원본 그대로」', () => {
     await screen.findByText(PREVIEW_LABEL)
     await user.click(screen.getByRole('button', { name: '편집기로 바꾸기' }))
     const dialog = await screen.findByRole('alertdialog')
-    expect(within(dialog).getByText('편집기로 바꾸면 일부 서식이 빠질 수 있어요')).toBeInTheDocument()
+    expect(within(dialog).getByText('편집기로 바꾸면 일부 서식이 빠질 수 있습니다')).toBeInTheDocument()
     // 취소하면 그대로다.
     await user.click(within(dialog).getByRole('button', { name: '취소' }))
     expect(screen.getByText(PREVIEW_LABEL)).toBeInTheDocument()

@@ -638,7 +638,7 @@ test('저장하지 않은 변경이 있는 동안만 새로고침·탭 닫기를
 // 빈 임시보관함 — 빈 상태 문구, 개수 없음, 메시지 검색 칸 없음.
 test('임시저장이 없으면 빈 상태를 보여 주고 사이드바 개수도 없다', async () => {
   renderDrafts(draftServer())
-  expect(await screen.findByTestId('mail-drafts-empty')).toHaveTextContent('임시저장한 메일이 없어요')
+  expect(await screen.findByTestId('mail-drafts-empty')).toHaveTextContent('임시저장한 메일이 없습니다')
   expect(screen.queryByTestId('mail-count-drafts')).not.toBeInTheDocument()
   expect(screen.queryByTestId('mail-search')).not.toBeInTheDocument()
 })

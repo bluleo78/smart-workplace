@@ -164,7 +164,7 @@ test('계정이 없으면 「계정 없음」 안내와 숨은 h1, 탭 제목은
   expect(screen.getByRole('heading', { level: 1, name: '메일' })).toBeInTheDocument()
   // WP-2461: 데스크톱도 §B 4요소 — 제목 + 버튼 스타일 CTA(모바일과 같은 문구·이동 대상). CTA 는 Button asChild + Link 이므로 역할은 link다.
   expect(screen.getByText('연결된 메일 계정이 없습니다')).toBeInTheDocument()
-  expect(screen.getByText('메일 계정을 연결하면 받은편지함을 여기서 볼 수 있어요.')).toBeInTheDocument()
+  expect(screen.getByText('메일 계정을 연결하면 받은편지함을 여기서 볼 수 있습니다.')).toBeInTheDocument()
   expect(screen.getByRole('link', { name: '메일 계정 연결' })).toHaveAttribute('href', '/settings/mail')
   // WP-2461 redo: 데스크톱 CTA 도 모바일과 같은 testid — 어떤 분기에서도 같은 식별자로 찾는다.
   expect(screen.getByTestId('mail-connect-account')).toBeInTheDocument()
@@ -529,14 +529,14 @@ test('헤더는 받은편지함 › 업무, 분류 전 배지는 분류 대기 �
   await waitFor(() => expect(list.last().url.searchParams.get('unread')).toBe('true'))
 })
 
-test('WP-1347: 분류 최종 실패 행의 「분류 전」 배지는 title 이 「분류하지 못했어요」, 실패 표시 없는 행은 title 이 없다', async () => {
+test('WP-1347: 분류 최종 실패 행의 「분류 전」 배지는 title 이 「분류하지 못했습니다」, 실패 표시 없는 행은 title 이 없다', async () => {
   renderMail('/mail/1', {
     handlers: [countsHandler],
     messages: [summary({ id: 10, categoryPending: true, categoryFailed: true }), summary({ id: 11, categoryPending: true })],
   })
   const failed = await screen.findByTestId('mail-badge-pending-10')
   expect(failed).toHaveTextContent('분류 전')
-  expect(failed).toHaveAttribute('title', '분류하지 못했어요')
+  expect(failed).toHaveAttribute('title', '분류하지 못했습니다')
   expect(screen.getByTestId('mail-badge-pending-11')).not.toHaveAttribute('title')
 })
 
@@ -639,7 +639,7 @@ test('보낸편지함은 안 읽은 메일만 토글·분류 전 배지가 없�
 test('보기별 빈 상태 문구 — 업무 + 안 읽은 메일만', async () => {
   renderMail('/mail/1?unread=true', { handlers: [countsHandler] })
   const empty = await screen.findByTestId('mail-view-empty')
-  expect(empty).toHaveTextContent('업무 메일 중 안 읽은 메일이 없어요.')
+  expect(empty).toHaveTextContent('업무 메일 중 안 읽은 메일이 없습니다.')
   // WP-1939: 안 읽은 메일 없음도 긍정 체크 — primary 색이고 muted 가 아니다.
   const icon = empty.querySelector('svg')!
   expect(icon).toHaveClass('text-primary')

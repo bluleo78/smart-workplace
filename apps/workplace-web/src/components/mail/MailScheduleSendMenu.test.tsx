@@ -143,7 +143,7 @@ test('날짜·시간 선택 — 열어 둔 사이 disabled 가 되면 확인해�
   rerender(<MailScheduleSendMenu disabled onSchedule={onSchedule} variant="dock" />)
   await user.click(screen.getByTestId('mail-schedule-confirm'))
   expect(onSchedule).not.toHaveBeenCalled()
-  expect(screen.getByTestId('mail-schedule-blocked')).toHaveTextContent('지금은 예약할 수 없어요')
+  expect(screen.getByTestId('mail-schedule-blocked')).toHaveTextContent('지금은 예약할 수 없습니다')
   expect(screen.getByTestId('mail-schedule-datetime')).toBeInTheDocument()
 
   // 잠금이 풀리면 같은 대화상자에서 예약된다.
