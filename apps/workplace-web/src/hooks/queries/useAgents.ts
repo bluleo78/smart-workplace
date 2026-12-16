@@ -1,6 +1,6 @@
 // AGENT 유저 목록 + 생성/삭제 mutation. queryKey 는 ['agents'] 단일.
 
-import { hashKey, keepPreviousData, type QueryClient, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { hashKey, keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 
 import {
@@ -14,13 +14,11 @@ import {
 } from "../../api/agents";
 import { extractApiErrorCode, handleApiError, isConflictError } from "../../lib/api-error";
 import type { AgentResponse, AgentRuntime } from "../../types/agent";
+import { agentGroupKeys, agentKeys } from "./agentKeys";
+import { isLastPendingMutation } from "./isLastPendingMutation";
 
-export const agentKeys = {
-  all: ["agents"] as const,
-  list: (includePersonal: boolean) => ["agents", { includePersonal }] as const,
-  // 상세도 agentKeys.all 아래 — 이름 변경·실행 방식 변경 등 에이전트 변경이 목록과 상세를 함께 다시 읽는다.
-  detail: (id: number) => ["agents", "detail", id] as const,
-};
+// 키 팩토리는 agentKeys.ts — 기존 import 가 그대로 되도록 다시 내보낸다.
+export { agentKeys };
 
 // includePersonal=true 면 개인 비서(자동 생성 AGENT)까지 포함해 조회한다.
 // options.enabled=false 면 조회하지 않는다(WP-2476 — 필요할 때만 부르는 보조 조회용). 기본 true.
@@ -120,9 +118,15 @@ export function useSetAgentRuntime() {
 /** 순서 저장 409(목록이 그 사이 바뀜) 서버 코드 — 서버 AgentOrderMismatchException.CODE. */
 const ORDER_MISMATCH_CODE = "AGENT_ORDER_MISMATCH";
 const ORDER_MISMATCH_MESSAGE = "에이전트 목록이 바뀌어 다시 불러왔어요 — 다시 순서를 정해 주세요";
+/** 순서 저장 404(그 사이 다른 관리자가 그룹을 지움) 서버 코드. */
+const GROUP_NOT_FOUND_CODE = "AGENT_GROUP_NOT_FOUND";
+const GROUP_CHANGED_MESSAGE = "그룹이 바뀌었어요. 목록을 새로 불러왔어요.";
 const REORDER_MUTATION_KEY = [...agentKeys.all, "reorder"] as const;
 /** 순서 저장 실패 토스트의 고정 id — 연달아 옮기다 대기 중인 저장이 줄줄이 실패해도 토스트가 한 장만 남게(같은 id 는 새 문구로 바뀐다). */
 export const REORDER_ERROR_TOAST_ID = "agent-reorder-error";
+
+/** 순서 저장 입력 — groupIds 는 agentIds 와 같은 길이의 새 소속(null=그룹 없음), 빼면 소속 유지(WP-2916). */
+export type ReorderAgentsInput = { agentIds: number[]; groupIds?: (number | null)[] };
 
 /**
  * 에이전트 순서 바꾸기(WP-2915) — 낙관적 갱신. 보낸 id(개인 비서 제외)가 캐시의 비개인 줄과 정확히 같을 때만
@@ -138,8 +142,8 @@ export function useReorderAgents() {
   return useMutation({
     mutationKey: REORDER_MUTATION_KEY,
     scope: { id: "agent-order" },
-    mutationFn: (agentIds: number[]) => reorderAgents(agentIds),
-    onMutate: async (agentIds) => {
+    mutationFn: ({ agentIds, groupIds }: ReorderAgentsInput) => reorderAgents(agentIds, groupIds),
+    onMutate: async ({ agentIds, groupIds }) => {
       // 진행 중인 조회(30초 다시 받기 등)가 낙관적 값을 덮어쓰지 않게 먼저 멈춘다.
       await Promise.all([
         qc.cancelQueries({ queryKey: agentKeys.list(false) }),
@@ -156,27 +160,32 @@ export function useReorderAgents() {
         const ordered = agentIds.map((id) => byId.get(id)).filter((a): a is AgentResponse => !!a);
         // 중복 id 가 있으면 길이만 맞아도 한 에이전트가 두 번 나오고, 모르는 id 는 ordered 에서 빠져 길이가 어긋난다 — 둘 다 낙관적으로 쓰지 않는다.
         if (ordered.length !== regular.length || new Set(agentIds).size !== regular.length) continue;
-        qc.setQueryData<AgentResponse[]>(key, [...ordered, ...prev.filter((a) => a.type === "PERSONAL")]);
+        // groupIds 가 agentIds 와 같은 길이로 왔으면 각 줄의 groupId 도 함께 새 소속으로 바꾼다(WP-2916).
+        const regrouped =
+          groupIds && groupIds.length === agentIds.length
+            ? ordered.map((a, i) => ({ ...a, groupId: groupIds[i] }))
+            : ordered;
+        qc.setQueryData<AgentResponse[]>(key, [...regrouped, ...prev.filter((a) => a.type === "PERSONAL")]);
       }
       return { previous };
     },
     onError: (e, _ids, ctx) => {
       // 뒤에 대기 중인 저장이 있으면 되돌리지 않는다 — 뒤 이동의 낙관적 순서를 덮고, 마지막 저장의 다시 받기가 맞춘다.
-      if (isLastReorder(qc)) ctx?.previous.forEach(([key, data]) => qc.setQueryData(key, data));
+      if (isLastPendingMutation(qc, REORDER_MUTATION_KEY)) ctx?.previous.forEach(([key, data]) => qc.setQueryData(key, data));
+      const groupGone = extractApiErrorCode(e) === GROUP_NOT_FOUND_CODE;
+      // 지워진 그룹 때문에 실패하면 그룹 목록도 다시 읽는다 — 에이전트 목록은 마지막 저장의 onSettled 가 다시 읽는다.
+      if (groupGone) qc.invalidateQueries({ queryKey: agentGroupKeys.all });
       toast.error(
-        isConflictError(e) && extractApiErrorCode(e) === ORDER_MISMATCH_CODE
-          ? ORDER_MISMATCH_MESSAGE
-          : "순서를 저장하지 못했습니다",
+        groupGone
+          ? GROUP_CHANGED_MESSAGE
+          : isConflictError(e) && extractApiErrorCode(e) === ORDER_MISMATCH_CODE
+            ? ORDER_MISMATCH_MESSAGE
+            : "순서를 저장하지 못했습니다",
         { id: REORDER_ERROR_TOAST_ID },
       );
     },
     onSettled: () => {
-      if (isLastReorder(qc)) return qc.invalidateQueries({ queryKey: agentKeys.all });
+      if (isLastPendingMutation(qc, REORDER_MUTATION_KEY)) return qc.invalidateQueries({ queryKey: agentKeys.all });
     },
   });
-}
-
-/** 지금 끝나는 순서 저장이 대기 중인 마지막 건인가 — 끝나는 중인 자신도 아직 pending 으로 세어진다. */
-function isLastReorder(qc: QueryClient) {
-  return qc.isMutating({ mutationKey: REORDER_MUTATION_KEY }) === 1;
 }

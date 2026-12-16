@@ -20,9 +20,11 @@ import com.workplace.user.dto.UserResponse;
 import java.time.LocalDateTime;
 import java.time.OffsetDateTime;
 import java.util.Collection;
+import java.util.HashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Optional;
 import lombok.RequiredArgsConstructor;
 import org.jooq.Condition;
@@ -300,7 +302,16 @@ public class UserRepository {
    * 이 테넌트의 에이전트 순서를 통째로 바꾼다(WP-2915) — 옛 위치 행을 지우고 요청 순서(0 부터)로 한 문장에 다시 넣는다. 부분 갱신보다 단순하고, 지워진
    * 에이전트가 남긴 행도 함께 정리된다. 다른 워크스페이스의 행은 tenant_id 조건으로 건드리지 않는다.
    */
-  public void replaceAgentOrder(long tenantId, List<Long> orderedIds) {
+  public void replaceAgentOrder(long tenantId, List<Long> orderedIds, List<Long> groupIds) {
+    // WP-2916: 소속은 지우기 전에 읽어 둔다 — groupIds 가 없으면(옛 웹) 기존 소속을 그대로 보존한다.
+    Map<Long, Long> keptGroups = new HashMap<>();
+    if (groupIds == null) {
+      dsl.select(AGENT_LIST_POSITION.AGENT_USER_ID, AGENT_LIST_POSITION.GROUP_ID)
+          .from(AGENT_LIST_POSITION)
+          .where(AGENT_LIST_POSITION.TENANT_ID.eq(tenantId))
+          .and(AGENT_LIST_POSITION.GROUP_ID.isNotNull())
+          .forEach(r -> keptGroups.put(r.value1(), r.value2()));
+    }
     dsl.deleteFrom(AGENT_LIST_POSITION).where(AGENT_LIST_POSITION.TENANT_ID.eq(tenantId)).execute();
     if (orderedIds.isEmpty()) return;
     var insert =
@@ -308,11 +319,82 @@ public class UserRepository {
             AGENT_LIST_POSITION,
             AGENT_LIST_POSITION.TENANT_ID,
             AGENT_LIST_POSITION.AGENT_USER_ID,
-            AGENT_LIST_POSITION.SORT_ORDER);
+            AGENT_LIST_POSITION.SORT_ORDER,
+            AGENT_LIST_POSITION.GROUP_ID);
     for (int i = 0; i < orderedIds.size(); i++) {
-      insert = insert.values(tenantId, orderedIds.get(i), (long) i);
+      Long agentId = orderedIds.get(i);
+      Long groupId = groupIds != null ? groupIds.get(i) : keptGroups.get(agentId);
+      insert = insert.values(tenantId, agentId, (long) i, groupId);
     }
     insert.execute();
+  }
+
+  /** 에이전트의 지금 소속 그룹 id(위치 행이 없거나 그룹 없음이면 null) — 소속 변경 감사의 「바꾸기 전」 값(WP-2916). */
+  public Long groupIdOf(long tenantId, long agentId) {
+    return dsl.select(AGENT_LIST_POSITION.GROUP_ID)
+        .from(AGENT_LIST_POSITION)
+        .where(
+            AGENT_LIST_POSITION
+                .TENANT_ID
+                .eq(tenantId)
+                .and(AGENT_LIST_POSITION.AGENT_USER_ID.eq(agentId)))
+        .fetchOne(AGENT_LIST_POSITION.GROUP_ID);
+  }
+
+  /**
+   * 에이전트를 그룹(null = 그룹 없음)으로 옮기고 전역 순서의 맨 끝(최댓값 + 1)에 둔다(WP-2916). 화면이 그룹별로 나누므로 그룹 안에서 맨 끝이 된다. 위치
+   * 행이 없으면(새 에이전트) 만든다. 호출자가 순서 잠금(lockOrderableAgentIds)을 잡은 상태여야 최댓값 계산이 동시 저장과 어긋나지 않는다.
+   */
+  public void moveAgentToEnd(long tenantId, long agentId, Long groupId) {
+    // 위치 행이 없는 에이전트가 옮긴 에이전트보다 뒤로 정렬되지 않도록 먼저 현재 표시 순서대로 행을 만들어 둔다
+    materializeMissingPositions(tenantId);
+    long next =
+        dsl.select(DSL.coalesce(DSL.max(AGENT_LIST_POSITION.SORT_ORDER), -1L))
+                .from(AGENT_LIST_POSITION)
+                .where(AGENT_LIST_POSITION.TENANT_ID.eq(tenantId))
+                .fetchOne(0, Long.class)
+            + 1;
+    dsl.insertInto(AGENT_LIST_POSITION)
+        .set(AGENT_LIST_POSITION.TENANT_ID, tenantId)
+        .set(AGENT_LIST_POSITION.AGENT_USER_ID, agentId)
+        .set(AGENT_LIST_POSITION.SORT_ORDER, next)
+        .set(AGENT_LIST_POSITION.GROUP_ID, groupId)
+        .onConflict(AGENT_LIST_POSITION.TENANT_ID, AGENT_LIST_POSITION.AGENT_USER_ID)
+        .doUpdate()
+        .set(AGENT_LIST_POSITION.SORT_ORDER, next)
+        .set(AGENT_LIST_POSITION.GROUP_ID, groupId)
+        .execute();
+  }
+
+  /**
+   * 위치 행이 없는 순서 대상 에이전트에게 현재 표시 순서(id 순, 목록에서 맨 끝에 놓이는 순서)대로 위치 행을 만든다(WP-2916). 목록은 sort_order 를
+   * nullsLast 로 정렬하므로, 일부에게만 맨 끝 값을 주면 행 없는 에이전트가 그 뒤로 밀려 순서가 뒤집힌다. 기존 행의 최댓값 + 1 부터 이어 붙이며, 그룹은
+   * 없음이다. 호출자가 순서 잠금(lockOrderableAgentIds)을 잡은 상태여야 한다.
+   */
+  public void materializeMissingPositions(long tenantId) {
+    // 한 문장: 위치 행 없는 순서 대상을 id 순으로 현재 최댓값 뒤에 이어 붙인다(orderableAgentIdsQuery 와 같은 대상·순서).
+    Field<Long> base =
+        DSL.field(
+            dsl.select(DSL.coalesce(DSL.max(AGENT_LIST_POSITION.SORT_ORDER), -1L).plus(1L))
+                .from(AGENT_LIST_POSITION)
+                .where(AGENT_LIST_POSITION.TENANT_ID.eq(tenantId)));
+    Field<Long> rowIndex = DSL.rowNumber().over(DSL.orderBy(USER.ID)).minus(1).cast(Long.class);
+    dsl.insertInto(
+            AGENT_LIST_POSITION,
+            AGENT_LIST_POSITION.TENANT_ID,
+            AGENT_LIST_POSITION.AGENT_USER_ID,
+            AGENT_LIST_POSITION.SORT_ORDER,
+            AGENT_LIST_POSITION.GROUP_ID)
+        .select(
+            dsl.select(DSL.inline(tenantId), USER.ID, base.plus(rowIndex), DSL.inline((Long) null))
+                .from(USER)
+                .join(MEMBERSHIP)
+                .on(USER.ID.eq(MEMBERSHIP.USER_ID))
+                .where(workspaceAgents(tenantId, false))
+                .andNotExists(
+                    dsl.selectOne().from(AGENT_LIST_POSITION).where(positionOf(tenantId))))
+        .onConflictDoNothing()
+        .execute();
   }
 
   /** 이 테넌트의 순서 행을 에이전트(USER)에 잇는 조건 — 목록 조회와 「바꾸기 전」 순서 조회가 같은 조건을 쓴다(WP-2915). */
@@ -378,7 +460,9 @@ public class UserRepository {
             pluginVersionAt,
             owner.NAME,
             WORKSPACE_ASSISTANT.AGENT_USER_ID,
-            AGENT_RUNTIME_SETTING.AGENT_USER_ID)
+            AGENT_RUNTIME_SETTING.AGENT_USER_ID,
+            // WP-2916: 소속 그룹(위치 행이 없거나 그룹 없음이면 NULL)
+            AGENT_LIST_POSITION.GROUP_ID)
         .from(USER)
         .join(MEMBERSHIP)
         .on(USER.ID.eq(MEMBERSHIP.USER_ID))
@@ -445,7 +529,8 @@ public class UserRepository {
                   AgentDifficulty.parse(r.get(USER.AGENT_MAX_DIFFICULTY)).orElse(null),
                   null,
                   null,
-                  null);
+                  null,
+                  r.get(AGENT_LIST_POSITION.GROUP_ID));
             });
   }
 

@@ -1,0 +1,179 @@
+// 그룹 머리줄이 낀 정렬 목록 계산(WP-2916) — 에이전트 목록·계정 탭이 함께 쓰는 순수 함수.
+// 화면 줄(머리줄·빈 그룹 자리·항목)을 만들고, 끌어 놓기·⋯ 메뉴 이동 결과를 서버에 보낼 {순서, 소속} 으로 바꾼다.
+// 소속은 따로 저장하지 않는다 — 항목이 「위쪽 가장 가까운 머리줄」의 그룹에 속한다는 화면 규칙으로 계산한다.
+
+import { arrayMove } from '@dnd-kit/sortable';
+
+import { moveBy } from './order';
+
+/** 그룹 없는 구역·개인 비서 구역의 머리줄 이름 — fixed 머리줄(⋯ 없음). */
+export const UNGROUPED_NAME = '그룹 없음';
+export const PERSONAL_NAME = '개인 비서';
+
+/**
+ * 표의 한 줄. item=항목, header=그룹 머리줄(그룹 없음·개인 비서는 fixed), empty=비어 있는 그룹에 놓을 자리.
+ * keepGroupId 는 캐시에 없는 그룹(다른 관리자가 만든 것)의 id 를 가진 항목이 「그룹 없음」 구역에 놓였을 때의 저장된 소속 — 저장 때 지우지 않고 그대로 보낸다.
+ * header id 는 group:<id>·group:none·group:personal, empty id 는 empty:<id>(그룹 없음은 empty:none), item id 는 String(itemId).
+ */
+export type GroupRow =
+  | { kind: 'item'; id: string; itemId: number; groupId: number | null; keepGroupId?: number }
+  | { kind: 'header'; id: string; groupId: number | null; name: string; count: number; fixed: boolean }
+  | { kind: 'empty'; id: string; groupId: number | null };
+
+/** 저장에 보낼 결과 — groupIds[i] 는 agentIds[i] 의 새 소속(null=그룹 없음). */
+export interface GroupedOrder {
+  agentIds: number[];
+  groupIds: (number | null)[];
+}
+
+const PERSONAL_HEADER_ID = 'group:personal';
+
+/**
+ * 화면 줄을 만든다. 그룹이 없으면 항목만 평평하게(개인 비서도 머리줄 없이 뒤에).
+ * 그룹이 있으면 그룹마다 머리줄+항목(비면 빈 자리), 그다음 「그룹 없음」(항목이 있거나 끄는 중일 때만 — 끌어 옮길 목적지가 되도록),
+ * 마지막에 개인 비서 구역.
+ */
+export function buildGroupedRows(
+  items: { id: number; groupId: number | null }[],
+  groups: { id: number; name: string }[],
+  opts: { dragging: boolean; personal?: { id: number }[] },
+): GroupRow[] {
+  const personal = opts.personal ?? [];
+  const personalRows: GroupRow[] = personal.map((p) => ({ kind: 'item', id: String(p.id), itemId: p.id, groupId: null }));
+  if (groups.length === 0) {
+    return [...items.map<GroupRow>((i) => ({ kind: 'item', id: String(i.id), itemId: i.id, groupId: null })), ...personalRows];
+  }
+  const known = new Set(groups.map((g) => g.id));
+  const rows: GroupRow[] = [];
+  for (const g of groups) {
+    const members = items.filter((i) => i.groupId === g.id);
+    rows.push({ kind: 'header', id: `group:${g.id}`, groupId: g.id, name: g.name, count: members.length, fixed: false });
+    if (members.length === 0) rows.push({ kind: 'empty', id: `empty:${g.id}`, groupId: g.id });
+    for (const m of members) rows.push({ kind: 'item', id: String(m.id), itemId: m.id, groupId: g.id });
+  }
+  // 모르는 그룹 id 를 가진 항목은 그룹 없음으로 본다.
+  const ungrouped = items.filter((i) => i.groupId == null || !known.has(i.groupId));
+  if (ungrouped.length > 0 || opts.dragging) {
+    rows.push({ kind: 'header', id: 'group:none', groupId: null, name: UNGROUPED_NAME, count: ungrouped.length, fixed: true });
+    if (ungrouped.length === 0) rows.push({ kind: 'empty', id: 'empty:none', groupId: null });
+    for (const u of ungrouped) {
+      rows.push({ kind: 'item', id: String(u.id), itemId: u.id, groupId: null, ...(u.groupId != null ? { keepGroupId: u.groupId } : {}) });
+    }
+  }
+  if (personal.length > 0) {
+    rows.push({ kind: 'header', id: PERSONAL_HEADER_ID, groupId: null, name: PERSONAL_NAME, count: personal.length, fixed: true });
+    rows.push(...personalRows);
+  }
+  return rows;
+}
+
+/** 개인 비서 구역(머리줄부터 끝까지)을 뺀 줄 — 순서 저장 대상이 아니다. */
+function withoutPersonal(rows: GroupRow[]): GroupRow[] {
+  const at = rows.findIndex((r) => r.kind === 'header' && r.id === PERSONAL_HEADER_ID);
+  return at < 0 ? rows : rows.slice(0, at);
+}
+
+/** 줄 순서를 저장 형태로 — 각 항목의 그룹은 위쪽 가장 가까운 머리줄의 것(머리줄이 없으면 그룹 없음). */
+function toOrder(rows: GroupRow[]): GroupedOrder {
+  const agentIds: number[] = [];
+  const groupIds: (number | null)[] = [];
+  const firstHeader = rows.find((r) => r.kind === 'header');
+  let current: number | null = firstHeader && firstHeader.kind === 'header' ? firstHeader.groupId : null;
+  for (const r of rows) {
+    if (r.kind === 'header') current = r.groupId;
+    else if (r.kind === 'item') {
+      agentIds.push(r.itemId);
+      // 모르는 그룹 소속 항목이 그룹 없음 구역에 그대로 있으면 저장된 소속을 유지한다(다른 관리자가 만든 소속을 지우지 않게).
+      groupIds.push(current == null && r.keepGroupId != null ? r.keepGroupId : current);
+    }
+  }
+  return { agentIds, groupIds };
+}
+
+/**
+ * 끌어 놓기 — activeId 줄을 overId 줄 자리로 옮긴 뒤의 {순서, 소속}. 개인 비서 구역은 대상이 아니라
+ * active/over 가 그 안이면 null, 같은 줄이거나 active 가 항목이 아니어도 null.
+ */
+export function moveInGroupedRows(rows: GroupRow[], activeId: string, overId: string): GroupedOrder | null {
+  const base = withoutPersonal(rows);
+  const from = base.findIndex((r) => r.id === activeId);
+  const to = base.findIndex((r) => r.id === overId);
+  if (from < 0 || to < 0 || from === to) return null;
+  if (base[from].kind !== 'item') return null;
+  // 머리줄·빈 자리 위로 놓으면 방향과 상관없이 그 그룹의 맨 앞 항목이 된다(위로 끌 때 arrayMove 는 머리줄 앞, 곧 앞 그룹 끝에 넣는다).
+  if (base[to].kind !== 'item') {
+    const moved = base[from];
+    const rest = base.filter((_, i) => i !== from);
+    const overAt = rest.findIndex((r) => r.id === overId);
+    return toOrder([...rest.slice(0, overAt + 1), moved, ...rest.slice(overAt + 1)]);
+  }
+  return toOrder(arrayMove(base, from, to));
+}
+
+/** 구역(머리줄 하나와 그 아래 항목 id 들) — 한 칸 이동 계산용. */
+interface Segment {
+  groupId: number | null;
+  ids: number[];
+}
+
+function segmentsOf(rows: GroupRow[]): Segment[] {
+  const segs: Segment[] = [];
+  for (const r of withoutPersonal(rows)) {
+    if (r.kind === 'header') segs.push({ groupId: r.groupId, ids: [] });
+    else if (r.kind === 'item') {
+      if (segs.length === 0) segs.push({ groupId: null, ids: [] });
+      segs[segs.length - 1].ids.push(r.itemId);
+    }
+  }
+  return segs;
+}
+
+/**
+ * ⋯ 메뉴의 위로·아래로 — 화면 순서로 한 칸. 같은 구역 안이면 이웃과 자리를 바꾸고, 구역 끝이면 이웃 구역(빈 구역 포함)의
+ * 맨 끝(위로)·맨 앞(아래로)으로 들어간다. 첫 줄 위·마지막 줄 아래거나 항목이 없으면 null.
+ */
+export function moveByInGroups(rows: GroupRow[], itemId: number, delta: -1 | 1): GroupedOrder | null {
+  const segs = segmentsOf(rows);
+  // 모르는 그룹 소속 항목의 저장된 소속 — 그룹 없음 구역에 남아 있으면 그대로 보낸다.
+  const keep = new Map<number, number>();
+  for (const r of rows) if (r.kind === 'item' && r.keepGroupId != null) keep.set(r.itemId, r.keepGroupId);
+  const s = segs.findIndex((g) => g.ids.includes(itemId));
+  if (s < 0) return null;
+  const swapped = moveBy(segs[s].ids, itemId, delta);
+  if (swapped) {
+    // 같은 구역 안 — 이웃과 자리를 바꾼다
+    segs[s].ids = swapped;
+  } else {
+    const target = s + delta;
+    if (target < 0 || target >= segs.length) return null;
+    segs[s].ids.splice(segs[s].ids.indexOf(itemId), 1);
+    if (delta < 0) segs[target].ids.push(itemId);
+    else segs[target].ids.unshift(itemId);
+  }
+  const agentIds: number[] = [];
+  const groupIds: (number | null)[] = [];
+  for (const g of segs) {
+    for (const id of g.ids) {
+      agentIds.push(id);
+      groupIds.push(g.groupId == null && keep.has(id) ? keep.get(id)! : g.groupId);
+    }
+  }
+  return { agentIds, groupIds };
+}
+
+/**
+ * 스크린리더용 자리 안내 — 「개발 그룹 2번째 자리」·「그룹 없음 1번째 자리」·그룹이 없으면 「3번째 자리」.
+ * 항목 줄이 아니면 빈 문자열.
+ */
+export function groupPositionText(rows: GroupRow[], id: string): string {
+  const at = rows.findIndex((r) => r.id === id);
+  if (at < 0 || rows[at].kind !== 'item') return '';
+  const headerAt = rows.slice(0, at).map((r) => r.kind).lastIndexOf('header');
+  // 머리줄(없으면 처음)부터 이 줄까지 항목 수 = 구역 안 순번
+  const n = rows.slice(headerAt + 1, at + 1).filter((r) => r.kind === 'item').length;
+  if (headerAt < 0) return `${n}번째 자리`;
+  const header = rows[headerAt];
+  const name = header.kind === 'header' ? header.name : '';
+  const label = header.kind === 'header' && header.fixed ? name : `${name} 그룹`;
+  return `${label} ${n}번째 자리`;
+}

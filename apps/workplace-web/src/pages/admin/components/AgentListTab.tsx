@@ -3,8 +3,9 @@
 // 화면에는 목록과 지금 해야 할 일(공통 비서 지정 배너 — 0건 추가 안내는 표 빈 행, WP-2476)만 두고, 왜·주의는 매뉴얼 15장 도움말 절(agents.list 층, WP-1507)로 옮겼다.
 
 import { CSS } from '@dnd-kit/utilities';
+import { useQueryClient } from '@tanstack/react-query';
 import { ArrowDown, ArrowUp, GripVertical, MoreHorizontal } from 'lucide-react';
-import { type ReactNode, useCallback, useMemo, useState } from 'react';
+import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 
 import {
@@ -13,7 +14,7 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from '@/components/overlay/dropdown-menu';
-import { moveBy, moveTo } from '@/components/sortable/order';
+import { buildGroupedRows, groupPositionText, moveByInGroups, moveInGroupedRows } from '@/components/sortable/groupedRows';
 import { SortableTable } from '@/components/sortable/SortableTable';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -29,12 +30,23 @@ import { cn } from '@/lib/utils';
 
 import { AvatarPicture } from '../../../components/users/AvatarPicture';
 import { useAgentAccounts } from '../../../hooks/queries/useAgentAccounts';
+import {
+  agentGroupKeys,
+  useAgentGroups,
+  useCreateAgentGroup,
+  useDeleteAgentGroup,
+  useRenameAgentGroup,
+  useReorderAgentGroups,
+  useSetAgentGroup,
+} from '../../../hooks/queries/useAgentGroups';
 import { useAgentRuntimeSummaries } from '../../../hooks/queries/useAgentRuntime';
 import { useAgents, useReorderAgents } from '../../../hooks/queries/useAgents';
 import { useWorkspaceAssistant } from '../../../hooks/queries/useAssistant';
 import { type AssistantDesignationBanner, assistantDesignationBanner } from '../../../lib/agentAssistantBanner';
-import type { AgentResponse } from '../../../types/agent';
+import type { AgentGroup, AgentResponse } from '../../../types/agent';
 import type { AgentAccountResponse } from '../../../types/agentAccount';
+import { AgentGroupEmptyRow, AgentGroupHeaderRow, GroupNameInput } from './agent-list/AgentGroupHeaderRow';
+import { AgentGroupMenu } from './agent-list/AgentGroupMenu';
 import { AgentAccountCell, AgentMobileRuntime, AgentRunLocationCell, AgentRunModeCell, AgentRunStateCell, AgentTypeBadge } from './AgentRuntimeCell';
 import { NewAgentDialog } from './NewAgentDialog';
 
@@ -50,6 +62,8 @@ const DESIGNATION_BANNER_TEXT: Record<AssistantDesignationBanner, string> = {
   enableFirst: '공통 비서 미지정 — 사용으로 켜거나, 외부 실행이면 내부로 바꿔야 지정할 수 있음',
 };
 
+const NO_GROUPS: AgentGroup[] = [];
+
 /** 표 열 수(손잡이·에이전트·실행 방식·계정·상태·실행 환경·생성일·⋯ 메뉴) — 로딩·오류·빈 행의 colSpan. 폭에 따라 숨는 열이 있어도 가장 넓을 때 기준. */
 const COLUMN_COUNT = 8;
 
@@ -57,6 +71,9 @@ const COLUMN_COUNT = 8;
 function agentContact(a: AgentResponse): string {
   return a.email && a.email !== a.username ? `${a.username} · ${a.email}` : a.username;
 }
+
+// 키보드가 멈추지 않을 자리 — 그룹 머리줄(group:<id>·group:none). 비어 있음 줄(empty:*)은 키보드 정지 지점으로 남는다.
+const isGroupHeaderId = (id: string) => id.startsWith('group:');
 
 export function AgentListTab({ createOpen, onCreateOpenChange }: Props) {
   const navigate = useNavigate();
@@ -78,36 +95,100 @@ export function AgentListTab({ createOpen, onCreateOpenChange }: Props) {
     for (const account of accounts.data ?? []) for (const bound of account.agents) map.set(bound.userId, account);
     return map;
   }, [accounts.data]);
-  // 순서(WP-2915) — 개인 비서를 뺀 에이전트만 순서 대상이다. 구성이 같으면 같은 배열을 유지해 줄이 불필요하게 다시 그려지지 않게 한다.
+  // 순서·그룹(WP-2915·2916) — 개인 비서는 순서·그룹 대상이 아니다(항상 맨 아래 이름순, 손잡이·⋯ 없음).
   const saveOrder = useReorderAgents().mutate;
-  const regularKey = (agents.data ?? []).filter((a) => a.type !== 'PERSONAL').map((x) => x.id).join(',');
-  // 표 틀이 문자열 id 를 쓰므로 문자열 배열 하나만 둔다 — 숫자는 쓰는 자리에서 바꾼다.
-  const rowIds = useMemo(() => (regularKey ? regularKey.split(',') : []), [regularKey]);
-  // ⋯ 메뉴 위로(-1)/아래로(+1) 이동 — 맨 위·맨 아래 밖이면 moveBy 가 null 이라 보내지 않는다.
-  const onMoveBy = useCallback(
+  const groupsData = useAgentGroups().data;
+  // 그룹을 아직 못 받았을 때도 같은 빈 배열을 써서 아래 메모가 매 렌더 다시 계산되지 않게 한다.
+  const groups = groupsData ?? NO_GROUPS;
+  const createGroup = useCreateAgentGroup();
+  const renameGroup = useRenameAgentGroup();
+  const reorderGroups = useReorderAgentGroups().mutate;
+  const deleteGroup = useDeleteAgentGroup();
+  const setGroup = useSetAgentGroup();
+  // 끄는 동안만 「그룹 없음」 놓을 자리를 보인다 — 비었어도 끌어 넣을 곳이 있게.
+  const [dragging, setDragging] = useState(false);
+  // 「+ 그룹」·「+ 새 그룹…」 이름 입력 — agentId 가 있으면 만든 그룹에 그 에이전트를 넣는다.
+  const [newGroup, setNewGroup] = useState<{ agentId?: number } | null>(null);
+  const agentById = useMemo(() => new Map((agents.data ?? []).map((x) => [x.id, x])), [agents.data]);
+  const regularAgents = useMemo(() => (agents.data ?? []).filter((a) => a.type !== 'PERSONAL'), [agents.data]);
+  // 목록의 에이전트가 캐시에 없는 그룹(다른 관리자가 만든 것)을 가리키면 그룹 목록을 다시 받는다 — 같은 id 묶음은 한 번만(받아도 없으면 반복하지 않게).
+  const qc = useQueryClient();
+  const staleGroupKey = useRef('');
+  useEffect(() => {
+    if (!groupsData) return;
+    const known = new Set(groupsData.map((g) => g.id));
+    const missing = [...new Set(regularAgents.map((a) => a.groupId).filter((id): id is number => id != null && !known.has(id)))].sort();
+    const key = missing.join(',');
+    if (key === staleGroupKey.current) return;
+    staleGroupKey.current = key;
+    if (missing.length > 0) void qc.invalidateQueries({ queryKey: agentGroupKeys.all });
+  }, [groupsData, regularAgents, qc]);
+  const personalAgents = useMemo(
+    () => (agents.data ?? []).filter((a) => a.type === 'PERSONAL').sort((x, y) => x.name.localeCompare(y.name, 'ko')),
+    [agents.data],
+  );
+  // 화면 줄 — 그룹이 없으면 평평한 목록, 있으면 머리줄이 낀 목록(개인 비서는 따로 아래).
+  const rows = useMemo(
+    () =>
+      buildGroupedRows(
+        regularAgents.map((a) => ({ id: a.id, groupId: a.groupId ?? null })),
+        groups,
+        { dragging, personal: personalAgents },
+      ),
+    [regularAgents, groups, dragging, personalAgents],
+  );
+  // 개인 비서 구역을 뺀 줄 — 끌기·이동 계산과 놓을 자리(SortableContext)의 대상이다.
+  const sortableRows = useMemo(() => {
+    const at = rows.findIndex((r) => r.id === 'group:personal');
+    if (at >= 0) return rows.slice(0, at);
+    // 개인 비서 머리줄이 없는(그룹 없는) 평평한 목록에서는 개인 비서 줄만 걸러 낸다.
+    const personalIds = new Set(personalAgents.map((a) => a.id));
+    return rows.filter((r) => !(r.kind === 'item' && personalIds.has(r.itemId)));
+  }, [rows, personalAgents]);
+  const rowIds = useMemo(() => sortableRows.map((r) => r.id), [sortableRows]);
+  // 그룹이 없으면 소속은 보내지 않는다(옛 동작) — 있으면 순서와 소속을 함께 저장한다.
+  const save = useCallback(
+    (next: { agentIds: number[]; groupIds: (number | null)[] } | null) => {
+      if (!next) return;
+      saveOrder(groups.length > 0 ? next : { agentIds: next.agentIds });
+    },
+    [groups.length, saveOrder],
+  );
+  // ⋯ 메뉴 위로(-1)/아래로(+1) 이동 — 구역 끝이면 이웃 그룹으로 넘어간다.
+  const onMoveBy = useCallback((id: number, delta: -1 | 1) => save(moveByInGroups(sortableRows, id, delta)), [sortableRows, save]);
+  // 끌어 놓기.
+  const onDragMove = useCallback((activeId: string, overId: string) => save(moveInGroupedRows(sortableRows, activeId, overId)), [sortableRows, save]);
+  // 그룹 머리줄 메뉴 위로·아래로 — 그룹 순서만 바꾼다.
+  const onMoveGroup = useCallback(
     (id: number, delta: -1 | 1) => {
-      const next = moveBy(rowIds.map(Number), id, delta);
-      if (next) saveOrder(next);
+      const ids = groups.map((g) => g.id);
+      const at = ids.indexOf(id);
+      const to = at + delta;
+      if (at < 0 || to < 0 || to >= ids.length) return;
+      [ids[at], ids[to]] = [ids[to], ids[at]];
+      reorderGroups(ids);
     },
-    [rowIds, saveOrder],
+    [groups, reorderGroups],
   );
-  // 끌어 놓기 — 표 틀은 문자열 id 로 알려 주므로 숫자로 바꿔 계산한다.
-  const onDragMove = useCallback(
-    (activeId: string, overId: string) => {
-      const next = moveTo(rowIds.map(Number), Number(activeId), Number(overId));
-      if (next) saveOrder(next);
-    },
-    [rowIds, saveOrder],
-  );
-  // 스크린리더 낭독용 이름 — 줄 id → 에이전트 이름.
-  const nameById = useMemo(() => new Map((agents.data ?? []).map((x) => [String(x.id), x.name])), [agents.data]);
+  // 스크린리더 낭독용 — 줄 id → 이름·자리(머리줄이 있으면 「개발 그룹 2번째 자리」).
   const announcements = useMemo(
     () => ({
-      nameOf: (id: string) => nameById.get(id) ?? '에이전트',
+      nameOf: (id: string) => {
+        const r = rows.find((x) => x.id === id);
+        if (r?.kind === 'header') return r.name;
+        if (r?.kind === 'empty') return '비어 있는 그룹';
+        return agentById.get(Number(id))?.name ?? '에이전트';
+      },
       positionOf: (id: string) => rowIds.indexOf(id) + 1,
+      positionTextOf: (id: string) => {
+        const r = rows.find((x) => x.id === id);
+        if (r?.kind === 'header') return `${r.name} 머리줄 자리`;
+        if (r?.kind === 'empty') return '비어 있는 그룹 자리';
+        return groupPositionText(rows, id);
+      },
       instructions: 'Space 키로 에이전트를 집고, 위아래 방향키로 자리를 고른 뒤 Space 키로 놓으세요. Esc 키를 누르면 취소됩니다.',
     }),
-    [nameById, rowIds],
+    [rows, rowIds, agentById],
   );
   // 공통 비서 상태 — 표 배지 + 공통 비서 지정 배너.
   const ws = useWorkspaceAssistant();
@@ -127,6 +208,73 @@ export function AgentListTab({ createOpen, onCreateOpenChange }: Props) {
     assistantAgentUserId: ws.data?.agentUserId,
   });
 
+  // 줄의 가운데 칸들(에이전트·실행 방식·계정·상태·실행 환경·생성일) — 일반·개인 비서 줄이 같이 쓴다.
+  const renderCells = (a: AgentResponse) => (
+    <>
+      <TableCell className="w-full max-w-0">
+        {/* 모든 폭에서 이름/이메일 두 줄 고정(WP-2762) — 긴 글은 말줄임, title 로 전체. max-w-0 은 칸이 내용 폭으로 늘어 표가 넘치는 것을 막는다. */}
+        <div className="flex items-center gap-2.5">
+          {/* 아바타 — 올린 이미지(WP-1222) 또는 이름 첫 글자. AGENT 정체성 색(ai-accent)·둥근 네모, 32px. */}
+          <span
+            className="relative flex size-8 shrink-0 items-center justify-center rounded-md bg-ai-accent-subtle text-sm font-semibold text-ai-accent"
+            aria-hidden
+            data-testid={`agent-avatar-${a.id}`}
+          >
+            <AvatarPicture userId={a.id} name={a.name} px={32} className="rounded-md">
+              {a.name.slice(0, 1)}
+            </AvatarPicture>
+          </span>
+          <div className="min-w-0 flex-1">
+            <div className="flex items-center gap-1.5">
+              {/* 행 onClick 과 겹쳐 두 번 이동하지 않게 전파를 막는다. 링크 글자 = 이름 그대로(낭독기 「이름, 링크」).
+                  말줄임(truncate)은 링크 자신에 둔다 — 부모에 두면 포커스 링이 잘린다(WP-2529). */}
+              <Link
+                to={`/settings/agents/${a.id}`}
+                onClick={(e) => e.stopPropagation()}
+                title={a.name}
+                className={`min-w-0 truncate font-medium ${ROW_ENTRY_LINK_CLASS}`}
+              >
+                {a.name}
+              </Link>
+              {/* 사용 중지된 AI(삭제 때 기록이 남아 정지된 경우 포함, WP-705) — 상세의 「사용」으로 다시 쓸 수 있다. */}
+              {!a.isActive && (
+                <Badge variant="secondary" className="shrink-0" data-testid={`agent-inactive-${a.id}`}>
+                  사용 중지
+                </Badge>
+              )}
+              {/* 데스크톱 — 이름 옆 공통·개인 배지(일반은 표시 안 함). 모바일은 오른쪽 둘째 줄에 있다. */}
+              {(a.type === 'WORKSPACE' || a.type === 'PERSONAL') && (
+                <span className="hidden shrink-0 md:inline-flex" data-testid={`agent-type-${a.id}`}>
+                  <AgentTypeBadge agent={a} />
+                </span>
+              )}
+            </div>
+            {/* 아이디 · 이메일 — 한 줄 말줄임 */}
+            <div className="truncate text-xs text-muted-foreground" title={agentContact(a)} data-testid={`agent-contact-${a.id}`}>
+              {agentContact(a)}
+            </div>
+          </div>
+          <AgentMobileRuntime agent={a} summary={summaryOf(a.id)} />
+        </div>
+      </TableCell>
+      <TableCell className="hidden md:table-cell" data-testid={`agent-runtime-cell-${a.id}`}>
+        <AgentRunModeCell agent={a} summary={summaryOf(a.id)} />
+      </TableCell>
+      <TableCell className="hidden xl:table-cell" data-testid={`agent-account-cell-${a.id}`}>
+        <AgentAccountCell agentId={a.id} account={accountByAgentId.get(a.id) ?? null} />
+      </TableCell>
+      <TableCell className="hidden md:table-cell" data-testid={`agent-runtime-state-cell-${a.id}`}>
+        <AgentRunStateCell agent={a} summary={summaryOf(a.id)} />
+      </TableCell>
+      <TableCell className="hidden xl:table-cell" data-testid={`agent-runtime-location-cell-${a.id}`}>
+        <AgentRunLocationCell agent={a} summary={summaryOf(a.id)} />
+      </TableCell>
+      <TableCell className="hidden text-xs text-muted-foreground 2xl:table-cell">
+        {formatDateOnly(a.createdAt)}
+      </TableCell>
+    </>
+  );
+
   return (
     // 탭 본문 전체가 「목록」 도움말 절로 이어진다(WP-1507) — 더 좁은 칸(개인 비서 표시)은 안쪽에서 덮는다.
     <div className="space-y-6" data-help="agents.list">
@@ -143,7 +291,20 @@ export function AgentListTab({ createOpen, onCreateOpenChange }: Props) {
       ) : null}
 
       {/* 개인 비서 표시 토글 — 켜면 구성원이 만든 개인 비서까지 목록에 보인다. */}
-      <div className="flex items-center justify-end gap-2" data-help="agents.list.personal">
+      <div className="flex flex-wrap items-start justify-end gap-2" data-help="agents.list.personal">
+        {newGroup ? (
+          <GroupNameInput
+            onCancel={() => setNewGroup(null)}
+            onSubmit={async (name) => {
+              await createGroup.mutateAsync({ name, agentId: newGroup.agentId });
+              setNewGroup(null);
+            }}
+          />
+        ) : null}
+        <Button type="button" variant="outline" size="sm" data-testid="agent-group-add" onClick={() => setNewGroup({})}>
+          + 그룹
+        </Button>
+        <div className="flex h-8 items-center gap-2">
         <Switch
           id="include-personal"
           checked={includePersonal}
@@ -155,10 +316,18 @@ export function AgentListTab({ createOpen, onCreateOpenChange }: Props) {
         <Label htmlFor="include-personal" className="text-sm text-muted-foreground">
           개인 비서 표시
         </Label>
+        </div>
       </div>
 
       <div className="rounded-md border">
-        <SortableTable rowIds={rowIds} onMove={onDragMove} announcements={announcements}>
+        <SortableTable
+          rowIds={rowIds}
+          onMove={onDragMove}
+          announcements={announcements}
+          keyboardSkipId={isGroupHeaderId}
+          onDragStart={() => setDragging(true)}
+          onDragEnd={() => setDragging(false)}
+        >
         <Table aria-label="에이전트 목록">
           <TableHeader>
             <TableRow>
@@ -206,82 +375,50 @@ export function AgentListTab({ createOpen, onCreateOpenChange }: Props) {
                 }
               />
             ) : (
-              (agents.data ?? []).map((a) => (
-                <AgentRow
-                  key={a.id}
-                  agent={a}
-                  // 개인 비서는 순서 대상이 아니다 — 맨 아래 이름순, 손잡이·⋯ 없음(빈 칸).
-                  movable={a.type !== 'PERSONAL'}
-                  isFirst={rowIds[0] === String(a.id)}
-                  isLast={rowIds[rowIds.length - 1] === String(a.id)}
-                  onMoveBy={onMoveBy}
-                  // WP-2529: 행은 포커스 대상(tabindex·aria-label)이 아니다 — 마우스는 행 클릭,
-                  // 키보드·스크린 리더는 이름 링크가 진입점(RoleListPage 와 같은 방식)
-                  onOpen={() => navigate(`/settings/agents/${a.id}`)}
-                >
-                  <TableCell className="w-full max-w-0">
-                    {/* 모든 폭에서 이름/이메일 두 줄 고정(WP-2762) — 긴 글은 말줄임, title 로 전체. max-w-0 은 칸이 내용 폭으로 늘어 표가 넘치는 것을 막는다. */}
-                    <div className="flex items-center gap-2.5">
-                      {/* 아바타 — 올린 이미지(WP-1222) 또는 이름 첫 글자. AGENT 정체성 색(ai-accent)·둥근 네모, 32px. */}
-                      <span
-                        className="relative flex size-8 shrink-0 items-center justify-center rounded-md bg-ai-accent-subtle text-sm font-semibold text-ai-accent"
-                        aria-hidden
-                        data-testid={`agent-avatar-${a.id}`}
-                      >
-                        <AvatarPicture userId={a.id} name={a.name} px={32} className="rounded-md">
-                          {a.name.slice(0, 1)}
-                        </AvatarPicture>
-                      </span>
-                      <div className="min-w-0 flex-1">
-                        <div className="flex items-center gap-1.5">
-                          {/* 행 onClick 과 겹쳐 두 번 이동하지 않게 전파를 막는다. 링크 글자 = 이름 그대로(낭독기 「이름, 링크」).
-                              말줄임(truncate)은 링크 자신에 둔다 — 부모에 두면 포커스 링이 잘린다(WP-2529). */}
-                          <Link
-                            to={`/settings/agents/${a.id}`}
-                            onClick={(e) => e.stopPropagation()}
-                            title={a.name}
-                            className={`min-w-0 truncate font-medium ${ROW_ENTRY_LINK_CLASS}`}
-                          >
-                            {a.name}
-                          </Link>
-                          {/* 사용 중지된 AI(삭제 때 기록이 남아 정지된 경우 포함, WP-705) — 상세의 「사용」으로 다시 쓸 수 있다. */}
-                          {!a.isActive && (
-                            <Badge variant="secondary" className="shrink-0" data-testid={`agent-inactive-${a.id}`}>
-                              사용 중지
-                            </Badge>
-                          )}
-                          {/* 데스크톱 — 이름 옆 공통·개인 배지(일반은 표시 안 함). 모바일은 오른쪽 둘째 줄에 있다. */}
-                          {(a.type === 'WORKSPACE' || a.type === 'PERSONAL') && (
-                            <span className="hidden shrink-0 md:inline-flex" data-testid={`agent-type-${a.id}`}>
-                              <AgentTypeBadge agent={a} />
-                            </span>
-                          )}
-                        </div>
-                        {/* 아이디 · 이메일 — 한 줄 말줄임 */}
-                        <div className="truncate text-xs text-muted-foreground" title={agentContact(a)} data-testid={`agent-contact-${a.id}`}>
-                          {agentContact(a)}
-                        </div>
-                      </div>
-                      <AgentMobileRuntime agent={a} summary={summaryOf(a.id)} />
-                    </div>
-                  </TableCell>
-                  <TableCell className="hidden md:table-cell" data-testid={`agent-runtime-cell-${a.id}`}>
-                    <AgentRunModeCell agent={a} summary={summaryOf(a.id)} />
-                  </TableCell>
-                  <TableCell className="hidden xl:table-cell" data-testid={`agent-account-cell-${a.id}`}>
-                    <AgentAccountCell agentId={a.id} account={accountByAgentId.get(a.id) ?? null} />
-                  </TableCell>
-                  <TableCell className="hidden md:table-cell" data-testid={`agent-runtime-state-cell-${a.id}`}>
-                    <AgentRunStateCell agent={a} summary={summaryOf(a.id)} />
-                  </TableCell>
-                  <TableCell className="hidden xl:table-cell" data-testid={`agent-runtime-location-cell-${a.id}`}>
-                    <AgentRunLocationCell agent={a} summary={summaryOf(a.id)} />
-                  </TableCell>
-                  <TableCell className="hidden text-xs text-muted-foreground 2xl:table-cell">
-                    {formatDateOnly(a.createdAt)}
-                  </TableCell>
-                </AgentRow>
-              ))
+              rows.map((row) => {
+                if (row.kind === 'header') {
+                  const idx = groups.findIndex((g) => g.id === row.groupId);
+                  return (
+                    <AgentGroupHeaderRow
+                      key={row.id}
+                      rowId={row.id}
+                      groupId={row.groupId}
+                      name={row.name}
+                      count={row.count}
+                      fixed={row.fixed}
+                      droppable={row.id !== 'group:personal'}
+                      isFirst={idx === 0}
+                      isLast={idx === groups.length - 1}
+                      onMove={onMoveGroup}
+                      onRename={(id, name) => renameGroup.mutateAsync({ id, name })}
+                      onDelete={(id) => deleteGroup.mutate(id)}
+                    />
+                  );
+                }
+                if (row.kind === 'empty') return <AgentGroupEmptyRow key={row.id} rowId={row.id} groupId={row.groupId} />;
+                const a = agentById.get(row.itemId);
+                if (!a) return null;
+                return (
+                  <AgentRow
+                    key={a.id}
+                    agent={a}
+                    // 개인 비서는 순서 대상이 아니다 — 맨 아래 이름순, 손잡이·⋯ 없음(빈 칸).
+                    movable={a.type !== 'PERSONAL'}
+                    canUp={a.type !== 'PERSONAL' && moveByInGroups(sortableRows, a.id, -1) !== null}
+                    canDown={a.type !== 'PERSONAL' && moveByInGroups(sortableRows, a.id, 1) !== null}
+                    groups={groups}
+                    groupId={row.groupId}
+                    onMoveBy={onMoveBy}
+                    onSetGroup={(groupId) => setGroup.mutate({ userId: a.id, groupId })}
+                    onNewGroup={() => setNewGroup({ agentId: a.id })}
+                    // WP-2529: 행은 포커스 대상(tabindex·aria-label)이 아니다 — 마우스는 행 클릭,
+                    // 키보드·스크린 리더는 이름 링크가 진입점(RoleListPage 와 같은 방식)
+                    onOpen={() => navigate(`/settings/agents/${a.id}`)}
+                  >
+                    {renderCells(a)}
+                  </AgentRow>
+                );
+              })
             )}
           </TableBody>
         </Table>
@@ -298,11 +435,18 @@ interface AgentRowProps {
   agent: AgentResponse;
   /** 순서 대상 여부(개인 비서는 false). */
   movable: boolean;
-  /** 순서 대상 중 맨 위 줄 — 「위로 이동」을 막는다. */
-  isFirst: boolean;
-  /** 순서 대상 중 맨 아래 줄 — 「아래로 이동」을 막는다. */
-  isLast: boolean;
+  /** 위로 갈 자리가 있는가 — 없으면 「위로 이동」을 막는다. */
+  canUp: boolean;
+  /** 아래로 갈 자리가 있는가 — 없으면 「아래로 이동」을 막는다. */
+  canDown: boolean;
+  groups: AgentGroup[];
+  /** 줄이 놓인 구역의 그룹 id(buildGroupedRows 가 정한 값 — 모르는 그룹 소속은 null). */
+  groupId: number | null;
   onMoveBy: (id: number, delta: -1 | 1) => void;
+  /** 그룹 옮기기 — null 이면 그룹 없음. */
+  onSetGroup: (groupId: number | null) => void;
+  /** 「+ 새 그룹…」 */
+  onNewGroup: () => void;
   onOpen: () => void;
   children: ReactNode;
 }
@@ -324,10 +468,10 @@ function PlainAgentRow({ agent: a, onOpen, children }: AgentRowProps) {
 }
 
 /**
- * 끌 수 있는 줄 — 손잡이(md 이상)에서만 끌기가 시작되고, 줄 끝 ⋯ 메뉴(위로/아래로 이동)는 좁은 폭·키보드 대체다.
+ * 끌 수 있는 줄 — 손잡이(md 이상)에서만 끌기가 시작되고, 줄 끝 ⋯ 메뉴(위로/아래로 이동·그룹 옮기기)는 좁은 폭·키보드 대체다.
  * 손잡이·⋯ 칸·메뉴 항목의 누름은 줄 클릭(상세 이동)으로 번지지 않게 전파를 막는다(메뉴는 포털이라 React 이벤트가 줄까지 올라온다).
  */
-function SortableAgentRow({ agent: a, isFirst, isLast, onMoveBy, onOpen, children }: AgentRowProps) {
+function SortableAgentRow({ agent: a, canUp, canDown, groups, groupId, onMoveBy, onSetGroup, onNewGroup, onOpen, children }: AgentRowProps) {
   const { attributes, listeners, setNodeRef, setActivatorNodeRef, transform, transition, isDragging } = useSortableItem({ id: String(a.id) });
   return (
     <TableRow
@@ -359,14 +503,15 @@ function SortableAgentRow({ agent: a, isFirst, isLast, onMoveBy, onOpen, childre
             </Button>
           </DropdownMenuTrigger>
           <DropdownMenuContent align="end" onClick={(e) => e.stopPropagation()}>
-            <DropdownMenuItem disabled={isFirst} onSelect={() => onMoveBy(a.id, -1)} data-testid={`agent-move-up-${a.id}`}>
+            <DropdownMenuItem disabled={!canUp} onSelect={() => onMoveBy(a.id, -1)} data-testid={`agent-move-up-${a.id}`}>
               <ArrowUp />
               위로 이동
             </DropdownMenuItem>
-            <DropdownMenuItem disabled={isLast} onSelect={() => onMoveBy(a.id, 1)} data-testid={`agent-move-down-${a.id}`}>
+            <DropdownMenuItem disabled={!canDown} onSelect={() => onMoveBy(a.id, 1)} data-testid={`agent-move-down-${a.id}`}>
               <ArrowDown />
               아래로 이동
             </DropdownMenuItem>
+            <AgentGroupMenu agentId={a.id} currentGroupId={groupId} groups={groups} onSelect={onSetGroup} onNewGroup={onNewGroup} />
           </DropdownMenuContent>
         </DropdownMenu>
       </TableCell>

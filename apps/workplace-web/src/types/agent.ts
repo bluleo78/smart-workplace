@@ -13,8 +13,18 @@ export type AgentRuntime = 'INTERNAL' | 'EXTERNAL';
 // · EXTERNAL=직접 띄운 도구가 키로 접속. runtime(DB 값)만으로는 작업 공간 AI 와 외부 AI 가 구분되지 않아 화면은 이 값으로 판정한다.
 export type AgentRunMode = 'SERVER' | 'WORKSPACE' | 'EXTERNAL';
 
+/** 에이전트 그룹 한 건(WP-2916) — 서버 AgentGroupResponse 와 1:1. 목록은 화면 순서대로 온다. */
+export interface AgentGroup {
+  id: number;
+  name: string;
+  sortOrder: number;
+}
+
 export interface AgentResponse {
   id: number;
+  // 소속 그룹 id(WP-2916) — 그룹 없음·개인 비서면 null.
+  // 옛 서버 응답에는 칸이 없어 선택값으로 둔다(없으면 null 과 같다).
+  groupId?: number | null;
   username: string;
   email: string | null;
   name: string;

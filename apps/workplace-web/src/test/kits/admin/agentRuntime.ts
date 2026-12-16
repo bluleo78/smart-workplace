@@ -191,6 +191,7 @@ export function createAgent(id: number, overrides: Partial<AgentResponse> = {}):
     description: null,
     instructions: null,
     lastKeyUsedAt: null,
+    groupId: null,
     ...overrides,
   }
 }
@@ -279,6 +280,8 @@ export function agentRuntimeApi(opts: RuntimeApiOptions = {}) {
       : null
 
   const handlers = [
+    // 에이전트 그룹 목록(WP-2916) — 목록 탭이 늘 부른다. 기본은 그룹 없음(평평한 목록).
+    http.get(`${API}/admin/agent-groups`, () => HttpResponse.json([])),
     http.get(`${API}/admin/agent-templates`, () => HttpResponse.json(opts.templates ?? TEMPLATES)),
     http.get(`${API}/admin/agent-runtime-summaries`, () => HttpResponse.json(opts.summaries ?? [])),
     http.get(`${API}/admin/agent-locations`, () => HttpResponse.json(opts.locations ?? createLocations())),

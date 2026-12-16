@@ -7,6 +7,7 @@ package com.workplace.jooq.tables;
 import com.workplace.jooq.Indexes;
 import com.workplace.jooq.Keys;
 import com.workplace.jooq.Public;
+import com.workplace.jooq.tables.AgentGroup.AgentGroupPath;
 import com.workplace.jooq.tables.Tenant.TenantPath;
 import com.workplace.jooq.tables.User.UserPath;
 import com.workplace.jooq.tables.records.AgentListPositionRecord;
@@ -78,6 +79,12 @@ public class AgentListPosition extends TableImpl<AgentListPositionRecord> {
      */
     public final TableField<AgentListPositionRecord, Long> SORT_ORDER = createField(DSL.name("sort_order"), SQLDataType.BIGINT.nullable(false), this, "표시 순서(0 부터, 작을수록 위)");
 
+    /**
+     * The column <code>public.agent_list_position.group_id</code>. 소속 그룹(NULL =
+     * 그룹 없음, 그룹이 지워지면 NULL 로)
+     */
+    public final TableField<AgentListPositionRecord, Long> GROUP_ID = createField(DSL.name("group_id"), SQLDataType.BIGINT, this, "소속 그룹(NULL = 그룹 없음, 그룹이 지워지면 NULL 로)");
+
     private AgentListPosition(Name alias, Table<AgentListPositionRecord> aliased) {
         this(alias, aliased, (Field<?>[]) null, null);
     }
@@ -147,7 +154,7 @@ public class AgentListPosition extends TableImpl<AgentListPositionRecord> {
 
     @Override
     public List<Index> getIndexes() {
-        return Arrays.asList(Indexes.IDX_AGENT_LIST_POSITION_AGENT);
+        return Arrays.asList(Indexes.IDX_AGENT_LIST_POSITION_AGENT, Indexes.IDX_AGENT_LIST_POSITION_GROUP);
     }
 
     @Override
@@ -157,7 +164,7 @@ public class AgentListPosition extends TableImpl<AgentListPositionRecord> {
 
     @Override
     public List<ForeignKey<AgentListPositionRecord, ?>> getReferences() {
-        return Arrays.asList(Keys.AGENT_LIST_POSITION__AGENT_LIST_POSITION_AGENT_USER_ID_FKEY, Keys.AGENT_LIST_POSITION__AGENT_LIST_POSITION_TENANT_ID_FKEY);
+        return Arrays.asList(Keys.AGENT_LIST_POSITION__AGENT_LIST_POSITION_AGENT_USER_ID_FKEY, Keys.AGENT_LIST_POSITION__AGENT_LIST_POSITION_GROUP_ID_FKEY, Keys.AGENT_LIST_POSITION__AGENT_LIST_POSITION_TENANT_ID_FKEY);
     }
 
     private transient UserPath _user;
@@ -170,6 +177,18 @@ public class AgentListPosition extends TableImpl<AgentListPositionRecord> {
             _user = new UserPath(this, Keys.AGENT_LIST_POSITION__AGENT_LIST_POSITION_AGENT_USER_ID_FKEY, null);
 
         return _user;
+    }
+
+    private transient AgentGroupPath _agentGroup;
+
+    /**
+     * Get the implicit join path to the <code>public.agent_group</code> table.
+     */
+    public AgentGroupPath agentGroup() {
+        if (_agentGroup == null)
+            _agentGroup = new AgentGroupPath(this, Keys.AGENT_LIST_POSITION__AGENT_LIST_POSITION_GROUP_ID_FKEY, null);
+
+        return _agentGroup;
     }
 
     private transient TenantPath _tenant;

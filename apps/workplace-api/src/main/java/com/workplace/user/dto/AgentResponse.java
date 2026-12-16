@@ -31,6 +31,8 @@ import lombok.With;
  * <p>WP-2245: maxDifficulty·maxDifficultySource 는 맡을 수 있는 난이도의 적용 값과 출처(SET|DEFAULT),
  * defaultMaxDifficulty 는 저장 값과 무관한 도구 기본값, difficultyTool 은 그 기본값의 근거 도구(managed 는 템플릿 이름, 아니면 마지막
  * 보고 도구 — 모르면 null, 화면이 「기본 — 중 (모름)」 으로 보인다). 저장소는 maxDifficulty 에 저장 값만 넣고, 서비스가 도구와 합쳐 네 칸을 정한다.
+ *
+ * <p>WP-2916: groupId 는 소속 에이전트 그룹 id(없으면 null = 그룹 없음). 개인 비서는 항상 null.
  */
 public record AgentResponse(
     Long id,
@@ -52,7 +54,8 @@ public record AgentResponse(
     @With AgentDifficulty maxDifficulty,
     @With DifficultySource maxDifficultySource,
     @With AgentDifficulty defaultMaxDifficulty,
-    @With String difficultyTool) {
+    @With String difficultyTool,
+    Long groupId) {
 
   public static final String TYPE_PERSONAL = "PERSONAL";
   public static final String TYPE_WORKSPACE = "WORKSPACE";

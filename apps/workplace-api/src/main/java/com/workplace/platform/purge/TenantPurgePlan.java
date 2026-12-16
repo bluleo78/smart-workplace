@@ -271,6 +271,8 @@ public final class TenantPurgePlan {
           AGENT_RUNTIME_SETTING,
           // 에이전트 목록 순서(WP-2915) — user 를 CASCADE 로 참조하지만 RLS 아래 명시 삭제로 비운다.
           AGENT_LIST_POSITION,
+          // 에이전트 그룹(WP-2916) — 위치 행(group_id)이 참조하므로 위치 행 뒤에 비운다.
+          AGENT_GROUP,
           // AI 작업 화면 기록(WP-1277) — 입력 기록이 세션을 참조하므로 먼저. 세션은 위치·user 를 SET NULL·CASCADE 로 참조하지만 RLS
           // 아래
           // 명시 삭제로 비운다.
