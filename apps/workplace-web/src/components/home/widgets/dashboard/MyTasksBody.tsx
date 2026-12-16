@@ -2,6 +2,7 @@ import { CheckCircle2 } from 'lucide-react'
 import { useId } from 'react'
 import { Link } from 'react-router-dom'
 
+import { HOME_FOCUS_RING } from '@/components/home/focusRing'
 import { dateFromKey } from '@/components/home/synthesis/synthesisDates'
 import { useSynthesisToday } from '@/components/home/synthesis/useSynthesisToday'
 import { LoadErrorState } from '@/components/LoadErrorState'
@@ -253,7 +254,7 @@ export default function MyTasksBody({
                           to={`/projects/${issue.projectKey}/issues/${issue.number}`}
                           aria-label={`이슈 열기: ${issue.title}`}
                           aria-describedby={[keyId, metaNode && metaId].filter(Boolean).join(' ')}
-                          className="flex min-h-6 items-center gap-2 rounded px-1 py-1 text-sm hover:bg-muted/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/50"
+                          className={`flex min-h-6 items-center gap-2 rounded px-1 py-1 text-sm hover:bg-muted/50 ${HOME_FOCUS_RING}`}
                         >
                           <span id={keyId} className="shrink-0 text-xs text-muted-foreground">
                             {issue.projectKey}-{issue.number}

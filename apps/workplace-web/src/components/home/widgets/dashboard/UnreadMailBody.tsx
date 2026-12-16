@@ -4,6 +4,7 @@ import { Link } from 'react-router-dom'
 
 import { AiSignalBadge } from '@/components/ai/AiSignalBadge'
 import { relTime } from '@/components/ai/relTime'
+import { HOME_FOCUS_RING } from '@/components/home/focusRing'
 import { MailConfidentialBadge } from '@/components/mail/MailConfidentialBadge'
 import { Skeleton } from '@/components/ui/skeleton'
 import { useMailSummary } from '@/hooks/queries/useMailSummary'
@@ -98,7 +99,7 @@ export default function UnreadMailBody({
               onClick={() => setNeedsReplyOnly((v) => !v)}
               aria-pressed={needsReplyOnly}
               data-testid="dash-mail-filter"
-              className={`rounded px-1.5 font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/50 ${
+              className={`rounded px-1.5 font-medium transition-colors ${HOME_FOCUS_RING} ${
                 needsReplyOnly
                   ? 'bg-ai-accent text-ai-accent-foreground'
                   : 'text-ai-accent hover:bg-ai-accent/10'
@@ -142,7 +143,7 @@ export default function UnreadMailBody({
                 data-testid="dash-mail-row"
                 aria-label={mailOpenLabel(m)}
                 aria-describedby={describedBy || undefined}
-                className="flex gap-2 rounded px-1 py-1.5 hover:bg-muted/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/50"
+                className={`flex gap-2 rounded px-1 py-1.5 hover:bg-muted/50 ${HOME_FOCUS_RING}`}
               >
                 <span className="flex h-6 w-6 flex-none items-center justify-center rounded-full bg-muted text-xs font-medium">
                   {initial(m)}

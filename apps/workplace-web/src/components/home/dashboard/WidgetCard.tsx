@@ -2,6 +2,7 @@
 import type { ReactNode } from 'react'
 import { Link } from 'react-router-dom'
 
+import { HOME_FOCUS_RING } from '@/components/home/focusRing'
 import { useInboxPanel } from '@/components/layout/InboxContext'
 import { bodySectionTitleClass } from '@/components/layout/sidebar-link'
 import { Card, CardContent, CardHeader } from '@/components/ui/card'
@@ -22,7 +23,7 @@ export function WidgetCard({ entry, body }: { entry: ResolvedEntry; body: ReactN
   // 알림처럼 deepLink 가 없는 위젯은 헤더 클릭 시 AppRail 의 인박스 패널을 연다(#274).
   const { openInbox } = useInboxPanel()
   // 머리말 링크는 글자 높이(20px)만큼만 눌려 터치에서는 위아래로 눌림 영역을 넓힌다(WP-734).
-  const headerClassName = `flex items-center gap-2 text-muted-foreground hover:text-ai-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/50 rounded-sm ${HIT_AREA_Y_COARSE}`
+  const headerClassName = `flex items-center gap-2 text-muted-foreground hover:text-ai-accent ${HOME_FOCUS_RING} rounded-sm ${HIT_AREA_Y_COARSE}`
   const headerInner = (
     <>
       {/* shrink-0: 표시 이름이 길어 두 줄이 돼도 아이콘이 flex 축소로 찌그러지지 않게(WP-519). */}

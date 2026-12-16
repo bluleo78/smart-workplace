@@ -7,6 +7,7 @@ import { ChevronDown, ChevronRight, ChevronUp, type LucideIcon } from 'lucide-re
 import type { CSSProperties, ReactNode } from 'react'
 import { Link } from 'react-router-dom'
 
+import { HOME_FOCUS_RING } from '@/components/home/focusRing'
 import { Skeleton } from '@/components/ui/skeleton'
 import { HIT_AREA_Y_COARSE } from '@/lib/hitArea'
 import { cn } from '@/lib/utils'
@@ -18,7 +19,6 @@ import { isMobileCardCollapsed, type MobileSummaryData, type MobileWidgetDef } f
 const FRAME = 'block rounded-xl border border-l-2 border-l-ai-accent bg-card text-card-foreground shadow-sm'
 // 머리 — 시안 .hd(위 14px·좌우 16px·아래 6px, 접힘·타일은 아래 4px), 아이콘 h-4 + text-sm font-medium muted.
 const HEAD = 'flex items-center gap-2 px-4 pt-3.5 text-sm font-medium text-muted-foreground'
-const FOCUS = 'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/50'
 
 /** 편집 모드 전용 — dnd-kit 정렬·포커스 복원·숨김/강조 표시를 카드 바깥 틀에 붙인다. */
 export interface MobileCardEdit {
@@ -116,7 +116,7 @@ export function MobileWidgetCard({
     </>
   )
   // 머리말 링크는 글자 높이(20px)만큼만 눌려 위아래로 눌림 영역을 넓힌다(WP-734).
-  const labelClass = cn('flex min-w-0 items-center gap-2 rounded-sm hover:text-ai-accent', FOCUS, HIT_AREA_Y_COARSE)
+  const labelClass = cn('flex min-w-0 items-center gap-2 rounded-sm hover:text-ai-accent', HOME_FOCUS_RING, HIT_AREA_Y_COARSE)
   const interactiveHead = !edit && !isTile
   // WP-1885: 위젯 제목은 h2 — 링크/단추/span 을 h2 가 감싼다(단추 안에 헤딩을 넣지 않는다). 접기 단추·편집 손잡이는 h2 밖.
   // preflight 가 h2 글꼴은 상속·여백 0 으로 둬 모양은 그대로, min-w-0 로 truncate 가 계속 먹게 한다.
@@ -147,7 +147,7 @@ export function MobileWidgetCard({
         data-testid="mobile-widget-collapse"
         className={cn(
           '-my-2.5 -mr-2.5 flex size-11 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-muted',
-          FOCUS,
+          HOME_FOCUS_RING,
         )}
       >
         {collapsed ? <ChevronDown className="h-4 w-4" /> : <ChevronUp className="h-4 w-4" />}
@@ -172,7 +172,7 @@ export function MobileWidgetCard({
           ref={edit.frameRef}
           style={edit.style}
           tabIndex={-1}
-          className={cn(FRAME, FOCUS, edit.className)}
+          className={cn(FRAME, HOME_FOCUS_RING, edit.className)}
           {...frameAttrs}
           data-hidden={edit.hidden}
           data-just-added={edit.justAdded ? 'true' : undefined}
@@ -182,7 +182,7 @@ export function MobileWidgetCard({
       )
     if (to)
       return (
-        <Link to={to} className={cn(FRAME, 'hover:bg-muted/50', FOCUS)} {...frameAttrs}>
+        <Link to={to} className={cn(FRAME, 'hover:bg-muted/50', HOME_FOCUS_RING)} {...frameAttrs}>
           {children}
         </Link>
       )

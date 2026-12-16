@@ -3,6 +3,7 @@ import { CSS } from '@dnd-kit/utilities'
 import { GripVertical } from 'lucide-react'
 import type { ReactNode } from 'react'
 
+import { HOME_FOCUS_RING } from '@/components/home/focusRing'
 import { useSortableItem } from '@/lib/dnd/useSortableItem'
 import { cn } from '@/lib/utils'
 
@@ -44,7 +45,7 @@ export function MobileEditableWidgetCard({
     <div className="-my-2.5 -mr-2.5 flex shrink-0 items-center">
       <button
         type="button"
-        className="flex size-11 cursor-grab touch-none items-center justify-center rounded-md text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/50"
+        className={`flex size-11 cursor-grab touch-none items-center justify-center rounded-md text-muted-foreground hover:text-foreground ${HOME_FOCUS_RING}`}
         data-testid="widget-drag-handle"
         aria-label={`드래그 핸들: ${title}`}
         {...attributes}

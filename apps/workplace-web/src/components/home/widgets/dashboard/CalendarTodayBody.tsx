@@ -2,6 +2,7 @@ import { CalendarDays } from 'lucide-react'
 import { useId } from 'react'
 import { Link } from 'react-router-dom'
 
+import { HOME_FOCUS_RING } from '@/components/home/focusRing'
 import { Skeleton } from '@/components/ui/skeleton'
 import { useVisibleCalendarEvents } from '@/hooks/queries/useVisibleCalendarEvents'
 import { useLocalDateKey } from '@/hooks/useLocalDateKey'
@@ -90,7 +91,7 @@ export default function CalendarTodayBody({
                 to={calendarEventPath(ev.id, ev.occurrenceDate)}
                 aria-label={`일정 열기: ${ev.title}`}
                 aria-describedby={timeId}
-                className="flex min-h-7 items-center gap-2.5 rounded-md px-1.5 py-1 text-sm hover:bg-muted/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/50"
+                className={`flex min-h-7 items-center gap-2.5 rounded-md px-1.5 py-1 text-sm hover:bg-muted/50 ${HOME_FOCUS_RING}`}
               >
                 {/* 리딩 컬럼: 점 마커 + 라벨(종일/HH:mm/미정). 고정폭으로 제목 시작점 정렬. */}
                 <span

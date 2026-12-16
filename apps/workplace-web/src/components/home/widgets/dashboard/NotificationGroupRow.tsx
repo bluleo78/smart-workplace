@@ -22,6 +22,7 @@ import {
 import { useId } from "react";
 import { Link } from "react-router-dom";
 
+import { HOME_FOCUS_RING } from "@/components/home/focusRing";
 import { AgentActorBadge } from "@/components/users/AgentBadge";
 import { useIssueIntentPrefetch } from "@/hooks/queries/useIssueIntentPrefetch";
 import { formatRelativeTime } from "@/lib/formatters";
@@ -107,7 +108,7 @@ export function NotificationGroupRow({
         {...intent}
         // aria-label 이 링크 내용을 덮어 둘째 줄이 안 읽히므로, 이름은 짧게 두고 둘째 줄을 설명으로 잇는다(WP-1891).
         aria-describedby={descId}
-        className="min-w-0 flex-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/50"
+        className={`min-w-0 flex-1 ${HOME_FOCUS_RING}`}
       >
         {/* primary: 객체 제목(미읽음이면 medium). */}
         {/* WP-2468: 말줄임으로 잘린 제목을 호버로 전부 읽게 title. 링크 이름은 aria-label 이 덮으므로 그대로다. */}
@@ -157,7 +158,7 @@ export function NotificationGroupRow({
             e.currentTarget.focus();
             onAck(group.unreadIds);
           }}
-          className="mt-0.5 shrink-0 rounded border px-2 py-0.5 text-xs text-muted-foreground opacity-0 transition-opacity hover:bg-muted hover:text-foreground focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/50 group-hover:opacity-100 pointer-coarse:pointer-events-none"
+          className={`mt-0.5 shrink-0 rounded border px-2 py-0.5 text-xs text-muted-foreground opacity-0 transition-opacity hover:bg-muted hover:text-foreground focus-visible:opacity-100 ${HOME_FOCUS_RING} group-hover:opacity-100 pointer-coarse:pointer-events-none`}
         >
           읽음
         </button>
