@@ -628,7 +628,7 @@ class HomeChatServiceTest extends ExternalClientMockedTestBase {
                 Consumer<AiAgentChatClient.ChatError> onError = inv.getArgument(3);
                 onError.accept(
                     new AiAgentChatClient.ChatError(
-                        "AI 구성 요청에 실패했어요. 잠시 후 다시 시도해주세요.", "PROVIDER_LIMIT", resets.toString()));
+                        "AI 구성 요청에 실패했습니다. 잠시 후 다시 시도해주세요.", "PROVIDER_LIMIT", resets.toString()));
                 return null;
               })
           .when(chatClient)

@@ -204,7 +204,7 @@ class AssistantLoginExpiryNoticeServiceIT extends IntegrationTestBase {
     assertThat(notifications(1L, p[0], EXPIRED)).isEqualTo(1);
     assertThat(notices(1L, p[1])).isEqualTo(2);
     assertThat(message(1L, p[0], EXPIRED))
-        .isEqualTo("개인 비서 Gen:iA 로그인이 만료됐어요 — 다시 로그인해야 비서를 쓸 수 있습니다");
+        .isEqualTo("개인 비서 Gen:iA 로그인이 만료됐습니다 — 다시 로그인해야 비서를 쓸 수 있습니다");
 
     service.sendDue(now);
     assertThat(notifications(1L, p[0], EXPIRED)).isEqualTo(1);

@@ -157,7 +157,7 @@ public class AiAgentChatClient {
         if (resp.statusCode() == 503 && body.contains("home_composer_not_configured")) {
           log.error("ai-agent home composer 미설정: {}", body);
           // 스트리밍 소비 경로이므로 예외를 던지지 않고 onError 로 흘린다 — 호출자가 SSE error 로 변환한다.
-          onError.accept(ChatError.plain("AI 홈 컴포저가 아직 설정되지 않았어요. 관리자에게 문의해주세요."));
+          onError.accept(ChatError.plain(HOME_COMPOSER_NOT_CONFIGURED));
           return;
         }
         log.error("ai-agent chat 비정상 상태: {} body={}", resp.statusCode(), body);
@@ -259,8 +259,19 @@ public class AiAgentChatClient {
     }
   }
 
-  /** 일반 실패 문구 — 한도 실패도 사용자에게는 이 문구가 기본이고, 한도 문구는 호출자가 대기 시각으로 만든다. */
-  private static final String GENERIC_ERROR = "AI 구성 요청에 실패했어요. 잠시 후 다시 시도해주세요.";
+  /**
+   * 일반 실패 문구 — 한도 실패도 사용자에게는 이 문구가 기본이고, 한도 문구는 호출자가 대기 시각으로 만든다.
+   *
+   * <p>웹 chatTurns 의 USER_FACING_FAIL_REASONS 와 글자를 맞춘다(WP-2952) — 바꾸면 웹 화이트리스트도 함께 바꾼다.
+   */
+  private static final String GENERIC_ERROR = "AI 구성 요청에 실패했습니다. 잠시 후 다시 시도해주세요.";
+
+  /**
+   * 홈 컴포저 미설정(503 home_composer_not_configured) 안내 — 재시도가 아니라 관리자 문의가 안내다. 웹 chatTurns.ts
+   * USER_FACING_FAIL_REASONS 가 이 글자를 그대로 맞춰 보므로 바꾸면 그쪽도 함께 바꾼다(WP-2952).
+   */
+  private static final String HOME_COMPOSER_NOT_CONFIGURED =
+      "AI 홈 컴포저가 아직 설정되지 않았습니다. 관리자에게 문의해주세요.";
 
   /** 한도 실패를 알리는 reason 값(ai-agent 503·SSE error 공통). */
   private static final String REASON_LIMIT = ProviderLimitSignal.REASON;

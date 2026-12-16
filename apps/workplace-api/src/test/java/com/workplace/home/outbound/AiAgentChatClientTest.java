@@ -189,7 +189,7 @@ class AiAgentChatClientTest {
     assertThat(errors).hasSize(1);
     assertThat(errors.get(0).reason()).isNull();
     assertThat(errors.get(0).resetsAt()).isNull();
-    assertThat(errors.get(0).message()).isEqualTo("AI 구성 요청에 실패했어요. 잠시 후 다시 시도해주세요.");
+    assertThat(errors.get(0).message()).isEqualTo("AI 구성 요청에 실패했습니다. 잠시 후 다시 시도해주세요.");
   }
 
   @Test
@@ -233,7 +233,7 @@ class AiAgentChatClientTest {
         node -> {},
         tn -> {});
 
-    assertThat(errorMsg.get()).contains("설정되지 않");
+    assertThat(errorMsg.get()).isEqualTo("AI 홈 컴포저가 아직 설정되지 않았습니다. 관리자에게 문의해주세요.");
   }
 
   @Test

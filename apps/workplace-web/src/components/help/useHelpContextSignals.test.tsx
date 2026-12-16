@@ -476,7 +476,7 @@ describe('포커스 칸 정보(WP-1511)', () => {
 
   it('로그인 정보 칸(data-ai-secret)은 타이핑해도 값 없이 비밀값 포커스만 남긴다', () => {
     // LoginInfoField 의 textarea 와 같은 표식 — 이름·placeholder 만으로는 비밀값 낱말이 잡히지 않는다.
-    const root = mount('<div data-help="agents.accounts.add"><label for="li">로그인 정보</label><textarea id="li" data-ai-secret="true" placeholder="~/.codex/auth.json 파일을 끌어다 놓거나 내용을 붙여 넣어요"></textarea></div>')
+    const root = mount('<div data-help="agents.accounts.add"><label for="li">로그인 정보</label><textarea id="li" data-ai-secret="true" placeholder="~/.codex/auth.json 파일을 끌어다 놓거나 내용을 붙여 넣습니다"></textarea></div>')
     vi.useFakeTimers()
     const { result } = setup()
     const area = root.querySelector('textarea')!

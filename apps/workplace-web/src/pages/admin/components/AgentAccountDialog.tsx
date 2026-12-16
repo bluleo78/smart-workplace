@@ -267,8 +267,8 @@ export function AgentAccountDialog({ account, onClose }: Props) {
           <DialogTitle>{editing ? '계정 수정' : '계정 추가'}</DialogTitle>
           <DialogDescription>
             {editing
-              ? '라벨을 바꾸거나 키를 새로 넣어요. 지금 키는 다시 보이지 않아요.'
-              : 'AI가 일할 때 쓸 계정을 넣어요. 저장한 키는 다시 보이지 않아요.'}
+              ? '라벨을 바꾸거나 키를 새로 넣습니다. 지금 키는 다시 보이지 않습니다.'
+              : 'AI가 일할 때 쓸 계정을 넣습니다. 저장한 키는 다시 보이지 않습니다.'}
           </DialogDescription>
         </DialogHeader>
         <div className="max-h-[65vh] space-y-4 overflow-y-auto">
