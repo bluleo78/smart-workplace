@@ -32,10 +32,10 @@ export interface AgentTemplate {
   kind: AgentTemplateKind;
   card: { title: string; description: string; skills: string[] };
   image: string | null;
-  /** 필요한 것 — claude·genia·chatgpt(이 AI 의 AI 계정)·repo(저장소 토큰). */
+  /** 필요한 것 — claude·genia·chatgpt·gemini(이 AI 의 AI 계정)·repo(저장소 토큰). */
   requires: string[];
   /**
-   * 이 템플릿이 쓰는 AI 계정 종류 — 서버가 requires 에서 정한다(claude→anthropic, genia, chatgpt). AI 계정이 필요 없으면 null.
+   * 이 템플릿이 쓰는 AI 계정 종류 — 서버가 requires 에서 정한다(claude→anthropic, genia, chatgpt, gemini). AI 계정이 필요 없으면 null.
    * 화면은 템플릿 이름이나 requires 값을 해석하지 않고 이 값만 본다.
    */
   account?: CredentialProvider | null;

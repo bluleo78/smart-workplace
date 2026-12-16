@@ -63,7 +63,7 @@ export interface AgentAccountResponse {
   usage: AccountUsage | null;
 }
 
-/** 계정 등록 요청 — 종류별로 token(anthropic)·providerConfig(opencode)·loginInfo(genia·chatgpt) 중 하나. label 을 비우면 서버가 「<종류> 계정」. */
+/** 계정 등록 요청 — 종류별로 token(anthropic)·providerConfig(opencode)·loginInfo(genia·chatgpt·gemini) 중 하나. label 을 비우면 서버가 「<종류> 계정」. */
 export interface AgentAccountCreateRequest {
   provider: CredentialProvider;
   token?: string;

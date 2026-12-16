@@ -513,6 +513,8 @@ const CHATGPT_LOGIN = JSON.stringify({
   auth_mode: 'chatgpt',
   tokens: { id_token: jwt({ email: 'ai-dev@example.com' }), access_token: jwt({ exp: 1_800_000_000 }), refresh_token: 'rt-fake' },
 })
+// 가짜 Gemini(Antigravity) 토큰 파일 — 앞뒤 공백·줄바꿈이 붙어 와도 원문 그대로 보낸다.
+const GEMINI_LOGIN = JSON.stringify({ token: { access_token: 'at-gem', refresh_token: 'rt-gem', expiry: '2026-12-16T05:00:00Z' }, auth_method: 'oauth' }) + '\n'
 const GENIA_LOGIN = JSON.stringify({ genia: { type: 'oauth', refresh: 'rt-genia', access: 'at-genia', expires: 1_800_000_000_000 } })
 
 type Calls = { creates: unknown[]; updates: unknown[]; deletes: string[] }
@@ -676,6 +678,28 @@ test('추가 — Gen:iA 로그인: 같은 안내, 다른 프로그램의 파일�
   await waitFor(() => expect(calls.creates).toEqual([{ provider: 'genia', loginInfo: GENIA_LOGIN }]))
 })
 
+test('추가 — Gemini 로그인: 종류 순서·만드는 순서·긴 경로를 보이고, 한쪽 로그아웃 경고 없이 loginInfo 를 보낸다', async () => {
+  const { user, calls } = renderWritable()
+  const dialog = await openCreate(user)
+  // 종류 선택지 순서: Claude 구독 · OpenAI 호환 · ChatGPT 로그인 · Gemini 로그인 · Gen:iA 로그인
+  const kinds = within(dialog).getAllByRole('radio').map((r) => r.getAttribute('data-testid'))
+  expect(kinds).toEqual(['anthropic', 'opencode', 'chatgpt', 'gemini', 'genia'].map((k) => `agent-account-kind-${k}`))
+  expect(within(dialog).getByTestId('agent-account-kind-gemini').closest('label')).toHaveTextContent('Gemini 로그인')
+  await user.click(within(dialog).getByTestId('agent-account-kind-gemini'))
+  expect(dialog).toHaveTextContent('agy login')
+  expect(dialog).toHaveTextContent('브라우저에서 이 목록 전용 Google 계정으로 로그인')
+  expect(dialog).toHaveTextContent('~/.gemini/antigravity-cli/antigravity-oauth-token-unified')
+  // Gemini 는 같은 로그인을 나눠 써도 한쪽이 풀리지 않는다 — 경고를 달지 않는다
+  expect(within(dialog).queryByTestId('agent-account-login-warning')).not.toBeInTheDocument()
+  expect(dialog).not.toHaveTextContent('한쪽이 로그아웃')
+  await user.click(within(dialog).getByTestId('login-info-text'))
+  await user.paste(GEMINI_LOGIN)
+  expect(within(dialog).getByTestId('login-info-check')).toHaveTextContent('Gemini 로그인 정보예요')
+  expect(dialog).not.toHaveTextContent('rt-gem')
+  await user.click(within(dialog).getByTestId('agent-account-submit'))
+  await waitFor(() => expect(calls.creates).toEqual([{ provider: 'gemini', loginInfo: GEMINI_LOGIN }]))
+})
+
 test('추가 — 로그인 정보를 직접 타이핑하면 칸이 그대로 남고, 붙여 넣어야 요약·「지우기」로 바뀐다', async () => {
   // AI 상세의 옛 로그인 정보 연결 창에서 옮겼다(WP-1451 — 작업 공간 AI 는 이제 계정 목록에서 고른다). 입력부는 같은 LoginInfoField 다.
   const { user } = renderWritable()
@@ -828,6 +852,19 @@ test('추가 — 서버 상한(16384자)을 넘는 로그인 정보는 미리 �
   expect(within(dialog).getByTestId('login-info-check')).toHaveTextContent('로그인 정보가 너무 깁니다 (최대 16384자)')
   expect(within(dialog).getByTestId('agent-account-submit')).toBeDisabled()
   expect(calls.creates).toEqual([])
+})
+
+test('추가 — 파일 선택은 Gemini 만 확장자 제한이 없다(토큰 파일에 .json 이 없다)', async () => {
+  const { user } = renderWritable()
+  const dialog = await openCreate(user)
+  // ChatGPT·Gen:iA 는 auth.json 이라 .json 제한을 그대로 둔다
+  await user.click(within(dialog).getByTestId('agent-account-kind-chatgpt'))
+  expect(within(dialog).getByTestId('login-info-file')).toHaveAttribute('accept', 'application/json,.json')
+  await user.click(within(dialog).getByTestId('agent-account-kind-genia'))
+  expect(within(dialog).getByTestId('login-info-file')).toHaveAttribute('accept', 'application/json,.json')
+  // Gemini 토큰 파일(antigravity-oauth-token-unified)은 확장자가 없어 제한을 걸면 선택 창에서 막힌다
+  await user.click(within(dialog).getByTestId('agent-account-kind-gemini'))
+  expect(within(dialog).getByTestId('login-info-file')).not.toHaveAttribute('accept')
 })
 
 test('삭제 — 확인 창에서 삭제하면 DELETE 를 보내고 알린다', async () => {

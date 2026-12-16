@@ -16,7 +16,7 @@ public final class ProviderSecrets {
    *
    * <ul>
    *   <li>로그인형(genia·chatgpt): {@link LoginInfoNormalizer#normalize} — 그 프로그램이 읽는 키만 남긴
-   *       auth.json(형식이 틀리면 400).
+   *       auth.json(형식이 틀리면 400). gemini 는 다른 프로그램의 자격 증명 키만 빼고 나머지 키를 모두 남겨 다시 직렬화한다.
    *   <li>anthropic: 붙여 넣기에서 묻은 앞뒤 공백·개행·보이지 않는 문자(NBSP·U+200B·BOM 등)를 지운 토큰({@link
    *       Texts#stripInvisibleToNull}), 남는 것이 없으면 null. 그대로 두면 같은 토큰이 다른 지문을 얻어 같은 키의 AI 계정이 둘 생긴다.
    *       가운데 문자는 건드리지 않는다.

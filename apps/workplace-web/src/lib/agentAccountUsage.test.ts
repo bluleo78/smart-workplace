@@ -173,6 +173,7 @@ describe('한도 없음·사용량 확인·마지막 사용 문구', () => {
   test('opencode·genia 또는 UNLIMITED 는 한도 없는 줄', () => {
     expect(isUnlimitedAccount({ provider: 'opencode', usage: null })).toBe(true);
     expect(isUnlimitedAccount({ provider: 'genia', usage: null })).toBe(true);
+    expect(isUnlimitedAccount({ provider: 'gemini', usage: null })).toBe(true);
     expect(isUnlimitedAccount({ provider: 'anthropic', usage: usage({ status: 'UNLIMITED' }) })).toBe(true);
     expect(isUnlimitedAccount({ provider: 'chatgpt', usage: usage({ status: 'OK' }) })).toBe(false);
   });

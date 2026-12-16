@@ -315,6 +315,32 @@ class AgentTemplateRegistryTest {
   }
 
   /**
+   * antigravity.yaml(WP-2902) — Gemini 로그인 계정(gemini)·저장소 토큰을 요구하는 작업 공간 템플릿. 추론 강도가 모델 이름에 붙어 있어
+   * effort 칸이 없고, 모델은 Pod 가 보고한 목록에서 고른다(optionsFrom).
+   */
+  @Test
+  void antigravityTemplate_requiresGeminiAccount() throws IOException {
+    AgentTemplate t =
+        AgentTemplateRegistry.load(List.of(resource("antigravity.yaml")), ALLOWED, "0.9.110")
+            .get(0);
+
+    assertThat(t.name()).isEqualTo("antigravity");
+    assertThat(t.kind()).isEqualTo("WORKSPACE");
+    assertThat(t.card().title()).isEqualTo("Antigravity");
+    assertThat(t.image()).contains("genia-works-agent-antigravity:");
+    assertThat(t.requires()).containsExactly("gemini", "repo");
+    assertThat(t.account()).isEqualTo("gemini");
+    assertThat(t.plugins()).isEmpty();
+    assertThat(t.sidecars()).extracting(AgentTemplate.Sidecar::name).containsExactly("dind");
+    assertThat(t.config())
+        .extracting(AgentTemplate.ConfigField::key)
+        .containsExactly("model", "queue");
+    AgentTemplate.ConfigField model = t.config().get(0);
+    assertThat(model.optionsFrom()).isEqualTo("account-models");
+    assertThat(model.defaultValue()).isEqualTo("gemini-4-neon-high");
+  }
+
+  /**
    * opencode.yaml(WP-1410) — OpenAI 호환 연결(opencode)·저장소 토큰을 요구하는 작업 공간 템플릿. 모델 칸 기본값은 「연결에 지정한
    * 모델」(auto)이고, 칸을 열면 서버의 실시간 모델 목록(optionsFrom)에서 providerId/modelId 로 고른다.
    */

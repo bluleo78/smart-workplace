@@ -499,6 +499,9 @@ public class AgentAccountService {
    *       라 여러 사람이 같은 값을 가지므로 그것만으로는 사람을 가르지 못한다. 둘 중 하나라도 읽지 못하면 원문 SHA-256.
    *   <li>genia: 계정 식별자({@code genia.email}, 없으면 {@code genia.accountId}·{@code genia.account_id})의
    *       SHA-256.
+   *   <li>gemini: {@code token.refresh_token} 의 SHA-256 — 토큰 파일에 이메일·계정 id 가 없다. agy 는 access token
+   *       만 바꿔 쓰고 refresh token 은 그대로 두므로, 같은 로그인을 갱신 뒤 다시 넣어도 같은 지문(409)이 된다. 다시 로그인해 refresh
+   *       token 이 바뀐 파일은 다른 계정으로 본다. 읽지 못하면 원문 SHA-256.
    *   <li>식별자를 읽지 못하면 원문 SHA-256.
    * </ul>
    *
@@ -516,6 +519,10 @@ public class AgentAccountService {
     if (!AgentProviders.isLogin(provider) || plaintext == null) return null;
     try {
       JsonNode root = JSON.readTree(plaintext);
+      if (AgentProviders.GEMINI.equals(provider)) {
+        // Gemini 는 refresh token 이 식별자다(이유는 fingerprint javadoc) — fingerprint 가 해시해 값은 남지 않는다.
+        return LoginInfoNormalizer.textOrNull(root.path("token").get("refresh_token"));
+      }
       if (AgentProviders.CHATGPT.equals(provider)) {
         // account_id 는 Team·Enterprise 에서 여러 사람이 함께 쓰는 워크스페이스 id 다 — 그것만 보면 다른 사람의 로그인이 같은 계정으로
         // 합쳐진다(등록 409·이관 오합침·다리가 남의 로그인을 덮음). 그래서 로그인한 사람(이메일, 없으면 사용자 id)을 함께 본다.

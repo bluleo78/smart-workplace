@@ -1,15 +1,27 @@
-// AI 계정 종류 규칙(WP-1296·1297) — 어떤 실행 방식이 어떤 AI 계정을 쓰는지, 화면에 무엇이라 부르는지 한곳에서 정한다.
+// AI 계정 종류 규칙(WP-1296·1297·2902) — 어떤 실행 방식이 어떤 AI 계정을 쓰는지, 화면에 무엇이라 부르는지 한곳에서 정한다.
 // 템플릿이 쓰는 계정은 서버가 정해 template.account 로 준다 — 이 파일은 템플릿 이름·requires 값을 해석하지 않는다.
 import type { AgentRunMode } from '@/types/agent';
 import type { AgentTemplate } from '@/types/agentRuntime';
 import type { CredentialProvider, LoginProvider } from '@/types/providerCredential';
 
-/** 계정 종류마다 화면 이름과(로그인 정보면) 그 로그인을 쓰는 프로그램 — 이 표가 유일한 출처다(program 이 있으면 로그인 정보 계정). */
-const ACCOUNTS: Record<CredentialProvider, { label: string; program?: string }> = {
+/** 로그인 정보 계정의 파일 규칙 — 안내 문구·파일 선택·공유 경고가 provider 이름을 직접 가르지 않고 이 값을 읽는다. */
+interface LoginFileRule {
+  /** 안내 문구에 쓰는 파일 이름(예: 「auth.json 내용만…」). */
+  fileName: string;
+  /** 파일 선택 창을 JSON 파일로 좁히는가 — Gemini 토큰 파일은 확장자가 없어 좁히면 고를 수 없다. */
+  jsonExtension: boolean;
+  /** 같은 로그인을 두 곳에서 쓰면 한쪽이 로그아웃되는가(갱신 토큰 1회용) — 계정 창의 경고를 보일지 정한다. */
+  sharedLoginLogsOut: boolean;
+}
+
+/** 계정 종류마다 화면 이름과(로그인 정보면) 그 로그인을 쓰는 프로그램·파일 규칙 — 이 표가 유일한 출처다(program 이 있으면 로그인 정보 계정). */
+const ACCOUNTS: Record<CredentialProvider, { label: string; program?: string; file?: LoginFileRule }> = {
   anthropic: { label: 'Claude 구독' },
   opencode: { label: 'OpenAI 호환' },
-  genia: { label: 'Gen:iA 로그인', program: 'Gen:iA Code' },
-  chatgpt: { label: 'ChatGPT 로그인', program: 'Codex' },
+  genia: { label: 'Gen:iA 로그인', program: 'Gen:iA Code', file: { fileName: 'auth.json', jsonExtension: true, sharedLoginLogsOut: true } },
+  chatgpt: { label: 'ChatGPT 로그인', program: 'Codex', file: { fileName: 'auth.json', jsonExtension: true, sharedLoginLogsOut: true } },
+  // Gemini: 확장자 없는 토큰 파일, 같은 refresh token 사본 둘이 모두 갱신에 성공해(WP-2901 PoC) 로그아웃 경고가 맞지 않는다.
+  gemini: { label: 'Gemini 로그인', program: 'Antigravity', file: { fileName: '토큰 파일', jsonExtension: false, sharedLoginLogsOut: false } },
 };
 
 /** 로그인 정보로 연결하는 계정인지 — 연결 창이 토큰 칸 대신 로그인 정보 칸을 그린다. 표에서 program 이 있는 종류다. */
@@ -25,9 +37,14 @@ export function accountLabel(provider: CredentialProvider): string {
   return ACCOUNTS[provider].label;
 }
 
-/** 로그인 정보를 쓰는 프로그램 이름(Gen:iA Code·Codex). */
+/** 로그인 정보를 쓰는 프로그램 이름(Gen:iA Code·Codex·Antigravity). */
 export function loginProgram(provider: LoginProvider): string {
   return ACCOUNTS[provider].program!;
+}
+
+/** 로그인 정보 계정의 파일 규칙(파일 이름·JSON 확장자·공유 로그아웃). */
+export function loginFileRule(provider: LoginProvider): LoginFileRule {
+  return ACCOUNTS[provider].file!;
 }
 
 /**

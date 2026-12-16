@@ -177,6 +177,99 @@ class AdminAgentAccountApiTest extends IntegrationTestBase {
         .doesNotContain("fake-refresh-SECRET");
   }
 
+  /** Gemini(Antigravity) 로그인 파일 원문(가짜 값) — 중첩 키(auth_method·unified)를 포함한다. */
+  private static final String GEMINI_JSON =
+      "{\"token\":{\"access_token\":\"a\",\"refresh_token\":\"secret-refresh-xyz\","
+          + "\"expiry\":\"2026-12-16T05:00:00Z\"},\"auth_method\":\"oauth\",\"unified\":{\"x\":1}}";
+
+  private ResultActions registerGemini(String loginInfo) throws Exception {
+    return register(new AgentAccountRequest("gemini", null, null, null, loginInfo, null));
+  }
+
+  @Test
+  void registerGemini_created_listedAsGeminiLogin() throws Exception {
+    JsonNode created =
+        json(
+            registerGemini(GEMINI_JSON)
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.provider").value("gemini"))
+                .andExpect(jsonPath("$.label").value("Gemini 로그인 계정")));
+    long id = created.get("id").asLong();
+    assertThat(om.writeValueAsString(created)).doesNotContain("secret-refresh-xyz");
+
+    JsonNode list = json(call(get(BASE), admin).andExpect(status().isOk()));
+    JsonNode listed = null;
+    for (JsonNode n : list) if (n.get("id").asLong() == id) listed = n;
+    assertThat(listed).isNotNull();
+    assertThat(listed.get("provider").asString()).isEqualTo("gemini");
+  }
+
+  @Test
+  void registerGemini_storedPlaintextKeepsKeys() throws Exception {
+    long id = json(registerGemini(GEMINI_JSON).andExpect(status().isCreated())).get("id").asLong();
+
+    var row = accounts.findActive(id).orElseThrow();
+    JsonNode stored = om.readTree(encryptionService.decrypt(row.encryptedSecret()));
+    JsonNode in = om.readTree(GEMINI_JSON);
+    assertThat(stored).isEqualTo(in);
+    assertThat(stored.get("token").has("expiry")).isTrue();
+    assertThat(stored.get("unified").has("x")).isTrue();
+  }
+
+  @Test
+  void registerGemini_badInputs_400() throws Exception {
+    String noRefresh = "{\"token\":{\"access_token\":\"secret-refresh-xyz\"}}";
+    String chatgpt = "{\"tokens\":{\"refresh_token\":\"secret-refresh-xyz\"}}";
+    String[][] cases = {
+      {noRefresh, "로그인을 이어 갈 정보(갱신 토큰)가 없어요 — agy login 을 다시 해 주세요."},
+      {chatgpt, "ChatGPT 로그인 정보예요 — Gemini 로그인 정보를 넣어 주세요."},
+      {"not json secret-refresh-xyz", "로그인 정보를 읽지 못했어요 — 파일 내용을 빠짐없이 붙여 넣어 주세요."}
+    };
+    for (String[] c : cases) {
+      String body =
+          registerGemini(c[0])
+              .andExpect(status().isBadRequest())
+              .andReturn()
+              .getResponse()
+              .getContentAsString();
+      assertThat(body).contains(c[1]).doesNotContain("secret-refresh-xyz");
+    }
+  }
+
+  @Test
+  void registerChatgpt_withGeminiFile_400() throws Exception {
+    String body =
+        register(new AgentAccountRequest("chatgpt", null, null, null, GEMINI_JSON, null))
+            .andExpect(status().isBadRequest())
+            .andReturn()
+            .getResponse()
+            .getContentAsString();
+    assertThat(body)
+        .contains("Gemini 로그인 정보예요 — ChatGPT 로그인 정보를 넣어 주세요.")
+        .doesNotContain("secret-refresh-xyz");
+  }
+
+  @Test
+  void registerGemini_twice_409() throws Exception {
+    registerGemini(GEMINI_JSON).andExpect(status().isCreated());
+    registerGemini(GEMINI_JSON)
+        .andExpect(status().isConflict())
+        .andExpect(jsonPath("$.errors.code").value("AGENT_ACCOUNT_DUPLICATE"));
+  }
+
+  /** agy 가 access token·expiry 만 갱신한 같은 로그인 파일을 다시 넣어도 refresh token 이 같으면 같은 계정(409)이다. */
+  @Test
+  void registerGemini_sameRefreshAfterAccessTokenRefresh_409() throws Exception {
+    registerGemini(GEMINI_JSON).andExpect(status().isCreated());
+    String refreshed =
+        GEMINI_JSON
+            .replace("\"access_token\":\"a\"", "\"access_token\":\"b\"")
+            .replace("2026-12-16T05:00:00Z", "2026-12-16T06:00:00Z");
+    registerGemini(refreshed)
+        .andExpect(status().isConflict())
+        .andExpect(jsonPath("$.errors.code").value("AGENT_ACCOUNT_DUPLICATE"));
+  }
+
   @Test
   void registerOpencodeRejectsPodUnsafeProviderId() throws Exception {
     var bad =

@@ -1,5 +1,5 @@
 // AI 계정 추가·수정 창(WP-1451) — 계정 탭의 「+ 계정 추가」와 줄 메뉴 「수정」이 연다.
-// 추가: 종류(Claude 구독 / OpenAI 호환 / ChatGPT 로그인 / Gen:iA 로그인) + 라벨(비우면 서버가 「<종류> 계정」) + 종류별 입력.
+// 추가: 종류(Claude 구독 / OpenAI 호환 / ChatGPT 로그인 / Gemini 로그인 / Gen:iA 로그인) + 라벨(비우면 서버가 「<종류> 계정」) + 종류별 입력.
 // 수정: 라벨 바꾸기 + (선택) 키 교체. 종류는 바꾸지 못한다(표시만). 비밀값(토큰·API Key·로그인 정보)은 응답에 없으니 채워 두지 않고, 바꾼 칸만 보낸다.
 // 종류별 입력부와 길이 규칙은 AI 별 연결 창(ProviderCredentialDialog)과 같은 것(credential-fields·lib/loginInfo)을 쓴다.
 // OpenAI 호환 계정의 키 교체는 연결 설정(주소+키)을 통째로 바꾼다. 응답에 주소가 없어 채워 둘 수 없으니, 수정 창의 키 교체는 프리셋·주소를
@@ -27,7 +27,7 @@ import { Label } from '@/components/ui/label';
 import { RadioGroup, RadioGroupItem } from '@/components/ui/radio-group';
 import { agentAccountKeys, useCreateAgentAccount, useUpdateAgentAccount } from '@/hooks/queries/useAgentAccounts';
 import { useSingleLineEnter } from '@/hooks/useSingleLineEnter';
-import { accountLabel, isLoginProvider } from '@/lib/agentAccount';
+import { accountLabel, isLoginProvider, loginFileRule } from '@/lib/agentAccount';
 import { useAnthropicWorkspaceId } from '@/lib/anthropicWorkspaceId';
 import { extractApiError, handleApiError } from '@/lib/api-error';
 import { checkLoginInfo } from '@/lib/loginInfo';
@@ -45,8 +45,8 @@ import {
   OpencodeConnectionFields,
 } from './credential-fields/OpencodeConnectionFields';
 
-/** 고르는 순서 — 키로 넣는 두 종류, 로그인 정보로 넣는 두 종류. */
-const KINDS: readonly CredentialProvider[] = ['anthropic', 'opencode', 'chatgpt', 'genia'];
+/** 고르는 순서 — 키로 넣는 두 종류, 로그인 정보로 넣는 세 종류(ChatGPT · Gemini · Gen:iA). */
+const KINDS: readonly CredentialProvider[] = ['anthropic', 'opencode', 'chatgpt', 'gemini', 'genia'];
 
 /** 라벨 최대 길이 — 서버 @Size(max = 80) 과 같다. */
 const LABEL_MAX = 80;
@@ -54,7 +54,10 @@ const LABEL_MAX = 80;
 /** 수정 창의 OpenAI 호환 키 교체 안내 — 주소는 응답에 없어 다시 받는다. */
 const OPENCODE_REENTER_HINT = '주소는 보안상 다시 받지 않아요. 키를 바꾸려면 주소도 다시 넣어 주세요.';
 
-/** 로그인 계정(ChatGPT·Gen:iA) 안내 — 같은 auth.json 을 두 곳에서 쓰면 갱신 토큰이 1회용이라 한쪽 로그인이 풀린다. */
+/**
+ * 로그인 계정(ChatGPT·Gen:iA) 안내 — 같은 auth.json 을 두 곳에서 쓰면 갱신 토큰이 1회용이라 한쪽 로그인이 풀린다.
+ * Gemini 는 이 규칙이 알려져 있지 않아 경고를 달지 않는다(WP-2902).
+ */
 const LOGIN_FILE_WARNING =
   '내 컴퓨터에서 쓰던 로그인 파일을 그대로 넣지 마세요. 이 계정용으로 새로 로그인한 파일을 넣어야 해요. 같은 로그인을 두 곳에서 쓰면 한쪽이 로그아웃돼요.';
 
@@ -412,13 +415,15 @@ export function AgentAccountDialog({ account, onClose }: Props) {
                   {/* 수정 창에서 로그인이 끝났으면 붙여 넣기 칸은 숨기고 성공 표시만 남긴다. */}
                   {!(editing && loginDone) && (
                     <>
-                      <p
-                        className="rounded-md bg-warning-subtle px-3 py-2 text-xs text-warning"
-                        role="note"
-                        data-testid="agent-account-login-warning"
-                      >
-                        {LOGIN_FILE_WARNING}
-                      </p>
+                      {loginFileRule(kind).sharedLoginLogsOut && (
+                        <p
+                          className="rounded-md bg-warning-subtle px-3 py-2 text-xs text-warning"
+                          role="note"
+                          data-testid="agent-account-login-warning"
+                        >
+                          {LOGIN_FILE_WARNING}
+                        </p>
+                      )}
                       <LoginInfoField provider={kind} value={loginInfo} onChange={setLoginInfo} check={loginCheck} />
                     </>
                   )}

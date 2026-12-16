@@ -1,4 +1,4 @@
-// 로그인 정보 칸(WP-1296·1297, 공용화 WP-1451) — Gen:iA·ChatGPT 프로그램이 로그인한 결과(auth.json 내용)를 받는다.
+// 로그인 정보 칸(WP-1296·1297, 공용화 WP-1451) — Gen:iA·ChatGPT·Gemini 프로그램이 로그인한 결과(auth.json·토큰 파일 내용)를 받는다.
 // 만드는 순서 안내 + 붙여넣기·끌어다 놓기·파일 선택 + 넣은 뒤엔 내용(토큰)을 펼치지 않고 크기만 + 브라우저 미리 확인(어떤 로그인·어느 계정·언제까지).
 // 계정 목록의 계정 창(AgentAccountDialog)이 쓴다. 글(value)과 확인 결과(check)는 부르는 쪽이 갖는다 — 제출 가능 여부를 그쪽이 정하므로.
 import { useMemo, useRef, useState } from 'react';
@@ -6,7 +6,7 @@ import { useMemo, useRef, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { Label } from '@/components/ui/label';
 import { Textarea } from '@/components/ui/textarea';
-import { accountLabel } from '@/lib/agentAccount';
+import { accountLabel, loginFileRule } from '@/lib/agentAccount';
 import { isFileDrag } from '@/lib/clipboardFiles';
 import { formatFileSize, formatMonthDayClock } from '@/lib/formatters';
 import type { LoginInfoCheck } from '@/lib/loginInfo';
@@ -23,11 +23,18 @@ const STEPS: Record<LoginProvider, { steps: React.ReactNode[]; path: string }> =
     steps: [<>내 컴퓨터 터미널에서 <Code>genia</Code> 를 띄우고 <Code>/login genia</Code></>, '이 목록 전용 Gen:iA 계정으로 로그인'],
     path: '~/.genia/agent/auth.json',
   },
+  gemini: {
+    steps: [<>내 컴퓨터 터미널에서 <Code>agy login</Code></>, '브라우저에서 이 목록 전용 Google 계정으로 로그인'],
+    path: '~/.gemini/antigravity-cli/antigravity-oauth-token-unified',
+  },
 };
 
-/** 안내 문장 안의 명령·경로. */
-function Code({ children }: { children: React.ReactNode }) {
-  return <code className="rounded bg-muted px-1 font-mono text-xs">{children}</code>;
+/**
+ * 안내 문장 안의 명령·경로. wrap 이면 긴 경로(Gemini 토큰 파일)가 좁은 화면에서 넘치지 않게 어디서든 줄을 바꾼다 —
+ * 짧은 명령(agy login 등)은 글자 중간에서 끊기지 않게 wrap 을 켜지 않는다.
+ */
+function Code({ children, wrap = false }: { children: React.ReactNode; wrap?: boolean }) {
+  return <code className={cn('rounded bg-muted px-1 font-mono text-xs', wrap && 'break-all')}>{children}</code>;
 }
 
 interface Props {
@@ -73,7 +80,7 @@ export function LoginInfoField({ provider, value, onChange, check }: Props) {
             <li key={i}>{s}</li>
           ))}
           <li>
-            <Code>{path}</Code> 을 아래에 넣기
+            <Code wrap>{path}</Code> 을 아래에 넣기
           </li>
         </ol>
       </div>
@@ -86,7 +93,8 @@ export function LoginInfoField({ provider, value, onChange, check }: Props) {
           <input
             ref={fileRef}
             type="file"
-            accept="application/json,.json"
+            // Gemini 토큰 파일(antigravity-oauth-token-unified)은 확장자가 없어 .json 제한을 걸면 선택 창에서 막힌다 — 제한을 두지 않는다
+            accept={loginFileRule(provider).jsonExtension ? 'application/json,.json' : undefined}
             className="hidden"
             onChange={(e) => void readFile(e.target.files?.[0])}
             data-testid="login-info-file"

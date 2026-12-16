@@ -11,8 +11,11 @@ import tools.jackson.databind.ObjectMapper;
 import tools.jackson.databind.node.ObjectNode;
 
 /**
- * 「로그인 정보」(Gen:iA Code·Codex 의 auth.json) 검증·다듬기(WP-1296·1297). 붙여 넣은 파일 내용을 그 프로그램이 읽는 데 필요한 키만 남긴
- * JSON 으로 바꾼다 — 서버는 이 결과를 암호화해 저장하고 Pod 안에서만 파일이 된다.
+ * 「로그인 정보」(Gen:iA Code·Codex 의 auth.json, Antigravity 의 토큰 파일) 검증·다듬기(WP-1296·1297·2902). 붙여 넣은 파일
+ * 내용을 그 프로그램이 읽는 데 필요한 키만 남긴 JSON 으로 바꾼다 — 서버는 이 결과를 암호화해 저장하고 Pod 안에서만 파일이 된다.
+ *
+ * <p>Gemini(Antigravity)는 예외로 다른 프로그램의 자격 증명 키({@link #FOREIGN_KEYS})만 빼고 나머지 키를 모두 남겨 다시 직렬화한다 —
+ * 파일 형식이 공개 규격이 아니라 어떤 키가 필요한지 서버가 알 수 없고, 하나라도 빠지면 agy 가 로그인을 못 읽을 수 있어서다.
  *
  * <p>예외 문구에는 입력 값을 절대 싣지 않는다(Jackson 파싱 오류 문구도 입력 조각을 인용하므로 버린다).
  */
@@ -24,6 +27,9 @@ public final class LoginInfoNormalizer {
   private static final List<String> CHATGPT_TOKEN_KEYS =
       List.of("id_token", "access_token", "refresh_token", "account_id");
 
+  /** Gemini 저장값에서 버리는 다른 프로그램의 자격 증명 키 — agy 의 키가 아님이 알려진 것만(그 밖은 남긴다). */
+  private static final List<String> FOREIGN_KEYS = List.of("tokens", "OPENAI_API_KEY", "genia");
+
   static final String UNREADABLE = "로그인 정보를 읽지 못했어요 — 파일 내용을 빠짐없이 붙여 넣어 주세요.";
   static final String EMPTY = "로그인 정보를 넣어 주세요.";
   static final String NOT_CHATGPT = "ChatGPT 로 로그인한 정보가 아니에요 — codex login 에서 ChatGPT 로그인을 골라 주세요.";
@@ -31,20 +37,30 @@ public final class LoginInfoNormalizer {
   static final String GENIA_GIVEN = "Gen:iA 로그인 정보예요 — ChatGPT 로그인 정보를 넣어 주세요.";
   static final String NOT_GENIA = "Gen:iA 로그인 정보가 아니에요 — genia 에서 /login genia 로 로그인해 주세요.";
   static final String CHATGPT_GIVEN = "ChatGPT 로그인 정보예요 — Gen:iA 로그인 정보를 넣어 주세요.";
+  static final String NO_REFRESH_GEMINI = "로그인을 이어 갈 정보(갱신 토큰)가 없어요 — agy login 을 다시 해 주세요.";
+  static final String NOT_GEMINI = "Gemini 로그인 정보가 아니에요 — agy login 으로 로그인해 주세요.";
+  static final String CHATGPT_GIVEN_GEMINI = "ChatGPT 로그인 정보예요 — Gemini 로그인 정보를 넣어 주세요.";
+  static final String GENIA_GIVEN_GEMINI = "Gen:iA 로그인 정보예요 — Gemini 로그인 정보를 넣어 주세요.";
+  static final String GEMINI_GIVEN_CHATGPT = "Gemini 로그인 정보예요 — ChatGPT 로그인 정보를 넣어 주세요.";
+  static final String GEMINI_GIVEN_GENIA = "Gemini 로그인 정보예요 — Gen:iA 로그인 정보를 넣어 주세요.";
 
   private LoginInfoNormalizer() {}
 
   /**
    * provider 에 맞게 검증하고 다듬은 JSON 문자열을 돌려준다.
    *
-   * @param provider {@link AgentProviders#GENIA} 또는 {@link AgentProviders#CHATGPT}
+   * @param provider {@link AgentProviders#GENIA}·{@link AgentProviders#CHATGPT}·{@link
+   *     AgentProviders#GEMINI}
    * @param raw 붙여 넣은 auth.json 내용
    * @throws InvalidProviderCredentialException 형식이 맞지 않음(400)
    */
   public static String normalize(String provider, String raw) {
     if (raw == null || raw.isBlank()) throw new InvalidProviderCredentialException(EMPTY);
     JsonNode root = parseObject(raw.strip());
-    ObjectNode out = AgentProviders.CHATGPT.equals(provider) ? chatgpt(root) : genia(root);
+    ObjectNode out;
+    if (AgentProviders.GEMINI.equals(provider)) out = gemini(root);
+    else if (AgentProviders.CHATGPT.equals(provider)) out = chatgpt(root);
+    else out = genia(root);
     try {
       return MAPPER.writeValueAsString(out);
     } catch (JacksonException e) {
@@ -73,8 +89,11 @@ public final class LoginInfoNormalizer {
   private static ObjectNode chatgpt(JsonNode root) {
     JsonNode tokens = root.path("tokens");
     if (!tokens.isObject()) {
+      // Gemini 모양(token 객체)을 먼저 본다 — 어느 계정에 넣었는지 알려 주려는 것이다.
       throw new InvalidProviderCredentialException(
-          root.path("genia").isObject() ? GENIA_GIVEN : NOT_CHATGPT);
+          root.path("token").isObject()
+              ? GEMINI_GIVEN_CHATGPT
+              : root.path("genia").isObject() ? GENIA_GIVEN : NOT_CHATGPT);
     }
     if (!isChatgptMode(root)) throw new InvalidProviderCredentialException(NOT_CHATGPT);
     if (isBlankText(tokens.get("refresh_token"))) {
@@ -111,8 +130,11 @@ public final class LoginInfoNormalizer {
   private static ObjectNode genia(JsonNode root) {
     JsonNode genia = root.path("genia");
     if (!genia.isObject()) {
+      // Gemini 모양(token 객체)을 먼저 본다 — 어느 계정에 넣었는지 알려 주려는 것이다.
       throw new InvalidProviderCredentialException(
-          root.path("tokens").isObject() ? CHATGPT_GIVEN : NOT_GENIA);
+          root.path("token").isObject()
+              ? GEMINI_GIVEN_GENIA
+              : root.path("tokens").isObject() ? CHATGPT_GIVEN : NOT_GENIA);
     }
     if (!"oauth".equals(genia.path("type").asString(null)) || isBlankText(genia.get("refresh"))) {
       throw new InvalidProviderCredentialException(NOT_GENIA);
@@ -123,8 +145,31 @@ public final class LoginInfoNormalizer {
   }
 
   /**
+   * Gemini(Antigravity) 토큰 파일 — 최상위 {@code token} 이 객체이고 그 안 refresh_token 이 비어 있지 않은 문자열이어야 한다.
+   * 통과하면 받은 객체를 그대로 돌려주되(클래스 주석: agy 가 읽는 키를 서버가 다 알 수 없다), 다른 프로그램의 자격 증명으로 알려진 최상위 키 ({@link
+   * #FOREIGN_KEYS} — Codex 의 tokens·OPENAI_API_KEY, Gen:iA 의 genia)는 버린다 — 섞어 붙여 넣은 남의 토큰·API 키가
+   * Gemini 계정에 저장되고 Pod 로 내려가지 않게. token 객체가 없으면 판정 순서는 tokens 객체 → ChatGPT 문구, genia 객체 → Gen:iA
+   * 문구, 그 밖 NOT_GEMINI(token 이 문자열인 경우 포함).
+   */
+  private static ObjectNode gemini(JsonNode root) {
+    JsonNode token = root.path("token");
+    if (!token.isObject()) {
+      throw new InvalidProviderCredentialException(
+          root.path("tokens").isObject()
+              ? CHATGPT_GIVEN_GEMINI
+              : root.path("genia").isObject() ? GENIA_GIVEN_GEMINI : NOT_GEMINI);
+    }
+    if (isBlankText(token.get("refresh_token"))) {
+      throw new InvalidProviderCredentialException(NO_REFRESH_GEMINI);
+    }
+    ObjectNode out = ((ObjectNode) root).deepCopy(); // parseObject 가 객체임을 보장한다.
+    out.remove(FOREIGN_KEYS);
+    return out;
+  }
+
+  /**
    * 다듬어 저장한 로그인 정보에서 계정 이메일을 꺼낸다(메타 표시용, best-effort) — chatgpt 는 tokens.id_token JWT 본문의 email (서명
-   * 검증 없음 — 표시만 한다), genia 는 genia.email. 읽지 못하면 null.
+   * 검증 없음 — 표시만 한다), genia 는 genia.email, gemini 는 읽지 않는다(null). 읽지 못하면 null.
    */
   public static String accountEmail(String provider, String stored) {
     try {

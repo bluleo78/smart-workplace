@@ -195,6 +195,97 @@ class LoginInfoNormalizerTest {
     }
   }
 
+  /** Gemini(Antigravity) auth 파일 모양(가짜 값, 중첩 키 포함). */
+  static String geminiAuthJson() {
+    return "{\"token\":{\"access_token\":\"a\",\"refresh_token\":\"secret-refresh-xyz\","
+        + "\"expiry\":\"2026-12-16T05:00:00Z\"},\"auth_method\":\"oauth\",\"unified\":{\"x\":1}}";
+  }
+
+  private static java.util.Set<String> keys(JsonNode n) {
+    return n.properties().stream()
+        .map(e -> e.getKey())
+        .collect(java.util.stream.Collectors.toCollection(java.util.TreeSet::new));
+  }
+
+  /** Gemini — 다른 프로그램의 자격 증명 키가 없는 파일은 키를 모두 남겨 다시 직렬화한다(최상위·token·unified 키 집합이 같다). */
+  @Test
+  void gemini_keepsWholeObject() throws Exception {
+    JsonNode in = OM.readTree(geminiAuthJson());
+    JsonNode out =
+        OM.readTree(LoginInfoNormalizer.normalize(AgentProviders.GEMINI, " " + geminiAuthJson()));
+
+    assertThat(keys(out)).isEqualTo(keys(in));
+    assertThat(keys(out.get("token"))).isEqualTo(keys(in.get("token")));
+    assertThat(keys(out.get("unified"))).isEqualTo(keys(in.get("unified")));
+    assertThat(out).isEqualTo(in);
+  }
+
+  /** Gemini — 섞어 붙여 넣은 다른 프로그램의 자격 증명 키(tokens·OPENAI_API_KEY·genia)는 버리고 나머지 키는 남긴다. */
+  @Test
+  void gemini_dropsForeignCredentialKeys() throws Exception {
+    String mixed =
+        "{\"token\":{\"refresh_token\":\"r\"},\"auth_method\":\"oauth\","
+            + "\"tokens\":{\"refresh_token\":\"x\"},\"OPENAI_API_KEY\":\"sk-1\",\"genia\":{\"type\":\"oauth\"}}";
+    JsonNode out = OM.readTree(LoginInfoNormalizer.normalize(AgentProviders.GEMINI, mixed));
+
+    assertThat(keys(out)).containsExactlyInAnyOrder("token", "auth_method");
+  }
+
+  /** Gemini — 갱신 토큰이 없음·빈 값·공백·숫자면 갱신 토큰 문구, token 이 문자열이면 Gemini 아님 문구. 값은 싣지 않는다. */
+  @Test
+  void gemini_missingOrBlankRefresh_rejected() {
+    for (String refresh :
+        new String[] {
+          "",
+          ",\"refresh_token\":\"\"",
+          ",\"refresh_token\":\"  \"",
+          ",\"refresh_token\":123",
+          ",\"refresh_token\":null"
+        }) {
+      assertRejects(
+          AgentProviders.GEMINI,
+          "{\"token\":{\"access_token\":\"secret-refresh-xyz\"" + refresh + "}}",
+          LoginInfoNormalizer.NO_REFRESH_GEMINI);
+    }
+    assertRejects(
+        AgentProviders.GEMINI,
+        "{\"token\":\"secret-refresh-xyz\"}",
+        LoginInfoNormalizer.NOT_GEMINI);
+  }
+
+  /** Gemini — 다른 로그인 파일은 각자 문구로, 모르는 모양은 Gemini 아님, JSON 아님·배열은 읽지 못함. */
+  @Test
+  void gemini_otherShapes_rejected() {
+    assertRejects(
+        AgentProviders.GEMINI,
+        "{\"tokens\":{\"refresh_token\":\"secret-refresh-xyz\"}}",
+        LoginInfoNormalizer.CHATGPT_GIVEN_GEMINI);
+    assertRejects(
+        AgentProviders.GEMINI,
+        "{\"genia\":{\"refresh\":\"secret-refresh-xyz\"}}",
+        LoginInfoNormalizer.GENIA_GIVEN_GEMINI);
+    assertRejects(
+        AgentProviders.GEMINI, "{\"a\":\"secret-refresh-xyz\"}", LoginInfoNormalizer.NOT_GEMINI);
+    assertRejects(
+        AgentProviders.GEMINI, "not json secret-refresh-xyz", LoginInfoNormalizer.UNREADABLE);
+    assertRejects(
+        AgentProviders.GEMINI, "[\"secret-refresh-xyz\"]", LoginInfoNormalizer.UNREADABLE);
+  }
+
+  /** ChatGPT·Gen:iA 계정에 Gemini 파일을 넣으면 Gemini 로그인 정보라고 알린다. */
+  @Test
+  void chatgptAndGenia_geminiFile_rejected() {
+    assertRejects(
+        AgentProviders.CHATGPT, geminiAuthJson(), LoginInfoNormalizer.GEMINI_GIVEN_CHATGPT);
+    assertRejects(AgentProviders.GENIA, geminiAuthJson(), LoginInfoNormalizer.GEMINI_GIVEN_GENIA);
+  }
+
+  /** Gemini 는 이메일을 읽지 않는다 — 항상 null. */
+  @Test
+  void gemini_accountEmailIsNull() {
+    assertThat(LoginInfoNormalizer.accountEmail(AgentProviders.GEMINI, geminiAuthJson())).isNull();
+  }
+
   /** 계정 이메일 — chatgpt 는 id_token 본문의 email, genia 는 genia.email, 읽지 못하면 null. */
   @Test
   void accountEmail_readsEmailBestEffort() {
