@@ -790,7 +790,7 @@ describe('맡을 수 있는 난이도 고르기 (WP-2245)', () => {
       detailWithDifficulty(SET_HIGH),
     ])
     expect(await screen.findByTestId('agent-difficulty-select')).toHaveTextContent('상')
-    expect(screen.getByTestId('agent-duty-section')).toHaveTextContent('개발자 할당 단계가 이슈 난이도 이상을 맡을 수 있는 AI 만 고릅니다')
+    expect(screen.getByTestId('agent-duty-section')).toHaveTextContent('개발자 할당 단계가 이슈 난이도 이상을 맡을 수 있는 AI만 고릅니다')
     unmount()
 
     await renderDetail(100, {}, [
@@ -1348,7 +1348,7 @@ test('기본 → 외부 — PUT 뒤 「연결 방법」이 도움말 외부 도�
   await user.click(screen.getByTestId('agent-run-mode-apply'))
   const confirm = await screen.findByTestId('agent-run-mode-confirm')
   expect(confirm).toHaveTextContent('실행 방식을 외부로 바꿀까요?')
-  expect(confirm).toHaveTextContent('Works 는 이 AI 의 이슈·멘션에 더는 바로 답하지 않아요.')
+  expect(confirm).toHaveTextContent('Works 는 이 AI의 이슈·멘션에 더는 바로 답하지 않아요.')
   expect(calls.runtimes).toEqual([])
   await user.click(within(confirm).getByTestId('agent-run-mode-confirm-apply'))
 
@@ -1452,7 +1452,7 @@ test('상태 — 사용 끄기는 확인창을 거쳐 active=false 로 저장되
   await waitFor(() => expect(calls.actives).toEqual([{ active: false, expectedActive: true }]))
   // 상세 머리에 배지, 정지된 AI 에는 새 키를 발급하지 않고(남은 키 폐기는 가능) AI 계정은 보기만.
   await waitFor(() => expect(screen.getByRole('switch', { name: '사용' })).not.toBeChecked())
-  expect(await screen.findByTestId('key-issue-blocked')).toHaveTextContent('사용 중지된 AI 는 새 키를 발급할 수 없음')
+  expect(await screen.findByTestId('key-issue-blocked')).toHaveTextContent('사용 중지된 AI는 새 키를 발급할 수 없음')
   expect(screen.queryByTestId('key-issue-form')).not.toBeInTheDocument()
   expect(screen.getByTestId('key-revoke-1')).toBeInTheDocument()
   expect(screen.queryByTestId('oauth-token-register')).not.toBeInTheDocument()

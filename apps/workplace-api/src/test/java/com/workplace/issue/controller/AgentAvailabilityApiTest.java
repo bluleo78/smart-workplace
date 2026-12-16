@@ -211,7 +211,7 @@ class AgentAvailabilityApiTest extends IntegrationTestBase {
         "claude-code",
         AgentWorkState.NOTE_FINISHED_WITHOUT_MOVE,
         now);
-    work(issue(project2Id), agent, "WAITING", "workplace", "같은 AI 의 앞 회차가 끝나기를 기다립니다", now);
+    work(issue(project2Id), agent, "WAITING", "workplace", "같은 AI의 앞 회차가 끝나기를 기다립니다", now);
     work(issue(projectId), agent, "WAITING", "claude-code", "선행 풀림 — 자리 대기(앞 WP-1)", now);
 
     JsonNode j = avail(me, agent).get("agents").get(0);

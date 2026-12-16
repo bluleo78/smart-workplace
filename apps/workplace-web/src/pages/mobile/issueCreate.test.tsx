@@ -269,7 +269,7 @@ describe('모바일 이슈 생성 시트 — AI 에게 맡기기(WP-1315)', () =
   test('줄은 늘 보이고, 맡기면 헤더가 「만들고 지금 실행」 — 「만들기만」은 일정까지만 저장한다', async () => {
     const { user, api, sent, puts, sheet } = await openPersonal()
     const toggle = within(sheet).getByTestId('create-ai-handoff-toggle')
-    expect(toggle).toHaveTextContent('AI 에게 맡기기')
+    expect(toggle).toHaveTextContent('AI에게 맡기기')
     expect(toggle).toHaveTextContent('안 함')
     expect(screen.getByTestId('issue-create-submit')).toHaveTextContent('생성')
 

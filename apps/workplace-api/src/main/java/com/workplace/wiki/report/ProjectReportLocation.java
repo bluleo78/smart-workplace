@@ -38,7 +38,7 @@ public class ProjectReportLocation {
   static final String UNDER_TEMPLATE = "템플릿 아래에는 리포트를 둘 수 없어요.";
 
   /** AI 가 쓴 리포트 페이지를 고른 요청의 400 문구. */
-  static final String UNDER_AI_REPORT = "AI 가 쓴 리포트 페이지 아래에는 둘 수 없어요.";
+  static final String UNDER_AI_REPORT = "AI가 쓴 리포트 페이지 아래에는 둘 수 없어요.";
 
   private final WikiSystemPageWriter writer;
   private final ProjectReportSettingRepository settings;

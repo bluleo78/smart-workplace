@@ -14,7 +14,7 @@ public class AgentAccountInUseException extends RuntimeException implements Code
   public static final String CODE = "AGENT_ACCOUNT_IN_USE";
 
   public AgentAccountInUseException() {
-    super("이 계정을 쓰는 AI 가 있어요 — AI 를 다른 계정으로 옮긴 뒤 폐기해 주세요");
+    super("이 계정을 쓰는 AI가 있어요 — AI를 다른 계정으로 옮긴 뒤 폐기해 주세요");
   }
 
   /** 응답 상태 — 항상 409. */

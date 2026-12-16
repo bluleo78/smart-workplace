@@ -12,7 +12,7 @@ export const DIFFICULTY_LABEL: Record<AgentDifficulty, string> = { HIGH: '상', 
 export const DIFFICULTY_OPTIONS = Object.keys(DIFFICULTY_LABEL) as AgentDifficulty[];
 
 /** 고르기 안내 문구 — 개발자 할당 단계의 자격 기준을 알린다. */
-export const DIFFICULTY_HINT = '개발자 할당 단계가 이슈 난이도 이상을 맡을 수 있는 AI 만 고릅니다';
+export const DIFFICULTY_HINT = '개발자 할당 단계가 이슈 난이도 이상을 맡을 수 있는 AI만 고릅니다';
 
 /** 「기본 — 하 (opencode)」 — 기본 항목 글자. 도구를 모르면 「모름」. */
 export function defaultDifficultyLabel(level: AgentDifficulty, tool: string | null | undefined): string {

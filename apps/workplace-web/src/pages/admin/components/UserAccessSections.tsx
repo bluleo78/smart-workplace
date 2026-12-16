@@ -96,7 +96,7 @@ export function UserActiveSection({
             <AlertDialogTitle>{isAgent ? '에이전트 비활성화' : '사용자 비활성화'}</AlertDialogTitle>
             <AlertDialogDescription>
               {isAgent
-                ? '비활성화하면 이 AI 는 이 워크스페이스에 접속하거나 일할 수 없어요. 다른 워크스페이스는 그대로예요. 계속할까요?'
+                ? '비활성화하면 이 AI는 이 워크스페이스에 접속하거나 일할 수 없어요. 다른 워크스페이스는 그대로예요. 계속할까요?'
                 : '비활성화하면 이 사용자는 이 워크스페이스에 들어올 수 없어요. 다른 워크스페이스와 계정은 그대로예요. 계속할까요?'}
             </AlertDialogDescription>
           </AlertDialogHeader>
@@ -122,7 +122,7 @@ export function UserActiveSection({
         title="활성 상태"
         description={
           isAgent
-            ? '비활성 AI 는 이 워크스페이스에 접속하거나 일할 수 없어요. 다른 워크스페이스에는 영향이 없어요.'
+            ? '비활성 AI는 이 워크스페이스에 접속하거나 일할 수 없어요. 다른 워크스페이스에는 영향이 없어요.'
             : '비활성 구성원은 이 워크스페이스에 들어올 수 없어요. 다른 워크스페이스에는 영향이 없어요.'
         }
       >

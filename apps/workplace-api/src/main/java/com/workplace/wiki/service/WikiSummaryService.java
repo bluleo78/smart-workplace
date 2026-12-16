@@ -196,7 +196,7 @@ public class WikiSummaryService {
             .map(WikiAiAgentSummaryClient.Res::summary)
             .map(String::strip)
             .filter(s -> !s.isEmpty())
-            .orElseThrow(() -> new WikiSummaryFailedException("AI 가 빈 요약을 돌려줬습니다.", null));
+            .orElseThrow(() -> new WikiSummaryFailedException("AI가 빈 요약을 돌려줬습니다.", null));
     // 저장 — 오래된 결과가 새 요약을 덮지 않도록 조건부 갱신. 갱신됐으면 RETURNING 으로 받은 최신 행(AI 호출 중 바뀐 버전·본문 길이 포함)으로,
     // 더 새 요약이 있어 갱신하지 않았을 때만 다시 읽어 상태를 계산한다. 두 경우 모두 요약이 있어 비서 조회는 일어나지 않는다.
     return writeTx.execute(

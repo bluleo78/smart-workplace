@@ -512,7 +512,7 @@ describe('＋ 속성 시트', () => {
       const handoff = within(ai).getByTestId('sheet-ai-handoff')
       const classify = within(ai).getByTestId('ai-classify-btn')
       expect(wf).toHaveTextContent('작업 단계')
-      expect(handoff).toHaveTextContent('AI 에게 맡기기')
+      expect(handoff).toHaveTextContent('AI에게 맡기기')
       expect(follows(wf, handoff)).toBe(true)
       expect(follows(handoff, classify)).toBe(true)
       // 구분선은 첫 절을 뺀 절마다 하나 — 보이는 절 3개면 2개.

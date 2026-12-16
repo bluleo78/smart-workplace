@@ -110,7 +110,7 @@ export function AgentRunSection({ agent, templates, worksRun, savedTemplateName,
             )
           )}
           <DetailGroup title="접속 키" data-help="agent.run.keys">
-            <AgentKeysSection {...keyProps} canIssue={false} blockedNote="사용 중지된 AI 는 새 키를 발급할 수 없음" />
+            <AgentKeysSection {...keyProps} canIssue={false} blockedNote="사용 중지된 AI는 새 키를 발급할 수 없음" />
           </DetailGroup>
         </>
       ) : agent.runMode === 'WORKSPACE' && worksRun ? (
@@ -157,7 +157,7 @@ export function AgentRunSection({ agent, templates, worksRun, savedTemplateName,
 function cardLockReason(agent: AgentResponse, running: boolean): string | null {
   if (agent.type === 'PERSONAL') return '개인 비서는 기본 방식만 가능';
   if (agent.type === 'WORKSPACE') return '공통 비서는 기본 방식만 가능 — 지정을 먼저 풀어야 바꿀 수 있음';
-  if (!agent.isActive) return '사용 중지된 AI 는 바꿀 수 없음';
+  if (!agent.isActive) return '사용 중지된 AI는 바꿀 수 없음';
   if (running) return '실행 중에는 바꿀 수 없음';
   return null;
 }

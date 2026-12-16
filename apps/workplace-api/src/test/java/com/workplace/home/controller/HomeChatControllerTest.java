@@ -329,7 +329,7 @@ class HomeChatControllerTest extends WebMvcSliceTestBase {
                 .contentType(MediaType.APPLICATION_JSON)
                 .content(om.writeValueAsString(java.util.Map.of("query", "가".repeat(10_001)))))
         .andExpect(status().isBadRequest())
-        .andExpect(jsonPath("$.message").value("AI 에게 보내는 글은 10000자 이하로 입력해 주세요."));
+        .andExpect(jsonPath("$.message").value("AI에게 보내는 글은 10000자 이하로 입력해 주세요."));
     org.mockito.Mockito.verifyNoInteractions(chatService);
   }
 

@@ -107,7 +107,7 @@ export function AgentRepoConnectionGroup({ agentUserId }: { agentUserId: number 
         <AlertDialogContent data-testid="agent-repo-revoke-dialog" data-help="agent.run.repo">
           <AlertDialogHeader>
             <AlertDialogTitle>{revokeTarget?.host} 연결을 끊을까요?</AlertDialogTitle>
-            <AlertDialogDescription>연결을 끊으면 이 AI 는 {revokeTarget?.host} 저장소의 코드를 받거나 PR 을 올릴 수 없어요. 실행 중이면 다음에 다시 시작할 때부터 적용돼요.</AlertDialogDescription>
+            <AlertDialogDescription>연결을 끊으면 이 AI는 {revokeTarget?.host} 저장소의 코드를 받거나 PR 을 올릴 수 없어요. 실행 중이면 다음에 다시 시작할 때부터 적용돼요.</AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
             <AlertDialogCancel>취소</AlertDialogCancel>

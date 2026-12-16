@@ -59,7 +59,7 @@ function locationApi(initial: AgentLocation[] = createLocations(), failDelete = 
     }),
     http.delete(`${API}/:id`, ({ params }) => {
       calls.deletes.push(Number(params.id))
-      if (failDelete) return HttpResponse.json({ message: '쓰는 AI 가 있어 지울 수 없습니다' }, { status: 409 })
+      if (failDelete) return HttpResponse.json({ message: '쓰는 AI가 있어 지울 수 없습니다' }, { status: 409 })
       list = list.filter((l) => l.id !== Number(params.id))
       return new HttpResponse(null, { status: 204 })
     }),
@@ -409,7 +409,7 @@ test('삭제가 409 로 실패하면 서버 메시지 토스트가 뜨고 행은
   const { user } = await renderLocations({ failDelete: true })
   await pickMenu(user, 3, '삭제')
   await user.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: '삭제' }))
-  expect(await screen.findByText('쓰는 AI 가 있어 지울 수 없습니다')).toBeInTheDocument()
+  expect(await screen.findByText('쓰는 AI가 있어 지울 수 없습니다')).toBeInTheDocument()
   expect(screen.getByTestId('agent-location-row-3')).toBeInTheDocument()
 })
 

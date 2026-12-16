@@ -17,7 +17,7 @@ export function DetailAiButton({ 'data-testid': testId }: { 'data-testid': strin
       type="button"
       data-testid={testId}
       data-ai-activity={triggerActivity}
-      aria-label={aiTriggerLabel('이 화면에 대해 AI 에게 묻기', triggerActivity)}
+      aria-label={aiTriggerLabel('이 화면에 대해 AI에게 묻기', triggerActivity)}
       onClick={() => open('fullscreen')}
       className="flex h-11 w-11 shrink-0 items-center justify-center rounded-md text-ai-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
     >

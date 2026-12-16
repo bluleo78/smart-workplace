@@ -343,7 +343,7 @@ describe('Works 실행 AI — 시작 막힘·접속 키 교체 시각', () => {
 
   test('사용 중지된 AI 는 시작을 막는다 — 가장 먼저 「사용 중지된 AI 는 실행할 수 없어요」', async () => {
     await renderDetail(works({ agent: createAgent(id, { runtime: 'EXTERNAL', runMode: 'WORKSPACE', isActive: false }) }))
-    await waitFor(() => expect(screen.getByTestId('agent-run-group')).toHaveTextContent('사용 중지된 AI 는 실행할 수 없어요'))
+    await waitFor(() => expect(screen.getByTestId('agent-run-group')).toHaveTextContent('사용 중지된 AI는 실행할 수 없어요'))
     expect(screen.getByTestId('agent-runtime-start')).toBeDisabled()
   })
 
@@ -993,7 +993,7 @@ describe('Works 실행 AI — 시작 막힘·접속 키 교체 시각', () => {
 
   test('메뉴의 「작업 화면 보기」를 누르면 작업 화면 대화상자가 열린다 (WP-1277·WP-2823)', async () => {
     // 대화상자가 여는 화면 세션은 409 로 끝내 소켓·터미널 없이 대화상자 열림만 본다(연결은 agentScreenDialog.test 가 본다).
-    server.use(http.post(`/api/v1/admin/agents/${id}/screen-sessions`, () => HttpResponse.json({ message: '실행 중인 AI 만 작업 화면을 볼 수 있어요' }, { status: 409 })))
+    server.use(http.post(`/api/v1/admin/agents/${id}/screen-sessions`, () => HttpResponse.json({ message: '실행 중인 AI만 작업 화면을 볼 수 있어요' }, { status: 409 })))
     const { user } = await renderDetail(works({ settings: { [id]: runningSetting() } }))
     await openRunMenu(user)
     await user.click(await screen.findByTestId('agent-screen-open'))
@@ -1672,7 +1672,7 @@ describe('작업 공간 AI 의 계정 고르기(WP-1451)', () => {
     expect(within(within(dialog).getByTestId('agent-account-option-row-5')).getAllByText('한도 없음')).toHaveLength(1)
     expect(within(dialog).queryByTestId('agent-account-option-five-hour-5')).toBeNull()
     expect(within(dialog).queryByTestId('agent-account-option-weekly-5')).toBeNull()
-    expect(within(dialog).getByTestId('agent-account-option-others-5')).toHaveTextContent('다른 AI 는 쓰지 않아요')
+    expect(within(dialog).getByTestId('agent-account-option-others-5')).toHaveTextContent('다른 AI는 쓰지 않아요')
     // 고르기 전에는 바꾸기가 닫혀 있다
     expect(within(dialog).getByTestId('agent-account-choose-confirm')).toBeDisabled()
   })
@@ -1687,7 +1687,7 @@ describe('작업 공간 AI 의 계정 고르기(WP-1451)', () => {
   })
 
   test.each([
-    { status: 409, code: 'AGENT_ACCOUNT_NOT_POD', message: '작업 공간 실행 방식 AI 만 계정을 고를 수 있어요' },
+    { status: 409, code: 'AGENT_ACCOUNT_NOT_POD', message: '작업 공간 실행 방식 AI만 계정을 고를 수 있어요' },
     { status: 400, code: 'AGENT_ACCOUNT_UNFIT', message: '이 실행 방식은 「Claude 구독」 계정으로만 일해요' },
   ])('고르기가 거절되면($status) 서버 문구를 알리고 창은 남는다', async ({ status, code, message }) => {
     const { user, calls } = await renderDetail(claude({ failBind: { status, code, message } }))
@@ -1880,7 +1880,7 @@ describe('작업 공간 AI 의 계정 고르기(WP-1451)', () => {
 
   // 쉴 때 적용 안내 — 서버 RolloutPolicy 처럼 실행 중이고 IDLE 보고가 아니면(일하는 중·차단됨·보고 전) 쉴 때 새 계정으로 바뀐다(WP-1515).
   const AT_IDLE_NOTICE = '하던 작업이 있으면 마치고 쉴 때 새 계정으로 바뀌어요. 바로 바꾸려면 바꾼 뒤 「지금 적용」을 누르세요'
-  const NOW_NOTICE = '바꾸면 이 AI 의 작업 공간이 새 계정으로 다시 시작돼요'
+  const NOW_NOTICE = '바꾸면 이 AI의 작업 공간이 새 계정으로 다시 시작돼요'
   // 꺼진 AI 는 작업 공간이 지금 뜨지 않는다 — 다음에 시작할 때 새 계정으로 다시 뜬다(WP-2020).
   const STOPPED_NOTICE = '바꾸면 다음에 시작할 때 새 계정이 적용돼요'
 

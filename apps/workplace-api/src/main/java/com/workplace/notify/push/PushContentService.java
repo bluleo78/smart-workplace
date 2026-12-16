@@ -320,7 +320,7 @@ public class PushContentService {
       // 회신 대기 지연(WP-2394)도 forInbox 가 전용 문구를 쓴다 — switch 를 빠짐없이 두려고 채운다.
       case MAIL_TODO_DELAYED -> "회신 대기 지연";
       // AI 사용 한도 대기(WP-2108)도 forInbox 가 전용 문구를 쓴다 — switch 를 빠짐없이 두려고 채운다.
-      case AI_ASSISTANT_LIMIT_WAIT -> "AI 가 사용 한도에 걸렸어요";
+      case AI_ASSISTANT_LIMIT_WAIT -> "AI가 사용 한도에 걸렸어요";
       // AI 실행 환경 디스크 압박(WP-2361)도 forInbox 가 전용 문구를 쓴다 — switch 를 빠짐없이 두려고 채운다.
       case AGENT_NODE_DISK -> "AI 실행 환경 디스크가 부족해요";
       // 개인 비서 Gen:iA 로그인 만료 7일 전·만료(WP-2175) — forInbox 에 전용 분기가 없어(이슈·일정 없음) 푸시로는 나가지 않고

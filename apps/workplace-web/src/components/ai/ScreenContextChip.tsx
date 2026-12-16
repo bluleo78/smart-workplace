@@ -77,7 +77,7 @@ export function ScreenContextChip({ context, excluded, onExclude, onRestore }: P
             <TooltipTrigger asChild>
               <span tabIndex={0} data-testid="chat-context-label" className={`${FOCUS_RING} min-w-0 truncate rounded`}>
                 {label}
-                <span className="sr-only">, AI 에게 함께 전달돼요</span>
+                <span className="sr-only">, AI에게 함께 전달돼요</span>
               </span>
             </TooltipTrigger>
             <TooltipContent side="top" className={`${TOOLTIP_Z} max-w-xs break-words`}>

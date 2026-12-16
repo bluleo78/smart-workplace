@@ -10,7 +10,7 @@ describe('parseQuotaExceeded', () => {
   it('readsCpuOverflowFromServerMessage', () => {
     expect(parseQuotaExceeded(CPU_MSG)).toEqual([{ resource: 'requests.cpu', requested: '2260m', used: '4570m', limited: '6' }]);
     expect(quotaReason(parseQuotaExceeded(CPU_MSG)!)).toBe(
-      '클러스터 자원 상한이 차서 AI 를 띄우지 못했습니다 — CPU 상한 6코어(사용 4.57 · 요청 2.26). 자리가 나면 저절로 뜹니다.',
+      '클러스터 자원 상한이 차서 AI를 띄우지 못했습니다 — CPU 상한 6코어(사용 4.57 · 요청 2.26). 자리가 나면 저절로 뜹니다.',
     );
   });
 
@@ -20,7 +20,7 @@ describe('parseQuotaExceeded', () => {
     const items = parseQuotaExceeded(msg)!;
     expect(items.map((i) => i.resource)).toEqual(['requests.cpu', 'requests.memory']);
     expect(quotaReason(items)).toBe(
-      '클러스터 자원 상한이 차서 AI 를 띄우지 못했습니다 — CPU 상한 6코어(사용 5 · 요청 2), 메모리 상한 64GiB(사용 60 · 요청 8). 자리가 나면 저절로 뜹니다.',
+      '클러스터 자원 상한이 차서 AI를 띄우지 못했습니다 — CPU 상한 6코어(사용 5 · 요청 2), 메모리 상한 64GiB(사용 60 · 요청 8). 자리가 나면 저절로 뜹니다.',
     );
   });
 

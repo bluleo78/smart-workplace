@@ -303,7 +303,7 @@ public class UserGroupService {
       switch (repo.memberTarget(TenantContext.require(), req.targetId())) {
         case OK -> {}
         case SUSPENDED -> throw new InvalidUserGroupException("정지된 구성원은 그룹에 넣을 수 없습니다");
-        case NOT_HUMAN -> throw new InvalidUserGroupException("AI 는 그룹에 넣을 수 없습니다");
+        case NOT_HUMAN -> throw new InvalidUserGroupException("AI는 그룹에 넣을 수 없습니다");
         case NOT_MEMBER -> throw new InvalidUserGroupException("이 워크스페이스의 구성원이 아닙니다");
       }
     } else { // EXTERNAL

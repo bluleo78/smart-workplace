@@ -369,7 +369,7 @@ export function agentRuntimeApi(opts: RuntimeApiOptions = {}) {
       const account = accounts.find((a) => a.id === boundAccounts[Number(params.id)])
       return account
         ? HttpResponse.json(account)
-        : HttpResponse.json({ message: '이 AI 가 쓰는 계정이 없어요', errors: { code: 'AGENT_ACCOUNT_NOT_BOUND' } }, { status: 404 })
+        : HttpResponse.json({ message: '이 AI가 쓰는 계정이 없어요', errors: { code: 'AGENT_ACCOUNT_NOT_BOUND' } }, { status: 404 })
     }),
     http.put(`${API}/admin/agents/:id/agent-account`, async ({ params, request }) => {
       const body = (await request.json()) as { accountId: number }

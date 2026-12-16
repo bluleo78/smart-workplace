@@ -369,7 +369,7 @@ describe('작업 상세 모달(?task=, WP-1374)', () => {
     expect(within(memo).getByRole('heading', { name: '메모' })).toBeInTheDocument()
     expect(memo).toHaveTextContent('서론은 짧게')
     const rail = within(modal()).getByTestId('personal-task-rail')
-    for (const label of ['상태', '우선순위', '마감', '담당자', 'AI 에게 맡기기', '라벨']) {
+    for (const label of ['상태', '우선순위', '마감', '담당자', 'AI에게 맡기기', '라벨']) {
       expect(within(rail).getByText(label, { exact: true })).toBeInTheDocument()
     }
   })
@@ -1011,14 +1011,14 @@ describe('AI 에게 맡기기(WP-989, WP-1314)', () => {
     const api = personalApi([createIssue({ projectKey: KEY, number: 1, title: '주간 보고' })])
     const { user } = await open(`/projects/${KEY}?task=1`, api, 'personal-task-modal')
     const panel = screen.getByTestId('personal-task-modal')
-    expect(await within(panel).findByText('AI 에게 맡기기', { exact: true })).toBeInTheDocument()
+    expect(await within(panel).findByText('AI에게 맡기기', { exact: true })).toBeInTheDocument()
     const trigger = await within(panel).findByTestId('task-recurrence-trigger')
     await waitFor(() => expect(trigger).toBeEnabled())
     expect(trigger).toHaveTextContent('안 함')
 
     await user.click(trigger)
     const pop = await screen.findByTestId('task-recurrence-popover')
-    expect(pop).toHaveTextContent('설명이 AI 에게 주는 지시가 됩니다')
+    expect(pop).toHaveTextContent('설명이 AI에게 주는 지시가 됩니다')
     await waitFor(() => expect(within(pop).getByRole('combobox', { name: '담당 AI' })).toHaveTextContent('AI 비서 (내 AI 비서)'))
     expect(pop).toHaveTextContent('결과는 이 작업의 채팅에 남습니다')
     await user.click(within(pop).getByRole('button', { name: '매주' }))
@@ -1037,7 +1037,7 @@ describe('AI 에게 맡기기(WP-989, WP-1314)', () => {
     await waitFor(() => expect(api.detailGets.length).toBeGreaterThan(before.detail))
     await waitFor(() => expect(api.searches.length).toBeGreaterThan(before.list))
     await waitFor(() => expect(screen.queryByTestId('task-recurrence-popover')).not.toBeInTheDocument())
-    expect(within(panel).getByTestId('task-recurrence-trigger')).toHaveAccessibleName('AI 에게 맡기기: AI 비서 · ↻ 매주 월·수 08:30')
+    expect(within(panel).getByTestId('task-recurrence-trigger')).toHaveAccessibleName('AI에게 맡기기: AI 비서 · ↻ 매주 월·수 08:30')
     expect(within(panel).getByTestId('task-recurrence-status')).toHaveTextContent('다음 실행 10/29(목) 08:30')
   })
 

@@ -376,7 +376,7 @@ describe('TaskRecurrenceEditor 직접 실행(WP-2291)', () => {
     expect(screen.queryByTestId('task-recurrence-time')).toBeNull()
     expect(screen.queryByTestId('task-recurrence-status')).toBeNull()
     expect(screen.getByTestId('task-recurrence-guide')).toHaveTextContent(
-      '설명이 AI 에게 주는 지시가 됩니다. 「지금 실행」을 누를 때만 담당 AI가 이 작업을 하고, 결과는 이 작업의 채팅에 남습니다. 저장하면 담당 AI가 담당자에 들어가요.',
+      '설명이 AI에게 주는 지시가 됩니다. 「지금 실행」을 누를 때만 담당 AI가 이 작업을 하고, 결과는 이 작업의 채팅에 남습니다. 저장하면 담당 AI가 담당자에 들어가요.',
     )
 
     await userEvent.click(screen.getByRole('button', { name: '저장' }))

@@ -20,7 +20,7 @@ export function assigneeInvalidText(reason: AssigneeInvalidReason | null | undef
     case 'NOT_MEMBER':
       return { warning: '프로젝트 구성원이 아니에요 — 자동 지정을 건너뛰어요', tag: '구성원 아님' }
     case 'NOT_HUMAN':
-      return { warning: 'AI 는 자동 지정할 수 없어요 — 자동 지정을 건너뛰어요', tag: 'AI' }
+      return { warning: 'AI는 자동 지정할 수 없어요 — 자동 지정을 건너뛰어요', tag: 'AI' }
     default:
       return { warning: '자동 지정에 쓸 수 없는 담당자예요 — 자동 지정을 건너뛰어요', tag: '쓸 수 없음' }
   }

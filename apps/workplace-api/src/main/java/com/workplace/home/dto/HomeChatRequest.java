@@ -41,7 +41,7 @@ public record HomeChatRequest(
   public static final int QUERY_MAX = 10_000;
 
   /** 본문 상한을 넘었을 때 안내 — 다른 검사처럼 컨트롤러가 한국어 문구로 400 을 낸다. */
-  public static final String MSG_QUERY_TOO_LONG = "AI 에게 보내는 글은 10000자 이하로 입력해 주세요.";
+  public static final String MSG_QUERY_TOO_LONG = "AI에게 보내는 글은 10000자 이하로 입력해 주세요.";
 
   /** 본문이 상한을 넘는지 — 웹·ai-agent 와 같이 앞뒤 공백을 뺀 길이로 잰다. */
   public boolean queryTooLong() {

@@ -880,7 +880,7 @@ test('삭제 — 확인 창에서 삭제하면 DELETE 를 보내고 알린다', 
 
 test('삭제 — 쓰는 AI 가 있어 거절되면(409) 다른 계정으로 바꾸라고 알린다', async () => {
   const { user, calls } = renderWritable({
-    remove: { status: 409, body: { status: 409, message: '이 계정을 쓰는 AI 가 있어요 — AI 를 다른 계정으로 옮긴 뒤 폐기해 주세요', errors: { code: 'AGENT_ACCOUNT_IN_USE' } } },
+    remove: { status: 409, body: { status: 409, message: '이 계정을 쓰는 AI가 있어요 — AI를 다른 계정으로 옮긴 뒤 폐기해 주세요', errors: { code: 'AGENT_ACCOUNT_IN_USE' } } },
   })
   await screen.findByTestId('agent-account-row-1')
   await pickRowMenu(user, 1, 'delete')
@@ -889,7 +889,7 @@ test('삭제 — 쓰는 AI 가 있어 거절되면(409) 다른 계정으로 바�
   expect(within(confirm).getByTestId('delete-impact')).toHaveTextContent('이 계정을 쓰는 AI가 1명 있어요')
   await user.click(within(confirm).getByTestId('agent-account-delete-confirm'))
   await waitFor(() => expect(calls.deletes).toEqual(['1']))
-  expect(await screen.findByText('쓰는 AI 에서 먼저 다른 계정으로 바꿔 주세요')).toBeInTheDocument()
+  expect(await screen.findByText('쓰는 AI에서 먼저 다른 계정으로 바꿔 주세요')).toBeInTheDocument()
 })
 
 test('수정 — 「키 교체」를 열어 둔 채 키가 비면 라벨만 바꿔도 저장을 막고 안내한다, 「교체 안 함」을 누르면 라벨만 보낸다', async () => {

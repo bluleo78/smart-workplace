@@ -257,7 +257,11 @@ describe('runRecurring', () => {
     vi.mocked(runSdkCollect).mockResolvedValue([resultLine('success', '   ')]);
     const c = client();
     await runRecurring(payload, { client: c });
-    expect(c.scoped.reportRecurringRun).toHaveBeenCalledWith(201, 3, expect.objectContaining({ ok: false }));
+    expect(c.scoped.reportRecurringRun).toHaveBeenCalledWith(
+      201,
+      3,
+      expect.objectContaining({ ok: false, message: 'AI가 결과를 만들지 못했습니다' }),
+    );
   });
 
   // WP-1368: 이 AI 의 지시는 실행 AI(201) 자신을 테넌트 스코프 클라이언트로 조회해 시스템 프롬프트 맨 뒤에 붙인다.

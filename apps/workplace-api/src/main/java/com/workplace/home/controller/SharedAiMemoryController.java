@@ -119,7 +119,7 @@ public class SharedAiMemoryController {
   /** 에이전트 내부 토큰이면 403. */
   private static void requireHuman(Authentication auth) {
     if (InternalOnBehalfOf.isInternal(auth)) {
-      throw SharedAiMemoryException.forbidden("AI 는 공용 메모리를 직접 바꾸지 않아요.");
+      throw SharedAiMemoryException.forbidden("AI는 공용 메모리를 직접 바꾸지 않아요.");
     }
   }
 }

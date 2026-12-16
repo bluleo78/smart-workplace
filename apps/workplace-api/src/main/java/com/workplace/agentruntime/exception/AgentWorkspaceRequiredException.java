@@ -11,6 +11,6 @@ public class AgentWorkspaceRequiredException extends AgentRuntimeException {
     super(
         HttpStatus.BAD_REQUEST,
         "AGENT_WORKSPACE_REQUIRED",
-        "여러 워크스페이스에 속한 AI 는 워크스페이스를 밝혀야 합니다(GENIA_WORKS_TENANT)");
+        "여러 워크스페이스에 속한 AI는 워크스페이스를 밝혀야 합니다(GENIA_WORKS_TENANT)");
   }
 }

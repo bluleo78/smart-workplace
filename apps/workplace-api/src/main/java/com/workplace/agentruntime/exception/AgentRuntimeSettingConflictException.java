@@ -10,6 +10,6 @@ public class AgentRuntimeSettingConflictException extends AgentRuntimeException 
 
   /** Works 가 켜 둔 AI 라 지우거나 「내부」로 바꿀 수 없다 — 설정 삭제와 실행 방식 전환 가드가 같은 문구를 쓴다. */
   public static AgentRuntimeSettingConflictException running() {
-    return new AgentRuntimeSettingConflictException("Works 가 실행 중인 AI 입니다. 먼저 끄세요");
+    return new AgentRuntimeSettingConflictException("Works 가 실행 중인 AI입니다. 먼저 끄세요");
   }
 }

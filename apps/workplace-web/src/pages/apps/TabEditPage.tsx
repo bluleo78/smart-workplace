@@ -173,7 +173,7 @@ export default function TabEditPage() {
       />
       <div className="min-h-0 flex-1 overflow-y-auto pb-4">
         <p data-testid="tab-edit-intro" className="px-4 pt-3 text-xs text-muted-foreground">
-          {aiAvailable ? '가운데 AI 와 끝의 앱은' : '끝의 앱은'} 고정입니다. 나머지 {slotCount}칸을 고르세요.
+          {aiAvailable ? '가운데 AI와 끝의 앱은' : '끝의 앱은'} 고정입니다. 나머지 {slotCount}칸을 고르세요.
         </p>
         <ul className="mt-2 border-y">
           {draft.map((id, i) => {

@@ -107,15 +107,15 @@ export function modeChangeSummary(
   }
   // 지시는 실행 방식과 상관없이 따르므로(WP-1368) 방식을 바꿔도 지시에 관한 안내는 없다.
   if (to.mode === 'SERVER' && from.mode !== 'SERVER') {
-    lines.push('Works 가 이 AI 의 이슈·멘션에 바로 답해요. AI 계정을 연결해야 일할 수 있어요.');
+    lines.push('Works 가 이 AI의 이슈·멘션에 바로 답해요. AI 계정을 연결해야 일할 수 있어요.');
   }
   if (to.mode === 'EXTERNAL') {
-    if (from.mode === 'SERVER') lines.push('Works 는 이 AI 의 이슈·멘션에 더는 바로 답하지 않아요.');
-    lines.push('직접 띄운 AI 도구가 이 AI 의 키로 접속해 일해요. 바꾼 뒤 연결 방법을 따라 키를 발급해 주세요.');
+    if (from.mode === 'SERVER') lines.push('Works 는 이 AI의 이슈·멘션에 더는 바로 답하지 않아요.');
+    lines.push('직접 띄운 AI 도구가 이 AI의 키로 접속해 일해요. 바꾼 뒤 연결 방법을 따라 키를 발급해 주세요.');
     if (from.mode === 'WORKSPACE') lines.push('코드는 그 도구를 띄운 컴퓨터의 GitHub 로그인으로 받아요.');
   }
   if (to.mode === 'WORKSPACE') {
-    if (from.mode === 'SERVER') lines.push('Works 는 이 AI 의 이슈·멘션에 더는 바로 답하지 않고, 작업 공간을 띄워 일하게 해요.');
+    if (from.mode === 'SERVER') lines.push('Works 는 이 AI의 이슈·멘션에 더는 바로 답하지 않고, 작업 공간을 띄워 일하게 해요.');
     if (from.mode === 'EXTERNAL') lines.push('접속 키는 Works 가 만들어 관리해요. 직접 발급한 키는 그대로 남으니 쓰지 않으면 폐기해 주세요.');
     lines.push('펼친 작업 설정으로 저장돼요. 실행은 저장한 뒤 상태에서 시작해요.');
   }
@@ -150,7 +150,7 @@ export interface StartChecks {
 
 /** 시작을 막는 첫 이유 — 막히지 않으면 null. 위에서부터 고칠 순서대로 고른다. */
 export function startBlockReason(c: StartChecks): string | null {
-  if (c.inactive) return '사용 중지된 AI 는 실행할 수 없어요';
+  if (c.inactive) return '사용 중지된 AI는 실행할 수 없어요';
   if (c.account && c.accountCheck === 'loading') return '계정 정보를 확인하고 있어요';
   if (c.account && c.accountCheck === 'error') return '계정 정보를 불러오지 못했어요';
   if (c.account && !c.accountOk) return `${accountLabel(c.account)}${objectParticle(accountLabel(c.account))} 먼저 연결해 주세요`;

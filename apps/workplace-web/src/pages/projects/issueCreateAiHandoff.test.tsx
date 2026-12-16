@@ -50,7 +50,7 @@ async function openCreate({
     http.put(`/api/v1/projects/${KEY}/issues/42/recurrence`, async ({ request }) => {
       sent.push({ call: 'PUT recurrence', body: await request.json() })
       if (putStatus >= 300) {
-        return HttpResponse.json({ status: putStatus, message: '서버가 실행하는 AI 만 맡길 수 있습니다' }, { status: putStatus })
+        return HttpResponse.json({ status: putStatus, message: '서버가 실행하는 AI만 맡길 수 있습니다' }, { status: putStatus })
       }
       return HttpResponse.json({ rrule: 'FREQ=DAILY', time: '08:30', enabled: true, nextRunAt: null, consecutiveFailures: 0, lastRunAt: null, agentUserId: 5, agentName: '도우미' })
     }),
@@ -76,7 +76,7 @@ describe('새 이슈 대화상자 — AI 에게 맡기기 (WP-1315)', () => {
   test('줄은 늘 보이고 「안 함」, 후보는 펼칠 때만 받으며 버튼은 「생성」 하나다', async () => {
     const { sent, dialog } = await openCreate()
     const toggle = within(dialog).getByTestId('create-ai-handoff-toggle')
-    expect(toggle).toHaveTextContent('AI 에게 맡기기')
+    expect(toggle).toHaveTextContent('AI에게 맡기기')
     expect(toggle).toHaveTextContent('안 함')
     expect(toggle).toHaveAttribute('aria-expanded', 'false')
     expect(within(dialog).queryByTestId('create-ai-handoff-panel')).toBeNull()
@@ -94,7 +94,7 @@ describe('새 이슈 대화상자 — AI 에게 맡기기 (WP-1315)', () => {
     // 한 번만 09:00 — 아직 08:00 이라 오늘(11/3).
     expect(within(dialog).getByTestId('create-ai-handoff-summary')).toHaveTextContent('내 AI 비서 · 한 번만 11/3(화) 09:00')
     expect(within(panel).getByTestId('create-ai-handoff-next')).toHaveTextContent('다음 실행 11/3(화) 09:00')
-    expect(panel).toHaveTextContent('설명이 AI 에게 주는 지시가 됩니다. 확인받을 일도 설명에 적어 주세요.')
+    expect(panel).toHaveTextContent('설명이 AI에게 주는 지시가 됩니다. 확인받을 일도 설명에 적어 주세요.')
 
     await user.click(within(panel).getByRole('button', { name: '평일' }))
     fireEvent.change(within(panel).getByLabelText('실행 시각 (한국 시간)'), { target: { value: '08:30' } })
@@ -152,7 +152,7 @@ describe('새 이슈 대화상자 — AI 에게 맡기기 (WP-1315)', () => {
 
     await user.click(within(dialog).getByRole('button', { name: '만들고 지금 실행' }))
     expect(
-      await screen.findByText('작업은 만들었지만 실행 일정을 저장하지 못했습니다 — 서버가 실행하는 AI 만 맡길 수 있습니다'),
+      await screen.findByText('작업은 만들었지만 실행 일정을 저장하지 못했습니다 — 서버가 실행하는 AI만 맡길 수 있습니다'),
     ).toBeInTheDocument()
     expect(sent.map((s) => s.call).filter((c) => c !== 'GET agents')).toEqual(['POST issue', 'PUT recurrence'])
     // 작업은 만들어졌으니 창은 닫힌다.
@@ -366,7 +366,7 @@ describe('새 이슈 대화상자 — AI 에게 맡기기 (WP-1315)', () => {
       { call: 'POST issue', body: expect.objectContaining({ title: '회의록 정리' }) },
       { call: 'PUT recurrence', body: { rrule: 'FREQ=MANUAL', time: '09:00', agentUserId: 5 } },
     ])
-    expect(await screen.findByText('작업을 만들고 AI 에게 맡겼습니다')).toBeInTheDocument()
+    expect(await screen.findByText('작업을 만들고 AI에게 맡겼습니다')).toBeInTheDocument()
   })
 
   test('직접 실행에서 다른 칩으로 바꾸면 「만들고 지금 실행」·「만들기만」이 돌아온다', async () => {

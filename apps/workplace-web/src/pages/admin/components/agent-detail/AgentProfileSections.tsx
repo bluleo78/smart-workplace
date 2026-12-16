@@ -81,7 +81,7 @@ function normalizeAgentUsername(raw: string): string {
 }
 
 /** 개인 비서 안내 — 관리자는 보기만 한다. */
-const OWNER_MANAGED = '이 AI 는 주인이 관리해요.';
+const OWNER_MANAGED = '이 AI는 주인이 관리해요.';
 
 /**
  * 기본 정보 — 아바타·이름·아이디. 목록과 담당자 고르기에 보이는 모습이다.

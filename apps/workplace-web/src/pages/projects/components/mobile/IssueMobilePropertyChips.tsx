@@ -431,7 +431,7 @@ function RecurrencePropChip({ projectKey, number, disabled }: { projectKey: stri
     <>
       <button
         type="button"
-        aria-label={labelWithValue('AI 에게 맡기기', text, paused)}
+        aria-label={labelWithValue('AI에게 맡기기', text, paused)}
         data-testid="mobile-prop-recurrence"
         // 조회 전에는 편집기 초기값을 모르니 막는다.
         disabled={disabled || q.isLoading}
@@ -442,7 +442,7 @@ function RecurrencePropChip({ projectKey, number, disabled }: { projectKey: stri
         <span className="max-w-40 truncate">{text}</span>
         {paused && <span className="shrink-0">· {paused}</span>}
       </button>
-      <MobileSheetShell open={open} onClose={() => setOpen(false)} title="AI 에게 맡기기" description="담당 AI 와 실행 일정을 고르세요." testId="issue-recurrence-sheet">
+      <MobileSheetShell open={open} onClose={() => setOpen(false)} title="AI에게 맡기기" description="담당 AI와 실행 일정을 고르세요." testId="issue-recurrence-sheet">
         <div className="min-h-0 flex-1 overflow-y-auto px-4 pb-4">
           {/* WP-1313: 일정이 있으면 시트 맨 위에 「지금 실행」 — 데스크톱 칸의 같은 버튼(결과는 채팅에 「[지금 실행]」으로). */}
           {open && r && (

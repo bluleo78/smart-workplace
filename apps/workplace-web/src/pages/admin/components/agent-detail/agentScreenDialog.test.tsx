@@ -103,7 +103,7 @@ describe('AgentScreenDialog', () => {
     ws.frame({ type: 'status', state: 'attached' })
     ws.frame({ type: 'input', enabled: false, allowed: true })
     await user.click(screen.getByTestId('agent-screen-input-on'))
-    expect(await screen.findByTestId('agent-screen-input-confirm')).toHaveTextContent('AI 의 비밀값에 닿을 수 있습니다')
+    expect(await screen.findByTestId('agent-screen-input-confirm')).toHaveTextContent('AI의 비밀값에 닿을 수 있습니다')
     await user.click(screen.getByRole('button', { name: '입력 허용' }))
     expect(ws.sent).toContainEqual(JSON.stringify({ type: 'input', enabled: true }))
     // 서버가 아직 켜지 않았다 — 띠 없음
@@ -137,9 +137,9 @@ describe('AgentScreenDialog', () => {
 
   test('shows the server reason when the session cannot open', async () => {
     open([
-      http.post('/api/v1/admin/agents/100/screen-sessions', () => HttpResponse.json({ message: '실행 중인 AI 만 작업 화면을 볼 수 있어요' }, { status: 409 })),
+      http.post('/api/v1/admin/agents/100/screen-sessions', () => HttpResponse.json({ message: '실행 중인 AI만 작업 화면을 볼 수 있어요' }, { status: 409 })),
     ])
-    expect(await screen.findByTestId('agent-screen-ended')).toHaveTextContent('실행 중인 AI 만 작업 화면을 볼 수 있어요')
+    expect(await screen.findByTestId('agent-screen-ended')).toHaveTextContent('실행 중인 AI만 작업 화면을 볼 수 있어요')
   })
 
   test('shows the reason when the screen ends and 다시 연결 opens a new session', async () => {

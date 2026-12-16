@@ -328,7 +328,7 @@ public class AgentRuntimeSettingService {
   public AgentRuntimeSettingResponse restart(long callerId, long agentId) {
     Row row = lockRow(agentId);
     if (row.desired() != Desired.RUN) {
-      throw new AgentRuntimeSettingConflictException("켜져 있는 AI 만 다시 시작할 수 있습니다");
+      throw new AgentRuntimeSettingConflictException("켜져 있는 AI만 다시 시작할 수 있습니다");
     }
     return restartLocked(callerId, agentId, row);
   }

@@ -193,7 +193,7 @@ test('AI 탭 캡슐(닫힘 틴트·열림 그라데이션)과 탭 루트 AI 시�
 
   // 입력: 안내 문구·단일 포커스 링(오프셋 띠 없음)·AI 보라 테두리, 40px 원형 보내기.
   const input = page.getByTestId('chat-input')
-  await expect.soft(input).toHaveAttribute('placeholder', 'AI 에게 요청…')
+  await expect.soft(input).toHaveAttribute('placeholder', 'AI에게 요청…')
   await input.focus()
   expect.soft(await input.evaluate((el) => getComputedStyle(el).getPropertyValue('--tw-ring-offset-width')), '포커스 링 오프셋 없음').toMatch(/^0(px)?$/)
   const accent = await tokenColor(page, '--ai-accent')

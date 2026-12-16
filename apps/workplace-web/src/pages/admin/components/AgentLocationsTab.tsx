@@ -226,7 +226,7 @@ export function AgentLocationsTab({ createOpen, onCreateOpenChange }: Props) {
             <AlertDialogTitle>토큰 재발급</AlertDialogTitle>
             <AlertDialogDescription>
               「{confirm?.location.name}」의 연결 토큰을 새로 만들어요. 지금 설치된 연결 프로그램은 바로 끊기니 새 토큰으로 바꿔
-              주세요. 그동안 돌던 AI 는 그대로 돌아요.
+              주세요. 그동안 돌던 AI는 그대로 돌아요.
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
