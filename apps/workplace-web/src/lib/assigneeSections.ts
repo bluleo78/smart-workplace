@@ -75,14 +75,18 @@ export function isAssigneeSearch(query: string): boolean {
 
 /**
  * 구성원이 검색어에 맞는지 — 이름·username·그룹명, 대소문자 무시 부분 일치.
+ * 세 값을 공백으로 이은 한 줄에 검색어의 낱말이 모두(순서 무관) 들어 있으면 맞다 — 칸마다 따로 맞추면 「김개발 kim」처럼 이름+아이디를 이어 친 검색이 「결과 없음」이 된다.
  * 검색어가 비거나 공백뿐이면 모두 맞는 것으로 본다. 그룹명 검색은 AI 만 해당(사람은 그룹이 없다).
  */
 export function matchesAssigneeQuery(member: AssigneeSectionMember, query: string): boolean {
   const q = query.trim().toLowerCase();
   if (q === '') return true;
-  return [member.name, member.username, member.agentGroup?.name].some(
-    (s) => s != null && s.toLowerCase().includes(q),
-  );
+  const haystack = [member.name, member.username, member.agentGroup?.name]
+    .filter((s): s is string => s != null)
+    .join(' ')
+    .toLowerCase();
+  // 공백으로 나눈 낱말이 모두 들어 있으면 맞다 — 「kim 김개발」처럼 순서를 바꿔 쳐도 찾게.
+  return q.split(/\s+/).every((token) => haystack.includes(token));
 }
 
 /** 구역 머리말(divider 글줄) 공용 클래스 — 피커마다 같은 모양으로 보이게 한 곳에 둔다(WP-2918). */

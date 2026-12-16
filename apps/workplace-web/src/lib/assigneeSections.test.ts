@@ -80,6 +80,16 @@ describe('matchesAssigneeQuery', () => {
     expect(matchesAssigneeQuery(human(1), '  ')).toBe(true);
   });
 
+  // 리뷰 후속: 이름과 아이디를 이어 친 검색(「김개발 kim」)도 맞아야 한다 — 칸마다 따로 맞추면 「결과 없음」이 된다.
+  it('이름·username·그룹명을 이어 친 검색어도 맞는다', () => {
+    const m = { ...human(3, '김개발'), username: 'kim' };
+    expect(matchesAssigneeQuery(m, '김개발 kim')).toBe(true);
+    expect(matchesAssigneeQuery(m, 'kim  김개발')).toBe(true);
+    expect(matchesAssigneeQuery(m, '김개발 lee')).toBe(false);
+    const g = { ...ai(5, { id: 1, name: 'Dev Team', sortOrder: 0 }), name: 'Helper' };
+    expect(matchesAssigneeQuery(g, 'ai5 dev')).toBe(true);
+  });
+
   it('그룹 없는 AI 에 그룹명 질의는 맞지 않는다', () => {
     expect(matchesAssigneeQuery(ai(1), 'Dev')).toBe(false);
   });

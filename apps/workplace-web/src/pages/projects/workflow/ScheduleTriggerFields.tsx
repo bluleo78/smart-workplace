@@ -137,7 +137,7 @@ export function ScheduleTriggerFields({ schedule, projectKey, types, members, re
         id={id + '-assignee'}
         label="담당"
         value={assignee ?? ''}
-        options={[{ value: '', label: '없음' }, ...members.map((m) => ({ value: m.value, label: m.label, group: m.group }))]}
+        options={[{ value: '', label: '없음' }, ...members.map((m) => ({ value: m.value, label: m.label, group: m.group, groupKey: m.groupKey }))]}
         fallbackLabel={assigneeLabel}
         disabled={readOnly}
         onChange={(v) => onChange({ assigneeUsername: v === '' ? null : v })}
