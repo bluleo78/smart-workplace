@@ -231,6 +231,8 @@ public class MeOverviewService {
       }
     }
     int waiting = (int) open.stream().filter(OpenIssueRow::waiting).count();
+    // 내가 담당인 열린 이슈 수 — 이미 읽은 열린 목록에서 센다(홈 위젯 총수, 목록 페이지 크기와 무관, WP-2930).
+    int assignedOpen = (int) open.stream().filter(OpenIssueRow::assignedToMe).count();
     return new MeDaySummary(
         yesterday,
         y.completed(),
@@ -241,7 +243,8 @@ public class MeOverviewService {
         overdue,
         oldestDue == null ? null : (int) ChronoUnit.DAYS.between(oldestDue, today),
         dueToday,
-        waiting);
+        waiting,
+        assignedOpen);
   }
 
   /**

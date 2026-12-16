@@ -7,12 +7,13 @@ import { useSynthesisToday } from '@/components/home/synthesis/useSynthesisToday
 import { MailConfidentialPrefix } from '@/components/mail/MailConfidentialBadge'
 import { useMyIssues, useWatchedIssues } from '@/hooks/queries/useHomeQueries'
 import { useMailSummary } from '@/hooks/queries/useMailSummary'
+import { useMeToday } from '@/hooks/queries/useMeOverview'
 import { useMessagingSummary } from '@/hooks/queries/useMessagingSummary'
 import { flattenNotificationPages, useNotifications } from '@/hooks/queries/useNotifications'
 import { usePriorityItems } from '@/hooks/queries/usePriorityItems'
 import { useUnreadCount } from '@/hooks/queries/useUnreadCount'
 import { mailDisplaySubject } from '@/lib/mailConfidentialSubject'
-import { buildMyTaskRows, dueLabel } from '@/lib/myTasks'
+import { buildMyTaskRows, dueLabel, resolveWaitingCount } from '@/lib/myTasks'
 
 import { mailSender } from '../../dashboard/bodyRules'
 import type { MobileSummaryProps } from '../types'
@@ -50,6 +51,8 @@ export function SynthesisSummary({ render }: MobileSummaryProps) {
 export function MyTasksSummary({ render }: MobileSummaryProps) {
   const assigned = useMyIssues({ assignee: 'me', size: 50 })
   const watched = useWatchedIssues()
+  // 서버 담당 열린 이슈 총수(WP-2930) — 본문과 같은 쿼리 키라 요청이 늘지 않는다. 로딩·오류 판정에는 넣지 않는다(요약 실패여도 목록 기반 수로 보인다).
+  const today = useMeToday()
   // 요약·내 작업 본문과 같은 서버 기준 「오늘」(WP-2564) — 확정 전에는 로딩.
   const { todayKey, ready } = useSynthesisToday()
   return summarize(render, [assigned, watched, { isLoading: !ready, isError: false }], () => {
@@ -57,9 +60,11 @@ export function MyTasksSummary({ render }: MobileSummaryProps) {
     const result = buildMyTaskRows(assigned.data?.items ?? [], watched.data?.items ?? [], 1, now)
     const top = result.rows[0]
     if (result.isEmpty || !top) return { status: 'ready', text: <Muted>지금 손댈 일이 없어요</Muted> }
+    const waiting = resolveWaitingCount(result.waitingCount, assigned.data?.hasMore === true, today.data?.assignedOpen)
     return {
       status: 'ready',
-      count: result.waitingCount,
+      count: waiting.count,
+      countMore: waiting.more,
       text: top.issue.title,
       meta:
         top.bucket === 'due' && top.issue.dueDate ? (

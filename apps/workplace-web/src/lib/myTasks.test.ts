@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 
 import type { IssueResponse } from '@/types/issue'
 
-import { buildMyTaskRows, dueLabel } from './myTasks'
+import { buildMyTaskRows, dueLabel, resolveWaitingCount } from './myTasks'
 
 // 테스트용 이슈 팩토리 — 필요한 필드만 채우고 나머지는 기본값.
 function issue(over: Partial<IssueResponse>): IssueResponse {
@@ -143,5 +143,27 @@ describe('dueLabel', () => {
   })
   it('미래 마감은 "D-n"', () => {
     expect(dueLabel('2026-06-25', NOW2)).toBe('D-2')
+  })
+})
+
+// WP-2930: 「n건이 나를 기다림」 수 — 서버 총수(50 포화 없음)가 있으면 그것을, 없으면 목록 길이(+다음 페이지 표시)를 쓴다.
+describe('resolveWaitingCount', () => {
+  it('서버 총수가 목록(50)보다 크면 서버 총수를 쓴다', () => {
+    expect(resolveWaitingCount(50, true, 202)).toEqual({ count: 202, more: false })
+  })
+  it('서버 총수가 없고 다음 페이지가 있으면 목록 길이에 + 를 붙인다', () => {
+    expect(resolveWaitingCount(50, true, undefined)).toEqual({ count: 50, more: true })
+  })
+  it('서버 총수가 없고 다음 페이지도 없으면 목록 길이 그대로', () => {
+    expect(resolveWaitingCount(3, false, undefined)).toEqual({ count: 3, more: false })
+  })
+  it('다음 페이지가 있는데 서버 총수가 목록에서 센 수보다 작으면(조회 시점 차) 큰 값을 쓴다', () => {
+    expect(resolveWaitingCount(50, true, 40)).toEqual({ count: 50, more: false })
+  })
+  it('다음 페이지가 없으면 목록이 전부라 서버 총수가 옛 값(더 큼)이어도 목록 수를 쓴다 — 닫은 직후 옛 수가 남지 않게', () => {
+    expect(resolveWaitingCount(2, false, 3)).toEqual({ count: 2, more: false })
+  })
+  it('다음 페이지가 없으면 서버 총수가 더 작아도 목록 수를 쓴다', () => {
+    expect(resolveWaitingCount(5, false, 4)).toEqual({ count: 5, more: false })
   })
 })

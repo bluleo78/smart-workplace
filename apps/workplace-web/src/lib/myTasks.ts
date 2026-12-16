@@ -127,3 +127,19 @@ export function dueLabel(dueDate: string, now: Date): string {
   if (days === 0) return '오늘'
   return `D-${days}`
 }
+
+/**
+ * 「n건이 나를 기다림」 수 결정(WP-2930) — 목록에 다음 페이지가 없으면 목록이 전부이므로 목록에서 센 수를 그대로 쓴다
+ * (이슈를 닫은 직후 목록은 다시 받지만 오늘 요약은 최대 5분 늦게 갱신돼, 서버 총수를 쓰면 옛 수가 남는다 — 리뷰 지적).
+ * 다음 페이지가 있으면(한 페이지 50건 포화) 서버가 센 담당 열린 이슈 총수를 쓰되, 조회 시점 차로 더 작으면 목록 수를 쓴다.
+ * 서버 총수가 없으면(옛 서버·요약 조회 실패) 목록 길이를 쓰되, 다음 페이지가 있으면 more 로 알려 「50+」 처럼 보이게 한다(거짓 정확값 금지).
+ */
+export function resolveWaitingCount(
+  listCount: number,
+  listHasMore: boolean,
+  serverTotal: number | undefined,
+): { count: number; more: boolean } {
+  if (!listHasMore) return { count: listCount, more: false }
+  if (serverTotal !== undefined) return { count: Math.max(listCount, serverTotal), more: false }
+  return { count: listCount, more: true }
+}

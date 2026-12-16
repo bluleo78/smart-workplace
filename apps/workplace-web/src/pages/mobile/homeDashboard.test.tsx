@@ -275,6 +275,18 @@ test('이슈 목록 타일 — 다음 페이지가 있으면 건수 배지에 + 
   await waitFor(() => expect(within(widgetById('il-1')!).getByTestId('mobile-widget-count')).toHaveTextContent('2+'))
 })
 
+test('내 작업 타일 — 서버 담당 열린 이슈 총수가 있으면 목록(50) 대신 그 수를 배지에 보인다(WP-2930)', async () => {
+  const items = Array.from({ length: 50 }, (_, i) => createIssue({ id: i + 1, projectKey: 'WP', number: i + 1, title: `이슈 ${i + 1}`, status: 'IN_PROGRESS' }))
+  const dash = dashboard(layout([{ id: 'mt-1', type: 'my_tasks', count: 0, hidden: false, collapsed: true, params: {}, label: null }]))
+  const today = {
+    yesterday: '2026-11-10', yesterdayCompleted: 0, yesterdayCompletedWithAi: 0, yesterdayCompletedOnTime: 0, yesterdayCreated: 0,
+    today: '2026-11-11', overdue: 0, oldestOverdueDays: null, dueToday: 0, waiting: 0, assignedOpen: 202,
+  }
+  await openHome([...widgetData(items, 'next-cursor'), ...dash.handler, http.get('/api/v1/me/overview/today', () => HttpResponse.json(today))])
+  await waitFor(() => expect(within(widgetById('mt-1')!).getByTestId('mobile-widget-count')).toHaveTextContent('202'))
+  expect(within(widgetById('mt-1')!).getByTestId('mobile-widget-count')).not.toHaveTextContent('+')
+})
+
 test('타일 요약은 필요한 만큼만 조회한다 — 프로젝트 size·연락처 limit 5, 메일 limit 1, 요약 문구는 그대로 (WP-160)', async () => {
   const projectNames = ['플랫폼 인프라 현대화', '고객 콘솔 리디자인', '모바일 앱 v2']
   const seen = { projects: [] as URLSearchParams[], contacts: [] as URLSearchParams[], mail: [] as URLSearchParams[] }
