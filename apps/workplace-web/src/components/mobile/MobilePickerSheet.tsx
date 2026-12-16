@@ -16,10 +16,22 @@ export interface PickerOption {
   icon?: ReactNode;
   /** 묶음 머리 — 앞 행과 값이 다르면 이 행 앞에 머리 한 줄을 그린다(같은 값이 이어지면 한 번만, WP-2357). 없으면 머리 없음. */
   group?: string;
+  /**
+   * 묶음을 가르는 안정 키(WP-2918). 있으면 이어진 행을 묶는 기준·React key 로 group(머리 글자) 대신 이 값을 쓴다 —
+   * 머리 글자가 같은 서로 다른 구역(관리자가 만든 「그룹 없음」 그룹 vs 그룹 없는 AI)이 합쳐지거나 key 가 겹치지 않게. 없으면 group 을 그대로 쓴다.
+   */
+  groupKey?: string;
   /** 이름 아래 한 줄 부제(예: 만든 사람, WP-2357). */
   sub?: ReactNode;
   /** 오른쪽 보조 정보(개수·진행률 등). */
   hint?: ReactNode;
+  /**
+   * 검색에서 label 과 함께 맞출 글(예: 담당자의 username·그룹명, WP-2918). 없으면 label 만.
+   * 이 값이 있는 옵션은 검색 중 group 머리도 걷는다(구역이 걸러져 빈 머리가 남지 않게 평평한 목록으로) — 없는 옵션(에픽·템플릿)은 머리를 유지한다(WP-2357).
+   */
+  searchText?: string;
+  /** 검색 중에는 hint 대신 이 보조 정보를 그린다(예: 구역 머리가 걷힌 담당자 목록의 AI 배지+그룹 꼬리표, WP-2918). 없으면 hint 그대로. */
+  searchHint?: ReactNode;
   /** 이름 글자에 더할 클래스 — 끝난 에픽의 흐림·삭선처럼 행마다 이름 모양이 다를 때(WP-2101). */
   labelClassName?: string;
   /** 행 끝 「›」 보조 버튼(예: 에픽 상세 열기, WP-227) — 행 탭(선택)과 별개로 동작한다. 누르면 시트를 닫고 실행. */
@@ -27,22 +39,38 @@ export interface PickerOption {
 }
 
 /**
+ * 검색어로 옵션을 거른다(WP-2918) — label 에 searchText(username·그룹명 등)를 더해 맞춘다. 검색어가 없으면 그대로.
+ * searchText 가 있는 옵션(담당자)은 검색 중 group 머리를 걷고 hint 를 searchHint 로 바꾼다(구역 머리가 걷힌 평평한 목록에서도 AI 가 알아보이게).
+ * 단일·다중 시트가 같은 규칙을 쓰도록 여기 한 곳에 둔다.
+ */
+// eslint-disable-next-line react-refresh/only-export-components -- 순수 보조 함수라 같은 파일에 둔다(MobileMultiPickerSheet 가 같이 쓴다)
+export function searchOptions(options: PickerOption[], keyword: string): PickerOption[] {
+  if (!keyword) return options;
+  return options
+    .filter((o) => `${o.label} ${o.searchText ?? ''}`.toLowerCase().includes(keyword))
+    .map((o) => (o.searchText === undefined ? o : { ...o, group: undefined, groupKey: undefined, hint: o.searchHint ?? o.hint }));
+}
+
+/**
  * 같은 group 이 이어진 행을 role="group" aria-label 로 감싸고 머리 한 줄을 단다(데스크톱 SelectGroup 과 맞춤, WP-2357).
  * 보이는 행 기준이라 검색으로 걸러져도 머리가 맞게 나온다. group 이 없는 행은 그대로 둔다(기존 사용처 불변).
  */
-function groupRuns(items: { group?: string; node: ReactNode }[]): ReactNode[] {
+// eslint-disable-next-line react-refresh/only-export-components -- 순수 렌더 보조 함수라 같은 파일에 둔다(MobileMultiPickerSheet 가 같이 쓴다, WP-2918)
+export function groupRuns(items: { group?: string; groupKey?: string; node: ReactNode }[]): ReactNode[] {
   const out: ReactNode[] = [];
   let i = 0;
   while (i < items.length) {
     const g = items[i].group;
+    // 묶음을 가르는 기준 — groupKey 가 있으면 머리 글자가 같아도 다른 구역으로 본다(WP-2918).
+    const k = items[i].groupKey ?? g;
     let j = i + 1;
-    if (g) while (j < items.length && items[j].group === g) j++;
+    if (g) while (j < items.length && (items[j].groupKey ?? items[j].group) === k) j++;
     if (!g) out.push(items[i].node);
     else {
       out.push(
-        // key 는 묶음 이름 — 앞 묶음이 검색으로 걸러져 위치가 바뀌어도 같은 노드를 재사용한다.
-        // 전제: 같은 묶음 이름은 이어서 한 번만 나온다(옵션이 묶음별로 정렬돼 있다) — 떨어져 두 번 나오면 key 가 겹친다.
-        <div key={`group-${g}`} role="group" aria-label={g}>
+        // key 는 묶음 키(없으면 이름) — 앞 묶음이 검색으로 걸러져 위치가 바뀌어도 같은 노드를 재사용한다.
+        // 전제: 같은 묶음 키는 이어서 한 번만 나온다(옵션이 묶음별로 정렬돼 있다) — 떨어져 두 번 나오면 key 가 겹친다.
+        <div key={`group-${k}`} role="group" aria-label={g}>
           <div aria-hidden data-testid="picker-group" className="px-4 pt-3 pb-1 text-xs font-medium text-muted-foreground">{g}</div>
           {items.slice(i, j).map((x) => x.node)}
         </div>,
@@ -80,7 +108,7 @@ export function MobilePickerSheet({
 }) {
   const [q, setQ] = useState('');
   const keyword = q.trim().toLowerCase();
-  const shown = keyword ? options.filter((o) => o.label.toLowerCase().includes(keyword)) : options;
+  const shown = searchOptions(options, keyword);
   // 한 행이라도 「›」가 있으면 없는 행에도 같은 폭 자리를 비워 ✓·힌트 열을 맞춘다.
   const hasDetail = options.some((o) => o.detail);
   const close = () => {
@@ -145,9 +173,9 @@ export function MobilePickerSheet({
             </button>
           );
           // 묶음 머리·role="group" 은 아래 groupRuns 가 이어진 같은 group 행끼리 묶어 단다.
-          if (!hasDetail) return { group: o.group, node: optionButton };
+          if (!hasDetail) return { group: o.group, groupKey: o.groupKey, node: optionButton };
           const { detail } = o;
-          return { group: o.group, node: (
+          return { group: o.group, groupKey: o.groupKey, node: (
             // 행 key 는 값 — 위치가 바뀌어도 DOM 을 유지한다(Fragment 대신 바깥 div 가 key 를 가진다).
             <div key={o.value} className={cn('flex items-stretch', selected && SELECTED_ROW_CLASS)}>
               {optionButton}

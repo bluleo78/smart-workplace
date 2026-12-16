@@ -11,7 +11,7 @@ import { renderScreen } from '@/test/renderScreen'
 import { StartWorkflowDialog } from './StartWorkflowDialog'
 
 const API = '/api/v1'
-const user = (id: number, name: string) => ({ id, username: name, name, kind: 'HUMAN' as const })
+const user = (id: number, name: string, kind: 'HUMAN' | 'AGENT' = 'HUMAN') => ({ id, username: name, name, kind })
 const wf = (id: number, name: string, extra: Record<string, unknown> = {}) => ({
   id, name, enabled: true, activeVersionNo: 1, draftChanged: false, manualStart: true, assignedStart: false, ...extra,
 })
@@ -36,8 +36,9 @@ const options4 = { workflowId: 4, manager: true, nodes: [node('design', '설계'
 
 interface Posted { workflowId: number; startNode?: string; assigneeIds?: number[] }
 
-function setup({ options = {}, startHandler, onOpenChange = vi.fn(), list = [wf(3, 'AI 개발 흐름'), wf(4, '설계 흐름')] }: {
+function setup({ options = {}, members = [], startHandler, onOpenChange = vi.fn(), list = [wf(3, 'AI 개발 흐름'), wf(4, '설계 흐름')] }: {
   options?: Record<number, unknown>
+  members?: unknown[]
   startHandler?: RequestHandler
   onOpenChange?: (o: boolean) => void
   list?: unknown[]
@@ -52,6 +53,8 @@ function setup({ options = {}, startHandler, onOpenChange = vi.fn(), list = [wf(
       const body = options[id] ?? (id === 3 ? options3() : options4)
       return HttpResponse.json(body)
     }),
+    // 담당 후보의 에이전트 그룹을 덧붙이려고 읽는 프로젝트 구성원(WP-2918)
+    http.get(`${API}/projects/WP/members`, () => HttpResponse.json(members)),
     startHandler ??
       http.post(`${API}/issues/7/workflow/start`, async ({ request }) => {
         posted.push((await request.json()) as Posted)
@@ -83,6 +86,26 @@ async function pick(u: ReturnType<typeof setup>['user'], testId: string, name: s
 const shown = (testId: string) => screen.getByTestId(testId)
 
 describe('StartWorkflowDialog', () => {
+  // WP-2918 — 담당 칸을 열면 후보가 사람 → AI · 그룹 → AI · 그룹 없음 구역 머리 순서로 나뉜다.
+  test('담당 칸을 열면 후보가 사람 → AI · 그룹 → AI · 그룹 없음 구역으로 나뉜다', async () => {
+    const bot = user(31, '리뷰봇', 'AGENT')
+    const free = user(32, '자유봇', 'AGENT')
+    const group = { id: 5, name: '검수팀', sortOrder: 0 }
+    const { user: u } = setup({
+      options: { 3: options3(true, { nodes: [node('dev', '개발', [free, bot, kim])], defaultAssigneeIds: [11] }) },
+      members: [
+        { userId: 11, username: '김개발', name: '김개발', kind: 'HUMAN' },
+        { userId: 31, username: 'rbot', name: '리뷰봇', kind: 'AGENT', agentGroup: group },
+        { userId: 32, username: 'fbot', name: '자유봇', kind: 'AGENT', agentGroup: null },
+      ],
+    })
+    await waitFor(() => expect(shown('start-assignee-select')).toHaveTextContent('김개발'))
+    await u.click(shown('start-assignee-select'))
+    await waitFor(() =>
+      expect(screen.getAllByTestId(/^assignee-section-/).map((e) => e.textContent)).toEqual(['사람', 'AI · 검수팀', 'AI · 그룹 없음']),
+    )
+  })
+
   test('열면 첫 워크플로우의 기본 단계·담당이 채워지고 payload 로 시작한다', async () => {
     const { user: u, posted, onOpenChange } = setup()
     await waitFor(() => expect(shown('start-node-select')).toHaveTextContent('개발'))
@@ -382,6 +405,7 @@ function renderOnlyFailing() {
     handlers: [
       http.get(`${API}/projects/9/workflows`, () => HttpResponse.json([wf(3, 'AI 개발 흐름')])),
       http.get(`${API}/issues/7/workflow/start-options`, () => HttpResponse.json({ message: 'x' }, { status: 500 })),
+      http.get(`${API}/projects/WP/members`, () => HttpResponse.json([])),
     ],
   })
 }

@@ -3,6 +3,7 @@
 // 행 안이 아니라 표 밖 형제로 렌더한다 — 포털이어도 React 이벤트는 부모로 버블하므로, 행 안에 두면 항목 클릭이
 // <tr onClick>(상세 이동)·드래그 리스너까지 올라간다.
 import { Bot, CircleDot, ExternalLink, Hash, Layers, Link2, MessageSquareShare, SignalHigh, Trash2, UserRound } from 'lucide-react';
+import { Fragment } from 'react';
 
 import {
   DropdownMenu,
@@ -22,9 +23,9 @@ import { StatusBadge } from '@/components/ui/status-badge';
 import { EpicColorDot } from '../../../components/issues/EpicColorDot';
 import { IssuePriorityBars } from '../../../components/issues/IssuePriorityBars';
 import { IssueStatusIcon } from '../../../components/issues/IssueStatusIcon';
-import { AgentBadge } from '../../../components/users/AgentBadge';
 import { AssigneeAvatar, CandidateAvatar, UserAvatar } from '../../../components/users/UserAvatar';
 import { assigneeCandidates } from '../../../lib/assigneeCandidates';
+import { ASSIGNEE_SECTION_HEADING_CLASS, assigneeSectionTestId, splitAssigneeSections } from '../../../lib/assigneeSections';
 import { ISSUE_PRIORITY_OPTIONS } from '../../../lib/issueGrouping';
 import { type RowMenuItems, toSummary } from '../../../lib/issueRowMenu';
 import { isSameParent } from '../../../lib/parentRef';
@@ -149,35 +150,45 @@ export function IssueRowMenu({
               {/* 비활성 구성원은 후보에서 빼되, 단건이면 메뉴를 열 때 담당 중이던 사람은 남긴다(WP-487) — 지금 담당자로 다시 계산하면
                   정지된 사람을 해제하는 순간 줄이 말없이 사라졌다(WP-1160). 해제한 뒤에는 남겨 두되 다시 체크는 막는다 — 서버가 정지된 사람을
                   새로 담당자로 넣는 것을 거부한다(WP-487, 담당자 선택기와 같음). */}
-              {assigneeCandidates(members, bulk ? [] : (target?.issue.assignees.map((a) => a.id) ?? [])).map((m) =>
-                bulk ? (
-                  <DropdownMenuItem key={m.userId} onSelect={() => onBulkAssign([m.userId])} data-testid={`row-menu-assignee-${m.userId}`}>
-                    <AssigneeAvatar user={toSummary(m)} size="xs" />
-                    <span className="truncate">{m.name}</span>
-                  </DropdownMenuItem>
-                ) : (
-                  // 단건은 다중 담당자 토글 — 고른 뒤에도 메뉴를 열어 두어 여러 명을 연달아 바꿀 수 있게 한다.
-                  <DropdownMenuCheckboxItem
-                    key={m.userId}
-                    checked={assigneeIds.includes(m.userId)}
-                    disabled={isInactiveUser(m) && !assigneeIds.includes(m.userId)}
-                    onSelect={(e) => {
-                      e.preventDefault();
-                      onToggleAssignee(m);
-                    }}
-                    data-testid={`row-menu-assignee-${m.userId}`}
+              {/* 사람 → AI · 그룹 → AI · 그룹 없음 구역(WP-2918) — 비활성·지정 불가를 거른 뒤에 나눈다. 구역 안 AI 행엔 배지·꼬리표가 없다(머리말이 AI 임을 말한다). */}
+              {splitAssigneeSections(assigneeCandidates(members, bulk ? [] : (target?.issue.assignees.map((a) => a.id) ?? []))).map((section) => (
+                <Fragment key={section.key}>
+                  <DropdownMenuLabel
+                    data-testid={assigneeSectionTestId(section.key)}
+                    className={ASSIGNEE_SECTION_HEADING_CLASS}
                   >
-                    <CandidateAvatar user={toSummary(m)} />
-                    <span className="truncate">{m.name}</span>
-                    {m.kind === 'AGENT' && <AgentBadge size="xs" />}
-                    {isInactiveUser(m) && (
-                      <StatusBadge type="inactive" className="shrink-0">
-                        비활성
-                      </StatusBadge>
-                    )}
-                  </DropdownMenuCheckboxItem>
-                ),
-              )}
+                    {section.heading}
+                  </DropdownMenuLabel>
+                  {section.members.map((m) =>
+                    bulk ? (
+                      <DropdownMenuItem key={m.userId} onSelect={() => onBulkAssign([m.userId])} data-testid={`row-menu-assignee-${m.userId}`}>
+                        <AssigneeAvatar user={toSummary(m)} size="xs" />
+                        <span className="truncate">{m.name}</span>
+                      </DropdownMenuItem>
+                    ) : (
+                      // 단건은 다중 담당자 토글 — 고른 뒤에도 메뉴를 열어 두어 여러 명을 연달아 바꿀 수 있게 한다.
+                      <DropdownMenuCheckboxItem
+                        key={m.userId}
+                        checked={assigneeIds.includes(m.userId)}
+                        disabled={isInactiveUser(m) && !assigneeIds.includes(m.userId)}
+                        onSelect={(e) => {
+                          e.preventDefault();
+                          onToggleAssignee(m);
+                        }}
+                        data-testid={`row-menu-assignee-${m.userId}`}
+                      >
+                        <CandidateAvatar user={toSummary(m)} />
+                        <span className="truncate">{m.name}</span>
+                        {isInactiveUser(m) && (
+                          <StatusBadge type="inactive" className="shrink-0">
+                            비활성
+                          </StatusBadge>
+                        )}
+                      </DropdownMenuCheckboxItem>
+                    ),
+                  )}
+                </Fragment>
+              ))}
             </DropdownMenuSubContent>
           </DropdownMenuSub>
         )}

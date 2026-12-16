@@ -4,6 +4,7 @@
 import { forwardRef, useEffect, useImperativeHandle, useState } from 'react';
 
 import { AgentBadge } from '@/components/users/AgentBadge';
+import { AgentGroupTag } from '@/components/users/AgentGroupTag';
 
 import type { MentionCandidate } from './types';
 
@@ -94,12 +95,11 @@ export const MentionList = forwardRef<MentionListHandle, MentionListProps>(
             {m.kind === 'AGENT' && <AgentBadge size="xs" />}
             {/* AI 의 에이전트 그룹 꼬리표(WP-2917) — 같은 그룹끼리 모여 보이는 목록에서 그룹을 알아보게 한다. 그룹 없는 AI·사람은 없음. */}
             {m.agentGroup && (
-              <span
+              <AgentGroupTag
                 data-testid={`chat-mention-group-${m.userId}`}
-                className="ml-auto max-w-[40%] shrink-0 truncate rounded border px-1.5 text-[11px] leading-4 text-muted-foreground"
-              >
-                {m.agentGroup.name}
-              </span>
+                className="ml-auto"
+                name={m.agentGroup.name}
+              />
             )}
           </button>
         ))}

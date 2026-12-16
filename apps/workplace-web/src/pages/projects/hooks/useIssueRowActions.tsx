@@ -13,7 +13,6 @@ import { MobileActionSheet, type MobileSheetAction } from '@/components/mobile/M
 import { MobilePickerSheet } from '@/components/mobile/MobilePickerSheet';
 import { DeleteConfirmDialog } from '@/components/ui/delete-confirm-dialog';
 import { StatusBadge } from '@/components/ui/status-badge';
-import { AgentBadge } from '@/components/users/AgentBadge';
 import { CandidateAvatar, UserAvatar } from '@/components/users/UserAvatar';
 import { useAuth } from '@/hooks/useAuth';
 import { useIsMobile } from '@/hooks/useIsMobile';
@@ -48,6 +47,7 @@ import type { ProjectStatus } from '../../../types/projectStatus';
 import type { UserSummary } from '../../../types/user';
 import { IssueRowMenu, type RowMenuTarget } from '../components/IssueRowMenu';
 import { epicFromSheetValue, epicSheetValue, NO_EPIC_SHEET_OPTION } from '../components/mobile/epicSheetValue';
+import { sectionedMemberOptions } from '../components/mobile/issuePropOptions';
 import { statusPickerOptions } from './statusFacets';
 
 
@@ -353,22 +353,22 @@ export function useIssueRowActions({
         title="담당자"
         searchable={assigneeOptions.length > 8}
         value={null}
-        options={assigneeOptions.map((m) => ({
-          value: String(m.userId),
+        // 사람 → AI · 그룹 → AI · 그룹 없음 구역 순으로 편다(WP-2918) — 구역 안 AI 행엔 배지가 없고, 검색 중엔 시트가 머리를 걷고 searchHint 로 AI 배지+그룹 꼬리표를 보인다.
+        options={sectionedMemberOptions(assigneeOptions, (m) => ({
           label: m.name,
           icon: <CandidateAvatar user={toSummary(m)} />,
-          hint: (
-            <>
-              {m.kind === 'AGENT' && <AgentBadge size="xs" />}
-              {/* 비활성은 색만이 아니라 글자로도(WCAG 1.4.1, WP-1160). */}
-              {isInactiveUser(m) && (
-                <StatusBadge type="inactive" data-testid={`issue-assignee-picker-${m.userId}-inactive`}>
-                  비활성
-                </StatusBadge>
-              )}
-              {assigneeIds.includes(m.userId) && <Check className="size-4 text-primary" aria-label="담당 중" />}
-            </>
-          ),
+          trailing:
+            isInactiveUser(m) || assigneeIds.includes(m.userId) ? (
+              <>
+                {/* 비활성은 색만이 아니라 글자로도(WCAG 1.4.1, WP-1160). */}
+                {isInactiveUser(m) && (
+                  <StatusBadge type="inactive" data-testid={`issue-assignee-picker-${m.userId}-inactive`}>
+                    비활성
+                  </StatusBadge>
+                )}
+                {assigneeIds.includes(m.userId) && <Check className="size-4 text-primary" aria-label="담당 중" />}
+              </>
+            ) : undefined,
         }))}
         onSelect={(v) => {
           const m = members.find((x) => String(x.userId) === v);

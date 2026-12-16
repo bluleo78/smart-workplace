@@ -12,11 +12,19 @@ import { cn, usernameHandle } from '@/lib/utils';
 
 import { INLINE_FIELD_CLASS, INLINE_FIELD_RAIL_CLASS } from '../../../components/issue/inlineField';
 import { AgentBadge } from '../../../components/users/AgentBadge';
+import { AgentGroupTag } from '../../../components/users/AgentGroupTag';
 import { PersonCardTrigger } from '../../../components/users/personCard/PersonCardTrigger';
 import { AssigneeAvatar, CandidateAvatar } from '../../../components/users/UserAvatar';
 import { useProjectMembers } from '../../../hooks/queries/useProjectMembers';
 import { useUpdateIssueAssignees } from '../../../hooks/queries/useUpdateIssueAssignees';
 import { assigneeCandidates } from '../../../lib/assigneeCandidates';
+import {
+  ASSIGNEE_SECTION_HEADING_CLASS,
+  assigneeSectionsForQuery,
+  assigneeSectionTestId,
+  isAssigneeSearch,
+  matchesAssigneeQuery,
+} from '../../../lib/assigneeSections';
 import { diffIds, isEmptyDiff } from '../../../lib/idDiff';
 import { toSummary } from '../../../lib/issueRowMenu';
 import { displayNameWithStatus, isInactiveUser } from '../../../lib/userStatus';
@@ -98,14 +106,14 @@ export function AssigneePickerPopover({
   // state 로 둔다 — 렌더 중 안내 계산(addedIds)도 같은 기준을 읽어야 해서다(ref 는 렌더 중 읽을 수 없다).
   const [baseline, setBaseline] = useState<number[]>(() => current.map((u) => u.id));
 
-  // 이름/유저명 부분일치 검색 — 대소문자 무시.
+  // 이름·유저명·그룹명 부분일치 검색 — 대소문자 무시(WP-2918: 그룹명으로도 찾는다).
   const filtered = useMemo(() => {
-    const q = search.toLowerCase();
-    // 비활성 구성원은 후보에서 빼되, 이미 담당 중이면 해제할 수 있게 남긴다(WP-487).
-    return assigneeCandidates(members.data, current.map((u) => u.id)).filter((m) =>
-      `${m.name} ${m.username}`.toLowerCase().includes(q),
-    );
+    // 비활성 구성원은 후보에서 빼되, 이미 담당 중이면 해제할 수 있게 남긴다(WP-487). 구역 나누기는 이렇게 거른 뒤에 한다.
+    return assigneeCandidates(members.data, current.map((u) => u.id)).filter((m) => matchesAssigneeQuery(m, search));
   }, [members.data, search, current]);
+  // 검색 중이면 머리말 없는 평평한 목록, 아니면 사람 → AI · 그룹 → AI · 그룹 없음 구역(WP-2918).
+  const searching = isAssigneeSearch(search);
+  const sections = useMemo(() => assigneeSectionsForQuery(filtered, search), [filtered, search]);
 
   // 새로 더한 사람(selected 중 current 에 없는)과 그중 AI — 안내 줄의 질문·경고 대상(WP-2120).
   // 기준은 저장 diff 와 같은 baseline(연 시점) — 열어 둔 사이 current 가 바뀌어도 내가 더한 사람이 「새로 더한」 쪽에 남는다.
@@ -219,7 +227,7 @@ export function AssigneePickerPopover({
         </PopoverTrigger>
       )}
       {/* WP-2058: role=dialog 이름 — 스크린리더가 어느 칸의 팝오버인지 읽게 한다 */}
-      <PopoverContent className="w-72 p-2" data-testid="assignee-picker" aria-label="담당자 선택">
+      <PopoverContent className="w-80 p-2" data-testid="assignee-picker" aria-label="담당자 선택">
         <Input
           placeholder="멤버 검색"
           value={search}
@@ -228,37 +236,54 @@ export function AssigneePickerPopover({
           aria-label="멤버 검색"
         />
         <div className="max-h-64 overflow-y-auto space-y-1">
-          {filtered.map((m) => (
-            <label
-              key={m.userId}
-              // WP-461: 이름·아이디는 각자 한 줄 말줄임(멤버 검색 팝오버와 같은 규칙) — 긴 이름이 글자 단위로 여러 줄 쪼개지던 문제.
-              // 이름이 먼저 자기 폭을 갖고, 아이디는 남는 자리만 쓴다(basis-0 flex-1) — 짧은 이름이 긴 아이디 때문에 잘리지 않게. 전체 값은 title 로 본다.
-              className="flex min-w-0 items-center gap-2 cursor-pointer p-1 rounded hover:bg-accent"
-              data-testid={`assignee-option-${m.userId}`}
-              data-agent={m.kind === 'AGENT' ? 'true' : undefined}
-              title={`${m.name} ${usernameHandle(m.username)}`}
-            >
-              <input
-                type="checkbox"
-                className="shrink-0"
-                checked={selected.includes(m.userId)}
-                // 비활성 구성원은 해제만 — 다시 고르면 서버가 거부한다(WP-487).
-                disabled={isInactiveUser(m) && !selected.includes(m.userId)}
-                onChange={() => toggle(m.userId)}
-                aria-label={m.name}
-              />
-              {/* 위쪽 담당자 칸과 같은 표기(WP-1100) — 정지된 구성원은 회색 아바타 + 「비활성」 배지.
-                  이름·AgentBadge·「비활성」 배지가 글자로 함께 있어 아바타는 장식으로 두고 AI 표식도 뺀다(WP-1160 — AI·비활성을 두 번 표시·낭독). */}
-              <CandidateAvatar user={toSummary(m)} />
-              <span className="min-w-0 truncate text-sm">{m.name}</span>
-              <span className="min-w-0 flex-1 basis-0 truncate text-xs text-muted-foreground">{usernameHandle(m.username)}</span>
-              {m.kind === 'AGENT' && <AgentBadge size="xs" />}
-              {isInactiveUser(m) && (
-                <StatusBadge type="inactive" className="shrink-0" data-testid={`assignee-option-${m.userId}-inactive`}>
-                  비활성
-                </StatusBadge>
+          {sections.map((section) => (
+            <div key={section.key} className="space-y-1">
+              {/* 구역 머리말(WP-2918) — 검색 중에는 없다. */}
+              {!searching && (
+                <div
+                  data-testid={assigneeSectionTestId(section.key)}
+                  className={ASSIGNEE_SECTION_HEADING_CLASS}
+                >
+                  {section.heading}
+                </div>
               )}
-            </label>
+              {section.members.map((m) => (
+                <label
+                  key={m.userId}
+                  // WP-461: 이름·아이디는 각자 한 줄 말줄임(멤버 검색 팝오버와 같은 규칙) — 긴 이름이 글자 단위로 여러 줄 쪼개지던 문제.
+                  // 이름이 먼저 자기 폭을 갖고, 아이디는 남는 자리만 쓴다(basis-0 flex-1) — 짧은 이름이 긴 아이디 때문에 잘리지 않게. 전체 값은 title 로 본다.
+                  className="flex min-w-0 items-center gap-2 cursor-pointer p-1 rounded hover:bg-accent"
+                  data-testid={`assignee-option-${m.userId}`}
+                  data-agent={m.kind === 'AGENT' ? 'true' : undefined}
+                  title={`${m.name} ${usernameHandle(m.username)}`}
+                >
+                  <input
+                    type="checkbox"
+                    className="shrink-0"
+                    checked={selected.includes(m.userId)}
+                    // 비활성 구성원은 해제만 — 다시 고르면 서버가 거부한다(WP-487).
+                    disabled={isInactiveUser(m) && !selected.includes(m.userId)}
+                    onChange={() => toggle(m.userId)}
+                    aria-label={m.name}
+                  />
+                  {/* 위쪽 담당자 칸과 같은 표기(WP-1100) — 정지된 구성원은 회색 아바타 + 「비활성」 배지.
+                      이름·AgentBadge·「비활성」 배지가 글자로 함께 있어 아바타는 장식으로 두고 AI 표식도 뺀다(WP-1160 — AI·비활성을 두 번 표시·낭독). */}
+                  <CandidateAvatar user={toSummary(m)} />
+                  <span className="min-w-0 truncate text-sm">{m.name}</span>
+                  <span className="min-w-0 flex-1 basis-0 truncate text-xs text-muted-foreground">{usernameHandle(m.username)}</span>
+                  {/* 구역 안에서는 머리말이 AI 임을 말하므로 배지·그룹 꼬리표는 검색 중(머리말이 없을 때)만 붙인다(WP-2918). */}
+                  {searching && m.kind === 'AGENT' && <AgentBadge size="xs" />}
+                  {searching && m.agentGroup && (
+                    <AgentGroupTag data-testid={`assignee-group-${m.userId}`} name={m.agentGroup.name} />
+                  )}
+                  {isInactiveUser(m) && (
+                    <StatusBadge type="inactive" className="shrink-0" data-testid={`assignee-option-${m.userId}-inactive`}>
+                      비활성
+                    </StatusBadge>
+                  )}
+                </label>
+              ))}
+            </div>
           ))}
           {filtered.length === 0 && (
             <p className="text-xs text-muted-foreground py-2 text-center">결과 없음</p>

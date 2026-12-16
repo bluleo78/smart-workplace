@@ -132,6 +132,8 @@ function queryHandlers(view: object, list: object = enabledList, versionHandler?
     http.get(`${API}/issues/7/workflow`, () => HttpResponse.json(view)),
     http.get(`${API}/projects/9/workflows`, () => HttpResponse.json(list)),
     versionHandler ?? http.get(`${API}/workflows/3/versions/2`, () => HttpResponse.json(version)),
+    // 시작 창이 담당 후보의 에이전트 그룹을 덧붙이려고 읽는 프로젝트 구성원(WP-2918)
+    http.get(`${API}/projects/WP/members`, () => HttpResponse.json([])),
   ]
 }
 
@@ -369,6 +371,7 @@ describe('AI 작업 단계 카드', () => {
         http.get(`${API}/issues/7/workflow`, () => HttpResponse.json(view)),
         http.get(`${API}/projects/9/workflows`, () => HttpResponse.json(enabledList)),
         http.get(`${API}/workflows/3/versions/2`, () => HttpResponse.json(version)),
+        http.get(`${API}/projects/WP/members`, () => HttpResponse.json([])),
         runHandler,
         http.get(`${API}/issues/7/workflow/start-options`, () => HttpResponse.json({
           workflowId: 3, manager: true,

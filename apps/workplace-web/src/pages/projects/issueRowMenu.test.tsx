@@ -127,6 +127,18 @@ describe('이슈 행 메뉴 — 목록', () => {
     await waitFor(() => expect(api.calls[1]?.body).toEqual({ add: [], remove: [2] }))
   })
 
+  // WP-2918: 담당자 하위 메뉴가 사람 → AI · 그룹 → AI · 그룹 없음 구역 머리말로 나뉘고, 구역 안 AI 행엔 배지가 없다.
+  test('담당자 › 사람·AI 그룹·그룹 없음 구역 머리말 순서로 나뉜다', async () => {
+    const GROUPED = createAgentMember({ userId: 98, name: '개발봇', username: 'devbot', agentGroup: { id: 5, name: '개발', sortOrder: 0 } })
+    const { user } = await open('list&group=none', [ME, KIM, BOT, GROUPED])
+    await user.pointer({ keys: '[MouseRight]', target: screen.getByTestId('issue-row-7') })
+    await openSubmenu(user, 'row-menu-assignee')
+    await screen.findByTestId('row-menu-assignee-2')
+    expect(screen.getAllByTestId(/^assignee-section-/).map((h) => h.textContent)).toEqual(['사람', 'AI · 개발', 'AI · 그룹 없음'])
+    expect(screen.getByTestId('row-menu-assignee-99')).toBeInTheDocument()
+    expect(within(screen.getByTestId('row-menu-assignee-98')).queryByTestId('agent-badge')).not.toBeInTheDocument()
+  })
+
   // WP-1160: 후보를 지금 담당자로 다시 계산해, 정지된 담당자를 해제하는 순간 줄이 말없이 사라졌다. 메뉴를 연 동안은 줄이 남아
   // 해제한 것이 보이고, 서버가 정지된 사람을 새로 넣는 것을 거부하므로(WP-487) 다시 체크는 막힌다(담당자 선택기와 같음).
   test('담당자 › 정지된 담당자를 해제해도 메뉴를 연 동안 줄이 남고, 다시 체크는 막힌다', async () => {
