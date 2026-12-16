@@ -314,12 +314,12 @@ describe('설정 상태 — 삭제 창', () => {
   // 삭제 거절(409) — 창 안에 서버 문구(role=alert), 창은 열린 채.
   test('삭제가 거절되면 창 안에 문구를 보이고 닫지 않는다', async () => {
     const { user } = await open({
-      extra: [http.delete(`${API}/statuses/11`, () => HttpResponse.json({ status: 409, message: '범주의 마지막 상태는 지울 수 없어요' }, { status: 409 }))],
+      extra: [http.delete(`${API}/statuses/11`, () => HttpResponse.json({ status: 409, message: '범주의 마지막 상태는 지울 수 없습니다' }, { status: 409 }))],
     })
     const dialog = await openDelete(user, 11)
     await waitFor(() => expect(within(dialog).getByTestId('status-delete-confirm')).toBeEnabled())
     await user.click(within(dialog).getByTestId('status-delete-confirm'))
-    expect(await within(dialog).findByRole('alert')).toHaveTextContent('범주의 마지막 상태는 지울 수 없어요')
+    expect(await within(dialog).findByRole('alert')).toHaveTextContent('범주의 마지막 상태는 지울 수 없습니다')
     expect(screen.getByTestId('status-delete-dialog')).toBeInTheDocument()
   })
 

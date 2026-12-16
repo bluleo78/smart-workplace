@@ -325,7 +325,7 @@ class ProjectStatusEndpointTest extends IntegrationTestBase {
             delete("/api/v1/projects/" + p.key() + "/statuses/" + todo)
                 .header("Authorization", "Bearer " + tokenFor(owner)))
         .andExpect(status().isConflict())
-        .andExpect(jsonPath("$.message").value("범주의 마지막 상태는 지울 수 없어요"));
+        .andExpect(jsonPath("$.message").value("범주의 마지막 상태는 지울 수 없습니다"));
   }
 
   @Test
