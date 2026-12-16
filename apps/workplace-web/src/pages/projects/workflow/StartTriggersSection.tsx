@@ -4,6 +4,7 @@ import { Button } from '@/components/ui/button'
 import { useIssueTypes } from '@/hooks/queries/useIssueTypes'
 import { useProjectMembers } from '@/hooks/queries/useProjectMembers'
 import { useProjectStatusList } from '@/hooks/queries/useProjectStatuses'
+import { splitAssigneeSections } from '@/lib/assigneeSections'
 import type { WorkflowProblem } from '@/lib/workflows'
 
 import { CollapsibleRow } from './CollapsibleRow'
@@ -151,9 +152,12 @@ export function StartTriggersSection({ yaml, graph, projectKey, readOnly, onChan
   const types = useMemo(() => issueTypeOptions(issueTypes), [issueTypes])
   const { labels } = useProjectLabelOptions(projectKey)
   const statuses = useMemo(() => plainOptions(statusList.map((s) => s.name)), [statusList])
-  // 일정 이슈 담당자 후보 — YAML 에는 username 을, 고르기에는 이름을 보인다(AI 는 「(AI)」를 붙여 사람과 구분)
+  // 일정 이슈 담당자 후보 — YAML 에는 username 을, 고르기에는 이름을 보인다. 사람 → AI · 그룹 → AI · 그룹 없음 구역 순으로 펴고
+  // 구역 머리를 optgroup 으로 보인다(WP-2918) — 그래서 이름에 「(AI)」를 붙이지 않는다(머리가 AI 임을 알려 준다).
   const members = useMemo<NameOption[]>(
-    () => (memberList ?? []).map((m) => ({ value: m.username, label: m.kind === 'AGENT' ? `${m.name} (AI)` : m.name })),
+    () => splitAssigneeSections(memberList ?? []).flatMap((section) =>
+      section.members.map((m) => ({ value: m.username, label: m.name, group: section.heading })),
+    ),
     [memberList],
   )
 

@@ -1,7 +1,7 @@
 // 진행 중 노드의 「담당 바꾸기」 창(WP-2242) — 실행 상세와 이슈 카드가 함께 쓴다. RecoverDialog 와 같은 모양.
 // 왜: 노드 담당이 자리를 비우거나 막혔을 때 관리자가 같은 역할의 다른 구성원으로 사람 손으로 바꾼다. 후보는 그 노드가 맡은 역할의 구성원, 역할 없이 노드에 직접 지정했으면 그 지정 구성원뿐(WP-2697), 둘 다 없으면 프로젝트 구성원 누구나(WP-2698, scope=ANY).
 import { Bot, User } from 'lucide-react'
-import { useEffect, useState } from 'react'
+import { Fragment, useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { toast } from 'sonner'
 
@@ -13,6 +13,13 @@ import { Textarea } from '@/components/ui/textarea'
 import { useProjectMembers } from '@/hooks/queries/useProjectMembers'
 import { extractApiErrorCode } from '@/lib/api-error'
 import { assigneeCandidates } from '@/lib/assigneeCandidates'
+import {
+  agentGroupLookup,
+  ASSIGNEE_SECTION_HEADING_CLASS,
+  type AssigneeSectionMember,
+  assigneeSectionTestId,
+  splitAssigneeSections,
+} from '@/lib/assigneeSections'
 import { failedWithoutData } from '@/lib/queryFailure'
 import { isInactiveUser } from '@/lib/userStatus'
 import { cn, sameUsername } from '@/lib/utils'
@@ -96,9 +103,12 @@ function ReassignBody({
   const refetchView = view.refetch
   useEffect(() => { if (!isAny) void refetchView() }, [isAny, refetchView])
   const useLive = live !== undefined
-  // 옛 방식(폴백)·ANY — 프로젝트 구성원. live 가 있으면 조회하지 않는다.
+  // 옛 방식(폴백)·ANY 의 후보 출처는 프로젝트 구성원이다. live 일 때도 에이전트 그룹을 덧붙이려고 아래에서 같은 구성원을 읽지만(WP-2918), 후보 판정은 live 를 따른다.
   const fallback = !useLive && !viewPending
-  const members = useProjectMembers(fallback ? projectKey : '')
+  // WP-2918 — live 후보(서버 reassignCandidates)에는 에이전트 그룹이 없어 구역을 나눌 수 없다. live 일 때도 프로젝트 구성원을 읽어 그룹만 덧붙인다
+  // (같은 쿼리 키라 담당자 선택 등이 이미 받아 둔 캐시를 쓴다). 못 읽으면 그룹 없는 AI 로 보일 뿐 후보·전송은 그대로다.
+  // 읽는 때는 live 이거나 view 로딩이 끝났을 때(= fallback || live) — 로딩 중에는 읽지 않는다. 실패 안내(membersFailed)·「다른 구성원 없음」 판정은 계속 fallback 일 때만 이 조회를 따른다.
+  const members = useProjectMembers(useLive || !viewPending ? projectKey : '')
   const currentIds = currentAssignees.map((u) => u.id)
   // 직접 지정 노드의 폴백 후보 출처(WP-2718) — 서버 view 를 못 읽었을 때 DIRECT 노드는 역할 구성원 같은 목록이 없어 직접 지정 지정표가 유일한 출처다.
   // 훅은 늘 부르고 id 를 undefined 로 주어 끈다(LIVE 로 풀리거나 view 로딩 중이거나 DIRECT 가 아니면 읽지 않는다).
@@ -126,9 +136,12 @@ function ReassignBody({
     : scope === 'ROLE'
       ? (members.data ?? []).filter((m) => memberUsernames.some((u) => sameUsername(u, m.username)))
       : (members.data ?? []).filter((m) => directIds?.includes(m.userId))
+  const groupOf = agentGroupLookup(members.data)
   const candidates = useLive
-    ? live.map((u) => ({ userId: u.id, name: u.name, kind: u.kind }))
+    ? live.map((u) => ({ userId: u.id, username: u.username, name: u.name, kind: u.kind, agentGroup: groupOf(u.id) }))
     : assigneeCandidates(pool, currentIds).filter((m) => !isInactiveUser(m))
+  // 사람 → AI · 그룹 → AI · 그룹 없음 구역(WP-2918) — 비활성·지정 불가를 거른 뒤에 나눈다. 이 창에는 검색창이 없어 늘 구역으로 보인다.
+  const sections = splitAssigneeSections<AssigneeSectionMember>(candidates)
   // 고른 사람 — 건드리기 전(null)에는 지금 담당, 건드린 뒤에는 고른 값 — 어느 쪽이든 후보 안에 있는 사람만(역할에서 빠진 사람이 말없이 같이 전송되지 않게).
   // 열 때 다시 읽은 view 가 후보에서 사람을 뺐으면 이미 고른 그 사람도 보내지 않는다. 후보는 늦게 도착해도 따라간다.
   const [touched, setTouched] = useState<number[] | null>(null)
@@ -189,19 +202,27 @@ function ReassignBody({
           </div>
         ) : (
           <ul aria-label={copy.list} className="max-h-64 space-y-1 overflow-y-auto">
-            {candidates.map((m) => {
-              const isCurrent = currentIds.includes(m.userId)
-              return (
-                <li key={m.userId}>
-                  <label className="flex cursor-pointer items-center gap-2">
-                    <Checkbox checked={picked.includes(m.userId)} aria-label={m.name} onCheckedChange={(c) => toggle(m.userId, c === true)} />
-                    {m.kind === 'AGENT' ? <Bot className="size-4 text-ai-accent" aria-hidden="true" /> : <User className="size-4 text-muted-foreground" aria-hidden="true" />}
-                    <span className="min-w-0 truncate">{m.name}</span>
-                    {isCurrent && <span className={cn('ml-auto shrink-0 text-xs text-muted-foreground')}>지금 담당</span>}
-                  </label>
+            {sections.map((section) => (
+              <Fragment key={section.key}>
+                {/* 구역 머리말(WP-2918) — 목록 항목이 아니라 구분 글줄이라 presentation. */}
+                <li role="presentation" data-testid={assigneeSectionTestId(section.key)} className={ASSIGNEE_SECTION_HEADING_CLASS}>
+                  {section.heading}
                 </li>
-              )
-            })}
+                {section.members.map((m) => {
+                  const isCurrent = currentIds.includes(m.userId)
+                  return (
+                    <li key={m.userId}>
+                      <label className="flex cursor-pointer items-center gap-2">
+                        <Checkbox checked={picked.includes(m.userId)} aria-label={m.name} onCheckedChange={(c) => toggle(m.userId, c === true)} />
+                        {m.kind === 'AGENT' ? <Bot className="size-4 text-ai-accent" aria-hidden="true" /> : <User className="size-4 text-muted-foreground" aria-hidden="true" />}
+                        <span className="min-w-0 truncate">{m.name}</span>
+                        {isCurrent && <span className={cn('ml-auto shrink-0 text-xs text-muted-foreground')}>지금 담당</span>}
+                      </label>
+                    </li>
+                  )
+                })}
+              </Fragment>
+            ))}
           </ul>
         )}
         <Textarea aria-label="남길 말" placeholder="남길 말(선택)" rows={3} value={comment} onChange={(e) => setComment(e.target.value)} />

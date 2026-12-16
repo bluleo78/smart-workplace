@@ -9,11 +9,14 @@ import { renderScreen } from '@/test/renderScreen'
 import { parseWorkflowGraph, readRoles } from './graphYaml'
 import { RolesSection } from './RolesSection'
 
+// WP-2918 — 구성원 응답에 실리는 에이전트 그룹. 리뷰봇은 「검수팀」 그룹(이름에 없는 글자라 그룹명 검색을 가린다), 그룹 없는 AI 도 하나 둔다.
+const reviewGroup = { id: 11, name: '검수팀', sortOrder: 0 }
 const members = [
   { userId: 1, username: 'kim', name: '김개발', kind: 'HUMAN', role: 'MEMBER', createdAt: null },
-  { userId: 2, username: 'bot', name: '리뷰봇', kind: 'AGENT', role: 'MEMBER', createdAt: null },
+  { userId: 2, username: 'bot', name: '리뷰봇', kind: 'AGENT', role: 'MEMBER', createdAt: null, agentGroup: reviewGroup },
   { userId: 3, username: 'lee', name: '이기획', kind: 'HUMAN', role: 'MEMBER', createdAt: null },
   { userId: 7, username: 'han', name: '한디자인', kind: 'HUMAN', role: 'MEMBER', createdAt: null },
+  { userId: 8, username: 'free', name: '자유봇', kind: 'AGENT', role: 'MEMBER', createdAt: null, agentGroup: null },
 ]
 const u = (id: number, name: string, active = true) => ({ id, username: 'u' + id, name, active })
 
@@ -180,6 +183,35 @@ it('「+ 구성원」은 이미 있는 사람을 빼고 보이며 고르면 id �
   await user.click(within(list).getByText('한디자인'))
   await waitFor(() => expect(puts).toEqual([{ kind: 'ROLE', key: 'dev', userIds: [1, 2, 7] }]))
   expect(onChange).not.toHaveBeenCalled()
+})
+
+// WP-2918 — 검색 없이 열면 사람 → AI · 그룹 → AI · 그룹 없음 구역(이미 있는 김개발·리뷰봇은 빠진다).
+it('「+ 구성원」을 열면 사람·AI 그룹 구역 머리말로 나뉜다 — 이미 있는 사람은 빠진 채', async () => {
+  const { user } = setup()
+  await user.click(await findHead(/개발자/))
+  await user.click(screen.getByRole('button', { name: '+ 구성원' }))
+  const list = screen.getByRole('listbox')
+  const headings = within(list).getAllByTestId(/^assignee-section-/)
+  // 리뷰 그룹의 유일한 구성원(리뷰봇)이 이미 지정돼 그 구역은 비어 만들지 않는다.
+  expect(headings.map((h) => h.textContent)).toEqual(['사람', 'AI'])
+  expect(within(list).queryByTestId('agent-badge')).not.toBeInTheDocument()
+  expect(within(list).getByText('자유봇')).toBeInTheDocument()
+})
+
+// WP-2918 — cmdk 검색은 그룹명으로도 맞고, 검색 중에는 머리말이 사라지며 AI 행에 배지·그룹 꼬리표가 붙는다.
+it('「+ 구성원」을 그룹명으로 검색하면 머리말 없이 그 그룹 AI 만 배지·꼬리표와 함께 보인다', async () => {
+  view = { ...baseView(), roles: [entry('dev', [u(1, '김개발')]), entry('solo', [u(3, '이기획')]), entry('idle', [])] }
+  const { user } = setup()
+  await user.click(await findHead(/개발자/))
+  await user.click(screen.getByRole('button', { name: '+ 구성원' }))
+  await user.type(screen.getByPlaceholderText('구성원 검색'), '검수')
+  const list = screen.getByRole('listbox')
+  await waitFor(() => expect(within(list).queryByText('한디자인')).not.toBeInTheDocument())
+  expect(within(list).queryAllByTestId(/^assignee-section-/)).toHaveLength(0)
+  expect(within(list).queryByText('자유봇')).not.toBeInTheDocument()
+  const row = within(list).getByText('리뷰봇').closest('[cmdk-item]') as HTMLElement
+  expect(within(row).getByTestId('agent-badge')).toBeInTheDocument()
+  expect(within(row).getByTestId('assignee-group-2')).toHaveTextContent('검수팀')
 })
 
 it('저장 응답 전에는 고르기·빼기가 꺼져 낡은 지정으로 두 번째 저장이 만들어지지 않는다', async () => {

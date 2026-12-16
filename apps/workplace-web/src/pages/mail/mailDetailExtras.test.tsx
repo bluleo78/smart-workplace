@@ -64,6 +64,23 @@ test('AI 이슈 생성 → 초안으로 사전채움 → 담당을 AI 비서로 
   expect(promote.last().body).toMatchObject({ projectKey: 'FIN', title: '정산 자료 검토', priority: 'HIGH', assigneeIds: [9] })
 })
 
+// WP-2918: 이슈 만들기 담당 Select 도 사람 · AI 그룹 구역(SelectLabel)으로 나뉜다 — 메일 응답의 agentGroup 이 매핑을 거쳐 닿는다.
+test('AI 이슈 생성 → 담당 목록이 사람·AI 그룹 구역 머리말로 나뉜다', async () => {
+  const { user } = await openIssueDialog([
+    draftHandler({ title: 't', body: 'b', priority: 'HIGH', suggestedProjectKey: 'FIN', candidateProjects: [{ key: 'FIN', name: '재무' }] }),
+    membersHandler([
+      { userId: 1, username: 'me', name: '나', kind: 'HUMAN', role: 'OWNER', createdAt: null },
+      { userId: 9, username: 'ai', name: 'AI 비서', kind: 'AGENT', role: 'MEMBER', createdAt: null, agentGroup: { id: 5, name: '비서', sortOrder: 0 } },
+      { userId: 10, username: 'free', name: '자유AI', kind: 'AGENT', role: 'MEMBER', createdAt: null, agentGroup: null },
+    ]),
+  ])
+  await user.click(screen.getByTestId('mail-ai-issue'))
+  await screen.findByTestId('mail-to-issue-dialog')
+  await user.click(screen.getByTestId('issue-draft-assignee'))
+  await screen.findByRole('option', { name: /AI 비서/ })
+  expect(screen.getAllByTestId(/^assignee-section-/).map((h) => h.textContent)).toEqual(['사람', 'AI · 비서', 'AI · 그룹 없음'])
+})
+
 test('AI 이슈 생성 대화상자 제목은 「이슈로 만들기」 + AI 초안 표식', async () => {
   const { user } = await openIssueDialog([
     draftHandler({ title: 't', body: 'b', priority: 'HIGH', suggestedProjectKey: 'FIN', candidateProjects: [{ key: 'FIN', name: '재무' }] }),

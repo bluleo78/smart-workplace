@@ -11,7 +11,7 @@ import { renderProjectScreen } from '@/test/kits/projects/projectDetailScreen'
 import { SCREEN_LOAD_TIMEOUT } from '@/test/kits/projects/routeScreen'
 
 import { createIssue } from '../../../e2e/factories/issue.factory'
-import { createMember } from '../../../e2e/factories/project.factory'
+import { createAgentMember, createMember } from '../../../e2e/factories/project.factory'
 import { inServerOrder, withCustomStatuses } from '../../../e2e/factories/projectStatus.factory'
 
 type Issue = ReturnType<typeof createIssue>
@@ -189,6 +189,20 @@ describe('팀 리스트 뷰 — 일괄 작업 (#606)', () => {
       { number: 7, body: { userIds: [2] } },
       { number: 8, body: { userIds: [2] } },
     ])
+  })
+
+  // WP-2918: 일괄 담당자 메뉴도 사람 · AI 그룹 구역으로 나뉜다(미지정 항목은 맨 위).
+  test('일괄 담당자 메뉴는 사람·AI 그룹 구역 머리말로 나뉜다', async () => {
+    const members = [
+      createMember({ userId: 2, name: '김개발', username: 'kim' }),
+      createAgentMember({ userId: 98, name: '개발봇', username: 'devbot', agentGroup: { id: 5, name: '개발', sortOrder: 0 } }),
+    ]
+    const { user } = await open(AB(), undefined, [http.get(`${API}/projects/${KEY}/members`, () => HttpResponse.json(members))])
+    await selectBoth(user)
+    await user.click(screen.getByTestId('bulk-assignee-trigger'))
+    await screen.findByTestId('bulk-assignee-option-98')
+    expect(screen.getAllByTestId(/^assignee-section-/).map((h) => h.textContent)).toEqual(['사람', 'AI · 개발'])
+    expect(within(screen.getByTestId('bulk-assignee-option-98')).queryByTestId('agent-badge')).not.toBeInTheDocument()
   })
 
   test('일괄 삭제 — 확인창(하위 태스크 수 안내) 뒤 선택 항목마다 DELETE', async () => {

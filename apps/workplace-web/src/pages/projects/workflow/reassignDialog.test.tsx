@@ -134,6 +134,29 @@ describe('담당 바꾸기 창', () => {
     await waitFor(() => expect(posts).toEqual([{ nodeKey: 'impl', expectedRevision: 4, assigneeIds: [9] }]))
   })
 
+  // WP-2918 — 후보 목록도 사람 → AI · 그룹 → AI · 그룹 없음 구역으로 나뉜다(live 후보의 그룹은 프로젝트 구성원 응답에서 덧붙인다).
+  test('liveCandidates_areSplitIntoHumanAndAiGroupSections_WP2918', async () => {
+    const live = [
+      cur[0],
+      { id: 3, username: '개발봇', name: '개발봇', kind: 'AGENT' as const },
+      { id: 8, username: '자유봇', name: '자유봇', kind: 'AGENT' as const },
+    ]
+    const memberList = [member(1, '김'), { ...member(3, '개발봇', 'AGENT'), agentGroup: { id: 5, name: '개발', sortOrder: 0 } }, { ...member(8, '자유봇', 'AGENT'), agentGroup: null }]
+    setup({ reassignCandidates: live, memberList })
+    await screen.findByRole('checkbox', { name: '김' })
+    // 그룹은 구성원 응답이 오면 붙는다 — 오기 전엔 「AI」 한 구역이다.
+    await waitFor(() => expect(screen.getAllByTestId(/^assignee-section-/).map((h) => h.textContent)).toEqual(['사람', 'AI · 개발', 'AI · 그룹 없음']))
+    const list = screen.getByRole('list', { name: '역할 구성원' })
+    expect(within(list).getAllByRole('checkbox').map((c) => c.getAttribute('aria-label'))).toEqual(['김', '개발봇', '자유봇'])
+  })
+
+  test('fallbackCandidates_areSplitIntoSections_WP2918', async () => {
+    const memberList = [member(1, '김'), member(2, '박'), { ...member(3, '개발봇', 'AGENT'), agentGroup: { id: 5, name: '개발', sortOrder: 0 } }]
+    setup({ viewStatus: 500, memberList })
+    await screen.findByRole('checkbox', { name: '김' })
+    expect(screen.getAllByTestId(/^assignee-section-/).map((h) => h.textContent)).toEqual(['사람', 'AI · 개발'])
+  })
+
   test('directNode_liveCandidates_listedAndSubtitleSaysDirect_WP2697', async () => {
     // 역할 없이 직접 지정한 노드 — 모델에 역할 구성원이 없어도 서버 LIVE 후보로 고르고, 부제는 「역할」이 아니라 직접 지정이다.
     const live = [cur[0], { id: 2, username: '박', name: '박', kind: 'HUMAN' as const }]

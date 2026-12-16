@@ -16,6 +16,7 @@ import {
   DropdownMenuTrigger,
 } from '@/components/overlay/dropdown-menu';
 import { assigneeCandidates } from '@/lib/assigneeCandidates';
+import { ASSIGNEE_SECTION_HEADING_CLASS, assigneeSectionTestId, splitAssigneeSections } from '@/lib/assigneeSections';
 
 import { IssueStatusIcon } from '../../../components/issues/IssueStatusIcon';
 import { MobilePickerSheet } from '../../../components/mobile/MobilePickerSheet';
@@ -30,7 +31,6 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from '../../../components/ui/alert-dialog';
-import { AgentBadge } from '../../../components/users/AgentBadge';
 import { UserAvatar } from '../../../components/users/UserAvatar';
 import { findIssueInSearchCache } from '../../../hooks/queries/issueSearchCache';
 import {
@@ -54,6 +54,7 @@ import type { IssueFilters } from '../../../types/issue';
 import type { ProjectStatus } from '../../../types/projectStatus';
 import { statusPickerOptions } from '../hooks/statusFacets';
 import { IssueExportDialog } from './IssueExportDialog';
+import { sectionedMemberOptions } from './mobile/issuePropOptions';
 
 /**
  * 모바일 고정 바(+하단 탭바) 높이만큼의 여백 — 목록 맨 아래 행이 바에 가리지 않게 목록 끝에 둔다.
@@ -142,11 +143,10 @@ export function IssueBulkActions({
   const memberOptions = [
     { value: 'none', label: '미지정', icon: <UserPlus /> },
     // 비활성 구성원은 후보에서 뺀다(WP-487 — 서버가 새 지정을 거부).
-    ...assigneeCandidates(members.data).map((m) => ({
-      value: String(m.userId),
+    // 사람 → AI · 그룹 → AI · 그룹 없음 구역 순으로 편다(WP-2918) — 「미지정」은 머리 없이 맨 위.
+    ...sectionedMemberOptions(assigneeCandidates(members.data), (m) => ({
       label: m.name,
       icon: <UserAvatar user={{ id: m.userId, username: m.username, name: m.name }} size="xs" />,
-      hint: m.kind === 'AGENT' ? <AgentBadge size="xs" /> : undefined,
     })),
   ];
 
@@ -210,16 +210,26 @@ export function IssueBulkActions({
             <UserPlus className="h-4 w-4" />
             미지정
           </DropdownMenuItem>
-          {assigneeCandidates(members.data).map((m) => (
-            <DropdownMenuItem
-              key={m.userId}
-              data-testid={`bulk-assignee-option-${m.userId}`}
-              onClick={() => onBulkAssign([m.userId])}
-            >
-              <UserAvatar user={{ id: m.userId, username: m.username, name: m.name }} size="xs" />
-              <span>{m.name}</span>
-              {m.kind === 'AGENT' && <AgentBadge size="xs" />}
-            </DropdownMenuItem>
+          {/* 사람 → AI · 그룹 → AI · 그룹 없음 구역(WP-2918) — 비활성·지정 불가를 거른 뒤에 나눈다. 구역 안 AI 행엔 배지가 없다(머리말이 AI 임을 말한다). */}
+          {splitAssigneeSections(assigneeCandidates(members.data)).map((section) => (
+            <DropdownMenuGroup key={section.key}>
+              <DropdownMenuLabel
+                data-testid={assigneeSectionTestId(section.key)}
+                className={ASSIGNEE_SECTION_HEADING_CLASS}
+              >
+                {section.heading}
+              </DropdownMenuLabel>
+              {section.members.map((m) => (
+                <DropdownMenuItem
+                  key={m.userId}
+                  data-testid={`bulk-assignee-option-${m.userId}`}
+                  onClick={() => onBulkAssign([m.userId])}
+                >
+                  <UserAvatar user={{ id: m.userId, username: m.username, name: m.name }} size="xs" />
+                  <span>{m.name}</span>
+                </DropdownMenuItem>
+              ))}
+            </DropdownMenuGroup>
           ))}
         </DropdownMenuContent>
       </DropdownMenu>

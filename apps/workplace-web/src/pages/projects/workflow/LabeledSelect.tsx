@@ -1,6 +1,12 @@
+import type { ReactNode } from 'react'
+
 import { Label } from '@/components/ui/label'
+import { groupConsecutive } from '@/lib/groupConsecutive'
 
 import { workflowSelectClass } from './WorkflowVersions'
+
+/** group 이 없는 항목의 묶음 이름 — 실제 group 글자와 겹치지 않게 제어 문자로 둔다. */
+const NO_GROUP = '\u0000'
 
 /**
  * 노드 서랍 펼침 줄 안의 「라벨 + select」 칸 하나(WP-2179) — 결과 「다음」, 시작 단계 「담당」·「다음」, 출력 「유형」이 쓴다.
@@ -11,8 +17,11 @@ export function LabeledSelect({ id, label, value, options, fallbackLabel, fallba
   id: string
   label: string
   value: string | undefined
-  /** disabled 항목은 고를 수 없게 보인다(값이 없어 고르면 아무 일도 없는 항목 등) */
-  options: { value: string; label: string; disabled?: boolean }[]
+  /**
+   * disabled 항목은 고를 수 없게 보인다(값이 없어 고르면 아무 일도 없는 항목 등).
+   * group 이 있으면 같은 group 이 이어진 항목을 `<optgroup label>` 으로 묶는다(WP-2918, 담당자 구역 머리 — 네이티브 select 라 SelectGroup 대신 optgroup).
+   */
+  options: { value: string; label: string; disabled?: boolean; group?: string }[]
   /** 지금 값이 목록에 없을 때 그 값 항목의 글자 */
   fallbackLabel: string | undefined
   fallbackLast?: boolean
@@ -20,6 +29,12 @@ export function LabeledSelect({ id, label, value, options, fallbackLabel, fallba
   onChange: (value: string) => void
 }) {
   const fallback = !options.some((o) => o.value === value) && <option value={value}>{fallbackLabel}</option>
+  // 이어진 같은 group 항목을 한 optgroup 으로 묶는다 — group 없는 항목은 그대로 둔다(기존 사용처 불변).
+  // group 없는 항목은 NO_GROUP 이름으로 묶어 optgroup 없이 그대로 그린다.
+  const rendered: ReactNode[] = groupConsecutive(options, (o) => o.group ?? NO_GROUP).map((run, i) => {
+    const opts = run.entries.map((o) => <option key={o.value} value={o.value} disabled={o.disabled}>{o.label}</option>)
+    return run.label === NO_GROUP ? opts : <optgroup key={`group-${i}`} label={run.label}>{opts}</optgroup>
+  })
   return (
     <div className="min-w-0 space-y-1">
       <Label htmlFor={id} className="text-xs">{label}</Label>
@@ -31,7 +46,7 @@ export function LabeledSelect({ id, label, value, options, fallbackLabel, fallba
         onChange={(event) => onChange(event.target.value)}
       >
         {!fallbackLast && fallback}
-        {options.map((o) => <option key={o.value} value={o.value} disabled={o.disabled}>{o.label}</option>)}
+        {rendered}
         {fallbackLast && fallback}
       </select>
     </div>

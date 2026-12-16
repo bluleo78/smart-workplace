@@ -105,6 +105,16 @@ describe('모바일 이슈 행 ⋯ 시트', () => {
     expect(within(within(sheet).getByTestId('picker-option-1')).getByTestId('user-avatar-1')).not.toHaveAttribute('data-inactive')
   })
 
+  // WP-2918: 담당자 시트도 사람 → AI · 그룹 → AI · 그룹 없음 머리로 나뉘고, 구역 안 AI 행엔 배지가 없다.
+  test('담당자 시트 — 사람·AI 그룹·그룹 없음 구역 머리로 나뉜다', async () => {
+    const GROUPED = createAgentMember({ userId: 98, name: '개발봇', username: 'devbot', agentGroup: { id: 5, name: '개발', sortOrder: 0 } })
+    const { user } = await openSheet([ME, KIM, BOT, GROUPED])
+    await user.click(screen.getByTestId('mobile-action-assignee'))
+    const sheet = await screen.findByTestId('issue-assignee-picker')
+    expect(within(sheet).getAllByTestId('picker-group').map((e) => e.textContent)).toEqual(['사람', 'AI · 개발', 'AI · 그룹 없음'])
+    expect(within(within(sheet).getByTestId('picker-option-98')).queryByTestId('agent-badge')).not.toBeInTheDocument()
+  })
+
   test('AI에게 맡기기(AI 멤버 1명) → 바로 PATCH(add)', async () => {
     const { user, api } = await openSheet()
     await user.click(screen.getByTestId('mobile-action-ai'))

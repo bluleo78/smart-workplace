@@ -6,7 +6,7 @@ import { useState } from 'react';
 
 import { cn, eulReul } from '@/lib/utils';
 
-import type { PickerOption } from './MobilePickerSheet';
+import { groupRuns, type PickerOption, searchOptions } from './MobilePickerSheet';
 import { MOBILE_SHEET_ROW, MobileSheetShell } from './MobileSheetShell';
 
 export function MobileMultiPickerSheet({
@@ -46,7 +46,8 @@ export function MobileMultiPickerSheet({
     }
   }
   const keyword = q.trim().toLowerCase();
-  const shown = keyword ? options.filter((o) => o.label.toLowerCase().includes(keyword)) : options;
+  // 검색은 label + searchText(username·그룹명)로 맞추고 검색 중엔 group 머리를 걷는다 — 단일 시트와 같은 규칙(WP-2918, searchOptions).
+  const shown = searchOptions(options, keyword);
   const toggle = (v: string) => setPicked((p) => (p.includes(v) ? p.filter((x) => x !== v) : [...p, v]));
   // 만드는 중엔 닫지 않는다 — 새 항목이 picked 에 들기 전에 onClose 가 불리면 이슈에 안 붙는다.
   const close = () => {
@@ -98,27 +99,32 @@ export function MobileMultiPickerSheet({
         </div>
       )}
       <div role="listbox" aria-multiselectable aria-label={title} className="min-h-0 flex-1 overflow-y-auto py-1">
-        {shown.map((o) => {
+        {/* group 이 있는 행은 같은 group 끼리 role="group" + 머리 한 줄로 묶는다(WP-2918, 단일 시트와 같은 groupRuns). */}
+        {groupRuns(shown.map((o) => {
           const on = picked.includes(o.value);
-          return (
-            <button
-              key={o.value}
-              type="button"
-              role="option"
-              aria-selected={on}
-              data-testid={`multi-option-${o.value}`}
-              onClick={() => toggle(o.value)}
-              className={cn(MOBILE_SHEET_ROW, on && 'font-medium')}
-            >
-              {o.icon}
-              <span className="min-w-0 flex-1 truncate">{o.label}</span>
-              {o.hint && <span className="shrink-0 text-xs text-muted-foreground">{o.hint}</span>}
-              <span className={cn('flex size-5 items-center justify-center rounded border', on && 'border-primary bg-primary text-primary-foreground')}>
-                {on && <Check className="size-3.5" aria-hidden />}
-              </span>
-            </button>
-          );
-        })}
+          return {
+            group: o.group,
+            groupKey: o.groupKey,
+            node: (
+              <button
+                key={o.value}
+                type="button"
+                role="option"
+                aria-selected={on}
+                data-testid={`multi-option-${o.value}`}
+                onClick={() => toggle(o.value)}
+                className={cn(MOBILE_SHEET_ROW, on && 'font-medium')}
+              >
+                {o.icon}
+                <span className="min-w-0 flex-1 truncate">{o.label}</span>
+                {o.hint && <span className="shrink-0 text-xs text-muted-foreground">{o.hint}</span>}
+                <span className={cn('flex size-5 items-center justify-center rounded border', on && 'border-primary bg-primary text-primary-foreground')}>
+                  {on && <Check className="size-3.5" aria-hidden />}
+                </span>
+              </button>
+            ),
+          };
+        }))}
         {shown.length === 0 && !canCreate && !createMessage && <p className="px-4 py-6 text-center text-sm text-muted-foreground">결과가 없습니다</p>}
         {createMessage && (
           <p role="alert" data-testid={`${testId}-create-error`} className="border-t px-4 py-3 text-sm text-destructive">

@@ -113,18 +113,75 @@ describe('담당자(다중)', () => {
     await waitFor(() => expect(screen.getByTestId('issue-assignees')).toHaveTextContent('미지정'))
   })
 
-  // Phase 5(#20): AGENT 멤버는 피커에서 data-agent·AgentBadge 로 사람과 구분된다.
-  test('AGENT 멤버는 피커 항목에 data-agent 와 AI 배지가 붙고 사람 멤버에는 없다', async () => {
+  // Phase 5(#20) → WP-2918: AGENT 멤버는 data-agent 로 구분되고, 검색 없는 구역 안에서는 배지를 달지 않는다(머리말이 AI 임을 말한다).
+  test('AGENT 멤버는 피커 항목에 data-agent 가 붙고 검색이 없으면 구역 안에서 배지가 없다', async () => {
     const { user } = await openDetail(detailWith({ assignees: [] }), {
       members: [OWNER1, createAgentMember({ userId: 99, username: 'ai-agent', name: 'AI Agent' })],
     })
     await user.click(screen.getByTestId('assignee-picker-trigger'))
     const human = await screen.findByTestId(`assignee-option-${USER1.id}`)
     expect(human).not.toHaveAttribute('data-agent', 'true')
-    expect(within(human).queryByTestId('agent-badge')).not.toBeInTheDocument()
     const agent = screen.getByTestId('assignee-option-99')
     expect(agent).toHaveAttribute('data-agent', 'true')
-    expect(within(agent).getByTestId('agent-badge')).toBeInTheDocument()
+    expect(within(agent).queryByTestId('agent-badge')).not.toBeInTheDocument()
+  })
+
+  // WP-2918: 검색어가 없으면 사람 → AI · 그룹 → AI · 그룹 없음 구역, 구역 안 AI 행에는 배지·꼬리표 없음.
+  test('검색이 없으면 사람·AI 그룹·그룹 없음 구역 머리말 순서로 나뉜다', async () => {
+    const devGroup = { id: 5, name: '개발', sortOrder: 0 }
+    const { user } = await openDetail(detailWith({ assignees: [] }), {
+      members: [
+        OWNER1,
+        createAgentMember({ userId: 91, username: 'ai-free', name: '자유AI' }),
+        createAgentMember({ userId: 92, username: 'ai-dev', name: '개발AI', agentGroup: devGroup }),
+      ],
+    })
+    await user.click(screen.getByTestId('assignee-picker-trigger'))
+    await screen.findByTestId(`assignee-option-${USER1.id}`)
+    const headings = screen.getAllByTestId(/^assignee-section-/)
+    expect(headings.map((h) => h.textContent)).toEqual(['사람', 'AI · 개발', 'AI · 그룹 없음'])
+    expect(headings.map((h) => h.getAttribute('data-testid'))).toEqual([
+      'assignee-section-human',
+      'assignee-section-group-5',
+      'assignee-section-ungrouped',
+    ])
+    // 행 순서도 구역 순서 — 사람, 개발AI, 자유AI.
+    const rows = screen.getAllByTestId(/^assignee-option-\d+$/).map((r) => r.getAttribute('data-testid'))
+    expect(rows).toEqual([`assignee-option-${USER1.id}`, 'assignee-option-92', 'assignee-option-91'])
+    expect(screen.queryByTestId('agent-badge')).not.toBeInTheDocument()
+    expect(screen.queryByTestId('assignee-group-92')).not.toBeInTheDocument()
+  })
+
+  // WP-2918: 검색 중에는 머리말이 사라지고 평평한 목록 — 그룹명으로도 찾고, AI 행에 배지+그룹 꼬리표가 붙는다.
+  test('그룹명으로 검색하면 머리말 없이 그 그룹 AI 만 배지·꼬리표와 함께 보인다', async () => {
+    const devGroup = { id: 5, name: '개발', sortOrder: 0 }
+    const { user } = await openDetail(detailWith({ assignees: [] }), {
+      members: [
+        OWNER1,
+        createAgentMember({ userId: 91, username: 'ai-free', name: '자유AI' }),
+        createAgentMember({ userId: 92, username: 'ai-dev', name: '개발AI', agentGroup: devGroup }),
+      ],
+    })
+    await user.click(screen.getByTestId('assignee-picker-trigger'))
+    await screen.findByTestId('assignee-option-92')
+    await user.type(screen.getByRole('textbox', { name: '멤버 검색' }), '개발')
+    await waitFor(() => expect(screen.queryByTestId(`assignee-option-${USER1.id}`)).not.toBeInTheDocument())
+    expect(screen.queryAllByTestId(/^assignee-section-/)).toHaveLength(0)
+    expect(screen.queryByTestId('assignee-option-91')).not.toBeInTheDocument()
+    const row = screen.getByTestId('assignee-option-92')
+    expect(within(row).getByTestId('agent-badge')).toBeInTheDocument()
+    expect(within(row).getByTestId('assignee-group-92')).toHaveTextContent('개발')
+  })
+
+  // WP-2918: 공백뿐인 검색어는 검색이 아니다 — 구역이 그대로 보인다.
+  test('검색어가 공백뿐이면 구역을 그대로 보인다', async () => {
+    const { user } = await openDetail(detailWith({ assignees: [] }), {
+      members: [OWNER1, createAgentMember({ userId: 92, username: 'ai-dev', name: '개발AI' })],
+    })
+    await user.click(screen.getByTestId('assignee-picker-trigger'))
+    await screen.findByTestId('assignee-option-92')
+    await user.type(screen.getByRole('textbox', { name: '멤버 검색' }), '  ')
+    expect(screen.getAllByTestId(/^assignee-section-/).map((h) => h.textContent)).toEqual(['사람', 'AI'])
   })
 
   // WP-487: 비활성 구성원은 후보에서 빠지고, 이미 담당 중이면 「비활성」 표시로 남아 해제만 된다(다시 체크 불가).
@@ -152,6 +209,25 @@ describe('담당자(다중)', () => {
     await waitFor(() => expect(within(kept).getByRole('checkbox')).toBeDisabled())
     await user.keyboard('{Escape}')
     await waitFor(() => expect(puts).toEqual([{ add: [], remove: [3] }]))
+  })
+
+  // WP-2918: 이미 담당인 비활성 AI(keepIds)는 구역에 남고 「(비활성)」 표시가 유지된다.
+  test('이미 담당인 비활성 AI 는 AI 구역에 남고 「비활성」 표시가 붙는다', async () => {
+    const { user } = await openDetail(
+      detailWith({ assignees: [{ id: 93, username: 'old-ai', name: '옛AI', kind: 'AGENT' }] }),
+      {
+        members: [
+          OWNER1,
+          createAgentMember({ userId: 93, username: 'old-ai', name: '옛AI', active: false }),
+          createAgentMember({ userId: 94, username: 'off-ai', name: '꺼진AI', active: false }),
+        ],
+      },
+    )
+    await user.click(screen.getByTestId('assignee-picker-trigger'))
+    const kept = await screen.findByTestId('assignee-option-93')
+    expect(within(kept).getByTestId('assignee-option-93-inactive')).toHaveTextContent('비활성')
+    expect(screen.queryByTestId('assignee-option-94')).not.toBeInTheDocument()
+    expect(screen.getAllByTestId(/^assignee-section-/).map((h) => h.textContent)).toEqual(['사람', 'AI'])
   })
 
   // WP-1080: 정지된 담당자는 피커를 열지 않아도 담당자 칸에서 흐린 이름 + 「비활성」 배지로 구분되고, 접근 이름에도 드러난다.

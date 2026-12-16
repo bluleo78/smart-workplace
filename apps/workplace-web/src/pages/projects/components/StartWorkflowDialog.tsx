@@ -2,11 +2,13 @@
 // 기본 단계·담당과 단계별 후보는 서버 start-options 계산을 그대로 따르고, 여기는 사용자가 바꾼 값만 겹쳐 보관한다(파생 값은 렌더에서 계산).
 import { useState } from 'react'
 
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/overlay/select'
+import { Select, SelectContent, SelectGroup, SelectItem, SelectLabel, SelectTrigger, SelectValue } from '@/components/overlay/select'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Label } from '@/components/ui/label'
+import { useProjectMembers } from '@/hooks/queries/useProjectMembers'
 import { extractApiErrorCode } from '@/lib/api-error'
+import { agentGroupLookup, ASSIGNEE_SECTION_HEADING_CLASS, assigneeSectionTestId, splitAssigneeSections } from '@/lib/assigneeSections'
 import {
   manualStartWorkflows,
   resolveStartSelection,
@@ -45,6 +47,14 @@ export function StartWorkflowDialog({ onOpenChange, issueId, projectKey, project
     options.data,
     pickedNode,
     pickedAssignee,
+  )
+
+  // 담당 후보를 사람 → AI · 그룹 → AI · 그룹 없음 구역으로 나눈다(WP-2918). start-options 후보(WorkflowUser)에는 에이전트 그룹이 없어
+  // 프로젝트 구성원(같은 쿼리 키라 담당자 선택 등이 받아 둔 캐시를 쓴다)에서 그룹만 덧붙인다 — 못 읽으면 그룹 없는 AI 로 보일 뿐 후보·전송은 그대로다.
+  const members = useProjectMembers(projectKey)
+  const groupOf = agentGroupLookup(members.data)
+  const candidateSections = splitAssigneeSections(
+    candidates.map((u) => ({ ...u, userId: u.id, agentGroup: groupOf(u.id) })),
   )
 
   function changeWorkflow(id: string) {
@@ -133,8 +143,18 @@ export function StartWorkflowDialog({ onOpenChange, issueId, projectKey, project
                 <SelectValue placeholder={node != null && candidates.length === 0 ? '담당 없음' : ''} />
               </SelectTrigger>
               <SelectContent>
-                {candidates.map((u) => (
-                  <SelectItem key={u.id} value={String(u.id)}>{u.name}</SelectItem>
+                {candidateSections.map((section) => (
+                  <SelectGroup key={section.key}>
+                    <SelectLabel
+                      data-testid={assigneeSectionTestId(section.key)}
+                      className={ASSIGNEE_SECTION_HEADING_CLASS}
+                    >
+                      {section.heading}
+                    </SelectLabel>
+                    {section.members.map((u) => (
+                      <SelectItem key={u.id} value={String(u.id)}>{u.name}</SelectItem>
+                    ))}
+                  </SelectGroup>
                 ))}
               </SelectContent>
             </Select>

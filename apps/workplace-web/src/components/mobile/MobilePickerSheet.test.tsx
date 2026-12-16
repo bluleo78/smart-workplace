@@ -64,3 +64,28 @@ test('앞 묶음 항목이 검색으로 걸러져 위치가 바뀌어도 뒤 묶
   expect(headAfter).toBe(headBefore)
   expect(screen.getByTestId('picker-option-c')).toBe(rowBefore)
 })
+
+// WP-2918 — 담당자 시트: 검색이 없으면 group 머리, 검색 중에는 머리를 걷고 searchHint 를 보이며 searchText 로도 맞는다.
+// 그룹명(검수팀)이 어떤 label 에도 없어야 「그룹명으로 맞는다」가 searchText 경로만 검증한다.
+const assigneeOptions: PickerOption[] = [
+  { value: '1', label: '나', group: '사람' },
+  { value: '9', label: '리뷰봇', group: 'AI · 검수팀', hint: undefined, searchText: 'devbot 검수팀', searchHint: <span data-testid="search-hint">배지</span> },
+]
+
+test('검색이 없으면 group 머리가 보이고 searchHint 는 숨는다', () => {
+  render(<MobilePickerSheet open onClose={vi.fn()} title="담당자" options={assigneeOptions} value={null} onSelect={vi.fn()} searchable />)
+  expect(screen.getAllByTestId('picker-group').map((e) => e.textContent)).toEqual(['사람', 'AI · 검수팀'])
+  expect(screen.queryByTestId('search-hint')).not.toBeInTheDocument()
+})
+
+test('검색 중에는 group 머리가 사라지고 searchHint 가 보이며 searchText(그룹명)로도 맞는다', () => {
+  render(<MobilePickerSheet open onClose={vi.fn()} title="담당자" options={assigneeOptions} value={null} onSelect={vi.fn()} searchable />)
+  fireEvent.change(screen.getByTestId('mobile-picker-sheet-search'), { target: { value: '검수팀' } })
+  expect(screen.queryAllByTestId('picker-group')).toHaveLength(0)
+  expect(screen.getByTestId('picker-option-9')).toBeInTheDocument()
+  expect(screen.queryByTestId('picker-option-1')).not.toBeInTheDocument()
+  expect(screen.getByTestId('search-hint')).toBeInTheDocument()
+  // 이름(label)에 없는 username 으로도 맞는다.
+  fireEvent.change(screen.getByTestId('mobile-picker-sheet-search'), { target: { value: 'devbot' } })
+  expect(screen.getByTestId('picker-option-9')).toBeInTheDocument()
+})

@@ -3,6 +3,7 @@
 // 고를 수 있어야 한다. 사람은 지금처럼 참여자만 — 비참여 사람을 멘션해도 서버가 스레드에 들이지 않아 알림·응답이 없다.
 
 import type { MentionCandidate } from '@/components/mentions/types';
+import { agentGroupLookup } from '@/lib/assigneeSections';
 import type { ChatMemberResponse } from '@/types/chat';
 import type { MemberResponse } from '@/types/project';
 
@@ -35,10 +36,10 @@ export function issueChatMentionCandidates(
     m.kind !== 'AGENT' || (!inactive.has(m.userId) && !isOthersPersonalAssistant(m.username, viewerId));
 
   // 참여자 응답엔 그룹이 없어 같은 userId 의 프로젝트 멤버 행에서 에이전트 그룹(WP-2917)을 찾아 붙인다(사람 행엔 그룹이 없다).
-  const groupOf = new Map((projectMembers ?? []).map((m) => [m.userId, m.agentGroup]));
+  const groupOf = agentGroupLookup(projectMembers);
   const out: MentionCandidate[] = threadMembers
     .filter(usable)
-    .map(({ userId, username, name, kind }) => toCandidate({ userId, username, name, kind }, groupOf.get(userId)));
+    .map(({ userId, username, name, kind }) => toCandidate({ userId, username, name, kind }, groupOf(userId)));
   const seen = new Set(out.map((m) => m.userId));
   for (const m of projectMembers ?? []) {
     if (m.kind !== 'AGENT' || seen.has(m.userId) || !usable(m)) continue;

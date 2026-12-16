@@ -7,6 +7,8 @@ export interface NameOption {
   value: string
   label: string
   aliases?: string[]
+  /** 묶음 머리(예: 담당자 구역 「사람」·「AI · 그룹」, WP-2918) — 있으면 같은 값이 이어진 항목을 한 묶음으로 보인다. */
+  group?: string
 }
 
 /** 비교용 정규화 — 서버와 같이 대소문자·앞뒤 공백을 무시한다. */

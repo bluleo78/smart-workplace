@@ -1,6 +1,6 @@
 // 공용 Select 값 칸 말줄임 — 요소(아이콘·배지·inline-flex)가 든 값도 말줄임표로 잘린다(WP-2579).
 // 무엇을: (1) 개인 작업 상세 「상태」 선택 상자(값 = 아이콘 + 이름)에 긴 이름, (2) 메일 → 이슈 대화상자 「담당」 선택 상자
-//         (값 = 단독 inline-flex span 에 이름 + 에이전트 아이콘)에 긴 이름을 두고, (1) 상태 값(.truncate 이름 span 이 직접 자식 → 값 칸 flex)은 이름 span 이 아이콘을 뺀 남은 폭에서 스스로 …로 잘리는지,
+//         (값 = 이름만 든 단독 inline-flex span — 에이전트 표시는 목록의 구역 머리가 맡아 값에는 아이콘이 없다, WP-2918)에 긴 이름을 두고, (1) 상태 값(.truncate 이름 span 이 직접 자식 → 값 칸 flex)은 이름 span 이 아이콘을 뺀 남은 폭에서 스스로 …로 잘리는지,
 //         (2) 담당 값(단독 inline-flex → 값 칸 block)은 안쪽 이름 span 이 …로 잘리는지, 요소 사이 간격은 지켜지고 마지막 요소 뒤엔 여백이 없는지 잰다.
 // 왜: 요소 자식이 든 값 칸을 늘 flex 로 두면 맨 글자 노드가 말줄임표로 잘리지 않아 긴 값이 …없이 잘렸다.
 //     jsdom 은 폭·잘림을 못 재므로 브라우저 기하(@layout)로만 판정한다.
@@ -44,7 +44,7 @@ async function openStatusSelect(page: Page, statuses: ProjectStatus[]) {
 
 /**
  * 메일 → 「이슈로 만들기」 대화상자의 담당 선택 상자를 열어 긴 이름의 에이전트를 고른 뒤 돌려준다.
- * 담당 값은 IssueDraftFields 가 그리는 단독 inline-flex span(이름 + 에이전트 아이콘)이다.
+ * 담당 값은 IssueDraftFields 가 그리는 단독 inline-flex span(이름만 — 에이전트 아이콘은 구역 머리로 대체돼 없다, WP-2918)이다.
  */
 async function openAssigneeSelect(page: Page, assigneeName: string) {
   await mockApi(page, 'GET', '/api/v1/users/me', { ...createUser({ aiAvailable: true }), roles: [{ id: 2, name: 'USER', description: '일반 사용자', isSystem: true }] })
@@ -94,7 +94,7 @@ test('아이콘 + 긴 이름 span 값은 이름 span 이 칸 안에서 자기 �
   expect(v.x + v.width).toBeLessThanOrEqual(arrow.x)
 })
 
-test('단독 inline-flex 값(이름 + 에이전트 아이콘)이 긴 이름이면 값 칸 안에서 말줄임표로 잘린다', { tag: '@layout' }, async ({ authenticatedPage: page }) => {
+test('단독 inline-flex 값(이름만 든 래퍼)이 긴 이름이면 값 칸 안에서 말줄임표로 잘린다', { tag: '@layout' }, async ({ authenticatedPage: page }) => {
   const { trigger, value } = await openAssigneeSelect(page, '아주아주긴에이전트이름-' + '반복'.repeat(30))
   const holder = value.locator(':scope > span')
   await expect(holder).toBeVisible()

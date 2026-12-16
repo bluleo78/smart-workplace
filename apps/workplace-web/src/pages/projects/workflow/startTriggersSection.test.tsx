@@ -25,7 +25,12 @@ vi.mock('@/hooks/queries/useProjectStatuses', () => ({
 }))
 // 일정 트리거의 「담당자」 후보(WP-2185) — 프로젝트 구성원
 vi.mock('@/hooks/queries/useProjectMembers', () => ({
-  useProjectMembers: () => ({ data: [{ userId: 3, username: 'owner', name: '오너', kind: 'HUMAN' }, { userId: 4, username: 'bot', name: '봇', kind: 'AGENT' }] }),
+  // 구역 순서(WP-2918) — 사람 → AI · 그룹 → AI · 그룹 없음. 입력은 일부러 뒤섞어 둔다.
+  useProjectMembers: () => ({ data: [
+    { userId: 5, username: 'free', name: '자유봇', kind: 'AGENT', agentGroup: null },
+    { userId: 3, username: 'owner', name: '오너', kind: 'HUMAN' },
+    { userId: 4, username: 'bot', name: '봇', kind: 'AGENT', agentGroup: { id: 7, name: '검수팀', sortOrder: 0 } },
+  ] }),
 }))
 
 const BASE = `schema: genia/workflow@1
@@ -276,6 +281,18 @@ it('schedule_issueTemplateFields_writeApiKeys_andOptionalFieldsClear', async () 
   fireEvent.change(s.getByLabelText('부모'), { target: { value: '' } })
   await userEvent.selectOptions(s.getByLabelText('담당'), '없음')
   expect(doc(onYaml.mock.lastCall![0]).triggers[1].schedule.issueTemplate).toEqual({ title: '주간 점검 #번호 (날짜)', type: '태스크' })
+})
+
+it('schedule_assigneeSelect_groupsMembersIntoSectionsInOrder', async () => {
+  renderWithProviders(<Harness initial={DAILY} />)
+  await userEvent.click(head('일정 · 매일 09:00'))
+  const select = within(section()).getByLabelText('담당')
+  const groups = [...select.querySelectorAll('optgroup')]
+  expect(groups.map((g) => [g.label, [...g.querySelectorAll('option')].map((o) => o.textContent)])).toEqual([
+    ['사람', ['오너']],
+    ['AI · 검수팀', ['봇']],
+    ['AI · 그룹 없음', ['자유봇']],
+  ])
 })
 
 it('schedule_problemInsideSchedule_showsInThatRow_andRemoveKeepsOthers', () => {

@@ -1,12 +1,12 @@
 // #520 이슈 초안 필드 표현(공유). 메일 모달(editable)·채팅 카드(editable=false)가 함께 쓴다.
 // 라이프사이클·버튼·확인 동작은 소비처 소유 — 이 컴포넌트는 필드 렌더+onChange 만.
 // XSS 방어: editable=false 에서 메일 본문(공격자 콘텐츠)을 절대 HTML 로 렌더하지 않는다.
-import { Bot } from 'lucide-react'
-
 import {
   Select,
   SelectContent,
+  SelectGroup,
   SelectItem,
+  SelectLabel,
   SelectTrigger,
   SelectValue,
 } from '@/components/overlay/select'
@@ -14,7 +14,9 @@ import { Input } from '@/components/ui/input'
 import { Textarea } from '@/components/ui/textarea'
 
 import { assigneeCandidates } from '../../lib/assigneeCandidates'
+import { ASSIGNEE_SECTION_HEADING_CLASS, assigneeSectionTestId, splitAssigneeSections } from '../../lib/assigneeSections'
 import { ISSUE_PRIORITY_LABEL, ISSUE_PRIORITY_OPTIONS } from '../../lib/issueGrouping'
+import type { AgentGroup } from '../../types/agent'
 import type { IssuePriority } from '../../types/issue'
 
 export interface IssueDraftValue {
@@ -31,7 +33,7 @@ export interface IssueDraftFieldsProps {
   /** 프로젝트 후보 목록 */
   candidateProjects: { key: string; name: string }[]
   /** 선택 프로젝트 멤버 (HUMAN | AGENT) */
-  members: { userId: number; name: string; kind: 'HUMAN' | 'AGENT'; active?: boolean; assignable?: boolean }[]
+  members: { userId: number; name: string; kind: 'HUMAN' | 'AGENT'; active?: boolean; assignable?: boolean; agentGroup?: AgentGroup | null }[]
   editable: boolean
   /**
    * 읽기 전용(editable=false) 시 프로젝트 행 표시 여부 (기본 true).
@@ -142,17 +144,24 @@ export function IssueDraftFields(props: IssueDraftFieldsProps) {
                 <SelectValue placeholder="미지정" />
               </SelectTrigger>
               <SelectContent>
-                {/* 비활성 구성원은 담당자 후보에서 뺀다(WP-487). */}
-                {assigneeCandidates(members).map((m) => (
-                  <SelectItem key={m.userId} value={String(m.userId)}>
-                    {/* 이름은 min-w-0 truncate span 으로 감싼다 — 선택 칸 값으로 옮겨질 때 flex 안의 맨 글자는 …로 잘리지 않는다(WP-2579). */}
-                    <span className="inline-flex items-center gap-1">
-                      <span className="min-w-0 truncate">{m.name}</span>
-                      {m.kind === 'AGENT' && (
-                        <Bot className="h-3 w-3 shrink-0" aria-label="에이전트" />
-                      )}
-                    </span>
-                  </SelectItem>
+                {/* 비활성 구성원은 담당자 후보에서 뺀다(WP-487). 그 뒤 사람 → AI · 그룹 → AI · 그룹 없음 구역으로 나눈다(WP-2918, SelectGroup/SelectLabel). */}
+                {splitAssigneeSections(assigneeCandidates(members)).map((section) => (
+                  <SelectGroup key={section.key}>
+                    <SelectLabel
+                      data-testid={assigneeSectionTestId(section.key)}
+                      className={ASSIGNEE_SECTION_HEADING_CLASS}
+                    >
+                      {section.heading}
+                    </SelectLabel>
+                    {section.members.map((m) => (
+                      <SelectItem key={m.userId} value={String(m.userId)}>
+                        {/* 이름은 min-w-0 truncate span 으로 감싼다 — 선택 칸 값으로 옮겨질 때 flex 안의 맨 글자는 …로 잘리지 않는다(WP-2579). */}
+                        <span className="inline-flex items-center gap-1">
+                          <span className="min-w-0 truncate">{m.name}</span>
+                        </span>
+                      </SelectItem>
+                    ))}
+                  </SelectGroup>
                 ))}
               </SelectContent>
             </Select>

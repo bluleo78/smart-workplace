@@ -55,8 +55,8 @@ export function MailToIssueDialog({
       : reporterChoice.defaultReporter
 
   const members = useProjectMembers(value.projectKey)
-  // assignable(WP-2639)을 떨어뜨리면 IssueDraftFields 의 담당 후보가 허용 밖 AI 를 거르지 못하므로 그대로 넘긴다.
-  const memberOpts = (members.data ?? []).map((m) => ({ userId: m.userId, name: m.name, kind: m.kind, assignable: m.assignable }))
+  // assignable(WP-2639)을 떨어뜨리면 IssueDraftFields 의 담당 후보가 허용 밖 AI 를 거르지 못하므로 그대로 넘긴다. agentGroup(WP-2918)도 구역 나누기에 쓰여 함께 넘긴다.
+  const memberOpts = (members.data ?? []).map((m) => ({ userId: m.userId, name: m.name, kind: m.kind, assignable: m.assignable, agentGroup: m.agentGroup }))
 
   const onSubmit = async () => {
     try {
