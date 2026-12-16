@@ -416,14 +416,14 @@ function RecurrencePropChip({ projectKey, number, disabled }: { projectKey: stri
     return (
       <button
         type="button"
-        aria-label="실행 일정을 불러오지 못했어요. 다시 시도"
+        aria-label="실행 일정을 불러오지 못했습니다. 다시 시도"
         data-testid="mobile-prop-recurrence"
         disabled={q.isFetching}
         onClick={() => void q.refetch()}
         className={cn(MOBILE_CHIP, 'max-w-full text-destructive disabled:opacity-60')}
       >
         <Bot className="size-4" aria-hidden />
-        실행 일정을 불러오지 못했어요 · 다시 시도
+        실행 일정을 불러오지 못했습니다 · 다시 시도
       </button>
     );
   }

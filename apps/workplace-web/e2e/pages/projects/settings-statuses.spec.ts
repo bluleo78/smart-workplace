@@ -62,7 +62,7 @@ test.describe('설정 — 상태 섹션', () => {
     await setup(page)
     const section = page.getByTestId('settings-statuses')
     await expect(section.getByRole('heading', { name: '상태', exact: true })).toBeVisible()
-    await expect(section).toContainText('순서는 같은 범주 안에서만 바꿀 수 있어요.')
+    await expect(section).toContainText('순서는 같은 범주 안에서만 바꿀 수 있습니다.')
     // 범주 순서 고정 + 범주 안은 서버 순서 그대로.
     expect(await rowIds(page, 'TODO')).toEqual([1, 11])
     expect(await rowIds(page, 'IN_PROGRESS')).toEqual([2, 12, 13])

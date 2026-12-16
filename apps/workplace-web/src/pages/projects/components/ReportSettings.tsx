@@ -59,7 +59,7 @@ const TIME_OPTIONS: { value: string; label: string }[] = HOUR_OPTIONS.map((t) =>
 
 /** 되돌리기 확인 창 문구 — 스펙 「웹」 그대로. */
 const RESET_TITLE = '템플릿을 기본으로 되돌릴까요?';
-const RESET_BODY = '지금 템플릿 내용을 제품 기본 샘플과 지시로 바꿉니다. 지금 내용은 노트의 수정 기록에서 다시 꺼낼 수 있어요.';
+const RESET_BODY = '지금 템플릿 내용을 제품 기본 샘플과 지시로 바꿉니다. 지금 내용은 노트의 수정 기록에서 다시 꺼낼 수 있습니다.';
 
 interface ReportSettingsProps {
   projectKey: string;
@@ -96,7 +96,7 @@ export function ReportSettings({ projectKey, canManage }: ReportSettingsProps) {
 
   if (query.isPending) return null;
   if (query.isError || !query.data) {
-    return <p className="text-sm text-muted-foreground">정기 리포트 설정을 불러오지 못했어요.</p>;
+    return <p className="text-sm text-muted-foreground">정기 리포트 설정을 불러오지 못했습니다.</p>;
   }
 
   const server = query.data;
@@ -160,7 +160,7 @@ export function ReportSettings({ projectKey, canManage }: ReportSettingsProps) {
         label={<label htmlFor="settings-report-enabled">정기 리포트</label>}
         description={
           <>
-            켜면 정한 때마다 지난 회차를 AI가 노트에 리포트로 써요.
+            켜면 정한 때마다 지난 회차를 AI가 노트에 리포트로 씁니다.
             {nextRun && <span className="block">다음 리포트 {nextRun}</span>}
           </>
         }
@@ -219,9 +219,9 @@ export function ReportSettings({ projectKey, canManage }: ReportSettingsProps) {
           </>
         ) : (
           // 켜져 있는데 템플릿이 없으면 지워졌거나 다른 공간으로 옮겨진 것 — 다음 생성 때 「템플릿」 아래 다시 만든다.
-          <span className="text-xs text-muted-foreground">{value.enabled ? '다음 리포트 때 다시 만들어요' : '켜면 노트에 만들어요'}</span>
+          <span className="text-xs text-muted-foreground">{value.enabled ? '다음 리포트 때 다시 만듭니다' : '켜면 노트에 만듭니다'}</span>
         )}
-        {/* 되돌리기는 관리 권한이 있고 템플릿이 있을 때만 — 없으면 「켜면 노트에 만들어요」와 어긋나고, 켤 때 서버가 기본 템플릿을 복사한다. */}
+        {/* 되돌리기는 관리 권한이 있고 템플릿이 있을 때만 — 없으면 「켜면 노트에 만듭니다」와 어긋나고, 켤 때 서버가 기본 템플릿을 복사한다. */}
         {editable && templatePath && (
           <Button
             variant="outline"
@@ -237,7 +237,7 @@ export function ReportSettings({ projectKey, canManage }: ReportSettingsProps) {
       {/* 없어진 템플릿을 서버가 다시 만들었을 때 한 번 알린다 — 관리자가 다음에 설정을 쓰면 서버가 지운다. */}
       {server.templateRecreatedAt && (
         <p className="-mt-1 text-right text-xs text-muted-foreground" data-testid="settings-report-template-recreated">
-          템플릿을 다시 만들었어요
+          템플릿을 다시 만들었습니다
         </p>
       )}
 
@@ -346,7 +346,7 @@ function GenerateNowRow({ projectKey }: { projectKey: string }) {
         </p>
       ) : (
         <p className="text-xs text-muted-foreground">
-          직전에 끝난 회차 리포트를 바로 만들어요. 같은 회차 리포트가 있으면 새 판으로 바꾸고, 이전 내용은 노트의 수정 기록에 남아요.
+          직전에 끝난 회차 리포트를 바로 만듭니다. 같은 회차 리포트가 있으면 새 판으로 바꾸고, 이전 내용은 노트의 수정 기록에 남습니다.
         </p>
       )}
     </div>

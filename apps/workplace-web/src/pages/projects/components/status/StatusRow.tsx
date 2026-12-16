@@ -21,10 +21,10 @@ import { cn } from '@/lib/utils'
 import type { ProjectStatus } from '@/types/projectStatus'
 
 /** 「기본」 배지 툴팁 — 범주로만 상태를 바꿀 때 어느 상태로 들어가는지 알린다. */
-export const DEFAULT_BADGE_TOOLTIP = '범주로만 상태를 바꿀 때 들어가는 상태예요'
+export const DEFAULT_BADGE_TOOLTIP = '범주로만 상태를 바꿀 때 들어가는 상태입니다'
 
 /** 범주의 마지막 상태 삭제 비활성 이유(서버 409 와 같은 문구). */
-export const LAST_IN_CATEGORY_REASON = '범주의 마지막 상태는 지울 수 없어요'
+export const LAST_IN_CATEGORY_REASON = '범주의 마지막 상태는 지울 수 없습니다'
 
 /** 행에서 할 수 있는 일 — 위/아래 이동은 범주 경계면 null(비활성). */
 export interface StatusRowActions {

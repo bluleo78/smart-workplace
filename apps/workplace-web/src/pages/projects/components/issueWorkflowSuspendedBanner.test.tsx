@@ -222,18 +222,18 @@ describe('워크플로우 조치 필요 배너', () => {
     expect(screen.getByRole('alert')).toHaveTextContent('조치를 하지 못했습니다.')
   })
 
-  // WP-2438: 보내지 않고 연 창은 RUNNING 이 되면 닫히고, 닫히면서 모델 없는 본문(「단계 목록을 불러오지 못했어요」)을 DOM 에 남기지 않는다(회귀 방지 — 이전 코드에서도 통과한다).
+  // WP-2438: 보내지 않고 연 창은 RUNNING 이 되면 닫히고, 닫히면서 모델 없는 본문(「단계 목록을 불러오지 못했습니다」)을 DOM 에 남기지 않는다(회귀 방지 — 이전 코드에서도 통과한다).
   test('unsentDialog_closesWithoutLeavingMissingModelText', async () => {
     let view: object = suspended
     const { user, queryClient } = renderScreen(banner({ isManager: true }), { handlers: handlers(view) })
     await user.click(await screen.findByRole('button', { name: '조치' }))
     expect(await screen.findByRole('dialog')).toBeVisible()
-    expect(screen.queryByText('단계 목록을 불러오지 못했어요')).not.toBeInTheDocument()
+    expect(screen.queryByText('단계 목록을 불러오지 못했습니다')).not.toBeInTheDocument()
     // 다시 읽은 시점부터 창이 사라질 때까지 DOM 에 더해진 노드 중 그 문구가 있었는지 기록한다 — 더해졌다 곧 지워진 노드도 기록(addedNodes)에는 남는다
     // (waitFor 폴링은 한 프레임을 놓친다). 다만 jsdom 에서는 React 가 한 번의 flush 안에서 더하고 지우는지를 구분해 주지 않으므로 이 시험은 회귀 방지용이다.
     let sawMissingModel = false
     const observer = new MutationObserver((records) => {
-      if (records.some((r) => [...r.addedNodes].some((n) => n.textContent?.includes('단계 목록을 불러오지 못했어요')))) sawMissingModel = true
+      if (records.some((r) => [...r.addedNodes].some((n) => n.textContent?.includes('단계 목록을 불러오지 못했습니다')))) sawMissingModel = true
     })
     observer.observe(document.body, { childList: true, subtree: true, characterData: true })
     view = { ...suspended, status: 'RUNNING' }
@@ -290,7 +290,7 @@ describe('워크플로우 조치 필요 배너', () => {
     closable.close()
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
     expect(screen.queryByRole('button', { name: '조치' })).not.toBeInTheDocument()
-    expect(screen.getByTestId('issue-workflow-suspended-guide')).toHaveTextContent('닫힌 이슈라 조치할 수 없어요.')
+    expect(screen.getByTestId('issue-workflow-suspended-guide')).toHaveTextContent('닫힌 이슈라 조치할 수 없습니다.')
     // WP-2439 리뷰: 이슈가 다시 열려도(여전히 SUSPENDED) 누르지 않았으니 옛 창이 저절로 열리지 않는다.
     closable.reopen()
     expect(await screen.findByRole('button', { name: '조치' })).toBeInTheDocument()
@@ -360,7 +360,7 @@ describe('워크플로우 조치 필요 배너', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent('조치에 실패했습니다')
     expect(await screen.findByRole('radio', { name: /오류 경로로 보내기/ })).toBeInTheDocument()
     expect(screen.getByRole('radio', { name: '다른 노드로 옮기기' })).toBeInTheDocument()
-    expect(screen.queryByText('단계 목록을 불러오지 못했어요')).not.toBeInTheDocument()
+    expect(screen.queryByText('단계 목록을 불러오지 못했습니다')).not.toBeInTheDocument()
   })
 
   test('noEditPermission_guideOnly_noButton', async () => {

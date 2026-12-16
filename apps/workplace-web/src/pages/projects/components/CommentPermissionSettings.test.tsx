@@ -97,13 +97,13 @@ test('댓글 입력을 잠그면 입력 대신 안내를 보이고, 아니면 �
     <IssueCommentList projectKey="WP" issueNumber={1} issueId={100} comments={[]} canReact={false} commentLocked />,
     { handlers: [...shellHandlers] },
   )
-  expect(screen.getByText('이 프로젝트 멤버만 댓글을 달 수 있어요')).toBeInTheDocument()
+  expect(screen.getByText('이 프로젝트 멤버만 댓글을 달 수 있습니다')).toBeInTheDocument()
   expect(screen.queryByLabelText('코멘트 작성')).not.toBeInTheDocument()
   locked.unmount()
 
   renderScreen(<IssueCommentList projectKey="WP" issueNumber={1} issueId={100} comments={[]} canReact={false} />, { handlers: [...shellHandlers] })
   expect(await screen.findByLabelText('코멘트 작성')).toBeInTheDocument()
-  expect(screen.queryByText('이 프로젝트 멤버만 댓글을 달 수 있어요')).not.toBeInTheDocument()
+  expect(screen.queryByText('이 프로젝트 멤버만 댓글을 달 수 있습니다')).not.toBeInTheDocument()
 })
 
 // 저장 직후 재조회가 아직 옛 값을 줘도 스위치는 방금 고른 값으로 보인다(깜빡임 방지).

@@ -44,7 +44,7 @@ export default function SavedViewOpenPage() {
     <div className="flex min-h-[60vh] flex-1 items-center justify-center p-6">
       <EmptyState
         title="뷰를 찾을 수 없음"
-        description="삭제되었거나 더 이상 공유되지 않는 뷰예요."
+        description="삭제되었거나 더 이상 공유되지 않는 뷰입니다."
         action={
           <Button asChild className="mt-2">
             <Link to="/">홈으로</Link>

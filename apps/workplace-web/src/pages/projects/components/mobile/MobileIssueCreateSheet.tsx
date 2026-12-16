@@ -198,7 +198,7 @@ export function MobileIssueCreateSheet({ projectKey, open, onOpenChange, persona
                   칩 줄(가로 한 줄)이 아니라 이유 서브텍스트 자리에 두어 기존 배치를 깨지 않는다. 접수 전용엔 칩이 없어 안 그린다. */}
               {!f.intakeOnly && !title.trim() && (
                 <p id="create-ai-disabled-reason" data-testid="create-ai-disabled-reason" className="text-xs text-muted-foreground">
-                  제목을 입력하면 제안을 받을 수 있어요
+                  제목을 입력하면 제안을 받을 수 있습니다
                 </p>
               )}
               {/* 제안 이유 서브텍스트 — 제목이 있을 때만 그린다. 제목을 비우면 훅이 이유를 지우지만,

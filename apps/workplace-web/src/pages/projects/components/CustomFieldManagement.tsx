@@ -79,7 +79,7 @@ export function CustomFieldManagement({
   }
 
   return (
-    <SettingsSection data-help="project-settings.fields" title="프로젝트 필드" description="이슈에 붙일 이 프로젝트만의 입력 항목이에요.">
+    <SettingsSection data-help="project-settings.fields" title="프로젝트 필드" description="이슈에 붙일 이 프로젝트만의 입력 항목입니다.">
       {isOwner && (
         <form
           onSubmit={(e) => {
@@ -171,8 +171,8 @@ export function CustomFieldManagement({
           <p className="text-sm font-medium">프로젝트 필드가 없습니다</p>
           <p className="text-sm text-muted-foreground">
             {isOwner
-              ? '위에서 이름과 타입을 정해 추가하면 모든 이슈 상세에 입력 칸이 생겨요.'
-              : '프로젝트 소유자가 필드를 추가하면 모든 이슈 상세에 입력 칸이 생겨요.'}
+              ? '위에서 이름과 타입을 정해 추가하면 모든 이슈 상세에 입력 칸이 생깁니다.'
+              : '프로젝트 소유자가 필드를 추가하면 모든 이슈 상세에 입력 칸이 생깁니다.'}
           </p>
           {/* 빈 상태는 행동을 하나 준다(WP-1653) — 소유자만 추가 폼 이름 칸으로 이동. 비소유자는 할 수 있는 행동이 없어 글만 둔다. */}
           {isOwner && (

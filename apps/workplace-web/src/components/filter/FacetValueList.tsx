@@ -78,7 +78,7 @@ export function FacetValueList({
           )}
           {remote?.hasMore && !remote.loading && (
             <p className="py-2 text-center text-xs text-muted-foreground" data-testid={`facet-value-${facet.key}-has-more`}>
-              더 있을 수 있어요 — 검색으로 찾아 보세요
+              더 있을 수 있습니다 — 검색으로 찾아 보세요
             </p>
           )}
           {/* 서버 검색 facet 도 후보가 0건이면(검색어 없음·로딩 아님) 빈 상태를 보인다 — 검색어가 있으면 아래 noMatch 문구가 맡는다. */}

@@ -2025,7 +2025,7 @@ it('enableSwitch_noPublishedVersion_disabledWithHint', async () => {
   renderWorkflow({ multiple: true, search: '?workflow=43&view=yaml' })
   const toggle = await screen.findByRole('switch', { name: '워크플로우 사용' })
   expect(toggle).toBeDisabled()
-  expect(screen.getByText('게시하면 켤 수 있어요')).toBeVisible()
+  expect(screen.getByText('게시하면 켤 수 있습니다')).toBeVisible()
 })
 
 it('enableSwitch_nonManager_readOnlyBadgeWithoutSwitch', async () => {

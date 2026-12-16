@@ -29,9 +29,9 @@ test('기본 개인 프로젝트는 삭제 버튼 대신 지울 수 없다는 �
   renderSettings('/projects/P1/settings', projectSettingsHandlers(project, OWNER))
   // 위험 구역(소유자에게만 보임)은 남아 이유를 알리고, 누르면 409 로 거절될 삭제 버튼은 없다.
   expect(await screen.findByRole('heading', { name: '위험 구역' })).toBeInTheDocument()
-  expect(screen.getAllByText('처음부터 있던 기본 개인 프로젝트는 지울 수 없어요.').length).toBeGreaterThan(0)
+  expect(screen.getAllByText('처음부터 있던 기본 개인 프로젝트는 지울 수 없습니다.').length).toBeGreaterThan(0)
   expect(screen.queryByTestId('project-delete')).not.toBeInTheDocument()
-  expect(screen.queryByText('프로젝트를 삭제하면 이슈와 코멘트도 함께 숨겨져요.')).not.toBeInTheDocument()
+  expect(screen.queryByText('프로젝트를 삭제하면 이슈와 코멘트도 함께 숨겨집니다.')).not.toBeInTheDocument()
 })
 
 test('일반 개인 프로젝트는 삭제할 수 있고, 확인창은 「프로젝트를」로 맺으며 함께 숨겨진다고 알린다', async () => {
@@ -39,7 +39,7 @@ test('일반 개인 프로젝트는 삭제할 수 있고, 확인창은 「프로
   const { user } = renderSettings('/projects/P2/settings', projectSettingsHandlers(project, OWNER))
   const button = await screen.findByTestId('project-delete')
   expect(button).toBeEnabled()
-  expect(screen.getByText('프로젝트를 삭제하면 이슈와 코멘트도 함께 숨겨져요.')).toBeInTheDocument()
+  expect(screen.getByText('프로젝트를 삭제하면 이슈와 코멘트도 함께 숨겨집니다.')).toBeInTheDocument()
   await user.click(button)
   expect(await screen.findByRole('alertdialog')).toHaveTextContent(
     '「사이드 프로젝트」(P2) 프로젝트를 삭제할까요? 이슈와 코멘트도 함께 숨겨지고, 화면에서 되돌릴 수 없어요.',

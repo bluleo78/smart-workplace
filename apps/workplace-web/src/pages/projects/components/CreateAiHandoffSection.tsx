@@ -49,7 +49,7 @@ export function CreateAiHandoffSection({ ai, disabled = false }: { ai: CreateAiH
             <span className="text-xs font-medium text-muted-foreground">담당 AI</span>
             {ai.agents.isError ? (
               <p role="alert" className="text-xs text-destructive">
-                맡길 수 있는 AI를 불러오지 못했어요
+                맡길 수 있는 AI를 불러오지 못했습니다
               </p>
             ) : (
               <>

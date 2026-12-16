@@ -31,7 +31,7 @@ test('열면 이름=제목·유형 읽기 전용·본문이 채워지고 안내 
   expect(await screen.findByLabelText('이름')).toHaveValue(issue.title)
   expect(screen.getByLabelText('유형')).toHaveAttribute('readonly')
   expect(screen.getByLabelText(/본문/)).toHaveValue(issue.body)
-  expect(screen.getByText(/프로젝트 구성원 모두 쓸 수 있어요/)).toBeInTheDocument()
+  expect(screen.getByText(/프로젝트 구성원 모두 쓸 수 있습니다/)).toBeInTheDocument()
 })
 
 test('60자 넘는 제목은 60자로 자르고, 본문이 null 이면 빈 본문으로 열린다', async () => {

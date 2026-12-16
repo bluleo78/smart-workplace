@@ -80,7 +80,7 @@ export function ProjectNoteSpaceSettings({ projectKey }: { projectKey: string })
     <SettingsSection
       data-help="project-settings.note-space"
       title="노트 공간"
-      description="이 프로젝트 멤버만 쓰는 노트 공간이에요. 공간 멤버는 프로젝트 멤버와 같아요."
+      description="이 프로젝트 멤버만 쓰는 노트 공간입니다. 공간 멤버는 프로젝트 멤버와 같습니다."
       data-testid="project-note-space"
     >
       <div className="space-y-3">
@@ -105,7 +105,7 @@ export function ProjectNoteSpaceSettings({ projectKey }: { projectKey: string })
           />
         ) : (
           <p className="text-sm text-muted-foreground" data-testid="project-note-space-empty">
-            연결된 노트 공간이 없어요.
+            연결된 노트 공간이 없습니다.
           </p>
         )}
         {!loadFailed && (
@@ -122,13 +122,13 @@ export function ProjectNoteSpaceSettings({ projectKey }: { projectKey: string })
         <DialogContent data-testid="project-note-space-picker" data-help="project-settings.note-space">
           <DialogHeader>
             <DialogTitle>기존 팀 공간 연결</DialogTitle>
-            <DialogDescription>내가 소유자인 팀 공간을 이 프로젝트의 노트 공간으로 바꿔요.</DialogDescription>
+            <DialogDescription>내가 소유자인 팀 공간을 이 프로젝트의 노트 공간으로 바꿉니다.</DialogDescription>
           </DialogHeader>
           {spaces.isPending ? (
             <Skeleton className="h-16 w-full" />
           ) : candidates.length === 0 ? (
             <p className="text-sm text-muted-foreground" data-testid="project-note-space-no-candidates">
-              연결할 수 있는 팀 공간이 없어요. 내가 소유자이고 다른 프로젝트에 연결되지 않은 팀 공간만 고를 수 있어요.
+              연결할 수 있는 팀 공간이 없습니다. 내가 소유자이고 다른 프로젝트에 연결되지 않은 팀 공간만 고를 수 있습니다.
             </p>
           ) : (
             <RadioGroup value={pickedSpace ? String(pickedSpace.id) : ''} onValueChange={onPick} className="max-h-72 gap-1 overflow-y-auto" aria-label="연결할 팀 공간">

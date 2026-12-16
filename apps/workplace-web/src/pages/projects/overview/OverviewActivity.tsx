@@ -16,7 +16,7 @@ export function OverviewActivity({ className, projectKey, activity }: { classNam
     <OverviewCard className={cn('flex flex-col gap-3', className)} testId="project-overview-activity">
       <WidgetHeader title="최근 활동" link={{ label: '모두 보기', href: activityAllHref(projectKey), testId: 'activity-all' }} />
       {activity.length === 0 ? (
-        <WidgetEmpty testId="activity-empty">아직 활동이 없어요</WidgetEmpty>
+        <WidgetEmpty testId="activity-empty">아직 활동이 없습니다</WidgetEmpty>
       ) : (
         <ul className="grid grid-cols-1 gap-x-8 md:grid-cols-2" data-testid="activity-list">
           {activity.map((g, i) => (

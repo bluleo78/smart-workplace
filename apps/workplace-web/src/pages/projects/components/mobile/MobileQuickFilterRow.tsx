@@ -210,7 +210,7 @@ export function MobileQuickFilterRow({ controls }: { controls: MobileQuickFilter
             <Button type="button" className="h-12 w-full text-base" onClick={() => setSheet(null)} data-testid="mobile-quick-filter-done">
               완료 · 결과 보기
             </Button>
-            <p className="text-center text-xs text-muted-foreground">체크하는 즉시 목록에 반영돼요</p>
+            <p className="text-center text-xs text-muted-foreground">체크하는 즉시 목록에 반영됩니다</p>
           </div>
         )}
       </MobileSheetShell>

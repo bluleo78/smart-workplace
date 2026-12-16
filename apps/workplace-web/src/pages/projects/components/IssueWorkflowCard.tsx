@@ -325,7 +325,7 @@ function IssueWorkflowCardBody({ issueId, projectKey, projectId, issueNumber, ca
         )}
         {startAction}
         {/* 단추를 못 그리는데(편집 권한·수동 시작 정의가 없어짐) 보낸 조치 창·시작 창 때문에 카드가 남았으면, 조치 단추만 덩그러니 보이지 않게 짧은 빈 상태 문구를 둔다(WP-2912 리뷰 후속). */}
-        {!startAction && <p className="text-xs text-muted-foreground">실행 중인 워크플로우가 없어요.</p>}
+        {!startAction && <p className="text-xs text-muted-foreground">실행 중인 워크플로우가 없습니다.</p>}
       </div>
     )
   }

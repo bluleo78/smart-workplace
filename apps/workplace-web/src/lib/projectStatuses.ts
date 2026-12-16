@@ -111,7 +111,7 @@ export function validateStatusName(
 export const STATUS_LIMIT = 20;
 
 /** 상한에 닿아 「+ 추가」가 비활성일 때의 툴팁. */
-export const STATUS_LIMIT_TOOLTIP = `상태는 프로젝트당 ${STATUS_LIMIT}개까지예요`;
+export const STATUS_LIMIT_TOOLTIP = `상태는 프로젝트당 ${STATUS_LIMIT}개까지입니다`;
 
 /**
  * 범주 기본 색 토큰(WP-809) — 서버 백필·새 상태 기본 색과 같다. 이 색인 상태는 지금까지처럼 범주 시맨틱 아이콘 색을 쓴다
@@ -202,7 +202,7 @@ const isClosedCategory = (c: IssueStatus) => c === 'DONE' || c === 'CANCELED';
 
 /**
  * 다른 범주로 옮기며 지울 때의 경고 — 같은 범주면 null(조용히 옮겨진다).
- * 「종료 시각이 기록돼요」는 열린 범주 → 완료·취소일 때만 넣는다 — 스펙의 「(완료·취소면)」은 문구가 아니라 이 조건이다. 해당 없을 때 거짓 안내를 하지 않게.
+ * 「종료 시각이 기록됩니다」는 열린 범주 → 완료·취소일 때만 넣는다 — 스펙의 「(완료·취소면)」은 문구가 아니라 이 조건이다. 해당 없을 때 거짓 안내를 하지 않게.
  */
 export function deletionWarning(from: IssueStatus, to: IssueStatus, n: number): string | null {
   if (from === to) return null;
@@ -212,9 +212,9 @@ export function deletionWarning(from: IssueStatus, to: IssueStatus, n: number): 
   const b = `${toLabel}${directionParticle(toLabel)}`;
   const processed =
     isClosedCategory(to) && !isClosedCategory(from)
-      ? `이슈 ${n}개가 ${b} 처리되고 종료 시각이 기록돼요.`
-      : `이슈 ${n}개가 ${b} 처리돼요.`;
-  return `범주가 ${a} → ${b} 바뀌어요. ${processed} 담당자에게 알림은 가지 않아요.`;
+      ? `이슈 ${n}개가 ${b} 처리되고 종료 시각이 기록됩니다.`
+      : `이슈 ${n}개가 ${b} 처리됩니다.`;
+  return `범주가 ${a} → ${b} 바뀝니다. ${processed} 담당자에게 알림은 가지 않습니다.`;
 }
 
 /**

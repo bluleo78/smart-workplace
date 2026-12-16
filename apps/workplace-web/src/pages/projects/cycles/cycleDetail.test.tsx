@@ -116,7 +116,7 @@ describe('사이클 상세', () => {
       path: `/projects/${KEY}/cycles/7`,
       handlers: [failTypes, ...api.handlers, ...shellHandlers],
     })
-    expect(await screen.findByText('이슈 유형을 불러오지 못했어요. 에픽별로 바꿔 보세요.')).toBeInTheDocument()
+    expect(await screen.findByText('이슈 유형을 불러오지 못했습니다. 에픽별로 바꿔 보세요.')).toBeInTheDocument()
     expect(screen.queryByText('유형 없음')).not.toBeInTheDocument()
   })
 
@@ -154,7 +154,7 @@ describe('사이클 상세', () => {
 
   test('이슈가 없으면 빈 안내만 — 탭·묶기·링크 없음', async () => {
     open(cycleReviewApi(reviewResponse({ completed: [], rest: [] })))
-    expect(await screen.findByText('이 사이클에 이슈가 아직 없어요.')).toBeInTheDocument()
+    expect(await screen.findByText('이 사이클에 이슈가 아직 없습니다.')).toBeInTheDocument()
     expect(screen.getByTestId('cycle-empty')).toBeInTheDocument()
     expect(screen.queryByTestId('cycle-tab-completed')).not.toBeInTheDocument()
     expect(screen.queryByTestId('cycle-groupby-epic')).not.toBeInTheDocument()
@@ -164,12 +164,12 @@ describe('사이클 상세', () => {
   test('탭만 비면 탭 안내', async () => {
     const body = reviewResponse({ completed: [], rest: [reviewItem({ number: 4, status: 'TODO', statusName: '할 일' })] })
     open(cycleReviewApi(body))
-    expect(await screen.findByText('이 탭에 이슈가 없어요.')).toBeInTheDocument()
+    expect(await screen.findByText('이 탭에 이슈가 없습니다.')).toBeInTheDocument()
   })
 
   test('review 404 — 못 찾음, 목록으로 이동', async () => {
     const view = open(cycleReviewApi(null, 404))
-    expect(await screen.findByText('사이클을 찾을 수 없어요.')).toBeInTheDocument()
+    expect(await screen.findByText('사이클을 찾을 수 없습니다.')).toBeInTheDocument()
     expect(screen.getByTestId('cycle-not-found')).toBeInTheDocument()
     await view.user.click(screen.getByRole('button', { name: '사이클 목록으로' }))
     expect(view.location()).toBe('/projects/WP/cycles')
@@ -196,7 +196,7 @@ describe('사이클 상세', () => {
     await waitFor(() => expect(document.title).toContain('스프린트 13'))
     gone = true
     await act(() => view.queryClient.refetchQueries({ queryKey: ['cycleReview'] }))
-    expect(await screen.findByText('사이클을 찾을 수 없어요.')).toBeInTheDocument()
+    expect(await screen.findByText('사이클을 찾을 수 없습니다.')).toBeInTheDocument()
     expect(screen.queryByText('스프린트 13')).not.toBeInTheDocument()
     expect(screen.queryByText('완료됨')).not.toBeInTheDocument()
     expect(document.title).not.toContain('스프린트 13')
@@ -206,7 +206,7 @@ describe('사이클 상세', () => {
   test('숫자가 아닌 id — 서버를 부르지 않고 못 찾음', async () => {
     const api = cycleReviewApi(endedReview())
     open(api, 'abc')
-    expect(await screen.findByText('사이클을 찾을 수 없어요.')).toBeInTheDocument()
+    expect(await screen.findByText('사이클을 찾을 수 없습니다.')).toBeInTheDocument()
     expect(api.calls.review).toBe(0)
   })
 
@@ -235,9 +235,9 @@ describe('사이클 상세', () => {
     expect(await screen.findByTestId('cycle-review-summary')).toBeInTheDocument()
     fail = true
     await act(() => view.queryClient.refetchQueries({ queryKey: ['cycleReview'] }))
-    expect(await screen.findByTestId('cycle-refetch-error', {}, { timeout: 5000 })).toHaveTextContent('최신 결과를 불러오지 못해 이전 결과를 보여요.')
+    expect(await screen.findByTestId('cycle-refetch-error', {}, { timeout: 5000 })).toHaveTextContent('최신 결과를 불러오지 못해 이전 결과를 보여 줍니다.')
     expect(screen.getByTestId('cycle-review-summary')).toBeInTheDocument()
-    expect(screen.queryByText('사이클 결과를 불러오지 못했어요.')).not.toBeInTheDocument()
+    expect(screen.queryByText('사이클 결과를 불러오지 못했습니다.')).not.toBeInTheDocument()
   })
 
   test('모르는 사이클 상태도 머리 배지가 깨지지 않는다', async () => {
@@ -249,7 +249,7 @@ describe('사이클 상세', () => {
 
   test('review 500 — 불러오지 못함', async () => {
     open(cycleReviewApi(null, 500))
-    expect(await screen.findByText('사이클 결과를 불러오지 못했어요.')).toBeInTheDocument()
+    expect(await screen.findByText('사이클 결과를 불러오지 못했습니다.')).toBeInTheDocument()
   })
 })
 

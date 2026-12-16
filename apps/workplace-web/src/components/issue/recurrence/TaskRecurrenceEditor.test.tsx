@@ -138,7 +138,7 @@ describe('TaskRecurrenceEditor 담당 AI(WP-1314)', () => {
   it('후보가 없으면 안내를 보이고 저장을 막는다', async () => {
     agents.options = []
     renderWithProviders(<TaskRecurrenceEditor projectKey="TM" number={3} recurrence={null} onDone={vi.fn()} />, { isAdmin: true })
-    expect(screen.getByTestId('task-recurrence-no-agent')).toHaveTextContent('맡길 수 있는 AI가 없어요')
+    expect(screen.getByTestId('task-recurrence-no-agent')).toHaveTextContent('맡길 수 있는 AI가 없습니다')
     // WP-2563: 세 조건을 모두 알리고 에이전트 설정으로 안내한다.
     const notice = screen.getByTestId('task-recurrence-no-agent')
     expect(notice).toHaveTextContent('서버가 실행하는 AI가 아래 조건을 모두 갖췄는지 확인해 주세요')
@@ -185,7 +185,7 @@ describe('TaskRecurrenceEditor 담당 AI(WP-1314)', () => {
     project.unknown = true
     renderWithProviders(<TaskRecurrenceEditor projectKey="ME" number={3} recurrence={null} onDone={vi.fn()} />)
     const notice = screen.getByTestId('task-recurrence-no-agent')
-    expect(notice).toHaveTextContent('맡길 수 있는 AI가 없어요.')
+    expect(notice).toHaveTextContent('맡길 수 있는 AI가 없습니다.')
     expect(notice).not.toHaveTextContent('관리자')
     expect(notice).not.toHaveTextContent('구성원')
     expect(screen.queryByTestId('task-recurrence-no-agent-ask-admin')).toBeNull()
@@ -376,7 +376,7 @@ describe('TaskRecurrenceEditor 직접 실행(WP-2291)', () => {
     expect(screen.queryByTestId('task-recurrence-time')).toBeNull()
     expect(screen.queryByTestId('task-recurrence-status')).toBeNull()
     expect(screen.getByTestId('task-recurrence-guide')).toHaveTextContent(
-      '설명이 AI에게 주는 지시가 됩니다. 「지금 실행」을 누를 때만 담당 AI가 이 작업을 하고, 결과는 이 작업의 채팅에 남습니다. 저장하면 담당 AI가 담당자에 들어가요.',
+      '설명이 AI에게 주는 지시가 됩니다. 「지금 실행」을 누를 때만 담당 AI가 이 작업을 하고, 결과는 이 작업의 채팅에 남습니다. 저장하면 담당 AI가 담당자에 들어갑니다.',
     )
 
     await userEvent.click(screen.getByRole('button', { name: '저장' }))

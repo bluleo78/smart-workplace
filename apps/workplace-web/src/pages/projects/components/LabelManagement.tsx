@@ -68,7 +68,7 @@ export function LabelManagement({
   }
 
   return (
-    <SettingsSection data-help="project-settings.labels" title="라벨" description="이슈를 분류하는 색 꼬리표예요.">
+    <SettingsSection data-help="project-settings.labels" title="라벨" description="이슈를 분류하는 색 꼬리표입니다.">
 
       {canCreate && (
         <form

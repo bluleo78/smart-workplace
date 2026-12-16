@@ -27,7 +27,7 @@ export function OverviewNumberCards({ projectKey, today, cards }: { projectKey: 
         title="기한 지남"
         value={cards.overdue.count}
         danger={cards.overdue.count > 0}
-        meta={cards.overdue.oldestDays != null ? `가장 오래된 것 ${cards.overdue.oldestDays}일` : '기한 지난 이슈가 없어요'}
+        meta={cards.overdue.oldestDays != null ? `가장 오래된 것 ${cards.overdue.oldestDays}일` : '기한 지난 이슈가 없습니다'}
         href={attentionHref(projectKey, 'overdue', today)}
       />
     </div>

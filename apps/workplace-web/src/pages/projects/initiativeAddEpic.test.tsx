@@ -79,14 +79,14 @@ describe('에픽 추가 창', () => {
   test('찾은 에픽이 모두 이미 담긴 것이면 「없음」 대신 더 좁혀 찾으라고 한다(WP-2511 리뷰 후속)', async () => {
     const { user } = renderDialog(() => HttpResponse.json({}), [], () => HttpResponse.json([lookupItem('CLA', 2805, '결제 개편')]))
     await user.type(await screen.findByTestId('initiative-add-epic-input'), '결제')
-    expect(await screen.findByText('찾은 에픽이 모두 이미 담겨 있어요 — 키나 제목을 더 자세히 입력하세요')).toBeInTheDocument()
-    expect(screen.queryByText('담을 수 있는 에픽이 없어요')).not.toBeInTheDocument()
+    expect(await screen.findByText('찾은 에픽이 모두 이미 담겨 있습니다 — 키나 제목을 더 자세히 입력하세요')).toBeInTheDocument()
+    expect(screen.queryByText('담을 수 있는 에픽이 없습니다')).not.toBeInTheDocument()
   })
 
-  test('찾은 것이 없으면 「담을 수 있는 에픽이 없어요」', async () => {
+  test('찾은 것이 없으면 「담을 수 있는 에픽이 없습니다」', async () => {
     const { user } = renderDialog(() => HttpResponse.json({}), [], () => HttpResponse.json([]))
     await user.type(await screen.findByTestId('initiative-add-epic-input'), '없는')
-    expect(await screen.findByText('담을 수 있는 에픽이 없어요')).toBeInTheDocument()
+    expect(await screen.findByText('담을 수 있는 에픽이 없습니다')).toBeInTheDocument()
   })
 
   test('담으면 이 이니셔티브와 옛 이니셔티브의 상세도 다시 읽게 무효화한다(WP-2511 리뷰 후속)', async () => {
@@ -108,8 +108,8 @@ describe('에픽 추가 창', () => {
   test('찾기 요청이 실패하면 「없음」 대신 실패를 알린다(WP-2511 리뷰 후속)', async () => {
     const { user } = renderDialog(() => HttpResponse.json({}), [], () => HttpResponse.json({ message: '서버 오류' }, { status: 500 }))
     await user.type(await screen.findByTestId('initiative-add-epic-input'), '결제')
-    expect(await screen.findByText('에픽을 찾지 못했어요 — 잠시 뒤 다시 입력해 보세요', {}, { timeout: 8000 })).toBeInTheDocument()
-    expect(screen.queryByText('담을 수 있는 에픽이 없어요')).not.toBeInTheDocument()
+    expect(await screen.findByText('에픽을 찾지 못했습니다 — 잠시 뒤 다시 입력해 보세요', {}, { timeout: 8000 })).toBeInTheDocument()
+    expect(screen.queryByText('담을 수 있는 에픽이 없습니다')).not.toBeInTheDocument()
   })
 })
 

@@ -60,7 +60,7 @@ export function IssueBodyImageButton({
   return (
     <div className={cn('flex items-center gap-2', className)}>
       {/* 좁은 화면에선 라벨과 한 문장처럼 읽히고 줄바꿈되므로 숨긴다 */}
-      <span className="hidden text-xs text-muted-foreground sm:inline">이미지를 붙여넣거나 끌어다 놓을 수 있어요</span>
+      <span className="hidden text-xs text-muted-foreground sm:inline">이미지를 붙여넣거나 끌어다 놓을 수 있습니다</span>
       <Button
         type="button"
         size="sm"

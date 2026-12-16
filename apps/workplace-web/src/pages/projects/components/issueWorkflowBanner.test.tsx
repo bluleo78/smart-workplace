@@ -77,7 +77,7 @@ describe('워크플로우 사람 차례 배너', () => {
     setup(run({ currentNode: { ...(base.currentNode as object), returnTo: 'dev' }, outcomes: [outcome(), outcome({ key: 'giveUp', toNode: 'end' })] }), moves)
     const user = userEvent.setup()
     expect(await screen.findByTestId('issue-workflow-banner')).toBeInTheDocument()
-    expect(screen.getByText('질문에 대한 답은 이슈 챗에 쓰면 돼요.')).toBeInTheDocument()
+    expect(screen.getByText('질문에 대한 답은 이슈 챗에 쓰면 됩니다.')).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'answered' })).not.toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: 'giveUp' }))
     await waitFor(() => expect(moves).toHaveLength(1))
@@ -384,7 +384,7 @@ describe('워크플로우 사람 차례 배너', () => {
     setup(run({ outcomes: [outcome({ assigneeRequired: true })] }))
     const user = userEvent.setup()
     await user.click(await screen.findByRole('button', { name: 'answered' }))
-    expect(screen.getByText('넘길 수 있는 담당 후보가 없어요. 프로젝트 관리자에게 알려 주세요.')).toBeInTheDocument()
+    expect(screen.getByText('넘길 수 있는 담당 후보가 없습니다. 프로젝트 관리자에게 알려 주세요.')).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: /넘기기/ })).not.toBeInTheDocument()
   })
 
@@ -613,7 +613,7 @@ describe('워크플로우 사람 차례 배너', () => {
     const user = userEvent.setup()
     const status = within(await screen.findByTestId('issue-workflow-banner')).getByRole('status')
     await user.click(screen.getByRole('button', { name: 'b' }))
-    expect(status).toHaveTextContent('「b」 — 넘길 수 있는 담당 후보가 없어 넘길 수 없어요.')
+    expect(status).toHaveTextContent('「b」 — 넘길 수 있는 담당 후보가 없어 넘길 수 없습니다.')
   })
 
   // WP-2158 — 단추·안내·입력 칸에 키 대신 표시 이름을 쓴다(키는 그대로 서버로 간다).

@@ -139,7 +139,7 @@ function EditForm({
               ))}
             </SelectContent>
           </Select>
-          <p className="text-xs text-muted-foreground">담당자 없이 만든 이슈에 이 구성요소를 고르면 담당자로 붙어요.</p>
+          <p className="text-xs text-muted-foreground">담당자 없이 만든 이슈에 이 구성요소를 고르면 담당자로 붙습니다.</p>
         </FormField>
         {error && (
           <p role="alert" className="text-sm text-destructive" data-testid="component-edit-error">

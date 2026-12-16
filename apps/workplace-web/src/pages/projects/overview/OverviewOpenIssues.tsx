@@ -12,7 +12,7 @@ export function OverviewOpenIssues({ className, projectKey, open }: { className?
     <OverviewCard className={cn('flex flex-col gap-3', className)} testId="project-overview-open">
       <WidgetHeader title="열린 이슈" aside={open.total} />
       {open.total === 0 ? (
-        <WidgetEmpty testId="open-empty">열린 이슈가 없어요</WidgetEmpty>
+        <WidgetEmpty testId="open-empty">열린 이슈가 없습니다</WidgetEmpty>
       ) : (
         <div>
           <BarRow label="할 일" value={open.todo} max={open.total} barClass="bg-muted-foreground" href={statusHref(projectKey, 'TODO')} testId="open-todo" />

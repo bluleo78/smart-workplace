@@ -77,7 +77,7 @@ export function OverviewProgress({
       {epics.total > 0 && <EpicSection projectKey={projectKey} epics={epics} />}
       {nothingToTrack && canManage && (
         <p className="border-t border-border pt-3 text-xs text-muted-foreground" data-testid="progress-guide">
-          사이클·버전·에픽을 쓰면 여기서 진행률을 볼 수 있어요.{' '}
+          사이클·버전·에픽을 쓰면 여기서 진행률을 볼 수 있습니다.{' '}
           <Link to={`/projects/${projectKey}/cycles`} className="font-medium text-primary hover:underline">
             사이클 만들기
           </Link>
@@ -94,7 +94,7 @@ function ProgressChartView({ progress, label }: { progress: ProjectOverviewProgr
   if (!c.scope)
     return (
       <p className="flex h-28 items-center justify-center text-xs text-muted-foreground" data-testid="progress-chart-empty">
-        시작일부터 그래프를 그려요
+        시작일부터 그래프를 그립니다
       </p>
     )
   const trend = progress.kind === 'TREND'

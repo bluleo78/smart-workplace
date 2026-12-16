@@ -53,7 +53,7 @@ test('삭제 창이 모바일 폭에서 넘치지 않는다', { tag: '@layout' }
   await dialog.getByTestId('status-move-target').click()
   await page.getByRole('option', { name: /^완료/ }).click()
   await expect(dialog.getByTestId('status-delete-warning')).toBeVisible()
-  await expect(dialog).toContainText("저장된 뷰 2개의 필터도 '완료'로 바뀌어요")
+  await expect(dialog).toContainText("저장된 뷰 2개의 필터도 '완료'로 바뀝니다")
   const box = (await dialog.boundingBox())!
   expect(box.x).toBeGreaterThanOrEqual(0)
   expect(box.x + box.width).toBeLessThanOrEqual(390)

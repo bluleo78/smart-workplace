@@ -405,9 +405,9 @@ function filterByCycleScope(issues: TimelineIssue[], scope: CycleScope): Timelin
 
 /** 기간 빈 상태 문구(WP-247·WP-1330) — 사이클 선택지·「사이클 없음」은 사이클 문구로. 간트·아젠다 공용. */
 export function periodEmptyCopy(scope: CycleScope | null): { title: string; description: string } {
-  if (!scope) return { title: '이 기간에 걸친 이슈가 없어요', description: '기간을 「전체」로 바꿔 보세요' };
-  if (scope.kind === 'none') return { title: '사이클에 속하지 않은 이슈가 없어요', description: '다른 사이클이나 「전체」를 골라 보세요' };
-  return { title: '이 사이클에 속한 이슈가 없어요', description: '다른 사이클이나 「전체」를 골라 보세요' };
+  if (!scope) return { title: '이 기간에 걸친 이슈가 없습니다', description: '기간을 「전체」로 바꿔 보세요' };
+  if (scope.kind === 'none') return { title: '사이클에 속하지 않은 이슈가 없습니다', description: '다른 사이클이나 「전체」를 골라 보세요' };
+  return { title: '이 사이클에 속한 이슈가 없습니다', description: '다른 사이클이나 「전체」를 골라 보세요' };
 }
 
 /**

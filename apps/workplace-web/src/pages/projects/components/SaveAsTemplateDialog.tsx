@@ -87,7 +87,7 @@ function SaveForm({ onClose, projectKey, issue }: { onClose: () => void; project
     <DialogContent className="max-w-xl" data-testid="save-as-template-dialog" data-help="work.issue-save-as-template">
       <DialogHeader>
         <DialogTitle>템플릿으로 저장</DialogTitle>
-        <DialogDescription>프로젝트 구성원 모두 쓸 수 있어요. 이 이슈의 제목·본문으로 새 템플릿을 만듭니다.</DialogDescription>
+        <DialogDescription>프로젝트 구성원 모두 쓸 수 있습니다. 이 이슈의 제목·본문으로 새 템플릿을 만듭니다.</DialogDescription>
       </DialogHeader>
       <div className="space-y-3 max-h-[70vh] overflow-y-auto pr-1">
         <div className="grid grid-cols-2 gap-3">

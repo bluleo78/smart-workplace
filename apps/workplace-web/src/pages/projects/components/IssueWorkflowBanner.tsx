@@ -137,7 +137,7 @@ function outcomeTooltip(o: WorkflowOutcomeView): string {
 function announceText(outcome: WorkflowOutcomeView | undefined, noCandidate: boolean): string {
   if (!outcome) return ''
   const head = `「${outcomeDisplayName(outcome.key, outcome.name)}」 —`
-  if (noCandidate) return `${head} 넘길 수 있는 담당 후보가 없어 넘길 수 없어요.`
+  if (noCandidate) return `${head} 넘길 수 있는 담당 후보가 없어 넘길 수 없습니다.`
   const required = [...outcome.requiredOutputs.map((o) => outputDisplayName(o.key, o.name)), ...(needsAssigneePick(outcome) ? ['다음 담당'] : [])]
   if (required.length === 0) return ''
   return `${head} 아래에서 ${required.join('·')} 칸을 채우고 넘기세요.`
@@ -427,7 +427,7 @@ function BannerBody({
       {/* 노드(방문)가 바뀌면 key 로 새로 마운트해 접힘 상태를 처음(접힘)으로 되돌린다(WP-2158 리뷰 후속). */}
       {cur.instructions && <Instructions key={visitKey} text={cur.instructions} />}
       {/* 질문 노드(WP-2093) — 질문에 대한 답은 결과 단추가 아니라 이슈 챗 글로 한다. */}
-      {cur.returnTo && <p className="text-xs text-muted-foreground">질문에 대한 답은 이슈 챗에 쓰면 돼요.</p>}
+      {cur.returnTo && <p className="text-xs text-muted-foreground">질문에 대한 답은 이슈 챗에 쓰면 됩니다.</p>}
       {postedBody != null && postedBody.trim() !== '' && (
         <Button type="button" size="sm" variant="outline" onClick={applyPostedBody}>
           방금 쓴 글을 답으로 보내기
@@ -539,7 +539,7 @@ function BannerBody({
               </RadioGroup>
             </div>
           )}
-          {noCandidate && <p className="text-xs text-muted-foreground">넘길 수 있는 담당 후보가 없어요. 프로젝트 관리자에게 알려 주세요.</p>}
+          {noCandidate && <p className="text-xs text-muted-foreground">넘길 수 있는 담당 후보가 없습니다. 프로젝트 관리자에게 알려 주세요.</p>}
           {!noCandidate && (
             <div className="flex justify-end">
               <Button

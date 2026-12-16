@@ -59,12 +59,12 @@ export function StatusSummarySettings({ project, canManage, children }: StatusSu
     <SettingsSection
       data-help="project-settings.report"
       title="리포트"
-      description="개요 맨 위 AI 상태 요약과, AI가 노트에 쓰는 정기 리포트를 언제 쓸지 정해요."
+      description="개요 맨 위 AI 상태 요약과, AI가 노트에 쓰는 정기 리포트를 언제 쓸지 정합니다."
       data-testid="project-report-settings"
     >
       <SettingsToggleRow
         label={<label htmlFor="settings-status-summary-interval">상태 요약 간격</label>}
-        description="리포트와 별개, 개요 카드 전용 — 그사이 바뀐 것이 없으면 요약을 다시 쓰지 않아요."
+        description="리포트와 별개, 개요 카드 전용 — 그사이 바뀐 것이 없으면 요약을 다시 쓰지 않습니다."
         control={
           <Select
             value={pending ?? serverValue}

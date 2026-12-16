@@ -63,7 +63,7 @@ export function RecoverActions({ issueId, projectKey, run, isManager, model, var
   // 렌더 중 상태 보정(React 공식 패턴) — 보낸 창이 되면 한 번 굳히고, 닫힘이 끝나 놓이면 지운다.
   if (retained && frozen === null) setFrozen(live)
   if (!retained && frozen !== null) setFrozen(null)
-  // WP-2439: 굳힌 때 모델이 아직 없었으면(버전 응답이 늦음) 영영 「단계 목록을 불러오지 못했어요」로 남지 않게, 같은 실행·같은 버전의 모델이
+  // WP-2439: 굳힌 때 모델이 아직 없었으면(버전 응답이 늦음) 영영 「단계 목록을 불러오지 못했습니다」로 남지 않게, 같은 실행·같은 버전의 모델이
   // 오는 순간 한 번 채운다. 다른 실행·버전의 모델로는 채우지 않는다.
   if (retained && frozen && frozen.model === undefined && model !== undefined && frozen.runId === run.runId && frozen.versionNo === run.versionNo) {
     setFrozen({ ...frozen, model })
@@ -87,7 +87,7 @@ export function RecoverActions({ issueId, projectKey, run, isManager, model, var
           조치
         </Button>
       ))}
-      {/* 조치할 수 있거나 보낸 창(닫힘이 끝날 때까지)일 때만 그린다 — 멈춤이 풀린 보내지 않은 창은 같은 렌더에서 바로 내려간다(닫힘 애니메이션 없이). 배너는 멈춤이 아니면 모델을 읽지 않으므로 닫히는 한 프레임이라도 모델 없이(「단계 목록을 불러오지 못했어요」) 그려지지 않게 하려는 선택이다(WP-2438). */}
+      {/* 조치할 수 있거나 보낸 창(닫힘이 끝날 때까지)일 때만 그린다 — 멈춤이 풀린 보내지 않은 창은 같은 렌더에서 바로 내려간다(닫힘 애니메이션 없이). 배너는 멈춤이 아니면 모델을 읽지 않으므로 닫히는 한 프레임이라도 모델 없이(「단계 목록을 불러오지 못했습니다」) 그려지지 않게 하려는 선택이다(WP-2438). */}
       {(canAct || retained) && (
       <RecoverDialog
         open={openRevision !== null} onOpenChange={(o) => { if (!o) close() }} onSubmitted={markSent} onClosed={release} movedAway={movedAway}

@@ -44,7 +44,7 @@ export function OverviewAttention({
     <OverviewCard className={cn('flex flex-col gap-3', className)} testId="project-overview-attention">
       <WidgetHeader title="살펴볼 이슈" aside={attention.total} />
       {attention.total === 0 ? (
-        <WidgetEmpty testId="attention-empty">살펴볼 이슈가 없어요</WidgetEmpty>
+        <WidgetEmpty testId="attention-empty">살펴볼 이슈가 없습니다</WidgetEmpty>
       ) : (
         <>
           <div role="group" aria-label="살펴볼 이슈 분류" className="grid grid-cols-3 gap-2">
@@ -68,7 +68,7 @@ export function OverviewAttention({
             ))}
           </div>
           {group.items.length === 0 ? (
-            <p className="py-3 text-center text-xs text-muted-foreground">해당하는 이슈가 없어요</p>
+            <p className="py-3 text-center text-xs text-muted-foreground">해당하는 이슈가 없습니다</p>
           ) : (
             <ul className="divide-y divide-border" data-testid="attention-list">
               {group.items.map((i) => (

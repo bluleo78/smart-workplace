@@ -63,7 +63,7 @@ describe('VersionsPage', () => {
   it('버전이 없으면 안내 문구를 보인다', () => {
     renderPage();
     expect(
-      screen.getByText('출시 단위로 이슈를 모으고 진행을 봐요. 버전을 만들면 이슈에 수정 버전·영향 버전 칸이 생겨요.'),
+      screen.getByText('출시 단위로 이슈를 모으고 진행을 봅니다. 버전을 만들면 이슈에 수정 버전·영향 버전 칸이 생깁니다.'),
     ).toBeInTheDocument();
   });
 

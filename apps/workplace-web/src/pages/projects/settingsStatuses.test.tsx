@@ -261,7 +261,7 @@ describe('설정 상태 — 삭제 창', () => {
     const dialog = await openDelete(user, 12)
     expect(dialog).toHaveAttribute('data-layout', 'dialog')
     expect(dialog).toHaveTextContent('「코드 리뷰 중」 상태를 삭제할까요?')
-    expect(await within(dialog).findByText("저장된 뷰 1개의 필터도 '진행 중'으로 바뀌어요")).toBeInTheDocument()
+    expect(await within(dialog).findByText("저장된 뷰 1개의 필터도 '진행 중'으로 바뀝니다")).toBeInTheDocument()
     expect(within(dialog).getByTestId('status-move-target')).toHaveTextContent('진행 중')
     const confirm = within(dialog).getByTestId('status-delete-confirm')
     expect(confirm).toHaveTextContent('이슈 3개 옮기고 삭제')
@@ -279,9 +279,9 @@ describe('설정 상태 — 삭제 창', () => {
     expect(within(dialog).queryByTestId('status-delete-warning')).not.toBeInTheDocument()
     await pickTarget(user, dialog, /^완료/)
     expect(await within(dialog).findByTestId('status-delete-warning')).toHaveTextContent(
-      '범주가 진행 중 → 완료로 바뀌어요. 이슈 3개가 완료로 처리되고 종료 시각이 기록돼요. 담당자에게 알림은 가지 않아요.',
+      '범주가 진행 중 → 완료로 바뀝니다. 이슈 3개가 완료로 처리되고 종료 시각이 기록됩니다. 담당자에게 알림은 가지 않습니다.',
     )
-    expect(dialog).toHaveTextContent("저장된 뷰 2개의 필터도 '완료'로 바뀌어요")
+    expect(dialog).toHaveTextContent("저장된 뷰 2개의 필터도 '완료'로 바뀝니다")
     expect(within(dialog).getByTestId('status-delete-confirm')).toBeEnabled()
   })
 
@@ -291,7 +291,7 @@ describe('설정 상태 — 삭제 창', () => {
     const dialog = await openDelete(user, 12)
     await waitFor(() => expect(within(dialog).getByTestId('status-delete-confirm')).toBeEnabled())
     await pickTarget(user, dialog, /^완료/)
-    expect(await within(dialog).findByText('미완료 하위가 있는 에픽 2개 때문에 완료 범주로 옮길 수 없어요')).toBeInTheDocument()
+    expect(await within(dialog).findByText('미완료 하위가 있는 에픽 2개 때문에 완료 범주로 옮길 수 없습니다')).toBeInTheDocument()
     expect(within(dialog).getByTestId('status-delete-confirm')).toBeDisabled()
     expect(calls).toHaveLength(0)
   })
@@ -300,8 +300,8 @@ describe('설정 상태 — 삭제 창', () => {
   test('이슈 0개 상태는 간단 확인으로 지운다', async () => {
     const { user, calls } = await open({ impact: (id) => (id === 11 ? { emptiedFilterViewCount: 1 } : {}) })
     const dialog = await openDelete(user, 11)
-    expect(await within(dialog).findByText(/저장된 뷰 1개에서 이 상태 필터가 빠져요/)).toBeInTheDocument()
-    expect(dialog).toHaveTextContent('이 상태에 이슈가 없어요.')
+    expect(await within(dialog).findByText(/저장된 뷰 1개에서 이 상태 필터가 빠집니다/)).toBeInTheDocument()
+    expect(dialog).toHaveTextContent('이 상태에 이슈가 없습니다.')
     expect(within(dialog).queryByTestId('status-move-target')).not.toBeInTheDocument()
     const confirm = within(dialog).getByTestId('status-delete-confirm')
     expect(confirm).toHaveTextContent('삭제')

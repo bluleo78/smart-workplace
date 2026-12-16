@@ -149,7 +149,7 @@ function RecoverBody({
           {canManage && model && item('MOVE_TO', '다른 노드로 옮기기')}
           {item('CANCEL', '실행 취소')}
         </RadioGroup>
-        {canManage && !model && <p className="text-sm text-muted-foreground">단계 목록을 불러오지 못했어요</p>}
+        {canManage && !model && <p className="text-sm text-muted-foreground">단계 목록을 불러오지 못했습니다</p>}
         {canManage && model && action === 'MOVE_TO' && (
           <select aria-label="옮길 노드" className={workflowSelectClass} value={toNode} onChange={(e) => { setToNode(e.target.value); setConfirmed(false) }}>
             <option value="">노드 고르기</option>
@@ -169,7 +169,7 @@ function RecoverBody({
         )}
         {canManage && model && guardMissing && (
           <p role="status" className="text-sm text-muted-foreground" data-testid="irreversible-guard-missing">
-            {guardState === 'loading' ? '되돌릴 수 없는 단계 정보를 불러오는 중이에요.' : '되돌릴 수 없는 단계 정보를 불러오지 못했어요.'}
+            {guardState === 'loading' ? '되돌릴 수 없는 단계 정보를 불러오는 중입니다.' : '되돌릴 수 없는 단계 정보를 불러오지 못했습니다.'}
             {guardState === 'error' && onReloadGuard && (
               <Button type="button" variant="link" size="sm" onClick={onReloadGuard}>다시 불러오기</Button>
             )}

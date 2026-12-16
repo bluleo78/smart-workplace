@@ -24,7 +24,7 @@ import { assigneeInvalidText, type ComponentDraft,componentPatch } from '../../.
 import type { ComponentResponse } from '../../../types/component';
 import { ComponentEditDialog } from './ComponentEditDialog';
 
-const EMPTY_HINT = '영역별로 이슈를 나누고 영역 담당자를 자동으로 붙여요. 구성요소를 추가하면 이슈에 칸이 생겨요.';
+const EMPTY_HINT = '영역별로 이슈를 나누고 영역 담당자를 자동으로 붙입니다. 구성요소를 추가하면 이슈에 칸이 생깁니다.';
 
 export function ComponentManagement({ projectKey, canManage }: { projectKey: string; canManage: boolean }) {
   const components = useComponents(projectKey);
@@ -69,7 +69,7 @@ export function ComponentManagement({ projectKey, canManage }: { projectKey: str
     <SettingsSection
       data-help="project-settings.components"
       title="구성요소"
-      description="이슈를 영역으로 나누고, 영역 담당자를 새 이슈에 자동으로 붙여요."
+      description="이슈를 영역으로 나누고, 영역 담당자를 새 이슈에 자동으로 붙입니다."
       data-testid="component-section"
     >
       {canManage && (

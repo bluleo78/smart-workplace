@@ -1463,9 +1463,9 @@ describe('사이클 소속 거름 (WP-1330)', () => {
   });
 
   it('빈 상태 문구 — 사이클 선택지·「사이클 없음」은 사이클 문구', () => {
-    expect(periodEmptyCopy(null).title).toBe('이 기간에 걸친 이슈가 없어요');
-    expect(periodEmptyCopy({ kind: 'cycles', ids: [1] })).toEqual({ title: '이 사이클에 속한 이슈가 없어요', description: '다른 사이클이나 「전체」를 골라 보세요' });
-    expect(periodEmptyCopy({ kind: 'none' }).title).toBe('사이클에 속하지 않은 이슈가 없어요');
+    expect(periodEmptyCopy(null).title).toBe('이 기간에 걸친 이슈가 없습니다');
+    expect(periodEmptyCopy({ kind: 'cycles', ids: [1] })).toEqual({ title: '이 사이클에 속한 이슈가 없습니다', description: '다른 사이클이나 「전체」를 골라 보세요' });
+    expect(periodEmptyCopy({ kind: 'none' }).title).toBe('사이클에 속하지 않은 이슈가 없습니다');
   });
 
   it('ganttAxisBounds fitData — 사이클 거름이면 기간 ±12개월 밖 막대까지 축을 넓힌다', () => {

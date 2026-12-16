@@ -48,7 +48,7 @@ import { StatusSummarySettings } from './components/StatusSummarySettings';
 import { ISSUES_TAB_STATE, projectTabPath } from './tabs/projectTabs';
 
 /** 위험 구역 설명 — 처음부터 있던 기본 개인 프로젝트는 삭제 버튼 대신 이 안내를 보인다(WP-857). */
-const DEFAULT_PROJECT_UNDELETABLE = '처음부터 있던 기본 개인 프로젝트는 지울 수 없어요.';
+const DEFAULT_PROJECT_UNDELETABLE = '처음부터 있던 기본 개인 프로젝트는 지울 수 없습니다.';
 
 // 프로젝트 설정 — 기본 정보 수정 + 멤버 관리 + 위험 구역(삭제).
 export default function ProjectSettingsPage() {
@@ -157,12 +157,12 @@ export default function ProjectSettingsPage() {
         <p className="py-6 text-muted-foreground">로딩 중…</p>
       ) : (
         <>
-          <SettingsSection data-help="project-settings.basic" title="기본 정보" description="프로젝트 목록과 상단에 보이는 이름과 설명이에요.">
+          <SettingsSection data-help="project-settings.basic" title="기본 정보" description="프로젝트 목록과 상단에 보이는 이름과 설명입니다.">
             <form onSubmit={handleSubmit(onSubmit)} className="space-y-4">
               {/* OWNER 가 아니면 읽기 전용(WP-479) — 저장을 눌러야 403 이 나던 것을 미리 알린다. */}
               {!canManage && (
                 <p className="text-sm text-muted-foreground" data-testid="project-settings-readonly">
-                  기본 정보·멤버·삭제는 프로젝트 소유자만 바꿀 수 있어요.
+                  기본 정보·멤버·삭제는 프로젝트 소유자만 바꿀 수 있습니다.
                 </p>
               )}
               <div className={cn('space-y-1', settingsFieldClass)}>
@@ -259,7 +259,7 @@ export default function ProjectSettingsPage() {
               title="위험 구역"
               description={isDefaultProject
                 ? DEFAULT_PROJECT_UNDELETABLE
-                : '프로젝트를 삭제하면 이슈와 코멘트도 함께 숨겨져요.'}
+                : '프로젝트를 삭제하면 이슈와 코멘트도 함께 숨겨집니다.'}
             >
               {/* 기본 개인 프로젝트는 서버가 409 로 거절한다(WP-857) — 확인창까지 간 뒤에 거절되지 않게 삭제 버튼을 두지 않고
                   위 설명으로 이유를 미리 알린다(막힌 버튼은 키보드 초점을 받지 못해 이유가 전달되지 않는다). */}

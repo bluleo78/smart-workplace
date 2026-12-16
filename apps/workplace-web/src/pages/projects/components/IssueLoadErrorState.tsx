@@ -37,7 +37,7 @@ export function IssueLoadErrorState({
       <div className="space-y-1">
         <p className="text-sm font-medium">이슈를 불러오지 못했습니다</p>
         <p className="text-xs text-muted-foreground">
-          주소의 검색·필터 조건을 처리하지 못했어요. 필터를 지워 보세요.
+          주소의 검색·필터 조건을 처리하지 못했습니다. 필터를 지워 보세요.
         </p>
       </div>
       <Button variant="outline" size="sm" onClick={resetFilters} data-testid="issue-load-reset-filter">

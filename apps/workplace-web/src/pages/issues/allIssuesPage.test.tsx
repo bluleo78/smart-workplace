@@ -268,14 +268,14 @@ describe('모든 이슈 화면 — AI 화면 맥락(WP-2489)', () => {
 
     window.history.pushState({}, '', '/issues?label=버그')
     window.dispatchEvent(new PopStateEvent('popstate'))
-    expect(await screen.findByText('필터 선택지를 불러오지 못했어요')).toBeInTheDocument()
+    expect(await screen.findByText('필터 선택지를 불러오지 못했습니다')).toBeInTheDocument()
     await waitFor(() => expect(currentScreenContext()?.scope?.facts).toContainEqual({ label: '목록', value: '불러오지 못함' }))
     expect(currentScreenContext()?.scope).not.toHaveProperty('count')
 
     fail = false
     await user.click(screen.getByRole('button', { name: '다시 시도' }))
     await waitFor(() => expect(labelRequested).toBe(true))
-    expect(screen.queryByText('필터 선택지를 불러오지 못했어요')).not.toBeInTheDocument()
+    expect(screen.queryByText('필터 선택지를 불러오지 못했습니다')).not.toBeInTheDocument()
     expect(currentScreenContext()?.scope).not.toHaveProperty('count')
     labelList.release()
     await waitFor(() => expect(currentScreenContext()?.scope?.count).toBe(1))
@@ -425,12 +425,12 @@ describe('모든 이슈 화면 — 이름 필터·그룹(WP-2317)', () => {
     const { user, seen } = renderAllIssues('/issues?label=버그', [
       http.get('/api/v1/me/issue-filter-options', () => (fail ? HttpResponse.json({ message: 'x' }, { status: 500 }) : HttpResponse.json(OPTIONS))),
     ])
-    expect(await screen.findByText('필터 선택지를 불러오지 못했어요')).toBeInTheDocument()
+    expect(await screen.findByText('필터 선택지를 불러오지 못했습니다')).toBeInTheDocument()
     expect(seen).toHaveLength(0)
     fail = false
     await user.click(screen.getByRole('button', { name: '다시 시도' }))
     await waitFor(() => expect(seen.at(-1)?.getAll('label')).toEqual(['버그']))
-    expect(screen.queryByText('필터 선택지를 불러오지 못했어요')).not.toBeInTheDocument()
+    expect(screen.queryByText('필터 선택지를 불러오지 못했습니다')).not.toBeInTheDocument()
   })
 
   // WP-2440 — 프로젝트 키에 IMS 가 든 선택지 요청만 gate 로 붙잡아 두는 핸들러(CLA 만 있는 첫 요청은 즉시 응답).

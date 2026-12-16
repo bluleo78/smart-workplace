@@ -174,7 +174,7 @@ export default function ProjectListPage() {
           // 빈 상태 — 디자인 시스템 §2.5: 아이콘 + 제목 + 설명 + CTA 4요소
           <div className="flex flex-col items-center gap-3 py-16 text-center" data-testid="projects-empty">
             <FolderOpen className={emptyStateIconClass} aria-hidden="true" />
-            <p className={emptyStateTitleClass}>아직 프로젝트가 없어요</p>
+            <p className={emptyStateTitleClass}>아직 프로젝트가 없습니다</p>
             <p className={emptyStateDescriptionClass}>팀원과 함께 작업할 프로젝트를 만들어 보세요.</p>
             <EmptyStateCreateButton />
           </div>

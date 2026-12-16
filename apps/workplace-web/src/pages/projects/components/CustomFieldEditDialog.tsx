@@ -75,7 +75,7 @@ function EditForm({ projectKey, field, onClose }: { projectKey: string; field: I
       <DialogHeader>
         <DialogTitle>프로젝트 필드 편집</DialogTitle>
         <DialogDescription>
-          {FIELD_TYPE_LABEL[field.type]} 필드 — 유형은 바꿀 수 없어요.{hasOptions && ' 이슈가 쓰는 중인 옵션은 뺄 수 없어요.'}
+          {FIELD_TYPE_LABEL[field.type]} 필드 — 유형은 바꿀 수 없습니다.{hasOptions && ' 이슈가 쓰는 중인 옵션은 뺄 수 없습니다.'}
         </DialogDescription>
       </DialogHeader>
       <form

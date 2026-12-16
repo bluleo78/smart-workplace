@@ -36,7 +36,7 @@ describe('ComponentManagement', () => {
   it('비어 있으면 안내 문구를 보인다', () => {
     renderWithProviders(<ComponentManagement projectKey="WP" canManage />)
     expect(
-      screen.getByText('영역별로 이슈를 나누고 영역 담당자를 자동으로 붙여요. 구성요소를 추가하면 이슈에 칸이 생겨요.'),
+      screen.getByText('영역별로 이슈를 나누고 영역 담당자를 자동으로 붙입니다. 구성요소를 추가하면 이슈에 칸이 생깁니다.'),
     ).toBeInTheDocument()
   })
 

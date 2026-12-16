@@ -68,7 +68,7 @@ export function AiClassifyButton({
           className="text-xs text-muted-foreground"
           data-testid="ai-classify-disabled-reason"
         >
-          제목을 입력하면 제안을 받을 수 있어요
+          제목을 입력하면 제안을 받을 수 있습니다
         </p>
       )}
 

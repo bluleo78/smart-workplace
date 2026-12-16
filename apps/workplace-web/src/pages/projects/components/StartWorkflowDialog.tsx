@@ -94,7 +94,7 @@ export function StartWorkflowDialog({ onOpenChange, issueId, projectKey, project
           <DialogTitle>워크플로우 시작</DialogTitle>
         </DialogHeader>
         <div className="space-y-3 text-sm">
-          {list.isError && <p role="alert" className="text-destructive">워크플로우 목록을 불러오지 못했어요.</p>}
+          {list.isError && <p role="alert" className="text-destructive">워크플로우 목록을 불러오지 못했습니다.</p>}
           <div className="space-y-1">
             <Label>워크플로우</Label>
             <Select value={workflowId != null ? String(workflowId) : ''} onValueChange={changeWorkflow}>
@@ -142,7 +142,7 @@ export function StartWorkflowDialog({ onOpenChange, issueId, projectKey, project
           </div>
           {options.isPending && workflowId != null && <p className="text-xs text-muted-foreground">시작 단계를 불러오는 중…</p>}
           {options.isError && (
-            <p role="alert" className="text-destructive">{workflowErrorMessage(options.error, '시작 단계를 불러오지 못했어요.')}</p>
+            <p role="alert" className="text-destructive">{workflowErrorMessage(options.error, '시작 단계를 불러오지 못했습니다.')}</p>
           )}
           {startError && <p role="alert" className="text-destructive">{startError}</p>}
         </div>

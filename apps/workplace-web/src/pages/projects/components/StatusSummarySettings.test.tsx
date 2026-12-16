@@ -98,7 +98,7 @@ test('팀 프로젝트 설정에는 「리포트」 섹션이 있고, 개인 프
   const section = screen.getByTestId('project-report-settings')
   expect(within(section).getByText(/리포트와 별개, 개요 카드 전용/)).toBeInTheDocument()
   expect(await within(section).findByRole('switch', { name: '정기 리포트' })).toBeInTheDocument()
-  expect(within(section).getByText('개요 맨 위 AI 상태 요약과, AI가 노트에 쓰는 정기 리포트를 언제 쓸지 정해요.')).toBeInTheDocument()
+  expect(within(section).getByText('개요 맨 위 AI 상태 요약과, AI가 노트에 쓰는 정기 리포트를 언제 쓸지 정합니다.')).toBeInTheDocument()
   team.unmount()
 
   renderSettings(createProject({ type: 'PERSONAL' }))

@@ -10,7 +10,7 @@ import { createIssue, createIssueDetail } from '../../../e2e/factories/issue.fac
 
 
 const KEY = 'PROJ'
-const NOTICE = '이 프로젝트 멤버만 댓글을 달 수 있어요'
+const NOTICE = '이 프로젝트 멤버만 댓글을 달 수 있습니다'
 
 function renderDetail(viewerCanComment: boolean) {
   return renderIssueDetailScreen(`/projects/${KEY}/issues/1`, {

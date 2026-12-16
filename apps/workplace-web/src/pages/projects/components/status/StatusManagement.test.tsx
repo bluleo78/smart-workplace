@@ -94,7 +94,7 @@ describe('StatusManagement', () => {
     for (const c of ['TODO', 'IN_PROGRESS', 'DONE', 'CANCELED']) expect(screen.getByTestId(`status-add-${c}`)).toBeDisabled()
     // 막힌 버튼은 포인터·포커스를 받지 않아 감싼 칸이 툴팁을 띄운다.
     await userEvent.hover(screen.getByTestId('status-add-TODO').closest('[data-disabled-reason-wrapper]')!)
-    expect((await screen.findAllByText('상태는 프로젝트당 20개까지예요')).length).toBeGreaterThan(0)
+    expect((await screen.findAllByText('상태는 프로젝트당 20개까지입니다')).length).toBeGreaterThan(0)
   })
 
   // WP-1856: 상한으로 막혔다 풀려도 「+ 추가」 버튼이 다시 만들어지지 않고(초점 유지), 막힌 감싸개에 이름이 붙는다.
@@ -103,9 +103,9 @@ describe('StatusManagement', () => {
     const { rerender } = renderWithProviders(<StatusManagement projectKey="WP" canEdit />)
     const button = screen.getByTestId('status-add-TODO')
     const wrapper = button.closest('[data-disabled-reason-wrapper]')!
-    expect(wrapper).toHaveAttribute('aria-label', '할 일 범주에 상태 추가 — 상태는 프로젝트당 20개까지예요')
+    expect(wrapper).toHaveAttribute('aria-label', '할 일 범주에 상태 추가 — 상태는 프로젝트당 20개까지입니다')
     // 막힌 동안은 감싸개가 이름 있는 button 역할이고 안의 disabled 버튼은 따로 노출되지 않는다.
-    expect(screen.getByRole('button', { name: '할 일 범주에 상태 추가 — 상태는 프로젝트당 20개까지예요' })).toBe(wrapper)
+    expect(screen.getByRole('button', { name: '할 일 범주에 상태 추가 — 상태는 프로젝트당 20개까지입니다' })).toBe(wrapper)
     expect(button.closest('[inert]')).not.toBeNull()
     expect(wrapper).toHaveAttribute('data-add-slot', 'TODO')
     expect(button).not.toHaveAttribute('data-add-slot')
@@ -135,7 +135,7 @@ describe('StatusManagement', () => {
     await openMenu(3)
     const menu = screen.getByRole('menu')
     expect(within(menu).getByRole('menuitem', { name: '삭제' })).toHaveAttribute('aria-disabled', 'true')
-    expect(menu).toHaveTextContent('범주의 마지막 상태는 지울 수 없어요')
+    expect(menu).toHaveTextContent('범주의 마지막 상태는 지울 수 없습니다')
   })
 
   it('범주에 다른 상태가 있으면 삭제할 수 있다', async () => {
@@ -143,7 +143,7 @@ describe('StatusManagement', () => {
     await openMenu(12)
     const menu = screen.getByRole('menu')
     expect(within(menu).getByRole('menuitem', { name: '삭제' })).not.toHaveAttribute('aria-disabled')
-    expect(menu).not.toHaveTextContent('범주의 마지막 상태는 지울 수 없어요')
+    expect(menu).not.toHaveTextContent('범주의 마지막 상태는 지울 수 없습니다')
   })
 
   it('범주 첫 상태의 위로 이동이 비활성이다', async () => {

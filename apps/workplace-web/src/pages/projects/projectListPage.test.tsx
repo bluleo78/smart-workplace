@@ -91,10 +91,10 @@ describe('프로젝트 목록', () => {
   test('프로젝트가 없으면 빈 상태와 「새 프로젝트 만들기」 CTA 가 보이고 누르면 생성 다이얼로그가 열린다', async () => {
     const { user } = renderProjects('/projects', { handlers: projectsApi([]).handlers })
     const empty = await screen.findByTestId('projects-empty')
-    expect(within(empty).getByText('아직 프로젝트가 없어요')).toBeInTheDocument()
+    expect(within(empty).getByText('아직 프로젝트가 없습니다')).toBeInTheDocument()
     // WP-1939: 제목은 빈 상태 규격(font-medium), 옛 font-semibold 아님
-    expect(within(empty).getByText('아직 프로젝트가 없어요')).toHaveClass('font-medium')
-    expect(within(empty).getByText('아직 프로젝트가 없어요')).not.toHaveClass('font-semibold')
+    expect(within(empty).getByText('아직 프로젝트가 없습니다')).toHaveClass('font-medium')
+    expect(within(empty).getByText('아직 프로젝트가 없습니다')).not.toHaveClass('font-semibold')
     expect(within(empty).getByText('팀원과 함께 작업할 프로젝트를 만들어 보세요.')).toBeInTheDocument()
     await user.click(within(empty).getByRole('button', { name: '새 프로젝트 만들기' }))
     expect(await screen.findByRole('dialog')).toBeInTheDocument()
@@ -307,7 +307,7 @@ describe('프로젝트 설정', () => {
     await user.click(within(dialog).getByRole('button', { name: '삭제' }))
     expect(await screen.findByText('프로젝트 "결제 테스트 프로젝트"가 삭제되었습니다')).toBeInTheDocument()
     await waitFor(() => expect(location()).toBe('/projects'))
-    expect(await screen.findByTestId('projects-empty')).toHaveTextContent('아직 프로젝트가 없어요')
+    expect(await screen.findByTestId('projects-empty')).toHaveTextContent('아직 프로젝트가 없습니다')
   })
 })
 

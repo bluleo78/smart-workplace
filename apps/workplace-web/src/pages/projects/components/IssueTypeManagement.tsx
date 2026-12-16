@@ -60,7 +60,7 @@ export function IssueTypeManagement({
   }
 
   return (
-    <SettingsSection data-help="project-settings.issue-types" title="이슈 유형" description="이슈를 만들 때 고르는 종류예요.">
+    <SettingsSection data-help="project-settings.issue-types" title="이슈 유형" description="이슈를 만들 때 고르는 종류입니다.">
 
       {isOwner && (
         <form

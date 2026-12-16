@@ -57,7 +57,7 @@ export function WorkflowEnableSwitch({ enabled, canManage, hasPublishedVersion, 
           onCheckedChange={handleChange}
         />
         {label}
-        {!hasPublishedVersion && <span>게시하면 켤 수 있어요</span>}
+        {!hasPublishedVersion && <span>게시하면 켤 수 있습니다</span>}
       </label>
       <Dialog open={confirmingOff} onOpenChange={setConfirmingOff}>
         <DialogContent>

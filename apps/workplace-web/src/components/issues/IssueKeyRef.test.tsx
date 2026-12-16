@@ -240,12 +240,12 @@ describe('마우스 — 호버 미리보기', () => {
     expect(requests).toEqual(['WP-12'])
   })
 
-  it('없거나 볼 수 없는 이슈는 「이슈를 찾을 수 없어요」', async () => {
+  it('없거나 볼 수 없는 이슈는 「이슈를 찾을 수 없습니다」', async () => {
     const { user } = renderChat('WP-404 확인')
     await user.hover(await screen.findByTestId('issue-key-ref-WP-404'))
     const preview = await screen.findByTestId('issue-key-ref-WP-404-preview', {}, { timeout: 3000 })
     await waitFor(() => expect(preview).toHaveAttribute('data-state', 'denied'))
-    expect(preview).toHaveTextContent('이슈를 찾을 수 없어요')
+    expect(preview).toHaveTextContent('이슈를 찾을 수 없습니다')
   })
 
   it('누르면 이슈 화면으로 이동한다', async () => {
@@ -286,16 +286,16 @@ describe('터치 — 탭 미리보기', () => {
     await waitFor(() => expect(screen.queryByTestId('issue-key-ref-WP-12-preview')).toBeNull())
   })
 
-  it('없는 이슈는 탭해도 「이슈를 찾을 수 없어요」', async () => {
+  it('없는 이슈는 탭해도 「이슈를 찾을 수 없습니다」', async () => {
     const { user } = renderChat('WP-404')
     await user.click(await screen.findByTestId('issue-key-ref-WP-404'))
-    expect(await screen.findByText('이슈를 찾을 수 없어요')).toBeInTheDocument()
+    expect(await screen.findByText('이슈를 찾을 수 없습니다')).toBeInTheDocument()
   })
 
   it('미리보기를 못 받아도 「이슈 열기」 로 이슈에 가고 팝오버를 닫는다', async () => {
     const { user, location } = renderChat('WP-404')
     await user.click(await screen.findByTestId('issue-key-ref-WP-404'))
-    await screen.findByText('이슈를 찾을 수 없어요')
+    await screen.findByText('이슈를 찾을 수 없습니다')
     await user.click(screen.getByTestId('issue-key-ref-WP-404-preview-open'))
     expect(location()).toBe('/projects/WP/issues/404')
     await waitFor(() => expect(screen.queryByTestId('issue-key-ref-WP-404-preview')).toBeNull())

@@ -72,7 +72,7 @@ describe('TaskRecurrenceField 「지금 실행」(WP-1313)', () => {
     expect(await screen.findByText('지금 실행을 시작했습니다 — 결과는 채팅에 남습니다')).toBeInTheDocument()
     await waitFor(() => expect(screen.getByTestId('task-recurrence-run-now')).toHaveTextContent('실행 중…'))
     expect(screen.getByTestId('task-recurrence-run-now')).toBeDisabled()
-    expect(screen.getByTestId('task-recurrence-run-now-reason')).toHaveAccessibleName(/실행 중이에요/)
+    expect(screen.getByTestId('task-recurrence-run-now-reason')).toHaveAccessibleName(/실행 중입니다/)
     // WP-1809: 실행 중에는 ▷ 대신 도는 아이콘을 보인다.
     expect(screen.getByTestId('task-recurrence-run-now-icon')).toHaveAttribute('data-state', 'running')
     expect(screen.getByTestId('task-recurrence-run-now-icon')).toHaveClass('animate-spin')
@@ -163,7 +163,7 @@ describe('TaskRecurrenceField 「지금 실행」(WP-1313)', () => {
     const { user, state } = setup(recurrence({ editable: false, agentName: '앨리스 비서' }))
     const button = await screen.findByTestId('task-recurrence-run-now')
     expect(button).toBeDisabled()
-    expect(screen.getByTestId('task-recurrence-run-now-reason')).toHaveAccessibleName('지금 실행 — 다른 사람의 개인 비서 일정이라 그 주인만 실행할 수 있어요')
+    expect(screen.getByTestId('task-recurrence-run-now-reason')).toHaveAccessibleName('지금 실행 — 다른 사람의 개인 비서 일정이라 그 주인만 실행할 수 있습니다')
     await user.click(button).catch(() => {})
     expect(state.posts).toBe(0)
   })

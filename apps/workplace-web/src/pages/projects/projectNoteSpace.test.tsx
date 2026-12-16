@@ -63,7 +63,7 @@ describe('노트 공간 영역', () => {
     renderScreen(<ProjectNoteSpaceSettings projectKey={KEY} />, {
       handlers: [http.get(SPACE_API, () => HttpResponse.json({ message: '없음' }, { status: 404 }))],
     })
-    expect(await screen.findByTestId('project-note-space-empty')).toHaveTextContent('연결된 노트 공간이 없어요.')
+    expect(await screen.findByTestId('project-note-space-empty')).toHaveTextContent('연결된 노트 공간이 없습니다.')
     expect(screen.getByTestId('project-note-space-link-open')).toBeInTheDocument()
   })
 

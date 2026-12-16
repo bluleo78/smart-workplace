@@ -25,10 +25,10 @@ export function sameTarget(a: InstructionEditorTarget, b: InstructionEditorTarge
 
 /** 지시를 저장할 수 없는 까닭별 창 안내 — 노드 사라짐(키 바뀜·삭제)·YAML 문법 오류·지시를 받지 않는 유형·같은 키의 다른 노드 */
 export const INSTRUCTION_LOCK_NOTICE = {
-  gone: '이 노드가 사라져 저장할 수 없어요 — 고친 글을 복사해 두세요',
-  syntax: 'YAML 문법 오류로 잠시 저장할 수 없어요 — 고치면 다시 저장할 수 있어요',
-  type: '이 노드 유형은 지시를 받지 않아 저장할 수 없어요',
-  other: '같은 키의 다른 노드가 생겨 저장할 수 없어요',
+  gone: '이 노드가 사라져 저장할 수 없습니다 — 고친 글을 복사해 두세요',
+  syntax: 'YAML 문법 오류로 잠시 저장할 수 없습니다 — 고치면 다시 저장할 수 있습니다',
+  type: '이 노드 유형은 지시를 받지 않아 저장할 수 없습니다',
+  other: '같은 키의 다른 노드가 생겨 저장할 수 없습니다',
 } as const
 
 export type InstructionLockReason = keyof typeof INSTRUCTION_LOCK_NOTICE
