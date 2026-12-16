@@ -13,7 +13,7 @@ import { beforeEach, describe, expect, test } from 'vitest'
 import { AvatarsProvider } from '@/components/users/AvatarsProvider'
 import { MCP_ENDPOINT } from '@/lib/mcpEndpoint'
 import { needsServerUrlSetting } from '@/lib/pluginGuide'
-import { createAccount } from '@/test/kits/admin/agentAccounts'
+import { accountGroupsHandler, createAccount } from '@/test/kits/admin/agentAccounts'
 import { currentScreenContext, withScreenContextProbe } from '@/test/kits/ai/ScreenContextProbe'
 import { withAppProviders } from '@/test/kits/appProviders'
 import { expectHelpTarget } from '@/test/kits/help/expectHelpTarget'
@@ -303,7 +303,7 @@ test.each([
   {
     tab: '계정',
     path: '/settings/agents/accounts',
-    handlers: () => [http.get('/api/v1/admin/agent-accounts', () => HttpResponse.json([createAccount()]))],
+    handlers: () => [http.get('/api/v1/admin/agent-accounts', () => HttpResponse.json([createAccount()])), accountGroupsHandler()],
     row: 'agent-account-row-1',
     view: '설정 · 계정',
     facts: [{ label: '소개', value: '계정 본문. 사용률을 본다.' }],

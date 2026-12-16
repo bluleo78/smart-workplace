@@ -293,6 +293,8 @@ public final class TenantPurgePlan {
           // 로그인 갱신 시도 기록(WP-1450) — 계정을 CASCADE 로 참조하지만 RLS 아래 명시 삭제로 계정보다 먼저 비운다.
           AGENT_ACCOUNT_LOGIN_REFRESH,
           AGENT_ACCOUNT,
+          // AI 계정 그룹(WP-2905) — 계정이 group_id 로 참조하므로 계정 뒤에 비운다.
+          AGENT_ACCOUNT_GROUP,
           // 노드 디스크 상태(WP-2361) — 위치를 CASCADE 로 참조하지만 RLS 아래 명시 삭제로 위치보다 먼저 비운다.
           AGENT_NODE_DISK_STATE,
           AGENT_RUNNER_TOKEN,

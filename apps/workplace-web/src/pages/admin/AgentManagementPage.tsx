@@ -7,11 +7,13 @@
 // 짝 검사하고, 객체·변수로 넘긴 값은 「동적」 으로 세기만 한다. 머리 단추를 TABS 표로 한 번만 그리면 agents.locations.create·
 // agents.accounts.add 는 다른 곳에 글자 꼴이 없어(대화상자는 조건식) 짝 검사에서 빠진다 — 그래서 머리 단추는 탭별 JSX 로 나눠 둔다.
 
+import { Plus } from 'lucide-react';
 import { useRef, useState } from 'react';
 import { Navigate, useLocation, useNavigate } from 'react-router-dom';
 
 import { useAiDialogTarget } from '@/components/ai/dialogTargets/AiDialogTargets';
 import { SettingsPage } from '@/components/layout/SettingsPage';
+import { HeaderIconAction } from '@/components/mobile/HeaderIconAction';
 import { Button } from '@/components/ui/button';
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { parseId } from '@/lib/historyParam';
@@ -46,6 +48,8 @@ export default function AgentManagementPage() {
   const tab = tabOf(pathname);
   // 머리 「+ 새 에이전트」·「+ 실행 환경 추가」가 여는 창 — 창 자체는 각 탭이 그린다. 탭을 바꾸면 닫는다(onValueChange).
   const [createOpen, setCreateOpen] = useState(false);
+  // 계정 탭 머리 「+ 그룹」을 누른 횟수(WP-2905) — 탭이 값이 바뀔 때마다 새 그룹 이름 입력을 연다(입력은 탭 안, 단추는 머리라 횟수로 알린다).
+  const [newGroupRequest, setNewGroupRequest] = useState(0);
   // WP-1511: AI 답의 「계정 추가 창 열기」 — 계정 탭일 때만 머리 「+ 계정 추가」 창을 열 수 있다고 등록한다.
   const accountAddRef = useRef<HTMLButtonElement>(null);
   useAiDialogTarget('agents.accounts.add', tab === 'accounts' ? { open: () => setCreateOpen(true), isOpen: () => createOpen, anchor: accountAddRef } : null);
@@ -53,10 +57,31 @@ export default function AgentManagementPage() {
   const legacyAgentId = parseId(new URLSearchParams(search).get('agent'));
   if (legacyAgentId != null) return <Navigate to={`/settings/agents/${legacyAgentId}`} replace />;
 
+  // 계정 탭 「+ 그룹」 — 데스크톱 머리(「+ 계정 추가」 왼쪽)와 모바일 머리 ⋯ 메뉴에 같은 단추를 둔다(WP-2905).
+  const addGroupButton = (
+    <Button type="button" variant="outline" onClick={() => setNewGroupRequest((n) => n + 1)} data-testid="agent-account-group-add">
+      + 그룹
+    </Button>
+  );
+
   return (
     <SettingsPage
       title="에이전트"
       help={TABS[tab].help}
+      // 계정 탭 모바일(WP-2905): 주 액션 「+ 계정 추가」는 머리에 인라인(아이콘), 「+ 그룹」은 ⋯ 메뉴로 — 두 단추의 testid 가 데스크톱 머리와 겹쳐 두 번 그려지지 않는다(폭으로 하나만).
+      // 다른 탭은 기존대로 actions 하나가 모바일 ⋯ 로 접힌다(생략).
+      mobilePrimaryAction={
+        tab === 'accounts' ? (
+          <span data-help="agents.accounts.add" className="contents">
+            <HeaderIconAction ref={accountAddRef} label="계정 추가" onClick={() => setCreateOpen(true)} data-testid="agent-account-new">
+              <Plus />
+            </HeaderIconAction>
+          </span>
+        ) : undefined
+      }
+      mobileActions={
+        tab === 'accounts' ? addGroupButton : undefined
+      }
       actions={
         /* 헤더 주 액션 — size 미지정(default). 04-components §E 규정(#744/#747). 탭마다 다른 도움말 절로 잇는다(글자 data-help — 파일 머리 주석). */
         tab === 'list' ? (
@@ -68,9 +93,13 @@ export default function AgentManagementPage() {
             + 실행 환경 추가
           </Button>
         ) : (
-          <Button ref={accountAddRef} onClick={() => setCreateOpen(true)} data-testid="agent-account-new" data-help="agents.accounts.add">
-            + 계정 추가
-          </Button>
+          <>
+            {/* 「+ 그룹」 — 「+ 계정 추가」 왼쪽의 테두리 단추. 눌러 계정 탭의 새 그룹 이름 입력을 연다(WP-2905). */}
+            {addGroupButton}
+            <Button ref={accountAddRef} onClick={() => setCreateOpen(true)} data-testid="agent-account-new" data-help="agents.accounts.add">
+              + 계정 추가
+            </Button>
+          </>
         )
       }
     >
@@ -99,7 +128,7 @@ export default function AgentManagementPage() {
       ) : tab === 'locations' ? (
         <AgentLocationsTab createOpen={createOpen} onCreateOpenChange={setCreateOpen} />
       ) : (
-        <AgentAccountsTab createOpen={createOpen} onCreateOpenChange={setCreateOpen} />
+        <AgentAccountsTab createOpen={createOpen} onCreateOpenChange={setCreateOpen} newGroupRequest={newGroupRequest} />
       )}
     </SettingsPage>
   );

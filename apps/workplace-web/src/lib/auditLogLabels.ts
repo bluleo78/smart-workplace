@@ -119,6 +119,11 @@ export const AUDIT_ACTION_TYPES = [
   { value: 'AGENT_ACCOUNT_BOUND', label: 'AGENT 계정 연결' },
   { value: 'AGENT_ACCOUNT_UNBOUND', label: 'AGENT 계정 연결 해제' },
   { value: 'AGENT_ACCOUNT_REORDERED', label: 'AGENT 계정 순서 변경' },
+  { value: 'AGENT_ACCOUNT_GROUP_CREATED', label: 'AGENT 계정 그룹 만듦' },
+  { value: 'AGENT_ACCOUNT_GROUP_RENAMED', label: 'AGENT 계정 그룹 이름 바꿈' },
+  { value: 'AGENT_ACCOUNT_GROUP_REORDERED', label: 'AGENT 계정 그룹 순서 바꿈' },
+  { value: 'AGENT_ACCOUNT_GROUP_DELETED', label: 'AGENT 계정 그룹 삭제' },
+  { value: 'AGENT_ACCOUNT_GROUP_CHANGED', label: 'AGENT 계정 그룹 옮김' },
   { value: 'AGENT_REORDERED', label: 'AGENT 목록 순서 변경' },
 ];
 
@@ -161,6 +166,7 @@ export const AUDIT_RESOURCES = [
   { value: 'issue_relation_type', label: '이슈 관계 유형' },
   { value: 'agent_account', label: 'AGENT 계정' },
   { value: 'agent_account_binding', label: 'AGENT 계정 연결' },
+  { value: 'agent_account_group', label: 'AGENT 계정 그룹' },
 ];
 
 /**

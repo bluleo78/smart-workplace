@@ -8,6 +8,7 @@ import com.workplace.jooq.Keys;
 import com.workplace.jooq.Public;
 import com.workplace.jooq.tables.AgentAccount.AgentAccountPath;
 import com.workplace.jooq.tables.AgentAccountBinding.AgentAccountBindingPath;
+import com.workplace.jooq.tables.AgentAccountGroup.AgentAccountGroupPath;
 import com.workplace.jooq.tables.AgentAccountLoginRefresh.AgentAccountLoginRefreshPath;
 import com.workplace.jooq.tables.AgentAccountUsage.AgentAccountUsagePath;
 import com.workplace.jooq.tables.AgentAccountUsageCheck.AgentAccountUsageCheckPath;
@@ -378,6 +379,19 @@ public class Tenant extends TableImpl<TenantRecord> {
     @Override
     public List<UniqueKey<TenantRecord>> getUniqueKeys() {
         return Arrays.asList(Keys.TENANT_SLUG_KEY);
+    }
+
+    private transient AgentAccountGroupPath _agentAccountGroup;
+
+    /**
+     * Get the implicit to-many join path to the
+     * <code>public.agent_account_group</code> table
+     */
+    public AgentAccountGroupPath agentAccountGroup() {
+        if (_agentAccountGroup == null)
+            _agentAccountGroup = new AgentAccountGroupPath(this, null, Keys.AGENT_ACCOUNT_GROUP__AGENT_ACCOUNT_GROUP_TENANT_ID_FKEY.getInverseKey());
+
+        return _agentAccountGroup;
     }
 
     private transient AgentApiKeyPath _agentApiKey;

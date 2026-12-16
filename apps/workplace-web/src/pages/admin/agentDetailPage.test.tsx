@@ -1677,6 +1677,45 @@ describe('작업 공간 AI 의 계정 고르기(WP-1451)', () => {
     expect(within(dialog).getByTestId('agent-account-choose-confirm')).toBeDisabled()
   })
 
+  test('chooseDialog_showsGroupHeadings_inTabOrder — 그룹이 있으면 탭과 같은 순서의 소제목, 이 방식에 맞는 계정만, 그룹 없음은 맨 끝', async () => {
+    // 계정 2(ChatGPT)는 이 방식에 맞지 않아 걸러지고, 그 계정만 있는 그룹(보안)은 소제목도 없다.
+    const grouped = ACCOUNTS.map((a) => ({ ...a, groupId: ({ 1: 20, 3: 10, 2: 30 } as Record<number, number>)[a.id] ?? null }))
+    const accountGroups = [
+      { id: 10, name: '개발', sortOrder: 0 },
+      { id: 20, name: '운영', sortOrder: 1 },
+      { id: 30, name: '보안', sortOrder: 2 },
+    ]
+    const { user } = await renderDetail(claude({ accounts: grouped, accountGroups }))
+    const dialog = await openChooser(user)
+    await within(dialog).findAllByRole('radio')
+    const order = within(dialog)
+      .getAllByTestId(/^agent-account-choose-group-|^agent-account-option-row-/)
+      .map((e) => e.dataset.testid)
+    expect(order).toEqual(['agent-account-choose-group-10', 'agent-account-option-row-3', 'agent-account-choose-group-20', 'agent-account-option-row-1'])
+    expect(within(dialog).getByTestId('agent-account-choose-group-10')).toHaveTextContent('개발')
+    expect(within(dialog).queryByTestId('agent-account-choose-group-30')).toBeNull()
+    expect(within(dialog).queryByTestId('agent-account-choose-group-none')).toBeNull()
+  })
+
+  test('chooseDialog_ungroupedAccounts_underNamedLastHeading — 그룹이 있고 그룹 없는 계정이 있으면 「그룹 없음」 소제목이 맨 끝', async () => {
+    const grouped = ACCOUNTS.map((a) => ({ ...a, groupId: a.id === 3 ? 10 : null }))
+    const { user } = await renderDetail(claude({ accounts: grouped, accountGroups: [{ id: 10, name: '개발', sortOrder: 0 }] }))
+    const dialog = await openChooser(user)
+    await within(dialog).findAllByRole('radio')
+    const order = within(dialog)
+      .getAllByTestId(/^agent-account-choose-group-|^agent-account-option-row-/)
+      .map((e) => e.dataset.testid)
+    expect(order).toEqual(['agent-account-choose-group-10', 'agent-account-option-row-3', 'agent-account-choose-group-none', 'agent-account-option-row-1'])
+    expect(within(dialog).getByTestId('agent-account-choose-group-none')).toHaveTextContent('그룹 없음')
+  })
+
+  test('chooseDialog_noGroups_noHeadings — 그룹이 하나도 없으면 소제목 없이 옛 목록 그대로', async () => {
+    const { user } = await renderDetail(claude({ boundAccounts: { [id]: 1 } }))
+    const dialog = await openChooser(user)
+    await within(dialog).findAllByRole('radio')
+    expect(within(dialog).queryByTestId(/^agent-account-choose-group-/)).toBeNull()
+  })
+
   test('맞는 계정이 없으면 고를 줄 대신 안내와 계정 탭으로 가는 링크', async () => {
     const { user } = await renderDetail(codex({ accounts: ACCOUNTS.filter((a) => a.provider !== 'chatgpt') }))
     const dialog = await openChooser(user)

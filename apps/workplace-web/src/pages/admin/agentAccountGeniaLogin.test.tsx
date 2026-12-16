@@ -7,10 +7,11 @@ import { http, HttpResponse } from 'msw'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 
 import { GENIA_LOGIN_POLL_MS } from '@/lib/geniaLogin'
+import { server } from '@/test/msw/server'
 import { renderScreen, type ScreenUser } from '@/test/renderScreen'
 import type { AgentAccountResponse } from '@/types/agentAccount'
 
-import { createAccount, createGeniaLogin } from '../../test/kits/admin/agentAccounts'
+import { accountGroupsHandler, createAccount, createGeniaLogin } from '../../test/kits/admin/agentAccounts'
 import AgentManagementPage from './AgentManagementPage'
 
 const API = '/api/v1/admin/agent-accounts'
@@ -18,6 +19,8 @@ const LOGINS = `${API}/genia-logins`
 const GENIA_LOGIN = JSON.stringify({ genia: { type: 'oauth', refresh: 'rt-genia', access: 'at-genia', expires: 1_800_000_000_000 } })
 
 beforeEach(() => {
+  // 계정 탭이 늘 부르는 그룹 목록 — 이 파일은 그룹을 보지 않으니 빈 목록(WP-2905).
+  server.use(accountGroupsHandler())
   // clear* 도 함께 가짜로 — 빠뜨리면 가짜 setInterval 을 진짜 clearInterval 이 지우지 못해, 성공 뒤에도 폴링 타이머가 남는다.
   vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout', 'setInterval', 'clearInterval'], shouldAdvanceTime: true })
 })

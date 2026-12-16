@@ -1,5 +1,7 @@
 // AI 계정 목록(WP-1451) 화면 테스트 도구 — 계정·사용량·Gen:iA 브라우저 로그인 진행(WP-1461) 팩토리. 계정 탭·계정 창·AI 상세의 계정 고르기 테스트가 같은 데이터 모양을 쓴다.
-import type { AccountUsage, AgentAccountResponse, GeniaLoginResponse } from '@/types/agentAccount';
+import { http, HttpResponse } from 'msw';
+
+import type { AccountUsage, AgentAccountGroup, AgentAccountResponse, GeniaLoginResponse } from '@/types/agentAccount';
 
 /** 사용량 블록 — 기본은 조회 전(UNKNOWN, 창 없음). */
 export function createUsage(over: Partial<AccountUsage> = {}): AccountUsage {
@@ -51,4 +53,12 @@ export function createGeniaLogin(over: Partial<GeniaLoginResponse> = {}): GeniaL
     baseURL: null,
     ...over,
   };
+}
+
+/**
+ * 계정 그룹 목록 기본 응답(WP-2905) — 「계정」 탭이 늘 부르는 조회라, 그룹을 보지 않는 테스트는 이 빈 목록(그룹 없음 = 평평한 목록)을 깐다.
+ * 테스트가 건 핸들러가 먼저 걸리도록 server.use 의 맨 뒤에 둔다.
+ */
+export function accountGroupsHandler(groups: AgentAccountGroup[] = []) {
+  return http.get('/api/v1/admin/agent-account-groups', () => HttpResponse.json(groups));
 }

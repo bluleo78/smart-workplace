@@ -61,6 +61,15 @@ export interface AgentAccountResponse {
   updatedAt: string;
   agents: AgentAccountBoundAgent[];
   usage: AccountUsage | null;
+  /** 소속 그룹 id(WP-2905) — 그룹 없음이면 null. 서버가 항상 실어 보내지만 옛 응답·목 데이터에는 없을 수 있어 선택으로 둔다. */
+  groupId?: number | null;
+}
+
+/** AI 계정 그룹(WP-2905) — 계정 목록을 묶는 이름 붙은 묶음. sortOrder 는 화면 순서. */
+export interface AgentAccountGroup {
+  id: number;
+  name: string;
+  sortOrder: number;
 }
 
 /** 계정 등록 요청 — 종류별로 token(anthropic)·providerConfig(opencode)·loginInfo(genia·chatgpt·gemini) 중 하나. label 을 비우면 서버가 「<종류> 계정」. */

@@ -276,6 +276,22 @@ public class AgentAccountRecord extends UpdatableRecordImpl<AgentAccountRecord> 
         return (Long) get(17);
     }
 
+    /**
+     * Setter for <code>public.agent_account.group_id</code>. 소속 그룹(NULL = 그룹
+     * 없음, 그룹이 지워지면 NULL 로)
+     */
+    public void setGroupId(Long value) {
+        set(18, value);
+    }
+
+    /**
+     * Getter for <code>public.agent_account.group_id</code>. 소속 그룹(NULL = 그룹
+     * 없음, 그룹이 지워지면 NULL 로)
+     */
+    public Long getGroupId() {
+        return (Long) get(18);
+    }
+
     // -------------------------------------------------------------------------
     // Primary key information
     // -------------------------------------------------------------------------
@@ -299,7 +315,7 @@ public class AgentAccountRecord extends UpdatableRecordImpl<AgentAccountRecord> 
     /**
      * Create a detached, initialised AgentAccountRecord
      */
-    public AgentAccountRecord(Long id, Long tenantId, String provider, String label, String encryptedSecret, Long secretVersion, String accountEmail, OffsetDateTime lastRefreshedAt, String status, String fingerprint, Long createdBy, OffsetDateTime createdAt, OffsetDateTime updatedAt, OffsetDateTime revokedAt, Long loginRevision, Boolean serverRefreshReady, String workspaceId, Long sortOrder) {
+    public AgentAccountRecord(Long id, Long tenantId, String provider, String label, String encryptedSecret, Long secretVersion, String accountEmail, OffsetDateTime lastRefreshedAt, String status, String fingerprint, Long createdBy, OffsetDateTime createdAt, OffsetDateTime updatedAt, OffsetDateTime revokedAt, Long loginRevision, Boolean serverRefreshReady, String workspaceId, Long sortOrder, Long groupId) {
         super(AgentAccount.AGENT_ACCOUNT);
 
         setId(id);
@@ -320,6 +336,7 @@ public class AgentAccountRecord extends UpdatableRecordImpl<AgentAccountRecord> 
         setServerRefreshReady(serverRefreshReady);
         setWorkspaceId(workspaceId);
         setSortOrder(sortOrder);
+        setGroupId(groupId);
         resetTouchedOnNotNull();
     }
 }

@@ -1,4 +1,5 @@
-// 에이전트 목록의 그룹 머리줄·「비어 있음」 줄·이름 입력(WP-2916).
+// 에이전트 목록의 그룹 머리줄·「비어 있음」 줄·이름 입력(WP-2916). WP-2905 에서 AI 계정 목록도 같은 부품을 쓰도록
+// noun(삭제 설명의 대상 이름)·testIdPrefix(data-testid 접두어)를 받게 넓혔다 — 기본값은 에이전트라 기존 동작·testid 는 그대로.
 // 머리줄은 끌 수 없지만 끌어 놓을 자리라 useSortableItem 으로 등록만 한다(draggable 끔). 데이터 줄과 같은 칸 수·같은 반응형 숨김 클래스를 쓴다(colSpan 금지) —
 // 칸 너비가 데이터 줄과 어긋나지 않게 하려는 것.
 
@@ -12,12 +13,18 @@ import { DeleteConfirmDialog } from '@/components/ui/delete-confirm-dialog';
 import { Input } from '@/components/ui/input';
 import { TableCell, TableRow } from '@/components/ui/table';
 import { useSortableItem } from '@/lib/dnd/useSortableItem';
+import { cn } from '@/lib/utils';
 
 import { extractApiErrorCode } from '../../../../lib/api-error';
 
-/** 이름 중복(409) 서버 코드 — 입력 아래에 문구로 보인다. */
-const NAME_TAKEN_CODE = 'AGENT_GROUP_NAME_TAKEN';
+/** 이름 중복(409) 서버 코드 — 입력 아래에 문구로 보인다. 에이전트(AGENT_GROUP_NAME_TAKEN)·계정(AGENT_ACCOUNT_GROUP_NAME_TAKEN) 둘 다 이 꼴이다. */
+const NAME_TAKEN_CODE = /^AGENT_(ACCOUNT_)?GROUP_NAME_TAKEN$/;
 const NAME_TAKEN_TEXT = '같은 이름의 그룹이 있어요.';
+
+/** testid 접두어 기본값 — 에이전트 목록. 계정 목록은 'agent-account' 를 넘긴다. */
+const DEFAULT_TEST_ID_PREFIX = 'agent';
+/** 삭제 설명에 쓰는 대상 이름 기본값 — 에이전트 목록. 계정 목록은 '계정' 을 넘긴다. */
+const DEFAULT_NOUN = '에이전트';
 
 /** 데이터 줄의 가운데 칸(실행 방식·계정·상태·실행 환경·생성일)과 같은 숨김 클래스 — 머리줄·빈 줄이 칸 수를 맞추는 데 쓴다. */
 const SPACER_CELL_CLASSES = [
@@ -28,11 +35,17 @@ const SPACER_CELL_CLASSES = [
   'hidden 2xl:table-cell',
 ] as const;
 
-/** 손잡이 칸 + 가운데 빈 칸들 + (필요하면) 메뉴 칸을 데이터 줄과 같은 꼴로 만든다. */
-function SpacerCells() {
+/** 이름 칸 기본 클래스 — 에이전트 표는 이름 칸이 남는 폭을 모두 받는다(데이터 줄의 이름 칸과 같다). */
+const DEFAULT_NAME_CELL_CLASS = 'w-full max-w-0';
+
+/**
+ * 가운데 빈 칸들을 데이터 줄과 같은 꼴로 만든다 — classes 는 데이터 줄의 가운데 칸마다의 숨김 클래스(기본: 에이전트 표).
+ * 계정 표는 칸 구성이 달라 자기 목록을 넘긴다(WP-2905).
+ */
+function SpacerCells({ classes = SPACER_CELL_CLASSES }: { classes?: readonly string[] }) {
   return (
     <>
-      {SPACER_CELL_CLASSES.map((c, i) => (
+      {classes.map((c, i) => (
         <TableCell key={i} className={c} />
       ))}
     </>
@@ -47,11 +60,14 @@ export function GroupNameInput({
   initial = '',
   onSubmit,
   onCancel,
+  testIdPrefix = DEFAULT_TEST_ID_PREFIX,
 }: {
   initial?: string;
   /** 저장 — 실패하면 던진다(이름 중복은 여기서 문구로 보이고, 나머지는 훅이 토스트로 알린다). */
   onSubmit: (name: string) => Promise<unknown>;
   onCancel: () => void;
+  /** data-testid 접두어 — `${testIdPrefix}-group-name-input`. */
+  testIdPrefix?: string;
 }) {
   const [value, setValue] = useState(initial);
   const [error, setError] = useState<string | null>(null);
@@ -68,7 +84,7 @@ export function GroupNameInput({
     try {
       await onSubmit(name);
     } catch (e) {
-      if (extractApiErrorCode(e) === NAME_TAKEN_CODE) setError(NAME_TAKEN_TEXT);
+      if (NAME_TAKEN_CODE.test(extractApiErrorCode(e) ?? '')) setError(NAME_TAKEN_TEXT);
     } finally {
       setBusy(false);
     }
@@ -82,7 +98,7 @@ export function GroupNameInput({
         maxLength={40}
         aria-label="그룹 이름"
         aria-invalid={error ? true : undefined}
-        data-testid="agent-group-name-input"
+        data-testid={`${testIdPrefix}-group-name-input`}
         className="h-8 max-w-64 text-sm"
         onChange={(e) => {
           setValue(e.target.value);
@@ -125,10 +141,19 @@ interface HeaderProps {
   onMove: (id: number, delta: -1 | 1) => void;
   onRename: (id: number, name: string) => Promise<unknown>;
   onDelete: (id: number) => void;
+  /** 삭제 설명의 대상 이름 — 「<noun> N개는 그룹 없음으로 옮겨집니다」. 기본 「에이전트」. */
+  noun?: string;
+  /** data-testid 접두어 — `${testIdPrefix}-group-header-…` 등. 기본 'agent'. */
+  testIdPrefix?: string;
+  /** 이름 칸과 메뉴 칸 사이 빈 칸들의 숨김 클래스 — 데이터 줄의 가운데 칸 구성과 같게 맞춘다(⋯ 가 같은 세로선). 기본은 에이전트 표. */
+  spacerClasses?: readonly string[];
+  /** 이름 칸 클래스 — 기본은 남는 폭을 모두 받는 칸(에이전트 표). */
+  nameCellClassName?: string;
 }
 
 /** 그룹 머리줄 — 「<이름> · <개수>」, 그룹이면 ⋯ 메뉴(이름 바꾸기·위로·아래로·삭제). */
 export function AgentGroupHeaderRow(p: HeaderProps) {
+  const { noun = DEFAULT_NOUN, testIdPrefix: tid = DEFAULT_TEST_ID_PREFIX, nameCellClassName = DEFAULT_NAME_CELL_CLASS } = p;
   const { setNodeRef, transform, transition } = useSortableItem({
     id: p.rowId,
     // 끌 수는 없지만 놓을 자리다 — 소속 바꾸기 목적지. 개인 비서 머리줄만 둘 다 끈다.
@@ -145,13 +170,14 @@ export function AgentGroupHeaderRow(p: HeaderProps) {
       ref={setNodeRef}
       style={{ transform: CSS.Translate.toString(transform), transition }}
       className="bg-muted/30 hover:bg-muted/30"
-      data-testid={`agent-group-header-${key}`}
+      data-testid={`${tid}-group-header-${key}`}
     >
       <TableCell className="hidden w-8 px-1 md:table-cell" />
-      <TableCell className="w-full max-w-0">
+      <TableCell className={nameCellClassName}>
         {renaming && gid != null ? (
           <GroupNameInput
             initial={p.name}
+            testIdPrefix={tid}
             onCancel={() => setRenaming(false)}
             onSubmit={async (name) => {
               await p.onRename(gid, name);
@@ -164,30 +190,30 @@ export function AgentGroupHeaderRow(p: HeaderProps) {
           </span>
         )}
       </TableCell>
-      <SpacerCells />
+      <SpacerCells classes={p.spacerClasses} />
       <TableCell className="w-14">
         {p.fixed || gid == null ? null : (
           <>
             <DropdownMenu>
               <DropdownMenuTrigger asChild>
-                <Button variant="ghost" size="icon" aria-label={`${p.name} 그룹 메뉴`} data-testid={`agent-group-menu-${gid}`}>
+                <Button variant="ghost" size="icon" aria-label={`${p.name} 그룹 메뉴`} data-testid={`${tid}-group-menu-${gid}`}>
                   <MoreHorizontal className="size-4" />
                 </Button>
               </DropdownMenuTrigger>
               <DropdownMenuContent align="end" onClick={(e) => e.stopPropagation()}>
-                <DropdownMenuItem onSelect={() => setRenaming(true)} data-testid={`agent-group-rename-${gid}`}>
+                <DropdownMenuItem onSelect={() => setRenaming(true)} data-testid={`${tid}-group-rename-${gid}`}>
                   <Pencil />
                   이름 바꾸기
                 </DropdownMenuItem>
-                <DropdownMenuItem disabled={p.isFirst} onSelect={() => p.onMove(gid, -1)} data-testid={`agent-group-move-up-${gid}`}>
+                <DropdownMenuItem disabled={p.isFirst} onSelect={() => p.onMove(gid, -1)} data-testid={`${tid}-group-move-up-${gid}`}>
                   <ArrowUp />
                   위로 이동
                 </DropdownMenuItem>
-                <DropdownMenuItem disabled={p.isLast} onSelect={() => p.onMove(gid, 1)} data-testid={`agent-group-move-down-${gid}`}>
+                <DropdownMenuItem disabled={p.isLast} onSelect={() => p.onMove(gid, 1)} data-testid={`${tid}-group-move-down-${gid}`}>
                   <ArrowDown />
                   아래로 이동
                 </DropdownMenuItem>
-                <DropdownMenuItem variant="destructive" onSelect={() => setDeleteOpen(true)} data-testid={`agent-group-delete-${gid}`}>
+                <DropdownMenuItem variant="destructive" onSelect={() => setDeleteOpen(true)} data-testid={`${tid}-group-delete-${gid}`}>
                   <Trash2 />
                   그룹 삭제…
                 </DropdownMenuItem>
@@ -196,12 +222,12 @@ export function AgentGroupHeaderRow(p: HeaderProps) {
             <DeleteConfirmDialog
               entityName="그룹"
               itemName={p.name}
-              // 소속 에이전트가 있으면 어디로 가는지만 알리고, 없으면 설명 없이 확인만 받는다.
-              description={p.count > 0 ? `에이전트 ${p.count}개는 그룹 없음으로 옮겨집니다` : ''}
+              // 소속 항목(에이전트·계정)이 있으면 어디로 가는지만 알리고, 없으면 설명 없이 확인만 받는다.
+              description={p.count > 0 ? `${noun} ${p.count}개는 그룹 없음으로 옮겨집니다` : ''}
               open={deleteOpen}
               onOpenChange={setDeleteOpen}
               onConfirm={() => p.onDelete(gid)}
-              confirmTestId={`agent-group-delete-confirm-${gid}`}
+              confirmTestId={`${tid}-group-delete-confirm-${gid}`}
             />
           </>
         )}
@@ -211,18 +237,31 @@ export function AgentGroupHeaderRow(p: HeaderProps) {
 }
 
 /** 비어 있는 그룹 줄 — 끌어 넣을 놓을 자리. */
-export function AgentGroupEmptyRow({ rowId, groupId }: { rowId: string; groupId: number | null }) {
+export function AgentGroupEmptyRow({
+  rowId,
+  groupId,
+  testIdPrefix = DEFAULT_TEST_ID_PREFIX,
+  spacerClasses,
+  nameCellClassName = DEFAULT_NAME_CELL_CLASS,
+}: {
+  rowId: string;
+  groupId: number | null;
+  testIdPrefix?: string;
+  /** 데이터 줄의 가운데 칸 숨김 클래스 — 기본은 에이전트 표(머리줄과 같다). */
+  spacerClasses?: readonly string[];
+  nameCellClassName?: string;
+}) {
   const { setNodeRef, transform, transition } = useSortableItem({ id: rowId, disabled: { draggable: true, droppable: false } });
   return (
     <TableRow
       ref={setNodeRef}
       style={{ transform: CSS.Translate.toString(transform), transition }}
       className="hover:bg-transparent"
-      data-testid={`agent-group-empty-${groupId ?? 'none'}`}
+      data-testid={`${testIdPrefix}-group-empty-${groupId ?? 'none'}`}
     >
       <TableCell className="hidden w-8 px-1 md:table-cell" />
-      <TableCell className="w-full max-w-0 text-xs text-muted-foreground">비어 있음</TableCell>
-      <SpacerCells />
+      <TableCell className={cn(nameCellClassName, 'text-xs text-muted-foreground')}>비어 있음</TableCell>
+      <SpacerCells classes={spacerClasses} />
       <TableCell className="w-14" />
     </TableRow>
   );
