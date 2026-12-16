@@ -212,7 +212,7 @@ class PersonalReportLocationTest extends ExternalClientMockedTestBase {
     assertThatThrownBy(() -> location.validateChoice(me, aiReport))
         .isInstanceOf(IllegalArgumentException.class)
         .hasMessage(PersonalReportLocation.UNDER_AI_REPORT)
-        .hasMessage("AI 가 쓴 보고 페이지 아래에는 둘 수 없어요.");
+        .hasMessage("AI가 쓴 보고 페이지 아래에는 둘 수 없어요.");
   }
 
   /** 「보고 › 2026년 11월」 달 폴더 자신과 그 아래 사람이 만든 페이지는 거절한다. 「보고」 자신은 고를 수 있다. */

@@ -75,7 +75,7 @@ public class AgentAccountFit implements AgentAccountFitPolicy {
   public static String unfitTemplateMessage(AgentTemplate template) {
     String account = template == null ? null : template.account();
     return account != null
-        ? "이 AI 의 실행 템플릿은 「" + AgentProviders.label(account) + "」 계정을 써요 — 그 계정으로 연결해 주세요."
+        ? "이 AI의 실행 템플릿은 「" + AgentProviders.label(account) + "」 계정을 써요 — 그 계정으로 연결해 주세요."
         : "이 실행 템플릿에서는 " + SERVER_ACCOUNTS + " 계정만 쓸 수 있어요.";
   }
 

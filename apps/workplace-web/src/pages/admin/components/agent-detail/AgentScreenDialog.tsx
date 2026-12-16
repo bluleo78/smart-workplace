@@ -233,7 +233,7 @@ export function AgentScreenDialog({
         {/* 머리는 한 줄 — 제목(줄어듦) · 상태 알약 · 입력 허용 · 닫기. 창 탭은 아래 탭 줄로 뺐다. */}
         <div className="flex flex-nowrap items-center gap-2 border-b px-3 py-2">
           <DialogTitle className="min-w-0 truncate text-sm font-semibold">{isMobile ? agentName : `작업 화면 · ${agentName}`}</DialogTitle>
-          <DialogDescription className="sr-only">AI 의 작업 칸과 알림 칸을 실시간으로 봅니다.</DialogDescription>
+          <DialogDescription className="sr-only">AI의 작업 칸과 알림 칸을 실시간으로 봅니다.</DialogDescription>
           <span className="flex shrink-0 items-center gap-1.5 rounded-full border px-2 py-0.5 text-xs text-muted-foreground" data-testid="agent-screen-status">
             <span className={cn('size-1.5 rounded-full', pill.dot)} data-testid="agent-screen-status-dot" aria-hidden />
             {pill.label}
@@ -310,7 +310,7 @@ export function AgentScreenDialog({
             <AlertDialogHeader>
               <AlertDialogTitle>입력을 허용할까요?</AlertDialogTitle>
               <AlertDialogDescription>
-                치는 키가 AI 의 작업 화면에 그대로 갑니다. 이 AI 작업 공간에서 명령을 직접 실행하는 것과 같아 AI가 하던 일이 바뀌거나 AI 의 비밀값에 닿을 수 있습니다. 입력한 내용은 감사 기록에 남습니다.
+                치는 키가 AI의 작업 화면에 그대로 갑니다. 이 AI 작업 공간에서 명령을 직접 실행하는 것과 같아 AI가 하던 일이 바뀌거나 AI의 비밀값에 닿을 수 있습니다. 입력한 내용은 감사 기록에 남습니다.
               </AlertDialogDescription>
             </AlertDialogHeader>
             <AlertDialogFooter>

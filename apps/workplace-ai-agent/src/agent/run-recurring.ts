@@ -321,7 +321,7 @@ export async function runRecurring(
   }
   if (!text) {
     logTrace('no_text', snap);
-    await report(false, 'AI 가 결과를 만들지 못했습니다');
+    await report(false, 'AI가 결과를 만들지 못했습니다');
     return;
   }
   // WP-1311: 본문이 확인을 받으라고 해 쓰기를 멈춘 회차 — 표지를 떼고 질문으로 보고해 이슈 챗에 답변 대기 글로 남긴다.

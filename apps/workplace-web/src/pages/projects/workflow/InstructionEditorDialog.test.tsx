@@ -84,7 +84,7 @@ describe('InstructionEditorDialog', () => {
     expect(within(dialog).queryByText('함께 받는 공통 지시')).toBeNull()
     expect(within(dialog).queryByRole('button', { name: '서식 편집' })).toBeNull()
     expect(within(dialog).queryByRole('group', { name: '편집 방식' })).toBeNull()
-    expect(within(dialog).queryByText(/게시해야 AI 에게 갑니다/)).toBeNull()
+    expect(within(dialog).queryByText(/게시해야 AI에게 갑니다/)).toBeNull()
     expect(within(dialog).queryByRole('button', { name: '창 닫기' })).toBeNull()
     // 「마크다운 원문」은 편집칸 도구 줄의 원문 보기 하나뿐이다
     expect(within(dialog).getAllByRole('button', { name: '마크다운 원문' })).toHaveLength(1)

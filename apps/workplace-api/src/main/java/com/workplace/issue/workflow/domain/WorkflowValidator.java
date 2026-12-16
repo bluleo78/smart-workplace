@@ -2041,7 +2041,7 @@ public final class WorkflowValidator {
       String k = keys.get(comp[0]);
       error(
           "AUTO_LOOP",
-          () -> "start·decision 끼리만 도는 고리입니다. 사람이나 AI 가 끼지 않으면 끝나지 않습니다.",
+          () -> "start·decision 끼리만 도는 고리입니다. 사람이나 AI가 끼지 않으면 끝나지 않습니다.",
           path("nodes", k),
           k);
     }

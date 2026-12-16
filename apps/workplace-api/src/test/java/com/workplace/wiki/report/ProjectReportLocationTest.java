@@ -162,7 +162,7 @@ class ProjectReportLocationTest extends ExternalClientMockedTestBase {
     assertThatThrownBy(() -> location.validateChoice(project.id(), underTemplate))
         .hasMessage(template);
     assertThatThrownBy(() -> location.validateChoice(project.id(), aiReport))
-        .hasMessage("AI 가 쓴 리포트 페이지 아래에는 둘 수 없어요.");
+        .hasMessage("AI가 쓴 리포트 페이지 아래에는 둘 수 없어요.");
     location.validateChoice(project.id(), ok);
     assertThat(location.describe(project.id()).templatesRootId()).isEqualTo(templates);
   }

@@ -190,7 +190,7 @@ describe('TaskRecurrenceField 요약 두 줄(WP-1413)', () => {
     await waitFor(() => expect(screen.getByTestId('task-recurrence-trigger-agent')).toHaveTextContent('AI 이슈 관리자'))
     expect(screen.getByTestId('task-recurrence-trigger-schedule')).toHaveTextContent(/^평일 07~21시 · 2시간마다$/)
     expect(screen.getByTestId('task-recurrence-trigger-repeat')).toBeInTheDocument()
-    expect(trigger).toHaveAccessibleName('AI 에게 맡기기: AI 이슈 관리자 · ↻ 평일 07~21시 · 2시간마다')
+    expect(trigger).toHaveAccessibleName('AI에게 맡기기: AI 이슈 관리자 · ↻ 평일 07~21시 · 2시간마다')
   })
 
   it('시간대 없는 몇 시간마다(00:00~23:59)는 「평일 · 2시간마다」', async () => {
@@ -220,7 +220,7 @@ describe('TaskRecurrenceField 직접 실행(WP-2291)', () => {
     await waitFor(() => expect(screen.getByTestId('task-recurrence-trigger-schedule')).toHaveTextContent(/^직접 실행$/))
     expect(screen.getByTestId('task-recurrence-trigger-agent')).toHaveTextContent('내 비서')
     expect(screen.queryByTestId('task-recurrence-trigger-repeat')).toBeNull()
-    expect(trigger).toHaveAccessibleName('AI 에게 맡기기: 내 비서 · 직접 실행')
+    expect(trigger).toHaveAccessibleName('AI에게 맡기기: 내 비서 · 직접 실행')
     expect(screen.queryByTestId('task-recurrence-status')).toBeNull()
     expect(screen.getByTestId('task-recurrence-run-now')).toBeEnabled()
   })

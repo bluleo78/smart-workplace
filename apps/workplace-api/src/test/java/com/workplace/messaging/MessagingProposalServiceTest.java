@@ -241,7 +241,7 @@ class MessagingProposalServiceTest extends ExternalClientMockedTestBase {
 
     assertThatThrownBy(() -> proposalService.propose(other, channelId, req))
         .isInstanceOf(com.workplace.messaging.exception.ProposalAgentOnlyException.class)
-        .hasMessage("AI 제안은 AI 만 만들 수 있습니다");
+        .hasMessage("AI 제안은 AI만 만들 수 있습니다");
     assertThatThrownBy(() -> proposalService.candidateProjectsForAgent(other, human))
         .isInstanceOf(com.workplace.messaging.exception.ProposalAgentOnlyException.class);
   }

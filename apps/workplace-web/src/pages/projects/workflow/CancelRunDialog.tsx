@@ -73,7 +73,7 @@ function CancelRunBody({ revision, onDone, onClose, recover }: Pick<Props, 'revi
       <AlertDialogHeader>
         <AlertDialogTitle>실행을 취소할까요?</AlertDialogTitle>
         <AlertDialogDescription>
-          이슈 상태는 그대로 두고 이 워크플로우 실행만 끝냅니다. 지금 단계 담당 AI 의 작업도 취소됩니다.
+          이슈 상태는 그대로 두고 이 워크플로우 실행만 끝냅니다. 지금 단계 담당 AI의 작업도 취소됩니다.
         </AlertDialogDescription>
       </AlertDialogHeader>
       <Textarea aria-label="취소 사유(선택)" placeholder="취소 사유(선택)" rows={3} value={comment} onChange={(e) => setComment(e.target.value)} />

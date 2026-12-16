@@ -38,7 +38,7 @@ public class PersonalReportLocation {
   static final String UNDER_TEMPLATE = "템플릿 아래에는 보고를 둘 수 없어요.";
 
   /** AI 가 쓴 보고 페이지를 고른 요청의 400 문구. */
-  static final String UNDER_AI_REPORT = "AI 가 쓴 보고 페이지 아래에는 둘 수 없어요.";
+  static final String UNDER_AI_REPORT = "AI가 쓴 보고 페이지 아래에는 둘 수 없어요.";
 
   /** 달 폴더(「2026년 11월」) 자신이나 그 아래를 고른 요청의 400 문구. */
   static final String UNDER_MONTH_FOLDER = "달 폴더 아래에는 보고를 둘 수 없어요.";

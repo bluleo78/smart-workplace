@@ -368,7 +368,7 @@ function PersonalTaskDetail({
               />
             </Field>
             {/* AI 에게 맡기기(WP-989, WP-1314) — 정한 시각마다 담당 AI 가 이 작업을 실행한다(옛 「반복」 칸). */}
-            <Field label="AI 에게 맡기기">
+            <Field label="AI에게 맡기기">
               <TaskRecurrenceField projectKey={projectKey} number={number} />
             </Field>
             <Field label="라벨">

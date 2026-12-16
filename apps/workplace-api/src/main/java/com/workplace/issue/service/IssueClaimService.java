@@ -95,7 +95,7 @@ public class IssueClaimService {
     // 「새 작업 받기」가 꺼진 AI 는 대기열에서 가져갈 수 없다(WP-1514) — 이슈 잠금 전에 거른다. 실행 설정 행이 없는 AI 는 통과.
     if (!runtimeSettingService.acceptsNewWork(callerId)) {
       throw new IssueClaimRejectedException(
-          IssueClaimRejectedException.NEW_WORK_PAUSED, "새 작업을 받지 않도록 설정된 AI 입니다");
+          IssueClaimRejectedException.NEW_WORK_PAUSED, "새 작업을 받지 않도록 설정된 AI입니다");
     }
 
     // 이슈 행 잠금 — 판정과 변경 사이에 다른 AI 가 끼어들지 못하게 트랜잭션 끝까지 유지한다.
@@ -119,7 +119,7 @@ public class IssueClaimService {
             .toList();
     if (queueLabelIds.isEmpty()) {
       throw new IssueClaimRejectedException(
-          IssueClaimRejectedException.NOT_IN_QUEUE, "대기열 라벨이 붙어 있지 않습니다 (이미 다른 AI 가 가져갔을 수 있습니다)");
+          IssueClaimRejectedException.NOT_IN_QUEUE, "대기열 라벨이 붙어 있지 않습니다 (이미 다른 AI가 가져갔을 수 있습니다)");
     }
 
     // 워크플로우가 이미 맡은 이슈는 AI 가 가져가지 못한다(WP-2386) — 활성 실행이 있으면 거절. 대기열 라벨 유무(NOT_IN_QUEUE)를
@@ -140,7 +140,7 @@ public class IssueClaimService {
     var assignees = assigneeRepository.findByIssue(issue.id());
     if (assignees.stream().anyMatch(a -> UserKind.isAgent(a.kind()))) {
       throw new IssueClaimRejectedException(
-          IssueClaimRejectedException.AI_ALREADY_ASSIGNED, "이미 다른 AI 가 가져갔습니다");
+          IssueClaimRejectedException.AI_ALREADY_ASSIGNED, "이미 다른 AI가 가져갔습니다");
     }
 
     // 기존 담당자는 두고 호출자만 더한 뒤 대기열 라벨을 뺀다 — 교체 서비스가 이력·알림·AI 작업 생성을 맡는다.

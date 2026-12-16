@@ -254,7 +254,7 @@ function AccountOption({
         </div>
         <AccountUsagePair account={a} now={now} testIdOf={(part) => `agent-account-option-${part}-${a.id}`} />
         <p className="text-xs text-muted-foreground" data-testid={`agent-account-option-others-${a.id}`}>
-          {others > 0 ? `다른 AI ${others}명이 써요` : '다른 AI 는 쓰지 않아요'}
+          {others > 0 ? `다른 AI ${others}명이 써요` : '다른 AI는 쓰지 않아요'}
         </p>
       </div>
     </label>

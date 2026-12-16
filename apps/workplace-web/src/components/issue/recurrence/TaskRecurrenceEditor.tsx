@@ -170,7 +170,7 @@ export function TaskRecurrenceEditor({
       {/* 동작·결과 위치 안내 — 설명이 지시라는 것(WP-1310 §4)과, 저장하면 담당 AI 가 담당자에 들어간다는 것.
           직접 실행(WP-2291)은 정한 시각이 없어 「「지금 실행」을 누를 때만」 돈다고 알린다. */}
       <p className="text-xs text-muted-foreground" data-testid="task-recurrence-guide">
-        설명이 AI 에게 주는 지시가 됩니다. {manual ? '「지금 실행」을 누를 때만' : '정한 시각마다'} 담당 AI가 이 작업을 하고, 결과는 이 작업의 채팅에 남습니다. 저장하면 담당 AI가 담당자에 들어가요.
+        설명이 AI에게 주는 지시가 됩니다. {manual ? '「지금 실행」을 누를 때만' : '정한 시각마다'} 담당 AI가 이 작업을 하고, 결과는 이 작업의 채팅에 남습니다. 저장하면 담당 AI가 담당자에 들어가요.
       </p>
 
       <div className="flex items-center gap-2">

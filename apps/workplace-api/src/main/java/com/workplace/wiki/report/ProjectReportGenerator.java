@@ -422,7 +422,7 @@ public class ProjectReportGenerator {
                         client.writeProjectReport(
                             request(project, period, facts, templateMarkdown, spec))));
     String markdown = result == null || result.markdown() == null ? "" : result.markdown().strip();
-    if (markdown.isEmpty()) throw new ReportFailure("AI 가 빈 리포트를 돌려줬어요.");
+    if (markdown.isEmpty()) throw new ReportFailure("AI가 빈 리포트를 돌려줬어요.");
     if (ReportPageWriter.codePoints(markdown) > OUTPUT_MAX) {
       throw new ReportFailure("AI 리포트가 " + OUTPUT_MAX + "자를 넘어요.");
     }

@@ -49,7 +49,7 @@ public class AgentScreenService {
   /** AI 하나에 동시에 열 수 있는 작업 화면 수. */
   static final int MAX_SESSIONS_PER_AGENT = 3;
 
-  private static final String NOT_RUNNING = "실행 중인 AI 만 작업 화면을 볼 수 있어요";
+  private static final String NOT_RUNNING = "실행 중인 AI만 작업 화면을 볼 수 있어요";
 
   private final AgentRuntimeSettingRepository settings;
   private final AgentLocationService locationService;
@@ -143,7 +143,7 @@ public class AgentScreenService {
         callerId,
         expiresAt,
         CapabilityTokens.sha256Hex(ticket))) {
-      throw new AgentScreenConflictException("이 AI 의 작업 화면이 이미 3개 열려 있어요");
+      throw new AgentScreenConflictException("이 AI의 작업 화면이 이미 3개 열려 있어요");
     }
     try {
       // 커밋 실패(제약 위반이 커밋 때 드러나는 경우 등)까지 이 try 가 잡도록 새 트랜잭션을 여기서 열고 닫는다.

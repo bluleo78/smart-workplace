@@ -180,7 +180,8 @@ public class AiAgentStatusService implements AgentSlotCounter {
   private static boolean isRecurrenceQueued(WorkRow r) {
     return AgentWorkState.WAITING.equals(r.state())
         && IssueRecurrenceService.TOOL.equals(r.tool())
-        && IssueRecurrenceService.NOTE_QUEUED.equals(r.note());
+        && (IssueRecurrenceService.NOTE_QUEUED.equals(r.note())
+            || IssueRecurrenceService.NOTE_QUEUED_LEGACY.equals(r.note()));
   }
 
   /** work-loop 가 선행이 풀린 뒤 자리 나기를 기다리는 행에 남기는 note 접두어(WP-1956). */

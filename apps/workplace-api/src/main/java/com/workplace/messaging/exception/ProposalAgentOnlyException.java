@@ -6,6 +6,6 @@ package com.workplace.messaging.exception;
  */
 public class ProposalAgentOnlyException extends RuntimeException {
   public ProposalAgentOnlyException() {
-    super("AI 제안은 AI 만 만들 수 있습니다");
+    super("AI 제안은 AI만 만들 수 있습니다");
   }
 }

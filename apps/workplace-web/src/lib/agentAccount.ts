@@ -84,7 +84,7 @@ export function accountChangeWhen(appliesAtIdle: boolean, stopped: boolean): Acc
  */
 export const ACCOUNT_SWITCH_NOTICE: Record<AccountChangeWhen, string> = {
   atIdle: '하던 작업이 있으면 마치고 쉴 때 새 계정으로 바뀌어요. 바로 바꾸려면 바꾼 뒤 「지금 적용」을 누르세요',
-  now: '바꾸면 이 AI 의 작업 공간이 새 계정으로 다시 시작돼요',
+  now: '바꾸면 이 AI의 작업 공간이 새 계정으로 다시 시작돼요',
   stopped: '바꾸면 다음에 시작할 때 새 계정이 적용돼요',
 };
 

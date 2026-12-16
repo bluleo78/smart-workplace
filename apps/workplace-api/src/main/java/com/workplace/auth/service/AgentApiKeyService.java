@@ -321,7 +321,7 @@ public class AgentApiKeyService {
    */
   private static void requireNotSelf(Long callerId, Long userId) {
     if (callerId != null && callerId.equals(userId)) {
-      throw new AccessDeniedException("AI 는 자기 API 키를 발급하거나 회수할 수 없습니다");
+      throw new AccessDeniedException("AI는 자기 API 키를 발급하거나 회수할 수 없습니다");
     }
   }
 }

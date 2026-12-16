@@ -176,7 +176,7 @@ public class DevLinkSyncService {
       return fail(
           projectId,
           now,
-          "이 저장소 호스트(" + target.ref().host() + ")에 쓸 수 있는 GitLab 토큰이 프로젝트 멤버 AI 에게 없습니다");
+          "이 저장소 호스트(" + target.ref().host() + ")에 쓸 수 있는 GitLab 토큰이 프로젝트 멤버 AI에게 없습니다");
     }
 
     // HTTP 조회 — 트랜잭션 밖. 원문 토큰은 이 블록 안에서만 쓴다.

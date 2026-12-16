@@ -28,7 +28,7 @@ const TRACKED_TYPES: ReadonlySet<IssueEventEnvelope['type']> = new Set([
 
 // 실행이 오류로 끝났을 때·연결 정보를 못 가져왔을 때 사람에게 보이는 사유(작업 기록 note).
 const RUN_ERROR_NOTE = 'AI 실행 중 오류가 났습니다';
-const CREDENTIAL_ERROR_NOTE = 'AI 의 연결 정보를 가져오지 못했습니다';
+const CREDENTIAL_ERROR_NOTE = 'AI의 연결 정보를 가져오지 못했습니다';
 
 type RunReport = Parameters<WorkplaceApiClient['reportAgentRun']>[2];
 

@@ -69,7 +69,7 @@ const SCREEN_READER_INSTRUCTIONS = {
 const IN_USE_CODE = 'AGENT_ACCOUNT_IN_USE';
 
 /** 쓰는 AI 가 있어 삭제가 막혔을 때 안내. */
-const IN_USE_MESSAGE = '쓰는 AI 에서 먼저 다른 계정으로 바꿔 주세요';
+const IN_USE_MESSAGE = '쓰는 AI에서 먼저 다른 계정으로 바꿔 주세요';
 
 interface Props {
   /** 머리 「+ 계정 추가」로 여는 창 — 단추는 페이지 머리(AgentManagementPage)에 있다. */

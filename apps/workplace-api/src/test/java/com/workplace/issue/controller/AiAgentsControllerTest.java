@@ -242,7 +242,7 @@ class AiAgentsControllerTest extends IntegrationTestBase {
   }
 
   /**
-   * 자리 수 — 반복 이슈 대기열의 줄 대기(대기 중, 메모 「같은 AI 의 앞 회차가 끝나기를 기다립니다」)는 서버 안 AI 가 한 번에 하나만 돌리므로 세지 않는다. 다른
+   * 자리 수 — 반복 이슈 대기열의 줄 대기(대기 중, 메모 「같은 AI의 앞 회차가 끝나기를 기다립니다」)는 서버 안 AI 가 한 번에 하나만 돌리므로 세지 않는다. 다른
    * 대기 중(PR 리뷰 대기 등)은 센다(WP-1810 리뷰 후속).
    */
   @Test
@@ -255,7 +255,7 @@ class AiAgentsControllerTest extends IntegrationTestBase {
     // IssueRecurrenceService 의 TOOL·NOTE_QUEUED 와 같은 값 — 줄 대기 행으로 만든다.
     dsl.update(AGENT_WORK)
         .set(AGENT_WORK.TOOL, "workplace")
-        .set(AGENT_WORK.NOTE, "같은 AI 의 앞 회차가 끝나기를 기다립니다")
+        .set(AGENT_WORK.NOTE, "같은 AI의 앞 회차가 끝나기를 기다립니다")
         .where(AGENT_WORK.ISSUE_ID.in(q1, q2))
         .execute();
     work(issue(projectId, "PR 리뷰 대기", me), agent, "WAITING", Instant.now());
@@ -263,13 +263,42 @@ class AiAgentsControllerTest extends IntegrationTestBase {
     long sameText = issue(projectId, "같은 문구 대기", me);
     work(sameText, agent, "WAITING", Instant.now());
     dsl.update(AGENT_WORK)
-        .set(AGENT_WORK.NOTE, "같은 AI 의 앞 회차가 끝나기를 기다립니다")
+        .set(AGENT_WORK.NOTE, "같은 AI의 앞 회차가 끝나기를 기다립니다")
         .where(AGENT_WORK.ISSUE_ID.eq(sameText))
         .execute();
 
     JsonNode a = agent(getJson("/api/v1/me/ai-agents?scope=ALL"), agent);
 
     assertThat(a.get("slotsUsed").asInt()).isEqualTo(2);
+  }
+
+  /**
+   * 자리 수 — 「AI」와 조사를 띄어 쓰던 때 저장된 옛 문구(NOTE_QUEUED_LEGACY)의 줄 대기 행도 같은 줄 대기로 보고 세지 않는다(WP-2932 — 배포
+   * 전에 저장된 행).
+   */
+  @Test
+  void list_excludesLegacyRecurrenceQueuedWaitingFromSlots() throws Exception {
+    long agent = createAgentUserWithMembership("ag-queued-legacy");
+    long legacy = issue(projectId, "옛 문구 회차", me);
+    long current = issue(projectId, "새 문구 회차", me);
+    work(legacy, agent, "WAITING", Instant.now());
+    work(current, agent, "WAITING", Instant.now());
+    // IssueRecurrenceService 의 TOOL·NOTE_QUEUED_LEGACY / NOTE_QUEUED 와 같은 값 — 줄 대기 행으로 만든다.
+    dsl.update(AGENT_WORK)
+        .set(AGENT_WORK.TOOL, "workplace")
+        .set(AGENT_WORK.NOTE, "같은 AI 의 앞 회차가 끝나기를 기다립니다")
+        .where(AGENT_WORK.ISSUE_ID.eq(legacy))
+        .execute();
+    dsl.update(AGENT_WORK)
+        .set(AGENT_WORK.TOOL, "workplace")
+        .set(AGENT_WORK.NOTE, "같은 AI의 앞 회차가 끝나기를 기다립니다")
+        .where(AGENT_WORK.ISSUE_ID.eq(current))
+        .execute();
+    work(issue(projectId, "PR 리뷰 대기", me), agent, "WAITING", Instant.now());
+
+    JsonNode a = agent(getJson("/api/v1/me/ai-agents?scope=ALL"), agent);
+
+    assertThat(a.get("slotsUsed").asInt()).isEqualTo(1);
   }
 
   /** 하위가 대기 중(WP-1810)이어도 자리를 쥔 하위이므로, 하위가 각자 세고 부모는 뺀다. */

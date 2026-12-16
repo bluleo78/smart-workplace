@@ -44,7 +44,7 @@ public class MessagingAgentRunInternalController {
   /** 본문 agentId 가 X-On-Behalf-Of 주체와 다르면 403 — 한 AI 신원이 다른 AI 의 임대를 잡거나 풀지 못하게 한다. */
   private static void requireSameAgent(Authentication auth, long agentId) {
     if (!Long.valueOf(agentId).equals(auth.getPrincipal())) {
-      throw new AccessDeniedException("본문 agentId 가 대행 AI 와 다릅니다");
+      throw new AccessDeniedException("본문 agentId 가 대행 AI와 다릅니다");
     }
   }
 }

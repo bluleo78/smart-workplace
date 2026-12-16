@@ -170,7 +170,7 @@ export function AgentAiAccountGroup({
         <AlertDialogContent data-testid="oauth-revoke-dialog" data-help="agent.run.account">
           <AlertDialogHeader>
             <AlertDialogTitle>AI 계정 연결을 끊을까요?</AlertDialogTitle>
-            <AlertDialogDescription>연결을 끊으면 이 AI 는 AI 모델을 부를 수 없어 일하지 못해요.</AlertDialogDescription>
+            <AlertDialogDescription>연결을 끊으면 이 AI는 AI 모델을 부를 수 없어 일하지 못해요.</AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
             <AlertDialogCancel data-testid="oauth-revoke-cancel">취소</AlertDialogCancel>

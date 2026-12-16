@@ -141,7 +141,7 @@ public class AgentLocationService {
     Row row = require(id);
     int used = locations.countRunning(id, row.isDefault());
     if (used > req.capacity()) {
-      throw new AgentLocationConflictException("켜져 있는 AI 수보다 적게 줄일 수 없습니다. 먼저 AI 를 끄세요");
+      throw new AgentLocationConflictException("켜져 있는 AI 수보다 적게 줄일 수 없습니다. 먼저 AI를 끄세요");
     }
     String name = req.name().trim();
     requireUniqueName(name, id);
@@ -176,7 +176,7 @@ public class AgentLocationService {
     Row row = require(id);
     if (locations.countRunning(id, true) > row.capacity()) {
       throw new AgentLocationConflictException(
-          "이 실행 위치의 자리가 모자라 기본으로 바꿀 수 없습니다. 자리 수를 늘리거나 먼저 AI 를 끄세요");
+          "이 실행 위치의 자리가 모자라 기본으로 바꿀 수 없습니다. 자리 수를 늘리거나 먼저 AI를 끄세요");
     }
     // 부분 유니크(워크스페이스당 기본 1개) 때문에 옛 기본을 먼저 내린 뒤 새 기본을 올린다.
     locations.clearDefault();
@@ -217,7 +217,7 @@ public class AgentLocationService {
     }
     // 실행 설정이 이 위치를 가리키면 FK(ON DELETE RESTRICT)가 500 을 내기 전에 409 로 안내한다(WP-1247).
     if (locations.countSettingsUsing(id) > 0) {
-      throw new AgentLocationConflictException("이 실행 위치를 쓰는 AI 가 있습니다. 먼저 AI 의 실행 위치를 바꾸세요");
+      throw new AgentLocationConflictException("이 실행 위치를 쓰는 AI가 있습니다. 먼저 AI의 실행 위치를 바꾸세요");
     }
     locations.delete(id);
     closeRunnerStreams(id);

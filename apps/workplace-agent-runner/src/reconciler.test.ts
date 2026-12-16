@@ -786,7 +786,7 @@ describe('Reconciler', () => {
       phase: 'FAILED',
       observedGeneration: agent.generation,
       failedGeneration: agent.generation, // WP-2019
-      message: '클러스터 자원 상한이 차서 AI 를 띄우지 못했습니다 — CPU 상한 6코어(사용 4.57 · 요청 2.26). 자리가 나면 저절로 뜹니다.',
+      message: '클러스터 자원 상한이 차서 AI를 띄우지 못했습니다 — CPU 상한 6코어(사용 4.57 · 요청 2.26). 자리가 나면 저절로 뜹니다.',
     });
   });
 

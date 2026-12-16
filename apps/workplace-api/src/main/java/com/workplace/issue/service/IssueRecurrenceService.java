@@ -109,15 +109,22 @@ public class IssueRecurrenceService {
   static final String NOTE_STOPPED = "3회 연속 실패로 반복을 멈췄습니다";
 
   /** 같은 AI 의 앞 실행이 끝나기를 기다리며 줄에 선 회차의 작업 메모(WP-1407) — 상태는 「대기 중」(WAITING). */
-  static final String NOTE_QUEUED = "같은 AI 의 앞 회차가 끝나기를 기다립니다";
+  static final String NOTE_QUEUED = "같은 AI의 앞 회차가 끝나기를 기다립니다";
+
+  /**
+   * 「AI」와 조사를 띄어 쓰던 때(WP-2932 이전) 저장된 줄 대기 행의 작업 메모 — DB 에 남은 옛 문구 행도 「다음 회차 대기 중」으로 알아보려고 둔다. 새로
+   * 쓰지는 않는다. 줄 대기 행은 회차를 다시 볼 때마다(1분 안팎) 새 문구로 다시 쓰이므로 옛 행은 배포 직후 잠깐만 남는다 — WP-2932 가 운영에 반영된 뒤에는 이
+   * 상수와 {@code AiAgentStatusService} 의 비교·테스트를 지워도 된다.
+   */
+  static final String NOTE_QUEUED_LEGACY = "같은 AI 의 앞 회차가 끝나기를 기다립니다";
 
   /** 이 횟수만큼 연속 실패하면 반복을 끈다. */
   static final int MAX_CONSECUTIVE_FAILURES = 3;
 
   static final String NO_ASSISTANT = "쓸 수 있는 AI 비서가 없습니다 — 개인 비서를 연결하거나 관리자에게 공통 비서 지정을 요청하세요";
-  static final String NOT_SERVER_AGENT = "서버가 실행하는 AI 만 맡길 수 있습니다";
-  static final String NO_AGENT_KEY = "AI 키가 연결되지 않은 AI 에게는 맡길 수 없습니다";
-  static final String NOT_PROJECT_MEMBER = "이 프로젝트 구성원인 AI 에게만 맡길 수 있습니다";
+  static final String NOT_SERVER_AGENT = "서버가 실행하는 AI만 맡길 수 있습니다";
+  static final String NO_AGENT_KEY = "AI 키가 연결되지 않은 AI에게는 맡길 수 없습니다";
+  static final String NOT_PROJECT_MEMBER = "이 프로젝트 구성원인 AI에게만 맡길 수 있습니다";
   static final String OTHERS_ASSISTANT = "다른 사람의 개인 비서 일정은 그 주인만 바꿀 수 있습니다";
   static final String TOMBSTONE_RUN_IN_FLIGHT = "지운 일정의 마지막 실행이 아직 끝나지 않았습니다 — 끝난 뒤 다시 저장해 주세요";
   static final String ISSUE_CLOSED = "완료·취소된 작업에는 반복을 둘 수 없습니다";
@@ -197,8 +204,8 @@ public class IssueRecurrenceService {
   /** 정기 회차가 남긴 질문이 답을 기다리는 동안 「지금 실행」을 거절하는 문구 — 테스트 질문이 그 질문을 덮지 않게(WP-1313). */
   static final String QUESTION_PENDING = "답을 기다리는 질문이 있습니다 — 그 질문에 답한 뒤 다시 실행하세요";
 
-  static final String AGENT_NOT_ASSIGNED = "담당 AI 가 이 작업의 담당자가 아니라 실행할 수 없습니다";
-  static final String OWNER_LEFT = "AI 가 대신할 사람이 이 프로젝트를 볼 수 없어 실행할 수 없습니다";
+  static final String AGENT_NOT_ASSIGNED = "담당 AI가 이 작업의 담당자가 아니라 실행할 수 없습니다";
+  static final String OWNER_LEFT = "AI가 대신할 사람이 이 프로젝트를 볼 수 없어 실행할 수 없습니다";
 
   /** 멈춘 쓰기 목록을 보관할 때의 JSON 길이 상한 — 넘으면 인자를 빼고 도구 이름만 남긴다(허락 판정은 이름으로 한다). */
   static final int PAUSED_ACTIONS_MAX_CHARS = 16_000;
@@ -782,7 +789,7 @@ public class IssueRecurrenceService {
     // 내부 토큰을 가진 호출이어도 대신하는 사용자가 AI 가 아니면 받지 않는다.
     boolean callerIsAgent =
         userRepository.findById(callerId).map(u -> UserKind.isAgent(u.kind())).orElse(false);
-    if (!callerIsAgent) throw new AccessDeniedException("AI 만 반복 회차 결과를 보고할 수 있습니다");
+    if (!callerIsAgent) throw new AccessDeniedException("AI만 반복 회차 결과를 보고할 수 있습니다");
 
     IssueRecurrenceRow row = repository.findForUpdate(issueId).orElse(null);
     // 정기 회차 id 와 이어 처리 id(WP-1312) 중 하나와 같아야 받는다 — 둘은 모양이 달라("<id>-<epoch>" / "<id>-f<글 id>") 겹치지
@@ -796,7 +803,7 @@ public class IssueRecurrenceService {
       return;
     }
     if (row.agentUserId() != callerId) {
-      throw new AccessDeniedException("이 반복을 실행하는 AI 만 결과를 보고할 수 있습니다");
+      throw new AccessDeniedException("이 반복을 실행하는 AI만 결과를 보고할 수 있습니다");
     }
     if (test) {
       String text =

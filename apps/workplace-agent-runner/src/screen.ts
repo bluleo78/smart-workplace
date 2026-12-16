@@ -129,7 +129,7 @@ export function windowIndex(v: unknown): number | null {
 /** exec 오류를 관리자에게 보일 한 줄로 — 옛 차트(pods/exec 권한 없음)는 고칠 방법까지. */
 export function execFailureReason(message: string): string {
   if (/\b403\b|forbidden/i.test(message)) return '실행 환경 runner 에 작업 화면 권한(pods/exec)이 없어요 — runner 차트를 업그레이드하세요';
-  if (/exit code 3|작업 화면이 아직 없습니다/.test(message)) return 'AI 의 작업 화면이 아직 준비되지 않았어요';
+  if (/exit code 3|작업 화면이 아직 없습니다/.test(message)) return 'AI의 작업 화면이 아직 준비되지 않았어요';
   return '작업 화면 연결이 끊겼어요';
 }
 

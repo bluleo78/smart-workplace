@@ -345,7 +345,7 @@ class AgentScreenRelayTest extends IntegrationTestBase {
     agents.add(off);
     HttpResponse<String> r = post(admin, off);
     assertThat(r.statusCode()).isEqualTo(409);
-    assertThat(r.body()).contains("실행 중인 AI 만 작업 화면을 볼 수 있어요");
+    assertThat(r.body()).contains("실행 중인 AI만 작업 화면을 볼 수 있어요");
   }
 
   /**
@@ -370,7 +370,7 @@ class AgentScreenRelayTest extends IntegrationTestBase {
 
     HttpResponse<String> r = post(admin, blocked);
     assertThat(r.statusCode()).isEqualTo(409);
-    assertThat(r.body()).contains("실행 중인 AI 만 작업 화면을 볼 수 있어요");
+    assertThat(r.body()).contains("실행 중인 AI만 작업 화면을 볼 수 있어요");
   }
 
   /** AI 하나에 열린 화면은 3개까지 — 4번째는 409. 성공 응답에는 sessionId·ticket·expiresAt 이 있고 세션 행·감사가 남는다. */
@@ -383,7 +383,7 @@ class AgentScreenRelayTest extends IntegrationTestBase {
     openSession(agent);
     HttpResponse<String> r = post(admin, agent);
     assertThat(r.statusCode()).isEqualTo(409);
-    assertThat(r.body()).contains("이 AI 의 작업 화면이 이미 3개 열려 있어요");
+    assertThat(r.body()).contains("이 AI의 작업 화면이 이미 3개 열려 있어요");
     UUID id = UUID.fromString(first.get("sessionId").asString());
     callInTenant(
         1L,
@@ -426,7 +426,7 @@ class AgentScreenRelayTest extends IntegrationTestBase {
     HttpResponse<String> r = post(admin, agent);
 
     assertThat(r.statusCode()).isEqualTo(409);
-    assertThat(r.body()).contains("이 AI 의 작업 화면이 이미 3개 열려 있어요");
+    assertThat(r.body()).contains("이 AI의 작업 화면이 이미 3개 열려 있어요");
   }
 
   // ------------------------------------------------------------------ 표

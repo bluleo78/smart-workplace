@@ -106,7 +106,7 @@ function describe(item: QuotaExceeded): string | undefined {
 export function quotaReason(items: QuotaExceeded[]): string | null {
   const parts = items.map(describe).filter((s): s is string => s !== undefined);
   if (parts.length === 0) return null;
-  return `클러스터 자원 상한이 차서 AI 를 띄우지 못했습니다 — ${parts.join(', ')}. 자리가 나면 저절로 뜹니다.`;
+  return `클러스터 자원 상한이 차서 AI를 띄우지 못했습니다 — ${parts.join(', ')}. 자리가 나면 저절로 뜹니다.`;
 }
 
 /** Pod 하나가 쿼터에서 차지하는 요청량 — CPU 는 밀리코어, 메모리는 바이트, pvcs 는 PVC 개수. */

@@ -129,7 +129,7 @@ export function useCreateAiHandoff(projectKey: string, open: boolean, initialAge
     }
     // 직접 실행(WP-2291)은 어느 단추·Enter 로 만들어도 지금 실행을 보내지 않는다.
     if (manual) {
-      toast.success('작업을 만들고 AI 에게 맡겼습니다');
+      toast.success('작업을 만들고 AI에게 맡겼습니다');
       return true;
     }
     if (mode === 'run') {

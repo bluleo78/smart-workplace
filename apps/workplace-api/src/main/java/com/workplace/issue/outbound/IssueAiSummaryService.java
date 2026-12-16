@@ -209,7 +209,7 @@ public class IssueAiSummaryService {
 
     // ── 단계 4: 빈 가드 ──────────────────────────────────────────────────────────────
     if (result == null || result.summary() == null || result.summary().isBlank()) {
-      throw new IssueAiException("AI 가 빈 요약을 반환했어요. 잠시 후 다시 시도해주세요.", null);
+      throw new IssueAiException("AI가 빈 요약을 반환했어요. 잠시 후 다시 시도해주세요.", null);
     }
 
     // ── 단계 5: 트랜잭션 안에서 upsert ──────────────────────────────────────────────

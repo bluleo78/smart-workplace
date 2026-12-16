@@ -369,7 +369,7 @@ public class WorkProfileService {
     WorkProfileAiResult result =
         limitGuard.call(prepared.spec(), () -> client.analyzeWorkProfile(prepared.request()));
     if (result == null || result.summary() == null || result.summary().isBlank()) {
-      throw new IllegalStateException("AI 가 빈 요약을 반환했어요");
+      throw new IllegalStateException("AI가 빈 요약을 반환했어요");
     }
 
     Snapshot snap = prepared.snapshot();

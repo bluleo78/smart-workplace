@@ -82,7 +82,7 @@ public class ServerAgentRunService {
   public void report(long agentId, long issueId, ServerAgentRunReport report) {
     boolean callerIsAgent =
         userRepository.findById(agentId).map(u -> UserKind.isAgent(u.kind())).orElse(false);
-    if (!callerIsAgent) throw new AccessDeniedException("AI 만 실행을 보고할 수 있습니다");
+    if (!callerIsAgent) throw new AccessDeniedException("AI만 실행을 보고할 수 있습니다");
     AgentWorkPatch patch = patchFor(report);
     UUID runId = report.runUuid();
 

@@ -66,7 +66,7 @@ describe('modeChangeSummary — from → to 조합별', () => {
   test('SERVER → EXTERNAL: 더는 바로 답하지 않음 · 키 발급 안내', () => {
     const lines = modeChangeSummary(SERVER, EXTERNAL, null)
     expect(lines).toHaveLength(2)
-    expect(lines[0]).toBe('Works 는 이 AI 의 이슈·멘션에 더는 바로 답하지 않아요.')
+    expect(lines[0]).toBe('Works 는 이 AI의 이슈·멘션에 더는 바로 답하지 않아요.')
     expect(lines[1]).toContain('키를 발급해 주세요')
   })
 
@@ -210,7 +210,7 @@ describe('startBlockReason — 위에서부터 고칠 순서', () => {
       inactive: true,
     }
     const expected = [
-      '사용 중지된 AI 는 실행할 수 없어요',
+      '사용 중지된 AI는 실행할 수 없어요',
       'Claude 구독을 먼저 연결해 주세요',
       '저장소를 먼저 연결해 주세요',
       '맡는 프로젝트를 먼저 정해 주세요',

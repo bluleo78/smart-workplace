@@ -520,7 +520,7 @@ public class RunnerDesiredStateService {
         podAccounts
             .findBoundSecret(agentUserId)
             .or(() -> credentials.findActiveSecret(agentUserId))
-            .orElseThrow(() -> new RunnerSecretNotFoundException("AI 에 등록된 모델 연결이 없습니다"));
+            .orElseThrow(() -> new RunnerSecretNotFoundException("AI에 등록된 모델 연결이 없습니다"));
     return new RunnerClaudeSecretResponse(secret.id(), secret.provider(), secret.plaintext());
   }
 
@@ -550,7 +550,7 @@ public class RunnerDesiredStateService {
                 t ->
                     podLoginSecret(agentUserId)
                         .filter(sec -> AgentAccountFit.fits(t, sec.provider())))
-            .orElseThrow(() -> new RunnerSecretNotFoundException("AI 에 연결할 로그인 정보가 없습니다"));
+            .orElseThrow(() -> new RunnerSecretNotFoundException("AI에 연결할 로그인 정보가 없습니다"));
     return new RunnerLoginSecretResponse(secret.id(), secret.provider(), secret.plaintext());
   }
 

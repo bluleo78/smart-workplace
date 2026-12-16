@@ -8,6 +8,6 @@ import org.springframework.http.HttpStatus;
  */
 public class RunnerAgentNotFoundException extends AgentRuntimeException {
   public RunnerAgentNotFoundException() {
-    super(HttpStatus.NOT_FOUND, "RUNNER_AGENT_NOT_FOUND", "이 실행 위치에서 켜져 있는 AI 가 아닙니다");
+    super(HttpStatus.NOT_FOUND, "RUNNER_AGENT_NOT_FOUND", "이 실행 위치에서 켜져 있는 AI가 아닙니다");
   }
 }

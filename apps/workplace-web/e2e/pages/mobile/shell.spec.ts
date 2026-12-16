@@ -70,7 +70,7 @@ test('AI 버튼은 다른 탭과 같은 선상 — 탭바 위로 돌출되지 �
   expect(Math.abs((await labelBottom('mobile-tab-ai')) - (await labelBottom('mobile-tab-home')))).toBeLessThanOrEqual(1)
   // AI 시트 입력창 하단이 탭바 윗변보다 위.
   await page.getByTestId('mobile-tab-ai').click()
-  const input = (await page.getByTestId('ai-sheet').getByPlaceholder(/AI 에게 요청/).boundingBox())!
+  const input = (await page.getByTestId('ai-sheet').getByPlaceholder(/AI에게 요청/).boundingBox())!
   expect(input.y + input.height).toBeLessThanOrEqual(bar.y + 0.5)
   await expectNoHorizontalOverflow(page)
 })

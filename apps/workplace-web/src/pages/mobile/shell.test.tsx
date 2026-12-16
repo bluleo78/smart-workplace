@@ -70,7 +70,7 @@ describe('탭바 순서 편집 안내(WP-880)', () => {
   test('AI 사용 가능: 「가운데 AI 와 끝의 앱은 고정」', async () => {
     renderMobile('/apps/tabs')
     expect(await screen.findByTestId('tab-edit-intro', {}, { timeout: PAGE_LOAD_TIMEOUT })).toHaveTextContent(
-      '가운데 AI 와 끝의 앱은 고정입니다. 나머지 5칸을 고르세요.',
+      '가운데 AI와 끝의 앱은 고정입니다. 나머지 5칸을 고르세요.',
     )
   })
 

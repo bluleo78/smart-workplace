@@ -398,7 +398,7 @@ export function AgentAccountDialog({ account, onClose }: Props) {
                       </span>
                     )}
                   </div>
-                  <p className="text-xs text-muted-foreground">모델은 이 계정을 쓰는 AI 마다 AI 상세에서 골라요.</p>
+                  <p className="text-xs text-muted-foreground">모델은 이 계정을 쓰는 AI마다 AI 상세에서 골라요.</p>
                 </>
               )}
               {isLoginProvider(kind) && (

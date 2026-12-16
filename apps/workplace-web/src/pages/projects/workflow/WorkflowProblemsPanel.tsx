@@ -57,7 +57,7 @@ export function WorkflowProblemsPanel({
       )}
       {problems.length > 0 && (
         <Button variant="outline" size="sm" className="mt-3" onClick={onAskFix}>
-          <AiLabel>AI 에게 고치기 부탁</AiLabel>
+          <AiLabel>AI에게 고치기 부탁</AiLabel>
         </Button>
       )}
     </section>

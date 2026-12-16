@@ -219,7 +219,7 @@ class DevLinkSyncServiceTest extends IntegrationTestBase {
     assertThat(syncService.syncProject(projectId, NOW)).isEqualTo(SyncOutcome.FAILED);
 
     assertThat(syncRow().getLastError())
-        .isEqualTo("이 저장소 호스트(127.0.0.1)에 쓸 수 있는 GitLab 토큰이 프로젝트 멤버 AI 에게 없습니다");
+        .isEqualTo("이 저장소 호스트(127.0.0.1)에 쓸 수 있는 GitLab 토큰이 프로젝트 멤버 AI에게 없습니다");
     assertThat(syncRow().getLastSyncedAt()).isNull();
     assertThat(gitlab.requests()).isEmpty();
   }
@@ -234,7 +234,7 @@ class DevLinkSyncServiceTest extends IntegrationTestBase {
 
     assertThat(syncService.syncProject(projectId, NOW)).isEqualTo(SyncOutcome.FAILED);
 
-    assertThat(syncRow().getLastError()).contains("GitLab 토큰이 프로젝트 멤버 AI 에게 없습니다");
+    assertThat(syncRow().getLastError()).contains("GitLab 토큰이 프로젝트 멤버 AI에게 없습니다");
     assertThat(gitlab.requests()).isEmpty();
   }
 

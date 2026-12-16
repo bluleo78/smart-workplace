@@ -308,7 +308,7 @@ describe('runAgent (인-프로세스 SDK)', () => {
         [
           201,
           1,
-          { phase: 'FINISHED', ok: false, note: 'AI 의 연결 정보를 가져오지 못했습니다', runId: expect.any(String) },
+          { phase: 'FINISHED', ok: false, note: 'AI의 연결 정보를 가져오지 못했습니다', runId: expect.any(String) },
         ],
       ]);
     });

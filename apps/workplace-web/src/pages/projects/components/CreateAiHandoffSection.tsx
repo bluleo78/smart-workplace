@@ -35,7 +35,7 @@ export function CreateAiHandoffSection({ ai, disabled = false }: { ai: CreateAiH
         data-testid="create-ai-handoff-toggle"
       >
         <Bot className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden />
-        <span className="shrink-0 font-medium">AI 에게 맡기기</span>
+        <span className="shrink-0 font-medium">AI에게 맡기기</span>
         <span className={cn('ml-auto min-w-0 truncate', ai.active ? 'text-foreground' : 'text-muted-foreground')} data-testid="create-ai-handoff-summary">
           {summary}
         </span>
@@ -105,7 +105,7 @@ export function CreateAiHandoffSection({ ai, disabled = false }: { ai: CreateAiH
             </p>
           )}
 
-          <p className="text-xs text-muted-foreground">설명이 AI 에게 주는 지시가 됩니다. 확인받을 일도 설명에 적어 주세요.</p>
+          <p className="text-xs text-muted-foreground">설명이 AI에게 주는 지시가 됩니다. 확인받을 일도 설명에 적어 주세요.</p>
           {/* 한 번만 + 만들고 지금 실행 = 지금 실행 한 번 + 정한 시각의 실행 한 번 — 두 번 도는 것을 미리 알린다. */}
           {ai.form.freq === 'ONCE' && (
             <p className="text-xs text-muted-foreground" data-testid="create-ai-handoff-once-hint">

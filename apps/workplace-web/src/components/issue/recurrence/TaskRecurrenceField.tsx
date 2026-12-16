@@ -53,7 +53,7 @@ export function TaskRecurrenceField({
           <Button
             variant={r ? 'ghost' : 'outline'}
             size="sm"
-            aria-label={`AI 에게 맡기기: ${text}`}
+            aria-label={`AI에게 맡기기: ${text}`}
             data-testid="task-recurrence-trigger"
             // 조회 전에는 폼 초기값을 모르니 잠근다(실패하면 다시 열어 새로 만들 수 있게 풀어 둔다).
             disabled={q.isLoading || disabled}
@@ -96,7 +96,7 @@ export function TaskRecurrenceField({
           align="start"
           className="max-h-(--radix-popover-content-available-height) w-80 overflow-y-auto"
           data-testid="task-recurrence-popover"
-          aria-label="AI 에게 맡기기 설정"
+          aria-label="AI에게 맡기기 설정"
         >
           {/* 열 때마다 지금 값으로 폼을 새로 시작한다(PopoverContent 는 닫히면 언마운트). */}
           <TaskRecurrenceEditor projectKey={projectKey} number={number} recurrence={r} onDone={() => setOpen(false)} />

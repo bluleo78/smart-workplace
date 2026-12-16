@@ -243,7 +243,7 @@ it('askFix_passesLatestYamlAndDiagnostics', async () => {
   await typeWorkflowYaml('name: 첫 입력')
   await typeWorkflowYaml(latestYaml)
   await screen.findByText('이름을 확인하세요.')
-  fireEvent.click(screen.getByRole('button', { name: 'AI 에게 고치기 부탁' }))
+  fireEvent.click(screen.getByRole('button', { name: 'AI에게 고치기 부탁' }))
   const prompt = screen.getByTestId('assistant-prompt').textContent ?? ''
   expect(prompt).toContain(latestYaml)
   expect(prompt).not.toContain('첫 입력')

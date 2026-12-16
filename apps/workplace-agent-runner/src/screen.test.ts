@@ -910,7 +910,7 @@ describe('openScreen', () => {
   it('endsWithReasonWhenExecExitsOrPodMissing', async () => {
     const { socket, exec } = await open();
     exec.attaches()[0].onExit('Failure: command terminated with non-zero exit code: exit code 3');
-    expect(socket.json()).toContainEqual({ type: 'status', state: 'ended', reason: 'AI 의 작업 화면이 아직 준비되지 않았어요' });
+    expect(socket.json()).toContainEqual({ type: 'status', state: 'ended', reason: 'AI의 작업 화면이 아직 준비되지 않았어요' });
     expect(socket.closed).not.toBeNull();
 
     const missing = await open(new FakeExec(), null);

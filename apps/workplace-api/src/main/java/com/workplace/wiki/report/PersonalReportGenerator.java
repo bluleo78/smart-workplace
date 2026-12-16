@@ -395,7 +395,7 @@ public class PersonalReportGenerator {
                                 workTableInTemplate,
                                 spec))));
     String markdown = result == null || result.markdown() == null ? "" : result.markdown().strip();
-    if (markdown.isEmpty()) throw new ReportFailure("AI 가 빈 보고를 돌려줬어요.");
+    if (markdown.isEmpty()) throw new ReportFailure("AI가 빈 보고를 돌려줬어요.");
     if (ReportPageWriter.codePoints(markdown) > OUTPUT_MAX) {
       throw new ReportFailure("AI 보고가 " + OUTPUT_MAX + "자를 넘어요.");
     }

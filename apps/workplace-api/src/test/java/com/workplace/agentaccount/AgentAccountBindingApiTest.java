@@ -136,7 +136,7 @@ class AgentAccountBindingApiTest extends IntegrationTestBase {
 
     bind(agent, acc)
         .andExpect(status().isConflict())
-        .andExpect(jsonPath("$.message").value("작업 공간 실행 방식 AI 만 계정을 고를 수 있어요"));
+        .andExpect(jsonPath("$.message").value("작업 공간 실행 방식 AI만 계정을 고를 수 있어요"));
     call(get(url(agent))).andExpect(status().isNotFound());
   }
 
@@ -148,7 +148,7 @@ class AgentAccountBindingApiTest extends IntegrationTestBase {
     bind(agent, acc)
         .andExpect(status().isBadRequest())
         .andExpect(
-            jsonPath("$.message").value("이 AI 의 실행 템플릿은 「ChatGPT 로그인」 계정을 써요 — 그 계정으로 연결해 주세요."));
+            jsonPath("$.message").value("이 AI의 실행 템플릿은 「ChatGPT 로그인」 계정을 써요 — 그 계정으로 연결해 주세요."));
   }
 
   @Test

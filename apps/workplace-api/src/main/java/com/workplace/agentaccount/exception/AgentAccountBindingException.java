@@ -37,7 +37,7 @@ public class AgentAccountBindingException extends RuntimeException implements Co
   /** 실행 설정 행이 없는(작업 공간 방식이 아닌) AI(409). */
   public static AgentAccountBindingException notPod() {
     return new AgentAccountBindingException(
-        HttpStatus.CONFLICT, "AGENT_ACCOUNT_NOT_POD", "작업 공간 실행 방식 AI 만 계정을 고를 수 있어요");
+        HttpStatus.CONFLICT, "AGENT_ACCOUNT_NOT_POD", "작업 공간 실행 방식 AI만 계정을 고를 수 있어요");
   }
 
   /** 실행 템플릿이 사라졌다(409). */
@@ -45,7 +45,7 @@ public class AgentAccountBindingException extends RuntimeException implements Co
     return new AgentAccountBindingException(
         HttpStatus.CONFLICT,
         "AGENT_ACCOUNT_TEMPLATE_MISSING",
-        "이 AI 의 실행 템플릿을 찾을 수 없어요 — 실행 설정을 먼저 고쳐 주세요");
+        "이 AI의 실행 템플릿을 찾을 수 없어요 — 실행 설정을 먼저 고쳐 주세요");
   }
 
   /** 템플릿이 요구하는 계정 종류가 아니다(400) — 문구는 AI 연결 등록 검사와 같은 것을 받는다. */
@@ -56,7 +56,7 @@ public class AgentAccountBindingException extends RuntimeException implements Co
   /** AI 가 묶인 계정이 없다(404). */
   public static AgentAccountBindingException notBound() {
     return new AgentAccountBindingException(
-        HttpStatus.NOT_FOUND, "AGENT_ACCOUNT_NOT_BOUND", "이 AI 가 쓰는 계정이 없어요");
+        HttpStatus.NOT_FOUND, "AGENT_ACCOUNT_NOT_BOUND", "이 AI가 쓰는 계정이 없어요");
   }
 
   /** 응답 상태. */

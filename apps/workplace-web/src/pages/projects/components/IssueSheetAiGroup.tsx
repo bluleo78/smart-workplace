@@ -55,7 +55,7 @@ function AiGroupCard({ workflow, recurrence, aiButton }: IssueSheetAiGroupProps)
       <div className="[&>section]:border-t [&>section]:pt-3 [&>section:first-child]:border-t-0 [&>section:first-child]:pt-0 [&>section:not(:first-child)]:mt-3">
         {workflowSection}
         <section data-testid="sheet-ai-handoff" className="space-y-2">
-          <SectionTitle>AI 에게 맡기기</SectionTitle>
+          <SectionTitle>AI에게 맡기기</SectionTitle>
           <TaskRecurrenceField projectKey={recurrence.projectKey} number={recurrence.number} disabled={recurrence.disabled} />
         </section>
         {aiButton && <section data-testid="sheet-ai-classify">{aiButton}</section>}

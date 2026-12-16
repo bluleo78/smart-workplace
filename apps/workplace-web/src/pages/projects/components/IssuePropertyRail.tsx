@@ -385,7 +385,7 @@ export function IssuePropertyRail({
           이슈를 고칠 수 없으면 잠그고, 남의 개인 비서 일정은 편집기가 읽기 전용으로 연다. */}
       {variant === 'rail' && (
         <IssuePropertyGroup
-          title="AI 에게 맡기기"
+          title="AI에게 맡기기"
           storageKey="issue-rail:ai-handoff"
           defaultOpen={true}
           testId="property-group-ai-handoff"
