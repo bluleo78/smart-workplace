@@ -9,6 +9,7 @@ import com.workplace.user.dto.AvatarCrop;
 import com.workplace.user.dto.AvatarResponse;
 import com.workplace.user.dto.CreateAgentRequest;
 import com.workplace.user.dto.RenameAgentRequest;
+import com.workplace.user.dto.ReorderAgentsRequest;
 import com.workplace.user.dto.SetAgentRuntimeRequest;
 import com.workplace.user.dto.UserResponse;
 import com.workplace.user.service.AvatarService;
@@ -50,6 +51,19 @@ public class AdminAgentController {
   public ResponseEntity<List<AgentResponse>> list(
       @RequestParam(name = "includePersonal", defaultValue = "false") boolean includePersonal) {
     return ResponseEntity.ok(userService.listAgents(includePersonal));
+  }
+
+  /**
+   * 에이전트 목록 순서 저장(WP-2915) — 개인 비서를 뺀 모든 에이전트 id 를 보여 줄 순서대로 받아 워크스페이스 공통 순서로 저장하고 정렬된 목록을 돌려준다.
+   * 목록과 맞지 않으면 409 AGENT_ORDER_MISMATCH. 경로가 {@code /{userId}} 보다 구체적이라 PUT 충돌이 없다.
+   */
+  @PutMapping("/order")
+  @RequirePermission("user:write")
+  @RequireWebSession
+  public ResponseEntity<List<AgentResponse>> reorder(
+      Authentication auth, @Valid @RequestBody ReorderAgentsRequest req) {
+    Long callerId = (Long) auth.getPrincipal();
+    return ResponseEntity.ok(userService.reorderAgents(callerId, req.agentIds()));
   }
 
   /** AGENT 한 명(WP-1281) — 에이전트 상세 페이지용. 이 워크스페이스의 AI 가 아니면 404. */

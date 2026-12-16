@@ -269,6 +269,8 @@ public final class TenantPurgePlan {
           // 칸별 상태 보고(WP-1409) — 실행 설정을 CASCADE 로 참조하지만 RLS 아래 명시 삭제로 실행 설정보다 먼저 비운다.
           AGENT_RUNTIME_SLOT_STATE,
           AGENT_RUNTIME_SETTING,
+          // 에이전트 목록 순서(WP-2915) — user 를 CASCADE 로 참조하지만 RLS 아래 명시 삭제로 비운다.
+          AGENT_LIST_POSITION,
           // AI 작업 화면 기록(WP-1277) — 입력 기록이 세션을 참조하므로 먼저. 세션은 위치·user 를 SET NULL·CASCADE 로 참조하지만 RLS
           // 아래
           // 명시 삭제로 비운다.

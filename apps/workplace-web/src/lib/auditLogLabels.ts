@@ -113,6 +113,7 @@ export const AUDIT_ACTION_TYPES = [
   { value: 'AGENT_ACCOUNT_BOUND', label: 'AGENT 계정 연결' },
   { value: 'AGENT_ACCOUNT_UNBOUND', label: 'AGENT 계정 연결 해제' },
   { value: 'AGENT_ACCOUNT_REORDERED', label: 'AGENT 계정 순서 변경' },
+  { value: 'AGENT_REORDERED', label: 'AGENT 목록 순서 변경' },
 ];
 
 /**

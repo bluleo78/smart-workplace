@@ -1,6 +1,6 @@
 // AGENT 유저 목록 + 생성/삭제 mutation. queryKey 는 ['agents'] 단일.
 
-import { hashKey, keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { hashKey, keepPreviousData, type QueryClient, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 
 import {
@@ -9,10 +9,11 @@ import {
   getAgent,
   listAgents,
   renameAgent,
+  reorderAgents,
   setAgentRuntime,
 } from "../../api/agents";
-import { handleApiError } from "../../lib/api-error";
-import type { AgentRuntime } from "../../types/agent";
+import { extractApiErrorCode, handleApiError, isConflictError } from "../../lib/api-error";
+import type { AgentResponse, AgentRuntime } from "../../types/agent";
 
 export const agentKeys = {
   all: ["agents"] as const,
@@ -114,4 +115,65 @@ export function useSetAgentRuntime() {
     },
     onError: (e) => handleApiError(e, "실행 방식 변경에 실패했습니다"),
   });
+}
+
+/** 순서 저장 409(목록이 그 사이 바뀜) 서버 코드 — 서버 AgentOrderMismatchException.CODE. */
+const ORDER_MISMATCH_CODE = "AGENT_ORDER_MISMATCH";
+const ORDER_MISMATCH_MESSAGE = "에이전트 목록이 바뀌어 다시 불러왔어요 — 다시 순서를 정해 주세요";
+const REORDER_MUTATION_KEY = [...agentKeys.all, "reorder"] as const;
+
+/**
+ * 에이전트 순서 바꾸기(WP-2915) — 낙관적 갱신. 보낸 id(개인 비서 제외)가 캐시의 비개인 줄과 정확히 같을 때만
+ * 개인 비서 표시 여부(includePersonal false/true) 두 캐시 모두를 새 순서로 바꾸고, 개인 비서 줄은 뒤에 그대로 둔다.
+ * id 가 어긋나면(그 사이 목록이 바뀜) 건드리지 않아 서버 409 와 다시 받기에 맡긴다. 실패하면 이전 값으로 되돌리고 토스트,
+ * 끝나면 서버 목록으로 맞춘다.
+ * 연달아 옮길 때: scope 는 저장 요청(mutationFn)만 차례로 보내고 onMutate 는 곧바로 돈다. 그래서 앞 저장의 롤백·다시 받기가
+ * 뒤 이동의 낙관적 순서를 덮을 수 있으므로, 대기 중인 순서 저장이 이 한 건뿐일 때(마지막 저장)만 롤백·다시 받기를 한다.
+ * 뒤에 저장이 남았으면 건너뛰고 마지막 저장이 끝날 때 서버 목록으로 맞춘다.
+ */
+export function useReorderAgents() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationKey: REORDER_MUTATION_KEY,
+    scope: { id: "agent-order" },
+    mutationFn: (agentIds: number[]) => reorderAgents(agentIds),
+    onMutate: async (agentIds) => {
+      // 진행 중인 조회(30초 다시 받기 등)가 낙관적 값을 덮어쓰지 않게 먼저 멈춘다.
+      await Promise.all([
+        qc.cancelQueries({ queryKey: agentKeys.list(false) }),
+        qc.cancelQueries({ queryKey: agentKeys.list(true) }),
+      ]);
+      const previous: [readonly unknown[], AgentResponse[]][] = [];
+      for (const include of [false, true]) {
+        const key = agentKeys.list(include);
+        const prev = qc.getQueryData<AgentResponse[]>(key);
+        if (!prev) continue;
+        previous.push([key, prev]);
+        const regular = prev.filter((a) => a.type !== "PERSONAL");
+        const byId = new Map(regular.map((a) => [a.id, a]));
+        const ordered = agentIds.map((id) => byId.get(id)).filter((a): a is AgentResponse => !!a);
+        // 중복 id 가 있으면 길이만 맞아도 한 에이전트가 두 번 나오고, 모르는 id 는 ordered 에서 빠져 길이가 어긋난다 — 둘 다 낙관적으로 쓰지 않는다.
+        if (ordered.length !== regular.length || new Set(agentIds).size !== regular.length) continue;
+        qc.setQueryData<AgentResponse[]>(key, [...ordered, ...prev.filter((a) => a.type === "PERSONAL")]);
+      }
+      return { previous };
+    },
+    onError: (e, _ids, ctx) => {
+      // 뒤에 대기 중인 저장이 있으면 되돌리지 않는다 — 뒤 이동의 낙관적 순서를 덮고, 마지막 저장의 다시 받기가 맞춘다.
+      if (isLastReorder(qc)) ctx?.previous.forEach(([key, data]) => qc.setQueryData(key, data));
+      toast.error(
+        isConflictError(e) && extractApiErrorCode(e) === ORDER_MISMATCH_CODE
+          ? ORDER_MISMATCH_MESSAGE
+          : "순서를 저장하지 못했습니다",
+      );
+    },
+    onSettled: () => {
+      if (isLastReorder(qc)) return qc.invalidateQueries({ queryKey: agentKeys.all });
+    },
+  });
+}
+
+/** 지금 끝나는 순서 저장이 대기 중인 마지막 건인가 — 끝나는 중인 자신도 아직 pending 으로 세어진다. */
+function isLastReorder(qc: QueryClient) {
+  return qc.isMutating({ mutationKey: REORDER_MUTATION_KEY }) === 1;
 }

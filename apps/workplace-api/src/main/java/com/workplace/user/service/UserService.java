@@ -36,6 +36,7 @@ import com.workplace.user.dto.UserDetailResponse;
 import com.workplace.user.dto.UserKind;
 import com.workplace.user.dto.UserListItemResponse;
 import com.workplace.user.dto.UserResponse;
+import com.workplace.user.exception.AgentOrderMismatchException;
 import com.workplace.user.exception.CurrentPasswordMismatchException;
 import com.workplace.user.exception.MemberConflictException;
 import com.workplace.user.exception.PersonalAssistantDeleteForbiddenException;
@@ -236,6 +237,36 @@ public class UserService {
     return withDifficulties(
         userRepository.findAgents(
             requireTenant(), includePersonal, agentRuntimeProperties.pluginVersion()));
+  }
+
+  /**
+   * 에이전트 목록 순서를 저장한다(WP-2915). 요청은 개인 비서를 뺀 이 워크스페이스의 모든 에이전트(사용 중지 포함)를 중복 없이 한 번씩 담아야 하고, 아니면 순서를
+   * 그대로 둔 채 {@link AgentOrderMismatchException}(409) — 일부만 저장하면 순서가 어긋나서다. "user" 행(KEY SHARE)에 이어
+   * 멤버십 행을 잠근 채(삭제와 같은 잠금 순서) 검사·저장해 기존 에이전트의 제거·변경은 직렬화된다(그 사이 새로 추가된 에이전트는 이번 저장에 들지 않고 맨 끝에 놓이며,
+   * 다음 저장은 409). 저장 뒤 정렬된 목록을 돌려준다.
+   */
+  @Transactional
+  public List<com.workplace.user.dto.AgentResponse> reorderAgents(
+      Long callerId, List<Long> agentIds) {
+    Long tenantId = requireTenant();
+    List<Long> current = userRepository.lockOrderableAgentIds(tenantId);
+    // 개수가 같고 집합도 같아야 「전부를 한 번씩」이다(집합은 중복을 합치므로 개수 비교가 중복 거절을 맡는다)
+    if (agentIds.size() != current.size() || !Set.copyOf(agentIds).equals(Set.copyOf(current))) {
+      throw new AgentOrderMismatchException();
+    }
+    userRepository.replaceAgentOrder(tenantId, agentIds);
+    // 에이전트가 하나도 없으면 바꿀 순서도 남길 기록도 없다
+    if (!agentIds.isEmpty()) {
+      // 대상이 한 명이 아니라 목록 전체라 첫 에이전트를 대표 id 로, 전체 순서는 메타로 싣는다
+      auditUserAction(
+          callerId,
+          userRepository.findById(callerId).map(UserResponse::username).orElse(null),
+          "AGENT_REORDERED",
+          agentIds.getFirst(),
+          "에이전트 목록 순서 변경",
+          Map.of("agent_ids", agentIds.toString()));
+    }
+    return listAgents(false);
   }
 
   /** AGENT 한 명 — 관리 상세 화면용(WP-1281). 개인 비서·사용 중지 AI 도 열린다. 이 워크스페이스의 AI 가 아니면 404. */

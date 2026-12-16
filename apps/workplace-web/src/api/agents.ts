@@ -22,6 +22,13 @@ export async function listAgents(includePersonal = false): Promise<AgentResponse
   return data;
 }
 
+// 에이전트 순서 저장(WP-2915) — 개인 비서를 뺀 에이전트 id 전부를 새 순서로 보낸다. 응답은 새 순서의 비개인 목록,
+// 목록이 달라졌으면 409(AGENT_ORDER_MISMATCH).
+export async function reorderAgents(agentIds: number[]): Promise<AgentResponse[]> {
+  const { data } = await client.put<AgentResponse[]>('/admin/agents/order', { agentIds });
+  return data;
+}
+
 // AGENT 한 명 조회 — 에이전트 상세 페이지(/settings/agents/:id)가 쓴다. 목록에서 찾지 않아 개인 비서 숨김 필터와 관계없이 열린다.
 export async function getAgent(userId: number): Promise<AgentResponse> {
   const { data } = await client.get<AgentResponse>(`/admin/agents/${userId}`);
