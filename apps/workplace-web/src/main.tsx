@@ -11,6 +11,7 @@ import { ThemeProvider } from 'next-themes'
 import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
 import { BrowserRouter } from 'react-router-dom'
+import { toast } from 'sonner'
 
 import App from './App.tsx'
 import { AppToaster } from './components/AppToaster.tsx'
@@ -102,6 +103,10 @@ if (e2eWindow.__E2E_REUSE_APP__) {
         import('./components/viewer/downloadViewerItem'),
         import('./lib/monthRowHeight'),
       ])
+    // 열려 있던 토스트를 모두 닫는다(WP-2895) — sonner 2.0.8 은 닫히지 않은 토스트를 새로 구독하는 Toaster 에 다시 보내 주는데,
+    // 토스트 목록은 모듈 수준이라 트리를 내려도 남는다. 비우지 않으면 앞 테스트의 토스트가 같은 워커의 다음 테스트 화면에 되살아난다.
+    // 새 Toaster 를 띄우기 직전인 여기서 비워, 내린 뒤 늦게 끝난 요청이 띄운 토스트까지 함께 지운다.
+    toast.dismiss()
     setAccessToken(null)
     resetCollabSessionsForTest()
     clearStarterStorage()

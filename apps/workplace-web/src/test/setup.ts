@@ -5,6 +5,7 @@ import '@testing-library/jest-dom/vitest'
 
 import { cleanup, configure, getConfig } from '@testing-library/react'
 import * as React from 'react'
+import { toast } from 'sonner'
 import { afterAll, afterEach, beforeEach } from 'vitest'
 
 import { runTestResets } from '@/lib/testResets'
@@ -131,6 +132,9 @@ afterEach(async () => {
   // 조회(SSE·대화·공간 목록)와 내려가며 보내는 요청(임시저장·취소)이 이미 비운 핸들러에 걸려, 부하가 큰 전체 실행에서
   // 다음 테스트를 「핸들러 없는 요청」으로 실패시켰다(WP-1002). 내린 뒤 한 틱 기다려 그 요청이 이 테스트의 핸들러로 처리되게 한다.
   cleanup()
+  // 앞 테스트가 남긴 알림을 닫힘으로 표시한다(WP-2895) — sonner 2.0.8 은 새 Toaster 가 구독할 때 아직 닫히지 않은 알림을 다시 보내줘서,
+  // 안 닫으면 앞 테스트의 알림이 다음 테스트 화면에 나타나 「알림이 없다」 단언과 같은 문구 단언을 깼다. 화면은 이미 내렸으니 흔들 것이 없다.
+  toast.dismiss()
   // 화면이 내려가며 놓은 동기화 세션을 유예(5초) 없이 바로 정리한다 — 남은 타이머가 DOM 환경을 내린 뒤 돌아 게이트를 깼다(WP-1206).
   runTestResets()
   await new Promise((resolve) => realSetTimeout(resolve, 0))
