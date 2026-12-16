@@ -156,7 +156,7 @@ export function StartTriggersSection({ yaml, graph, projectKey, readOnly, onChan
   // 구역 머리를 optgroup 으로 보인다(WP-2918) — 그래서 이름에 「(AI)」를 붙이지 않는다(머리가 AI 임을 알려 준다).
   const members = useMemo<NameOption[]>(
     () => splitAssigneeSections(memberList ?? []).flatMap((section) =>
-      section.members.map((m) => ({ value: m.username, label: m.name, group: section.heading })),
+      section.members.map((m) => ({ value: m.username, label: m.name, group: section.heading, groupKey: section.key })),
     ),
     [memberList],
   )

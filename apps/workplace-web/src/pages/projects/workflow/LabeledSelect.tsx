@@ -19,9 +19,10 @@ export function LabeledSelect({ id, label, value, options, fallbackLabel, fallba
   value: string | undefined
   /**
    * disabled 항목은 고를 수 없게 보인다(값이 없어 고르면 아무 일도 없는 항목 등).
-   * group 이 있으면 같은 group 이 이어진 항목을 `<optgroup label>` 으로 묶는다(WP-2918, 담당자 구역 머리 — 네이티브 select 라 SelectGroup 대신 optgroup).
+   * group 이 있으면 같은 묶음이 이어진 항목을 `<optgroup label>` 으로 묶는다(WP-2918, 담당자 구역 머리 — 네이티브 select 라 SelectGroup 대신 optgroup).
+   * 묶음은 groupKey 로 가르고(없으면 group 글자) group 은 머리 글자로만 쓴다 — 머리 글자가 같은 두 구역(「그룹 없음」이라는 이름의 그룹과 그룹 없는 AI)이 한 묶음으로 합쳐지지 않게.
    */
-  options: { value: string; label: string; disabled?: boolean; group?: string }[]
+  options: { value: string; label: string; disabled?: boolean; group?: string; groupKey?: string }[]
   /** 지금 값이 목록에 없을 때 그 값 항목의 글자 */
   fallbackLabel: string | undefined
   fallbackLast?: boolean
@@ -30,10 +31,11 @@ export function LabeledSelect({ id, label, value, options, fallbackLabel, fallba
 }) {
   const fallback = !options.some((o) => o.value === value) && <option value={value}>{fallbackLabel}</option>
   // 이어진 같은 group 항목을 한 optgroup 으로 묶는다 — group 없는 항목은 그대로 둔다(기존 사용처 불변).
-  // group 없는 항목은 NO_GROUP 이름으로 묶어 optgroup 없이 그대로 그린다.
-  const rendered: ReactNode[] = groupConsecutive(options, (o) => o.group ?? NO_GROUP).map((run, i) => {
+  // group 없는 항목은 NO_GROUP 이름으로 묶어 optgroup 없이 그대로 그린다. 묶음 키는 groupKey(없으면 group 글자), 머리 글자는 묶음 첫 항목의 group.
+  const rendered: ReactNode[] = groupConsecutive(options, (o) => (o.group == null ? NO_GROUP : (o.groupKey ?? o.group))).map((run, i) => {
     const opts = run.entries.map((o) => <option key={o.value} value={o.value} disabled={o.disabled}>{o.label}</option>)
-    return run.label === NO_GROUP ? opts : <optgroup key={`group-${i}`} label={run.label}>{opts}</optgroup>
+    const heading = run.entries[0].group
+    return heading == null ? opts : <optgroup key={`group-${i}`} label={heading}>{opts}</optgroup>
   })
   return (
     <div className="min-w-0 space-y-1">
