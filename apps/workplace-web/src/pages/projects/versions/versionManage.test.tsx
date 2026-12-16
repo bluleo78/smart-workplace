@@ -160,8 +160,8 @@ describe('버전 상세 — 이슈가 없을 때', () => {
       handlers: [http.get(`${BASE}/issues`, () => HttpResponse.json(createIssueSearchResponse([], null))), ...api.handlers, ...shellHandlers],
     })
     const tab = await screen.findByTestId('version-issues-fixVersion')
-    expect(await within(tab).findByText('이 버전에 나가는 이슈가 아직 없어요.')).toBeInTheDocument()
-    expect(screen.getAllByText('이 버전에 나가는 이슈가 아직 없어요.')).toHaveLength(1)
+    expect(await within(tab).findByText('이 버전에 나가는 이슈가 아직 없습니다.')).toBeInTheDocument()
+    expect(screen.getAllByText('이 버전에 나가는 이슈가 아직 없습니다.')).toHaveLength(1)
     expect(screen.queryByTestId('version-progress')).not.toBeInTheDocument()
   })
 

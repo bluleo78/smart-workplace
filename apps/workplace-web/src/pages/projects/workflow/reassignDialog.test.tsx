@@ -118,7 +118,7 @@ describe('담당 바꾸기 창', () => {
 
   test('onlyCurrentCandidate_showsGuideAndLink', async () => {
     setup({ roleUsernames: ['김'] })
-    expect(await screen.findByText('바꿀 수 있는 다른 구성원이 없어요. 워크플로우 담당 지정에서 역할에 사람을 더해 주세요.')).toBeInTheDocument()
+    expect(await screen.findByText('바꿀 수 있는 다른 구성원이 없습니다. 워크플로우 담당 지정에서 역할에 사람을 더해 주세요.')).toBeInTheDocument()
     expect(screen.getByRole('link', { name: '워크플로우 열기' })).toHaveAttribute('href', '/projects/WP/workflow')
     expect(screen.getByRole('button', { name: '바꾸기' })).toBeDisabled()
   })
@@ -150,13 +150,13 @@ describe('담당 바꾸기 창', () => {
   test('directNodeOnlyCurrent_guideSaysDirectAssignment_WP2697', async () => {
     // 직접 지정 노드에 지금 담당뿐이면 역할이 아니라 「이 노드의 직접 지정」에 더하라고 안내한다.
     setup({ roleKey: null, reassignCandidates: cur })
-    expect(await screen.findByText('바꿀 수 있는 다른 구성원이 없어요. 워크플로우 담당 지정에서 이 노드의 직접 지정에 사람을 더해 주세요.')).toBeInTheDocument()
-    expect(screen.queryByText('바꿀 수 있는 다른 구성원이 없어요. 워크플로우 담당 지정에서 역할에 사람을 더해 주세요.')).not.toBeInTheDocument()
+    expect(await screen.findByText('바꿀 수 있는 다른 구성원이 없습니다. 워크플로우 담당 지정에서 이 노드의 직접 지정에 사람을 더해 주세요.')).toBeInTheDocument()
+    expect(screen.queryByText('바꿀 수 있는 다른 구성원이 없습니다. 워크플로우 담당 지정에서 역할에 사람을 더해 주세요.')).not.toBeInTheDocument()
   })
 
   test('liveCandidatesOnlyCurrent_showsGuide', async () => {
     setup({ reassignCandidates: cur })
-    expect(await screen.findByText('바꿀 수 있는 다른 구성원이 없어요. 워크플로우 담당 지정에서 역할에 사람을 더해 주세요.')).toBeInTheDocument()
+    expect(await screen.findByText('바꿀 수 있는 다른 구성원이 없습니다. 워크플로우 담당 지정에서 역할에 사람을 더해 주세요.')).toBeInTheDocument()
     expect(screen.queryByRole('checkbox', { name: '박' })).not.toBeInTheDocument()
   })
 
@@ -218,13 +218,13 @@ describe('담당 바꾸기 창', () => {
     const { assignmentCalls } = setup({ roleKey: null, viewStatus: 500, workflowId: 3, assignments: 'pending' })
     await waitFor(() => expect(assignmentCalls.count).toBe(1))
     await new Promise((resolve) => setTimeout(resolve, 100)) // 구성원 응답까지 도착할 시간 — 부재 확인이라 불가피한 고정 대기
-    expect(screen.queryByText(/바꿀 수 있는 다른 구성원이 없어요/)).not.toBeInTheDocument()
+    expect(screen.queryByText(/바꿀 수 있는 다른 구성원이 없습니다/)).not.toBeInTheDocument()
   })
 
   test('directFallback_assignmentsFails_showsLoadErrorAndRetry_notEmptyGuide', async () => {
     // 지정표 조회가 실패하면 후보를 모르는 것 — 「사람을 더해 주세요」 빈 안내로 설정을 고치러 보내지 않고 실패와 다시 시도를 보인다(WP-2718 후속).
     const { user, assignmentCalls } = setup({ roleKey: null, viewStatus: 500, workflowId: 3, assignments: { status: 500 } })
-    expect(await screen.findByRole('alert')).toHaveTextContent('후보를 불러오지 못했어요.')
+    expect(await screen.findByRole('alert')).toHaveTextContent('후보를 불러오지 못했습니다.')
     expect(screen.queryByText(/직접 지정에 사람을 더해 주세요\./)).not.toBeInTheDocument()
     expect(screen.queryByRole('link', { name: '워크플로우 열기' })).not.toBeInTheDocument()
     const before = assignmentCalls.count
@@ -236,7 +236,7 @@ describe('담당 바꾸기 창', () => {
     // 폴백(ROLE)에서 프로젝트 구성원 조회가 실패하면 후보를 모르는 것 — 빈 목록 대신 실패와 다시 시도를 보인다.
     // 다시 시도 중(응답 전)에도 안내·초점이 남고 빈 목록이 비치지 않으며, 응답이 오면 후보가 나온다(WP-2724).
     const { user, ctl, membersCalls } = setup({ viewStatus: 500, membersFail: true })
-    expect(await screen.findByRole('alert')).toHaveTextContent('후보를 불러오지 못했어요.')
+    expect(await screen.findByRole('alert')).toHaveTextContent('후보를 불러오지 못했습니다.')
     expect(screen.queryByRole('list')).not.toBeInTheDocument()
     expect(screen.queryByRole('link')).not.toBeInTheDocument()
     expect(screen.getByRole('button', { name: '바꾸기' })).toBeDisabled()
@@ -248,14 +248,14 @@ describe('담당 바꾸기 창', () => {
     expect(screen.getByRole('button', { name: '바꾸기' })).toBeDisabled()
     g.release()
     expect(await screen.findByRole('checkbox', { name: '박' })).toBeInTheDocument()
-    expect(screen.queryByText('후보를 불러오지 못했어요.')).not.toBeInTheDocument()
+    expect(screen.queryByText('후보를 불러오지 못했습니다.')).not.toBeInTheDocument()
   })
 
   test('directFallback_onlyMembersFail_retryRereadsMembersOnly', async () => {
     // 지정표는 읽었고 구성원만 실패 — 다시 시도는 실패한 구성원 조회만 다시 읽는다(WP-2724).
     const users = [{ id: 1, username: '김', name: '김', active: true }, { id: 2, username: '박', name: '박', active: true }]
     const { user, assignmentCalls, ctl } = setup({ roleKey: null, viewStatus: 500, workflowId: 3, assignments: { users }, membersFail: true })
-    expect(await screen.findByRole('alert')).toHaveTextContent('후보를 불러오지 못했어요.')
+    expect(await screen.findByRole('alert')).toHaveTextContent('후보를 불러오지 못했습니다.')
     await waitFor(() => expect(assignmentCalls.count).toBe(1))
     ctl.failMembers = false
     await user.click(screen.getByRole('button', { name: '다시 시도' }))
@@ -266,7 +266,7 @@ describe('담당 바꾸기 창', () => {
   test('directFallback_bothFail_retryRereadsBoth', async () => {
     // 지정표·구성원이 둘 다 실패하면 다시 시도가 둘 다 다시 읽는다(WP-2724).
     const { user, membersCalls, assignmentCalls } = setup({ roleKey: null, viewStatus: 500, workflowId: 3, assignments: { status: 500 }, membersFail: true })
-    expect(await screen.findByRole('alert')).toHaveTextContent('후보를 불러오지 못했어요.')
+    expect(await screen.findByRole('alert')).toHaveTextContent('후보를 불러오지 못했습니다.')
     await waitFor(() => expect(assignmentCalls.count).toBe(1))
     await waitFor(() => expect(membersCalls.count).toBe(1))
     await user.click(screen.getByRole('button', { name: '다시 시도' }))
@@ -275,11 +275,11 @@ describe('담당 바꾸기 창', () => {
   })
 
   test('fallbackAny_membersFails_showsLoadErrorAndRetry', async () => {
-    // ANY 도 같다 — 구성원 조회 실패를 「다른 구성원이 없어요」로 읽히지 않게 한다(WP-2724).
+    // ANY 도 같다 — 구성원 조회 실패를 「다른 구성원이 없습니다」로 읽히지 않게 한다(WP-2724).
     setup({ scope: 'ANY', membersFail: true })
-    expect(await screen.findByRole('alert')).toHaveTextContent('후보를 불러오지 못했어요.')
+    expect(await screen.findByRole('alert')).toHaveTextContent('후보를 불러오지 못했습니다.')
     expect(screen.getByRole('button', { name: '다시 시도' })).toBeInTheDocument()
-    expect(screen.queryByText(/바꿀 수 있는 다른 구성원이 없어요/)).not.toBeInTheDocument()
+    expect(screen.queryByText(/바꿀 수 있는 다른 구성원이 없습니다/)).not.toBeInTheDocument()
   })
 
   test('fallback_membersCachedThenRefetchFails_stillListsCandidates', async () => {
@@ -290,7 +290,7 @@ describe('담당 바꾸기 창', () => {
     const before = membersCalls.count
     await queryClient.refetchQueries({ queryKey: memberKeys.all('WP') })
     await waitFor(() => expect(membersCalls.count).toBeGreaterThan(before))
-    expect(screen.queryByText('후보를 불러오지 못했어요.')).not.toBeInTheDocument()
+    expect(screen.queryByText('후보를 불러오지 못했습니다.')).not.toBeInTheDocument()
     expect(screen.getByRole('checkbox', { name: '박' })).toBeInTheDocument()
   })
 
@@ -303,21 +303,21 @@ describe('담당 바꾸기 창', () => {
     const before = assignmentCalls.count
     await queryClient.refetchQueries({ queryKey: ['workflows'] })
     await waitFor(() => expect(assignmentCalls.count).toBeGreaterThan(before))
-    expect(screen.queryByText('후보를 불러오지 못했어요.')).not.toBeInTheDocument()
+    expect(screen.queryByText('후보를 불러오지 못했습니다.')).not.toBeInTheDocument()
     expect(screen.getByRole('checkbox', { name: '박' })).toBeInTheDocument()
   })
 
   test('directFallback_nodeMissingOrUnusedInLiveAssignments_showsStaleNodeGuide', async () => {
     // 실행이 고정한 버전의 노드 키가 지금 지정표에 없으면(키가 바뀜) 사람을 더하라는 안내가 맞지 않다 — 맞는 문구를 보인다(WP-2718 후속).
     setup({ roleKey: null, viewStatus: 500, workflowId: 3, assignments: { users: [], nodeKey: 'renamed' } })
-    expect(await screen.findByText(/직접 지정 노드가 아니라 후보를 찾을 수 없어요/)).toBeInTheDocument()
+    expect(await screen.findByText(/직접 지정 노드가 아니라 후보를 찾을 수 없습니다/)).toBeInTheDocument()
     expect(screen.queryByText(/직접 지정에 사람을 더해 주세요\./)).not.toBeInTheDocument()
   })
 
   test('directFallback_nodeUnused_showsStaleNodeGuide_evenWithOldUsers', async () => {
     const users = [{ id: 2, username: '박', name: '박', active: true }]
     setup({ roleKey: null, viewStatus: 500, workflowId: 3, assignments: { users, unused: true } })
-    expect(await screen.findByText(/직접 지정 노드가 아니라 후보를 찾을 수 없어요/)).toBeInTheDocument()
+    expect(await screen.findByText(/직접 지정 노드가 아니라 후보를 찾을 수 없습니다/)).toBeInTheDocument()
     expect(screen.queryByRole('checkbox', { name: '박' })).not.toBeInTheDocument()
   })
 
@@ -336,8 +336,8 @@ describe('담당 바꾸기 창', () => {
   test('loading_noGuideYet', async () => {
     setup({ roleUsernames: ['김'] })
     // 첫 그림(view 로딩 중)에는 안내 문구가 없다.
-    expect(screen.queryByText(/바꿀 수 있는 다른 구성원이 없어요/)).not.toBeInTheDocument()
-    expect(await screen.findByText(/바꿀 수 있는 다른 구성원이 없어요/)).toBeInTheDocument()
+    expect(screen.queryByText(/바꿀 수 있는 다른 구성원이 없습니다/)).not.toBeInTheDocument()
+    expect(await screen.findByText(/바꿀 수 있는 다른 구성원이 없습니다/)).toBeInTheDocument()
   })
 
   test('anyScope_listsActiveProjectMembers_ignoresEmptyLive_WP2698', async () => {
@@ -384,7 +384,7 @@ describe('담당 바꾸기 창', () => {
 
   test('anyScope_onlyCurrentMember_showsGuideAndSettingsLink_WP2698', async () => {
     setup({ scope: 'ANY', roleKey: null, reassignCandidates: [], memberList: [member(1, '김')] })
-    expect(await screen.findByText('바꿀 수 있는 다른 구성원이 없어요. 프로젝트에 구성원을 더해 주세요.')).toBeInTheDocument()
+    expect(await screen.findByText('바꿀 수 있는 다른 구성원이 없습니다. 프로젝트에 구성원을 더해 주세요.')).toBeInTheDocument()
     expect(screen.getByRole('link', { name: '프로젝트 설정' })).toHaveAttribute('href', '/projects/WP/settings')
     expect(screen.getByRole('button', { name: '바꾸기' })).toBeDisabled()
   })

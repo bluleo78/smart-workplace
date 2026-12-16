@@ -120,7 +120,7 @@ function hintText(s: { typed: boolean; searching: boolean; failed: boolean; foun
   if (!s.typed) return '에픽 키나 제목을 입력하세요';
   if (s.shownAny) return null;
   if (s.searching) return '에픽을 찾는 중…';
-  if (s.failed) return '에픽을 찾지 못했어요 — 잠시 뒤 다시 입력해 보세요';
-  if (s.foundAny) return '찾은 에픽이 모두 이미 담겨 있어요 — 키나 제목을 더 자세히 입력하세요';
-  return '담을 수 있는 에픽이 없어요';
+  if (s.failed) return '에픽을 찾지 못했습니다 — 잠시 뒤 다시 입력해 보세요';
+  if (s.foundAny) return '찾은 에픽이 모두 이미 담겨 있습니다 — 키나 제목을 더 자세히 입력하세요';
+  return '담을 수 있는 에픽이 없습니다';
 }

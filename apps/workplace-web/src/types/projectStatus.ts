@@ -25,6 +25,6 @@ export interface StatusDeletionImpact {
   savedViewCount: number;
   /** 이 상태 밖의 미완료 하위가 있는 에픽 수 — 완료 범주로 옮길 때만 차단 사유가 된다(판정은 웹). */
   blockedEpicCount: number;
-  /** 이 상태를 빼면 상태 필터가 비는 저장된 뷰 수 — 이슈 0개 삭제의 「필터가 빠져요」 안내용. */
+  /** 이 상태를 빼면 상태 필터가 비는 저장된 뷰 수 — 이슈 0개 삭제의 「필터가 빠집니다」 안내용. */
   emptiedFilterViewCount: number;
 }

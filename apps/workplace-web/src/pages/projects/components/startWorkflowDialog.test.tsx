@@ -316,7 +316,7 @@ describe('StartWorkflowDialog', () => {
 
   test('start-options 조회가 실패하면 창 안에 오류 문구를 보이고 시작이 비활성이다', async () => {
     renderOnlyFailing()
-    expect(await screen.findByRole('alert')).toHaveTextContent('시작 단계를 불러오지 못했어요')
+    expect(await screen.findByRole('alert')).toHaveTextContent('시작 단계를 불러오지 못했습니다')
     expect(shown('start-workflow-submit')).toBeDisabled()
   })
 

@@ -167,8 +167,8 @@ test('보드 카드를 눌러도 모달 대신 같은 전체 화면 상세가 �
 // WP-989: 실행 일정 조회 실패 — 칩은 「안 함」 대신 실패를 알리고, 눌러도 시트를 열지 않고 다시 조회한다.
 test('반복 조회 실패 — 칩이 실패 안내, 누르면 시트 없이 다시 조회', async () => {
   const { user } = await openTask({ failRecurrence: true })
-  const chip = await screen.findByRole('button', { name: '실행 일정을 불러오지 못했어요. 다시 시도' })
-  expect(chip).toHaveTextContent('실행 일정을 불러오지 못했어요')
+  const chip = await screen.findByRole('button', { name: '실행 일정을 불러오지 못했습니다. 다시 시도' })
+  expect(chip).toHaveTextContent('실행 일정을 불러오지 못했습니다')
   expect(chip).not.toHaveTextContent('안 함')
   await waitFor(() => expect(chip).toBeEnabled())
   await user.click(chip)

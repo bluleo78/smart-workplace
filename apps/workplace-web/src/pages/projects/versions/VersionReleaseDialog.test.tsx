@@ -46,7 +46,7 @@ describe('VersionReleaseDialog', () => {
     state.loading = false;
     state.count = { fix: 3, affects: 0, unresolvedFix: 2 };
     renderWithProviders(<VersionReleaseDialog projectKey="WP" version={ver(1, 'UNRELEASED')} onClose={() => {}} />);
-    expect(screen.getByText('아직 끝나지 않은 이슈 2건이 있어요.')).toBeInTheDocument();
+    expect(screen.getByText('아직 끝나지 않은 이슈 2건이 있습니다.')).toBeInTheDocument();
     expect(screen.getByText('다음 버전으로 옮기기')).toBeInTheDocument();
     expect(screen.getByTestId('version-release-submit')).toBeEnabled();
   });

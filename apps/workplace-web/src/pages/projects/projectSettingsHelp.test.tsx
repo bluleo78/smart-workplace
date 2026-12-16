@@ -155,7 +155,7 @@ describe('도움말 절 연결', () => {
     })
     const danger = (await screen.findByRole('heading', { level: 2, name: '위험 구역' })).closest('section')!
     expectHelpTarget(danger, 'project-settings.danger')
-    expect(within(danger).getByText('처음부터 있던 기본 개인 프로젝트는 지울 수 없어요.')).toBeInTheDocument()
+    expect(within(danger).getByText('처음부터 있던 기본 개인 프로젝트는 지울 수 없습니다.')).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: '프로젝트 삭제' })).toBeNull()
   })
 })

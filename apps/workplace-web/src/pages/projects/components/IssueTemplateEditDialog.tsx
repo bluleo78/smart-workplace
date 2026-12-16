@@ -137,7 +137,7 @@ function EditForm({
     <DialogContent className="max-w-2xl" data-testid="issue-template-dialog" data-help="project-settings.issue-types">
       <DialogHeader>
         <DialogTitle>{editing ? '이슈 템플릿 고치기' : '이슈 템플릿 추가'}</DialogTitle>
-        <DialogDescription>새 이슈를 만들 때 본문·라벨·우선순위를 미리 채워 줘요.</DialogDescription>
+        <DialogDescription>새 이슈를 만들 때 본문·라벨·우선순위를 미리 채워 줍니다.</DialogDescription>
       </DialogHeader>
       <div className="space-y-3 max-h-[70vh] overflow-y-auto pr-1">
         <div className="grid grid-cols-2 gap-3">
@@ -193,7 +193,7 @@ function EditForm({
         <div className="flex flex-col gap-1">
           <span className="text-sm font-medium">기본 라벨</span>
           {labels.length === 0 ? (
-            <p className="text-sm text-muted-foreground">이 프로젝트에 라벨이 없어요.</p>
+            <p className="text-sm text-muted-foreground">이 프로젝트에 라벨이 없습니다.</p>
           ) : (
             <div role="group" aria-label="기본 라벨" className="flex flex-wrap gap-1.5">
               {labels.map((l) => (
@@ -241,7 +241,7 @@ function EditForm({
                   {body}
                 </ReactMarkdown>
               ) : (
-                <p className="text-muted-foreground">본문이 비어 있어요.</p>
+                <p className="text-muted-foreground">본문이 비어 있습니다.</p>
               )}
             </div>
           ) : (

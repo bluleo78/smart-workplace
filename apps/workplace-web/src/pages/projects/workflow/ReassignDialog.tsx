@@ -56,13 +56,13 @@ export function ReassignDialog({ open, onOpenChange, ...rest }: Props) {
  * ROLE·DIRECT 문구는 WP-2691·WP-2697 그대로, ANY 는 프로젝트 구성원 누구나(빈 안내는 프로젝트 설정으로 보낸다).
  */
 const SCOPE_COPY: Record<ReassignScope, { list: string; empty: string; linkText: string; linkPath: 'workflow' | 'settings' }> = {
-  ROLE: { list: '역할 구성원', empty: '바꿀 수 있는 다른 구성원이 없어요. 워크플로우 담당 지정에서 역할에 사람을 더해 주세요.', linkText: '워크플로우 열기', linkPath: 'workflow' },
-  DIRECT: { list: '직접 지정 구성원', empty: '바꿀 수 있는 다른 구성원이 없어요. 워크플로우 담당 지정에서 이 노드의 직접 지정에 사람을 더해 주세요.', linkText: '워크플로우 열기', linkPath: 'workflow' },
-  ANY: { list: '프로젝트 구성원', empty: '바꿀 수 있는 다른 구성원이 없어요. 프로젝트에 구성원을 더해 주세요.', linkText: '프로젝트 설정', linkPath: 'settings' },
+  ROLE: { list: '역할 구성원', empty: '바꿀 수 있는 다른 구성원이 없습니다. 워크플로우 담당 지정에서 역할에 사람을 더해 주세요.', linkText: '워크플로우 열기', linkPath: 'workflow' },
+  DIRECT: { list: '직접 지정 구성원', empty: '바꿀 수 있는 다른 구성원이 없습니다. 워크플로우 담당 지정에서 이 노드의 직접 지정에 사람을 더해 주세요.', linkText: '워크플로우 열기', linkPath: 'workflow' },
+  ANY: { list: '프로젝트 구성원', empty: '바꿀 수 있는 다른 구성원이 없습니다. 프로젝트에 구성원을 더해 주세요.', linkText: '프로젝트 설정', linkPath: 'settings' },
 }
 
 /** 실행이 고정한 옛 버전의 노드가 지금 워크플로우 정의에 직접 지정 노드로 없을 때의 안내(WP-2718 후속) — 사람을 더하라는 말이 맞지 않는다. */
-const STALE_NODE_COPY = '이 노드는 지금 워크플로우 정의에서 직접 지정 노드가 아니라 후보를 찾을 수 없어요. 워크플로우 담당 지정을 확인해 주세요.'
+const STALE_NODE_COPY = '이 노드는 지금 워크플로우 정의에서 직접 지정 노드가 아니라 후보를 찾을 수 없습니다. 워크플로우 담당 지정을 확인해 주세요.'
 
 function ReassignContent({ node, model, scope, ...rest }: Omit<Props, 'open' | 'onOpenChange'> & { onClose: () => void }) {
   const role = model?.roles.find((r) => r.key === node.roleKey)
@@ -180,7 +180,7 @@ function ReassignBody({
         {loadFailed ? (
           // 지정표나 구성원을 못 읽었다 — 후보를 모르니 설정 안내·빈 목록 대신 실패와 다시 시도를 보인다.
           // 공용 LoadErrorState 를 써서 다시 부르는 동안 disabled 가 아닌 aria-disabled·aria-busy 로 잠가 키보드 초점이 대화상자 안에서 body 로 빠지지 않게 하고, 성공하면 초점을 후보로 옮긴다(WP-881).
-          <LoadErrorState variant="inline" title="후보를 불러오지 못했어요." testId="reassign-load-error" queries={failedQueries} />
+          <LoadErrorState variant="inline" title="후보를 불러오지 못했습니다." testId="reassign-load-error" queries={failedQueries} />
         ) : noOther ? (
           <div className="space-y-1">
             {/* 범위별 안내와 링크 — 역할·직접 지정은 워크플로우 담당 지정으로, 구성원 누구나는 프로젝트 설정으로 보낸다(WP-2697·WP-2698) */}

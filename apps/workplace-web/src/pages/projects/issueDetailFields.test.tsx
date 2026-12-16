@@ -481,7 +481,7 @@ describe('AI 에게 맡기기(WP-1314)', () => {
     expect(screen.getByTestId('task-recurrence-run-now-reason')).toHaveAccessibleName(/주인만 실행할 수 있습니다/)
     await user.click(trigger)
     const pop = await screen.findByTestId('task-recurrence-popover')
-    expect(within(pop).getByTestId('task-recurrence-locked')).toHaveTextContent('주인만 일정을 바꾸거나 끌 수 있어요')
+    expect(within(pop).getByTestId('task-recurrence-locked')).toHaveTextContent('주인만 일정을 바꾸거나 끌 수 있습니다')
     expect(within(pop).queryByRole('button', { name: '저장' })).toBeNull()
     expect(within(pop).queryByRole('button', { name: '일정 끄기' })).toBeNull()
   })

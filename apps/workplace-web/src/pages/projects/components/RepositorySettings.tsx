@@ -58,7 +58,7 @@ export function RepositorySettings({ project, canManage }: RepositorySettingsPro
     <SettingsSection
       data-help="project-settings.repo"
       title="연결된 저장소"
-      description="AI가 이 프로젝트의 이슈를 처리할 때 쓰는 코드 저장소예요. 개발 프로젝트가 아니면 비워 두세요."
+      description="AI가 이 프로젝트의 이슈를 처리할 때 쓰는 코드 저장소입니다. 개발 프로젝트가 아니면 비워 두세요."
       data-testid="project-repository"
     >
       <form onSubmit={handleSubmit(onSubmit)} className="space-y-4">
@@ -84,7 +84,7 @@ export function RepositorySettings({ project, canManage }: RepositorySettingsPro
           </FormField>
           {!errors.repositoryBranch && (
             <p id="settings-repo-branch-hint" className="text-sm text-muted-foreground">
-              AI가 작업 브랜치를 만들고 PR 을 올리는 기준이에요.
+              AI가 작업 브랜치를 만들고 PR 을 올리는 기준입니다.
             </p>
           )}
         </div>

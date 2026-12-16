@@ -100,11 +100,11 @@ describe('FacetValueList remoteSearch 빈 상태', () => {
 });
 
 describe('FacetValueList remoteSearch.hasMore', () => {
-  it('hasMore 면 「더 있을 수 있어요」 안내, 아니면 없다', () => {
+  it('hasMore 면 「더 있을 수 있습니다」 안내, 아니면 없다', () => {
     const base: FacetDef = { key: 'reporter', label: '보고자', options: opts };
     const { rerender } = render(<FacetValueList facet={{ ...base, remoteSearch: { onQueryChange: () => {}, hasMore: true } }} selected={[]} onToggle={() => {}} />);
-    expect(screen.getByText('더 있을 수 있어요 — 검색으로 찾아 보세요')).toBeTruthy();
+    expect(screen.getByText('더 있을 수 있습니다 — 검색으로 찾아 보세요')).toBeTruthy();
     rerender(<FacetValueList facet={{ ...base, remoteSearch: { onQueryChange: () => {} } }} selected={[]} onToggle={() => {}} />);
-    expect(screen.queryByText('더 있을 수 있어요 — 검색으로 찾아 보세요')).toBeNull();
+    expect(screen.queryByText('더 있을 수 있습니다 — 검색으로 찾아 보세요')).toBeNull();
   });
 });

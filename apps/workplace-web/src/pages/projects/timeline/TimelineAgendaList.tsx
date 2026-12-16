@@ -153,8 +153,8 @@ export function TimelineAgendaList({
       ) : isEmpty ? (
         <MobileEmptyState
           icon={CalendarRange}
-          title="표시할 이슈가 없어요"
-          description={filter.activeFilterCount > 0 ? '필터를 풀면 더 많은 이슈가 보여요.' : '진행할 이슈가 생기면 여기에 일정순으로 모여요. 취소된 이슈와 하위 태스크는 보이지 않아요.'}
+          title="표시할 이슈가 없습니다"
+          description={filter.activeFilterCount > 0 ? '필터를 풀면 더 많은 이슈가 보입니다.' : '진행할 이슈가 생기면 여기에 일정순으로 모입니다. 취소된 이슈와 하위 태스크는 보이지 않습니다.'}
           className="flex-1"
           data-testid="timeline-agenda-empty"
         />

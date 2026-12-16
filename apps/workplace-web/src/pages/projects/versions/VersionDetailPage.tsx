@@ -111,7 +111,7 @@ export default function VersionDetailPage() {
           <p className="text-muted-foreground">로딩 중…</p>
         ) : !version ? (
           <div className="space-y-3" data-testid="version-not-found">
-            <p className="text-sm text-muted-foreground">버전을 찾을 수 없어요. 지워졌거나 다른 프로젝트의 버전일 수 있어요.</p>
+            <p className="text-sm text-muted-foreground">버전을 찾을 수 없습니다. 지워졌거나 다른 프로젝트의 버전일 수 있습니다.</p>
             <Button variant="outline" onClick={back}>
               버전 목록으로
             </Button>
@@ -191,10 +191,10 @@ function IssueGroups({
       {query.isLoading ? (
         <p className="text-muted-foreground">로딩 중…</p>
       ) : query.isError ? (
-        <p className="text-sm text-destructive">이슈를 불러오지 못했어요.</p>
+        <p className="text-sm text-destructive">이슈를 불러오지 못했습니다.</p>
       ) : issues.length === 0 ? (
         <p className="text-sm text-muted-foreground">
-          {kind === 'fixVersion' ? '이 버전에 나가는 이슈가 아직 없어요.' : '이 버전에서 난 결함이 아직 없어요.'}
+          {kind === 'fixVersion' ? '이 버전에 나가는 이슈가 아직 없습니다.' : '이 버전에서 난 결함이 아직 없습니다.'}
         </p>
       ) : (
         <>

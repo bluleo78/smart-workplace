@@ -34,7 +34,7 @@ export function TaskRecurrenceField({
   if (q.isError) {
     return (
       <div className="flex items-center gap-2 text-sm" role="alert" data-testid="task-recurrence-error-state">
-        <span className="text-destructive">실행 일정을 불러오지 못했어요</span>
+        <span className="text-destructive">실행 일정을 불러오지 못했습니다</span>
         <Button variant="outline" size="xs" disabled={q.isFetching} onClick={() => void q.refetch()}>
           다시 시도
         </Button>

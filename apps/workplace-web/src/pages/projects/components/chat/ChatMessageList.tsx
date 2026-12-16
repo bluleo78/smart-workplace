@@ -154,7 +154,7 @@ export function ChatMessageList({
         }`}
         data-testid="chat-empty"
       >
-        아직 대화가 없어요. 첫 메시지를 남겨보세요.
+        아직 대화가 없습니다. 첫 메시지를 남겨보세요.
       </div>
     );
   }

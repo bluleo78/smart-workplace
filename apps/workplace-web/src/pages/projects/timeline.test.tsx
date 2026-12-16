@@ -223,11 +223,11 @@ describe('타임라인 — 사이클 소속 거름 (WP-1330)', () => {
     })
     const { user } = await openTimeline(`/projects/${KEY}/timeline?period=cycle-9`, api)
     const empty = await screen.findByTestId('timeline-period-empty')
-    expect(empty).toHaveTextContent('이 사이클에 속한 이슈가 없어요')
+    expect(empty).toHaveTextContent('이 사이클에 속한 이슈가 없습니다')
     expect(empty).toHaveTextContent('다른 사이클이나 「전체」를 골라 보세요')
     await user.click(screen.getByTestId('timeline-period-trigger'))
     await user.click(await screen.findByTestId('timeline-period-option-no-cycle'))
-    await waitFor(() => expect(screen.getByTestId('timeline-period-empty')).toHaveTextContent('사이클에 속하지 않은 이슈가 없어요'))
+    await waitFor(() => expect(screen.getByTestId('timeline-period-empty')).toHaveTextContent('사이클에 속하지 않은 이슈가 없습니다'))
   })
 
   test('사이클 이슈가 날짜 없이 「일정 미정」에만 있으면 빈 상태를 띄우지 않는다', async () => {
@@ -382,7 +382,7 @@ describe('타임라인 — 조회 기간 (WP-247)', () => {
   test('기간에 걸친 이슈가 없으면 빈 상태 문구, 「전체 기간 보기」는 period=all', async () => {
     const { user, location } = await openTimeline(`/projects/${KEY}/timeline?period=range:2025-01-01~2025-01-31`, defaultApi({ issues: periodIssues(), cycles: periodCycles() }))
     const empty = await screen.findByTestId('timeline-period-empty')
-    expect(empty).toHaveTextContent('이 기간에 걸친 이슈가 없어요')
+    expect(empty).toHaveTextContent('이 기간에 걸친 이슈가 없습니다')
     expect(empty).toHaveTextContent('기간을 「전체」로 바꿔 보세요')
     await user.click(screen.getByTestId('timeline-period-show-all'))
     await waitFor(() => expect(location()).toMatch(/period=all/))

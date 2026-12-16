@@ -139,9 +139,9 @@ test('templateLink_opensNotesTab — 템플릿 이름과 「노트에서 고치�
   expect(screen.getByRole('link', { name: /^템플릿 › 정기 리포트/ })).toHaveAttribute('href', `/projects/${KEY}/notes/321`)
 })
 
-test('템플릿이 아직 없으면 링크 대신 「켜면 노트에 만들어요」', async () => {
+test('템플릿이 아직 없으면 링크 대신 「켜면 노트에 만듭니다」', async () => {
   open(settings({ templatePageId: null }))
-  expect(await screen.findByText('켜면 노트에 만들어요')).toBeInTheDocument()
+  expect(await screen.findByText('켜면 노트에 만듭니다')).toBeInTheDocument()
   expect(screen.queryByRole('link', { name: '노트에서 고치기' })).not.toBeInTheDocument()
   // 되돌릴 템플릿이 없으니 되돌리기도 없다(켜면 서버가 기본 템플릿을 복사한다).
   expect(screen.queryByRole('button', { name: '기본으로 되돌리기' })).not.toBeInTheDocument()
@@ -190,7 +190,7 @@ test('reset_confirmDialogCopy — 확인 창 문구, 「취소」는 요청 없�
   const dialog = await screen.findByRole('alertdialog')
   expect(dialog).toHaveTextContent('템플릿을 기본으로 되돌릴까요?')
   expect(dialog).toHaveTextContent(
-    '지금 템플릿 내용을 제품 기본 샘플과 지시로 바꿉니다. 지금 내용은 노트의 수정 기록에서 다시 꺼낼 수 있어요.',
+    '지금 템플릿 내용을 제품 기본 샘플과 지시로 바꿉니다. 지금 내용은 노트의 수정 기록에서 다시 꺼낼 수 있습니다.',
   )
   await user.click(screen.getByRole('button', { name: '취소' }))
   await waitFor(() => expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument())
@@ -240,12 +240,12 @@ test('saveError_showsToastAndRestores — 저장이 실패하면 오류 토스�
 
 // ───────────── 템플릿 경로·저장 위치(WP-1654) ─────────────
 
-test('불러오기에 실패하면 「정기 리포트 설정을 불러오지 못했어요.」', async () => {
+test('불러오기에 실패하면 「정기 리포트 설정을 불러오지 못했습니다.」', async () => {
   renderScreen(<ReportSettings projectKey={KEY} canManage />, {
     path: `/projects/${KEY}/settings`,
     handlers: [http.get(BASE, () => HttpResponse.json({ message: 'x' }, { status: 500 }))],
   })
-  expect(await screen.findByText('정기 리포트 설정을 불러오지 못했어요.')).toBeInTheDocument()
+  expect(await screen.findByText('정기 리포트 설정을 불러오지 못했습니다.')).toBeInTheDocument()
 })
 
 test('옮긴 템플릿은 그 경로 글자로 링크하고, 다시 만들지 않았으면 재생성 알림이 없다', async () => {
@@ -254,15 +254,15 @@ test('옮긴 템플릿은 그 경로 글자로 링크하고, 다시 만들지 �
   expect(screen.queryByTestId('settings-report-template-recreated')).not.toBeInTheDocument()
 })
 
-test('없어진 템플릿을 다시 만들었으면 줄 아래 「템플릿을 다시 만들었어요」', async () => {
+test('없어진 템플릿을 다시 만들었으면 줄 아래 「템플릿을 다시 만들었습니다」', async () => {
   open(settings({ templateRecreatedAt: '2026-11-16T00:00:00Z' }))
-  expect(await screen.findByTestId('settings-report-template-recreated')).toHaveTextContent('템플릿을 다시 만들었어요')
+  expect(await screen.findByTestId('settings-report-template-recreated')).toHaveTextContent('템플릿을 다시 만들었습니다')
 })
 
-test('켜져 있는데 템플릿이 없으면 「다음 리포트 때 다시 만들어요」', async () => {
+test('켜져 있는데 템플릿이 없으면 「다음 리포트 때 다시 만듭니다」', async () => {
   open(settings({ enabled: true, templatePageId: null, templatePath: [] }))
-  expect(await screen.findByText('다음 리포트 때 다시 만들어요')).toBeInTheDocument()
-  expect(screen.queryByText('켜면 노트에 만들어요')).not.toBeInTheDocument()
+  expect(await screen.findByText('다음 리포트 때 다시 만듭니다')).toBeInTheDocument()
+  expect(screen.queryByText('켜면 노트에 만듭니다')).not.toBeInTheDocument()
 })
 
 test('저장 위치는 프로젝트 노트부터 경로 전체로 보인다', async () => {

@@ -172,19 +172,19 @@ describe('프로젝트 개요 — 위젯', () => {
     await widgets()
     expect(screen.getByTestId('card-completed-value')).toHaveTextContent('0')
     expect(screen.getByTestId('card-overdue-value')).not.toHaveClass('text-destructive')
-    expect(screen.getByTestId('card-overdue-meta')).toHaveTextContent('기한 지난 이슈가 없어요')
-    expect(screen.getByTestId('open-empty')).toHaveTextContent('열린 이슈가 없어요')
-    expect(screen.getByTestId('attention-empty')).toHaveTextContent('살펴볼 이슈가 없어요')
+    expect(screen.getByTestId('card-overdue-meta')).toHaveTextContent('기한 지난 이슈가 없습니다')
+    expect(screen.getByTestId('open-empty')).toHaveTextContent('열린 이슈가 없습니다')
+    expect(screen.getByTestId('attention-empty')).toHaveTextContent('살펴볼 이슈가 없습니다')
     expect(screen.queryByTestId('attention-tile-overdue')).not.toBeInTheDocument()
-    expect(screen.getByTestId('workload-empty')).toHaveTextContent('맡은 열린 이슈가 없어요')
-    expect(screen.getByTestId('activity-empty')).toHaveTextContent('아직 활동이 없어요')
+    expect(screen.getByTestId('workload-empty')).toHaveTextContent('맡은 열린 이슈가 없습니다')
+    expect(screen.getByTestId('activity-empty')).toHaveTextContent('아직 활동이 없습니다')
     // 진행 중 — 전체 추이(그대로), 에픽 칸 없음, 관리자 안내.
     expect(screen.getByTestId('progress-name')).toHaveTextContent('프로젝트 전체')
     expect(screen.getByTestId('progress-count')).toHaveTextContent('열림 0')
     expect(screen.getByTestId('progress-projection')).toHaveTextContent('8주 동안 그대로')
     expect(screen.queryByTestId('progress-epics')).not.toBeInTheDocument()
     const guide = screen.getByTestId('progress-guide')
-    expect(guide).toHaveTextContent('사이클·버전·에픽을 쓰면 여기서 진행률을 볼 수 있어요.')
+    expect(guide).toHaveTextContent('사이클·버전·에픽을 쓰면 여기서 진행률을 볼 수 있습니다.')
     expect(href(within(guide).getByRole('link', { name: '사이클 만들기' }))).toBe('/projects/WP/cycles')
     view.unmount()
   })
@@ -226,7 +226,7 @@ describe('프로젝트 개요 — 위젯', () => {
     expect(screen.queryByTestId('progress-guide')).not.toBeInTheDocument()
   })
 
-  test('살펴볼 이슈 — 고른 묶음이 비면 「해당하는 이슈가 없어요」, 건수가 다 보이면 「n건 더」가 없다', async () => {
+  test('살펴볼 이슈 — 고른 묶음이 비면 「해당하는 이슈가 없습니다」, 건수가 다 보이면 「n건 더」가 없다', async () => {
     const { user } = open(
       `/projects/${KEY}/overview`,
       createProjectOverview({
@@ -243,7 +243,7 @@ describe('프로젝트 개요 — 위젯', () => {
     expect(screen.getByTestId('attention-tile-stale')).toHaveAttribute('aria-pressed', 'true')
     expect(screen.queryByTestId('attention-more')).not.toBeInTheDocument()
     await user.click(screen.getByTestId('attention-tile-waiting'))
-    expect(screen.getByText('해당하는 이슈가 없어요')).toBeInTheDocument()
+    expect(screen.getByText('해당하는 이슈가 없습니다')).toBeInTheDocument()
   })
 
   test('불러오기에 실패하면 안내와 다시 시도 — 누르면 다시 부른다', async () => {

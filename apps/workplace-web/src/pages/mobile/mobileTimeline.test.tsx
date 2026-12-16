@@ -352,7 +352,7 @@ describe('모바일 타임라인 — 기간(WP-247)', () => {
     const issues = ISSUES.map((i) => (i.number === 11 ? { ...i, cycles: [{ id: 1, name: 'GW-2', status: 'ACTIVE' }] } : { ...i, cycles: [] }))
     const view = await open({ cycles, period: 'cycle-2', issues })
     const empty = await screen.findByTestId('timeline-agenda-empty')
-    expect(empty).toHaveTextContent('이 사이클에 속한 이슈가 없어요')
+    expect(empty).toHaveTextContent('이 사이클에 속한 이슈가 없습니다')
     expect(empty).toHaveTextContent('다른 사이클이나 「전체」를 골라 보세요')
     view.unmount()
     // GW-2 에는 날짜 없는 11 만 — 미정 섹션에 보이고 빈 상태는 없다.
@@ -368,7 +368,7 @@ describe('모바일 타임라인 — 기간(WP-247)', () => {
     // 시작일만 있는 13 은 마감일이 없어 기간과 무관하게 남고, 모바일에선 시작 월(11월) 섹션에 보이므로 뺀다.
     const { user, location } = await open({ period: 'range:2030-01-01~2030-01-31', issues: ISSUES.filter((i) => i.number !== 13) })
     const empty = await screen.findByTestId('timeline-agenda-empty')
-    expect(empty).toHaveTextContent('이 기간에 걸친 이슈가 없어요')
+    expect(empty).toHaveTextContent('이 기간에 걸친 이슈가 없습니다')
     expect(empty).toHaveTextContent('기간을 「전체」로 바꿔 보세요')
     const undated = screen.getByTestId('agenda-undated')
     expect(within(undated).getByTestId('agenda-row-11')).toBeInTheDocument()
@@ -387,9 +387,9 @@ describe('모바일 타임라인 — 기간(WP-247)', () => {
   test('응답 0건이면 기본 기간이어도 필터 빈 상태 — 기간이 원인이 아님', async () => {
     await open({ query: '?status=DONE', period: null, waitAgenda: false })
     const empty = await screen.findByTestId('timeline-agenda-empty')
-    expect(empty).toHaveTextContent('표시할 이슈가 없어요')
-    expect(empty).toHaveTextContent('필터를 풀면 더 많은 이슈가 보여요.')
-    expect(empty).not.toHaveTextContent('이 기간에 걸친 이슈가 없어요')
+    expect(empty).toHaveTextContent('표시할 이슈가 없습니다')
+    expect(empty).toHaveTextContent('필터를 풀면 더 많은 이슈가 보입니다.')
+    expect(empty).not.toHaveTextContent('이 기간에 걸친 이슈가 없습니다')
     expect(screen.getByTestId('agenda-chip-period')).toBeInTheDocument()
   })
 

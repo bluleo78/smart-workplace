@@ -96,7 +96,7 @@ describe('모바일 새 이슈 시트 이슈 템플릿', () => {
     })
     await chooseTemplate(user, PERF.id)
     expect(body().textContent).toBe('기능 결함 본문!')
-    expect(await screen.findByText('본문을 이미 써서 템플릿을 넣지 않았어요')).toBeInTheDocument()
+    expect(await screen.findByText('본문을 이미 써서 템플릿을 넣지 않았습니다')).toBeInTheDocument()
     await user.click(screen.getByTestId('create-template-replace'))
     await user.click(await screen.findByTestId('create-template-replace-confirm'))
     await waitFor(() => expect(body().textContent).toBe('성능 결함 본문'))

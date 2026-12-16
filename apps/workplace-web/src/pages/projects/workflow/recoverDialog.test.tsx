@@ -100,7 +100,7 @@ describe('조치 창 — 되돌릴 수 없는 단계 경고', () => {
   it('guardLoading_blocksMoveConfirm_withNotice', async () => {
     const { user, posts } = setup(undefined, [], 200, model.nodes[4], { guardState: 'loading' })
     await pickMove(user, 'a')
-    expect(screen.getByTestId('irreversible-guard-missing')).toHaveTextContent('되돌릴 수 없는 단계 정보를 불러오는 중이에요.')
+    expect(screen.getByTestId('irreversible-guard-missing')).toHaveTextContent('되돌릴 수 없는 단계 정보를 불러오는 중입니다.')
     expect(screen.getByRole('button', { name: '확인' })).toBeDisabled()
     expect(posts).toHaveLength(0)
   })

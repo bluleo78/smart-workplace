@@ -204,8 +204,8 @@ describe('InstructionEditorDialog', () => {
   })
 
   it('notice가_있으면_보인다', () => {
-    setup({ readOnly: true, notice: '이 노드가 사라져 저장할 수 없어요' })
-    expect(screen.getByRole('status')).toHaveTextContent('이 노드가 사라져 저장할 수 없어요')
+    setup({ readOnly: true, notice: '이 노드가 사라져 저장할 수 없습니다' })
+    expect(screen.getByRole('status')).toHaveTextContent('이 노드가 사라져 저장할 수 없습니다')
   })
 
   it('열린_뒤_text가_바뀌고_고친_글을_저장하면_충돌을_알리고_그래도_저장할_수_있다', async () => {
@@ -214,7 +214,7 @@ describe('InstructionEditorDialog', () => {
     rerender('AI 가 바꾼 글')
     await user.click(screen.getByRole('button', { name: '저장' }))
     const alert = screen.getByRole('alert')
-    expect(alert).toHaveTextContent('창을 연 뒤 다른 곳에서 이 지시가 바뀌었어요.')
+    expect(alert).toHaveTextContent('창을 연 뒤 다른 곳에서 이 지시가 바뀌었습니다.')
     expect(onApply).not.toHaveBeenCalled()
     expect(onOpenChange).not.toHaveBeenCalled()
     await user.click(within(alert).getByRole('button', { name: '그래도 저장' }))

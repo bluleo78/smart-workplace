@@ -139,13 +139,13 @@ function DeleteBody({
 
   const title = `「${status.name}」 상태를 삭제할까요?`
   const description = hasIssues
-    ? `이 상태의 이슈 ${n}개를 다른 상태로 옮긴 뒤 삭제해요.`
-    : '이 상태에 이슈가 없어요. 보드에서 이 컬럼이 사라져요.'
+    ? `이 상태의 이슈 ${n}개를 다른 상태로 옮긴 뒤 삭제합니다.`
+    : '이 상태에 이슈가 없습니다. 보드에서 이 컬럼이 사라집니다.'
   const content = (
     <div className="min-w-0 space-y-3 text-sm">
       {impact.isError && (
         <p role="alert" className="text-destructive">
-          {extractApiError(impact.error, '삭제 영향을 확인하지 못했어요')}
+          {extractApiError(impact.error, '삭제 영향을 확인하지 못했습니다')}
         </p>
       )}
 
@@ -194,19 +194,19 @@ function DeleteBody({
 
       {blocked && data && (
         <p data-testid="status-delete-blocked" className="text-destructive">
-          미완료 하위가 있는 에픽 {data.blockedEpicCount}개 때문에 완료 범주로 옮길 수 없어요
+          미완료 하위가 있는 에픽 {data.blockedEpicCount}개 때문에 완료 범주로 옮길 수 없습니다
         </p>
       )}
 
       {/* 저장된 뷰 안내 — 이슈가 있으면 필터가 옮길 상태로 바뀌고, 없으면 필터가 비는 뷰만 알린다. */}
       {data && hasIssues && data.savedViewCount > 0 && target && (
         <p className="rounded-md bg-muted p-3 text-muted-foreground">
-          저장된 뷰 {data.savedViewCount}개의 필터도 &apos;{target.name}&apos;{directionParticle(target.name)} 바뀌어요
+          저장된 뷰 {data.savedViewCount}개의 필터도 &apos;{target.name}&apos;{directionParticle(target.name)} 바뀝니다
         </p>
       )}
       {data && !hasIssues && data.emptiedFilterViewCount > 0 && (
         <p className="rounded-md bg-muted p-3 text-muted-foreground">
-          저장된 뷰 {data.emptiedFilterViewCount}개에서 이 상태 필터가 빠져요
+          저장된 뷰 {data.emptiedFilterViewCount}개에서 이 상태 필터가 빠집니다
         </p>
       )}
 

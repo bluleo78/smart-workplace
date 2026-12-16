@@ -111,9 +111,9 @@ describe('projectionText', () => {
   })
 
   it('예상할 수 없을 때 — 속도 0 · 범위 없음 · 모두 완료', () => {
-    expect(projectionText(createCycleProgress({ projectedDate: null, lateDays: null }), TODAY)).toEqual({ text: '최근 완료한 이슈가 없어 예상할 수 없어요', tone: 'muted' })
-    expect(projectionText(createCycleProgress({ total: 0, done: 0 }), TODAY).text).toBe('아직 범위에 이슈가 없어요')
-    expect(projectionText(createCycleProgress({ total: 5, done: 5 }), TODAY)).toEqual({ text: '모두 완료했어요', tone: 'success' })
+    expect(projectionText(createCycleProgress({ projectedDate: null, lateDays: null }), TODAY)).toEqual({ text: '최근 완료한 이슈가 없어 예상할 수 없습니다', tone: 'muted' })
+    expect(projectionText(createCycleProgress({ total: 0, done: 0 }), TODAY).text).toBe('아직 범위에 이슈가 없습니다')
+    expect(projectionText(createCycleProgress({ total: 5, done: 5 }), TODAY)).toEqual({ text: '모두 완료했습니다', tone: 'success' })
   })
 
   it('전체 추이 — 늘어남·줄어듦·그대로', () => {

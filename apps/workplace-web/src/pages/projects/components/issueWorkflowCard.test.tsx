@@ -467,7 +467,7 @@ describe('AI 작업 단계 카드', () => {
     fireEvent.click(screen.getByText('권한 잃기'))
     await waitFor(() => expect(screen.queryByTestId('issue-workflow-start-button')).not.toBeInTheDocument())
     expect(screen.getByRole('dialog')).toBeInTheDocument()
-    expect(screen.getByText('실행 중인 워크플로우가 없어요.')).toBeInTheDocument()
+    expect(screen.getByText('실행 중인 워크플로우가 없습니다.')).toBeInTheDocument()
   })
 
   test('group_endedRun_withoutEditPermission_showsGroupWithoutButton', async () => {
@@ -666,7 +666,7 @@ describe('AI 작업 단계 카드 — 조치 창', () => {
     expect(screen.getByRole('radio', { name: '실행 취소' })).toBeInTheDocument()
     expect(screen.queryByRole('radio', { name: /오류 경로로 보내기/ })).not.toBeInTheDocument()
     expect(screen.queryByRole('radio', { name: '다른 노드로 옮기기' })).not.toBeInTheDocument()
-    expect(screen.getByText('단계 목록을 불러오지 못했어요')).toBeInTheDocument()
+    expect(screen.getByText('단계 목록을 불러오지 못했습니다')).toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: '확인' }))
     await waitFor(() => expect(recovers).toEqual([{ action: 'RETRY', expectedRevision: 4 }]))
   })
@@ -937,7 +937,7 @@ describe('AI 작업 단계 카드 — 조치 창', () => {
       await u.click(screen.getByRole('radio', { name: '다시 시도' }))
       await u.click(screen.getByRole('button', { name: '확인' }))
       expect(await screen.findByRole('alert')).toHaveTextContent('조치에 실패했습니다')
-      expect(screen.getByText('단계 목록을 불러오지 못했어요')).toBeInTheDocument()
+      expect(screen.getByText('단계 목록을 불러오지 못했습니다')).toBeInTheDocument()
       return { ...rendered, g, v3, setView: (v: object) => { view = v } }
     }
 
@@ -946,7 +946,7 @@ describe('AI 작업 단계 카드 — 조치 창', () => {
       g.release()
       expect(await screen.findByRole('radio', { name: '다른 노드로 옮기기' })).toBeInTheDocument()
       expect(screen.getByRole('radio', { name: /오류 경로로 보내기/ })).toBeInTheDocument()
-      expect(screen.queryByText('단계 목록을 불러오지 못했어요')).not.toBeInTheDocument()
+      expect(screen.queryByText('단계 목록을 불러오지 못했습니다')).not.toBeInTheDocument()
     })
 
     test('card_sentDialog_otherRunModel_doesNotFill', async () => {
@@ -959,7 +959,7 @@ describe('AI 작업 단계 카드 — 조치 창', () => {
       await waitFor(() => expect(queryClient.getQueryData(workflowKeys.version(3, 3))).toBeDefined())
       // 새 실행이 화면에 반영된 것(머리 줄 링크가 run=6)을 본 뒤 단언한다 — 그 렌더에서 카드는 버전 3 모델을 RecoverActions 에 넘긴다.
       await waitFor(() => expect(screen.getByRole('link', { name: /자세히/, hidden: true })).toHaveAttribute('href', expect.stringContaining('run=6')))
-      expect(screen.getByText('단계 목록을 불러오지 못했어요')).toBeInTheDocument()
+      expect(screen.getByText('단계 목록을 불러오지 못했습니다')).toBeInTheDocument()
       expect(screen.queryByRole('radio', { name: '다른 노드로 옮기기' })).not.toBeInTheDocument()
       // 같은 revision·멈춤이어도 굳힌 때와 다른 실행이면 확인을 막는다(옛 실행의 선택지로 새 실행에 보내지 않게).
       expect(screen.getByTestId('recover-moved-away')).toBeInTheDocument()

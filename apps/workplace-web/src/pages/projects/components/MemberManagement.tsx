@@ -248,8 +248,8 @@ export function MemberManagement({ projectKey, agentOnly = false, ownerId, canMa
       title={agentOnly ? 'AI 어시스턴트' : '멤버'}
       description={
         agentOnly
-          ? '이 개인 프로젝트에서 함께 일할 AI 예요.'
-          : '이 프로젝트에 참여하는 사람·조직과 AI 예요. 조직을 넣으면 그 조직과 하위 조직 사람이 멤버로 들어와요(소유자는 사람만).'
+          ? '이 개인 프로젝트에서 함께 일할 AI입니다.'
+          : '이 프로젝트에 참여하는 사람·조직과 AI입니다. 조직을 넣으면 그 조직과 하위 조직 사람이 멤버로 들어옵니다(소유자는 사람만).'
       }
     >
 
@@ -364,7 +364,7 @@ export function MemberManagement({ projectKey, agentOnly = false, ownerId, canMa
                   </td>
                   <td>
                     {/* 부서에는 소유자를 줄 수 없다 — 역할 선택을 두지 않는다. */}
-                    <span data-testid={`member-group-role-${g.groupId}`} title="조직은 멤버로만 둘 수 있어요(소유자는 사람만)">멤버</span>
+                    <span data-testid={`member-group-role-${g.groupId}`} title="조직은 멤버로만 둘 수 있습니다(소유자는 사람만)">멤버</span>
                   </td>
                   <td>
                     {canManage && (

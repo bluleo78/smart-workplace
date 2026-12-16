@@ -92,7 +92,7 @@ function DeleteForm({
         {hasIssues && (
           <div className="min-w-0 space-y-2" data-testid="version-delete-impact">
             <p className="text-sm text-muted-foreground">
-              수정 버전으로 붙은 이슈 {fix}건, 영향 버전으로 붙은 이슈 {affects}건이 있어요.
+              수정 버전으로 붙은 이슈 {fix}건, 영향 버전으로 붙은 이슈 {affects}건이 있습니다.
             </p>
             <RadioGroup value={choice} onValueChange={(v) => setChoice(v as Choice)}>
               <div className="flex items-center gap-2">

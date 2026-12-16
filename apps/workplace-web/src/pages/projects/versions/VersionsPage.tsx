@@ -24,7 +24,7 @@ import { VersionReleaseDialog } from './VersionReleaseDialog';
 import { VersionRowMenu } from './VersionRowMenu';
 import { VersionStatusBadge } from './VersionStatusBadge';
 
-const EMPTY_HINT = '출시 단위로 이슈를 모으고 진행을 봐요. 버전을 만들면 이슈에 수정 버전·영향 버전 칸이 생겨요.';
+const EMPTY_HINT = '출시 단위로 이슈를 모으고 진행을 봅니다. 버전을 만들면 이슈에 수정 버전·영향 버전 칸이 생깁니다.';
 
 export default function VersionsPage() {
   const { key = '' } = useParams();

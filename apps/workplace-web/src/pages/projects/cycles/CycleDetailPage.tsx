@@ -124,7 +124,7 @@ function CycleDetail({ projectKey: key, cycleId }: { projectKey: string; cycleId
       <Page.Body>
         {notFound ? (
           <div className="space-y-3" data-testid="cycle-not-found">
-            <p className="text-sm text-muted-foreground">사이클을 찾을 수 없어요.</p>
+            <p className="text-sm text-muted-foreground">사이클을 찾을 수 없습니다.</p>
             <Button variant="outline" onClick={back}>
               사이클 목록으로
             </Button>
@@ -133,12 +133,12 @@ function CycleDetail({ projectKey: key, cycleId }: { projectKey: string; cycleId
           <p className="text-muted-foreground">로딩 중…</p>
         ) : !data || !cycle ? (
           // 받은 결과가 없을 때만 오류 화면 — 배경 재조회 실패로 이미 보던 결과를 지우지 않는다.
-          <p className="text-sm text-destructive">사이클 결과를 불러오지 못했어요.</p>
+          <p className="text-sm text-destructive">사이클 결과를 불러오지 못했습니다.</p>
         ) : (
           <div className="space-y-6">
             {review.isError && (
               <p className="text-sm text-muted-foreground" data-testid="cycle-refetch-error">
-                최신 결과를 불러오지 못해 이전 결과를 보여요.
+                최신 결과를 불러오지 못해 이전 결과를 보여 줍니다.
               </p>
             )}
             <section className="space-y-2">
@@ -160,7 +160,7 @@ function CycleDetail({ projectKey: key, cycleId }: { projectKey: string; cycleId
 
             {data.summary.total === 0 ? (
               <p className="text-sm text-muted-foreground" data-testid="cycle-empty">
-                이 사이클에 이슈가 아직 없어요.
+                이 사이클에 이슈가 아직 없습니다.
               </p>
             ) : (
               <>
@@ -207,9 +207,9 @@ function CycleDetail({ projectKey: key, cycleId }: { projectKey: string; cycleId
                 {typesPending ? (
                   <p className="text-muted-foreground">로딩 중…</p>
                 ) : typesFailed ? (
-                  <p className="text-sm text-destructive">이슈 유형을 불러오지 못했어요. 에픽별로 바꿔 보세요.</p>
+                  <p className="text-sm text-destructive">이슈 유형을 불러오지 못했습니다. 에픽별로 바꿔 보세요.</p>
                 ) : groups.length === 0 ? (
-                  <p className="text-sm text-muted-foreground">이 탭에 이슈가 없어요.</p>
+                  <p className="text-sm text-muted-foreground">이 탭에 이슈가 없습니다.</p>
                 ) : (
                   groups.map((g) => (
                     <section key={g.key} className="space-y-1" data-testid={`cycle-group-${g.key}`}>

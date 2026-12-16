@@ -135,7 +135,7 @@ describe('StatusManagement', () => {
     await openMenu(3)
     const menu = screen.getByRole('menu')
     expect(within(menu).getByRole('menuitem', { name: '삭제' })).toHaveAttribute('aria-disabled', 'true')
-    expect(menu).toHaveTextContent('범주의 마지막 상태는 지울 수 없어요')
+    expect(menu).toHaveTextContent('범주의 마지막 상태는 지울 수 없습니다')
   })
 
   it('범주에 다른 상태가 있으면 삭제할 수 있다', async () => {
@@ -143,7 +143,7 @@ describe('StatusManagement', () => {
     await openMenu(12)
     const menu = screen.getByRole('menu')
     expect(within(menu).getByRole('menuitem', { name: '삭제' })).not.toHaveAttribute('aria-disabled')
-    expect(menu).not.toHaveTextContent('범주의 마지막 상태는 지울 수 없어요')
+    expect(menu).not.toHaveTextContent('범주의 마지막 상태는 지울 수 없습니다')
   })
 
   it('범주 첫 상태의 위로 이동이 비활성이다', async () => {

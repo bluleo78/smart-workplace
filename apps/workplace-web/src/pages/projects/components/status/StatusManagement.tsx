@@ -55,7 +55,7 @@ import { StatusDeleteDialog } from './StatusDeleteDialog'
 import { DEFAULT_BADGE_TOOLTIP, StatusRow, type StatusRowActions } from './StatusRow'
 
 /** 섹션 설명 — Global Constraints 고정 문구. */
-const DESCRIPTION = '보드 컬럼과 이슈 상태에 쓰여요. 범주는 진행률·완료 처리 기준이에요. 순서는 같은 범주 안에서만 바꿀 수 있어요.'
+const DESCRIPTION = '보드 컬럼과 이슈 상태에 쓰입니다. 범주는 진행률·완료 처리 기준입니다. 순서는 같은 범주 안에서만 바꿀 수 있습니다.'
 
 /** 손잡이 스크린리더 사용법(dnd-kit 기본 영어 문구 대체). */
 const SCREEN_READER_INSTRUCTIONS = {

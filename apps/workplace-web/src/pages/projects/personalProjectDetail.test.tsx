@@ -1049,7 +1049,7 @@ describe('AI 에게 맡기기(WP-989, WP-1314)', () => {
     })
     const { user } = await open(`/projects/${KEY}?task=1`, api, 'personal-task-modal')
     const err = await screen.findByTestId('task-recurrence-error-state')
-    expect(err).toHaveTextContent('실행 일정을 불러오지 못했어요')
+    expect(err).toHaveTextContent('실행 일정을 불러오지 못했습니다')
     expect(screen.queryByTestId('task-recurrence-trigger')).not.toBeInTheDocument()
     expect(screen.queryByText('안 함')).not.toBeInTheDocument()
     fail.on = false

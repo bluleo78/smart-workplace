@@ -111,7 +111,7 @@ test('제목이 없으면 비활성 사유 안내가 뜨고, 제목을 채우면
   const btn = await within(dialog).findByTestId('ai-classify-btn')
   expect(btn).toBeDisabled()
   const hint = await within(dialog).findByTestId('ai-classify-disabled-reason')
-  expect(hint).toHaveTextContent('제목을 입력하면 제안을 받을 수 있어요')
+  expect(hint).toHaveTextContent('제목을 입력하면 제안을 받을 수 있습니다')
   // 보이는 안내 id 만 잇는다 — 안내가 없으면 속성 자체가 빠진다(WP-2598 규약).
   expect(btn.getAttribute('aria-describedby')).toBe(hint.id)
   // 제목을 채우면 안내가 사라지고 aria-describedby 속성도 제거된다.
@@ -126,7 +126,7 @@ test('제목이 없으면 비활성 사유 안내가 뜨고, 제목을 채우면
   await user.clear(within(dialog).getByLabelText(/^제목/))
   expect(within(dialog).queryByTestId('ai-classify-reason')).not.toBeInTheDocument()
   const hintAgain = within(dialog).getByTestId('ai-classify-disabled-reason')
-  expect(hintAgain).toHaveTextContent('제목을 입력하면 제안을 받을 수 있어요')
+  expect(hintAgain).toHaveTextContent('제목을 입력하면 제안을 받을 수 있습니다')
   expect(btn.getAttribute('aria-describedby')).toBe(hintAgain.id)
   // 새 제목을 넣어도 옛 제목 기준 이유는 되살아나지 않는다(WP-2771).
   await user.click(within(dialog).getByLabelText(/^제목/))

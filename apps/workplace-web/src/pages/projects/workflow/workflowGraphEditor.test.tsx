@@ -2182,7 +2182,7 @@ it('instructionEditor_nodeGone_keepsDialogReadOnlyWithNotice', async () => {
   // 노드 키가 바뀐다(AI 패널이 dev → develop 으로 고친 경우)
   rerender(<Harness initial={FIXTURE.replace('  dev:\n', '  develop:\n')} onYaml={onYaml} />)
   expect(screen.getByRole('dialog')).toBeInTheDocument()
-  expect(screen.getByRole('status')).toHaveTextContent('이 노드가 사라져 저장할 수 없어요')
+  expect(screen.getByRole('status')).toHaveTextContent('이 노드가 사라져 저장할 수 없습니다')
   expect((await instructionBox()).textContent).toBe('고친 지시')
   expect(screen.queryByRole('button', { name: '저장' })).toBeNull()
   // YAML 이 깨져 그래프 편집기가 오류 안내로 바뀌어도 창이 남는다
@@ -2211,7 +2211,7 @@ it('instructionEditor_typeWithoutInstructions_readOnlyWithNotice', async () => {
   const onYaml = vi.fn()
   const { rerender } = await openDevInstructionsAndEdit(FIXTURE, onYaml)
   rerender(<Harness initial={FIXTURE.replace('    type: agent_task\n    name: 개발', '    type: decision\n    name: 개발')} onYaml={onYaml} />)
-  expect(screen.getByRole('status')).toHaveTextContent('이 노드 유형은 지시를 받지 않아 저장할 수 없어요')
+  expect(screen.getByRole('status')).toHaveTextContent('이 노드 유형은 지시를 받지 않아 저장할 수 없습니다')
   expect(screen.queryByRole('button', { name: '저장' })).toBeNull()
   expect((await instructionBox()).textContent).toBe('고친 지시')
 })
@@ -2221,7 +2221,7 @@ it('instructionEditor_syntaxError_showsSyntaxNotice', async () => {
   const onYaml = vi.fn()
   const { rerender } = await openDevInstructionsAndEdit(FIXTURE, onYaml)
   rerender(<Harness initial={FIXTURE + '\n  : : bad'} onYaml={onYaml} />)
-  expect(screen.getByRole('status')).toHaveTextContent('YAML 문법 오류로 잠시 저장할 수 없어요 — 고치면 다시 저장할 수 있어요')
+  expect(screen.getByRole('status')).toHaveTextContent('YAML 문법 오류로 잠시 저장할 수 없습니다 — 고치면 다시 저장할 수 있습니다')
 })
 
 // 리뷰 후속(WP-2092) — 사라졌던 키에 유형이나 이름이 다른 노드가 생기면 그 노드에 몰래 붙지 않는다
@@ -2230,7 +2230,7 @@ it('instructionEditor_differentNodeWithSameKey_staysReadOnly', async () => {
   const { rerender } = await openDevInstructionsAndEdit(FIXTURE, onYaml)
   rerender(<Harness initial={FIXTURE.replace('  dev:\n', '  develop:\n')} onYaml={onYaml} />)
   rerender(<Harness initial={FIXTURE.replace('    name: 개발\n', '    name: 다른 일\n')} onYaml={onYaml} />)
-  expect(screen.getByRole('status')).toHaveTextContent('같은 키의 다른 노드가 생겨 저장할 수 없어요')
+  expect(screen.getByRole('status')).toHaveTextContent('같은 키의 다른 노드가 생겨 저장할 수 없습니다')
   expect(screen.queryByRole('button', { name: '저장' })).toBeNull()
 })
 

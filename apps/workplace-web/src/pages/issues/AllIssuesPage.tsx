@@ -366,7 +366,7 @@ export default function AllIssuesPage() {
             // 주소의 프로젝트 키가 모두 내가 볼 수 없는 것 — 빈 키를 서버가 「내 모든 프로젝트」로 읽어 범위가 넓어지지 않게 목록을 부르지 않고 빈 결과를 보인다.
             <IssueFilterEmptyState />
           ) : optionsFailed ? (
-            <LoadErrorState title="필터 선택지를 불러오지 못했어요" queries={[filterOptions]} testId="all-issues-options-error" />
+            <LoadErrorState title="필터 선택지를 불러오지 못했습니다" queries={[filterOptions]} testId="all-issues-options-error" />
           ) : (
             <IssueListView
               projectKey=""

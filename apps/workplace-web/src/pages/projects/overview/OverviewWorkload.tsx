@@ -16,7 +16,7 @@ export function OverviewWorkload({ className, projectKey, workload }: { classNam
     <OverviewCard className={cn('flex flex-col gap-3', className)} testId="project-overview-workload">
       <WidgetHeader title="작업량" aside="맡은 열린 이슈" />
       {top.length === 0 && unassigned === 0 ? (
-        <WidgetEmpty testId="workload-empty">맡은 열린 이슈가 없어요</WidgetEmpty>
+        <WidgetEmpty testId="workload-empty">맡은 열린 이슈가 없습니다</WidgetEmpty>
       ) : (
         <div>
           {top.map((u) => (

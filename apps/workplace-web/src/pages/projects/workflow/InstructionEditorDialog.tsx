@@ -168,7 +168,7 @@ export function InstructionEditorDialog({ open, onOpenChange, nodeName, text, re
         )}
         {showConflict && (
           <div role="alert" className="flex items-center justify-between gap-3 rounded-md bg-muted px-3 py-2 text-sm">
-            <span>창을 연 뒤 다른 곳에서 이 지시가 바뀌었어요.</span>
+            <span>창을 연 뒤 다른 곳에서 이 지시가 바뀌었습니다.</span>
             <div className="flex gap-2">
               <Button type="button" size="sm" variant="outline" onClick={reload}>
                 새 글 불러오기
@@ -205,7 +205,7 @@ export function InstructionEditorDialog({ open, onOpenChange, nodeName, text, re
             <AlertDialogTitle>{readOnly ? '작성 중인 내용을 버릴까요?' : '저장하지 않은 변경을 버릴까요?'}</AlertDialogTitle>
             <AlertDialogDescription>
               {readOnly
-                ? '이 지시는 저장할 수 없어요. 고친 글이 필요하면 「마크다운 원문」에서 복사한 뒤 닫으세요.'
+                ? '이 지시는 저장할 수 없습니다. 고친 글이 필요하면 「마크다운 원문」에서 복사한 뒤 닫으세요.'
                 : '닫으면 고친 지시가 사라집니다.'}
             </AlertDialogDescription>
           </AlertDialogHeader>

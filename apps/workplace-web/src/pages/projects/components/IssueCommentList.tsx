@@ -452,7 +452,7 @@ function CommentAppLinkCards({ commentId, body }: { commentId: number; body: str
 export function CommentLockedNotice() {
   return (
     <p className="text-sm text-muted-foreground" data-testid="comment-locked-notice">
-      이 프로젝트 멤버만 댓글을 달 수 있어요
+      이 프로젝트 멤버만 댓글을 달 수 있습니다
     </p>
   );
 }

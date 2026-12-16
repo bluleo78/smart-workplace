@@ -107,7 +107,7 @@ function ReleaseForm({
         </FormField>
         {unresolved > 0 && (
           <div className="space-y-2" data-testid="version-release-unresolved">
-            <p className="text-sm">아직 끝나지 않은 이슈 {unresolved}건이 있어요.</p>
+            <p className="text-sm">아직 끝나지 않은 이슈 {unresolved}건이 있습니다.</p>
             <RadioGroup value={choice} onValueChange={(v) => setChoice(v as Choice)}>
               <div className="flex items-center gap-2">
                 <RadioGroupItem value="move" id="version-release-move" disabled={targets.length === 0} />

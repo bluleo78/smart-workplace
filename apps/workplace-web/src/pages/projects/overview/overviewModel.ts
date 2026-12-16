@@ -147,9 +147,9 @@ export function projectionText(p: ProjectOverviewProgress, today: string): { tex
     if (d < 0) return { text: `8주 동안 ${d} · 줄어드는 중`, tone: 'success' }
     return { text: '8주 동안 그대로', tone: 'muted' }
   }
-  if (p.total === 0) return { text: '아직 범위에 이슈가 없어요', tone: 'muted' }
-  if ((p.done ?? 0) >= p.total) return { text: '모두 완료했어요', tone: 'success' }
-  if (!p.projectedDate) return { text: '최근 완료한 이슈가 없어 예상할 수 없어요', tone: 'muted' }
+  if (p.total === 0) return { text: '아직 범위에 이슈가 없습니다', tone: 'muted' }
+  if ((p.done ?? 0) >= p.total) return { text: '모두 완료했습니다', tone: 'success' }
+  if (!p.projectedDate) return { text: '최근 완료한 이슈가 없어 예상할 수 없습니다', tone: 'muted' }
   const when = `예상 완료 ${md(p.projectedDate, parseDateKey(today))}`
   // 종료일이 없으면 비교할 날이 없다 — 예상일만.
   if (!p.target?.end) return { text: when, tone: 'muted' }

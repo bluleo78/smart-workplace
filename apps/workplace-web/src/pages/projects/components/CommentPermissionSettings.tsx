@@ -45,12 +45,12 @@ export function CommentPermissionSettings({ project, canManage }: CommentPermiss
     <SettingsSection
       data-help="project-settings.comments"
       title="댓글"
-      description="접수함 프로젝트의 이슈에 누가 댓글을 달 수 있는지 정해요."
+      description="접수함 프로젝트의 이슈에 누가 댓글을 달 수 있는지 정합니다."
       data-testid="project-comment-permission"
     >
       <SettingsToggleRow
         label={<label htmlFor="settings-non-member-comment">멤버가 아니어도 댓글 달기</label>}
-        description="켜면 멤버가 아닌 사람도 이 프로젝트의 이슈에 댓글을 달 수 있어요. 상태·담당자·우선순위는 지금처럼 멤버만 바꿔요."
+        description="켜면 멤버가 아닌 사람도 이 프로젝트의 이슈에 댓글을 달 수 있습니다. 상태·담당자·우선순위는 지금처럼 멤버만 바꿉니다."
         control={
           <BusySwitch
             id="settings-non-member-comment"

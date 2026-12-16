@@ -96,6 +96,6 @@ describe('모바일 상태 섹션', () => {
     expect(within(sheet).getByTestId('mobile-action-status-move-up')).toBeDisabled()
     expect(within(sheet).getByTestId('mobile-action-status-move-down')).toBeDisabled()
     expect(within(sheet).getByTestId('mobile-action-status-delete')).toBeDisabled()
-    expect(sheet).toHaveTextContent('범주의 마지막 상태는 지울 수 없어요')
+    expect(sheet).toHaveTextContent('범주의 마지막 상태는 지울 수 없습니다')
   })
 })

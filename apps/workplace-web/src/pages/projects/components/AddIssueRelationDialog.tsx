@@ -321,8 +321,8 @@ function RelationDialogBody({
           </FormField>
           <p className="text-xs text-muted-foreground">
             {editing
-              ? '주소는 바꿀 수 없어요. 주소가 다르면 지우고 다시 붙여 주세요.'
-              : '키는 주소에서 자동으로 채워 봐요. 제목은 가져오지 않으니 직접 적어 주세요.'}
+              ? '주소는 바꿀 수 없습니다. 주소가 다르면 지우고 다시 붙여 주세요.'
+              : '키는 주소에서 자동으로 채워 봅니다. 제목은 가져오지 않으니 직접 적어 주세요.'}
           </p>
         </div>
       )}
@@ -379,7 +379,7 @@ function IssueSearch({
       {/* 결과 — 고정 높이 안에서 스크롤해 창 크기가 들쭉날쭉하지 않게. */}
       <div className="h-48 overflow-y-auto rounded-md border" data-testid="issue-relation-results">
         {query.trim() === '' ? (
-          <p className="p-3 text-sm text-muted-foreground">다른 프로젝트 이슈도 찾을 수 있어요.</p>
+          <p className="p-3 text-sm text-muted-foreground">다른 프로젝트 이슈도 찾을 수 있습니다.</p>
         ) : results.length > 0 ? (
           <ul role="listbox" aria-label="찾은 이슈" className="p-1">
             {results.map((i) => {
@@ -413,7 +413,7 @@ function IssueSearch({
         ) : lookup.isError ? (
           <p className="p-3 text-sm text-destructive">찾지 못했습니다. 잠시 뒤 다시 시도해 주세요.</p>
         ) : (
-          <p className="p-3 text-sm text-muted-foreground">맞는 이슈가 없어요.</p>
+          <p className="p-3 text-sm text-muted-foreground">맞는 이슈가 없습니다.</p>
         )}
       </div>
       {/* 고른 이슈 — 검색어를 바꿔 목록에서 사라져도 무엇을 걸지 보이게. */}

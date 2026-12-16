@@ -64,7 +64,7 @@ export function IssueWorkflowSuspendedBanner({ issueId, projectKey, canEdit, isM
             {reason && <p className="text-xs text-destructive-text" data-testid="issue-workflow-suspended-reason">{reason}</p>}
             {!editable && (
               <p className="text-xs text-muted-foreground" data-testid="issue-workflow-suspended-guide">
-                {closed ? '닫힌 이슈라 조치할 수 없어요.' : '프로젝트 관리자·담당자에게 조치를 요청하세요.'}
+                {closed ? '닫힌 이슈라 조치할 수 없습니다.' : '프로젝트 관리자·담당자에게 조치를 요청하세요.'}
               </p>
             )}
           </div>

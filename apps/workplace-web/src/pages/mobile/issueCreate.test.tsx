@@ -191,7 +191,7 @@ describe('모바일 이슈 생성 시트', () => {
     const chip = screen.getByTestId('create-chip-ai')
     expect(chip).toBeDisabled()
     const hint = await screen.findByTestId('create-ai-disabled-reason')
-    expect(hint).toHaveTextContent('제목을 입력하면 제안을 받을 수 있어요')
+    expect(hint).toHaveTextContent('제목을 입력하면 제안을 받을 수 있습니다')
     expect(chip.getAttribute('aria-describedby')).toBe(hint.id)
 
     // 제목을 채우면 칩이 켜지고 안내·aria-describedby 가 함께 사라진다.
@@ -206,7 +206,7 @@ describe('모바일 이슈 생성 시트', () => {
     fireEvent.change(screen.getByTestId('issue-create-title'), { target: { value: '' } })
     await waitFor(() => expect(chip).toBeDisabled())
     expect(screen.queryByTestId('create-ai-reason')).not.toBeInTheDocument()
-    expect(screen.getByTestId('create-ai-disabled-reason')).toHaveTextContent('제목을 입력하면 제안을 받을 수 있어요')
+    expect(screen.getByTestId('create-ai-disabled-reason')).toHaveTextContent('제목을 입력하면 제안을 받을 수 있습니다')
 
     // 새 제목을 넣어도 옛 이유가 되살아나지 않는다(WP-2771).
     fireEvent.change(screen.getByTestId('issue-create-title'), { target: { value: '새 제목' } })
