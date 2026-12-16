@@ -3,16 +3,19 @@ package com.workplace.global.config;
 import static com.workplace.jooq.Tables.AUDIT_LOG;
 import static com.workplace.jooq.Tables.DRIVE_SPACE;
 import static com.workplace.jooq.Tables.FILE;
+import static com.workplace.jooq.Tables.FILE_EXTRACTION;
 import static com.workplace.jooq.Tables.ISSUE;
 import static com.workplace.jooq.Tables.PROJECT;
 import static com.workplace.jooq.Tables.USER;
 import static com.workplace.jooq.Tables.USER_ROLE;
+import static com.workplace.jooq.Tables.WORKER_JOB;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import com.workplace.drive.dto.DriveFileResponse;
 import com.workplace.drive.dto.DriveSpaceResponse;
 import com.workplace.drive.service.DriveFileService;
 import com.workplace.drive.service.DriveSpaceService;
+import com.workplace.file.storage.FileStore;
 import com.workplace.global.realtime.SseRegistry;
 import com.workplace.global.security.JwtTokenProvider;
 import com.workplace.global.tenant.TenantContext;
@@ -28,8 +31,10 @@ import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.List;
 import java.util.UUID;
 import java.util.zip.GZIPInputStream;
+import org.jooq.JSONB;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -47,9 +52,11 @@ import tools.jackson.databind.ObjectMapper;
  * 목록 100건(86KB)을 그대로 내려받았다. 압축 밸브는 Tomcat 커넥터에서만 동작하므로 MockMvc 가 아니라 RANDOM_PORT 실제 HTTP 로 확인한다.
  *
  * <p>같은 테스트에서 <b>압축이 과하지 않은지</b>도 함께 본다 — 압축 범위는 {@code server.compression.mime-types} 로 API JSON
- * 에서 멈추므로 text/plain 드라이브 파일 다운로드는 Content-Length 를 잃지 않고, SSE({@code text/event-stream})를 압축하면
- * {@code /api/v1/events} 의 flush 가 밀린다. {@code Accept-Encoding} 없는 구형 클라이언트는 gzip 바이트를 읽지 못해 깨진다.
- * brotli 는 서버 미지원이라 {@code gzip, br} 요청에도 gzip 으로 답해야 한다(브라우저 fallback).
+ * 에서 멈추고, 파일을 내려주는 경로는 {@link FileResponseNoCompressionFilter} 가 응답에 {@code Content-Encoding:
+ * identity} 를 답해 압축에서 또 한 번 빠진다. 그래서 text/plain 뿐 아니라 저장 MIME 이 {@code application/json} 인
+ * 파일(.json) 다운로드도 Content-Length 를 잃지 않고, SSE({@code text/event-stream})를 압축 목록에 넣으면 {@code
+ * /api/v1/events} 의 flush 가 밀린다. {@code Accept-Encoding} 없는 구형 클라이언트는 gzip 바이트를 읽지 못해 깨진다. brotli 는
+ * 서버 미지원이라 {@code gzip, br} 요청에도 gzip 으로 답해야 한다(브라우저 fallback).
  */
 class ResponseCompressionIntegrationTest extends IntegrationTestBase {
 
@@ -60,8 +67,8 @@ class ResponseCompressionIntegrationTest extends IntegrationTestBase {
   private static final int SEED_ISSUES = 12;
 
   /**
-   * 압축 대상 밖 응답을 확인할 때도 본문이 min-response-size(2KB) 를 넘게 한 줄 수 — 안 그랬다면 "압축되지 않았다" 가 본문이 작아 압축이 아예 안
-   * 걸린 것과 구별되지 않는다. 공통 HttpClient 는 테스트마다 새로 만들지 않는다(닫지 않으면 커넥터가 남는다 — 리뷰 지적 3).
+   * 모든 테스트가 함께 쓰는 HttpClient — 테스트마다 새로 만들고 닫지 않으면 커넥터가 남아 마지막 교환의 커넥션이 붙잡힌다(닫기는 {@link
+   * #closeHttp()}).
    */
   private static final HttpClient HTTP = HttpClient.newHttpClient();
 
@@ -71,15 +78,20 @@ class ResponseCompressionIntegrationTest extends IntegrationTestBase {
   @Autowired private DriveSpaceService spaceService;
   @Autowired private DriveFileService fileService;
   @Autowired private SseRegistry sseRegistry;
+  @Autowired private FileStore fileStore;
   @LocalServerPort private int port;
 
   private Long userId;
   private Long projectId;
   private Long spaceId;
   private Long textFileId;
+  private Long jsonFileId;
   private String token;
 
-  /** 토큰 생성·시드 가 끝나면 커넥션 풀을 비운다 — JVM 종료까지 열어 두면 마지막 교환의 커넥션이 남는다. */
+  /**
+   * 테스트 전체가 끝날 때(HTTP 클래스 단위) 공통 HttpClient 를 닫는다 — 시드·토큰 생성이 끝나는 시점이 아니라 클래스가 끝나는 시점에 닫으므로 남은 테스트도
+   * 같은 클라이언트로 보낼 수 있다.
+   */
   @AfterAll
   static void closeHttp() {
     HTTP.close();
@@ -122,8 +134,26 @@ class ResponseCompressionIntegrationTest extends IntegrationTestBase {
                   "text/plain",
                   plainTextBody().getBytes(StandardCharsets.UTF_8)));
       textFileId = textFile.id();
+      // 저장 MIME 이 application/json 인 파일 — mime-types 를 API JSON 으로 좁힌 뒤에도 남아 압축될 유일한 파일 경로다(리뷰 후속
+      // 1).
+      DriveFileResponse jsonFile =
+          fileService.upload(
+              userId,
+              spaceId,
+              null,
+              new MockMultipartFile(
+                  "file",
+                  "압축검증.json",
+                  "application/json",
+                  jsonBody().getBytes(StandardCharsets.UTF_8)));
+      jsonFileId = jsonFile.id();
     } catch (Exception | Error e) {
-      cleanup();
+      // 정리가 또 실패하면 그 예외가 원래 실패를 덮는다 — 원인을 남기고 정리 실패는 덧붙인다(리뷰 후속 5).
+      try {
+        cleanup();
+      } catch (Exception | Error cleanupFailure) {
+        e.addSuppressed(cleanupFailure);
+      }
       throw e;
     } finally {
       TenantContext.clear();
@@ -145,6 +175,38 @@ class ResponseCompressionIntegrationTest extends IntegrationTestBase {
             baseDsl.deleteFrom(DRIVE_SPACE).where(DRIVE_SPACE.ID.eq(spaceId)).execute();
           }
           if (userId != null) {
+            // 업로드가 남긴 것까지 지운다 — FILE 행만 지우면 저장소 바이트(디스크)와 추출·미리보기 잡(worker_job)이 남는다(리뷰 후속 3).
+            List<Long> fileIds =
+                baseDsl
+                    .select(FILE.ID)
+                    .from(FILE)
+                    .where(FILE.UPLOADED_BY.eq(userId))
+                    .fetch(FILE.ID);
+            for (Long fileId : fileIds) {
+              baseDsl
+                  .deleteFrom(WORKER_JOB)
+                  .where(WORKER_JOB.PARAMS.contains(JSONB.valueOf("{\"fileId\":" + fileId + "}")))
+                  .execute();
+            }
+            if (!fileIds.isEmpty()) {
+              baseDsl
+                  .deleteFrom(FILE_EXTRACTION)
+                  .where(FILE_EXTRACTION.FILE_ID.in(fileIds))
+                  .execute();
+            }
+            // 원본과 파생(썸네일·보기 캐시)을 같이 지운다 — 파생은 DB 행이 없어 남으면 영구 고아가 된다(리뷰 후속 3).
+            var fileRows =
+                baseDsl
+                    .select(FILE.STORAGE_PATH, FILE.THUMBNAIL_PATH)
+                    .from(FILE)
+                    .where(FILE.UPLOADED_BY.eq(userId))
+                    .fetch();
+            for (var fileRow : fileRows) {
+              String storagePath = fileRow.get(FILE.STORAGE_PATH);
+              if (storagePath != null) {
+                fileStore.deleteWithDerived(storagePath, fileRow.get(FILE.THUMBNAIL_PATH));
+              }
+            }
             baseDsl.deleteFrom(FILE).where(FILE.UPLOADED_BY.eq(userId)).execute();
             baseDsl.deleteFrom(AUDIT_LOG).where(AUDIT_LOG.USER_ID.eq(userId)).execute();
             baseDsl.deleteFrom(USER_ROLE).where(USER_ROLE.USER_ID.eq(userId)).execute();
@@ -189,20 +251,47 @@ class ResponseCompressionIntegrationTest extends IntegrationTestBase {
   /**
    * text/plain 드라이브 파일 다운로드는 압축하지 않는다 — 압축 범위를 {@code server.compression.mime-types} 로 API JSON 에서
    * 멈추지 않고 Spring 기본 mime-types 전체에 두면, 저장 MIME 이 목록에 드는 파일(.txt 등)이 gzip·chunked 로 바뀌어
-   * Content-Length 가 사라지고 Resource 본문의 Range 206 도 어긋난다(리뷰 지적 1).
+   * Content-Length 가 사라지고 Resource 본문의 Range 206 도 어긋난다(앞 반려 지적 1).
    */
   @Test
   void 텍스트_파일_다운로드는_압축되지_않는다() throws Exception {
     HttpResponse<byte[]> res = get("/api/v1/drive/files/" + textFileId + "/download", "gzip, br");
     assertThat(res.statusCode()).isEqualTo(200);
     assertThat(res.headers().firstValue("Content-Type").orElse("")).startsWith("text/plain");
-    // 압축이 걸리기 충분히 큰 본문이다 — 여기서도 Content-Encoding 이 없어야 mime-types 명시가 지킨 것이라 확신할 수 있다.
+    // 압축 여부를 먼저 본다 — 길이 단언이 먼저면 gzip 이 붙은 쪽이 "본문이 2KB" 로 먼저 실패해 실제 원인을 가린다.
+    assertThat(res.headers().firstValue("Content-Encoding").orElse(""))
+        .as("파일 다운로드는 압축되지 않는다 — identity 는 「압축 없음」 이라는 뜻")
+        .isIn("", "identity");
+    // 압축이 걸리기 충분히 큰 본문이다 — 여기서도 압축되지 않아야 mime-types 명시와 파일 경로 필터가 지킨 것이라 확신할 수 있다.
     assertThat(res.body().length)
         .as("text/plain 본문이 min-response-size 기본 2KB 를 넘는다")
         .isGreaterThan(2048);
+    assertThat(res.headers().firstValue("Content-Length")).isPresent();
+    // 원본 본문이 그대로 흘렀는지로 확정한다 — gzip 이 붙었다면 바이트가 뒤바뀌어 아래 비교가 깨진다.
+    assertThat(new String(res.body(), StandardCharsets.UTF_8)).isEqualTo(plainTextBody());
+  }
+
+  /**
+   * 저장 MIME 이 {@code application/json} 인 파일의 다운로드도 압축하지 않는다 — mime-types 를 API JSON 으로 좁힌 뒤에도 살아남는
+   * 마지막 압축 대상이라(리뷰 후속 1·2), 파일 경로 필터가 Content-Length 와 Range 206 을 지키는지 여기서 고정한다.
+   */
+  @Test
+  void json_파일_다운로드는_압축되지_않는다() throws Exception {
+    HttpResponse<byte[]> res = get("/api/v1/drive/files/" + jsonFileId + "/download", "gzip, br");
+    assertThat(res.statusCode()).isEqualTo(200);
+    assertThat(res.headers().firstValue("Content-Type").orElse("")).startsWith("application/json");
+    // 압축 여부를 먼저 본다 — 길이 단언이 먼저면 gzip 이 붙은 쪽이 "본문이 2KB" 로 먼저 실패해 실제 원인을 가린다.
     assertThat(res.headers().firstValue("Content-Encoding").orElse(""))
-        .as("text/plain 은 압축 목록에 없어야 한다")
-        .isEmpty();
+        .as("application/json 파일 다운로드도 압축되지 않는다")
+        .isIn("", "identity");
+    // 압축이 걸리기 충분히 큰 본문이다 — 작으면 압축이 아예 안 걸려 "안 압축됐다" 가 의미를 잃는다.
+    assertThat(res.body().length).as("json 본문이 min-response-size 기본 2KB 를 넘는다").isGreaterThan(2048);
+    // Content-Length 가 살아 있어야 다운로드 진행률·Range 이어받기가 그대로다.
+    assertThat(res.headers().firstValue("Content-Length")).isPresent();
+    // 원본 JSON 이 그대로 도착했는지 — 압축이 걸렸다면 gunzip 없이는 읽히지 않는다.
+    JsonNode json = om.readTree(res.body());
+    assertThat(json.at("/note").asText()).isEqualTo("WP-2936 압축 범위 검증");
+    assertThat(json.at("/lines").size()).isEqualTo(60);
   }
 
   /**
@@ -251,6 +340,23 @@ class ResponseCompressionIntegrationTest extends IntegrationTestBase {
       sb.append("줄 ").append(i).append(" — text/plain 은 압축되지 않고 Content-Length 를 그대로 받아야 한다.\n");
     }
     return sb.toString();
+  }
+
+  /**
+   * .json 파일 다운로드용 본문 — 저장 MIME 이 {@code application/json} 이라 mime-types 명시로도 남는 압축 대상이라, "압축되지
+   * 않았다" 가 의미를 갖도록 min-response-size(2KB) 를 넘기는 줄을 넣는다.
+   */
+  private static String jsonBody() {
+    StringBuilder sb = new StringBuilder("{\"note\":\"WP-2936 압축 범위 검증\",\"lines\":[");
+    for (int i = 0; i < 60; i++) {
+      if (i > 0) {
+        sb.append(',');
+      }
+      sb.append("\"줄 ")
+          .append(i)
+          .append(" — application/json 파일도 압축되지 않고 Content-Length 를 그대로 받아야 한다.\"");
+    }
+    return sb.append("]}").toString();
   }
 
   /** 원시 바이트를 gzip 풀어 낸다 — HttpClient 는 자동 디코딩을 하지 않으므로 직접 푼다. */
