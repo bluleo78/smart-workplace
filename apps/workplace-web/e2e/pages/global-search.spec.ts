@@ -170,10 +170,19 @@ test(
     // 리뷰가 지적한 경로 — 팔레트 안 빈 곳(컨테이너)에 포커스가 간 뒤 Shift+Tab/Tab 을 눌러도 페이지 영역으로 가지 않는다.
     await palette.focus()
     // 상단 틀(셸 안이지만 inert 대상 아님)을 지나서도 레일·본문으로 들어가지 않는지 보도록 충분히 누른다.
+    // WP-2925 리뷰 후속 — 포커스가 든 셸 자식을 직접 찾아 판정한다. 봐주는 곳은 셸 직속 상단 틀 하나뿐이라,
+    // 틀이 본문(main)·레일 안으로 옮겨 가면 그 안의 칩·검색·「?」도 페이지 영역으로 잡힌다.
     for (const key of [...Array(12).fill('Shift+Tab'), ...Array(12).fill('Tab')]) {
       await page.keyboard.press(key)
-      const inPage = await page.evaluate(() => !!document.activeElement?.closest('[data-ai-page-root]') && !document.activeElement.closest('[data-ai-chip]'))
-      expect(inPage, `${key} 뒤 포커스가 페이지 영역 안이면 안 된다`).toBe(false)
+      const where = await page.evaluate(() => {
+        const root = document.querySelector('[data-ai-page-root]')
+        const active = document.activeElement
+        if (!root || !active || !root.contains(active)) return 'outside'
+        const branch = Array.from(root.children).find((el) => el.contains(active))
+        if (branch?.matches('[data-ai-chip]')) return 'top-frame'
+        return branch?.tagName.toLowerCase() === 'main' ? 'main' : 'page'
+      })
+      expect(['outside', 'top-frame'], `${key} 뒤 포커스가 레일·본문 등 페이지 영역(${where})이면 안 된다`).toContain(where)
     }
 
     // 닫으면 풀린다.

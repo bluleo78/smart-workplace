@@ -1,6 +1,5 @@
 // 늦게 나타난 포털과 헤더도 연결하고 접기 전환이 끝난 뒤에만 다음 단계를 판정한다.
 import { act, render, screen, waitFor } from '@testing-library/react'
-import { createPortal } from 'react-dom'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { HEADER_DOCK_ATTR } from './headerDensity'
@@ -11,16 +10,17 @@ function Fixture({ mounted, chipMounted = mounted, ai = true, dock = false }: { 
   useAiActionsWidth()
   const { folded, circle, docked } = useHeaderDensity()
   const register = useHeaderDensityHeader()
-  return <>
+  // WP-2925 리뷰 후속 — 실제 배치처럼 상단 틀을 body 포털이 아니라 [data-ai-page-root] 안, 헤더(본문) 옆에 둔다.
+  return <div data-ai-page-root>
     <output data-docked={docked}>{`${folded}/${circle}`}</output>
+    {chipMounted && <div data-ai-chip>{ai && <button data-ai-density-chip />}</div>}
     {mounted && <header ref={register} data-ai-has-auxiliary-actions="true">
       <div data-ai-left-group />
       {/* 헤더 넣기 자리(WP-1611) — 있을 때만 마지막 단계로 간다. */}
       {dock && <div {...{ [HEADER_DOCK_ATTR]: '' }} />}
       <div data-ai-actions>{folded ? '더보기' : '설정'}</div>
     </header>}
-    {chipMounted && createPortal(<div data-ai-chip>{ai && <button data-ai-density-chip />}</div>, document.body)}
-  </>
+  </div>
 }
 
 /**
@@ -79,7 +79,7 @@ describe('HeaderDensityProvider', () => {
 
     await act(async () => {
       view.rerender(<HeaderDensityProvider><Fixture mounted /></HeaderDensityProvider>)
-      // body 포털과 헤더가 같은 프레임에 바뀌어 두 관찰자가 모두 깨어난다.
+      // 셸 직속 틀과 헤더가 같은 프레임에 바뀌어 두 관찰자가 모두 깨어난다.
       screen.getByRole('banner').append(document.createElement('span'))
       expect(rect).not.toHaveBeenCalled()
     })
