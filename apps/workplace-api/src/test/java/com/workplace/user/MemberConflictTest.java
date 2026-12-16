@@ -162,6 +162,32 @@ class MemberConflictTest extends IntegrationTestBase {
   }
 
   @Test
+  void setRoles_staleScreen_conflictBeatsGuard() {
+    // 순서: 관리자 권한 없는 호출자가 [USER] 로 보는 사이 다른 관리자가 대상에게 ADMIN 을 줬다. 기대값 비교가 권한 가드보다
+    // 먼저라, 「ADMIN 제거」 권한 오류가 아니라 409 로 다시 읽게 한다.
+    long manager = member();
+    grant(manager, userRole);
+    userService.setUserRoles(target, List.of(adminRole), admin);
+
+    assertThatThrownBy(
+            () -> userService.setUserRoles(target, List.of(userRole), manager, List.of(userRole)))
+        .isInstanceOf(MemberConflictException.class);
+    assertThat(rolesOf(target)).containsExactly(adminRole);
+  }
+
+  @Test
+  void setActive_staleScreen_conflictBeatsGuard() {
+    // 순서: 관리자 권한 없는 호출자 기준으로 대상이 관리자가 되어 위임 상한에 걸리는 상황 — 기대값이 어긋나면 그 판정보다 409 가 먼저다.
+    long manager = member();
+    grant(manager, userRole);
+    grant(target, adminRole);
+
+    assertThatThrownBy(() -> userService.setUserActive(target, false, manager, false))
+        .isInstanceOf(MemberConflictException.class);
+    assertThat(statusOf(target)).isEqualTo("ACTIVE");
+  }
+
+  @Test
   void controller_roles_expectedDiffers_returns409WithCode() throws Exception {
     userService.setUserRoles(target, List.of(adminRole), admin);
     TenantContext.set(TENANT_ID);
