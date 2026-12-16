@@ -153,6 +153,59 @@ describe('HeaderDensityProvider', () => {
     await waitFor(() => expect(document.querySelector<HTMLElement>('[data-ai-chip]')?.style.getPropertyValue('--ai-actions-width')).toBe('100px'))
   })
 
+  // WP-2934: 헤더가 React 밖에서 다른 셸로 옮겨져도(NodeSlot 처럼) 새 셸의 틀을 다시 찾아야 한다.
+  it('헤더가 새 셸로 옮겨진 뒤 그 셸에 붙은 틀로 밀도를 다시 잰다', async () => {
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+      const left = this.hasAttribute('data-ai-chip') ? 120 : 0
+      return { left, right: left + 100, width: 100 } as DOMRect
+    })
+    render(<HeaderDensityProvider><Fixture mounted chipMounted={false} /></HeaderDensityProvider>)
+    expect(screen.getByRole('status').textContent).toBe('false/false')
+    const newShell = document.createElement('div')
+    newShell.setAttribute('data-ai-page-root', '')
+    document.body.append(newShell)
+    try {
+      newShell.append(screen.getByRole('banner'))
+      // 틀이 붙기 전에 변경 알림이 먼저 지나가게 한다 — 틀이 이미 붙은 뒤 알림이 오면 옛 코드도 우연히 찾는다.
+      await act(async () => { await Promise.resolve() })
+      const chip = document.createElement('div')
+      chip.setAttribute('data-ai-chip', '')
+      const densityChip = document.createElement('button')
+      densityChip.setAttribute('data-ai-density-chip', '')
+      chip.append(densityChip)
+      newShell.append(chip)
+      act(() => { window.dispatchEvent(new Event('resize')) })
+      await waitFor(() => expect(screen.getByRole('status').textContent).toBe('true/false'))
+    } finally {
+      newShell.remove()
+    }
+  })
+
+  it('셸이 바뀐 뒤에는 옛 셸에 붙은 틀 변화로 깨지 않는다', async () => {
+    const requestFrame = vi.fn<(callback: FrameRequestCallback) => number>().mockReturnValue(1)
+    vi.stubGlobal('requestAnimationFrame', requestFrame)
+    mockRects()
+    render(<HeaderDensityProvider><Fixture mounted chipMounted={false} /></HeaderDensityProvider>)
+    const oldShell = document.querySelector('[data-ai-page-root]')!
+    const newShell = document.createElement('div')
+    newShell.setAttribute('data-ai-page-root', '')
+    document.body.append(newShell)
+    try {
+      newShell.append(screen.getByRole('banner'))
+      // 크기 변화 경로가 attach 로 새 셸을 따라간다.
+      act(() => { window.dispatchEvent(new Event('resize')) })
+      await act(async () => { await Promise.resolve() })
+      // 앞선 예약(body 에 새 셸이 붙은 알림)을 비워 대기 상태를 풀고 호출 기록을 지운다.
+      act(() => { for (const [callback] of requestFrame.mock.calls) callback(0) })
+      requestFrame.mockClear()
+      oldShell.append(document.createElement('div'))
+      await act(async () => { await Promise.resolve() })
+      expect(requestFrame).not.toHaveBeenCalled()
+    } finally {
+      newShell.remove()
+    }
+  })
+
   // 아래 기하 모의값의 196 = 틀 폭 100 + 틀 오른쪽 검색·「?」 자리와 액션 앞 간격 96(WP-1505 에서 56 → 96).
   // 40px 늘어난 만큼 액션 오른쪽 경계(right·actionsRight)도 40 옮겨 칩 위치·복귀 여유는 예전 판정과 같은 값으로 둔다.
   it.each([-200, 100])('접기 안정 대기 중 액션 오른쪽 경계가 %ipx 이동해도 접기 폭만 복귀 여유로 쓴다', async (resize) => {

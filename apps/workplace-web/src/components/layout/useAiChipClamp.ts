@@ -7,6 +7,8 @@ import { type RefObject, useLayoutEffect } from 'react'
 
 import { TOP_CENTER_FRAME_SELECTOR } from '@/components/ai/aiPanelSurface'
 
+import { createShellRootObserver, touchesFrame } from './shellRootObserver'
+
 /** 칩과 좌측 그룹 사이 최소 간격(px). */
 const CHIP_GAP = 16
 /** 칩이 아무리 가까워도 남기는 좌측 그룹 최소 폭(px) — 칩이 그룹보다 왼쪽에 있는 극단 배치 대비. */
@@ -16,19 +18,10 @@ const CHIP_SELECTOR = TOP_CENTER_FRAME_SELECTOR
 /** 헤더 우측 액션 표식(Page.Header 의 data-ai-actions) — 액션 폭이 칩 left 를 결정한다(3 번째 min 항, WP-1415). */
 const ACTIONS_SELECTOR = '[data-ai-actions]'
 
-/** 변경된 노드가 칩이거나 칩을 품고 있는지 — body 직계 자식 변화 중 칩과 무관한 portal(토스트·팝오버 등)은 건너뛴다. */
-function touchesChip(records: MutationRecord[]) {
-  return records.some((r) =>
-    [...r.addedNodes, ...r.removedNodes].some(
-      (n) => n instanceof Element && (n.matches(CHIP_SELECTOR) || n.querySelector(CHIP_SELECTOR) != null),
-    ),
-  )
-}
-
 /**
  * group 의 style.maxWidth = 칩 좌측 − 그룹 좌측 − 16px(최소 120px). 칩이 없거나 released(헤더 넣기 단계, WP-1611)면 제한을 푼다.
  * 재측정 시점: 헤더 크기 변화(레일 토글·패널 열림/폭 조절·창 크기 — ResizeObserver),
- * 칩의 left 전환 종료(transitionend), body 직계 자식 중 칩이 붙거나 떨어질 때(MutationObserver).
+ * 칩의 left 전환 종료(transitionend), 셸 직속(WP-2925, 헤더가 옮겨지면 새 셸 — WP-2934)·body 직계 자식 중 칩이 붙거나 떨어질 때(MutationObserver).
  * 창 resize 는 헤더(콘텐츠 영역) 크기를 바꾸므로 ResizeObserver 가 함께 잡는다.
  * 관찰자 콜백은 한 프레임에 모아(requestAnimationFrame) rect 두 번 읽고 style 한 번 쓴다 — 첫 측정만 페인트 전에 바로 한다.
  */
@@ -50,7 +43,14 @@ export function useAiChipClamp(groupRef: RefObject<HTMLElement | null>, released
       if (e.target === chip && e.propertyName === 'left') schedule()
     }
 
+    // 칩은 셸 직속이라 헤더(그룹)가 속한 셸의 직속 자식 변화를 본다. 셸이 바뀌면 measure 가 관찰 대상을 옮긴다(WP-2934).
+    const shellObserver = createShellRootObserver((records) => {
+      if (touchesFrame(records)) schedule()
+    })
+
     const measure = () => {
+      // 그룹이 지금 속한 셸을 따라간다 — closest 만 쓰고 레이아웃은 읽지 않는다.
+      shellObserver.track(group)
       // 칩 portal 은 모드 전환·재마운트로 교체될 수 있어 매번 연결 상태를 확인하고 다시 찾는다.
       const found = document.querySelector<HTMLElement>(CHIP_SELECTOR)
       if (found !== chip) {
@@ -96,9 +96,13 @@ export function useAiChipClamp(groupRef: RefObject<HTMLElement | null>, released
     }
     observeActions()
     const mutationObserver = new MutationObserver((records) => {
-      if (touchesChip(records)) schedule()
+      if (touchesFrame(records)) schedule()
     })
     mutationObserver.observe(document.body, { childList: true })
+    // lg 경계의 셸 전환은 늘 창 크기 변화와 함께 온다 — 그때 그룹의 새 셸로 관찰을 옮기고, 셸이 바뀐 때만 다시 잰다(WP-2934).
+    // 셸이 그대로인 크기 변화는 위 ResizeObserver 가 잰다 — 여기서 또 재면 크기 변화마다 rect 읽기가 겹친다.
+    const onResize = () => { if (shellObserver.track(group)) schedule() }
+    window.addEventListener('resize', onResize)
     // 액션은 헤더(그룹의 부모) 자식이라 헤더의 childList 로 등장/교체를 감지한다.
     const header = group.parentElement
     let actionsMutationObserver: MutationObserver | null = null
@@ -111,6 +115,8 @@ export function useAiChipClamp(groupRef: RefObject<HTMLElement | null>, released
       clearTimeout(settlingTimer)
       resizeObserver.disconnect()
       mutationObserver.disconnect()
+      shellObserver.disconnect()
+      window.removeEventListener('resize', onResize)
       actionsMutationObserver?.disconnect()
       chip?.removeEventListener('transitionend', onTransitionEnd)
       group.style.maxWidth = ''

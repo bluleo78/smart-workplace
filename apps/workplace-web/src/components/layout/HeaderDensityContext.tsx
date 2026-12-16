@@ -2,9 +2,10 @@
 // 마지막 단계(docked, WP-1611)에서도 떠 있는 틀은 숨긴 채(visibility) 마운트돼 있어 같은 측정으로 복귀 시점을 판정한다.
 import { createContext, type ReactNode, useContext, useEffect, useState } from 'react'
 
-import { AI_PAGE_ROOT_SELECTOR, TOP_CENTER_FRAME_SELECTOR } from '@/components/ai/aiPanelSurface'
+import { TOP_CENTER_FRAME_SELECTOR } from '@/components/ai/aiPanelSurface'
 
 import { HEADER_DOCK_SELECTOR, type HeaderDensityState, nextHeaderDensityState } from './headerDensity'
+import { createShellRootObserver, touchesFrame } from './shellRootObserver'
 
 const expanded: HeaderDensityState = { folded: false, circle: false, docked: false }
 /** 두 밀도 상태가 같은지 — 단계가 바뀔 때만 다시 그리고 안정 대기를 건다. */
@@ -73,18 +74,29 @@ export function HeaderDensityProvider({ children }: { children: ReactNode }) {
     //  - 전환이 끊기면(패널 손잡이 끌기의 transition-none 등) 종료 이벤트가 오지 않고, 안정 대기(settling) 중에 온 종료는 건너뛰므로
     //    마지막 크기 변화 250ms 뒤에도 한 번 더 잰다(useAiChipClamp 의 안정 재측정과 같은 대비). 종료가 먼저 오면 그 예약은 거둔다.
     let trailing: ReturnType<typeof setTimeout> | undefined
-    const measureNowAndSettled = () => {
+    // WP-2934: 크기 변화 경로(resize·RO·안정 대기)도 잴 때마다 attach 로 지금 셸의 틀을 다시 찾는다.
+    // 헤더가 다른 셸로 옮겨져도 옛 틀을 붙들고 재지 않게 한다(attach 는 레이아웃을 읽지 않는다).
+    const remeasure = () => {
+      attach()
       measure()
+    }
+    const measureNowAndSettled = () => {
+      remeasure()
       clearTimeout(trailing)
-      trailing = setTimeout(measure, 250)
+      trailing = setTimeout(remeasure, 250)
     }
     const ro = new ResizeObserver(measureNowAndSettled)
+    // WP-2925: 상단 틀은 body 포털이 아니라 셸([data-ai-page-root]) 직속이라 body 관찰로는 늦게 붙는 틀을 못 본다.
+    // 셸 직속 자식만 보되(하위 트리 제외) 셸이 바뀌면 관찰 대상을 옮긴다(WP-2934).
+    const shellObserver = createShellRootObserver((records) => { if (touchesFrame(records)) scheduleMeasure() })
     const onTransitionEnd = (e: TransitionEvent) => {
       if (e.target !== chip || e.propertyName !== 'left' || settling) return
       clearTimeout(trailing)
       measure()
     }
-    const attach = () => {
+    function attach() {
+      // WP-2934: 헤더가 지금 속한 셸을 따라 관찰 대상을 옮긴다 — 셸 직속에 늦게 붙는 틀(WP-2925)을 새 셸에서도 본다.
+      shellObserver.track(header)
       const nextChip = document.querySelector<HTMLElement>(TOP_CENTER_FRAME_SELECTOR)
       const nextLeft = header?.querySelector<HTMLElement>('[data-ai-left-group]') ?? null
       const nextActions = header?.querySelector<HTMLElement>('[data-ai-actions]') ?? null
@@ -125,9 +137,6 @@ export function HeaderDensityProvider({ children }: { children: ReactNode }) {
     measure()
     const bodyObserver = new MutationObserver(scheduleMeasure)
     bodyObserver.observe(document.body, { childList: true })
-    // WP-2925: 상단 틀은 body 포털이 아니라 셸([data-ai-page-root]) 직속이라 body 관찰로는 늦게 붙는 틀을 못 본다 — 셸 직속 자식만 함께 본다(하위 트리는 보지 않아 본문 변경에 깨지 않는다).
-    const pageRoot = header?.closest(AI_PAGE_ROOT_SELECTOR)
-    if (pageRoot) bodyObserver.observe(pageRoot, { childList: true })
     const headerObserver = new MutationObserver(scheduleMeasure)
     if (header) headerObserver.observe(header, { childList: true, subtree: true, attributes: true, attributeFilter: ['data-ai-has-auxiliary-actions'] })
     window.addEventListener('resize', measureNowAndSettled)
@@ -138,6 +147,7 @@ export function HeaderDensityProvider({ children }: { children: ReactNode }) {
       clearTimeout(trailing)
       ro.disconnect()
       bodyObserver.disconnect()
+      shellObserver.disconnect()
       headerObserver.disconnect()
       window.removeEventListener('resize', measureNowAndSettled)
       chip?.removeEventListener('transitionend', onTransitionEnd)
