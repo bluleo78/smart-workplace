@@ -7,6 +7,7 @@ import static com.workplace.global.realtime.ResourceChangedEvent.OP_UPDATED;
 import com.workplace.global.dto.PageResponse;
 import com.workplace.global.security.PermissionChecker;
 import com.workplace.global.tenant.MembershipGuard;
+import com.workplace.global.tenant.TenantContext;
 import com.workplace.global.tenant.WorkspaceActive;
 import com.workplace.issue.dto.IssueStatuses;
 import com.workplace.issue.overview.status.ProjectStatusSummaryRepository;
@@ -17,6 +18,7 @@ import com.workplace.issue.service.EpicChildDetacher;
 import com.workplace.issue.service.IssueTypeService;
 import com.workplace.project.dto.AddMemberRequest;
 import com.workplace.project.dto.CreateProjectRequest;
+import com.workplace.project.dto.MemberAgentGroup;
 import com.workplace.project.dto.MemberResponse;
 import com.workplace.project.dto.MemberRow;
 import com.workplace.project.dto.ProjectResponse;
@@ -34,9 +36,12 @@ import com.workplace.user.dto.UserKind;
 import com.workplace.user.exception.UserNotFoundException;
 import com.workplace.user.repository.UserRepository;
 import java.time.OffsetDateTime;
+import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.stream.Collectors;
+import java.util.stream.Stream;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -369,7 +374,8 @@ public class ProjectService {
   public List<MemberResponse> listMembers(Long callerId, String projectKey) {
     // read 진입점(담당자 picker·멤버 표시) — OPEN 은 테넌트 전원 허용(assertReadable).
     ProjectRow project = accessGuard.assertReadable(projectKey, callerId);
-    List<MemberResponse> members = memberRepository.findEffectiveByProject(project.id());
+    List<MemberResponse> members =
+        orderAgentsBySettings(memberRepository.findEffectiveByProject(project.id()));
     if (!project.isPersonal()) return members;
     // 개인 프로젝트는 담당으로 새로 고를 수 있는 AI 가 주인의 개인 비서·공용 비서뿐이다(WP-2639) — 허용 밖 AI 에 표시를 달아 화면이 후보에서 뺀다.
     List<Long> agentIds =
@@ -382,6 +388,46 @@ public class ProjectService {
     return members.stream()
         .map(m -> disallowed.contains(m.userId()) ? m.withAssignable(false) : m)
         .toList();
+  }
+
+  /**
+   * 구성원 목록의 AI 를 에이전트 설정의 그룹·순서대로 놓고 그룹을 싣는다(WP-2917) — 담당자·멘션·필터 등 프로젝트 안의 모든 고르는 곳이 이 한 목록의 순서를
+   * 그대로 따른다.
+   *
+   * <p>사람 행은 받은 순서 그대로 앞에 두고, AI 행은 그 뒤에 (그룹 있는 AI → 그룹 순서·그룹 id, 그룹 없는 AI 는 뒤) 다음 (위치 순서, 위치 행이
+   * 없으면 맨 뒤)로 안정 정렬한다 — 동률은 받은 순서(추가 시각·user_id)가 이어진다. 같은 그룹 안 순서는 워크스페이스 전체 하나의 순서값을 그룹별로 거른 것이라
+   * 값 비교만으로 충분하다. AI 가 없으면 자리 조회를 건너뛴다.
+   */
+  private List<MemberResponse> orderAgentsBySettings(List<MemberResponse> members) {
+    Map<Boolean, List<MemberResponse>> byKind =
+        members.stream().collect(Collectors.partitioningBy(m -> UserKind.isAgent(m.kind())));
+    List<MemberResponse> agents = byKind.get(true);
+    if (agents.isEmpty()) return members;
+    Map<Long, ProjectMemberRepository.AgentPlacement> placements =
+        memberRepository.findAgentPlacements(
+            TenantContext.require(), agents.stream().map(MemberResponse::userId).toList());
+    // 그룹 없는 AI 는 뒤(nullsLast), 그다음 위치 순서(위치 행 없음은 뒤). Stream.sorted 는 안정 정렬이라 동률은 받은 순서를 지킨다.
+    Comparator<MemberResponse> bySettings =
+        Comparator.comparing(
+                MemberResponse::agentGroup,
+                Comparator.nullsLast(
+                    Comparator.comparingLong(MemberAgentGroup::sortOrder)
+                        .thenComparingLong(MemberAgentGroup::id)))
+            .thenComparing(
+                m -> {
+                  var placement = placements.get(m.userId());
+                  return placement == null ? null : placement.positionSortOrder();
+                },
+                Comparator.nullsLast(Comparator.<Long>naturalOrder()));
+    Stream<MemberResponse> sortedAgents =
+        agents.stream()
+            .map(
+                m -> {
+                  var placement = placements.get(m.userId());
+                  return placement == null ? m : m.withAgentGroup(placement.group());
+                })
+            .sorted(bySettings);
+    return Stream.concat(byKind.get(false).stream(), sortedAgents).toList();
   }
 
   /**

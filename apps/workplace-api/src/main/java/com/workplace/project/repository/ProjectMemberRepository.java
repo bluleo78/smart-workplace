@@ -1,5 +1,7 @@
 package com.workplace.project.repository;
 
+import static com.workplace.jooq.Tables.AGENT_GROUP;
+import static com.workplace.jooq.Tables.AGENT_LIST_POSITION;
 import static com.workplace.jooq.Tables.MEMBERSHIP;
 import static com.workplace.jooq.Tables.PROJECT;
 import static com.workplace.jooq.Tables.PROJECT_MEMBER;
@@ -11,6 +13,7 @@ import static org.jooq.impl.DSL.count;
 import com.workplace.global.share.ProjectMembership;
 import com.workplace.global.tenant.WorkspaceActive;
 import com.workplace.jooq.tables.ProjectMember;
+import com.workplace.project.dto.MemberAgentGroup;
 import com.workplace.project.dto.MemberResponse;
 import com.workplace.project.dto.MemberRow;
 import java.time.OffsetDateTime;
@@ -114,7 +117,8 @@ public class ProjectMemberRepository {
         created != null ? created.toInstant() : null,
         r.get(MEMBER_ACTIVE),
         true,
-        true);
+        true,
+        null);
   }
 
   /**
@@ -184,8 +188,60 @@ public class ProjectMemberRepository {
                       r.value5() != null ? r.value5().toInstant() : null,
                       true,
                       false,
-                      true));
+                      true,
+                      null));
             });
+    return out;
+  }
+
+  /**
+   * AI 한 명의 목록 자리(WP-2917) — 에이전트 설정이 정한 그룹과 순서.
+   *
+   * @param group 속한 그룹(없으면 null — 그룹 없는 AI)
+   * @param positionSortOrder 워크스페이스 전체에서 하나로 매긴 순서값(그룹 안 순서는 이 값을 그룹별로 거른 것)
+   */
+  public record AgentPlacement(MemberAgentGroup group, Long positionSortOrder) {}
+
+  /**
+   * 주어진 AI 들의 목록 자리를 한 번에 읽는다(WP-2917) — {@code agent_list_position} 에 그룹({@code agent_group})을
+   * LEFT JOIN 한다. 순서·그룹은 워크스페이스마다 따로이므로 두 표 모두 {@code tenantId} 로 거른다(RLS 위에 명시 조건을 한 번 더 건다). 위치
+   * 행이 없는 AI(개인 비서·새로 생긴 AI)는 결과에 없다 — 호출자가 맨 뒤로 보낸다.
+   *
+   * @return 사용자 id → 자리. AI 가 없으면 조회 없이 빈 맵.
+   */
+  public Map<Long, AgentPlacement> findAgentPlacements(
+      long tenantId, Collection<Long> agentUserIds) {
+    if (agentUserIds.isEmpty()) {
+      return Map.of();
+    }
+    Map<Long, AgentPlacement> out = new HashMap<>();
+    dsl.select(
+            AGENT_LIST_POSITION.AGENT_USER_ID,
+            AGENT_LIST_POSITION.SORT_ORDER,
+            AGENT_GROUP.ID,
+            AGENT_GROUP.NAME,
+            AGENT_GROUP.SORT_ORDER)
+        .from(AGENT_LIST_POSITION)
+        .leftJoin(AGENT_GROUP)
+        .on(AGENT_GROUP.ID.eq(AGENT_LIST_POSITION.GROUP_ID).and(AGENT_GROUP.TENANT_ID.eq(tenantId)))
+        .where(
+            AGENT_LIST_POSITION
+                .TENANT_ID
+                .eq(tenantId)
+                .and(AGENT_LIST_POSITION.AGENT_USER_ID.in(agentUserIds)))
+        .fetch()
+        .forEach(
+            r ->
+                out.put(
+                    r.get(AGENT_LIST_POSITION.AGENT_USER_ID),
+                    new AgentPlacement(
+                        r.get(AGENT_GROUP.ID) == null
+                            ? null
+                            : new MemberAgentGroup(
+                                r.get(AGENT_GROUP.ID),
+                                r.get(AGENT_GROUP.NAME),
+                                r.get(AGENT_GROUP.SORT_ORDER)),
+                        r.get(AGENT_LIST_POSITION.SORT_ORDER))));
     return out;
   }
 

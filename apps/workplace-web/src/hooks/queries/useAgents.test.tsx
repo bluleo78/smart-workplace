@@ -123,7 +123,8 @@ test('연달아 옮기면 앞 저장이 끝나도 뒤 순서를 덮지 않고, �
   expect(invalidate).not.toHaveBeenCalled();
   expect(ids(qc, false)).toEqual([2, 3, 1]);
   await act(async () => releases[1]());
-  await waitFor(() => expect(invalidate).toHaveBeenCalledTimes(1));
+  // 마지막 저장 뒤 한 번만 다시 받는다 — 에이전트 목록 하나와, 구성원 응답이 순서를 싣는 프로젝트 구성원 목록 하나(WP-2917).
+  await waitFor(() => expect(invalidate).toHaveBeenCalledTimes(2));
 });
 
 test('앞 저장이 실패해도 뒤 저장이 남았으면 되돌리지 않는다', async () => {

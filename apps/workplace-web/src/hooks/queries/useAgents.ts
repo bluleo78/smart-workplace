@@ -16,6 +16,7 @@ import { extractApiErrorCode, handleApiError, isConflictError } from "../../lib/
 import type { AgentResponse, AgentRuntime } from "../../types/agent";
 import { agentGroupKeys, agentKeys } from "./agentKeys";
 import { isLastPendingMutation } from "./isLastPendingMutation";
+import { invalidateAllProjectMembers } from "./useProjectMembers";
 
 // 키 팩토리는 agentKeys.ts — 기존 import 가 그대로 되도록 다시 내보낸다.
 export { agentKeys };
@@ -185,7 +186,10 @@ export function useReorderAgents() {
       );
     },
     onSettled: () => {
-      if (isLastPendingMutation(qc, REORDER_MUTATION_KEY)) return qc.invalidateQueries({ queryKey: agentKeys.all });
+      if (!isLastPendingMutation(qc, REORDER_MUTATION_KEY)) return;
+      // 에이전트 순서가 구성원 응답의 AI 순서를 정하므로 고르는 곳 목록도 다시 읽는다(WP-2917).
+      invalidateAllProjectMembers(qc);
+      return qc.invalidateQueries({ queryKey: agentKeys.all });
     },
   });
 }

@@ -52,6 +52,7 @@ export function createMember(overrides: Partial<MemberResponse> = {}): MemberRes
     kind: 'HUMAN',
     role: 'OWNER',
     createdAt: now,
+    agentGroup: null,
     ...overrides,
   };
 }

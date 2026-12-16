@@ -34,14 +34,26 @@ export function issueChatMentionCandidates(
   const usable = (m: { userId: number; username: string; kind: string }) =>
     m.kind !== 'AGENT' || (!inactive.has(m.userId) && !isOthersPersonalAssistant(m.username, viewerId));
 
+  // 참여자 응답엔 그룹이 없어 같은 userId 의 프로젝트 멤버 행에서 에이전트 그룹(WP-2917)을 찾아 붙인다(사람 행엔 그룹이 없다).
+  const groupOf = new Map((projectMembers ?? []).map((m) => [m.userId, m.agentGroup]));
   const out: MentionCandidate[] = threadMembers
     .filter(usable)
-    .map(({ userId, username, name, kind }) => ({ userId, username, name, kind }));
+    .map(({ userId, username, name, kind }) => toCandidate({ userId, username, name, kind }, groupOf.get(userId)));
   const seen = new Set(out.map((m) => m.userId));
   for (const m of projectMembers ?? []) {
     if (m.kind !== 'AGENT' || seen.has(m.userId) || !usable(m)) continue;
     seen.add(m.userId);
-    out.push({ userId: m.userId, username: m.username, name: m.name, kind: m.kind });
+    // 프로젝트 AI 는 서버가 준 순서(설정의 그룹·순서)를 그대로 따르고, 그룹은 보존한다(WP-2917).
+    out.push(toCandidate(m, m.agentGroup));
   }
   return out;
+}
+
+/** 멘션 후보 한 줄 — 그룹이 없으면 칸 자체를 두지 않는다(사람·그룹 없는 AI 후보 모양은 예전 그대로). */
+function toCandidate(
+  m: Pick<MentionCandidate, 'userId' | 'username' | 'name' | 'kind'>,
+  agentGroup: MentionCandidate['agentGroup'] | undefined,
+): MentionCandidate {
+  const base = { userId: m.userId, username: m.username, name: m.name, kind: m.kind };
+  return agentGroup ? { ...base, agentGroup } : base;
 }
