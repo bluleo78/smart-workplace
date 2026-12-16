@@ -20,7 +20,7 @@ import type {
 } from '@/types/home';
 
 /** 첫 토큰 전 정지 시 빈 말풍선 대신 보일 문구. */
-export const STOPPED_EMPTY = '응답을 중단했어요.';
+export const STOPPED_EMPTY = '응답을 중단했습니다.';
 /** 첫 토큰 전 서버 시간 초과로 끝났을 때 빈 말풍선 대신 보일 문구 — 사용자가 멈춘 것이 아님을 알린다. */
 export const TIMEOUT_EMPTY = '시간 초과로 중단됨';
 /** 첫 토큰 전 오류 시 빈 말풍선 대신 보일 문구. */
@@ -237,16 +237,19 @@ const EMPTY_BY_KIND: Record<NonNullable<MessageTurn['interrupted']>, string> = {
  */
 const USER_FACING_FAIL_REASONS = [
   // 개인 비서 Gen:iA 로그인 만료(WP-2175) — HomeChatService.LOGIN_EXPIRED_MESSAGE 와 같은 값.
-  'Gen:iA 로그인이 만료됐어요 — 설정 › 개인 비서에서 다시 로그인해 주세요.',
+  'Gen:iA 로그인이 만료됐습니다 — 설정 › 개인 비서에서 다시 로그인해 주세요.',
   // 일반 실패 — AiAgentChatClient.GENERIC_ERROR 와 같은 값.
   'AI 구성 요청에 실패했어요. 잠시 후 다시 시도해주세요.',
-  // 턴이 끝나지 않고 끝났을 때 — HomeChatService 의 안내 문구.
-  'AI 응답이 완료되지 않았어요. 잠시 후 다시 시도해주세요.',
+  // 턴이 끝나지 않고 끝났을 때 — HomeChatService·AiAgentChatClient 의 안내 문구.
+  'AI 응답이 완료되지 않았습니다. 잠시 후 다시 시도해주세요.',
   // 예외 메시지가 없을 때의 기본 문구 — HomeChatService 의 fallback.
   '채팅 처리 중 오류가 발생했습니다',
   // 홈 컴포저 미설정(503) — AiAgentChatClient 가 주는 유일한 안내성 문구다. 재시도가 아니라 관리자 문의가 안내라서
   // 화이트리스트에서 빠지면 「다시 시도해 주세요」 로 바뀌어 잘못된 지시가 된다.
   'AI 홈 컴포저가 아직 설정되지 않았어요. 관리자에게 문의해주세요.',
+  // 배포 사이 옛 서버가 아직 보내는 해요체 문구(WP-2948) — 위 로그인 만료·턴 미완료의 옛 글자다. 이 변경이 담긴 릴리스 다음 릴리스에서 이 두 줄을 지운다.
+  'Gen:iA 로그인이 만료됐어요 — 설정 › 개인 비서에서 다시 로그인해 주세요.',
+  'AI 응답이 완료되지 않았어요. 잠시 후 다시 시도해주세요.',
 ];
 
 /**

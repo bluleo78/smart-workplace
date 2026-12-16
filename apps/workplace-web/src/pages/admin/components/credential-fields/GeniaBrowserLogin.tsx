@@ -15,7 +15,7 @@ import { formatGeniaLoginRemaining } from '@/lib/geniaLogin';
 import type { GeniaLoginSucceeded } from '@/types/agentAccount';
 
 /** 아무것도 시작하지 않았을 때의 안내 — 계정 창 기준(붙여 넣기 칸이 아래에 있다는 뜻). 개인 비서는 idleHint 로 바꾼다. */
-const IDLE_HINT = '지금 로그인한 내 Gen:iA 계정을 Microsoft 로그인으로 넣어요. 다른 사람의 계정은 아래에 로그인 정보를 붙여 넣어요.';
+const IDLE_HINT = '지금 로그인한 내 Gen:iA 계정을 Microsoft 로그인으로 넣습니다. 다른 사람의 계정은 아래에 로그인 정보를 붙여 넣습니다.';
 
 interface Props {
   /** 다시 로그인할 계정 — 주면 그 계정의 로그인 정보만 바꾼다(수정 창). 없으면 새 계정을 만든다. 개인 비서는 안 쓴다(진행만 새로 시작). */
@@ -62,7 +62,7 @@ export function GeniaBrowserLogin({
   /** 시작 응답·상태 조회 결과 → 화면. 404(진행이 지워짐)는 useGeniaLoginAt 이 만료(EXPIRED)로 바꿔 준다. */
   function toView(): View {
     if (start.isPending) return { kind: 'starting' };
-    if (start.isError) return { kind: 'error', message: extractApiError(start.error, 'Gen:iA 로그인을 시작하지 못했어요') };
+    if (start.isError) return { kind: 'error', message: extractApiError(start.error, 'Gen:iA 로그인을 시작하지 못했습니다') };
     if (loginId == null) return { kind: 'idle' };
     // 그 밖의 조회 실패(잠깐 끊김)는 마지막 상태를 그대로 보인다 — 대기면 다음 간격에 다시 묻는다.
     const data = login.data;
@@ -177,7 +177,7 @@ export function GeniaBrowserLogin({
       )}
       {view.kind === 'expired' && (
         <div className="flex flex-wrap items-center gap-2 text-sm">
-          <span>로그인 시간이 지났어요 — </span>
+          <span>로그인 시간이 지났습니다 — </span>
           {retryButton}
         </div>
       )}

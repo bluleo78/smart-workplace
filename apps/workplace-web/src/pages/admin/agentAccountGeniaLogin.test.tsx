@@ -105,7 +105,7 @@ test('Gen:iA 를 고르면 붙여 넣기 칸은 그대로 두고 [로그인] 단
   await user.click(within(dialog).getByTestId('agent-account-kind-genia'))
   expect(within(dialog).getByTestId('genia-login-start')).toHaveTextContent('로그인')
   expect(dialog).toHaveTextContent(
-    '지금 로그인한 내 Gen:iA 계정을 Microsoft 로그인으로 넣어요. 다른 사람의 계정은 아래에 로그인 정보를 붙여 넣어요.',
+    '지금 로그인한 내 Gen:iA 계정을 Microsoft 로그인으로 넣습니다. 다른 사람의 계정은 아래에 로그인 정보를 붙여 넣습니다.',
   )
   // 붙여 넣기 경로는 그대로
   expect(within(dialog).getByTestId('agent-account-login-warning')).toBeInTheDocument()
@@ -216,7 +216,7 @@ test('대기 → 성공이면 「로그인됨 — me@iacloud.kr」, 목록을 �
   expect(calls.cancels).toEqual([])
 })
 
-test('만료면 「로그인 시간이 지났어요 — 다시 시도」, [다시 시도] 는 새로 시작한다', async () => {
+test('만료면 「로그인 시간이 지났습니다 — 다시 시도」, [다시 시도] 는 새로 시작한다', async () => {
   const { user, calls } = renderLogin({
     start: [() => ({ status: 201, body: createGeniaLogin({ id: 'login-1' }) }), () => ({ status: 201, body: createGeniaLogin({ id: 'login-2' }) })],
     polls: [() => ({ status: 200, body: createGeniaLogin({ status: 'EXPIRED', authorizeUrl: null }) })],
@@ -226,7 +226,7 @@ test('만료면 「로그인 시간이 지났어요 — 다시 시도」, [다�
   await within(dialog).findByTestId('genia-login-open')
   await tickPoll()
   const retry = await within(dialog).findByTestId('genia-login-retry')
-  expect(dialog).toHaveTextContent('로그인 시간이 지났어요 —')
+  expect(dialog).toHaveTextContent('로그인 시간이 지났습니다 —')
   expect(retry).toHaveTextContent('다시 시도')
   expect(within(dialog).queryByTestId('genia-login-open')).not.toBeInTheDocument()
   await user.click(retry)
@@ -241,7 +241,7 @@ test('상태 조회가 404 면 만료와 같은 화면, 다시 묻지 않는다'
   await within(dialog).findByTestId('genia-login-open')
   await tickPoll()
   expect(await within(dialog).findByTestId('genia-login-retry')).toBeInTheDocument()
-  expect(dialog).toHaveTextContent('로그인 시간이 지났어요 —')
+  expect(dialog).toHaveTextContent('로그인 시간이 지났습니다 —')
   // 진행이 없어졌으니 더 묻지 않는다 — 마지막 성공 값(PENDING)이 남아 있어도 폴링이 멈춰야 한다
   const pollsAfter = calls.polls.length
   await tickPoll()

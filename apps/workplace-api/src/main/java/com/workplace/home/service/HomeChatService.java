@@ -94,7 +94,7 @@ public class HomeChatService {
    * WP-2175: 개인 비서 Gen:iA 로그인이 만료돼 홈 비서 호출에 실패했을 때 안내하는 문구 — 설정 화면의 「다시 로그인」으로 이어지게 한다. 테스트가 이 값을
    * 고정해 갈림을 검증한다.
    */
-  static final String LOGIN_EXPIRED_MESSAGE = "Gen:iA 로그인이 만료됐어요 — 설정 › 개인 비서에서 다시 로그인해 주세요.";
+  static final String LOGIN_EXPIRED_MESSAGE = "Gen:iA 로그인이 만료됐습니다 — 설정 › 개인 비서에서 다시 로그인해 주세요.";
 
   private final HomeSessionService sessionService;
   private final HomeProposalService proposalService;
@@ -262,7 +262,7 @@ public class HomeChatService {
       HomeChatRequest.Space space) {
     // 1) enabled 확인 — 비활성이면 시작 전 예외로 단락.
     if (!aiAgentProperties.enabled()) {
-      throw new HomeChatUnavailableException("AI 채팅 기능이 현재 비활성화되어 있어요.");
+      throw new HomeChatUnavailableException("AI 채팅 기능이 현재 비활성화되어 있습니다.");
     }
 
     // WP-234: 공백뿐인 본문은 ""로 정규화(저장·ai-agent 전달 공통 — ai-agent 는 빈 문자열만 기본 문구로 바꾼다).
@@ -526,7 +526,7 @@ public class HomeChatService {
         if (Thread.currentThread().isInterrupted() || reservation.cancelReason() != null) {
           turn.cancel();
         } else {
-          turn.fail("AI 응답이 완료되지 않았어요. 잠시 후 다시 시도해주세요.");
+          turn.fail("AI 응답이 완료되지 않았습니다. 잠시 후 다시 시도해주세요.");
         }
       }
     } catch (Exception e) {

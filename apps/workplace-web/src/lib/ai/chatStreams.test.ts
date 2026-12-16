@@ -148,11 +148,11 @@ describe('이벤트 라우팅·키 교체', () => {
     ev(s, 'error', {
       correlationId: 'corr-a',
       sessionId: 's-a',
-      message: 'Gen:iA 로그인이 만료됐어요 — 설정 › 개인 비서에서 다시 로그인해 주세요.',
+      message: 'Gen:iA 로그인이 만료됐습니다 — 설정 › 개인 비서에서 다시 로그인해 주세요.',
     });
     expect(turnsOf(s, 's-a')?.[1]).toEqual({
       role: 'assistant',
-      content: 'Gen:iA 로그인이 만료됐어요 — 설정 › 개인 비서에서 다시 로그인해 주세요.',
+      content: 'Gen:iA 로그인이 만료됐습니다 — 설정 › 개인 비서에서 다시 로그인해 주세요.',
     });
   });
 
@@ -186,7 +186,7 @@ describe('대화별 세대 가드', () => {
     expect(s.stopLocal('s-a')).toBe('corr-a');
     ev(s, 'delta', { correlationId: 'corr-a', sessionId: 's-a', text: '늦은 A' });
     ev(s, 'delta', { correlationId: 'corr-b', sessionId: 's-b', text: 'B 계속' });
-    expect(turnsOf(s, 's-a')?.[1]).toEqual({ role: 'assistant', content: '응답을 중단했어요.' });
+    expect(turnsOf(s, 's-a')?.[1]).toEqual({ role: 'assistant', content: '응답을 중단했습니다.' });
     expect(turnsOf(s, 's-b')?.[1]).toMatchObject({ content: 'B 계속' });
   });
 
@@ -247,7 +247,7 @@ describe('대화별 세대 가드', () => {
     s.failStart(key, gen, correlationId, '실패');
     const e = s.getSnapshot().entries.get(key);
     expect(e).toMatchObject({ correlationId: null, pending: false });
-    expect(e?.turns[1]).toEqual({ role: 'assistant', content: '응답을 중단했어요.' });
+    expect(e?.turns[1]).toEqual({ role: 'assistant', content: '응답을 중단했습니다.' });
     expect(sendBlocked(s.getSnapshot())).toBe(false);
   });
 
