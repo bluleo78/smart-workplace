@@ -281,7 +281,7 @@ class UserControllerTest extends WebMvcSliceTestBase {
   @Test
   void setUserRoles_withPermission_returnsNoContent() throws Exception {
     mockAuthentication("role:assign");
-    SetRolesRequest request = new SetRolesRequest(List.of(1L, 2L));
+    SetRolesRequest request = new SetRolesRequest(List.of(1L, 2L), null);
 
     mockMvc
         .perform(
@@ -291,14 +291,14 @@ class UserControllerTest extends WebMvcSliceTestBase {
                 .content(objectMapper.writeValueAsString(request)))
         .andExpect(status().isNoContent());
 
-    verify(userService).setUserRoles(eq(2L), eq(List.of(1L, 2L)), any());
+    verify(userService).setUserRoles(eq(2L), eq(List.of(1L, 2L)), any(), isNull());
   }
 
   @Test
   void setUserRoles_withEmptyRoleIds_returnsBadRequest() throws Exception {
     // 빈 roleIds 는 @NotEmpty 검증 실패 → 400 Bad Request (#150)
     mockAuthentication("role:assign");
-    SetRolesRequest request = new SetRolesRequest(List.of());
+    SetRolesRequest request = new SetRolesRequest(List.of(), null);
 
     mockMvc
         .perform(
@@ -329,7 +329,7 @@ class UserControllerTest extends WebMvcSliceTestBase {
   @Test
   void setUserActive_withPermission_returnsNoContent() throws Exception {
     mockAuthentication("user:write");
-    SetActiveRequest request = new SetActiveRequest(false);
+    SetActiveRequest request = new SetActiveRequest(false, null);
 
     mockMvc
         .perform(
@@ -339,7 +339,7 @@ class UserControllerTest extends WebMvcSliceTestBase {
                 .content(objectMapper.writeValueAsString(request)))
         .andExpect(status().isNoContent());
 
-    verify(userService).setUserActive(2L, false, 1L);
+    verify(userService).setUserActive(2L, false, 1L, null);
   }
 
   @Test

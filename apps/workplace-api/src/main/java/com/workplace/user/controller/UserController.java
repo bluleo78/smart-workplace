@@ -173,7 +173,7 @@ public class UserController {
       @PathVariable Long id,
       @Valid @RequestBody SetRolesRequest request) {
     Long callerId = (Long) authentication.getPrincipal();
-    userService.setUserRoles(id, request.roleIds(), callerId);
+    userService.setUserRoles(id, request.roleIds(), callerId, request.expectedRoleIds());
     return ResponseEntity.noContent().build();
   }
 
@@ -185,7 +185,7 @@ public class UserController {
       @Valid @RequestBody SetActiveRequest request) {
     // WP-567: 정지·복구 감사 로그의 행위자.
     Long callerId = (Long) authentication.getPrincipal();
-    userService.setUserActive(id, request.active(), callerId);
+    userService.setUserActive(id, request.active(), callerId, request.expectedActive());
     return ResponseEntity.noContent().build();
   }
 }

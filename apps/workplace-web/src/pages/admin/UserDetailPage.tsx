@@ -115,8 +115,14 @@ export default function UserDetailPage() {
       </SettingsSection>
 
       {/* 활성 상태·역할 할당 — 에이전트 상세와 같은 섹션(WP-1075). key 로 다른 사용자 전환 시 역할 선택을 다시 시드한다 —
-          형제끼리 key 가 겹치면 React 중복 key 오류라 섹션마다 접두어를 붙인다(WP-1591). */}
-      <UserActiveSection key={`active-${user.id}`} user={user} onChanged={(active) => setUser({ ...user, isActive: active })} />
+          형제끼리 key 가 겹치면 React 중복 key 오류라 섹션마다 접두어를 붙인다(WP-1591).
+          활성 변경은 요청·충돌 재조회를 기다린 뒤 불리므로 함수형 갱신으로 그사이 저장된 역할을 덮지 않는다 —
+          옛 역할이 되살아나면 다음 역할 저장이 낡은 expectedRoleIds 로 거짓 충돌(409)을 낸다(WP-2919). */}
+      <UserActiveSection
+        key={`active-${user.id}`}
+        user={user}
+        onChanged={(active) => setUser((prev) => (prev ? { ...prev, isActive: active } : prev))}
+      />
       <UserRolesSection key={`roles-${user.id}`} data-help="user.roles" user={user} allRoles={allRoles} onSaved={setUser} />
     </SettingsPage>
   );
