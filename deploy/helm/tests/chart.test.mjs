@@ -160,8 +160,8 @@ test('메일 서버 내부망 허용 목록은 api 가 ConfigMap 으로 받고 �
   assert.match(BASE_DOCS.get('ConfigMap/smart-workplace-config'), /MAIL_ALLOWED_INTERNAL_HOSTS: ""/);
 });
 
-test('모델 서버 주소 허용 목록은 api(ConfigMap)·ai-agent 가 같은 키로 받는다 — 운영은 사내 모델 서버 하나만(WP-596)', () => {
-  assert.match(BASE_DOCS.get('ConfigMap/smart-workplace-config'), /MODEL_URL_ALLOWED_HOSTS: "genia-code-server\.iacloud\.kr"/);
+test('모델 서버 주소 허용 목록은 api(ConfigMap)·ai-agent 가 같은 키로 받는다 — 운영은 사내 모델 서버 호스트와 IP 192.168.190.30(WP-596·WP-2924)', () => {
+  assert.match(BASE_DOCS.get('ConfigMap/smart-workplace-config'), /MODEL_URL_ALLOWED_HOSTS: "genia-code-server\.iacloud\.kr,192\.168\.190\.30"/);
   assert.match(
     BASE_DOCS.get('Deployment/ai-agent'),
     /name: MODEL_URL_ALLOWED_HOSTS\n\s+valueFrom:\n\s+configMapKeyRef:\n\s+name: smart-workplace-config\n\s+key: MODEL_URL_ALLOWED_HOSTS/,
