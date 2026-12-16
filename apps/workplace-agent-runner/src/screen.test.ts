@@ -152,7 +152,7 @@ describe('openScreen', () => {
     socket.text({ type: 'input', enabled: true });
     socket.binary('rm -rf /');
     await new Promise((r) => setTimeout(r, 0));
-    expect(socket.json()).toContainEqual({ type: 'error', message: '이 실행 환경은 작업 화면 입력을 허용하지 않아요' });
+    expect(socket.json()).toContainEqual({ type: 'error', message: '이 실행 환경은 작업 화면 입력을 허용하지 않습니다' });
     expect(exec.attaches()).toHaveLength(1);
     expect(first.closed).toBe(false);
     expect(seen).toEqual([]);
@@ -910,11 +910,11 @@ describe('openScreen', () => {
   it('endsWithReasonWhenExecExitsOrPodMissing', async () => {
     const { socket, exec } = await open();
     exec.attaches()[0].onExit('Failure: command terminated with non-zero exit code: exit code 3');
-    expect(socket.json()).toContainEqual({ type: 'status', state: 'ended', reason: 'AI의 작업 화면이 아직 준비되지 않았어요' });
+    expect(socket.json()).toContainEqual({ type: 'status', state: 'ended', reason: 'AI의 작업 화면이 아직 준비되지 않았습니다' });
     expect(socket.closed).not.toBeNull();
 
     const missing = await open(new FakeExec(), null);
-    expect(missing.socket.json()).toEqual([{ type: 'status', state: 'ended', reason: 'AI 작업 공간이 떠 있지 않아요' }]);
+    expect(missing.socket.json()).toEqual([{ type: 'status', state: 'ended', reason: 'AI 작업 공간이 떠 있지 않습니다' }]);
     expect(missing.exec.runs).toEqual([]);
     expect(openScreenCount()).toBe(0);
   });
@@ -937,7 +937,7 @@ describe('openScreen', () => {
       },
       { sessionId: 's-1', agentUserId: 7 },
     );
-    expect(socket.json()).toEqual([{ type: 'status', state: 'ended', reason: 'AI 작업 공간 상태를 확인하지 못했어요 — 잠시 뒤 다시 열어 주세요' }]);
+    expect(socket.json()).toEqual([{ type: 'status', state: 'ended', reason: 'AI 작업 공간 상태를 확인하지 못했습니다 — 잠시 뒤 다시 열어 주세요' }]);
     expect(socket.closed).toEqual({ code: 1000, reason: 'ended' });
     expect(log.warn.mock.calls).toEqual([['작업 화면용 Pod 조회 실패', { agentUserId: 7, error: msg }]]);
     expect(exec.runs).toEqual([]);
@@ -951,7 +951,7 @@ describe('openScreen', () => {
     expect(socket.json()).toContainEqual({
       type: 'status',
       state: 'ended',
-      reason: '실행 환경 runner 에 작업 화면 권한(pods/exec)이 없어요 — runner 차트를 업그레이드하세요',
+      reason: '실행 환경 runner 에 작업 화면 권한(pods/exec)이 없습니다 — runner 차트를 업그레이드하세요',
     });
     expect(openScreenCount()).toBe(0);
   });
@@ -977,7 +977,7 @@ describe('helpers', () => {
     ]);
   });
   it('execFailureReasonDefaultsToGenericLine', () => {
-    expect(execFailureReason('socket hang up')).toBe('작업 화면 연결이 끊겼어요');
+    expect(execFailureReason('socket hang up')).toBe('작업 화면 연결이 끊겼습니다');
   });
   it('screenSocketUrlUsesWsScheme', () => {
     expect(screenSocketUrl('https://works.example', 'a-b')).toBe('wss://works.example/api/v1/agent-runtime/runner/screen/a-b');

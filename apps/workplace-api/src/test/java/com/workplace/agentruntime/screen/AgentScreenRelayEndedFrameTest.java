@@ -263,9 +263,9 @@ class AgentScreenRelayEndedFrameTest {
     assertThat(p.browser).as("attachBrowser 없이 끝낸다").isNull();
 
     // 브라우저가 없는 세션을 4시간 제한으로 닫는다 — 브라우저가 없어도 기록은 한 번 불려야 한다.
-    relay.close(p, "4시간이 지나 닫았어요", true);
+    relay.close(p, "4시간이 지나 닫았습니다", true);
 
-    verify(screenService).recordClosed(eq(1L), eq(id), eq("4시간이 지나 닫았어요"));
+    verify(screenService).recordClosed(eq(1L), eq(id), eq("4시간이 지나 닫았습니다"));
   }
 
   /** 경계 — 브라우저가 스스로 닫은 소켓(isOpen == false)에는 끝남 알림도 드레인 대기도 건너뛰어야 한다(닫힌 소켓에 2초를 쓰지 않는다). */
@@ -747,7 +747,7 @@ class AgentScreenRelayEndedFrameTest {
     p.browser = stuck;
 
     long start = System.currentTimeMillis();
-    relay.close(p, "4시간이 지나 닫았어요", true);
+    relay.close(p, "4시간이 지나 닫았습니다", true);
     long elapsed = System.currentTimeMillis() - start;
 
     assertThat(elapsed).as("끝남 알림을 못 넣었으면 드레인 상한(2_000 ms)을 쓰지 않는다").isLessThan(1_500);

@@ -820,9 +820,9 @@ class MailDraftIntegrationTest extends ExternalClientMockedTestBase {
     assertThat(dsl.fetchCount(MAIL_DRAFT, MAIL_DRAFT.USER_ID.eq(me))).isZero();
     // 상한 초과는 웹 저장 상태 줄에 그대로 보일 짧은 한국어 문구
     // (발송과 같은 MailComposeLimits 검사라 문구는 message 에 실린다)
-    postDraft(me, tooMany).andExpect(jsonPath("$.message").value("받는사람이 너무 많아요"));
-    postDraft(me, longSubject).andExpect(jsonPath("$.message").value("제목이 너무 길어요"));
-    postDraft(me, longAddr).andExpect(jsonPath("$.message").value("주소가 너무 길어요"));
+    postDraft(me, tooMany).andExpect(jsonPath("$.message").value("받는사람이 너무 많습니다"));
+    postDraft(me, longSubject).andExpect(jsonPath("$.message").value("제목이 너무 깁니다"));
+    postDraft(me, longAddr).andExpect(jsonPath("$.message").value("주소가 너무 깁니다"));
 
     // 상한 바로 아래는 저장된다
     Map<String, Object> edge = body(acc);
@@ -1294,7 +1294,7 @@ class MailDraftIntegrationTest extends ExternalClientMockedTestBase {
                 null),
             new MailSendRequest(
                 List.of("a@x.com"), List.of(), List.of(), "가".repeat(501), "<p>b</p>", "b", null));
-    List<String> messages = List.of("받는사람이 너무 많아요", "숨은참조가 너무 많아요", "주소가 너무 길어요", "제목이 너무 길어요");
+    List<String> messages = List.of("받는사람이 너무 많습니다", "숨은참조가 너무 많습니다", "주소가 너무 깁니다", "제목이 너무 깁니다");
     for (int i = 0; i < bad.size(); i++) {
       MailSendRequest req = bad.get(i);
       assertThatThrownBy(() -> composeService.validateSendable(me, acc, req))

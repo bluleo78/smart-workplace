@@ -637,7 +637,7 @@ class AgentScreenRelayTest extends IntegrationTestBase {
     second.browser().sendMessage(text("{\"type\":\"input\",\"enabled\":true}"));
     JsonNode err = om.readTree((String) second.b().next());
     assertThat(err.get("type").asString()).isEqualTo("error");
-    assertThat(err.get("message").asString()).isEqualTo("다른 관리자가 이미 입력 중이에요");
+    assertThat(err.get("message").asString()).isEqualTo("다른 관리자가 이미 입력 중입니다");
     second.browser().sendMessage(text("{\"type\":\"resize\",\"cols\":1,\"rows\":1}"));
     assertThat(om.readTree((String) second.r().next()).get("type").asString()).isEqualTo("resize");
   }
@@ -663,7 +663,7 @@ class AgentScreenRelayTest extends IntegrationTestBase {
                               .where(AGENT_SCREEN_SESSION.ID.eq(id))
                               .fetchOne());
               assertThat(row.getClosedAt()).isNotNull();
-              assertThat(row.getCloseReason()).isEqualTo("관리자가 화면을 닫았어요");
+              assertThat(row.getCloseReason()).isEqualTo("관리자가 화면을 닫았습니다");
             });
   }
 

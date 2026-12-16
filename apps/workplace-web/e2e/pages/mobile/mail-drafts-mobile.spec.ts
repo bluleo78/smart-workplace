@@ -94,7 +94,7 @@ test('저장 검증 오류는 모바일에선 원인만 빨간 글씨로 잘리�
     (u) => u.pathname === '/api/v1/mail/drafts',
     (route) =>
       route.request().method() === 'POST'
-        ? route.fulfill({ status: 400, json: { status: 400, message: '받는사람이 너무 많아요' } })
+        ? route.fulfill({ status: 400, json: { status: 400, message: '받는사람이 너무 많습니다' } })
         : route.fallback(),
   )
   await page.goto('/mail/1')
@@ -107,11 +107,11 @@ test('저장 검증 오류는 모바일에선 원인만 빨간 글씨로 잘리�
   const status = page.getByTestId('mail-compose-save-status')
   await expect(status).toHaveAttribute('data-status', 'invalid')
   // 낭독(텍스트)·title 은 전체 문구
-  await expect(status).toHaveText('저장하지 못했습니다 · 받는사람이 너무 많아요')
-  await expect(status).toHaveAttribute('title', '저장하지 못했습니다 · 받는사람이 너무 많아요')
+  await expect(status).toHaveText('저장하지 못했습니다 · 받는사람이 너무 많습니다')
+  await expect(status).toHaveAttribute('title', '저장하지 못했습니다 · 받는사람이 너무 많습니다')
   // 화면에 보이는 글은 원인만, 잘리지 않게 — 좁으면 2줄까지 줄바꿈한다(상단 바가 그만큼 높아진다, WP-1787 예약 ⋯ 추가 뒤)
   const visible = status.locator('[data-part="message"]')
-  await expect(visible).toHaveText('받는사람이 너무 많아요')
+  await expect(visible).toHaveText('받는사람이 너무 많습니다')
   expect(await visible.evaluate((el) => el.scrollWidth <= el.clientWidth && el.scrollHeight <= el.clientHeight)).toBe(true)
   // 버튼은 그대로 44px 이고, 높아진 상단 바 안에 상태 줄이 들어간다(본문 위로 넘치지 않는다)
   const discard = (await page.getByTestId('mail-compose-discard').boundingBox())!

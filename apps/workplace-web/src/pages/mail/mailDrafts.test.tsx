@@ -997,7 +997,7 @@ test('제목은 500자까지만 들어가고, 저장이 400 검증 오류면 원
   const server = draftServer()
   let reject = true
   // 서버 상한 검사(MailComposeLimits)와 같은 모양 — 문구는 message 에, errors 는 없다
-  server.override.post = () => (reject ? HttpResponse.json({ status: 400, message: '받는사람이 너무 많아요' }, { status: 400 }) : undefined)
+  server.override.post = () => (reject ? HttpResponse.json({ status: 400, message: '받는사람이 너무 많습니다' }, { status: 400 }) : undefined)
   const view = renderDrafts(server, '/mail/1')
   await openNew(view)
   await view.user.click(subject())
@@ -1007,8 +1007,8 @@ test('제목은 500자까지만 들어가고, 저장이 400 검증 오류면 원
   await tick(DEBOUNCE)
   await waitFor(() => expect(server.posts).toHaveLength(1))
   await waitFor(() => expect(status()).toHaveAttribute('data-status', 'invalid'))
-  expect(status()).toHaveTextContent('저장하지 못했습니다 · 받는사람이 너무 많아요')
-  expect(status()).toHaveAttribute('title', '저장하지 못했습니다 · 받는사람이 너무 많아요')
+  expect(status()).toHaveTextContent('저장하지 못했습니다 · 받는사람이 너무 많습니다')
+  expect(status()).toHaveAttribute('title', '저장하지 못했습니다 · 받는사람이 너무 많습니다')
   expect(screen.queryByTestId('mail-compose-save-retry')).not.toBeInTheDocument()
   await tick(DEBOUNCE * 2)
   expect(server.posts).toHaveLength(1)

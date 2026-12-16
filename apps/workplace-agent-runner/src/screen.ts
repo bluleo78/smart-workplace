@@ -128,9 +128,9 @@ export function windowIndex(v: unknown): number | null {
 
 /** exec 오류를 관리자에게 보일 한 줄로 — 옛 차트(pods/exec 권한 없음)는 고칠 방법까지. */
 export function execFailureReason(message: string): string {
-  if (/\b403\b|forbidden/i.test(message)) return '실행 환경 runner 에 작업 화면 권한(pods/exec)이 없어요 — runner 차트를 업그레이드하세요';
-  if (/exit code 3|작업 화면이 아직 없습니다/.test(message)) return 'AI의 작업 화면이 아직 준비되지 않았어요';
-  return '작업 화면 연결이 끊겼어요';
+  if (/\b403\b|forbidden/i.test(message)) return '실행 환경 runner 에 작업 화면 권한(pods/exec)이 없습니다 — runner 차트를 업그레이드하세요';
+  if (/exit code 3|작업 화면이 아직 없습니다/.test(message)) return 'AI의 작업 화면이 아직 준비되지 않았습니다';
+  return '작업 화면 연결이 끊겼습니다';
 }
 
 /** 열린 화면 수 — MAX_SCREENS 를 넘으면 새 요청을 받지 않는다. */
@@ -214,7 +214,7 @@ export async function openScreen(deps: ScreenDeps, req: ScreenRequest): Promise<
   socket.onClose(() => finish());
 
   // WP-2409: 조회가 던진 것(60초 제한 시간 등)을 「Pod 없음(null)」과 구별한다 — 작업 공간이 살아 있는데
-  // 「떠 있지 않아요」로 단정하지 않게, 경고 로그를 남기고 다른 안내로 끝낸다. 오류 메시지만 남긴다(키·토큰 원문 없음).
+  // 「떠 있지 않습니다」로 단정하지 않게, 경고 로그를 남기고 다른 안내로 끝낸다. 오류 메시지만 남긴다(키·토큰 원문 없음).
   let lookupFailed = false;
   const pod = await deps.findAgentPod(req.agentUserId).catch((e: unknown) => {
     lookupFailed = true;
@@ -223,11 +223,11 @@ export async function openScreen(deps: ScreenDeps, req: ScreenRequest): Promise<
   });
   if (closed) return;
   if (lookupFailed) {
-    finish('AI 작업 공간 상태를 확인하지 못했어요 — 잠시 뒤 다시 열어 주세요');
+    finish('AI 작업 공간 상태를 확인하지 못했습니다 — 잠시 뒤 다시 열어 주세요');
     return;
   }
   if (!pod) {
-    finish('AI 작업 공간이 떠 있지 않아요');
+    finish('AI 작업 공간이 떠 있지 않습니다');
     return;
   }
 
@@ -420,7 +420,7 @@ export async function openScreen(deps: ScreenDeps, req: ScreenRequest): Promise<
       tty: true,
       onExit: (error) => {
         if (mine !== generation || closed) return;
-        finish(error ? execFailureReason(error) : '작업 화면이 닫혔어요');
+        finish(error ? execFailureReason(error) : '작업 화면이 닫혔습니다');
       },
     });
     // 기다리는 동안 다시 붙기·닫기가 왔으면 이 exec 는 버린다(남기면 tmux 클라이언트가 하나 더 붙은 채 출력을 겹쳐 쓴다).
@@ -486,7 +486,7 @@ export async function openScreen(deps: ScreenDeps, req: ScreenRequest): Promise<
       }
     } else if (msg.type === 'input' && typeof msg.enabled === 'boolean' && msg.enabled !== input) {
       if (msg.enabled && !deps.allowInput) {
-        socket.send(JSON.stringify({ type: 'error', message: '이 실행 환경은 작업 화면 입력을 허용하지 않아요' }));
+        socket.send(JSON.stringify({ type: 'error', message: '이 실행 환경은 작업 화면 입력을 허용하지 않습니다' }));
         return;
       }
       input = msg.enabled;

@@ -223,7 +223,7 @@ public class AgentScreenService {
     OffsetDateTime cutoff =
         OffsetDateTime.now().minus(AgentScreenRelay.MAX_LIFETIME).minusMinutes(5);
     tenantScopedRunner.forEachActiveTenant(
-        t -> screens.closeOpenedBefore(cutoff, "작업 화면 서버가 끊겨 닫혔어요"));
+        t -> screens.closeOpenedBefore(cutoff, "작업 화면 서버가 끊겨 닫혔습니다"));
     // 죽은 파드가 남긴 임대 지난 경로 행을 모든 AI 에 걸쳐 지운다(WP-1978 리뷰 후속 ④) — 예약 때의 정리는 같은 AI 의 행만 지워, 다시 화면을
     // 열지 않는 AI 의 행이 쌓인다. 판정은 임대로 하므로 남아 있어도 틀리지는 않지만 표가 커지지 않게. 실패해도 다음 시간에 다시 한다.
     try {

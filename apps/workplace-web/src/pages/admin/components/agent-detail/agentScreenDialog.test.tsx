@@ -110,8 +110,8 @@ describe('AgentScreenDialog', () => {
     expect(screen.queryByTestId('agent-screen-input-band')).not.toBeInTheDocument()
     ws.frame({ type: 'input', enabled: true, allowed: true })
     expect(screen.getByTestId('agent-screen-input-band')).toHaveTextContent('입력 중 — 치는 키가 AI 화면에 그대로 갑니다.')
-    ws.frame({ type: 'error', message: '다른 관리자가 이미 입력 중이에요' })
-    expect(screen.getByRole('alert')).toHaveTextContent('다른 관리자가 이미 입력 중이에요')
+    ws.frame({ type: 'error', message: '다른 관리자가 이미 입력 중입니다' })
+    expect(screen.getByRole('alert')).toHaveTextContent('다른 관리자가 이미 입력 중입니다')
   })
 
   test('창 탭은 고른 창만 밑줄 켜짐 모양이고, 다른 창을 고르면 따라 옮겨 간다 (WP-2166·WP-2827)', async () => {
@@ -145,8 +145,8 @@ describe('AgentScreenDialog', () => {
   test('shows the reason when the screen ends and 다시 연결 opens a new session', async () => {
     const { user } = open()
     const ws = await socket()
-    ws.frame({ type: 'status', state: 'ended', reason: 'AI 작업 공간이 떠 있지 않아요' })
-    expect(screen.getByTestId('agent-screen-ended')).toHaveTextContent('AI 작업 공간이 떠 있지 않아요')
+    ws.frame({ type: 'status', state: 'ended', reason: 'AI 작업 공간이 떠 있지 않습니다' })
+    expect(screen.getByTestId('agent-screen-ended')).toHaveTextContent('AI 작업 공간이 떠 있지 않습니다')
     FakeSocket.last = null
     await user.click(screen.getByRole('button', { name: '다시 연결' }))
     expect(await socket()).not.toBe(ws)

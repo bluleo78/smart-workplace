@@ -395,13 +395,13 @@ test('fresh 라도 새 창에서 고쳤으면 지우지 않고 저장한 뒤 sav
 
 test('새 창 ✕ 가 검증 오류(400)로 저장하지 못하면 그 사유를 알리고 창을 남긴다', async () => {
   const close = vi.spyOn(window, 'close').mockImplementation(() => {})
-  const put = record('put', '/api/v1/mail/drafts/7', () => HttpResponse.json({ status: 400, message: '제목이 너무 길어요. 줄여 주세요.' }, { status: 400 }))
+  const put = record('put', '/api/v1/mail/drafts/7', () => HttpResponse.json({ status: 400, message: '제목이 너무 깁니다. 줄여 주세요.' }, { status: 400 }))
   const view = renderWindow([put.handler])
   const subject = () => screen.getByTestId('mail-compose-subject')
   await waitFor(() => expect(subject()).toHaveValue('새 창 메일'))
   await view.user.type(subject(), '!')
   await view.user.click(screen.getByTestId('mail-compose-close'))
-  expect(await screen.findByText('제목이 너무 길어요')).toBeInTheDocument()
+  expect(await screen.findByText('제목이 너무 깁니다')).toBeInTheDocument()
   expect(close).not.toHaveBeenCalled()
 })
 

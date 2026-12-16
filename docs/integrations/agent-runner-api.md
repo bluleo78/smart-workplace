@@ -211,7 +211,7 @@ Works 가 그 AI 의 키(`ak_…`)를 새로 발급해 **원문을 이 응답으
    data:{"sessionId":"6f1c…-uuid","agentUserId":12}
    ```
 
-2. **화면 소켓 — `GET /api/v1/agent-runtime/runner/screen/{sessionId}` (WebSocket 업그레이드).** 다른 runner API 와 같이 `Authorization: Bearer rt_…` 로 인증한다. 세션의 테넌트·위치가 토큰의 것과 같아야 하고(다른 위치의 유효한 토큰도 403), 세션당 runner 소켓은 하나다(두 번째는 403). 알림을 받고 **15초 안에** 붙지 않으면 Works 가 세션을 닫는다(브라우저에 「실행 환경에 연결하지 못했어요」).
+2. **화면 소켓 — `GET /api/v1/agent-runtime/runner/screen/{sessionId}` (WebSocket 업그레이드).** 다른 runner API 와 같이 `Authorization: Bearer rt_…` 로 인증한다. 세션의 테넌트·위치가 토큰의 것과 같아야 하고(다른 위치의 유효한 토큰도 403), 세션당 runner 소켓은 하나다(두 번째는 403). 알림을 받고 **15초 안에** 붙지 않으면 Works 가 세션을 닫는다(브라우저에 「실행 환경에 연결하지 못했습니다」).
 3. **프레임** — 한 프레임은 64KB 까지.
 
    | 방향 | 종류 | 내용 |
@@ -223,8 +223,8 @@ Works 가 그 AI 의 키(`ak_…`)를 새로 발급해 **원문을 이 응답으
 
    - `pane` 의 `window`(0 이상 정수, 칸이 속한 창 번호)가 runner 가 기억한 지금 창과 다르면 runner 는 창을 먼저 고른(select) 뒤 그 칸을 확대한다 — 칸 목록을 받은 창과 어긋나도 그 창의 칸이 확대된다. 옛 runner 는 `window` 를 모른다(칸만 확대). 칸 목록 조회도 창·칸 고르기와 한 줄로 세워 `panes` 의 `window` 가 같은 시점의 창을 가리킨다.
    - 칸 확대(`pane`)는 보기 세션의 tmux zoom 이라 보는 동안 AI 창도 그 칸이 확대되고, 화면을 닫으면 되돌린다. 되돌리기는 exec 가 끝날 때(agent-screen 의 HUP/TERM trap)에 기대며, 신호 없이 프로세스가 남으면 보는 관리자가 없는 상태의 다음 attach 가 풀어 준다. 다시 붙을 때(예: 입력 허용 전환)는 runner 가 고른 칸을 `agent-screen attach --pane <칸 id>` 로 넘겨 새 보기 세션에서 바로 다시 확대한다. 다른 관리자가 그 창을 보고 있거나 다시 붙는 중인 보기 세션이 남아 있으면 확대를 풀지 않는다.
-   - **입력은 runner 가 켰다고 알릴 때 열린다.** 브라우저의 `{"type":"input","enabled":true}` 는 runner 로 넘길 뿐이고, Works 는 runner 가 `{"type":"input","enabled":true,…}` 를 보낸 순간부터 키 입력을 넘기며 그때 세션 기록(`input_enabled_at/by`)과 감사 로그 「작업 화면 입력 허용」을 남긴다. 위치가 입력을 허용하지 않으면(차트 `screen.allowInput` 끔) runner 는 `{"type":"error","message":"이 실행 환경은 작업 화면 입력을 허용하지 않아요"}` 로 답하고 켜지 않는다. runner 가 `enabled:false` 를 보내면(또는 브라우저가 끄기를 보내면 바로) 키 입력을 다시 버린다.
-   - 같은 AI 의 다른 화면이 이미 입력 중이면 Works 는 브라우저의 켜기 요청을 runner 로 넘기지 않고 브라우저에 `{"type":"error","message":"다른 관리자가 이미 입력 중이에요"}` 를 보낸다. 그 사이 runner 가 켰다고 알려 와도 Works 는 runner 에 `{"type":"input","enabled":false}` 를 보내고 그 알림을 넘기지 않는다.
+   - **입력은 runner 가 켰다고 알릴 때 열린다.** 브라우저의 `{"type":"input","enabled":true}` 는 runner 로 넘길 뿐이고, Works 는 runner 가 `{"type":"input","enabled":true,…}` 를 보낸 순간부터 키 입력을 넘기며 그때 세션 기록(`input_enabled_at/by`)과 감사 로그 「작업 화면 입력 허용」을 남긴다. 위치가 입력을 허용하지 않으면(차트 `screen.allowInput` 끔) runner 는 `{"type":"error","message":"이 실행 환경은 작업 화면 입력을 허용하지 않습니다"}` 로 답하고 켜지 않는다. runner 가 `enabled:false` 를 보내면(또는 브라우저가 끄기를 보내면 바로) 키 입력을 다시 버린다.
+   - 같은 AI 의 다른 화면이 이미 입력 중이면 Works 는 브라우저의 켜기 요청을 runner 로 넘기지 않고 브라우저에 `{"type":"error","message":"다른 관리자가 이미 입력 중입니다"}` 를 보낸다. 그 사이 runner 가 켰다고 알려 와도 Works 는 runner 에 `{"type":"input","enabled":false}` 를 보내고 그 알림을 넘기지 않는다.
    - 넘긴 키 입력은 약 1초마다 감사 기록(`agent_screen_input`, 제어 문자는 `\x1b` 표기)에 남는다. 세션당 1MB 까지이고, 넘으면 「[기록 상한 — 이후 입력은 기록하지 않음]」 한 줄을 남기고 기록만 멈춘다(입력은 계속 넘긴다).
 4. **수명** — Works 가 25초마다 양쪽에 ping 을 보낸다. 30분 동안 오간 프레임이 없거나 연 지 4시간이 지나면 닫는다. 한쪽이 닫히면 다른 쪽도 닫힌다 — runner 쪽 소켓이 닫히면 화면 세션은 끝난 것이다(다시 붙지 않는다). Works 가 닫을 때는 브라우저에 `{"type":"status","state":"ended","reason":"…"}` 를 먼저 보낸다.
 
