@@ -42,8 +42,14 @@ const KIND_ROLES: RoleResponse[] = [
 /**
  * 상세·역할 목록과 쓰기 API. 역할 저장(PUT roles)·활성 변경(PUT active) 본문을 모은다.
  * 로그인 사용자는 testAuthValue(id 1) — 내 계정 상세는 id 1 로 연다.
+ * activeResponse 로 활성 변경 응답을 갈아 끼워 서버 거절(409) 같은 경우를 재현한다(WP-2921).
  */
-function renderDetail(user = INITIAL_USER, roles: RoleResponse[] = ROLES_LIST) {
+function renderDetail(
+  user = INITIAL_USER,
+  roles: RoleResponse[] = ROLES_LIST,
+  // HttpResponse 는 본문 타입 제네릭(MSW 2.14)이라 타입 인자 없이는 못 써서 Response 로 받는다.
+  activeResponse: () => Response = () => new HttpResponse(null, { status: 204 }),
+) {
   const calls = { roleSaves: [] as unknown[], actives: [] as unknown[] }
   const view = renderScreen(
     <Routes>
@@ -60,7 +66,7 @@ function renderDetail(user = INITIAL_USER, roles: RoleResponse[] = ROLES_LIST) {
         }),
         http.put(`/api/v1/users/${user.id}/active`, async ({ request }) => {
           calls.actives.push(await request.json())
-          return new HttpResponse(null, { status: 204 })
+          return activeResponse()
         }),
       ],
     },
@@ -135,4 +141,26 @@ test('상세를 열어도 React 중복 key 오류가 나지 않는다 (WP-1591)'
   } finally {
     errors.mockRestore()
   }
+})
+
+test('계정이 꺼진 구성원의 활성화가 거절되면 이유 토스트만 뜨고 스위치는 그대로다 (WP-2921)', async () => {
+  const off = createUserDetail({
+    id: USER_ID,
+    name: '꺼진 계정',
+    username: `user${USER_ID}`,
+    email: `user${USER_ID}@example.com`,
+    roles: [ROLES_LIST[0]],
+    isActive: false,
+  })
+  const { user, calls } = renderDetail(off, ROLES_LIST, () =>
+    HttpResponse.json({ message: '계정 자체가 비활성이라 워크스페이스 활성 상태를 켜 수 없습니다' }, { status: 409 }),
+  )
+  const toggle = await screen.findByRole('switch', { name: '활성 상태' })
+  expect(toggle).not.toBeChecked()
+
+  await user.click(toggle)
+
+  expect(await screen.findByText('계정 자체가 비활성이라 워크스페이스 활성 상태를 켜 수 없습니다')).toBeInTheDocument()
+  expect(screen.getByRole('switch', { name: '활성 상태' })).not.toBeChecked()
+  expect(calls.actives).toEqual([{ active: true }])
 })

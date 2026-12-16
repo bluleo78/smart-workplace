@@ -933,24 +933,32 @@ public class UserService {
    * #setUserActive} 도 같은 본체(checkSetActive)를 호출하므로 술어 포크가 없다.
    *
    * @throws UserNotFoundException 사용자 없음 · 현재 테넌트 비멤버(정지된 멤버는 멤버로 본다 — 재활성화 가능, WP-417)
-   * @throws IllegalStateException 마지막 활성 ADMIN 을 비활성화하려 함
+   * @throws IllegalStateException 마지막 활성 ADMIN 을 비활성화하려 함 · 계정 자체가 비활성이라 활성화할 수 없음(WP-2921)
    */
   @Transactional(readOnly = true)
   public void validateSetActive(Long userId, boolean active, Long callerId) {
     checkSetActive(userId, active, callerId, requireTenant());
   }
 
-  /** {@link #validateSetActive} 술어 본체 — 실행 경로는 잠금과 함께 이미 확정한 테넌트를 넘긴다. */
+  /**
+   * {@link #validateSetActive} 술어 본체 — 실행 경로는 잠금과 함께 이미 확정한 테넌트를 넘긴다.
+   *
+   * @throws IllegalStateException 계정 자체가 비활성이라 활성화할 수 없음(WP-2921)
+   */
   private void checkSetActive(Long userId, boolean active, Long callerId, Long tenantId) {
-    if (!userRepository.existsById(userId)) {
-      throw UserNotFoundException.ofId(userId);
-    }
+    UserResponse target = loadUser(userId); // 존재하지 않으면 UserNotFoundException — 기존 existsById 자리
     // WP-568: 자기 자신 정지 차단 — 자기 ADMIN 제거(#57)와 같은 자기 잠금 방지. 화면만 막으면 API·AI 확인카드 경로로 잠길 수 있었다.
     if (!active && userId.equals(callerId)) {
       throw new IllegalArgumentException("자기 자신은 정지할 수 없습니다");
     }
     // 대상이 현재 테넌트 멤버가 아니면 타 테넌트 사용자를 비활성화할 수 없다 (#811).
     requireMember(userId, tenantId);
+    // WP-2921: 계정 자체가 꺼져 있으면 멤버십만 바꿔도 아무것도 안 바뀐다 — 성공으로 가장하지 않고 거절한다.
+    // 확인 카드 사전검증(validateSetActive)도 같은 술어를 쓰므로 실행 전에 같은 이유로 막힌다.
+    // 위치는 계획이 정한 requireMember 바로 뒤 — 대상의 상태에 관한 판정이라 호출자 권한 검사(roleGrantGuard) 전에 둔다.
+    if (active && !target.isActive()) {
+      throw new IllegalStateException("계정 자체가 비활성이라 워크스페이스 활성 상태를 켜 수 없습니다");
+    }
     // WP-729: 역할 할당(WP-599)과 같은 위임 상한 — 자기보다 넓은 권한을 가진 구성원(관리자 등)은 정지·해제하지 못한다.
     // 호출자 없음(null)은 사람 요청이 아닌 내부 호출이다 — API·확인 카드·AI 삭제 경로는 늘 로그인한 호출자를 넘긴다.
     if (callerId != null) roleGrantGuard.requireCanManageUser(callerId, userId);
