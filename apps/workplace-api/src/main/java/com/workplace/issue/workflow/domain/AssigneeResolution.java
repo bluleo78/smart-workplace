@@ -184,6 +184,39 @@ public final class AssigneeResolution {
   }
 
   /**
+   * 고른 시작 단계의 담당(WP-2911) — 후보(pool)는 그 노드 역할 구성원이다. 요청(requested)이 있으면 모두 후보 안이어야 하고(아니면
+   * ASSIGNEE_NOT_IN_ROLE) 그 사람들이 담당이다. 없으면 지금 이슈 담당 ∩ 후보 → 후보가 한 명이면 그 사람 → 그래도 없으면
+   * ASSIGNEE_REQUIRED.
+   *
+   * <p>왜 매치를 보지 않나: 고른 단계는 시작 규칙을 거치지 않아 매치한 사람이 없다. 시작 규칙 경로에 assigneeIds 를 준 경우도 요청이 있으므로 이 판정(후보
+   * 안 검사)만 쓴다.
+   *
+   * @param target 머무는 task 노드
+   * @param requested 요청 담당(빈 목록·null 은 보내지 않은 것, 중복은 한 번)
+   */
+  public static Resolution forChosen(
+      Node target, List<Long> requested, Collection<Long> issueAssignees, RunRoleMembers members) {
+    String y = roleLabel(target);
+    List<Long> pool = members.nodeIds(target);
+    List<Long> req = distinct(requested);
+    if (!req.isEmpty()) {
+      return pool.containsAll(req)
+          ? Resolution.ok(req)
+          : Resolution.fail(MoveViolation.assigneeNotInRole(y, usernames(pool, members)));
+    }
+    List<Long> fromIssue = keepIn(issueAssignees, pool);
+    if (!fromIssue.isEmpty()) {
+      return Resolution.ok(fromIssue);
+    }
+    if (pool.size() == 1) {
+      return Resolution.ok(pool);
+    }
+    return Resolution.fail(
+        MoveViolation.assigneeRequired(
+            y, usernames(pool, members), "시작할 단계의 담당을 이 역할 중에서 골라 주세요."));
+  }
+
+  /**
    * view 의 결과별 후보(설계 §11) — 바로 task 는 표대로, 바로 end 는 빈 목록·false, decision 을 지나면 목적을 모르므로 역할이면 X
    * 구성원·아니면 빈 목록이고 required 는 null.
    *

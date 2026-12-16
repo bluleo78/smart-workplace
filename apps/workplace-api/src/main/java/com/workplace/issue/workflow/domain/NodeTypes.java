@@ -19,6 +19,9 @@ public final class NodeTypes {
   /** 사람이 맡아 머무는 노드(질문 답변 노드 포함). */
   public static final String HUMAN_TASK = "human_task";
 
+  /** 분기 노드 — 머물지 않고 조건에 따라 다음으로 지나간다. */
+  public static final String DECISION = "decision";
+
   private NodeTypes() {}
 
   /** 사람·AI 가 머무는 노드인지(agent_task·human_task). */

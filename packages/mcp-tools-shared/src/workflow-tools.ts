@@ -41,6 +41,9 @@ export const startIssueWorkflowInput = z.object({
   issueKey: z.string().min(1),
   // 생략하면 켜진 게시본이 하나일 때 그것을 쓴다(여럿이면 이름 목록과 함께 거절).
   workflowName: nullAsOmitted(z.string().trim().min(1)),
+  // 시작 단계(노드 키)·담당(username) — 둘 다 생략하면 시작 규칙대로(WP-2911). 규칙 밖 단계는 프로젝트 관리자만.
+  startNode: nullAsOmitted(z.string().trim().min(1)),
+  assignees: nullAsOmitted(z.array(z.string().min(1))),
 });
 export const moveIssueWorkflowInput = z.object({
   issueKey: z.string().min(1),
@@ -629,12 +632,17 @@ export function buildWorkflowTools(
       // 같은 이슈에 다시 부르면 ALREADY_ACTIVE 로 거절된다 — 멱등이 아니다. 실행을 새로 만들 뿐 지우지 않아 destructive 도 아니다.
       hints: { destructive: false, idempotent: false },
       description:
-        'Starts a project workflow on an issue. workflowName picks by name; omit if only one is published+enabled.',
+        'Starts a workflow on an issue. workflowName: omit if one enabled. Optional startNode (key), assignees (usernames); off-rule steps: manager only.',
       inputSchema: startIssueWorkflowInput,
       async handler(args) {
-        const { issueKey, workflowName } = startIssueWorkflowInput.parse(args);
-        const chosen = pickWorkflow(await client.listWorkflows(parseIssueKey(issueKey).projectKey), workflowName);
-        return viewJson(await client.startIssueWorkflow(issueKey, chosen.id), client);
+        const { issueKey, workflowName, startNode, assignees } = startIssueWorkflowInput.parse(args);
+        const projectKey = parseIssueKey(issueKey).projectKey;
+        const chosen = pickWorkflow(await client.listWorkflows(projectKey), workflowName);
+        // 담당 username 을 id 로 먼저 푼다 — 못 찾으면 서버를 부르기 전에 던진다(move 와 같은 resolveAssigneeIds).
+        const assigneeIds = assignees?.length ? await resolveAssigneeIds(client, projectKey, assignees) : undefined;
+        // 빈 값 걸러 내기는 rest-client 가 한다 — 여기선 고른 값을 그대로 넘긴다.
+        const opts = startNode || assigneeIds ? { ...(startNode && { startNode }), ...(assigneeIds && { assigneeIds }) } : undefined;
+        return viewJson(await client.startIssueWorkflow(issueKey, chosen.id, opts), client);
       },
     },
     {
@@ -722,7 +730,7 @@ export function buildWorkflowTools(
       // 성공하면 revision 이 올라 같은 요청을 다시 보내면 409(STALE)·422(UNCHANGED)다 — 재시도가 같은 결과가 아니라 idempotent 가 아니다.
       hints: { destructive: false, idempotent: false },
       description:
-        'Reassigns the current node to assignees (usernames, within its candidates), keeping the node; needs manage permission. ' +
+        'Reassigns the current node to assignees (usernames, within candidates), keeping the node; needs manage permission. ' +
         'Give nodeKey, expectedRevision, runId from get_issue_workflow; WORKFLOW_STALE if changed.',
       inputSchema: reassignIssueWorkflowInput,
       async handler(args) {
@@ -751,7 +759,7 @@ export function buildWorkflowTools(
       app: 'issue',
       kind: 'read',
       description:
-        'Workflow nodes assigned to me now (my turn), oldest first. nodeType human_task or agent_task (AI nodes, even when not issue assignee); when omitted, defaults to agent_task if the caller is an AI, human_task if a person; projectKey narrows.',
+        'Workflow nodes assigned to me now (my turn), oldest first. nodeType human_task or agent_task (AI nodes, even when not issue assignee); default agent_task for an AI caller, human_task for a person; projectKey narrows.',
       inputSchema: listMyWorkflowTurnsInput,
       async handler(args) {
         const { nodeType, projectKey } = listMyWorkflowTurnsInput.parse(args);
@@ -780,7 +788,7 @@ export function buildWorkflowTools(
       app: 'project',
       kind: 'read',
       description:
-        'Project workflows (rows flag start triggers); with name: draft YAML, problems, published YAML if different, assignments+warnings. ' +
+        'Project workflows (rows flag start triggers); name: draft YAML, problems, published YAML if different, assignments+warnings. ' +
         'YAML `name` optional, ignored; triggers: no key = defaults, [] = never starts; `on: schedule` = KST daily/weekly creates an issue then starts. ' +
         "outline: true = line ranges per section/node; path 'nodes.x[.field]' = that block only (with name). " + START_LABEL_HELP,
       inputSchema: getWorkflowInput,

@@ -1404,8 +1404,8 @@ export interface MyWorkflowTurnRow {
 export interface WorkflowToolClient {
   /** GET /issues/{id}/workflow — 이슈 키 → 이슈 id 를 조회해 쓴다. */
   getIssueWorkflow(issueKey: string): Promise<IssueWorkflowViewRow>;
-  /** POST /issues/{id}/workflow/start { workflowId }. */
-  startIssueWorkflow(issueKey: string, workflowId: number): Promise<IssueWorkflowViewRow>;
+  /** POST /issues/{id}/workflow/start { workflowId, startNode?, assigneeIds? } — 시작 단계·담당은 고를 때만(WP-2911). */
+  startIssueWorkflow(issueKey: string, workflowId: number, opts?: { startNode?: string; assigneeIds?: number[] }): Promise<IssueWorkflowViewRow>;
   /** POST /issues/{id}/workflow/move. */
   moveIssueWorkflow(issueKey: string, body: MoveWorkflowBody): Promise<IssueWorkflowViewRow>;
   /** POST /issues/{id}/workflow/recover — 멈춘(SUSPENDED) 실행의 조치. */

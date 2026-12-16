@@ -397,8 +397,14 @@ export function createSharedToolClient(http: HttpLike): SharedToolClient {
     async getIssueWorkflow(issueKey) {
       return (await http.get(`/issues/${await issueId(issueKey)}/workflow`)).data;
     },
-    async startIssueWorkflow(issueKey, workflowId) {
-      return (await http.post(`/issues/${await issueId(issueKey)}/workflow/start`, { workflowId })).data;
+    async startIssueWorkflow(issueKey, workflowId, opts) {
+      // 고른 칸만 본문에 싣는다 — 없으면 { workflowId } 그대로(하위 호환).
+      const body = {
+        workflowId,
+        ...(opts?.startNode && { startNode: opts.startNode }),
+        ...(opts?.assigneeIds?.length && { assigneeIds: opts.assigneeIds }),
+      };
+      return (await http.post(`/issues/${await issueId(issueKey)}/workflow/start`, body)).data;
     },
     async moveIssueWorkflow(issueKey, body) {
       return (await http.post(`/issues/${await issueId(issueKey)}/workflow/move`, body)).data;
