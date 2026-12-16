@@ -108,6 +108,33 @@ test('맨 위 한 줄에 어제 완료·마감 지남·답변 필요, 누르면 
   expect(location()).toBe('/me/tasks/overview')
 })
 
+// WP-2926 — 헤더 부제의 보조 링크 두 갈래(비빈 「n건이 나를 기다림」·빈 상태 「구독 중 n건」)와 오늘 요약 링크가
+// WCAG 2.2 최소 타깃(24×24) 박스 클래스·터치 확장 클래스를 모두 받는지 단언한다. 한 갈래만 고치면 다른 갈래가
+// 결함 그대로 남으므로 두 갈래를 각각 확인한다.
+test('부제 보조 링크 둘 다 24×24 타깃 클래스와 터치 확장을 받는다(WP-2926)', async () => {
+  // 비빈 상태 — 「n건이 나를 기다림」 갈래
+  renderTasks([createIssue({ id: 1, number: 1, title: '진행 작업', status: 'IN_PROGRESS' })], [])
+  const today = await screen.findByTestId('dash-mytasks-today')
+  expect(today).toHaveClass('py-1.5', 'mb-3', 'pointer-coarse:after:-inset-[5px]')
+  const waiting = screen.getByRole('link', { name: /^\d+\+?건\s*이 나를 기다림$/ })
+  expect(waiting).toHaveClass('min-h-7', 'inline-flex', 'pointer-coarse:after:-inset-[5px]')
+  cleanup()
+
+  // 빈 상태 — 「구독 중 n건」 갈래(같은 자리의 다른 마크업). 같은 「구독 중 …」으로 시작하는 빈 상태 안내 링크
+  // (「구독 중 오늘 n건 변동 →」)와 겹치지 않게 끝까지 붙은 「n건」으로 끝나는 선택자를 쓴다.
+  renderTasks([], [createIssue({ id: 20, number: 20, updatedAt: new Date().toISOString() })])
+  await screen.findByTestId('dash-mytasks-today')
+  const watched = screen.getByRole('link', { name: /^구독 중 \d+건$/ })
+  expect(watched).toHaveClass('min-h-7', 'inline-flex', 'pointer-coarse:after:-inset-[5px]')
+  // 리뷰 지적 1 회귀 — 글자가 링크 바로 아래 텍스트로 두면 inline-flex 의 익명 flex 항목이 되어 브라우저 렌더에서
+  // 끝 공백(「구독 중 」)이 사라지고 화면이 「구독 중1건」으로 붙는다. 글자 전체를 감싸는 span 을 확인하려면
+  // **첫 자식 span 이 글자 전부를 담는지** 봐야 한다 — Link 의 textContent 는 깨진 마크업에서도 같고,
+  // element 자식 수는 텍스트 노드를 세지 않아 어느 쪽이든 1이다(jsdom 은 레이아웃이 없어 공백 차이는 못 본다).
+  expect(watched.textContent).toBe('구독 중 1건')
+  expect(watched.firstElementChild?.tagName).toBe('SPAN')
+  expect(watched.firstElementChild?.textContent).toBe('구독 중 1건')
+})
+
 test('어제/오늘 요약만 실패하면 그 줄 자리에 실패 안내와 다시 시도를 보이고 목록은 그대로 둔다(WP-2566)', async () => {
   renderTasks([createIssue({ id: 1, number: 1, title: '진행 작업', status: 'IN_PROGRESS' })], [], 'fail')
   expect(await screen.findByRole('link', { name: '진행 중 →' })).toBeInTheDocument()
