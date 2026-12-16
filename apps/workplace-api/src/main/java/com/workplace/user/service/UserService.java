@@ -766,26 +766,15 @@ public class UserService {
   }
 
   /**
-   * 역할 교체. WP-2919: expectedRoleIds(화면이 본 역할 id 집합, 순서 무관)가 있으면 잠금·검증 뒤 쓰기 전에 서버의 지금 이 테넌트 역할 집합과
-   * 견줘 다르면 {@link MemberConflictException}(409)으로 막는다 — 다른 관리자가 먼저 바꾼 역할을 조용히 덮어쓰지 않게. null 이면 비교하지
-   * 않는다.
+   * 역할 교체. WP-2919: expectedRoleIds(화면이 본 역할 id 집합, 순서 무관)가 서버의 지금 역할과 다르면 {@link
+   * MemberConflictException}(409)으로 막는다 — 비교 순서와 기준은 {@link #checkSetRoles}. null 이면 비교하지 않는다.
    */
   @Transactional
   public void setUserRoles(
       Long userId, List<Long> roleIds, Long callerId, List<Long> expectedRoleIds) {
     // WP-420: 판정 전에 테넌트 관리자 잠금(동시 정지·역할 변경과 직렬화).
     Long tenantId = lockTenantAdmins();
-    List<Long> currentRoleIds = checkSetRoles(userId, roleIds, callerId, tenantId);
-    // WP-2919: 잠금 안에서 비교하므로 비교와 쓰기 사이에 다른 관리자의 변경이 끼어들지 못한다. 존재·멤버십 검증(404)이 먼저다.
-    // 지금 역할은 검증이 이미 읽은 값을 쓴다(같은 조회를 잠금 안에서 두 번 돌지 않게).
-    // 지금 역할이 이미 요청한 역할과 같으면(다른 관리자가 같은 변경을 먼저 함) 덮어쓸 것이 없으니 충돌로 보지 않는다.
-    if (expectedRoleIds != null) {
-      Set<Long> current = new HashSet<>(currentRoleIds);
-      if (!current.equals(new HashSet<>(expectedRoleIds))
-          && !current.equals(new HashSet<>(roleIds))) {
-        throw MemberConflictException.roles();
-      }
-    }
+    checkSetRoles(userId, roleIds, callerId, tenantId, expectedRoleIds);
     replaceRoles(userId, roleIds, callerId);
   }
 
@@ -811,15 +800,28 @@ public class UserService {
 
   /**
    * 역할 교체 술어 본체(쓰기 없음) — 존재·테넌트 멤버십·자기 잠금 방지·마지막 활성 ADMIN 보호. 실행/사전검증 양쪽이 공유한다 (#842). 잠금은 실행 경로만
-   * 잡는다(사전검증은 확인 카드 미리보기라 잠금 없이 판정한다). 검증하며 읽은 대상의 지금 역할 id 를 돌려준다 — 실행 경로의 충돌 비교(WP-2919)가 같은 조회를
-   * 다시 돌지 않게.
+   * 잡는다(사전검증은 확인 카드 미리보기라 잠금 없이 판정한다). expectedRoleIds 가 있으면(화면 저장, WP-2919) 존재·멤버십 검증 바로 뒤에 충돌을 본다
+   * — 권한·가드 판정이 낡은 화면 값 기준의 오류를 내기 전에 409 로 다시 읽게 하려는 것이다.
    */
-  private List<Long> checkSetRoles(Long userId, List<Long> roleIds, Long callerId, Long tenantId) {
+  private void checkSetRoles(
+      Long userId, List<Long> roleIds, Long callerId, Long tenantId, List<Long> expectedRoleIds) {
     if (!userRepository.existsById(userId)) {
       throw UserNotFoundException.ofId(userId);
     }
     // 대상이 현재 테넌트 멤버가 아니면 타 테넌트 사용자의 전역 역할을 바꿀 수 없다 (#811).
     requireMember(userId, tenantId);
+    List<Long> newRoleIds = roleIds == null ? List.of() : roleIds;
+    List<Long> currentRoleIds =
+        roleRepository.findByUserId(userId).stream().map(RoleResponse::id).toList();
+    // WP-2919: 잠금 안에서 비교하므로 비교와 쓰기 사이에 다른 관리자의 변경이 끼어들지 못한다.
+    // 지금 역할이 이미 요청한 역할과 같으면(다른 관리자가 같은 변경을 먼저 함) 덮어쓸 것이 없으니 충돌로 보지 않는다.
+    if (expectedRoleIds != null) {
+      Set<Long> current = new HashSet<>(currentRoleIds);
+      if (!current.equals(new HashSet<>(expectedRoleIds))
+          && !current.equals(new HashSet<>(newRoleIds))) {
+        throw MemberConflictException.roles();
+      }
+    }
     // WP-570: 이 워크스페이스에 없는 역할 id(없는 id·다른 테넌트 역할)는 FK 위반(영어 409)이 되기 전에 한국어로 거절한다.
     // role 은 RLS 대상이라 findAll 은 현재 테넌트 역할만 돌려준다.
     if (roleIds != null) {
@@ -830,9 +832,6 @@ public class UserService {
       }
     }
     // WP-599: ADMIN 이 아니면 자기 권한 안의 역할만 주고뺄 수 있다(role:assign 만으로 자기에게 ADMIN 을 주던 권한 상승 차단).
-    List<Long> currentRoleIds =
-        roleRepository.findByUserId(userId).stream().map(RoleResponse::id).toList();
-    List<Long> newRoleIds = roleIds == null ? List.of() : roleIds;
     roleGrantGuard.requireCanChangeRoles(callerId, currentRoleIds, newRoleIds);
     // WP-728: AI 에게 ADMIN·관리 권한 역할, 사람에게 AGENT 역할을 새로 주지 못한다(이미 가진 것은 그대로 둔다).
     roleKindGuard.requireAssignable(
@@ -840,9 +839,9 @@ public class UserService {
         currentRoleIds,
         newRoleIds);
     Optional<RoleResponse> adminRole = roleRepository.findByName("ADMIN");
-    if (adminRole.isEmpty()) return currentRoleIds;
+    if (adminRole.isEmpty()) return;
     boolean wouldRemoveAdmin = roleIds == null || !roleIds.contains(adminRole.get().id());
-    if (!wouldRemoveAdmin) return currentRoleIds;
+    if (!wouldRemoveAdmin) return;
     // 자기 자신의 ADMIN 역할 제거 차단 — 자기 잠금(self-lockout) 방지 (#57)
     if (userId.equals(callerId)) {
       boolean hasAdminNow =
@@ -857,7 +856,6 @@ public class UserService {
     if (isLastActiveAdmin(userId, tenantId)) {
       throw new IllegalStateException("마지막 활성 ADMIN 의 ADMIN 역할은 제거할 수 없습니다");
     }
-    return currentRoleIds;
   }
 
   /**
@@ -944,7 +942,7 @@ public class UserService {
                         .id())
             .toList();
     // 존재·멤버십·자기 잠금 검증은 실행 경로(setUserRoles)와 동일한 술어를 공유한다.
-    checkSetRoles(userId, roleIds, callerId, tenantId);
+    checkSetRoles(userId, roleIds, callerId, tenantId, null);
     return roleIds;
   }
 
@@ -959,24 +957,14 @@ public class UserService {
   }
 
   /**
-   * 활성 전환. WP-2919: expectedActive(화면이 본 활성 여부)가 있으면 잠금·검증 뒤 쓰기 전에 화면과 같은 기준(계정 활성 && 멤버십 ACTIVE)의
-   * 지금 값과 견줘 다르면 {@link MemberConflictException}(409)으로 막는다. null 이면 비교하지 않는다.
+   * 활성 전환. WP-2919: expectedActive(화면이 본 활성 여부)가 서버의 지금 값과 다르면 {@link
+   * MemberConflictException}(409)으로 막는다 — 비교 순서와 기준은 {@link #checkSetActive}. null 이면 비교하지 않는다.
    */
   @Transactional
   public void setUserActive(Long userId, boolean active, Long callerId, Boolean expectedActive) {
     // WP-420: 판정 전에 테넌트 관리자 잠금(사전검증 validateSetActive 는 잠금 없음).
     Long tenantId = lockTenantAdmins();
-    String membershipStatus = checkSetActive(userId, active, callerId, tenantId);
-    // WP-2919: 잠금 안 비교 — 화면의 isActive 와 같은 기준(WorkspaceActive.of: 계정 활성 && 멤버십 ACTIVE)으로 지금 값을 만든다.
-    // 멤버십만 보면 계정이 꺼진 채 멤버십이 ACTIVE 인 구성원은 화면(false)과 늘 어긋나 영구 409 가 된다. 멤버십 행이 없으면
-    // (검증에서 이미 걸러짐) 활성이 아닌 것으로 본다.
-    // 지금 값이 이미 요청한 값과 같으면(다른 관리자가 같은 변경을 먼저 함) 덮어쓸 것이 없으니 충돌로 보지 않는다.
-    if (expectedActive != null) {
-      boolean currentlyActive = WorkspaceActive.of(loadUser(userId).isActive(), membershipStatus);
-      if (currentlyActive != expectedActive && currentlyActive != active) {
-        throw MemberConflictException.active();
-      }
-    }
+    checkSetActive(userId, active, callerId, tenantId, expectedActive);
     int changed =
         membershipRepository.updateStatus(
             userId,
@@ -1016,14 +1004,16 @@ public class UserService {
    */
   @Transactional(readOnly = true)
   public void validateSetActive(Long userId, boolean active, Long callerId) {
-    checkSetActive(userId, active, callerId, requireTenant());
+    checkSetActive(userId, active, callerId, requireTenant(), null);
   }
 
   /**
-   * {@link #validateSetActive} 술어 본체 — 실행 경로는 잠금과 함께 이미 확정한 테넌트를 넘긴다. 검증하며 읽은 이 워크스페이스 멤버십 상태를 돌려준다
-   * — 실행 경로의 충돌 비교(WP-2919)가 같은 조회를 다시 돌지 않게.
+   * {@link #validateSetActive} 술어 본체 — 실행 경로는 잠금과 함께 이미 확정한 테넌트를 넘긴다. expectedActive 가 있으면(화면 저장,
+   * WP-2919) 멤버십 검증 바로 뒤에 충돌을 본다 — 위임 상한·공통 비서·마지막 ADMIN 판정이 낡은 화면 값 기준의 오류를 내기 전에 409 로 다시 읽게 하려는
+   * 것이다.
    */
-  private String checkSetActive(Long userId, boolean active, Long callerId, Long tenantId) {
+  private void checkSetActive(
+      Long userId, boolean active, Long callerId, Long tenantId, Boolean expectedActive) {
     if (!userRepository.existsById(userId)) {
       throw UserNotFoundException.ofId(userId);
     }
@@ -1033,6 +1023,15 @@ public class UserService {
     }
     // 대상이 현재 테넌트 멤버가 아니면 타 테넌트 사용자를 비활성화할 수 없다 (#811).
     String membershipStatus = requireMember(userId, tenantId);
+    // WP-2919: 잠금 안 비교 — 화면의 isActive 와 같은 기준(WorkspaceActive.of: 계정 활성 && 멤버십 ACTIVE)으로 지금 값을 만든다.
+    // 멤버십만 보면 계정이 꺼진 채 멤버십이 ACTIVE 인 구성원은 화면(false)과 늘 어긋나 영구 409 가 된다.
+    // 지금 값이 이미 요청한 값과 같으면(다른 관리자가 같은 변경을 먼저 함) 덮어쓸 것이 없으니 충돌로 보지 않는다.
+    if (expectedActive != null) {
+      boolean currentlyActive = WorkspaceActive.of(loadUser(userId).isActive(), membershipStatus);
+      if (currentlyActive != expectedActive && currentlyActive != active) {
+        throw MemberConflictException.active();
+      }
+    }
     // WP-729: 역할 할당(WP-599)과 같은 위임 상한 — 자기보다 넓은 권한을 가진 구성원(관리자 등)은 정지·해제하지 못한다.
     // 호출자 없음(null)은 사람 요청이 아닌 내부 호출이다 — API·확인 카드·AI 삭제 경로는 늘 로그인한 호출자를 넘긴다.
     if (callerId != null) roleGrantGuard.requireCanManageUser(callerId, userId);
@@ -1047,6 +1046,5 @@ public class UserService {
     if (!active && isLastActiveAdmin(userId, tenantId)) {
       throw new IllegalStateException("마지막 활성 ADMIN 계정은 비활성화할 수 없습니다");
     }
-    return membershipStatus;
   }
 }
