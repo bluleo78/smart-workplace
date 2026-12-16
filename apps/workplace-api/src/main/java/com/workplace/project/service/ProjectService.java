@@ -291,7 +291,8 @@ public class ProjectService {
     ProjectRow updated =
         projectRepository
             .findById(project.id())
-            .orElseThrow(() -> new ProjectNotFoundException(projectKey));
+            // WP-2946 — 수정 직후 삭제 경합으로 사라진 경우도 키를 싣지 않고 같은 안내 문구로 404 를 낸다.
+            .orElseThrow(ProjectNotFoundException::hidden);
     // 이름이 실제로 바뀌었는지 싣는다(WP-1480) — 프로젝트 노트 공간이 이름 변경일 때만 공간 이름을 따라 바꾸게(설명만 고친 수정에 사용자가 고른 공간
     // 이름이 덮이지 않게).
     boolean nameChanged = !java.util.Objects.equals(project.name(), updated.name());
@@ -318,7 +319,8 @@ public class ProjectService {
     // 프로젝트 행을 먼저 쓰기 잠금한다 — 이 프로젝트 에픽에 다른 프로젝트 하위를 붙이는 요청(프로젝트 공유 잠금)과 차례를 세워, 떼기 뒤에 커밋된 하위가 지운
     // 프로젝트 에픽에 묶여 남지 않게 한다. 그사이 다른 요청이 지웠으면 없는 프로젝트다.
     if (!projectRepository.lockForUpdate(project.id())) {
-      throw new ProjectNotFoundException(projectKey);
+      // WP-2946 — 경합에 밀린 404 도 키를 싣지 않고 순차 재삭제와 같은 안내 문구로 낸다.
+      throw ProjectNotFoundException.hidden();
     }
     epicChildDetacher.detachCrossProject(callerId, project.id());
     projectRepository.softDelete(project.id());
