@@ -19,6 +19,8 @@ export interface MeDaySummary {
   oldestOverdueDays: number | null
   dueToday: number
   waiting: number
+  /** 내가 담당인 열린 이슈 총수(WP-2930) — 옛 서버 응답에는 없다. */
+  assignedOpen?: number
 }
 
 /** 한 기간 요약(지표 모듈) — 분모 0 인 값은 null(화면은 「—」). */

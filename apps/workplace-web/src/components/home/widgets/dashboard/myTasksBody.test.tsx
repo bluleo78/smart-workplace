@@ -308,3 +308,29 @@ test('서버 오늘 응답 전에는 로컬 날짜로 행을 먼저 그리지 �
   const link = await screen.findByRole('link', { name: '이슈 열기: 어제 마감' })
   expect(link).toHaveAccessibleDescription(/지남/)
 })
+
+// WP-2930: 부제 「n건이 나를 기다림」은 담당 목록 한 페이지(50)가 아니라 서버 총수를 보인다.
+function fiftyAssigned(): Issue[] {
+  return Array.from({ length: 50 }, (_, i) => createIssue({ id: i + 1, number: i + 1, title: `담당 ${i + 1}`, status: 'IN_PROGRESS' }))
+}
+
+function renderPagedTasks(today: MeDaySummary) {
+  return renderScreen(<MyTasksBody count={5} />, {
+    path: '/',
+    handlers: [
+      http.get('/api/v1/me/overview/today', () => HttpResponse.json(today)),
+      http.get('/api/v1/me/issues', () => HttpResponse.json(createIssueSearchResponse(fiftyAssigned(), 'next-cursor'))),
+      http.get('/api/v1/me/watched-issues', () => HttpResponse.json(createIssueSearchResponse([]))),
+    ],
+  })
+}
+
+test('담당이 한 페이지(50)보다 많으면 서버 총수 202 를 부제에 보인다(WP-2930)', async () => {
+  renderPagedTasks({ ...TODAY, assignedOpen: 202 })
+  await waitFor(() => expect(screen.getByTestId('dash-mytasks')).toHaveTextContent('202건이 나를 기다림'))
+})
+
+test('서버 총수가 없으면(옛 서버) 목록 길이에 + 를 붙여 「50+건」 으로 보인다(WP-2930)', async () => {
+  renderPagedTasks(TODAY)
+  await waitFor(() => expect(screen.getByTestId('dash-mytasks')).toHaveTextContent('50+건이 나를 기다림'))
+})

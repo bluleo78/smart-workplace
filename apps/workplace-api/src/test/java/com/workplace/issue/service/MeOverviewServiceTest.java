@@ -342,6 +342,41 @@ class MeOverviewServiceTest extends IntegrationTestBase {
     assertThat(u.openAssigned()).isEqualTo(2);
   }
 
+  /** 담당 열린 이슈 수 — 닫힌 것·남의 담당·보고자로만 걸린 답변 대기는 세지 않는다(WP-2930). */
+  @Test
+  void assigned_open_counts_only_open_issues_assigned_to_me() {
+    Long me = user("ao-me");
+    Long other = user("ao-other");
+    Long agent = createAgentUser("ao-ai");
+    var p = project(me);
+    member(p, me, other);
+    OffsetDateTime at = t("2026-11-10T01:00:00Z");
+    // 내가 담당인 열린 이슈 3(TODO 2·IN_PROGRESS 1) → 센다.
+    for (int i = 0; i < 3; i++) {
+      long id = issue(other, p, "담당" + i, at);
+      assign(id, me);
+      if (i == 2) {
+        dsl.update(ISSUE)
+            .set(ISSUE.STATUS, "IN_PROGRESS")
+            .set(ISSUE.STATUS_ID, TestFixtures.defaultStatusId(ISSUE.PROJECT_ID, "IN_PROGRESS"))
+            .where(ISSUE.ID.eq(id))
+            .execute();
+      }
+    }
+    // 내가 담당이지만 DONE → 안 센다.
+    long done = issue(other, p, "끝남", at);
+    assign(done, me);
+    close(done, at.plusHours(1), null);
+    // 남에게 담당인 열린 이슈 → 안 센다.
+    long foreign = issue(other, p, "남의 것", at);
+    assign(foreign, other);
+    // 내가 보고자이고 답변 필요지만 담당은 아님 → 안 센다.
+    long reported = issue(me, p, "보고자", at);
+    agentWork(reported, agent, "INPUT_REQUIRED", at, false);
+
+    assertThat(service.today(me, t("2026-11-11T03:00:00Z")).assignedOpen()).isEqualTo(3);
+  }
+
   @Test
   void upcoming_tiles_count_and_top_three() {
     Long me = user("mo-me");

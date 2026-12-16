@@ -9,7 +9,7 @@ import { Skeleton } from '@/components/ui/skeleton'
 import { useMyIssues, useWatchedIssues } from '@/hooks/queries/useHomeQueries'
 import { useMeToday } from '@/hooks/queries/useMeOverview'
 import { formatRelativeTime } from '@/lib/formatters'
-import { buildMyTaskRows, dueLabel, type MyTaskBucket, type MyTaskRow } from '@/lib/myTasks'
+import { buildMyTaskRows, dueLabel, type MyTaskBucket, type MyTaskRow, resolveWaitingCount } from '@/lib/myTasks'
 import { failedWithoutData, showsLoadError } from '@/lib/queryFailure'
 import type { IssueSearchResponse } from '@/types/issue'
 
@@ -109,6 +109,9 @@ export default function MyTasksBody({
     new Date(),
   )
 
+  // 부제 수 — 서버 총수(자리 데이터여도 날짜 무관 값이라 써도 된다)가 있으면 그것을, 없으면 목록 길이(+다음 페이지 표시). WP-2930.
+  const waiting = resolveWaitingCount(result.waitingCount, assigned.data?.hasMore === true, today.data?.assignedOpen)
+
   // due 버킷 필터용 상한 = 오늘+1(YYYY-MM-DD) — buildMyTaskRows 의 임박 기준과 동일.
   const dueToDate = new Date(now)
   dueToDate.setDate(dueToDate.getDate() + 1)
@@ -194,7 +197,7 @@ export default function MyTasksBody({
           </Link>
         ) : (
           <Link to="/me/tasks/assigned" className="hover:underline">
-            <span className="font-medium text-ai-accent">{result.waitingCount}건</span>이 나를 기다림
+            <span className="font-medium text-ai-accent">{waiting.count}{waiting.more ? '+' : ''}건</span>이 나를 기다림
           </Link>
         )}
       </div>
