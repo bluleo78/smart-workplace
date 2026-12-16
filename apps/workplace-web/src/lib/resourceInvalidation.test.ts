@@ -94,14 +94,21 @@ describe('invalidationTargets', () => {
     const qc = new RealQueryClient();
     const overviewKey = ['me-overview', 'MONTH', 'DAY'];
     const todayKey = ['me-overview', 'today'];
+    // 홈 훅이 실제로 쓰는 키 꼴(로컬 날짜가 붙은 today)과 내 작업 목록 — 「n건이 나를 기다림」 총수와 목록이 함께 다시 받아져야 한다(WP-2930 리뷰 후속).
+    const todayDatedKey = ['me-overview', 'today', '2026-12-16'];
+    const myIssuesKey = ['home', 'myIssues', { assignee: 'me', size: 50 }];
     qc.setQueryData(overviewKey, 1);
     qc.setQueryData(todayKey, 1);
+    qc.setQueryData(todayDatedKey, 1);
+    qc.setQueryData(myIssuesKey, 1);
     const targets = invalidationTargets({ resource: 'issue', op: 'updated', projectKey: 'EX', issueNumber: 21 });
     expect(targets).toContainEqual({ queryKey: ['me-overview'] });
     // prefix 무효화라 개요 키·today 키가 모두 stale 이 된다.
     await Promise.all(targets.map((t) => qc.invalidateQueries({ queryKey: t.queryKey, exact: t.exact ?? false })));
     expect(qc.getQueryState(overviewKey)?.isInvalidated).toBe(true);
     expect(qc.getQueryState(todayKey)?.isInvalidated).toBe(true);
+    expect(qc.getQueryState(todayDatedKey)?.isInvalidated).toBe(true);
+    expect(qc.getQueryState(myIssuesKey)?.isInvalidated).toBe(true);
   });
 
   it('issue 변경 → 그 프로젝트의 개요만 다시 받는다 — 다른 프로젝트 개요는 그대로(WP-1652)', async () => {
