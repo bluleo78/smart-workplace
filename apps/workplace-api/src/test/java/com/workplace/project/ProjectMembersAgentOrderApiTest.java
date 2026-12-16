@@ -189,6 +189,23 @@ class ProjectMembersAgentOrderApiTest extends IntegrationTestBase {
     assertThat(row(res, e).get("agentGroup").isNull()).isTrue();
   }
 
+  /**
+   * 위치 행이 없는 AI 끼리는 user id 순 — 설정 목록(id 순)과 같아야 한다. 추가 순서를 id 와 거꾸로 두어도 id 순으로 나온다(WP-2917 리뷰 후속).
+   */
+  @Test
+  void listMembers_agentsWithoutPosition_orderedByUserId_notAddedOrder() throws Exception {
+    long low = agent("zz-np1");
+    long high = agent("zz-np2");
+    ProjectResponse p = team();
+    add(p, high);
+    add(p, low);
+    // 나중에 만든(id 큰) AI 를 먼저 추가한 것으로 시각을 가른다 — 받은 순서는 high, low 가 된다.
+    setAddedAt(p, high, "2026-01-01T00:00:00Z");
+    setAddedAt(p, low, "2026-01-02T00:00:00Z");
+
+    assertThat(ids(members(p.key()))).containsExactly(owner, low, high);
+  }
+
   /** AI 가 없으면 사람만 받은 순서 그대로 — 자리 조회 없이도 같은 결과. */
   @Test
   void listMembers_noAgents_keepsHumanOrder() throws Exception {
