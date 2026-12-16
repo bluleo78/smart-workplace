@@ -470,21 +470,28 @@ describe('isoToLocalInput / proposalTimeRange (KST)', () => {
 // 위치의 최소 높이 조각으로 그려졌다(11/12 23:00–11/13 01:30 이 12·13일 모두 23시에 16px).
 describe('timedEventBox', () => {
   const night = ev(1, '2026-11-12T23:00:00+09:00', '2026-11-13T01:30:00+09:00')
-  it('시작한 날은 시작 시각부터 자정까지', () => {
-    expect(timedEventBox(night, new Date('2026-11-12T00:00:00'))).toEqual({ top: 23 * 48, height: 48 })
+  it('시작한 날은 시작 시각부터 자정까지 — 그날 24시까지 그리므로 dayEnd', () => {
+    expect(timedEventBox(night, new Date('2026-11-12T00:00:00'))).toEqual({ top: 23 * 48, height: 48, dayEnd: true })
   })
-  it('이어지는 날은 0시부터 종료 시각까지', () => {
-    expect(timedEventBox(night, new Date('2026-11-13T00:00:00'))).toEqual({ top: 0, height: 1.5 * 48 })
+  it('이어지는 날은 0시부터 종료 시각까지 — 날 안에서 끝나므로 dayEnd 아님', () => {
+    expect(timedEventBox(night, new Date('2026-11-13T00:00:00'))).toEqual({ top: 0, height: 1.5 * 48, dayEnd: false })
   })
-  it('하루를 통째로 덮는 날은 0시부터 24시까지', () => {
+  it('하루를 통째로 덮는 날은 0시부터 24시까지 — dayEnd', () => {
     const long = ev(2, '2026-11-12T22:00:00+09:00', '2026-11-14T02:00:00+09:00')
-    expect(timedEventBox(long, new Date('2026-11-13T00:00:00'))).toEqual({ top: 0, height: 24 * 48 })
+    expect(timedEventBox(long, new Date('2026-11-13T00:00:00'))).toEqual({ top: 0, height: 24 * 48, dayEnd: true })
   })
-  it('같은 날 일정은 시작·종료 그대로, 아주 짧으면 최소 16px', () => {
+  it('같은 날 일정은 시작·종료 그대로(dayEnd 없음), 아주 짧으면 최소 16px', () => {
     expect(timedEventBox(ev(3, '2026-11-12T10:00:00+09:00', '2026-11-12T11:30:00+09:00'), new Date('2026-11-12T00:00:00')))
-      .toEqual({ top: 10 * 48, height: 1.5 * 48 })
+      .toEqual({ top: 10 * 48, height: 1.5 * 48, dayEnd: false })
     expect(timedEventBox(ev(4, '2026-11-12T10:00:00+09:00', '2026-11-12T10:05:00+09:00'), new Date('2026-11-12T00:00:00')).height)
       .toBe(16)
+  })
+  it('끝이 정확히 다음 날 0시인 조각도 그날 끝까지 그려지므로 dayEnd(WP-2927 리뷰 후속)', () => {
+    const toMidnight = ev(5, '2026-11-12T22:00:00+09:00', '2026-11-13T00:00:00+09:00')
+    expect(timedEventBox(toMidnight, new Date('2026-11-12T00:00:00')).dayEnd).toBe(true)
+    // 마지막 날 조각(그날 안에서 끝남)은 dayEnd 아니다 — 그 아래에 또 그날 일정이 올 수 있다.
+    const long = ev(6, '2026-11-12T22:00:00+09:00', '2026-11-14T02:00:00+09:00')
+    expect(timedEventBox(long, new Date('2026-11-14T00:00:00')).dayEnd).toBe(false)
   })
 })
 
@@ -500,6 +507,13 @@ describe('timedBlockDrawHeight', () => {
     expect(timedBlockDrawHeight(16)).toBe(16)   // 15·20분 일정(최소 16px)
     expect(timedBlockDrawHeight(15)).toBe(16)   // 방어
     expect(timedBlockDrawHeight(0)).toBe(16)
+  })
+  it('그날 24시까지 이어지는 조각은 틈을 두지 않고 레이아웃 높이를 그대로 그린다(WP-2927 리뷰 후속)', () => {
+    expect(timedBlockDrawHeight(1152, true)).toBe(1152)  // 0시~24시 조각
+    expect(timedBlockDrawHeight(48, true)).toBe(48)      // 23시~24시 조각
+    expect(timedBlockDrawHeight(16, true)).toBe(16)      // 최소 높이 조각
+    // dayEnd 가 아니면 기본(2px 틈)과 같은 값 — 예외는 그날 끝에서만 적용된다.
+    expect(timedBlockDrawHeight(72, false)).toBe(70)
   })
 })
 
@@ -714,7 +728,13 @@ describe('layoutTimedEvents', () => {
   it('위치·높이는 timedEventBox 와 같다', () => {
     const e = at(1, '10:00', '11:30')
     const [l] = layoutTimedEvents([e], day)
-    expect({ top: l.top, height: l.height }).toEqual(timedEventBox(e, day))
+    expect({ top: l.top, height: l.height, dayEnd: l.dayEnd }).toEqual(timedEventBox(e, day))
+  })
+
+  it('그날 24시까지 이어지는 조각의 dayEnd 를 넘긴다(WP-2927 리뷰 후속)', () => {
+    const cross = ev(9, '2026-10-29T23:00:00+09:00', '2026-10-30T01:00:00+09:00')
+    expect(layoutTimedEvents([cross], day)[0].dayEnd).toBe(true)
+    expect(layoutTimedEvents([at(1, '10:00', '11:30')], day)[0].dayEnd).toBe(false)
   })
 
   it('위치·높이는 겹침 판정과 같은 정수 px 다 — 겹치지 않는다고 본 두 블록이 1px 미만 포개지지 않는다(WP-1154)', () => {
