@@ -1,5 +1,6 @@
 package com.workplace.issue.workflow.service;
 
+import com.workplace.global.dto.UserSummary;
 import com.workplace.global.security.PermissionChecker;
 import com.workplace.global.util.PersonNames;
 import com.workplace.issue.dto.IssueRow;
@@ -20,6 +21,7 @@ import com.workplace.issue.workflow.domain.OutputRules;
 import com.workplace.issue.workflow.domain.ReservedOutcomes;
 import com.workplace.issue.workflow.domain.RunRoleMembers;
 import com.workplace.issue.workflow.domain.RunState;
+import com.workplace.issue.workflow.domain.StartChoice;
 import com.workplace.issue.workflow.domain.WorkflowHandoffNote;
 import com.workplace.issue.workflow.domain.WorkflowMigrationCheck;
 import com.workplace.issue.workflow.domain.WorkflowModel;
@@ -31,6 +33,7 @@ import com.workplace.issue.workflow.domain.WorkflowRouting.Route;
 import com.workplace.issue.workflow.domain.WorkflowRouting.StartMatch;
 import com.workplace.issue.workflow.dto.IssueWorkflowView;
 import com.workplace.issue.workflow.dto.MoveRequest;
+import com.workplace.issue.workflow.dto.StartOptionsView;
 import com.workplace.issue.workflow.exception.WorkflowException;
 import com.workplace.issue.workflow.repository.IdempotentRow;
 import com.workplace.issue.workflow.repository.NodeRunRow;
@@ -141,6 +144,26 @@ public class WorkflowRunService {
   }
 
   /**
+   * {@link #start(long, long, boolean, long)} 와 같되 시작 단계·담당을 고를 수 있다(WP-2911) — 끝난 실행·실행 없는 이슈를 원하는
+   * 단계에서 다시 돌리려고. startNode 가 null·빈 글이고 assigneeIds 가 null·빈 목록이면 지금 시작과 똑같다(시작 규칙 경로).
+   *
+   * <p>검사 순서: 쓰기 권한 → 닫힌 이슈 → 정의·꺼짐·게시 → 수동 시작 트리거 → 이미 활성 409 → 시작 단계 422 → 관리자 403 → 담당 422. 모든
+   * 검사는 담당 반영보다 먼저라 거절되면 아무것도 남지 않는다. dryRun 도 같은 판정이다.
+   *
+   * @param startNode 시작할 task 노드 키(없으면 시작 규칙이 정한다). 시작 규칙이 닿지 않는 노드는 프로젝트 관리자만 고른다
+   * @param assigneeIds 머무는 노드의 담당(그 노드 역할 후보 안이어야 한다, 중복은 한 번)
+   */
+  public IssueWorkflowView start(
+      long issueId,
+      long workflowId,
+      boolean dryRun,
+      long actorId,
+      String startNode,
+      List<Long> assigneeIds) {
+    return startDirect(issueId, workflowId, dryRun, actorId, Set.of(), startNode, assigneeIds);
+  }
+
+  /**
    * {@link #start(long, long, boolean, long)} 와 같되, 같은 트랜잭션에서 앞선 담당 교체가 이미 ASSIGNED 를 보낸 사람을 시작 노드
    * 진입의 「이미 알림 받은 사람」에 더한다(「지정하고 바로 시작」 — 원장 R3 진입당 ASSIGNED 하나). 담당 계산·워크플로우가 넣은 사람(added)에는 섞지
    * 않는다.
@@ -151,13 +174,26 @@ public class WorkflowRunService {
    */
   IssueWorkflowView start(
       long issueId, long workflowId, boolean dryRun, long actorId, Set<Long> alreadyNotified) {
+    return startDirect(issueId, workflowId, dryRun, actorId, alreadyNotified, null, null);
+  }
+
+  /** 사람이 고른 시작의 본문 — 쓰기 권한·잠금·정의·수동 트리거를 본 뒤 시작 본체로 넘긴다(시작 단계·담당은 그대로 전달, WP-2911). */
+  private IssueWorkflowView startDirect(
+      long issueId,
+      long workflowId,
+      boolean dryRun,
+      long actorId,
+      Set<Long> alreadyNotified,
+      String startNode,
+      List<Long> assigneeIds) {
     IssueRow seen = issueRepository.findById(issueId).orElseThrow(IssueNotFoundException::new);
     // 사람이 고른 시작은 쓰기 권한(구성원)을 본다.
     ProjectRow project = writableProject(seen, actorId);
     IssueRow issue = lockUnlessDryRun(seen, dryRun);
     Published published = published(issue, project, workflowId, dryRun, false);
     authorizeDirectStart(published.model());
-    return start(project, issue, published, dryRun, actorId, alreadyNotified, false);
+    return start(
+        project, issue, published, dryRun, actorId, alreadyNotified, false, startNode, assigneeIds);
   }
 
   /**
@@ -203,7 +239,8 @@ public class WorkflowRunService {
     if (published == null) {
       return null;
     }
-    return start(project, issue, published, false, actorId, alreadyNotified, skipMissing);
+    return start(
+        project, issue, published, false, actorId, alreadyNotified, skipMissing, null, null);
   }
 
   /**
@@ -229,7 +266,7 @@ public class WorkflowRunService {
       return Optional.empty();
     }
     return Optional.ofNullable(
-        start(project, issue, published, false, null, alreadyNotified, true));
+        start(project, issue, published, false, null, alreadyNotified, true, null, null));
   }
 
   /** dryRun 이 아니면 이슈 행을 잠가 다시 읽는다(dryRun 은 잠그지 않고 읽은 행 그대로). */
@@ -242,7 +279,7 @@ public class WorkflowRunService {
   }
 
   /** 시작할 정의의 활성 게시 버전과 그 모델. */
-  private record Published(long versionId, WorkflowModel model) {}
+  record Published(long versionId, WorkflowModel model) {}
 
   /**
    * 시작 앞 공통 검사 — 닫힌 이슈 → 정의 없음 → 꺼짐 → 게시 없음 순으로 보고 활성 버전의 모델을 돌려준다. {@code skipMissing} 이면 정의
@@ -253,6 +290,15 @@ public class WorkflowRunService {
     if (IssueStatuses.isClosed(issue.status())) {
       throw WorkflowException.issueClosed();
     }
+    return publishedDefinition(project, workflowId, dryRun, skipMissing);
+  }
+
+  /**
+   * 정의 쪽 검사만 — 개인 프로젝트 → 정의 없음 → 꺼짐 → 게시 없음(닫힌 이슈는 보지 않는다). 시작 창 선택지 조회처럼 이슈 상태와 따로 정의를 확인할 곳이 다시
+   * 쓰도록 닫힌 이슈 검사와 나눠 둔다(WP-2911). {@code dryRun} 이면 정의를 잠그지 않는다.
+   */
+  Published publishedDefinition(
+      ProjectRow project, long workflowId, boolean dryRun, boolean skipMissing) {
     // 개인 프로젝트는 워크플로우를 지원하지 않는다(WP-2638) — 사람이 고른 시작은 400, 자동·트리거·일정 시작(skipMissing)은 조용히 시작하지
     // 않는다(던지면 같은 트랜잭션의 이슈 생성·담당 지정까지 되돌아간다). 진행 중이던 실행에는 영향이 없다(시작 앞 검사일 뿐).
     if (project.isPersonal()) {
@@ -299,8 +345,12 @@ public class WorkflowRunService {
   }
 
   /**
-   * 시작 본체 — 앞 검사를 지난 뒤: 이미 활성 → 시작 규칙 → 쓰기(dryRun 이면 view 만). {@code skipMissing} 이면 시작 조건에 맞지 않을 때
-   * 예외 대신 null 을 돌려준다.
+   * 시작 본체 — 앞 검사를 지난 뒤: 이미 활성 → 시작 계획({@link #planStart}: 시작 규칙 또는 고른 단계) → 쓰기(dryRun 이면 view 만).
+   * {@code skipMissing} 이면 시작 조건에 맞지 않을 때 예외 대신 null 을 돌려준다. 시작 규칙 경로와 고른 단계 경로가 같은 쓰기·가드(이슈 잠금·활성
+   * 실행 확인·부분 유일 색인)를 쓴다(WP-2911).
+   *
+   * @param startNode 고른 시작 단계(트리거·일정 시작은 null)
+   * @param assigneeIds 고른 담당(트리거·일정 시작은 null)
    */
   private IssueWorkflowView start(
       ProjectRow project,
@@ -309,7 +359,9 @@ public class WorkflowRunService {
       boolean dryRun,
       Long actorId,
       Set<Long> alreadyNotified,
-      boolean skipMissing) {
+      boolean skipMissing,
+      String startNode,
+      List<Long> assigneeIds) {
     long versionId = published.versionId();
     WorkflowModel model = published.model();
     if (runRepository.findActiveByIssue(issue.id()).isPresent()) {
@@ -322,26 +374,29 @@ public class WorkflowRunService {
             model, memberLookup.activeMembersOf(project.id()), version.workflowId());
     List<Long> issueAssignees = issueAssignees(issue.id());
 
-    Optional<StartMatch> startMatch =
-        WorkflowRouting.start(
+    StartPlan plan =
+        planStart(
+            project,
+            issue,
             model,
-            issueAssignees,
             members,
-            vocabularyLookup.issueTypeNames(issue),
-            vocabularyLookup.issueLabelsFor(model, issue));
-    // 새로 게시된 버전의 시작 조건에 더는 맞지 않으면 자동 시작은 건너뛴다(위와 같은 경합, 리뷰 후속).
-    if (startMatch.isEmpty() && skipMissing) {
+            issueAssignees,
+            actorId,
+            startNode,
+            assigneeIds,
+            skipMissing);
+    if (plan == null) {
       return null;
     }
-    StartMatch match = startMatch.orElseThrow(WorkflowException::noStartMatch);
-    Route route = WorkflowRouting.route(model, match.to(), match.matched(), Map.of(), members);
-    Resolution resolution =
-        AssigneeResolution.forStart(model, match, route, issueAssignees, members);
-    if (resolution.violation() != null) {
-      throw WorkflowException.fromViolation(resolution.violation());
+    StartMatch match = plan.match();
+    Route route = plan.route();
+    List<Long> next = plan.assignees();
+    // 안전망(WP-2482, 이동과 같은 규칙): 검사 대상(plan.toCheck) 중 꺼졌거나 새 작업을 안 받는 AI 가 있으면 아무것도 쓰기 전에 거절한다.
+    // end·한도로 담당을 무시했으면 보지 않는다. dryRun 도 같은 판정이다.
+    if (actorId != null && !route.limitExceeded() && !plan.toCheck().isEmpty()) {
+      assigneeAvailabilityGuard.check(
+          actorId, model.nodes().get(route.stopNode()), plan.toCheck(), issueAssignees);
     }
-
-    List<Long> next = resolution.assignees();
     // 이미 이슈 담당이던 사람은 사람이 넣은 것이라 워크플로우 것으로 적지 않는다(설계 §6).
     List<Long> added = minus(next, issueAssignees);
     String status = statusOf(model, route);
@@ -374,7 +429,9 @@ public class WorkflowRunService {
             "startIndex", match.index(),
             "to", match.to(),
             "matched", match.matched(),
-            "added", added),
+            "added", added,
+            // 시작 단계를 사람이 골랐는지(WP-2911) — 고른 단계면 startIndex 는 -1 이다.
+            "chosenNode", plan.chosenNode()),
         actorId,
         now);
     writer.enter(
@@ -402,6 +459,197 @@ public class WorkflowRunService {
             version.versionNo(),
             model,
             members));
+  }
+
+  /**
+   * 시작 계획(WP-2911) — 머무를 곳(매치·route)과 그 담당. 쓰기는 이 계획만 보고 한다.
+   *
+   * @param match 시작 줄 매치. 고른 단계면 index -1·매치한 사람 없음
+   * @param route 시작 노드부터의 경로(머무는 노드·지난 decision·한도 초과)
+   * @param assignees 머무는 노드의 담당(end·한도면 빈 목록)
+   * @param chosenNode 사람이 시작 단계를 골랐는지(RUN_STARTED 의 chosenNode)
+   * @param toCheck 가용성 검사 대상 — 실제 담당 중 요청이 명시한 사람 ∪ (고른 단계 경로면) 서버가 후보에서 자동으로 고른, 이슈 담당이 아니던 사람. 규칙
+   *     경로의 자동 배정은 보지 않는다(WP-2482)
+   */
+  record StartPlan(
+      StartMatch match,
+      Route route,
+      List<Long> assignees,
+      boolean chosenNode,
+      List<Long> toCheck) {}
+
+  /** 가용성 검사 대상을 가린다 — 담당(next) 중 요청이 명시한 사람, 고른 단계면 이슈 담당이 아니던 사람도 더한다. */
+  private static List<Long> availabilityTargets(
+      List<Long> next, List<Long> requested, List<Long> issueAssignees, boolean chosenNode) {
+    return next.stream()
+        .filter(id -> requested.contains(id) || (chosenNode && !issueAssignees.contains(id)))
+        .toList();
+  }
+
+  /**
+   * 시작 규칙 매치 — 주어진 담당 기준으로 유형·라벨까지 읽어 시작 줄을 고른다. 시작 계획({@link #planStart})과 시작 창 기본값({@link
+   * #startOptions})이 같은 호출을 쓰게 한 곳에 둔다.
+   */
+  private Optional<StartMatch> ruleMatch(
+      WorkflowModel model, IssueRow issue, RunRoleMembers members, Collection<Long> assignees) {
+    return WorkflowRouting.start(
+        model,
+        assignees,
+        members,
+        vocabularyLookup.issueTypeNames(issue),
+        vocabularyLookup.issueLabelsFor(model, issue));
+  }
+
+  /**
+   * 시작 계획을 세운다(WP-2911) — 판정만 하고 쓰지 않는다. 고른 단계가 있으면: 고를 수 있는 노드인지(422 START_NODE_INVALID) → 시작 규칙이
+   * 닿지 않는 노드면 관리자인지(403 NOT_MANAGER) → 담당({@link AssigneeResolution#forChosen}). 없으면 지금 시작 규칙
+   * 그대로이고, assigneeIds 가 있으면 머무는 task 노드의 후보 안이어야 하며 그 사람들이 담당이다(end·한도면 무시).
+   *
+   * @param actorId 시작한 사람(일정 시작은 null — 고른 단계가 없으므로 관리자 판정에 쓰이지 않는다)
+   * @param skipMissing 시작 규칙에 맞지 않으면 예외 대신 null(자동 시작 경합)
+   * @return 계획. 시작 규칙에 맞지 않고 skipMissing 이면 null
+   */
+  StartPlan planStart(
+      ProjectRow project,
+      IssueRow issue,
+      WorkflowModel model,
+      RunRoleMembers members,
+      List<Long> issueAssignees,
+      Long actorId,
+      String startNode,
+      List<Long> assigneeIds,
+      boolean skipMissing) {
+    List<Long> requested = AssigneeResolution.distinct(assigneeIds);
+    if (startNode != null && !startNode.isBlank()) {
+      Node node = model.nodes().get(startNode);
+      if (!StartChoice.isChoosable(node)) {
+        throw WorkflowException.startNodeInvalid();
+      }
+      // 시작 규칙으로도 닿는 단계는 누구나 고른다 — 규칙 밖 단계는 흐름을 건너뛰는 것이라 관리자만.
+      if (!StartChoice.ruleTargets(model).contains(startNode)
+          && (actorId == null || !isManager(project, actorId))) {
+        throw WorkflowException.notManagerToStartAt();
+      }
+      Resolution chosen = AssigneeResolution.forChosen(node, requested, issueAssignees, members);
+      if (chosen.violation() != null) {
+        throw WorkflowException.fromViolation(chosen.violation());
+      }
+      // 고른 노드는 task 라 route 는 그 노드에 그대로 멈춘다(지난 decision 없음).
+      Route route = WorkflowRouting.route(model, startNode, chosen.assignees(), Map.of(), members);
+      return new StartPlan(
+          new StartMatch(-1, startNode, List.of(), false),
+          route,
+          chosen.assignees(),
+          true,
+          availabilityTargets(chosen.assignees(), requested, issueAssignees, true));
+    }
+
+    // 시작 단계 없이 담당만 주면 그 담당도 시작 규칙에 맞춘다(담당 없는 이슈에 lead 만 넘겨도 lead 규칙으로 시작).
+    // 지금 이슈 담당 뒤에 요청 순서대로 중복 없이 잇는다 — 담당을 안 줬으면 이슈 담당 그대로라 달라지는 것이 없다.
+    List<Long> matchAssignees = issueAssignees;
+    if (!requested.isEmpty()) {
+      Set<Long> merged = new LinkedHashSet<>(issueAssignees);
+      merged.addAll(requested);
+      matchAssignees = List.copyOf(merged);
+    }
+    Optional<StartMatch> startMatch = ruleMatch(model, issue, members, matchAssignees);
+    // 새로 게시된 버전의 시작 조건에 더는 맞지 않으면 자동 시작은 건너뛴다(위와 같은 경합, 리뷰 후속).
+    if (startMatch.isEmpty() && skipMissing) {
+      return null;
+    }
+    StartMatch match = startMatch.orElseThrow(WorkflowException::noStartMatch);
+    Route route = WorkflowRouting.route(model, match.to(), match.matched(), Map.of(), members);
+    Node stop = route.limitExceeded() ? null : model.nodes().get(route.stopNode());
+    Resolution resolution =
+        !requested.isEmpty() && stop != null && NodeTypes.isTask(stop)
+            // 담당을 골랐으면 머무는 노드 후보 안 검사만 하고 그 사람들이 담당이다(매치·이슈 담당보다 앞선다).
+            ? AssigneeResolution.forChosen(stop, requested, issueAssignees, members)
+            : AssigneeResolution.forStart(model, match, route, issueAssignees, members);
+    if (resolution.violation() != null) {
+      throw WorkflowException.fromViolation(resolution.violation());
+    }
+    return new StartPlan(
+        match,
+        route,
+        resolution.assignees(),
+        false,
+        availabilityTargets(resolution.assignees(), requested, issueAssignees, false));
+  }
+
+  /**
+   * 시작 창의 선택지·기본값(WP-2911) — 읽기 전용. 읽을 수 있는 프로젝트·같은 프로젝트·켜짐·게시·수동 시작 트리거를 시작과 같은 예외로 확인한다(닫힌 이슈·진행
+   * 중 실행은 막지 않는다 — 창을 열어 보는 것뿐이다). nodes 는 고를 수 있는 모든 task 노드이고 managerOnly 는 시작 규칙이 닿지 않는 단계다.
+   * 기본값은 시작 규칙({@link WorkflowRouting#start})이 정한 단계·담당(유형·라벨 줄이 빈 담당으로 시작하는 대기열이면 빈 채), 매치가 없으면 첫
+   * 시작 줄 도착 단계와 후보 첫 사람이다. 머무는 곳이 고를 수 없는 노드(end·한도 등)면 기본값은 비운다.
+   */
+  @Transactional(readOnly = true)
+  public StartOptionsView startOptions(long issueId, long workflowId, long actorId) {
+    IssueRow issue = issueRepository.findById(issueId).orElseThrow(IssueNotFoundException::new);
+    ProjectRow project = readableProject(issue, actorId);
+    Published published = publishedDefinition(project, workflowId, true, false);
+    WorkflowModel model = published.model();
+    authorizeDirectStart(model);
+    WorkflowVersionRef version =
+        workflowRepository
+            .findVersionRefById(published.versionId())
+            .orElseThrow(WorkflowException::notFound);
+    // 시작 본체와 같은 구성원 표 — 후보가 시작 검사(forChosen)와 어긋나지 않게 한다.
+    RunRoleMembers members =
+        assignmentLookup.membersOf(
+            model, memberLookup.activeMembersOf(project.id()), version.workflowId());
+    List<Long> issueAssignees = issueAssignees(issue.id());
+
+    Set<String> ruleTargets = StartChoice.ruleTargets(model);
+    List<Node> choosable = StartChoice.choosableNodes(model);
+    Set<Long> ids = new LinkedHashSet<>();
+    choosable.forEach(n -> ids.addAll(members.nodeIds(n)));
+    Map<Long, UserSummary> users = views.users(ids);
+
+    List<StartOptionsView.StartNodeOption> nodes =
+        choosable.stream()
+            .map(
+                n ->
+                    new StartOptionsView.StartNodeOption(
+                        n.key(),
+                        n.name(),
+                        n.type(),
+                        n.roleKey(),
+                        !ruleTargets.contains(n.key()),
+                        WorkflowRunViews.summaries(members.nodeIds(n), users)))
+            .toList();
+
+    // 기본값 — 시작 규칙이 정할 단계·담당.
+    String defaultNode = null;
+    List<Long> defaultAssignees = List.of();
+    Optional<StartMatch> startMatch = ruleMatch(model, issue, members, issueAssignees);
+    Route route = null;
+    StartMatch match = null;
+    if (startMatch.isPresent()) {
+      match = startMatch.get();
+      route = WorkflowRouting.route(model, match.to(), match.matched(), Map.of(), members);
+    } else if (!model.start().isEmpty()) {
+      // 맞는 시작 줄이 없으면 첫 시작 줄의 도착 단계를 빈 기준으로 따라간다.
+      route = WorkflowRouting.route(model, model.start().get(0).to(), List.of(), Map.of(), members);
+    }
+    Node stop = route == null || route.limitExceeded() ? null : model.nodes().get(route.stopNode());
+    if (StartChoice.isChoosable(stop)) {
+      defaultNode = stop.key();
+      Resolution resolution =
+          match == null
+              ? null
+              : AssigneeResolution.forStart(model, match, route, issueAssignees, members);
+      List<Long> pool = members.nodeIds(stop);
+      boolean ok = resolution != null && resolution.violation() == null;
+      if (ok && !resolution.assignees().isEmpty()) {
+        defaultAssignees = resolution.assignees();
+      } else if (!(ok && match.byTypeOrLabel()) && !pool.isEmpty()) {
+        // 유형·라벨 줄 시작은 담당을 못 정하면 빈 담당으로 시작한다(WP-2186 대기열) — 후보 첫 사람을 권하지 않는다.
+        // 그 밖(위반·매치 없음·빈 담당)은 후보 첫 사람을 권한다.
+        defaultAssignees = List.of(pool.get(0));
+      }
+    }
+    return new StartOptionsView(
+        version.workflowId(), isManager(project, actorId), nodes, defaultNode, defaultAssignees);
   }
 
   // ───────────────────────── 빈 노드 채우기 ─────────────────────────

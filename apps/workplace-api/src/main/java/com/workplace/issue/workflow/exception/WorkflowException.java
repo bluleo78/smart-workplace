@@ -225,6 +225,31 @@ public class WorkflowException extends RuntimeException {
   }
 
   /**
+   * 시작 규칙이 닿지 않는 단계를 골라 시작하기는 프로젝트 관리자만 한다(WP-2911) — 코드·상태는 {@link #notManager()} 와 같고 문구만 시작에
+   * 맞춘다. 규칙이 닿는 단계는 누구나 고를 수 있다(시작 규칙으로도 거기서 시작할 수 있으므로).
+   */
+  public static WorkflowException notManagerToStartAt() {
+    return new WorkflowException(
+        HttpStatus.FORBIDDEN,
+        "WORKFLOW_NOT_MANAGER",
+        "시작 규칙 밖 단계에서 시작하기는 프로젝트 관리자만 할 수 있습니다.",
+        List.of());
+  }
+
+  /**
+   * 고른 시작 단계가 모델에 없거나 작업 단계(agent_task·human_task)가 아니다(WP-2911) — start·end·decision 은 머무는 단계가 아니라
+   * 거기서 시작할 수 없다. 받은 값은 되비추지 않는다.
+   */
+  @SuppressWarnings("deprecation")
+  public static WorkflowException startNodeInvalid() {
+    return new WorkflowException(
+        HttpStatus.UNPROCESSABLE_ENTITY,
+        "WORKFLOW_START_NODE_INVALID",
+        "시작할 수 없는 단계입니다. 작업 단계 중에서 골라 주세요.",
+        List.of());
+  }
+
+  /**
    * 옮기기 조치의 대상이 잘못됐다(WP-1986) — 빠졌거나, 이 실행의 정의에 없거나, start 다. 사유마다 문구만 다르고 code 는 하나다(계약). 받은 값은
    * 되비추지 않는다.
    *

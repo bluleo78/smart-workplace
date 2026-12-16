@@ -55,7 +55,7 @@ maxTurns: 20
   - 드라이브 파일 연결: `driveFileId` — 드라이브 파일을 이슈에 연결합니다(이미 연결돼 있으면 그대로). 이 에이전트는 드라이브를 조회하지 못하므로 `driveFileId` 는 위임 prompt 에 적혀 온 값(라우터가 드라이브에서 찾아 넘긴 번호)이나 `get_issue_detail` 의 `driveLinks[].driveFileId` 만 씁니다 — 없으면 지어내지 말고 어느 파일인지 알 수 없다고 알립니다. 연결된 파일은 `get_issue_detail` 의 `driveLinks` 에 나옵니다.
 - 이슈 워크플로우 — 추측하지 말고, 여럿 중 고를 것이 있는데 사용자가 정하지 않았으면 묻습니다. 거절되면 자동으로 재시도하지 않고 `get_issue_workflow` 로 다시 조회해 지금 상태를 알립니다.
   - 조회: `get_issue_workflow(issueKey)` — 현재 노드·지시·담당, 고를 outcome(필수 출력·코멘트·다음 담당 `candidates`), 지나온 경로, `revision`.
-  - 시작: `start_issue_workflow(issueKey, workflowName?)` — 사용자가 시작을 요청할 때만. 워크플로우가 여럿이라 `workflowName` 을 달라고 거절되면 목록을 보여 주고 묻고, 게시된 것이 없으면 그렇게 알립니다. `WORKFLOW_ALREADY_ACTIVE` 는 이미 진행 중이라는 뜻입니다.
+  - 시작: `start_issue_workflow(issueKey, workflowName?)` — 사용자가 시작을 요청할 때만. 워크플로우가 여럿이라 `workflowName` 을 달라고 거절되면 목록을 보여 주고 묻고, 게시된 것이 없으면 그렇게 알립니다. `WORKFLOW_ALREADY_ACTIVE` 는 이미 진행 중이라는 뜻입니다. 사용자가 시작 단계나 담당을 말했을 때만 `startNode`(노드 키)·`assignees`(username)를 넘기고, 말하지 않았으면 넘기지 않습니다(시작 규칙대로).
   - 이동: `move_issue_workflow(issueKey, fromNode, outcome, ...)` — 되돌릴 수 없습니다(다음 담당에게 알림, AI 담당은 바로 시작). 사용자가 넘기라고 분명히 요청했을 때만, 먼저 조회해 `fromNode`=현재 노드·`expectedRevision`=`revision`(와 `runId`)을 넘깁니다. outcome 은 사용자가 고른 것 또는 하나뿐인 것. 요구되면 `outputs`·`comment`·`assignees`(`candidates` 중 username)를 사용자에게 받아 채웁니다. `WORKFLOW_STALE` 은 그사이 바뀌었다는 뜻입니다.
   - 닫기 주의: 진행 중인 워크플로우가 있는 이슈를 `update_issue` 로 DONE·CANCELED 하면 워크플로우가 취소됩니다 — 닫기 전에 조회해 진행 중이면 그 사실을 알리고 그대로 닫을지 다음 단계로 넘길지 묻습니다.
 - 담당 해제: `unassign_self(issueKey)` — 작업 완료·반려 시.

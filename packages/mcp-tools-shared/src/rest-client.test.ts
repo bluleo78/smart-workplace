@@ -1071,6 +1071,13 @@ describe('createSharedToolClient 워크플로우 경로(WP-1988)', () => {
     expect(http.post).toHaveBeenCalledWith('/issues/77/workflow/start', { workflowId: 4 });
   });
 
+  it('startIssueWorkflow 는 startNode·assigneeIds 를 본문에 싣는다 (WP-2911)', async () => {
+    const { http, client } = mockHttp();
+    http.get.mockResolvedValueOnce({ data: { summary: { id: 77 } } });
+    await client.startIssueWorkflow('WP-7', 4, { startNode: 'dev', assigneeIds: [42] });
+    expect(http.post).toHaveBeenCalledWith('/issues/77/workflow/start', { workflowId: 4, startNode: 'dev', assigneeIds: [42] });
+  });
+
   it('moveIssueWorkflow_postsBody — 본문을 그대로 보낸다', async () => {
     const { http, client } = mockHttp();
     http.get.mockResolvedValueOnce({ data: { summary: { id: 77 } } });

@@ -273,6 +273,30 @@ describe('get_issue_workflow', () => {
 });
 
 describe('start_issue_workflow', () => {
+  it('passes startNode and resolved assignee ids (WP-2911)', async () => {
+    const c = mockClient();
+    c.listWorkflows.mockResolvedValueOnce([wf(1, '개발', true, 1)]);
+    c.getProjectMembers.mockResolvedValue([member(42, 'dev1')]);
+    await tool(c, 'start_issue_workflow').handler({ issueKey: 'WP-7', startNode: 'dev', assignees: ['dev1'] });
+    expect(c.startIssueWorkflow).toHaveBeenCalledWith('WP-7', 1, { startNode: 'dev', assigneeIds: [42] });
+  });
+
+  it('unknown assignee throws before calling server (WP-2911)', async () => {
+    const c = mockClient();
+    c.listWorkflows.mockResolvedValueOnce([wf(1, '개발', true, 1)]);
+    c.getProjectMembers.mockResolvedValue([member(42, 'dev1')]);
+    c.searchMembers.mockResolvedValue([]);
+    await expect(tool(c, 'start_issue_workflow').handler({ issueKey: 'WP-7', assignees: ['nobody'] })).rejects.toThrow();
+    expect(c.startIssueWorkflow).not.toHaveBeenCalled();
+  });
+
+  it('without choice calls with workflowId only (WP-2911)', async () => {
+    const c = mockClient();
+    c.listWorkflows.mockResolvedValueOnce([wf(1, '개발', true, 1)]);
+    await tool(c, 'start_issue_workflow').handler({ issueKey: 'WP-7', startNode: null, assignees: null });
+    expect(c.startIssueWorkflow).toHaveBeenCalledWith('WP-7', 1, undefined);
+  });
+
   it('start_withoutName_multipleEnabled_listsNames: 켜진 게시본이 여럿이면 이름을 대라고 거절한다', async () => {
     const c = mockClient();
     c.listWorkflows.mockResolvedValueOnce([wf(1, '개발', true, 1), wf(2, '버그', true, 3), wf(3, '꺼짐', false, 1)]);
@@ -287,7 +311,7 @@ describe('start_issue_workflow', () => {
     const c = mockClient();
     c.listWorkflows.mockResolvedValueOnce([wf(1, '개발', true, 1), wf(2, '초안만', true, null), wf(3, '꺼짐', false, 1)]);
     const body = out(await tool(c, 'start_issue_workflow').handler({ issueKey: 'WP-7' }));
-    expect(c.startIssueWorkflow).toHaveBeenCalledWith('WP-7', 1);
+    expect(c.startIssueWorkflow).toHaveBeenCalledWith('WP-7', 1, undefined);
     expect(body.currentNode.key).toBe('dev');
   });
 
@@ -298,7 +322,7 @@ describe('start_issue_workflow', () => {
       { ...wf(2, '라벨 자동', true, 1), manualStart: false },
     ]);
     await tool(c, 'start_issue_workflow').handler({ issueKey: 'WP-7' });
-    expect(c.startIssueWorkflow).toHaveBeenCalledWith('WP-7', 1);
+    expect(c.startIssueWorkflow).toHaveBeenCalledWith('WP-7', 1, undefined);
   });
 
   it('start_withoutName_noneManual_saysNoManualTrigger: 켜진 게시본이 있어도 모두 수동 시작이 없으면 그 이유로 거절한다(WP-2182)', async () => {
@@ -320,14 +344,14 @@ describe('start_issue_workflow', () => {
     const c = mockClient();
     c.listWorkflows.mockResolvedValueOnce([wf(1, 'Dev Flow', true, 1), wf(2, 'Bug', true, 1)]);
     await tool(c, 'start_issue_workflow').handler({ issueKey: 'WP-7', workflowName: 'dev flow' });
-    expect(c.startIssueWorkflow).toHaveBeenCalledWith('WP-7', 1);
+    expect(c.startIssueWorkflow).toHaveBeenCalledWith('WP-7', 1, undefined);
   });
 
   it('정확히 같은 이름이 대소문자 무시 후보보다 먼저다', async () => {
     const c = mockClient();
     c.listWorkflows.mockResolvedValueOnce([wf(1, 'dev', true, 1), wf(2, 'Dev', true, 1)]);
     await tool(c, 'start_issue_workflow').handler({ issueKey: 'WP-7', workflowName: 'Dev' });
-    expect(c.startIssueWorkflow).toHaveBeenCalledWith('WP-7', 2);
+    expect(c.startIssueWorkflow).toHaveBeenCalledWith('WP-7', 2, undefined);
   });
 
   it('없는 이름이면 있는 이름을 함께 알린다', async () => {

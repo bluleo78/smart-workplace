@@ -8,6 +8,7 @@ import com.workplace.issue.workflow.dto.MigrateRequest;
 import com.workplace.issue.workflow.dto.MoveRequest;
 import com.workplace.issue.workflow.dto.ReassignRequest;
 import com.workplace.issue.workflow.dto.RecoverRequest;
+import com.workplace.issue.workflow.dto.StartOptionsView;
 import com.workplace.issue.workflow.dto.StartWorkflowRequest;
 import com.workplace.issue.workflow.dto.WorkflowMigrateResponse;
 import com.workplace.issue.workflow.service.WorkflowAutoStartService;
@@ -24,6 +25,7 @@ import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 /**
@@ -63,7 +65,15 @@ public class IssueWorkflowController {
             issueId, req.userIds(), Boolean.TRUE.equals(req.current()), callerId(auth)));
   }
 
-  /** 시작 — dryRun 이면 저장하지 않는다. */
+  /** 시작 창의 선택지·기본값(WP-2911) — 읽기 전용이라 view 와 같은 권한. 고를 수 있는 단계·후보·시작 규칙이 정할 기본 단계·담당. */
+  @GetMapping("/start-options")
+  @RequirePermission("project:read")
+  public ResponseEntity<StartOptionsView> startOptions(
+      Authentication auth, @PathVariable long issueId, @RequestParam long workflowId) {
+    return ResponseEntity.ok(runService.startOptions(issueId, workflowId, callerId(auth)));
+  }
+
+  /** 시작 — dryRun 이면 저장하지 않는다. startNode·assigneeIds 로 시작 단계·담당을 고를 수 있다(WP-2911). */
   @PostMapping("/start")
   @RequirePermission("issue:write")
   public ResponseEntity<IssueWorkflowView> start(
@@ -71,7 +81,13 @@ public class IssueWorkflowController {
       @PathVariable long issueId,
       @Valid @RequestBody StartWorkflowRequest req) {
     return ResponseEntity.ok(
-        runService.start(issueId, req.workflowId(), req.isDryRun(), callerId(auth)));
+        runService.start(
+            issueId,
+            req.workflowId(),
+            req.isDryRun(),
+            callerId(auth),
+            req.startNode(),
+            req.assigneeIds()));
   }
 
   /** 노드 이동. */
