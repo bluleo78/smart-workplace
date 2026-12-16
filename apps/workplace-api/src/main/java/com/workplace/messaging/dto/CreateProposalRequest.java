@@ -1,7 +1,7 @@
 package com.workplace.messaging.dto;
 
-import com.workplace.calendar.dto.ShowAs;
 import com.workplace.global.time.SupportedDateTime;
+import com.workplace.global.validation.ShowAs;
 import com.workplace.issue.dto.IssuePriorities;
 import com.workplace.issue.dto.IssueTextLimits;
 import jakarta.validation.constraints.Max;

@@ -3,6 +3,7 @@ package com.workplace.messaging.service;
 import com.workplace.action.ConfirmActionDispatcher;
 import com.workplace.calendar.dto.CalendarEventResponse;
 import com.workplace.global.util.AppWebLinks;
+import com.workplace.global.validation.ShowAs;
 import com.workplace.issue.dto.IssuePriorities;
 import com.workplace.issue.dto.IssueResponse;
 import com.workplace.messaging.dto.ConfirmProposalRequest;
@@ -354,7 +355,11 @@ public class MessagingProposalService {
     if (req.reminderMinutes() != null) payload.put("reminderMinutes", req.reminderMinutes());
     if (req.recurrenceRule() != null) payload.put("recurrenceRule", req.recurrenceRule());
     // WP-2928: 표시 형식 — 승인 시 CalendarEventRequest.showAs 로 그대로 전달된다(없으면 기본 busy).
-    if (req.showAs() != null) payload.put("showAs", req.showAs());
+    // 기본값(busy)은 싣지 않는다 — 롤링 배포 중 showAs 를 모르는 옛 파드가 승인하면 모르는 필드로 거절하므로, 효과가 같은 기본값은 빼 둔다.
+    // 모든 API 파드가 WP-2928 이후 버전이 되면 이 생략은 없애도 된다. null 검사는 payload 에 null 을 싣지 않으려는 것이다.
+    if (req.showAs() != null && !ShowAs.DEFAULT.equals(req.showAs())) {
+      payload.put("showAs", req.showAs());
+    }
     // 충돌 목록 직렬화(카드 노출용). ai-agent 가 보낸 그대로 운반.
     if (req.conflicts() != null && !req.conflicts().isEmpty()) {
       ArrayNode arr = payload.putArray("conflicts");

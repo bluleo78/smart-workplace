@@ -68,6 +68,11 @@ class ExternalCalendarRepositoryTest extends IntegrationTestBase {
 
   /** 테스트용 샘플 일정 행. */
   private ExternalCalendarRepository.ExternalEventRow sampleRow() {
+    return sampleRow(null);
+  }
+
+  /** 표시 형식만 지정한 샘플 행(WP-2928) — 나머지 필드는 sampleRow() 와 같다. */
+  private ExternalCalendarRepository.ExternalEventRow sampleRow(String showAs) {
     return new ExternalCalendarRepository.ExternalEventRow(
         "샘플 일정",
         null,
@@ -79,7 +84,7 @@ class ExternalCalendarRepositoryTest extends IntegrationTestBase {
         null,
         null,
         null,
-        null);
+        showAs);
   }
 
   /**
@@ -173,6 +178,39 @@ class ExternalCalendarRepositoryTest extends IntegrationTestBase {
               var thirdUpsert = repo.upsertExternalEvent(ownerId, calId, "graphEvt1", row2);
               assertThat(thirdUpsert.id()).isEqualTo(first);
               assertThat(thirdUpsert.changed()).isFalse();
+
+              status.setRollbackOnly();
+              return null;
+            });
+  }
+
+  /**
+   * WP-2928 리뷰 후속: 표시 형식이 NULL 인 기존 행에 동기화 값 busy 가 오면 같은 값(NULL=busy)이라 「바뀜」이 아니다 — 첫 동기화에 모든 연동
+   * 일정이 갱신되지 않게. busy 가 아닌 값으로 바뀌면 갱신 대상이다.
+   */
+  @Test
+  void upsertExternalEvent_nullShowAsEqualsBusy_notChanged() {
+    new TransactionTemplate(txManager)
+        .execute(
+            status -> {
+              long ownerId = TestFixtures.createHuman(dsl);
+              long accountId = emailAccount(ownerId);
+              long calId =
+                  repo.upsertExternalCalendar(
+                      ownerId, accountId, "graphCalShowAs", "업무", "blue", true, true);
+
+              long id = repo.upsertExternalEvent(ownerId, calId, "evtShowAs", sampleRow()).id();
+              OffsetDateTime before = updatedAtOf(id);
+
+              var busy = sampleRow("busy");
+              var busyUpsert = repo.upsertExternalEvent(ownerId, calId, "evtShowAs", busy);
+              assertThat(busyUpsert.id()).isEqualTo(id);
+              assertThat(busyUpsert.changed()).isFalse();
+              assertThat(updatedAtOf(id)).isEqualTo(before);
+
+              var tentative = sampleRow("tentative");
+              assertThat(repo.upsertExternalEvent(ownerId, calId, "evtShowAs", tentative).changed())
+                  .isTrue();
 
               status.setRollbackOnly();
               return null;
