@@ -1,7 +1,7 @@
 // 모바일 시트 AI 카드 리마운트 회귀(WP-2829 리뷰 후속 #2799 ①) — workflow 유무로 컴포넌트 종류를 바꾸면(프로젝트 조회가
 // 끝나 workflow 가 들어오는 순간 등) 카드 전체가 리마운트돼 카드 안 상태(조치 창 유지 등)가 날아린다.
 // 같은 이슈에서 workflow 가 들어오거나 사라져도 「AI 에게 맡기기」 절은 같은 요소로 남아야 한다 — 카드는 key(이슈 식별자)로만 새로 시작된다.
-import { screen, waitFor } from '@testing-library/react'
+import { screen, waitFor, within } from '@testing-library/react'
 import { http, HttpResponse } from 'msw'
 import { describe, expect, test } from 'vitest'
 
@@ -14,7 +14,7 @@ import type { IssueWorkflowCardProps } from './IssueWorkflowCard'
 const API = '/api/v1'
 const workflow: IssueWorkflowCardProps = {
   issueId: 7, projectKey: 'WP', projectId: 9, issueNumber: 7,
-  canEdit: true, isManager: false, assigneeIds: [4],
+  canEdit: true, isManager: false,
 }
 const recurrence = { projectKey: 'WP', number: 7, disabled: false }
 
@@ -31,7 +31,7 @@ const visibleWorkflowHandlers = [
     outcomes: [], path: [], remainingNodeKeys: [], context: {},
   })),
   http.get(`${API}/projects/9/workflows`, () =>
-    HttpResponse.json([{ id: 3, name: 'AI 개발 흐름', enabled: true, activeVersionNo: 2, draftChanged: false }])),
+    HttpResponse.json([{ id: 3, name: 'AI 개발 흐름', enabled: true, activeVersionNo: 2, draftChanged: false, manualStart: true }])),
   http.get(`${API}/workflows/3/versions/2`, () => HttpResponse.json({}, { status: 404 })),
   http.get(`${API}/workflow-runs/5`, () =>
     HttpResponse.json({ run: { runId: 5, startedBy: null, startedAt: new Date().toISOString(), status: 'WAITING' }, nodeRuns: [], events: [], model: null })),
@@ -71,6 +71,48 @@ describe('IssueSheetAiGroup — workflow 유무 전환에 카드가 리마운트
     // 실행 없음 + 정의 없음이면 절은 숨지만, 카드 종류가 바뀌는 리마운트는 prop 이 바뀌는 순간 일어나 그때 잡는다.
     expect(screen.queryByTestId('sheet-ai-workflow')).not.toBeInTheDocument()
     expect(screen.getByTestId('sheet-ai-handoff')).toBe(before)
+  })
+
+  // WP-2912 — 시트의 AI 카드도 같은 카드라 실행이 없거나 끝났으면 「워크플로우 시작」 단추가 시트 안에 보인다(기존 visibleWorkflowHandlers 는 WAITING 실행이라 단추가 숨는다).
+  const runView = (over: object) => http.get(`${API}/issues/7/workflow`, () => HttpResponse.json({
+    runId: null, status: null, revision: 0, workflowId: null, versionNo: null, currentNode: null,
+    outcomes: [], path: [], remainingNodeKeys: [], context: {}, ...over,
+  }))
+  const manualList = (manualStart: boolean) => http.get(`${API}/projects/9/workflows`, () =>
+    HttpResponse.json([{ id: 3, name: 'AI 개발 흐름', enabled: true, activeVersionNo: 2, draftChanged: false, manualStart }]))
+  const baseSheet = [
+    http.get(`${API}/projects/:key/issues/:n/recurrence`, () => new HttpResponse(null, { status: 204 })),
+    http.get(`${API}/projects/:key/issues/:n/recurrence/agents`, () => HttpResponse.json([])),
+    http.get(`${API}/workflows/3/versions/2`, () => HttpResponse.json({}, { status: 404 })),
+    http.get(`${API}/workflow-runs/5`, () => HttpResponse.json({ run: { runId: 5, startedBy: null, startedAt: new Date().toISOString(), status: 'COMPLETED' }, nodeRuns: [], events: [], model: null })),
+  ]
+
+  test('실행이 없고 수동 시작 정의가 있으면 시트 안에 「워크플로우 시작」 단추가 보인다', async () => {
+    server.use(...baseSheet, runView({}), manualList(true))
+    renderWithProviders(sheet(workflow))
+    const section = await screen.findByTestId('sheet-ai-workflow')
+    expect(within(section).getByRole('button', { name: '워크플로우 시작' })).toBeInTheDocument()
+  })
+
+  test('끝난 실행이면 시트 안에 단추가 보이고, 편집 권한이 없으면 절은 있어도 단추는 없다', async () => {
+    server.use(...baseSheet, runView({ runId: 5, status: 'COMPLETED', workflowId: 3, versionNo: 2, endedAt: new Date().toISOString() }), manualList(true))
+    const { rerender } = renderWithProviders(sheet(workflow))
+    const section = await screen.findByTestId('sheet-ai-workflow')
+    expect(await within(section).findByRole('button', { name: '워크플로우 시작' })).toBeInTheDocument()
+    rerender(sheet({ ...workflow, canEdit: false }))
+    await waitFor(() => expect(within(screen.getByTestId('sheet-ai-workflow')).queryByRole('button', { name: '워크플로우 시작' })).not.toBeInTheDocument())
+  })
+
+  test.each([
+    ['수동 시작 정의 없음', workflow, false],
+    ['편집 권한 없음', { ...workflow, canEdit: false }, true],
+    ['닫힌 이슈', { ...workflow, closed: true }, true],
+  ])('실행이 없고 단추도 못 그리면(%s) 시트에 작업 단계 절이 없다', async (_n, wf, manual) => {
+    server.use(...baseSheet, runView({}), manualList(manual))
+    renderWithProviders(sheet(wf))
+    await screen.findByTestId('sheet-ai-handoff')
+    await new Promise((r) => setTimeout(r, 100))
+    expect(screen.queryByTestId('sheet-ai-workflow')).not.toBeInTheDocument()
   })
 
   test('이슈를 옮기면(key 바뀜) 카드는 새로 시작한다 — 옆 이슈로 상태가 새지 않는다', async () => {

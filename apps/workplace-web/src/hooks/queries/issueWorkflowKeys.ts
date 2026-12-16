@@ -7,6 +7,10 @@ export const issueWorkflowKeys = {
   detail: (issueId: number) => [...issueWorkflowKeys.all, issueId] as const,
   /** 담당 미리보기(assign-preview, WP-2120) 접두사 — 실행 조회와 다른 루트라 실행 무효화가 미리보기 POST 를 다시 부르지 않는다. */
   previewAll: ['issue-workflow-preview'] as const,
+  /** 시작 창의 start-options(WP-2912) 접두사 — 실행 조회와 다른 루트라 실행 무효화가 이 조회를 다시 부르지 않는다. */
+  startOptionsAll: ['issue-workflow-start-options'] as const,
+  /** 이슈·워크플로우 하나의 시작 선택지 — 창을 열 때마다 새로 읽는다. */
+  startOptions: (issueId: number, workflowId: number | null) => [...issueWorkflowKeys.startOptionsAll, issueId, workflowId] as const,
   /** 이슈 하나의 미리보기 — 뒤에 판정 방식·담당 id 를 붙여 쓴다. 담당 변경 때 이 접두사로 지운다. */
   preview: (issueId: number) => [...issueWorkflowKeys.previewAll, issueId] as const,
 }

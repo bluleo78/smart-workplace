@@ -17,20 +17,17 @@ import { cn, withRo } from '@/lib/utils'
 import {
   canCancelRunningStatus,
   canReassignStatus,
-  hasAssignedStartWorkflow,
   isAskWaiting,
   isLimitWaitStatus,
   isRunEnded,
   isRunStatusEnded,
   type IssueWorkflowView,
-  isWorkflowEnabledProject,
   limitWaitCardText,
+  manualStartWorkflows,
   RUN_STATUS_LABEL,
   RUN_STATUS_TONE,
   type RunStatus,
-  startConditionSuffix,
   suspendReasonText,
-  useAssignPreview,
   useIssueWorkflow,
   useRecoverRequestPending,
 } from '@/lib/workflow'
@@ -41,11 +38,12 @@ import { IssueMigrateDialog } from '../workflow/IssueMigrateDialog'
 import { ReassignDialog } from '../workflow/ReassignDialog'
 import { IssuePropertyGroup } from './IssuePropertyGroup'
 import { RecoverActions } from './RecoverActions'
+import { StartWorkflowDialog } from './StartWorkflowDialog'
 import { useWorkflowGroupShown } from './useWorkflowGroupShown'
 
 /** 레일의 「AI 작업 단계」 그룹 — 카드를 보일 때만 그룹 머리째 그린다(숨길 때 레일은 예전과 한 줄도 다르지 않다). */
 export function IssueWorkflowGroup(props: IssueWorkflowCardProps) {
-  const { hidden, hold } = useWorkflowGroupShown(props.issueId, props.projectId)
+  const { hidden, hold } = useWorkflowGroupShown(props.issueId, props.projectId, props.canEdit && !props.closed)
   if (hidden) return null
   return (
     <IssuePropertyGroup
@@ -69,10 +67,8 @@ export interface IssueWorkflowCardProps {
   canEdit: boolean
   /** 프로젝트 관리자·소유자 — 멈춘 실행 조치(후속 작업)에서 쓴다. */
   isManager: boolean
-  /** 닫힌(완료·취소) 이슈 — 서버가 조치를 409 로 거절하므로 단추를 그리지 않고, 시작 조건 안내도 보이지 않는다. */
+  /** 닫힌(완료·취소) 이슈 — 서버가 조치·시작을 409 로 거절하므로 단추를 그리지 않는다. */
   closed?: boolean
-  /** 지금 담당자 id — 실행이 없거나 끝났을 때 「이 담당으로 시작되는가」를 서버에 묻는 데 쓴다(WP-2120). */
-  assigneeIds: number[]
 }
 
 /** 카드 속성 — 조치 창 유지 상태는 그룹이 쥐고 넘긴다(그룹이 보낸 창 동안 숨지 않게, WP-2439 리뷰 후속). */
@@ -81,33 +77,19 @@ interface IssueWorkflowCardOwnProps extends IssueWorkflowCardProps {
 }
 
 /**
- * 실행이 없거나 끝났을 때의 안내(WP-2120) — 시작 단추 대신, 담당이 시작 조건에 안 맞는 이유와 관리자용 「워크플로우 열기」 링크.
- * 왜: 시작은 담당 지정이 한다(서버가 같은 요청에서 시작). 카드에는 시작 단추가 없고 조건만 알린다.
+ * 실행이 없거나 끝났을 때의 「워크플로우 시작」 단추와 시작 창(WP-2912).
+ * 왜: 옛 안내(조건 문구·열기 링크) 대신 이슈에서 바로 워크플로우·시작 단계·담당을 골라 시작한다.
+ * 창은 열린 동안만 마운트한다 — 닫히면 창 안 선택·오류가 함께 사라져 다시 열 때 늘 기본값에서 시작한다(부모가 닫는 경우 포함).
  */
-function StartConditionNote({
-  projectKey, issueId, assigneeIds, isManager, show,
-}: { projectKey: string; issueId: number; assigneeIds: number[]; isManager: boolean; show: boolean }) {
-  // 담당이 없으면 「담당을 지정하면 시작돼요」에 시작 조건 역할을 붙인다 — 누구를 넣어야 시작되는지 알게(리뷰 후속). 역할은 미리보기 응답에서
-  // 받으므로 빈 담당으로도 묻는다(서버는 빈 담당이면 시작 없음과 역할만 준다). 응답 전·실패면 역할 없이 기본 문구만 보인다.
-  const noAssignee = assigneeIds.length === 0
-  // 지금 담당 기준(current)으로 묻는다 — 새로 더한 사람 기준이면 늘 「시작 안 함」이 나와 맞는 담당이 있어도 조건 문구를 냈다(코드 리뷰).
-  const preview = useAssignPreview(issueId, assigneeIds, show, true)
-  // 지금 담당으로 시작될 수 있는데 아직 안 시작된 경우(담당 지정 전 켠 워크플로우 등)에는 조건 문구를 내지 않는다.
-  let note: string | null = null
-  if (show) {
-    if (noAssignee) note = `담당을 지정하면 워크플로우가 시작돼요${startConditionSuffix(preview.data?.startRoles ?? [])}`
-    else if (preview.data && !preview.data.start) note = `이 담당으로는 시작하지 않아요${startConditionSuffix(preview.data.startRoles)}`
-  }
-  if (!note && !isManager) return null
+function StartAction({ issueId, projectKey, projectId }: { issueId: number; projectKey: string; projectId: number }) {
+  const [open, setOpen] = useState(false)
   return (
-    <div className="space-y-1">
-      {note && <p className="text-xs text-muted-foreground" data-testid="workflow-start-condition">{note}</p>}
-      {isManager && (
-        <Link className="text-xs text-primary hover:underline" to={`/projects/${projectKey}/workflow`}>
-          워크플로우 열기
-        </Link>
-      )}
-    </div>
+    <>
+      <Button type="button" variant="outline" size="sm" data-testid="issue-workflow-start-button" onClick={() => setOpen(true)}>
+        워크플로우 시작
+      </Button>
+      {open && <StartWorkflowDialog onOpenChange={setOpen} issueId={issueId} projectKey={projectKey} projectId={projectId} />}
+    </>
   )
 }
 
@@ -249,7 +231,7 @@ function rowMetaText(row: WorkflowStepRow): string | null {
   return parts.filter((p): p is string => p != null).join(' · ') || null
 }
 
-export function IssueWorkflowCard({ issueId, projectKey, projectId, issueNumber, canEdit, isManager, closed = false, assigneeIds, hold }: IssueWorkflowCardOwnProps) {
+export function IssueWorkflowCard({ issueId, projectKey, projectId, issueNumber, canEdit, isManager, closed = false, hold }: IssueWorkflowCardOwnProps) {
   const view = useIssueWorkflow(issueId)
   const list = useProjectWorkflows(projectId)
   const run = view.data
@@ -296,12 +278,11 @@ export function IssueWorkflowCard({ issueId, projectKey, projectId, issueNumber,
         : [],
     [view.data, version.data?.model, start, now],
   )
-  // 시작 조건 안내를 물을 때 — 실행이 없거나 끝났고 워크플로우를 켠 프로젝트이며 닫힌 이슈가 아닐 때(훅이라 일찍 반환하기 전에 계산).
-  // 담당 지정이 시작한다는 약속(「담당을 지정하면 … 시작돼요」·「이 담당으로는 시작하지 않아요」)은 담당 지정 트리거가 있는 정의가 있을 때만 한다(WP-2182)
-  const askStartNote = run != null && isRunEnded(run) && hasAssignedStartWorkflow(list.data) && !closed
-  // 카드는 IssueWorkflowGroup 안에서만 그려진다 — 그룹이 이미 「실행 있음 || 켜진 프로젝트」일 때만 보이므로 여기서 다시 거르지 않는다.
+  // 카드는 IssueWorkflowGroup 안에서만 그려진다 — 그룹이 이미 「실행 있음 || (편집 가능·열린 이슈·수동 시작 정의 있음)」일 때만 보이므로 여기서 다시 거르지 않는다.
   if (!run) return null
-  const enabled = isWorkflowEnabledProject(list.data)
+  // 시작 단추 — 고칠 수 있는 열린 이슈의 실행 없음·끝난 실행에서, 수동 시작 가능한 정의가 하나라도 있을 때만(진행 중·멈춤이면 없다, WP-2912).
+  const canStart = editable && isRunEnded(run) && manualStartWorkflows(list.data).length > 0
+  const startAction = canStart ? <StartAction issueId={issueId} projectKey={projectKey} projectId={projectId} /> : null
   // 조치 단추·창 — 실행 없음 분기와 본 카드가 같은 요소를 같은 트리 자리에 그린다(아래 runId null 분기 주석).
   const recoverActions = (
     <RecoverActions
@@ -330,15 +311,13 @@ export function IssueWorkflowCard({ issueId, projectKey, projectId, issueNumber,
             </div>
           </div>
         )}
-        <p className="text-sm text-muted-foreground">아직 워크플로우가 없어요.</p>
-        <StartConditionNote projectKey={projectKey} issueId={issueId} assigneeIds={assigneeIds} isManager={isManager} show={askStartNote} />
+        {startAction}
       </div>
     )
   }
 
   const defName = list.data?.find((w) => w.id === workflowId)?.name
   const status = run.status
-  const ended = isRunEnded(run)
   const reasonText = suspendReasonText(run.currentNode?.suspendReason)
   // 최신 게시 버전 — 실행이 그보다 이전 버전이고 진행 중이며 관리자이고 열린 이슈일 때만 옮기기 줄을 그린다(WP-2491).
   const activeVersionNo = list.data?.find((w) => w.id === workflowId)?.activeVersionNo ?? null
@@ -432,9 +411,7 @@ export function IssueWorkflowCard({ issueId, projectKey, projectId, issueNumber,
           )
         })}
       </ol>
-      {ended && enabled && (
-        <StartConditionNote projectKey={projectKey} issueId={issueId} assigneeIds={assigneeIds} isManager={isManager} show={askStartNote} />
-      )}
+      {startAction}
     </div>
   )
 }

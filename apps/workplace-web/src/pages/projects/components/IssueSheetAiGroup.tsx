@@ -41,7 +41,7 @@ export function IssueSheetAiGroup(props: IssueSheetAiGroupProps) {
  * 같은 규칙을 지키려면 여기서도 밖에 둔다(WP-2439·WP-2442).
  */
 function AiGroupCard({ workflow, recurrence, aiButton }: IssueSheetAiGroupProps) {
-  const { hidden, hold } = useWorkflowGroupShown(workflow?.issueId, workflow?.projectId)
+  const { hidden, hold } = useWorkflowGroupShown(workflow?.issueId, workflow?.projectId, !!workflow && workflow.canEdit && !workflow.closed)
   const workflowSection =
     workflow && !hidden ? (
       <section data-testid="sheet-ai-workflow" className="space-y-2">

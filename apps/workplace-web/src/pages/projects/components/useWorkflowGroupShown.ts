@@ -11,8 +11,10 @@ import { useIssueWorkflowCardVisible } from '@/lib/workflow'
 export function useWorkflowGroupShown(
   issueId: number | undefined,
   projectId: number | undefined,
+  /** 고칠 수 있는 열린 이슈인가 — 실행이 없을 때 단추를 그릴 수 있는지의 앞 조건. */
+  canStart: boolean,
 ): { hidden: boolean; hold: RecoverDialogHold } {
-  const visible = useIssueWorkflowCardVisible(issueId, projectId)
+  const visible = useIssueWorkflowCardVisible(issueId, projectId, canStart)
   // 조치 창 유지 상태를 그룹에서 쥔다(WP-2439 리뷰 후속) — 실행이 없어지고 켜진 워크플로우도 없어 그룹이 숨을 조건이 돼도,
   // 보낸 창(실패 오류가 남은 창)이 있으면 그룹·카드를 내리지 않아 창과 오류가 사라지지 않게.
   const hold = useRecoverDialogHold()

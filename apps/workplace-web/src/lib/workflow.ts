@@ -335,6 +335,63 @@ function useIssueWorkflowRefresh(issueId: number, projectKey: string) {
   return { refresh, refreshIfStale, qc }
 }
 
+/** 시작 창의 단계 선택지(WP-2912) — 서버 StartOptionsView.NodeOption 과 같은 모양. candidates 는 그 단계 담당 후보(비면 담당을 정할 수 없다). */
+export interface StartNodeOption {
+  key: string
+  name: string | null
+  type: string
+  roleKey: string | null
+  /** 관리자만 시작할 수 있는 단계 — 일반 구성원에게는 목록에서 뺀다 */
+  managerOnly: boolean
+  candidates: WorkflowUser[]
+}
+
+/** 시작 창이 서버에서 받는 선택지(WP-2912) — 기본 단계·담당은 서버 계산을 그대로 따른다. */
+export interface StartOptions {
+  workflowId: number
+  /** 이 사용자가 프로젝트 관리자인가 — managerOnly 단계 노출 판정의 유일한 근거 */
+  manager: boolean
+  nodes: StartNodeOption[]
+  defaultNode: string | null
+  defaultAssigneeIds: number[]
+}
+
+/**
+ * 시작 창의 start-options 조회(WP-2912) — 워크플로우를 골랐을 때만 묻는다(창은 열린 동안만 마운트된다).
+ * 열 때마다 최신 담당 후보·기본값을 받도록 staleTime 0, 실패해도 재시도하지 않아 창이 바로 오류를 보인다.
+ */
+export function useStartOptions(issueId: number, workflowId: number | null) {
+  return useQuery({
+    queryKey: issueWorkflowKeys.startOptions(issueId, workflowId),
+    queryFn:
+      workflowId != null
+        ? ({ signal }) => client.get<StartOptions>(`/issues/${issueId}/workflow/start-options`, { params: { workflowId }, signal }).then((r) => r.data)
+        : skipToken,
+    staleTime: 0,
+    retry: false,
+  })
+}
+
+/**
+ * 워크플로우 시작(WP-2912) — 고른 정의·시작 단계·담당으로 새 실행을 만든다. 성공하면 실행 화면들을 무효화한다.
+ * 이미 진행 중(409 WORKFLOW_ALREADY_ACTIVE)이면 카드가 낡은 것이므로 그때도 새로 읽고 onAlreadyActive 를 부른다(창 닫기 등은 호출한 쪽).
+ * 이 오류는 여기서만 판별한다 — 호출한 쪽은 onAlreadyActive 가 불린 경우 다른 오류 문구를 내지 않는다.
+ */
+export function useStartIssueWorkflow(issueId: number, projectKey: string, options?: { onAlreadyActive?: () => void }) {
+  const { refresh } = useIssueWorkflowRefresh(issueId, projectKey)
+  return useMutation({
+    mutationFn: (v: { workflowId: number; startNode?: string; assigneeIds?: number[] }) =>
+      client.post<IssueWorkflowView>(`/issues/${issueId}/workflow/start`, v).then((r) => r.data),
+    onSuccess: refresh,
+    onError: (e) => {
+      if (extractApiErrorCode(e) === 'WORKFLOW_ALREADY_ACTIVE') {
+        refresh()
+        options?.onAlreadyActive?.()
+      }
+    },
+  })
+}
+
 /** 담당 미리보기 응답(WP-2120) — 이 담당 집합으로 지정하면 시작될 워크플로우(없으면 null)와 시작 조건의 역할 키들. */
 export interface AssignPreview {
   start: { workflowId: number; workflowName: string; stageName: string } | null
@@ -635,6 +692,66 @@ export function startableWorkflows(list: WorkflowSummary[] | undefined): Workflo
   return (list ?? []).filter((w) => w.enabled && w.activeVersionNo != null)
 }
 
+/** 「워크플로우 시작」 창·단추가 쓰는 수동 시작 가능 정의 — 시작할 수 있는 것 중 수동 시작 트리거가 있는 것만(담당 지정·생성 트리거만 있는 정의는 제외). */
+export function manualStartWorkflows(list: WorkflowSummary[] | undefined): WorkflowSummary[] {
+  return startableWorkflows(list).filter((w) => w.manualStart)
+}
+
+/** 고른 워크플로우가 목록에 있으면 그것, 없으면(꺼짐·삭제 등 낡은 선택) 첫 워크플로우, 목록이 비면 null. */
+export function resolveStartWorkflowId(workflows: { id: number }[], picked: number | null): number | null {
+  return (picked != null && workflows.some((w) => w.id === picked) ? picked : null) ?? workflows[0]?.id ?? null
+}
+
+/** 시작 창의 선택 계산 결과(WP-2912) */
+export interface StartSelection {
+  /** 일반 구성원에게는 관리자 전용 단계를 뺀 시작 단계 목록 */
+  nodes: StartNodeOption[]
+  nodeKey: string | null
+  node: StartNodeOption | undefined
+  candidates: WorkflowUser[]
+  /** 시작 요청에 실어 보낼 담당들(비면 대기열) */
+  assigneeIds: number[]
+  /** 담당 칸에 보일 첫 담당 */
+  assigneeId: number | null
+  /** 사람이 직접 고른 담당이 유효한가 — 참이면 「외 N명」을 내지 않는다 */
+  assigneePicked: boolean
+  /** 칸에 안 보이는 나머지 기본 담당 수 */
+  extraAssignees: number
+}
+
+/**
+ * 「고른 값이 새 목록에 있으면 쓰고 없으면 기본값」 계산(WP-2912) — 단계·담당을 정한다(워크플로우는 resolveStartWorkflowId).
+ * - 단계: 일반 구성원에게는 managerOnly 단계를 뺀다(관리자 여부는 서버 응답 manager 만 근거). 고른 단계가 목록에 없으면 버리고
+ *   서버 기본 단계, 그것도 목록에 없으면(관리자 전용이라 빠짐) 첫 허용 단계.
+ * - 담당: 직접 고른 값(후보에 없으면 버린다) > (사람이 단계를 바꾼 적 없고 서버 기본 단계 그대로면 서버 기본 담당 전부, 비어 있으면 대기열) > 후보 첫 사람.
+ *   단계를 A→B→A 로 되돌렸다면 기본 단계여도 사람이 바꾼 것이라 후보 첫 사람이다.
+ */
+export function resolveStartSelection(
+  data: StartOptions | undefined,
+  pickedNode: string | null,
+  pickedAssignee: number | undefined,
+): StartSelection {
+  const nodes = data ? (data.manager ? data.nodes : data.nodes.filter((n) => !n.managerOnly)) : []
+  const validNode = pickedNode != null && nodes.some((n) => n.key === pickedNode) ? pickedNode : null
+  const nodeKey = validNode ?? (nodes.some((n) => n.key === data?.defaultNode) ? data?.defaultNode : nodes[0]?.key) ?? null
+  const node = nodes.find((n) => n.key === nodeKey)
+  const candidates = node?.candidates ?? []
+  const defaultIds: number[] =
+    validNode == null && nodeKey === data?.defaultNode ? (data?.defaultAssigneeIds ?? []) : candidates[0] ? [candidates[0].id] : []
+  const validPicked = pickedAssignee !== undefined && candidates.some((u) => u.id === pickedAssignee) ? pickedAssignee : undefined
+  const assigneeIds = validPicked != null ? [validPicked] : defaultIds
+  return {
+    nodes,
+    nodeKey,
+    node,
+    candidates,
+    assigneeIds,
+    assigneeId: assigneeIds[0] ?? null,
+    assigneePicked: validPicked != null,
+    extraAssignees: assigneeIds.length - 1,
+  }
+}
+
 /**
  * 담당 지정으로 시작될 수 있는 워크플로우가 있는가(WP-2182) — 켜져 있고 게시본이 있으며 활성 게시본에 담당 지정 트리거가 있는 정의가 하나라도 있으면.
  * 「담당을 지정하면 워크플로우가 시작돼요」처럼 담당 지정이 시작한다는 약속은 이 판정이 참일 때만 한다
@@ -644,19 +761,15 @@ export function hasAssignedStartWorkflow(list: WorkflowSummary[] | undefined): b
   return startableWorkflows(list).some((w) => w.assignedStart)
 }
 
-/** 워크플로우를 켠 프로젝트인가 — 시작할 수 있는 워크플로우가 하나라도 있으면. */
-export function isWorkflowEnabledProject(list: WorkflowSummary[] | undefined): boolean {
-  return startableWorkflows(list).length > 0
-}
-
 /**
- * 카드(그룹)를 보일지 — 실행이 있거나 시작할 수 있는 워크플로우가 있을 때만.
+ * 카드(그룹)를 보일지 — 실행이 있거나(끝난 실행 포함), 실행이 없으면 「워크플로우 시작」 단추를 그릴 수 있을 때만(WP-2912).
+ * canStart 는 호출부가 고칠 수 있는 열린 이슈인가(canEdit && !closed)를 넘긴다 — 실행이 없는데 단추도 안 보이면 빈 머리글만 남기 때문이다.
  * 이슈 상세 레일이 그룹 머리를 그리기 전에 같은 조회(캐시 공유)로 묻는다. 조회 중에는 숨겨 깜빡임 없이 예전 모습을 지킨다.
  * 조회가 실패(5xx 등)해 view.data 가 없으면 숨긴다 — 실행이 없는 프로젝트와 같게 조용히 숨기는 것이 의도다(화면을 깨지 않는다).
  */
-export function useIssueWorkflowCardVisible(issueId: number | undefined, projectId: number | undefined): boolean {
+export function useIssueWorkflowCardVisible(issueId: number | undefined, projectId: number | undefined, canStart: boolean): boolean {
   const view = useIssueWorkflow(issueId)
   const list = useProjectWorkflows(projectId)
   if (!view.data) return false
-  return view.data.runId != null || isWorkflowEnabledProject(list.data)
+  return view.data.runId != null || (canStart && manualStartWorkflows(list.data).length > 0)
 }

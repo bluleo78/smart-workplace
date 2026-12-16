@@ -1,5 +1,5 @@
 // 이슈 상세 「AI 작업 단계」 카드(WP-1989·WP-2160) — 한 단계 한 줄 타임라인(지나옴·지금·남은), 머리 줄 링크, 질문 대기 상자,
-// 시작 조건 안내(WP-2120), 켜지지 않은 프로젝트의 숨김. 계산은 lib/issueWorkflowSteps 가 하므로 여기는 화면 결과만 본다.
+// 「워크플로우 시작」 단추(WP-2912), 켜지지 않은 프로젝트의 숨김. 계산은 lib/issueWorkflowSteps 가 하므로 여기는 화면 결과만 본다.
 // 카드와 레일 그룹(IssueWorkflowGroup)만 renderScreen 으로 띄운다 — 이슈 상세 전체는 필요 없다.
 import { act, screen, waitFor, within } from '@testing-library/react'
 import { delay, http, HttpResponse, type RequestHandler } from 'msw'
@@ -143,19 +143,12 @@ function handlers(view: object, list: object = enabledList, versionHandler?: Req
   ]
 }
 
-/** 미리보기 요청 본문을 모으면서 「역할 2개」 응답을 돌려주는 핸들러 — 시작 조건 문구 테스트가 쓴다. */
-const collectingPreview = (bodies: unknown[]) =>
-  http.post(`${API}/issues/7/workflow/assign-preview`, async ({ request }) => {
-    bodies.push(await request.json())
-    return HttpResponse.json({ start: null, blocked: null, active: false, startRoles: ['developer', 'reviewer'] })
-  })
-
-type CardProps = { canEdit?: boolean; isManager?: boolean; closed?: boolean; assigneeIds?: number[] }
+type CardProps = { canEdit?: boolean; isManager?: boolean; closed?: boolean }
 /** 카드만 띄운다 — 조치 창 유지 상태는 원래 그룹이 쥐고 넘기므로 여기서 대신 쥔다(WP-2439 리뷰 후속). */
 function CardOnly(props: CardProps) {
   const hold = useRecoverDialogHold()
   return (
-    <IssueWorkflowCard issueId={7} projectKey="WP" projectId={9} issueNumber={7} canEdit={props.canEdit ?? true} isManager={props.isManager ?? false} closed={props.closed} assigneeIds={props.assigneeIds ?? [4]} hold={hold} />
+    <IssueWorkflowCard issueId={7} projectKey="WP" projectId={9} issueNumber={7} canEdit={props.canEdit ?? true} isManager={props.isManager ?? false} closed={props.closed} hold={hold} />
   )
 }
 const card = (props: CardProps = {}) => <CardOnly {...props} />
@@ -163,9 +156,10 @@ const card = (props: CardProps = {}) => <CardOnly {...props} />
 describe('AI 작업 단계 카드', () => {
   test('closedIssue_noRun_hidesStartButton', async () => {
     renderScreen(card({ closed: true }), { path: '/projects/WP/issues/1', handlers: handlers(noRun, enabledList) })
-    expect(await screen.findByText('아직 워크플로우가 없어요.')).toBeInTheDocument()
+    await screen.findByTestId('issue-workflow-card')
+    await new Promise((r) => setTimeout(r, 100))
     expect(screen.queryByRole('button', { name: '워크플로우 시작' })).not.toBeInTheDocument()
-    expect(screen.queryByTestId('workflow-start-condition')).not.toBeInTheDocument()
+    expect(screen.queryByText('아직 워크플로우가 없어요.')).not.toBeInTheDocument()
   })
 
   test('card_showsPassedCurrentRemaining', async () => {
@@ -317,76 +311,80 @@ describe('AI 작업 단계 카드', () => {
     expect(current).not.toHaveTextContent(/시작 40분째/)
   })
 
-  test('workflowCard_noRun_showsStartCondition_noStartButton', async () => {
-    const bodies: unknown[] = []
-    renderScreen(card({ assigneeIds: [9, 4] }), { handlers: [...queryHandlers(noRun), collectingPreview(bodies)] })
-    expect(await screen.findByText('아직 워크플로우가 없어요.')).toBeInTheDocument()
-    expect(await screen.findByText('이 담당으로는 시작하지 않아요 · 시작 조건: developer, reviewer 역할')).toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: '워크플로우 시작' })).not.toBeInTheDocument()
-    // 카드는 지금 담당 기준(current)·정렬한 id 로 묻는다(WP-2120 코드 리뷰).
-    expect(bodies).toEqual([{ userIds: [4, 9], current: true }])
-  })
+  // WP-2912 — 단추 보임 조건 여섯 가지와 옛 안내·링크 제거.
+  const startButton = () => screen.queryByRole('button', { name: '워크플로우 시작' })
 
-  test('workflowCard_manager_showsOpenWorkflowLink', async () => {
-    renderScreen(card({ isManager: true }), { handlers: handlers(noRun) })
-    expect(await screen.findByRole('link', { name: '워크플로우 열기' })).toHaveAttribute('href', '/projects/WP/workflow')
-  })
-
-  test('workflowCard_nonManager_noOpenWorkflowLink', async () => {
-    renderScreen(card(), { handlers: handlers(noRun) })
-    await screen.findByText('이 담당으로는 시작하지 않아요 · 시작 조건: developer 역할')
+  test('startButton_noRun_showsAndOpensDialog_noLegacyNoteOrLink', async () => {
+    const { user: userEvent } = renderScreen(card({ isManager: true }), { handlers: [...handlers(noRun), http.get(`${API}/issues/7/workflow/start-options`, () => HttpResponse.json({ workflowId: 3, manager: true, nodes: [], defaultNode: null, defaultAssigneeIds: [] }))] })
+    const btn = await screen.findByTestId('issue-workflow-start-button')
+    expect(btn).toHaveTextContent('워크플로우 시작')
+    // 옛 안내·링크는 없다(관리자여도).
+    expect(screen.queryByText('아직 워크플로우가 없어요.')).not.toBeInTheDocument()
+    expect(screen.queryByTestId('workflow-start-condition')).not.toBeInTheDocument()
     expect(screen.queryByRole('link', { name: '워크플로우 열기' })).not.toBeInTheDocument()
+    await userEvent.click(btn)
+    expect(await screen.findByRole('dialog')).toBeInTheDocument()
   })
 
-  test('workflowCard_noAssignees_showsAssignHintWithStartRoles', async () => {
-    // 리뷰 후속(PR #1861) — 담당이 없어도 시작 조건 역할을 붙여 누구를 넣어야 시작되는지 알린다. 역할은 빈 담당 미리보기로 받는다.
-    const bodies: unknown[] = []
-    renderScreen(card({ assigneeIds: [] }), { handlers: [...queryHandlers(noRun), collectingPreview(bodies)] })
-    expect(await screen.findByText('담당을 지정하면 워크플로우가 시작돼요 · 시작 조건: developer, reviewer 역할')).toBeInTheDocument()
-    expect(bodies).toEqual([{ userIds: [], current: true }])
+  test('startButton_endedRun_shows', async () => {
+    renderScreen(card(), { handlers: handlers(completedView) })
+    expect(await screen.findByRole('button', { name: '워크플로우 시작' })).toBeInTheDocument()
   })
 
-  test('workflowCard_noAssignees_previewFails_showsBaseHint', async () => {
-    // 미리보기가 실패해도(5xx) 역할 없이 기본 안내는 보인다.
-    renderScreen(card({ assigneeIds: [] }), {
-      handlers: [
-        ...queryHandlers(noRun),
-        http.post(`${API}/issues/7/workflow/assign-preview`, () => HttpResponse.json({ message: 'x' }, { status: 500 })),
-      ],
-    })
-    expect(await screen.findByText('담당을 지정하면 워크플로우가 시작돼요')).toBeInTheDocument()
+  test('startButton_runningRun_hidden', async () => {
+    renderScreen(card(), { handlers: handlers(runningView) })
+    await screen.findByText('구현 질문 답변')
+    expect(startButton()).not.toBeInTheDocument()
   })
 
-  test('workflowCard_noAssignedTrigger_noStartPromise', async () => {
-    // 켜진 정의가 담당 지정 트리거를 갖지 않으면(수동 시작만) 담당을 지정해도 시작하지 않으므로 안내를 하지 않는다(WP-2182)
-    renderScreen(card({ assigneeIds: [] }), {
-      handlers: [
-        ...queryHandlers(noRun, [{ ...enabledList[0], assignedStart: false }]),
-        http.post(`${API}/issues/7/workflow/assign-preview`, () => HttpResponse.json({ start: null, blocked: null, active: false, startRoles: [] })),
-      ],
-    })
-    await screen.findByText('아직 워크플로우가 없어요.')
-    await new Promise((r) => setTimeout(r, 100))
-    expect(screen.queryByTestId('workflow-start-condition')).not.toBeInTheDocument()
-    expect(screen.queryByText(/담당을 지정하면 워크플로우가 시작돼요/)).not.toBeInTheDocument()
+  test('startButton_suspendedRun_hidden', async () => {
+    renderScreen(card(), { handlers: handlers({ ...runningView, status: 'SUSPENDED' }) })
+    await screen.findByText('구현 질문 답변')
+    expect(startButton()).not.toBeInTheDocument()
   })
 
-  test('workflowCard_wouldStartNow_noConditionLine', async () => {
-    renderScreen(card(), {
-      handlers: [
-        ...queryHandlers(noRun),
-        http.post(`${API}/issues/7/workflow/assign-preview`, () => HttpResponse.json({ start: { workflowId: 3, workflowName: 'AI 개발 흐름', stageName: '개발' }, blocked: null, active: false, startRoles: ['developer'] })),
-      ],
-    })
-    await screen.findByText('아직 워크플로우가 없어요.')
-    await new Promise((r) => setTimeout(r, 100))
-    expect(screen.queryByTestId('workflow-start-condition')).not.toBeInTheDocument()
-  })
-
-  test('noRun_withoutEditPermission_hasNoStartButton', async () => {
+  test('startButton_withoutEditPermission_hidden', async () => {
     renderScreen(card({ canEdit: false }), { handlers: handlers(noRun) })
-    expect(await screen.findByText('아직 워크플로우가 없어요.')).toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: '워크플로우 시작' })).not.toBeInTheDocument()
+    await screen.findByTestId('issue-workflow-card')
+    await new Promise((r) => setTimeout(r, 100))
+    expect(startButton()).not.toBeInTheDocument()
+  })
+
+  test('startButton_noManualStartWorkflow_hidden', async () => {
+    renderScreen(card(), { handlers: handlers(noRun, [{ ...enabledList[0], manualStart: false }]) })
+    await screen.findByTestId('issue-workflow-card')
+    await new Promise((r) => setTimeout(r, 100))
+    expect(startButton()).not.toBeInTheDocument()
+  })
+
+  // 409(이미 진행 중) 뒤 — 창이 실행 조회를 다시 읽으면 카드가 진행 중 모습이 되고 단추가 사라진다.
+  test('startButton_conflict409_cardBecomesRunningAndButtonGone', async () => {
+    let view: object = noRun
+    const { user: userEvent } = renderScreen(card(), {
+      handlers: [
+        http.get(`${API}/issues/7/workflow`, () => HttpResponse.json(view)),
+        http.get(`${API}/projects/9/workflows`, () => HttpResponse.json(enabledList)),
+        http.get(`${API}/workflows/3/versions/2`, () => HttpResponse.json(version)),
+        runHandler,
+        http.get(`${API}/issues/7/workflow/start-options`, () => HttpResponse.json({
+          workflowId: 3, manager: true,
+          nodes: [{ key: 'triage', name: '분류', type: 'task', roleKey: null, managerOnly: false, candidates: [user(4, '팀원', 'HUMAN')] }],
+          defaultNode: 'triage', defaultAssigneeIds: [],
+        })),
+        http.post(`${API}/issues/7/workflow/start`, () => {
+          view = runningView
+          return HttpResponse.json({ message: '이미 진행 중이에요', errors: { code: 'WORKFLOW_ALREADY_ACTIVE' } }, { status: 409 })
+        }),
+      ],
+    })
+    await userEvent.click(await screen.findByRole('button', { name: '워크플로우 시작' }))
+    const dialog = await screen.findByRole('dialog')
+    const submit = await within(dialog).findByRole('button', { name: '시작' })
+    await waitFor(() => expect(submit).toBeEnabled())
+    await userEvent.click(submit)
+    expect(await screen.findByText('사람 차례')).toBeInTheDocument()
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+    expect(startButton()).not.toBeInTheDocument()
   })
 
   test('disabledProject_noCardNoStartOption', async () => {
@@ -403,7 +401,7 @@ describe('AI 작업 단계 카드', () => {
     }
     renderScreen(
       <>
-        <IssueWorkflowGroup issueId={7} projectKey="WP" projectId={9} issueNumber={7} canEdit isManager={false} assigneeIds={[]} />
+        <IssueWorkflowGroup issueId={7} projectKey="WP" projectId={9} issueNumber={7} canEdit isManager={false} />
         <Probe />
       </>,
       { handlers: hs },
@@ -418,21 +416,50 @@ describe('AI 작업 단계 카드', () => {
 
   test('enabledProject_groupShowsTitle', async () => {
     renderScreen(
-      <IssueWorkflowGroup issueId={7} projectKey="WP" projectId={9} issueNumber={7} canEdit isManager={false} assigneeIds={[]} />,
+      <IssueWorkflowGroup issueId={7} projectKey="WP" projectId={9} issueNumber={7} canEdit isManager={false} />,
       { handlers: handlers(noRun) },
     )
     expect(await screen.findByText('AI 작업 단계')).toBeInTheDocument()
     expect(await screen.findByTestId('issue-workflow-card')).toBeInTheDocument()
   })
 
-  test('workflowCard_endedRun_noStartButton', async () => {
+  // WP-2912 — 실행이 없고 단추도 못 그릴 때는 머리글만 남는 빈 묶음을 그리지 않는다. 끝난 실행은 편집 권한이 없어도 묶음을 보인다.
+  const group = (p: { canEdit?: boolean; closed?: boolean } = {}) => (
+    <IssueWorkflowGroup issueId={7} projectKey="WP" projectId={9} issueNumber={7} canEdit={p.canEdit ?? true} isManager={false} closed={p.closed} />
+  )
+  /** 두 조회가 반영된 뒤에 부재를 단언하도록 하는 탐침 — 응답 전 거짓 통과를 막는다. */
+  function LoadedProbe() {
+    const view = useIssueWorkflow(7)
+    const list = useProjectWorkflows(9)
+    return view.isSuccess && list.isSuccess ? <p>조회 반영됨</p> : null
+  }
+
+  test.each([
+    ['수동 시작 정의 없음', { canEdit: true }, [{ ...enabledList[0], manualStart: false }]],
+    ['편집 권한 없음', { canEdit: false }, enabledList],
+    ['닫힌 이슈', { canEdit: true, closed: true }, enabledList],
+  ])('group_noRun_%s_hidesGroup', async (_n, p, list) => {
+    renderScreen(<><IssueWorkflowGroup issueId={7} projectKey="WP" projectId={9} issueNumber={7} canEdit={p.canEdit} isManager={false} closed={(p as { closed?: boolean }).closed} /><LoadedProbe /></>, { handlers: handlers(noRun, list) })
+    expect(await screen.findByText('조회 반영됨')).toBeInTheDocument()
+    expect(screen.queryByText('AI 작업 단계')).not.toBeInTheDocument()
+    expect(screen.queryByTestId('issue-workflow-card')).not.toBeInTheDocument()
+  })
+
+  test('group_endedRun_withoutEditPermission_showsGroupWithoutButton', async () => {
+    renderScreen(group({ canEdit: false }), { handlers: handlers(completedView) })
+    expect(await screen.findByText('AI 작업 단계')).toBeInTheDocument()
+    expect(await screen.findByTestId('issue-workflow-card')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: '워크플로우 시작' })).not.toBeInTheDocument()
+  })
+
+  test('workflowCard_endedRun_showsStartButtonWithoutLegacyNote', async () => {
     renderScreen(card(), {
       handlers: handlers({ ...runningView, status: 'COMPLETED', currentNode: null, outcomes: [], remainingNodeKeys: [] }),
     })
     expect(await screen.findByText('완료')).toBeInTheDocument()
     expect(await screen.findByText('분류')).toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: '워크플로우 시작' })).not.toBeInTheDocument()
-    expect(await screen.findByText(/이 담당으로는 시작하지 않아요/)).toBeInTheDocument()
+    expect(await screen.findByRole('button', { name: '워크플로우 시작' })).toBeInTheDocument()
+    expect(screen.queryByText(/이 담당으로는 시작하지 않아요/)).not.toBeInTheDocument()
   })
 
   test('remaining_fallsBackToKeys', async () => {
@@ -767,7 +794,7 @@ describe('AI 작업 단계 카드 — 조치 창', () => {
       let view: object = suspended
       let list: object = enabledList
       const ui = asGroup
-        ? <IssueWorkflowGroup issueId={7} projectKey="WP" projectId={9} issueNumber={7} canEdit isManager={false} assigneeIds={[4]} />
+        ? <IssueWorkflowGroup issueId={7} projectKey="WP" projectId={9} issueNumber={7} canEdit isManager={false} />
         : card()
       const rendered = renderScreen(ui, {
         handlers: [
@@ -803,7 +830,7 @@ describe('AI 작업 단계 카드 — 조치 창', () => {
       const { queryClient, setView } = await sentAndFailed()
       setView(noRun)
       await queryClient.invalidateQueries()
-      await waitFor(() => expect(screen.getByText('아직 워크플로우가 없어요.')).toBeInTheDocument())
+      await waitFor(() => expect(screen.queryByText('조치 필요')).not.toBeInTheDocument())
       expect(screen.getByRole('alert')).toHaveTextContent('조치에 실패했습니다')
       expectBlocked()
     })
@@ -814,7 +841,7 @@ describe('AI 작업 단계 카드 — 조치 창', () => {
       setView(noRun)
       setList([])
       await queryClient.invalidateQueries()
-      await waitFor(() => expect(screen.getByText('아직 워크플로우가 없어요.')).toBeInTheDocument())
+      await waitFor(() => expect(screen.queryByText('조치 필요')).not.toBeInTheDocument())
       expect(screen.getByRole('alert')).toHaveTextContent('조치에 실패했습니다')
       expectBlocked()
     })
@@ -824,7 +851,7 @@ describe('AI 작업 단계 카드 — 조치 창', () => {
       let view: object = suspended
       let list: object = enabledList
       const { user, queryClient } = renderScreen(
-        <IssueWorkflowGroup issueId={7} projectKey="WP" projectId={9} issueNumber={7} canEdit isManager={false} assigneeIds={[4]} />,
+        <IssueWorkflowGroup issueId={7} projectKey="WP" projectId={9} issueNumber={7} canEdit isManager={false} />,
         {
           handlers: [
             http.get(`${API}/issues/7/workflow`, () => HttpResponse.json(view)),

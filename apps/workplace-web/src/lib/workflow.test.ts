@@ -14,7 +14,11 @@ import {
   limitWaitReasonText,
   limitWaitResumeText,
   limitWaitTitle,
+  manualStartWorkflows,
   migrationReasonsOf,
+  resolveStartSelection,
+  resolveStartWorkflowId,
+  type StartOptions,
 } from './workflow'
 
 // 질문 단계 판정(WP-2157) — 표준 질문 경로 모양(human_task + returnTo + 결과 answered 뿐)만 true.
@@ -123,5 +127,87 @@ describe('migrationReasonsOf', () => {
   it('migrationReasonsOf_otherError_null', () => {
     expect(migrationReasonsOf(httpError(409, { message: 'x', errors: { code: 'WORKFLOW_STALE' } }))).toBeNull()
     expect(migrationReasonsOf(new Error('x'))).toBeNull()
+  })
+})
+
+// 시작 창 선택 계산(WP-2912) — 수동 시작 정의 거르기, 낡은 선택 버리기, 일반 구성원 managerOnly 제외, 기본 단계 폴백, 기본 담당.
+describe('manualStartWorkflows', () => {
+  it('manualStartWorkflows_onlyEnabledPublishedManual', () => {
+    const w = (id: number, extra: object = {}) => ({ id, name: 'n' + id, enabled: true, activeVersionNo: 1, manualStart: true, ...extra }) as never
+    const list = [w(1), w(2, { manualStart: false }), w(3, { enabled: false }), w(4, { activeVersionNo: null })]
+    expect(manualStartWorkflows(list).map((x) => x.id)).toEqual([1])
+    expect(manualStartWorkflows(undefined)).toEqual([])
+  })
+})
+
+describe('resolveStartWorkflowId', () => {
+  it('resolveStartWorkflowId_staleFallsBackToFirst', () => {
+    expect(resolveStartWorkflowId([{ id: 3 }, { id: 4 }], 4)).toBe(4)
+    expect(resolveStartWorkflowId([{ id: 3 }, { id: 4 }], 9)).toBe(3)
+    expect(resolveStartWorkflowId([{ id: 3 }], null)).toBe(3)
+    expect(resolveStartWorkflowId([], 3)).toBeNull()
+  })
+})
+
+describe('resolveStartSelection', () => {
+  const u = (id: number) => ({ id, username: 'u' + id, name: 'u' + id, kind: 'HUMAN' as const })
+  const n = (key: string, candidates: ReturnType<typeof u>[], managerOnly = false) => ({ key, name: key, type: 'task', roleKey: 'dev', managerOnly, candidates })
+  const opts = (extra: Partial<StartOptions> = {}): StartOptions => ({
+    workflowId: 3,
+    manager: true,
+    nodes: [n('dev', [u(11), u(12)]), n('review', [u(13)], true)],
+    defaultNode: 'dev',
+    defaultAssigneeIds: [11],
+    ...extra,
+  })
+
+  it('resolveStartSelection_noDataIsEmpty', () => {
+    const s = resolveStartSelection(undefined, null, undefined)
+    expect(s.nodes).toEqual([])
+    expect(s.nodeKey).toBeNull()
+    expect(s.assigneeIds).toEqual([])
+    expect(s.assigneeId).toBeNull()
+  })
+
+  it('resolveStartSelection_defaultsFollowServer', () => {
+    const s = resolveStartSelection(opts(), null, undefined)
+    expect(s.nodeKey).toBe('dev')
+    expect(s.assigneeIds).toEqual([11])
+    expect(s.assigneePicked).toBe(false)
+  })
+
+  it('resolveStartSelection_memberDropsManagerOnlyAndFallsBackToFirstAllowedNode', () => {
+    const o = opts({ manager: false, defaultNode: 'review', defaultAssigneeIds: [13] })
+    const s = resolveStartSelection(o, null, undefined)
+    expect(s.nodes.map((x) => x.key)).toEqual(['dev'])
+    expect(s.nodeKey).toBe('dev')
+    // 기본 단계가 아니므로 서버 기본 담당(13) 이 아니라 후보 첫 사람
+    expect(s.assigneeIds).toEqual([11])
+    // 낡은 고른 단계(관리자 전용)는 버린다
+    expect(resolveStartSelection(opts({ manager: false }), 'review', undefined).nodeKey).toBe('dev')
+  })
+
+  it('resolveStartSelection_backToDefaultNodeUsesFirstCandidate', () => {
+    const o = opts({ defaultAssigneeIds: [] })
+    expect(resolveStartSelection(o, null, undefined).assigneeIds).toEqual([])
+    // A→B→A: 기본 단계로 돌아와도 사람이 바꾼 것이라 후보 첫 사람
+    expect(resolveStartSelection(o, 'dev', undefined).assigneeIds).toEqual([11])
+  })
+
+  it('resolveStartSelection_stalePickedAssigneeDropped', () => {
+    expect(resolveStartSelection(opts(), null, 12).assigneeIds).toEqual([12])
+    expect(resolveStartSelection(opts(), null, 12).assigneePicked).toBe(true)
+    const s = resolveStartSelection(opts(), null, 99)
+    expect(s.assigneeIds).toEqual([11])
+    expect(s.assigneePicked).toBe(false)
+  })
+
+  it('resolveStartSelection_multipleDefaultAssignees', () => {
+    const s = resolveStartSelection(opts({ defaultAssigneeIds: [11, 12] }), null, undefined)
+    expect(s.assigneeIds).toEqual([11, 12])
+    expect(s.assigneeId).toBe(11)
+    expect(s.extraAssignees).toBe(1)
+    // 직접 고르면 한 명만
+    expect(resolveStartSelection(opts({ defaultAssigneeIds: [11, 12] }), null, 12).extraAssignees).toBe(0)
   })
 })
