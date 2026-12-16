@@ -44,11 +44,14 @@ const KIND_ROLES: RoleResponse[] = [
 /**
  * 상세·역할 목록과 쓰기 API. 역할 저장(PUT roles)·활성 변경(PUT active) 본문을 모은다.
  * 로그인 사용자는 testAuthValue(id 1) — 내 계정 상세는 id 1 로 연다.
+ * activeResponse 로 활성 변경 응답을 갈아 끼워 서버 거절(409) 같은 경우를 재현한다(WP-2921).
  */
 function renderDetail(
   user = INITIAL_USER,
   roles: RoleResponse[] = ROLES_LIST,
   overrides: RequestHandler[] = [],
+  // HttpResponse 는 본문 타입 제네릭(MSW 2.14)이라 타입 인자 없이는 못 써서 Response 로 받는다.
+  activeResponse: () => Response = () => new HttpResponse(null, { status: 204 }),
 ) {
   const calls = { roleSaves: [] as unknown[], actives: [] as unknown[] }
   const view = renderScreen(
@@ -68,7 +71,7 @@ function renderDetail(
         }),
         http.put(`/api/v1/users/${user.id}/active`, async ({ request }) => {
           calls.actives.push(await request.json())
-          return new HttpResponse(null, { status: 204 })
+          return activeResponse()
         }),
       ],
     },
@@ -321,4 +324,27 @@ test('편집 중 user prop 이 재조회로 바뀌어도 체크를 시드한 역
   expect(await screen.findByText(ROLE_CONFLICT_MESSAGE)).toBeInTheDocument()
   // 충돌 뒤 최신 역할로 체크가 맞춰진다.
   await waitFor(() => expect(screen.getByRole('checkbox', { name: /ADMIN/ })).toBeChecked())
+})
+
+test('계정이 꺼진 구성원의 활성화가 거절되면 이유 토스트만 뜨고 스위치는 그대로다 (WP-2921)', async () => {
+  const off = createUserDetail({
+    id: USER_ID,
+    name: '꺼진 계정',
+    username: `user${USER_ID}`,
+    email: `user${USER_ID}@example.com`,
+    roles: [ROLES_LIST[0]],
+    isActive: false,
+  })
+  const { user, calls } = renderDetail(off, ROLES_LIST, [], () =>
+    HttpResponse.json({ message: '계정 자체가 비활성이라 워크스페이스 활성 상태를 켜 수 없습니다' }, { status: 409 }),
+  )
+  const toggle = await screen.findByRole('switch', { name: '활성 상태' })
+  expect(toggle).not.toBeChecked()
+
+  await user.click(toggle)
+
+  expect(await screen.findByText('계정 자체가 비활성이라 워크스페이스 활성 상태를 켜 수 없습니다')).toBeInTheDocument()
+  expect(screen.getByRole('switch', { name: '활성 상태' })).not.toBeChecked()
+  // WP-2919 이후 화면이 지금 본 값(expectedActive)을 함께 보낸다.
+  expect(calls.actives).toEqual([{ active: true, expectedActive: false }])
 })

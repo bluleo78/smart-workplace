@@ -553,6 +553,59 @@ class UserServiceTest extends IntegrationTestBase {
   }
 
   @Test
+  void setUserActive_globallyInactiveAccount_rejectsActivation() {
+    // WP-2921: 계정 자체가 꺼진(is_active=false) 구성원은 워크스페이스에서 켜도 아무것도 안 바뀐다 —
+    // 성공(204·「활성」)으로 가장하지 말고 서버가 거절한다.
+    Long offId =
+        dsl.insertInto(USER)
+            .set(USER.USERNAME, "wp2921-off")
+            .set(USER.PASSWORD, passwordEncoder.encode("Password123"))
+            .set(USER.NAME, "WP-2921 꺼진 계정")
+            .set(USER.EMAIL, "wp2921-off@example.com")
+            .set(USER.IS_ACTIVE, false)
+            .returning(USER.ID)
+            .fetchOne()
+            .getId();
+    membershipRepository.create(offId, TENANT_ID, "ACTIVE");
+
+    assertThatThrownBy(() -> userService.setUserActive(offId, true, null))
+        .isInstanceOf(IllegalStateException.class)
+        .hasMessage("계정 자체가 비활성이라 워크스페이스 활성 상태를 켜 수 없습니다");
+    // 확인 카드 사전검증도 같은 술어라 같은 이유로 막힌다.
+    assertThatThrownBy(() -> userService.validateSetActive(offId, true, null))
+        .isInstanceOf(IllegalStateException.class)
+        .hasMessage("계정 자체가 비활성이라 워크스페이스 활성 상태를 켜 수 없습니다");
+    // 멤버십은 그대로 ACTIVE — 바뀐 것이 없다.
+    assertThat(membershipRepository.findStatus(offId, TENANT_ID).orElse(null)).isEqualTo("ACTIVE");
+
+    // 정지(active:false)는 그대로 허용한다 — 계정이 꺼진 대상도 멤버십 정지는 유효하다.
+    userService.setUserActive(offId, false, null);
+    assertThat(membershipRepository.findStatus(offId, TENANT_ID).orElse(null))
+        .isEqualTo("SUSPENDED");
+  }
+
+  @Test
+  void setUserActive_globallyInactiveNonMember_throwsNotFound() {
+    // WP-2921·#811: 전역이 꺼진(is_active=false) 계정이면서 이 워크스페이스 비멤버는 활성화를 시도해도
+    // 409(IllegalStateException) 가 아니라 404(UserNotFoundException) — 전역 활성 검사가
+    // requireMember 뒤에 있음을 고정한다. 다른 테넌트 멤버십은 만들지 않는다
+    // (현재 테넌트 멤버십이 없으면 비멤버 판정에 충분하다 — #811 시드 방식은 참고만 한다).
+    Long offNonMemberId =
+        dsl.insertInto(USER)
+            .set(USER.USERNAME, "wp2921-off-nm-" + System.nanoTime())
+            .set(USER.PASSWORD, passwordEncoder.encode("Password123"))
+            .set(USER.NAME, "WP-2921 꺼진 비멤버")
+            .set(USER.EMAIL, "wp2921-off-nm-" + System.nanoTime() + "@example.com")
+            .set(USER.IS_ACTIVE, false)
+            .returning(USER.ID)
+            .fetchOne()
+            .getId();
+
+    assertThatThrownBy(() -> userService.setUserActive(offNonMemberId, true, null))
+        .isInstanceOf(UserNotFoundException.class);
+  }
+
+  @Test
   void setUserActive_success() {
     // 일반 유저(ADMIN 아님) 비활성화는 정상 동작
     userService.setUserActive(testUserId, false, null);
