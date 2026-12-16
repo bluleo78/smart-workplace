@@ -76,8 +76,9 @@ export function ProjectCreateDialog({
       onOpenChange(false);
     } catch (e) {
       // key 충돌(409 — 쓰는 key·삭제된 프로젝트가 쓰던 key, WP-692)은 key 칸 아래에 보인다. 토스트는 열린 창의 배경 뒤로 가려 이유를 못 읽는다.
+      // 서버 문구가 비면 쓰는 기본 문구도 같은 폼의 라벨(「프로젝트 키 (예: WP)」)과 같은 표기로 쓴다 — 영문 key 표기가 남아 한 화면에서 언어가 갈린다(WP-2944 리뷰 후속).
       if (data.type !== 'PERSONAL' && isAxiosError(e) && e.response?.status === 409) {
-        setError('key', { message: extractApiError(e, '이미 사용 중인 key 입니다') }, { shouldFocus: true });
+        setError('key', { message: extractApiError(e, '이미 사용 중인 프로젝트 키입니다') }, { shouldFocus: true });
         return;
       }
       handleApiError(e, '프로젝트 생성에 실패했습니다');

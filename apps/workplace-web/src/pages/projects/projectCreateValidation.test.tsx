@@ -122,6 +122,24 @@ test('삭제된 프로젝트의 key(409)면 서버 문구가 토스트가 아닌
   await waitFor(() => expect(input).not.toHaveAttribute('aria-invalid', 'true'))
 })
 
+// WP-2944 리뷰 후속 — 서버가 409 사유를 비워 두면 칸 아래 기본 문구가 남는데, 그 문구도 같은 폼의 라벨과 같은 표기여야 한다
+// (「이미 사용 중인 key 입니다」 처럼 영문 key 가 섞이면 「프로젝트 키 (예: WP)」 아래에 언어가 갈린다).
+test('409 서버 문구가 비면 칸 아래 기본 오류가 영문 key 없이 한국어로 보인다 (WP-2944 리뷰 후속)', async () => {
+  const { user } = await openCreateDialog(() => HttpResponse.json({}, { status: 409 }))
+  await fill(user, KEY_LABEL, 'DUPKEY')
+  await fill(user, /^이름/, '새 프로젝트')
+  await user.click(screen.getByRole('button', { name: '생성' }))
+
+  const input = document.getElementById('project-key')!
+  await waitFor(() => expect(input).toHaveAttribute('aria-invalid', 'true'))
+  const error = errorOf(input)
+  expect(error).toHaveTextContent('이미 사용 중인 프로젝트 키입니다')
+  // 오류 요소 전체 텍스트로 본다 — 메시지가 span 으로 감싸여도 영문 key 가 남아 있으면 잡는다.
+  expect(error?.textContent).not.toContain('key')
+  // 토스트로는 뜨지 않는다 — 대화상자 배경 뒤로 가려 읽을 수 없다(WP-692 와 같은 규칙).
+  expect(document.querySelectorAll('[data-sonner-toast]')).toHaveLength(0)
+})
+
 // #178 — 닫혀 있는 동안 폼 상태가 남아 다시 열면 이전 입력이 보이던 결함.
 test('Escape 로 닫고 다시 열면 key·이름 입력이 비어 있다 (#178)', async () => {
   const { user } = await openCreateDialog()
