@@ -23,7 +23,7 @@ export function HeaderIconAction({
    * 잠긴 순간 초점이 body 에 남는다. 누르면 아무 일도 하지 않는다.
    */
   softDisabled?: boolean
-  /** 누른 동작이 반영되기 전(비긴급 전환 등) — aria-busy 로 알리고 살짝 흐리게 한다(WP-2929). */
+  /** 누른 동작이 반영되기 전(비긴급 전환 등) — aria-busy 로 알리고 살짝 흐리게 하며, 그동안 눌러도 아무 일도 하지 않는다(WP-2929). */
   busy?: boolean
   /** primary = 화면의 주 동작(보내기·＋), default = 곁 동작(📎 첨부 등) — 주 동작보다 덜 눈에 띄게 기본 글자색. */
   tone?: 'primary' | 'default'
@@ -39,7 +39,8 @@ export function HeaderIconAction({
       data-testid={testId}
       aria-label={label}
       title={label}
-      onClick={softDisabled ? undefined : onClick}
+      // 잠긴 동안·반영 전(busy)에는 onClick 을 뗀다 — 흐려진 단추가 계속 눌리지 않게(WP-2929 리뷰 후속).
+      onClick={softDisabled || busy ? undefined : onClick}
       disabled={disabled}
       aria-disabled={softDisabled || undefined}
       aria-busy={busy || undefined}

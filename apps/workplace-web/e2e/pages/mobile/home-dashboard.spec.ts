@@ -255,6 +255,9 @@ test('모바일 편집 — 오른쪽 드래그 핸들로 순서를 바꾸면 dev
   })
   await page.goto('/')
   await page.getByTestId('dashboard-edit-toggle').click()
+  // 편집 진입은 비긴급 전환이라(WP-2929) 클릭 뒤 편집 카드가 그려질 때까지 기다린 다음 드롭 위치를 잰다 —
+  // 기다리지 않으면 보기 모드 카드의 위치를 재어 엉뚱한 곳에 놓는다.
+  await expect(page.getByTestId('dashboard-edit-banner')).toBeVisible()
   const myTasks = page.locator('[data-testid="dashboard-widget"][data-widget="my_tasks"]')
   const mail = page.locator('[data-testid="dashboard-widget"][data-widget="unread_mail"]')
   const target = await mail.boundingBox()

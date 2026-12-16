@@ -6,7 +6,7 @@
 import { screen, waitFor, within } from '@testing-library/react'
 import { http, HttpResponse, type RequestHandler } from 'msw'
 import { useEffect } from 'react'
-import { expect, test, vi } from 'vitest'
+import { afterEach, expect, test, vi } from 'vitest'
 
 import type { PriorityItemsResponse } from '@/api/priorityItems'
 import { SORTABLE_ROLE_DESCRIPTION } from '@/lib/dnd/useSortableItem'
@@ -54,6 +54,24 @@ vi.mock('@/components/home/widgets/dashboard/PriorityQuadrantBody', async (impor
       return <Original {...props} />
     },
   }
+})
+
+// 편집 진입 전환 중(entering)을 테스트가 켠다(WP-2929 리뷰 후속) — 실제 훅 결과에 겹쳐 쓴다. 전환은 jsdom 에서 곧바로 끝나
+// 「반영 전」 순간을 붙잡을 수 없어, 그 상태의 단추·접기 동작을 고정하려고 값만 덮는다.
+const enter = vi.hoisted(() => ({ forced: false }))
+vi.mock('@/components/home/dashboard/useDashboardEditDraft', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/components/home/dashboard/useDashboardEditDraft')>()
+  return {
+    ...actual,
+    useDashboardEditDraft: (...args: Parameters<typeof actual.useDashboardEditDraft>) => {
+      const edit = actual.useDashboardEditDraft(...args)
+      return enter.forced ? { ...edit, entering: true, collapseLocked: true } : edit
+    },
+  }
+})
+
+afterEach(() => {
+  enter.forced = false
 })
 
 /** 레이아웃 헬퍼 — 문자열은 모바일 기본 모양(count 3·펼침)으로 정규화. */
@@ -169,6 +187,8 @@ test('접기 저장이 진행 중인 동안 편집 진입이 막혀 접기 PUT �
   const { user } = await openHome([...widgetData(), ...dash.handler])
   const editToggle = screen.getByTestId('dashboard-edit-toggle')
   expect(editToggle).not.toHaveAttribute('aria-disabled')
+  // 진입 전환 중이 아니면 aria-busy 가 없다(WP-2929).
+  expect(editToggle).not.toHaveAttribute('aria-busy')
   await user.click(within(widget('my_tasks')!).getByTestId('mobile-widget-collapse'))
   // 잠그되 초점은 받게 aria-disabled(WP-2594 리뷰 후속) — 눌러도 편집 모드로 들어가지 않는다.
   await waitFor(() => expect(editToggle).toHaveAttribute('aria-disabled', 'true'))
@@ -425,4 +445,20 @@ test.each([
   await screen.findByTestId('dashboard-edit-banner')
   await user.click(screen.getByTestId(buttonId))
   await waitFor(() => expect(screen.getByRole('button', { name: '홈 편집' })).toHaveFocus())
+})
+
+test('편집 진입이 반영되기 전(entering)에는 「홈 편집」이 aria-busy 이고 눌러도 들어가지 않으며, 접기도 저장하지 않는다(WP-2929)', async () => {
+  enter.forced = true
+  const dash = dashboard(layout(['my_tasks']))
+  const { user } = await openHome([...widgetData(), ...dash.handler])
+  const toggle = screen.getByTestId('dashboard-edit-toggle')
+  expect(toggle).toHaveAttribute('aria-busy', 'true')
+  await user.click(toggle)
+  expect(screen.queryByTestId('dashboard-edit-banner')).not.toBeInTheDocument()
+
+  // 접기는 무시된다 — 까닭은 useDashboardEditDraft 의 collapseLocked.
+  const collapseToggle = within(widget('my_tasks')!).getByTestId('mobile-widget-collapse')
+  await user.click(collapseToggle)
+  expect(collapseToggle).toHaveAttribute('aria-expanded', 'true')
+  expect(dash.state.puts).toHaveLength(0)
 })

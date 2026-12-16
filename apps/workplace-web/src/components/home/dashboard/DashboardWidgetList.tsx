@@ -99,6 +99,8 @@ export function DashboardWidgetList({ isMobile, savedEntries, edit }: Props) {
 
   // 모바일 ⌃/⌄ — 편집 모드 밖에서 즉시 저장(낙관적, 실패 롤백·토스트는 훅이 담당).
   function toggleCollapsed(entry: ResolvedEntry) {
+    // 편집 진입 전환 중에는 접지 않는다 — 까닭은 useDashboardEditDraft 의 collapseLocked(WP-2929 리뷰 후속).
+    if (edit.collapseLocked) return
     const collapsed = entry.cfg.collapsed !== true
     toggleCollapse.mutate({ id: entry.cfg.id, collapsed })
     edit.announce(`${entryTitle(entry)} 위젯을 ${collapsed ? '접었습니다' : '펼쳤습니다'}`)

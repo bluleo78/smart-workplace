@@ -111,7 +111,8 @@ export function Dashboard() {
               // 편집 화면이 반영되기 전(비긴급 전환, WP-2929) — 눌린 것을 알리고 살짝 흐리게 한다.
               aria-busy={edit.entering || undefined}
               className="aria-disabled:pointer-events-none aria-disabled:opacity-50 aria-busy:opacity-70"
-              onClick={edit.canEnterEdit ? edit.enterEdit : undefined}
+              // 진입 전환 중(entering)에도 onClick 을 뗀다 — 흐려진 단추가 계속 눌리지 않게(WP-2929 리뷰 후속).
+              onClick={edit.canEnterEdit && !edit.entering ? edit.enterEdit : undefined}
             >
               <Pencil className="h-4 w-4" />
               편집

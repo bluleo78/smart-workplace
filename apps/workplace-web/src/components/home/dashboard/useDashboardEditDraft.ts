@@ -153,7 +153,8 @@ export function useDashboardEditDraft({ device, savedWidgets, savedVersion, coll
     const start = baseWidgets.map((w) => ({ ...w }))
     // 편집 카드 N개 마운트·dnd 등록이 클릭 한 작업에 몰려 저사양(4x)에서 ~400ms 긴 작업이 됐다(WP-2929) —
     // 초안을 여는 상태 갱신만 비긴급 렌더로 돌려 클릭은 바로 끝나고 렌더는 잘게 나뉜다. 아래 안내·모달 상태는 가벼워 긴급 그대로 둔다.
-    // 연타는 같은 시작 초안을 다시 열 뿐이라 막지 않는다. 클릭과 반영 사이에 접기 저장이 시작될 수 있어 저장(save)이 접기 저장 중을 따로 막는다.
+    // 클릭과 반영 사이에 접기 저장이 시작되면 편집이 옛 초안·version 으로 열려 저장 때 409 로 초안이 버려진다 —
+    // 그래서 entering 동안 접기를 잠그고(collapseLocked) 「편집」 단추의 onClick 을 떼며, 저장(save)도 접기 저장 중을 따로 막는다(WP-2929 리뷰 후속).
     startEnterTransition(() =>
       setStore({
         editDevice: device,
@@ -370,6 +371,8 @@ export function useDashboardEditDraft({ device, savedWidgets, savedVersion, coll
     canEnterEdit,
     /** 편집 진입 전환이 반영되기 전(WP-2929) — 「편집」 단추에 aria-busy 로 알린다. */
     entering,
+    /** 접기 토글을 잠글 때 — 편집 진입 전환 중(WP-2929 리뷰 후속). 편집 진입을 막는 collapseSaving 의 반대 방향 규칙이다. */
+    collapseLocked: entering,
     draft,
     // 편집 드래프트 → 알려진 위젯만 해석(순서/숨김 모두 포함).
     draftEntries: resolveEntries(draft),
