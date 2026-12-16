@@ -89,14 +89,24 @@ class LoginAuditTenantTest extends IntegrationTestBase {
     dsl.execute("select set_config('app.tenant_id', '', true)");
   }
 
-  /** 이 사용자의 감사 행(action, tenant_id) — RLS 를 피해 GUC 를 보고 싶은 테넌트로 바꿔 읽는다(null 이면 워크스페이스 없음 행). */
+  /** 이 사용자의 감사 행 「액션:설명」 — 보고 싶은 테넌트의 RLS 로 읽는다(null 이면 워크스페이스 없음 행). */
   private List<String> actionsSeenBy(Long tenantId) {
+    return auditRowsSeenBy(tenantId, "action_type", "description");
+  }
+
+  /** 이 사용자의 감사 행 「설명:결과」(WP-2922). */
+  private List<String> resultsSeenBy(Long tenantId) {
+    return auditRowsSeenBy(tenantId, "description", "result");
+  }
+
+  /** 이 사용자의 감사 행에서 두 칸을 「a:b」로 읽는다 — RLS 를 피해 GUC 를 보고 싶은 테넌트로 바꿔 읽는다. */
+  private List<String> auditRowsSeenBy(Long tenantId, String first, String second) {
     dsl.execute(
         "select set_config('app.tenant_id', ?, true)", tenantId == null ? "" : tenantId.toString());
     List<Record2<String, String>> rows =
         dsl.select(
-                field(name("audit_log", "action_type"), String.class),
-                field(name("audit_log", "description"), String.class))
+                field(name("audit_log", first), String.class),
+                field(name("audit_log", second), String.class))
             .from(table(name("audit_log")))
             .where(field(name("audit_log", "user_id")).eq(userId))
             .orderBy(field(name("audit_log", "id")))
@@ -154,13 +164,14 @@ class LoginAuditTenantTest extends IntegrationTestBase {
   }
 
   @Test
-  void 정지된_소속뿐이면_그_워크스페이스_감사에_로그인이_남는다_WP2695() throws Exception {
+  void 정지된_소속뿐이면_그_워크스페이스_감사에_차단된_로그인이_FAILURE_로_남는다_WP2695_WP2922() throws Exception {
     Long tid = newTenantWithMembership("정지회사", "SUSPENDED");
     clearGuc();
 
     login();
 
-    assertThat(actionsSeenBy(tid)).containsExactly("LOGIN:로그인 성공 (정지된 구성원)");
+    assertThat(actionsSeenBy(tid)).containsExactly("LOGIN_FAILED:로그인 차단 (정지된 구성원)");
+    assertThat(resultsSeenBy(tid)).containsExactly("로그인 차단 (정지된 구성원):FAILURE");
     assertThat(actionsSeenBy(null)).isEmpty();
   }
 
@@ -172,8 +183,10 @@ class LoginAuditTenantTest extends IntegrationTestBase {
 
     login();
 
-    assertThat(actionsSeenBy(a)).containsExactly("LOGIN:로그인 성공 (정지된 구성원)");
-    assertThat(actionsSeenBy(b)).containsExactly("LOGIN:로그인 성공 (정지된 구성원)");
+    assertThat(actionsSeenBy(a)).containsExactly("LOGIN_FAILED:로그인 차단 (정지된 구성원)");
+    assertThat(resultsSeenBy(a)).containsExactly("로그인 차단 (정지된 구성원):FAILURE");
+    assertThat(actionsSeenBy(b)).containsExactly("LOGIN_FAILED:로그인 차단 (정지된 구성원)");
+    assertThat(resultsSeenBy(b)).containsExactly("로그인 차단 (정지된 구성원):FAILURE");
     assertThat(actionsSeenBy(null)).isEmpty();
   }
 
@@ -186,6 +199,7 @@ class LoginAuditTenantTest extends IntegrationTestBase {
     login();
 
     assertThat(actionsSeenBy(a)).containsExactly("LOGIN:로그인 성공");
+    assertThat(resultsSeenBy(a)).containsExactly("로그인 성공:SUCCESS");
     assertThat(actionsSeenBy(b)).isEmpty();
   }
 
@@ -200,5 +214,6 @@ class LoginAuditTenantTest extends IntegrationTestBase {
         .andExpect(status().is2xxSuccessful());
 
     assertThat(actionsSeenBy(tid)).containsExactly("LOGIN:로그인 성공", "LOGOUT:로그아웃");
+    assertThat(resultsSeenBy(tid)).containsExactly("로그인 성공:SUCCESS", "로그아웃:SUCCESS");
   }
 }
