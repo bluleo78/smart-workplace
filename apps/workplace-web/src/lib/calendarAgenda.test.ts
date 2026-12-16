@@ -31,6 +31,7 @@ function ev(over: Partial<CalendarEvent> & Pick<CalendarEvent, 'id' | 'startsAt'
     effectiveColor: '#3b82f6',
     reminderMinutes: null,
     recurrenceRule: null,
+    showAs: 'busy',
     createdAt: '2026-01-01T00:00:00Z',
     updatedAt: '2026-01-01T00:00:00Z',
     ...over,

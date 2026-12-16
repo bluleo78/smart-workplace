@@ -176,6 +176,8 @@ export function moveRequestBody(event: CalendarEvent, range: MovedRange): Calend
     reminderMinutes: event.reminderMinutes,
     recurrenceRule: event.recurrenceRule,
     calendarId: event.calendarId,
+    // 표시 형식(showAs)은 싣지 않는다(WP-2928) — 서버는 빠진 showAs 를 저장된 값 그대로 두고 Graph PATCH 에도 넣지 않는다.
+    // 마지막 동기화 때의 값을 실으면, 그 뒤 Outlook 에서 바꾼 표시 형식을 옮기기만으로 옛 값으로 되돌린다.
   }
 }
 

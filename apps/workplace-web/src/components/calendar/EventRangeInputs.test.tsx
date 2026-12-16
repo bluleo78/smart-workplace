@@ -20,6 +20,7 @@ function Harness() {
       end: '2026-06-13T00:00',
       color: null,
       reminderMinutes: 'none',
+      showAs: 'busy',
       recurrenceFreq: 'NONE',
       recurrenceEnd: 'none',
     },

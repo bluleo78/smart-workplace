@@ -28,6 +28,7 @@ import {
   resolveAttendees as resolveAttendeesShared,
   resolveAttendeeToRemove,
   resolveRange,
+  showAsSchema,
   toCreateProjectBody,
   toolAnnotations,
   withPages,
@@ -235,6 +236,8 @@ const proposeUpdateEventInput = z.object({
   color: z.string().max(32).optional(),
   reminderMinutes: z.number().int().min(0).max(40320).optional(), // 상한 4주 — 서버와 같은 한도(WP-799)
   recurrenceRule: z.string().max(500).optional(),
+  // WP-2928: 표시 형식 — 생략하면 서버가 현재 값을 유지한다(update). 공유 도구(update_event)와 같은 다섯 값.
+  showAs: showAsSchema.optional().describe('표시 형식(free·workingElsewhere·tentative·busy·oof). 바꿀 때만 넣고, 생략하면 현재 값을 유지합니다.'),
 });
 // #333 M4: 일정 삭제 제안 입력 — id + 반복 scope/occurrenceDate + summary.
 const proposeDeleteEventInput = z.object({
@@ -258,6 +261,8 @@ const proposeCreateEventInput = z.object({
   reminderMinutes: z.number().int().min(0).max(40320).optional(), // 상한 4주 — 서버와 같은 한도(WP-799)
   recurrenceRule: z.string().max(500).optional(),
   attendees: z.array(z.string().min(1)).optional(), // #852: 초대할 구성원 username 목록(주최자 본인은 넣지 않는다)
+  // WP-2928: 표시 형식 — 생략하면 서버 기본 busy. 공유 도구(create_event)와 같은 다섯 값.
+  showAs: showAsSchema.optional().describe('표시 형식(free·workingElsewhere·tentative·busy·oof). 생략하면 busy.'),
   summary: z.string().min(1),    // 사람이 읽는 카드 요약
 });
 
@@ -815,6 +820,7 @@ export function buildTools(
               location: params.location,
               reminderMinutes: params.reminderMinutes,
               recurrenceRule: params.recurrenceRule,
+              showAs: params.showAs, // WP-2928
               conflicts,
               attendeeUserIds: resolved.ids,
               proposedByUserId: dc.actorId,

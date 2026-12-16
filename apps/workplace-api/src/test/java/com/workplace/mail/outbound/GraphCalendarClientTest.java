@@ -69,7 +69,7 @@ class GraphCalendarClientTest {
     String page =
         "{\"value\":[{\"id\":\"e1\",\"subject\":\"A\",\"bodyPreview\":\"짧게\","
             + "\"body\":{\"contentType\":\"text\",\"content\":\"긴 본문\\r\\n둘째 줄\"},"
-            + "\"seriesMasterId\":\"SM-1\",\"type\":\"occurrence\"}]}";
+            + "\"seriesMasterId\":\"SM-1\",\"type\":\"occurrence\",\"showAs\":\"oof\"}]}";
     ArgumentCaptor<String> url = ArgumentCaptor.forClass(String.class);
     when(api.get(
             eq("tok"),
@@ -93,6 +93,9 @@ class GraphCalendarClientTest {
     // WP-716 리뷰: 일정 종류도 받는다(써 넣은 뒤 Outlook 이 바꿔 보일 occurrence 행만 고르려고)
     assertThat(url.getValue()).contains(",type");
     assertThat(events.get(0).type()).isEqualTo("occurrence");
+    // WP-2928: 표시 형식도 받는다(Outlook 에서 바꾼 바쁨·자리 비움 등을 앱에 반영하려고)
+    assertThat(url.getValue()).contains(",showAs");
+    assertThat(events.get(0).showAs()).isEqualTo("oof");
     assertThat(events.get(0).body().contentType()).isEqualTo("text");
     assertThat(events.get(0).body().content()).isEqualTo("긴 본문\r\n둘째 줄");
   }

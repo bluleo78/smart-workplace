@@ -127,6 +127,13 @@ describe('buildCalendarTools', () => {
     expect(JSON.stringify(out).length).toBeLessThan(JSON.stringify(raw).length * 0.75);
   });
 
+  it('get_event 결과에 showAs 가 실린다(WP-2928)', async () => {
+    const c = mockClient();
+    vi.mocked(c.getEvent).mockResolvedValue({ id: 1, title: '회의', showAs: 'tentative' });
+    const out = JSON.parse(resultText(await tool(c, 'get_event').handler({ eventId: 1 })));
+    expect(out.showAs).toBe('tentative');
+  });
+
   it('get_event 는 반복 일정 수정에 쓰는 masterEventId·occurrenceDate 를 남긴다', async () => {
     const c = mockClient();
     vi.mocked(c.getEvent).mockResolvedValue({ id: 7, title: 'x', masterEventId: 3, occurrenceDate: '2026-10-20T01:00:00Z', recurrenceRule: 'FREQ=WEEKLY', attendees: [] });
@@ -217,6 +224,21 @@ describe('create_event (WP-348)', () => {
     expect(JSON.parse(resultText(out))).toEqual({ event: { id: 100, title: '회의' } });
   });
 
+  it('showAs 를 본문에 실어 보내고, 다섯 값 밖이면 입력 검증에서 거절한다(WP-2928)', async () => {
+    const c = mockClient();
+    await tool(c, 'create_event').handler({ ...base, showAs: 'tentative' });
+    expect(c.createEvent).toHaveBeenCalledWith(expect.objectContaining({ showAs: 'tentative' }), { notify: true });
+    await expect(tool(c, 'create_event').handler({ ...base, showAs: 'away' })).rejects.toThrow();
+    expect(c.createEvent).toHaveBeenCalledTimes(1);
+  });
+
+  it('showAs 를 생략하면 본문에 싣지 않는다 — 서버 기본(busy)에 맡긴다(WP-2928)', async () => {
+    const c = mockClient();
+    await tool(c, 'create_event').handler(base);
+    const body = vi.mocked(c.createEvent).mock.calls[0][0];
+    expect(body.showAs).toBeUndefined();
+  });
+
   it('notify 기본값은 true, 참석자가 없으면 호출자 조회도 하지 않는다', async () => {
     const c = mockClient();
     await tool(c, 'create_event').handler(base);
@@ -291,6 +313,38 @@ describe('update_event (WP-348)', () => {
       { scope: 'ALL', occurrenceDate: undefined },
     );
     expect(JSON.parse(resultText(out))).toEqual({ ok: true, results: { fields: 'ok' } });
+  });
+
+  it('showAs 만 주면 그 값으로 바꾸고 나머지는 getEvent 값으로 채운다(WP-2928)', async () => {
+    const c = withCurrent({ showAs: 'busy' });
+    await tool(c, 'update_event').handler({ eventId: 7, showAs: 'oof' });
+    expect(c.updateEvent).toHaveBeenCalledWith(
+      7,
+      expect.objectContaining({ showAs: 'oof', title: '주간 회의', description: '안건', location: '3층', color: 'red', reminderMinutes: 10 }),
+      expect.anything(),
+    );
+  });
+
+  it('showAs 를 생략하면 본문에 showAs 키를 싣지 않는다 — 서버가 저장된 값을 유지한다(WP-2928)', async () => {
+    // getEvent 값은 회차 날짜 없는 마스터 값이라 거기서 채우면 THIS 수정이 회차 자신의 값을 덮는다.
+    const c = withCurrent({ showAs: 'tentative' });
+    await tool(c, 'update_event').handler({ eventId: 7, title: '새 제목' });
+    const body = vi.mocked(c.updateEvent).mock.calls[0][1];
+    expect(body).not.toHaveProperty('showAs');
+    expect(body).toEqual(expect.objectContaining({ title: '새 제목', description: '안건', location: '3층' }));
+  });
+
+  it('외부에서 온 NULL(getEvent 에 showAs 없음)이어도 생략하면 busy 를 만들어 보내지 않는다(WP-2928)', async () => {
+    const c = withCurrent();
+    await tool(c, 'update_event').handler({ eventId: 7, title: '새 제목' });
+    expect(vi.mocked(c.updateEvent).mock.calls[0][1]).not.toHaveProperty('showAs');
+  });
+
+  it('showAs 의 null 은 비움이 아니라 생략(유지)이고, 다섯 값 밖은 거절한다(WP-2928)', async () => {
+    const c = withCurrent({ showAs: 'tentative' });
+    await tool(c, 'update_event').handler({ eventId: 7, title: '새 제목', showAs: null });
+    expect(vi.mocked(c.updateEvent).mock.calls[0][1]).not.toHaveProperty('showAs');
+    await expect(tool(c, 'update_event').handler({ eventId: 7, showAs: 'away' })).rejects.toThrow();
   });
 
   it('null 은 비울 수 있는 필드를 비우고, title·시각의 null 은 현재 값 유지로 본다', async () => {

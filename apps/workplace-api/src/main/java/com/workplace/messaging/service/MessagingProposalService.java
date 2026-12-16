@@ -353,6 +353,8 @@ public class MessagingProposalService {
     if (req.location() != null) payload.put("location", req.location());
     if (req.reminderMinutes() != null) payload.put("reminderMinutes", req.reminderMinutes());
     if (req.recurrenceRule() != null) payload.put("recurrenceRule", req.recurrenceRule());
+    // WP-2928: 표시 형식 — 승인 시 CalendarEventRequest.showAs 로 그대로 전달된다(없으면 기본 busy).
+    if (req.showAs() != null) payload.put("showAs", req.showAs());
     // 충돌 목록 직렬화(카드 노출용). ai-agent 가 보낸 그대로 운반.
     if (req.conflicts() != null && !req.conflicts().isEmpty()) {
       ArrayNode arr = payload.putArray("conflicts");

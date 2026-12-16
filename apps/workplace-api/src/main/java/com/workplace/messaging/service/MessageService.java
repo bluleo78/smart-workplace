@@ -623,7 +623,9 @@ public class MessageService {
         p.path("location").asString(null),
         p.has("allDay") ? p.path("allDay").asBoolean(false) : null,
         conflicts.isEmpty() ? null : conflicts,
-        attendees.isEmpty() ? null : attendees);
+        attendees.isEmpty() ? null : attendees,
+        // 표시 형식 — 카드가 기본(busy)이 아닐 때 승인 전에 보여 주도록 payload 값을 그대로 싣는다(WP-2928).
+        p.path("showAs").asString(null));
   }
 
   /**

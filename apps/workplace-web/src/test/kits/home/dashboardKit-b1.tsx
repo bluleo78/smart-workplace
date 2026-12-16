@@ -77,6 +77,7 @@ const event: CalendarEvent = {
   calendarId: 1,
   calendarName: '내 캘린더',
   effectiveColor: '#3b82f6',
+  showAs: 'busy',
   createdAt: '2026-06-15T00:00:00Z',
   updatedAt: '2026-06-15T00:00:00Z',
 }

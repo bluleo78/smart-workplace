@@ -72,6 +72,7 @@ class CalendarReadOnlyGuardTest extends IntegrationTestBase {
                               null,
                               null,
                               null,
+                              null,
                               null))
                       .id();
               // 로컬 일정: 기본 캘린더(읽기전용 아님)에 생성 — 가드 오발동 회귀용

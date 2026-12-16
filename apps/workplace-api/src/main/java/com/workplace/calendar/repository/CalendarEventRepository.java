@@ -13,6 +13,7 @@ import com.workplace.calendar.GraphEventTypes;
 import com.workplace.calendar.dto.CalendarEventRequest;
 import com.workplace.calendar.dto.CalendarEventResponse;
 import com.workplace.calendar.dto.OutlookTagScope;
+import com.workplace.calendar.dto.ShowAs;
 import com.workplace.global.util.LikePatternUtils;
 import com.workplace.jooq.tables.CalendarEvent;
 import com.workplace.jooq.tables.EmailAccount;
@@ -153,6 +154,8 @@ public class CalendarEventRepository {
         .set(CALENDAR_EVENT.LOCATION, nullIfBlank(req.location()))
         .set(CALENDAR_EVENT.COLOR, nullIfBlank(req.color()))
         .set(CALENDAR_EVENT.RECURRENCE_RULE, nullIfBlank(req.recurrenceRule()))
+        // 표시 형식(WP-2928) — 요청에 없으면 NULL 로 저장해 읽을 때 busy 가 된다.
+        .set(CALENDAR_EVENT.SHOW_AS, req.showAs())
         .set(CALENDAR_EVENT.UPDATED_AT, OffsetDateTime.now())
         .returning(CALENDAR_EVENT.ID)
         .fetchOne()
@@ -180,6 +183,8 @@ public class CalendarEventRepository {
         .set(CALENDAR_EVENT.LOCATION, nullIfBlank(req.location()))
         .set(CALENDAR_EVENT.COLOR, nullIfBlank(req.color()))
         .set(CALENDAR_EVENT.RECURRENCE_RULE, nullIfBlank(req.recurrenceRule()))
+        // 표시 형식(WP-2928) — 요청에 없으면 NULL 로 저장해 읽을 때 busy 가 된다.
+        .set(CALENDAR_EVENT.SHOW_AS, req.showAs())
         .set(CALENDAR_EVENT.UPDATED_AT, OffsetDateTime.now())
         .returning(CALENDAR_EVENT.ID)
         .fetchOne()
@@ -714,18 +719,22 @@ public class CalendarEventRepository {
 
   /** 전체 교체 + updated_at 갱신. */
   public void update(long id, CalendarEventRequest req) {
-    dsl.update(CALENDAR_EVENT)
-        .set(CALENDAR_EVENT.TITLE, req.title())
-        .set(CALENDAR_EVENT.DESCRIPTION, nullIfBlank(req.description()))
-        .set(CALENDAR_EVENT.STARTS_AT, req.startsAt())
-        .set(CALENDAR_EVENT.ENDS_AT, req.endsAt())
-        .set(CALENDAR_EVENT.ALL_DAY, req.allDay())
-        .set(CALENDAR_EVENT.LOCATION, nullIfBlank(req.location()))
-        .set(CALENDAR_EVENT.COLOR, nullIfBlank(req.color()))
-        .set(CALENDAR_EVENT.RECURRENCE_RULE, nullIfBlank(req.recurrenceRule()))
-        .set(CALENDAR_EVENT.UPDATED_AT, OffsetDateTime.now())
-        .where(CALENDAR_EVENT.ID.eq(id))
-        .execute();
+    var step =
+        dsl.update(CALENDAR_EVENT)
+            .set(CALENDAR_EVENT.TITLE, req.title())
+            .set(CALENDAR_EVENT.DESCRIPTION, nullIfBlank(req.description()))
+            .set(CALENDAR_EVENT.STARTS_AT, req.startsAt())
+            .set(CALENDAR_EVENT.ENDS_AT, req.endsAt())
+            .set(CALENDAR_EVENT.ALL_DAY, req.allDay())
+            .set(CALENDAR_EVENT.LOCATION, nullIfBlank(req.location()))
+            .set(CALENDAR_EVENT.COLOR, nullIfBlank(req.color()))
+            .set(CALENDAR_EVENT.RECURRENCE_RULE, nullIfBlank(req.recurrenceRule()))
+            .set(CALENDAR_EVENT.UPDATED_AT, OffsetDateTime.now());
+    // 표시 형식(WP-2928)은 요청에 값이 있을 때만 바꾼다 — 값을 모르는 호출자(MCP·옛 클라이언트)의 수정이 기존 표시 형식을 지우지 않게 한다.
+    if (req.showAs() != null) {
+      step = step.set(CALENDAR_EVENT.SHOW_AS, req.showAs());
+    }
+    step.where(CALENDAR_EVENT.ID.eq(id)).execute();
   }
 
   /**
@@ -836,7 +845,8 @@ public class CalendarEventRepository {
         // tagsEditable — 앱 일정은 늘, M365 일정은 내 사서함의 쓸 수 있는 달력 사본일 때만(WP-716, tagsEditable)
         Boolean.TRUE.equals(r.get("tags_editable", Boolean.class)),
         outlookTagScope(r.get(CALENDAR_EVENT.EXTERNAL_ID), r.get(CALENDAR_EVENT.SERIES_MASTER_ID)),
-        null); // note — 서비스 계층이 연결 노트 카드를 채운다(WP-1701)
+        null, // note — 서비스 계층이 연결 노트 카드를 채운다(WP-1701)
+        ShowAs.orDefault(r.get(CALENDAR_EVENT.SHOW_AS))); // showAs — NULL 행은 busy(WP-2928)
   }
 
   /**

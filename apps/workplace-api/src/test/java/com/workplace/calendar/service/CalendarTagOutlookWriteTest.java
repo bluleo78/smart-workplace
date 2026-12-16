@@ -148,7 +148,8 @@ class CalendarTagOutlookWriteTest extends ExternalClientMockedTestBase {
         null,
         categories,
         seriesMasterId,
-        type);
+        type,
+        null);
   }
 
   /** 단일 일정. */

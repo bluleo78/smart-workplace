@@ -28,6 +28,8 @@ import java.util.List;
  *     {@code SERIES}(반복 회의 전체 — 회차에서 바꿔도 시리즈에 붙는다). 앱 일정은 null(WP-716).
  * @param note 이 일정(회차)에 이어진 회의록 노트 카드(WP-1701). 연결이 없거나 서비스가 채우기 전이면 null. 읽을 수 없는 노트는 restricted
  *     만.
+ * @param showAs 표시 형식(WP-2928) — free·workingElsewhere·tentative·busy·oof. 저장값이 없으면 busy 라 늘
+ *     non-null.
  */
 public record CalendarEventResponse(
     long id,
@@ -57,7 +59,8 @@ public record CalendarEventResponse(
     List<CalendarTagRef> tags,
     boolean tagsEditable,
     OutlookTagScope outlookTagScope,
-    EventNoteRef note) {
+    EventNoteRef note,
+    String showAs) {
 
   /** 태그만 바꾼 복사본 — 서비스가 목록·상세 응답에 호출자 태그를 한 번에 채울 때 쓴다(WP-714). */
   public CalendarEventResponse withTags(List<CalendarTagRef> newTags) {
@@ -89,7 +92,8 @@ public record CalendarEventResponse(
         newTags,
         tagsEditable,
         outlookTagScope,
-        note);
+        note,
+        showAs);
   }
 
   /** 연결 노트만 바꾼 복사본 — 서비스가 목록·상세 응답에 노트 카드를 채울 때 쓴다(WP-1701). */
@@ -122,6 +126,7 @@ public record CalendarEventResponse(
         tags,
         tagsEditable,
         outlookTagScope,
-        newNote);
+        newNote,
+        showAs);
   }
 }

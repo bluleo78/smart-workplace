@@ -140,6 +140,7 @@ class GraphCalendarSyncIsolationTest extends ExternalClientMockedTestBase {
         null,
         null,
         null,
+        null,
         null);
   }
 
@@ -339,6 +340,7 @@ class GraphCalendarSyncIsolationTest extends ExternalClientMockedTestBase {
                 new GraphAttendeeStatus("accepted", null),
                 "required")),
         false,
+        null,
         null,
         null,
         null,

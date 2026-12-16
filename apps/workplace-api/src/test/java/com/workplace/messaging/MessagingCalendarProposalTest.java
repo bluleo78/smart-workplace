@@ -139,6 +139,43 @@ class MessagingCalendarProposalTest extends ExternalClientMockedTestBase {
     assertThat(countMessages()).isZero();
   }
 
+  @Test
+  void propose_calendarEvent_carriesShowAsInPayload() throws Exception {
+    var req =
+        new CreateProposalRequest(
+            "calendar.create_event",
+            "재택 근무",
+            null,
+            null,
+            null,
+            human,
+            null,
+            OffsetDateTime.parse("2026-07-02T10:00:00+09:00"),
+            OffsetDateTime.parse("2026-07-02T11:00:00+09:00"),
+            false,
+            null,
+            null,
+            null,
+            null,
+            null,
+            "workingElsewhere");
+
+    MessageResponse saved = proposalService.propose(agentId, channelId, req);
+
+    String payload =
+        dsl.select(MESSAGE_ACTION_PROPOSAL.PAYLOAD)
+            .from(MESSAGE_ACTION_PROPOSAL)
+            .where(MESSAGE_ACTION_PROPOSAL.MESSAGE_ID.eq(saved.id()))
+            .fetchOne()
+            .value1()
+            .data();
+    assertThat(objectMapper.readTree(payload).path("showAs").asString())
+        .isEqualTo("workingElsewhere");
+    // 카드가 승인 전에 표시 형식을 보이도록 제안 응답에도 같은 값이 실려야 한다(WP-2928 최종 검토).
+    assertThat(saved.proposal()).isNotNull();
+    assertThat(saved.proposal().showAs()).isEqualTo("workingElsewhere");
+  }
+
   private CreateProposalRequest calendarReq(long delegator, String rrule) {
     return new CreateProposalRequest(
         "calendar.create_event",

@@ -8,7 +8,7 @@ import { allDayLocalDate } from '@/lib/calendar'
 import { clock24, formatLocalClockRange24, formatLocalDateWithWeekday as dateLabel, WEEKDAY_KO } from '@/lib/formatters'
 import { isFormEditableRRule, parseRRule, recurrenceUnitLabel } from '@/lib/recurrence'
 import { CALENDAR_LINK_RULES, splitLinks, type TextSegment } from '@/lib/textLinks'
-import type { Attendee, CalendarEvent, OnlineMeetingProvider, RsvpStatus } from '@/types/calendar'
+import { type Attendee, type CalendarEvent, DEFAULT_SHOW_AS, type OnlineMeetingProvider, type RsvpStatus, SHOW_AS_VALUES, type ShowAs } from '@/types/calendar'
 
 /**
  * 일정 시간 표시 — 날짜 줄과 시각 줄. 시각은 24시간 「HH:mm」.
@@ -82,6 +82,30 @@ export function reminderLabel(minutes: number | null | undefined): string | null
   if (minutes % 1440 === 0) return `${minutes / 1440}일 전`
   if (minutes % 60 === 0) return `${minutes / 60}시간 전`
   return `${minutes}분 전`
+}
+
+/** 표시 형식 화면 이름(WP-2928) — Record 라 값이 하나 늘면 이름이 빠진 채로는 컴파일되지 않는다. */
+const SHOW_AS_LABELS: Record<ShowAs, string> = {
+  free: '약속 없음',
+  workingElsewhere: '다른 곳에서 작업 중',
+  tentative: '미정',
+  busy: '다른 용무 중',
+  oof: '부재 중',
+}
+
+/** 표시 형식 선택지(WP-2928) — 값과 화면 이름. 순서는 SHOW_AS_VALUES 를 따른다(약속 없음 → … → 부재 중). */
+export const SHOW_AS_OPTIONS: ReadonlyArray<{ value: ShowAs; label: string }> = SHOW_AS_VALUES.map((value) => ({
+  value,
+  label: SHOW_AS_LABELS[value],
+}))
+
+/**
+ * 표시 형식 이름 — 상세 보기·아젠다(데스크톱·모바일)·AI 일정 제안 카드가 한 줄로 보일 때 쓴다(WP-2928).
+ * 기본값 busy 는 보일 필요가 없어(대부분의 일정) null 을 돌려 줄을 숨긴다. 없는 값(옛 응답)도 같다.
+ */
+export function showAsLabel(v: ShowAs | null | undefined): string | null {
+  if (v == null || v === DEFAULT_SHOW_AS) return null
+  return SHOW_AS_LABELS[v] ?? null
 }
 
 /** 응답 상태 문구 — 응답 버튼(RsvpControls)과 상세 보기 요약이 같은 말을 쓴다. 객체 순서 = 표시 순서(수락 → 미정 → 거절 → 대기). */

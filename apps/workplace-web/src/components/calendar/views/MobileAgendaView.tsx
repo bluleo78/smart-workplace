@@ -21,7 +21,7 @@ import {
   agendaTimeLabels,
   agendaTitle,
 } from '@/lib/calendarAgenda'
-import { isDeclinedByMe } from '@/lib/calendarEventView'
+import { isDeclinedByMe, showAsLabel } from '@/lib/calendarEventView'
 import { resolvePalette } from '@/lib/calendarPalette'
 import { cn } from '@/lib/utils'
 import type { CalendarEvent, IssueDueMarker } from '@/types/calendar'
@@ -352,7 +352,12 @@ function EventRow({
         aria-hidden="true"
         className={cn('w-0.75 shrink-0 rounded-full', resolvePalette(eventDisplayColor(event)).dotClass, (past || declined) && 'opacity-50')}
       />
-      <RowBody title={<DeclinedTitle declined={declined} variant="plain">{event.title}</DeclinedTitle>} sub={sub} muted={past || declined} />
+      <RowBody
+        title={<DeclinedTitle declined={declined} variant="plain">{event.title}</DeclinedTitle>}
+        sub={sub}
+        showAs={showAsLabel(event.showAs)}
+        muted={past || declined}
+      />
     </button>
   )
 }
@@ -378,12 +383,30 @@ function DueRow({ marker, onSelect }: { marker: IssueDueMarker; onSelect: (m: Is
 }
 
 /** 행 본문 — 제목은 잘리지 않고 줄바꿈된다(모바일 월 보기 칩 잘림 문제를 푸는 핵심). muted = 끝난 일정(제목을 흐린 글자색으로). */
-function RowBody({ title, sub, muted = false }: { title: ReactNode; sub: string; muted?: boolean }) {
+function RowBody({
+  title,
+  sub,
+  showAs,
+  muted = false,
+}: {
+  title: ReactNode
+  sub: string
+  /** 표시 형식 이름 — 기본(다른 용무 중)이면 null. 시간 칸(w-11)에 안 들어가 보조 줄 끝에 붙인다(WP-2928) */
+  showAs?: string | null
+  muted?: boolean
+}) {
+  const hasSub = Boolean(sub) || Boolean(showAs)
   return (
     <span className="min-w-0 flex-1">
       <span className={cn('block break-words text-sm font-medium leading-snug', muted && 'text-muted-foreground')}>{title}</span>
-      {sub && <Sep text=", " />}
-      {sub && <span className="mt-0.5 block break-words text-xs text-muted-foreground">{sub}</span>}
+      {hasSub && <Sep text=", " />}
+      {hasSub && (
+        <span className="mt-0.5 block break-words text-xs text-muted-foreground">
+          {sub}
+          {sub && showAs && ' · '}
+          {showAs && <span data-testid="agenda-show-as">{showAs}</span>}
+        </span>
+      )}
     </span>
   )
 }

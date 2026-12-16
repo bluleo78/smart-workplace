@@ -12,6 +12,7 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { isLocalRangeReversed, isoToLocalInput, proposalTimeRange } from '@/lib/calendar'
 import { allDayDisplayDates, allDayFormRange, allDayRangeFromDates } from '@/lib/calendarEventForm'
+import { showAsLabel } from '@/lib/calendarEventView'
 import type { MessageProposal } from '@/types/messaging'
 
 interface EventProposalCardProps {
@@ -46,6 +47,20 @@ function initialAllDayDates(proposal: MessageProposal): { startDate: string; end
   if (!proposal.allDay || !proposal.startsAt) return { startDate: '', endDate: '' }
   const range = allDayFormRange({ startsAt: proposal.startsAt, endsAt: proposal.endsAt ?? proposal.startsAt })
   return allDayDisplayDates(range.start, range.end)
+}
+
+/**
+ * 표시 형식 한 줄(WP-2928). 승인하면 이 값으로 일정이 만들어지므로 위임자가 확인할 수 있어야 한다.
+ * 기본값 busy(또는 값 없음)는 showAsLabel 이 null 을 돌려 줄을 숨긴다.
+ */
+function ShowAsLine({ proposal }: { proposal: MessageProposal }) {
+  const label = showAsLabel(proposal.showAs)
+  if (!label) return null
+  return (
+    <div className="text-xs text-muted-foreground" data-testid={`event-proposal-show-as-${proposal.id}`}>
+      표시 형식: {label}
+    </div>
+  )
 }
 
 /** 초대 참석자 한 줄(#852). 없으면 렌더하지 않는다. 이름이 길거나 많아도 줄바꿈으로 카드 폭 안에 머문다. */
@@ -173,6 +188,7 @@ export function EventProposalCard({
             maxLength={200} // 서버 상한(CalendarEventRequest.location)
             placeholder="장소(선택)"
           />
+          <ShowAsLine proposal={proposal} />
           <AttendeeLine proposal={proposal} />
           <div className="flex gap-2">
             <Button
@@ -212,6 +228,7 @@ export function EventProposalCard({
             <div>{proposalTimeRange(proposal.startsAt, proposal.endsAt, proposal.allDay)}</div>
           )}
           {proposal.location && <div>장소: {proposal.location}</div>}
+          <ShowAsLine proposal={proposal} />
           <AttendeeLine proposal={proposal} />
           <div className="mt-1 font-medium">확인 대기 중</div>
         </div>
@@ -223,6 +240,7 @@ export function EventProposalCard({
             <div>{proposalTimeRange(proposal.startsAt, proposal.endsAt, proposal.allDay)}</div>
           )}
           {proposal.location && <div>장소: {proposal.location}</div>}
+          <ShowAsLine proposal={proposal} />
           <AttendeeLine proposal={proposal} />
         </div>
       )}

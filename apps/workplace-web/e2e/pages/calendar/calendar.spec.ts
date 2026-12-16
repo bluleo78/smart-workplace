@@ -334,6 +334,61 @@ test('모바일 주 보기 — 오늘 날짜 배지가 좁은 열에서 잘리�
   expect(m.inCell, '배지가 날짜 열 안').toBe(true)
 })
 
+// WP-2928: 목록 보기에서 표시 형식 이름이 시간 칸 안에 들어가, 이름이 있는 행과 없는 행의 색 점·제목이 같은 열에 선다.
+// 열 정렬은 jsdom 이 잴 수 없어 @layout.
+test('데스크톱 목록 보기 — 표시 형식 이름이 있는 행과 없는 행의 제목 x 위치가 같다 (WP-2928)', { tag: '@layout' }, async ({ authenticatedPage: page }) => {
+  await page.setViewportSize({ width: 1280, height: 900 })
+  await page.clock.setFixedTime(new Date('2026-06-10T03:00:00Z'))
+  await stubCalendarEvents(page, [
+    calendarEvent({ id: 1, title: '보통 회의', showAs: 'busy', startsAt: '2026-06-10T01:00:00Z', endsAt: '2026-06-10T02:00:00Z' }),
+    calendarEvent({ id: 2, title: '가제 회의', showAs: 'workingElsewhere', startsAt: '2026-06-10T05:00:00Z', endsAt: '2026-06-10T06:00:00Z' }),
+  ])
+
+  await page.goto('/calendar')
+  await page.getByTestId('calendar-view-agenda-btn').click()
+  const busyRow = page.getByTestId('calendar-event-1')
+  const otherRow = page.getByTestId('calendar-event-2')
+  await expect(otherRow.getByTestId('agenda-show-as')).toHaveText('다른 곳에서 작업 중')
+  await expect(busyRow.getByTestId('agenda-show-as')).toHaveCount(0)
+  const busyX = (await busyRow.getByText('보통 회의').boundingBox())!.x
+  const otherX = (await otherRow.getByText('가제 회의').boundingBox())!.x
+  expect(Math.abs(otherX - busyX), '제목 x 차이').toBeLessThan(1)
+  // 긴 이름이 칸 밖으로 넘치지 않는다
+  const label = (await otherRow.getByTestId('agenda-show-as').boundingBox())!
+  const title = (await otherRow.getByText('가제 회의').boundingBox())!
+  expect(label.x + label.width, '이름 오른쪽 끝이 제목 앞').toBeLessThanOrEqual(title.x)
+})
+
+// WP-2928: 모바일(390px) 새 일정 창의 「표시 형식」 선택 — 펼친 옵션 다섯 개가 뷰포트 안에 보이고(잘리지 않고) 「부재 중」을 고를 수 있다.
+// 옵션 목록의 위치·넘침은 jsdom 이 잴 수 없어 @layout.
+test('모바일 새 일정 창 — 표시 형식 옵션이 화면 안에 다 보이고 「부재 중」을 고를 수 있다 (WP-2928)', { tag: '@layout' }, async ({ authenticatedPage: page }) => {
+  await page.clock.setFixedTime(new Date('2026-06-16T03:00:00Z'))
+  await stubCalendarEvents(page, [])
+  await page.setViewportSize({ width: 390, height: 844 })
+
+  await page.goto('/calendar')
+  await page.getByTestId('mobile-sidebar-trigger').click()
+  await page.getByTestId('mobile-sidebar-sheet').getByTestId('calendar-new-event').click()
+  await expect(page.getByTestId('calendar-event-dialog')).toBeVisible()
+
+  const select = page.getByTestId('calendar-form-show-as')
+  await select.scrollIntoViewIfNeeded()
+  await expect(select).toHaveText('다른 용무 중')
+  await select.click()
+  const options = page.getByRole('option')
+  await expect(options).toHaveCount(5)
+  const viewport = page.viewportSize()!
+  for (let i = 0; i < 5; i++) {
+    const box = (await options.nth(i).boundingBox())!
+    expect(box.x, `옵션 ${i} 왼쪽`).toBeGreaterThanOrEqual(0)
+    expect(box.x + box.width, `옵션 ${i} 오른쪽`).toBeLessThanOrEqual(viewport.width)
+    expect(box.y, `옵션 ${i} 위`).toBeGreaterThanOrEqual(0)
+    expect(box.y + box.height, `옵션 ${i} 아래`).toBeLessThanOrEqual(viewport.height)
+  }
+  await page.getByRole('option', { name: '부재 중' }).click()
+  await expect(select).toHaveText('부재 중')
+})
+
 // WP-949 — 주·일 보기에서 시간 구간을 끌면 그 구간을 하이라이트하고, 놓으면 시작·종료가 채워진 만들기 창이 열린다(30분 단위).
 // 끌지 않고 한 칸만 누르면 지금처럼 정각 + 1시간으로 연다. 날짜를 넘기는 끌기는 시작한 날 안으로 자른다.
 test.describe('시간 구간 끌어 일정 만들기 (WP-949)', { tag: '@input' }, () => {

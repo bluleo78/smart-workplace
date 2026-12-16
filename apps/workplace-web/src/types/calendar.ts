@@ -61,6 +61,15 @@ export interface NoteLinkedEventsResponse {
 /** 노트 연결 조회·잇기 응답 — note=null 은 연결 없음 */
 export type EventNoteLink = { note: EventNoteRef | null }
 
+/**
+ * 일정 표시 형식(WP-2928) — 이 시간대를 달력에서 어떻게 보이게 할지. Outlook(Graph showAs)과 같은 다섯 값.
+ * 기본은 busy. free·workingElsewhere·tentative·busy·oof 순서가 선택지 순서다.
+ */
+export const SHOW_AS_VALUES = ['free', 'workingElsewhere', 'tentative', 'busy', 'oof'] as const
+export type ShowAs = (typeof SHOW_AS_VALUES)[number]
+/** 표시 형식을 주지 않았거나 서버가 비워 둔 일정을 읽는 기본 — 폼 초기값·「없음」 판정이 같은 값을 쓴다. */
+export const DEFAULT_SHOW_AS: ShowAs = 'busy'
+
 export interface CalendarEvent {
   id: number
   title: string
@@ -105,6 +114,8 @@ export interface CalendarEvent {
   tagsEditable?: boolean
   // 태그가 Outlook 범주와 이어진 M365 일정이면 범주가 붙는 단위 — 'EVENT'(이 일정) | 'SERIES'(반복 회의 전체). 앱 일정은 null/없음. (WP-716)
   outlookTagScope?: OutlookTagScope | null
+  // 표시 형식(WP-2928) — 서버가 늘 채운다(기본 busy). 옛 응답 대비 소비처는 `?? 'busy'` 로 읽는다.
+  showAs: ShowAs
 }
 
 /** Outlook 범주가 붙는 단위 — 이 일정 하나 또는 반복 회의 시리즈 전체 (WP-716) */
@@ -168,6 +179,8 @@ export interface CalendarEventRequest {
   // 이 일정에 붙일 내 태그 id(WP-801) — 일정 저장과 한 요청으로 보낸다. 생략하면 서버가 태그를 건드리지 않는다(폼은 바꿨을 때만 싣는다).
   // 반복 일정은 범위와 상관없이 그 시리즈 마스터에 붙는다(「이후 모든 일정」이면 새로 나뉜 시리즈).
   tagIds?: number[]
+  // 표시 형식(WP-2928) — 생략하면 서버가 기존 값을 유지한다(생성이면 busy).
+  showAs?: ShowAs
 }
 
 // 개인 캘린더(컨테이너).

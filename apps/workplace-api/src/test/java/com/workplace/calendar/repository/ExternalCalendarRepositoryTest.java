@@ -78,6 +78,7 @@ class ExternalCalendarRepositoryTest extends IntegrationTestBase {
         null,
         null,
         null,
+        null,
         null);
   }
 
@@ -139,6 +140,7 @@ class ExternalCalendarRepositoryTest extends IntegrationTestBase {
                       null,
                       null,
                       null,
+                      null,
                       null);
               var firstUpsert = repo.upsertExternalEvent(ownerId, calId, "graphEvt1", row);
               long first = firstUpsert.id();
@@ -153,6 +155,7 @@ class ExternalCalendarRepositoryTest extends IntegrationTestBase {
                       row.endsAt(),
                       false,
                       "회의실B",
+                      null,
                       null,
                       null,
                       null,
@@ -311,6 +314,7 @@ class ExternalCalendarRepositoryTest extends IntegrationTestBase {
                       false,
                       "회의실",
                       "ICAL-UID-1",
+                      null,
                       null,
                       null,
                       null);

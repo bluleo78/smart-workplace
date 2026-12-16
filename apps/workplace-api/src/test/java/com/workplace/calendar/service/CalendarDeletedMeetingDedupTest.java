@@ -252,6 +252,7 @@ class CalendarDeletedMeetingDedupTest extends ExternalClientMockedTestBase {
                                 "UID-MTG-2",
                                 null,
                                 null,
+                                null,
                                 null))
                         .id());
 

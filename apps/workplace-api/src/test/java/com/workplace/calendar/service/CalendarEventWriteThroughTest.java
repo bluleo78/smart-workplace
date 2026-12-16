@@ -387,6 +387,58 @@ class CalendarEventWriteThroughTest extends ExternalClientMockedTestBase {
     assertThat(w.end().dateTime()).isEqualTo("2026-07-10T10:00");
   }
 
+  /** WP-2928 — Outlook 캘린더에 showAs 를 정해 만들면 Graph 생성 페이로드에 그대로 실리고 로컬 일정에도 저장된다. */
+  @Test
+  void create_external_event_pushes_showAs_to_graph_and_stores_it() {
+    when(calendarTransport.createEvent(eq(ownerId), any(), eq("gcal-write"), any()))
+        .thenReturn("graph-evt-sa1");
+
+    CalendarEventResponse created =
+        eventService.create(ownerId, req(extCalId, null).withShowAs("free"));
+
+    ArgumentCaptor<GraphEventWrite> captor = ArgumentCaptor.forClass(GraphEventWrite.class);
+    verify(calendarTransport).createEvent(eq(ownerId), any(), eq("gcal-write"), captor.capture());
+    assertThat(captor.getValue().showAs()).isEqualTo("free");
+    assertThat(created.showAs()).isEqualTo("free");
+  }
+
+  /** WP-2928 — 외부 일정의 showAs 를 고치면 Graph PATCH 인자와 로컬 저장값이 같이 바뀐다. 값을 안 보내면 PATCH 에서도 빠진다. */
+  @Test
+  void update_external_event_pushes_showAs_patch_and_keeps_when_omitted() {
+    when(calendarTransport.createEvent(eq(ownerId), any(), eq("gcal-write"), any()))
+        .thenReturn("graph-evt-sa2");
+    CalendarEventResponse created =
+        eventService.create(ownerId, req(extCalId, null).withShowAs("tentative"));
+
+    CalendarEventResponse updated =
+        eventService.update(
+            ownerId,
+            created.id(),
+            req(extCalId, null).withShowAs("oof"),
+            com.workplace.calendar.dto.EditScope.ALL,
+            null);
+
+    ArgumentCaptor<GraphEventWrite> captor = ArgumentCaptor.forClass(GraphEventWrite.class);
+    verify(calendarTransport)
+        .updateEvent(eq(ownerId), any(), eq("graph-evt-sa2"), captor.capture());
+    assertThat(captor.getValue().showAs()).isEqualTo("oof");
+    assertThat(updated.showAs()).isEqualTo("oof");
+
+    // showAs 를 보내지 않은 수정 — Graph 로 null(키 생략) 이 가고 로컬 값은 유지된다
+    CalendarEventResponse kept =
+        eventService.update(
+            ownerId,
+            created.id(),
+            req(extCalId, null),
+            com.workplace.calendar.dto.EditScope.ALL,
+            null);
+    ArgumentCaptor<GraphEventWrite> captor2 = ArgumentCaptor.forClass(GraphEventWrite.class);
+    verify(calendarTransport, org.mockito.Mockito.times(2))
+        .updateEvent(eq(ownerId), any(), eq("graph-evt-sa2"), captor2.capture());
+    assertThat(captor2.getAllValues().get(1).showAs()).isNull();
+    assertThat(kept.showAs()).isEqualTo("oof");
+  }
+
   // ── update write-through (Task 8) ──────────────────────────────────────────
 
   /** 외부 동기화 일정 수정 → Graph PATCH(updateEvent) 호출 + 로컬 title 반영. */
@@ -889,6 +941,27 @@ class CalendarEventWriteThroughTest extends ExternalClientMockedTestBase {
     CalendarEventResponse after = eventService.get(ownerId, created.id());
     assertThat(after.calendarId()).isEqualTo(extCalId);
     assertThat(after.external()).isTrue();
+  }
+
+  /**
+   * WP-2928 최종 검토 — 표시 형식 없이 로컬 일정을 Outlook 으로 옮기면(AI/MCP·일반 수정) 로컬의 현재 값(미정)이 Graph 생성에 실린다. 안 실으면
+   * Graph 가 busy 로 만들고 다음 동기화가 로컬 값을 덮는다.
+   */
+  @Test
+  void update_local_event_move_to_external_without_showAs_keeps_local_showAs_in_graph() {
+    when(calendarTransport.createEvent(eq(ownerId), any(), eq("gcal-write"), any()))
+        .thenReturn("graph-new-sa");
+    long localCal = calendarRepo.insert(ownerId, "개인", "green", true, 1);
+    CalendarEventResponse created =
+        eventService.create(ownerId, req(localCal, null).withShowAs("tentative"));
+
+    eventService.update(
+        ownerId, created.id(), moveReq(extCalId), com.workplace.calendar.dto.EditScope.ALL, null);
+
+    ArgumentCaptor<GraphEventWrite> captor = ArgumentCaptor.forClass(GraphEventWrite.class);
+    verify(calendarTransport).createEvent(eq(ownerId), any(), eq("gcal-write"), captor.capture());
+    assertThat(captor.getValue().showAs()).isEqualTo("tentative");
+    assertThat(eventService.get(ownerId, created.id()).showAs()).isEqualTo("tentative");
   }
 
   /** 이미 Outlook 쓰기 캘린더에 있으나 external_id 가 없는 고아 일정은 수정할 때 Graph 에 만들어 연결한다(자가 치유, WP-2155). */

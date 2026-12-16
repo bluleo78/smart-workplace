@@ -7,7 +7,7 @@ import { allDayLocalDate, isNotEventOrganizer } from '@/lib/calendar'
 import { formatDateKey, parseValidDateKey } from '@/lib/formatters'
 import { buildRRule, type RecurrenceForm } from '@/lib/recurrence'
 import { isSupportedDateKey, SUPPORTED_DATE_RANGE_MESSAGE } from '@/lib/supportedDate'
-import type { Calendar, CalendarEvent, CalendarEventRequest } from '@/types/calendar'
+import { type Calendar, type CalendarEvent, type CalendarEventRequest, DEFAULT_SHOW_AS, SHOW_AS_VALUES, type ShowAs } from '@/types/calendar'
 
 // ────────────────────────────────────────────────────────────
 // Zod 스키마
@@ -40,6 +40,8 @@ export const eventFormSchema = z
     // 리마인더 — select 값은 문자열('none' = 없음, 그 외 분 단위). 제출 시 number|null 로 변환.
     // (Radix Select 는 빈 문자열 value 를 허용하지 않아 'none' 센티넬 사용)
     reminderMinutes: z.enum(['none', '10', '60', '1440']),
+    // 표시 형식(WP-2928) — Outlook showAs 와 같은 다섯 값. 폼 기본값은 DEFAULT_SHOW_AS(busy).
+    showAs: z.enum(SHOW_AS_VALUES),
     // 반복 설정 — 폼에서는 평탄한 필드로 다루고 제출 시 RecurrenceForm 으로 조립한다. (이슈 #111)
     recurrenceFreq: z.enum(['NONE', 'DAILY', 'WEEKLY', 'MONTHLY']),
     // interval/until/count 는 조건부 필드 — base 에서는 검증하지 않고 superRefine 에서 노출 조건일 때만 검증.
@@ -302,6 +304,27 @@ export function recurrenceToFormValues(
 }
 
 /**
+ * 기존 일정 → 폼의 표시 형식 값(WP-2928). 서버는 늘 주지만 옛 응답·미리보기 사본은 비어 있을 수 있어 busy 로 채운다.
+ * 수정 폼을 열 때 이 값을 프리필해야, 저장해도 Outlook 쪽 표시 형식이 busy 로 덮이지 않는다.
+ */
+export function eventShowAsFormValue(event: { showAs?: ShowAs | null }): ShowAs {
+  return event.showAs ?? DEFAULT_SHOW_AS
+}
+
+/**
+ * 수정 저장에서 표시 형식을 바꾼 때만 본문에 남긴다(WP-2928).
+ * initial 은 고치기 창을 열 때의 폼 값(eventShowAsFormValue), 새 일정이면 null — 새 일정은 고른 값을 늘 싣는다.
+ * 안 바꾼 저장이 showAs 를 실으면 마지막 동기화 값(Graph unknown 은 busy 로 보임)이 Outlook 에 다시 써진다 —
+ * 빼면 서버가 저장된 값을 그대로 두고 Graph PATCH 에도 넣지 않는다(태그를 바뀐 때만 싣는 것과 같은 규칙).
+ */
+export function keepShowAsOnlyIfChanged<T extends { showAs?: ShowAs }>(body: T, initial: ShowAs | null): T {
+  if (initial === null || body.showAs !== initial) return body
+  const rest = { ...body }
+  delete rest.showAs
+  return rest
+}
+
+/**
  * 검증된 폼 값 → 일정 생성/수정 요청 바디.
  *
  * - 평탄한 반복 필드를 RecurrenceForm 으로 조립해 RRULE 로 만든다(freq=NONE 이면 null, 이슈 #111).
@@ -343,6 +366,8 @@ export function toEventRequest(
     // 'none'(없음) → null, 그 외 분 단위 숫자로 변환
     reminderMinutes: values.reminderMinutes === 'none' ? null : Number(values.reminderMinutes),
     recurrenceRule: opts.lockedRecurrenceRule ?? buildRRule(recForm),
+    // 표시 형식은 늘 싣는다 — 폼이 항상 값을 갖고 있다(WP-2928)
+    showAs: values.showAs,
     attendeeUserIds: opts.isEdit ? undefined : opts.attendeeUserIds,
   }
 }

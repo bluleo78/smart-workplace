@@ -85,7 +85,7 @@ describe('isNotEventOrganizer (WP-200)', () => {
 const ev = (id: number, startsAt: string, endsAt: string, allDay = false): CalendarEvent => ({
   id, title: `e${id}`, description: null, startsAt, endsAt, allDay,
   location: null, color: null, calendarId: 1, calendarName: '기본', effectiveColor: 'blue',
-  reminderMinutes: null, recurrenceRule: null, createdAt: startsAt, updatedAt: startsAt,
+  reminderMinutes: null, recurrenceRule: null, showAs: 'busy', createdAt: startsAt, updatedAt: startsAt,
 })
 
 describe('monthMatrix', () => {

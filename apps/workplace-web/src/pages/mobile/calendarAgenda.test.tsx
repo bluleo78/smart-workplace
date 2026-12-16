@@ -135,6 +135,18 @@ test('거절한 일정 — 목록 행이 흐린 글자 + 「거절」 배지 + �
   expect(acceptedRow.querySelector('.line-through')).toBeNull()
 })
 
+// WP-2928 — 표시 형식: busy(기본)가 아닌 일정 행에만 이름을 보인다.
+test('표시 형식 — 미정 일정 행에는 「미정」이 보이고 기본(다른 용무 중) 행에는 없다 (WP-2928)', async () => {
+  const at = { startsAt: kst('2026-10-13', '16:00'), endsAt: kst('2026-10-13', '17:00') }
+  const tentative = calendarEvent({ id: 70, title: '가제 미팅', showAs: 'tentative', ...at })
+  const busy = calendarEvent({ id: 71, title: '보통 미팅', showAs: 'busy', ...at })
+  const cal = stubCalendar({ events: [...baseEvents(), tentative, busy] })
+  openCalendar(cal.handlers)
+  const row = await screen.findByTestId('calendar-event-70')
+  expect(within(row).getByTestId('agenda-show-as')).toHaveTextContent('미정')
+  expect(within(screen.getByTestId('calendar-event-71')).queryByTestId('agenda-show-as')).toBeNull()
+})
+
 test('이슈 마감 행 — ⚑ 마감·이슈 키, 그 날 묶음 건수에 들어가고, 누르면 이슈 상세로', async () => {
   const cal = stubCalendar()
   // 이슈 상세 화면은 띄우지 않는다 — 이동 주소만 본다.
