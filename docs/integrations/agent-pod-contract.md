@@ -1,6 +1,6 @@
 # AI Pod ↔ 작업 공간 이미지 계약
 
-runner(`apps/workplace-agent-runner`, WP-1251)가 만드는 Pod 와 작업 공간 이미지의 엔트리포인트가 이 문서 하나로 맞물린다. 작업 공간 이미지는 템플릿마다 하나다 — Claude Code(`apps/workplace-agent-claude-code`, 템플릿 `claude-code`, WP-1252), Gen:iA Code(`apps/workplace-agent-genia-code`, 템플릿 `genia-code`, WP-1296), Codex(`apps/workplace-agent-codex`, 템플릿 `codex`, WP-1297), OpenCode(`apps/workplace-agent-opencode`, 템플릿 `opencode`, WP-1410)다 — Gen:iA Code·Codex·OpenCode 는 공용 함수 `lib.sh`·`agent-screen` 을 Claude Code 이미지의 파일 그대로 쓴다. 네 쪽 테스트가 아래 값을 단언한다 — 값을 바꾸면 네 쪽을 함께 바꾼다. runner 가 Works 와 주고받는 API 는 [agent-runner-api.md](agent-runner-api.md) 다.
+runner(`apps/workplace-agent-runner`, WP-1251)가 만드는 Pod 와 작업 공간 이미지의 엔트리포인트가 이 문서 하나로 맞물린다. 작업 공간 이미지는 템플릿마다 하나다 — Claude Code(`apps/workplace-agent-claude-code`, 템플릿 `claude-code`, WP-1252), Gen:iA Code(`apps/workplace-agent-genia-code`, 템플릿 `genia-code`, WP-1296), Codex(`apps/workplace-agent-codex`, 템플릿 `codex`, WP-1297), OpenCode(`apps/workplace-agent-opencode`, 템플릿 `opencode`, WP-1410), Antigravity(`apps/workplace-agent-antigravity`, 템플릿 `antigravity`, WP-2914 — Gemini 구독으로 도는 Antigravity CLI `agy`)다 — Gen:iA Code·Codex·OpenCode·Antigravity 는 공용 함수 `lib.sh`·`agent-screen` 을 Claude Code 이미지의 파일 그대로 쓴다. 각 이미지 쪽 테스트가 아래 값을 단언한다 — 값을 바꾸면 모든 이미지를 함께 바꾼다. runner 가 Works 와 주고받는 API 는 [agent-runner-api.md](agent-runner-api.md) 다.
 
 ## 리소스
 
@@ -96,13 +96,13 @@ runner 는 `managed-by=genia-agent-runner` 라벨이 붙고 **`genia.works/locat
 
 ## 로그인 정보 (WP-1296)
 
-Gen:iA Code·Codex 처럼 ID/비밀번호 로그인(`auth.json`)을 쓰는 템플릿이 쓴다. OpenCode 템플릿(WP-1410)은 같은 경로로 OpenAI 호환 연결 정보를 받는다(아래 「OpenCode 연결 정보」) — runner 는 어느 쪽이든 provider 를 보지 않고 원문을 그대로 Secret 에 넣는다. runner 쪽 규칙:
+Gen:iA Code·Codex 처럼 ID/비밀번호 로그인(`auth.json`)을 쓰는 템플릿과, Gemini 구독 로그인 토큰 파일을 쓰는 Antigravity 템플릿(WP-2914)이 쓴다. OpenCode 템플릿(WP-1410)은 같은 경로로 OpenAI 호환 연결 정보를 받는다(아래 「OpenCode 연결 정보」) — runner 는 어느 쪽이든 provider 를 보지 않고 원문을 그대로 Secret 에 넣는다. runner 쪽 규칙:
 
 - desired 에 `login` 참조가 있고 `version` 이 Secret 어노테이션 `login-version` 과 다르면 `GET …/secrets/login` 으로 받아 Secret 키 `login-info`·어노테이션에 같은 apply 로 적는다. 참조가 없거나 `version` 이 `null`·404 면 키와 어노테이션을 지운다. 못 받으면 옛 값을 두고 AI 키는 그대로 적는다.
 - Pod 는 만들 때 Secret 에 `login-version` 이 있으면 `/run/genia/login-info`(subPath `login-info`, 읽기 전용)를 마운트하고 env `GENIA_LOGIN_VERSION`·Pod 어노테이션 `login-version` 을 넣는다. 없으면 셋 다 없다.
 - 로그인 파일은 Pod 시작 때 시딩되므로 모델 연결 교체와 같다 — Secret 의 `login-version` 이 Pod 의 것과 다르면(없음 ↔ 값 포함) `generation`·`applyNow` 와 무관하게 Pod 를 지우고 다음 회차에 다시 만든다. 허용 밖 이미지면 지우지 않고 `FAILED` 로 알린다.
 
-Pod 안 시딩 규칙(이미지 엔트리포인트가 구현한다 — Gen:iA Code 는 WP-1296 에서 구현, Codex 는 WP-1297. OpenCode 는 갱신하는 로그인이 아니라 정적 연결 정보라 보관본·표식 없이 매 부팅 설정 파일을 새로 쓴다 — 아래 「OpenCode 연결 정보」). 프로그램은 로그인을 스스로 갱신(토큰 새로고침)해 파일에 다시 쓰므로, 마운트 파일(읽기 전용 Secret)을 곧바로 쓰지 않고 `$AI_DIR` 아래에 보관본을 둔다.
+Pod 안 시딩 규칙(이미지 엔트리포인트가 구현한다 — Gen:iA Code 는 WP-1296 에서 구현, Codex 는 WP-1297, Antigravity 는 WP-2914. OpenCode 는 갱신하는 로그인이 아니라 정적 연결 정보라 보관본·표식 없이 매 부팅 설정 파일을 새로 쓴다 — 아래 「OpenCode 연결 정보」). 프로그램은 로그인을 스스로 갱신(토큰 새로고침)해 파일에 다시 쓰므로, 마운트 파일(읽기 전용 Secret)을 곧바로 쓰지 않고 `$AI_DIR` 아래에 보관본을 둔다.
 
 - 마운트 파일 `/run/genia/login-info` 가 없으면 `$AI_DIR` 아래의 보관본을 지운다(연결이 끊긴 것).
 - `GENIA_LOGIN_VERSION` 이 `$AI_DIR/state` 에 적어 둔 표식과 다르면 마운트 파일을 보관본 위치로 복사하고 표식을 기록한다(새로 등록한 로그인으로 교체).
@@ -111,6 +111,7 @@ Pod 안 시딩 규칙(이미지 엔트리포인트가 구현한다 — Gen:iA Co
 - Gen:iA Code 는 `GENIA_CODING_AGENT_DIR`, Codex 는 `CODEX_HOME` 을 `$AI_DIR` 아래로 두고(Codex 는 로그인을 파일 저장소로 강제한다) 보관본이 그 안에 놓이게 한다.
 - Gen:iA Code 의 실제 자리: 보관본 `$AI_DIR/genia-agent/auth.json`(600, `GENIA_CODING_AGENT_DIR=$AI_DIR/genia-agent`), 표식 `$AI_DIR/state/login-version`. 마운트가 없거나 비었으면 보관본과 표식을 함께 지운다. 로그인 정보가 없으면 경고 한 줄만 남기고 칸을 띄우지 않는다 — genia 가 로그인 선택 화면에서 멈춰 work-loop 가 돌지 않는다(11-03 실측). 연결하면 runner 가 Pod 를 다시 만든다. 원문은 로그·명령줄에 남기지 않는다.
 - Codex 의 실제 자리(WP-1297): `CODEX_HOME=$AI_DIR/codex`(700), 보관본 `$AI_DIR/codex/auth.json`(600), 표식 `$AI_DIR/state/login-version`. 엔트리포인트가 매번 새로 쓰는 `$AI_DIR/codex/config.toml` 에 `cli_auth_credentials_store = "file"` 을 넣어 codex 가 키링이 아니라 이 파일을 읽고 갱신해 다시 쓰게 한다. 마운트가 없거나 비었으면 보관본과 표식을 함께 지우고, 로그인 정보가 없으면 경고 한 줄만 남기고 칸을 띄우지 않는다(모델 목록도 묻지 않는다). 원문은 로그·명령줄에 남기지 않는다.
+- Antigravity 의 실제 자리(WP-2914): 토큰 보관본 `~/.gemini/antigravity-cli/antigravity-oauth-token-unified`(600 — 이 폴더가 `$AI_DIR/antigravity/cli`(700)로 이어져 있어 실제 파일은 AI 폴더 아래, 엔트리포인트의 `antigravity_env`), 표식 `$AI_DIR/state/login-version`. 토큰이 있으면 같은 이름에 `-session` 을 붙인 빈 600 파일(구독 로그인 표식)도 함께 둔다 — 토큰을 새로 심은 부팅에서는 빈 파일로 다시 만들고, 같은 버전이면 agy 가 쓴 표식을 지킨다. 마운트가 없거나 비었으면 보관본·표식(`-session` 포함)과 `login-version` 표식을 함께 지운다. 로그인 여부는 `agy login --status`(종료 0 = 로그인, 1 = 안 됨)로 감독 회차마다 한 번 확인하고, 토큰이 없거나 `--status` 가 실패하면 경고 한 줄만 남기고 칸을 띄우지 않는다(모델 목록도 묻지 않는다). 한 번 확인된 뒤에는 칸의 agy 가 도는 동안 묻지 않고, 잇달아 3번 실패해야 막는다. Gemini 구독의 refresh token 은 재사용할 수 있어 Codex 와 달리 로그인 동기화(`/me/login`)는 없다. 원문은 로그·명령줄에 남기지 않는다.
 
 ## OpenCode 연결 정보 (WP-1410)
 
@@ -137,7 +138,7 @@ OpenCode 템플릿(`opencode`)은 Works 의 「OpenAI 호환」 연결(모델 �
 
 로그인 정보 계정(Codex 의 ChatGPT 등)은 Works 서버가 모델 목록을 조회하지 않는다 — ChatGPT 의 access token 수명은 10일이고 refresh token 은 1회용(회전)이라 갱신하는 쪽이 둘이면 로그인이 풀린다. WP-1450 이후 서버에 묶인 계정은 서버만 갱신하고 Pod 는 `/me/login` 으로 받아 쓰지만(위 「로그인 동기화」), 모델 목록은 Pod 의 프로그램이 로그인으로 직접 뽑는 편이 계정별 목록을 정확히 얻으므로 여전히 **Pod 가 보고한다**(관리자 화면 「모델」 칸이 이 보고로 채워진다).
 
-- 이미지 엔트리포인트(Codex 이미지)는 칸을 띄울 수 있을 때(로그인 있음) 부팅 첫 회차와 이후 주기적으로(하루 1회 또는 6시간) 프로그램에서 모델 목록을 뽑는다. Codex: `codex debug models` 의 `visibility == "list"` 만 `priority` 오름차순으로, `{id: slug, label: display_name, efforts: supported_reasoning_levels[].effort}` 로 바꾼다.
+- 이미지 엔트리포인트(Codex 이미지)는 칸을 띄울 수 있을 때(로그인 있음) 부팅 첫 회차와 이후 주기적으로(하루 1회 또는 6시간) 프로그램에서 모델 목록을 뽑는다. Codex: `codex debug models` 의 `visibility == "list"` 만 `priority` 오름차순으로, `{id: slug, label: display_name, efforts: supported_reasoning_levels[].effort}` 로 바꾼다. Antigravity(WP-2914): `agy models` 출력을 줄마다 읽어 첫 낱말이 모델 id 꼴인 줄을 모델로 본다(`efforts` 는 빈 배열 — 규칙은 `apps/workplace-agent-antigravity/README.md`). 칸의 agy 가 도는 동안은 묻지 않고 10분 뒤 다시 본다(같은 토큰 파일을 동시에 고치지 않게 — Codex 와 같다).
 - 그 JSON `{"models":[…]}` 을 플러그인 스크립트에 표준 입력으로 넘긴다: `"$GW_SCRIPTS/gw-models" < models.json` (`GW_SCRIPTS` = 이미지의 플러그인 `scripts/` 폴더). 스크립트가 AI 키·서버 주소·워크스페이스를 `gw-status` 와 같은 방식으로 읽고, env `GENIA_LOGIN_VERSION`(이 Pod 가 받은 로그인 정보의 `version` = 연결 행 id)을 `jq` 로 본문에 `loginVersion` 으로 덧붙여 `PUT /api/v1/agent-runtime/me/models` 를 부른다(계약은 `agent-runner-api.md` 「로그인 계정 모델 목록 보고」). `GENIA_AGENT_GENERATION` 이나 `GENIA_LOGIN_VERSION` 이 없으면(Works 가 띄운 AI 가 아니거나 로그인이 없음) 아무것도 하지 않는다. 이미지에는 `jq` 가 있어야 한다.
 - 보고는 최선 노력이다 — 스크립트는 실패해도(키 없음·서버 오류·닿지 못함) 표준 오류에 한 줄만 남기고 늘 종료 0 이다. 엔트리포인트는 실패 때문에 칸을 멈추지 않는다. 목록을 뽑은 출력·로그에 로그인 토큰이 섞이지 않게 한다(모델 목록만 넘긴다).
 - 서버는 보고한 `loginVersion` 이 지금 활성 연결 행 id 와 같을 때만 저장한다(다르면 저장 없이 204) — 로그인을 바꾼 직후 옛 Pod 가 늦게 보고해도 새 연결에 옛 계정의 목록이 들어가지 않는다. 조회도 저장된 보고의 연결 행이 지금 활성 행과 같을 때만 쓴다. 관리자가 연결을 다른 로그인으로 바꾸면 Pod 가 다시 만들어지므로(위 「로그인 정보」) 새 Pod 의 첫 보고가 목록을 채운다.

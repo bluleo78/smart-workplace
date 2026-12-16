@@ -922,8 +922,8 @@ test('dockerfileInstallsKoreanFont', () => {
 
 test('dockerfilesShareGlabAndNpmTarFixes', () => {
   // npm 이 번들로 품은 tar 는 npm 판을 올려도 CVE 판 그대로라(WP-2448) 같은 7.5 줄 수정판으로 그 자리만 바꾼다.
-  // 4개 이미지가 같은 값을 쓰고, 덮어쓰기 절차(받기 → 교체 → 판 확인)가 빠지지 않았는지 본다.
-  const apps = ['claude-code', 'codex', 'genia-code', 'opencode'];
+  // 5개 이미지가 같은 값을 쓰고, 덮어쓰기 절차(받기 → 교체 → 판 확인)가 빠지지 않았는지 본다.
+  const apps = ['claude-code', 'codex', 'genia-code', 'opencode', 'antigravity'];
   const dockerfiles = apps.map((app) => [app, readFileSync(join(appDir, '..', `workplace-agent-${app}`, 'Dockerfile'), 'utf8')]);
   const arg = (d, name) => d.match(new RegExp(`^ARG ${name}=(\\S+)$`, 'm'))?.[1];
   for (const name of ['NPM_VERSION', 'NPM_TAR_VERSION', 'GLAB_VERSION', 'GLAB_SHA256_AMD64', 'GLAB_SHA256_ARM64']) {
@@ -933,7 +933,7 @@ test('dockerfilesShareGlabAndNpmTarFixes', () => {
   }
   // glab 은 1.135.0 으로 올린다(WP-2448) — 값이 바뀌었는지 고정해 되돌림을 막는다
   assert.equal(arg(dockerfiles[0][1], 'GLAB_VERSION'), '1.135.0');
-  // tar 는 수정판으로 고정한다 — 4종이 함께 옛 판으로 돌아가도 일치 단언은 통과하므로(WP-2448 최종 리뷰 지적)
+  // tar 는 수정판으로 고정한다 — 5종이 함께 옛 판으로 돌아가도 일치 단언은 통과하므로(WP-2448 최종 리뷰 지적)
   assert.equal(arg(dockerfiles[0][1], 'NPM_TAR_VERSION'), '7.5.24');
   for (const [app, d] of dockerfiles) {
     // (a) npm 설치 바로 다음 줄에서 번들 tar 위치를 잡는다

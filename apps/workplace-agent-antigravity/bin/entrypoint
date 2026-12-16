@@ -1,0 +1,51 @@
+#!/usr/bin/env bash
+# Antigravity 작업 공간 엔트리포인트(WP-2914) — runner 가 만든 AI Pod 에서 사람 손 없이 Antigravity CLI(agy)·플러그인·저장소·work-loop 칸을 띄우고 지킨다.
+# 공용 함수는 Claude Code 이미지의 lib.sh(같은 파일을 COPY), Antigravity 전용은 lib-antigravity.sh(뒤에 읽어 덮어쓴다). Pod 계약은 docs/integrations/agent-pod-contract.md.
+# 모양은 Codex 엔트리포인트와 같다(로그인 동기화 sync_login 만 없다):
+# - 칸(work-loop)이 DRAIN·RESTART 로 멈춰도 끝내지 않는다 — 끝내면 kubelet 이 같은 generation 으로 다시 띄워 헛돈다(교체는 runner 가 Pod 를 지워서 한다).
+# - SIGTERM 에는 칸들을 정리하고 0 으로 끝낸다.
+# - 로그인 정보가 없는 동안은 칸을 띄우지 않는다(감독은 돌되 아무것도 하지 않는다).
+set -o pipefail
+here=$(cd "$(dirname "$0")" && pwd)
+# 이미지는 lib.sh 를 같은 폴더(/opt/genia/bin)에 COPY 한다. 저장소에서 돌릴 때(테스트)는 Claude Code 이미지 폴더의 것을 읽는다.
+lib="$here/lib.sh"
+[ -f "$lib" ] || lib="$here/../../workplace-agent-claude-code/bin/lib.sh"
+# shellcheck source=../../workplace-agent-claude-code/bin/lib.sh
+. "$lib"
+# shellcheck source=lib-antigravity.sh
+. "$here/lib-antigravity.sh"
+
+# 종료 신호 trap(lib.sh 의 on_term) — 부팅 도중에 온 신호도 정리하고 0 으로 끝내게 부팅 단계 앞에서 건다.
+install_term_trap
+
+# 1. 필수 파일·env, /work 폴더
+check_required
+prepare_dirs
+# 1a. 가상 화면(Xvfb) — 화면 탐색 스킬이 playwright-cli --headed 로 브라우저를 띄울 수 있게 DISPLAY 를 내보낸다(WP-1404). 칸이 물려받는다.
+start_display
+# 1b. 추가 CA(사내 GitLab 등) — 이 뒤의 모든 연결이 쓰게 먼저 합친다.
+setup_ca
+# 2. 플러그인(이미지에 굳힌 antigravity 구동기 포함 genia-works) — 못 찾으면 띄울 수 없다. 이 뒤로는 gw-lib 를 쓴다.
+use_plugin || die "genia-works 플러그인(antigravity 구동기)을 찾지 못했습니다 — 이미지를 다시 빌드하세요"
+log "플러그인 $GW_SCRIPTS"
+# agy 가 실제로 도는지 부팅 때 한 번 본다(버전은 Dockerfile 의 ARG AGY_VERSION 으로 고정). 답이 없으면 칸의 agy 도 실패한다.
+agy_version=$("$AGY_BIN" --version 2>/dev/null </dev/null | head -n 1)
+if [ -n "$agy_version" ]; then
+  log "Antigravity $agy_version"
+else
+  log "경고: agy --version 이 답하지 않습니다 — Antigravity CLI 가 이미지에 없거나 실행되지 않습니다(칸의 agy 가 실패합니다)"
+fi
+# 3. Antigravity 환경(~/.gemini/antigravity-cli 를 AI 폴더로 잇기·GENIA_WORKS_MODEL — 칸이 물려받는다)·전역 지시(superpowers 안내)·로그인 정보
+antigravity_env || die "$AI_DIR/antigravity 를 만들거나 ~/.gemini/antigravity-cli 를 잇지 못했습니다"
+write_antigravity_agents_md || log "경고: ~/.gemini/AGENTS.md(superpowers 세션 시작 안내)를 쓰지 못했습니다"
+seed_login
+# 4. AI 키·git·저장소 자격 증명
+install_key || die "AI 키를 놓지 못했습니다"
+setup_git
+# 5. dind
+wait_dind
+# 6. 칸의 실행기를 antigravity 로 — 플러그인 agent-project 의 antigravity 분기(gw-antigravity-loop)가 칸 명령을 정한다.
+"$GW_SCRIPTS/agent-home" "$AI_DIR" set cli antigravity || die "AI 폴더에 실행기(antigravity)를 적지 못했습니다"
+# 7. 감독 — 부팅 첫 회차부터 tick 하나로(띄울 수 있으면 모델 목록 보고 → supervise_once: 처음이면 start_projects, 그 뒤 칸 살피기·알림 감시 창).
+#    lib.sh 의 run_supervisor tick — 돌아오지 않는다(끝은 on_term).
+run_supervisor tick

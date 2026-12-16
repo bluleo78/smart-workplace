@@ -52,6 +52,8 @@ Thumbs.db
 
 # Gradle bin output
 **/bin/
+# 작업 공간 이미지의 엔트리포인트·lib 는 bin/ 에 두는 소스다 — Gradle 산출물 규칙에서 뺀다.
+!apps/workplace-agent-*/bin/
 
 # Logs
 logs/
