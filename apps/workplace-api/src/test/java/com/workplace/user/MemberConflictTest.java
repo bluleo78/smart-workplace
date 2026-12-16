@@ -145,12 +145,16 @@ class MemberConflictTest extends IntegrationTestBase {
 
   @Test
   void setActive_accountOffMembershipActive_expectedFalse_noConflict() {
-    // 계정(user.is_active)은 꺼졌지만 멤버십은 ACTIVE — 화면 isActive 는 false 이므로 expectedActive=false 는 충돌이
-    // 아니다.
+    // 계정(user.is_active)은 꺼졌지만 멤버십은 ACTIVE — 화면 isActive 는 false 이므로
+    // expectedActive=false 는 충돌(409)이 아니다. 다만 WP-2921 부터 계정 자체가 꺼진 구성원은 멤버십만 켜도
+    // 바뀌는 것이 없어 켜기를 거절한다 — 충돌 검사를 지나 그 거절(IllegalStateException)에 닿는지로
+    // 「충돌 아님」을 확인한다.
     userRepository.setActive(target, false);
 
-    userService.setUserActive(target, true, admin, false);
-
+    assertThatThrownBy(() -> userService.setUserActive(target, true, admin, false))
+        .isInstanceOf(IllegalStateException.class)
+        .isNotInstanceOf(MemberConflictException.class)
+        .hasMessage("계정 자체가 비활성이라 워크스페이스 활성 상태를 켜 수 없습니다");
     assertThat(statusOf(target)).isEqualTo("ACTIVE");
   }
 
