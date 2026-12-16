@@ -2,7 +2,7 @@
 // 마지막 단계(docked, WP-1611)에서도 떠 있는 틀은 숨긴 채(visibility) 마운트돼 있어 같은 측정으로 복귀 시점을 판정한다.
 import { createContext, type ReactNode, useContext, useEffect, useState } from 'react'
 
-import { TOP_CENTER_FRAME_SELECTOR } from '@/components/ai/aiPanelSurface'
+import { AI_PAGE_ROOT_SELECTOR, TOP_CENTER_FRAME_SELECTOR } from '@/components/ai/aiPanelSurface'
 
 import { HEADER_DOCK_SELECTOR, type HeaderDensityState, nextHeaderDensityState } from './headerDensity'
 
@@ -125,6 +125,9 @@ export function HeaderDensityProvider({ children }: { children: ReactNode }) {
     measure()
     const bodyObserver = new MutationObserver(scheduleMeasure)
     bodyObserver.observe(document.body, { childList: true })
+    // WP-2925: 상단 틀은 body 포털이 아니라 셸([data-ai-page-root]) 직속이라 body 관찰로는 늦게 붙는 틀을 못 본다 — 셸 직속 자식만 함께 본다(하위 트리는 보지 않아 본문 변경에 깨지 않는다).
+    const pageRoot = header?.closest(AI_PAGE_ROOT_SELECTOR)
+    if (pageRoot) bodyObserver.observe(pageRoot, { childList: true })
     const headerObserver = new MutationObserver(scheduleMeasure)
     if (header) headerObserver.observe(header, { childList: true, subtree: true, attributes: true, attributeFilter: ['data-ai-has-auxiliary-actions'] })
     window.addEventListener('resize', measureNowAndSettled)

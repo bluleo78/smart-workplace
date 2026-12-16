@@ -5,7 +5,7 @@
 // (오프셋 = 128 + (칩폭-32)/2: 128px 는 동그라미 반폭 16 + 간격 8 + 검색 32 + 간격 8 + 「?」 32 + 간격 16 + 여백 16 — WP-1505 에서 「?」 자리 40px 를 더했다.)
 import { useLayoutEffect, useRef, useState } from 'react'
 
-import { TOP_CENTER_FRAME_SELECTOR } from '@/components/ai/aiPanelSurface'
+import { AI_PAGE_ROOT_SELECTOR, TOP_CENTER_FRAME_SELECTOR } from '@/components/ai/aiPanelSurface'
 
 import { useActiveDensityHeader, useHeaderDensity } from './HeaderDensityContext'
 
@@ -126,6 +126,9 @@ export function useAiActionsWidth() {
     attach()
     const bodyObserver = new MutationObserver(attach)
     bodyObserver.observe(document.body, { childList: true })
+    // WP-2925: 틀은 셸 직속이라 셸 직속 자식 변화도 본다(HeaderDensityContext 와 같은 이유).
+    const pageRoot = header?.closest(AI_PAGE_ROOT_SELECTOR)
+    if (pageRoot) bodyObserver.observe(pageRoot, { childList: true })
     const headerObserver = new MutationObserver(attach)
     if (header) headerObserver.observe(header, { childList: true, subtree: true })
     window.addEventListener('resize', update)
