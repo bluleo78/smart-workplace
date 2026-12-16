@@ -324,6 +324,8 @@ class WorkflowStartChoiceApiTest extends IntegrationTestBase {
     assertThat(o.get("workflowId").asLong()).isEqualTo(wf);
     assertThat(o.get("defaultNode").asString()).isEqualTo("triage");
     assertThat(longs(o.get("defaultAssigneeIds"))).containsExactly(lead);
+    // 규칙 시작이 기본값과 같다 — 창은 기본값 그대로면 인자 없이 보낸다(WP-2912 리뷰 후속).
+    assertThat(o.get("ruleStart").asBoolean()).isTrue();
     assertThat(ids(nodeOf(o, "dev").get("candidates"))).containsExactly(dev1, dev2);
     assertThat(nodeOf(o, "triage").get("roleKey").asString()).isEqualTo("lead");
   }
@@ -338,6 +340,8 @@ class WorkflowStartChoiceApiTest extends IntegrationTestBase {
 
     assertThat(o.get("defaultNode").asString()).isEqualTo("triage");
     assertThat(longs(o.get("defaultAssigneeIds"))).containsExactly(lead);
+    // 매치가 없어 인자 없는 시작은 422 — 창은 고른 단계·담당을 보내야 한다.
+    assertThat(o.get("ruleStart").asBoolean()).isFalse();
   }
 
   @Test
@@ -365,6 +369,8 @@ class WorkflowStartChoiceApiTest extends IntegrationTestBase {
 
     assertThat(o.get("defaultNode").asString()).isEqualTo("dev");
     assertThat(longs(o.get("defaultAssigneeIds"))).isEmpty();
+    // 대기열 시작도 규칙 시작과 같다(빈 담당으로 시작).
+    assertThat(o.get("ruleStart").asBoolean()).isTrue();
   }
 
   @Test

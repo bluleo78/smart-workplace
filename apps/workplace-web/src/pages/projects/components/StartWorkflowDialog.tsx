@@ -11,6 +11,7 @@ import {
   manualStartWorkflows,
   resolveStartSelection,
   resolveStartWorkflowId,
+  startDefaultsEqual,
   useStartIssueWorkflow,
   useStartOptions,
   workflowErrorMessage,
@@ -40,7 +41,7 @@ export function StartWorkflowDialog({ onOpenChange, issueId, projectKey, project
   const workflowId = resolveStartWorkflowId(workflows, pickedWorkflow)
   const options = useStartOptions(issueId, workflowId)
   // 단계·담당 계산(낡은 선택 버림·기본값 폴백·기본 담당 여럿)은 순수 함수에서.
-  const { nodes, nodeKey, node, candidates, assigneeIds, assigneeId, assigneePicked, extraAssignees } = resolveStartSelection(
+  const { nodes, nodeKey, node, candidates, assigneeIds, assigneeId, assigneePicked, extraAssignees, ruleDefault } = resolveStartSelection(
     options.data,
     pickedNode,
     pickedAssignee,
@@ -60,8 +61,21 @@ export function StartWorkflowDialog({ onOpenChange, issueId, projectKey, project
   async function submit() {
     if (workflowId == null || nodeKey == null) return
     setStartError(null)
+    if (ruleDefault) {
+      // 인자 없이 보내면 서버가 지금의 이슈 담당·유형·라벨로 시작 규칙을 다시 계산한다 — 창을 연 사이 바뀌었으면 본 것과 다른 단계·담당으로
+      // 시작하므로, 바로 앞에서 선택지를 다시 읽어 기본값이 그대로일 때만 보낸다. 바뀌었으면 시작하지 않고 새 기본값을 보인다(WP-2912 리뷰 후속).
+      const fresh = await options.refetch()
+      const same = startDefaultsEqual(options.data, fresh.data)
+      if (!same) {
+        setStartError('창을 연 사이 시작 기본값이 바뀌었어요. 확인한 뒤 다시 시작해 주세요.')
+        return
+      }
+    }
     try {
-      await start.mutateAsync({ workflowId, startNode: nodeKey, ...(assigneeIds.length > 0 ? { assigneeIds } : {}) })
+      // 기본값 그대로이고 규칙 시작이 같은 결과면 단계·담당을 빼고 보낸다 — 「직접 고른 시작」 경로(담당 가용성 검사 등)를 타지 않게(WP-2912 리뷰 후속).
+      await start.mutateAsync(
+        ruleDefault ? { workflowId } : { workflowId, startNode: nodeKey, ...(assigneeIds.length > 0 ? { assigneeIds } : {}) },
+      )
       onOpenChange(false)
     } catch (e) {
       // 409(이미 진행 중)는 훅의 onAlreadyActive 가 창을 닫는다 — 여기서는 문구를 내지 않는다.

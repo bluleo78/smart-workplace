@@ -39,11 +39,11 @@ import { ReassignDialog } from '../workflow/ReassignDialog'
 import { IssuePropertyGroup } from './IssuePropertyGroup'
 import { RecoverActions } from './RecoverActions'
 import { StartWorkflowDialog } from './StartWorkflowDialog'
-import { useWorkflowGroupShown } from './useWorkflowGroupShown'
+import { type StartDialogState, useWorkflowGroupShown } from './useWorkflowGroupShown'
 
 /** 레일의 「AI 작업 단계」 그룹 — 카드를 보일 때만 그룹 머리째 그린다(숨길 때 레일은 예전과 한 줄도 다르지 않다). */
 export function IssueWorkflowGroup(props: IssueWorkflowCardProps) {
-  const { hidden, hold } = useWorkflowGroupShown(props.issueId, props.projectId, props.canEdit && !props.closed)
+  const { hidden, hold, startDialog } = useWorkflowGroupShown(props.issueId, props.projectId, props.canEdit && !props.closed)
   if (hidden) return null
   return (
     <IssuePropertyGroup
@@ -52,7 +52,7 @@ export function IssueWorkflowGroup(props: IssueWorkflowCardProps) {
       defaultOpen={true}
       testId="property-group-workflow"
     >
-      <IssueWorkflowCard {...props} hold={hold} />
+      <IssueWorkflowCard {...props} hold={hold} startDialog={startDialog} />
     </IssuePropertyGroup>
   )
 }
@@ -74,22 +74,20 @@ export interface IssueWorkflowCardProps {
 /** 카드 속성 — 조치 창 유지 상태는 그룹이 쥐고 넘긴다(그룹이 보낸 창 동안 숨지 않게, WP-2439 리뷰 후속). */
 interface IssueWorkflowCardOwnProps extends IssueWorkflowCardProps {
   hold: RecoverDialogHold
+  /** 시작 창 열림 상태 — 그룹이 쥐고 넘긴다(열린 동안 canStart 가 바뀌어도 창 유지, WP-2912 리뷰 후속). */
+  startDialog: StartDialogState
 }
 
 /**
- * 실행이 없거나 끝났을 때의 「워크플로우 시작」 단추와 시작 창(WP-2912).
+ * 실행이 없거나 끝났을 때의 「워크플로우 시작」 단추(WP-2912).
  * 왜: 옛 안내(조건 문구·열기 링크) 대신 이슈에서 바로 워크플로우·시작 단계·담당을 골라 시작한다.
- * 창은 열린 동안만 마운트한다 — 닫히면 창 안 선택·오류가 함께 사라져 다시 열 때 늘 기본값에서 시작한다(부모가 닫는 경우 포함).
+ * 창은 단추와 떼어 카드 끝의 고정 자리에 그린다 — 열린 동안 시작 조건이 바뀌어 단추가 사라져도 창·오류가 남게(WP-2912 리뷰 후속).
  */
-function StartAction({ issueId, projectKey, projectId }: { issueId: number; projectKey: string; projectId: number }) {
-  const [open, setOpen] = useState(false)
+function StartButton({ onOpen }: { onOpen: () => void }) {
   return (
-    <>
-      <Button type="button" variant="outline" size="sm" data-testid="issue-workflow-start-button" onClick={() => setOpen(true)}>
-        워크플로우 시작
-      </Button>
-      {open && <StartWorkflowDialog onOpenChange={setOpen} issueId={issueId} projectKey={projectKey} projectId={projectId} />}
-    </>
+    <Button type="button" variant="outline" size="sm" data-testid="issue-workflow-start-button" onClick={onOpen}>
+      워크플로우 시작
+    </Button>
   )
 }
 
@@ -231,7 +229,21 @@ function rowMetaText(row: WorkflowStepRow): string | null {
   return parts.filter((p): p is string => p != null).join(' · ') || null
 }
 
-export function IssueWorkflowCard({ issueId, projectKey, projectId, issueNumber, canEdit, isManager, closed = false, hold }: IssueWorkflowCardOwnProps) {
+/**
+ * 카드 + 시작 창(WP-2912 리뷰 후속) — 창을 카드 본문의 분기(실행 없음·본 카드) 밖 한 자리에 그려, 실행이 생기거나 시작 단추가 사라져도
+ * 창이 다시 마운트되지 않고 선택·오류가 남는다. 창은 열린 동안만 마운트한다(닫으면 선택·오류가 사라져 다시 열 때 기본값에서 시작).
+ */
+export function IssueWorkflowCard(props: IssueWorkflowCardOwnProps) {
+  const { issueId, projectKey, projectId, startDialog } = props
+  return (
+    <>
+      <IssueWorkflowCardBody {...props} />
+      {startDialog.open && <StartWorkflowDialog onOpenChange={startDialog.setOpen} issueId={issueId} projectKey={projectKey} projectId={projectId} />}
+    </>
+  )
+}
+
+function IssueWorkflowCardBody({ issueId, projectKey, projectId, issueNumber, canEdit, isManager, closed = false, hold, startDialog }: IssueWorkflowCardOwnProps) {
   const view = useIssueWorkflow(issueId)
   const list = useProjectWorkflows(projectId)
   const run = view.data
@@ -282,7 +294,7 @@ export function IssueWorkflowCard({ issueId, projectKey, projectId, issueNumber,
   if (!run) return null
   // 시작 단추 — 고칠 수 있는 열린 이슈의 실행 없음·끝난 실행에서, 수동 시작 가능한 정의가 하나라도 있을 때만(진행 중·멈춤이면 없다, WP-2912).
   const canStart = editable && isRunEnded(run) && manualStartWorkflows(list.data).length > 0
-  const startAction = canStart ? <StartAction issueId={issueId} projectKey={projectKey} projectId={projectId} /> : null
+  const startAction = canStart ? <StartButton onOpen={() => startDialog.setOpen(true)} /> : null
   // 조치 단추·창 — 실행 없음 분기와 본 카드가 같은 요소를 같은 트리 자리에 그린다(아래 runId null 분기 주석).
   const recoverActions = (
     <RecoverActions
@@ -312,6 +324,8 @@ export function IssueWorkflowCard({ issueId, projectKey, projectId, issueNumber,
           </div>
         )}
         {startAction}
+        {/* 단추를 못 그리는데(편집 권한·수동 시작 정의가 없어짐) 보낸 조치 창·시작 창 때문에 카드가 남았으면, 조치 단추만 덩그러니 보이지 않게 짧은 빈 상태 문구를 둔다(WP-2912 리뷰 후속). */}
+        {!startAction && <p className="text-xs text-muted-foreground">실행 중인 워크플로우가 없어요.</p>}
       </div>
     )
   }

@@ -41,12 +41,12 @@ export function IssueSheetAiGroup(props: IssueSheetAiGroupProps) {
  * 같은 규칙을 지키려면 여기서도 밖에 둔다(WP-2439·WP-2442).
  */
 function AiGroupCard({ workflow, recurrence, aiButton }: IssueSheetAiGroupProps) {
-  const { hidden, hold } = useWorkflowGroupShown(workflow?.issueId, workflow?.projectId, !!workflow && workflow.canEdit && !workflow.closed)
+  const { hidden, hold, startDialog } = useWorkflowGroupShown(workflow?.issueId, workflow?.projectId, !!workflow && workflow.canEdit && !workflow.closed)
   const workflowSection =
     workflow && !hidden ? (
       <section data-testid="sheet-ai-workflow" className="space-y-2">
         <SectionTitle>작업 단계</SectionTitle>
-        <IssueWorkflowCard {...workflow} hold={hold} />
+        <IssueWorkflowCard {...workflow} hold={hold} startDialog={startDialog} />
       </section>
     ) : null
   // 절 사이 구분선은 보이는 절 앞에서만 — 첫 절 앞에는 두지 않는다. 절마다 border-t 를 주고 첫 절의 위 선만 first: 로 뺀다.

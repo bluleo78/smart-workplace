@@ -18,6 +18,7 @@ import {
   migrationReasonsOf,
   resolveStartSelection,
   resolveStartWorkflowId,
+  startDefaultsEqual,
   type StartOptions,
 } from './workflow'
 
@@ -209,5 +210,37 @@ describe('resolveStartSelection', () => {
     expect(s.extraAssignees).toBe(1)
     // 직접 고르면 한 명만
     expect(resolveStartSelection(opts({ defaultAssigneeIds: [11, 12] }), null, 12).extraAssignees).toBe(0)
+  })
+
+  // WP-2912 리뷰 후속 — 서버 기본 담당 중 지금 후보에 없는 사람(낡은 기본값)은 보내지 않는다.
+  it('resolveStartSelection_defaultAssigneesFilteredByCandidates', () => {
+    const s = resolveStartSelection(opts({ defaultAssigneeIds: [11, 99] }), null, undefined)
+    expect(s.assigneeIds).toEqual([11])
+    expect(s.extraAssignees).toBe(0)
+    // 모두 빠졌으면 대기열(빈 담당)이 아니라 후보 첫 사람
+    expect(resolveStartSelection(opts({ defaultAssigneeIds: [99] }), null, undefined).assigneeIds).toEqual([11])
+  })
+
+  it('startDefaultsEqual_comparesNodeAssigneesAndRuleStart', () => {
+    expect(startDefaultsEqual(opts({ ruleStart: true }), opts({ ruleStart: true }))).toBe(true)
+    expect(startDefaultsEqual(opts({ ruleStart: true }), opts({ ruleStart: true, defaultNode: 'review' }))).toBe(false)
+    expect(startDefaultsEqual(opts({ ruleStart: true }), opts({ ruleStart: true, defaultAssigneeIds: [12] }))).toBe(false)
+    expect(startDefaultsEqual(opts({ ruleStart: true }), opts({ ruleStart: false }))).toBe(false)
+    expect(startDefaultsEqual(opts(), undefined)).toBe(false)
+  })
+
+  // WP-2912 리뷰 후속 — 기본값 그대로이고 서버가 규칙 시작과 같다고 할 때만 ruleDefault(인자 없이 시작).
+  it('resolveStartSelection_ruleDefaultOnlyWhenUntouchedAndServerSaysSo', () => {
+    expect(resolveStartSelection(opts({ ruleStart: true }), null, undefined).ruleDefault).toBe(true)
+    // 옛 서버·규칙 매치 없음
+    expect(resolveStartSelection(opts(), null, undefined).ruleDefault).toBe(false)
+    expect(resolveStartSelection(opts({ ruleStart: false }), null, undefined).ruleDefault).toBe(false)
+    // 단계를 바꿈(기본 단계로 되돌려도 사람이 고른 것)·담당을 바꿈
+    expect(resolveStartSelection(opts({ ruleStart: true }), 'dev', undefined).ruleDefault).toBe(false)
+    expect(resolveStartSelection(opts({ ruleStart: true }), null, 12).ruleDefault).toBe(false)
+    // 일반 구성원이라 기본 단계가 빠져 다른 단계로 폴백
+    expect(resolveStartSelection(opts({ ruleStart: true, manager: false, defaultNode: 'review' }), null, undefined).ruleDefault).toBe(false)
+    // 기본 담당이 후보로 걸러져 줄었다
+    expect(resolveStartSelection(opts({ ruleStart: true, defaultAssigneeIds: [11, 99] }), null, undefined).ruleDefault).toBe(false)
   })
 })

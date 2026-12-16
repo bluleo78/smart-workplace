@@ -11,13 +11,16 @@ import java.util.List;
  * @param nodes 시작 단계로 고를 수 있는 모든 task 노드(모델에 적힌 순서)
  * @param defaultNode 시작 규칙이 정할 단계(정할 수 없으면 null)
  * @param defaultAssigneeIds 그 단계의 기본 담당(정할 수 없으면 빈 목록)
+ * @param ruleStart 인자 없는 시작(시작 규칙)이 기본 단계·담당과 똑같이 시작하는지(WP-2912 리뷰 후속) — 참이면 창은 기본값을 바꾸지 않았을 때
+ *     startNode·assigneeIds 를 빼고 보내 「직접 고른 시작」 검사(담당 가용성 등)를 타지 않는다
  */
 public record StartOptionsView(
     long workflowId,
     boolean manager,
     List<StartNodeOption> nodes,
     String defaultNode,
-    List<Long> defaultAssigneeIds) {
+    List<Long> defaultAssigneeIds,
+    boolean ruleStart) {
 
   /**
    * 고를 수 있는 단계 하나.
