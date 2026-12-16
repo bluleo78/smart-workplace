@@ -65,7 +65,7 @@ public class AgentAvailabilityService {
     if (rawUsernames.size() > MAX_RAW_PIECES) {
       throw new ResponseStatusException(
           HttpStatus.BAD_REQUEST,
-          "username 입력이 너무 길어요. 쉼표로 나눈 항목은 최대 " + MAX_RAW_PIECES + "개까지예요.");
+          "username 입력이 너무 깁니다. 쉼표로 나눈 항목은 최대 " + MAX_RAW_PIECES + "개까지입니다.");
     }
     // 대소문자만 다른 같은 이름은 먼저 쓴 것 하나로 — 키는 소문자, 값은 요청한 글자.
     Map<String, String> requested = new LinkedHashMap<>();
@@ -78,7 +78,7 @@ public class AgentAvailabilityService {
     }
     if (requested.size() > MAX_USERNAMES) {
       throw new ResponseStatusException(
-          HttpStatus.BAD_REQUEST, "username 은 한 번에 최대 " + MAX_USERNAMES + "개까지 조회할 수 있어요.");
+          HttpStatus.BAD_REQUEST, "username 은 한 번에 최대 " + MAX_USERNAMES + "개까지 조회할 수 있습니다.");
     }
 
     // 이 워크스페이스 활성 AI 만 이름으로 푼다 — 사람·다른 워크스페이스·없는·비활성 이름은 notFound.

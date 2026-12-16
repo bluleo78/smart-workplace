@@ -14,7 +14,7 @@ public class GeniaLoginNotFoundException extends RuntimeException implements Cod
   public static final String CODE = "GENIA_LOGIN_NOT_FOUND";
 
   public GeniaLoginNotFoundException() {
-    super("Gen:iA 로그인 진행을 찾을 수 없어요");
+    super("Gen:iA 로그인 진행을 찾을 수 없습니다");
   }
 
   /** 응답 상태 — 항상 404. */

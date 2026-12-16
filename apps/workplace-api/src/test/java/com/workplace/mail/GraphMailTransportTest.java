@@ -221,7 +221,7 @@ class GraphMailTransportTest extends ExternalClientMockedTestBase {
     assertThatThrownBy(
             () -> transport.transmit(user, account, mimeBuilder.build(account, mail), mail))
         .isInstanceOf(MailSendException.class)
-        .hasMessageContaining("큰 메일을 보내지 못했어요");
+        .hasMessageContaining("큰 메일을 보내지 못했습니다");
 
     verify(graphApiClient, times(1)).uploadAttachmentChunk(anyString(), any(), anyInt(), anyInt());
     verify(graphApiClient).delete("FAKE_TOKEN", "/me/messages/D2");
@@ -253,7 +253,7 @@ class GraphMailTransportTest extends ExternalClientMockedTestBase {
     assertThatThrownBy(
             () -> transport.transmit(user, account, mimeBuilder.build(account, mail), mail))
         .isInstanceOf(MailSendException.class)
-        .hasMessageContaining("큰 메일을 보내지 못했어요");
+        .hasMessageContaining("큰 메일을 보내지 못했습니다");
 
     assertThat(output.getOut())
         .contains("큰 메일 발송 실패")

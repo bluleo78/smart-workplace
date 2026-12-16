@@ -14,7 +14,7 @@ public class GeniaLoginUnavailableException extends RuntimeException implements 
   public static final String CODE = "GENIA_LOGIN_UNAVAILABLE";
 
   public GeniaLoginUnavailableException() {
-    super("Gen:iA 로그인 서버에 연결하지 못했어요. 잠시 뒤 다시 시도해 주세요");
+    super("Gen:iA 로그인 서버에 연결하지 못했습니다. 잠시 뒤 다시 시도해 주세요");
   }
 
   /** 응답 상태 — 항상 502. */

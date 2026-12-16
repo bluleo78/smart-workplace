@@ -1687,7 +1687,7 @@ describe('작업 공간 AI 의 계정 고르기(WP-1451)', () => {
   })
 
   test.each([
-    { status: 409, code: 'AGENT_ACCOUNT_NOT_POD', message: '작업 공간 실행 방식 AI만 계정을 고를 수 있어요' },
+    { status: 409, code: 'AGENT_ACCOUNT_NOT_POD', message: '작업 공간 실행 방식 AI만 계정을 고를 수 있습니다' },
     { status: 400, code: 'AGENT_ACCOUNT_UNFIT', message: '이 실행 방식은 「Claude 구독」 계정으로만 일해요' },
   ])('고르기가 거절되면($status) 서버 문구를 알리고 창은 남는다', async ({ status, code, message }) => {
     const { user, calls } = await renderDetail(claude({ failBind: { status, code, message } }))

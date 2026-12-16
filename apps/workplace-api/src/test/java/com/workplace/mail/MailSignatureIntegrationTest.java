@@ -165,7 +165,7 @@ class MailSignatureIntegrationTest extends ExternalClientMockedTestBase {
 
     putSignature(me, body(big, true, false))
         .andExpect(status().isBadRequest())
-        .andExpect(jsonPath("$.message").value("서명이 너무 길어요"));
+        .andExpect(jsonPath("$.message").value("서명이 너무 깁니다"));
   }
 
   @Test
@@ -175,7 +175,7 @@ class MailSignatureIntegrationTest extends ExternalClientMockedTestBase {
 
     putSignature(me, body(long1, true, false))
         .andExpect(status().isBadRequest())
-        .andExpect(jsonPath("$.message").value("서명이 너무 길어요"));
+        .andExpect(jsonPath("$.message").value("서명이 너무 깁니다"));
   }
 
   @Test
@@ -184,7 +184,7 @@ class MailSignatureIntegrationTest extends ExternalClientMockedTestBase {
 
     putSignature(me, body("<p>x</p>", null, false))
         .andExpect(status().isBadRequest())
-        .andExpect(jsonPath("$.message").value("서명 설정 값이 비어 있어요"));
+        .andExpect(jsonPath("$.message").value("서명 설정 값이 비어 있습니다"));
     putSignature(me, body("<p>x</p>", true, null)).andExpect(status().isBadRequest());
     putSignature(me, body(null, true, false)).andExpect(status().isBadRequest());
   }

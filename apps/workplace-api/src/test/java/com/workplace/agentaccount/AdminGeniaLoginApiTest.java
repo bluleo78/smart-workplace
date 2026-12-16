@@ -443,7 +443,7 @@ class AdminGeniaLoginApiTest extends IntegrationTestBase {
             .get("errorMessage")
             .asString();
 
-    assertThat(msg).isEqualTo("다른 Gen:iA 계정으로 로그인했어요 — team@iacloud.kr 로 로그인해 주세요");
+    assertThat(msg).isEqualTo("다른 Gen:iA 계정으로 로그인했습니다 — team@iacloud.kr 로 로그인해 주세요");
     var row = accounts.findActive(acc).orElseThrow();
     assertThat(row.secretVersion()).isEqualTo(versionBefore);
     assertThat(storedGenia(acc).get("access").asString()).isEqualTo("old-tok");

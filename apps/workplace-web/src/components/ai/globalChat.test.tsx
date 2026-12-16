@@ -184,7 +184,7 @@ test('AI 응답 시작이 5xx 면 실패 안내 버블이 남고 입력창이 �
 
 // WP-2108 — 비서가 사용 한도 대기 중이면 서버가 503 + 한도 문구로 즉답한다. 일반 실패 문구 대신 그 문구가 토스트로 보인다.
 test('AI 채팅 시작이 한도 대기 503 이면 서버의 한도 문구가 화면에 보인다 (WP-2108)', async () => {
-  const limit = '사용 한도에 걸렸어요(15:30 이후 다시 시도해 주세요)'
+  const limit = '사용 한도에 걸렸습니다(15:30 이후 다시 시도해 주세요)'
   const chat = homeChat([], { status: 503, message: limit })
   const { user, chip } = await openApp('/', { handlers: chat.handlers })
   await sendFromSide(user, chip, '오늘 일정 알려줘')

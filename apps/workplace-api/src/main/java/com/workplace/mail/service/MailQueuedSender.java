@@ -32,7 +32,7 @@ import org.springframework.transaction.support.TransactionTemplate;
 public class MailQueuedSender {
 
   /** 사용자에게 보여 줄 만한 문구가 없는 실패의 기본 사유(임시보관 send_error 로 남는다). */
-  static final String GENERIC_FAILURE = "메일을 보내지 못했어요. 잠시 뒤 다시 보내 주세요";
+  static final String GENERIC_FAILURE = "메일을 보내지 못했습니다. 잠시 뒤 다시 보내 주세요";
 
   private final MailDraftRepository draftRepo;
   private final MailSendQueueService queueService;

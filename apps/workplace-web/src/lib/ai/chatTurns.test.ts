@@ -124,10 +124,13 @@ describe('userFacingFailReason', () => {
       'AI 홈 컴포저가 아직 설정되지 않았어요. 관리자에게 문의해주세요.',
     );
   });
-  it('한도 문구는 남은 시간이 붙어 매번 다르므로 시작 문자열로 받는다', () => {
-    const message = '사용 한도에 걸렸어요(오후 3:20 이후 다시 시도해 주세요)';
-    expect(userFacingFailReason(message)).toBe(message);
-    expect(userFacingFailReason('사용 한도에 걸렸어요')).toBeUndefined();
+  // 앞의 것이 현재 서버 문구(합니다체), 뒤의 것은 배포 사이 옛 서버 문구(해요체) — 옛 앞머리를 지울 때 이 배열에서 한 줄만 뺀다.
+  it.each(['사용 한도에 걸렸습니다(', '사용 한도에 걸렸어요('])('한도 문구 %s… 는 사용자용 실패 사유로 돌려준다', (prefix) => {
+    const m = `${prefix}오후 3:20 이후 다시 시도해 주세요)`;
+    expect(userFacingFailReason(m)).toBe(m);
+  });
+  it.each(['사용 한도에 걸렸습니다', '사용 한도에 걸렸어요'])('괄호(남은 시간)가 없는 한도 문구 %s 는 사용자용 실패 사유로 보지 않는다', (m) => {
+    expect(userFacingFailReason(m)).toBeUndefined();
   });
   it('프로바이더 원문·내부 예외 메시지는 undefined — 화면에 쓰지 않는다', () => {
     expect(userFacingFailReason('실패')).toBeUndefined();

@@ -144,7 +144,7 @@ class WikiSummaryServiceTest extends ExternalClientMockedTestBase {
 
     assertThatThrownBy(() -> summaryService.generate(u, p.id()))
         .isInstanceOf(AssistantLimitWaitingException.class)
-        .hasMessageStartingWith("사용 한도에 걸렸어요(");
+        .hasMessageStartingWith("사용 한도에 걸렸습니다(");
     verify(agent, never()).summarize(any());
   }
 

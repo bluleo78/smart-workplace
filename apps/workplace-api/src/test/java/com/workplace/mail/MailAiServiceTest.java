@@ -776,13 +776,13 @@ class MailAiServiceTest extends ExternalClientMockedTestBase {
                 mailAiService.composeDraft(
                     userId, accountId, new MailComposeDraftRequest("써줘", null, null, null)))
         .isInstanceOf(AssistantLimitWaitingException.class)
-        .hasMessageStartingWith("사용 한도에 걸렸어요(");
+        .hasMessageStartingWith("사용 한도에 걸렸습니다(");
     assertThatThrownBy(
             () ->
                 mailAiService.coachDraft(
                     userId, new MailDraftCoachingRequest(accountId, "<p>x</p>", "x", null)))
         .isInstanceOf(AssistantLimitWaitingException.class)
-        .hasMessageStartingWith("사용 한도에 걸렸어요(");
+        .hasMessageStartingWith("사용 한도에 걸렸습니다(");
     verify(mailClient, never()).composeDraft(any());
   }
 
@@ -807,7 +807,7 @@ class MailAiServiceTest extends ExternalClientMockedTestBase {
 
     assertThatThrownBy(() -> mailAiService.forceSummarize(userId, msgId))
         .isInstanceOf(AssistantLimitWaitingException.class)
-        .hasMessageStartingWith("사용 한도에 걸렸어요(");
+        .hasMessageStartingWith("사용 한도에 걸렸습니다(");
     verify(mailClient, never()).analyzeContent(any());
   }
 

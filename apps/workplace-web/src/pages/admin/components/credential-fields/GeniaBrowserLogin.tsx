@@ -75,7 +75,7 @@ export function GeniaBrowserLogin({
       case 'EXPIRED':
         return { kind: 'expired' };
       case 'FAILED':
-        return { kind: 'error', message: data.errorMessage ?? 'Gen:iA 로그인에 실패했어요' };
+        return { kind: 'error', message: data.errorMessage ?? 'Gen:iA 로그인에 실패했습니다' };
     }
   }
 

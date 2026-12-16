@@ -52,7 +52,7 @@ public class GraphMailTransport implements MailTransport {
   /** 업로드 세션 조각 크기 — Graph 가 요구하는 320KiB 배수(10배 = 3,200KiB, 조각 상한 4MB 미만). */
   static final int UPLOAD_CHUNK = 320 * 1024 * 10;
 
-  static final String LARGE_SEND_FAILED = "첨부·이미지가 큰 메일을 보내지 못했어요. 잠시 뒤 다시 보내 주세요";
+  static final String LARGE_SEND_FAILED = "첨부·이미지가 큰 메일을 보내지 못했습니다. 잠시 뒤 다시 보내 주세요";
 
   private final GraphTokenService tokenService;
   private final GraphApiClient graphApiClient;

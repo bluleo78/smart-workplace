@@ -136,7 +136,7 @@ export function AgentScreenDialog({
         };
         ws.onclose = () => !disposed && dispatch({ kind: 'closed' });
       })
-      .catch((e: unknown) => !disposed && dispatch({ kind: 'failed', reason: extractApiError(e, '작업 화면을 열지 못했어요') }));
+      .catch((e: unknown) => !disposed && dispatch({ kind: 'failed', reason: extractApiError(e, '작업 화면을 열지 못했습니다') }));
     return () => {
       disposed = true;
       keys.dispose();

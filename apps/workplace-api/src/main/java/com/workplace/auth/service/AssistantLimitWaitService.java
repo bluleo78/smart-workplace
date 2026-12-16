@@ -161,7 +161,7 @@ public class AssistantLimitWaitService {
 
   /** 즉답 문구. */
   public static String waitingMessage(Instant until, Instant now) {
-    return "사용 한도에 걸렸어요(" + formatUntil(until, now) + " 이후 다시 시도해 주세요)";
+    return "사용 한도에 걸렸습니다(" + formatUntil(until, now) + " 이후 다시 시도해 주세요)";
   }
 
   /** 개인 비서 주인에게 보내는 알림. */
