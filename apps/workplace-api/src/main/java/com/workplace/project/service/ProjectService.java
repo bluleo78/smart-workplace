@@ -642,6 +642,6 @@ public class ProjectService {
   private MemberRow requireMember(ProjectRow project, Long memberUserId) {
     return memberRepository
         .findDirect(project.id(), memberUserId)
-        .orElseThrow(() -> new ProjectNotFoundException("멤버 없음"));
+        .orElseThrow(ProjectNotFoundException::memberNotFound);
   }
 }

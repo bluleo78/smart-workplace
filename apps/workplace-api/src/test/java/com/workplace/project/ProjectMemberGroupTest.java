@@ -368,7 +368,8 @@ class ProjectMemberGroupTest extends IntegrationTestBase {
             dsl,
             () ->
                 assertThatThrownBy(() -> memberGroupService.remove(ownerId, p.key(), devId))
-                    .isInstanceOf(ProjectNotFoundException.class));
+                    .isInstanceOf(ProjectNotFoundException.class)
+                    .hasMessage(ProjectNotFoundException.MEMBER_GROUP_NOT_FOUND_MESSAGE));
 
     // 부서 트리 아래로 구성원 전원을 모으는 조회(findDepartmentUserIds 의 별칭 pmr_db)가 돌지 않는다 — 권한 판정의 내 부서 조회는 따로다.
     assertThat(sqls).noneMatch(sql -> sql.contains("pmr_db"));
@@ -400,7 +401,8 @@ class ProjectMemberGroupTest extends IntegrationTestBase {
     assertThat(watcherRepository.findUserIdsByIssue(issueId)).contains(devMemberId);
     // 부서로만 들어온 사람은 직접 멤버 제거 대상이 아니다(404).
     assertThatThrownBy(() -> projectService.removeMember(ownerId, team.key(), backendMemberId))
-        .isInstanceOf(ProjectNotFoundException.class);
+        .isInstanceOf(ProjectNotFoundException.class)
+        .hasMessage(ProjectNotFoundException.MEMBER_NOT_FOUND_MESSAGE);
   }
 
   /**

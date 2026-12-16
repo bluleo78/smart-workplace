@@ -35,7 +35,9 @@ public class ProjectIssueSequenceRepository {
             .where(PROJECT_ISSUE_SEQUENCE.PROJECT_ID.eq(projectId))
             .returning(PROJECT_ISSUE_SEQUENCE.NEXT_NUMBER)
             .fetchOptional()
-            .orElseThrow(() -> new ProjectNotFoundException("이슈 시퀀스를 찾을 수 없습니다"))
+            // 프로젝트를 만드는 모든 경로가 시퀀스 행을 만들므로, 행이 없으면 프로젝트가 지워졌거나
+            // 이 요청(테넌트 RLS)이 볼 수 없는 것이다 — 내부 문구 대신 프로젝트 404 와 같은 안내를 싣는다
+            .orElseThrow(ProjectNotFoundException::hidden)
             .getNextNumber()
         - 1;
   }
