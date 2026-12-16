@@ -131,7 +131,7 @@ class AssistantLimitWaitHttpTest extends IntegrationTestBase {
         exchange(HttpMethod.POST, "/api/v1/ai/chat", "{\"query\":\"안녕\"}");
 
     assertThat(chat.getStatusCode().value()).isEqualTo(503);
-    assertThat(chat.getBody()).contains("\"message\":\"사용 한도에 걸렸어요(");
+    assertThat(chat.getBody()).contains("\"message\":\"사용 한도에 걸렸습니다(");
     assertThat(
             callInTenant(
                 1L,

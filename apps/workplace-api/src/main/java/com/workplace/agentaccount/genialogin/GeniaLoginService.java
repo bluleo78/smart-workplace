@@ -87,14 +87,14 @@ public class GeniaLoginService {
   /** 서버가 준 만료 시각의 상한 — 이상한 값이 와도 진행이 오래 남지 않게 한다. */
   private static final Duration MAX_LIFETIME = Duration.ofMinutes(30);
 
-  static final String MSG_BAD_RESPONSE = "Gen:iA 로그인 서버 응답을 읽지 못했어요";
-  static final String MSG_ACCOUNT_GONE = "다시 로그인할 계정을 찾지 못했어요";
-  static final String MSG_SAVE_FAILED = "Gen:iA 계정을 저장하지 못했어요. 잠시 뒤 다시 시도해 주세요";
-  static final String MSG_NOT_GENIA = "Gen:iA 로그인 계정만 다시 로그인할 수 있어요";
-  static final String MSG_POLL_ERROR = "Gen:iA 로그인을 확인하지 못했어요. 다시 시도해 주세요";
+  static final String MSG_BAD_RESPONSE = "Gen:iA 로그인 서버 응답을 읽지 못했습니다";
+  static final String MSG_ACCOUNT_GONE = "다시 로그인할 계정을 찾지 못했습니다";
+  static final String MSG_SAVE_FAILED = "Gen:iA 계정을 저장하지 못했습니다. 잠시 뒤 다시 시도해 주세요";
+  static final String MSG_NOT_GENIA = "Gen:iA 로그인 계정만 다시 로그인할 수 있습니다";
+  static final String MSG_POLL_ERROR = "Gen:iA 로그인을 확인하지 못했습니다. 다시 시도해 주세요";
 
   /** 다시 로그인 창에서 다른 Gen:iA 계정으로 로그인했을 때 — 뒤에 기존 이메일을 넣는다. */
-  static final String MSG_OTHER_IDENTITY = "다른 Gen:iA 계정으로 로그인했어요 — %s 로 로그인해 주세요";
+  static final String MSG_OTHER_IDENTITY = "다른 Gen:iA 계정으로 로그인했습니다 — %s 로 로그인해 주세요";
 
   /**
    * 폴링 임대 최소 시간 — 임대를 쥔 파드가 죽어도 이 시간 뒤 다른 파드가 이어받는다. 실제 임대는 Gen:iA HTTP 타임아웃(연결+응답)의 2배와 이 값 중 큰
@@ -426,7 +426,7 @@ public class GeniaLoginService {
             now,
             "bad_response".equals(f.code())
                 ? MSG_BAD_RESPONSE
-                : "Gen:iA 로그인에 실패했어요 (" + f.code() + ")");
+                : "Gen:iA 로그인에 실패했습니다 (" + f.code() + ")");
       }
       case PollResult.Success ok -> {
         // 개인 비서 성공에서만 토큰 만료를 돌려준다 — 응답에만 쓰고 행(expires_at)에는 넣지 않는다(WP-2174 리뷰 후속).

@@ -224,7 +224,7 @@ class AssistantResolverTest extends IntegrationTestBase {
     assertThat(resolver.resolvePersonalOrEmpty(human)).isEmpty();
     assertThatThrownBy(() -> resolver.resolve(human))
         .isInstanceOf(AssistantLimitWaitingException.class)
-        .hasMessageStartingWith("사용 한도에 걸렸어요(");
+        .hasMessageStartingWith("사용 한도에 걸렸습니다(");
     // 설정·가용성은 대기를 보지 않는다.
     assertThat(resolver.hasAssistant(human)).isTrue();
     assertThat(resolver.hasPersonalAssistant(human)).isTrue();

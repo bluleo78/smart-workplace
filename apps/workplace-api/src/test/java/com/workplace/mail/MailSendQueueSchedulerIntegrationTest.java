@@ -237,7 +237,7 @@ class MailSendQueueSchedulerIntegrationTest extends ExternalClientMockedTestBase
     assertThat(row).isNotNull();
     assertThat(row.getSendState()).isEqualTo("FAILED");
     assertThat(row.getSendAt()).isNull();
-    assertThat(row.getSendError()).isEqualTo("메일을 보내지 못했어요. 잠시 뒤 다시 보내 주세요");
+    assertThat(row.getSendError()).isEqualTo("메일을 보내지 못했습니다. 잠시 뒤 다시 보내 주세요");
     assertThat(sentSubjects(1L, acc)).isEmpty();
     assertThat(notices(1L, me))
         .singleElement()

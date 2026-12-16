@@ -249,8 +249,12 @@ const USER_FACING_FAIL_REASONS = [
   'AI 홈 컴포저가 아직 설정되지 않았어요. 관리자에게 문의해주세요.',
 ];
 
-/** 서버가 만든 사용 한도 문구 앞부분 — 남은 시간이 붙어 매번 다르므로 시작 문자열로 가린다(AssistantLimitWaitService.waitingMessage). */
-const LIMIT_FAIL_REASON_PREFIX = '사용 한도에 걸렸어요(';
+/**
+ * 서버가 만든 사용 한도 문구 앞부분 — 남은 시간이 붙어 매번 다르므로 시작 문자열로 가린다(AssistantLimitWaitService.waitingMessage).
+ * 앞의 것이 현재 서버 문구(합니다체)이고, 뒤의 해요체 문구는 배포 사이에 아직 옛 서버가 내려 주는 응답을 위해 잠시 함께 받는다.
+ * 옛 해요체 앞머리는 WP-2945 가 담긴 릴리스가 운영에 나간 다음 릴리스에서 지운다(그때는 옛 서버 응답이 남지 않는다).
+ */
+const LIMIT_FAIL_REASON_PREFIXES = ['사용 한도에 걸렸습니다(', '사용 한도에 걸렸어요('];
 
 /**
  * WP-2175 리뷰: 사용자용 실패 사유일 때만 문구를 그대로 돌려준다 — 프로바이더 원문·내부 예외 메시지는 undefined 로 봐서 화면에 쓰지 않는다.
@@ -260,7 +264,7 @@ export function userFacingFailReason(message?: string | null): string | undefine
   const m = message?.trim();
   if (!m) return undefined;
   if (USER_FACING_FAIL_REASONS.includes(m)) return m;
-  if (m.startsWith(LIMIT_FAIL_REASON_PREFIX)) return m;
+  if (LIMIT_FAIL_REASON_PREFIXES.some((p) => m.startsWith(p))) return m;
   return undefined;
 }
 

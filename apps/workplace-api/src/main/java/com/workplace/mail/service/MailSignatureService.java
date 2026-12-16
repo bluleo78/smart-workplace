@@ -70,7 +70,7 @@ public class MailSignatureService {
   /** 발송용 사본 한 번에 만들 수 있는 이미지 수. 서명 하나는 10장이라 예전 서명이 섞인 본문도 들어간다. */
   static final int MAX_STAGE_IDS = 20;
 
-  static final String TOO_LONG = "서명이 너무 길어요";
+  static final String TOO_LONG = "서명이 너무 깁니다";
 
   /** 서명 이미지 경로 — 접두사({@link #IMAGE_PATH_PREFIX})에서 만들어 두 값이 어긋나지 않게 한다. */
   private static final Pattern IMAGE_PATH =
@@ -133,7 +133,7 @@ public class MailSignatureService {
    */
   public MailSignatureResponse update(long userId, MailSignatureUpdateRequest req) {
     if (req == null || req.html() == null || req.autoNew() == null || req.autoReply() == null) {
-      throw new MailValidationException("서명 설정 값이 비어 있어요");
+      throw new MailValidationException("서명 설정 값이 비어 있습니다");
     }
     if (req.html().length() > MAX_REQUEST_HTML_CHARS) {
       throw new MailValidationException(TOO_LONG);
@@ -261,10 +261,10 @@ public class MailSignatureService {
   @Transactional
   public List<SignatureImageStaged> stageImages(long userId, List<Long> imageIds) {
     if (imageIds == null || imageIds.isEmpty() || imageIds.size() > MAX_STAGE_IDS) {
-      throw new MailValidationException("서명 이미지는 한 번에 1~" + MAX_STAGE_IDS + "개까지 준비할 수 있어요");
+      throw new MailValidationException("서명 이미지는 한 번에 1~" + MAX_STAGE_IDS + "개까지 준비할 수 있습니다");
     }
     if (imageIds.contains(null)) {
-      throw new MailValidationException("서명 이미지 id 가 비어 있어요");
+      throw new MailValidationException("서명 이미지 id 가 비어 있습니다");
     }
     List<Long> ids = new ArrayList<>(new LinkedHashSet<>(imageIds));
     Map<Long, ImageRow> rows = repository.findImagesById(userId, ids);

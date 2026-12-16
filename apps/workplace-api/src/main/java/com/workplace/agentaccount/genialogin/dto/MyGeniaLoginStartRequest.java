@@ -16,6 +16,6 @@ public class MyGeniaLoginStartRequest {
   /** 본문에 필드가 하나라도 있으면 거절한다 — 서비스까지 못 가게(외부 HTTP 호출·DB 변경 없음). */
   @JsonAnySetter
   public void rejectAnyField(String name, JsonNode value) {
-    throw new IllegalArgumentException("시작 요청 본문은 비어 있어야 해요");
+    throw new IllegalArgumentException("시작 요청 본문은 비어 있어야 합니다");
   }
 }

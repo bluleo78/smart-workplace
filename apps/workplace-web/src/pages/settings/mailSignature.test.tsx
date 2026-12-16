@@ -177,12 +177,12 @@ describe('서명 카드', () => {
   test('저장 실패는 서버 문구로 알리고 다시 저장할 수 있다', async () => {
     const { user } = openCard({
       saved: createMailSignature({ html: '<p>홍길동</p>' }),
-      reply: () => HttpResponse.json({ status: 400, message: '서명이 너무 길어요' }, { status: 400 }),
+      reply: () => HttpResponse.json({ status: 400, message: '서명이 너무 깁니다' }, { status: 400 }),
     })
     await within(await screen.findByTestId('mail-signature-editor')).findByText('홍길동')
     await user.click(screen.getByRole('switch', { name: '새 메일' }))
     await user.click(saveButton())
-    expect(await screen.findByText('서명이 너무 길어요')).toBeInTheDocument()
+    expect(await screen.findByText('서명이 너무 깁니다')).toBeInTheDocument()
     expect(saveButton()).toBeEnabled()
   })
 

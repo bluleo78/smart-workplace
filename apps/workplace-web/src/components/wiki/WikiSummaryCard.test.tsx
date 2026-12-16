@@ -131,7 +131,7 @@ test('생성에 실패하면 자동 재시도 없이 오류 표시와 다시 시
 })
 
 test('낡은 요약의 「다시 요약」이 사용 한도로 503 이면 서버의 한도 문구를 보인다(WP-2108)', async () => {
-  const limitMessage = '사용 한도에 걸렸어요(15:30 이후 다시 시도해 주세요)'
+  const limitMessage = '사용 한도에 걸렸습니다(15:30 이후 다시 시도해 주세요)'
   const handlers = [
     http.get(`/api/v1/wiki/pages/${PAGE_ID}/summary`, () => HttpResponse.json(state('STALE', { summary: '낡은 요약', summaryVersion: 1, summarizedAt: '2026-10-08T05:20:00Z' }))),
     http.post(`/api/v1/wiki/pages/${PAGE_ID}/summary`, () => HttpResponse.json({ message: limitMessage }, { status: 503 })),

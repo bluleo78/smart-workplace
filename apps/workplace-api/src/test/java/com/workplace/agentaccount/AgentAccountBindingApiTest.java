@@ -136,7 +136,7 @@ class AgentAccountBindingApiTest extends IntegrationTestBase {
 
     bind(agent, acc)
         .andExpect(status().isConflict())
-        .andExpect(jsonPath("$.message").value("작업 공간 실행 방식 AI만 계정을 고를 수 있어요"));
+        .andExpect(jsonPath("$.message").value("작업 공간 실행 방식 AI만 계정을 고를 수 있습니다"));
     call(get(url(agent))).andExpect(status().isNotFound());
   }
 

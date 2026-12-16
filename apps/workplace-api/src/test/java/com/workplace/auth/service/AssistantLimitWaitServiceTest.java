@@ -434,7 +434,7 @@ class AssistantLimitWaitServiceTest extends IntegrationTestBase {
     assertThat(AssistantLimitWaitService.formatUntil(Instant.parse("2026-11-26T06:30:00Z"), now))
         .isEqualTo("11월 26일 15:30");
     assertThat(AssistantLimitWaitService.waitingMessage(Instant.parse("2026-11-25T06:30:00Z"), now))
-        .isEqualTo("사용 한도에 걸렸어요(15:30 이후 다시 시도해 주세요)");
+        .isEqualTo("사용 한도에 걸렸습니다(15:30 이후 다시 시도해 주세요)");
     assertThat(AssistantLimitWaitService.personalNotice(Instant.parse("2026-11-25T06:30:00Z"), now))
         .isEqualTo("AI 비서가 사용 한도에 걸려 15:30까지 쉽니다 — 다른 모델로 바꾸거나 기다려 주세요");
     assertThat(

@@ -270,7 +270,7 @@ test('실패면 서버 이유와 [다시 시도]', async () => {
 })
 
 test('시작이 502 면 서버 문구와 [다시 시도]', async () => {
-  const message = 'Gen:iA 로그인 서버에 연결하지 못했어요. 잠시 뒤 다시 시도해 주세요'
+  const message = 'Gen:iA 로그인 서버에 연결하지 못했습니다. 잠시 뒤 다시 시도해 주세요'
   const { user, calls } = renderLogin({
     start: [() => ({ status: 502, body: { message, errors: { code: 'GENIA_LOGIN_UNAVAILABLE' } } }), () => ({ status: 201, body: createGeniaLogin() })],
   })

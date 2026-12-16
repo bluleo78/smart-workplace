@@ -171,9 +171,9 @@ describe('이벤트 라우팅·키 교체', () => {
     ev(s, 'error', {
       correlationId: 'corr-a',
       sessionId: 's-a',
-      message: '사용 한도에 걸렸어요(오후 3:20 이후 다시 시도해 주세요)',
+      message: '사용 한도에 걸렸습니다(오후 3:20 이후 다시 시도해 주세요)',
     });
-    expect(turnsOf(s, 's-a')?.[1]).toEqual({ role: 'assistant', content: '사용 한도에 걸렸어요(오후 3:20 이후 다시 시도해 주세요)' });
+    expect(turnsOf(s, 's-a')?.[1]).toEqual({ role: 'assistant', content: '사용 한도에 걸렸습니다(오후 3:20 이후 다시 시도해 주세요)' });
   });
 });
 
