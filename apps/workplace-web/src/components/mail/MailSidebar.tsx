@@ -321,7 +321,7 @@ export function MailSidebar() {
                     to={`/mail/${current!.id}?needsReply=true`}
                     data-testid="mail-filter-needsreply"
                     // WP-146: 열면 빠진다는 규칙을 호버로 안내
-                    title="안 읽은 메일 중 AI가 회신이 필요하다고 본 메일 (열면 빠져요)"
+                    title="안 읽은 메일 중 AI가 회신이 필요하다고 본 메일 (열면 빠집니다)"
                     aria-current={view.kind === 'needsReply' ? 'page' : undefined}
                     className={cn(folderClass(view.kind === 'needsReply'), dimClass)}
                   >

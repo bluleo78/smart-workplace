@@ -1,4 +1,4 @@
-// 새 메일 AI 초안(WP-576) 상태 — 지시 패널 열림·생성·실패, 그리고 "AI 초안이에요" 줄과 되돌리기 스냅숏.
+// 새 메일 AI 초안(WP-576) 상태 — 지시 패널 열림·생성·실패, 그리고 "AI 초안입니다" 줄과 되돌리기 스냅숏.
 // 작성창(MailComposeDock)은 에디터·제목 반영만 하고, 언제 무엇을 보여 줄지는 이 훅이 정한다. 제목·되돌리기 규칙은 lib/mailAiDraft(순수 함수).
 
 import { useQueryClient } from '@tanstack/react-query';
@@ -58,7 +58,7 @@ export function useMailAiDraft(accountId: number | undefined) {
   const [instruction, setInstruction] = useState('');
   // 마지막 실패 — phase 가 'error' 일 때만 밖으로 보인다(다른 단계로 가면 따로 비우지 않아도 된다).
   const [lastError, setLastError] = useState<AiDraftError | null>(null);
-  // 본문이 AI 초안 그대로인가 — "AI 초안이에요 · 다시 쓰기 · 되돌리기" 줄을 보일지.
+  // 본문이 AI 초안 그대로인가 — "AI 초안입니다 · 다시 쓰기 · 되돌리기" 줄을 보일지.
   const [filled, setFilled] = useState(false);
 
   // [되돌리기] 대상 — 처음 AI 초안을 넣기 직전 모습. 손대지 않은 초안을 [다시 쓰기]해도 그대로 둬 맨 처음으로 돌아간다.

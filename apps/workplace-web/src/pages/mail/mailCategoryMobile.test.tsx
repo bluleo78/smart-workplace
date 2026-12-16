@@ -1,5 +1,5 @@
 // 메일 분류 직접 바꾸기(WP-1341) — 휴대폰 화면 테스트.
-// 상세 ⋯ 메뉴와 목록 길게 누르기(contextmenu 로 연다) 시트의 「분류 바꾸기」 → 분류 시트(「나에게만 적용돼요」·5종·현재 ✓) → PUT 본문을 본다.
+// 상세 ⋯ 메뉴와 목록 길게 누르기(contextmenu 로 연다) 시트의 「분류 바꾸기」 → 분류 시트(「나에게만 적용됩니다」·5종·현재 ✓) → PUT 본문을 본다.
 // 길게 누르기 자체의 시간 판정은 이 파일의 관심사가 아니다(hooks/useMessageListLongPress). 한 파일 한 뷰포트라 데스크톱 판정과 나눴다.
 import { fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { http, HttpResponse } from 'msw'
@@ -23,7 +23,7 @@ function putCategory() {
   )
 }
 
-test('mobile sheet lists five categories with 나에게만 적용돼요', async () => {
+test('mobile sheet lists five categories with 나에게만 적용됩니다', async () => {
   const put = putCategory()
   const { user } = renderMail('/mail/1?messageId=10', {
     handlers: [
@@ -39,7 +39,7 @@ test('mobile sheet lists five categories with 나에게만 적용돼요', async 
   await user.click(screen.getByTestId('mail-category'))
   const sheet = await screen.findByTestId('mail-category-sheet')
   expect(within(sheet).getByText('분류 바꾸기')).toBeInTheDocument()
-  expect(within(sheet).getByText('나에게만 적용돼요')).toBeInTheDocument()
+  expect(within(sheet).getByText('나에게만 적용됩니다')).toBeInTheDocument()
   const options = within(sheet).getAllByRole('menuitemcheckbox')
   expect(options.map((o) => o.textContent)).toEqual(['업무', '개인', '알림', '프로모션', '뉴스레터'])
   expect(options[4]).toHaveAttribute('aria-checked', 'true')

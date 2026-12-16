@@ -6,7 +6,7 @@ import { Paperclip } from 'lucide-react';
 
 import { COMPOSE_ATTACHMENT_LIMIT_WORD } from '@/lib/mailComposeAttachments';
 
-const DROP_HINT = '여기에 놓으면 첨부돼요';
+const DROP_HINT = '여기에 놓으면 첨부됩니다';
 
 /**
  * active 동안만 덮개를 그린다. 낭독용 live 영역은 늘 마운트해 두고 글만 바꾼다 — 덮개와 함께 영역이 생기면 첫 안내를 읽지 않는 화면 낭독기가 있어서.

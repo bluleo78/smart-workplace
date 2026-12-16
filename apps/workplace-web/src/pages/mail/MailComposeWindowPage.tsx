@@ -51,19 +51,19 @@ type UndoState = 'idle' | 'pending' | 'failed';
 
 /** 보냄 단계 안내 — 「되돌리기」 진행마다 한 문구. */
 const SENT_NOTICE: Record<UndoState, string> = {
-  idle: '메일을 보냈어요. 되돌릴 수 있는 동안 이 창을 열어 둘게요.',
+  idle: '메일을 보냈습니다. 되돌릴 수 있는 동안 이 창을 열어 두겠습니다.',
   pending: '되돌리는 중…',
-  failed: '메일을 되돌리지 못했어요. 이 창을 닫아도 돼요.',
+  failed: '메일을 되돌리지 못했습니다. 이 창을 닫아도 됩니다.',
 };
 
 /**
- * 예약 보내기(WP-1787)의 보냄 단계 안내 — 메일은 아직 나가지 않았으므로 「보냈어요」 대신 메인 창 토스트와 같은 「예약됨 · <시각>」을 보인다.
+ * 예약 보내기(WP-1787)의 보냄 단계 안내 — 메일은 아직 나가지 않았으므로 「보냈습니다」 대신 메인 창 토스트와 같은 「예약됨 · <시각>」을 보인다.
  * 「예약 취소」는 되돌리기와 같은 동작이라 진행 단계(undo)는 그대로 쓴다.
  */
 function scheduledNotice(undo: UndoState, sendAt: string): string {
   if (undo === 'pending') return '예약을 취소하는 중…';
-  if (undo === 'failed') return '예약을 취소하지 못했어요. 이 창을 닫아도 돼요.';
-  return `예약됨 · ${formatScheduleLabel(new Date(sendAt), new Date())}. 예약을 취소할 수 있게 잠시 이 창을 열어 둘게요.`;
+  if (undo === 'failed') return '예약을 취소하지 못했습니다. 이 창을 닫아도 됩니다.';
+  return `예약됨 · ${formatScheduleLabel(new Date(sendAt), new Date())}. 예약을 취소할 수 있게 잠시 이 창을 열어 두겠습니다.`;
 }
 
 function MailComposeWindow() {
@@ -208,7 +208,7 @@ function MailComposeWindow() {
       {showError && (
         <div role="alert" className="flex flex-1 flex-col items-center justify-center gap-4 p-6 text-center" data-testid="mail-compose-window-error">
           <AlertTriangle className="size-10 text-destructive" aria-hidden="true" />
-          <p className="text-sm text-muted-foreground">작성 중인 메일을 불러오지 못했어요. 임시보관함에서 다시 열어 주세요.</p>
+          <p className="text-sm text-muted-foreground">작성 중인 메일을 불러오지 못했습니다. 임시보관함에서 다시 열어 주세요.</p>
           <CloseWindowButton />
         </div>
       )}
@@ -232,7 +232,7 @@ function MailComposeWindow() {
       )}
       {phase === 'done' && (
         <div className="flex flex-1 flex-col items-center justify-center gap-3 p-6 text-center" data-testid="mail-compose-window-done">
-          <p className="text-sm text-muted-foreground">이 창을 닫아도 돼요.</p>
+          <p className="text-sm text-muted-foreground">이 창을 닫아도 됩니다.</p>
           <Button variant="outline" asChild>
             <Link to="/mail">메일로 가기</Link>
           </Button>

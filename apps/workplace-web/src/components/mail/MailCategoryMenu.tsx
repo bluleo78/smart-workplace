@@ -108,7 +108,7 @@ function SheetRow({ children, ...props }: { children: ReactNode } & ComponentPro
 }
 
 /**
- * 휴대폰·터치 「분류 바꾸기」 바텀 시트 — 제목 아래 「나에게만 적용돼요」, 5종(현재 ✓), 직접 바꾼 상태면 「AI 분류로 되돌리기」.
+ * 휴대폰·터치 「분류 바꾸기」 바텀 시트 — 제목 아래 「나에게만 적용됩니다」, 5종(현재 ✓), 직접 바꾼 상태면 「AI 분류로 되돌리기」.
  * current 가 null 이면 닫혀 있다. 고르면 시트를 먼저 닫고(알림이 시트 오버레이 밑에 깔리지 않게) onPick 을 부른다(지금 분류를 다시 고르면
  * 받는 쪽이 무시한다).
  */
@@ -135,7 +135,7 @@ export function MailCategorySheet({
       >
         <div className="mx-auto mt-2 h-1 w-9 rounded-full bg-muted-foreground/30" />
         <SheetTitle className="px-4 pt-2 text-center text-base">분류 바꾸기</SheetTitle>
-        <SheetDescription className="px-4 pb-1 text-center text-xs">나에게만 적용돼요</SheetDescription>
+        <SheetDescription className="px-4 pb-1 text-center text-xs">나에게만 적용됩니다</SheetDescription>
         <div role="menu" aria-label="분류 바꾸기" className="overflow-y-auto py-1">
           {MAIL_CATEGORIES.map((c) => {
             const checked = current?.aiCategory === c

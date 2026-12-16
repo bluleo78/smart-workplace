@@ -115,7 +115,7 @@ export function MailScheduledList({ accountId }: { accountId: number }) {
         className="gap-2 py-16"
         icon={Clock}
         title="예약한 메일 없음"
-        description="쓰기 창의 보내기 옆 ▾ 에서 보낼 시각을 정할 수 있어요."
+        description="쓰기 창의 보내기 옆 ▾ 에서 보낼 시각을 정할 수 있습니다."
       />
     )
   }

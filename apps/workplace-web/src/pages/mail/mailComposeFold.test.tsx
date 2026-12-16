@@ -120,7 +120,7 @@ test('메일 화면 밖에서는 「읽기 창으로」 를 쓸 수 없다', asy
   // 슬롯이 없는 화면(메일 모듈 밖) — 단추가 비활성이고 이유가 툴팁에 붙는다.
   const toPane = await screen.findByTestId('mail-compose-to-pane')
   expect(toPane).toBeDisabled()
-  expect(toPane).toHaveAttribute('title', '메일 화면이 아니면 읽기 창으로 쓸 수 없어요')
+  expect(toPane).toHaveAttribute('title', '메일 화면이 아니면 읽기 창으로 쓸 수 없습니다')
 })
 
 test('좁은 폭에서는 읽기 창으로 옮기지 못하고 접힌다', async () => {

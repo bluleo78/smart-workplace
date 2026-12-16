@@ -791,7 +791,8 @@ const MailComposeDockBody = memo(function MailComposeDockBody({ aiFullscreen, po
     // 자동 옮기기(기본값 「새 창」)는 ↗ 단추가 막히는 이유(올리는 중인 첨부 등)에도 옮기지 않고 창을 닫아 우측 하단에 두며 이유를 알린다.
     if (opts?.auto && popoutBaseBlockedReason != null) {
       giveUp(preopened);
-      toast('새 창으로 열지 못해 우측 하단에 열었어요', { description: popoutBaseBlockedReason });
+      // 제목도 합니다체 — 설명(popoutBaseBlockedReason, 툴팁 겸용)이 합니다체라 한 토스트 안에서 어미가 섞이지 않게(WP-2939)
+      toast('새 창으로 열지 못해 우측 하단에 열었습니다', { description: popoutBaseBlockedReason });
       return;
     }
     if (preopened !== undefined && blockedByPendingImage()) return;
@@ -839,15 +840,15 @@ const MailComposeDockBody = memo(function MailComposeDockBody({ aiFullscreen, po
   const popoutBaseBlockedReason =
     blockedReason ??
     (autosave.status === 'gone' || autosave.status === 'sentElsewhere'
-      ? '다른 곳에서 보냈거나 버린 메일이라 새 창으로 열 수 없어요'
+      ? '다른 곳에서 보냈거나 버린 메일이라 새 창으로 열 수 없습니다'
       : autosave.status === 'inflight'
-        ? '이미 보내는 중인 메일이라 새 창으로 열 수 없어요'
+        ? '이미 보내는 중인 메일이라 새 창으로 열 수 없습니다'
       : aiGenerating
-        ? 'AI 초안을 만드는 중이에요'
+        ? 'AI 초안을 만드는 중입니다'
         : null);
   // 「보내는 중」도 따로 뺀다 — 도크 본체는 회차 사이에 다시 마운트되지 않아 앞 회차가 보내는 중이면 새 회차가 잘못 막힌다. ↗ 단추는 막는다.
   const popoutBlockedReason =
-    popoutBaseBlockedReason ?? (send.isPending || preparingSend ? '보내는 중이에요' : leaving ? '새 창을 여는 중이에요' : null);
+    popoutBaseBlockedReason ?? (send.isPending || preparingSend ? '보내는 중입니다' : leaving ? '새 창을 여는 중입니다' : null);
   // 작성 방식 기본값 「새 창」(WP-1744) — 이 회차를 위해 openCompose 가 미리 연 창이 있으면, 작성기가 처음 본문을 알린 뒤(지금 내용을
   // 임시저장할 수 있을 때) 한 번 꺼내 ↗ 와 같은 흐름으로 옮긴다. 꺼내면 비워지므로 다시 돌아도(StrictMode 등) 두 번 옮기지 않는다.
   // 처음 본문에 서명이 아직 없으면(서명 조회 중에 열었다) 조회가 끝나고 위 늦은 서명 넣기 효과가 이 회차를 정한 뒤(signatureDecidedFor)에
@@ -1141,11 +1142,11 @@ const MailComposeDockBody = memo(function MailComposeDockBody({ aiFullscreen, po
   );
   // 「읽기 창으로」 를 쓸 수 없는 이유(툴팁) — 모바일 폭 / AI 전체 화면 / 메일 화면이 아닐 때(슬롯 없음).
   const paneDisabledReason = isMobile
-    ? '화면이 좁아 읽기 창으로 쓸 수 없어요'
+    ? '화면이 좁아 읽기 창으로 쓸 수 없습니다'
     : aiFullscreen
       ? 'AI 전체 화면에서는 읽기 창 대신 우측 하단을 씁니다'
       : slotEl == null
-        ? '메일 화면이 아니면 읽기 창으로 쓸 수 없어요'
+        ? '메일 화면이 아니면 읽기 창으로 쓸 수 없습니다'
         : null;
   // 보내기 잠금 — 발송 중, AI 초안 생성 중(반쯤 찬 본문이 나가지 않게, WP-576), 첨부 업로드 중·실패(WP-574).
   // 다른 곳에서 이미 보내는 중(inflight, WP-1786)이면 보내지 않는다 — 같은 메일이 두 번 나가지 않게(상태 줄이 이유를 보인다).
@@ -1687,7 +1688,7 @@ const MailComposeDockBody = memo(function MailComposeDockBody({ aiFullscreen, po
                   aiDraftEnabled && (
                     <AiDraftToolbarButton
                       touch={isMobile}
-                      // 패널이나 「AI 초안이에요」 줄이 이미 AI 표식을 보이고 있으면 버튼엔 표식을 빼고 기능만(디자인 시스템 §7.2).
+                      // 패널이나 「AI 초안입니다」 줄이 이미 AI 표식을 보이고 있으면 버튼엔 표식을 빼고 기능만(디자인 시스템 §7.2).
                       marked={ai.phase === 'closed' && !ai.filled}
                       expanded={ai.phase !== 'closed'}
                       onClick={ai.phase === 'closed' ? ai.open : ai.close}
@@ -1749,7 +1750,7 @@ const MailComposeDockBody = memo(function MailComposeDockBody({ aiFullscreen, po
                     <span className="text-xs font-semibold uppercase text-muted-foreground">전체 코칭</span>
                     {coach.data.notes.length === 0 ? (
                       <p className="text-muted-foreground" data-testid="mail-coaching-clean">
-                        특별히 고칠 곳이 없어요. 보내셔도 좋아요.
+                        특별히 고칠 곳이 없습니다. 보내셔도 좋습니다.
                       </p>
                     ) : (
                       coach.data.notes.map((n: CoachingNote, i) => (

@@ -53,7 +53,7 @@ function PresetBody({ preset }: { preset: SchedulePreset }) {
 const sheetRowClass = 'flex min-h-11 w-full items-center gap-3 px-4 py-2 text-left text-base hover:bg-accent';
 
 /** 고르는 사이 보내기가 잠겼을 때(첨부 업로드 시작 등) 안내 — 창을 닫지 않고 이 문구를 보인다. */
-const BLOCKED_MESSAGE = '지금은 예약할 수 없어요. 첨부 올리기 등이 끝나면 다시 눌러 주세요';
+const BLOCKED_MESSAGE = '지금은 예약할 수 없습니다. 첨부 올리기 등이 끝나면 다시 눌러 주세요';
 
 /** 잠김 안내 한 줄 — 대화상자·시트·메뉴가 같은 모양으로 보인다. */
 function BlockedNote({ className }: { className?: string }) {
@@ -156,7 +156,7 @@ export function MailScheduleSendMenu({ disabled, onSchedule, variant }: Props) {
       <DialogContent className="sm:max-w-sm">
         <DialogHeader>
           <DialogTitle>날짜·시간 선택</DialogTitle>
-          <DialogDescription>이 시각에 메일이 나가요. 나가기 전에는 예약 취소로 돌려받을 수 있어요.</DialogDescription>
+          <DialogDescription>이 시각에 메일이 나갑니다. 나가기 전에는 예약 취소로 돌려받을 수 있습니다.</DialogDescription>
         </DialogHeader>
         <Input
           type="datetime-local"
