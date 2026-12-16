@@ -16,6 +16,7 @@ afterEach(() => {
   vi.useRealTimers()
   // 접기 저장 중 덮어쓰기(WP-2594)가 다음 테스트로 새지 않게 — 테스트가 실패로 끝나도 여기서 끈다.
   collapse.saving = false
+  enter.forced = false
 })
 
 // 접기 저장 중 여부를 테스트가 켜고 끈다(WP-2594) — 실제 훅 결과에 겹쳐 쓴다. 편집이 끝나는 순간 「편집」 단추가 잠기는 상황을 만들려는 것.
@@ -23,6 +24,20 @@ const collapse = vi.hoisted(() => ({ saving: false }))
 vi.mock('@/hooks/queries/useDashboard', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@/hooks/queries/useDashboard')>()
   return { ...actual, useIsCollapseSaving: () => actual.useIsCollapseSaving() || collapse.saving }
+})
+
+// 편집 진입 전환 중(entering)을 테스트가 켠다(WP-2929 리뷰 후속) — 실제 훅 결과에 겹쳐 쓴다. 전환은 jsdom 에서 곧바로 끝나
+// 「반영 전」 순간을 붙잡을 수 없어, 그 상태의 단추·접기 동작을 고정하려고 값만 덮는다.
+const enter = vi.hoisted(() => ({ forced: false }))
+vi.mock('@/components/home/dashboard/useDashboardEditDraft', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/components/home/dashboard/useDashboardEditDraft')>()
+  return {
+    ...actual,
+    useDashboardEditDraft: (...args: Parameters<typeof actual.useDashboardEditDraft>) => {
+      const edit = actual.useDashboardEditDraft(...args)
+      return enter.forced ? { ...edit, entering: true, collapseLocked: true } : edit
+    },
+  }
 })
 
 // 마운트된 메일 본문 수(WP-2077) — 문서에서 떨어져 호스트에만 살아 있는 본문도 센다. 실제 본문을 그대로 그리되 마운트·해제만 센다.
@@ -600,6 +615,8 @@ test('편집에 들어가고 취소해도 위젯 본문 DOM 이 다시 만들어
   // 데이터가 와서 본문이 자리 잡은 뒤의 첫 요소를 잡는다.
   await within(await screen.findByTestId('dashboard')).findByText('로그인 버그')
   const body = bodyRoot(card('my_tasks'))
+  // 진입 전환 중이 아니면 aria-busy 가 없다(WP-2929).
+  expect(screen.getByTestId('dashboard-edit-toggle')).not.toHaveAttribute('aria-busy')
 
   await view.user.click(await screen.findByTestId('dashboard-edit-toggle'))
   await screen.findByTestId('dashboard-edit-banner')
@@ -640,4 +657,14 @@ test('숨김 위젯 본문은 보기에서 없고 편집에서만 생기며, 편
   await view.user.click(screen.getByTestId('dashboard-edit-cancel'))
   await waitFor(() => expect(screen.queryByTestId('dashboard-edit-banner')).not.toBeInTheDocument())
   expect(mounted.mail).toBe(0)
+})
+
+test('편집 진입이 반영되기 전(entering)에는 「편집」 단추가 aria-busy 이고 눌러도 들어가지 않는다(WP-2929)', async () => {
+  enter.forced = true
+  const view = await renderDashboard(layout(['my_tasks']))
+  const toggle = await screen.findByTestId('dashboard-edit-toggle')
+  expect(toggle).toHaveAttribute('aria-busy', 'true')
+  // 반영 전에는 onClick 이 떨어져 있어 눌러도 편집 모드로 들어가지 않는다.
+  await view.user.click(toggle)
+  expect(screen.queryByTestId('dashboard-edit-banner')).not.toBeInTheDocument()
 })
