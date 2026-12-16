@@ -2,7 +2,7 @@
 // 그 위의 편집 액션(이동·드래그 재배치·숨김·테두리·항목 수·추가·삭제·설정·되돌리기·저장)을 한곳에 모은다.
 // 화면(헤더·배너·목록)은 Dashboard 가, dnd 골격·카드 ref·포커스 복원은 DashboardWidgetList 가 맡는다.
 import { arrayMove } from '@dnd-kit/sortable'
-import { type SetStateAction, useEffect, useRef, useState } from 'react'
+import { type SetStateAction, useEffect, useRef, useState, useTransition } from 'react'
 import { toast } from 'sonner'
 
 import { useIsDashboardSaving, useSaveDashboardLayout } from '@/hooks/queries/useDashboard'
@@ -94,6 +94,8 @@ export function useDashboardEditDraft({ device, savedWidgets, savedVersion, coll
   const editing = editDevice === device && baseWidgets !== undefined
   // 편집에 들어갈 수 있는가 — 기준 레이아웃이 있고 접기 저장 중이 아닐 때. 화면의 [편집] 단추도 이 값으로 잠근다.
   const canEnterEdit = !collapseSaving && baseWidgets !== undefined
+  // 저장을 보낼 수 없는 동안 — 저장 중이거나 접기 저장 중(WP-2929). 저장 단추 잠금과 saveEdit 가드가 같은 규칙을 쓴다.
+  const saveBlocked = isSaving || collapseSaving
   const setDraft = (action: SetStateAction<DashboardWidgetConfig[]>) =>
     setStore((s) => ({ ...s, draft: typeof action === 'function' ? action(s.draft) : action }))
   const [addModalOpen, setAddModalOpen] = useState(false)
@@ -138,6 +140,9 @@ export function useDashboardEditDraft({ device, savedWidgets, savedVersion, coll
     return entry ? entryTitle(entry) : id
   }
 
+  // 편집 진입 전환(WP-2929) — 초안을 여는 렌더를 비긴급으로 돌린다. entering 은 전환이 끝나기 전까지 true 라 「편집」 단추가
+  // 눌린 것을 알린다(저사양에서 편집 화면이 뜨기까지 아무 반응이 없어 보이지 않게).
+  const [entering, startEnterTransition] = useTransition()
   function enterEdit() {
     // 기준 레이아웃 없이 들어가면 빈 초안으로 시작해 저장 때 레이아웃을 덮어쓴다(WP-1850).
     // baseWidgets 검사는 canEnterEdit 에 들어 있지만 아래 복사의 타입 좁히기에 필요하다.
@@ -146,14 +151,19 @@ export function useDashboardEditDraft({ device, savedWidgets, savedVersion, coll
     // 쿼리 캐시 객체를 참조로 두지 않고 복사해 초안과 시작 레이아웃(미저장 판정 기준)이 함께 쓴다 — 편집 액션은 늘 새 배열·객체로
     // 바꾸므로 같은 복사본을 나눠 가져도 시작 레이아웃은 그대로다.
     const start = baseWidgets.map((w) => ({ ...w }))
-    setStore({
-      editDevice: device,
-      draft: start,
-      startDraft: start,
-      undoStack: [],
-      session: editSessionSeq,
-      baseVersion: savedVersion,
-    })
+    // 편집 카드 N개 마운트·dnd 등록이 클릭 한 작업에 몰려 저사양(4x)에서 ~400ms 긴 작업이 됐다(WP-2929) —
+    // 초안을 여는 상태 갱신만 비긴급 렌더로 돌려 클릭은 바로 끝나고 렌더는 잘게 나뉜다. 아래 안내·모달 상태는 가벼워 긴급 그대로 둔다.
+    // 연타는 같은 시작 초안을 다시 열 뿐이라 막지 않는다. 클릭과 반영 사이에 접기 저장이 시작될 수 있어 저장(save)이 접기 저장 중을 따로 막는다.
+    startEnterTransition(() =>
+      setStore({
+        editDevice: device,
+        draft: start,
+        startDraft: start,
+        undoStack: [],
+        session: editSessionSeq,
+        baseVersion: savedVersion,
+      }),
+    )
     setLiveMsg('')
     setAddModalOpen(false)
     setRecentlyAddedId(null)
@@ -322,7 +332,9 @@ export function useDashboardEditDraft({ device, savedWidgets, savedVersion, coll
     if (!editDevice || !editing) return
     // 같은 틱 두 번째 클릭은 disabled 가 아직 꺼진 상태로 들어온다 — ref 로 즉시 막는다.
     // isSaving 은 저장 중 재마운트(lg 경계 리사이즈) 뒤 남아 있는 저장을 막는다(WP-162).
-    if (saveInFlightRef.current || isSaving) return
+    // 접기 저장 중(saveBlocked)도 막는다 — 편집 진입이 비긴급 전환이라(WP-2929) 클릭과 반영 사이에 접기 저장이 시작될 수 있고,
+    // 늦게 온 접기 응답이 편집 저장을 덮는다(편집 진입을 막는 canEnterEdit 와 같은 까닭).
+    if (saveInFlightRef.current || saveBlocked) return
     saveInFlightRef.current = true
     // mutate 의 호출별 콜백은 저장 중 Dashboard 가 재마운트(lg 경계 리사이즈)되면 불리지 않아, 이미 저장된 초안으로
     // 편집 모드가 되살아난다. 프라미스로 받아 저장소(셸 밖 provider) 갱신이 재마운트와 무관하게 실행되게 한다(WP-162).
@@ -356,11 +368,14 @@ export function useDashboardEditDraft({ device, savedWidgets, savedVersion, coll
   return {
     editing,
     canEnterEdit,
+    /** 편집 진입 전환이 반영되기 전(WP-2929) — 「편집」 단추에 aria-busy 로 알린다. */
+    entering,
     draft,
     // 편집 드래프트 → 알려진 위젯만 해석(순서/숨김 모두 포함).
     draftEntries: resolveEntries(draft),
     canUndo: undoStack.length > 0,
     isSaving,
+    saveBlocked,
     // 편집이 꺼지면(조회 실패로 세션이 끝남 포함) 모달도 닫힌 것으로 본다 — 다시 들어갈 때 열린 채 시작하지 않게.
     addModalOpen: addModalOpen && editing,
     setAddModalOpen,

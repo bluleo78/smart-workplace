@@ -51,6 +51,19 @@ test('편집에 들어가기만 했을 때는 새로고침을 막지 않는다',
   expect(hasUnsavedInput()).toBe(false)
 })
 
+test('「편집」을 연달아 두 번 눌러도 편집 상태가 되고 미저장으로 잡히지 않는다 (WP-2929)', () => {
+  const { result } = renderEdit()
+  // 비긴급 렌더(startTransition)로 돌려도 연타는 같은 시작 초안을 다시 열 뿐 — 미저장으로 오판하지 않는다
+  act(() => {
+    result.current.enterEdit()
+    result.current.enterEdit()
+  })
+  expect(result.current.editing).toBe(true)
+  expect(dispatchBeforeUnload()).toBe(false)
+  expect(hasUnsavedInput()).toBe(false)
+  expect(result.current.draft).toEqual(saved)
+})
+
 test('편집 중 바꾸면 새로고침·탭 닫기를 막고, 다른 기기 폭에서도 유지되며, 취소하면 풀린다', () => {
   const { result, rerender } = renderEdit()
   act(() => result.current.enterEdit())
