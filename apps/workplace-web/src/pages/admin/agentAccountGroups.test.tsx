@@ -2,7 +2,7 @@
 // 그룹 안 위로/아래로 이동의 저장 본문, 그룹 머리줄 메뉴(이름 바꾸기·순서·삭제), 이름 중복 문구, 모르는 그룹 소속의 그룹 목록 다시 받기, 60초 다시 받기 때 줄 다시 그리기(WP-1693).
 // 끌기 자체(포인터 좌표)는 jsdom 이 잴 수 없어 순수 함수(groupedRows.test.ts)와 E2E 가 지킨다. 모바일 머리는 뷰포트가 파일 하나뿐이라 agentAccountGroupsMobile.test.tsx 가 본다.
 import { act, screen, waitFor, within } from '@testing-library/react'
-import { http, HttpResponse } from 'msw'
+import { delay, http, HttpResponse } from 'msw'
 import { expect, test, vi } from 'vitest'
 
 // WP-1693: 상태 배지가 다시 그려지는지 보려고 그 판정(배지 안에서만 부른다)을 그대로 통과시키며 지켜본다.
@@ -31,6 +31,8 @@ interface Setup {
   /** 그룹 만들기·이름 바꾸기 응답 상태 — 409 면 이름 중복 코드를 싣는다. */
   createStatus?: number
   renameStatus?: number
+  /** 그룹 목록 조회 — 'fail' 이면 500, 'pending' 이면 끝나지 않는다(로딩 중). */
+  groupsGet?: 'fail' | 'pending'
 }
 
 interface Call {
@@ -39,7 +41,7 @@ interface Call {
   body: unknown
 }
 
-function render({ accounts, groups = [], orderStatus = 200, createStatus = 201, renameStatus = 200 }: Setup = {}) {
+function render({ accounts, groups = [], orderStatus = 200, createStatus = 201, renameStatus = 200, groupsGet }: Setup = {}) {
   const list = accounts ?? [acc(1, '계정A', null), acc(2, '계정B', null), acc(3, '계정C', null)]
   const calls: Call[] = []
   let groupGets = 0
@@ -52,8 +54,10 @@ function render({ accounts, groups = [], orderStatus = 200, createStatus = 201, 
     path: '/settings/agents/accounts',
     handlers: [
       http.get(API, () => HttpResponse.json(list)),
-      http.get(GROUP_API, () => {
+      http.get(GROUP_API, async () => {
         groupGets += 1
+        if (groupsGet === 'pending') await delay('infinite')
+        if (groupsGet === 'fail') return HttpResponse.json({ message: 'x' }, { status: 500 })
         return HttpResponse.json(groups)
       }),
       http.put(`${API}/order`, async ({ request }) => {
@@ -145,6 +149,23 @@ test('noAccounts_noGroups_showsNoAccounts', async () => {
   render({ accounts: [] })
   expect(await screen.findByText('계정 없음')).toBeInTheDocument()
   expect(screen.queryByTestId(/^agent-account-group-header-/)).toBeNull()
+})
+
+// 리뷰 후속: 계정 0개면 그룹 조회가 끝나야 「계정 없음」과 그룹 머리줄을 가를 수 있다 — 그 전엔 스켈레톤, 「계정 없음」이 번쩍이지 않는다.
+test('noAccounts_groupsLoading_showsSkeleton_notNoAccounts', async () => {
+  render({ accounts: [], groupsGet: 'pending' })
+  await waitFor(() => expect(document.querySelectorAll('table [data-slot="skeleton"]').length).toBeGreaterThan(0))
+  await act(() => new Promise((r) => setTimeout(r, 50)))
+  expect(screen.queryByText('계정 없음')).toBeNull()
+})
+
+// 리뷰 후속: 계정 0개에 그룹 조회가 실패하면 「계정 없음」으로 덮지 않고 오류와 다시 시도를 보인다.
+test('noAccounts_groupsFail_showsGroupError_notNoAccounts', async () => {
+  render({ accounts: [], groupsGet: 'fail' })
+  const err = await screen.findByTestId('agent-account-group-error')
+  expect(err).toHaveTextContent('계정 그룹을 불러오지 못했습니다')
+  expect(within(err).getByRole('button', { name: /다시 시도/ })).toBeInTheDocument()
+  expect(screen.queryByText('계정 없음')).toBeNull()
 })
 
 test('ungroupedHeader_hasNoMenu_groupHeaderHas', async () => {

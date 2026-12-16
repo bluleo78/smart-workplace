@@ -137,7 +137,8 @@ export function AgentAccountsTab({ createOpen, onCreateOpenChange, newGroupReque
   const saveOrder = useReorderAgentAccounts().mutate;
 
   // 그룹(WP-2905) — 그룹 목록·만들기·이름 바꾸기·순서·삭제·계정의 그룹 바꾸기. 이름 중복(409)은 훅이 토스트 대신 던져 이름 입력 아래 문구가 된다.
-  const groupsData = useAgentAccountGroups().data;
+  const groupsQuery = useAgentAccountGroups();
+  const groupsData = groupsQuery.data;
   const groups = groupsData ?? NO_GROUPS;
   const createGroup = useCreateAgentAccountGroup();
   const renameGroup = useRenameAgentAccountGroup();
@@ -347,6 +348,17 @@ export function AgentAccountsTab({ createOpen, onCreateOpenChange, newGroupReque
                 </TableCell>
               </TableRow>
             ) : accounts.isLoading ? (
+              <TableSkeletonRows columns={COLUMNS} rows={3} />
+            ) : list.length === 0 && failedWithoutData(groupsQuery) ? (
+              // 계정 0개에 그룹 조회까지 실패하면 「계정 없음」으로 덮지 않고 오류와 다시 시도를 보인다 — 그룹이 있어도 끝내 안 보이지 않게(WP-2905 리뷰 후속).
+              // 로딩 판정보다 먼저 본다 — 다시 시도하는 동안(pending)에도 안내를 두어 스켈레톤으로 번쩍이지 않게(WP-881).
+              <TableRow>
+                <TableCell colSpan={COLUMNS}>
+                  <LoadErrorState title="계정 그룹을 불러오지 못했습니다" queries={[groupsQuery]} testId="agent-account-group-error" />
+                </TableCell>
+              </TableRow>
+            ) : list.length === 0 && groupsQuery.isLoading ? (
+              // 계정이 0개면 그룹이 있는지 알아야 「계정 없음」과 그룹 머리줄을 가른다 — 그룹 조회가 끝나기 전엔 스켈레톤.
               <TableSkeletonRows columns={COLUMNS} rows={3} />
             ) : list.length === 0 && groups.length === 0 ? (
               // 계정·그룹이 모두 없을 때만 「계정 없음」 — 계정이 0개여도 그룹이 있으면 머리줄·「비어 있음」을 그려 이름 바꾸기·삭제에 닿게 한다(WP-2905 리뷰).
