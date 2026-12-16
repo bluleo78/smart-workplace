@@ -6,6 +6,7 @@ import { mkdtempSync, mkdirSync, writeFileSync, chmodSync, existsSync, statSync,
 import { tmpdir } from 'node:os'
 import { join, dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { EventEmitter } from 'node:events'
 import {
   agyArgs,
   mcpConfigJson,
@@ -20,6 +21,7 @@ import {
   registerDriver,
   unregisterDriver,
 } from '../antigravity/lib.mjs'
+import { onceOnExit } from '../genia/external-driver.mjs'
 import { toolBlockReason, RUNNER_HEADER_SCRIPT_DENY, RUNNER_KEY_PATH_DENY } from '../genia/loop.js'
 
 const here = dirname(fileURLToPath(import.meta.url))
@@ -128,6 +130,32 @@ test('guardDecision: 문자열 인자도 검사한다(JSON 이면 풀고, 아니
   assert.equal(withArgs(JSON.stringify({ CommandLine: 'git status' })), undefined)
 })
 
+// WP-2913 리뷰 2차 — 인자 이름 목록 밖·배열·중첩 값도 보고, 폴더 이름을 글롭·따옴표로 숨겨도 키 파일 이름이 보이면 막는다.
+test('guardDecision: 모든 문자열 인자(목록 밖·배열·중첩)와 경로 없는 mcp_config.json 이름을 막는다', () => {
+  const run = (CommandLine) => guardDecision({ toolCall: { name: 'run_command', args: { CommandLine } } })
+  const withArgs = (name, args) => guardDecision({ toolCall: { name, args } })
+  assert.equal(run('cat ~/.gem*/config/mcp_config.json'), RUNNER_KEY_PATH_DENY)
+  assert.equal(run('cat ~/.gem"ini"/config/mcp_config.json'), RUNNER_KEY_PATH_DENY)
+  assert.equal(run('find ~ -name mcp_config.json -exec cat {} +'), RUNNER_KEY_PATH_DENY)
+  assert.equal(withArgs('future_tool', { SomeNewField: '/h/.gemini/config/mcp_config.json' }), RUNNER_KEY_PATH_DENY)
+  assert.equal(withArgs('multi_read', { Paths: ['/repo/a.md', '/h/.gemini/antigravity-cli/x'] }), RUNNER_KEY_PATH_DENY)
+  assert.equal(withArgs('nested', { Spec: { Target: { File: '/h/.genia-works/keys/kodi' } } }), RUNNER_KEY_PATH_DENY)
+  assert.equal(withArgs('multi_read', JSON.stringify({ Paths: ['mcp_config.json'] })), RUNNER_KEY_PATH_DENY)
+  assert.equal(withArgs('multi_read', { Paths: ['/repo/a.md', '/repo/b.md'], Depth: 3 }), undefined)
+  // 파일 본문·글 내용 인자는 읽기·실행 대상이 아니라 보지 않는다 — 이 연동 코드·README 를 고치거나 글에 적는 일은 막지 않는다.
+  assert.equal(withArgs('write_to_file', { TargetFile: '/repo/README.md', CodeContent: '~/.gemini/config/mcp_config.json 에 키를 적는다' }), undefined)
+  assert.equal(withArgs('replace_file_content', { TargetFile: '/repo/lib.mjs', ReplacementChunks: [{ TargetContent: 'mcp_config.json', ReplacementContent: 'x' }] }), undefined)
+  assert.equal(withArgs('add_comment', { issueKey: 'WP-1', body: '~/.gemini 아래 mcp_config.json' }), undefined)
+  assert.equal(withArgs('write_to_file', { TargetFile: '/h/.gemini/config/mcp_config.json', CodeContent: '{}' }), RUNNER_KEY_PATH_DENY)
+  // 내용 인자는 이름이 정확히 같을 때만 뺀다 — 이름에 그 낱말이 든 경로 인자는 본다.
+  assert.equal(withArgs('open_notebook', { NotebookPath: '/h/.gemini/config/mcp_config.json' }), RUNNER_KEY_PATH_DENY)
+  // 헤더 스크립트 실행도 인자 이름(CommandLine)에 기대지 않는다.
+  assert.equal(withArgs('future_shell', { Command: 'sh /x/scripts/gw-headers --authorization' }), RUNNER_HEADER_SCRIPT_DENY)
+  // 다른 실행기에는 번지지 않는다.
+  assert.equal(toolBlockReason('bash', { command: 'cat mcp_config.json' }, { cli: 'opencode' }), undefined)
+  assert.equal(toolBlockReason('x', { Other: ['/h/.gemini/config/mcp_config.json'] }, { cli: 'codex' }), undefined)
+})
+
 // WP-2913 리뷰 — 겹친 / 정리는 실행기 비밀 경로만이 아니라 키 저장소·헤더 스크립트 판정에도 쓴다(모든 실행기).
 test('toolBlockReason: //·/./ 정리를 키 저장소·헤더 스크립트 판정에도 쓴다', () => {
   assert.equal(toolBlockReason('bash', { command: 'cat ~//.genia-works/keys/x' }, { cli: 'opencode' }), RUNNER_KEY_PATH_DENY)
@@ -152,6 +180,35 @@ test('registerDriver·unregisterDriver: 살아 있는 다른 구동기가 있으
   assert.deepEqual(readdirSync(dir), [String(process.pid)])
   // 폴더가 없으면 false.
   assert.equal(unregisterDriver(join(dir, 'none'), self), false)
+})
+
+// WP-2913 리뷰 2차 — registerDriver 는 내 표시를 남기기 전에 센 「살아 있는 다른 구동기」 여부를 돌려준다(없으면 시작 때 남은 키를 지운다).
+test('registerDriver: 내 표시 전에 센 살아 있는 다른 구동기 여부를 돌려준다(나·죽은 표시는 세지 않는다)', () => {
+  const dir = join(mkdtempSync(join(tmpdir(), 'agy-drv-')), 'gw-drivers')
+  const self = 2_000_000_011
+  assert.equal(registerDriver(dir, 2_000_000_012), false) // 죽은 칸이 남긴 표시
+  assert.equal(registerDriver(dir, self), false)
+  assert.equal(registerDriver(dir, self), false) // 내 표시가 이미 있어도 나는 세지 않는다
+  registerDriver(dir, process.pid)
+  assert.equal(registerDriver(dir, self), true)
+})
+
+// WP-2913 리뷰 2차 — 신호가 아닌 정상 종료·잡지 못한 예외로 끝나도 키 항목을 한 번 뺀다.
+test('onceOnExit: exit 에서 한 번만 정리하고, 잡지 못한 예외로 죽을 때도 정리한다', () => {
+  const proc = new EventEmitter()
+  let n = 0
+  const once = onceOnExit(() => n++, proc)
+  once()
+  proc.emit('exit', 0)
+  assert.equal(n, 1)
+  const dir = mkdtempSync(join(tmpdir(), 'agy-exit-'))
+  const mark = join(dir, 'cleaned')
+  const lib = JSON.stringify(join(root, 'genia', 'external-driver.mjs'))
+  const script = `import { onceOnExit } from ${lib}; import { writeFileSync } from 'node:fs'; onceOnExit(() => writeFileSync(${JSON.stringify(mark)}, 'y')); setTimeout(() => { throw new Error('boom') }, 0)`
+  const r = spawnSync('node', ['--input-type=module', '-e', script], { encoding: 'utf8' })
+  assert.notEqual(r.status, 0)
+  assert.ok(r.stderr.includes('boom'), r.stderr) // 기본 처리(스택 출력·비정상 종료)는 그대로다
+  assert.equal(readFileSync(mark, 'utf8'), 'y')
 })
 
 // WP-2913 리뷰 — 칸들이 한꺼번에 끝날 때(tmux 세션 종료)도 각 칸이 제 표시를 먼저 지우고 세므로, 늦게 센 마지막 칸은 false(키를 뺀다).
@@ -321,9 +378,11 @@ test('writePrivateFile: 폴더를 만들고 0600 으로 쓰며 임시 파일을 
   assert.deepEqual(readdirSync(join(dir, 'a', 'b')), ['mcp_config.json'])
 })
 
-test('nextConversation: 대화 id 가 있으면 그것, 없고 실패면 새 대화(undefined), 그 밖엔 지금 대화 유지', () => {
+// WP-2913 리뷰 2차 — 실패한 회차는 대화 id 가 보였어도 새 대화로(opencode nextSession 과 같은 규칙).
+test('nextConversation: 실패면 새 대화(undefined), 성공이면 새 대화 id, 없으면 지금 대화 유지', () => {
   assert.equal(nextConversation({ id: 'C2', code: 0, current: 'C1' }), 'C2')
-  assert.equal(nextConversation({ id: 'C2', code: 3, current: 'C1' }), 'C2')
+  assert.equal(nextConversation({ id: 'C2', code: 3, current: 'C1' }), undefined)
+  assert.equal(nextConversation({ id: 'C2', code: null, current: 'C1' }), undefined)
   assert.equal(nextConversation({ id: undefined, code: 3, current: 'C1' }), undefined)
   assert.equal(nextConversation({ id: undefined, code: 0, current: 'C1' }), 'C1')
   assert.equal(nextConversation({ id: undefined, code: null, current: 'C1' }), undefined)

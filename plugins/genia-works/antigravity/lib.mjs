@@ -146,11 +146,16 @@ function argsObject(args) {
 /**
  * 같은 HOME 에서 도는 구동기 표시(WP-2913 리뷰) — 한 AI 의 여러 프로젝트 칸이 같은 ~/.gemini/config/mcp_config.json 을 쓰므로,
  * 한 칸이 끝날 때 다른 칸이 아직 돌면 키 항목을 빼지 않는다. dir 아래에 pid 이름의 빈 파일을 둔다.
+ * 내 표시를 남기기 전에 센 「살아 있는 다른 구동기가 있는지」를 돌려준다 — 없으면 구동기는 앞 구동기가 강제 종료(SIGKILL 등)로
+ * 남긴 키 항목을 시작할 때 지운다(WP-2913 리뷰 2차).
  */
 export function registerDriver(dir, pid = process.pid) {
   mkdirSync(dir, { recursive: true, mode: 0o700 })
+  const others = liveOthers(dir, pid)
   writeFileSync(join(dir, String(pid)), '')
+  return others
 }
+
 
 /**
  * 내 표시를 지우고 살아 있는 다른 구동기가 남았는지 돌려준다. 죽은 프로세스의 표시는 함께 지운다.
@@ -159,11 +164,11 @@ export function registerDriver(dir, pid = process.pid) {
 export function unregisterDriver(dir, pid = process.pid) {
   // 내 표시를 먼저 지운 뒤 센다 — 칸들이 한꺼번에 끝나도 늦게 센 칸은 앞 칸의 표시가 이미 지워져 있어, 마지막 칸이 늘 키를 뺀다.
   rmSync(join(dir, String(pid)), { force: true })
-  return liveOthers(dir)
+  return liveOthers(dir, pid)
 }
 
-// dir 의 표시 가운데 살아 있는 프로세스가 있는지 — 죽은 프로세스의 표시는 지운다. 폴더를 읽지 못하면 false.
-function liveOthers(dir) {
+// dir 의 표시 가운데 살아 있는 다른 프로세스(self 는 빼고)가 있는지 — 죽은 프로세스의 표시는 지운다. 폴더를 읽지 못하면 false.
+function liveOthers(dir, self) {
   let names
   try {
     names = readdirSync(dir)
@@ -172,7 +177,7 @@ function liveOthers(dir) {
   }
   let alive = false
   for (const name of names) {
-    if (!/^[0-9]+$/.test(name)) continue
+    if (!/^[0-9]+$/.test(name) || Number(name) === self) continue
     if (isAlive(Number(name))) alive = true
     else rmSync(join(dir, name), { force: true })
   }
@@ -207,11 +212,10 @@ export function writePrivateFile(path, text) {
 }
 
 /**
- * 한 회차가 끝난 뒤 이어 갈 대화 — 새 대화 id 가 보이면 그것, 안 보였는데 회차가 실패(종료 코드 0 아님·신호 종료)했으면 undefined(다음엔 새 대화로 —
- * 지워진 대화를 계속 붙잡지 않게), 그 밖에는 지금 대화를 그대로 둔다.
+ * 한 회차가 끝난 뒤 이어 갈 대화 — 회차가 실패(종료 코드 0 아님·신호 종료)했으면 대화 id 가 보였어도 undefined(다음엔 새 대화로 —
+ * 문맥이 넘치거나 지워진 대화를 계속 붙잡지 않게 — WP-2913 리뷰 2차. opencode nextSession 은 출력 없이 끝난 실패면 세션을 두지만, agy 는 실패한 회차를 모두 새 대화로), 성공이면 새 대화 id, 없으면 지금 대화.
  */
 export function nextConversation({ id, code, current }) {
-  if (id) return id
   if (code !== 0) return undefined
-  return current
+  return id ?? current
 }

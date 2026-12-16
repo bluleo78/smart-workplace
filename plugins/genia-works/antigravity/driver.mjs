@@ -33,8 +33,9 @@ runExternalDriver({
     const hooksFile = join(config, 'hooks.json')
     // 같은 HOME 의 다른 칸이 도는지 알기 위한 표시 — 끝날 때 다른 칸이 살아 있으면 키 항목을 빼지 않는다.
     const drivers = join(config, 'gw-drivers')
+    let others = true
     try {
-      registerDriver(drivers)
+      others = registerDriver(drivers)
     } catch (e) {
       log('구동기 표시를 남기지 못했습니다: ' + e.message)
     }
@@ -57,6 +58,9 @@ runExternalDriver({
         log('agy 설정 파일에서 키 항목을 빼지 못했습니다: ' + e.message)
       }
     }
+    // 시작할 때 살아 있는 다른 구동기가 없으면 앞 구동기가 강제 종료로 남긴 키 항목을 지운다(WP-2913 리뷰 2차) — 다음 회차가 새로 쓰기 전까지
+    // 키가 놓여 있지 않게. 표시를 남기지 못했으면(others=true) 다른 칸을 몰라 건드리지 않는다.
+    if (!others) dropKey()
     // 설정 파일은 매 회차 쓴다 — 키 교체·플러그인 경로 변화가 바로 반영되게. guard(hooks.json)를 먼저 걸고, 그게 실패하면 키 파일은 쓰지 않고
     // 앞 회차가 남긴 키 항목도 뺀다(guard 없이 키만 놓이면 셸 도구로 읽힌다 — WP-2913 리뷰). 지금 파일이 JSON 으로 읽히지 않거나(사람이 고치다 깨짐)
     // 읽지 못하면 덮어쓰지 않고 로그만 남긴다. 실패해도 회차는 부른다 — MCP 없이 일하다 신원 확인에서 멈추는 쪽이 낫다.
@@ -103,6 +107,7 @@ runExternalDriver({
       },
       // 구동기가 끝날 때 키를 디스크에 남기지 않는다 — mcp_config.json 에서 genia-works 항목만 뺀다(다른 서버는 둔다). 실패해도 종료는 막지 않는다.
       // 같은 HOME 에 살아 있는 다른 칸(같은 AI 의 다른 프로젝트)이 있으면 빼지 않는다 — 그 칸이 MCP 없이 돌게 되므로(WP-2913 리뷰).
+      // 신호뿐 아니라 정상 종료·잡지 못한 예외로 끝날 때도 runExternalDriver 가 한 번 부른다(WP-2913 리뷰 2차).
       shutdown() {
         if (!unregisterDriver(drivers)) dropKey()
       },
