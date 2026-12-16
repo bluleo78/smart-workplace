@@ -185,10 +185,10 @@ describe('새 이슈 대화상자 — AI 에게 맡기기 (WP-1315)', () => {
   test('맡길 수 있는 AI 가 없으면 안내를 보이고 버튼은 「생성」 그대로다 — 누르면 작업만 만든다', async () => {
     const { user, sent, dialog } = await openCreate({ agents: [] })
     await user.click(within(dialog).getByTestId('create-ai-handoff-toggle'))
-    expect(await within(dialog).findByTestId('create-ai-handoff-no-agent')).toHaveTextContent('맡길 수 있는 AI 가 없습니다')
+    expect(await within(dialog).findByTestId('create-ai-handoff-no-agent')).toHaveTextContent('맡길 수 있는 AI가 없습니다')
     // WP-2563: 세 조건을 모두 알리고 에이전트 설정으로 안내한다.
     const notice = within(dialog).getByTestId('create-ai-handoff-no-agent')
-    expect(notice).toHaveTextContent('서버가 실행하는 AI 가 아래 조건을 모두 갖췄는지 확인해 주세요')
+    expect(notice).toHaveTextContent('서버가 실행하는 AI가 아래 조건을 모두 갖췄는지 확인해 주세요')
     expect(notice).toHaveTextContent('이 프로젝트의 구성원으로 들어 있음')
     expect(notice).toHaveTextContent('실행 방식이 내부(서버 실행)이고 활성 상태')
     expect(notice).toHaveTextContent('에이전트에 서버가 쓸 수 있는 AI 계정(키)이 연결되어 있음')
@@ -251,7 +251,7 @@ describe('새 이슈 대화상자 — AI 에게 맡기기 (WP-1315)', () => {
     const { user, dialog } = await openCreate({ agents: [], admin: false, projectFails: true })
     await user.click(within(dialog).getByTestId('create-ai-handoff-toggle'))
     const notice = await within(dialog).findByTestId('create-ai-handoff-no-agent')
-    await waitFor(() => expect(notice).toHaveTextContent('맡길 수 있는 AI 가 없습니다'))
+    await waitFor(() => expect(notice).toHaveTextContent('맡길 수 있는 AI가 없습니다'))
     // 조회가 끝나 실패로 확정될 시간을 준 뒤에도 팀 안내가 나오지 않는다.
     await new Promise((r) => setTimeout(r, 300))
     expect(notice).not.toHaveTextContent('관리자')

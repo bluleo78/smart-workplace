@@ -223,9 +223,9 @@ export function locationOptionLabel(l: AgentLocation, markDefault = true): strin
   return `${l.name}${markDefault && l.isDefault ? ' (기본)' : ''} · ${freeSeats(l)}명 더 띄울 수 있음`;
 }
 
-/** 실행 전 확인의 「실행 환경 여유」 설명 — 「PoC 에는 AI 를 4명까지 띄울 수 있고 지금 2명이 쓰고 있어요」. */
+/** 실행 전 확인의 「실행 환경 여유」 설명 — 「PoC 에는 AI를 4명까지 띄울 수 있고 지금 2명이 쓰고 있어요」. */
 export function locationCapacityText(l: Pick<AgentLocation, 'name' | 'capacity' | 'used'>): string {
-  return `${l.name} 에는 AI 를 ${l.capacity}명까지 띄울 수 있고 지금 ${l.used}명이 쓰고 있어요`;
+  return `${l.name} 에는 AI를 ${l.capacity}명까지 띄울 수 있고 지금 ${l.used}명이 쓰고 있어요`;
 }
 
 /** 사용량을 잴 수 없는 이유(WP-1280) — 그 실행 환경 클러스터에 metrics-server 가 없다(runner 가 사용량 API 404 로 알린다). */
@@ -245,7 +245,7 @@ export function metricsUnavailable(location: Pick<AgentLocation, 'metricsAvailab
  */
 export function locationDeleteBlockReason(l: Pick<AgentLocation, 'isDefault' | 'settingCount'>): string | null {
   if (l.isDefault) return '기본 실행 환경은 지울 수 없어요';
-  if (l.settingCount > 0) return '이 실행 환경을 쓰는 AI 가 있어 지울 수 없어요';
+  if (l.settingCount > 0) return '이 실행 환경을 쓰는 AI가 있어 지울 수 없어요';
   return null;
 }
 

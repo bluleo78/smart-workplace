@@ -160,7 +160,7 @@ export function ReportSettings({ projectKey, canManage }: ReportSettingsProps) {
         label={<label htmlFor="settings-report-enabled">정기 리포트</label>}
         description={
           <>
-            켜면 정한 때마다 지난 회차를 AI 가 노트에 리포트로 써요.
+            켜면 정한 때마다 지난 회차를 AI가 노트에 리포트로 써요.
             {nextRun && <span className="block">다음 리포트 {nextRun}</span>}
           </>
         }

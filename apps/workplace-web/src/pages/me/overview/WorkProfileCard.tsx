@@ -139,7 +139,7 @@ function ProfileBody({ profile }: { profile: WorkProfile }) {
           // 첫 분석 중처럼 아직 요약이 없으면 자리만 잡아 둔다(결과가 오면 같은 자리에 들어선다).
           profile.status === 'PENDING' && <Skeleton className="h-12 w-full" />
         )}
-        <p className="text-xs text-muted-foreground">AI 가 끝낸 이슈의 제목·본문·라벨·검토 기록을 읽고 씁니다. 나만 볼 수 있어요.</p>
+        <p className="text-xs text-muted-foreground">AI가 끝낸 이슈의 제목·본문·라벨·검토 기록을 읽고 씁니다. 나만 볼 수 있어요.</p>
       </div>
       <div className="space-y-3">
         <CountGroup title="주요 업무" items={profile.tasks} testId="work-profile-tasks" />

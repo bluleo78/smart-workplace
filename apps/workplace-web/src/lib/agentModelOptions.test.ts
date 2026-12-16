@@ -123,7 +123,7 @@ describe('modelFieldOptions', () => {
 
     expect(r.status).toBe('awaitingReport')
     expect(values(r)).toEqual(['opus', 'sonnet'])
-    expect(r.hint).toBe('AI 를 한 번 켜면 그 계정의 모델 목록이 보여요.')
+    expect(r.hint).toBe('AI를 한 번 켜면 그 계정의 모델 목록이 보여요.')
     expect(r.hint).not.toContain('불러오지 못해')
   })
 
@@ -181,7 +181,7 @@ describe('modelFieldOptions', () => {
 })
 
 // WP-1410 — OpenCode 템플릿(account opencode): 서버가 OpenAI 호환 연결의 모델을 실시간으로 조회한다. 로그인 계정이 아니므로
-// 「AI 를 한 번 켜면 목록이 보여요」(awaitingReport) 안내는 뜨지 않는다.
+// 「AI를 한 번 켜면 목록이 보여요」(awaitingReport) 안내는 뜨지 않는다.
 describe('modelFieldOptions — OpenCode 템플릿(opencode 계정)', () => {
   const OPENCODE_FIELD: AgentTemplateConfigField = {
     key: 'model',

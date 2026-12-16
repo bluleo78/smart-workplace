@@ -72,7 +72,7 @@ function markerWidget(name: string, key: string): HTMLElement {
   el.contentEditable = 'false'
   el.dataset.testid = 'wiki-ai-marker'
   el.dataset.tagKey = key // ✦ 전용이던 정렬 키 속성 이름을 공용으로 바꿨다 — ✦ 태그와 원격 커서 이름표가 같은 키 속성으로 함께 정렬된다(wikiTagLayout fitTags)
-  el.setAttribute('aria-label', name ? `${name} 님의 AI 가 작성 중` : 'AI 가 작성 중')
+  el.setAttribute('aria-label', name ? `${name} 님의 AI가 작성 중` : 'AI가 작성 중')
   const caret = document.createElement('span')
   caret.className = 'wiki-ai-marker__caret'
   const tag = document.createElement('span')

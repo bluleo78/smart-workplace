@@ -153,7 +153,7 @@ export function LoginInfoField({ provider, value, onChange, check }: Props) {
           (check.ok ? (
             <p className="rounded-md bg-success-subtle px-3 py-2 text-xs text-success" data-testid="login-info-check">
               {label} 정보예요{check.account ? ` · ${check.account}` : ''}
-              {check.expiresAt ? ` · 로그인 만료 ${formatMonthDayClock(check.expiresAt.toISOString())}(이후 AI 가 스스로 갱신)` : ''}
+              {check.expiresAt ? ` · 로그인 만료 ${formatMonthDayClock(check.expiresAt.toISOString())}(이후 AI가 스스로 갱신)` : ''}
             </p>
           ) : (
             <p className="rounded-md bg-destructive/10 px-3 py-2 text-xs text-destructive" data-testid="login-info-check">

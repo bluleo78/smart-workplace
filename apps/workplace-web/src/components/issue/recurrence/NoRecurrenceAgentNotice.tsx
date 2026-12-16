@@ -48,7 +48,7 @@ export function NoRecurrenceAgentNotice({ lead, testId, personal = false }: { le
       ) : (
         <>
           <p>
-            {lead} 서버가 실행하는 AI 가 아래 조건을 모두 갖췄는지 확인해 주세요.
+            {lead} 서버가 실행하는 AI가 아래 조건을 모두 갖췄는지 확인해 주세요.
           </p>
           <ul className="list-disc space-y-0.5 pl-4">
             <li>이 프로젝트의 구성원으로 들어 있음</li>

@@ -71,7 +71,7 @@ export function ReportSettingsDialog({ open, onOpenChange }: { open: boolean; on
       <DialogContent data-testid="me-report-settings" data-help="me.reports.settings">
         <DialogHeader>
           <DialogTitle>보고서 설정</DialogTitle>
-          <DialogDescription>매일 아침 어제 한 일을 AI 가 내 노트에 일일 보고로 정리해요. 나만 볼 수 있어요.</DialogDescription>
+          <DialogDescription>매일 아침 어제 한 일을 AI가 내 노트에 일일 보고로 정리해요. 나만 볼 수 있어요.</DialogDescription>
         </DialogHeader>
         {open && <SettingsBody />}
       </DialogContent>
