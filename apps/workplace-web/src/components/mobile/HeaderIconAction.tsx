@@ -8,6 +8,7 @@ export function HeaderIconAction({
   onClick,
   disabled,
   softDisabled,
+  busy,
   tone = 'primary',
   children,
   'data-testid': testId,
@@ -22,6 +23,8 @@ export function HeaderIconAction({
    * 잠긴 순간 초점이 body 에 남는다. 누르면 아무 일도 하지 않는다.
    */
   softDisabled?: boolean
+  /** 누른 동작이 반영되기 전(비긴급 전환 등) — aria-busy 로 알리고 살짝 흐리게 한다(WP-2929). */
+  busy?: boolean
   /** primary = 화면의 주 동작(보내기·＋), default = 곁 동작(📎 첨부 등) — 주 동작보다 덜 눈에 띄게 기본 글자색. */
   tone?: 'primary' | 'default'
   children: ReactNode
@@ -39,9 +42,10 @@ export function HeaderIconAction({
       onClick={softDisabled ? undefined : onClick}
       disabled={disabled}
       aria-disabled={softDisabled || undefined}
+      aria-busy={busy || undefined}
       className={cn(
         // 꺼진 상태는 활성 색과 확실히 구분되게 muted 글자색으로(주 색을 흐리게만 하면 켜진 것처럼 보였다).
-        'flex h-11 w-11 shrink-0 items-center justify-center disabled:text-muted-foreground disabled:opacity-60 aria-disabled:pointer-events-none aria-disabled:text-muted-foreground aria-disabled:opacity-60 [&_svg]:h-5 [&_svg]:w-5',
+        'flex h-11 w-11 shrink-0 items-center justify-center disabled:text-muted-foreground disabled:opacity-60 aria-disabled:pointer-events-none aria-disabled:text-muted-foreground aria-disabled:opacity-60 aria-busy:opacity-70 [&_svg]:h-5 [&_svg]:w-5',
         tone === 'primary' ? 'text-primary' : 'text-foreground',
       )}
     >

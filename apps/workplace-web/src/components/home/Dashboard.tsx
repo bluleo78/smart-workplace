@@ -108,7 +108,9 @@ export function Dashboard() {
               // disabled 가 아니라 aria-disabled — 편집을 끝낸 순간 잠겨 있어도(접기 저장 중·조회 실패) 초점을 받아야 한다(WP-2594 리뷰 후속).
               // 눌러도(키보드 Enter) 아무 일도 하지 않게 잠긴 동안은 onClick 을 떼고, enterEdit 도 canEnterEdit 를 다시 검사한다.
               aria-disabled={!edit.canEnterEdit}
-              className="aria-disabled:pointer-events-none aria-disabled:opacity-50"
+              // 편집 화면이 반영되기 전(비긴급 전환, WP-2929) — 눌린 것을 알리고 살짝 흐리게 한다.
+              aria-busy={edit.entering || undefined}
+              className="aria-disabled:pointer-events-none aria-disabled:opacity-50 aria-busy:opacity-70"
               onClick={edit.canEnterEdit ? edit.enterEdit : undefined}
             >
               <Pencil className="h-4 w-4" />
@@ -137,6 +139,7 @@ export function Dashboard() {
               label="홈 편집"
               data-testid="dashboard-edit-toggle"
               softDisabled={!edit.canEnterEdit}
+              busy={edit.entering}
               onClick={edit.enterEdit}
             >
               <Pencil />
@@ -188,7 +191,7 @@ export function Dashboard() {
                 size="sm"
                 data-testid="dashboard-edit-save"
                 // 위젯이 하나도 없으면 서버가 거부하므로 미리 막는다 — 안내는 목록 자리의 빈 상태가 한다(WP-520).
-                disabled={edit.isSaving || draft.length === 0}
+                disabled={edit.saveBlocked || draft.length === 0}
                 onClick={edit.saveEdit}
               >
                 {edit.isSaving ? '저장 중…' : '저장'}

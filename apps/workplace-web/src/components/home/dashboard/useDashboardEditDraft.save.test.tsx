@@ -21,7 +21,7 @@ const saved: DashboardWidgetConfig[] = [{ id: 'my_tasks', type: 'my_tasks', coun
 beforeEach(() => toastError.mockClear())
 
 /** 레이아웃 조회 + 편집 초안 훅을 Dashboard 와 같은 방식으로 엮는다(provider 밖 = 로컬 저장소). */
-function setup(putStatus: 200 | 409 | 500) {
+function setup(putStatus: 200 | 409 | 500, collapse = { saving: false }) {
   const state = { gets: 0, puts: [] as { version?: number }[] }
   server.use(
     http.get('/api/v1/me/dashboard', () => {
@@ -45,7 +45,7 @@ function setup(putStatus: 200 | 409 | 500) {
         device: 'desktop',
         savedWidgets: q.data?.widgets,
         savedVersion: q.data?.version,
-        collapseSaving: false,
+        collapseSaving: collapse.saving,
         layoutFailed: false,
       })
       return { q, edit }
@@ -94,4 +94,20 @@ test('편집 저장이 409 가 아닌 실패면 편집을 끝내지 않고 초�
   expect(result.current.edit.draft.find((w) => w.id === 'my_tasks')?.hidden).toBe(true)
   // 충돌이 아니면 재조회하지 않는다(초안이 그대로 남으므로 기준 레이아웃도 그대로다).
   expect(state.gets).toBe(1)
+})
+
+// 편집 진입은 비긴급 전환이라(WP-2929) 클릭과 반영 사이에 접기 저장이 시작될 수 있다 — 그 응답이 편집 저장을 덮지 않게
+// 접기 저장 중에는 편집 저장을 보내지 않는다.
+test('접기 저장 중에는 편집 저장을 보내지 않는다 (WP-2929)', async () => {
+  const collapse = { saving: false }
+  const { state, result, rerender } = setup(200, collapse)
+  await waitFor(() => expect(result.current.edit.canEnterEdit).toBe(true))
+  act(() => result.current.edit.enterEdit())
+  expect(result.current.edit.editing).toBe(true)
+  collapse.saving = true
+  rerender()
+  act(() => result.current.edit.saveEdit())
+  await new Promise((r) => setTimeout(r, 50))
+  expect(state.puts).toHaveLength(0)
+  expect(result.current.edit.editing).toBe(true)
 })
