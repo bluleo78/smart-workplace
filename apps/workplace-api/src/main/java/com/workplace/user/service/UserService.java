@@ -43,6 +43,7 @@ import com.workplace.user.exception.UserNotFoundException;
 import com.workplace.user.outbound.AgentDeleted;
 import com.workplace.user.outbound.AgentRuntimeChanged;
 import com.workplace.user.outbound.DepartmentMembersGrown;
+import com.workplace.user.outbound.MemberProfileChanged;
 import com.workplace.user.outbound.WorkspaceMembershipSuspended;
 import com.workplace.user.repository.UserGroupRepository;
 import com.workplace.user.repository.UserRepository;
@@ -649,6 +650,10 @@ public class UserService {
     }
 
     userRepository.update(userId, name, email);
+    // WP-2898: 연락처 목록에 보이는 이름·이메일이 실제로 달라졌을 때만 알린다(공백만 다른 저장·같은 값 재저장은 제외).
+    if (!Objects.equals(name, user.name()) || !Objects.equals(email, user.email())) {
+      publisher.publishEvent(new MemberProfileChanged(TenantContext.require(), userId));
+    }
   }
 
   /**

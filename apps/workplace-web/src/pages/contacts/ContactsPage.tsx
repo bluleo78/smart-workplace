@@ -27,6 +27,7 @@ import { buildContactsContext } from '@/lib/aiScreenContext/builders/contacts'
 import { pickContactAfterDelete } from '@/lib/contactDeleteFocus'
 import { decodeContactParam, encodeContactParam } from '@/lib/contactParam'
 import { contactResultAnnouncement, contactResultKey } from '@/lib/contactResultAnnouncement'
+import { flattenUniqueCursorPages } from '@/lib/cursorPaging'
 import { failedWithoutData } from '@/lib/queryFailure'
 import { SELECTED_SURFACE_CLASS } from '@/lib/selectionStyles'
 import { andParticle, cn } from '@/lib/utils'
@@ -43,6 +44,9 @@ import { useFavoritePending, useToggleFavorite } from '../../hooks/queries/useFa
 import { useGroupMemberSearch } from '../../hooks/queries/useGroupMemberSearch'
 import { useUserGroups } from '../../hooks/queries/useUserGroups'
 import type { ContactSummary, ContactTypeFilter } from '../../types/contact'
+
+/** 연락처 행의 고유 키 — 멤버·외부 연락처는 id 공간이 달라 종류를 함께 쓴다. 합본 중복 거르기와 React key 가 같은 규칙을 쓰게 한곳에 둔다(WP-2898). */
+const contactRowKey = (c: Pick<ContactSummary, 'type' | 'id'>) => `${c.type}-${c.id}`
 
 // 한 줄 목록 항목 — 멤버/외부 배지 + 이름·보조정보 + 호버 시 즐겨찾기 별 버튼.
 // 중첩 button 방지를 위해 행 컨테이너는 div, 선택 클릭은 inner button, 별은 형제 button.
@@ -435,7 +439,8 @@ export function ContactsPage() {
   // 목록 스크롤 요소 — 무한 스크롤 sentinel 의 root(WP-182). 콜백 ref 라 마운트 후 재부착된다.
   const [listScrollEl, setListScrollEl] = useState<HTMLDivElement | null>(null)
 
-  const items = data?.pages.flatMap((p) => p.items) ?? []
+  // 이름이 커서 키라 받는 사이 개명되면 같은 연락처가 두 페이지에 온다 — 행 key 와 같은 규칙으로 한 번만(WP-2898)
+  const items = flattenUniqueCursorPages(data?.pages, contactRowKey)
   // WP-2875: 삭제 확인 뒤 초점 복귀. 확인 창이 닫히는 순간 Radix 가 아직 살아 있는 삭제 단추로 초점을 돌리고,
   // 삭제 성공 뒤 상세가 닫히며 그 단추가 사라져 초점이 BODY 로 떨어진다 — 상세를 닫은 뒤 초점이 사라졌을 때만
   // 인접 행(다음 → 이전) → 검색 칸 → 「새 외부 연락처」 로 옮긴다. 목록 갱신 지연을 위해 50ms 간격 최대 8회 다시 확인한다.
@@ -684,7 +689,7 @@ export function ContactsPage() {
               <div ref={setListScrollEl} className="flex-1 overflow-y-auto">
                 {items.map((c) => (
                   <ContactRow
-                    key={`${c.type}-${c.id}`}
+                    key={contactRowKey(c)}
                     c={c}
                     active={selected?.type === c.type && selected?.id === c.id}
                     onSelect={selectRow}
