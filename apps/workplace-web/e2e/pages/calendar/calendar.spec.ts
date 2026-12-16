@@ -1,6 +1,6 @@
 // 캘린더 E2E — 브라우저가 필요한 판정만 남겼다(WP-966).
 // - @wiring: /calendar 진입 → 일정 API → 월 보기 칩 + 보기 전환(화면당 1건)
-// - @layout: 데스크톱 목록 보기 세로 스크롤(WP-1662), 상세 전 참석자 줄 자리(높이),주 보기 종일 칸 정렬·날짜 열 높이·겹치는 일정 나란히(WP-1138)·좁은 칸 넘침과 빈 열 넓히기(WP-1154), 모바일 오늘 배지 넘침, lg 경계를 넘어도 그리드 유지(WP-1472)
+// - @layout: 데스크톱 목록 보기 세로 스크롤(WP-1662), 상세 전 참석자 줄 자리(높이),주 보기 종일 칸 정렬·날짜 열 높이·겹치는 일정 나란히(WP-1138)·좁은 칸 넘침과 빈 열 넓히기(WP-1154)·맞닿은 일정 2px 틈(WP-2927), 모바일 오늘 배지 넘침, lg 경계를 넘어도 그리드 유지(WP-1472)
 // - @input: 주 보기 시간 구간 끌어 만들기(끌기·한 칸 누르기·저장을 한 로드에서)
 // 헤더 접근성 이름·요일·오늘 강조·일정 색·반복 회차 표시, 만들기·수정·삭제·반복 범위 선택 payload, 일정 폼 입력·검증은
 // src/pages/calendar/calendarPage.test.tsx·calendarEventDialog.test.tsx(renderScreen)가 지킨다.
@@ -272,6 +272,27 @@ test.describe('주 보기 종일·시간 그리드 기하 (KST 고정)', { tag: 
     // 1열(짧은1 자리)과 2열(짧은2 자리 — 11시엔 비어 있음) 두 열을 차지해 칸 오른쪽 2px 안쪽까지 닿는다.
     expect(m.width, '뒤 일정 폭이 한 열보다 넓다').toBeGreaterThan(m.laneWidth * 1.5)
     expect(Math.abs(m.columnRight - 2 - m.right), '칸 오른쪽 끝까지').toBeLessThan(1.5)
+  })
+
+  // WP-2927: 맞닿은(11:30) 두 시간 일정 사이에 배경이 보이는 2px 틈 — 레이아웃 top 을 그대로 두고 그리기 높이만 2px 줄여
+  // 만든 틈이라, 첫 블록 아래 끝 + 2px 가 둘째 블록 위 끝과 같아야 한다. jsdom 은 실제 상자 기하를 잴 수 없어 @layout.
+  // 태그는 위 describe 의 @layout 이 그대로 적용된다 — 테스트에 다시 주면 두 곳이 갱신 때 어긋난다.
+  test('맞닿은 시간 일정 두 블록 사이에 2px 틈이 있다', async ({ authenticatedPage: page }) => {
+    await page.clock.setFixedTime(new Date('2026-06-10T03:00:00Z'))
+    await stubCalendarEvents(page, [
+      calendarEvent({ id: 1, title: '오전 회의', startsAt: '2026-06-10T10:00:00+09:00', endsAt: '2026-06-10T11:30:00+09:00' }),
+      calendarEvent({ id: 2, title: '점심 전 회의', startsAt: '2026-06-10T11:30:00+09:00', endsAt: '2026-06-10T12:30:00+09:00' }),
+    ])
+
+    await page.goto('/calendar')
+    await page.getByTestId('calendar-view-week-btn').click()
+    await expect(page.getByTestId('calendar-event-1')).toBeVisible()
+    await expect(page.getByTestId('calendar-event-2')).toBeVisible()
+
+    // 10:00–11:30, 11:30–12:30 같은 날 일정 두 개 → 첫 블록 아래 끝 + 2px === 둘째 블록 위 끝
+    const a = (await page.getByTestId('calendar-event-1').boundingBox())!
+    const b = (await page.getByTestId('calendar-event-2').boundingBox())!
+    expect(Math.round(b.y - (a.y + a.height)), '첫 블록 아래 끝 + 2px = 둘째 블록 위 끝').toBe(2)
   })
 })
 

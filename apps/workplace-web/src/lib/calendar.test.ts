@@ -45,6 +45,7 @@ import {
   saveLastView,
   screenRange,
   shouldPromptOutlookDefault,
+  timedBlockDrawHeight,
   timedEventBox,
   timedEventColumnStyle,
   timedSegmentLabel,
@@ -484,6 +485,21 @@ describe('timedEventBox', () => {
       .toEqual({ top: 10 * 48, height: 1.5 * 48 })
     expect(timedEventBox(ev(4, '2026-11-12T10:00:00+09:00', '2026-11-12T10:05:00+09:00'), new Date('2026-11-12T00:00:00')).height)
       .toBe(16)
+  })
+})
+
+// WP-2927: 맞닿은 일정 사이 2px 틈 — 레이아웃 높이는 그대로 두고 그리기 높이만 아래쪽으로 줄인다.
+describe('timedBlockDrawHeight', () => {
+  it('18px 이상은 2px 짧게 그린다', () => {
+    expect(timedBlockDrawHeight(72)).toBe(70)   // 90분
+    expect(timedBlockDrawHeight(48)).toBe(46)   // 1시간
+    expect(timedBlockDrawHeight(18)).toBe(16)
+  })
+  it('16px 미만으로 내려가지 않는다(최소값 경계)', () => {
+    expect(timedBlockDrawHeight(17)).toBe(16)   // 덜 줄인다
+    expect(timedBlockDrawHeight(16)).toBe(16)   // 15·20분 일정(최소 16px)
+    expect(timedBlockDrawHeight(15)).toBe(16)   // 방어
+    expect(timedBlockDrawHeight(0)).toBe(16)
   })
 })
 

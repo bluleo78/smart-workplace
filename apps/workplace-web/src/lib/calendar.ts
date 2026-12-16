@@ -179,8 +179,12 @@ export function initialGridScrollTop(days: Date[], now: Date): number {
   return WORKDAY_START_HOUR * HOUR_SLOT_PX
 }
 
+// 시간 블록 레이아웃 높이의 최소(px) — 15·20분 일정이 이보다 작게 그려지지 않는다. timedEventBox(레이아웃)와
+// timedBlockDrawHeight(그리기)가 같은 수를 쓰게 한 곳에 둔다(WP-2927).
+const MIN_TIMED_BLOCK_PX = 16
+
 // 시간 그리드에서 타임드 일정 블록의 top·height(px) — 그 날에 걸친 구간만 그린다(WP-539). 자정을 넘기는 일정은 시작한 날엔
-// 시작~24시, 이어지는 날엔 0시~종료로 잘린다. 시·분만 보면 두 날 모두 시작 시각 위치의 최소 높이 조각이 됐다. 최소 16px.
+// 시작~24시, 이어지는 날엔 0시~종료로 잘린다. 시·분만 보면 두 날 모두 시작 시각 위치의 최소 높이 조각이 됐다.
 export function timedEventBox(event: CalendarEvent, day: Date): { top: number; height: number } {
   const dayStart = startOfDay(day)
   const nextDay = addDays(dayStart, 1)
@@ -191,8 +195,20 @@ export function timedEventBox(event: CalendarEvent, day: Date): { top: number; h
   const endHour = end >= nextDay ? 24 : hourOffset(end)
   return {
     top: startHour * HOUR_SLOT_PX,
-    height: Math.max((endHour - startHour) * HOUR_SLOT_PX, 16),
+    height: Math.max((endHour - startHour) * HOUR_SLOT_PX, MIN_TIMED_BLOCK_PX),
   }
+}
+
+// 맞닿은 일정 사이에 배경이 보이는 세로 틈 크기(px) — 가로 틈(timedEventColumnStyle)과 같게 2px(WP-2927).
+export const TIMED_BLOCK_GAP_PX = 2
+
+/**
+ * 시간 블록의 그리기 높이(px) — 레이아웃 높이는 그대로 두고(겹침 판정·시작 위치 유지, WP-1154 재발 방지) 그리기에서만
+ * 아래쪽을 2px 줄여 맞닿은 일정 사이에 2px 틈을 만든다(WP-2927). 위쪽을 줄이면 시각 줄·NowLine·초점 칸과 시작 위치가 어긋난다.
+ * 최소 16px — 15·20분 일정(레이아웃 최소 16px)이 틈 때문에 더 작게 그려지지 않게 한다.
+ */
+export function timedBlockDrawHeight(height: number): number {
+  return Math.max(MIN_TIMED_BLOCK_PX, height - TIMED_BLOCK_GAP_PX)
 }
 
 /**
