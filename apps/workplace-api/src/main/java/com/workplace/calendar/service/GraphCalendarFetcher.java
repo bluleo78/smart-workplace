@@ -1,12 +1,12 @@
 package com.workplace.calendar.service;
 
 import com.workplace.calendar.CalendarPalette;
-import com.workplace.calendar.dto.ShowAs;
 import com.workplace.calendar.repository.CalendarTagRepository;
 import com.workplace.calendar.repository.EventAttendeeRepository;
 import com.workplace.calendar.repository.ExternalCalendarRepository;
 import com.workplace.calendar.repository.ExternalCalendarRepository.ExternalEventRow;
 import com.workplace.global.util.Texts;
+import com.workplace.global.validation.ShowAs;
 import com.workplace.mail.dto.EmailAccountResponse;
 import com.workplace.mail.dto.MailProvider;
 import com.workplace.mail.outbound.GraphCalendarClient;

@@ -3,6 +3,7 @@ package com.workplace.calendar.repository;
 import static com.workplace.jooq.Tables.CALENDAR;
 import static com.workplace.jooq.Tables.CALENDAR_EVENT;
 
+import com.workplace.global.validation.ShowAs;
 import java.time.OffsetDateTime;
 import java.util.Collection;
 import java.util.HashSet;
@@ -107,8 +108,12 @@ public class ExternalCalendarRepository {
             CALENDAR_EVENT.SERIES_MASTER_ID.isDistinctFrom(
                 DSL.excluded(CALENDAR_EVENT.SERIES_MASTER_ID)),
             CALENDAR_EVENT.EXTERNAL_TYPE.isDistinctFrom(DSL.excluded(CALENDAR_EVENT.EXTERNAL_TYPE)),
-            // 표시 형식만 바뀌어도 갱신 대상(WP-2928)
-            CALENDAR_EVENT.SHOW_AS.isDistinctFrom(DSL.excluded(CALENDAR_EVENT.SHOW_AS)));
+            // 표시 형식만 바뀌어도 갱신 대상(WP-2928). NULL 은 busy 로 읽으므로 양쪽을 기본값으로 채워 비교한다 — 기존 행(NULL)과
+            // 동기화 값 busy 를 「바뀜」으로 잡아 첫 동기화에 모든 연동 일정의 updated_at 이 갱신되지 않게.
+            DSL.coalesce(CALENDAR_EVENT.SHOW_AS, DSL.inline(ShowAs.DEFAULT))
+                .isDistinctFrom(
+                    DSL.coalesce(
+                        DSL.excluded(CALENDAR_EVENT.SHOW_AS), DSL.inline(ShowAs.DEFAULT))));
     Optional<Long> written =
         dsl.insertInto(CALENDAR_EVENT)
             .set(CALENDAR_EVENT.OWNER_ID, ownerId)

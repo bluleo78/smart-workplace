@@ -98,13 +98,7 @@ class MessagingCalendarProposalTest extends ExternalClientMockedTestBase {
     assertThat(saved.proposal().actionType()).isEqualTo("calendar.create_event");
 
     // payload 에 일정 필드가 저장되고, 이슈 전용 projectKey 는 없어야 한다.
-    String payload =
-        dsl.select(MESSAGE_ACTION_PROPOSAL.PAYLOAD)
-            .from(MESSAGE_ACTION_PROPOSAL)
-            .where(MESSAGE_ACTION_PROPOSAL.MESSAGE_ID.eq(saved.id()))
-            .fetchOne()
-            .value1()
-            .data();
+    String payload = payloadOf(saved.id());
     JsonNode p = objectMapper.readTree(payload);
     assertThat(p.path("title").asString()).isEqualTo("팀 동기화 미팅");
     assertThat(p.path("startsAt").asString()).isEqualTo("2026-07-02T10:00:00+09:00");
@@ -162,18 +156,53 @@ class MessagingCalendarProposalTest extends ExternalClientMockedTestBase {
 
     MessageResponse saved = proposalService.propose(agentId, channelId, req);
 
-    String payload =
-        dsl.select(MESSAGE_ACTION_PROPOSAL.PAYLOAD)
-            .from(MESSAGE_ACTION_PROPOSAL)
-            .where(MESSAGE_ACTION_PROPOSAL.MESSAGE_ID.eq(saved.id()))
-            .fetchOne()
-            .value1()
-            .data();
+    String payload = payloadOf(saved.id());
     assertThat(objectMapper.readTree(payload).path("showAs").asString())
         .isEqualTo("workingElsewhere");
     // 카드가 승인 전에 표시 형식을 보이도록 제안 응답에도 같은 값이 실려야 한다(WP-2928 최종 검토).
     assertThat(saved.proposal()).isNotNull();
     assertThat(saved.proposal().showAs()).isEqualTo("workingElsewhere");
+  }
+
+  /**
+   * WP-2928 리뷰 후속: 기본값 busy 는 payload 에 싣지 않는다 — 롤링 배포 중 showAs 를 모르는 옛 파드가 승인할 때 모르는 필드로 거절하지 않게.
+   * 효과는 같다(없으면 busy).
+   */
+  @Test
+  void propose_calendarEvent_omitsDefaultBusyShowAs() throws Exception {
+    var req =
+        new CreateProposalRequest(
+            "calendar.create_event",
+            "회의",
+            null,
+            null,
+            null,
+            human,
+            null,
+            OffsetDateTime.parse("2026-07-02T10:00:00+09:00"),
+            OffsetDateTime.parse("2026-07-02T11:00:00+09:00"),
+            false,
+            null,
+            null,
+            null,
+            null,
+            null,
+            "busy");
+
+    MessageResponse saved = proposalService.propose(agentId, channelId, req);
+
+    String payload = payloadOf(saved.id());
+    assertThat(objectMapper.readTree(payload).has("showAs")).isFalse();
+  }
+
+  /** 제안 메시지에 저장된 payload JSON 문자열. */
+  private String payloadOf(long messageId) {
+    return dsl.select(MESSAGE_ACTION_PROPOSAL.PAYLOAD)
+        .from(MESSAGE_ACTION_PROPOSAL)
+        .where(MESSAGE_ACTION_PROPOSAL.MESSAGE_ID.eq(messageId))
+        .fetchOne()
+        .value1()
+        .data();
   }
 
   private CreateProposalRequest calendarReq(long delegator, String rrule) {

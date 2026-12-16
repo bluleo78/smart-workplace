@@ -1,22 +1,24 @@
-package com.workplace.calendar.dto;
+package com.workplace.global.validation;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
-import jakarta.validation.Validation;
+import com.workplace.calendar.dto.CalendarEventRequest;
+import com.workplace.support.IntegrationTestBase;
 import jakarta.validation.Validator;
 import java.time.OffsetDateTime;
 import java.util.List;
 import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
 
 /**
  * WP-2928: 일정 「표시 형식」 showAs 검증 — 다섯 값(free·workingElsewhere·tentative·busy·oof)과 null 만 통과하고, 그 밖은
  * 400 이 되도록 위반으로 잡는다. 외부(Graph)에서 온 값을 앱 값으로 걸러 내는 {@link ShowAs#normalize} 와 빈 값 기본 처리 {@link
  * ShowAs#orDefault} 도 함께 확인한다.
  */
-class ShowAsValidationTest {
+class ShowAsValidationTest extends IntegrationTestBase {
 
-  private static final Validator VALIDATOR =
-      Validation.buildDefaultValidatorFactory().getValidator();
+  /** 앱이 쓰는 검증기 — IntegrationTestBase 의 공유 컨텍스트에서 받는다(따로 팩토리를 만들지 않는다). */
+  @Autowired private Validator validator;
 
   private static CalendarEventRequest withShowAs(String showAs) {
     OffsetDateTime start = OffsetDateTime.parse("2026-11-01T01:00:00Z");
@@ -38,14 +40,14 @@ class ShowAsValidationTest {
 
   @Test
   void unknownValue_rejected() {
-    assertThat(VALIDATOR.validate(withShowAs("away"))).hasSize(1);
-    assertThat(VALIDATOR.validate(withShowAs("Busy"))).hasSize(1);
+    assertThat(validator.validate(withShowAs("away"))).hasSize(1);
+    assertThat(validator.validate(withShowAs("Busy"))).hasSize(1);
   }
 
   @Test
   void allowedValuesAndNull_pass() {
     for (String v : new String[] {null, "free", "workingElsewhere", "tentative", "busy", "oof"}) {
-      assertThat(VALIDATOR.validate(withShowAs(v))).as(String.valueOf(v)).isEmpty();
+      assertThat(validator.validate(withShowAs(v))).as(String.valueOf(v)).isEmpty();
     }
   }
 

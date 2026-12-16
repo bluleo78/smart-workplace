@@ -1,4 +1,4 @@
-package com.workplace.calendar.dto;
+package com.workplace.global.validation;
 
 import java.util.Set;
 

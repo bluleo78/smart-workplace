@@ -2,6 +2,7 @@ package com.workplace.calendar.dto;
 
 import com.workplace.global.time.SupportedDateTime;
 import com.workplace.global.util.SingleLineTitles;
+import com.workplace.global.validation.ShowAs;
 import jakarta.validation.constraints.AssertTrue;
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
