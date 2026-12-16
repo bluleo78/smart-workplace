@@ -395,8 +395,9 @@ public class ProjectService {
    * 그대로 따른다.
    *
    * <p>사람 행은 받은 순서 그대로 앞에 두고, AI 행은 그 뒤에 (그룹 있는 AI → 그룹 순서·그룹 id, 그룹 없는 AI 는 뒤) 다음 (위치 순서, 위치 행이
-   * 없으면 맨 뒤)로 안정 정렬한다 — 동률은 받은 순서(추가 시각·user_id)가 이어진다. 같은 그룹 안 순서는 워크스페이스 전체 하나의 순서값을 그룹별로 거른 것이라
-   * 값 비교만으로 충분하다. AI 가 없으면 자리 조회를 건너뛴다.
+   * 없으면 맨 뒤) 다음 user id 로 정렬한다 — 마지막 동률(주로 위치 행이 없는 AI 끼리)을 설정 목록과 같은 id 순으로 끊어, 설정 화면과 고르는 곳의 순서가
+   * 어긋나지 않게 한다(WP-2917 리뷰 후속). 같은 그룹 안 순서는 워크스페이스 전체 하나의 순서값을 그룹별로 거른 것이라 값 비교만으로 충분하다. AI 가 없으면 자리
+   * 조회를 건너뛴다.
    */
   private List<MemberResponse> orderAgentsBySettings(List<MemberResponse> members) {
     Map<Boolean, List<MemberResponse>> byKind =
@@ -406,7 +407,7 @@ public class ProjectService {
     Map<Long, ProjectMemberRepository.AgentPlacement> placements =
         memberRepository.findAgentPlacements(
             TenantContext.require(), agents.stream().map(MemberResponse::userId).toList());
-    // 그룹 없는 AI 는 뒤(nullsLast), 그다음 위치 순서(위치 행 없음은 뒤). Stream.sorted 는 안정 정렬이라 동률은 받은 순서를 지킨다.
+    // 그룹 없는 AI 는 뒤(nullsLast), 그다음 위치 순서(위치 행 없음은 뒤), 마지막은 설정 목록과 같은 user id 순.
     Comparator<MemberResponse> bySettings =
         Comparator.comparing(
                 MemberResponse::agentGroup,
@@ -418,7 +419,8 @@ public class ProjectService {
                   var placement = placements.get(m.userId());
                   return placement == null ? null : placement.positionSortOrder();
                 },
-                Comparator.nullsLast(Comparator.<Long>naturalOrder()));
+                Comparator.nullsLast(Comparator.<Long>naturalOrder()))
+            .thenComparingLong(MemberResponse::userId);
     Stream<MemberResponse> sortedAgents =
         agents.stream()
             .map(
