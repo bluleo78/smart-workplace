@@ -109,7 +109,8 @@ export default function MyTasksBody({
     new Date(),
   )
 
-  // 부제 수 — 서버 총수(자리 데이터여도 날짜 무관 값이라 써도 된다)가 있으면 그것을, 없으면 목록 길이(+다음 페이지 표시). WP-2930.
+  // 부제 수(WP-2930) — resolveWaitingCount 규칙: 목록에 다음 페이지가 없으면 목록에서 센 수, 있으면 서버 총수(오늘 요약 assignedOpen —
+  // 자리 데이터여도 날짜 무관 값이라 써도 된다)와 목록 수 중 큰 값, 서버 총수가 없으면 목록 수에 「+」(more).
   const waiting = resolveWaitingCount(result.waitingCount, assigned.data?.hasMore === true, today.data?.assignedOpen)
 
   // due 버킷 필터용 상한 = 오늘+1(YYYY-MM-DD) — buildMyTaskRows 의 임박 기준과 동일.
