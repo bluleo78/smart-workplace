@@ -335,15 +335,15 @@ describe('Works 실행 AI — 시작 막힘·접속 키 교체 시각', () => {
     expect(start).toBeDisabled()
   })
 
-  test('실행 환경에 자리가 없으면 「실행 환경에 여유가 없어요」로 막힌다', async () => {
+  test('실행 환경에 자리가 없으면 「실행 환경에 여유가 없습니다」로 막힌다', async () => {
     await renderDetail(works({ locations: [createLocation({ capacity: 3, used: 3 })] }))
-    await waitFor(() => expect(screen.getByTestId('agent-run-group')).toHaveTextContent('실행 환경에 여유가 없어요'))
+    await waitFor(() => expect(screen.getByTestId('agent-run-group')).toHaveTextContent('실행 환경에 여유가 없습니다'))
     expect(screen.getByTestId('agent-runtime-start')).toBeDisabled()
   })
 
-  test('사용 중지된 AI 는 시작을 막는다 — 가장 먼저 「사용 중지된 AI 는 실행할 수 없어요」', async () => {
+  test('사용 중지된 AI 는 시작을 막는다 — 가장 먼저 「사용 중지된 AI 는 실행할 수 없습니다」', async () => {
     await renderDetail(works({ agent: createAgent(id, { runtime: 'EXTERNAL', runMode: 'WORKSPACE', isActive: false }) }))
-    await waitFor(() => expect(screen.getByTestId('agent-run-group')).toHaveTextContent('사용 중지된 AI 는 실행할 수 없어요'))
+    await waitFor(() => expect(screen.getByTestId('agent-run-group')).toHaveTextContent('사용 중지된 AI 는 실행할 수 없습니다'))
     expect(screen.getByTestId('agent-runtime-start')).toBeDisabled()
   })
 
@@ -482,7 +482,7 @@ describe('Works 실행 AI — 시작 막힘·접속 키 교체 시각', () => {
     const observed = createObserved({ agentState: 'WORKING', agentIssueKey: 'WD-319' })
     const held = createSetting(id, { status: 'FAILED', desired: 'RUN', pendingApply: 'AT_IDLE', observed })
     const { user, calls, queryClient } = await renderDetail(works({ settings: { [id]: held } }))
-    // 미룬 실패이므로 「바꾼 설정은 쉴 때 적용돼요.」 배너가 있고(held), 재시작은 확인 창을 먼저 거친다.
+    // 미룬 실패이므로 「바꾼 설정은 쉴 때 적용됩니다.」 배너가 있고(held), 재시작은 확인 창을 먼저 거친다.
     await screen.findByTestId('agent-runtime-apply-pending')
     await user.click(await screen.findByTestId('agent-runtime-start'))
     const dialog = await screen.findByRole('alertdialog')
@@ -538,11 +538,11 @@ describe('Works 실행 AI — 시작 막힘·접속 키 교체 시각', () => {
     )
   })
 
-  test('쉴 때 적용 대기면 「바꾼 설정은 쉴 때 적용돼요.」와 「지금 적용」 — 계정·작업 설정을 함께 가리키는 말 (WP-1515)', async () => {
+  test('쉴 때 적용 대기면 「바꾼 설정은 쉴 때 적용됩니다.」와 「지금 적용」 — 계정·작업 설정을 함께 가리키는 말 (WP-1515)', async () => {
     const observed = createObserved({ agentState: 'IDLE' })
     const { user, calls } = await renderDetail(works({ settings: { [id]: createSetting(id, { status: 'APPLY_PENDING', desired: 'RUN', pendingApply: 'AT_IDLE', observed }) } }))
     const banner = await screen.findByTestId('agent-runtime-apply-pending')
-    expect(banner).toHaveTextContent('바꾼 설정은 쉴 때 적용돼요.')
+    expect(banner).toHaveTextContent('바꾼 설정은 쉴 때 적용됩니다.')
     expect(banner).not.toHaveTextContent('작업 설정')
     // 일하는 중이 아니면 확인 창 없이 같은 설정을 NOW 로 다시 보낸다.
     await user.click(within(banner).getByTestId('agent-runtime-apply-now'))
@@ -1015,7 +1015,7 @@ describe('Works 실행 AI — 시작 막힘·접속 키 교체 시각', () => {
       createLocation({ id: 2, name: 'PoC', isDefault: false, capacity: 2, used: 2 }),
     ]
     const { user } = await renderDetail(works({ settings: { [id]: createSetting(id, { locationId: 2 }) }, locations }))
-    await waitFor(() => expect(screen.getByTestId('agent-run-group')).toHaveTextContent('실행 환경에 여유가 없어요'))
+    await waitFor(() => expect(screen.getByTestId('agent-run-group')).toHaveTextContent('실행 환경에 여유가 없습니다'))
     await user.click(screen.getByTestId('agent-runtime-location'))
     await user.click(within(await screen.findByRole('listbox')).getByRole('option', { name: /워크스페이스 기본/ }))
     const start = await screen.findByRole('button', { name: '저장하고 시작' })
@@ -1464,7 +1464,7 @@ describe('작업 설정 「모델」 — 연결된 계정의 모델 목록(WP-14
 
   test('AI 계정이 연결돼 있지 않으면 「고른 계정」 안내를 보이고 모델 목록을 부르지 않는다', async () => {
     const { modelCalls } = await renderDetail(works({ claudeFor: [], models: live }))
-    await waitFor(() => expect(hint()).toHaveTextContent('고른 계정이 쓸 수 있는 모델이 보여요.'))
+    await waitFor(() => expect(hint()).toHaveTextContent('고른 계정이 쓸 수 있는 모델이 보입니다.'))
     expect(modelCalls.count).toBe(0)
   })
 
@@ -1654,7 +1654,7 @@ describe('작업 공간 AI 의 계정 고르기(WP-1451)', () => {
     await user.click(within(dialog).getByTestId('agent-account-option-3'))
     await user.click(within(dialog).getByTestId('agent-account-choose-confirm'))
     await waitFor(() => expect(calls.binds).toEqual([{ accountId: 3 }]))
-    expect(await screen.findByText('「Claude 팀 B」 계정으로 바꿨습니다. 다음에 시작할 때 적용돼요.')).toBeInTheDocument()
+    expect(await screen.findByText('「Claude 팀 B」 계정으로 바꿨습니다. 다음에 시작할 때 적용됩니다.')).toBeInTheDocument()
     await waitFor(() => expect(screen.queryByTestId('agent-account-choose-dialog')).not.toBeInTheDocument())
     await waitFor(() => expect(screen.getByTestId('agent-account-bound-label')).toHaveTextContent('Claude 팀 B'))
   })
@@ -1720,7 +1720,7 @@ describe('작업 공간 AI 의 계정 고르기(WP-1451)', () => {
     await user.click(screen.getByTestId('agent-run-mode-EXTERNAL'))
     await user.click(screen.getByTestId('agent-run-mode-apply'))
     const confirm = await screen.findByTestId('agent-run-mode-confirm')
-    expect(confirm).toHaveTextContent('고른 계정 「Claude 팀 A」(Claude 구독) 연결이 풀려요.')
+    expect(confirm).toHaveTextContent('고른 계정 「Claude 팀 A」(Claude 구독) 연결이 풀립니다.')
   })
 
   test('고른 계정이 없으면 확인 창에 계정 연결이 풀린다는 줄이 없다', async () => {
@@ -1730,7 +1730,7 @@ describe('작업 공간 AI 의 계정 고르기(WP-1451)', () => {
     await user.click(screen.getByTestId('agent-run-mode-apply'))
     const confirm = await screen.findByTestId('agent-run-mode-confirm')
     expect(confirm).toHaveTextContent('작업 설정')
-    expect(confirm).not.toHaveTextContent('연결이 풀려요')
+    expect(confirm).not.toHaveTextContent('연결이 풀립니다')
   })
 
   test('묶인 계정이 없으면 예전처럼 옛 연결로 실행 전 확인을 본다', async () => {
@@ -1764,7 +1764,7 @@ describe('작업 공간 AI 의 계정 고르기(WP-1451)', () => {
     await waitFor(() => expect(screen.getByTestId('agent-runtime-check-account')).toHaveTextContent('ChatGPT 로그인 연결됨'))
   })
 
-  test('고른 계정을 불러오지 못하면(404 가 아닌 실패) 옛 연결로 판정하지 않고 「계정 정보를 불러오지 못했어요」만', async () => {
+  test('고른 계정을 불러오지 못하면(404 가 아닌 실패) 옛 연결로 판정하지 않고 「계정 정보를 불러오지 못했습니다」만', async () => {
     await renderDetail(claude({ credentials: { [id]: 'chatgpt' }, failBoundGet: 500 }))
     expect(await screen.findByTestId('agent-runtime-check-account-error')).toHaveTextContent('계정 정보를 불러오지 못함')
     expect(screen.getByTestId('agent-runtime-check-account')).not.toHaveTextContent('연결돼 있어요')
@@ -1782,9 +1782,9 @@ describe('작업 공간 AI 의 계정 고르기(WP-1451)', () => {
     const apply = within(confirm).getByTestId('agent-run-mode-confirm-apply')
     expect(apply).toBeDisabled()
     expect(apply).toHaveTextContent('확인하는 중…')
-    expect(confirm).not.toHaveTextContent('연결이 풀려요')
+    expect(confirm).not.toHaveTextContent('연결이 풀립니다')
     release()
-    await waitFor(() => expect(confirm).toHaveTextContent('고른 계정 「Claude 팀 A」(Claude 구독) 연결이 풀려요.'))
+    await waitFor(() => expect(confirm).toHaveTextContent('고른 계정 「Claude 팀 A」(Claude 구독) 연결이 풀립니다.'))
     expect(apply).toBeEnabled()
     await user.click(apply)
     await waitFor(() => expect(calls.settingDeletes).toBe(1))
@@ -1879,10 +1879,10 @@ describe('작업 공간 AI 의 계정 고르기(WP-1451)', () => {
   })
 
   // 쉴 때 적용 안내 — 서버 RolloutPolicy 처럼 실행 중이고 IDLE 보고가 아니면(일하는 중·차단됨·보고 전) 쉴 때 새 계정으로 바뀐다(WP-1515).
-  const AT_IDLE_NOTICE = '하던 작업이 있으면 마치고 쉴 때 새 계정으로 바뀌어요. 바로 바꾸려면 바꾼 뒤 「지금 적용」을 누르세요'
-  const NOW_NOTICE = '바꾸면 이 AI 의 작업 공간이 새 계정으로 다시 시작돼요'
+  const AT_IDLE_NOTICE = '하던 작업이 있으면 마치고 쉴 때 새 계정으로 바뀝니다. 바로 바꾸려면 바꾼 뒤 「지금 적용」을 누르세요'
+  const NOW_NOTICE = '바꾸면 이 AI 의 작업 공간이 새 계정으로 다시 시작됩니다'
   // 꺼진 AI 는 작업 공간이 지금 뜨지 않는다 — 다음에 시작할 때 새 계정으로 다시 뜬다(WP-2020).
-  const STOPPED_NOTICE = '바꾸면 다음에 시작할 때 새 계정이 적용돼요'
+  const STOPPED_NOTICE = '바꾸면 다음에 시작할 때 새 계정이 적용됩니다'
 
   /** 실행 중인 AI 의 고르기 창에서 3번 계정으로 바꾸고, 창 안내 문구를 돌려준다. */
   async function switchWhileRunning(agentState: 'WORKING' | 'BLOCKED' | 'IDLE' | null) {
@@ -1906,7 +1906,7 @@ describe('작업 공간 AI 의 계정 고르기(WP-1451)', () => {
   ] as const)('실행 중이고 %s 이면 고르기 창이 「쉴 때 새 계정으로 바뀌어요 · 지금 적용」을, 토스트도 쉴 때 적용을 알린다 (WP-1515)', async (_label, agentState) => {
     const notice = await switchWhileRunning(agentState)
     expect(notice).toBe(AT_IDLE_NOTICE)
-    expect(await screen.findByText('「Claude 팀 B」 계정으로 바꿨습니다. 쉴 때 적용돼요.')).toBeInTheDocument()
+    expect(await screen.findByText('「Claude 팀 B」 계정으로 바꿨습니다. 쉴 때 적용됩니다.')).toBeInTheDocument()
   })
 
   test('실행 중이어도 쉬는 중(IDLE)이면 바로 다시 시작 안내, 토스트에 쉴 때 적용을 붙이지 않는다 (WP-1515)', async () => {
@@ -1941,7 +1941,7 @@ describe('작업 공간 AI 의 계정 고르기(WP-1451)', () => {
     await user.click(await within(dialog).findByTestId('agent-account-option-3'))
     await user.click(within(dialog).getByTestId('agent-account-choose-confirm'))
     await waitFor(() => expect(calls.binds).toEqual([{ accountId: 3 }]))
-    expect(await screen.findByText('「Claude 팀 B」 계정으로 바꿨습니다. 다음에 시작할 때 적용돼요.')).toBeInTheDocument()
+    expect(await screen.findByText('「Claude 팀 B」 계정으로 바꿨습니다. 다음에 시작할 때 적용됩니다.')).toBeInTheDocument()
   })
 
   test('꺼진 AI(OFF)에 observed 보고가 남아 있어도 고르기 창은 「다음에 시작할 때」 안내를 쓴다 (WP-2020)', async () => {
@@ -1983,7 +1983,7 @@ describe('작업 공간 AI 의 계정 고르기(WP-1451)', () => {
     await user.click(await within(dialog).findByTestId('agent-account-option-3'))
     await user.click(within(dialog).getByTestId('agent-account-choose-confirm'))
     await waitFor(() => expect(calls.binds).toEqual([{ accountId: 3 }]))
-    expect(await screen.findByText('「Claude 팀 B」 계정으로 바꿨습니다. 다음에 시작할 때 적용돼요.')).toBeInTheDocument()
+    expect(await screen.findByText('「Claude 팀 B」 계정으로 바꿨습니다. 다음에 시작할 때 적용됩니다.')).toBeInTheDocument()
   })
 
   test('꺼지는 중(STOPPING)인 AI도 고르기 창 안내는 「다음에 시작할 때」 — 실행 중 갈래로 새지 않는다 (WP-2020)', async () => {

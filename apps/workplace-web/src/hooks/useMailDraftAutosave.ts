@@ -576,7 +576,7 @@ export function useMailDraftAutosave({
     return flushSession(s, opts?.force ?? false);
   }, [flushSession]);
 
-  /** 다시 시도(「저장하지 못했어요 · 다시 시도」) — 네트워크·서버 오류만. 검증 오류(invalid)는 내용을 고쳐야 풀린다. */
+  /** 다시 시도(「저장하지 못했습니다 · 다시 시도」) — 네트워크·서버 오류만. 검증 오류(invalid)는 내용을 고쳐야 풀린다. */
   const retry = useCallback(() => {
     const s = session.current;
     if (!s || s.phase === 'invalid') return;

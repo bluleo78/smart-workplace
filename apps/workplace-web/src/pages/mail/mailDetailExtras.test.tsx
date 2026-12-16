@@ -103,7 +103,7 @@ test('보고자: 기본은 보낸 사람, 볼 수 없는 프로젝트로 바꾸�
   await user.click(await screen.findByRole('option', { name: '내 작업' }))
   await waitFor(() => expect(screen.getByTestId('mail-to-issue-reporter-sender')).toBeDisabled())
   expect(screen.getByTestId('mail-to-issue-reporter-me')).toBeChecked()
-  expect(screen.getByTestId('mail-to-issue-reporter-reason')).toHaveTextContent('보낸 사람이 이 프로젝트를 볼 수 없어 고를 수 없어요')
+  expect(screen.getByTestId('mail-to-issue-reporter-reason')).toHaveTextContent('보낸 사람이 이 프로젝트를 볼 수 없어 고를 수 없습니다')
 
   await user.click(screen.getByTestId('issue-draft-project'))
   await user.click(await screen.findByRole('option', { name: '재무' }))
@@ -130,7 +130,7 @@ test('보고자: 외부 발신자는 「보낸 사람」을 고를 수 없고 re
   await user.click(screen.getByTestId('mail-ai-issue'))
   expect(await screen.findByTestId('mail-to-issue-reporter')).toHaveTextContent('보낸 사람 (partner@outside.example)')
   expect(screen.getByTestId('mail-to-issue-reporter-sender')).toBeDisabled()
-  expect(screen.getByTestId('mail-to-issue-reporter-reason')).toHaveTextContent('보낸 사람이 워크스페이스 구성원이 아니라 고를 수 없어요')
+  expect(screen.getByTestId('mail-to-issue-reporter-reason')).toHaveTextContent('보낸 사람이 워크스페이스 구성원이 아니라 고를 수 없습니다')
   await waitFor(() => expect(screen.getByTestId('issue-draft-title')).toHaveValue('외부 요청'))
   await user.click(screen.getByTestId('mail-to-issue-submit'))
   expect(await screen.findByText('이슈 FIN-14 를 만들었어요')).toBeInTheDocument()

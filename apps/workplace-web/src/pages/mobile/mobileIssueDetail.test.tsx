@@ -407,7 +407,7 @@ describe('속성 칩 — 시트 → 요청', () => {
 // WP-503 — 비멤버에겐 칩이 비활성이고, 자물쇠 칩 팝오버·＋ 속성 시트 맨 위에 같은 이유 문구가 보인다.
 test('비멤버: 칩은 비활성, 자물쇠를 누르면 이유가 뜨고 ＋ 속성 시트 맨 위에도 같은 안내', async () => {
   const { user } = await open({ detailOver: { viewerCanEditContent: true, viewerCanEditWorkflow: false } })
-  const notice = '이슈 속성(유형·상태·일정 등)은 프로젝트 멤버만 바꿀 수 있어요. 바꿔야 하면 코멘트로 알려 주세요.'
+  const notice = '이슈 속성(유형·상태·일정 등)은 프로젝트 멤버만 바꿀 수 있습니다. 바꿔야 하면 코멘트로 알려 주세요.'
   const chips = screen.getByTestId('mobile-prop-chips')
   expect(within(chips).getByTestId('mobile-prop-status')).toBeDisabled()
   await user.click(within(chips).getByTestId('issue-workflow-locked-hint'))

@@ -277,7 +277,7 @@ test('공용 저장 결과 줄이 공간 이름과 함께 보이고 같은 경�
   await live.push('done', { ...C, widgets: null, messageId: 8 })
   await waitFor(() => expect(lines()).toHaveLength(2))
   expect(lines()[1]).toHaveAttribute('data-action', 'shared')
-  expect(lines()[1]).toHaveTextContent('Smart Workplace(WP) 공용 메모리에 기억했어요: "배포는 API 먼저 한다" · 되돌리기')
+  expect(lines()[1]).toHaveTextContent('Smart Workplace(WP) 공용 메모리에 기억했습니다: "배포는 API 먼저 한다" · 되돌리기')
   await waitFor(() => expect(undoOf(1)).toBeEnabled())
   await user.click(undoOf(1))
   await waitFor(() => expect(undo.calls.count()).toBe(1))
@@ -324,7 +324,7 @@ test('이력의 공용 결과 줄도 복원된다', async () => {
   const { user } = await openChatPanel(live.handlers)
   await openSession(user, TITLE_A)
   await waitFor(() => expect(lines()).toHaveLength(1))
-  expect(lines()[0]).toHaveTextContent('Smart Workplace(WP) 공용 메모리에 기억했어요')
+  expect(lines()[0]).toHaveTextContent('Smart Workplace(WP) 공용 메모리에 기억했습니다')
   expect(lines()[0]).toHaveAttribute('data-undone', 'true')
 })
 

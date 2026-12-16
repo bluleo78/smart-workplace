@@ -33,7 +33,7 @@ function Harness({ mode }: { mode: 'wrapped' | 'plain' | 'bare' }) {
           {btn}
         </span>
       ) : mode === 'wrapped' ? (
-        <DisabledReasonTooltip reason={busy ? '삭제하는 중이에요' : null} data-testid="wrap">
+        <DisabledReasonTooltip reason={busy ? '삭제하는 중입니다' : null} data-testid="wrap">
           {btn}
         </DisabledReasonTooltip>
       ) : (

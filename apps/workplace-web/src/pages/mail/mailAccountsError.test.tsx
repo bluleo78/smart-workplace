@@ -53,7 +53,7 @@ test('계정 목록 조회가 500 이면 빈 상태 대신 오류 안내와 다�
   const box = await screen.findByTestId('mail-accounts-error')
   expect(box).toHaveTextContent('메일 계정을 불러오지 못했습니다')
   // 설명은 LoadErrorState 공용 기본 문구를 쓴다(WP-1761).
-  expect(box).toHaveTextContent('일시적인 문제일 수 있어요. 잠시 뒤 다시 시도해 주세요.')
+  expect(box).toHaveTextContent('일시적인 문제일 수 있습니다. 잠시 뒤 다시 시도해 주세요.')
   expect(box).toHaveAttribute('role', 'alert')
   expect(within(box).getByRole('button', { name: '다시 시도' })).not.toHaveAttribute('aria-disabled')
   expect(screen.queryByTestId('mail-empty-accounts')).toBeNull()

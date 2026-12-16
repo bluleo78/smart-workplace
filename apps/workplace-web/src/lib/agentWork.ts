@@ -74,10 +74,10 @@ export function agentStateTone(state: AgentWorkState | 'NOT_STARTED'): AgentStat
 }
 
 /** 2시간 넘게 보고가 없을 때(stale) 툴팁. */
-export const STALE_TOOLTIP = '2시간 넘게 보고가 없어요'
+export const STALE_TOOLTIP = '2시간 넘게 보고가 없습니다'
 
 /** 다음 회차 예정 시각이 2시간 넘게 지났는데 시작하지 않았을 때(overdue) 툴팁. */
-export const OVERDUE_TOOLTIP = '예정 시각이 2시간 넘게 지났어요'
+export const OVERDUE_TOOLTIP = '예정 시각이 2시간 넘게 지났습니다'
 
 /** 다음 회차 시작 예정 라벨(WP-450). kind: none=시각 없음/해석 불가, due=이미 지남, at=아직 남음(text 가 「… 이후」). absolute 는 기기(브라우저 로컬) 「YYYY-MM-DD HH:mm」(시각이 있을 때). */
 export type NextRunLabel = { kind: 'none' | 'due' | 'at'; text: string; absolute: string | null }

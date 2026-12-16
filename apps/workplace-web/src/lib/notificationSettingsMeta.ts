@@ -15,7 +15,7 @@ export const APP_LABEL: Record<NotificationApp, string> = {
  * 표시는 채팅에 그대로 남는다 — 화면 위 「끄면 알림 목록·실시간 표시·푸시 모두 오지 않아요」와 다르다는 걸 그 카드에서 바로 알게 한다.
  */
 export const APP_NOTE: Partial<Record<NotificationApp, string>> = {
-  CHAT: '채팅은 알림 목록에 쌓이지 않고 푸시로만 알려요. 꺼도 메시지와 안 읽음 표시는 채팅에 그대로 있어요.',
+  CHAT: '채팅은 알림 목록에 쌓이지 않고 푸시로만 알립니다. 꺼도 메시지와 안 읽음 표시는 채팅에 그대로 있습니다.',
 }
 
 /** 줄 이름·설명. ai: AI 가 맡은 작업에서만 생기는 알림 — 라벨 옆에 AI 배지를 붙인다. */

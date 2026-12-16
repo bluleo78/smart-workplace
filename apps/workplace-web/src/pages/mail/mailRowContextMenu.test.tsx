@@ -283,8 +283,8 @@ test('미지원 서버면 완전히 삭제가 꺼지고 항목 안에 짧은 이
   expect(item).toBe(screen.getByTestId('mail-row-menu-permanent-delete'))
   // 이유 글은 항목 안에 보인다 — 메뉴(role=menu)에 메뉴 항목이 아닌 자식을 두지 않는다(aria-required-children).
   const reason = within(item).getByTestId('mail-row-menu-permanent-delete-unsupported')
-  expect(reason).toHaveTextContent(/^이 메일 서버는 지원하지 않아요$/)
-  expect(item).toHaveAccessibleDescription('이 메일 서버는 지원하지 않아요')
+  expect(reason).toHaveTextContent(/^이 메일 서버는 지원하지 않습니다$/)
+  expect(item).toHaveAccessibleDescription('이 메일 서버는 지원하지 않습니다')
   // 이유 글은 흐리지 않는다 — 항목 전체 흐림을 풀고(opacity-100) 이름만 흐린다(WP-1730 대비).
   expect(item.className).toContain('data-[disabled]:opacity-100')
   expect(screen.getByTestId('mail-row-menu-permanent-delete-label')).toHaveClass('opacity-50')

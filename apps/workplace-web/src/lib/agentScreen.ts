@@ -3,6 +3,9 @@
 
 import { currentIssueKeys } from './agentRuntimeStatus';
 
+/** 화면 연결이 끊겼을 때의 기본 이유 — runner 가 이유를 주지 않을 때와 소켓이 닫힐 때 같은 문구를 쓴다. */
+const SCREEN_DISCONNECTED_REASON = '작업 화면 연결이 끊겼습니다';
+
 /** AI tmux 창 한 개 — runner 가 agent-screen windows 로 읽어 보낸다. */
 export interface AgentScreenWindow {
   index: number;
@@ -110,7 +113,7 @@ export function reduceScreen(state: AgentScreenState, frame: AgentScreenFrame): 
     case 'status':
       return frame.state === 'attached'
         ? { ...state, phase: 'attached', reason: null }
-        : { ...state, phase: 'ended', input: false, reason: frame.reason ?? '작업 화면 연결이 끊겼어요' };
+        : { ...state, phase: 'ended', input: false, reason: frame.reason ?? SCREEN_DISCONNECTED_REASON };
     case 'windows': {
       // 사라진 창의 칸 기억은 버린다 — 같은 index 가 새 창에 재사용돼도 옛 칸이 남지 않게
       const alive = new Set(frame.items.map((w) => w.index));
@@ -139,7 +142,7 @@ export function reduceScreen(state: AgentScreenState, frame: AgentScreenFrame): 
 
 /** 소켓이 서버 프레임 없이 닫혔을 때 — 이미 끝났으면 그 이유를 둔다. */
 export function screenSocketClosed(state: AgentScreenState): AgentScreenState {
-  return state.phase === 'ended' ? state : { ...state, phase: 'ended', input: false, reason: '작업 화면 연결이 끊겼어요' };
+  return state.phase === 'ended' ? state : { ...state, phase: 'ended', input: false, reason: SCREEN_DISCONNECTED_REASON };
 }
 
 /** 창 탭 이름 — 알림 감시 창(events)은 「알림」, 작업 창(work)은 「작업」, 그 밖은 tmux 창 이름(프로젝트 키) 그대로. */

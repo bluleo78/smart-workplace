@@ -62,7 +62,7 @@ test('칸 기본값을 그리고, 칸을 바꾸면 그 칸만 저장한다 (WP-9
 test('채팅 카드에만 푸시로만 알린다는 안내가 있다', async () => {
   await openNotifications()
   expect(within(screen.getByTestId('notif-app-CHAT')).getByTestId('notif-app-note-CHAT')).toHaveTextContent(
-    '채팅은 알림 목록에 쌓이지 않고 푸시로만 알려요. 꺼도 메시지와 안 읽음 표시는 채팅에 그대로 있어요.',
+    '채팅은 알림 목록에 쌓이지 않고 푸시로만 알립니다. 꺼도 메시지와 안 읽음 표시는 채팅에 그대로 있습니다.',
   )
   expect(within(screen.getByTestId('notif-app-ISSUE')).queryByTestId(/^notif-app-note-/)).not.toBeInTheDocument()
 })

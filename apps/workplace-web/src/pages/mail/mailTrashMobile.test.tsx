@@ -142,14 +142,14 @@ test('상세 ⋯ 메뉴 맨 아래 「완전히 삭제」(되살리기 다음) �
   await waitFor(() => expect(screen.queryByTestId('mail-detail')).not.toBeInTheDocument())
 })
 
-test('미지원 서버면 ⋯ 메뉴 「완전히 삭제」가 disabled + 아래 작은 글 「이 메일 서버는 지원하지 않아요」', async () => {
+test('미지원 서버면 ⋯ 메뉴 「완전히 삭제」가 disabled + 아래 작은 글 「이 메일 서버는 지원하지 않습니다」', async () => {
   const { user, deletes } = renderMailMobile('/mail/1?box=9&messageId=10', { unsupported: true })
   await user.click(await screen.findByRole('button', { name: '메일 메뉴' }))
   const item = await screen.findByTestId('mail-permanent-delete')
   await waitFor(() => expect(item).toBeDisabled())
-  expect(screen.getByTestId('mail-permanent-delete-unsupported')).toHaveTextContent(/^이 메일 서버는 지원하지 않아요$/)
+  expect(screen.getByTestId('mail-permanent-delete-unsupported')).toHaveTextContent(/^이 메일 서버는 지원하지 않습니다$/)
   // 화면 낭독기도 꺼진 항목과 이유를 함께 읽는다(aria-describedby).
-  expect(item).toHaveAccessibleDescription('이 메일 서버는 지원하지 않아요')
+  expect(item).toHaveAccessibleDescription('이 메일 서버는 지원하지 않습니다')
   expect(deletes.calls).toHaveLength(0)
 })
 

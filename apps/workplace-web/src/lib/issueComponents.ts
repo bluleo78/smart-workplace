@@ -16,13 +16,13 @@ export function hasActiveComponents(list: ComponentResponse[]): boolean {
 export function assigneeInvalidText(reason: AssigneeInvalidReason | null | undefined): { warning: string; tag: string } {
   switch (reason) {
     case 'INACTIVE':
-      return { warning: '계정이 정지됐어요 — 자동 지정을 건너뛰어요', tag: '계정 정지' }
+      return { warning: '계정이 정지됐습니다 — 자동 지정을 건너뜁니다', tag: '계정 정지' }
     case 'NOT_MEMBER':
-      return { warning: '프로젝트 구성원이 아니에요 — 자동 지정을 건너뛰어요', tag: '구성원 아님' }
+      return { warning: '프로젝트 구성원이 아닙니다 — 자동 지정을 건너뜁니다', tag: '구성원 아님' }
     case 'NOT_HUMAN':
-      return { warning: 'AI 는 자동 지정할 수 없어요 — 자동 지정을 건너뛰어요', tag: 'AI' }
+      return { warning: 'AI 는 자동 지정할 수 없습니다 — 자동 지정을 건너뜁니다', tag: 'AI' }
     default:
-      return { warning: '자동 지정에 쓸 수 없는 담당자예요 — 자동 지정을 건너뛰어요', tag: '쓸 수 없음' }
+      return { warning: '자동 지정에 쓸 수 없는 담당자입니다 — 자동 지정을 건너뜁니다', tag: '쓸 수 없음' }
   }
 }
 

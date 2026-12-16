@@ -170,11 +170,11 @@ import { EmptyState } from "@/components/layout/EmptyState";
 
 **원칙**: 빈 상태는 항상 생산적인 액션을 포함한다.
 
-**코드 원본(WP-1924)**: 이 규격의 클래스는 `@/components/layout/empty-state` 의 `emptyStateIconClass`(아이콘 40px muted)·`emptyStateTitleClass`(제목 14px/500)·`emptyStateDescriptionClass`(본문 12px muted) 한 곳에 둔다. 설명 상수(데스크톱·모바일)는 `break-keep break-words` 를 품는다 — 한국어를 단어 단위로 줄바꿈하고(기본 줄바꿈은 「있 / 어요.」처럼 단어 중간에서 꺾여 마지막 줄에 한 글자만 남길 수 있다), 띄어쓰기 없는 긴 낱말은 칸을 넘칠 때만 끊는다(WP-2051). `ListEmptyState`·`ChatEmptyState` 와 손으로 만든 빈 상태(드라이브 폴더·최근·필터 0건·공유 안내, 노트 빈 화면·최근·즐겨찾기)가 이 상수를 쓴다 — 빈 상태 제목에 섹션 제목(`bodySectionTitleClass`, 600)을 쓰지 않는다.
+**코드 원본(WP-1924)**: 이 규격의 클래스는 `@/components/layout/empty-state` 의 `emptyStateIconClass`(아이콘 40px muted)·`emptyStateTitleClass`(제목 14px/500)·`emptyStateDescriptionClass`(본문 12px muted) 한 곳에 둔다. 설명 상수(데스크톱·모바일)는 `break-keep break-words` 를 품는다 — 한국어를 단어 단위로 줄바꿈하고(기본 줄바꿈은 「있 / 습니다.」처럼 단어 중간에서 꺾여 마지막 줄에 한 글자만 남길 수 있다), 띄어쓰기 없는 긴 낱말은 칸을 넘칠 때만 끊는다(WP-2051). `ListEmptyState`·`ChatEmptyState` 와 손으로 만든 빈 상태(드라이브 폴더·최근·필터 0건·공유 안내, 노트 빈 화면·최근·즐겨찾기)가 이 상수를 쓴다 — 빈 상태 제목에 섹션 제목(`bodySectionTitleClass`, 600)을 쓰지 않는다.
 
 **모바일 전체 화면 변형(WP-1939)**: 하단 탭바 화면의 전체 화면 빈 상태는 `MobileEmptyState` 가 쓰며, 아이콘 48px · 제목 17px semibold · 설명 14px 이다. 색은 데스크톱과 같은 muted 이고 흐린 색(`/40`·`/50`)은 쓰지 않는다. 클래스는 `empty-state` 의 `mobileEmptyStateIconClass`·`mobileEmptyStateTitleClass`·`mobileEmptyStateDescriptionClass` 세 상수가 원본이다.
 
-**긍정 빈 상태 색 예외(WP-1939)**: 빈 상태의 아이콘 색은 muted 가 원칙이고, 유일한 예외는 「비었다」가 아니라 「다 끝냈다」를 알리는 긍정 빈 상태다 — 이때만 아이콘을 primary 로 둔다(크기는 같은 40px). 해당하는 곳은 메일 회신필요·안 읽음 0건, 홈 위젯 「내 할 일」 다 끝냄, 알림 위젯 「다 따라잡았어요」다. 클래스는 `empty-state` 의 `emptyStatePositiveIconClass` 가 원본이고, 홈 위젯은 `WidgetEmptyState` 의 `tone="positive"` 로 쓴다. 단순히 데이터가 없는 빈 상태(검색 0건·폴더 비어 있음 등)에는 쓰지 않는다. muted 와 primary 클래스를 함께 붙이지 않는다 — 어느 쪽이 이길지는 class 순서가 아니라 생성된 CSS 순서로 정해진다.
+**긍정 빈 상태 색 예외(WP-1939)**: 빈 상태의 아이콘 색은 muted 가 원칙이고, 유일한 예외는 「비었다」가 아니라 「다 끝냈다」를 알리는 긍정 빈 상태다 — 이때만 아이콘을 primary 로 둔다(크기는 같은 40px). 해당하는 곳은 메일 회신필요·안 읽음 0건, 홈 위젯 「내 할 일」 다 끝냄, 알림 위젯 「다 따라잡았어요 🎉」(합니다체 전환 전 문구 — 다음 판에서 「다 따라잡았습니다」로 바뀐다)다. 클래스는 `empty-state` 의 `emptyStatePositiveIconClass` 가 원본이고, 홈 위젯은 `WidgetEmptyState` 의 `tone="positive"` 로 쓴다. 단순히 데이터가 없는 빈 상태(검색 0건·폴더 비어 있음 등)에는 쓰지 않는다. muted 와 primary 클래스를 함께 붙이지 않는다 — 어느 쪽이 이길지는 class 순서가 아니라 생성된 CSS 순서로 정해진다.
 
 ---
 
@@ -331,6 +331,38 @@ icons={{
 > fire-hub 와 달리 `position`/`richColors` 를 호출부에서 지정하지 않는다 — 스타일은 `sonner.tsx` 의 CSS 변수(`--normal-bg` 등)로 통일되어 있다.
 >
 > **승인된 예외(WP-173, 2026-10-09)**: 노트 복귀 토스트 "자리를 비운 동안 N명이 수정했어요"(`wikiAwayToast.ts`)만 모바일(lg 미만)에서 `position: 'bottom-center'` 로 띄운다 — 위쪽 전체 폭 토스트가 알리는 바로 그 따라잡기 하이라이트(짧은 노트의 첫 블록)를 가리기 때문. 아래 여백은 `main.tsx` Toaster 의 bottom 오프셋(safe-area·`--kb-inset` 중 큰 쪽 + 기본값)이 맡는다.
+
+---
+
+## F. 문구 문체 (WP-2933)
+
+화면에 머무는 안내 문장은 **합니다체**로 쓴다. 해요체(~어요·~아요)와 섞지 않는다.
+
+### 적용 대상
+
+- 빈 상태의 제목·설명 (위 B 절)
+- 입력 안내·도움말·드롭 힌트
+- `DialogDescription`·`SheetDescription`
+- 비활성 이유를 알리는 툴팁·배너·인라인 안내
+- 진행 상태 문장
+- 같은 문장을 읽어 주는 `aria-label`·`sr-only` 텍스트 — 화면 문구와 어미를 맞춘다
+
+### 변환 규칙
+
+| 해요체 | 합니다체 | 예시 |
+|--------|----------|------|
+| ~어요·~아요·~해요 | ~습니다·~ㅂ니다 | 없어요 → 없습니다, 볼 수 있어요 → 볼 수 있습니다, 돼요 → 됩니다, 만들어요 → 만듭니다, 남아요 → 남습니다 |
+| ~이에요·~예요 | ~입니다 | AI 초안이에요 → AI 초안입니다 |
+| 확인 질문 ~할까요? | ~하시겠습니까? | 삭제할까요? → 삭제하시겠습니까? |
+
+- 요청·권유 「~해 주세요」·「~하세요」·「~해 보세요」는 그대로 둔다. 「~하십시오」는 쓰지 않는다.
+- 명사형 값(「본문 없음」「연결된 에픽 없음」)과 버튼 명사형은 그대로 둔다.
+- 한 화면, 그리고 한 문장 안에서 어미를 섞지 않는다 — 앞뒤 절을 모두 합니다체로 쓴다.
+- 문자열을 조각으로 이어 붙이면(접미사·템플릿) 이어 붙인 결과 문장 전체가 합니다체인지 본다.
+
+### 토스트·오류·확인 질문
+
+토스트·오류 메시지·확인 창 질문도 같은 기준이지만, 적용은 다음 판에서 한다. 지금은 화면에 머무는 문구만 바꾼다. 위 변환 규칙의 확인 질문 행은 그때 쓸 기준이다. 한 상수가 토스트와 화면 둘 다에 쓰이면 화면 기준으로 합니다체를 쓴다.
 
 ---
 

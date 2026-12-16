@@ -207,7 +207,7 @@ test('25MB 를 넘는 파일은 올리지 않고 실패 칩으로 보내기를 �
 
   const chip = chipEls()[0]
   expect(chip).toHaveAttribute('data-status', 'error')
-  expect(chip).toHaveTextContent('25MB를 넘어요')
+  expect(chip).toHaveTextContent('25MB를 넘습니다')
   expect(within(chip).queryByTestId('mail-compose-attachment-retry')).not.toBeInTheDocument()
   expect(screen.getByTestId('mail-compose-send')).toBeDisabled()
   expect(screen.getByTestId('mail-compose-send-blocked')).toHaveTextContent(/빼거나 다시 시도/)
@@ -228,7 +228,7 @@ test('서버가 실패하면 실패 칩에 다시 시도가 붙고, 다시 시�
   await failAllAttempts(uploads)
 
   await waitFor(() => expect(chipEls()[0]).toHaveAttribute('data-status', 'error'))
-  expect(chipEls()[0]).toHaveTextContent('올리지 못했어요')
+  expect(chipEls()[0]).toHaveTextContent('올리지 못했습니다')
   expect(screen.getByTestId('mail-compose-send')).toBeDisabled()
 
   await view.user.click(within(chipEls()[0]).getByTestId('mail-compose-attachment-retry'))
@@ -252,7 +252,7 @@ test('실패한 동안 다른 파일이 붙어 합계 여유가 줄었으면, �
 
   const first = chipEls()[0]
   await view.user.click(within(first).getByTestId('mail-compose-attachment-retry'))
-  await waitFor(() => expect(chipEls()[0]).toHaveTextContent('25MB를 넘어요'))
+  await waitFor(() => expect(chipEls()[0]).toHaveTextContent('25MB를 넘습니다'))
   expect(chipEls()[0]).toHaveAttribute('data-status', 'error')
   expect(within(chipEls()[0]).queryByTestId('mail-compose-attachment-retry')).not.toBeInTheDocument()
   // 다시 올리지 않았다 — 업로드 요청은 처음 3번(자동 재시도 포함)과 둘째 파일 1번뿐.
@@ -283,7 +283,7 @@ test('전달 인용문의 본문 이미지도 합계에 들어가고, 인용문�
   await attach(view, bigFile('영상.mp4', 23 * MB))
   const over = () => document.querySelector<HTMLElement>('[data-testid^="mail-compose-attachment-upload-"]')!
   expect(over()).toHaveAttribute('data-status', 'error')
-  expect(over()).toHaveTextContent('25MB를 넘어요')
+  expect(over()).toHaveTextContent('25MB를 넘습니다')
   await view.user.click(within(over()).getByTestId('mail-compose-attachment-remove'))
 
   await view.user.click(screen.getByTestId('mail-compose-quote-remove'))
@@ -333,7 +333,7 @@ test('자동 재시도 2번도 실패하면 실패 칩에 다시 시도가 붙�
   await attach(view, new File(['PDF'], '보고서.pdf', { type: 'application/pdf' }))
   await failAllAttempts(uploads)
   await waitFor(() => expect(chipEls()[0]).toHaveAttribute('data-status', 'error'))
-  expect(chipEls()[0]).toHaveTextContent('올리지 못했어요')
+  expect(chipEls()[0]).toHaveTextContent('올리지 못했습니다')
   expect(within(chipEls()[0]).getByTestId('mail-compose-attachment-retry')).toBeInTheDocument()
   // 더는 자동으로 올리지 않는다.
   await vi.advanceTimersByTimeAsync(4000)
@@ -560,7 +560,7 @@ test('붙여 넣은 캡처가 일시 실패(5xx)해도 자동으로 다시 올�
   await nextAttempt(uploads, 2, 1000)
   await uploads.respond(1, 201, { id: 702, name: 'image.png', size: 68, mimeType: 'image/png', expiresAt: '2026-10-26T10:00:00Z' })
   await waitFor(() => expect(screen.getByTestId('mail-body-image')).not.toHaveAttribute('data-pending'))
-  expect(screen.queryByText('올리지 못했어요')).not.toBeInTheDocument()
+  expect(screen.queryByText('올리지 못했습니다')).not.toBeInTheDocument()
   expect(screen.queryByRole('alert')).not.toBeInTheDocument()
 })
 

@@ -40,7 +40,7 @@ test('개인 비서·추천 질문 카드 아래에 최신순 목록과 배지·
   await expect(rows(page).nth(0).getByTestId('ai-memory-meta')).toHaveText('직접 추가 · 2026-10-13')
   await expect(rows(page).nth(1).getByTestId('ai-memory-meta')).toHaveText('AI가 저장 · 2026-10-12')
   await expect(page.getByTestId('ai-memory-group-count')).toHaveText('2 / 300')
-  await expect(page.getByTestId('ai-memory-group-title')).toHaveText('공통 · 모든 AI 대화에 반영돼요')
+  await expect(page.getByTestId('ai-memory-group-title')).toHaveText('공통 · 모든 AI 대화에 반영됩니다')
   await expect(page.getByTestId('ai-memory-toggle')).toHaveAttribute('aria-checked', 'true')
 })
 
@@ -144,7 +144,7 @@ test.describe('고정·검색 (WP-383)', () => {
     await expect(blocked).toHaveAccessibleName('고정')
     expect(await blocked.evaluate((el) => getComputedStyle(el).opacity)).toBe('1')
     await blocked.hover()
-    await expect(page.getByRole('tooltip')).toHaveText('이 범위는 고정이 10개까지예요')
+    await expect(page.getByRole('tooltip')).toHaveText('이 범위는 고정이 10개까지입니다')
     // 눌러도 요청하지 않는다 — aria-disabled 라 Playwright click 은 기다리기만 하므로 그 자리를 마우스로 직접 누른다.
     await blocked.scrollIntoViewIfNeeded()
     const box = await stableBox(blocked)

@@ -7,15 +7,15 @@ import { mailSubjectText } from './mailSubject'
 
 /** 비활성 이유 툴팁(두 단추) — IMAP 서버가 UIDPLUS(메일을 골라 지우는 기능)를 지원하지 않는다. */
 export const PERMANENT_DELETE_UNSUPPORTED_REASON =
-  '이 메일 서버는 메일을 골라 지우는 기능(UIDPLUS)이 없어 완전히 삭제할 수 없어요. 메일 서버의 웹메일에서 지워 주세요.'
+  '이 메일 서버는 메일을 골라 지우는 기능(UIDPLUS)이 없어 완전히 삭제할 수 없습니다. 메일 서버의 웹메일에서 지워 주세요.'
 /** 모바일 「⋯」 메뉴 항목 아래 작은 글 — 터치에는 툴팁이 없어 짧게 글로 보인다. */
-export const PERMANENT_DELETE_UNSUPPORTED_SHORT = '이 메일 서버는 지원하지 않아요'
+export const PERMANENT_DELETE_UNSUPPORTED_SHORT = '이 메일 서버는 지원하지 않습니다'
 /** 빈 휴지통에서 「휴지통 비우기」가 꺼진 이유. */
-export const TRASH_EMPTY_REASON = '휴지통이 비어 있어요'
+export const TRASH_EMPTY_REASON = '휴지통이 비어 있습니다'
 /** 비우기가 진행 중일 때 감싸개(툴팁·이름)에 쓰는 이유 — 단추 라벨은 「비우는 중…」이지만 왜 못 누르는지는 이름으로 알린다(WP-1856). */
-export const TRASH_EMPTY_RUNNING_REASON = '휴지통을 비우는 중이에요'
+export const TRASH_EMPTY_RUNNING_REASON = '휴지통을 비우는 중입니다'
 /** 한 통 완전 삭제 요청이 처리 중일 때 감싸개에 쓰는 이유(WP-1856). */
-export const PERMANENT_DELETE_PENDING_REASON = '삭제하는 중이에요'
+export const PERMANENT_DELETE_PENDING_REASON = '삭제하는 중입니다'
 /** 확인 창 영향 안내(두 확인 창 공통) — 드라이브·이슈로 가져간 첨부는 새 파일이라 메일을 지워도 남는다. */
 export const TRASH_COPY_NOTE = '드라이브·이슈로 가져간 첨부 사본은 그대로 남습니다.'
 
@@ -84,7 +84,7 @@ export function trashEmptyRowText(
   status: MailTrashEmptyStatus | undefined,
   liveCount: number | null,
 ): string {
-  if (folder?.permanentDeleteUnsupported) return '이 메일 서버는 완전히 삭제를 지원하지 않아요'
+  if (folder?.permanentDeleteUnsupported) return '이 메일 서버는 완전히 삭제를 지원하지 않습니다'
   if (status?.state === 'RUNNING') {
     if (status.total == null) return '휴지통을 비우는 중…'
     const failed = status.failed > 0 ? ` · 실패 ${status.failed}` : ''

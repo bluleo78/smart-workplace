@@ -132,7 +132,7 @@ describe('공용 메모리 목록', () => {
     await waitFor(() => expect(rows()).toHaveLength(1))
     expect(screen.getByTestId('shared-space-title')).toHaveTextContent('조직 지침')
     expect(screen.queryByTestId('shared-memory-full-hint')).not.toBeInTheDocument()
-    expect(screen.getByTestId('shared-space-hint')).toHaveTextContent('관리자만 바꿀 수 있어요')
+    expect(screen.getByTestId('shared-space-hint')).toHaveTextContent('관리자만 바꿀 수 있습니다')
     expect(screen.queryByTestId('shared-memory-add')).not.toBeInTheDocument()
     expect(screen.queryByTestId('shared-memory-edit')).not.toBeInTheDocument()
   })
@@ -214,7 +214,7 @@ describe('공용 메모리 기록', () => {
     await waitFor(() => expect(logItems()).toHaveLength(3))
     const url = api.changeLists().at(-1)!.url
     expect([url.searchParams.get('spaceType'), url.searchParams.get('spaceId')]).toEqual(['PROJECT', '12'])
-    expect(dialog).toHaveTextContent('내가 추가했거나 요청한 항목은 되돌릴 수 있어요')
+    expect(dialog).toHaveTextContent('내가 추가했거나 요청한 항목은 되돌릴 수 있습니다')
     expect(within(dialog).getAllByTestId('memory-log-label').map((el) => el.textContent)).toEqual(['합침', '직접 추가함', '새로 기억함'])
     // 행위자는 동작 문구 바로 뒤(「합침 · AI · 시각」).
     expect(logItems()[0].querySelector('p')).toHaveTextContent('합침 · AI ·')

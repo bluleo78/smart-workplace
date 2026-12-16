@@ -89,7 +89,7 @@ describe('trashEmptyRowText', () => {
     expect(trashEmptyRowText(folder({ totalCount: 7 }), status({ state: 'DONE', total: 3, deleted: 3 }), null)).toBe('메일 서버 휴지통 7통')
   })
   it('미지원 — live count 보다 먼저 판정된다', () => {
-    expect(trashEmptyRowText(folder({ permanentDeleteUnsupported: true }), undefined, 302)).toBe('이 메일 서버는 완전히 삭제를 지원하지 않아요')
+    expect(trashEmptyRowText(folder({ permanentDeleteUnsupported: true }), undefined, 302)).toBe('이 메일 서버는 완전히 삭제를 지원하지 않습니다')
   })
 })
 
@@ -152,7 +152,7 @@ describe('처리 중(pending) 이유', () => {
   })
   it('켜져 있어도 처리 중이면 처리 중 이유로 막힌다', () => {
     expect(permanentDeleteState(folder(), true)).toEqual({ enabled: false, reason: PERMANENT_DELETE_PENDING_REASON })
-    expect(PERMANENT_DELETE_PENDING_REASON).toBe('삭제하는 중이에요')
+    expect(PERMANENT_DELETE_PENDING_REASON).toBe('삭제하는 중입니다')
   })
   it('미지원이면 처리 중이어도 미지원 이유가 먼저', () => {
     expect(permanentDeleteState(folder({ permanentDeleteUnsupported: true }), true).reason).toBe(PERMANENT_DELETE_UNSUPPORTED_REASON)
@@ -164,6 +164,6 @@ describe('처리 중(pending) 이유', () => {
   })
   it('비우기 진행은 상태가 진행 이유를 직접 갖고 있어 pending 이 아니어도 그 이유', () => {
     const state = trashEmptyState(undefined, { state: 'RUNNING', total: 10, deleted: 1, failed: 0, startedAt: null, finishedAt: null, errorCode: null, error: null }, false, null)
-    expect(state.reason).toBe('휴지통을 비우는 중이에요')
+    expect(state.reason).toBe('휴지통을 비우는 중입니다')
   })
 })

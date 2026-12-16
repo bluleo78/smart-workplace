@@ -44,7 +44,7 @@ describe('eventEditability (#501, WP-200)', () => {
     })
     expect(r).toEqual({
       isReadOnly: true,
-      readOnlyLabel: { testId: 'event-organizer-only-label', text: '주최자만 수정할 수 있어요' },
+      readOnlyLabel: { testId: 'event-organizer-only-label', text: '주최자만 수정할 수 있습니다' },
       canManageAttendees: false,
       isInvited: false,
     })

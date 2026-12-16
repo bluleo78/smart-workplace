@@ -100,7 +100,7 @@ describe('담당 팝오버 시작 안내', () => {
     const { user, previews } = setup({ preview: { start: { workflowId: 5, workflowName: '데모 개발', stageName: '개발' }, blocked: null, active: false, startRoles: ['developer'] } })
     await user.click(await screen.findByTestId('assignee-picker-trigger'))
     await user.click(await screen.findByRole('checkbox', { name: '개발AI' }))
-    expect(await screen.findByText('▶ 지정하면 「데모 개발」이 개발 단계부터 시작돼요')).toBeInTheDocument()
+    expect(await screen.findByText('▶ 지정하면 「데모 개발」이 개발 단계부터 시작됩니다')).toBeInTheDocument()
     expect(previews.at(-1)).toEqual({ userIds: [1, 3] })
   })
 
@@ -108,14 +108,14 @@ describe('담당 팝오버 시작 안내', () => {
     const { user } = setup({ preview: { start: null, blocked: null, active: false, startRoles: ['developer'] } })
     await user.click(await screen.findByTestId('assignee-picker-trigger'))
     await user.click(await screen.findByRole('checkbox', { name: '개발AI' }))
-    expect(await screen.findByText('⚠ 워크플로우가 켜진 프로젝트라 developer14 는 이 할당으로 일하지 않아요 · 시작 조건: developer 역할')).toBeInTheDocument()
+    expect(await screen.findByText('⚠ 워크플로우가 켜진 프로젝트라 developer14 는 이 할당으로 일하지 않습니다 · 시작 조건: developer 역할')).toBeInTheDocument()
   })
 
   test('assigneePopover_blockedStart_showsCannotStartWarning', async () => {
     const { user } = setup({ preview: { start: { workflowId: 5, workflowName: '데모 개발', stageName: '개발' }, blocked: { message: '개발 단계 담당이 필요해요' }, active: false, startRoles: ['developer'] } })
     await user.click(await screen.findByTestId('assignee-picker-trigger'))
     await user.click(await screen.findByRole('checkbox', { name: '개발AI' }))
-    expect(await screen.findByText('⚠ 이 담당으로는 「데모 개발」을 시작할 수 없어 저장되지 않아요 · 개발 단계 담당이 필요해요')).toBeInTheDocument()
+    expect(await screen.findByText('⚠ 이 담당으로는 「데모 개발」을 시작할 수 없어 저장되지 않습니다 · 개발 단계 담당이 필요해요')).toBeInTheDocument()
     expect(screen.queryByText(/지정하면/)).not.toBeInTheDocument()
   })
 
@@ -208,7 +208,7 @@ describe('담당 팝오버 시작 안내', () => {
   })
 
   // WP-2182 리뷰 후속 — 켜진 정의가 있어도 담당 지정 트리거가 없으면(라벨 추가만 등) 서버는 담당 지정으로 시작하지 않고 AI 를 깨운다.
-  // 그래서 「AI 는 이 할당으로 일하지 않아요」 경고를 띄우지 않고 미리보기도 묻지 않는다.
+  // 그래서 「AI 는 이 할당으로 일하지 않습니다」 경고를 띄우지 않고 미리보기도 묻지 않는다.
   test('assigneePopover_noAssignedStartWorkflow_doesNotAskPreview', async () => {
     const { user, previews } = setup({
       wfList: [{ ...list[0], assignedStart: false }],

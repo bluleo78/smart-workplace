@@ -6,6 +6,7 @@
 import { screen, waitFor, within } from '@testing-library/react'
 import { afterEach, describe, expect, test, vi } from 'vitest'
 
+import { OVERDUE_TOOLTIP } from '@/lib/agentWork'
 import { renderIssueDetailScreen } from '@/test/kits/projects/issueDetailScreen'
 import { issueDetailHandlers } from '@/test/kits/projects/issueDetailStubs'
 import { SCREEN_LOAD_TIMEOUT } from '@/test/kits/projects/routeScreen'
@@ -101,7 +102,7 @@ describe('다음 회차 대기', () => {
     await open([createAgentWork({ worker: aki, state: 'SCHEDULED', nextRunAt: '2026-10-18T01:00:00Z', overdue: true })])
     const next = screen.getByTestId('agent-work-9-next-run')
     expect(next).toHaveTextContent(/^곧 시작$/)
-    expect(next).toHaveAttribute('title', '예정 시각이 2시간 넘게 지났어요')
+    expect(next).toHaveAttribute('title', OVERDUE_TOOLTIP)
   })
 })
 

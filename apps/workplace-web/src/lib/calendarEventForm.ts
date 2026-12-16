@@ -392,7 +392,7 @@ export function eventEditability(args: {
   const notOrganizer = isInvited || (isEdit && isNotEventOrganizer(detailEvent))
   const isReadOnly = isEdit && ((eventCalendar?.isReadOnly ?? false) || notOrganizer)
   const readOnlyLabel: ReadOnlyLabel | null = notOrganizer
-    ? { testId: 'event-organizer-only-label', text: '주최자만 수정할 수 있어요' }
+    ? { testId: 'event-organizer-only-label', text: '주최자만 수정할 수 있습니다' }
     : isReadOnly
       ? { testId: 'event-synced-label', text: 'M365에서 동기화됨' }
       : null

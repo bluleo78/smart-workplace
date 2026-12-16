@@ -138,8 +138,8 @@ describe('설정 묶음 (WP-379)', () => {
   });
 
   it('묶음 설명', () => {
-    expect(scopeDescription('COMMON')).toBe('모든 AI 대화에 반영돼요');
-    expect(scopeDescription('DRIVE')).toBe('드라이브 화면의 AI 대화에만 반영돼요');
+    expect(scopeDescription('COMMON')).toBe('모든 AI 대화에 반영됩니다');
+    expect(scopeDescription('DRIVE')).toBe('드라이브 화면의 AI 대화에만 반영됩니다');
   });
 });
 
@@ -219,7 +219,7 @@ describe('고정·검색·인피니트 스크롤 (WP-383)', () => {
   });
 
   it('고정 막힘 안내 문구 — 데스크톱 툴팁·터치 토스트 공용', () => {
-    expect(pinFullHint(10)).toBe('이 범위는 고정이 10개까지예요');
+    expect(pinFullHint(10)).toBe('이 범위는 고정이 10개까지입니다');
   });
 
   it('인피니트 스크롤 — 묶음을 이어 앞에서 maxRows 행만, 행이 안 남은 묶음은 뺀다', () => {
@@ -265,7 +265,7 @@ describe('memoryActionText', () => {
   it('공용 저장 결과 줄은 공간 이름을 붙인다(WP-386)', () => {
     expect(
       memoryBlockActionText({ kind: 'memory', action: 'shared', changeId: 1, memoryId: 2, spaceName: 'WP 프로젝트', content: 'x', undone: false }),
-    ).toBe('WP 프로젝트 공용 메모리에 기억했어요');
+    ).toBe('WP 프로젝트 공용 메모리에 기억했습니다');
   });
 });
 

@@ -194,7 +194,7 @@ test.describe('메일 작성창 파일 첨부 (WP-574)', () => {
 
     // 작은 창 고정 줄은 실패 칩을 앞에 둔다 — 순서와 무관하게 하나는 올라가고 하나는 한도 초과다.
     await expect.poll(async () => (await chipStatuses(page)).sort()).toEqual(['error', 'uploading'])
-    await expect(page.locator('[data-testid^="mail-compose-attachment-"][data-status="error"]')).toContainText('25MB를 넘어요')
+    await expect(page.locator('[data-testid^="mail-compose-attachment-"][data-status="error"]')).toContainText('25MB를 넘습니다')
     await expect.poll(() => uploadReqs.count()).toBe(1)
   })
 

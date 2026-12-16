@@ -460,6 +460,6 @@ describe('채널 멤버 패널 — 비멤버 참여와 목록 실패(WP-2453)', 
       extraHandlers: [http.get(`${API}/members`, () => new HttpResponse(null, { status: 500 }))],
     })
     const error = await screen.findByTestId('channel-members-error')
-    expect(within(error).getByText('일시적인 문제일 수 있어요. 잠시 뒤 다시 시도해 주세요.')).toBeInTheDocument()
+    expect(within(error).getByText('일시적인 문제일 수 있습니다. 잠시 뒤 다시 시도해 주세요.')).toBeInTheDocument()
   })
 })

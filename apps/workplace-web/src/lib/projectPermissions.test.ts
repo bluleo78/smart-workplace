@@ -90,12 +90,12 @@ describe('workflowLockedNotice (WP-503)', () => {
 
   it('막혔고 코멘트를 쓸 수 있으면(OPEN reporter) 코멘트로 알려 달라는 안내까지 준다', () => {
     expect(workflowLockedNotice(false, true)).toBe(
-      '이슈 속성(유형·상태·일정 등)은 프로젝트 멤버만 바꿀 수 있어요. 바꿔야 하면 코멘트로 알려 주세요.',
+      '이슈 속성(유형·상태·일정 등)은 프로젝트 멤버만 바꿀 수 있습니다. 바꿔야 하면 코멘트로 알려 주세요.',
     )
   })
 
   it('막혔고 코멘트도 못 쓰면(OPEN 열람자) 이유만 안내한다', () => {
-    expect(workflowLockedNotice(false, false)).toBe('이슈 속성(유형·상태·일정 등)은 프로젝트 멤버만 바꿀 수 있어요.')
+    expect(workflowLockedNotice(false, false)).toBe('이슈 속성(유형·상태·일정 등)은 프로젝트 멤버만 바꿀 수 있습니다.')
   })
 })
 

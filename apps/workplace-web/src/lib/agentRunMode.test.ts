@@ -59,24 +59,24 @@ describe('modeChangeSummary — from → to 조합별', () => {
   test('SERVER → WORKSPACE: 바로 답하지 않고 작업 공간을 띄움 · 펼친 설정으로 저장, 지울 설정 없음', () => {
     const lines = modeChangeSummary(SERVER, WORKS, null)
     expect(lines).toHaveLength(2)
-    expect(lines[0]).toContain('작업 공간을 띄워 일하게 해요')
-    expect(lines[1]).toContain('펼친 작업 설정으로 저장돼요')
+    expect(lines[0]).toContain('작업 공간을 띄워 일하게 합니다')
+    expect(lines[1]).toContain('펼친 작업 설정으로 저장됩니다')
   })
 
   test('SERVER → EXTERNAL: 더는 바로 답하지 않음 · 키 발급 안내', () => {
     const lines = modeChangeSummary(SERVER, EXTERNAL, null)
     expect(lines).toHaveLength(2)
-    expect(lines[0]).toBe('Works 는 이 AI 의 이슈·멘션에 더는 바로 답하지 않아요.')
+    expect(lines[0]).toBe('Works 는 이 AI 의 이슈·멘션에 더는 바로 답하지 않습니다.')
     expect(lines[1]).toContain('키를 발급해 주세요')
   })
 
   test('WORKSPACE → SERVER: 작업 설정(칸 이름) 삭제 · 접속 키 폐기 · 바로 답함 · 지시 안내는 없음(WP-1368)', () => {
     const lines = modeChangeSummary(WORKS, SERVER, CLAUDE_TEMPLATE)
-    expect(lines[0]).toBe('Claude Code 작업 설정(모델·추론 강도·대기열 라벨·실행 환경)이 지워져요.')
-    expect(lines).toContain('Works 가 관리하던 접속 키는 폐기돼요.')
-    expect(lines.some((l) => l.includes('바로 답해요'))).toBe(true)
+    expect(lines[0]).toBe('Claude Code 작업 설정(모델·추론 강도·대기열 라벨·실행 환경)이 지워집니다.')
+    expect(lines).toContain('Works 가 관리하던 접속 키는 폐기됩니다.')
+    expect(lines.some((l) => l.includes('바로 답합니다'))).toBe(true)
     expect(lines).toHaveLength(3)
-    expect(lines.at(-1)).toContain('바로 답해요')
+    expect(lines.at(-1)).toContain('바로 답합니다')
     // 지시는 실행 방식과 상관없이 따르므로 지시에 관한 줄이 없다(WP-1368).
     expect(lines.some((l) => l.includes('지시'))).toBe(false)
   })
@@ -84,8 +84,8 @@ describe('modeChangeSummary — from → to 조합별', () => {
   test('WORKSPACE → EXTERNAL: 설정 삭제 · 키 폐기 · 코드는 그 컴퓨터의 GitHub 로그인(바로 답하지 않음 문구는 없음)', () => {
     const lines = modeChangeSummary(WORKS, EXTERNAL, CLAUDE_TEMPLATE)
     expect(lines[0]).toContain('작업 설정')
-    expect(lines).toContain('Works 가 관리하던 접속 키는 폐기돼요.')
-    expect(lines.at(-1)).toBe('코드는 그 도구를 띄운 컴퓨터의 GitHub 로그인으로 받아요.')
+    expect(lines).toContain('Works 가 관리하던 접속 키는 폐기됩니다.')
+    expect(lines.at(-1)).toBe('코드는 그 도구를 띄운 컴퓨터의 GitHub 로그인으로 받습니다.')
     expect(lines.some((l) => l.includes('더는 바로 답하지'))).toBe(false)
   })
 
@@ -113,9 +113,9 @@ describe('modeChangeSummary — from → to 조합별', () => {
   test('새 방식에 맞지 않는 AI 계정은 연결이 해제된다고 알린다(WP-1296)', () => {
     const codex: RunModeCard = { ...WORKS, id: 'codex', title: 'Codex', template: { ...CLAUDE_TEMPLATE, name: 'codex', account: 'chatgpt' } }
     // Claude Code → Codex: Claude 구독은 Codex 에서 못 쓴다
-    expect(modeChangeSummary(WORKS, codex, CLAUDE_TEMPLATE, 'anthropic')[0]).toBe('AI 계정(Claude 구독) 연결이 해제돼요.')
+    expect(modeChangeSummary(WORKS, codex, CLAUDE_TEMPLATE, 'anthropic')[0]).toBe('AI 계정(Claude 구독) 연결이 해제됩니다.')
     // Codex → 기본: ChatGPT 로그인은 서버가 쓰지 못한다
-    expect(modeChangeSummary(codex, SERVER, codex.template, 'chatgpt')[0]).toBe('AI 계정(ChatGPT 로그인) 연결이 해제돼요.')
+    expect(modeChangeSummary(codex, SERVER, codex.template, 'chatgpt')[0]).toBe('AI 계정(ChatGPT 로그인) 연결이 해제됩니다.')
     // 맞는 계정·외부로 가는 경우는 알리지 않는다
     expect(modeChangeSummary(SERVER, WORKS, null, 'anthropic').some((l) => l.startsWith('AI 계정'))).toBe(false)
     expect(modeChangeSummary(codex, EXTERNAL, codex.template, 'chatgpt').some((l) => l.startsWith('AI 계정'))).toBe(false)
@@ -124,7 +124,7 @@ describe('modeChangeSummary — from → to 조합별', () => {
   test('작업 공간 AI 가 고른 계정은 서버가 묶음을 푸는 경우에만 라벨로 알리고 옛 연결 줄과 겹치지 않는다(WP-1451)', () => {
     const codex: RunModeCard = { ...WORKS, id: 'codex', title: 'Codex', template: { ...CLAUDE_TEMPLATE, name: 'codex', account: 'chatgpt' } }
     const bound = { label: 'Claude 팀 A', provider: 'anthropic' as const }
-    const line = '고른 계정 「Claude 팀 A」(Claude 구독) 연결이 풀려요.'
+    const line = '고른 계정 「Claude 팀 A」(Claude 구독) 연결이 풀립니다.'
     // 작업 공간을 떠나면 맞든 안 맞든 푼다(외부·기본 모두) — 옛 연결 줄은 따로 내지 않는다
     expect(modeChangeSummary(WORKS, EXTERNAL, CLAUDE_TEMPLATE, null, bound)[0]).toBe(line)
     const toServer = modeChangeSummary(WORKS, SERVER, CLAUDE_TEMPLATE, 'chatgpt', bound)
@@ -141,22 +141,22 @@ describe('modeChangeSummary — from → to 조합별', () => {
   test('작업 공간 → 다른 작업 공간 방식은 묶음 풀기와 옛 연결 끊기를 서버처럼 따로 판정한다(unbindUnfit·revokeUnfit)', () => {
     const codex: RunModeCard = { ...WORKS, id: 'codex', title: 'Codex', template: { ...CLAUDE_TEMPLATE, name: 'codex', account: 'chatgpt' } }
     const bound = { label: 'Claude 팀 A', provider: 'anthropic' as const }
-    const boundLine = '고른 계정 「Claude 팀 A」(Claude 구독) 연결이 풀려요.'
+    const boundLine = '고른 계정 「Claude 팀 A」(Claude 구독) 연결이 풀립니다.'
     // 고른 계정도 옛 연결도 Codex 에 맞지 않으면 둘 다 풀리고 끊긴다 — 두 줄 모두
     const both = modeChangeSummary(WORKS, codex, CLAUDE_TEMPLATE, 'anthropic', bound)
-    expect(both.slice(0, 2)).toEqual([boundLine, 'AI 계정(Claude 구독) 연결이 해제돼요.'])
+    expect(both.slice(0, 2)).toEqual([boundLine, 'AI 계정(Claude 구독) 연결이 해제됩니다.'])
     // 옛 연결이 맞으면 서버는 그대로 둔다 — 고른 계정 줄만
     const legacyFits = modeChangeSummary(WORKS, codex, CLAUDE_TEMPLATE, 'chatgpt', bound)
     expect(legacyFits[0]).toBe(boundLine)
     expect(legacyFits.some((l) => l.startsWith('AI 계정'))).toBe(false)
     // 고른 계정은 맞고 옛 연결만 맞지 않으면 옛 줄만
     const fitsBound = { label: 'ChatGPT 팀', provider: 'chatgpt' as const }
-    expect(modeChangeSummary(WORKS, codex, CLAUDE_TEMPLATE, 'anthropic', fitsBound)[0]).toBe('AI 계정(Claude 구독) 연결이 해제돼요.')
+    expect(modeChangeSummary(WORKS, codex, CLAUDE_TEMPLATE, 'anthropic', fitsBound)[0]).toBe('AI 계정(Claude 구독) 연결이 해제됩니다.')
   })
 
   test('같은 작업 공간 카드로의 이동은 지울 것이 없다(저장만)', () => {
     const lines = modeChangeSummary(WORKS, WORKS, CLAUDE_TEMPLATE)
-    expect(lines.some((l) => l.includes('지워져요'))).toBe(false)
+    expect(lines.some((l) => l.includes('지워집니다'))).toBe(false)
   })
 })
 
@@ -176,8 +176,8 @@ describe('startBlockReason — 위에서부터 고칠 순서', () => {
     expect(startBlockReason(ok)).toBeNull()
   })
   test('고른 계정을 받는 중·못 받았으면 「먼저 연결해 주세요」 대신 그 까닭을 든다(WP-1451)', () => {
-    expect(startBlockReason({ ...ok, accountOk: false, accountCheck: 'loading' })).toBe('계정 정보를 확인하고 있어요')
-    expect(startBlockReason({ ...ok, accountOk: false, accountCheck: 'error' })).toBe('계정 정보를 불러오지 못했어요')
+    expect(startBlockReason({ ...ok, accountOk: false, accountCheck: 'loading' })).toBe('계정 정보를 확인하고 있습니다')
+    expect(startBlockReason({ ...ok, accountOk: false, accountCheck: 'error' })).toBe('계정 정보를 불러오지 못했습니다')
     // 계정이 필요 없는 방식이면 상관없다
     expect(startBlockReason({ ...ok, account: null, accountOk: false, accountCheck: 'error' })).toBeNull()
   })
@@ -210,12 +210,12 @@ describe('startBlockReason — 위에서부터 고칠 순서', () => {
       inactive: true,
     }
     const expected = [
-      '사용 중지된 AI 는 실행할 수 없어요',
+      '사용 중지된 AI 는 실행할 수 없습니다',
       'Claude 구독을 먼저 연결해 주세요',
       '저장소를 먼저 연결해 주세요',
       '맡는 프로젝트를 먼저 정해 주세요',
       '실행 환경을 먼저 추가해 주세요',
-      '실행 환경에 여유가 없어요',
+      '실행 환경에 여유가 없습니다',
       '작업 설정의 빈 칸을 채워 주세요',
     ]
     let c = allBad

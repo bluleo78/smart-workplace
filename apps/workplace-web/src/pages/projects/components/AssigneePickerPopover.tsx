@@ -29,7 +29,7 @@ import type { UserSummary } from '../../../types/user';
  * 팝오버 내용 안에만 있어 열렸을 때만 묻는다. 담당 지정 트리거가 있는 켜진 워크플로우가 있고 새로 더한 사람이 있을 때만 묻고,
  * 미리보기가 실패하면 줄만 없다(저장은 그대로 된다).
  * WP-2182 리뷰 후속 — 기준은 IssueWorkflowCard 와 같은 hasAssignedStartWorkflow 다. 켜진 정의가 라벨 추가 등 다른 트리거만 가지면
- * 서버는 담당 지정으로 시작하지 않고 AI 를 그대로 깨우므로, 「AI 는 이 할당으로 일하지 않아요」 경고는 틀린 말이 된다.
+ * 서버는 담당 지정으로 시작하지 않고 AI 를 그대로 깨우므로, 「AI 는 이 할당으로 일하지 않습니다」 경고는 틀린 말이 된다.
  */
 function AssignStartHint({
   issueId,

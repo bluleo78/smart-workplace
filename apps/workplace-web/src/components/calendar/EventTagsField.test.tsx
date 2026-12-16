@@ -41,7 +41,7 @@ describe('EventTagsField', () => {
   it('붙일 수 있는 M365 일정은 「Outlook 범주에도 반영」 안내가 함께 보인다 (WP-716)', () => {
     renderWithProviders(<EventTagsField value={[shared]} onChange={vi.fn()} editable hint={TAG_HINT_OUTLOOK_EVENT} />)
     expect(screen.getByTestId('calendar-form-tag-add')).toBeInTheDocument()
-    expect(screen.getByTestId('calendar-form-tags-hint')).toHaveTextContent('Outlook 범주에도 함께 반영돼요')
+    expect(screen.getByTestId('calendar-form-tags-hint')).toHaveTextContent('Outlook 범주에도 함께 반영됩니다')
   })
 
   it('붙일 수 없는 M365 일정(공유받은 읽기 전용 달력)은 칩과 안내만 보이고 붙이기 버튼이 없다', () => {

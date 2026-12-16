@@ -104,7 +104,7 @@ describe('인용문 본문 이미지(reservedBytes)', () => {
     expect(retryExceedsTotalLimit(withFailed, 'f', 3 * MB)).toBe(true);
     // 전달로 연 순간 원본 첨부 + 본문 이미지가 이미 넘으면 보내기를 잠근다.
     expect(sendBlock([chip({ size: 24 * MB, source: 'forward' })], 2 * MB)).toEqual({
-      reason: expect.stringContaining('25MB를 넘어요'),
+      reason: expect.stringContaining('25MB를 넘습니다'),
       tone: 'error',
     });
     expect(sendBlock([chip({ size: 24 * MB, source: 'forward' })])).toBeNull();
@@ -146,7 +146,7 @@ describe('sendBlock', () => {
   it('합계 초과도 올리는 중보다 먼저(error 톤)', () => {
     const block = sendBlock([chip({ status: 'uploading', size: MB }), chip({ key: 'f', source: 'forward', size: 25 * MB })]);
     expect(block?.tone).toBe('error');
-    expect(block?.reason).toContain('25MB를 넘어요');
+    expect(block?.reason).toContain('25MB를 넘습니다');
   });
 });
 

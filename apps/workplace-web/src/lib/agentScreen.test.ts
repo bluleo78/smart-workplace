@@ -55,7 +55,7 @@ describe('reduceScreen', () => {
   });
 
   it('socket closed without a status frame ends with a generic reason, keeps an earlier reason', () => {
-    expect(screenSocketClosed(INITIAL_SCREEN_STATE)).toMatchObject({ phase: 'ended', reason: '작업 화면 연결이 끊겼어요' });
+    expect(screenSocketClosed(INITIAL_SCREEN_STATE)).toMatchObject({ phase: 'ended', reason: '작업 화면 연결이 끊겼습니다' });
     const ended = reduceScreen(INITIAL_SCREEN_STATE, { type: 'status', state: 'ended', reason: 'x' });
     expect(screenSocketClosed(ended)).toBe(ended);
   });

@@ -14,7 +14,7 @@ export const EVIDENCE_KIND_LABEL: Record<string, string> = {
 }
 
 /** 판정 기준이 바뀐 결과에 붙이는 안내(WP-1283) — 칩 옆 단추의 title·패널 카드에 함께 쓴다. */
-export const OUTDATED_NOTE = '점검 기준이 바뀌었어요. 다시 점검하면 새 기준으로 봐요'
+export const OUTDATED_NOTE = '점검 기준이 바뀌었습니다. 다시 점검하면 새 기준으로 봅니다'
 
 /** 위험도별 칩 색 — 시맨틱 토큰만(낮음 success·주의 warning·높음 destructive). */
 export const RISK_CHIP_CLASS = {
@@ -73,7 +73,7 @@ export function chipText(chip: SecurityChip): string {
     case 'checking':
       return 'AI가 점검하는 중…'
     case 'failed':
-      return '보안 점검을 하지 못했어요'
+      return '보안 점검을 하지 못했습니다'
     case 'result':
       if (chip.threatCount > 0) return `${chip.label} · 위협 ${chip.threatCount}`
       // 위협 수는 securityChip 이 「낮음」이면 0 으로 정한다 — 낮음만 「위협 없음」, 근거 없는 주의·높음은 위험도만.
