@@ -27,7 +27,7 @@ test(
 
     // 새 프로젝트 모달
     await page.getByRole('button', { name: '+ 새 프로젝트' }).click();
-    await page.getByLabel('key (예: WP)').fill('WP');
+    await page.getByLabel('프로젝트 키 (예: WP)').fill('WP');
     await page.getByLabel('이름').fill('Workplace');
     await page.getByRole('button', { name: '생성' }).click();
 

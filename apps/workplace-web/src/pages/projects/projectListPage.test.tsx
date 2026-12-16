@@ -53,7 +53,7 @@ function renderProjects(path: string, { handlers = [] }: { handlers?: RequestHan
 }
 
 /** 필수 칸 라벨은 뒤에 표식이 붙는다 — 앞부분으로 찾는다. */
-const KEY_LABEL = /^key \(예: WP\)/
+const KEY_LABEL = /^프로젝트 키 \(예: WP\)/
 const NAME_LABEL = /^이름/
 
 /** 페이지 응답(Spring Page) — e2e 의 createPageResponse 와 같은 모양. */

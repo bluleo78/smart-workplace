@@ -41,6 +41,9 @@ async function openCreateDialog(post?: Parameters<typeof http.post>[1]) {
   return view
 }
 
+/** 첫 칸 라벨(WP-2944) — 필수 표식이 뒤에 붙어 앞부분으로 찾는다. projectListPage.test.ts 와 같은 모양. */
+const KEY_LABEL = /^프로젝트 키 \(예: WP\)/
+
 /** 입력칸 값 채우기 — 글자 하나하나는 의미가 없어 붙여넣기로 채운다. 필수 칸 라벨 끝의 별표 때문에 라벨은 앞부분으로 찾는다. */
 async function fill(user: ReturnType<typeof renderScreen>['user'], label: RegExp, value: string) {
   const input = screen.getByLabelText(label)
@@ -57,7 +60,7 @@ function errorOf(input: HTMLElement) {
 
 test('이름이 120자를 넘으면 Zod 영문 기본 문구 대신 한국어 오류를 보인다 (#177)', async () => {
   const { user } = await openCreateDialog()
-  await fill(user, /^key \(예: WP\)/, 'TESTKEY')
+  await fill(user, KEY_LABEL, 'TESTKEY')
   await fill(user, /^이름/, '가'.repeat(121))
   await user.click(screen.getByRole('button', { name: '생성' }))
   expect(await screen.findByText('이름은 120자 이하여야 합니다')).toBeInTheDocument()
@@ -70,7 +73,7 @@ test('이름이 공백뿐이면 서버 요청 없이 이름 필드에 필수 오
     posted++
     return HttpResponse.json({ message: '공백일 수 없습니다' }, { status: 400 })
   })
-  await fill(user, /^key \(예: WP\)/, 'SPACE')
+  await fill(user, KEY_LABEL, 'SPACE')
   await fill(user, /^이름/, '   ')
   await user.click(screen.getByRole('button', { name: '생성' }))
   expect(await screen.findByText('이름은 필수입니다')).toBeInTheDocument()
@@ -100,7 +103,7 @@ test('삭제된 프로젝트의 key(409)면 서버 문구가 토스트가 아닌
     body = await request.json()
     return HttpResponse.json({ status: 409, message }, { status: 409 })
   })
-  await fill(user, /^key \(예: WP\)/, 'GONE')
+  await fill(user, KEY_LABEL, 'GONE')
   await fill(user, /^이름/, '새 프로젝트')
   await user.click(screen.getByRole('button', { name: '생성' }))
 
@@ -115,22 +118,22 @@ test('삭제된 프로젝트의 key(409)면 서버 문구가 토스트가 아닌
   expect(body).toMatchObject({ key: 'GONE', name: '새 프로젝트', type: 'TEAM' })
 
   // key 를 고치면 서버 오류가 사라진다(다시 검증).
-  await fill(user, /^key \(예: WP\)/, 'NEWKEY')
+  await fill(user, KEY_LABEL, 'NEWKEY')
   await waitFor(() => expect(input).not.toHaveAttribute('aria-invalid', 'true'))
 })
 
 // #178 — 닫혀 있는 동안 폼 상태가 남아 다시 열면 이전 입력이 보이던 결함.
 test('Escape 로 닫고 다시 열면 key·이름 입력이 비어 있다 (#178)', async () => {
   const { user } = await openCreateDialog()
-  await fill(user, /^key \(예: WP\)/, 'MYKEY')
+  await fill(user, KEY_LABEL, 'MYKEY')
   await fill(user, /^이름/, '내 프로젝트')
-  expect(screen.getByLabelText(/^key \(예: WP\)/)).toHaveValue('MYKEY')
+  expect(screen.getByLabelText(KEY_LABEL)).toHaveValue('MYKEY')
   await user.keyboard('{Escape}')
   await waitFor(() => expect(screen.queryByRole('dialog', { name: '새 프로젝트' })).not.toBeInTheDocument())
   await user.click(screen.getByRole('button', { name: '+ 새 프로젝트' }))
   await screen.findByRole('dialog', { name: '새 프로젝트' })
   // 다시 열어도 양식은 첫 페인트 뒤에 붙는다(WP-2761).
-  expect(await screen.findByLabelText(/^key \(예: WP\)/)).toHaveValue('')
+  expect(await screen.findByLabelText(KEY_LABEL)).toHaveValue('')
   expect(screen.getByLabelText(/^이름/)).toHaveValue('')
 })
 
@@ -216,7 +219,7 @@ describe('양식 늦게 붙이기(WP-2761)', () => {
 
     await clickOpen()
     expect(await screen.findByLabelText(/^이름/)).toHaveValue('')
-    expect(screen.getByLabelText(/^key \(예: WP\)/)).toHaveValue('')
+    expect(screen.getByLabelText(KEY_LABEL)).toHaveValue('')
     expect(errors).not.toHaveBeenCalled()
   })
 

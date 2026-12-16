@@ -113,7 +113,7 @@ export function ProjectCreateDialog({
           {/* key 는 TEAM·OPEN 모두 필요(공유 프로젝트). PERSONAL 만 서버 자동 생성. */}
           {(type === 'TEAM' || type === 'OPEN') && (
             // 공용 FormField — 오류가 있으면 입력에 aria-invalid·aria-describedby 를 잇고 오류를 role=alert 로 알린다(WP-466, 새 이슈 다이얼로그와 같은 패턴).
-            <FormField label="key (예: WP)" htmlFor="project-key" required error={errors.key?.message}>
+            <FormField label="프로젝트 키 (예: WP)" htmlFor="project-key" required error={errors.key?.message}>
               <Input id="project-key" {...register('key')} placeholder="WP" />
             </FormField>
           )}
