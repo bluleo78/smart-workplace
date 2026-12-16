@@ -74,7 +74,8 @@ export function HeaderDensityProvider({ children }: { children: ReactNode }) {
     //  - 전환이 끊기면(패널 손잡이 끌기의 transition-none 등) 종료 이벤트가 오지 않고, 안정 대기(settling) 중에 온 종료는 건너뛰므로
     //    마지막 크기 변화 250ms 뒤에도 한 번 더 잰다(useAiChipClamp 의 안정 재측정과 같은 대비). 종료가 먼저 오면 그 예약은 거둔다.
     let trailing: ReturnType<typeof setTimeout> | undefined
-    // WP-2934: 크기 변화 경로(resize·RO·안정 대기)도 잴 때마다 attach 로 지금 셸의 틀을 다시 찾는다.
+    // WP-2934: 크기 변화 경로(resize·RO·안정 대기)도 잴 때마다 attach 로 지금 셸의 틀을 다시 찾는다. resize 는 셸 교체보다 먼저 올 수 있어
+    // 새 셸로 옮기는 것은 헤더가 옮겨진 뒤의 RO 알림(또는 안정 대기 재측정)이다(리뷰 후속).
     // 헤더가 다른 셸로 옮겨져도 옛 틀을 붙들고 재지 않게 한다(attach 는 레이아웃을 읽지 않는다).
     const remeasure = () => {
       attach()

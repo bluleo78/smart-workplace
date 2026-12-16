@@ -110,7 +110,13 @@ export function useAiActionsWidth() {
       }
       writeGeometry(target, geometry)
     }
-    const ro = new ResizeObserver(update)
+    // RO 알림마다 attach 로 헤더의 지금 셸을 먼저 따라간다(WP-2934 리뷰 후속). 헤더가 다시 마운트되지 않고 셸 사이로 옮겨지는 배치에서는
+    // 창 resize 가 셸 교체 커밋보다 먼저 와 그때의 attach 는 옛 셸을 본다 — 헤더가 옮겨진 뒤 액션·틀의 크기 알림이 새 셸로 옮길 유일한 계기다.
+    // attach 는 레이아웃을 읽지 않고, 틀이 바뀌었으면 새로 observe 한 요소의 첫 알림이 그 틀에 다시 값을 넣는다.
+    const ro = new ResizeObserver(() => {
+      attach()
+      update()
+    })
     // WP-2925: 틀은 셸 직속이라 셸 직속 자식 변화도 본다. 헤더가 다른 셸로 옮겨지면 attach 가 관찰 대상을 옮긴다(WP-2934).
     const shellObserver = createShellRootObserver((records) => { if (touchesFrame(records)) attach() })
     // 헤더와 포털이 각기 늦게 나타나도 두 요소를 함께 다시 연결한다.
@@ -132,7 +138,7 @@ export function useAiActionsWidth() {
     bodyObserver.observe(document.body, { childList: true })
     const headerObserver = new MutationObserver(attach)
     if (header) headerObserver.observe(header, { childList: true, subtree: true })
-    // 크기 변화 경로도 잴 때마다 attach 로 지금 셸의 틀을 다시 찾는다(WP-2934).
+    // 창 크기 변화도 잴 때마다 attach 로 지금 틀을 다시 찾는다(WP-2934). 셸 교체보다 먼저 올 수 있어 셸을 옮기는 것은 위 RO 경로다.
     const onResize = () => {
       attach()
       update()
