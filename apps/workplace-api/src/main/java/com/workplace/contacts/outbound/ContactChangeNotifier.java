@@ -49,6 +49,22 @@ public class ContactChangeNotifier {
             RESOURCE_CONTACT, op, scope, scopeId, List.of(contactId), Map.of(), actorId));
   }
 
+  /**
+   * 구성원(멤버) 프로필의 이름·이메일 변경(WP-2898) — 연락처 목록에는 구성원이 SHARED 처럼 전원에게 보이므로 TENANT 범위로 낸다. 어떤 연락처가
+   * 바뀌었는지 ids 는 비우고(목록 전체를 다시 받게 한다), 행위자는 바꾼 구성원 본인이다.
+   */
+  public void memberChanged(long tenantId, long userId) {
+    publisher.publishEvent(
+        ResourceChangedEvent.of(
+            RESOURCE_CONTACT,
+            "updated",
+            TenantAudienceResolver.SCOPE,
+            tenantId,
+            List.of(),
+            Map.of(),
+            userId));
+  }
+
   /** 즐겨찾기 추가·해제 — 호출자 본인의 목록에만 영향하고 이벤트에 대상 연락처를 함께 싣는다. */
   public void favoriteChanged(
       String op, long callerId, String targetType, long targetId, String originId) {
