@@ -187,6 +187,23 @@
       ]
     },
     {
+      "id": "agent-antigravity",
+      "repository": "docker.io/iacloudops/genia-works-agent-antigravity",
+      "context": ".",
+      "dockerfile": "apps/workplace-agent-antigravity/Dockerfile",
+      "helm": false,
+      "workspace": true,
+      "paths": [
+        "apps/workplace-agent-antigravity/",
+        "apps/workplace-agent-claude-code/bin/lib.sh",
+        "apps/workplace-agent-claude-code/bin/agent-screen",
+        "apps/workplace-agent-claude-code/plugins.lock",
+        "apps/workplace-agent-genia-code/skills/",
+        "plugins/genia-works/",
+        ".dockerignore"
+      ]
+    },
+    {
       "id": "agent-opencode",
       "repository": "docker.io/iacloudops/genia-works-agent-opencode",
       "context": ".",

@@ -1,0 +1,248 @@
+# Antigravity 작업 공간 엔트리포인트의 전용 함수(WP-2914) — Claude Code 이미지의 lib.sh 를 먼저 읽고 이 파일을 뒤에 읽는다(같은 이름은 덮어쓴다).
+# 공용(필수 확인·폴더·추가 CA·키·git·dind·프로젝트·감독·정리·adopt_plugin_scripts·use_baked_plugin·write_superpowers_agents_md·seed_login_file·bg_wait_timeout)은
+# lib.sh 그대로, 여기에는 Antigravity(agy) 만의 일을 둔다:
+#   - 플러그인 고르기(use_plugin) — 빌드 때 굳힌 genia-works(antigravity 구동기 포함)만 쓴다.
+#   - 환경·전역 지시·로그인 시딩(antigravity_env·write_antigravity_agents_md·seed_login),
+#     모델 목록 보고(report_models·agy_models_json), 감독 회차 훅(before_supervise·can_launch·pane_blocked_reason — tick 은 lib.sh).
+# Antigravity CLI(agy)는 이미지에 고정 버전으로 넣는다(Dockerfile) — Gen:iA Code 처럼 Pod 가 받지 않는다.
+# Codex 이미지와 달리 로그인 동기화(sync_login)·추론 강도 맞추기는 없다 — Gemini 구독의 refresh token 은 재사용할 수 있어 서버로 되올릴 필요가 없고,
+# 추론 강도는 모델 이름에 붙어 있다고 보아(예: …-high) 따로 넘기지 않는다. 칸의 agy 가 도는 동안 agy 를 더 띄우지 않는 검사(agy_panes_busy)는 Codex 와 같다
+# — 두 agy 가 같은 토큰 파일·대화 DB 를 동시에 고치지 않게. 모델 목록 보고·busy 검사의 모양은 lib-codex.sh 와 같다(공용으로 올리는 것은 후속).
+# 함수 안 변수는 local 로 둔다 — lib.sh 는 전역 변수를 쓰므로 이름이 겹쳐 서로 덮지 않게. 일부러 내보내는 값(GW_SCRIPTS·AI_DIR·GENIA_WORKS_MODEL)만 전역이다.
+# Pod 계약은 docs/integrations/agent-pod-contract.md. 맥(bash 3.2)에서도 돌게 쓴다. 로그인 정보·키 원문은 로그·명령줄에 남기지 않는다.
+
+AGY_PLUGIN_DIR=${AGY_PLUGIN_DIR:-/opt/genia/plugin/genia-works} # 빌드 때 굳힌 genia-works 플러그인(antigravity 구동기 포함)
+AGY_BIN=${AGY_BIN:-agy}                                          # 로그인 상태·모델 목록을 물을 agy(테스트는 가짜로 바꾼다)
+AGY_MODELS_INTERVAL=${AGY_MODELS_INTERVAL:-21600}                # 모델 목록 보고 간격(초) — 6시간
+AGY_MODELS_RETRY=${AGY_MODELS_RETRY:-600}                        # 보고에 실패했을 때 다시 해 볼 때까지(초) — 회차(60초)마다 경고하지 않게
+AGY_MODELS_TIMEOUT=${AGY_MODELS_TIMEOUT:-60}                     # agy models 를 기다리는 최대 초 — 넘으면 끊는다(감독이 멈추지 않게)
+AGY_STATUS_TIMEOUT=${AGY_STATUS_TIMEOUT:-30}                     # agy login --status 를 기다리는 최대 초 — 넘으면 로그인 안 됨으로 본다
+# using-superpowers 스킬 파일 — 이미지가 superpowers 를 ~/.agents/skills 아래에 둔다(전역 지시가 이 경로를 가리킨다).
+AGY_SUPERPOWERS_SKILL=${AGY_SUPERPOWERS_SKILL:-$HOME/.agents/skills/superpowers/using-superpowers/SKILL.md}
+# agy 의 구독 로그인 토큰 — 보관본 자리. 규칙은 lib.sh 의 seed_login_file, 영속 폴더는 antigravity_env 의 링크가 잇는다.
+AGY_TOKEN="$HOME/.gemini/antigravity-cli/antigravity-oauth-token-unified"
+
+# 7 의 폴더 신뢰 훅(lib.sh) — agy 구동기는 --dangerously-skip-permissions 로 돌아 신뢰 물음이 없다. ~/.claude.json 은 쓰지 않는다.
+trust_folders() { return 0; }
+
+# 2. genia-works 플러그인 — 빌드 때 굳힌 것만 쓴다. 이미지와 플러그인이 같은 릴리스로 함께 빌드되므로 마켓플레이스에서 따로 받지 않는다.
+#    칸 명령(agent-project 의 antigravity 분기 → gw-antigravity-loop)이 부르는 구동기(antigravity/driver.mjs)가 있어야 한다.
+#    확인·고르기는 lib.sh 의 use_baked_plugin.
+use_plugin() { use_baked_plugin "$AGY_PLUGIN_DIR" antigravity; }
+
+# 3. Antigravity 환경 — agy 가 스스로 쓰는 로그인·대화 기록 폴더(~/.gemini/antigravity-cli)를 AI 폴더(/work, 영속) 아래로 잇는다
+#    (agy 가 갱신한 로그인과 이어 받을 대화가 Pod 를 다시 만들어도 남게). ~/.gemini/config(이미지가 굳힌 플러그인·구동기가 쓰는 설정)는 건드리지 않는다.
+#    실폴더가 있으면(이미지 빌드 중 생긴 것) 지우고, 옛 링크면 다시 건다 — 어느 쪽이든 이 Pod 의 AI 폴더를 가리키게.
+#    칸이 쓰는 GENIA_WORKS_MODEL 도 여기서 내보낸다 — 구동기(antigravity/driver.mjs)가 agy 에 --model 로 넘기는 env 이고, tmux 서버(첫 칸)가 뜨기 전에
+#    내보내야 칸이 물려받는다. config.model 이 모델 id 꼴일 때만(safe_model_id — 이상한 값이 명령줄로 흘러가지 않게), 비면 내보내지 않는다(agy 기본 모델).
+antigravity_env() {
+  local data="$AI_DIR/antigravity/cli" link="$HOME/.gemini/antigravity-cli" model
+  mkdir -p "$data" && chmod 700 "$data" || return 1
+  mkdir -p "$HOME/.gemini" || return 1
+  # 이미 data 를 가리키는 링크가 아니면(없음·실폴더·다른 곳을 가리키는 링크) 지우고 다시 잇는다 — 없는 경로는 readlink 가 빈 값이다.
+  if [ "$(readlink "$link" 2>/dev/null)" != "$data" ]; then
+    rm -rf "$link" || return 1
+    ln -s "$data" "$link" || return 1
+  fi
+  model=$(config_get '(.config.model // "") | tostring') || return 1
+  if safe_model_id "$model"; then
+    export GENIA_WORKS_MODEL=$model
+  else
+    unset GENIA_WORKS_MODEL
+    [ -z "$model" ] || log "경고: 모델 값의 꼴이 이상해 넘기지 않습니다 — Antigravity 기본 모델로 띄웁니다"
+  fi
+  return 0
+}
+
+# 로그인 정보 시딩(계약 「로그인 정보」) — 보관본 $AGY_TOKEN(규칙은 lib.sh 의 seed_login_file). 토큰이 있으면 같은 이름의 -session 표식을 600 파일로 둔다
+# (agy 가 이 표식으로 구독 로그인을 인식한다). 토큰을 새로 심은 부팅에서는 빈 파일로 다시 만들고, 같은 버전이면 agy 가 스스로 쓴 표식을 지킨다.
+# 보관본을 지웠으면 표식도 지운다. 로그인이 없으면 agy 가 인증 오류로 끝나 work-loop 가 돌지 않으므로 can_launch 가 막는다.
+# 연결을 새로 하면 runner 가 Pod 를 다시 만든다.
+seed_login() {
+  local had=1 before after
+  login_file_ready "$AGY_TOKEN" || had=0
+  before=$(cat "$AI_DIR/state/login-version" 2>/dev/null)
+  seed_login_file "$AGY_TOKEN" Gemini
+  after=$(cat "$AI_DIR/state/login-version" 2>/dev/null)
+  if login_file_ready "$AGY_TOKEN"; then
+    # 토큰을 새로 심었으면(보관본이 없었거나 login-version 이 바뀜 — 다른 구독 계정일 수 있다) 표식을 빈 600 파일로 다시 만든다(옛 내용 버림).
+    # 같은 버전이라 토큰을 덮지 않았으면 이미 있는 표식은 그대로 두고(없을 때만 만든다) 권한만 600 으로 맞춘다.
+    if [ "$had" = 0 ] || [ "$before" != "$after" ] || [ ! -e "${AGY_TOKEN}-session" ]; then
+      (umask 077 && : > "${AGY_TOKEN}-session")
+    fi
+    chmod 600 "${AGY_TOKEN}-session"
+  else
+    rm -f "${AGY_TOKEN}-session"
+  fi
+  return 0
+}
+
+# 3b. 전역 지시(AGENTS.md) — superpowers 의 세션 시작 안내(using-superpowers)를 agy 에 싣는다. agy 는 superpowers 의 세션 시작 hook 을 돌리지
+#     않으므로 ~/.gemini/AGENTS.md(전역 지시)에 짧은 지시를 매번 새로 쓴다. 본문과 스킬이 없을 때의 처리는 lib.sh 의 write_superpowers_agents_md 가
+#     하고, 여기서는 Antigravity 의 경로와 스킬 부르기·도구 이름 대응 항목만 넘긴다.
+write_antigravity_agents_md() {
+  write_superpowers_agents_md "$HOME/.gemini/AGENTS.md" "$AGY_SUPERPOWERS_SKILL" \
+    "- 어떤 일을 하든(질문에 답하기 전 포함) 맞는 스킬이 있는지 먼저 확인하고, 있으면 그 스킬 파일을 읽어 그 절차대로 한다.
+- 스킬 안의 Claude Code 전용 도구 이름(Skill·Task 등)은 Antigravity 에서 같은 일을 하는 도구로 바꿔 쓴다 — using-superpowers 의 references/antigravity-tools.md 를 본다."
+}
+
+# agy 가 로그인돼 있는지 — `agy login --status` 가 AGY_STATUS_TIMEOUT 초 안에 종료 0 이면 0. 출력·stderr 는 버린다(무엇이 섞일지 모른다).
+# 로그인 안 됨은 종료 1(실측), 답이 없으면 시간 제한으로 끊겨 128 이상 — 둘 다 로그인 안 됨으로 본다.
+agy_signed_in() {
+  bg_wait_timeout "$AGY_STATUS_TIMEOUT" "$AGY_BIN" login --status >/dev/null 2>&1 </dev/null
+}
+
+# 한 감독 회차(SUPERVISE_TICKS)에서는 agy_signed_in 을 한 번만 부른다 — before_supervise·tick 의 can_launch·pane_blocked_reason 이 같은 회차에서 각자 부르면
+# agy 를 두세 번 띄우고, agy 가 멈추면 한 회차가 시간 제한의 몇 배로 늘기 때문이다. 결과를 회차 번호와 함께 남기고 같은 회차면 그 값을 다시 쓴다(다음 회차에 다시 판정).
+# 회차 밖(부팅 중·테스트의 직접 호출 — SUPERVISE_TICKS 가 0)에는 캐시하지 않는다.
+# 한 번 로그인이 확인된 뒤에는(AGY_SIGNED_EVER) 잠깐의 실패로 막지 않는다:
+#   - 칸의 agy 가 도는 중이면(agy_panes_busy) 묻지 않고 로그인된 것으로 본다 — 같은 토큰 파일·대화 DB 를 쓰는 agy 를 하나 더 띄우지 않게(로그인이
+#     풀렸으면 칸의 구동기 회차가 스스로 실패한다).
+#   - 묻기가 실패해도 AGY_STATUS_FAILS_LIMIT(3)번 잇달아 실패할 때까지는 로그인된 것으로 본다 — 네트워크·부하로 한 번 늦은 것 때문에 칸 살피기를
+#     건너뛰고 관리 화면에 「막힘」을 깜빡이지 않게. 처음(한 번도 확인되지 않음)에는 한 번 실패로 막는다.
+AGY_STATUS_FAILS_LIMIT=${AGY_STATUS_FAILS_LIMIT:-3}
+AGY_SIGNED_TICK=""
+AGY_SIGNED_RC=1
+AGY_SIGNED_EVER=0
+AGY_STATUS_FAILS=0
+agy_signed_in_once_per_tick() {
+  if [ "${SUPERVISE_TICKS:-0}" -gt 0 ] && [ "$AGY_SIGNED_TICK" = "$SUPERVISE_TICKS" ]; then
+    return "$AGY_SIGNED_RC"
+  fi
+  if [ "$AGY_SIGNED_EVER" = 1 ] && agy_panes_busy; then
+    AGY_SIGNED_RC=0
+  elif agy_signed_in; then
+    AGY_SIGNED_RC=0
+    AGY_SIGNED_EVER=1
+    AGY_STATUS_FAILS=0
+  else
+    AGY_STATUS_FAILS=$((AGY_STATUS_FAILS + 1))
+    if [ "$AGY_SIGNED_EVER" = 1 ] && [ "$AGY_STATUS_FAILS" -lt "$AGY_STATUS_FAILS_LIMIT" ]; then
+      log "경고: agy login --status 가 실패했습니다($AGY_STATUS_FAILS/$AGY_STATUS_FAILS_LIMIT) — 잇달아 $AGY_STATUS_FAILS_LIMIT 번 실패하면 칸을 멈춥니다"
+      AGY_SIGNED_RC=0
+    else
+      AGY_SIGNED_RC=1
+    fi
+  fi
+  AGY_SIGNED_TICK=${SUPERVISE_TICKS:-0}
+  return "$AGY_SIGNED_RC"
+}
+
+# 칸의 agy 가 도는지 — 구동기(antigravity/driver.mjs)는 `agy --output-format stream-json --dangerously-skip-permissions … -p <프롬프트>` 로 부른다.
+# 이 컨테이너에서 그 인자로 agy 를 띄우는 것은 칸뿐이다. 패턴은 테스트가 바꾼다.
+AGY_PANE_PATTERN=${AGY_PANE_PATTERN:-(agy|antigravity)[^ ]* .*--output-format stream-json}
+agy_panes_busy() {
+  pgrep -f -- "$AGY_PANE_PATTERN" >/dev/null 2>&1
+}
+
+# 칸을 띄울 수 있는지(lib.sh tick 의 훅) — 토큰 보관본이 있고 agy 가 로그인됐다고 답할 때만. 아니면 칸도 알림 감시 창도 띄우지 않고 모델 목록도 묻지 않는다.
+can_launch() { login_file_ready "$AGY_TOKEN" && agy_signed_in_once_per_tick; }
+
+# 막힌 이번 회차의 까닭을 다시 판정한다(lib.sh tick 의 훅) — 토큰이 없는지, 있는데 agy 가 로그인을 인정하지 않는지를 사유로 적는다.
+# 둘 다 아니면 풀렸다 — 사유 파일은 남기고 1 을 돌려, 다음 회차의 pane_report_ok_once 가 ok 를 보고한 뒤 지우게 한다(lib.sh 주석).
+pane_blocked_reason() {
+  if ! login_file_ready "$AGY_TOKEN"; then
+    pane_blocked "경고: Gemini(Antigravity) 로그인 정보가 연결되지 않았습니다 — 관리 화면에서 연결하세요(연결 전에는 칸을 띄우지 않습니다)"
+    return 0
+  fi
+  if ! agy_signed_in_once_per_tick; then
+    pane_blocked "경고: Antigravity 로그인이 확인되지 않습니다(agy login --status 실패) — 관리 화면에서 로그인 정보를 다시 연결하세요"
+    return 0
+  fi
+  return 1
+}
+
+# 감독 회차마다 칸 살피기 전(lib.sh tick 의 훅) — 띄울 수 있으면 때가 된 모델 목록 보고(report_models). 첫 회차에는 칸이 아직 없고,
+# start_projects(저장소 받기)가 길어도 화면의 모델 선택지가 일찍 채워진다. 늘 0.
+before_supervise() {
+  if can_launch; then report_models; fi
+  return 0
+}
+
+# agy models 출력(텍스트) → gw-models 본문 {"models":[{"id","label","efforts":[]}]} — agy_models_json <원문 파일>.
+# 로그인한 실제 출력을 본 적이 없어(WP-2903 에서 확인) 흔한 목록 모양을 받되 모델 id 꼴만 고른다:
+#   - 색 제어 문자(ESC [ … 글자)와 줄 앞뒤 공백을 떼고, 줄 앞 목록 표시(`* `·`- `·`• `·`1. `·`1) `)도 뗀다.
+#   - 첫 낱말에서 `models/` 앞붙이를 떼고, 그 낱말이 ^[a-z0-9][a-z0-9._-]*$ 이면서 영문 소문자와 `-` 를 하나 이상 포함하고 `..` 이 없으면 모델 id 다
+#     (gemini-4-neon-high 처럼 — `loading...`·`no models available`·`123` 같은 안내·숫자 줄은 걸러진다. `Fetching …`·`Error: …` 는 대문자라 걸러진다).
+#   - 첫 낱말은 공백이나 `:` 앞까지다. 나머지(앞 공백과 -·: 구분자를 뗀 것)가 label 이고 없으면 id. 같은 id 는 처음 것만.
+# 모델이 하나도 없으면 실패(1) — 빈 목록을 보내 Works 의 선택지를 지우지 않게.
+# shellcheck disable=SC2016 # jq 프로그램이라 셸이 풀지 않게 작은따옴표로 둔다.
+AGY_MODELS_JQ='[ inputs
+    | gsub("\u001b\\[[0-9;]*[A-Za-z]"; "")
+    | gsub("^\\s+|\\s+$"; "")
+    | sub("^([*\u2022-]|[0-9]+[.)])\\s+"; "")
+    | select(length > 0)
+    | capture("^(?<id>[^\\s:]+)(?<rest>.*)$")
+    | .id |= sub("^models/"; "")
+    | select((.id | test("^[a-z0-9][a-z0-9._-]*$")) and (.id | test("[a-z]")) and (.id | test("-")) and ((.id | test("\\.\\.")) | not))
+    | (.rest | sub("^[\\s:-]+"; "")) as $label
+    | { id: .id, label: (if $label == "" then .id else $label end), efforts: [] } ]
+  | reduce .[] as $m ([]; if any(.[]; .id == $m.id) then . else . + [$m] end)
+  | if length > 0 then { models: . } else error("empty") end'
+agy_models_json() {
+  jq -nRc "$AGY_MODELS_JQ" < "$1" 2>/dev/null || return 1 # jq 의 error("empty") 는 5 로 끝난다 — 실패는 1 로 맞춘다
+}
+
+# 모델 목록을 한 번 받아 Works 에 알린다 — 실패면 사유를 경고 한 줄로 남기고 0 이 아닌 값.
+#   agy 는 AGY_MODELS_TIMEOUT 초 안에 끝나야 한다(bg_wait_timeout) — 감독 회차가 여기서 멈추면 칸을 띄우지도 살피지도 못한다.
+#   agy 의 stderr 는 버린다(오류 문구에 무엇이 섞일지 모른다) — 실패는 종료 코드와 목록 모양만. 받은 목록·본문은 /work/tmp 의 600 파일로만 다룬다.
+#   옛 플러그인(gw-models 없음)이면 알릴 곳이 없어 agy 를 띄우지 않고 한 번만 경고한 뒤 성공으로 친다.
+#   gw-models 는 늘 0 으로 끝나고 실패 사유를 stderr 한 줄로만 낸다(비밀 없음) — 그 줄이 있으면 로그에 옮기고 실패로 친다(6시간 기다리지 않게).
+#   마지막 성공 시각을 $AI_DIR/state/models-reported 에 적는다(밖에서 볼 수 있게).
+agy_models_report_once() {
+  local gw="$GW_SCRIPTS/gw-models" raw body err rc
+  # 옛 플러그인 — 알릴 곳이 없으니 목록을 받지 않는다(Codex 와 달리 받은 목록으로 할 다른 일이 없다). 경고는 한 번만.
+  if [ ! -x "$gw" ]; then
+    if [ -z "${AGY_MODELS_WARNED:-}" ]; then
+      log "경고: 이 플러그인 버전에는 gw-models 가 없습니다 — Antigravity 모델 목록을 Works 에 알리지 못합니다"
+      AGY_MODELS_WARNED=1
+    fi
+    return 0
+  fi
+  raw=$(umask 077 && mktemp "$GENIA_WORK/tmp/agy-models.XXXXXX") || {
+    log "경고: 모델 목록을 받을 임시 파일을 $GENIA_WORK/tmp 에 만들지 못했습니다 — $AGY_MODELS_RETRY 초 뒤 다시 합니다"
+    return 1
+  }
+  body="$raw.body"
+  err="$raw.err"
+  rc=0
+  bg_wait_timeout "$AGY_MODELS_TIMEOUT" "$AGY_BIN" models > "$raw" 2>/dev/null </dev/null || rc=$?
+  if [ "$rc" != 0 ]; then
+    log "경고: Antigravity 모델 목록을 읽지 못했습니다(agy 종료 코드 $rc — 128 이상은 $AGY_MODELS_TIMEOUT 초 제한으로 끊은 것) — $AGY_MODELS_RETRY 초 뒤 다시 합니다"
+  elif ! (umask 077 && agy_models_json "$raw" > "$body"); then
+    rc=1
+    log "경고: Antigravity 모델 목록의 형식이 다르거나 비었습니다(로그인이 안 됐을 수 있습니다) — $AGY_MODELS_RETRY 초 뒤 다시 합니다"
+  else
+    # 신원은 이 AI — 엔트리포인트 셸에는 칸과 달리 GENIA_WORKS_AS 가 없어 여기서 넘긴다(키는 gw-models 가 키 저장소에서 읽는다). stdout 은 버린다.
+    GENIA_WORKS_AS="$GENIA_AGENT_NAME" "$gw" < "$body" >/dev/null 2> "$err"
+    if [ -s "$err" ]; then
+      rc=1
+      log "경고: $(head -n 1 "$err") — $AGY_MODELS_RETRY 초 뒤 다시 합니다"
+    else
+      date +%s > "$AI_DIR/state/models-reported" 2>/dev/null
+      log "Antigravity 모델 목록을 알렸습니다($(jq '.models | length' "$body" 2>/dev/null)개)"
+    fi
+  fi
+  rm -f "$raw" "$body" "$err"
+  return "$rc"
+}
+
+# 모델 목록 보고 — 로그인한 구독이 받는 모델 목록(계정마다 다르다)을 Works 에 알린다(agy_models_report_once).
+# 언제: 띄울 수 있는 첫 감독 회차에 칸을 띄우기 전(before_supervise — tick 이 supervise_once 보다 먼저 부른다), 그 뒤 AGY_MODELS_INTERVAL
+#   (6시간)마다. 실패하면 AGY_MODELS_RETRY(10분) 뒤(회차마다 경고하지 않게).
+# 칸의 agy 가 도는 동안은 묻지 않고 AGY_MODELS_RETRY 뒤 다시 본다 — 같은 토큰 파일·대화 DB 를 두 agy 가 동시에 갱신하다 토큰 파일이 깨지지 않게
+#   (refresh token 은 재사용할 수 있지만 파일 쓰기가 겹치는 것은 다른 문제다). 구동기는 work-loop 한 번을 부르는 동안만 agy 를 띄우므로 쉬는 틈이 생긴다.
+# 시각은 셸의 SECONDS(시작 뒤 초)로 잰다 — 회차(60초)마다 date 를 띄우지 않게.
+AGY_MODELS_NEXT=0
+report_models() {
+  [ "$SECONDS" -ge "$AGY_MODELS_NEXT" ] || return 0
+  if agy_panes_busy; then
+    log "칸의 agy 가 도는 중이라 모델 목록 묻기를 $AGY_MODELS_RETRY 초 미룹니다(토큰 파일 갱신이 겹치지 않게)"
+    AGY_MODELS_NEXT=$((SECONDS + AGY_MODELS_RETRY))
+  elif agy_models_report_once; then
+    AGY_MODELS_NEXT=$((SECONDS + AGY_MODELS_INTERVAL))
+  else
+    AGY_MODELS_NEXT=$((SECONDS + AGY_MODELS_RETRY))
+  fi
+  return 0
+}

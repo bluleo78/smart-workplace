@@ -16,7 +16,7 @@ ARG GLAB_SHA256_ARM64=8d11f94990025840e659f9578dde2ca2baf9f33cfc4d32a2a0cb499b64
 ARG CLAUDE_CODE_VERSION=2.1.330
 # npm 11 최신 — 베이스 npm 11.12 의 CVE(WP-1574). apt-get upgrade 도 같은 이유. Claude 이미지와 같은 버전(테스트가 확인).
 ARG NPM_VERSION=11.21.2
-# npm 이 번들로 품은 tar 는 npm 판을 올려도 7.5.22 그대로다(WP-2448). 같은 7.5 줄 수정판으로 그 자리만 바꾼다 — 4개 이미지가 같은 값을 쓰는지 claude-code 테스트가 본다.
+# npm 이 번들로 품은 tar 는 npm 판을 올려도 7.5.22 그대로다(WP-2448). 같은 7.5 줄 수정판으로 그 자리만 바꾼다 — 5개 이미지가 같은 값을 쓰는지 claude-code 테스트가 본다.
 # tar 8 이 있어야 고쳐지는 CVE 는 npm 이 tar 8 을 품을 때까지 남는다.
 ARG NPM_TAR_VERSION=7.5.24
 # playwright-cli(WP-1404) — 화면 탐색 스킬이 쓰는 브라우저 명령. 두 작업 공간 이미지가 같은 버전을 쓴다.

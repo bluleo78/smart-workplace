@@ -11,7 +11,7 @@ ARG CLAUDE_CODE_VERSION=2.1.330
 # 언어 서버(jdtls·typescript-language-server)는 넣지 않는다(WP-2648) — 세션 수명 동안 워크트리를 쌓아 2~4G 씩 남아 Pod 가 OOMKilled 됐다. 타입 검사는 저장소 명령(typecheck)이 한다.
 # 베이스 node 24 에 딸린 npm 11.12 가 품은 tar·brace-expansion 등이 CVE 로 잡혀(WP-1574) 같은 11 줄 최신으로 올린다.
 ARG NPM_VERSION=11.21.2
-# npm 이 번들로 품은 tar 는 npm 판을 올려도 7.5.22 그대로다(WP-2448). 같은 7.5 줄 수정판으로 그 자리만 바꾼다 — 4개 이미지가 같은 값을 쓰는지 claude-code 테스트가 본다.
+# npm 이 번들로 품은 tar 는 npm 판을 올려도 7.5.22 그대로다(WP-2448). 같은 7.5 줄 수정판으로 그 자리만 바꾼다 — 5개 이미지가 같은 값을 쓰는지 claude-code 테스트가 본다.
 # tar 8 이 있어야 고쳐지는 CVE 는 npm 이 tar 8 을 품을 때까지 남는다.
 ARG NPM_TAR_VERSION=7.5.24
 # playwright-cli(WP-1404) — 화면 탐색 스킬이 쓰는 브라우저 명령. 두 작업 공간 이미지가 같은 버전을 쓴다.

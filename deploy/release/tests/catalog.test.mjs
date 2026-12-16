@@ -27,7 +27,20 @@ const OK = {
 test('카탈로그 id 는 Helm images 키와 같다(helm: false 인 실행 위치용 이미지는 뺀다)', () => {
   const helmIds = [...readFileSync(HELM_IMAGES, 'utf8').matchAll(/^  ([\w-]+):/gm)].map((m) => m[1]);
   assert.deepEqual(catalog.images.filter(deploysWithHelm).map((i) => i.id).sort(), helmIds.sort());
-  assert.deepEqual(catalog.images.filter((i) => !deploysWithHelm(i)).map((i) => i.id).sort(), ['agent-claude-code', 'agent-codex', 'agent-genia-code', 'agent-opencode', 'agent-runner']);
+  assert.deepEqual(catalog.images.filter((i) => !deploysWithHelm(i)).map((i) => i.id).sort(), ['agent-antigravity', 'agent-claude-code', 'agent-codex', 'agent-genia-code', 'agent-opencode', 'agent-runner']);
+});
+
+test('agent-antigravity 는 agent-codex 와 같은 공용 paths 에 자기 폴더를 더한다', () => {
+  // Antigravity(WP-2914)는 Codex 이미지를 본떠 만든다 — 공용 함수·작업 화면·plugins.lock·code-simplifier 스킬·플러그인을 같이 COPY 하므로 그 경로가 바뀌면 같이 다시 빌드된다.
+  const agy = catalog.images.find((i) => i.id === 'agent-antigravity');
+  const codex = catalog.images.find((i) => i.id === 'agent-codex');
+  assert.ok(agy);
+  assert.equal(agy.repository, 'docker.io/iacloudops/genia-works-agent-antigravity');
+  assert.equal(agy.dockerfile, 'apps/workplace-agent-antigravity/Dockerfile');
+  assert.equal(agy.context, '.');
+  assert.equal(agy.workspace, true);
+  assert.equal(agy.helm, false);
+  assert.deepEqual(agy.paths, codex.paths.map((p) => (p === 'apps/workplace-agent-codex/' ? 'apps/workplace-agent-antigravity/' : p)));
 });
 
 test('검증: helm 은 생략하거나 true/false 여야 한다', () => {
