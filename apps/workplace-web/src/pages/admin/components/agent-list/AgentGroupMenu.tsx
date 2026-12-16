@@ -12,7 +12,7 @@ import {
 
 interface Props {
   agentId: number;
-  /** 지금 소속 — 그룹 없음이면 null. 목록에 없는 그룹 소속은 호출부(buildGroupedRows)가 이미 null 로 풀어 넘긴다. */
+  /** 지금 저장된 소속 — 그룹 없음이면 null. 목록에 없는 그룹 id 여도 그대로 받는다 — 그때는 체크 없이 「그룹 없음」이 열려 있어 뺄 수 있다(WP-2916 리뷰 후속). */
   currentGroupId: number | null;
   groups: { id: number; name: string }[];
   onSelect: (groupId: number | null) => void;

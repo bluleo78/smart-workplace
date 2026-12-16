@@ -26,7 +26,7 @@ import { Textarea } from '@/components/ui/textarea';
 import { AvatarEditor } from '@/components/users/AvatarEditor';
 import { AvatarPicture } from '@/components/users/AvatarPicture';
 import { useAvatarUrl } from '@/hooks/avatar-map-context';
-import { useAgentGroups, useSetAgentGroup } from '@/hooks/queries/useAgentGroups';
+import { useAgentGroups, useRefetchGroupsIfUnknown, useSetAgentGroup } from '@/hooks/queries/useAgentGroups';
 import { useAfterAvatarChange } from '@/hooks/queries/useAvatars';
 import {
   type AgentDifficulty,
@@ -51,6 +51,15 @@ const AGENT_DESCRIPTION_MAX = 500;
 const AGENT_INSTRUCTIONS_MAX = 4000;
 // 그룹 Select 의 「그룹 없음」 값 — Select 값은 문자열이라 null 대신 쓴다(실제 그룹 id 는 숫자 문자열이라 겹치지 않는다).
 const GROUP_NONE = 'none';
+
+/**
+ * 그룹 Select 의 고른 값 — 그룹 없음이면 GROUP_NONE, 목록에 있는 그룹이면 그 id 문자열(WP-2916).
+ * 저장된 그룹이 목록에 없으면 빈 문자열(고른 값 없음, 자리 표시 글자가 보인다)이라 「그룹 없음」을 고르면 바뀐 값으로 저장된다.
+ */
+function groupSelectValue(groupId: number | null | undefined, groups: { id: number }[] | undefined): string {
+  if (groupId == null) return GROUP_NONE;
+  return groups?.some((g) => g.id === groupId) ? String(groupId) : '';
+}
 
 /**
  * 아이디 앞뒤에서 뗄 공백 — 서버 `String.strip()` 범위(`Character.isWhitespace`: U+001C–U+001F 구분자 포함)와 JS `trim()` 범위(`\s`: U+00A0·U+FEFF 포함)를 합친 것.
@@ -83,6 +92,10 @@ export function AgentBasicInfoSection({ agent }: { agent: AgentResponse }) {
   const setGroup = useSetAgentGroup();
   const groups = useAgentGroups();
   const qc = useQueryClient();
+  // 저장된 그룹이 캐시 목록에 없으면(다른 관리자가 만든 그룹) 그룹 목록을 다시 받는다(목록 탭과 같은 공용 훅).
+  useRefetchGroupsIfUnknown([agent.groupId], groups.data);
+  // 그룹 칸 자리 표시 글자 — 고른 값이 없을 때(목록에 없는 그룹·받는 중·실패) 보인다.
+  const groupPlaceholder = groups.data ? '목록에 없는 그룹' : groups.isError ? '그룹을 불러오지 못했어요' : '그룹 불러오는 중…';
   const avatarUrl = useAvatarUrl(agent.id);
   const refreshAvatars = useAfterAvatarChange();
   // 이름·아이디는 고친 값만 따로 든다(WP-2377) — 처음 연 값을 상태로 붙들면 화면을 연 뒤 다른 관리자가 바꾼 이름·아이디가
@@ -153,16 +166,18 @@ export function AgentBasicInfoSection({ agent }: { agent: AgentResponse }) {
               </p>
             )}
           </div>
-          {/* 그룹(WP-2916) — 이름·아이디와 달리 고르면 바로 저장한다(목록의 「그룹 옮기기」와 같은 동작). groupId 가 없거나 목록에 없는 그룹이면 그룹 없음으로 보이고, 그룹을 받는 동안은 잠근다. */}
+          {/* 그룹(WP-2916) — 이름·아이디와 달리 고르면 바로 저장한다(목록의 「그룹 옮기기」와 같은 동작). 그룹을 받는 동안은 잠근다.
+              저장된 그룹이 캐시 목록에 없으면(다른 관리자가 만든 그룹) 고른 값 없이 「목록에 없는 그룹」으로 보여 「그룹 없음」을 골라 뺄 수 있게 한다 — 「그룹 없음」을 고른 값으로 두면 다시 골라도 바뀐 것이 없어 저장되지 않는다(리뷰 후속). */}
           <div className={cn('space-y-1.5', settingsFieldClass)}>
             <Label htmlFor="agent-group-select">그룹</Label>
             <Select
-              value={agent.groupId != null && (groups.data ?? []).some((g) => g.id === agent.groupId) ? String(agent.groupId) : GROUP_NONE}
-              disabled={setGroup.isPending || groups.isLoading}
+              value={groupSelectValue(agent.groupId, groups.data)}
+              // 그룹 목록이 없으면(받는 중·실패) 잠근다 — 있는 그룹을 「목록에 없는 그룹」으로 잘못 보여 빼게 하지 않게.
+              disabled={setGroup.isPending || !groups.data}
               onValueChange={(v) => setGroup.mutate({ userId: agent.id, groupId: v === GROUP_NONE ? null : Number(v) })}
             >
               <SelectTrigger id="agent-group-select" data-testid="agent-group-select">
-                <SelectValue />
+                <SelectValue placeholder={groupPlaceholder} />
               </SelectTrigger>
               <SelectContent>
                 <SelectItem value={GROUP_NONE}>그룹 없음</SelectItem>

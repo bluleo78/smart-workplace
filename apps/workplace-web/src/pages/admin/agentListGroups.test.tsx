@@ -196,6 +196,18 @@ test('staleGroup_agentKeepsSavedGroupId_andRefetchesGroups', async () => {
   await waitFor(() => expect(calls).toEqual([{ method: 'PUT', url: '/admin/agents/order', body: { agentIds: [1, 2, 3, 4], groupIds: [1, 1, 2, 77] } }]))
 })
 
+test('staleGroup_menuLetsRemoveToUngrouped — 캐시에 없는 그룹 소속이어도 「그룹 없음」을 골라 뺄 수 있다(리뷰 후속)', async () => {
+  // 에이전트 4 는 캐시에 없는 그룹 77 소속 — 화면은 그룹 없음 구역에 두지만 메뉴의 현재 소속은 저장된 77 이라 「그룹 없음」이 열려 있다.
+  const list = [...grouped, agent(4, '에이전트D', 77)]
+  const { user, calls } = render({ agents: list, groups: twoGroups })
+  await user.click(await screen.findByTestId('agent-menu-4'))
+  await openGroupSubmenu(user, 4)
+  const none = await screen.findByTestId('agent-move-group-4-none')
+  expect(none).not.toHaveAttribute('data-disabled')
+  await user.click(none)
+  await waitFor(() => expect(calls).toEqual([{ method: 'PUT', url: '/admin/agents/4/group', body: { groupId: null } }]))
+})
+
 test('headerMenu_rename_patch', async () => {
   const { user, calls } = render({ agents: grouped, groups: twoGroups })
   await screen.findByTestId('agent-group-header-1')
