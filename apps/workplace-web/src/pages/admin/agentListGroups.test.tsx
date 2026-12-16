@@ -1,0 +1,272 @@
+// 설정 › 에이전트 › 목록 탭의 그룹(WP-2916) — 머리줄·개수·빈 그룹 줄, 그룹 만들기·이름 바꾸기·순서·삭제, 에이전트 ⋯ 메뉴의 그룹 옮기기,
+// 저장 실패 되돌리기, 개인 비서 구역. 끌기 자체(포인터 좌표)는 jsdom 이 잴 수 없어 순수 함수(groupedRows.test.ts)가 지킨다.
+import { screen, waitFor, within } from '@testing-library/react'
+import { http, HttpResponse } from 'msw'
+import { beforeEach, expect, test } from 'vitest'
+
+import { helpBundleHandlers } from '@/test/kits/help/helpBundleKit'
+import { shellHandlers } from '@/test/msw/baseHandlers'
+import { server } from '@/test/msw/server'
+import { renderScreen } from '@/test/renderScreen'
+import type { AgentGroup, AgentResponse } from '@/types/agent'
+
+import { agentRuntimeApi } from '../../test/kits/admin/agentRuntime'
+import AgentManagementPage from './AgentManagementPage'
+
+beforeEach(() => {
+  server.use(...helpBundleHandlers(), ...shellHandlers)
+})
+
+const base = {
+  email: null,
+  isActive: true,
+  createdAt: '2026-05-20T09:00:00Z',
+  ownerName: null,
+  lastKeyUsedAt: null,
+  description: null,
+  instructions: null,
+  runtime: 'INTERNAL',
+  runMode: 'SERVER',
+} as const
+
+const agent = (id: number, name: string, groupId: number | null, type: AgentResponse['type'] = 'REGULAR'): AgentResponse => ({
+  ...base,
+  id,
+  username: `agent-${id}`,
+  name,
+  type,
+  groupId,
+})
+
+interface Setup {
+  agents?: AgentResponse[]
+  groups?: AgentGroup[]
+  orderStatus?: number
+  createStatus?: number
+}
+
+function render({ agents, groups = [], orderStatus = 200, createStatus = 201 }: Setup = {}) {
+  const list = agents ?? [agent(1, '에이전트A', null), agent(2, '에이전트B', null), agent(3, '에이전트C', null)]
+  const calls: { method: string; url: string; body: unknown }[] = []
+  const rec = async (method: string, request: Request) => {
+    const text = await request.clone().text()
+    calls.push({ method, url: new URL(request.url).pathname.replace('/api/v1', ''), body: text ? JSON.parse(text) : undefined })
+  }
+  const view = renderScreen(<AgentManagementPage />, {
+    path: '/settings/agents',
+    handlers: [
+      http.get('/api/v1/admin/agents', ({ request }) =>
+        HttpResponse.json(new URL(request.url).searchParams.get('includePersonal') === 'true' ? list : list.filter((a) => a.type !== 'PERSONAL')),
+      ),
+      http.get('/api/v1/admin/agent-groups', () => HttpResponse.json(groups)),
+      http.put('/api/v1/admin/agents/order', async ({ request }) => {
+        await rec('PUT', request)
+        return orderStatus === 200 ? HttpResponse.json(list) : HttpResponse.json({ message: 'x' }, { status: orderStatus })
+      }),
+      http.put('/api/v1/admin/agents/:id/group', async ({ request }) => {
+        await rec('PUT', request)
+        return HttpResponse.json(list)
+      }),
+      http.post('/api/v1/admin/agent-groups', async ({ request }) => {
+        await rec('POST', request)
+        return createStatus === 201
+          ? HttpResponse.json({ id: 99, name: 'n', sortOrder: 9 }, { status: 201 })
+          : HttpResponse.json({ message: 'dup', errors: { code: 'AGENT_GROUP_NAME_TAKEN' } }, { status: createStatus })
+      }),
+      http.patch('/api/v1/admin/agent-groups/:id', async ({ request }) => {
+        await rec('PATCH', request)
+        return HttpResponse.json({ id: 1, name: 'x', sortOrder: 0 })
+      }),
+      http.put('/api/v1/admin/agent-groups/order', async ({ request }) => {
+        await rec('PUT', request)
+        return HttpResponse.json(groups)
+      }),
+      http.delete('/api/v1/admin/agent-groups/:id', async ({ request }) => {
+        await rec('DELETE', request)
+        return new HttpResponse(null, { status: 204 })
+      }),
+      http.get('/api/v1/admin/workspace-assistant', () =>
+        HttpResponse.json({ agentUserId: 1, agentName: '에이전트A', hasActiveToken: true, model: null, thinkingDepth: null }),
+      ),
+      ...agentRuntimeApi().handlers,
+    ],
+  })
+  return { ...view, calls }
+}
+
+/** 「그룹 옮기기」 하위 메뉴를 키보드로 연다 — jsdom 은 호버로 연 하위 메뉴가 곧 닫힌다. */
+async function openGroupSubmenu(user: ReturnType<typeof render>['user'], agentId: number) {
+  const trigger = await screen.findByTestId(`agent-move-group-${agentId}`)
+  trigger.focus()
+  await user.keyboard('{ArrowRight}')
+}
+
+const G = (id: number, name: string): AgentGroup => ({ id, name, sortOrder: id })
+const twoGroups = [G(1, '개발'), G(2, '보안')]
+const grouped = [agent(1, '에이전트A', 1), agent(2, '에이전트B', 1), agent(3, '에이전트C', null)]
+
+test('noGroups_flatList_noHeaders', async () => {
+  render()
+  await screen.findByTestId('agent-row-1')
+  expect(screen.queryByTestId(/^agent-group-header-/)).toBeNull()
+})
+
+test('groups_renderHeadersCountsAndEmptyRow', async () => {
+  render({ agents: grouped, groups: twoGroups })
+  const h1 = await screen.findByTestId('agent-group-header-1')
+  expect(h1).toHaveTextContent('개발 · 2')
+  expect(screen.getByTestId('agent-group-header-2')).toHaveTextContent('보안 · 0')
+  expect(screen.getByTestId('agent-group-empty-2')).toHaveTextContent('비어 있음')
+  expect(screen.getByTestId('agent-group-header-none')).toHaveTextContent('그룹 없음 · 1')
+  const order = screen.getAllByTestId(/^(agent-row|agent-group-header|agent-group-empty)-/).map((e) => e.getAttribute('data-testid'))
+  expect(order).toEqual([
+    'agent-group-header-1',
+    'agent-row-1',
+    'agent-row-2',
+    'agent-group-header-2',
+    'agent-group-empty-2',
+    'agent-group-header-none',
+    'agent-row-3',
+  ])
+})
+
+test('allGrouped_hidesUngroupedHeader', async () => {
+  render({ agents: [agent(1, '에이전트A', 1), agent(2, '에이전트B', 2)], groups: twoGroups })
+  await screen.findByTestId('agent-group-header-1')
+  expect(screen.queryByTestId('agent-group-header-none')).toBeNull()
+})
+
+test('addGroup_enterCreates_escCancels', async () => {
+  const { user, calls } = render()
+  await screen.findByTestId('agent-row-1')
+  await user.click(screen.getByTestId('agent-group-add'))
+  await user.type(await screen.findByTestId('agent-group-name-input'), '취소할이름{Escape}')
+  expect(screen.queryByTestId('agent-group-name-input')).toBeNull()
+  expect(calls).toEqual([])
+  await user.click(screen.getByTestId('agent-group-add'))
+  await user.type(await screen.findByTestId('agent-group-name-input'), '보안{Enter}')
+  await waitFor(() => expect(calls).toEqual([{ method: 'POST', url: '/admin/agent-groups', body: { name: '보안' } }]))
+  await waitFor(() => expect(screen.queryByTestId('agent-group-name-input')).toBeNull())
+})
+
+test('addGroup_duplicate_showsErrorKeepsInput', async () => {
+  const { user } = render({ createStatus: 409 })
+  await screen.findByTestId('agent-row-1')
+  await user.click(screen.getByTestId('agent-group-add'))
+  await user.type(await screen.findByTestId('agent-group-name-input'), '개발{Enter}')
+  expect(await screen.findByText('같은 이름의 그룹이 있어요.')).toBeInTheDocument()
+  expect(screen.getByTestId('agent-group-name-input')).toHaveValue('개발')
+})
+
+test('agentMenu_moveToGroup_sendsPut', async () => {
+  const { user, calls } = render({ agents: grouped, groups: twoGroups })
+  await screen.findByTestId('agent-row-3')
+  await user.click(screen.getByTestId('agent-menu-3'))
+  await openGroupSubmenu(user, 3)
+  await user.click(await screen.findByTestId('agent-move-group-3-2'))
+  await waitFor(() => expect(calls).toEqual([{ method: 'PUT', url: '/admin/agents/3/group', body: { groupId: 2 } }]))
+})
+
+test('agentMenu_newGroup_postsWithAgentId', async () => {
+  const { user, calls } = render({ agents: grouped, groups: twoGroups })
+  await screen.findByTestId('agent-row-3')
+  await user.click(screen.getByTestId('agent-menu-3'))
+  await openGroupSubmenu(user, 3)
+  await user.click(await screen.findByTestId('agent-move-group-3-new'))
+  await user.type(await screen.findByTestId('agent-group-name-input'), '운영{Enter}')
+  await waitFor(() => expect(calls).toEqual([{ method: 'POST', url: '/admin/agent-groups', body: { name: '운영', agentId: 3 } }]))
+})
+
+test('agentMenu_moveUpAcrossGroup_sendsGroupIds', async () => {
+  const { user, calls } = render({ agents: grouped, groups: twoGroups })
+  await screen.findByTestId('agent-row-3')
+  // 에이전트C 는 그룹 없음 맨 위 — 위로 가면 보안 그룹(비어 있음) 맨 끝으로 들어간다.
+  await user.click(screen.getByTestId('agent-menu-3'))
+  await user.click(await screen.findByTestId('agent-move-up-3'))
+  await waitFor(() => expect(calls).toEqual([{ method: 'PUT', url: '/admin/agents/order', body: { agentIds: [1, 2, 3], groupIds: [1, 1, 2] } }]))
+})
+
+test('staleGroup_agentKeepsSavedGroupId_andRefetchesGroups', async () => {
+  // 에이전트 4 는 캐시에 없는 그룹 77 소속 — 화면은 그룹 없음에 두지만 순서 저장에는 77 을 그대로 보낸다.
+  const list = [...grouped, agent(4, '에이전트D', 77)]
+  const { user, calls } = render({ agents: list, groups: twoGroups })
+  await screen.findByTestId('agent-row-4')
+  await user.click(screen.getByTestId('agent-menu-3'))
+  await user.click(await screen.findByTestId('agent-move-up-3'))
+  await waitFor(() => expect(calls).toEqual([{ method: 'PUT', url: '/admin/agents/order', body: { agentIds: [1, 2, 3, 4], groupIds: [1, 1, 2, 77] } }]))
+})
+
+test('headerMenu_rename_patch', async () => {
+  const { user, calls } = render({ agents: grouped, groups: twoGroups })
+  await screen.findByTestId('agent-group-header-1')
+  await user.click(screen.getByTestId('agent-group-menu-1'))
+  await user.click(await screen.findByTestId('agent-group-rename-1'))
+  const input = await screen.findByTestId('agent-group-name-input')
+  expect(input).toHaveValue('개발')
+  await user.clear(input)
+  await user.type(input, '플랫폼{Enter}')
+  await waitFor(() => expect(calls).toEqual([{ method: 'PATCH', url: '/admin/agent-groups/1', body: { name: '플랫폼' } }]))
+})
+
+test('headerMenu_moveDown_putsOrder', async () => {
+  const { user, calls } = render({ agents: grouped, groups: twoGroups })
+  await screen.findByTestId('agent-group-header-1')
+  await user.click(screen.getByTestId('agent-group-menu-1'))
+  expect(await screen.findByTestId('agent-group-move-up-1')).toHaveAttribute('aria-disabled', 'true')
+  await user.click(screen.getByTestId('agent-group-move-down-1'))
+  await waitFor(() => expect(calls).toEqual([{ method: 'PUT', url: '/admin/agent-groups/order', body: { groupIds: [2, 1] } }]))
+})
+
+test('headerMenu_delete_confirmsThenDeletes', async () => {
+  const { user, calls } = render({ agents: grouped, groups: twoGroups })
+  await screen.findByTestId('agent-group-header-1')
+  await user.click(screen.getByTestId('agent-group-menu-1'))
+  await user.click(await screen.findByTestId('agent-group-delete-1'))
+  const dialog = await screen.findByRole('alertdialog')
+  expect(within(dialog).getByText('에이전트 2개는 그룹 없음으로 옮겨집니다')).toBeInTheDocument()
+  expect(calls).toEqual([])
+  await user.click(within(dialog).getByRole('button', { name: '삭제' }))
+  await waitFor(() => expect(calls).toEqual([{ method: 'DELETE', url: '/admin/agent-groups/1', body: undefined }]))
+})
+
+test('ungroupedHeader_hasNoMenu', async () => {
+  render({ agents: grouped, groups: twoGroups })
+  const h = await screen.findByTestId('agent-group-header-none')
+  expect(within(h).queryByRole('button')).toBeNull()
+})
+
+test('groupMove_failure_rollsBackAndToasts', async () => {
+  const { user } = render({ agents: grouped, groups: twoGroups, orderStatus: 500 })
+  await screen.findByTestId('agent-row-3')
+  await user.click(screen.getByTestId('agent-menu-3'))
+  await user.click(await screen.findByTestId('agent-move-up-3'))
+  expect(await screen.findByText('순서를 저장하지 못했습니다')).toBeInTheDocument()
+  await waitFor(() => {
+    const order = screen.getAllByTestId(/^(agent-row|agent-group-header|agent-group-empty)-/).map((e) => e.getAttribute('data-testid'))
+    expect(order.slice(-3)).toEqual(['agent-group-empty-2', 'agent-group-header-none', 'agent-row-3'])
+  })
+})
+
+test('personal_shownUnderPersonalHeader_noHandleNoMenu', async () => {
+  const { user } = render({ agents: [...grouped, agent(9, '개인비서', null, 'PERSONAL')], groups: twoGroups })
+  await screen.findByTestId('agent-row-1')
+  await user.click(screen.getByTestId('include-personal-toggle'))
+  const header = await screen.findByTestId('agent-group-header-personal')
+  expect(header).toHaveTextContent('개인 비서 · 1')
+  expect(within(header).queryByRole('button')).toBeNull()
+  const order = screen.getAllByTestId(/^(agent-row|agent-group-header)-/).map((e) => e.getAttribute('data-testid'))
+  expect(order.slice(-2)).toEqual(['agent-group-header-personal', 'agent-row-9'])
+  expect(screen.queryByTestId('agent-drag-9')).toBeNull()
+  expect(screen.queryByTestId('agent-menu-9')).toBeNull()
+})
+
+test('headerCells_matchDataRowCellCount', async () => {
+  render({ agents: grouped, groups: twoGroups })
+  const row = await screen.findByTestId('agent-row-1')
+  const cls = (tr: HTMLElement) => Array.from(tr.children).map((c) => (c.className.match(/(md|xl|2xl):table-cell/) ?? ['', ''])[1])
+  const data = cls(row)
+  expect(data).toHaveLength(8)
+  for (const id of ['agent-group-header-1', 'agent-group-header-none', 'agent-group-empty-2']) {
+    expect(cls(screen.getByTestId(id))).toEqual(data)
+  }
+})

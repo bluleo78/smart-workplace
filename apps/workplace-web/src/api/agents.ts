@@ -2,7 +2,7 @@
 // baseURL `/api/v1` 가 client 에 포함되어 있어 경로는 상대로 작성.
 
 import type { AgentDifficulty } from '../lib/agentDifficulty';
-import type { AgentResponse, AgentRuntime } from '../types/agent';
+import type { AgentGroup, AgentResponse, AgentRuntime } from '../types/agent';
 import type { AgentApiKey, AgentApiKeyIssueResponse } from '../types/agentKey';
 import type { UserResponse } from '../types/auth';
 import type { AvatarCrop, AvatarUploadResponse } from '../types/avatar';
@@ -24,8 +24,45 @@ export async function listAgents(includePersonal = false): Promise<AgentResponse
 
 // 에이전트 순서 저장(WP-2915) — 개인 비서를 뺀 에이전트 id 전부를 새 순서로 보낸다. 응답은 새 순서의 비개인 목록,
 // 목록이 달라졌으면 409(AGENT_ORDER_MISMATCH).
-export async function reorderAgents(agentIds: number[]): Promise<AgentResponse[]> {
-  const { data } = await client.put<AgentResponse[]>('/admin/agents/order', { agentIds });
+// groupIds 는 agentIds 와 같은 길이로 각 에이전트의 새 소속 그룹(null=그룹 없음, WP-2916). 빼면 서버가 소속을 그대로 둔다.
+export async function reorderAgents(agentIds: number[], groupIds?: (number | null)[]): Promise<AgentResponse[]> {
+  const body = groupIds ? { agentIds, groupIds } : { agentIds };
+  const { data } = await client.put<AgentResponse[]>('/admin/agents/order', body);
+  return data;
+}
+
+// 에이전트 그룹 목록(WP-2916) — 화면 순서대로.
+export async function listAgentGroups(): Promise<AgentGroup[]> {
+  const { data } = await client.get<AgentGroup[]>('/admin/agent-groups');
+  return data;
+}
+
+// 그룹 만들기 — agentId 가 있으면 그 에이전트를 새 그룹에 바로 넣는다. 이름이 쓰였으면 409(AGENT_GROUP_NAME_TAKEN).
+export async function createAgentGroup(body: { name: string; agentId?: number }): Promise<AgentGroup> {
+  const { data } = await client.post<AgentGroup>('/admin/agent-groups', body);
+  return data;
+}
+
+// 그룹 이름 바꾸기 — 없으면 404, 이름이 쓰였으면 409.
+export async function renameAgentGroup(id: number, name: string): Promise<AgentGroup> {
+  const { data } = await client.patch<AgentGroup>(`/admin/agent-groups/${id}`, { name });
+  return data;
+}
+
+// 그룹 순서 저장 — 모든 그룹 id 를 순서대로. 어긋나면 409(AGENT_GROUP_ORDER_MISMATCH).
+export async function reorderAgentGroups(groupIds: number[]): Promise<AgentGroup[]> {
+  const { data } = await client.put<AgentGroup[]>('/admin/agent-groups/order', { groupIds });
+  return data;
+}
+
+// 그룹 지우기 — 소속 에이전트는 「그룹 없음」 맨 끝으로 간다.
+export async function deleteAgentGroup(id: number): Promise<void> {
+  await client.delete<void>(`/admin/agent-groups/${id}`);
+}
+
+// 에이전트의 소속 그룹 바꾸기 — null 이면 그룹 없음. 그 그룹의 맨 끝에 놓인다.
+export async function setAgentGroup(userId: number, groupId: number | null): Promise<AgentResponse[]> {
+  const { data } = await client.put<AgentResponse[]>(`/admin/agents/${userId}/group`, { groupId });
   return data;
 }
 

@@ -2280,3 +2280,51 @@ describe('도움말 문맥 — 실행 방식·유형마다 섹션·묶음·대�
     expect(currentScreenContext()!.focus).toBeUndefined()
   })
 })
+
+describe('AI 상세 — 그룹 칸(WP-2916)', () => {
+  const GROUPS = [
+    { id: 1, name: '개발', sortOrder: 0 },
+    { id: 2, name: '운영', sortOrder: 1 },
+  ]
+
+  /** 그룹 목록과 소속 변경(PUT)을 받는 핸들러 — 보낸 본문을 puts 에 모은다. */
+  function groupHandlers() {
+    const puts: unknown[] = []
+    const extraHandlers = [
+      http.get('/api/v1/admin/agent-groups', () => HttpResponse.json(GROUPS)),
+      http.put('/api/v1/admin/agents/:id/group', async ({ request }) => {
+        puts.push(await request.json())
+        return HttpResponse.json([])
+      }),
+    ]
+    return { puts, extraHandlers }
+  }
+
+  test('detail_groupSelect_putsGroup — 그룹 「개발」 을 고르면 PUT {groupId: 1}', async () => {
+    const { puts, extraHandlers } = groupHandlers()
+    await renderDetail({ agent: createAgent(100, { name: '내부봇', groupId: null }), extraHandlers })
+    const user = (await import('@testing-library/user-event')).default.setup()
+    await user.click(await screen.findByTestId('agent-group-select'))
+    expect(within(await screen.findByRole('listbox')).getAllByRole('option').map((o) => o.textContent)).toEqual(['그룹 없음', '개발', '운영'])
+    await user.click(screen.getByRole('option', { name: '개발' }))
+    await waitFor(() => expect(puts).toEqual([{ groupId: 1 }]))
+  })
+
+  test('detail_groupSelect_noneSendsNull — 그룹에 있던 AI 를 「그룹 없음」 으로 바꾸면 PUT {groupId: null}', async () => {
+    const { puts, extraHandlers } = groupHandlers()
+    await renderDetail({ agent: createAgent(100, { name: '내부봇', groupId: 2 }), extraHandlers })
+    const user = (await import('@testing-library/user-event')).default.setup()
+    const trigger = await screen.findByTestId('agent-group-select')
+    await waitFor(() => expect(trigger).toHaveTextContent('운영'))
+    await user.click(trigger)
+    await user.click(await screen.findByRole('option', { name: '그룹 없음' }))
+    await waitFor(() => expect(puts).toEqual([{ groupId: null }]))
+  })
+
+  test('detail_personal_noGroupSelect — 개인 비서에는 그룹 칸이 없다', async () => {
+    const { extraHandlers } = groupHandlers()
+    await renderDetail({ agent: createAgent(400, { type: 'PERSONAL', ownerName: '홍길동', name: '홍길동의 비서' }), extraHandlers })
+    await screen.findByTestId('agent-ai-account-group')
+    expect(screen.queryByTestId('agent-group-select')).not.toBeInTheDocument()
+  })
+})

@@ -26,6 +26,7 @@ import { Textarea } from '@/components/ui/textarea';
 import { AvatarEditor } from '@/components/users/AvatarEditor';
 import { AvatarPicture } from '@/components/users/AvatarPicture';
 import { useAvatarUrl } from '@/hooks/avatar-map-context';
+import { useAgentGroups, useSetAgentGroup } from '@/hooks/queries/useAgentGroups';
 import { useAfterAvatarChange } from '@/hooks/queries/useAvatars';
 import {
   type AgentDifficulty,
@@ -48,6 +49,8 @@ import { UserRolesSection } from '../UserAccessSections';
 // 설명(맡은 일)·지시 최대 길이 — 서버 RenameAgentRequest 의 @Size 와 같다.
 const AGENT_DESCRIPTION_MAX = 500;
 const AGENT_INSTRUCTIONS_MAX = 4000;
+// 그룹 Select 의 「그룹 없음」 값 — Select 값은 문자열이라 null 대신 쓴다(실제 그룹 id 는 숫자 문자열이라 겹치지 않는다).
+const GROUP_NONE = 'none';
 
 /**
  * 아이디 앞뒤에서 뗄 공백 — 서버 `String.strip()` 범위(`Character.isWhitespace`: U+001C–U+001F 구분자 포함)와 JS `trim()` 범위(`\s`: U+00A0·U+FEFF 포함)를 합친 것.
@@ -77,6 +80,8 @@ const OWNER_MANAGED = '이 AI 는 주인이 관리해요.';
  */
 export function AgentBasicInfoSection({ agent }: { agent: AgentResponse }) {
   const rename = useRenameAgent();
+  const setGroup = useSetAgentGroup();
+  const groups = useAgentGroups();
   const qc = useQueryClient();
   const avatarUrl = useAvatarUrl(agent.id);
   const refreshAvatars = useAfterAvatarChange();
@@ -147,6 +152,27 @@ export function AgentBasicInfoSection({ agent }: { agent: AgentResponse }) {
                 예전 아이디 멘션은 끊김
               </p>
             )}
+          </div>
+          {/* 그룹(WP-2916) — 이름·아이디와 달리 고르면 바로 저장한다(목록의 「그룹 옮기기」와 같은 동작). groupId 가 없거나 목록에 없는 그룹이면 그룹 없음으로 보이고, 그룹을 받는 동안은 잠근다. */}
+          <div className={cn('space-y-1.5', settingsFieldClass)}>
+            <Label htmlFor="agent-group-select">그룹</Label>
+            <Select
+              value={agent.groupId != null && (groups.data ?? []).some((g) => g.id === agent.groupId) ? String(agent.groupId) : GROUP_NONE}
+              disabled={setGroup.isPending || groups.isLoading}
+              onValueChange={(v) => setGroup.mutate({ userId: agent.id, groupId: v === GROUP_NONE ? null : Number(v) })}
+            >
+              <SelectTrigger id="agent-group-select" data-testid="agent-group-select">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value={GROUP_NONE}>그룹 없음</SelectItem>
+                {(groups.data ?? []).map((g) => (
+                  <SelectItem key={g.id} value={String(g.id)}>
+                    {g.name}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
           </div>
           <Button
             disabled={!dirty || !valid || rename.isPending}

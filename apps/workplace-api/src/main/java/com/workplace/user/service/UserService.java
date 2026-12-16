@@ -26,6 +26,7 @@ import com.workplace.role.service.RoleGrantGuard;
 import com.workplace.role.service.RoleKindGuard;
 import com.workplace.tenant.repository.MembershipRepository;
 import com.workplace.tenant.repository.TenantRepository;
+import com.workplace.user.dto.AgentResponse;
 import com.workplace.user.dto.AgentRuntime;
 import com.workplace.user.dto.AgentUsernames;
 import com.workplace.user.dto.CreateAgentRequest;
@@ -36,6 +37,7 @@ import com.workplace.user.dto.UserDetailResponse;
 import com.workplace.user.dto.UserKind;
 import com.workplace.user.dto.UserListItemResponse;
 import com.workplace.user.dto.UserResponse;
+import com.workplace.user.exception.AgentGroupNotFoundException;
 import com.workplace.user.exception.AgentOrderMismatchException;
 import com.workplace.user.exception.CurrentPasswordMismatchException;
 import com.workplace.user.exception.MemberConflictException;
@@ -47,6 +49,7 @@ import com.workplace.user.outbound.AgentRuntimeChanged;
 import com.workplace.user.outbound.DepartmentMembersGrown;
 import com.workplace.user.outbound.MemberProfileChanged;
 import com.workplace.user.outbound.WorkspaceMembershipSuspended;
+import com.workplace.user.repository.AgentGroupRepository;
 import com.workplace.user.repository.UserGroupRepository;
 import com.workplace.user.repository.UserRepository;
 import java.util.ArrayList;
@@ -71,6 +74,7 @@ import org.springframework.transaction.annotation.Transactional;
 public class UserService {
 
   private final UserRepository userRepository;
+  private final AgentGroupRepository agentGroupRepository;
   private final AgentRuntimePolicy agentRuntimePolicy;
   private final RoleRepository roleRepository;
   private final RoleGrantGuard roleGrantGuard;
@@ -233,7 +237,7 @@ public class UserService {
    * 비공개라 기본 목록에서 숨기고, 토글로만 포함한다.
    */
   @Transactional(readOnly = true)
-  public List<com.workplace.user.dto.AgentResponse> listAgents(boolean includePersonal) {
+  public List<AgentResponse> listAgents(boolean includePersonal) {
     return withDifficulties(
         userRepository.findAgents(
             requireTenant(), includePersonal, agentRuntimeProperties.pluginVersion()));
@@ -246,8 +250,8 @@ public class UserService {
    * 다음 저장은 409). 저장 뒤 정렬된 목록을 돌려준다.
    */
   @Transactional
-  public List<com.workplace.user.dto.AgentResponse> reorderAgents(
-      Long callerId, List<Long> agentIds) {
+  public List<AgentResponse> reorderAgents(
+      Long callerId, List<Long> agentIds, List<Long> groupIds) {
     Long tenantId = requireTenant();
     List<Long> current = userRepository.lockOrderableAgentIds(tenantId);
     // 개수가 같고 집합도 같아야 「전부를 한 번씩」이다(집합은 중복을 합치므로 개수 비교가 중복 거절을 맡는다)
@@ -256,9 +260,27 @@ public class UserService {
     }
     // 감사 기록의 「바꾸기 전」 순서 — 잠근 집합(current)만 저장된 순서로 늘어놓는다(그사이 생긴 에이전트가 섞이지 않게, id 만 읽는 가벼운 조회)
     List<Long> previous = userRepository.currentAgentOrder(tenantId, current);
-    userRepository.replaceAgentOrder(tenantId, agentIds);
+    // WP-2916: 소속을 함께 저장할 때 — 길이가 다르면 400, 없는 그룹 id 는 404(다른 워크스페이스 그룹은 없는 것과 같다). 그룹은 에이전트 잠금 뒤에
+    // 잠근다.
+    if (groupIds != null) {
+      if (groupIds.size() != agentIds.size()) {
+        throw new IllegalArgumentException("groupIds 는 agentIds 와 같은 길이여야 합니다");
+      }
+      Set<Long> existing = Set.copyOf(agentGroupRepository.lockGroups(tenantId));
+      for (Long gid : groupIds) {
+        if (gid != null && !existing.contains(gid)) {
+          throw new AgentGroupNotFoundException();
+        }
+      }
+    }
+    userRepository.replaceAgentOrder(tenantId, agentIds, groupIds);
     // 에이전트가 하나도 없으면 바꿀 순서도 남길 기록도 없다
     if (!agentIds.isEmpty()) {
+      Map<String, String> meta = new LinkedHashMap<>();
+      meta.put("previous_agent_ids", previous.toString());
+      meta.put("agent_ids", agentIds.toString());
+      // 소속을 함께 저장한 때만 그룹 열을 싣는다
+      if (groupIds != null) meta.put("group_ids", groupIds.toString());
       // 대상은 한 에이전트가 아니라 목록 전체라 대상 id 를 두지 않는다 — 첫 에이전트를 대상으로 두면 움직이지 않은 에이전트를 가리킨다(WP-2915
       // 리뷰 후속). 바꾸기 전·후 전체 순서를 메타로 실어 무엇이 움직였는지는 둘을 견줘 본다.
       auditUserAction(
@@ -267,14 +289,48 @@ public class UserService {
           "AGENT_REORDERED",
           null,
           "에이전트 목록 순서 변경",
-          Map.of("previous_agent_ids", previous.toString(), "agent_ids", agentIds.toString()));
+          meta);
     }
+    return listAgents(false);
+  }
+
+  /**
+   * 에이전트를 그룹(null = 그룹 없음)으로 옮겨 그 그룹의 맨 끝에 둔다(WP-2916). 개인 비서는 400, 이 워크스페이스에 없는 에이전트는 404, 없는 그룹은
+   * 404. 잠금은 순서 저장과 같은 순서(에이전트 → 그룹)로 잡아 교착을 피한다. 옮긴 뒤 정렬된 목록을 돌려준다.
+   */
+  @Transactional
+  public List<AgentResponse> setAgentGroup(Long callerId, long agentId, Long groupId) {
+    Long tenantId = requireTenant();
+    List<Long> orderable = userRepository.lockOrderableAgentIds(tenantId);
+    if (!orderable.contains(agentId)) {
+      // 순서 대상이 아니다 — 개인 비서면 400, 이 워크스페이스의 에이전트가 아니면 404
+      userRepository
+          .findAgent(tenantId, agentId, null)
+          .orElseThrow(() -> UserNotFoundException.ofId(agentId));
+      throw new IllegalArgumentException("개인 비서는 그룹에 넣을 수 없습니다");
+    }
+    List<Long> existing = agentGroupRepository.lockGroups(tenantId);
+    if (groupId != null && !existing.contains(groupId)) {
+      throw new AgentGroupNotFoundException();
+    }
+    Long previousGroupId = userRepository.groupIdOf(tenantId, agentId);
+    userRepository.moveAgentToEnd(tenantId, agentId, groupId);
+    Map<String, String> meta = new LinkedHashMap<>();
+    meta.put("previous_group_id", String.valueOf(previousGroupId));
+    meta.put("group_id", String.valueOf(groupId));
+    auditUserAction(
+        callerId,
+        userRepository.findById(callerId).map(UserResponse::username).orElse(null),
+        "AGENT_GROUP_CHANGED",
+        agentId,
+        "에이전트 소속 그룹 변경",
+        meta);
     return listAgents(false);
   }
 
   /** AGENT 한 명 — 관리 상세 화면용(WP-1281). 개인 비서·사용 중지 AI 도 열린다. 이 워크스페이스의 AI 가 아니면 404. */
   @Transactional(readOnly = true)
-  public com.workplace.user.dto.AgentResponse getAgent(long userId) {
+  public AgentResponse getAgent(long userId) {
     return userRepository
         .findAgent(requireTenant(), userId, agentRuntimeProperties.pluginVersion())
         .map(a -> withDifficulties(List.of(a)).getFirst())
@@ -284,20 +340,17 @@ public class UserService {
   /**
    * 관리 목록 행에 맡을 수 있는 난이도(WP-2245)를 붙인다 — 저장 값과 도구 기본값을 합친다. 도구는 목록의 AI 들을 모아 한 번에 읽는다(행마다 읽지 않게).
    */
-  private List<com.workplace.user.dto.AgentResponse> withDifficulties(
-      List<com.workplace.user.dto.AgentResponse> rows) {
+  private List<AgentResponse> withDifficulties(List<AgentResponse> rows) {
     if (rows.isEmpty()) return rows;
     Map<Long, String> tools =
-        agentToolLookup.toolsOf(
-            rows.stream().map(com.workplace.user.dto.AgentResponse::id).toList());
+        agentToolLookup.toolsOf(rows.stream().map(AgentResponse::id).toList());
     return rows.stream()
         .map(a -> withResolved(a, ResolvedDifficulty.resolve(a.maxDifficulty(), tools.get(a.id()))))
         .toList();
   }
 
   /** 저장 값을 담은 행에 적용 난이도(값·출처·기본값·도구)를 채운다(WP-2245). */
-  private static com.workplace.user.dto.AgentResponse withResolved(
-      com.workplace.user.dto.AgentResponse a, ResolvedDifficulty d) {
+  private static AgentResponse withResolved(AgentResponse a, ResolvedDifficulty d) {
     return a.withMaxDifficulty(d.value())
         .withMaxDifficultySource(d.source())
         .withDefaultMaxDifficulty(d.defaultValue())

@@ -10,6 +10,7 @@ import com.workplace.user.dto.AvatarResponse;
 import com.workplace.user.dto.CreateAgentRequest;
 import com.workplace.user.dto.RenameAgentRequest;
 import com.workplace.user.dto.ReorderAgentsRequest;
+import com.workplace.user.dto.SetAgentGroupRequest;
 import com.workplace.user.dto.SetAgentRuntimeRequest;
 import com.workplace.user.dto.UserResponse;
 import com.workplace.user.service.AvatarService;
@@ -63,7 +64,20 @@ public class AdminAgentController {
   public ResponseEntity<List<AgentResponse>> reorder(
       Authentication auth, @Valid @RequestBody ReorderAgentsRequest req) {
     Long callerId = (Long) auth.getPrincipal();
-    return ResponseEntity.ok(userService.reorderAgents(callerId, req.agentIds()));
+    return ResponseEntity.ok(userService.reorderAgents(callerId, req.agentIds(), req.groupIds()));
+  }
+
+  /**
+   * 에이전트의 소속 그룹 변경(WP-2916) — groupId 가 null 이면 「그룹 없음」. 그 그룹의 맨 끝에 놓고 정렬된 목록을 돌려준다. 개인 비서 400, 없는
+   * 그룹 404.
+   */
+  @PutMapping("/{userId}/group")
+  @RequirePermission("user:write")
+  @RequireWebSession
+  public ResponseEntity<List<AgentResponse>> setGroup(
+      Authentication auth, @PathVariable Long userId, @RequestBody SetAgentGroupRequest req) {
+    Long callerId = (Long) auth.getPrincipal();
+    return ResponseEntity.ok(userService.setAgentGroup(callerId, userId, req.groupId()));
   }
 
   /** AGENT 한 명(WP-1281) — 에이전트 상세 페이지용. 이 워크스페이스의 AI 가 아니면 404. */

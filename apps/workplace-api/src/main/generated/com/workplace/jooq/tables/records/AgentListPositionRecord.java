@@ -66,6 +66,22 @@ public class AgentListPositionRecord extends UpdatableRecordImpl<AgentListPositi
         return (Long) get(2);
     }
 
+    /**
+     * Setter for <code>public.agent_list_position.group_id</code>. 소속 그룹(NULL =
+     * 그룹 없음, 그룹이 지워지면 NULL 로)
+     */
+    public void setGroupId(Long value) {
+        set(3, value);
+    }
+
+    /**
+     * Getter for <code>public.agent_list_position.group_id</code>. 소속 그룹(NULL =
+     * 그룹 없음, 그룹이 지워지면 NULL 로)
+     */
+    public Long getGroupId() {
+        return (Long) get(3);
+    }
+
     // -------------------------------------------------------------------------
     // Primary key information
     // -------------------------------------------------------------------------
@@ -89,12 +105,13 @@ public class AgentListPositionRecord extends UpdatableRecordImpl<AgentListPositi
     /**
      * Create a detached, initialised AgentListPositionRecord
      */
-    public AgentListPositionRecord(Long tenantId, Long agentUserId, Long sortOrder) {
+    public AgentListPositionRecord(Long tenantId, Long agentUserId, Long sortOrder, Long groupId) {
         super(AgentListPosition.AGENT_LIST_POSITION);
 
         setTenantId(tenantId);
         setAgentUserId(agentUserId);
         setSortOrder(sortOrder);
+        setGroupId(groupId);
         resetTouchedOnNotNull();
     }
 }

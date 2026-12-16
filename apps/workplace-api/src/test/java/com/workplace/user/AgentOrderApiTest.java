@@ -429,4 +429,81 @@ class AgentOrderApiTest extends IntegrationTestBase {
     dsl.update(USER).set(USER.USERNAME, username).where(USER.ID.eq(id)).execute();
     return id;
   }
+
+  // ---- WP-2916: 순서 저장의 소속 groupIds ----
+
+  private long createGroup(String name) throws Exception {
+    String body =
+        call(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post(
+                    "/api/v1/admin/agent-groups")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(om.writeValueAsString(java.util.Map.of("name", name))))
+            .andExpect(status().isCreated())
+            .andReturn()
+            .getResponse()
+            .getContentAsString();
+    return om.readTree(body).get("id").asLong();
+  }
+
+  private ResultActions putIdsWithGroups(List<Long> ids, List<Long> groupIds) throws Exception {
+    java.util.Map<String, Object> req = new java.util.HashMap<>();
+    req.put("agentIds", ids);
+    req.put("groupIds", groupIds);
+    return call(
+        put(ORDER).contentType(MediaType.APPLICATION_JSON).content(om.writeValueAsString(req)));
+  }
+
+  /** id → groupId(null 가능) 를 전체 목록에서 읽는다. */
+  private java.util.Map<Long, Long> groupsOfAll() throws Exception {
+    String body =
+        call(get(AGENTS)).andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
+    java.util.Map<Long, Long> out = new java.util.HashMap<>();
+    for (JsonNode n : om.readTree(body)) {
+      JsonNode g = n.get("groupId");
+      out.put(n.get("id").asLong(), g == null || g.isNull() ? null : g.asLong());
+    }
+    return out;
+  }
+
+  @Test
+  void reorder_withGroupIds_setsMembership() throws Exception {
+    long g = createGroup("G");
+    List<Long> all = new ArrayList<>(listIds(false));
+    List<Long> groups = new ArrayList<>();
+    for (long id : all) groups.add(id == a || id == c ? g : null);
+    putIdsWithGroups(all, groups).andExpect(status().isOk());
+    java.util.Map<Long, Long> m = groupsOfAll();
+    assertThat(m.get(a)).isEqualTo(g);
+    assertThat(m.get(c)).isEqualTo(g);
+    assertThat(m.get(b)).isNull();
+  }
+
+  /** 옛 웹이 groupIds 없이 순서만 저장해도 소속이 지워지지 않는다. */
+  @Test
+  void reorder_withoutGroupIds_keepsMembership() throws Exception {
+    long g = createGroup("G");
+    List<Long> all = new ArrayList<>(listIds(false));
+    List<Long> groups = new ArrayList<>();
+    for (long id : all) groups.add(id == b ? g : null);
+    putIdsWithGroups(all, groups).andExpect(status().isOk());
+    putMine(List.of(c, b, a)).andExpect(status().isOk());
+    assertThat(groupsOfAll().get(b)).isEqualTo(g);
+    assertThat(mine(listIds(false))).containsExactly(c, b, a);
+  }
+
+  @Test
+  void reorder_groupIdsLengthMismatch_400() throws Exception {
+    List<Long> all = new ArrayList<>(listIds(false));
+    putIdsWithGroups(all, new ArrayList<>()).andExpect(status().isBadRequest());
+  }
+
+  @Test
+  void reorder_unknownGroupId_404() throws Exception {
+    List<Long> all = new ArrayList<>(listIds(false));
+    List<Long> groups = new ArrayList<>();
+    for (int i = 0; i < all.size(); i++) groups.add(999_999_999L);
+    putIdsWithGroups(all, groups)
+        .andExpect(status().isNotFound())
+        .andExpect(jsonPath("$.errors.code").value("AGENT_GROUP_NOT_FOUND"));
+  }
 }
