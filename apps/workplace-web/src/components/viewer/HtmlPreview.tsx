@@ -113,7 +113,7 @@ export function HtmlPreview({
         open={confirmOpen}
         onOpenChange={setConfirmOpen}
         headline={view?.headline}
-        fallbackHeadline="AI 가 이 문서의 스크립트를 위험하게 봤어요."
+        fallbackHeadline="AI가 이 문서의 스크립트를 위험하게 봤어요."
         scopeNote="이 미리보기에서만 실행되고, 앱의 로그인 정보와 데이터에는 닿지 못해요."
         onConfirm={() => setAllowedHtml(html)}
       />

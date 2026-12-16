@@ -19,7 +19,7 @@ export function SecurityCheckCard({ path }: { path: string }) {
   return (
     <AiContent label="보안 점검" data-testid="security-check-card">
       {inProgress ? (
-        <p className="text-sm text-muted-foreground">AI 가 점검하는 중…</p>
+        <p className="text-sm text-muted-foreground">AI가 점검하는 중…</p>
       ) : failed || !view || view.status !== 'DONE' || !view.risk ? (
         <p className="text-sm text-muted-foreground">보안 점검을 하지 못했어요</p>
       ) : (

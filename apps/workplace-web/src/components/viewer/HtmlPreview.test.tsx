@@ -58,7 +58,7 @@ describe('HtmlPreview 보안 점검 줄', () => {
     const user = userEvent.setup()
     renderWithProviders(<HtmlPreview html={SCRIPT_HTML} title="t" securityCheckPath={PATH} />)
     await user.click(await screen.findByRole('button', { name: 'AI 보안 점검' }))
-    expect(await screen.findByText('AI 가 점검하는 중…')).toBeInTheDocument()
+    expect(await screen.findByText('AI가 점검하는 중…')).toBeInTheDocument()
     await waitFor(() => expect(calls.post).toBe(1))
     state = view({ status: 'DONE', risk: 'CAUTION', evidence: ev(3), headline: 'h' })
     expect(await screen.findByText('주의 · 위협 3', {}, { timeout: 6000 })).toBeInTheDocument()
@@ -73,7 +73,7 @@ describe('HtmlPreview 보안 점검 줄', () => {
     expect(await screen.findByText('주의 · 위협 2')).toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: '다시 점검' }))
     await waitFor(() => expect(calls.post).toBe(1))
-    expect(await screen.findByText('AI 가 점검하는 중…')).toBeInTheDocument()
+    expect(await screen.findByText('AI가 점검하는 중…')).toBeInTheDocument()
   })
 
   it('hidesRecheck_whenResultIsCurrent', async () => {
@@ -198,7 +198,7 @@ describe('HtmlPreview 보안 점검 줄', () => {
     const calls = mockApi(() => state, () => { state = view({ status: 'CHECKING' }); return state })
     const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime })
     renderWithProviders(<HtmlPreview html={SCRIPT_HTML} title="t" securityCheckPath={PATH} />)
-    await screen.findByText('AI 가 점검하는 중…')
+    await screen.findByText('AI가 점검하는 중…')
     for (let i = 0; i < 45 && !screen.queryByRole('button', { name: '다시 점검' }); i++) {
       await act(async () => { await vi.advanceTimersByTimeAsync(3000) })
     }
@@ -221,7 +221,7 @@ describe('HtmlPreview 보안 점검 줄', () => {
         <SecurityCheckCard path={PATH} />
       </>,
     )
-    await screen.findAllByText('AI 가 점검하는 중…')
+    await screen.findAllByText('AI가 점검하는 중…')
     for (let i = 0; i < 45 && !screen.queryByRole('button', { name: '다시 점검' }); i++) {
       await act(async () => { await vi.advanceTimersByTimeAsync(3000) })
     }
@@ -230,7 +230,7 @@ describe('HtmlPreview 보안 점검 줄', () => {
     await user.click(await screen.findByRole('button', { name: '다시 점검' }))
     await waitFor(() => expect(calls.post).toBe(1))
     // 카드도 진행 문구로 돌아온다(줄만 바뀌고 카드는 실패로 남지 않는다).
-    await waitFor(() => expect(screen.getAllByText('AI 가 점검하는 중…')).toHaveLength(2))
+    await waitFor(() => expect(screen.getAllByText('AI가 점검하는 중…')).toHaveLength(2))
     state = view({ status: 'DONE', risk: 'LOW' })
     await act(async () => { await vi.advanceTimersByTimeAsync(3000) })
     // 줄의 칩은 「낮음 · 위협 없음」, 카드의 칩은 위험도만.

@@ -52,7 +52,7 @@ export function AiTasksEmptyState({ filtered, doneView }: { filtered: boolean; d
     <ListEmptyState
       icon={Bot}
       title="AI가 진행 중인 작업이 없어요"
-      description="AI 가 작업을 시작한 이슈만 여기에 표시돼요."
+      description="AI가 작업을 시작한 이슈만 여기에 표시돼요."
       action={{ label: '내 작업에서 AI 배정하기', onClick: () => navigate('/me/tasks/assigned'), testId: 'ai-empty-assign' }}
       testId="ai-row-empty"
     />

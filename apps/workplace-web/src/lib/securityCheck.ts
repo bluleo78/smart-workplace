@@ -71,7 +71,7 @@ export function chipText(chip: SecurityChip): string {
     case 'idle':
       return 'AI 보안 점검'
     case 'checking':
-      return 'AI 가 점검하는 중…'
+      return 'AI가 점검하는 중…'
     case 'failed':
       return '보안 점검을 하지 못했어요'
     case 'result':

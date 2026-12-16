@@ -258,7 +258,7 @@ function ScriptBar({ scope, count, hash, running, onAllow, className }: ScriptBa
         open={confirmOpen}
         onOpenChange={setConfirmOpen}
         headline={view?.headline}
-        fallbackHeadline="AI 가 이 노트의 스크립트를 위험하게 봤어요."
+        fallbackHeadline="AI가 이 노트의 스크립트를 위험하게 봤어요."
         scopeNote="이 노트의 HTML 블록이 모두 실행돼요. 블록 안에서만 돌고, 앱의 로그인 정보와 데이터에는 닿지 못해요."
         onConfirm={() => onAllow(true)}
       />
