@@ -48,6 +48,16 @@ test('홈 — 메일 분류 안내의 「닫기」·「켜기」와 위젯 머�
   // 고정 탭바 아래로 내려온 링크는 스크롤해야 눌린다 — 터치 대상 검증은 대상 자체를 위한 것이지 스크롤 위치가 아니다(WP-2076).
   await page.getByRole('link', { name: /내 작업/ }).first().scrollIntoViewIfNeeded()
   await expectTouchTarget(page.getByRole('link', { name: /내 작업/ }).first())
+  // WP-2926 — 부제 보조 링크와 오늘 요약 링크가 포인터 터치에서 실제로 눌리는 총 영역(박스 + ::after 5px 확장)이
+  // 36px 이상인지 잰다. min 36 의 프로브(중심에서 17.5px)는 28px 박스(반지름 14) 바깥이자 확장 끝(19px) 안쪽이라,
+  // HIT_AREA_COARSE_TIGHT 를 걷어내면 실패한다 — 박스 안쪽만 찌르면 확장 유무를 못 가린다(리뷰 지적).
+  await page.getByTestId('dash-mytasks-today').scrollIntoViewIfNeeded()
+  await expectTouchTarget(page.getByTestId('dash-mytasks-today'), 36)
+  // 브라우저 접근 이름은 요소 경계에 공백이 붙어 「1건 이 나를 기다림」으로 잡힌다 — \s* 로 받되 수 표기까지
+  // 묶어야 WP-2930 의 「+건」 표기 회귀를 놓치지 않는다(리뷰 지적 3).
+  const waiting = page.getByRole('link', { name: /^\d+\+?건\s*이 나를 기다림$/ })
+  await waiting.scrollIntoViewIfNeeded()
+  await expectTouchTarget(waiting, 36)
 })
 
 test('드라이브 — 「공간」 머리말의 「팀 공간 만들기」', { tag: '@layout' }, async ({ authenticatedPage: page }) => {

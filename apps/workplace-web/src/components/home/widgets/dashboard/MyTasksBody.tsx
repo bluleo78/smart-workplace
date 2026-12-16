@@ -10,6 +10,7 @@ import { Skeleton } from '@/components/ui/skeleton'
 import { useMyIssues, useWatchedIssues } from '@/hooks/queries/useHomeQueries'
 import { useMeToday } from '@/hooks/queries/useMeOverview'
 import { formatRelativeTime } from '@/lib/formatters'
+import { HIT_AREA_COARSE_TIGHT } from '@/lib/hitArea'
 import { buildMyTaskRows, dueLabel, type MyTaskBucket, type MyTaskRow, resolveWaitingCount } from '@/lib/myTasks'
 import { failedWithoutData, showsLoadError } from '@/lib/queryFailure'
 import type { IssueSearchResponse } from '@/types/issue'
@@ -180,9 +181,12 @@ export default function MyTasksBody({
       )}
       {today.data && !today.isPlaceholderData && (
         // 누르면 내 작업 개요 탭 — 어제 한 일·오늘 할 일을 자세히 본다.
+        // WP-2926: py-1.5 + text-xs 로 28px 박스를 만들어 WCAG 2.2 최소 타깃 24×24 을 넘기고(서브픽셀 미달 여유),
+        // 포인터 터치에서만 HIT_AREA_COARSE_TIGHT 가 사방 5px 를 더 넓힌다. mb-3(12px) 간격은 이 확장 영역이
+        // 바로 아래 부제 링크의 ::after 와 겹쳐 탭을 가로채지 않게 한다(hitArea.ts 주석의 이웃 덮기 경고).
         <Link
           to="/me/tasks/overview"
-          className="mb-1 block text-xs text-muted-foreground hover:text-ai-accent hover:underline"
+          className={`mb-3 block py-1.5 text-xs text-muted-foreground hover:text-ai-accent hover:underline ${HIT_AREA_COARSE_TIGHT}`}
           data-testid="dash-mytasks-today"
         >
           {/* 개요 탭과 같은 말(완료·마감 지남·답변 필요) — 아래 「n건이 나를 기다림」(맡은 처리할 이슈)과 겹치지 않게 「나를 기다림」을 쓰지 않는다. */}
@@ -191,14 +195,24 @@ export default function MyTasksBody({
           필요 <span className="font-medium text-foreground">{today.data.waiting}</span>
         </Link>
       )}
-      {/* 헤더 부제 — 기다리는 건수(→할당) 또는 구독 총량(→구독). 숫자 자체가 필터 조회로 가는 링크. */}
+      {/* 헤더 부제 — 기다리는 건수(→할당) 또는 구독 총량(→구독). 숫자 자체가 필터 조회로 가는 링크.
+          WP-2926: 두 갈래 링크 모두 min-h-7 + inline-flex 로 28px 박스를 만들어 WCAG 2.2 최소 타깃 24×24 을 넘기고,
+          포인터 터치에서만 HIT_AREA_COARSE_TIGHT 가 사방 5px 를 더 넓힌다 — 위 오늘 요약 링크와의 간격 mb-3 이
+          확장 영역이 이웃 타깃을 덮지 않게 한다(위 주석 참조). */}
       <div className="mb-2 text-sm text-muted-foreground">
         {result.isEmpty ? (
-          <Link to="/me/tasks/watched" className="hover:underline">
-            구독 중 <span className="font-medium text-ai-accent">{result.watchedTotal}건</span>
+          // WP-2926: 28px 박스(min-h-7) + 터치 확장 5px — 최소 타깃 24×24 충족(빈 상태 갈래).
+          // 글자 전체를 하나의 span 으로 감싸야 inline-flex 의 익명 flex 항목이 되어 끝 공백(「구독 중 」)이
+          // CSS 공백 정리로 사라지지 않는다 — 그대로 두면 화면이 「구독 중20건」으로 붙어 나온다(리뷰 지적 1).
+          <Link to="/me/tasks/watched" className={`inline-flex min-h-7 items-center hover:underline ${HIT_AREA_COARSE_TIGHT}`}>
+            <span>
+              구독 중 <span className="font-medium text-ai-accent">{result.watchedTotal}건</span>
+            </span>
           </Link>
         ) : (
-          <Link to="/me/tasks/assigned" className="hover:underline">
+          // WP-2926: 같은 자리의 다른 마크업도 28px 박스(min-h-7) + 터치 확장 5px — 갈래를 둘 다 고쳐야 결함이 남지 않는다.
+          // 표기(수 + 「+」)는 WP-2930 이 맞춘 main 쪽을 그대로 두고 className 만 얹는다(리뷰 지적 2).
+          <Link to="/me/tasks/assigned" className={`inline-flex min-h-7 items-center hover:underline ${HIT_AREA_COARSE_TIGHT}`}>
             <span className="font-medium text-ai-accent">{waiting.count}{waiting.more ? '+' : ''}건</span>이 나를 기다림
           </Link>
         )}
