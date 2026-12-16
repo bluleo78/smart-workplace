@@ -254,7 +254,8 @@ do_start() {
   #            genia --help 에 --permission-mode 가 있으면 권한 확인 없이(bypassPermissions) 띄운다(WP-1807).
   #   codex  — 바깥 구동기 gw-codex-loop 가 반복·알림 깨우기를 맡는다(WP-1295).
   #   opencode — 바깥 구동기 gw-opencode-loop 가 반복·알림 깨우기를 맡는다(WP-1410).
-  #   genia·codex·opencode 는 GENIA_WORKS_WAKE_MODE=runner(와 하위 호환 GENIA_WORKS_RUNNER_WAKES=1)로 work-loop 에 「깨우기·다음 확인은 실행기가 한다」를 알린다(WP-1293·1427).
+  #   antigravity — 바깥 구동기 gw-antigravity-loop 가 반복·알림 깨우기를 맡는다(WP-2913).
+  #   genia·codex·opencode·antigravity 는 GENIA_WORKS_WAKE_MODE=runner(와 하위 호환 GENIA_WORKS_RUNNER_WAKES=1)로 work-loop 에 「깨우기·다음 확인은 실행기가 한다」를 알린다(WP-1293·1427).
   # 신뢰 실패 표지(state/trust-failed-<키>)는 띄운 결과를 보고 정한다(아래 — WP-2483 리뷰 수정). trust_why — 이번에 신뢰를 못 적은 이유(적었거나 claude 밖이면 빈 값).
   trust_why=""
   case "$cli" in
@@ -294,8 +295,9 @@ do_start() {
       # genia-works 확장·스킬은 이 플러그인 폴더(package.json 의 pi 목록)를 -e 로 싣는다 — 설치 없이 지금 플러그인 버전을 쓴다.
       set -- "$@" --approve -e "$(cd "$here/.." && pwd)" "/gw-loop $key"
       ;;
-    codex|opencode)
-      # 바깥 구동기(gw-<실행기>-loop) — 알림은 구동기가 받아 회차를 부른다.
+    *)
+      # 그 밖(codex·opencode·antigravity — 위에서 gw_valid_cli 를 통과한 바깥 구동기 실행기)은 gw-<실행기>-loop 를 띄운다.
+      # 알림은 구동기가 받아 회차를 부른다. 새 바깥 구동기는 GW_LAUNCH_CLIS 와 그 스크립트만 더하면 된다.
       set -- "$@" GENIA_WORKS_WAKE_MODE=runner GENIA_WORKS_RUNNER_WAKES=1 "$here/gw-$cli-loop" "$key"
       ;;
   esac

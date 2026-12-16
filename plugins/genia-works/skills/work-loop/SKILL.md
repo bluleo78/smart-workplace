@@ -83,7 +83,7 @@ description: Use when the user runs /genia-works:work-loop <프로젝트 키> (u
 
 ### 2. 잠금
 
-`"<이 스킬 폴더>/../../scripts/loop-lock" acquire "<MAIN>"` 을 실행한다. 이 저장소에 work-loop 하나만 돌게 하는 잠금(`MAIN/.work-loop/state/loop.lock`)이다 — 이 세션의 실행기 프로세스(claude·genia·codex·opencode)를 찾아 잡고, 잡은 프로세스가 끝났거나 pid 가 다른 프로세스에 다시 쓰였으면 넘겨받는다(규칙은 스크립트 머리 주석).
+`"<이 스킬 폴더>/../../scripts/loop-lock" acquire "<MAIN>"` 을 실행한다. 이 저장소에 work-loop 하나만 돌게 하는 잠금(`MAIN/.work-loop/state/loop.lock`)이다 — 이 세션의 실행기 프로세스(claude·genia·codex·opencode·antigravity)를 찾아 잡고, 잡은 프로세스가 끝났거나 pid 가 다른 프로세스에 다시 쓰였으면 넘겨받는다(규칙은 스크립트 머리 주석).
 
 - `ok`(종료 코드 0): 진행한다. 같은 세션의 앞선 반복이 남긴 잠금도 `ok` 다 — 풀지 않는다.
   - `ok` 이고 start-agent 가 띄운 칸이면(`GENIA_WORKS_AGENT_DIR` 가 있으면) `"<이 스킬 폴더>/../../scripts/agent-project" sync "$GENIA_WORKS_AGENT_DIR" <프로젝트 키>` 로 MAIN 을 앞당긴다 — 결과·실패가 이번 부르기를 막지 않고 `busy` 는 조용히 넘긴다. 사람이 띄운 세션(그 변수가 없다)은 하지 않는다.

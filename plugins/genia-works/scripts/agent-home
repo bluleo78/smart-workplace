@@ -1,6 +1,6 @@
 #!/bin/sh
 # agent-home <AI 폴더> <명령> … — start-agent 가 만든 AI 폴더(<홈>/<AI 이름>)의 설정과 「새 프로젝트 확인」을 다룬다(WP-1053).
-#   get cli            — 칸에 띄울 실행기(claude·genia·codex·opencode, WP-1292·1410). 저장한 적이 없으면 claude 를 낸다(예전 AI 폴더는 모두 Claude Code 였다).
+#   get cli            — 칸에 띄울 실행기(claude·genia·codex·opencode·antigravity, WP-1292·1410·2913). 저장한 적이 없으면 claude 를 낸다(예전 AI 폴더는 모두 Claude Code 였다).
 #   set cli <실행기>   — 실행기를 저장한다. 목록(gw-lib 의 GW_LAUNCH_CLIS) 밖의 값은 거절한다.
 #   unset queue        — 옛 버전이 저장한 대기열 라벨 줄(queue=)만 지운다(WP-2708 — 대기열 라벨은 없앴다). 다른 줄은 그대로 두고,
 #                        agent.conf 가 없거나 queue 줄이 없으면 아무것도 하지 않고 0. 이름은 queue 만 받는다(아니면 2).

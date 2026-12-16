@@ -63,7 +63,7 @@ test('gw-session-key: 절대 경로 실행(/…/claude --resume …)도 claude �
   assert.equal(run('gw-session-key').stdout.trim(), '400-Thu_Oct_15_06_00_00_2026');
 });
 
-// WP-1292 — Claude Code 밖의 실행기(genia·codex·opencode) 아래에서도 그 세션을 「이 세션」으로 잡는다.
+// WP-1292 — Claude Code 밖의 실행기(genia·codex·opencode·antigravity) 아래에서도 그 세션을 「이 세션」으로 잡는다.
 for (const [name, args] of [
   ['genia(실행 스크립트가 exec 한 ~/.genia/app/genia)', '/Users/x/.genia/app/genia --approve /gw-loop WP'],
   ['codex(네이티브)', 'codex --dangerously-bypass-approvals-and-sandbox'],
@@ -71,6 +71,10 @@ for (const [name, args] of [
   // WP-1410 — OpenCode 구동기가 띄운 opencode run(네이티브 설치 ~/.opencode/bin/opencode·npm opencode-ai 의 node …/bin/opencode).
   ['opencode(네이티브)', '/Users/x/.opencode/bin/opencode run --format json -s ses_1'],
   ['opencode(npm — node …/bin/opencode)', 'node /usr/local/lib/node_modules/opencode-ai/bin/opencode run --format json'],
+  // WP-2913 — Antigravity 구동기가 띄운 agy(실행 파일 이름은 antigravity 와 agy 둘 다 쓰인다).
+  ['antigravity(네이티브)', 'antigravity --output-format stream-json -p x'],
+  ['agy(링크)', 'agy --output-format stream-json -p x'],
+  ['agy(절대 경로)', '/usr/local/bin/agy --output-format stream-json -p x'],
 ]) {
   test(`gw-session-key: ${name} 도 이 세션으로 본다`, () => {
     setTable([
@@ -343,6 +347,16 @@ test('loop-lock acquire: genia 세션 아래에서도 그 세션의 pid-시작�
   setTable([
     ['500', '400', 'Thu Oct 15 06:40:01 2026', 'sh loop-lock'],
     ['400', '1', 'Thu Oct 15 06:00:00 2026', '/Users/x/.genia/app/genia --approve /gw-loop WP'],
+  ]);
+  const { main, read } = lockMain();
+  assert.equal(lock('acquire', main).stdout.trim(), 'ok');
+  assert.equal(read(), MY_KEY);
+});
+
+test('loop-lock acquire: agy(Antigravity) 세션 아래에서도 그 세션의 pid-시작시각으로 잡는다(WP-2913)', () => {
+  setTable([
+    ['500', '400', 'Thu Oct 15 06:40:01 2026', 'sh loop-lock'],
+    ['400', '1', 'Thu Oct 15 06:00:00 2026', '/usr/local/bin/agy --output-format stream-json -p x'],
   ]);
   const { main, read } = lockMain();
   assert.equal(lock('acquire', main).stdout.trim(), 'ok');
@@ -1504,9 +1518,11 @@ test('agent-home: queue 는 더는 get/set 하지 못하고(2), unset queue 는 
   assert.equal(run('agent-home', [join(home, 'nope'), 'unset', 'queue']).status, 2);
 });
 
-test('agent-home get/set cli: 저장한 적 없으면 claude, 띄울 수 있는 실행기(claude·genia·codex·opencode)만 저장한다(WP-1292·1410)', () => {
+test('agent-home get/set cli: 저장한 적 없으면 claude, 띄울 수 있는 실행기(claude·genia·codex·opencode·antigravity)만 저장한다(WP-1292·1410·2913)', () => {
   const d = aiDir();
   assert.equal(run('agent-home', [d, 'get', 'cli']).stdout, 'claude\n');
+  assert.equal(run('agent-home', [d, 'set', 'cli', 'antigravity']).status, 0);
+  assert.equal(run('agent-home', [d, 'get', 'cli']).stdout, 'antigravity\n');
   assert.equal(run('agent-home', [d, 'set', 'cli', 'opencode']).status, 0);
   assert.equal(run('agent-home', [d, 'get', 'cli']).stdout, 'opencode\n');
   assert.equal(run('agent-home', [d, 'set', 'cli', 'genia']).status, 0);
@@ -2072,6 +2088,28 @@ tmuxTest('agent-project start: 실행기가 opencode 면 「깨우기는 실행�
     '',
   ].join('\n'));
   assert.ok(!readFileSync(join(d, 'agent.conf'), 'utf8').includes('queue='));
+});
+
+tmuxTest('agent-project start: 실행기가 antigravity 면 「깨우기는 실행기가」 표시와 함께 구동기 gw-antigravity-loop 를 띄운다(WP-2913)', async (t) => {
+  const { wrapper } = tmuxServer(t);
+  const d = aiDir();
+  mkdirSync(join(d, 'repos', 'WP'), { recursive: true });
+  run('agent-home', [d, 'set', 'cli', 'antigravity']);
+  // 구동기 대신 받은 환경·인자를 적는 가짜 — 구동기 스크립트가 exec node <driver.mjs> 하므로 PATH 앞의 가짜 node 가 받는다.
+  writeFileSync(join(bin, 'node'), '#!/bin/sh\n{ env | grep -E "^(GENIA_WORKS_RUNNER|GENIA_WORKS_WAKE|GENIA_WORKS_AS)" | sort; printf "%s\\n" "$@"; } > "$HOME/antigravity-args"\nexec sleep 60\n');
+  chmodSync(join(bin, 'node'), 0o755);
+  const r = run('agent-project', ['start', d, 'WP'], { env: { GW_TMUX: wrapper } });
+  assert.deepEqual([r.status, r.stdout], [0, 'started kodi\n']);
+  const out = join(home, 'antigravity-args');
+  await until(() => existsSync(out) && readFileSync(out, 'utf8').includes('driver.mjs'));
+  assert.equal(readFileSync(out, 'utf8'), [
+    'GENIA_WORKS_AS=kodi',
+    'GENIA_WORKS_RUNNER_WAKES=1',
+    'GENIA_WORKS_WAKE_MODE=runner',
+    scripts + '/../antigravity/driver.mjs',
+    'WP',
+    '',
+  ].join('\n'));
 });
 
 // ---------------------------------------------------------------- gw-plugin-version (WP-1053)
@@ -3555,6 +3593,16 @@ const attachTest = canAttach
   : (name, fn) => test(name, { skip: !hasTmux ? 'tmux 없음' : '붙은 클라이언트 흉내는 linux + util-linux script 에서만' }, fn);
 
 const settle = (ms = 700) => new Promise((r) => setTimeout(r, ms));
+
+tmuxTest('agentEvents_poke_notClaudeCliSkips', async (t) => {
+  // 실행기가 claude 가 아니면(antigravity 등 — 구동기가 이미 깨운다) 칸을 읽지도 깨우기를 넣지도 않는다(WP-2913).
+  const { wrapper, tmux, log, poke } = pokeSetup(t, { cli: 'antigravity' });
+  const { typed } = await fakeClaudePane(wrapper, tmux, 'WP', IDLE);
+  assert.equal((await poke('WP')).status, 0);
+  await settle();
+  assert.equal(typed(), '');
+  assert.match(log(), /^poke WP not-claude$/m);
+});
 
 tmuxTest('agentEvents_poke_sendsLoopToIdleClaudePane', async (t) => {
   const { wrapper, tmux, log, poke } = pokeSetup(t);
