@@ -121,6 +121,8 @@ export function useSetAgentRuntime() {
 const ORDER_MISMATCH_CODE = "AGENT_ORDER_MISMATCH";
 const ORDER_MISMATCH_MESSAGE = "에이전트 목록이 바뀌어 다시 불러왔어요 — 다시 순서를 정해 주세요";
 const REORDER_MUTATION_KEY = [...agentKeys.all, "reorder"] as const;
+/** 순서 저장 실패 토스트의 고정 id — 연달아 옮기다 대기 중인 저장이 줄줄이 실패해도 토스트가 한 장만 남게(같은 id 는 새 문구로 바뀐다). */
+export const REORDER_ERROR_TOAST_ID = "agent-reorder-error";
 
 /**
  * 에이전트 순서 바꾸기(WP-2915) — 낙관적 갱신. 보낸 id(개인 비서 제외)가 캐시의 비개인 줄과 정확히 같을 때만
@@ -165,6 +167,7 @@ export function useReorderAgents() {
         isConflictError(e) && extractApiErrorCode(e) === ORDER_MISMATCH_CODE
           ? ORDER_MISMATCH_MESSAGE
           : "순서를 저장하지 못했습니다",
+        { id: REORDER_ERROR_TOAST_ID },
       );
     },
     onSettled: () => {
