@@ -254,17 +254,20 @@ public class UserService {
     if (agentIds.size() != current.size() || !Set.copyOf(agentIds).equals(Set.copyOf(current))) {
       throw new AgentOrderMismatchException();
     }
+    // 감사 기록의 「바꾸기 전」 순서 — 잠근 집합(current)만 저장된 순서로 늘어놓는다(그사이 생긴 에이전트가 섞이지 않게, id 만 읽는 가벼운 조회)
+    List<Long> previous = userRepository.currentAgentOrder(tenantId, current);
     userRepository.replaceAgentOrder(tenantId, agentIds);
     // 에이전트가 하나도 없으면 바꿀 순서도 남길 기록도 없다
     if (!agentIds.isEmpty()) {
-      // 대상이 한 명이 아니라 목록 전체라 첫 에이전트를 대표 id 로, 전체 순서는 메타로 싣는다
+      // 대상은 한 에이전트가 아니라 목록 전체라 대상 id 를 두지 않는다 — 첫 에이전트를 대상으로 두면 움직이지 않은 에이전트를 가리킨다(WP-2915
+      // 리뷰 후속). 바꾸기 전·후 전체 순서를 메타로 실어 무엇이 움직였는지는 둘을 견줘 본다.
       auditUserAction(
           callerId,
           userRepository.findById(callerId).map(UserResponse::username).orElse(null),
           "AGENT_REORDERED",
-          agentIds.getFirst(),
+          null,
           "에이전트 목록 순서 변경",
-          Map.of("agent_ids", agentIds.toString()));
+          Map.of("previous_agent_ids", previous.toString(), "agent_ids", agentIds.toString()));
     }
     return listAgents(false);
   }
@@ -373,7 +376,8 @@ public class UserService {
         callerUsername,
         actionType,
         "user",
-        String.valueOf(agentId),
+        // 대상이 목록 전체인 기록(순서 변경 등)은 대상 id 를 두지 않는다 — "null" 글자로 남지 않게
+        agentId == null ? null : String.valueOf(agentId),
         description,
         null,
         null,

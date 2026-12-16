@@ -1,6 +1,7 @@
 package com.workplace.user;
 
 import static com.workplace.jooq.Tables.AGENT_LIST_POSITION;
+import static com.workplace.jooq.Tables.AUDIT_LOG;
 import static com.workplace.jooq.Tables.USER;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.authentication;
@@ -187,6 +188,97 @@ class AgentOrderApiTest extends IntegrationTestBase {
 
     putMine(List.of(c, b, a)).andExpect(status().isOk());
     assertThat(mine(listIds(false))).containsExactly(c, b, a);
+  }
+
+  /**
+   * 멤버십이 빠졌다가 다시 들어온 에이전트는 옛 자리가 아니라 맨 끝에 온다(WP-2915 리뷰 후속, V396 트리거). 빠진 동안 남은 위치 행을 맨 위(-1)로 심어
+   * 두고 멤버십을 다시 넣으면 그 행이 지워져 새 에이전트처럼 맨 끝에 놓인다.
+   */
+  @Test
+  void rejoinedAgent_goesToEnd_notOldPosition() throws Exception {
+    long d = TestFixtures.createAgentNoToken(dsl);
+    dsl.update(USER).set(USER.NAME, "zz-ord-rejoin").where(USER.ID.eq(d)).execute();
+    useTenant(1L);
+    dsl.insertInto(AGENT_LIST_POSITION)
+        .set(AGENT_LIST_POSITION.TENANT_ID, 1L)
+        .set(AGENT_LIST_POSITION.AGENT_USER_ID, d)
+        .set(AGENT_LIST_POSITION.SORT_ORDER, -1L)
+        .execute();
+
+    TestFixtures.ensureActiveMember(dsl, d, 1L);
+
+    assertThat(listIds(false).getLast()).isEqualTo(d);
+    assertThat(
+            dsl.fetchCount(
+                AGENT_LIST_POSITION,
+                AGENT_LIST_POSITION.TENANT_ID.eq(1L).and(AGENT_LIST_POSITION.AGENT_USER_ID.eq(d))))
+        .isZero();
+  }
+
+  /** 이미 멤버인 에이전트의 멤버십을 다시 넣어도(충돌로 건너뜀) 순서 행은 그대로다 — 트리거는 실제로 생긴 멤버십에만 돈다. */
+  @Test
+  void existingMembershipReinsert_keepsOrder() throws Exception {
+    putMine(List.of(c, a, b)).andExpect(status().isOk());
+    TestFixtures.ensureActiveMember(dsl, a, 1L);
+    assertThat(mine(listIds(false))).containsExactly(c, a, b);
+  }
+
+  /** V396 의 남은 행 정리 SQL 을 마이그레이션 파일에서 읽어 다시 돌린다 — 멤버십 없는 위치 행만 지우고 멤버의 행은 둔다. */
+  @Test
+  void v396Cleanup_removesOnlyRowsWithoutMembership() throws Exception {
+    putMine(List.of(c, a, b)).andExpect(status().isOk());
+    long outsider = TestFixtures.createAgentNoToken(dsl);
+    useTenant(1L);
+    dsl.insertInto(AGENT_LIST_POSITION)
+        .set(AGENT_LIST_POSITION.TENANT_ID, 1L)
+        .set(AGENT_LIST_POSITION.AGENT_USER_ID, outsider)
+        .set(AGENT_LIST_POSITION.SORT_ORDER, 0L)
+        .execute();
+
+    String migration =
+        new String(
+            new ClassPathResource("db/migration/V396__agent_list_position_membership_cleanup.sql")
+                .getInputStream()
+                .readAllBytes(),
+            java.nio.charset.StandardCharsets.UTF_8);
+    int start = migration.indexOf("DELETE FROM agent_list_position p");
+    int end = migration.indexOf(';', start);
+    assertThat(start).isGreaterThanOrEqualTo(0);
+    dsl.execute(migration.substring(start, end));
+
+    assertThat(
+            dsl.fetchCount(
+                AGENT_LIST_POSITION,
+                AGENT_LIST_POSITION
+                    .TENANT_ID
+                    .eq(1L)
+                    .and(AGENT_LIST_POSITION.AGENT_USER_ID.eq(outsider))))
+        .isZero();
+    assertThat(mine(listIds(false))).containsExactly(c, a, b);
+  }
+
+  /**
+   * 감사 AGENT_REORDERED 는 특정 에이전트를 대상으로 두지 않고(움직이지 않은 첫 에이전트를 가리키지 않게) 바꾸기 전·후 전체 순서를 메타로
+   * 남긴다(WP-2915 리뷰 후속).
+   */
+  @Test
+  void reorder_audit_hasNoTarget_andKeepsBeforeAfterOrder() throws Exception {
+    List<Long> before = listIds(false);
+    putMine(List.of(c, a, b)).andExpect(status().isOk());
+    List<Long> after = listIds(false);
+
+    useTenant(1L);
+    var row =
+        dsl.selectFrom(AUDIT_LOG)
+            .where(AUDIT_LOG.ACTION_TYPE.eq("AGENT_REORDERED"))
+            .orderBy(AUDIT_LOG.ID.desc())
+            .limit(1)
+            .fetchOne();
+    assertThat(row).isNotNull();
+    assertThat(row.getResourceId()).isNull();
+    JsonNode meta = om.readTree(row.getMetadata().data());
+    assertThat(meta.get("previous_agent_ids").asText()).isEqualTo(before.toString());
+    assertThat(meta.get("agent_ids").asText()).isEqualTo(after.toString());
   }
 
   /** 개인 비서는 includePersonal=true 목록에서 비개인 뒤에 이름순으로 온다. */

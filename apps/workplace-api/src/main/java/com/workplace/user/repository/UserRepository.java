@@ -32,6 +32,7 @@ import org.jooq.Record;
 import org.jooq.Record1;
 import org.jooq.RecordMapper;
 import org.jooq.SelectSeekStep1;
+import org.jooq.SortField;
 import org.jooq.Table;
 import org.jooq.impl.DSL;
 import org.springframework.stereotype.Repository;
@@ -281,6 +282,21 @@ public class UserRepository {
   }
 
   /**
+   * 주어진 에이전트들의 지금 저장된 순서(WP-2915 리뷰 후속) — 순서 저장의 감사 기록이 「바꾸기 전」 순서를 남길 때 쓴다. 목록 조회(selectAgents)와
+   * 같은 정렬(위치 → 위치 없으면 맨 끝에 id 순)이지만 id 만 읽는 가벼운 조회다. 잠근 집합만 넘겨 받으므로 그사이 새로 생긴 에이전트가 섞이지 않는다.
+   */
+  public List<Long> currentAgentOrder(long tenantId, List<Long> agentIds) {
+    if (agentIds.isEmpty()) return List.of();
+    return dsl.select(USER.ID)
+        .from(USER)
+        .leftJoin(AGENT_LIST_POSITION)
+        .on(positionOf(tenantId))
+        .where(USER.ID.in(agentIds))
+        .orderBy(POSITION_ORDER, USER.ID.asc())
+        .fetch(USER.ID);
+  }
+
+  /**
    * 이 테넌트의 에이전트 순서를 통째로 바꾼다(WP-2915) — 옛 위치 행을 지우고 요청 순서(0 부터)로 한 문장에 다시 넣는다. 부분 갱신보다 단순하고, 지워진
    * 에이전트가 남긴 행도 함께 정리된다. 다른 워크스페이스의 행은 tenant_id 조건으로 건드리지 않는다.
    */
@@ -298,6 +314,18 @@ public class UserRepository {
     }
     insert.execute();
   }
+
+  /** 이 테넌트의 순서 행을 에이전트(USER)에 잇는 조건 — 목록 조회와 「바꾸기 전」 순서 조회가 같은 조건을 쓴다(WP-2915). */
+  private static Condition positionOf(long tenantId) {
+    return AGENT_LIST_POSITION
+        .AGENT_USER_ID
+        .eq(USER.ID)
+        .and(AGENT_LIST_POSITION.TENANT_ID.eq(tenantId));
+  }
+
+  /** 저장한 순서 정렬 — 순서 행이 없는(새) 에이전트는 맨 끝. 두 조회가 같은 규칙을 쓰도록 한 곳에 둔다(WP-2915). */
+  private static final SortField<Long> POSITION_ORDER =
+      AGENT_LIST_POSITION.SORT_ORDER.asc().nullsLast();
 
   /** 관리 목록·상세가 같이 쓰는 AI 조회 — 조건만 다르다. */
   private List<AgentResponse> selectAgents(
@@ -372,16 +400,12 @@ public class UserRepository {
         .on(trueCondition())
         // WP-2915: 관리자가 정한 목록 순서 — 이 테넌트의 위치 행(PK 라 행이 늘지 않는다). 없으면 NULL.
         .leftJoin(AGENT_LIST_POSITION)
-        .on(
-            AGENT_LIST_POSITION
-                .AGENT_USER_ID
-                .eq(USER.ID)
-                .and(AGENT_LIST_POSITION.TENANT_ID.eq(tenantId)))
+        .on(positionOf(tenantId))
         .where(where)
         // 정렬: 개인 비서는 맨 아래(이름순), 나머지는 저장한 순서 → 순서 없는 새 에이전트는 맨 끝에 id 순.
         .orderBy(
             DSL.when(isPersonalAssistant, 1).otherwise(0).asc(),
-            AGENT_LIST_POSITION.SORT_ORDER.asc().nullsLast(),
+            POSITION_ORDER,
             DSL.when(isPersonalAssistant, USER.NAME).asc(),
             USER.ID.asc())
         .fetch(

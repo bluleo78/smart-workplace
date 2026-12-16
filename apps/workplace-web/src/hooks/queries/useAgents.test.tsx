@@ -11,7 +11,7 @@ import { toast } from 'sonner';
 
 import { reorderAgents } from '../../api/agents';
 import { createAgent } from '../../test/kits/admin/agentRuntime';
-import { agentKeys, useReorderAgents } from './useAgents';
+import { agentKeys, REORDER_ERROR_TOAST_ID, useReorderAgents } from './useAgents';
 
 const A = createAgent(1);
 const B = createAgent(2);
@@ -30,6 +30,9 @@ const ids = (qc: QueryClient, inc: boolean) => qc.getQueryData<typeof A[]>(agent
 
 beforeEach(() => vi.clearAllMocks());
 
+/** 실패 토스트는 늘 같은 고정 id 로 띄운다 — 여러 건이 실패해도 한 장만 남는다(WP-2915 리뷰 후속). */
+const ERROR_TOAST = { id: REORDER_ERROR_TOAST_ID };
+
 test('응답 전에 두 캐시를 새 순서로 바꾸고 개인 비서는 뒤에 둔다 — 요청 본문에 개인 비서가 없다', async () => {
   let release!: () => void;
   vi.mocked(reorderAgents).mockReturnValue(new Promise((resolve) => (release = () => resolve([]))));
@@ -45,7 +48,7 @@ test('실패하면 이전 목록으로 되돌리고 토스트를 띄운다', asy
   vi.mocked(reorderAgents).mockRejectedValue(new Error('boom'));
   const { qc, result } = setup();
   act(() => result.current.mutate([3, 1, 2]));
-  await waitFor(() => expect(toast.error).toHaveBeenCalledWith('순서를 저장하지 못했습니다'));
+  await waitFor(() => expect(toast.error).toHaveBeenCalledWith('순서를 저장하지 못했습니다', ERROR_TOAST));
   expect(ids(qc, false)).toEqual([1, 2, 3]);
   expect(ids(qc, true)).toEqual([1, 2, 3, 9]);
 });
@@ -57,7 +60,7 @@ test('409 AGENT_ORDER_MISMATCH 면 목록이 바뀌었다는 문구를 띄운다
   });
   const { result } = setup();
   act(() => result.current.mutate([3, 1, 2]));
-  await waitFor(() => expect(toast.error).toHaveBeenCalledWith('에이전트 목록이 바뀌어 다시 불러왔어요 — 다시 순서를 정해 주세요'));
+  await waitFor(() => expect(toast.error).toHaveBeenCalledWith('에이전트 목록이 바뀌어 다시 불러왔어요 — 다시 순서를 정해 주세요', ERROR_TOAST));
 });
 
 test('보낸 id 가 캐시와 어긋나면 낙관적으로 바꾸지 않는다', async () => {
@@ -113,4 +116,24 @@ test('앞 저장이 실패해도 뒤 저장이 남았으면 되돌리지 않는�
   await waitFor(() => expect(toast.error).toHaveBeenCalled());
   expect(ids(qc, false)).toEqual([2, 3, 1]);
   await act(async () => fns[1].ok());
+});
+
+test('연달아 옮기다 대기 중인 저장이 모두 409 로 실패해도 같은 id 토스트라 한 장만 남는다', async () => {
+  const fails: (() => void)[] = [];
+  const conflict = {
+    isAxiosError: true,
+    response: { status: 409, data: { errors: { code: 'AGENT_ORDER_MISMATCH' } } },
+  };
+  vi.mocked(reorderAgents).mockImplementation(() => new Promise((_resolve, reject) => fails.push(() => reject(conflict))));
+  const { qc, result } = setup();
+  act(() => result.current.mutate([3, 1, 2]));
+  await waitFor(() => expect(ids(qc, false)).toEqual([3, 1, 2]));
+  act(() => result.current.mutate([2, 3, 1]));
+  await waitFor(() => expect(ids(qc, false)).toEqual([2, 3, 1]));
+  await act(async () => fails[0]());
+  await waitFor(() => expect(fails.length).toBe(2));
+  await act(async () => fails[1]());
+  await waitFor(() => expect(toast.error).toHaveBeenCalledTimes(2));
+  // 두 번 불렸어도 id 가 같아 sonner 는 같은 토스트를 바꿔 쓴다 — 쌓이지 않는다
+  for (const call of vi.mocked(toast.error).mock.calls) expect(call[1]).toEqual(ERROR_TOAST);
 });
