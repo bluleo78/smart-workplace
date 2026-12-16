@@ -4,6 +4,7 @@ import { CalendarClock, CheckCircle2, Mail, MessageCircle, MessageSquare } from 
 import { Link } from 'react-router-dom'
 
 import type { PriorityItem } from '@/api/priorityItems'
+import { HOME_FOCUS_RING } from '@/components/home/focusRing'
 import { Skeleton } from '@/components/ui/skeleton'
 import { usePriorityItems } from '@/hooks/queries/usePriorityItems'
 
@@ -98,7 +99,7 @@ export default function PriorityQuadrantBody({
                       <Link
                         to={item.deepLink}
                         aria-label={item.title}
-                        className="flex items-center gap-2 rounded px-1 py-1 text-sm hover:bg-muted/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/50"
+                        className={`flex items-center gap-2 rounded px-1 py-1 text-sm hover:bg-muted/50 ${HOME_FOCUS_RING}`}
                       >
                         <Icon className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
                         {/* 잘린 제목을 호버로 전부 읽게 title 에 전체 제목을 둔다(WP-2727, WP-2468 과 같은 방식) */}

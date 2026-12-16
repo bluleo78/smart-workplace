@@ -3,6 +3,7 @@ import { CSS } from '@dnd-kit/utilities'
 import { ArrowDown, ArrowUp, GripVertical, PanelTop, PanelTopClose } from 'lucide-react'
 import type { ReactNode } from 'react'
 
+import { HOME_FOCUS_RING } from '@/components/home/focusRing'
 import { bodySectionTitleClass } from '@/components/layout/sidebar-link'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader } from '@/components/ui/card'
@@ -68,7 +69,7 @@ export function EditableWidgetCard({
       // 키보드 포커스 링(focus-visible:ring-2)도 같이 700ms 페이드 되어 포커스 이동이 굼떠 보이는 접근성
       // 회귀가 생긴다 — focus-visible:transition-none 으로 포커스 시에만 트랜지션을 무효화해 포커스 링은
       // 즉시 나타나게 하고, 강조 표시의 페이드 인/아웃(비-포커스 상태)은 그대로 유지한다.
-      className={`border-l-2 border-l-ai-accent transition-shadow duration-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/50 focus-visible:transition-none${cfg.hidden ? ' opacity-50' : ''}${highlighted ? ' ring-2 ring-ai-accent' : ''}${wide ? ' lg:col-span-3' : ''}${isDragging ? ' opacity-50' : ''}`}
+      className={`border-l-2 border-l-ai-accent transition-shadow duration-700 ${HOME_FOCUS_RING} focus-visible:transition-none${cfg.hidden ? ' opacity-50' : ''}${highlighted ? ' ring-2 ring-ai-accent' : ''}${wide ? ' lg:col-span-3' : ''}${isDragging ? ' opacity-50' : ''}`}
       data-testid="dashboard-widget"
       data-widget={cfg.type}
       data-widget-id={cfg.id}
@@ -81,7 +82,7 @@ export function EditableWidgetCard({
             {/* WP-2735: 아이콘은 16px 그대로, 단추 박스만 24×24 로 — 최소 타겟(디자인 시스템 §I, WCAG 2.5.8). */}
             <button
               type="button"
-              className="inline-flex size-6 cursor-grab touch-none items-center justify-center rounded-sm text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/50"
+              className={`inline-flex size-6 cursor-grab touch-none items-center justify-center rounded-sm text-muted-foreground hover:text-foreground ${HOME_FOCUS_RING}`}
               data-testid="widget-drag-handle"
               aria-label={`드래그 핸들: ${title}`}
               {...attributes}

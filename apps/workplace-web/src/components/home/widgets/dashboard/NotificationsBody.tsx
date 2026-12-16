@@ -1,6 +1,7 @@
 import { Bell } from 'lucide-react'
 import { useCallback, useEffect, useRef, useState } from 'react'
 
+import { HOME_FOCUS_RING } from '@/components/home/focusRing'
 import { useInboxPanel } from '@/components/layout/InboxContext'
 import { Skeleton } from '@/components/ui/skeleton'
 import { useMarkAllNotificationsRead } from '@/hooks/queries/useMarkAllNotificationsRead'
@@ -150,7 +151,7 @@ export default function NotificationsBody({
             }}
             disabled={!hasUnread || markAll.isPending}
             // 글자 높이(20px)만큼만 눌려 터치에서는 위아래로 넓힌다(WP-734).
-            className={`text-sm text-muted-foreground hover:text-foreground disabled:cursor-not-allowed disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/50 ${HIT_AREA_Y_COARSE}`}
+            className={`text-sm text-muted-foreground hover:text-foreground disabled:cursor-not-allowed disabled:opacity-50 ${HOME_FOCUS_RING} ${HIT_AREA_Y_COARSE}`}
           >
             모두 읽음
           </button>
@@ -189,7 +190,7 @@ export default function NotificationsBody({
                   <button
                     type="button"
                     onClick={() => openInbox()}
-                    className="px-1 pt-1 text-xs text-muted-foreground hover:text-foreground hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/50"
+                    className={`px-1 pt-1 text-xs text-muted-foreground hover:text-foreground hover:underline ${HOME_FOCUS_RING}`}
                     data-testid="dash-notif-overflow"
                   >
                     +{updatesHidden}건 더 — 알림에서 모두 보기

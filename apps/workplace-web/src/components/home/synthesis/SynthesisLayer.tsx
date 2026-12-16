@@ -11,6 +11,7 @@ import { Link } from 'react-router-dom'
 import type { PriorityItem } from '@/api/priorityItems'
 import { AiContent } from '@/components/ai/AiContent'
 import { AiIcon } from '@/components/ai/AiIcon'
+import { HOME_FOCUS_RING } from '@/components/home/focusRing'
 import { useInboxPanel } from '@/components/layout/InboxContext'
 import { LoadErrorState } from '@/components/LoadErrorState'
 import { Card, CardContent } from '@/components/ui/card'
@@ -69,8 +70,7 @@ function CountCell({
   testId?: string
 }) {
   const ariaLabel = error ? `${label} 불러오기 실패` : `${label} ${count}건`
-  const className =
-    'flex min-h-11 flex-col items-center justify-center gap-0.5 rounded-md border border-border bg-card px-2 py-2 text-center hover:bg-muted/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/50'
+  const className = `flex min-h-11 flex-col items-center justify-center gap-0.5 rounded-md border border-border bg-card px-2 py-2 text-center hover:bg-muted/50 ${HOME_FOCUS_RING}`
   const inner = (
     <>
       {loading ? (
@@ -344,7 +344,7 @@ export function SynthesisLayer({ previewData }: { previewData?: SynthesisPreview
                       // WP-1938: 포커스 카드는 「AI 발굴」 라벨이 카드 위에 보이므로 리스트 행(칩 → AI → meta)과 달리 맨 앞에 잇는다.
                       aria-describedby={f.isAi ? `${focusAiId} ${focusDescribedBy}` : focusDescribedBy}
                       data-testid="dashboard-attention-focus"
-                      className="flex items-center gap-3 rounded-lg border border-ai-accent bg-ai-accent-subtle px-3 py-2.5 hover:bg-ai-accent-subtle/80 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/50"
+                      className={`flex items-center gap-3 rounded-lg border border-ai-accent bg-ai-accent-subtle px-3 py-2.5 hover:bg-ai-accent-subtle/80 ${HOME_FOCUS_RING}`}
                     >
                       <span id={focusChipId} className="flex shrink-0 items-center gap-1 rounded bg-muted px-1.5 py-0.5 text-xs text-muted-foreground">
                         <FIcon className="h-3 w-3" />
@@ -376,7 +376,7 @@ export function SynthesisLayer({ previewData }: { previewData?: SynthesisPreview
                             to={r.to}
                             aria-label={r.ariaLabel}
                             aria-describedby={attentionDescribedBy(r, chipId, metaId, aiId)}
-                            className="flex min-h-6 items-center gap-2 rounded px-1 py-1 text-sm hover:bg-muted/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/50"
+                            className={`flex min-h-6 items-center gap-2 rounded px-1 py-1 text-sm hover:bg-muted/50 ${HOME_FOCUS_RING}`}
                           >
                             <span id={chipId} className="flex shrink-0 items-center gap-1 rounded bg-muted px-1.5 py-0.5 text-xs text-muted-foreground">
                               <Icon className="h-3 w-3" />

@@ -4,6 +4,7 @@ import { Link } from 'react-router-dom'
 
 import { AiSignalBadge } from '@/components/ai/AiSignalBadge'
 import { relTime } from '@/components/ai/relTime'
+import { HOME_FOCUS_RING } from '@/components/home/focusRing'
 import { Skeleton } from '@/components/ui/skeleton'
 import { useMessagingSummary } from '@/hooks/queries/useMessagingSummary'
 import { channelBareName } from '@/lib/channelHashName'
@@ -157,7 +158,7 @@ export default function ConversationsBody({
                 data-testid="dash-chat-row"
                 aria-label={`대화 열기: ${c.label}`}
                 aria-describedby={describedBy || undefined}
-                className="flex gap-2 rounded px-1 py-1.5 hover:bg-muted/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/50"
+                className={`flex gap-2 rounded px-1 py-1.5 hover:bg-muted/50 ${HOME_FOCUS_RING}`}
               >
                 {/* DM: 이름 첫 글자 아바타 / 채널: # 아이콘(ai-accent 배경). */}
                 {c.kind === 'DM' ? (
