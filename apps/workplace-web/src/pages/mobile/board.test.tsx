@@ -114,6 +114,7 @@ test('우선순위 그룹 보드도 상태 탭 — 탭 건수와 탭 안 그룹 
   const lo = createIssue({ id: 62, number: 62, projectKey: KEY, title: '낮음 할 일', type: makeTaskType(), status: 'TODO', priority: 'LOW' })
   openBoard(`/projects/${KEY}?view=board&group=priority&boardTab=1`, handlers({ issues: [hi, lo, PROG] }))
   expect(await screen.findByTestId('board-group-1-HIGH')).toHaveTextContent('높음 할 일')
+  expect(screen.getByRole('heading', { level: 2, name: /높음/ })).toBeInTheDocument()
   expect(screen.getByTestId('board-group-1-LOW')).toHaveTextContent('낮음 할 일')
   await waitFor(() => expect(screen.getByTestId('board-tab-count-1')).toHaveTextContent('2'))
   expect(screen.queryByTestId('issue-card-1047')).not.toBeInTheDocument()
