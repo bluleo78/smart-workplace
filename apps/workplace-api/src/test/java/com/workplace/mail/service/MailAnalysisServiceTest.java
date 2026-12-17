@@ -128,7 +128,7 @@ class MailAnalysisServiceTest extends ExternalClientMockedTestBase {
     String body = "{\"reason\":\"PROVIDER_LIMIT\",\"resetsAt\":\"" + resets + "\"}";
     var unavailable =
         new MailAiUnavailableException(
-            "AI 비서를 사용할 수 없어요.",
+            "AI 비서를 사용할 수 없습니다. 잠시 후 다시 시도해주세요.",
             new HttpServerErrorException(
                 HttpStatus.SERVICE_UNAVAILABLE,
                 "",

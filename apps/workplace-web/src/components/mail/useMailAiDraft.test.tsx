@@ -160,10 +160,10 @@ describe('useMailAiDraft — 제목·오류', () => {
     const { result, invalidate } = setup()
     let out = (await start(result)).out
     await act(async () => {
-      pending[0].reject(axiosError(503, { message: 'AI 비서가 꺼져 있어요', errors: { code: 'AI_DISABLED' } }))
+      pending[0].reject(axiosError(503, { message: '이 계정은 AI 비서가 꺼져 있습니다. 계정 설정에서 켜주세요.', errors: { code: 'AI_DISABLED' } }))
       await out
     })
-    expect(result.current.error).toEqual({ message: 'AI 비서가 꺼져 있어요', permanent: true })
+    expect(result.current.error).toEqual({ message: '이 계정은 AI 비서가 꺼져 있습니다. 계정 설정에서 켜주세요.', permanent: true })
     expect(invalidate).toHaveBeenCalledWith({ queryKey: ['mail-accounts'] })
 
     invalidate.mockClear()

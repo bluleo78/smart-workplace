@@ -7,6 +7,6 @@ import org.springframework.web.bind.annotation.ResponseStatus;
 @ResponseStatus(HttpStatus.UNPROCESSABLE_ENTITY)
 public class IssueAiAssistantUnavailableException extends RuntimeException {
   public IssueAiAssistantUnavailableException() {
-    super("AI 비서가 설정되지 않아 요약을 생성할 수 없어요. 관리자에게 문의해주세요.");
+    super("AI 비서가 설정되지 않아 요약을 생성할 수 없습니다. 관리자에게 문의해주세요.");
   }
 }

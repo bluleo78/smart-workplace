@@ -38,8 +38,8 @@ describe('extractApiError', () => {
   // WP-576 — 도메인 오류 코드(errors.code)를 실은 응답은 코드 문자열이 아니라 message 를 보인다(토스트·패널 공통).
   it('errors 가 도메인 오류 코드면 코드 대신 message', () => {
     expect(
-      extractApiError(apiError(503, { message: '이 계정은 AI 비서가 꺼져 있어요.', errors: { code: 'AI_DISABLED' } }), 'fb'),
-    ).toBe('이 계정은 AI 비서가 꺼져 있어요.');
+      extractApiError(apiError(503, { message: '이 계정은 AI 비서가 꺼져 있습니다. 계정 설정에서 켜주세요.', errors: { code: 'AI_DISABLED' } }), 'fb'),
+    ).toBe('이 계정은 AI 비서가 꺼져 있습니다. 계정 설정에서 켜주세요.');
     expect(extractApiError(apiError(409, { message: '가득 찼어요', errors: { code: 'AI_MEMORY_FULL', scope: 'MAIL' } }), 'fb')).toBe(
       '가득 찼어요',
     );

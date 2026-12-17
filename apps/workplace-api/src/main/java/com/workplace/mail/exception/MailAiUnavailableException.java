@@ -37,7 +37,7 @@ public class MailAiUnavailableException extends RuntimeException {
 
   /** 계정 AI 꺼짐(503, AI_DISABLED). */
   public static MailAiUnavailableException aiDisabled() {
-    return new MailAiUnavailableException("이 계정은 AI 비서가 꺼져 있어요. 계정 설정에서 켜주세요.", AI_DISABLED);
+    return new MailAiUnavailableException("이 계정은 AI 비서가 꺼져 있습니다. 계정 설정에서 켜주세요.", AI_DISABLED);
   }
 
   /** AI 비서 미설정(503, ASSISTANT_NOT_CONFIGURED). */

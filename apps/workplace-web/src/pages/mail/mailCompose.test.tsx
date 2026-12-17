@@ -892,7 +892,7 @@ test('AI 검토 탭 → 노트·개선본(격리 프레임) → 개선본으로 
 })
 
 test('AI 꺼짐(503) → 서버 문구를 검토 탭 안에 안내한다', async () => {
-  const msg = '이 계정은 AI 비서가 꺼져 있어요. 계정 설정에서 켜주세요.'
+  const msg = '이 계정은 AI 비서가 꺼져 있습니다. 계정 설정에서 켜주세요.'
   const { user } = await openReplyForCoaching(coachHandler(() => HttpResponse.json({ message: msg }, { status: 503 })))
   await typeBody(user, 'AI 꺼진 상태 테스트')
   await user.click(screen.getByTestId('mail-review-tab'))
