@@ -14,6 +14,7 @@ import { applyOrRefuse, assignmentMissingRoleKeys } from './drawerModel'
 import { DrawerSection } from './DrawerShell'
 import { addRole, readRoles, removeRole, type RoleEntry, type RoleUsage, roleUsages, updateRole, type WorkflowGraph } from './graphYaml'
 import { RoleMemberPicker } from './RoleMemberPicker'
+import { WorkflowSelect } from './WorkflowSelect'
 
 /** 쓰는 곳이 없는 역할의 사용처 */
 const NO_USAGE: RoleUsage = { nodes: [], other: 0 }
@@ -205,13 +206,15 @@ function UnusedRow({ entry, targets, readOnly, busy, view, save }: {
         <span className="text-muted-foreground">{entry.users.map((u) => u.name).join(', ') || '지정 없음'}</span>
       </div>
       <div className="flex flex-wrap items-center gap-1.5">
-        <select
+        <WorkflowSelect
           aria-label={`${entry.key} 옮길 역할`} value={target} disabled={readOnly || busy} onChange={(e) => setTarget(e.target.value)}
-          className="h-8 rounded-md border bg-background px-2 text-xs pointer-coarse:h-10"
+          className="text-xs"
+          // 줄바꿈 줄 안에서 줄어들어 역할 이름이 잘리지 않게 — 예전 기본 select 처럼 글자 너비를 지킨다(좁으면 다음 줄로 넘어간다)
+          wrapperClassName="shrink-0"
         >
           <option value="">옮길 역할</option>
           {targets.map((t) => <option key={t.key} value={t.key}>{t.name}</option>)}
-        </select>
+        </WorkflowSelect>
         <Button type="button" variant="outline" size="sm" className="pointer-coarse:h-10" aria-label={`${entry.key} 옮기기`} disabled={readOnly || busy || target === ''} onClick={() => void move()}>옮기기</Button>
         <Button type="button" variant="ghost" size="sm" className="pointer-coarse:h-10" aria-label={`${entry.key} 지우기`} disabled={readOnly || busy} onClick={() => void save(entry.key, [])}>지우기</Button>
       </div>

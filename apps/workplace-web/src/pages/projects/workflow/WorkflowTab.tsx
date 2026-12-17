@@ -1,5 +1,5 @@
 import { useIsMutating, useMutation, useQueryClient } from '@tanstack/react-query'
-import { ChevronDown, Plus, Workflow } from 'lucide-react'
+import { Plus, Workflow } from 'lucide-react'
 import { type ReactNode, useCallback, useEffect, useId, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { useOutletContext, useSearchParams } from 'react-router-dom'
 import { toast } from 'sonner'
@@ -53,7 +53,8 @@ import { WorkflowGraphEditor } from './WorkflowGraphEditor'
 import { WorkflowProblemsBadge } from './WorkflowProblemsBadge'
 import { WorkflowProblemsPanel } from './WorkflowProblemsPanel'
 import { WorkflowRuns } from './WorkflowRuns'
-import { workflowSelectClass, WorkflowVersions } from './WorkflowVersions'
+import { WorkflowSelect } from './WorkflowSelect'
+import { WorkflowVersions } from './WorkflowVersions'
 import { workflowTabSearch, workflowViewFromParam } from './workflowView'
 import { countWorkflowYamlChanges } from './workflowYamlDiff'
 import { WorkflowYamlEditor, type WorkflowYamlEditorHandle } from './WorkflowYamlEditor'
@@ -408,23 +409,21 @@ interface WorkflowPickerProps {
 function WorkflowPicker({ summaries, selectedId, selectedName, selectRef, canManage, isLoggingOut, onSelect, onCreate, narrow = false }: WorkflowPickerProps & { narrow?: boolean }) {
   return (
     <>
-      {/* WP-2978: 브라우저 기본 select 모양은 Safari 등에서 높이가 달라져 기본 화살표를 끄고(appearance-none) 앱 화살표로 그린다.
-          화살표는 클릭을 가로채지 않도록 pointer-events-none. 폭은 감싸개가 정하고(좁으면 남는 폭, 넓으면 200~320px 안에서 줄어든다) select 는 감싸개를 채운다.
-          좁은 첫 줄이 꽉 차도 감싸개가 select 의 최소 폭(패딩 8+32px + 테두리 2px = 42px)보다 줄면 select 가 넘쳐 「+」와 겹치므로 그만큼은 남긴다.
-          workflowSelectClass 의 px-2·h-8 과 겹치는 pr-8·h-10 은 cn(tailwind-merge)으로 확실히 덮는다. */}
-      <span className={cn('relative inline-flex', narrow ? 'min-w-[42px] flex-1' : 'min-w-[200px] max-w-[320px]')}>
-        <select
-          ref={selectRef}
-          aria-label="워크플로우 선택"
-          title={selectedName}
-          className={cn(workflowSelectClass, 'w-full min-w-0 appearance-none truncate pr-8', narrow && 'h-10')}
-          value={selectedId}
-          onChange={(event) => onSelect(Number(event.target.value))}
-        >
-          {summaries.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
-        </select>
-        <ChevronDown aria-hidden className="pointer-events-none absolute right-2 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
-      </span>
+      {/* WP-2978·WP-2987: 공용 WorkflowSelect(기본 모양을 끄고 앱 화살표로 그림) — Safari 에서도 높이·모양이 같다.
+          폭은 감싸개가 정한다(좁으면 남는 폭, 넓으면 200~320px 안에서 줄어든다). 좁은 첫 줄이 꽉 차도 select 의 최소 폭
+          (패딩 8+32px + 테두리 2px = 42px)보다 줄면 「+」와 겹치므로 그만큼은 남긴다.
+          높이는 옆 「+」·보기 탭과 같게 — 좁으면 40px, 넓으면 터치 기기여도 32px(공용 기본의 터치 40px 를 덮는다). */}
+      <WorkflowSelect
+        ref={selectRef}
+        aria-label="워크플로우 선택"
+        title={selectedName}
+        wrapperClassName={narrow ? 'min-w-[42px] flex-1' : 'min-w-[200px] max-w-[320px]'}
+        className={narrow ? 'h-10' : 'pointer-coarse:h-8'}
+        value={selectedId}
+        onChange={(event) => onSelect(Number(event.target.value))}
+      >
+        {summaries.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
+      </WorkflowSelect>
       {canManage && (
         // 앱 전역 TooltipProvider 가 없어 여기서 직접 감싼다 — 없으면 화면이 오류 경계로 떨어진다(WP-2178 E2E 에서 확인).
         // IconHint 는 아이콘을 포커스 span/버튼으로 한 겹 더 감싸 진짜 버튼(+)에는 맞지 않아 쓰지 않는다.

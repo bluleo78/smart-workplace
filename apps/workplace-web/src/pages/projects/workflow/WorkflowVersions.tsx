@@ -8,9 +8,8 @@ import { formatDateTimeLocale } from '@/lib/formatters'
 import { cn } from '@/lib/utils'
 import { useWorkflowVersion, type useWorkflowVersions, type WorkflowModel, type WorkflowVersionDetail, type WorkflowVersionSummary } from '@/lib/workflows'
 
+import { WorkflowSelect } from './WorkflowSelect'
 import { compareWorkflowYaml } from './workflowYamlDiff'
-
-export const workflowSelectClass = 'h-8 max-w-full rounded-md border border-input bg-background px-2 text-sm focus-visible:outline-ring'
 
 /** 단일 게시 버전은 바꿀 수 없으므로 기준과 비교 대상을 언제든 바꿔 볼 수 있다. */
 export function WorkflowVersions({
@@ -136,10 +135,10 @@ function VersionSelect({ label, versions, value, onChange }: {
   return (
     <label className="grid gap-1 text-sm font-medium">
       {label}
-      <select className={workflowSelectClass} value={value ?? ''} onChange={(event) => onChange(event.target.value ? Number(event.target.value) : null)}>
+      <WorkflowSelect value={value ?? ''} onChange={(event) => onChange(event.target.value ? Number(event.target.value) : null)}>
         <option value="">선택</option>
         {versions.map(({ versionNo }) => <option key={versionNo} value={versionNo}>버전 {versionNo}</option>)}
-      </select>
+      </WorkflowSelect>
     </label>
   )
 }

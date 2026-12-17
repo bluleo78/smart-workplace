@@ -18,7 +18,7 @@ import { LabeledSelect } from './LabeledSelect'
 import { NODE_FIELDS, type PanelField, WORKFLOW_NAME_MAX } from './nodeFields'
 import { OnErrorField } from './OnErrorField'
 import { useAutoOpen } from './useAutoOpen'
-import { workflowSelectClass } from './WorkflowVersions'
+import { WorkflowSelect } from './WorkflowSelect'
 
 /** 반복 알림 목록의 기본 횟수(1~10) — 그 밖의 값이 YAML 에 있으면 그 값을 한 항목으로 더한다 */
 const VISIT_CHOICES = Array.from({ length: 10 }, (_, i) => i + 1)
@@ -209,9 +209,8 @@ export function NodeFlowTab({ yaml, graph, nodeKey, detail, readOnly, onChange, 
       {fields.has('maxVisits') && (
         <DrawerSection title="반복 알림">
           <div className="flex items-center gap-2">
-            <select
+            <WorkflowSelect
               aria-label="반복 알림 횟수"
-              className={workflowSelectClass + ' pointer-coarse:h-10'}
               value={visits === undefined ? '' : String(visits)}
               disabled={readOnly}
               // 「제한 없음」은 maxVisits 칸을 지운다
@@ -221,7 +220,7 @@ export function NodeFlowTab({ yaml, graph, nodeKey, detail, readOnly, onChange, 
               {VISIT_CHOICES.map((n) => <option key={n} value={String(n)}>{n}</option>)}
               {/* 1~10 밖의 값(사람이 YAML 에 쓴 12 등)도 바꾸지 않으면 그대로 남게 한 항목으로 둔다 */}
               {visits !== undefined && !VISIT_CHOICES.includes(visits) && <option value={String(visits)}>{visits}</option>}
-            </select>
+            </WorkflowSelect>
             {visits !== undefined && <span className="text-sm">번째 들어오면 알림</span>}
           </div>
           <FieldProblems problems={inField('maxVisits').map((p) => p.problem)} />
