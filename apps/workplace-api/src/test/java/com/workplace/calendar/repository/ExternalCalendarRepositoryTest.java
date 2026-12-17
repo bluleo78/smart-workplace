@@ -331,6 +331,132 @@ class ExternalCalendarRepositoryTest extends IntegrationTestBase {
             });
   }
 
+  /** 시작·끝만 바꾼 샘플 행(WP-2986) — 나머지 필드는 sampleRow() 와 같다. */
+  private ExternalCalendarRepository.ExternalEventRow rowAt(
+      OffsetDateTime startsAt, OffsetDateTime endsAt) {
+    return new ExternalCalendarRepository.ExternalEventRow(
+        "샘플 일정", null, startsAt, endsAt, false, null, null, null, null, null, null);
+  }
+
+  /** 종일 샘플 행(WP-2986) — rowAt 과 같되 all_day=true. */
+  private ExternalCalendarRepository.ExternalEventRow allDayRowAt(
+      OffsetDateTime startsAt, OffsetDateTime endsAt) {
+    return new ExternalCalendarRepository.ExternalEventRow(
+        "종일 일정", null, startsAt, endsAt, true, null, null, null, null, null, null);
+  }
+
+  /**
+   * 종일 일정은 UTC 자정으로 저장돼 Graph 가 보는 실제 시각과 최대 14시간 어긋난다(WP-2986) — 그래서 prune 하한에 하루 여유를 둔다. 끝이
+   * from+1일 이하인 종일 일정은 남기고, 그보다 확실히 뒤에 끝나는 종일 일정만 지운다.
+   */
+  @Test
+  void pruneEventsNotIn_gives_all_day_events_one_day_margin() {
+    new TransactionTemplate(txManager)
+        .execute(
+            status -> {
+              long ownerId = TestFixtures.createHuman(dsl);
+              long accountId = emailAccount(ownerId);
+              long calId =
+                  repo.upsertExternalCalendar(ownerId, accountId, "c", "업무", "blue", true, true);
+              OffsetDateTime from = OffsetDateTime.parse("2026-07-01T00:00:00Z");
+              OffsetDateTime to = from.plusMonths(3);
+              // (a) 끝이 from 뒤 9시간 — 실제로는 구간 앞에 끝났을 수 있어 유지
+              long nearEdge =
+                  repo.upsertExternalEvent(
+                          ownerId, calId, "ad-a", allDayRowAt(from.minusDays(1), from.plusHours(9)))
+                      .id();
+              // (c) 끝이 정확히 from+1일 — 여유 경계(엄격)라 유지
+              long atMargin =
+                  repo.upsertExternalEvent(
+                          ownerId, calId, "ad-c", allDayRowAt(from.minusDays(1), from.plusDays(1)))
+                      .id();
+              // (d) from 에 시작하는 종일 일정 — 구간 안 시작은 여유와 상관없이 삭제 대상
+              long startsAtFrom =
+                  repo.upsertExternalEvent(
+                          ownerId, calId, "ad-d", allDayRowAt(from, from.plusDays(1)))
+                      .id();
+              // (b) 끝이 from+3일 — 확실히 구간에 걸쳐 삭제 대상
+              long spanning =
+                  repo.upsertExternalEvent(
+                          ownerId, calId, "ad-b", allDayRowAt(from.minusDays(2), from.plusDays(3)))
+                      .id();
+
+              OffsetDateTime since = updatedAtOf(spanning).plusHours(1);
+              var deleted = repo.pruneEventsNotIn(calId, Set.of(), from, to, since);
+
+              assertThat(deleted).containsExactlyInAnyOrder(spanning, startsAtFrom);
+              assertThat(existsById(startsAtFrom)).isFalse();
+              assertThat(existsById(spanning)).isFalse();
+              assertThat(existsById(nearEdge)).isTrue();
+              assertThat(existsById(atMargin)).isTrue();
+
+              status.setRollbackOnly();
+              return null;
+            });
+  }
+
+  /**
+   * pruneEventsNotIn 은 구간과 겹치는 일정을 지운다(WP-2986) — 구간 시작 전에 시작해 구간에 걸친 일정도 calendarView 가 돌려주므로 응답에
+   * 없으면 지워야 한다. 구간 앞에 끝난 일정·from 에 딱 끝난 일정·from 직전에 시작한 길이 0 일정·to 이후 시작 일정(#502)은 남긴다.
+   */
+  @Test
+  void pruneEventsNotIn_uses_overlap_with_window() {
+    new TransactionTemplate(txManager)
+        .execute(
+            status -> {
+              long ownerId = TestFixtures.createHuman(dsl);
+              long accountId = emailAccount(ownerId);
+              long calId =
+                  repo.upsertExternalCalendar(ownerId, accountId, "c", "업무", "blue", true, true);
+              OffsetDateTime from = OffsetDateTime.parse("2026-07-01T00:00:00Z");
+              OffsetDateTime to = from.plusMonths(3);
+              // (a) 구간 시작 전에 시작해 구간에 걸친 일정 — 삭제 대상
+              long spanning =
+                  repo.upsertExternalEvent(
+                          ownerId, calId, "a", rowAt(from.minusDays(2), from.plusDays(5)))
+                      .id();
+              // (b) 구간 앞에 끝난 오래된 일정 — 유지
+              long before =
+                  repo.upsertExternalEvent(
+                          ownerId, calId, "b", rowAt(from.minusDays(10), from.minusDays(1)))
+                      .id();
+              // (c) from 에 딱 끝난 일정 — 유지(끝 경계 엄격)
+              long endsAtFrom =
+                  repo.upsertExternalEvent(ownerId, calId, "c2", rowAt(from.minusDays(2), from))
+                      .id();
+              // (d) to 에 시작하는 일정 — 유지(write-through 먼 미래 일정, #502)
+              long atTo =
+                  repo.upsertExternalEvent(ownerId, calId, "d", rowAt(to, to.plusHours(1))).id();
+              // (e) from 30초 전에 시작한 길이 0 일정 — 저장 끝은 시작+1분(normalizedEnd)이라 from 뒤지만 실제로는 구간 앞에
+              // 끝나 응답에 없다. 유지
+              long zeroLength =
+                  repo.upsertExternalEvent(
+                          ownerId,
+                          calId,
+                          "e",
+                          rowAt(from.minusSeconds(30), from.minusSeconds(30).plusMinutes(1)))
+                      .id();
+              // (f) from 에 시작하는 일정 — 구간 안 시작은 예전처럼 삭제 대상
+              long startsAtFrom =
+                  repo.upsertExternalEvent(ownerId, calId, "f", rowAt(from, from.plusMinutes(1)))
+                      .id();
+
+              OffsetDateTime since = updatedAtOf(spanning).plusHours(1);
+              var deleted = repo.pruneEventsNotIn(calId, Set.of(), from, to, since);
+
+              assertThat(deleted).containsExactlyInAnyOrder(spanning, startsAtFrom);
+              assertThat(existsById(spanning)).isFalse();
+              assertThat(existsById(startsAtFrom)).isFalse();
+              assertThat(existsById(zeroLength)).isTrue();
+              assertThat(existsById(before)).isTrue();
+              assertThat(existsById(endsAtFrom)).isTrue();
+              assertThat(existsById(atTo)).isTrue();
+
+              status.setRollbackOnly();
+              return null;
+            });
+  }
+
   /** upsertExternalEvent 는 ExternalEventRow.iCalUid 를 calendar_event.ical_uid 에 저장한다. */
   @Test
   void upsertExternalEvent_persists_icalUid() {
