@@ -1,6 +1,7 @@
 package com.workplace.issue.repository;
 
 import static com.workplace.jooq.Tables.ISSUE;
+import static com.workplace.jooq.Tables.PROJECT_STATUS;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
@@ -118,6 +119,32 @@ class IssueChecklistOrderTest extends IntegrationTestBase {
     assertThat(reviewRow.statusColor()).isEqualTo("PURPLE");
     // 마감 모드에서도 완료 범주 상태는 닫힘 버킷(맨 뒤)이다.
     assertThat(ids(page(due(), 100, null))).containsExactly(todo, review, shipped);
+  }
+
+  @Test
+  void statusModeSeparatesStatusesInSameCategoryAcrossPages() {
+    // 같은 범주(IN_PROGRESS)에 상태 둘 — 표시 순서는 진행 중(기본) → 검토 대기. 시드는 섞어 둔다(WP-2971).
+    long review1 = seed("review1", "LOW", null, null);
+    long todo = seed("todo", "LOW", null, null);
+    long progress = seed("progress", "HIGH", null, "IN_PROGRESS");
+    long review2 = seed("review2", "HIGH", null, null);
+    long done = seed("done", "LOW", null, "DONE");
+    fx.moveToCustomStatus(review1, p, "검토 대기", "IN_PROGRESS", "PURPLE");
+    fx.moveToCustomStatus(review2, p, "검토 대기2", "IN_PROGRESS", "PURPLE");
+    // 「검토 대기2」를 「검토 대기」 앞으로 — position 으로 순서가 정해짐을 본다.
+    dsl.update(PROJECT_STATUS)
+        .set(PROJECT_STATUS.POSITION, -1)
+        .where(PROJECT_STATUS.PROJECT_ID.eq(p.id()).and(PROJECT_STATUS.NAME.eq("검토 대기2")))
+        .execute();
+
+    // 상태 순서(할 일 → 진행 중 범주 안에서 position 순 → 완료)가 우선순위보다 먼저다.
+    List<Long> all = ids(page(mode("status"), 100, null));
+    assertThat(all.get(0)).isEqualTo(todo);
+    assertThat(all.indexOf(review2)).isLessThan(all.indexOf(progress));
+    assertThat(all.indexOf(progress)).isLessThan(all.indexOf(review1));
+    assertThat(all.get(all.size() - 1)).isEqualTo(done);
+    // 페이지를 1건씩 끊어도 같은 순서 — 같은 범주 두 상태가 섹션 경계에서 섞이지 않는다.
+    assertThat(pageThrough(mode("status"), 1)).containsExactlyElementsOf(all);
   }
 
   @Test

@@ -1190,7 +1190,7 @@ public class IssueRepository {
    * <ul>
    *   <li>DUE: 닫힘 5, 마감 없음 4, 지남 0, 오늘 1, weekEnd 까지 2, 그 뒤 3 — 클라이언트 groupByDue 와 같은 경계(날짜는 클라이언트
    *       로컬).
-   *   <li>STATUS: TODO 0, IN_PROGRESS 1, DONE 2, 그 밖(CANCELED) 3.
+   *   <li>STATUS: 이슈 상태의 프로젝트 표시 순번({@link #statusDisplayRank} — 범주 순서 → position → id, WP-2971).
    *   <li>PRIORITY: 취소 1, 그 밖 0 — 섹션 안 우선순위 순은 prio 가 맡는다.
    * </ul>
    *
@@ -1242,6 +1242,34 @@ public class IssueRepository {
         .fetch(r -> new ChecklistRow(mapToRow(r), r.get(k1), r.get(prio), r.get(due)));
   }
 
+  /**
+   * 이슈 상태의 프로젝트 표시 순번 — 상태 목록 조회({@link ProjectStatusRepository})와 같은 정렬 기준(범주 순서 → position →
+   * id)에서 그 상태보다 앞서는 같은 프로젝트 상태 수. 같은 범주에 상태가 여럿(진행 중·검토 대기)이어도 섹션 키가 서로 달라, 페이지를 이어 붙여도 화면의 상태별 섹션
+   * 순서와 어긋나지 않는다(WP-2971). issue.status_id 는 NOT NULL·복합 FK 라 상태 행이 늘 있다.
+   */
+  private static Field<Integer> statusDisplayRank() {
+    com.workplace.jooq.tables.ProjectStatus own = PROJECT_STATUS.as("ck_own");
+    com.workplace.jooq.tables.ProjectStatus peer = PROJECT_STATUS.as("ck_peer");
+    return DSL.field(
+        DSL.select(count())
+            .from(own)
+            .join(peer)
+            .on(peer.PROJECT_ID.eq(own.PROJECT_ID))
+            .where(
+                own.ID
+                    .eq(ISSUE.STATUS_ID)
+                    .and(
+                        row(
+                                ProjectStatusRepository.categoryRank(peer.CATEGORY),
+                                peer.POSITION,
+                                peer.ID)
+                            .lt(
+                                row(
+                                    ProjectStatusRepository.categoryRank(own.CATEGORY),
+                                    own.POSITION,
+                                    own.ID)))));
+  }
+
   /** 체크리스트 정렬의 섹션 순위 식 — 모드별 화면 섹션 순서. 규칙은 {@link #searchChecklist} 참고. */
   private static Field<Integer> checklistSection(ChecklistOrder order) {
     return switch (order.mode()) {
@@ -1252,11 +1280,7 @@ public class IssueRepository {
               .when(ISSUE.DUE_DATE.eq(order.today()), DSL.inline(1))
               .when(ISSUE.DUE_DATE.le(order.weekEnd()), DSL.inline(2))
               .otherwise(DSL.inline(3));
-      case STATUS ->
-          DSL.when(ISSUE.STATUS.eq(IssueStatuses.TODO), DSL.inline(0))
-              .when(ISSUE.STATUS.eq(IssueStatuses.IN_PROGRESS), DSL.inline(1))
-              .when(ISSUE.STATUS.eq(IssueStatuses.DONE), DSL.inline(2))
-              .otherwise(DSL.inline(3));
+      case STATUS -> statusDisplayRank();
       case PRIORITY ->
           DSL.when(ISSUE.STATUS.eq(IssueStatuses.CANCELED), DSL.inline(1)).otherwise(DSL.inline(0));
     };

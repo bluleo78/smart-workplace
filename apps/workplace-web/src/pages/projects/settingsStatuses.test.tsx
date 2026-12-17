@@ -233,12 +233,21 @@ describe('설정 상태 — 권한·상태', () => {
     expect(screen.queryByTestId('settings-statuses-error')).not.toBeInTheDocument()
   })
 
-  // 개인 프로젝트에는 상태 섹션이 없다.
-  test('개인 프로젝트는 상태 섹션이 없다', async () => {
-    const api = settingsApi({ project: createProject({ type: 'PERSONAL' }) })
-    renderSettings(api.handlers)
-    expect(await screen.findByRole('heading', { name: '라벨' })).toBeInTheDocument()
-    expect(screen.queryByTestId('settings-statuses')).not.toBeInTheDocument()
+  // WP-2971: 개인 프로젝트도 주인(OWNER 멤버)은 상태를 편집한다 — 섹션은 AI 어시스턴트와 라벨 사이.
+  test('개인 프로젝트 주인은 상태 섹션을 편집할 수 있고 AI 어시스턴트와 라벨 사이에 있다', async () => {
+    await open({ project: createProject({ type: 'PERSONAL' }) })
+    const section = screen.getByTestId('settings-statuses')
+    expect(screen.getByTestId('status-add-TODO')).toBeEnabled()
+    const assistants = document.querySelector('[data-help="project-settings.assistants"]')!
+    const labels = screen.getByRole('heading', { name: '라벨' })
+    expect(assistants.compareDocumentPosition(section) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    expect(section.compareDocumentPosition(labels) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+  })
+
+  // 개인 프로젝트라도 멤버 역할(주인이 아님)이면 읽기 전용이다.
+  test('개인 프로젝트 비주인은 읽기 전용 목록을 본다', async () => {
+    await open({ role: 'MEMBER', project: createProject({ type: 'PERSONAL' }) })
+    expect(screen.getByTestId('settings-statuses').querySelector('[data-testid^="status-add-"]')).toBeNull()
   })
 })
 

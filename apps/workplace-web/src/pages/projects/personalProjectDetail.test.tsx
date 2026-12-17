@@ -57,6 +57,8 @@ type ApiOptions = {
   recurrencePutError?: { status: number; message: string }
   /** 반복 GET 이 500 을 돌려줄지 — 테스트가 도중에 꺼서 다시 시도를 본다. */
   failRecurrenceGet?: { on: boolean }
+  /** 프로젝트 상태 목록 — 없으면 셸 기본(시드 4상태, id 1~4). 체크리스트 「상태」 묶음이 이를 따른다(WP-2971). */
+  statuses?: unknown[]
   /** 상세의 내용 수정 권한(viewerCanEditContent) — 기본 true. 메모 편집 가능 여부를 가른다(WP-1374). */
   canEditContent?: boolean
   /** 다음 PATCH 들이 차례로 돌려줄 오류 상태(예: [500]) — 비면 정상 처리. 테스트가 저장 실패를 만든다. */
@@ -127,6 +129,7 @@ function personalApi(issues: IssueResponse[] = [createIssue({ projectKey: KEY })
       return new HttpResponse(null, { status: 204 })
     }),
     http.get(BASE, () => HttpResponse.json(PROJECT)),
+    ...(opts.statuses ? [http.get(`${BASE}/statuses`, () => HttpResponse.json(opts.statuses))] : []),
     http.get(`${BASE}/types`, () => HttpResponse.json(opts.types ?? [])),
     ...(opts.members ? [http.get(`${BASE}/members`, () => HttpResponse.json(opts.members))] : []),
     http.get(`${BASE}/issues`, ({ request }) => {
@@ -265,6 +268,16 @@ describe('뷰 토글·목록/보드 표시', () => {
     await waitFor(() => expect(screen.getByTestId('board-col-3')).toHaveTextContent('완료카드'))
     expect(screen.queryByTestId('board-col-4')).not.toBeInTheDocument()
     expect(screen.queryByTestId('issue-card-4')).not.toBeInTheDocument()
+  })
+
+  // WP-2971: 주인이면 개인 보드 컬럼 머리에 ⋯ 편집이 열리되, 범주 띠는 여전히 없다(취소 컬럼도 없다).
+  test('보드 뷰는 주인에게 컬럼 ⋯ 편집을 열고 범주 띠는 그리지 않는다', async () => {
+    const owner = createMember({ userId: 1, username: 'testuser', name: '테스트 사용자', role: 'OWNER' })
+    const api = personalApi([createIssue({ id: 1, projectKey: KEY, number: 1, title: '할일카드', status: 'TODO' })], { members: [owner] })
+    await open(`/projects/${KEY}?view=board`, api, 'issue-card-1')
+    await waitFor(() => expect(screen.getByTestId('board-col-menu-1')).toBeInTheDocument())
+    expect(screen.queryByTestId('board-col-4')).not.toBeInTheDocument()
+    expect(document.querySelectorAll('[data-testid^="board-band-"]')).toHaveLength(0)
   })
 
   // 우선순위로 묶은 보드에서도 취소 이슈가 HIGH 레인으로 새지 않는다(개인 3컬럼 보드 규칙).
@@ -1337,9 +1350,33 @@ describe('툴바 — 검색·필터·그룹 → URL·요청 파라미터', () =>
     await waitFor(() => expect(api.searches.at(-1)!.get('mode')).toBe('status'))
     const status = api.searches.at(-1)!
     expect([status.get('cursor'), status.get('today'), status.get('weekEnd')]).toEqual([null, null, null])
-    expect(await screen.findByTestId('personal-section-TODO')).toHaveTextContent('할일A')
-    expect(screen.getByTestId('personal-section-IN_PROGRESS')).toHaveTextContent('진행B')
+    // 상태 묶음 — 프로젝트 상태(시드 id 1·2) 마다 하나(WP-2971).
+    expect(await screen.findByTestId('personal-section-status-1')).toHaveTextContent('할일A')
+    expect(screen.getByTestId('personal-section-status-2')).toHaveTextContent('진행B')
     expect(screen.queryByTestId('personal-section-overdue')).not.toBeInTheDocument()
+  })
+
+  // WP-2971: 같은 범주의 새 상태(검토 대기)는 「진행 중」에 섞이지 않고 자기 묶음이며, 묶음 이름은 상태 이름이다.
+  test('그룹=상태에서 새 상태 묶음이 보인다', async () => {
+    const api = personalApi(
+      [
+        createIssue({ id: 2, projectKey: KEY, number: 2, title: '진행B', status: 'IN_PROGRESS' }),
+        createIssue({ id: 3, projectKey: KEY, number: 3, title: '검토C', status: 'IN_PROGRESS', statusId: 5, statusName: '검토 대기' }),
+      ],
+      {
+        statuses: [
+          { id: 1, name: '할 일', category: 'TODO', position: 0, color: 'GRAY' },
+          { id: 2, name: '진행 중', category: 'IN_PROGRESS', position: 1, color: 'BLUE' },
+          { id: 5, name: '검토 대기', category: 'IN_PROGRESS', position: 2, color: 'PURPLE' },
+          { id: 3, name: '완료', category: 'DONE', position: 3, color: 'GREEN' },
+          { id: 4, name: '취소', category: 'CANCELED', position: 4, color: 'GRAY' },
+        ],
+      },
+    )
+    await open(`/projects/${KEY}?group=status`, api, 'personal-section-status-5')
+    expect(screen.getByTestId('personal-section-status-5')).toHaveTextContent('검토 대기')
+    expect(screen.getByTestId('personal-section-status-5')).toHaveTextContent('검토C')
+    expect(screen.getByTestId('personal-section-status-2')).not.toHaveTextContent('검토C')
   })
 })
 

@@ -14,6 +14,7 @@ import { failedWithoutData } from '@/lib/queryFailure';
 import { cn } from '@/lib/utils';
 import type { IssueClientGroupBy, IssueFilters } from '@/types/issue';
 
+import { useProjectStatusList } from '../../../hooks/queries/useProjectStatuses';
 import { issueFiltersResetNav } from '../hooks/useResetIssueFilters';
 import { AiDelegationBox } from './AiDelegationBox';
 import { PersonalChecklistRow } from './PersonalChecklistRow';
@@ -73,6 +74,8 @@ function PersonalChecklistMain({
   // 파라미터는 쿼리 키에 들어간다: 자정을 넘기거나 그룹을 바꾸면 키가 바뀌어 1페이지부터 다시 받는다(커서에 모드·날짜가 없다).
   const now = new Date();
   // 본 목록은 AI 위임 상자 대상을 뺀다(aiDelegation=exclude, WP-2636).
+  // 상태 묶기는 프로젝트 상태 목록(서버 표시 순서)을 따른다 — 보드와 같은 훅. 다른 묶기(마감·우선순위)는 목록이 필요 없어 부르지 않는다.
+  const statuses = useProjectStatusList(groupBy === 'status' ? projectKey : undefined);
   const q = useIssueSearch(projectKey, { ...filters, aiDelegation: 'exclude' }, 100, true, checklistOrderParams(groupBy, now));
   // IssueBoardView 와 동일한 방어 — items 누락 페이지가 groupChecklist 의 it.status 접근에서 throw 하지 않도록.
   const items = q.data?.pages.flatMap((p) => p.items ?? []).filter((x) => x != null) ?? [];
@@ -142,7 +145,7 @@ function PersonalChecklistMain({
   // 상자에 항목이 있으면 본 목록이 비어도 빈 상태를 내지 않는다(상자만 보이게, WP-2636).
   if (items.length === 0) return hasBox ? null : hasActiveFilters ? filterEmpty : noData('작업이 없습니다');
 
-  const { sections, collapsedDone } = groupChecklist(items, groupBy, now);
+  const { sections, collapsedDone } = groupChecklist(items, groupBy, now, statuses);
   // 전부 CANCELED 등으로 섹션·완료 모두 비면 백지 대신 빈 상태 안내 — 필터가 걸렸으면 필터 0건, 아니면 데이터 없음.
   // 다음 페이지가 남았으면 푸터가 이어 불러온다.
   if (sections.length === 0 && collapsedDone.length === 0)

@@ -22,7 +22,6 @@ import com.workplace.issue.dto.ProjectStatusResponse;
 import com.workplace.issue.dto.StatusDeletionImpact;
 import com.workplace.issue.exception.EpicHasIncompleteChildrenException;
 import com.workplace.issue.exception.InvalidStatusForProjectException;
-import com.workplace.issue.exception.StatusEditNotSupportedException;
 import com.workplace.issue.exception.StatusLastInCategoryException;
 import com.workplace.issue.exception.StatusMoveTargetRequiredException;
 import com.workplace.issue.exception.StatusNotFoundException;
@@ -110,6 +109,15 @@ class ProjectStatusDeletionTest extends IntegrationTestBase {
 
   private long statusId(String name) {
     return statusService.list(owner, project.key()).stream()
+        .filter(s -> s.name().equals(name))
+        .findFirst()
+        .map(ProjectStatusResponse::id)
+        .orElseThrow();
+  }
+
+  /** 개인 프로젝트의 상태 id 를 이름으로 찾는다. */
+  private long personalStatusId(String key, String name) {
+    return statusService.list(owner, key).stream()
         .filter(s -> s.name().equals(name))
         .findFirst()
         .map(ProjectStatusResponse::id)
@@ -665,23 +673,53 @@ class ProjectStatusDeletionTest extends IntegrationTestBase {
   }
 
   @Test
-  void MEMBER는_삭제가_403_개인프로젝트는_400() {
+  void MEMBER는_삭제가_403_개인프로젝트_주인은_삭제된다() {
     Long member = createUser("sm");
     projectService.addMember(owner, project.key(), new AddMemberRequest(member, "MEMBER"));
 
     assertThatThrownBy(() -> deletionService.delete(member, project.key(), review, inProgress))
         .isInstanceOf(ProjectAccessDeniedException.class);
 
+    // 개인 프로젝트 주인은 팀과 같게 지울 수 있다 — 옮길 상태를 고르고, 범주의 마지막 상태는 막힌다.
     var personal = personalProjectProvisioner.createPersonal(owner, "개인 작업", null, false);
-    long personalInProgress =
-        statusService.list(owner, personal.key()).stream()
-            .filter(s -> s.name().equals("진행 중"))
-            .findFirst()
-            .orElseThrow()
+    long personalInProgress = personalStatusId(personal.key(), "진행 중");
+    long personalTodo = personalStatusId(personal.key(), "할 일");
+    long personalReview =
+        statusService
+            .create(
+                owner,
+                personal.key(),
+                new CreateProjectStatusRequest("검토 대기", "IN_PROGRESS", null, null))
             .id();
-    assertThatThrownBy(
-            () -> deletionService.delete(owner, personal.key(), personalInProgress, null))
-        .isInstanceOf(StatusEditNotSupportedException.class);
+    var issue =
+        issueService.create(
+            owner,
+            personal.key(),
+            new CreateIssueRequest(
+                "t",
+                null,
+                null,
+                null,
+                List.of(),
+                null,
+                null,
+                null,
+                null,
+                null,
+                null,
+                null,
+                null,
+                null,
+                personalReview));
+
+    assertThatThrownBy(() -> deletionService.delete(owner, personal.key(), personalReview, null))
+        .isInstanceOf(StatusMoveTargetRequiredException.class);
+    deletionService.delete(owner, personal.key(), personalReview, personalInProgress);
+
+    assertThat(issueRow(issue.id()).get(ISSUE.STATUS_ID)).isEqualTo(personalInProgress);
+    assertThat(statusService.list(owner, personal.key())).hasSize(4);
+    assertThatThrownBy(() -> deletionService.delete(owner, personal.key(), personalTodo, null))
+        .isInstanceOf(StatusLastInCategoryException.class);
   }
 
   @Test

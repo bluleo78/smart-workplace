@@ -11,7 +11,6 @@ import com.workplace.issue.dto.ReorderProjectStatusesRequest;
 import com.workplace.issue.dto.StatusDefaultColors;
 import com.workplace.issue.dto.UpdateProjectStatusRequest;
 import com.workplace.issue.exception.InvalidStatusForProjectException;
-import com.workplace.issue.exception.StatusEditNotSupportedException;
 import com.workplace.issue.exception.StatusLimitExceededException;
 import com.workplace.issue.exception.StatusNameDuplicatedException;
 import com.workplace.issue.exception.StatusNotFoundException;
@@ -31,8 +30,8 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 /**
- * 프로젝트별 이슈 상태 서비스(WP-807) — 조회는 프로젝트를 볼 수 있으면, 추가·수정(이름·색)은 OWNER. 개인 프로젝트는 기본 4상태로 고정이라 편집을 막는다.
- * 기본 4상태 시드는 DB 트리거(project AFTER INSERT)만 담당하므로 여기서는 하지 않는다.
+ * 프로젝트별 이슈 상태 서비스(WP-807) — 조회는 프로젝트를 볼 수 있으면, 추가·수정(이름·색)은 OWNER. 개인 프로젝트도 주인(OWNER)이 팀과 같게
+ * 편집한다(WP-2971). 기본 4상태 시드는 DB 트리거(project AFTER INSERT)만 담당하므로 여기서는 하지 않는다.
  *
  * <p>position 은 프로젝트 전체에서 범주 순서({@link IssueStatuses#CATEGORY_ORDER})와 맞는 단조 증가값으로 유지한다. 그래서 새 상태는
  * 「어느 상태 바로 뒤」(after 또는 범주의 마지막 상태)에 넣고, 그 뒤 행을 한 칸씩 민다.
@@ -195,19 +194,15 @@ public class ProjectStatusService {
     return repo.findByProject(project.id()).stream().map(ProjectStatusResponse::from).toList();
   }
 
-  /** OWNER 권한을 확인하고, 개인 프로젝트면 거절한다 — 권한 확인이 먼저라 비멤버·MEMBER 는 그대로 404/403 을 받는다. */
+  /** OWNER 권한을 확인한다 — 개인 프로젝트는 주인만 OWNER 라 비주인·ADMIN 은 404, MEMBER 는 403 을 받는다. */
   private ProjectRow assertEditable(String projectKey, Long callerId) {
     return assertEditable(accessGuard, projectKey, callerId);
   }
 
-  /** {@link #assertEditable(String, Long)} 의 공용 형태 — 상태 삭제 서비스(WP-809)도 같은 403/400 을 내도록 함께 쓴다. */
+  /** {@link #assertEditable(String, Long)} 의 공용 형태 — 상태 삭제 서비스(WP-809)도 같은 404/403 을 내도록 함께 쓴다. */
   static ProjectRow assertEditable(
       ProjectAccessGuard accessGuard, String projectKey, Long callerId) {
-    var project = accessGuard.assertWithRole(projectKey, callerId, "OWNER");
-    if ("PERSONAL".equals(project.type())) {
-      throw new StatusEditNotSupportedException();
-    }
-    return project;
+    return accessGuard.assertWithRole(projectKey, callerId, "OWNER");
   }
 
   /**

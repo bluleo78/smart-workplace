@@ -14,7 +14,6 @@ import com.workplace.issue.dto.ProjectStatusResponse;
 import com.workplace.issue.dto.ReorderProjectStatusesRequest;
 import com.workplace.issue.dto.UpdateProjectStatusRequest;
 import com.workplace.issue.exception.InvalidStatusForProjectException;
-import com.workplace.issue.exception.StatusEditNotSupportedException;
 import com.workplace.issue.exception.StatusLimitExceededException;
 import com.workplace.issue.exception.StatusNameDuplicatedException;
 import com.workplace.issue.exception.StatusNotFoundException;
@@ -24,9 +23,11 @@ import com.workplace.project.dto.AddMemberRequest;
 import com.workplace.project.dto.CreateProjectRequest;
 import com.workplace.project.dto.ProjectResponse;
 import com.workplace.project.exception.ProjectAccessDeniedException;
+import com.workplace.project.exception.ProjectNotFoundException;
 import com.workplace.project.service.PersonalProjectProvisioner;
 import com.workplace.project.service.ProjectService;
 import com.workplace.support.IntegrationTestBase;
+import com.workplace.support.TestFixtures;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
@@ -37,7 +38,10 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.transaction.annotation.Transactional;
 
-/** ProjectStatusService 통합 테스트(WP-807) — 범주·position 순서, 삽입 위치, 이름 정규화·중복·길이, 권한·개인 프로젝트 차단. */
+/**
+ * ProjectStatusService 통합 테스트(WP-807) — 범주·position 순서, 삽입 위치, 이름 정규화·중복·길이, 권한·개인 프로젝트 주인
+ * 편집(WP-2971).
+ */
 @Transactional
 class ProjectStatusServiceTest extends IntegrationTestBase {
 
@@ -314,18 +318,49 @@ class ProjectStatusServiceTest extends IntegrationTestBase {
   }
 
   @Test
-  void 개인프로젝트는_OWNER라도_편집이_400() {
+  void 개인프로젝트_주인은_추가_변경_순서를_팀과_같게_한다() {
     Long owner = createUser("ps");
     var p = personalProjectProvisioner.createPersonal(owner, "개인 작업", null, false);
     Long todo = byName(owner, p.key(), "할 일").id();
 
+    var created = create(owner, p.key(), "검토 대기", "IN_PROGRESS");
+    assertThat(created.name()).isEqualTo("검토 대기");
+    assertThat(service.list(owner, p.key())).hasSize(5);
+
+    var renamed = service.update(owner, p.key(), todo, new UpdateProjectStatusRequest("보류함", null));
+    assertThat(renamed.name()).isEqualTo("보류함");
+
+    var reordered = reorder(owner, p.key(), ids(owner, p.key(), "검토 대기", "진행 중"));
+    assertThat(
+            reordered.stream()
+                .filter(s -> "IN_PROGRESS".equals(s.category()))
+                .map(ProjectStatusResponse::name)
+                .toList())
+        .containsExactly("검토 대기", "진행 중");
+  }
+
+  @Test
+  void 개인프로젝트_다른사람과_워크스페이스_ADMIN은_404() {
+    Long owner = createUser("pn");
+    Long other = createUser("po");
+    // ADMIN 도 개인 프로젝트는 완전 비공개라 adminBypass 에서 제외된다 — 그대로 404.
+    Long admin = createUser("pa");
+    TestFixtures.grantRole(dsl, admin, "ADMIN");
+    var p = personalProjectProvisioner.createPersonal(owner, "개인 작업", null, false);
+    Long todo = byName(owner, p.key(), "할 일").id();
+    List<Long> order = ids(owner, p.key(), "진행 중");
+
+    for (Long caller : List.of(other, admin)) {
+      assertThatThrownBy(() -> create(caller, p.key(), "검토 대기", "IN_PROGRESS"))
+          .isInstanceOf(ProjectNotFoundException.class);
+      assertThatThrownBy(
+              () ->
+                  service.update(caller, p.key(), todo, new UpdateProjectStatusRequest("X", null)))
+          .isInstanceOf(ProjectNotFoundException.class);
+      assertThatThrownBy(() -> reorder(caller, p.key(), order))
+          .isInstanceOf(ProjectNotFoundException.class);
+    }
     assertThat(service.list(owner, p.key())).hasSize(4);
-    assertThatThrownBy(() -> create(owner, p.key(), "검토 중", "IN_PROGRESS"))
-        .isInstanceOf(StatusEditNotSupportedException.class)
-        .hasMessage("개인 프로젝트는 상태를 편집할 수 없습니다");
-    assertThatThrownBy(
-            () -> service.update(owner, p.key(), todo, new UpdateProjectStatusRequest("X", null)))
-        .isInstanceOf(StatusEditNotSupportedException.class);
   }
 
   @Test
@@ -556,7 +591,7 @@ class ProjectStatusServiceTest extends IntegrationTestBase {
   }
 
   @Test
-  void MEMBER는_403_개인프로젝트는_400() {
+  void MEMBER는_403_개인프로젝트_주인은_성공() {
     Long owner = createUser("rw");
     Long member = createUser("rv");
     ProjectResponse p = projectWithThreeInProgress(owner, "PRH");
@@ -568,8 +603,7 @@ class ProjectStatusServiceTest extends IntegrationTestBase {
 
     var personal = personalProjectProvisioner.createPersonal(owner, "개인 작업", null, false);
     List<Long> personalOrder = ids(owner, personal.key(), "진행 중");
-    assertThatThrownBy(() -> reorder(owner, personal.key(), personalOrder))
-        .isInstanceOf(StatusEditNotSupportedException.class);
+    assertThat(reorder(owner, personal.key(), personalOrder)).isNotEmpty();
   }
 
   /** 기본 4상태에 「진행 N」 이름으로 n 개를 더한다 — 상한 테스트용. */

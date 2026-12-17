@@ -5,7 +5,6 @@ import { arrayMove } from '@dnd-kit/sortable';
 import { CATEGORY_COLOR } from '../components/issues/issueCategoryColor';
 import type { IssueStatus } from '../types/issue';
 import type { ColorToken } from '../types/label';
-import type { ProjectType } from '../types/project';
 import type { ProjectStatus } from '../types/projectStatus';
 import { ISSUE_STATUS_LABEL, ISSUE_STATUSES } from './issueGrouping';
 import { LABEL_COLORS } from './labelColors';
@@ -76,14 +75,6 @@ export function needsDoneConfirm(
   blockerCount: number,
 ): boolean {
   return next.category === 'DONE' && currentCategory !== 'DONE' && blockerCount > 0;
-}
-
-/**
- * 상태를 추가·이름 변경할 수 있는가 — 프로젝트 OWNER 이고 개인 프로젝트가 아닐 때. 서버 규칙과 같게 ADMIN 우회는 없다.
- * 프로젝트 유형을 아직 모르면(undefined) OWNER 여부만 보고, 개인 프로젝트는 서버가 최종 거절한다.
- */
-export function canEditStatuses(isOwner: boolean, projectType?: ProjectType): boolean {
-  return isOwner && projectType !== 'PERSONAL';
 }
 
 /**

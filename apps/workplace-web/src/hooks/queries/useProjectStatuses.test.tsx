@@ -29,6 +29,7 @@ import { toast } from 'sonner';
 import { listProjectStatuses, reorderProjectStatuses } from '../../api/projectStatuses';
 import {
   applyCategoryOrder,
+  invalidateStatusOrderedChecklist,
   refreshStatusesIfGone,
   refreshStatusesOnUnknown,
   unknownStatusIds,
@@ -245,6 +246,21 @@ describe('applyCategoryOrder', () => {
 
   it('범주 전체가 아닌 id 목록이면 그대로', () => {
     expect(applyCategoryOrder(ORDERED, 'IN_PROGRESS', [13, 2]).map((s) => s.id)).toEqual([1, 2, 12, 13, 3]);
+  });
+});
+
+describe('invalidateStatusOrderedChecklist (WP-2971)', () => {
+  // 체크리스트 「상태」 묶기 커서는 상태 표시 순번이라, 상태를 더하거나 순서를 바꾸면 그 검색만 1페이지부터 다시 받아야 한다.
+  it('order=checklist·mode=status 검색만 낡음으로 표시하고 보드·다른 묶기 검색은 그대로 둔다', () => {
+    const qc = new QueryClient();
+    const statusKey = ['issues', 'search', 'WP', {}, 100, { order: 'checklist', mode: 'status' }];
+    const dueKey = ['issues', 'search', 'WP', {}, 100, { order: 'checklist', mode: 'due', today: '2026-12-17', weekEnd: '2026-12-20' }];
+    const boardKey = ['issues', 'search', 'WP', { statusIds: [2] }, 30];
+    const otherKey = ['issues', 'search', 'XX', {}, 100, { order: 'checklist', mode: 'status' }];
+    for (const k of [statusKey, dueKey, boardKey, otherKey]) qc.setQueryData(k, { pages: [], pageParams: [] });
+    invalidateStatusOrderedChecklist(qc, 'WP');
+    const stale = (k: unknown[]) => qc.getQueryState(k)?.isInvalidated;
+    expect([stale(statusKey), stale(dueKey), stale(boardKey), stale(otherKey)]).toEqual([true, false, false, false]);
   });
 });
 

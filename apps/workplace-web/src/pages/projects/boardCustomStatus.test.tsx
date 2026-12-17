@@ -267,7 +267,8 @@ describe('보드 — 프로젝트 상태 컬럼', () => {
     expect(container.ownerDocument.querySelectorAll('[data-testid^="board-col-menu-"]')).toHaveLength(0)
   })
 
-  test('개인 프로젝트 보드는 3컬럼(취소 없음)이고 범주 띠·편집 진입점이 없다', async () => {
+  // WP-2971: 주인은 컬럼 머리 ⋯ 로 편집하지만 범주 띠·취소 컬럼은 여전히 없다.
+  test('개인 프로젝트 보드는 3컬럼(취소 없음)이고 범주 띠가 없으며 주인에게 컬럼 ⋯ 편집이 열린다', async () => {
     const api = boardApi({ statuses: seedStatuses() })
     const { container } = await openBoard(api, {
       waitFor: 'board-col-1',
@@ -276,7 +277,16 @@ describe('보드 — 프로젝트 상태 컬럼', () => {
     const doc = container.ownerDocument
     await waitFor(() => expect([...doc.querySelectorAll('[data-testid^="board-col-"][data-status-id]')].map((e) => e.getAttribute('data-status-id'))).toEqual(['1', '2', '3']))
     expect(doc.querySelectorAll('[data-testid^="board-band-"]')).toHaveLength(0)
-    expect(doc.querySelectorAll('[data-testid^="board-col-menu-"]')).toHaveLength(0)
+    await waitFor(() => expect(doc.querySelectorAll('[data-testid^="board-col-menu-"]')).toHaveLength(3))
+  })
+
+  test('개인 프로젝트 보드도 비주인에게는 컬럼 ⋯ 편집이 없다', async () => {
+    const api = boardApi({ role: 'MEMBER', statuses: seedStatuses() })
+    const { container } = await openBoard(api, {
+      waitFor: 'board-col-1',
+      extra: [http.get(`/api/v1/projects/${KEY}`, () => HttpResponse.json(createProject({ type: 'PERSONAL', isDefault: true })))],
+    })
+    expect(container.ownerDocument.querySelectorAll('[data-testid^="board-col-menu-"]')).toHaveLength(0)
   })
 
   test('완료 범주의 모든 컬럼(완료·배포 완료·취소)에만 「완료 모두 보기」 안내가 붙는다', async () => {
