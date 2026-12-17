@@ -1151,7 +1151,15 @@ export interface CreateProjectBody {
   name: string;
   description?: string;
   type?: string;
+  /** WP-2975: 설정을 복사해 올 원본 프로젝트 키. 없으면 빈 프로젝트로 만든다. */
+  sourceKey?: string;
+  /** WP-2975: 가져올 설정 — sourceKey 가 있고 이것이 없으면 서버가 8가지 모두 복사한다. */
+  copyItems?: ProjectCopyItem[];
 }
+
+/** 원본 프로젝트에서 가져올 수 있는 설정 8가지(WP-2975) — 서버 ProjectCopyItem enum 과 같다. 목록은 이 상수 한 곳이고 타입은 여기서 뽑는다. */
+export const PROJECT_COPY_ITEMS = ['STATUSES', 'ISSUE_TYPES', 'LABELS', 'COMPONENTS', 'FIELDS', 'TEMPLATES', 'MEMBERS', 'WORKFLOWS'] as const;
+export type ProjectCopyItem = (typeof PROJECT_COPY_ITEMS)[number];
 
 // ── 워크플로우(WP-1988) ──
 

@@ -2632,6 +2632,16 @@ describe('WP-349 확인 카드 ↔ create_project·add_project_member·add_chann
     expect(proposals[0].params).toEqual({ key: 'NEW', name: '새 프로젝트', description: '설명', type: 'OPEN' });
   });
 
+  // WP-2975: 카드 params 는 확인 카드 실행기가 CreateProjectRequest 로 엄격 역직렬화하므로 서버 필드명(sourceKey)이어야 한다.
+  it('프로젝트 생성: 원본 프로젝트 인자는 카드 params 에서도 서버 필드명 sourceKey·copyItems 로 옮겨진다', async () => {
+    const { c, proposals, card, tool } = setup();
+    const input = { projectKey: 'IOS', name: 'iOS', sourceProjectKey: 'DEMO', copyItems: ['STATUSES', 'LABELS'] };
+    await card('propose_create_project').handler({ ...input, summary: 's' });
+    await tool('create_project').handler(input);
+    expect(c.sc.createProject).toHaveBeenCalledWith(proposals[0].params);
+    expect(proposals[0].params).toEqual({ key: 'IOS', name: 'iOS', sourceKey: 'DEMO', copyItems: ['STATUSES', 'LABELS'] });
+  });
+
   it('멤버 추가·채널 초대: 같은 username 에서 같은 user id 를 고른다(직접 실행 멤버 추가는 MEMBER 고정)', async () => {
     const { c, proposals, card, tool } = setup();
     await card('propose_add_project_member').handler({ projectKey: 'WP', username: 'minsu', role: 'OWNER', summary: 's' });
