@@ -64,6 +64,22 @@ export function mailRowMoveScope(
   return id != null && folders?.some((f) => f.id === id) ? { kind: 'folder', folderId: id } : null
 }
 
+/**
+ * WP-2982 열린 메일이 지금 보는 메일함 밖 메일인가 — 대화 묶음을 펼쳐 연 다른 메일함 메일(받은편지함 보기에서 연 보낸편지함 회신 등).
+ * 이 메일에 지금 보기의 작업(보관·옮기기·삭제·분류)을 그대로 보이면 틀린 작업이 열리므로, 호출 측이 별표 보기처럼 메일 자신의 메일함으로 판정한다.
+ * 받은편지함 계열 보기는 folderRole 이 INBOX 가 아닌 메일, 보낸편지함 보기는 SENT 가 아닌 메일, 내 메일함·보관·휴지통 보기는 folderId 가 다른 메일이 밖이다.
+ * 행이 메일함 값을 모르면(대화 묶음 목록 행은 값을 채우지 않는다) 밖으로 단정하지 않는다 — 지금 메일함 메일과 같게 둔다.
+ * 별표·임시보관함·예약·할 일 보기는 여기서 다루지 않는다(별표는 mailRowMoveScope 가 이미 메일마다 판정한다).
+ */
+export function mailRowOutsideView(view: Pick<MailView, 'kind' | 'folderId'>, row: MailRowFolder | null | undefined): boolean {
+  if (!row) return false
+  if (isInboxView(view.kind)) return row.folderRole != null && row.folderRole !== 'INBOX'
+  if (view.kind === 'sent') return row.folderRole != null && row.folderRole !== 'SENT'
+  // 받은편지함·보낸편지함은 서버 메일함 목록에 없어 folderId 가 비어 있을 수 있으므로 역할로도 밖을 안다.
+  if (view.kind === 'folder') return row.folderRole === 'INBOX' || row.folderRole === 'SENT' || (row.folderId != null && row.folderId !== view.folderId)
+  return false
+}
+
 /** WP-1742 대기 중인 옮기기의 목적지 메일함 값 — 행의 원래 메일함 필드(MailRowFolder)에 표시 이름까지. */
 export interface MailRowFolderPatch {
   folderId: number | null

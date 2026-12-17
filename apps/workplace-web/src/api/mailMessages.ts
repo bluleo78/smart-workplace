@@ -159,6 +159,8 @@ export async function listMessages(
   signal?: AbortSignal,
   // WP-1742 별표 모아 보기 — true 면 모든 메일함(휴지통 제외)의 별표 메일. 서버가 folder·folderId·분류·회신필요를 무시하므로 싣지 않는다.
   flagged = false,
+  // WP-2982 대화로 묶기 — 'conversation' 일 때만 view 쿼리를 싣는다(없으면 「한 통씩」과 요청이 완전히 같다).
+  view?: 'conversation',
 ): Promise<EmailMessageSummary[]> {
   const scope = flagged
     ? { flagged: true }
@@ -180,11 +182,18 @@ export async function listMessages(
         // #469: unread=true 면 안 읽은 메일만.
         ...(unread ? { unread: true } : {}),
         ...(limit ? { limit } : {}),
+        ...(view ? { view } : {}),
         ...(before ? { beforeId: before.id, ...(before.receivedAt ? { beforeAt: before.receivedAt } : {}) } : {}),
       },
       signal,
     },
   );
+  return data;
+}
+
+/** WP-2982 대화 묶음 펼침 — 한 메일이 속한 대화의 모든 메일(최신순, folderName·folderId·folderRole 포함). */
+export async function getMailConversation(id: number, signal?: AbortSignal): Promise<EmailMessageSummary[]> {
+  const { data } = await client.get<EmailMessageSummary[]>(`/mail/messages/${id}/conversation`, { signal });
   return data;
 }
 

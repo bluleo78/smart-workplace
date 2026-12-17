@@ -302,6 +302,9 @@ const RULES: Record<string, Rule> = {
       ? [{ queryKey: mailMessageKeys.detail(p.messageId) }, { queryKey: ['mail', 'linked-issue', p.messageId] }]
       : []),
     { queryKey: ['mail-summary'], exact: true },
+    // WP-2982 펼친 대화 묶음(['mail','conversation',대표 id]) — 새 답장·읽음·별표가 오면 펼쳐 둔 메일 목록도 다시 받는다.
+    // 대표 id 로 키가 갈려 어느 대화가 바뀌었는지 알 수 없으므로 접두사로 통째로(펼친 것만 활성이라 비용은 작다).
+    { queryKey: mailMessageKeys.conversationAll() },
   ],
   // 계정 추가·해제는 모든 계정 목록에 영향 — 개별 계정 수정(accountId>0)은 그 계정의 메일 목록만 다시 받는다(0 은 전 계정 일괄 설정).
   // ['calendar'] 는 op 와 무관하게 유지: M365 연결(신규·IMAP→Graph 전환)이 upsert 라 updated 로 오는데 외부 캘린더 표시가 생긴다.

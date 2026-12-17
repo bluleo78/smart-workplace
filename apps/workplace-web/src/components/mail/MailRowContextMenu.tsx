@@ -2,7 +2,8 @@
 // 위 칸은 상세 머리 단추와 같은 이름·순서(답장 · 전체답장 · 전달 | 읽음 전환 · 보관 · 옮기기 ▸ · 분류 바꾸기 ▸ · 삭제),
 // 휴지통 보기에서는 보관·옮기기·분류·삭제 대신 되살리기 · 완전히 삭제. 아래 칸은 줄 링크 메뉴(RowLinkMenu)의 링크 항목 그대로.
 // 어떤 동작을 보일지는 호출부가 넘긴 MailMoveActions.avail(목록 hover·상세와 같은 판정)과 분류 바꾸기 핸들러 유무로만 정한다.
-import { Archive, ArchiveRestore, FolderInput, Forward, Mail, MailOpen, Reply, ReplyAll, Tag, Trash2 } from 'lucide-react'
+// WP-2982 대화 묶음 행(conversation)은 「읽음/안 읽음으로 표시 · 별표 · 보관 · 옮기기 · 삭제」만 둔다 — 한 통에 매인 답장류·분류·링크는 뺀다.
+import { Archive, ArchiveRestore, FolderInput, Forward, Mail, MailOpen, Reply, ReplyAll, Star, Tag, Trash2 } from 'lucide-react'
 
 import {
   DropdownMenuItem,
@@ -13,6 +14,7 @@ import {
 } from '@/components/overlay/dropdown-menu'
 import { RowLinkMenu } from '@/components/share/RowLinkMenu'
 import type { RowLinkMenuAnchor } from '@/components/share/rowLinkMenuAnchor'
+import { conversationUnread } from '@/lib/mailConversation'
 import { type MailMoveActions, toggleReadLabel } from '@/lib/mailMoveActions'
 import type { ShareTarget } from '@/lib/shareTarget'
 import { type EmailMessageSummary, toCategoryState } from '@/types/mailMessage'
@@ -36,6 +38,8 @@ export interface MailRowMenuHandlers {
   onForward: () => void
   /** 분류 바꾸기 — 이 보기에서 분류를 바꿀 수 없으면(보낸편지함·서버 메일함·AI 분류 꺼짐) null. onPick(null) 은 AI 분류로 되돌리기. */
   onChangeCategory: ((category: string | null) => void) | null
+  /** WP-2982 별표 켜기/끄기 — 대화 묶음 메뉴에서만 보인다(대표 메일 한 통). 보통 행 메뉴는 행의 별 단추가 맡아 두지 않는다. */
+  onToggleFlag?: () => void
 }
 
 /**
@@ -49,6 +53,7 @@ export function MailRowContextMenu({
   onClose,
   moveActions,
   handlers,
+  conversation = false,
 }: {
   /** 메뉴를 연 행의 메일 요약. */
   m: EmailMessageSummary
@@ -56,24 +61,41 @@ export function MailRowContextMenu({
   onClose: () => void
   moveActions: MailMoveActions | null
   handlers: MailRowMenuHandlers
+  /**
+   * WP-2982 대화 묶음 행 메뉴 — 다섯 동작만. 읽음 글자는 대화의 안 읽음(conversation.unread)으로 고르고,
+   * 읽음 전환·보관·옮기기·삭제의 대상(대화 메일 전부)은 부른 쪽이 handlers·moveActions 에 묶어 넘긴다.
+   */
+  conversation?: boolean
 }) {
+  // 읽음 전환 글자의 기준 — 묶음은 대화에 안 읽은 메일이 없을 때 읽음, 보통 행은 이 메일의 읽음.
+  const seen = conversation ? !conversationUnread(m) : m.seen
   return (
-    <RowLinkMenu target={handlers.linkTarget} anchor={anchor} onClose={onClose} testId={`mail-row-menu-${m.id}`}>
-      <DropdownMenuItem data-testid="mail-row-menu-reply" onSelect={handlers.onReply}>
-        <Reply aria-hidden /> 답장
-      </DropdownMenuItem>
-      <DropdownMenuItem data-testid="mail-row-menu-reply-all" onSelect={handlers.onReplyAll}>
-        <ReplyAll aria-hidden /> 전체답장
-      </DropdownMenuItem>
-      <DropdownMenuItem data-testid="mail-row-menu-forward" onSelect={handlers.onForward}>
-        <Forward aria-hidden /> 전달
-      </DropdownMenuItem>
-      <DropdownMenuSeparator />
+    <RowLinkMenu target={handlers.linkTarget} anchor={anchor} onClose={onClose} testId={`mail-row-menu-${m.id}`} links={!conversation}>
+      {!conversation && (
+        <>
+          <DropdownMenuItem data-testid="mail-row-menu-reply" onSelect={handlers.onReply}>
+            <Reply aria-hidden /> 답장
+          </DropdownMenuItem>
+          <DropdownMenuItem data-testid="mail-row-menu-reply-all" onSelect={handlers.onReplyAll}>
+            <ReplyAll aria-hidden /> 전체답장
+          </DropdownMenuItem>
+          <DropdownMenuItem data-testid="mail-row-menu-forward" onSelect={handlers.onForward}>
+            <Forward aria-hidden /> 전달
+          </DropdownMenuItem>
+          <DropdownMenuSeparator />
+        </>
+      )}
       {/* 읽음 전환 — 행 hover ✉ 단추·길게 누르기 시트와 같은 글자. 열린 상세는 그대로 둔다. */}
       <DropdownMenuItem data-testid="mail-row-menu-toggle-read" onSelect={handlers.onToggleRead}>
-        {m.seen ? <Mail aria-hidden /> : <MailOpen aria-hidden />}
-        {toggleReadLabel(m.seen)}
+        {seen ? <Mail aria-hidden /> : <MailOpen aria-hidden />}
+        {toggleReadLabel(seen)}
       </DropdownMenuItem>
+      {/* WP-2982 대화 묶음 — 별표는 대표 메일 한 통(목록 행의 별과 같은 대상). */}
+      {conversation && handlers.onToggleFlag && (
+        <DropdownMenuItem data-testid="mail-row-menu-star" onSelect={handlers.onToggleFlag}>
+          <Star aria-hidden /> {m.flagged ? '별표 해제' : '별표'}
+        </DropdownMenuItem>
+      )}
       {/* 보관·옮기기 — 이동 묶음이 있을 때만(보낸편지함·임시보관함은 null). 항목별 노출은 avail 로 정한다. */}
       {moveActions?.avail.archive && (
         <DropdownMenuItem data-testid="mail-row-menu-archive" onSelect={moveActions.onArchive}>
@@ -96,7 +118,7 @@ export function MailRowContextMenu({
         </DropdownMenuSub>
       )}
       {/* WP-1341 분류 바꾸기 — 「옮기기」 뒤(상세 머리와 같은 자리). 나에게만 적용된다. 이동 묶음과 따로 정한다(임시보관함은 이동 없이 분류만 있을 수 있다). */}
-      {handlers.onChangeCategory && (
+      {!conversation && handlers.onChangeCategory && (
         <DropdownMenuSub>
           <DropdownMenuSubTrigger data-testid="mail-row-menu-category">
             <Tag aria-hidden /> 분류 바꾸기
@@ -112,12 +134,12 @@ export function MailRowContextMenu({
           <Trash2 aria-hidden /> 삭제
         </DropdownMenuItem>
       )}
-      {moveActions?.avail.restore && (
+      {!conversation && moveActions?.avail.restore && (
         <DropdownMenuItem data-testid="mail-row-menu-restore" onSelect={moveActions.onRestore}>
           <ArchiveRestore aria-hidden /> 되살리기
         </DropdownMenuItem>
       )}
-      {moveActions?.permanentDelete && <PermanentDeleteItem subject={m.subject} permanentDelete={moveActions.permanentDelete} />}
+      {!conversation && moveActions?.permanentDelete && <PermanentDeleteItem subject={m.subject} permanentDelete={moveActions.permanentDelete} />}
     </RowLinkMenu>
   )
 }

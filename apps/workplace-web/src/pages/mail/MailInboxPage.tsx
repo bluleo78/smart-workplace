@@ -1,5 +1,5 @@
 import { useQueryClient } from '@tanstack/react-query'
-import { Archive, ArchiveRestore, Check, FolderInput, Forward, Inbox, Loader2, Mail, MailOpen, MailX, Moon, Paperclip, RefreshCw, Reply, ReplyAll, SearchX, Send, Star, Sun, Tag, Trash2, User } from 'lucide-react'
+import { Archive, ArchiveRestore, Check, FolderInput, Forward, Inbox, Loader2, Mail, MailOpen, MailX, Moon, RefreshCw, Reply, ReplyAll, SearchX, Send, Star, Sun, Tag, Trash2 } from 'lucide-react'
 import { type ReactNode, useEffect, useMemo, useRef, useState } from 'react'
 import { Link, Navigate, useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { toast } from 'sonner'
@@ -7,7 +7,6 @@ import { toast } from 'sonner'
 import { AiContent } from '@/components/ai/AiContent'
 import { AiIcon } from '@/components/ai/AiIcon'
 import { AiLabel } from '@/components/ai/AiLabel'
-import { AiSignalBadge } from '@/components/ai/AiSignalBadge'
 import { AiSummarySkeleton } from '@/components/ai/AiSummarySkeleton'
 import { MessageActionSheet, type MessageSheetAction } from '@/components/chat/MessageActionSheet'
 import { FilterLine } from '@/components/filter/FilterLine'
@@ -23,7 +22,6 @@ import { useHideTabBar } from '@/components/mobile/MobileChromeContext'
 import { MobileEmptyState } from '@/components/mobile/MobileEmptyState'
 import { ResultStatus } from '@/components/ResultStatus'
 import { CopyLinkButton } from '@/components/share/CopyLinkButton'
-import { type RowLinkMenuAnchor, rowLinkMenuAnchorFromContextMenu } from '@/components/share/rowLinkMenuAnchor'
 import { rowLinkActions } from '@/components/share/shareSheetActions'
 import { ShareSheetButton } from '@/components/share/ShareSheetButton'
 import { useRegisterShareTarget } from '@/components/share/useRegisterShareTarget'
@@ -53,39 +51,38 @@ import { formatDateTime, formatFileSize, formatRelativeTime } from '@/lib/format
 import { hasOpenMark, parseId } from '@/lib/historyParam'
 import { forwardAttachments } from '@/lib/mailComposeAttachments'
 import { confidentialDisplaySubject, mailDisplaySubject } from '@/lib/mailConfidentialSubject'
+import { conversationUnread, expandRow, expandRowIds, isConversationRow, pruneExpanded, shouldGroup } from '@/lib/mailConversation'
 import { formatMailHeaderTime } from '@/lib/mailDetailTime'
 import { mailDragEnabled, mailDragItemsFor } from '@/lib/mailDnd'
 import { folderRangeDays } from '@/lib/mailFolders'
 import { markSeenInKept, mergeKeptRows, withOpenRow } from '@/lib/mailKeepRows'
-import { serverOlderFolder } from '@/lib/mailListPages'
-import { formatReceivedAt } from '@/lib/mailListTime'
+import { type MailListCache, mapMailListCache, serverOlderFolder } from '@/lib/mailListPages'
 import { pickMarkAllCloseFocus } from '@/lib/mailMarkAllFocus'
-import { type MailMoveActions, mailMoveAvailability, mailMoveRowPatch, mailMoveTargets, mailMoveToastMessage, mailRowMoveScope, toggleReadLabel, withMovePatch } from '@/lib/mailMoveActions'
+import { type MailMoveActions, mailMoveAvailability, mailMoveRowPatch, mailMoveTargets, mailMoveToastMessage, mailRowMoveScope, mailRowOutsideView, toggleReadLabel, withMovePatch } from '@/lib/mailMoveActions'
 import { scheduleMailMove, useMailMoveHidden, useMailMovePatches } from '@/lib/mailMoveQueue'
-import { isNeedsReply } from '@/lib/mailNeedsReply'
 import { buildQuote, plainTextToMailHtml } from '@/lib/mailQuote'
 import { replyAllCc } from '@/lib/mailRecipients'
 import { bulkOverLimit, EMPTY_MAIL_SELECTION, MAIL_BULK_LIMIT_MESSAGE, type MailSelection, pruneSelection, rangeSelection, selectAllSelection, toggleSelection } from '@/lib/mailSelection'
 import { mailSubjectText } from '@/lib/mailSubject'
 import { firstSummaryLine } from '@/lib/mailSummary'
 import { permanentDeleteState } from '@/lib/mailTrashActions'
-import { mailBreadcrumbItems, mailBreadcrumbText, mailClassificationActive, mailRootRedirect, mailViewHref, resolveMailView, unreadCountForView } from '@/lib/mailView'
+import { mailBreadcrumbItems, mailBreadcrumbText, mailClassificationActive, mailRootRedirect, resolveMailView, unreadCountForView } from '@/lib/mailView'
 import { failedWithoutData, showsLoadError } from '@/lib/queryFailure'
 import { HIDE_SCROLLBAR } from '@/lib/scrollStyles'
-import { SELECTED_BG_CLASS } from '@/lib/selectionStyles'
 import type { ShareTarget } from '@/lib/shareTarget'
 import { cn } from '@/lib/utils'
 
 import { getMessage, getViewUnreadCount, type MailViewScope } from '../../api/mailMessages'
 import { FileTypeIcon } from '../../components/drive/FileTypeIcon'
+import { ConversationRow } from '../../components/mail/ConversationRow'
 import { MailCalendarInviteCard } from '../../components/mail/MailCalendarInviteCard'
 import { MailCategoryMenu, MailCategorySheet, type MailCategoryState } from '../../components/mail/MailCategoryMenu'
 import { type ComposeDraft, useMailCompose, useMailComposeLayout } from '../../components/mail/MailComposeContext'
 import { MailComposePaneSlot } from '../../components/mail/MailComposePaneSlot'
-import { useMailDragSource, useMailRowDrag } from '../../components/mail/MailDnd'
+import { useMailDragSource } from '../../components/mail/MailDnd'
 import { MailMarkAllReadDialog } from '../../components/mail/MailMarkAllReadDialog'
 import { MailMoveMenu, MailMoveTargetSheet } from '../../components/mail/MailMoveMenu'
-import { MailRowContextMenu, type MailRowMenuHandlers } from '../../components/mail/MailRowContextMenu'
+import { type MailRowMenuHandlers } from '../../components/mail/MailRowContextMenu'
 import { MailSelectionBar } from '../../components/mail/MailSelectionBar'
 import {
   MailPermanentDeleteButton,
@@ -100,6 +97,7 @@ import { useChangeMailCategory } from '../../hooks/queries/useChangeMailCategory
 import { useMailAccounts } from '../../hooks/queries/useMailAccounts'
 import {
   useBulkMarkRead,
+  useBulkMarkUnread,
   useFetchOlderMail,
   useGenerateMailSummary,
   useInlineMailHtml,
@@ -119,13 +117,13 @@ import {
   useToggleRead,
   useUnreadCounts,
 } from '../../hooks/queries/useMailMessages'
+import { useMailListView } from '../../hooks/queries/useMailSettings'
 import { usePermanentDeleteMail } from '../../hooks/queries/useMailTrash'
 import type { MailMoveTarget, MailServerFolder } from '../../types/mailFolder'
 import {
   type EmailAttachmentMeta,
   type EmailMessageDetail,
   type EmailMessageSummary,
-  type MailCategory,
   type MailFolder,
   type MailIssueDraft,
   toCategoryState,
@@ -136,8 +134,8 @@ import { MAIL_DETAIL_PARAM } from './mailHistory'
 import { MailHtmlFrame } from './MailHtmlFrame'
 import { MailListActions, MailSyncControls } from './MailInboxFilterControls'
 import { MailListFrame } from './MailListFrame'
+import { MessageRow } from './MailMessageRow'
 import { MailMobileDetail, MailMobileDetailBar, MailMobileSummaryButton } from './MailMobileDetail'
-import { ROW_HOVER_ACTIONS_CLASS, ROW_ICON_BUTTON_CLASS } from './mailRowIconButton'
 import { MailScheduledPage } from './MailScheduledPage'
 import { MailTodoPage } from './MailTodoPage'
 import { MailToIssueDialog } from './MailToIssueDialog'
@@ -150,386 +148,6 @@ const EMPTY_MESSAGES: EmailMessageSummary[] = []
 /** 메일 한 통의 링크 대상(WP-1236) — 목록 줄 길게 누르기·우클릭 메뉴가 쓴다. 상세의 대상(MailDetail)과 같은 주소·이름. */
 function mailShareTarget(accountId: number, m: Pick<EmailMessageSummary, 'id' | 'subject'>): ShareTarget {
   return { kind: 'mail', url: appUrl(mailMessagePath(accountId, m.id)), title: mailSubjectText(m.subject) }
-}
-
-/**
- * WP-962 목록 행 hover 작업(데스크톱) — 보관 · 옮기기(메뉴) · 삭제(휴지통 보기는 되살리기만, WP-1681). 읽음 전환 버튼 왼쪽에 둔다. 평소에는 폭 0 으로 접어 자리를
- * 차지하지 않고(보낸사람 이름이 줄지 않게), hover·키보드 포커스·메뉴가 열린 동안에만 펼친다. display 가 아니라 폭으로 접어 탭 순서에 남는다
- * (Tab 으로 들어오면 focus-within 으로 펼쳐진다).
- * 행 열기와 분리하려고 클릭을 멈춘다(행은 키를 받지 않는다 — WP-1550). 터치(coarse) 태블릿에선 숨은 채 탭이 닿지 않게 pointer-events 를 끈다(WP-237).
- */
-function MailRowMoveActions({ id, actions }: { id: number; actions: MailMoveActions }) {
-  return (
-    <span
-      data-testid={`mail-row-move-actions-${id}`}
-      className={ROW_HOVER_ACTIONS_CLASS}
-      onClick={(e) => e.stopPropagation()}
-    >
-      {actions.avail.archive && (
-        <button
-          type="button"
-          data-testid={`mail-row-archive-${id}`}
-          aria-label="보관"
-          title="보관"
-          onClick={actions.onArchive}
-          className={ROW_ICON_BUTTON_CLASS}
-        >
-          <Archive className="h-3.5 w-3.5" />
-        </button>
-      )}
-      {actions.avail.move && (
-        <MailMoveMenu
-          targets={actions.targets}
-          onPick={actions.onMove}
-          trigger={
-            <button type="button" data-testid={`mail-row-move-${id}`} aria-label="옮기기" title="옮기기" className={ROW_ICON_BUTTON_CLASS}>
-              <FolderInput className="h-3.5 w-3.5" />
-            </button>
-          }
-        />
-      )}
-      {actions.avail.trash && (
-        <button
-          type="button"
-          data-testid={`mail-row-trash-${id}`}
-          aria-label="삭제"
-          title="삭제"
-          onClick={actions.onTrash}
-          // 삭제는 위험 색(디자인 시스템 07 — 위험/삭제 아이콘 text-destructive). 행 hover 묶음 안이라 평소엔 보이지 않는다.
-          className={cn(ROW_ICON_BUTTON_CLASS, 'text-destructive hover:text-destructive')}
-        >
-          <Trash2 className="h-3.5 w-3.5" />
-        </button>
-      )}
-      {/* WP-1681 휴지통 보기 — 보관·옮기기·삭제 대신 원래 메일함으로 되살리기 하나. */}
-      {actions.avail.restore && (
-        <button
-          type="button"
-          data-testid={`mail-row-restore-${id}`}
-          aria-label="되살리기"
-          title="되살리기"
-          onClick={actions.onRestore}
-          className={ROW_ICON_BUTTON_CLASS}
-        >
-          <ArchiveRestore className="h-3.5 w-3.5" />
-        </button>
-      )}
-    </span>
-  )
-}
-
-/**
- * WP-1741 목록 행 별표 단추 — 행 맨 왼쪽에 늘 보인다(hover 단추가 아니다: 휴대폰·태블릿에서도 눌러야 한다).
- * 드라이브 별표(WP-1698)와 같은 별 아이콘·토글 규칙 — 이름은 늘 「별표」, 상태는 aria-pressed. 별표면 노란(warning) 별로 채운다.
- * 행 열기와 분리하려고 클릭을 멈춘다. 터치에서는 44px 로 키우되 음수 여백으로 행 높이는 그대로 둔다.
- */
-function MailRowStar({ id, flagged, onToggle }: { id: number; flagged: boolean; onToggle: () => void }) {
-  return (
-    <button
-      type="button"
-      data-testid={`mail-row-star-${id}`}
-      aria-label="별표"
-      aria-pressed={flagged}
-      title={flagged ? '별표 해제' : '별표'}
-      onClick={(e) => {
-        e.stopPropagation()
-        onToggle()
-      }}
-      className={cn(
-        'inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-md outline-none focus-visible:ring-2 focus-visible:ring-ring/40',
-        'pointer-coarse:-my-2.5 pointer-coarse:-ml-2.5 pointer-coarse:size-11',
-        flagged ? 'text-warning' : 'text-muted-foreground hover:text-foreground',
-      )}
-    >
-      <Star className={cn('h-4 w-4', flagged && 'fill-current')} />
-    </button>
-  )
-}
-
-// 목록 한 행 — 안 읽음은 굵게, 첨부 클립 표시.
-function MessageRow({
-  m,
-  open,
-  sheetTarget,
-  onSelect,
-  pendingVisible,
-  aiSignalsVisible,
-  viewCategory,
-  showToggle,
-  onToggleRead,
-  onToggleFlag,
-  moveActions,
-  menu,
-  showFolder = false,
-  selectable,
-  checked,
-  onSelectClick,
-}: {
-  m: EmailMessageSummary
-  /** 읽기 창에 열린 메일인가 — 선택 배경 + aria-current. */
-  open: boolean
-  /** 길게 누르기 시트의 대상인가 — 어느 메일에 대한 작업인지 선택 배경으로 강조만 하고, 열린 것으로 알리지는 않는다(M4). */
-  sheetTarget: boolean
-  onSelect: () => void
-  /** "분류 전" 배지 노출 여부 — 받은편지함 계열이고 AI 분류가 켜진 계정일 때만. */
-  pendingVisible: boolean
-  /** AI 분류·답장필요 배지 노출 — 서버 메일함 보기(WP-961)는 받은편지함 AI 분석 대상이 아니라 끈다. */
-  aiSignalsVisible: boolean
-  /** 지금 보는 분류 보기의 분류(WP-1348) — 받은편지함 전체·회신필요·그 밖의 보기는 null. 같은 분류 배지를 숨기는 데 쓴다. */
-  viewCategory: MailCategory | null
-  /** WP-187 hover 읽음 전환 버튼 노출 — 터치 셸에는 hover 가 없어 렌더하지 않는다(길게 누르기 시트가 담당). */
-  showToggle: boolean
-  /** WP-187 읽음↔안읽음 전환(행 열기와 별개). */
-  onToggleRead: () => void
-  /** WP-1741 별표 켜기/끄기(행 열기와 별개) — 데스크톱·터치 모두. */
-  onToggleFlag: () => void
-  /** WP-962 hover 보관·옮기기·삭제 — 터치 셸·보낸편지함에선 없다(null). 터치는 길게 누르기 시트가 맡는다. */
-  moveActions: MailMoveActions | null
-  /**
-   * 우클릭 메뉴의 메일 동작·링크 대상(WP-1236 링크 → WP-1730 메일 동작 합침) — 데스크톱만(터치 셸은 길게 누르기 시트가 맡는다).
-   * 보관·옮기기·삭제·되살리기 항목은 moveActions 를 같이 쓰고, 읽음 전환은 묶음 안의 onToggleRead 로 받는다.
-   * 핸들러 묶음 대신 만드는 함수를 받는다 — 행마다 렌더 때 묶음·클로저를 만들지 않고 메뉴가 열린 동안만 만든다.
-   */
-  menu?: () => MailRowMenuHandlers
-  /** WP-1742 별표 모아 보기 — 보낸 사람 옆에 원래 메일함 이름 배지(여러 메일함이 한 목록에 섞여 어디 있는 메일인지 보이게). */
-  showFolder?: boolean
-  /** WP-2541 다중 선택 가능 여부 — 데스크톱(터치 셸 아님)이고 별표 보기가 아닐 때만. 체크박스·수정키 클릭이 여기에 달린다. */
-  selectable: boolean
-  /** WP-2541 이 행이 선택 집합에 들어 있는가. */
-  checked: boolean
-  /** WP-2541 선택 조작 — toggle(Ctrl·Cmd 클릭·체크박스) / range(Shift 클릭·Shift+체크박스). */
-  onSelectClick: (mode: 'toggle' | 'range') => void
-}) {
-  const navigate = useNavigate()
-  const [menuAt, setMenuAt] = useState<RowLinkMenuAnchor | null>(null)
-  // WP-2742: 보낸사람·제목 칸 글 — 말줄임으로 잘린 뒷부분을 읽게 칸의 title 에도 같은 글을 쓴다(칸·title 이 어긋나지 않게 한 번만 계산).
-  const fromLabel = m.fromName || m.fromAddress || '(보낸사람 없음)'
-  const displaySubject = mailDisplaySubject(m)
-  // WP-2542 끌어 옮기기 — 끌기가 켜진 보기(데스크톱·옮길 곳 있는 보기)에서만 포인터 리스너가 붙는다. 끌기 중 원본 행은 흐려진다.
-  const { setNodeRef: setDragRef, dragListeners, dragClass } = useMailRowDrag({ id: m.id, subject: displaySubject })
-  // WP-146: 회신필요 판정은 행마다 한 번만 계산. 서버 메일함 보기에서는 AI 배지를 모두 끈다(WP-961).
-  const needsReply = aiSignalsVisible && isNeedsReply(m)
-  const aiCategory = aiSignalsVisible ? m.aiCategory : null
-  // WP-1348: 보기와 같은 분류 배지는 되풀이하지 않는다 — 배지 줄 조건도 이 값을 써 빈 줄이 남지 않게 한다.
-  const categoryBadge = aiCategory && aiCategory !== viewCategory ? aiCategory : null
-  return (
-    // WP-1550: 행은 버튼이 아니다 — role="button" 안에 실제 버튼(읽음 전환·보관·분류 배지 등)이 들어가면
-    // 스크린리더가 안쪽 버튼을 따로 알리지 못한다(WCAG 4.1.2). 마우스·터치로 행 아무 데나 눌러 여는 편의는 행 onClick 으로 남기고,
-    // 키보드·스크린리더 접근점은 첫 줄의 「열기」 버튼(이름 묶음) 하나로 두어 다른 컨트롤과 형제가 되게 한다.
-    // (옛 #577: 바깥을 <button> 으로 감싸면 버튼 중첩이 되어 카드형 클릭 영역으로 전환했던 것의 후속.)
-    <>
-      <div
-        ref={setDragRef}
-        {...dragListeners}
-        data-testid={`mail-row-${m.id}`}
-        // WP-187: 길게 누르기 등 행 단위 위임 처리에서 메시지 id 를 찾기 위한 표식.
-        data-message-id={m.id}
-        // WP-2541 수정키 클릭은 선택(Ctrl·Cmd 토글, Shift 범위), 그냥 클릭은 기존처럼 열기. 터치·별표 보기(selectable=false)는 항상 열기.
-        onClick={(e) => {
-          // 키보드 Enter·Space 로 낸 click(detail 0)은 수정 키가 실려 와도 선택이 아니라 열기다 — 실제 포인터 클릭만 선택으로 본다.
-          const pointer = e.detail > 0
-          if (selectable && pointer && (e.ctrlKey || e.metaKey)) onSelectClick('toggle')
-          else if (selectable && pointer && e.shiftKey) onSelectClick('range')
-          else onSelect()
-        }}
-        // Shift 클릭 때 브라우저가 글자 범위를 선택(파랗게 칠함)하지 않게 막는다.
-        onMouseDown={selectable ? (e) => { if (e.shiftKey) e.preventDefault() } : undefined}
-        onContextMenu={
-          menu
-            ? (e) => {
-                const at = rowLinkMenuAnchorFromContextMenu(e)
-                if (!at) return
-                e.preventDefault()
-                setMenuAt(at)
-              }
-            : undefined
-        }
-        className={cn(
-          // group — 안의 읽음 전환 버튼을 행 hover 에 맞춰 드러낸다(WP-187).
-          'group relative flex w-full cursor-pointer flex-col gap-0.5 border-b px-4 py-3 text-left transition-colors',
-          // WP-1550: 열기 버튼은 자체 outline 을 끄고(outline-none) 행 전체가 전역 초점 테두리(outline-ring/50)와 같은 모양으로 초점을 그린다.
-          'has-[[data-row-open]:focus-visible]:outline-2 has-[[data-row-open]:focus-visible]:-outline-offset-2 has-[[data-row-open]:focus-visible]:outline-ring/50',
-          // 선택은 배경만 — 막대는 안 읽음 표시(아래, 같은 자리·같은 색)와 겹치고, 굵기도 안 읽음 표시라 둘 다 쓰지 않는다.
-          open || sheetTarget || checked ? SELECTED_BG_CLASS : 'hover:bg-accent/50',
-          dragClass,
-        )}
-      >
-        {/* WP-155: 안 읽음은 굵기만으로는 훑어볼 때 잘 안 보여 왼쪽 primary 막대로 보강.
-            글자색은 바꾸지 않는다(AI 배지 색과 경쟁 방지). 장식이라 SR 에서 제외. */}
-        {!m.seen && (
-          <span
-            aria-hidden="true"
-            data-testid={`mail-unread-bar-${m.id}`}
-            className="absolute inset-y-0 left-0 w-[3px] bg-primary"
-          />
-        )}
-        <span className="flex min-w-0 items-center gap-2">
-          {/* WP-2541 선택 체크박스 — 별 앞의 형제(열기 버튼 안에 넣으면 버튼 중첩, WP-1550). 클릭은 행 열기로 올라가지 않는다. */}
-          {selectable && (
-            <input
-              type="checkbox"
-              data-testid={`mail-row-select-${m.id}`}
-              aria-label={`${fromLabel} ${displaySubject} 메일 선택`}
-              checked={checked}
-              // 상태는 onClick 이 바꾼다(Shift 여부를 알아야 해서) — 제어 입력이 요구하는 onChange 는 빈 함수.
-              onChange={() => {}}
-              onClick={(e) => {
-                e.stopPropagation()
-                onSelectClick(e.shiftKey ? 'range' : 'toggle')
-              }}
-              className="h-4 w-4 shrink-0 cursor-pointer accent-primary"
-            />
-          )}
-          {/* WP-1741 별표 — 열기 버튼 앞(형제). 안쪽에 넣으면 버튼 중첩이 된다(WP-1550). */}
-          <MailRowStar id={m.id} flagged={m.flagged} onToggle={onToggleFlag} />
-          {/* WP-1325: 이름과 「외부」 태그를 한 묶음으로 — 태그가 이름 바로 뒤에 붙고, 긴 이름만 줄여 태그는 늘 보인다.
-              WP-1550: 이 묶음이 키보드·스크린리더의 「열기」 버튼이다 — 옛 행의 aria-label(발신자 + 제목, 스니펫·날짜 제외 #699)과
-              aria-current 를 가져온다. 자체 onClick 은 두지 않는다 — 클릭·Enter·Space 의 click 이 행 onClick 으로 올라가 한 번만 연다. */}
-          <button
-            type="button"
-            data-row-open
-            data-testid={`mail-row-open-${m.id}`}
-            // a11y(#699): 발신자+제목만으로 accessible name 구성 — 스니펫/AI배지/날짜까지 섞이면 장문화되어 SR 청취성 저하(WCAG 1.3.1/4.1.2).
-            // WP-1325: 외부 메일은 이름 뒤에 「외부」를 붙여 화면 읽기 프로그램에도 태그와 같은 정보를 준다.
-            aria-label={`${fromLabel}${m.externalSender ? ' (외부)' : ''} ${displaySubject}${m.confidential ? ' (기밀)' : ''}`}
-            aria-current={open ? 'true' : undefined}
-            className="flex min-w-0 flex-1 items-center gap-1.5 text-left outline-none"
-          >
-            {/* WP-2742: 말줄임(truncate)으로 잘린 긴 이름의 뒷부분을 마우스를 올려 읽게 칸 글과 같은 title 을 붙인다. */}
-            <span
-              title={fromLabel}
-              className={cn(
-                'min-w-0 truncate text-sm',
-                m.seen ? 'text-foreground' : 'font-semibold',
-              )}
-            >
-              {fromLabel}
-            </span>
-            {/* WP-1325: 외부 메일만 「외부」 태그 — Outlook·Gmail 처럼 내부 메일은 표시하지 않아 목록을 덜 시끄럽게 하고 외부를 눈에 띄게 한다.
-                외부 = 보낸 사람이 이 워크스페이스 구성원이 아님(서버 판정, 도메인 추정 없음). */}
-            {/* WP-1742 별표 모아 보기 — 원래 메일함 이름(받은편지함·보관·내 메일함 이름) 회색 작은 배지. 서버가 이름을 주지 않으면 없다. */}
-            {showFolder && m.folderName && (
-              <span
-                data-testid={`mail-row-folder-${m.id}`}
-                title={`${m.folderName} 메일함`}
-                className="max-w-28 shrink-0 truncate rounded-full bg-muted px-1.5 py-0.5 text-xs leading-4 text-muted-foreground"
-              >
-                {m.folderName}
-              </span>
-            )}
-            {m.externalSender && (
-              <span
-                data-testid={`mail-external-${m.id}`}
-                title="조직 밖에서 온 메일입니다"
-                className="shrink-0 rounded-full border border-amber-300 bg-amber-50 px-1.5 py-0.5 text-xs leading-4 font-medium text-amber-700 dark:border-amber-500/40 dark:bg-amber-500/10 dark:text-amber-300"
-              >
-                외부
-              </span>
-            )}
-          </button>
-          {m.hasAttachment && <Paperclip className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />}
-          {moveActions && <MailRowMoveActions id={m.id} actions={moveActions} />}
-          {showToggle && (
-            // WP-187: hover 시 읽음/안읽음 전환 — 행 열기와 분리(stopPropagation).
-            // display 대신 opacity 로 숨겨 탭 순서에 남긴다 — 키보드 포커스 시에도 드러난다(접근성).
-            // WP-237: 터치(coarse) ≥1024 태블릿에선 숨은 채로 남으므로 탭이 닿지 않게 pointer-events 를 끈다 — 탭은 행 열기로 간다.
-            // (휴대폰 폭은 showToggle=false 로 아예 렌더 안 함. 읽음 전환은 메일 열기·상세 툴바로 대신한다.)
-            <button
-              type="button"
-              data-testid={`mail-row-toggle-read-${m.id}`}
-              aria-label={toggleReadLabel(m.seen)}
-              title={toggleReadLabel(m.seen)}
-              onClick={(e) => {
-                e.stopPropagation()
-                onToggleRead()
-              }}
-              className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-md border bg-background text-muted-foreground opacity-0 outline-none transition-opacity hover:text-foreground focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-ring/40 group-hover:opacity-100 pointer-coarse:pointer-events-none"
-            >
-              {m.seen ? <Mail className="h-3.5 w-3.5" /> : <MailOpen className="h-3.5 w-3.5" />}
-            </button>
-          )}
-          <span className="shrink-0 text-xs text-muted-foreground">
-            {formatReceivedAt(m.receivedAt)}
-          </span>
-        </span>
-        {/* WP-2742: 말줄임으로 잘린 긴 제목을 마우스로 읽게 칸 글(머리말을 뺀 표시 제목)과 같은 title 을 붙인다. */}
-        <span title={displaySubject} className={cn('truncate text-sm', m.seen ? 'text-muted-foreground' : 'font-medium')}>
-          {/* WP-2030: 받은 기밀 메일은 서버가 붙인 「[기밀]」 머리말을 빼고 아래 배지로 보인다. */}
-          {displaySubject}
-        </span>
-        {m.snippet && (
-          <span
-            data-testid={`mail-snippet-${m.id}`}
-            // a11y(#699): 시각적으로는 유지하되 행 accessible name(aria-label)에 중복 포함되지
-            // 않도록 SR 에서 제외.
-            aria-hidden="true"
-            className="truncate text-xs text-muted-foreground"
-          >
-            {m.snippet}
-          </span>
-        )}
-        {/* WP-146: 회신필요 = AI 판정 && 안 읽음 — 읽으면 배지 숨김. 분류 배지는 클릭 필터. */}
-        {(categoryBadge || needsReply || m.confidential || (pendingVisible && m.categoryPending)) && (
-          <span className="mt-0.5 flex items-center gap-1">
-            {/* 기밀 배지(WP-2030) — 본문을 열기 전에도 서버가 판정해 내려준 값으로 보인다. */}
-            {m.confidential && <MailConfidentialBadge />}
-            {/* AI 분류 배지 — 클릭 시 해당 분류 필터로 이동(onClick + stopPropagation 으로 행 선택과 분리). */}
-            {categoryBadge &&
-              (m.categoryByMe ? (
-                // WP-1341 내가 직접 바꾼 분류 — AI 판단이 아니라 AI 배지(✨·AI 색)가 아닌 일반 칩(같은 크기·모양)에 사람 아이콘 +
-                // 「내가 정한 분류」. 클릭하면 AI 배지처럼 그 분류 보기로 간다. 개인 비서 분류는 따로 표시하지 않는다(소음).
-                <button
-                  type="button"
-                  data-testid={`mail-badge-category-${m.id}`}
-                  title="내가 정한 분류"
-                  onClick={(e) => {
-                    e.stopPropagation()
-                    navigate(mailViewHref(m.accountId, categoryBadge as MailCategory, false))
-                  }}
-                  className="inline-flex flex-none items-center gap-1 rounded-full bg-muted px-1.5 py-0.5 text-xs font-semibold text-muted-foreground hover:opacity-90"
-                >
-                  <User className="h-3 w-3" aria-hidden data-testid={`mail-badge-by-me-${m.id}`} />
-                  {categoryBadge}
-                </button>
-              ) : (
-                <AiSignalBadge
-                  variant="info"
-                  data-testid={`mail-badge-category-${m.id}`}
-                  onClick={(e) => {
-                    e.stopPropagation()
-                    navigate(mailViewHref(m.accountId, categoryBadge as MailCategory, false))
-                  }}
-                >
-                  {categoryBadge}
-                </AiSignalBadge>
-              ))}
-            {pendingVisible && m.categoryPending && (
-              // WP-186: 분류가 없는 메일 — 업무 보기에 섞여 있는 이유를 알려 주는 점선 배지(클릭 없음).
-              // WP-1347: 재시도를 모두 소진한 최종 실패면 title 로만 알린다(배지 문구는 그대로).
-              <span
-                data-testid={`mail-badge-pending-${m.id}`}
-                title={m.categoryFailed ? '분류하지 못했습니다' : undefined}
-                className="rounded-full border border-dashed border-muted-foreground/50 px-2 py-0.5 text-xs leading-4 text-muted-foreground dark:border-muted-foreground/70"
-              >
-                분류 전
-              </span>
-            )}
-            {/* 회신필요 배지 — action 변형으로 사용자 행동 필요를 강조. 읽으면 숨김. */}
-            {needsReply && (
-              <AiSignalBadge variant="action" data-testid={`mail-badge-needsreply-${m.id}`}>
-                답장필요
-              </AiSignalBadge>
-            )}
-          </span>
-        )}
-      </div>
-      {/* 행 밖(형제)에 둔다 — 포털 안 클릭도 React 트리로는 행에 올라와 행 열기(onClick)가 함께 불린다. */}
-      {/* 열린 동안만 그린다 — 줄마다 메뉴를 늘 마운트하지 않게. */}
-      {menu && menuAt && (
-        <MailRowContextMenu m={m} anchor={menuAt} onClose={() => setMenuAt(null)} moveActions={moveActions} handlers={menu()} />
-      )}
-    </>
-  )
 }
 
 /** 서버 메일함 상태 줄과 빈 목록이 함께 쓰는 조회·동기화 결과(WP-1963). */
@@ -1393,6 +1011,29 @@ function mailListResultText(count: number | undefined, searching: boolean, unrea
 }
 
 /**
+ * WP-2982 고른 행 id 를 처리할 메일 id 로 푼다 — 대화로 묶기일 때만 묶음 행을 대화 메일 전부로. 한 통씩이면 그대로(요청·순서가 지금과 같다).
+ * 끌어 놓기 메모 안에서도 쓰도록 렌더 밖 함수로 둔다.
+ */
+function expandForAction(rowIds: number[], grouping: boolean, rows: EmailMessageSummary[] | undefined): { ids: number[]; truncated: boolean } {
+  return grouping ? expandRowIds(rowIds, rows ?? []) : { ids: rowIds, truncated: false }
+}
+
+/**
+ * 일괄·대화 작업의 100통 상한 확인 — 처리할 메일 id 로 판정해 넘으면 오류 토스트를 띄우고 null(부른 쪽은 요청·낙관 갱신 없이 그친다).
+ * 넘지 않으면 받은 값을 그대로 돌려준다.
+ */
+function withinBulkLimit<T extends { ids: number[] }>(r: T): T | null {
+  if (!bulkOverLimit(r.ids.length)) return r
+  toast.error(MAIL_BULK_LIMIT_MESSAGE)
+  return null
+}
+
+/** WP-2982 서버가 대화 메일 id 를 상한까지만 줬으면 실행 뒤 알린다. */
+function notifyPartial(truncated: boolean) {
+  if (truncated) toast('일부만 처리됩니다')
+}
+
+/**
  * 받은편지함/보낸편지함 — 좌측 메시지 목록(검색·동기화) + 우측 본문(마스터-디테일).
  * 계정은 /mail/:accountId 로 선택하며, accountId 가 없으면 첫 계정으로 리다이렉트한다.
  * 폴더 토글: ?folder=sent → SENT, 기본 INBOX.
@@ -1461,15 +1102,22 @@ function MailInbox() {
   // 탭 제목 — 「{폴더} · 메일」(WP-814). 계정이 없으면(연결 안내 화면) 폴더가 없으니 「메일」만.
   useDocumentTitle([(accounts?.length ?? 0) > 0 && view.title, '메일'])
 
+  // WP-2982 「목록 보기」가 「대화로 묶기」면 대화 묶음으로 받는다 — 별표 모아 보기·휴지통·검색은 한 통씩.
+  // 서버 메일함 보기에서 메일함 목록을 아직 못 받았으면(휴지통인지 모름) 묶지 않는다 — 휴지통이 한 번이라도 묶어 요청되지 않게.
+  const listView = useMailListView()
+  const trashView = folderView && (currentFolder == null || currentFolder.role === 'TRASH')
+  const grouping = shouldGroup(listView, { flaggedView, trashView, search })
+  const listViewParam = grouping ? ('conversation' as const) : undefined
   // WP-1908: 목록 오류 안내(LoadErrorState)가 쿼리 결과를 통째로 받아 다시 시도·잠금을 처리한다.
   const messagesQuery = useMailMessages(
     accountIdNum, folderParam, search, view.unreadOnly, view.apiCategory, view.kind === 'needsReply',
-    { folderId: view.folderId, flagged: flaggedView },
+    { folderId: view.folderId, flagged: flaggedView, view: listViewParam },
   )
   // 동기화 완료를 기다릴 목록은 현재 화면의 전체 쿼리 키로 좁힌다 — 같은 계정의 다른 검색·폴더까지 기다리지 않는다.
+  // WP-2982: 목록 훅과 같은 키여야 하므로 묶음 보기(view)도 넣는다.
   const mailListQueryKey = useMemo(
-    () => mailMessageKeys.list(accountIdNum ?? 0, folderParam, search, view.unreadOnly, view.apiCategory, view.kind === 'needsReply', view.folderId, flaggedView),
-    [accountIdNum, folderParam, search, view.unreadOnly, view.apiCategory, view.kind, view.folderId, flaggedView],
+    () => mailMessageKeys.list(accountIdNum ?? 0, folderParam, search, view.unreadOnly, view.apiCategory, view.kind === 'needsReply', view.folderId, flaggedView, listViewParam),
+    [accountIdNum, folderParam, search, view.unreadOnly, view.apiCategory, view.kind, view.folderId, flaggedView, listViewParam],
   )
   // 목록 안내용 — 목록 키가 바뀌면 이전 보기의 오류를 잇지 않는다(WP-2578).
   const listErrorProps = useMailLoadErrorProps(messagesQuery, mailListQueryKey)
@@ -1526,6 +1174,14 @@ function MailInbox() {
   // 유지 집합의 한 행을 넣거나 바꾼다(키가 바뀐 뒤 늦게 와도 새 보기에 새지 않게 현재 키로 쓴다).
   const putKept = (id: number, row: EmailMessageSummary) =>
     setKept((k) => ({ key: keepKey, rows: new Map(k.key === keepKey ? k.rows : []).set(id, row) }))
+  // WP-2982 유지 스냅샷에 넣을 읽음 처리본 — 묶음 행은 대화 기준 안 읽음(conversation.unread)도 함께 맞춘다.
+  // 유지 스냅샷은 서버가 목록에서 뺀 행(= 대화에 안 읽은 메일이 더는 없다)을 되살리는 용도이고 서버 행이 있으면 서버 행이 이기므로,
+  // seen 만 바꾸면 되살린 묶음 행이 읽었는데도 굵게·막대로 남는다(toggleConversationRead 와 같은 규칙).
+  const keptCopy = (row: EmailMessageSummary, seen: boolean): EmailMessageSummary => ({
+    ...row,
+    seen,
+    conversation: row.conversation && { ...row.conversation, unread: !seen },
+  })
   // 유지 집합에서 행들을 뺀다(옮기기·완전 삭제 — 목록에서 사라진 행이 스냅샷으로 되살아나지 않게). 다른 보기의 집합이면 그대로 둔다.
   const dropKept = (ids: readonly number[]) =>
     setKept((k) => (k.key !== keepKey ? k : { key: keepKey, rows: new Map([...k.rows].filter(([id]) => !ids.includes(id))) }))
@@ -1540,36 +1196,54 @@ function MailInbox() {
   const found = messages?.find((m) => m.id === selectedId) ?? null
   const [remembered, setRemembered] = useState<EmailMessageSummary | null>(null)
   if (found && found !== remembered) setRemembered(found)
-  const selectedSummary = found ?? (remembered?.id === selectedId ? remembered : null)
+  // WP-2982 펼친 대화에서 연 메일(목록 행이 아닐 수 있다) — 다른 메일이 열려 있다가 누르면 URL 이 바뀌기 전 렌더에서 위 found 가
+  // remembered 를 앞 메일로 덮어써 요약을 잃는다(읽기 창 작업 범위·AI 컨텍스트가 비게 된다). 그래서 따로 두고 열린 id 와 맞을 때만 쓴다.
+  const [openedChild, setOpenedChild] = useState<EmailMessageSummary | null>(null)
+  const selectedSummary = found ?? (remembered?.id === selectedId ? remembered : null) ?? (openedChild?.id === selectedId ? openedChild : null)
   // WP-187 읽음/안읽음 전환 — 새 훅은 모두 아래 !accountId 조기 return 보다 앞에 둔다(훅 순서).
   const toggleRead = useToggleRead()
   // WP-2541 일괄 읽음 — 낙관 갱신·무효화·실패 토스트를 한 번만 하는 묶음 처리.
   const bulkRead = useBulkMarkRead()
+  // WP-2982 읽은 대화 묶음의 「안 읽음으로 표시」 — 대화 메일 전부를 한 묶음으로 안 읽음 처리한다.
+  const bulkUnread = useBulkMarkUnread()
   // WP-1741 별표 켜기/끄기 — 목록 행 별·읽기 창 단추·휴대폰 ⋯ 메뉴 공용.
   const toggleFlag = useToggleFlag()
   // 터치 셸에는 hover 가 없어 행 전환 버튼을 렌더하지 않는다.
   const touchShell = useIsTouchShell()
+  /**
+   * WP-2982 낙관적으로 바꾼 유지 스냅샷을 실패한 id 만 이전 값으로 되돌린다(이전 값이 없던 행은 뺀다) — 실패한 통만 되돌리는 applyToggle 과 같은 규칙.
+   * 함수형 갱신이라 그 사이 보기가 바뀌었으면(키 불일치) 건드리지 않는다.
+   */
+  const restoreKept = (prev: ReadonlyMap<number, EmailMessageSummary | undefined>, failedIds: readonly number[]) => {
+    if (!failedIds.some((id) => prev.has(id))) return
+    setKept((k) => {
+      if (k.key !== keepKey) return k
+      const rows = new Map(k.rows)
+      for (const id of failedIds) {
+        if (!prev.has(id)) continue
+        const before = prev.get(id)
+        if (before) rows.set(id, before)
+        else rows.delete(id)
+      }
+      return { key: keepKey, rows }
+    })
+  }
   /**
    * 한 통 읽음 전환 + "안 읽은 메일만" 유지 스냅샷 동기화(F19).
    * - 유지 중인 행이면 스냅샷 seen 도 바꾼다 — 서버 목록에 없는 행은 낙관 갱신이 닿지 않아 스냅샷이 화면 값이다.
    * - 안 읽은 메일만 보기에서 읽음 처리한 행은 열람과 같이 유지 집합에 넣는다(재조회로 즉시 사라지지 않게).
    * 실패하면 훅이 목록 캐시를 되돌리고, 여기서는 스냅샷만 이전 값으로 되돌린다.
    */
-  const applyToggle = (id: number, seen: boolean) => {
+  const applyToggle = (id: number, seen: boolean, onSettled?: () => void) => {
     const prevKept = keptRows?.get(id)
     const row = findRow(id)
-    if (row && (prevKept || (view.unreadOnly && seen))) putKept(id, { ...row, seen })
+    if (row && (prevKept || (view.unreadOnly && seen))) putKept(id, keptCopy(row, seen))
     toggleRead.mutate(
       { id, seen },
       {
-        onError: () =>
-          setKept((k) => {
-            if (k.key !== keepKey) return k
-            const rows = new Map(k.rows)
-            if (prevKept) rows.set(id, prevKept)
-            else rows.delete(id)
-            return { key: keepKey, rows }
-          }),
+        // 호출부가 끝난 뒤 더 맞출 것이 있으면(펼친 메일의 읽음 전환이 묶음 행 안 읽음을 다시 받는다) 성공·실패 모두 부른다.
+        onSettled,
+        onError: () => restoreKept(new Map([[id, prevKept]]), [id]),
       },
     )
   }
@@ -1586,7 +1260,7 @@ function MailInbox() {
         return
       }
       const row = findRow(id)
-      if (view.unreadOnly && row) putKept(id, { ...row, seen: true })
+      if (view.unreadOnly && row) putKept(id, keptCopy(row, true))
     },
   )
   /**
@@ -1914,17 +1588,24 @@ function MailInbox() {
    * 보낸 메일일 수도 있어 삭제도 보이지 않는다).
    */
   const NO_MOVE: { avail: typeof moveAvail; targets: typeof moveTargets } = { avail: { archive: false, move: false, trash: false, restore: false }, targets: [] }
+  // WP-2982 대화 묶음을 펼쳐 연 다른 메일함 메일(받은편지함 보기에서 연 보낸편지함 회신 등)인가 — 읽기 창이 지금 보기의 작업(보관·옮기기·삭제·분류)을
+  // 그대로 보이면 안 되므로, 별표 보기처럼 그 메일 자신의 메일함(folderRole·folderId)으로 판정한다. 메일함 값을 모르는 행은 지금 메일함 메일과 같게 둔다.
+  const openedRow = selectedSummary && withMovePatch(selectedSummary, movePatches)
+  const openedOutside = !flaggedView && mailRowOutsideView(view, openedRow)
   const rowMove = (id: number) => {
-    if (!flaggedView) return { avail: moveAvail, targets: moveTargets }
+    const outside = openedOutside && openedRow?.id === id
+    if (!flaggedView && !outside) return { avail: moveAvail, targets: moveTargets }
     const found =
       fetchedMessages?.find((r) => r.id === id) ?? findRow(id) ?? (selectedSummary?.id === id ? selectedSummary : undefined)
     // 대기 중인 옮기기가 있으면 목적지 메일함으로 판정한다 — 옛 메일함 값이면 같은 「보관」이 다시 보이고 같은 이동이 또 쌓인다.
     const row = found && withMovePatch(found, movePatches)
-    const scope = mailRowMoveScope(view, folders, row)
+    // 별표 보기가 아닌데 밖 메일이면 별표 보기와 같은 규칙(mailRowMoveScope 는 별표 보기에서만 메일 자신의 메일함으로 바꾼다)을 쓴다.
+    const scope = mailRowMoveScope(flaggedView ? view : { kind: 'flagged', folderId: null }, folders, row)
     return scope ? { avail: mailMoveAvailability(scope, folders), targets: mailMoveTargets(scope, folders) } : NO_MOVE
   }
   // 모바일 「옮기기」 바텀 시트의 대상 메일(길게 누르기 시트·상세 ⋯ 메뉴에서 연다).
-  const [moveSheetIds, setMoveSheetIds] = useState<number[] | null>(null)
+  // WP-2982 partial — 옮길 메일이 잘린 대화 묶음에서 왔는가(고른 뒤 「일부만 처리됩니다」를 알린다).
+  const [moveSheet, setMoveSheet] = useState<{ ids: number[]; partial: boolean } | null>(null)
   /**
    * 옮기기 예약 — 열린 메일이면 상세를 닫고, 유지 스냅샷에서도 빼 행이 되살아나지 않게 한 뒤 대기열에 넣는다.
    * 서버 요청은 실행 취소 토스트가 닫힐 때 나간다(lib/mailMoveQueue).
@@ -1969,10 +1650,26 @@ function MailInbox() {
   // 데스크톱에서 고른 뒤 터치 셸·별표 보기로 바뀌면 보이지 않는 선택이 남지 않게 렌더 중에 비운다.
   if (!selectable && selState.sel.ids.length > 0) setSelState({ key: keepKey, sel: EMPTY_MAIL_SELECTION })
   const visibleOrder = useMemo(() => (messages ?? []).map((m) => m.id), [messages])
+  // 보이는 행 id 집합 — 펼침 줄이기·선택 줄이기가 함께 쓴다(렌더마다 새로 만들지 않게).
+  const visibleSet = useMemo(() => new Set(visibleOrder), [visibleOrder])
+  // WP-2982 펼친 대화 묶음(대표 id). 목록이 새로 고쳐져(60초 폴링 등) 대표가 바뀌거나 사라지면 남은 대표만 남긴다 —
+  // 렌더 중 상태 맞추기(이 파일의 kept·nextPage 와 같은 패턴). pruneExpanded 는 빠진 것이 없으면 같은 집합이라 다시 돌지 않는다.
+  // 목록을 아직 못 받은 동안(messages 없음)은 건드리지 않는다.
+  const [expandedConv, setExpandedConv] = useState<Set<number>>(() => new Set())
+  if (messages) {
+    const pruned = pruneExpanded(expandedConv, visibleSet)
+    if (pruned !== expandedConv) setExpandedConv(pruned)
+  }
+  const toggleConvExpanded = (id: number) =>
+    setExpandedConv((s) => {
+      const next = new Set(s)
+      if (!next.delete(id)) next.add(id)
+      return next
+    })
   // 렌더에 쓰는 선택 — 목록에서 사라진 행(옮김·재조회)은 뺀다.
   const liveSel = useMemo(
-    () => (selectable ? pruneSelection(selState.key === keepKey ? selState.sel : EMPTY_MAIL_SELECTION, new Set(visibleOrder)) : EMPTY_MAIL_SELECTION),
-    [selState, keepKey, visibleOrder, selectable],
+    () => (selectable ? pruneSelection(selState.key === keepKey ? selState.sel : EMPTY_MAIL_SELECTION, visibleSet) : EMPTY_MAIL_SELECTION),
+    [selState, keepKey, visibleSet, selectable],
   )
   const selectedSet = useMemo(() => new Set(liveSel.ids), [liveSel])
   // ===== WP-2542 끌어 옮기기 =====
@@ -1991,16 +1688,22 @@ function MailInbox() {
                 lead,
                 (messages ?? []).filter((m) => selectedSet.has(m.id)).map((m) => ({ id: m.id, subject: mailDisplaySubject(m) })),
               ),
-            onDrop: (ids: number[], target: MailMoveTarget) => {
+            onDrop: (rowIds: number[], target: MailMoveTarget) => {
+              // WP-2982 끌어 놓은 묶음에 대화 묶음 행이 끼면 선택 막대처럼 그 대화 메일 전부로 풀고 상한도 푼 개수로 본다.
               // 선택 막대와 같은 상한 — 넘으면 오류 토스트만, 요청·숨김·선택 변화 없음.
-              if (bulkOverLimit(ids.length)) toast.error(MAIL_BULK_LIMIT_MESSAGE)
-              else startMoveRef.current(ids, target)
+              const r = withinBulkLimit(expandForAction(rowIds, grouping, messages))
+              if (!r) return
+              startMoveRef.current(r.ids, target)
+              notifyPartial(r.truncated)
             },
           }
         : null,
-    [selectable, view, folders, messages, selectedSet, startMoveRef],
+    [selectable, view, folders, messages, selectedSet, startMoveRef, grouping],
   )
   useMailDragSource(dragSource)
+  // WP-2982 대화 묶음 행으로 그리고 다루는 행인가 — 대화로 묶기이고 2통 이상 대화일 때.
+  // 위 끌기 메모보다 뒤에 둔다 — grouping 을 잡은 함수가 앞에 있으면 React Compiler 가 메모 의존값(grouping)이 바뀔 수 있다고 보고 최적화를 건너뛴다.
+  const isGroupRow = (m: EmailMessageSummary) => grouping && isConversationRow(m)
   const clearSelection = () => setSelState({ key: keepKey, sel: EMPTY_MAIL_SELECTION })
   // 막대 안 단추·메뉴로 막대가 사라지면 초점을 잃은 채 body 로 떨어진다 — 목록 영역으로 옮겨 키보드 사용자가 이어 쓰게 한다.
   // 막대가 지워진 뒤(다음 프레임)에 옮긴다. 마우스 사용자에게 링이 보이지 않게 목록 영역은 outline-none.
@@ -2032,44 +1735,109 @@ function MailInbox() {
     const next = mode === 'range' ? rangeSelection(base, visibleOrder, id) : toggleSelection(base, id)
     setSelState({ key: keepKey, sel: next })
   }
-  /** 일괄 작업 실행 — 100통 상한을 넘으면 알리고 아무것도 하지 않는다(선택 유지). 실행하면 선택을 푼다. */
-  const runBulk = (fn: (ids: number[]) => void) => {
-    const ids = [...liveSel.ids]
-    if (bulkOverLimit(ids.length)) {
-      toast.error(MAIL_BULK_LIMIT_MESSAGE)
-      return
-    }
-    fn(ids)
-    clearSelectionKeepFocus()
+  // ===== WP-2982 대화 묶음 단위 작업 =====
+  /**
+   * 목록 캐시의 묶음 행 안 읽음(conversation.unread)을 바로 바꾼다 — 일괄 읽음 훅은 메일의 seen 만 고치는데 묶음 행의 굵게·막대는
+   * 대화 기준이라, 고치지 않으면 다음 목록 갱신(최대 60초)까지 안 읽음으로 남는다. 끝나면 refreshConversations 가 서버 값으로 맞춘다.
+   */
+  const patchConversationUnread = (repIds: ReadonlySet<number>, unread: boolean) =>
+    qc.setQueriesData<MailListCache>({ queryKey: ['mail-messages'], exact: false }, (old) =>
+      mapMailListCache(old, (m) => (repIds.has(m.id) && m.conversation ? { ...m, conversation: { ...m.conversation, unread } } : m)),
+    )
+  /** 대화 단위 읽음 전환 뒤 목록(대화 기준 안 읽음)·펼친 대화(메일별 읽음)를 다시 받는다. */
+  const refreshConversations = () => {
+    void qc.invalidateQueries({ queryKey: ['mail-messages', accountIdNum] })
+    void qc.invalidateQueries({ queryKey: mailMessageKeys.conversationAll() })
   }
-  // 일괄 읽음 — 안 읽은 행만 한 묶음으로 보낸다(낙관 갱신·무효화·실패 토스트는 한 번). 100통 상한은 runBulk 가 지킨다.
-  const markSelectedRead = () =>
-    runBulk((idList) => {
-      const ids = new Set(idList)
-      const unread = (messages ?? []).filter((m) => ids.has(m.id) && !m.seen)
-      if (unread.length === 0) return
-      // 「안 읽은 메일만」 보기·유지 스냅샷 처리는 한 통 읽음(applyToggle)과 같게 — 실패한 통만 이전 값으로 되돌린다.
-      const prevKept = new Map(unread.map((m) => [m.id, keptRows?.get(m.id)]))
-      for (const m of unread) if (prevKept.get(m.id) || view.unreadOnly) putKept(m.id, { ...m, seen: true })
-      bulkRead.mutate(
-        unread.map((m) => m.id),
-        {
-          onSuccess: (failed) => {
-            if (failed.length === 0) return
-            setKept((k) => {
-              if (k.key !== keepKey) return k
-              const rows = new Map(k.rows)
-              for (const id of failed) {
-                const prev = prevKept.get(id)
-                if (prev) rows.set(id, prev)
-                else rows.delete(id)
-              }
-              return { key: keepKey, rows }
-            })
-          },
-        },
-      )
+  /**
+   * 묶음 행 읽음 전환(hover ✉·우클릭·길게 누르기 시트) — 방향은 대화 기준(안 읽은 메일이 있으면 읽음으로), 대상은 대화의 지금 메일함 메일 전부.
+   * 대표 메일 한 통의 seen 으로 정하면 대표만 읽은 대화가 「안 읽음으로 표시」로 보여 뜻과 반대로 간다.
+   */
+  const toggleConversationRead = (m: EmailMessageSummary) => {
+    const toSeen = conversationUnread(m)
+    // 선택 막대·보관·옮기기와 같은 100통 상한(푼 개수) — 넘으면 알리고 요청·낙관 갱신 없이 그친다.
+    const r = withinBulkLimit(expandRow(m))
+    if (!r) return
+    patchConversationUnread(new Set([m.id]), !toSeen)
+    // WP-2982 스냅샷을 바꾸기 전 값을 쥐어 둔다 — 요청이 실패하면 낙관적으로 바꾼 스냅샷이 화면 값으로 남지 않게 되돌린다(applyToggle 과 같은 규칙).
+    const prevKept = new Map([[m.id, keptRows?.get(m.id)]])
+    if (view.unreadOnly || keptRows?.has(m.id)) putKept(m.id, keptCopy(m, toSeen))
+    const bulk = toSeen ? bulkRead : bulkUnread
+    bulk.mutate(r.ids, {
+      // 일부 통만 실패해도 대표(이 행)가 실패했으면 되돌린다. 요청 전체가 실패하면(onError) 무조건 되돌린다.
+      onSuccess: (failed) => restoreKept(prevKept, failed),
+      onError: () => restoreKept(prevKept, [m.id]),
+      onSettled: refreshConversations,
     })
+    notifyPartial(r.truncated)
+  }
+  /**
+   * 묶음 행의 보관·옮기기·삭제 — hover 단추와 우클릭 메뉴가 같은 묶음을 쓴다(MessageRow 가 하나로 넘긴다). 대상은 대화의 지금 메일함 메일 전부.
+   * 「삭제」는 휴지통으로 옮기기다. 휴지통·별표 보기는 묶지 않으므로 되살리기·완전히 삭제는 없다.
+   */
+  const conversationMoveActions = (m: EmailMessageSummary): MailMoveActions | null => {
+    const { avail, targets } = rowMove(m.id)
+    if (!(avail.archive || avail.move || avail.trash)) return null
+    const run = (target: MailMoveTarget) => {
+      const r = withinBulkLimit(expandRow(m))
+      if (!r) return
+      startMove(r.ids, target)
+      notifyPartial(r.truncated)
+    }
+    return {
+      avail: { ...avail, restore: false },
+      targets,
+      onArchive: () => run({ kind: 'ARCHIVE' }),
+      onTrash: () => run({ kind: 'TRASH' }),
+      onMove: run,
+      onRestore: () => {},
+    }
+  }
+  /**
+   * 일괄 작업 실행 — 100통 상한을 넘으면 알리고 아무것도 하지 않는다(선택 유지). 실행하면 선택을 푼다.
+   * WP-2982 대화로 묶기면 실행 직전에 묶음 행 id 를 그 대화의 지금 메일함 메일 전부로 풀고(expandRowIds) 상한도 푼 개수로 판정한다 —
+   * 선택 자체는 보이는 행 id 로 두어 Shift 범위·전체 선택이 그대로 돈다. fn 은 푼 id 와 고른 행 id 를 함께 받는다.
+   * 서버가 id 를 잘라 준 묶음이 끼면 실행 뒤 「일부만 처리됩니다」.
+   */
+  const runBulk = (fn: (ids: number[], rowIds: number[]) => void) => {
+    const rowIds = [...liveSel.ids]
+    const r = withinBulkLimit(expandForAction(rowIds, grouping, messages))
+    if (!r) return
+    fn(r.ids, rowIds)
+    clearSelectionKeepFocus()
+    notifyPartial(r.truncated)
+  }
+  // 일괄 읽음 — 안 읽은 행만 한 묶음으로 보낸다(낙관 갱신·무효화·실패 토스트는 한 번).
+  // WP-2982 묶음 행은 대화에 안 읽은 메일이 있으면(conversation.unread) 그 대화의 지금 메일함 메일 전부를 보낸다 —
+  // 목록 행이 아닌 메일(대표 밖)의 읽음 값은 모르므로 대화 기준으로 정하고, 보통 행은 지금처럼 이 메일의 읽음으로 정한다.
+  // 100통 상한은 runBulk 의 사전 판정(고른 묶음 전부를 푼 개수)을 쓰지 않고 실제로 보낼 id(sendIds)로 직접 확인한다 —
+  // 이미 다 읽은 대화는 보내지 않는데도 푼 개수에 들어가 안 읽은 메일이 적은데 막히는 일을 없앤다.
+  const markSelectedRead = () => {
+    const rowIds = new Set(liveSel.ids)
+    const picked = (messages ?? []).filter((m) => rowIds.has(m.id))
+    const groups = picked.filter((m) => isGroupRow(m) && conversationUnread(m))
+    const unread = picked.filter((m) => !isGroupRow(m) && !m.seen)
+    const { ids: groupIds, truncated } = expandForAction(groups.map((m) => m.id), grouping, messages)
+    const sendIds = [...new Set([...unread.map((m) => m.id), ...groupIds])]
+    if (!withinBulkLimit({ ids: sendIds })) return
+    if (sendIds.length > 0) {
+      // 「안 읽은 메일만」 보기·유지 스냅샷 처리는 한 통 읽음(applyToggle)과 같게 — 실패한 통만 이전 값으로 되돌린다.
+      // 묶음 행도 같다: 안 그러면 고른 대화가 재조회에서 사라지는데 보통 행은 남는다(keptCopy 가 대화 기준 안 읽음도 내린다).
+      const keptTargets = [...unread, ...groups]
+      const prevKept = new Map(keptTargets.map((m) => [m.id, keptRows?.get(m.id)]))
+      for (const m of keptTargets) if (prevKept.get(m.id) || view.unreadOnly) putKept(m.id, keptCopy(m, true))
+      // 묶음 행은 안 읽음 표시가 대화 기준이라 목록 캐시의 conversation.unread 도 바로 내린다.
+      if (groups.length > 0) patchConversationUnread(new Set(groups.map((m) => m.id)), false)
+      bulkRead.mutate(sendIds, {
+        onSuccess: (failed) => restoreKept(prevKept, failed),
+        onError: () => restoreKept(prevKept, sendIds),
+        // 묶음을 낙관적으로 고쳤으면 끝난 뒤 서버 값으로 맞춘다(일부 실패·펼친 메일의 읽음).
+        onSettled: groups.length > 0 ? refreshConversations : undefined,
+      })
+    }
+    clearSelectionKeepFocus()
+    notifyPartial(truncated)
+  }
   // Esc 로 선택 해제 — 열린 확인 창·메뉴·드롭다운(이 Esc 는 그것을 닫는 데 쓰인다)·한글 조합·글자 입력칸·select 의 Esc 는 건드리지 않는다.
   // 보이지 않는 선택(터치 셸)에는 처리기를 달지 않는다(selectable).
   const hasSelection = selectable && liveSel.ids.length > 0
@@ -2186,7 +1954,10 @@ function MailInbox() {
   const rowMenuHandlers = (accountId: number, m: EmailMessageSummary): MailRowMenuHandlers => ({
     linkTarget: mailShareTarget(accountId, m),
     // 상태만 뒤집는다 — 행 hover ✉ 단추와 같은 동작(열린 상세는 그대로 둔다, WP-214).
-    onToggleRead: () => toggleRow(m),
+    // WP-2982 묶음 행은 대화 메일 전부를 대화 기준 방향으로.
+    onToggleRead: () => (isGroupRow(m) ? toggleConversationRead(m) : toggleRow(m)),
+    // WP-2982 대화 묶음 메뉴에서만 보인다 — 대표 메일 한 통의 별표(행의 별과 같다).
+    onToggleFlag: () => toggleFlagFromView(m.id, !m.flagged),
     onReply: () => void withDetail(m, onReply),
     onReplyAll: () => void withDetail(m, onReplyAll),
     onForward: () => void withDetail(m, onForward),
@@ -2196,6 +1967,29 @@ function MailInbox() {
   const sheetActions = (m: EmailMessageSummary): MessageSheetAction[] => {
     // WP-1742 별표 보기는 이 메일의 원래 메일함으로 판정한다(rowMove).
     const avail = rowMove(m.id).avail
+    // WP-2982 대화 묶음 행 — 우클릭 메뉴와 같은 다섯 동작만(답장류·링크·AI·분류 없음). 대상은 대화의 지금 메일함 메일 전부, 별표는 대표 한 통.
+    if (isGroupRow(m)) {
+      const conv = conversationMoveActions(m)
+      const seen = !conversationUnread(m)
+      return [
+        { key: 'toggle-read', label: toggleReadLabel(seen), icon: seen ? <Mail /> : <MailOpen />, primary: true, onSelect: () => toggleConversationRead(m) },
+        { key: 'star', label: m.flagged ? '별표 해제' : '별표', icon: <Star />, onSelect: () => toggleFlagFromView(m.id, !m.flagged) },
+        ...(conv?.avail.archive ? [{ key: 'archive', label: '보관', icon: <Archive />, onSelect: conv.onArchive }] : []),
+        ...(conv?.avail.move
+          ? [{
+              key: 'move',
+              label: '옮기기',
+              icon: <FolderInput />,
+              onSelect: () => {
+                // 100통 상한(푼 개수) — 넘으면 메일함 고르기 시트를 열지 않고 알린다(보관·삭제와 같은 판정).
+                const r = withinBulkLimit(expandRow(m))
+                if (r) setMoveSheet({ ids: r.ids, partial: r.truncated })
+              },
+            }]
+          : []),
+        ...(conv?.avail.trash ? [{ key: 'trash', label: '삭제', icon: <Trash2 />, destructive: true, onSelect: conv.onTrash }] : []),
+      ]
+    }
     return [
     {
       key: 'toggle-read',
@@ -2213,7 +2007,7 @@ function MailInbox() {
       : []),
     // WP-962 보관·옮기기·삭제 — 옮기기는 메일함 고르기 시트를 연다. 삭제는 파괴적 항목이라 맨 아래.
     ...(avail.archive ? [{ key: 'archive', label: '보관', icon: <Archive />, onSelect: () => startMove([m.id], { kind: 'ARCHIVE' }) }] : []),
-    ...(avail.move ? [{ key: 'move', label: '옮기기', icon: <FolderInput />, onSelect: () => setMoveSheetIds([m.id]) }] : []),
+    ...(avail.move ? [{ key: 'move', label: '옮기기', icon: <FolderInput />, onSelect: () => setMoveSheet({ ids: [m.id], partial: false }) }] : []),
     // WP-1341 분류 바꾸기 — 분류 시트를 연다(목록 행의 분류 상태가 바꾸기 전 값).
     ...(categoryEditable
       ? [{
@@ -2621,30 +2415,74 @@ function MailInbox() {
                 )}
                 {/* WP-2872 모두 읽음 확인 뒤 초점이 이 영역으로 오면(토글 없는 보기) 키보드 사용자에게 초점 링을 그린다. */}
                 <div ref={setListScroll} data-testid="mail-list-scroll" tabIndex={-1} className="flex-1 overflow-y-auto outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/40" {...longPress}>
-                  {messages.map((m) => (
-                    <MessageRow
-                      key={m.id}
-                      m={m}
-                      open={selectedId === m.id}
-                      sheetTarget={sheet.open && sheet.target?.id === m.id}
-                      onSelect={() => mailParam.open(String(m.id))}
-                      pendingVisible={view.kind !== 'sent' && !folderView && !flaggedView && classificationActive}
-                      // WP-1742 별표 보기는 받은편지함 메일에만 AI 배지 — 보관·내 메일함 메일의 분류 배지를 누르면 그 메일이 없는 받은편지함 분류 보기로 간다(WP-961 과 같은 까닭).
-                      aiSignalsVisible={!folderView && (!flaggedView || m.folderRole === 'INBOX')}
-                      showFolder={flaggedView}
-                      // 분류 보기 안 검색도 서버가 그 분류로 좁히므로 검색 중에도 넘긴다(WP-1348).
-                      viewCategory={view.activeCategory}
-                      showToggle={!touchShell}
-                      // 상태만 뒤집는다 — 열린 메일이어도 상세는 그대로 둔다(조회가 읽음 처리하지 않는다, WP-214).
-                      onToggleRead={() => toggleRow(m)}
-                      onToggleFlag={() => toggleFlagFromView(m.id, !m.flagged)}
-                      moveActions={touchShell ? null : moveActionsFor(m.id)}
-                      menu={!touchShell && accountIdNum != null ? () => rowMenuHandlers(accountIdNum, m) : undefined}
-                      selectable={selectable}
-                      checked={selectedSet.has(m.id)}
-                      onSelectClick={(mode) => onRowSelectClick(m.id, mode)}
-                    />
-                  ))}
+                  {messages.map((m) => {
+                    // WP-2982 대화 묶음 대표 행 — 보통 행과 같은 props 에 펼침·펼친 메일 열기를 더한다(props 객체로 묶으면 React Compiler 가 최적화를 건너뛰어 그대로 펼쳐 쓴다).
+                    if (isGroupRow(m)) {
+                      return (
+                        <ConversationRow
+                          key={m.id}
+                          m={m}
+                          open={selectedId === m.id}
+                          sheetTarget={sheet.open && sheet.target?.id === m.id}
+                          onSelect={() => mailParam.open(String(m.id))}
+                          pendingVisible={view.kind !== 'sent' && !folderView && !flaggedView && classificationActive}
+                          // WP-1742 별표 보기는 받은편지함 메일에만 AI 배지 — 보관·내 메일함 메일의 분류 배지를 누르면 그 메일이 없는 받은편지함 분류 보기로 간다(WP-961 과 같은 까닭).
+                          aiSignalsVisible={!folderView && (!flaggedView || m.folderRole === 'INBOX')}
+                          showFolder={flaggedView}
+                          // 분류 보기 안 검색도 서버가 그 분류로 좁히므로 검색 중에도 넘긴다(WP-1348).
+                          viewCategory={view.activeCategory}
+                          showToggle={!touchShell}
+                          // 상태만 뒤집는다 — 열린 메일이어도 상세는 그대로 둔다(조회가 읽음 처리하지 않는다, WP-214).
+                          // WP-2982 읽음 전환·보관·옮기기·삭제는 대화 메일 전부에(대화 기준 방향), 별표는 대표 한 통.
+                          onToggleRead={() => toggleConversationRead(m)}
+                          onToggleFlag={() => toggleFlagFromView(m.id, !m.flagged)}
+                          moveActions={touchShell ? null : conversationMoveActions(m)}
+                          menu={!touchShell && accountIdNum != null ? () => rowMenuHandlers(accountIdNum, m) : undefined}
+                          selectable={selectable}
+                          checked={selectedSet.has(m.id)}
+                          onSelectClick={(mode) => onRowSelectClick(m.id, mode)}
+                          expanded={expandedConv.has(m.id)}
+                          onToggleExpand={() => toggleConvExpanded(m.id)}
+                          // 펼친 메일은 목록 행이 아닐 수 있다 — 열린 메일의 마지막 행(remembered)에 그 요약을 넣어 두어
+                          // 목록 행을 열 때처럼 selectedSummary(AI 화면 컨텍스트·열린 메일 판정)가 채워지게 한다. 목록에 있는 메일이면 found 가 이긴다.
+                          onOpenChild={(id, child) => {
+                            setRemembered(child)
+                            setOpenedChild(child)
+                            mailParam.open(String(id))
+                          }}
+                          openId={selectedId}
+                          // 펼친 메일 별표 — 목록 캐시에 없는 메일일 수 있어 끝나면 대화를 다시 받아 별 상태를 맞춘다.
+                          onToggleChildFlag={(c) => void applyFlag(c.id, !c.flagged).then(() => qc.invalidateQueries({ queryKey: mailMessageKeys.conversationAll() }))}
+                          // 펼친 메일 읽음 — 그 한 통만 바꾼다. 끝나면 묶음 행의 안 읽음(대화 기준)을 서버 값으로 다시 받는다(펼친 대화는 훅이 다시 받는다).
+                          onToggleChildRead={(c) => applyToggle(c.id, !c.seen, () => void qc.invalidateQueries({ queryKey: ['mail-messages', accountIdNum] }))}
+                        />
+                      )
+                    }
+                    return (
+                      <MessageRow
+                        key={m.id}
+                        m={m}
+                        open={selectedId === m.id}
+                        sheetTarget={sheet.open && sheet.target?.id === m.id}
+                        onSelect={() => mailParam.open(String(m.id))}
+                        pendingVisible={view.kind !== 'sent' && !folderView && !flaggedView && classificationActive}
+                        // WP-1742 별표 보기는 받은편지함 메일에만 AI 배지 — 보관·내 메일함 메일의 분류 배지를 누르면 그 메일이 없는 받은편지함 분류 보기로 간다(WP-961 과 같은 까닭).
+                        aiSignalsVisible={!folderView && (!flaggedView || m.folderRole === 'INBOX')}
+                        showFolder={flaggedView}
+                        // 분류 보기 안 검색도 서버가 그 분류로 좁히므로 검색 중에도 넘긴다(WP-1348).
+                        viewCategory={view.activeCategory}
+                        showToggle={!touchShell}
+                        // 상태만 뒤집는다 — 열린 메일이어도 상세는 그대로 둔다(조회가 읽음 처리하지 않는다, WP-214).
+                        onToggleRead={() => toggleRow(m)}
+                        onToggleFlag={() => toggleFlagFromView(m.id, !m.flagged)}
+                        moveActions={touchShell ? null : moveActionsFor(m.id)}
+                        menu={!touchShell && accountIdNum != null ? () => rowMenuHandlers(accountIdNum, m) : undefined}
+                        selectable={selectable}
+                        checked={selectedSet.has(m.id)}
+                        onSelectClick={(mode) => onRowSelectClick(m.id, mode)}
+                      />
+                    )
+                  })}
                   {listEnd}
                 </div>
                 </>
@@ -2692,18 +2530,24 @@ function MailInbox() {
               onToggleFlag={toggleFlagFromView}
               onBack={mailParam.close}
               moveActions={selectedId != null ? moveActionsFor(selectedId) : null}
-              onOpenMoveSheet={() => selectedId != null && setMoveSheetIds([selectedId])}
-              onChangeCategory={categoryEditable ? (id, c, before) => void changeCategory(id, c, before) : null}
+              onOpenMoveSheet={() => selectedId != null && setMoveSheet({ ids: [selectedId], partial: false })}
+              onChangeCategory={categoryEditable && !openedOutside ? (id, c, before) => void changeCategory(id, c, before) : null}
               onOpenCategorySheet={(id, current) => setCategorySheet({ id, current })}
             />
           </MailComposePaneSlot>
         </div>
         {/* WP-962 모바일 「옮기기」 메일함 고르기 — 길게 누르기 시트·상세 ⋯ 메뉴에서 연다. */}
         <MailMoveTargetSheet
-          open={moveSheetIds != null}
-          onClose={() => setMoveSheetIds(null)}
-          targets={moveSheetIds?.length === 1 ? rowMove(moveSheetIds[0]).targets : moveTargets}
-          onPick={(t) => moveSheetIds && startMove(moveSheetIds, t)}
+          open={moveSheet != null}
+          onClose={() => setMoveSheet(null)}
+          targets={moveSheet?.ids.length === 1 ? rowMove(moveSheet.ids[0]).targets : moveTargets}
+          onPick={(t) => {
+            if (!moveSheet) return
+            startMove(moveSheet.ids, t)
+            // WP-2982 잘린 대화 묶음에서 연 옮기기면 실행 뒤 알린다(한 번만 — 알린 뒤 표시를 내린다).
+            notifyPartial(moveSheet.partial)
+            setMoveSheet((s) => s && { ...s, partial: false })
+          }}
         />
         {/* WP-1682 「완전히 삭제」 확인 — 상세 단추·휴대폰 ⋯ 메뉴가 연다. 처리 중엔 열린 채 「삭제」가 꺼진다. */}
         <MailPermanentDeleteDialog

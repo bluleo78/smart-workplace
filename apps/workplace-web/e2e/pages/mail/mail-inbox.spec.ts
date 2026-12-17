@@ -6,7 +6,8 @@
 import type { Page } from '@playwright/test'
 
 import type { EmailMessageDetail } from '../../../src/types/mailMessage'
-import { detail, mailAccount, summary } from '../../factories/mail.factory'
+import { conversationSummary, detail, mailAccount, summary } from '../../factories/mail.factory'
+import { createMailSettings } from '../../factories/mailSettings.factory'
 import { mockApi } from '../../fixtures/api-mock'
 import { expect, test } from '../../fixtures/auth.fixture'
 import { trackRequests } from '../../fixtures/requests'
@@ -314,6 +315,66 @@ test.describe('받은편지함', () => {
     expect(barBox.y).toBeGreaterThanOrEqual(rowBox.y - 0.5)
     expect(barBox.y + barBox.height).toBeLessThanOrEqual(rowBox.y + rowBox.height + 0.5)
   })
+
+  // WP-2982 — 대화 묶음 행을 펼치면 펼친 메일은 대표 행보다 안쪽으로 들여 그려지고, 좁은 화면(390px)에서도 참여자 글이
+  // 한 줄로 잘려(말줄임) 행이 목록 밖으로 넘치지 않는다. 들여쓰기·잘림·넘침은 CSS 계산이라 jsdom 이 못 재 브라우저로 본다.
+  // 묶음 요청(view=conversation)·펼침·꼬리표·일괄 작업은 mailConversation*.test.tsx 가 본다.
+  test(
+    '대화 묶음 펼친 메일은 들여 쓰이고 390px 에서 참여자가 한 줄로 잘린다 (WP-2982)',
+    { tag: '@layout' },
+    async ({ authenticatedPage: page }) => {
+      await page.setViewportSize({ width: 390, height: 844 })
+      await mockApi(page, 'GET', '/api/v1/mail/accounts', [mailAccount()])
+      // 설정은 「대화로 묶기」 — 기본 스텁(한 통씩)을 덮는다(나중에 건 route 가 먼저 적용된다).
+      await mockApi(page, 'GET', '/api/v1/mail/settings', createMailSettings({ listView: 'CONVERSATION' }))
+      // 참여자가 많아 한 줄에 다 안 들어가는 대화 — 3통(이 메일함 1통 + 보낸편지함 회신 1통 + 받은 1통).
+      const participants = [
+        '앨리스 김', '밥 박', '캐럴 이', '데이브 최', '이브 정', '프랭크 강', '그레이스 조', '헨리 윤',
+      ].map((name, i) => ({ address: `p${i}@example.com`, name, me: false }))
+      participants.push({ address: 'me@example.com', name: '내 계정', me: true })
+      await page.route(
+        (url) => url.pathname === '/api/v1/mail/accounts/1/messages',
+        (route) =>
+          route.fulfill({
+            status: 200,
+            contentType: 'application/json',
+            body: JSON.stringify([conversationSummary({ conversation: { participants } })]),
+          }),
+      )
+      // 펼침 응답 — 최신순. 맨 위는 보낸편지함 회신(꼬리표가 붙는 행), 다음이 대표 메일.
+      await mockApi(page, 'GET', '/api/v1/mail/messages/10/conversation', [
+        summary({ id: 12, fromName: '내 계정', fromAddress: 'me@example.com', seen: true, folderId: 2, folderName: '보낸편지함', folderRole: 'SENT' }),
+        summary({ id: 10, folderId: 1, folderName: '받은편지함', folderRole: 'INBOX' }),
+      ])
+
+      await page.goto('/mail/1')
+      await page.getByTestId('mail-conv-toggle-10').click()
+      await expect(page.getByTestId('mail-conv-children-10')).toBeVisible()
+
+      // 들여쓰기 — 행 상자는 같은 열이라 왼쪽이 같다. 안쪽 첫 요소(대표는 펼침 화살표, 펼친 메일은 별표)의 왼쪽을 비교한다.
+      const repLeft = (await page.getByTestId('mail-conv-toggle-10').boundingBox())!.x
+      const childLeft = (await page.getByTestId('mail-row-star-12').boundingBox())!.x
+      expect(childLeft).toBeGreaterThan(repLeft + 12)
+
+      // 참여자 글 한 줄 — 높이가 line-height 의 1.5배 이하(두 줄로 접히면 2배).
+      const names = page.getByTestId('mail-row-open-10').locator('span').first()
+      const lineHeight = await names.evaluate((el) => parseFloat(getComputedStyle(el).lineHeight))
+      const namesBox = (await names.boundingBox())!
+      expect(namesBox.height).toBeLessThanOrEqual(lineHeight * 1.5)
+      // 이 대화가 실제로 잘리는 폭인지(말줄임이 일어났는지) — 안 잘리는 데이터면 위 한 줄 검사가 아무것도 못 지킨다.
+      expect(await names.evaluate((el) => el.scrollWidth > el.clientWidth)).toBe(true)
+
+      // 행 오른쪽이 목록 안 — 대표 행과 펼친 메일 행 모두.
+      const listBox = (await page.getByTestId('mail-list').boundingBox())!
+      // 펼친 묶음에도 대표 메일(10)이 한 번 더 들어 있어 같은 test id 가 둘이다 — 대표 행은 첫째, 펼친 메일은 묶음 컨테이너 안에서 찾는다.
+      const children = page.getByTestId('mail-conv-children-10')
+      const rows = [page.getByTestId('mail-row-10').first(), children.getByTestId('mail-row-12'), children.getByTestId('mail-row-10')]
+      for (const row of rows) {
+        const box = (await row.boundingBox())!
+        expect(box.x + box.width).toBeLessThanOrEqual(listBox.x + listBox.width + 0.5)
+      }
+    },
+  )
 
   // UI 리뷰 I-1(WP-186) — 「안 읽은 메일만」 토글 오른쪽 끝이 목록 열(목록/상세 구분선)을 넘지 않는다.
   // 헤더 문구·분류 전 배지·unread=true 요청은 mailInbox.test.tsx 가 본다.

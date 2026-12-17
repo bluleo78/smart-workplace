@@ -512,7 +512,7 @@ describe('규칙 키 값 고정', () => {
     expect(keys({ resource: 'notification', op: 'updated' })).toEqual([{ queryKey: ['notifications'] }]);
   });
 
-  it('mail → 계정 목록 prefix·회신필요 수·안 읽은 수·탭 합계·상세·연결 이슈·요약 위젯(exact)', () => {
+  it('mail → 계정 목록 prefix·회신필요 수·안 읽은 수·탭 합계·상세·연결 이슈·요약 위젯(exact)·펼친 대화', () => {
     expect(keys({ resource: 'mail', op: 'updated', accountId: 5, messageId: 9 })).toEqual([
       { queryKey: ['mail-messages', 5] },
       { queryKey: ['mail-unread-counts', 5] },
@@ -520,6 +520,8 @@ describe('규칙 키 값 고정', () => {
       { queryKey: ['mail-message', 9] },
       { queryKey: ['mail', 'linked-issue', 9] },
       { queryKey: ['mail-summary'], exact: true },
+      // WP-2982 펼친 대화 묶음(접두사).
+      { queryKey: ['mail', 'conversation'] },
     ]);
   });
 

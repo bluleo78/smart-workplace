@@ -1,5 +1,10 @@
 import type { MailFolder } from '../../types/mailMessage';
 
+/** 목록 키 — 「한 통씩」은 9칸, 대화로 묶기는 끝에 'conversation' 이 더해진 10칸(WP-2982). */
+type MailListKey =
+  | readonly ['mail-messages', number, MailFolder, string, boolean, string, boolean, number | null, boolean]
+  | readonly ['mail-messages', number, MailFolder, string, boolean, string, boolean, number | null, boolean, 'conversation'];
+
 // 메일 메시지 TanStack Query 키 팩토리 — api 모듈을 import 하지 않는 순수 파일이라 lib/resourceInvalidation 에서도 쓸 수 있다.
 // useMailMessages 가 그대로 re-export 한다(기존 import 경로 호환).
 export const mailMessageKeys = {
@@ -7,9 +12,16 @@ export const mailMessageKeys = {
   // P2: category/needsReply 필터도 캐시 키에 포함.
   // WP-961: 서버 메일함 id 는 맨 뒤 — ['mail-messages', 계정]·['mail-messages', 계정, 'SENT'] prefix 무효화가 그대로 닿게.
   // WP-1742: 별표 모아 보기 여부도 맨 뒤 — 별표 전환 뒤 별표 목록만 골라 다시 받을 때 이 자리(isFlaggedListKey)를 본다.
+  // WP-2982: 대화로 묶기 보기는 키 맨 뒤에 'conversation' 을 더한다 — 「한 통씩」(view 없음)은 키가 지금과 같아 캐시가 그대로다.
   list: (accountId: number, folder: MailFolder, query: string, unread = false,
-         category = '', needsReply = false, folderId: number | null = null, flagged = false) =>
-    ['mail-messages', accountId, folder, query, unread, category, needsReply, folderId, flagged] as const,
+         category = '', needsReply = false, folderId: number | null = null, flagged = false, view?: 'conversation') =>
+    (view
+      ? ['mail-messages', accountId, folder, query, unread, category, needsReply, folderId, flagged, view]
+      : ['mail-messages', accountId, folder, query, unread, category, needsReply, folderId, flagged]) as MailListKey,
+  // WP-2982 대화 펼침(한 메일이 속한 대화의 모든 메일) — 'mail-messages' 목록 캐시 밖에 둬 읽음 낙관 갱신(목록 모양 가정)이 닿지 않게 한다.
+  conversation: (messageId: number) => ['mail', 'conversation', messageId] as const,
+  /** WP-2982 펼친 대화 전부(접두사) — 읽음·별표·새 메일이 오면 펼쳐 둔 대화를 모두 다시 받는다. */
+  conversationAll: () => ['mail', 'conversation'] as const,
   detail: (messageId: number) => ['mail-message', messageId] as const,
   summary: (messageId: number) => ['mail-summary', messageId] as const,
   // WP-186: 사이드바 안 읽은 수(계정별)·탭 배지 합계.

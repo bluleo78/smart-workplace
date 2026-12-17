@@ -101,6 +101,23 @@ describe('scheduleMailMove', () => {
     expect(onUndo).toHaveBeenCalledTimes(1)
   })
 
+  it('WP-2982 옮기기가 끝나면 펼친 대화 목록(conversationAll)도 다시 받는다', async () => {
+    moveMessages.mockResolvedValue({ results: [{ messageId: 11, ok: true, error: null }, { messageId: 12, ok: true, error: null }] })
+    const qc = schedule()
+    const inval = vi.spyOn(qc, 'invalidateQueries')
+    lastToast().onAutoClose!(fakeToast)
+    await vi.waitFor(() => expect(mailMoveHiddenSnapshot().size).toBe(0))
+    expect(inval).toHaveBeenCalledWith({ queryKey: ['mail', 'conversation'] })
+  })
+
+  it('WP-2982 실행 취소는 펼친 대화 목록(conversationAll)을 다시 받지 않는다 — 요청 전이라 서버 상태가 그대로다', () => {
+    const qc = schedule()
+    const inval = vi.spyOn(qc, 'invalidateQueries')
+    ;(lastToast().action as { onClick: (e: unknown) => void }).onClick({})
+    lastToast().onDismiss!(fakeToast)
+    expect(inval).not.toHaveBeenCalledWith({ queryKey: ['mail', 'conversation'] })
+  })
+
   it('일부 실패 — 실패한 메일만 되돌리고 알린다', async () => {
     moveMessages.mockResolvedValue({
       results: [{ messageId: 11, ok: true, error: null }, { messageId: 12, ok: false, error: '메일 서버에서 메일을 찾을 수 없습니다' }],

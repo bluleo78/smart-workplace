@@ -22,11 +22,11 @@ function mailEvent(messageId: number, actorId: number | null | undefined = 7) {
 const keysOf = (targets: { queryKey: readonly unknown[] }[]) => targets.map((t) => t.queryKey)
 
 describe('mailOwnReadEcho', () => {
-  it('등록한 메일의 반향은 수 키(안 읽은 수·탭 합계·홈 요약 exact)를 빼고 목록·상세·연결 이슈는 남긴다', () => {
+  it('등록한 메일의 반향은 수 키(안 읽은 수·탭 합계·홈 요약 exact)를 빼고 목록·상세·연결 이슈·펼친 대화는 남긴다', () => {
     const { p, targets } = mailEvent(101)
     beginOwnMailRead(101)
     const result = withoutOwnReadEchoCounts(p, targets)
-    expect(keysOf(result)).toEqual([['mail-messages', 5], ['mail-message', 101], ['mail', 'linked-issue', 101]])
+    expect(keysOf(result)).toEqual([['mail-messages', 5], ['mail-message', 101], ['mail', 'linked-issue', 101], ['mail', 'conversation']])
   })
 
   it('등록하지 않은 메일 id 의 반향은 그대로 돌려준다', () => {
@@ -60,7 +60,7 @@ describe('mailOwnReadEcho', () => {
     endOwnMailRead(104, 1000)
     const result = withoutOwnReadEchoCounts(p, targets, 3999)
     expect(result).not.toBe(targets)
-    expect(keysOf(result)).toHaveLength(3)
+    expect(keysOf(result)).toHaveLength(4)
 
     // 같은 구성의 다른 메일 — 반향이 끝내 3초 안에 오지 않으면 걸러지지 않고, 슬롯도 잊는다.
     const late = mailEvent(109)
@@ -75,7 +75,7 @@ describe('mailOwnReadEcho', () => {
     const { p, targets } = mailEvent(105)
     beginOwnMailRead(105)
     const result = withoutOwnReadEchoCounts(p, targets, Date.now() + 3600_000)
-    expect(keysOf(result)).toHaveLength(3)
+    expect(keysOf(result)).toHaveLength(4)
     expect(keysOf(result)).not.toContainEqual(['mail-unread-summary'])
   })
 
@@ -188,8 +188,8 @@ describe('mailOwnReadEcho 참조 계수·계정 표지 (WP-2617)', () => {
     beginOwnMailMarkAll(7)
     const result = withoutOwnReadEchoCounts(p, targets)
     expect(result).not.toBe(targets)
-    // 목록(`['mail-messages', 7]`)도 뺀다 — 모두 읽음이 끝나며 직접 다시 받는다.
-    expect(keysOf(result)).toEqual([])
+    // 목록(`['mail-messages', 7]`)도 뺀다 — 모두 읽음이 끝나며 직접 다시 받는다. 펼친 대화(WP-2982)는 그 경로가 받지 않아 남긴다.
+    expect(keysOf(result)).toEqual([['mail', 'conversation']])
     expect(keysOf(targets)).toContainEqual(['mail-messages', 7])
     expect(keysOf(targets).length).toBeGreaterThan(1)
   })
