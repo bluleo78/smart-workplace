@@ -97,6 +97,11 @@ public class MailUserSetting extends TableImpl<MailUserSettingRecord> {
      */
     public final TableField<MailUserSettingRecord, Long> TODO_PROJECT_ID = createField(DSL.name("todo_project_id"), SQLDataType.BIGINT, this, "");
 
+    /**
+     * The column <code>public.mail_user_setting.list_view</code>.
+     */
+    public final TableField<MailUserSettingRecord, String> LIST_VIEW = createField(DSL.name("list_view"), SQLDataType.VARCHAR(16).nullable(false).defaultValue(DSL.field(DSL.raw("'MESSAGE'::character varying"), SQLDataType.VARCHAR)), this, "");
+
     private MailUserSetting(Name alias, Table<MailUserSettingRecord> aliased) {
         this(alias, aliased, (Field<?>[]) null, null);
     }
@@ -223,7 +228,8 @@ public class MailUserSetting extends TableImpl<MailUserSettingRecord> {
     @Override
     public List<Check<MailUserSettingRecord>> getChecks() {
         return Arrays.asList(
-            Internal.createCheck(this, DSL.name("ck_mail_user_setting_compose_mode"), "(((compose_mode)::text = ANY ((ARRAY['PANE'::character varying, 'DOCK'::character varying, 'WINDOW'::character varying])::text[])))", true)
+            Internal.createCheck(this, DSL.name("ck_mail_user_setting_compose_mode"), "(((compose_mode)::text = ANY ((ARRAY['PANE'::character varying, 'DOCK'::character varying, 'WINDOW'::character varying])::text[])))", true),
+            Internal.createCheck(this, DSL.name("ck_mail_user_setting_list_view"), "(((list_view)::text = ANY ((ARRAY['MESSAGE'::character varying, 'CONVERSATION'::character varying])::text[])))", true)
         );
     }
 

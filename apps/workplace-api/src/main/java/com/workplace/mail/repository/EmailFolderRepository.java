@@ -342,6 +342,7 @@ public class EmailFolderRepository {
    * 메일함별 동기화 대상(WP-960 Pass B) — 폴더 정체(이름·서버 식별자·역할)와 동기화 커서·경계.
    *
    * @param name email_folder.name — IMAP 은 서버 전체 경로(폴더를 여는 이름), Graph 는 폴더 id
+   * @param displayName 화면에 보이는 폴더 이름(없으면 null) — 휴지통·스팸 이름 판별에 쓴다(WP-2981)
    * @param remoteId 서버 식별자(Graph 폴더 id / IMAP 전체 경로)
    * @param role ARCHIVE·USER, 기존 INBOX·SENT 행이면 null
    * @param uidValidity IMAP UIDVALIDITY — 아직 가져오지 않았으면 null
@@ -353,6 +354,7 @@ public class EmailFolderRepository {
   public record FolderTarget(
       long id,
       String name,
+      String displayName,
       String remoteId,
       String role,
       boolean selectable,
@@ -372,6 +374,7 @@ public class EmailFolderRepository {
       return new FolderTarget(
           id,
           name,
+          displayName,
           remoteId,
           role,
           selectable,
@@ -449,6 +452,7 @@ public class EmailFolderRepository {
     return dsl.select(
             EMAIL_FOLDER.ID,
             EMAIL_FOLDER.NAME,
+            EMAIL_FOLDER.DISPLAY_NAME,
             EMAIL_FOLDER.REMOTE_ID,
             EMAIL_FOLDER.ROLE,
             EMAIL_FOLDER.SELECTABLE,
@@ -464,6 +468,7 @@ public class EmailFolderRepository {
                 new FolderTarget(
                     r.get(EMAIL_FOLDER.ID),
                     r.get(EMAIL_FOLDER.NAME),
+                    r.get(EMAIL_FOLDER.DISPLAY_NAME),
                     r.get(EMAIL_FOLDER.REMOTE_ID),
                     r.get(EMAIL_FOLDER.ROLE),
                     r.get(EMAIL_FOLDER.SELECTABLE),

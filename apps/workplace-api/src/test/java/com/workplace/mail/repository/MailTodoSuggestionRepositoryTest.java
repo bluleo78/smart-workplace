@@ -206,6 +206,7 @@ class MailTodoSuggestionRepositoryTest extends IntegrationTestBase {
         .set(PROJECT_MEMBER.ROLE, "OWNER")
         .execute();
     assertThat(settingRepo.findTodoProjectKey(userId)).isPresent();
-    assertThat(settingRepo.findComposeMode(userId)).contains("DOCK");
+    assertThat(settingRepo.findSetting(userId))
+        .hasValueSatisfying(row -> assertThat(row.composeMode()).isEqualTo("DOCK"));
   }
 }

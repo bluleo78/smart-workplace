@@ -43,6 +43,7 @@ exports[`buildUserTools > 노출 도구 이름·kind 스냅샷 1`] = `
   "get_issue_detail:read",
   "get_issue_workflow:read",
   "get_mail:read",
+  "get_mail_conversation:read",
   "get_mail_summary:read",
   "get_member:read",
   "get_member_contact:read",

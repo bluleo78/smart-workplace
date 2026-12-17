@@ -96,6 +96,7 @@ export const TOOL_LABELS: Readonly<Record<string, ToolLabel>> = {
   list_mail_accounts: { label: '메일 계정 조회', icon: '📧' },
   list_mail: { label: '메일 목록', icon: '📧' },
   get_mail: { label: '메일 조회', icon: '📧' },
+  get_mail_conversation: { label: '메일 대화 조회', icon: '🧵' },
   get_mail_summary: { label: '메일 요약 조회', icon: '📧' },
   sync_mail: { label: '메일 동기화', icon: '🔄' },
   draft_mail_reply: { label: '메일 답장 초안', icon: '📝' },

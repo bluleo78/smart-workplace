@@ -68,6 +68,16 @@ public final class ImapFolderClassifier {
           "스팸",
           "스팸메일함");
 
+  /**
+   * 폴더의 표시 이름(displayName, 없으면 name)이 휴지통·스팸 이름인지(WP-2981). 「모든 메일함」 범위({@code
+   * EmailMessageRepository.allMailboxesScope})와 같은 규칙 — lower(trim(coalesce(displayName, name))) 가
+   * {@link #TRASH_OR_JUNK_NAMES} 에 있으면 true. 대화 요약이 이런 폴더를 세지 않으므로 호출자가 묶음 대신 한 통씩 읽는 데 쓴다.
+   */
+  public static boolean isTrashOrJunkLabel(String displayName, String name) {
+    String label = displayName != null ? displayName : name;
+    return label != null && TRASH_OR_JUNK_NAMES.contains(label.trim().toLowerCase(Locale.ROOT));
+  }
+
   /** 속성이 없을 때 시스템 폴더로 보는 이름(소문자) — 보낸·임시·보낼 편지함 이름에 휴지통·스팸 이름을 더한다. */
   private static final Set<String> SYSTEM_NAMES =
       union(

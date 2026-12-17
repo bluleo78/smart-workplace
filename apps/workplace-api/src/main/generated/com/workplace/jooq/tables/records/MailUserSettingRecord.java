@@ -118,6 +118,20 @@ public class MailUserSettingRecord extends UpdatableRecordImpl<MailUserSettingRe
         return (Long) get(6);
     }
 
+    /**
+     * Setter for <code>public.mail_user_setting.list_view</code>.
+     */
+    public void setListView(String value) {
+        set(7, value);
+    }
+
+    /**
+     * Getter for <code>public.mail_user_setting.list_view</code>.
+     */
+    public String getListView() {
+        return (String) get(7);
+    }
+
     // -------------------------------------------------------------------------
     // Primary key information
     // -------------------------------------------------------------------------
@@ -141,7 +155,7 @@ public class MailUserSettingRecord extends UpdatableRecordImpl<MailUserSettingRe
     /**
      * Create a detached, initialised MailUserSettingRecord
      */
-    public MailUserSettingRecord(Long id, Long tenantId, Long userId, String composeMode, OffsetDateTime createdAt, OffsetDateTime updatedAt, Long todoProjectId) {
+    public MailUserSettingRecord(Long id, Long tenantId, Long userId, String composeMode, OffsetDateTime createdAt, OffsetDateTime updatedAt, Long todoProjectId, String listView) {
         super(MailUserSetting.MAIL_USER_SETTING);
 
         setId(id);
@@ -151,6 +165,7 @@ public class MailUserSettingRecord extends UpdatableRecordImpl<MailUserSettingRe
         setCreatedAt(createdAt);
         setUpdatedAt(updatedAt);
         setTodoProjectId(todoProjectId);
+        setListView(listView);
         resetTouchedOnNotNull();
     }
 }

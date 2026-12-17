@@ -370,7 +370,7 @@ export const RECURRING_RUN_TOOLS: readonly string[] = [
   // 캘린더
   'list_events', 'get_event',
   // 메일
-  'list_mail_accounts', 'list_mail', 'get_mail', 'get_mail_summary',
+  'list_mail_accounts', 'list_mail', 'get_mail', 'get_mail_conversation', 'get_mail_summary', // WP-2981: 같은 대화의 메일 묶어 읽기
   // 연락처·사용자 그룹·구성원
   'list_contacts', 'get_external_contact', 'get_contact_facets', 'list_user_groups', 'get_user_group',
   'search_members', 'get_member', 'get_member_contact',
@@ -471,7 +471,7 @@ export const ASSISTANT_ROUTER_TOOLS: readonly string[] = [
   // 메시징
   'list_channels', 'list_channel_messages', 'list_thread_replies',
   // 메일
-  'list_mail', 'get_mail',
+  'list_mail', 'get_mail', 'get_mail_conversation', // WP-2981: 같은 대화의 메일 묶어 읽기
   // 연락처·사용자 그룹·구성원
   'list_contacts', 'get_external_contact', 'get_contact_facets', 'list_user_groups', 'get_user_group',
   'search_members', 'get_member', 'get_member_contact',
@@ -1458,7 +1458,7 @@ export function buildTools(
       sharedTool('list_thread_replies'),   // #850: 스레드 답글 조회
       sharedTool('add_channel_message'),  // #333 M3: 메시징 쓰기(내부 쓰기 직접 실행)
       sharedTool('list_channels'), // #350: 채널 목록/탐색(q — 이름→channelId 해석)
-      sharedTool('list_mail'), sharedTool('get_mail'), proposeSendMailTool, // #333 M3: 메일 읽기 + 발송 제안
+      sharedTool('list_mail'), sharedTool('get_mail'), sharedTool('get_mail_conversation'), proposeSendMailTool, // #333 M3: 메일 읽기 + 발송 제안
       sharedTool('list_mail_accounts'), sharedTool('sync_mail'), // #333 M4: 메일 계정 목록 + 수동 동기화
       sharedTool('list_contacts'), sharedTool('get_external_contact'), sharedTool('create_external_contact'), sharedTool('update_external_contact'), proposeDeleteContactTool, // #333 M3: 연락처
       // #839: 연락처 facets·즐겨찾기·사용자 그룹. AI Chat 은 요청자 신원으로 호출하므로 개인 그룹·즐겨찾기는 사람의 것이 된다

@@ -101,7 +101,7 @@ export function assistantSystemPrompt(runner: AssistantRunner): string {
 | 프로젝트 | \`list_projects\`, \`get_project\` (멤버 포함) | \`show_projects\` | \`show_project\` |
 | 드라이브 | \`list_drive_spaces\`, \`list_drive_items\`, \`search_drive\`, \`search_drive_content\`, \`get_drive_file_summary\`(버전 이력·연결된 곳은 \`includeVersions\`·\`includeBacklinks\` 옵션), \`read_file\` | \`show_drive\` | (없음) |
 | 이슈 | \`list_issues\`, \`get_issue_detail\`, \`read_file\`(첨부) | \`show_issue_list\` | \`show_issue_detail\` |
-| 메일 | \`list_mail\`, \`get_mail\` | \`show_mail_list\` | (없음) |
+| 메일 | \`list_mail\`, \`get_mail\`, \`get_mail_conversation\` | \`show_mail_list\` | (없음) |
 | 알림 | \`list_notifications\` | (없음) | (없음) |
 | 홈 현황 | \`get_home_overview\` | \`show_activity\`, \`show_my_tasks\` | (없음) |
 | 매뉴얼 | \`manual\` | (없음) | (없음) |

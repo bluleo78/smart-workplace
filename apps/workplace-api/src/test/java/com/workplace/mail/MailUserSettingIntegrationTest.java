@@ -127,11 +127,79 @@ class MailUserSettingIntegrationTest extends ExternalClientMockedTestBase {
   }
 
   @Test
-  void composeMode_없으면_400() throws Exception {
+  void 둘_다_없으면_400() throws Exception {
     long me = user();
 
     putSetting(me, body(null)).andExpect(status().isBadRequest());
     putSetting(me, new HashMap<>()).andExpect(status().isBadRequest());
+  }
+
+  @Test
+  void get_neverSet_listViewMessage() throws Exception {
+    long me = user();
+
+    getSetting(me)
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.listView").value("MESSAGE"))
+        .andExpect(jsonPath("$.composeMode").value("DOCK"));
+  }
+
+  @Test
+  void put_listViewOnly_keepsComposeMode() throws Exception {
+    long me = user();
+    putSetting(me, body("WINDOW")).andExpect(status().isOk());
+
+    putSetting(me, Map.of("listView", "CONVERSATION"))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.composeMode").value("WINDOW"))
+        .andExpect(jsonPath("$.listView").value("CONVERSATION"));
+
+    getSetting(me)
+        .andExpect(jsonPath("$.composeMode").value("WINDOW"))
+        .andExpect(jsonPath("$.listView").value("CONVERSATION"));
+  }
+
+  @Test
+  void put_listViewOnly_noRow_keepsComposeModeDefault() throws Exception {
+    long me = user();
+
+    putSetting(me, Map.of("listView", "CONVERSATION")).andExpect(status().isOk());
+
+    getSetting(me)
+        .andExpect(jsonPath("$.composeMode").value("DOCK"))
+        .andExpect(jsonPath("$.listView").value("CONVERSATION"));
+  }
+
+  @Test
+  void put_composeModeOnly_keepsListView() throws Exception {
+    // 옛 웹은 composeMode 만 보낸다 — 이미 고른 목록 보기가 되돌아가면 안 된다.
+    long me = user();
+    putSetting(me, Map.of("listView", "CONVERSATION")).andExpect(status().isOk());
+
+    putSetting(me, body("PANE"))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.composeMode").value("PANE"))
+        .andExpect(jsonPath("$.listView").value("CONVERSATION"));
+
+    getSetting(me)
+        .andExpect(jsonPath("$.composeMode").value("PANE"))
+        .andExpect(jsonPath("$.listView").value("CONVERSATION"));
+  }
+
+  @Test
+  void put_empty_400() throws Exception {
+    long me = user();
+
+    putSetting(me, new HashMap<>()).andExpect(status().isBadRequest());
+  }
+
+  @Test
+  void put_unknownListView_400() throws Exception {
+    long me = user();
+
+    putSetting(me, Map.of("listView", "TREE")).andExpect(status().isBadRequest());
+
+    getSetting(me).andExpect(jsonPath("$.listView").value("MESSAGE"));
   }
 
   @Test
