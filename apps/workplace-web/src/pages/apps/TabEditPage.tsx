@@ -193,7 +193,7 @@ export default function TabEditPage() {
         {/* 칸이 다 차 있으면 ＋ 가 모두 비활성 — 이유와 방법을 먼저 알려준다. */}
         {full && (
           <p data-testid="tab-edit-full-hint" className="px-4 pt-1 text-xs text-muted-foreground">
-            탭바가 꽉 찼어요 — 하나를 빼면 추가할 수 있어요
+            탭바가 꽉 찼습니다 — 하나를 빼면 추가할 수 있습니다
           </p>
         )}
         <ul>

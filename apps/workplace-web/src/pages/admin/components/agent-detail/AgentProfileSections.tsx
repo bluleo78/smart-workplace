@@ -81,7 +81,7 @@ function normalizeAgentUsername(raw: string): string {
 }
 
 /** 개인 비서 안내 — 관리자는 보기만 한다. */
-const OWNER_MANAGED = '이 AI는 주인이 관리해요.';
+const OWNER_MANAGED = '이 AI는 주인이 관리합니다.';
 
 /**
  * 기본 정보 — 아바타·이름·아이디. 목록과 담당자 고르기에 보이는 모습이다.
@@ -95,7 +95,7 @@ export function AgentBasicInfoSection({ agent }: { agent: AgentResponse }) {
   // 저장된 그룹이 캐시 목록에 없으면(다른 관리자가 만든 그룹) 그룹 목록을 다시 받는다(목록 탭과 같은 공용 훅).
   useRefetchGroupsIfUnknown([agent.groupId], groups.data);
   // 그룹 칸 자리 표시 글자 — 고른 값이 없을 때(목록에 없는 그룹·받는 중·실패) 보인다.
-  const groupPlaceholder = groups.data ? '목록에 없는 그룹' : groups.isError ? '그룹을 불러오지 못했어요' : '그룹 불러오는 중…';
+  const groupPlaceholder = groups.data ? '목록에 없는 그룹' : groups.isError ? '그룹을 불러오지 못했습니다' : '그룹 불러오는 중…';
   const avatarUrl = useAvatarUrl(agent.id);
   const refreshAvatars = useAfterAvatarChange();
   // 이름·아이디는 고친 값만 따로 든다(WP-2377) — 처음 연 값을 상태로 붙들면 화면을 연 뒤 다른 관리자가 바꾼 이름·아이디가
@@ -571,7 +571,7 @@ export function AgentDangerSection({ agent }: { agent: AgentResponse }) {
               {objectParticle(agent.name)} 삭제할까요?
             </AlertDialogTitle>
             <AlertDialogDescription>
-              실행을 멈추고 접속 키를 모두 폐기한 뒤 지워요. 이 AI가 남긴 기록이 있으면 지우지 않고 사용 중지로 바꿔요.
+              실행을 멈추고 접속 키를 모두 폐기한 뒤 지웁니다. 이 AI가 남긴 기록이 있으면 지우지 않고 사용 중지로 바꿉니다.
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>

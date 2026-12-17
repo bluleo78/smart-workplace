@@ -15,7 +15,7 @@ export default function IssueDetailWidget({ params }: { params?: Record<string, 
   if (!projectKey || !number) {
     return (
       <WidgetFrame title="이슈 상세">
-        <p className="text-sm text-muted-foreground">표시할 이슈를 특정하지 못했어요.</p>
+        <p className="text-sm text-muted-foreground">표시할 이슈를 특정하지 못했습니다.</p>
       </WidgetFrame>
     );
   }

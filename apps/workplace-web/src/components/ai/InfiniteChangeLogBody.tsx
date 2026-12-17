@@ -74,7 +74,7 @@ export function InfiniteChangeLogBody({
       {firstFailed && (
         <LoadErrorState
           variant="inline"
-          title="기록을 불러오지 못했어요"
+          title="기록을 불러오지 못했습니다"
           queries={[query]}
           retryClassName="pointer-coarse:h-11"
           testId={`${testIdPrefix}-error`}
@@ -84,7 +84,7 @@ export function InfiniteChangeLogBody({
       {query.isFetchNextPageError && (
         <LoadErrorState
           variant="inline"
-          title="다음 기록을 불러오지 못했어요"
+          title="다음 기록을 불러오지 못했습니다"
           onRetry={() => {
             loadedAtRetry.current = entries.length;
             void query.fetchNextPage();

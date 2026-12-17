@@ -72,7 +72,7 @@ export function AppActionMenu({ id, slots, onReplace, onOpen }: {
     // 탭바 칸은 항상 차 있으므로 고정 = 지금 보이는 칸 하나와 교체.
     return (
       <div ref={rootRef} tabIndex={-1} className="outline-none">
-        <MenuCaption>탭바가 꽉 찼어요 — 바꿀 탭 선택</MenuCaption>
+        <MenuCaption>탭바가 꽉 찼습니다 — 바꿀 탭 선택</MenuCaption>
         {slots.map((slotId) => (
           <TabMenuItem key={slotId} testId={`apps-replace-${slotId}`} tab={slotId} suffix=" 대신" onClick={() => onReplace(slotId, id)} />
         ))}

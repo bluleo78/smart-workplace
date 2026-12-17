@@ -42,7 +42,7 @@ export function AiMemoryScopeGroup({ group, rows, matched, limit, pinLimit, full
       </div>
       {full && (
         <p data-testid="ai-memory-group-full" className="break-keep text-xs text-warning-text">
-          {group.label} 메모리가 가득 찼어요. 새로 기억하려면 필요 없는 항목을 지워 주세요. (AI도 새로 저장하지 못해요)
+          {group.label} 메모리가 가득 찼습니다. 새로 기억하려면 필요 없는 항목을 지워 주세요. (AI도 새로 저장하지 못합니다)
         </p>
       )}
       <ul data-testid="ai-memory-group-list" className="divide-y rounded-md border">

@@ -50,7 +50,7 @@ export default function IssueListWidget({
     <WidgetFrame title="이슈">
       {/* 실패 안내는 로딩보다 먼저 본다 — 다시 부르는 동안에도 안내를 그대로 둬야 다시 시도의 초점이 남는다(WP-881). */}
       {!previewData && loadFailed ? (
-        // fetch 실패 — '배정된 이슈가 없어요' 거짓 빈 상태 대신 에러+재시도 표시(#205).
+        // fetch 실패 — '배정된 이슈가 없습니다' 거짓 빈 상태 대신 에러+재시도 표시(#205).
         <WidgetError
           message={errorMessage}
           onRetry={retry}
@@ -106,7 +106,7 @@ export default function IssueListWidget({
         // 빈 상태 — 아이콘+제목+설명+CTA로 사용자에게 맥락과 다음 행동을 안내한다. 뷰 모드는 뷰 조건에 맞는 이슈가 없다는 뜻이다.
         <EmptyState
           icon={ClipboardList}
-          title={viewMode ? '조건에 맞는 이슈가 없어요' : '배정된 이슈가 없어요'}
+          title={viewMode ? '조건에 맞는 이슈가 없습니다' : '배정된 이슈가 없습니다'}
           description={viewMode ? '저장한 뷰의 조건에 맞는 이슈가 여기에 표시됩니다.' : '나에게 할당된 이슈가 여기에 표시됩니다.'}
           action={
             <Button variant="outline" size="sm" asChild className="mt-1">

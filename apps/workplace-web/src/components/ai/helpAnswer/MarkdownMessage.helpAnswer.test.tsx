@@ -124,14 +124,14 @@ describe('AI 도움말 답 렌더', () => {
     actions.openDialog = vi.fn(() => 'missing' as const)
     const { user } = renderAnswer('[열기](dialog:agent.run.account)')
     await user.click(screen.getByRole('button', { name: 'AI 계정 연결 창 열기' }))
-    expect(screen.getByText('이 화면에서는 열 수 없어요')).toBeInTheDocument()
+    expect(screen.getByText('이 화면에서는 열 수 없습니다')).toBeInTheDocument()
     expect(actions.openDialog).toHaveBeenCalledWith('agent.run.account')
   })
 
   it('opened 면 안내가 없다', async () => {
     const { user } = renderAnswer('[열기](dialog:agent.run.account)')
     await user.click(screen.getByRole('button', { name: 'AI 계정 연결 창 열기' }))
-    expect(screen.queryByText('이 화면에서는 열 수 없어요')).toBeNull()
+    expect(screen.queryByText('이 화면에서는 열 수 없습니다')).toBeNull()
   })
 
   it('없는 그림 id 는 alt 글', async () => {

@@ -23,7 +23,7 @@ export function EstimateActualCard({ data }: { data: EstimateActual }) {
       </h2>
       {data.count === 0 ? (
         <p className="py-3 text-center text-sm text-muted-foreground" data-testid="overview-estimate-actual-empty">
-          예상을 적은 이슈를 끝내면 여기에 보여요
+          예상을 적은 이슈를 끝내면 여기에 보입니다
         </p>
       ) : (
         <>

@@ -59,7 +59,7 @@ export function MyTasksSummary({ render }: MobileSummaryProps) {
     const now = dateFromKey(todayKey)
     const result = buildMyTaskRows(assigned.data?.items ?? [], watched.data?.items ?? [], 1, now)
     const top = result.rows[0]
-    if (result.isEmpty || !top) return { status: 'ready', text: <Muted>지금 손댈 일이 없어요</Muted> }
+    if (result.isEmpty || !top) return { status: 'ready', text: <Muted>지금 손댈 일이 없습니다</Muted> }
     const waiting = resolveWaitingCount(result.waitingCount, assigned.data?.hasMore === true, today.data?.assignedOpen)
     return {
       status: 'ready',

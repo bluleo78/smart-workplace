@@ -135,9 +135,9 @@ describe('공통 — 이슈 상세', () => {
     await chipHas('이슈 WP-12 로그인 버그 수정')
     await view.user.click(screen.getByTestId('chat-context-remove'))
     expect(screen.queryByTestId('chat-context-chip')).not.toBeInTheDocument()
-    expect(screen.getByTestId('chat-context-chip-excluded')).toHaveTextContent('화면 정보 빼고 보내요')
+    expect(screen.getByTestId('chat-context-chip-excluded')).toHaveTextContent('화면 정보 빼고 보냅니다')
     // 스크린리더 알림 영역도 제외 상태를 읽는다.
-    expect(screen.getByTestId('chat-context-live')).toHaveTextContent('화면 정보 빼고 보내요')
+    expect(screen.getByTestId('chat-context-live')).toHaveTextContent('화면 정보 빼고 보냅니다')
 
     const first = await send(view, '첫 질문')
     expect(first).not.toHaveProperty('screenContext')

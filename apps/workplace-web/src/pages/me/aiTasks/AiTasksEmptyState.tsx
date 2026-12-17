@@ -30,7 +30,7 @@ export function AiTasksEmptyState({ filtered, doneView }: { filtered: boolean; d
       <ListEmptyState
         icon={Bot}
         title="아직 완료된 AI 작업이 없습니다"
-        description="AI가 작업을 끝내면 여기에 최근 종료순으로 쌓여요."
+        description="AI가 작업을 끝내면 여기에 최근 종료순으로 쌓입니다."
         testId="ai-row-empty"
       />
     )
@@ -39,7 +39,7 @@ export function AiTasksEmptyState({ filtered, doneView }: { filtered: boolean; d
     return (
       <ListEmptyState
         icon={SearchX}
-        title="조건에 맞는 AI 작업이 없어요"
+        title="조건에 맞는 AI 작업이 없습니다"
         description="다른 필터 조건을 사용해 보세요."
         action={{ label: '필터 지우기', onClick: resetFilters, testId: 'ai-empty-reset' }}
         testId="ai-row-empty"
@@ -51,8 +51,8 @@ export function AiTasksEmptyState({ filtered, doneView }: { filtered: boolean; d
   return (
     <ListEmptyState
       icon={Bot}
-      title="AI가 진행 중인 작업이 없어요"
-      description="AI가 작업을 시작한 이슈만 여기에 표시돼요."
+      title="AI가 진행 중인 작업이 없습니다"
+      description="AI가 작업을 시작한 이슈만 여기에 표시됩니다."
       action={{ label: '내 작업에서 AI 배정하기', onClick: () => navigate('/me/tasks/assigned'), testId: 'ai-empty-assign' }}
       testId="ai-row-empty"
     />

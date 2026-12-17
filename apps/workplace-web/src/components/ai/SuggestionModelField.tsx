@@ -81,7 +81,7 @@ export function SuggestionModelField({ id, autoModel, value, options, loading, s
           </div>
         </>
       )}
-      <p className="text-xs text-muted-foreground">추천·후속 질문을 만들 때만 쓰는 가벼운 모델이에요.</p>
+      <p className="text-xs text-muted-foreground">추천·후속 질문을 만들 때만 쓰는 가벼운 모델입니다.</p>
     </div>
   );
 }

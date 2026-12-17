@@ -482,7 +482,7 @@ export function PersonalAssistantSection() {
   ) : null;
 
   return (
-    <SettingsSection data-help="assistant.personal" title="개인 비서" description="개인 비서를 설정하면 홈을 공통 비서 대신 내 비서가 담당해요.">
+    <SettingsSection data-help="assistant.personal" title="개인 비서" description="개인 비서를 설정하면 홈을 공통 비서 대신 내 비서가 담당합니다.">
 
         {status?.configured ? (
           <div className="space-y-4">
@@ -596,7 +596,7 @@ export function PersonalAssistantSection() {
                 {reloginOpen ? (
                   <GeniaBrowserLogin
                     apiBase={MY_GENIA_LOGIN_BASE}
-                    idleHint="지금 로그인한 내 Gen:iA 계정을 다시 연결해요. 완료되면 같은 모델로 바로 갱신돼요."
+                    idleHint="지금 로그인한 내 Gen:iA 계정을 다시 연결합니다. 완료되면 같은 모델로 바로 갱신됩니다."
                     onSucceeded={(email, result) => void handleGeniaRelogin(email, result)}
                   />
                 ) : null}
@@ -636,7 +636,7 @@ export function PersonalAssistantSection() {
                       data-testid="assistant-model-empty"
                       className="text-xs text-muted-foreground"
                     >
-                      이 연결은 모델 목록 조회를 지원하지 않아요 — 정상입니다. 아래에서 모델
+                      이 연결은 모델 목록 조회를 지원하지 않습니다 — 정상입니다. 아래에서 모델
                       id를 직접 입력해 변경하세요.
                     </p>
                     <div className="flex gap-2">
@@ -863,7 +863,7 @@ export function PersonalAssistantSection() {
                 {/* Gen:iA — 토큰·주소 칸 없이 브라우저 로그인 칸만. 완료되면 자동으로 모델을 불러온 뒤 등록한다(WP-2174). */}
                 <GeniaBrowserLogin
                   apiBase={MY_GENIA_LOGIN_BASE}
-                  idleHint="지금 로그인한 내 Gen:iA 계정을 Microsoft 로그인으로 연결해요. 토큰을 직접 넣지 않아도 돼요."
+                  idleHint="지금 로그인한 내 Gen:iA 계정을 Microsoft 로그인으로 연결합니다. 토큰을 직접 넣지 않아도 됩니다."
                   onSucceeded={(email, result) => void handleGeniaSucceeded(email, result)}
                 />
 

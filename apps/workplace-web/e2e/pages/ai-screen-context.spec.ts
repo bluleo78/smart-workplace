@@ -82,7 +82,7 @@ test.describe('AI 채팅 화면 컨텍스트 — 공통', () => {
     const chipHeight = (await chip.boundingBox())!.height
     // × Hover → "이번 1회" 의미 툴팁.
     await page.getByTestId('chat-context-remove').hover()
-    await expect(page.getByRole('tooltip', { name: '이번 질문에만 빼기 · 보낸 뒤 다시 포함돼요' })).toBeVisible()
+    await expect(page.getByRole('tooltip', { name: '이번 질문에만 빼기 · 보낸 뒤 다시 포함됩니다' })).toBeVisible()
     // 라벨 Focus(키보드) → 전체 라벨 툴팁.
     // 포인터가 × 위에 남아 있어 × 툴팁(Hover)과 라벨 툴팁(Focus)이 동시에 떠 있을 수 있다 — 이름으로 특정한다.
     await page.getByTestId('chat-context-label').focus()
@@ -90,7 +90,7 @@ test.describe('AI 채팅 화면 컨텍스트 — 공통', () => {
     // 스크린리더 알림 영역에 현재 화면 정보가 실려 있다.
     await expect(page.getByTestId('chat-context-live')).toHaveText('화면 정보: 이슈 WP-12 로그인 버그 수정')
     await page.getByTestId('chat-context-remove').click()
-    await expect(page.getByTestId('chat-context-live')).toHaveText('화면 정보 빼고 보내요')
+    await expect(page.getByTestId('chat-context-live')).toHaveText('화면 정보 빼고 보냅니다')
     // 제외 칩은 포함 칩과 높이가 같아 입력 영역이 흔들리지 않는다(레이아웃 이동 없음).
     await expect(page.getByTestId('chat-context-chip-excluded')).toBeVisible()
     expect((await page.getByTestId('chat-context-chip-excluded').boundingBox())!.height).toBe(chipHeight)

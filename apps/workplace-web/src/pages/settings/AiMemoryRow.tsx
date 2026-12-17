@@ -7,7 +7,7 @@
 // 데스크톱은 호버·포커스 툴팁, 터치는 탭 토스트로 이유를 알린다(고정 풀기는 늘 된다). 터치에선 배지를 첫 줄에만 두고 메타를 배지 열부터 시작해 행이 두 줄로 유지된다.
 // 핀 이름은 늘 "고정"이고 상태는 aria-pressed 가 말한다. 막힌 핀은 disabled 가 아닌 aria-disabled 버튼 — 포커스·탭을 받아 이유를 알리고, 흐림(opacity) 대신
 // 한 단계 옅은 색 + not-allowed 커서로 보통 핀과 구분하면서도 눌러 볼 수 있어 보이게 한다.
-// WP-380: 메타 끝에 기한("10월 24일까지"), 고치기에서 기한도 고른다. 만료 행(서버 expired)은 흐리게 + "만료됨 · …까지 · …에 지워져요" + 기한 연장·계속 기억.
+// WP-380: 메타 끝에 기한("10월 24일까지"), 고치기에서 기한도 고른다. 만료 행(서버 expired)은 흐리게 + "만료됨 · …까지 · …에 지워집니다" + 기한 연장·계속 기억.
 // WP-1691: memo 로 감싸 30행을 더 그리거나 목록을 다시 받을 때 바뀌지 않은 행은 다시 렌더하지 않는다(props 안정은 카드가 맡는다).
 // WP-1696: 행에 content-visibility:auto — 1,800행에서 지운 뒤 전체 행을 다시 배치하느라 멈추던 것을 화면 밖 행의 배치·그리기를 건너뛰어 줄인다.
 import { Pencil, Pin, Trash2 } from 'lucide-react';
@@ -181,7 +181,7 @@ export const AiMemoryRow = memo(function AiMemoryRow({
             {expired && expiry ? (
               <>
                 만료됨 · <span className="whitespace-nowrap">{formatDateOnlyMonthDay(expiry)}까지</span> ·{' '}
-                <span className="whitespace-nowrap">{formatDateOnlyMonthDay(purgeDateKey(expiry))}에 지워져요</span>
+                <span className="whitespace-nowrap">{formatDateOnlyMonthDay(purgeDateKey(expiry))}에 지워집니다</span>
                 {' · '}
                 <AiMemoryExpiryPicker value={expiry} onChange={revive} testId="ai-memory-extend" variant="link" disabled={update.isPending} />
                 {' · '}

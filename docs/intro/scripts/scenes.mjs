@@ -310,7 +310,7 @@ export const scenes = [
       await page.waitForTimeout(300);
       await capture(page, rec, 'agent-detail', {
         roles: [d.getByText('역할 할당', { exact: true }), d.getByRole('button', { name: '역할 저장' })],
-        connection: [sec.getByText('AI 연결 및 모델', { exact: true }), page.getByText('추천·후속 질문을 만들 때만 쓰는 가벼운 모델이에요.')],
+        connection: [sec.getByText('AI 연결 및 모델', { exact: true }), page.getByText('추천·후속 질문을 만들 때만 쓰는 가벼운 모델입니다.')],
         assistant: [d.getByText('이 에이전트를 공통 비서로 지정', { exact: true }), byTestId(page, 'workspace-assistant-current')],
       });
       await closeDialog(page);

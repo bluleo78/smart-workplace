@@ -55,7 +55,7 @@ export function AgentLocationFormDialog({ location, onClose, onCreated }: Props)
         <DialogHeader>
           <DialogTitle>{location ? '이름·최대 AI 수 바꾸기' : '실행 환경 추가'}</DialogTitle>
           <DialogDescription>
-            {location ? '이름·설명·최대 AI 수를 바꿔요.' : '만들면 연결 토큰이 한 번 발급되고 설치 순서를 안내해요.'}
+            {location ? '이름·설명·최대 AI 수를 바꿉니다.' : '만들면 연결 토큰이 한 번 발급되고 설치 순서를 안내합니다.'}
           </DialogDescription>
         </DialogHeader>
         <form
@@ -87,7 +87,7 @@ export function AgentLocationFormDialog({ location, onClose, onCreated }: Props)
               className="w-28"
             />
             <p className={capError ? 'text-xs text-destructive' : 'text-xs text-muted-foreground'}>
-              {capError ?? '이 실행 환경에서 동시에 띄울 수 있는 AI 수예요. 클러스터 자원에 맞춰 정하세요.'}
+              {capError ?? '이 실행 환경에서 동시에 띄울 수 있는 AI 수입니다. 클러스터 자원에 맞춰 정하세요.'}
             </p>
           </div>
           <DialogFooter>

@@ -65,8 +65,8 @@ export default function UnreadMailBody({
     return (
       <WidgetEmptyState
         icon={Mail}
-        title="새 메일이 없어요"
-        description="읽지 않은 메일이 오면 여기에 모여요"
+        title="새 메일이 없습니다"
+        description="읽지 않은 메일이 오면 여기에 모입니다"
         cta={{ label: '메일함 열기', to: '/mail' }}
         testId="dash-mail-empty"
       />

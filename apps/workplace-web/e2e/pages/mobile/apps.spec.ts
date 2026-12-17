@@ -73,7 +73,7 @@ test('길게 누르기: 작업을 메일 대신 고정하면 3번째 칸에 들�
   await expect(page).toHaveURL(/\/apps$/)
   await expect(page.getByTestId('apps-swap')).toHaveCount(0)
   await page.getByTestId('apps-pin').click()
-  await expect(page.getByText('탭바가 꽉 찼어요 — 바꿀 탭 선택')).toBeVisible()
+  await expect(page.getByText('탭바가 꽉 찼습니다 — 바꿀 탭 선택')).toBeVisible()
   await expect(page.getByTestId('apps-replace-mail')).toHaveText(/메일 대신/)
   await expectNoHorizontalOverflow(page)
   await page.getByTestId('apps-replace-mail').click()

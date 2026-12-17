@@ -173,7 +173,7 @@ describe('AI 시트 — 닫은 사이 전송 거절', () => {
 })
 
 // E2E 에서 옮김 — e2e/pages/mobile/ai-multi-session.spec.ts (WP-266). 패널(데스크톱) 변형의 긴 문구는 aiChatPanelLive.test.tsx 가 지킨다.
-test('시트: 다른 창에서 답변 중이면 짧은 안내(「다른 창에서 답변 중이에요…」)를 보이고 보내기를 막는다', async () => {
+test('시트: 다른 창에서 답변 중이면 짧은 안내(「다른 창에서 답변 중입니다…」)를 보이고 보내기를 막는다', async () => {
   const live = liveChat()
   live.setSessions([summary('s-a', TITLE_A, 1)])
   live.setMessages('s-a', [msg(1, 'USER', TITLE_A), msg(2, 'ASSISTANT', '요약본입니다')])
@@ -183,7 +183,7 @@ test('시트: 다른 창에서 답변 중이면 짧은 안내(「다른 창에�
   await waitFor(() => expect(screen.getByTestId('chat-panel')).toHaveTextContent('요약본입니다'))
   live.holdMessages('s-a')
   await live.push('delta', { correlationId: 'corr-o', sessionId: 's-a', text: 'x' })
-  expect(await screen.findByTestId('chat-busy-elsewhere')).toHaveTextContent(/^다른 창에서 답변 중이에요\. 끝나면 보낼 수 있어요\.$/)
+  expect(await screen.findByTestId('chat-busy-elsewhere')).toHaveTextContent(/^다른 창에서 답변 중입니다\. 끝나면 보낼 수 있습니다\.$/)
   fillInput('나도 물어볼게')
   expect(sendButton()).toBeDisabled()
 })

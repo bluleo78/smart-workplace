@@ -55,7 +55,7 @@ export default function ProjectsWidget({
       ) : (
         <EmptyState
           icon={FolderKanban}
-          title="프로젝트가 없어요"
+          title="프로젝트가 없습니다"
           description="아직 참여 중인 프로젝트가 없습니다."
           testId="projects-empty"
           variant="widget"

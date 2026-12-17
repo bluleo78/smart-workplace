@@ -142,7 +142,7 @@ export function LoginInfoField({ provider, value, onChange, check }: Props) {
           // 붙여넣기·파일로 넣은 뒤에는 내용(토큰)을 화면에 펼치지 않는다 — 크기만 보이고 「지우기」로 다시 넣는다.
           <div className="flex items-center justify-between rounded-md border px-3 py-2 text-sm" data-testid="login-info-filled">
             <span>
-              로그인 정보를 넣었어요 <span className="text-xs text-muted-foreground">({size})</span>
+              로그인 정보를 넣었습니다 <span className="text-xs text-muted-foreground">({size})</span>
             </span>
             <Button type="button" size="sm" variant="ghost" onClick={clear}>
               지우기
@@ -152,7 +152,7 @@ export function LoginInfoField({ provider, value, onChange, check }: Props) {
         {check &&
           (check.ok ? (
             <p className="rounded-md bg-success-subtle px-3 py-2 text-xs text-success" data-testid="login-info-check">
-              {label} 정보예요{check.account ? ` · ${check.account}` : ''}
+              {label} 정보입니다{check.account ? ` · ${check.account}` : ''}
               {check.expiresAt ? ` · 로그인 만료 ${formatMonthDayClock(check.expiresAt.toISOString())}(이후 AI가 스스로 갱신)` : ''}
             </p>
           ) : (

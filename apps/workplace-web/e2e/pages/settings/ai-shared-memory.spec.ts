@@ -20,7 +20,7 @@ test('탭을 바꾸면 쿼리가 바뀌고, 딥링크는 그 공간을 고른 �
   await page.getByRole('tab', { name: '공용 메모리' }).click()
   await expect(page).toHaveURL(/memoryTab=shared/)
   await expect(page.getByTestId('ai-memory-toggle')).toHaveCount(0) // 스위치는 내 메모리 탭에만
-  await expect(page.getByTestId('ai-memory-card')).toContainText('팀이 함께 쓰는 메모리예요')
+  await expect(page.getByTestId('ai-memory-card')).toContainText('팀이 함께 쓰는 메모리입니다')
 
   await openSharedMemory(page, 'WIKI_SPACE:3')
   await expect(page.getByTestId('shared-space-item').and(page.locator('[aria-current="true"]'))).toHaveAttribute('data-space', 'WIKI_SPACE:3')

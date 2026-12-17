@@ -67,7 +67,7 @@ describe('서명 카드', () => {
       ],
     })
     expect(screen.getByTestId('mail-signature-loading')).toBeInTheDocument()
-    expect(await screen.findByText('서명을 불러오지 못했어요')).toBeInTheDocument()
+    expect(await screen.findByText('서명을 불러오지 못했습니다')).toBeInTheDocument()
     expect(screen.queryByTestId('mail-signature-editor')).not.toBeInTheDocument()
     fail = false
     await view.user.click(screen.getByRole('button', { name: '다시 시도' }))

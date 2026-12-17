@@ -105,7 +105,7 @@ export default function AgentDetailPage() {
     return (
       <AgentDetailFrame backButton={backButton}>
         <p className="py-6 text-sm text-muted-foreground" data-testid="agent-detail-notfound">
-          에이전트를 찾을 수 없어요. 삭제됐거나 주소가 잘못됐어요.
+          에이전트를 찾을 수 없습니다. 삭제됐거나 주소가 잘못됐습니다.
         </p>
       </AgentDetailFrame>
     );
@@ -116,7 +116,7 @@ export default function AgentDetailPage() {
     <LoadErrorState
       variant="banner"
       className="rounded-md border"
-      title="최신 내용을 불러오지 못했어요 — 보이는 값이 낡았을 수 있어요."
+      title="최신 내용을 불러오지 못했습니다 — 보이는 값이 낡았을 수 있습니다."
       queries={[agent]}
       testId="agent-detail-stale"
     />

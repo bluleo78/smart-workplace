@@ -200,7 +200,7 @@ export default function TokenSettingsPage() {
               도구에 연결하기
             </h2>
             <p className="text-sm text-muted-foreground">
-              발급 때 나온 안내와 같습니다. 토큰은 다시 볼 수 없어요 — 발급 때 복사해 둔 토큰을 쓰고, 잃어버렸으면 새로 발급하세요.
+              발급 때 나온 안내와 같습니다. 토큰은 다시 볼 수 없습니다 — 발급 때 복사해 둔 토큰을 쓰고, 잃어버렸으면 새로 발급하세요.
             </p>
           </div>
           <p className="text-sm font-medium">Claude Code 에 연결</p>

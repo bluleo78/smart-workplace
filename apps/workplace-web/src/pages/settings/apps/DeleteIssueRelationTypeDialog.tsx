@@ -94,7 +94,7 @@ function DeleteBody({
         <DialogDescription data-testid="relation-type-delete-summary">
           {used === 0
             ? '이 유형으로 걸린 관계가 없어요. 삭제할까요?'
-            : `이 유형으로 걸린 관계가 ${used}건 있어요${target.externalLinkCount > 0 ? `(외부 링크 ${target.externalLinkCount}건 포함)` : ''}.`}
+            : `이 유형으로 걸린 관계가 ${used}건 있습니다${target.externalLinkCount > 0 ? `(외부 링크 ${target.externalLinkCount}건 포함)` : ''}.`}
         </DialogDescription>
       </DialogHeader>
 
@@ -122,11 +122,11 @@ function DeleteBody({
                     </SelectContent>
                   </Select>
                   {target.directed && moveTarget && !moveTarget.directed && (
-                    <p className="text-xs text-muted-foreground">방향 있는 유형에서 방향 없는 유형으로 옮기면 방향은 사라져요.</p>
+                    <p className="text-xs text-muted-foreground">방향 있는 유형에서 방향 없는 유형으로 옮기면 방향은 사라집니다.</p>
                   )}
                 </>
               ) : (
-                <p className="text-xs text-muted-foreground">옮길 수 있는 유형이 없어요.</p>
+                <p className="text-xs text-muted-foreground">옮길 수 있는 유형이 없습니다.</p>
               )}
             </div>
           </label>
@@ -137,7 +137,7 @@ function DeleteBody({
             <RadioGroupItem value="delete" id="relation-type-delete-links" className="mt-0.5" data-testid="relation-type-delete-links" />
             <div className="space-y-1">
               <p className="text-sm font-medium">관계도 함께 삭제</p>
-              <p className="text-xs text-muted-foreground">{used}건이 이슈에서 사라져요. 되돌릴 수 없어요.</p>
+              <p className="text-xs text-muted-foreground">{used}건이 이슈에서 사라집니다. 되돌릴 수 없습니다.</p>
             </div>
           </label>
         </RadioGroup>

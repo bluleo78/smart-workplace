@@ -454,8 +454,8 @@ export function AgentAccountsTab({ createOpen, onCreateOpenChange, newGroupReque
         onOpenChange={(o) => !o && setDeleting(null)}
         entityName="계정"
         itemName={deleting?.label ?? ''}
-        description={`「${deleting?.label ?? ''}」 계정을 삭제해요. 되돌릴 수 없어요.`}
-        impact={deleting && deleting.agents.length > 0 ? `이 계정을 쓰는 AI가 ${deleting.agents.length}명 있어요 — ${IN_USE_MESSAGE}.` : null}
+        description={`「${deleting?.label ?? ''}」 계정을 삭제합니다. 되돌릴 수 없습니다.`}
+        impact={deleting && deleting.agents.length > 0 ? `이 계정을 쓰는 AI가 ${deleting.agents.length}명 있습니다 — ${IN_USE_MESSAGE}.` : null}
         contentTestId="agent-account-delete-dialog"
         confirmTestId="agent-account-delete-confirm"
         onConfirm={() => deleting && confirmDelete(deleting)}

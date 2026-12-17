@@ -275,7 +275,7 @@ export function SpaceMemberDialog({
                       {roleNote && (
                         <span
                           className="block text-xs text-muted-foreground"
-                          title="직접 역할과 조직(부서) 역할 중 높은 쪽이 적용돼요"
+                          title="직접 역할과 조직(부서) 역할 중 높은 쪽이 적용됩니다"
                           data-testid={tid(`member-department-role-${m.userId}`)}
                         >
                           {roleNote}
@@ -289,7 +289,7 @@ export function SpaceMemberDialog({
                           aria-label={`${m.name} 역할`}
                           value={m.role}
                           disabled={locked}
-                          title={locked ? '내 행·생성자 행·마지막 소유자는 역할을 바꿀 수 없어요' : undefined}
+                          title={locked ? '내 행·생성자 행·마지막 소유자는 역할을 바꿀 수 없습니다' : undefined}
                           onChange={(e) => onChangeRole(m.userId, e.target.value as SpaceRole)}
                           className="rounded border bg-background px-1 py-0.5 text-xs disabled:cursor-not-allowed disabled:opacity-50"
                         >

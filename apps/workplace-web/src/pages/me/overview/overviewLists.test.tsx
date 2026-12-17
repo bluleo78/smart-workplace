@@ -43,7 +43,7 @@ describe('맡은 이슈 타일 선택', () => {
     // 빈 타일을 직접 누르면 같은 데이터 동안은 그 타일에 머문다(「없어요」 안내).
     await user.click(screen.getByTestId('upcoming-tile-waiting'))
     expect(screen.getByTestId('upcoming-tile-waiting')).toHaveAttribute('aria-pressed', 'true')
-    expect(screen.getByText('해당하는 이슈가 없어요')).toBeInTheDocument()
+    expect(screen.getByText('해당하는 이슈가 없습니다')).toBeInTheDocument()
 
     // 「마감 여유·없음」을 고른 뒤 데이터가 바뀌어도 그 타일에 건수가 있으면 유지.
     await user.click(screen.getByTestId('upcoming-tile-other'))

@@ -71,7 +71,7 @@ export function AgentAccountPicker({ agentUserId, required, readOnly = false, ap
 
   // 첫 조회 실패는 다시 시도하는 동안에도 안내를 둔다(failedWithoutData) — 그래서 「불러오는 중」보다 먼저 본다.
   if (failedWithoutData(bound)) {
-    return <LoadErrorState variant="inline" title="고른 계정을 불러오지 못했어요" queries={[bound]} testId="agent-account-picker-error" className="items-start px-0 text-left" />;
+    return <LoadErrorState variant="inline" title="고른 계정을 불러오지 못했습니다" queries={[bound]} testId="agent-account-picker-error" className="items-start px-0 text-left" />;
   }
   if (bound.isLoading) return <p className="text-sm text-muted-foreground">불러오는 중…</p>;
 
@@ -268,7 +268,7 @@ function AccountOption({
         </div>
         <AccountUsagePair account={a} now={now} testIdOf={(part) => `agent-account-option-${part}-${a.id}`} />
         <p className="text-xs text-muted-foreground" data-testid={`agent-account-option-others-${a.id}`}>
-          {others > 0 ? `다른 AI ${others}명이 써요` : '다른 AI는 쓰지 않아요'}
+          {others > 0 ? `다른 AI ${others}명이 씁니다` : '다른 AI는 쓰지 않습니다'}
         </p>
       </div>
     </label>

@@ -23,7 +23,7 @@ import { closedListHref, dayLabel, formatDays, formatRate, parsePeriod, PERIOD_O
 import { WorkProfileCard } from './WorkProfileCard'
 
 /**
- * 탭 줄 오른쪽 — 「나에게만 보여요」(자물쇠) + 기간 고르기. 기간은 URL(?period=)에 둬 공유·새로고침해도 유지되고, 기본(이번 달)은 주소에 적지 않는다.
+ * 탭 줄 오른쪽 — 「나에게만 보입니다」(자물쇠) + 기간 고르기. 기간은 URL(?period=)에 둬 공유·새로고침해도 유지되고, 기본(이번 달)은 주소에 적지 않는다.
  * 개요 탭에서만 보인다(MyTasksPage 가 정한다).
  */
 export function OverviewPeriodPicker() {
@@ -44,7 +44,7 @@ export function OverviewPeriodPicker() {
       {/* 자물쇠로 기간 버튼과 다른 정보(공개 범위)임을 한눈에 보인다. */}
       <span className="flex items-center gap-1 text-xs text-muted-foreground">
         <Lock className="h-3 w-3" aria-hidden />
-        나에게만 보여요
+        나에게만 보입니다
       </span>
       <div role="group" aria-label="조회 기간" className="inline-flex rounded-md border border-border p-0.5">
         {PERIOD_OPTIONS.map((o) => (
@@ -137,7 +137,7 @@ function DaySection({ day }: { day: MeDaySummary }) {
         />
         <DayRow label="새로 만든 이슈" count={day.yesterdayCreated} />
         {day.yesterdayCompleted === 0 && day.yesterdayCreated === 0 && (
-          <p className="text-xs text-muted-foreground">어제 완료하거나 만든 이슈가 없어요</p>
+          <p className="text-xs text-muted-foreground">어제 완료하거나 만든 이슈가 없습니다</p>
         )}
       </div>
       <div className="space-y-2 md:pl-4" data-testid="overview-today">
@@ -207,7 +207,7 @@ function StatCards({ data }: { data: MeOverviewResponse }) {
           </span>
         }
         // 마감 있던 이슈가 없으면 「0건 중 — 제때」 대신 마감 준수 카드와 같은 안내.
-        meta={withDue > 0 ? `마감 있던 ${withDue}건 중 ${formatRate(current.onTimeRate)} 제때` : '마감이 있던 이슈가 없어요'}
+        meta={withDue > 0 ? `마감 있던 ${withDue}건 중 ${formatRate(current.onTimeRate)} 제때` : '마감이 있던 이슈가 없습니다'}
       />
       <StatCard
         testId="stat-lead"

@@ -66,7 +66,7 @@ export interface ProjectReportSettings extends UpdateProjectReportSettingsReques
   templateRootPageId: number | null
   /** 템플릿 경로 제목(예 ['템플릿', '정기 리포트']) — 템플릿 링크 글자. 템플릿이 없으면 빈 목록 */
   templatePath: string[]
-  /** 없어진 템플릿을 다시 만든 시각 — 설정에 「템플릿을 다시 만들었어요」 한 줄. 없으면 null */
+  /** 없어진 템플릿을 다시 만든 시각 — 설정에 「템플릿을 다시 만들었습니다」 한 줄. 없으면 null */
   templateRecreatedAt: string | null
   /** 지금 유효한 리포트 저장 위치(고른 페이지, 아니면 「리포트」, 그것도 없으면 null) */
   reportLocationPageId: number | null

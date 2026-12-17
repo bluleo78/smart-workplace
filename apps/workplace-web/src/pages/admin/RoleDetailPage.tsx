@@ -180,7 +180,7 @@ export default function RoleDetailPage() {
       }}
     >
       {/* 역할 정보 — 이름·설명 수정. 시스템 역할은 잠금 안내와 함께 비활성 */}
-      <SettingsSection data-help="role.info" title="역할 정보" description="목록과 구성원 화면에 보이는 이름과 설명이에요.">
+      <SettingsSection data-help="role.info" title="역할 정보" description="목록과 구성원 화면에 보이는 이름과 설명입니다.">
         {/* 시스템 역할 잠금 안내 — 폼 필드가 disabled인 이유를 명시 (#676) */}
         {role.isSystem && (
           <div data-help="role.system" className="flex items-center gap-2 rounded-md border bg-muted p-3 text-sm text-muted-foreground">
@@ -233,7 +233,7 @@ export default function RoleDetailPage() {
       </SettingsSection>
 
       {/* 권한 할당 — 카테고리별 체크박스(h3)는 섹션 제목(h2) 아래 계층 */}
-      <SettingsSection data-help="role.permissions" title="권한 할당" description="이 역할을 가진 구성원이 할 수 있는 일이에요.">
+      <SettingsSection data-help="role.permissions" title="권한 할당" description="이 역할을 가진 구성원이 할 수 있는 일입니다.">
         {Object.entries(permissionsByCategory).map(([category, perms]) => (
           <div key={category} className="space-y-3">
             <h3 className="text-sm font-semibold uppercase text-muted-foreground">{category}</h3>

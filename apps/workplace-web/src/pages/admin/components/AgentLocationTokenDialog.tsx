@@ -109,7 +109,7 @@ export function AgentLocationTokenDialog({ issued, showInstall, onClose }: Props
             </>
           ) : (
             <p className="text-sm text-muted-foreground">
-              클러스터의 연결 프로그램이 새 토큰을 쓰도록 바꾸고 다시 띄우세요. 옛 토큰은 이미 끊겼어요.
+              클러스터의 연결 프로그램이 새 토큰을 쓰도록 바꾸고 다시 띄우세요. 옛 토큰은 이미 끊겼습니다.
             </p>
           )}
         </div>

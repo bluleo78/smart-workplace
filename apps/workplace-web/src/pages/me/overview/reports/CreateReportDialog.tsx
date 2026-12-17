@@ -156,7 +156,7 @@ export function CreateReportDialog({ open, onOpenChange, onOpenSettings }: Creat
       <DialogContent data-testid="me-report-create" data-help="me.reports.create">
         <DialogHeader>
           <DialogTitle>보고서 만들기</DialogTitle>
-          <DialogDescription>숫자는 시스템이 세고 AI가 글을 써 내 노트에 초안으로 남겨요. 고친 뒤 노트 공유로 내보내세요.</DialogDescription>
+          <DialogDescription>숫자는 시스템이 세고 AI가 글을 써 내 노트에 초안으로 남깁니다. 고친 뒤 노트 공유로 내보내세요.</DialogDescription>
         </DialogHeader>
 
         <div className="space-y-4">
@@ -245,10 +245,10 @@ export function CreateReportDialog({ open, onOpenChange, onOpenSettings }: Creat
           )}
           {job && report.isError && (
             <p className="text-xs text-destructive" role="alert">
-              진행 상태를 확인하지 못했어요
+              진행 상태를 확인하지 못했습니다
             </p>
           )}
-          {busy && job && <p className="text-xs text-muted-foreground">1~3분 걸릴 수 있어요. 창을 닫아도 계속 만들어요.</p>}
+          {busy && job && <p className="text-xs text-muted-foreground">1~3분 걸릴 수 있습니다. 창을 닫아도 계속 만듭니다.</p>}
         </div>
 
         <DialogFooter className="items-center sm:justify-between">
@@ -257,7 +257,7 @@ export function CreateReportDialog({ open, onOpenChange, onOpenSettings }: Creat
           </Button>
           {done ? (
             <div className="flex items-center gap-2">
-              <span className="text-sm">다 만들었어요</span>
+              <span className="text-sm">다 만들었습니다</span>
               {report.data?.pageId != null && (
                 <Button asChild size="sm">
                   <Link to={wikiPagePath(report.data.pageId)}>만든 노트 열기</Link>
