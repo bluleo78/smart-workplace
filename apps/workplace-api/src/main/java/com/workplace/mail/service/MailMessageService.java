@@ -175,7 +175,7 @@ public class MailMessageService {
 
   /**
    * WP-2981: conversation=true 면 대화 묶음 목록 — 같은 대화(thread_id)를 지금 메일함의 최신 한 통으로 묶고 대표 행에 대화 요약을 붙인다.
-   * 단 검색어가 있거나 휴지통(folder=TRASH, 휴지통 역할 folderId, 표시 이름이 휴지통·스팸인 folderId)이면 묶지 않고 한
+   * 단 검색어가 있거나 휴지통(folder=TRASH, folderId·folder 이름으로 고른 휴지통 역할 또는 표시 이름이 휴지통·스팸인 메일함)이면 묶지 않고 한
    * 통씩(conversation=null) — 휴지통은 지운 메일을 한 통씩 되살리고, 검색은 맞는 메일 자체를 보여야 해서다. 별표 모아 보기는 컨트롤러가 먼저 가른다.
    */
   @Transactional(readOnly = true)
@@ -200,13 +200,7 @@ public class MailMessageService {
     List<EmailMessageSummary> rows;
     if (folderId != null) {
       FolderTarget box = folderTarget(accountId, folderId);
-      // 휴지통 역할이거나 표시 이름이 휴지통·스팸인 폴더는 묶지 않는다 — 대화 요약이 그런 폴더를 세지 않아 messageCount 가 0 이 되기 때문.
-      // 이름 판정은 묶음 요청일 때만 한다(한 통씩 목록에는 하지 않게).
-      boolean groupHere =
-          grouped
-              && !FolderRole.TRASH.matches(box.role())
-              && !ImapFolderClassifier.isTrashOrJunkLabel(box.displayName(), box.name());
-      if (groupHere) {
+      if (grouped && groupable(box)) {
         rows =
             messageRepo.listConversations(
                 accountId,
@@ -233,8 +227,15 @@ public class MailMessageService {
               accountId, trash.get().name(), query, unread, null, false, cursor, effective);
     } else {
       String folderName = (folder == null || folder.isBlank()) ? "INBOX" : folder;
-      rows =
+      // 이름으로 고른 메일함도 folderId 경로와 같은 규칙으로 휴지통·스팸이면 묶지 않는다(WP-2981 리뷰 후속). 폴더 행이 아직 없으면 이름만으로 본다.
+      boolean groupHere =
           grouped
+              && folderRepo
+                  .findTargetByName(accountId, folderName)
+                  .map(MailMessageService::groupable)
+                  .orElseGet(() -> !ImapFolderClassifier.isTrashOrJunkLabel(null, folderName));
+      rows =
+          groupHere
               ? messageRepo.listConversations(
                   accountId,
                   account.emailAddress(),
@@ -248,6 +249,15 @@ public class MailMessageService {
                   accountId, folderName, query, unread, category, needsReply, cursor, effective);
     }
     return markExternalSenders(rows);
+  }
+
+  /**
+   * 대화로 묶어 보여 줄 메일함인지(WP-2981). 휴지통 역할이거나 표시 이름이 휴지통·스팸인 메일함은 묶지 않는다 — 대화 요약이 그런 메일함을 세지 않아
+   * messageCount 가 0 이 되기 때문이다.
+   */
+  private static boolean groupable(FolderTarget box) {
+    return !FolderRole.TRASH.matches(box.role())
+        && !ImapFolderClassifier.isTrashOrJunkLabel(box.displayName(), box.name());
   }
 
   /**

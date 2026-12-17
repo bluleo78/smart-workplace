@@ -499,7 +499,7 @@ export interface MailToolClient {
     params: { folder: string; limit: number; query?: string; unread?: boolean; category?: string; needsReply?: boolean; flagged?: boolean },
   ): Promise<unknown>;
   getMail(messageId: number): Promise<unknown>;
-  /** GET /mail/messages/{id}/conversation — 같은 대화(스레드)의 메일을 최신순으로(휴지통 제외·모든 메일함, 각 행에 folderName). 남의 메일이면 404(WP-2981). */
+  /** GET /mail/messages/{id}/conversation — 같은 대화(스레드)의 메일을 최신순으로 최신 200통까지(휴지통·스팸 메일함과 앱 발송 사본 제외·그 밖의 모든 메일함, 각 행에 folderName). 남의 메일이면 404(WP-2981). */
   getMailConversation(messageId: number): Promise<unknown[]>;
   /** GET .../summary — 없으면 생성해 캐시한다(메일 원문은 바꾸지 않음). */
   getMailSummary(messageId: number): Promise<unknown>;
