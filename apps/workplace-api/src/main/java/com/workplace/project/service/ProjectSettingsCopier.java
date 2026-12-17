@@ -3,6 +3,7 @@ package com.workplace.project.service;
 import com.workplace.component.dto.ComponentRow;
 import com.workplace.component.repository.ComponentRepository;
 import com.workplace.component.service.ComponentService;
+import com.workplace.global.realtime.ResourceChangedEvent;
 import com.workplace.issue.dto.IssueFieldDefRow;
 import com.workplace.issue.dto.IssueTemplateRow;
 import com.workplace.issue.dto.IssueTypeRow;
@@ -22,6 +23,7 @@ import com.workplace.label.repository.LabelRepository;
 import com.workplace.project.dto.MemberResponse;
 import com.workplace.project.dto.ProjectCopyItem;
 import com.workplace.project.dto.ProjectRow;
+import com.workplace.project.outbound.ProjectChangeNotifier;
 import com.workplace.project.repository.ProjectMemberGroupRepository;
 import com.workplace.project.repository.ProjectMemberRepository;
 import com.workplace.user.dto.AssigneeInfo;
@@ -39,8 +41,9 @@ import org.springframework.stereotype.Component;
 
 /**
  * 원본 프로젝트의 설정을 새 프로젝트로 복사한다(WP-2975). {@link ProjectService#create} 트랜잭션 안에서 시스템 유형 시드 뒤·생성 이벤트 앞에
- * 불린다 — 각 설정의 서비스(권한 검사·실시간 이벤트·감사)를 거치지 않고 저장소만 써서, 「아직 OWNER 확정 전」 문제와 이벤트 폭주 없이 한 트랜잭션으로 끝낸다.
- * 실패하면 프로젝트도 만들어지지 않는다.
+ * 불린다 — 각 설정의 서비스(권한 검사)를 거치지 않고 저장소만 써서, 「아직 OWNER 확정 전」 문제 없이 한 트랜잭션으로 끝낸다. 실패하면 프로젝트도 만들어지지 않는다.
+ * 멤버·부서만은 기존 멤버 추가와 같은 변경 알림(project-member·project-member-group created)을 낸다 — 같은 트랜잭션의 리스너(노트 공간
+ * 멤버 맞추기 등)와 화면 갱신이 손으로 더한 멤버와 똑같이 돌게(WP-2975 리뷰 후속). 사람마다 내지 않고 한 번에 모아 낸다.
  *
  * <p>복사 순서는 MEMBERS → STATUSES → ISSUE_TYPES → LABELS → COMPONENTS → FIELDS → TEMPLATES →
  * WORKFLOWS. 뒤 설정이 앞 설정의 결과(라벨·유형 이름→새 id, 새 프로젝트의 실제 멤버)를 이름으로 맞춰야 해서 한 번의 복사 동안 {@link
@@ -64,6 +67,8 @@ public class ProjectSettingsCopier {
   private final WorkflowDefinitionService workflowDefinitionService;
   // 구성 요소 기본 담당자 유효성 규칙(멤버·활성·사람)을 그대로 쓴다. ComponentService 는 ProjectService 를 쓰지 않아 순환이 없다.
   private final ComponentService componentService;
+  // 멤버·부서 복사를 기존 멤버 추가 경로와 같은 변경 알림으로 알린다(리뷰 후속).
+  private final ProjectChangeNotifier changeNotifier;
 
   /**
    * 한 번의 복사 동안 설정 단계들이 함께 쓰는 상태. 앞 단계가 채우고 뒤 단계(템플릿·워크플로우)가 읽는다.
@@ -84,16 +89,16 @@ public class ProjectSettingsCopier {
   /**
    * 고른 설정을 원본에서 새 프로젝트로 복사한다.
    *
-   * @param targetProjectId 방금 만든 새 프로젝트 id
+   * @param target 방금 만든 새 프로젝트(멤버 변경 알림의 대상)
    * @param source 원본 프로젝트(권한 확인을 마친 행)
    * @param items 가져올 설정
    * @param callerId 만든 사람(새 프로젝트 OWNER)
    */
   public void copy(
-      long targetProjectId, ProjectRow source, Set<ProjectCopyItem> items, long callerId) {
-    CopyContext ctx = newContext(targetProjectId, source, callerId);
+      ProjectRow target, ProjectRow source, Set<ProjectCopyItem> items, long callerId) {
+    CopyContext ctx = newContext(target.id(), source, callerId);
     // 순서가 곧 의존 순서다 — 멤버 → 상태 → 유형 → 라벨 → (구성 요소·필드·템플릿·워크플로우).
-    if (items.contains(ProjectCopyItem.MEMBERS)) copyMembers(ctx);
+    if (items.contains(ProjectCopyItem.MEMBERS)) copyMembers(ctx, target);
     if (items.contains(ProjectCopyItem.STATUSES)) copyStatuses(ctx);
     if (items.contains(ProjectCopyItem.ISSUE_TYPES)) copyIssueTypes(ctx);
     if (items.contains(ProjectCopyItem.LABELS)) copyLabels(ctx);
@@ -115,15 +120,42 @@ public class ProjectSettingsCopier {
    * MEMBERS — 원본 직접 멤버를 역할(OWNER·MEMBER) 그대로, 그리고 멤버 부서를 그대로 새 프로젝트에 둔다. 만든 사람은 이미 OWNER 라 건너뛰고,
    * 비활성(전역 비활성·이 워크스페이스 정지 — {@link MemberResponse#active()} 가 둘을 합쳐 준다)인 사람은 건너뛴다. AI 멤버도 사람과 똑같이
    * 복사한다.
+   *
+   * <p>더한 사람·부서는 기존 멤버 추가({@link ProjectService#addMember}·{@link ProjectMemberGroupService#add})와
+   * 같은 변경 알림으로 알린다 — 사람은 사용자 id 를 싣는 project-member, 부서는 부서 id 를 싣는 project-member-group 으로 나눠, 각각
+   * 한 번에 모아 낸다(사람마다 내면 큰 원본에서 이벤트가 쏟아진다). 더한 것이 없으면 내지 않는다. 이 단계는 감사 기록을 남기지 않는다 — 기존 멤버 추가 경로도 감사
+   * 기록이 없다.
    */
-  private void copyMembers(CopyContext ctx) {
+  private void copyMembers(CopyContext ctx, ProjectRow target) {
+    List<Long> addedUsers = new ArrayList<>();
     for (MemberResponse m : memberRepository.findAllByProject(ctx.source().id())) {
       if (m.userId().equals(ctx.callerId()) || !m.active()) continue;
       memberRepository.insert(ctx.targetProjectId(), m.userId(), m.role());
+      addedUsers.add(m.userId());
     }
     // 부서 행의 역할은 늘 MEMBER 라 부서 id 만 옮기면 된다. 인원 수 계산이 없는 가벼운 조회를 쓴다.
+    List<Long> addedGroups = new ArrayList<>();
     for (long groupId : memberGroupRepository.findGroupIds(ctx.source().id())) {
       memberGroupRepository.insert(ctx.targetProjectId(), groupId, ctx.callerId());
+      addedGroups.add(groupId);
+    }
+    if (!addedUsers.isEmpty()) {
+      changeNotifier.changed(
+          ProjectChangeNotifier.RESOURCE_PROJECT_MEMBER,
+          ResourceChangedEvent.OP_CREATED,
+          target,
+          addedUsers,
+          ctx.callerId(),
+          List.of());
+    }
+    if (!addedGroups.isEmpty()) {
+      changeNotifier.changed(
+          ProjectChangeNotifier.RESOURCE_PROJECT_MEMBER_GROUP,
+          ResourceChangedEvent.OP_CREATED,
+          target,
+          addedGroups,
+          ctx.callerId(),
+          List.of());
     }
   }
 

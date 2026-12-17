@@ -105,7 +105,7 @@ public class ProjectService {
     // TEAM/OPEN 공유 프로젝트 — EPIC 포함 6종 시드.
     issueTypeService.seedSystemTypes(row.id(), true);
     // 원본 설정 가져오기(WP-2975) — 시스템 유형 시드 뒤·생성 이벤트 앞, 같은 트랜잭션. 실패하면 프로젝트도 만들어지지 않는다.
-    source.ifPresent(src -> settingsCopier.copy(row.id(), src, req.effectiveCopyItems(), callerId));
+    source.ifPresent(src -> settingsCopier.copy(row, src, req.effectiveCopyItems(), callerId));
     // 멤버 등록 이후에 발행해야 수신자(생성자)가 명단에 포함된다. PERSONAL 경로는 호출자 본인만 쓰므로 발행하지 않는다.
     changeNotifier.changed(
         ProjectChangeNotifier.RESOURCE_PROJECT, OP_CREATED, row, row.id(), callerId);

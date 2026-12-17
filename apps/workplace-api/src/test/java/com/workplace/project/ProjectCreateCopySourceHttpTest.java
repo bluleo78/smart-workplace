@@ -32,8 +32,9 @@ import org.springframework.transaction.annotation.Transactional;
 /**
  * POST /api/v1/projects 의 원본 프로젝트(sourceKey)·가져올 설정(copyItems) 요청 검증과 원본 권한 통합 테스트(WP-2975).
  *
- * <p>무엇을·왜: 설정 복사 본체는 뒤 작업이 채우므로 여기서는 요청 필드의 짝 검증(400), 원본 확인(없음 404·권한 없음 403, 오류 칸 {@code
- * errors.sourceKey}), 실패 시 프로젝트가 만들어지지 않음, 원본 없는 생성의 기존 동작 유지를 실제 서비스·예외 처리기까지 통과시켜 고정한다.
+ * <p>무엇을·왜: HTTP 경계만 다룬다 — 요청 필드의 짝 검증(400·모르는 항목의 한국어 400), 원본 확인(없음 404·팀/공개 비멤버와 개인 원본 403, 오류 칸
+ * {@code errors.sourceKey}), 실패 시 프로젝트가 만들어지지 않음, 회사 관리자·원본 멤버의 허용, 원본 없는 생성의 기존 동작 유지를 실제 서비스·예외
+ * 처리기까지 통과시켜 고정한다. 설정 8가지의 복사 결과는 {@code ProjectSettingsCopyTest} 가 본다.
  */
 @Transactional
 class ProjectCreateCopySourceHttpTest extends IntegrationTestBase {
