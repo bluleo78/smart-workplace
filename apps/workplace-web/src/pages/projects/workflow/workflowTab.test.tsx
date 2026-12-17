@@ -1658,8 +1658,9 @@ it('header_pickerTruncatesLongName', async () => {
   setSummaries([{ id: 42, name: longName, enabled: false, activeVersionNo: 2, draftChanged: false }])
   const select = await screen.findByRole('combobox', { name: '워크플로우 선택' })
   await waitFor(() => expect(select).toHaveAttribute('title', longName))
-  expect(select.className).toContain('max-w-[320px]')
-  expect(select.className).toContain('min-w-[200px]')
+  // 폭은 공용 WorkflowSelect 의 감싸개가 정하고 select 는 그 폭을 채우며 말줄임한다(WP-2987)
+  expect(select.parentElement!.className).toContain('max-w-[320px]')
+  expect(select.parentElement!.className).toContain('min-w-[200px]')
   expect(select.className).toContain('truncate')
 })
 

@@ -13,7 +13,7 @@ import { objectParticle } from '@/lib/utils'
 import { type RecoverAction, useRecoverIssueWorkflow, workflowErrorMessage } from '@/lib/workflow'
 import type { WorkflowModel, WorkflowModelNode } from '@/lib/workflows'
 
-import { workflowSelectClass } from './WorkflowVersions'
+import { WorkflowSelect } from './WorkflowSelect'
 
 interface Props {
   open: boolean
@@ -151,10 +151,10 @@ function RecoverBody({
         </RadioGroup>
         {canManage && !model && <p className="text-sm text-muted-foreground">단계 목록을 불러오지 못했습니다</p>}
         {canManage && model && action === 'MOVE_TO' && (
-          <select aria-label="옮길 노드" className={workflowSelectClass} value={toNode} onChange={(e) => { setToNode(e.target.value); setConfirmed(false) }}>
+          <WorkflowSelect aria-label="옮길 노드" value={toNode} onChange={(e) => { setToNode(e.target.value); setConfirmed(false) }}>
             <option value="">노드 고르기</option>
             {moveCandidates.map((n) => <option key={n.key} value={n.key}>{n.name ?? n.key}</option>)}
-          </select>
+          </WorkflowSelect>
         )}
         {needsConfirm && (
           <div role="alert" className="space-y-2 rounded-md border border-destructive/40 bg-destructive/10 p-3" data-testid="irreversible-warning">

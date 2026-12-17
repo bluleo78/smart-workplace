@@ -6,7 +6,7 @@ import { RadioGroup, RadioGroupItem } from '@/components/ui/radio-group'
 import { moveTargets } from './drawerModel'
 import { commonErrorTarget } from './graphLayout'
 import type { NodeDetail, NodePatch, WorkflowGraph } from './graphYaml'
-import { workflowSelectClass } from './WorkflowVersions'
+import { WorkflowSelect } from './WorkflowSelect'
 
 /** 조치 필요 시 라디오 값 — 공통 규칙·직접 지정·없음. */
 type OnErrorMode = 'common' | 'custom' | 'none'
@@ -67,9 +67,9 @@ export function OnErrorField({ graph, nodeKey, onError, readOnly, patch }: {
         <Label htmlFor={id + '-custom'} className="shrink-0 text-sm font-normal">직접 지정</Label>
         {/* 도착 노드는 「직접 지정」 줄 안에서 고른다 — 그 라디오를 골랐을 때만 */}
         {mode === 'custom' && (
-          <select
+          <WorkflowSelect
             aria-label="조치 필요 시 도착 노드"
-            className={workflowSelectClass + ' min-w-0 flex-1 pointer-coarse:h-10'}
+            wrapperClassName="min-w-0 flex-1"
             value={to}
             disabled={readOnly}
             onChange={(event) => patch({ onError: event.target.value })}
@@ -77,7 +77,7 @@ export function OnErrorField({ graph, nodeKey, onError, readOnly, patch }: {
             {/* 아직 고르지 않았거나 목록에 없는 키(사람이 YAML 에 쓴 낡은 값)도 지금 값으로 보인다 */}
             {!targets.some((t) => t.key === to) && <option value={to} disabled={to === ''}>{to || '선택'}</option>}
             {targets.map((t) => <option key={t.key} value={t.key}>{t.name ?? t.key}</option>)}
-          </select>
+          </WorkflowSelect>
         )}
       </div>
       <div className={line}>

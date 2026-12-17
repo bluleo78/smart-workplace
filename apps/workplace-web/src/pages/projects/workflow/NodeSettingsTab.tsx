@@ -14,7 +14,7 @@ import { type InstructionEditorTarget, targetOf } from './instructionLock'
 import { NodeDirectAssignee, NodeRoleSummary } from './NodeAssigneeField'
 import { NODE_FIELDS, type PanelField } from './nodeFields'
 import { NodeOutputsSection } from './NodeOutputsSection'
-import { workflowSelectClass } from './WorkflowVersions'
+import { WorkflowSelect } from './WorkflowSelect'
 
 /** AI 가 쓰는 로컬 저장소 능력 — 「저장소 사용」 체크박스가 requires 에 넣고 뺀다(화면에는 키를 보이지 않는다) */
 const LOCAL_REPO = 'local-repo'
@@ -122,11 +122,12 @@ export function NodeSettingsTab({ yaml, graph, nodeKey, detail, readOnly, onChan
           {noRoles && mode !== 'role' && <p className="text-xs text-muted-foreground">역할을 먼저 만드세요 (워크플로우 서랍 「역할」)</p>}
           {mode === 'role' && (
             <>
-            <select
+            <WorkflowSelect
               aria-label="담당 역할 선택"
+              wrapperClassName="w-full"
               aria-invalid={roleProblems.length > 0 ? true : undefined}
               // 담당 칸에 문제가 있으면 테두리로도 알린다 — 오류는 destructive, 경고는 warning 토큰
-              className={cn(workflowSelectClass, 'w-full pointer-coarse:h-10', roleProblems.length > 0 && (roleError ? 'border-destructive' : 'border-warning'))}
+              className={cn(roleProblems.length > 0 && (roleError ? 'border-destructive' : 'border-warning'))}
               value={detail.role ?? ''}
               disabled={readOnly}
               onChange={(event) => patch({ role: event.target.value })}
@@ -134,7 +135,7 @@ export function NodeSettingsTab({ yaml, graph, nodeKey, detail, readOnly, onChan
               {/* 「없음」 은 두지 않는다 — 역할을 비우는 것은 「지정 없음」 방식이 맡는다(리뷰 지적). 지운 역할을 가리키면 그 키를 그대로 보인다 */}
               {detail.role && !graph.roles.some((r) => r.key === detail.role) && <option value={detail.role}>{detail.role}</option>}
               {graph.roles.map((role) => <option key={role.key} value={role.key}>{role.name ?? role.key}</option>)}
-            </select>
+            </WorkflowSelect>
             {detail.role && <NodeRoleSummary workflowId={workflowId} role={detail.role} />}
             </>
           )}

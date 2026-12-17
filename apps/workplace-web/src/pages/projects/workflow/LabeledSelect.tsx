@@ -3,7 +3,7 @@ import type { ReactNode } from 'react'
 import { Label } from '@/components/ui/label'
 import { groupConsecutive } from '@/lib/groupConsecutive'
 
-import { workflowSelectClass } from './WorkflowVersions'
+import { WorkflowSelect } from './WorkflowSelect'
 
 /** group 이 없는 항목의 묶음 이름 — 실제 group 글자와 겹치지 않게 제어 문자로 둔다. */
 const NO_GROUP = '\u0000'
@@ -40,9 +40,9 @@ export function LabeledSelect({ id, label, value, options, fallbackLabel, fallba
   return (
     <div className="min-w-0 space-y-1">
       <Label htmlFor={id} className="text-xs">{label}</Label>
-      <select
+      <WorkflowSelect
         id={id}
-        className={workflowSelectClass + ' w-full pointer-coarse:h-10'}
+        wrapperClassName="w-full"
         value={value}
         disabled={disabled}
         onChange={(event) => onChange(event.target.value)}
@@ -50,7 +50,7 @@ export function LabeledSelect({ id, label, value, options, fallbackLabel, fallba
         {!fallbackLast && fallback}
         {rendered}
         {fallbackLast && fallback}
-      </select>
+      </WorkflowSelect>
     </div>
   )
 }

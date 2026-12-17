@@ -20,7 +20,7 @@ import {
 import { MoveButtons } from './MoveButtons'
 import { useRowFocus } from './rowFocus'
 import { useAutoOpen } from './useAutoOpen'
-import { workflowSelectClass } from './WorkflowVersions'
+import { WorkflowSelect } from './WorkflowSelect'
 
 type ConditionValue = string | number | boolean
 
@@ -133,16 +133,16 @@ function InlineSelect({ label, value, options, fallbackLabel, disabled, onChange
 }) {
   const missing = !options.some((o) => o.value === value)
   return (
-    <select
+    <WorkflowSelect
       aria-label={label}
-      className={workflowSelectClass + ' min-w-0 pointer-coarse:h-10'}
+      wrapperClassName="min-w-0"
       value={value}
       disabled={disabled}
       onChange={(event) => onChange(event.target.value)}
     >
       {missing && <option value={value} disabled={value === ''}>{fallbackLabel}</option>}
       {options.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
-    </select>
+    </WorkflowSelect>
   )
 }
 

@@ -33,7 +33,7 @@ import {
 } from '@/lib/workflow'
 import { outcomeDisplayName, outputDisplayName } from '@/lib/workflowNames'
 import { pendingQuestion } from '@/lib/workflowRuns'
-import { workflowSelectClass } from '@/pages/projects/workflow/WorkflowVersions'
+import { WorkflowSelect } from '@/pages/projects/workflow/WorkflowSelect'
 
 import { WorkflowHandoffBox } from './WorkflowHandoffBox'
 
@@ -501,15 +501,14 @@ function BannerBody({
                   />
                 ) : o.type === 'choice' && o.options && o.options.length > 0 ? (
                   // 선택 출력(WP-2181) — 항목 중 하나를 고른다. 고르기 전에는 「고르세요」 자리표시(다시 고를 수 없다)
-                  <select
+                  <WorkflowSelect
                     aria-label={label}
-                    className={workflowSelectClass + ' pointer-coarse:h-10'}
                     value={typeof outputs[o.key] === 'string' ? (outputs[o.key] as string) : ''}
                     onChange={(e) => setOutputs((s) => ({ ...s, [o.key]: e.target.value }))}
                   >
                     <option value="" disabled>고르세요</option>
                     {o.options.map((opt) => <option key={opt} value={opt}>{opt}</option>)}
-                  </select>
+                  </WorkflowSelect>
                 ) : (
                   <Input
                     aria-label={label}
