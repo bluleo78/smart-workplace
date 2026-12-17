@@ -557,6 +557,20 @@ describe('메일 AI·처리 (#855)', () => {
     const res = JSON.parse(String(await tool(c, 'list_mail_todos').handler({ status: 'ACCEPTED' })));
     expect(res.items[0].status).toBe('ACCEPTED');
   });
+  it('WP-2973 리뷰 후속: list_mail_todos(ACCEPTED) → 이슈가 다시 열린 「완료로 담기」 행(COMPLETED)은 ACCEPTED·reopened 로 싣는다', async () => {
+    const c = mockClient();
+    (c.listMailTodos as ReturnType<typeof vi.fn>).mockResolvedValue({
+      items: [
+        { id: 7, kind: 'MY_TASK', status: 'COMPLETED', title: '견적서 보내기', issueKey: 'WP-9' },
+        { id: 8, kind: 'MY_TASK', status: 'ACCEPTED', title: '자료 받기', issueKey: 'WP-10' },
+      ],
+      suggestedCount: 0, acceptedCount: 2, doneCount: 0, defaultProjectKey: null,
+    });
+    const res = JSON.parse(String(await tool(c, 'list_mail_todos').handler({ status: 'ACCEPTED' })));
+    expect(res.items[0]).toMatchObject({ id: 7, status: 'ACCEPTED', reopened: true });
+    expect(res.items[1].status).toBe('ACCEPTED');
+    expect(res.items[1]).not.toHaveProperty('reopened');
+  });
 
 
   it('WP-2396: accept_mail_todo → projectKey 가 없으면 defaultProjectKey', async () => {
