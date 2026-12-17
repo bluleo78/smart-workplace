@@ -493,6 +493,37 @@ describe('timedEventBox', () => {
     const long = ev(6, '2026-11-12T22:00:00+09:00', '2026-11-14T02:00:00+09:00')
     expect(timedEventBox(long, new Date('2026-11-14T00:00:00')).dayEnd).toBe(false)
   })
+  it('자정 직전 짧은 조각은 최소 16px 를 지키고 top 을 올려 24:00 줄에서 끝난다(WP-2947)', () => {
+    const day = new Date('2026-11-12T00:00:00')
+    // 23:50~24:00 은 8px — 16px 를 그리려면 23:40 줄(1136px)부터 시작해야 24:00 안에 든다.
+    const box = timedEventBox(ev(7, '2026-11-12T23:50:00+09:00', '2026-11-13T00:00:00+09:00'), day)
+    expect(box).toEqual({ top: 24 * 48 - 16, height: 16, dayEnd: true })
+    expect(box.top + box.height).toBe(24 * 48)
+  })
+  it('자정을 넘기는 조각도 최소 높이로 24:00 줄에서 끝난다(WP-2947)', () => {
+    const day = new Date('2026-11-12T00:00:00')
+    const box = timedEventBox(ev(8, '2026-11-12T23:55:00+09:00', '2026-11-13T00:30:00+09:00'), day)
+    expect(box).toEqual({ top: 24 * 48 - 16, height: 16, dayEnd: true })
+    expect(box.top + box.height).toBe(24 * 48)
+  })
+  it('그날 안에서 끝나는 자정 직전 짧은 일정도 16px 를 유지해 눌릴 수 있다(WP-2947)', () => {
+    const day = new Date('2026-11-12T00:00:00')
+    const box = timedEventBox(ev(9, '2026-11-12T23:55:00+09:00', '2026-11-12T23:57:00+09:00'), day)
+    expect(box.height).toBe(16) // 남은 공간(1.6px)으로 잘려 0~4px 로 사라지지 않는다
+    expect(box.top + box.height).toBeLessThanOrEqual(24 * 48)
+    expect(box.dayEnd).toBe(false)
+  })
+  it('23:58~다음 날 00:10 조각도 24:00 줄을 넘지 않는다(WP-2947)', () => {
+    const day = new Date('2026-11-12T00:00:00')
+    const box = timedEventBox(ev(10, '2026-11-12T23:58:00+09:00', '2026-11-13T00:10:00+09:00'), day)
+    expect(box.top + box.height).toBe(24 * 48)
+    expect(box.height).toBe(16)
+  })
+  it('23:40 이전 시작은 top 을 올리지 않는다(WP-2947)', () => {
+    const day = new Date('2026-11-12T00:00:00')
+    const box = timedEventBox(ev(11, '2026-11-12T23:30:00+09:00', '2026-11-13T00:00:00+09:00'), day)
+    expect(box).toEqual({ top: 23.5 * 48, height: 0.5 * 48, dayEnd: true })
+  })
 })
 
 // WP-2927: 맞닿은 일정 사이 2px 틈 — 레이아웃 높이는 그대로 두고 그리기 높이만 아래쪽으로 줄인다.
@@ -505,7 +536,7 @@ describe('timedBlockDrawHeight', () => {
   it('16px 미만으로 내려가지 않는다(최소값 경계)', () => {
     expect(timedBlockDrawHeight(17)).toBe(16)   // 덜 줄인다
     expect(timedBlockDrawHeight(16)).toBe(16)   // 15·20분 일정(최소 16px)
-    expect(timedBlockDrawHeight(15)).toBe(16)   // 방어
+    expect(timedBlockDrawHeight(15)).toBe(16)   // 방어 — 레이아웃은 늘 16px 이상이라(WP-2947) 실제로는 오지 않는다
     expect(timedBlockDrawHeight(0)).toBe(16)
   })
   it('그날 24시까지 이어지는 조각은 틈을 두지 않고 레이아웃 높이를 그대로 그린다(WP-2927 리뷰 후속)', () => {
@@ -766,6 +797,27 @@ describe('layoutTimedEvents', () => {
   it('겹치지 않는 일정과 나란한 일정은 한 열만 차지한다', () => {
     expect(spansOf([at(1, '09:00', '10:00')])).toEqual({ 1: 1 })
     expect(spansOf([at(1, '09:00', '10:00'), at(2, '09:30', '10:30')])).toEqual({ 1: 1, 2: 1 })
+  })
+
+  it('자정 끝 조각은 정수 반올림 뒤에도 24:00 줄 아래로 넘치지 않는다(WP-2947)', () => {
+    // 23:55~다음 날 00:30 — 최소 16px 를 그리려면 23:40 줄(1136px)부터 시작해 24:00 줄(1152px)에서 끝난다.
+    const crossing = ev(90, '2026-10-29T23:55:00+09:00', '2026-10-30T00:30:00+09:00')
+    const [b1] = layoutTimedEvents([crossing], new Date('2026-10-29T00:00:00'))
+    expect({ top: b1.top, height: b1.height }).toEqual({ top: 1136, height: 16 })
+    expect(b1.top + b1.height).toBeLessThanOrEqual(24 * 48)
+    // 23:58~다음 날 00:10 — 시작 위치는 1150.4 가 아니라 clamp 된 1136 이라 이미 정수고, 정수 단언이 이를 확인한다.
+    const late = ev(91, '2026-10-29T23:58:00+09:00', '2026-10-30T00:10:00+09:00')
+    const [b2] = layoutTimedEvents([late], new Date('2026-10-29T00:00:00'))
+    expect(b2.top + b2.height).toBeLessThanOrEqual(24 * 48)
+    expect(Number.isInteger(b2.top)).toBe(true)
+    expect(Number.isInteger(b2.height)).toBe(true)
+    // 겹침 판정도 같은 정수 top·height 를 쓴다 — 올라간 조각은 앞 일정과 겹친 것으로 갈려 열을 나눠도(같은 열이면 포개진다)
+    // 그리는 값과 어긋나지 않는다.
+    const before = ev(92, '2026-10-29T23:00:00+09:00', '2026-10-29T23:50:00+09:00')
+    const [b, l] = layoutTimedEvents([before, late], new Date('2026-10-29T00:00:00'))
+    expect({ top: b.top, height: b.height }).toEqual({ top: 1104, height: 40 })
+    expect({ top: l.top, height: l.height }).toEqual({ top: 1136, height: 16 })
+    expect(new Set([b.lane, l.lane]).size).toBe(2)
   })
 })
 
