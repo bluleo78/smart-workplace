@@ -11,7 +11,8 @@ export const agentWorker: UserSummary = { id: 9, username: 'aki', name: '아키'
 export const humanWorker: UserSummary = { id: 1, username: 'dh.yang@iacloud.kr', name: '양동희', kind: 'HUMAN' }
 
 /** 지금으로부터 min 분 전 ISO 시각 — 마지막 보고 상대 시각(relTime) 검증용. 버킷 경계를 피하는 값을 넘긴다. */
-export const minutesAgo = (min: number) => new Date(Date.now() - min * 60_000).toISOString()
+/** now(기본 실제 시각) 기준 min 분 전 ISO — 화면 시계를 고정한 테스트는 고정 시각(ms)을 now 로 넘긴다. */
+export const minutesAgo = (min: number, now: number = Date.now()) => new Date(now - min * 60_000).toISOString()
 
 /** AI 작업 한 건 — 기본은 Claude Code 로 30분 전 보고한 작업 중 상태. */
 export function createAgentWork(overrides: Partial<AgentWorkView> = {}): AgentWorkView {
