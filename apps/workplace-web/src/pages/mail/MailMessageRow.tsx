@@ -27,17 +27,17 @@ import { ROW_HOVER_ACTIONS_CLASS, ROW_ICON_BUTTON_CLASS } from './mailRowIconBut
  * (Tab 으로 들어오면 focus-within 으로 펼쳐진다).
  * 행 열기와 분리하려고 클릭을 멈춘다(행은 키를 받지 않는다 — WP-1550). 터치(coarse) 태블릿에선 숨은 채 탭이 닿지 않게 pointer-events 를 끈다(WP-237).
  */
-function MailRowMoveActions({ id, actions }: { id: number; actions: MailMoveActions }) {
+function MailRowMoveActions({ testKey, actions }: { testKey: string; actions: MailMoveActions }) {
   return (
     <span
-      data-testid={`mail-row-move-actions-${id}`}
+      data-testid={`mail-row-move-actions-${testKey}`}
       className={ROW_HOVER_ACTIONS_CLASS}
       onClick={(e) => e.stopPropagation()}
     >
       {actions.avail.archive && (
         <button
           type="button"
-          data-testid={`mail-row-archive-${id}`}
+          data-testid={`mail-row-archive-${testKey}`}
           aria-label="보관"
           title="보관"
           onClick={actions.onArchive}
@@ -51,7 +51,7 @@ function MailRowMoveActions({ id, actions }: { id: number; actions: MailMoveActi
           targets={actions.targets}
           onPick={actions.onMove}
           trigger={
-            <button type="button" data-testid={`mail-row-move-${id}`} aria-label="옮기기" title="옮기기" className={ROW_ICON_BUTTON_CLASS}>
+            <button type="button" data-testid={`mail-row-move-${testKey}`} aria-label="옮기기" title="옮기기" className={ROW_ICON_BUTTON_CLASS}>
               <FolderInput className="h-3.5 w-3.5" />
             </button>
           }
@@ -60,7 +60,7 @@ function MailRowMoveActions({ id, actions }: { id: number; actions: MailMoveActi
       {actions.avail.trash && (
         <button
           type="button"
-          data-testid={`mail-row-trash-${id}`}
+          data-testid={`mail-row-trash-${testKey}`}
           aria-label="삭제"
           title="삭제"
           onClick={actions.onTrash}
@@ -74,7 +74,7 @@ function MailRowMoveActions({ id, actions }: { id: number; actions: MailMoveActi
       {actions.avail.restore && (
         <button
           type="button"
-          data-testid={`mail-row-restore-${id}`}
+          data-testid={`mail-row-restore-${testKey}`}
           aria-label="되살리기"
           title="되살리기"
           onClick={actions.onRestore}
@@ -92,11 +92,11 @@ function MailRowMoveActions({ id, actions }: { id: number; actions: MailMoveActi
  * 드라이브 별표(WP-1698)와 같은 별 아이콘·토글 규칙 — 이름은 늘 「별표」, 상태는 aria-pressed. 별표면 노란(warning) 별로 채운다.
  * 행 열기와 분리하려고 클릭을 멈춘다. 터치에서는 44px 로 키우되 음수 여백으로 행 높이는 그대로 둔다.
  */
-function MailRowStar({ id, flagged, onToggle }: { id: number; flagged: boolean; onToggle: () => void }) {
+function MailRowStar({ testKey, flagged, onToggle }: { testKey: string; flagged: boolean; onToggle: () => void }) {
   return (
     <button
       type="button"
-      data-testid={`mail-row-star-${id}`}
+      data-testid={`mail-row-star-${testKey}`}
       aria-label="별표"
       aria-pressed={flagged}
       title={flagged ? '별표 해제' : '별표'}
@@ -170,6 +170,12 @@ export type MessageRowProps = {
    * 대표 메일은 묶음 행과 펼친 목록에 두 번 그려져 펼친 쪽을 눌러도 대화 작업 시트가 열렸다. 표식을 달지 않으면 위임이 대상으로 보지 않는다.
    */
   longPressDisabled?: boolean
+  /**
+   * WP-2982 펼친 목록의 대표 메일 사본 — 대표 메일은 묶음 행과 펼친 목록에 두 번 그려진다.
+   * test id 열쇠를 conv-{id} 로 바꿔 같은 test id 가 둘 생기지 않게 하고, 열린 메일이어도 aria-current 를 달지 않는다
+   * (화면 낭독기가 「현재 항목」을 두 번 알리지 않게). 선택 배경은 그대로 둔다(눈으로는 펼친 목록에서도 열린 메일이 보이게).
+   */
+  repCopy?: boolean
 }
 
 // 목록 한 행 — 안 읽음은 굵게, 첨부 클립 표시.
@@ -198,7 +204,10 @@ export function MessageRow({
   className,
   conversationMenu = false,
   longPressDisabled = false,
+  repCopy = false,
 }: MessageRowProps) {
+  // test id 열쇠 — 펼친 목록의 대표 사본만 conv-{id}(repCopy).
+  const tid = repCopy ? `conv-${m.id}` : String(m.id)
   const navigate = useNavigate()
   const [menuAt, setMenuAt] = useState<RowLinkMenuAnchor | null>(null)
   // WP-2742: 보낸사람·제목 칸 글 — 말줄임으로 잘린 뒷부분을 읽게 칸의 title 에도 같은 글을 쓴다(칸·title 이 어긋나지 않게 한 번만 계산).
@@ -222,7 +231,7 @@ export function MessageRow({
         // WP-2982: 끌기를 끈 행(묶음·펼친 메일)은 끌기 노드·포인터 리스너를 붙이지 않는다(훅은 순서 때문에 늘 부른다).
         ref={dragDisabled ? undefined : setDragRef}
         {...(dragDisabled ? {} : dragListeners)}
-        data-testid={`mail-row-${m.id}`}
+        data-testid={`mail-row-${tid}`}
         // WP-187: 길게 누르기 등 행 단위 위임 처리에서 메시지 id 를 찾기 위한 표식.
         data-message-id={longPressDisabled ? undefined : m.id}
         // WP-2541 수정키 클릭은 선택(Ctrl·Cmd 토글, Shift 범위), 그냥 클릭은 기존처럼 열기. 터치·별표 보기(selectable=false)는 항상 열기.
@@ -261,7 +270,7 @@ export function MessageRow({
         {unread && (
           <span
             aria-hidden="true"
-            data-testid={`mail-unread-bar-${m.id}`}
+            data-testid={`mail-unread-bar-${tid}`}
             className="absolute inset-y-0 left-0 w-[3px] bg-primary"
           />
         )}
@@ -271,7 +280,7 @@ export function MessageRow({
           {selectable && (
             <input
               type="checkbox"
-              data-testid={`mail-row-select-${m.id}`}
+              data-testid={`mail-row-select-${tid}`}
               aria-label={`${fromLabel} ${displaySubject} 메일 선택`}
               checked={checked}
               // 상태는 onClick 이 바꾼다(Shift 여부를 알아야 해서) — 제어 입력이 요구하는 onChange 는 빈 함수.
@@ -284,18 +293,18 @@ export function MessageRow({
             />
           )}
           {/* WP-1741 별표 — 열기 버튼 앞(형제). 안쪽에 넣으면 버튼 중첩이 된다(WP-1550). */}
-          <MailRowStar id={m.id} flagged={m.flagged} onToggle={onToggleFlag} />
+          <MailRowStar testKey={tid} flagged={m.flagged} onToggle={onToggleFlag} />
           {/* WP-1325: 이름과 「외부」 태그를 한 묶음으로 — 태그가 이름 바로 뒤에 붙고, 긴 이름만 줄여 태그는 늘 보인다.
               WP-1550: 이 묶음이 키보드·스크린리더의 「열기」 버튼이다 — 옛 행의 aria-label(발신자 + 제목, 스니펫·날짜 제외 #699)과
               aria-current 를 가져온다. 자체 onClick 은 두지 않는다 — 클릭·Enter·Space 의 click 이 행 onClick 으로 올라가 한 번만 연다. */}
           <button
             type="button"
             data-row-open
-            data-testid={`mail-row-open-${m.id}`}
+            data-testid={`mail-row-open-${tid}`}
             // a11y(#699): 발신자+제목만으로 accessible name 구성 — 스니펫/AI배지/날짜까지 섞이면 장문화되어 SR 청취성 저하(WCAG 1.3.1/4.1.2).
             // WP-1325: 외부 메일은 이름 뒤에 「외부」를 붙여 화면 읽기 프로그램에도 태그와 같은 정보를 준다.
             aria-label={`${fromLabel}${m.externalSender ? ' (외부)' : ''} ${displaySubject}${m.confidential ? ' (기밀)' : ''}`}
-            aria-current={open ? 'true' : undefined}
+            aria-current={open && !repCopy ? 'true' : undefined}
             className="flex min-w-0 flex-1 items-center gap-1.5 text-left outline-none"
           >
             {/* WP-2742: 말줄임(truncate)으로 잘린 긴 이름의 뒷부분을 마우스를 올려 읽게 칸 글과 같은 title 을 붙인다. */}
@@ -314,7 +323,7 @@ export function MessageRow({
             {/* WP-1742 별표 모아 보기 — 원래 메일함 이름(받은편지함·보관·내 메일함 이름) 회색 작은 배지. 서버가 이름을 주지 않으면 없다. */}
             {showFolder && m.folderName && (
               <span
-                data-testid={`mail-row-folder-${m.id}`}
+                data-testid={`mail-row-folder-${tid}`}
                 title={`${m.folderName} 메일함`}
                 className="max-w-28 shrink-0 truncate rounded-full bg-muted px-1.5 py-0.5 text-xs leading-4 text-muted-foreground"
               >
@@ -323,7 +332,7 @@ export function MessageRow({
             )}
             {m.externalSender && (
               <span
-                data-testid={`mail-external-${m.id}`}
+                data-testid={`mail-external-${tid}`}
                 title="조직 밖에서 온 메일입니다"
                 className="shrink-0 rounded-full border border-amber-300 bg-amber-50 px-1.5 py-0.5 text-xs leading-4 font-medium text-amber-700 dark:border-amber-500/40 dark:bg-amber-500/10 dark:text-amber-300"
               >
@@ -332,7 +341,7 @@ export function MessageRow({
             )}
           </button>
           {m.hasAttachment && <Paperclip className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />}
-          {moveActions && <MailRowMoveActions id={m.id} actions={moveActions} />}
+          {moveActions && <MailRowMoveActions testKey={tid} actions={moveActions} />}
           {showToggle && (
             // WP-187: hover 시 읽음/안읽음 전환 — 행 열기와 분리(stopPropagation).
             // display 대신 opacity 로 숨겨 탭 순서에 남긴다 — 키보드 포커스 시에도 드러난다(접근성).
@@ -340,7 +349,7 @@ export function MessageRow({
             // (휴대폰 폭은 showToggle=false 로 아예 렌더 안 함. 읽음 전환은 메일 열기·상세 툴바로 대신한다.)
             <button
               type="button"
-              data-testid={`mail-row-toggle-read-${m.id}`}
+              data-testid={`mail-row-toggle-read-${tid}`}
               // WP-2982 글자·아이콘은 보이는 안 읽음 표시(unread)를 따른다 — 보통 행은 !m.seen 그대로, 묶음 행은 대화 기준.
               aria-label={toggleReadLabel(!unread)}
               title={toggleReadLabel(!unread)}
@@ -364,7 +373,7 @@ export function MessageRow({
         </span>
         {m.snippet && (
           <span
-            data-testid={`mail-snippet-${m.id}`}
+            data-testid={`mail-snippet-${tid}`}
             // a11y(#699): 시각적으로는 유지하되 행 accessible name(aria-label)에 중복 포함되지
             // 않도록 SR 에서 제외.
             aria-hidden="true"
@@ -385,7 +394,7 @@ export function MessageRow({
                 // 「내가 정한 분류」. 클릭하면 AI 배지처럼 그 분류 보기로 간다. 개인 비서 분류는 따로 표시하지 않는다(소음).
                 <button
                   type="button"
-                  data-testid={`mail-badge-category-${m.id}`}
+                  data-testid={`mail-badge-category-${tid}`}
                   title="내가 정한 분류"
                   onClick={(e) => {
                     e.stopPropagation()
@@ -393,13 +402,13 @@ export function MessageRow({
                   }}
                   className="inline-flex flex-none items-center gap-1 rounded-full bg-muted px-1.5 py-0.5 text-xs font-semibold text-muted-foreground hover:opacity-90"
                 >
-                  <User className="h-3 w-3" aria-hidden data-testid={`mail-badge-by-me-${m.id}`} />
+                  <User className="h-3 w-3" aria-hidden data-testid={`mail-badge-by-me-${tid}`} />
                   {categoryBadge}
                 </button>
               ) : (
                 <AiSignalBadge
                   variant="info"
-                  data-testid={`mail-badge-category-${m.id}`}
+                  data-testid={`mail-badge-category-${tid}`}
                   onClick={(e) => {
                     e.stopPropagation()
                     navigate(mailViewHref(m.accountId, categoryBadge as MailCategory, false))
@@ -412,7 +421,7 @@ export function MessageRow({
               // WP-186: 분류가 없는 메일 — 업무 보기에 섞여 있는 이유를 알려 주는 점선 배지(클릭 없음).
               // WP-1347: 재시도를 모두 소진한 최종 실패면 title 로만 알린다(배지 문구는 그대로).
               <span
-                data-testid={`mail-badge-pending-${m.id}`}
+                data-testid={`mail-badge-pending-${tid}`}
                 title={m.categoryFailed ? '분류하지 못했습니다' : undefined}
                 className="rounded-full border border-dashed border-muted-foreground/50 px-2 py-0.5 text-xs leading-4 text-muted-foreground dark:border-muted-foreground/70"
               >
@@ -421,7 +430,7 @@ export function MessageRow({
             )}
             {/* 회신필요 배지 — action 변형으로 사용자 행동 필요를 강조. 읽으면 숨김. */}
             {needsReply && (
-              <AiSignalBadge variant="action" data-testid={`mail-badge-needsreply-${m.id}`}>
+              <AiSignalBadge variant="action" data-testid={`mail-badge-needsreply-${tid}`}>
                 답장필요
               </AiSignalBadge>
             )}

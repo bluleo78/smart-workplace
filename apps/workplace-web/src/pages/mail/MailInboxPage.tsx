@@ -55,7 +55,7 @@ import { conversationUnread, expandRow, expandRowIds, isConversationRow, pruneEx
 import { formatMailHeaderTime } from '@/lib/mailDetailTime'
 import { mailDragEnabled, mailDragItemsFor } from '@/lib/mailDnd'
 import { folderRangeDays } from '@/lib/mailFolders'
-import { markSeenInKept, mergeKeptRows, withOpenRow } from '@/lib/mailKeepRows'
+import { markSeenInKept, mergeKeptRows, withKeptRow, withOpenRow } from '@/lib/mailKeepRows'
 import { type MailListCache, mapMailListCache, serverOlderFolder } from '@/lib/mailListPages'
 import { pickMarkAllCloseFocus } from '@/lib/mailMarkAllFocus'
 import { type MailMoveActions, mailMoveAvailability, mailMoveRowPatch, mailMoveTargets, mailMoveToastMessage, mailRowMoveScope, mailRowOutsideView, toggleReadLabel, withMovePatch } from '@/lib/mailMoveActions'
@@ -95,6 +95,7 @@ import { splitName } from '../../components/viewer/viewerNav'
 import { mailMessageKeys } from '../../hooks/queries/mailMessageKeys'
 import { useChangeMailCategory } from '../../hooks/queries/useChangeMailCategory'
 import { useMailAccounts } from '../../hooks/queries/useMailAccounts'
+import { mailConversationQueryOptions } from '../../hooks/queries/useMailConversation'
 import {
   useBulkMarkRead,
   useBulkMarkUnread,
@@ -1106,12 +1107,18 @@ function MailInbox() {
   // 서버 메일함 보기에서 메일함 목록을 아직 못 받았으면(휴지통인지 모름) 묶지 않는다 — 휴지통이 한 번이라도 묶어 요청되지 않게.
   const listView = useMailListView()
   const trashView = folderView && (currentFolder == null || currentFolder.role === 'TRASH')
-  const grouping = shouldGroup(listView, { flaggedView, trashView, search })
+  const groupOpts = { flaggedView, trashView, search }
+  // 이 보기가 묶일 수 있는가 — 별표 모아 보기·휴지통·검색은 설정과 무관하게 한 통씩이다.
+  const mayGroup = shouldGroup('CONVERSATION', groupOpts)
+  const grouping = mayGroup && listView === 'CONVERSATION'
   const listViewParam = grouping ? ('conversation' as const) : undefined
+  // 설정을 받는 중이고 이 보기가 묶일 수 있으면 목록 요청을 미룬다 — 「한 통씩」으로 먼저 받았다가 다시 받지 않게(요청 2번·화면 튐).
+  // 미루는 동안은 목록 로딩으로 보인다(아래 listLoading).
+  const waitingListView = mayGroup && listView === undefined
   // WP-1908: 목록 오류 안내(LoadErrorState)가 쿼리 결과를 통째로 받아 다시 시도·잠금을 처리한다.
   const messagesQuery = useMailMessages(
     accountIdNum, folderParam, search, view.unreadOnly, view.apiCategory, view.kind === 'needsReply',
-    { folderId: view.folderId, flagged: flaggedView, view: listViewParam },
+    { folderId: view.folderId, flagged: flaggedView, view: listViewParam, enabled: !waitingListView },
   )
   // 동기화 완료를 기다릴 목록은 현재 화면의 전체 쿼리 키로 좁힌다 — 같은 계정의 다른 검색·폴더까지 기다리지 않는다.
   // WP-2982: 목록 훅과 같은 키여야 하므로 묶음 보기(view)도 넣는다.
@@ -1125,6 +1132,8 @@ function MailInbox() {
     data: fetchedMessages, isLoading, isPending: listPending,
     fetchNextPage, hasNextPage, isFetchingNextPage, isFetchNextPageError, isFetching: listFetching, dataUpdatedAt: listUpdatedAt,
   } = messagesQuery
+  // 꺼 둔 쿼리는 isLoading 이 false 라 설정을 기다리는 동안 빈 목록 안내가 비칠 수 있다 — 기다림도 목록 로딩으로 본다.
+  const listLoading = isLoading || waitingListView
   // 같은 메일함의 다른 보기에서 목록을 받은 적 있으면 필터 쿼리도 폴더 첫 로딩으로 취급하지 않는다.
   const folderListAlreadyLoaded = fetchedMessages !== undefined || (folderView && qc.getQueryCache()
     .findAll({ queryKey: ['mail-messages', accountIdNum ?? 0] })
@@ -1172,11 +1181,12 @@ function MailInbox() {
     return patched?.filter((m) => !movingIds.has(m.id) && (!flaggedView || m.flagged))
   }, [fetchedMessages, keptRows, openRow, movingIds, flaggedView, movePatches])
   // 유지 집합의 한 행을 넣거나 바꾼다(키가 바뀐 뒤 늦게 와도 새 보기에 새지 않게 현재 키로 쓴다).
+  // WP-2982 같은 대화의 옛 사본은 뺀다(withKeptRow) — 대화마다 지금 사본 하나만 남아 서버가 대화를 빼도 한 줄로 되살아난다.
   const putKept = (id: number, row: EmailMessageSummary) =>
-    setKept((k) => ({ key: keepKey, rows: new Map(k.key === keepKey ? k.rows : []).set(id, row) }))
-  // WP-2982 유지 스냅샷에 넣을 읽음 처리본 — 묶음 행은 대화 기준 안 읽음(conversation.unread)도 함께 맞춘다.
-  // 유지 스냅샷은 서버가 목록에서 뺀 행(= 대화에 안 읽은 메일이 더는 없다)을 되살리는 용도이고 서버 행이 있으면 서버 행이 이기므로,
-  // seen 만 바꾸면 되살린 묶음 행이 읽었는데도 굵게·막대로 남는다(toggleConversationRead 와 같은 규칙).
+    setKept((k) => ({ key: keepKey, rows: withKeptRow(k.key === keepKey ? k.rows : new Map(), id, row) }))
+  // WP-2982 대화 단위 읽음 전환(묶음 행 ✉·일괄 읽음)의 유지 스냅샷 — 대화 메일 전부를 바꾸므로 대화 기준 안 읽음(conversation.unread)도 함께 맞춘다.
+  // 유지 스냅샷은 서버가 목록에서 뺀 행을 되살리는 용도이고 서버 행이 있으면 서버 행이 이기므로, seen 만 바꾸면 되살린 묶음 행이 읽었는데도 굵게·막대로 남는다.
+  // 한 통 읽음 전환(applyToggle)은 이것을 쓰지 않는다 — 한 통만 읽어서는 대화에 안 읽은 메일이 남았는지 모른다(끝난 뒤 대화를 받아 다시 센다).
   const keptCopy = (row: EmailMessageSummary, seen: boolean): EmailMessageSummary => ({
     ...row,
     seen,
@@ -1229,20 +1239,81 @@ function MailInbox() {
     })
   }
   /**
+   * 목록 캐시의 묶음 행 안 읽음(conversation.unread)을 바로 바꾼다 — 읽음 훅은 메일의 seen 만 고치는데 묶음 행의 굵게·막대는
+   * 대화 기준이라, 고치지 않으면 다음 목록 갱신(최대 60초)까지 안 읽음으로 남는다. 끝나면 목록을 다시 받아 서버 값으로 맞춘다.
+   */
+  const patchConversationUnread = (repIds: ReadonlySet<number>, unread: boolean) =>
+    qc.setQueriesData<MailListCache>({ queryKey: ['mail-messages'], exact: false }, (old) =>
+      mapMailListCache(old, (m) => (repIds.has(m.id) && m.conversation ? { ...m, conversation: { ...m.conversation, unread } } : m)),
+    )
+  /**
+   * WP-2982 유지 스냅샷 속 묶음 대표의 대화 기준 안 읽음을 대화를 받아 다시 센다 — 한 통 읽음 전환 뒤에는 대화에 안 읽은 메일이 남았는지
+   * 목록 행만으로는 모른다. 대화 조회 범위(휴지통·스팸 제외 모든 메일함)가 conversation.unread 와 같아 그대로 센다.
+   * 펼친 대화면 읽음 훅의 대화 무효화가 시작한 재조회와 겹쳐 요청이 한 번만 나간다. 그 사이 사본이 빠졌거나 보기가 바뀌었으면 건드리지 않는다.
+   */
+  const recountKeptConversation = (id: number) => {
+    void qc
+      .fetchQuery(mailConversationQueryOptions(id))
+      .then((thread) => {
+        const unread = thread.some((c) => !c.seen)
+        setKept((k) => {
+          const row = k.key === keepKey ? k.rows.get(id) : undefined
+          if (!row?.conversation || row.conversation.unread === unread) return k
+          return { key: k.key, rows: new Map(k.rows).set(id, { ...row, conversation: { ...row.conversation, unread } }) }
+        })
+      }, () => {})
+  }
+  /**
+   * WP-2982 한 통 읽음 전환의 유지 사본 — seen 만 바꾼다. 대화 기준 안 읽음은 안 읽음으로 바꿀 때만 확실하고(대화에 안 읽은 메일이 생긴다),
+   * 읽음은 대화에 다른 안 읽은 메일이 남았을 수 있어 그대로 두고 끝난 뒤 다시 센다(recountKeptConversation).
+   */
+  const keptSeenCopy = (r: EmailMessageSummary, seen: boolean): EmailMessageSummary =>
+    !seen && r.conversation ? { ...r, seen, conversation: { ...r.conversation, unread: true } } : { ...r, seen }
+  /**
+   * WP-2982 이 메일이 든 대화의 유지 사본 대표들 — 펼친 메일(다른 메일함 회신 포함)의 읽음이 바뀌면 그 대표 사본의 대화 기준 안 읽음도 바뀐다.
+   * 「안 읽은 메일만」에서 서버가 다 읽은 대화를 빼면 사본이 화면 값이라 다시 세지 않으면 굵게·막대가 남는다. 이 메일함 메일(folderMessageIds)이나
+   * 받아 둔 펼침 결과로 대화를 알아본다(펼친 메일은 펼침 결과에서 열므로 늘 있다). 유지 사본이 없으면(보통 보기) 바로 빈 목록.
+   */
+  const keptConversationOwners = (id: number): number[] => {
+    if (!keptRows || keptRows.size === 0) return []
+    return [...keptRows.values()]
+      .filter(
+        (r) =>
+          r.id !== id &&
+          isConversationRow(r) &&
+          (r.conversation?.folderMessageIds.includes(id) ||
+            qc.getQueryData(mailConversationQueryOptions(r.id).queryKey)?.some((c) => c.id === id)),
+      )
+      .map((r) => r.id)
+  }
+  /**
    * 한 통 읽음 전환 + "안 읽은 메일만" 유지 스냅샷 동기화(F19).
    * - 유지 중인 행이면 스냅샷 seen 도 바꾼다 — 서버 목록에 없는 행은 낙관 갱신이 닿지 않아 스냅샷이 화면 값이다.
    * - 안 읽은 메일만 보기에서 읽음 처리한 행은 열람과 같이 유지 집합에 넣는다(재조회로 즉시 사라지지 않게).
    * 실패하면 훅이 목록 캐시를 되돌리고, 여기서는 스냅샷만 이전 값으로 되돌린다.
+   * WP-2982 대화 묶음 대표(목록의 묶음 행 메일)는 묶음 행의 굵게·막대가 대화 기준(conversation.unread)이라 한 통 seen 으로는 바뀌지 않는다.
+   * - 안 읽음으로 바꾸면 대화에 안 읽은 메일이 생긴 것이 확실해 바로 안 읽음으로 고친다. 읽음은 다른 안 읽은 메일이 남았을 수 있어 짐작하지 않는다.
+   * - 끝나면(성공·실패) 목록을 한 번 다시 받아 서버 값으로 맞추고, 유지 스냅샷에 든 대표면 대화를 받아 안 읽음을 다시 센다.
+   * refreshList — 대표가 아니어도 목록을 다시 받는다(펼친 메일의 읽음 전환이 묶음 행 안 읽음을 바꾼다). 한 곳에서 한 번만 무효화해 요청이 겹치지 않게 한다.
    */
-  const applyToggle = (id: number, seen: boolean, onSettled?: () => void) => {
+  const applyToggle = (id: number, seen: boolean, opts?: { refreshList?: boolean }) => {
     const prevKept = keptRows?.get(id)
     const row = findRow(id)
-    if (row && (prevKept || (view.unreadOnly && seen))) putKept(id, keptCopy(row, seen))
+    const isRep = row != null && isConversationRow(row)
+    // 유지 사본에 넣는가(이미 유지 중이거나 「안 읽은 메일만」에서 읽음) — 사본이 있을 때만 대화를 받아 다시 센다(보통 보기는 대화 조회 없음).
+    const kept = row != null && (prevKept != null || (view.unreadOnly && seen))
+    if (kept) putKept(id, keptSeenCopy(row, seen))
+    if (isRep && !seen) patchConversationUnread(new Set([id]), true)
+    const keptOwners = keptConversationOwners(id)
     toggleRead.mutate(
       { id, seen },
       {
-        // 호출부가 끝난 뒤 더 맞출 것이 있으면(펼친 메일의 읽음 전환이 묶음 행 안 읽음을 다시 받는다) 성공·실패 모두 부른다.
-        onSettled,
+        onSettled: () => {
+          if (opts?.refreshList || isRep) void qc.invalidateQueries({ queryKey: ['mail-messages', accountIdNum] })
+          if (isRep && seen && kept) recountKeptConversation(id)
+          // 요청이 끝난 뒤 센다 — 읽음 훅의 대화 무효화가 시작한 재조회와 겹쳐 요청은 한 번이다.
+          for (const repId of keptOwners) recountKeptConversation(repId)
+        },
         onError: () => restoreKept(new Map([[id, prevKept]]), [id]),
       },
     )
@@ -1256,11 +1327,16 @@ function MailInbox() {
     openedDetail.isFetching ? undefined : openedDetail.data,
     (id, seen) => {
       if (!seen) {
-        applyToggle(id, true)
+        // WP-2982 펼친 대화에서 연 메일(목록 행이 아닐 수 있다)은 묶음 행의 대화 기준 안 읽음을 바꾼다 — 끝나면 목록을 다시 받는다.
+        applyToggle(id, true, { refreshList: openedChild?.id === id })
         return
       }
       const row = findRow(id)
-      if (view.unreadOnly && row) putKept(id, keptCopy(row, true))
+      // 이미 읽은 메일 — 사본은 seen 만(대화 기준 안 읽음은 대화에 다른 안 읽은 메일이 있을 수 있어 두고, 묶음 대표면 대화를 받아 다시 센다).
+      if (view.unreadOnly && row) {
+        putKept(id, keptSeenCopy(row, true))
+        if (isConversationRow(row)) recountKeptConversation(id)
+      }
     },
   )
   /**
@@ -1736,14 +1812,6 @@ function MailInbox() {
     setSelState({ key: keepKey, sel: next })
   }
   // ===== WP-2982 대화 묶음 단위 작업 =====
-  /**
-   * 목록 캐시의 묶음 행 안 읽음(conversation.unread)을 바로 바꾼다 — 일괄 읽음 훅은 메일의 seen 만 고치는데 묶음 행의 굵게·막대는
-   * 대화 기준이라, 고치지 않으면 다음 목록 갱신(최대 60초)까지 안 읽음으로 남는다. 끝나면 refreshConversations 가 서버 값으로 맞춘다.
-   */
-  const patchConversationUnread = (repIds: ReadonlySet<number>, unread: boolean) =>
-    qc.setQueriesData<MailListCache>({ queryKey: ['mail-messages'], exact: false }, (old) =>
-      mapMailListCache(old, (m) => (repIds.has(m.id) && m.conversation ? { ...m, conversation: { ...m.conversation, unread } } : m)),
-    )
   /** 대화 단위 읽음 전환 뒤 목록(대화 기준 안 읽음)·펼친 대화(메일별 읽음)를 다시 받는다. */
   const refreshConversations = () => {
     void qc.invalidateQueries({ queryKey: ['mail-messages', accountIdNum] })
@@ -1764,8 +1832,11 @@ function MailInbox() {
     if (view.unreadOnly || keptRows?.has(m.id)) putKept(m.id, keptCopy(m, toSeen))
     const bulk = toSeen ? bulkRead : bulkUnread
     bulk.mutate(r.ids, {
-      // 일부 통만 실패해도 대표(이 행)가 실패했으면 되돌린다. 요청 전체가 실패하면(onError) 무조건 되돌린다.
-      onSuccess: (failed) => restoreKept(prevKept, failed),
+      // 한 통이라도 실패하면 사본을 되돌린다 — 사본은 대화 전부가 바뀐 값(대화 기준 안 읽음)이라 일부만 바뀐 대화와 맞지 않는다.
+      // 요청 전체가 실패해도(onError) 되돌린다. 목록의 묶음 행은 끝난 뒤 다시 받아(refreshConversations) 서버 값으로 맞춘다.
+      onSuccess: (failed) => {
+        if (failed.length > 0) restoreKept(prevKept, [m.id])
+      },
       onError: () => restoreKept(prevKept, [m.id]),
       onSettled: refreshConversations,
     })
@@ -1829,8 +1900,12 @@ function MailInbox() {
       // 묶음 행은 안 읽음 표시가 대화 기준이라 목록 캐시의 conversation.unread 도 바로 내린다.
       if (groups.length > 0) patchConversationUnread(new Set(groups.map((m) => m.id)), false)
       bulkRead.mutate(sendIds, {
-        onSuccess: (failed) => restoreKept(prevKept, failed),
-        onError: () => restoreKept(prevKept, sendIds),
+        // 실패한 통이 든 행의 사본을 되돌린다 — 묶음 행은 대화 메일 중 하나라도 실패하면(대화 전부 읽음이 아니다), 보통 행은 그 메일이 실패하면.
+        onSuccess: (failed) => {
+          const bad = new Set(failed)
+          restoreKept(prevKept, keptTargets.filter((m) => expandRow(m).ids.some((x) => bad.has(x))).map((m) => m.id))
+        },
+        onError: () => restoreKept(prevKept, keptTargets.map((m) => m.id)),
         // 묶음을 낙관적으로 고쳤으면 끝난 뒤 서버 값으로 맞춘다(일부 실패·펼친 메일의 읽음).
         onSettled: groups.length > 0 ? refreshConversations : undefined,
       })
@@ -2263,7 +2338,7 @@ function MailInbox() {
           {/* 지금 건수가 전부가 아닌 경우 — 다음 페이지 또는 더 오래된 서버 메일함이 남음(「N건 이상」) */}
           <ResultStatus
             conditionKey={JSON.stringify({ accountId, search, unreadOnly: view.unreadOnly })}
-            ready={!isLoading && !listPending && !listFailed && !listFetching}
+            ready={!listLoading && !listPending && !listFailed && !listFetching}
             text={mailListResultText(messages?.length, search !== '', view.unreadOnly, listHasMore)}
             testId="mail-list-result-status"
           />
@@ -2292,7 +2367,7 @@ function MailInbox() {
               className="px-4 py-3"
             />
           )}
-          {!folderEmpty && (isLoading || (folderView && listPending)) && !failedWithoutData(messagesQuery) ? (
+          {!folderEmpty && (listLoading || (folderView && listPending)) && !failedWithoutData(messagesQuery) ? (
             <div className="p-6 text-sm text-muted-foreground">불러오는 중…</div>
           ) : !folderEmpty && failedWithoutData(messagesQuery) ? (
             // 데이터 없이 첫 조회에 실패했을 때만 본문 자리 block 안내 — 다시 부르는 중에도 안내·초점을 유지한다(WP-1908).
@@ -2454,7 +2529,7 @@ function MailInbox() {
                           // 펼친 메일 별표 — 목록 캐시에 없는 메일일 수 있어 끝나면 대화를 다시 받아 별 상태를 맞춘다.
                           onToggleChildFlag={(c) => void applyFlag(c.id, !c.flagged).then(() => qc.invalidateQueries({ queryKey: mailMessageKeys.conversationAll() }))}
                           // 펼친 메일 읽음 — 그 한 통만 바꾼다. 끝나면 묶음 행의 안 읽음(대화 기준)을 서버 값으로 다시 받는다(펼친 대화는 훅이 다시 받는다).
-                          onToggleChildRead={(c) => applyToggle(c.id, !c.seen, () => void qc.invalidateQueries({ queryKey: ['mail-messages', accountIdNum] }))}
+                          onToggleChildRead={(c) => applyToggle(c.id, !c.seen, { refreshList: true })}
                         />
                       )
                     }
