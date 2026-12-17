@@ -200,6 +200,11 @@ val archTest by tasks.registering(Test::class) {
     maxParallelForks = 1
     // 커버리지 대상이 아니다 — 계측 에이전트를 붙이면 전체 임포트만 느려진다.
     extensions.configure<JacocoTaskExtension> { isEnabled = false }
+    // test 와 같은 명령에 함께 오면(pre-commit 의 test --tests … archTest --tests …) 늘 test 뒤에 돈다 — 설정 캐시의 병렬
+    // 실행으로 두 테스트 JVM 이 동시에 떠 힙이 겹치지 않게 한다. 의존이 아니라 archTest 만 부르면 test 는 돌지 않는다.
+    mustRunAfter(tasks.test)
+    // check 에는 걸지 않는다 — build -x test(pnpm build)는 테스트 JVM 을 띄우지 않는 가벼운 명령으로 남긴다(전체 test 가
+    // finalizedBy 로 archTest 를 붙인다).
 }
 
 tasks.test {
@@ -212,9 +217,12 @@ tasks.test {
     doFirst { testResidueDirs.forEach { it.deleteRecursively() } }
     // ArchUnit 테스트는 archTest 로 옮겼다 — 같은 JVM 에서 돌리면 OOM 이 재발한다(WP-2994).
     filter { excludeTestsMatching(archTestPattern) }
-    // ./gradlew test 를 부르는 곳(풀테스트·pre-commit 등)을 바꾸지 않게 test 뒤에 archTest 를 이어 붙인다. test 가 실패해도
+    // ./gradlew test 를 부르는 곳(풀테스트·pre-push 등)을 바꾸지 않게 test 뒤에 archTest 를 이어 붙인다. test 가 실패해도
     // 아키텍처 검사 결과는 나오게 dependsOn 이 아닌 finalizedBy 로, 순차 실행이라 두 JVM 의 힙이 겹치지 않는다.
-    finalizedBy(archTest)
+    // --tests 로 좁힌 실행(pre-commit 변경분·단일 클래스)에는 붙이지 않는다 — 좁힌 실행마다 ArchUnit 전체 임포트(JVM 하나 더)가
+    // 따라 돌지 않게. archTest 를 명령에 직접 적으면(archTest --tests … 포함) Gradle 이 그대로 돌린다. 시작 인자는 설정 캐시 키라
+    // 설정 단계에서 정해도 된다.
+    if (gradle.startParameter.taskNames.none { it == "--tests" || it.startsWith("--tests=") }) finalizedBy(archTest)
     // 테스트 완료 후 JaCoCo 리포트 자동 생성(archTest 는 리포트를 부르지 않는다)
     finalizedBy(tasks.jacocoTestReport)
 }

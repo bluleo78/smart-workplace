@@ -64,6 +64,7 @@ main push 마다 CI `verify` 가 web vitest 를 돕니다. 풀테스트는 vites
 | 실패한 곳 | 명령 |
 |---|---|
 | api | `scripts/husky/run-locked.sh sh -c 'cd apps/workplace-api && ./gradlew test --tests "<클래스>"'` |
+| api ArchUnit(`com.workplace.architecture`, archTest 단계) | `cd apps/workplace-api && ./gradlew archTest --tests "<클래스>"` — `test --tests` 로는 이 패키지가 빠지고 archTest 도 건너뛰어 0건으로 통과한다(WP-2994) |
 | web vitest | `cd apps/workplace-web && npx vitest run <파일>` |
 | web E2E | `scripts/husky/run-locked.sh sh -c 'cd apps/workplace-web && E2E_SERVER=preview pnpm test:e2e <spec>'` |
 | admin E2E | `cd apps/workplace-admin && pnpm test:e2e <spec>` |
