@@ -228,7 +228,10 @@ class ProjectServiceTest extends IntegrationTestBase {
         .isInstanceOf(ProjectConflictException.class);
   }
 
-  /** 삭제된 프로젝트의 key 는 예약 유지하되, 거절 문구가 삭제된 프로젝트 몫임을 알린다(WP-692). */
+  /**
+   * 삭제된 프로젝트의 key 는 예약 유지하되, 거절 문구가 삭제된 프로젝트 몫임을 알린다(WP-692). 화면 라벨과 같은 「프로젝트 키」로 적고 영문 key 는 남기지
+   * 않는다(WP-2959).
+   */
   @Test
   void create_keyOfDeletedProject_throwsConflictWithDeletedMessage() {
     String key = uniqueKey("GONE");
@@ -238,10 +241,12 @@ class ProjectServiceTest extends IntegrationTestBase {
     assertThatThrownBy(
             () -> projectService.create(ownerId, new CreateProjectRequest(key, "New", null)))
         .isInstanceOf(ProjectConflictException.class)
-        .hasMessage("삭제된 프로젝트가 쓰던 key 라 다시 쓸 수 없습니다: " + key + " — 다른 key 를 써 주세요");
+        .hasMessage("삭제된 프로젝트가 쓰던 프로젝트 키라 다시 쓸 수 없습니다: " + key + " — 다른 키를 써 주세요")
+        .satisfies(
+            e -> assertThat(e.getMessage().replace(key, "")).doesNotContainIgnoringCase("key"));
   }
 
-  /** 지금 쓰는 프로젝트의 key 는 기존 문구 그대로(WP-692). */
+  /** 지금 쓰는 프로젝트의 key 는 「프로젝트 키」 문구로 알린다(WP-692, 영문 key 제거 WP-2959). */
   @Test
   void create_keyOfLiveProject_keepsInUseMessage() {
     String key = uniqueKey("LIVE");
@@ -250,7 +255,9 @@ class ProjectServiceTest extends IntegrationTestBase {
     assertThatThrownBy(
             () -> projectService.create(ownerId, new CreateProjectRequest(key, "Second", null)))
         .isInstanceOf(ProjectConflictException.class)
-        .hasMessage("이미 사용 중인 key 입니다: " + key);
+        .hasMessage("이미 사용 중인 프로젝트 키입니다: " + key)
+        .satisfies(
+            e -> assertThat(e.getMessage().replace(key, "")).doesNotContainIgnoringCase("key"));
   }
 
   @Test

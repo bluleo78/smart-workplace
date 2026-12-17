@@ -224,7 +224,7 @@ class ConfirmActionValidateTest extends IntegrationTestBase {
 
     assertThatThrownBy(() -> dispatcher.validate(owner, "project.create_project", p))
         .isInstanceOf(ProjectConflictException.class)
-        .hasMessageContaining("이미 사용 중인 key");
+        .hasMessageContaining("이미 사용 중인 프로젝트 키");
   }
 
   @Test

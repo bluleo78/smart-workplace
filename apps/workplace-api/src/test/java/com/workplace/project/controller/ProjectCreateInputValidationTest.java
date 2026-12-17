@@ -103,7 +103,7 @@ class ProjectCreateInputValidationTest extends IntegrationTestBase {
             """
                 .formatted(type))
         .andExpect(status().isBadRequest())
-        .andExpect(jsonPath("$.message").value("공유 프로젝트는 key 가 필요합니다"));
+        .andExpect(jsonPath("$.message").value("공유 프로젝트는 프로젝트 키가 필요합니다"));
   }
 
   @Test
@@ -115,7 +115,7 @@ class ProjectCreateInputValidationTest extends IntegrationTestBase {
             """
                 .formatted(existingKey))
         .andExpect(status().isConflict())
-        .andExpect(jsonPath("$.message").value(containsString("이미 사용 중인 key")));
+        .andExpect(jsonPath("$.message").value(containsString("이미 사용 중인 프로젝트 키")));
   }
 
   @Test

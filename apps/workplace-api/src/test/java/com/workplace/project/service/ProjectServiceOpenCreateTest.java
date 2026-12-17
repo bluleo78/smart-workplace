@@ -55,6 +55,6 @@ class ProjectServiceOpenCreateTest extends IntegrationTestBase {
     var req = new CreateProjectRequest(null, "키없음", null, "OPEN");
     assertThatThrownBy(() -> projectService.create(callerId, req))
         .isInstanceOf(IllegalArgumentException.class)
-        .hasMessage("공유 프로젝트는 key 가 필요합니다");
+        .hasMessage("공유 프로젝트는 프로젝트 키가 필요합니다");
   }
 }

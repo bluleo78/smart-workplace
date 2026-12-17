@@ -127,16 +127,18 @@ public class ProjectService {
           "지원하지 않는 프로젝트 유형입니다: " + type + " — TEAM·OPEN·PERSONAL 중 하나여야 합니다");
     }
     if (req.key() == null || req.key().isBlank()) {
-      throw new IllegalArgumentException("공유 프로젝트는 key 가 필요합니다");
+      // 화면은 서버 message 를 「프로젝트 키」 칸 밑에 그대로 보여 주므로 영문 key 대신 화면 라벨과 같은 말로 적는다(WP-2959).
+      throw new IllegalArgumentException("공유 프로젝트는 프로젝트 키가 필요합니다");
     }
     if (projectRepository.existsByKey(req.key())) {
       // 삭제된 프로젝트의 key 도 예약해 둔다(옛 이슈 키 참조가 새 프로젝트를 가리키지 않게) — 목록에 없는 프로젝트라
-      // 「이미 사용 중」만으로는 이유를 알 수 없으니 삭제된 프로젝트 몫임을 알린다(WP-692).
+      // 「이미 사용 중」만으로는 이유를 알 수 없으니 삭제된 프로젝트 몫임을 알린다(WP-692). 두 문구 모두 영문 key 대신 화면 라벨 「프로젝트
+      // 키」로 적는다(WP-2959).
       if (projectRepository.existsDeletedByKey(req.key())) {
         throw new ProjectConflictException(
-            "삭제된 프로젝트가 쓰던 key 라 다시 쓸 수 없습니다: " + req.key() + " — 다른 key 를 써 주세요");
+            "삭제된 프로젝트가 쓰던 프로젝트 키라 다시 쓸 수 없습니다: " + req.key() + " — 다른 키를 써 주세요");
       }
-      throw new ProjectConflictException("이미 사용 중인 key 입니다: " + req.key());
+      throw new ProjectConflictException("이미 사용 중인 프로젝트 키입니다: " + req.key());
     }
   }
 
