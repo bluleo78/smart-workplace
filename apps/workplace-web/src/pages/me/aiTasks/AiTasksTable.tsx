@@ -132,7 +132,8 @@ function AiCells({ it, tid }: { it: IssueResponse | null; tid: string }) {
           예정 라벨·반복 표식은 줄어들 수 있어(글이 말줄임, 전체는 각 title 툴팁) 칸이 넉넉하면 말줄임으로 끝난다.
           가장 좁은 3단계(4.5rem, 안쪽 약 56px)는 셋을 다 실을 수 없어 예정 라벨만 남긴다 — 반복 표식은 숨기고(반복 일정은 이슈 상세에서 본다),
           보고 글은 최소 폭을 풀어 남는 폭에서만 보인다(전체는 title). 그래야 표식이 말줄임 없이 잘리지 않는다. */}
-      <td className="pr-4">
+      {/* pl-1 — 왼쪽 「AI 진행」 칸의 긴 배지(「다음 회차 대기」)가 칸 폭(92px)을 거의 다 채워, 이 칸 글과 간격이 2px 로 붙지 않게 4px 을 띄운다(머리 th 도 같은 값). */}
+      <td className="pl-1 pr-4">
         {/* 다음 회차 대기 — 예정 라벨을 최근 보고 앞에 두고, 폭이 모자라면 표식(shrink 2)이 보고(shrink 1)보다 먼저 줄며 보고 글은 2단계 이상에서 최소 3rem 을 지킨다(한 줄). */}
         <div className="flex min-w-0 items-center gap-1.5 overflow-hidden">
           {w && <AgentNextRun w={w} className={NEXT_MARKER_CLASS} data-testid={`${tid}-next-run`} />}
@@ -268,7 +269,7 @@ export function AiTasksTable({ items, done = false, resetKey = '' }: { items: Is
             <th className={cn(LIST_HEAD_CELL_CLASS, 'w-[7.25rem] @min-[53.25rem]/ai:w-[92px]')}>AI 진행</th>
             {/* 묶음 들여쓰기·부모 칩이 들어오는 제목 칸에 폭을 더 준다 — 최근 보고는 고정 폭(말줄임 + title 툴팁).
                 표 49.75rem 미만 4.5rem(3단계) · 기본 10rem · 65.25rem 이상은 예정 라벨 몫만큼 15rem. */}
-            <th className={cn(LIST_HEAD_CELL_CLASS, 'w-[4.5rem] @min-[49.75rem]/ai:w-40 @min-[65.25rem]/ai:w-60')}>최근 보고</th>
+            <th className={cn(LIST_HEAD_CELL_CLASS, 'w-[4.5rem] pl-1 @min-[49.75rem]/ai:w-40 @min-[65.25rem]/ai:w-60')}>최근 보고</th>
             <th className={cn(LIST_HEAD_CELL_CLASS, 'w-20', PROGRESS_COL_CLASS)}>진행률</th>
             <th className={cn(LIST_HEAD_CELL_CLASS, 'w-12')}>담당자</th>
             <th className={cn(LIST_HEAD_CELL_CLASS, 'w-28', TOOL_COL_CLASS)}>에이전트 유형</th>
