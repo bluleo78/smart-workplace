@@ -1,6 +1,7 @@
 package com.workplace.messaging.dto;
 
 import com.workplace.global.time.SupportedDateTime;
+import com.workplace.global.util.Texts;
 import com.workplace.global.validation.ShowAs;
 import com.workplace.issue.dto.IssuePriorities;
 import com.workplace.issue.dto.IssueTextLimits;
@@ -48,6 +49,11 @@ public record CreateProposalRequest(
     List<Long> attendeeUserIds,
     // WP-2928: 표시 형식 — 승인하면 이 값으로 일정이 만들어진다. 없으면 기본(busy).
     @Pattern(regexp = ShowAs.PATTERN, message = ShowAs.MESSAGE) String showAs) {
+
+  /** WP-2966: 반복 규칙의 앞뒤 공백을 떼고 공백뿐이면 null(반복 없음) — 제안 payload 와 사전검증이 같은 정리된 값을 쓰게 한다. */
+  public CreateProposalRequest {
+    recurrenceRule = Texts.stripToNull(recurrenceRule);
+  }
 
   /** 표시 형식 없이 만드는 생성자(WP-2928) — showAs 를 모르는 기존 호출자(테스트 등)용. showAs=null 이라 승인 시 기본(busy)이다. */
   public CreateProposalRequest(

@@ -8,6 +8,7 @@ import static com.workplace.jooq.Tables.USER_ROLE;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import com.workplace.calendar.service.RecurrenceExpander;
 import com.workplace.global.tenant.TenantContext;
 import com.workplace.messaging.dto.CreateProposalRequest;
 import com.workplace.messaging.dto.MessageResponse;
@@ -131,6 +132,38 @@ class MessagingCalendarProposalTest extends ExternalClientMockedTestBase {
         .isInstanceOf(IllegalArgumentException.class);
     assertThat(countProposals()).isZero();
     assertThat(countMessages()).isZero();
+  }
+
+  /** WP-2966: 회차가 0건인 규칙(2월 30일)은 제안 단계에서 거절하고 카드를 만들지 않는다. */
+  @Test
+  void propose_calendarEvent_noOccurrenceRecurrence_createsNoCard() {
+    assertThatThrownBy(
+            () ->
+                proposalService.propose(
+                    agentId, channelId, calendarReq(human, "FREQ=YEARLY;BYMONTH=2;BYMONTHDAY=30")))
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessage(RecurrenceExpander.NO_OCCURRENCE_MESSAGE);
+    assertThat(countProposals()).isZero();
+    assertThat(countMessages()).isZero();
+  }
+
+  /** WP-2966: 앞뒤 공백이 낀 반복 규칙은 정리된 값이 payload 에 저장된다. */
+  @Test
+  void propose_calendarEvent_trimsRecurrenceRuleInPayload() throws Exception {
+    MessageResponse saved =
+        proposalService.propose(agentId, channelId, calendarReq(human, "  FREQ=WEEKLY;BYDAY=MO  "));
+
+    JsonNode p = objectMapper.readTree(payloadOf(saved.id()));
+    assertThat(p.path("recurrenceRule").asString()).isEqualTo("FREQ=WEEKLY;BYDAY=MO");
+  }
+
+  /** WP-2966: 공백뿐인 반복 규칙은 payload 에 키로 남지 않는다(단일 일정으로 승인). */
+  @Test
+  void propose_calendarEvent_blankRecurrenceRule_omittedFromPayload() throws Exception {
+    MessageResponse saved = proposalService.propose(agentId, channelId, calendarReq(human, "   "));
+
+    JsonNode p = objectMapper.readTree(payloadOf(saved.id()));
+    assertThat(p.has("recurrenceRule")).isFalse();
   }
 
   @Test
