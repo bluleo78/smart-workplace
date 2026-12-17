@@ -331,6 +331,46 @@ class ExternalCalendarRepositoryTest extends IntegrationTestBase {
             });
   }
 
+  /**
+   * findPruneCandidateExternalIds 는 pruneEventsNotIn 과 같은 조건으로 읽기만 한다(WP-2988) — 후보와 실제 삭제 대상이 어긋나면
+   * 확인 없이 지우거나 확인 대상을 놓친다.
+   */
+  @Test
+  void findPruneCandidateExternalIds_matchesPruneCondition() {
+    new TransactionTemplate(txManager)
+        .execute(
+            status -> {
+              long ownerId = TestFixtures.createHuman(dsl);
+              long accountId = emailAccount(ownerId);
+              long calId =
+                  repo.upsertExternalCalendar(ownerId, accountId, "c", "업무", "blue", true, true);
+              OffsetDateTime anchor = sampleRow().startsAt();
+              OffsetDateTime from = anchor.minusMonths(1);
+              OffsetDateTime to = anchor.plusMonths(3);
+              long a = repo.upsertExternalEvent(ownerId, calId, "a", sampleRow()).id();
+              repo.upsertExternalEvent(ownerId, calId, "b", sampleRow());
+              // 구간 밖(하한보다 훨씬 앞에서 끝남) — 후보가 아니다.
+              repo.upsertExternalEvent(
+                  ownerId,
+                  calId,
+                  "c",
+                  rowAt(anchor.minusMonths(3), anchor.minusMonths(3).plusHours(1)));
+              OffsetDateTime since = updatedAtOf(a).plusHours(1);
+
+              var candidates =
+                  repo.findPruneCandidateExternalIds(calId, Set.of("b"), from, to, since);
+              assertThat(candidates).containsExactly("a");
+              // 읽기만 한다 — 아직 지워지지 않았다.
+              assertThat(existsById(a)).isTrue();
+
+              var deleted = repo.pruneEventsNotIn(calId, Set.of("b"), from, to, since);
+              assertThat(deleted).containsExactly(a);
+
+              status.setRollbackOnly();
+              return null;
+            });
+  }
+
   /** 시작·끝만 바꾼 샘플 행(WP-2986) — 나머지 필드는 sampleRow() 와 같다. */
   private ExternalCalendarRepository.ExternalEventRow rowAt(
       OffsetDateTime startsAt, OffsetDateTime endsAt) {

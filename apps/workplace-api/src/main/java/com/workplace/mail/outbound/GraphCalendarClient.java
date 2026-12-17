@@ -2,6 +2,7 @@ package com.workplace.mail.outbound;
 
 import com.fasterxml.jackson.annotation.JsonInclude;
 import com.fasterxml.jackson.annotation.JsonProperty;
+import com.workplace.mail.exception.GraphHttpException;
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
 import java.time.OffsetDateTime;
@@ -30,6 +31,10 @@ public class GraphCalendarClient {
    */
   static final Map<String, String> BODY_AS_TEXT =
       Map.of("Prefer", "outlook.body-content-type=\"text\"");
+
+  /** 일정 조회 $select 값 — calendarView 와 단건 조회(getEvent)가 같은 필드를 받도록 공유한다(WP-2988). */
+  private static final String EVENT_SELECT =
+      "id,subject,bodyPreview,body,start,end,isAllDay,location,organizer,attendees,isCancelled,iCalUId,onlineMeeting,categories,seriesMasterId,type,showAs";
 
   private final GraphApiClient api;
   private final ObjectMapper mapper; // GraphEventWrite 직렬화용
@@ -249,7 +254,8 @@ public class GraphCalendarClient {
             + start
             + "&endDateTime="
             + end
-            + "&$select=id,subject,bodyPreview,body,start,end,isAllDay,location,organizer,attendees,isCancelled,iCalUId,onlineMeeting,categories,seriesMasterId,type,showAs"
+            + "&$select="
+            + EVENT_SELECT
             + "&$top=50";
     while (url != null) {
       GraphEventPage page = api.get(accessToken, url, GraphEventPage.class, BODY_AS_TEXT);
@@ -257,6 +263,70 @@ public class GraphCalendarClient {
       url = page.nextLink(); // 절대 URL — GraphApiClient.get() 이 직접 수락
     }
     return all;
+  }
+
+  /**
+   * 일정 하나를 그 달력 안에서 단건 조회한다(GET /me/calendars/{calendarId}/events/{id}) — 동기화가 calendarView 에 안 온
+   * 기존 일정을 지우기 전에 정말 지워졌는지 확인한다(WP-2988). 구간 밖으로 옮긴 일정은 calendarView 에는 없어도 여기서는 온다.
+   *
+   * <p>/me/events 가 아니라 달력 경로를 쓰는 이유: 공유받은 달력도 /me/calendars/{id} 로 읽힌다(/me/events 는 남의 사서함 일정에 403
+   * 등이 날 수 있다). 다만 Exchange 일정 id 는 사서함 전역이라 달력 경로로 읽어도 다른 폴더의 일정이 올 수 있고, 지운 일정이 지운 편지함에 남아 읽히기도
+   * 한다. 그래서 찾았을 때 GET /me/events/{id}/calendar 로 그 일정이 정말 요청한 달력에 있는지 한 번 더 확인하고, 다르면 빈 값으로 돌려 옛
+   * 동작대로 지워지게 한다.
+   *
+   * @param accessToken Graph API Bearer 토큰
+   * @param externalCalendarId 일정이 속한 달력의 Graph id
+   * @param externalEventId 조회할 Graph 일정 id
+   * @return 그 달력의 일정, Graph 가 없음(404, ErrorItemNotFound)으로 답하거나 다른 달력의 일정이면 빈 값. 일정 조회의 그 밖의 오류(400
+   *     ErrorInvalidIdMalformed·429·500·네트워크)는 "모름"이라 그대로 던진다. 일정을 찾은 뒤의 소속 확인은 401·429·5xx 만
+   *     "모름"으로 던지고, 그 밖의 HTTP 오류(404·400·403 등 4xx)는 "이 달력에 있다고 확인하지 못함"이라 빈 값이다
+   */
+  public Optional<GraphEvent> getEvent(
+      String accessToken, String externalCalendarId, String externalEventId) {
+    String eventPath = pathSegment(externalEventId);
+    GraphEvent event;
+    try {
+      event =
+          api.get(
+              accessToken,
+              "/me/calendars/"
+                  + pathSegment(externalCalendarId)
+                  + "/events/"
+                  + eventPath
+                  + "?$select="
+                  + EVENT_SELECT,
+              GraphEvent.class,
+              BODY_AS_TEXT,
+              true);
+    } catch (GraphHttpException e) {
+      if (e.isNotFound()) return Optional.empty();
+      throw e;
+    }
+    if (event == null) return Optional.empty();
+    // 소속 확인 — 찾았을 때만 한 번 더 부른다.
+    try {
+      JsonNode owner =
+          api.get(
+              accessToken,
+              "/me/events/" + eventPath + "/calendar?$select=id",
+              JsonNode.class,
+              Map.of(),
+              true);
+      String ownerId = owner == null ? null : owner.path("id").asString(null);
+      return externalCalendarId.equals(ownerId) ? Optional.of(event) : Optional.empty();
+    } catch (GraphHttpException e) {
+      // 토큰 만료·호출 제한은 뒤 후보도 같은 결과일 것이라 "모름"으로 던져 호출부가 멈추게 한다. 5xx 는 잠깐의 서버 장애라 "모름"으로
+      // 던져 이번에는 남긴다 — 빈 값으로 보면 Outlook 에 남은 일정이 일시 오류 한 번에 지워진다(/code-review).
+      if (e.status() == 401 || e.status() == 429 || e.status() >= 500) throw e;
+      // 그 밖(404·400·403 등 4xx)은 이 달력 소속을 확인하지 못한 것 — 빈 값으로 옛 동작(지움)을 따른다. 던지면 지운 편지함에 남아 달력 경로로
+      // 읽히는 일정이 소속 확인에서 매번 막혀 보호돼, Outlook 에서 정말 지운 일정이 Works 에 영영 남는다(WP-2988 리뷰).
+      return Optional.empty();
+    }
+  }
+
+  /** Graph id 를 URL 경로 조각으로 인코딩한다 — '/', '+', '=' 가 든 id 대비(공백은 %20). */
+  private static String pathSegment(String id) {
+    return URLEncoder.encode(id, StandardCharsets.UTF_8).replace("+", "%20");
   }
 
   // ── 쓰기 메서드 ───────────────────────────────────────────────────────────────
