@@ -13,8 +13,10 @@ import { dropDrag, moveDragBy, moveDragTo, pressRow, startRowDrag, stubDragRects
 import { record, renderMail, unreadCounts } from '@/test/kits/mail/testkit-b4'
 import type { MailMoveRequest, MailMoveResponse, MailServerFolder } from '@/types/mailFolder'
 import type { EmailMessageSummary } from '@/types/mailMessage'
+import type { MailListView } from '@/types/mailSettings'
 
-import { detail, mailServerFolder, summary } from '../../../e2e/factories/mail.factory'
+import { conversationSummary, detail, mailServerFolder, summary } from '../../../e2e/factories/mail.factory'
+import { createMailSettings } from '../../../e2e/factories/mailSettings.factory'
 
 afterEach(() => {
   vi.useRealTimers()
@@ -38,7 +40,7 @@ const FOLDERS: MailServerFolder[] = [
 const ctrlClick = (id: number) => fireEvent.click(screen.getByTestId(`mail-row-${id}`), { ctrlKey: true, detail: 1 })
 
 /** 메일 화면 — 10=안읽음, 11·12·13=읽음. 목록은 서버처럼 옮겨진 메일을 뺀다. */
-function renderDrag(path = '/mail/1', opts: { rows?: EmailMessageSummary[] } = {}) {
+function renderDrag(path = '/mail/1', opts: { rows?: EmailMessageSummary[]; listView?: MailListView } = {}) {
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'], shouldAdvanceTime: true })
   const rows =
     opts.rows ??
@@ -57,6 +59,8 @@ function renderDrag(path = '/mail/1', opts: { rows?: EmailMessageSummary[] } = {
       http.get('/api/v1/mail/accounts/1/folders', () => HttpResponse.json(FOLDERS)),
       // 내 메일함 보기를 열면 앱이 그 메일함 동기화를 요청한다.
       http.post('/api/v1/mail/accounts/1/folders/:id/sync', () => HttpResponse.json({})),
+      // WP-2982 「목록 보기」 설정 — 주면 그 값, 안 주면 서버 기본 핸들러(한 통씩).
+      ...(opts.listView ? [http.get('/api/v1/mail/settings', () => HttpResponse.json(createMailSettings({ listView: opts.listView })))] : []),
       http.get('/api/v1/mail/messages/10', () => HttpResponse.json({ ...detail({ id: 10 }), seen: true })),
     ],
   })
@@ -360,6 +364,32 @@ test('선택 3통을 「거래처」에 놓으면 행이 바로 빠지고 실행
   await passUndoDelay()
   await waitFor(() => expect(moves.calls).toHaveLength(1))
   expect(moves.last().body).toEqual({ messageIds: [11, 10, 12], target: { kind: 'FOLDER', folderId: 6 } })
+})
+
+test('대화 묶음 행이 낀 선택을 끌어 놓으면 그 대화의 지금 메일함 메일 전부로 풀어 한 번에 옮긴다(보낸편지함 회신 4 는 빠진다)', async () => {
+  const group = conversationSummary({
+    id: 3,
+    subject: '견적 요청',
+    seen: true,
+    receivedAt: '2026-06-03T03:00:00Z',
+    // 대화는 4통이지만 이 메일함(받은편지함) 메일은 3·2·1 — 보낸편지함 회신(4)은 folderMessageIds 에 없다.
+    conversation: { messageCount: 4, unread: false, folderMessageIds: [3, 2, 1] },
+  })
+  const { moves } = renderDrag('/mail/1', { listView: 'CONVERSATION', rows: [summary({ id: 10, seen: false, subject: '제목10', receivedAt: '2026-06-03T05:00:00Z' }), group] })
+  await screen.findByTestId('mail-conv-count-3')
+  stubSidebarRects()
+  // 보통 행 10 과 묶음 행 3 을 함께 선택하고 보통 행(묶음 행은 끌기 대상이 아니다)을 잡아 끈다.
+  ctrlClick(10)
+  ctrlClick(3)
+  await startRowDrag(screen.getByTestId('mail-row-10'))
+  await moveDragTo('mail-box-row-6')
+  await dropDrag()
+  await waitFor(() => expect(screen.queryByTestId('mail-row-3')).not.toBeInTheDocument())
+  await passUndoDelay()
+  await waitFor(() => expect(moves.calls).toHaveLength(1))
+  // 묶음 id(3)가 대화 메일 3·2·1 로 풀려 중복 없이 한 요청에 실린다 — 보낸편지함 메일(4)은 없다.
+  expect(moves.last().body.target).toEqual({ kind: 'FOLDER', folderId: 6 })
+  expect([...moves.last().body.messageIds].sort((a, b) => a - b)).toEqual([1, 2, 3, 10])
 })
 
 test('실행 취소를 누르면 세 통이 돌아오고 서버는 부르지 않는다', async () => {

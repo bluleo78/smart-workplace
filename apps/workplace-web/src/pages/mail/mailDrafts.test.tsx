@@ -1182,7 +1182,7 @@ test('임시보관함_화면에서_기본값_읽기_창이면_읽기_자리에_�
   // 임시보관함도 오른쪽 안내 자리가 읽기 자리 슬롯이라(WP-2229) 기본값 PANE 이면 메일함처럼 읽기 자리에 열리고 안내는 감춰진다.
   const server = draftServer([draftDetail({ id: 7, subject: '읽기 창으로 열 메일', version: 1 })])
   const view = renderDrafts(server, '/mail/1?folder=drafts', [composeSettingsHandler('PANE')])
-  await waitFor(() => expect(view.queryClient.getQueryData(mailSettingsKey)).toEqual({ composeMode: 'PANE' }))
+  await waitFor(() => expect(view.queryClient.getQueryData(mailSettingsKey)).toMatchObject({ composeMode: 'PANE' }))
 
   await view.user.click(await screen.findByTestId('mail-draft-row-7'))
   await waitFor(() => expect(subject()).toHaveValue('읽기 창으로 열 메일'))
@@ -1195,7 +1195,7 @@ test('임시보관함_화면에서_연_작성창의_읽기_창으로_단추가_�
   // 기본값 우측 하단(DOCK)이면 도크로 열리고, ⤢ 「읽기 창으로」 가 켜져 있어 누르면 읽기 자리로 옮겨진다(WP-2229).
   const server = draftServer([draftDetail({ id: 7, subject: '옮길 메일', version: 1 })])
   const view = renderDrafts(server, '/mail/1?folder=drafts', [composeSettingsHandler('DOCK')])
-  await waitFor(() => expect(view.queryClient.getQueryData(mailSettingsKey)).toEqual({ composeMode: 'DOCK' }))
+  await waitFor(() => expect(view.queryClient.getQueryData(mailSettingsKey)).toMatchObject({ composeMode: 'DOCK' }))
 
   await view.user.click(await screen.findByTestId('mail-draft-row-7'))
   await waitFor(() => expect(subject()).toHaveValue('옮길 메일'))
@@ -1216,7 +1216,7 @@ test('임시보관함_읽기_자리에서_쓰다_받은편지함으로_가면_�
   // 임시보관함 읽기 자리(WP-2229)에서 쓰던 작성이, 사이드바로 받은편지함에 가도 읽기 자리 슬롯을 따라가 그대로 남는다.
   const server = draftServer([draftDetail({ id: 7, subject: '폴더 옮겨도 남을 메일', version: 1 })])
   const view = renderDrafts(server, '/mail/1?folder=drafts', [composeSettingsHandler('DOCK')])
-  await waitFor(() => expect(view.queryClient.getQueryData(mailSettingsKey)).toEqual({ composeMode: 'DOCK' }))
+  await waitFor(() => expect(view.queryClient.getQueryData(mailSettingsKey)).toMatchObject({ composeMode: 'DOCK' }))
 
   await view.user.click(await screen.findByTestId('mail-draft-row-7'))
   await waitFor(() => expect(subject()).toHaveValue('폴더 옮겨도 남을 메일'))
@@ -1236,7 +1236,7 @@ test('기본값_WINDOW_이면_임시보관함_행을_누르면_빈_창을_먼저
   const open = vi.spyOn(window, 'open').mockReturnValue(win as unknown as Window)
   const server = draftServer([draftDetail({ id: 7, subject: '새 창에서 이어 쓸 메일', version: 1 })])
   const view = renderDrafts(server, '/mail/1?folder=drafts', [composeSettingsHandler('WINDOW')])
-  await waitFor(() => expect(view.queryClient.getQueryData(mailSettingsKey)).toEqual({ composeMode: 'WINDOW' }))
+  await waitFor(() => expect(view.queryClient.getQueryData(mailSettingsKey)).toMatchObject({ composeMode: 'WINDOW' }))
 
   await view.user.click(await screen.findByTestId('mail-draft-row-7'))
   // 클릭 처리 중에는 빈 창만 연다(팝업 차단 회피) — 주소는 임시저장을 받은 뒤에 정한다.
@@ -1265,7 +1265,7 @@ test('기본값_새_창에서_지워진_임시저장을_열면_빈_창을_닫고
   const server = draftServer([draftDetail({ id: 7, subject: '지워질 메일', version: 1 })])
   server.override.get = () => HttpResponse.json({ status: 404, message: '임시저장을 찾을 수 없어요', errors: { code: 'DRAFT_NOT_FOUND' } }, { status: 404 })
   const view = renderDrafts(server, '/mail/1?folder=drafts', [composeSettingsHandler('WINDOW')])
-  await waitFor(() => expect(view.queryClient.getQueryData(mailSettingsKey)).toEqual({ composeMode: 'WINDOW' }))
+  await waitFor(() => expect(view.queryClient.getQueryData(mailSettingsKey)).toMatchObject({ composeMode: 'WINDOW' }))
 
   await view.user.click(await screen.findByTestId('mail-draft-row-7'))
   await waitFor(() => expect(win.close).toHaveBeenCalledTimes(1))
@@ -1289,7 +1289,7 @@ test('기본값_새_창에서_받는_동안_다시_누르면_창을_하나만_�
     return undefined
   }
   const view = renderDrafts(server, '/mail/1?folder=drafts', [composeSettingsHandler('WINDOW')])
-  await waitFor(() => expect(view.queryClient.getQueryData(mailSettingsKey)).toEqual({ composeMode: 'WINDOW' }))
+  await waitFor(() => expect(view.queryClient.getQueryData(mailSettingsKey)).toMatchObject({ composeMode: 'WINDOW' }))
 
   await view.user.click(await screen.findByTestId('mail-draft-row-7'))
   expect(open).toHaveBeenCalledTimes(1)
@@ -1313,7 +1313,7 @@ test('기본값_새_창_조회_중에_같은_행을_다시_누르면_안내_없�
     return undefined
   }
   const view = renderDrafts(server, '/mail/1?folder=drafts', [composeSettingsHandler('WINDOW')])
-  await waitFor(() => expect(view.queryClient.getQueryData(mailSettingsKey)).toEqual({ composeMode: 'WINDOW' }))
+  await waitFor(() => expect(view.queryClient.getQueryData(mailSettingsKey)).toMatchObject({ composeMode: 'WINDOW' }))
 
   await view.user.click(await screen.findByTestId('mail-draft-row-7'))
   await view.user.click(screen.getByTestId('mail-draft-row-7'))
@@ -1332,7 +1332,7 @@ test('기본값_새_창_조회가_404_면_다시_누를_때_쓰는_중이라고_
   const server = draftServer([draftDetail({ id: 7, subject: '지워질 메일', version: 1 })])
   server.override.get = () => HttpResponse.json({ status: 404, message: '임시저장을 찾을 수 없어요', errors: { code: 'DRAFT_NOT_FOUND' } }, { status: 404 })
   const view = renderDrafts(server, '/mail/1?folder=drafts', [composeSettingsHandler('WINDOW')])
-  await waitFor(() => expect(view.queryClient.getQueryData(mailSettingsKey)).toEqual({ composeMode: 'WINDOW' }))
+  await waitFor(() => expect(view.queryClient.getQueryData(mailSettingsKey)).toMatchObject({ composeMode: 'WINDOW' }))
 
   await view.user.click(await screen.findByTestId('mail-draft-row-7'))
   await waitFor(() => expect(win.close).toHaveBeenCalledTimes(1))
@@ -1346,7 +1346,7 @@ test('기본값_새_창_조회가_성공하면_그_뒤_다시_누를_때는_그_
   const open = vi.spyOn(window, 'open').mockReturnValue(win as unknown as Window)
   const server = draftServer([draftDetail({ id: 7, subject: '쓰는 중 메일', version: 1 })])
   const view = renderDrafts(server, '/mail/1?folder=drafts', [composeSettingsHandler('WINDOW')])
-  await waitFor(() => expect(view.queryClient.getQueryData(mailSettingsKey)).toEqual({ composeMode: 'WINDOW' }))
+  await waitFor(() => expect(view.queryClient.getQueryData(mailSettingsKey)).toMatchObject({ composeMode: 'WINDOW' }))
 
   await view.user.click(await screen.findByTestId('mail-draft-row-7'))
   await waitFor(() => expect(win.location.href).toBe(`/mail/compose?draftId=7&opener=${MAIL_COMPOSE_WINDOW_ID}`))
@@ -1375,7 +1375,7 @@ test('기본값_새_창에서_받은_뒤_beforeOpen_을_부르고_그_주소로_
     extra: <OpenProbe onBefore={before} />,
     handlers: [...server.handlers, composeSettingsHandler('WINDOW')],
   })
-  await waitFor(() => expect(view.queryClient.getQueryData(mailSettingsKey)).toEqual({ composeMode: 'WINDOW' }))
+  await waitFor(() => expect(view.queryClient.getQueryData(mailSettingsKey)).toMatchObject({ composeMode: 'WINDOW' }))
 
   await view.user.click(await screen.findByTestId('probe-open'))
   await waitFor(() => expect(win.location.href).toBe(mailComposeWindowUrl(7, { opener: MAIL_COMPOSE_WINDOW_ID })))
@@ -1397,7 +1397,7 @@ test('기본값_새_창에서_받는_동안_빈_창을_닫으면_메인_창에_�
     extra: <OpenProbe onBefore={before} />,
     handlers: [...server.handlers, composeSettingsHandler('WINDOW')],
   })
-  await waitFor(() => expect(view.queryClient.getQueryData(mailSettingsKey)).toEqual({ composeMode: 'WINDOW' }))
+  await waitFor(() => expect(view.queryClient.getQueryData(mailSettingsKey)).toMatchObject({ composeMode: 'WINDOW' }))
 
   await view.user.click(await screen.findByTestId('probe-open'))
   await waitFor(() => expect(server.details).toHaveLength(1))
@@ -1411,7 +1411,7 @@ test('기본값_WINDOW_인데_팝업이_막히면_임시보관함_행은_우측_
   const open = vi.spyOn(window, 'open').mockReturnValue(null)
   const server = draftServer([draftDetail({ id: 7, subject: '막혀서 안에서 쓸 메일', version: 1 })])
   const view = renderDrafts(server, '/mail/1?folder=drafts', [composeSettingsHandler('WINDOW')])
-  await waitFor(() => expect(view.queryClient.getQueryData(mailSettingsKey)).toEqual({ composeMode: 'WINDOW' }))
+  await waitFor(() => expect(view.queryClient.getQueryData(mailSettingsKey)).toMatchObject({ composeMode: 'WINDOW' }))
 
   await openRow(view, 7)
   await waitFor(() => expect(subject()).toHaveValue('막혀서 안에서 쓸 메일'))
@@ -1459,7 +1459,7 @@ test('새_창으로_옮기는_중인_임시저장을_다시_누르면_안내한�
     extra: <MoveProbe />,
     handlers: [...server.handlers, composeSettingsHandler('WINDOW')],
   })
-  await waitFor(() => expect(view.queryClient.getQueryData(mailSettingsKey)).toEqual({ composeMode: 'WINDOW' }))
+  await waitFor(() => expect(view.queryClient.getQueryData(mailSettingsKey)).toMatchObject({ composeMode: 'WINDOW' }))
   await view.user.click(await screen.findByTestId('probe-compose'))
   await waitFor(() => expect(server.puts).toHaveLength(1))
   expect(screen.getByTestId('mail-compose-dock')).toHaveClass('invisible')
@@ -1485,7 +1485,7 @@ test('조회_중_빈_창을_닫고_다시_누르면_새_창을_연다', async ()
     return undefined
   }
   const view = renderDrafts(server, '/mail/1?folder=drafts', [composeSettingsHandler('WINDOW')])
-  await waitFor(() => expect(view.queryClient.getQueryData(mailSettingsKey)).toEqual({ composeMode: 'WINDOW' }))
+  await waitFor(() => expect(view.queryClient.getQueryData(mailSettingsKey)).toMatchObject({ composeMode: 'WINDOW' }))
 
   await view.user.click(await screen.findByTestId('mail-draft-row-7'))
   expect(open).toHaveBeenCalledTimes(1)
@@ -1531,7 +1531,7 @@ test('조회_중이어도_다시_불러오기는_건너뛰지_않는다', async 
     ),
     handlers: [...server.handlers, composeSettingsHandler('WINDOW')],
   })
-  await waitFor(() => expect(view.queryClient.getQueryData(mailSettingsKey)).toEqual({ composeMode: 'WINDOW' }))
+  await waitFor(() => expect(view.queryClient.getQueryData(mailSettingsKey)).toMatchObject({ composeMode: 'WINDOW' }))
 
   // 기본값 새 창으로 7번을 조회 중인 사이 force 로 7번을 연다 — 빈 창 앞으로 가져오고 끝내면 안 된다.
   await view.user.click(await screen.findByTestId('probe-open'))
@@ -1548,7 +1548,7 @@ test('빈_창을_닫고_다시_누른_뒤_첫_조회가_실패해도_오류를_�
   vi.spyOn(window, 'open').mockReturnValueOnce(first as unknown as Window).mockReturnValueOnce(second as unknown as Window)
   const server = draftServer([draftDetail({ id: 7, subject: '늦게 실패할 메일', version: 1 })])
   const view = renderDrafts(server, '/mail/1?folder=drafts', [composeSettingsHandler('WINDOW')])
-  await waitFor(() => expect(view.queryClient.getQueryData(mailSettingsKey)).toEqual({ composeMode: 'WINDOW' }))
+  await waitFor(() => expect(view.queryClient.getQueryData(mailSettingsKey)).toMatchObject({ composeMode: 'WINDOW' }))
   // 첫 조회만 붙잡았다가 실패시킨다(같은 키 조회는 하나로 합쳐지므로 첫 호출만 가로챈다). 두 번째 호출은 실제로 받는다.
   const held = gate()
   const real = view.queryClient.fetchQuery.bind(view.queryClient)
@@ -1731,7 +1731,7 @@ test('기본값 새 창으로 보내는 중인 행을 열면 빈 창을 닫고 �
     extra: <OpenProbe onBefore={before} />,
     handlers: [...server.handlers, composeSettingsHandler('WINDOW')],
   })
-  await waitFor(() => expect(view.queryClient.getQueryData(mailSettingsKey)).toEqual({ composeMode: 'WINDOW' }))
+  await waitFor(() => expect(view.queryClient.getQueryData(mailSettingsKey)).toMatchObject({ composeMode: 'WINDOW' }))
   await view.user.click(await screen.findByTestId('probe-open'))
   await waitFor(() => expect(win.close).toHaveBeenCalled())
   expect(win.location.href).toBe('')

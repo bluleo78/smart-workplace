@@ -3,9 +3,10 @@
 // 메일 본문 cid: 인라인 이미지 조회(fetchMailAttachmentDataUri, WP-65) — 받은 blob 을 첨부 메타 타입으로 감싼 data URI 로 바꾸는 배선.
 // 옛 E2E 의 naturalWidth 디코드 확인을 대신한다(WP-2433 리뷰 후속): 화면 테스트(mailInbox.test.tsx)는 jsdom XHR 이 응답의 0x80 이상 바이트를
 // 텍스트로 디코딩해 깨뜨려 data URI 접두만 볼 수 있으므로, 콘텐츠 경로·메타 타입 배선은 여기서, 바이트 변환은 blobContent.test.ts 에서 정확히 본다.
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { fetchMailAttachmentDataUri } from './mailMessages'
+import { client } from './client'
+import { fetchMailAttachmentDataUri, getMailConversation, listMessages } from './mailMessages'
 
 const { fetchBlobByPath } = vi.hoisted(() => ({ fetchBlobByPath: vi.fn() }))
 vi.mock('./blobContent', async (importOriginal) => ({
@@ -22,5 +23,30 @@ describe('fetchMailAttachmentDataUri', () => {
 
     await expect(fetchMailAttachmentDataUri(5, 'image/png')).resolves.toBe('data:image/png;base64,iVA=')
     expect(fetchBlobByPath).toHaveBeenCalledWith('/mail/attachments/5/content')
+  })
+})
+
+// WP-2982 대화 묶음 — 목록의 view=conversation 쿼리와 펼침 조회 경로.
+describe('listMessages — view(WP-2982)', () => {
+  afterEach(() => vi.restoreAllMocks())
+
+  it('listMessages 에 view 를 주면 view=conversation 쿼리가 붙고, 안 주면 view 가 없다', async () => {
+    const spy = vi.spyOn(client, 'get').mockResolvedValue({ data: [] })
+    await listMessages(1, 'INBOX')
+    expect((spy.mock.calls[0][1] as { params: Record<string, unknown> }).params).not.toHaveProperty('view')
+    await listMessages(1, 'INBOX', undefined, false, undefined, false, 50, null, null, undefined, false, 'conversation')
+    expect((spy.mock.calls[1][1] as { params: Record<string, unknown> }).params).toMatchObject({ view: 'conversation' })
+  })
+})
+
+describe('getMailConversation(WP-2982)', () => {
+  afterEach(() => vi.restoreAllMocks())
+
+  it('getMailConversation 은 /mail/messages/{id}/conversation 을 부른다', async () => {
+    const spy = vi.spyOn(client, 'get').mockResolvedValue({ data: [{ id: 7 }] })
+    const ctl = new AbortController()
+    await expect(getMailConversation(7, ctl.signal)).resolves.toEqual([{ id: 7 }])
+    expect(spy.mock.calls[0][0]).toBe('/mail/messages/7/conversation')
+    expect((spy.mock.calls[0][1] as { signal?: AbortSignal }).signal).toBe(ctl.signal)
   })
 })

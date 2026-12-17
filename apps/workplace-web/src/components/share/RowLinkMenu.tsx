@@ -22,6 +22,7 @@ import { copyShareLink } from './shareActions'
 /**
  * 0 크기 고정 앵커에 붙는 링크 메뉴 — 연 동안만 그린다(닫으면 onClose 로 부른 쪽이 내린다). testId 는 메뉴 내용에 단다.
  * children(줄 고유 동작 항목)이 있으면 링크 묶음 위에 두고 구분선을 넣는다.
+ * links 가 false 면 링크 묶음(과 그 위 구분선)을 빼고 children 만 둔다 — 한 메일이 아닌 대상(메일 대화 묶음, WP-2982)은 링크가 뜻이 없다.
  *
  * 비모달(modal={false}) + 투명 덮개(WP-2887): modal 은 열고 닫을 때 body 에 pointer-events:none·스크롤 잠금을 걸어
  * 수백 행 표에서 문서 전체 스타일 재계산으로 UI 가 0.3~0.9초 멈춘다. 대신 body 포털로 투명 덮개를 깔아
@@ -34,12 +35,14 @@ export function RowLinkMenu({
   onClose,
   testId,
   children,
+  links = true,
 }: {
   target: ShareTarget
   anchor: RowLinkMenuAnchor
   onClose: () => void
   testId: string
   children?: ReactNode
+  links?: boolean
 }) {
   // 연 동안만 마운트되므로 항상 열림. 닫힐 때 초점을 연 요소로 돌려준다(WP-1778).
   const focusReturn = useMenuFocusReturn(true, anchor.origin)
@@ -74,13 +77,17 @@ export function RowLinkMenu({
           {children && (
             <>
               {children}
-              <DropdownMenuSeparator />
+              {links && <DropdownMenuSeparator />}
             </>
           )}
-          <DropdownMenuItem data-testid="menu-copy-link" onSelect={() => void copyShareLink(target)}>
-            <Link2 aria-hidden="true" /> 링크 복사
-          </DropdownMenuItem>
-          <LinkMenuItems target={target} />
+          {links && (
+            <>
+              <DropdownMenuItem data-testid="menu-copy-link" onSelect={() => void copyShareLink(target)}>
+                <Link2 aria-hidden="true" /> 링크 복사
+              </DropdownMenuItem>
+              <LinkMenuItems target={target} />
+            </>
+          )}
         </DropdownMenuContent>
       </DropdownMenu>
     </>
