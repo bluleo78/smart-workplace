@@ -264,6 +264,37 @@ describe('invalidateStatusOrderedChecklist (WP-2971)', () => {
   });
 });
 
+describe('useProjectStatuses — 상태 순서 바뀜 (WP-2971 리뷰 후속)', () => {
+  // 다른 기기·AI 가 상태를 더하거나 옮겨 SSE 로 목록만 다시 받아도, 순번 커서를 쓰는 체크리스트 「상태」 묶기를 1페이지부터 다시 받는다.
+  it('첫 도착·이름만 바뀐 목록은 그대로 두고, 순서가 바뀐 목록이 오면 상태 묶기 검색만 낡음으로 표시한다', async () => {
+    const qc = new QueryClient();
+    const wrapper = ({ children }: { children: ReactNode }) => <QueryClientProvider client={qc}>{children}</QueryClientProvider>;
+    const statusKey = ['issues', 'search', 'WP', {}, 100, { order: 'checklist', mode: 'status' }];
+    const boardKey = ['issues', 'search', 'WP', { statusIds: [2] }, 30];
+    const fresh = () => {
+      for (const k of [statusKey, boardKey]) qc.setQueryData(k, { pages: [], pageParams: [] });
+    };
+    const stale = (k: unknown[]) => qc.getQueryState(k)?.isInvalidated;
+    vi.mocked(listProjectStatuses).mockResolvedValue(SEED);
+    fresh();
+    const { result } = renderHook(() => useProjectStatuses('WP'), { wrapper });
+    await waitFor(() => expect(result.current.data).toEqual(SEED));
+    expect(stale(statusKey)).toBe(false);
+
+    // 이름만 바뀜 — 순서가 같아 다시 받지 않는다.
+    act(() => qc.setQueryData(['projectStatuses', 'WP'], [{ ...SEED[0], name: '할 것' }, SEED[1]]));
+    await waitFor(() => expect(result.current.data?.[0].name).toBe('할 것'));
+    expect(stale(statusKey)).toBe(false);
+
+    // 다른 곳에서 상태를 더함 — 순서가 바뀌어 상태 묶기만 다시 받는다.
+    act(() =>
+      qc.setQueryData(['projectStatuses', 'WP'], [SEED[0], { id: 7, name: '보류', category: 'TODO', position: 1 }, SEED[1]]),
+    );
+    await waitFor(() => expect(stale(statusKey)).toBe(true));
+    expect(stale(boardKey)).toBe(false);
+  });
+});
+
 describe('useReorderProjectStatuses', () => {
   it('보내는 즉시 목록을 새 순서로 두고, 실패하면 되돌리며 토스트로 알린다', async () => {
     const qc = new QueryClient();
