@@ -507,6 +507,13 @@ public class RecurrenceExpander {
   static final String UNTIL_MESSAGE = "반복 종료일(UNTIL)은 20261231T145959Z 처럼 UTC 날짜·시각이어야 합니다";
 
   /**
+   * 회차가 0건인 반복 규칙의 거절 문구(WP-2960) — 확장 0건 규칙(예: 2월 30일)이 목록·달력에 안 보이는 일을 쓰기에서 막는다(같은 패키지 테스트와 다른
+   * 패키지 API 통합 테스트가 같은 값을 단언하도록 공개한다).
+   */
+  public static final String NO_OCCURRENCE_MESSAGE =
+      "이 반복 규칙으로는 표시되는 일정이 하나도 없습니다 — 날짜 조합을 확인해 주세요(예: 2월 30일)";
+
+  /**
    * UNTIL 값 하나가 UTC 절대 시각(yyyyMMdd'T'HHmmss'Z')으로 실제 날짜·시각으로 읽히는지(WP-1590). {@link #checkByValues}
    * 가 토큰마다 대문자로 맞춰 넘기므로 관용 파서가 읽던 t·z 소문자 값도 받고, 토큰이 둘 이상이어도(파서는 마지막 값을 쓴다) 모두 본다.
    *
@@ -571,18 +578,42 @@ public class RecurrenceExpander {
   }
 
   /**
-   * {@link #validate(String)} 에 더해 일정 시작과 함께 본다 — UNTIL 이 시작보다 일러 회차가 하나도 없는 규칙을 거절한다(WP-746).
-   * UNTIL 이 있을 때만 본다: UNTIL 이 반복을 끝내므로 첫 회차를 찾는 탐색이 끝없이 돌지 않는다.
+   * {@link #validate(String)} 에 더해 일정 시작과 함께 본다 — 회차가 하나도 없는 규칙을 쓰기 시점에 거절한다(WP-746: UNTIL 이 시작보다
+   * 이른 규칙, WP-2960: 날짜 조합이 0건인 규칙 예: 2월 30일). 거절하지 않으면 목록·달력 어디에도 안 보이는 일정이 저장된다.
+   *
+   * <p>회차 유무는 lib-recur 의 {@code rule.iterator(dtStart).hasNext()} 로 본다 — 0건 규칙은 lib-recur 이 「회차가
+   * 너무 많이 걸린다」류의 IllegalArgumentException 으로 즉시 실패하고, 드물지만 실제로 나오는 규칙(윤년 2월 29일·53주차 등)은 첫 회차를 정상으로
+   * 내므로 무한 스캔이 없다. 시작이 null 이면 회차 확인을 건너뛴다(NPE 로 500 이 되지 않게).
+   *
+   * @param rrule 검증할 RRULE 원문
+   * @param start 일정 시작 시각 — 회차 확인의 기준(null 이면 회차 확인 생략)
+   * @throws IllegalArgumentException 회차가 0건일 때 — UNTIL 이 시작보다 이른 규칙은 기존 문구, 그 밖(시작 이후 UNTIL·UNTIL
+   *     없는 규칙의 날짜 조합 0건 포함)은 {@link #NO_OCCURRENCE_MESSAGE}
    */
   public void validate(String rrule, OffsetDateTime start) {
     validate(rrule);
     RecurrenceRule rule = parse(rrule);
-    if (rule.getUntil() != null && start != null) {
-      DateTime dtStart = new DateTime(EXPANSION_ZONE, start.toInstant().toEpochMilli());
-      if (!rule.iterator(dtStart).hasNext()) {
-        throw new IllegalArgumentException("반복 종료일이 일정 시작보다 이릅니다");
-      }
+    if (start == null) {
+      return;
     }
+    try {
+      DateTime dtStart = new DateTime(EXPANSION_ZONE, start.toInstant().toEpochMilli());
+      if (rule.iterator(dtStart).hasNext()) {
+        return;
+      }
+    } catch (IllegalArgumentException e) {
+      // 0건 규칙(예: 2월 30일)의 lib-recur 실패 예외(「too many filtered recurrence instances」·「too many empty
+      // recurrence sets」)만 잡아 회차 없음으로 본다 — 다른 런타임 오류(진짜 버그)는 잡지 않아 500 으로 드러나게 한다.
+      // 예외 메시지는 감싸지 않으며, 사용자에게 줄 문구는 아래에서 고른다.
+    }
+    // 여기까지 왔다면 회차가 없다 — UNTIL 이 시작보다 이전일 때만 원인이 종료일이다(WP-746) — 시작 이후의 유효한 UNTIL 을 함께 가진
+    // 0건 규칙(예: 2월 30일 + 20301231 종료일)은 날짜 조합 탓이라, 종료일 문구를 주면 사용자가 종료일만 고치고 같은 오류를 또 만난다 —
+    // 날짜 조합 문구로 안내한다(WP-2960).
+    if (rule.getUntil() != null
+        && rule.getUntil().getTimestamp() < start.toInstant().toEpochMilli()) {
+      throw new IllegalArgumentException("반복 종료일이 일정 시작보다 이릅니다");
+    }
+    throw new IllegalArgumentException(NO_OCCURRENCE_MESSAGE);
   }
 
   /** RRULE 원문의 INTERVAL 값 — 없거나 int 정수가 아니면 null. 원문 토큰으로 본다(관용 파싱은 잘못된 값을 기본값으로 바꿔 읽는다). */
