@@ -1,5 +1,6 @@
 package com.workplace.mail;
 
+import static com.workplace.jooq.Tables.EMAIL_CONTENT;
 import static com.workplace.jooq.Tables.EMAIL_MESSAGE;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.hamcrest.Matchers.contains;
@@ -207,6 +208,86 @@ class MailConversationListTest extends ExternalClientMockedTestBase {
         .andExpect(jsonPath("$[1].id").value(f.other()))
         .andExpect(jsonPath("$[1].conversation.messageCount").value(1))
         .andExpect(jsonPath("$[1].conversation.folderMessageIds").value(contains((int) f.other())));
+  }
+
+  /** WP-2984: 업무 분류 보기(업무 ∪ 미분류 ∪ 미적재)는 촘촘해 걷기 경로로 묶는다 — 미분류 메일만 있으면 분류 없는 보기와 같은 대표·순서다. */
+  @Test
+  void conversationView_workCategory_groupsLikeFolderView() throws Exception {
+    Fixture f = fixture("conv-work");
+
+    call(conversations(f.box()[1]).param("category", "업무"), f.box()[0])
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$", hasSize(2)))
+        .andExpect(jsonPath("$[0].id").value(f.in3()))
+        .andExpect(jsonPath("$[0].conversation.messageCount").value(4))
+        .andExpect(jsonPath("$[1].id").value(f.other()));
+  }
+
+  /** 메일의 공용 분류(본문 AI 분류)를 정한다 — 본문을 받은(fetched) 메일이라 유효 분류에 그대로 쓰인다. */
+  private void contentCategory(long envelopeId, String category) {
+    dsl.update(EMAIL_CONTENT)
+        .set(EMAIL_CONTENT.AI_CATEGORY, category)
+        .where(
+            EMAIL_CONTENT.ID.eq(
+                dsl.select(EMAIL_MESSAGE.CONTENT_ID)
+                    .from(EMAIL_MESSAGE)
+                    .where(EMAIL_MESSAGE.ID.eq(envelopeId))))
+        .execute();
+  }
+
+  /**
+   * WP-2984 리뷰: 업무 보기 걷기는 바깥에도 업무 조건을 걸어 업무가 아닌 행에서 대표 하위 쿼리를 부르지 않는다 — 결과는 그대로여야 한다. 업무 메일이 없는 알림
+   * 대화는 빠지고, 섞인 대화는 더 최신 알림이 있어도 업무 최신 메일이 대표이며 수는 대화 전체다. 순서·커서 페이지도 대표 행 기준이다.
+   */
+  @Test
+  void conversationView_workCategory_skipsNonWorkRowsAndKeepsReps() throws Exception {
+    long[] b = mailboxWithFolders("conv-work-mixed");
+    String tn = "N-" + System.nanoTime();
+    String tm = "M-" + System.nanoTime();
+    String tw = "W-" + System.nanoTime();
+    // 알림만 있는 대화 — 내 분류(알림) 1통 + 공용 분류(알림) 1통, 가장 최신
+    long n1 = mail(b[1], b[2], tn, "noti@example.com", null, true, 40);
+    long n2 = mail(b[1], b[2], tn, "noti@example.com", null, true, 45);
+    dsl.update(EMAIL_MESSAGE)
+        .set(EMAIL_MESSAGE.USER_CATEGORY, "알림")
+        .where(EMAIL_MESSAGE.ID.eq(n1))
+        .execute();
+    contentCategory(n2, "알림");
+    // 섞인 대화 — 미분류(업무 보기에 듦) 20분 + 더 최신 알림 50분
+    long mw = mail(b[1], b[2], tm, "alice@example.com", null, true, 20);
+    long mn = mail(b[1], b[2], tm, "noti@example.com", null, true, 50);
+    contentCategory(mn, "알림");
+    // 업무로 분류된 대화 — 30분
+    long w = mail(b[1], b[2], tw, "bob@example.com", null, true, 30);
+    contentCategory(w, EmailMessageRepository.WORK_CATEGORY);
+
+    call(conversations(b[1]).param("category", "업무"), b[0])
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$", hasSize(2)))
+        .andExpect(jsonPath("$[0].id").value(w))
+        .andExpect(jsonPath("$[1].id").value(mw))
+        .andExpect(jsonPath("$[1].conversation.messageCount").value(2));
+
+    // limit=1 커서 걷기 — 같은 대표가 같은 순서로 한 번씩 나오고 끝난다
+    List<Long> walked = new ArrayList<>();
+    String beforeAt = null;
+    String beforeId = null;
+    for (int i = 0; i < 4; i++) {
+      MockHttpServletRequestBuilder req =
+          conversations(b[1]).param("category", "업무").param("limit", "1");
+      if (beforeId != null) {
+        req.param("beforeAt", beforeAt).param("beforeId", beforeId);
+      }
+      String page = body(call(req, b[0]));
+      List<Number> ids = JsonPath.read(page, "$[*].id");
+      if (ids.isEmpty()) {
+        break;
+      }
+      walked.add(ids.getFirst().longValue());
+      beforeAt = JsonPath.read(page, "$[0].receivedAt");
+      beforeId = ids.getFirst().toString();
+    }
+    assertThat(walked).containsExactly(w, mw);
   }
 
   @Test
@@ -573,5 +654,131 @@ class MailConversationListTest extends ExternalClientMockedTestBase {
         .andExpect(jsonPath("$[0].conversation.folderMessageIds", hasSize(200)))
         .andExpect(jsonPath("$[0].conversation.folderMessageIds[0]").value(newest))
         .andExpect(jsonPath("$[0].conversation.folderMessageTruncated").value(true));
+  }
+
+  /** WP-2984 대화 요약 상한 — 참여자는 양 끝(오래된·최신 100통씩)에서 모아 늦게 보낸 사람도 들고, 수·안 읽음·메일함 id 는 대화 전체 기준으로 센다. */
+  @Test
+  void conversation_participantsFromBothEnds_countsAll() throws Exception {
+    long[] b = mailboxWithFolders("conv-scan-cap");
+    String t = "T-" + System.nanoTime();
+    for (int i = 0; i < 200; i++) {
+      mail(b[1], b[2], t, "a@example.com", null, true, i);
+    }
+    long late = mail(b[1], b[2], t, "late@example.com", null, false, 300);
+
+    call(conversations(b[1]), b[0])
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$", hasSize(1)))
+        .andExpect(jsonPath("$[0].conversation.messageCount").value(201))
+        .andExpect(jsonPath("$[0].conversation.unread").value(true))
+        .andExpect(
+            jsonPath(
+                "$[0].conversation.participants[*].address",
+                contains("a@example.com", "late@example.com")))
+        .andExpect(jsonPath("$[0].conversation.folderMessageIds", hasSize(200)))
+        .andExpect(jsonPath("$[0].conversation.folderMessageIds[0]").value(late))
+        .andExpect(jsonPath("$[0].conversation.folderMessageTruncated").value(true));
+  }
+
+  /**
+   * WP-2984 긴 대화(200통 초과)의 참여자 — 가장 오래된 100통·가장 최신 100통과 대표 메일에서 모은다. 대표가 양 끝 밖(더 최신 메일이 다른 메일함에
+   * 100통 넘게 있음)이어도 대표의 보낸 사람은 들고, 내 늦은 답장(보낸편지함)은 me 로 들며, 가운데에서만 나온 보낸 사람은 빠진다. 순서는 첫 등장(오래된 순).
+   */
+  @Test
+  void conversation_participantsIncludeRepAndLatestSenders() throws Exception {
+    long[] b = mailboxWithFolders("conv-participants-ends");
+    String t = "T-" + System.nanoTime();
+    for (int i = 0; i < 100; i++) {
+      mail(b[1], b[2], t, "a@example.com", null, true, i);
+    }
+    mail(b[1], b[2], t, "mid@example.com", null, true, 100); // 가운데에서만 나온 보낸 사람
+    long rep = mail(b[1], b[2], t, "rep@example.com", "대표", true, 101); // 받은편지함 최신 = 대표
+    for (int i = 0; i < 100; i++) {
+      mail(b[1], b[3], t, "c@example.com", null, true, 200 + i); // 보관함의 더 최신 100통
+    }
+    mail(b[1], b[6], t, "alias@example.com", "나", true, 300); // 내 늦은 답장(보낸편지함)
+
+    call(conversations(b[1]), b[0])
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$", hasSize(1)))
+        .andExpect(jsonPath("$[0].id").value(rep))
+        .andExpect(jsonPath("$[0].conversation.messageCount").value(203))
+        .andExpect(
+            jsonPath(
+                "$[0].conversation.participants[*].address",
+                contains("a@example.com", "rep@example.com", "c@example.com", "alias@example.com")))
+        .andExpect(jsonPath("$[0].conversation.participants[3].me").value(true))
+        .andExpect(jsonPath("$[0].conversation.folderMessageIds", hasSize(102)));
+  }
+
+  /**
+   * WP-2984 보낸편지함 묶음 — SENT 보기는 앱 발송 기록 폴더(SENT)와 서버 보낸편지함(server_sent) 폴더를 합친 범위라, 두 폴더에 나뉜 같은 대화도
+   * 한 묶음으로 나오고 대표는 두 폴더를 통틀어 최신 메일이다(대표 고르기를 폴더 id 범위로 바꿔도 범위 규칙이 같은지 고정).
+   */
+  @Test
+  void conversationView_sentFolder_groupsAcrossSentFolders() throws Exception {
+    long[] b = mailboxWithFolders("conv-sent");
+    long serverSent = folderRepo.ensureServerSentFolder(b[1], "Sent Items").orElseThrow().id();
+    String t = "T-" + System.nanoTime();
+    mail(b[1], b[6], t, "me@example.com", "나", true, 10);
+    long newest = mail(b[1], serverSent, t, "me@example.com", "나", true, 20);
+
+    call(conversations(b[1]).param("folder", EmailFolderRepository.LOCAL_SENT), b[0])
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$", hasSize(1)))
+        .andExpect(jsonPath("$[0].id").value(newest))
+        .andExpect(jsonPath("$[0].conversation.messageCount").value(2));
+  }
+
+  /**
+   * WP-2984 회신필요 보기는 희소 보기라 DISTINCT ON 경로를 탄다 — 회신필요 조건(AI 판정 true + 안 읽음 + 최근)에 맞는 메일만 대표 후보라, 더
+   * 최신 메일이 조건에 안 맞아도 조건에 맞는 오래된 메일이 대표가 되고 대화는 한 줄로 묶인다.
+   */
+  @Test
+  void conversationView_needsReply_groupsWithDistinctOnPath() throws Exception {
+    long[] b = mailboxWithFolders("conv-needs-reply");
+    String t = "T-" + System.nanoTime();
+    long older = mail(b[1], b[2], t, "alice@example.com", "앨리스", false, 10);
+    long newer = mail(b[1], b[2], t, "bob@example.com", "밥", true, 20);
+    // 회신필요 기간(2일) 안의 시각으로 옮긴다 — 기준점 BASE 는 기간 밖이다.
+    dsl.update(EMAIL_MESSAGE)
+        .set(EMAIL_MESSAGE.RECEIVED_AT, Instant.now().minusSeconds(7200).atOffset(ZoneOffset.UTC))
+        .set(EMAIL_MESSAGE.AI_NEEDS_REPLY, true)
+        .where(EMAIL_MESSAGE.ID.eq(older))
+        .execute();
+    dsl.update(EMAIL_MESSAGE)
+        .set(EMAIL_MESSAGE.RECEIVED_AT, Instant.now().minusSeconds(3600).atOffset(ZoneOffset.UTC))
+        .where(EMAIL_MESSAGE.ID.eq(newer))
+        .execute();
+
+    call(conversations(b[1]).param("needsReply", "true"), b[0])
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$", hasSize(1)))
+        .andExpect(jsonPath("$[0].id").value(older))
+        .andExpect(jsonPath("$[0].conversation.messageCount").value(2));
+  }
+
+  /**
+   * WP-2984 앱 발송본의 서버 사본 — SENT 보기에서 앱 발송 기록(SENT)과 같은 message_id 의 서버 보낸편지함 사본은 겹치므로 사본은 빠지고, 더
+   * 최신이어도 대표는 앱 발송 행이며 묶음의 수에도 사본이 세어지지 않는다.
+   */
+  @Test
+  void conversationView_sentAppCopy_repIsAppRow() throws Exception {
+    long[] b = mailboxWithFolders("conv-sent-copy");
+    long serverSent = folderRepo.ensureServerSentFolder(b[1], "Sent Items").orElseThrow().id();
+    String t = "T-" + System.nanoTime();
+    long app = mail(b[1], b[6], t, "me@example.com", "나", true, 10);
+    long copy = mail(b[1], serverSent, t, "me@example.com", "나", true, 20);
+    String messageId = "<same-" + System.nanoTime() + "@test.local>";
+    dsl.update(EMAIL_MESSAGE)
+        .set(EMAIL_MESSAGE.MESSAGE_ID, messageId)
+        .where(EMAIL_MESSAGE.ID.in(app, copy))
+        .execute();
+
+    call(conversations(b[1]).param("folder", EmailFolderRepository.LOCAL_SENT), b[0])
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$", hasSize(1)))
+        .andExpect(jsonPath("$[0].id").value(app))
+        .andExpect(jsonPath("$[0].conversation.messageCount").value(1));
   }
 }
