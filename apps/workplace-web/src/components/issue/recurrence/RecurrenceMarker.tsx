@@ -21,12 +21,14 @@ export function RecurrenceMarker({
   const manual = isManualRule(recurrence.rrule);
   return (
     <span
-      className={cn('inline-flex items-center gap-1 whitespace-nowrap text-xs text-muted-foreground', className)}
+      // min-w-0 — 좁은 칸에서 호출부가 줄어들게(shrink) 두면 글이 말줄임된다. shrink-0 를 주는 호출처는 지금처럼 줄지 않는다.
+      className={cn('inline-flex min-w-0 items-center gap-1 text-xs text-muted-foreground', className)}
       title={manual ? text : `반복 ${text}`}
       data-testid={testId}
     >
       {!manual && <Repeat className="h-3 w-3 shrink-0" aria-label="반복" />}
-      {text}
+      {/* 글만 truncate — 아이콘은 shrink-0 로 남기고 글이 줄어 말줄임된다. */}
+      <span className="truncate">{text}</span>
     </span>
   );
 }

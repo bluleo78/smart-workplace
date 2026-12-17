@@ -503,6 +503,42 @@ AI 채팅 입력 위에서 "지금 화면 정보를 AI 에 함께 보낸다" 를
 - × 버튼: Radix Tooltip + `aria-label` + `focus-visible` ring, 히트 영역 40px 이상(`after:-inset-2`)
 - 칩 영역은 `aria-live="polite"` 로 상태 변화를 알린다
 
+### 패턴 6. 표 칸 넘침 규칙 (WP-2997)
+
+**목적**: 표 칸 안 글이 칸 폭을 넘을 때 옆 칸을 덮거나(겹침) 간격 없이 붙는(붙음) 결함을 막는다.
+
+**위험 조합**: 「고정 배치(`table-fixed`) 또는 `max-w-0` 칸」 + 「줄지 않는(`shrink-0`) 또는 말줄임 없는 안쪽 요소」. 공용 `TableCell` 의 `whitespace-nowrap` 자체는 원인이 아니다(자동 배치 표는 칸이 넓어지고 스크롤된다).
+
+**규칙**:
+
+1. 넘칠 수 있는 글(말단 요소)에는 `truncate` + `title`(전체 글)만 둔다. `min-w-0` 은 그 글을 감싸는 flex 컨테이너(넘침을 막지 않는 상자)에 둔다 — `truncate` 가 `overflow:hidden` 을 켜서 flex 항목의 자동 최소 폭이 0 이 되므로 말단 글에는 필요 없다.
+2. 줄지 않아야 하는 것(배지·아이콘·짧은 고정 라벨)만 `shrink-0`. 글을 담은 표식(반복·다음 회차 라벨·이슈 키)은 줄 수 있게(바깥 상자 `min-w-0` + 안쪽 글 `truncate`).
+3. 자르기는 `td` 가 아니라 안쪽 요소에서 — `td` 의 패딩이 옆 칸과의 간격으로 남게. `td` 에 `overflow-hidden` 을 두지 않는다(두어야 하면 안쪽 감싸개에 둔다).
+4. 고정 배치(`table-fixed`) 표에서 자르기는 `block truncate`/`truncate` 가 칸 폭에서 한다 — `max-w-*` 만으로는 자르지 않는다(칸보다 넓으면 소용없다). 칸 안에 남겨 둔 `max-w-*`(예: `max-w-40`)는 자동 배치(md~lg)에서 폭이 늘어나는 것을 막는 상한일 뿐이다.
+5. 패딩 없는 칸끼리 붙지 않게 칸 사이 간격(패딩, 예: 앞 칸 `pr-3`)을 둔다.
+
+**사용 예시**:
+
+```tsx
+// 나쁜 예 — td 가 자르면 넘친 글이 pr-4 자리까지 채워 옆 칸과 간격 0, shrink-0 글은 말줄임 없이 잘린다
+<td className="overflow-hidden pr-4">
+  <div className="flex items-center gap-1.5">
+    <span className="shrink-0 whitespace-nowrap">{nextRunLabel}</span>
+    <p>{note}</p>
+  </div>
+</td>
+
+// 좋은 예 — 안쪽에서 자르고 td 패딩은 간격으로 남는다, 글은 말줄임 + title
+<td className="pr-4">
+  <div className="flex min-w-0 items-center gap-1.5">
+    <span className="truncate" title={nextRunLabel}>{nextRunLabel}</span>
+    <p className="truncate" title={note}>{note}</p>
+  </div>
+</td>
+```
+
+**검증**: 기하는 jsdom 이 못 재므로 `@layout` E2E 로 본다 — `e2e/pages/table-cell-overflow.spec.ts` 가 폭 1024·1280·1440·1600 에서 「글 오른쪽 ≤ 옆 칸 글 왼쪽 − 4px」를 단언한다.
+
 ---
 
 ## E. Button 사용 규칙
