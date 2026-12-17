@@ -26,6 +26,27 @@ run_case "메인 파일 변경 → 매칭 테스트 도출" \
   "apps/workplace-api/src/main/java/com/workplace/auth/service/AuthService.java" \
   '--tests "*AuthServiceTest"'
 
+# 2a) pre-commit.sh 의 ARCH_DIR 가 실제 ArchUnit 패키지 폴더를 가리키는지(build.gradle.kts archTestPattern 과 같은 패키지) —
+#     패키지가 옮겨지면 ArchUnit 변경분이 test --tests 로 가 0건 통과하므로 여기서 먼저 깨지게 한다(WP-2994)
+ARCH_DIR=$(sed -n 's/^ARCH_DIR="\(.*\)"$/\1/p' "$SCRIPT")
+if [ -n "$ARCH_DIR" ] && [ -f "${ARCH_DIR}ArchUnitIsolationArchTest.java" ] && grep -q "\"com.workplace.architecture.\*\"" apps/workplace-api/build.gradle.kts; then
+  check "ARCH_DIR 가 ArchUnit 패키지 폴더" "ok" "ok"
+else
+  check "ARCH_DIR 가 ArchUnit 패키지 폴더" "ARCH_DIR=$ARCH_DIR" "ArchUnitIsolationArchTest 가 있는 폴더"
+fi
+
+# 2b) ArchUnit 테스트(architecture 패키지) 변경 → test 가 아닌 archTest --tests 로(WP-2994 — test 는 이 패키지를 빼 0건 통과한다)
+run_case "ArchUnit 테스트 변경 → archTest --tests" \
+  "apps/workplace-api/src/test/java/com/workplace/architecture/JacksonArchTest.java" \
+  'archTest --tests "*JacksonArchTest"' \
+  'test --tests'
+
+# 2c) 일반 테스트 + ArchUnit 테스트 함께 → test·archTest 각각 자기 패턴만
+run_case "일반·ArchUnit 테스트 함께 → test·archTest 나눠서" \
+  "apps/workplace-api/src/test/java/com/workplace/auth/service/AuthServiceTest.java
+apps/workplace-api/src/test/java/com/workplace/architecture/JacksonArchTest.java" \
+  'test --tests "*AuthServiceTest" archTest --tests "*JacksonArchTest"'
+
 # 3) 메인 파일 변경 + 매칭 테스트 없음 → compile/format 만 (--tests 없음)
 run_case "매칭 테스트 없는 메인 변경 → compile 만" \
   "apps/workplace-api/src/main/java/com/workplace/calendar/CalendarPalette.java" \

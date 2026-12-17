@@ -24,6 +24,8 @@ Smart Workplace 의 **모듈러 모놀리스 백엔드**. identity(인증·권�
 ./gradlew test --tests "*.AuthServiceTest.login_success"                  # 단일 메서드
 ./gradlew test --tests "com.workplace.auth.*"                             # 패키지 와일드카드
 ./gradlew test jacocoTestReport                                           # + 커버리지
+./gradlew archTest                                                        # ArchUnit 검사만(com.workplace.architecture, 별도 JVM — WP-2994)
+./gradlew archTest --tests "*JacksonArchTest"                             # ArchUnit 단일 클래스(test --tests 로는 0건 통과)
 
 # jOOQ codegen (Docker 데몬 필요, 로컬 DB 불필요 — Testcontainers)
 ./gradlew generateJooq                                       # → src/main/generated/

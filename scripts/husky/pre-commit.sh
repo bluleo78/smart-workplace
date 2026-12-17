@@ -210,11 +210,21 @@ fi
 JAVA_CHANGED=$(printf '%s\n' "$CHANGED" | grep -E '^apps/workplace-api/src/(main|test)/java/.*\.java$' || true)
 
 # 변경된 Java → 실행할 테스트 --tests 패턴 누적(중복 제거)
+# ArchUnit 테스트(com.workplace.architecture)는 test 가 빼고 별도 JVM 의 archTest 만 돌린다(WP-2994) — test --tests 로
+# 넘기면 0건으로 조용히 통과하므로 ARCH_ARGS 로 따로 모아 archTest --tests 로 돌린다.
 TEST_ARGS=""
+ARCH_ARGS=""
+ARCH_DIR="apps/workplace-api/src/test/java/com/workplace/architecture/"
+# add_test <패턴> <테스트 파일 경로> — 경로가 architecture 패키지면 archTest 쪽에 넣는다
+# 중복 검사는 경로가 속한 목록 안에서만 — 같은 *Name 이 두 패키지에 있으면 양쪽 목록에 모두 들어가야 한다.
 add_test() {
-  case " $TEST_ARGS " in
-    *" --tests \"$1\" "*) : ;;               # 이미 있음
-    *) TEST_ARGS="$TEST_ARGS --tests \"$1\"" ;;
+  case "$2" in
+    "$ARCH_DIR"*)
+      case "$ARCH_ARGS " in *" --tests \"$1\" "*) return 0 ;; esac   # 이미 있음
+      ARCH_ARGS="$ARCH_ARGS --tests \"$1\"" ;;
+    *)
+      case "$TEST_ARGS " in *" --tests \"$1\" "*) return 0 ;; esac   # 이미 있음
+      TEST_ARGS="$TEST_ARGS --tests \"$1\"" ;;
   esac
 }
 
@@ -223,16 +233,16 @@ for f in $JAVA_CHANGED; do
   case "$f" in
     apps/workplace-api/src/test/java/*)
       # 테스트 파일 변경 → 그 클래스 자신. 단 @Test 가 있는 구체 테스트일 때만(추상 베이스
-      # /헬퍼는 0개 매칭 → vacuous green 위험이라 제외 → compile-only 로 떨어져 pre-push 위임).
-      if grep -qE '@Test|@ParameterizedTest|@RepeatedTest|@TestFactory' "$f" 2>/dev/null; then
-        add_test "*$base"
+      # /헬퍼는 0개 매칭 → vacuous green 위험이라 제외 → compile-only 로 떨어져 pre-push 위임). ArchUnit 은 @ArchTest 필드로 센다.
+      if grep -qE '@Test|@ParameterizedTest|@RepeatedTest|@TestFactory|@ArchTest' "$f" 2>/dev/null; then
+        add_test "*$base" "$f"
       fi
       ;;
     apps/workplace-api/src/main/java/*)
       # 메인 파일 변경 → 이름 규칙 매칭 테스트를 파일시스템에서 검색(없으면 추가 안 함 → No tests found 회피)
       while IFS= read -r tf; do
         [ -n "$tf" ] || continue
-        add_test "*$(basename "$tf" .java)"
+        add_test "*$(basename "$tf" .java)" "$tf"
       done <<EOF
 $(find apps/workplace-api/src/test/java -type f \( -name "${base}*Test.java" -o -name "${base}*Tests.java" -o -name "${base}*IT.java" \) 2>/dev/null)
 EOF
@@ -242,9 +252,13 @@ done
 
 cd apps/workplace-api
 GRADLE_BASE="-x generateJooq --build-cache --configuration-cache"
-if [ -n "$TEST_ARGS" ]; then
-  CMD="./gradlew spotlessCheck test$TEST_ARGS $GRADLE_BASE"
-  echo "[pre-commit] 변경분 한정 gradle:$TEST_ARGS"
+if [ -n "$TEST_ARGS" ] || [ -n "$ARCH_ARGS" ]; then
+  # test --tests 로 좁힌 실행에서는 build.gradle.kts 가 archTest 를 건너뛰므로, ArchUnit 변경분은 archTest --tests 로 따로 붙인다.
+  TASKS=""
+  [ -z "$TEST_ARGS" ] || TASKS="$TASKS test$TEST_ARGS"
+  [ -z "$ARCH_ARGS" ] || TASKS="$TASKS archTest$ARCH_ARGS"
+  CMD="./gradlew spotlessCheck$TASKS $GRADLE_BASE"
+  echo "[pre-commit] 변경분 한정 gradle:$TASKS"
 elif [ -n "$JAVA_CHANGED" ]; then
   CMD="./gradlew spotlessCheck compileTestJava $GRADLE_BASE"
   echo "[pre-commit] 매칭 테스트 없음(이름 규칙 밖) — compile/format 만, 전체 test 는 pre-push 위임"
