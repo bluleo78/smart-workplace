@@ -93,7 +93,7 @@ public class IssueAiSummaryService {
   private final AiCallTimeouts timeouts;
 
   /** AI 연동이 꺼져 있을 때 「요약 생성」 버튼에 보이는 문구(WP-1640). */
-  static final String DISABLED_MESSAGE = "AI 연동이 꺼져 있어 요약을 만들 수 없어요.";
+  static final String DISABLED_MESSAGE = "AI 연동이 꺼져 있어 요약을 만들 수 없습니다.";
 
   public IssueAiSummaryService(
       IssueRepository issueRepo,
@@ -209,7 +209,7 @@ public class IssueAiSummaryService {
 
     // ── 단계 4: 빈 가드 ──────────────────────────────────────────────────────────────
     if (result == null || result.summary() == null || result.summary().isBlank()) {
-      throw new IssueAiException("AI가 빈 요약을 반환했어요. 잠시 후 다시 시도해주세요.", null);
+      throw new IssueAiException("AI가 빈 요약을 반환했습니다. 잠시 후 다시 시도해주세요.", null);
     }
 
     // ── 단계 5: 트랜잭션 안에서 upsert ──────────────────────────────────────────────

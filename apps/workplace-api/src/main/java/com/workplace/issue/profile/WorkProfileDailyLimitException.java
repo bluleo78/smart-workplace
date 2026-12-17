@@ -10,6 +10,6 @@ import org.springframework.web.bind.annotation.ResponseStatus;
 @ResponseStatus(HttpStatus.TOO_MANY_REQUESTS)
 public class WorkProfileDailyLimitException extends RuntimeException {
   public WorkProfileDailyLimitException() {
-    super("오늘은 더 분석할 수 없어요");
+    super("오늘은 더 분석할 수 없습니다");
   }
 }

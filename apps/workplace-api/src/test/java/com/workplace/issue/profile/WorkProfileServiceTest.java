@@ -370,7 +370,7 @@ class WorkProfileServiceTest extends ExternalClientMockedTestBase {
 
     WorkProfileRow row = row(me);
     assertThat(row.status()).isEqualTo(WorkProfileStatus.FAILED);
-    assertThat(row.error()).isEqualTo("AI 연동이 꺼져 있어 분석할 수 없어요");
+    assertThat(row.error()).isEqualTo("AI 연동이 꺼져 있어 분석할 수 없습니다");
     assertThat(row.pendingSince()).isNull();
     verify(client, never()).analyzeWorkProfile(any());
   }
@@ -390,7 +390,7 @@ class WorkProfileServiceTest extends ExternalClientMockedTestBase {
 
     WorkProfileRow row = row(me);
     assertThat(row.status()).isEqualTo(WorkProfileStatus.FAILED);
-    assertThat(row.error()).isEqualTo("분석하지 못했어요. 잠시 후 다시 분석해 주세요");
+    assertThat(row.error()).isEqualTo("분석하지 못했습니다. 잠시 후 다시 분석해 주세요");
     assertThat(row.summary()).isEqualTo("처음 요약이에요.");
     assertThat(row.pendingSince()).isNull();
   }
@@ -411,7 +411,7 @@ class WorkProfileServiceTest extends ExternalClientMockedTestBase {
 
     WorkProfileRow row = row(me);
     assertThat(row.status()).isEqualTo(WorkProfileStatus.FAILED);
-    assertThat(row.error()).isEqualTo("분석하지 못했어요. 잠시 후 다시 분석해 주세요");
+    assertThat(row.error()).isEqualTo("분석하지 못했습니다. 잠시 후 다시 분석해 주세요");
     assertThat(row.summary()).isEqualTo("처음 요약이에요.");
     assertThat(row.pendingSince()).isNull();
     verify(client, times(1)).analyzeWorkProfile(any());
@@ -684,7 +684,7 @@ class WorkProfileServiceTest extends ExternalClientMockedTestBase {
         () -> {
           WorkProfileResponse res = service.get(me, MeOverviewPeriod.MONTH, NOW);
           assertThat(res.status()).isEqualTo("FAILED");
-          assertThat(res.error()).isEqualTo("AI 연동이 꺼져 있어 분석할 수 없어요");
+          assertThat(res.error()).isEqualTo("AI 연동이 꺼져 있어 분석할 수 없습니다");
           assertThat(res.periodFrom()).isEqualTo(LocalDate.parse("2026-11-01"));
         });
     assertThat(repository.find(me, MeOverviewPeriod.MONTH)).isEmpty();
@@ -707,7 +707,7 @@ class WorkProfileServiceTest extends ExternalClientMockedTestBase {
         () ->
             assertThatThrownBy(() -> service.analyze(me, MeOverviewPeriod.MONTH, NOW))
                 .isInstanceOf(IssueAiDisabledException.class)
-                .hasMessage("AI 연동이 꺼져 있어 분석할 수 없어요"));
+                .hasMessage("AI 연동이 꺼져 있어 분석할 수 없습니다"));
 
     assertThat(row(me).manualCount()).isEqualTo(before.manualCount());
     assertThat(row(me).status()).isEqualTo(before.status());
@@ -778,7 +778,7 @@ class WorkProfileServiceTest extends ExternalClientMockedTestBase {
     }
     assertThatThrownBy(() -> service.analyze(me, MeOverviewPeriod.MONTH, NOW))
         .isInstanceOf(WorkProfileDailyLimitException.class)
-        .hasMessage("오늘은 더 분석할 수 없어요");
+        .hasMessage("오늘은 더 분석할 수 없습니다");
 
     // 서울 날짜로 하루 뒤(2026-11-12 09:00 KST)면 다시 된다.
     assertThat(service.analyze(me, MeOverviewPeriod.MONTH, t("2026-11-12T00:00:00Z")).outcome())
