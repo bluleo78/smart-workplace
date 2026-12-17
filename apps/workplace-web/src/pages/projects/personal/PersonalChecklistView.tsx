@@ -164,7 +164,7 @@ function PersonalChecklistMain({
     <div className="space-y-5" data-testid="personal-checklist">
       {sections.map((g) => (
         <section key={g.key} data-testid={`personal-section-${g.key}`}>
-          <h2 className={cn('px-2', SECTION_TITLE_CLASS)}>
+          <h2 className={cn('mb-1 px-2', SECTION_TITLE_CLASS)}>
             {g.label} {countOf(g.key, g.items.length)}
           </h2>
           <div className="space-y-0.5">
