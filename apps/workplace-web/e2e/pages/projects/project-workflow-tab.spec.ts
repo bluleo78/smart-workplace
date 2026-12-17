@@ -1869,3 +1869,61 @@ test('workflowGraph_nodeDrawer_esc_closesDrawerOnlyThenAiPanel', { tag: '@input'
   await page.keyboard.press('Escape')
   await expect(ai).toBeHidden()
 })
+
+
+/**
+ * 머리 줄의 선택기·「+」·보기 탭 묶음이 같은 상자 모양(테두리 1px·같은 모서리·같은 높이·같은 세로 중심)이다(WP-2978).
+ * 보기 탭 묶음만 테두리가 없어 따로 놀아 보이던 것을 막는다. 좁은 폭은 탭 목록 46px 을 유지한다.
+ */
+test('workflowTab_headerRow_pickerPlusTabsShareBoxShape', { tag: '@layout' }, async ({ authenticatedPage: page }) => {
+  await mockUnchangedPublished(page, 'name: 작업 정리\nnodes:\n  review:\n    type: agent_task')
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await page.goto('/projects/WP/workflow')
+
+  const tablist = page.getByRole('tablist', { name: '워크플로우 보기' })
+  const picker = page.getByRole('combobox', { name: '워크플로우 선택' })
+  await expect(tablist).toBeVisible()
+  const radiusOf = (loc: Locator) => loc.evaluate((el) => getComputedStyle(el).borderTopLeftRadius)
+  await expect(tablist).toHaveCSS('border-top-width', '1px')
+  expect(await radiusOf(tablist)).toBe(await radiusOf(picker))
+
+  const tabsBox = (await tablist.boundingBox())!
+  const pickerBox = (await picker.boundingBox())!
+  expect(Math.abs(tabsBox.height - pickerBox.height)).toBeLessThanOrEqual(1)
+  expect(Math.abs(centerY(tabsBox) - centerY(pickerBox))).toBeLessThanOrEqual(1)
+  // 테두리를 더해도 선택 칩이 목록 밖으로 넘치지 않는다
+  const expectActiveInside = async () => {
+    const box = (await tablist.boundingBox())!
+    const active = (await tablist.getByRole('tab', { selected: true }).boundingBox())!
+    expect(active.x).toBeGreaterThanOrEqual(box.x)
+    expect(active.y).toBeGreaterThanOrEqual(box.y)
+    expect(active.x + active.width).toBeLessThanOrEqual(box.x + box.width)
+    expect(active.y + active.height).toBeLessThanOrEqual(box.y + box.height)
+  }
+  await expectActiveInside()
+  // 테두리를 더해도 선택 칩 높이(약 25px)가 줄지 않는다 — 목록 패딩을 2px 로 줄여 맞춘다
+  expect((await tablist.getByRole('tab', { selected: true }).boundingBox())!.height).toBeGreaterThanOrEqual(24.5)
+
+  // WP-2978: select 는 브라우저 기본 모양이 아닌 앱 화살표로 그린다 — 높이가 맞고 화살표가 클릭을 가로채지 않는다
+  const plus = page.getByRole('button', { name: '워크플로우 만들기' })
+  await expect(picker).toHaveCSS('appearance', 'none')
+  expect(Math.abs(pickerBox.height - 32)).toBeLessThanOrEqual(1)
+  expect(Math.abs(centerY(pickerBox) - centerY((await plus.boundingBox())!))).toBeLessThanOrEqual(1)
+  await page.mouse.click(pickerBox.x + pickerBox.width - 12, centerY(pickerBox))
+  await expect(picker).toBeFocused()
+  await page.keyboard.press('Escape')
+
+  // 좁은 폭 — 높이 46px 유지, 테두리 1px
+  await page.setViewportSize({ width: 390, height: 844 })
+  await expect(tablist).toBeVisible()
+  // 좁은 폭 전환은 폭 측정 뒤 머리 줄을 다른 트리로 다시 그리므로 높이·테두리는 조건 대기로 본다
+  await expect.poll(async () => Math.abs(((await tablist.boundingBox())?.height ?? 0) - 46)).toBeLessThanOrEqual(1)
+  await expect(tablist).toHaveCSS('border-top-width', '1px')
+  await expectActiveInside()
+  const narrowPicker = (await picker.boundingBox())!
+  expect(Math.abs(narrowPicker.height - 40)).toBeLessThanOrEqual(1)
+  const narrowPlus = (await plus.boundingBox())!
+  expect(narrowPicker.width).toBeGreaterThan(narrowPlus.width * 3)
+  // 선택기와 「+」가 겹치지 않는다
+  expect(narrowPicker.x + narrowPicker.width).toBeLessThanOrEqual(narrowPlus.x)
+})
