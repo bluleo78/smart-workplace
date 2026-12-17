@@ -50,6 +50,8 @@ public record CalendarEventRequest(
   public CalendarEventRequest {
     // 제목은 한 줄로 다듬는다 — 제로폭 문자만 있는 제목이 그대로 저장돼 빈 일정처럼 보였다(WP-671, WP-628 후속). 다듬어 비면 위 검증이 한국어로 거절한다
     title = SingleLineTitles.normalize(title);
+    // 반복 규칙 앞뒤 공백은 저장·비교가 어긋나는 원인 — 검증에 넘기기 전에 정리한다(WP-2960)
+    recurrenceRule = recurrenceRule == null ? null : recurrenceRule.trim();
   }
 
   /**
