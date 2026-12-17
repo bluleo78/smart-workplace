@@ -83,7 +83,7 @@ const CHIPS: Record<SyncStatus, ChipSpec> = {
     compactLabel: '새로고침',
     tone: DANGER,
     icon: <RotateCw className="h-3 w-3 text-destructive" aria-hidden="true" />,
-    title: '새 버전이 배포되었습니다. 새로고침하면 다시 편집할 수 있어요. 아직 저장되지 않은 입력은 저장되지 않습니다.',
+    title: '새 버전이 배포되었습니다. 새로고침하면 다시 편집할 수 있습니다. 아직 저장되지 않은 입력은 저장되지 않습니다.',
     onClick: reloadPage,
   },
 }

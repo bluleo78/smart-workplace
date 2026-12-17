@@ -78,7 +78,7 @@ export function ProposalCard(props: ProposalCardProps) {
     >
       {/* 카드 헤더: AI 제안 생성물 — AiContent 아우라로 감쌈. */}
       <AiContent label="AI 제안">
-        <div className="font-medium text-foreground">AI가 이슈 생성을 제안했어요</div>
+        <div className="font-medium text-foreground">AI가 이슈 생성을 제안했습니다</div>
       </AiContent>
 
       {/* 이슈 필드 정적 표시 — 공유 IssueDraftFields(editable=false). 제목·우선순위를 렌더.

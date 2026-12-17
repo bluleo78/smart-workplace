@@ -198,7 +198,7 @@ describe('첨부 뷰어 — 조건부 표시', () => {
     })
     await user.click(await screen.findByRole('button', { name: 'build.zip 미리보기' }))
     const body = await screen.findByTestId('preview-body')
-    expect(body).toHaveTextContent('이 형식은 미리 볼 수 없어요')
+    expect(body).toHaveTextContent('이 형식은 미리 볼 수 없습니다')
     // 뷰어는 헤더와 안내 화면에 다운로드가 각각 있다 — 안내 화면의 버튼. 브라우저 저장 자체는 E2E(@platform)가 본다.
     const download = within(body).getByRole('button', { name: '다운로드' })
     // 미지원 형식은 프리뷰용 콘텐츠를 받지 않는다.

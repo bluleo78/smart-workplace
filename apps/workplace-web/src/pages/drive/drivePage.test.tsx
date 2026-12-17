@@ -428,14 +428,14 @@ describe('업로드', () => {
       ],
     })
     const empty = await screen.findByTestId('drive-empty-folder')
-    expect(within(empty).getByText('이 폴더는 비어 있어요')).toBeInTheDocument()
+    expect(within(empty).getByText('이 폴더는 비어 있습니다')).toBeInTheDocument()
     expect(within(empty).getByText('파일을 업로드하거나 새 폴더를 만들어보세요')).toBeInTheDocument()
     // WP-1924: 빈 상태 규격 — 아이콘 40px, 제목 14px medium, 본문 12px muted, CTA 는 outline sm 버튼.
     const icon = empty.querySelector('svg')
     expect(icon).toHaveClass('h-10', 'w-10')
     expect(icon).not.toHaveClass('h-12')
-    expect(within(empty).getByText('이 폴더는 비어 있어요')).toHaveClass('text-sm', 'font-medium')
-    expect(within(empty).getByText('이 폴더는 비어 있어요')).not.toHaveClass('font-semibold')
+    expect(within(empty).getByText('이 폴더는 비어 있습니다')).toHaveClass('text-sm', 'font-medium')
+    expect(within(empty).getByText('이 폴더는 비어 있습니다')).not.toHaveClass('font-semibold')
     expect(within(empty).getByText('파일을 업로드하거나 새 폴더를 만들어보세요')).toHaveClass('text-xs', 'text-muted-foreground')
     // WP-2600: 빈 폴더 안내 설명 아래에 파일당 상한을 같은 규격(12px muted)으로 보인다.
     const emptyLimit = within(empty).getByTestId('drive-empty-upload-limit')
@@ -533,7 +533,7 @@ describe('업로드', () => {
     expect(btn).toBeEnabled()
   })
 
-  // WP-1531: 올리는 동안엔 빈 폴더 안내(「이 폴더는 비어 있어요」·업로드 권유)를 그리지 않는다 — 곧 파일이 생길 폴더다.
+  // WP-1531: 올리는 동안엔 빈 폴더 안내(「이 폴더는 비어 있습니다」·업로드 권유)를 그리지 않는다 — 곧 파일이 생길 폴더다.
   test('올리는 동안 빈 폴더 안내가 보이지 않는다', async () => {
     let release!: () => void
     const held = new Promise<void>((r) => (release = r))
@@ -566,7 +566,7 @@ describe('업로드', () => {
     await waitFor(() => expect(btn).toHaveTextContent('업로드 중…'))
     await user.click(screen.getByTestId('drive-upload-panel-cancel'))
     const panel = screen.getByTestId('drive-upload-panel')
-    expect(await within(panel).findByText('업로드를 취소했어요 · 0개 완료')).toBeInTheDocument()
+    expect(await within(panel).findByText('업로드를 취소했습니다 · 0개 완료')).toBeInTheDocument()
     await waitFor(() => expect(btn).toHaveTextContent(/^업로드$/))
     expect(btn).toBeEnabled()
     expect(screen.queryByTestId('drive-upload-panel-cancel')).not.toBeInTheDocument()
@@ -1224,7 +1224,7 @@ describe('휴지통', () => {
     // 새 폴더는 휴지통에서 계속 감춘다.
     expect(screen.queryByTestId('drive-new-folder')).not.toBeInTheDocument()
     await user.click(within(panel).getByTestId('drive-upload-panel-cancel'))
-    expect(await within(panel).findByText('업로드를 취소했어요 · 0개 완료')).toBeInTheDocument()
+    expect(await within(panel).findByText('업로드를 취소했습니다 · 0개 완료')).toBeInTheDocument()
     await waitFor(() => expect(screen.queryByTestId('drive-upload')).not.toBeInTheDocument())
     expect(screen.queryByTestId('drive-upload-panel-cancel')).not.toBeInTheDocument()
   })

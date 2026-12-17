@@ -93,7 +93,7 @@ export function WikiCreateSpaceDialog({ open, onOpenChange, onCreate, pending, e
         <DialogHeader>
           <DialogTitle>새 노트 스페이스</DialogTitle>
           <DialogDescription>
-            팀과 공유할 노트 스페이스를 만듭니다. 멤버는 생성 후 초대할 수 있어요.
+            팀과 공유할 노트 스페이스를 만듭니다. 멤버는 생성 후 초대할 수 있습니다.
           </DialogDescription>
         </DialogHeader>
         <Input

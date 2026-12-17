@@ -43,7 +43,7 @@ export function DriveSpaceMemberDialog({
       ownerId={space.ownerId}
       members={members}
       canManage={space.role === 'OWNER'}
-      roleHint="편집자는 파일을 올리고 정리할 수 있고, 보기 전용은 보고 내려받기만 할 수 있어요."
+      roleHint="편집자는 파일을 올리고 정리할 수 있고, 보기 전용은 보고 내려받기만 할 수 있습니다."
       removeHint={(name) => `이 공간에서 ${name}${objectParticle(name)} 제거할까요? 제거하면 이 공간의 파일을 더는 볼 수 없어요.`}
       onAdd={(userId, role) => addMember.mutate({ userId, role })}
       onChangeRole={(userId, role) => changeRole.mutate({ userId, role })}

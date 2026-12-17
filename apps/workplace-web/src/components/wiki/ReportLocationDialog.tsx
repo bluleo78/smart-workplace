@@ -62,7 +62,7 @@ type BaseProps = {
    * 지금 위치와 그 조상은 AI 보고 규칙처럼 남긴다 — 빼면 「지금 위치」가 사라진다. 없으면 `blockedRootIds`·AI 보고 갈래만 뺀다.
    */
   isBlockedPage?: (page: WikiPageSummary) => boolean
-  /** 고를 페이지가 하나도 없을 때의 안내 — 없으면 「고를 페이지가 없으면 다음 리포트 때 「{home}」을/를 만들어요.」(조사 규칙은 아래 기본값 주석). */
+  /** 고를 페이지가 하나도 없을 때의 안내 — 없으면 「고를 페이지가 없으면 다음 리포트 때 「{home}」을/를 만듭니다.」(조사 규칙은 아래 기본값 주석). */
   emptyText?: string
   /** 저장 요청 중 — 「저장」을 잠근다. */
   saving?: boolean
@@ -109,10 +109,10 @@ function ReportLocationBody(props: Props) {
     blockedRootIds,
     title = '리포트 저장 위치',
     home = '리포트',
-    description = '새 리포트를 고른 페이지 아래에 만들어요. 이미 만든 리포트는 그대로 둬요.',
+    description = '새 리포트를 고른 페이지 아래에 만듭니다. 이미 만든 리포트는 그대로 둡니다.',
     isBlockedPage,
     // 기본 안내의 조사는 이름 받침에 맞춘다(WP-2488) — 고정 「을」이면 「리포트」처럼 받침 없는 이름이 어긋난다.
-    emptyText = `고를 페이지가 없으면 다음 리포트 때 「${home}」${objectParticle(home)} 만들어요.`,
+    emptyText = `고를 페이지가 없으면 다음 리포트 때 「${home}」${objectParticle(home)} 만듭니다.`,
     saving = false,
     helpId,
     onClose,
@@ -356,7 +356,7 @@ function ReportLocationBody(props: Props) {
           <p className="py-6 text-center text-sm text-muted-foreground">페이지 목록을 불러오는 중…</p>
         ) : treeBlocked ? (
           <p role="alert" className="py-6 text-center text-sm text-muted-foreground">
-            노트 공간 구성원만 저장 위치를 고를 수 있어요.
+            노트 공간 구성원만 저장 위치를 고를 수 있습니다.
           </p>
         ) : (
           options.length === 0 &&

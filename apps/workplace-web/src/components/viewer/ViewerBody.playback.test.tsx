@@ -146,7 +146,7 @@ describe('드라이브 영상·오디오 — 서명 재생 주소로 바로 재�
     await waitFor(() => expect(screen.getByTestId('media-video').getAttribute('src')).toBe(SIGNED_2))
     screen.getByTestId('media-video').dispatchEvent(new Event('error'))
     const notice = await screen.findByTestId('preview-unsupported')
-    expect(notice).toHaveTextContent('이 형식은 미리 볼 수 없어요')
+    expect(notice).toHaveTextContent('이 형식은 미리 볼 수 없습니다')
     expect(within(notice).getByRole('button', { name: '다운로드' })).toBeInTheDocument()
     expect(screen.queryByTestId('media-video')).toBeNull()
     expect(api.issuePlaybackUrl).toHaveBeenCalledTimes(2)
@@ -241,7 +241,7 @@ describe('닫을 때 미디어 정리·자동재생 거부 폴백', () => {
     const play = renderDenied(driveVideo({ name: 'clip-a.webm' }))
     const fallback = await screen.findByTestId('media-play-fallback')
     expect(fallback).toHaveAccessibleName('clip-a.webm 재생')
-    expect(screen.getByTestId('media-blocked-live')).toHaveTextContent('자동 재생이 막혀 있어요 — 재생을 눌러 주세요')
+    expect(screen.getByTestId('media-blocked-live')).toHaveTextContent('자동 재생이 막혀 있습니다 — 재생을 눌러 주세요')
     expect((screen.getByTestId('media-video') as HTMLVideoElement).paused).toBe(true)
     // 사용자가 누르면(제스처) 다시 play() — 이번엔 허용, 재생이 시작되면(play 이벤트) 버튼은 사라진다.
     play.mockImplementation(function (this: HTMLMediaElement) {
@@ -266,7 +266,7 @@ describe('닫을 때 미디어 정리·자동재생 거부 폴백', () => {
   it('오디오 자동재생이 거부되면 버튼을 겹쳐 더하지 않고 짧은 안내만 — 플레이어 아래에 놓인다', async () => {
     renderDenied(driveVideo({ name: 'voice.mp3', mimeType: 'audio/mpeg' }), autoplaySession, { ...playbackReply, mimeType: 'audio/mpeg' })
     const hint = await screen.findByTestId('media-blocked-hint')
-    await waitFor(() => expect(hint).toHaveTextContent('자동 재생이 막혀 있어요 — 재생을 눌러 주세요'))
+    await waitFor(() => expect(hint).toHaveTextContent('자동 재생이 막혀 있습니다 — 재생을 눌러 주세요'))
     expect(hint).toHaveAttribute('aria-live', 'polite')
     expect(screen.queryByTestId('media-play-fallback')).toBeNull()
     // 안내는 플레이어 아래 — jsdom 은 좌표를 못 재므로 DOM 순서로 본다(E2E 의 y 좌표 비교보다 약하다).

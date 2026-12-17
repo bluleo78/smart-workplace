@@ -59,7 +59,7 @@ function UnsupportedNotice({ item, onDownload }: { item: ViewerItem; onDownload:
       <FileTypeIcon mimeType={item.mimeType} className="h-16 w-16" />
       <p className="text-sm font-medium break-keep wrap-break-word">{item.name}</p>
       {item.sizeBytes != null && <p className="text-xs text-muted-foreground">{formatFileSize(item.sizeBytes)}</p>}
-      <p className="text-sm text-muted-foreground">이 형식은 미리 볼 수 없어요</p>
+      <p className="text-sm text-muted-foreground">이 형식은 미리 볼 수 없습니다</p>
       <Button variant="outline" onClick={onDownload}>
         다운로드
       </Button>

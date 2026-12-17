@@ -250,9 +250,9 @@ describe('목록', () => {
   })
 
   // 첨부가 없으면 빈 화면 안내.
-  test('빈 응답이면 「첨부가 없어요」 안내', async () => {
+  test('빈 응답이면 「첨부가 없습니다」 안내', async () => {
     renderView({ list: () => ({ items: [], nextCursor: null }) })
-    await waitFor(() => expect(screen.getByTestId('drive-attachments-view')).toHaveTextContent('첨부가 없어요'), { timeout: PAGE_LOAD_TIMEOUT })
+    await waitFor(() => expect(screen.getByTestId('drive-attachments-view')).toHaveTextContent('첨부가 없습니다'), { timeout: PAGE_LOAD_TIMEOUT })
     expect(screen.getByTestId('drive-attachments-view')).toHaveTextContent('볼 수 있는 이슈·이슈챗·채팅·노트의 첨부와 내 메일의 첨부가 여기에 모입니다')
   })
 

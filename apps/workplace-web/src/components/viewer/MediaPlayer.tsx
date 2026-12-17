@@ -113,7 +113,7 @@ export function MediaPlayer({
   }, [url, kind])
 
   // 자동재생이 막혔을 때 안내 문구 — 오디오는 보이는 힌트로, 영상은 가운데 버튼과 함께 스크린리더에만(polite).
-  const blockedText = '자동 재생이 막혀 있어요 — 재생을 눌러 주세요'
+  const blockedText = '자동 재생이 막혀 있습니다 — 재생을 눌러 주세요'
 
   if (kind === 'AUDIO') {
     // 오디오 — 큰 아이콘 + 이름 + 기본 플레이어(시안). 탭으로 바를 숨기지 않는다(tapTogglesBars).

@@ -46,7 +46,7 @@ describe('HtmlPreview 보안 점검 줄', () => {
   it('showsIdleButtonAndBlocksScripts_whenStatusNull', async () => {
     mockApi(() => view())
     renderWithProviders(<HtmlPreview html={SCRIPT_HTML} title="t" securityCheckPath={PATH} />)
-    expect(screen.getByText('이 문서에는 스크립트가 있어요')).toBeInTheDocument()
+    expect(screen.getByText('이 문서에는 스크립트가 있습니다')).toBeInTheDocument()
     expect(await screen.findByRole('button', { name: 'AI 보안 점검' })).toBeInTheDocument()
     expect(sw()).toHaveAttribute('aria-checked', 'false')
     expect(sandbox()).not.toContain('allow-scripts')
@@ -102,7 +102,7 @@ describe('HtmlPreview 보안 점검 줄', () => {
     renderWithProviders(<HtmlPreview html={SCRIPT_HTML} title="t" securityCheckPath={PATH} />)
     expect(await screen.findByText('비밀번호를 가로채요', { selector: 'span' })).toBeInTheDocument()
     await user.click(sw())
-    expect(await screen.findByText('위험할 수 있는 스크립트예요')).toBeInTheDocument()
+    expect(await screen.findByText('위험할 수 있는 스크립트입니다')).toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: '취소' }))
     expect(sw()).toHaveAttribute('aria-checked', 'false')
     await user.click(sw())

@@ -25,7 +25,7 @@ export function WikiNoPages({
       className={className}
       icon={FileText}
       title="아직 페이지가 없습니다"
-      description={onCreate ? '새 페이지를 만들거나 AI 초안으로 시작해 보세요.' : '이 공간은 읽기만 할 수 있어요.'}
+      description={onCreate ? '새 페이지를 만들거나 AI 초안으로 시작해 보세요.' : '이 공간은 읽기만 할 수 있습니다.'}
       action={
         onCreate && <div className="flex w-56 flex-col gap-2">
           <Button className="h-11 w-full" onClick={() => onCreate(false)} disabled={pending} data-testid="wiki-no-pages-create">

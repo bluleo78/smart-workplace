@@ -123,7 +123,7 @@ test('서버가 STALE 로 알려 주면 낡음 표시와 다시 요약을 보이
 test('생성에 실패하면 자동 재시도 없이 오류 표시와 다시 시도를 보이고, 누르면 다시 요청한다', async () => {
   const { handlers, calls } = summaryHandlers(PAGE_ID, { initial: state('MISSING'), post: 'fail' })
   const { user } = renderScreen(<WikiSummaryCard pageId={PAGE_ID} />, { handlers })
-  expect(await screen.findByTestId('wiki-ai-summary-failed')).toHaveTextContent('요약하지 못했어요')
+  expect(await screen.findByTestId('wiki-ai-summary-failed')).toHaveTextContent('요약하지 못했습니다')
   await delay(300)
   expect(calls.post).toBe(1)
   await user.click(screen.getByTestId('wiki-ai-summary-retry'))

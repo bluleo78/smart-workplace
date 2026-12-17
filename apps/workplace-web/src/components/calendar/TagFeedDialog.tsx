@@ -61,7 +61,7 @@ export function TagFeedDialog({ tag, onOpenChange }: TagFeedDialogProps) {
             <DialogDescription>
               {hasFeed
                 ? '이 태그를 붙인 일정이 iCal(.ics) 형식으로 나갑니다. 주소를 아는 사람은 누구나 볼 수 있으니 필요한 곳에만 알려 주세요.'
-                : '이 태그를 붙인 일정을 다른 시스템이 가져갈 수 있는 주소를 만듭니다. 설명은 나가지 않아요.'}
+                : '이 태그를 붙인 일정을 다른 시스템이 가져갈 수 있는 주소를 만듭니다. 설명은 나가지 않습니다.'}
             </DialogDescription>
           </DialogHeader>
 
@@ -168,7 +168,7 @@ export function TagFeedDialog({ tag, onOpenChange }: TagFeedDialogProps) {
           <AlertDialogHeader>
             <AlertDialogTitle>새 주소로 바꾸기</AlertDialogTitle>
             <AlertDialogDescription>
-              이전 주소는 바로 막혀요. 지금 가져가는 곳이 있으면 새 주소로 다시 설정해야 해요.
+              이전 주소는 바로 막힙니다. 지금 가져가는 곳이 있으면 새 주소로 다시 설정해야 합니다.
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
@@ -189,7 +189,7 @@ export function TagFeedDialog({ tag, onOpenChange }: TagFeedDialogProps) {
         onOpenChange={(o) => !o && setConfirm(null)}
         entityName="구독 주소"
         itemName={tag?.name ?? ''}
-        description="지금 주소는 바로 막히고, 이 주소로 가져가던 곳은 더 받지 못해요. 나중에 다시 만들 수 있지만 주소는 새로 달라져요."
+        description="지금 주소는 바로 막히고, 이 주소로 가져가던 곳은 더 받지 못합니다. 나중에 다시 만들 수 있지만 주소는 새로 달라집니다."
         onConfirm={() => tag && deleteFeed.mutate(tag.id)}
         contentTestId="calendar-tag-feed-confirm"
         confirmTestId="calendar-tag-feed-confirm-submit"

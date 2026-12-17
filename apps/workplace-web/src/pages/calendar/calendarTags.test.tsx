@@ -308,7 +308,7 @@ describe('사이드바 태그 묶음·태그 대화상자', () => {
     expect(item).toHaveTextContent('사내 공유')
     expect(item).toHaveTextContent('12')
     // 연동 계정(M365)이 있으면 Outlook 범주 안내를 단다
-    expect(section).toHaveTextContent('Outlook 범주도 여기 함께 보여요')
+    expect(section).toHaveTextContent('Outlook 범주도 여기 함께 보입니다')
 
     await user.click(screen.getByTestId('calendar-tag-menu-2'))
     await user.click(await screen.findByTestId('calendar-tag-delete-2'))

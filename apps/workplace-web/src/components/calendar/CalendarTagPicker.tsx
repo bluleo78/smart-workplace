@@ -118,7 +118,7 @@ function TagPickerPopover({ checkedIds, onToggle, onCreated, onOpen, children }:
             <p className="py-2 text-center text-xs text-muted-foreground">결과 없음</p>
           )}
           {tags.isSuccess && list.length === 0 && search.trim() === '' && (
-            <p className="py-2 text-center text-xs text-muted-foreground">아직 태그가 없어요. 이름을 입력해 만들어 보세요.</p>
+            <p className="py-2 text-center text-xs text-muted-foreground">아직 태그가 없습니다. 이름을 입력해 만들어 보세요.</p>
           )}
         </div>
         {toCreate !== null && (

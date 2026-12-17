@@ -832,7 +832,7 @@ export function EventDialog({
                 {lockedRecurrenceRule && (
                   <div className="space-y-2" data-testid="calendar-form-recurrence-locked">
                     <p className="text-sm text-muted-foreground">
-                      이 일정의 반복 규칙은 여기서 그대로 고칠 수 없어요. 저장해도 원래 규칙이 유지돼요.
+                      이 일정의 반복 규칙은 여기서 그대로 고칠 수 없습니다. 저장해도 원래 규칙이 유지됩니다.
                     </p>
                     <Button
                       type="button"

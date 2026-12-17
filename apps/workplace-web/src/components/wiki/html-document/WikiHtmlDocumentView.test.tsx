@@ -310,7 +310,7 @@ test('보기 전용(VIEWER)은 버전 미리보기만 하고 되돌리기는 없
 test('남이 편집 중이면 위 띠에 그 사람을 알리고 편집·다시 올리기를 막는다(편집자에겐 잠금 풀기가 없다)', async () => {
   open({ role: 'EDITOR', lock: () => wikiHtmlLock({ locked: true, holderName: '김민지' }) })
   const banner = await screen.findByTestId('wiki-html-lock-banner')
-  expect(banner).toHaveTextContent('김민지 님이 편집 중입니다 — 저장될 때까지 보기만 할 수 있어요')
+  expect(banner).toHaveTextContent('김민지 님이 편집 중입니다 — 저장될 때까지 보기만 할 수 있습니다')
   expect(screen.getByTestId('wiki-html-mode-edit')).toBeDisabled()
   expect(screen.getByTestId('wiki-html-reupload')).toBeDisabled()
   expect(screen.queryByTestId('wiki-html-force-unlock')).not.toBeInTheDocument()

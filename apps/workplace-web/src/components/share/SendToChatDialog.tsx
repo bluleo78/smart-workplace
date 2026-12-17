@@ -193,7 +193,7 @@ function DestinationPicker({ recent, onPick }: { recent: SendDestination[]; onPi
         <Section title="사람" items={results.people} onPick={onPick} testId="send-to-chat-people" />
         <Section title="이슈" items={results.issues} onPick={onPick} testId="send-to-chat-issues" />
         {hasQuery && results.loading && <p className="px-2 py-3 text-sm text-muted-foreground">찾는 중…</p>}
-        {empty && <p className="px-2 py-3 text-sm text-muted-foreground" data-testid="send-to-chat-empty">찾는 채널·사람·이슈가 없어요</p>}
+        {empty && <p className="px-2 py-3 text-sm text-muted-foreground" data-testid="send-to-chat-empty">찾는 채널·사람·이슈가 없습니다</p>}
       </div>
     </div>
   )

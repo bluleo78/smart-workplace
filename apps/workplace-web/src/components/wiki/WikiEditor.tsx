@@ -1251,7 +1251,7 @@ function WikiEditorBody({ page, spaceId, share }: WikiEditorProps) {
                 {/* bg-muted 표면 위라 text-muted-foreground 는 대비 마진이 좁다(다크에서 muted 는
                     흰색 5% 알파로 표면 명도가 거의 오르지 않음) → 본문색을 쓴다. AI 강조는 AiLabel 담당. */}
                 <span className="text-sm leading-5 text-foreground">
-                  빈 페이지예요. 주제만 알려주면 AI가 초안을 작성합니다.
+                  빈 페이지입니다. 주제만 알려주면 AI가 초안을 작성합니다.
                 </span>
                 <Button
                   type="button"

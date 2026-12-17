@@ -91,7 +91,7 @@ export function WikiHtmlRevisionDialog({
           {/* 목록 — 날짜로 묶고 맨 위는 현재 버전. */}
           <div className="max-h-48 overflow-y-auto rounded-md border md:max-h-none" data-testid="wiki-html-revision-list">
             {list.isError ? (
-              <p className="px-3 py-2 text-sm text-muted-foreground">버전 기록을 불러오지 못했어요</p>
+              <p className="px-3 py-2 text-sm text-muted-foreground">버전 기록을 불러오지 못했습니다</p>
             ) : !list.data ? (
               <div className="flex flex-col gap-2 p-3">
                 {Array.from({ length: 3 }, (_, i) => (

@@ -124,7 +124,7 @@ export function EventProposalCard({
       <AiContent label="AI 제안">
         <div className="flex items-center gap-1 font-medium text-foreground">
           <CalendarPlus className="h-4 w-4 text-ai-accent" aria-hidden />
-          AI가 일정 생성을 제안했어요
+          AI가 일정 생성을 제안했습니다
         </div>
       </AiContent>
 

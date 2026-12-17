@@ -442,7 +442,7 @@ test('새 이름 저장 → PATCH payload {name:"새 이름"} 후 창 닫힘', a
   const { user, patches } = openRename()
   const dialog = await openRenameDialog(user)
   expect(dialog).toHaveTextContent('스페이스 이름 바꾸기')
-  expect(dialog).toHaveTextContent('페이지·멤버·공유 링크는 그대로 유지돼요')
+  expect(dialog).toHaveTextContent('페이지·멤버·공유 링크는 그대로 유지됩니다')
   const input = within(dialog).getByTestId('wiki-rename-space-name') as HTMLInputElement
   expect(input).toHaveValue('제품기획팀')
   setInputValue(input, '  새 이름 ')

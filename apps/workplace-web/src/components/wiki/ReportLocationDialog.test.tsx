@@ -115,7 +115,7 @@ describe('ReportLocationDialog', () => {
       .map((o) => o.textContent)
     expect(names).toEqual(['최상위', '리포트지금 위치', '회의록', '주간 보고'])
     expect(screen.getByRole('dialog', { name: '리포트 저장 위치' })).toBeInTheDocument()
-    expect(screen.getByText('새 리포트를 고른 페이지 아래에 만들어요. 이미 만든 리포트는 그대로 둬요.')).toBeInTheDocument()
+    expect(screen.getByText('새 리포트를 고른 페이지 아래에 만듭니다. 이미 만든 리포트는 그대로 둡니다.')).toBeInTheDocument()
   })
 
   test('사람이 AI 로 다듬기만 한 페이지(report 가 아닌 AI 액션)는 빼지 않는다 — AI 리포트 갈래만 뺀다', async () => {
@@ -263,7 +263,7 @@ describe('ReportLocationDialog', () => {
 
   test('트리를 못 읽으면(403) 안내하고 저장이 잠긴다', async () => {
     open({ treeStatus: 403 })
-    expect(await screen.findByText('노트 공간 구성원만 저장 위치를 고를 수 있어요.')).toBeInTheDocument()
+    expect(await screen.findByText('노트 공간 구성원만 저장 위치를 고를 수 있습니다.')).toBeInTheDocument()
     expect(saveButton()).toBeDisabled()
   })
 
@@ -305,21 +305,21 @@ describe('ReportLocationDialog', () => {
       expect(within(list()).getAllByRole('option')).toHaveLength(7)
     })
 
-    test('빈 트리의 안내는 기본으로 「다음 리포트 때 「리포트」를 만들어요」', async () => {
+    test('빈 트리의 안내는 기본으로 「다음 리포트 때 「리포트」를 만듭니다」', async () => {
       open({ pages: [], currentPageId: 0, dialogProps: { blockedRootIds: [] } })
-      expect(await screen.findByText('고를 페이지가 없으면 다음 리포트 때 「리포트」를 만들어요.')).toBeInTheDocument()
+      expect(await screen.findByText('고를 페이지가 없으면 다음 리포트 때 「리포트」를 만듭니다.')).toBeInTheDocument()
     })
 
     // WP-2488: 기본 안내의 조사는 이름 받침에 맞춘다 — 받침 있음 「을」
     test('WP-2488 기본 안내는 받침 있는 이름에 「을」을 쓴다', async () => {
       open({ pages: [], currentPageId: 0, dialogProps: { blockedRootIds: [], home: '회의록' } })
-      expect(await screen.findByText('고를 페이지가 없으면 다음 리포트 때 「회의록」을 만들어요.')).toBeInTheDocument()
+      expect(await screen.findByText('고를 페이지가 없으면 다음 리포트 때 「회의록」을 만듭니다.')).toBeInTheDocument()
     })
 
     // WP-2488: 한글이 아닌 이름은 「을(를)」로 둔다
     test('WP-2488 기본 안내는 한글이 아닌 이름에 「을(를)」을 쓴다', async () => {
       open({ pages: [], currentPageId: 0, dialogProps: { blockedRootIds: [], home: 'Reports' } })
-      expect(await screen.findByText('고를 페이지가 없으면 다음 리포트 때 「Reports」을(를) 만들어요.')).toBeInTheDocument()
+      expect(await screen.findByText('고를 페이지가 없으면 다음 리포트 때 「Reports」을(를) 만듭니다.')).toBeInTheDocument()
     })
 
     test('emptyText 를 쓴다', async () => {
@@ -354,7 +354,7 @@ describe('ReportLocationDialog', () => {
           currentPageId={spaceId === SPACE ? currentPageId : null}
           blockedRootIds={[]}
           title="회의록 위치"
-          description="새 회의록을 고른 자리 아래에 만들어요."
+          description="새 회의록을 고른 자리 아래에 만듭니다."
           saveLabel="고르기"
           onClose={() => {}}
           onSave={onSave}

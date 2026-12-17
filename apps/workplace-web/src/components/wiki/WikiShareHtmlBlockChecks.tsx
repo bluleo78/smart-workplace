@@ -116,16 +116,16 @@ export function WikiShareHtmlBlockChecks({
       {checking && (
         <p className="text-xs text-muted-foreground">
           {exhausted
-            ? '점검이 오래 걸리고 있어요. 지금 공개하면 점검이 끝날 때까지 공유 페이지에서 스크립트가 멈춰 있어요.'
-            : '점검이 끝나면 공개할 수 있어요.'}
+            ? '점검이 오래 걸리고 있습니다. 지금 공개하면 점검이 끝날 때까지 공유 페이지에서 스크립트가 멈춰 있습니다.'
+            : '점검이 끝나면 공개할 수 있습니다.'}
         </p>
       )}
       {high && (
         <label className="flex items-start gap-2 rounded-md border border-destructive/50 bg-destructive/10 p-2.5 text-xs text-foreground">
           <Checkbox checked={agreed} onCheckedChange={(v) => setAgreed(v === true)} aria-label="위험을 알고 공개" className="mt-0.5" />
           <span>
-            <span className="block font-medium">위험할 수 있는 스크립트가 있는 노트예요</span>
-            <span className="block text-muted-foreground">공유 페이지에서는 이 노트의 스크립트를 켤 수 없고 멈춘 채로 보여요. 위험을 알고 공개합니다.</span>
+            <span className="block font-medium">위험할 수 있는 스크립트가 있는 노트입니다</span>
+            <span className="block text-muted-foreground">공유 페이지에서는 이 노트의 스크립트를 켤 수 없고 멈춘 채로 보입니다. 위험을 알고 공개합니다.</span>
           </span>
         </label>
       )}

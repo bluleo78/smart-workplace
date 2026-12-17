@@ -121,7 +121,7 @@ export function searchResultAnnouncement(input: SearchAnnouncementInput): string
   if (!showResults || !settled) return ''
   if (count > 0) return `${tabLabel} 결과 ${count}건${more ? ' 이상' : ''}`
   // 건수 0 이고 요청이 실패했으면 「없음」이 아니라 불러오지 못했다고 알린다(없는 것으로 오해하지 않게).
-  if (failed) return '검색 결과를 불러오지 못했어요'
+  if (failed) return '검색 결과를 불러오지 못했습니다'
   return emptyResultText(isAll, tabLabel, term)
 }
 
@@ -132,7 +132,7 @@ export function searchResultAnnouncement(input: SearchAnnouncementInput): string
  */
 export function emptyResultText(isAll: boolean, tabLabel: string, term: string): string {
   const josa = andParticle(term)
-  return isAll ? `모든 앱에 「${term}」${josa} 맞는 것이 없어요` : `${tabLabel}에 「${term}」${josa} 맞는 것이 없어요`
+  return isAll ? `모든 앱에 「${term}」${josa} 맞는 것이 없습니다` : `${tabLabel}에 「${term}」${josa} 맞는 것이 없습니다`
 }
 
 /** 검색 질의 상태 중 listbox 판정에 필요한 부분 — UseQueryResult 가 구조적으로 만족한다. */

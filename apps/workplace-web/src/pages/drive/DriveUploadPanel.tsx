@@ -171,7 +171,7 @@ export function DriveUploadPanel({
     : allSucceeded
       ? `${summary.done}개 업로드 완료`
       : batch.cancelled
-        ? `업로드를 취소했어요 · ${summary.done}개 완료${summary.failed > 0 ? ` · ${summary.failed}개 실패` : ''}`
+        ? `업로드를 취소했습니다 · ${summary.done}개 완료${summary.failed > 0 ? ` · ${summary.failed}개 실패` : ''}`
         : `${summary.done}개 완료 · ${summary.failed}개 실패`
 
   // 본문 행 — 올리는 중엔 완료(최근 5개)·실패·올리는 중을 순서대로, 대기는 한 줄로.

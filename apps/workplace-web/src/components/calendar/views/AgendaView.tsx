@@ -59,7 +59,7 @@ export function AgendaView({
           // 빈 상태 — 맨 텍스트 한 줄이면 이유·다음 행동이 없어 공용 EmptyState(아이콘·제목·설명·새 일정)로 보인다(WP-2466)
           <EmptyState
             icon={CalendarDays}
-            title="일정이 없어요"
+            title="일정이 없습니다"
             description="이 기간에 표시할 일정이 없습니다."
             grouped
             className="justify-center gap-3 py-16"

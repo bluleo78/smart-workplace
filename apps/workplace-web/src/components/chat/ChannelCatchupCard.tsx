@@ -80,7 +80,7 @@ export function ChannelCatchupCard({
 
         {isError && (
           <div className="p-4 text-[13px] text-muted-foreground" data-testid="catchup-error">
-            요약을 불러오지 못했어요. 잠시 후 다시 시도해 주세요.
+            요약을 불러오지 못했습니다. 잠시 후 다시 시도해 주세요.
           </div>
         )}
 
@@ -97,7 +97,7 @@ export function ChannelCatchupCard({
                 <ul className="flex flex-col gap-1.5">
                   {summary.yourTurn.slice(0, YOUR_TURN_MAX).map((m) => (
                     <li key={m.messageId} className="text-[13px] leading-relaxed text-foreground">
-                      <b>{m.authorName}</b>님이 회신을 기다려요 — “{m.snippet}”
+                      <b>{m.authorName}</b>님이 회신을 기다립니다 — “{m.snippet}”
                       <button
                         type="button"
                         disabled={actionsDisabled}
@@ -155,7 +155,7 @@ export function ChannelCatchupCard({
             )}
 
             {!hasGroups && summary.yourTurn.length === 0 && (
-              <p className="p-3.5 text-[13px] text-muted-foreground">새로 중요한 내용은 없었어요.</p>
+              <p className="p-3.5 text-[13px] text-muted-foreground">새로 중요한 내용은 없었습니다.</p>
             )}
           </>
         )}

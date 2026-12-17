@@ -367,7 +367,7 @@ describe('새 메시지 — 받는 사람', () => {
   // #118: 받는 사람이 없을 땐 시작 안내만(「보관됨」 오표시·입력기 없음), 한 명 고르면 입력기가 뜬다.
   test('받는 사람이 없으면 「보관됨」 없이 안내만, 고르면 입력기가 뜬다', async () => {
     const view = renderChat('/chat/new', { auth, handlers: [membersHandler([{ userId: 2, name: '밥', username: 'bob', kind: 'HUMAN' }])] })
-    expect(await screen.findByText('받는 사람을 추가하면 대화를 시작할 수 있어요.')).toBeInTheDocument()
+    expect(await screen.findByText('받는 사람을 추가하면 대화를 시작할 수 있습니다.')).toBeInTheDocument()
     expect(screen.queryByText('이 채널은 보관되었습니다')).not.toBeInTheDocument()
     expect(screen.queryByTestId('message-composer-input')).not.toBeInTheDocument()
     await search(view, '밥')

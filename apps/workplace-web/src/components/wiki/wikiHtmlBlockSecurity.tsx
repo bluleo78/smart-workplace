@@ -192,10 +192,10 @@ const ScriptBarContext = createContext<ScriptBarState | null>(null)
  */
 // eslint-disable-next-line react-refresh/only-export-components
 export function publicRunBlock(view: SecurityCheckView | undefined, matched: boolean): string | undefined {
-  if (view?.status === 'DONE' && view.risk === 'HIGH') return '위험할 수 있는 스크립트라 공유 페이지에서는 실행할 수 없어요'
+  if (view?.status === 'DONE' && view.risk === 'HIGH') return '위험할 수 있는 스크립트라 공유 페이지에서는 실행할 수 없습니다'
   if (matched && (view?.status === 'DONE' || view?.reason === 'NO_AI')) return undefined
-  if (matched && view?.status === 'FAILED') return '보안 점검을 마치지 못해 공유 페이지에서는 실행할 수 없어요'
-  return '보안 점검이 끝나면 실행할 수 있어요'
+  if (matched && view?.status === 'FAILED') return '보안 점검을 마치지 못해 공유 페이지에서는 실행할 수 없습니다'
+  return '보안 점검이 끝나면 실행할 수 있습니다'
 }
 
 /**
@@ -219,7 +219,7 @@ function ScriptBar({ scope, count, hash, running, onAllow, className }: ScriptBa
   const high = view?.status === 'DONE' && view.risk === 'HIGH'
   const [confirmOpen, setConfirmOpen] = useState(false)
   const blockedReason = publicView ? publicRunBlock(view, matched) : undefined
-  const noticeText = running ? '스크립트 실행 중' : high && view?.headline ? view.headline : '스크립트가 멈춰 있어요'
+  const noticeText = running ? '스크립트 실행 중' : high && view?.headline ? view.headline : '스크립트가 멈춰 있습니다'
   const toggle = (on: boolean) => {
     if (!on) onAllow(false)
     else if (high) setConfirmOpen(true)
@@ -258,8 +258,8 @@ function ScriptBar({ scope, count, hash, running, onAllow, className }: ScriptBa
         open={confirmOpen}
         onOpenChange={setConfirmOpen}
         headline={view?.headline}
-        fallbackHeadline="AI가 이 노트의 스크립트를 위험하게 봤어요."
-        scopeNote="이 노트의 HTML 블록이 모두 실행돼요. 블록 안에서만 돌고, 앱의 로그인 정보와 데이터에는 닿지 못해요."
+        fallbackHeadline="AI가 이 노트의 스크립트를 위험하게 봤습니다."
+        scopeNote="이 노트의 HTML 블록이 모두 실행됩니다. 블록 안에서만 돌고, 앱의 로그인 정보와 데이터에는 닿지 못합니다."
         onConfirm={() => onAllow(true)}
       />
     </div>

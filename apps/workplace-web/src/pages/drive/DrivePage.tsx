@@ -1603,8 +1603,8 @@ export function DrivePage({ spaceId: spaceIdProp }: { spaceId?: number } = {}) {
                 data-testid="drive-empty-folder"
               >
                 <FolderOpen className={emptyStateIconClass} />
-                <p className={emptyStateTitleClass}>이 폴더는 비어 있어요</p>
-                {readOnlyRole && <p className={emptyStateDescriptionClass}>이 공간은 보기 권한만 있어요</p>}
+                <p className={emptyStateTitleClass}>이 폴더는 비어 있습니다</p>
+                {readOnlyRole && <p className={emptyStateDescriptionClass}>이 공간은 보기 권한만 있습니다</p>}
                 {/* WP-582: 읽기 전용 공간(보관·보기 전용)엔 올릴 수 없으니 업로드 권유(설명·CTA)를 뺀다. */}
                 {canDropHere && (
                   <>

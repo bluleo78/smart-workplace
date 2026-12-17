@@ -126,7 +126,7 @@ test('A 가 편집하면 B 화면에 「편집 중」 띠가 바로 뜨고 편�
   await aPage.getByTestId('wiki-html-mode-source').click()
   const source = aPage.getByTestId('wiki-html-source')
   await expect(source).toHaveValue(/처음 원본/)
-  await expect(bPage.getByTestId('wiki-html-lock-banner')).toHaveText(/테스트 사용자 님이 편집 중입니다 — 저장될 때까지 보기만 할 수 있어요/)
+  await expect(bPage.getByTestId('wiki-html-lock-banner')).toHaveText(/테스트 사용자 님이 편집 중입니다 — 저장될 때까지 보기만 할 수 있습니다/)
   await expect(bPage.getByTestId('wiki-html-mode-edit')).toBeDisabled()
   await expect(bPage.getByTestId('wiki-html-reupload')).toBeDisabled()
 

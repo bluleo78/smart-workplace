@@ -31,7 +31,7 @@ export function ChannelBrowser({
   // 모달 열린 동안에만 검색 호출.
   const discover = useDiscoverChannels(debounced, open)
   const channels = discover.data
-  // 조회 실패(WP-2568) — 데이터 없이 실패하면 안내만 보인다. 실패를 「공개 채널이 없어요.」·무한 「불러오는 중…」으로 그리면 채널이 없다고 오해한다.
+  // 조회 실패(WP-2568) — 데이터 없이 실패하면 안내만 보인다. 실패를 「공개 채널이 없습니다.」·무한 「불러오는 중…」으로 그리면 채널이 없다고 오해한다.
   // 다시 부르는 동안(pending)에도 안내를 유지하려 isError 대신 failedWithoutData 로 판정하고, 이미 받은 목록이 있으면(재조회 실패) 목록을 그대로 둔다.
   const failed = failedWithoutData(discover)
   const join = useJoinChannel()
@@ -94,7 +94,7 @@ export function ChannelBrowser({
               />
             ) : (
               <div data-testid="channel-browser-empty" className="px-1 py-4 text-sm text-muted-foreground">
-                공개 채널이 없어요.
+                공개 채널이 없습니다.
               </div>
             ))}
           {channels?.map((c) => (

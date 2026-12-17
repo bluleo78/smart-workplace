@@ -62,14 +62,14 @@ export function WikiSummaryCard({ pageId, accessLost = false }: { pageId: number
                     문구는 작은 글자 AA(4.5:1)를 지키도록 본문색으로 둔다(text-destructive 는 카드 배경 위 3.3:1). */}
                 <span data-testid="wiki-ai-summary-failed" className="inline-flex items-center gap-1 font-medium text-foreground">
                   <AlertCircle className="h-3 w-3 shrink-0 text-destructive" aria-hidden="true" />
-                  {limitMessage ?? '요약하지 못했어요'}
+                  {limitMessage ?? '요약하지 못했습니다'}
                 </span>
                 {!accessLost && <RegenerateButton testId="wiki-ai-summary-retry" label="다시 시도" onClick={regenerate} />}
               </>
             ) : stale ? (
               <>
                 <span data-testid="wiki-ai-summary-stale" className="text-warning-text">
-                  ⚠ 요약 이후 노트가 바뀌었어요
+                  ⚠ 요약 이후 노트가 바뀌었습니다
                 </span>
                 {!accessLost && (
                   <>

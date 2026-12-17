@@ -364,7 +364,7 @@ describe('보관 채널', () => {
 
     const modal = await screen.findByTestId('rename-channel-modal')
     expect(within(modal).getByRole('heading', { name: '새 이름으로 보관 해제' })).toBeInTheDocument()
-    expect(screen.getByTestId('rename-channel-unarchive-hint')).toHaveTextContent('같은 이름의 채널이 있어 「일반」 이름으로는 보관을 해제할 수 없어요')
+    expect(screen.getByTestId('rename-channel-unarchive-hint')).toHaveTextContent('같은 이름의 채널이 있어 「일반」 이름으로는 보관을 해제할 수 없습니다')
     // 거절된 이름 그대로는 다시 보낼 수 없다.
     const submit = screen.getByTestId('rename-channel-submit')
     expect(submit).toHaveTextContent('보관 해제')

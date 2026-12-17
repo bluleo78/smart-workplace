@@ -68,7 +68,7 @@ export default function ThreadsInboxPage() {
         <Page.Body padded={false} className="items-center justify-center">
           <ChatEmptyState
             icon={<Inbox className={emptyStateIconClass} />}
-            title="새 스레드 답글이 없어요"
+            title="새 스레드 답글이 없습니다"
             description="내가 시작했거나 참여한 스레드에 새 답글이 달리면 여기에 모입니다."
             // 빈 상태 CTA — 대화 첫 화면(ChannelListPage)의 「새 메시지」와 같은 단추(WP-2852, 디자인 시스템 06).
             action={

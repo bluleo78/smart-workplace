@@ -38,7 +38,7 @@ export function WikiRevisionList({ revisions, className }: { revisions: WikiRevi
   const groups = useMemo(() => groupEntries(data), [data])
 
   if (isError) {
-    return <p className={cn('px-4 py-3 text-sm text-muted-foreground', className)}>버전 기록을 불러오지 못했어요</p>
+    return <p className={cn('px-4 py-3 text-sm text-muted-foreground', className)}>버전 기록을 불러오지 못했습니다</p>
   }
   if (isLoading || !data) {
     return (
@@ -93,7 +93,7 @@ export function WikiRevisionList({ revisions, className }: { revisions: WikiRevi
         </section>
       ))}
       {data.items.length === 0 && (
-        <p className="px-4 py-3 text-xs text-muted-foreground">아직 저장된 이전 버전이 없어요</p>
+        <p className="px-4 py-3 text-xs text-muted-foreground">아직 저장된 이전 버전이 없습니다</p>
       )}
     </div>
   )

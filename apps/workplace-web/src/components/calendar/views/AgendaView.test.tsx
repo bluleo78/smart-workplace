@@ -63,7 +63,7 @@ describe('AgendaView 빈 상태 (WP-2466)', () => {
     const onCreate = vi.fn()
     renderWithProviders(<AgendaView {...base} events={[]} issueDues={[]} onCreate={onCreate} />)
     const empty = screen.getByTestId('calendar-agenda-empty')
-    expect(empty).toHaveTextContent('일정이 없어요')
+    expect(empty).toHaveTextContent('일정이 없습니다')
     expect(empty).toHaveTextContent('이 기간에 표시할 일정이 없습니다.')
     expect(empty.querySelector('svg')).not.toBeNull()
     await userEvent.click(within(empty).getByTestId('calendar-agenda-empty-new'))

@@ -135,7 +135,7 @@ export function ThreadPanel({ channelId, channelName, isDm = false, parent, memb
                 <p>답글이 없습니다.</p>
               ) : (
                 <>
-                  <p>아직 답글이 없어요.</p>
+                  <p>아직 답글이 없습니다.</p>
                   <p className="text-xs">첫 번째 답글을 남겨보세요.</p>
                 </>
               )}

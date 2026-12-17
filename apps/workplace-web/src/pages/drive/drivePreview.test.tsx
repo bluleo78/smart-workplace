@@ -149,7 +149,7 @@ describe('형식별 본문', () => {
     })
     fireEvent.error(img)
     const notice = await within(body).findByTestId('preview-unsupported')
-    expect(notice).toHaveTextContent('이 형식은 미리 볼 수 없어요')
+    expect(notice).toHaveTextContent('이 형식은 미리 볼 수 없습니다')
     expect(within(notice).getByRole('button', { name: '다운로드' })).toBeVisible()
     expect(body.querySelector('img')).toBeNull()
   })
@@ -181,7 +181,7 @@ describe('형식별 본문', () => {
     const notice = await screen.findByTestId('html-script-notice')
     expect(screen.getByTestId('viewer-toolbar-slot')).toContainElement(notice)
     expect(body).not.toContainElement(notice)
-    expect(notice).toHaveTextContent('이 문서에는 스크립트가 있어요')
+    expect(notice).toHaveTextContent('이 문서에는 스크립트가 있습니다')
     const frame = within(body).getByTestId('html-document')
     // 기본은 스크립트 차단(링크 팝업·다운로드만).
     expect(frame).toHaveAttribute('sandbox', 'allow-popups allow-popups-to-escape-sandbox allow-downloads')

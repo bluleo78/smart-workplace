@@ -1048,7 +1048,7 @@ describe('폼이 담을 수 없는 반복 규칙 (WP-708)', () => {
 
   test('반복 칸이 잠기고, 저장해도 원래 규칙 그대로 PATCH 한다', async () => {
     const { user, requests } = await openLocked()
-    expect(screen.getByTestId('calendar-form-recurrence-locked')).toHaveTextContent('저장해도 원래 규칙이 유지돼요')
+    expect(screen.getByTestId('calendar-form-recurrence-locked')).toHaveTextContent('저장해도 원래 규칙이 유지됩니다')
     expect(screen.queryByTestId('calendar-form-recurrence-freq')).not.toBeInTheDocument()
     expect(screen.queryByTestId('calendar-form-recurrence-interval')).not.toBeInTheDocument()
 

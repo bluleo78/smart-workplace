@@ -1,4 +1,4 @@
-// 채널 탐색 모달의 빈 상태(WP-2462) — 검색어 없이 0건이면 「공개 채널이 없어요.」, 검색어가 있는데 0건이면
+// 채널 탐색 모달의 빈 상태(WP-2462) — 검색어 없이 0건이면 「공개 채널이 없습니다.」, 검색어가 있는데 0건이면
 // 검색어를 언급한 「검색 결과가 없습니다」 + 「검색어 지우기」, 공백만 입력하면 검색어 없음으로 보는 것,
 // 「검색어 지우기」가 입력칸을 비우고 전체 목록을 다시 보여 주는 것을 MSW 로 본다.
 import { fireEvent, screen, waitFor } from '@testing-library/react'
@@ -28,10 +28,10 @@ function renderBrowser(handler: ReturnType<typeof discoverHandler>) {
 }
 
 describe('ChannelBrowser 빈 상태', () => {
-  test('검색어 없고 0건이면 「공개 채널이 없어요.」 — 지우기 단추는 없다', async () => {
+  test('검색어 없고 0건이면 「공개 채널이 없습니다.」 — 지우기 단추는 없다', async () => {
     renderBrowser(discoverHandler([], []))
 
-    expect(await screen.findByText('공개 채널이 없어요.')).toBeInTheDocument()
+    expect(await screen.findByText('공개 채널이 없습니다.')).toBeInTheDocument()
     expect(screen.getByTestId('channel-browser-empty')).toBeInTheDocument()
     expect(screen.queryByTestId('channel-browser-clear-search')).not.toBeInTheDocument()
   })
@@ -46,19 +46,19 @@ describe('ChannelBrowser 빈 상태', () => {
     expect(empty).toHaveTextContent('검색 결과가 없습니다')
     expect(empty).toHaveTextContent('「없는채널」에 맞는 채널이 없습니다')
     expect(screen.getByRole('button', { name: '검색어 지우기' })).toBeInTheDocument()
-    expect(screen.queryByText('공개 채널이 없어요.')).not.toBeInTheDocument()
+    expect(screen.queryByText('공개 채널이 없습니다.')).not.toBeInTheDocument()
   })
 
-  test('공백만 입력하면 검색어 없음으로 보고 「공개 채널이 없어요.」 를 유지한다', async () => {
+  test('공백만 입력하면 검색어 없음으로 보고 「공개 채널이 없습니다.」 를 유지한다', async () => {
     const seen: (string | null)[] = []
     renderBrowser(discoverHandler([], [], seen))
-    await screen.findByText('공개 채널이 없어요.')
+    await screen.findByText('공개 채널이 없습니다.')
 
     fireEvent.change(screen.getByTestId('channel-browser-search'), { target: { value: '   ' } })
 
     // 디바운스(300ms) 뒤 공백 검색어로 실제 재조회가 일어난 것을 보고(그래야 trim 분기를 타는 것이다), 그 재조회가 끝난 뒤에도 문구가 그대로인지 확인한다.
     await waitFor(() => expect(seen).toContain('   '))
-    expect(await screen.findByText('공개 채널이 없어요.')).toBeInTheDocument()
+    expect(await screen.findByText('공개 채널이 없습니다.')).toBeInTheDocument()
     expect(screen.queryByTestId('channel-browser-clear-search')).not.toBeInTheDocument()
   })
 
@@ -77,7 +77,7 @@ describe('ChannelBrowser 빈 상태', () => {
   })
 })
 
-// 조회 실패(WP-2568) — 실패를 「공개 채널이 없어요.」·무한 「불러오는 중…」으로 그리면 사용자가 채널이 없다고 오해한다.
+// 조회 실패(WP-2568) — 실패를 「공개 채널이 없습니다.」·무한 「불러오는 중…」으로 그리면 사용자가 채널이 없다고 오해한다.
 describe('ChannelBrowser 조회 실패', () => {
   test('조회가 500 이면 실패 안내와 다시 시도를 보이고 빈 상태 문구는 없다', async () => {
     const seen: (string | null)[] = []
@@ -97,7 +97,7 @@ describe('ChannelBrowser 조회 실패', () => {
     const error = await screen.findByTestId('channel-browser-error')
     expect(error).toHaveTextContent('채널 목록을 불러오지 못했습니다')
     expect(screen.getByTestId('channel-browser-error-retry')).toBeInTheDocument()
-    expect(screen.queryByText('공개 채널이 없어요.')).not.toBeInTheDocument()
+    expect(screen.queryByText('공개 채널이 없습니다.')).not.toBeInTheDocument()
     expect(screen.queryByTestId('channel-browser-empty')).not.toBeInTheDocument()
     expect(screen.queryByText('불러오는 중…')).not.toBeInTheDocument()
 

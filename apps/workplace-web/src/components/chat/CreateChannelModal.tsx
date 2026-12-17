@@ -134,7 +134,7 @@ export function CreateChannelModal({
             />
           </div>
           <p className="text-xs text-muted-foreground">
-            비공개 채널은 탐색에 노출되지 않고 초대로만 참여할 수 있어요.
+            비공개 채널은 탐색에 노출되지 않고 초대로만 참여할 수 있습니다.
           </p>
         </div>
         <DialogFooter>

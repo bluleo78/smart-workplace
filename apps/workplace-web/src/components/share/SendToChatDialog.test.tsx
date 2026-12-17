@@ -164,7 +164,7 @@ describe('SendToChatDialog', () => {
   test('찾는 것이 없으면 빈 안내를 보인다', async () => {
     const { user } = open(issueTarget)
     await user.type(await screen.findByTestId('send-to-chat-search'), '없는말')
-    expect(await screen.findByTestId('send-to-chat-empty')).toHaveTextContent('찾는 채널·사람·이슈가 없어요')
+    expect(await screen.findByTestId('send-to-chat-empty')).toHaveTextContent('찾는 채널·사람·이슈가 없습니다')
   })
 
   test('「바꾸기」는 받는 곳 고르기로 돌아간다', async () => {

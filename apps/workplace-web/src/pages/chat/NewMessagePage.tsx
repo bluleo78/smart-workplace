@@ -142,7 +142,7 @@ export default function NewMessagePage() {
         {/* 수신자 없으면 안내 문구, 있으면 첫 메시지 작성 안내 */}
         <div className="flex min-h-0 flex-1 items-center justify-center p-4 text-sm text-muted-foreground">
           {selected.length === 0
-            ? '받는 사람을 추가하면 대화를 시작할 수 있어요.'
+            ? '받는 사람을 추가하면 대화를 시작할 수 있습니다.'
             : '첫 메시지를 입력해 대화를 시작하세요.'}
         </div>
 

@@ -26,7 +26,7 @@ export function WikiNoSpaces({
       className={className}
       icon={BookOpen}
       title="노트 공간이 없습니다"
-      description="공간을 만들면 페이지를 작성하고 팀과 공유할 수 있어요."
+      description="공간을 만들면 페이지를 작성하고 팀과 공유할 수 있습니다."
       action={
         onCreate && (
           <Button ref={createButtonRef} className="h-11 px-5" onClick={onCreate} data-testid="wiki-no-spaces-create">

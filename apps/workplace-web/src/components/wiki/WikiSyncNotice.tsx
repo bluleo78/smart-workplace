@@ -60,7 +60,7 @@ export function WikiSyncNotice({
               경고(alert)는 문구만 — 링크까지 넣으면 낭독이 "링크, 노트 목록으로"까지 이어진다. 링크는 같은 줄에 이어 둔다.
               링크의 py-1 — 글줄(inline) 요소라 줄 높이·띠 높이는 그대로 두고 터치 영역만 24px 이상으로 넓힌다(10-accessibility). */}
           <span data-testid="wiki-deleted-notice">
-            <span role="alert">이 노트가 삭제되었습니다. 화면의 내용은 이 화면을 닫기 전까지 볼 수 있어요.</span>{' '}
+            <span role="alert">이 노트가 삭제되었습니다. 화면의 내용은 이 화면을 닫기 전까지 볼 수 있습니다.</span>{' '}
             <Link to={listPath} className="py-1 font-semibold underline underline-offset-2" data-testid="wiki-deleted-to-list">
               노트 목록으로
             </Link>
@@ -85,7 +85,7 @@ export function WikiSyncNotice({
           {/* 종료 상태(WP-313) — 동기화 서버가 새 스키마로 배포돼 이 탭으론 붙지 않는다. 칩 title 은 모바일에서 안 보이므로
               미전송 입력이 저장되지 않는다는 사실을 여기서도 알린다. */}
           <span role="alert" data-testid="wiki-outdated-notice">
-            새 버전이 배포되었어요. 아직 저장되지 않은 입력은 저장되지 않습니다.{' '}
+            새 버전이 배포되었습니다. 아직 저장되지 않은 입력은 저장되지 않습니다.{' '}
             <button
               type="button"
               className="font-semibold underline underline-offset-2"
@@ -102,7 +102,7 @@ export function WikiSyncNotice({
           <CloudUpload className="mt-0.5 h-4 w-4 shrink-0 text-destructive" aria-hidden="true" />
           {/* 오프라인 중 입력이 있다 — 탭을 닫으면 잃으므로(기기 저장 없음, Q8) 알린다. 강조 문구는 시안 ④ 그대로. */}
           <span role="status" data-testid="wiki-unsent-notice">
-            오프라인이에요. 입력한 내용은 <strong className="font-semibold">이 화면을 닫지 않는 동안</strong> 보관되고,
+            오프라인입니다. 입력한 내용은 <strong className="font-semibold">이 화면을 닫지 않는 동안</strong> 보관되고,
             연결되면 자동으로 합쳐집니다.
           </span>
         </NoticeBox>
@@ -136,7 +136,7 @@ export function WikiSyncUnreachable() {
     <div className={NOTICE_CLASS}>
       <CloudOff className="mt-0.5 h-4 w-4 shrink-0 text-destructive" aria-hidden="true" />
       <span role="status" data-testid="wiki-sync-unreachable">
-        동기화 서버에 연결하지 못했어요. 연결되면 자동으로 불러옵니다
+        동기화 서버에 연결하지 못했습니다. 연결되면 자동으로 불러옵니다
       </span>
     </div>
   )

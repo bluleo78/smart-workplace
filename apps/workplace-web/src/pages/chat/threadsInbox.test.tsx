@@ -20,7 +20,7 @@ describe('스레드 모아보기 — 조회 실패(WP-1820)', () => {
       handlers: [dmsHandler(), http.get('/api/v1/messaging/threads/inbox', () => HttpResponse.json({ message: 'x' }, { status: 500 }))],
     })
     expect(await screen.findByTestId('threads-inbox-error')).toBeInTheDocument()
-    expect(screen.queryByText('새 스레드 답글이 없어요')).toBeNull()
+    expect(screen.queryByText('새 스레드 답글이 없습니다')).toBeNull()
   })
 
   test('WP-1820 다시 시도 성공 — 응답 전 안내·초점 유지, 응답 뒤 카드', async () => {
@@ -57,10 +57,10 @@ describe('스레드 모아보기 — 조회 실패(WP-1820)', () => {
       ],
     })
     expect(await screen.findByTestId('threads-inbox-page')).toBeInTheDocument()
-    expect(screen.queryByText('새 스레드 답글이 없어요')).toBeNull()
+    expect(screen.queryByText('새 스레드 답글이 없습니다')).toBeNull()
     expect(screen.queryByTestId('threads-inbox-error')).toBeNull()
     await act(async () => { release() })
-    expect(await screen.findByText('새 스레드 답글이 없어요')).toBeInTheDocument()
+    expect(await screen.findByText('새 스레드 답글이 없습니다')).toBeInTheDocument()
   })
 })
 
@@ -74,7 +74,7 @@ describe('스레드 받은 편지함 빈 상태 CTA(WP-2852)', () => {
     const link = await screen.findByTestId('threads-inbox-empty-new-message')
     expect(link).toHaveAttribute('href', '/chat/new')
     expect(link).toHaveTextContent('새 메시지')
-    expect(await screen.findByText('새 스레드 답글이 없어요')).toBeInTheDocument()
+    expect(await screen.findByText('새 스레드 답글이 없습니다')).toBeInTheDocument()
   })
 
   test('카드가 있으면 단추가 없다', async () => {

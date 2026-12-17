@@ -133,7 +133,7 @@ export function WikiPageView({
         <div>
           <p className={emptyStateTitleClass}>표시할 페이지가 없습니다</p>
           <p className={cn('mt-1', emptyStateDescriptionClass)}>
-            {canCreate ? '페이지를 선택하거나 새 페이지를 만드세요' : '페이지를 선택하세요 — 이 공간은 읽기만 할 수 있어요'}
+            {canCreate ? '페이지를 선택하거나 새 페이지를 만드세요' : '페이지를 선택하세요 — 이 공간은 읽기만 할 수 있습니다'}
           </p>
         </div>
         {canCreate && <div className="flex items-center gap-2">

@@ -288,7 +288,7 @@ describe('DriveUploadPanelHost', () => {
     await t.startAndMove()
     await userEvent.click(screen.getByTestId('drive-upload-panel-cancel'))
     expect(t.signals[0].aborted).toBe(true)
-    expect(screen.getByText('업로드를 취소했어요 · 0개 완료')).toBeTruthy()
+    expect(screen.getByText('업로드를 취소했습니다 · 0개 완료')).toBeTruthy()
   })
 
   test('다른 메뉴에 있는 동안 끝나면 완료가 보인다(파일 하나)', async () => {

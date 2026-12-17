@@ -178,7 +178,7 @@ test('홈에서는 전체 탭 — 묶음이 정해진 순서로, 묶음당 3건�
   expect(screen.getByTestId('global-search-tab-wiki')).toHaveAttribute('aria-selected', 'true')
 })
 
-test('한 앱이 500 이면 그 묶음만 「불러오지 못했어요」이고 다른 묶음은 보이며 다시 시도하면 복구된다', async () => {
+test('한 앱이 500 이면 그 묶음만 「불러오지 못했습니다」이고 다른 묶음은 보이며 다시 시도하면 복구된다', async () => {
   let fail = true
   const { user } = renderScreen(<SearchTrigger />, {
     path: '/',
@@ -192,7 +192,7 @@ test('한 앱이 500 이면 그 묶음만 「불러오지 못했어요」이고 
   fireEvent.change(input, { target: { value: '배포' } })
 
   const retry = await screen.findByTestId('global-search-retry-wiki')
-  expect(retry).toHaveTextContent('불러오지 못했어요')
+  expect(retry).toHaveTextContent('불러오지 못했습니다')
   expect(await screen.findByTestId('global-search-hit-issues:issue:1')).toBeInTheDocument()
 
   fail = false
@@ -425,7 +425,7 @@ test('결과가 없으면 빈 문구와 「모든 앱에서 찾기 → 전체」
   })
   const input = await openPalette(user)
   fireEvent.change(input, { target: { value: '없는말' } })
-  expect(await screen.findByTestId('global-search-empty')).toHaveTextContent('노트에 「없는말」과 맞는 것이 없어요')
+  expect(await screen.findByTestId('global-search-empty')).toHaveTextContent('노트에 「없는말」과 맞는 것이 없습니다')
   await user.click(screen.getByTestId('global-search-go-all'))
   expect(screen.getByTestId('global-search-tab-all')).toHaveAttribute('aria-selected', 'true')
 })
@@ -529,7 +529,7 @@ test('한 글자 검색어는 어느 앱에도 요청을 보내지 않는다', a
   })
   const input = await openPalette(user)
   fireEvent.change(input, { target: { value: '가' } })
-  expect(await screen.findByText('두 글자 이상 입력하면 찾아요')).toBeInTheDocument()
+  expect(await screen.findByText('두 글자 이상 입력하면 찾습니다')).toBeInTheDocument()
   // 디바운스(250ms)보다 길게 기다려도 요청이 없어야 한다 — 부재 확인이라 고정 대기가 불가피하다.
   await new Promise((r) => setTimeout(r, 400))
   expect(calls).toBe(0)
@@ -889,7 +889,7 @@ test('결과가 자리 잡으면 건수를 status 로 알리고 Tab 으로 탭�
   expect(status).toHaveAttribute('role', 'status')
   expect(status).toHaveAttribute('aria-live', 'polite')
   await user.keyboard('{Tab}')
-  await waitFor(() => expect(status).toHaveTextContent('AI 대화에 「배포」와 맞는 것이 없어요'))
+  await waitFor(() => expect(status).toHaveTextContent('AI 대화에 「배포」와 맞는 것이 없습니다'))
   expect(screen.getByTestId('global-search-status')).toBe(status)
 })
 
@@ -897,8 +897,8 @@ test('결과가 없으면 status 가 보이는 빈 문구와 같은 말을 알�
   const { user } = renderScreen(<SearchTrigger />, { path: '/', handlers: emptyApis() })
   const input = await openPalette(user)
   fireEvent.change(input, { target: { value: '없는말' } })
-  expect(await screen.findByTestId('global-search-empty')).toHaveTextContent('모든 앱에 「없는말」과 맞는 것이 없어요')
-  expect(screen.getByTestId('global-search-status')).toHaveTextContent('모든 앱에 「없는말」과 맞는 것이 없어요')
+  expect(await screen.findByTestId('global-search-empty')).toHaveTextContent('모든 앱에 「없는말」과 맞는 것이 없습니다')
+  expect(screen.getByTestId('global-search-status')).toHaveTextContent('모든 앱에 「없는말」과 맞는 것이 없습니다')
   expect(input).not.toHaveAttribute('aria-controls')
 })
 
