@@ -1,5 +1,5 @@
 // WP-373 — 이슈 챗 질문·작성창 안내의 모바일(375px) E2E.
-// 작성창 안내(WP-1499 — 짧은 placeholder + 아래 한 줄)가 좁은 폭에서도 한 줄 높이를 지키는지, 열린 질문 강조가 모바일에서도 보이는지 검증한다. 백엔드는 page.route 로 모킹.
+// 작성창 안내(WP-1499 — 짧은 placeholder)가 좁은 폭에서도 한 줄 높이를 지키는지, 열린 질문 강조가 모바일에서도 보이는지 검증한다. 백엔드는 page.route 로 모킹.
 import { createAgentWork } from '../../factories/agentWork.factory'
 import { createChatMember, createChatMessage, createChatThread } from '../../factories/chat.factory'
 import { createIssue, createIssueDetail } from '../../factories/issue.factory'
