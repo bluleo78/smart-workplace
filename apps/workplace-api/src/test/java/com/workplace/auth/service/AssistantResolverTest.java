@@ -38,7 +38,9 @@ class AssistantResolverTest extends IntegrationTestBase {
   void 둘다_미설정이면_예외() {
     long human = TestFixtures.createHuman(dsl);
     assertThatThrownBy(() -> resolver.resolve(human))
-        .isInstanceOf(HomeAssistantNotConfiguredException.class);
+        .isInstanceOf(HomeAssistantNotConfiguredException.class)
+        // WP-2957: 503 본문으로 화면(토스트)에 그대로 보이는 문구 — 합니다체 글자를 고정한다.
+        .hasMessage("홈 비서가 아직 설정되지 않았습니다. 관리자에게 문의해주세요.");
   }
 
   @Test

@@ -87,7 +87,7 @@ public class WorkspaceAssistantService {
     long agentId =
         workspaceRepo
             .findAgentId()
-            .orElseThrow(() -> new IllegalStateException("공용 비서가 설정되지 않았어요."));
+            .orElseThrow(() -> new IllegalStateException("공용 비서가 설정되지 않았습니다."));
     settingsWriter.apply(agentId, req);
     // 요청에 들어온 필드만 바뀐 값으로 남긴다(null 은 「기본값·자동으로 되돌림」).
     Map<String, Object> changed = new LinkedHashMap<>();

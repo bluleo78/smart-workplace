@@ -38,7 +38,7 @@ public class AssistantResolver {
     r.throwIfWaiting();
     return r.readySpec()
         .orElseThrow(
-            () -> new HomeAssistantNotConfiguredException("홈 비서가 아직 설정되지 않았어요. 관리자에게 문의해주세요."));
+            () -> new HomeAssistantNotConfiguredException("홈 비서가 아직 설정되지 않았습니다. 관리자에게 문의해주세요."));
   }
 
   /**

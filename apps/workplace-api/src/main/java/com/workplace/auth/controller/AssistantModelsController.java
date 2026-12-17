@@ -98,7 +98,7 @@ public class AssistantModelsController {
     long agentId =
         personalRepo
             .findAgentId(callerId)
-            .orElseThrow(() -> new IllegalStateException("개인 비서가 설정되지 않았어요."));
+            .orElseThrow(() -> new IllegalStateException("개인 비서가 설정되지 않았습니다."));
     return resolveAgentModels(agentId);
   }
 

@@ -59,7 +59,8 @@ class AiAgentMailClientTest {
                 client.analyzeContent(
                     new AnalyzeContentRequest(
                         "s", "a@b", "x", false, true, false, 5L, "m", 1, 60000)))
-        .isInstanceOf(MailAiException.class);
+        .isInstanceOf(MailAiException.class)
+        .hasMessage("AI 요청에 실패했습니다. 잠시 후 다시 시도해주세요.");
     server.verify();
   }
 

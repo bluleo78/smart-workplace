@@ -102,7 +102,7 @@ class MailContentAnalysisTest extends ExternalClientMockedTestBase {
     long content = MailAnalysisFixtures.content(dsl, contentRepo, LONG_BODY, "미리보기");
     long env = MailAnalysisFixtures.envelope(dsl, a, content, "boss@corp.com", a.address(), null);
     when(mailClient.analyzeContent(any()))
-        .thenThrow(new MailAiException("AI 요청에 실패했어요.", new RuntimeException("boom")));
+        .thenThrow(new MailAiException("AI 요청에 실패했습니다.", new RuntimeException("boom")));
 
     assertThatThrownBy(() -> analysis.analyzeContent(a.userId(), env))
         .isInstanceOf(MailAiException.class);
@@ -228,7 +228,7 @@ class MailContentAnalysisTest extends ExternalClientMockedTestBase {
     long content = MailAnalysisFixtures.content(dsl, contentRepo, LONG_BODY, "미리보기");
     long env = MailAnalysisFixtures.envelope(dsl, a, content, "boss@corp.com", a.address(), null);
     when(mailClient.analyzeContent(any()))
-        .thenThrow(new MailAiException("AI 요청에 실패했어요.", new RuntimeException("boom")));
+        .thenThrow(new MailAiException("AI 요청에 실패했습니다.", new RuntimeException("boom")));
 
     assertThatThrownBy(() -> analysis.analyzeContent(a.userId(), env))
         .isInstanceOf(MailAiException.class);

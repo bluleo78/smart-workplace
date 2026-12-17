@@ -74,7 +74,7 @@ class MailAnalysisAfterLoadTest extends ExternalClientMockedTestBase {
         MailAnalysisFixtures.envelope(dsl, box, content, "minsu@acme.com", box.address(), null);
     MailAnalysisFixtures.markSeen(dsl, env);
     when(mailClient.analyzeContent(any()))
-        .thenThrow(new MailAiException("AI 요청에 실패했어요.", new RuntimeException("boom")));
+        .thenThrow(new MailAiException("AI 요청에 실패했습니다.", new RuntimeException("boom")));
 
     AfterLoadOutcome outcome =
         analysis.analyzeAfterLoad(box.userId(), env, analysis.newProfileCache());
@@ -90,7 +90,7 @@ class MailAnalysisAfterLoadTest extends ExternalClientMockedTestBase {
     long env =
         MailAnalysisFixtures.envelope(dsl, box, content, "minsu@acme.com", box.address(), null);
     when(mailClient.analyzeContent(any()))
-        .thenThrow(new MailAiException("AI 요청에 실패했어요.", new RuntimeException("boom")));
+        .thenThrow(new MailAiException("AI 요청에 실패했습니다.", new RuntimeException("boom")));
 
     AfterLoadOutcome outcome =
         analysis.analyzeAfterLoad(box.userId(), env, analysis.newProfileCache());

@@ -478,7 +478,7 @@ class MailPersonalAnalysisTest extends ExternalClientMockedTestBase {
     long env =
         MailAnalysisFixtures.envelope(dsl, box, content, "minsu@acme.com", box.address(), null);
     when(mailClient.analyzePersonal(any()))
-        .thenThrow(new MailAiException("AI 요청에 실패했어요.", new RuntimeException("boom")));
+        .thenThrow(new MailAiException("AI 요청에 실패했습니다.", new RuntimeException("boom")));
 
     assertThatThrownBy(
             () -> analysis.analyzePersonal(box.userId(), env, analysis.newProfileCache()))

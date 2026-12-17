@@ -165,7 +165,7 @@ test('생성 중엔 보내기 비활성·본문 inert, 중지하면 요청이 �
 
 test.each([
   { status: 503, message: 'AI 비서를 사용할 수 없어요. 잠시 후 다시 시도해주세요.' },
-  { status: 502, message: 'AI 요청에 실패했어요. 잠시 후 다시 시도해주세요.' },
+  { status: 502, message: 'AI 요청에 실패했습니다. 잠시 후 다시 시도해주세요.' },
 ])('일시 실패($status, 코드 없음) — 서버 문구가 패널에 뜨고 [닫기]·토스트 없이, 다시 시도하면 같은 지시로 다시 요청해 채운다', async ({ status, message }) => {
   const drafts = draftHandler((n) => (n === 1 ? HttpResponse.json({ status, message, errors: null }, { status }) : HttpResponse.json(RESULT)))
   const view = renderAiCompose(drafts.handlers)
@@ -182,7 +182,7 @@ test.each([
 
 test.each([
   { code: 'AI_DISABLED', message: '이 계정은 AI 비서가 꺼져 있어요. 계정 설정에서 켜주세요.' },
-  { code: 'ASSISTANT_NOT_CONFIGURED', message: 'AI 비서가 아직 설정되지 않았어요. 관리자에게 문의해주세요.' },
+  { code: 'ASSISTANT_NOT_CONFIGURED', message: 'AI 비서가 아직 설정되지 않았습니다. 관리자에게 문의해주세요.' },
 ])('영구 실패(503 $code) — 문구와 [닫기]만, 코드 문자열·토스트 없음, 계정 목록을 다시 받는다', async ({ code, message }) => {
   let aiEnabled = true
   const accounts = record('get', '/api/v1/mail/accounts', () => HttpResponse.json([mailAccount({ aiEnabled })]))

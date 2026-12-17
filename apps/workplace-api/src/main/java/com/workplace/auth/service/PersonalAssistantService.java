@@ -85,7 +85,7 @@ public class PersonalAssistantService {
     long agentId =
         personalRepo
             .findAgentId(callerId)
-            .orElseThrow(() -> new IllegalStateException("개인 비서가 설정되지 않았어요."));
+            .orElseThrow(() -> new IllegalStateException("개인 비서가 설정되지 않았습니다."));
     settingsWriter.apply(agentId, req);
   }
 
@@ -100,7 +100,7 @@ public class PersonalAssistantService {
     long agentId =
         personalRepo
             .findAgentId(callerId)
-            .orElseThrow(() -> new IllegalStateException("개인 비서가 설정되지 않았어요."));
+            .orElseThrow(() -> new IllegalStateException("개인 비서가 설정되지 않았습니다."));
     String normalized = PersonNames.normalize(name);
     if (userRepository.existsMemberNameIgnoreCase(TenantContext.require(), normalized, agentId)) {
       throw new IllegalArgumentException("다른 구성원과 같은 이름은 쓸 수 없어요.");

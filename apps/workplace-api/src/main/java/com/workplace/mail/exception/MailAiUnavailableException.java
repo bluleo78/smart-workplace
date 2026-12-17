@@ -43,7 +43,7 @@ public class MailAiUnavailableException extends RuntimeException {
   /** AI 비서 미설정(503, ASSISTANT_NOT_CONFIGURED). */
   public static MailAiUnavailableException assistantNotConfigured() {
     return new MailAiUnavailableException(
-        "AI 비서가 아직 설정되지 않았어요. 관리자에게 문의해주세요.", ASSISTANT_NOT_CONFIGURED);
+        "AI 비서가 아직 설정되지 않았습니다. 관리자에게 문의해주세요.", ASSISTANT_NOT_CONFIGURED);
   }
 
   /** 사유 코드(없으면 null). */
