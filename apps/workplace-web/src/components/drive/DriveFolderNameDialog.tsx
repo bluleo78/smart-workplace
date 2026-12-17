@@ -48,6 +48,8 @@ export function DriveFolderNameDialog({
   // 결과로 지금 대화상자를 닫거나 오류를 띄우지 않는다. 같은 회차의 재제출(버튼·Enter 연타)은 ref 로 막는다 — state 는 다음 렌더 전까지 낡았다.
   const nameRoundRef = useRef(0)
   const nameInFlightRef = useRef(false)
+  // WP-2956: 오류를 세울 때 초점을 옮길 이름 칸 — 「만들기」 버튼을 눌러 오류가 떠도 초점이 버튼에 남아 바로 고쳐 쓸 수 없었다.
+  const nameInputRef = useRef<HTMLInputElement>(null)
   // 라벨(htmlFor)·입력(id)·오류 문단(id)을 잇는 id — 한 화면에 이 다이얼로그가 둘 뜰 일은 없어도 정적 문자열 대신 useId 로 만든다.
   const fieldId = useId()
   const errorId = `${fieldId}-error`
@@ -81,6 +83,7 @@ export function DriveFolderNameDialog({
     if (!nameDialog || nameInFlightRef.current) return
     if (!nameInput) {
       setNameError('폴더 이름을 입력해 주세요.')
+      nameInputRef.current?.focus()
       return
     }
     const dialog = nameDialog
@@ -98,6 +101,8 @@ export function DriveFolderNameDialog({
       nameInFlightRef.current = false
       setNameSubmitting(false)
       setNameError(extractApiError(e, dialog.mode === 'create' ? '폴더를 만들지 못했습니다.' : '폴더 이름을 변경하지 못했습니다.'))
+      // 잠금을 푼 뒤(입력은 처음부터 disabled 가 아니다) 같은 회차일 때만 — 닫힌 대화상자의 입력에는 초점을 주지 않는다.
+      nameInputRef.current?.focus()
       return
     }
     // 만들기·이름 변경은 이미 끝났으니 목록은 늘 다시 불러온다. 대화상자는 같은 회차일 때만 닫는다.
@@ -124,6 +129,7 @@ export function DriveFolderNameDialog({
         <FormField label="폴더 이름" htmlFor={fieldId} externalErrorId={nameError ? errorId : undefined}>
           <Input
             id={fieldId}
+            ref={nameInputRef}
             value={nameInput}
             onChange={(e) => {
               setNameInput(e.target.value)
