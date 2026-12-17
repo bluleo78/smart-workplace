@@ -8,26 +8,32 @@ import { groupMailTodoProjects } from './mailTodoProjectGroups'
 const p = (key: string, type?: string) => ({ key, type }) as unknown as ProjectResponse
 
 describe('groupMailTodoProjects (WP-2972)', () => {
-  it('개인을 맨 위 묶음으로, 나머지는 입력 순서대로 팀 묶음', () => {
+  it('개인을 맨 위, 팀(type 없음 포함)·접수함은 따로 — 묶음 안은 입력 순서', () => {
     const A = p('A', 'TEAM')
     const P = p('P', 'PERSONAL')
     const B = p('B', 'OPEN')
     const C = p('C')
     expect(groupMailTodoProjects([A, P, B, C])).toEqual([
-      { kind: 'personal', label: '개인', projects: [P] },
-      { kind: 'team', label: '팀', projects: [A, B, C] },
+      { kind: 'PERSONAL', label: '개인', projects: [P] },
+      { kind: 'TEAM', label: '팀', projects: [A, C] },
+      { kind: 'OPEN', label: '접수함', projects: [B] },
     ])
+  })
+
+  it('접수함은 「팀」 제목 아래 들지 않는다(WP-1157)', () => {
+    const O = p('O', 'OPEN')
+    expect(groupMailTodoProjects([O])).toEqual([{ kind: 'OPEN', label: '접수함', projects: [O] }])
   })
 
   it('개인이 없으면 팀 묶음 하나', () => {
     const A = p('A', 'TEAM')
     const B = p('B', 'TEAM')
-    expect(groupMailTodoProjects([A, B])).toEqual([{ kind: 'team', label: '팀', projects: [A, B] }])
+    expect(groupMailTodoProjects([A, B])).toEqual([{ kind: 'TEAM', label: '팀', projects: [A, B] }])
   })
 
   it('팀이 없으면 개인 묶음 하나', () => {
     const P = p('P', 'PERSONAL')
-    expect(groupMailTodoProjects([P])).toEqual([{ kind: 'personal', label: '개인', projects: [P] }])
+    expect(groupMailTodoProjects([P])).toEqual([{ kind: 'PERSONAL', label: '개인', projects: [P] }])
   })
 
   it('개인이 여럿이면 입력 순서대로 모두 개인 묶음', () => {
@@ -35,8 +41,8 @@ describe('groupMailTodoProjects (WP-2972)', () => {
     const A = p('A', 'TEAM')
     const P2 = p('P2', 'PERSONAL')
     expect(groupMailTodoProjects([P1, A, P2])).toEqual([
-      { kind: 'personal', label: '개인', projects: [P1, P2] },
-      { kind: 'team', label: '팀', projects: [A] },
+      { kind: 'PERSONAL', label: '개인', projects: [P1, P2] },
+      { kind: 'TEAM', label: '팀', projects: [A] },
     ])
   })
 

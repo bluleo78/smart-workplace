@@ -87,7 +87,7 @@ function AcceptForm({
   const acceptingIds = useAcceptingMailTodoIds()
   const pending = accept.isPending || acceptingIds.has(item.id)
   const projects = (projectsQuery.data?.content ?? []).filter(canHoldMailTodo)
-  // 개인 프로젝트를 맨 위 「개인」 묶음, 나머지를 기존 순서 「팀」 묶음으로 나눈다(WP-2972).
+  // 개인 프로젝트를 맨 위 「개인」 묶음, 그 아래 「팀」·「접수함」 묶음으로 나눈다(WP-2972).
   const groups = groupMailTodoProjects(projects)
   const [title, setTitle] = useState(item.title)
   const [due, setDue] = useState(item.dueDate ?? '')
