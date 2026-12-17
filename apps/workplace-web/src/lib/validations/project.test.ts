@@ -3,7 +3,7 @@
 // 에러가 실제 UI 에 뜨는지는 project-create-validation(이름)·personal-projects(key) E2E 가 맡는다.
 import { describe, expect, it } from 'vitest';
 
-import { createProjectSchema } from './project';
+import { createProjectSchema, PROJECT_COPY_ITEMS } from './project';
 
 const KEY_ERR = '대문자/숫자 2~10자, 첫 글자는 대문자여야 합니다';
 
@@ -43,5 +43,44 @@ describe('createProjectSchema — key', () => {
 
   it('PERSONAL 은 key 가 없어도 통과한다', () => {
     expect(createProjectSchema.safeParse({ type: 'PERSONAL', name: 'n' }).success).toBe(true);
+  });
+});
+
+describe('createProjectSchema — 설정 가져오기 (WP-2976)', () => {
+  it('원본을 골랐는데 가져올 항목이 없으면 copyItems 오류', () => {
+    const r = createProjectSchema.safeParse({ type: 'TEAM', key: 'AB', name: 'x', sourceKey: 'SRC', copyItems: [] });
+    expect(r.success).toBe(false);
+    if (!r.success) {
+      const issue = r.error.issues.find((i) => i.path[0] === 'copyItems');
+      expect(issue?.message).toBe('가져올 설정을 하나 이상 고르세요');
+    }
+  });
+
+  it('원본이 없으면 copyItems 가 비어도 통과, 기본값은 []', () => {
+    const r = createProjectSchema.safeParse({ type: 'TEAM', key: 'AB', name: 'x', copyItems: [] });
+    expect(r.success).toBe(true);
+    const r2 = createProjectSchema.safeParse({ type: 'TEAM', key: 'AB', name: 'x' });
+    expect(r2.success && r2.data.copyItems).toEqual([]);
+  });
+
+  it('원본과 항목을 함께 주면 통과', () => {
+    expect(
+      createProjectSchema.safeParse({ type: 'OPEN', key: 'AB', name: 'x', sourceKey: 'SRC', copyItems: ['STATUSES'] }).success,
+    ).toBe(true);
+  });
+
+  it('개인 유형에 원본이 남아 있어도(화면이 비우기 전 값) 통과', () => {
+    expect(
+      createProjectSchema.safeParse({ type: 'PERSONAL', name: 'x', sourceKey: 'SRC', copyItems: [] }).success,
+    ).toBe(true);
+  });
+
+  it('PROJECT_COPY_ITEMS 라벨 순서', () => {
+    expect(PROJECT_COPY_ITEMS.map((i) => i.label)).toEqual([
+      '상태', '이슈 유형', '라벨', '구성 요소', '사용자 정의 필드', '이슈 템플릿', '멤버', '워크플로우',
+    ]);
+    expect(PROJECT_COPY_ITEMS.map((i) => i.value)).toEqual([
+      'STATUSES', 'ISSUE_TYPES', 'LABELS', 'COMPONENTS', 'FIELDS', 'TEMPLATES', 'MEMBERS', 'WORKFLOWS',
+    ]);
   });
 });
