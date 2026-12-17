@@ -116,7 +116,7 @@ export default function ConversationsBody({
     return (
       <WidgetEmptyState
         icon={MessageSquare}
-        title="조용합니다 — 새 대화가 없습니다"
+        title="새 대화가 없습니다"
         description="새 메시지가 오면 여기에 모입니다"
         cta={{ label: '새 대화', to: '/chat/new' }}
         testId="dash-chat-empty"

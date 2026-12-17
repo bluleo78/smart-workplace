@@ -300,7 +300,7 @@ describe('계정 추가', () => {
   })
 
   // WP-1790 리뷰 후속 — 실패 결과는 연결 칸을 고쳐도 남긴다(고치는 동안 오류를 봐야 한다). 지금 값이 아니라는 보조 문구만 붙고 저장은 그대로 막힌다.
-  test('연결 테스트 실패 뒤 연결 칸을 고쳐도 오류 줄이 남고, 성공했던 쪽은 통과로 보이지 않으며 「값을 바꿨어요」 안내가 붙는다 (WP-1790)', async () => {
+  test('연결 테스트 실패 뒤 연결 칸을 고쳐도 오류 줄이 남고, 성공했던 쪽은 통과로 보이지 않으며 「값을 바꿨습니다」 안내가 붙는다 (WP-1790)', async () => {
     const { user } = await openMail({ tests: [{ imapOk: true, imapError: null, smtpOk: false, smtpError: 'SMTP 인증 실패' }] })
     await openAdd(user)
     await fillImap(user, 'bad')

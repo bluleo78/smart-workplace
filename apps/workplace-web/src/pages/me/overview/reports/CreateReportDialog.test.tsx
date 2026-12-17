@@ -1,5 +1,5 @@
 // 「보고서 만들기」 창(WP-1486) — 종류별 기본 기간(어제·지난주·지난달), 만들기 요청 본문, 409 이미 있음 → 열기/새로 만들기(force),
-// 만드는 중 3초 폴링 → 「다 만들었어요」·만든 노트 열기, 실패 토스트·다시 시도, 비서 없음이면 만들 수 없음, 저장 위치, 도움말 대상.
+// 만드는 중 3초 폴링 → 「다 만들었습니다」·만든 노트 열기, 실패 토스트·다시 시도, 비서 없음이면 만들 수 없음, 저장 위치, 도움말 대상.
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { http, HttpResponse } from 'msw'
 import { useState } from 'react'

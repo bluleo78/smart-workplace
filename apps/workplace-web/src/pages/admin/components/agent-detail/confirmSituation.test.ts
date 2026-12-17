@@ -19,7 +19,7 @@ describe('confirmSituation', () => {
 
   test('시작 실패는 처리 중 문장과 나뉜다', () => {
     expect(confirmSituation({ name: '개발자', failedOn: true, blocked: false, issueKey: 'WP-1' })).toBe(
-      // 주어 자리라 목적격(을/를)이 아니라 주제격(은/는) — 「WP-1 을 아직 하던 일이에요」 는 문법이 깨진다(WP-2018 리뷰).
+      // 주어 자리라 목적격(을/를)이 아니라 주제격(은/는) — 「WP-1 을 아직 하던 일입니다」 는 문법이 깨진다(WP-2018 리뷰).
       '개발자가 시작에 실패했지만 WP-1 은 아직 하던 일입니다.',
     )
   })
