@@ -176,7 +176,7 @@ class MailDraftCoachingControllerTest extends WebMvcSliceTestBase {
   @Test
   void composeDraft_agentUnavailable_returns503WithoutCode() throws Exception {
     when(aiService.composeDraft(anyLong(), anyLong(), any()))
-        .thenThrow(new MailAiUnavailableException("AI 비서를 사용할 수 없어요."));
+        .thenThrow(new MailAiUnavailableException("AI 비서를 사용할 수 없습니다. 잠시 후 다시 시도해주세요."));
 
     mockMvc
         .perform(

@@ -354,7 +354,7 @@ class WorkProfileServiceTest extends ExternalClientMockedTestBase {
 
     WorkProfileRow row = row(me);
     assertThat(row.status()).isEqualTo(WorkProfileStatus.FAILED);
-    assertThat(row.error()).isEqualTo("AI 비서가 설정되지 않아 분석할 수 없어요");
+    assertThat(row.error()).isEqualTo("AI 비서가 설정되지 않아 분석할 수 없습니다");
     assertThat(row.pendingSince()).isNull();
     verify(client, never()).analyzeWorkProfile(any());
   }

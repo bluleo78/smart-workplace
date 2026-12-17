@@ -408,26 +408,26 @@ describe('업무 프로파일', () => {
 
   test('FAILED 면 오류 문구와 이전 내용', async () => {
     renderTasks('/me/tasks/overview', undefined, {
-      profile: () => createWorkProfile({ status: 'FAILED', error: 'AI 비서가 설정되지 않아 분석할 수 없어요' }),
+      profile: () => createWorkProfile({ status: 'FAILED', error: 'AI 비서가 설정되지 않아 분석할 수 없습니다' }),
     })
     const card = await screen.findByTestId('overview-work-profile')
-    expect(await within(card).findByText('AI 비서가 설정되지 않아 분석할 수 없어요')).toBeInTheDocument()
+    expect(await within(card).findByText('AI 비서가 설정되지 않아 분석할 수 없습니다')).toBeInTheDocument()
     expect(within(card).getByText(createWorkProfile().summary!)).toBeInTheDocument()
     expect(within(card).getByTestId('work-profile-tasks')).toHaveTextContent('기능 개발 12')
   })
 
   test('첫 분석이 실패한 FAILED(0건)는 빈 상태 대신 오류 문구를 보인다', async () => {
     renderTasks('/me/tasks/overview', undefined, {
-      profile: () => ({ ...createEmptyWorkProfile(), status: 'FAILED', error: 'AI 비서가 설정되지 않아 분석할 수 없어요' }),
+      profile: () => ({ ...createEmptyWorkProfile(), status: 'FAILED', error: 'AI 비서가 설정되지 않아 분석할 수 없습니다' }),
     })
     const card = await screen.findByTestId('overview-work-profile')
-    expect(await within(card).findByText('AI 비서가 설정되지 않아 분석할 수 없어요')).toBeInTheDocument()
+    expect(await within(card).findByText('AI 비서가 설정되지 않아 분석할 수 없습니다')).toBeInTheDocument()
     expect(within(card).queryByTestId('overview-work-profile-empty')).toBeNull()
   })
 
   test('결과 없는 FAILED 면 AI 분석 영역(work-profile-ai)은 없고 오류 문구는 보인다', async () => {
     renderTasks('/me/tasks/overview', undefined, {
-      profile: () => ({ ...createEmptyWorkProfile(), status: 'FAILED', error: 'AI 비서가 설정되지 않아 분석할 수 없어요' }),
+      profile: () => ({ ...createEmptyWorkProfile(), status: 'FAILED', error: 'AI 비서가 설정되지 않아 분석할 수 없습니다' }),
     })
     const card = await screen.findByTestId('overview-work-profile')
     expect(await within(card).findByTestId('work-profile-error')).toBeInTheDocument()

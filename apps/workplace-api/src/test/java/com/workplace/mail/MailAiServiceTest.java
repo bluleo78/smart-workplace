@@ -952,7 +952,8 @@ class MailAiServiceTest extends ExternalClientMockedTestBase {
                   .getBytes(StandardCharsets.UTF_8),
               StandardCharsets.UTF_8);
       when(mailClient.replyDraft(any()))
-          .thenThrow(new MailAiUnavailableException("AI 비서를 사용할 수 없어요.", limit503));
+          .thenThrow(
+              new MailAiUnavailableException("AI 비서를 사용할 수 없습니다. 잠시 후 다시 시도해주세요.", limit503));
 
       assertThatThrownBy(() -> mailAiService.replyDraft(userId, msgId))
           .isInstanceOf(MailAiUnavailableException.class);
