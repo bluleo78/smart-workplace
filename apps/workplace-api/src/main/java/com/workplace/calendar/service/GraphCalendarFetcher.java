@@ -16,6 +16,7 @@ import com.workplace.mail.outbound.GraphCalendarClient.GraphCalendar;
 import com.workplace.mail.outbound.GraphCalendarClient.GraphEvent;
 import com.workplace.mail.outbound.GraphCalendarClient.GraphEventAttendee;
 import com.workplace.mail.service.GraphTokenService;
+import com.workplace.mail.util.MailAddresses;
 import com.workplace.user.repository.UserRepository;
 import java.sql.SQLException;
 import java.time.LocalDateTime;
@@ -153,14 +154,35 @@ public class GraphCalendarFetcher implements CalendarFetcher {
     // 내 사서함 주소 — 지우기 전 확인(공유 달력 판정)과 2단계 저장이 같은 값을 쓴다(WP-2990).
     String mailboxOwner = mailboxOwnerAddress(calendars);
 
+    // 공유 달력 판정용 내 사서함 주소 묶음 — 별칭 owner 를 남의 것으로 오판하지 않게 계정의 별칭까지 모은다(WP-2990 리뷰 후속).
+    Set<String> myAddresses = myMailboxAddresses(token, accountId, calendars, mailboxOwner);
+
+    // 달력별 calendarView 를 먼저 모두 읽는다 — 지우기 전 확인에서 다른 달력에 온 일정을 가려내려고(WP-2990 리뷰 후속).
+    List<List<GraphEvent>> views = new ArrayList<>();
+    for (GraphCalendar cal : calendars) {
+      views.add(graphClient.listCalendarView(token, cal.id(), from, to));
+    }
+
+    // 이번 회차 어느 달력이든 calendarView 에 온 일정 id — 지우기 전 확인에서 다른 달력으로 옮겨 간 일정을 가려낸다(WP-2990 리뷰 후속).
+    Set<String> viewedIds = viewedEventIds(views);
+
     // guard: 지울지 확인하지 못해 keep 에만 더할 일정 id 와, 후보 읽기 실패로 prune 을 건너뛸지(WP-2988).
     record CalendarBatch(GraphCalendar calendar, List<GraphEvent> events, PruneGuard guard) {}
     List<CalendarBatch> batches = new ArrayList<>();
-    for (GraphCalendar cal : calendars) {
-      List<GraphEvent> events = graphClient.listCalendarView(token, cal.id(), from, to);
+    for (int c = 0; c < calendars.size(); c++) {
+      GraphCalendar cal = calendars.get(c);
+      List<GraphEvent> events = views.get(c);
       PruneConfirmation confirmed =
           confirmPruneCandidates(
-              token, accountId, cal, isOtherMailbox(cal, mailboxOwner), events, from, to, now);
+              token,
+              accountId,
+              cal,
+              isOtherMailbox(cal, myAddresses),
+              events,
+              viewedIds,
+              from,
+              to,
+              now);
       List<GraphEvent> all = new ArrayList<>(events);
       all.addAll(confirmed.found());
       batches.add(new CalendarBatch(cal, all, confirmed.guard()));
@@ -255,6 +277,10 @@ public class GraphCalendarFetcher implements CalendarFetcher {
    *
    * <p>공유받은 다른 사서함 달력({@link #isOtherMailbox})은 {@code getEvent} 의 /me/events 소속 확인이 늘 404 라 옮긴 일정도
    * 지워진 것으로 보이므로, 소속 확인 없는 {@code getSharedCalendarEvent} 로 조회한다(WP-2990).
+   *
+   * <p>단건 조회로 찾았어도 그 일정이 이번 회차 calendarView 에 왔으면(viewedIds — 후보는 이 달력 view 에 없으니 다른 달력에 온 것) 이
+   * 달력에서는 지운다 — 공유 달력 A 에서 B 로 옮긴 일정은 Exchange id 가 사서함 전역이라 A 경로로도 읽혀, 남기면 A·B 두 곳에 같은 일정이
+   * 보인다(WP-2990 리뷰 후속).
    */
   private PruneConfirmation confirmPruneCandidates(
       String token,
@@ -262,6 +288,7 @@ public class GraphCalendarFetcher implements CalendarFetcher {
       GraphCalendar cal,
       boolean otherMailbox,
       List<GraphEvent> events,
+      Set<String> viewedIds,
       OffsetDateTime from,
       OffsetDateTime to,
       OffsetDateTime now) {
@@ -320,7 +347,7 @@ public class GraphCalendarFetcher implements CalendarFetcher {
                 ? graphClient.getSharedCalendarEvent(token, cal.id(), externalId)
                 : graphClient.getEvent(token, cal.id(), externalId);
         GraphEvent evt = looked.orElse(null);
-        if (evt != null && !evt.isCancelled()) {
+        if (evt != null && !evt.isCancelled() && !viewedIds.contains(evt.id())) {
           if (externalId.equals(evt.id())) {
             found.add(evt);
           } else {
@@ -328,7 +355,7 @@ public class GraphCalendarFetcher implements CalendarFetcher {
             protectedIds.add(externalId);
           }
         }
-        // empty(404)·취소: 정말 지워진 일정 — 그대로 prune 한다.
+        // empty(404)·취소·다른 달력으로 옮겨 그쪽 calendarView 에 온 일정: 이 달력에서는 그대로 prune 한다.
       } catch (GraphHttpException e) {
         if (e.status() == 401 || e.status() == 429) {
           // 토큰 만료·호출 제한은 뒤 후보도 같은 결과일 것이므로 멈추고, 남은 후보(지금 것 포함)를 모두 남긴다.
@@ -704,17 +731,66 @@ public class GraphCalendarFetcher implements CalendarFetcher {
   }
 
   /**
-   * 공유받은 다른 사서함 달력인가(WP-2990) — 기본 달력이 아니고, owner 주소와 내 사서함 주소가 둘 다 있으며 서로 다를 때만 true(대소문자·앞뒤 공백
-   * 무시). {@link #isOwnMailbox} 와 달리 모르면 false 다 — 내 것으로 보고 소속 확인(getEvent)을 해야 남의 일정을 잘못 upsert 하지
-   * 않는 안전한 쪽이기 때문이다. 가정: 내 보조 달력도 owner 를 기본 달력과 같은 주소로 돌려준다 — 별칭·UPN 으로 다르게 돌려주면 공유로 잘못 갈라 소속 확인을
-   * 건너뛰고, 지운 편지함에 남아 달력 경로로 읽히는 일정이 Works 에 남을 수 있다(지우는 쪽이 아니라 남는 쪽).
+   * 공유받은 다른 사서함 달력인가(WP-2990) — 기본 달력이 아니고, owner 주소를 알며 내 사서함 주소 묶음({@link #myMailboxAddresses})
+   * 어디에도 없을 때만 true(대소문자·앞뒤 공백 무시). {@link #isOwnMailbox} 와 달리 모르면 false 다 — 내 것으로 보고 소속
+   * 확인(getEvent)을 해야 남의 일정을 잘못 upsert 하지 않는 안전한 쪽이기 때문이다. 주소 묶음에 별칭(proxyAddresses)까지 넣는 것은 내 보조
+   * 달력이 owner 를 별칭으로 돌려줄 때 공유로 오판하지 않게 하려는 것이다(WP-2990 리뷰 후속).
+   *
+   * @param myAddresses 정규화(소문자·앞뒤 공백 제거)한 내 사서함 주소들 — 비면 내 주소를 모르는 것
    */
-  static boolean isOtherMailbox(GraphCalendar cal, String mailboxOwner) {
+  static boolean isOtherMailbox(GraphCalendar cal, Set<String> myAddresses) {
     if (cal.isDefaultCalendar() || cal.owner() == null) return false;
-    String owner = Texts.blankToNull(cal.owner().address());
-    String mine = Texts.blankToNull(mailboxOwner);
-    if (owner == null || mine == null) return false;
-    return !Texts.equalsStrippedIgnoreCase(owner, mine);
+    String owner = normalizeAddress(cal.owner().address());
+    if (owner == null || myAddresses.isEmpty()) return false;
+    return !myAddresses.contains(owner);
+  }
+
+  /**
+   * 내 사서함 주소 묶음(WP-2990 리뷰 후속) — 기본 달력 owner 주소에, 그것과 다른 owner 의 달력이 있을 때만 Graph /me 의
+   * mail·UPN·별칭(proxyAddresses)을 더한다(공유 달력이 없는 계정은 호출을 늘리지 않는다). Works 메일 계정에 저장한 주소는 넣지 않는다 — 다른
+   * 사서함 주소로 등록된 계정이면 그 사서함의 공유 달력을 내 것으로 잘못 볼 수 있다({@link #mailboxOwnerAddress} 와 같은 까닭). /me 를 읽지
+   * 못하면(권한·일시 오류) 기본 달력 owner 만으로 판정한다 — 비우면 공유 달력이 모두 내 것으로 보여 WP-2990 이전처럼 옮긴 동료 일정이 지워지기 때문이다.
+   * 기본 달력 owner 를 모르면 내 주소를 모르는 것으로 보고 빈 묶음을 돌린다(공유 판정 안 함 — 옛 동작).
+   */
+  private Set<String> myMailboxAddresses(
+      String token, long accountId, List<GraphCalendar> calendars, String mailboxOwner) {
+    Set<String> mine = new HashSet<>();
+    String owner = normalizeAddress(mailboxOwner);
+    if (owner == null) return mine;
+    mine.add(owner);
+    boolean anyOther = calendars.stream().anyMatch(cal -> isOtherMailbox(cal, mine));
+    if (!anyOther) return mine;
+    try {
+      for (String address : graphClient.getMyMailboxAddresses(token)) {
+        String normalized = normalizeAddress(address);
+        if (normalized != null) mine.add(normalized);
+      }
+    } catch (RuntimeException e) {
+      log.warn(
+          "Graph 내 사서함 별칭 읽기 실패, 기본 달력 owner 로만 공유 달력을 판정: accountId={} error={}",
+          accountId,
+          e.getClass().getSimpleName());
+    }
+    return mine;
+  }
+
+  /** 주소 비교용 정규화 — 메일 주소 규칙(MailAddresses.normalize: 앞뒤 공백 제거·소문자)을 따르고 비었으면 null. */
+  private static String normalizeAddress(String address) {
+    return Texts.blankToNull(MailAddresses.normalize(address));
+  }
+
+  /**
+   * 모든 달력의 calendarView 에 온 취소 아닌 일정 id(WP-2990 리뷰 후속) — 한 회차에 한 번 만든다. 지울 후보는 자기 달력 view 에 없는 id
+   * 라, 이 묶음에 있으면 다른 달력으로 옮겨 간 일정이다.
+   */
+  static Set<String> viewedEventIds(List<List<GraphEvent>> views) {
+    Set<String> ids = new HashSet<>();
+    for (List<GraphEvent> view : views) {
+      for (GraphEvent evt : view) {
+        if (!evt.isCancelled() && evt.id() != null) ids.add(evt.id());
+      }
+    }
+    return ids;
   }
 
   /** CRLF·CR → LF 로 맞추고 NUL(Postgres 텍스트에 저장 불가)을 지운 뒤 앞뒤 공백을 자른다. null 은 빈 문자열. */

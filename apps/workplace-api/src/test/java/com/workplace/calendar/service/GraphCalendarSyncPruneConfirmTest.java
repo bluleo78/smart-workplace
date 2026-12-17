@@ -35,6 +35,7 @@ import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
+import java.util.Set;
 import java.util.stream.Stream;
 import org.jooq.DSLContext;
 import org.junit.jupiter.api.AfterEach;
@@ -334,13 +335,127 @@ class GraphCalendarSyncPruneConfirmTest extends ExternalClientMockedTestBase {
   }
 
   @Test
-  @DisplayName("isOtherMailbox — 기본 달력·owner 모름·내 주소 모름·대소문자/공백만 다름은 내 것, 다른 주소만 남의 것")
+  @DisplayName("isOtherMailbox — 기본 달력·owner 모름·내 주소 모름·대소문자/공백만 다름·별칭은 내 것, 묶음에 없는 주소만 남의 것")
   void isOtherMailbox_table() {
-    assertThat(GraphCalendarFetcher.isOtherMailbox(calOf(true, "b@x"), "a@x")).isFalse();
-    assertThat(GraphCalendarFetcher.isOtherMailbox(calOf(false, null), "a@x")).isFalse();
-    assertThat(GraphCalendarFetcher.isOtherMailbox(calOf(false, "b@x"), null)).isFalse();
-    assertThat(GraphCalendarFetcher.isOtherMailbox(calOf(false, " A@X "), "a@x")).isFalse();
-    assertThat(GraphCalendarFetcher.isOtherMailbox(calOf(false, "b@x"), "a@x")).isTrue();
+    Set<String> mine = Set.of("a@x", "alias@x");
+    assertThat(GraphCalendarFetcher.isOtherMailbox(calOf(true, "b@x"), mine)).isFalse();
+    assertThat(GraphCalendarFetcher.isOtherMailbox(calOf(false, null), mine)).isFalse();
+    assertThat(GraphCalendarFetcher.isOtherMailbox(calOf(false, "b@x"), Set.of())).isFalse();
+    assertThat(GraphCalendarFetcher.isOtherMailbox(calOf(false, " A@X "), mine)).isFalse();
+    assertThat(GraphCalendarFetcher.isOtherMailbox(calOf(false, "Alias@X"), mine)).isFalse();
+    assertThat(GraphCalendarFetcher.isOtherMailbox(calOf(false, "b@x"), mine)).isTrue();
+  }
+
+  /** 기본 달력과 별칭 주소를 owner 로 돌려주는 내 보조 달력 "own2" 에 일정을 넣는 첫 동기화. */
+  private GraphCalendar aliasSecondaryFirstSync(GraphEvent evt) {
+    GraphCalendar mine =
+        new GraphCalendar(
+            CAL_ID, "업무", "lightBlue", "", true, true, new GraphEmail("나", ownerEmail));
+    GraphCalendar secondary =
+        new GraphCalendar(
+            "own2", "프로젝트", "lightBlue", "", false, true, new GraphEmail("나", "alias@corp.test"));
+    when(graphClient.listCalendars(TOKEN)).thenReturn(List.of(mine, secondary));
+    stubView();
+    when(graphClient.listCalendarView(eq(TOKEN), eq("own2"), any(), any()))
+        .thenReturn(List.of(evt));
+    fetcher.sync(ownerId, accountId, account());
+    ageStoredRows();
+    when(graphClient.listCalendarView(eq(TOKEN), eq("own2"), any(), any())).thenReturn(List.of());
+    return secondary;
+  }
+
+  @Test
+  @DisplayName("owner 가 내 별칭 주소인 보조 달력은 공유로 보지 않고 소속 확인(getEvent)을 한다(WP-2990 리뷰 후속)")
+  void aliasOwnerSecondaryCalendar_usesMembershipCheck() {
+    OffsetDateTime now = OffsetDateTime.now(ZoneOffset.UTC).truncatedTo(ChronoUnit.SECONDS);
+    when(graphClient.getMyMailboxAddresses(TOKEN))
+        .thenReturn(Set.of(ownerEmail, " Alias@Corp.Test "));
+    aliasSecondaryFirstSync(
+        event("evt-own2", now.plusDays(1), now.plusDays(1).plusHours(1), false));
+
+    when(graphClient.getEvent(TOKEN, "own2", "evt-own2")).thenReturn(Optional.empty());
+    fetcher.sync(ownerId, accountId, account());
+
+    verify(graphClient).getEvent(TOKEN, "own2", "evt-own2");
+    verify(graphClient, never()).getSharedCalendarEvent(any(), any(), any());
+    assertThat(storedEventIds()).isEmpty();
+  }
+
+  @Test
+  @DisplayName("내 별칭을 읽지 못하면 기본 달력 owner 로만 판정해 공유 달력의 옮긴 일정을 지키며 동기화는 이어 간다")
+  void myAddressesReadFails_sharedCalendarStillSkipsMembershipCheck() {
+    OffsetDateTime now = OffsetDateTime.now(ZoneOffset.UTC).truncatedTo(ChronoUnit.SECONDS);
+    when(graphClient.getMyMailboxAddresses(TOKEN)).thenThrow(new GraphHttpException(403));
+    sharedFirstSync(event("evt-sh", now.plusDays(1), now.plusDays(1).plusHours(1), false));
+
+    OffsetDateTime newStart = now.plusDays(200);
+    when(graphClient.getSharedCalendarEvent(TOKEN, "shared", "evt-sh"))
+        .thenReturn(Optional.of(event("evt-sh", newStart, newStart.plusHours(1), false)));
+    fetcher.sync(ownerId, accountId, account());
+
+    assertThat(storedEventIds()).containsExactly("evt-sh");
+    verify(graphClient, never()).getEvent(any(), eq("shared"), any());
+  }
+
+  @Test
+  @DisplayName("공유 달력이 없으면 내 별칭(/me)을 읽지 않는다")
+  void noSharedCalendar_doesNotReadMyAddresses() {
+    OffsetDateTime now = OffsetDateTime.now(ZoneOffset.UTC).truncatedTo(ChronoUnit.SECONDS);
+    when(graphClient.listCalendars(TOKEN))
+        .thenReturn(
+            List.of(
+                new GraphCalendar(
+                    CAL_ID, "업무", "lightBlue", "", true, true, new GraphEmail("나", ownerEmail))));
+    firstSync(event("evt-1", now.plusDays(1), now.plusDays(1).plusHours(1), false));
+
+    verify(graphClient, never()).getMyMailboxAddresses(any());
+  }
+
+  @Test
+  @DisplayName(
+      "공유 달력 A 에서 B 로 옮겨 B 의 calendarView 에 온 일정은 A 경로 단건 조회로 찾아도 A 에서 지워 한 번만 보인다(WP-2990 리뷰 후속)")
+  void sharedCalendar_movedToOtherCalendar_isNotDuplicated() {
+    OffsetDateTime now = OffsetDateTime.now(ZoneOffset.UTC).truncatedTo(ChronoUnit.SECONDS);
+    GraphEvent evt = event("evt-sh", now.plusDays(1), now.plusDays(1).plusHours(1), false);
+    GraphCalendar mine =
+        new GraphCalendar(
+            CAL_ID, "업무", "lightBlue", "", true, true, new GraphEmail("나", ownerEmail));
+    GraphCalendar sharedA =
+        new GraphCalendar(
+            "shared",
+            "동료 A",
+            "lightBlue",
+            "",
+            false,
+            false,
+            new GraphEmail("동료", "colleague@other.test"));
+    GraphCalendar sharedB =
+        new GraphCalendar(
+            "shared-b",
+            "동료 B",
+            "lightGreen",
+            "",
+            false,
+            false,
+            new GraphEmail("동료", "colleague@other.test"));
+    when(graphClient.listCalendars(TOKEN)).thenReturn(List.of(mine, sharedA, sharedB));
+    stubView();
+    when(graphClient.listCalendarView(eq(TOKEN), eq("shared"), any(), any()))
+        .thenReturn(List.of(evt));
+    when(graphClient.listCalendarView(eq(TOKEN), eq("shared-b"), any(), any()))
+        .thenReturn(List.of());
+    fetcher.sync(ownerId, accountId, account());
+    ageStoredRows();
+
+    // A→B 로 옮김: A 의 calendarView 에서 빠지고 B 에 온다. Exchange id 가 사서함 전역이라 A 경로 단건 조회로도 읽힌다.
+    when(graphClient.listCalendarView(eq(TOKEN), eq("shared"), any(), any())).thenReturn(List.of());
+    when(graphClient.listCalendarView(eq(TOKEN), eq("shared-b"), any(), any()))
+        .thenReturn(List.of(evt));
+    when(graphClient.getSharedCalendarEvent(TOKEN, "shared", "evt-sh"))
+        .thenReturn(Optional.of(evt));
+    fetcher.sync(ownerId, accountId, account());
+
+    assertThat(storedEventIds()).containsExactly("evt-sh");
   }
 
   /** 기본 달력(내 사서함, 일정 없음)과 동료에게 공유받은 달력 "shared" 를 돌려주게 한다. */
