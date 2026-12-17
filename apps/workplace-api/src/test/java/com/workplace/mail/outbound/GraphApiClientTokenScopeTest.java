@@ -192,6 +192,23 @@ class GraphApiClientTokenScopeTest {
   }
 
   @Test
+  void openStream_follows_308_redirect() throws Exception {
+    // 영구 리다이렉트(308)도 따라간다(리뷰 후속)
+    HttpResponse<InputStream> redirect =
+        streamResp(308, new byte[0], Map.of("Location", List.of("https://dl.example/y")));
+    HttpResponse<InputStream> ok = streamResp(200, "z".getBytes(StandardCharsets.UTF_8), Map.of());
+    HttpClient http = mock(HttpClient.class);
+    doReturn(redirect).doReturn(ok).when(http).send(any(), any());
+
+    GraphApiClient.GraphStream s = api(http).openStream("tok", "/drives/d/items/i/content");
+
+    assertThat(new String(s.body().readAllBytes(), StandardCharsets.UTF_8)).isEqualTo("z");
+    List<HttpRequest> reqs = sent(http, 2);
+    assertThat(reqs.get(1).uri().toString()).isEqualTo("https://dl.example/y");
+    assertThat(reqs.get(1).headers().firstValue("Authorization")).isEmpty();
+  }
+
+  @Test
   void openStream_403_throws_graph_http() throws Exception {
     HttpResponse<InputStream> forbidden = streamResp(403, "{}".getBytes(), Map.of());
     HttpClient http = mock(HttpClient.class);

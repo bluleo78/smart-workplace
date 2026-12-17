@@ -1,6 +1,7 @@
 package com.workplace.drive.m365;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.startsWith;
@@ -9,11 +10,11 @@ import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.authentication;
-import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.asyncDispatch;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
+import com.workplace.drive.m365.exception.SharePointContentAbortedException;
 import com.workplace.global.security.EncryptionService;
 import com.workplace.mail.exception.AadTokenException;
 import com.workplace.mail.exception.GraphHttpException;
@@ -23,10 +24,13 @@ import com.workplace.mail.repository.EmailAccountRepository;
 import com.workplace.support.ExternalClientMockedTestBase;
 import com.workplace.support.TestFixtures;
 import java.io.ByteArrayInputStream;
+import java.io.IOException;
+import java.io.InputStream;
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
 import java.time.OffsetDateTime;
 import java.util.List;
+import java.util.concurrent.atomic.AtomicBoolean;
 import org.jooq.DSLContext;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
@@ -432,13 +436,9 @@ class M365DriveItemsIntegrationTest extends ExternalClientMockedTestBase {
         .andExpect(status().isNotFound());
   }
 
-  /** 내용 요청을 보내고 비동기 스트리밍이면 asyncDispatch 로 끝까지 받는다. */
+  /** 내용 요청을 보내고 응답을 받는다(동기 스트리밍이라 한 번에 끝난다). */
   private MockHttpServletResponse stream(MockHttpServletRequestBuilder req) throws Exception {
-    MvcResult started = mvc.perform(req).andReturn();
-    if (started.getRequest().isAsyncStarted()) {
-      return mvc.perform(asyncDispatch(started)).andReturn().getResponse();
-    }
-    return started.getResponse();
+    return mvc.perform(req).andReturn().getResponse();
   }
 
   @Test
@@ -542,6 +542,135 @@ class M365DriveItemsIntegrationTest extends ExternalClientMockedTestBase {
 
     assertThat(res.getStatus()).isEqualTo(200);
     assertThat(res.getContentType()).startsWith("application/octet-stream");
+  }
+
+  @Test
+  void xml_subtypes_and_xsl_are_forced_to_attachment() throws Exception {
+    long user = setup();
+    // +xml 하위 형식 전체(atom·rss 등)와 xsl 도 브라우저가 문서로 해석할 수 있어 첨부로 내린다(리뷰 후속)
+    for (String type : List.of("application/atom+xml", "application/rss+xml", "text/xsl")) {
+      stubContent("a.xml", type);
+      MockHttpServletResponse res =
+          stream(get(BASE + "/items/F/content").with(authentication(as(user))));
+      assertThat(res.getHeader("Content-Disposition")).as(type).startsWith("attachment");
+    }
+  }
+
+  @Test
+  void content_streams_synchronously_and_closes_graph_stream() throws Exception {
+    long user = setup();
+    stub(A, "/drives/d1/items/F?", file("F", "큰파일.zip"));
+    AtomicBoolean closed = new AtomicBoolean();
+    ByteArrayInputStream body =
+        new ByteArrayInputStream("abc".getBytes(StandardCharsets.UTF_8)) {
+          @Override
+          public void close() {
+            closed.set(true);
+          }
+        };
+    when(graphApiClient.openStream(eq("sp-" + A), startsWith("/drives/d1/items/F/content")))
+        .thenReturn(new GraphApiClient.GraphStream(body, "application/zip", 3L));
+
+    MvcResult result =
+        mvc.perform(get(BASE + "/items/F/content").with(authentication(as(user)))).andReturn();
+
+    // 비동기로 넘기지 않아 전역 비동기 제한(300초)에 큰 다운로드가 잘리지 않고, 복사 뒤 Graph 스트림을 닫는다(리뷰 후속)
+    assertThat(result.getRequest().isAsyncStarted()).isFalse();
+    assertThat(result.getResponse().getContentAsString()).isEqualTo("abc");
+    assertThat(result.getResponse().getContentLengthLong()).isEqualTo(3L);
+    assertThat(closed).isTrue();
+  }
+
+  /** 앞 {@code okBytes} 바이트를 내준 뒤 읽기에서 실패하는 원본 — 멈춘 원본의 읽기 제한·Graph 연결 끊김을 흉내 낸다. */
+  private static InputStream failingAfter(int okBytes) {
+    return new InputStream() {
+      private int read;
+
+      @Override
+      public int read() throws IOException {
+        if (read >= okBytes) {
+          throw new IOException("idle timeout");
+        }
+        read++;
+        return 'a';
+      }
+    };
+  }
+
+  @Test
+  void content_read_failure_before_first_byte_resets_headers_to_json_error() throws Exception {
+    long user = setup();
+    stub(A, "/drives/d1/items/F?", file("F", "계획.pdf"));
+    when(graphApiClient.openStream(eq("sp-" + A), startsWith("/drives/d1/items/F/content")))
+        .thenReturn(new GraphApiClient.GraphStream(failingAfter(0), "application/pdf", 10L));
+
+    MockHttpServletResponse res =
+        stream(get(BASE + "/items/F/content?download=true").with(authentication(as(user))));
+
+    // 첫 바이트 전 실패는 writeHeaders 가 붙인 첨부 파일명·길이·타입을 지우고 500 JSON 으로 나간다 — 오류 본문이 원본 이름의 파일로 저장되지
+    // 않게(리뷰 후속)
+    assertThat(res.getStatus()).isEqualTo(500);
+    assertThat(res.getHeader("Content-Disposition")).isNull();
+    assertThat(res.getHeader("Content-Length")).isNull();
+    assertThat(res.getContentType()).startsWith("application/json");
+    // response.reset() 을 쓰지 않아 전역 보안 헤더는 남는다
+    assertThat(res.getHeader("X-Content-Type-Options")).isEqualTo("nosniff");
+  }
+
+  @Test
+  void content_read_failure_after_commit_aborts_connection_without_json() throws Exception {
+    long user = setup();
+    stub(A, "/drives/d1/items/F?", file("F", "계획.docx"));
+    // 응답 버퍼(4096)를 넘겨 커밋된 뒤 원본 읽기가 실패한다 — 길이를 싣지 않는 PDF 변환
+    when(graphApiClient.openStream(eq("sp-" + A), startsWith("/drives/d1/items/F/content")))
+        .thenReturn(new GraphApiClient.GraphStream(failingAfter(10_000), "application/pdf", null));
+
+    // 커밋 뒤 실패는 삼키지 않고(정상 완료로 보이지 않게) 전역 핸들러가 JSON 을 쓰지 않고 다시 던져 연결이 끊긴다(리뷰 후속)
+    assertThatThrownBy(
+            () ->
+                mvc.perform(
+                    get(BASE + "/items/F/content?format=pdf").with(authentication(as(user)))))
+        .isInstanceOf(SharePointContentAbortedException.class);
+  }
+
+  @Test
+  void root_drive_name_failure_falls_back_to_root_name() throws Exception {
+    long user = setup();
+    // 드라이브 메타가 503 이어도 루트 목록은 실패하지 않고 Graph 의 루트 이름을 쓴다(리뷰 후속)
+    when(graphApiClient.get(eq("sp-" + A), startsWith("/drives/d1?"), eq(JsonNode.class)))
+        .thenThrow(new GraphHttpException(503, "serviceNotAvailable"));
+    stub(A, "/drives/d1/root/children", "{\"value\":[]}");
+
+    mvc.perform(get(BASE + "/children").with(authentication(as(user))))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.folder.name").value("root"))
+        .andExpect(jsonPath("$.items.length()").value(0));
+  }
+
+  @Test
+  void item_id_is_encoded_as_path_segment() throws Exception {
+    long user = setup();
+    stub(
+        A,
+        "/drives/d1/items/a%20b%3Ac?",
+        "{\"id\":\"a b:c\",\"name\":\"폴더\",\"folder\":{\"childCount\":0},"
+            + "\"parentReference\":{\"id\":\"R\"}}");
+    stub(A, "/drives/d1/items/a%20b%3Ac/children", "{\"value\":[]}");
+    stub(A, "/drives/d1/items/R?", ROOT);
+
+    // 공백은 + 가 아니라 %20, 콜론은 Graph 경로 문법으로 읽히지 않게 %3A(리뷰 후속)
+    mvc.perform(get(BASE + "/children").param("itemId", "a b:c").with(authentication(as(user))))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.folder.name").value("폴더"));
+  }
+
+  @Test
+  void dot_segment_item_id_is_404() throws Exception {
+    long user = setup();
+
+    mvc.perform(get(BASE + "/children").param("itemId", "..").with(authentication(as(user))))
+        .andExpect(status().isNotFound())
+        .andExpect(jsonPath("$.errors.code").value("SHAREPOINT_NOT_FOUND"));
   }
 
   @Test

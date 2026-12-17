@@ -9,6 +9,7 @@ import com.workplace.drive.m365.exception.SharePointForbiddenException;
 import com.workplace.drive.m365.exception.SharePointNotFoundException;
 import com.workplace.mail.exception.EmailAccountNotFoundException;
 import com.workplace.mail.exception.GraphHttpException;
+import com.workplace.mail.exception.MailSyncException;
 import com.workplace.mail.exception.SharePointConsentRequiredException;
 import com.workplace.mail.outbound.GraphApiClient;
 import com.workplace.mail.outbound.GraphApiClient.GraphStream;
@@ -194,10 +195,24 @@ public class SharePointItemService {
     return e;
   }
 
-  /** 라이브러리(드라이브) 이름 — 못 읽으면 fallback 을 쓴다. */
+  /**
+   * 라이브러리(드라이브) 이름 — 못 읽으면(드라이브 메타 403·404·429·5xx·네트워크 오류) fallback 을 쓴다. 이름은 꾸밈이라 이 조회 하나로 루트 목록
+   * 전체를 실패시키지 않는다(WP-2991 리뷰 후속). 401 만은 {@link SharePointTokenCall} 이 다시 시도하게 올린다.
+   */
   private String driveName(String token, String driveId, String fallback) {
-    JsonNode d =
-        graph.get(token, "/drives/" + GraphPager.enc(driveId) + "?$select=name", JsonNode.class);
+    JsonNode d;
+    try {
+      d = graph.get(token, "/drives/" + GraphPager.enc(driveId) + "?$select=name", JsonNode.class);
+    } catch (GraphHttpException e) {
+      if (e.status() == 401) {
+        throw e;
+      }
+      log.warn("SharePoint 드라이브 이름 조회 실패, 기본 이름 사용: status={}", e.status());
+      return fallback;
+    } catch (MailSyncException e) {
+      log.warn("SharePoint 드라이브 이름 조회 실패, 기본 이름 사용: cause={}", e.getClass().getSimpleName());
+      return fallback;
+    }
     String name = d == null ? "" : d.path("name").asString("");
     return name.isEmpty() ? fallback : name;
   }

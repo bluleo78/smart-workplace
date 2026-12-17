@@ -5,6 +5,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.workplace.audit.exception.AuditLogExportAbortedException;
 import com.workplace.drive.exception.DriveInvalidTargetException;
+import com.workplace.drive.m365.exception.SharePointContentAbortedException;
 import com.workplace.file.exception.FileBlobMissingException;
 import com.workplace.file.exception.FileNotFoundException;
 import com.workplace.file.exception.FileSizeLimitExceededException;
@@ -54,6 +55,14 @@ class GlobalExceptionHandlerTest {
     AuditLogExportAbortedException ex =
         new AuditLogExportAbortedException(new RuntimeException("boom"));
     assertThatThrownBy(() -> handler.handleAuditLogExportAborted(ex)).isSameAs(ex);
+  }
+
+  @Test
+  void SharePoint_내용_중계_중단은_오류_본문을_쓰지_않고_다시_던진다() {
+    // WP-2991 리뷰 후속 — 이미 커밋된 내용 응답에 JSON 을 붙이지 않고 연결이 끊기도록 그대로 던진다.
+    SharePointContentAbortedException ex =
+        new SharePointContentAbortedException(new IOException("idle timeout"));
+    assertThatThrownBy(() -> handler.handleSharePointContentAborted(ex)).isSameAs(ex);
   }
 
   @Test

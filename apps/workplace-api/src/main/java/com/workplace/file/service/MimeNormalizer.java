@@ -136,12 +136,13 @@ public final class MimeNormalizer {
 
   /**
    * 브라우저가 문서로 렌더링해 스크립트를 돌릴 수 있는 형식인지 — html·xml 계열(text/xml·application/xml·모든 *+xml, svg·xhtml
-   * 포함). CSP sandbox 없이 inline 서빙되는 곳에는 이 MIME 으로 저장하지 않는다.
+   * 포함)과 xsl 스타일시트(text/xsl — WP-2991). CSP sandbox 없이 inline 서빙되는 곳에는 이 MIME 으로 저장하지 않는다.
    */
   public static boolean isActiveDocumentMime(String mime) {
     return mime.equals("text/html")
         || mime.equals("text/xml")
         || mime.equals("application/xml")
+        || mime.equals("text/xsl")
         || mime.endsWith("+xml");
   }
 

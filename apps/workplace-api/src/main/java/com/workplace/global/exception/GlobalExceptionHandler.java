@@ -20,6 +20,7 @@ import com.workplace.cycle.exception.CycleNotFoundException;
 import com.workplace.cycle.exception.InvalidCycleDateRangeException;
 import com.workplace.cycle.exception.InvalidCycleForProjectException;
 import com.workplace.cycle.exception.InvalidCycleStatusException;
+import com.workplace.drive.m365.exception.SharePointContentAbortedException;
 import com.workplace.file.exception.FileBlobMissingException;
 import com.workplace.file.exception.FileNotFoundException;
 import com.workplace.file.exception.FileSizeLimitExceededException;
@@ -2495,6 +2496,16 @@ public class GlobalExceptionHandler {
   @ExceptionHandler(AuditLogExportAbortedException.class)
   public void handleAuditLogExportAborted(AuditLogExportAbortedException ex)
       throws AuditLogExportAbortedException {
+    throw ex;
+  }
+
+  /**
+   * SharePoint 내용 중계가 응답을 보내기 시작한 뒤 원본 읽기가 실패한 경우(WP-2991 리뷰 후속). 감사 로그 내보내기 중단과 같은 까닭으로 JSON 본문을
+   * 쓰지 않고 다시 던져 연결을 끊는다 — 길이 없는 PDF 변환이 잘린 채 완료로 저장되지 않게. 원인은 컨트롤러가 이미 로그로 남겼다.
+   */
+  @ExceptionHandler(SharePointContentAbortedException.class)
+  public void handleSharePointContentAborted(SharePointContentAbortedException ex)
+      throws SharePointContentAbortedException {
     throw ex;
   }
 
