@@ -1,7 +1,7 @@
-import { render, screen } from '@testing-library/react';
+import { act, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { CHUNK_RELOAD_KEY, markChunkReload } from '@/lib/chunkLoadError';
 
@@ -272,5 +272,139 @@ describe('PageErrorBoundary 홈으로', () => {
     expect(await screen.findByText('페이지를 불러오는 중 문제가 발생했습니다')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: '다시 시도' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: '홈으로' })).toBeInTheDocument();
+  });
+});
+
+describe('PageErrorBoundary 오프라인 다시 시도 (WP-2965)', () => {
+  const OFFLINE_MESSAGE = '인터넷에 연결되어 있지 않습니다. 연결되면 자동으로 다시 불러옵니다.';
+  const chunkError = () => new TypeError('Failed to fetch dynamically imported module: http://x/a.js');
+
+  let reload: ReturnType<typeof vi.fn>;
+  /** navigator.onLine 이 돌려줄 값 — 테스트가 바꾸면 이후 읽는 값이 바뀐다. 처음은 오프라인. */
+  let online: { value: boolean };
+
+  beforeEach(() => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    reload = mockReload();
+    online = { value: false };
+    vi.spyOn(navigator, 'onLine', 'get').mockImplementation(() => online.value);
+  });
+
+  /** 연결이 돌아온 것처럼 online 이벤트를 내고, 그 뒤의 마이크로태스크(대기 Promise)까지 흘린다. */
+  async function goOnline() {
+    online.value = true;
+    await act(async () => {
+      window.dispatchEvent(new Event('online'));
+    });
+  }
+
+  const retry = () => userEvent.click(screen.getByRole('button', { name: '다시 시도' }));
+
+  function renderBoundary() {
+    return render(
+      <MemoryRouter>
+        <PageErrorBoundary>
+          <Thrower error={chunkError()} shouldThrow={{ current: true }} />
+        </PageErrorBoundary>
+      </MemoryRouter>,
+    );
+  }
+
+  it('대기 전에도 안내 문단이 라이브 영역(status)이고, 다시 시도 뒤 같은 영역의 글만 오프라인 안내로 바뀐다', async () => {
+    renderBoundary();
+
+    const region = screen.getByRole('status');
+    expect(region).toHaveTextContent('일시적인 오류가 발생했습니다. 다시 시도하거나 홈으로 돌아갈 수 있습니다.');
+
+    await retry();
+
+    expect(screen.getByRole('status')).toBe(region);
+    expect(region).toHaveTextContent(OFFLINE_MESSAGE);
+  });
+
+  it('오프라인이면 새로고침하지 않고 오류 화면에 머물며 연결 안내를 보인다', async () => {
+    renderBoundary();
+
+    await retry();
+
+    expect(reload).not.toHaveBeenCalled();
+    expect(screen.getByRole('status')).toHaveTextContent(OFFLINE_MESSAGE);
+    expect(screen.getByText('페이지를 불러오는 중 문제가 발생했습니다')).toBeInTheDocument();
+  });
+
+  it('오프라인에서 누른 뒤 연결되면 새로고침하고 새로고침 표시를 남긴다', async () => {
+    renderBoundary();
+    await retry();
+
+    await goOnline();
+
+    await waitFor(() => expect(reload).toHaveBeenCalledTimes(1));
+    expect(window.sessionStorage.getItem(CHUNK_RELOAD_KEY)).not.toBeNull();
+  });
+
+  it('기다리는 중 다시 눌러도 연결되면 한 번만 새로고침한다', async () => {
+    renderBoundary();
+    await retry();
+    await retry();
+
+    await goOnline();
+
+    await waitFor(() => expect(reload).toHaveBeenCalledTimes(1));
+    await act(async () => {});
+    expect(reload).toHaveBeenCalledTimes(1);
+  });
+
+  it('기다리는 중 online 이벤트 없이 연결된 뒤 다시 누르면 바로 한 번만 새로고침한다', async () => {
+    renderBoundary();
+    await retry();
+
+    // 이벤트를 놓친 채 연결이 돌아온 경우 — 사용자가 다시 누르면 기다리지 않고 바로 새로고침한다
+    online.value = true;
+    await retry();
+    expect(reload).toHaveBeenCalledTimes(1);
+
+    // 남은 대기가 뒤늦은 online 이벤트에 또 새로고침하지 않는다
+    await goOnline();
+    expect(reload).toHaveBeenCalledTimes(1);
+  });
+
+  it('기다리는 중 「홈으로」를 누르면 연결돼도 새로고침하지 않는다', async () => {
+    function ChunkThrower() {
+      const { pathname } = useLocation();
+      if (pathname === '/broken') throw chunkError();
+      return <p>홈 화면</p>;
+    }
+    render(
+      <MemoryRouter initialEntries={['/broken']}>
+        <PageErrorBoundary>
+          <ChunkThrower />
+        </PageErrorBoundary>
+      </MemoryRouter>,
+    );
+    await retry();
+    await userEvent.click(screen.getByRole('button', { name: '홈으로' }));
+    expect(await screen.findByText('홈 화면')).toBeInTheDocument();
+
+    await goOnline();
+
+    expect(reload).not.toHaveBeenCalled();
+  });
+
+  it('기다리는 중 언마운트되면 연결돼도 새로고침하지 않는다', async () => {
+    const { unmount } = renderBoundary();
+    await retry();
+
+    unmount();
+    await goOnline();
+
+    expect(reload).not.toHaveBeenCalled();
+  });
+
+  it('누르기 전에는 연결돼도 새로고침하지 않는다', async () => {
+    renderBoundary();
+
+    await goOnline();
+
+    expect(reload).not.toHaveBeenCalled();
   });
 });

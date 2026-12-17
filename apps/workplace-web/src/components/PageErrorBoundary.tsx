@@ -15,6 +15,7 @@ import type { ErrorInfo, ReactNode } from 'react';
 import { Component } from 'react';
 import { useNavigate } from 'react-router-dom';
 
+import { waitForOnline } from '@/lib/abortableWait';
 import { clearChunkReload, isChunkFailureAfterReload, isChunkLoadError, markChunkReload } from '@/lib/chunkLoadError';
 
 import { Button } from './ui/button';
@@ -30,7 +31,12 @@ interface State {
   error: Error | null;
   /** 청크 실패로 새로고침한 직후 또 청크 실패가 났는가 — 새로고침으로는 낫지 않는 경우(옛 index.html 캐시 등)라 다른 안내를 보인다. */
   chunkFailedAfterReload: boolean;
+  /** 오프라인에서 「다시 시도」를 눌러 연결 복귀를 기다리는 중인가 — 연결되면 새로고침한다(WP-2965). */
+  waitingForOnline: boolean;
 }
+
+/** 오류가 없는 처음 상태 — 생성과 오류 풀기(다시 시도·홈으로·resetKey)가 함께 쓴다. */
+const INITIAL_STATE: State = { hasError: false, error: null, chunkFailedAfterReload: false, waitingForOnline: false };
 
 /**
  * 오류 화면에서 홈으로 가는 단추.
@@ -56,16 +62,25 @@ function HomeButton({ onDismiss }: { onDismiss: () => void }) {
   );
 }
 
+/** 청크 실패 새로고침 — 되풀이 판정(WP-2021)용 표시를 남기고 문서를 다시 받는다. */
+function reloadForChunk(error: Error) {
+  markChunkReload(error);
+  window.location.reload();
+}
+
 export class PageErrorBoundary extends Component<Props, State> {
+  /** 오프라인 다시 시도의 연결 복귀 대기를 끊는 컨트롤러 — 대기 중이 아니면 null(WP-2965). */
+  private onlineWait: AbortController | null = null;
+
   constructor(props: Props) {
     super(props);
-    this.state = { hasError: false, error: null, chunkFailedAfterReload: false };
+    this.state = INITIAL_STATE;
   }
 
   /** React가 렌더링 오류를 감지했을 때 state를 에러 상태로 전환 — 청크 실패면 새로고침 직후의 되풀이인지도 본다 */
   static getDerivedStateFromError(error: Error): State {
     const chunkFailedAfterReload = isChunkFailureAfterReload(error);
-    return { hasError: true, error, chunkFailedAfterReload };
+    return { hasError: true, error, chunkFailedAfterReload, waitingForOnline: false };
   }
 
   /**
@@ -77,8 +92,13 @@ export class PageErrorBoundary extends Component<Props, State> {
    */
   componentDidUpdate(prevProps: Props, prevState: State) {
     if (this.state.hasError && prevState.hasError && prevProps.resetKey !== this.props.resetKey) {
-      this.setState({ hasError: false, error: null, chunkFailedAfterReload: false });
+      this.reset();
     }
+  }
+
+  /** 언마운트되면 연결 복귀 대기를 끊는다 — 사라진 경계가 나중에 페이지를 새로고침하지 않게(WP-2965). */
+  componentWillUnmount() {
+    this.stopWaitingForOnline();
   }
 
   /** 오류 상세를 콘솔에 기록하고(프로덕션 로깅 서비스 연동 가능), 새로고침 직후 되풀이면 새로고침 표시를 지운다 */
@@ -91,27 +111,65 @@ export class PageErrorBoundary extends Component<Props, State> {
   /**
    * 다시 시도 — 오류 상태를 풀고 다시 그린다. 청크 로드 실패(배포 중 502·옛 묶음 이름)는 같은 문서에서 다시 그려도
    * 같은 실패가 되풀이되므로(모듈 맵·React.lazy 가 실패를 쥔다) 페이지를 새로고침해 다시 받는다(WP-2021).
+   * 오프라인이면 새로고침이 앱을 떠나 브라우저 오류 페이지로 떨어뜨리므로, 화면을 그대로 두고
+   * 연결이 돌아올 때까지 기다렸다가 새로고침한다(WP-2965). 기다림은 사용자가 이 단추를 누른 뒤에만 시작한다.
    */
   handleRetry = () => {
     const { error } = this.state;
     if (error && isChunkLoadError(error)) {
-      markChunkReload(error);
-      window.location.reload();
+      if (navigator.onLine === false) {
+        // 이미 기다리는 중이면 또 걸지 않는다 — 연결 시 새로고침이 한 번만 일어나게
+        if (this.onlineWait) return;
+        const controller = new AbortController();
+        this.onlineWait = controller;
+        waitForOnline(controller.signal).then(
+          () => {
+            this.onlineWait = null;
+            reloadForChunk(error);
+          },
+          // 홈으로·주소 변경·언마운트로 대기를 끊으면 CanceledError 로 reject — 정상 취소라 삼킨다
+          () => {},
+        );
+        this.setState({ waitingForOnline: true });
+        return;
+      }
+      // online 이벤트를 놓친 채 연결이 돌아와 다시 누른 경우 — 남은 대기를 끊어 새로고침이 한 번만 일어나게
+      this.stopWaitingForOnline();
+      reloadForChunk(error);
       return;
     }
-    this.setState({ hasError: false, error: null, chunkFailedAfterReload: false });
+    this.setState(INITIAL_STATE);
   };
+
+  /** 진행 중인 연결 복귀 대기가 있으면 끊는다(abort → 대기 Promise 가 취소로 reject 되어 새로고침하지 않는다). */
+  private stopWaitingForOnline() {
+    this.onlineWait?.abort();
+    this.onlineWait = null;
+  }
+
+  /** 연결 복귀 대기를 끊고 오류 상태를 푼다(청크 되풀이 표시 포함). */
+  private reset() {
+    this.stopWaitingForOnline();
+    this.setState(INITIAL_STATE);
+  }
 
   /**
    * 홈으로 가기 — 오류 상태를 풀어 오류 화면을 닫는다(청크 되풀이 표시도 함께 지운다). 주소 이동(`HomeButton`) 과
    * 함께 불린다 — resetKey 가 없는 경계에서도 홈 단추가 동작하게 하고, resetKey 가 있으면 이동 반영 뒤 한 번 더 풀린다(WP-2028).
    */
   handleDismissError = () => {
-    this.setState({ hasError: false, error: null, chunkFailedAfterReload: false });
+    this.reset();
   };
 
   render() {
     if (this.state.hasError) {
+      const { waitingForOnline, chunkFailedAfterReload } = this.state;
+      // 설명 문단은 처음부터 라이브 영역(status) — 대기 때 글만 바뀌어 스크린리더가 읽는다(WP-2965)
+      const message = waitingForOnline
+        ? '인터넷에 연결되어 있지 않습니다. 연결되면 자동으로 다시 불러옵니다.'
+        : chunkFailedAfterReload
+          ? '새로고침해도 화면 파일을 받지 못했습니다. 새 버전이 배포되는 중이면 잠시 뒤 다시 열고, 계속되면 브라우저 캐시를 지운 뒤 다시 열어 주세요.'
+          : '일시적인 오류가 발생했습니다. 다시 시도하거나 홈으로 돌아갈 수 있습니다.';
       return (
         <div className="flex min-h-[60vh] flex-col items-center justify-center gap-4 p-8 text-center">
           <AlertTriangle className="h-12 w-12 text-destructive" />
@@ -119,10 +177,8 @@ export class PageErrorBoundary extends Component<Props, State> {
             <h2 className="text-lg font-semibold">
               페이지를 불러오는 중 문제가 발생했습니다
             </h2>
-            <p className="text-sm text-muted-foreground max-w-md">
-              {this.state.chunkFailedAfterReload
-                ? '새로고침해도 화면 파일을 받지 못했습니다. 새 버전이 배포되는 중이면 잠시 뒤 다시 열고, 계속되면 브라우저 캐시를 지운 뒤 다시 열어 주세요.'
-                : '일시적인 오류가 발생했습니다. 다시 시도하거나 홈으로 돌아갈 수 있습니다.'}
+            <p role="status" className="text-sm text-muted-foreground max-w-md">
+              {message}
             </p>
           </div>
           <div className="flex flex-wrap items-center justify-center gap-2">
