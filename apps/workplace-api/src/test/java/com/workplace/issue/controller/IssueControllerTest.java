@@ -494,7 +494,7 @@ class IssueControllerTest extends WebMvcSliceTestBase {
   void generateAiSummary_aiDisabled_returns409WithCode() throws Exception {
     mockAuthentication("project:read");
     when(issueService.resolveAccessibleIssueId(1L, "WP", 1)).thenReturn(100L);
-    doThrow(new IssueAiDisabledException("AI 연동이 꺼져 있어 요약을 만들 수 없어요."))
+    doThrow(new IssueAiDisabledException("AI 연동이 꺼져 있어 요약을 만들 수 없습니다."))
         .when(aiSummaryService)
         .generateOnDemand(100L);
 
@@ -504,7 +504,7 @@ class IssueControllerTest extends WebMvcSliceTestBase {
                 .header("Authorization", "Bearer valid-token"))
         .andExpect(status().isConflict())
         .andExpect(jsonPath("$.errors.code").value("AI_DISABLED"))
-        .andExpect(jsonPath("$.message").value("AI 연동이 꺼져 있어 요약을 만들 수 없어요."));
+        .andExpect(jsonPath("$.message").value("AI 연동이 꺼져 있어 요약을 만들 수 없습니다."));
   }
 
   @Test

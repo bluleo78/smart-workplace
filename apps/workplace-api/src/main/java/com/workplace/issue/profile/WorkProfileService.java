@@ -86,10 +86,10 @@ public class WorkProfileService {
   static final int SUMMARY_CHARS = 500;
 
   static final String ERROR_NO_ASSISTANT = "AI 비서가 설정되지 않아 분석할 수 없습니다";
-  static final String ERROR_AI_DISABLED = "AI 연동이 꺼져 있어 분석할 수 없어요";
-  static final String ERROR_LIMIT_WAIT = "AI 사용 한도에 걸려 분석을 쉬고 있어요. 잠시 후 다시 분석해 주세요";
-  static final String ERROR_ANALYZE = "분석하지 못했어요. 잠시 후 다시 분석해 주세요";
-  static final String ERROR_BUSY = "분석이 몰려 있어요. 잠시 후 다시 분석해 주세요";
+  static final String ERROR_AI_DISABLED = "AI 연동이 꺼져 있어 분석할 수 없습니다";
+  static final String ERROR_LIMIT_WAIT = "AI 사용 한도에 걸려 분석을 쉬고 있습니다. 잠시 후 다시 분석해 주세요";
+  static final String ERROR_ANALYZE = "분석하지 못했습니다. 잠시 후 다시 분석해 주세요";
+  static final String ERROR_BUSY = "분석이 몰려 있습니다. 잠시 후 다시 분석해 주세요";
 
   private final IssueMetricsService metricsService;
   private final WorkProfileRepository repository;

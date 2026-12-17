@@ -381,13 +381,13 @@ describe('업무 프로파일', () => {
     expect(analyzeSeen[0].get('period')).toBe('MONTH')
   })
 
-  test('다시 분석 → 429 면 서버 문구 「오늘은 더 분석할 수 없어요」 토스트', async () => {
+  test('다시 분석 → 429 면 서버 문구 「오늘은 더 분석할 수 없습니다」 토스트', async () => {
     const { user } = renderTasks('/me/tasks/overview', undefined, {
-      analyze: () => HttpResponse.json({ status: 429, message: '오늘은 더 분석할 수 없어요' }, { status: 429 }),
+      analyze: () => HttpResponse.json({ status: 429, message: '오늘은 더 분석할 수 없습니다' }, { status: 429 }),
     })
     const card = await screen.findByTestId('overview-work-profile')
     await user.click(await within(card).findByRole('button', { name: '다시 분석' }))
-    expect(await screen.findByText('오늘은 더 분석할 수 없어요')).toBeInTheDocument()
+    expect(await screen.findByText('오늘은 더 분석할 수 없습니다')).toBeInTheDocument()
   })
 
   test('다시 분석 → STARTED 면 카드가 곧장 「분석하는 중」으로 바뀐다', async () => {

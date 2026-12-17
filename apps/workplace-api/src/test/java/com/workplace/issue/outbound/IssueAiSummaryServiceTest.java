@@ -381,7 +381,10 @@ class IssueAiSummaryServiceTest extends ExternalClientMockedTestBase {
               .id();
       final long fid = issueId;
 
-      assertThatThrownBy(() -> service.generateOnDemand(fid)).isInstanceOf(IssueAiException.class);
+      // 빈 요약은 사용자에게 바뀐 합니다체 문구로 전달된다
+      assertThatThrownBy(() -> service.generateOnDemand(fid))
+          .isInstanceOf(IssueAiException.class)
+          .hasMessage("AI가 빈 요약을 반환했습니다. 잠시 후 다시 시도해주세요.");
       assertThat(summaryRepo.find(issueId)).isEmpty();
     } finally {
       TenantContext.clear();
@@ -497,7 +500,7 @@ class IssueAiSummaryServiceTest extends ExternalClientMockedTestBase {
                     e -> {
                       assertThat(e.status().value()).isEqualTo(409);
                       assertThat(e.errors()).containsEntry("code", "AI_DISABLED");
-                      assertThat(e.getMessage()).isEqualTo("AI 연동이 꺼져 있어 요약을 만들 수 없어요.");
+                      assertThat(e.getMessage()).isEqualTo("AI 연동이 꺼져 있어 요약을 만들 수 없습니다.");
                     });
             service.regenerate(fid);
           });

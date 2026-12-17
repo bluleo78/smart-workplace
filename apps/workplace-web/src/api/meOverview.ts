@@ -27,7 +27,7 @@ export async function fetchWorkProfile(period: MeOverviewPeriod): Promise<WorkPr
   return data
 }
 
-/** 「다시 분석」 — 끝낸 이슈가 그대로면 UNCHANGED, 하루 상한을 넘으면 429(서버 문구 「오늘은 더 분석할 수 없어요」). */
+/** 「다시 분석」 — 끝낸 이슈가 그대로면 UNCHANGED, 하루 상한을 넘으면 429(서버 문구 「오늘은 더 분석할 수 없습니다」). */
 export async function analyzeWorkProfile(period: MeOverviewPeriod): Promise<WorkProfileAnalyzeResponse> {
   const { data } = await client.post<WorkProfileAnalyzeResponse>('/me/work-profile/analyze', null, { params: { period } })
   return data

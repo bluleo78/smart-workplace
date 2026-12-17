@@ -41,7 +41,7 @@ export function WorkProfileCard({ period }: { period: MeOverviewPeriod }) {
       onSuccess: (res) => {
         if (res.outcome === 'UNCHANGED') toast('바뀐 것이 없어 그대로 둡니다')
       },
-      // 하루 상한(429)은 서버 문구(「오늘은 더 분석할 수 없어요」)를 우선한다.
+      // 하루 상한(429)은 서버 문구(「오늘은 더 분석할 수 없습니다」)를 우선한다.
       onError: (e) => toast.error(extractApiError(e, '다시 분석하지 못했습니다')),
     })
 
