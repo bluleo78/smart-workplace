@@ -192,16 +192,20 @@ test('목록 조회 500 — 오류 상태와 다시 시도', async () => {
 // ---- 담기 대화상자 ----
 
 /** 프로젝트 목록 응답 — 대화상자는 key·name·viewerRole 만 쓴다. nonMember 키는 viewerRole null(ADMIN 이라 목록에만 보이는 비멤버 프로젝트). */
-function projectsPage(keys: string[], nonMember: string[] = []): PageResponse<ProjectResponse> {
+function projectsPage(keys: string[], nonMember: string[] = [], personal: string[] = []): PageResponse<ProjectResponse> {
+  // personal 키는 type PERSONAL(개인 프로젝트), 나머지는 TEAM — 담기 창이 개인을 맨 위 묶음으로 보이는지 본다(WP-2972).
   const content = keys.map(
-    (key, i) => ({ id: i + 1, key, name: `${key} 팀`, viewerRole: nonMember.includes(key) ? null : 'MEMBER' }) as ProjectResponse,
+    (key, i) => ({
+      id: i + 1, key, name: `${key} 팀`, type: personal.includes(key) ? 'PERSONAL' : 'TEAM',
+      viewerRole: nonMember.includes(key) ? null : 'MEMBER',
+    }) as ProjectResponse,
   )
   return { content, page: 0, size: 100, totalElements: content.length, totalPages: 1 }
 }
 
 /** 담기 화면 설정 — 제안 1건(마감 있음/없음 선택), 프로젝트 목록, accept 요청 본문 수집. */
-function setupAccept({ keys = ['SALES', 'OPS'], defaultKey = 'SALES' as string | null, due = null as string | null, accept }: {
-  keys?: string[]; defaultKey?: string | null; due?: string | null; accept?: (body: unknown) => Response
+function setupAccept({ keys = ['SALES', 'OPS'], defaultKey = 'SALES' as string | null, due = null as string | null, personal, accept }: {
+  keys?: string[]; defaultKey?: string | null; due?: string | null; personal?: string[]; accept?: (body: unknown) => Response
 } = {}) {
   let items = [todo({ id: 1, dueDate: due })]
   const bodies: unknown[] = []
@@ -209,7 +213,7 @@ function setupAccept({ keys = ['SALES', 'OPS'], defaultKey = 'SALES' as string |
     path: '/mail/1?folder=todos',
     handlers: [
       http.get(`${API}/mail/todo-suggestions`, () => HttpResponse.json({ ...list(items), defaultProjectKey: defaultKey })),
-      http.get(`${API}/projects`, () => HttpResponse.json(projectsPage(keys))),
+      http.get(`${API}/projects`, () => HttpResponse.json(projectsPage(keys, [], personal))),
       http.post(`${API}/mail/todo-suggestions/:id/accept`, async ({ request }) => {
         const body = await request.json()
         bodies.push(body)
@@ -275,6 +279,38 @@ test('담기 — 마감을 비우면 clearDueDate', async () => {
 
 test('담기 — 기본 프로젝트가 없으면 첫 프로젝트가 선택된다', async () => {
   const { user } = setupAccept({ defaultKey: null, keys: ['OPS', 'SALES'] })
+  const dialog = await openAccept(user)
+  await waitFor(() => expect(within(dialog).getByTestId('mail-todo-accept-project')).toHaveTextContent('OPS 팀 (OPS)'))
+})
+
+test('담기 — 개인 프로젝트가 맨 위 「개인」 묶음, 나머지는 기존 순서로 「팀」 묶음 (WP-2972)', async () => {
+  const { user } = setupAccept({ keys: ['SALES', 'ME', 'OPS'], personal: ['ME'] })
+  const dialog = await openAccept(user)
+  await user.click(within(dialog).getByTestId('mail-todo-accept-project'))
+  expect(screen.getAllByRole('option').map((o) => o.textContent)).toEqual(['ME 팀 (ME)', 'SALES 팀 (SALES)', 'OPS 팀 (OPS)'])
+  const personalGroup = screen.getByText('개인').closest('[role="group"]') as HTMLElement
+  const teamGroup = screen.getByText('팀').closest('[role="group"]') as HTMLElement
+  expect(within(personalGroup).getAllByRole('option').map((o) => o.textContent)).toEqual(['ME 팀 (ME)'])
+  expect(within(teamGroup).getAllByRole('option').map((o) => o.textContent)).toEqual(['SALES 팀 (SALES)', 'OPS 팀 (OPS)'])
+})
+
+test('담기 — 개인 프로젝트가 없으면 묶음 제목 없이 목록만 (WP-2972)', async () => {
+  const { user } = setupAccept()
+  const dialog = await openAccept(user)
+  await user.click(within(dialog).getByTestId('mail-todo-accept-project'))
+  expect(screen.getAllByRole('option')).toHaveLength(2)
+  expect(screen.queryAllByRole('group')).toHaveLength(0)
+  expect(screen.queryByText('개인')).toBeNull()
+})
+
+test('담기 — 기본 프로젝트가 없으면 맨 위 개인 프로젝트가 선택된다 (WP-2972)', async () => {
+  const { user } = setupAccept({ defaultKey: null, keys: ['OPS', 'ME'], personal: ['ME'] })
+  const dialog = await openAccept(user)
+  await waitFor(() => expect(within(dialog).getByTestId('mail-todo-accept-project')).toHaveTextContent('ME 팀 (ME)'))
+})
+
+test('담기 — 기본 프로젝트가 팀 프로젝트면 개인이 맨 위여도 기본 프로젝트가 선택된다 (WP-2972)', async () => {
+  const { user } = setupAccept({ defaultKey: 'OPS', keys: ['OPS', 'ME'], personal: ['ME'] })
   const dialog = await openAccept(user)
   await waitFor(() => expect(within(dialog).getByTestId('mail-todo-accept-project')).toHaveTextContent('OPS 팀 (OPS)'))
 })
