@@ -531,7 +531,11 @@ public class GlobalExceptionHandler {
     com.workplace.calendar.exception.CalendarEventConflictException.class,
     com.workplace.user.exception.MemberConflictException.class,
     com.workplace.audit.exception.AuditLogExportLimitException.class,
-    com.workplace.drive.exception.DriveMoveSourceChangedException.class
+    com.workplace.drive.exception.DriveMoveSourceChangedException.class,
+    com.workplace.drive.m365.exception.M365NotConnectedException.class,
+    com.workplace.drive.m365.exception.SharePointForbiddenException.class,
+    com.workplace.drive.m365.exception.SharePointNotFoundException.class,
+    com.workplace.mail.exception.SharePointConsentRequiredException.class
   })
   public ResponseEntity<ErrorResponse> handleCoded(
       RuntimeException ex, HttpServletRequest request) {

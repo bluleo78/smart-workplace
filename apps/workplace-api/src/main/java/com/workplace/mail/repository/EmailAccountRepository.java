@@ -109,6 +109,26 @@ public class EmailAccountRepository {
   }
 
   /**
+   * M365 Graph 계정 참조 — SharePoint 탐색에서 계정을 고르는 최소 정보(WP-2991).
+   *
+   * @param accountId 메일 계정 ID
+   * @param emailAddress 계정 이메일 주소
+   */
+  public record GraphAccountRef(long accountId, String emailAddress) {}
+
+  /** 본인의 활성 M365 Graph 계정(id 순). IMAP 계정은 SharePoint 토큰이 없으므로 제외한다. */
+  public List<GraphAccountRef> listGraphAccounts(long userId) {
+    return dsl.select(EMAIL_ACCOUNT.ID, EMAIL_ACCOUNT.EMAIL_ADDRESS)
+        .from(EMAIL_ACCOUNT)
+        .where(EMAIL_ACCOUNT.USER_ID.eq(userId))
+        .and(EMAIL_ACCOUNT.PROVIDER.eq("M365_GRAPH"))
+        .and(EMAIL_ACCOUNT.DISABLED_AT.isNull())
+        .orderBy(EMAIL_ACCOUNT.ID.asc())
+        .fetch(
+            r -> new GraphAccountRef(r.get(EMAIL_ACCOUNT.ID), r.get(EMAIL_ACCOUNT.EMAIL_ADDRESS)));
+  }
+
+  /**
    * IMAP 서버의 UIDPLUS 지원 여부를 기록한다(WP-1682). 값이 바뀔 때만 UPDATE 해(목록 갱신마다 쓰지 않는다) 바뀐 행 수(0 또는 1)를 돌려준다.
    * 처음 기록(null → 값)도 바뀐 것으로 본다.
    */
