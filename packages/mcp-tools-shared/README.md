@@ -71,7 +71,7 @@ LLM 에 보여줄 형태로 가공하는 일은 **도구 핸들러**가 맡는�
 | `wiki` | `list_wiki_spaces` `list_wiki_pages` `search_wiki` `get_wiki_page` `list_wiki_backlinks` `create_wiki_page` `update_wiki_page` `move_wiki_page` `restore_wiki_revision` `list_my_wiki_pages` + 겹침: `read_file` `upload_file` |
 | `drive` | `list_drive_spaces` `list_drive_items` `search_drive` `get_drive_file_summary` `search_drive_content` `list_drive_trash` `restore_drive_item` `create_drive_folder` `rename_drive_item` `move_drive_item` `copy_drive_item` `import_attachment_to_drive` `create_drive_download_link` `create_drive_file` `list_my_drive_files` `star_drive_item` + 겹침: `read_file` (17개 — 앱당 상한 19, WP-1700) |
 | `messaging` | `list_channels` `list_channel_messages` `list_thread_replies` `add_channel_message` `create_channel` `open_dm` `hide_dm` `leave_channel` `join_channel` `update_channel_message` `mark_channel_read` `add_channel_member` + 겹침: `search_members` `read_file` `upload_file` `react` (16개 — 앱당 상한 19) |
-| `mail` | `list_mail_accounts` `list_mail` `get_mail` `get_mail_summary` `draft_mail_reply` `draft_issue_from_mail` `create_issue_from_mail` `mark_mail_read` `flag_mail` `list_mail_todos` `accept_mail_todo` `dismiss_mail_todo` `restore_mail` `update_mail_category` `sync_mail` + 겹침: `read_file` |
+| `mail` | `list_mail_accounts` `list_mail` `get_mail` `get_mail_summary` `draft_mail_reply` `draft_issue_from_mail` `create_issue_from_mail` `mark_mail_read` `flag_mail` `list_mail_todos` `accept_mail_todo` `complete_mail_todo` `dismiss_mail_todo` `restore_mail` `update_mail_category` `sync_mail` + 겹침: `read_file` |
 | `calendar` | `list_events` `get_event` `rsvp_event` `create_event` `update_event` `link_event_note` `unlink_event_note` + 겹침: `search_members` |
 | `contacts` | `list_contacts` `get_external_contact` `get_contact_facets` `add_contact_favorite` `remove_contact_favorite` `list_user_groups` `get_user_group` `create_user_group` `update_user_group` `add_user_group_member` `remove_user_group_member` `create_external_contact` `update_external_contact` + 겹침: `search_members` |
 | `notify` | `list_notifications` `mark_notification_read` `mark_all_notifications_read` `archive_read_notifications` `get_home_overview` |
@@ -347,20 +347,21 @@ AI 가 `report_agent_work`(`INPUT_REQUIRED` + `message`)로 사람에게 물을 
 
 ### 메일 할 일 제안 (WP-2396)
 
-서버가 최근 메일에서 뽑은 할 일 제안(WP-2391, 웹 「내가 할 일」)을 AI 도 보고 처리하도록 mail 앱에 세 도구를 둔다.
+서버가 최근 메일에서 뽑은 할 일 제안(WP-2391, 웹 「내가 할 일」)을 AI 도 보고 처리하도록 mail 앱에 네 도구를 둔다.
 
 | 동작 | 입력 | 출력 | 서버 |
 |---|---|---|---|
-| `list_mail_todos` | `status`(SUGGESTED 기본·ACCEPTED·DONE·DISMISSED) | `{items, suggestedCount, acceptedCount, doneCount, defaultProjectKey?}` | `GET /mail/todo-suggestions?status=` |
-| `accept_mail_todo` | `id`, `projectKey?`, `title?`, `dueDate?`(yyyy-MM-dd, null = 마감일 없이) | `{issueKey, created}` | `POST /mail/todo-suggestions/{id}/accept` 본문 `{projectKey, title?, dueDate?, clearDueDate?}` → `{issueKey}`. 409 이미 처리, 404 남의 제안, 400 프로젝트 멤버 아님 |
+| `list_mail_todos` | `status`(SUGGESTED 기본·ACCEPTED·DONE·DISMISSED; DONE 목록 행 status 는 DONE·LIKELY_DONE·COMPLETED) | `{items, suggestedCount, acceptedCount, doneCount, defaultProjectKey?}` | `GET /mail/todo-suggestions?status=` |
+| `accept_mail_todo` | `id`, `projectKey?`, `title?`, `dueDate?`(yyyy-MM-dd, null = 마감일 없이), `done?`(true = 만든 이슈를 바로 닫는 「완료로 담기」) | `{issueKey, created, done?}` | `POST /mail/todo-suggestions/{id}/accept` 본문 `{projectKey, title?, dueDate?, clearDueDate?, done?}` → `{issueKey}`. 409 이미 처리, 404 남의 제안, 400 프로젝트 멤버 아님 |
+| `complete_mail_todo` | `id` | `{id, status:'COMPLETED'}` | `POST /mail/todo-suggestions/{id}/complete` → 204. 이슈를 만들지 않고 완료로 옮긴다(WP-2973). 이미 처리됐으면 409(그대로 던진다), 남의 제안 404. 되돌리기(reopen)는 도구 없이 앱 완료 탭에서만 |
 | `dismiss_mail_todo` | `id` | `'ok'` | `POST /mail/todo-suggestions/{id}/dismiss` → 204. 같은 메일은 다시 제안되지 않는다 |
 
-- 행 뷰(`toMailTodoView`)는 앱 내부 경로(`mailUrl`·`replyMailUrl`·`likelyDoneMailUrl`)·`accountId` 를 빼고, null 키와 false 인 `delayed`·`undoable` 도 싣지 않는다. `defaultProjectKey` 가 null 이면 생략한다. DONE 목록의 행은 서버가 담은(ACCEPTED) 행 그대로 보내므로 `status` 를 DONE 으로 고쳐 싣는다. `dueDate` 는 형식뿐 아니라 실제 달력 날짜인지도 본다(2026-02-30 거절).
+- 행 뷰(`toMailTodoView`)는 앱 내부 경로(`mailUrl`·`replyMailUrl`·`likelyDoneMailUrl`)·`accountId` 를 빼고, null 키와 false 인 `delayed`·`undoable` 도 싣지 않는다. `defaultProjectKey` 가 null 이면 생략한다. DONE 목록의 행은 서버가 담은(ACCEPTED) 행 그대로 보내므로 `status` 를 DONE 으로 고쳐 싣는다(WP-2973: 사람이 이미 완료·완료로 담기한 행은 서버 status `COMPLETED` 를 그대로 싣고 `decidedAt`, 완료로 담았으면 `issueKey` 도 싣는다 — 「완료된 듯」은 LIKELY_DONE). `dueDate` 는 형식뿐 아니라 실제 달력 날짜인지도 본다(2026-02-30 거절).
 - **멱등**: `accept_mail_todo` 가 409 를 받으면 ACCEPTED 목록, 없으면 DONE 목록(자동 완료·「완료된 듯」은 서버가 ACCEPTED 에서 빼고 DONE 에만 싣는다)에서 그 제안의 이슈 키를 찾아 `{issueKey, created:false}` 로 알린다(`create_issue_from_mail` 과 같은 방식). 목록에 없으면(이미 「할 일 아님」 등) 원래 오류를 던진다. 404·400 은 그대로 던진다.
 - `projectKey` 를 생략하면 목록 응답의 `defaultProjectKey` 를 쓰고, 그것도 없으면 담지 않고 오류로 알린다.
 - **담당 = 호출자**: 서버가 호출자(AI Chat 은 요청자 신원)를 담당자로 이슈를 만든다.
 - 반복 회차 쓰기 목록(`RECURRING_RUN_WRITE_TOOLS`)에는 넣지 않는다 — 무인 회차가 사용자 확인 없이 제안을 담거나 「할 일 아님」으로 버리면 되돌리기 어렵다.
-- `hints`: `accept_mail_todo` 비파괴·멱등, `dismiss_mail_todo` destructive·비멱등(두 번째는 409), 모두 openWorld 아님.
+- `hints`: `accept_mail_todo` 비파괴·멱등, `complete_mail_todo` 비파괴·비멱등(두 번째는 409), `dismiss_mail_todo` destructive·비멱등(두 번째는 409), 모두 openWorld 아님.
 - **노출 등급**: `dismiss_mail_todo` 는 되돌리는 API 가 없지만 `kind: 'write'`(W, destructive 힌트)로 둔다 — 메일·이슈 데이터를 지우지 않고 AI 제안 하나를 거르는 분류라 노출 기준의 I(영구 삭제·밖으로 나감)가 아니고, 기획(WP-2151 완료 기준 12)이 외부 MCP 에서도 할 일 아님을 하도록 정했다. 확인은 destructive 힌트를 읽는 클라이언트와 「요청할 때만」 안내가 맡는다.
 - 서버 `instructions` 의 mail 요약에 「to-do suggestions」「accept/dismiss to-dos」를 더했다(2,048자 상한 유지).
 - **크기**: 21,951 토큰 → **22,381 토큰(상한 22,400)**. 설명을 줄여 본 뒤의 값이다.

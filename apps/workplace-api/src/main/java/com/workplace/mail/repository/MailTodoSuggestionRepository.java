@@ -50,7 +50,10 @@ public class MailTodoSuggestionRepository {
 
   private final DSLContext dsl;
 
-  /** 목록·단건 조회 결과 — 메일 정보와 담은 이슈 키를 함께 싣는다. */
+  /**
+   * 목록·단건 조회 결과 — 메일 정보와 담은 이슈 키를 함께 싣는다. issueId 는 제안 행의 issue_id 컬럼 원본값이다 — issueKey 는 이슈 조인 결과라
+   * 이슈가 지워지면 null 이 되므로, 되돌리기가 「이미 완료」(없음)와 「완료로 담기」(있음)를 가를 때는 이 값을 본다.
+   */
   public record SuggestionRow(
       long id,
       String kind,
@@ -65,6 +68,7 @@ public class MailTodoSuggestionRepository {
       String fromAddress,
       OffsetDateTime receivedAt,
       String issueKey,
+      Long issueId,
       OffsetDateTime createdAt,
       OffsetDateTime delayedAt,
       OffsetDateTime autoCompletedAt,
@@ -76,7 +80,8 @@ public class MailTodoSuggestionRepository {
       OffsetDateTime likelyDoneAt,
       Long likelyDoneMessageId,
       Long likelyDoneAccountId,
-      String likelyDoneExcerpt) {}
+      String likelyDoneExcerpt,
+      OffsetDateTime decidedAt) {}
 
   /** 내가 할 일 「완료된 듯」 판정 후보(WP-2395) — 담았고 이슈가 열려 있으며 아직 표시가 없는 MY_TASK 제안. */
   public record TaskCandidate(
@@ -204,16 +209,88 @@ public class MailTodoSuggestionRepository {
   }
 
   /**
+   * 「완료로 담기」를 되돌린 뒤 이슈 상태가 한 번도 바뀌지 않았는가(WP-2973 리뷰 후속) — 되돌린 행(reopened_at 있음)이고, 되돌린 시각 뒤에 그 이슈의
+   * 상태 변경 이력(STATUS_CHANGED)이 없을 때 참. 되돌린 직후의 닫힌 이슈는 담은 할 일에 보여야 하지만, 사람이 이슈를 다시 열었다 닫으면(이력이 생김) 일반
+   * 규칙(닫은 담은 일은 끝난 일)으로 돌아가 빠져야 한다 — 예외가 영구하면 지울 수 없는 카드가 되고 감시 확정 뒤에도 되돌아온다. 이슈 id 는 쿼리의 ISSUE 별칭을
+   * 따르고, 이력과 같은 DB 시계로 비교한다({@link #likelyDoneFresh} 와 같은 꼴).
+   */
+  private static Condition reopenedUnchanged() {
+    return MAIL_TODO_SUGGESTION
+        .REOPENED_AT
+        .isNotNull()
+        .and(
+            DSL.notExists(
+                DSL.selectOne()
+                    .from(ISSUE_HISTORY)
+                    .where(ISSUE_HISTORY.ISSUE_ID.eq(ISSUE.ID))
+                    .and(ISSUE_HISTORY.EVENT_TYPE.eq("STATUS_CHANGED"))
+                    .and(ISSUE_HISTORY.CREATED_AT.gt(MAIL_TODO_SUGGESTION.REOPENED_AT))));
+  }
+
+  /**
    * 「담은 할 일」 탭에 보일 담은 제안(목록·건수 공통) — 자동 완료되지 않았고, 「완료된 듯」 확인 대기가 아니며, 이슈가 닫히지(완료·취소) 않은 것. 닫힌 이슈를
    * 빼는 것은 WP-2395 리뷰 후속이다 — 「완료 확정」으로 닫은 항목이 닫힌 이슈로 담은 할 일에 돌아와 되돌린 것처럼 보였다. 사람이 이슈 화면에서 직접 닫은 담은
-   * 일도 같은 이유(끝난 일)로 빠진다. 이슈가 지워진(left join 이 비는) 항목은 닫혔는지 알 수 없어 그대로 둔다.
+   * 일도 같은 이유(끝난 일)로 빠진다. 단 「완료로 담기」를 되돌린 행(reopened_at 있음, WP-2973)은 되돌린 뒤 이슈 상태가 바뀌기 전까지 닫힌 이슈여도
+   * 남는다({@link #reopenedUnchanged}). 이슈가 지워진(left join 이 비는) 항목은 닫혔는지 알 수 없어 그대로 둔다.
    */
   private static final Condition ACCEPTED_LISTED =
       MAIL_TODO_SUGGESTION
           .AUTO_COMPLETED_AT
           .isNull()
           .and(DSL.not(LIKELY_OPEN))
-          .and(ISSUE.STATUS.isNull().or(ISSUE.STATUS.notIn("DONE", "CANCELED")));
+          .and(
+              ISSUE
+                  .STATUS
+                  .isNull()
+                  .or(ISSUE.STATUS.notIn("DONE", "CANCELED"))
+                  // 「완료로 담기」를 되돌린 행(WP-2973)은 이슈가 닫혀 있어도 담은 할 일에 보인다 — 단 되돌린 뒤 이슈 상태가 바뀌기 전까지만
+                  .or(reopenedUnchanged()));
+
+  /** 직접 완료 상태(COMPLETED — 이미 완료·완료로 담기)인 제안. 완료 탭 정렬·직접 완료·다시 열린 완료 조건이 공유한다. */
+  private static final Condition IS_COMPLETED = MAIL_TODO_SUGGESTION.STATUS.eq("COMPLETED");
+
+  /**
+   * 「완료로 담기」 행인데 그 이슈가 다시 열려 있는가(WP-2973 리뷰 후속) — 저장 상태는 COMPLETED 그대로이고 이슈(삭제 안 됨)가
+   * 열림(TODO·IN_PROGRESS)일 때 참. 이 행은 「담은 할 일」에 보이고 완료 탭에서는 빠진다(열린 이슈가 어느 탭에도 없는 구멍 방지). 이슈를 다시 닫으면
+   * 거짓이 되어 직접 완료로 자동 복귀한다. 쓰기 없이 조회 조건만이라 감시 후보 쿼리(ACCEPTED 전용)는 그대로다. ISSUE 는 left join 이라 이슈가 없으면
+   * 거짓이다.
+   */
+  private static final Condition REOPENED_COMPLETED =
+      IS_COMPLETED.and(ISSUE.ID.isNotNull()).and(ISSUE.STATUS.in("TODO", "IN_PROGRESS"));
+
+  /**
+   * 「담은 할 일」 탭에 보이는 행 전체 — 담은(ACCEPTED) 제안 중 {@link #ACCEPTED_LISTED} + 이슈가 다시 열린 완료로 담기 행. 목록·건수
+   * 공통.
+   */
+  private static final Condition ACCEPTED_TAB =
+      // 바깥 status in 은 의미가 같은 중복 가드다 — (user_id, status, …) 인덱스가 status 로 좁힐 수 있게 한다
+      MAIL_TODO_SUGGESTION
+          .STATUS
+          .in("ACCEPTED", "COMPLETED")
+          .and(
+              MAIL_TODO_SUGGESTION
+                  .STATUS
+                  .eq("ACCEPTED")
+                  .and(ACCEPTED_LISTED)
+                  .or(REOPENED_COMPLETED));
+
+  /** 직접 완료 — 완료(COMPLETED)이고 이슈가 다시 열려 있지 않은 것. 이슈가 열리면 {@link #ACCEPTED_TAB} 으로 옮겨 간다. */
+  private static final Condition DIRECT_DONE = IS_COMPLETED.and(DSL.not(REOPENED_COMPLETED));
+
+  /**
+   * 「완료」 탭에 보이는 행 전체 — 답장으로 자동 완료된·완료된 듯 담은 제안 + {@link #DIRECT_DONE}. 목록·건수 공통. 바깥 status in 은 의미가
+   * 같은 중복 가드다 — (user_id, status, …) 인덱스가 status 로 좁힐 수 있게 한다.
+   */
+  private static final Condition DONE_TAB =
+      MAIL_TODO_SUGGESTION
+          .STATUS
+          .in("ACCEPTED", "COMPLETED")
+          .and(
+              MAIL_TODO_SUGGESTION
+                  .STATUS
+                  .eq("ACCEPTED")
+                  .and(MAIL_TODO_SUGGESTION.AUTO_COMPLETED_AT.isNotNull().or(LIKELY_OPEN))
+                  .or(DIRECT_DONE));
 
   /** 표시가 낡지 않았는가를 행마다 읽는 필드 — toRow 가 낡은 표시의 「완료된 듯」 값을 비우는 데 쓴다. */
   private static final Field<Boolean> LIKELY_FRESH =
@@ -325,26 +402,27 @@ public class MailTodoSuggestionRepository {
    * 내 제안 목록(상태별). 마감 있는 것 마감 오름차순 먼저, 그다음 최근 생성순. status 가 DONE 이면 자동 완료된 담은 제안(ACCEPTED ∧
    * auto_completed_at 있음)을 자동 완료 시각 최신순으로, ACCEPTED 는 자동 완료분을 뺀 것만 준다(WP-2394). WP-2395: DONE 에는
    * 「완료된 듯」(표시 ∧ 이슈 열림)도 들어가 맨 앞(표시 시각 최신순)에 오고, ACCEPTED 는 그것도 뺀다. ACCEPTED 는 이슈가 닫힌 것도 뺀다(리뷰 후속 —
-   * {@link #ACCEPTED_LISTED}).
+   * {@link #ACCEPTED_LISTED}). WP-2973: DONE 에는 직접 완료(status COMPLETED — 이미 완료·완료로 담기)가 맨 뒤(처리 시각
+   * 최신순)에 더해진다.
    */
   public List<SuggestionRow> list(long userId, String status) {
     boolean done = "DONE".equals(status);
-    var q =
-        baseSelect(done)
-            .where(MAIL_TODO_SUGGESTION.USER_ID.eq(userId))
-            .and(MAIL_TODO_SUGGESTION.STATUS.eq(done ? "ACCEPTED" : status));
+    var q = baseSelect(done).where(MAIL_TODO_SUGGESTION.USER_ID.eq(userId));
     if (done) {
-      return q.and(MAIL_TODO_SUGGESTION.AUTO_COMPLETED_AT.isNotNull().or(LIKELY_OPEN))
+      // 기존 완료 묶음(담음 ∧ 자동 완료·완료된 듯) + 직접 완료(COMPLETED, WP-2973) — {@link #DONE_TAB}
+      return q.and(DONE_TAB)
           .orderBy(
+              // 직접 완료(COMPLETED)는 뒤 묶음 — 앞 묶음의 기존 정렬은 그대로 두고, 뒤 묶음은 처리 시각 최신순
+              DSL.when(IS_COMPLETED, 1).otherwise(0).asc(),
               DSL.when(LIKELY_OPEN, 0).otherwise(1).asc(),
               DSL.when(LIKELY_OPEN, MAIL_TODO_SUGGESTION.LIKELY_DONE_AT).desc().nullsLast(),
               MAIL_TODO_SUGGESTION.AUTO_COMPLETED_AT.desc().nullsLast(),
+              DSL.when(IS_COMPLETED, MAIL_TODO_SUGGESTION.DECIDED_AT).desc().nullsLast(),
               MAIL_TODO_SUGGESTION.ID.desc())
           .fetch(MailTodoSuggestionRepository::toRow);
     }
-    if ("ACCEPTED".equals(status)) {
-      q = q.and(ACCEPTED_LISTED);
-    }
+    // 담은 할 일은 ACCEPTED_LISTED 에 이슈가 다시 열린 완료로 담기 행도 더한다(ACCEPTED_TAB)
+    q = q.and("ACCEPTED".equals(status) ? ACCEPTED_TAB : MAIL_TODO_SUGGESTION.STATUS.eq(status));
     return q.orderBy(
             MAIL_TODO_SUGGESTION.DUE_DATE.asc().nullsLast(), MAIL_TODO_SUGGESTION.CREATED_AT.desc())
         .fetch(MailTodoSuggestionRepository::toRow);
@@ -973,25 +1051,27 @@ public class MailTodoSuggestionRepository {
 
   /** 「담은 할 일」 탭에 보이는 건수 — 탭 숫자. 목록과 같은 조건({@link #ACCEPTED_LISTED})이다. */
   public int countAccepted(long userId) {
-    return countAcceptedWhere(userId, ACCEPTED_LISTED);
+    return countWhere(userId, ACCEPTED_TAB);
   }
 
-  /** 담은(ACCEPTED) 제안 중 조건을 만족하는 건수 — 「완료된 듯」 판정에 이슈 상태가 필요해 이슈를 left join 한다(삭제된 이슈는 조인되지 않음). */
-  private int countAcceptedWhere(long userId, Condition cond) {
+  /**
+   * 제안 중 조건을 만족하는 건수 — 이슈 상태가 필요한 조건이 있어 이슈를 left join 한다(삭제된 이슈는 조인되지 않음). 상태 조건은 호출부가 cond 에 싣는다.
+   */
+  private int countWhere(long userId, Condition cond) {
     return dsl.selectCount()
         .from(MAIL_TODO_SUGGESTION)
         .leftJoin(ISSUE)
         .on(ISSUE.ID.eq(MAIL_TODO_SUGGESTION.ISSUE_ID).and(ISSUE.DELETED_AT.isNull()))
         .where(MAIL_TODO_SUGGESTION.USER_ID.eq(userId))
-        .and(MAIL_TODO_SUGGESTION.STATUS.eq("ACCEPTED"))
         .and(cond)
         .fetchOne(0, int.class);
   }
 
-  /** 답장으로 자동 완료된 담은 제안 건수 — 「완료」 탭 숫자. 목록과 같은 조건이다. */
+  /**
+   * 「완료」 탭 건수 — 답장으로 자동 완료된·완료된 듯 담은 제안 + 직접 완료(COMPLETED, 이슈가 다시 열린 것 제외, WP-2973). 목록과 같은 조건이다.
+   */
   public int countDone(long userId) {
-    return countAcceptedWhere(
-        userId, MAIL_TODO_SUGGESTION.AUTO_COMPLETED_AT.isNotNull().or(LIKELY_OPEN));
+    return countWhere(userId, DONE_TAB);
   }
 
   /** 대기 중(SUGGESTED) 제안 건수 — 배지 표시용. */
@@ -1015,10 +1095,49 @@ public class MailTodoSuggestionRepository {
 
   /** 이슈로 담음 처리 — 상태·담은 이슈·결정 시각을 기록한다. */
   public void markAccepted(long id, long issueId) {
+    markDecided(id, "ACCEPTED", issueId);
+  }
+
+  /**
+   * 직접 완료 처리(WP-2973) — 「이미 완료」(issueId null)·「완료로 담기」(만든 이슈 id). 상태를 COMPLETED 로, 결정 시각을 now 로
+   * 기록한다. 「할 일 아님」(DISMISSED)과 달리 끝낸 일로 집계된다.
+   */
+  public void markCompleted(long id, Long issueId) {
+    markDecided(id, "COMPLETED", issueId);
+  }
+
+  /** 제안의 결정(담음·완료)을 기록한다 — 상태·담은 이슈(없으면 null)·결정 시각을 한 번에 쓴다. */
+  private void markDecided(long id, String status, Long issueId) {
     dsl.update(MAIL_TODO_SUGGESTION)
-        .set(MAIL_TODO_SUGGESTION.STATUS, "ACCEPTED")
+        .set(MAIL_TODO_SUGGESTION.STATUS, status)
         .set(MAIL_TODO_SUGGESTION.ISSUE_ID, issueId)
         .set(MAIL_TODO_SUGGESTION.DECIDED_AT, DSL.currentOffsetDateTime())
+        .set(MAIL_TODO_SUGGESTION.UPDATED_AT, DSL.currentOffsetDateTime())
+        .where(MAIL_TODO_SUGGESTION.ID.eq(id))
+        .execute();
+  }
+
+  /** 직접 완료를 제안으로 되돌린다(이슈 없는 「이미 완료」) — 결정 시각·이슈 연결을 비워 처음 상태로 돌린다. */
+  public void reopenToSuggested(long id) {
+    dsl.update(MAIL_TODO_SUGGESTION)
+        .set(MAIL_TODO_SUGGESTION.STATUS, "SUGGESTED")
+        .setNull(MAIL_TODO_SUGGESTION.ISSUE_ID)
+        .setNull(MAIL_TODO_SUGGESTION.DECIDED_AT)
+        .set(MAIL_TODO_SUGGESTION.UPDATED_AT, DSL.currentOffsetDateTime())
+        .where(MAIL_TODO_SUGGESTION.ID.eq(id))
+        .execute();
+  }
+
+  /**
+   * 직접 완료를 담음으로 되돌린다(이슈 있는 「완료로 담기」) — 이슈 연결·결정 시각은 두고 상태를 바꾸며, 되돌린 시각(reopened_at)을 남겨 이슈가 닫혀 있어도
+   * 담은 할 일 탭에 보이게 한다(이슈 상태는 건드리지 않는다). 되돌린 시각은 앱 시계로 남긴다 — 비교 상대인 이슈 상태 변경 이력({@link
+   * #reopenedUnchanged})의 시각도 앱이 정하므로(닫기 경로가 Instant.now 를 넘긴다) DB 시계와 어긋나면 되돌리기 직전 이력이 「되돌린 뒤」로 읽혀
+   * 카드가 빠질 수 있다.
+   */
+  public void reopenToAccepted(long id) {
+    dsl.update(MAIL_TODO_SUGGESTION)
+        .set(MAIL_TODO_SUGGESTION.STATUS, "ACCEPTED")
+        .set(MAIL_TODO_SUGGESTION.REOPENED_AT, OffsetDateTime.now())
         .set(MAIL_TODO_SUGGESTION.UPDATED_AT, DSL.currentOffsetDateTime())
         .where(MAIL_TODO_SUGGESTION.ID.eq(id))
         .execute();
@@ -1056,6 +1175,7 @@ public class MailTodoSuggestionRepository {
             EMAIL_MESSAGE.RECEIVED_AT,
             PROJECT.KEY,
             ISSUE.NUMBER,
+            MAIL_TODO_SUGGESTION.ISSUE_ID,
             MAIL_TODO_SUGGESTION.CREATED_AT,
             MAIL_TODO_SUGGESTION.DELAYED_AT,
             ISSUE.STATUS,
@@ -1069,7 +1189,8 @@ public class MailTodoSuggestionRepository {
             MAIL_TODO_SUGGESTION.LIKELY_DONE_AT,
             MAIL_TODO_SUGGESTION.LIKELY_DONE_MESSAGE_ID,
             LIKELY_DONE_MSG.ACCOUNT_ID,
-            MAIL_TODO_SUGGESTION.LIKELY_DONE_EXCERPT)
+            MAIL_TODO_SUGGESTION.LIKELY_DONE_EXCERPT,
+            MAIL_TODO_SUGGESTION.DECIDED_AT)
         .from(MAIL_TODO_SUGGESTION)
         .join(EMAIL_MESSAGE)
         .on(EMAIL_MESSAGE.ID.eq(MAIL_TODO_SUGGESTION.EMAIL_MESSAGE_ID))
@@ -1127,6 +1248,7 @@ public class MailTodoSuggestionRepository {
         r.get(EMAIL_MESSAGE.FROM_ADDRESS),
         r.get(EMAIL_MESSAGE.RECEIVED_AT),
         issueKey,
+        r.get(MAIL_TODO_SUGGESTION.ISSUE_ID),
         r.get(MAIL_TODO_SUGGESTION.CREATED_AT),
         // 지연은 이슈가 열려 있는 동안만 보인다 — 사람이 직접 닫은 일에 지연 표시가 남지 않게 닫힌 이슈는 비운다
         issueOpen ? r.get(MAIL_TODO_SUGGESTION.DELAYED_AT) : null,
@@ -1139,6 +1261,7 @@ public class MailTodoSuggestionRepository {
         ldAt,
         ldMessageId,
         ldAccountId,
-        ldExcerpt);
+        ldExcerpt,
+        r.get(MAIL_TODO_SUGGESTION.DECIDED_AT));
   }
 }

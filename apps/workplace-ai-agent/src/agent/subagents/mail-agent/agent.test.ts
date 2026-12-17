@@ -34,6 +34,7 @@ describe('mail-agent 정의', () => {
       // WP-2396: 메일 할 일 제안 조회·담기·할 일 아님
       'mcp__workplace__list_mail_todos',
       'mcp__workplace__accept_mail_todo',
+      'mcp__workplace__complete_mail_todo',
       'mcp__workplace__dismiss_mail_todo',
       // WP-351: 담당자가 프로젝트 멤버인지 미리 확인(get_project.members)
       'mcp__workplace__get_project',

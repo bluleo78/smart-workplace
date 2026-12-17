@@ -15,13 +15,19 @@ const api = vi.hoisted(() => ({
   acceptMailTodo: vi.fn(),
   dismissMailTodo: vi.fn(),
   undoMailTodoComplete: vi.fn(),
+  completeMailTodo: vi.fn(),
+  reopenMailTodo: vi.fn(),
 }));
 vi.mock('../../api/mailTodos', () => api);
 
 const toastError = vi.hoisted(() => vi.fn());
-vi.mock('sonner', () => ({ toast: { error: toastError, success: vi.fn() } }));
+const toastSuccess = vi.hoisted(() => vi.fn());
+const toastBase = vi.hoisted(() => vi.fn());
+// toast(...) 자체(action 토스트)와 toast.error·toast.success 를 모두 쓴다
+vi.mock('sonner', () => ({ toast: Object.assign(toastBase, { error: toastError, success: toastSuccess }) }));
 
-import { useConfirmMailTodoDone, useKeepMailTodoOpen, useMailTodos } from './useMailTodos';
+import { issueKeys } from './useIssues';
+import { useCompleteMailTodo, useConfirmMailTodoDone, useKeepMailTodoOpen, useMailTodos, useReopenMailTodo } from './useMailTodos';
 
 function item(likelyDone: boolean): MailTodoSuggestion {
   return { id: 7, status: 'ACCEPTED', likelyDoneKind: likelyDone ? 'DONE' : null } as MailTodoSuggestion;
@@ -106,5 +112,55 @@ describe('「완료된 듯」 404 처리', () => {
       await marked.result.current.keep.mutateAsync(7).catch(() => undefined);
     });
     await waitFor(() => expect(toastError).toHaveBeenCalledTimes(1));
+  });
+});
+
+describe('「이미 완료」·되돌리기(WP-2973)', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  function setupComplete() {
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
+    const spy = vi.spyOn(qc, 'invalidateQueries');
+    const wrapper = ({ children }: { children: ReactNode }) => <QueryClientProvider client={qc}>{children}</QueryClientProvider>;
+    const view = renderHook(() => ({ complete: useCompleteMailTodo(), reopen: useReopenMailTodo() }), { wrapper });
+    return { ...view, spy };
+  }
+
+  it('완료 성공 — 되돌리기 action 토스트를 띄우고 action 이 reopen 을 부른다', async () => {
+    api.completeMailTodo.mockResolvedValue(undefined);
+    api.reopenMailTodo.mockResolvedValue({ status: 'SUGGESTED' });
+    const { result } = setupComplete();
+
+    await act(async () => {
+      await result.current.complete.mutateAsync(7);
+    });
+
+    expect(api.completeMailTodo).toHaveBeenCalledWith(7);
+    expect(toastBase).toHaveBeenCalledTimes(1);
+    const [message, options] = toastBase.mock.calls[0] as [string, { action: { label: string; onClick: () => void } }];
+    expect(message).toBe('완료로 옮겼어요');
+    expect(options.action.label).toBe('되돌리기');
+
+    await act(async () => {
+      options.action.onClick();
+    });
+    await waitFor(() => expect(api.reopenMailTodo).toHaveBeenCalledWith(7));
+    await waitFor(() => expect(toastSuccess).toHaveBeenCalledWith('제안으로 되돌렸어요'));
+  });
+
+  it('되돌리기 — 상태별 토스트 문구, 이슈 캐시는 무효화하지 않는다', async () => {
+    api.reopenMailTodo.mockResolvedValue({ status: 'ACCEPTED' });
+    const { result, spy } = setupComplete();
+
+    await act(async () => {
+      await result.current.reopen.mutateAsync(7);
+    });
+
+    expect(toastSuccess).toHaveBeenCalledWith('담은 할 일로 옮겼어요');
+    const keys = spy.mock.calls.map((c) => (c[0] as { queryKey: readonly unknown[] }).queryKey);
+    expect(keys).toContainEqual(['mailTodos']);
+    expect(keys).not.toContainEqual(issueKeys.all);
   });
 });

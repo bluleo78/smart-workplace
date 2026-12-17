@@ -4,6 +4,7 @@ import com.workplace.mail.dto.MailTodoAcceptRequest;
 import com.workplace.mail.dto.MailTodoAccepted;
 import com.workplace.mail.dto.MailTodoConfirmDoneResponse;
 import com.workplace.mail.dto.MailTodoListResponse;
+import com.workplace.mail.dto.MailTodoReopenResponse;
 import com.workplace.mail.service.MailTodoService;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
@@ -72,5 +73,19 @@ public class MailTodoController {
   @ResponseStatus(HttpStatus.NO_CONTENT)
   public void dismiss(@AuthenticationPrincipal Long callerId, @PathVariable long id) {
     service.dismiss(callerId, id);
+  }
+
+  /** 「이미 완료」(WP-2973) — 이슈 없이 끝낸 일로 기록한다. 대기 중(SUGGESTED)이 아니면 409. */
+  @PostMapping("/{id}/complete")
+  @ResponseStatus(HttpStatus.NO_CONTENT)
+  public void complete(@AuthenticationPrincipal Long callerId, @PathVariable long id) {
+    service.complete(callerId, id);
+  }
+
+  /** 직접 완료 되돌리기(WP-2973) — 200 {status}: 이슈 없으면 SUGGESTED, 있으면 ACCEPTED. 완료(COMPLETED)가 아니면 409. */
+  @PostMapping("/{id}/reopen")
+  public MailTodoReopenResponse reopen(
+      @AuthenticationPrincipal Long callerId, @PathVariable long id) {
+    return service.reopen(callerId, id);
   }
 }

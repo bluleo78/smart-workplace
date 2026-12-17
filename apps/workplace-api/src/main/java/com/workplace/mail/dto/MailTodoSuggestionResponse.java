@@ -7,7 +7,7 @@ import java.time.OffsetDateTime;
  * 메일 할 일 제안 한 건(WP-2391) — 목록 화면·MCP 가 쓴다.
  *
  * @param kind MY_TASK(내가 할 일) 또는 AWAITING_REPLY(답을 기다리는 일)
- * @param status SUGGESTED·ACCEPTED·DISMISSED
+ * @param status SUGGESTED·ACCEPTED·DISMISSED·COMPLETED(이미 완료·완료로 담기, WP-2973)
  * @param title 제안 제목
  * @param dueDate 마감일(없으면 null)
  * @param evidence 근거 인용(없으면 null)
@@ -23,6 +23,7 @@ import java.time.OffsetDateTime;
  * @param likelyDoneAt 「완료된 듯」 표시 시각(없으면 null)
  * @param likelyDoneExcerpt 「완료된 듯」 근거 인용(없으면 null)
  * @param likelyDoneMailUrl 근거 메일을 여는 앱 내부 경로(없으면 null)
+ * @param decidedAt 담기·할 일 아님·완료 처리 시각(처리 전이면 null) — 직접 완료 카드의 「처리 시각」
  */
 public record MailTodoSuggestionResponse(
     long id,
@@ -48,4 +49,5 @@ public record MailTodoSuggestionResponse(
     String likelyDoneKind,
     OffsetDateTime likelyDoneAt,
     String likelyDoneExcerpt,
-    String likelyDoneMailUrl) {}
+    String likelyDoneMailUrl,
+    OffsetDateTime decidedAt) {}

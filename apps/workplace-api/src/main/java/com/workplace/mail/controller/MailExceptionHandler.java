@@ -175,7 +175,9 @@ public class MailExceptionHandler {
         request);
   }
 
-  /** 「완료된 듯」 확정에서 이슈를 닫지 못함(WP-2395) → 409 + errors.code=TODO_CONFIRM_NOT_ALLOWED. */
+  /**
+   * 「완료된 듯」 확정(WP-2395)·「완료로 담기」(WP-2973)에서 이슈를 닫지 못함 → 409 + errors.code=TODO_CONFIRM_NOT_ALLOWED.
+   */
   @ExceptionHandler(MailTodoConfirmNotAllowedException.class)
   public ResponseEntity<ErrorResponse> handleTodoConfirmNotAllowed(
       MailTodoConfirmNotAllowedException e, HttpServletRequest request) {

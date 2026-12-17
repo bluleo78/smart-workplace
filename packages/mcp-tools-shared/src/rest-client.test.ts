@@ -301,6 +301,12 @@ describe('createSharedToolClient 경로 매핑', () => {
     expect(http.post).toHaveBeenLastCalledWith('/mail/todo-suggestions/7/accept', { projectKey: 'WP', title: 't', dueDate: '2026-12-11' });
     await client.dismissMailTodo(7);
     expect(http.post).toHaveBeenLastCalledWith('/mail/todo-suggestions/7/dismiss');
+    // WP-2973: 이미 처리한 제안을 완료로 옮긴다 — 본문 없는 POST(204), 완료로 담기는 accept 본문의 done 으로 간다.
+    await client.completeMailTodo(7);
+    expect(http.post).toHaveBeenLastCalledWith('/mail/todo-suggestions/7/complete');
+    http.post.mockResolvedValueOnce({ data: { issueKey: 'WP-10' } });
+    await client.acceptMailTodo(7, { projectKey: 'WP', done: true });
+    expect(http.post).toHaveBeenLastCalledWith('/mail/todo-suggestions/7/accept', { projectKey: 'WP', done: true });
   });
 
   it('WP-1341: setMailCategory 는 /mail/messages/{id}/category 로 PUT 하고 null 도 그대로 싣는다', async () => {

@@ -17,7 +17,7 @@ import {
 const NOW = new Date('2026-12-05T03:00:00Z');
 
 function todo(id: number, kind: MailTodoKind, messageId: number): MailTodoSuggestion {
-  return { id, kind, status: 'SUGGESTED', title: `t${id}`, dueDate: null, evidence: null, messageId, accountId: 1, subject: null, fromName: null, fromAddress: null, receivedAt: null, mailUrl: '/mail', issueKey: null, createdAt: '2026-12-05T00:00:00Z', delayed: false, autoCompletedAt: null, replyExcerpt: null, replyMailUrl: null, undoable: false, likelyDoneKind: null, likelyDoneAt: null, likelyDoneExcerpt: null, likelyDoneMailUrl: null };
+  return { id, kind, status: 'SUGGESTED', title: `t${id}`, dueDate: null, evidence: null, messageId, accountId: 1, subject: null, fromName: null, fromAddress: null, receivedAt: null, mailUrl: '/mail', issueKey: null, createdAt: '2026-12-05T00:00:00Z', delayed: false, autoCompletedAt: null, replyExcerpt: null, replyMailUrl: null, undoable: false, likelyDoneKind: null, likelyDoneAt: null, likelyDoneExcerpt: null, likelyDoneMailUrl: null, decidedAt: null };
 }
 
 describe('mailTodoDue', () => {
