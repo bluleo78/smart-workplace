@@ -547,10 +547,18 @@ export interface MailToolClient {
   getMailSyncStatus(accountId: number): Promise<{ phase: string; total: number; done: number; running: boolean }>;
   /** GET /mail/todo-suggestions?status= — 내 메일 할 일 제안(WP-2391)과 상태별 건수·기본 프로젝트 키(WP-2396). */
   listMailTodos(status: MailTodoStatus): Promise<MailTodoListRaw>;
-  /** POST /mail/todo-suggestions/{id}/accept — 제안을 내 이슈로 담는다. 이미 처리됐으면 409, 남의 제안이면 404, 프로젝트 멤버가 아니면 400. */
-  acceptMailTodo(id: number, body: { projectKey: string; title?: string; dueDate?: string; clearDueDate?: boolean }): Promise<{ issueKey: string }>;
+  /** POST /mail/todo-suggestions/{id}/accept — 제안을 내 이슈로 담는다(done:true 면 만든 이슈를 바로 닫는 「완료로 담기」, WP-2973). 이미 처리됐으면 409, 남의 제안이면 404, 프로젝트 멤버가 아니면 400. */
+  acceptMailTodo(
+    id: number,
+    body: { projectKey: string; title?: string; dueDate?: string; clearDueDate?: boolean; done?: boolean },
+  ): Promise<{ issueKey: string }>;
   /** POST /mail/todo-suggestions/{id}/dismiss — 「할 일 아님」 처리(204). 되돌릴 수 없다. */
   dismissMailTodo(id: number): Promise<void>;
+  /**
+   * POST /mail/todo-suggestions/{id}/complete — 이미 처리한 제안을 이슈 없이 「완료」로 옮긴다(204, WP-2973). 이미 처리됐으면 409(TODO_ALREADY_DECIDED), 남의 제안이면 404.
+   * 되돌리기(reopen)는 앱 완료 탭에서만 — 도구로 열지 않는다.
+   */
+  completeMailTodo(id: number): Promise<void>;
 }
 
 /** 메일 할 일 제안 상태(서버 MailTodoSuggestion status 에 자동 완료 DONE 포함). */

@@ -5,16 +5,21 @@ import { toast } from 'sonner';
 
 import {
   acceptMailTodo,
+  completeMailTodo,
   confirmMailTodoDone,
   dismissMailTodo,
   keepMailTodoOpen,
   listMailTodos,
+  reopenMailTodo,
   undoMailTodoComplete,
 } from '../../api/mailTodos';
-import { handleApiError, isConflictError, isNotFoundError } from '../../lib/api-error';
+import { extractApiErrorCode, handleApiError, isConflictError, isNotFoundError } from '../../lib/api-error';
 import { likelyDoneConfirmedToast, likelyDoneConfirmFailed } from '../../lib/mailTodo';
 import type { MailTodoAcceptRequest, MailTodoLikelyDoneKind, MailTodoList, MailTodoListStatus } from '../../types/mailTodo';
 import { issueKeys } from './useIssues';
+
+/** 서버가 열린 이슈를 닫지 못했을 때(완료 확정·완료로 담기) 주는 409 errors.code. */
+export const TODO_CONFIRM_NOT_ALLOWED_CODE = 'TODO_CONFIRM_NOT_ALLOWED';
 
 /** 쿼리 키 — all 로 목록·배지를 한 번에 무효화한다. */
 export const mailTodoKeys = {
@@ -25,6 +30,8 @@ export const mailTodoKeys = {
   undo: ['mailTodos', 'undo'] as const,
   confirm: ['mailTodos', 'confirm'] as const,
   keep: ['mailTodos', 'keep'] as const,
+  complete: ['mailTodos', 'complete'] as const,
+  reopen: ['mailTodos', 'reopen'] as const,
 };
 
 /**
@@ -63,6 +70,15 @@ export function isStaleMailTodoError(e: unknown): boolean {
   return isConflictError(e) || isNotFoundError(e);
 }
 
+/**
+ * 담기 실패가 낡은 목록 때문인가 — 이미 처리됨(409)·없음(404) 이면 참. 단 409 라도 서버 코드가 TODO_CONFIRM_NOT_ALLOWED 면 아니다:
+ * 「완료로 담기」에서 이슈를 닫지 못해 서버가 롤백한 것(완료 상태 없는 프로젝트·상태 경합)이라 제안은 그대로 대기 중이다(WP-2973).
+ * 담기 창을 닫지 않고 사용자 입력을 지켜 다른 프로젝트·완료로 담기 끄기로 다시 시도하게 한다. 완료 확정 등 다른 호출부의 판정은 그대로 둔다.
+ */
+export function isStaleMailTodoAcceptError(e: unknown): boolean {
+  return isStaleMailTodoError(e) && extractApiErrorCode(e) !== TODO_CONFIRM_NOT_ALLOWED_CODE;
+}
+
 /** 제안 담기 — 성공 토스트는 대화상자가 띄운다(여기서는 무효화·실패 토스트만). */
 export function useAcceptMailTodo() {
   const qc = useQueryClient();
@@ -76,7 +92,7 @@ export function useAcceptMailTodo() {
     },
     onError: (e) => {
       handleApiError(e, '할 일을 담지 못했어요');
-      if (isStaleMailTodoError(e)) qc.invalidateQueries({ queryKey: mailTodoKeys.all });
+      if (isStaleMailTodoAcceptError(e)) qc.invalidateQueries({ queryKey: mailTodoKeys.all });
     },
   });
 }
@@ -200,4 +216,70 @@ export function useAcceptingMailTodoIds(): ReadonlySet<number> {
  */
 export function useDismissingMailTodoIds(): ReadonlySet<number> {
   return usePendingIds(mailTodoKeys.dismiss, (v) => v as number);
+}
+
+/** 되돌리기 성공 처리 — 목록을 다시 받고, 돌아간 곳(응답 status)에 맞춰 토스트를 띄운다. 서버가 이슈 상태를 건드리지 않으므로 이슈 캐시는 두고 목록만 받는다. */
+function onReopenSuccess(qc: QueryClient, { status }: { status: string }) {
+  qc.invalidateQueries({ queryKey: mailTodoKeys.all });
+  toast.success(status === 'SUGGESTED' ? '제안으로 되돌렸어요' : '담은 할 일로 옮겼어요');
+}
+
+/** 되돌리기 실패 처리 — 오류 토스트를 띄우고, 이미 바뀐(409·404) 건이면 낡은 목록을 다시 받는다. */
+function onReopenError(qc: QueryClient, e: unknown) {
+  handleApiError(e, '되돌리지 못했어요');
+  if (isStaleMailTodoError(e)) qc.invalidateQueries({ queryKey: mailTodoKeys.all });
+}
+
+/**
+ * 「이미 완료」 되돌리기(WP-2973) — 이슈 없이 완료로 옮겼던 제안은 제안으로, 이슈를 담은 제안은 담은 할 일로 돌아온다. 서버가 이슈 상태를 건드리지 않으므로
+ * 이슈 캐시는 두고 목록만 다시 받는다. 토스트 문구는 돌아간 곳(응답 status)에 맞춘다.
+ */
+export function useReopenMailTodo() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationKey: mailTodoKeys.reopen,
+    mutationFn: (id: number) => reopenMailTodo(id),
+    onSuccess: (data) => onReopenSuccess(qc, data),
+    onError: (e) => onReopenError(qc, e),
+  });
+}
+
+/**
+ * 「이미 완료」 — 제안을 이슈 없이 완료로 옮긴다(WP-2973). 이슈가 생기지 않으므로 이슈 캐시는 두고 목록만 다시 받는다.
+ * 성공 토스트에 「되돌리기」 action 을 달아 실수로 누른 것을 바로 되돌릴 수 있게 한다(action 은 reopen API 를 직접 불러 reopen 훅과 같은 성공·실패 처리를
+ * 한다 — 훅 수준 콜백이라 화면이 바뀌어도 토스트가 나온다).
+ */
+export function useCompleteMailTodo() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationKey: mailTodoKeys.complete,
+    mutationFn: (id: number) => completeMailTodo(id),
+    onSuccess: (_data, id) => {
+      qc.invalidateQueries({ queryKey: mailTodoKeys.all });
+      toast('완료로 옮겼어요', {
+        action: {
+          label: '되돌리기',
+          onClick: () =>
+            reopenMailTodo(id).then(
+              (data) => onReopenSuccess(qc, data),
+              (e) => onReopenError(qc, e),
+            ),
+        },
+      });
+    },
+    onError: (e) => {
+      handleApiError(e, '완료로 옮기지 못했어요');
+      if (isStaleMailTodoError(e)) qc.invalidateQueries({ queryKey: mailTodoKeys.all });
+    },
+  });
+}
+
+/** 「이미 완료」를 보내는 중인 제안 id 집합 — 카드별 연타 방지. */
+export function useCompletingMailTodoIds(): ReadonlySet<number> {
+  return usePendingIds(mailTodoKeys.complete, (v) => v as number);
+}
+
+/** 「되돌리기」(reopen)를 보내는 중인 제안 id 집합 — 완료 탭 「직접 완료」 카드별 연타 방지(WP-2973). */
+export function useReopeningMailTodoIds(): ReadonlySet<number> {
+  return usePendingIds(mailTodoKeys.reopen, (v) => v as number);
 }

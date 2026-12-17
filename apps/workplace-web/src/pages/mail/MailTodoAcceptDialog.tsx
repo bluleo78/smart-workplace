@@ -8,6 +8,7 @@ import {
   Select, SelectContent, SelectGroup, SelectItem, SelectLabel, SelectTrigger, SelectValue,
 } from '@/components/overlay/select'
 import { Button } from '@/components/ui/button'
+import { Checkbox } from '@/components/ui/checkbox'
 import {
   Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle,
 } from '@/components/ui/dialog'
@@ -19,16 +20,18 @@ import { groupMailTodoProjects } from '@/lib/mailTodoProjectGroups'
 import type { MailTodoAcceptRequest, MailTodoSuggestion } from '@/types/mailTodo'
 import type { ProjectResponse } from '@/types/project'
 
-import { isStaleMailTodoError, useAcceptingMailTodoIds, useAcceptMailTodo } from '../../hooks/queries/useMailTodos'
+import { isStaleMailTodoAcceptError, useAcceptingMailTodoIds, useAcceptMailTodo } from '../../hooks/queries/useMailTodos'
 import { useAllProjects } from '../../hooks/queries/useProjects'
 
-/** 입력값 → 요청 본문. 바뀌지 않은 필드는 싣지 않는다(제목·마감은 제안 값과 비교). */
-function buildAcceptBody(item: MailTodoSuggestion, projectKey: string, title: string, due: string): MailTodoAcceptRequest {
+/** 입력값 → 요청 본문. 바뀌지 않은 필드는 싣지 않는다(제목·마감은 제안 값과 비교, done 은 켠 때만). */
+function buildAcceptBody(item: MailTodoSuggestion, projectKey: string, title: string, due: string, done: boolean): MailTodoAcceptRequest {
   const body: MailTodoAcceptRequest = { projectKey }
   const trimmed = title.trim()
   if (trimmed !== item.title) body.title = trimmed
   if (due && due !== item.dueDate) body.dueDate = due
   if (!due && item.dueDate) body.clearDueDate = true
+  // 이미 끝낸 일 — 켠 때만 싣는다(끄면 기존 요청과 같다, WP-2973).
+  if (done) body.done = true
   return body
 }
 
@@ -92,6 +95,8 @@ function AcceptForm({
   const [title, setTitle] = useState(item.title)
   const [due, setDue] = useState(item.dueDate ?? '')
   const [pickedKey, setPickedKey] = useState<string | null>(null)
+  // 「완료로 담기」 — 이미 끝낸 일을 완료 상태 이슈로 담는다(WP-2973).
+  const [done, setDone] = useState(false)
   // 프로젝트 — 고른 값이 목록에 있으면 그것, 아니면 기본 프로젝트(목록에 있을 때), 아니면 보이는 맨 위 프로젝트(상태 대신 파생).
   const projectKey =
     projects.find((p) => p.key === pickedKey)?.key ??
@@ -103,13 +108,13 @@ function AcceptForm({
 
   const onSubmit = async () => {
     try {
-      const { issueKey } = await accept.mutateAsync({ id: item.id, body: buildAcceptBody(item, projectKey, title, due) })
-      toast.success(`${issueKey} 에 담았어요`)
+      const { issueKey } = await accept.mutateAsync({ id: item.id, body: buildAcceptBody(item, projectKey, title, due, done) })
+      toast.success(done ? `${issueKey} 를 완료로 담았어요` : `${issueKey} 에 담았어요`)
       // 닫기는 이 제안 id 로 — 요청 중에 취소하고 다른 제안을 열었으면 그 대화상자는 그대로 둔다(부모가 id 를 맞춰 본다).
       onSettled(item.id)
     } catch (e) {
-      // 실패 토스트는 훅(handleApiError)이 띄운다 — 대화상자는 열어 두되, 이미 처리됐거나(409) 없는(404) 제안이면 닫는다(목록은 훅이 다시 받는다).
-      if (isStaleMailTodoError(e)) onSettled(item.id)
+      // 실패 토스트는 훅(handleApiError)이 띄운다 — 대화상자는 열어 두되, 이미 처리됐거나(409) 없는(404) 제안이면 닫는다(목록은 훅이 다시 받는다). 단 「완료로 담기」를 못 닫은 409(TODO_CONFIRM_NOT_ALLOWED)는 제안이 그대로라 열어 둔다.
+      if (isStaleMailTodoAcceptError(e)) onSettled(item.id)
     }
   }
 
@@ -177,6 +182,22 @@ function AcceptForm({
           <span className="text-xs font-medium text-muted-foreground">담당</span>
           <p className="text-sm" data-testid="mail-todo-accept-assignee">나 ({user?.name ?? ''})</p>
         </div>
+        <div className="space-y-1">
+          {/* 체크박스와 글자를 label 로 감싸 둘 다 누를 수 있게 — 보이는 버튼에 직접 이름을 단다(래핑 label 은 숨은 input 에만 붙는다) */}
+          <label className="flex cursor-pointer items-center gap-2 text-sm select-none">
+            <Checkbox
+              aria-label="완료로 담기"
+              aria-describedby="mail-todo-accept-done-help"
+              data-testid="mail-todo-accept-done"
+              checked={done}
+              onCheckedChange={(v) => setDone(v === true)}
+            />
+            완료로 담기
+          </label>
+          <p id="mail-todo-accept-done-help" className="pl-6 text-xs text-muted-foreground">
+            이미 끝낸 일 — 완료 상태 이슈로 만들고 「완료」 탭에 둡니다
+          </p>
+        </div>
         <div className="space-y-1 rounded-md border border-border bg-muted/40 p-2 text-xs text-muted-foreground" data-testid="mail-todo-accept-evidence">
           <p className="font-medium text-foreground">본문에 들어갈 근거</p>
           {item.evidence && <p className="break-words">「{item.evidence}」</p>}
@@ -190,7 +211,7 @@ function AcceptForm({
           disabled={!title.trim() || !projectKey || pending}
           onClick={onSubmit}
         >
-          {pending ? '담는 중…' : '담기'}
+          {pending ? '담는 중…' : done ? '완료로 담기' : '담기'}
         </Button>
       </DialogFooter>
     </>

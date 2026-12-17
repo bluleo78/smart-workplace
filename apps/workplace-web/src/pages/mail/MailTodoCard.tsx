@@ -1,6 +1,6 @@
 // 메일 할 일 제안 카드 한 장(WP-2392) — 제목·마감 배지·같은 메일 건수·근거·원본 메일 줄.
-// 제안 탭은 「할 일 아님」·「담기」 버튼, 담은 탭은 만든 이슈 키 링크를 보인다(onAccept·onDismiss 를 넘겼을 때만 버튼).
-import { CalendarDays, Check, ChevronRight, Clock, ListTodo, Mail } from 'lucide-react'
+// 제안 탭은 「할 일 아님」·「이미 완료」·「담기」 버튼, 담은 탭은 만든 이슈 키 링크를 보인다(onAccept·onDismiss·onComplete 를 넘겼을 때만 버튼).
+import { CalendarDays, Check, CheckCheck, ChevronRight, Clock, ListTodo, Mail } from 'lucide-react'
 import { Link } from 'react-router-dom'
 
 import { Badge } from '@/components/ui/badge'
@@ -22,16 +22,24 @@ export function MailTodoCard({
   sameMailCount = 1,
   onAccept,
   onDismiss,
+  onComplete,
   dismissing = false,
+  completing = false,
 }: {
   item: MailTodoSuggestion
   /** 같은 메일에서 나온 제안 수(전체 SUGGESTED 기준) — 2 이상일 때만 표시. 담은 탭은 넘기지 않는다. */
   sameMailCount?: number
   onAccept?: () => void
   onDismiss?: () => void
-  /** 「할 일 아님」 요청 중 — 연타 방지(두 버튼 모두 비활성). */
+  /** 「이미 완료」 — 이슈 없이 제안만 완료로 옮긴다(WP-2973). */
+  onComplete?: () => void
+  /** 「할 일 아님」 요청 중 — 연타 방지(모든 버튼 비활성). */
   dismissing?: boolean
+  /** 「이미 완료」 요청 중 — 연타 방지(모든 버튼 비활성). */
+  completing?: boolean
 }) {
+  // 어느 요청이든 진행 중이면 이 카드의 단추를 모두 막는다 — 같은 제안에 처리가 겹치지 않게.
+  const busy = dismissing || completing
   const due = mailTodoDue(item.dueDate)
   const Icon = item.kind === 'AWAITING_REPLY' ? Clock : ListTodo
   const sender = item.fromName || item.fromAddress || ''
@@ -88,15 +96,21 @@ export function MailTodoCard({
           )}
         </div>
       )}
-      {(onDismiss || onAccept) && (
+      {(onDismiss || onComplete || onAccept) && (
         <div className="mt-2 flex flex-nowrap justify-end gap-2">
           {onDismiss && (
-            <Button variant="ghost" size="sm" data-testid={`mail-todo-dismiss-${item.id}`} disabled={dismissing} onClick={onDismiss}>
+            <Button variant="ghost" size="sm" data-testid={`mail-todo-dismiss-${item.id}`} disabled={busy} onClick={onDismiss}>
               할 일 아님
             </Button>
           )}
+          {onComplete && (
+            <Button variant="ghost" size="sm" data-testid={`mail-todo-complete-${item.id}`} disabled={busy} onClick={onComplete}>
+              <CheckCheck className="size-4" aria-hidden />
+              이미 완료
+            </Button>
+          )}
           {onAccept && (
-            <Button variant="outline" size="sm" data-testid={`mail-todo-accept-${item.id}`} disabled={dismissing} onClick={onAccept}>
+            <Button variant="outline" size="sm" data-testid={`mail-todo-accept-${item.id}`} disabled={busy} onClick={onAccept}>
               <Check className="size-4" aria-hidden />
               담기
             </Button>

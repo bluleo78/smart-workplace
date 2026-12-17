@@ -2,8 +2,10 @@ package com.workplace.mail.controller;
 
 import static com.workplace.jooq.Tables.ISSUE;
 import static com.workplace.jooq.Tables.ISSUE_ASSIGNEE;
+import static com.workplace.jooq.Tables.MAIL_TODO_SUGGESTION;
 import static com.workplace.jooq.Tables.PROJECT;
 import static com.workplace.jooq.Tables.PROJECT_MEMBER;
+import static com.workplace.jooq.Tables.PROJECT_STATUS;
 import static com.workplace.support.TestFixtures.uniqueProjectKey;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.hamcrest.Matchers.containsString;
@@ -38,7 +40,11 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.MediaType;
 import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.TransactionDefinition;
+import org.springframework.transaction.UnexpectedRollbackException;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionTemplate;
 
 /** WP-2391 메일 할 일 제안 API — 목록·담기·할 일 아님. 제안은 저장소로 직접 넣고 이슈 생성은 실제 포트로 돈다. */
 @Transactional
@@ -54,6 +60,7 @@ class MailTodoControllerTest extends ExternalClientMockedTestBase {
   @Autowired ProjectService projectService;
   @Autowired AssistantResolver assistantResolver;
   @Autowired IssueIntegrationStatusPort issueStatusPort;
+  @Autowired PlatformTransactionManager txManager;
 
   @BeforeEach
   void noAssistant() {
@@ -849,5 +856,438 @@ class MailTodoControllerTest extends ExternalClientMockedTestBase {
 
     mvc.perform(post(BASE + "/{id}/keep-open", ids[0]).header("Authorization", token(box.userId())))
         .andExpect(status().isNotFound());
+  }
+
+  // ───────── WP-2973 이미 완료 · 완료로 담기 · 되돌리기 ─────────
+
+  private String suggestionStatus(long id) {
+    return dsl.select(MAIL_TODO_SUGGESTION.STATUS)
+        .from(MAIL_TODO_SUGGESTION)
+        .where(MAIL_TODO_SUGGESTION.ID.eq(id))
+        .fetchOne(MAIL_TODO_SUGGESTION.STATUS);
+  }
+
+  private void complete(Box box, long id) throws Exception {
+    mvc.perform(post(BASE + "/{id}/complete", id).header("Authorization", token(box.userId())))
+        .andExpect(status().isNoContent());
+  }
+
+  /** 완료로 담기(done=true) 요청 본문. */
+  private static String acceptDoneBody(String key) {
+    return "{\"projectKey\":\"" + key + "\",\"done\":true}";
+  }
+
+  /** 프로젝트에 만들어진 유일한 이슈의 키(예: MT123-1). */
+  private String issueKeyOf(String key) {
+    return key
+        + "-"
+        + dsl.select(ISSUE.NUMBER)
+            .from(ISSUE)
+            .join(PROJECT)
+            .on(PROJECT.ID.eq(ISSUE.PROJECT_ID))
+            .where(PROJECT.KEY.eq(key))
+            .fetchOne(ISSUE.NUMBER);
+  }
+
+  private long issueCount(String key) {
+    return dsl.fetchCount(
+        ISSUE,
+        ISSUE.PROJECT_ID.eq(
+            dsl.select(PROJECT.ID).from(PROJECT).where(PROJECT.KEY.eq(key)).fetchOne(PROJECT.ID)));
+  }
+
+  @Test
+  void 이미_완료하면_COMPLETED_제안수_감소_완료수_증가() throws Exception {
+    Box box = MailAnalysisFixtures.mailbox(dsl, true);
+    mail(box, todo("견적서 보내기", null), todo("계약서 검토", null));
+    long id = firstSuggestionId(box.userId());
+
+    complete(box, id);
+
+    var row =
+        dsl.select(
+                MAIL_TODO_SUGGESTION.STATUS,
+                MAIL_TODO_SUGGESTION.ISSUE_ID,
+                MAIL_TODO_SUGGESTION.DECIDED_AT)
+            .from(MAIL_TODO_SUGGESTION)
+            .where(MAIL_TODO_SUGGESTION.ID.eq(id))
+            .fetchOne();
+    assertThat(row.get(MAIL_TODO_SUGGESTION.STATUS)).isEqualTo("COMPLETED");
+    assertThat(row.get(MAIL_TODO_SUGGESTION.ISSUE_ID)).isNull();
+    assertThat(row.get(MAIL_TODO_SUGGESTION.DECIDED_AT)).isNotNull();
+
+    mvc.perform(get(BASE).header("Authorization", token(box.userId())))
+        .andExpect(jsonPath("$.items", hasSize(1)))
+        .andExpect(jsonPath("$.suggestedCount").value(1))
+        .andExpect(jsonPath("$.doneCount").value(1));
+    mvc.perform(get(BASE).param("status", "DONE").header("Authorization", token(box.userId())))
+        .andExpect(jsonPath("$.items", hasSize(1)))
+        .andExpect(jsonPath("$.items[0].id").value(id))
+        .andExpect(jsonPath("$.items[0].status").value("COMPLETED"))
+        .andExpect(jsonPath("$.items[0].decidedAt").isNotEmpty())
+        .andExpect(jsonPath("$.items[0].issueKey").value(nullValue()))
+        .andExpect(jsonPath("$.doneCount").value(1));
+  }
+
+  @Test
+  void 이미_완료_되돌리면_SUGGESTED() throws Exception {
+    Box box = MailAnalysisFixtures.mailbox(dsl, true);
+    mail(box, todo("견적서 보내기", null));
+    long id = firstSuggestionId(box.userId());
+    complete(box, id);
+
+    mvc.perform(post(BASE + "/{id}/reopen", id).header("Authorization", token(box.userId())))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.status").value("SUGGESTED"));
+
+    var row =
+        dsl.select(MAIL_TODO_SUGGESTION.STATUS, MAIL_TODO_SUGGESTION.DECIDED_AT)
+            .from(MAIL_TODO_SUGGESTION)
+            .where(MAIL_TODO_SUGGESTION.ID.eq(id))
+            .fetchOne();
+    assertThat(row.get(MAIL_TODO_SUGGESTION.STATUS)).isEqualTo("SUGGESTED");
+    assertThat(row.get(MAIL_TODO_SUGGESTION.DECIDED_AT)).isNull();
+    mvc.perform(get(BASE).header("Authorization", token(box.userId())))
+        .andExpect(jsonPath("$.items", hasSize(1)))
+        .andExpect(jsonPath("$.items[0].id").value(id))
+        .andExpect(jsonPath("$.doneCount").value(0));
+  }
+
+  @Test
+  void 완료로_담기_이슈_완료분류_COMPLETED() throws Exception {
+    Box box = MailAnalysisFixtures.mailbox(dsl, true);
+    mail(box, todo("견적서 보내기", null));
+    String key = projectOf(box.userId());
+    long id = firstSuggestionId(box.userId());
+
+    String res =
+        mvc.perform(
+                post(BASE + "/{id}/accept", id)
+                    .header("Authorization", token(box.userId()))
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .content(acceptDoneBody(key)))
+            .andExpect(status().isOk())
+            .andReturn()
+            .getResponse()
+            .getContentAsString();
+    String issueKey = com.jayway.jsonpath.JsonPath.read(res, "$.issueKey");
+
+    var issue =
+        dsl.select(ISSUE.ID, ISSUE.STATUS)
+            .from(ISSUE)
+            .join(PROJECT)
+            .on(PROJECT.ID.eq(ISSUE.PROJECT_ID))
+            .where(PROJECT.KEY.eq(key))
+            .fetchOne();
+    assertThat(issue.get(ISSUE.STATUS)).isEqualTo("DONE");
+    var row =
+        dsl.select(MAIL_TODO_SUGGESTION.STATUS, MAIL_TODO_SUGGESTION.ISSUE_ID)
+            .from(MAIL_TODO_SUGGESTION)
+            .where(MAIL_TODO_SUGGESTION.ID.eq(id))
+            .fetchOne();
+    assertThat(row.get(MAIL_TODO_SUGGESTION.STATUS)).isEqualTo("COMPLETED");
+    assertThat(row.get(MAIL_TODO_SUGGESTION.ISSUE_ID)).isEqualTo(issue.get(ISSUE.ID));
+
+    mvc.perform(get(BASE).param("status", "DONE").header("Authorization", token(box.userId())))
+        .andExpect(jsonPath("$.items", hasSize(1)))
+        .andExpect(jsonPath("$.items[0].status").value("COMPLETED"))
+        .andExpect(jsonPath("$.items[0].issueKey").value(issueKey))
+        .andExpect(jsonPath("$.defaultProjectKey").value(key));
+  }
+
+  @Test
+  void 완료로_담기_되돌리면_ACCEPTED_감시후보_아님() throws Exception {
+    Box box = MailAnalysisFixtures.mailbox(dsl, true);
+    mail(box, todo("견적서 보내기", null));
+    String key = projectOf(box.userId());
+    long id = firstSuggestionId(box.userId());
+    mvc.perform(
+            post(BASE + "/{id}/accept", id)
+                .header("Authorization", token(box.userId()))
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(acceptDoneBody(key)))
+        .andExpect(status().isOk());
+    long issuesBefore = issueCount(key);
+
+    mvc.perform(post(BASE + "/{id}/reopen", id).header("Authorization", token(box.userId())))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.status").value("ACCEPTED"));
+
+    var row =
+        dsl.select(
+                MAIL_TODO_SUGGESTION.STATUS,
+                MAIL_TODO_SUGGESTION.ISSUE_ID,
+                MAIL_TODO_SUGGESTION.DECIDED_AT)
+            .from(MAIL_TODO_SUGGESTION)
+            .where(MAIL_TODO_SUGGESTION.ID.eq(id))
+            .fetchOne();
+    assertThat(row.get(MAIL_TODO_SUGGESTION.STATUS)).isEqualTo("ACCEPTED");
+    assertThat(row.get(MAIL_TODO_SUGGESTION.ISSUE_ID)).isNotNull(); // 이슈 연결 유지
+    assertThat(row.get(MAIL_TODO_SUGGESTION.DECIDED_AT)).isNotNull();
+    // 이슈는 건드리지 않는다 — 여전히 완료 분류, 수 불변
+    assertThat(
+            dsl.select(ISSUE.STATUS)
+                .from(ISSUE)
+                .where(ISSUE.ID.eq(row.get(MAIL_TODO_SUGGESTION.ISSUE_ID)))
+                .fetchOne(ISSUE.STATUS))
+        .isEqualTo("DONE");
+    assertThat(issueCount(key)).isEqualTo(issuesBefore);
+    // 닫힌 이슈라 어느 감시 후보도 아니고 제안 탭에도 없다
+    assertThat(repo.listTaskCandidates(0L, Integer.MAX_VALUE))
+        .extracting(c -> c.suggestionId())
+        .doesNotContain(id);
+    assertThat(repo.listWatchCandidates(0L, Integer.MAX_VALUE))
+        .extracting(c -> c.suggestionId())
+        .doesNotContain(id);
+    assertThat(repo.list(box.userId(), "SUGGESTED")).extracting(r -> r.id()).doesNotContain(id);
+
+    // 담은 할 일 탭에는 같은 이슈 키로 보이고 제안·완료 탭에는 없다(이슈가 닫혀 있어도 — 되돌림 표시)
+    String issueKey = issueKeyOf(key);
+    mvc.perform(get(BASE).param("status", "ACCEPTED").header("Authorization", token(box.userId())))
+        .andExpect(jsonPath("$.items", hasSize(1)))
+        .andExpect(jsonPath("$.items[0].id").value(id))
+        .andExpect(jsonPath("$.items[0].issueKey").value(issueKey))
+        .andExpect(jsonPath("$.acceptedCount").value(1))
+        .andExpect(jsonPath("$.suggestedCount").value(0))
+        .andExpect(jsonPath("$.doneCount").value(0));
+    mvc.perform(get(BASE).param("status", "DONE").header("Authorization", token(box.userId())))
+        .andExpect(jsonPath("$.items", hasSize(0)));
+    mvc.perform(get(BASE).param("status", "SUGGESTED").header("Authorization", token(box.userId())))
+        .andExpect(jsonPath("$.items", hasSize(0)));
+  }
+
+  /**
+   * 되돌린 「완료로 담기」 카드의 닫힌 이슈 예외는 이슈 상태가 바뀌기 전까지만이다(WP-2973 리뷰 후속) — 사람이 이슈를 다시 열었다가 닫으면 일반 규칙(닫은 담은
+   * 일은 끝난 일)으로 돌아가 담은 할 일에서 빠진다.
+   */
+  @Test
+  void 완료로_담기_되돌린_뒤_이슈_열었다_닫으면_담은할일에서_빠진다() throws Exception {
+    Box box = MailAnalysisFixtures.mailbox(dsl, true);
+    mail(box, todo("견적서 보내기", null));
+    String key = projectOf(box.userId());
+    long id = firstSuggestionId(box.userId());
+    mvc.perform(
+            post(BASE + "/{id}/accept", id)
+                .header("Authorization", token(box.userId()))
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(acceptDoneBody(key)))
+        .andExpect(status().isOk());
+    mvc.perform(post(BASE + "/{id}/reopen", id).header("Authorization", token(box.userId())))
+        .andExpect(status().isOk());
+    // 되돌린 직후에는 닫힌 이슈여도 담은 할 일에 보인다
+    mvc.perform(get(BASE).param("status", "ACCEPTED").header("Authorization", token(box.userId())))
+        .andExpect(jsonPath("$.items", hasSize(1)))
+        .andExpect(jsonPath("$.acceptedCount").value(1));
+
+    // 사람이 이슈를 다시 연다(이슈 화면의 상태 변경 — 열림 상태로 되돌린다)
+    long projectId =
+        dsl.select(PROJECT.ID).from(PROJECT).where(PROJECT.KEY.eq(key)).fetchOne(PROJECT.ID);
+    long issueId =
+        dsl.select(ISSUE.ID).from(ISSUE).where(ISSUE.PROJECT_ID.eq(projectId)).fetchOne(ISSUE.ID);
+    dsl.update(ISSUE)
+        .set(ISSUE.STATUS, "TODO")
+        .set(ISSUE.STATUS_ID, TestFixtures.defaultStatusId(projectId, "TODO"))
+        .setNull(ISSUE.CLOSED_AT)
+        .where(ISSUE.ID.eq(issueId))
+        .execute();
+    mvc.perform(get(BASE).param("status", "ACCEPTED").header("Authorization", token(box.userId())))
+        .andExpect(jsonPath("$.items", hasSize(1)));
+
+    // 다시 닫으면(상태 변경 이력이 되돌린 시각 뒤에 남는다) 일반 규칙으로 돌아가 빠진다
+    issueStatusPort.closeIfOpen(projectId, issueId, "사람", java.time.Instant.now()).orElseThrow();
+    mvc.perform(get(BASE).param("status", "ACCEPTED").header("Authorization", token(box.userId())))
+        .andExpect(jsonPath("$.items", hasSize(0)))
+        .andExpect(jsonPath("$.acceptedCount").value(0))
+        .andExpect(jsonPath("$.suggestedCount").value(0));
+    mvc.perform(get(BASE).param("status", "SUGGESTED").header("Authorization", token(box.userId())))
+        .andExpect(jsonPath("$.items", hasSize(0)));
+  }
+
+  /**
+   * 「완료로 담기」 행의 이슈를 다른 곳에서 다시 열면(WP-2973 리뷰 후속) 그동안은 「담은 할 일」에 보이고(건수 포함) 완료 탭에서는 빠진다 — 열린 이슈가 메일 할
+   * 일 화면 어디에도 없는 구멍을 막는다. 이슈를 다시 닫으면 저장된 상태(COMPLETED)가 그대로라 「직접 완료」로 자동 복귀한다.
+   */
+  @Test
+  void 완료로_담기_이슈를_다시_열면_담은할일에_보이고_닫으면_완료로_돌아간다() throws Exception {
+    Box box = MailAnalysisFixtures.mailbox(dsl, true);
+    mail(box, todo("견적서 보내기", null));
+    String key = projectOf(box.userId());
+    long id = firstSuggestionId(box.userId());
+    mvc.perform(
+            post(BASE + "/{id}/accept", id)
+                .header("Authorization", token(box.userId()))
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(acceptDoneBody(key)))
+        .andExpect(status().isOk());
+    String issueKey = issueKeyOf(key);
+    // 닫혀 있는 동안은 완료 탭의 직접 완료다
+    mvc.perform(get(BASE).param("status", "DONE").header("Authorization", token(box.userId())))
+        .andExpect(jsonPath("$.items", hasSize(1)))
+        .andExpect(jsonPath("$.doneCount").value(1))
+        .andExpect(jsonPath("$.acceptedCount").value(0));
+
+    // 다른 곳(이슈 화면)에서 이슈를 다시 연다
+    long projectId =
+        dsl.select(PROJECT.ID).from(PROJECT).where(PROJECT.KEY.eq(key)).fetchOne(PROJECT.ID);
+    long issueId =
+        dsl.select(ISSUE.ID).from(ISSUE).where(ISSUE.PROJECT_ID.eq(projectId)).fetchOne(ISSUE.ID);
+    dsl.update(ISSUE)
+        .set(ISSUE.STATUS, "IN_PROGRESS")
+        .set(ISSUE.STATUS_ID, TestFixtures.defaultStatusId(projectId, "IN_PROGRESS"))
+        .setNull(ISSUE.CLOSED_AT)
+        .where(ISSUE.ID.eq(issueId))
+        .execute();
+
+    // 열린 동안: 담은 할 일에 이슈 키와 함께 보이고(건수 포함) 완료 탭·건수에서는 빠진다. 저장된 상태는 COMPLETED 그대로다.
+    mvc.perform(get(BASE).param("status", "ACCEPTED").header("Authorization", token(box.userId())))
+        .andExpect(jsonPath("$.items", hasSize(1)))
+        .andExpect(jsonPath("$.items[0].id").value(id))
+        .andExpect(jsonPath("$.items[0].issueKey").value(issueKey))
+        .andExpect(jsonPath("$.acceptedCount").value(1))
+        .andExpect(jsonPath("$.doneCount").value(0));
+    mvc.perform(get(BASE).param("status", "DONE").header("Authorization", token(box.userId())))
+        .andExpect(jsonPath("$.items", hasSize(0)))
+        .andExpect(jsonPath("$.doneCount").value(0));
+    assertThat(suggestionStatus(id)).isEqualTo("COMPLETED");
+
+    // 다시 닫으면 완료 탭의 직접 완료로 돌아간다
+    issueStatusPort.closeIfOpen(projectId, issueId, "사람", java.time.Instant.now()).orElseThrow();
+    mvc.perform(get(BASE).param("status", "DONE").header("Authorization", token(box.userId())))
+        .andExpect(jsonPath("$.items", hasSize(1)))
+        .andExpect(jsonPath("$.items[0].id").value(id))
+        .andExpect(jsonPath("$.doneCount").value(1))
+        .andExpect(jsonPath("$.acceptedCount").value(0));
+    mvc.perform(get(BASE).param("status", "ACCEPTED").header("Authorization", token(box.userId())))
+        .andExpect(jsonPath("$.items", hasSize(0)));
+  }
+
+  @Test
+  void 완료로_담기_완료상태없으면_409_이슈없음() throws Exception {
+    Box box = MailAnalysisFixtures.mailbox(dsl, true);
+    mail(box, todo("견적서 보내기", null));
+    String key = projectOf(box.userId());
+    long id = firstSuggestionId(box.userId());
+    long projectId =
+        dsl.select(PROJECT.ID).from(PROJECT).where(PROJECT.KEY.eq(key)).fetchOne(PROJECT.ID);
+    dsl.deleteFrom(PROJECT_STATUS)
+        .where(PROJECT_STATUS.PROJECT_ID.eq(projectId))
+        .and(PROJECT_STATUS.CATEGORY.eq("DONE"))
+        .execute();
+    long issuesBefore = issueCount(key);
+
+    // 테스트 트랜잭션 안에서는 서비스의 롤백이 곧바로 보이지 않는다 — 세이브포인트(NESTED)로 감싸 서비스 롤백이 그 지점까지만 되돌게 한다.
+    var nested = new TransactionTemplate(txManager);
+    nested.setPropagationBehavior(TransactionDefinition.PROPAGATION_NESTED);
+    try {
+      nested.executeWithoutResult(
+          s -> {
+            try {
+              mvc.perform(
+                      post(BASE + "/{id}/accept", id)
+                          .header("Authorization", token(box.userId()))
+                          .contentType(MediaType.APPLICATION_JSON)
+                          .content(acceptDoneBody(key)))
+                  .andExpect(status().isConflict())
+                  .andExpect(jsonPath("$.errors.code").value("TODO_CONFIRM_NOT_ALLOWED"))
+                  .andExpect(jsonPath("$.message").value(containsString("완료 상태가 없어 완료로 담지 못했습니다")))
+                  .andExpect(jsonPath("$.message").value(containsString("완료로 담기를 끄세요")));
+            } catch (Exception e) {
+              throw new IllegalStateException(e);
+            }
+          });
+    } catch (UnexpectedRollbackException expected) {
+      // 서비스가 롤백 표시를 남겼다 — 세이브포인트로 되돌려졌다
+    }
+
+    // 이슈 생성까지 롤백돼 이슈가 남지 않고 제안은 그대로다
+    assertThat(issueCount(key)).isEqualTo(issuesBefore);
+    assertThat(suggestionStatus(id)).isEqualTo("SUGGESTED");
+  }
+
+  @Test
+  void SUGGESTED_아닌_제안_complete_accept_409() throws Exception {
+    Box box = MailAnalysisFixtures.mailbox(dsl, true);
+    mail(box, todo("견적서 보내기", null), todo("계약서 검토", null));
+    String key = projectOf(box.userId());
+    long completed = firstSuggestionId(box.userId());
+    complete(box, completed);
+
+    mvc.perform(
+            post(BASE + "/{id}/complete", completed).header("Authorization", token(box.userId())))
+        .andExpect(status().isConflict())
+        .andExpect(jsonPath("$.errors.code").value("TODO_ALREADY_DECIDED"));
+    mvc.perform(
+            post(BASE + "/{id}/accept", completed)
+                .header("Authorization", token(box.userId()))
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(acceptBody(key, null, null)))
+        .andExpect(status().isConflict());
+
+    long dismissed = firstSuggestionId(box.userId());
+    mvc.perform(
+            post(BASE + "/{id}/dismiss", dismissed).header("Authorization", token(box.userId())))
+        .andExpect(status().isNoContent());
+    mvc.perform(
+            post(BASE + "/{id}/complete", dismissed).header("Authorization", token(box.userId())))
+        .andExpect(status().isConflict());
+  }
+
+  @Test
+  void COMPLETED_아닌_제안_reopen_409() throws Exception {
+    Box box = MailAnalysisFixtures.mailbox(dsl, true);
+    mail(box, todo("견적서 보내기", null));
+    long id = firstSuggestionId(box.userId());
+
+    mvc.perform(post(BASE + "/{id}/reopen", id).header("Authorization", token(box.userId())))
+        .andExpect(status().isConflict())
+        .andExpect(jsonPath("$.errors.code").value("TODO_ALREADY_DECIDED"));
+  }
+
+  @Test
+  void 남의_제안_complete_reopen_404() throws Exception {
+    Box mine = MailAnalysisFixtures.mailbox(dsl, true);
+    Box other = MailAnalysisFixtures.mailbox(dsl, true);
+    mail(mine, todo("견적서 보내기", null));
+    long id = firstSuggestionId(mine.userId());
+
+    mvc.perform(post(BASE + "/{id}/complete", id).header("Authorization", token(other.userId())))
+        .andExpect(status().isNotFound());
+    complete(mine, id);
+    mvc.perform(post(BASE + "/{id}/reopen", id).header("Authorization", token(other.userId())))
+        .andExpect(status().isNotFound());
+    assertThat(suggestionStatus(id)).isEqualTo("COMPLETED");
+  }
+
+  @Test
+  void DISMISSED_와_COMPLETED_는_다른값() throws Exception {
+    Box box = MailAnalysisFixtures.mailbox(dsl, true);
+    mail(box, todo("견적서 보내기", null));
+    long id = firstSuggestionId(box.userId());
+    mvc.perform(post(BASE + "/{id}/dismiss", id).header("Authorization", token(box.userId())))
+        .andExpect(status().isNoContent());
+
+    assertThat(suggestionStatus(id)).isEqualTo("DISMISSED");
+    for (String tab : List.of("DONE", "SUGGESTED", "ACCEPTED")) {
+      mvc.perform(get(BASE).param("status", tab).header("Authorization", token(box.userId())))
+          .andExpect(jsonPath("$.items", hasSize(0)));
+    }
+  }
+
+  @Test
+  void COMPLETED_제안은_같은_스레드_재분석해도_다시_제안안됨() throws Exception {
+    Box box = MailAnalysisFixtures.mailbox(dsl, true);
+    long msg = mail(box, todo("견적서 보내기", null));
+    complete(box, firstSuggestionId(box.userId()));
+
+    // 같은 메일 재분석 — 행이 이미 있어(상태 무관) 0
+    assertThat(repo.insertExtracted(box.userId(), msg, "t-" + msg, List.of(todo("견적서 보내기", null))))
+        .isZero();
+    // 같은 스레드의 다른 메일에서 같은 제목 — 정규화 제목이 같아 0
+    long content = MailAnalysisFixtures.content(dsl, contentRepo, "본문2", "스니펫2");
+    long reply = MailAnalysisFixtures.envelope(dsl, box, content, "a@x.com", box.address(), null);
+    assertThat(
+            repo.insertExtracted(box.userId(), reply, "t-" + msg, List.of(todo(" 견적서  보내기", null))))
+        .isZero();
+    assertThat(repo.list(box.userId(), "SUGGESTED")).isEmpty();
   }
 }

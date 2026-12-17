@@ -1,5 +1,11 @@
 // 메일 할 일 제안(WP-2392) API. baseURL '/api/v1' 가 client 에 포함.
-import type { MailTodoAcceptRequest, MailTodoConfirmDoneResponse, MailTodoList, MailTodoListStatus } from '../types/mailTodo';
+import type {
+  MailTodoAcceptRequest,
+  MailTodoConfirmDoneResponse,
+  MailTodoList,
+  MailTodoListStatus,
+  MailTodoReopenResponse,
+} from '../types/mailTodo';
 import { client } from './client';
 
 /** 내 제안 목록 — status 별. */
@@ -33,4 +39,15 @@ export async function keepMailTodoOpen(id: number): Promise<void> {
 /** 「할 일 아님」 처리(204). */
 export async function dismissMailTodo(id: number): Promise<void> {
   await client.post(`/mail/todo-suggestions/${id}/dismiss`);
+}
+
+/** 「이미 완료」 — 이슈 없이 제안만 완료로 옮긴다(204, 이미 처리된 제안이면 409). */
+export async function completeMailTodo(id: number): Promise<void> {
+  await client.post(`/mail/todo-suggestions/${id}/complete`);
+}
+
+/** 「이미 완료」 되돌리기 — 이슈가 없으면 제안으로, 있으면 담은 할 일로 돌려놓는다(200 {status}, 완료 상태가 아니면 409). */
+export async function reopenMailTodo(id: number): Promise<MailTodoReopenResponse> {
+  const { data } = await client.post<MailTodoReopenResponse>(`/mail/todo-suggestions/${id}/reopen`);
+  return data;
 }

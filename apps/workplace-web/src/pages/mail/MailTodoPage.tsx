@@ -1,5 +1,5 @@
 // 메일 할 일 제안 화면(WP-2392) — 최근 14일 메일에서 뽑은 할 일을 종류별로 묶어 보이고, 「할 일 아님」으로 걸러내거나 담는다.
-// 탭은 URL tab 파라미터(없음 = 제안, accepted = 담은 할 일, done = 답장으로 자동 완료된 「완료」). 「담기」는 대화상자(MailTodoAcceptDialog)로 연다.
+// 탭은 URL tab 파라미터(없음 = 제안, accepted = 담은 할 일, done = 자동 완료·직접 완료된 「완료」). 「담기」는 대화상자(MailTodoAcceptDialog)로 연다.
 import { ListTodo } from 'lucide-react'
 import { type ReactNode, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
@@ -15,6 +15,8 @@ import { failedWithoutData } from '@/lib/queryFailure'
 import type { MailTodoSuggestion } from '@/types/mailTodo'
 
 import {
+  useCompleteMailTodo,
+  useCompletingMailTodoIds,
   useConfirmingMailTodoIds,
   useConfirmMailTodoDone,
   useDismissingMailTodoIds,
@@ -22,11 +24,14 @@ import {
   useKeepingMailTodoIds,
   useKeepMailTodoOpen,
   useMailTodos,
+  useReopeningMailTodoIds,
+  useReopenMailTodo,
   useUndoingMailTodoIds,
   useUndoMailTodoComplete,
 } from '../../hooks/queries/useMailTodos'
 import { MailTodoAcceptDialog } from './MailTodoAcceptDialog'
 import { MailTodoCard } from './MailTodoCard'
+import { MailTodoCompletedCard } from './MailTodoCompletedCard'
 import { MailTodoDoneCard } from './MailTodoDoneCard'
 import { MailTodoLikelyDoneCard } from './MailTodoLikelyDoneCard'
 
@@ -56,6 +61,12 @@ export function MailTodoPage() {
   const dismiss = useDismissMailTodo()
   // 「할 일 아님」 진행 중인 카드 id 집합 — 여러 카드를 동시에 눌러도 각각 연타를 막는다.
   const dismissingIds = useDismissingMailTodoIds()
+  // 「이미 완료」 — 이슈 없이 제안만 완료로 옮긴다(WP-2973). 진행 중 카드 id 집합으로 카드별 연타를 막는다.
+  const complete = useCompleteMailTodo()
+  const completingIds = useCompletingMailTodoIds()
+  // 완료 탭 「직접 완료」 카드의 「되돌리기」 — 진행 중 카드 id 집합으로 카드별 연타를 막는다(WP-2973).
+  const reopen = useReopenMailTodo()
+  const reopeningIds = useReopeningMailTodoIds()
   // 담기 대상 — 있으면 담기 대화상자가 열려 있다.
   const [acceptTarget, setAcceptTarget] = useState<MailTodoSuggestion | null>(null)
 
@@ -89,7 +100,9 @@ export function MailTodoPage() {
                   item={i}
                   sameMailCount={counts.get(i.messageId) ?? 1}
                   dismissing={dismissingIds.has(i.id)}
+                  completing={completingIds.has(i.id)}
                   onDismiss={() => dismiss.mutate(i.id)}
+                  onComplete={() => complete.mutate(i.id)}
                   onAccept={() => setAcceptTarget(i)}
                 />
               ))}
@@ -112,28 +125,47 @@ export function MailTodoPage() {
     done: {
       query: doneQuery,
       emptyTitle: '완료된 할 일 없음',
-      render: (items) => (
-        <section className="space-y-3">
-          <h2 data-testid="mail-todo-done-head" className="text-sm font-semibold">
-            확인할 것 {items.length}
-          </h2>
-          {/* 서버 정렬 그대로 — 「완료된 듯」 판정이 있으면 확인 카드, 아니면 자동 완료 카드 */}
-          {items.map((i) =>
-            i.likelyDoneKind ? (
-              <MailTodoLikelyDoneCard
-                key={i.id}
-                item={i}
-                kind={i.likelyDoneKind}
-                busy={confirmingIds.has(i.id) || keepingIds.has(i.id)}
-                onConfirm={() => confirmDone.mutate({ id: i.id, kind: i.likelyDoneKind ?? 'DONE' })}
-                onKeep={() => keepOpen.mutate(i.id)}
-              />
-            ) : (
-              <MailTodoDoneCard key={i.id} item={i} undoing={undoingIds.has(i.id)} onUndo={() => undo.mutate(i.id)} />
-            ),
-          )}
-        </section>
-      ),
+      render: (items) => {
+        // 두 묶음 — 사용자가 직접 완료로 옮긴 건(COMPLETED)은 「직접 완료」, 나머지(자동 완료·완료된 듯)는 「확인할 것」(WP-2973).
+        const completed = items.filter((i) => i.status === 'COMPLETED')
+        const toCheck = items.filter((i) => i.status !== 'COMPLETED')
+        return (
+          <div className="space-y-6">
+            {toCheck.length > 0 && (
+              <section className="space-y-3">
+                <h2 data-testid="mail-todo-done-head" className="text-sm font-semibold">
+                  확인할 것 {toCheck.length}
+                </h2>
+                {/* 서버 정렬 그대로 — 「완료된 듯」 판정이 있으면 확인 카드, 아니면 자동 완료 카드 */}
+                {toCheck.map((i) =>
+                  i.likelyDoneKind ? (
+                    <MailTodoLikelyDoneCard
+                      key={i.id}
+                      item={i}
+                      kind={i.likelyDoneKind}
+                      busy={confirmingIds.has(i.id) || keepingIds.has(i.id)}
+                      onConfirm={() => confirmDone.mutate({ id: i.id, kind: i.likelyDoneKind ?? 'DONE' })}
+                      onKeep={() => keepOpen.mutate(i.id)}
+                    />
+                  ) : (
+                    <MailTodoDoneCard key={i.id} item={i} undoing={undoingIds.has(i.id)} onUndo={() => undo.mutate(i.id)} />
+                  ),
+                )}
+              </section>
+            )}
+            {completed.length > 0 && (
+              <section className="space-y-3">
+                <h2 data-testid="mail-todo-completed-head" className="text-sm font-semibold">
+                  직접 완료 {completed.length}
+                </h2>
+                {completed.map((i) => (
+                  <MailTodoCompletedCard key={i.id} item={i} reopening={reopeningIds.has(i.id)} onReopen={() => reopen.mutate(i.id)} />
+                ))}
+              </section>
+            )}
+          </div>
+        )
+      },
     },
   }
   const cfg = tabs[tab]

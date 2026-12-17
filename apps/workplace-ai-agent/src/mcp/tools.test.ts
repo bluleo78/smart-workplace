@@ -31,6 +31,7 @@ function sharedMock(): MockedShared {
     listMailTodos: vi.fn().mockResolvedValue({ items: [] }),
     acceptMailTodo: vi.fn().mockResolvedValue({ issueKey: 'WP-1', created: true }),
     dismissMailTodo: vi.fn().mockResolvedValue(undefined),
+    completeMailTodo: vi.fn().mockResolvedValue(undefined),
     // 이슈(IssueToolClient)
     getIssueDetail: vi.fn().mockResolvedValue({}),
     createIssue: vi.fn().mockResolvedValue({}),
@@ -462,6 +463,7 @@ describe('프로필 구성', () => {
   it('WP-2396: accept_mail_todo·dismiss_mail_todo 는 recurring 쓰기 목록에 없다', () => {
     expect(RECURRING_RUN_WRITE_TOOLS).not.toContain('accept_mail_todo');
     expect(RECURRING_RUN_WRITE_TOOLS).not.toContain('dismiss_mail_todo');
+    expect(RECURRING_RUN_WRITE_TOOLS).not.toContain('complete_mail_todo'); // WP-2973
   });
 
   // WP-1766: 내 최근·즐겨찾기 노트는 읽기 도구라 비서 라우터와 반복 실행 허용 목록에 모두 든다.

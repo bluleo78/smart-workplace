@@ -3,8 +3,8 @@
 /** 제안 종류 — 내가 할 일 / 보낸 메일의 답을 기다리는 일. */
 export type MailTodoKind = 'MY_TASK' | 'AWAITING_REPLY';
 
-/** 제안 상태 — 대기·이슈로 담음·할 일 아님. */
-export type MailTodoStatus = 'SUGGESTED' | 'ACCEPTED' | 'DISMISSED';
+/** 제안 상태 — 대기·이슈로 담음·할 일 아님·이미 완료(사용자가 직접 완료로 옮김, WP-2973). */
+export type MailTodoStatus = 'SUGGESTED' | 'ACCEPTED' | 'DISMISSED' | 'COMPLETED';
 
 /** 「완료된 듯」 판정 종류 — 완료(내가 보낸 회신)·취소(받은 메일)·동료가 처리(받은 메일, WP-2395). */
 export type MailTodoLikelyDoneKind = 'DONE' | 'CANCELED' | 'DONE_BY_OTHER';
@@ -48,6 +48,8 @@ export interface MailTodoSuggestion {
   likelyDoneExcerpt: string | null;
   /** 근거 메일을 여는 앱 내부 경로. */
   likelyDoneMailUrl: string | null;
+  /** 사용자가 처리(담기·이미 완료·할 일 아님)한 시각 — 대기 중이면 null(WP-2973). */
+  decidedAt: string | null;
 }
 
 /** 목록 응답 — suggested·accepted·doneCount 는 조회한 상태와 무관한 건수(배지·탭 숫자용). */
@@ -70,4 +72,11 @@ export interface MailTodoAcceptRequest {
   title?: string;
   dueDate?: string;
   clearDueDate?: boolean;
+  /** true 면 이미 끝낸 일로 보고 완료 상태 이슈로 담는다(WP-2973). */
+  done?: boolean;
+}
+
+/** 「되돌리기」 응답 — 이슈가 없던 제안은 SUGGESTED, 담았던 제안은 ACCEPTED 로 돌아간다. */
+export interface MailTodoReopenResponse {
+  status: 'SUGGESTED' | 'ACCEPTED';
 }

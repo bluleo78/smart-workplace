@@ -103,6 +103,7 @@ export const TOOL_LABELS: Readonly<Record<string, ToolLabel>> = {
   flag_mail: { label: '메일 별표', icon: '⭐' },
   list_mail_todos: { label: '할 일 제안 조회', icon: '📋' },
   accept_mail_todo: { label: '할 일 제안 담기', icon: '📥' },
+  complete_mail_todo: { label: '할 일 제안 완료 처리', icon: '☑️' },
   dismiss_mail_todo: { label: '할 일 아님 처리', icon: '🚫' },
   restore_mail: { label: '메일 되살리기', icon: '♻️' },
   update_mail_category: { label: '메일 분류 바꾸기', icon: '🏷️' },

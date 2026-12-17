@@ -218,6 +218,11 @@ public class MailTodoSuggestion extends TableImpl<MailTodoSuggestionRecord> {
      */
     public final TableField<MailTodoSuggestionRecord, Long> MINE_CHECKED_MESSAGE_ID = createField(DSL.name("mine_checked_message_id"), SQLDataType.BIGINT, this, "");
 
+    /**
+     * The column <code>public.mail_todo_suggestion.reopened_at</code>.
+     */
+    public final TableField<MailTodoSuggestionRecord, OffsetDateTime> REOPENED_AT = createField(DSL.name("reopened_at"), SQLDataType.TIMESTAMPWITHTIMEZONE(6), this, "");
+
     private MailTodoSuggestion(Name alias, Table<MailTodoSuggestionRecord> aliased) {
         this(alias, aliased, (Field<?>[]) null, null);
     }
@@ -390,7 +395,7 @@ public class MailTodoSuggestion extends TableImpl<MailTodoSuggestionRecord> {
         return Arrays.asList(
             Internal.createCheck(this, DSL.name("ck_mail_todo_suggestion_kind"), "(((kind)::text = ANY ((ARRAY['MY_TASK'::character varying, 'AWAITING_REPLY'::character varying])::text[])))", true),
             Internal.createCheck(this, DSL.name("ck_mail_todo_suggestion_likely_done_kind"), "(((likely_done_kind IS NULL) OR ((likely_done_kind)::text = ANY ((ARRAY['DONE'::character varying, 'CANCELED'::character varying, 'DONE_BY_OTHER'::character varying])::text[]))))", true),
-            Internal.createCheck(this, DSL.name("ck_mail_todo_suggestion_status"), "(((status)::text = ANY ((ARRAY['SUGGESTED'::character varying, 'ACCEPTED'::character varying, 'DISMISSED'::character varying])::text[])))", true)
+            Internal.createCheck(this, DSL.name("ck_mail_todo_suggestion_status"), "(((status)::text = ANY ((ARRAY['SUGGESTED'::character varying, 'ACCEPTED'::character varying, 'DISMISSED'::character varying, 'COMPLETED'::character varying])::text[])))", true)
         );
     }
 

@@ -53,8 +53,12 @@ export const acceptMailTodoInput = z.object({
     }, 'dueDate must be a real date (yyyy-MM-dd)')
     .nullable()
     .optional(),
+  // WP-2973: true = 담으면서 만든 이슈를 바로 닫는다(「완료로 담기」 — 이미 끝낸 일을 기록으로 남길 때). 생략·false 면 열린 이슈.
+  done: z.boolean().optional(),
 });
 export const dismissMailTodoInput = z.object({ id: z.number().int().positive() });
+// WP-2973: 이미 처리한 제안을 이슈 없이 완료로 옮긴다.
+export const completeMailTodoInput = z.object({ id: z.number().int().positive() });
 export const getMailInput = z.object({ messageId: z.number().int().positive() });
 export const createIssueFromMailInput = z.object({
   messageId: z.number().int().positive(),
@@ -168,7 +172,9 @@ export function toMailTodoView(row: Raw): Raw {
  * 사람의 완료 확정을 기다림) 행이 섞여 온다 — 둘 다 DONE 으로 덮으면 AI 가 확정 전의 일을 끝났다고 말하므로, 「완료된 듯」은 LIKELY_DONE 으로 가른다.
  * 서버는 이슈가 닫히면 likelyDoneKind 를 null 로 주고 「완료된 듯」을 자동 완료보다 앞에 두므로 likelyDoneKind 를 먼저 본다.
  */
-function doneListStatus(row: Raw): 'DONE' | 'LIKELY_DONE' {
+function doneListStatus(row: Raw): 'DONE' | 'LIKELY_DONE' | 'COMPLETED' {
+  // WP-2973: 사람이 「이미 완료」·「완료로 담기」로 직접 끝낸 행은 서버가 COMPLETED 로 주므로 그대로 둔다(자동 완료 DONE·완료된 듯과 구분).
+  if (row.status === 'COMPLETED') return 'COMPLETED';
   return row.likelyDoneKind ? 'LIKELY_DONE' : 'DONE';
 }
 
@@ -179,7 +185,7 @@ function todoRows(items: unknown): Raw[] {
 
 /**
  * 이미 담은 제안의 이슈 키를 찾는다(accept_mail_todo 의 409 복구). 서버는 자동 완료됐거나 「완료된 듯」 표시된 담은 제안을 ACCEPTED 에서 빼고
- * DONE 에만 싣는다 — 흔한 경우(아직 열린 담은 할 일)에 목록 한 번으로 끝나게 ACCEPTED 를 먼저 본다. 없으면 undefined.
+ * DONE 에만 싣는다(WP-2973: 완료로 담아 COMPLETED 가 된 행도 issueKey 가 있어 DONE 목록에서 찾는다) — 흔한 경우(아직 열린 담은 할 일)에 목록 한 번으로 끝나게 ACCEPTED 를 먼저 본다. 없으면 undefined.
  */
 async function findAcceptedIssueKey(client: Pick<MailToolClient, 'listMailTodos'>, id: number): Promise<string | undefined> {
   for (const status of ['ACCEPTED', 'DONE'] as const) {
@@ -191,7 +197,7 @@ async function findAcceptedIssueKey(client: Pick<MailToolClient, 'listMailTodos'
 
 /**
  * 메일 도구(list_mail_accounts/list_mail/get_mail/get_mail_summary/draft_mail_reply/draft_issue_from_mail/
- * create_issue_from_mail/mark_mail_read/flag_mail/update_mail_category/sync_mail/list_mail_todos/accept_mail_todo/dismiss_mail_todo). 모두 내 메일만 다룬다(남의 메일이면 서버가 404).
+ * create_issue_from_mail/mark_mail_read/flag_mail/update_mail_category/sync_mail/list_mail_todos/accept_mail_todo/complete_mail_todo/dismiss_mail_todo). 모두 내 메일만 다룬다(남의 메일이면 서버가 404).
  */
 export function buildMailTools(
   client: MailToolClient & AssigneeResolverClient & Pick<ProjectMetaClient, 'getProjectTypes' | 'getProjectLabels'>,
@@ -385,7 +391,8 @@ export function buildMailTools(
       kind: 'read',
       description:
         'Lists mail to-do suggestions (할 일 제안): kind MY_TASK/AWAITING_REPLY, title, dueDate, evidence, messageId (get_mail). ' +
-        'status SUGGESTED, ACCEPTED (issueKey), DONE (row DONE = closed by reply; LIKELY_DONE = unconfirmed, why: likelyDoneKind), DISMISSED.',
+        'status SUGGESTED, ACCEPTED (issueKey), DONE (row DONE = closed by reply; LIKELY_DONE = unconfirmed, why: likelyDoneKind; ' +
+        'COMPLETED = marked done by me, decidedAt), DISMISSED.',
       inputSchema: listMailTodosInput,
       async handler(args) {
         const { status } = listMailTodosInput.parse(args);
@@ -413,24 +420,29 @@ export function buildMailTools(
       hints: { destructive: false, idempotent: true, openWorld: false },
       description:
         'Accepts a suggestion as an issue (이슈) assigned to me (due date, evidence, mail link). projectKey: any I belong to; ' +
-        'omitted = defaultProjectKey (list_mail_todos). dueDate null = none. Returns {issueKey, created}; created:false = already accepted, args ignored.',
+        'omitted = defaultProjectKey (list_mail_todos). dueDate null = none. done:true = close it at once (already finished). ' +
+        'Returns {issueKey, created}; created:false = already accepted, args ignored.',
       inputSchema: acceptMailTodoInput,
       async handler(args) {
-        const { id, projectKey, title, dueDate } = acceptMailTodoInput.parse(args);
+        const { id, projectKey, title, dueDate, done } = acceptMailTodoInput.parse(args);
         // projectKey 를 생략하면 목록 응답의 기본 프로젝트(서버 판단)를 쓴다 — 없으면 임의로 고르지 않고 알려 준다.
         let key = projectKey;
         if (!key) {
           key = (await client.listMailTodos('SUGGESTED')).defaultProjectKey ?? undefined;
           if (!key) throw new Error('projectKey is required: no default project. Pass projectKey of a project I am a member of (list_projects).');
         }
+        // WP-2973: 완료로 담기 — done 이 참일 때만 요청·응답에 싣는다(false·생략은 기존과 같다).
+        const doneFlag = done ? { done: true } : {};
         try {
           const { issueKey } = await client.acceptMailTodo(id, {
             projectKey: key,
             ...(title !== undefined ? { title } : {}),
             // null 은 「마감일 없이」 — 서버는 dueDate 생략을 「제안 마감일 유지」로 읽으므로 clearDueDate 로 보낸다.
             ...(dueDate === null ? { clearDueDate: true } : dueDate ? { dueDate } : {}),
+            // 서버가 이슈를 만들자마자 닫는다.
+            ...doneFlag,
           });
-          return JSON.stringify({ issueKey, created: true });
+          return JSON.stringify({ issueKey, created: true, ...doneFlag });
         } catch (e) {
           // 이미 처리된 제안은 서버가 409 — 담은 목록에서 이슈 키를 찾아 안내한다(create_issue_from_mail 과 같다). 못 찾으면(할 일 아님 등) 원래 오류.
           if ((e as { response?: { status?: number } })?.response?.status !== 409) throw e;
@@ -438,6 +450,22 @@ export function buildMailTools(
           if (issueKey) return JSON.stringify({ issueKey, created: false });
           throw e;
         }
+      },
+    },
+    {
+      name: 'complete_mail_todo',
+      app: 'mail',
+      kind: 'write',
+      // 제안을 완료 상태로 옮길 뿐 이슈·메일을 지우거나 만들지 않고 앱 완료 탭에서 되돌릴 수 있어 비파괴. 이미 처리된 제안은 서버가 409 로 거절해 두 번째 호출이
+      // 성공하지 않으므로 멱등이 아니다. 워크스페이스 안에서만 일어난다. kind 는 dismiss_mail_todo 와 같은 이유로 'write'.
+      hints: { destructive: false, idempotent: false, openWorld: false },
+      description:
+        'Moves a suggestion I already handled to done (완료), no issue made. Undo only in the app 완료 tab.',
+      inputSchema: completeMailTodoInput,
+      async handler(args) {
+        const { id } = completeMailTodoInput.parse(args);
+        await client.completeMailTodo(id);
+        return JSON.stringify({ id, status: 'COMPLETED' });
       },
     },
     {

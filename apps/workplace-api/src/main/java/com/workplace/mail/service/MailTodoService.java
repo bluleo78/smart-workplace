@@ -8,6 +8,7 @@ import com.workplace.global.util.CapabilityTokens;
 import com.workplace.mail.dto.MailTodoAcceptRequest;
 import com.workplace.mail.dto.MailTodoAccepted;
 import com.workplace.mail.dto.MailTodoListResponse;
+import com.workplace.mail.dto.MailTodoReopenResponse;
 import com.workplace.mail.dto.MailTodoSuggestionResponse;
 import com.workplace.mail.exception.MailTodoAlreadyDecidedException;
 import com.workplace.mail.exception.MailTodoConfirmNotAllowedException;
@@ -23,6 +24,7 @@ import java.time.Instant;
 import java.time.LocalDate;
 import java.util.List;
 import java.util.Set;
+import java.util.function.Supplier;
 import java.util.regex.Pattern;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
@@ -83,7 +85,7 @@ public class MailTodoService {
 
   /**
    * 제안을 이슈로 담는다 — 담당은 나, 제목·마감은 요청이 있으면 그것을, 없으면 제안 값을 쓴다. 본문에 근거와 원본 메일 링크를 싣고, 성공하면 담음으로 바꾸고 이
-   * 프로젝트를 다음 기본값으로 기억한다.
+   * 프로젝트를 다음 기본값으로 기억한다. done=true(완료로 담기, WP-2973)면 만든 이슈를 완료 분류로 닫고 제안은 완료(COMPLETED)로 둔다.
    */
   @Transactional
   public MailTodoAccepted accept(long userId, long id, MailTodoAcceptRequest req) {
@@ -102,9 +104,48 @@ public class MailTodoService {
             : (req.dueDate() != null ? req.dueDate() : row.dueDate());
     CreatedIssue created =
         issueCreation.create(userId, projectKey, title, body(row), dueDate, List.of(userId));
-    repo.markAccepted(id, created.id());
+    if (Boolean.TRUE.equals(req.done())) {
+      // 완료로 담기(WP-2973) — 만든 이슈를 완료 분류로 닫고 제안은 COMPLETED. 못 닫으면 409 로 트랜잭션째 롤백해 이슈도 남기지 않는다.
+      closeOrThrow(
+          created.projectId(),
+          created.id(),
+          CloseAs.DONE,
+          userId,
+          MailTodoConfirmNotAllowedException::acceptChanged,
+          MailTodoConfirmNotAllowedException::acceptNoDoneStatus);
+      repo.markCompleted(id, created.id());
+    } else {
+      repo.markAccepted(id, created.id());
+    }
     settingRepo.upsertTodoProjectId(userId, created.projectId());
     return new MailTodoAccepted(created.issueKey());
+  }
+
+  /** 「이미 완료」(WP-2973) — 이슈 없이 끝낸 일로 기록한다. 같은 메일에서 다시 제안되지 않고 완료 탭에 남는다. */
+  @Transactional
+  public void complete(long userId, long id) {
+    lockSuggested(userId, id);
+    repo.markCompleted(id, null);
+  }
+
+  /**
+   * 직접 완료 되돌리기(WP-2973). 완료(COMPLETED)가 아니면 409, 없거나 남의 것이면 404. 이슈를 담지 않은 「이미 완료」는
+   * 제안(SUGGESTED)으로, 이슈를 담은 「완료로 담기」는 담음(ACCEPTED, 이슈·상태는 그대로)으로 돌린다 — 이슈를 지우거나 열지 않는다.
+   */
+  @Transactional
+  public MailTodoReopenResponse reopen(long userId, long id) {
+    SuggestionRow row =
+        repo.lockOwned(userId, id).orElseThrow(() -> new MailTodoNotFoundException(id));
+    if (!"COMPLETED".equals(row.status())) {
+      throw new MailTodoAlreadyDecidedException(id, row.status());
+    }
+    // 컬럼값으로 가른다 — issueKey 는 이슈가 지워지면 null 이 되므로 쓰지 않는다
+    if (row.issueId() != null) {
+      repo.reopenToAccepted(id);
+      return new MailTodoReopenResponse("ACCEPTED");
+    }
+    repo.reopenToSuggested(id);
+    return new MailTodoReopenResponse("SUGGESTED");
   }
 
   /** 「할 일 아님」 — 버린 제안으로 바꾼다(같은 메일에서는 다시 뽑지 않는다). */
@@ -156,20 +197,39 @@ public class MailTodoService {
     // 취소된 듯 → 취소 범주, 완료·동료 처리 → 완료 범주
     CloseAs closeAs = "CANCELED".equals(ld.kind()) ? CloseAs.CANCELED : CloseAs.DONE;
     if (closedNow) {
-      var result =
-          issueStatus.closeIfOpenByUser(
-              ld.projectId(), ld.issueId(), closeAs, userId, Instant.now());
       // 못 닫은 이유를 가려 알린다 — 경합이면 다시 판단, 닫을 상태가 없으면 프로젝트 설정 안내
-      switch (result) {
-        case CLOSED -> {}
-        case CHANGED -> throw MailTodoConfirmNotAllowedException.changed();
-        case NO_TARGET_STATUS ->
-            throw MailTodoConfirmNotAllowedException.noTargetStatus(
-                closeAs == CloseAs.CANCELED ? "취소" : "완료");
-      }
+      closeOrThrow(
+          ld.projectId(),
+          ld.issueId(),
+          closeAs,
+          userId,
+          MailTodoConfirmNotAllowedException::changed,
+          () ->
+              MailTodoConfirmNotAllowedException.noTargetStatus(
+                  closeAs == CloseAs.CANCELED ? "취소" : "완료"));
     }
     repo.clearLikelyDone(id);
     return closedNow;
+  }
+
+  /**
+   * 열린 이슈를 사람이 닫은 것으로 닫고, 못 닫으면 이유에 맞는 예외를 던진다(완료 확정·완료로 담기 공통). 닫았으면 그대로 돌아온다.
+   *
+   * @param onChanged 그 사이 이슈 상태가 바뀐 경합일 때 던질 예외
+   * @param onNoTarget 프로젝트에 닫을 범주 상태가 없을 때 던질 예외
+   */
+  private void closeOrThrow(
+      long projectId,
+      long issueId,
+      CloseAs closeAs,
+      long userId,
+      Supplier<? extends RuntimeException> onChanged,
+      Supplier<? extends RuntimeException> onNoTarget) {
+    switch (issueStatus.closeIfOpenByUser(projectId, issueId, closeAs, userId, Instant.now())) {
+      case CLOSED -> {}
+      case CHANGED -> throw onChanged.get();
+      case NO_TARGET_STATUS -> throw onNoTarget.get();
+    }
   }
 
   /** 「아직 남음」(WP-2395) — 「완료된 듯」 표시만 지우고 이슈는 그대로 둔다. 표시가 없거나 남의 것이면 404. */
@@ -254,6 +314,7 @@ public class MailTodoService {
         r.likelyDoneExcerpt(),
         r.likelyDoneMessageId() == null || r.likelyDoneAccountId() == null
             ? null
-            : MailDeepLinks.message(r.likelyDoneAccountId(), r.likelyDoneMessageId()));
+            : MailDeepLinks.message(r.likelyDoneAccountId(), r.likelyDoneMessageId()),
+        r.decidedAt());
   }
 }

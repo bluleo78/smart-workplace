@@ -652,6 +652,10 @@ export function createSharedToolClient(http: HttpLike): SharedToolClient {
     async dismissMailTodo(id) {
       await http.post(`/mail/todo-suggestions/${id}/dismiss`);
     },
+    // WP-2973: 이미 처리한 제안을 이슈 없이 완료로 — 본문 없는 POST(204). 이미 처리됐으면 서버가 409.
+    async completeMailTodo(id) {
+      await http.post(`/mail/todo-suggestions/${id}/complete`);
+    },
 
     // ── 구성원·연락처 ──
     async searchMembers(params) {

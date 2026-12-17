@@ -27,6 +27,7 @@ function mockClient(): Client {
     listMailTodos: vi.fn().mockResolvedValue({ items: [], suggestedCount: 0, acceptedCount: 0, doneCount: 0, defaultProjectKey: null }),
     acceptMailTodo: vi.fn().mockResolvedValue({ issueKey: 'WP-9' }),
     dismissMailTodo: vi.fn().mockResolvedValue(undefined),
+    completeMailTodo: vi.fn().mockResolvedValue(undefined),
     getProjectMembers: vi.fn().mockResolvedValue([{ userId: 10, username: 'alice' }]),
     getProjectTypes: vi.fn().mockResolvedValue([{ id: 2, name: 'BUG' }]),
     getProjectLabels: vi.fn().mockResolvedValue([{ id: 100, name: '고객' }]),
@@ -585,6 +586,65 @@ describe('메일 AI·처리 (#855)', () => {
     (c.acceptMailTodo as ReturnType<typeof vi.fn>).mockRejectedValue(err);
     await expect(tool(c, 'accept_mail_todo').handler({ id: 7, projectKey: 'WP' })).rejects.toBe(err);
     expect(c.listMailTodos).not.toHaveBeenCalled();
+  });
+
+  // WP-2973: 이미 처리한 제안을 이슈 없이 완료로 옮기는 도구, 완료로 담기 옵션, DONE 목록의 COMPLETED 행
+  it('WP-2973: complete_mail_todo → client.completeMailTodo 를 부르고 {id,status:COMPLETED} 를 돌려준다', async () => {
+    const c = mockClient();
+    const res = await tool(c, 'complete_mail_todo').handler({ id: 7 });
+    expect(c.completeMailTodo).toHaveBeenCalledWith(7);
+    expect(JSON.parse(String(res))).toEqual({ id: 7, status: 'COMPLETED' });
+  });
+  it('WP-2973: complete_mail_todo → 409(이미 처리됨)·404 는 그대로 던지고, id 가 틀리면 서버를 부르지 않는다', async () => {
+    const c = mockClient();
+    const err = { response: { status: 409 } };
+    (c.completeMailTodo as ReturnType<typeof vi.fn>).mockRejectedValue(err);
+    await expect(tool(c, 'complete_mail_todo').handler({ id: 7 })).rejects.toBe(err);
+    await expect(tool(c, 'complete_mail_todo').handler({ id: 0 })).rejects.toThrow();
+    expect(c.completeMailTodo).toHaveBeenCalledTimes(1);
+  });
+  it('WP-2973: complete_mail_todo 설명은 이슈를 만들지 않음과 되돌리기는 앱 완료 탭임을 밝힌다', () => {
+    const d = tool(mockClient(), 'complete_mail_todo').description;
+    expect(d).toContain('no issue');
+    expect(d).toContain('app');
+  });
+  it('WP-2973: accept_mail_todo → done:true 면 body 에 done:true 를 싣는다', async () => {
+    const c = mockClient();
+    const res = await tool(c, 'accept_mail_todo').handler({ id: 7, projectKey: 'WP', done: true });
+    expect(c.acceptMailTodo).toHaveBeenCalledWith(7, { projectKey: 'WP', done: true });
+    expect(JSON.parse(String(res))).toEqual({ issueKey: 'WP-9', created: true, done: true });
+  });
+  it('WP-2973: accept_mail_todo → done 을 주지 않거나 false 면 body 에 done 을 싣지 않는다', async () => {
+    const c = mockClient();
+    await tool(c, 'accept_mail_todo').handler({ id: 7, projectKey: 'WP' });
+    await tool(c, 'accept_mail_todo').handler({ id: 7, projectKey: 'WP', done: false });
+    for (const call of (c.acceptMailTodo as ReturnType<typeof vi.fn>).mock.calls) expect(call[1]).not.toHaveProperty('done');
+  });
+  it('WP-2973: list_mail_todos → DONE 목록의 COMPLETED 행은 COMPLETED 로, decidedAt·issueKey 는 그대로 싣는다', async () => {
+    const c = mockClient();
+    (c.listMailTodos as ReturnType<typeof vi.fn>).mockResolvedValue({
+      items: [
+        { id: 9, kind: 'MY_TASK', status: 'COMPLETED', title: '이미 보냄', decidedAt: '2026-12-17T01:00:00Z' },
+        { id: 10, kind: 'MY_TASK', status: 'COMPLETED', title: '담고 완료', issueKey: 'WP-11', decidedAt: '2026-12-17T02:00:00Z' },
+        { id: 7, kind: 'AWAITING_REPLY', status: 'ACCEPTED', title: '자료 받기', issueKey: 'WP-9', autoCompletedAt: '2026-12-06T00:00:00Z' },
+      ],
+      suggestedCount: 0, acceptedCount: 0, doneCount: 3, defaultProjectKey: null,
+    });
+    const res = JSON.parse(String(await tool(c, 'list_mail_todos').handler({ status: 'DONE' })));
+    expect(res.items.map((r: { id: number; status: string }) => [r.id, r.status])).toEqual([[9, 'COMPLETED'], [10, 'COMPLETED'], [7, 'DONE']]);
+    expect(res.items[0]).toMatchObject({ decidedAt: '2026-12-17T01:00:00Z' });
+    expect(res.items[0]).not.toHaveProperty('issueKey');
+    expect(res.items[1]).toMatchObject({ issueKey: 'WP-11' });
+  });
+  it('WP-2973: accept_mail_todo → 409 이고 완료로 담긴 행(COMPLETED, issueKey 있음)도 DONE 목록에서 이슈 키를 찾는다', async () => {
+    const c = mockClient();
+    (c.acceptMailTodo as ReturnType<typeof vi.fn>).mockRejectedValue({ response: { status: 409 } });
+    (c.listMailTodos as ReturnType<typeof vi.fn>).mockImplementation(async (status: string) => ({
+      items: status === 'DONE' ? [{ id: 7, status: 'COMPLETED', issueKey: 'WP-11' }] : [],
+      suggestedCount: 0, acceptedCount: 0, doneCount: 1, defaultProjectKey: null,
+    }));
+    const res = await tool(c, 'accept_mail_todo').handler({ id: 7, projectKey: 'WP', done: true });
+    expect(JSON.parse(String(res))).toEqual({ issueKey: 'WP-11', created: false });
   });
 
   it('WP-2396: dismiss_mail_todo → 할 일 아님 처리, 409 는 그대로', async () => {
