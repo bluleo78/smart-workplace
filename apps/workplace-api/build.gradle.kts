@@ -134,17 +134,10 @@ dependencies {
 
 tasks.withType<Test> {
     useJUnitPlatform()
-    // 테스트 워커 힙: Gradle 기본 512m 은 캐시된 Spring 컨텍스트 + 마지막 ArchUnit 전체 클래스 임포트에서
-    // OOM("Java heap space")으로 워커가 죽는다(main 도 495~511M 로 한계). 여유를 두고 1.5g 로 올리고,
-    // 재발 시 원인 분석용 힙 덤프를 남긴다.
+    // 테스트 워커 힙: Gradle 기본 512m 은 캐시된 Spring 컨텍스트(포크마다 최대 32개)에서 OOM("Java heap space")으로
+    // 워커가 죽는다. 여유를 두고 1.5g 로 올리고, 재발 시 원인 분석용 힙 덤프를 남긴다. ArchUnit 전체 임포트는 이 힙에
+    // 얹히면 OOM 이 나서 archTest 로 뗐다(WP-2994).
     maxHeapSize = "1536m"
-    // 실행마다 build/test-storage·test-transfer-tmp 에 파일이 쌓여 워크트리가 수 GB 로 불고 노드 DiskPressure 를
-    // 일으킨다(WP-2702). 시작 전에 비우므로 지난 실행 결과는 다음 실행 전까지 남는다. 설정 캐시 호환을 위해
-    // 설정 단계에서 File 목록만 구해 doFirst 가 Project/layout 을 잡지 않게 한다.
-    val testResidueDirs =
-        listOf(layout.buildDirectory.dir("test-storage"), layout.buildDirectory.dir("test-transfer-tmp"))
-            .map { it.get().asFile }
-    doFirst { testResidueDirs.forEach { it.deleteRecursively() } }
     jvmArgs("-XX:+HeapDumpOnOutOfMemoryError")
     // 테스트 클래스를 여러 JVM 포크로 나눠 병렬 실행(WP-114). 포크마다 Testcontainers DB·저장소 루트
     // (application-test.yml, worker 번호별)가 따로라 격리가 유지된다. JVM 내부 병렬은 쓰지 않는다 —
@@ -183,11 +176,47 @@ tasks.withType<Test> {
         "-XX:+EnableDynamicAgentLoading",
         "-Dnet.bytebuddy.experimental=true"
     )
-    // 테스트 완료 후 JaCoCo 리포트 자동 생성
-    finalizedBy(tasks.jacocoTestReport)
     // 리포트를 빼는 실행(-x jacocoTestReport, push 검사)은 -PnoCoverage 로 계측 에이전트도 끈다(WP-1028) —
     // 리포트를 안 만들면 테스트 내내 모든 클래스를 계측하는 비용만 남는다.
     extensions.configure<JacocoTaskExtension> { isEnabled = !providers.gradleProperty("noCoverage").isPresent }
+}
+
+// ArchUnit 테스트(WP-2994) — 포크 JVM 은 컨텍스트 캐시 32개(~760MB)를 쥔 채 끝에서 ArchUnit 전체 클래스 임포트를
+// 하다 힙(1536m)을 넘어 OOM 이 났다. 힙·포크 수·캐시 크기를 올리지 않고, 이 목록의 테스트를 test 에서 빼
+// archTest 라는 별도 JVM 에서 돌린다. ArchUnit 을 쓰는 테스트는 모두 이 패키지에 둔다(ArchUnitIsolationArchTest 가 지킨다).
+val archTestPattern = "com.workplace.architecture.*"
+
+val archTest by tasks.registering(Test::class) {
+    description = "ArchUnit 아키텍처 검사를 컨텍스트 캐시 없는 별도 JVM 에서 실행한다(WP-2994)."
+    group = "verification"
+    testClassesDirs = sourceSets.test.get().output.classesDirs
+    classpath = sourceSets.test.get().runtimeClasspath
+    // 패키지 이름이 바뀌어 목록이 아무것도 못 고르면 0건으로 조용히 통과하지 않게 실패시킨다.
+    filter {
+        includeTestsMatching(archTestPattern)
+        isFailOnNoMatchingTests = true
+    }
+    // 스프링 컨텍스트를 안 띄우는 가벼운 검사라 포크 하나로 충분하다.
+    maxParallelForks = 1
+    // 커버리지 대상이 아니다 — 계측 에이전트를 붙이면 전체 임포트만 느려진다.
+    extensions.configure<JacocoTaskExtension> { isEnabled = false }
+}
+
+tasks.test {
+    // 실행마다 build/test-storage·test-transfer-tmp 에 파일이 쌓여 워크트리가 수 GB 로 불고 노드 DiskPressure 를
+    // 일으킨다(WP-2702). 시작 전에 비우므로 지난 실행 결과는 다음 실행 전까지 남는다 — test 뒤에 바로 도는 archTest 가
+    // 지우지 않게 test 에만 둔다. 설정 캐시 호환을 위해 설정 단계에서 File 목록만 구해 doFirst 가 Project/layout 을 잡지 않게 한다.
+    val testResidueDirs =
+        listOf(layout.buildDirectory.dir("test-storage"), layout.buildDirectory.dir("test-transfer-tmp"))
+            .map { it.get().asFile }
+    doFirst { testResidueDirs.forEach { it.deleteRecursively() } }
+    // ArchUnit 테스트는 archTest 로 옮겼다 — 같은 JVM 에서 돌리면 OOM 이 재발한다(WP-2994).
+    filter { excludeTestsMatching(archTestPattern) }
+    // ./gradlew test 를 부르는 곳(풀테스트·pre-commit 등)을 바꾸지 않게 test 뒤에 archTest 를 이어 붙인다. test 가 실패해도
+    // 아키텍처 검사 결과는 나오게 dependsOn 이 아닌 finalizedBy 로, 순차 실행이라 두 JVM 의 힙이 겹치지 않는다.
+    finalizedBy(archTest)
+    // 테스트 완료 후 JaCoCo 리포트 자동 생성(archTest 는 리포트를 부르지 않는다)
+    finalizedBy(tasks.jacocoTestReport)
 }
 
 tasks.jacocoTestReport {
