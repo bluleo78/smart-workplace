@@ -7,6 +7,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import com.workplace.component.dto.CreateComponentRequest;
 import com.workplace.component.dto.UpdateComponentRequest;
 import com.workplace.component.service.ComponentService;
+import com.workplace.global.realtime.ResourceChangedEvent;
 import com.workplace.issue.dto.CreateIssueFieldDefRequest;
 import com.workplace.issue.dto.CreateIssueTypeRequest;
 import com.workplace.issue.dto.CreateProjectStatusRequest;
@@ -41,6 +42,8 @@ import org.jooq.Record;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.test.context.event.ApplicationEvents;
+import org.springframework.test.context.event.RecordApplicationEvents;
 import org.springframework.transaction.annotation.Transactional;
 import tools.jackson.databind.json.JsonMapper;
 
@@ -50,6 +53,7 @@ import tools.jackson.databind.json.JsonMapper;
  * 로 만들어 검증한다.
  */
 @Transactional
+@RecordApplicationEvents
 class ProjectSettingsCopyTest extends IntegrationTestBase {
 
   @Autowired private ProjectService projectService;
@@ -63,6 +67,7 @@ class ProjectSettingsCopyTest extends IntegrationTestBase {
   @Autowired private IssueRepository issueRepository;
   @Autowired private WorkflowDefinitionService workflowService;
   @Autowired private DSLContext dsl;
+  @Autowired private ApplicationEvents events;
 
   private long ownerId;
 
@@ -405,6 +410,47 @@ class ProjectSettingsCopyTest extends IntegrationTestBase {
                 .where(LABEL.PROJECT_ID.eq(projectId(ios)))
                 .fetch(LABEL.CREATED_BY))
         .containsOnly(ownerId);
+  }
+
+  /**
+   * 리뷰 후속 — 복사로 더한 사람·부서는 기존 멤버 추가와 같은 변경 알림을 낸다. 사람은 project-member, 부서는 project-member-group 으로
+   * 각각 한 번에 모아(만든 사람은 빼고) 새 프로젝트 범위로 낸다 — 같은 트랜잭션 리스너(노트 공간 멤버 맞추기)와 화면 갱신이 손으로 더한 멤버와 같게 돈다.
+   */
+  @Test
+  void copied_members_publish_member_added_events() {
+    DemoSource demo = seedDemo(ownerId);
+
+    String ios = copyInto(ownerId, demo, all());
+
+    List<ResourceChangedEvent> memberEvents = memberEvents(ios, "project-member");
+    assertThat(memberEvents).hasSize(1);
+    assertThat(memberEvents.get(0).op()).isEqualTo(ResourceChangedEvent.OP_CREATED);
+    assertThat(memberEvents.get(0).ids())
+        .containsExactlyInAnyOrder(demo.memberId(), demo.coOwnerId());
+    assertThat(memberEvents.get(0).actorId()).isEqualTo(ownerId);
+    List<ResourceChangedEvent> groupEvents = memberEvents(ios, "project-member-group");
+    assertThat(groupEvents).hasSize(1);
+    assertThat(groupEvents.get(0).op()).isEqualTo(ResourceChangedEvent.OP_CREATED);
+    assertThat(groupEvents.get(0).ids()).containsExactly(demo.groupId());
+  }
+
+  /** 멤버를 끄면 새 프로젝트에 멤버 변경 알림이 나지 않는다(만든 사람 OWNER 는 생성 알림이 다룬다). */
+  @Test
+  void members_off_publishes_no_member_events() {
+    DemoSource demo = seedDemo(ownerId);
+
+    String ios = copyInto(ownerId, demo, Set.of(ProjectCopyItem.STATUSES, ProjectCopyItem.LABELS));
+
+    assertThat(memberEvents(ios, "project-member")).isEmpty();
+    assertThat(memberEvents(ios, "project-member-group")).isEmpty();
+  }
+
+  /** 새 프로젝트 범위로 난 해당 리소스의 변경 알림. */
+  private List<ResourceChangedEvent> memberEvents(String key, String resource) {
+    long id = projectId(key);
+    return events.stream(ResourceChangedEvent.class)
+        .filter(e -> e.resource().equals(resource) && e.scopeId() == id)
+        .toList();
   }
 
   /** AC6 — 상태·라벨만 고르면 멤버는 만든 사람 하나, 사용자 정의 유형은 없다. */
