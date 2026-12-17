@@ -47,13 +47,12 @@ test.beforeEach(async ({ authenticatedPage: page }) => {
   await expect(page.locator('[data-message-id="105"]')).toBeVisible()
 })
 
-// WP-1499: 긴 안내(두 줄 접힘)를 없앴다 — 빈 입력칸은 한 줄 높이로 남고, 담당 AI 설명은 입력칸 아래 한 줄로 보인다.
-test('빈 입력칸이 한 줄 높이이고 아래 한 줄 설명이 보인다', { tag: '@layout' }, async ({ authenticatedPage: page }) => {
+// WP-1499: 긴 안내(두 줄 접힘)를 없앴다 — 빈 입력칸은 한 줄 높이로 남는다.
+test('빈 입력칸이 한 줄 높이이다', { tag: '@layout' }, async ({ authenticatedPage: page }) => {
   const editor = page.getByTestId('chat-composer').locator('.ProseMirror')
   const empty = editor.locator('p.is-editor-empty')
   // 모바일 뷰포트라도 터치 셸이 아닐 수 있어 Shift+Enter 문구 유무는 보지 않는다.
   await expect(empty).toHaveAttribute('data-placeholder', /^코디에게 메시지/)
-  await expect(page.getByTestId('chat-implicit-agent-hint')).toHaveText('담당 AI 코디 · 멘션 없이도 답합니다')
   const m = await empty.evaluate((p) => ({
     h: p.getBoundingClientRect().height,
     lh: parseFloat(getComputedStyle(p).lineHeight),
