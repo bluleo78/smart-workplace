@@ -13,6 +13,9 @@ patchedDependencies:
   '@radix-ui/react-dialog@1.1.15':
     hash: d5675aeb5ceb1b872a45747cf5e6f4a815d91c1673f93930c9f28c7d795f4558
     path: patches/@radix-ui__react-dialog@1.1.15.patch
+  cmdk@1.1.1:
+    hash: ca250bdb24355c81f9b7a3466744a45451505f4e90395255ad6ba0f0a6f52f66
+    path: patches/cmdk@1.1.1.patch
   playwright-core@1.60.0:
     hash: 9b4c02176013cf8a7f43f6f60fa1e1b7e497d39adab5ad3c53d1efb3f5aaf8b7
     path: patches/playwright-core@1.60.0.patch
@@ -104,7 +107,7 @@ importers:
         version: 2.1.1
       cmdk:
         specifier: ^1.1.1
-        version: 1.1.1(@types/react-dom@19.2.3(@types/react@19.2.15))(@types/react@19.2.15)(react-dom@19.2.6(react@19.2.6))(react@19.2.6)
+        version: 1.1.1(patch_hash=ca250bdb24355c81f9b7a3466744a45451505f4e90395255ad6ba0f0a6f52f66)(@types/react-dom@19.2.3(@types/react@19.2.15))(@types/react@19.2.15)(react-dom@19.2.6(react@19.2.6))(react@19.2.6)
       date-fns:
         specifier: ^4.4.0
         version: 4.4.0
@@ -669,7 +672,7 @@ importers:
         version: 2.1.1
       cmdk:
         specifier: ^1.1.1
-        version: 1.1.1(@types/react-dom@19.2.3(@types/react@19.2.15))(@types/react@19.2.15)(react-dom@19.2.6(react@19.2.6))(react@19.2.6)
+        version: 1.1.1(patch_hash=ca250bdb24355c81f9b7a3466744a45451505f4e90395255ad6ba0f0a6f52f66)(@types/react-dom@19.2.3(@types/react@19.2.15))(@types/react@19.2.15)(react-dom@19.2.6(react@19.2.6))(react@19.2.6)
       date-fns:
         specifier: ^4.4.0
         version: 4.4.0
@@ -11903,7 +11906,7 @@ snapshots:
 
   clsx@2.1.1: {}
 
-  cmdk@1.1.1(@types/react-dom@19.2.3(@types/react@19.2.15))(@types/react@19.2.15)(react-dom@19.2.6(react@19.2.6))(react@19.2.6):
+  cmdk@1.1.1(patch_hash=ca250bdb24355c81f9b7a3466744a45451505f4e90395255ad6ba0f0a6f52f66)(@types/react-dom@19.2.3(@types/react@19.2.15))(@types/react@19.2.15)(react-dom@19.2.6(react@19.2.6))(react@19.2.6):
     dependencies:
       '@radix-ui/react-compose-refs': 1.1.2(@types/react@19.2.15)(react@19.2.6)
       '@radix-ui/react-dialog': 1.1.15(patch_hash=d5675aeb5ceb1b872a45747cf5e6f4a815d91c1673f93930c9f28c7d795f4558)(@types/react-dom@19.2.3(@types/react@19.2.15))(@types/react@19.2.15)(react-dom@19.2.6(react@19.2.6))(react@19.2.6)

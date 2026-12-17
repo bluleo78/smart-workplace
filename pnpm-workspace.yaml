@@ -11,6 +11,10 @@ patchedDependencies:
   # 휠·터치 막기와 모달 pointer-events 는 어느 쪽이든 그대로다.
   # @radix-ui/react-dialog 버전을 올리면 이 patch 가 적용되지 않으므로 새 버전 기준으로 `pnpm patch` 로 다시 만든다.
   '@radix-ui/react-dialog@1.1.15': patches/@radix-ui__react-dialog@1.1.15.patch
+  # WP-2964: cmdk 는 aria-activedescendant(입력·목록)를 내부 setState('value') 의 예약 콜백에서만 채운다. 통제형 value 의 첫 상태·후보 1건과 항목이 붙고 떨어지는 경우엔 속성이 비거나 사라진 id 를 가리켜 스크린리더가 선택 옵션을 읽지 못했다(WCAG 4.1.2).
+  # Command 루트에 의존성 없는 layout effect 하나를 더해(예약 실행·통제형 value 반영 effect 뒤) selectedItemId 를 store value 와 data-value 가 같은 옵션의 id 로 맞추고 바뀌었을 때만 알린다(dist/index.mjs·index.js 두 파일).
+  # cmdk 버전을 올리면 이 patch 가 적용되지 않으므로 새 버전 기준으로 `pnpm patch` 로 다시 만든다(검증: apps/workplace-web/src/components/ui/command.test.tsx).
+  cmdk@1.1.1: patches/cmdk@1.1.1.patch
 # 이미지 빌드의 `pnpm deploy --prod` 에는 playwright(devDependency)가 없어 위 patch 가 미사용 → ERR_PNPM_UNUSED_PATCH 로 빌드 실패.
 # 미사용 patch 를 에러가 아닌 허용으로 둔다.
 allowUnusedPatches: true
