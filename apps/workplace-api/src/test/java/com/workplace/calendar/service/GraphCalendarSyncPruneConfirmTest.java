@@ -16,6 +16,7 @@ import com.workplace.global.tenant.TenantContext;
 import com.workplace.mail.dto.EmailAccountResponse;
 import com.workplace.mail.dto.MailProvider;
 import com.workplace.mail.exception.GraphHttpException;
+import com.workplace.mail.exception.MailSyncException;
 import com.workplace.mail.outbound.GraphCalendarClient;
 import com.workplace.mail.outbound.GraphCalendarClient.GraphCalendar;
 import com.workplace.mail.outbound.GraphCalendarClient.GraphDateTime;
@@ -25,6 +26,7 @@ import com.workplace.mail.outbound.GraphCalendarClient.GraphRecipient;
 import com.workplace.mail.service.GraphTokenService;
 import com.workplace.support.ExternalClientMockedTestBase;
 import com.workplace.support.TestFixtures;
+import java.io.IOException;
 import java.time.OffsetDateTime;
 import java.time.Period;
 import java.time.ZoneOffset;
@@ -33,13 +35,18 @@ import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
+import java.util.stream.Stream;
 import org.jooq.DSLContext;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.MethodSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.transaction.support.TransactionTemplate;
+import tools.jackson.core.JacksonException;
 
 /**
  * WP-2988 — Outlook 동기화가 calendarView 에 안 온 기존 일정을 지우기 전에 Graph 단건 조회로 정말 지워졌는지 확인하는지, 목 Graph 로
@@ -188,6 +195,57 @@ class GraphCalendarSyncPruneConfirmTest extends ExternalClientMockedTestBase {
     fetcher.sync(ownerId, accountId, account());
 
     assertThat(storedEventIds()).containsExactly("evt-err");
+  }
+
+  @ParameterizedTest
+  @ValueSource(ints = {500, 503, 408, 423})
+  @DisplayName("단건 조회가 지나가는 HTTP 오류(5xx·408·423)면 지우지 않는다(리뷰 후속)")
+  void transientHttpError_keepsRow(int status) {
+    OffsetDateTime now = OffsetDateTime.now(ZoneOffset.UTC);
+    firstSync(event("evt-tr", now.plusDays(1), now.plusDays(1).plusHours(1), false));
+
+    stubView();
+    when(graphClient.getEvent(TOKEN, CAL_ID, "evt-tr")).thenThrow(new GraphHttpException(status));
+    fetcher.sync(ownerId, accountId, account());
+
+    assertThat(storedEventIds()).containsExactly("evt-tr");
+  }
+
+  @Test
+  @DisplayName("단건 조회가 네트워크 오류면 지우지 않는다(리뷰 후속)")
+  void networkError_keepsRow() {
+    OffsetDateTime now = OffsetDateTime.now(ZoneOffset.UTC);
+    firstSync(event("evt-net", now.plusDays(1), now.plusDays(1).plusHours(1), false));
+
+    stubView();
+    when(graphClient.getEvent(TOKEN, CAL_ID, "evt-net"))
+        .thenThrow(new MailSyncException("Graph API 네트워크 오류", new IOException("reset")));
+    fetcher.sync(ownerId, accountId, account());
+
+    assertThat(storedEventIds()).containsExactly("evt-net");
+  }
+
+  /** 다시 해도 같은 오류 — 403·400 ErrorInvalidIdMalformed·응답 파싱 실패·HTTP·네트워크가 아닌 예외(이상한 id 의 URI 오류 등). */
+  static Stream<RuntimeException> permanentFailures() {
+    return Stream.of(
+        new GraphHttpException(403, "ErrorAccessDenied"),
+        new GraphHttpException(400, "ErrorInvalidIdMalformed"),
+        new MailSyncException("Graph API 네트워크 오류", new JacksonException("bad json") {}),
+        new IllegalArgumentException("bad uri"));
+  }
+
+  @ParameterizedTest
+  @MethodSource("permanentFailures")
+  @DisplayName("단건 조회가 다시 해도 같은 오류면 매 회차 남기지 않고 지운다(리뷰 후속)")
+  void permanentFailure_isPruned(RuntimeException failure) {
+    OffsetDateTime now = OffsetDateTime.now(ZoneOffset.UTC);
+    firstSync(event("evt-perm", now.plusDays(1), now.plusDays(1).plusHours(1), false));
+
+    stubView();
+    when(graphClient.getEvent(TOKEN, CAL_ID, "evt-perm")).thenThrow(failure);
+    fetcher.sync(ownerId, accountId, account());
+
+    assertThat(storedEventIds()).isEmpty();
   }
 
   @Test

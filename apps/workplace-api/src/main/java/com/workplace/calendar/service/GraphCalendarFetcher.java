@@ -10,6 +10,7 @@ import com.workplace.global.validation.ShowAs;
 import com.workplace.mail.dto.EmailAccountResponse;
 import com.workplace.mail.dto.MailProvider;
 import com.workplace.mail.exception.GraphHttpException;
+import com.workplace.mail.exception.MailSyncException;
 import com.workplace.mail.outbound.GraphCalendarClient;
 import com.workplace.mail.outbound.GraphCalendarClient.GraphCalendar;
 import com.workplace.mail.outbound.GraphCalendarClient.GraphEvent;
@@ -35,6 +36,7 @@ import org.springframework.stereotype.Component;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.TransactionStatus;
 import org.springframework.transaction.support.TransactionTemplate;
+import tools.jackson.core.JacksonException;
 
 /**
  * Microsoft Graph API 공급자용 {@link CalendarFetcher} 구현.
@@ -244,8 +246,9 @@ public class GraphCalendarFetcher implements CalendarFetcher {
    * 옮긴 일정과 서쪽 시간대 경계 종일 일정을 돌려주지 않아, 확인 없이 지우면 Outlook 에 남은 일정이 Works 에서 사라진다.
    *
    * <p>찾은(취소 아닌) 일정은 events 에 더해 새 시각으로 upsert·keep 한다. 404(empty)·취소는 정말 지워진 것이므로 아무것도 안 해 prune 에
-   * 맡긴다. 그 밖의 오류와 상한({@link #PRUNE_CONFIRM_LIMIT}) 밖 후보는 protectedIds 로 keep 에만 더해 지우지 않는다. 처음
-   * 동기화(로컬 달력 없음)는 후보가 없어 조회하지 않는다. HTTP 는 트랜잭션 밖이고, 후보 읽기만 짧은 트랜잭션으로 한다.
+   * 맡긴다. 지나가는 오류(5xx·408·네트워크, 401·429 는 멈춤)와 상한({@link #PRUNE_CONFIRM_LIMIT}) 밖 후보는 protectedIds 로
+   * keep 에만 더해 지우지 않고, 다시 해도 같은 오류(그 밖의 4xx·응답 파싱 실패)는 옛 동작대로 prune 에 맡긴다(리뷰 후속 — {@link
+   * #confirmFailed}). 처음 동기화(로컬 달력 없음)는 후보가 없어 조회하지 않는다. HTTP 는 트랜잭션 밖이고, 후보 읽기만 짧은 트랜잭션으로 한다.
    */
   private PruneConfirmation confirmPruneCandidates(
       String token,
@@ -326,27 +329,49 @@ public class GraphCalendarFetcher implements CalendarFetcher {
           protectedIds.addAll(toCheck.subList(i, toCheck.size()));
           break;
         }
-        logConfirmFailure(accountId, cal, externalId, e);
-        protectedIds.add(externalId);
+        confirmFailed(accountId, cal, externalId, e, protectedIds);
       } catch (RuntimeException e) {
-        // GraphHttpException 이 아닌 오류(네트워크·응답 파싱 실패 MailSyncException 등 — HTTP 상태 오류는 위 갈래가
-        // 잡는다)는 지워졌는지 모르므로 지우지 않는다. 제목 등 내용은 로그에 남기지 않는다.
-        logConfirmFailure(accountId, cal, externalId, e);
-        protectedIds.add(externalId);
+        // GraphHttpException 이 아닌 오류(네트워크·응답 파싱 실패 MailSyncException 등 — HTTP 상태 오류는 위 갈래가 잡는다).
+        confirmFailed(accountId, cal, externalId, e, protectedIds);
       }
     }
     return new PruneConfirmation(found, new PruneGuard(protectedIds, false));
   }
 
-  /** 단건 확인 실패 로그(WP-2988) — 제목 등 내용은 남기지 않는다. */
-  private void logConfirmFailure(
-      long accountId, GraphCalendar cal, String externalId, RuntimeException e) {
+  /**
+   * 단건 확인 실패 처리(WP-2988 리뷰 후속) — 지나가는 오류만 그 일정을 남기고, 다시 해도 같은 오류는 옛 동작(지움)을 따른다.
+   *
+   * <p>지나가는 오류(5xx·408·네트워크)는 다음 회차에 확인될 수 있으니 이번에는 protectedIds 에 넣어 남긴다. 다시 해도 같은 오류(403
+   * ErrorAccessDenied·400 ErrorInvalidIdMalformed 등 4xx, 응답 파싱 실패)까지 남기면 그 일정이 매 회차 보호돼 Outlook 에서
+   * 정말 지워도 Works 에 영영 남는다 — 그래서 「확인 못 함」으로 보고 넣지 않아 prune 에 맡긴다. 제목 등 내용은 로그에 남기지 않는다.
+   */
+  private void confirmFailed(
+      long accountId,
+      GraphCalendar cal,
+      String externalId,
+      RuntimeException e,
+      Set<String> protectedIds) {
+    boolean transientFailure = isTransientConfirmFailure(e);
     log.warn(
-        "Graph 일정 단건 확인 실패, 지우지 않고 남김: accountId={} calendarId={} eventId={} error={}",
+        "Graph 일정 단건 확인 실패, {}: accountId={} calendarId={} eventId={} error={}{}",
+        transientFailure ? "지우지 않고 남김" : "다시 해도 같은 오류라 옛 동작대로 지움",
         accountId,
         cal.id(),
         externalId,
-        e.getClass().getSimpleName());
+        e.getClass().getSimpleName(),
+        e instanceof GraphHttpException g ? " status=" + g.status() : "");
+    if (transientFailure) protectedIds.add(externalId);
+  }
+
+  /**
+   * 단건 확인 실패가 지나가는 오류인지(WP-2988 리뷰 후속). HTTP 상태 오류는 {@link
+   * GraphHttpException#isTransient()}(5xx·408·409·423·425) 만 지나가는 것으로 본다(401·429 는 호출부가 먼저 멈춘다).
+   * HTTP 상태가 없는 오류는 네트워크·중단(MailSyncException)만 지나가는 것으로 보고, 응답 파싱 실패(Jackson 해석 오류를 감싼
+   * MailSyncException)와 그 밖의 예외(이상한 id 의 URI 오류 등)는 같은 일정에서 매번 같으니 지나가지 않는다.
+   */
+  static boolean isTransientConfirmFailure(RuntimeException e) {
+    if (e instanceof GraphHttpException g) return g.isTransient();
+    return e instanceof MailSyncException && !(e.getCause() instanceof JacksonException);
   }
 
   /** 지우기 전 확인 결과(WP-2988) — found: 단건 조회로 찾아 upsert 할 일정, guard: 지우기를 막을 범위. */
