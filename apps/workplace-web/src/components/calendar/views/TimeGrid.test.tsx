@@ -351,3 +351,25 @@ describe('그날 끝까지 이어지는 조각은 틈 없이 그려진다 (WP-29
     expect(screen.getByTestId('calendar-event-2').style.height).toBe(`${HOUR_SLOT_PX - 2}px`)
   })
 })
+
+// 자정 직전 짧은 조각(WP-2947) — 최소 16px 를 지키려면 top 을 올려야 하고, 그 결과 블록과 그 아래 끝의 늘리기 손잡이가
+// 24:00 줄 안에서 끝나는지 렌더 결과로 확인한다( handoff 리뷰 지적 1·2 — 0~4px 로 잘려 사라지거나 손잡이가 블록을 덮던 것).
+describe('자정 직전 짧은 조각은 24:00 줄 안에서 끝난다 (WP-2947)', () => {
+  it('23:50~24:00 조각은 16px 로 24:00 줄에서 끝나고 늘리기 손잡이도 그 안에 있다', () => {
+    const toMidnight = calendarEvent({ id: 1, title: '밤 회의', startsAt: '2026-11-20T14:50:00Z', endsAt: '2026-11-20T15:00:00Z' })
+    renderWithProviders(
+      <TimeGrid events={[toMidnight]} issueDues={[]} anchor={new Date(2026, 10, 21)} onCreateAt={vi.fn()} onSelectEvent={vi.fn()} onSelectIssue={vi.fn()} onMoveEvent={vi.fn()} testid="calendar-view-week" days={weekOf(15)} />,
+    )
+    const block = screen.getByTestId('calendar-event-1')
+    const top = parseInt(block.style.top, 10)
+    const height = parseInt(block.style.height, 10)
+    expect(height).toBe(16) // 남은 공간(8px)으로 잘리지 않고 최소 높이를 그대로 그린다
+    expect(top + height).toBe(24 * HOUR_SLOT_PX) // 정확히 24:00 줄에서 끝난다
+    // 아래쪽 늘리기 손잡이(h-1.5 = 6px)는 블록 아래 끝(bottom-0)에 붙고, 블록(16px)이 손잡이보다 커 블록 전체를 덮지 않는다.
+    const handle = block.querySelector('[data-testid="calendar-event-resize-end"]')
+    expect(handle).not.toBeNull()
+    expect(handle?.className).toContain('bottom-0')
+    expect(handle?.className).toContain('h-1.5')
+    expect(height).toBeGreaterThanOrEqual(6)
+  })
+})

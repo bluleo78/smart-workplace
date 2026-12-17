@@ -183,6 +183,9 @@ export function initialGridScrollTop(days: Date[], now: Date): number {
 // timedBlockDrawHeight(그리기)가 같은 수를 쓰게 한 곳에 둔다(WP-2927).
 const MIN_TIMED_BLOCK_PX = 16
 
+// 하루 전체 높이(px) — 시간 그리드 하단(24:00 줄)이 여기서 끝난다. 자정 끝 조각을 이 줄 아래로 넘기지 않게 하는 기준(WP-2947).
+const DAY_END_PX = 24 * HOUR_SLOT_PX
+
 // 시간 그리드에서 타임드 일정 블록의 top·height(px) — 그 날에 걸친 구간만 그린다(WP-539). 자정을 넘기는 일정은 시작한 날엔
 // 시작~24시, 이어지는 날엔 0시~종료로 잘린다. 시·분만 보면 두 날 모두 시작 시각 위치의 최소 높이 조각이 됐다.
 // dayEnd 는 조각이 그날 24시까지 그려질 때(끝이 다음 날 0시 이상이라 그날 안으로 잘린 때) true — 아래에 그릴 날 칸이 없어
@@ -202,11 +205,13 @@ export function timedEventBox(event: CalendarEvent, day: Date): TimedEventBox {
   const startHour = start <= dayStart ? 0 : hourOffset(start)
   const dayEnd = end >= nextDay
   const endHour = dayEnd ? 24 : hourOffset(end)
-  return {
-    top: startHour * HOUR_SLOT_PX,
-    height: Math.max((endHour - startHour) * HOUR_SLOT_PX, MIN_TIMED_BLOCK_PX),
-    dayEnd,
-  }
+  // 자정 직전에 시작하는 짧은 조각이 24:00 줄 아래로 넘치지 않게(WP-2947) — 높이는 최소 16px 를 그대로 지키고(잘려 0~4px
+  // 로 사라지거나 누를 수 없던 것을 막는다), 그 대신 top 을 올려 블록이 24:00 줄에서 끝나게 한다. 시작이 23:40 이후일 때만
+  // 올라가고(그 전은 원래 자리에서 16px 가 24:00 안에 든다). 겹침 판정은 같은 top 을 쓰고, 늘리기 손잡이는 블록에 그대로
+  // 붙는다 — 다만 올라간 조각의 위쪽 손잡이는 실제 시작 시각과 최대 20분 어긋날 수 있다(최소 높이를 택한 대가).
+  const top = Math.min(startHour * HOUR_SLOT_PX, DAY_END_PX - MIN_TIMED_BLOCK_PX)
+  const height = Math.max((endHour - startHour) * HOUR_SLOT_PX, MIN_TIMED_BLOCK_PX)
+  return { top, height, dayEnd }
 }
 
 // 맞닿은 일정 사이에 배경이 보이는 세로 틈 크기(px) — 가로 틈(timedEventColumnStyle)과 같게 2px(WP-2927).
@@ -215,7 +220,8 @@ export const TIMED_BLOCK_GAP_PX = 2
 /**
  * 시간 블록의 그리기 높이(px) — 레이아웃 높이는 그대로 두고(겹침 판정·시작 위치 유지, WP-1154 재발 방지) 그리기에서만
  * 아래쪽을 2px 줄여 맞닿은 일정 사이에 2px 틈을 만든다(WP-2927). 위쪽을 줄이면 시각 줄·NowLine·초점 칸과 시작 위치가 어긋난다.
- * 최소 16px — 15·20분 일정(레이아웃 최소 16px)이 틈 때문에 더 작게 그려지지 않게 한다.
+ * 최소 16px — 15·20분 일정(레이아웃 최소 16px)이 틈 때문에 더 작게 그려지지 않게 한다. 레이아웃이 늘 16px 이상이라
+ * 그리기 높이가 레이아웃을 넘지 않는다(WP-2947 — 자정 직전 조각은 top 을 올려 24:00 줄에서 끝낸다).
  * atDayEnd(그날 24시까지 그려지는 조각)는 틈을 두지 않는다 — 아래에 맞닿을 일정이 없고(날 칸이 끝난 자리) 이어지는 날로
  * 이어짐을 보여야 해서 레이아웃 높이를 그대로 그린다(WP-2927 리뷰 후속).
  */
