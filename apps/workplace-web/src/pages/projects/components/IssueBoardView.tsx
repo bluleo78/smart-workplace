@@ -778,10 +778,10 @@ function MobileGroupedColumn({
         .map((g) => (
           // 탭이 상태를 드러내므로 카드에 상태 아이콘을 두지 않는다.
           <section key={g.key} aria-label={g.label} data-testid={`board-group-${status.id}-${g.key}`} className="flex flex-col gap-2">
-            <h3 className="flex items-center gap-1.5 px-3 text-xs font-semibold text-muted-foreground">
+            <h2 className="flex items-center gap-1.5 px-3 text-xs font-semibold text-muted-foreground">
               <span>{g.label}</span>
               <span>{g.issues.length}</span>
-            </h3>
+            </h2>
             {g.issues.map((it) => (
               <IssueCard key={it.id} projectKey={projectKey} issue={it} to={cardTo?.(it)} showType={showType} dragDisabled dragScope={`${status.id}-${g.key}`} onLongPress={onLongPress} />
             ))}

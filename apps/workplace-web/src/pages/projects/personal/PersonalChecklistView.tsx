@@ -174,15 +174,17 @@ function PersonalChecklistMain({
       ))}
       {collapsedDone.length > 0 && (
         <section data-testid="personal-section-done">
-          <button
-            type="button"
-            onClick={() => setShowDone((v) => !v)}
-            aria-expanded={showDone}
-            className={cn('flex items-center gap-1 px-2 hover:text-foreground', SECTION_TITLE_CLASS)}
-          >
-            <ChevronRight className={cn('h-3.5 w-3.5 transition-transform', showDone && 'rotate-90')} />
-            완료 {countOf('done', collapsedDone.length)}
-          </button>
+          <h2 className={cn('mb-1 px-2', SECTION_TITLE_CLASS)}>
+            <button
+              type="button"
+              onClick={() => setShowDone((v) => !v)}
+              aria-expanded={showDone}
+              className={cn('flex items-center gap-1 hover:text-foreground', SECTION_TITLE_CLASS)}
+            >
+              <ChevronRight className={cn('h-3.5 w-3.5 transition-transform', showDone && 'rotate-90')} />
+              완료 {countOf('done', collapsedDone.length)}
+            </button>
+          </h2>
           {showDone && (
             <div className="mt-1 space-y-0.5">
               {collapsedDone.map((it) => <PersonalChecklistRow key={it.id} projectKey={projectKey} issue={it} />)}

@@ -1131,6 +1131,7 @@ describe('편집·완료 토글', () => {
     const api = personalApi([createIssue({ projectKey: KEY, number: 1, title: '운동 계획', status: 'TODO', dueDate: null })])
     const { user } = await open(`/projects/${KEY}`, api, 'personal-task-check-1')
     expect(screen.getByTestId('personal-section-noDue')).toBeInTheDocument()
+    expect(screen.getByRole('heading', { level: 2, name: /기한 없음/ })).toBeInTheDocument()
     await user.click(screen.getByTestId('personal-task-check-1'))
     await waitFor(() => expect(api.patches.map((p) => p.body)).toEqual([{ status: 'DONE' }]))
     expect(screen.queryByTestId('personal-task-modal')).not.toBeInTheDocument()
