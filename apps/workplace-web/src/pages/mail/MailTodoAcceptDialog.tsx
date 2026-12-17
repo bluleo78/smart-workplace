@@ -4,7 +4,9 @@
 import { useState } from 'react'
 import { toast } from 'sonner'
 
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/overlay/select'
+import {
+  Select, SelectContent, SelectGroup, SelectItem, SelectLabel, SelectTrigger, SelectValue,
+} from '@/components/overlay/select'
 import { Button } from '@/components/ui/button'
 import {
   Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle,
@@ -12,6 +14,8 @@ import {
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { useAuth } from '@/hooks/useAuth'
+import { ASSIGNEE_SECTION_HEADING_CLASS } from '@/lib/assigneeSections'
+import { groupMailTodoProjects } from '@/lib/mailTodoProjectGroups'
 import type { MailTodoAcceptRequest, MailTodoSuggestion } from '@/types/mailTodo'
 import type { ProjectResponse } from '@/types/project'
 
@@ -83,14 +87,16 @@ function AcceptForm({
   const acceptingIds = useAcceptingMailTodoIds()
   const pending = accept.isPending || acceptingIds.has(item.id)
   const projects = (projectsQuery.data?.content ?? []).filter(canHoldMailTodo)
+  // 개인 프로젝트를 맨 위 「개인」 묶음, 나머지를 기존 순서 「팀」 묶음으로 나눈다(WP-2972).
+  const groups = groupMailTodoProjects(projects)
   const [title, setTitle] = useState(item.title)
   const [due, setDue] = useState(item.dueDate ?? '')
   const [pickedKey, setPickedKey] = useState<string | null>(null)
-  // 프로젝트 — 고른 값이 목록에 있으면 그것, 아니면 기본 프로젝트(목록에 있을 때), 아니면 첫 프로젝트(상태 대신 파생).
+  // 프로젝트 — 고른 값이 목록에 있으면 그것, 아니면 기본 프로젝트(목록에 있을 때), 아니면 보이는 맨 위 프로젝트(상태 대신 파생).
   const projectKey =
     projects.find((p) => p.key === pickedKey)?.key ??
     projects.find((p) => p.key === defaultProjectKey)?.key ??
-    projects[0]?.key ??
+    groups[0]?.projects[0]?.key ??
     ''
   const sender = item.fromName || item.fromAddress || ''
   const noProjects = projectsQuery.isSuccess && projects.length === 0
@@ -134,9 +140,19 @@ function AcceptForm({
               <SelectValue placeholder="프로젝트 선택" />
             </SelectTrigger>
             <SelectContent>
-              {projects.map((p) => (
-                <SelectItem key={p.key} value={p.key}>{p.name} ({p.key})</SelectItem>
-              ))}
+              {/* 묶음이 둘 이상일 때만 제목을 단다 — 하나뿐이면 제목 없이 목록만 보인다(WP-2972). */}
+              {groups.map((g) => {
+                const items = g.projects.map((p) => (
+                  <SelectItem key={p.key} value={p.key}>{p.name} ({p.key})</SelectItem>
+                ))
+                if (groups.length === 1) return items
+                return (
+                  <SelectGroup key={g.kind}>
+                    <SelectLabel className={ASSIGNEE_SECTION_HEADING_CLASS}>{g.label}</SelectLabel>
+                    {items}
+                  </SelectGroup>
+                )
+              })}
             </SelectContent>
           </Select>
           {projectsQuery.isError && (
