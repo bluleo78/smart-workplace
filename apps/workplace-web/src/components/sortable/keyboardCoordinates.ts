@@ -20,3 +20,8 @@ export function createSkippingKeyboardCoordinates(skip: (id: string) => boolean)
     return sortableKeyboardCoordinates(event, { ...args, context: { ...args.context, droppableContainers: filtered } });
   };
 }
+
+/** 끌기를 시작한 입력이 키보드인지(WP-2961) — dnd-kit 의 activatorEvent 로 가른다. 마우스·터치 끌기는 false. */
+export function isKeyboardDrag(activatorEvent: Event | null): boolean {
+  return typeof KeyboardEvent !== 'undefined' && activatorEvent instanceof KeyboardEvent;
+}

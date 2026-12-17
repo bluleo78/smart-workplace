@@ -1,7 +1,20 @@
 // 그룹 줄 계산(WP-2916) — 줄 만들기·끌어 놓기·한 칸 이동·자리 안내.
 import { describe, expect, test } from 'vitest';
 
-import { buildGroupedRows, groupPositionText, moveByInGroups, moveInGroupedRows, newGroupRowIndex, visibleGroupRows } from './groupedRows';
+import {
+  buildGroupedRows,
+  groupPositionText,
+  type GroupRow,
+  headerIdOfGroup,
+  headerIdsOf,
+  headerPositionText,
+  isSkippedHeaderId,
+  moveByInGroups,
+  movedHeaderId,
+  moveInGroupedRows,
+  newGroupRowIndex,
+  visibleGroupRows,
+} from './groupedRows';
 
 const G = [
   { id: 10, name: '개발' },
@@ -173,5 +186,68 @@ describe('visibleGroupRows', () => {
   test('visibleGroupRows_flatRowsWithoutHeaders_unchanged', () => {
     const flat = buildGroupedRows([{ id: 1, groupId: null }, { id: 2, groupId: null }], [], { dragging: false });
     expect(visibleGroupRows(flat, new Set(['group:1'])).length).toBe(flat.length);
+  });
+});
+
+describe('접힌 그룹 놓을 자리 (WP-2961)', () => {
+  const rows = () =>
+    buildGroupedRows([{ id: 1, groupId: 10 }, { id: 2, groupId: 10 }, { id: 3, groupId: 20 }, { id: 4, groupId: null }], G, { dragging: false });
+
+  test('moveInGroupedRows_overCollapsedHeaderFromAbove_appendsToThatGroupEnd', () => {
+    // 개발(1,2) → 운영(3) 접힘. 1 을 운영 머리줄에 놓으면 운영 맨 끝(3 뒤)
+    const out = moveInGroupedRows(rows(), '1', 'group:20', new Set(['group:20']));
+    expect(out).toEqual({ agentIds: [2, 3, 1, 4], groupIds: [10, 20, 20, null] });
+  });
+
+  test('moveInGroupedRows_overCollapsedHeaderFromBelow_appendsToThatGroupEnd', () => {
+    // 4(그룹 없음)를 위쪽 접힌 개발 머리줄에 놓으면 — 머리줄 앞(앞 그룹)이 아니라 개발 맨 끝
+    const out = moveInGroupedRows(rows(), '4', 'group:10', new Set(['group:10']));
+    expect(out).toEqual({ agentIds: [1, 2, 4, 3], groupIds: [10, 10, 10, 20] });
+  });
+
+  test('moveInGroupedRows_overCollapsedEmptyGroup_movesIntoIt', () => {
+    const base = buildGroupedRows([{ id: 1, groupId: 10 }], G, { dragging: false });
+    expect(ids(base)).toContain('empty:20');
+    const out = moveInGroupedRows(base, '1', 'group:20', new Set(['group:20']));
+    expect(out).toEqual({ agentIds: [1], groupIds: [20] });
+  });
+
+  test('moveInGroupedRows_withoutCollapsed_keepsArrayMoveBehavior', () => {
+    // collapsed 를 넘기지 않으면(접히지 않음·마우스 끌기 — 미리보기와 같게) 위로 끌 때 머리줄 앞(앞 그룹 끝)에 놓인다
+    const out = moveInGroupedRows(rows(), '3', 'group:20');
+    expect(out).toEqual({ agentIds: [1, 2, 3, 4], groupIds: [10, 10, 10, null] });
+  });
+
+  test('headerIdOfGroup_and_movedHeaderId', () => {
+    expect(headerIdOfGroup(20)).toBe('group:20');
+    expect(headerIdOfGroup(null)).toBe('group:none');
+    const order = { agentIds: [1, 2], groupIds: [20, null] };
+    expect(movedHeaderId(order, 1)).toBe('group:20');
+    expect(movedHeaderId(order, 2)).toBe('group:none');
+    expect(movedHeaderId(order, 9)).toBeNull();
+    expect(movedHeaderId(null, 1)).toBeNull();
+  });
+
+  test('isSkippedHeaderId_collapsedHeaderIsAStopPoint', () => {
+    const collapsed = new Set(['group:20']);
+    expect(isSkippedHeaderId('group:10', collapsed)).toBe(true);
+    expect(isSkippedHeaderId('group:20', collapsed)).toBe(false);
+    expect(isSkippedHeaderId('empty:20', collapsed)).toBe(false);
+    expect(isSkippedHeaderId('7', collapsed)).toBe(false);
+  });
+
+  // 접힘 정리 기준(WP-2961) — 지워진 그룹 id 만 빠지고, 고정 구역은 줄에 없어도 남고, 불러오는 중(빈 줄)엔 정리하지 않는다.
+  test('headerIdsOf_keepsFixedIds_undefinedWhenEmpty', () => {
+    const r: GroupRow[] = [
+      { kind: 'header', id: 'group:10', groupId: 10, name: '개발', count: 1, fixed: false },
+      { kind: 'item', id: '1', itemId: 1, groupId: 10 },
+    ];
+    expect([...(headerIdsOf(r) ?? [])].sort()).toEqual(['group:10', 'group:none', 'group:personal']);
+    expect(headerIdsOf([])).toBeUndefined();
+  });
+
+  test('headerPositionText_collapsedReadsAsGroupEnd', () => {
+    expect(headerPositionText('개발', true)).toBe('개발 그룹 맨 끝 자리');
+    expect(headerPositionText('개발', false)).toBe('개발 머리줄 자리');
   });
 });

@@ -174,12 +174,14 @@ test('접기 단추 — aria-expanded 가 collapsed 를 따르고 누르면 onTo
   const user = userEvent.setup();
   const onToggle = vi.fn();
   const { rerender } = renderRows(<AgentGroupHeaderRow {...headerProps({ collapsed: false, onToggleCollapse: onToggle })} />);
-  // ⋯ 메뉴 단추(「보안 그룹 메뉴」)와 구분하려고 이름 전체(보안 + 개수)로 찾는다
-  const btn = screen.getByRole('button', { name: /^보안\s*3$/ });
+  // 접근 가능한 이름은 「<그룹 이름> 접기」(펼친 상태) — ⋯ 메뉴 단추(「보안 그룹 메뉴」)와 구분된다(WP-2961 리뷰 후속)
+  const btn = screen.getByRole('button', { name: '보안 접기' });
   expect(btn).toHaveAttribute('aria-expanded', 'true');
   expect(btn).toBe(screen.getByTestId('agent-group-toggle-3'));
   await user.click(btn);
+  // 줄 id 를 받아 부른다 — 호출 쪽이 줄마다 새 함수를 만들지 않아도 된다
   expect(onToggle).toHaveBeenCalledTimes(1);
+  expect(onToggle).toHaveBeenCalledWith('group:3');
 
   rerender(
     <DndContext>
@@ -193,6 +195,8 @@ test('접기 단추 — aria-expanded 가 collapsed 를 따르고 누르면 onTo
     </DndContext>,
   );
   expect(screen.getByTestId('agent-group-toggle-3')).toHaveAttribute('aria-expanded', 'false');
+  // 접힌 상태의 이름은 「<그룹 이름> 펼치기」
+  expect(screen.getByRole('button', { name: '보안 펼치기' })).toBe(screen.getByTestId('agent-group-toggle-3'));
 });
 
 test('onToggleCollapse 가 없으면 단추가 없고 이름·개수는 그대로 보인다', () => {
