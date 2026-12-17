@@ -140,14 +140,14 @@ describe('「이미 완료」·되돌리기(WP-2973)', () => {
     expect(api.completeMailTodo).toHaveBeenCalledWith(7);
     expect(toastBase).toHaveBeenCalledTimes(1);
     const [message, options] = toastBase.mock.calls[0] as [string, { action: { label: string; onClick: () => void } }];
-    expect(message).toBe('완료로 옮겼어요');
+    expect(message).toBe('완료로 옮겼습니다');
     expect(options.action.label).toBe('되돌리기');
 
     await act(async () => {
       options.action.onClick();
     });
     await waitFor(() => expect(api.reopenMailTodo).toHaveBeenCalledWith(7));
-    await waitFor(() => expect(toastSuccess).toHaveBeenCalledWith('제안으로 되돌렸어요'));
+    await waitFor(() => expect(toastSuccess).toHaveBeenCalledWith('제안으로 되돌렸습니다'));
   });
 
   it('되돌리기 — 상태별 토스트 문구, 이슈 캐시는 무효화하지 않는다', async () => {
@@ -158,7 +158,7 @@ describe('「이미 완료」·되돌리기(WP-2973)', () => {
       await result.current.reopen.mutateAsync(7);
     });
 
-    expect(toastSuccess).toHaveBeenCalledWith('담은 할 일로 옮겼어요');
+    expect(toastSuccess).toHaveBeenCalledWith('담은 할 일로 옮겼습니다');
     const keys = spy.mock.calls.map((c) => (c[0] as { queryKey: readonly unknown[] }).queryKey);
     expect(keys).toContainEqual(['mailTodos']);
     expect(keys).not.toContainEqual(issueKeys.all);
