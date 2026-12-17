@@ -4,6 +4,7 @@ import static com.workplace.jooq.Tables.MAIL_USER_SETTING;
 import static com.workplace.jooq.Tables.PROJECT;
 
 import com.workplace.global.share.ProjectMembership;
+import com.workplace.mail.dto.MailUserSettingResponse;
 import java.util.Optional;
 import lombok.RequiredArgsConstructor;
 import org.jooq.Condition;
@@ -19,15 +20,25 @@ import org.springframework.stereotype.Repository;
 @RequiredArgsConstructor
 public class MailUserSettingRepository {
 
+  /** 행이 없을 때 새로 넣는 기본값 — 응답 기본값({@link MailUserSettingResponse#defaults()})과 한 곳에서 맞춘다. */
+  private static final String DEFAULT_COMPOSE_MODE =
+      MailUserSettingResponse.defaults().composeMode().name();
+
+  private static final String DEFAULT_LIST_VIEW =
+      MailUserSettingResponse.defaults().listView().name();
+
   private final DSLContext dsl;
 
-  /** 내 작성 방식 값(행이 없으면 empty). 값은 DB CHECK 가 PANE·DOCK·WINDOW 로 묶는다. */
-  public Optional<String> findComposeMode(long userId) {
-    return dsl.select(MAIL_USER_SETTING.COMPOSE_MODE)
+  /** 내 작성 방식·목록 보기 값(행이 없으면 empty). 두 값 모두 NOT NULL 이라 행이 있으면 항상 채워진다. */
+  public Optional<SettingRow> findSetting(long userId) {
+    return dsl.select(MAIL_USER_SETTING.COMPOSE_MODE, MAIL_USER_SETTING.LIST_VIEW)
         .from(MAIL_USER_SETTING)
         .where(MAIL_USER_SETTING.USER_ID.eq(userId))
-        .fetchOptional(MAIL_USER_SETTING.COMPOSE_MODE);
+        .fetchOptional(r -> new SettingRow(r.value1(), r.value2()));
   }
+
+  /** {@link #findSetting} 결과 — DB 문자열 그대로(enum 변환은 서비스가 한다). */
+  public record SettingRow(String composeMode, String listView) {}
 
   /**
    * 마지막으로 할 일을 담은 프로젝트의 키(WP-2391). 프로젝트가 삭제됐거나 내가 더는 멤버가 아니면 empty — 담을 수 없는 프로젝트를 기본값으로 내주지 않게.
@@ -76,7 +87,7 @@ public class MailUserSettingRepository {
   public void upsertTodoProjectId(long userId, long projectId) {
     dsl.insertInto(MAIL_USER_SETTING)
         .set(MAIL_USER_SETTING.USER_ID, userId)
-        .set(MAIL_USER_SETTING.COMPOSE_MODE, "DOCK")
+        .set(MAIL_USER_SETTING.COMPOSE_MODE, DEFAULT_COMPOSE_MODE)
         .set(MAIL_USER_SETTING.TODO_PROJECT_ID, projectId)
         .onConflict(MAIL_USER_SETTING.TENANT_ID, MAIL_USER_SETTING.USER_ID)
         .doUpdate()
@@ -85,15 +96,30 @@ public class MailUserSettingRepository {
         .execute();
   }
 
-  /** 작성 방식을 넣거나 덮어쓴다(테넌트·사용자당 한 행). 덮어쓸 때 updated_at 은 지금으로 바꾼다. */
-  public void upsertComposeMode(long userId, String mode) {
-    dsl.insertInto(MAIL_USER_SETTING)
-        .set(MAIL_USER_SETTING.USER_ID, userId)
-        .set(MAIL_USER_SETTING.COMPOSE_MODE, mode)
-        .onConflict(MAIL_USER_SETTING.TENANT_ID, MAIL_USER_SETTING.USER_ID)
-        .doUpdate()
-        .set(MAIL_USER_SETTING.COMPOSE_MODE, mode)
-        .set(MAIL_USER_SETTING.UPDATED_AT, DSL.currentOffsetDateTime())
-        .execute();
+  /**
+   * 작성 방식·목록 보기를 부분 저장한다(테넌트·사용자당 한 행). null 인 값은 「그대로 둔다」 — 행이 없으면 기본값(DOCK·MESSAGE)으로 새로 만들고, 있으면
+   * null 이 아닌 열만 덮어쓴다. 옛 웹(composeMode 만)·새 웹(listView 만)이 서로의 값을 지우지 않게 하려는 것이다. 덮어쓸 때 updated_at
+   * 은 지금으로 바꾼다.
+   */
+  public void upsert(long userId, String composeModeOrNull, String listViewOrNull) {
+    var update =
+        dsl.insertInto(MAIL_USER_SETTING)
+            .set(MAIL_USER_SETTING.USER_ID, userId)
+            .set(
+                MAIL_USER_SETTING.COMPOSE_MODE,
+                composeModeOrNull != null ? composeModeOrNull : DEFAULT_COMPOSE_MODE)
+            .set(
+                MAIL_USER_SETTING.LIST_VIEW,
+                listViewOrNull != null ? listViewOrNull : DEFAULT_LIST_VIEW)
+            .onConflict(MAIL_USER_SETTING.TENANT_ID, MAIL_USER_SETTING.USER_ID)
+            .doUpdate()
+            .set(MAIL_USER_SETTING.UPDATED_AT, DSL.currentOffsetDateTime());
+    if (composeModeOrNull != null) {
+      update = update.set(MAIL_USER_SETTING.COMPOSE_MODE, composeModeOrNull);
+    }
+    if (listViewOrNull != null) {
+      update = update.set(MAIL_USER_SETTING.LIST_VIEW, listViewOrNull);
+    }
+    update.execute();
   }
 }

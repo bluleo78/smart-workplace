@@ -12,6 +12,7 @@ function mockClient(): Client {
     listMailAccounts: vi.fn().mockResolvedValue([]),
     listMail: vi.fn().mockResolvedValue([]),
     getMail: vi.fn().mockResolvedValue({}),
+    getMailConversation: vi.fn().mockResolvedValue([]),
     getMailSummary: vi.fn().mockResolvedValue({ summary: '요약' }),
     draftMailReply: vi.fn().mockResolvedValue({ draftBody: '초안' }),
     draftIssueFromMail: vi.fn().mockResolvedValue({ title: 't' }),
@@ -143,6 +144,33 @@ describe('buildMailTools', () => {
     const out = await tool(c, 'get_mail').handler({ messageId: 9 });
     expect(c.getMail).toHaveBeenCalledWith(9);
     expect(JSON.parse(resultText(out))).toEqual({ id: 9, bodyText: '본문' });
+  });
+
+  it('get_mail_conversation calls client with messageId and returns items with folderName', async () => {
+    const c = mockClient();
+    vi.mocked(c.getMailConversation).mockResolvedValue([
+      {
+        id: 12, accountId: 1, threadId: 't', fromAddress: 'a@x.com', fromName: 'A', subject: 'Re: 건', snippet: '답',
+        receivedAt: '2026-12-17T01:00:00Z', seen: true, flagged: false, hasAttachment: false, aiCategory: null, aiNeedsReply: null,
+        categoryPending: false, categoryFailed: false, externalSender: false, categoryByMe: false,
+        folderName: '받은편지함', folderId: 5, folderRole: 'INBOX', confidential: false, conversation: null,
+      },
+    ]);
+    const out = await tool(c, 'get_mail_conversation').handler({ messageId: 7 });
+    expect(c.getMailConversation).toHaveBeenCalledWith(7);
+    const items = JSON.parse(resultText(out));
+    expect(items).toHaveLength(1);
+    // 목록 행 뷰 + folderName·folderRole(대화는 폴더를 가로지르므로 어느 메일함 메일인지 알려 준다). 내부 id 와 빈 값은 뺀다.
+    expect(items[0]).toMatchObject({ id: 12, subject: 'Re: 건', folderName: '받은편지함', folderRole: 'INBOX' });
+    expect(items[0]).not.toHaveProperty('accountId');
+    expect(items[0]).not.toHaveProperty('folderId');
+    expect(items[0]).not.toHaveProperty('conversation');
+  });
+
+  it('get_mail_conversation 은 messageId 가 0 이면 거부한다', async () => {
+    const c = mockClient();
+    await expect(tool(c, 'get_mail_conversation').handler({ messageId: 0 })).rejects.toThrow();
+    expect(c.getMailConversation).not.toHaveBeenCalled();
   });
 
   it('WP-357: get_mail 은 이 메일로 만든 이슈가 있으면 issueKey 를 싣고, 없으면 키를 생략한다', async () => {

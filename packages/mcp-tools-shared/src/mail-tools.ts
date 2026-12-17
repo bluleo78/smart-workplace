@@ -196,7 +196,7 @@ async function findAcceptedIssueKey(client: Pick<MailToolClient, 'listMailTodos'
 }
 
 /**
- * 메일 도구(list_mail_accounts/list_mail/get_mail/get_mail_summary/draft_mail_reply/draft_issue_from_mail/
+ * 메일 도구(list_mail_accounts/list_mail/get_mail/get_mail_conversation/get_mail_summary/draft_mail_reply/draft_issue_from_mail/
  * create_issue_from_mail/mark_mail_read/flag_mail/update_mail_category/sync_mail/list_mail_todos/accept_mail_todo/complete_mail_todo/dismiss_mail_todo). 모두 내 메일만 다룬다(남의 메일이면 서버가 404).
  */
 export function buildMailTools(
@@ -242,6 +242,21 @@ export function buildMailTools(
         // 연결 이슈는 부가 정보라 조회 실패가 메일 읽기를 막지 않는다(없으면 issueKey 를 생략).
         const [mail, linked] = await Promise.all([client.getMail(messageId), client.getMailLinkedIssue(messageId).catch(() => null)]);
         return JSON.stringify({ ...toMailDetailView(mail as Raw), ...(linked && { issueKey: linked.issueKey }) });
+      },
+    },
+    {
+      name: 'get_mail_conversation',
+      app: 'mail',
+      kind: 'read',
+      description:
+        'Messages in the same conversation as messageId, newest first, all folders except trash; each with folder name.',
+      // 입력은 get_mail 과 같은 기준 메일 id 하나(WP-2981)
+      inputSchema: getMailInput,
+      async handler(args) {
+        const { messageId } = getMailInput.parse(args);
+        const rows = (await client.getMailConversation(messageId)) as Raw[];
+        // 목록 행 뷰에 folderRole 을 더한다 — 대화는 받은/보낸/보관함을 가로지르므로 어느 메일함 메일인지(folderName·folderRole)가 필요하다.
+        return JSON.stringify(rows.map((r) => dropEmpty({ ...toMailListItem(r), folderRole: r.folderRole })));
       },
     },
     // AI 세 도구는 메일·사용자 데이터를 바꾸지 않아 read 다(요약은 서버 캐시만 채운다). 단 LLM 호출 비용이 든다.

@@ -23,6 +23,7 @@ import com.workplace.mail.repository.EmailFolderRepository.FolderTarget;
 import com.workplace.mail.repository.EmailMessageRepository;
 import com.workplace.mail.repository.MailPeopleRepository;
 import com.workplace.mail.service.folder.FolderRole;
+import com.workplace.mail.service.folder.ImapFolderClassifier;
 import com.workplace.mail.service.invite.MailInviteService;
 import java.time.OffsetDateTime;
 import java.util.List;
@@ -158,22 +159,69 @@ public class MailMessageService {
       boolean needsReply,
       MailListCursor cursor,
       int limit) {
-    accountRepo
-        .findByIdAndUser(userId, accountId)
-        .orElseThrow(() -> new EmailAccountNotFoundException(accountId));
+    return list(
+        userId,
+        accountId,
+        folder,
+        folderId,
+        query,
+        unread,
+        category,
+        needsReply,
+        cursor,
+        limit,
+        false);
+  }
+
+  /**
+   * WP-2981: conversation=true 면 대화 묶음 목록 — 같은 대화(thread_id)를 지금 메일함의 최신 한 통으로 묶고 대표 행에 대화 요약을 붙인다.
+   * 단 검색어가 있거나 휴지통(folder=TRASH, 휴지통 역할 folderId, 표시 이름이 휴지통·스팸인 folderId)이면 묶지 않고 한
+   * 통씩(conversation=null) — 휴지통은 지운 메일을 한 통씩 되살리고, 검색은 맞는 메일 자체를 보여야 해서다. 별표 모아 보기는 컨트롤러가 먼저 가른다.
+   */
+  @Transactional(readOnly = true)
+  public List<EmailMessageSummary> list(
+      long userId,
+      long accountId,
+      String folder,
+      Long folderId,
+      String query,
+      boolean unread,
+      String category,
+      boolean needsReply,
+      MailListCursor cursor,
+      int limit,
+      boolean conversation) {
+    EmailAccountResponse account =
+        accountRepo
+            .findByIdAndUser(userId, accountId)
+            .orElseThrow(() -> new EmailAccountNotFoundException(accountId));
     int effective = limit <= 0 ? DEFAULT_LIMIT : Math.min(limit, MAX_LIMIT);
+    boolean grouped = conversation && (query == null || query.isBlank());
     List<EmailMessageSummary> rows;
     if (folderId != null) {
-      rows =
-          messageRepo.listByAccount(
-              accountId,
-              folderName(accountId, folderId),
-              query,
-              unread,
-              null,
-              false,
-              cursor,
-              effective);
+      FolderTarget box = folderTarget(accountId, folderId);
+      // 휴지통 역할이거나 표시 이름이 휴지통·스팸인 폴더는 묶지 않는다 — 대화 요약이 그런 폴더를 세지 않아 messageCount 가 0 이 되기 때문.
+      // 이름 판정은 묶음 요청일 때만 한다(한 통씩 목록에는 하지 않게).
+      boolean groupHere =
+          grouped
+              && !FolderRole.TRASH.matches(box.role())
+              && !ImapFolderClassifier.isTrashOrJunkLabel(box.displayName(), box.name());
+      if (groupHere) {
+        rows =
+            messageRepo.listConversations(
+                accountId,
+                account.emailAddress(),
+                box.name(),
+                unread,
+                null,
+                false,
+                cursor,
+                effective);
+      } else {
+        rows =
+            messageRepo.listByAccount(
+                accountId, box.name(), query, unread, null, false, cursor, effective);
+      }
     } else if (FOLDER_TRASH.equals(folder)) {
       // WP-1681: folder=TRASH 는 계정의 휴지통 행으로 읽는다(서버 이름과 무관). 아직 휴지통 행이 없으면 빈 목록 — 오류가 아니다.
       Optional<FolderTarget> trash = folderRepo.findTrash(accountId);
@@ -186,8 +234,18 @@ public class MailMessageService {
     } else {
       String folderName = (folder == null || folder.isBlank()) ? "INBOX" : folder;
       rows =
-          messageRepo.listByAccount(
-              accountId, folderName, query, unread, category, needsReply, cursor, effective);
+          grouped
+              ? messageRepo.listConversations(
+                  accountId,
+                  account.emailAddress(),
+                  folderName,
+                  unread,
+                  category,
+                  needsReply,
+                  cursor,
+                  effective)
+              : messageRepo.listByAccount(
+                  accountId, folderName, query, unread, category, needsReply, cursor, effective);
     }
     return markExternalSenders(rows);
   }
@@ -205,6 +263,18 @@ public class MailMessageService {
     int effective = limit <= 0 ? DEFAULT_LIMIT : Math.min(limit, MAX_LIMIT);
     return markExternalSenders(
         messageRepo.listFlagged(accountId, query, unread, cursor, effective));
+  }
+
+  /**
+   * 대화 펼침(WP-2981) — 대화 묶음 행을 펼칠 때 부른다. 기준 메일과 같은 대화의 모든 메일(휴지통·스팸 제외)을 최신순으로, 행마다 원래 메일함을 채워 돌려준다.
+   * 기준 메일이 내 메일이 아니거나 없으면 404.
+   */
+  @Transactional(readOnly = true)
+  public List<EmailMessageSummary> listConversation(long userId, long messageId) {
+    return markExternalSenders(
+        messageRepo
+            .listConversationOf(userId, messageId)
+            .orElseThrow(() -> new EmailMessageNotFoundException(messageId)));
   }
 
   /**
@@ -229,10 +299,14 @@ public class MailMessageService {
 
   /** WP-960: 계정의 메일함 이름(서버 키). 계정에 없는 메일함이면 404. 호출자 트랜잭션 안에서 부른다. */
   private String folderName(long accountId, long folderId) {
+    return folderTarget(accountId, folderId).name();
+  }
+
+  /** WP-960: 계정의 메일함(서버 키·역할). 계정에 없는 메일함이면 404. 호출자 트랜잭션 안에서 부른다. */
+  private FolderTarget folderTarget(long accountId, long folderId) {
     return folderRepo
         .findTarget(accountId, folderId)
-        .orElseThrow(EmailFolderNotFoundException::new)
-        .name();
+        .orElseThrow(EmailFolderNotFoundException::new);
   }
 
   /** 사이드바용 계정단위 회신필요 건수(단일 술어: AI 판정 true + 안 읽음). 계정이 본인 소유가 아니면 404. */

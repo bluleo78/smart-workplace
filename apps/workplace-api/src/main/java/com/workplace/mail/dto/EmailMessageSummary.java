@@ -32,7 +32,9 @@ public record EmailMessageSummary(
     // 별표 모아 보기 목록만.
     String folderRole,
     // WP-2029: 기밀 메일(보낸 사본은 발송 때, 받은 메일은 Sensitivity 헤더로 동기화 때 판정). 목록·상세의 「기밀」 배지가 이 값으로 그려진다.
-    boolean confidential) {
+    boolean confidential,
+    // WP-2981: 대화 묶음 목록(view=conversation)의 대표 행만 채우는 대화 요약 — 한 통씩 목록은 null.
+    MailConversationInfo conversation) {
 
   /** 외부 메일 판정을 붙인 복사본(WP-1325) — 목록 조회 뒤 한 번의 일괄 조회로 채운다. */
   public EmailMessageSummary withExternalSender(Boolean external) {
@@ -57,7 +59,8 @@ public record EmailMessageSummary(
         folderName,
         folderId,
         folderRole,
-        confidential);
+        confidential,
+        conversation);
   }
 
   /**
@@ -86,6 +89,34 @@ public record EmailMessageSummary(
         name,
         boxId,
         role,
-        confidential);
+        confidential,
+        conversation);
+  }
+
+  /** 대화 요약을 붙인 복사본(WP-2981) — 대화 묶음 목록이 대표 행마다 채운다. */
+  public EmailMessageSummary withConversation(MailConversationInfo info) {
+    return new EmailMessageSummary(
+        id,
+        accountId,
+        threadId,
+        fromAddress,
+        fromName,
+        subject,
+        snippet,
+        receivedAt,
+        seen,
+        flagged,
+        hasAttachment,
+        aiCategory,
+        aiNeedsReply,
+        categoryPending,
+        categoryFailed,
+        externalSender,
+        categoryByMe,
+        folderName,
+        folderId,
+        folderRole,
+        confidential,
+        info);
   }
 }

@@ -19,6 +19,7 @@ import com.workplace.mail.dto.ContentSource;
 import com.workplace.mail.dto.EmailAttachmentMeta;
 import com.workplace.mail.dto.EmailMessageDetail;
 import com.workplace.mail.dto.EmailMessageSummary;
+import com.workplace.mail.dto.MailConversationInfo;
 import com.workplace.mail.dto.MailListCursor;
 import com.workplace.mail.dto.MailProvider;
 import com.workplace.mail.dto.OutgoingMail;
@@ -29,6 +30,7 @@ import com.workplace.mail.dto.SeenSyncItem;
 import com.workplace.mail.outbound.MailAiMessages;
 import com.workplace.mail.service.folder.ImapFolderClassifier;
 import com.workplace.mail.service.folder.MailFolderLabels;
+import com.workplace.mail.util.MailAddresses;
 import com.workplace.mail.util.MailAttachmentSizes;
 import com.workplace.mail.util.MailBodyText;
 import com.workplace.mail.util.MessageIds;
@@ -51,8 +53,10 @@ import org.jooq.DSLContext;
 import org.jooq.Field;
 import org.jooq.Record;
 import org.jooq.Record1;
+import org.jooq.Record2;
 import org.jooq.Select;
 import org.jooq.SelectFieldOrAsterisk;
+import org.jooq.Table;
 import org.jooq.UpdateSetMoreStep;
 import org.jooq.impl.DSL;
 import org.springframework.stereotype.Repository;
@@ -858,15 +862,19 @@ public class EmailMessageRepository {
 
   /** 정렬(received_at DESC NULLS LAST, id DESC)에서 커서 행 뒤에 오는 행의 조건(WP-965). */
   static Condition afterCursor(MailListCursor c) {
+    return afterCursor(c, EMAIL_MESSAGE.RECEIVED_AT, EMAIL_MESSAGE.ID);
+  }
+
+  /**
+   * 커서 조건을 주어진 수신 시각·id 컬럼에 건다(WP-2981 — 대화 묶음 목록은 파생 테이블 reps 의 컬럼에 건다). 규칙은 하나라 일반 목록과 묶음 목록의 페이지
+   * 경계가 같게 움직인다.
+   */
+  static Condition afterCursor(MailListCursor c, Field<OffsetDateTime> receivedAt, Field<Long> id) {
     if (c.receivedAt() == null) {
-      return EMAIL_MESSAGE.RECEIVED_AT.isNull().and(EMAIL_MESSAGE.ID.lt(c.id()));
+      return receivedAt.isNull().and(id.lt(c.id()));
     }
     OffsetDateTime at = c.receivedAt().atOffset(ZoneOffset.UTC);
-    return EMAIL_MESSAGE
-        .RECEIVED_AT
-        .lt(at)
-        .or(EMAIL_MESSAGE.RECEIVED_AT.eq(at).and(EMAIL_MESSAGE.ID.lt(c.id())))
-        .or(EMAIL_MESSAGE.RECEIVED_AT.isNull());
+    return receivedAt.lt(at).or(receivedAt.eq(at).and(id.lt(c.id()))).or(receivedAt.isNull());
   }
 
   /**
@@ -891,6 +899,189 @@ public class EmailMessageRepository {
       where = where.and(afterCursor(cursor));
     }
     return fetchSummaries(where, false, limit);
+  }
+
+  /** WP-2981 대화 펼침({@link #listConversationOf})이 한 번에 읽는 메일 수 상한. */
+  public static final int CONVERSATION_EXPAND_CAP = 200;
+
+  /** WP-2981 대화 묶음의 folderMessageIds 상한 — 넘으면 잘라 folderMessageTruncated=true. */
+  public static final int CONVERSATION_FOLDER_IDS_CAP = 200;
+
+  /**
+   * 대화 묶음 목록(WP-2981) — 일반 목록과 같은 보기 조건(검색어 제외)의 메일을 대화(thread_id)마다 최신 한 통(대표)으로 묶어 같은 정렬·커서로 읽고,
+   * 대표 행마다 대화 요약(conversation)을 붙인다. 커서는 DISTINCT ON 바깥(대표 행)에 걸어 한 대화가 두 페이지에 나오지 않게 한다. 안 읽음·분류
+   * 보기의 대표는 조건에 맞는 최신 메일이다. 소유 검증은 호출 측 — accountAddress 는 호출 측이 이미 읽은 계정 주소로, 참여자 me 판정에 쓴다.
+   */
+  public List<EmailMessageSummary> listConversations(
+      long accountId,
+      String accountAddress,
+      String folderName,
+      boolean unreadOnly,
+      String category,
+      boolean needsReply,
+      MailListCursor cursor,
+      int limit) {
+    Condition where = viewCondition(accountId, folderName, null, unreadOnly, category, needsReply);
+    // 안쪽: 대화마다 대표(최신) 한 통 — DISTINCT ON 은 ORDER BY 가 thread_id 로 시작해야 한다.
+    Table<?> reps =
+        dsl.select(EMAIL_MESSAGE.ID, EMAIL_MESSAGE.RECEIVED_AT)
+            .distinctOn(EMAIL_MESSAGE.THREAD_ID)
+            .from(EMAIL_MESSAGE)
+            .join(EMAIL_FOLDER)
+            .on(EMAIL_FOLDER.ID.eq(EMAIL_MESSAGE.FOLDER_ID))
+            .leftJoin(EMAIL_CONTENT)
+            .on(EMAIL_CONTENT.ID.eq(EMAIL_MESSAGE.CONTENT_ID))
+            .where(where)
+            .orderBy(
+                EMAIL_MESSAGE.THREAD_ID,
+                EMAIL_MESSAGE.RECEIVED_AT.desc().nullsLast(),
+                EMAIL_MESSAGE.ID.desc())
+            .asTable("reps");
+    Field<Long> repId = reps.field(EMAIL_MESSAGE.ID);
+    Field<OffsetDateTime> repAt = reps.field(EMAIL_MESSAGE.RECEIVED_AT);
+    // 바깥: 대표 행에 커서·정렬·limit
+    Condition page = cursor == null ? DSL.noCondition() : afterCursor(cursor, repAt, repId);
+    List<Long> ids =
+        dsl.select(repId)
+            .from(reps)
+            .where(page)
+            .orderBy(repAt.desc().nullsLast(), repId.desc())
+            .limit(limit)
+            .fetch(repId);
+    if (ids.isEmpty()) {
+      return List.of();
+    }
+    // 목록 행 컬럼은 일반 목록과 같은 fetchSummaries 로 — 정렬이 같아 페이지 순서가 유지된다.
+    List<EmailMessageSummary> rows = fetchSummaries(EMAIL_MESSAGE.ID.in(ids), false, limit);
+    List<String> threads = rows.stream().map(EmailMessageSummary::threadId).distinct().toList();
+    Map<String, ConversationAcc> byThread =
+        conversationStats(accountId, accountAddress, folderName, threads);
+    return rows.stream()
+        .map(
+            r -> {
+              // 대표 행은 지금 메일함의 메일이고 그 메일함은 「모든 메일함」 범위 안이라(휴지통·스팸 이름은 묶지 않는다) 통계에 반드시 든다.
+              ConversationAcc acc = byThread.getOrDefault(r.threadId(), ConversationAcc.EMPTY);
+              // 지금 메일함의 메일 id — 통계가 오래된 순으로 모았으니 뒤집어 최신순으로, 상한을 넘으면 잘라 넘침 표시
+              List<Long> newestFirst = acc.folderIds.reversed();
+              boolean truncated = newestFirst.size() > CONVERSATION_FOLDER_IDS_CAP;
+              List<Long> capped =
+                  truncated ? newestFirst.subList(0, CONVERSATION_FOLDER_IDS_CAP) : newestFirst;
+              return r.withConversation(
+                  new MailConversationInfo(
+                      acc.count, acc.participants(), acc.unread, List.copyOf(capped), truncated));
+            })
+        .toList();
+  }
+
+  /** 대화 하나의 수·안 읽음·참여자(주소 정규화 키 → 첫 등장 순)·지금 메일함의 메일 id(오래된 순) 누적(WP-2981). */
+  private static final class ConversationAcc {
+    /** 통계에 들지 않은 대화의 빈 값(읽기 전용으로만 쓴다). */
+    static final ConversationAcc EMPTY = new ConversationAcc();
+
+    int count;
+    boolean unread;
+    final Map<String, MailConversationInfo.Participant> people = new LinkedHashMap<>();
+    final List<Long> folderIds = new ArrayList<>();
+
+    List<MailConversationInfo.Participant> participants() {
+      return List.copyOf(people.values());
+    }
+  }
+
+  /**
+   * 대화 펼침(WP-2981) — 기준 메일과 같은 계정·같은 thread_id 의 메일을 「모든 메일함」 범위(휴지통·스팸 제외, {@link
+   * #allMailboxesScope()})·앱 발송본의 서버 사본 제외({@link #notAppSentCopy()})로 최신순 읽는다. 행마다 원래
+   * 메일함(folderName· folderId·folderRole)을 채우고 conversation 은 null(펼친 행은 대화 요약이 없다).
+   *
+   * <p>기준 메일이 내 활성 계정의 것인지만 본다 — 기준 메일 자신이 휴지통에 있어도 조회는 되고 결과에서만 빠진다. 내 것이 아니거나 없으면 empty(호출자가 404
+   * 로 바꾼다). 답장 초안용 {@link #findThreadByIdAndUser} 와 달리 범위를 좁히지 않고 따로 둔다. 한 대화가 아주 길어도 {@link
+   * #CONVERSATION_EXPAND_CAP}(200)통까지만 읽는다.
+   */
+  public Optional<List<EmailMessageSummary>> listConversationOf(long userId, long messageId) {
+    Record2<Long, String> base =
+        dsl.select(EMAIL_MESSAGE.ACCOUNT_ID, EMAIL_MESSAGE.THREAD_ID)
+            .from(EMAIL_MESSAGE)
+            .join(EMAIL_ACCOUNT)
+            .on(EMAIL_ACCOUNT.ID.eq(EMAIL_MESSAGE.ACCOUNT_ID))
+            .where(EMAIL_MESSAGE.ID.eq(messageId))
+            .and(EMAIL_ACCOUNT.USER_ID.eq(userId))
+            .and(EMAIL_ACCOUNT.DISABLED_AT.isNull())
+            .fetchOne();
+    if (base == null) {
+      return Optional.empty();
+    }
+    String threadId = base.value2();
+    // email_message.thread_id 는 NOT NULL(V32) — null 분기가 필요 없다.
+    return Optional.of(
+        fetchSummaries(
+            EMAIL_MESSAGE
+                .ACCOUNT_ID
+                .eq(base.value1())
+                .and(EMAIL_MESSAGE.THREAD_ID.eq(threadId))
+                .and(allMailboxesScope())
+                .and(notAppSentCopy()),
+            true,
+            CONVERSATION_EXPAND_CAP));
+  }
+
+  /**
+   * 대화 전체 요약(WP-2981) — 같은 계정의 그 대화 메일을 「모든 메일함」 범위(휴지통·스팸 제외, {@link #allMailboxesScope()})·앱 발송본의
+   * 서버 사본 제외({@link #notAppSentCopy()})로 오래된 순 읽어 수·안 읽음·참여자를 센다. 참여자 me = 보낸편지함 범위의 메일이거나 주소가 계정
+   * 주소와 같음(대소문자 무시) — 같은 주소의 행 중 하나라도 그러면 me. 같은 읽기에서 지금 메일함({@link #folderScope})에 든 메일 id 도 오래된
+   * 순으로 모은다 — 웹이 이 id 들로 대화 단위 옮기기·지우기를 하므로 다른 메일함(보낸편지함 등)의 메일은 담지 않는다. 현재 메일함은 항상 이 범위 안이다.
+   */
+  private Map<String, ConversationAcc> conversationStats(
+      long accountId, String accountAddress, String folderName, List<String> threads) {
+    String mine = MailAddresses.normalize(accountAddress);
+    Field<Boolean> inSent = DSL.field(folderScope(EmailFolderRepository.LOCAL_SENT)).as("in_sent");
+    Field<Boolean> inFolder = DSL.field(folderScope(folderName)).as("in_folder");
+    Map<String, ConversationAcc> out = new LinkedHashMap<>();
+    dsl.select(
+            EMAIL_MESSAGE.ID,
+            EMAIL_MESSAGE.THREAD_ID,
+            EMAIL_MESSAGE.FROM_ADDRESS,
+            EMAIL_MESSAGE.FROM_NAME,
+            EMAIL_MESSAGE.SEEN,
+            inSent,
+            inFolder)
+        .from(EMAIL_MESSAGE)
+        .join(EMAIL_FOLDER)
+        .on(EMAIL_FOLDER.ID.eq(EMAIL_MESSAGE.FOLDER_ID))
+        .where(EMAIL_MESSAGE.ACCOUNT_ID.eq(accountId))
+        .and(EMAIL_MESSAGE.THREAD_ID.in(threads))
+        .and(allMailboxesScope())
+        .and(notAppSentCopy())
+        .orderBy(EMAIL_MESSAGE.RECEIVED_AT.asc().nullsFirst(), EMAIL_MESSAGE.ID.asc())
+        .forEach(
+            r -> {
+              ConversationAcc acc =
+                  out.computeIfAbsent(r.get(EMAIL_MESSAGE.THREAD_ID), k -> new ConversationAcc());
+              acc.count++;
+              if (!Boolean.TRUE.equals(r.get(EMAIL_MESSAGE.SEEN))) {
+                acc.unread = true;
+              }
+              if (Boolean.TRUE.equals(r.get(inFolder))) {
+                acc.folderIds.add(r.get(EMAIL_MESSAGE.ID));
+              }
+              String address = r.get(EMAIL_MESSAGE.FROM_ADDRESS);
+              if (address == null || address.isBlank()) {
+                return; // 보낸 사람 주소가 없으면 참여자로 세지 않는다
+              }
+              String key = MailAddresses.normalize(address);
+              boolean me = Boolean.TRUE.equals(r.get(inSent)) || key.equals(mine);
+              MailConversationInfo.Participant seen = acc.people.get(key);
+              if (seen == null) {
+                acc.people.put(
+                    key,
+                    new MailConversationInfo.Participant(
+                        address.trim(), r.get(EMAIL_MESSAGE.FROM_NAME), me));
+              } else if (me && !seen.me()) {
+                // 같은 주소의 다른 메일이 내 메일이면 me 로 올린다(첫 등장 위치·표기는 유지)
+                acc.people.put(
+                    key, new MailConversationInfo.Participant(seen.address(), seen.name(), true));
+              }
+            });
+    return out;
   }
 
   /**
@@ -2492,7 +2683,8 @@ public class EmailMessageRepository {
         null, // WP-1742 원래 메일함 이름·id·역할 — 여러 메일함을 섞는 목록만 fetchSummaries 가 붙인다
         null,
         null,
-        Boolean.TRUE.equals(r.get(EMAIL_CONTENT.CONFIDENTIAL))); // WP-2029
+        Boolean.TRUE.equals(r.get(EMAIL_CONTENT.CONFIDENTIAL)), // WP-2029
+        null); // WP-2981 대화 요약 — 대화 묶음 목록만 listConversations 가 붙인다
   }
 
   /**

@@ -44,6 +44,7 @@ exports[`buildSharedTools > 도구별 kind 스냅샷 1`] = `
   "get_issue_detail": "read",
   "get_issue_workflow": "read",
   "get_mail": "read",
+  "get_mail_conversation": "read",
   "get_mail_summary": "read",
   "get_member": "read",
   "get_member_contact": "read",
@@ -1739,6 +1740,24 @@ exports[`buildSharedTools > 도구별 입력 JSON 스키마 스냅샷 1`] = `
   },
   {
     "name": "get_mail",
+    "schema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "messageId": {
+          "exclusiveMinimum": 0,
+          "maximum": 9007199254740991,
+          "type": "integer",
+        },
+      },
+      "required": [
+        "messageId",
+      ],
+      "type": "object",
+    },
+  },
+  {
+    "name": "get_mail_conversation",
     "schema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,

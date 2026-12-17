@@ -775,6 +775,13 @@ describe('createSharedToolClient 경로 매핑', () => {
     expect(http.get).not.toHaveBeenCalled();
   });
 
+  it('getMailConversation 은 /mail/messages/{id}/conversation 으로 GET 한다', async () => {
+    const { http, client } = mockHttp();
+    http.get.mockResolvedValue({ data: [{ id: 7 }] });
+    expect(await client.getMailConversation(7)).toEqual([{ id: 7 }]);
+    expect(http.get).toHaveBeenCalledWith('/mail/messages/7/conversation');
+  });
+
   it('WP-147: getMail 은 AI 조회라 항상 markSeen=false 로 부른다(읽음 처리 안 함)', async () => {
     const { http, client } = mockHttp();
     await client.getMail(3);

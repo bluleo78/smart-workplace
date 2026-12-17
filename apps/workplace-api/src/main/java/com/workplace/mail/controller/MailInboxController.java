@@ -184,6 +184,7 @@ public class MailInboxController {
    * beforeAt)가 있으면 그 행 다음 페이지 — 앞 페이지 마지막 행의 id·receivedAt 을 그대로 넘긴다(receivedAt 이 없는 행이면 beforeAt
    * 생략). WP-1742: flagged=true 면 별표 모아 보기 — folder·folderId·category·needsReply 를 무시하고 계정의 모든
    * 메일함(휴지통 제외)의 별표 메일을 같은 정렬·커서로 돌려주며 행마다 원래 메일함 이름(folderName)을 채운다. query·unread 는 함께 적용.
+   * WP-2981: view=conversation 이면 대화마다 지금 메일함의 최신 한 통을 대표로 묶고 conversation 요약을 채운다(커서는 대표 행 기준).
    */
   @GetMapping("/accounts/{accountId}/messages")
   public List<EmailMessageSummary> messages(
@@ -199,13 +200,25 @@ public class MailInboxController {
       @RequestParam(required = false) @SupportedDateTime Instant beforeAt,
       @RequestParam(required = false) Long beforeId, // WP-965: 다음 페이지 커서 — 마지막 행 id
       @RequestParam(required = false, defaultValue = "0") int limit,
-      @RequestParam(defaultValue = "false") boolean flagged) { // WP-1742: 별표 모아 보기
+      @RequestParam(defaultValue = "false") boolean flagged, // WP-1742: 별표 모아 보기
+      // WP-2981: conversation(대소문자 무시)이면 대화 묶음 — 웹만 보낸다(MCP list_mail 은 한 통씩 그대로). 휴지통·별표·검색이면 무시.
+      @RequestParam(required = false) String view) {
     MailListCursor cursor = beforeId == null ? null : new MailListCursor(beforeAt, beforeId);
     if (flagged) {
       return messageService.listFlagged(callerId, accountId, query, unread, cursor, limit);
     }
     return messageService.list(
-        callerId, accountId, folder, folderId, query, unread, category, needsReply, cursor, limit);
+        callerId,
+        accountId,
+        folder,
+        folderId,
+        query,
+        unread,
+        category,
+        needsReply,
+        cursor,
+        limit,
+        "conversation".equalsIgnoreCase(view));
   }
 
   /**
@@ -256,6 +269,16 @@ public class MailInboxController {
       @PathVariable long messageId,
       @RequestParam(defaultValue = "true") boolean markSeen) {
     return messageService.get(callerId, messageId, markSeen);
+  }
+
+  /**
+   * WP-2981: 대화 펼침 — 기준 메일과 같은 대화의 메일을 모든 메일함(휴지통·스팸 제외)에서 최신순으로 돌려준다. 행마다 원래
+   * 메일함(folderName·folderId· folderRole)이 채워지고 conversation 은 null. 내 메일이 아니거나 없으면 404.
+   */
+  @GetMapping("/messages/{messageId}/conversation")
+  public List<EmailMessageSummary> conversation(
+      @AuthenticationPrincipal Long callerId, @PathVariable long messageId) {
+    return messageService.listConversation(callerId, messageId);
   }
 
   /**
