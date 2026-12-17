@@ -42,6 +42,13 @@ const ROWS_STEP_DELAY_MS = 16
 
 const DASH = <span className="text-muted-foreground">—</span>
 
+/** 최근 보고 칸의 예정 라벨·반복 표식 공용 줄어듦 규칙(WP-2997) — 폭이 모자라면 칸의 60% 까지만 차지하고 최소 2.25rem 은 지키며,
+ *  보고 글(shrink 1)보다 먼저(shrink 2) 줄어든다. 두 표식이 같은 값을 써야 나란히 있을 때 한쪽만 밀리지 않는다. */
+const NEXT_MARKER_CLASS = 'max-w-[60%] min-w-9 shrink-[2]'
+
+/** 반복 표식 — 예정 라벨과 같은 줄어듦 규칙에 더해, 가장 좁은 3단계(표 폭 49.75rem 미만)에서는 숨겨 예정 라벨만 남긴다. */
+const RECURRENCE_MARKER_CLASS = cn(NEXT_MARKER_CLASS, 'hidden @min-[49.75rem]/ai:inline-flex')
+
 /*
  * 좁은 폭 접기(WP-917) — 표 래퍼(@container/ai) 폭으로 판정한다(사이드바 펼침·접힘에 따라 같은 화면 폭에서도 표 폭이 달라서).
  * 제목 외 고정 칸 합은 45.25rem(WP-2834: 마지막 보고 칸을 「무소식 아이콘 + 23시간 전 + ⋯」 한 줄 몫 6.5rem 으로 넓힌 2rem 은 담당자 3rem·최근 보고 1rem 감소로 상쇄 — 임계값 불변) — 제목 칸 15rem 을 지키려면 60.25rem 미만에서 에이전트 유형(7rem)을 먼저 숨기고,
@@ -121,14 +128,17 @@ function AiCells({ it, tid }: { it: IssueResponse | null; tid: string }) {
           </>
         ) : DASH}
       </td>
-      {/* overflow-hidden — 3단계(4.5rem)에서 줄지 않는 예정 라벨이 옆 칸으로 넘치지 않게 자른다(전체는 각 title 툴팁). */}
-      <td className="overflow-hidden pr-4">
-        {/* 다음 회차 대기 — 예정 라벨을 최근 보고 앞에 두고 보고는 남는 폭에서 말줄임(한 줄). */}
-        <div className="flex min-w-0 items-center gap-1.5">
-          {w && <AgentNextRun w={w} className="shrink-0" data-testid={`${tid}-next-run`} />}
+      {/* 자르기는 칸(td)이 아니라 안쪽 줄에서 한다(overflow-hidden) — 칸 패딩(pr-4)이 잘린 글과 옆 칸 사이 간격으로 남는다.
+          예정 라벨·반복 표식은 줄어들 수 있어(글이 말줄임, 전체는 각 title 툴팁) 칸이 넉넉하면 말줄임으로 끝난다.
+          가장 좁은 3단계(4.5rem, 안쪽 약 56px)는 셋을 다 실을 수 없어 예정 라벨만 남긴다 — 반복 표식은 숨기고(반복 일정은 이슈 상세에서 본다),
+          보고 글은 최소 폭을 풀어 남는 폭에서만 보인다(전체는 title). 그래야 표식이 말줄임 없이 잘리지 않는다. */}
+      <td className="pr-4">
+        {/* 다음 회차 대기 — 예정 라벨을 최근 보고 앞에 두고, 폭이 모자라면 표식(shrink 2)이 보고(shrink 1)보다 먼저 줄며 보고 글은 2단계 이상에서 최소 3rem 을 지킨다(한 줄). */}
+        <div className="flex min-w-0 items-center gap-1.5 overflow-hidden">
+          {w && <AgentNextRun w={w} className={NEXT_MARKER_CLASS} data-testid={`${tid}-next-run`} />}
           {/* 반복 작업(WP-989) — 예정 라벨 옆에 「↻ 매주 월·수 08:30」. */}
-          {it.recurrence && <RecurrenceMarker recurrence={it.recurrence} className="shrink-0" data-testid={`${tid}-recurrence`} />}
-          <p className="min-w-0 truncate font-normal text-muted-foreground" title={note ?? undefined} data-testid={`${tid}-note`}>
+          {it.recurrence && <RecurrenceMarker recurrence={it.recurrence} className={RECURRENCE_MARKER_CLASS} data-testid={`${tid}-recurrence`} />}
+          <p className="truncate @min-[49.75rem]/ai:min-w-12 font-normal text-muted-foreground" title={note ?? undefined} data-testid={`${tid}-note`}>
             {note ?? '—'}
           </p>
         </div>
@@ -140,12 +150,13 @@ function AiCells({ it, tid }: { it: IssueResponse | null; tid: string }) {
           행 ⋯ 메뉴(WP-2834)는 칸을 더하지 않고(헤더 수·e2e 열 수 유지) 이 마지막 칸 오른쪽 끝에 한 줄 flex 로 놓는다 — 줄어들지 않고 보고 시각만 줄어든다. */}
       <td>
         <div className="flex min-w-0 items-center justify-between gap-1.5">
-          <div className="min-w-0">
+          {/* truncate — 시각 글이 칸보다 길어도(예: 긴 라벨) 말줄임으로 자르고, ⋯ 메뉴 밑으로 밀려들지 않게 한다(WP-2997). 전체 글은 각 요소 title. */}
+          <div className="truncate">
             {lastAt ? (
-              <span className="whitespace-nowrap text-xs text-muted-foreground" title={`마지막 보고 ${relTime(lastAt)}`} data-testid={`${tid}-last`}>
+              <span className="text-xs text-muted-foreground" title={`마지막 보고 ${relTime(lastAt)}`} data-testid={`${tid}-last`}>
                 {relTime(lastAt)}
               </span>
-            ) : w && w.state !== 'SUBMITTED' ? <AgentLastReport w={familyLastReport(it, w)} className="whitespace-nowrap" data-testid={`${tid}-last`} /> : DASH}
+            ) : w && w.state !== 'SUBMITTED' ? <AgentLastReport w={familyLastReport(it, w)} data-testid={`${tid}-last`} /> : DASH}
           </div>
           <AgentWorkRowMenu issue={it} testId={tid} />
         </div>
@@ -164,9 +175,10 @@ const AiTaskRow = memo(function AiTaskRow({ it, inGroup, showParent = !inGroup, 
       <td className="py-2.5"><IssueStatusIcon status={it.status} name={it.statusName} color={it.statusColor} /></td>
       <td><IssuePriorityBars priority={it.priority} /></td>
       <td className="font-mono text-muted-foreground">{it.projectKey}-{it.number}</td>
-      {/* overflow-hidden — 표 min-w 가 제목 최소 몫을 지키지만, 부모 칩·하위 진행 표시처럼 더 붙는 행이 옆 칸을 덮지 않게 안전망으로 자른다. */}
-      <td className="overflow-hidden">
-        <div className={cn('flex min-w-0 items-center gap-2 pr-4', inGroup && (depth === 2 ? 'pl-10' : 'pl-5'))}>
+      {/* overflow-hidden 은 안쪽 줄에 둔다 — 표 min-w 가 제목 최소 몫을 지키지만, 부모 칩·하위 진행 표시처럼 더 붙는 행이 옆 칸을 덮지 않게 안전망으로 자르되
+          칸 패딩이 아니라 안쪽 pr-4 가 옆 칸과의 간격으로 남게 한다. */}
+      <td>
+        <div className={cn('flex min-w-0 items-center gap-2 overflow-hidden pr-4', inGroup && (depth === 2 ? 'pl-10' : 'pl-5'))}>
           {it.type && (
             <span className="shrink-0"><IssueTypeBadge type={it.type} size="sm" iconOnly /></span>
           )}

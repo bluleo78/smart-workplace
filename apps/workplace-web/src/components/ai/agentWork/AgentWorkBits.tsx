@@ -173,7 +173,7 @@ export function AgentLastReport({
 /**
  * 다음 회차 시작 예정(WP-450) — 다음 회차 대기(SCHEDULED) 작업에서만 시계 아이콘 + 「내일 09:00 이후」 같은 한 줄을 그린다.
  * 정확한 시각은 마우스 올리면(title) 절대시간으로. suffix 가 있으면 라벨 뒤에 붙인다(레일: 「… 이후」 뒤 「시작」).
- * 한 줄을 지키도록 whitespace-nowrap — 좁은 곳은 호출부가 shrink 를 정한다.
+ * 한 줄을 지키도록 whitespace-nowrap, 글은 truncate — 좁은 곳은 호출부가 shrink 를 정한다(shrink-0 를 주면 줄지 않고, 안 주면 말줄임).
  */
 export function AgentNextRun({
   w,
@@ -192,14 +192,17 @@ export function AgentNextRun({
   let tip: string | undefined
   if (w.overdue) tip = OVERDUE_TOOLTIP
   else if (label.absolute) tip = `예정 ${label.absolute}`
+  const text = suffix && label.kind === 'at' ? `${label.text} ${suffix}` : label.text
   return (
     <span
-      className={cn('inline-flex items-center gap-1 whitespace-nowrap text-xs', w.overdue ? 'text-warning-text' : 'text-muted-foreground', className)}
+      className={cn('inline-flex min-w-0 items-center gap-1 text-xs', w.overdue ? 'text-warning-text' : 'text-muted-foreground', className)}
       title={tip}
       data-testid={testId}
     >
       {w.overdue ? <AlertTriangle className="h-3 w-3 shrink-0" aria-hidden /> : <Clock className="h-3 w-3 shrink-0" aria-hidden />}
-      {suffix && label.kind === 'at' ? `${label.text} ${suffix}` : label.text}
+      {/* 글만 truncate — 호출부가 shrink 를 허용하면(shrink-0 를 안 주면) 말줄임되고, 아이콘은 그대로 남는다.
+          잘린 라벨도 읽히게 글 위 title 에 라벨 전체를 둔다(겉 title 의 경고·정확한 시각은 괄호로 함께 — 글 위에서는 안쪽 title 이 뜬다). */}
+      <span className="truncate" title={tip ? `${text} (${tip})` : text}>{text}</span>
     </span>
   )
 }

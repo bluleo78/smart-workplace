@@ -137,7 +137,7 @@ function AgentName({ row, tid }: { row: RosterRow; tid: string }) {
         )}
       </span>
       <span className="flex min-w-0 flex-col">
-        <span className="truncate font-medium">{a.agent.name}</span>
+        <span className="truncate font-medium" title={a.agent.name}>{a.agent.name}</span>
         {role && <span className="truncate text-xs text-muted-foreground" title={role}>{role}</span>}
       </span>
     </div>
@@ -186,14 +186,19 @@ const rowTid = (row: RosterRow) => `ai-agent-${row.agent.agent.id}`
 export function AiRosterTable({ rows, now }: { rows: RosterRow[]; now: number }) {
   return (
     <div className="overflow-x-auto" data-testid="ai-roster-table">
-      <table className="w-full min-w-[52rem] table-fixed text-sm">
+      {/* 최소 폭 60rem = 고정 칸 합 50rem(AI 13 + 상태 9 + 맡은 일 15 + 자리 7 + 마지막 보고 6) + 지금 하는 일 최소 10rem(이슈 키 + 제목 말줄임이 보이는 폭).
+          1280 화면의 명단 칸(약 60.5rem)에 들어가 가로 스크롤이 생기지 않는 값이다 — 더 올리면 1280 에서도 스크롤한다.
+          자리는 5칸 막대 + 「5/5」가 약 94px 라 w-24(96px)에서는 오른쪽 padding 을 넘쳐 마지막 보고에 2px 로 붙었다 — w-28 + pr-3 으로 띄운다.
+          이보다 좁으면 감싸개(overflow-x-auto)가 가로로 스크롤한다 — 좁은 화면에서 지금 하는 일 칸이 쪼그라들어
+          이슈 키가 잘리거나 옆 칸에 닿는 것을 막는다(WP-2997). */}
+      <table className="w-full min-w-[60rem] table-fixed text-sm">
         <thead>
           <tr className="border-b">
             <th className={cn(LIST_HEAD_CELL_CLASS, 'w-52')}>AI</th>
             <th className={cn(LIST_HEAD_CELL_CLASS, 'w-36')}>상태</th>
             <th className={LIST_HEAD_CELL_CLASS}>지금 하는 일</th>
             <th className={cn(LIST_HEAD_CELL_CLASS, 'w-60')}>맡은 일</th>
-            <th className={cn(LIST_HEAD_CELL_CLASS, 'w-24')}>자리</th>
+            <th className={cn(LIST_HEAD_CELL_CLASS, 'w-28')}>자리</th>
             <th className={cn(LIST_HEAD_CELL_CLASS, 'w-24')}>마지막 보고</th>
           </tr>
         </thead>
@@ -204,9 +209,9 @@ export function AiRosterTable({ rows, now }: { rows: RosterRow[]; now: number })
               <tr key={row.agent.agent.id} className="row-divider align-top hover:bg-accent" data-testid={tid}>
                 <td className="py-3 pr-3"><AgentName row={row} tid={tid} /></td>
                 <td className="py-3 pr-3"><StateCell row={row} tid={tid} now={now} /></td>
-                <td className="overflow-hidden py-3 pr-4"><LeadWork row={row} tid={tid} /></td>
+                <td className="py-3 pr-4"><LeadWork row={row} tid={tid} /></td>
                 <td className="py-3 pr-3"><WorkChips row={row} tid={tid} /></td>
-                <td className="py-3"><SlotMeter used={row.agent.slotsUsed} limit={row.agent.slotLimit} testId={`${tid}-slots`} /></td>
+                <td className="py-3 pr-3"><SlotMeter used={row.agent.slotsUsed} limit={row.agent.slotLimit} testId={`${tid}-slots`} /></td>
                 <td className="py-3"><LastReport row={row} tid={tid} /></td>
               </tr>
             )

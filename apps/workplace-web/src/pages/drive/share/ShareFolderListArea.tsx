@@ -74,7 +74,8 @@ export function ShareFolderListArea({
       <table className="w-full table-fixed text-sm" data-testid="share-folder-table">
         <thead>
           <tr className="border-b border-border text-left text-xs text-muted-foreground">
-            <th className="py-2 font-medium">이름</th>
+            {/* 이름 칸 오른쪽 패딩(pr-3) — table-fixed 라 이름 칸은 남는 폭을 갖고, 패딩 없는 「수정」 칸 글과 말줄임 끝이 붙지 않게 간격을 남긴다(WP-2997). */}
+            <th className="py-2 pr-3 font-medium">이름</th>
             {/* 좁은 폭(360px)에서는 「수정」 칸을 숨겨 이름이 자리를 갖게 한다. */}
             <th className="hidden w-24 py-2 font-medium sm:table-cell">수정</th>
             <th className="w-20 py-2 text-right font-medium">크기</th>
@@ -86,7 +87,7 @@ export function ShareFolderListArea({
         <tbody className="divide-y divide-border">
           {folders.map((f) => (
             <tr key={`folder-${f.id}`} data-testid={`share-folder-row-${f.id}`}>
-              <td className="py-1.5">
+              <td className="py-1.5 pr-3">
                 <button
                   type="button"
                   onClick={() => onOpenFolder(f.id)}
@@ -107,7 +108,7 @@ export function ShareFolderListArea({
           ))}
           {files.map((f, i) => (
             <tr key={`file-${f.id}`} data-testid={`share-file-row-${f.id}`}>
-              <td className="py-1.5">
+              <td className="py-1.5 pr-3">
                 <span className="flex min-w-0 items-center gap-2">
                   <FileTypeIcon mimeType={f.mimeType} className="size-5 shrink-0 text-muted-foreground" />
                   <span className="min-w-0 truncate" title={f.name}>{f.name}</span>
