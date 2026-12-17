@@ -171,17 +171,25 @@ public class ComponentService {
    * 돌려준다.
    */
   public Map<Long, AssigneeInfo> validAssignees(ProjectRow project, Collection<Long> userIds) {
+    return validAssignees(project.id(), userIds);
+  }
+
+  /**
+   * 프로젝트 id 만 아는 호출부(프로젝트 설정 복사, WP-2975)용 {@link #validAssignees(ProjectRow, Collection)}. 판정은
+   * 프로젝트 id 만 쓰므로 같은 규칙이다.
+   */
+  public Map<Long, AssigneeInfo> validAssignees(long projectId, Collection<Long> userIds) {
     if (userIds.isEmpty()) return Map.of();
     List<AssigneeInfo> infos = userRepository.findAssigneeInfos(userIds, TenantContext.get());
-    Set<Long> valid = validAssigneeIds(project, infos);
+    Set<Long> valid = validAssigneeIds(projectId, infos);
     return infos.stream()
         .filter(u -> valid.contains(u.id()))
         .collect(Collectors.toMap(AssigneeInfo::id, u -> u, (a, b) -> a));
   }
 
   /** 이미 읽어 온 담당자 정보 중 유효한 담당자(멤버·활성·사람)의 id 집합 — 호출부가 같은 정보를 두 번 읽지 않게 정보를 받는다. */
-  private Set<Long> validAssigneeIds(ProjectRow project, List<AssigneeInfo> infos) {
-    Map<Long, AssigneeInvalidReason> invalid = invalidReasons(project, infos);
+  private Set<Long> validAssigneeIds(long projectId, List<AssigneeInfo> infos) {
+    Map<Long, AssigneeInvalidReason> invalid = invalidReasons(projectId, infos);
     return infos.stream()
         .map(AssigneeInfo::id)
         .filter(id -> !invalid.containsKey(id))
@@ -193,11 +201,11 @@ public class ComponentService {
    * 정지 → 구성원 아님 → 사람 아님 순으로 하나만 고른다(정지는 구성원으로 되돌려도 풀리지 않으므로 먼저 알린다).
    */
   private Map<Long, AssigneeInvalidReason> invalidReasons(
-      ProjectRow project, List<AssigneeInfo> infos) {
+      long projectId, List<AssigneeInfo> infos) {
     if (infos.isEmpty()) return Map.of();
     Set<Long> members =
         memberRepository.findMemberUserIds(
-            project.id(), infos.stream().map(AssigneeInfo::id).toList());
+            projectId, infos.stream().map(AssigneeInfo::id).toList());
     Map<Long, AssigneeInvalidReason> out = new HashMap<>();
     for (AssigneeInfo u : infos) {
       if (!u.isActive()) out.put(u.id(), AssigneeInvalidReason.INACTIVE);
@@ -289,7 +297,7 @@ public class ComponentService {
     List<AssigneeInfo> infos = userRepository.findAssigneeInfos(assigneeIds, TenantContext.get());
     Map<Long, UserSummary> assignees = new HashMap<>();
     infos.forEach(u -> assignees.put(u.id(), u.toSummary()));
-    Map<Long, AssigneeInvalidReason> invalid = invalidReasons(project, infos);
+    Map<Long, AssigneeInvalidReason> invalid = invalidReasons(project.id(), infos);
     Map<Long, Integer> counts =
         componentRepository.countLiveIssuesByComponents(
             rows.stream().map(ComponentRow::id).toList());

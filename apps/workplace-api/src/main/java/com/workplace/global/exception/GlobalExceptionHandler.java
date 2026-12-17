@@ -83,6 +83,7 @@ import com.workplace.milestone.exception.MilestoneNameDuplicatedException;
 import com.workplace.milestone.exception.MilestoneNotFoundException;
 import com.workplace.project.exception.ProjectAccessDeniedException;
 import com.workplace.project.exception.ProjectConflictException;
+import com.workplace.project.exception.ProjectCopySourceException;
 import com.workplace.project.exception.ProjectNotFoundException;
 import com.workplace.role.exception.RoleAssignedException;
 import com.workplace.role.exception.RoleNotFoundException;
@@ -1672,6 +1673,19 @@ public class GlobalExceptionHandler {
       ProjectConflictException ex, HttpServletRequest request) {
     return ResponseEntity.status(HttpStatus.CONFLICT)
         .body(buildError(HttpStatus.CONFLICT, ex.getMessage(), null, request));
+  }
+
+  /**
+   * 설정을 가져올 원본 프로젝트를 쓸 수 없는 경우(WP-2975) — 없음 404 · 권한 없음 403. 키 칸 409 와 갈라 보이도록 {@code errors} 에
+   * {@code sourceKey} 칸으로 싣는다.
+   */
+  @ExceptionHandler(ProjectCopySourceException.class)
+  public ResponseEntity<ErrorResponse> handleProjectCopySource(
+      ProjectCopySourceException ex, HttpServletRequest request) {
+    return ResponseEntity.status(ex.status())
+        .body(
+            buildError(
+                ex.status(), ex.getMessage(), Map.of("sourceKey", ex.getMessage()), request));
   }
 
   /** 이슈를 찾을 수 없는 경우 404 반환. */

@@ -970,6 +970,37 @@ describe('create_project (WP-349)', () => {
     }
     expect(c.createProject).not.toHaveBeenCalled();
   });
+
+  // WP-2975: 원본 프로젝트 설정 복사 — 인자 이름은 MCP(sourceProjectKey)와 서버 본문(sourceKey)이 다르다.
+  it('sourceProjectKey·copyItems 를 서버 본문 sourceKey·copyItems 로 옮긴다', async () => {
+    const c = mockClient();
+    await tool(c, 'create_project').handler({ projectKey: 'IOS', name: 'iOS', sourceProjectKey: 'DEMO', copyItems: ['STATUSES', 'LABELS'] });
+    expect(c.createProject).toHaveBeenCalledWith({ key: 'IOS', name: 'iOS', sourceKey: 'DEMO', copyItems: ['STATUSES', 'LABELS'] });
+  });
+
+  it('원본 인자가 없으면 본문에 sourceKey·copyItems 키 자체가 없다(지금과 같은 본문)', async () => {
+    const c = mockClient();
+    await tool(c, 'create_project').handler({ projectKey: 'NEW', name: 'n' });
+    const body = vi.mocked(c.createProject).mock.calls[0][0];
+    expect(Object.keys(body).sort()).toEqual(['key', 'name']);
+  });
+
+  it('sourceProjectKey 만 주면 copyItems 는 보내지 않는다(서버가 모두 복사)', async () => {
+    const c = mockClient();
+    await tool(c, 'create_project').handler({ projectKey: 'IOS', name: 'iOS', sourceProjectKey: 'DEMO' });
+    const body = vi.mocked(c.createProject).mock.calls[0][0];
+    expect(body).toEqual({ key: 'IOS', name: 'iOS', sourceKey: 'DEMO' });
+    expect('copyItems' in body).toBe(false);
+  });
+
+  it('알 수 없는 copyItems 값·빈 배열·잘못된 원본 키는 부르지 않는다', async () => {
+    const c = mockClient();
+    const base = { projectKey: 'IOS', name: 'iOS' };
+    await expect(tool(c, 'create_project').handler({ ...base, sourceProjectKey: 'DEMO', copyItems: ['NOPE'] })).rejects.toThrow();
+    await expect(tool(c, 'create_project').handler({ ...base, sourceProjectKey: 'DEMO', copyItems: [] })).rejects.toThrow();
+    await expect(tool(c, 'create_project').handler({ ...base, sourceProjectKey: 'demo' })).rejects.toThrow();
+    expect(c.createProject).not.toHaveBeenCalled();
+  });
 });
 
 describe('add_project_member (WP-349)', () => {

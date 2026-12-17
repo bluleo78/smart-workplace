@@ -35,6 +35,17 @@ public class ProjectMemberGroupRepository {
     return select(PROJECT_MEMBER_GROUP.PROJECT_ID.eq(projectId));
   }
 
+  /**
+   * 프로젝트에 둔 멤버 부서 id 만(부서 id 오름차순) — 인원 수 계산이 없는 가벼운 조회. 원본 프로젝트의 부서를 새 프로젝트로 복사할 때(WP-2975) 쓴다.
+   */
+  public List<Long> findGroupIds(long projectId) {
+    return dsl.select(PROJECT_MEMBER_GROUP.GROUP_ID)
+        .from(PROJECT_MEMBER_GROUP)
+        .where(PROJECT_MEMBER_GROUP.PROJECT_ID.eq(projectId))
+        .orderBy(PROJECT_MEMBER_GROUP.GROUP_ID.asc())
+        .fetch(PROJECT_MEMBER_GROUP.GROUP_ID);
+  }
+
   /** 프로젝트 멤버 부서 한 줄(없으면 empty) — 추가 응답용. */
   public Optional<ProjectMemberGroupResponse> find(long projectId, long groupId) {
     return select(

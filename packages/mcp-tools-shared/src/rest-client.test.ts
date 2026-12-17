@@ -836,6 +836,10 @@ describe('createSharedToolClient 경로 매핑', () => {
     http.post.mockResolvedValueOnce({ data: { key: 'NEW' } });
     expect(await client.createProject({ key: 'NEW', name: 'n', type: 'TEAM' })).toEqual({ key: 'NEW' });
     expect(http.post).toHaveBeenLastCalledWith('/projects', { key: 'NEW', name: 'n', type: 'TEAM' });
+    // WP-2975: 원본 프로젝트 설정 복사 인자는 본문 그대로 간다.
+    http.post.mockResolvedValueOnce({ data: { key: 'IOS' } });
+    await client.createProject({ key: 'IOS', name: 'iOS', sourceKey: 'DEMO', copyItems: ['STATUSES', 'LABELS'] });
+    expect(http.post).toHaveBeenLastCalledWith('/projects', { key: 'IOS', name: 'iOS', sourceKey: 'DEMO', copyItems: ['STATUSES', 'LABELS'] });
     http.post.mockResolvedValueOnce({ data: { userId: 5, username: 'minsu', role: 'MEMBER' } });
     expect(await client.addProjectMember('A B', { userId: 5, role: 'MEMBER' })).toEqual({ userId: 5, username: 'minsu', role: 'MEMBER' });
     // 프로젝트 키는 경로 세그먼트라 인코딩한다(다른 프로젝트 경로와 같은 규칙).
