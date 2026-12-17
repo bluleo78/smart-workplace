@@ -309,7 +309,8 @@ export function AgentListTab({ createOpen, onCreateOpenChange, includePersonal, 
           onDragStart={() => setDragging(true)}
           onDragEnd={() => setDragging(false)}
         >
-        {/* 아주 넓은 화면(xl)만 칸 너비를 고정 비율로(table-fixed) — 긴 이름·사유가 옆 칸을 밀지 않게(계정 탭과 같은 처리). */}
+        {/* 아주 넓은 화면(xl)만 칸 너비를 고정 비율로(table-fixed) — 긴 이름·사유가 옆 칸을 밀지 않게(계정 탭과 같은 처리).
+            퍼센트 칸 합은 100% 미만으로 둬 고정 칸(손잡이·메뉴)이 남은 폭을 쓰게 한다 — 칸을 더하거나 폭을 바꾸면 합을 다시 본다. */}
         <Table aria-label="에이전트 목록" className="break-keep xl:table-fixed">
           <TableHeader>
             <TableRow>
@@ -320,11 +321,11 @@ export function AgentListTab({ createOpen, onCreateOpenChange, includePersonal, 
               <TableHead className="xl:w-[30%]">에이전트</TableHead>
               {/* 폭별 열(WP-2762) — 768~1279px 은 에이전트·실행 방식·상태, 1280px~ 에 계정·실행 환경, 1536px~ 에 생성일.
                   모바일(768 미만)은 에이전트 칸 안 오른쪽에 상태·유형·실행 방식을 두 줄로 모은다. 「아이디」 열은 에이전트 칸 둘째 줄로 합쳤다. */}
-              <TableHead className="hidden md:table-cell xl:w-[15%]">실행 방식</TableHead>
+              <TableHead className="hidden md:table-cell xl:w-[15%] 2xl:w-[13%]">실행 방식</TableHead>
               {/* 묶인 AI 계정 이름(WP-1513) — 어느 계정으로 도는지 상세에 들어가지 않고 본다. */}
-              <TableHead className="hidden xl:table-cell xl:w-[15%]">계정</TableHead>
-              <TableHead className="hidden md:table-cell xl:w-[15%]">상태</TableHead>
-              <TableHead className="hidden xl:table-cell xl:w-[15%]">실행 환경</TableHead>
+              <TableHead className="hidden xl:table-cell xl:w-[15%] 2xl:w-[13%]">계정</TableHead>
+              <TableHead className="hidden md:table-cell xl:w-[15%] 2xl:w-[13%]">상태</TableHead>
+              <TableHead className="hidden xl:table-cell xl:w-[15%] 2xl:w-[13%]">실행 환경</TableHead>
               <TableHead className="hidden 2xl:table-cell 2xl:w-[10%]">생성일</TableHead>
               <TableHead className="w-14">
                 <span className="sr-only">메뉴</span>

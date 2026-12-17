@@ -1,5 +1,6 @@
 // /settings/agents 「목록」 탭 표 배치(WP-2955) E2E — jsdom 이 잴 수 없는 기하(@layout)와 행 메뉴로 연 새 그룹 줄의 실제 브라우저 포커스(@input)를 지킨다.
-// 에이전트 칸이 표 폭의 절반을 넘지 않는 것, 「+ 그룹」으로 연 새 그룹 줄이 화면 아래 「그룹 없음」 구역 앞이어도 화면 안으로 스크롤되는 것.
+// 에이전트 칸이 표 폭의 절반을 넘지 않는 것, 2xl(1600px)에서 표가 감싸개 안에 들고 메뉴 칸이 잘리지 않으며 퍼센트 칸이 합 100% 미만의 비율(13%)을 지키는 것,
+// 「+ 그룹」으로 연 새 그룹 줄이 화면 아래 「그룹 없음」 구역 앞이어도 화면 안으로 스크롤되는 것.
 // 줄의 자리·이름 입력·만들기·강조는 src/pages/admin/agentListGroups.test.tsx 가 지킨다.
 import type { AgentGroup, AgentResponse } from '../../../src/types/agent';
 import { expect, test } from '../../fixtures/auth.fixture';
@@ -49,6 +50,28 @@ test.describe('/settings/agents 목록 표 배치', () => {
     expect(tableBox).not.toBeNull();
     expect(headBox).not.toBeNull();
     expect(headBox!.width).toBeLessThanOrEqual(tableBox!.width * 0.5);
+  });
+
+  // 2xl(1536px~)은 생성일 칸까지 보여 퍼센트 칸 합을 92%(30+13×4+10)로 둔다 — 남은 폭을 고정 칸(손잡이 w-8·메뉴 w-14)이 쓰고, 표가 감싸개보다 넓어지지 않으며 메뉴 칸이 잘리지 않아야 한다.
+  // Chromium 은 합이 100% 를 넘어도 줄여 맞추므로, 칸 비율(실행 환경 ≈ 13%)도 함께 봐서 15% 로 되돌리면 깨지게 한다.
+  test('wide2xl_tableFitsWrapper_menuColumnVisible', { tag: ['@layout'] }, async ({ adminPage: page }) => {
+    await page.setViewportSize({ width: 1600, height: 900 });
+    const table = page.getByRole('table', { name: '에이전트 목록' });
+    await expect(table.getByRole('columnheader', { name: '생성일' })).toBeVisible();
+    const fit = await table.evaluate((el) => {
+      const wrap = el.parentElement!.getBoundingClientRect();
+      const t = el.getBoundingClientRect();
+      return { tableW: t.width, wrapRight: wrap.right, scroll: el.parentElement!.scrollWidth - el.parentElement!.clientWidth };
+    });
+    expect(fit.scroll).toBeLessThanOrEqual(0);
+    const menuHead = table.getByRole('columnheader', { name: '메뉴' });
+    const menuBox = await menuHead.boundingBox();
+    expect(menuBox!.x + menuBox!.width).toBeLessThanOrEqual(fit.wrapRight + 0.5);
+    const envBox = await table.getByRole('columnheader', { name: '실행 환경' }).boundingBox();
+    expect(Math.abs(envBox!.width / fit.tableW - 0.13)).toBeLessThan(0.006);
+    // 에이전트 칸은 여전히 표 폭의 절반을 넘지 않는다.
+    const headBox = await table.getByRole('columnheader', { name: '에이전트', exact: true }).boundingBox();
+    expect(headBox!.width).toBeLessThanOrEqual(fit.tableW * 0.5);
   });
 
   test('rowMenuNewGroup_inputKeepsFocusAndTakesTyping', { tag: ['@input'] }, async ({ adminPage: page }) => {
