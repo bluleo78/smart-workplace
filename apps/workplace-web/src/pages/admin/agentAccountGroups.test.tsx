@@ -112,9 +112,12 @@ test('noGroups_rendersFlatList_withoutHeaders', async () => {
 test('groups_renderHeadersWithCounts_andUngroupedLast', async () => {
   render({ accounts: grouped, groups: twoGroups })
   const h1 = await screen.findByTestId('agent-account-group-header-1')
-  expect(h1).toHaveTextContent('개발 · 2')
-  expect(screen.getByTestId('agent-account-group-header-2')).toHaveTextContent('보안 · 0')
-  expect(screen.getByTestId('agent-account-group-header-none')).toHaveTextContent('그룹 없음 · 1')
+  expect(h1).toHaveTextContent('개발')
+  expect(screen.getByTestId('agent-account-group-count-1')).toHaveTextContent('2')
+  expect(screen.getByTestId('agent-account-group-header-2')).toHaveTextContent('보안')
+  expect(screen.getByTestId('agent-account-group-count-2')).toHaveTextContent('0')
+  expect(screen.getByTestId('agent-account-group-header-none')).toHaveTextContent('그룹 없음')
+  expect(screen.getByTestId('agent-account-group-count-none')).toHaveTextContent('1')
   expect(order()).toEqual([
     'agent-account-group-header-1',
     'agent-account-row-1',
@@ -124,6 +127,22 @@ test('groups_renderHeadersWithCounts_andUngroupedLast', async () => {
     'agent-account-group-header-none',
     'agent-account-row-3',
   ])
+})
+
+// WP-2961: 머리줄 이름 단추로 그룹을 접고 편다 — 접힌 그룹의 계정 줄만 사라지고 다른 그룹은 그대로, 처음엔 모두 펼쳐져 있다.
+test('groupHeader_toggle_collapsesAndExpandsItsAccounts', async () => {
+  const { user } = render({ accounts: [acc(1, '계정A', 1), acc(2, '계정B', 2)], groups: twoGroups })
+  const toggle = await screen.findByTestId('agent-account-group-toggle-1')
+  expect(toggle).toHaveAttribute('aria-expanded', 'true')
+  expect(screen.getByText('계정A')).toBeInTheDocument()
+  expect(screen.getByText('계정B')).toBeInTheDocument()
+  await user.click(toggle)
+  expect(screen.queryByText('계정A')).toBeNull()
+  expect(screen.getByText('계정B')).toBeInTheDocument()
+  expect(screen.getByTestId('agent-account-group-toggle-1')).toHaveAttribute('aria-expanded', 'false')
+  await user.click(screen.getByTestId('agent-account-group-toggle-1'))
+  expect(await screen.findByText('계정A')).toBeInTheDocument()
+  expect(screen.getByTestId('agent-account-group-toggle-1')).toHaveAttribute('aria-expanded', 'true')
 })
 
 test('allGrouped_hidesUngroupedHeader', async () => {
@@ -140,7 +159,8 @@ test('emptyGroup_showsEmptyRow', async () => {
 // 계정이 하나도 없어도 만든 그룹은 머리줄·「비어 있음」으로 보여야 한다 — 「계정 없음」 한 줄로 덮으면 방금 만든 그룹이 사라진 것처럼 보인다.
 test('noAccounts_withGroup_showsHeaderAndEmptyRow_notNoAccounts', async () => {
   render({ accounts: [], groups: [G(1, '개발')] })
-  expect(await screen.findByTestId('agent-account-group-header-1')).toHaveTextContent('개발 · 0')
+  expect(await screen.findByTestId('agent-account-group-header-1')).toHaveTextContent('개발')
+  expect(screen.getByTestId('agent-account-group-count-1')).toHaveTextContent('0')
   expect(screen.getByTestId('agent-account-group-empty-1')).toHaveTextContent('비어 있음')
   expect(screen.queryByText('계정 없음')).toBeNull()
 })
@@ -171,7 +191,8 @@ test('noAccounts_groupsFail_showsGroupError_notNoAccounts', async () => {
 test('ungroupedHeader_hasNoMenu_groupHeaderHas', async () => {
   render({ accounts: grouped, groups: twoGroups })
   const none = await screen.findByTestId('agent-account-group-header-none')
-  expect(within(none).queryByRole('button')).toBeNull()
+  // WP-2961: 이름은 접기 단추라 단추가 하나 있다 — 메뉴(⋯)만 없는지 본다.
+  expect(within(none).queryByRole('button', { name: /그룹 메뉴/ })).toBeNull()
   expect(within(screen.getByTestId('agent-account-group-header-1')).getByRole('button', { name: '개발 그룹 메뉴' })).toBeInTheDocument()
 })
 

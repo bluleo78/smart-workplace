@@ -59,8 +59,10 @@ test.describe('/settings/agents/accounts 그룹으로 끌어 옮기기', () => {
 
     await expect.poll(() => putBodies.length).toBe(1);
     expect(putBodies[0]).toEqual({ accountIds: [1, 2, 3], groupIds: [2, null, null] });
-    await expect(page.getByTestId('agent-account-group-header-2')).toContainText('보안 · 1');
-    await expect(page.getByTestId('agent-account-group-header-1')).toContainText('개발 · 0');
+    await expect(page.getByTestId('agent-account-group-header-2')).toContainText('보안');
+    await expect(page.getByTestId('agent-account-group-count-2')).toHaveText('1');
+    await expect(page.getByTestId('agent-account-group-header-1')).toContainText('개발');
+    await expect(page.getByTestId('agent-account-group-count-1')).toHaveText('0');
   });
 
   test('그룹 없음의 계정을 개발 그룹의 계정 줄로 끌면 그 그룹으로 들어가 저장된다', { tag: '@input' }, async ({ adminPage: page }) => {
@@ -78,7 +80,8 @@ test.describe('/settings/agents/accounts 그룹으로 끌어 옮기기', () => {
 
     await expect.poll(() => putBodies.length).toBe(1);
     expect(putBodies[0]).toEqual({ accountIds: [3, 1, 2], groupIds: [1, 1, 1] });
-    await expect(page.getByTestId('agent-account-group-header-1')).toContainText('개발 · 3');
+    await expect(page.getByTestId('agent-account-group-header-1')).toContainText('개발');
+    await expect(page.getByTestId('agent-account-group-count-1')).toHaveText('3');
   });
 
   // 머리줄의 ⋯ 가 계정 줄의 ⋯ 와 같은 세로선에 선다 — 칸 폭이 폭마다 달라(1280 이상 고정 비율·그 아래 자동 배치) 두 폭 모두 본다.

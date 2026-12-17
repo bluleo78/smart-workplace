@@ -37,7 +37,7 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from '@/components/overlay/dropdown-menu';
-import { buildGroupedRows, type GroupedOrder, groupPositionText, type GroupRow, moveByInGroups, moveInGroupedRows } from '@/components/sortable/groupedRows';
+import { buildGroupedRows, type GroupedOrder, groupPositionText, type GroupRow, moveByInGroups, moveInGroupedRows, visibleGroupRows } from '@/components/sortable/groupedRows';
 import { createSkippingKeyboardCoordinates } from '@/components/sortable/keyboardCoordinates';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -57,6 +57,7 @@ import {
 import { useAgentAccounts, useDeleteAgentAccount, useReorderAgentAccounts } from '@/hooks/queries/useAgentAccounts';
 import { useLatestLayout } from '@/hooks/useLatest';
 import { useMinuteNow } from '@/hooks/useMinuteNow';
+import { useToggleSet } from '@/hooks/useToggleSet';
 import { accountLabel } from '@/lib/agentAccount';
 import { checkedText, lastUsedText } from '@/lib/agentAccountUsage';
 import { extractApiErrorCode, handleApiError, isConflictError } from '@/lib/api-error';
@@ -195,9 +196,14 @@ export function AgentAccountsTab({ createOpen, onCreateOpenChange, newGroupReque
   const rowsRef = useLatestLayout(rows);
   const listRef = useLatestLayout(list);
   const groupCountRef = useLatestLayout(groups.length);
+  // 접힌 그룹 머리줄 id(`group:3`·`group:none`) — 처음엔 모두 펼침. 이슈 목록 그룹 접기와 같은 꼴이다(WP-2961).
+  const [collapsed, toggleCollapse] = useToggleSet<string>();
+  // 실제로 그리는 줄 — 접힌 그룹의 계정·빈 줄을 뺀다. 이동·저장·낭독·위/아래 가능 판정은 접힘과 무관하게 전체 rows 로 한다.
+  const shownRows = useMemo(() => visibleGroupRows(rows, collapsed), [rows, collapsed]);
   // 끌기 항목 id — 순서·구성이 같으면 같은 배열을 유지한다. 60초 다시 받기가 한 계정의 사용량만 바꿔도 새 배열을 넘기면
   // SortableContext 값이 바뀌어 메모한 모든 줄(useSortable)이 다시 그려진다(WP-1693 회귀). 머리줄·빈 줄 id 도 같은 열쇠에 든다.
-  const rowIdKey = rows.map((r) => r.id).join(',');
+  // 놓을 자리 id 는 보이는 줄만 — DOM 에 없는 줄은 dnd-kit 이 못 찾는다(WP-2961).
+  const rowIdKey = shownRows.map((r) => r.id).join(',');
   const rowIds = useMemo(() => (rowIdKey ? rowIdKey.split(',') : []), [rowIdKey]);
 
   // 순서·소속 저장 — 그룹이 없으면 소속은 보내지 않는다(옛 동작), 있으면 순서와 소속을 함께 보낸다. 범위 밖·같은 자리(null)는 무시.
@@ -367,7 +373,7 @@ export function AgentAccountsTab({ createOpen, onCreateOpenChange, newGroupReque
               // 처리기는 setState·useCallback 로 고정한 것을 넘긴다(참조 고정) — 줄마다 새 함수를 만들면 메모한 줄이 늘 다시 그려진다(WP-1693).
               // 줄에는 갈 수 있는지(불리언)와 소속(숫자·null)만 내린다.
               <SortableContext items={rowIds} strategy={verticalListSortingStrategy}>
-                {rows.map((row) => {
+                {shownRows.map((row) => {
                   if (row.kind === 'header') {
                     const idx = groups.findIndex((g) => g.id === row.groupId);
                     return (
@@ -379,6 +385,8 @@ export function AgentAccountsTab({ createOpen, onCreateOpenChange, newGroupReque
                         count={row.count}
                         fixed={row.fixed}
                         droppable
+                        collapsed={collapsed.has(row.id)}
+                        onToggleCollapse={() => toggleCollapse(row.id)}
                         isFirst={idx === 0}
                         isLast={idx === groups.length - 1}
                         noun="계정"

@@ -63,7 +63,9 @@ test.describe('/settings/agents 그룹으로 끌어 옮기기', () => {
 
     await expect.poll(() => putBodies.length).toBe(1);
     expect(putBodies[0]).toEqual({ agentIds: [1, 2, 3], groupIds: [2, null, null] });
-    await expect(page.getByTestId('agent-group-header-2')).toContainText('보안 · 1');
-    await expect(page.getByTestId('agent-group-header-1')).toContainText('개발 · 0');
+    await expect(page.getByTestId('agent-group-header-2')).toContainText('보안');
+    await expect(page.getByTestId('agent-group-count-2')).toHaveText('1');
+    await expect(page.getByTestId('agent-group-header-1')).toContainText('개발');
+    await expect(page.getByTestId('agent-group-count-1')).toHaveText('0');
   });
 });
