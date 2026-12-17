@@ -173,8 +173,11 @@ interface HeaderProps {
   highlighted?: boolean;
   /** 접힌 그룹인가 — 접기 단추의 aria-expanded·쉐브론 방향을 정한다(WP-2961). onToggleCollapse 가 있을 때만 쓴다. */
   collapsed?: boolean;
-  /** 이름 단추를 눌러 접고 펴는 동작 — 없으면 단추 없이 같은 꼴의 글자만 그린다(접기를 안 쓰는 목록). */
-  onToggleCollapse?: () => void;
+  /**
+   * 이름 단추를 눌러 접고 펴는 동작 — 없으면 단추 없이 같은 꼴의 글자만 그린다(접기를 안 쓰는 목록).
+   * 줄 id 를 받아 부른다 — 호출 쪽이 줄마다 새 함수를 만들지 않고 고정된 토글을 그대로 넘기게 하려는 것(WP-2961 리뷰 후속).
+   */
+  onToggleCollapse?: (rowId: string) => void;
 }
 
 /** 머리줄 이름 단추·글자가 같이 쓰는 레이아웃 클래스 — 이슈 목록 그룹 머리(IssueListView)와 같다. */
@@ -189,6 +192,7 @@ function HeaderLabel({
   count,
   tid,
   groupKey,
+  rowId,
   collapsed,
   onToggleCollapse,
 }: {
@@ -196,8 +200,9 @@ function HeaderLabel({
   count: number;
   tid: string;
   groupKey: string;
+  rowId: string;
   collapsed: boolean;
-  onToggleCollapse?: () => void;
+  onToggleCollapse?: (rowId: string) => void;
 }) {
   const content = (
     <>
@@ -213,7 +218,9 @@ function HeaderLabel({
   return (
     <button
       type="button"
-      onClick={onToggleCollapse}
+      onClick={() => onToggleCollapse(rowId)}
+      // 이름·개수 글자만으로는 무엇을 하는 단추인지 알 수 없다 — 「<그룹 이름> 접기/펼치기」로 이름을 붙인다(WP-2961 리뷰 후속).
+      aria-label={`${name} ${collapsed ? '펼치기' : '접기'}`}
       aria-expanded={!collapsed}
       data-testid={`${tid}-group-toggle-${groupKey}`}
       className={cn(
@@ -270,6 +277,7 @@ export function AgentGroupHeaderRow(p: HeaderProps) {
             count={p.count}
             tid={tid}
             groupKey={key}
+            rowId={p.rowId}
             collapsed={p.collapsed ?? false}
             onToggleCollapse={p.onToggleCollapse}
           />

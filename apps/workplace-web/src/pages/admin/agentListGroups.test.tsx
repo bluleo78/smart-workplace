@@ -2,7 +2,7 @@
 // 저장 실패 되돌리기, 개인 비서 구역. 끌기 자체(포인터 좌표)는 jsdom 이 잴 수 없어 순수 함수(groupedRows.test.ts)가 지킨다.
 import { act, screen, waitFor, within } from '@testing-library/react'
 import { http, HttpResponse } from 'msw'
-import { beforeEach, expect, test } from 'vitest'
+import { beforeEach, describe, expect, test } from 'vitest'
 
 import { helpBundleHandlers } from '@/test/kits/help/helpBundleKit'
 import { shellHandlers } from '@/test/msw/baseHandlers'
@@ -147,6 +147,43 @@ test('groupHeader_toggle_collapsesAndExpandsItsAgents', async () => {
   await user.click(screen.getByTestId('agent-group-toggle-1'))
   expect(await screen.findByText('에이전트A')).toBeInTheDocument()
   expect(screen.getByTestId('agent-group-toggle-1')).toHaveAttribute('aria-expanded', 'true')
+})
+
+// WP-2961 리뷰 후속: 접기 단추는 「<그룹 이름> 접기/펼치기」라는 이름을 가진다 — 상태에 따라 바뀐다.
+test('groupHeader_toggle_hasAccessibleNameFollowingState', async () => {
+  const { user } = render({ agents: [agent(1, '에이전트A', 1)], groups: twoGroups })
+  await user.click(await screen.findByRole('button', { name: '개발 접기' }))
+  expect(screen.getByRole('button', { name: '개발 펼치기' })).toHaveAttribute('aria-expanded', 'false')
+  expect(screen.queryByRole('button', { name: '개발 접기' })).toBeNull()
+})
+
+// WP-2961 리뷰 후속: 접힌 그룹으로 옮기면 그 그룹이 펴져 줄이 사라지지 않는다(키보드 포커스를 잃지 않게).
+describe('movingIntoCollapsedGroup_expandsIt', () => {
+  const agents = [agent(1, '에이전트A', 1), agent(3, '에이전트C', null), agent(4, '에이전트D', 2)]
+
+  test('rowMenuMoveUp', async () => {
+    const { user, calls } = render({ agents, groups: twoGroups })
+    await user.click(await screen.findByTestId('agent-group-toggle-2'))
+    expect(screen.queryByTestId('agent-row-4')).toBeNull()
+    // 에이전트C 는 그룹 없음 맨 위 — 위로 가면 접힌 보안 그룹 맨 끝으로 들어간다
+    await user.click(screen.getByTestId('agent-menu-3'))
+    await user.click(await screen.findByTestId('agent-move-up-3'))
+    await waitFor(() => expect(calls).toHaveLength(1))
+    expect(screen.getByTestId('agent-group-toggle-2')).toHaveAttribute('aria-expanded', 'true')
+    expect(screen.getByTestId('agent-row-3')).toBeInTheDocument()
+    expect(screen.getByTestId('agent-row-4')).toBeInTheDocument()
+  })
+
+  test('rowMenuMoveToGroup', async () => {
+    const { user, calls } = render({ agents, groups: twoGroups })
+    await user.click(await screen.findByTestId('agent-group-toggle-2'))
+    await user.click(screen.getByTestId('agent-menu-3'))
+    await openGroupSubmenu(user, 3)
+    await user.click(await screen.findByTestId('agent-move-group-3-2'))
+    await waitFor(() => expect(calls).toHaveLength(1))
+    expect(screen.getByTestId('agent-group-toggle-2')).toHaveAttribute('aria-expanded', 'true')
+    expect(screen.getByTestId('agent-row-3')).toBeInTheDocument()
+  })
 })
 
 test('allGrouped_hidesUngroupedHeader', async () => {
