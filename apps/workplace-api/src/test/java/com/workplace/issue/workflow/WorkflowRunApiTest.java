@@ -8,6 +8,7 @@ import static com.workplace.jooq.Tables.ISSUE_TYPE_DEF;
 import static com.workplace.jooq.Tables.LABEL;
 import static com.workplace.jooq.Tables.NODE_RUN;
 import static com.workplace.jooq.Tables.NOTIFICATION;
+import static com.workplace.jooq.Tables.PROJECT_MEMBER;
 import static com.workplace.jooq.Tables.USER;
 import static com.workplace.jooq.Tables.WORKFLOW;
 import static com.workplace.jooq.Tables.WORKFLOW_MOVE_IDEMPOTENCY;
@@ -42,6 +43,7 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.OffsetDateTime;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -1183,6 +1185,26 @@ class WorkflowRunApiTest extends IntegrationTestBase {
     JsonNode v = ok(moveReq(issue, "triage", "ready", null, List.of(dev1), null, 0, "k"), lead);
     assertThat(v.get("currentNode").get("key").asString()).isEqualTo("dev");
     assertThat(rowCountOf(WORKFLOW_MOVE_IDEMPOTENCY, issue)).isEqualTo(1);
+  }
+
+  /** 담당 후보가 사용자 id 순이 아니라 프로젝트 가입 순서로 나오는지 — IN 조회의 임의 순서에 기대지 않는다(WP-2995). */
+  @Test
+  @DisplayName("담당 후보는 사용자 id 가 아니라 프로젝트 가입 순서로 나온다(WP-2995)")
+  void assigneeCandidates_followMembershipOrder() {
+    // 테스트가 한 트랜잭션이라 가입 시각이 모두 같다 — dev2 를 하루 먼저 가입한 것으로 바꿔 순서를 확정한다.
+    dsl.update(PROJECT_MEMBER)
+        .set(PROJECT_MEMBER.CREATED_AT, OffsetDateTime.now().minusDays(1))
+        .where(PROJECT_MEMBER.PROJECT_ID.eq(projectId).and(PROJECT_MEMBER.USER_ID.eq(dev2)))
+        .execute();
+    long wf = publish(spec());
+    long issue = issue(lead);
+    ok(startReq(issue, wf, false), lead);
+
+    JsonNode failed =
+        expect(moveReq(issue, "triage", "ready", null, null, null, 0, "k"), lead, 422);
+    assertCode(failed, "WORKFLOW_ASSIGNEE_REQUIRED");
+    assertThat(failed.get("errors").get("candidates").asString())
+        .isEqualTo(username(dev2) + "," + username(dev1));
   }
 
   @Test
