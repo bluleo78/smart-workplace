@@ -43,6 +43,12 @@ public record M365GraphProperties(
   public static final String SCOPE =
       "Mail.ReadWrite Mail.Send Calendars.ReadWrite offline_access openid profile email";
 
+  /**
+   * SharePoint 문서 라이브러리 읽기용 범위(WP-2991). 메일·캘린더 {@link #SCOPE} 와 따로 같은 갱신 토큰으로 받아 메모리에만 쓴다 — 이 값
+   * 때문에 기존 연결 계정의 저장 토큰·동의가 바뀌지 않는다.
+   */
+  public static final String SHAREPOINT_SCOPE = "Sites.Read.All Files.Read.All Team.ReadBasic.All";
+
   /** Outlook 연결에 필요한 앱 값(client-id·secret·디렉터리 ID)이 모두 있는지(WP-879). 하나라도 비면 인가·토큰 교환이 실패한다. */
   public boolean isConfigured() {
     return StringUtils.hasText(clientId)

@@ -2,10 +2,12 @@ package com.workplace.mail.outbound;
 
 import com.fasterxml.jackson.annotation.JsonProperty;
 import com.workplace.mail.config.M365GraphProperties;
+import com.workplace.mail.exception.AadTokenException;
 import com.workplace.mail.exception.GraphHttpException;
 import com.workplace.mail.exception.MailSendException;
 import com.workplace.mail.exception.MailSyncException;
 import java.io.IOException;
+import java.io.InputStream;
 import java.net.URI;
 import java.net.URLEncoder;
 import java.net.http.HttpClient;
@@ -129,6 +131,119 @@ public class GraphApiClient {
                 "scope",
                 M365GraphProperties.SCOPE));
     return postToken(body);
+  }
+
+  /**
+   * 같은 refresh_token 으로 지정한 범위의 access_token 을 받는다(WP-2991 SharePoint). 넘긴 scope 를 그대로
+   * 보낸다(offline_access 를 덧붙이지 않는다). 응답의 새 refresh_token 은 호출부가 버려야 한다 — 저장된 메일·캘린더 토큰을 건드리지 않기
+   * 위해서다.
+   *
+   * @throws AadTokenException AAD 오류 응답(동의 없음 포함) — 네트워크 실패는 {@link MailSyncException}
+   */
+  public TokenResponse refreshWithScope(String refreshToken, String scope) {
+    String body =
+        buildFormBody(
+            Map.of(
+                "grant_type",
+                "refresh_token",
+                "refresh_token",
+                refreshToken,
+                "client_id",
+                props.clientId(),
+                "client_secret",
+                props.clientSecret(),
+                "scope",
+                scope));
+    return postToken(body);
+  }
+
+  /**
+   * 원문 스트림 결과(WP-2991).
+   *
+   * @param body 응답 본문 스트림(호출부가 닫는다)
+   * @param contentType 응답 Content-Type(없으면 null)
+   * @param contentLength 응답 Content-Length(없으면 null)
+   */
+  public record GraphStream(InputStream body, String contentType, Long contentLength) {}
+
+  /** 오류 응답 본문 읽기 상한(바이트) — 코드만 필요하므로 거대한 본문에 메모리를 쓰지 않게 이만큼만 읽는다. */
+  private static final int ERROR_BODY_LIMIT = 64 * 1024;
+
+  /** Content-Length 헤더를 읽는다 — 없거나 숫자가 아니거나 음수면 null(길이 모름)로 본다. */
+  private static Long contentLength(HttpResponse<?> resp) {
+    try {
+      long v = resp.headers().firstValueAsLong("Content-Length").orElse(-1);
+      return v >= 0 ? v : null;
+    } catch (NumberFormatException e) {
+      return null;
+    }
+  }
+
+  /** 파일 내용 다운로드의 최대 리다이렉트 추적 횟수. */
+  private static final int MAX_REDIRECTS = 3;
+
+  /**
+   * Graph 리소스의 원문을 스트림으로 연다(WP-2991 — 큰 파일을 메모리에 올리지 않으려고 바이트 배열 대신 스트림). Graph 의 {@code /content}
+   * 는 사전 인증된 다운로드 URL 로 302 를 주므로 {@code Location} 을 따라가되, 그 URL 에는 Authorization 을 보내지 않는다(보내면
+   * 거절되고 토큰이 새 호스트로 샌다).
+   *
+   * @throws GraphHttpException 2xx 가 아닌 응답
+   * @throws MailSyncException 네트워크 실패·리다이렉트 초과
+   */
+  public GraphStream openStream(String accessToken, String url) {
+    String current = url.startsWith("http") ? url : GRAPH_BASE_URL + url;
+    boolean withAuth = true;
+    try {
+      for (int hop = 0; hop <= MAX_REDIRECTS; hop++) {
+        HttpRequest.Builder b = HttpRequest.newBuilder().uri(URI.create(current));
+        if (withAuth) {
+          b.header("Authorization", "Bearer " + accessToken);
+        }
+        HttpResponse<InputStream> resp =
+            http.send(b.GET().build(), HttpResponse.BodyHandlers.ofInputStream());
+        int status = resp.statusCode();
+        if (status == 301 || status == 302 || status == 303 || status == 307) {
+          resp.body().close();
+          String location =
+              resp.headers()
+                  .firstValue("Location")
+                  .orElseThrow(() -> new MailSyncException("Graph 리다이렉트에 Location 없음"));
+          // 상대 Location 은 현재 URL 기준으로 풀고, https 가 아니면 거부한다(평문으로 내려받지 않는다)
+          URI target;
+          try {
+            target = URI.create(current).resolve(location);
+          } catch (IllegalArgumentException e) {
+            throw new MailSyncException("Graph 리다이렉트 Location 이 올바르지 않음", e);
+          }
+          if (!"https".equalsIgnoreCase(target.getScheme())) {
+            throw new MailSyncException("Graph 리다이렉트 대상이 https 가 아님");
+          }
+          current = target.toString();
+          withAuth = false;
+          continue;
+        }
+        if (status < 200 || status >= 300) {
+          String errorCode;
+          // 본문을 끝까지 읽든 못 읽든 연결을 돌려주려고 항상 닫는다
+          try (InputStream err = resp.body()) {
+            errorCode =
+                extractErrorCode(
+                    new String(err.readNBytes(ERROR_BODY_LIMIT), StandardCharsets.UTF_8));
+          }
+          log.error("Graph 원문 스트림 오류: status={} errorCode={}", status, errorCode);
+          throw new GraphHttpException(status, errorCode);
+        }
+        Long length = contentLength(resp);
+        return new GraphStream(
+            resp.body(), resp.headers().firstValue("Content-Type").orElse(null), length);
+      }
+      throw new MailSyncException("Graph 리다이렉트가 너무 많음");
+    } catch (IOException e) {
+      throw new MailSyncException("Graph API 네트워크 오류", e);
+    } catch (InterruptedException e) {
+      Thread.currentThread().interrupt();
+      throw new MailSyncException("Graph API 요청이 중단됨", e);
+    }
   }
 
   /**
@@ -679,7 +794,7 @@ public class GraphApiClient {
         // 응답 바디 전체 대신 error 코드만 추출 — client_secret 에코·토큰 힌트 등 민감 정보 로그 노출 방지
         log.error(
             "AAD 토큰 오류: status={} errorCode={}", resp.statusCode(), extractErrorCode(resp.body()));
-        throw new MailSyncException("AAD 토큰 요청 실패: " + resp.statusCode());
+        throw aadError(resp.statusCode(), resp.body());
       }
       AadTokenJson json = mapper.readValue(resp.body(), AadTokenJson.class);
       return new TokenResponse(
@@ -696,6 +811,25 @@ public class GraphApiClient {
       Thread.currentThread().interrupt();
       throw new MailSyncException("AAD 토큰 요청이 중단됨", e);
     }
+  }
+
+  /** AAD 오류 본문에서 error·suberror·error_codes(65001) 만 읽어 예외로 만든다 — 설명문 등 나머지는 읽지 않는다(WP-2991). */
+  private AadTokenException aadError(int status, String body) {
+    String sub = null;
+    boolean consent65001 = false;
+    try {
+      JsonNode root = mapper.readTree(body);
+      JsonNode s = root.path("suberror");
+      sub = s.isString() ? s.asString("") : null;
+      for (JsonNode c : root.path("error_codes")) {
+        if (c.asInt(0) == 65001) {
+          consent65001 = true;
+        }
+      }
+    } catch (Exception ignored) {
+      // 파싱 실패 시 상세 없음
+    }
+    return new AadTokenException(status, extractErrorCode(body), sub, consent65001);
   }
 
   /**
