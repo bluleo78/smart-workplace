@@ -1,4 +1,4 @@
-package com.workplace.global.outbound;
+package com.workplace.architecture;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -17,7 +17,7 @@ import org.springframework.scheduling.annotation.Async;
  * WP-1812 — 이벤트 발사 풀({@code aiAgentEventExecutor})이 짧은 발사만 맡고, 오래 붙잡는 메일·계정 작업은 전용 실행기를 쓰는지 정적으로
  * 검증한다.
  */
-class EventExecutorIsolationTest {
+class EventExecutorIsolationArchTest {
 
   /** {@code @Async("aiAgentEventExecutor")} 를 달 수 있는 클래스 — 짧은 발사 디스패처뿐이다. */
   private static final Set<String> ALLOWED_EVENT_EXECUTOR_USERS =
@@ -76,7 +76,7 @@ class EventExecutorIsolationTest {
     Set<String> users =
         classes.stream()
             .flatMap(c -> c.getMethods().stream())
-            .filter(EventExecutorIsolationTest::usesEventExecutor)
+            .filter(EventExecutorIsolationArchTest::usesEventExecutor)
             .map(m -> m.getOwner().getSimpleName())
             .collect(Collectors.toSet());
     assertThat(users).isNotEmpty().isSubsetOf(ALLOWED_EVENT_EXECUTOR_USERS);
