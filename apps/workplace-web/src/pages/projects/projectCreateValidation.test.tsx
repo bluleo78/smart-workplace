@@ -96,8 +96,8 @@ test('빈 값으로 생성하면 key·이름 입력이 aria-invalid·aria-descri
   }
 })
 
-test('삭제된 프로젝트의 key(409)면 서버 문구가 토스트가 아닌 key 칸 오류로 보이고 창은 열려 있다 (WP-692)', async () => {
-  const message = '삭제된 프로젝트가 쓰던 key 라 다시 쓸 수 없습니다: GONE — 다른 key 를 써 주세요'
+test('삭제된 프로젝트의 프로젝트 키(409)면 서버 문구가 토스트가 아닌 key 칸 오류로 보이고 창은 열려 있다 (WP-692)', async () => {
+  const message = '삭제된 프로젝트가 쓰던 프로젝트 키라 다시 쓸 수 없습니다: GONE — 다른 키를 써 주세요'
   let body: unknown
   const { user } = await openCreateDialog(async ({ request }) => {
     body = await request.json()
@@ -110,6 +110,8 @@ test('삭제된 프로젝트의 key(409)면 서버 문구가 토스트가 아닌
   const input = document.getElementById('project-key')!
   await waitFor(() => expect(input).toHaveAttribute('aria-invalid', 'true'))
   expect(errorOf(input)).toHaveTextContent(message)
+  // 목 문구 회귀 — 서버 문구의 표기가 칸 라벨과 같은지(영문 key 가 섞이면 실패).
+  expect(errorOf(input)!.textContent?.replace('GONE', '')).not.toMatch(/key/i)
   // 서버 오류 뒤 key 칸으로 포커스를 옮겨 바로 고치게 한다.
   await waitFor(() => expect(input).toHaveFocus())
   expect(screen.getByRole('dialog', { name: '새 프로젝트' })).toBeInTheDocument()

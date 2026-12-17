@@ -172,7 +172,7 @@ class ProjectControllerTest extends WebMvcSliceTestBase {
   void create_duplicateKey_returns409() throws Exception {
     mockAuthentication("project:write");
     when(projectService.create(eq(1L), any()))
-        .thenThrow(new ProjectConflictException("이미 사용 중인 key"));
+        .thenThrow(new ProjectConflictException("이미 사용 중인 프로젝트 키입니다: WP"));
 
     mockMvc
         .perform(

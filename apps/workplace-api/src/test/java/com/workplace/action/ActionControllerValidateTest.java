@@ -148,7 +148,7 @@ class ActionControllerValidateTest extends IntegrationTestBase {
                 .content(body))
         .andExpect(status().isConflict())
         .andExpect(
-            jsonPath("$.message").value(org.hamcrest.Matchers.containsString("이미 사용 중인 key")));
+            jsonPath("$.message").value(org.hamcrest.Matchers.containsString("이미 사용 중인 프로젝트 키")));
   }
 
   @Test
