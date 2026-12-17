@@ -284,25 +284,10 @@ public class GraphCalendarClient {
   public Optional<GraphEvent> getEvent(
       String accessToken, String externalCalendarId, String externalEventId) {
     String eventPath = pathSegment(externalEventId);
-    GraphEvent event;
-    try {
-      event =
-          api.get(
-              accessToken,
-              "/me/calendars/"
-                  + pathSegment(externalCalendarId)
-                  + "/events/"
-                  + eventPath
-                  + "?$select="
-                  + EVENT_SELECT,
-              GraphEvent.class,
-              BODY_AS_TEXT,
-              true);
-    } catch (GraphHttpException e) {
-      if (e.isNotFound()) return Optional.empty();
-      throw e;
-    }
-    if (event == null) return Optional.empty();
+    Optional<GraphEvent> found =
+        getSharedCalendarEvent(accessToken, externalCalendarId, externalEventId);
+    if (found.isEmpty()) return Optional.empty();
+    GraphEvent event = found.get();
     // 소속 확인 — 찾았을 때만 한 번 더 부른다.
     try {
       JsonNode owner =
@@ -321,6 +306,38 @@ public class GraphCalendarClient {
       // 그 밖(404·400·403 등 4xx)은 이 달력 소속을 확인하지 못한 것 — 빈 값으로 옛 동작(지움)을 따른다. 던지면 지운 편지함에 남아 달력 경로로
       // 읽히는 일정이 소속 확인에서 매번 막혀 보호돼, Outlook 에서 정말 지운 일정이 Works 에 영영 남는다(WP-2988 리뷰).
       return Optional.empty();
+    }
+  }
+
+  /**
+   * 달력 경로로 일정 하나를 읽되 소속 확인(/me/events/{id}/calendar)은 하지 않는다(WP-2990). 다른 사서함이 공유한 달력은 /me/events 가
+   * 남의 사서함 일정을 못 봐 소속 확인이 404·403 이 되므로, 그 달력에서는 이 메서드로 단건 존재만 확인한다. 위임 공유는 달력 폴더 단위라 다른 폴더로 옮긴 일정은
+   * 달력 경로로도 읽히지 않아(404) 지워도 안전하다. {@link #getEvent} 의 첫 GET 과 같은 URL·같은 없음 판정이다.
+   *
+   * @param accessToken Graph API Bearer 토큰
+   * @param externalCalendarId 일정이 속한 달력의 Graph id
+   * @param externalEventId 조회할 Graph 일정 id
+   * @return 찾은 일정, Graph 가 없음(404, ErrorItemNotFound)으로 답하거나 응답이 비면 빈 값. 그 밖의 오류는 "모름"이라 그대로 던진다
+   */
+  public Optional<GraphEvent> getSharedCalendarEvent(
+      String accessToken, String externalCalendarId, String externalEventId) {
+    try {
+      GraphEvent event =
+          api.get(
+              accessToken,
+              "/me/calendars/"
+                  + pathSegment(externalCalendarId)
+                  + "/events/"
+                  + pathSegment(externalEventId)
+                  + "?$select="
+                  + EVENT_SELECT,
+              GraphEvent.class,
+              BODY_AS_TEXT,
+              true);
+      return Optional.ofNullable(event);
+    } catch (GraphHttpException e) {
+      if (e.isNotFound()) return Optional.empty();
+      throw e;
     }
   }
 

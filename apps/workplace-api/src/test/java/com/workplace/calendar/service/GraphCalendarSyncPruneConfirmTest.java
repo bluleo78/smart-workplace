@@ -268,11 +268,143 @@ class GraphCalendarSyncPruneConfirmTest extends ExternalClientMockedTestBase {
     assertThat(storedEventIds()).containsExactly("evt-first");
   }
 
+  // ── 공유받은 다른 사서함 달력(WP-2990) ──────────────────────────────────────────
+
+  private static GraphCalendar calOf(boolean isDefault, String ownerAddress) {
+    GraphEmail owner = ownerAddress == null ? null : new GraphEmail("소유", ownerAddress);
+    return new GraphCalendar("c", "달력", "lightBlue", "", isDefault, false, owner);
+  }
+
+  @Test
+  @DisplayName("isOtherMailbox — 기본 달력·owner 모름·내 주소 모름·대소문자/공백만 다름은 내 것, 다른 주소만 남의 것")
+  void isOtherMailbox_table() {
+    assertThat(GraphCalendarFetcher.isOtherMailbox(calOf(true, "b@x"), "a@x")).isFalse();
+    assertThat(GraphCalendarFetcher.isOtherMailbox(calOf(false, null), "a@x")).isFalse();
+    assertThat(GraphCalendarFetcher.isOtherMailbox(calOf(false, "b@x"), null)).isFalse();
+    assertThat(GraphCalendarFetcher.isOtherMailbox(calOf(false, " A@X "), "a@x")).isFalse();
+    assertThat(GraphCalendarFetcher.isOtherMailbox(calOf(false, "b@x"), "a@x")).isTrue();
+  }
+
+  /** 기본 달력(내 사서함, 일정 없음)과 동료에게 공유받은 달력 "shared" 를 돌려주게 한다. */
+  private void stubSharedCalendars() {
+    GraphCalendar mine =
+        new GraphCalendar(
+            CAL_ID, "업무", "lightBlue", "", true, true, new GraphEmail("나", ownerEmail));
+    GraphCalendar shared =
+        new GraphCalendar(
+            "shared",
+            "동료",
+            "lightBlue",
+            "",
+            false,
+            false,
+            new GraphEmail("동료", "colleague@other.test"));
+    when(graphClient.listCalendars(TOKEN)).thenReturn(List.of(mine, shared));
+    stubView();
+  }
+
+  /** 공유 달력에 일정을 넣는 첫 동기화. */
+  private void sharedFirstSync(GraphEvent evt) {
+    stubSharedCalendars();
+    when(graphClient.listCalendarView(eq(TOKEN), eq("shared"), any(), any()))
+        .thenReturn(List.of(evt));
+    fetcher.sync(ownerId, accountId, account());
+    ageStoredRows();
+    when(graphClient.listCalendarView(eq(TOKEN), eq("shared"), any(), any())).thenReturn(List.of());
+  }
+
+  @Test
+  @DisplayName("공유 달력에서 구간 밖으로 옮긴 일정은 소속 확인 없이 단건 조회로 남는다")
+  void sharedCalendar_movedOutOfWindow_isKeptWithNewTime() {
+    OffsetDateTime now = OffsetDateTime.now(ZoneOffset.UTC).truncatedTo(ChronoUnit.SECONDS);
+    sharedFirstSync(event("evt-sh", now.plusDays(1), now.plusDays(1).plusHours(1), false));
+
+    OffsetDateTime newStart = now.plusDays(200);
+    GraphEvent moved = event("evt-sh", newStart, newStart.plusHours(1), false);
+    when(graphClient.getSharedCalendarEvent(TOKEN, "shared", "evt-sh"))
+        .thenReturn(Optional.of(moved));
+    fetcher.sync(ownerId, accountId, account());
+
+    assertThat(storedEventIds()).containsExactly("evt-sh");
+    OffsetDateTime stored =
+        dsl.select(CALENDAR_EVENT.STARTS_AT)
+            .from(CALENDAR_EVENT)
+            .where(CALENDAR_EVENT.OWNER_ID.eq(ownerId))
+            .fetchOne(CALENDAR_EVENT.STARTS_AT);
+    assertThat(stored.toInstant()).isEqualTo(newStart.toInstant());
+    verify(graphClient, never()).getEvent(any(), eq("shared"), any());
+  }
+
+  @Test
+  @DisplayName("공유 달력에서 단건 조회가 404 면 지워진다")
+  void sharedCalendar_deleted404_isPruned() {
+    OffsetDateTime now = OffsetDateTime.now(ZoneOffset.UTC).truncatedTo(ChronoUnit.SECONDS);
+    sharedFirstSync(event("evt-sh", now.plusDays(1), now.plusDays(1).plusHours(1), false));
+
+    when(graphClient.getSharedCalendarEvent(TOKEN, "shared", "evt-sh"))
+        .thenReturn(Optional.empty());
+    fetcher.sync(ownerId, accountId, account());
+
+    assertThat(storedEventIds()).isEmpty();
+  }
+
+  @Test
+  @DisplayName("공유 달력에서 단건 조회가 취소 일정을 돌려주면 지워진다")
+  void sharedCalendar_cancelled_isPruned() {
+    OffsetDateTime now = OffsetDateTime.now(ZoneOffset.UTC).truncatedTo(ChronoUnit.SECONDS);
+    GraphEvent original = event("evt-sh", now.plusDays(1), now.plusDays(1).plusHours(1), false);
+    sharedFirstSync(original);
+
+    when(graphClient.getSharedCalendarEvent(TOKEN, "shared", "evt-sh"))
+        .thenReturn(Optional.of(withCancelled(original)));
+    fetcher.sync(ownerId, accountId, account());
+
+    assertThat(storedEventIds()).isEmpty();
+  }
+
+  @Test
+  @DisplayName("내 보조 달력(owner 가 내 주소)은 공유로 보지 않고 소속 확인(getEvent)을 한다")
+  void ownSecondaryCalendar_usesMembershipCheck() {
+    OffsetDateTime now = OffsetDateTime.now(ZoneOffset.UTC).truncatedTo(ChronoUnit.SECONDS);
+    GraphCalendar mine =
+        new GraphCalendar(
+            CAL_ID, "업무", "lightBlue", "", true, true, new GraphEmail("나", ownerEmail));
+    GraphCalendar secondary =
+        new GraphCalendar(
+            "own2",
+            "프로젝트",
+            "lightBlue",
+            "",
+            false,
+            true,
+            new GraphEmail("나", ownerEmail.toUpperCase()));
+    when(graphClient.listCalendars(TOKEN)).thenReturn(List.of(mine, secondary));
+    stubView();
+    when(graphClient.listCalendarView(eq(TOKEN), eq("own2"), any(), any()))
+        .thenReturn(
+            List.of(event("evt-own2", now.plusDays(1), now.plusDays(1).plusHours(1), false)));
+    fetcher.sync(ownerId, accountId, account());
+    ageStoredRows();
+
+    when(graphClient.listCalendarView(eq(TOKEN), eq("own2"), any(), any())).thenReturn(List.of());
+    when(graphClient.getEvent(TOKEN, "own2", "evt-own2")).thenReturn(Optional.empty());
+    fetcher.sync(ownerId, accountId, account());
+
+    verify(graphClient).getEvent(TOKEN, "own2", "evt-own2");
+    verify(graphClient, never()).getSharedCalendarEvent(any(), any(), any());
+    assertThat(storedEventIds()).isEmpty();
+  }
+
   /** 첫 동기화 — calendarView 가 주어진 일정을 돌려주고, 저장 뒤 since 가드를 피하게 행 갱신 시각을 과거로 당긴다. */
   private void firstSync(GraphEvent... events) {
     when(graphClient.listCalendarView(eq(TOKEN), eq(CAL_ID), any(), any()))
         .thenReturn(List.of(events));
     fetcher.sync(ownerId, accountId, account());
+    ageStoredRows();
+  }
+
+  /** 저장한 행의 갱신 시각을 과거로 당겨 다음 동기화의 since 가드를 피한다. */
+  private void ageStoredRows() {
     dsl.update(CALENDAR_EVENT)
         .set(CALENDAR_EVENT.UPDATED_AT, OffsetDateTime.now().minusHours(1))
         .where(CALENDAR_EVENT.OWNER_ID.eq(ownerId))
