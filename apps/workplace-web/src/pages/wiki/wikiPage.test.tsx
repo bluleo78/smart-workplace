@@ -5,8 +5,9 @@
 // wiki-markdown-source · wiki-mentions · wiki-ai · wiki-summary · wiki-share-owner · wiki-revisions 에서 옮겼다.
 // 본문(동기화 서버) 내용·입력·클립보드·기하는 E2E 에 남는다 — 여기선 /collab 연결을 받기만 하고(silentCollab) 본문은 동기화하지 않는다.
 // App·인증 부팅 없이 노트 모듈 라우트만 renderScreen 으로 띄운다(WikiModuleRoutes).
-import { act, screen, waitFor, within } from '@testing-library/react'
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { http, HttpResponse, type RequestHandler } from 'msw'
+import { toast } from 'sonner'
 import { afterEach, describe, expect, test, vi } from 'vitest'
 
 import { isEditorWarm, resetEditorWarmForTest } from '@/components/wiki/wikiEditorWarmState'
@@ -421,6 +422,84 @@ describe('노트 헤더', () => {
     open({ path: '/wiki/spaces/1/pages/1', tree: () => HEADER_TREE, detail: headerDetail() })
     await screen.findByTestId('wiki-page-header')
     expect(screen.getByRole('textbox', { name: '페이지 제목' })).toHaveValue('제품 문서')
+  })
+
+  // WP-2951 — 제목 저장 실패를 알림 한 번으로 끝내지 않고, 알림이 사라진 뒤에도 제목 아래에 남긴다.
+  test('제목 저장이 400 으로 끝나면 그 사실이 제목 아래에 남고, 다시 입력해 또 실패해도 다시 알린다', async () => {
+    const { user } = open({
+      path: '/wiki/spaces/1/pages/1',
+      tree: () => HEADER_TREE,
+      detail: headerDetail(),
+      handlers: [
+        // 제목 저장 실패 — 400 + 필드별 검증 문구(디바운스 400ms 뒤 제목 칸으로 PUT 이 간다).
+        http.put('/api/v1/wiki/pages/1', () =>
+          HttpResponse.json(
+            { message: 'Validation failed', errors: { title: '최대 255까지 입력할 수 있습니다' } },
+            { status: 400 },
+          ),
+        ),
+      ],
+    })
+    const titleBox = await screen.findByRole('textbox', { name: '페이지 제목' })
+    // 포커스를 켠 채 긴 제목을 넣는다 — 실패가 난 순간 입력 중이어야 입력이 원격 제목으로 되돌아 안내까지 지워지지 않는다.
+    await user.click(titleBox)
+    fireEvent.change(titleBox, { target: { value: 'ㄱ'.repeat(300) } })
+    // 1) 디바운스(400ms)·실패 뒤 토스트가 정확히 1개 뜬다.
+    await waitFor(
+      () => {
+        const toasts = document.querySelectorAll('[data-sonner-toast]')
+        expect(toasts).toHaveLength(1)
+        expect(toasts[0]).toHaveTextContent('최대 255까지 입력할 수 있습니다')
+      },
+      { timeout: 5000 },
+    )
+    // 2) 같은 실패가 제목 아래 role=alert 한 줄로도 남는다 — 토스트가 사라져도 같은 말이 계속 보인다.
+    const inline = await screen.findByRole('alert')
+    expect(inline).toHaveTextContent('이 제목은 저장되지 않았습니다 — 최대 255까지 입력할 수 있습니다')
+    // 3) 칸과 안내는 ARIA 로 이어진다 — 안내 노드의 id 와 칸의 aria-describedby 가 같은 값인지까지.
+    expect(titleBox).toHaveAttribute('aria-invalid', 'true')
+    expect(titleBox).toHaveAttribute('aria-describedby', 'wiki-title-save-error')
+    expect(titleBox.getAttribute('aria-describedby')).toBe(screen.getByTestId('wiki-title-save-error').id)
+    // 4) 알림을 지우고 다른 긴 제목으로 다시 시도해 또 실패하면 토스트가 다시 뜬다.
+    act(() => {
+      toast.dismiss()
+    })
+    await waitFor(() => expect(document.querySelectorAll('[data-sonner-toast]')).toHaveLength(0))
+    fireEvent.change(titleBox, { target: { value: 'ㄴ'.repeat(300) } })
+    await waitFor(() => expect(document.querySelectorAll('[data-sonner-toast]')).toHaveLength(1), { timeout: 5000 })
+    // 고쳐 다시 시도해 또 실패하면 안내도 다시 생긴다 — 지난 시도의 문구가 남아 있는 게 아니라 새 실패의 결과다.
+    expect(screen.getByRole('alert')).toHaveTextContent('이 제목은 저장되지 않았습니다 — 최대 255까지 입력할 수 있습니다')
+    // 5) 제목을 고쳐 바꾸는 순간 지난 실패 안내와 aria-invalid 는 칸에서 떨어진다.
+    fireEvent.change(titleBox, { target: { value: '짧은 제목' } })
+    expect(screen.queryByTestId('wiki-title-save-error')).not.toBeInTheDocument()
+    expect(titleBox).not.toHaveAttribute('aria-invalid')
+  })
+
+  // WP-2951 — 포커스 중 400 포기로 남은 안내가, blur 로 입력이 저장된 제목으로 되돌아간 뒤에도 남지 않는다.
+  test('제목 저장 실패 안내는 포커스를 떼 제목이 저장된 값으로 되돌면 사라진다', async () => {
+    const { user } = open({
+      path: '/wiki/spaces/1/pages/1',
+      tree: () => HEADER_TREE,
+      detail: headerDetail(),
+      handlers: [
+        http.put('/api/v1/wiki/pages/1', () =>
+          HttpResponse.json(
+            { message: 'Validation failed', errors: { title: '최대 255까지 입력할 수 있습니다' } },
+            { status: 400 },
+          ),
+        ),
+      ],
+    })
+    const titleBox = await screen.findByRole('textbox', { name: '페이지 제목' })
+    // 포커스를 켠 채 넣어야 실패가 난 뒤에도 입력이 원격 제목으로 되돌지 않아(400 포기 시 포커스 유지) 안내가 남고, blur 경로를 진짜로 건넌다.
+    await user.click(titleBox)
+    fireEvent.change(titleBox, { target: { value: 'ㄱ'.repeat(300) } })
+    await screen.findByRole('alert')
+    // blur → 실패한 제목이 저장된(원격) 제목으로 되돌고, 안내·aria-invalid 도 함께 사라진다.
+    fireEvent.blur(titleBox)
+    expect(screen.queryByTestId('wiki-title-save-error')).not.toBeInTheDocument()
+    expect(titleBox).not.toHaveAttribute('aria-invalid')
+    expect(titleBox).toHaveValue('제품 문서')
   })
 
   test('VIEWER 는 ⋯ 에 버전 기록·마크다운 소스가 있고 삭제는 없다(WP-602·#753)', async () => {

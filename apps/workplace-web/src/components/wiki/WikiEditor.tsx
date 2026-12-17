@@ -12,6 +12,7 @@ import { Page, pageBodyInsetClass } from '@/components/layout/Page'
 import { pageTitleClass } from '@/components/layout/sidebar-link'
 import { useRegisterShareTarget } from '@/components/share/useRegisterShareTarget'
 import { Button } from '@/components/ui/button'
+import { FormError } from '@/components/ui/form-field'
 import { useAutoGrowTextarea } from '@/hooks/useAutoGrowTextarea'
 import { useIsMobile } from '@/hooks/useIsMobile'
 import { useIsTouchShell } from '@/hooks/useIsTouchShell'
@@ -36,7 +37,7 @@ import { useAuth } from '../../hooks/useAuth'
 import { useCollabSession } from '../../hooks/useCollabSession'
 import { usePresence } from '../../hooks/usePresence'
 import { startWikiAiStream } from '../../hooks/useWikiAiStream'
-import { handleApiError } from '../../lib/api-error'
+import { extractApiError, handleApiError } from '../../lib/api-error'
 import { NOTE_BODY_CLASS } from '../../lib/bodyFontSize'
 import { requestAiApply } from '../../lib/collab/aiApplyHandshake'
 import { acceptResume, type ResumeGate, shouldShowAwayToast } from '../../lib/collab/collabResume'
@@ -1047,11 +1048,17 @@ function WikiEditorBody({ page, spaceId, share }: WikiEditorProps) {
       // mutate 의 호출별 콜백은 마지막 호출에만 불려 겹친 저장의 완료를 놓친다 — 요청마다 끝을 알리도록 promise 로 받는다.
       send: (title) => saveTitleRef.current({ pageId, title }),
       onSent: (title) => dispatchTitle({ type: 'sent', title, now: Date.now() }),
-      onSettled: () => dispatchTitle({ type: 'settled' }),
+      // stale 는 새 입력에 밀린 오래된 요청의 완료 — 최신 실패의 표시를 지우지 않도록 리듀서에 그대로 넘긴다(WP-2951).
+      onSettled: (stale) => dispatchTitle({ type: 'settled', stale }),
       onFailed: () => dispatchTitle({ type: 'failed' }),
       onAbandoned: () => dispatchTitle({ type: 'abandoned' }),
-      // 재시도마다 쌓이지 않게 연속 실패의 첫 번째에만 알린다.
-      onError: (e) => handleApiError(e, '제목을 저장하지 못했습니다'),
+      // 재시도마다 쌓이지 않게 연속 실패의 첫 번째에만 알린다 — 새 입력이 들어오면 게이트가 리셋돼 다시 알린다(WP-2951).
+      onError: (e, stale) => {
+        // 실패 문구를 상태에도 남긴다 — 토스트가 사라진 뒤 제목 아래 안내가 같은 말을 계속 하게(WP-2951).
+        // 오래된(밀린) 요청의 실패는 지금 입력란에 있는 제목의 실패가 아니므로 표시는 세우지 않고 알림만 준다.
+        if (!stale) dispatchTitle({ type: 'saveError', message: extractApiError(e, '제목을 저장하지 못했습니다') })
+        handleApiError(e, '제목을 저장하지 못했습니다')
+      },
     })
     titleSaverRef.current = saver
     // 언마운트 — 대기 중인 제목을 보내고(이동해도 마지막 입력을 잃지 않게) 이후 재시도는 멈춘다.
@@ -1232,8 +1239,15 @@ function WikiEditorBody({ page, spaceId, share }: WikiEditorProps) {
               }}
               placeholder="제목 없음"
               aria-label="페이지 제목"
+              // 제목 저장 실패 표시(WP-2951) — 안내가 있는 동안만 칸을 오류로 보고 안내에 잇는다.
+              aria-invalid={titleSync.saveError ? true : undefined}
+              aria-describedby={titleSync.saveError ? 'wiki-title-save-error' : undefined}
               className={`mb-4 block w-full resize-none overflow-hidden border-0 bg-transparent p-0 break-words break-keep outline-none placeholder:text-muted-foreground ${pageTitleClass}`}
             />
+            {/* 제목 저장 실패 표시(WP-2951) — 알림이 사라져도 실패한 제목이 입력란에 남는 동안은 계속 보인다. 제출 실패 안내라 role=alert(WP-1901). */}
+            {titleSync.saveError !== null && (
+              <FormError id="wiki-title-save-error" data-testid="wiki-title-save-error">{`이 제목은 저장되지 않았습니다 — ${titleSync.saveError}`}</FormError>
+            )}
             {/* WP-301 노트 상단 AI 요약 — 제목 아래·본문 위(시안 A). 본문을 바꾸지 않는 읽기 보조라 뷰어에게도 보인다. */}
             {features.summary && <WikiSummaryCard pageId={page.id} accessLost={isAccessLost(syncStatus)} />}
             {/* 빈 페이지 AI CTA — 초안 작성이 가장 유효한 순간(#733). 본문이 채워지면 사라진다.
