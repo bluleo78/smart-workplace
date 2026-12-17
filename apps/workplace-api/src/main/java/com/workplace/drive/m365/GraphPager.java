@@ -1,5 +1,6 @@
 package com.workplace.drive.m365;
 
+import com.workplace.drive.m365.exception.SharePointNotFoundException;
 import com.workplace.mail.outbound.GraphApiClient;
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
@@ -73,8 +74,15 @@ final class GraphPager {
     return next.isEmpty() ? null : next;
   }
 
-  /** 경로 조각 인코딩 — id 의 `!` 등이 URL 을 깨지 않게 하되 SharePoint 사이트 id 의 쉼표 구분은 그대로 둔다. */
+  /**
+   * 경로 조각 인코딩 — 영문·숫자와 {@code - . _ *} 말고는 모두 퍼센트 인코딩해(공백은 %20) 호출자가 준 id 가 Graph 의 경로·OData
+   * 문법({@code :}·괄호·따옴표·{@code ?} 등)으로 읽히지 않게 하고, SharePoint 사이트 id 의 쉼표 구분만 그대로 둔다. 경로를 한 단계 올리는
+   * {@code .}·{@code ..} 는 조각으로 쓸 수 없으니 없는 항목(404)으로 거절한다(WP-2991 리뷰 후속).
+   */
   static String enc(String id) {
-    return URLEncoder.encode(id, StandardCharsets.UTF_8).replace("%2C", ",");
+    if (".".equals(id) || "..".equals(id)) {
+      throw new SharePointNotFoundException();
+    }
+    return URLEncoder.encode(id, StandardCharsets.UTF_8).replace("+", "%20").replace("%2C", ",");
   }
 }

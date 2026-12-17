@@ -16,6 +16,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import com.workplace.global.security.EncryptionService;
 import com.workplace.mail.exception.AadTokenException;
 import com.workplace.mail.exception.GraphHttpException;
+import com.workplace.mail.exception.MailSyncException;
 import com.workplace.mail.outbound.GraphApiClient;
 import com.workplace.mail.repository.EmailAccountRepository;
 import com.workplace.support.ExternalClientMockedTestBase;
@@ -183,6 +184,56 @@ class M365DriveLibrariesIntegrationTest extends ExternalClientMockedTestBase {
         .andExpect(jsonPath("$.accounts[0].teams[0].libraries.length()").value(1))
         .andExpect(jsonPath("$.accounts[0].teams[1].name").value("비공개팀"))
         .andExpect(jsonPath("$.accounts[0].teams[1].libraries.length()").value(0));
+  }
+
+  @Test
+  void team_drives_5xx_and_site_drives_network_error_keep_account_ok() throws Exception {
+    long user = TestFixtures.createHuman(dsl);
+    account(user, "a@example.com");
+    grant("a@example.com");
+    stubDefaultTree("a@example.com");
+    stub(
+        "a@example.com",
+        "/me/joinedTeams",
+        "{\"value\":[{\"id\":\"g1\",\"displayName\":\"기술팀\"},"
+            + "{\"id\":\"g2\",\"displayName\":\"장애팀\"}]}");
+    // 한 팀의 라이브러리 조회가 503, 사이트 라이브러리 조회가 네트워크 오류여도 계정은 OK 이고 나머지는 남는다(리뷰 후속)
+    when(graphApiClient.get(
+            eq("sp-a@example.com"), startsWith("/groups/g2/drives"), eq(JsonNode.class)))
+        .thenThrow(new GraphHttpException(503, "serviceNotAvailable"));
+    when(graphApiClient.get(
+            eq("sp-a@example.com"), startsWith("/sites/s1/drives"), eq(JsonNode.class)))
+        .thenThrow(new MailSyncException("Graph API 네트워크 오류"));
+
+    mvc.perform(get("/api/v1/drive/m365/libraries").with(authentication(as(user))))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.accounts[0].status").value("OK"))
+        .andExpect(jsonPath("$.accounts[0].teams.length()").value(2))
+        .andExpect(jsonPath("$.accounts[0].teams[0].libraries.length()").value(1))
+        .andExpect(jsonPath("$.accounts[0].teams[1].libraries.length()").value(0))
+        .andExpect(jsonPath("$.accounts[0].sites[0].name").value("영업"))
+        .andExpect(jsonPath("$.accounts[0].sites[0].libraries.length()").value(0));
+  }
+
+  @Test
+  void team_drives_401_retries_with_new_token() throws Exception {
+    long user = TestFixtures.createHuman(dsl);
+    account(user, "a@example.com");
+    grant("a@example.com");
+    stubDefaultTree("a@example.com");
+    // 라이브러리 조회의 401 은 건너뛰지 않고 위로 올라가 새 토큰으로 한 번 더 시도한다
+    when(graphApiClient.get(
+            eq("sp-a@example.com"), startsWith("/groups/g1/drives"), eq(JsonNode.class)))
+        .thenThrow(new GraphHttpException(401, "InvalidAuthenticationToken"))
+        .thenReturn(
+            JSON.readTree(
+                "{\"value\":[{\"id\":\"d1\",\"name\":\"Documents\",\"webUrl\":\"https://x/d1\"}]}"));
+
+    mvc.perform(get("/api/v1/drive/m365/libraries").with(authentication(as(user))))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.accounts[0].status").value("OK"))
+        .andExpect(jsonPath("$.accounts[0].teams[0].libraries.length()").value(1));
+    verify(graphApiClient, times(2)).refreshWithScope(eq("refresh-a@example.com"), anyString());
   }
 
   @Test

@@ -6,6 +6,7 @@ import com.workplace.drive.m365.dto.M365LibrariesResponse;
 import com.workplace.drive.m365.dto.SiteLibraries;
 import com.workplace.drive.m365.dto.TeamLibraries;
 import com.workplace.mail.exception.GraphHttpException;
+import com.workplace.mail.exception.MailSyncException;
 import com.workplace.mail.exception.SharePointConsentRequiredException;
 import com.workplace.mail.outbound.GraphApiClient;
 import com.workplace.mail.repository.EmailAccountRepository.GraphAccountRef;
@@ -20,7 +21,8 @@ import tools.jackson.databind.JsonNode;
 /**
  * 호출자의 Microsoft 위임 토큰으로 Teams 팀·팔로우 사이트의 SharePoint 문서 라이브러리를 읽기 전용으로 나열한다(WP-2991).
  *
- * <p>계정마다 따로 처리해 한 계정의 동의 없음·오류가 다른 계정 결과를 막지 않는다. 팀·사이트 하나의 403/404 는 그 항목만 라이브러리 없이 두고 전체는 계속한다.
+ * <p>계정마다 따로 처리해 한 계정의 동의 없음·오류가 다른 계정 결과를 막지 않는다. 팀·사이트 하나의 라이브러리 조회 실패(403/404 뿐 아니라 429·5xx·네트워크
+ * 오류도)는 그 항목만 라이브러리 없이 두고 계정은 OK 로 계속한다 — 팀이 많은 사용자에서 한 팀의 일시 장애로 모은 목록 전체가 사라지지 않게(WP-2991 리뷰 후속).
  * 토큰·응답 본문은 로그에 남기지 않는다(상태·코드만).
  */
 @Slf4j
@@ -125,7 +127,10 @@ public class SharePointLibraryService {
     return out;
   }
 
-  /** 라이브러리 목록 — 403/404 는 그 항목만 빈 목록으로 두고(전체 실패 방지), 다른 오류는 위로 올린다. */
+  /**
+   * 라이브러리 목록 — 실패하면 그 항목만 빈 목록으로 둔다(전체 실패 방지). 401 만은 위로 올려 {@link SharePointTokenCall} 이 새 토큰으로 다시
+   * 시도하게 한다.
+   */
   private List<Library> libraries(String token, String url) {
     try {
       List<Library> out = new ArrayList<>();
@@ -137,12 +142,13 @@ public class SharePointLibraryService {
                 d.path("webUrl").asString("")));
       }
       return out;
-    } catch (GraphHttpException e) {
-      if (skippable(e)) {
-        log.warn("SharePoint 라이브러리 조회 건너뜀: status={}", e.status());
-        return List.of();
+    } catch (MailSyncException e) {
+      // Graph 오류 응답(GraphHttpException)·네트워크·응답 해석 실패 모두 그 항목만 비운다 — 401 만 재시도로 올린다
+      if (SharePointTokenCall.isUnauthorized(e)) {
+        throw e;
       }
-      throw e;
+      log.warn("SharePoint 라이브러리 조회 건너뜀: {}", SharePointTokenCall.describe(e));
+      return List.of();
     }
   }
 

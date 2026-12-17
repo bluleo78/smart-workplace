@@ -179,13 +179,18 @@ public class GraphApiClient {
     }
   }
 
+  /** 원문 스트림 읽기 한 번이 이만큼 멈추면 끊는다(WP-2991). */
+  private static final Duration STREAM_READ_IDLE_TIMEOUT = Duration.ofSeconds(60);
+
   /** 파일 내용 다운로드의 최대 리다이렉트 추적 횟수. */
   private static final int MAX_REDIRECTS = 3;
 
   /**
    * Graph 리소스의 원문을 스트림으로 연다(WP-2991 — 큰 파일을 메모리에 올리지 않으려고 바이트 배열 대신 스트림). Graph 의 {@code /content}
-   * 는 사전 인증된 다운로드 URL 로 302 를 주므로 {@code Location} 을 따라가되, 그 URL 에는 Authorization 을 보내지 않는다(보내면
-   * 거절되고 토큰이 새 호스트로 샌다).
+   * 는 사전 인증된 다운로드 URL 로 302 를 주므로 {@code Location} 을 따라가되(301·302·303·307·308), 그 URL 에는
+   * Authorization 을 보내지 않는다(보내면 거절되고 토큰이 새 호스트로 샌다).
+   *
+   * <p>본문 스트림은 읽기 한 번이 60초 넘게 멈추면 IOException 으로 끊긴다.
    *
    * @throws GraphHttpException 2xx 가 아닌 응답
    * @throws MailSyncException 네트워크 실패·리다이렉트 초과
@@ -202,7 +207,7 @@ public class GraphApiClient {
         HttpResponse<InputStream> resp =
             http.send(b.GET().build(), HttpResponse.BodyHandlers.ofInputStream());
         int status = resp.statusCode();
-        if (status == 301 || status == 302 || status == 303 || status == 307) {
+        if (status == 301 || status == 302 || status == 303 || status == 307 || status == 308) {
           resp.body().close();
           String location =
               resp.headers()
@@ -234,8 +239,11 @@ public class GraphApiClient {
           throw new GraphHttpException(status, errorCode);
         }
         Long length = contentLength(resp);
+        // 본문 읽기에는 HttpClient 제한이 없으니 멈춘 원본이 읽는 스레드를 붙잡지 않게 감싼다
         return new GraphStream(
-            resp.body(), resp.headers().firstValue("Content-Type").orElse(null), length);
+            new IdleTimeoutInputStream(resp.body(), STREAM_READ_IDLE_TIMEOUT),
+            resp.headers().firstValue("Content-Type").orElse(null),
+            length);
       }
       throw new MailSyncException("Graph 리다이렉트가 너무 많음");
     } catch (IOException e) {
