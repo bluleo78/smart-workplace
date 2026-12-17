@@ -119,7 +119,7 @@ export function RenameChannelModal({
           <DialogTitle>{isUnarchive ? '새 이름으로 보관 해제' : '채널 이름 변경'}</DialogTitle>
           {isUnarchive ? (
             <DialogDescription data-testid="rename-channel-unarchive-hint">
-              같은 이름의 채널이 있어 「{currentName}」 이름으로는 보관을 해제할 수 없어요. 새 이름을 정하면 그 이름으로 바꾸며 해제해요.
+              같은 이름의 채널이 있어 「{currentName}」 이름으로는 보관을 해제할 수 없습니다. 새 이름을 정하면 그 이름으로 바꾸며 해제합니다.
             </DialogDescription>
           ) : (
             <DialogDescription className="sr-only">채널 이름 변경</DialogDescription>

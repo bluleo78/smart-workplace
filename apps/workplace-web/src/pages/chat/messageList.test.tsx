@@ -414,13 +414,13 @@ describe('스레드', () => {
   })
 
   // #291: 답글이 없으면 빈 상태 안내. WP-843: 보관 채널은 답글을 쓸 수 없으니 권하지 않는다.
-  test('빈 스레드는 「아직 답글이 없어요」와 첫 답글 권유', async () => {
+  test('빈 스레드는 「아직 답글이 없습니다」와 첫 답글 권유', async () => {
     const { user } = openChannel(createChannel({ id: 511 }), [createMessage({ id: 9800, channelId: 511, body: '부모글' })], {
       handlers: [replies(9800, []), record('post', '/messaging/messages/9800/thread/read').handler],
     })
     await user.click(await screen.findByTestId('message-reply-9800'))
     const panel = await screen.findByTestId('thread-panel')
-    expect(await within(panel).findByText('아직 답글이 없어요.')).toBeInTheDocument()
+    expect(await within(panel).findByText('아직 답글이 없습니다.')).toBeInTheDocument()
     expect(within(panel).getByText('첫 번째 답글을 남겨보세요.')).toBeInTheDocument()
   })
 

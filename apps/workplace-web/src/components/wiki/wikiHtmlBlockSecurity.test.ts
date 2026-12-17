@@ -72,17 +72,17 @@ describe('공개 공유에서 켤 수 있나(publicRunBlock)', () => {
   })
 
   it('높음·점검 중·결과 없음·건너뜀·지문 다름은 막는다', () => {
-    expect(publicRunBlock(view({ risk: 'HIGH' }), true)).toContain('공유 페이지에서는 실행할 수 없어요')
+    expect(publicRunBlock(view({ risk: 'HIGH' }), true)).toContain('공유 페이지에서는 실행할 수 없습니다')
     for (const v of [view({ status: 'PENDING', risk: null }), view({ status: 'CHECKING', risk: null }), view({ status: null, risk: null }), view({ status: 'SKIPPED', risk: null })]) {
-      expect(publicRunBlock(v, true)).toBe('보안 점검이 끝나면 실행할 수 있어요')
+      expect(publicRunBlock(v, true)).toBe('보안 점검이 끝나면 실행할 수 있습니다')
     }
-    expect(publicRunBlock(undefined, true)).toBe('보안 점검이 끝나면 실행할 수 있어요')
-    expect(publicRunBlock(view({ risk: 'LOW' }), false)).toBe('보안 점검이 끝나면 실행할 수 있어요')
+    expect(publicRunBlock(undefined, true)).toBe('보안 점검이 끝나면 실행할 수 있습니다')
+    expect(publicRunBlock(view({ risk: 'LOW' }), false)).toBe('보안 점검이 끝나면 실행할 수 있습니다')
   })
 
   it('점검 실패(너무 큼·오류)는 막는다 — 보지 못한 스크립트를 로그인 없는 손님에게 돌리지 않는다', () => {
     for (const reason of ['TOO_LARGE', 'ERROR', null] as const) {
-      expect(publicRunBlock(view({ status: 'FAILED', risk: null, reason }), true)).toBe('보안 점검을 마치지 못해 공유 페이지에서는 실행할 수 없어요')
+      expect(publicRunBlock(view({ status: 'FAILED', risk: null, reason }), true)).toBe('보안 점검을 마치지 못해 공유 페이지에서는 실행할 수 없습니다')
     }
   })
 })

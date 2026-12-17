@@ -137,7 +137,7 @@ test.describe('메일 첨부 뷰어', () => {
     await page.getByRole('button', { name: '다음 파일' }).click()
     await expect(page.getByTestId('preview-meta')).toContainText('2 / 2')
     await expect(page.getByTestId('preview-body').getByRole('heading', { name: '설치 안내' })).toBeVisible()
-    await expect(page.getByTestId('preview-body')).not.toContainText('미리 볼 수 없어요')
+    await expect(page.getByTestId('preview-body')).not.toContainText('미리 볼 수 없습니다')
   })
 
   test('다운로드가 실패하면 토스트로 알리고, 받는 중 연타는 한 번만 요청한다', { tag: '@layout' }, async ({ authenticatedPage: page }) => {
@@ -158,7 +158,7 @@ test.describe('메일 첨부 뷰어', () => {
       },
     )
     await page.goto('/mail/1?messageId=14&preview=mail:20')
-    await expect(page.getByTestId('preview-body')).toContainText('이 형식은 미리 볼 수 없어요')
+    await expect(page.getByTestId('preview-body')).toContainText('이 형식은 미리 볼 수 없습니다')
 
     // 응답 전 헤더 ⬇ 두 번 + 본문 다운로드 한 번 → 요청은 한 번.
     await page.getByTestId('preview-download').click()

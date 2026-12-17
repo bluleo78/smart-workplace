@@ -183,7 +183,7 @@ describe('노트 외부 보기(로그인 없음)', () => {
     openEmbed(await check())
     const sw = await scriptSwitch()
     expect(sw).toBeDisabled()
-    expect(screen.getByTestId('html-script-notice')).toHaveTextContent('보안 점검이 끝나면 실행할 수 있어요')
+    expect(screen.getByTestId('html-script-notice')).toHaveTextContent('보안 점검이 끝나면 실행할 수 있습니다')
     expect((await embedFrame()).getAttribute('sandbox')).not.toContain('allow-scripts')
   })
 
@@ -195,7 +195,7 @@ describe('노트 외부 보기(로그인 없음)', () => {
     await waitFor(() => expect(bar).toHaveAttribute('data-risk', 'HIGH'))
     expect(high).toBeDisabled()
     expect(bar).toHaveTextContent('로그인 화면을 흉내 낸다')
-    expect(screen.getByTestId('html-script-notice')).toHaveTextContent('공유 페이지에서는 실행할 수 없어요')
+    expect(screen.getByTestId('html-script-notice')).toHaveTextContent('공유 페이지에서는 실행할 수 없습니다')
     cleanup()
 
     openEmbed({ hash, blockCount: 1, view: doneView('LOW') })

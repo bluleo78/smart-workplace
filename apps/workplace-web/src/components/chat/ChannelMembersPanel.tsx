@@ -550,7 +550,7 @@ export function ChannelMembersPanel({
           <AlertDialogHeader>
             <AlertDialogTitle>채널 나가기</AlertDialogTitle>
             <AlertDialogDescription>
-              이 채널에서 나갑니다. 비공개 채널은 다시 초대받아야 참여할 수 있어요.
+              이 채널에서 나갑니다. 비공개 채널은 다시 초대받아야 참여할 수 있습니다.
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>

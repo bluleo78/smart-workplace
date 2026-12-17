@@ -240,8 +240,8 @@ function MeetingNoteCreateBody({
         // 회의록은 리포트와 무관하다 — AI 리포트 페이지 아래에도 둘 수 있게 모두 보인다
         hideAiReports={false}
         title="회의록 위치"
-        description="새 회의록을 고른 자리 아래에 만들어요."
-        emptyText="고를 노트가 없으면 공간 최상위에 만들어요."
+        description="새 회의록을 고른 자리 아래에 만듭니다."
+        emptyText="고를 노트가 없으면 공간 최상위에 만듭니다."
         saveLabel="고르기"
         onClose={() => setPickerSpaceId(null)}
         onSave={(pageId) => {

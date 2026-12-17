@@ -22,7 +22,7 @@ interface CalendarTagSectionProps {
   onEditTag: (tag: CalendarTag) => void
   onDeleteTag: (tag: CalendarTag) => void
   onOpenTagFeed: (tag: CalendarTag) => void
-  /** Outlook 등 연동 계정이 있는지 — 있을 때만 「Outlook 범주도 여기 함께 보여요」 안내를 단다 */
+  /** Outlook 등 연동 계정이 있는지 — 있을 때만 「Outlook 범주도 여기 함께 보입니다」 안내를 단다 */
   hasLinkedAccount: boolean
 }
 
@@ -52,7 +52,7 @@ export function CalendarTagSection({ onAddTag, onEditTag, onDeleteTag, onOpenTag
 
       {tags.isSuccess && list.length === 0 && (
         <p className="text-xs text-muted-foreground" data-testid="calendar-tag-empty">
-          일정 상세에서 태그를 붙이면 여기에 모여요
+          일정 상세에서 태그를 붙이면 여기에 모입니다
         </p>
       )}
 
@@ -116,7 +116,7 @@ export function CalendarTagSection({ onAddTag, onEditTag, onDeleteTag, onOpenTag
       ))}
 
       {hasLinkedAccount && list.length > 0 && (
-        <p className="mt-1.5 text-xs text-muted-foreground">Outlook 범주도 여기 함께 보여요</p>
+        <p className="mt-1.5 text-xs text-muted-foreground">Outlook 범주도 여기 함께 보입니다</p>
       )}
     </div>
   )

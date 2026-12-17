@@ -252,7 +252,7 @@ test('모바일 단일 파일 업로드 — 탭바 위 접힌 패널에 진행 �
   await page.getByTestId('bulk-clear').tap()
   await expect(bar).toHaveCount(0)
   await cancel.tap()
-  await expect(panel).toContainText('업로드를 취소했어요 · 0개 완료')
+  await expect(panel).toContainText('업로드를 취소했습니다 · 0개 완료')
   await expect(cancel).toHaveCount(0)
   resolveUpload()
 })

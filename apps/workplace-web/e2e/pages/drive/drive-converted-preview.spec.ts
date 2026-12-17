@@ -72,7 +72,7 @@ test('영구 실패면 미리 볼 수 없다는 안내와 원본 다운로드', 
   await openViewer(page, HWP_NAME)
   const failed = page.getByTestId('preview-convert-failed')
   await expect(failed).toHaveAttribute('data-transient', 'false')
-  await expect(failed).toContainText('이 문서는 미리 볼 수 없어요')
+  await expect(failed).toContainText('이 문서는 미리 볼 수 없습니다')
   await expect(failed.getByRole('button', { name: '다시 시도' })).toHaveCount(0)
   // 다운로드는 원본(.hwp) — /download(감사 로그 경로)로 받는다.
   const download = page.waitForEvent('download')

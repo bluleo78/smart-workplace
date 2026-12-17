@@ -62,7 +62,7 @@ export function WikiSpaceMemberDialog({
           </p>
         )
       }
-      roleHint="편집자는 페이지를 쓰고 고칠 수 있고, 보기 전용은 읽기만 할 수 있어요."
+      roleHint="편집자는 페이지를 쓰고 고칠 수 있고, 보기 전용은 읽기만 할 수 있습니다."
       removeHint={(name) => `이 스페이스에서 ${name}${objectParticle(name)} 제거할까요? 제거하면 이 스페이스의 페이지를 더는 볼 수 없어요.`}
       onAdd={(userId, role) => addMember.mutate({ userId, role })}
       onChangeRole={(userId, role) => updateRole.mutate({ userId, role })}

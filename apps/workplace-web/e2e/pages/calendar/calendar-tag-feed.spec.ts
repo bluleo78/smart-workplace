@@ -56,7 +56,7 @@ test('구독 주소 창: 주소가 있으면 주소·일정 수를 보이고, �
   await expect(dialog.getByTestId('calendar-tag-feed-count')).toHaveText('지금 이 태그를 붙인 일정 12개')
 
   await dialog.getByTestId('calendar-tag-feed-regenerate').click()
-  await expect(page.getByTestId('calendar-tag-feed-confirm')).toContainText('이전 주소는 바로 막혀요')
+  await expect(page.getByTestId('calendar-tag-feed-confirm')).toContainText('이전 주소는 바로 막힙니다')
   await page.getByTestId('calendar-tag-feed-confirm-submit').click()
   await expect.poll(() => regen.requests.length).toBe(1)
   await expect(dialog.getByTestId('calendar-tag-feed-url')).toHaveValue('https://example.test/api/v1/public/calendar/feeds/new456.ics')

@@ -16,7 +16,7 @@ export function RowSkeletons({ count }: { count: number }) {
 export function RetryNotice({ onRetry, testId }: { onRetry: () => void; testId: string }) {
   return (
     <p className="flex items-center gap-1 px-2 py-2 text-xs text-destructive" data-testid={testId}>
-      불러오지 못했어요 ·
+      불러오지 못했습니다 ·
       <button type="button" onClick={onRetry} className="underline hover:no-underline">
         다시 시도
       </button>

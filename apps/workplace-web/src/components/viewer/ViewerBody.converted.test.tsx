@@ -89,7 +89,7 @@ describe('ViewerBody 변환 미리보기', () => {
     renderBody(hwp())
     expect(screen.getByTestId('preview-converting')).toBeInTheDocument()
     expect(screen.getByText('원래 모양으로 여는 중…')).toBeInTheDocument()
-    expect(screen.getByText('처음 여는 문서는 몇 초 걸릴 수 있어요')).toBeInTheDocument()
+    expect(screen.getByText('처음 여는 문서는 몇 초 걸릴 수 있습니다')).toBeInTheDocument()
     const bar = screen.getByRole('progressbar', { name: '회의 참석안내.hwp 여는 중' })
     expect(bar).not.toHaveAttribute('aria-valuenow')
     // 일반 스켈레톤은 대신 나오지 않는다.
@@ -101,7 +101,7 @@ describe('ViewerBody 변환 미리보기', () => {
     renderBody(hwp())
     const box = screen.getByTestId('preview-convert-failed')
     expect(box).toHaveAttribute('data-transient', 'false')
-    expect(screen.getByText('이 문서는 미리 볼 수 없어요')).toBeInTheDocument()
+    expect(screen.getByText('이 문서는 미리 볼 수 없습니다')).toBeInTheDocument()
     expect(screen.getByText('296.0 KB')).toBeInTheDocument()
     expect(screen.getAllByRole('button')).toHaveLength(1)
     fireEvent.click(screen.getByRole('button', { name: '다운로드' }))
@@ -112,7 +112,7 @@ describe('ViewerBody 변환 미리보기', () => {
     hook.state = { s: 'failed', code: 'BUSY', transient: true }
     renderBody(hwp())
     expect(screen.getByTestId('preview-convert-failed')).toHaveAttribute('data-transient', 'true')
-    expect(screen.getByText('지금은 미리보기를 준비하지 못했어요. 잠시 뒤 다시 시도해 주세요')).toBeInTheDocument()
+    expect(screen.getByText('지금은 미리보기를 준비하지 못했습니다. 잠시 뒤 다시 시도해 주세요')).toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: '다시 시도' }))
     expect(hook.retry).toHaveBeenCalledTimes(1)
     fireEvent.click(screen.getByRole('button', { name: '다운로드' }))
@@ -171,7 +171,7 @@ describe('ViewerBody 변환 미리보기', () => {
 
   it('previewPath 없는 HWP 는 기존 미지원 화면', () => {
     renderBody(hwp({ previewPath: undefined }))
-    expect(screen.getByText('이 형식은 미리 볼 수 없어요')).toBeInTheDocument()
+    expect(screen.getByText('이 형식은 미리 볼 수 없습니다')).toBeInTheDocument()
     expect(screen.queryByTestId('preview-converting')).toBeNull()
     expect(api.fetchConvertedPreview).not.toHaveBeenCalled()
     // 훅을 부르더라도 꺼진 채로만 부른다.
@@ -198,7 +198,7 @@ describe('ViewerBody DOCX — 서버 변환 PDF(WP-1457)', () => {
 
   it('previewPath 없는 DOCX 는 미지원 화면 + 다운로드', () => {
     renderBody(docx({ previewPath: undefined }))
-    expect(screen.getByText('이 형식은 미리 볼 수 없어요')).toBeInTheDocument()
+    expect(screen.getByText('이 형식은 미리 볼 수 없습니다')).toBeInTheDocument()
     expect(screen.queryByTestId('preview-converting')).toBeNull()
     expect(hook.calls.every((c) => !c.enabled)).toBe(true)
     // 원본을 받아 브라우저에서 그리지 않는다.

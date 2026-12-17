@@ -69,7 +69,7 @@ test.describe('메일 첨부 문서 변환 미리보기', () => {
     await openViewer(page, 42)
     const failed = page.getByTestId('preview-convert-failed')
     await expect(failed).toHaveAttribute('data-transient', 'false')
-    await expect(failed).toContainText('이 문서는 미리 볼 수 없어요')
+    await expect(failed).toContainText('이 문서는 미리 볼 수 없습니다')
     await expect(failed.getByRole('button', { name: '다시 시도' })).toHaveCount(0)
     expect(req.content.count()).toBe(0)
     // 다운로드는 원본(.hwp) — 메일 첨부 콘텐츠 경로로 받아 원본 파일명으로 저장한다.
@@ -84,7 +84,7 @@ test.describe('메일 첨부 문서 변환 미리보기', () => {
     await openViewer(page, 43)
     const failed = page.getByTestId('preview-convert-failed')
     await expect(failed).toHaveAttribute('data-transient', 'true')
-    await expect(failed).toContainText('지금은 미리보기를 준비하지 못했어요. 잠시 뒤 다시 시도해 주세요')
+    await expect(failed).toContainText('지금은 미리보기를 준비하지 못했습니다. 잠시 뒤 다시 시도해 주세요')
     const before = req.preview.count()
     await failed.getByRole('button', { name: '다시 시도' }).click()
     await expectConvertedPdf(page)

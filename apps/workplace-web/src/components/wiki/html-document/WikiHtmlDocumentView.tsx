@@ -60,9 +60,9 @@ type HtmlViewMode = 'view' | 'source' | 'edit'
 type EditScreen = { kind: 'visual'; base: string; scripts: string; key: number } | { kind: 'source' }
 
 /** 다른 창에서 내가 편집 중일 때 다시 올리기·되돌리기를 막는 이유 — 서버가 편집 세션 없는 쓰기를 막는다. */
-const LOCKED_ELSEWHERE_BY_ME = '다른 창에서 편집 중입니다 — 그 창에서 저장하거나 취소한 뒤 할 수 있어요'
+const LOCKED_ELSEWHERE_BY_ME = '다른 창에서 편집 중입니다 — 그 창에서 저장하거나 취소한 뒤 할 수 있습니다'
 /** 이 창에서 편집하는 동안 되돌리기를 막는 이유. */
-const RESTORE_WHILE_EDITING = '편집 중에는 되돌릴 수 없어요 — 저장하거나 취소한 뒤 되돌리세요'
+const RESTORE_WHILE_EDITING = '편집 중에는 되돌릴 수 없습니다 — 저장하거나 취소한 뒤 되돌리세요'
 
 /** 공유 링크로 연 화면(WP-579) — 보기만 한다(원본 내려받기는 된다). 트리·경로는 링크로 볼 수 있는 페이지로 그린다. */
 export interface WikiHtmlDocumentShare {
@@ -496,7 +496,7 @@ export function WikiHtmlDocumentView({ page, spaceId, share }: { page: WikiPageD
       <AlertDialog open={session.resume != null}>
         <AlertDialogContent data-testid="wiki-html-resume-dialog" onEscapeKeyDown={() => session.dismissResume()}>
           <AlertDialogHeader>
-            <AlertDialogTitle>고치던 내용이 남아 있어요</AlertDialogTitle>
+            <AlertDialogTitle>고치던 내용이 남아 있습니다</AlertDialogTitle>
             <AlertDialogDescription>
               지난번에 저장하지 않고 끝난 편집 내용이 임시 저장본으로 남아 있습니다. 이어서 고칠까요?
               {session.resume?.draft.pageChangedSince && (

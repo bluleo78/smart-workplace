@@ -222,7 +222,7 @@ describe('스레드 인박스', () => {
       handlers: [http.get(`${API}/messaging/threads/inbox`, () => HttpResponse.json({ items: [], nextCursor: null, hasMore: false }))],
     })
     expect(await screen.findByTestId('threads-inbox-page')).toBeInTheDocument()
-    expect(await screen.findByText('새 스레드 답글이 없어요')).toBeInTheDocument()
+    expect(await screen.findByText('새 스레드 답글이 없습니다')).toBeInTheDocument()
     expect(screen.queryByTestId('sidebar-threads-badge')).not.toBeInTheDocument()
   })
 })

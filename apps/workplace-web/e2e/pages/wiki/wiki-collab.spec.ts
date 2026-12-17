@@ -211,7 +211,7 @@ test.describe('노트 동시 편집', { tag: '@platform' }, () => {
     await expect(a.getByTestId('wiki-body-skeleton')).toBeVisible()
     // 첫 연결이 오프라인(기준 시간)이 되면 skeleton 대신 안내 — 동기화 안 된 빈 문서에 입력하지 못하게 에디터는 여전히 없다.
     await expect(a.getByTestId('wiki-sync-unreachable')).toHaveText(
-      '동기화 서버에 연결하지 못했어요. 연결되면 자동으로 불러옵니다',
+      '동기화 서버에 연결하지 못했습니다. 연결되면 자동으로 불러옵니다',
     )
     await expect(a.getByTestId('wiki-body-skeleton')).toHaveCount(0)
     await expect(syncStatus(a)).toHaveAttribute('data-status', 'offline')
@@ -428,7 +428,7 @@ test.describe('노트 동시 편집', { tag: '@platform' }, () => {
     await expect(chip).toHaveAttribute('data-status', 'outdated')
     await expect(chip).toHaveText('새 버전 — 새로고침')
     await expect(chip).toHaveAttribute('title', /아직 저장되지 않은 입력은 저장되지 않습니다/)
-    await expect(a.getByTestId('wiki-outdated-notice')).toContainText('새 버전이 배포되었어요')
+    await expect(a.getByTestId('wiki-outdated-notice')).toContainText('새 버전이 배포되었습니다')
     // 문서를 받지 못했다 — 빈 에디터는 읽기 전용이고, 거부된 뒤 다시 붙지 않는다(서버 본문이 끝내 들어오지 않는다).
     const editor = a.locator('.ProseMirror')
     await expect(editor).toHaveAttribute('contenteditable', 'false')

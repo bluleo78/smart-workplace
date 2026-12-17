@@ -57,6 +57,6 @@ describe('deriveHtmlLock', () => {
     expect(sameInstant(null, null)).toBe(false)
   })
   it('쥔 사람 이름을 모르면 「다른 사람」이다', () => {
-    expect(htmlLockBannerText({ holderName: null })).toBe('다른 사람 님이 편집 중입니다 — 저장될 때까지 보기만 할 수 있어요')
+    expect(htmlLockBannerText({ holderName: null })).toBe('다른 사람 님이 편집 중입니다 — 저장될 때까지 보기만 할 수 있습니다')
   })
 })

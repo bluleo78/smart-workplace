@@ -29,9 +29,9 @@ export function holderLabel(lock: Pick<WikiHtmlLockStatus, 'holderName'> | null 
   return lock?.holderName ?? '다른 사람'
 }
 
-/** 위 띠 문구 — 「○○ 님이 편집 중입니다 — 저장될 때까지 보기만 할 수 있어요」. */
+/** 위 띠 문구 — 「○○ 님이 편집 중입니다 — 저장될 때까지 보기만 할 수 있습니다」. */
 export function htmlLockBannerText(lock: Pick<WikiHtmlLockStatus, 'holderName'> | null | undefined): string {
-  return `${holderLabel(lock)} 님이 편집 중입니다 — 저장될 때까지 보기만 할 수 있어요`
+  return `${holderLabel(lock)} 님이 편집 중입니다 — 저장될 때까지 보기만 할 수 있습니다`
 }
 
 /** 저장·취소 없이 편집이 끝났을 때 안내 끝 — 고치던 내용은 임시 저장본으로 남았다. */

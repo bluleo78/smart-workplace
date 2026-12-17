@@ -59,7 +59,7 @@ describe('ChannelCatchupCard 레이아웃', () => {
       />,
     )
     expect(screen.getByTestId('catchup-body')).not.toHaveClass('h-64')
-    expect(screen.getByText('새로 중요한 내용은 없었어요.')).toBeInTheDocument()
+    expect(screen.getByText('새로 중요한 내용은 없었습니다.')).toBeInTheDocument()
     expect(screen.getByTestId('catchup-confirm')).toBeInTheDocument()
   })
 

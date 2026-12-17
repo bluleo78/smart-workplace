@@ -25,7 +25,7 @@ export function ConvertingNotice({ item }: { item: ViewerItem }) {
       >
         <div className="animate-convert-indeterminate h-full rounded-full bg-primary" />
       </div>
-      <p className="text-xs text-muted-foreground">처음 여는 문서는 몇 초 걸릴 수 있어요</p>
+      <p className="text-xs text-muted-foreground">처음 여는 문서는 몇 초 걸릴 수 있습니다</p>
     </div>
   )
 }
@@ -55,7 +55,7 @@ export function ConvertFailedNotice({
         <p className="text-xs text-muted-foreground">{formatFileSize(item.sizeBytes)}</p>
       )}
       <p className="text-sm text-muted-foreground break-keep">
-        {transient ? '지금은 미리보기를 준비하지 못했어요. 잠시 뒤 다시 시도해 주세요' : '이 문서는 미리 볼 수 없어요'}
+        {transient ? '지금은 미리보기를 준비하지 못했습니다. 잠시 뒤 다시 시도해 주세요' : '이 문서는 미리 볼 수 없습니다'}
       </p>
       <div className="flex gap-2">
         {transient && (

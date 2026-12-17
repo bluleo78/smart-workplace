@@ -215,7 +215,7 @@ describe('확인 절차', () => {
 
   it('점검이 끝나지 않았으면 외부 공개를 막고, 점검 실패는 막지 않는다(WP-1290)', async () => {
     const checking = await openPublicConfirm({ hash: 'a'.repeat(64), blockCount: 1, view: { ...doneView('LOW'), status: 'CHECKING', risk: null } })
-    expect(await within(checking.confirm).findByText('점검이 끝나면 공개할 수 있어요.')).toBeInTheDocument()
+    expect(await within(checking.confirm).findByText('점검이 끝나면 공개할 수 있습니다.')).toBeInTheDocument()
     expect(within(checking.confirm).getByRole('button', { name: '외부 공개' })).toBeDisabled()
     cleanup()
 

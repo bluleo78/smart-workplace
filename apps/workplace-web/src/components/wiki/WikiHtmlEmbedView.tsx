@@ -372,7 +372,7 @@ export function WikiHtmlEmbedView({ node, editor, view, getPos, decorations }: R
             aria-pressed={sourceOpen}
             data-testid="wiki-html-embed-toggle"
             disabled={textEditOn}
-            title={textEditOn ? '글자 고치기를 마친 뒤 소스를 고칠 수 있어요' : undefined}
+            title={textEditOn ? '글자 고치기를 마친 뒤 소스를 고칠 수 있습니다' : undefined}
             onMouseDown={keepFocus}
             onClick={toggleSource}
           >
@@ -403,7 +403,7 @@ export function WikiHtmlEmbedView({ node, editor, view, getPos, decorations }: R
             // 고르기는 블록 안 스크립트로 돈다 — 노트 스크립트가 멈춘 동안은 쓸 수 없어 까닭을 보인다(WP-1290).
             // 글자 고치기 중에는 「우리 스크립트만」 iframe 이라 멈춰 있어도 고를 수 있다.
             disabled={!ownScriptsOn}
-            title={ownScriptsOn ? undefined : '노트 스크립트를 켜면 고를 수 있어요'}
+            title={ownScriptsOn ? undefined : '노트 스크립트를 켜면 고를 수 있습니다'}
             onMouseDown={keepFocus}
             onClick={() => picker.setEnabled(!picker.enabled)}
           >

@@ -32,6 +32,6 @@ export function WikiRevisionPreviewBody({
       />
     )
   }
-  if (detail.isError) return <p className={cn(pageBodyInsetClass, 'text-sm text-muted-foreground')}>이 버전을 불러오지 못했어요</p>
+  if (detail.isError) return <p className={cn(pageBodyInsetClass, 'text-sm text-muted-foreground')}>이 버전을 불러오지 못했습니다</p>
   return <WikiPageSkeleton testId="wiki-revision-preview-skeleton" />
 }

@@ -143,7 +143,7 @@ function RenameSpaceForm({
     <>
       <DialogHeader>
         <DialogTitle>스페이스 이름 바꾸기</DialogTitle>
-        <DialogDescription>페이지·멤버·공유 링크는 그대로 유지돼요</DialogDescription>
+        <DialogDescription>페이지·멤버·공유 링크는 그대로 유지됩니다</DialogDescription>
       </DialogHeader>
       <div className="space-y-1.5">
         <Label htmlFor="wiki-rename-space-name">스페이스 이름</Label>

@@ -789,7 +789,7 @@ describe('노트 HTML 블록 스크립트 스위치(WP-1290)', () => {
 
   it('스크립트 블록만 세어 기본 멈춤으로 그리고, 스위치 하나로 모두 켠다 — 스크립트 없는 블록은 처음부터 돈다', async () => {
     const { bar } = await mountNote({})
-    await waitFor(() => expect(bar).toHaveTextContent('스크립트가 있는 HTML 블록 2개 · 스크립트가 멈춰 있어요'))
+    await waitFor(() => expect(bar).toHaveTextContent('스크립트가 있는 HTML 블록 2개 · 스크립트가 멈춰 있습니다'))
     await waitFor(() => expect(sandboxes()).toHaveLength(3))
     const [a, b, plain] = sandboxes()
     expect(a).not.toContain('allow-scripts')
@@ -913,7 +913,7 @@ describe('노트 HTML 블록 스크립트 스위치(WP-1290)', () => {
     fireEvent.click(within(bar).getByRole('switch', { name: '스크립트 실행' }))
     expect(bar).toHaveAttribute('data-on', 'false')
     const dialog = await screen.findByRole('alertdialog')
-    expect(dialog).toHaveTextContent('이 노트의 HTML 블록이 모두 실행돼요')
+    expect(dialog).toHaveTextContent('이 노트의 HTML 블록이 모두 실행됩니다')
     fireEvent.click(within(dialog).getByRole('button', { name: /실행/ }))
     await waitFor(() => expect(bar).toHaveAttribute('data-on', 'true'))
   })
@@ -925,7 +925,7 @@ describe('노트 HTML 블록 스크립트 스위치(WP-1290)', () => {
     })
     const pick = await screen.findByTestId('wiki-html-embed-pick')
     expect(pick).toBeDisabled()
-    expect(pick).toHaveAttribute('title', '노트 스크립트를 켜면 고를 수 있어요')
+    expect(pick).toHaveAttribute('title', '노트 스크립트를 켜면 고를 수 있습니다')
     fireEvent.click(await screen.findByRole('button', { name: '크게 보기' }))
     const big = await screen.findByTestId('wiki-html-embed-expand-frame')
     expect(big.getAttribute('sandbox')).not.toContain('allow-scripts')

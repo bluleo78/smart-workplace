@@ -27,7 +27,7 @@ export default function ChannelListPage() {
         <ChatEmptyState
           icon={<MessagesSquare className={emptyStateIconClass} />}
           title="대화를 시작해 보세요"
-          description="왼쪽에서 채널을 선택하거나 새 메시지로 다이렉트 메시지를 시작할 수 있어요."
+          description="왼쪽에서 채널을 선택하거나 새 메시지로 다이렉트 메시지를 시작할 수 있습니다."
           action={
             <Button asChild size="sm" data-testid="channel-empty-new-message">
               <Link to="/chat/new">새 메시지</Link>

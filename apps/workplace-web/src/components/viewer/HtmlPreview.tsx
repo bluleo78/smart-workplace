@@ -61,7 +61,7 @@ export function HtmlPreview({
     : ({ kind: 'hidden' } as SecurityChip)
   const isHigh = view?.status === 'DONE' && view.risk === 'HIGH'
   // 실행 중이면 높음이어도 「스크립트 실행 중」(붉은 줄은 유지) — 아니면 높음일 때 AI 의 headline.
-  const noticeText = scriptsAllowed ? '스크립트 실행 중' : isHigh && view?.headline ? view.headline : '이 문서에는 스크립트가 있어요'
+  const noticeText = scriptsAllowed ? '스크립트 실행 중' : isHigh && view?.headline ? view.headline : '이 문서에는 스크립트가 있습니다'
 
   /** 스위치 — 끄기는 바로, 켜기는 AI 가 높음으로 본 문서만 확인 창을 거친다. */
   const toggle = (on: boolean) => {
@@ -113,8 +113,8 @@ export function HtmlPreview({
         open={confirmOpen}
         onOpenChange={setConfirmOpen}
         headline={view?.headline}
-        fallbackHeadline="AI가 이 문서의 스크립트를 위험하게 봤어요."
-        scopeNote="이 미리보기에서만 실행되고, 앱의 로그인 정보와 데이터에는 닿지 못해요."
+        fallbackHeadline="AI가 이 문서의 스크립트를 위험하게 봤습니다."
+        scopeNote="이 미리보기에서만 실행되고, 앱의 로그인 정보와 데이터에는 닿지 못합니다."
         onConfirm={() => setAllowedHtml(html)}
       />
     </div>

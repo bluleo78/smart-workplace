@@ -181,7 +181,7 @@ export function DriveAttachmentsView() {
         ) : items.length === 0 ? (
           <ChatEmptyState
             icon={<Paperclip className={emptyStateIconClass} />}
-            title="첨부가 없어요"
+            title="첨부가 없습니다"
             description="볼 수 있는 이슈·이슈챗·채팅·노트의 첨부와 내 메일의 첨부가 여기에 모입니다"
           />
         ) : (

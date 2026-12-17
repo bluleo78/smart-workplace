@@ -21,7 +21,7 @@ import { Switch } from '../ui/switch'
 /**
  * 스크립트 컨트롤 묶음(WP-1282) — 테두리 하나로 감싼 높이 32px 의 한 덩어리: [점검 칩 | </> 스크립트 ◯].
  * 머리줄 아이콘 단추와 높이를 맞추고, 조각마다 색·모양이 흩어지지 않게 위험도는 점 색 하나로만 보인다.
- * 안내 문장(「이 문서에는 스크립트가 있어요」·「스크립트 실행 중」·높음 headline)은 줄을 차지하지 않고 툴팁과 화면낭독기 글로 남는다.
+ * 안내 문장(「이 문서에는 스크립트가 있습니다」·「스크립트 실행 중」·높음 headline)은 줄을 차지하지 않고 툴팁과 화면낭독기 글로 남는다.
  */
 export function ScriptControls({
   floating = false,
@@ -207,7 +207,7 @@ export function HighRiskScriptConfirm({
     <AlertDialog open={open} onOpenChange={onOpenChange}>
       <AlertDialogContent data-security-confirm className="z-[100]">
         <AlertDialogHeader>
-          <AlertDialogTitle>위험할 수 있는 스크립트예요</AlertDialogTitle>
+          <AlertDialogTitle>위험할 수 있는 스크립트입니다</AlertDialogTitle>
           {/* AI 의 한 줄 이유는 마침표가 없을 수 있어 안내 문장과 줄을 나눈다. */}
           <AlertDialogDescription className="space-y-1">
             <span className="block font-medium text-foreground">{headline ?? fallbackHeadline}</span>

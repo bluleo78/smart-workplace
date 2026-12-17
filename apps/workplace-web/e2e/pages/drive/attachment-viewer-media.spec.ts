@@ -174,7 +174,7 @@ test('재생할 수 없는 영상의 미지원 안내는 본문 가운데에 놓
   await stubDriveFiles(page, [BROKEN], { spaceId: SPACE_ID })
   await openViewer(page, 'broken.mov')
   const notice = page.getByTestId('preview-unsupported')
-  await expect(notice).toContainText('이 형식은 미리 볼 수 없어요')
+  await expect(notice).toContainText('이 형식은 미리 볼 수 없습니다')
   // 안내는 본문 가운데(미디어 본문은 flex — m-auto 없으면 왼쪽 위에 붙는다).
   const n = (await notice.boundingBox())!
   const b = (await page.getByTestId('preview-body').boundingBox())!

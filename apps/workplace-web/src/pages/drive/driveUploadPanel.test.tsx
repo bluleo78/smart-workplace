@@ -176,7 +176,7 @@ describe('끝남', () => {
     expect(within(row).queryByTestId('drive-upload-retry')).not.toBeInTheDocument()
   })
 
-  test('취소함 — 「업로드를 취소했어요 · {done}개 완료 · {fail}개 실패」, 닫기 있음, 「다시 시도」 없음', async () => {
+  test('취소함 — 「업로드를 취소했습니다 · {done}개 완료 · {fail}개 실패」, 닫기 있음, 「다시 시도」 없음', async () => {
     const { user, onClose } = renderPanel({
       items: [
         item('a.txt', 'done'),
@@ -188,7 +188,7 @@ describe('끝남', () => {
       running: false,
     })
     const panel = screen.getByTestId('drive-upload-panel')
-    expect(within(panel).getByText('업로드를 취소했어요 · 1개 완료 · 1개 실패')).toBeInTheDocument()
+    expect(within(panel).getByText('업로드를 취소했습니다 · 1개 완료 · 1개 실패')).toBeInTheDocument()
     expect(within(panel).queryByTestId('drive-upload-retry')).not.toBeInTheDocument()
     expect(within(panel).queryByTestId('drive-upload-panel-cancel')).not.toBeInTheDocument()
     await user.click(within(panel).getByTestId('drive-upload-panel-close'))
@@ -197,7 +197,7 @@ describe('끝남', () => {
 
   test('취소함·실패 없음 — 머리에 실패 수를 붙이지 않는다', () => {
     renderPanel({ items: [item('a.txt', 'cancelled')], cancelled: true, running: false })
-    expect(screen.getByText('업로드를 취소했어요 · 0개 완료')).toBeInTheDocument()
+    expect(screen.getByText('업로드를 취소했습니다 · 0개 완료')).toBeInTheDocument()
   })
 })
 
