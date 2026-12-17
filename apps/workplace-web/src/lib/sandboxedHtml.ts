@@ -7,7 +7,7 @@
  * 문서 앞에 링크 대상 `<base>` 와 얇은 스크롤바 스타일만 주입한다 — 스크립트가 아니므로 격리는 그대로다.
  */
 
-import { MAIL_ZOOM_DEFAULT, zoomFactor } from './mailZoom'
+import { MAIL_ZOOM_DEFAULT, MAIL_ZOOM_MAX, MAIL_ZOOM_MIN, zoomFactor } from './mailZoom'
 
 /**
  * 사용자 HTML 을 그리는 격리 iframe 의 배경 클래스 — 테마와 무관하게 흰 종이 캔버스로 고정한다.
@@ -106,7 +106,9 @@ export function bodyFontSizeStyle(px: number): string {
  */
 export function mailZoomStyle(pct: number): string {
   // !important — 메일 템플릿이 html·:root 에 zoom 을 초기화해 두어도(일부 메일 빌더) 사용자가 고른 확대가 이기게 한다.
-  return `<style data-mail-zoom>html{zoom:${zoomFactor(pct)} !important}</style>`
+  // 범위(80~200%) 밖 값은 끝값으로 자른다 — 호출부가 잘못 넘겨도 문서가 읽을 수 없게 작아지거나 커지지 않게(리뷰 후속 #2994).
+  const clamped = Math.min(MAIL_ZOOM_MAX, Math.max(MAIL_ZOOM_MIN, pct))
+  return `<style data-mail-zoom>html{zoom:${zoomFactor(clamped)} !important}</style>`
 }
 
 /** HTML 공백(파서가 건너뛰는 문자). */
