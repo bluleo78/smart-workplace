@@ -136,8 +136,14 @@ describe('프로젝트 생성 — 설정 가져오기', () => {
     for (const v of ALL_ITEMS) await user.click(screen.getByTestId(`project-copy-item-${v}`))
     await fill(user, dialog)
     await user.click(within(dialog).getByRole('button', { name: '생성' }))
-    expect(await within(dialog).findByText('가져올 설정을 하나 이상 고르세요')).toBeInTheDocument()
+    const itemsAlert = await within(dialog).findByText('가져올 설정을 하나 이상 고르세요')
     expect(a.posts).toHaveLength(0)
+    // 체크 칸마다 오류 상태(aria-invalid)와 오류 문구 연결(aria-describedby)이 함께 걸린다 — 원본 칸과 같은 규칙.
+    for (const v of ALL_ITEMS) {
+      const box = screen.getByTestId(`project-copy-item-${v}`)
+      expect(box).toHaveAttribute('aria-invalid', 'true')
+      expect(box).toHaveAttribute('aria-describedby', itemsAlert.id)
+    }
     // 오류가 나면 체크 목록 첫 칸으로 포커스가 간다.
     await waitFor(() => expect(screen.getByTestId('project-copy-item-STATUSES')).toHaveFocus())
   })
