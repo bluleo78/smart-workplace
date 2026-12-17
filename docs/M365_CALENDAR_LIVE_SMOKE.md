@@ -66,7 +66,7 @@ curl -X PATCH http://localhost:9090/api/v1/calendar/events/27 \
 ## 참고
 
 - 동기화 주기: `@Scheduled` (기본 10분 간격 또는 설정 참조).
-- 동기화 창: 현재 기준 **과거 1개월 ~ 미래 3개월**.
+- 동기화 창: 현재 기준 **과거 3개월 ~ 미래 3개월**(WP-2983).
 - 외부 이벤트 식별: `calendar_event.external_id` 에 Graph API 이벤트 ID 저장, 소속 컨테이너 `calendar.is_read_only = true` + `calendar.external_account_id` 로 확인.
 - 다중 캘린더: M365 계정의 모든 캘린더를 순회하여 각각 컨테이너 생성 + 이벤트 동기화.
 - 스코프 추가 확인: 메일 스코프(`Mail.Read`, `Mail.Send`)와 함께 `Calendars.ReadWrite` 포함 여부.

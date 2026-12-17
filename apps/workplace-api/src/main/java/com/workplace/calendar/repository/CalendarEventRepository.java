@@ -837,7 +837,8 @@ public class CalendarEventRepository {
         0, // attendeeCount — 서비스 계층 enrich 전 기본값
         null, // myRsvpStatus — 서비스 계층 enrich 전 기본값
         null, // attendees — 서비스 계층 enrich 전 기본값
-        false, // external — 서비스 계층 enrichForGet 에서 채워짐
+        r.get(CALENDAR_EVENT.EXTERNAL_ID)
+            != null, // external — external_id 가 있는 동기화 일정이면 true(목록·상세 공통, WP-2983)
         null, // myRole — 서비스 계층 enrichForGet 에서 채워짐
         r.get(CALENDAR_EVENT.ICAL_UID), // iCalUid — 동기화 이벤트만 non-null
         null, // onlineMeeting — 서비스 계층 enrichForGet 에서 채워짐(목록마다 최대 1만 자 설명을 정규식으로 훑지 않게 단건 조회에서만)

@@ -46,8 +46,11 @@ import org.springframework.transaction.support.TransactionTemplate;
 @Component
 public class GraphCalendarFetcher implements CalendarFetcher {
 
-  /** 동기화 구간: 과거 1개월 ~ 미래 3개월 (슬라이딩 윈도우). */
-  private static final Period WINDOW_BACK = Period.ofMonths(1);
+  /**
+   * 동기화 구간: 과거 3개월 ~ 미래 3개월 (슬라이딩 윈도우). 과거를 3개월로 둔 까닭: 지난 휴가·출장 정정까지 반영(WP-2983), 회차당 Graph 조회량은
+   * 1개월 때의 약 1.5배.
+   */
+  private static final Period WINDOW_BACK = Period.ofMonths(3);
 
   private static final Period WINDOW_FWD = Period.ofMonths(3);
 

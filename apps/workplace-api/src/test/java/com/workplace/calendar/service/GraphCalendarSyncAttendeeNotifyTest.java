@@ -66,7 +66,7 @@ class GraphCalendarSyncAttendeeNotifyTest extends ExternalClientMockedTestBase {
   private long attendeeId;
   private String attendeeEmail;
 
-  /** 일정 시작 — 동기화 창(지금-1개월 ~ 지금+3개월) 안이어야 prune 대상이 된다. 고정 날짜는 시간이 지나면 창 밖으로 빠진다. */
+  /** 일정 시작 — 동기화 창(지금-3개월 ~ 지금+3개월, WP-2983) 안이어야 prune 대상이 된다. 고정 날짜는 시간이 지나면 창 밖으로 빠진다. */
   private OffsetDateTime start;
 
   @BeforeEach

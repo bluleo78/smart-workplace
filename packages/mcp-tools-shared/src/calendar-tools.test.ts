@@ -549,4 +549,12 @@ describe('일정 노트 (WP-1704)', () => {
       expect(t.hints).toMatchObject({ destructive: true, idempotent: true });
     }
   });
+
+  it('list_events 설명은 external 을 안내하고 get_event 설명은 list_events 에 없는 것으로 external·myRsvpStatus 를 꼽지 않는다', () => {
+    const c = mockClient();
+    expect(tool(c, 'list_events').description).toContain('external');
+    const detail = tool(c, 'get_event').description;
+    expect(detail).not.toContain('external');
+    expect(detail).not.toContain('myRsvpStatus');
+  });
 });
