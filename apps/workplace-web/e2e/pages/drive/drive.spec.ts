@@ -136,6 +136,21 @@ test('폴더 생성·업로드·다운로드·삭제 흐름', { tag: ['@wiring',
   await expect(page.getByText('memo.txt')).toHaveCount(0)
 })
 
+// WP-2956: 빈 이름 오류가 뜨면 초점이 이름 칸으로 가서, 버튼을 누른 직후 바로 타이핑이 칸에 들어간다(초점 자리는 drivePage.test.tsx 도 보고, 여기서는 실제 키 입력이 칸에 들어가는지를 본다).
+test('새 폴더 빈 이름 만들기 → 이름 칸에 초점, 타이핑이 칸에 들어간다', { tag: '@input' }, async ({ authenticatedPage: page }) => {
+  await stubSpaces(page)
+  await stubItems(page, () => ({ folders: [], files: [] }))
+  await page.goto(`/drive/spaces/${SPACE_ID}`)
+  await expect(page.getByTestId('drive-page')).toBeVisible()
+  await page.getByRole('button', { name: '새 폴더' }).click()
+  await page.getByTestId('folder-name-confirm').click()
+  await expect(page.getByTestId('folder-name-error')).toBeVisible()
+  await expect(page.getByTestId('folder-name-input')).toBeFocused()
+  await page.keyboard.type('문서')
+  await expect(page.getByTestId('folder-name-input')).toHaveValue('문서')
+  await expect(page.getByTestId('folder-name-error')).toBeHidden()
+})
+
 // 같은 화면(/drive/spaces/1, 폴더 1 + 파일 1)을 키보드·호버로 만지는 세 판정을 한 테스트로 잇는다 — 공간·항목 스텁과 goto 를 세 번 치르지 않는다(WP-2419).
 // 순서: 호버 전 기본 숨김 → 호버 노출 → 마우스를 치우고 키보드 Tab(파일 행) → 키보드 Tab(폴더 행). 호버가 키보드 판정에 섞이지 않도록 마우스를 치우고 초점을 푼다.
 // 단계는 test.step 이라 실패한 판정이 보고서에 드러난다.

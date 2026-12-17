@@ -408,6 +408,89 @@ describe('폴더 만들기·이름 변경', () => {
     expect(input).toHaveAttribute('aria-invalid', 'true')
     expect(input).toHaveAttribute('aria-describedby', error.id)
   })
+
+  // WP-2956: 오류 문구가 떠도 초점이 「만들기」 버튼에 남아 바로 고쳐 쓸 수 없었다 — 오류를 세울 때 이름 칸으로 초점을 옮긴다.
+  test('새 폴더 — 빈 이름 오류가 뜨면 이름 칸에 초점이 있고, 글자를 치면 오류만 사라지고 초점은 그대로다', async () => {
+    const { user } = await openDrive({ folders: [], files: [] })
+    await user.click(screen.getByRole('button', { name: '새 폴더' }))
+    await user.click(await screen.findByTestId('folder-name-confirm'))
+    expect(await screen.findByTestId('folder-name-error')).toBeInTheDocument()
+    expect(screen.getByTestId('folder-name-input')).toHaveFocus()
+    await user.keyboard('문')
+    expect(screen.queryByTestId('folder-name-error')).not.toBeInTheDocument()
+    expect(screen.getByTestId('folder-name-input')).toHaveFocus()
+    expect(screen.getByTestId('folder-name-input')).toHaveValue('문')
+  })
+
+  test('새 폴더 — Enter 로 빈 이름을 제출해도 오류와 함께 초점이 이름 칸에 머문다', async () => {
+    const { user } = await openDrive({ folders: [], files: [] })
+    await user.click(screen.getByRole('button', { name: '새 폴더' }))
+    await user.click(await screen.findByTestId('folder-name-input'))
+    await user.keyboard('{Enter}')
+    expect(await screen.findByTestId('folder-name-error')).toBeInTheDocument()
+    expect(screen.getByTestId('folder-name-input')).toHaveFocus()
+  })
+
+  test('새 폴더 — 공백 이름이 서버 400 으로 거절되면 인라인 오류와 함께 이름 칸에 초점이 간다', async () => {
+    const { user } = await openDrive({ folders: [], files: [] }, {
+      handlers: [
+        http.post(`${API}/spaces/${SPACE_ID}/folders`, () =>
+          HttpResponse.json({ status: 400, error: 'Bad Request', message: '폴더 이름은 비어 있을 수 없습니다' }, { status: 400 }),
+        ),
+      ],
+    })
+    await user.click(screen.getByRole('button', { name: '새 폴더' }))
+    await user.click(await screen.findByTestId('folder-name-input'))
+    await user.paste('   ')
+    await user.click(screen.getByTestId('folder-name-confirm'))
+    expect(await screen.findByTestId('folder-name-error')).toHaveTextContent('폴더 이름은 비어 있을 수 없습니다')
+    expect(screen.getByTestId('folder-name-input')).toHaveFocus()
+  })
+
+  test('이름 변경 — 빈 이름 오류가 뜨면 이름 칸에 초점이 간다', async () => {
+    const { user } = await openDrive({ folders: [createFolder({ id: 10, name: '문서' })], files: [] })
+    await pickRowMenu(user, '문서', '이름 변경')
+    const input = await screen.findByLabelText('폴더 이름')
+    await user.clear(input)
+    await user.click(screen.getByTestId('folder-name-confirm'))
+    expect(await screen.findByTestId('folder-name-error')).toBeInTheDocument()
+    expect(input).toHaveFocus()
+  })
+
+  // 요청이 늦게 실패하는 사이 대화상자를 닫으면(회차가 바뀌면) 닫힌 입력에 초점을 주지 않고 오류도 세우지 않는다.
+  test('새 폴더 — 실패 응답이 오기 전에 대화상자를 닫으면 초점을 옮기지 않는다', async () => {
+    let fail = () => {}
+    const gate = new Promise<void>((resolve) => { fail = resolve })
+    // 실패 응답을 실제로 돌려준 때 — 고정 대기만으로는 응답이 늦으면 「초점 없음」이 거짓으로 통과한다.
+    let responded = () => {}
+    const sent = new Promise<void>((resolve) => { responded = resolve })
+    const { user } = await openDrive({ folders: [], files: [] }, {
+      handlers: [
+        http.post(`${API}/spaces/${SPACE_ID}/folders`, async () => {
+          await gate
+          responded()
+          return HttpResponse.json({ status: 400, message: '거절' }, { status: 400 })
+        }),
+      ],
+    })
+    await user.click(screen.getByRole('button', { name: '새 폴더' }))
+    await user.click(await screen.findByTestId('folder-name-input'))
+    await user.paste('   ')
+    await user.click(screen.getByTestId('folder-name-confirm'))
+    await user.click(screen.getByTestId('folder-name-cancel'))
+    await waitFor(() => expect(screen.queryByTestId('folder-name-input')).not.toBeInTheDocument())
+    const focusSpy = vi.spyOn(HTMLInputElement.prototype, 'focus')
+    try {
+      fail()
+      await sent
+      // 응답이 axios·catch 분기까지 흘러갈 틈 — 응답을 보낸 뒤라 이 대기는 「늦게 와서 못 본」 경우를 만들지 않는다.
+      await new Promise((r) => setTimeout(r, 100))
+      expect(focusSpy).not.toHaveBeenCalled()
+    } finally {
+      // 단언이 깨져도 공유 prototype 의 스파이가 다음 테스트로 새지 않게 늘 푼다.
+      focusSpy.mockRestore()
+    }
+  })
 })
 
 describe('업로드', () => {
