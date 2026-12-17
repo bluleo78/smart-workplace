@@ -15,8 +15,11 @@ import { useAiDialogTarget } from '@/components/ai/dialogTargets/AiDialogTargets
 import { SettingsPage } from '@/components/layout/SettingsPage';
 import { HeaderIconAction } from '@/components/mobile/HeaderIconAction';
 import { Button } from '@/components/ui/button';
+import { Label } from '@/components/ui/label';
+import { Switch } from '@/components/ui/switch';
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { parseId } from '@/lib/historyParam';
+import { HIT_AREA_COARSE_TIGHT } from '@/lib/hitArea';
 
 import { AgentAccountsTab } from './components/AgentAccountsTab';
 import { AgentListTab } from './components/AgentListTab';
@@ -50,6 +53,10 @@ export default function AgentManagementPage() {
   const [createOpen, setCreateOpen] = useState(false);
   // 계정 탭 머리 「+ 그룹」을 누른 횟수(WP-2905) — 탭이 값이 바뀔 때마다 새 그룹 이름 입력을 연다(입력은 탭 안, 단추는 머리라 횟수로 알린다).
   const [newGroupRequest, setNewGroupRequest] = useState(0);
+  // 목록 탭 머리 「+ 그룹」을 누른 횟수(WP-2955) — 계정 탭과 따로 센다(탭을 오가도 서로의 입력을 열지 않게).
+  const [listGroupRequest, setListGroupRequest] = useState(0);
+  // 개인 비서(자동 생성 AGENT) 표시 여부 — 기본 숨김, 켜면 개인 비서까지 보인다(WP-1361). 단추는 탭 줄에 있고 목록 탭이 값을 쓴다.
+  const [includePersonal, setIncludePersonal] = useState(false);
   // WP-1511: AI 답의 「계정 추가 창 열기」 — 계정 탭일 때만 머리 「+ 계정 추가」 창을 열 수 있다고 등록한다.
   const accountAddRef = useRef<HTMLButtonElement>(null);
   useAiDialogTarget('agents.accounts.add', tab === 'accounts' ? { open: () => setCreateOpen(true), isOpen: () => createOpen, anchor: accountAddRef } : null);
@@ -57,12 +64,14 @@ export default function AgentManagementPage() {
   const legacyAgentId = parseId(new URLSearchParams(search).get('agent'));
   if (legacyAgentId != null) return <Navigate to={`/settings/agents/${legacyAgentId}`} replace />;
 
-  // 계정 탭 「+ 그룹」 — 데스크톱 머리(「+ 계정 추가」 왼쪽)와 모바일 머리 ⋯ 메뉴에 같은 단추를 둔다(WP-2905).
-  const addGroupButton = (
-    <Button type="button" variant="outline" onClick={() => setNewGroupRequest((n) => n + 1)} data-testid="agent-account-group-add">
+  // 「+ 그룹」 단추 — 계정 탭(WP-2905: 데스크톱 머리와 모바일 머리 ⋯ 메뉴에 같은 단추)과 목록 탭(WP-2955)이 같은 꼴·크기로 쓴다. 눌러 그 탭 표 안에 새 그룹 줄을 연다.
+  const groupButton = (setRequest: (update: (n: number) => number) => void, testId: string) => (
+    <Button type="button" variant="outline" onClick={() => setRequest((n) => n + 1)} data-testid={testId}>
       + 그룹
     </Button>
   );
+  const addGroupButton = groupButton(setNewGroupRequest, 'agent-account-group-add');
+  const listGroupButton = groupButton(setListGroupRequest, 'agent-group-add');
 
   return (
     <SettingsPage
@@ -77,17 +86,27 @@ export default function AgentManagementPage() {
               <Plus />
             </HeaderIconAction>
           </span>
+        ) : tab === 'list' ? (
+          <span data-help="agents.list.create" className="contents">
+            <HeaderIconAction label="새 에이전트" onClick={() => setCreateOpen(true)} data-testid="new-agent-trigger">
+              <Plus />
+            </HeaderIconAction>
+          </span>
         ) : undefined
       }
       mobileActions={
-        tab === 'accounts' ? addGroupButton : undefined
+        tab === 'accounts' ? addGroupButton : tab === 'list' ? listGroupButton : undefined
       }
       actions={
         /* 헤더 주 액션 — size 미지정(default). 04-components §E 규정(#744/#747). 탭마다 다른 도움말 절로 잇는다(글자 data-help — 파일 머리 주석). */
         tab === 'list' ? (
-          <Button onClick={() => setCreateOpen(true)} data-testid="new-agent-trigger" data-help="agents.list.create">
-            + 새 에이전트
-          </Button>
+          <>
+            {/* 「+ 그룹」 — 「+ 새 에이전트」 왼쪽의 테두리 단추(계정 탭과 같다). 눌러 목록 표의 새 그룹 줄을 연다(WP-2955). */}
+            {listGroupButton}
+            <Button onClick={() => setCreateOpen(true)} data-testid="new-agent-trigger" data-help="agents.list.create">
+              + 새 에이전트
+            </Button>
+          </>
         ) : tab === 'locations' ? (
           <Button onClick={() => setCreateOpen(true)} data-testid="agent-location-new" data-help="agents.locations.create">
             + 실행 환경 추가
@@ -111,6 +130,8 @@ export default function AgentManagementPage() {
           navigate(TABS[v as AgentTab].path);
         }}
       >
+        {/* 탭 줄 — 오른쪽 끝에 「개인 비서 표시」(목록 탭만). 탭 목록과 같은 줄에 둬 표 위 도구 줄을 없앤다(WP-2955). */}
+        <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
         <TabsList aria-label="에이전트 화면">
           <TabsTrigger value="list" data-testid="agent-tab-list" data-help="agents.list">
             목록
@@ -122,9 +143,25 @@ export default function AgentManagementPage() {
             계정
           </TabsTrigger>
         </TabsList>
+        {tab === 'list' ? (
+          <div className="flex h-8 items-center gap-2" data-help="agents.list.personal">
+            <Switch
+              id="include-personal"
+              checked={includePersonal}
+              onCheckedChange={setIncludePersonal}
+              // 32×18 스위치 — 터치에서는 눌림 영역을 넓힌다(WP-734).
+              className={HIT_AREA_COARSE_TIGHT}
+              data-testid="include-personal-toggle"
+            />
+            <Label htmlFor="include-personal" className="text-sm text-muted-foreground">
+              개인 비서 표시
+            </Label>
+          </div>
+        ) : null}
+        </div>
       </Tabs>
       {tab === 'list' ? (
-        <AgentListTab createOpen={createOpen} onCreateOpenChange={setCreateOpen} />
+        <AgentListTab createOpen={createOpen} onCreateOpenChange={setCreateOpen} includePersonal={includePersonal} newGroupRequest={listGroupRequest} />
       ) : tab === 'locations' ? (
         <AgentLocationsTab createOpen={createOpen} onCreateOpenChange={setCreateOpen} />
       ) : (

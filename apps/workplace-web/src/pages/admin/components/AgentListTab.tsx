@@ -17,13 +17,10 @@ import { buildGroupedRows, groupPositionText, moveByInGroups, moveInGroupedRows 
 import { SortableTable } from '@/components/sortable/SortableTable';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
-import { Label } from '@/components/ui/label';
-import { Switch } from '@/components/ui/switch';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { TableEmptyRow } from '@/components/ui/table-empty';
 import { useSortableItem } from '@/lib/dnd/useSortableItem';
 import { formatDateOnly } from '@/lib/formatters';
-import { HIT_AREA_COARSE_TIGHT } from '@/lib/hitArea';
 import { ROW_ENTRY_LINK_CLASS } from '@/lib/rowEntryLink';
 import { cn } from '@/lib/utils';
 
@@ -44,8 +41,11 @@ import { useWorkspaceAssistant } from '../../../hooks/queries/useAssistant';
 import { type AssistantDesignationBanner, assistantDesignationBanner } from '../../../lib/agentAssistantBanner';
 import type { AgentGroup, AgentResponse } from '../../../types/agent';
 import type { AgentAccountResponse } from '../../../types/agentAccount';
-import { AgentGroupEmptyRow, AgentGroupHeaderRow, GroupNameInput } from './agent-list/AgentGroupHeaderRow';
+import { AgentGroupCreateRow, AgentGroupEmptyRow, AgentGroupHeaderRow } from './agent-list/AgentGroupHeaderRow';
 import { AgentGroupMenu } from './agent-list/AgentGroupMenu';
+import { findHeaderOpener } from './agent-list/findHeaderOpener';
+import { useNewGroupMenuFocus } from './agent-list/useNewGroupMenuFocus';
+import { useNewGroupRow } from './agent-list/useNewGroupRow';
 import { AgentAccountCell, AgentMobileRuntime, AgentRunLocationCell, AgentRunModeCell, AgentRunStateCell, AgentTypeBadge } from './AgentRuntimeCell';
 import { NewAgentDialog } from './NewAgentDialog';
 
@@ -53,6 +53,10 @@ interface Props {
   /** 머리 「+ 새 에이전트」로 여는 창 — 단추는 페이지 머리(AgentManagementPage)에 있다. */
   createOpen: boolean;
   onCreateOpenChange: (open: boolean) => void;
+  /** 개인 비서 표시 여부 — 스위치는 페이지 탭 줄에 있다(WP-2955). */
+  includePersonal: boolean;
+  /** 머리 「+ 그룹」을 누른 횟수 — 값이 바뀔 때마다 새 그룹 줄을 연다(이미 열려 있으면 그대로). 계정 탭과 같은 뜻. */
+  newGroupRequest: number;
 }
 
 /** 공통 비서 지정 배너 문구 — 종류별(WP-2480). enableFirst 는 사용 중지·외부 실행 에이전트만 있어 서버가 지정을 거절하므로 먼저 바꿀 것(사용 켜기, 외부 실행이면 내부로)을 조건을 두어 한 줄로 안내한다. */
@@ -74,11 +78,9 @@ function agentContact(a: AgentResponse): string {
 // 키보드가 멈추지 않을 자리 — 그룹 머리줄(group:<id>·group:none). 비어 있음 줄(empty:*)은 키보드 정지 지점으로 남는다.
 const isGroupHeaderId = (id: string) => id.startsWith('group:');
 
-export function AgentListTab({ createOpen, onCreateOpenChange }: Props) {
+export function AgentListTab({ createOpen, onCreateOpenChange, includePersonal, newGroupRequest }: Props) {
   const navigate = useNavigate();
-  // 개인 비서(자동 생성 AGENT) 포함 여부 토글. 기본 숨김 — 켜면 개인 비서까지 보인다.
-  // 개인 비서는 주인이 관리하므로 관리자 목록에서는 숨기는 것이 기본이다(WP-1361 — WP-1281 의 기본 표시를 되돌림).
-  const [includePersonal, setIncludePersonal] = useState(false);
+  // 개인 비서(자동 생성 AGENT) 포함 여부 — 기본 숨김, 켜면 개인 비서까지 보인다. 주인이 관리하므로 관리자 목록에서는 숨기는 것이 기본이다(WP-1361).
   // 토글로 새 목록을 받는 동안 이전 목록을 둔다 — 표와 공통 비서 배너가 사라졌다 다시 생기지 않게(WP-2480).
   const agents = useAgents(includePersonal, { keepPrevious: true });
   // Works 가 실행하는 AI 의 실행 요약(WP-1255) — 목록 「상태」·「실행 환경」 열(WP-1513)의 상태 알약·처리 중 이슈·실행 위치.
@@ -106,8 +108,8 @@ export function AgentListTab({ createOpen, onCreateOpenChange }: Props) {
   const setGroup = useSetAgentGroup();
   // 끄는 동안만 「그룹 없음」 놓을 자리를 보인다 — 비었어도 끌어 넣을 곳이 있게.
   const [dragging, setDragging] = useState(false);
-  // 「+ 그룹」·「+ 새 그룹…」 이름 입력 — agentId 가 있으면 만든 그룹에 그 에이전트를 넣는다.
-  const [newGroup, setNewGroup] = useState<{ agentId?: number } | null>(null);
+  // 「+ 그룹」·「+ 새 그룹…」 이름 입력 상태·강조(계정 탭과 공용).
+  const { newGroup, openTick, highlightId, open: openNewGroup, close: closeNewGroup, markCreated, withCreateRow } = useNewGroupRow({ request: newGroupRequest, groups });
   const agentById = useMemo(() => new Map((agents.data ?? []).map((x) => [x.id, x])), [agents.data]);
   const regularAgents = useMemo(() => (agents.data ?? []).filter((a) => a.type !== 'PERSONAL'), [agents.data]);
   // 목록의 에이전트가 캐시에 없는 그룹(다른 관리자가 만든 것)을 가리키면 그룹 목록을 다시 받는다(상세와 같은 공용 훅).
@@ -265,6 +267,24 @@ export function AgentListTab({ createOpen, onCreateOpenChange }: Props) {
     </>
   );
 
+  // 새 그룹 줄 — 「+ 그룹」·행 ⋯ › 「새 그룹…」이 연다. 행 메뉴로 열었으면 Esc 로 그 행의 ⋯ 단추에 포커스를 돌려주고, 머리 단추로 열었으면 열기 전 포커스로 돌아간다.
+  const agentIdOfNewGroup = newGroup?.ownerId;
+  const createRow = newGroup ? (
+    <AgentGroupCreateRow
+      key="group-create-row"
+      focusKey={openTick}
+      onCancel={closeNewGroup}
+      returnFocusTo={
+        agentIdOfNewGroup != null
+          ? () => document.querySelector<HTMLElement>(`[data-testid="agent-menu-${agentIdOfNewGroup}"]`)
+          : () => findHeaderOpener(['agent-group-add', 'mobile-header-more']) ?? null
+      }
+      onSubmit={async (name) => {
+        const created = await createGroup.mutateAsync({ name, agentId: newGroup.ownerId });
+        markCreated(created.id);
+      }}
+    />
+  ) : null;
   return (
     // 탭 본문 전체가 「목록」 도움말 절로 이어진다(WP-1507) — 더 좁은 칸(개인 비서 표시)은 안쪽에서 덮는다.
     <div className="space-y-6" data-help="agents.list">
@@ -280,35 +300,6 @@ export function AgentListTab({ createOpen, onCreateOpenChange }: Props) {
         </div>
       ) : null}
 
-      {/* 개인 비서 표시 토글 — 켜면 구성원이 만든 개인 비서까지 목록에 보인다. */}
-      <div className="flex flex-wrap items-start justify-end gap-2" data-help="agents.list.personal">
-        {newGroup ? (
-          <GroupNameInput
-            onCancel={() => setNewGroup(null)}
-            onSubmit={async (name) => {
-              await createGroup.mutateAsync({ name, agentId: newGroup.agentId });
-              setNewGroup(null);
-            }}
-          />
-        ) : null}
-        <Button type="button" variant="outline" size="sm" data-testid="agent-group-add" onClick={() => setNewGroup({})}>
-          + 그룹
-        </Button>
-        <div className="flex h-8 items-center gap-2">
-        <Switch
-          id="include-personal"
-          checked={includePersonal}
-          onCheckedChange={setIncludePersonal}
-          // 32×18 스위치 — 터치에서는 눌림 영역을 넓힌다(WP-734).
-          className={HIT_AREA_COARSE_TIGHT}
-          data-testid="include-personal-toggle"
-        />
-        <Label htmlFor="include-personal" className="text-sm text-muted-foreground">
-          개인 비서 표시
-        </Label>
-        </div>
-      </div>
-
       <div className="rounded-md border">
         <SortableTable
           rowIds={rowIds}
@@ -318,22 +309,23 @@ export function AgentListTab({ createOpen, onCreateOpenChange }: Props) {
           onDragStart={() => setDragging(true)}
           onDragEnd={() => setDragging(false)}
         >
-        <Table aria-label="에이전트 목록">
+        {/* 아주 넓은 화면(xl)만 칸 너비를 고정 비율로(table-fixed) — 긴 이름·사유가 옆 칸을 밀지 않게(계정 탭과 같은 처리). */}
+        <Table aria-label="에이전트 목록" className="break-keep xl:table-fixed">
           <TableHeader>
             <TableRow>
               {/* 손잡이 칸 — 좁은 폭(md 미만)은 끌기가 스크롤과 겹쳐 숨기고 ⋯ 메뉴가 대신한다. */}
               <TableHead className="hidden w-8 md:table-cell">
                 <span className="sr-only">순서</span>
               </TableHead>
-              <TableHead>에이전트</TableHead>
+              <TableHead className="xl:w-[30%]">에이전트</TableHead>
               {/* 폭별 열(WP-2762) — 768~1279px 은 에이전트·실행 방식·상태, 1280px~ 에 계정·실행 환경, 1536px~ 에 생성일.
                   모바일(768 미만)은 에이전트 칸 안 오른쪽에 상태·유형·실행 방식을 두 줄로 모은다. 「아이디」 열은 에이전트 칸 둘째 줄로 합쳤다. */}
-              <TableHead className="hidden md:table-cell">실행 방식</TableHead>
+              <TableHead className="hidden md:table-cell xl:w-[15%]">실행 방식</TableHead>
               {/* 묶인 AI 계정 이름(WP-1513) — 어느 계정으로 도는지 상세에 들어가지 않고 본다. */}
-              <TableHead className="hidden xl:table-cell">계정</TableHead>
-              <TableHead className="hidden md:table-cell">상태</TableHead>
-              <TableHead className="hidden xl:table-cell">실행 환경</TableHead>
-              <TableHead className="hidden 2xl:table-cell">생성일</TableHead>
+              <TableHead className="hidden xl:table-cell xl:w-[15%]">계정</TableHead>
+              <TableHead className="hidden md:table-cell xl:w-[15%]">상태</TableHead>
+              <TableHead className="hidden xl:table-cell xl:w-[15%]">실행 환경</TableHead>
+              <TableHead className="hidden 2xl:table-cell 2xl:w-[10%]">생성일</TableHead>
               <TableHead className="w-14">
                 <span className="sr-only">메뉴</span>
               </TableHead>
@@ -352,20 +344,24 @@ export function AgentListTab({ createOpen, onCreateOpenChange }: Props) {
                   목록을 불러오지 못했습니다
                 </TableCell>
               </TableRow>
-            ) : isEmpty ? (
+            ) : isEmpty && groups.length === 0 ? (
+              // 에이전트·그룹이 모두 없을 때만 「에이전트 없음」 — 그룹만 있으면 머리줄·「비어 있음」을 그려 방금 만든 그룹이 보이게 한다(계정 탭과 같다).
+              <>
+              {createRow}
               <TableEmptyRow
                 colSpan={COLUMN_COUNT}
                 message="에이전트 없음"
                 emptyAction={
                   hasHiddenPersonal ? (
                     <span data-testid="agent-personal-hint" className="text-xs">
-                      개인 비서는 「개인 비서 표시」를 켜면 보여요.
+                      개인 비서는 「개인 비서 표시」를 켜면 보입니다.
                     </span>
                   ) : undefined
                 }
               />
+              </>
             ) : (
-              rows.map((row) => {
+              withCreateRow([...rows.map((row) => {
                 if (row.kind === 'header') {
                   const idx = groups.findIndex((g) => g.id === row.groupId);
                   return (
@@ -379,6 +375,7 @@ export function AgentListTab({ createOpen, onCreateOpenChange }: Props) {
                       droppable={row.id !== 'group:personal'}
                       isFirst={idx === 0}
                       isLast={idx === groups.length - 1}
+                      highlighted={row.groupId != null && row.groupId === highlightId}
                       onMove={onMoveGroup}
                       onRename={(id, name) => renameGroup.mutateAsync({ id, name })}
                       onDelete={(id) => deleteGroup.mutate(id)}
@@ -399,7 +396,7 @@ export function AgentListTab({ createOpen, onCreateOpenChange }: Props) {
                     groups={groups}
                     onMoveBy={onMoveBy}
                     onSetGroup={(groupId) => setGroup.mutate({ userId: a.id, groupId })}
-                    onNewGroup={() => setNewGroup({ agentId: a.id })}
+                    onNewGroup={() => openNewGroup(a.id)}
                     // WP-2529: 행은 포커스 대상(tabindex·aria-label)이 아니다 — 마우스는 행 클릭,
                     // 키보드·스크린 리더는 이름 링크가 진입점(RoleListPage 와 같은 방식)
                     onOpen={() => navigate(`/settings/agents/${a.id}`)}
@@ -407,7 +404,19 @@ export function AgentListTab({ createOpen, onCreateOpenChange }: Props) {
                     {renderCells(a)}
                   </AgentRow>
                 );
-              })
+              }),
+              // 그룹은 있고 보이는 에이전트가 없을 때 — 「에이전트 없음」 행이 없으니 숨은 개인 비서 안내를 표 끝에 둔다.
+              ...(isEmpty && hasHiddenPersonal
+                ? [
+                    <TableRow key="personal-hint-row" className="hover:bg-transparent">
+                      <TableCell colSpan={COLUMN_COUNT} className="whitespace-normal py-3 text-center text-muted-foreground">
+                        <span data-testid="agent-personal-hint" className="text-xs">
+                          개인 비서는 「개인 비서 표시」를 켜면 보입니다.
+                        </span>
+                      </TableCell>
+                    </TableRow>,
+                  ]
+                : [])], rows, createRow)
             )}
           </TableBody>
         </Table>
@@ -460,6 +469,7 @@ function PlainAgentRow({ agent: a, onOpen, children }: AgentRowProps) {
  */
 function SortableAgentRow({ agent: a, canUp, canDown, groups, onMoveBy, onSetGroup, onNewGroup, onOpen, children }: AgentRowProps) {
   const { attributes, listeners, setNodeRef, setActivatorNodeRef, transform, transition, isDragging } = useSortableItem({ id: String(a.id) });
+  const newGroupFocus = useNewGroupMenuFocus(onNewGroup);
   return (
     <TableRow
       ref={setNodeRef}
@@ -489,7 +499,7 @@ function SortableAgentRow({ agent: a, canUp, canDown, groups, onMoveBy, onSetGro
               <MoreHorizontal className="size-4" />
             </Button>
           </DropdownMenuTrigger>
-          <DropdownMenuContent align="end" onClick={(e) => e.stopPropagation()}>
+          <DropdownMenuContent align="end" onClick={(e) => e.stopPropagation()} onCloseAutoFocus={newGroupFocus.onCloseAutoFocus}>
             <DropdownMenuItem disabled={!canUp} onSelect={() => onMoveBy(a.id, -1)} data-testid={`agent-move-up-${a.id}`}>
               <ArrowUp />
               위로 이동
@@ -500,7 +510,7 @@ function SortableAgentRow({ agent: a, canUp, canDown, groups, onMoveBy, onSetGro
             </DropdownMenuItem>
             {/* 메뉴의 현재 소속은 줄이 놓인 구역(모르는 그룹이면 「그룹 없음」 구역)이 아니라 저장된 소속이다 — 캐시에 없는 그룹 소속이어도
                 「그룹 없음」을 골라 뺄 수 있게(WP-2916 리뷰 후속). */}
-            <AgentGroupMenu itemId={a.id} currentGroupId={a.groupId ?? null} groups={groups} onSelect={onSetGroup} onNewGroup={onNewGroup} />
+            <AgentGroupMenu itemId={a.id} currentGroupId={a.groupId ?? null} groups={groups} onSelect={onSetGroup} onNewGroup={newGroupFocus.onNewGroup} />
           </DropdownMenuContent>
         </DropdownMenu>
       </TableCell>

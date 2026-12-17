@@ -464,7 +464,7 @@ describe('에이전트 목록 — 안내 배너·개인 비서 표시', () => {
   test('개인 비서만 있으면 빈 목록에 「개인 비서 표시」 안내를 보이고, 켜면 개인 비서가 보인다', async () => {
     const personal = agent({ id: 9, username: '__assistant_u1', name: '개인 비서', type: 'PERSONAL', ownerName: '양동희' })
     const { user } = openList((include) => (include ? [personal] : []))
-    expect(await screen.findByTestId('agent-personal-hint')).toHaveTextContent('개인 비서는 「개인 비서 표시」를 켜면 보여요.')
+    expect(await screen.findByTestId('agent-personal-hint')).toHaveTextContent('개인 비서는 「개인 비서 표시」를 켜면 보입니다.')
     await user.click(screen.getByTestId('include-personal-toggle'))
     expect(await screen.findByTestId('agent-row-9')).toBeInTheDocument()
     expect(screen.queryByTestId('agent-personal-hint')).not.toBeInTheDocument()

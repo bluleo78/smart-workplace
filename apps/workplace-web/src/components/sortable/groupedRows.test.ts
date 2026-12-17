@@ -1,7 +1,7 @@
 // 그룹 줄 계산(WP-2916) — 줄 만들기·끌어 놓기·한 칸 이동·자리 안내.
 import { describe, expect, test } from 'vitest';
 
-import { buildGroupedRows, groupPositionText, moveByInGroups, moveInGroupedRows } from './groupedRows';
+import { buildGroupedRows, groupPositionText, moveByInGroups, moveInGroupedRows, newGroupRowIndex } from './groupedRows';
 
 const G = [
   { id: 10, name: '개발' },
@@ -73,18 +73,44 @@ describe('모르는 그룹 소속 보존·머리줄 위로 놓기', () => {
 
   test('unknownGroupAgent_explicitMoveUsesNewGroup', () => {
     const rows = buildGroupedRows([{ id: 1, groupId: 10 }, { id: 3, groupId: 99 }], G, { dragging: true });
-    expect(moveInGroupedRows(rows, '3', 'group:20')).toEqual({ agentIds: [1, 3], groupIds: [10, 20] });
+    // 아래로 끌어 빈 운영 그룹 자리에 놓으면 운영 소속
+    expect(moveInGroupedRows(rows, '3', 'empty:20')).toEqual({ agentIds: [1, 3], groupIds: [10, 20] });
   });
 
-  test('dropOnHeaderFromBelow_landsFirstInThatGroup', () => {
-    // 위로 끌어 운영 머리줄에 놓아도 개발 끝이 아니라 운영 맨 앞이다.
+  test('dropOnHeaderFromBelow_landsLastInPreviousGroup', () => {
+    // 위로 끌어 운영 머리줄에 놓으면 끄는 중 표시처럼 그 머리줄 앞 = 개발 맨 끝
     const rows = buildGroupedRows([{ id: 1, groupId: 10 }, { id: 2, groupId: 20 }, { id: 3, groupId: null }], G, { dragging: false });
-    expect(moveInGroupedRows(rows, '3', 'group:20')).toEqual({ agentIds: [1, 3, 2], groupIds: [10, 20, 20] });
+    expect(moveInGroupedRows(rows, '3', 'group:20')).toEqual({ agentIds: [1, 3, 2], groupIds: [10, 10, 20] });
+  });
+
+  test('dropOnTopHeaderFromBelow_landsFirstInTopGroup', () => {
+    // 앞 그룹이 없는 맨 위 머리줄 — 첫 머리줄 앞 항목은 첫 그룹으로 본다
+    const rows = buildGroupedRows([{ id: 1, groupId: 10 }, { id: 2, groupId: 20 }], G, { dragging: false });
+    expect(moveInGroupedRows(rows, '2', 'group:10')).toEqual({ agentIds: [2, 1], groupIds: [10, 10] });
   });
 
   test('dropOnHeaderFromAbove_landsFirstInThatGroup', () => {
     const rows = buildGroupedRows([{ id: 1, groupId: 10 }, { id: 2, groupId: 20 }], G, { dragging: false });
     expect(moveInGroupedRows(rows, '1', 'group:20')).toEqual({ agentIds: [1, 2], groupIds: [20, 20] });
+  });
+});
+
+describe('newGroupRowIndex', () => {
+  test('beforeUngroupedHeader', () => {
+    const rows = buildGroupedRows([{ id: 1, groupId: null }], G, { dragging: false, personal: [{ id: 9 }] });
+    expect(rows[newGroupRowIndex(rows)].id).toBe('group:none');
+  });
+  test('beforePersonalWhenUngroupedHidden', () => {
+    const rows = buildGroupedRows([{ id: 1, groupId: 10 }], G, { dragging: false, personal: [{ id: 9 }] });
+    expect(rows[newGroupRowIndex(rows)].id).toBe('group:personal');
+  });
+  test('endWhenNoUngroupedNoPersonal', () => {
+    const rows = buildGroupedRows([{ id: 1, groupId: 10 }], G, { dragging: false });
+    expect(newGroupRowIndex(rows)).toBe(rows.length);
+  });
+  test('topWhenNoGroups', () => {
+    const rows = buildGroupedRows([{ id: 1, groupId: null }], [], { dragging: false, personal: [{ id: 9 }] });
+    expect(newGroupRowIndex(rows)).toBe(0);
   });
 });
 

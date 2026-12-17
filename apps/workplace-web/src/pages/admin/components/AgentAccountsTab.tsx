@@ -66,8 +66,11 @@ import { failedWithoutData } from '@/lib/queryFailure';
 import { cn } from '@/lib/utils';
 import type { AgentAccountBoundAgent, AgentAccountGroup, AgentAccountResponse } from '@/types/agentAccount';
 
-import { AgentGroupEmptyRow, AgentGroupHeaderRow, GroupNameInput } from './agent-list/AgentGroupHeaderRow';
+import { AgentGroupCreateRow, AgentGroupEmptyRow, AgentGroupHeaderRow } from './agent-list/AgentGroupHeaderRow';
 import { AgentGroupMenu } from './agent-list/AgentGroupMenu';
+import { findHeaderOpener } from './agent-list/findHeaderOpener';
+import { useNewGroupMenuFocus } from './agent-list/useNewGroupMenuFocus';
+import { useNewGroupRow } from './agent-list/useNewGroupRow';
 import { AgentAccountDialog } from './AgentAccountDialog';
 import { AccountStatusCell, AccountUsagePair, AccountUsageTableCells } from './AgentAccountUsageParts';
 
@@ -147,15 +150,8 @@ export function AgentAccountsTab({ createOpen, onCreateOpenChange, newGroupReque
   const setGroup = useSetAgentAccountGroup().mutate;
   // 끄는 동안만 「그룹 없음」 놓을 자리를 보인다 — 비었어도 끌어 넣을 곳이 있게.
   const [dragging, setDragging] = useState(false);
-  // 「+ 그룹」·「+ 새 그룹…」 이름 입력 — accountId 가 있으면 만든 그룹에 그 계정을 넣는다.
-  const [newGroup, setNewGroup] = useState<{ accountId?: number } | null>(null);
-  // 머리 「+ 그룹」 — 누른 횟수가 바뀌면 입력을 연다(렌더 중 상태 맞추기: 효과 없이 같은 렌더에서 반영). 탭에 들어온 때의 값은 기준으로만 삼는다.
-  const [seenGroupRequest, setSeenGroupRequest] = useState(newGroupRequest);
-  if (newGroupRequest !== seenGroupRequest) {
-    setSeenGroupRequest(newGroupRequest);
-    // 이미 열린 입력(계정 ⋯ › 새 그룹…으로 연 것)이 있으면 그대로 둔다 — 새로 열면 그 계정(accountId)이 빠진다.
-    setNewGroup((cur) => cur ?? {});
-  }
+  // 「+ 그룹」·「+ 새 그룹…」 이름 입력 상태·강조(목록 탭과 공용).
+  const { newGroup, openTick, highlightId, open: onNewGroup, close: closeNewGroup, markCreated, withCreateRow } = useNewGroupRow({ request: newGroupRequest, groups });
   const accountById = useMemo(() => new Map(list.map((a) => [a.id, a])), [list]);
   // 목록의 계정이 캐시에 없는 그룹(다른 관리자가 만든 것)을 가리키면 그룹 목록을 다시 받는다 — 같은 id 묶음은 한 번만(받아도 없으면 반복하지 않게).
   const qc = useQueryClient();
@@ -240,9 +236,8 @@ export function AgentAccountsTab({ createOpen, onCreateOpenChange, newGroupReque
     },
     [groups, reorderGroups],
   );
-  // 줄 메뉴 「그룹 옮기기」·「+ 새 그룹…」 처리기 — 참조를 고정해 메모한 줄이 깨지지 않게 한다(WP-1693).
+  // 줄 메뉴 「그룹 옮기기」 처리기 — 참조를 고정해 메모한 줄이 깨지지 않게 한다(WP-1693).
   const onSetGroup = useCallback((accountId: number, groupId: number | null) => setGroup({ accountId, groupId }), [setGroup]);
-  const onNewGroup = useCallback((accountId: number) => setNewGroup({ accountId }), []);
 
   // 스크린리더 안내 — 집기·자리 위·놓기·취소를 계정 이름(라벨)과 자리(머리줄이 있으면 「개발 그룹 2번째 자리」)로 알린다.
   const accessibility = useMemo(() => {
@@ -291,20 +286,30 @@ export function AgentAccountsTab({ createOpen, onCreateOpenChange, newGroupReque
       },
     });
 
+  // 새 그룹 줄 — 「+ 그룹」·행 ⋯ › 「새 그룹…」이 연다. 행 메뉴로 열었으면 Esc 로 그 행의 ⋯ 단추에 포커스를 돌려주고, 머리 단추로 열었으면 열기 전 포커스로 돌아간다.
+  const accountIdOfNewGroup = newGroup?.ownerId;
+  const createRow = newGroup ? (
+    <AgentGroupCreateRow
+      key="group-create-row"
+      focusKey={openTick}
+      testIdPrefix={TEST_ID_PREFIX}
+      nameCellClass={NAME_CELL_CLASS}
+      spacerClasses={SPACER_CLASSES}
+      onCancel={closeNewGroup}
+      returnFocusTo={
+        accountIdOfNewGroup != null
+          ? () => document.querySelector<HTMLElement>(`[data-testid="agent-account-menu-${accountIdOfNewGroup}"]`)
+          : () => findHeaderOpener(['agent-account-group-add', 'mobile-header-more']) ?? null
+      }
+      onSubmit={async (name) => {
+        const created = await createGroup.mutateAsync({ name, accountId: newGroup.ownerId });
+        markCreated(created.id);
+      }}
+    />
+  ) : null;
   return (
     // 탭 본문 전체가 「계정」 도움말 절로 이어진다(WP-1507). 줄 메뉴·대화상자는 각자 더 좁은 절을 단다.
     <div className="space-y-6" data-help="agents.accounts">
-      {/* 새 그룹 이름 입력 — 머리 「+ 그룹」이나 줄 메뉴 「+ 새 그룹…」이 연다. Enter 저장·Esc 취소, 이름 중복이면 입력 아래 문구. */}
-      {newGroup ? (
-        <GroupNameInput
-          testIdPrefix={TEST_ID_PREFIX}
-          onCancel={() => setNewGroup(null)}
-          onSubmit={async (name) => {
-            await createGroup.mutateAsync({ name, accountId: newGroup.accountId });
-            setNewGroup(null);
-          }}
-        />
-      ) : null}
       <div className="rounded-md border">
         {/* 아주 넓은 화면(xl)만 칸 너비를 고정 비율로(table-fixed) — 긴 이름·이유가 옆 칸을 밀지 않게.
             그보다 좁은 표(md~lg, 본문 폭 700px 안팎)에서 고정 비율이면 유형 배지가 옆 칸을 덮어, 유형 칸을 숨기고(배지는 이름 옆) 자동 배치로 둔다.
@@ -362,12 +367,15 @@ export function AgentAccountsTab({ createOpen, onCreateOpenChange, newGroupReque
               <TableSkeletonRows columns={COLUMNS} rows={3} />
             ) : list.length === 0 && groups.length === 0 ? (
               // 계정·그룹이 모두 없을 때만 「계정 없음」 — 계정이 0개여도 그룹이 있으면 머리줄·「비어 있음」을 그려 이름 바꾸기·삭제에 닿게 한다(WP-2905 리뷰).
-              <TableEmptyRow colSpan={COLUMNS} message="계정 없음" />
+              <>
+                {createRow}
+                <TableEmptyRow colSpan={COLUMNS} message="계정 없음" />
+              </>
             ) : (
               // 처리기는 setState·useCallback 로 고정한 것을 넘긴다(참조 고정) — 줄마다 새 함수를 만들면 메모한 줄이 늘 다시 그려진다(WP-1693).
               // 줄에는 갈 수 있는지(불리언)와 소속(숫자·null)만 내린다.
               <SortableContext items={rowIds} strategy={verticalListSortingStrategy}>
-                {rows.map((row) => {
+                {withCreateRow(rows.map((row) => {
                   if (row.kind === 'header') {
                     const idx = groups.findIndex((g) => g.id === row.groupId);
                     return (
@@ -381,6 +389,7 @@ export function AgentAccountsTab({ createOpen, onCreateOpenChange, newGroupReque
                         droppable
                         isFirst={idx === 0}
                         isLast={idx === groups.length - 1}
+                        highlighted={row.groupId != null && row.groupId === highlightId}
                         noun="계정"
                         testIdPrefix={TEST_ID_PREFIX}
                         spacerClasses={SPACER_CLASSES}
@@ -422,7 +431,7 @@ export function AgentAccountsTab({ createOpen, onCreateOpenChange, newGroupReque
                       onNewGroup={onNewGroup}
                     />
                   );
-                })}
+                }), rows, createRow)}
               </SortableContext>
             )}
           </TableBody>
@@ -590,6 +599,7 @@ const AccountMenu = memo(function AccountMenu({
   onEdit: AccountAction;
   onDelete: AccountAction;
 } & AccountOrderProps) {
+  const newGroupFocus = useNewGroupMenuFocus(() => onNewGroup(a.id));
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
@@ -604,7 +614,7 @@ const AccountMenu = memo(function AccountMenu({
         </Button>
       </DropdownMenuTrigger>
       {/* 메뉴는 포털로 그려져 줄 밖에 있다 — 열린 메뉴 항목을 만질 때도 같은 절이 보이게 메뉴에도 단다(WP-1507). */}
-      <DropdownMenuContent align="end" data-help="agents.accounts.menu">
+      <DropdownMenuContent align="end" data-help="agents.accounts.menu" onCloseAutoFocus={newGroupFocus.onCloseAutoFocus}>
         <DropdownMenuItem onSelect={() => onEdit(a)} data-testid={`agent-account-edit-${a.id}`}>
           수정
         </DropdownMenuItem>
@@ -624,7 +634,7 @@ const AccountMenu = memo(function AccountMenu({
           currentGroupId={groupId}
           groups={groups}
           onSelect={(gid) => onSetGroup(a.id, gid)}
-          onNewGroup={() => onNewGroup(a.id)}
+          onNewGroup={newGroupFocus.onNewGroup}
         />
         <DropdownMenuSeparator />
         <DropdownMenuItem variant="destructive" onSelect={() => onDelete(a)} data-testid={`agent-account-delete-${a.id}`}>

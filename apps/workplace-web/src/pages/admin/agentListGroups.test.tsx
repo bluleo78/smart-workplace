@@ -1,6 +1,6 @@
 // 설정 › 에이전트 › 목록 탭의 그룹(WP-2916) — 머리줄·개수·빈 그룹 줄, 그룹 만들기·이름 바꾸기·순서·삭제, 에이전트 ⋯ 메뉴의 그룹 옮기기,
 // 저장 실패 되돌리기, 개인 비서 구역. 끌기 자체(포인터 좌표)는 jsdom 이 잴 수 없어 순수 함수(groupedRows.test.ts)가 지킨다.
-import { screen, waitFor, within } from '@testing-library/react'
+import { act, screen, waitFor, within } from '@testing-library/react'
 import { http, HttpResponse } from 'msw'
 import { beforeEach, expect, test } from 'vitest'
 
@@ -149,6 +149,104 @@ test('addGroup_enterCreates_escCancels', async () => {
   await waitFor(() => expect(screen.queryByTestId('agent-group-name-input')).toBeNull())
 })
 
+test('listGroupAdd_inPageHeader_opensCreateRowBeforeUngrouped', async () => {
+  const { user } = render({ agents: grouped, groups: twoGroups })
+  await screen.findByTestId('agent-row-3')
+  await user.click(screen.getByTestId('agent-group-add'))
+  const row = await screen.findByTestId('agent-group-create-row')
+  expect(row.nextElementSibling).toBe(screen.getByTestId('agent-group-header-none'))
+  expect(screen.getByTestId('agent-group-name-input')).toHaveFocus()
+})
+
+test('listGroupAdd_escape_returnsFocusToHeaderButton', async () => {
+  const { user } = render()
+  await screen.findByTestId('agent-row-1')
+  await user.click(screen.getByTestId('agent-group-add'))
+  await user.type(await screen.findByTestId('agent-group-name-input'), '{Escape}')
+  expect(screen.queryByTestId('agent-group-name-input')).toBeNull()
+  expect(screen.getByTestId('agent-group-add')).toHaveFocus()
+})
+
+test('groupsWithoutAgents_showsGroupHeaders_notEmptyMessage', async () => {
+  render({ agents: [], groups: twoGroups })
+  expect(await screen.findByTestId('agent-group-header-1')).toBeInTheDocument()
+  expect(screen.queryByText('에이전트 없음')).toBeNull()
+})
+
+test('listGroupAdd_noGroups_createRowFirst', async () => {
+  const { user } = render()
+  await screen.findByTestId('agent-row-1')
+  await user.click(screen.getByTestId('agent-group-add'))
+  const row = await screen.findByTestId('agent-group-create-row')
+  expect(row.parentElement?.firstElementChild).toBe(row)
+})
+
+test('listGroupAdd_twice_keepsInput', async () => {
+  const { user } = render()
+  await screen.findByTestId('agent-row-1')
+  await user.click(screen.getByTestId('agent-group-add'))
+  const input = await screen.findByTestId('agent-group-name-input')
+  await user.type(input, '보')
+  await user.click(screen.getByTestId('agent-group-add'))
+  expect(screen.getByTestId('agent-group-name-input')).toBe(input)
+  expect(input).toHaveValue('보')
+})
+
+test('rowMenuNewGroup_createsWithAgent_andHighlights', async () => {
+  const { user, calls } = render({ agents: grouped, groups: twoGroups })
+  await screen.findByTestId('agent-row-3')
+  await user.click(screen.getByTestId('agent-menu-3'))
+  await openGroupSubmenu(user, 3)
+  await user.click(await screen.findByTestId('agent-move-group-3-new'))
+  await user.type(await screen.findByTestId('agent-group-name-input'), '보안2')
+  // 만든 뒤 다시 받는 그룹 목록에 응답 id(99)의 그룹이 실린다 — 그 머리줄이 강조된다.
+  server.use(http.get('/api/v1/admin/agent-groups', () => HttpResponse.json([...twoGroups, G(99, '보안2')])))
+  await user.click(screen.getByTestId('agent-group-create-submit'))
+  await waitFor(() => expect(calls).toEqual([{ method: 'POST', url: '/admin/agent-groups', body: { name: '보안2', agentId: 3 } }]))
+  await waitFor(() => expect(screen.getByTestId('agent-group-header-99')).toHaveAttribute('data-highlighted', 'true'))
+})
+
+test('rowMenuNewGroup_inputFocusedAndTyping', async () => {
+  const { user } = render({ agents: grouped, groups: twoGroups })
+  await screen.findByTestId('agent-row-3')
+  await user.click(screen.getByTestId('agent-menu-3'))
+  await openGroupSubmenu(user, 3)
+  await user.click(await screen.findByTestId('agent-move-group-3-new'))
+  const input = await screen.findByTestId('agent-group-name-input')
+  await waitFor(() => expect(input).toHaveFocus())
+  // 행 메뉴로 연 직후 입력에 포커스가 있고 타이핑이 입력에 들어가는 흐름을 본다 — 포커스 복귀 막기 자체는 useNewGroupMenuFocus.test.tsx 가 지킨다(jsdom 은 Radix 포커스 뺏김을 재현하지 못한다).
+  await act(async () => { await new Promise((r) => setTimeout(r, 50)) })
+  expect(input).toHaveFocus()
+  await user.keyboard('보안')
+  expect(input).toHaveValue('보안')
+})
+
+test('rowMenuOtherItem_returnsFocusToTrigger', async () => {
+  const { user } = render({ agents: grouped, groups: twoGroups })
+  await screen.findByTestId('agent-row-1')
+  await user.click(screen.getByTestId('agent-menu-1'))
+  await user.click(await screen.findByTestId('agent-move-down-1'))
+  await waitFor(() => expect(screen.getByTestId('agent-menu-1')).toHaveFocus())
+})
+
+test('rowMenuNewGroup_escape_returnsFocusToRowMenu', async () => {
+  const { user } = render({ agents: grouped, groups: twoGroups })
+  await screen.findByTestId('agent-row-3')
+  await user.click(screen.getByTestId('agent-menu-3'))
+  await openGroupSubmenu(user, 3)
+  await user.click(await screen.findByTestId('agent-move-group-3-new'))
+  await screen.findByTestId('agent-group-name-input')
+  await user.keyboard('{Escape}')
+  await waitFor(() => expect(screen.getByTestId('agent-menu-3')).toHaveFocus())
+})
+
+test('runModeCell_isPlainText', async () => {
+  render()
+  const cell = await screen.findByTestId('agent-runtime-cell-1')
+  expect(cell).toHaveTextContent('기본')
+  expect(cell.querySelector('[data-slot="badge"]')).toBeNull()
+})
+
 test('addGroup_duplicate_showsErrorKeepsInput', async () => {
   const { user } = render({ createStatus: 409 })
   await screen.findByTestId('agent-row-1')
@@ -281,4 +379,24 @@ test('headerCells_matchDataRowCellCount', async () => {
   for (const id of ['agent-group-header-1', 'agent-group-header-none', 'agent-group-empty-2']) {
     expect(cls(screen.getByTestId(id))).toEqual(data)
   }
+})
+
+test('groupsWithoutVisibleAgents_hiddenPersonal_showsHintRow', async () => {
+  render({ agents: [agent(9, '개인 비서', null, 'PERSONAL')], groups: twoGroups })
+  expect(await screen.findByTestId('agent-group-header-1')).toBeInTheDocument()
+  expect(await screen.findByTestId('agent-personal-hint')).toHaveTextContent('개인 비서는 「개인 비서 표시」를 켜면 보입니다.')
+  expect(screen.queryByText('에이전트 없음')).toBeNull()
+})
+
+test('rowMenuNewGroup_whileHeaderRowOpen_refocusesInputKeepingText', async () => {
+  const { user } = render({ agents: grouped, groups: twoGroups })
+  await screen.findByTestId('agent-row-3')
+  await user.click(screen.getByTestId('agent-group-add'))
+  const input = await screen.findByTestId('agent-group-name-input')
+  await user.type(input, '보')
+  await user.click(screen.getByTestId('agent-menu-3'))
+  await openGroupSubmenu(user, 3)
+  await user.click(await screen.findByTestId('agent-move-group-3-new'))
+  await waitFor(() => expect(screen.getByTestId('agent-group-name-input')).toHaveFocus())
+  expect(screen.getByTestId('agent-group-name-input')).toHaveValue('보')
 })
