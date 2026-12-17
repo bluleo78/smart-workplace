@@ -142,6 +142,8 @@ function ConversationChildren({
             dragDisabled
             // 대표 메일은 묶음 행과 펼친 목록에 두 번 나온다 — 펼친 쪽은 길게 눌러도 대화 작업 시트를 열지 않는다.
             longPressDisabled
+            // 펼친 쪽 대표 사본은 test id 를 따로(conv-{id}) 두고 aria-current 를 빼 열린 메일이 하나로만 알려지게 한다.
+            repCopy={child.id === m.id}
             className="pl-10"
           />
         ))

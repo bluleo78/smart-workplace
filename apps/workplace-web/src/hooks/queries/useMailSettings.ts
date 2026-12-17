@@ -48,11 +48,18 @@ export function useUpdateMailSettings() {
   });
 }
 
+/** 목록 보기 기본값(WP-2982) — 설정을 못 받았거나 옛 서버가 listView 를 주지 않으면 「한 통씩」. 목록 화면·설정 카드가 같은 값을 쓴다. */
+export const DEFAULT_LIST_VIEW: MailListView = 'MESSAGE';
+
 /**
- * 메일 목록을 어떻게 보여 줄지(WP-2982) — 설정이 아직 로딩 중이거나 실패하면 「한 통씩」(MESSAGE)이다.
- * 그래야 설정을 못 받은 동안에도 목록 요청·행이 지금과 같고, 대화 묶음은 설정이 확인됐을 때만 켜진다.
+ * 메일 목록을 어떻게 보여 줄지(WP-2982). 설정을 받았으면 그 값(listView 를 주지 않는 옛 서버는 「한 통씩」 MESSAGE),
+ * 받는 중이면 undefined — 목록 화면은 이때 목록 요청을 미룬다. 「한 통씩」으로 먼저 받았다가 「대화로 묶기」로 다시 받으면
+ * 첫 진입마다 요청이 두 번 나가고 목록이 한 번 다시 그려진다(설정은 5분 캐시라 같은 세션의 다음 진입은 기다리지 않는다).
+ * 설정 조회가 한 번이라도 실패하거나(재시도 중 포함) 오프라인으로 멈추면 「한 통씩」으로 본다 — 설정 장애·오프라인이 목록을 막지 않게
+ * (오프라인이면 목록 조회도 멈춘 채 보류돼 지금과 같은 「가져오는 중」 안내가 보인다).
  */
-export function useMailListView(): MailListView {
-  const { data } = useMailSettings();
-  return data?.listView ?? 'MESSAGE';
+export function useMailListView(): MailListView | undefined {
+  const { data, isError, failureCount, fetchStatus } = useMailSettings();
+  if (data) return data.listView ?? DEFAULT_LIST_VIEW;
+  return isError || failureCount > 0 || fetchStatus === 'paused' ? DEFAULT_LIST_VIEW : undefined;
 }

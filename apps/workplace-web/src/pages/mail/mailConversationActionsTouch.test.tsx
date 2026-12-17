@@ -153,12 +153,11 @@ test('터치에서 펼친 목록의 대표 메일 사본을 길게 눌러도 대
   await user.click(screen.getByTestId('mail-conv-toggle-3'))
   const children = await screen.findByTestId('mail-conv-children-3')
   // 대표(3)는 묶음 행과 펼친 목록에 두 번 있다 — 펼친 쪽은 길게 누르기 대상이 아니다.
-  const copy = await within(children).findByTestId('mail-row-3')
+  const copy = await within(children).findByTestId('mail-row-conv-3')
   fireEvent.contextMenu(copy)
   await act(() => vi.advanceTimersByTimeAsync(600))
   expect(screen.queryByTestId('message-action-sheet')).not.toBeInTheDocument()
   // 묶음 행 자신은 그대로 시트를 연다.
-  const rows = screen.getAllByTestId('mail-row-3')
-  fireEvent.contextMenu(rows.find((el) => !children.contains(el)) as HTMLElement)
+  fireEvent.contextMenu(screen.getByTestId('mail-row-3'))
   expect(await screen.findByTestId('message-action-sheet')).toBeInTheDocument()
 })

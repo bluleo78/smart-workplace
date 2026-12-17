@@ -8,7 +8,7 @@ import { Button } from '@/components/ui/button';
 import { Label } from '@/components/ui/label';
 import { RadioGroup, RadioGroupItem } from '@/components/ui/radio-group';
 import { Skeleton } from '@/components/ui/skeleton';
-import { useMailListView, useMailSettings, useUpdateMailSettings } from '@/hooks/queries/useMailSettings';
+import { DEFAULT_LIST_VIEW, useMailListView, useMailSettings, useUpdateMailSettings } from '@/hooks/queries/useMailSettings';
 import type { MailListView } from '@/types/mailSettings';
 
 /** 고를 수 있는 목록 보기 — 화면 순서(한 통씩 → 대화로 묶기)와 문구. testId 는 마지막 조각(message·conversation). */
@@ -23,7 +23,8 @@ const isListView = (v: string): v is MailListView => OPTIONS.some((o) => o.value
 export function MailListViewCard() {
   const settings = useMailSettings();
   // 옛 서버는 listView 를 주지 않는다 — useMailListView 가 기본(한 통씩)으로 채워 선택이 비거나 제어 상태가 바뀌지 않게 한다.
-  const current = useMailListView();
+  // 받는 중(undefined)에는 선택지를 그리지 않지만(스켈레톤) 타입상 기본으로 채운다.
+  const current = useMailListView() ?? DEFAULT_LIST_VIEW;
   const update = useUpdateMailSettings();
   const baseId = useId();
 

@@ -107,8 +107,8 @@ test('화살표를 누르면 4통이 최신 위로 펼쳐지고 보낸편지함 
   const toggle = await screen.findByTestId('mail-conv-toggle-3')
   await user.click(toggle)
   const children = await screen.findByTestId('mail-conv-children-3')
-  await waitFor(() => expect(within(children).getAllByTestId(/^mail-row-\d+$/)).toHaveLength(4))
-  expect(within(children).getAllByTestId(/^mail-row-\d+$/).map((el) => el.dataset.testid)).toEqual(['mail-row-4', 'mail-row-3', 'mail-row-2', 'mail-row-1'])
+  await waitFor(() => expect(within(children).getAllByTestId(/^mail-row-(conv-)?\d+$/)).toHaveLength(4))
+  expect(within(children).getAllByTestId(/^mail-row-(conv-)?\d+$/).map((el) => el.dataset.testid)).toEqual(['mail-row-4', 'mail-row-conv-3', 'mail-row-2', 'mail-row-1'])
   expect(conv.last().url.pathname).toBe('/api/v1/mail/messages/3/conversation')
   // 이 메일함(받은편지함) 밖 메일만 메일함 꼬리표.
   expect(within(children).getByTestId('mail-row-folder-4')).toHaveTextContent('보낸편지함')
@@ -177,8 +177,8 @@ test('안 읽은 메일이 있으면 굵게·막대, 모두 읽으면 없다', a
   renderGrouped('/mail/1', [rep({ seen: false }, false)])
   expect(await screen.findByTestId('mail-conv-count-3')).toBeInTheDocument()
   await waitFor(() => expect(screen.queryByTestId('mail-unread-bar-3')).not.toBeInTheDocument())
-  // 같은 id 가 묶음 행과 펼친 목록에 두 번 있다 — 묶음 행이 먼저다.
-  expect(within(screen.getAllByTestId('mail-row-open-3')[0]).getByText('김철수, 이영희, 나')).not.toHaveClass('font-semibold')
+  // 펼친 목록의 대표 사본은 test id 가 따로(conv-3)라 묶음 행 하나만 잡힌다.
+  expect(within(screen.getByTestId('mail-row-open-3')).getByText('김철수, 이영희, 나')).not.toHaveClass('font-semibold')
 })
 
 test('별표 모아 보기·휴지통·검색에서는 대화로 묶기여도 view 를 보내지 않는다', async () => {
@@ -241,7 +241,7 @@ function seenAwareConversation() {
   )
   return { reads, unreads, conv }
 }
-const boldSender = (children: HTMLElement, id: number, name: string) =>
+const boldSender = (children: HTMLElement, id: number | string, name: string) =>
   within(within(children).getByTestId(`mail-row-open-${id}`)).getByText(name)
 
 test('펼친 목록의 안 읽은 메일을 열어 읽음이 되면 펼침 목록을 다시 받아 굵게가 풀린다', async () => {
@@ -250,15 +250,15 @@ test('펼친 목록의 안 읽은 메일을 열어 읽음이 되면 펼침 목�
   const { user } = renderMail('/mail/1', { handlers: [list.handler, conv.handler, reads.handler, unreads.handler, settings('CONVERSATION').handler, anyDetail] })
   await user.click(await screen.findByTestId('mail-conv-toggle-3'))
   const children = await screen.findByTestId('mail-conv-children-3')
-  await waitFor(() => expect(within(children).getAllByTestId(/^mail-row-\d+$/)).toHaveLength(4))
+  await waitFor(() => expect(within(children).getAllByTestId(/^mail-row-(conv-)?\d+$/)).toHaveLength(4))
   // 열기 전: 안 읽은 3 은 굵게.
-  expect(boldSender(children, 3, '김철수')).toHaveClass('font-semibold')
+  expect(boldSender(children, 'conv-3', '김철수')).toHaveClass('font-semibold')
   const before = conv.calls.length
-  await user.click(within(children).getByTestId('mail-row-open-3'))
+  await user.click(within(children).getByTestId('mail-row-open-conv-3'))
   // 열면 읽음 요청이 가고, 펼침 목록을 다시 받아(두 번째 GET) 3 의 굵게가 풀린다.
   await waitFor(() => expect(reads.calls.length).toBeGreaterThan(0))
   await waitFor(() => expect(conv.calls.length).toBeGreaterThan(before))
-  await waitFor(() => expect(boldSender(screen.getByTestId('mail-conv-children-3'), 3, '김철수')).not.toHaveClass('font-semibold'))
+  await waitFor(() => expect(boldSender(screen.getByTestId('mail-conv-children-3'), 'conv-3', '김철수')).not.toHaveClass('font-semibold'))
 })
 
 test('펼친 메일의 읽음 전환 단추는 그 한 통만 안 읽음으로 바꾸고 펼침·목록을 다시 받는다', async () => {
@@ -267,7 +267,7 @@ test('펼친 메일의 읽음 전환 단추는 그 한 통만 안 읽음으로 �
   const { user } = renderMail('/mail/1', { handlers: [list.handler, conv.handler, reads.handler, unreads.handler, settings('CONVERSATION').handler, anyDetail] })
   await user.click(await screen.findByTestId('mail-conv-toggle-3'))
   const children = await screen.findByTestId('mail-conv-children-3')
-  await waitFor(() => expect(within(children).getAllByTestId(/^mail-row-\d+$/)).toHaveLength(4))
+  await waitFor(() => expect(within(children).getAllByTestId(/^mail-row-(conv-)?\d+$/)).toHaveLength(4))
   // 2 는 읽은 메일 — 단추는 「안 읽음으로 표시」.
   const toggle = within(children).getByTestId('mail-row-toggle-read-2')
   expect(toggle).toHaveAccessibleName('안 읽음으로 표시')
@@ -308,8 +308,8 @@ test('안 읽은 메일만 — 대화의 마지막 안 읽은 메일을 열면 �
   // 연 묶음 행은 유지되지만 안 읽음(굵게·막대)은 아니다.
   expect(await screen.findByTestId('mail-conv-count-3')).toBeInTheDocument()
   await waitFor(() => expect(screen.queryByTestId('mail-unread-bar-3')).not.toBeInTheDocument())
-  // 같은 id 가 묶음 행과 펼친 목록에 두 번 있다 — 묶음 행이 먼저다.
-  expect(within(screen.getAllByTestId('mail-row-open-3')[0]).getByText('김철수, 이영희, 나')).not.toHaveClass('font-semibold')
+  // 펼친 목록의 대표 사본은 test id 가 따로(conv-3)라 묶음 행 하나만 잡힌다.
+  expect(within(screen.getByTestId('mail-row-open-3')).getByText('김철수, 이영희, 나')).not.toHaveClass('font-semibold')
 })
 
 /** 보관 메일함·분류가 켜진 계정 — 읽기 창의 보관·옮기기·분류 단추가 보일 조건. */
@@ -323,7 +323,7 @@ test('펼침에서 연 다른 메일함 메일(보낸편지함 회신)은 읽기
   const { user, location } = renderMail('/mail/1', { handlers: [list.handler, conversationApi().handler, settings('CONVERSATION').handler, anyDetail, ...archiveAndCounts] })
   await user.click(await screen.findByTestId('mail-conv-toggle-3'))
   const children = await screen.findByTestId('mail-conv-children-3')
-  await user.click(await within(children).findByTestId('mail-row-open-3'))
+  await user.click(await within(children).findByTestId('mail-row-open-conv-3'))
   await waitFor(() => expect(location()).toMatch(/messageId=3(&|$)/))
   // 받은편지함 메일 — 지금 보기의 작업이 모두 있다.
   expect(await screen.findByTestId('mail-archive')).toBeInTheDocument()
@@ -362,4 +362,233 @@ test('읽기 창에서 펼친 대화의 메일을 삭제하면 이동이 끝난 
     resetMailMoveQueueForTest()
     vi.useRealTimers()
   }
+})
+
+// ===== 검토 후속(WP-2982) — 대표 한 통 읽음·안 읽은 메일만 사본·첫 진입 목록 보기·펼친 대표 접근성 =====
+
+/**
+ * 서버처럼 도는 대화 — 메일별 읽음을 기억해 목록(대표 = 조건에 맞는 받은편지함 최신 메일, conversation.unread = 대화에 안 읽은 메일이 있는가)과
+ * 펼침에 반영한다. 안 읽은 메일만(unread=true)이면 받은편지함 안 읽은 메일이 없는 대화를 뺀다. failRead 의 메일은 읽음 요청이 실패한다.
+ */
+function liveServer(opts: { seen?: Record<number, boolean>; failRead?: number[] } = {}) {
+  const seen = new Map(thread().map((m) => [m.id, m.seen]))
+  for (const [id, v] of Object.entries(opts.seen ?? {})) seen.set(Number(id), v)
+  const now = () => thread().map((m) => ({ ...m, seen: seen.get(m.id) ?? m.seen }))
+  const idOf = (url: URL) => Number(url.pathname.split('/').at(-2))
+  const reads = record('post', '/api/v1/mail/messages/:id/read', ({ url }) => {
+    if (opts.failRead?.includes(idOf(url))) return HttpResponse.json({ message: 'x' }, { status: 500 })
+    seen.set(idOf(url), true)
+    return new HttpResponse(null, { status: 204 })
+  })
+  const unreads = record('post', '/api/v1/mail/messages/:id/unread', ({ url }) => {
+    seen.set(idOf(url), false)
+    return new HttpResponse(null, { status: 204 })
+  })
+  const conv = record('get', '/api/v1/mail/messages/:id/conversation', () => HttpResponse.json(now()))
+  const list = record('get', LIST, ({ url }) => {
+    if (url.searchParams.get('view') !== 'conversation') return HttpResponse.json([])
+    const t = now()
+    const inbox = t.filter((m) => m.folderId === INBOX_FOLDER && (url.searchParams.get('unread') !== 'true' || !m.seen))
+    if (inbox.length === 0) return HttpResponse.json([])
+    const top = inbox[0]
+    return HttpResponse.json([rep({ id: top.id, seen: top.seen, receivedAt: top.receivedAt }, t.some((m) => !m.seen))])
+  })
+  const handlers = [list.handler, conv.handler, reads.handler, unreads.handler, settings('CONVERSATION').handler, anyDetail]
+  /** 묶음 목록(view=conversation) 요청 수. */
+  const listCalls = () => list.calls.filter((c) => c.url.searchParams.get('view') === 'conversation').length
+  return { reads, unreads, conv, list, handlers, listCalls }
+}
+
+test('묶음 대표(마지막 안 읽은 메일)를 열어 읽으면 목록을 한 번 다시 받아 굵게·막대가 풀린다', async () => {
+  const srv = liveServer()
+  const { user } = renderMail('/mail/1', { handlers: srv.handlers })
+  expect(await screen.findByTestId('mail-unread-bar-3')).toBeInTheDocument()
+  await wait(50)
+  const before = srv.listCalls()
+  await user.click(screen.getByTestId('mail-row-open-3'))
+  await waitFor(() => expect(srv.reads.calls).toHaveLength(1))
+  // 다음 목록 갱신(60초 폴링·변경 알림)을 기다리지 않고 바로 다시 받아 대화 기준 안 읽음이 풀린다.
+  await waitFor(() => expect(screen.queryByTestId('mail-unread-bar-3')).not.toBeInTheDocument())
+  expect(within(screen.getByTestId('mail-row-open-3')).getByText('김철수, 이영희, 나')).not.toHaveClass('font-semibold')
+  // 한 번만 — 같은 전환에 목록 요청이 겹치지 않는다.
+  await wait(100)
+  expect(srv.listCalls() - before).toBe(1)
+})
+
+test('펼친 목록의 대표 사본을 읽음 전환해도 목록 요청은 한 번이다', async () => {
+  const srv = liveServer()
+  const { user } = renderMail('/mail/1', { handlers: srv.handlers })
+  await user.click(await screen.findByTestId('mail-conv-toggle-3'))
+  const children = await screen.findByTestId('mail-conv-children-3')
+  const toggle = await within(children).findByTestId('mail-row-toggle-read-conv-3')
+  expect(toggle).toHaveAccessibleName('읽음으로 표시')
+  await wait(50)
+  const before = srv.listCalls()
+  await user.click(toggle)
+  await waitFor(() => expect(srv.reads.calls).toHaveLength(1))
+  expect(srv.reads.last().url.pathname).toBe('/api/v1/mail/messages/3/read')
+  await waitFor(() => expect(screen.queryByTestId('mail-unread-bar-3')).not.toBeInTheDocument())
+  await wait(100)
+  expect(srv.listCalls() - before).toBe(1)
+})
+
+test('읽은 대화의 대표를 읽기 창에서 안 읽음으로 표시하면 묶음 행이 바로 안 읽음이 된다', async () => {
+  // 대화 전부 읽음 — 대표를 열어도 읽음 요청이 없다.
+  const srv = liveServer({ seen: { 3: true } })
+  const { user } = renderMail('/mail/1', { handlers: srv.handlers })
+  await user.click(await screen.findByTestId('mail-row-open-3'))
+  expect(screen.queryByTestId('mail-unread-bar-3')).not.toBeInTheDocument()
+  await user.click(await screen.findByTestId('mail-mark-unread'))
+  await waitFor(() => expect(srv.unreads.calls).toHaveLength(1))
+  expect(await screen.findByTestId('mail-unread-bar-3')).toBeInTheDocument()
+})
+
+test('안 읽은 메일만 — 대표를 읽어도 다른 메일함에 안 읽은 메일이 남은 대화는 남은 묶음 행이 안 읽음 그대로다', async () => {
+  // 받은편지함의 안 읽은 메일은 대표 3 뿐, 보낸편지함 4 는 안 읽음 — 3 을 읽으면 서버는 이 대화를 「안 읽은 메일만」 목록에서 빼지만
+  // 대화(모든 메일함 기준)에는 안 읽은 메일이 남는다. 한 통 읽음으로 대화 전체를 읽음으로 보이면 안 된다.
+  const srv = liveServer({ seen: { 4: false } })
+  const { user, queryClient } = renderMail('/mail/1?unread=true', { handlers: srv.handlers })
+  expect(await screen.findByTestId('mail-unread-bar-3')).toBeInTheDocument()
+  await user.click(screen.getByTestId('mail-row-open-3'))
+  await waitFor(() => expect(srv.reads.calls).toHaveLength(1))
+  const before = srv.list.calls.length
+  await act(() => queryClient.refetchQueries({ type: 'active' }))
+  await waitFor(() => expect(srv.list.calls.length).toBeGreaterThan(before))
+  await wait(100)
+  // 연 묶음 행은 유지 사본으로 남고, 대화에 안 읽은 메일(4)이 있으니 안 읽음 막대도 남는다.
+  expect(screen.getByTestId('mail-conv-count-3')).toBeInTheDocument()
+  expect(screen.getByTestId('mail-unread-bar-3')).toBeInTheDocument()
+})
+
+test('안 읽은 메일만 — 묶음 읽음 전환이 일부만 실패하면 대화 전체 읽음 사본을 되돌린다', async () => {
+  // 2·3 이 안 읽음이고 2 의 읽음만 실패 — 서버의 그 대화는 여전히 안 읽음이고 대표가 2 로 바뀐다.
+  const srv = liveServer({ seen: { 2: false }, failRead: [2] })
+  const { user } = renderMail('/mail/1?unread=true', { handlers: srv.handlers })
+  expect(await screen.findByTestId('mail-unread-bar-3')).toBeInTheDocument()
+  await user.click(screen.getByTestId('mail-row-toggle-read-3'))
+  expect(await screen.findByText('1통의 읽음 상태를 바꾸지 못했어요')).toBeInTheDocument()
+  // 대표 2 의 묶음 행이 서버 값(안 읽음)으로 보이고, 「대화 전부 읽음」이라는 대표 3 사본은 남지 않는다.
+  expect(await screen.findByTestId('mail-conv-count-2')).toBeInTheDocument()
+  expect(screen.getByTestId('mail-unread-bar-2')).toBeInTheDocument()
+  await waitFor(() => expect(screen.queryByTestId('mail-row-3')).not.toBeInTheDocument())
+})
+
+test('대화로 묶기 사용자는 첫 진입에 설정을 받은 뒤 묶음 목록 한 번만 받는다(한 통씩 요청 없음)', async () => {
+  const list = record('get', LIST, ({ url }) => HttpResponse.json(url.searchParams.get('view') === 'conversation' ? [rep()] : thread()))
+  // 설정 응답이 늦게 온다 — 그동안 「한 통씩」으로 먼저 받으면 안 된다.
+  const set = record('get', '/api/v1/mail/settings', async () => {
+    await new Promise((r) => setTimeout(r, 150))
+    return HttpResponse.json(createMailSettings({ listView: 'CONVERSATION' }))
+  })
+  renderMail('/mail/1', { handlers: [list.handler, set.handler, conversationApi().handler] })
+  expect(await screen.findByTestId('mail-conv-count-3')).toBeInTheDocument()
+  await wait(100)
+  expect(list.calls.map((c) => c.url.searchParams.get('view'))).toEqual(['conversation'])
+  // 기다리는 동안 빈 목록 안내가 비치지 않았다 — 한 통씩 행(2·1)도 그린 적이 없다.
+  expect(screen.queryByTestId('mail-row-2')).not.toBeInTheDocument()
+})
+
+test('설정을 불러오지 못하면 목록은 한 통씩으로 받는다', async () => {
+  const list = record('get', LIST, () => HttpResponse.json(thread().filter((m) => m.folderId === INBOX_FOLDER)))
+  const set = record('get', '/api/v1/mail/settings', () => HttpResponse.json({ message: 'x' }, { status: 500 }))
+  renderMail('/mail/1', { handlers: [list.handler, set.handler] })
+  expect(await screen.findByTestId('mail-row-3')).toBeInTheDocument()
+  expect(list.calls.length).toBeGreaterThan(0)
+  for (const c of list.calls) expect(c.url.searchParams.has('view')).toBe(false)
+})
+
+test('옛 서버(listView 없음) 설정이면 한 통씩으로 받는다', async () => {
+  const list = record('get', LIST, () => HttpResponse.json(thread().filter((m) => m.folderId === INBOX_FOLDER)))
+  const legacy = { ...createMailSettings(), listView: undefined }
+  const set = record('get', '/api/v1/mail/settings', () => HttpResponse.json(legacy))
+  renderMail('/mail/1', { handlers: [list.handler, set.handler] })
+  expect(await screen.findByTestId('mail-row-3')).toBeInTheDocument()
+  await waitFor(() => expect(set.calls.length).toBeGreaterThan(0))
+  for (const c of list.calls) expect(c.url.searchParams.has('view')).toBe(false)
+})
+
+test('묶음 행을 열고 펼치면 열린 메일 표시(aria-current)는 묶음 행 하나이고 펼친 대표 사본은 test id 가 따로다', async () => {
+  const { user, location } = renderGrouped()
+  await user.click(await screen.findByTestId('mail-row-open-3'))
+  await waitFor(() => expect(location()).toMatch(/messageId=3(&|$)/))
+  const children = await screen.findByTestId('mail-conv-children-3')
+  const copy = await within(children).findByTestId('mail-row-open-conv-3')
+  // 같은 test id 가 둘 생기지 않는다.
+  expect(screen.getAllByTestId('mail-row-3')).toHaveLength(1)
+  expect(screen.getAllByTestId('mail-row-open-3')).toHaveLength(1)
+  expect(within(children).queryByTestId('mail-row-3')).not.toBeInTheDocument()
+  // aria-current 는 묶음 행에만.
+  expect(screen.getByTestId('mail-row-open-3')).toHaveAttribute('aria-current', 'true')
+  expect(copy).not.toHaveAttribute('aria-current')
+  expect(document.querySelectorAll('[aria-current="true"]')).toHaveLength(1)
+})
+
+test('안 읽은 메일만 — 남긴 대화 행의 마지막 안 읽은 메일을 펼쳐 읽으면 그 행의 안 읽음이 풀린다', async () => {
+  // 대표 3 과 보낸편지함 4 가 안 읽음 — 3 을 열어 읽으면 서버는 대화를 빼고(받은편지함에 안 읽은 메일 없음) 행은 유지 사본으로 남는다(4 때문에 안 읽음).
+  const srv = liveServer({ seen: { 4: false } })
+  const { user, queryClient } = renderMail('/mail/1?unread=true', { handlers: srv.handlers })
+  await user.click(await screen.findByTestId('mail-row-open-3'))
+  await waitFor(() => expect(srv.reads.calls).toHaveLength(1))
+  await act(() => queryClient.refetchQueries({ type: 'active' }))
+  await waitFor(() => expect(screen.getByTestId('mail-unread-bar-3')).toBeInTheDocument())
+  // 펼친 목록에서 4 를 열어 읽는다 — 대화에 안 읽은 메일이 더는 없다.
+  const children = await screen.findByTestId('mail-conv-children-3')
+  await user.click(await within(children).findByTestId('mail-row-open-4'))
+  await waitFor(() => expect(srv.reads.calls).toHaveLength(2))
+  expect(srv.reads.last().url.pathname).toBe('/api/v1/mail/messages/4/read')
+  // 남은 묶음 행은 굵게·막대가 풀리고 읽음 전환은 「안 읽음으로 표시」다.
+  await waitFor(() => expect(screen.queryByTestId('mail-unread-bar-3')).not.toBeInTheDocument())
+  expect(screen.getByTestId('mail-conv-count-3')).toBeInTheDocument()
+  expect(within(screen.getByTestId('mail-row-open-3')).getByText('김철수, 이영희, 나')).not.toHaveClass('font-semibold')
+  expect(screen.getByTestId('mail-row-toggle-read-3')).toHaveAccessibleName('안 읽음으로 표시')
+})
+
+test('안 읽은 메일만 — 대표를 읽어 서버가 같은 대화의 다른 메일을 새 대표로 주면 대화는 한 줄이다', async () => {
+  // 받은편지함의 3·2 가 안 읽음 — 3 을 읽으면 서버는 2 를 대표로 같은 대화를 다시 준다. 옛 대표 3 사본까지 되살리면 두 줄이 된다.
+  const srv = liveServer({ seen: { 2: false } })
+  const { user, queryClient, location } = renderMail('/mail/1?unread=true', { handlers: srv.handlers })
+  await user.click(await screen.findByTestId('mail-row-open-3'))
+  await waitFor(() => expect(srv.reads.calls).toHaveLength(1))
+  await act(() => queryClient.refetchQueries({ type: 'active' }))
+  // 새 대표 2 의 묶음 행(안 읽음)만 남는다.
+  expect(await screen.findByTestId('mail-conv-count-2')).toBeInTheDocument()
+  await waitFor(() => expect(screen.queryByTestId('mail-conv-count-3')).not.toBeInTheDocument())
+  expect(screen.getAllByTestId(/^mail-conv-count-/)).toHaveLength(1)
+  expect(screen.getByTestId('mail-unread-bar-2')).toBeInTheDocument()
+  // 같은 test id·aria-current 가 둘 생기지 않는다.
+  const ids = [...document.querySelectorAll('[data-testid]')].map((el) => el.getAttribute('data-testid'))
+  expect(ids.filter((id, i) => ids.indexOf(id) !== i)).toEqual([])
+  expect(document.querySelectorAll('[aria-current="true"]').length).toBeLessThanOrEqual(1)
+  // 읽기 창은 3 을 그대로 연다(열린 메일 행 정보도 남는다).
+  expect(location()).toMatch(/messageId=3(&|$)/)
+  expect(screenCtx.selected).toMatchObject({ id: 3 })
+})
+
+test('안 읽은 메일만 — C 를 연 뒤 펼친 대화에서 B 를 열어 대화를 다 읽어도 대화는 한 줄이다', async () => {
+  // 받은편지함의 3(C)·2(B) 가 안 읽음 — C 를 열면 새 대표 B 의 묶음 행이 남고, 펼쳐 B 를 읽으면 서버는 대화를 뺀다.
+  // C 를 열 때 남긴 사본(3)과 B 를 읽을 때 남긴 사본(2)이 함께 되살아나면 같은 대화가 두 줄(같은 test id)이 된다.
+  const srv = liveServer({ seen: { 2: false } })
+  const { user, queryClient, location } = renderMail('/mail/1?unread=true', { handlers: srv.handlers })
+  await user.click(await screen.findByTestId('mail-row-open-3'))
+  await waitFor(() => expect(srv.reads.calls).toHaveLength(1))
+  await act(() => queryClient.refetchQueries({ type: 'active' }))
+  expect(await screen.findByTestId('mail-conv-count-2')).toBeInTheDocument()
+  await waitFor(() => expect(screen.queryByTestId('mail-conv-count-3')).not.toBeInTheDocument())
+  // 새 대표 B 의 묶음 행을 펼쳐 B 를 연다.
+  await user.click(screen.getByTestId('mail-conv-toggle-2'))
+  const children = await screen.findByTestId('mail-conv-children-2')
+  await user.click(await within(children).findByTestId('mail-row-open-conv-2'))
+  await waitFor(() => expect(srv.reads.calls).toHaveLength(2))
+  expect(srv.reads.last().url.pathname).toBe('/api/v1/mail/messages/2/read')
+  await waitFor(() => expect(location()).toMatch(/messageId=2(&|$)/))
+  await act(() => queryClient.refetchQueries({ type: 'active' }))
+  await wait(100)
+  // 대화는 묶음 행 한 줄(현재 사본 2)뿐이다.
+  expect(screen.getAllByTestId(/^mail-conv-count-/)).toHaveLength(1)
+  expect(screen.getByTestId('mail-conv-count-2')).toBeInTheDocument()
+  const ids = [...document.querySelectorAll('[data-testid]')].map((el) => el.getAttribute('data-testid'))
+  expect(ids.filter((id, i) => ids.indexOf(id) !== i)).toEqual([])
+  expect(document.querySelectorAll('[aria-current="true"]').length).toBeLessThanOrEqual(1)
+  // 읽기 창은 B 를 그대로 연다.
+  expect(screenCtx.selected).toMatchObject({ id: 2 })
 })

@@ -366,9 +366,9 @@ test.describe('받은편지함', () => {
 
       // 행 오른쪽이 목록 안 — 대표 행과 펼친 메일 행 모두.
       const listBox = (await page.getByTestId('mail-list').boundingBox())!
-      // 펼친 묶음에도 대표 메일(10)이 한 번 더 들어 있어 같은 test id 가 둘이다 — 대표 행은 첫째, 펼친 메일은 묶음 컨테이너 안에서 찾는다.
+      // 펼친 묶음에도 대표 메일(10)이 한 번 더 들어 있다 — 그 사본은 test id 가 따로(mail-row-conv-10)라 묶음 행과 겹치지 않는다.
       const children = page.getByTestId('mail-conv-children-10')
-      const rows = [page.getByTestId('mail-row-10').first(), children.getByTestId('mail-row-12'), children.getByTestId('mail-row-10')]
+      const rows = [page.getByTestId('mail-row-10'), children.getByTestId('mail-row-12'), children.getByTestId('mail-row-conv-10')]
       for (const row of rows) {
         const box = (await row.boundingBox())!
         expect(box.x + box.width).toBeLessThanOrEqual(listBox.x + listBox.width + 0.5)
