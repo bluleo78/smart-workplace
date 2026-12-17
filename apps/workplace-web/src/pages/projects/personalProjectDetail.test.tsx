@@ -1136,6 +1136,7 @@ describe('편집·완료 토글', () => {
     await waitFor(() => expect(api.patches.map((p) => p.body)).toEqual([{ status: 'DONE' }]))
     expect(screen.queryByTestId('personal-task-modal')).not.toBeInTheDocument()
     await waitFor(() => expect(screen.queryByTestId('personal-section-noDue')).not.toBeInTheDocument())
+    expect(screen.getByRole('heading', { level: 2, name: /완료/ })).toBeInTheDocument()
     await user.click(within(screen.getByTestId('personal-section-done')).getByRole('button'))
     const row = await within(screen.getByTestId('personal-section-done')).findByTestId('personal-task-row-1')
     expect(row.querySelector('.line-through')).toHaveTextContent('운동 계획')

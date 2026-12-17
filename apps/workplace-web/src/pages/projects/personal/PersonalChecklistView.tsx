@@ -174,12 +174,12 @@ function PersonalChecklistMain({
       ))}
       {collapsedDone.length > 0 && (
         <section data-testid="personal-section-done">
-          <h2 className={cn('mb-1 px-2', SECTION_TITLE_CLASS)}>
+          <h2 className={cn('px-2', SECTION_TITLE_CLASS)}>
             <button
               type="button"
               onClick={() => setShowDone((v) => !v)}
               aria-expanded={showDone}
-              className={cn('flex items-center gap-1 hover:text-foreground', SECTION_TITLE_CLASS)}
+              className="flex items-center gap-1 hover:text-foreground"
             >
               <ChevronRight className={cn('h-3.5 w-3.5 transition-transform', showDone && 'rotate-90')} />
               완료 {countOf('done', collapsedDone.length)}
