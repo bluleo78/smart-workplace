@@ -26,7 +26,7 @@ const EXCLUDED_NOTICE = '이슈·사이클·마일스톤·버전·저장소 연�
 export function ProjectCreateCopySettings({
   sources, sourceKey, onSourceChange, copyItems, onCopyItemsChange, sourceError, itemsError, triggerRef,
 }: {
-  /** 고를 수 있는 원본 프로젝트(개인 제외, 멤버인 것) — 호출부가 `copySourceProjects` 로 거른다. */
+  /** 고를 수 있는 원본 프로젝트(개인 제외, 멤버인 것 — ADMIN 은 팀·공개 전체) — 호출부가 `copySourceProjects` 로 거른다. */
   sources: readonly ProjectResponse[];
   /** 고른 원본 키 — 안 골랐으면 ''. */
   sourceKey: string;
@@ -89,6 +89,7 @@ export function ProjectCreateCopySettings({
                   id={`project-copy-item-${value}`}
                   checked={copyItems.includes(value)}
                   onCheckedChange={(c) => toggle(value, c === true)}
+                  aria-invalid={itemsError ? true : undefined}
                   aria-describedby={itemsError ? 'project-copy-items-error' : undefined}
                   data-testid={`project-copy-item-${value}`}
                 />
