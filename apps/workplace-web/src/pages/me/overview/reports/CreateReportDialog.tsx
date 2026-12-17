@@ -1,5 +1,5 @@
 // 「보고서 만들기」 창(WP-1486) — 업무 프로파일 카드 머리의 단추가 연다. 종류(일일/주간/월간) → 기간(날짜·주·달) → 저장 위치(읽기 전용)
-// → 「초안 만들기」. 만들기는 202 + 3초 폴링(P15)이라 단추가 「만드는 중…」으로 바뀌고, 끝나면 「다 만들었어요」·「만든 노트 열기」.
+// → 「초안 만들기」. 만들기는 202 + 3초 폴링(P15)이라 단추가 「만드는 중…」으로 바뀌고, 끝나면 「다 만들었습니다」·「만든 노트 열기」.
 // 이 컴포넌트는 창이 닫혀도 카드 안에 그대로 붙어 있어(닫히는 것은 DialogContent 뿐) 폴링이 계속 돌고, 닫힌 채 끝나면 토스트로 알린다.
 // 같은 회차가 있으면(409 REPORT_EXISTS) 「이미 있음 — {제목}」과 열기 / 새로 만들기(force), 이미 만드는 중(409 REPORT_IN_PROGRESS)이면
 // 그 회차를 이어 폴링한다. 비서가 없으면 경고와 함께 단추를 잠근다(P10). 하루 상한(429)은 서버 문구를 창 안에 보인다.
@@ -74,7 +74,7 @@ export function CreateReportDialog({ open, onOpenChange, onOpenSettings }: Creat
   const done = status === 'GENERATED'
   const assistantMissing = settings.data?.assistantAvailable === false
 
-  // 다시 열면 오늘(KST)을 새로 구해 기본 기간을 그 기준으로 되돌리고, 지난 결과(다 만들었어요·이미 있음·오류)를 지워 고르기부터 —
+  // 다시 열면 오늘(KST)을 새로 구해 기본 기간을 그 기준으로 되돌리고, 지난 결과(다 만들었습니다·이미 있음·오류)를 지워 고르기부터 —
   // 만드는 중이면 고른 기간·결과를 그대로 이어 보인다(기간 단추가 잠겨 있다). 렌더 중 조정(이전 open 과 비교)으로 해 effect 안 setState 를 피한다.
   const [wasOpen, setWasOpen] = useState(open)
   if (open !== wasOpen) {
@@ -116,7 +116,7 @@ export function CreateReportDialog({ open, onOpenChange, onOpenSettings }: Creat
         ? { kind, weekStart: periods.WEEKLY, force }
         : { kind, month: periods.MONTHLY, force }
 
-  // 회차가 끝나면 한 번만 알린다 — 열린 창에서 끝나면 창이 「다 만들었어요」를 보이므로 성공 토스트는 닫혀 있을 때만,
+  // 회차가 끝나면 한 번만 알린다 — 열린 창에서 끝나면 창이 「다 만들었습니다」를 보이므로 성공 토스트는 닫혀 있을 때만,
   // 실패는 창이 열려 있어도 토스트(「다시 시도」 액션)로 알리고 창은 다시 고를 수 있는 상태로 돌아간다.
   const finished = report.data
   useEffect(() => {

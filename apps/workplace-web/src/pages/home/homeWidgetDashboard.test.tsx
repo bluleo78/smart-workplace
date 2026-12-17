@@ -422,7 +422,8 @@ test('알림 위젯 — 빈 상태는 제목·설명·「알림 설정」 CTA(/s
 test('대화 위젯 — 빈 상태는 제목·설명·「새 대화」 CTA(/chat/new) 하나를 보인다 (WP-1853)', async () => {
   renderHome(layout(['recent_chats']))
   const empty = await screen.findByTestId('dash-chat-empty')
-  expect(empty).toHaveTextContent('조용합니다 — 새 대화가 없습니다')
+  expect(empty).toHaveTextContent('새 대화가 없습니다')
+  expect(empty).not.toHaveTextContent('조용합니다')
   expect(empty).toHaveTextContent('새 메시지가 오면 여기에 모입니다')
   expect(within(empty).getAllByRole('link')).toHaveLength(1)
   expect(within(empty).getByRole('link', { name: /새 대화/ })).toHaveAttribute('href', '/chat/new')
