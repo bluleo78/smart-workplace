@@ -91,7 +91,7 @@ export function useAcceptMailTodo() {
       qc.invalidateQueries({ queryKey: issueKeys.all });
     },
     onError: (e) => {
-      handleApiError(e, '할 일을 담지 못했어요');
+      handleApiError(e, '할 일을 담지 못했습니다');
       if (isStaleMailTodoAcceptError(e)) qc.invalidateQueries({ queryKey: mailTodoKeys.all });
     },
   });
