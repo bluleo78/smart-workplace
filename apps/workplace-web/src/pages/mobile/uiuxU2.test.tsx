@@ -41,7 +41,7 @@ describe('탭바 순서 편집', () => {
     expect(header).toContainElement(screen.getByTestId('tab-edit-save'))
     expect(screen.getByTestId('mobile-back-title')).toHaveTextContent('탭바 순서 편집')
     expect(screen.queryByTestId('mobile-tabbar')).not.toBeInTheDocument()
-    expect(screen.getByTestId('tab-edit-full-hint')).toHaveTextContent('탭바가 꽉 찼어요 — 하나를 빼면 추가할 수 있어요')
+    expect(screen.getByTestId('tab-edit-full-hint')).toHaveTextContent('탭바가 꽉 찼습니다 — 하나를 빼면 추가할 수 있습니다')
     expect(screen.getByTestId('tab-edit-add-tasks')).toBeDisabled()
 
     await user.click(screen.getByTestId('tab-edit-remove-2'))

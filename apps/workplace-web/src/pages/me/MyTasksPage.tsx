@@ -158,7 +158,7 @@ export default function MyTasksPage() {
         {/* 탭 내용은 TabsContent(role=tabpanel) 안에 둔다 — 없으면 탭의 aria-controls 가 없는 id 를 가리켜 스크린리더가 탭과
             내용을 잇지 못한다(WP-841). 선택 탭의 패널만 그려진다(Radix 기본). */}
         <Tabs value={active} onValueChange={(v) => navigate(`/me/tasks/${v}`)} className="gap-4">
-          {/* 탭 줄 오른쪽 — 개요 탭에서만 「나만 볼 수 있어요」 + 기간 고르기. 좁은 폭은 탭 아래로 내려간다. */}
+          {/* 탭 줄 오른쪽 — 개요 탭에서만 「나에게만 보입니다」 + 기간 고르기. 좁은 폭은 탭 아래로 내려간다. */}
           <div className="flex flex-wrap items-center justify-between gap-2">
             {/* 탭 줄 넘침(390px 에서 5개 탭 392px > 본문 폭)을 탭 줄 상자 안에 가둔다 — 그대로 두면 넘침이 Page.Body 스크롤러로
                 전파돼 탭 선택 때 포커스·scrollIntoView 가 페이지를 가로로 밀었다(WP-2045).

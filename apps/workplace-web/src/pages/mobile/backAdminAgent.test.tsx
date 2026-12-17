@@ -82,7 +82,7 @@ describe('에이전트 상세 딥링크', () => {
   // 목록에 없는 id 는 빈 화면이 아니라 찾을 수 없음 안내를 보이고 주소를 조용히 고치지 않는다.
   test('없는 에이전트 딥링크는 찾을 수 없음 안내를 보인다', async () => {
     const { location } = renderScreen(<Screens />, { path: '/settings/agents?agent=999', ...admin })
-    expect(await screen.findByTestId('agent-detail-notfound')).toHaveTextContent('에이전트를 찾을 수 없어요')
+    expect(await screen.findByTestId('agent-detail-notfound')).toHaveTextContent('에이전트를 찾을 수 없습니다')
     expect(location()).toBe('/settings/agents/999')
   })
 })

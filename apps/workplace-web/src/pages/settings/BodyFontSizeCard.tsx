@@ -27,7 +27,7 @@ export function BodyFontSizeCard() {
     if (prefs.isError && prefs.data === undefined) {
       return (
         <div className="flex items-center gap-3">
-          <p className="text-sm text-destructive">글자 크기를 불러오지 못했어요</p>
+          <p className="text-sm text-destructive">글자 크기를 불러오지 못했습니다</p>
           <Button variant="outline" size="sm" onClick={() => void prefs.refetch()}>
             다시 시도
           </Button>

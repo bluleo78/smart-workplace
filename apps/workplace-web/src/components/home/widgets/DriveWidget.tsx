@@ -82,7 +82,7 @@ export default function DriveWidget({
         ) : (
           <EmptyState
             icon={HardDrive}
-            title="드라이브가 없어요"
+            title="드라이브가 없습니다"
             description="아직 접근 가능한 드라이브 스페이스가 없습니다."
             testId="drive-empty"
             variant="widget"
@@ -157,7 +157,7 @@ export default function DriveWidget({
       ) : (
         <EmptyState
           icon={HardDrive}
-          title="파일이 없어요"
+          title="파일이 없습니다"
           description="이 폴더에 표시할 파일이 없습니다."
           testId="drive-empty"
           variant="widget"

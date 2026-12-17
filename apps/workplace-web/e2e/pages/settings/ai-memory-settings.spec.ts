@@ -22,7 +22,7 @@ test('개인 비서·추천 질문 카드 아래에 최신순 목록과 배지·
   ])
   await openMemorySettings(page)
   const card = page.getByTestId('ai-memory-card')
-  await expect(card).toContainText('대화에서 알려 준 선호·교정과 업무 맥락을 기억해 다음 대화에 반영해요. 나만 볼 수 있어요.')
+  await expect(card).toContainText('대화에서 알려 준 선호·교정과 업무 맥락을 기억해 다음 대화에 반영합니다. 나만 볼 수 있습니다.')
   const suggestion = await stableBox(page.getByTestId('ai-suggestions-card'))
   const memory = await stableBox(card)
   const personal = await stableBox(page.getByText('개인 비서', { exact: true }))

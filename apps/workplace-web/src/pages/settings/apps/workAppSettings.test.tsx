@@ -191,7 +191,7 @@ test('편집 — PUT payload·표 반영, 쓰이는 유형은 방향 선택이 �
   dialog = within(await screen.findByTestId('relation-type-dialog'))
   expect(dialog.getByTestId('relation-type-directed-true')).toBeDisabled()
   expect(dialog.getByTestId('relation-type-directed-false')).toBeDisabled()
-  expect(dialog.getByTestId('relation-type-direction-locked')).toHaveTextContent('방향은 바꿀 수 없어요')
+  expect(dialog.getByTestId('relation-type-direction-locked')).toHaveTextContent('방향은 바꿀 수 없습니다')
 })
 
 test('숨기기 → PUT hidden, 「숨김」 표시·보이기 버튼, 다시 보이기로 돌아온다', async () => {
@@ -226,7 +226,7 @@ test('사용 중 삭제 — 기본은 다른 유형(「관련」)으로 옮긴�
   expect(byTestId('relation-type-usage-7')).toHaveTextContent('4건')
   await user.click(byTestId('relation-type-delete-7'))
   const dialog = within(await screen.findByTestId('relation-type-delete-dialog'))
-  expect(dialog.getByTestId('relation-type-delete-summary')).toHaveTextContent('4건 있어요(외부 링크 1건 포함)')
+  expect(dialog.getByTestId('relation-type-delete-summary')).toHaveTextContent('4건 있습니다(외부 링크 1건 포함)')
   // 차단(id 1)·외부 전용(id 6)은 옮길 곳 후보가 아니다 — 처음 값은 「관련」.
   expect(dialog.getByTestId('relation-type-move-target')).toHaveTextContent('관련')
   await user.click(dialog.getByTestId('relation-type-delete-confirm'))
@@ -241,7 +241,7 @@ test('사용 중 삭제 — 관계도 함께 삭제(deleteLinks=true)', async ()
   await user.click(byTestId('relation-type-delete-7'))
   const dialog = within(await screen.findByTestId('relation-type-delete-dialog'))
   await user.click(dialog.getByTestId('relation-type-delete-links'))
-  expect(dialog.getByText('3건이 이슈에서 사라져요. 되돌릴 수 없어요.')).toBeInTheDocument()
+  expect(dialog.getByText('3건이 이슈에서 사라집니다. 되돌릴 수 없습니다.')).toBeInTheDocument()
   await user.click(dialog.getByTestId('relation-type-delete-confirm'))
   await waitFor(() => expect(calls).toHaveLength(1))
   expect(calls[0].search.get('deleteLinks')).toBe('true')

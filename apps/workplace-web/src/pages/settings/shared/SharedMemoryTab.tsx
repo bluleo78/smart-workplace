@@ -34,14 +34,14 @@ export function SharedMemoryTab() {
   if (spaces.isError) {
     return (
       <p data-testid="shared-memory-tab" className="text-sm text-destructive">
-        공용 메모리를 불러오지 못했어요.
+        공용 메모리를 불러오지 못했습니다.
       </p>
     );
   }
   if (!space) {
     return (
       <p data-testid="shared-memory-tab" className="text-sm text-muted-foreground">
-        아직 볼 수 있는 공용 메모리 공간이 없어요.
+        아직 볼 수 있는 공용 메모리 공간이 없습니다.
       </p>
     );
   }

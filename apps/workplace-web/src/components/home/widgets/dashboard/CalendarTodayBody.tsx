@@ -60,8 +60,8 @@ export default function CalendarTodayBody({
       // CTA(새 일정)는 캘린더 페이지의 기존 생성 다이얼로그를 ?new=true 딥링크로 재사용(신규 플로우 설계 없음).
       <WidgetEmptyState
         icon={CalendarDays}
-        title="오늘 일정이 없어요"
-        description="예정된 회의·마감이 없는 여유로운 하루예요"
+        title="오늘 일정이 없습니다"
+        description="예정된 회의·마감이 없는 여유로운 하루입니다"
         cta={{ label: '새 일정', to: '/calendar?new=true' }}
         testId="dash-calendar-empty"
       />

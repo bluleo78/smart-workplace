@@ -39,7 +39,7 @@ test('다건 제안 — 일부 승인 / 일부 거부', { tag: '@wiring' }, asyn
   await openWithTwoProposals(page);
 
   await expect(page.getByTestId('chat-panel')).toContainText('두 가지를 처리해 드릴게요.');
-  await expect(page.getByTestId('pending-action-card')).toContainText('확인이 필요해요');
+  await expect(page.getByTestId('pending-action-card')).toContainText('확인이 필요합니다');
   // 두 건 이상이므로 '모두 승인' 버튼이 노출된다.
   await expect(page.getByTestId('pending-action-approve-all')).toBeVisible();
 

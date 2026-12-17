@@ -3,7 +3,7 @@
 // 템플릿 노트의 수정 기록으로 되돌릴 수 있다). 저장은 프로젝트 리포트 설정과 같은 방식: 바꾸는 즉시 PUT(세 값 모두), 낙관적으로 먼저 보이고
 // 실패하면 서버 값으로 되돌린다.
 // WP-1655: 템플릿은 내 노트 「템플릿」 아래에 있고 어디로 옮겨도 id 로 따라가므로 링크 글자는 지금 경로(기본 「템플릿 › 일일 보고」).
-// 없어진 템플릿을 서버가 다시 만들었으면 템플릿 줄 아래 「템플릿을 다시 만들었어요」. 저장 위치는 「내 노트 › {경로}」 링크 +
+// 없어진 템플릿을 서버가 다시 만들었으면 템플릿 줄 아래 「템플릿을 다시 만들었습니다」. 저장 위치는 「내 노트 › {경로}」 링크 +
 // 「바꾸기」 → 공용 고르기 창(ReportLocationDialog — 「템플릿」·템플릿 갈래와 달 폴더 갈래는 뺀다) → 위치 PUT. 성공이면 토스트와 함께
 // 고르기 창만 닫고, 실패(400)면 이유를 알리고 고르기 창을 열어 둔다. 고르기 창은 이 창 위에 겹쳐 열리는 Radix Dialog 라 Esc 는 위의 창만 닫는다.
 import { ArrowUpRight, TriangleAlert } from 'lucide-react'
@@ -29,16 +29,16 @@ import type { WikiPageSummary } from '@/types/wiki'
 import { hourOptions, locationBaseLabel, nextRunLabel } from './meReportModel'
 
 /** 비서 없음 경고 — 설정·만들기 두 창이 같은 문구를 쓴다(P10). */
-export const NO_ASSISTANT_TEXT = 'AI 비서가 없어 보고를 만들 수 없어요'
+export const NO_ASSISTANT_TEXT = 'AI 비서가 없어 보고를 만들 수 없습니다'
 
 /** 템플릿이 아직 없을 때 — 프로젝트 리포트 설정과 같은 문구(켤 때 서버가 「템플릿」 아래에 복사한다). */
-const WILL_CREATE_TEXT = '켜면 노트에 만들어요'
+const WILL_CREATE_TEXT = '켜면 노트에 만듭니다'
 
 /**
  * 켜진 동안 템플릿을 지웠거나 내 노트 밖으로 옮겼을 때(응답 id 가 null) — 서버는 다음 보고를 만들 때(그 전에 설정을 저장하면 그때) 「템플릿」 아래에
- * 다시 복사하고 「템플릿을 다시 만들었어요」로 알린다(WP-1655). 사용자가 기다리는 때인 「다음 보고」를 안내한다.
+ * 다시 복사하고 「템플릿을 다시 만들었습니다」로 알린다(WP-1655). 사용자가 기다리는 때인 「다음 보고」를 안내한다.
  */
-const WILL_RECREATE_TEXT = '다음 보고 때 다시 만들어요'
+const WILL_RECREATE_TEXT = '다음 보고 때 다시 만듭니다'
 
 const HOURS = hourOptions()
 
@@ -48,8 +48,8 @@ const WEEKLY_TEMPLATE_DEFAULT = '템플릿 › 주간·월간 보고'
 
 /** 고르기 창 문구(WP-1655) — 프로젝트 리포트 문구 대신 개인 보고 것. */
 const LOCATION_TITLE = '보고 저장 위치'
-const LOCATION_DESCRIPTION = '새 보고를 고른 페이지 아래에 달별로 모아 만들어요. 이미 만든 보고는 그대로 둬요.'
-const LOCATION_EMPTY = '고를 페이지가 없으면 다음 보고 때 「보고」를 만들어요.'
+const LOCATION_DESCRIPTION = '새 보고를 고른 페이지 아래에 달별로 모아 만듭니다. 이미 만든 보고는 그대로 둡니다.'
+const LOCATION_EMPTY = '고를 페이지가 없으면 다음 보고 때 「보고」를 만듭니다.'
 
 /**
  * 달 폴더(「2026년 11월」)와 그 아래는 고를 수 없다 — 서버도 400 으로 거절한다(같은 규칙).
@@ -71,7 +71,7 @@ export function ReportSettingsDialog({ open, onOpenChange }: { open: boolean; on
       <DialogContent data-testid="me-report-settings" data-help="me.reports.settings">
         <DialogHeader>
           <DialogTitle>보고서 설정</DialogTitle>
-          <DialogDescription>매일 아침 어제 한 일을 AI가 내 노트에 일일 보고로 정리해요. 나만 볼 수 있어요.</DialogDescription>
+          <DialogDescription>매일 아침 어제 한 일을 AI가 내 노트에 일일 보고로 정리합니다. 나만 볼 수 있습니다.</DialogDescription>
         </DialogHeader>
         {open && <SettingsBody />}
       </DialogContent>
@@ -215,7 +215,7 @@ function SettingsRows({ server }: { server: MeReportSettings }) {
       {/* 없어진 템플릿을 서버가 다시 만들었을 때 한 번 알린다 — 다음에 설정을 쓰면 서버가 지운다. */}
       {server.templateRecreatedAt && (
         <p className="-mt-2 text-right text-xs text-muted-foreground" data-testid="me-report-template-recreated">
-          템플릿을 다시 만들었어요
+          템플릿을 다시 만들었습니다
         </p>
       )}
 
@@ -268,7 +268,7 @@ function SettingsRows({ server }: { server: MeReportSettings }) {
 }
 
 /**
- * 템플릿 링크 + 줄 설명 — 템플릿이 없으면, 꺼져 있을 땐 「켜면 노트에 만들어요」, 이미 켜져 있으면(사람이 지움) 「다음 보고 때 다시 만들어요」.
+ * 템플릿 링크 + 줄 설명 — 템플릿이 없으면, 꺼져 있을 땐 「켜면 노트에 만듭니다」, 이미 켜져 있으면(사람이 지움) 「다음 보고 때 다시 만듭니다」.
  * enabled 는 서버에 저장된 켬 상태다(템플릿 유무도 서버 값이라 같은 출처로 맞춘다).
  */
 function TemplateLink({

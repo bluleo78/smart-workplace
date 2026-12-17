@@ -28,13 +28,13 @@ export function confirmSituation(opts: { name: string; failedOn: boolean; blocke
   // 「아직 하던 일이에요」 의 주어는 키라 목적격이 아니라 주제격(은/는)이 맞다 — 「WP-1 을 아직 하던 일이에요」 는 문법이 깨진다(WP-2018 리뷰).
   const topicKey = issueKey ? `${issueKey} ${keyTopicParticle(issueKey)}` : null;
   if (blocked) {
-    const waiting = issueKey ? `${issueKey} 에서 사람의 답을 기다리고 있어요.` : '사람의 답을 기다리고 있어요.';
+    const waiting = issueKey ? `${issueKey} 에서 사람의 답을 기다리고 있습니다.` : '사람의 답을 기다리고 있습니다.';
     return `${failedOn ? '시작에 실패한 뒤에도 ' : ''}${who} ${waiting}`;
   }
   if (failedOn) {
     return topicKey
-      ? `${who} 시작에 실패했지만 ${topicKey} 아직 하던 일이에요.`
-      : `${who} 시작에 실패했지만 하던 일이 남아 있어요.`;
+      ? `${who} 시작에 실패했지만 ${topicKey} 아직 하던 일입니다.`
+      : `${who} 시작에 실패했지만 하던 일이 남아 있습니다.`;
   }
-  return `${who} ${objectKey ?? '이슈를'} 처리하고 있어요.`;
+  return `${who} ${objectKey ?? '이슈를'} 처리하고 있습니다.`;
 }

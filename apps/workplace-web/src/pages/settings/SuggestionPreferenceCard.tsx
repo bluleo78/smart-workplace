@@ -12,7 +12,7 @@ export function SuggestionPreferenceCard() {
       data-help="assistant.suggestions"
       data-testid="ai-suggestions-card"
       title="추천 질문"
-      description="AI 대화에서 시작할 질문과 답 뒤 이어 물을 질문을 제안해요."
+      description="AI 대화에서 시작할 질문과 답 뒤 이어 물을 질문을 제안합니다."
     >
       <SettingsToggleRow
         label="추천 질문 보기"

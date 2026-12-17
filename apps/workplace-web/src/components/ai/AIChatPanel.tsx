@@ -256,10 +256,10 @@ export function AIChatPanel({
     ? {
       id: BUSY_NOTICE_ID,
       testId: 'chat-busy-elsewhere',
-      text: `${isMobile ? '다른 창에서 답변 중이에요.' : '이 대화는 다른 창에서 답변 중이에요.'} 끝나면 보낼 수 있어요.`,
+      text: `${isMobile ? '다른 창에서 답변 중입니다.' : '이 대화는 다른 창에서 답변 중입니다.'} 끝나면 보낼 수 있습니다.`,
     }
     : atLimit
-      ? { id: LIMIT_NOTICE_ID, testId: 'chat-limit-notice', text: `다른 대화 ${limit}개가 답변 중이에요. 하나가 끝나면 보낼 수 있어요.` }
+      ? { id: LIMIT_NOTICE_ID, testId: 'chat-limit-notice', text: `다른 대화 ${limit}개가 답변 중입니다. 하나가 끝나면 보낼 수 있습니다.` }
       : null;
 
   // 전송 공통 가드 — Enter 는 버튼 disabled 를 거치지 않으므로 같은 판정을 여기서도 한다. WP-190: 상한·응답 전 ■ 대기면 전송만 막는다.
@@ -605,7 +605,7 @@ export function AIChatPanel({
               {pendingActions.length > 0 && (
                 <li className="flex justify-start" data-testid="pending-action-card">
                   <div className="max-w-[85%] rounded-2xl border bg-card p-3 text-sm">
-                    <p className="font-medium text-foreground">확인이 필요해요</p>
+                    <p className="font-medium text-foreground">확인이 필요합니다</p>
                     <ul className="mt-2 space-y-3">
                       {pendingActions.map((card) => (
                         <li
@@ -675,7 +675,7 @@ export function AIChatPanel({
                   className="-mt-1 flex items-center gap-1.5 pl-1 text-xs text-muted-foreground"
                 >
                   <Loader2 aria-hidden className="size-3 animate-spin" />
-                  <span className="min-w-0">연결이 다시 이어졌어요 · 답변이 끝나면 전체를 불러와요</span>
+                  <span className="min-w-0">연결이 다시 이어졌습니다 · 답변이 끝나면 전체를 불러옵니다</span>
                 </li>
               )}
               {/* 3-dot 로딩 — pending 이고 아직 첫 토큰이 오지 않은 경우에만 표시.

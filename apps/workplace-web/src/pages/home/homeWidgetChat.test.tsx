@@ -50,7 +50,7 @@ test('채널 목록 위젯 — 내 채널·DM 을 행으로 그리고 DM 행은 
 
 test('채널 목록 위젯 — 채널이 없으면 빈 상태를 보인다', async () => {
   renderScreen(<ChannelsWidget params={{}} />, { handlers: [http.get(`${API}/messaging/channels`, () => HttpResponse.json([]))] })
-  expect(await screen.findByTestId('channels-empty')).toHaveTextContent('채널이 없어요')
+  expect(await screen.findByTestId('channels-empty')).toHaveTextContent('채널이 없습니다')
 })
 
 // ── 연락처 목록·상세 위젯 ──────────────────────────────────────────────────
@@ -90,7 +90,7 @@ test('연락처 위젯 — 지시의 search·org 필터를 조회 쿼리(search�
 
 test('연락처 위젯 — 결과가 없으면 빈 상태를 보인다', async () => {
   renderScreen(<ContactsWidget params={{}} />, { handlers: [http.get(`${API}/contacts`, () => HttpResponse.json(page([])))] })
-  expect(await screen.findByTestId('contacts-empty')).toHaveTextContent('연락처가 없어요')
+  expect(await screen.findByTestId('contacts-empty')).toHaveTextContent('연락처가 없습니다')
 })
 
 test('연락처 상세 위젯 — externalId 의 외부 연락처 상세(이메일·전화·조직·직함)를 그린다', async () => {
@@ -230,5 +230,5 @@ test('드라이브 위젯 — 폴더 조회가 500 이면 일반 오류 안내�
 
 test('드라이브 위젯 — 공간이 0건이면 빈 상태를 보인다', async () => {
   renderScreen(<DriveWidget params={{}} />, { handlers: [http.get(`${API}/drive/spaces`, () => HttpResponse.json([]))] })
-  expect(await screen.findByTestId('drive-empty')).toHaveTextContent('드라이브가 없어요')
+  expect(await screen.findByTestId('drive-empty')).toHaveTextContent('드라이브가 없습니다')
 })

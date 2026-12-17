@@ -70,7 +70,7 @@ function MailEmptyState({ title }: { title: string }) {
   return (
     <EmptyState
       icon={Mail}
-      title="메일이 없어요"
+      title="메일이 없습니다"
       description={<>{title}에 표시할 메일이 없습니다.</>}
       testId="maillist-empty"
       variant="widget"
@@ -151,7 +151,7 @@ export default function MailListWidget({
       <WidgetFrame title={title}>
         <EmptyState
           icon={Mail}
-          title="연결된 메일 계정이 없어요"
+          title="연결된 메일 계정이 없습니다"
           description="메일 화면에서 계정을 추가해 보세요."
           testId="maillist-no-account"
           variant="widget"

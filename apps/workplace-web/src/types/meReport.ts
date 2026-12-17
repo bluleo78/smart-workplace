@@ -10,7 +10,7 @@ export interface MeReportSettings {
   timeOfDay: string
   /** 「한 일이 없는 날은 건너뜀」 */
   skipEmpty: boolean
-  /** 일일 템플릿 노트 — 내 노트 공간 안에 있을 때만(옮겨도 id 로 따라간다, WP-1655). 없으면 null → 「켜면 노트에 만들어요」 */
+  /** 일일 템플릿 노트 — 내 노트 공간 안에 있을 때만(옮겨도 id 로 따라간다, WP-1655). 없으면 null → 「켜면 노트에 만듭니다」 */
   dailyTemplatePageId: number | null
   /** 주간(·월간) 템플릿 노트 — 같은 규칙 */
   weeklyTemplatePageId: number | null
@@ -20,7 +20,7 @@ export interface MeReportSettings {
   weeklyTemplatePath: string[] | null
   /** 내 노트 최상위 「템플릿」 페이지(없으면 null) — 저장 위치 고르기 창이 그 갈래를 뺀다 */
   templateRootPageId: number | null
-  /** 없어진 템플릿을 서버가 다시 만든 시각(ISO) — 있으면 「템플릿을 다시 만들었어요」, 다음 설정 쓰기 때 서버가 지운다 */
+  /** 없어진 템플릿을 서버가 다시 만든 시각(ISO) — 있으면 「템플릿을 다시 만들었습니다」, 다음 설정 쓰기 때 서버가 지운다 */
   templateRecreatedAt: string | null
   /** 지금 쓰는 저장 위치 페이지 — 고른 페이지, 아니면 「보고」(없으면 null) */
   reportsPageId: number | null

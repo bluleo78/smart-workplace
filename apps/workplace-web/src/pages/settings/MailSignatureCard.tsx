@@ -33,7 +33,7 @@ export function MailSignatureCard() {
           <Skeleton className="h-48 w-full max-w-3xl" data-testid="mail-signature-loading" />
         ) : signature.isError ? (
           <div className="flex items-center gap-3">
-            <p className="text-sm text-destructive">서명을 불러오지 못했어요</p>
+            <p className="text-sm text-destructive">서명을 불러오지 못했습니다</p>
             <Button variant="outline" size="sm" onClick={() => void signature.refetch()}>
               다시 시도
             </Button>

@@ -637,7 +637,7 @@ test('추가 — OpenAI 호환: 라벨을 비우면 빼고 providerConfig(프리
   await user.paste('sk-test-key')
   // 연결 확인 — 받은 모델 수로 연결을 알려 주되 모델은 고르지 않는다
   await user.click(within(dialog).getByTestId('agent-account-probe'))
-  expect(await within(dialog).findByTestId('agent-account-probe-result')).toHaveTextContent('연결됐어요 · 모델 2개')
+  expect(await within(dialog).findByTestId('agent-account-probe-result')).toHaveTextContent('연결됐습니다 · 모델 2개')
   expect(within(dialog).queryByTestId('credential-model-select')).not.toBeInTheDocument()
   await user.click(within(dialog).getByTestId('agent-account-submit'))
   await waitFor(() =>
@@ -657,12 +657,12 @@ test('추가 — ChatGPT 로그인: 목록 전용 로그인 안내를 보이고 
   expect(within(dialog).queryByTestId('agent-account-login-warning')).not.toBeInTheDocument()
   await user.click(within(dialog).getByTestId('agent-account-kind-chatgpt'))
   expect(within(dialog).getByTestId('agent-account-login-warning')).toHaveTextContent(
-    '내 컴퓨터에서 쓰던 로그인 파일을 그대로 넣지 마세요. 이 계정용으로 새로 로그인한 파일을 넣어야 해요. 같은 로그인을 두 곳에서 쓰면 한쪽이 로그아웃돼요.',
+    '내 컴퓨터에서 쓰던 로그인 파일을 그대로 넣지 마세요. 이 계정용으로 새로 로그인한 파일을 넣어야 합니다. 같은 로그인을 두 곳에서 쓰면 한쪽이 로그아웃됩니다.',
   )
   expect(dialog).toHaveTextContent('브라우저에서 이 목록 전용 ChatGPT 계정으로 로그인')
   await user.click(within(dialog).getByTestId('login-info-text'))
   await user.paste(CHATGPT_LOGIN)
-  expect(within(dialog).getByTestId('login-info-check')).toHaveTextContent('ChatGPT 로그인 정보예요 · ai-dev@example.com')
+  expect(within(dialog).getByTestId('login-info-check')).toHaveTextContent('ChatGPT 로그인 정보입니다 · ai-dev@example.com')
   expect(dialog).not.toHaveTextContent('rt-fake')
   await user.click(within(dialog).getByTestId('agent-account-submit'))
   await waitFor(() => expect(calls.creates).toEqual([{ provider: 'chatgpt', loginInfo: CHATGPT_LOGIN }]))
@@ -699,7 +699,7 @@ test('추가 — Gemini 로그인: 종류 순서·만드는 순서·긴 경로�
   expect(dialog).not.toHaveTextContent('한쪽이 로그아웃')
   await user.click(within(dialog).getByTestId('login-info-text'))
   await user.paste(GEMINI_LOGIN)
-  expect(within(dialog).getByTestId('login-info-check')).toHaveTextContent('Gemini 로그인 정보예요')
+  expect(within(dialog).getByTestId('login-info-check')).toHaveTextContent('Gemini 로그인 정보입니다')
   expect(dialog).not.toHaveTextContent('rt-gem')
   await user.click(within(dialog).getByTestId('agent-account-submit'))
   await waitFor(() => expect(calls.creates).toEqual([{ provider: 'gemini', loginInfo: GEMINI_LOGIN }]))
@@ -891,7 +891,7 @@ test('삭제 — 확인 창에서 삭제하면 DELETE 를 보내고 알린다', 
   await screen.findByTestId('agent-account-row-1')
   await pickRowMenu(user, 1, 'delete')
   const confirm = await screen.findByTestId('agent-account-delete-dialog')
-  expect(confirm).toHaveTextContent('「Claude 팀 A」 계정을 삭제해요')
+  expect(confirm).toHaveTextContent('「Claude 팀 A」 계정을 삭제합니다')
   await user.click(within(confirm).getByTestId('agent-account-delete-confirm'))
   await waitFor(() => expect(calls.deletes).toEqual(['1']))
   expect(await screen.findByText('계정을 삭제했습니다.')).toBeInTheDocument()
@@ -905,7 +905,7 @@ test('삭제 — 쓰는 AI 가 있어 거절되면(409) 다른 계정으로 바�
   await pickRowMenu(user, 1, 'delete')
   const confirm = await screen.findByTestId('agent-account-delete-dialog')
   // 쓰는 AI 가 보이면 확인 창에서도 미리 알린다
-  expect(within(confirm).getByTestId('delete-impact')).toHaveTextContent('이 계정을 쓰는 AI가 1명 있어요')
+  expect(within(confirm).getByTestId('delete-impact')).toHaveTextContent('이 계정을 쓰는 AI가 1명 있습니다')
   await user.click(within(confirm).getByTestId('agent-account-delete-confirm'))
   await waitFor(() => expect(calls.deletes).toEqual(['1']))
   expect(await screen.findByText('쓰는 AI에서 먼저 다른 계정으로 바꿔 주세요')).toBeInTheDocument()
@@ -939,7 +939,7 @@ test('수정 — OpenAI 호환 키 교체는 프리셋·주소를 빈 채로 시
   await user.click(within(dialog).getByTestId('agent-account-replace-toggle'))
   // 지금 주소는 응답에 없다 — 기본 프리셋(Bedrock)으로 채우지 않고 비워 두고 다시 넣으라고 알린다
   expect(within(dialog).getByTestId('agent-account-opencode-reenter-hint')).toHaveTextContent(
-    '주소는 보안상 다시 받지 않아요. 키를 바꾸려면 주소도 다시 넣어 주세요.',
+    '주소는 보안상 다시 받지 않습니다. 키를 바꾸려면 주소도 다시 넣어 주세요.',
   )
   expect(within(dialog).getByTestId('credential-preset')).toHaveTextContent('프리셋을 고르세요')
   expect(within(dialog).getByTestId('credential-base-url')).toHaveValue('')
@@ -1004,7 +1004,7 @@ test('추가 — 「연결 확인」 결과는 Base URL·API Key 를 바꾸면 �
   await user.click(within(dialog).getByTestId('credential-api-key'))
   await user.paste('sk-test-key')
   await user.click(within(dialog).getByTestId('agent-account-probe'))
-  expect(await within(dialog).findByTestId('agent-account-probe-result')).toHaveTextContent('연결됐어요')
+  expect(await within(dialog).findByTestId('agent-account-probe-result')).toHaveTextContent('연결됐습니다')
   // 키를 고치면 결과가 사라진다
   await user.type(within(dialog).getByTestId('credential-api-key'), 'x')
   expect(within(dialog).queryByTestId('agent-account-probe-result')).not.toBeInTheDocument()

@@ -83,7 +83,7 @@ export function SharedMemoryList({ space, headerAction }: { space: SharedMemoryS
 
       {space.canAdd && full && (
         <p id="shared-memory-full-hint" data-testid="shared-memory-full-hint" className="break-keep text-xs text-warning-text">
-          가득 찼어요 — 지우거나 합친 뒤 추가할 수 있어요. (AI도 새로 저장하지 못해요)
+          가득 찼습니다 — 지우거나 합친 뒤 추가할 수 있습니다. (AI도 새로 저장하지 못합니다)
         </p>
       )}
 
@@ -109,19 +109,19 @@ export function SharedMemoryList({ space, headerAction }: { space: SharedMemoryS
 
       {q && list.isSuccess && (
         <p data-testid="shared-memory-matched" className="text-xs text-muted-foreground">
-          {items.length > 0 ? `${items.length}개 일치` : `'${q}'${andParticle(q.trim())} 일치하는 공용 메모리가 없어요.`}
+          {items.length > 0 ? `${items.length}개 일치` : `'${q}'${andParticle(q.trim())} 일치하는 공용 메모리가 없습니다.`}
         </p>
       )}
 
       {list.isPending ? (
         <Skeleton className="h-16 w-full" />
       ) : list.isError ? (
-        <p className="text-sm text-destructive">공용 메모리를 불러오지 못했어요.</p>
+        <p className="text-sm text-destructive">공용 메모리를 불러오지 못했습니다.</p>
       ) : items.length === 0 ? (
         !q &&
         !adding && (
           <p data-testid="shared-memory-empty" className="break-keep text-sm text-muted-foreground">
-            아직 이 공간에 공용 메모리가 없어요. AI 비서에게 「이건 팀 규칙으로 기억해」라고 말하거나 직접 추가해 보세요.
+            아직 이 공간에 공용 메모리가 없습니다. AI 비서에게 「이건 팀 규칙으로 기억해」라고 말하거나 직접 추가해 보세요.
           </p>
         )
       ) : (

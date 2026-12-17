@@ -65,7 +65,7 @@ export function TrendCard({
       </div>
       {data.current.completed === 0 ? (
         <p className="py-10 text-center text-sm text-muted-foreground" data-testid="overview-trend-empty">
-          이 기간에 완료한 이슈가 없어요
+          이 기간에 완료한 이슈가 없습니다
         </p>
       ) : (
         <>
@@ -165,11 +165,11 @@ export function DueCard({ className, data }: { className?: string; data: MeOverv
       </h2>
       {c.completed === 0 ? (
         <p className="py-10 text-center text-sm text-muted-foreground" data-testid="overview-due-empty">
-          이슈를 완료하면 마감 준수율을 보여 드려요
+          이슈를 완료하면 마감 준수율을 보여 드립니다
         </p>
       ) : withDue === 0 ? (
         <p className="py-10 text-center text-sm text-muted-foreground" data-testid="overview-due-nodue">
-          마감이 있던 이슈가 없어요
+          마감이 있던 이슈가 없습니다
         </p>
       ) : (
         <>
@@ -183,7 +183,7 @@ export function DueCard({ className, data }: { className?: string; data: MeOverv
           </div>
           <div className="flex flex-wrap items-baseline gap-x-1 text-xs text-muted-foreground" data-testid="overview-due-meta">
             {/* 늦은 건이 없으면 「늦은 0건은 평균 — 늦었어요」 대신 사실만 말한다. */}
-            <span>{c.overdue > 0 ? `늦은 ${c.overdue}건은 평균 ${formatDays(c.overdueLateDaysAvg)} 늦었어요 ·` : '늦게 완료한 이슈가 없어요 ·'}</span>
+            <span>{c.overdue > 0 ? `늦은 ${c.overdue}건은 평균 ${formatDays(c.overdueLateDaysAvg)} 늦었습니다 ·` : '늦게 완료한 이슈가 없습니다 ·'}</span>
             <CompareHint from={data.previousFrom} to={data.previousTo} value={formatRate(data.previous.onTimeRate)} testId="overview-due-compare" />
           </div>
           {late.length > 0 && (

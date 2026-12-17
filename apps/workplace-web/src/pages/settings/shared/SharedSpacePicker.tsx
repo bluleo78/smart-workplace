@@ -84,7 +84,7 @@ export function SharedSpacePicker({
             </div>
           );
         })}
-        {searchable && shown.length === 0 && <p className="px-2 text-xs text-muted-foreground">'{q.trim()}'{andParticle(q.trim())} 맞는 공간이 없어요.</p>}
+        {searchable && shown.length === 0 && <p className="px-2 text-xs text-muted-foreground">'{q.trim()}'{andParticle(q.trim())} 맞는 공간이 없습니다.</p>}
       </nav>
     </>
   );

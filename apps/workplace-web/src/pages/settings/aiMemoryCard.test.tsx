@@ -169,7 +169,7 @@ describe('목록·편집·삭제', () => {
     await user.click(screen.getByTestId('ai-memory-clear'))
     const dialog = await screen.findByTestId('ai-memory-clear-dialog')
     expect(dialog).toHaveTextContent('메모리를 모두 지울까요?')
-    expect(dialog).toHaveTextContent('모든 범위의 메모리 3개가 삭제되고 되돌릴 수 없어요. 다음 대화부터 반영되지 않아요.')
+    expect(dialog).toHaveTextContent('모든 범위의 메모리 3개가 삭제되고 되돌릴 수 없습니다. 다음 대화부터 반영되지 않습니다.')
     await user.click(within(dialog).getByRole('button', { name: '취소' }))
     expect(rows()).toHaveLength(3)
     expect(api.clears()).toHaveLength(0)
@@ -189,7 +189,7 @@ describe('목록·편집·삭제', () => {
     await user.click(toggle)
     await waitFor(() => expect(prefs.puts).toEqual([{ memoryEnabled: false }]))
     await waitFor(() => expect(toggle).toHaveAttribute('aria-checked', 'false'))
-    expect(screen.getByTestId('ai-memory-toggle-hint')).toHaveTextContent('꺼져 있어요 — 새로 저장하지 않고 대화에도 반영하지 않아요')
+    expect(screen.getByTestId('ai-memory-toggle-hint')).toHaveTextContent('꺼져 있습니다 — 새로 저장하지 않고 대화에도 반영하지 않습니다')
     // 흐림은 목록 영역의 투명도 클래스(실제 opacity 계산은 브라우저 몫).
     expect(screen.getByTestId('ai-memory-list-area')).toHaveClass('opacity-60')
     await user.click(inRow(rows()[0]).getByTestId('ai-memory-edit'))
@@ -218,7 +218,7 @@ describe('목록·편집·삭제', () => {
 
   test('비어 있으면 안내 문구를 보이고 묶음·모두 지우기는 없다', async () => {
     await openMemory([])
-    expect(screen.getByTestId('ai-memory-empty')).toHaveTextContent("아직 기억한 내용이 없어요. 대화에서 '앞으로는 ~해줘'라고 말하거나 직접 추가해 보세요.")
+    expect(screen.getByTestId('ai-memory-empty')).toHaveTextContent("아직 기억한 내용이 없습니다. 대화에서 '앞으로는 ~해줘'라고 말하거나 직접 추가해 보세요.")
     expect(screen.queryByTestId('ai-memory-group')).not.toBeInTheDocument()
     expect(screen.queryByTestId('ai-memory-clear')).not.toBeInTheDocument()
   })
@@ -237,7 +237,7 @@ describe('목록·편집·삭제', () => {
     const { user, api } = await openMemory(manyMemories(300))
     expect(screen.getByTestId('ai-memory-group-count')).toHaveTextContent('가득 참 · 300 / 300')
     expect(screen.getByTestId('ai-memory-group-full')).toHaveTextContent(
-      '공통 메모리가 가득 찼어요. 새로 기억하려면 필요 없는 항목을 지워 주세요. (AI도 새로 저장하지 못해요)',
+      '공통 메모리가 가득 찼습니다. 새로 기억하려면 필요 없는 항목을 지워 주세요. (AI도 새로 저장하지 못합니다)',
     )
     await user.click(screen.getByTestId('ai-memory-add'))
     expect(screen.getByTestId('ai-memory-add-scope')).toHaveTextContent('이슈')
@@ -386,7 +386,7 @@ describe('기한 (WP-380)', () => {
     expect(contents()).toEqual(['이번 주는 결제 모듈 집중', '답은 존댓말로', '지난 출장 중'])
     expect(inRow(rows()[0]).getByTestId('ai-memory-meta')).toHaveTextContent('AI가 저장 · 2026-10-11 · 10월 24일까지')
     expect(rows()[2]).toHaveAttribute('data-expired', 'true')
-    expect(inRow(rows()[2]).getByTestId('ai-memory-meta')).toHaveTextContent('만료됨 · 10월 10일까지 · 11월 10일에 지워져요')
+    expect(inRow(rows()[2]).getByTestId('ai-memory-meta')).toHaveTextContent('만료됨 · 10월 10일까지 · 11월 10일에 지워집니다')
     expect(screen.getByTestId('ai-memory-group-count')).toHaveTextContent('2 / 300')
   })
 
@@ -503,7 +503,7 @@ describe('고정·검색 (WP-383)', () => {
     expect(screen.getByTestId('ai-memory-group-count')).toHaveTextContent('1개 일치 · 21 / 300')
     await fill(user, search, '없는 말')
     // 조사는 검색어 받침에 맞춘다 — 「없는 말」은 받침 있음 → 「과」(WP-679)
-    expect(await screen.findByTestId('ai-memory-search-empty')).toHaveTextContent("'없는 말'과 일치하는 메모리가 없어요.")
+    expect(await screen.findByTestId('ai-memory-search-empty')).toHaveTextContent("'없는 말'과 일치하는 메모리가 없습니다.")
     expect(rows()).toHaveLength(0)
     await user.clear(search)
     await waitFor(() => expect(rows()).toHaveLength(21))
@@ -648,13 +648,13 @@ describe('AI가 정리한 기록 (WP-385)', () => {
     freeze()
     const changes = memoryChangesApi([FIVE()])
     const { user } = await openMemory([], { changes })
-    expect(await screen.findByTestId('ai-memory-cleanup-notice')).toHaveTextContent('지난 30일 동안 AI가 메모리를 5번 정리했어요')
+    expect(await screen.findByTestId('ai-memory-cleanup-notice')).toHaveTextContent('지난 30일 동안 AI가 메모리를 5번 정리했습니다')
     // 안내 줄은 한 건짜리 묶음(size=1)으로 횟수만 읽고, 기록 목록은 열기 전에는 받지 않는다.
     expect(changes.lists.map((u) => u.searchParams.get('size'))).toEqual(['1'])
     const dialogEl = await openLog(user)
     const dialog = within(dialogEl)
     expect(await dialog.findByRole('heading', { name: 'AI가 정리한 기록' })).toBeInTheDocument()
-    expect(dialogEl).toHaveTextContent('직접 추가했거나 고정한 메모리는 바꾸지 않아요')
+    expect(dialogEl).toHaveTextContent('직접 추가했거나 고정한 메모리는 바꾸지 않습니다')
 
     await waitFor(() => expect(dialog.getAllByRole('region')).toHaveLength(3))
     const first = dialog.getAllByRole('region')[0]
@@ -777,7 +777,7 @@ describe('AI가 정리한 기록 (WP-385)', () => {
     expect(dialogEl).not.toHaveTextContent('불러오는 중…')
     await act(async () => held.release())
     const error = await dialog.findByTestId('ai-memory-cleanup-error')
-    expect(error).toHaveTextContent('기록을 불러오지 못했어요')
+    expect(error).toHaveTextContent('기록을 불러오지 못했습니다')
     expect(dialog.queryByTestId('ai-memory-cleanup-loading')).not.toBeInTheDocument()
     expect(dialog.queryAllByTestId('memory-log-item')).toHaveLength(0)
 
@@ -827,7 +827,7 @@ describe('AI가 정리한 기록 (WP-385)', () => {
     await waitFor(() => expect(dialog.getAllByTestId('memory-log-item')).toHaveLength(5))
     io.set((el) => el.getAttribute('data-testid') === 'ai-memory-cleanup-sentinel')
     const error = await dialog.findByTestId('ai-memory-cleanup-error')
-    expect(error).toHaveTextContent('다음 기록을 불러오지 못했어요')
+    expect(error).toHaveTextContent('다음 기록을 불러오지 못했습니다')
     expect(dialog.getAllByTestId('memory-log-item')).toHaveLength(5)
     // 다시 시도의 응답은 붙들어 두고, 그 동안 안내·초점·잠금을 본다(두 번째 묶음 요청 수로 센다).
     const held = gate()

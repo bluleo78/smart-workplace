@@ -411,7 +411,7 @@ export function SynthesisLayer({ previewData }: { previewData?: SynthesisPreview
           >
             <AiIcon className="h-3.5 w-3.5 shrink-0 text-ai-accent" />
             {/* 좁은 폭에선 문구가 어절 단위로 줄어들고 「켜기」·닫기는 줄지 않는다 — 링크가 「켜 / 기」로 꺾이던 문제(WP-603). */}
-            <span className="min-w-0 break-keep">AI로 회신이 필요한 메일을 가려낼 수 있어요</span>
+            <span className="min-w-0 break-keep">AI로 회신이 필요한 메일을 가려낼 수 있습니다</span>
             <Link to="/settings/mail" className={`shrink-0 whitespace-nowrap font-medium text-ai-accent hover:underline ${HIT_AREA_COARSE_TIGHT}`}>
               켜기
             </Link>

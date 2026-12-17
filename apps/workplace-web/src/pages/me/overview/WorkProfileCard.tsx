@@ -118,7 +118,7 @@ function ProfileBody({ profile }: { profile: WorkProfile }) {
   if ((profile.status === 'READY' || profile.status === 'NONE') && profile.totalCount === 0)
     return (
       <p className="text-sm text-muted-foreground" data-testid="overview-work-profile-empty">
-        이 기간에 끝낸 이슈가 없어 분석할 것이 없어요
+        이 기간에 끝낸 이슈가 없어 분석할 것이 없습니다
       </p>
     )
   // AI 결과(요약·업무·영역·역량)가 하나라도 있을 때만 AiContent 로 감싼다 — 결과 없는 FAILED 오류 문구·첫 PENDING 스켈레톤은 AI 생성물이 아니다.
@@ -127,7 +127,7 @@ function ProfileBody({ profile }: { profile: WorkProfile }) {
   const errorEl =
     profile.status === 'FAILED' ? (
       <p className="text-xs text-destructive" data-testid="work-profile-error">
-        {profile.error ?? '분석하지 못했어요'}
+        {profile.error ?? '분석하지 못했습니다'}
       </p>
     ) : null
   const grid = (
@@ -139,7 +139,7 @@ function ProfileBody({ profile }: { profile: WorkProfile }) {
           // 첫 분석 중처럼 아직 요약이 없으면 자리만 잡아 둔다(결과가 오면 같은 자리에 들어선다).
           profile.status === 'PENDING' && <Skeleton className="h-12 w-full" />
         )}
-        <p className="text-xs text-muted-foreground">AI가 끝낸 이슈의 제목·본문·라벨·검토 기록을 읽고 씁니다. 나만 볼 수 있어요.</p>
+        <p className="text-xs text-muted-foreground">AI가 끝낸 이슈의 제목·본문·라벨·검토 기록을 읽고 씁니다. 나만 볼 수 있습니다.</p>
       </div>
       <div className="space-y-3">
         <CountGroup title="주요 업무" items={profile.tasks} testId="work-profile-tasks" />

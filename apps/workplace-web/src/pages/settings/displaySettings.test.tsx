@@ -207,7 +207,7 @@ describe('본문 글자 크기 카드', () => {
     await waitFor(() => expect(gets()).toBe(2))
     await waitFor(() => expect(queryClient.isFetching()).toBe(0))
     // 캐시에 값이 남아 있으니 오류 화면이 아니라 고르기 전 값(보통)이 그대로 보여야 한다.
-    expect(screen.queryByText('글자 크기를 불러오지 못했어요')).not.toBeInTheDocument()
+    expect(screen.queryByText('글자 크기를 불러오지 못했습니다')).not.toBeInTheDocument()
     expect(radio('보통')).toBeChecked()
     expect(radio('크게')).not.toBeChecked()
   })

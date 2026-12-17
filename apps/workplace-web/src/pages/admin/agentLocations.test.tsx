@@ -256,7 +256,7 @@ test('추가 폼 검증 — 이름이 비면 추가가 막히고, 최대 AI 수�
 
   // 처음엔 이름이 비어 막혀 있고 최대 AI 수 안내는 기본 문구.
   expect(submit).toBeDisabled()
-  expect(form).toHaveTextContent('이 실행 환경에서 동시에 띄울 수 있는 AI 수예요')
+  expect(form).toHaveTextContent('이 실행 환경에서 동시에 띄울 수 있는 AI 수입니다')
   await user.type(name, '   ')
   expect(submit).toBeDisabled()
   await user.clear(name)
@@ -346,7 +346,7 @@ test('⋯ › 토큰 재발급 — 확인 뒤 POST token, 새 토큰만 보이�
   const { user, calls } = await renderLocations()
   await pickMenu(user, 1, '토큰 재발급')
   const confirm = await screen.findByRole('alertdialog')
-  expect(confirm).toHaveTextContent('「운영」의 연결 토큰을 새로 만들어요')
+  expect(confirm).toHaveTextContent('「운영」의 연결 토큰을 새로 만듭니다')
   // 확인 전에는 요청이 없다.
   expect(calls.rotates).toEqual([])
   await user.click(within(confirm).getByRole('button', { name: '재발급' }))
@@ -355,7 +355,7 @@ test('⋯ › 토큰 재발급 — 확인 뒤 POST token, 새 토큰만 보이�
   const dialog = await screen.findByTestId('agent-location-token-dialog')
   expect(within(dialog).getByTestId('agent-location-token-plaintext')).toHaveTextContent('rt_ROTATED0123456789')
   expect(within(dialog).queryByTestId('agent-location-install-steps')).not.toBeInTheDocument()
-  expect(dialog).toHaveTextContent('옛 토큰은 이미 끊겼어요')
+  expect(dialog).toHaveTextContent('옛 토큰은 이미 끊겼습니다')
 })
 
 test('토큰 재발급 확인창에서 취소하면 요청이 없다', async () => {
@@ -396,7 +396,7 @@ test('⋯ › 삭제 — 쓰는 설정이 없으면 확인 뒤 DELETE 하고 행
   const { user, calls } = await renderLocations()
   await pickMenu(user, 3, '삭제')
   const confirm = await screen.findByRole('alertdialog')
-  expect(confirm).toHaveTextContent('「사내 GPU」 실행 환경을 삭제해요')
+  expect(confirm).toHaveTextContent('「사내 GPU」 실행 환경을 삭제합니다')
   expect(calls.deletes).toEqual([])
   await user.click(within(confirm).getByRole('button', { name: '삭제' }))
 

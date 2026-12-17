@@ -68,7 +68,7 @@ export function UpcomingCard({ upcoming, today }: { upcoming: Upcoming; today: s
       </div>
       {nothing ? (
         <p className="py-6 text-center text-sm text-muted-foreground" data-testid="overview-upcoming-empty">
-          지금 맡은 열린 이슈가 없어요
+          지금 맡은 열린 이슈가 없습니다
         </p>
       ) : (
         <>
@@ -93,7 +93,7 @@ export function UpcomingCard({ upcoming, today }: { upcoming: Upcoming; today: s
             ))}
           </div>
           {items.length === 0 ? (
-            <p className="py-3 text-center text-xs text-muted-foreground">해당하는 이슈가 없어요</p>
+            <p className="py-3 text-center text-xs text-muted-foreground">해당하는 이슈가 없습니다</p>
           ) : (
             <ul className="divide-y divide-border" data-testid="overview-upcoming-list">
               {items.map((i) => {

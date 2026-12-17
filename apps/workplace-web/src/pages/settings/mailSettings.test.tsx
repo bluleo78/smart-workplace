@@ -311,17 +311,17 @@ describe('계정 추가', () => {
     expect(screen.getByTestId('mail-test-smtp')).toHaveTextContent('SMTP 인증 실패')
     // 성공했던 쪽은 테스트 안 한 값이라 「연결됨」(통과)으로 보이지 않는다
     expect(screen.getByTestId('mail-test-imap')).toHaveTextContent('IMAP 바꾸기 전 값으로 연결됨')
-    expect(screen.getByTestId('mail-test-stale')).toHaveTextContent('값을 바꿨어요 — 다시 테스트하세요.')
+    expect(screen.getByTestId('mail-test-stale')).toHaveTextContent('값을 바꿨습니다 — 다시 테스트하세요.')
     expect(screen.getByTestId('mail-save-button')).toBeDisabled()
     expect(screen.getByTestId('mail-save-blocked-reason')).toHaveTextContent(
-      '값을 바꿨어요 — 바꾼 값으로 다시 연결 테스트를 해야 저장할 수 있어요.',
+      '값을 바꿨습니다 — 바꾼 값으로 다시 연결 테스트를 해야 저장할 수 있습니다.',
     )
     // 테스트한 값으로 되돌리면 지금 값의 결과라 보조 문구가 사라지고 원래 안내로 돌아간다
     await fill(user, 'mail-pw', 'bad')
     expect(screen.queryByTestId('mail-test-stale')).not.toBeInTheDocument()
     expect(screen.getByTestId('mail-test-imap')).toHaveTextContent('IMAP 연결됨')
     expect(screen.getByTestId('mail-save-blocked-reason')).toHaveTextContent(
-      '연결 테스트를 통과해야 저장할 수 있어요. 위 오류를 고친 뒤 다시 테스트하세요.',
+      '연결 테스트를 통과해야 저장할 수 있습니다. 위 오류를 고친 뒤 다시 테스트하세요.',
     )
   })
 
@@ -408,7 +408,7 @@ describe('계정 추가', () => {
     await fillImap(user)
     await user.click(screen.getByTestId('mail-test-button'))
     await waitFor(() =>
-      expect(screen.getByTestId('mail-save-blocked-reason')).toHaveTextContent('연결 테스트를 통과해야 저장할 수 있어요. 위 오류를 고친 뒤 다시 테스트하세요.'),
+      expect(screen.getByTestId('mail-save-blocked-reason')).toHaveTextContent('연결 테스트를 통과해야 저장할 수 있습니다. 위 오류를 고친 뒤 다시 테스트하세요.'),
     )
 
     await user.click(screen.getByTestId('mail-test-button'))

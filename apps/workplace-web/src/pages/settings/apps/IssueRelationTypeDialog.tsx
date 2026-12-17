@@ -158,7 +158,7 @@ function RelationTypeForm({ editing, onDone }: { editing: IssueRelationTypeAdmin
         </div>
         {inUse && (
           <p className="text-xs text-muted-foreground" data-testid="relation-type-direction-locked">
-            이 유형으로 걸린 관계가 있어 방향은 바꿀 수 없어요.
+            이 유형으로 걸린 관계가 있어 방향은 바꿀 수 없습니다.
           </p>
         )}
       </div>

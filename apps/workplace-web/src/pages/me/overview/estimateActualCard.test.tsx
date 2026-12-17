@@ -48,7 +48,7 @@ describe('추정 대비 실제 카드', () => {
 
   test('끝낸 이슈가 없으면 안내만 보이고 합계·목록은 없다', () => {
     renderCard({ count: 0, estimateMinutes: 0, spentMinutes: 0, top: [] })
-    expect(screen.getByTestId('overview-estimate-actual-empty')).toHaveTextContent('예상을 적은 이슈를 끝내면 여기에 보여요')
+    expect(screen.getByTestId('overview-estimate-actual-empty')).toHaveTextContent('예상을 적은 이슈를 끝내면 여기에 보입니다')
     expect(screen.queryByTestId('overview-estimate-actual-summary')).toBeNull()
     expect(screen.queryByTestId('overview-estimate-actual-list')).toBeNull()
     expect(screen.queryByTestId('overview-estimate-actual-list-heading')).toBeNull()

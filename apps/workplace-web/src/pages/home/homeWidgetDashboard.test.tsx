@@ -163,8 +163,8 @@ test('오늘 일정 — 종일·시각·미정 혼재 시 미정은 맨 뒤로, 
 test('오늘 일정 — 빈 상태는 제목·설명·「새 일정」 CTA(/calendar?new=true)를 보인다 (#653)', async () => {
   renderHome(layout(['calendar_today']), { events: [] })
   const empty = await screen.findByTestId('dash-calendar-empty')
-  expect(empty).toHaveTextContent('오늘 일정이 없어요')
-  expect(empty).toHaveTextContent('예정된 회의·마감이 없는 여유로운 하루예요')
+  expect(empty).toHaveTextContent('오늘 일정이 없습니다')
+  expect(empty).toHaveTextContent('예정된 회의·마감이 없는 여유로운 하루입니다')
   expect(within(empty).getByRole('link', { name: /새 일정/ })).toHaveAttribute('href', '/calendar?new=true')
 })
 
@@ -409,8 +409,8 @@ test('알림 위젯 — 클릭이 포커스를 주지 않는 브라우저에서�
 test('알림 위젯 — 빈 상태는 제목·설명·「알림 설정」 CTA(/settings/notifications) 하나와 primary 아이콘을 보인다 (WP-1853·1939)', async () => {
   renderHome(layout(['notifications']), { notifications: [notif({ id: 31, type: 'COMMENTED', read: true })] })
   const empty = await screen.findByTestId('dash-notif-empty')
-  expect(empty).toHaveTextContent('다 따라잡았어요')
-  expect(empty).toHaveTextContent('새로운 알림이 생기면 여기에 모여요')
+  expect(empty).toHaveTextContent('다 따라잡았습니다')
+  expect(empty).toHaveTextContent('새로운 알림이 생기면 여기에 모입니다')
   expect(within(empty).getAllByRole('link')).toHaveLength(1)
   expect(within(empty).getByRole('link', { name: /알림 설정/ })).toHaveAttribute('href', '/settings/notifications')
   // 다 읽음은 긍정 빈 상태라 아이콘이 primary 다(06 §B 예외, WP-1939).
@@ -422,8 +422,8 @@ test('알림 위젯 — 빈 상태는 제목·설명·「알림 설정」 CTA(/s
 test('대화 위젯 — 빈 상태는 제목·설명·「새 대화」 CTA(/chat/new) 하나를 보인다 (WP-1853)', async () => {
   renderHome(layout(['recent_chats']))
   const empty = await screen.findByTestId('dash-chat-empty')
-  expect(empty).toHaveTextContent('조용하네요 — 새 대화가 없어요')
-  expect(empty).toHaveTextContent('새 메시지가 오면 여기에 모여요')
+  expect(empty).toHaveTextContent('조용합니다 — 새 대화가 없습니다')
+  expect(empty).toHaveTextContent('새 메시지가 오면 여기에 모입니다')
   expect(within(empty).getAllByRole('link')).toHaveLength(1)
   expect(within(empty).getByRole('link', { name: /새 대화/ })).toHaveAttribute('href', '/chat/new')
 })
@@ -433,8 +433,8 @@ test('메일 위젯 — 빈 상태는 제목·설명·「메일함 열기」 CTA
     mail: { unreadCount: 0, needsReplyCount: 0, classificationActive: false, recent: [] },
   })
   const empty = await screen.findByTestId('dash-mail-empty')
-  expect(empty).toHaveTextContent('새 메일이 없어요')
-  expect(empty).toHaveTextContent('읽지 않은 메일이 오면 여기에 모여요')
+  expect(empty).toHaveTextContent('새 메일이 없습니다')
+  expect(empty).toHaveTextContent('읽지 않은 메일이 오면 여기에 모입니다')
   expect(within(empty).getAllByRole('link')).toHaveLength(1)
   expect(within(empty).getByRole('link', { name: /메일함 열기/ })).toHaveAttribute('href', '/mail')
 })

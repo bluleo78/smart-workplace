@@ -136,7 +136,7 @@ export function AgentRunSection({ agent, templates, worksRun, savedTemplateName,
         <AlertDialogContent size="sm" data-help="agent.run.keys">
           <AlertDialogHeader>
             <AlertDialogTitle>키를 폐기할까요?</AlertDialogTitle>
-            <AlertDialogDescription>폐기하면 이 키로는 바로 접속할 수 없어요.</AlertDialogDescription>
+            <AlertDialogDescription>폐기하면 이 키로는 바로 접속할 수 없습니다.</AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
             <AlertDialogCancel>취소</AlertDialogCancel>

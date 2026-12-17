@@ -88,7 +88,7 @@ export default function ContactsWidget({
       ) : (
         <EmptyState
           icon={Contact}
-          title="연락처가 없어요"
+          title="연락처가 없습니다"
           description="조건에 맞는 연락처가 없습니다."
           testId="contacts-empty"
           variant="widget"

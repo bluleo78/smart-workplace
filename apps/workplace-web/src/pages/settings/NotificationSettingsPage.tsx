@@ -89,12 +89,12 @@ export default function NotificationSettingsPage() {
           data-help="notifications.device"
           data-testid="push-disabled-notice"
           title="푸시 알림을 사용할 수 없습니다"
-          description="이 서버에서는 푸시 알림이 꺼져 있어요. 아래 설정은 앱 안 알림 목록에 적용돼요."
+          description="이 서버에서는 푸시 알림이 꺼져 있습니다. 아래 설정은 앱 안 알림 목록에 적용됩니다."
         />
       )}
 
       {enabled && (
-        <SettingsSection data-help="notifications.device" title="이 기기" description="앱을 닫아도 이 기기로 알림을 받아요.">
+        <SettingsSection data-help="notifications.device" title="이 기기" description="앱을 닫아도 이 기기로 알림을 받습니다.">
           {/* 켜기 실패 공지용 sr-only 알림 영역 — 거부로 끝난 때(deniedNow)만 채우고, 시도마다 바뀌는 submittedAt 을 key 로 단
               span 을 새로 넣어 매번 알린다. space-y 가 마지막 자식에 여백을 빼므로 보이는 마지막 요소가 되지 않게 맨 앞에 둔다(WP-2608). */}
           <p className="sr-only" role="alert" data-testid="push-denied-live">
@@ -147,12 +147,12 @@ export default function NotificationSettingsPage() {
       <SettingsSection
         data-help="notifications.types"
         title="알림 종류"
-        description="끄면 알림 목록·실시간 표시·푸시 모두 오지 않아요. 모든 기기에 똑같이 적용돼요."
+        description="끄면 알림 목록·실시간 표시·푸시 모두 오지 않습니다. 모든 기기에 똑같이 적용됩니다."
       >
         {settings.isPending ? (
           <Skeleton className="h-64 w-full" />
         ) : settings.isError ? (
-          <p className="text-sm text-destructive">알림 설정을 불러오지 못했어요.</p>
+          <p className="text-sm text-destructive">알림 설정을 불러오지 못했습니다.</p>
         ) : (
           <NotificationSettingsMatrix
             settings={settings.data}

@@ -385,10 +385,10 @@ test('「Claude 앱에 연결」이 Claude Code 안내 뒤·다른 도구 접힘
   expect(block).toHaveAttribute('data-help', 'tokens.claude-app')
   expect(within(block).getByText('Claude 앱에 연결')).toBeInTheDocument()
   expect(block).toHaveTextContent(
-    'Claude 앱(데스크톱·웹)의 커넥터 추가 화면에 아래 주소를 넣으세요. 토큰은 필요 없어요 — 로그인한 뒤 동의 화면에서 워크스페이스를 고르고 허용하면 연결됩니다.',
+    'Claude 앱(데스크톱·웹)의 커넥터 추가 화면에 아래 주소를 넣으세요. 토큰은 필요 없습니다 — 로그인한 뒤 동의 화면에서 워크스페이스를 고르고 허용하면 연결됩니다.',
   )
   // 연결이 없으면 「연결된 앱」 절이 없으니 「위」라고 가리키지 않는다 — 늘 보여도 맞는 말(코드 리뷰 #5).
-  expect(block).toHaveTextContent('연결하면 이 화면의 「연결된 앱」에서 보고 끊을 수 있어요.')
+  expect(block).toHaveTextContent('연결하면 이 화면의 「연결된 앱」에서 보고 끊을 수 있습니다.')
   expect(guide.getByTestId('connect-guide-claude-app-url')).toHaveTextContent(MCP_ENDPOINT)
   // 순서: 3단계 확인 → Claude 앱 → 다른 도구 접힘
   const step3 = guide.getByText('3. 확인')

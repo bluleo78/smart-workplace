@@ -38,7 +38,7 @@ describe('작성 방식 카드', () => {
   test('제목·설명과 세 가지 방식의 문구가 보인다', async () => {
     openCard()
     expect(await screen.findByRole('heading', { name: '작성 방식' })).toBeInTheDocument()
-    expect(screen.getByText('새 메일·답장·전달을 열 곳. 작성창 위 단추로 그때그때 바꿀 수 있어요.')).toBeInTheDocument()
+    expect(screen.getByText('새 메일·답장·전달을 열 곳. 작성창 위 단추로 그때그때 바꿀 수 있습니다.')).toBeInTheDocument()
     await screen.findByRole('radiogroup', { name: '작성 방식' })
     expect(screen.getByText('읽기 창')).toBeInTheDocument()
     expect(screen.getByText('메일 화면 오른쪽에서 바로 작성')).toBeInTheDocument()
@@ -164,7 +164,7 @@ describe('작성 방식 카드', () => {
         ),
       ],
     })
-    expect(await screen.findByText('작성 방식을 불러오지 못했어요')).toBeInTheDocument()
+    expect(await screen.findByText('작성 방식을 불러오지 못했습니다')).toBeInTheDocument()
     expect(screen.queryByRole('radiogroup')).not.toBeInTheDocument()
     fail = false
     await view.user.click(screen.getByRole('button', { name: '다시 시도' }))

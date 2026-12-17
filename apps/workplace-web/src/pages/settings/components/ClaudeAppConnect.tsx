@@ -11,12 +11,12 @@ export function ClaudeAppConnect({ testIdPrefix: p }: { testIdPrefix: string }) 
     <div className="space-y-1.5 border-t pt-3" data-help="tokens.claude-app" data-testid={`${p}-claude-app`}>
       <p className="text-sm font-medium">Claude 앱에 연결</p>
       <p className="text-xs text-muted-foreground">
-        Claude 앱(데스크톱·웹)의 커넥터 추가 화면에 아래 주소를 넣으세요. 토큰은 필요 없어요 — 로그인한 뒤 동의 화면에서 워크스페이스를 고르고
+        Claude 앱(데스크톱·웹)의 커넥터 추가 화면에 아래 주소를 넣으세요. 토큰은 필요 없습니다 — 로그인한 뒤 동의 화면에서 워크스페이스를 고르고
         허용하면 연결됩니다.
       </p>
       <CopyableCommand command={MCP_ENDPOINT} label="커넥터 주소" testId={`${p}-claude-app-url`} />
       {/* 연결이 없으면 「연결된 앱」 절이 숨으므로 「위」라고 가리키지 않는다 — 늘 보여도 맞는 말로 쓴다. */}
-      <p className="text-xs text-muted-foreground">연결하면 이 화면의 「연결된 앱」에서 보고 끊을 수 있어요.</p>
+      <p className="text-xs text-muted-foreground">연결하면 이 화면의 「연결된 앱」에서 보고 끊을 수 있습니다.</p>
     </div>
   );
 }

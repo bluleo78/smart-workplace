@@ -128,8 +128,8 @@ export default function NotificationsBody({
         <WidgetEmptyState
           icon={Bell}
           tone="positive"
-          title="다 따라잡았어요 🎉"
-          description="새로운 알림이 생기면 여기에 모여요"
+          title="다 따라잡았습니다 🎉"
+          description="새로운 알림이 생기면 여기에 모입니다"
           cta={{ label: '알림 설정', to: '/settings/notifications' }}
           testId="dash-notif-empty"
         />

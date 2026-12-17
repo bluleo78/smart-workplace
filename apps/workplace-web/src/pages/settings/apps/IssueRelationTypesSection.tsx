@@ -65,7 +65,7 @@ export function IssueRelationTypesSection() {
       // 화면 섹션이 하나라 섹션이 곧 대표 절이고, 칸마다 하위 절로 이어진다(WP-1508).
       data-help="work-app"
       title="이슈 관계 유형"
-      description="이슈 사이 관계의 종류예요. 모든 프로젝트에 같이 쓰이고, 이슈 화면 「관계」 묶음의 제목이 돼요."
+      description="이슈 사이 관계의 종류입니다. 모든 프로젝트에 같이 쓰이고, 이슈 화면 「관계」 묶음의 제목이 됩니다."
       data-testid="issue-relation-types-section"
     >
       <div className="flex justify-end">

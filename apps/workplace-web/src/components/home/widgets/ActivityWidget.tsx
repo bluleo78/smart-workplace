@@ -59,7 +59,7 @@ export default function ActivityWidget({
         // 명확한 단일 액션이 없어 CTA 는 생략(3요소).
         <EmptyState
           icon={Activity}
-          title="최근 활동이 없어요"
+          title="최근 활동이 없습니다"
           description="이슈가 생성·변경되면 여기에 표시됩니다."
           testId="activity-empty"
           variant="widget"

@@ -11,7 +11,7 @@ export function PluginServerUrlStep({ testId = 'plugin-server-url' }: { testId?:
   return (
     <div className="space-y-1.5" data-testid={`${testId}-step`}>
       <p className="text-xs text-muted-foreground">
-        이 서버는 기본 주소가 아니에요 — <code className="font-mono">/plugin configure genia-works@genia-works</code> 에서
+        이 서버는 기본 주소가 아닙니다 — <code className="font-mono">/plugin configure genia-works@genia-works</code> 에서
         서버 주소를 아래 주소로 바꾸세요.
       </p>
       <CopyableCommand command={MCP_ENDPOINT} testId={testId} label="서버 주소" />

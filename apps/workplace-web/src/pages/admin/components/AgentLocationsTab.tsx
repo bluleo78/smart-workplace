@@ -216,7 +216,7 @@ export function AgentLocationsTab({ createOpen, onCreateOpenChange }: Props) {
         onOpenChange={(o) => !o && setConfirm(null)}
         entityName="실행 환경"
         itemName={confirm?.location.name ?? ''}
-        description={`「${confirm?.location.name ?? ''}」 실행 환경을 삭제해요. 설치한 연결 프로그램은 더 이상 연결되지 않으니 클러스터에서 helm uninstall 로 지우세요.`}
+        description={`「${confirm?.location.name ?? ''}」 실행 환경을 삭제합니다. 설치한 연결 프로그램은 더 이상 연결되지 않으니 클러스터에서 helm uninstall 로 지우세요.`}
         onConfirm={() => confirm && remove.mutate(confirm.location.id, { onSuccess: () => setConfirm(null) })}
         data-help="agents.locations.menu"
       />
@@ -225,8 +225,8 @@ export function AgentLocationsTab({ createOpen, onCreateOpenChange }: Props) {
           <AlertDialogHeader>
             <AlertDialogTitle>토큰 재발급</AlertDialogTitle>
             <AlertDialogDescription>
-              「{confirm?.location.name}」의 연결 토큰을 새로 만들어요. 지금 설치된 연결 프로그램은 바로 끊기니 새 토큰으로 바꿔
-              주세요. 그동안 돌던 AI는 그대로 돌아요.
+              「{confirm?.location.name}」의 연결 토큰을 새로 만듭니다. 지금 설치된 연결 프로그램은 바로 끊기니 새 토큰으로 바꿔
+              주세요. 그동안 돌던 AI는 그대로 실행됩니다.
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>

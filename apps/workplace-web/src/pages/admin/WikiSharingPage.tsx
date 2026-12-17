@@ -63,7 +63,7 @@ export default function WikiSharingPage() {
     <SettingsPage title="노트" width="full" data-testid="wiki-sharing-admin-page">
       <SettingsSection
         title="외부 공유"
-        description="켜 두면 구성원이 노트 페이지를 로그인 없이 볼 수 있는 링크로 공유할 수 있어요(보기만). 끄면 지금 있는 외부 링크가 모두 바로 막히고, 다시 켜도 되살아나지 않아요."
+        description="켜 두면 구성원이 노트 페이지를 로그인 없이 볼 수 있는 링크로 공유할 수 있습니다(보기만). 끄면 지금 있는 외부 링크가 모두 바로 막히고, 다시 켜도 되살아나지 않습니다."
       >
         <SettingsToggleRow
           label={<span id="wiki-external-share-label">외부 공유 허용</span>}
@@ -85,7 +85,7 @@ export default function WikiSharingPage() {
           </p>
         )}
       </SettingsSection>
-      <SettingsSection title="공유 중인 페이지" description="워크스페이스 전체에서 링크로 공유 중인 노트 페이지예요. 여러 개를 골라 한 번에 해제할 수 있어요.">
+      <SettingsSection title="공유 중인 페이지" description="워크스페이스 전체에서 링크로 공유 중인 노트 페이지입니다. 여러 개를 골라 한 번에 해제할 수 있습니다.">
         <WikiShareTable
           items={list.data}
           isPending={list.isPending}
@@ -98,7 +98,7 @@ export default function WikiSharingPage() {
         />
         {capped && (
           <p className="text-xs text-muted-foreground" data-testid="wiki-share-cap-note">
-            최근 {ADMIN_SHARE_LIST_CAP}개까지만 보여요. 오래된 공유는 목록에 없을 수 있어요.
+            최근 {ADMIN_SHARE_LIST_CAP}개까지만 보입니다. 오래된 공유는 목록에 없을 수 있습니다.
           </p>
         )}
       </SettingsSection>

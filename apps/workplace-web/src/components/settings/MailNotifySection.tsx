@@ -39,11 +39,11 @@ export function MailNotifySection({ subscribed, onEnableDevice, enableDisabled }
       data-help="notifications.mail"
       data-testid="mail-notify-section"
       title="메일"
-      description="새 메일이 오면 이 기기에 알림을 띄워요. 계정마다 따로 정해요."
+      description="새 메일이 오면 이 기기에 알림을 띄웁니다. 계정마다 따로 정합니다."
     >
       {subscribed === false && (
         <p data-testid="mail-notify-push-off" className="flex flex-wrap items-center gap-2 rounded-md bg-muted p-3 text-sm">
-          이 기기에서 푸시 받기를 켜야 메일 알림이 와요.
+          이 기기에서 푸시 받기를 켜야 메일 알림이 옵니다.
           <Button
             type="button"
             size="sm"
@@ -90,7 +90,7 @@ export function MailNotifySection({ subscribed, onEnableDevice, enableDisabled }
               {/* AI 분류가 꺼진 계정은 업무 메일을 가릴 수 없어 서버가 모든 새 메일로 알린다. */}
               {mode === 'WORK' && !a.aiEnabled && (
                 <p data-testid={`mail-notify-ai-off-${a.id}`} className="mt-2 text-xs text-muted-foreground">
-                  AI 분류가 꺼져 있어 모든 새 메일로 알려요.
+                  AI 분류가 꺼져 있어 모든 새 메일로 알립니다.
                 </p>
               )}
             </div>
