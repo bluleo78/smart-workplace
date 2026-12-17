@@ -127,8 +127,8 @@ public class EventAttendeeRepository {
 
   /**
    * 한 캘린더 소속 일정별 내부 참석자 userId(외부 참석자 제외) — 외부 동기화가 바뀌거나 지워질 일정의 참석자에게 알리려고 변경 *전* 명단을 한 번에
-   * 읽는다(WP-1733). 동기화 구간 [from, to) 과 겹치는 일정만 읽는다 — 동기화가 고치거나(calendarView 는 구간과 겹치는 일정) 지우는(구간 안
-   * 시작) 일정은 모두 여기에 들고, 지난 일정 전부를 10분마다 읽지 않으려고. 참석자가 없는 일정은 맵에 없다.
+   * 읽는다(WP-1733). 동기화 구간 [from, to) 과 겹치는 일정만 읽는다 — 동기화가 고치거나(calendarView 는 구간과 겹치는 일정) 지우는(구간과
+   * 겹침, WP-2986) 일정은 모두 여기에 들고, 지난 일정 전부를 10분마다 읽지 않으려고. 참석자가 없는 일정은 맵에 없다.
    */
   public Map<Long, Set<Long>> findInternalUserIdsByEventInCalendar(
       long calendarId, OffsetDateTime from, OffsetDateTime to) {
