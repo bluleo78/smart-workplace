@@ -28,6 +28,7 @@ export function SandboxedHtmlFrame({
   pageScripts = true,
   scrollingDocument = false,
   baseFontPx,
+  zoom,
   ...props
 }: {
   html: string
@@ -58,13 +59,15 @@ export function SandboxedHtmlFrame({
    * 명시도 0 이라 문서가 정한 크기가 이긴다. 없으면(인용 원문·서명·노트 HTML 블록·미리보기) 넣지 않는다.
    */
   baseFontPx?: number
+  /** 문서 확대 비율(%, WP-2276) — 메일 본문만 준다. 없거나 100 이면 넣지 않는다(srcDoc 불변). */
+  zoom?: number
 } & Omit<ComponentProps<'iframe'>, 'srcDoc' | 'sandbox' | 'src'>) {
   const ownOnly = allowScripts && !pageScripts
   // nonce 는 문서를 만들 때마다 새로 — 같은 문서를 다시 그릴 때(렌더)는 그대로다.
   const doc = useMemo(
     () =>
-      buildSandboxDoc(html, allowScripts, { script: ownScript, nonce: ownOnly ? newScriptNonce() : undefined }, scrollingDocument, baseFontPx),
-    [html, allowScripts, ownScript, ownOnly, scrollingDocument, baseFontPx],
+      buildSandboxDoc(html, allowScripts, { script: ownScript, nonce: ownOnly ? newScriptNonce() : undefined }, scrollingDocument, baseFontPx, zoom),
+    [html, allowScripts, ownScript, ownOnly, scrollingDocument, baseFontPx, zoom],
   )
   // 문서가 바뀔 때마다 올리는 세대 번호 — iframe key. 수 MB 문서 자체를 key 로 쓰지 않으려고 렌더 중에 번호만 갱신한다.
   const [frame, setFrame] = useState({ doc, generation: 0 })

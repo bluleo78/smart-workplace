@@ -1,5 +1,5 @@
 import { useQueryClient } from '@tanstack/react-query'
-import { Archive, ArchiveRestore, Check, FolderInput, Forward, Inbox, Loader2, Mail, MailOpen, MailX, Moon, RefreshCw, Reply, ReplyAll, SearchX, Send, Star, Sun, Tag, Trash2 } from 'lucide-react'
+import { Archive, ArchiveRestore, Check, FolderInput, Forward, Inbox, Loader2, Mail, MailOpen, MailX, Moon, RefreshCw, Reply, ReplyAll, SearchX, Send, Star, Sun, Tag, Trash2, X, ZoomIn } from 'lucide-react'
 import { type ReactNode, useEffect, useMemo, useRef, useState } from 'react'
 import { Link, Navigate, useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { toast } from 'sonner'
@@ -67,6 +67,7 @@ import { mailSubjectText } from '@/lib/mailSubject'
 import { firstSummaryLine } from '@/lib/mailSummary'
 import { permanentDeleteState } from '@/lib/mailTrashActions'
 import { mailBreadcrumbItems, mailBreadcrumbText, mailClassificationActive, mailRootRedirect, resolveMailView, unreadCountForView } from '@/lib/mailView'
+import { MAIL_ZOOM_DEFAULT, zoomFactor } from '@/lib/mailZoom'
 import { failedWithoutData, showsLoadError } from '@/lib/queryFailure'
 import { HIDE_SCROLLBAR } from '@/lib/scrollStyles'
 import type { ShareTarget } from '@/lib/shareTarget'
@@ -129,6 +130,7 @@ import {
   type MailIssueDraft,
   toCategoryState,
 } from '../../types/mailMessage'
+import { MailBodyZoomControls } from './MailBodyZoomControls'
 import { MailDraftsPage } from './MailDraftsPage'
 import { mailListEmptyCopy } from './mailEmptyCopy'
 import { MAIL_DETAIL_PARAM } from './mailHistory'
@@ -440,8 +442,21 @@ function MessageDetailPanel({
   const [originalShownId, setOriginalShownId] = useState<number | null>(null)
   const darkened = showsHtml && darkHtml !== rawHtml
   const showOriginal = darkened && originalShownId === messageId
+  // WP-2276 본문 확대 — 비율과 모바일 확대 막대 열림을 메일별 상태 하나로 둔다(저장·기억 없음).
+  // 모바일 ⋯ 메뉴는 항목을 누르면 닫혀서 막대는 본문 위에 따로 연다.
+  const [zoom, setZoom] = useState<{ id: number | null; pct: number; barOpen: boolean }>({ id: null, pct: MAIL_ZOOM_DEFAULT, barOpen: false })
+  // 다른 메일을 열면 effect 없이 렌더 중에 초기화한다 — 남겨 두면 A(130) → B → A 때 id 가 다시 맞아 130 이 되살아난다.
+  if (zoom.id !== messageId) setZoom({ id: messageId, pct: MAIL_ZOOM_DEFAULT, barOpen: false })
+  const zoomPct = zoom.id === messageId ? zoom.pct : MAIL_ZOOM_DEFAULT
+  const zoomBarOpen = zoom.id === messageId && zoom.barOpen
+  const setZoomPct = (pct: number) => setZoom({ id: messageId, pct, barOpen: zoomBarOpen })
+  const setZoomBarOpen = (barOpen: boolean) => setZoom({ id: messageId, pct: zoomPct, barOpen })
+  // 텍스트 본문(pre)은 iframe 이 아니라 요소 style zoom 으로 키운다 — 모바일·데스크톱 pre 가 같이 쓴다. 100% 면 style 을 달지 않는다.
+  const textZoomStyle = zoomPct === MAIL_ZOOM_DEFAULT ? undefined : { zoom: zoomFactor(zoomPct) }
   // WP-65 본문 인라인 이미지(cid:)를 data URI 로 치환 — 다크 변환 결과(또는 원본 보기 시 원문)에 적용
   const { html: bodyHtml, inlinedIds } = useInlineMailHtml(showOriginal ? rawHtml : darkHtml, attachments, showsHtml)
+  // 보일 본문이 있는가 — 확대 단추(데스크톱)·「본문 확대」 메뉴(모바일)를 이때만 둔다.
+  const hasBody = Boolean((showsHtml && bodyHtml) || detail?.bodyText)
   // WP-70 본문 cid 로 표시되는 인라인 이미지(서명 로고 등)는 첨부 목록에서 뺀다. 매칭되지 않았거나 조회에 실패한 첨부는
   // 그대로 표시 — 본문에서도 목록에서도 사라지지 않게.
   const listedAttachments = useMemo(
@@ -588,17 +603,38 @@ function MessageDetailPanel({
     ) : null
     // HTML 본문 iframe 은 스크롤 영역 높이(100cqh, 위아래 여백 1rem 제외)를 차지한다 — MailMobileDetail 주석 참조.
     // HTML 우선(showsHtml), 없으면 text(WP-1725).
-    const mobileBody = showsHtml && bodyHtml ? (
+    const mobileBodyContent = showsHtml && bodyHtml ? (
       <MailHtmlFrame
         data-testid="mail-body-html"
         title="메일 본문"
         html={bodyHtml}
-        className="block h-[calc(100cqh-1rem)] min-h-[300px] w-full border-0"
+        zoom={zoomPct}
+        className={cn(
+          'block min-h-[300px] w-full border-0',
+          // 확대 막대가 열려 있으면 막대 높이만큼 줄여, 막대 때문에 본문 아래쪽이 스크롤 영역 밖으로 밀려 가려지지 않게 한다.
+          // 막대 = 단추 h-8(2rem) + 위아래 테두리 2px + 아래 마진 mb-2(0.5rem) = 2.625rem. 리터럴이어야 Tailwind 가 만든다.
+          zoomBarOpen ? 'h-[calc(100cqh-1rem-2.625rem)]' : 'h-[calc(100cqh-1rem)]',
+        )}
       />
     ) : detail.bodyText ? (
-      <pre data-testid="mail-body-text" className={`whitespace-pre-wrap break-words font-sans ${BODY_TEXT_CLASS}`}>{detail.bodyText}</pre>
+      <pre data-testid="mail-body-text" className={`whitespace-pre-wrap break-words font-sans ${BODY_TEXT_CLASS}`} style={textZoomStyle}>{detail.bodyText}</pre>
     ) : (
       <div className="text-sm text-muted-foreground">본문이 없습니다</div>
+    )
+    // 본문 확대 막대 — ⋯ 메뉴 「본문 확대」로 열고 ×로 닫는다(닫아도 비율은 유지). 본문 슬롯 맨 위.
+    // sticky — 본문을 읽느라 아래로 스크롤한 뒤 열어도 막대가 화면 위에 붙어 보이게 한다(제자리면 위로 지나가 「아무 일 없음」처럼 보였다).
+    const mobileBody = (
+      <>
+        {zoomBarOpen && (
+          <div data-testid="mail-zoom-bar" className="sticky top-0 z-10 mb-2 flex items-center justify-between rounded-md border bg-muted px-1">
+            <MailBodyZoomControls pct={zoomPct} onChange={setZoomPct} />
+            <Button type="button" variant="ghost" size="sm" data-testid="mail-zoom-bar-close" aria-label="본문 확대 닫기" onClick={() => setZoomBarOpen(false)}>
+              <X aria-hidden />
+            </Button>
+          </div>
+        )}
+        {mobileBodyContent}
+      </>
     )
     return withViewer(
       <MailMobileDetail
@@ -634,6 +670,13 @@ function MessageDetailPanel({
               <button type="button" data-testid="mail-category" onClick={() => onOpenCategorySheet(detail.id, categoryState)}>
                 <Tag aria-hidden className="h-4 w-4" />
                 분류 바꾸기
+              </button>
+            )}
+            {/* WP-2276 본문 확대 — 메뉴가 닫히므로 본문 위에 확대 막대를 연다. */}
+            {hasBody && (
+              <button type="button" data-testid="mail-zoom-menu" onClick={() => setZoomBarOpen(true)}>
+                <ZoomIn aria-hidden className="h-4 w-4" />
+                본문 확대
               </button>
             )}
             {/* AI 이슈 생성 — 하단 바에 자리가 없어 메뉴로. AI 기능은 아이콘 색으로 구분(디자인 시스템 §7.2). */}
@@ -905,6 +948,10 @@ function MessageDetailPanel({
               )}
             </Button>
           )}
+          {/* WP-2276 본문 확대·축소 — 본문(HTML·텍스트)이 있을 때만. */}
+          {hasBody && (
+            <MailBodyZoomControls pct={zoomPct} onChange={setZoomPct} />
+          )}
           {/* WP-1234 🔗 — 동작 줄 끝. 이 메일 링크를 바로 복사한다. */}
           {shareTarget && <CopyLinkButton target={shareTarget} className="size-8" />}
         </div>
@@ -933,11 +980,12 @@ function MessageDetailPanel({
               data-testid="mail-body-html"
               title="메일 본문"
               html={bodyHtml}
+              zoom={zoomPct}
               className="min-h-[300px] w-full flex-1 border-0"
             />
           </div>
         ) : detail.bodyText ? (
-          <pre data-testid="mail-body-text" className={`whitespace-pre-wrap break-words font-sans ${BODY_TEXT_CLASS}`}>{detail.bodyText}</pre>
+          <pre data-testid="mail-body-text" className={`whitespace-pre-wrap break-words font-sans ${BODY_TEXT_CLASS}`} style={textZoomStyle}>{detail.bodyText}</pre>
         ) : (
           <div className="text-sm text-muted-foreground">본문이 없습니다</div>
         )}
