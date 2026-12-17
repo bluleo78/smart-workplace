@@ -2026,8 +2026,9 @@ public class CalendarEventService {
   /**
    * get() 용 전체 enrich: 마스터(또는 구체) id 로 단건 조회 → 전체 참석자 목록 포함. 가상 회차는 masterEventId 키 사용.
    *
-   * <p>외부 참석자 행(userId=null)을 처리하기 위해 userId 비교 시 null 체크 필수. external 플래그 = 일정에 external_id 가 있으면
-   * true. myRole = 호출자의 역할(ORGANIZER/ATTENDEE), 참석자가 아니면 null.
+   * <p>외부 참석자 행(userId=null)을 처리하기 위해 userId 비교 시 null 체크 필수. external 플래그는 여기서 계산하지 않고 저장소 행
+   * 변환(toResponse)이 external_id 로 정한 값을 그대로 둔다(목록·상세 같은 값, WP-2983). myRole = 호출자의
+   * 역할(ORGANIZER/ATTENDEE), 참석자가 아니면 null.
    */
   private CalendarEventResponse enrichForGet(long callerId, CalendarEventResponse e) {
     long key = e.masterEventId() != null ? e.masterEventId() : e.id();
