@@ -315,9 +315,10 @@ public class GraphCalendarClient {
       String ownerId = owner == null ? null : owner.path("id").asString(null);
       return externalCalendarId.equals(ownerId) ? Optional.of(event) : Optional.empty();
     } catch (GraphHttpException e) {
-      // 토큰 만료·호출 제한은 뒤 후보도 같은 결과일 것이라 "모름"으로 던져 호출부가 멈추게 한다. 5xx 는 잠깐의 서버 장애라 "모름"으로
-      // 던져 이번에는 남긴다 — 빈 값으로 보면 Outlook 에 남은 일정이 일시 오류 한 번에 지워진다(/code-review).
-      if (e.status() == 401 || e.status() == 429 || e.status() >= 500) throw e;
+      // 토큰 만료(401)와 다시 하면 풀릴 수 있는 오류(429 호출 제한·5xx·408·423 등 — GraphHttpException.isTransient, 일정
+      // 조회와 같은
+      // 기준)는 "모름"으로 던져 이번에는 남긴다. 빈 값으로 보면 Outlook 에 남은 일정이 일시 오류 한 번에 지워진다(WP-2988 리뷰 후속).
+      if (e.status() == 401 || e.isTransient()) throw e;
       // 그 밖(404·400·403 등 4xx)은 이 달력 소속을 확인하지 못한 것 — 빈 값으로 옛 동작(지움)을 따른다. 던지면 지운 편지함에 남아 달력 경로로
       // 읽히는 일정이 소속 확인에서 매번 막혀 보호돼, Outlook 에서 정말 지운 일정이 Works 에 영영 남는다(WP-2988 리뷰).
       return Optional.empty();

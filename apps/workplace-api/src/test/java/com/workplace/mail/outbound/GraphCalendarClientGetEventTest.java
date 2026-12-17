@@ -129,9 +129,9 @@ class GraphCalendarClientGetEventTest {
     assertThat(client.getEvent("tok", "cal", "evt")).isEmpty();
   }
 
-  /** 소속 확인의 401·429·503 은 "모름" — 예외를 그대로 던져 호출부가 그 일정을 지우지 않고 남기게 한다(WP-2988 리뷰). */
+  /** 소속 확인의 401·429·503·408·423 은 "모름" — 예외를 그대로 던져 호출부가 그 일정을 지우지 않고 남기게 한다(WP-2988 리뷰). */
   @ParameterizedTest
-  @ValueSource(ints = {401, 429, 503})
+  @ValueSource(ints = {401, 429, 503, 408, 423})
   void ownerCheckAuthThrottleOrServerError_propagates(int status) {
     stubFoundThenOwnerCheckFails(status);
     assertThatThrownBy(() -> client.getEvent("tok", "cal", "evt"))
