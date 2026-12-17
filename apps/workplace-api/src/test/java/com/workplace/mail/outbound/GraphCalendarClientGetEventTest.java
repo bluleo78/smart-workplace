@@ -168,4 +168,30 @@ class GraphCalendarClientGetEventTest {
         .isInstanceOf(GraphHttpException.class)
         .satisfies(e -> assertThat(((GraphHttpException) e).status()).isEqualTo(status));
   }
+
+  /** WP-2990 리뷰 후속: /me 응답에서 mail·UPN 과 SMTP 별칭만 모으고 X500 등은 버린다. */
+  @Test
+  void myMailboxAddresses_collectsMailUpnAndSmtpAliases() {
+    JsonNode me =
+        JsonMapper.builderWithJackson2Defaults()
+            .build()
+            .readTree(
+                "{\"mail\":\"me@corp.test\",\"userPrincipalName\":\"me@corp.onmicrosoft.test\","
+                    + "\"proxyAddresses\":[\"SMTP:me@corp.test\",\"smtp:alias@corp.test\","
+                    + "\"X500:/o=ExchangeLabs/cn=me\",\"smtp: \"]}");
+    when(api.get(
+            eq("tok"), eq("/me?$select=mail,userPrincipalName,proxyAddresses"), eq(JsonNode.class)))
+        .thenReturn(me);
+
+    assertThat(client.getMyMailboxAddresses("tok"))
+        .containsExactly("me@corp.test", "me@corp.onmicrosoft.test", "alias@corp.test");
+  }
+
+  @Test
+  void myMailboxAddresses_error_propagates() {
+    when(api.get(eq("tok"), anyString(), eq(JsonNode.class)))
+        .thenThrow(new GraphHttpException(403));
+    assertThatThrownBy(() -> client.getMyMailboxAddresses("tok"))
+        .isInstanceOf(GraphHttpException.class);
+  }
 }

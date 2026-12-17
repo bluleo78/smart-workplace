@@ -7,9 +7,11 @@ import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
 import java.time.OffsetDateTime;
 import java.util.ArrayList;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import lombok.RequiredArgsConstructor;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
@@ -340,6 +342,35 @@ public class GraphCalendarClient {
       if (e.isNotFound()) return Optional.empty();
       throw e;
     }
+  }
+
+  /**
+   * 내 사서함 주소들을 읽는다(GET /me?$select=mail,userPrincipalName,proxyAddresses) — 공유 달력 판정에서 owner 가 내 별칭
+   * 주소인 내 보조 달력을 남의 것으로 오판하지 않으려고 쓴다(WP-2990 리뷰 후속). proxyAddresses 는 {@code SMTP:}·{@code smtp:}
+   * 접두어가 붙은 것만 주소로 받는다(X500 등은 버린다). 정규화는 호출부가 한다.
+   *
+   * @param accessToken Graph API Bearer 토큰
+   * @return mail·UPN·SMTP 별칭(빈 값은 뺌). 오류는 그대로 던진다
+   */
+  public Set<String> getMyMailboxAddresses(String accessToken) {
+    JsonNode me =
+        api.get(accessToken, "/me?$select=mail,userPrincipalName,proxyAddresses", JsonNode.class);
+    Set<String> addresses = new LinkedHashSet<>();
+    if (me == null) return addresses;
+    addIfPresent(addresses, me.path("mail").asString(null));
+    addIfPresent(addresses, me.path("userPrincipalName").asString(null));
+    for (JsonNode proxy : me.path("proxyAddresses")) {
+      String value = proxy.asString(null);
+      if (value != null && value.regionMatches(true, 0, "smtp:", 0, 5)) {
+        addIfPresent(addresses, value.substring(5));
+      }
+    }
+    return addresses;
+  }
+
+  /** 빈 값이 아니면 더한다. */
+  private static void addIfPresent(Set<String> addresses, String value) {
+    if (value != null && !value.isBlank()) addresses.add(value);
   }
 
   /** Graph id 를 URL 경로 조각으로 인코딩한다 — '/', '+', '=' 가 든 id 대비(공백은 %20). */
