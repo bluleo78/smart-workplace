@@ -110,6 +110,36 @@ class GraphCalendarClientGetEventTest {
             eq(true));
   }
 
+  /** WP-2990: 소속 확인 없는 단건 조회 — 첫 GET 이 일정을 주면 /calendar? 를 부르지 않고 그대로 돌려준다. */
+  @Test
+  void sharedCalendarEvent_skipsMembershipCheck() {
+    GraphEvent evt = mock(GraphEvent.class);
+    when(api.get(eq("tok"), anyString(), eq(GraphEvent.class), any(), eq(true))).thenReturn(evt);
+
+    assertThat(client.getSharedCalendarEvent("tok", "cal", "evt")).containsSame(evt);
+
+    org.mockito.Mockito.verify(api, org.mockito.Mockito.never())
+        .get(
+            any(),
+            contains("/calendar?"),
+            eq(JsonNode.class),
+            any(),
+            org.mockito.ArgumentMatchers.anyBoolean());
+  }
+
+  @Test
+  void sharedCalendarEvent_notFound404_returnsEmpty() {
+    stubThrows(new GraphHttpException(404));
+    assertThat(client.getSharedCalendarEvent("tok", "cal", "evt")).isEmpty();
+  }
+
+  @Test
+  void sharedCalendarEvent_serverError_propagates() {
+    stubThrows(new GraphHttpException(500));
+    assertThatThrownBy(() -> client.getSharedCalendarEvent("tok", "cal", "evt"))
+        .isInstanceOf(GraphHttpException.class);
+  }
+
   /** 첫 GET 은 일정을 찾고, 소속 확인(/calendar?)은 주어진 HTTP 상태로 실패하게 둔다. */
   private void stubFoundThenOwnerCheckFails(int status) {
     when(api.get(eq("tok"), anyString(), eq(GraphEvent.class), any(), eq(true)))
