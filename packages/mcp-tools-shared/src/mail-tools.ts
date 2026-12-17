@@ -406,7 +406,7 @@ export function buildMailTools(
       kind: 'read',
       description:
         'Lists mail to-do suggestions (할 일 제안): kind MY_TASK/AWAITING_REPLY, title, dueDate, evidence, messageId (get_mail). ' +
-        'status SUGGESTED, ACCEPTED (issueKey), DONE (row DONE = closed by reply; LIKELY_DONE = unconfirmed, why: likelyDoneKind; ' +
+        'status SUGGESTED, ACCEPTED (issueKey; reopened = done-marked issue reopened), DONE (row DONE = closed by reply; LIKELY_DONE = unconfirmed, why: likelyDoneKind; ' +
         'COMPLETED = marked done by me, decidedAt), DISMISSED.',
       inputSchema: listMailTodosInput,
       async handler(args) {
@@ -415,9 +415,12 @@ export function buildMailTools(
         // defaultProjectKey 는 null 이면 생략한다(빠진 키 = 기본값 없음).
         return JSON.stringify({
           // 서버는 DONE 목록을 담은(ACCEPTED) 행으로 만들어 행 status 가 ACCEPTED 로 온다 — 열린 담은 할 일과 헷갈리지 않게 행마다 고쳐 싣는다(doneListStatus).
+          // ACCEPTED 목록에는 「완료로 담기」 뒤 이슈가 다시 열린 행이 status COMPLETED 로 섞여 온다 — 끝난 일로 읽히지 않게 ACCEPTED·reopened 로 싣는다(WP-2973 리뷰 후속).
           items: todoRows(items).map((r) => {
             const view = toMailTodoView(r);
-            return status === 'DONE' ? { ...view, status: doneListStatus(r) } : view;
+            if (status === 'DONE') return { ...view, status: doneListStatus(r) };
+            if (status === 'ACCEPTED' && r.status === 'COMPLETED') return { ...view, status: 'ACCEPTED', reopened: true };
+            return view;
           }),
           suggestedCount,
           acceptedCount,

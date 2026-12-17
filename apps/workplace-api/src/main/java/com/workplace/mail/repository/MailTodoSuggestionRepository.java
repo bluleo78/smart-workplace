@@ -1130,14 +1130,21 @@ public class MailTodoSuggestionRepository {
 
   /**
    * 직접 완료를 담음으로 되돌린다(이슈 있는 「완료로 담기」) — 이슈 연결·결정 시각은 두고 상태를 바꾸며, 되돌린 시각(reopened_at)을 남겨 이슈가 닫혀 있어도
-   * 담은 할 일 탭에 보이게 한다(이슈 상태는 건드리지 않는다). 되돌린 시각은 앱 시계로 남긴다 — 비교 상대인 이슈 상태 변경 이력({@link
-   * #reopenedUnchanged})의 시각도 앱이 정하므로(닫기 경로가 Instant.now 를 넘긴다) DB 시계와 어긋나면 되돌리기 직전 이력이 「되돌린 뒤」로 읽혀
-   * 카드가 빠질 수 있다.
+   * 담은 할 일 탭에 보이게 한다(이슈 상태는 건드리지 않는다). 되돌린 시각은 {@link #reopenedUnchanged} 가 비교하는 상태 변경 이력과 같은 DB
+   * 시계로 남기되, 앱 시계로 찍힌 「완료로 담기」 닫기 이력보다 이르지 않게 그 이슈의 마지막 상태 이력 시각과 GREATEST 를 취한다(WP-2973 리뷰 후속).
    */
   public void reopenToAccepted(long id) {
     dsl.update(MAIL_TODO_SUGGESTION)
         .set(MAIL_TODO_SUGGESTION.STATUS, "ACCEPTED")
-        .set(MAIL_TODO_SUGGESTION.REOPENED_AT, OffsetDateTime.now())
+        .set(
+            MAIL_TODO_SUGGESTION.REOPENED_AT,
+            DSL.greatest(
+                DSL.currentOffsetDateTime(),
+                DSL.field(
+                    DSL.select(DSL.max(ISSUE_HISTORY.CREATED_AT))
+                        .from(ISSUE_HISTORY)
+                        .where(ISSUE_HISTORY.ISSUE_ID.eq(MAIL_TODO_SUGGESTION.ISSUE_ID))
+                        .and(ISSUE_HISTORY.EVENT_TYPE.eq("STATUS_CHANGED")))))
         .set(MAIL_TODO_SUGGESTION.UPDATED_AT, DSL.currentOffsetDateTime())
         .where(MAIL_TODO_SUGGESTION.ID.eq(id))
         .execute();
