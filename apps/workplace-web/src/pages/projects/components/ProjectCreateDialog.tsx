@@ -1,6 +1,6 @@
 import { zodResolver } from '@hookform/resolvers/zod';
 import { isAxiosError } from 'axios';
-import { useEffect, useRef } from 'react';
+import { useEffect, useMemo, useRef } from 'react';
 import { useForm } from 'react-hook-form';
 import { toast } from 'sonner';
 
@@ -11,37 +11,52 @@ import {
 import { FormField } from '@/components/ui/form-field';
 import { Input } from '@/components/ui/input';
 import { Textarea } from '@/components/ui/textarea';
+import { useAuth } from '@/hooks/useAuth';
 import { FOCUSABLE } from '@/hooks/useDialogFocusRestore';
 import { useMountAfterPaint } from '@/hooks/useMountAfterPaint';
 
-import { useCreateProject } from '../../../hooks/queries/useProjects';
+import { useAllProjects, useCreateProject } from '../../../hooks/queries/useProjects';
 import { extractApiError, handleApiError } from '../../../lib/api-error';
+import { copySourceProjects } from '../../../lib/projectPermissions';
 import {
   type CreateProjectFormData,
   type CreateProjectFormInput,
   createProjectSchema,
+  PROJECT_COPY_ITEMS,
 } from '../../../lib/validations/project';
+import { ProjectCreateCopySettings } from './ProjectCreateCopySettings';
+
+// 창을 열 때의 폼 값 — 팀 유형, 원본 없음(설정 가져오기 안 함). useForm 기본값과 다시 열 때의 reset 이 같은 값을 쓴다.
+const FORM_DEFAULTS: Partial<CreateProjectFormInput> = { type: 'TEAM', sourceKey: '', copyItems: [] };
 
 // 새 프로젝트 생성 모달. 성공 시 부모(목록 페이지)가 닫고 invalidate 처리.
 export function ProjectCreateDialog({
   open, onOpenChange,
 }: { open: boolean; onOpenChange: (v: boolean) => void }) {
   const create = useCreateProject();
-  const { register, handleSubmit, reset, watch, setValue, setError, formState: { errors } } = useForm<
+  const { isAdmin } = useAuth();
+  // 「설정 가져오기」 원본 후보 — 개인 프로젝트를 뺀 내 프로젝트(ADMIN 은 전체). 서버 복사 권한과 같은 규칙(WP-2976).
+  const { data: allProjects } = useAllProjects();
+  // 창이 닫혀 있어도 목록 화면이 다시 그려질 때마다 거르고 정렬하지 않게 목록·권한이 바뀔 때만 다시 만든다.
+  const sources = useMemo(() => copySourceProjects(allProjects?.content, isAdmin), [allProjects, isAdmin]);
+  const copySourceTriggerRef = useRef<HTMLButtonElement>(null);
+  const { register, handleSubmit, reset, watch, setValue, setError, clearErrors, formState: { errors } } = useForm<
     CreateProjectFormInput,
     unknown,
     CreateProjectFormData
   >({
     resolver: zodResolver(createProjectSchema),
-    defaultValues: { type: 'TEAM' },
+    defaultValues: FORM_DEFAULTS,
   });
   // 프로젝트 유형 — TEAM(팀 공유, 키 입력) | PERSONAL(개인 전용, 키 자동) | OPEN(공개 접수함, 키 입력).
   const type = watch('type');
+  const sourceKey = watch('sourceKey') ?? '';
+  const copyItems = watch('copyItems') ?? [];
 
   // dialog가 열릴 때 폼 상태 초기화 — 닫혀있는 동안 react-hook-form 상태가 유지되므로 재열기 시 reset 필요.
   useEffect(() => {
     if (!open) return;
-    reset({ type: 'TEAM' });
+    reset(FORM_DEFAULTS);
   }, [open, reset]);
 
   // 양식은 첫 페인트 뒤에 그린다(WP-2761) — 「+ 새 프로젝트」 클릭 처리 안에서 폼·입력칸을 한꺼번에 마운트하면 목록이 긴 화면에서 창이 늦게 뜬다.
@@ -63,13 +78,33 @@ export function ProjectCreateDialog({
     form.querySelector<HTMLElement>(FOCUSABLE)?.focus();
   }, [open, fieldsReady]);
 
+  // 원본을 바꾸면 가져올 항목을 8개 모두 켠 채로 다시 시작하고(없음이면 비운다), 이전 오류를 지운다.
+  const onSourceChange = (key: string) => {
+    setValue('sourceKey', key);
+    setValue('copyItems', key ? PROJECT_COPY_ITEMS.map((i) => i.value) : []);
+    clearErrors(['sourceKey', 'copyItems']);
+  };
+
+  // 검증 실패 — 가져올 항목 오류(copyItems)는 등록된 입력이 아니라 RHF 가 포커스를 못 옮긴다. 다른 칸 오류가 없을 때(그 칸이 먼저 포커스를 받는다) 체크 목록 첫 칸으로 옮긴다.
+  const onInvalid = (errs: typeof errors) => {
+    if (!errs.copyItems || errs.key || errs.name || errs.description) return;
+    formRef.current?.querySelector<HTMLElement>(`#project-copy-item-${PROJECT_COPY_ITEMS[0].value}`)?.focus();
+  };
+
   const onSubmit = async (data: CreateProjectFormData) => {
     try {
-      // PERSONAL 은 key 를 보내지 않는다(서버가 자동 생성). TEAM·OPEN 은 key 포함.
+      // PERSONAL 은 key 를 보내지 않는다(서버가 자동 생성)·원본도 쓰지 않는다. TEAM·OPEN 은 key 포함.
+      // 스키마의 copyItems 는 default([]) 라 늘 들어 있다 — 원본을 안 골랐으면 sourceKey·copyItems 를 둘 다 빼야 하므로 data 를 펼치지 않고 명시해 만든다.
       const payload =
         data.type === 'PERSONAL'
           ? { name: data.name, description: data.description, type: 'PERSONAL' as const }
-          : data;
+          : {
+              type: data.type,
+              key: data.key,
+              name: data.name,
+              description: data.description,
+              ...(data.sourceKey ? { sourceKey: data.sourceKey, copyItems: data.copyItems } : {}),
+            };
       await create.mutateAsync(payload);
       toast.success('프로젝트를 생성했습니다');
       reset();
@@ -81,6 +116,16 @@ export function ProjectCreateDialog({
         setError('key', { message: extractApiError(e, '이미 사용 중인 프로젝트 키입니다') }, { shouldFocus: true });
         return;
       }
+      // 원본을 서버가 거절(404 없음/403 권한 없음)하면 원본 칸 아래에 사유를 보이고 포커스를 칸으로 옮긴다 — 창은 열어 둬 다른 원본을 바로 고를 수 있다.
+      if (
+        data.type !== 'PERSONAL' && isAxiosError(e) &&
+        (e.response?.status === 404 || e.response?.status === 403) &&
+        e.response.data?.errors?.sourceKey
+      ) {
+        setError('sourceKey', { message: extractApiError(e, '원본 프로젝트를 찾을 수 없습니다') });
+        copySourceTriggerRef.current?.focus();
+        return;
+      }
       handleApiError(e, '프로젝트 생성에 실패했습니다');
     }
   };
@@ -90,7 +135,7 @@ export function ProjectCreateDialog({
       <DialogContent>
         <DialogHeader><DialogTitle>새 프로젝트</DialogTitle><DialogDescription className="sr-only">새 프로젝트</DialogDescription></DialogHeader>
         {fieldsReady && (
-        <form ref={formRef} onSubmit={handleSubmit(onSubmit)} className="space-y-4">
+        <form ref={formRef} onSubmit={handleSubmit(onSubmit, onInvalid)} className="space-y-4">
           <div className="space-y-1">
             <span className="text-sm font-medium">유형</span>
             {/* 유형 토글 — TEAM(팀 공유) | PERSONAL(개인 전용) | OPEN(공개 접수함). MemberSearchPopover 필터와 같은 모양.
@@ -102,7 +147,11 @@ export function ProjectCreateDialog({
                   type="button"
                   size="sm"
                   variant={type === t ? 'default' : 'ghost'}
-                  onClick={() => setValue('type', t)}
+                  onClick={() => {
+                    setValue('type', t);
+                    // 개인으로 바꾸면 고른 원본·항목도 비운다 — 팀·공개로 돌아와도 「가져오지 않음」에서 다시 시작한다.
+                    if (t === 'PERSONAL') onSourceChange('');
+                  }}
                   aria-pressed={type === t}
                   data-testid={`project-type-${t}`}
                 >
@@ -124,6 +173,20 @@ export function ProjectCreateDialog({
           <FormField label="설명" htmlFor="project-desc" error={errors.description?.message}>
             <Textarea id="project-desc" {...register('description')} />
           </FormField>
+          {/* 설정 가져오기 — 팀·공개 유형에서 고를 원본이 있을 때만 보인다(개인은 가져오지 않는다). 원본을 고르면 모든 항목을 켠 채 시작한다. 설명 아래, 버튼 위에 둔다.
+              이미 원본을 골랐으면 목록이 새로 와 그 원본이 빠져도(다른 창에서 지움 등) 칸을 남긴다 — 보내는 값이 화면에서 사라지면 서버 404 오류를 보일 자리도 없다. */}
+          {type !== 'PERSONAL' && (sources.length > 0 || sourceKey !== '') && (
+            <ProjectCreateCopySettings
+              sources={sources}
+              sourceKey={sourceKey}
+              onSourceChange={onSourceChange}
+              copyItems={copyItems}
+              onCopyItemsChange={(items) => { setValue('copyItems', items); clearErrors('copyItems'); }}
+              sourceError={errors.sourceKey?.message}
+              itemsError={errors.copyItems?.message}
+              triggerRef={copySourceTriggerRef}
+            />
+          )}
           <DialogFooter>
             <Button type="button" variant="outline" onClick={() => onOpenChange(false)}>취소</Button>
             <Button type="submit" disabled={create.isPending}>{create.isPending ? '생성 중…' : '생성'}</Button>

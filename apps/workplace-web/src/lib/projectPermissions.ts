@@ -69,3 +69,19 @@ export function workflowLockedNotice(canEditWorkflow: boolean, canEditContent: b
 export function selectableCreateProjects<P extends Pick<ProjectResponse, 'type' | 'viewerIsMember'>>(projects: readonly P[] | undefined): P[] {
   return (projects ?? []).filter((p) => p.type !== 'PERSONAL' && p.viewerIsMember)
 }
+
+// 원본 후보 이름순 정렬용 — 비교마다 localeCompare(…, 'ko') 로 비교기를 새로 만들지 않게 한 번만 만든다(ProjectListPage 와 같은 방식, WP-2761).
+const nameCollator = new Intl.Collator('ko')
+
+/**
+ * 새 프로젝트 창의 「설정 가져오기」에서 원본으로 고를 수 있는 프로젝트(WP-2976) — 개인 프로젝트는 뺀다.
+ * 멤버인 프로젝트는 모두, 비멤버 프로젝트는 ADMIN 일 때만(서버 복사 권한과 같은 규칙). 이름 한국어 순으로 정렬해 돌려준다.
+ */
+export function copySourceProjects<P extends Pick<ProjectResponse, 'type' | 'viewerIsMember' | 'name'>>(
+  projects: readonly P[] | undefined,
+  isAdmin: boolean,
+): P[] {
+  return (projects ?? [])
+    .filter((p) => p.type !== 'PERSONAL' && (p.viewerIsMember || isAdmin))
+    .sort((a, b) => nameCollator.compare(a.name, b.name))
+}
