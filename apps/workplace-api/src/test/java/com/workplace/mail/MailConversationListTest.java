@@ -419,6 +419,35 @@ class MailConversationListTest extends ExternalClientMockedTestBase {
         .andExpect(jsonPath("$[0].conversation").value(nullValue()));
   }
 
+  /**
+   * WP-2981 리뷰 후속 — 메일함을 이름(folder)으로 골라도 휴지통 역할·스팸/휴지통 이름 메일함은 한 통씩 돌려준다(folderId 경로와 같은 규칙). 묶으면
+   * 대화 요약이 그 메일함을 세지 않아 messageCount 0 행이 나온다.
+   */
+  @Test
+  void conversationView_trashOrJunkByFolderName_returnsMessages() throws Exception {
+    long[] b = mailboxWithFolders("conv-junk-name");
+    long junk =
+        folderRepo
+            .upsertServerFolder(b[1], "INBOX/Junk", null, "Junk", "USER", true, 0, 0, null)
+            .orElseThrow();
+    String t = "T-" + System.nanoTime();
+    mail(b[1], junk, t, "a@example.com", null, true, 10);
+    mail(b[1], junk, t, "a@example.com", null, true, 20);
+    String u = "U-" + System.nanoTime();
+    mail(b[1], b[5], u, "a@example.com", null, true, 10);
+    mail(b[1], b[5], u, "a@example.com", null, true, 20);
+
+    call(conversations(b[1]).param("folder", "INBOX/Junk"), b[0])
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$", hasSize(2)))
+        .andExpect(jsonPath("$[0].conversation").value(nullValue()));
+    // 휴지통 역할 메일함을 서버 이름(Trash)으로 골라도 묶지 않는다.
+    call(conversations(b[1]).param("folder", "Trash"), b[0])
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$", hasSize(2)))
+        .andExpect(jsonPath("$[0].conversation").value(nullValue()));
+  }
+
   @Test
   void conversationView_archiveFolderId_groups() throws Exception {
     long[] b = mailboxWithFolders("conv-archive");

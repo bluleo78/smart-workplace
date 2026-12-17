@@ -249,7 +249,7 @@ export function buildMailTools(
       app: 'mail',
       kind: 'read',
       description:
-        'Messages in the same conversation as messageId, newest first, all folders except trash; each with folder name.',
+        'Messages in the same conversation as messageId, newest first, up to 200, all folders except trash/spam; each with folder name.',
       // 입력은 get_mail 과 같은 기준 메일 id 하나(WP-2981)
       inputSchema: getMailInput,
       async handler(args) {

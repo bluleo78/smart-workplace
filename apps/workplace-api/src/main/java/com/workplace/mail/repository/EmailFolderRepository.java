@@ -391,6 +391,11 @@ public class EmailFolderRepository {
     return selectTarget(EMAIL_FOLDER.ID.eq(folderId).and(EMAIL_FOLDER.ACCOUNT_ID.eq(accountId)));
   }
 
+  /** 계정의 폴더 한 개를 이름으로 읽는다(WP-2981 — 이름으로 고른 메일함의 역할·표시 이름 확인). 없으면 empty. */
+  public Optional<FolderTarget> findTargetByName(long accountId, String name) {
+    return selectTarget(EMAIL_FOLDER.NAME.eq(name).and(EMAIL_FOLDER.ACCOUNT_ID.eq(accountId)));
+  }
+
   /**
    * 받은편지함·서버 보낸편지함의 동기화 대상(WP-965 — 이전 메일 더 가져오기). folder 가 INBOX 면 받은편지함 행, SENT 면 동기화한 서버 보낸편지함
    * 행(server_sent, WP-950 — 앱 발송 기록 SENT 행이 아니다). 아직 동기화하지 않아 행이 없으면 empty.
