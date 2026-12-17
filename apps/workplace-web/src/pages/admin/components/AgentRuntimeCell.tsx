@@ -35,17 +35,23 @@ function EmptyValue() {
   return <span className="text-xs text-muted-foreground">—</span>;
 }
 
+/** 실행 방식 라벨 — 배지와 글자 칸이 같은 말을 쓴다. */
+function runModeLabel(agent: AgentResponse, summary: AgentRuntimeSummary | null): string {
+  if (summary) return summary.templateTitle ?? `${summary.templateName} (지원 끝남)`;
+  return agent.runMode === 'EXTERNAL' ? '외부' : '기본';
+}
+
 /** 실행 방식 배지 — 기본 / (Works 실행 방식 이름, 예: Claude Code) / 외부. */
 function RuntimeBadge({ agent, summary }: Props) {
   // 방식 정의가 릴리스에서 빠졌으면 이름 뒤에 「(지원 끝남)」 — 빈 배지로 두면 무엇이 문제인지 알 수 없다.
-  if (summary) return <Badge variant="secondary">{summary.templateTitle ?? `${summary.templateName} (지원 끝남)`}</Badge>;
-  if (agent.runMode === 'EXTERNAL') return <Badge variant="info">외부</Badge>;
-  return <Badge variant="secondary">기본</Badge>;
+  const label = runModeLabel(agent, summary);
+  if (!summary && agent.runMode === 'EXTERNAL') return <Badge variant="info">{label}</Badge>;
+  return <Badge variant="secondary">{label}</Badge>;
 }
 
-/** 「실행 방식」 칸 — 배지 하나. */
+/** 「실행 방식」 칸 — 배지 대신 같은 라벨을 글자로(WP-2955, 표 칸이 좁아 배지가 옆 칸을 밀지 않게). 모바일 셀의 배지는 그대로. */
 export function AgentRunModeCell({ agent, summary }: Props) {
-  return <RuntimeBadge agent={agent} summary={summary} />;
+  return <span className="text-sm">{runModeLabel(agent, summary)}</span>;
 }
 
 /**

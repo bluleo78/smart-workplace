@@ -13,6 +13,7 @@ vi.mock('@/lib/agentAccountUsage', async (importOriginal) => {
 
 import { agentAccountKeys } from '@/hooks/queries/useAgentAccounts'
 import * as usageLib from '@/lib/agentAccountUsage'
+import { server } from '@/test/msw/server'
 import { renderScreen } from '@/test/renderScreen'
 import type { AgentAccountGroup, AgentAccountResponse } from '@/types/agentAccount'
 
@@ -315,6 +316,62 @@ test('headerGroupButton_whileRowNewGroupInputOpen_keepsInputAndAccountId', async
   expect(screen.getByTestId('agent-account-group-name-input')).toBe(input)
   await user.type(input, '운영{Enter}')
   await waitFor(() => expect(calls).toEqual([{ method: 'POST', url: '/admin/agent-account-groups', body: { name: '운영', accountId: 3 } }]))
+})
+
+test('accountGroupAdd_opensCreateRowInTable', async () => {
+  const { user } = render({ accounts: grouped, groups: twoGroups })
+  await screen.findByTestId('agent-account-row-3')
+  await user.click(screen.getByTestId('agent-account-group-add'))
+  const row = await screen.findByTestId('agent-account-group-create-row')
+  // 새 그룹 줄은 표 안 「그룹 없음」 머리줄 바로 앞에 선다.
+  expect(row.nextElementSibling).toBe(screen.getByTestId('agent-account-group-header-none'))
+  expect(screen.getByTestId('agent-account-group-name-input')).toHaveFocus()
+})
+
+test('accountGroupAdd_noGroups_createRowFirst', async () => {
+  const { user } = render()
+  await screen.findByTestId('agent-account-row-1')
+  await user.click(screen.getByTestId('agent-account-group-add'))
+  const row = await screen.findByTestId('agent-account-group-create-row')
+  expect(row.parentElement?.firstElementChild).toBe(row)
+})
+
+test('accountRowMenuNewGroup_inputFocusedAndTyping', async () => {
+  const { user } = render({ accounts: grouped, groups: twoGroups })
+  await screen.findByTestId('agent-account-row-3')
+  await user.click(screen.getByTestId('agent-account-menu-3'))
+  await openGroupSubmenu(user, 3)
+  await user.click(await screen.findByTestId('agent-account-move-group-3-new'))
+  const input = await screen.findByTestId('agent-account-group-name-input')
+  await waitFor(() => expect(input).toHaveFocus())
+  // 행 메뉴로 연 직후 입력에 포커스가 있고 타이핑이 입력에 들어가는 흐름을 본다 — 포커스 복귀 막기 자체는 useNewGroupMenuFocus.test.tsx 가 지킨다(jsdom 은 Radix 포커스 뺏김을 재현하지 못한다).
+  await act(async () => { await new Promise((r) => setTimeout(r, 50)) })
+  expect(input).toHaveFocus()
+  await user.keyboard('보안')
+  expect(input).toHaveValue('보안')
+})
+
+test('accountRowMenuNewGroup_escape_returnsFocus', async () => {
+  const { user } = render({ accounts: grouped, groups: twoGroups })
+  await screen.findByTestId('agent-account-row-3')
+  await user.click(screen.getByTestId('agent-account-menu-3'))
+  await openGroupSubmenu(user, 3)
+  await user.click(await screen.findByTestId('agent-account-move-group-3-new'))
+  await screen.findByTestId('agent-account-group-name-input')
+  await user.keyboard('{Escape}')
+  await waitFor(() => expect(screen.getByTestId('agent-account-menu-3')).toHaveFocus())
+})
+
+test('accountGroupCreate_highlightsNewHeader', async () => {
+  const { user, calls } = render({ accounts: grouped, groups: twoGroups })
+  await screen.findByTestId('agent-account-row-3')
+  await user.click(screen.getByTestId('agent-account-group-add'))
+  await user.type(await screen.findByTestId('agent-account-group-name-input'), '운영')
+  // 만든 뒤 다시 받는 그룹 목록에 응답 id(99)의 그룹이 실린다 — 그 머리줄이 강조된다.
+  server.use(http.get(GROUP_API, () => HttpResponse.json([...twoGroups, G(99, '운영')])))
+  await user.click(screen.getByTestId('agent-account-group-create-submit'))
+  await waitFor(() => expect(calls).toEqual([{ method: 'POST', url: '/admin/agent-account-groups', body: { name: '운영' } }]))
+  await waitFor(() => expect(screen.getByTestId('agent-account-group-header-99')).toHaveAttribute('data-highlighted', 'true'))
 })
 
 test('headerGroupButton_doesNotOpenAddAccountDialog', async () => {

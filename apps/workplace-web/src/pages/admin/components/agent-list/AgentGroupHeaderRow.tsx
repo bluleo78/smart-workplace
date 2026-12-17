@@ -5,7 +5,7 @@
 
 import { CSS } from '@dnd-kit/utilities';
 import { ArrowDown, ArrowUp, MoreHorizontal, Pencil, Trash2 } from 'lucide-react';
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/overlay/dropdown-menu';
 import { Button } from '@/components/ui/button';
@@ -61,6 +61,9 @@ export function GroupNameInput({
   onSubmit,
   onCancel,
   testIdPrefix = DEFAULT_TEST_ID_PREFIX,
+  placeholder,
+  submitLabel,
+  hint,
 }: {
   initial?: string;
   /** 저장 — 실패하면 던진다(이름 중복은 여기서 문구로 보이고, 나머지는 훅이 토스트로 알린다). */
@@ -68,6 +71,12 @@ export function GroupNameInput({
   onCancel: () => void;
   /** data-testid 접두어 — `${testIdPrefix}-group-name-input`. */
   testIdPrefix?: string;
+  /** 입력 자리표시(새 그룹 줄). */
+  placeholder?: string;
+  /** 주면 입력 옆에 저장 단추를 둔다 — 누르면 Enter 와 같다(새 그룹 줄의 「만들기」). */
+  submitLabel?: string;
+  /** 입력 아래 작은 안내 — 오류 문구가 있으면 오류가 먼저 보인다. */
+  hint?: string;
 }) {
   const [value, setValue] = useState(initial);
   const [error, setError] = useState<string | null>(null);
@@ -91,35 +100,46 @@ export function GroupNameInput({
   }
 
   return (
-    <div className="min-w-0">
-      <Input
-        autoFocus
-        value={value}
-        maxLength={40}
-        aria-label="그룹 이름"
-        aria-invalid={error ? true : undefined}
-        data-testid={`${testIdPrefix}-group-name-input`}
-        className="h-8 max-w-64 text-sm"
-        onChange={(e) => {
-          setValue(e.target.value);
-          setError(null);
-        }}
-        onKeyDown={(e) => {
-          if (e.nativeEvent.isComposing) return;
-          if (e.key === 'Enter') {
-            e.preventDefault();
-            void submit();
-          } else if (e.key === 'Escape') {
-            e.preventDefault();
-            e.stopPropagation();
-            onCancel();
-          }
-        }}
-      />
+    // 새 그룹 줄(만들기 단추가 있을 때)은 좁은 이름 칸(계정 표)에서도 입력이 찌그러지지 않게 제 폭을 갖고, 옆 빈 칸으로 넘쳐 보인다.
+    <div className={cn('min-w-0', submitLabel && 'w-max')}>
+      <div className="flex items-center gap-2">
+        <Input
+          autoFocus
+          value={value}
+          placeholder={placeholder}
+          maxLength={40}
+          aria-label="그룹 이름"
+          aria-invalid={error ? true : undefined}
+          data-testid={`${testIdPrefix}-group-name-input`}
+          className={cn('h-8 max-w-64 text-sm', submitLabel && 'w-56 shrink-0')}
+          onChange={(e) => {
+            setValue(e.target.value);
+            setError(null);
+          }}
+          onKeyDown={(e) => {
+            if (e.nativeEvent.isComposing) return;
+            if (e.key === 'Enter') {
+              e.preventDefault();
+              void submit();
+            } else if (e.key === 'Escape') {
+              e.preventDefault();
+              e.stopPropagation();
+              onCancel();
+            }
+          }}
+        />
+        {submitLabel ? (
+          <Button type="button" size="sm" disabled={busy} data-testid={`${testIdPrefix}-group-create-submit`} onClick={() => void submit()}>
+            {submitLabel}
+          </Button>
+        ) : null}
+      </div>
       {error ? (
         <p role="alert" className="mt-1 text-xs text-destructive">
           {error}
         </p>
+      ) : hint ? (
+        <p className="mt-1 text-xs text-muted-foreground">{hint}</p>
       ) : null}
     </div>
   );
@@ -149,6 +169,8 @@ interface HeaderProps {
   spacerClasses?: readonly string[];
   /** 이름 칸 클래스 — 기본은 남는 폭을 모두 받는 칸(에이전트 표). */
   nameCellClassName?: string;
+  /** 방금 만든 그룹 강조 — 잠깐 배경색을 입혀 어디에 생겼는지 알린다(WP-2955). */
+  highlighted?: boolean;
 }
 
 /** 그룹 머리줄 — 「<이름> · <개수>」, 그룹이면 ⋯ 메뉴(이름 바꾸기·위로·아래로·삭제). */
@@ -169,7 +191,8 @@ export function AgentGroupHeaderRow(p: HeaderProps) {
     <TableRow
       ref={setNodeRef}
       style={{ transform: CSS.Translate.toString(transform), transition }}
-      className="bg-muted/30 hover:bg-muted/30"
+      className={cn('bg-muted/30 transition-colors hover:bg-muted/30', p.highlighted && 'bg-primary/10 hover:bg-primary/10')}
+      data-highlighted={p.highlighted ? 'true' : undefined}
       data-testid={`${tid}-group-header-${key}`}
     >
       <TableCell className="hidden w-8 px-1 md:table-cell" />
@@ -261,6 +284,87 @@ export function AgentGroupEmptyRow({
     >
       <TableCell className="hidden w-8 px-1 md:table-cell" />
       <TableCell className={cn(nameCellClassName, 'text-xs text-muted-foreground')}>비어 있음</TableCell>
+      <SpacerCells classes={spacerClasses} />
+      <TableCell className="w-14" />
+    </TableRow>
+  );
+}
+
+/**
+ * 새 그룹 줄(WP-2955) — 「+ 그룹」을 누르면 표 안에 끼는 이름 입력 줄. 목록·계정 탭이 함께 쓴다.
+ * 머리줄과 같은 칸 구성이라 칸 너비가 어긋나지 않는다. 마운트하면 화면 안으로 스크롤하고,
+ * Esc 로 닫으면 돌려줄 곳(없으면 처음 그릴 때 포커스가 있던 요소)에 포커스를 돌려 키보드 흐름이 끊기지 않게 한다.
+ */
+export function AgentGroupCreateRow({
+  onSubmit,
+  onCancel,
+  returnFocusTo,
+  testIdPrefix = DEFAULT_TEST_ID_PREFIX,
+  nameCellClass = DEFAULT_NAME_CELL_CLASS,
+  spacerClasses,
+  focusKey,
+}: {
+  onSubmit: (name: string) => Promise<unknown>;
+  onCancel: () => void;
+  /** 바뀔 때마다 입력에 포커스를 주고 화면 안으로 스크롤한다 — 이미 열린 줄을 다시 열어 달라는 요청(입력한 글자는 그대로). */
+  focusKey?: unknown;
+  /** Esc 취소 뒤 포커스를 돌려줄 곳. 없으면 처음 그릴 때의 document.activeElement. */
+  returnFocusTo?: () => HTMLElement | null;
+  testIdPrefix?: string;
+  nameCellClass?: string;
+  spacerClasses?: readonly string[];
+}) {
+  const rowRef = useRef<HTMLTableRowElement>(null);
+  // 처음 그릴 때의 포커스 — 입력의 autoFocus 가 가져가기 전에 잡아 둔다(렌더 중 한 번만).
+  const opener = useRef<Element | null | undefined>(undefined);
+  if (opener.current === undefined) opener.current = typeof document === 'undefined' ? null : document.activeElement;
+
+  useEffect(() => {
+    rowRef.current?.scrollIntoView?.({ block: 'nearest' });
+  }, []);
+
+  // 열린 줄을 다시 열라는 요청(머리 「+ 그룹」 다시 누름·다른 행의 「새 그룹…」) — 입력으로 포커스를 다시 가져온다. 한 틱 늦추는 것은 그 클릭이 끝난 뒤에 옮기기 위함이다.
+  // 행 메뉴가 닫히며 ⋯ 로 포커스를 되돌리는 것은 useNewGroupMenuFocus 가 막는다. 처음 마운트는 autoFocus 가 맡는다.
+  const firstFocusKey = useRef(true);
+  useEffect(() => {
+    if (firstFocusKey.current) {
+      firstFocusKey.current = false;
+      return;
+    }
+    const timer = setTimeout(() => {
+      rowRef.current?.querySelector('input')?.focus();
+      rowRef.current?.scrollIntoView?.({ block: 'nearest' });
+    }, 0);
+    return () => clearTimeout(timer);
+  }, [focusKey]);
+
+  // Esc·만들기 뒤 포커스를 돌려줄 곳 — 줄이 사라지면 포커스가 body 로 떨어지므로 직접 옮긴다.
+  function restoreFocus() {
+    const target = returnFocusTo ? returnFocusTo() : opener.current;
+    if (target instanceof HTMLElement) target.focus();
+  }
+  function cancel() {
+    onCancel();
+    restoreFocus();
+  }
+  async function submit(name: string) {
+    await onSubmit(name);
+    restoreFocus();
+  }
+
+  return (
+    <TableRow ref={rowRef} className="hover:bg-transparent" data-testid={`${testIdPrefix}-group-create-row`}>
+      <TableCell className="hidden w-8 px-1 md:table-cell" />
+      <TableCell className={nameCellClass}>
+        <GroupNameInput
+          testIdPrefix={testIdPrefix}
+          placeholder="새 그룹 이름"
+          submitLabel="만들기"
+          hint="Enter 만들기 · Esc 취소"
+          onSubmit={submit}
+          onCancel={cancel}
+        />
+      </TableCell>
       <SpacerCells classes={spacerClasses} />
       <TableCell className="w-14" />
     </TableRow>

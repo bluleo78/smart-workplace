@@ -265,6 +265,8 @@ test('목록 — 외부 AI 가 옛 플러그인을 보고했으면 상태 칸·�
 test('목록 탭 — 칸과 대화상자가 맞는 도움말 절로 이어진다 (WP-1507)', async () => {
   const { user } = await renderAgents()
   expectHelpTarget(screen.getByRole('table', { name: '에이전트 목록' }), 'agents.list')
+  // 개인 비서 표시 토글은 탭 줄(tablist 와 같은 부모) 안, 목록 탭에서만 보인다(WP-2955).
+  expect(screen.getByRole('tablist', { name: '에이전트 화면' }).parentElement).toContainElement(screen.getByTestId('include-personal-toggle'))
   expectHelpTarget(screen.getByTestId('include-personal-toggle'), 'agents.list.personal')
   expectHelpTarget(screen.getByText('개인 비서 표시'), 'agents.list.personal')
   expectHelpTarget(screen.getByTestId('new-agent-trigger'), 'agents.list.create')
@@ -274,6 +276,13 @@ test('목록 탭 — 칸과 대화상자가 맞는 도움말 절로 이어진다
   expectHelpTarget(screen.getByRole('tablist', { name: '에이전트 화면' }), 'agents')
   await user.click(screen.getByTestId('new-agent-trigger'))
   expectHelpTarget(await screen.findByTestId('new-agent-dialog'), 'agents.list.create')
+})
+
+test('개인 비서 표시 토글 — 계정 탭에서는 없다 (WP-2955)', async () => {
+  const { user } = await renderAgents()
+  expect(screen.getByTestId('include-personal-toggle')).toBeInTheDocument()
+  await user.click(screen.getByTestId('agent-tab-accounts'))
+  await waitFor(() => expect(screen.queryByTestId('include-personal-toggle')).toBeNull())
 })
 
 // 에이전트 화면 탭 셋(목록·실행 환경·계정) — 옛 설정 가이드 대신 매뉴얼 대표 절 요약이 AI 화면 참고에 실린다.

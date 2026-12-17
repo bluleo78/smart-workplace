@@ -93,6 +93,7 @@ function toOrder(rows: GroupRow[]): GroupedOrder {
 /**
  * 끌어 놓기 — activeId 줄을 overId 줄 자리로 옮긴 뒤의 {순서, 소속}. 개인 비서 구역은 대상이 아니라
  * active/over 가 그 안이면 null, 같은 줄이거나 active 가 항목이 아니어도 null.
+ * 머리줄·빈 줄 위로 놓아도 끄는 중 표시(arrayMove)와 같은 자리에 놓는다 — 위로 끌면 머리줄 앞(앞 그룹 맨 끝), 아래로 끌면 그 줄 뒤.
  */
 export function moveInGroupedRows(rows: GroupRow[], activeId: string, overId: string): GroupedOrder | null {
   const base = withoutPersonal(rows);
@@ -100,14 +101,20 @@ export function moveInGroupedRows(rows: GroupRow[], activeId: string, overId: st
   const to = base.findIndex((r) => r.id === overId);
   if (from < 0 || to < 0 || from === to) return null;
   if (base[from].kind !== 'item') return null;
-  // 머리줄·빈 자리 위로 놓으면 방향과 상관없이 그 그룹의 맨 앞 항목이 된다(위로 끌 때 arrayMove 는 머리줄 앞, 곧 앞 그룹 끝에 넣는다).
-  if (base[to].kind !== 'item') {
-    const moved = base[from];
-    const rest = base.filter((_, i) => i !== from);
-    const overAt = rest.findIndex((r) => r.id === overId);
-    return toOrder([...rest.slice(0, overAt + 1), moved, ...rest.slice(overAt + 1)]);
-  }
   return toOrder(arrayMove(base, from, to));
+}
+
+/**
+ * 새 그룹 줄을 넣을 자리 — 돌려준 인덱스 줄 `앞`에 넣는다(rows.length 면 맨 끝).
+ * 「그룹 없음」 머리줄 앞 → 없으면 개인 비서 머리줄 앞 → 둘 다 없으면 맨 끝. 머리줄이 하나도 없으면(그룹 없음) 표 맨 위(0).
+ * 만든 그룹이 고정 구역보다 위(일반 그룹 끝)에 놓이게 하려는 것이다.
+ */
+export function newGroupRowIndex(rows: GroupRow[]): number {
+  if (!rows.some((r) => r.kind === 'header')) return 0;
+  const none = rows.findIndex((r) => r.kind === 'header' && r.id === 'group:none');
+  if (none >= 0) return none;
+  const personal = rows.findIndex((r) => r.kind === 'header' && r.id === PERSONAL_HEADER_ID);
+  return personal >= 0 ? personal : rows.length;
 }
 
 /** 구역(머리줄 하나와 그 아래 항목 id 들) — 한 칸 이동 계산용. */
