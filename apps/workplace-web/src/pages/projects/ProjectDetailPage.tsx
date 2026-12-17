@@ -25,7 +25,6 @@ import { useIssueGroupBy } from '../../hooks/useIssueGroupBy';
 import { buildIssueListContext } from '../../lib/aiScreenContext/builders/issue';
 import { parseFilters, parseView, toClientGroupBy, withDefaultIssueScope, withListOrder } from '../../lib/issueFilters';
 import { canCreateIssueIn, canManageProject, isProjectOwner } from '../../lib/projectPermissions';
-import { canEditStatuses } from '../../lib/projectStatuses';
 import type { ProjectResponse } from '../../types/project';
 import { EpicSidePanel } from './components/EpicSidePanel';
 import { IgnoredFilterNotice } from './components/IgnoredFilterNotice';
@@ -169,10 +168,9 @@ function ProjectIssuesSection({
   const versions = useVersions(projectKey);
   // 프로젝트 상태(WP-808) — 보드 컬럼, 「상태」 필터(statusIds)를 AI 화면 컨텍스트에 이름으로 싣기.
   const projectStatuses = useProjectStatusList(projectKey);
-  // 보드에서 상태 추가·이름 변경 — 프로젝트 OWNER 만(서버와 같은 규칙, 개인 프로젝트는 이 화면에 오지 않는다).
+  // 보드에서 상태 추가·이름 변경 — 프로젝트 OWNER 만(서버와 같은 규칙).
   const { user, isAdmin } = useAuth();
   const isOwner = isProjectOwner(members.data, user?.id);
-  const statusEditable = canEditStatuses(isOwner, project.type);
   // 다른 멤버의 공유 뷰 삭제(모더레이션, WP-655) — 서버 assertWithRole(OWNER) 와 같은 규칙(OWNER, 개인 프로젝트가 아닌 곳의 ADMIN).
   const canManage = canManageProject(isOwner, isAdmin, project.type === 'PERSONAL');
   // 리스트 뷰가 보고하는 로드 건수 — 보드는 컬럼별 로드, 사이클 그룹(#878)은 구간별 로드라 건수를 싣지 않는다.
@@ -230,7 +228,7 @@ function ProjectIssuesSection({
         // 팀 보드 기본 범위 — 에픽 카드 제외, 에픽 하위 이슈 노출, SUBTASK 숨김(목록과 동일 규칙).
         filters={withDefaultIssueScope(filters)}
         groupBy={toClientGroupBy(groupBy)}
-        canEditStatuses={statusEditable}
+        canEditStatuses={isOwner}
         onOpenCreate={onOpenCreate}
         canDragStatus={canDragStatus}
         canEdit={canEdit}

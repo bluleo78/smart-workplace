@@ -19,6 +19,7 @@ import {
 import { extractApiErrorCode } from '../../lib/api-error';
 import type { IssueDetailResponse, IssueFilters, IssueResponse, IssueSearchResponse, IssueStatus } from '../../types/issue';
 import type { ProjectStatus } from '../../types/projectStatus';
+import { isStatusOrderedChecklistKey } from './useIssueSearch';
 
 /** 프로젝트 상태 목록 쿼리 키 — 조회·무효화·캐시 직접 갱신이 모두 이 키를 쓴다. */
 export function projectStatusesKey(projectKey: string | undefined) {
@@ -190,14 +191,30 @@ export function useStatusEditing(projectKey: string) {
 }
 
 // OWNER — 상태 추가. 실패 문구(중복·길이)는 인라인 편집기가 입력 아래 보이므로 토스트를 띄우지 않는다.
-// 상태 목록만 다시 받는다 — 새 상태를 쓰는 이슈는 아직 없어 이슈 검색 캐시는 그대로다(새 컬럼은 새 쿼리 키라 따로 받는다).
+// 상태 목록을 다시 받는다 — 새 상태를 쓰는 이슈는 아직 없어 이슈 검색 캐시는 그대로다(새 컬럼은 새 쿼리 키라 따로 받는다).
+// 다만 체크리스트 「상태」 묶기 페이지는 커서가 상태 표시 순번이라 순번이 밀리면 다음 페이지가 섞이므로 다시 받는다(WP-2971).
 // 재조회 promise 를 돌려준다 — onSuccess 가 돌려주면 mutateAsync 가 새 목록이 캐시에 들어온 뒤 끝나,
 // 호출부가 새 상태를 바로 고를 수 있다(모바일 보드 새 탭 선택).
 export function useCreateProjectStatus(projectKey: string) {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: (body: CreateProjectStatusBody) => createProjectStatus(projectKey, body),
-    onSuccess: () => qc.invalidateQueries({ queryKey: projectStatusesKey(projectKey) }),
+    onSuccess: () => {
+      invalidateStatusOrderedChecklist(qc, projectKey);
+      return qc.invalidateQueries({ queryKey: projectStatusesKey(projectKey) });
+    },
+  });
+}
+
+/**
+ * 체크리스트 「상태」 묶기(order=checklist·mode=status) 검색 캐시를 다시 받게 한다(WP-2971).
+ * 왜: 서버 섹션 키(커서 k1)가 상태의 표시 순번이라 상태를 더하거나 순서를 바꾸면 순번이 밀린다 — 낡은 커서로 다음 페이지를 받으면
+ * 작업이 겹치거나 빠진다. 1페이지부터 다시 받게 그 모드의 검색만 무효화한다(보드·다른 묶기는 상태 id 기준이라 그대로 둔다).
+ */
+export function invalidateStatusOrderedChecklist(qc: QueryClient, projectKey: string) {
+  void qc.invalidateQueries({
+    queryKey: ['issues', 'search', projectKey],
+    predicate: (q) => isStatusOrderedChecklistKey(q.queryKey),
   });
 }
 
@@ -249,7 +266,10 @@ export function useReorderProjectStatuses(projectKey: string) {
       if (ctx?.previous) qc.setQueryData(key, ctx.previous);
       toast.error('순서를 바꾸지 못했어요');
     },
-    onSettled: () => qc.invalidateQueries({ queryKey: key }),
+    onSettled: () => {
+      invalidateStatusOrderedChecklist(qc, projectKey);
+      return qc.invalidateQueries({ queryKey: key });
+    },
   });
 }
 

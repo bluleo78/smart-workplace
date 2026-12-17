@@ -76,11 +76,11 @@ function IssueBoardViewInner({
   projectKey: string;
   filters: IssueFilters;
   groupBy: IssueClientGroupBy | null;
-  // 범주 띠 ＋·헤더 ⋯ 로 상태를 추가·이름 변경할 수 있는가(OWNER, 개인 프로젝트 제외 — canEditStatuses()).
+  // 범주 띠 ＋·헤더 ⋯ 로 상태를 추가·이름 변경할 수 있는가(OWNER — canEditStatuses(), 개인 프로젝트는 주인).
   canEditStatuses: boolean;
   // 컬럼에서 뺄 범주(개인 보드 ['CANCELED']) — 그 범주 상태의 이슈는 렌더하지 않는다. 렌더마다 새 배열을 넘기지 말 것(모듈 상수).
   excludeCategories?: IssueStatus[];
-  // 컬럼 위 범주 띠(기본 표시). 개인 보드는 편집이 없고 컬럼이 범주와 1:1 이라 숨긴다.
+  // 컬럼 위 범주 띠(기본 표시). 개인 보드는 범주 띠를 두지 않는다(WP-2971 비목표 — 상태 편집은 컬럼 머리 ⋯ 로 한다).
   showCategoryBand?: boolean;
   // 카드 링크 대상 빌더(기본 미지정 = IssueCard 기본 상세 경로). 개인은 drawer 경로 주입.
   cardTo?: (issue: IssueResponse) => string;

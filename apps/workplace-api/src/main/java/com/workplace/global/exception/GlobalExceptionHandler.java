@@ -47,7 +47,6 @@ import com.workplace.issue.exception.IssueCommentNotFoundException;
 import com.workplace.issue.exception.IssueNotFoundException;
 import com.workplace.issue.exception.RequestedStatusNotFoundException;
 import com.workplace.issue.exception.StatusDeletedException;
-import com.workplace.issue.exception.StatusEditNotSupportedException;
 import com.workplace.issue.exception.StatusLastInCategoryException;
 import com.workplace.issue.exception.StatusLimitExceededException;
 import com.workplace.issue.exception.StatusMoveTargetRequiredException;
@@ -2035,14 +2034,6 @@ public class GlobalExceptionHandler {
   @ExceptionHandler(StatusMoveTargetRequiredException.class)
   public ResponseEntity<ErrorResponse> handleStatusMoveTargetRequired(
       StatusMoveTargetRequiredException ex, HttpServletRequest request) {
-    return ResponseEntity.badRequest()
-        .body(buildError(HttpStatus.BAD_REQUEST, ex.getMessage(), null, request));
-  }
-
-  /** 개인 프로젝트 상태 편집 시도 — 400 (WP-807). */
-  @ExceptionHandler(StatusEditNotSupportedException.class)
-  public ResponseEntity<ErrorResponse> handleStatusEditNotSupported(
-      StatusEditNotSupportedException ex, HttpServletRequest request) {
     return ResponseEntity.badRequest()
         .body(buildError(HttpStatus.BAD_REQUEST, ex.getMessage(), null, request));
   }
