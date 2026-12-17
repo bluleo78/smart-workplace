@@ -13,12 +13,13 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from '@/components/overlay/dropdown-menu';
-import { buildGroupedRows, groupPositionText, moveByInGroups, moveInGroupedRows } from '@/components/sortable/groupedRows';
+import { buildGroupedRows, groupPositionText, moveByInGroups, moveInGroupedRows, visibleGroupRows } from '@/components/sortable/groupedRows';
 import { SortableTable } from '@/components/sortable/SortableTable';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { TableEmptyRow } from '@/components/ui/table-empty';
+import { useToggleSet } from '@/hooks/useToggleSet';
 import { useSortableItem } from '@/lib/dnd/useSortableItem';
 import { formatDateOnly } from '@/lib/formatters';
 import { ROW_ENTRY_LINK_CLASS } from '@/lib/rowEntryLink';
@@ -137,7 +138,12 @@ export function AgentListTab({ createOpen, onCreateOpenChange, includePersonal, 
     const personalIds = new Set(personalAgents.map((a) => a.id));
     return rows.filter((r) => !(r.kind === 'item' && personalIds.has(r.itemId)));
   }, [rows, personalAgents]);
-  const rowIds = useMemo(() => sortableRows.map((r) => r.id), [sortableRows]);
+  // 접힌 그룹 머리줄 id(`group:3`·`group:none`·`group:personal`) — 처음엔 모두 펼침. 이슈 목록 그룹 접기와 같은 꼴이다(WP-2961).
+  const [collapsed, toggleCollapse] = useToggleSet<string>();
+  // 실제로 그리는 줄 — 접힌 그룹의 에이전트·빈 줄을 뺀다. 이동·저장·낭독 계산은 접힘과 무관하게 전체 rows/sortableRows 로 한다.
+  const shownRows = useMemo(() => visibleGroupRows(rows, collapsed), [rows, collapsed]);
+  // 놓을 자리(SortableContext) id 는 보이는 줄만 — DOM 에 없는 줄을 넣으면 dnd-kit 이 못 찾는 항목을 계산한다(순서 저장은 전체 sortableRows 기준).
+  const rowIds = useMemo(() => visibleGroupRows(sortableRows, collapsed).map((r) => r.id), [sortableRows, collapsed]);
   // 그룹이 없으면 소속은 보내지 않는다(옛 동작) — 있으면 순서와 소속을 함께 저장한다.
   const save = useCallback(
     (next: { agentIds: number[]; groupIds: (number | null)[] } | null) => {
@@ -171,7 +177,6 @@ export function AgentListTab({ createOpen, onCreateOpenChange, includePersonal, 
         if (r?.kind === 'empty') return '비어 있는 그룹';
         return agentById.get(Number(id))?.name ?? '에이전트';
       },
-      positionOf: (id: string) => rowIds.indexOf(id) + 1,
       positionTextOf: (id: string) => {
         const r = rows.find((x) => x.id === id);
         if (r?.kind === 'header') return `${r.name} 머리줄 자리`;
@@ -180,7 +185,7 @@ export function AgentListTab({ createOpen, onCreateOpenChange, includePersonal, 
       },
       instructions: 'Space 키로 에이전트를 집고, 위아래 방향키로 자리를 고른 뒤 Space 키로 놓으세요. Esc 키를 누르면 취소됩니다.',
     }),
-    [rows, rowIds, agentById],
+    [rows, agentById],
   );
   // 공통 비서 상태 — 표 배지 + 공통 비서 지정 배너.
   const ws = useWorkspaceAssistant();
@@ -362,7 +367,7 @@ export function AgentListTab({ createOpen, onCreateOpenChange, includePersonal, 
               />
               </>
             ) : (
-              withCreateRow([...rows.map((row) => {
+              withCreateRow([...shownRows.map((row) => {
                 if (row.kind === 'header') {
                   const idx = groups.findIndex((g) => g.id === row.groupId);
                   return (
@@ -374,6 +379,8 @@ export function AgentListTab({ createOpen, onCreateOpenChange, includePersonal, 
                       count={row.count}
                       fixed={row.fixed}
                       droppable={row.id !== 'group:personal'}
+                      collapsed={collapsed.has(row.id)}
+                      onToggleCollapse={() => toggleCollapse(row.id)}
                       isFirst={idx === 0}
                       isLast={idx === groups.length - 1}
                       highlighted={row.groupId != null && row.groupId === highlightId}
@@ -417,7 +424,7 @@ export function AgentListTab({ createOpen, onCreateOpenChange, includePersonal, 
                       </TableCell>
                     </TableRow>,
                   ]
-                : [])], rows, createRow)
+                : [])], shownRows, createRow)
             )}
           </TableBody>
         </Table>

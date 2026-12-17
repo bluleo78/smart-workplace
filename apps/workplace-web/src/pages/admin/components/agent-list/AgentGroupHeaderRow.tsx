@@ -4,7 +4,7 @@
 // 칸 너비가 데이터 줄과 어긋나지 않게 하려는 것.
 
 import { CSS } from '@dnd-kit/utilities';
-import { ArrowDown, ArrowUp, MoreHorizontal, Pencil, Trash2 } from 'lucide-react';
+import { ArrowDown, ArrowUp, ChevronRight, MoreHorizontal, Pencil, Trash2 } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/overlay/dropdown-menu';
@@ -171,9 +171,63 @@ interface HeaderProps {
   nameCellClassName?: string;
   /** 방금 만든 그룹 강조 — 잠깐 배경색을 입혀 어디에 생겼는지 알린다(WP-2955). */
   highlighted?: boolean;
+  /** 접힌 그룹인가 — 접기 단추의 aria-expanded·쉐브론 방향을 정한다(WP-2961). onToggleCollapse 가 있을 때만 쓴다. */
+  collapsed?: boolean;
+  /** 이름 단추를 눌러 접고 펴는 동작 — 없으면 단추 없이 같은 꼴의 글자만 그린다(접기를 안 쓰는 목록). */
+  onToggleCollapse?: () => void;
 }
 
-/** 그룹 머리줄 — 「<이름> · <개수>」, 그룹이면 ⋯ 메뉴(이름 바꾸기·위로·아래로·삭제). */
+/** 머리줄 이름 단추·글자가 같이 쓰는 레이아웃 클래스 — 이슈 목록 그룹 머리(IssueListView)와 같다. */
+const HEADER_LABEL_CLASS = 'flex min-h-8 w-full min-w-0 items-center gap-1.5 rounded text-left text-xs font-semibold text-muted-foreground';
+
+/**
+ * 머리줄 이름 영역 — 이름과 개수를 한 줄에 둔다(「 · 」 구분점 없음, 개수는 font-normal).
+ * onToggleCollapse 가 있으면 쉐브론+이름+개수 전체가 접기 단추(aria-expanded), 없으면 같은 레이아웃의 span(쉐브론 없음).
+ */
+function HeaderLabel({
+  name,
+  count,
+  tid,
+  groupKey,
+  collapsed,
+  onToggleCollapse,
+}: {
+  name: string;
+  count: number;
+  tid: string;
+  groupKey: string;
+  collapsed: boolean;
+  onToggleCollapse?: () => void;
+}) {
+  const content = (
+    <>
+      <span className="min-w-0 truncate" title={name}>
+        {name}
+      </span>
+      <span className="shrink-0 font-normal" data-testid={`${tid}-group-count-${groupKey}`}>
+        {count}
+      </span>
+    </>
+  );
+  if (!onToggleCollapse) return <span className={HEADER_LABEL_CLASS}>{content}</span>;
+  return (
+    <button
+      type="button"
+      onClick={onToggleCollapse}
+      aria-expanded={!collapsed}
+      data-testid={`${tid}-group-toggle-${groupKey}`}
+      className={cn(
+        HEADER_LABEL_CLASS,
+        'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring max-lg:min-h-11',
+      )}
+    >
+      <ChevronRight className={cn('size-3.5 shrink-0 transition-transform', !collapsed && 'rotate-90')} aria-hidden="true" />
+      {content}
+    </button>
+  );
+}
+
+/** 그룹 머리줄 — 「<이름> <개수>」(이슈 목록 그룹 머리 꼴), 이름이 접기 단추. 그룹이면 ⋯ 메뉴(이름 바꾸기·위로·아래로·삭제). */
 export function AgentGroupHeaderRow(p: HeaderProps) {
   const { noun = DEFAULT_NOUN, testIdPrefix: tid = DEFAULT_TEST_ID_PREFIX, nameCellClassName = DEFAULT_NAME_CELL_CLASS } = p;
   const { setNodeRef, transform, transition } = useSortableItem({
@@ -191,7 +245,10 @@ export function AgentGroupHeaderRow(p: HeaderProps) {
     <TableRow
       ref={setNodeRef}
       style={{ transform: CSS.Translate.toString(transform), transition }}
-      className={cn('bg-muted/30 transition-colors hover:bg-muted/30', p.highlighted && 'bg-primary/10 hover:bg-primary/10')}
+      // 칸 위아래 여백을 없애 줄 높이를 ⋯ 단추 높이(36px)로 줄인다 — 이슈 목록 그룹 머리(32px)에 가깝게. 기본 칸 여백(p-2)에
+      // ⋯ 단추가 더해져 머리줄이 53px 로 커 보이던 것. ⋯ 단추는 계정·에이전트 줄의 ⋯ 와 같은 크기·세로선이어야 해 줄이지 않는다(WP-2961).
+      // 방금 만든 그룹이면 강조 배경이 기본 띠를 덮는다(WP-2955).
+      className={cn('bg-muted/40 transition-colors hover:bg-muted/40 [&>td]:py-0', p.highlighted && 'bg-primary/10 hover:bg-primary/10')}
       data-highlighted={p.highlighted ? 'true' : undefined}
       data-testid={`${tid}-group-header-${key}`}
     >
@@ -208,9 +265,14 @@ export function AgentGroupHeaderRow(p: HeaderProps) {
             }}
           />
         ) : (
-          <span className="block truncate text-xs font-semibold text-muted-foreground" title={p.name}>
-            {p.name} · {p.count}
-          </span>
+          <HeaderLabel
+            name={p.name}
+            count={p.count}
+            tid={tid}
+            groupKey={key}
+            collapsed={p.collapsed ?? false}
+            onToggleCollapse={p.onToggleCollapse}
+          />
         )}
       </TableCell>
       <SpacerCells classes={p.spacerClasses} />

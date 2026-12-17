@@ -1,7 +1,7 @@
 // 그룹 줄 계산(WP-2916) — 줄 만들기·끌어 놓기·한 칸 이동·자리 안내.
 import { describe, expect, test } from 'vitest';
 
-import { buildGroupedRows, groupPositionText, moveByInGroups, moveInGroupedRows, newGroupRowIndex } from './groupedRows';
+import { buildGroupedRows, groupPositionText, moveByInGroups, moveInGroupedRows, newGroupRowIndex, visibleGroupRows } from './groupedRows';
 
 const G = [
   { id: 10, name: '개발' },
@@ -141,4 +141,37 @@ test('groupPositionText_variants', () => {
   expect(groupPositionText(r, '9')).toBe('개인 비서 1번째 자리');
   const flat = buildGroupedRows([{ id: 1, groupId: null }, { id: 2, groupId: null }], [], { dragging: false });
   expect(groupPositionText(flat, '2')).toBe('2번째 자리');
+});
+
+describe('visibleGroupRows', () => {
+  const groups = [{ id: 1, name: '개발' }];
+  const rows = () =>
+    buildGroupedRows([{ id: 1, groupId: 1 }, { id: 2, groupId: null }], groups, { dragging: false, personal: [{ id: 9 }] });
+
+  test('visibleGroupRows_collapsedGroup_hidesItsItemsOnly', () => {
+    const r = visibleGroupRows(rows(), new Set(['group:1']));
+    expect(ids(r)).toEqual(['group:1', 'group:none', '2', 'group:personal', '9']);
+  });
+
+  test('visibleGroupRows_collapsedPersonal_hidesPersonalItems', () => {
+    const r = visibleGroupRows(rows(), new Set(['group:personal']));
+    expect(ids(r)).toEqual(['group:1', '1', 'group:none', '2', 'group:personal']);
+  });
+
+  test('visibleGroupRows_collapsedEmptyGroup_hidesEmptyRow', () => {
+    const base = buildGroupedRows([{ id: 1, groupId: 1 }], [...groups, { id: 2, name: '운영' }], { dragging: false });
+    expect(ids(base)).toContain('empty:2');
+    const r = visibleGroupRows(base, new Set(['group:2']));
+    expect(ids(r)).toEqual(['group:1', '1', 'group:2']);
+  });
+
+  test('visibleGroupRows_emptySet_returnsSameArray', () => {
+    const base = rows();
+    expect(visibleGroupRows(base, new Set())).toBe(base);
+  });
+
+  test('visibleGroupRows_flatRowsWithoutHeaders_unchanged', () => {
+    const flat = buildGroupedRows([{ id: 1, groupId: null }, { id: 2, groupId: null }], [], { dragging: false });
+    expect(visibleGroupRows(flat, new Set(['group:1'])).length).toBe(flat.length);
+  });
 });

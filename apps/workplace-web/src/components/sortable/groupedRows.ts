@@ -184,3 +184,24 @@ export function groupPositionText(rows: GroupRow[], id: string): string {
   const label = header.kind === 'header' && header.fixed ? name : `${name} 그룹`;
   return `${label} ${n}번째 자리`;
 }
+
+/**
+ * 접힌 그룹의 항목·빈 자리 줄을 뺀 화면 줄 — 머리줄은 접혀도 남긴다(다시 펼칠 단추가 그 줄에 있다).
+ * collapsed 는 접힌 머리줄의 id(group:<id>·group:none·group:personal). 한 번 훑으며 접힌 머리줄을 만나면
+ * 다음 머리줄 전까지의 item·empty 를 건너뛴다. 접은 게 없으면 같은 배열(참조 그대로)을 돌려줘 불필요한 재계산을 피한다.
+ * 머리줄이 없는 평평한 목록은 건너뛸 구역이 없어 그대로다.
+ */
+export function visibleGroupRows(rows: GroupRow[], collapsed: ReadonlySet<string>): GroupRow[] {
+  if (collapsed.size === 0) return rows;
+  const out: GroupRow[] = [];
+  let hiding = false;
+  for (const r of rows) {
+    if (r.kind === 'header') {
+      hiding = collapsed.has(r.id);
+      out.push(r);
+    } else if (!hiding) {
+      out.push(r);
+    }
+  }
+  return out;
+}
