@@ -1,0 +1,364 @@
+package com.workplace.calendar.service;
+
+import static com.workplace.jooq.Tables.CALENDAR_EVENT;
+import static com.workplace.jooq.Tables.EMAIL_ACCOUNT;
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
+
+import com.workplace.global.security.EncryptionService;
+import com.workplace.global.tenant.TenantContext;
+import com.workplace.mail.dto.EmailAccountResponse;
+import com.workplace.mail.dto.MailProvider;
+import com.workplace.mail.exception.GraphHttpException;
+import com.workplace.mail.outbound.GraphCalendarClient;
+import com.workplace.mail.outbound.GraphCalendarClient.GraphCalendar;
+import com.workplace.mail.outbound.GraphCalendarClient.GraphDateTime;
+import com.workplace.mail.outbound.GraphCalendarClient.GraphEmail;
+import com.workplace.mail.outbound.GraphCalendarClient.GraphEvent;
+import com.workplace.mail.outbound.GraphCalendarClient.GraphRecipient;
+import com.workplace.mail.service.GraphTokenService;
+import com.workplace.support.ExternalClientMockedTestBase;
+import com.workplace.support.TestFixtures;
+import java.time.OffsetDateTime;
+import java.time.Period;
+import java.time.ZoneOffset;
+import java.time.format.DateTimeFormatter;
+import java.time.temporal.ChronoUnit;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Optional;
+import org.jooq.DSLContext;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.transaction.support.TransactionTemplate;
+
+/**
+ * WP-2988 — Outlook 동기화가 calendarView 에 안 온 기존 일정을 지우기 전에 Graph 단건 조회로 정말 지워졌는지 확인하는지, 목 Graph 로
+ * sync() 전체를 돌려 검증한다. 구간 밖으로 옮긴 일정·서쪽 시간대 경계 종일 일정은 남고, 정말 지운(404)·취소된 일정만 지워진다.
+ */
+@DisplayName("Graph 동기화 → 지우기 전 단건 확인(WP-2988)")
+class GraphCalendarSyncPruneConfirmTest extends ExternalClientMockedTestBase {
+
+  private static final long TENANT_ID = 1L;
+  private static final String CAL_ID = "gcal";
+  private static final String TOKEN = "tok";
+
+  /** Graph calendarView 의 오프셋 없는 날짜시간 형식. */
+  private static final DateTimeFormatter GRAPH_DT =
+      DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm:ss.0000000");
+
+  @Autowired GraphCalendarFetcher fetcher;
+  @Autowired GraphCalendarClient graphClient;
+  @Autowired GraphTokenService tokenService;
+  @Autowired DSLContext dsl;
+  @Autowired EncryptionService encryption;
+
+  private long ownerId;
+  private long accountId;
+  private String ownerEmail;
+  private final GraphCalendar cal =
+      new GraphCalendar(CAL_ID, "업무", "lightBlue", "", true, true, null);
+
+  @BeforeEach
+  void setUp() {
+    TenantContext.set(TENANT_ID);
+    new TransactionTemplate(txManager)
+        .executeWithoutResult(
+            s -> {
+              ownerId = TestFixtures.createHuman(dsl);
+              ownerEmail = "graph-confirm-" + ownerId + "@test.local";
+              accountId =
+                  dsl.insertInto(EMAIL_ACCOUNT)
+                      .set(EMAIL_ACCOUNT.USER_ID, ownerId)
+                      .set(EMAIL_ACCOUNT.EMAIL_ADDRESS, ownerEmail)
+                      .set(EMAIL_ACCOUNT.DISPLAY_NAME, "Graph 삭제 확인 테스트 계정")
+                      .set(EMAIL_ACCOUNT.PROVIDER, "M365_GRAPH")
+                      .set(EMAIL_ACCOUNT.OAUTH_REFRESH_TOKEN, encryption.encrypt("RT"))
+                      .set(EMAIL_ACCOUNT.OAUTH_TOKEN_EXPIRES_AT, OffsetDateTime.now().plusHours(1))
+                      .set(EMAIL_ACCOUNT.OAUTH_ACCESS_TOKEN, encryption.encrypt("FAKE_TOKEN"))
+                      .set(EMAIL_ACCOUNT.AI_ENABLED, false)
+                      .set(EMAIL_ACCOUNT.TENANT_ID, TENANT_ID)
+                      .returning(EMAIL_ACCOUNT.ID)
+                      .fetchOne()
+                      .getId();
+            });
+    when(tokenService.getAccessToken(anyLong(), anyLong())).thenReturn(TOKEN);
+    when(graphClient.listCalendars(TOKEN)).thenReturn(List.of(cal));
+  }
+
+  @AfterEach
+  void tearDown() {
+    final long uid = ownerId;
+    final long aid = accountId;
+    cleanupInTenant(
+        TENANT_ID,
+        () -> {
+          dsl.deleteFrom(CALENDAR_EVENT).where(CALENDAR_EVENT.OWNER_ID.eq(uid)).execute();
+          dsl.deleteFrom(EMAIL_ACCOUNT).where(EMAIL_ACCOUNT.ID.eq(aid)).execute();
+          dsl.execute("DELETE FROM \"user\" WHERE id = ?", uid);
+        });
+    TenantContext.clear();
+  }
+
+  @Test
+  @DisplayName("구간 밖으로 옮긴 일정은 지워지지 않고 새 시각으로 남는다")
+  void movedOutOfWindow_isKeptWithNewTime() {
+    OffsetDateTime now = OffsetDateTime.now(ZoneOffset.UTC).truncatedTo(ChronoUnit.SECONDS);
+    GraphEvent original = event("evt-moved", now.plusDays(1), now.plusDays(1).plusHours(1), false);
+    firstSync(original);
+
+    OffsetDateTime newStart = now.plusDays(200);
+    GraphEvent moved = event("evt-moved", newStart, newStart.plusHours(1), false);
+    stubView();
+    when(graphClient.getEvent(TOKEN, CAL_ID, "evt-moved")).thenReturn(Optional.of(moved));
+    fetcher.sync(ownerId, accountId, account());
+
+    assertThat(storedEventIds()).containsExactly("evt-moved");
+    OffsetDateTime stored =
+        dsl.select(CALENDAR_EVENT.STARTS_AT)
+            .from(CALENDAR_EVENT)
+            .where(CALENDAR_EVENT.OWNER_ID.eq(ownerId))
+            .fetchOne(CALENDAR_EVENT.STARTS_AT);
+    assertThat(stored.toInstant()).isEqualTo(newStart.toInstant());
+  }
+
+  @Test
+  @DisplayName("서쪽 시간대 구간 끝 경계 종일 일정은 calendarView 에 안 와도 지워지지 않는다")
+  void westBoundaryAllDay_isKept() {
+    // 구간 끝(to) 날짜의 UTC 자정 종일 일정 — starts_at < to 지만 Outlook 쪽 실제 시작은 구간 밖이다.
+    OffsetDateTime start =
+        OffsetDateTime.now(ZoneOffset.UTC).plus(Period.ofMonths(3)).truncatedTo(ChronoUnit.DAYS);
+    GraphEvent allDay = event("evt-allday", start, start.plusDays(1), true);
+    firstSync(allDay);
+    long rowId = rowId("evt-allday");
+
+    stubView();
+    when(graphClient.getEvent(TOKEN, CAL_ID, "evt-allday")).thenReturn(Optional.of(allDay));
+    fetcher.sync(ownerId, accountId, account());
+
+    assertThat(storedEventIds()).containsExactly("evt-allday");
+    assertThat(rowId("evt-allday")).isEqualTo(rowId);
+  }
+
+  @Test
+  @DisplayName("Outlook 에서 정말 지운 일정(단건 404)은 지워진다")
+  void deletedInOutlook_isPruned() {
+    OffsetDateTime now = OffsetDateTime.now(ZoneOffset.UTC);
+    firstSync(event("evt-del", now.plusDays(1), now.plusDays(1).plusHours(1), false));
+
+    stubView();
+    when(graphClient.getEvent(TOKEN, CAL_ID, "evt-del")).thenReturn(Optional.empty());
+    fetcher.sync(ownerId, accountId, account());
+
+    assertThat(storedEventIds()).isEmpty();
+  }
+
+  @Test
+  @DisplayName("단건 조회가 취소된 일정을 돌려주면 지워진다")
+  void cancelled_isPruned() {
+    OffsetDateTime now = OffsetDateTime.now(ZoneOffset.UTC);
+    firstSync(event("evt-cancel", now.plusDays(1), now.plusDays(1).plusHours(1), false));
+
+    GraphEvent cancelled =
+        withCancelled(event("evt-cancel", now.plusDays(1), now.plusDays(1).plusHours(1), false));
+    stubView();
+    when(graphClient.getEvent(TOKEN, CAL_ID, "evt-cancel")).thenReturn(Optional.of(cancelled));
+    fetcher.sync(ownerId, accountId, account());
+
+    assertThat(storedEventIds()).isEmpty();
+  }
+
+  @Test
+  @DisplayName("단건 조회가 404 아닌 오류면 지우지 않는다")
+  void lookupError_keepsRow() {
+    OffsetDateTime now = OffsetDateTime.now(ZoneOffset.UTC);
+    firstSync(event("evt-err", now.plusDays(1), now.plusDays(1).plusHours(1), false));
+
+    stubView();
+    when(graphClient.getEvent(TOKEN, CAL_ID, "evt-err")).thenThrow(new GraphHttpException(500));
+    fetcher.sync(ownerId, accountId, account());
+
+    assertThat(storedEventIds()).containsExactly("evt-err");
+  }
+
+  @Test
+  @DisplayName("단건 조회가 다른 id 의 일정을 돌려주면 upsert 하지 않고 지우지도 않는다")
+  void mismatchedId_isKeptNotUpserted() {
+    OffsetDateTime now = OffsetDateTime.now(ZoneOffset.UTC);
+    firstSync(event("evt-a", now.plusDays(1), now.plusDays(1).plusHours(1), false));
+
+    GraphEvent other = event("evt-other", now.plusDays(2), now.plusDays(2).plusHours(1), false);
+    stubView();
+    when(graphClient.getEvent(TOKEN, CAL_ID, "evt-a")).thenReturn(Optional.of(other));
+    fetcher.sync(ownerId, accountId, account());
+
+    assertThat(storedEventIds()).containsExactly("evt-a");
+  }
+
+  @Test
+  @DisplayName("calendarView 가 취소로 돌려준 일정은 단건 조회 없이 지워진다")
+  void cancelledInView_skipsLookup() {
+    OffsetDateTime now = OffsetDateTime.now(ZoneOffset.UTC);
+    GraphEvent original = event("evt-vc", now.plusDays(1), now.plusDays(1).plusHours(1), false);
+    firstSync(original);
+
+    when(graphClient.listCalendarView(eq(TOKEN), eq(CAL_ID), any(), any()))
+        .thenReturn(List.of(withCancelled(original)));
+    fetcher.sync(ownerId, accountId, account());
+
+    verify(graphClient, never()).getEvent(any(), any(), any());
+    assertThat(storedEventIds()).isEmpty();
+  }
+
+  @Test
+  @DisplayName("후보가 확인 상한을 넘으면 넘는 일정은 지우지 않는다")
+  void overLimit_keepsRest() {
+    OffsetDateTime now = OffsetDateTime.now(ZoneOffset.UTC);
+    int total = GraphCalendarFetcher.PRUNE_CONFIRM_LIMIT + 1;
+    List<GraphEvent> events = new ArrayList<>();
+    for (int i = 0; i < total; i++) {
+      events.add(event("evt-" + i, now.plusDays(1), now.plusDays(1).plusHours(1), false));
+    }
+    firstSync(events.toArray(new GraphEvent[0]));
+    assertThat(storedEventIds()).hasSize(total);
+
+    stubView();
+    when(graphClient.getEvent(any(), any(), any())).thenReturn(Optional.empty());
+    fetcher.sync(ownerId, accountId, account());
+
+    // 상한만큼만 확인해 지우고 나머지 1건은 안전 쪽으로 남긴다.
+    verify(graphClient, times(GraphCalendarFetcher.PRUNE_CONFIRM_LIMIT))
+        .getEvent(any(), any(), any());
+    assertThat(storedEventIds()).hasSize(1);
+  }
+
+  @Test
+  @DisplayName("단건 조회가 429 면 멈추고 남은 후보를 모두 지우지 않는다")
+  void rateLimited_stopsAndKeepsAll() {
+    OffsetDateTime now = OffsetDateTime.now(ZoneOffset.UTC);
+    firstSync(
+        event("evt-r1", now.plusDays(1), now.plusDays(1).plusHours(1), false),
+        event("evt-r2", now.plusDays(2), now.plusDays(2).plusHours(1), false),
+        event("evt-r3", now.plusDays(3), now.plusDays(3).plusHours(1), false));
+
+    stubView();
+    when(graphClient.getEvent(any(), any(), any())).thenThrow(new GraphHttpException(429));
+    fetcher.sync(ownerId, accountId, account());
+
+    verify(graphClient, times(1)).getEvent(any(), any(), any());
+    assertThat(storedEventIds()).containsExactlyInAnyOrder("evt-r1", "evt-r2", "evt-r3");
+  }
+
+  @Test
+  @DisplayName("처음 동기화(로컬 달력 없음)는 단건 조회를 하지 않는다")
+  void firstSync_noLookup() {
+    OffsetDateTime now = OffsetDateTime.now(ZoneOffset.UTC);
+    firstSync(event("evt-first", now.plusDays(1), now.plusDays(1).plusHours(1), false));
+
+    verify(graphClient, never()).getEvent(any(), any(), any());
+    assertThat(storedEventIds()).containsExactly("evt-first");
+  }
+
+  /** 첫 동기화 — calendarView 가 주어진 일정을 돌려주고, 저장 뒤 since 가드를 피하게 행 갱신 시각을 과거로 당긴다. */
+  private void firstSync(GraphEvent... events) {
+    when(graphClient.listCalendarView(eq(TOKEN), eq(CAL_ID), any(), any()))
+        .thenReturn(List.of(events));
+    fetcher.sync(ownerId, accountId, account());
+    dsl.update(CALENDAR_EVENT)
+        .set(CALENDAR_EVENT.UPDATED_AT, OffsetDateTime.now().minusHours(1))
+        .where(CALENDAR_EVENT.OWNER_ID.eq(ownerId))
+        .execute();
+  }
+
+  /** 두 번째 동기화 — calendarView 에 일정이 하나도 안 온다. */
+  private void stubView() {
+    when(graphClient.listCalendarView(eq(TOKEN), eq(CAL_ID), any(), any())).thenReturn(List.of());
+  }
+
+  private EmailAccountResponse account() {
+    return new EmailAccountResponse(
+        accountId,
+        ownerEmail,
+        "U",
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        false,
+        null,
+        MailProvider.M365_GRAPH,
+        "WORK");
+  }
+
+  private List<String> storedEventIds() {
+    return dsl.select(CALENDAR_EVENT.EXTERNAL_ID)
+        .from(CALENDAR_EVENT)
+        .where(CALENDAR_EVENT.OWNER_ID.eq(ownerId))
+        .fetch(CALENDAR_EVENT.EXTERNAL_ID);
+  }
+
+  private long rowId(String externalId) {
+    return dsl.select(CALENDAR_EVENT.ID)
+        .from(CALENDAR_EVENT)
+        .where(CALENDAR_EVENT.OWNER_ID.eq(ownerId).and(CALENDAR_EVENT.EXTERNAL_ID.eq(externalId)))
+        .fetchOne(CALENDAR_EVENT.ID);
+  }
+
+  private static GraphEvent withCancelled(GraphEvent e) {
+    return new GraphEvent(
+        e.id(),
+        e.subject(),
+        null,
+        null,
+        e.start(),
+        e.end(),
+        e.isAllDay(),
+        null,
+        e.organizer(),
+        null,
+        true,
+        e.iCalUId(),
+        null,
+        null,
+        null,
+        null,
+        null);
+  }
+
+  private GraphEvent event(String id, OffsetDateTime start, OffsetDateTime end, boolean allDay) {
+    return new GraphEvent(
+        id,
+        "제목-" + id,
+        null,
+        null,
+        new GraphDateTime(start.withOffsetSameInstant(ZoneOffset.UTC).format(GRAPH_DT), "UTC"),
+        new GraphDateTime(end.withOffsetSameInstant(ZoneOffset.UTC).format(GRAPH_DT), "UTC"),
+        allDay,
+        null,
+        new GraphRecipient(new GraphEmail("주최", ownerEmail)),
+        List.of(),
+        false,
+        "ical-" + id,
+        null,
+        null,
+        null,
+        null,
+        null);
+  }
+}

@@ -197,6 +197,45 @@ public class ExternalCalendarRepository {
       OffsetDateTime from,
       OffsetDateTime to,
       OffsetDateTime since) {
+    Condition cond = pruneCondition(calendarId, keepExternalIds, from, to, since);
+    return dsl.deleteFrom(CALENDAR_EVENT)
+        .where(cond)
+        .returning(CALENDAR_EVENT.ID)
+        .fetch(CALENDAR_EVENT.ID);
+  }
+
+  /**
+   * prune 후보 external_id 를 읽기만 한다(WP-2988) — 삭제 전에 Graph 단건 조회로 정말 지워졌는지 확인할 대상이다. {@link
+   * #pruneEventsNotIn} 과 같은 조건({@link #pruneCondition})을 써서 후보와 실제 삭제 대상이 어긋나지 않는다.
+   *
+   * @param calendarId 대상 컨테이너 id
+   * @param keepExternalIds 유지할 external_id 집합
+   * @param from 동기화 윈도우 시작
+   * @param to 동기화 윈도우 끝(배타)
+   * @param since 동기화 수집 시작 시각 — 이 시각 이후 갱신된 행은 후보가 아니다
+   * @return 후보 external_id
+   */
+  public List<String> findPruneCandidateExternalIds(
+      long calendarId,
+      Set<String> keepExternalIds,
+      OffsetDateTime from,
+      OffsetDateTime to,
+      OffsetDateTime since) {
+    return dsl.select(CALENDAR_EVENT.EXTERNAL_ID)
+        .from(CALENDAR_EVENT)
+        .where(pruneCondition(calendarId, keepExternalIds, from, to, since))
+        // 확인 상한(PRUNE_CONFIRM_LIMIT)이 늘 같은 행에 걸려 나머지가 영영 확인 안 되지 않도록 회차마다 순서를 섞는다(WP-2988).
+        .orderBy(DSL.rand())
+        .fetch(CALENDAR_EVENT.EXTERNAL_ID);
+  }
+
+  /** prune 대상 조건(WP-2988 에서 추출) — 삭제({@link #pruneEventsNotIn})와 후보 조회가 같은 조건을 공유한다. */
+  private Condition pruneCondition(
+      long calendarId,
+      Set<String> keepExternalIds,
+      OffsetDateTime from,
+      OffsetDateTime to,
+      OffsetDateTime since) {
     Condition cond =
         CALENDAR_EVENT
             .CALENDAR_ID
@@ -219,10 +258,7 @@ public class ExternalCalendarRepository {
     }
     // 수집 시작 뒤에 연결·갱신된 행은 이 동기화가 모른다 — 같은 수준의 AND 로만 붙여 keep 조건을 침범하지 않는다(WP-2156).
     cond = cond.and(CALENDAR_EVENT.UPDATED_AT.lt(since));
-    return dsl.deleteFrom(CALENDAR_EVENT)
-        .where(cond)
-        .returning(CALENDAR_EVENT.ID)
-        .fetch(CALENDAR_EVENT.ID);
+    return cond;
   }
 
   /**

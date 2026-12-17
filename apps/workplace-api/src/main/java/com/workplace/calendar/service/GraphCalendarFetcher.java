@@ -9,6 +9,7 @@ import com.workplace.global.util.Texts;
 import com.workplace.global.validation.ShowAs;
 import com.workplace.mail.dto.EmailAccountResponse;
 import com.workplace.mail.dto.MailProvider;
+import com.workplace.mail.exception.GraphHttpException;
 import com.workplace.mail.outbound.GraphCalendarClient;
 import com.workplace.mail.outbound.GraphCalendarClient.GraphCalendar;
 import com.workplace.mail.outbound.GraphCalendarClient.GraphEvent;
@@ -53,6 +54,12 @@ public class GraphCalendarFetcher implements CalendarFetcher {
   private static final Period WINDOW_BACK = Period.ofMonths(3);
 
   private static final Period WINDOW_FWD = Period.ofMonths(3);
+
+  /**
+   * 달력 하나에서 지우기 전 Graph 단건 조회로 확인하는 후보의 상한(WP-2988). 후보가 많아 HTTP 호출이 폭주하는 것을 막고, 넘는 후보는 지우지 않고
+   * 남긴다(안전 쪽). 패키지 가시 — 테스트가 상한 경계를 확인한다.
+   */
+  static final int PRUNE_CONFIRM_LIMIT = 50;
 
   /**
    * Graph calendarColor 열거 → 팔레트 키 매핑 테이블.
@@ -141,11 +148,16 @@ public class GraphCalendarFetcher implements CalendarFetcher {
     String token = tokenService.getAccessToken(userId, accountId);
     List<GraphCalendar> calendars = graphClient.listCalendars(token);
 
-    record CalendarBatch(GraphCalendar calendar, List<GraphEvent> events) {}
+    // guard: 지울지 확인하지 못해 keep 에만 더할 일정 id 와, 후보 읽기 실패로 prune 을 건너뛸지(WP-2988).
+    record CalendarBatch(GraphCalendar calendar, List<GraphEvent> events, PruneGuard guard) {}
     List<CalendarBatch> batches = new ArrayList<>();
     for (GraphCalendar cal : calendars) {
       List<GraphEvent> events = graphClient.listCalendarView(token, cal.id(), from, to);
-      batches.add(new CalendarBatch(cal, events));
+      PruneConfirmation confirmed =
+          confirmPruneCandidates(token, accountId, cal, events, from, to, now);
+      List<GraphEvent> all = new ArrayList<>(events);
+      all.addAll(confirmed.found());
+      batches.add(new CalendarBatch(cal, all, confirmed.guard()));
     }
 
     // ── 2단계: DB persist — 달력별 짧은 트랜잭션 ──────────────────────────────────
@@ -168,7 +180,9 @@ public class GraphCalendarFetcher implements CalendarFetcher {
 
       PersistResult result;
       try {
-        result = persistCalendarWithFallback(scope, cal, batch.events(), color, mailboxOwner);
+        result =
+            persistCalendarWithFallback(
+                scope, cal, batch.events(), color, mailboxOwner, batch.guard());
       } catch (RuntimeException e) {
         // 격리해도 달력 단위로 실패(트랜잭션 롤백) — 이 달력만 건너뛰고 다음 달력으로(WP-1710).
         // 참석자 명단은 시도마다 따로 모아 성공한 결과로만 돌려받으므로, 롤백된 시도의 명단은 여기서 합쳐지지 않는다(WP-1733).
@@ -226,6 +240,131 @@ public class GraphCalendarFetcher implements CalendarFetcher {
   }
 
   /**
+   * 지우기 전 확인(WP-2988) — calendarView 에 안 왔지만 지울 후보인 기존 일정을 Graph 단건 조회로 확인한다. calendarView 는 구간 밖으로
+   * 옮긴 일정과 서쪽 시간대 경계 종일 일정을 돌려주지 않아, 확인 없이 지우면 Outlook 에 남은 일정이 Works 에서 사라진다.
+   *
+   * <p>찾은(취소 아닌) 일정은 events 에 더해 새 시각으로 upsert·keep 한다. 404(empty)·취소는 정말 지워진 것이므로 아무것도 안 해 prune 에
+   * 맡긴다. 그 밖의 오류와 상한({@link #PRUNE_CONFIRM_LIMIT}) 밖 후보는 protectedIds 로 keep 에만 더해 지우지 않는다. 처음
+   * 동기화(로컬 달력 없음)는 후보가 없어 조회하지 않는다. HTTP 는 트랜잭션 밖이고, 후보 읽기만 짧은 트랜잭션으로 한다.
+   */
+  private PruneConfirmation confirmPruneCandidates(
+      String token,
+      long accountId,
+      GraphCalendar cal,
+      List<GraphEvent> events,
+      OffsetDateTime from,
+      OffsetDateTime to,
+      OffsetDateTime now) {
+    // calendarView 에 온 취소 아닌 일정 id — persistCalendar 의 keep 과 같은 집합이다.
+    Set<String> viewIds = new HashSet<>();
+    // calendarView 가 취소로 돌려준 id — 이미 취소가 확정이라 단건 조회 없이 그대로 prune 한다.
+    Set<String> cancelledIds = new HashSet<>();
+    for (GraphEvent evt : events) {
+      if (evt.isCancelled()) cancelledIds.add(evt.id());
+      else viewIds.add(evt.id());
+    }
+    List<String> candidates;
+    try {
+      candidates =
+          txTemplate.execute(
+              status ->
+                  extRepo
+                      .findExternalCalendarId(accountId, cal.id())
+                      .map(
+                          calId ->
+                              extRepo.findPruneCandidateExternalIds(calId, viewIds, from, to, now))
+                      .orElse(List.of()));
+    } catch (RuntimeException e) {
+      // 후보를 읽지 못하면 지울지 확인할 수 없다 — 이 달력은 prune 을 건너뛰어 기존 행을 지키고, 다른 달력과 sync() 전체는 이어 간다
+      // (WP-1710 달력별 격리, WP-2988 리뷰). 저장(upsert)은 그대로 해 본다.
+      log.warn(
+          "Graph 동기화 지울 후보 읽기 실패, 이 달력은 지우지 않음: accountId={} calendarId={} error={}",
+          accountId,
+          cal.id(),
+          e.getClass().getSimpleName());
+      return new PruneConfirmation(List.of(), PruneGuard.SKIP_PRUNE);
+    }
+    List<GraphEvent> found = new ArrayList<>();
+    Set<String> protectedIds = new HashSet<>();
+    if (candidates == null || candidates.isEmpty()) {
+      return new PruneConfirmation(found, PruneGuard.NONE);
+    }
+
+    // 취소로 온 id 는 단건 조회 없이 prune 하므로 먼저 걸러, 상한을 실제 조회 수로 센다.
+    List<String> toCheck = new ArrayList<>();
+    for (String id : candidates) {
+      if (!cancelledIds.contains(id)) toCheck.add(id);
+    }
+
+    for (int i = 0; i < toCheck.size(); i++) {
+      String externalId = toCheck.get(i);
+      if (i >= PRUNE_CONFIRM_LIMIT) {
+        // 상한 밖 — 확인하지 못했으니 지우지 않는다.
+        protectedIds.add(externalId);
+        continue;
+      }
+      try {
+        GraphEvent evt = graphClient.getEvent(token, cal.id(), externalId).orElse(null);
+        if (evt != null && !evt.isCancelled()) {
+          if (externalId.equals(evt.id())) {
+            found.add(evt);
+          } else {
+            // 요청과 다른 id 가 돌아오면 그 일정을 upsert 하지 않고 안전 쪽으로 남긴다.
+            protectedIds.add(externalId);
+          }
+        }
+        // empty(404)·취소: 정말 지워진 일정 — 그대로 prune 한다.
+      } catch (GraphHttpException e) {
+        if (e.status() == 401 || e.status() == 429) {
+          // 토큰 만료·호출 제한은 뒤 후보도 같은 결과일 것이므로 멈추고, 남은 후보(지금 것 포함)를 모두 남긴다.
+          log.warn(
+              "Graph 일정 단건 확인 중단({}), 남은 후보는 지우지 않고 남김: accountId={} calendarId={} remaining={}",
+              e.status(),
+              accountId,
+              cal.id(),
+              toCheck.size() - i);
+          protectedIds.addAll(toCheck.subList(i, toCheck.size()));
+          break;
+        }
+        logConfirmFailure(accountId, cal, externalId, e);
+        protectedIds.add(externalId);
+      } catch (RuntimeException e) {
+        // GraphHttpException 이 아닌 오류(네트워크·응답 파싱 실패 MailSyncException 등 — HTTP 상태 오류는 위 갈래가
+        // 잡는다)는 지워졌는지 모르므로 지우지 않는다. 제목 등 내용은 로그에 남기지 않는다.
+        logConfirmFailure(accountId, cal, externalId, e);
+        protectedIds.add(externalId);
+      }
+    }
+    return new PruneConfirmation(found, new PruneGuard(protectedIds, false));
+  }
+
+  /** 단건 확인 실패 로그(WP-2988) — 제목 등 내용은 남기지 않는다. */
+  private void logConfirmFailure(
+      long accountId, GraphCalendar cal, String externalId, RuntimeException e) {
+    log.warn(
+        "Graph 일정 단건 확인 실패, 지우지 않고 남김: accountId={} calendarId={} eventId={} error={}",
+        accountId,
+        cal.id(),
+        externalId,
+        e.getClass().getSimpleName());
+  }
+
+  /** 지우기 전 확인 결과(WP-2988) — found: 단건 조회로 찾아 upsert 할 일정, guard: 지우기를 막을 범위. */
+  private record PruneConfirmation(List<GraphEvent> found, PruneGuard guard) {}
+
+  /**
+   * 지우기(prune) 보호(WP-2988) — protectedIds: 지울지 확인하지 못해 keep 에만 더할 일정 id, skipPrune: 후보를 읽지 못해 이 달력은
+   * 아무것도 지우지 않는다.
+   */
+  record PruneGuard(Set<String> protectedIds, boolean skipPrune) {
+    /** 보호 없음 — 평소대로 지운다. */
+    static final PruneGuard NONE = new PruneGuard(Set.of(), false);
+
+    /** 이 달력은 지우지 않는다. */
+    static final PruneGuard SKIP_PRUNE = new PruneGuard(Set.of(), true);
+  }
+
+  /**
    * 빠른 길: 세이브포인트 없이 한 트랜잭션으로 저장한다(WP-1710). 일정마다 세이브포인트를 두면 64개를 넘는 순간 PostgreSQL 서브트랜잭션 캐시가 넘쳐
    * SubtransSLRU 경합이 생기므로, 실패한 달력만 일정별 격리로 한 번 더 시도한다. 격리 재시도도 실패하면 그 예외를 던진다.
    */
@@ -234,12 +373,13 @@ public class GraphCalendarFetcher implements CalendarFetcher {
       GraphCalendar cal,
       List<GraphEvent> events,
       String color,
-      String mailboxOwner) {
+      String mailboxOwner,
+      PruneGuard guard) {
     try {
-      return persistCalendar(scope, cal, events, color, mailboxOwner, false);
+      return persistCalendar(scope, cal, events, color, mailboxOwner, false, guard);
     } catch (RuntimeException fastFailure) {
       logCalendarFailure(scope, cal.id(), fastFailure, false);
-      return persistCalendar(scope, cal, events, color, mailboxOwner, true);
+      return persistCalendar(scope, cal, events, color, mailboxOwner, true, guard);
     }
   }
 
@@ -304,6 +444,21 @@ public class GraphCalendarFetcher implements CalendarFetcher {
       String color,
       String mailboxOwner,
       boolean isolateEvents) {
+    return persistCalendar(scope, cal, events, color, mailboxOwner, isolateEvents, PruneGuard.NONE);
+  }
+
+  /**
+   * 달력 저장 본체. guard 의 protectedIds 는 지울지 확인하지 못한 일정 id(WP-2988) — keep 에만 더해 prune 에서 빠지고 upsert 는
+   * 하지 않는다. guard.skipPrune 이면 이 달력은 아무것도 지우지 않는다.
+   */
+  PersistResult persistCalendar(
+      SyncScope scope,
+      GraphCalendar cal,
+      List<GraphEvent> events,
+      String color,
+      String mailboxOwner,
+      boolean isolateEvents,
+      PruneGuard guard) {
     // 내 사서함 달력인가(WP-716) — 편집 권한으로 공유받은 동료 달력(canEdit=true)은 아니다. 범주 ↔ 태그는 내 사서함의 쓸 수 있는 달력만
     // 잇는다: 남의 사서함 범주로 태그를 만들면 지울 수도, 써 넣을 수도 없다.
     boolean ownMailbox = isOwnMailbox(cal, mailboxOwner);
@@ -365,6 +520,8 @@ public class GraphCalendarFetcher implements CalendarFetcher {
             keep.add(evt.id());
             count++;
           }
+          // 지울지 확인하지 못한 일정은 keep 에만 더해 지우지 않는다(WP-2988).
+          keep.addAll(guard.protectedIds());
           // 이번 수집 뒤에 앱이 범주를 써 넣은 일정은 건너뛴다(WP-716) — 써 넣기 전에 읽은 범주로 새 연결을 되돌리지 않게. 다음 동기화가 맞춘다.
           categoriesByEvent
               .keySet()
@@ -375,9 +532,12 @@ public class GraphCalendarFetcher implements CalendarFetcher {
           // 바뀐 일정의 변경 후 명단 — 새로 초대된 사람도 갱신되게(WP-1733).
           affected.addAll(attendeeRepo.findInternalUserIdsByEvents(changedEventIds));
           // 지워진 일정의 참석자 — 삭제 전에 읽어 둔 명단에서 꺼낸다(WP-1733).
-          for (long deletedId :
-              extRepo.pruneEventsNotIn(calId, keep, scope.from(), scope.to(), scope.now())) {
-            affected.addAll(attendeesBefore.getOrDefault(deletedId, Set.of()));
+          // 후보를 읽지 못한 달력은 지우지 않는다(WP-2988 리뷰) — 다음 회차가 다시 판단한다.
+          if (!guard.skipPrune()) {
+            for (long deletedId :
+                extRepo.pruneEventsNotIn(calId, keep, scope.from(), scope.to(), scope.now())) {
+              affected.addAll(attendeesBefore.getOrDefault(deletedId, Set.of()));
+            }
           }
           return new PersistResult(calId, count, affected);
         });

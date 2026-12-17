@@ -152,6 +152,19 @@ public class GraphApiClient {
    */
   public <T> T get(
       String accessToken, String url, Class<T> type, Map<String, String> extraHeaders) {
+    return get(accessToken, url, type, extraHeaders, false);
+  }
+
+  /**
+   * {@link #get(String, String, Class, Map)} 에 404 를 예상한 답으로 볼지를 더한 형태(WP-2988) — notFoundExpected
+   * 면 404 를 error 로그 없이 debug 로만 남긴다(예외는 그대로 던진다). 다른 경로의 뜻밖의 404 는 계속 error 로 보이게 이 경로만 켠다.
+   */
+  <T> T get(
+      String accessToken,
+      String url,
+      Class<T> type,
+      Map<String, String> extraHeaders,
+      boolean notFoundExpected) {
     String absoluteUrl = url.startsWith("http") ? url : GRAPH_BASE_URL + url;
     HttpRequest.Builder builder =
         HttpRequest.newBuilder()
@@ -165,9 +178,15 @@ public class GraphApiClient {
       if (resp.statusCode() < 200 || resp.statusCode() >= 300) {
         // 응답 바디 전체 대신 error 코드만 추출 — 토큰·secret 등 민감 정보 로그 노출 방지
         String errorCode = extractErrorCode(resp.body());
-        log.error("Graph API 오류: status={} errorCode={}", resp.statusCode(), errorCode);
         // WP-2625 5회차: 호출부가 만료된 delta 커서(syncStateNotFound)를 가릴 수 있게 오류 코드도 싣는다
-        throw new GraphHttpException(resp.statusCode(), errorCode);
+        GraphHttpException failure = new GraphHttpException(resp.statusCode(), errorCode);
+        if (notFoundExpected && failure.isNotFound()) {
+          // 호출부가 "없음"을 정상 답으로 읽는 경로(WP-2988 지우기 전 단건 확인) — 오류로 남기지 않는다. 판정은 예외의 isNotFound 와 같다.
+          log.debug("Graph API 없음(예상): status={} errorCode={}", resp.statusCode(), errorCode);
+        } else {
+          log.error("Graph API 오류: status={} errorCode={}", resp.statusCode(), errorCode);
+        }
+        throw failure;
       }
       return mapper.readValue(resp.body(), type);
     } catch (MailSyncException e) {
