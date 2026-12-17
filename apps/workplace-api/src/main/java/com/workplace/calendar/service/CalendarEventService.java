@@ -1064,7 +1064,7 @@ public class CalendarEventService {
         0, // attendeeCount — enrichForList 에서 채워짐
         null, // myRsvpStatus — enrichForList 에서 채워짐
         null, // attendees — list 경량 응답이므로 null
-        false, // external — list 에서는 미사용(기본 false)
+        m.external(), // external — 마스터 값을 따른다(반복 앱 일정은 false, WP-2983)
         null, // myRole — list 에서는 미사용
         m.iCalUid(), // iCalUid — 마스터에서 복사(반복 회차)
         null, // onlineMeeting — 목록 응답에서는 판정하지 않는다(단건 get 에서만)
@@ -2018,7 +2018,7 @@ public class CalendarEventService {
                       .map(AttendeeRow::rsvpStatus)
                       .findFirst()
                       .orElse(null);
-              return withAttendeeInfo(e, count, mine, null, false, null, null);
+              return withAttendeeInfo(e, count, mine, null, null, null);
             })
         .toList();
   }
@@ -2061,29 +2061,27 @@ public class CalendarEventService {
                         r.invitedByUserId(),
                         r.externalEmail()))
             .toList();
-    // external 플래그 = 일정에 external_id 가 있으면 true(외부 동기화 일정)
+    // external 은 저장소 행 변환이 external_id 로 채운 값을 그대로 쓴다(목록·상세 같은 값, WP-2983). 여기서는 참가 주소만 읽는다.
     var extRef = repo.findExternalRef(key);
-    boolean external = extRef.map(ref -> ref.eventExternalId() != null).orElse(false);
     // 온라인 회의 판정(WP-710) — 저장된 참가 주소 → 설명 → 장소 순. 가상 회차 GET 은 마스터를 돌려주므로 마스터 행 기준이다.
     OnlineMeeting onlineMeeting =
         OnlineMeetingResolver.resolve(
             extRef.map(CalendarEventRepository.ExternalEventRef::onlineMeetingUrl).orElse(null),
             e.description(),
             e.location());
-    return withAttendeeInfo(e, rows.size(), mine, dtos, external, myRole, onlineMeeting);
+    return withAttendeeInfo(e, rows.size(), mine, dtos, myRole, onlineMeeting);
   }
 
   /**
-   * CalendarEventResponse 레코드를 복사하며 참석자 5필드(attendeeCount/myRsvpStatus/attendees/external/myRole)와
-   * onlineMeeting 교체. Java record 는 with-copy 미지원이므로 명시적 생성. external/myRole 은 list() 경로에서
-   * false/null 로 전달.
+   * CalendarEventResponse 레코드를 복사하며 참석자 4필드(attendeeCount/myRsvpStatus/attendees/myRole)와
+   * onlineMeeting 교체. Java record 는 with-copy 미지원이므로 명시적 생성. external 은 저장소 행 변환이 정한 값을 그대로
+   * 둔다(WP-2983) — 여기서 덮어쓰지 않게 인자로 받지 않는다. myRole 은 list() 경로에서 null 로 전달.
    */
   private static CalendarEventResponse withAttendeeInfo(
       CalendarEventResponse e,
       int count,
       String myRsvpStatus,
       List<AttendeeResponse> attendees,
-      boolean external,
       String myRole,
       OnlineMeeting onlineMeeting) {
     return new CalendarEventResponse(
@@ -2107,7 +2105,7 @@ public class CalendarEventService {
         count,
         myRsvpStatus,
         attendees,
-        external,
+        e.external(),
         myRole,
         e.iCalUid(),
         onlineMeeting,

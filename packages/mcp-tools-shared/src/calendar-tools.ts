@@ -275,7 +275,7 @@ export function buildCalendarTools(client: CalendarToolsClient): SharedTool[] {
       description:
         'Lists my calendar (캘린더) events overlapping [from, to) (ISO-8601; no offset = +09:00; from ≤ to, at most 366 days — split longer spans). Recurring: one item per occurrence ' +
         '(masterEventId, occurrenceDate). id = eventId of other calendar tools. description cut to 300 chars (full: get_event). ' +
-        'note = linked meeting note (id = pageId).',
+        'note = linked meeting note (id = pageId). external = synced from an external calendar.',
       inputSchema: listEventsInput,
       async handler(args) {
         const { from, to } = listEventsInput.parse(args);
@@ -291,7 +291,7 @@ export function buildCalendarTools(client: CalendarToolsClient): SharedTool[] {
       kind: 'read',
       description:
         'Returns one event by eventId that I organize or am invited to (else not found), adding what list_events lacks: attendees, ' +
-        'myRsvpStatus, myRole, external (synced from an external calendar). Recurring: occurrenceDate (from list_events) shows ' +
+        'myRole. Recurring: occurrenceDate (from list_events) shows ' +
         "that occurrence's note.",
       inputSchema: getEventInput,
       async handler(args) {
