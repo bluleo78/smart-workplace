@@ -119,7 +119,10 @@ export function groupChecklist(
     for (const it of items) {
       if (it.status === 'CANCELED') continue;
       const key = it.statusId != null && known.has(it.statusId) ? `status-${it.statusId}` : it.status;
-      buckets.set(key, [...(buckets.get(key) ?? []), it]);
+      // 기존 배열에 붙인다 — 항목마다 배열을 복사하면 O(n²) 이다(WP-2971 리뷰 후속).
+      const bucket = buckets.get(key);
+      if (bucket) bucket.push(it);
+      else buckets.set(key, [it]);
     }
     // 범주 순서(할 일→진행 중→완료)대로 그 범주의 상태 묶음(목록 순서) 뒤에 범주 대체 묶음을 둔다 — 낡은 목록의 할 일 작업이
     // 「완료」 묶음 아래로 밀리지 않게(서버 섹션 순서와 같은 범주 순서를 지킨다). 섹션 key 는 테스트 testid 로도 쓴다.

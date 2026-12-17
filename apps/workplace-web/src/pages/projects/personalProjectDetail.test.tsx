@@ -59,6 +59,8 @@ type ApiOptions = {
   failRecurrenceGet?: { on: boolean }
   /** 프로젝트 상태 목록 — 없으면 셸 기본(시드 4상태, id 1~4). 체크리스트 「상태」 묶음이 이를 따른다(WP-2971). */
   statuses?: unknown[]
+  /** 상태 목록 응답을 이 promise 가 풀릴 때까지 늦춘다 — 상태 묶기가 목록을 기다리는지 본다(WP-2971 리뷰 후속). */
+  statusesGate?: Promise<void>
   /** 상세의 내용 수정 권한(viewerCanEditContent) — 기본 true. 메모 편집 가능 여부를 가른다(WP-1374). */
   canEditContent?: boolean
   /** 다음 PATCH 들이 차례로 돌려줄 오류 상태(예: [500]) — 비면 정상 처리. 테스트가 저장 실패를 만든다. */
@@ -129,7 +131,14 @@ function personalApi(issues: IssueResponse[] = [createIssue({ projectKey: KEY })
       return new HttpResponse(null, { status: 204 })
     }),
     http.get(BASE, () => HttpResponse.json(PROJECT)),
-    ...(opts.statuses ? [http.get(`${BASE}/statuses`, () => HttpResponse.json(opts.statuses))] : []),
+    ...(opts.statuses
+      ? [
+          http.get(`${BASE}/statuses`, async () => {
+            await opts.statusesGate
+            return HttpResponse.json(opts.statuses)
+          }),
+        ]
+      : []),
     http.get(`${BASE}/types`, () => HttpResponse.json(opts.types ?? [])),
     ...(opts.members ? [http.get(`${BASE}/members`, () => HttpResponse.json(opts.members))] : []),
     http.get(`${BASE}/issues`, ({ request }) => {
@@ -1377,6 +1386,33 @@ describe('툴바 — 검색·필터·그룹 → URL·요청 파라미터', () =>
     expect(screen.getByTestId('personal-section-status-5')).toHaveTextContent('검토 대기')
     expect(screen.getByTestId('personal-section-status-5')).toHaveTextContent('검토C')
     expect(screen.getByTestId('personal-section-status-2')).not.toHaveTextContent('검토C')
+  })
+
+  // WP-2971 리뷰 후속: 상태 목록이 오기 전엔 범주 묶음(「진행 중」)으로 그렸다가 상태 묶음으로 바뀌며 행이 튀었다 — 목록을 기다린다.
+  test('그룹=상태는 상태 목록이 올 때까지 로딩으로 두고 범주 묶음을 먼저 그리지 않는다', async () => {
+    let release!: () => void
+    const statusesGate = new Promise<void>((r) => (release = r))
+    const api = personalApi(
+      [createIssue({ id: 3, projectKey: KEY, number: 3, title: '검토C', status: 'IN_PROGRESS', statusId: 5, statusName: '검토 대기' })],
+      {
+        statusesGate,
+        statuses: [
+          { id: 1, name: '할 일', category: 'TODO', position: 0, color: 'GRAY' },
+          { id: 5, name: '검토 대기', category: 'IN_PROGRESS', position: 1, color: 'PURPLE' },
+          { id: 3, name: '완료', category: 'DONE', position: 2, color: 'GREEN' },
+        ],
+      },
+    )
+    await open(`/projects/${KEY}?group=status`, api, 'personal-loading')
+    // 이슈 목록은 이미 받았다 — 그래도 상태 목록 전에는 묶지 않는다.
+    await waitFor(() => expect(api.searches.some((p) => p.get('mode') === 'status')).toBe(true))
+    // 이슈 응답이 화면에 닿을 틈을 준다 — 「무엇이 그려지지 않음」을 보는 부재 확인이라 조건 대기로 바꿀 수 없다.
+    await act(() => new Promise((r) => setTimeout(r, 300)))
+    expect(screen.getByTestId('personal-loading')).toBeInTheDocument()
+    expect(screen.queryByTestId('personal-section-IN_PROGRESS')).not.toBeInTheDocument()
+    release()
+    expect(await screen.findByTestId('personal-section-status-5')).toHaveTextContent('검토C')
+    expect(screen.queryByTestId('personal-section-IN_PROGRESS')).not.toBeInTheDocument()
   })
 })
 
