@@ -116,7 +116,9 @@ class GraphCalendarSyncOverlapPruneTest extends ExternalClientMockedTestBase {
     // Y: 구간 안의 평범한 일정.
     GraphEvent inside = event("evt-in", now.plusDays(1), now.plusDays(1).plusHours(1), List.of());
     // 내 사서함 주소 묶음 — 운영처럼 정규화(소문자·앞뒤 공백 제거)한 값을 넘긴다.
-    Set<String> mine = Set.of(ownerEmail.strip().toLowerCase(java.util.Locale.ROOT));
+    GraphCalendarFetcher.MyMailbox mine =
+        new GraphCalendarFetcher.MyMailbox(
+            Set.of(ownerEmail.strip().toLowerCase(java.util.Locale.ROOT)), false);
 
     fetcher.persistCalendar(
         new SyncScope(ownerId, accountId, ownerEmail, now, from, to),
