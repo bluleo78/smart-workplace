@@ -102,6 +102,7 @@ class M365DriveLibrariesIntegrationTest extends ExternalClientMockedTestBase {
 
     mvc.perform(get("/api/v1/drive/m365/libraries").with(authentication(as(user))))
         .andExpect(status().isOk())
+        .andExpect(jsonPath("$.configured").value(true))
         .andExpect(jsonPath("$.connected").value(false))
         .andExpect(jsonPath("$.accounts.length()").value(0));
   }

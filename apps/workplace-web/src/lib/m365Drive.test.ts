@@ -1,0 +1,127 @@
+// Microsoft 365 드라이브 순수 도우미(WP-2992) — 주소·문구·경로·오류 분류 규칙을 브라우저 없이 지킨다.
+import { AxiosError, type AxiosResponse } from 'axios'
+import { describe, expect, test } from 'vitest'
+
+import { driveKeys } from '@/hooks/queries/driveKeys'
+import { m365DriveKeys } from '@/hooks/queries/m365DriveKeys'
+import type { M365LibrariesResponse, M365Library, SharePointItem } from '@/types/m365Drive'
+
+import {
+  m365ErrorKind,
+  m365FilePath,
+  m365FolderPath,
+  m365LibraryLabel,
+  m365LibraryName,
+  m365LibraryPath,
+  m365MetaLine,
+  m365ParentFolderId,
+  m365SizeLabel,
+  parseAccount,
+} from './m365Drive'
+
+function item(overrides: Partial<SharePointItem> = {}): SharePointItem {
+  return {
+    id: 'I1',
+    name: '계약서.docx',
+    folder: false,
+    childCount: null,
+    size: 2048,
+    mimeType: null,
+    lastModifiedBy: '홍길동',
+    lastModifiedAt: '2026-07-15T03:00:00Z',
+    webUrl: null,
+    ...overrides,
+  }
+}
+
+function apiError(status: number, code?: string) {
+  return new AxiosError('x', undefined, undefined, undefined, {
+    status,
+    data: code ? { errors: { code } } : {},
+  } as AxiosResponse)
+}
+
+describe('m365Drive 도우미', () => {
+  test('주소 — 사이드바에서만 account 가 붙고 파일 링크에는 없다', () => {
+    expect(m365LibraryPath('b!abc', 7)).toBe('/drive/m365/drives/b!abc?account=7')
+    expect(m365LibraryPath('b!abc')).toBe('/drive/m365/drives/b!abc')
+    expect(m365FolderPath('b!abc', 'F 1', 7)).toBe('/drive/m365/drives/b!abc/items/F%201?account=7')
+    expect(m365FilePath('b!abc', 'X1')).toBe('/drive/m365/drives/b!abc/files/X1')
+  })
+
+  test('라이브러리 줄 이름 — 하나면 팀 이름, 둘 이상이면 「팀 · 라이브러리」', () => {
+    const lib: M365Library = { driveId: 'd1', name: '계약서', webUrl: 'https://x' }
+    expect(m365LibraryLabel('영업팀', lib, 1)).toBe('영업팀')
+    expect(m365LibraryLabel('영업팀', lib, 2)).toBe('영업팀 · 계약서')
+  })
+
+  test('m365LibraryName 은 모든 계정의 팀·사이트에서 driveId 로 찾고 없으면 null', () => {
+    const data: M365LibrariesResponse = {
+      configured: true,
+      connected: true,
+      accounts: [
+        {
+          accountId: 1,
+          email: 'a@x.com',
+          status: 'OK',
+          teams: [{ id: 't', name: '영업팀', libraries: [{ driveId: 'd1', name: '계약서', webUrl: '' }] }],
+          sites: [],
+        },
+        {
+          accountId: 2,
+          email: 'b@x.com',
+          status: 'OK',
+          teams: [],
+          sites: [{ id: 's', name: '인사', webUrl: '', libraries: [{ driveId: 'd2', name: '규정', webUrl: '' }] }],
+        },
+      ],
+    }
+    expect(m365LibraryName(data, 'd1')).toBe('계약서')
+    expect(m365LibraryName(data, 'd2')).toBe('규정')
+    expect(m365LibraryName(data, 'zz')).toBeNull()
+    expect(m365LibraryName(undefined, 'd1')).toBeNull()
+  })
+
+  test('크기 칸 — 파일은 formatFileSize, 폴더는 「N개 항목」, 모르면 「—」', () => {
+    expect(m365SizeLabel(item({ size: 2048 }))).toBe('2.0 KB')
+    expect(m365SizeLabel(item({ size: null }))).toBe('—')
+    expect(m365SizeLabel(item({ folder: true, childCount: 3, size: null }))).toBe('3개 항목')
+    expect(m365SizeLabel(item({ folder: true, childCount: null }))).toBe('—')
+  })
+
+  test('메타 한 줄 — 수정한 사람 · 날 · 크기, 빈 값은 뺀다', () => {
+    expect(m365MetaLine(item())).toMatch(/^홍길동 · \d{4}-\d{2}-\d{2} · 2\.0 KB$/)
+    expect(m365MetaLine(item({ lastModifiedBy: null }))).toMatch(/^\d{4}-\d{2}-\d{2} · 2\.0 KB$/)
+    expect(m365MetaLine(item({ lastModifiedBy: null, lastModifiedAt: null, size: null }))).toBe('')
+  })
+
+  test('부모 폴더 — path 는 항목 자신을 포함하므로 끝에서 두 번째, 루트 바로 아래면 null', () => {
+    expect(m365ParentFolderId([{ id: 'A', name: 'a' }, { id: 'F', name: 'f.docx' }])).toBe('A')
+    expect(m365ParentFolderId([{ id: 'F', name: 'f.docx' }])).toBeNull()
+    expect(m365ParentFolderId([])).toBeNull()
+  })
+
+  test('오류 분류 — errors.code 로 가르고 코드가 없으면 other', () => {
+    expect(m365ErrorKind(apiError(409, 'M365_NOT_CONNECTED'))).toBe('not-connected')
+    expect(m365ErrorKind(apiError(409, 'SHAREPOINT_CONSENT_REQUIRED'))).toBe('consent')
+    expect(m365ErrorKind(apiError(403, 'SHAREPOINT_FORBIDDEN'))).toBe('forbidden')
+    expect(m365ErrorKind(apiError(404, 'SHAREPOINT_NOT_FOUND'))).toBe('not-found')
+    expect(m365ErrorKind(apiError(500))).toBe('other')
+    expect(m365ErrorKind(new Error('x'))).toBe('other')
+  })
+
+  test('쿼리 키 뿌리는 드라이브 키와 다르다', () => {
+    expect(m365DriveKeys.all[0]).not.toBe(driveKeys.all[0])
+  })
+})
+
+describe('parseAccount', () => {
+  test('숫자 문자열만 계정 번호로 읽고 나머지는 null', () => {
+    expect(parseAccount('7')).toBe(7)
+    expect(parseAccount('007')).toBe(7)
+    expect(parseAccount(null)).toBeNull()
+    expect(parseAccount('')).toBeNull()
+    expect(parseAccount('7a')).toBeNull()
+    expect(parseAccount('-1')).toBeNull()
+  })
+})

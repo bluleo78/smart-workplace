@@ -247,6 +247,7 @@ describe('드라이브 사이드바 「최근」 입구', () => {
         http.get('/api/v1/drive/quota', () => HttpResponse.json({ usedBytes: 0, quotaBytes: 1024 })),
         http.get('/api/v1/drive/spaces', () => HttpResponse.json([])),
         http.get('/api/v1/drive/shared-with-me', () => HttpResponse.json([])),
+        http.get('/api/v1/drive/m365/libraries', () => HttpResponse.json({ configured: false, connected: false, accounts: [] })),
       ],
     })
     const entry = await screen.findByTestId('drive-nav-recent')
@@ -278,6 +279,7 @@ describe('드라이브 사이드바 랜드마크', () => {
         http.get('/api/v1/drive/quota', () => HttpResponse.json({ usedBytes: 0, quotaBytes: 1024 })),
         http.get('/api/v1/drive/spaces', () => HttpResponse.json(spaces)),
         http.get('/api/v1/drive/shared-with-me', () => HttpResponse.json([])),
+        http.get('/api/v1/drive/m365/libraries', () => HttpResponse.json({ configured: false, connected: false, accounts: [] })),
       ],
     })
   }
