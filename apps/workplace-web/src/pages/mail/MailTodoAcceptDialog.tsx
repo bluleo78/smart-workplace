@@ -109,7 +109,7 @@ function AcceptForm({
   const onSubmit = async () => {
     try {
       const { issueKey } = await accept.mutateAsync({ id: item.id, body: buildAcceptBody(item, projectKey, title, due, done) })
-      toast.success(done ? `${issueKey} 를 완료로 담았어요` : `${issueKey} 에 담았어요`)
+      toast.success(done ? `${issueKey} 를 완료로 담았습니다` : `${issueKey} 에 담았습니다`)
       // 닫기는 이 제안 id 로 — 요청 중에 취소하고 다른 제안을 열었으면 그 대화상자는 그대로 둔다(부모가 id 를 맞춰 본다).
       onSettled(item.id)
     } catch (e) {

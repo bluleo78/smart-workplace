@@ -334,7 +334,7 @@ test('담기 — 제목·근거·담당·기본 프로젝트가 보이고, 고�
   fireEvent.change(within(dialog).getByTestId('mail-todo-accept-due'), { target: { value: '2026-12-10' } })
   await user.click(within(dialog).getByTestId('mail-todo-accept-submit'))
 
-  expect(await screen.findByText('OPS-3 에 담았어요')).toBeInTheDocument()
+  expect(await screen.findByText('OPS-3 에 담았습니다')).toBeInTheDocument()
   expect(bodies).toEqual([{ projectKey: 'OPS', title: '견적서 보내기 v2', dueDate: '2026-12-10' }])
   await waitFor(() => expect(screen.queryByTestId('mail-todo-accept-dialog')).not.toBeInTheDocument())
   await waitFor(() => expect(screen.queryByTestId('mail-todo-card-1')).not.toBeInTheDocument())
@@ -516,7 +516,7 @@ test('담기 요청 중 취소하고 다른 제안을 열면, 앞 요청이 끝�
   const second = await screen.findByTestId('mail-todo-accept-dialog')
   expect(within(second).getByTestId('mail-todo-accept-title')).toHaveValue('계약서 검토')
   releaseFirst()
-  expect(await screen.findByText('SALES-9 에 담았어요')).toBeInTheDocument()
+  expect(await screen.findByText('SALES-9 에 담았습니다')).toBeInTheDocument()
   // 앞 제안(1)의 요청이 끝났어도 지금 열린 제안(2)의 대화상자는 닫히지 않는다.
   expect(screen.getByTestId('mail-todo-accept-dialog')).toBeInTheDocument()
   expect(screen.getByTestId('mail-todo-accept-title')).toHaveValue('계약서 검토')
@@ -548,7 +548,7 @@ test('담기 요청 중 취소하고 같은 제안을 다시 열면 담기는 �
   expect(submit).toBeDisabled()
   expect(submit).toHaveTextContent('담는 중…')
   releaseFirst()
-  expect(await screen.findByText('SALES-9 에 담았어요')).toBeInTheDocument()
+  expect(await screen.findByText('SALES-9 에 담았습니다')).toBeInTheDocument()
   expect(calls).toBe(1)
 })
 
@@ -1020,7 +1020,7 @@ test('완료 탭 — 직접 완료 카드 「되돌리기」 요청 중에는 �
   expect(await screen.findByText('제안으로 되돌렸어요')).toBeInTheDocument()
 })
 
-test('담기 — 「완료로 담기」 체크박스는 담당 뒤·근거 앞에 설명과 함께 있고, 켜면 단추 이름이 「완료로 담기」, body 에 done: true, 토스트 「P1-9 를 완료로 담았어요」', async () => {
+test('담기 — 「완료로 담기」 체크박스는 담당 뒤·근거 앞에 설명과 함께 있고, 켜면 단추 이름이 「완료로 담기」, body 에 done: true, 토스트 「P1-9 를 완료로 담았습니다」', async () => {
   const { user, bodies } = setupAccept({ accept: () => HttpResponse.json({ issueKey: 'P1-9' }) as Response })
   const dialog = await openAccept(user)
   const box = within(dialog).getByTestId('mail-todo-accept-done')
@@ -1037,7 +1037,7 @@ test('담기 — 「완료로 담기」 체크박스는 담당 뒤·근거 앞�
   expect(submit).toHaveTextContent('완료로 담기')
   await waitFor(() => expect(submit).toBeEnabled())
   await user.click(submit)
-  expect(await screen.findByText('P1-9 를 완료로 담았어요')).toBeInTheDocument()
+  expect(await screen.findByText('P1-9 를 완료로 담았습니다')).toBeInTheDocument()
   expect(bodies).toEqual([{ projectKey: 'SALES', done: true }])
 })
 
@@ -1051,7 +1051,7 @@ test('담기 — 「완료로 담기」를 켰다 끄면 body 에 done 이 없�
   expect(submit).toHaveAccessibleName('담기')
   await waitFor(() => expect(submit).toBeEnabled())
   await user.click(submit)
-  expect(await screen.findByText('OPS-3 에 담았어요')).toBeInTheDocument()
+  expect(await screen.findByText('OPS-3 에 담았습니다')).toBeInTheDocument()
   expect(bodies).toEqual([{ projectKey: 'SALES' }])
 })
 
