@@ -4,6 +4,7 @@
 import type { KubernetesObject, V1ConfigMap, V1Pod } from '@kubernetes/client-node';
 import type { RunnerConfig } from './config.js';
 import type { ManagedResources } from './k8s/cluster.js';
+import type { ActualAgent } from './plan.js';
 import { ANN_WORK_NODE, LOCATION_LABEL, MANAGED_BY_KEY, MANAGED_BY_VALUE } from './k8s/manifest.js';
 
 /**
@@ -208,7 +209,8 @@ export function collectLeftovers(res: ManagedResources): { leftovers: Leftover[]
 }
 
 export type LeftoverAction =
-  | { kind: 'cancel'; agentUserId: number }
+  // keepRecord: 그 AI 의 Secret 에 아직 work-node 가 없어 기록 ConfigMap 을 지우지 말라는 뜻
+  | { kind: 'cancel'; agentUserId: number; keepRecord?: true }
   | { kind: 'sweep'; agentUserId: number; node: string }
   | { kind: 'finish'; agentUserId: number; node: string; freedKib: number | undefined; skipped?: true }
   | { kind: 'retry'; agentUserId: number }
@@ -217,6 +219,8 @@ export type LeftoverAction =
 /**
  * 기록마다 할 일 하나. 판정 순서(앞이 이긴다):
  * 1. desired 에 돌아옴 → cancel — 되살아난 AI 의 작업 폴더는 절대 지우지 않는다(가장 위험한 실수라 가장 먼저 본다).
+ *    기록은 돌아온 AI 의 Secret 에 노드가 아직 없으면 keepRecord — 기록이 돌아온 AI 의 노드를 잇는 유일한 출처라 Secret 에 옮겨 적은 회차 다음에 지운다(WP-3002).
+ *    정리 Pod 가 이미 Succeeded 면 폴더가 비었으니(또는 skip) 잇을 노드가 없어 keepRecord 없이 기록을 지운다.
  *    다만 정리 Pod 가 이미 Running(rm -rf 중)이면 지우지 않고 wait — Pod 를 중간에 끊으면 반쯤 지운 폴더(.git 등이 빠진)가 남아 다시 뜬 AI 가 깨진 폴더를 쓴다.
  *    끝날 때까지 기다려 폴더를 다 비운 뒤(그동안 reconciler 가 그 AI 를 조정하지 않는다) 다음 회차에 cancel 로 Pod·기록을 지우고 AI 를 만든다.
  * 2. runner 리소스(Pod·Secret 등)가 남음 → wait — 아직 끄는 중이라 폴더를 쓸 수 있다.
@@ -230,16 +234,20 @@ export function planLeftovers(input: {
   sweeps: Map<number, SweepPod>;
   desiredIds: Set<number>;
   actualIds: Set<number>;
+  /** Secret(지워지는 중 아님)에 work-node 가 적힌 AI — {@link workNodeIds}. */
+  workNodeIds: Set<number>;
   now: Date;
   graceMs: number;
 }): LeftoverAction[] {
-  const { leftovers, sweeps, desiredIds, actualIds, now, graceMs } = input;
+  const { leftovers, sweeps, desiredIds, actualIds, workNodeIds, now, graceMs } = input;
   const actions = leftovers.map((l): LeftoverAction => {
     const id = l.agentUserId;
     if (desiredIds.has(id)) {
       const running = sweeps.get(id);
       if (running?.phase === 'running' && !running.deleting) return { kind: 'wait', agentUserId: id, reason: 'sweep pod running, cancel after it finishes' };
-      return { kind: 'cancel', agentUserId: id };
+      // 정리 Pod 가 이미 성공했으면 폴더는 비었거나(지움) 다른 위치 것이라 건드리지 않았다(skip) — 돌아온 AI 를 옛 노드에 잇지 않으므로 기록은 남길 까닭이 없다
+      if (running?.phase === 'succeeded') return { kind: 'cancel', agentUserId: id };
+      return workNodeIds.has(id) ? { kind: 'cancel', agentUserId: id } : { kind: 'cancel', agentUserId: id, keepRecord: true };
     }
     if (actualIds.has(id)) return { kind: 'wait', agentUserId: id, reason: 'agent resources still present' };
     const sweep = sweeps.get(id);
@@ -262,4 +270,12 @@ export function planLeftovers(input: {
       : { kind: 'wait', agentUserId: id, reason: 'within grace period' };
   });
   return actions.sort((a, b) => a.agentUserId - b.agentUserId);
+}
+
+/**
+ * Secret 에 work-node 가 이미 적힌 AI 의 id(WP-3002). 지워지는 중인 Secret 은 곧 사라져 그 값이 새 Secret 으로 이어지지 않으므로
+ * 「노드가 적혔다」로 보지 않는다 — 그래야 떠난 기록을 너무 일찍 지우지 않는다.
+ */
+export function workNodeIds(actual: ActualAgent[]): Set<number> {
+  return new Set(actual.filter((a) => a.secret && !a.secretDeleting && a.workNode).map((a) => a.agentUserId));
 }

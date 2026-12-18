@@ -17,10 +17,11 @@ import {
   leftoverName,
   planLeftovers,
   sweepPodName,
+  workNodeIds,
   type Leftover,
   type SweepPod,
 } from './leftover.js';
-import { collectActual } from './plan.js';
+import { collectActual, emptyActual, type ActualAgent } from './plan.js';
 import { ANN_WORK_NODE, AGENT_LABEL, LOCATION_LABEL, MANAGED_BY_KEY, MANAGED_BY_VALUE } from './k8s/manifest.js';
 import { runnerConfig } from './testing/fixtures.js';
 
@@ -309,7 +310,7 @@ describe('collectLeftovers', () => {
         secrets: [],
         configMaps: [cm({ ...MANAGED, [LEFTOVER_LABEL]: '1' }, goodAnn)],
       });
-      return planLeftovers({ leftovers, sweeps, desiredIds: new Set(), actualIds: new Set(), now, graceMs: 0 })[0]?.kind;
+      return planLeftovers({ leftovers, sweeps, desiredIds: new Set(), actualIds: new Set(), workNodeIds: new Set(), now, graceMs: 0 })[0]?.kind;
     };
     const failed = (extra: Partial<V1Pod['status']> & { created?: Date }): V1Pod => ({
       metadata: { name: 'p', labels: { ...MANAGED, [SWEEP_LABEL]: '1' }, ...(extra.created ? { creationTimestamp: extra.created } : {}) },
@@ -340,19 +341,51 @@ describe('planLeftovers', () => {
     sweeps: [number, SweepPod][] = [],
     desired: number[] = [],
     actual: number[] = [],
+    workNodes: number[] = [],
   ) =>
-    planLeftovers({ leftovers, sweeps: new Map(sweeps), desiredIds: new Set(desired), actualIds: new Set(actual), now, graceMs });
+    planLeftovers({
+      leftovers,
+      sweeps: new Map(sweeps),
+      desiredIds: new Set(desired),
+      actualIds: new Set(actual),
+      workNodeIds: new Set(workNodes),
+      now,
+      graceMs,
+    });
 
   it('desired 에 돌아온 AI 는 기록을 취소한다(다른 조건보다 먼저)', () => {
-    expect(plan([left(1, old)], [sweep(1, { phase: 'succeeded' })], [1], [1])).toEqual([{ kind: 'cancel', agentUserId: 1 }]);
+    expect(plan([left(1, old)], [sweep(1, { phase: 'failed' })], [1], [1])).toEqual([{ kind: 'cancel', agentUserId: 1, keepRecord: true }]);
+  });
+
+  it('정리 Pod 가 이미 성공했으면(폴더를 지웠거나 skip) 돌아온 AI 에 잇지 않으므로 keepRecord 없이 취소한다(WP-3002)', () => {
+    expect(plan([left(1, old)], [sweep(1, { phase: 'succeeded' })], [1], [])).toEqual([{ kind: 'cancel', agentUserId: 1 }]);
+    expect(plan([left(1, old)], [sweep(1, { phase: 'succeeded', skipped: true })], [1], [])).toEqual([{ kind: 'cancel', agentUserId: 1 }]);
+  });
+
+  it('돌아온 AI 의 Secret 에 노드가 아직 없으면 기록을 남기는 취소, 있으면 지우는 취소', () => {
+    expect(plan([left(1, old)], [], [1], [])).toEqual([{ kind: 'cancel', agentUserId: 1, keepRecord: true }]);
+    expect(plan([left(1, old)], [], [1], [1], [1])).toEqual([{ kind: 'cancel', agentUserId: 1 }]);
+    // Running 정리 Pod 를 기다리는 판정은 그대로
+    expect(plan([left(1, old)], [sweep(1, { phase: 'running' })], [1], [], [])[0]).toMatchObject({ kind: 'wait' });
+  });
+
+  it('workNodeIds 는 지워지는 중이 아닌 Secret 에 work-node 가 있는 AI 만 고른다', () => {
+    const a = (id: number, o: Partial<ActualAgent>): ActualAgent => ({ ...emptyActual(id), ...o });
+    expect(
+      workNodeIds([
+        a(1, { secret: true, workNode: 'n1' }),
+        a(2, { secret: true }),
+        a(3, { secret: true, secretDeleting: true, workNode: 'n3' }),
+      ]),
+    ).toEqual(new Set([1]));
   });
 
   it('정리 Pod 가 Running 일 때 돌아온 AI 는 끊지 않고 끝나기를 기다린다', () => {
     const [a] = plan([left(1, old)], [sweep(1, { phase: 'running' })], [1], []);
     expect(a).toMatchObject({ kind: 'wait', agentUserId: 1 });
     // 지우는 중이거나 시작 전이면 취소한다
-    expect(plan([left(1, old)], [sweep(1, { phase: 'running', deleting: true })], [1], [])).toEqual([{ kind: 'cancel', agentUserId: 1 }]);
-    expect(plan([left(1, old)], [sweep(1, { phase: 'pending' })], [1], [])).toEqual([{ kind: 'cancel', agentUserId: 1 }]);
+    expect(plan([left(1, old)], [sweep(1, { phase: 'running', deleting: true })], [1], [])).toEqual([{ kind: 'cancel', agentUserId: 1, keepRecord: true }]);
+    expect(plan([left(1, old)], [sweep(1, { phase: 'pending' })], [1], [])).toEqual([{ kind: 'cancel', agentUserId: 1, keepRecord: true }]);
   });
 
   it('runner 리소스가 남아 있으면 기다린다', () => {

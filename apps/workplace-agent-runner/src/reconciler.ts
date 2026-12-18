@@ -36,11 +36,14 @@ import {
   buildLeftoverConfigMap,
   buildSweepPod,
   collectLeftovers,
+  workNodeIds,
   LEFTOVER_LABEL,
   leftoverName,
   planLeftovers,
   sweepPodName,
+  type Leftover,
   type LeftoverAction,
+  type SweepPod,
 } from './leftover.js';
 import {
   duCommand,
@@ -83,6 +86,8 @@ const OBSERVED_BATCH = 200;
 const CONCURRENCY = 4;
 /** du 한 번의 제한 시간(ms) — 큰 작업 폴더(/work)는 10초 안에 다 못 센다(WP-2361). df 는 capture 기본값(10초). */
 const DU_TIMEOUT_MS = 60_000;
+/** 기록을 둔 채 돌아온 AI 의 떠난 기록(left-at)을 다시 쓰는 최소 간격(WP-3002) — 회차마다 apply·로그가 쌓이지 않게 1시간 넘게 묵었을 때만. */
+const KEEP_RECORD_REFRESH_MS = 3_600_000;
 /** Pod 안에서 du 를 끝내는 시간(초) — capture 시간 초과보다 조금 짧게 두어 결과가 시간 안에 돌아오고 du 가 Pod 에 남지 않게. */
 const DU_LIMIT_SECONDS = DU_TIMEOUT_MS / 1000 - 5;
 const NON_ANTHROPIC_MESSAGE = 'Claude Code 템플릿은 Anthropic 연결만 씁니다';
@@ -311,6 +316,10 @@ interface Round {
   secretsByName: Map<string, V1Secret>;
   ctx: AgentContext;
   stops: ActualAgent[];
+  /** 회차 처음 목록의 떠난 기록(AI id → 기록, WP-3002) — 돌아온 AI 의 Secret 에 work-node 가 없을 때 그 노드를 잇고, 정리 판정도 같은 목록을 쓴다. */
+  leftovers: Map<number, Leftover>;
+  /** 정리 Pod 가 이미 성공한 AI id — ensureSecret 이 이 AI 의 기록 노드를 잇지 않는다(WP-3002). */
+  sweptIds: Set<number>;
   /** 회차 끊개(WP-2409) — 제한 시간이 지나면 끊겨, AI 별 할 일이 멈춘 외부 호출을 거두고 새 일을 시작하지 않는다. */
   signal?: AbortSignal;
 }
@@ -393,6 +402,8 @@ export class Reconciler {
   private readonly finishNotices = new Map<number, FinishNotice>();
   /** AI 별 「작업 폴더를 지웠다」 알림(WP-2358) — 관찰 보고에 6시간 STOPPED 로 싣는다. 메모리뿐이라 runner 재시작 시 사라진다. */
   private readonly sweepNotices = new Map<number, SweepNotice>();
+  /** 「기록을 둡니다」 로그를 이미 남긴 AI(WP-3002) — 기록을 두는 동안 회차마다 같은 로그가 쌓이지 않게 AI 마다 한 번만. 기록 ConfigMap 을 지우면 뺀다(메모리만). */
+  private readonly keptRecordLogged = new Set<number>();
   /**
    * 조정이 지운 「임시 저장소 때문에 쫓겨난 Pod」 기록(WP-2361) — 키 `<노드>|<AI id>`. 조정은 끝난 Pod 를 곧바로 지우고 다시 만들어
    * 60초 관찰 보고가 Evicted Pod 를 보지 못하고 지나가는 일이 잦다. 그래서 지우기 직전에 여기 남기고, 다음 관찰 보고가 PRESSURE 로 싣고
@@ -432,12 +443,18 @@ export class Reconciler {
     // 멈춘 목록 조회가 회차를 영영 붙들지 않게 제한 시간을 둔다(WP-2384) — 끊기면 한국어 사유로 던져 ReconcileLoop 가 재시도한다
     const { resources, actual } = await this.observeClusterTimed(desired.locationId, signal);
     const desiredById = new Map(desired.agents.map((a) => [a.agentUserId, a]));
+    // 떠난 기록·정리 Pod 는 회차 처음에 한 번만 읽는다 — 조정과 정리 판정이 같은 목록을 본다
+    const collected = collectLeftovers(resources);
     const round: Round = {
       actualById: new Map(actual.map((a) => [a.agentUserId, a])),
       desiredById,
       secretsByName: new Map(resources.secrets.map((s) => [s.metadata?.name ?? '', s])),
       ctx: { locationId: desired.locationId, apiUrl: desired.apiUrl, mcpUrl: desired.mcpUrl },
       stops: [],
+      // 정리 기능이 꺼져 있으면 기록을 비워 둔다 — 켜져 있던 때 남은 묵은 기록이 돌아온 AI 를 옛 노드에 고정시키지 않게(WP-3002)
+      leftovers: this.sweepEnabled() ? new Map(collected.leftovers.map((l) => [l.agentUserId, l])) : new Map(),
+      // 정리 Pod 가 이미 성공한 AI — 폴더가 비었거나 다른 위치 것이라 돌아온 AI 에 기록 노드를 이으면 안 된다
+      sweptIds: new Set([...collected.sweeps.values()].filter((s) => s.phase === 'succeeded').map((s) => s.agentUserId)),
       signal,
     };
 
@@ -449,7 +466,7 @@ export class Reconciler {
 
     // planReconcile 은 AI 마다 할 일 하나지만 id 로 한 번 더 거른다 — desired 에 같은 id 가 두 번 와도 한 AI 를 동시에 두 번 다루지 않게
     const seen = new Set<number>();
-    const actions = planReconcile(desired.agents, actual, { diskRequestEnabled: Boolean(this.cfg.diskRequest) }).filter((a) => {
+    const actions = planReconcile(desired.agents, actual, { diskRequestEnabled: Boolean(this.cfg.diskRequest), now: this.now() }).filter((a) => {
       if (seen.has(a.agentUserId)) return false;
       seen.add(a.agentUserId);
       return true;
@@ -462,7 +479,7 @@ export class Reconciler {
     const actualIds = new Set(round.actualById.keys());
     // 끊긴 회차는 새 일(정리·AI 별 할 일·STOPPED 보고)을 시작하지 않는다(WP-2409)
     signal?.throwIfAborted();
-    const sweep = await this.sweepLeftovers(desired.locationId, resources, new Set(desiredById.keys()), actualIds, signal);
+    const sweep = await this.sweepLeftovers(desired.locationId, resources, collected.sweeps, round.leftovers, new Set(desiredById.keys()), actualIds, workNodeIds(actual), signal);
     const runnable = actions.filter((a) => !sweep.held.has(a.agentUserId));
     const retries = await mapLimit(runnable, CONCURRENCY, (action) => this.runAction(action, round));
     signal?.throwIfAborted();
@@ -531,6 +548,7 @@ export class Reconciler {
             current,
             round.secretsByName.get(secretName(id)),
             round.ctx,
+            round.sweptIds.has(id) ? undefined : round.leftovers.get(id),
             round.signal,
           );
         case 'delete':
@@ -593,6 +611,7 @@ export class Reconciler {
     current: ActualAgent,
     existingSecret: V1Secret | undefined,
     ctx: AgentContext,
+    leftover: Leftover | undefined,
     signal?: AbortSignal,
   ): Promise<Retry | undefined> {
     const id = agent.agentUserId;
@@ -631,7 +650,7 @@ export class Reconciler {
     }
 
     // 키 교체·모델 연결 변경은 Pod 를 두고도 Secret 에 반영한다(keep 포함 — agent-key 는 파일로 마운트돼 떠 있는 Pod 도 새 키를 본다)
-    const secret = await this.ensureSecret(kind, agent, current, existingSecret, ctx, signal);
+    const secret = await this.ensureSecret(kind, agent, current, existingSecret, ctx, leftover, signal);
     if (!secret.ok) {
       // 바뀌지 않을 실패(provider·이름 충돌)는 주기 조회에 맡기고, 키를 아직 못 받았으면 곧 다시
       // 이름 충돌·모델 연결 종류 — 둘 다 Works(또는 사람이 남의 리소스를 치움)가 바뀌어야 낫는다
@@ -725,10 +744,13 @@ export class Reconciler {
         if (loop.count >= FINISH_FAIL_AFTER) {
           this.log.warn('AI Pod 가 계속 끝납니다 — FAILED 로 알립니다', { agentUserId: id, consecutive: loop.count, reason: loop.reason });
         }
-      } else if (pod && needsDiskSkip(pod, Boolean(this.cfg.diskRequest))) {
-        // 고정 노드의 디스크 예산 부족(WP-2359) — 이 generation 의 다음 create 는 디스크 예약을 뺀다
+      } else if (pod && needsDiskSkip(pod, Boolean(this.cfg.diskRequest), this.now())) {
+        // 디스크 예산 부족(WP-2359·WP-3002) — 이 generation 의 다음 create 는 디스크 예약을 뺀다
         this.diskSkips.set(id, agent.generation);
-        this.log.info('고정 노드의 디스크 예산이 모자라 디스크 예약 없이 다시 띄웁니다', { agentUserId: id, node: pod.pinnedNode });
+        this.log.info(
+          pod.pinnedNode ? '고정 노드의 디스크 예산이 모자라 디스크 예약 없이 다시 띄웁니다' : '디스크 예산이 남은 노드가 없어 디스크 예약 없이 다시 띄웁니다',
+          { agentUserId: id, ...(pod.pinnedNode ? { node: pod.pinnedNode } : {}) },
+        );
       } else {
         this.log.info('generation 이 바뀌어 Pod 를 다시 만듭니다', { agentUserId: id, generation: agent.generation });
       }
@@ -790,6 +812,7 @@ export class Reconciler {
     current: ActualAgent,
     existing: V1Secret | undefined,
     ctx: AgentContext,
+    leftover: Leftover | undefined,
     signal?: AbortSignal,
   ): Promise<SecretOutcome> {
     const id = agent.agentUserId;
@@ -937,9 +960,16 @@ export class Reconciler {
 
     // hostPath 작업 디스크 노드 — Pod 가 처음 배치되면 그 노드를 적어 둔다. 다시 만들 때(generation·모델 연결 교체) 같은 노드에
     // 고정해 작업 폴더를 잃지 않게. 이미 적힌 값은 바꾸지 않는다(고정된 Pod 는 그 노드에만 뜨므로 같은 값이다).
-    if (this.cfg.workDiskType === 'hostPath' && !ann[ANN_WORK_NODE] && current.pod?.nodeName && !current.pod.deleting) {
-      ann[ANN_WORK_NODE] = current.pod.nodeName;
-      this.log.info('작업 디스크 노드를 기록했습니다', { agentUserId: id, node: current.pod.nodeName });
+    // 출처 우선순위: Secret 기존 값 → 떠 있는 Pod 의 nodeName → 떠난 기록의 노드(끄고 곧바로 켠 AI 가 옛 폴더가 있는 노드에 붙게, WP-3002).
+    if (this.cfg.workDiskType === 'hostPath' && !ann[ANN_WORK_NODE]) {
+      if (current.pod?.nodeName && !current.pod.deleting) {
+        ann[ANN_WORK_NODE] = current.pod.nodeName;
+        this.log.info('작업 디스크 노드를 기록했습니다', { agentUserId: id, node: current.pod.nodeName });
+      } else if (leftover && !current.pod) {
+        // Pod 가 없을 때만 — 노드에 고정되지 않은 Pod 가 이미 있으면(Pending·배치 중) 다른 노드에 앉을 수 있어 기록 노드를 잇지 않는다
+        ann[ANN_WORK_NODE] = leftover.node;
+        this.log.info('떠나기 전 작업 디스크 노드를 이어 적었습니다', { agentUserId: id, node: leftover.node });
+      }
     }
 
     // 키를 받지 않은 채 끊긴 회차는 쓰지 않고 멈춘다
@@ -1022,8 +1052,13 @@ export class Reconciler {
     if (!node) return;
     const id = a.agentUserId;
     if (await this.cluster.exists('ConfigMap', leftoverName(id), signal)) return;
-    await this.cluster.apply(buildLeftoverConfigMap(id, locationId, this.cfg.namespace, node, this.now()), signal);
+    await this.writeLeftover(id, locationId, node, this.now(), signal);
     this.log.info('작업 폴더 정리 대상으로 기록했습니다', { agentUserId: id, node, graceDays: this.cfg.workSweepGraceDays });
+  }
+
+  /** 떠난 기록 ConfigMap 을 쓴다 — 처음 기록(recordLeftover)과 돌아온 AI 의 기록 갱신(sweepLeftovers 의 cancel)이 같은 모양으로 쓴다. */
+  private async writeLeftover(id: number, locationId: number, node: string, leftAt: Date, signal?: AbortSignal): Promise<void> {
+    await this.cluster.apply(buildLeftoverConfigMap(id, locationId, this.cfg.namespace, node, leftAt), signal);
   }
 
   /**
@@ -1039,14 +1074,19 @@ export class Reconciler {
   private async sweepLeftovers(
     locationId: number,
     resources: ManagedResources,
+    sweeps: Map<number, SweepPod>,
+    leftoverById: Map<number, Leftover>,
     desiredIds: Set<number>,
     actualIds: Set<number>,
+    workNodeIdSet: Set<number>,
     signal?: AbortSignal,
   ): Promise<{ retry: Retry | undefined; held: Set<number> }> {
     const held = new Set<number>();
     if (!this.sweepEnabled()) return { retry: undefined, held };
-    const { leftovers, sweeps } = collectLeftovers(resources);
+    const leftovers = [...leftoverById.values()];
     const known = new Set(leftovers.map((l) => l.agentUserId));
+    // 다른 길로(관리자 삭제 등) 사라진 기록의 로그 표시는 버린다 — 묵은 id 가 쌓이지 않게
+    for (const id of this.keptRecordLogged) if (!known.has(id)) this.keptRecordLogged.delete(id);
     // desired 에 있는 AI 의 정리 Pod 는 기록이 있든 없든 폴더를 비우는 중일 수 있다 — 사라질 때까지 그 AI 는 조정하지 않는다
     for (const id of sweeps.keys()) if (desiredIds.has(id)) held.add(id);
 
@@ -1058,7 +1098,7 @@ export class Reconciler {
     if (invalid.length > 0) this.log.warn('읽을 수 없는 작업 폴더 정리 기록이 있습니다', { names: invalid });
 
     const graceMs = this.cfg.workSweepGraceDays * 86_400_000;
-    const actions = planLeftovers({ leftovers, sweeps, desiredIds, actualIds, now: this.now(), graceMs });
+    const actions = planLeftovers({ leftovers, sweeps, desiredIds, actualIds, workNodeIds: workNodeIdSet, now: this.now(), graceMs });
     const tasks: { id: number; kind: SweepTaskKind; run: () => Promise<Retry | undefined> }[] = [];
     // 한 건의 할 일을 묶음에 넣는다 — 힌트를 내지 않는 일은 run 이 undefined 를 돌려준다
     const addTask = (id: number, kind: SweepTaskKind, run: () => Promise<Retry | undefined>): void => {
@@ -1073,8 +1113,26 @@ export class Reconciler {
           // 돌아온 AI 의 폴더는 지우면 안 된다 — 시작 전·끝난 정리 Pod 가 남았으면 그것부터 지운다(Running 인 정리 Pod 는 planLeftovers 가 wait 로 돌려 여기 오지 않는다 — 끊으면 반쯤 지운 폴더가 남는다)
           addTask(id, action.kind, async () => {
             if (sweep && !sweep.deleting) await this.cluster.delete('Pod', sweepPodName(id), signal);
-            await this.cluster.delete('ConfigMap', leftoverName(id), signal);
-            this.log.info('작업 폴더 정리를 취소했습니다', { agentUserId: id });
+            if (action.keepRecord) {
+              // 기록이 돌아온 AI 의 노드를 잇는 유일한 출처 — Secret 에 work-node 가 적힐 때까지 둔다(WP-3002)
+              // 그동안 AI 는 돌아와 있으니 left-at 을 지금으로 새로 한다 — 옛 시각이 남으면 Secret 에 잇기 전에 다시 떠날 때
+              // 유예가 이미 지났다고 보고 바로 정리해 새 작업을 지우고, 이어 적지 못한 채 오래 머물러도 마찬가지다. 노드는 그대로 둔다.
+              // 다만 회차마다 쓰면 apply 가 쌓이므로 left-at 이 KEEP_RECORD_REFRESH_MS 이상 묵었을 때만 다시 쓴다(유예 일 단위라 1시간 오차는 무해).
+              const record = leftoverById.get(id);
+              const now = this.now();
+              if (record && now.getTime() - record.leftAt.getTime() >= KEEP_RECORD_REFRESH_MS) {
+                await this.writeLeftover(id, locationId, record.node, now, signal);
+              }
+              // 로그는 AI 마다 한 번만 — 기록을 두는 동안 회차마다 같은 줄이 쌓이지 않게
+              if (!this.keptRecordLogged.has(id)) {
+                this.keptRecordLogged.add(id);
+                this.log.info('작업 폴더 정리를 취소했습니다 — 노드를 Secret 에 옮겨 적을 때까지 기록을 둡니다', { agentUserId: id });
+              }
+            } else {
+              await this.cluster.delete('ConfigMap', leftoverName(id), signal);
+              this.keptRecordLogged.delete(id);
+              this.log.info('작업 폴더 정리를 취소했습니다', { agentUserId: id });
+            }
             return undefined;
           });
           break;
@@ -1089,6 +1147,7 @@ export class Reconciler {
           // 기록을 먼저 지운다 — 정리 Pod 지우기가 실패해도 기록 없는 정리 Pod 로 다음 회차에 치워지고, 반대면 이미 끝난 정리를 처음부터 다시 돌린다
           addTask(id, action.kind, async () => {
             await this.cluster.delete('ConfigMap', leftoverName(id), signal);
+            this.keptRecordLogged.delete(id);
             if (action.skipped) {
               // 폴더에 적힌 소유 위치가 이 위치가 아니다 — AI 가 다른 위치로 옮겨 가 지금 쓰는 폴더라 지우지 않았다. 지웠다는 알림은 싣지 않는다
               this.log.warn('작업 폴더가 다른 위치의 것이라 지우지 않았습니다', { agentUserId: id, node: action.node });
@@ -1267,7 +1326,7 @@ export class Reconciler {
     const actual = collectActual(pods);
     this.trackFinishLoops(desired.agents, actual);
     // Pod 만 넣었으니 desired 에 없는 AI 의 delete·reportStopped 도 나올 수 있으나 create·recreate 만 본다
-    return planReconcile(desired.agents, actual, { diskRequestEnabled: Boolean(this.cfg.diskRequest) }).some((a) => {
+    return planReconcile(desired.agents, actual, { diskRequestEnabled: Boolean(this.cfg.diskRequest), now: this.now() }).some((a) => {
       const failure = this.failures.get(a.agentUserId);
       if (failure?.blocking || failure?.rejectedGeneration !== undefined) return false;
       if (a.kind === 'create' && a.reason === REASON_NO_POD) return true;
@@ -1336,10 +1395,11 @@ export class Reconciler {
       const finishText = notice
         ? `이전 Pod 가 끝나 다시 띄웠습니다 — ${notice.reason} · ${formatNoticeTime(new Date(notice.at))}`
         : undefined;
-      // 디스크 예약 없이 띄운 Pod(WP-2359)면 그 사실을 알린다 — 노드 디스크 예산 초과라 사람이 노드 디스크를 봐야 한다. 같은 방식으로 이어 붙인다
+      // 디스크 예약 없이 띄운 Pod(WP-2359)면 그 사실을 알린다 — 노드 디스크 예산 초과라 사람이 노드 디스크를 봐야 한다. 같은 방식으로 이어 붙인다.
+      // 고정 여부는 nodeName 이 아니라 nodeAffinity(pinnedNodeOf)로 본다 — 비고정 Pod 는 나중에 배치돼 nodeName 이 생겨도 비고정 문구 그대로
       const diskText =
         !stopping && !failure && state.phase !== 'FAILED' && pod?.metadata?.annotations?.[ANN_DISK_REQUEST] === DISK_REQUEST_SKIPPED
-          ? `디스크 예약 없이 띄움 — ${diskNodeText(pod)}디스크 예산 초과`
+          ? `디스크 예약 없이 띄움 — ${pinnedNodeOf(pod) ? `${diskNodeText(pod)}디스크 예산 초과` : '디스크 예산이 남은 노드 없음'}`
           : undefined;
       const extras = [finishText, diskText].filter((t): t is string => Boolean(t));
       const lastFinish = extras.length > 0 ? [state.message, ...extras].filter(Boolean).join(' / ') : undefined;

@@ -312,7 +312,10 @@ export function buildAgentResources(
   const labels = baseLabels(id, ctx.locationId);
   const hasClaude = agent.secrets.some((s) => s.name === 'claude');
   // 디스크 요청 켜짐 — 설정에 값이 있고 안전판(skipDiskRequest)이 꺼져 있을 때만(값은 agent 의 작업 폴더 예산)
-  const diskWork = opts.skipDiskRequest ? undefined : cfg.diskRequest?.work;
+  const configuredDiskWork = cfg.diskRequest?.work;
+  // 디스크 예약 기능 자체가 켜진 설정인가 — Pod 별 안전판(skipDiskRequest)과 무관하다
+  const diskFeature = configuredDiskWork !== undefined;
+  const diskWork = opts.skipDiskRequest ? undefined : configuredDiskWork;
   const diskOn = diskWork !== undefined;
   const sidecars = agent.sidecars ?? [];
   const dindSidecar = sidecars.find((s) => s.name === 'dind');
@@ -432,7 +435,8 @@ export function buildAgentResources(
     ...(opts.skipDiskRequest ? { [ANN_DISK_REQUEST]: DISK_REQUEST_SKIPPED } : {}),
   };
   // 노드에 고정되지 않은 첫 배치(pvc 이거나 workNode 없음)는 노드에 고르게 퍼뜨린다 — 같은 위치의 AI Pod 끼리, 부족하면 그래도 배치(ScheduleAnyway)
-  const spread = diskOn && (!hostPathDisk || !workNode);
+  // 판정은 Pod 별 예약(diskOn)이 아니라 설정의 디스크 예약 기능 — 예약 없이 다시 띄운 비고정 Pod(WP-3002)도 계속 퍼뜨린다
+  const spread = diskFeature && (!hostPathDisk || !workNode);
 
   const pod: V1Pod = {
     apiVersion: 'v1',

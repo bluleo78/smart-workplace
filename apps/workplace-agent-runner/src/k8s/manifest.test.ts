@@ -500,6 +500,12 @@ describe('buildAgentResources 디스크 요청(WP-2359)', () => {
     expect(pod.spec?.topologySpreadConstraints).toBeUndefined();
   });
 
+  it('예약 없이 띄운 비고정 Pod 도 퍼뜨리기는 남는다(WP-3002)', () => {
+    const { pod } = buildAgentResources(desiredAgent(), ctx, diskCfg(), { skipDiskRequest: true });
+    expect(pod.spec?.topologySpreadConstraints).toHaveLength(1);
+    expect(container(pod, 'agent').resources?.requests).not.toHaveProperty('ephemeral-storage');
+  });
+
   it('diskRequestOffKeepsSpec', () => {
     const cfg = runnerConfig({ diskRequest: undefined, workDiskType: 'hostPath' });
     const { pod } = buildAgentResources(desiredAgent(), ctx, cfg);

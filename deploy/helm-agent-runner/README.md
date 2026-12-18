@@ -174,7 +174,7 @@ agent:
 - 유예 안에 AI 를 다시 켜면 정리를 취소하고(기록·정리 Pod 삭제) 폴더는 그대로 둡니다. 도는 정리 Pod 를 지우는 동안에는 AI 를 만들지 않고, 정리 Pod 가 사라진 뒤 회차에 만듭니다. 정리 Pod 가 실패하면 10분 뒤 다시 만듭니다.
 - AI Pod 는 뜰 때마다 폴더에 소유 위치 id 를 `.genia-location` 파일로 적고, 정리 Pod 는 그 값이 자기 위치와 다르면 폴더를 지우지 않고 건너뜁니다(AI 가 다른 위치로 옮겨 같은 노드·같은 hostPath 를 쓰는 경우의 안전망). 표시가 없는 폴더(이 표시가 생기기 전에 만든 것)는 그대로 지웁니다. **위치들이 같은 노드를 나눠 쓴다면 위치마다 `agent.workDisk.hostPath` 를 다르게 두기를 권합니다.**
 - 새 권한은 필요 없습니다(기존 Role 의 Pod·ConfigMap 권한). 정리 Pod 는 root + hostPath 로 도는데, AI Pod 의 root init 컨테이너·hostPath 가 이미 요구하는 네임스페이스 PodSecurity 수준과 같습니다.
-- **한계**: 이 기능을 켜기 전에 떠난 AI 의 폴더는 기록이 없어 정리되지 않습니다 — 아래 「삭제」처럼 노드에서 직접 지웁니다. 고정한 노드가 사라진 경우 등 정리 Pod 가 시작되지 못하면 정리 Pod 가 Pending 으로 남은 채 일반 조정 주기마다 다시 살펴볼 뿐(횟수 제한 없음) 끝나지 않습니다 — `kubectl get pods -l app.kubernetes.io/managed-by=genia-agent-runner` 로 `agent-sweep-*` 를 확인하고, 관리자가 기록 ConfigMap(`agent-<id>-leftover`)과 Pod 를 지웁니다. 돌아온 AI 가 옛 폴더와 다른 노드에 뜨면 옛 폴더는 남습니다. 기능을 끄면(`graceDays: 0`) 이미 있는 기록·정리 Pod 는 건드리지 않고 그대로 남습니다. `graceDays` 는 정수여야 하며 정수가 아니면 차트 렌더가 실패합니다.
+- **한계**: 이 기능을 켜기 전에 떠난 AI 의 폴더는 기록이 없어 정리되지 않습니다 — 아래 「삭제」처럼 노드에서 직접 지웁니다. 고정한 노드가 사라진 경우 등 정리 Pod 가 시작되지 못하면 정리 Pod 가 Pending 으로 남은 채 일반 조정 주기마다 다시 살펴볼 뿐(횟수 제한 없음) 끝나지 않습니다 — `kubectl get pods -l app.kubernetes.io/managed-by=genia-agent-runner` 로 `agent-sweep-*` 를 확인하고, 관리자가 기록 ConfigMap(`agent-<id>-leftover`)과 Pod 를 지웁니다. 유예 안에 돌아온 AI 는 기록에 적힌 노드에 고정되어 옛 폴더를 그대로 씁니다(기록 노드가 사라졌으면 그 노드를 기다리며 Pending 으로 남습니다). 기능을 끄면(`graceDays: 0`) 이미 있는 기록·정리 Pod 는 건드리지 않고 그대로 남습니다. `graceDays` 는 정수여야 하며 정수가 아니면 차트 렌더가 실패합니다.
 
 ## 삭제 — AI Pod 정리 주의
 
