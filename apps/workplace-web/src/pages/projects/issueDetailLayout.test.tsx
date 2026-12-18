@@ -2,7 +2,7 @@
 // 속성 그룹 접힘·배지, 보고자 표시·바꾸기(PUT·넘기기 확인), 첨부 스트립·드라이브 공간 1회 조회, 브레드크럼 이동,
 // 본문 컨테이너 클래스, 본문 편집 beforeunload 경고는 브라우저 없이 판정되므로 e2e/pages/projects/issue-detail-layout.spec.ts 에서 옮겼다.
 // 그 spec 에는 탭 배선(@wiring)·탭 전환 뒤 초안 유지(@input)·채팅 드로워 Esc 닫기(브라우저 history, @platform)·폭별 배치(@layout)가 남는다.
-import { act, screen, waitFor, within } from '@testing-library/react'
+import { act, cleanup, screen, waitFor, within } from '@testing-library/react'
 import { http, HttpResponse } from 'msw'
 import { describe, expect, test } from 'vitest'
 
@@ -39,8 +39,8 @@ describe('속성 레일 3그룹', () => {
   })
 })
 
-describe('AI 작업 단계 그룹 배선 (WP-1989)', () => {
-  test('워크플로우가 켜진 프로젝트의 실행 있는 이슈는 레일에 「AI 작업 단계」 그룹과 단계가 보인다', async () => {
+describe('AI 작업 단계 배선 (WP-1989)', () => {
+  test('워크플로우가 켜진 프로젝트의 실행 있는 이슈는 레일 「AI」 그룹 안 「작업 단계」 절에 단계가 보인다', async () => {
     const requested: string[] = []
     await openIssueDetail({
       key: KEY,
@@ -61,8 +61,8 @@ describe('AI 작업 단계 그룹 배선 (WP-1989)', () => {
         http.get('/api/v1/workflows/3/versions/2', () => HttpResponse.json({}, { status: 404 })),
       ],
     })
-    const group = await screen.findByTestId('property-group-workflow')
-    expect(within(group).getByText('AI 작업 단계')).toBeInTheDocument()
+    const group = await screen.findByTestId('ai-group-workflow')
+    expect(within(group).getByText('작업 단계')).toBeInTheDocument()
     // 정의 버전은 못 읽는다(404) — 실행이 준 이름으로 떨어진다(리뷰 ③): 키가 아니라 path 의 단계 이름이 보인다(지나온 점은 ✓ 아이콘, 글자 접두 없음).
     expect(await within(group).findByText('분류')).toBeInTheDocument()
     // 이슈 id(summary.id)로 조회한다 — 번호(1)가 아니다.
@@ -71,6 +71,78 @@ describe('AI 작업 단계 그룹 배선 (WP-1989)', () => {
     expect(await screen.findByTestId('issue-workflow-banner')).toBeInTheDocument()
     // WP-2806: 상세 응답 직후 미리 받은 조회와 useIssueWorkflow 가 같은 키를 쓰므로 워크플로우 요청은 정확히 1건이다(중복 요청 없음).
     expect(requested.filter((id) => id === '100')).toHaveLength(1)
+  })
+})
+
+describe('데스크톱 레일 AI 그룹 (WP-2999)', () => {
+  /** 실행 중 워크플로우 핸들러 — 「작업 단계」 절이 그려지도록 실행과 프로젝트 워크플로우 정의를 준다. */
+  const runningHandlers = [
+    http.get('/api/v1/issues/:id/workflow', () =>
+      HttpResponse.json({
+        runId: 5, status: 'WAITING', revision: 1, workflowId: 3, versionNo: 2,
+        currentNode: { key: 'ask', name: '질문 답변', type: 'human_task', roleKey: null, assignees: [], enteredAt: new Date().toISOString(), nodeRunStatus: 'ACTIVE', instructions: null },
+        outcomes: [], path: [], remainingNodeKeys: [], context: {},
+      })),
+    http.get('/api/v1/projects/1/workflows', () =>
+      HttpResponse.json([{ id: 3, name: 'AI 개발 흐름', enabled: true, activeVersionNo: 2, draftChanged: false }])),
+    http.get('/api/v1/workflows/3/versions/2', () => HttpResponse.json({}, { status: 404 })),
+  ]
+
+  test('상태·담당 바로 아래 AI 그룹이 있고 안에 작업 단계 → AI에게 맡기기 → AI 제안 받기 순서다', async () => {
+    await openIssueDetail({ key: KEY, detail: detailWith({ id: 100 }), handlers: runningHandlers })
+    const ai = await screen.findByTestId('property-group-ai')
+    await within(ai).findByTestId('ai-group-workflow')
+    const rail = screen.getByTestId('property-rail')
+    expect(Array.from(rail.querySelectorAll<HTMLElement>('[data-testid^="property-group-"]')).map((el) => el.dataset.testid).filter((id) => !id?.startsWith('property-group-badge'))).toEqual([
+      'property-group-status-people', 'property-group-ai', 'property-group-planning',
+      'property-group-classification', 'property-group-relations', 'property-group-custom-fields',
+    ])
+    expect(Array.from(ai.querySelectorAll<HTMLElement>('[data-testid^="ai-group-"]')).map((el) => el.dataset.testid)).toEqual([
+      'ai-group-workflow', 'ai-group-handoff', 'ai-group-classify',
+    ])
+    // AI 제안 단추는 화면에 하나뿐이고 상태·담당 그룹 안에는 없다.
+    expect(screen.getAllByTestId('ai-classify-btn')).toHaveLength(1)
+    expect(within(screen.getByTestId('property-group-status-people')).queryByTestId('ai-classify-btn')).not.toBeInTheDocument()
+    expect(screen.queryByTestId('property-group-workflow')).not.toBeInTheDocument()
+    expect(screen.queryByTestId('property-group-ai-handoff')).not.toBeInTheDocument()
+  })
+
+  test('워크플로우를 쓰지 않는 이슈면 작업 단계 절이 없다', async () => {
+    await openIssueDetail({
+      key: KEY,
+      detail: detailWith({ id: 100 }),
+      handlers: [
+        http.get('/api/v1/issues/:id/workflow', () => new HttpResponse(null, { status: 204 })),
+        http.get('/api/v1/projects/1/workflows', () => HttpResponse.json([])),
+      ],
+    })
+    const ai = await screen.findByTestId('property-group-ai')
+    expect(await within(ai).findByTestId('ai-group-handoff')).toBeInTheDocument()
+    expect(screen.queryByTestId('ai-group-workflow')).not.toBeInTheDocument()
+    expect(Array.from(ai.querySelectorAll<HTMLElement>('[data-testid^="ai-group-"]'))[0].dataset.testid).toBe('ai-group-handoff')
+  })
+
+  test('편집 권한이 없으면 AI 제안 받기 절이 없다', async () => {
+    await openIssueDetail({ key: KEY, detail: detailWith({ id: 100 }, { viewerCanEditWorkflow: false }) })
+    const ai = await screen.findByTestId('property-group-ai')
+    expect(await within(ai).findByTestId('ai-group-handoff')).toBeInTheDocument()
+    expect(screen.queryByTestId('ai-group-classify')).not.toBeInTheDocument()
+    expect(screen.queryByTestId('ai-classify-btn')).not.toBeInTheDocument()
+    await waitFor(() => expect(within(ai).getByTestId('task-recurrence-trigger')).toBeDisabled())
+  })
+
+  test('AI 그룹을 접으면 다시 열어도 접혀 있다', async () => {
+    const { user } = await openIssueDetail({ key: KEY, detail: detailWith({ id: 100 }) })
+    const ai = await screen.findByTestId('property-group-ai')
+    expect(await within(ai).findByTestId('ai-group-handoff')).toBeInTheDocument()
+    await user.click(within(ai).getByRole('button', { name: 'AI' }))
+    await waitFor(() => expect(screen.queryByTestId('ai-group-handoff')).not.toBeInTheDocument())
+    expect(localStorage.getItem('issue-rail:ai')).not.toBeNull()
+    // 다시 열기를 흉내 낸다(localStorage 는 같은 테스트 안이라 남는다)
+    cleanup()
+    await openIssueDetail({ key: KEY, detail: detailWith({ id: 100 }) })
+    await screen.findByTestId('property-group-ai')
+    expect(screen.queryByTestId('ai-group-handoff')).not.toBeInTheDocument()
   })
 })
 

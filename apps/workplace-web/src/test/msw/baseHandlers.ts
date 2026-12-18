@@ -59,6 +59,12 @@ const holdEventStream = http.get(`${API}/events`, ({ request }) => {
   return new HttpResponse(stream, { headers: { 'Content-Type': 'text/event-stream' } })
 })
 
+/** 이슈 상세의 「AI 에게 맡기기」 칸(WP-1314) 기본 — 실행 일정 없음(204)과 담당 AI 후보 없음. */
+export const recurrenceBaseHandlers = [
+  http.get(`${API}/projects/:key/issues/:n/recurrence`, () => new HttpResponse(null, { status: 204 })),
+  http.get(`${API}/projects/:key/issues/:n/recurrence/agents`, () => HttpResponse.json([])),
+]
+
 /**
  * 도움말 열기·검색 0건 기록(WP-1512) 기본 204 — 도움말을 여는 모든 테스트가 부른다(renderScreen 도 깐다).
  * 기록 본문을 보려는 테스트는 helpMetricHandlers 를 앞에 건다.
@@ -170,9 +176,7 @@ export const shellHandlers = [
   ),
   http.get(`${API}/projects/:key/issues/:n/cycles`, () => HttpResponse.json([])),
   http.get(`${API}/projects/:key/issues/:n/drive-links`, () => HttpResponse.json([])),
-  // 이슈 상세의 「AI 에게 맡기기」 칸(WP-1314) — 실행 일정 없음(204)과 담당 AI 후보 없음.
-  http.get(`${API}/projects/:key/issues/:n/recurrence`, () => new HttpResponse(null, { status: 204 })),
-  http.get(`${API}/projects/:key/issues/:n/recurrence/agents`, () => HttpResponse.json([])),
+  ...recurrenceBaseHandlers,
   // 이슈 상세 「시간」 절의 작업 기록(WP-2306) — 레일이 늘 부른다. 기본은 기록 없음.
   http.get(`${API}/projects/:key/issues/:n/worklogs`, () => HttpResponse.json([])),
   // 이슈 상세 「개발」 탭의 GitLab 개발 정보(WP-2341) — 활동 섹션이 늘 부른다. 기본은 연결 안 됨(탭 없음).

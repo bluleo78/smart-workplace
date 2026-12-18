@@ -1589,6 +1589,7 @@ test('개인 작업 상세는 남은 켜진 assigned 정의가 있어도 워크�
   await user.click(await screen.findByRole('checkbox', { name: '개발AI' }))
   await new Promise((r) => setTimeout(r, 150))
   expect(screen.queryByTestId('assign-start-hint')).not.toBeInTheDocument()
-  expect(screen.queryByTestId('property-group-workflow')).not.toBeInTheDocument()
+  // 개인 작업 모달은 레일을 쓰지 않는다 — 되살림 가드
+  expect(screen.queryByTestId('property-group-ai')).not.toBeInTheDocument()
   expect(hits).toEqual([])
 })

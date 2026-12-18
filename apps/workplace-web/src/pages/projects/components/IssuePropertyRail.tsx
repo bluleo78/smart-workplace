@@ -1,5 +1,5 @@
-// 이슈 상세 우측 속성 레일 — 3개 접기 그룹으로 속성을 구조화.
-// 무엇을: 상태·담당 / 일정 / 분류 / 관계 / 커스텀 필드 그룹.
+// 이슈 상세 우측 속성 레일 — 접기 그룹으로 속성을 구조화.
+// 무엇을: 상태·담당 / AI / 일정 / 분류 / 관계 / 커스텀 필드 그룹(AI = 작업 단계·AI에게 맡기기·AI 제안 받기, WP-2999).
 // 왜: 9개 속성이 단일 스크롤에 나열되어 과밀한 기존 aside 를 해소(#343).
 // 첨부 섹션은 Task 2 에서, 활동 섹션은 Task 3 에서 본문 탭으로 이동 완료.
 
@@ -11,7 +11,6 @@ import { isClosedStatus } from '@/lib/issueGrouping';
 import { IssueComponentsField } from '../../../components/components/IssueComponentsField';
 import { CyclePickerPopover } from '../../../components/cycle/CyclePickerPopover';
 import { AiClassifyButton } from '../../../components/issue/AiClassifyButton';
-import { TaskRecurrenceField } from '../../../components/issue/recurrence/TaskRecurrenceField';
 import { LabelChip } from '../../../components/labels/LabelChip';
 import { LabelPickerPopover } from '../../../components/labels/LabelPickerPopover';
 import { IssueVersionsField } from '../../../components/versions/IssueVersionsField';
@@ -39,15 +38,14 @@ import { CustomFieldsSection } from './CustomFieldsSection';
 import { DatePickerPopover } from './DatePickerPopover';
 import { DueDatePickerPopover } from './DueDatePickerPopover';
 import { EpicColorField } from './EpicColorField';
+import { IssueAiGroup } from './IssueAiGroup';
 import { IssueClosedLine } from './IssueClosedLine';
 import { IssueParentSlot } from './IssueParentSlot';
 import { IssuePrioritySelect } from './IssuePrioritySelect';
 import { IssuePropertyGroup } from './IssuePropertyGroup';
 import { AddIssueRelationButton, IssueRelationsSection } from './IssueRelationsSection';
 import { IssueReporterField, type ReporterEdit } from './IssueReporterField';
-import { IssueSheetAiGroup } from './IssueSheetAiGroup';
 import { IssueStatusSelect } from './IssueStatusSelect';
-import { IssueWorkflowGroup } from './IssueWorkflowCard';
 import { MilestonePickerPopover } from './MilestonePickerPopover';
 import { IssueTimeSection } from './time/IssueTimeSection';
 
@@ -94,7 +92,7 @@ interface IssuePropertyRailProps {
   aiClassifyReason?: string | null;
   /** sheet = 모바일 ＋ 속성 시트(WP-196): 칩과 겹치는 상태·우선순위·담당자·마감을 숨기고, 부모 슬롯은 SUBTASK·EPIC(상위 이니셔티브, 칩에 에픽 칩이 없다) 만 노출. 기본 rail(데스크톱). */
   variant?: 'rail' | 'sheet';
-  /** AI 작업 단계 카드(WP-1989) — 이슈 숫자 id·프로젝트 id 가 있고 워크플로우를 쓰는 이슈일 때만 그룹이 나타난다. */
+  /** AI 작업 단계 카드(WP-1989) — 이슈 숫자 id·프로젝트 id 가 있고 워크플로우를 쓰는 이슈일 때만 AI 그룹 안 「작업 단계」 절이 나타난다. */
   workflow?: {
     issueId: number;
     projectId: number;
@@ -150,7 +148,7 @@ export function IssuePropertyRail({
 }: IssuePropertyRailProps) {
   // 상태 선택지 — 프로젝트 상태 목록(WP-808). 시트(variant=sheet)는 상태 칩이 맡지만 같은 캐시라 추가 요청은 없다.
   const statuses = useProjectStatusList(projectKey);
-  // AI 분류 제안 버튼 — 레일(상태·담당 그룹 맨 아래, 구분선 뒤)과 시트(단독) 두 위치가 같은 버튼을 쓴다. 핸들러가 없으면 렌더하지 않는다.
+  // AI 분류 제안 버튼 — 레일·시트 모두 AI 그룹의 마지막 절로 그린다. 핸들러가 없으면 렌더하지 않는다.
   // 제안은 우선순위·유형·라벨을 바꾸므로 워크플로 권한이 없으면 숨긴다 — 비멤버가 누르면 셋 다 403 인데 성공 토스트가 떴다(WP-503).
   const aiButton = onAiClassify !== undefined && canEditWorkflow && (
     <AiClassifyButton
@@ -163,7 +161,7 @@ export function IssuePropertyRail({
       fullWidth
     />
   );
-  // 「AI 작업 단계」 카드 props — 레일 그룹과 시트 AI 카드가 같은 값을 쓴다(WP-2829). 워크플로우를 쓰지 않는 이슈면 undefined.
+  // 「작업 단계」 절 props — 레일·시트가 AI 그룹(IssueAiGroup)에 같은 값을 넘긴다(WP-2829·WP-2999). 워크플로우를 쓰지 않는 이슈면 undefined.
   const workflowCardProps = workflow && {
     issueId: workflow.issueId,
     projectKey,
@@ -219,7 +217,7 @@ export function IssuePropertyRail({
         />
       )}
 
-      {/* 그룹 1: 상태·담당 — 기본 펼침. 시트에선 칩과 겹치므로 AI 분류 버튼만 남긴다. */}
+      {/* 그룹 1: 상태·담당 — 기본 펼침. 시트 분기는 기본 카드(property-sheet-basic)를 보이고, AI 분류 버튼은 AI 그룹으로 옮겼다. */}
       {variant === 'rail' ? (
         <IssuePropertyGroup
           title="상태·담당"
@@ -276,13 +274,6 @@ export function IssuePropertyRail({
           <IssueVersionsField projectKey={projectKey} issueNumber={issueNumber} kind="affects" current={affectsVersions} disabled={!canEditWorkflow} />
           {/* 보고자(WP-272) — 바꿀 수 있으면 고르기 트리거(WP-944). 구버전 서버 응답(reporter 없음)이면 필드가 스스로 숨는다. */}
           <IssueReporterField reporter={reporter} scheduleSource={scheduleSource} createdAt={createdAt} layout="rail" edit={reporterEdit} />
-          {/* AI 분류 제안 — 섹션 가장 아래(목업 배치). 구분선 후 full-width. */}
-          {aiButton && (
-            <>
-              <div className="border-t" />
-              {aiButton}
-            </>
-          )}
         </IssuePropertyGroup>
       ) : (
         <>
@@ -300,20 +291,18 @@ export function IssuePropertyRail({
             <IssueVersionsField projectKey={projectKey} issueNumber={issueNumber} kind="fix" current={fixVersions} disabled={!canEditWorkflow} />
             <IssueVersionsField projectKey={projectKey} issueNumber={issueNumber} kind="affects" current={affectsVersions} disabled={!canEditWorkflow} />
           </div>
-          {/* AI 카드(WP-2829) — 작업 단계 · AI 에게 맡기기 · AI 제안 받기. 시트는 레일의 단독 workflow·ai-handoff 그룹을 그리지 않는다. */}
-          <IssueSheetAiGroup
-            workflow={workflowCardProps}
-            recurrence={{ projectKey, number: issueNumber, disabled: !canEditWorkflow }}
-            aiButton={aiButton}
-          />
         </>
       )}
 
-      {/* AI 작업 단계(WP-1989) — 상태·담당 바로 뒤. 워크플로우를 켜지 않은 프로젝트(실행도 없음)면 그룹째 그리지 않는다. 이슈 상태와는 별개 축. */}
-      {variant === 'rail' && workflowCardProps && (
-        // key=이슈 id(WP-2442) — 라우트에 key 가 없어 캐시된 다른 이슈로 옮겨도 레일이 다시 마운트되지 않는다. 카드 안 조치 창 유지 상태가 새 이슈로 넘어가지 않도록 이슈마다 새로 시작한다.
-        <IssueWorkflowGroup key={workflowCardProps.issueId} {...workflowCardProps} />
-      )}
+      {/* AI 그룹(WP-2829·WP-2999) — 상태·담당(시트는 기본 카드) 바로 뒤에 레일·시트가 같은 자리에서 한 번 그린다.
+          작업 단계 · AI 에게 맡기기(WP-1314) · AI 제안 받기를 한 그룹에 모으고, 접힘 저장 키만 레일·시트가 서로 달라 섞이지 않는다.
+          IssueAiGroup 이 key(이슈 식별자)를 스스로 걸므로 여기서 다른 key·조건부 래퍼로 감싸지 않는다 — workflow 가 생기고 사라져도 리마운트되지 않는다. */}
+      <IssueAiGroup
+        storageKey={variant === 'rail' ? 'issue-rail:ai' : 'issue-sheet:ai'}
+        workflow={workflowCardProps}
+        recurrence={{ projectKey, number: issueNumber, disabled: !canEditWorkflow }}
+        aiButton={aiButton}
+      />
 
       {/* 그룹 2: 일정 — 기본 펼침 */}
       <IssuePropertyGroup
@@ -380,19 +369,6 @@ export function IssuePropertyRail({
           />
         </PropertyField>
       </IssuePropertyGroup>
-
-      {/* AI 에게 맡기기(WP-1314) — 담당 AI·실행 일정·다음 실행·멈춤. 개인 작업 상세의 같은 칸을 팀 이슈에도 둔다(레일 — 모바일 시트는 AI 카드 안 절로 그린다, WP-2829).
-          이슈를 고칠 수 없으면 잠그고, 남의 개인 비서 일정은 편집기가 읽기 전용으로 연다. */}
-      {variant === 'rail' && (
-        <IssuePropertyGroup
-          title="AI에게 맡기기"
-          storageKey="issue-rail:ai-handoff"
-          defaultOpen={true}
-          testId="property-group-ai-handoff"
-        >
-          <TaskRecurrenceField projectKey={projectKey} number={issueNumber} disabled={!canEditWorkflow} />
-        </IssuePropertyGroup>
-      )}
 
       {/* 그룹 3: 분류 — 라벨. 기본 접힘, 비어있지 않으면 배지 표시 */}
       <IssuePropertyGroup

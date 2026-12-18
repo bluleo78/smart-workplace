@@ -1,6 +1,6 @@
 // 이슈 상세 「AI 작업 단계」 카드(WP-1989·WP-2160) — 한 단계 한 줄 타임라인(지나옴·지금·남은), 머리 줄 링크, 질문 대기 상자,
 // 「워크플로우 시작」 단추(WP-2912), 켜지지 않은 프로젝트의 숨김. 계산은 lib/issueWorkflowSteps 가 하므로 여기는 화면 결과만 본다.
-// 카드와 레일 그룹(IssueWorkflowGroup)만 renderScreen 으로 띄운다 — 이슈 상세 전체는 필요 없다.
+// 카드와 레일·시트 공용 AI 그룹(IssueAiGroup)만 renderScreen 으로 띄운다 — 이슈 상세 전체는 필요 없다.
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { delay, http, HttpResponse, type RequestHandler } from 'msw'
 import { useEffect, useState } from 'react'
@@ -10,10 +10,12 @@ import { useRecoverDialogHold } from '@/lib/useRecoverDialogHold'
 import { useIssueWorkflow } from '@/lib/workflow'
 import { useProjectWorkflows, workflowKeys } from '@/lib/workflows'
 import { gate } from '@/test/loadErrorRetry'
+import { recurrenceBaseHandlers } from '@/test/msw/baseHandlers'
 import { QueriesLoaded } from '@/test/QueriesLoaded'
 import { renderScreen } from '@/test/renderScreen'
 
-import { IssueWorkflowCard, IssueWorkflowGroup } from './IssueWorkflowCard'
+import { IssueAiGroup } from './IssueAiGroup'
+import { IssueWorkflowCard } from './IssueWorkflowCard'
 
 const API = '/api/v1'
 const ago = (min: number) => new Date(Date.now() - min * 60000).toISOString()
@@ -126,6 +128,12 @@ const runHandler = http.get(`${API}/workflow-runs/5`, () => HttpResponse.json({
   nodeRuns: [], events: [], model: fullModel,
 }))
 
+/**
+ * 「AI에게 맡기기」 절이 읽는 일정 조회 — 일정 없음(204)·담당 후보 없음.
+ * AI 그룹은 작업 단계 절이 숨어도 이 절을 늘 그리고, renderScreen 은 baseHandlers 를 깔지 않아 핸들러가 없으면 요청이 실패한다.
+ */
+const recurrenceHandlers: RequestHandler[] = recurrenceBaseHandlers
+
 /** 조회 3개 — 이슈 워크플로우·프로젝트 정의·버전. 실행 상세·담당 미리보기 응답은 상황에 맞게 곁들인다. */
 function queryHandlers(view: object, list: object = enabledList, versionHandler?: RequestHandler): RequestHandler[] {
   return [
@@ -134,6 +142,7 @@ function queryHandlers(view: object, list: object = enabledList, versionHandler?
     versionHandler ?? http.get(`${API}/workflows/3/versions/2`, () => HttpResponse.json(version)),
     // 시작 창이 담당 후보의 에이전트 그룹을 덧붙이려고 읽는 프로젝트 구성원(WP-2918)
     http.get(`${API}/projects/WP/members`, () => HttpResponse.json([])),
+    ...recurrenceHandlers,
   ]
 }
 
@@ -146,8 +155,21 @@ function handlers(view: object, list: object = enabledList, versionHandler?: Req
   ]
 }
 
+type GroupProps = { canEdit?: boolean; closed?: boolean }
+/** 레일·시트 공용 AI 그룹 — 작업 단계 절의 보임·조치 창 유지를 그룹이 쥐므로 이 래퍼로 띄운다(WP-2999). */
+function AiGroup({ canEdit = true, closed }: GroupProps) {
+  return (
+    <IssueAiGroup
+      workflow={{ issueId: 7, projectKey: 'WP', projectId: 9, issueNumber: 7, canEdit, isManager: false, closed }}
+      recurrence={{ projectKey: 'WP', number: 7, disabled: false }}
+      aiButton={false}
+      storageKey="issue-rail:ai"
+    />
+  )
+}
+
 type CardProps = { canEdit?: boolean; isManager?: boolean; closed?: boolean }
-/** 카드만 띄운다 — 조치 창 유지 상태는 원래 그룹이 쥐고 넘기므로 여기서 대신 쥔다(WP-2439 리뷰 후속). */
+/** 카드만 띄운다 — 조치 창 유지 상태는 원래 AI 그룹이 쥐고 넘기므로 여기서 대신 쥔다(WP-2439 리뷰 후속). */
 function CardOnly(props: CardProps) {
   const hold = useRecoverDialogHold()
   const [startOpen, setStartOpen] = useState(false)
@@ -397,6 +419,7 @@ describe('AI 작업 단계 카드', () => {
   test('disabledProject_noCardNoStartOption', async () => {
     let called = 0
     const hs: RequestHandler[] = [
+      ...recurrenceHandlers,
       http.get(`${API}/issues/7/workflow`, () => { called++; return HttpResponse.json(noRun) }),
       http.get(`${API}/projects/9/workflows`, () => { called++; return HttpResponse.json([]) }),
     ]
@@ -408,52 +431,52 @@ describe('AI 작업 단계 카드', () => {
     }
     renderScreen(
       <>
-        <IssueWorkflowGroup issueId={7} projectKey="WP" projectId={9} issueNumber={7} canEdit isManager={false} />
+        <AiGroup canEdit />
         <Probe />
       </>,
       { handlers: hs },
     )
-    // 두 조회가 모두 화면 상태에 반영된 뒤에도 그룹·카드·시작 단추가 없다.
+    // 두 조회가 모두 화면 상태에 반영된 뒤에도 작업 단계 절·카드·시작 단추가 없다.
     expect(await screen.findByText('조회 반영됨')).toBeInTheDocument()
     expect(called).toBe(2)
-    expect(screen.queryByText('AI 작업 단계')).not.toBeInTheDocument()
+    expect(screen.queryByTestId('ai-group-workflow')).not.toBeInTheDocument()
     expect(screen.queryByTestId('issue-workflow-card')).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: '워크플로우 시작' })).not.toBeInTheDocument()
   })
 
-  test('enabledProject_groupShowsTitle', async () => {
+  test('enabledProject_sectionShowsTitle', async () => {
     renderScreen(
-      <IssueWorkflowGroup issueId={7} projectKey="WP" projectId={9} issueNumber={7} canEdit isManager={false} />,
+      <AiGroup canEdit />,
       { handlers: handlers(noRun) },
     )
-    expect(await screen.findByText('AI 작업 단계')).toBeInTheDocument()
+    expect(await screen.findByTestId('ai-group-workflow')).toHaveTextContent('작업 단계')
     expect(await screen.findByTestId('issue-workflow-card')).toBeInTheDocument()
   })
 
   // WP-2912 — 실행이 없고 단추도 못 그릴 때는 머리글만 남는 빈 묶음을 그리지 않는다. 끝난 실행은 편집 권한이 없어도 묶음을 보인다.
   const group = (p: { canEdit?: boolean; closed?: boolean } = {}) => (
-    <IssueWorkflowGroup issueId={7} projectKey="WP" projectId={9} issueNumber={7} canEdit={p.canEdit ?? true} isManager={false} closed={p.closed} />
+    <AiGroup canEdit={p.canEdit ?? true} closed={p.closed} />
   )
 
-  test.each([
+  test.each<[string, GroupProps, object[]]>([
     ['수동 시작 정의 없음', { canEdit: true }, [{ ...enabledList[0], manualStart: false }]],
     ['편집 권한 없음', { canEdit: false }, enabledList],
     ['닫힌 이슈', { canEdit: true, closed: true }, enabledList],
-  ])('group_noRun_%s_hidesGroup', async (_n, p, list) => {
-    renderScreen(<><IssueWorkflowGroup issueId={7} projectKey="WP" projectId={9} issueNumber={7} canEdit={p.canEdit} isManager={false} closed={(p as { closed?: boolean }).closed} /><QueriesLoaded issueId={7} projectId={9} /></>, { handlers: handlers(noRun, list) })
+  ])('group_noRun_%s_hidesSection', async (_n, p, list) => {
+    renderScreen(<><AiGroup canEdit={p.canEdit} closed={p.closed} /><QueriesLoaded issueId={7} projectId={9} /></>, { handlers: handlers(noRun, list) })
     expect(await screen.findByText('조회 반영됨')).toBeInTheDocument()
-    expect(screen.queryByText('AI 작업 단계')).not.toBeInTheDocument()
+    expect(screen.queryByTestId('ai-group-workflow')).not.toBeInTheDocument()
     expect(screen.queryByTestId('issue-workflow-card')).not.toBeInTheDocument()
   })
 
-  // WP-2912 리뷰 후속 — 창이 열린 동안 시작 조건(편집 권한)이 바뀌어도 그룹·창이 내려가지 않고, 단추 대신 빈 상태 문구가 보인다.
+  // WP-2912 리뷰 후속 — 창이 열린 동안 시작 조건(편집 권한)이 바뀌어도 작업 단계 절·창이 내려가지 않고, 단추 대신 빈 상태 문구가 보인다.
   test('group_startDialogOpen_canStartTurnsFalse_keepsDialogAndShowsEmptyText', async () => {
     function Host() {
       const [canEdit, setCanEdit] = useState(true)
       return (
         <>
           <button type="button" onClick={() => setCanEdit(false)}>권한 잃기</button>
-          <IssueWorkflowGroup issueId={7} projectKey="WP" projectId={9} issueNumber={7} canEdit={canEdit} isManager={false} />
+          <AiGroup canEdit={canEdit} />
         </>
       )
     }
@@ -473,9 +496,9 @@ describe('AI 작업 단계 카드', () => {
     expect(screen.getByText('실행 중인 워크플로우가 없습니다.')).toBeInTheDocument()
   })
 
-  test('group_endedRun_withoutEditPermission_showsGroupWithoutButton', async () => {
+  test('group_endedRun_withoutEditPermission_showsSectionWithoutButton', async () => {
     renderScreen(group({ canEdit: false }), { handlers: handlers(completedView) })
-    expect(await screen.findByText('AI 작업 단계')).toBeInTheDocument()
+    expect(await screen.findByTestId('ai-group-workflow')).toBeInTheDocument()
     expect(await screen.findByTestId('issue-workflow-card')).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: '워크플로우 시작' })).not.toBeInTheDocument()
   })
@@ -822,7 +845,7 @@ describe('AI 작업 단계 카드 — 조치 창', () => {
       let view: object = suspended
       let list: object = enabledList
       const ui = asGroup
-        ? <IssueWorkflowGroup issueId={7} projectKey="WP" projectId={9} issueNumber={7} canEdit isManager={false} />
+        ? <AiGroup canEdit />
         : card()
       const rendered = renderScreen(ui, {
         handlers: [
@@ -863,7 +886,7 @@ describe('AI 작업 단계 카드 — 조치 창', () => {
       expectBlocked()
     })
 
-    // WP-2439 리뷰 후속: 실행이 없어지고 켜진 워크플로우도 없어져(그룹이 숨을 조건) 보낸 창이 있는 동안은 그룹이 카드·창을 내리지 않는다.
+    // WP-2439 리뷰 후속: 실행이 없어지고 켜진 워크플로우도 없어져(절이 숨을 조건) 보낸 창이 있는 동안은 절이 카드·창을 내리지 않는다.
     test('group_sentDialog_runGoneAndWorkflowDisabled_keepsDialogAndError', async () => {
       const { queryClient, setView, setList } = await sentAndFailed(true)
       setView(noRun)
@@ -874,12 +897,12 @@ describe('AI 작업 단계 카드 — 조치 창', () => {
       expectBlocked()
     })
 
-    // WP-2442: 보내지 않은 창이 열린 채 그룹이 숨었다가(실행 없음·켜진 워크플로우 없음) 멈춘 실행으로 다시 보여도 창이 옛 revision 으로 저절로 뜨지 않는다.
+    // WP-2442: 보내지 않은 창이 열린 채 작업 단계 절이 숨었다가(실행 없음·켜진 워크플로우 없음) 멈춘 실행으로 다시 보여도 창이 옛 revision 으로 저절로 뜨지 않는다.
     test('group_unsentDialog_hiddenThenShownAgain_doesNotReopen', async () => {
       let view: object = suspended
       let list: object = enabledList
       const { user, queryClient } = renderScreen(
-        <IssueWorkflowGroup issueId={7} projectKey="WP" projectId={9} issueNumber={7} canEdit isManager={false} />,
+        <AiGroup canEdit />,
         {
           handlers: [
             http.get(`${API}/issues/7/workflow`, () => HttpResponse.json(view)),
@@ -890,11 +913,11 @@ describe('AI 작업 단계 카드 — 조치 창', () => {
       )
       await openDialog(user)
       expect(screen.getByRole('dialog')).toBeVisible()
-      // 그룹이 숨을 조건 — 그룹째 내려간다.
+      // 절이 숨을 조건 — 절째 내려간다.
       view = noRun
       list = []
       await queryClient.invalidateQueries()
-      await waitFor(() => expect(screen.queryByTestId('property-group-workflow')).not.toBeInTheDocument())
+      await waitFor(() => expect(screen.queryByTestId('ai-group-workflow')).not.toBeInTheDocument())
       // 같은 실행이 멈춘 채 다시 보이면 카드는 돌아오되 창은 닫혀 있어야 한다.
       view = suspended
       list = enabledList

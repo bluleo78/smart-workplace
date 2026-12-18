@@ -523,7 +523,7 @@ describe('AI 에게 맡기기(WP-1314)', () => {
         }),
       ],
     })
-    const group = screen.getByTestId('property-group-ai-handoff')
+    const group = screen.getByTestId('property-group-ai')
     const trigger = await within(group).findByTestId('task-recurrence-trigger')
     await waitFor(() => expect(trigger).toBeEnabled())
     expect(trigger).toHaveTextContent('안 함')
@@ -550,7 +550,7 @@ describe('AI 에게 맡기기(WP-1314)', () => {
         ),
       ],
     })
-    const trigger = await within(screen.getByTestId('property-group-ai-handoff')).findByTestId('task-recurrence-trigger')
+    const trigger = await within(screen.getByTestId('property-group-ai')).findByTestId('task-recurrence-trigger')
     await waitFor(() => expect(trigger).toHaveAccessibleName('AI에게 맡기기: 앨리스 비서 · ↻ 매주 월 08:30'))
     // WP-1313: 「지금 실행」도 주인만 — 잠그고 이유를 보인다.
     expect(screen.getByTestId('task-recurrence-run-now')).toBeDisabled()
