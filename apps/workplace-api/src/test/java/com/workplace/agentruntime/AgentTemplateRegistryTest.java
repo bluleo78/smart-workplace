@@ -338,6 +338,31 @@ class AgentTemplateRegistryTest {
     AgentTemplate.ConfigField model = t.config().get(0);
     assertThat(model.optionsFrom()).isEqualTo("account-models");
     assertThat(model.defaultValue()).isEqualTo("gemini-4-neon-high");
+    // WP-3013 — 보고가 오기 전의 기본 선택지는 agy models 19개, 이 순서 그대로
+    assertThat(model.options())
+        .extracting(AgentTemplate.Option::value)
+        .containsExactly(
+            "gemini-4-neon-high",
+            "gemini-4-neon-xhigh",
+            "gemini-4-neon-medium",
+            "gemini-4-neon-low",
+            "gemini-4-carbon-medium",
+            "gemini-4-carbon-high",
+            "gemini-4-carbon-low",
+            "gemini-4-hydrogen-high",
+            "gemini-4-hydrogen-xhigh",
+            "gemini-4-hydrogen-medium",
+            "gemini-4-hydrogen-low",
+            "gemini-pro-orchestrator-neon",
+            "gemini-pro-orchestrator",
+            "claude-opus-5-5-low",
+            "claude-opus-5-5-medium",
+            "claude-opus-5-5-high",
+            "claude-sonnet-5-5-low",
+            "claude-sonnet-5-5-medium",
+            "claude-sonnet-5-5-high");
+    assertThat(model.options().get(0).label()).isEqualTo("Gemini 4 Neon (High)");
+    assertThat(model.options().get(12).label()).isEqualTo("Orchestrator (Carbon)");
   }
 
   /**
