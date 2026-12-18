@@ -107,6 +107,7 @@ import {
   useInlineMailHtml,
   useIssueDraft,
   useLinkedIssue,
+  useMailDraftPending,
   useMailFolders,
   useMailMessage,
   useMailMessages,
@@ -1217,6 +1218,33 @@ function notifyPartial(truncated: boolean) {
   if (truncated) toast('일부만 처리됩니다')
 }
 
+/** WP-3018 「열기」 토스트 표시 시간 — 읽고 누를 시간(기본 약 4초면 초안을 놓친다, useAiMemories 의 10초 선례). */
+const DRAFT_READY_TOAST_MS = 10_000
+
+/**
+ * WP-3018: 지금 화면에 바로 보일 수 없는 때 온 AI 초안을 「「<제목>」 메일의 AI <종류> 초안이 준비됐습니다 · 열기」 토스트로 알린다.
+ * 답장·이슈 초안이 같은 문구·표시 시간을 쓰게 한곳에 둔다. 제목은 목록·상세와 같은 표시 제목(기밀 머리말 정리·빈 제목 대체)이다.
+ */
+function notifyDraftReady(m: { subject?: string | null; confidential?: boolean | null }, kind: '답장' | '이슈', onOpen: () => void) {
+  toast(`「${mailDisplaySubject(m)}」 메일의 AI ${kind} 초안이 준비됐습니다`, {
+    duration: DRAFT_READY_TOAST_MS,
+    action: { label: '열기', onClick: onOpen },
+  })
+}
+
+/** WP-3018: 메일 id 별 이슈 초안에 한 메일 것을 넣는다(withoutDraft 의 짝). */
+function withDraft(m: ReadonlyMap<number, MailIssueDraft>, id: number, draft: MailIssueDraft): ReadonlyMap<number, MailIssueDraft> {
+  return new Map(m).set(id, draft)
+}
+
+/** WP-3018: 메일 id 별 이슈 초안에서 한 메일 것만 뺀다 — 없으면 같은 Map 을 돌려줘 다시 그리지 않는다. */
+function withoutDraft(m: ReadonlyMap<number, MailIssueDraft>, id: number): ReadonlyMap<number, MailIssueDraft> {
+  if (!m.has(id)) return m
+  const next = new Map(m)
+  next.delete(id)
+  return next
+}
+
 /**
  * 받은편지함/보낸편지함 — 좌측 메시지 목록(검색·동기화) + 우측 본문(마스터-디테일).
  * 계정은 /mail/:accountId 로 선택하며, accountId 가 없으면 첫 계정으로 리다이렉트한다.
@@ -1816,8 +1844,13 @@ function MailInbox() {
   const replyDraft = useReplyDraft()
   // #520 AI 이슈 초안 — 버튼 클릭 시 모달 오픈 후 초안 로드.
   const issueDraft = useIssueDraft()
+  // WP-3018: 진행 표시는 AI 작업을 시작한 메일의 상세에만 — 지금 상세 id 가 진행 중 목록에 있을 때만 켠다.
+  const replyDraftPending = useMailDraftPending('replyDraft', selectedId)
+  const issueDraftPending = useMailDraftPending('issueDraft', selectedId)
   const [issueDialog, setIssueDialog] = useState<{ messageId: number; subject: string } | null>(null)
-  const [draftData, setDraftData] = useState<MailIssueDraft | null>(null)
+  // WP-3018: 초안 응답을 메일 id 별로 둔다 — 다른 메일 대화상자를 연 사이 앞선 메일의 응답이 늦게 와도 그 대화상자를 채우거나
+  // 이미 받은 다른 메일의 초안을 지우지 않게(한 칸이면 늦게 온 응답이 덮어써 대화상자가 로딩으로 되돌아갔다).
+  const [draftsById, setDraftsById] = useState<ReadonlyMap<number, MailIssueDraft>>(() => new Map())
 
   // 동기화 진행 상태 구독 — 동기화 트리거(성공/진행 중) 동안만 폴링.
   const syncStatus = useSyncStatus(accountIdNum, sync.isSuccess || sync.isPending)
@@ -2268,7 +2301,17 @@ function MailInbox() {
     // 링크(WP-1236) — 이 메일의 앱 링크. 메일은 계정 주인만 열 수 있어 남에게 보내면 「볼 수 없는 메일」로 보인다(나중에 내가 다시 찾기용).
     ...(accountIdNum != null ? rowLinkActions(mailShareTarget(accountIdNum, m)) : []),
     ...(aiAvailable && aiEnabled
-      ? [{ key: 'ai-issue', label: 'AI 이슈 초안', icon: <AiIcon />, onSelect: () => void withDetail(m, onAiIssue) }]
+      ? [
+          {
+            key: 'ai-issue',
+            label: 'AI 이슈 초안',
+            icon: <AiIcon />,
+            // WP-3018: onAiIssue 가 ref 를 읽는 것은 응답이 온 뒤(클릭 이후)라 렌더 중 읽기가 아니다.
+            // 행 항목 배열을 렌더 중에 만들기 때문에 걸린다.
+            // eslint-disable-next-line react-hooks/refs
+            onSelect: () => void withDetail(m, onAiIssue),
+          },
+        ]
       : []),
     // WP-962 보관·옮기기·삭제 — 옮기기는 메일함 고르기 시트를 연다. 삭제는 파괴적 항목이라 맨 아래.
     ...(avail.archive ? [{ key: 'archive', label: '보관', icon: <Archive />, onSelect: () => startMove([m.id], { kind: 'ARCHIVE' }) }] : []),
@@ -2336,24 +2379,52 @@ function MailInbox() {
     }, { placement: 'default' })
   }
   // AI 답장 초안 — 인용문은 buildReply 가 이미 담은 것을 승계하고, 초안 본문만 얹는다.
+  // WP-3018: 응답 시점에 지금 보는 메일을 읽으려 최신 값 ref 로 둔다(클로저는 요청 시작 때 값에 묶인다).
+  const selectedIdRef = useLatest(selectedId)
+  // WP-3018: 메일 화면을 떠난 뒤 온 응답이 다른 화면 위에 작성창을 열지 않게, 이 화면이 떠 있는지 쥔다(최신 값 ref 는 떠난 뒤에도 마지막 값을 쥔다).
+  const mountedRef = useRef(false)
+  useEffect(() => {
+    mountedRef.current = true
+    return () => {
+      mountedRef.current = false
+    }
+  }, [])
   async function onAiReplyDraft(d: EmailMessageDetail) {
     const base = buildReply(d, false)
     try {
       const { draftBody } = await replyDraft.mutateAsync(d.id)
       // draftBody 는 plain text — 새 메일 AI 초안(WP-576)과 같은 변환으로 escape 후 문단 HTML 로 넣는다(HTML 주입 방지).
       // AI 응답을 기다린 뒤 열려 클릭의 사용자 활성화가 지났다 — 새 창 기본값이어도 팝업이 막히므로 우측 하단으로 연다(읽기 창은 그대로, WP-1744).
-      openCompose({ ...base, initialHtml: plainTextToMailHtml(draftBody) }, { placement: 'default-inline' })
+      const init = { ...base, initialHtml: plainTextToMailHtml(draftBody) }
+      // WP-3018: 다른 메일(또는 상세 닫힘·메일 화면을 떠남)을 보는 동안 온 초안은 작성창을 불쑥 열지 않고 토스트의 「열기」로 알린다 — 결과를 잃지 않으면서 지금 화면을 건드리지 않게.
+      if (mountedRef.current && selectedIdRef.current === d.id) {
+        openCompose(init, { placement: 'default-inline' })
+      } else {
+        notifyDraftReady(d, '답장', () => openCompose(init, { placement: 'default-inline' }))
+      }
     } catch {
       /* 토스트는 훅 onError 가 처리 */
     }
   }
   // #520 AI 이슈 생성 — 모달을 열고 AI 초안을 로드해 사전채움.
+  // WP-3018: 응답 시점에 열린 이슈 대화상자를 읽으려 최신 값 ref 로 둔다(클로저는 요청 시작 때 값에 묶인다).
+  const issueDialogRef = useLatest(issueDialog)
   async function onAiIssue(d: EmailMessageDetail) {
-    setDraftData(null)
+    // 이 메일의 지난 초안은 지우고 새로 받는다(다른 메일의 초안은 그대로).
+    setDraftsById((m) => withoutDraft(m, d.id))
     setIssueDialog({ messageId: d.id, subject: d.subject ?? '' })
     try {
       const draft = await issueDraft.mutateAsync(d.id)
-      setDraftData(draft)
+      // WP-3018: 그 메일의 대화상자가 열려 있을 때만 채운다. 닫은 뒤(또는 다른 메일 대화상자를 연 동안) 온 초안은 쌓아 두지 않고,
+      // 답장 초안과 같게 「열기」 토스트로 알린다 — 기다린 결과를 잃지 않게. 메일 화면을 떠났으면 열 대화상자가 없어 버린다.
+      if (issueDialogRef.current?.messageId === d.id) {
+        setDraftsById((m) => withDraft(m, d.id, draft))
+      } else if (mountedRef.current) {
+        notifyDraftReady(d, '이슈', () => {
+          setDraftsById((m) => withDraft(m, d.id, draft))
+          setIssueDialog({ messageId: d.id, subject: d.subject ?? '' })
+        })
+      }
     } catch {
       /* 토스트는 훅 onError 가 처리 */
     }
@@ -2785,13 +2856,13 @@ function MailInbox() {
               messageId={selectedId}
               accountId={accountIdNum}
               aiEnabled={aiEnabled}
-              aiDraftPending={replyDraft.isPending}
+              aiDraftPending={replyDraftPending}
               onReply={onReply}
               onReplyAll={onReplyAll}
               onForward={onForward}
               onAiReplyDraft={onAiReplyDraft}
               onAiIssue={onAiIssue}
-              issueDraftPending={issueDraft.isPending}
+              issueDraftPending={issueDraftPending}
               onMarkUnread={() => {
                 if (selectedId != null) markUnreadAndClose(selectedId)
               }}
@@ -2879,8 +2950,13 @@ function MailInbox() {
           open
           messageId={issueDialog.messageId}
           mailSubject={issueDialog.subject}
-          draft={draftData}
-          onOpenChange={(v) => { if (!v) setIssueDialog(null) }}
+          draft={draftsById.get(issueDialog.messageId) ?? null}
+          onOpenChange={(v) => {
+            if (v) return
+            // 닫은 대화상자의 초안은 버린다 — 다시 열면 새로 받으므로 메일 id 별 초안이 세션 내내 쌓이지 않게.
+            setDraftsById((m) => withoutDraft(m, issueDialog.messageId))
+            setIssueDialog(null)
+          }}
           onCreated={() => { /* linked-issue 무효화는 usePromoteToIssue 훅이 처리 */ }}
         />
       )}

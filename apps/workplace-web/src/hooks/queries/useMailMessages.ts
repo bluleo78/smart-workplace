@@ -1,6 +1,6 @@
 // 받은편지함/보낸편지함 목록·상세 조회 + 동기화·발송 mutation.
 
-import { hashKey, type InfiniteData, type QueryClient, queryOptions, useInfiniteQuery, useMutation, useQueries, useQuery, useQueryClient } from '@tanstack/react-query';
+import { hashKey, type InfiniteData, type QueryClient, queryOptions, useInfiniteQuery, useMutation, useMutationState, useQueries, useQuery, useQueryClient } from '@tanstack/react-query';
 import { isAxiosError } from 'axios';
 import { useMemo } from 'react';
 import { toast } from 'sonner';
@@ -586,9 +586,19 @@ export function useSyncMailbox(accountId: number | undefined) {
   });
 }
 
+/** WP-3018: AI 초안 종류 — 답장·이슈. */
+type MailDraftKind = 'replyDraft' | 'issueDraft'
+
+/** WP-3018: AI 초안 mutation 의 키 — 초안 훅과 진행 중 판정 훅(useMailDraftPending)이 같은 값을 쓰게 한 곳에 둔다. */
+function mailDraftMutationKey(kind: MailDraftKind) {
+  return ['mail', kind] as const
+}
+
 /** AI 답장 초안 — 버튼 클릭 시 1회 생성. 결과는 호출 측에서 작성 도크에 채움. */
 export function useReplyDraft() {
   return useMutation({
+    // WP-3018: 어느 메일의 초안이 진행 중인지 useMailDraftPending 이 읽도록 키를 단다.
+    mutationKey: mailDraftMutationKey('replyDraft'),
     mutationFn: (messageId: number) => generateReplyDraft(messageId),
     onError: (e) => handleApiError(e, 'AI 답장 초안 생성에 실패했습니다'),
   });
@@ -605,9 +615,21 @@ export function useCoachDraft() {
 /** #520 AI 이슈 초안 — 버튼 클릭 시 1회 생성. */
 export function useIssueDraft() {
   return useMutation({
+    mutationKey: mailDraftMutationKey('issueDraft'),
     mutationFn: (messageId: number) => generateIssueDraft(messageId),
     onError: (e) => handleApiError(e, 'AI 이슈 초안 생성에 실패했습니다'),
   })
+}
+
+/**
+ * WP-3018: 이 메일의 AI 초안(답장·이슈)이 진행 중인가 — 상세 ⋯ 의 진행 표시를 그 AI 작업을 시작한 메일에만 보이려고 쓴다.
+ * 훅 하나의 isPending 은 마지막 호출만 말해 다른 메일 상세에서도 켜지므로, 호출마다의 variables(메일 id)를 본다.
+ */
+export function useMailDraftPending(kind: MailDraftKind, messageId: number | null): boolean {
+  return useMutationState({
+    filters: { mutationKey: mailDraftMutationKey(kind), status: 'pending' },
+    select: (m) => m.state.variables,
+  }).some((id) => messageId != null && id === messageId)
 }
 
 /** #520 메일→이슈 승격(생성). 성공 시 linked-issue 무효화로 배지 갱신. */
