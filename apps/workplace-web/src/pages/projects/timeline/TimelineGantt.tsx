@@ -330,6 +330,8 @@ export function TimelineGantt({
   onLaneClick,
 }: TimelineGanttProps) {
   const apiRef = useRef<IApi | null>(null)
+  // 사용자가 고른 마지막 목록 정렬(WP-3027) — 아직 정렬하지 않았으면 null. SVAR 는 tasks 참조가 바뀌면 정렬을 비우므로 아래 이펙트에서 다시 건다.
+  const sortRef = useRef<{ key: string; order: 'asc' | 'desc' }[]>([])
   const containerRef = useRef<HTMLDivElement | null>(null)
   const todayLineRef = useRef<HTMLDivElement | null>(null)
   const cycleBandLabelRefs = useRef(new Map<number, HTMLDivElement>())
@@ -505,6 +507,21 @@ export function TimelineGantt({
     }
     return result
   }, [groups, expandedKeys, saveFailures])
+
+  // 정렬 복원(WP-3027) — SVAR init 은 tasks 밖 설정 변경·테마 전환 리마운트에도 _sort 를 비우므로 의존성 없이 매 커밋 뒤 본다.
+  // 풀려 있으면 기억한 정렬을 api.exec 로 다시 건다(첫 열 교체, 나머지 add: true — 여러 열 정렬 보존).
+  // 자식 Gantt 의 init effect 가 이 effect 보다 먼저 돌아 비움 → 다시 걸기 순서가 보장된다. 이미 걸려 있으면 건드리지 않아 루프가 없다.
+  useEffect(() => {
+    const api = apiRef.current
+    const sorts = sortRef.current
+    if (!api || sorts.length === 0) return
+    // getState 타입이 내부 필드 _sort 를 노출하지 않아 필요한 모양만 좁게 단언한다.
+    const current = (api.getState() as { _sort?: unknown[] | null })._sort
+    if (current && current.length > 0) return
+    sorts.forEach(({ key, order }, idx) => {
+      api.exec('sort-tasks', idx === 0 ? { key, order } : { key, order, add: true })
+    })
+  })
 
   // 이슈번호 → 마감일 맵 — 의존성 모순(#669) 판정에 사용. bars 는 이미 화면에 렌더되는 이슈만 담고
   // 있으므로 별도 조회 없이 여기서 파생한다.
@@ -1162,6 +1179,15 @@ export function TimelineGantt({
                 // api.on 은 액션 스트림 구독 — 그룹 행(문자열 id)만 걸러 onToggleGroup 호출.
                 api.on('open-task', (ev: { id: unknown; mode: boolean }) => {
                   if (isGroupTaskId(ev.id)) onToggleGroupRef.current(groupKeyFromTaskId(ev.id), ev.mode)
+                })
+                // 목록 정렬 기억(WP-3027) — 머리글 클릭 등 'sort-tasks' 가 불릴 때마다 {key, order} 를 ref 에 둔다.
+                // add(Ctrl/Cmd 클릭)면 SVAR 스토어 규칙대로 같은 key 는 방향만 바꾸고 없으면 덧붙이며, 아니면 그 한 열로 바꾼다.
+                api.on('sort-tasks', (ev: { key: string; order: 'asc' | 'desc'; add?: boolean }) => {
+                  const next = { key: ev.key, order: ev.order }
+                  const prev = sortRef.current
+                  if (!ev.add) sortRef.current = [next]
+                  else if (prev.some((p) => p.key === ev.key)) sortRef.current = prev.map((p) => (p.key === ev.key ? next : p))
+                  else sortRef.current = [...prev, next]
                 })
                 // 첫 진입 스크롤이 api 보다 먼저 와 남아 있으면 이제 건다(applyScroll).
                 if (scrollRef.current.date) applyScroll(scrollRef.current, apiRef, containerRef)
