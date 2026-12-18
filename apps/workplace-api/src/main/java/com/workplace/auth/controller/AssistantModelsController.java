@@ -127,8 +127,8 @@ public class AssistantModelsController {
   private AgentModelsResponse resolveLegacyModels(long agentId) {
     // 활성 연결은 복호화 없이 한 번만 읽고(없으면 404) 그 provider 로 가른다 — 복호화는 아래에서 그 행으로, 필요한 경우에만.
     AiAgentCredentialRow row = credentialService.requireActiveRow(agentId);
-    // 로그인 정보 계정(genia·chatgpt)은 서버가 모델 목록을 조회할 수 없다(WP-1296·1297) — ChatGPT 의 refresh token 이
-    // 1회용이라 서버가 갱신하면 Pod 의 로그인이 풀린다. 그래서 Pod 가 보고해 둔 목록(보고 당시 연결 행이 지금 활성 행과
+    // 로그인 정보 계정(genia·chatgpt·gemini)은 서버가 모델 목록을 조회할 수 없다(WP-1296·1297) — ChatGPT 의
+    // refresh token 이 1회용이라 서버가 갱신하면 Pod 의 로그인이 풀린다. 그래서 Pod 가 보고해 둔 목록(보고 당시 연결 행이 지금 활성 행과
     // 같을 때만)을 돌려주고, 없으면 빈 목록이다. 아래 anthropic 분기가 로그인 정보를 Claude 토큰으로 잘못 읽지 않게
     // 먼저 돌려준다.
     if (AgentProviders.isLogin(row.provider())) {
@@ -153,8 +153,8 @@ public class AssistantModelsController {
   }
 
   /**
-   * 묶인 계정이 모델 목록의 원천일 때(WP-1458) — 계정 종류별로 기존 경로와 같은 규칙: 로그인 정보 계정(genia·chatgpt)은 서버가 조회할 수 없어 Pod
-   * 보고분을, OpenAI 호환은 계정의 연결 설정으로 실시간 프로브를, Claude 구독은 계정 원문으로 실시간 조회(정적 폴백)를 쓴다.
+   * 묶인 계정이 모델 목록의 원천일 때(WP-1458) — 계정 종류별로 기존 경로와 같은 규칙: 로그인 정보 계정(genia·chatgpt·gemini)은 서버가 조회할 수
+   * 없어 Pod 보고분을, OpenAI 호환은 계정의 연결 설정으로 실시간 프로브를, Claude 구독은 계정 원문으로 실시간 조회(정적 폴백)를 쓴다.
    */
   private AgentModelsResponse resolveBoundModels(long agentId, PodAccountSource.BoundRef binding) {
     String provider = AgentProviders.normalize(binding.ref().provider());

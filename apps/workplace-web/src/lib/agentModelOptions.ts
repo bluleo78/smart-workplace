@@ -44,11 +44,19 @@ export interface AgentCredentialQuery {
 /**
  * 저장값 보존(WP-1405) — 저장값이 비어 있지 않은데 선택지에 없으면 그 값을 맨 앞에 그대로 덧붙인다. 템플릿에서 선택지가 빠졌거나 계정 목록 밖 id 로
  * 저장해 두었어도 트리거가 빈칸이 되지 않게 한다(서버 withSavedModel 과 같은 규칙). 계정 모델 칸과 정적 select 칸이 함께 쓴다.
+ * labelSource 를 주면 덧붙이는 값의 라벨을 거기서 찾고(로그인 계정 보고가 정적 선택지를 바꿔 라벨이 빠졌을 때, WP-3013), 없으면 값 그대로 보인다.
  */
-export function withSavedOption(options: AgentTemplateOption[], saved: string | null | undefined): AgentTemplateOption[] {
+export function withSavedOption(
+  options: AgentTemplateOption[],
+  saved: string | null | undefined,
+  labelSource?: AgentTemplateOption[],
+): AgentTemplateOption[] {
   if (!saved?.trim() || options.some((o) => o.value === saved)) return options
-  return [{ value: saved, label: saved }, ...options]
+  return [{ value: saved, label: labelSource?.find((o) => o.value === saved)?.label ?? saved }, ...options]
 }
+
+/** 로그인 계정이 보고한 목록에 저장된 모델이 없을 때의 안내(WP-3013 리뷰 후속). */
+export const SAVED_NOT_IN_REPORT_HINT = '선택한 모델이 이 계정 목록에 없습니다. 이 계정이 쓸 수 있는 모델을 골라 주세요.'
 
 /** 모델 목록 조회 결과 중 이 함수가 보는 부분(react-query 결과와 같은 이름). */
 export interface AgentModelsQuery {
@@ -94,9 +102,15 @@ export function modelFieldOptions({
     seen.add(o.value)
     options.push(o)
   }
-  return { options: withSavedOption(options, saved), status, hint: hintOf(status, account) }
+  // 로그인 계정 보고 목록에 저장값이 없으면(WP-3013 리뷰 후속) 그 모델을 이 계정이 못 쓸 수 있어 실행 때 agy 가 뜨지 못할 수 있으므로 안내한다.
+  // 덧붙이는 저장값은 정적 선택지의 라벨을 빌려 원시 id 로 보이지 않게 한다(보고가 정적 선택지를 바꿔 빠진 라벨).
+  const savedMissing = replacesStatic && saved != null && saved.trim() !== '' && !seen.has(saved)
+  return {
+    options: withSavedOption(options, saved, field.options),
+    status,
+    hint: savedMissing ? SAVED_NOT_IN_REPORT_HINT : hintOf(status, account),
+  }
 }
-
 /**
  * 상태를 정한다 — 먼저 연결된 계정(없음 → noAccount, 다른 종류 → otherAccount, 아직 모름 → loading, 조회 실패 → failed),
  * 맞는 계정이면 모델 목록 조회 결과(404 → noAccount, 응답 계정이 다르면 otherAccount, 로그인 계정의 빈 목록 → awaitingReport,

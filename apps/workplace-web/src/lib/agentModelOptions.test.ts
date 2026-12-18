@@ -3,7 +3,7 @@ import { AxiosError, AxiosHeaders } from 'axios'
 import { describe, expect, test } from 'vitest'
 
 import type { AgentTemplateConfigField } from '../types/agentRuntime'
-import { type AgentCredentialQuery, type AgentModelsQuery, modelFieldOptions, withSavedOption } from './agentModelOptions'
+import { type AgentCredentialQuery, type AgentModelsQuery, modelFieldOptions, SAVED_NOT_IN_REPORT_HINT, withSavedOption } from './agentModelOptions'
 
 const FIELD: AgentTemplateConfigField = {
   key: 'model',
@@ -133,7 +133,7 @@ describe('modelFieldOptions', () => {
     expect(modelFieldOptions({ ...base, query: loaded({ provider: 'genia', models: [] }) }).status).toBe('awaitingReport')
     const live = modelFieldOptions({ ...base, query: loaded({ provider: 'genia', models: [{ id: 'gpt-6-luna', label: 'GPT-6-Luna' }] }) })
     expect(live.status).toBe('live')
-    expect(live.hint).toBeNull()
+    expect(live.hint).toBe(SAVED_NOT_IN_REPORT_HINT) // 저장값(opus)이 보고 목록에 없어 안내가 붙는다(리뷰 후속)
     expect(values(live)).toEqual(['opus', 'gpt-6-luna'])
   })
 
@@ -281,6 +281,33 @@ describe('modelFieldOptions — Antigravity 템플릿(gemini 계정)', () => {
     const r = call(loaded({ provider: 'gemini', models: [{ id: 'gemini-4-neon-high', label: 'Gemini 4 Neon (High)' }] }), 'claude-sonnet-5-5-high')
 
     expect(values(r)).toEqual(['claude-sonnet-5-5-high', 'gemini-4-neon-high'])
+  })
+
+  test('보고 밖 저장값은 정적 선택지의 라벨로 보이고 「목록에 없습니다」 안내가 붙는다(리뷰 후속)', () => {
+    const r = call(loaded({ provider: 'gemini', models: [{ id: 'gemini-4-neon-high', label: 'Gemini 4 Neon (High)' }] }), 'claude-sonnet-5-5-high')
+
+    expect(r.status).toBe('live')
+    expect(r.options[0]).toEqual({ value: 'claude-sonnet-5-5-high', label: 'Claude Sonnet 5.5 (High)' })
+    expect(r.hint).toBe(SAVED_NOT_IN_REPORT_HINT)
+  })
+
+  test('보고 밖 저장값이 정적 선택지에도 없으면 id 그대로 보이고 안내가 붙는다', () => {
+    const r = call(loaded({ provider: 'gemini', models: [{ id: 'gemini-4-neon-high', label: 'Gemini 4 Neon (High)' }] }), 'gemini-3-old')
+
+    expect(r.options[0]).toEqual({ value: 'gemini-3-old', label: 'gemini-3-old' })
+    expect(r.hint).toBe(SAVED_NOT_IN_REPORT_HINT)
+  })
+
+  test('저장값이 보고 목록에 있으면 안내가 없다', () => {
+    const r = call(loaded({ provider: 'gemini', models: [{ id: 'gemini-4-neon-high', label: 'Gemini 4 Neon (High)' }] }))
+
+    expect(r.hint).toBeNull()
+  })
+
+  test('보고 전(awaitingReport)에는 저장값이 정적 밖이어도 「목록에 없습니다」 안내를 내지 않는다', () => {
+    const r = call(loaded({ provider: 'gemini', models: [] }), 'gemini-3-old')
+
+    expect(r.hint).not.toBe(SAVED_NOT_IN_REPORT_HINT)
   })
 
   test('저장값이 목록 밖이면 맨 앞', () => {
