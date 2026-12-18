@@ -1,8 +1,8 @@
 package com.workplace.mail.exception;
 
 /**
- * 되돌리려 했지만 이미 보내는 중(SENDING)인 메일(WP-1786) — 늦은 되돌리기. 409 + errors.code={@link #CODE}, 웹이 「이미 보냈습니다」로
- * 안내한다.
+ * 되돌리려 했지만 이미 보내는 중(SENDING)인 메일(WP-1786) — 늦은 되돌리기. 409 + errors.code={@link #CODE}, 웹이 「이미
+ * 보냈습니다」로 안내한다.
  */
 public class MailAlreadySendingException extends RuntimeException {
 
