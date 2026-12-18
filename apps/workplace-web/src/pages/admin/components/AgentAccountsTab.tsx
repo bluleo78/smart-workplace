@@ -372,9 +372,10 @@ export function AgentAccountsTab({ createOpen, onCreateOpenChange, newGroupReque
               {/* 좁은 화면은 아래 열을 숨기고 계정 칸 아래로 모은다. */}
               {/* 유형 14% — 가장 긴 배지(「ChatGPT 로그인」 약 106px)가 xl 시작 폭(1280, 표 약 970px)에서도 칸 안(여백 빼고)에 들게. */}
               <TableHead className="hidden xl:table-cell xl:w-[13%]">유형</TableHead>
-              <TableHead className="hidden md:table-cell xl:w-[12%]">5시간</TableHead>
+              {/* 5시간 13% — 지난 창 문구 「초기화됨 · 확인 대기」(약 100px)가 1280 에서도 말줄임 없이 들게(12% 는 98.5px 로 잘렸다, WP-2954). 쓰는 AI 에서 1% 를 옮겼다. */}
+              <TableHead className="hidden md:table-cell xl:w-[13%]">5시간</TableHead>
               <TableHead className="hidden md:table-cell xl:w-[14%]">주간</TableHead>
-              <TableHead className="hidden md:table-cell xl:w-[17%]">쓰는 AI</TableHead>
+              <TableHead className="hidden md:table-cell xl:w-[16%]">쓰는 AI</TableHead>
               <TableHead className="hidden md:table-cell xl:w-[13%]">상태</TableHead>
               <TableHead className="hidden md:table-cell xl:w-[8%]">사용량 확인</TableHead>
               {/* 메뉴 칸은 비율(3%) 대신 고정 폭 — 좁은 표에서 3% 는 ⋯ 단추(36px)보다 좁아진다. */}
