@@ -50,8 +50,6 @@ export const m365DriveApi = {
     )
     return data
   },
-
-    
 }
 
 /** 파일 본문 경로 — extra 로 PDF 변환·다운로드 변형. */

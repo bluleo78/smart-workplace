@@ -3,7 +3,7 @@
 // 목록 줄은 권한을 주지 않는다 — 볼 수 있는지는 늘 서버가 사용자의 Microsoft 권한으로 다시 판정한다.
 
 import { Download, ExternalLink, Folder, MoreHorizontal } from 'lucide-react'
-import { useCallback, useMemo } from 'react'
+import { useCallback, useMemo, useState } from 'react'
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom'
 
 import { m365ViewerItem } from '@/api/m365Drive'
@@ -21,7 +21,7 @@ import { AttachmentViewer } from '@/components/viewer/AttachmentViewer'
 import { downloadViewerItem } from '@/components/viewer/downloadViewerItem'
 import { useViewerBundle } from '@/components/viewer/useViewerBundle'
 import { ViewerNotFound } from '@/components/viewer/ViewerNotFound'
-import { useM365Children, useM365Libraries } from '@/hooks/queries/useM365Drive'
+import { useM365Children, useM365Item, useM365Libraries } from '@/hooks/queries/useM365Drive'
 import { useDocumentTitle } from '@/hooks/useDocumentTitle'
 import { useHistoryParam } from '@/hooks/useHistoryParam'
 import { useIsMobile } from '@/hooks/useIsMobile'
@@ -35,6 +35,7 @@ import {
   m365LibraryName,
   m365LibraryPath,
   m365MetaLine,
+  m365ParentFolderId,
   m365SizeLabel,
   parseAccount,
 } from '@/lib/m365Drive'
@@ -98,14 +99,35 @@ export function DriveM365LibraryView() {
   // 보기 창 — 폴더를 뺀 파일만 묶음으로 둔다. 파일 키는 'm365:{id}' 이고 ?preview 에는 접두어 없는 id 를 쓴다.
   const previewParam = useHistoryParam('preview')
   const viewerAccountId = data?.accountId ?? 0
-  const files = useMemo(() => (data?.items ?? []).filter((it) => !it.folder), [data])
-  const toItem = useCallback((it: SharePointItem) => m365ViewerItem(driveId, viewerAccountId, it), [driveId, viewerAccountId])
+  const listed = useMemo(() => (data?.items ?? []).filter((it) => !it.folder), [data])
   const preview = previewParam.value
+  // 서버는 폴더 목록을 1000개에서 자르므로, 잘린 목록에 없는 파일(파일 링크로 온 뒤쪽 파일)은 항목 조회로 따로 받아 묶음에 넣는다.
+  // 잘리지 않은 목록에 없으면 정말 없는 파일이라 조회하지 않고 그대로 「찾을 수 없습니다」로 둔다.
+  // 한 번 받은 항목은 이 폴더 화면이 떠 있는 동안 기억한다 — 이전·다음으로 목록 파일로 갔다 돌아와도 묶음에 남게(폴더가 바뀌면 버린다).
+  const keptScope = `${driveId}|${itemId ?? ''}`
+  const [kept, setKept] = useState<{ scope: string; item: SharePointItem } | null>(null)
+  const keptItem = kept && kept.scope === keptScope ? kept.item : null
+  const needsItem = !!preview && !!data?.truncated && !listed.some((it) => it.id === preview) && keptItem?.id !== preview
+  const itemQuery = useM365Item(driveId, preview ?? '', account, needsItem)
+  // 추가 항목 조회의 진행·실패는 그 조회가 필요할 때만 뜻이 있다.
+  const itemLoading = needsItem && itemQuery.isPending
+  const itemFailed = needsItem && itemQuery.isError
+  // 받은 항목은 지금 폴더의 파일일 때만 쓴다 — 부모(path 끝에서 두 번째, 없으면 루트)가 지금 폴더와 다르면 다른 폴더 파일을 엿보게 되므로 없는 파일로 본다.
+  const fetched = needsItem ? itemQuery.data : undefined
+  const fetchedItem =
+    fetched && !fetched.item.folder && (m365ParentFolderId(fetched.path) ?? undefined) === itemId ? fetched.item : null
+  // 렌더 중 보정 — 받은 항목을 기억한다(같은 항목이면 다시 set 하지 않아 수렴한다).
+  if (fetchedItem && (kept?.scope !== keptScope || kept.item.id !== fetchedItem.id)) setKept({ scope: keptScope, item: fetchedItem })
+  const extra = fetchedItem ?? keptItem
+  // 잘린 목록 뒤 파일은 목록 끝에 붙인다(원래 목록 순서 밖이라 「다음」 끝에 온다).
+  const files = useMemo(() => (extra ? [...listed, extra] : listed), [listed, extra])
+  const toItem = useCallback((it: SharePointItem) => m365ViewerItem(driveId, viewerAccountId, it), [driveId, viewerAccountId])
   const viewer = useViewerBundle({
     list: files,
     toItem,
     currentKey: preview ? M365_VIEWER_KEY_PREFIX + preview : null,
-    ready: query.isSuccess || query.isError,
+    // 추가 항목 조회가 끝나기 전에는 「찾을 수 없습니다」를 띄우지 않는다.
+    ready: (query.isSuccess || query.isError) && !itemLoading,
     openKey: (k) => previewParam.open(k.slice(M365_VIEWER_KEY_PREFIX.length)),
   })
 
@@ -219,7 +241,13 @@ export function DriveM365LibraryView() {
           linkPath={viewer.current ? m365FilePath(driveId, viewer.current.id) : undefined}
         />
       )}
-      {viewer.missing && <ViewerNotFound onClose={previewParam.close} />}
+      {viewer.missing &&
+        (itemFailed ? (
+          // 항목 조회 자체가 실패했으면 「찾을 수 없음」이 아니라 파일 링크 화면과 같은 실패 안내.
+          <M365QueryState query={itemQuery} />
+        ) : (
+          <ViewerNotFound onClose={previewParam.close} />
+        ))}
     </Page>
   )
 }

@@ -3,12 +3,10 @@ import { Globe, Library, Users } from 'lucide-react'
 import { NavLink } from 'react-router-dom'
 
 import { sidebarLinkClass } from '@/components/layout/sidebar-link'
-import { LoadErrorState } from '@/components/LoadErrorState'
 import { Button } from '@/components/ui/button'
 import { useM365Libraries } from '@/hooks/queries/useM365Drive'
 import { useM365Connect } from '@/hooks/useM365Connect'
 import { m365LibraryLabel, m365LibraryPath } from '@/lib/m365Drive'
-import { failedWithoutData } from '@/lib/queryFailure'
 import type { M365AccountLibraries, M365SiteLibraries, M365TeamLibraries } from '@/types/m365Drive'
 
 /** 소제목(「내가 속한 팀」·계정 이메일 등) 공통 모양. */
@@ -91,18 +89,19 @@ function AccountBody({
 }
 
 /**
- * 사이드바 「Microsoft 365」 묶음 — 머리는 늘 보이고, 본문은 조회 결과에 따라 달라진다.
- * 로딩 중에는 머리만 그려 깜박임을 줄이고, 미연결이면 연결 단추를, 계정이 둘 이상이면 이메일 소제목으로 나눈다.
+ * 사이드바 「Microsoft 365」 묶음 — 조회 결과가 와야 그린다.
+ * 로딩 중·조회 실패(앱 설정 여부를 알 수 없음)·앱 미설정이면 머리까지 통째로 숨겨, Microsoft 앱이 없는 서버에서 머리가 깜박이거나 오류만 남지 않게 한다.
+ * 그린 뒤에는 미연결이면 연결 단추를, 계정이 둘 이상이면 이메일 소제목으로 나눈다.
  */
 export function DriveM365Group() {
   const query = useM365Libraries()
   const { phase, start } = useM365Connect()
   const connecting = phase === 'connecting'
   const data = query.data
-  const accounts = data?.accounts ?? []
 
-  // 서버에 Microsoft 앱 설정이 없으면 연결 흐름이 동작하지 않으므로 묶음 전체를 숨긴다.
-  if (data?.configured === false) return null
+  // 데이터가 없으면(로딩·실패) 숨긴다. 앱 설정이 없으면 연결 흐름이 동작하지 않으므로 이 경우도 묶음 전체를 숨긴다.
+  if (!data || data.configured === false) return null
+  const accounts = data.accounts
 
   return (
     <div data-testid="drive-m365">
@@ -111,10 +110,7 @@ export function DriveM365Group() {
       <div className="flex items-center justify-between px-3" data-testid="drive-m365-header">
         <span className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">Microsoft 365</span>
       </div>
-      {failedWithoutData(query) && (
-        <LoadErrorState variant="inline" title="불러오지 못했습니다" queries={[query]} testId="drive-m365-error" />
-      )}
-      {data && !data.connected && (
+      {!data.connected && (
         <div className="space-y-2 px-3 pt-2 text-xs text-muted-foreground" data-testid="drive-m365-connect">
           <p>Microsoft 계정을 연결하면 SharePoint·Teams 문서를 볼 수 있습니다</p>
           <Button variant="outline" size="sm" disabled={connecting} onClick={() => start()}>
@@ -122,7 +118,7 @@ export function DriveM365Group() {
           </Button>
         </div>
       )}
-      {data?.connected && (
+      {data.connected && (
         <nav aria-label="Microsoft 365 라이브러리" data-testid="drive-m365-libraries" className="space-y-1">
           {accounts.map((account) => (
             <div key={account.accountId} className="space-y-1">
