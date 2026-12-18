@@ -1,9 +1,10 @@
 // WP-1730 메일 목록 행 우클릭 메뉴(데스크톱) — 메일 동작 + 링크 항목을 메뉴 하나로 연다.
-// 위 칸은 상세 머리 단추와 같은 이름·순서(답장 · 전체답장 · 전달 | 읽음 전환 · 보관 · 옮기기 ▸ · 분류 바꾸기 ▸ · 삭제),
+// 위 칸은 상세의 밖 단추·「더보기」 메뉴와 같은 이름의 동작(답장 · 전체답장 · 전달 | 읽음 전환 · 보관 · 옮기기 ▸ · 분류 바꾸기 ▸ · 삭제)을 한 메뉴에 모아 둔 것이다(순서는 상세와 같지 않다),
 // 휴지통 보기에서는 보관·옮기기·분류·삭제 대신 되살리기 · 완전히 삭제. 아래 칸은 줄 링크 메뉴(RowLinkMenu)의 링크 항목 그대로.
 // 어떤 동작을 보일지는 호출부가 넘긴 MailMoveActions.avail(목록 hover·상세와 같은 판정)과 분류 바꾸기 핸들러 유무로만 정한다.
 // WP-2982 대화 묶음 행(conversation)은 「읽음/안 읽음으로 표시 · 별표 · 보관 · 옮기기 · 삭제」만 둔다 — 한 통에 매인 답장류·분류·링크는 뺀다.
 import { Archive, ArchiveRestore, FolderInput, Forward, Mail, MailOpen, Reply, ReplyAll, Star, Tag, Trash2 } from 'lucide-react'
+import type { RefObject } from 'react'
 
 import {
   DropdownMenuItem,
@@ -151,17 +152,23 @@ export function MailRowContextMenu({
  * 따로 둔 까닭: 꺼짐·아이콘·이유 글을 휴대폰 ⋯ 메뉴와 같은 훅(usePermanentDeleteItem)으로 정하는데, 훅은 조건 없이 불려야 한다.
  * 이름은 「완전히 삭제」로 두고(이유 글은 aria-hidden) 이유는 aria-describedby 로 설명에만 싣는다 — 숨긴 요소도 참조로는 읽힌다.
  */
-function PermanentDeleteItem({
+export function PermanentDeleteItem({
   subject,
   permanentDelete: pd,
+  testId = 'mail-row-menu-permanent-delete',
+  returnFocusTo,
 }: {
   subject: string | null
   permanentDelete: NonNullable<MailMoveActions['permanentDelete']>
+  /** 항목을 고르면 확인 창을 열기 전에 초점을 먼저 보낼 곳(상세 ⋯ 더보기 단추) — 메뉴가 닫히며 초점이 body 로 떨어진 뒤에 창이 열리면 창이 닫힐 때 돌려줄 곳을 못 잡는다(WP-1856). */
+  returnFocusTo?: RefObject<HTMLElement | null>
+  /** 항목 testid — 행 우클릭 메뉴는 기본값, 상세 ⋯ 더보기(WP-2278)는 mail-permanent-delete. 이름·이유 글 testid 는 `${testId}-label`·`-unsupported`. */
+  testId?: string
 }) {
   const item = usePermanentDeleteItem(pd.state, pd.pending)
   return (
     <DropdownMenuItem
-      data-testid="mail-row-menu-permanent-delete"
+      data-testid={testId}
       variant="destructive"
       disabled={item.disabled}
       // 꺼졌을 때 항목 전체를 흐리면(공통 data-[disabled]:opacity-50) 이유 글의 실제 대비가 2.1:1 로 떨어져 읽기 어렵다.
@@ -169,16 +176,17 @@ function PermanentDeleteItem({
       className="data-[disabled]:opacity-100 data-[disabled]:*:[svg]:opacity-50"
       aria-describedby={item.reason ? item.reasonId : undefined}
       onSelect={() => {
+        returnFocusTo?.current?.focus()
         setTimeout(() => pd.onRequest(subject), 0)
       }}
     >
       {item.icon}
       <span className="flex min-w-0 flex-col">
-        <span data-testid="mail-row-menu-permanent-delete-label" className={item.disabled ? 'opacity-50' : undefined}>
+        <span data-testid={`${testId}-label`} className={item.disabled ? 'opacity-50' : undefined}>
           완전히 삭제
         </span>
         {item.reason && (
-          <span id={item.reasonId} aria-hidden data-testid="mail-row-menu-permanent-delete-unsupported" className="text-xs text-muted-foreground">
+          <span id={item.reasonId} aria-hidden data-testid={`${testId}-unsupported`} className="text-xs text-muted-foreground">
             {item.reason}
           </span>
         )}

@@ -27,6 +27,8 @@ test.describe('메일 AI 비서', () => {
 
     await page.goto('/mail/1')
     await page.getByTestId('mail-row-7').click()
+    // WP-2278 AI 답장 초안은 ⋯ 더보기 메뉴 안에 있다.
+    await page.getByTestId('mail-more').click()
     await page.getByTestId('mail-ai-reply-draft').click()
     await expect(page.getByTestId('mail-compose-dock')).toBeVisible()
 

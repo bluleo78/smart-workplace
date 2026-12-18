@@ -1,7 +1,7 @@
 // 메일 휴지통 「완전히 삭제」 초점 E2E(WP-1856) — 키보드로 확인 창을 거치는 동안 초점이 body 로 떨어지지 않는지(@input).
-// 처리 중에는 「완전히 삭제」 단추가 disabled 라 초점을 받지 못한다. 확인 창이 닫히며 복원할 때 단추가 아니라
-// 늘 감싸고 있는 이유 감싸개(mail-permanent-delete-reason, tabindex 0)가 대신 받아야 하고, 처리가 끝나 단추가 켜지면
-// 초점이 단추로 돌아온다. 실제 브라우저의 disabled 요소 초점 규칙이 필요해 jsdom 이 아닌 Playwright 로 본다.
+// WP-2278 이후 「완전히 삭제」는 ⋯ 더보기 메뉴 항목이다 — 항목을 고르면 메뉴가 닫히고 초점은 더보기 단추로 돌아온다.
+// 확인 창이 닫힐 때도 초점은 body 로 떨어지지 않고 더보기 단추가 받아야 한다(항목은 메뉴와 함께 사라지므로 복원 대상이 아니다).
+// 실제 브라우저의 초점 복원 규칙이 필요해 jsdom 이 아닌 Playwright 로 본다.
 import type { Page } from '@playwright/test'
 
 import type { MailMoveResponse } from '../../../src/types/mailFolder'
@@ -52,34 +52,36 @@ async function stubTrash(page: Page) {
 }
 
 test.describe('메일 휴지통 완전 삭제 초점(WP-1856)', () => {
-  test('키보드로 확인 → 처리 중 Esc 로 창을 닫아도 초점이 body 로 빠지지 않고 감싸개가 받으며, 처리가 끝나면 단추로 돌아온다', { tag: '@input' }, async ({ authenticatedPage: page }) => {
+  test('키보드로 확인 → 처리 중 Esc 로 창을 닫아도 초점이 body 로 빠지지 않고 더보기 단추가 받는다', { tag: '@input' }, async ({ authenticatedPage: page }) => {
     const gate = await stubTrash(page)
     await page.goto('/mail/1?box=9')
     await page.getByTestId('mail-row-10').click()
-    const button = page.getByTestId('mail-permanent-delete')
-    await expect(button).toBeVisible()
+    const more = page.getByTestId('mail-more')
+    await expect(more).toBeVisible()
 
-    // 키보드: 단추에 초점 → Enter 로 확인 창 → 「삭제」에 초점이 있는 채 Enter(POST 는 붙잡힘).
-    await button.focus()
+    // 키보드: 더보기에 초점 → Enter 로 메뉴 → End 로 맨 끝(완전히 삭제) → Enter 로 확인 창 → 「삭제」에 초점이 있는 채 Enter(POST 는 붙잡힘).
+    await more.focus()
+    await page.keyboard.press('Enter')
+    await expect(page.getByTestId('mail-more-menu')).toBeVisible()
+    await page.keyboard.press('End')
+    await expect(page.getByTestId('mail-permanent-delete')).toBeFocused()
     await page.keyboard.press('Enter')
     const ok = page.getByTestId('mail-permanent-delete-confirm-ok')
     await expect(ok).toBeVisible()
     await ok.focus()
     await page.keyboard.press('Enter')
     await expect.poll(() => gate.posted()).toBe(1)
-    // 처리 중에는 단추가 꺼져 있다.
-    await expect(button).toBeDisabled()
 
-    // Esc 로 창을 닫는다 — 막힌 단추 대신 이유 감싸개가 초점을 받아야 한다.
+    // Esc 로 창을 닫는다 — 초점이 body 로 빠지지 않고 더보기 단추가 받아야 한다.
     await page.keyboard.press('Escape')
     await expect(page.getByTestId('mail-permanent-delete-confirm')).toHaveCount(0)
-    await expect(page.getByTestId('mail-permanent-delete-reason')).toBeFocused()
+    await expect(more).toBeFocused()
     expect(await page.evaluate(() => document.activeElement === document.body)).toBe(false)
 
-    // 응답을 ok=false 로 풀면 상세가 남고 초점이 단추로 돌아온다.
+    // 응답을 ok=false 로 풀어도(상세가 남는다) 초점은 더보기 단추에 그대로 있다.
     gate.release()
-    await expect(button).toBeEnabled()
-    await expect(button).toBeFocused()
+    await expect(page.getByTestId('mail-detail')).toBeVisible()
+    await expect(more).toBeFocused()
   })
 
   test('마우스만으로 열고 확인하고 「취소」로 닫아도 툴팁이 억지로 뜨지 않는다', { tag: '@input' }, async ({ authenticatedPage: page }) => {
@@ -87,6 +89,7 @@ test.describe('메일 휴지통 완전 삭제 초점(WP-1856)', () => {
     const gate = await stubTrash(page)
     await page.goto('/mail/1?box=9')
     await page.getByTestId('mail-row-10').click()
+    await page.getByTestId('mail-more').click()
     await page.getByTestId('mail-permanent-delete').click()
     await page.getByTestId('mail-permanent-delete-confirm-ok').click()
     await expect.poll(() => gate.posted()).toBe(1)
@@ -96,7 +99,8 @@ test.describe('메일 휴지통 완전 삭제 초점(WP-1856)', () => {
     // 마우스 사용이라 초점 복원이 감싸개 툴팁을 강제로 띄우지 않는다.
     await expect(page.getByRole('tooltip')).toHaveCount(0)
     gate.release()
-    await expect(page.getByTestId('mail-permanent-delete')).toBeEnabled()
+    await page.getByTestId('mail-more').click()
+    await expect(page.getByTestId('mail-permanent-delete')).not.toHaveAttribute('aria-disabled', 'true')
     await expect(page.getByRole('tooltip')).toHaveCount(0)
   })
 })

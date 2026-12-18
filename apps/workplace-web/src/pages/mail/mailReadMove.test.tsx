@@ -13,7 +13,7 @@ import { afterEach, expect, test, vi } from 'vitest'
 import { setAccessToken } from '@/api/client'
 import { UNDO_DELETE_DELAY_MS } from '@/lib/deleteWithUndo'
 import { resetMailMoveQueueForTest } from '@/lib/mailMoveQueue'
-import { record, renderMail, unreadCounts } from '@/test/kits/mail/testkit-b4'
+import { openMailMore, record, renderMail, unreadCounts } from '@/test/kits/mail/testkit-b4'
 import type { MailMoveRequest, MailMoveResponse, MailServerFolder } from '@/types/mailFolder'
 import type { EmailMessageSummary } from '@/types/mailMessage'
 
@@ -163,6 +163,7 @@ test('상세 안읽음 → API 후 상세가 닫히고, 다시 열면 다시 읽
   await screen.findByTestId('mail-detail')
   await waitFor(() => expect(read.calls).toHaveLength(1))
   await waitFor(() => expect(screen.queryByTestId('mail-unread-bar-10')).not.toBeInTheDocument())
+  await openMailMore(user)
   await user.click(screen.getByTestId('mail-mark-unread'))
   await waitFor(() => expect(unread.calls).toHaveLength(1))
   await waitFor(() => expect(screen.queryByTestId('mail-detail')).not.toBeInTheDocument())
@@ -334,6 +335,7 @@ test('안 읽은 메일만 보기 — 유지 중인 안읽음 행도 모두 읽�
   })
   await user.click(await screen.findByTestId('mail-row-10'))
   await screen.findByTestId('mail-detail')
+  await openMailMore(user)
   await user.click(screen.getByTestId('mail-mark-unread'))
   expect(await screen.findByTestId('mail-unread-bar-10')).toBeInTheDocument()
   rows = []
@@ -628,8 +630,11 @@ test('휴지통 상세 — 보관·옮기기·삭제 대신 「되살리기」, 
   for (const id of ['mail-archive', 'mail-move', 'mail-trash']) expect(screen.queryByTestId(id)).not.toBeInTheDocument()
   const restore = screen.getByTestId('mail-restore')
   expect(restore).toHaveTextContent('되살리기')
-  // 읽음 조작은 다른 메일함 보기처럼 그대로 남는다.
-  expect(screen.getByTestId('mail-mark-unread')).toBeInTheDocument()
+  // 읽음 조작은 다른 메일함 보기처럼 그대로 남고(더보기 안), 보관·옮기기는 더보기에도 없다.
+  const more = await openMailMore(user)
+  expect(within(more).getByTestId('mail-mark-unread')).toBeInTheDocument()
+  for (const id of ['mail-archive', 'mail-move']) expect(within(more).queryByTestId(id)).not.toBeInTheDocument()
+  await user.keyboard('{Escape}')
   await user.click(restore)
   await waitFor(() => expect(screen.queryByTestId('mail-detail')).not.toBeInTheDocument())
   expect(screen.queryByTestId('mail-row-10')).not.toBeInTheDocument()
@@ -662,7 +667,9 @@ test('보낸편지함엔 행·상세에 삭제만 있고 보관·옮기기는 �
   await user.click(screen.getByTestId('mail-row-10'))
   await screen.findByTestId('mail-detail')
   expect(screen.getByTestId('mail-trash')).toBeInTheDocument()
-  for (const id of ['mail-archive', 'mail-move']) expect(screen.queryByTestId(id)).not.toBeInTheDocument()
+  const more = await openMailMore(user)
+  for (const id of ['mail-archive', 'mail-move']) expect(within(more).queryByTestId(id)).not.toBeInTheDocument()
+  await user.keyboard('{Escape}')
   // 상세 삭제 — 실행 취소하면 요청 0건, 그냥 두면 5초 뒤 TRASH 한 건.
   await user.click(screen.getByTestId('mail-trash'))
   expect(await screen.findByText('삭제했습니다')).toBeInTheDocument()

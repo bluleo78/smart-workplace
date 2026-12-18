@@ -7,7 +7,7 @@ import { http, HttpResponse } from 'msw'
 import { expect, test, vi } from 'vitest'
 
 import { resetMailMoveQueueForTest } from '@/lib/mailMoveQueue'
-import { record, renderMail, unreadCounts } from '@/test/kits/mail/testkit-b4'
+import { openMailMore, record, renderMail, unreadCounts } from '@/test/kits/mail/testkit-b4'
 import type { EmailMessageSummary } from '@/types/mailMessage'
 import type { MailListView } from '@/types/mailSettings'
 
@@ -326,15 +326,25 @@ test('펼침에서 연 다른 메일함 메일(보낸편지함 회신)은 읽기
   await user.click(await within(children).findByTestId('mail-row-open-conv-3'))
   await waitFor(() => expect(location()).toMatch(/messageId=3(&|$)/))
   // 받은편지함 메일 — 지금 보기의 작업이 모두 있다.
-  expect(await screen.findByTestId('mail-archive')).toBeInTheDocument()
-  expect(screen.getByTestId('mail-move')).toBeInTheDocument()
-  expect(screen.getByTestId('mail-category')).toBeInTheDocument()
+  await screen.findByTestId('mail-more')
+  let more = await openMailMore(user)
+  expect(await within(more).findByTestId('mail-archive')).toBeInTheDocument()
+  expect(within(more).getByTestId('mail-move')).toBeInTheDocument()
+  expect(within(more).getByTestId('mail-category')).toBeInTheDocument()
+  await user.keyboard('{Escape}')
   // 보낸편지함 회신 — 보낸편지함 메일처럼 삭제만(서버가 보관·옮기기를 거절한다), 받은편지함 분류도 없다.
   await user.click(within(screen.getByTestId('mail-conv-children-3')).getByTestId('mail-row-open-4'))
   await waitFor(() => expect(location()).toMatch(/messageId=4(&|$)/))
-  await waitFor(() => expect(screen.queryByTestId('mail-archive')).not.toBeInTheDocument())
+  // 메일이 바뀐 뒤의 더보기 — 항목이 바뀌므로 다시 열어 본다.
+  await waitFor(async () => {
+    if (!screen.queryByTestId('mail-more-menu')) await openMailMore(user)
+    expect(screen.queryByTestId('mail-archive')).not.toBeInTheDocument()
+  })
+  more = screen.getByTestId('mail-more-menu')
+  expect(within(more).getByTestId('mail-mark-unread')).toBeInTheDocument()
   expect(screen.queryByTestId('mail-move')).not.toBeInTheDocument()
   expect(screen.queryByTestId('mail-category')).not.toBeInTheDocument()
+  await user.keyboard('{Escape}')
   expect(screen.getByTestId('mail-trash')).toBeInTheDocument()
 })
 
@@ -438,6 +448,7 @@ test('읽은 대화의 대표를 읽기 창에서 안 읽음으로 표시하면 
   const { user } = renderMail('/mail/1', { handlers: srv.handlers })
   await user.click(await screen.findByTestId('mail-row-open-3'))
   expect(screen.queryByTestId('mail-unread-bar-3')).not.toBeInTheDocument()
+  await openMailMore(user)
   await user.click(await screen.findByTestId('mail-mark-unread'))
   await waitFor(() => expect(srv.unreads.calls).toHaveLength(1))
   expect(await screen.findByTestId('mail-unread-bar-3')).toBeInTheDocument()

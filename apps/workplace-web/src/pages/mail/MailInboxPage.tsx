@@ -1,6 +1,6 @@
 import { useQueryClient } from '@tanstack/react-query'
-import { Archive, ArchiveRestore, Check, FolderInput, Forward, Inbox, Loader2, Mail, MailOpen, MailX, Maximize2, Minimize2, Moon, RefreshCw, Reply, ReplyAll, SearchX, Send, Star, Sun, Tag, Trash2, X, ZoomIn } from 'lucide-react'
-import { type ReactNode, useEffect, useMemo, useRef, useState } from 'react'
+import { Archive, ArchiveRestore, Check, ChevronDown, FolderInput, Forward, Inbox, Loader2, Mail, MailOpen, MailX, Maximize2, Minimize2, Moon, MoreHorizontal, Paperclip, RefreshCw, Reply, ReplyAll, SearchX, Send, Star, Sun, Tag, Trash2, ZoomIn } from 'lucide-react'
+import { Fragment, type ReactNode, useEffect, useId, useMemo, useRef, useState } from 'react'
 import { Link, Navigate, useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { toast } from 'sonner'
 
@@ -20,6 +20,7 @@ import { MailConfidentialBadge } from '@/components/mail/MailConfidentialBadge'
 import { useMailLoadErrorProps } from '@/components/mail/mailLoadError'
 import { useHideTabBar } from '@/components/mobile/MobileChromeContext'
 import { MobileEmptyState } from '@/components/mobile/MobileEmptyState'
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuSub, DropdownMenuSubContent, DropdownMenuSubTrigger, DropdownMenuTrigger } from '@/components/overlay/dropdown-menu'
 import { ResultStatus } from '@/components/ResultStatus'
 import { CopyLinkButton } from '@/components/share/CopyLinkButton'
 import { rowLinkActions } from '@/components/share/shareSheetActions'
@@ -52,6 +53,7 @@ import { hasOpenMark, parseId } from '@/lib/historyParam'
 import { forwardAttachments } from '@/lib/mailComposeAttachments'
 import { confidentialDisplaySubject, mailDisplaySubject } from '@/lib/mailConfidentialSubject'
 import { conversationUnread, expandRow, expandRowIds, isConversationRow, pruneExpanded, shouldGroup } from '@/lib/mailConversation'
+import { splitMailDetailActions } from '@/lib/mailDetailActions'
 import { formatMailHeaderTime } from '@/lib/mailDetailTime'
 import { mailDragEnabled, mailDragItemsFor } from '@/lib/mailDnd'
 import { folderRangeDays } from '@/lib/mailFolders'
@@ -78,16 +80,15 @@ import { getMessage, getViewUnreadCount, type MailViewScope } from '../../api/ma
 import { FileTypeIcon } from '../../components/drive/FileTypeIcon'
 import { ConversationRow } from '../../components/mail/ConversationRow'
 import { MailCalendarInviteCard } from '../../components/mail/MailCalendarInviteCard'
-import { MailCategoryMenu, MailCategorySheet, type MailCategoryState } from '../../components/mail/MailCategoryMenu'
+import { MailCategoryItems, MailCategorySheet, type MailCategoryState } from '../../components/mail/MailCategoryMenu'
 import { type ComposeDraft, useMailCompose, useMailComposeLayout } from '../../components/mail/MailComposeContext'
 import { MailComposePaneSlot } from '../../components/mail/MailComposePaneSlot'
 import { useMailDragSource } from '../../components/mail/MailDnd'
 import { MailMarkAllReadDialog } from '../../components/mail/MailMarkAllReadDialog'
-import { MailMoveMenu, MailMoveTargetSheet } from '../../components/mail/MailMoveMenu'
-import { type MailRowMenuHandlers } from '../../components/mail/MailRowContextMenu'
+import { MAIL_MOVE_MENU_CONTENT_CLASS, MailMoveTargetItems, MailMoveTargetSheet } from '../../components/mail/MailMoveMenu'
+import { type MailRowMenuHandlers, PermanentDeleteItem } from '../../components/mail/MailRowContextMenu'
 import { MailSelectionBar } from '../../components/mail/MailSelectionBar'
 import {
-  MailPermanentDeleteButton,
   MailPermanentDeleteDialog,
   MailPermanentDeleteMenuItem,
   MailTrashEmptyRow,
@@ -131,7 +132,7 @@ import {
   type MailIssueDraft,
   toCategoryState,
 } from '../../types/mailMessage'
-import { MailBodyZoomControls } from './MailBodyZoomControls'
+import { MailZoomBar, type ZoomBarFocusHandle } from './MailBodyZoomControls'
 import { MailDraftsPage } from './MailDraftsPage'
 import { mailListEmptyCopy } from './mailEmptyCopy'
 import { MAIL_DETAIL_PARAM } from './mailHistory'
@@ -313,6 +314,36 @@ function AttachmentList({
 }
 
 /**
+ * 데스크톱 더보기의 AI 항목(WP-2278) — AI 답장 초안·AI 이슈 생성이 같은 모양을 쓴다.
+ * 평소엔 AiLabel(✨), 진행 중엔 꺼지고 크기 클래스 없는 Loader2 + 「…중」 글자(디자인 시스템 §7.2 AI 액션 트리거).
+ */
+function AiMoreMenuItem({
+  testId,
+  pending,
+  label,
+  pendingLabel,
+  onSelect,
+}: {
+  testId: string
+  pending: boolean
+  label: string
+  pendingLabel: string
+  onSelect: () => void
+}) {
+  return (
+    <DropdownMenuItem data-testid={testId} disabled={pending} onSelect={onSelect}>
+      {pending ? (
+        <>
+          <Loader2 className="animate-spin" aria-hidden /> {pendingLabel}
+        </>
+      ) : (
+        <AiLabel>{label}</AiLabel>
+      )}
+    </DropdownMenuItem>
+  )
+}
+
+/**
  * 상세 칸의 숨은 구역 헤딩(WP-1889) — 스크린리더가 헤딩 탐색으로 상세 칸에 닿게 한다.
  * 내용이 열리면 본문 제목 h2 가 대신하므로 칸 바깥 한 곳이 아니라 빈·로딩·오류 분기마다 둔다.
  */
@@ -447,8 +478,17 @@ function MessageDetailPanel({
   // 원본 보기는 해당 메시지에만 유효 — id 로 기억해 다른 메일을 열면 effect 없이 다크 기본값으로 돌아간다.
   const darkHtml = useMailDarkHtml(showsHtml ? rawHtml : null)
   const [originalShownId, setOriginalShownId] = useState<number | null>(null)
+  // WP-2278 데스크톱 첨부 칩 펼침 — 펼친 메일 id 로 든다. 다른 메일을 열면 id 가 달라져 effect 없이 다시 접힌다. 훅 순서 고정을 위해 조기 return 앞에 둔다.
+  const [attachOpenId, setAttachOpenId] = useState<number | null>(null)
+  const attachListId = useId()
   const darkened = showsHtml && darkHtml !== rawHtml
   const showOriginal = darkened && originalShownId === messageId
+  // WP-2278 더보기 단추 — 「완전히 삭제」 확인 창이 닫힐 때 초점이 돌아갈 곳(메뉴 항목은 메뉴와 함께 사라진다). 조기 return 앞(훅 순서 고정).
+  const moreTriggerRef = useRef<HTMLButtonElement>(null)
+  // 더보기 「본문 확대」로 메뉴가 닫히는 중인가 — 닫힘 뒤 초점을 ⋯ 대신 막대의 확대 단추로 옮길 때 쓴다.
+  const focusZoomBarRef = useRef(false)
+  // 데스크톱 확대 막대에서 켜진 단추(+ → − → 비율) — 위 경우 초점을 받는다(200% 에서는 + 가 꺼져 −).
+  const zoomFocusRef = useRef<ZoomBarFocusHandle>(null)
   // WP-2276 본문 확대 — 비율과 모바일 확대 막대 열림을 메일별 상태 하나로 둔다(저장·기억 없음).
   // 모바일 ⋯ 메뉴는 항목을 누르면 닫혀서 막대는 본문 위에 따로 연다.
   const [zoom, setZoom] = useState<{ id: number | null; pct: number; barOpen: boolean }>({ id: null, pct: MAIL_ZOOM_DEFAULT, barOpen: false })
@@ -462,7 +502,7 @@ function MessageDetailPanel({
   const textZoomStyle = zoomPct === MAIL_ZOOM_DEFAULT ? undefined : { zoom: zoomFactor(zoomPct) }
   // WP-65 본문 인라인 이미지(cid:)를 data URI 로 치환 — 다크 변환 결과(또는 원본 보기 시 원문)에 적용
   const { html: bodyHtml, inlinedIds } = useInlineMailHtml(showOriginal ? rawHtml : darkHtml, attachments, showsHtml)
-  // 보일 본문이 있는가 — 확대 단추(데스크톱)·「본문 확대」 메뉴(모바일)를 이때만 둔다.
+  // 보일 본문이 있는가 — 「본문 확대」 메뉴 항목(데스크톱 더보기·모바일 ⋯)을 이때만 둔다.
   const hasBody = Boolean((showsHtml && bodyHtml) || detail?.bodyText)
   // WP-70 본문 cid 로 표시되는 인라인 이미지(서명 로고 등)는 첨부 목록에서 뺀다. 매칭되지 않았거나 조회에 실패한 첨부는
   // 그대로 표시 — 본문에서도 목록에서도 사라지지 않게.
@@ -583,9 +623,31 @@ function MessageDetailPanel({
       이슈로 만듦: {linked.data.issueKey}
     </span>
   ) : null
+  // WP-2278 데스크톱 첨부 — 「첨부 n개 ▾」 칩 한 개로 접어 두고, 누르면 아래에 첨부 목록을 펼친다(동작 줄·본문을 밀어내지 않게).
+  const attachOpen = attachOpenId === detail.id
   const attachmentList =
     listedAttachments.length > 0 ? (
-      <AttachmentList attachments={listedAttachments} onPreview={attachmentViewer.onPreview} />
+      <>
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          className="mt-2"
+          data-testid="mail-attachments-toggle"
+          aria-expanded={attachOpen}
+          aria-controls={attachOpen ? attachListId : undefined}
+          onClick={() => setAttachOpenId(attachOpen ? null : detail.id)}
+        >
+          <Paperclip aria-hidden />
+          {`첨부 ${listedAttachments.length}개`}
+          <ChevronDown aria-hidden className={cn('transition-transform', attachOpen && 'rotate-180')} />
+        </Button>
+        {attachOpen && (
+          <div id={attachListId}>
+            <AttachmentList attachments={listedAttachments} onPreview={attachmentViewer.onPreview} />
+          </div>
+        )}
+      </>
     ) : null
   const aiActions = aiAvailable && aiEnabled
   // WP-1341 열린 메일의 분류 상태 — 메뉴의 현재 값(✓)·되돌리기 항목·[되돌리기] 값.
@@ -599,6 +661,20 @@ function MessageDetailPanel({
   const headerTime = formatMailHeaderTime(detail.receivedAt ?? detail.sentAt)
   // WP-1741 별표 켜기/끄기 — 모바일 ⋯ 메뉴·데스크톱 툴바 단추가 같은 전환을 쓴다.
   const toggleFlag = () => onToggleFlag(detail.id, !detail.flagged)
+
+  // WP-2278 데스크톱 동작 줄 — 밖/더보기 나눔. 본문 확대 항목은 막대가 닫혀 있을 때만(열려 있으면 눌러도 바뀌는 것이 없다).
+  const { outside: outsideActions, more: moreActions } = splitMailDetailActions({
+    archive: !!moveActions?.avail.archive,
+    move: !!moveActions?.avail.move,
+    trash: !!moveActions?.avail.trash,
+    restore: !!moveActions?.avail.restore,
+    permanentDelete: !!moveActions?.permanentDelete,
+    category: !!onChangeCategory,
+    zoom: hasBody && !zoomBarOpen,
+    ai: !!aiActions,
+  })
+  // 더보기 안 항목이 진행 중인가 — 메뉴가 닫혀도 ⋯ 자리에서 진행을 알린다(AI 초안·AI 이슈·완전히 삭제).
+  const morePending = aiDraftPending || issueDraftPending || !!moveActions?.permanentDelete?.pending
 
   // WP-400 모바일 — 첫 화면에 본문이 보이게 메타를 접고, 액션은 하단 고정 바·⋯ 메뉴로 옮긴다(데스크톱은 아래 원래 마크업).
   if (isMobile) {
@@ -648,14 +724,7 @@ function MessageDetailPanel({
     const htmlBody = showsHtml && bodyHtml
     const mobileBody = (
       <div data-testid="mail-body-slot" className={cn(htmlBody && 'flex h-[calc(100cqh-1rem)] min-h-[300px] flex-col')}>
-        {zoomBarOpen && (
-          <div data-testid="mail-zoom-bar" className="sticky top-0 z-10 mb-2 flex shrink-0 items-center justify-between rounded-md border bg-muted px-1">
-            <MailBodyZoomControls pct={zoomPct} onChange={setZoomPct} />
-            <Button type="button" variant="ghost" size="sm" data-testid="mail-zoom-bar-close" aria-label="본문 확대 닫기" onClick={() => setZoomBarOpen(false)}>
-              <X aria-hidden />
-            </Button>
-          </div>
-        )}
+        {zoomBarOpen && <MailZoomBar pct={zoomPct} onChange={setZoomPct} onClose={() => setZoomBarOpen(false)} />}
         {mobileBodyContent}
       </div>
     )
@@ -844,154 +913,191 @@ function MessageDetailPanel({
         {detail.bccAddresses && (
           <div className="mt-0.5 text-xs text-muted-foreground">숨은참조: {detail.bccAddresses}</div>
         )}
-        {/* 답장/전체답장/전달 버튼 — shadcn Button으로 앱 전체 버튼 스타일 일관성 유지.
-            좁은 상세(lg 1024 등)에서 버튼이 상세 폭을 넘지 않게 줄바꿈한다. */}
-        <div className="mt-2 flex flex-wrap gap-2">
-          <Button
-            variant="outline"
-            size="sm"
-            data-testid="mail-reply"
-            onClick={() => onReply(detail)}
-          >
+        {/* WP-2278 동작 줄 — 밖에는 답장·전체답장·전달·별표·삭제(휴지통 보기는 되살리기)만 두고 나머지는 ⋯ 더보기 메뉴로 접는다.
+            무엇을 어디에 둘지는 splitMailDetailActions 가 정한다. 좁은 칸에서 잘리지 않게 flex-wrap 은 남긴다. */}
+        <div className="mt-2 flex flex-wrap items-center gap-2">
+          <Button variant="outline" size="sm" data-testid="mail-reply" onClick={() => onReply(detail)}>
             <Reply className="h-3.5 w-3.5" /> 답장
           </Button>
-          <Button
-            variant="outline"
-            size="sm"
-            data-testid="mail-reply-all"
-            onClick={() => onReplyAll(detail)}
-          >
+          <Button variant="outline" size="sm" data-testid="mail-reply-all" onClick={() => onReplyAll(detail)}>
             <ReplyAll className="h-3.5 w-3.5" /> 전체답장
           </Button>
-          <Button
-            variant="outline"
-            size="sm"
-            data-testid="mail-forward"
-            onClick={() => onForward(detail)}
-          >
+          <Button variant="outline" size="sm" data-testid="mail-forward" onClick={() => onForward(detail)}>
             <Forward className="h-3.5 w-3.5" /> 전달
           </Button>
-          {/* WP-187 안 읽음으로 표시(데스크톱) — 형제 버튼처럼 아이콘+글자(모바일 ⋯ 메뉴와 같은 문구).
-              누르면 상세가 닫힌다(열린 상세가 재조회되면 다시 읽음 처리되므로). 모바일은 위에서 따로 그려 여기 오지 않는다. */}
-          <Button
-            variant="outline"
-            size="sm"
-            data-testid="mail-mark-unread"
-            title="안 읽음으로 표시"
-            onClick={onMarkUnread}
-          >
-            <Mail className="h-3.5 w-3.5" /> 안 읽음
-          </Button>
-          {/* WP-1741 별표 — 「안 읽음」 뒤. 글자가 상태를 말한다(「별표」/「별표 해제」). 상세는 닫지 않는다. */}
-          <Button
-            variant="outline"
-            size="sm"
-            data-testid="mail-flag"
-            onClick={toggleFlag}
-          >
+          {/* WP-1741 별표 — 글자가 상태를 말한다(「별표」/「별표 해제」). 상세는 닫지 않는다. */}
+          <Button variant="outline" size="sm" data-testid="mail-flag" onClick={toggleFlag}>
             <Star className={cn('h-3.5 w-3.5', detail.flagged && 'fill-current text-warning')} />
             {detail.flagged ? '별표 해제' : '별표'}
           </Button>
-          {/* WP-962 보관·옮기기·삭제 — 누르면 상세가 닫히고 목록에서 빠진다(실행 취소 토스트). 보낸편지함에선 삭제만 있다(WP-2625, 판정을 따름). */}
-          {moveActions?.avail.archive && (
-            <Button variant="outline" size="sm" data-testid="mail-archive" onClick={moveActions.onArchive}>
-              <Archive className="h-3.5 w-3.5" /> 보관
-            </Button>
-          )}
-          {moveActions?.avail.move && (
-            <MailMoveMenu
-              targets={moveActions.targets}
-              onPick={moveActions.onMove}
-              align="start"
-              trigger={
-                <Button variant="outline" size="sm" data-testid="mail-move">
-                  <FolderInput className="h-3.5 w-3.5" /> 옮기기
-                </Button>
-              }
-            />
-          )}
-          {/* WP-1341 분류 바꾸기 — 「옮기기」 뒤. 나에게만 적용된다. */}
-          {onChangeCategory && (
-            <MailCategoryMenu current={categoryState} onPick={(c) => onChangeCategory(detail.id, c, categoryState)} />
-          )}
-          {moveActions?.avail.trash && (
+          {/* WP-962 삭제 — 누르면 상세가 닫히고 목록에서 빠진다(실행 취소 토스트). 보낸편지함에선 삭제만 있다(WP-2625, 판정을 따름). */}
+          {outsideActions.includes('trash') && (
             <Button
               variant="outline"
               size="sm"
               data-testid="mail-trash"
               className="text-destructive hover:text-destructive"
-              onClick={moveActions.onTrash}
+              onClick={moveActions?.onTrash}
             >
               <Trash2 className="h-3.5 w-3.5" /> 삭제
             </Button>
           )}
-          {/* WP-1681 휴지통 보기 — 보관·옮기기·삭제 대신 되살리기. 누르면 상세가 닫히고 목록에서 빠진다(실행 취소 토스트). */}
-          {moveActions?.avail.restore && (
-            <Button variant="outline" size="sm" data-testid="mail-restore" onClick={moveActions.onRestore}>
+          {/* WP-1681 휴지통 보기 — 삭제 자리에 되살리기. 누르면 상세가 닫히고 목록에서 빠진다(실행 취소 토스트). */}
+          {outsideActions.includes('restore') && (
+            <Button variant="outline" size="sm" data-testid="mail-restore" onClick={moveActions?.onRestore}>
               <ArchiveRestore className="h-3.5 w-3.5" /> 되살리기
             </Button>
           )}
-          {/* WP-1682 완전히 삭제 — 「되살리기」 바로 뒤, 빨간 outline. 확인 창을 거쳐 메일 서버에서도 지운다. */}
-          {moveActions?.permanentDelete && (
-            <MailPermanentDeleteButton
-              state={moveActions.permanentDelete.state}
-              pending={moveActions.permanentDelete.pending}
-              onClick={() => moveActions.permanentDelete?.onRequest(detail.subject)}
-            />
-          )}
-          {/* AI 답장 초안 버튼 — 비서 있고 AI 사용 계정에서만 노출. AI 액션 트리거 버튼 — 일반 outline 버튼 + AiLabel(✨), 진행 중엔 스피너로 교체(디자인시스템 §7.2 「AI 액션 트리거 버튼」). */}
-          {aiActions && (
-            <Button
-              variant="outline"
-              size="sm"
-              data-testid="mail-ai-reply-draft"
-              disabled={aiDraftPending}
-              onClick={() => onAiReplyDraft(detail)}
+          {/* WP-2278 ⋯ 더보기 — 항목 순서는 splitMailDetailActions 의 more 를 따른다. 메뉴 항목을 누르면 메뉴가 닫히고 기존과 같은 동작이 간다.
+              옮기기·분류 바꾸기는 하위 메뉴(Radix Sub)다. */}
+          <DropdownMenu modal={false}>
+            <DropdownMenuTrigger asChild>
+              {/* 진행 중 표시(리뷰 반영) — AI 답장 초안·AI 이슈 생성·완전히 삭제는 메뉴가 닫힌 뒤에도 오래 걸린다. 항목은 닫힌 메뉴 안에 있어
+                  보이지 않으므로 ⋯ 자리를 스피너로 바꾸고 aria-busy 로 알린다(눌러 열면 항목에 「…중」이 보인다). */}
+              <Button
+                ref={moreTriggerRef}
+                variant="outline"
+                size="icon-sm"
+                data-testid="mail-more"
+                aria-label="더보기"
+                title="더보기"
+                aria-busy={morePending || undefined}
+              >
+                {morePending ? <Loader2 className="animate-spin" aria-hidden /> : <MoreHorizontal aria-hidden />}
+              </Button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent
+              align="end"
+              data-testid="mail-more-menu"
+              onClick={(e) => e.stopPropagation()}
+              // 「본문 확대」로 닫힐 때는 초점을 ⋯ 로 돌려주지 않고 새로 열린 막대의 켜진 확대 막대 단추로 옮긴다 — 키보드 사용자가 바로 +/− 를 쓰게(리뷰 반영).
+              onCloseAutoFocus={(e) => {
+                if (!focusZoomBarRef.current) return
+                focusZoomBarRef.current = false
+                // 받을 단추가 아직 없으면 Radix 기본(⋯ 로 복귀)에 맡긴다.
+                if (!zoomFocusRef.current) return
+                e.preventDefault()
+                zoomFocusRef.current.focus()
+              }}
             >
-              {aiDraftPending ? (
-                <>
-                  <Loader2 className="animate-spin" aria-hidden />
-                  초안 작성 중…
-                </>
-              ) : (
-                <AiLabel>AI 답장 초안</AiLabel>
-              )}
-            </Button>
-          )}
-          {/* AI 이슈 생성 버튼 — 비서 있고 AI 사용 계정에서만 노출. #520. AI 액션 트리거 버튼 — 일반 outline 버튼 + AiLabel(✨), 진행 중엔 스피너로 교체(디자인시스템 §7.2 「AI 액션 트리거 버튼」). */}
-          {aiActions && (
-            <Button
-              variant="outline"
-              size="sm"
-              data-testid="mail-ai-issue"
-              disabled={issueDraftPending}
-              onClick={() => onAiIssue(detail)}
-            >
-              {issueDraftPending ? (
-                <>
-                  <Loader2 className="animate-spin" aria-hidden />
-                  이슈 작성 중…
-                </>
-              ) : (
-                <AiLabel>AI 이슈 생성</AiLabel>
-              )}
-            </Button>
-          )}
-          {/* WP-2276 본문 확대·축소 — 본문(HTML·텍스트)이 있을 때만. */}
-          {hasBody && (
-            <MailBodyZoomControls pct={zoomPct} onChange={setZoomPct} />
-          )}
+              {moreActions.map((id) => {
+                switch (id) {
+                  case 'markUnread':
+                    // WP-187 안 읽음으로 표시 — 누르면 상세가 닫힌다(열린 상세가 재조회되면 다시 읽음 처리되므로).
+                    return (
+                      <DropdownMenuItem key={id} data-testid="mail-mark-unread" onSelect={onMarkUnread}>
+                        <Mail aria-hidden /> 안 읽음으로 표시
+                      </DropdownMenuItem>
+                    )
+                  case 'archive':
+                    return (
+                      <DropdownMenuItem key={id} data-testid="mail-archive" onSelect={moveActions?.onArchive}>
+                        <Archive aria-hidden /> 보관
+                      </DropdownMenuItem>
+                    )
+                  case 'move':
+                    return moveActions ? (
+                      <DropdownMenuSub key={id}>
+                        <DropdownMenuSubTrigger data-testid="mail-move">
+                          <FolderInput aria-hidden /> 옮기기
+                        </DropdownMenuSubTrigger>
+                        <DropdownMenuSubContent data-testid="mail-move-menu" className={MAIL_MOVE_MENU_CONTENT_CLASS}>
+                          <MailMoveTargetItems targets={moveActions.targets} onPick={moveActions.onMove} />
+                        </DropdownMenuSubContent>
+                      </DropdownMenuSub>
+                    ) : null
+                  case 'category':
+                    // WP-1341 분류 바꾸기 — 나에게만 적용된다.
+                    return onChangeCategory ? (
+                      <DropdownMenuSub key={id}>
+                        <DropdownMenuSubTrigger data-testid="mail-category">
+                          <Tag aria-hidden /> 분류 바꾸기
+                          {/* 지금 분류를 항목 옆에 보인다 — 동작 줄의 「분류: ○○」 단추가 빠져 펼치지 않고도 분류를 알 수 있게(리뷰 반영). */}
+                          {categoryState.aiCategory && (
+                            <span data-testid="mail-category-current" className="ml-auto pl-3 text-xs text-muted-foreground">
+                              {categoryState.aiCategory}
+                            </span>
+                          )}
+                        </DropdownMenuSubTrigger>
+                        <DropdownMenuSubContent data-testid="mail-category-menu" className="w-56">
+                          <MailCategoryItems current={categoryState} onPick={(c) => onChangeCategory(detail.id, c, categoryState)} />
+                        </DropdownMenuSubContent>
+                      </DropdownMenuSub>
+                    ) : null
+                  case 'zoom':
+                    // WP-2276 본문 확대 — 메뉴가 닫히므로 본문 위에 확대 막대를 연다(막대가 열려 있으면 항목이 빠진다).
+                    return (
+                      <DropdownMenuItem
+                        key={id}
+                        data-testid="mail-zoom-menu"
+                        onSelect={() => {
+                          focusZoomBarRef.current = true
+                          setZoomBarOpen(true)
+                        }}
+                      >
+                        <ZoomIn aria-hidden /> 본문 확대
+                      </DropdownMenuItem>
+                    )
+                  case 'aiReplyDraft':
+                    return (
+                      <AiMoreMenuItem
+                        key={id}
+                        testId="mail-ai-reply-draft"
+                        pending={aiDraftPending}
+                        label="AI 답장 초안"
+                        pendingLabel="초안 작성 중…"
+                        onSelect={() => onAiReplyDraft(detail)}
+                      />
+                    )
+                  case 'aiIssue':
+                    return (
+                      <AiMoreMenuItem
+                        key={id}
+                        testId="mail-ai-issue"
+                        pending={issueDraftPending}
+                        label="AI 이슈 생성"
+                        pendingLabel="이슈 작성 중…"
+                        onSelect={() => onAiIssue(detail)}
+                      />
+                    )
+                  case 'permanentDelete':
+                    // WP-1682 완전히 삭제 — 파괴적 항목이라 구분선 아래 맨 끝. 확인 창을 거쳐 메일 서버에서도 지운다.
+                    return moveActions?.permanentDelete ? (
+                      <Fragment key={id}>
+                        <DropdownMenuSeparator />
+                        <PermanentDeleteItem subject={detail.subject} permanentDelete={moveActions.permanentDelete} testId="mail-permanent-delete" returnFocusTo={moreTriggerRef} />
+                      </Fragment>
+                    ) : null
+                  default:
+                    return null
+                }
+              })}
+            </DropdownMenuContent>
+          </DropdownMenu>
           {/* WP-1234 🔗 — 동작 줄 끝. 이 메일 링크를 바로 복사한다. */}
           {shareTarget && <CopyLinkButton target={shareTarget} className="size-8" />}
         </div>
         {attachmentList}
       </div>
-      <div className="flex-1 p-4">
+      <div className="flex flex-1 flex-col p-4">
+        {/* WP-2278 본문 확대 막대 — 더보기 「본문 확대」로 열고 ×로 닫는다(닫아도 비율은 유지). 모바일과 같은 막대. */}
+        {zoomBarOpen && (
+          <MailZoomBar
+            pct={zoomPct}
+            onChange={setZoomPct}
+            onClose={() => {
+              setZoomBarOpen(false)
+              // × 로 막대가 사라지면 초점이 body 로 떨어진다 — 막대를 열었던 ⋯ 더보기(막대와 무관하게 남는다)로 돌려준다.
+              moreTriggerRef.current?.focus()
+            }}
+            focusRef={zoomFocusRef}
+          />
+        )}
         {/* WP-986 일정 초대 카드 — 헤더와 본문 사이(초대 메일일 때만). */}
         {inviteCard && <div className="mb-4">{inviteCard}</div>}
         {/* HTML 우선(showsHtml), 없으면 text(WP-1725). */}
         {showsHtml && bodyHtml ? (
-          <div className="flex h-full flex-col gap-2">
+          <div className="flex min-h-0 flex-1 flex-col gap-2">
             {darkened && (
               <Button
                 type="button"

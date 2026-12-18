@@ -10,7 +10,7 @@ import { afterEach, expect, test, vi } from 'vitest'
 
 import { UNDO_DELETE_DELAY_MS } from '@/lib/deleteWithUndo'
 import { resetMailMoveQueueForTest } from '@/lib/mailMoveQueue'
-import { record, renderMail, unreadCounts } from '@/test/kits/mail/testkit-b4'
+import { openMailMore, record, renderMail, unreadCounts } from '@/test/kits/mail/testkit-b4'
 import type { MailMoveRequest, MailMoveResponse } from '@/types/mailFolder'
 import type { EmailMessageSummary } from '@/types/mailMessage'
 
@@ -151,11 +151,12 @@ test('row move menu per mail folder id/role — inbox mail has no 받은편지�
 
 test('deep-linked mail outside the flagged list — no 보관·옮기기·삭제 (no fallback to every target)', async () => {
   const server = flaggedServer(ROWS)
-  renderMail('/mail/1?flagged=true&messageId=99', {
+  const { user } = renderMail('/mail/1?flagged=true&messageId=99', {
     handlers: [...server.handlers, http.get('/api/v1/mail/messages/99', () => HttpResponse.json(detail({ id: 99, seen: true, flagged: false })))],
   })
   await screen.findByTestId('mail-row-10')
   await screen.findByTestId('mail-flag')
+  await openMailMore(user)
   for (const id of ['mail-archive', 'mail-move', 'mail-trash']) expect(screen.queryByTestId(id)).not.toBeInTheDocument()
 })
 
@@ -171,6 +172,7 @@ test('open mail unstarred out of the list keeps its own folder actions (snapshot
   await waitFor(() => expect(screen.queryByTestId('mail-row-11')).not.toBeInTheDocument())
   await waitFor(() => expect(server.list.calls.length).toBeGreaterThan(1))
   // 보관 메일 그대로 — 보관은 없고 옮기기·삭제는 있다(별표 보기 전체 범위로 떨어지지 않는다).
+  await openMailMore(user)
   expect(screen.queryByTestId('mail-archive')).not.toBeInTheDocument()
   expect(screen.getByTestId('mail-move')).toBeInTheDocument()
   expect(screen.getByTestId('mail-trash')).toBeInTheDocument()
@@ -213,9 +215,12 @@ test('archive from the reading pane in the flagged view: pending row and pane sh
     handlers: [...server.handlers, moves.handler, http.get('/api/v1/mail/messages/10', () => HttpResponse.json(detail({ id: 10, seen: true, flagged: true })))],
   })
   const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime })
+  await screen.findByTestId('mail-more')
+  await openMailMore(user)
   await user.click(await screen.findByTestId('mail-archive'))
   expect(await screen.findByText('보관했습니다')).toBeInTheDocument()
   expect(screen.getByTestId('mail-row-folder-10')).toHaveTextContent('보관')
+  await openMailMore(user)
   expect(screen.queryByTestId('mail-archive')).not.toBeInTheDocument()
   expect(screen.queryByTestId('mail-row-archive-10')).not.toBeInTheDocument()
   // 보관 메일처럼 옮기기는 받은편지함으로 돌릴 수 있다.
@@ -223,6 +228,7 @@ test('archive from the reading pane in the flagged view: pending row and pane sh
 
   await user.click(screen.getByRole('button', { name: '실행 취소' }))
   await waitFor(() => expect(screen.getByTestId('mail-row-folder-10')).toHaveTextContent('받은편지함'))
+  await openMailMore(user)
   expect(screen.getByTestId('mail-archive')).toBeInTheDocument()
   expect(screen.getByTestId('mail-row-archive-10')).toBeInTheDocument()
   await act(() => vi.advanceTimersByTimeAsync(UNDO_DELETE_DELAY_MS))
@@ -260,7 +266,7 @@ async function archiveSnapshotRow(closeDetail: boolean) {
       window.history.pushState(null, '', '/mail/1?flagged=true&unread=true')
       window.dispatchEvent(new PopStateEvent('popstate'))
     })
-    await waitFor(() => expect(screen.queryByTestId('mail-archive')).not.toBeInTheDocument())
+    await waitFor(() => expect(screen.queryByTestId('mail-more')).not.toBeInTheDocument())
   }
   await user.click(await screen.findByTestId('mail-row-archive-10'))
   expect(screen.getByTestId('mail-row-folder-10')).toHaveTextContent('보관')
@@ -272,6 +278,8 @@ async function archiveSnapshotRow(closeDetail: boolean) {
   // 서버 목록(안 읽은 메일만)엔 없고 스냅샷으로만 보이는 행 — 옮긴 뒤에도 목적지(보관)로 남는다.
   expect(screen.getByTestId('mail-row-folder-10')).toHaveTextContent('보관')
   expect(screen.queryByTestId('mail-row-archive-10')).not.toBeInTheDocument()
+  // 상세가 열려 있으면 더보기에도 보관이 없다(상세를 닫았으면 더보기 자체가 없다).
+  if (screen.queryByTestId('mail-more')) await openMailMore(user)
   expect(screen.queryByTestId('mail-archive')).not.toBeInTheDocument()
 }
 

@@ -1,4 +1,4 @@
-// WP-1682 휴지통 메일 「완전히 삭제」·「휴지통 비우기」 화면 조각 — 목록 위 비우기 줄, 두 확인 창, 상세 단추(데스크톱)·⋯ 메뉴 항목(휴대폰).
+// WP-1682 휴지통 메일 「완전히 삭제」·「휴지통 비우기」 화면 조각 — 목록 위 비우기 줄, 두 확인 창, ⋯ 메뉴 항목(휴대폰 상세; 데스크톱 상세는 더보기 메뉴가 직접 그린다).
 // 메일함 화면(MailInboxPage)은 이 파일의 조각을 자리에 끼우고 상태만 넘긴다. 활성·이유·글자는 lib/mailTrashActions 의 순수 함수가 정한다.
 import { Loader2, Trash2 } from 'lucide-react'
 import { useRef, useState } from 'react'
@@ -9,8 +9,6 @@ import { DisabledReasonTooltip } from '@/components/ui/disabled-reason-tooltip'
 import { useStartTrashEmpty, useTrashCount, useTrashEmptyStatus } from '@/hooks/queries/useMailTrash'
 import { mailSubjectText } from '@/lib/mailSubject'
 import {
-  foldPendingReason,
-  PERMANENT_DELETE_PENDING_REASON,
   permanentDeleteConfirmBody,
   TRASH_COPY_NOTE,
   type TrashButtonState,
@@ -130,7 +128,7 @@ export function MailTrashEmptyRow({
 }
 
 /**
- * 한 통 「완전히 삭제」 확인 창 — 데스크톱 상세 단추와 휴대폰 ⋯ 메뉴가 같은 창을 연다(controlled — 메뉴 밖에서 연다).
+ * 한 통 「완전히 삭제」 확인 창 — 데스크톱 상세 더보기 항목·목록 행 우클릭 메뉴·휴대폰 ⋯ 메뉴가 같은 창을 연다(controlled — 메뉴 밖에서 연다).
  * pending 동안은 열린 채 「삭제」가 꺼진다. 닫기는 호출부가 처리가 끝날 때 한다.
  */
 export function MailPermanentDeleteDialog({
@@ -161,29 +159,6 @@ export function MailPermanentDeleteDialog({
       contentTestId="mail-permanent-delete-confirm"
       confirmTestId="mail-permanent-delete-confirm-ok"
     />
-  )
-}
-
-/** 데스크톱 상세 작업 줄의 「완전히 삭제」 — 「되살리기」 바로 뒤. 처리 중엔 스피너·비활성, 미지원이면 비활성 + 이유 툴팁. 늘 감싸 처리 중에도 단추가 다시 만들어지지 않는다(WP-1856). */
-export function MailPermanentDeleteButton({ state, pending, onClick }: { state: TrashButtonState; pending: boolean; onClick: () => void }) {
-  // 처리 중에도 같은 감싸개 안에 두어 초점이 유지된다.
-  const reason = foldPendingReason(state, pending, PERMANENT_DELETE_PENDING_REASON).reason
-  const button = (
-    <Button
-      variant="outline"
-      size="sm"
-      data-testid="mail-permanent-delete"
-      disabled={reason != null}
-      onClick={onClick}
-      className={DESTRUCTIVE_OUTLINE}
-    >
-      {pending ? <Loader2 aria-hidden className="h-3.5 w-3.5 animate-spin" /> : <Trash2 aria-hidden className="h-3.5 w-3.5" />} 완전히 삭제
-    </Button>
-  )
-  return (
-    <DisabledReasonTooltip reason={reason} label="완전히 삭제" data-testid="mail-permanent-delete-reason">
-      {button}
-    </DisabledReasonTooltip>
   )
 }
 

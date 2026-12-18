@@ -7,7 +7,7 @@ import { act, screen, waitFor } from '@testing-library/react'
 import { http, HttpResponse } from 'msw'
 import { afterEach, expect, test, vi } from 'vitest'
 
-import { record, renderMail } from '@/test/kits/mail/testkit-b4'
+import { openMailMore, record, renderMail } from '@/test/kits/mail/testkit-b4'
 import { testAuthValue } from '@/test/renderWithProviders'
 import type { EmailMessageSummary } from '@/types/mailMessage'
 
@@ -146,6 +146,8 @@ test('aiAvailable=false — 요약 카드·답장 초안 버튼이 없고 요약
   await wait(100)
   expect(sums.calls).toHaveLength(0)
   expect(screen.queryByTestId('mail-ai-summary')).not.toBeInTheDocument()
+  // 더보기 안에도 AI 항목이 없다.
+  await openMailMore(user)
   expect(screen.queryByTestId('mail-ai-reply-draft')).not.toBeInTheDocument()
 })
 
@@ -162,14 +164,18 @@ test('AI 답장 초안 — 생성 중엔 「초안 작성 중」 비활성, 응�
   const gate = new Promise<void>((r) => (release = r))
   const { user } = renderAi(undefined, [replyDraft('AI가 작성한 답장', gate)])
   await user.click(await screen.findByTestId('mail-row-7'))
+  await openMailMore(user)
   const btn = await screen.findByTestId('mail-ai-reply-draft')
   // 평상시엔 ✨ 표식(AiLabel) — 진행 중엔 ✨ 대신 스피너로 교체(§7.2 AI 액션 트리거 버튼).
   expect(btn.querySelector('svg.lucide-sparkles')).not.toBeNull()
   await user.click(btn)
-  await waitFor(() => expect(btn).toHaveTextContent('초안 작성 중…'))
-  expect(btn.querySelector('svg.lucide-loader-circle')).not.toBeNull()
-  expect(btn.querySelector('svg.lucide-sparkles')).toBeNull()
-  expect(btn).toBeDisabled()
+  // 항목을 누르면 메뉴가 닫힌다 — 진행 중 표시는 더보기를 다시 열어 본다.
+  await openMailMore(user)
+  const pending = await screen.findByTestId('mail-ai-reply-draft')
+  await waitFor(() => expect(pending).toHaveTextContent('초안 작성 중…'))
+  expect(pending.querySelector('svg.lucide-loader-circle')).not.toBeNull()
+  expect(pending.querySelector('svg.lucide-sparkles')).toBeNull()
+  expect(pending).toHaveAttribute('aria-disabled', 'true')
   release()
   expect(await screen.findByTestId('mail-compose-dock')).toBeInTheDocument()
   await waitFor(() => expect(screen.getByTestId('mail-composer-body')).toHaveTextContent('AI가 작성한 답장'))
@@ -179,6 +185,7 @@ test('AI 답장 초안의 HTML 특수문자는 이스케이프돼 글자 그대�
   // 「<b」처럼 태그로 읽힐 수 있는 꼴 — 이스케이프 없이 넣으면 '<' 뒤가 태그로 먹혀 글자가 사라진다.
   const { user } = renderAi(undefined, [replyDraft('조건은 a<b & c 입니다')])
   await user.click(await screen.findByTestId('mail-row-7'))
+  await openMailMore(user)
   await user.click(await screen.findByTestId('mail-ai-reply-draft'))
   await waitFor(() => expect(screen.getByTestId('mail-composer-body')).toHaveTextContent('조건은 a<b & c 입니다'))
 })
@@ -190,6 +197,7 @@ test('AI 답장 초안으로 연 답장은 본문 초안 끝에 초점이 있어
   )
   const { user } = renderAi(undefined, [send.handler, replyDraft('첫 줄\n둘째 줄')])
   await user.click(await screen.findByTestId('mail-row-7'))
+  await openMailMore(user)
   await user.click(await screen.findByTestId('mail-ai-reply-draft'))
   const body = await screen.findByTestId('mail-composer-body')
   await waitFor(() => expect(body).toHaveTextContent('둘째 줄'))
@@ -206,6 +214,7 @@ test('손대지 않은 AI 답장 초안은 ✕ 로 저장 없이 닫고, 고친 
   )
   const { user } = renderAi(undefined, [drafts.handler, replyDraft('AI가 작성한 답장')])
   await user.click(await screen.findByTestId('mail-row-7'))
+  await openMailMore(user)
   await user.click(await screen.findByTestId('mail-ai-reply-draft'))
   await waitFor(() => expect(screen.getByTestId('mail-composer-body')).toHaveTextContent('AI가 작성한 답장'))
   await user.click(screen.getByTestId('mail-compose-close'))
@@ -213,6 +222,7 @@ test('손대지 않은 AI 답장 초안은 ✕ 로 저장 없이 닫고, 고친 
   await wait(100)
   expect(drafts.calls).toHaveLength(0)
 
+  await openMailMore(user)
   await user.click(screen.getByTestId('mail-ai-reply-draft'))
   await waitFor(() => expect(screen.getByTestId('mail-composer-body')).toHaveTextContent('AI가 작성한 답장'))
   await user.click(screen.getByTestId('mail-composer-body'))

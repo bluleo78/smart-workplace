@@ -15,7 +15,7 @@ import { mailSettingsKey } from '@/hooks/queries/useMailSettings'
 import { forgetMailComposePopout, MAIL_COMPOSE_WINDOW_ID } from '@/lib/mailComposeChannel'
 import { composeSettingsHandler, fakeWindow, gate } from '@/test/kits/mail/compose-default'
 import { composeHostEl as hostEl, composeInPane as inPane, openReplyWithBody, paneDetailHandlers, paneMessages } from '@/test/kits/mail/compose-pane'
-import { record, renderMail } from '@/test/kits/mail/testkit-b4'
+import { openMailMore, record, renderMail } from '@/test/kits/mail/testkit-b4'
 import type { MailDraftSaveRequest } from '@/types/mailDraft'
 import type { MailComposeDefault } from '@/types/mailSettings'
 
@@ -295,6 +295,7 @@ test('기본값_WINDOW_여도_AI_답장_초안은_새_창을_열지_않고_우�
   const view = renderAiReply('WINDOW')
   await settingsLoaded(view, 'WINDOW')
   await view.user.click(await screen.findByTestId('mail-row-7'))
+  await openMailMore(view.user)
   await view.user.click(await screen.findByTestId('mail-ai-reply-draft'))
   await waitFor(() => expect(screen.getByTestId('mail-composer-body')).toHaveTextContent('AI 가 쓴 답장'))
   await expectDocked()
@@ -306,6 +307,7 @@ test('기본값_PANE_이면_AI_답장_초안은_읽기_자리에_열린다', asy
   const view = renderAiReply('PANE')
   await settingsLoaded(view, 'PANE')
   await view.user.click(await screen.findByTestId('mail-row-7'))
+  await openMailMore(view.user)
   await view.user.click(await screen.findByTestId('mail-ai-reply-draft'))
   await waitFor(() => expect(screen.getByTestId('mail-composer-body')).toHaveTextContent('AI 가 쓴 답장'))
   await waitFor(() => expect(inPane()).toBe(true))

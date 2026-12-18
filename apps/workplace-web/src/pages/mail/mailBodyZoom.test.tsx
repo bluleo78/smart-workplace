@@ -1,9 +1,9 @@
-// 메일 본문 확대·축소(WP-2276) — 데스크톱 동작 줄 − 비율 + 와 메일별 상태. 메일 모듈만 renderMail 로 띄운다.
+// 메일 본문 확대·축소(WP-2276) — 더보기(WP-2278) 「본문 확대」로 여는 − 비율 + 막대와 메일별 상태. 메일 모듈만 renderMail 로 띄운다.
 import { screen, waitFor } from '@testing-library/react'
 import { http, HttpResponse } from 'msw'
 import { expect, test } from 'vitest'
 
-import { renderMail } from '@/test/kits/mail/testkit-b4'
+import { openMailMore, renderMail } from '@/test/kits/mail/testkit-b4'
 
 import { detail, mailAccount, summary } from '../../../e2e/factories/mail.factory'
 
@@ -17,10 +17,17 @@ const handlers = [
   http.get('/api/v1/mail/messages/9', () => HttpResponse.json(detail({ id: 9, subject: '텍스트 메일', bodyText: '본문', bodyHtml: null }))),
 ]
 
+/** 더보기 → 본문 확대로 확대 막대를 연다(메일을 바꾸면 막대는 닫히므로 바꿀 때마다 다시 연다). */
+async function openZoomBar(user: Parameters<typeof openMailMore>[0]) {
+  await openMailMore(user)
+  await user.click(screen.getByTestId('mail-zoom-menu'))
+  await screen.findByTestId('mail-zoom-reset')
+}
+
 async function open(id: number) {
   const view = renderMail('/mail/1', { accounts: [mailAccount()], handlers })
   await view.user.click(await screen.findByTestId('mail-row-' + id))
-  await screen.findByTestId('mail-zoom-reset')
+  await openZoomBar(view.user)
   return view
 }
 
@@ -52,10 +59,12 @@ test('130% 에서 다른 메일을 열면 100% 이고, 돌아와도 100% 다', a
   expect(screen.getByTestId('mail-zoom-reset')).toHaveTextContent('130%')
   await user.click(screen.getByTestId('mail-row-8'))
   await waitFor(() => expect(screen.getByTestId('mail-body-html').getAttribute('srcdoc')).toContain('나'))
+  await openZoomBar(user)
   expect(screen.getByTestId('mail-zoom-reset')).toHaveTextContent('100%')
   await user.click(screen.getByTestId('mail-row-7'))
   // 메일 7 상세가 다시 그려진 뒤에 본다 — 바로 읽으면 아직 메일 8 의 단추(100%)를 읽어 되살아난 비율을 놓친다.
   await waitFor(() => expect(screen.getByTestId('mail-body-html').getAttribute('srcdoc')).toContain('<p>가</p>'))
+  await openZoomBar(user)
   expect(screen.getByTestId('mail-zoom-reset')).toHaveTextContent('100%')
   expect(screen.getByTestId('mail-body-html').getAttribute('srcdoc')).not.toContain('data-mail-zoom')
 })

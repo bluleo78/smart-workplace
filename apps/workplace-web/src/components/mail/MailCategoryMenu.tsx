@@ -1,20 +1,11 @@
-// WP-1341 메일 분류 직접 바꾸기 — 데스크톱은 상세 동작 줄의 「분류: {분류} ▾」 드롭다운, 휴대폰은 바텀 시트(상세 ⋯ 메뉴·길게 누르기 시트에서 연다).
+// WP-1341 메일 분류 직접 바꾸기 — 데스크톱은 상세 「더보기」·행 우클릭 메뉴의 「분류 바꾸기 ▸」 하위 메뉴(MailCategoryItems), 휴대폰은 바텀 시트(상세 ⋯ 메뉴·길게 누르기 시트에서 연다).
 // 바꾼 분류는 나에게만 적용된다(내 메일 사본, 같은 메일을 받은 동료에게는 보이지 않음). 직접 바꾼 상태면 「AI 분류로 되돌리기」를 둔다.
 // 바꾼 직후 알림 두 개는 useChangeMailCategory(hooks/queries)가 띄운다 — ① 「분류를 ○○(으)로 바꿨어요 [되돌리기]」
 // ② 개인 비서·AI 기억이 켜져 있으면 학습 결과 「✦ AI 비서가 기억했어요: {문장} [기억 취소]」. 모양은 MailMoveMenu(옮기기)와 같은 패턴이다.
-import { Check, ChevronDown, Tag } from 'lucide-react'
+import { Check } from 'lucide-react'
 import type { ComponentProps, ReactNode } from 'react'
 
-import {
-  DropdownMenu,
-  DropdownMenuCheckboxItem,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuLabel,
-  DropdownMenuSeparator,
-  DropdownMenuTrigger,
-} from '@/components/overlay/dropdown-menu'
-import { Button } from '@/components/ui/button'
+import { DropdownMenuCheckboxItem, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator } from '@/components/overlay/dropdown-menu'
 import { Sheet, SheetContent, SheetDescription, SheetTitle } from '@/components/ui/sheet'
 import { cn } from '@/lib/utils'
 import { MAIL_CATEGORIES, type MailCategoryState } from '@/types/mailMessage'
@@ -24,7 +15,7 @@ export type { MailCategoryState }
 
 /**
  * 분류 바꾸기 메뉴 항목 — 머리말 「분류 바꾸기 · 나에게만 적용」, 5종(현재 ✓), 직접 바꾼 상태면 구분선 아래 「AI 분류로 되돌리기」.
- * 상세 「분류 ▾」 드롭다운(MailCategoryMenu)과 행 우클릭 메뉴의 「분류 바꾸기 ▸」 하위 메뉴(WP-1730)가 같은 목록을 그리게 나눠 둔다.
+ * 상세 더보기의 「분류 바꾸기 ▸」와 행 우클릭 메뉴의 「분류 바꾸기 ▸」 하위 메뉴(WP-1730)가 같은 목록을 그리게 나눠 둔다.
  * testid 는 `${testIdPrefix}-option-{분류}`·`${testIdPrefix}-revert`.
  */
 export function MailCategoryItems({
@@ -58,39 +49,6 @@ export function MailCategoryItems({
         </>
       )}
     </>
-  )
-}
-
-/**
- * 데스크톱 상세 동작 줄 「분류: {분류} ▾」(분류가 없으면 「분류」) — 머리말 「분류 바꾸기 · 나에게만 적용」, 5종(현재 ✓),
- * 직접 바꾼 상태면 구분선 아래 「AI 분류로 되돌리기」. onPick(null) 이 되돌리기다. 지금 분류를 다시 고른 경우는 받는 쪽(useChangeMailCategory)이 무시한다.
- */
-export function MailCategoryMenu({
-  current,
-  onPick,
-}: {
-  current: MailCategoryState
-  onPick: (category: string | null) => void
-}) {
-  return (
-    <DropdownMenu modal={false}>
-      <DropdownMenuTrigger asChild>
-        <Button variant="outline" size="sm" data-testid="mail-category">
-          <Tag className="h-3.5 w-3.5" />
-          {current.aiCategory ? `분류: ${current.aiCategory}` : '분류'}
-          <ChevronDown className="h-3.5 w-3.5 text-muted-foreground" aria-hidden />
-        </Button>
-      </DropdownMenuTrigger>
-      <DropdownMenuContent
-        align="start"
-        data-testid="mail-category-menu"
-        className="w-56"
-        // 메뉴(포털) 안 클릭이 React 트리로 상세·행 클릭에 번지지 않게(MailMoveMenu 와 같은 이유).
-        onClick={(e) => e.stopPropagation()}
-      >
-        <MailCategoryItems current={current} onPick={onPick} />
-      </DropdownMenuContent>
-    </DropdownMenu>
   )
 }
 

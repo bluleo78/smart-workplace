@@ -1,4 +1,4 @@
-// WP-1341 메일 분류 바꾸기 훅 — 메뉴(MailCategoryMenu)·시트(MailCategorySheet)가 고른 분류를 저장하고 바꾼 직후 알림 두 개를 띄운다.
+// WP-1341 메일 분류 바꾸기 훅 — 메뉴 항목(MailCategoryItems)·시트(MailCategorySheet)가 고른 분류를 저장하고 바꾼 직후 알림 두 개를 띄운다.
 import { useQueryClient } from '@tanstack/react-query'
 import { toast } from 'sonner'
 
