@@ -246,7 +246,7 @@ export default function AuditLogListPage() {
   // 둘 다 YYYY-MM-DD 라 문자열 비교로 순서를 본다.
   const dateReversed = startSupported && endSupported && startDate > endDate;
   const dateError = dateOutOfRange
-    ? `${SUPPORTED_DATE_RANGE_MESSAGE} — 이 날짜는 조건에서 뺐어요.`
+    ? `${SUPPORTED_DATE_RANGE_MESSAGE} — 이 날짜는 조건에서 뺐습니다.`
     : dateReversed
       ? '시작 날짜가 종료 날짜보다 늦습니다 — 기간을 바로잡아 주세요.'
       : null;

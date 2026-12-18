@@ -99,11 +99,11 @@ test('calendar 위젯 — 조회 범위 밖 어제 종일 일정은 보이지 �
 test('calendar 위젯 — 일정이 없으면 빈 상태를 보인다', async () => {
   renderChatWidget('calendar', {}, [http.get('/api/v1/calendar/events', () => HttpResponse.json([]))])
   const empty = await screen.findByTestId('calendar-empty', {}, { timeout: PAGE_LOAD_TIMEOUT })
-  expect(empty).toHaveTextContent('일정이 없어요')
+  expect(empty).toHaveTextContent('일정이 없습니다')
   // 빈 상태 규격(WP-1939): 아이콘 40px muted, 제목은 semibold 가 아니라 medium.
   expect(empty.querySelector('svg')).toHaveClass('h-10', 'w-10', 'text-muted-foreground')
-  expect(screen.getByText('일정이 없어요')).toHaveClass('text-sm', 'font-medium')
-  expect(screen.getByText('일정이 없어요')).not.toHaveClass('font-semibold')
+  expect(screen.getByText('일정이 없습니다')).toHaveClass('text-sm', 'font-medium')
+  expect(screen.getByText('일정이 없습니다')).not.toHaveClass('font-semibold')
 })
 
 // 캘린더 표시 설정(WP-2199) — 같은 위젯이 홈 카드(followCalendarLayers)에서는 끈 캘린더의 일정을 빼고, AI 채팅에서는 AI 가 말한 일정을 그대로 보인다.
@@ -216,7 +216,7 @@ test('projects 위젯 — 프로젝트 이름과 키를 목록으로 그린다',
 
 test('projects 위젯 — 결과가 없으면 빈 상태를 보인다', async () => {
   renderChatWidget('projects', {}, [http.get('/api/v1/projects', () => HttpResponse.json(pageOf([])))])
-  expect(await screen.findByTestId('projects-empty', {}, { timeout: PAGE_LOAD_TIMEOUT })).toHaveTextContent('프로젝트가 없어요')
+  expect(await screen.findByTestId('projects-empty', {}, { timeout: PAGE_LOAD_TIMEOUT })).toHaveTextContent('프로젝트가 없습니다')
 })
 
 test('project 위젯 — 프로젝트 상세(이름·설명)와 멤버를 그린다', async () => {
@@ -274,7 +274,7 @@ test('wiki 위젯 — spaceId 가 있으면 그 스페이스의 페이지 목록
 
 test('wiki 위젯 — 스페이스가 없으면 빈 상태를 보인다', async () => {
   renderChatWidget('wiki', {}, [http.get('/api/v1/wiki/spaces', () => HttpResponse.json([]))])
-  expect(await screen.findByTestId('wiki-empty', {}, { timeout: PAGE_LOAD_TIMEOUT })).toHaveTextContent('노트가 없어요')
+  expect(await screen.findByTestId('wiki-empty', {}, { timeout: PAGE_LOAD_TIMEOUT })).toHaveTextContent('노트가 없습니다')
 })
 
 test('wiki_page 위젯 — 페이지 제목과 본문을 그린다', async () => {

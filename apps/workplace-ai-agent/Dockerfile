@@ -34,11 +34,23 @@ RUN pnpm --filter @smart-workplace/workplace-ai-agent deploy --legacy --prod /pr
 # opencode 바이너리 벤더링 — 런타임에 `opencode serve`로 spawn되므로 PATH에 있어야 한다.
 # 인스톨러가 uname -m/ldd로 arch·libc를 자동감지 → glibc TARGETPLATFORM 네이티브 바이너리 획득.
 # distroless 런타임엔 curl/셸이 없으므로 반드시 빌드 스테이지에서 받아둔다.
-# ⚠️ 버전 고정 필수: 미지정 시 인스톨러가 GitHub '최신'을 받아 빌드 재현성이 깨진다.
-#    OPENCODE_VERSION 은 @opencode-ai/sdk(package.json ^1.19.5)와 호환되는 값으로 유지(서버↔클라이언트 스큐 방지).
-ARG OPENCODE_VERSION=1.19.5
-RUN curl -fsSL https://opencode.ai/install | bash -s -- --version "${OPENCODE_VERSION}" \
-    && cp /root/.opencode/bin/opencode /opencode
+# 버전: 버그 패치를 사람이 따라가지 않도록 빌드할 때마다 npm opencode-ai 의 최신 1.x 를 받는다(WP-3001).
+#    2.x 는 @opencode-ai/sdk(package.json ^1.x)와 맞지 않을 수 있어 자동으로 넘어가지 않는다 — 전환은 따로 한다.
+#    특정 버전이 필요하면 --build-arg OPENCODE_VERSION=1.19.5 처럼 넘긴다(비우면 최신 1.x).
+# ⚠️ 설치 스크립트는 그 버전의 태그에서 받는다. https://opencode.ai/install 은 상류 dev 브랜치 스크립트로 넘어가는
+#    움직이는 주소라, 12-18 v2 용으로 바뀌면서 1.19.x 를 못 찾아 빌드가 깨졌다(v0.9.154).
+ARG OPENCODE_VERSION=
+RUN set -e; \
+    V="${OPENCODE_VERSION}"; \
+    if [ -z "$V" ]; then \
+      V=$(cd /tmp && npm view "opencode-ai@^1" version --json 2>/dev/null \
+        | node -e "const v=[].concat(JSON.parse(require('fs').readFileSync(0,'utf8'))).filter(x=>/^\d+\.\d+\.\d+$/.test(x)); \
+                   v.sort((a,b)=>{const p=a.split('.').map(Number),q=b.split('.').map(Number);return p[0]-q[0]||p[1]-q[1]||p[2]-q[2]}); \
+                   if(!v.length)process.exit(1); console.log(v.pop())"); \
+    fi; \
+    echo "opencode version: $V"; \
+    curl -fsSL "https://raw.githubusercontent.com/anomalyco/opencode/v${V}/install" | bash -s -- --version "$V"; \
+    cp /root/.opencode/bin/opencode /opencode
 
 # 런타임 nonroot(node, uid 1000)가 쓸 $HOME(/home/node) 스켈레톤을 미리 만든다.
 # spawn 되는 claude 가 ~/.claude 에 쓴다. 토큰 자체는 매 호출 시 workplace-api DB 에서 fetch(호스트 의존 없음).

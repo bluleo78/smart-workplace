@@ -175,3 +175,66 @@ describe('checkLoginInfo', () => {
     expect(checkLoginInfo(gemini(), 'genia')).toEqual({ ok: false, reason: 'Gemini 로그인 정보예요 — Gen:iA 로그인 정보를 넣어 주세요.' })
   })
 })
+
+// macOS agy 는 Gemini 로그인을 키체인에 `go-keyring-base64:<base64 JSON>` 으로 둔다(WP-3010) — 서버 LoginInfoNormalizer 와 같이 풀어 읽는다.
+describe('checkLoginInfo — macOS 키체인 원문(go-keyring-base64:)', () => {
+  const NOT_GEMINI = 'Gemini 로그인 정보가 아니에요 — agy login 으로 로그인해 주세요.'
+  const UNREADABLE = '로그인 정보를 읽지 못했어요 — 파일 내용을 빠짐없이 붙여 넣어 주세요.'
+  /** 키체인 원문 — 앞붙이 + base64(JSON). ASCII 값만 쓴다. */
+  const keyring = (obj: unknown) => 'go-keyring-base64:' + btoa(JSON.stringify(obj))
+  const geminiObj = () => JSON.parse(gemini()) as Record<string, unknown>
+
+  test('accepts_whenGeminiKeychainRaw', () => {
+    expect(checkLoginInfo(keyring(geminiObj()), 'gemini')).toEqual({ ok: true, account: null, expiresAt: null })
+  })
+
+  test('accepts_whenKeychainRawHasSurroundingWhitespaceOrInnerNewlines', () => {
+    const raw = keyring(geminiObj())
+    const expected = { ok: true, account: null, expiresAt: null }
+    expect(checkLoginInfo(`  \n${raw}\n  `, 'gemini')).toEqual(expected)
+    const prefix = 'go-keyring-base64:'
+    const body = raw.slice(prefix.length)
+    // 터미널에서 줄바꿈이 끼어도(base64 가운데 \n) 같은 결과
+    expect(checkLoginInfo(`${prefix}${body.slice(0, 10)}\n${body.slice(10, 30)}\r\n${body.slice(30)}`, 'gemini')).toEqual(expected)
+  })
+
+  test.each([
+    ['앞붙이만', 'go-keyring-base64:'],
+    ['base64 아님', 'go-keyring-base64:!!!'],
+    ['JSON 배열', keyring(['x'])],
+    ['JSON 아님', 'go-keyring-base64:' + btoa('not json')],
+    ['UTF-8 아님', 'go-keyring-base64:' + btoa(String.fromCharCode(0xff, 0xfe))],
+  ])('rejectsAsNotGemini_whenGeminiKeychainRawIsBroken(%s)', (_name, text) => {
+    expect(checkLoginInfo(text, 'gemini')).toEqual({ ok: false, reason: NOT_GEMINI })
+  })
+
+  test('agreesWithServer_whenNonAsciiSpaceIsMixedIn', () => {
+    // 서버(Java \s·strip)는 ASCII 공백만 지운다 — NBSP 가 base64 에 끼면 서버가 거절하므로 미리 확인도 막는다
+    const raw = keyring(geminiObj())
+    const prefix = 'go-keyring-base64:'
+    const body = raw.slice(prefix.length)
+    expect(checkLoginInfo(`${prefix}${body.slice(0, 10)}\u00A0${body.slice(10)}`, 'gemini')).toEqual({ ok: false, reason: NOT_GEMINI })
+    // 앞에 붙은 BOM 은 서버가 떼지 않아 키체인 원문으로 보지 않는다 — 읽지 못함
+    expect(checkLoginInfo(`\uFEFF${raw}`, 'gemini')).toEqual({ ok: false, reason: UNREADABLE })
+  })
+
+  test('saysUnreadable_whenOtherProviderKeychainRawIsBroken', () => {
+    expect(checkLoginInfo('go-keyring-base64:!!!', 'chatgpt')).toEqual({ ok: false, reason: UNREADABLE })
+    expect(checkLoginInfo('go-keyring-base64:!!!', 'genia')).toEqual({ ok: false, reason: UNREADABLE })
+  })
+
+  test('namesGemini_whenChatgptOrGeniaAccountGetsGeminiKeychainRaw', () => {
+    expect(checkLoginInfo(keyring(geminiObj()), 'chatgpt')).toEqual({ ok: false, reason: 'Gemini 로그인 정보예요 — ChatGPT 로그인 정보를 넣어 주세요.' })
+    expect(checkLoginInfo(keyring(geminiObj()), 'genia')).toEqual({ ok: false, reason: 'Gemini 로그인 정보예요 — Gen:iA 로그인 정보를 넣어 주세요.' })
+  })
+
+  test('rejects_whenGeminiKeychainRawHasNoRefreshToken', () => {
+    const raw = keyring(JSON.parse(gemini({ access_token: 'at-fake' })))
+    expect(checkLoginInfo(raw, 'gemini')).toEqual({ ok: false, reason: '로그인을 이어 갈 정보(갱신 토큰)가 없어요 — agy login 을 다시 해 주세요.' })
+  })
+
+  test('doesNotLeakInputInReason_whenKeychainRawIsBroken', () => {
+    const r = checkLoginInfo('go-keyring-base64:' + btoa('secret-token-xyz'), 'gemini')
+    expect(JSON.stringify(r)).not.toContain('secret-token-xyz')
+  })
+})

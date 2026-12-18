@@ -33,11 +33,12 @@ import org.springframework.web.bind.annotation.RestControllerAdvice;
  * 메일 도메인 전용 예외 매핑. 연결 테스트 실패는 어느 프로토콜이 왜 실패했는지 클라이언트가 알아야 하므로 400 + ConnectionTestResult 바디로
  * 응답한다(의도된 특수 형태). MailValidationException 은 입력 검증 실패로 400 + 표준 ErrorResponse 바디(message 포함)로 명시
  * 처리한다 — 프론트가 message 로 토스트를 띄우므로 GlobalExceptionHandler 와 동일한 형태를 유지한다. 나머지 예외는 각 예외
- * 클래스의 @ResponseStatus 로 처리. GlobalExceptionHandler 보다 먼저 처리되도록 HIGHEST_PRECEDENCE 를 부여한다.
+ * 클래스의 @ResponseStatus 로 처리. GlobalExceptionHandler 보다 먼저 처리되도록 HIGHEST_PRECEDENCE 를 부여한다. 적용 범위는
+ * 메일과, 같은 M365 자격증명 오류 형태를 써야 하는 드라이브 M365 탐색(WP-2991, com.workplace.drive.m365)이다.
  */
 @Slf4j
 @Order(Ordered.HIGHEST_PRECEDENCE)
-@RestControllerAdvice(basePackages = "com.workplace.mail")
+@RestControllerAdvice(basePackages = {"com.workplace.mail", "com.workplace.drive.m365"})
 public class MailExceptionHandler {
 
   @ExceptionHandler(MailConnectionException.class)
@@ -175,7 +176,9 @@ public class MailExceptionHandler {
         request);
   }
 
-  /** 「완료된 듯」 확정에서 이슈를 닫지 못함(WP-2395) → 409 + errors.code=TODO_CONFIRM_NOT_ALLOWED. */
+  /**
+   * 「완료된 듯」 확정(WP-2395)·「완료로 담기」(WP-2973)에서 이슈를 닫지 못함 → 409 + errors.code=TODO_CONFIRM_NOT_ALLOWED.
+   */
   @ExceptionHandler(MailTodoConfirmNotAllowedException.class)
   public ResponseEntity<ErrorResponse> handleTodoConfirmNotAllowed(
       MailTodoConfirmNotAllowedException e, HttpServletRequest request) {

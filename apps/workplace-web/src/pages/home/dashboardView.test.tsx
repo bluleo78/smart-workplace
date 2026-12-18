@@ -42,7 +42,7 @@ test('위젯 행·헤더가 각 항목 상세와 모듈로 딥링크되고, 대�
   expect(await screen.findByRole('link', { name: '일정 열기: 스탠드업 미팅' })).toHaveAttribute('href', '/calendar?eventId=1') // WP-2682: 일정 상세 딥링크
   expect(await screen.findByRole('link', { name: '읽지 않음, 알림 열기: 리뷰 요청 이슈' })).toHaveAttribute('href', '/projects/WP/issues/7')
   expect(await screen.findByRole('link', { name: '메일 열기: 월간 보고서' })).toHaveAttribute('href', '/mail/1?messageId=100')
-  expect(await screen.findByTestId('dash-chat-empty')).toHaveTextContent('새 대화가 없어요')
+  expect(await screen.findByTestId('dash-chat-empty')).toHaveTextContent('새 대화가 없습니다')
   // 헤더 — 메일은 /mail, 대화 제목은 「대화」(#272).
   expect(within(card('unread_mail')).getByRole('link', { name: /^메일$/ })).toHaveAttribute('href', '/mail')
   expect(within(card('recent_chats')).getByRole('link', { name: /^대화$/ })).toBeInTheDocument()

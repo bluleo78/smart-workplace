@@ -32,7 +32,9 @@ import {
   noneDecisionMessage,
   wakeCheck,
   wakeCheckMessage,
+  workLoopPrompt,
 } from '../genia/loop.js'
+import { TurnWatch, descendantPids, turnLimitsFromEnv, cutNotice, TURN_MAX_MS, TURN_REPEAT_MAX, TURN_INVALID_MAX, TURN_KILL_GRACE_MS } from '../genia/turn-watch.js'
 
 const NOW = Date.parse('2026-11-03T10:00:00Z')
 
@@ -1045,4 +1047,104 @@ test('startTurnHeartbeat: spawn 이 비동기 error(스크립트 없음·실행 
   assert.equal(children.length, 1)
   assert.doesNotThrow(() => children[0].emit('error', new Error('spawn ENOENT')))
   assert.equal(timers.size, 1) // 다음 회가 그대로 예약돼 있다.
+})
+
+// ── 회차 감독(WP-3005) ──
+
+test('TurnWatch: 같은 명령 8번째에 까닭을 내고 그 뒤엔 다시 내지 않는다', () => {
+  const w = new TurnWatch({ maxMs: TURN_MAX_MS, repeatMax: 8, invalidMax: 5 })
+  // 공백 차이(앞뒤·연속 공백)는 같은 명령으로 본다.
+  for (let i = 1; i <= 7; i++) {
+    assert.equal(w.observe({ kind: 'command', text: i % 2 ? 'git  diff a' : ' git diff a' }), undefined)
+  }
+  assert.equal(w.observe({ kind: 'command', text: 'git diff   a ' }), '같은 명령 8번 반복')
+  assert.equal(w.reason, '같은 명령 8번 반복')
+  // 이미 끊는 중이므로 다시 까닭을 내지 않는다.
+  assert.equal(w.observe({ kind: 'command', text: 'git diff a' }), undefined)
+  assert.equal(w.timeReason(), undefined)
+  assert.equal(w.reason, '같은 명령 8번 반복')
+})
+
+test('TurnWatch: 다른 명령·다른 도구가 끼면 처음부터 센다', () => {
+  const w = new TurnWatch({ maxMs: TURN_MAX_MS, repeatMax: 8, invalidMax: 5 })
+  for (let i = 0; i < 7; i++) assert.equal(w.observe({ kind: 'command', text: 'pnpm test' }), undefined)
+  assert.equal(w.observe({ kind: 'tool' }), undefined)
+  for (let i = 0; i < 7; i++) assert.equal(w.observe({ kind: 'command', text: 'pnpm test' }), undefined)
+  // 다른 명령이 끼어도 연속은 처음부터다.
+  assert.equal(w.observe({ kind: 'command', text: 'ls' }), undefined)
+  for (let i = 0; i < 7; i++) assert.equal(w.observe({ kind: 'command', text: 'pnpm test' }), undefined)
+  assert.equal(w.reason, undefined)
+})
+
+test('TurnWatch: 같은 명령이라도 출력이 바뀌면(폴링) 반복으로 세지 않고, 출력까지 같으면 센다', () => {
+  const w = new TurnWatch({ maxMs: TURN_MAX_MS, repeatMax: 3, invalidMax: 5 })
+  // 출력이 매번 다른 폴링 — 몇 번을 불러도 끊지 않는다.
+  for (let i = 0; i < 10; i++) assert.equal(w.observe({ kind: 'command', text: 'gh pr checks 1', output: 'pending ' + i }), undefined)
+  // 같은 출력이 이어지면 그때부터 센다(직전과 같은 출력이 첫 번째).
+  assert.equal(w.observe({ kind: 'command', text: 'gh pr checks 1', output: 'pending 9' }), undefined)
+  assert.equal(w.observe({ kind: 'command', text: 'gh pr checks 1', output: 'pending 9' }), '같은 명령 3번 반복')
+  // 출력이 없는 호출은 '' 로 본다 — 출력 '' 과 같고, 출력이 있는 호출과는 다르다.
+  const v = new TurnWatch({ maxMs: TURN_MAX_MS, repeatMax: 3, invalidMax: 5 })
+  assert.equal(v.observe({ kind: 'command', text: 'ls' }), undefined)
+  assert.equal(v.observe({ kind: 'command', text: 'ls', output: 'a' }), undefined)
+  assert.equal(v.observe({ kind: 'command', text: 'ls', output: '' }), undefined)
+  assert.equal(v.observe({ kind: 'command', text: 'ls' }), undefined)
+  assert.equal(v.observe({ kind: 'command', text: 'ls', output: '' }), '같은 명령 3번 반복')
+  // 출력 원문은 감시자에 남지 않는다(해시만).
+  assert.ok(!JSON.stringify(v).includes('"a"'))
+})
+
+test('descendantPids: ps 출력에서 root 의 자손(손자 포함)만 너비 우선으로 찾고, 깨진 줄·남의 프로세스는 빼며 고리에도 끝난다', () => {
+  const ps = ['  1     0', ' 100     1', ' 101   100', ' 102   100', ' 103   101', ' 200     1', ' 201   200', 'garbage', '', ' x 100', ' 104 103 extra'].join('\n')
+  assert.deepEqual(descendantPids(ps, 100), [101, 102, 103, 104])
+  assert.deepEqual(descendantPids(ps, 200), [201])
+  assert.deepEqual(descendantPids(ps, 999), [])
+  assert.deepEqual(descendantPids('', 100), [])
+  assert.deepEqual(descendantPids(undefined, 100), [])
+  // pid 가 다시 쓰여 고리가 생겨도 멈춘다 — root 자신은 내지 않는다.
+  assert.deepEqual(descendantPids('5 6\n6 5', 5), [6])
+})
+
+test('TurnWatch: invalid 5번 연속이면 잘못된 도구 호출 5번 연속', () => {
+  const w = new TurnWatch({ maxMs: TURN_MAX_MS, repeatMax: 8, invalidMax: 5 })
+  for (let i = 0; i < 4; i++) assert.equal(w.observe({ kind: 'invalid' }), undefined)
+  assert.equal(w.observe({ kind: 'tool' }), undefined) // 정상 도구가 끼면 연속이 끊긴다.
+  for (let i = 0; i < 4; i++) assert.equal(w.observe({ kind: 'invalid' }), undefined)
+  assert.equal(w.observe({ kind: 'invalid' }), '잘못된 도구 호출 5번 연속')
+  assert.equal(w.observe({ kind: 'invalid' }), undefined)
+})
+
+test('TurnWatch: timeReason 은 분 단위 까닭을 내고 reason 을 채운다(이미 있으면 undefined)', () => {
+  assert.equal(new TurnWatch({ maxMs: TURN_MAX_MS, repeatMax: 8, invalidMax: 5 }).timeReason(), '시간 상한 90분 넘김')
+  const w = new TurnWatch({ maxMs: 1200, repeatMax: 8, invalidMax: 5 })
+  assert.equal(w.timeReason(), '시간 상한 0.02분 넘김')
+  assert.equal(w.reason, '시간 상한 0.02분 넘김')
+  assert.equal(w.timeReason(), undefined)
+})
+
+test('turnLimitsFromEnv: 형식이 틀리면 기본값, 소수 분 허용', () => {
+  assert.deepEqual(turnLimitsFromEnv({}), { maxMs: TURN_MAX_MS, repeatMax: TURN_REPEAT_MAX, invalidMax: TURN_INVALID_MAX, killGraceMs: TURN_KILL_GRACE_MS })
+  assert.equal(turnLimitsFromEnv({ GW_TURN_MAX_MINUTES: '0.02' }).maxMs, 1200)
+  assert.equal(turnLimitsFromEnv({ GW_TURN_MAX_MINUTES: '30' }).maxMs, 30 * 60 * 1000)
+  for (const bad of ['0', '-5', 'abc', '', '1e3', '5분']) assert.equal(turnLimitsFromEnv({ GW_TURN_MAX_MINUTES: bad }).maxMs, TURN_MAX_MS, bad)
+  assert.equal(turnLimitsFromEnv({ GW_TURN_REPEAT_MAX: '3' }).repeatMax, 3)
+  for (const bad of ['1', '0', '2.5', 'x']) assert.equal(turnLimitsFromEnv({ GW_TURN_REPEAT_MAX: bad }).repeatMax, TURN_REPEAT_MAX, bad)
+  assert.equal(turnLimitsFromEnv({ GW_TURN_INVALID_MAX: '1' }).invalidMax, 1)
+  for (const bad of ['0', '-1', '1.5', 'x']) assert.equal(turnLimitsFromEnv({ GW_TURN_INVALID_MAX: bad }).invalidMax, TURN_INVALID_MAX, bad)
+  assert.equal(turnLimitsFromEnv({ GW_TURN_KILL_GRACE_MS: '0' }).killGraceMs, 0)
+  assert.equal(turnLimitsFromEnv({ GW_TURN_KILL_GRACE_MS: '300' }).killGraceMs, 300)
+  for (const bad of ['-1', '1.5', 'x']) assert.equal(turnLimitsFromEnv({ GW_TURN_KILL_GRACE_MS: bad }).killGraceMs, TURN_KILL_GRACE_MS, bad)
+})
+
+test('cutNotice·workLoopPrompt: notice 가 있으면 첫 줄, 없으면 그대로', () => {
+  const notice = cutNotice('같은 명령 3번 반복')
+  assert.equal(
+    notice,
+    '직전 회차를 구동기가 끊었다(같은 명령 3번 반복) — 새 세션이다. 이어 하는 이슈가 있으면 먼저 report_agent_work 로 WORKING, note 「회차 끊음 — 같은 명령 3번 반복」 으로 보고하고, 같은 명령을 되풀이하지 말고 다른 방법으로 이어 한다.',
+  )
+  const base = workLoopPrompt({ skillsDir: '/p/skills', args: 'WP' })
+  const withNotice = workLoopPrompt({ skillsDir: '/p/skills', args: 'WP', notice })
+  assert.equal(withNotice.split('\n')[0], notice)
+  assert.equal(withNotice, notice + '\n' + base)
+  assert.equal(workLoopPrompt({ skillsDir: '/p/skills', args: 'WP', notice: undefined }), base)
 })

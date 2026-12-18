@@ -93,7 +93,7 @@ export default function UserDetailPage() {
       }}
     >
       {/* 기본 정보 — 읽기 전용(가입 정보는 본인만 수정) */}
-      <SettingsSection data-help="user.info" title="기본 정보" description="가입 정보는 구성원 본인만 바꿀 수 있어요.">
+      <SettingsSection data-help="user.info" title="기본 정보" description="가입 정보는 구성원 본인만 바꿀 수 있습니다.">
         {/* 값 열은 minmax(0,1fr) — 섹션 입력 열의 wrap-anywhere 와 함께, 공백 없는 긴 아이디·이메일이 min-content 로 열을 늘려 모바일 본문을 가로로 넘기지 않게(WP-397 D2).
             라벨 열은 좁은 본문(@container 640 미만)에서 80px 로 줄여 값 폭을 확보한다. */}
         <div className="grid grid-cols-[80px_minmax(0,1fr)] gap-2 text-sm @min-[640px]:grid-cols-[120px_minmax(0,1fr)]">

@@ -80,7 +80,7 @@ export default function CalendarWidget({
       ) : (
         <EmptyState
           icon={CalendarDays}
-          title="일정이 없어요"
+          title="일정이 없습니다"
           description="이 기간에 등록된 일정이 없습니다."
           testId="calendar-empty"
           variant="widget"

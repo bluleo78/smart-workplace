@@ -94,7 +94,7 @@ test('역할을 모두 해제하고 저장하면 오류 토스트만 띄우고 �
 test('활성 상태 끄기는 이 워크스페이스 범위로 안내하고, 확인하면 active=false 로 저장된다 (WP-417)', async () => {
   const { user, calls } = renderDetail()
   expect(
-    await screen.findByText('비활성 구성원은 이 워크스페이스에 들어올 수 없어요. 다른 워크스페이스에는 영향이 없어요.'),
+    await screen.findByText('비활성 구성원은 이 워크스페이스에 들어올 수 없습니다. 다른 워크스페이스에는 영향이 없습니다.'),
   ).toBeInTheDocument()
 
   await user.click(screen.getByRole('switch', { name: '활성 상태' }))
@@ -114,7 +114,7 @@ test('내 계정 상세에서는 활성 상태 스위치가 처음부터 막혀 
   const toggle = await screen.findByRole('switch', { name: '활성 상태' })
   expect(toggle).toBeChecked()
   expect(toggle).toBeDisabled()
-  expect(screen.getByText('내 계정은 비활성화할 수 없어요.')).toBeInTheDocument()
+  expect(screen.getByText('내 계정은 비활성화할 수 없습니다.')).toBeInTheDocument()
   expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument()
   expect(calls.actives).toEqual([])
 })

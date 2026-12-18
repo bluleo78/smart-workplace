@@ -14,6 +14,7 @@ import { failedWithoutData } from '@/lib/queryFailure';
 import { cn } from '@/lib/utils';
 import type { IssueClientGroupBy, IssueFilters } from '@/types/issue';
 
+import { NO_STATUSES, useProjectStatuses } from '../../../hooks/queries/useProjectStatuses';
 import { issueFiltersResetNav } from '../hooks/useResetIssueFilters';
 import { AiDelegationBox } from './AiDelegationBox';
 import { PersonalChecklistRow } from './PersonalChecklistRow';
@@ -73,6 +74,12 @@ function PersonalChecklistMain({
   // 파라미터는 쿼리 키에 들어간다: 자정을 넘기거나 그룹을 바꾸면 키가 바뀌어 1페이지부터 다시 받는다(커서에 모드·날짜가 없다).
   const now = new Date();
   // 본 목록은 AI 위임 상자 대상을 뺀다(aiDelegation=exclude, WP-2636).
+  // 상태 묶기는 프로젝트 상태 목록(서버 표시 순서)을 따른다 — 보드와 같은 훅. 다른 묶기(마감·우선순위)는 목록이 필요 없어 부르지 않는다.
+  // 상태 묶기는 목록이 올 때까지 로딩으로 둔다 — 범주 묶음으로 그렸다가 상태 묶음으로 바뀌며 행이 튀지 않게(WP-2971 리뷰 후속).
+  // 목록 조회가 끝내 실패하면(전역 재시도 뒤) 범주 묶음으로 그린다(groupChecklist 의 대체 묶음).
+  const statusesQuery = useProjectStatuses(groupBy === 'status' ? projectKey : undefined);
+  const statuses = statusesQuery.data ?? NO_STATUSES;
+  const statusesPending = groupBy === 'status' && statusesQuery.isPending;
   const q = useIssueSearch(projectKey, { ...filters, aiDelegation: 'exclude' }, 100, true, checklistOrderParams(groupBy, now));
   // IssueBoardView 와 동일한 방어 — items 누락 페이지가 groupChecklist 의 it.status 접근에서 throw 하지 않도록.
   const items = q.data?.pages.flatMap((p) => p.items ?? []).filter((x) => x != null) ?? [];
@@ -109,7 +116,7 @@ function PersonalChecklistMain({
     return <LoadErrorState title="작업을 불러오지 못했습니다" queries={[q]} testId="personal-error" />;
   // 로딩 — 행 높이 스켈레톤 3행(표가 아니라 TableSkeletonRows 대신).
   // 상자 쿼리 대기 중에 본 목록이 0건이면 같은 로딩을 낸다 — 빈 상태가 먼저 떴다 사라지는 깜빡임 방지.
-  if (q.isPending || (boxPending && items.length === 0))
+  if (q.isPending || statusesPending || (boxPending && items.length === 0))
     return (
       <div className="space-y-1" data-testid="personal-loading" aria-busy="true">
         {[0, 1, 2].map((i) => <Skeleton key={i} className="h-8 w-full" />)}
@@ -142,7 +149,7 @@ function PersonalChecklistMain({
   // 상자에 항목이 있으면 본 목록이 비어도 빈 상태를 내지 않는다(상자만 보이게, WP-2636).
   if (items.length === 0) return hasBox ? null : hasActiveFilters ? filterEmpty : noData('작업이 없습니다');
 
-  const { sections, collapsedDone } = groupChecklist(items, groupBy, now);
+  const { sections, collapsedDone } = groupChecklist(items, groupBy, now, statuses);
   // 전부 CANCELED 등으로 섹션·완료 모두 비면 백지 대신 빈 상태 안내 — 필터가 걸렸으면 필터 0건, 아니면 데이터 없음.
   // 다음 페이지가 남았으면 푸터가 이어 불러온다.
   if (sections.length === 0 && collapsedDone.length === 0)
@@ -164,9 +171,9 @@ function PersonalChecklistMain({
     <div className="space-y-5" data-testid="personal-checklist">
       {sections.map((g) => (
         <section key={g.key} data-testid={`personal-section-${g.key}`}>
-          <h3 className={cn('mb-1 px-2', SECTION_TITLE_CLASS)}>
+          <h2 className={cn('mb-1 px-2', SECTION_TITLE_CLASS)}>
             {g.label} {countOf(g.key, g.items.length)}
-          </h3>
+          </h2>
           <div className="space-y-0.5">
             {g.items.map((it) => <PersonalChecklistRow key={it.id} projectKey={projectKey} issue={it} />)}
           </div>
@@ -174,15 +181,17 @@ function PersonalChecklistMain({
       ))}
       {collapsedDone.length > 0 && (
         <section data-testid="personal-section-done">
-          <button
-            type="button"
-            onClick={() => setShowDone((v) => !v)}
-            aria-expanded={showDone}
-            className={cn('flex items-center gap-1 px-2 hover:text-foreground', SECTION_TITLE_CLASS)}
-          >
-            <ChevronRight className={cn('h-3.5 w-3.5 transition-transform', showDone && 'rotate-90')} />
-            완료 {countOf('done', collapsedDone.length)}
-          </button>
+          <h2 className={cn('px-2', SECTION_TITLE_CLASS)}>
+            <button
+              type="button"
+              onClick={() => setShowDone((v) => !v)}
+              aria-expanded={showDone}
+              className="flex items-center gap-1 hover:text-foreground"
+            >
+              <ChevronRight className={cn('h-3.5 w-3.5 transition-transform', showDone && 'rotate-90')} />
+              완료 {countOf('done', collapsedDone.length)}
+            </button>
+          </h2>
           {showDone && (
             <div className="mt-1 space-y-0.5">
               {collapsedDone.map((it) => <PersonalChecklistRow key={it.id} projectKey={projectKey} issue={it} />)}

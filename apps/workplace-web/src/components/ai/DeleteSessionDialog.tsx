@@ -33,7 +33,7 @@ export function DeleteSessionDialog({ sessionId, onConfirm, onCancel, isGenerati
           <AlertDialogTitle>대화 삭제</AlertDialogTitle>
           <AlertDialogDescription>
             {generating
-              ? '삭제하면 진행 중인 답변도 중단돼요. 삭제된 대화는 복구할 수 없어요.'
+              ? '삭제하면 진행 중인 답변도 중단됩니다. 삭제된 대화는 복구할 수 없습니다.'
               : '이 대화를 삭제하시겠습니까? 삭제된 대화는 복구할 수 없습니다.'}
           </AlertDialogDescription>
         </AlertDialogHeader>

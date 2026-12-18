@@ -473,6 +473,50 @@ class RecurrenceExpanderTest {
     expander.validate("FREQ=DAILY;COUNT=3", start);
   }
 
+  /** 회차가 하나도 나오지 않는 규칙은 쓰기 시점에 400 — 목록·달력 어디에도 안 보이는 일정을 막는다(WP-2960). */
+  @Test
+  void validate_zeroOccurrenceRule_throws() {
+    OffsetDateTime start = OffsetDateTime.parse("2026-12-20T10:00:00+09:00");
+    assertThatThrownBy(() -> expander.validate("FREQ=YEARLY;BYMONTH=2;BYMONTHDAY=30", start))
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessage(RecurrenceExpander.NO_OCCURRENCE_MESSAGE)
+        .hasMessage("이 반복 규칙으로는 표시되는 일정이 하나도 없습니다 — 날짜 조합을 확인해 주세요(예: 2월 30일)");
+    assertThatThrownBy(() -> expander.validate("FREQ=YEARLY;BYMONTH=4;BYMONTHDAY=31", start))
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessage(RecurrenceExpander.NO_OCCURRENCE_MESSAGE);
+  }
+
+  /**
+   * UNTIL 이 시작보다 이후인 0건 규칙(예: 2월 30일 + 유효한 종료일) — 종료일 탓이 아니라 날짜 조합 탓이라 종료일 문구를 주면 사용자가 고쳐도 같은 오류를
+   * 만난다(WP-2960). 날짜 조합 문구로 거절해야 한다.
+   */
+  @Test
+  void validate_zeroOccurrenceRuleWithValidUntil_throwsNoOccurrenceMessage() {
+    OffsetDateTime start = OffsetDateTime.parse("2026-12-20T10:00:00+09:00");
+    assertThatThrownBy(
+            () ->
+                expander.validate(
+                    "FREQ=YEARLY;BYMONTH=2;BYMONTHDAY=30;UNTIL=20301231T145959Z", start))
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessage(RecurrenceExpander.NO_OCCURRENCE_MESSAGE);
+  }
+
+  /** 드물지만 실제로 나오는 규칙은 거절하지 않는다 — 윤년·53주차·31일 없는 달을 건너뛰는 규칙(WP-2960). */
+  @Test
+  void validate_rareButPossibleRules_pass() {
+    OffsetDateTime start = OffsetDateTime.parse("2026-12-20T10:00:00+09:00");
+    expander.validate("FREQ=YEARLY;BYMONTH=2;BYMONTHDAY=29", start);
+    expander.validate("FREQ=YEARLY;BYWEEKNO=53;INTERVAL=999", start);
+    expander.validate("FREQ=MONTHLY;BYMONTHDAY=31", start);
+    expander.validate("FREQ=DAILY;COUNT=3", start);
+  }
+
+  /** 시작이 null 인 검증 호출은 회차 확인을 건너뛴다 — NPE 로 500 이 되지 않는다(WP-2960). */
+  @Test
+  void validate_nullStart_skipsOccurrenceCheck() {
+    expander.validate("FREQ=YEARLY;BYMONTH=2;BYMONTHDAY=30", null);
+  }
+
   /**
    * UNTIL 은 UTC 절대 시각(yyyyMMdd'T'HHmmss'Z') 하나만, 실제 날짜·시각으로 읽혀야 받는다(WP-1590). 예전엔 범위 밖 값이 500, 없는
    * 날짜가 빈 메시지 400, 읽히지 않는 값은 조용히 버려져 끝없는 반복, 날짜만·floating 은 영어 원문 400 이었다.

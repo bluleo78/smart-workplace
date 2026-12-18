@@ -173,7 +173,9 @@ public class ExternalCalendarRepository {
   public record ExternalEventUpsert(long id, boolean changed) {}
 
   /**
-   * 동기 창에서 수신되지 않은 외부 일정 삭제 — 단, 동기화 윈도우 [from, to) 안의 일정만 prune 대상.
+   * 동기 창에서 수신되지 않은 외부 일정 삭제 — 단, 동기화 구간 [from, to) 과 겹치는 일정만 prune 대상(calendarView 와 같은 기준,
+   * WP-2986). 구간 앞에 시작한 일정은 끝이 하한(시간 일정 from+1분·종일 from+1일) 뒤일 때만 지운다 — 저장 시각과 Graph 가 보는 실제 시각의
+   * 차이를 덮는다.
    *
    * <p>윈도우 밖(예: 미래로 멀리 떨어진 write-through 생성 일정)은 calendarView 가 가져오지 못해 keep 에 들지 않으므로, 날짜 경계를 두지
    * 않으면 잘못 삭제된다(#502 — #501 stranded 버그의 거울상).
@@ -183,8 +185,8 @@ public class ExternalCalendarRepository {
    *
    * @param calendarId 대상 컨테이너 id
    * @param keepExternalIds 유지할 external_id 집합
-   * @param from 동기화 윈도우 시작(포함)
-   * @param to 동기화 윈도우 끝(배타)
+   * @param from 동기화 윈도우 시작 — 겹침 판정의 하한
+   * @param to 동기화 윈도우 끝(배타) — 이 시각 전에 시작하는 일정만 대상
    * @param since 동기화 수집 시작 시각(앱 서버 시계) — 이 시각 이후(같은 시각 포함)에 갱신된 행은 삭제하지 않는다
    * @return 삭제된 일정 id — 지워진 일정의 내부 참석자에게 알리려고 돌려준다(WP-1733, 참석자 행은 cascade 로 함께 사라지므로 명단은 호출자가 삭제
    *     전에 읽어 둔다)
@@ -195,22 +197,68 @@ public class ExternalCalendarRepository {
       OffsetDateTime from,
       OffsetDateTime to,
       OffsetDateTime since) {
+    Condition cond = pruneCondition(calendarId, keepExternalIds, from, to, since);
+    return dsl.deleteFrom(CALENDAR_EVENT)
+        .where(cond)
+        .returning(CALENDAR_EVENT.ID)
+        .fetch(CALENDAR_EVENT.ID);
+  }
+
+  /**
+   * prune 후보 external_id 를 읽기만 한다(WP-2988) — 삭제 전에 Graph 단건 조회로 정말 지워졌는지 확인할 대상이다. {@link
+   * #pruneEventsNotIn} 과 같은 조건({@link #pruneCondition})을 써서 후보와 실제 삭제 대상이 어긋나지 않는다.
+   *
+   * @param calendarId 대상 컨테이너 id
+   * @param keepExternalIds 유지할 external_id 집합
+   * @param from 동기화 윈도우 시작
+   * @param to 동기화 윈도우 끝(배타)
+   * @param since 동기화 수집 시작 시각 — 이 시각 이후 갱신된 행은 후보가 아니다
+   * @return 후보 external_id
+   */
+  public List<String> findPruneCandidateExternalIds(
+      long calendarId,
+      Set<String> keepExternalIds,
+      OffsetDateTime from,
+      OffsetDateTime to,
+      OffsetDateTime since) {
+    return dsl.select(CALENDAR_EVENT.EXTERNAL_ID)
+        .from(CALENDAR_EVENT)
+        .where(pruneCondition(calendarId, keepExternalIds, from, to, since))
+        // 확인 상한(PRUNE_CONFIRM_LIMIT)이 늘 같은 행에 걸려 나머지가 영영 확인 안 되지 않도록 회차마다 순서를 섞는다(WP-2988).
+        .orderBy(DSL.rand())
+        .fetch(CALENDAR_EVENT.EXTERNAL_ID);
+  }
+
+  /** prune 대상 조건(WP-2988 에서 추출) — 삭제({@link #pruneEventsNotIn})와 후보 조회가 같은 조건을 공유한다. */
+  private Condition pruneCondition(
+      long calendarId,
+      Set<String> keepExternalIds,
+      OffsetDateTime from,
+      OffsetDateTime to,
+      OffsetDateTime since) {
     Condition cond =
         CALENDAR_EVENT
             .CALENDAR_ID
             .eq(calendarId)
             .and(CALENDAR_EVENT.EXTERNAL_ID.isNotNull())
-            .and(CALENDAR_EVENT.STARTS_AT.ge(from))
+            // 구간과 겹치는 일정(calendarView 와 같은 기준, WP-2986) — 구간 안 시작은 늘, 구간 앞 시작은 끝이 하한 뒤일 때 대상이다.
+            // 하한 여유: 시간 일정 1분(길이 0 일정은 끝을 시작+1분으로 저장 — normalizedEnd), 종일 1일(UTC 자정 저장이라 실제 시각과 최대
+            // 14h 차이).
+            .and(
+                CALENDAR_EVENT
+                    .STARTS_AT
+                    .ge(from)
+                    .or(
+                        CALENDAR_EVENT.ENDS_AT.gt(
+                            DSL.when(CALENDAR_EVENT.ALL_DAY.isTrue(), DSL.val(from.plusDays(1)))
+                                .otherwise(DSL.val(from.plusMinutes(1))))))
             .and(CALENDAR_EVENT.STARTS_AT.lt(to));
     if (!keepExternalIds.isEmpty()) {
       cond = cond.and(CALENDAR_EVENT.EXTERNAL_ID.notIn(keepExternalIds));
     }
     // 수집 시작 뒤에 연결·갱신된 행은 이 동기화가 모른다 — 같은 수준의 AND 로만 붙여 keep 조건을 침범하지 않는다(WP-2156).
     cond = cond.and(CALENDAR_EVENT.UPDATED_AT.lt(since));
-    return dsl.deleteFrom(CALENDAR_EVENT)
-        .where(cond)
-        .returning(CALENDAR_EVENT.ID)
-        .fetch(CALENDAR_EVENT.ID);
+    return cond;
   }
 
   /**

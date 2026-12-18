@@ -63,7 +63,7 @@ test('바텀시트에서도 첫 묶음 실패는 이유 문구와 터치 크기 
   await page.getByTestId('ai-memory-cleanup-open').click()
   const sheet = page.getByTestId('ai-memory-cleanup-sheet')
   const error = sheet.getByTestId('ai-memory-cleanup-error')
-  await expect(error).toContainText('기록을 불러오지 못했어요')
+  await expect(error).toContainText('기록을 불러오지 못했습니다')
   const retry = error.getByRole('button', { name: '다시 시도' })
   expect(Math.round((await stableBox(retry)).height)).toBeGreaterThanOrEqual(44)
   await expectNoHorizontalOverflow(page)

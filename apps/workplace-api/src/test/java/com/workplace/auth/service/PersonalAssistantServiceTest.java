@@ -255,7 +255,7 @@ class PersonalAssistantServiceTest extends IntegrationTestBase {
     org.assertj.core.api.Assertions.assertThatThrownBy(
             () -> service.updateName(human, " work loop admin "))
         .isInstanceOf(IllegalArgumentException.class)
-        .hasMessageContaining("다른 구성원");
+        .hasMessage("다른 구성원과 같은 이름은 쓸 수 없습니다.");
     org.assertj.core.api.Assertions.assertThatThrownBy(() -> service.updateName(human, " \u200B "))
         .isInstanceOf(IllegalArgumentException.class);
     assertThat(service.getStatus(human).name()).isEqualTo("내 비서");

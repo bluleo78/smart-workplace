@@ -18,6 +18,12 @@ public class GraphHttpException extends MailSyncException {
       Set.of(
           "syncstatenotfound", "resyncrequired", "syncstateinvalid", "errorinvalidsyncstatedata");
 
+  /**
+   * 대상이 없음을 뜻하는 Graph 오류 코드(소문자로 비교, WP-2988). ErrorInvalidIdMalformed 는 우리 쪽 URL·id 문제일 수도 있어
+   * "없음"으로 보지 않는다(예상한 없음이 아니라 오류 로그로 남긴다).
+   */
+  private static final Set<String> NOT_FOUND_CODES = Set.of("erroritemnotfound");
+
   private final int status;
 
   /** Graph 응답의 error.code(없으면 null). */
@@ -41,6 +47,28 @@ public class GraphHttpException extends MailSyncException {
   /** Graph 가 돌려준 오류 코드(error.code). 응답에 없거나 읽지 못하면 null. */
   public String errorCode() {
     return errorCode;
+  }
+
+  /**
+   * 대상이 없다는 응답인지(WP-2988) — 404 이거나, 상태와 상관없이 오류 코드가 ErrorItemNotFound(대소문자 무시)면 true.
+   * ErrorInvalidIdMalformed 는 "모름"이라 false 다.
+   */
+  public boolean isNotFound() {
+    return status == 404
+        || (errorCode != null && NOT_FOUND_CODES.contains(errorCode.toLowerCase(Locale.ROOT)));
+  }
+
+  /**
+   * 다시 하면 풀릴 수 있는 응답인지(WP-2988 리뷰 후속) — 5xx(서버 장애)와 408 요청 시간 초과·409 충돌·423 잠김·425 너무 이름·429 호출
+   * 제한이면 true. 그 밖의 4xx(400·403·404 등)는 같은 요청을 다시 해도 같은 답이라 false 다.
+   */
+  public boolean isTransient() {
+    return status >= 500
+        || status == 408
+        || status == 409
+        || status == 423
+        || status == 425
+        || status == 429;
   }
 
   /**

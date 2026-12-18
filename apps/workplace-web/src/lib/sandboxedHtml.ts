@@ -7,6 +7,8 @@
  * 문서 앞에 링크 대상 `<base>` 와 얇은 스크롤바 스타일만 주입한다 — 스크립트가 아니므로 격리는 그대로다.
  */
 
+import { MAIL_ZOOM_DEFAULT, MAIL_ZOOM_MAX, MAIL_ZOOM_MIN, zoomFactor } from './mailZoom'
+
 /**
  * 사용자 HTML 을 그리는 격리 iframe 의 배경 클래스 — 테마와 무관하게 흰 종이 캔버스로 고정한다.
  * 노트 「HTML 문서」(WP-1660)와 노트 HTML 블록·크게 보기·AI 고치기 비교, 드라이브·첨부 HTML 미리보기(WP-1661)가 함께 쓴다.
@@ -95,6 +97,18 @@ export const SCROLLING_DOCUMENT_STYLE =
  */
 export function bodyFontSizeStyle(px: number): string {
   return `<style data-body-font-size>:where(body){font-size:${px}px}</style>`
+}
+
+/**
+ * 메일 본문 확대 스타일(WP-2276) — iframe 문서 전체에 `html{zoom:X}` 를 건다(고정 px 크기 포함).
+ * sandbox iframe 은 부모가 문서를 만질 수 없어 srcDoc 머리말에 박는다. 100% 면 호출부가 넣지 않는다(buildSandboxDoc).
+ * 배율은 정수 pct 를 100 으로 나눠 만든다(120 → 1.2).
+ */
+export function mailZoomStyle(pct: number): string {
+  // !important — 메일 템플릿이 html·:root 에 zoom 을 초기화해 두어도(일부 메일 빌더) 사용자가 고른 확대가 이기게 한다.
+  // 범위(80~200%) 밖 값은 끝값으로 자른다 — 호출부가 잘못 넘겨도 문서가 읽을 수 없게 작아지거나 커지지 않게(리뷰 후속 #2994).
+  const clamped = Math.min(MAIL_ZOOM_MAX, Math.max(MAIL_ZOOM_MIN, pct))
+  return `<style data-mail-zoom>html{zoom:${zoomFactor(clamped)} !important}</style>`
 }
 
 /** HTML 공백(파서가 건너뛰는 문자). */
@@ -234,6 +248,7 @@ export const SCRIPT_SANDBOX_HEAD = SANDBOX_HEAD + IN_PAGE_LINK_SCRIPT
  * scrollingDocument 면(고정 높이로 스스로 스크롤하는 표면) body 가 스크롤을 맡는 스타일을 더한다(WP-1749) —
  * 다만 문서 자신의 스크립트가 돌 때(스크립트 허용 + 「우리 스크립트만」 아님 + 문서에 스크립트가 있음)는 넣지 않는다(SCROLLING_DOCUMENT_STYLE 참고).
  * baseFontPx 가 있으면(메일 본문, WP-2269) 머리말 끝에 기본 글자 크기 스타일을 더한다(bodyFontSizeStyle).
+ * zoom(%)이 100 이 아니면 그 뒤에 문서 확대 스타일을 더한다(메일 본문, WP-2276 — mailZoomStyle).
  */
 export function buildSandboxDoc(
   html: string,
@@ -241,11 +256,14 @@ export function buildSandboxDoc(
   own?: OwnScripts,
   scrollingDocument = false,
   baseFontPx?: number,
+  zoom?: number,
 ): string {
   // 스크립트 판정은 스크롤 표면일 때만 — 메일 본문 등 수 MB 문서에서 정규식을 더 돌리지 않게.
   const bodyScrolls = scrollingDocument && !(allowScripts && !own?.nonce && htmlHasScripts(html))
   const fontStyle = baseFontPx ? bodyFontSizeStyle(baseFontPx) : ''
-  const base = (bodyScrolls ? SANDBOX_HEAD + SCROLLING_DOCUMENT_STYLE : SANDBOX_HEAD) + fontStyle
+  // 100%·없음이면 주입하지 않아 기존 srcDoc 과 바이트까지 같다(WP-2276).
+  const zoomStyle = zoom && zoom !== MAIL_ZOOM_DEFAULT ? mailZoomStyle(zoom) : ''
+  const base = (bodyScrolls ? SANDBOX_HEAD + SCROLLING_DOCUMENT_STYLE : SANDBOX_HEAD) + fontStyle + zoomStyle
   if (allowScripts && own?.nonce) {
     // 우리 스크립트만(WP-1290 × WP-1309) — CSP 를 맨 앞에 두고, 우리 스크립트(문서 안 이동·own.script)에만 nonce 를 단다.
     const head = ownScriptsCsp(own.nonce) + base + withScriptNonce(IN_PAGE_LINK_SCRIPT, own.nonce)

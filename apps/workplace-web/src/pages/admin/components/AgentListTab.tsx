@@ -13,12 +13,24 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from '@/components/overlay/dropdown-menu';
-import { buildGroupedRows, groupPositionText, moveByInGroups, moveInGroupedRows } from '@/components/sortable/groupedRows';
+import {
+  buildGroupedRows,
+  groupPositionText,
+  headerIdOfGroup,
+  headerIdsOf,
+  headerPositionText,
+  isSkippedHeaderId,
+  moveByInGroups,
+  movedHeaderId,
+  moveInGroupedRows,
+  visibleGroupRows,
+} from '@/components/sortable/groupedRows';
 import { SortableTable } from '@/components/sortable/SortableTable';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { TableEmptyRow } from '@/components/ui/table-empty';
+import { useToggleSet } from '@/hooks/useToggleSet';
 import { useSortableItem } from '@/lib/dnd/useSortableItem';
 import { formatDateOnly } from '@/lib/formatters';
 import { ROW_ENTRY_LINK_CLASS } from '@/lib/rowEntryLink';
@@ -74,9 +86,6 @@ const COLUMN_COUNT = 8;
 function agentContact(a: AgentResponse): string {
   return a.email && a.email !== a.username ? `${a.username} · ${a.email}` : a.username;
 }
-
-// 키보드가 멈추지 않을 자리 — 그룹 머리줄(group:<id>·group:none). 비어 있음 줄(empty:*)은 키보드 정지 지점으로 남는다.
-const isGroupHeaderId = (id: string) => id.startsWith('group:');
 
 export function AgentListTab({ createOpen, onCreateOpenChange, includePersonal, newGroupRequest }: Props) {
   const navigate = useNavigate();
@@ -137,19 +146,35 @@ export function AgentListTab({ createOpen, onCreateOpenChange, includePersonal, 
     const personalIds = new Set(personalAgents.map((a) => a.id));
     return rows.filter((r) => !(r.kind === 'item' && personalIds.has(r.itemId)));
   }, [rows, personalAgents]);
-  const rowIds = useMemo(() => sortableRows.map((r) => r.id), [sortableRows]);
+  // 접힌 그룹 머리줄 id(`group:3`·`group:none`·`group:personal`) — 처음엔 모두 펼침. 이슈 목록 그룹 접기와 같은 꼴이다(WP-2961).
+  // 지금 있는 머리줄 id 만 유효 — 지워진 그룹의 id 가 접힘 모음에 남지 않게 훅이 알아서 덜어 낸다. expandGroup 은 접힌 그룹으로 옮긴 뒤 펴 주는 데 쓴다(WP-2961 리뷰 후속).
+  const headerIds = useMemo(() => headerIdsOf(rows), [rows]);
+  const [collapsed, toggleCollapse, expandGroup] = useToggleSet<string>(headerIds);
+  // 실제로 그리는 줄 — 접힌 그룹의 에이전트·빈 줄을 뺀다. 이동·저장·낭독 계산은 접힘과 무관하게 전체 rows/sortableRows 로 한다.
+  const shownRows = useMemo(() => visibleGroupRows(rows, collapsed), [rows, collapsed]);
+  // 놓을 자리(SortableContext) id 는 보이는 줄만 — DOM 에 없는 줄을 넣으면 dnd-kit 이 못 찾는 항목을 계산한다(순서 저장은 전체 sortableRows 기준).
+  const rowIds = useMemo(() => visibleGroupRows(sortableRows, collapsed).map((r) => r.id), [sortableRows, collapsed]);
   // 그룹이 없으면 소속은 보내지 않는다(옛 동작) — 있으면 순서와 소속을 함께 저장한다.
+  // 옮긴 항목(movedId)이 접힌 그룹으로 들어갔으면 그 그룹을 편다 — 안 그러면 줄이 사라지며 키보드 포커스를 잃는다(WP-2961 리뷰 후속).
+  // 펴기는 저장(낙관적 갱신)보다 먼저 동기로 일어나, 줄이 한 번도 사라지지 않은 채 새 자리로 옮겨진다.
   const save = useCallback(
-    (next: { agentIds: number[]; groupIds: (number | null)[] } | null) => {
+    (next: { agentIds: number[]; groupIds: (number | null)[] } | null, movedId: number) => {
       if (!next) return;
+      const target = movedHeaderId(next, movedId);
+      if (target) expandGroup(target);
       saveOrder(groups.length > 0 ? next : { agentIds: next.agentIds });
     },
-    [groups.length, saveOrder],
+    [groups.length, saveOrder, expandGroup],
   );
   // ⋯ 메뉴 위로(-1)/아래로(+1) 이동 — 구역 끝이면 이웃 그룹으로 넘어간다.
-  const onMoveBy = useCallback((id: number, delta: -1 | 1) => save(moveByInGroups(sortableRows, id, delta)), [sortableRows, save]);
-  // 끌어 놓기.
-  const onDragMove = useCallback((activeId: string, overId: string) => save(moveInGroupedRows(sortableRows, activeId, overId)), [sortableRows, save]);
+  const onMoveBy = useCallback((id: number, delta: -1 | 1) => save(moveByInGroups(sortableRows, id, delta), id), [sortableRows, save]);
+  // 끌어 놓기 — 키보드로 접힌 그룹 머리줄(정지 지점)에 놓으면 그 그룹 맨 끝으로 들어가고 그룹이 펴진다(WP-2961).
+  // 마우스 끌기는 접힘을 넘기지 않는다 — 끄는 중 미리보기(arrayMove)와 놓인 자리가 같아야 해서다.
+  const onDragMove = useCallback(
+    (activeId: string, overId: string, viaKeyboard: boolean) =>
+      save(moveInGroupedRows(sortableRows, activeId, overId, viaKeyboard ? collapsed : undefined), Number(activeId)),
+    [sortableRows, save, collapsed],
+  );
   // 그룹 머리줄 메뉴 위로·아래로 — 그룹 순서만 바꾼다.
   const onMoveGroup = useCallback(
     (id: number, delta: -1 | 1) => {
@@ -171,16 +196,16 @@ export function AgentListTab({ createOpen, onCreateOpenChange, includePersonal, 
         if (r?.kind === 'empty') return '비어 있는 그룹';
         return agentById.get(Number(id))?.name ?? '에이전트';
       },
-      positionOf: (id: string) => rowIds.indexOf(id) + 1,
       positionTextOf: (id: string) => {
         const r = rows.find((x) => x.id === id);
-        if (r?.kind === 'header') return `${r.name} 머리줄 자리`;
+        // 접힌 그룹의 머리줄은 그 그룹 맨 끝에 넣는 자리다(WP-2961).
+        if (r?.kind === 'header') return headerPositionText(r.name, collapsed.has(r.id));
         if (r?.kind === 'empty') return '비어 있는 그룹 자리';
         return groupPositionText(rows, id);
       },
       instructions: 'Space 키로 에이전트를 집고, 위아래 방향키로 자리를 고른 뒤 Space 키로 놓으세요. Esc 키를 누르면 취소됩니다.',
     }),
-    [rows, rowIds, agentById],
+    [rows, agentById, collapsed],
   );
   // 공통 비서 상태 — 표 배지 + 공통 비서 지정 배너.
   const ws = useWorkspaceAssistant();
@@ -305,11 +330,13 @@ export function AgentListTab({ createOpen, onCreateOpenChange, includePersonal, 
           rowIds={rowIds}
           onMove={onDragMove}
           announcements={announcements}
-          keyboardSkipId={isGroupHeaderId}
+          // 머리줄은 건너뛰되 접힌 그룹의 머리줄은 정지 지점으로 남긴다 — 거기 놓으면 그 그룹 맨 끝으로 들어간다(WP-2961).
+          keyboardSkipId={(id) => isSkippedHeaderId(id, collapsed)}
           onDragStart={() => setDragging(true)}
           onDragEnd={() => setDragging(false)}
         >
-        {/* 아주 넓은 화면(xl)만 칸 너비를 고정 비율로(table-fixed) — 긴 이름·사유가 옆 칸을 밀지 않게(계정 탭과 같은 처리). */}
+        {/* 아주 넓은 화면(xl)만 칸 너비를 고정 비율로(table-fixed) — 긴 이름·사유가 옆 칸을 밀지 않게(계정 탭과 같은 처리).
+            퍼센트 칸 합은 100% 미만으로 둬 고정 칸(손잡이·메뉴)이 남은 폭을 쓰게 한다 — 칸을 더하거나 폭을 바꾸면 합을 다시 본다. */}
         <Table aria-label="에이전트 목록" className="break-keep xl:table-fixed">
           <TableHeader>
             <TableRow>
@@ -320,11 +347,11 @@ export function AgentListTab({ createOpen, onCreateOpenChange, includePersonal, 
               <TableHead className="xl:w-[30%]">에이전트</TableHead>
               {/* 폭별 열(WP-2762) — 768~1279px 은 에이전트·실행 방식·상태, 1280px~ 에 계정·실행 환경, 1536px~ 에 생성일.
                   모바일(768 미만)은 에이전트 칸 안 오른쪽에 상태·유형·실행 방식을 두 줄로 모은다. 「아이디」 열은 에이전트 칸 둘째 줄로 합쳤다. */}
-              <TableHead className="hidden md:table-cell xl:w-[15%]">실행 방식</TableHead>
+              <TableHead className="hidden md:table-cell xl:w-[15%] 2xl:w-[13%]">실행 방식</TableHead>
               {/* 묶인 AI 계정 이름(WP-1513) — 어느 계정으로 도는지 상세에 들어가지 않고 본다. */}
-              <TableHead className="hidden xl:table-cell xl:w-[15%]">계정</TableHead>
-              <TableHead className="hidden md:table-cell xl:w-[15%]">상태</TableHead>
-              <TableHead className="hidden xl:table-cell xl:w-[15%]">실행 환경</TableHead>
+              <TableHead className="hidden xl:table-cell xl:w-[15%] 2xl:w-[13%]">계정</TableHead>
+              <TableHead className="hidden md:table-cell xl:w-[15%] 2xl:w-[13%]">상태</TableHead>
+              <TableHead className="hidden xl:table-cell xl:w-[15%] 2xl:w-[13%]">실행 환경</TableHead>
               <TableHead className="hidden 2xl:table-cell 2xl:w-[10%]">생성일</TableHead>
               <TableHead className="w-14">
                 <span className="sr-only">메뉴</span>
@@ -361,7 +388,7 @@ export function AgentListTab({ createOpen, onCreateOpenChange, includePersonal, 
               />
               </>
             ) : (
-              withCreateRow([...rows.map((row) => {
+              withCreateRow([...shownRows.map((row) => {
                 if (row.kind === 'header') {
                   const idx = groups.findIndex((g) => g.id === row.groupId);
                   return (
@@ -373,6 +400,8 @@ export function AgentListTab({ createOpen, onCreateOpenChange, includePersonal, 
                       count={row.count}
                       fixed={row.fixed}
                       droppable={row.id !== 'group:personal'}
+                      collapsed={collapsed.has(row.id)}
+                      onToggleCollapse={toggleCollapse}
                       isFirst={idx === 0}
                       isLast={idx === groups.length - 1}
                       highlighted={row.groupId != null && row.groupId === highlightId}
@@ -395,7 +424,11 @@ export function AgentListTab({ createOpen, onCreateOpenChange, includePersonal, 
                     canDown={a.type !== 'PERSONAL' && moveByInGroups(sortableRows, a.id, 1) !== null}
                     groups={groups}
                     onMoveBy={onMoveBy}
-                    onSetGroup={(groupId) => setGroup.mutate({ userId: a.id, groupId })}
+                    onSetGroup={(groupId) => {
+                      // 접힌 그룹으로 옮기면 그 그룹을 펴 줄이 사라지지 않게 한다(WP-2961).
+                      expandGroup(headerIdOfGroup(groupId));
+                      setGroup.mutate({ userId: a.id, groupId });
+                    }}
                     onNewGroup={() => openNewGroup(a.id)}
                     // WP-2529: 행은 포커스 대상(tabindex·aria-label)이 아니다 — 마우스는 행 클릭,
                     // 키보드·스크린 리더는 이름 링크가 진입점(RoleListPage 와 같은 방식)
@@ -416,7 +449,7 @@ export function AgentListTab({ createOpen, onCreateOpenChange, includePersonal, 
                       </TableCell>
                     </TableRow>,
                   ]
-                : [])], rows, createRow)
+                : [])], shownRows, createRow)
             )}
           </TableBody>
         </Table>

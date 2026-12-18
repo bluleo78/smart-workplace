@@ -29,6 +29,7 @@ import { toast } from 'sonner';
 import { listProjectStatuses, reorderProjectStatuses } from '../../api/projectStatuses';
 import {
   applyCategoryOrder,
+  invalidateStatusOrderedChecklist,
   refreshStatusesIfGone,
   refreshStatusesOnUnknown,
   unknownStatusIds,
@@ -245,6 +246,52 @@ describe('applyCategoryOrder', () => {
 
   it('범주 전체가 아닌 id 목록이면 그대로', () => {
     expect(applyCategoryOrder(ORDERED, 'IN_PROGRESS', [13, 2]).map((s) => s.id)).toEqual([1, 2, 12, 13, 3]);
+  });
+});
+
+describe('invalidateStatusOrderedChecklist (WP-2971)', () => {
+  // 체크리스트 「상태」 묶기 커서는 상태 표시 순번이라, 상태를 더하거나 순서를 바꾸면 그 검색만 1페이지부터 다시 받아야 한다.
+  it('order=checklist·mode=status 검색만 낡음으로 표시하고 보드·다른 묶기 검색은 그대로 둔다', () => {
+    const qc = new QueryClient();
+    const statusKey = ['issues', 'search', 'WP', {}, 100, { order: 'checklist', mode: 'status' }];
+    const dueKey = ['issues', 'search', 'WP', {}, 100, { order: 'checklist', mode: 'due', today: '2026-12-17', weekEnd: '2026-12-20' }];
+    const boardKey = ['issues', 'search', 'WP', { statusIds: [2] }, 30];
+    const otherKey = ['issues', 'search', 'XX', {}, 100, { order: 'checklist', mode: 'status' }];
+    for (const k of [statusKey, dueKey, boardKey, otherKey]) qc.setQueryData(k, { pages: [], pageParams: [] });
+    invalidateStatusOrderedChecklist(qc, 'WP');
+    const stale = (k: unknown[]) => qc.getQueryState(k)?.isInvalidated;
+    expect([stale(statusKey), stale(dueKey), stale(boardKey), stale(otherKey)]).toEqual([true, false, false, false]);
+  });
+});
+
+describe('useProjectStatuses — 상태 순서 바뀜 (WP-2971 리뷰 후속)', () => {
+  // 다른 기기·AI 가 상태를 더하거나 옮겨 SSE 로 목록만 다시 받아도, 순번 커서를 쓰는 체크리스트 「상태」 묶기를 1페이지부터 다시 받는다.
+  it('첫 도착·이름만 바뀐 목록은 그대로 두고, 순서가 바뀐 목록이 오면 상태 묶기 검색만 낡음으로 표시한다', async () => {
+    const qc = new QueryClient();
+    const wrapper = ({ children }: { children: ReactNode }) => <QueryClientProvider client={qc}>{children}</QueryClientProvider>;
+    const statusKey = ['issues', 'search', 'WP', {}, 100, { order: 'checklist', mode: 'status' }];
+    const boardKey = ['issues', 'search', 'WP', { statusIds: [2] }, 30];
+    const fresh = () => {
+      for (const k of [statusKey, boardKey]) qc.setQueryData(k, { pages: [], pageParams: [] });
+    };
+    const stale = (k: unknown[]) => qc.getQueryState(k)?.isInvalidated;
+    vi.mocked(listProjectStatuses).mockResolvedValue(SEED);
+    fresh();
+    const { result } = renderHook(() => useProjectStatuses('WP'), { wrapper });
+    await waitFor(() => expect(result.current.data).toEqual(SEED));
+    expect(stale(statusKey)).toBe(false);
+
+    // 이름만 바뀜 — 순서가 같아 다시 받지 않는다.
+    act(() => qc.setQueryData(['projectStatuses', 'WP'], [{ ...SEED[0], name: '할 것' }, SEED[1]]));
+    await waitFor(() => expect(result.current.data?.[0].name).toBe('할 것'));
+    expect(stale(statusKey)).toBe(false);
+
+    // 다른 곳에서 상태를 더함 — 순서가 바뀌어 상태 묶기만 다시 받는다.
+    act(() =>
+      qc.setQueryData(['projectStatuses', 'WP'], [SEED[0], { id: 7, name: '보류', category: 'TODO', position: 1 }, SEED[1]]),
+    );
+    await waitFor(() => expect(stale(statusKey)).toBe(true));
+    expect(stale(boardKey)).toBe(false);
   });
 });
 

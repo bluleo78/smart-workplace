@@ -48,6 +48,7 @@ const EXPECTED: Record<string, readonly [kind: string, destructive: boolean | nu
   get_issue_chat: ['read', R, R, R],
   get_issue_detail: ['read', R, R, R],
   get_mail: ['read', R, R, R],
+  get_mail_conversation: ['read', R, R, R],
   get_mail_summary: ['read', R, R, R],
   get_agent_availability: ['read', R, R, R],
   get_member: ['read', R, R, R],
@@ -86,6 +87,8 @@ const EXPECTED: Record<string, readonly [kind: string, destructive: boolean | nu
   // WP-2396: 목록은 읽기. 담기는 이슈만 만들어 비파괴이고 이미 담은 제안은 담은 이슈 키를 돌려줘 멱등. 할 일 아님은 되돌릴 수 없어 destructive, 두 번째 호출은 409 라 멱등 아님.
   list_mail_todos: ['read', R, R, R],
   accept_mail_todo: ['write', false, true, false],
+  // WP-2973: 이미 처리한 제안을 이슈 없이 완료로 — 지우는 것 없이 앱 완료 탭에서 되돌릴 수 있어 비파괴, 두 번째는 409 라 비멱등.
+  complete_mail_todo: ['write', false, false, false],
   dismiss_mail_todo: ['write', true, false, false],
   mark_notification_read: ['write', true, true, false],
   // WP-354: 복사·첨부 가져오기는 새 항목을 만든다 — 같은 이름이 있으면 409 라 다시 부르면 오류(비멱등).

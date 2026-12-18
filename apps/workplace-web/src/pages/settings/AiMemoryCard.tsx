@@ -133,8 +133,8 @@ export function AiMemoryCard() {
       title="메모리"
       description={
         tab === 'mine'
-          ? '대화에서 알려 준 선호·교정과 업무 맥락을 기억해 다음 대화에 반영해요. 나만 볼 수 있어요.'
-          : '팀이 함께 쓰는 메모리예요. 그 공간에서 일하는 모든 AI가 읽어요.'
+          ? '대화에서 알려 준 선호·교정과 업무 맥락을 기억해 다음 대화에 반영합니다. 나만 볼 수 있습니다.'
+          : '팀이 함께 쓰는 메모리입니다. 그 공간에서 일하는 모든 AI가 읽습니다.'
       }
     >
       <Tabs value={tab} onValueChange={setTab}>
@@ -151,7 +151,7 @@ export function AiMemoryCard() {
             label="메모리 사용"
             description={
               <span data-testid="ai-memory-toggle-hint">
-                {enabled ? '끄면 저장도 반영도 하지 않아요 (목록은 남아요)' : '꺼져 있어요 — 새로 저장하지 않고 대화에도 반영하지 않아요'}
+                {enabled ? '끄면 저장도 반영도 하지 않습니다 (목록은 남습니다)' : '꺼져 있습니다 — 새로 저장하지 않고 대화에도 반영하지 않습니다'}
               </span>
             }
             control={
@@ -211,16 +211,16 @@ export function AiMemoryCard() {
             {memories.isPending ? (
               <Skeleton className="h-16 w-full" />
             ) : memories.isError ? (
-              <p className="text-sm text-destructive">메모리를 불러오지 못했어요.</p>
+              <p className="text-sm text-destructive">메모리를 불러오지 못했습니다.</p>
             ) : items.length === 0 ? (
               !adding && (
                 <p data-testid="ai-memory-empty" className="text-sm text-muted-foreground">
-                  아직 기억한 내용이 없어요. 대화에서 '앞으로는 ~해줘'라고 말하거나 직접 추가해 보세요.
+                  아직 기억한 내용이 없습니다. 대화에서 '앞으로는 ~해줘'라고 말하거나 직접 추가해 보세요.
                 </p>
               )
             ) : searching && total === 0 ? (
               <p data-testid="ai-memory-search-empty" className="text-sm text-muted-foreground">
-                '{activeQuery.trim()}'{andParticle(activeQuery.trim())} 일치하는 메모리가 없어요.
+                '{activeQuery.trim()}'{andParticle(activeQuery.trim())} 일치하는 메모리가 없습니다.
               </p>
             ) : (
               <TooltipProvider>
@@ -249,7 +249,7 @@ export function AiMemoryCard() {
               <AlertDialogHeader>
                 <AlertDialogTitle>메모리를 모두 지울까요?</AlertDialogTitle>
                 <AlertDialogDescription>
-                  모든 범위의 메모리 {items.length}개가 삭제되고 되돌릴 수 없어요. 다음 대화부터 반영되지 않아요.
+                  모든 범위의 메모리 {items.length}개가 삭제되고 되돌릴 수 없습니다. 다음 대화부터 반영되지 않습니다.
                 </AlertDialogDescription>
               </AlertDialogHeader>
               <AlertDialogFooter>

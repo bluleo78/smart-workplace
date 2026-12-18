@@ -142,3 +142,75 @@ test('headerRow_highlighted_setsDataAttr', () => {
   expect(off).not.toHaveAttribute('data-highlighted');
   expect(off).not.toHaveClass('bg-primary/10');
 });
+
+/** 머리줄 테스트용 기본 props — 필요한 것만 덮어쓴다. */
+function headerProps(over: Partial<React.ComponentProps<typeof AgentGroupHeaderRow>> = {}) {
+  return {
+    rowId: 'group:3',
+    groupId: 3,
+    name: '보안',
+    count: 3,
+    fixed: false,
+    droppable: true,
+    isFirst: false,
+    isLast: false,
+    onMove: vi.fn(),
+    onRename: vi.fn(),
+    onDelete: vi.fn(),
+    ...over,
+  };
+}
+
+test('머리줄 — 개수는 font-normal 칸에 따로 있고 「·」 구분점이 없다(WP-2961)', () => {
+  renderRows(<AgentGroupHeaderRow {...headerProps()} />);
+  const count = screen.getByTestId('agent-group-count-3');
+  expect(count).toHaveTextContent('3');
+  expect(count).toHaveClass('font-normal');
+  expect(screen.getByTestId('agent-group-header-3')).not.toHaveTextContent('·');
+  expect(screen.getByTestId('agent-group-header-3')).toHaveClass('bg-muted/40', 'hover:bg-muted/40');
+});
+
+test('접기 단추 — aria-expanded 가 collapsed 를 따르고 누르면 onToggleCollapse 를 부른다', async () => {
+  const user = userEvent.setup();
+  const onToggle = vi.fn();
+  const { rerender } = renderRows(<AgentGroupHeaderRow {...headerProps({ collapsed: false, onToggleCollapse: onToggle })} />);
+  // 접근 가능한 이름은 「<그룹 이름> 접기」(펼친 상태) — ⋯ 메뉴 단추(「보안 그룹 메뉴」)와 구분된다(WP-2961 리뷰 후속)
+  const btn = screen.getByRole('button', { name: '보안 접기' });
+  expect(btn).toHaveAttribute('aria-expanded', 'true');
+  expect(btn).toBe(screen.getByTestId('agent-group-toggle-3'));
+  await user.click(btn);
+  // 줄 id 를 받아 부른다 — 호출 쪽이 줄마다 새 함수를 만들지 않아도 된다
+  expect(onToggle).toHaveBeenCalledTimes(1);
+  expect(onToggle).toHaveBeenCalledWith('group:3');
+
+  rerender(
+    <DndContext>
+      <SortableContext items={['group:3']}>
+        <Table>
+          <TableBody>
+            <AgentGroupHeaderRow {...headerProps({ collapsed: true, onToggleCollapse: onToggle })} />
+          </TableBody>
+        </Table>
+      </SortableContext>
+    </DndContext>,
+  );
+  expect(screen.getByTestId('agent-group-toggle-3')).toHaveAttribute('aria-expanded', 'false');
+  // 접힌 상태의 이름은 「<그룹 이름> 펼치기」
+  expect(screen.getByRole('button', { name: '보안 펼치기' })).toBe(screen.getByTestId('agent-group-toggle-3'));
+});
+
+test('onToggleCollapse 가 없으면 단추가 없고 이름·개수는 그대로 보인다', () => {
+  renderRows(<AgentGroupHeaderRow {...headerProps()} />);
+  expect(screen.queryByTestId('agent-group-toggle-3')).not.toBeInTheDocument();
+  expect(screen.getByText('보안')).toBeInTheDocument();
+  expect(screen.getByTestId('agent-group-count-3')).toHaveTextContent('3');
+});
+
+test('이름 바꾸기를 고르면 입력이 서고 접기 단추는 없다', async () => {
+  const user = userEvent.setup();
+  renderRows(<AgentGroupHeaderRow {...headerProps({ collapsed: false, onToggleCollapse: vi.fn() })} />);
+  await user.click(screen.getByTestId('agent-group-menu-3'));
+  await user.click(await screen.findByTestId('agent-group-rename-3'));
+  expect(await screen.findByTestId('agent-group-name-input')).toBeInTheDocument();
+  expect(screen.queryByTestId('agent-group-toggle-3')).not.toBeInTheDocument();
+});

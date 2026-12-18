@@ -384,3 +384,33 @@ describe('ResizableSidebar 폭 조절', () => {
     expect(localStorage.getItem('sidebar-width:contacts')).toBe('264')
   })
 })
+
+// 메일 크게 보기(WP-2277)의 hidden 속성 — 프레임에 hidden 클래스가 실제로 남는지 지킨다.
+// cn(twMerge) 가 뒤의 flex 로 hidden 을 지우면 트리가 그대로 보이므로, 클래스 순서 회귀를 막는다.
+describe('ResizableSidebar hidden', () => {
+  it('hidden 이면 프레임에 hidden 클래스가 남고 자식은 마운트를 유지한다', () => {
+    render(
+      <ResizableSidebar widthKey="hidden-test" hidden>
+        <aside data-testid="child">목록</aside>
+      </ResizableSidebar>,
+    )
+    expect(frame()).toHaveClass('hidden')
+    expect(screen.getByTestId('child')).toBeInTheDocument()
+  })
+
+  it('hidden 인 동안 Ctrl+\\ 는 보이지 않는 접기를 바꾸거나 저장하지 않는다', () => {
+    render(
+      <ResizableSidebar widthKey="hidden-shortcut" hidden>
+        <aside>목록</aside>
+      </ResizableSidebar>,
+    )
+    pressBackslash({ ctrlKey: true })
+    expect(localStorage.getItem('sidebar-collapsed:hidden-shortcut')).toBeNull()
+    expect(screen.queryByTestId('sidebar-expand')).toBeNull()
+  })
+
+  it('hidden 이 아니면 hidden 클래스가 없다', () => {
+    renderSidebar('hidden-test')
+    expect(frame()).not.toHaveClass('hidden')
+  })
+})

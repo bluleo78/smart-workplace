@@ -145,6 +145,8 @@ export const shellHandlers = [
   http.get(`${API}/drive/spaces`, () => HttpResponse.json([])),
   // 드라이브 사이드바 「공유받은 항목」 개수(WP-1539) — 빈 목록으로 깔아 사이드바를 띄우는 다른 테스트가 모킹 누락으로 깨지지 않게 한다.
   http.get(`${API}/drive/shared-with-me`, () => HttpResponse.json([])),
+  // 드라이브 사이드바 「Microsoft 365」 묶음(WP-2992) — 미연결로 깔아 사이드바를 띄우는 테스트가 모킹 누락으로 깨지지 않게 한다.
+  http.get(`${API}/drive/m365/libraries`, () => HttpResponse.json({ configured: false, connected: false, accounts: [] })),
   http.get(`${API}/calendars`, () => HttpResponse.json([])),
   ...calendarSettingsBaseHandlers,
   http.get(`${API}/messaging/threads/inbox/unread-count`, () => HttpResponse.json({ count: 0 })),

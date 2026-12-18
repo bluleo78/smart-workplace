@@ -301,6 +301,12 @@ describe('createSharedToolClient 경로 매핑', () => {
     expect(http.post).toHaveBeenLastCalledWith('/mail/todo-suggestions/7/accept', { projectKey: 'WP', title: 't', dueDate: '2026-12-11' });
     await client.dismissMailTodo(7);
     expect(http.post).toHaveBeenLastCalledWith('/mail/todo-suggestions/7/dismiss');
+    // WP-2973: 이미 처리한 제안을 완료로 옮긴다 — 본문 없는 POST(204), 완료로 담기는 accept 본문의 done 으로 간다.
+    await client.completeMailTodo(7);
+    expect(http.post).toHaveBeenLastCalledWith('/mail/todo-suggestions/7/complete');
+    http.post.mockResolvedValueOnce({ data: { issueKey: 'WP-10' } });
+    await client.acceptMailTodo(7, { projectKey: 'WP', done: true });
+    expect(http.post).toHaveBeenLastCalledWith('/mail/todo-suggestions/7/accept', { projectKey: 'WP', done: true });
   });
 
   it('WP-1341: setMailCategory 는 /mail/messages/{id}/category 로 PUT 하고 null 도 그대로 싣는다', async () => {
@@ -769,6 +775,13 @@ describe('createSharedToolClient 경로 매핑', () => {
     expect(http.get).not.toHaveBeenCalled();
   });
 
+  it('getMailConversation 은 /mail/messages/{id}/conversation 으로 GET 한다', async () => {
+    const { http, client } = mockHttp();
+    http.get.mockResolvedValue({ data: [{ id: 7 }] });
+    expect(await client.getMailConversation(7)).toEqual([{ id: 7 }]);
+    expect(http.get).toHaveBeenCalledWith('/mail/messages/7/conversation');
+  });
+
   it('WP-147: getMail 은 AI 조회라 항상 markSeen=false 로 부른다(읽음 처리 안 함)', async () => {
     const { http, client } = mockHttp();
     await client.getMail(3);
@@ -836,6 +849,10 @@ describe('createSharedToolClient 경로 매핑', () => {
     http.post.mockResolvedValueOnce({ data: { key: 'NEW' } });
     expect(await client.createProject({ key: 'NEW', name: 'n', type: 'TEAM' })).toEqual({ key: 'NEW' });
     expect(http.post).toHaveBeenLastCalledWith('/projects', { key: 'NEW', name: 'n', type: 'TEAM' });
+    // WP-2975: 원본 프로젝트 설정 복사 인자는 본문 그대로 간다.
+    http.post.mockResolvedValueOnce({ data: { key: 'IOS' } });
+    await client.createProject({ key: 'IOS', name: 'iOS', sourceKey: 'DEMO', copyItems: ['STATUSES', 'LABELS'] });
+    expect(http.post).toHaveBeenLastCalledWith('/projects', { key: 'IOS', name: 'iOS', sourceKey: 'DEMO', copyItems: ['STATUSES', 'LABELS'] });
     http.post.mockResolvedValueOnce({ data: { userId: 5, username: 'minsu', role: 'MEMBER' } });
     expect(await client.addProjectMember('A B', { userId: 5, role: 'MEMBER' })).toEqual({ userId: 5, username: 'minsu', role: 'MEMBER' });
     // 프로젝트 키는 경로 세그먼트라 인코딩한다(다른 프로젝트 경로와 같은 규칙).

@@ -13,6 +13,7 @@ exports[`buildSharedTools > 도구별 kind 스냅샷 1`] = `
   "add_user_group_member": "write",
   "archive_read_notifications": "write",
   "claim_issue": "write",
+  "complete_mail_todo": "write",
   "copy_drive_item": "write",
   "create_channel": "write",
   "create_drive_download_link": "write",
@@ -43,6 +44,7 @@ exports[`buildSharedTools > 도구별 kind 스냅샷 1`] = `
   "get_issue_detail": "read",
   "get_issue_workflow": "read",
   "get_mail": "read",
+  "get_mail_conversation": "read",
   "get_mail_summary": "read",
   "get_member": "read",
   "get_member_contact": "read",
@@ -133,6 +135,9 @@ exports[`buildSharedTools > 도구별 입력 JSON 스키마 스냅샷 1`] = `
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
       "properties": {
+        "done": {
+          "type": "boolean",
+        },
         "dueDate": {
           "anyOf": [
             {
@@ -472,6 +477,24 @@ exports[`buildSharedTools > 도구별 입력 JSON 스키마 스냅샷 1`] = `
       "required": [
         "issueKey",
         "queueLabel",
+      ],
+      "type": "object",
+    },
+  },
+  {
+    "name": "complete_mail_todo",
+    "schema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "exclusiveMinimum": 0,
+          "maximum": 9007199254740991,
+          "type": "integer",
+        },
+      },
+      "required": [
+        "id",
       ],
       "type": "object",
     },
@@ -996,6 +1019,24 @@ exports[`buildSharedTools > 도구별 입력 JSON 스키마 스냅샷 1`] = `
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
       "properties": {
+        "copyItems": {
+          "description": "가져올 설정, 빼면 모두",
+          "items": {
+            "enum": [
+              "STATUSES",
+              "ISSUE_TYPES",
+              "LABELS",
+              "COMPONENTS",
+              "FIELDS",
+              "TEMPLATES",
+              "MEMBERS",
+              "WORKFLOWS",
+            ],
+            "type": "string",
+          },
+          "minItems": 1,
+          "type": "array",
+        },
         "description": {
           "maxLength": 2000,
           "type": "string",
@@ -1006,6 +1047,11 @@ exports[`buildSharedTools > 도구별 입력 JSON 스키마 스냅샷 1`] = `
           "type": "string",
         },
         "projectKey": {
+          "pattern": "^[A-Z][A-Z0-9]{1,9}$",
+          "type": "string",
+        },
+        "sourceProjectKey": {
+          "description": "원본 프로젝트 키 — 설정을 복사해 만든다",
           "pattern": "^[A-Z][A-Z0-9]{1,9}$",
           "type": "string",
         },
@@ -1694,6 +1740,24 @@ exports[`buildSharedTools > 도구별 입력 JSON 스키마 스냅샷 1`] = `
   },
   {
     "name": "get_mail",
+    "schema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "messageId": {
+          "exclusiveMinimum": 0,
+          "maximum": 9007199254740991,
+          "type": "integer",
+        },
+      },
+      "required": [
+        "messageId",
+      ],
+      "type": "object",
+    },
+  },
+  {
+    "name": "get_mail_conversation",
     "schema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,

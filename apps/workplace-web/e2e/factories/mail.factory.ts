@@ -6,6 +6,7 @@ import type {
   CalendarInvite,
   EmailMessageDetail,
   EmailMessageSummary,
+  MailConversationInfo,
 } from '../../src/types/mailMessage'
 
 /** 연결된 메일 계정 1건. */
@@ -52,6 +53,31 @@ export function summary(overrides?: Partial<EmailMessageSummary>): EmailMessageS
     categoryPending: false,
     ...overrides,
   }
+}
+
+/**
+ * 대화로 묶은 목록의 대표 행(WP-2982) — summary() 에 conversation 을 채운다.
+ * 기본은 3통 대화(참여자 앨리스·나, 안 읽음 있음, 이 메일함 안 메일 id 는 대표 하나). overrides.conversation 은 기본값에 얹는다.
+ */
+export function conversationSummary(
+  overrides: Omit<Partial<EmailMessageSummary>, 'conversation'> & { conversation?: Partial<MailConversationInfo> } = {},
+): EmailMessageSummary {
+  const { conversation, ...rest } = overrides
+  const id = rest.id ?? 10
+  return summary({
+    ...rest,
+    conversation: {
+      messageCount: 3,
+      participants: [
+        { address: 'alice@example.com', name: '앨리스', me: false },
+        { address: 'me@example.com', name: '내 계정', me: true },
+      ],
+      unread: true,
+      folderMessageIds: [id],
+      folderMessageTruncated: false,
+      ...conversation,
+    },
+  })
 }
 
 /** 본문 상세(첨부 1건). */

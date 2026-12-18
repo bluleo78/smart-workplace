@@ -13,6 +13,7 @@ import { formatIssueKey, parseIssueKey } from './parse.js';
 import { cursorPageView, dropEmpty, numberedPageView, omitKeys } from './compact.js';
 import { componentNames, versionNames, labelNames, toChildrenView, toParentView, toPeopleView, toSeoulIso, typeName } from './issue-view.js';
 import { exportIssuesInput, listIssuesInput } from './schemas.js';
+import { PROJECT_COPY_ITEMS } from './tool-client.js';
 import type { CreateProjectBody, CycleReview, CycleReviewItem, IssueListQuery, IssueRow, MemberToolClient, ProjectMetaKind, ProjectToolClient } from './tool-client.js';
 
 export const listProjectsInput = z.object({
@@ -29,16 +30,23 @@ export const updateProjectInput = z
   })
   .refine((v) => v.name !== undefined || v.description !== undefined, { message: 'name 이나 description 중 하나는 주세요.' });
 
+/** 프로젝트 키 형식 — 서버 CreateProjectRequest 의 @Pattern 과 같다(대상 projectKey 와 원본 sourceProjectKey 가 함께 쓴다). */
+const projectKeySchema = z.string().regex(/^[A-Z][A-Z0-9]{1,9}$/);
+
 /**
  * 프로젝트 생성 입력(WP-349) — create_project 와 확인 카드 propose_create_project(이 스키마 + summary)가 같이 쓴다.
  * #846: 프로젝트는 조회 도구와 같은 이름 projectKey 로 가리킨다(서버 필드 key 로는 toCreateProjectBody 가 옮긴다).
  * 형식은 서버 CreateProjectRequest 의 @Pattern 과 같다. type 은 서버가 TEAM·OPEN·PERSONAL 외를 409 로 거절한다.
  */
 export const createProjectInput = z.object({
-  projectKey: z.string().regex(/^[A-Z][A-Z0-9]{1,9}$/),
+  projectKey: projectKeySchema,
   name: z.string().min(1).max(120),
   description: z.string().max(2000).optional(),
   type: z.string().optional(),
+  // WP-2975: 원본 프로젝트의 설정을 복사해 만든다. 키 형식은 projectKey 와 같다(서버 필드명은 sourceKey — toCreateProjectBody 가 옮긴다).
+  sourceProjectKey: projectKeySchema.optional().describe('원본 프로젝트 키 — 설정을 복사해 만든다'),
+  // 서버 ProjectCopyItem 상수와 철자가 같아야 한다(확인 카드 실행기가 엄격 역직렬화). 빼면 8가지 모두.
+  copyItems: z.array(z.enum(PROJECT_COPY_ITEMS)).min(1).optional().describe('가져올 설정, 빼면 모두'),
 });
 /**
  * 프로젝트 멤버 추가 입력(WP-349) — add_project_member 와 확인 카드 propose_add_project_member 가 같이 쓰는 기반.
@@ -178,8 +186,14 @@ async function updateVersion(
 }
 
 /** 생성 입력 → 서버 본문. 확인 카드 실행기(project.create_project)와 POST /projects 가 같은 CreateProjectRequest 로 받는다. */
-export function toCreateProjectBody({ projectKey, ...rest }: z.infer<typeof createProjectInput>): CreateProjectBody {
-  return { key: projectKey, ...rest };
+export function toCreateProjectBody({ projectKey, sourceProjectKey, copyItems, ...rest }: z.infer<typeof createProjectInput>): CreateProjectBody {
+  return {
+    key: projectKey,
+    ...rest,
+    // WP-2975: 원본 인자는 준 것만 담는다 — 없으면 본문에 키 자체가 없어 지금과 같은 본문이다(서버는 sourceKey 가 있고 copyItems 가 없으면 모두 복사).
+    ...(sourceProjectKey !== undefined ? { sourceKey: sourceProjectKey } : {}),
+    ...(copyItems !== undefined ? { copyItems } : {}),
+  };
 }
 
 /**
@@ -581,7 +595,7 @@ export function buildProjectTools(client: ProjectToolClient & Pick<MemberToolCli
       description:
         'Creates a project (프로젝트) with me as OWNER (needs project write permission). projectKey is the issue key prefix. ' +
         'type: TEAM (default), OPEN (visible to all, for intake) or PERSONAL (only me; key auto-assigned, each call creates another). ' +
-        'Nobody is notified.',
+        'sourceProjectKey copies that project\'s settings (not issues). Nobody is notified.',
       inputSchema: createProjectInput,
       async handler(args) {
         return JSON.stringify(toProjectView((await client.createProject(toCreateProjectBody(createProjectInput.parse(args)))) as Record<string, unknown>));

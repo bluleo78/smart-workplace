@@ -17,6 +17,32 @@ import {
   withScriptNonce,
 } from './sandboxedHtml'
 
+describe('buildSandboxDoc zoom (WP-2276)', () => {
+  const html = '<p>본문</p>'
+
+  it('120% 면 html{zoom:1.2} 를 주입한다', () => {
+    expect(buildSandboxDoc(html, false, undefined, false, undefined, 120)).toContain('html{zoom:1.2 !important}')
+  })
+
+  it('100%·없음이면 주입하지 않아 기존 srcDoc 과 같다', () => {
+    const plain = buildSandboxDoc(html, false)
+    expect(buildSandboxDoc(html, false, undefined, false, undefined, 100)).toBe(plain)
+    expect(buildSandboxDoc(html, false, undefined, false, undefined, undefined)).toBe(plain)
+    expect(plain).not.toContain('data-mail-zoom')
+  })
+
+  it('글자 크기와 확대가 함께 있으면 두 스타일이 모두 들어간다', () => {
+    const doc = buildSandboxDoc(html, false, undefined, false, 16, 150)
+    expect(doc).toContain('font-size:16px')
+    expect(doc).toContain('zoom:1.5')
+  })
+
+  it('범위(80~200%) 밖 값은 끝값으로 잘라 넣는다', () => {
+    expect(buildSandboxDoc(html, false, undefined, false, undefined, 300)).toContain('html{zoom:2 !important}')
+    expect(buildSandboxDoc(html, false, undefined, false, undefined, 50)).toContain('html{zoom:0.8 !important}')
+  })
+})
+
 describe('withSandboxHead', () => {
   it('DOCTYPE 이 있으면 그 뒤에 주입해 표준 모드를 유지한다', () => {
     const html = '<!DOCTYPE html><html><body>본문</body></html>'

@@ -25,7 +25,7 @@ export function AiDialogButton({ id }: { id: AiDialogTargetId }) {
       </Button>
       {missing && (
         <span role="status" className="mt-1 block text-xs text-muted-foreground">
-          이 화면에서는 열 수 없어요
+          이 화면에서는 열 수 없습니다
         </span>
       )}
     </span>

@@ -143,17 +143,14 @@ test.describe('이슈 챗 질문 표시', () => {
       page.getByTestId('chat-composer').locator('.ProseMirror p.is-editor-empty');
 
     // WP-1499 — 예전 긴 안내(WP-373)는 좁은 이슈 챗 칸(WP-990)에서 두 줄로 접혀 입력창을 키워야 했다. 이제 안내는
-    // 짧은 placeholder 한 줄 + 입력칸 아래 한 줄이라, 좁은 칸에서도 빈 입력칸은 한 줄 높이로 남는다.
-    test('좁은 이슈 챗 칸에서도 빈 입력칸이 한 줄 높이이고 안내는 한 줄, 아래 한 줄 설명이 보이며 「이(가)」가 없다', { tag: '@layout' }, async ({
+    // 짧은 placeholder 한 줄이라, 좁은 칸에서도 빈 입력칸은 한 줄 높이로 남는다.
+    test('좁은 이슈 챗 칸에서도 빈 입력칸이 한 줄 높이이고 안내는 한 줄, 「이(가)」가 없다', { tag: '@layout' }, async ({
       authenticatedPage: page,
     }) => {
       await setup(page, { externalAgent: { ...KODI, name: 'AI 개발자1' } });
       await openDrawer(page);
       const line = emptyLine(page);
       await expect(line).toHaveAttribute('data-placeholder', 'AI 개발자1에게 메시지 (Shift+Enter 로 줄바꿈)');
-      const note = page.getByTestId('chat-implicit-agent-hint');
-      await expect(note).toBeVisible();
-      await expect(note).toHaveText('담당 AI AI 개발자1 · 멘션 없이도 답합니다');
 
       const m = await line.evaluate((p) => {
         const before = getComputedStyle(p, '::before');
@@ -171,15 +168,6 @@ test.describe('이슈 챗 질문 표시', () => {
       expect(m.hint).toBeLessThan(m.lineHeight * 1.5);
       expect(m.whiteSpace).toBe('nowrap');
       expect(m.textOverflow).toBe('ellipsis');
-      // 아래 한 줄 설명도 한 줄이다 — 위아래 여백(pb-2 등)을 뺀 글 높이로 잰다.
-      const noteBox = await note.evaluate((el) => {
-        const cs = getComputedStyle(el);
-        return {
-          h: el.clientHeight - parseFloat(cs.paddingTop) - parseFloat(cs.paddingBottom),
-          lh: parseFloat(cs.lineHeight),
-        };
-      });
-      expect(noteBox.h).toBeLessThan(noteBox.lh * 1.5);
       await page.screenshot({ path: 'test-results/tc/chat-question/composer-hint-desktop-narrow.png' });
     });
   });

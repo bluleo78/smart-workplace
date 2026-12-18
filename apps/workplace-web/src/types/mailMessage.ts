@@ -2,6 +2,25 @@
 
 import type { IssuePriority } from './issue';
 
+/** 대화 묶음 참여자(WP-2982) — me 는 내 계정 주소라 화면에서 「나」로 보인다. */
+export interface MailConversationParticipant {
+  address: string;
+  name: string | null;
+  me: boolean;
+}
+
+/**
+ * 대화 묶음 정보(WP-2982) — 목록을 view=conversation 으로 받을 때 대표 행에 붙는다(서버 계약, 바꾸지 않음).
+ * folderMessageIds 는 일괄 작업이 묶음을 푸는 메일 id(상한이 있어 잘리면 folderMessageTruncated=true).
+ */
+export interface MailConversationInfo {
+  messageCount: number;
+  participants: MailConversationParticipant[];
+  unread: boolean;
+  folderMessageIds: number[];
+  folderMessageTruncated: boolean;
+}
+
 /** 메일 목록 한 행(본문 제외, 미리보기 snippet 포함). */
 export interface EmailMessageSummary {
   id: number;
@@ -46,6 +65,8 @@ export interface EmailMessageSummary {
   folderRole?: string | null;
   /** 기밀 표시(WP-2029) — 기밀로 보낸 메일이면 true. 없으면 false 취급. */
   confidential?: boolean;
+  /** WP-2982: 대화 묶음 목록(view=conversation)의 대표 행만 채운다 — 「한 통씩」 목록·펼친 메일에는 없거나 null. */
+  conversation?: MailConversationInfo | null;
 }
 
 /** WP-965 목록 다음 페이지 커서 — 앞 페이지 마지막 행의 receivedAt·id(서버 정렬 키). */
@@ -104,6 +125,8 @@ export interface EmailMessageDetail {
   sentByGeniaWorks?: boolean;
   /** 기밀 표시(WP-2029) — 기밀로 보낸 메일이면 true. 없으면 false 취급. */
   confidential?: boolean;
+  /** WP-2982: 대화 묶음 목록(view=conversation)의 대표 행만 채운다 — 「한 통씩」 목록·펼친 메일에는 없거나 null. */
+  conversation?: MailConversationInfo | null;
 }
 
 /** WP-986 초대 메일의 내 응답 — 백엔드 CalendarInvite.myResponse 와 1:1(캘린더 RsvpStatus 와 같은 값). */

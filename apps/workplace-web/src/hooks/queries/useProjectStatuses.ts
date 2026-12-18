@@ -19,6 +19,7 @@ import {
 import { extractApiErrorCode } from '../../lib/api-error';
 import type { IssueDetailResponse, IssueFilters, IssueResponse, IssueSearchResponse, IssueStatus } from '../../types/issue';
 import type { ProjectStatus } from '../../types/projectStatus';
+import { isStatusOrderedChecklistKey } from './useIssueSearch';
 
 /** 프로젝트 상태 목록 쿼리 키 — 조회·무효화·캐시 직접 갱신이 모두 이 키를 쓴다. */
 export function projectStatusesKey(projectKey: string | undefined) {
@@ -39,6 +40,10 @@ export function useProjectStatuses(projectKey?: string) {
   useEffect(() => {
     if (!projectKey || !data) return;
     // 이 목록으로는 캐시 검사를 한 번만 — 상태 목록을 쓰는 소비자가 여럿이어도 검색 캐시를 소비자 수만큼 훑지 않는다.
+    // 상태 순서(더하기·빼기·옮기기)가 바뀌었으면 체크리스트 「상태」 묶기를 1페이지부터 다시 받는다 — 다른 기기·AI 가 바꿔
+    // SSE project-status 로 목록만 다시 받은 때도 낡은 순번 커서로 다음 페이지를 잇지 않게(WP-2971 리뷰 후속).
+    // 이미 훑은 목록(순서 변경 실패로 되돌린 앞 배열 등)이 다시 와도 기준 순서는 늘 지금 목록으로 맞춘다 — 그래서 scanned 확인보다 먼저 둔다.
+    if (noteStatusOrder(qc, projectKey, data)) invalidateStatusOrderedChecklist(qc, projectKey);
     const check = statusCheckFor(qc, data);
     if (check.scanned) return;
     check.scanned = true;
@@ -82,6 +87,22 @@ interface StatusCheck {
   scanned: boolean;
 }
 const statusChecks = new WeakMap<QueryClient, WeakMap<readonly ProjectStatus[], StatusCheck>>();
+
+// 프로젝트별로 마지막에 본 상태 순서(id 나열) — QueryClient 마다 따로 둔다. 이름·색만 바뀐 새 배열은 순서가 같아 무효화하지 않는다.
+const statusOrders = new WeakMap<QueryClient, Map<string, string>>();
+
+/**
+ * 이 목록의 상태 순서를 기록하고, 앞서 본 순서와 달랐는지 돌려준다 — 처음 본 목록은 비교할 것이 없어 false(첫 도착에 검색을 다시 받지 않는다).
+ * 체크리스트 「상태」 묶기 커서(k1)가 상태 표시 순번이라, 순서가 바뀌면 그 커서가 가리키는 섹션이 달라진다.
+ */
+function noteStatusOrder(client: QueryClient, projectKey: string, list: readonly ProjectStatus[]): boolean {
+  let byProject = statusOrders.get(client);
+  if (!byProject) statusOrders.set(client, (byProject = new Map()));
+  const order = list.map((s) => s.id).join(',');
+  const prev = byProject.get(projectKey);
+  byProject.set(projectKey, order);
+  return prev !== undefined && prev !== order;
+}
 
 function statusCheckFor(client: QueryClient, list: readonly ProjectStatus[]): StatusCheck {
   let byList = statusChecks.get(client);
@@ -190,14 +211,31 @@ export function useStatusEditing(projectKey: string) {
 }
 
 // OWNER — 상태 추가. 실패 문구(중복·길이)는 인라인 편집기가 입력 아래 보이므로 토스트를 띄우지 않는다.
-// 상태 목록만 다시 받는다 — 새 상태를 쓰는 이슈는 아직 없어 이슈 검색 캐시는 그대로다(새 컬럼은 새 쿼리 키라 따로 받는다).
+// 상태 목록을 다시 받는다 — 새 상태를 쓰는 이슈는 아직 없어 이슈 검색 캐시는 그대로다(새 컬럼은 새 쿼리 키라 따로 받는다).
+// 체크리스트 「상태」 묶기 페이지는 커서가 상태 표시 순번이라 순번이 밀리면 다음 페이지가 섞이므로 다시 받는다(WP-2971) —
+// 새 목록이 오면 useProjectStatuses 도 순서 바뀜을 보지만, 그 훅이 아직 기준 순서를 갖지 못한 화면에서도 놓치지 않게 여기서 바로 한다.
 // 재조회 promise 를 돌려준다 — onSuccess 가 돌려주면 mutateAsync 가 새 목록이 캐시에 들어온 뒤 끝나,
 // 호출부가 새 상태를 바로 고를 수 있다(모바일 보드 새 탭 선택).
 export function useCreateProjectStatus(projectKey: string) {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: (body: CreateProjectStatusBody) => createProjectStatus(projectKey, body),
-    onSuccess: () => qc.invalidateQueries({ queryKey: projectStatusesKey(projectKey) }),
+    onSuccess: () => {
+      invalidateStatusOrderedChecklist(qc, projectKey);
+      return qc.invalidateQueries({ queryKey: projectStatusesKey(projectKey) });
+    },
+  });
+}
+
+/**
+ * 체크리스트 「상태」 묶기(order=checklist·mode=status) 검색 캐시를 다시 받게 한다(WP-2971).
+ * 왜: 서버 섹션 키(커서 k1)가 상태의 표시 순번이라 상태를 더하거나 순서를 바꾸면 순번이 밀린다 — 낡은 커서로 다음 페이지를 받으면
+ * 작업이 겹치거나 빠진다. 1페이지부터 다시 받게 그 모드의 검색만 무효화한다(보드·다른 묶기는 상태 id 기준이라 그대로 둔다).
+ */
+export function invalidateStatusOrderedChecklist(qc: QueryClient, projectKey: string) {
+  void qc.invalidateQueries({
+    queryKey: ['issues', 'search', projectKey],
+    predicate: (q) => isStatusOrderedChecklistKey(q.queryKey),
   });
 }
 
@@ -233,6 +271,7 @@ export function applyCategoryOrder(list: readonly ProjectStatus[], category: Iss
 
 // OWNER — 같은 범주 안 순서 변경(낙관적). 끌어 놓은 즉시 목록 캐시를 새 순서로 두고, 실패하면 되돌리며 토스트로 알린다.
 // 끝나면(성공·실패) 서버 목록으로 맞춘다 — 그 사이 다른 사람이 바꾼 것도 반영된다.
+// 체크리스트 「상태」 묶기는 끝난 뒤 한 번 더 무효화한다 — 낙관적 목록의 순서 바뀜으로 다시 받은 페이지가 서버 반영 전 순서일 수 있어서.
 export function useReorderProjectStatuses(projectKey: string) {
   const qc = useQueryClient();
   const key = projectStatusesKey(projectKey);
@@ -249,7 +288,10 @@ export function useReorderProjectStatuses(projectKey: string) {
       if (ctx?.previous) qc.setQueryData(key, ctx.previous);
       toast.error('순서를 바꾸지 못했어요');
     },
-    onSettled: () => qc.invalidateQueries({ queryKey: key }),
+    onSettled: () => {
+      invalidateStatusOrderedChecklist(qc, projectKey);
+      return qc.invalidateQueries({ queryKey: key });
+    },
   });
 }
 

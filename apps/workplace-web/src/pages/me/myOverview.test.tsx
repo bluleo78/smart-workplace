@@ -104,7 +104,7 @@ describe('내 작업 · 개요', () => {
     await waitFor(() => expect(bogus.location()).toBe('/me/tasks/assigned'))
   })
 
-  test('어제/오늘·숫자 넷·마감 준수가 응답 숫자와 앱 말투(해요체·완료·마감·제때/늦게)로 그려진다', async () => {
+  test('어제/오늘·숫자 넷·마감 준수가 응답 숫자와 앱 말투(합니다체·완료·마감·제때/늦게)로 그려진다', async () => {
     const { seen } = renderTasks('/me/tasks/overview')
     const yesterday = await screen.findByTestId('overview-yesterday')
     expect(within(yesterday).getByRole('heading')).toHaveTextContent(/^어제 11월 10일 \(화\)$/)
@@ -141,7 +141,7 @@ describe('내 작업 · 개요', () => {
     expect(due).toHaveTextContent('제때 완료1')
     expect(due).toHaveTextContent('늦게 완료1')
     expect(screen.getByTestId('overview-due-rate')).toHaveTextContent('50%')
-    expect(screen.getByTestId('overview-due-meta')).toHaveTextContent('늦은 1건은 평균 2일 늦었어요 ·직전 같은 기간 75%')
+    expect(screen.getByTestId('overview-due-meta')).toHaveTextContent('늦은 1건은 평균 2일 늦었습니다 ·직전 같은 기간 75%')
     expect(due).toHaveTextContent('가장 늦게 완료한 이슈')
     expect(within(screen.getByTestId('overview-late-top')).getByRole('link')).toHaveTextContent('WP-1465노트 표 붙여넣기2일 늦음')
     const trend = screen.getByTestId('overview-trend')
@@ -220,7 +220,7 @@ describe('내 작업 · 개요', () => {
     const { user, seen, location } = renderTasks('/me/tasks/overview', (sp) => overview({ period: (sp.get('period') ?? 'MONTH') as MeOverviewResponse['period'] }))
     await screen.findByTestId('overview')
     const periods = within(screen.getByRole('group', { name: '조회 기간' }))
-    expect(screen.getByTestId('overview-period')).toHaveTextContent('나에게만 보여요')
+    expect(screen.getByTestId('overview-period')).toHaveTextContent('나에게만 보입니다')
     expect(periods.getByRole('button', { name: '이번 달' })).toHaveAttribute('aria-pressed', 'true')
     await user.click(periods.getByRole('button', { name: '이번 주' }))
     await waitFor(() => expect(location()).toBe('/me/tasks/overview?period=WEEK'))
@@ -252,18 +252,18 @@ describe('내 작업 · 개요', () => {
     // 상위가 없는 묶음.
     await user.click(screen.getByTestId('upcoming-tile-other'))
     expect(screen.queryByTestId('overview-upcoming-list')).toBeNull()
-    expect(card).toHaveTextContent('해당하는 이슈가 없어요')
+    expect(card).toHaveTextContent('해당하는 이슈가 없습니다')
     expect(within(card).getByRole('link', { name: '할당 탭에서 보기' })).toHaveAttribute('href', '/me/tasks/assigned')
   })
 
   test('처음 쓰는 사람은 위젯마다 짧은 안내가 보인다', async () => {
     renderTasks('/me/tasks/overview', () => emptyOverview())
-    expect(await screen.findByTestId('overview-trend-empty')).toHaveTextContent('이 기간에 완료한 이슈가 없어요')
-    expect(screen.getByTestId('overview-due-empty')).toHaveTextContent('이슈를 완료하면 마감 준수율을 보여 드려요')
-    expect(screen.getByTestId('overview-upcoming-empty')).toHaveTextContent('지금 맡은 열린 이슈가 없어요')
-    expect(screen.getByTestId('overview-yesterday')).toHaveTextContent('어제 완료하거나 만든 이슈가 없어요')
+    expect(await screen.findByTestId('overview-trend-empty')).toHaveTextContent('이 기간에 완료한 이슈가 없습니다')
+    expect(screen.getByTestId('overview-due-empty')).toHaveTextContent('이슈를 완료하면 마감 준수율을 보여 드립니다')
+    expect(screen.getByTestId('overview-upcoming-empty')).toHaveTextContent('지금 맡은 열린 이슈가 없습니다')
+    expect(screen.getByTestId('overview-yesterday')).toHaveTextContent('어제 완료하거나 만든 이슈가 없습니다')
     expect(screen.getByTestId('stat-lead')).toHaveTextContent('—')
-    expect(screen.getByTestId('stat-due')).toHaveTextContent('마감이 있던 이슈가 없어요')
+    expect(screen.getByTestId('stat-due')).toHaveTextContent('마감이 있던 이슈가 없습니다')
   })
 
   test('완료는 있는데 모두 마감 없음이면 마감 준수에 「—」 대신 안내, 늦은 건이 없으면 평균 대신 사실만', async () => {
@@ -271,14 +271,14 @@ describe('내 작업 · 개요', () => {
     renderTasks('/me/tasks/overview', () =>
       overview({ current: { ...o.current, onTime: 0, overdue: 0, noDue: 3, onTimeRate: null, overdueLateDaysAvg: null }, lateTop: [] }),
     )
-    expect(await screen.findByTestId('overview-due-nodue')).toHaveTextContent('마감이 있던 이슈가 없어요')
+    expect(await screen.findByTestId('overview-due-nodue')).toHaveTextContent('마감이 있던 이슈가 없습니다')
     expect(screen.queryByTestId('overview-due-rate')).toBeNull()
   })
 
   test('늦게 완료한 이슈가 없으면 「늦은 0건은 평균 —」 대신 그 사실을 말한다', async () => {
     const o = overview()
     renderTasks('/me/tasks/overview', () => overview({ current: { ...o.current, onTime: 2, overdue: 0, overdueLateDaysAvg: null, onTimeRate: 1 }, lateTop: [] }))
-    expect(await screen.findByTestId('overview-due-meta')).toHaveTextContent('늦게 완료한 이슈가 없어요 ·직전 같은 기간 75%')
+    expect(await screen.findByTestId('overview-due-meta')).toHaveTextContent('늦게 완료한 이슈가 없습니다 ·직전 같은 기간 75%')
   })
 
   test('불러오기 실패는 다시 시도, 누르면 다시 부른다', async () => {
@@ -308,7 +308,7 @@ describe('업무 프로파일', () => {
     // 상태줄 — 날짜 표기(오늘/n월 n일)는 지금 시각에 따라 다르므로 앞부분만 본다(정확한 표기는 workProfileModel.test.ts).
     expect(c.getByTestId('work-profile-status')).toHaveTextContent(/^이번 달 37건 분석 · /)
     expect(c.getByText(createWorkProfile().summary!)).toBeInTheDocument()
-    expect(c.getByText('AI가 끝낸 이슈의 제목·본문·라벨·검토 기록을 읽고 씁니다. 나만 볼 수 있어요.')).toBeInTheDocument()
+    expect(c.getByText('AI가 끝낸 이슈의 제목·본문·라벨·검토 기록을 읽고 씁니다. 나만 볼 수 있습니다.')).toBeInTheDocument()
     expect(c.getByTestId('work-profile-tasks')).toHaveTextContent('주요 업무기능 개발 12결함 수정 19')
     expect(c.getByTestId('work-profile-areas')).toHaveTextContent('자주 일한 영역이슈 트래커 9메일 4')
     // 역량 — 숫자 없이 이름만.
@@ -326,7 +326,7 @@ describe('업무 프로파일', () => {
   test('빈 상태에는 AI 분석 영역이 없다', async () => {
     renderTasks('/me/tasks/overview', undefined, { profile: () => createEmptyWorkProfile() })
     const card = await screen.findByTestId('overview-work-profile')
-    await within(card).findByText('이 기간에 끝낸 이슈가 없어 분석할 것이 없어요')
+    await within(card).findByText('이 기간에 끝낸 이슈가 없어 분석할 것이 없습니다')
     expect(within(card).queryByTestId('work-profile-ai')).toBeNull()
   })
 
@@ -381,13 +381,13 @@ describe('업무 프로파일', () => {
     expect(analyzeSeen[0].get('period')).toBe('MONTH')
   })
 
-  test('다시 분석 → 429 면 서버 문구 「오늘은 더 분석할 수 없어요」 토스트', async () => {
+  test('다시 분석 → 429 면 서버 문구 「오늘은 더 분석할 수 없습니다」 토스트', async () => {
     const { user } = renderTasks('/me/tasks/overview', undefined, {
-      analyze: () => HttpResponse.json({ status: 429, message: '오늘은 더 분석할 수 없어요' }, { status: 429 }),
+      analyze: () => HttpResponse.json({ status: 429, message: '오늘은 더 분석할 수 없습니다' }, { status: 429 }),
     })
     const card = await screen.findByTestId('overview-work-profile')
     await user.click(await within(card).findByRole('button', { name: '다시 분석' }))
-    expect(await screen.findByText('오늘은 더 분석할 수 없어요')).toBeInTheDocument()
+    expect(await screen.findByText('오늘은 더 분석할 수 없습니다')).toBeInTheDocument()
   })
 
   test('다시 분석 → STARTED 면 카드가 곧장 「분석하는 중」으로 바뀐다', async () => {
@@ -400,7 +400,7 @@ describe('업무 프로파일', () => {
   test('끝낸 이슈가 없으면 빈 상태 문구', async () => {
     renderTasks('/me/tasks/overview', undefined, { profile: () => createEmptyWorkProfile() })
     const card = await screen.findByTestId('overview-work-profile')
-    expect(await within(card).findByText('이 기간에 끝낸 이슈가 없어 분석할 것이 없어요')).toBeInTheDocument()
+    expect(await within(card).findByText('이 기간에 끝낸 이슈가 없어 분석할 것이 없습니다')).toBeInTheDocument()
     expect(within(card).queryByTestId('work-profile-tasks')).toBeNull()
     expect(within(card).queryByTestId('work-profile-areas')).toBeNull()
     expect(within(card).queryByTestId('work-profile-skills')).toBeNull()
@@ -408,26 +408,26 @@ describe('업무 프로파일', () => {
 
   test('FAILED 면 오류 문구와 이전 내용', async () => {
     renderTasks('/me/tasks/overview', undefined, {
-      profile: () => createWorkProfile({ status: 'FAILED', error: 'AI 비서가 설정되지 않아 분석할 수 없어요' }),
+      profile: () => createWorkProfile({ status: 'FAILED', error: 'AI 비서가 설정되지 않아 분석할 수 없습니다' }),
     })
     const card = await screen.findByTestId('overview-work-profile')
-    expect(await within(card).findByText('AI 비서가 설정되지 않아 분석할 수 없어요')).toBeInTheDocument()
+    expect(await within(card).findByText('AI 비서가 설정되지 않아 분석할 수 없습니다')).toBeInTheDocument()
     expect(within(card).getByText(createWorkProfile().summary!)).toBeInTheDocument()
     expect(within(card).getByTestId('work-profile-tasks')).toHaveTextContent('기능 개발 12')
   })
 
   test('첫 분석이 실패한 FAILED(0건)는 빈 상태 대신 오류 문구를 보인다', async () => {
     renderTasks('/me/tasks/overview', undefined, {
-      profile: () => ({ ...createEmptyWorkProfile(), status: 'FAILED', error: 'AI 비서가 설정되지 않아 분석할 수 없어요' }),
+      profile: () => ({ ...createEmptyWorkProfile(), status: 'FAILED', error: 'AI 비서가 설정되지 않아 분석할 수 없습니다' }),
     })
     const card = await screen.findByTestId('overview-work-profile')
-    expect(await within(card).findByText('AI 비서가 설정되지 않아 분석할 수 없어요')).toBeInTheDocument()
+    expect(await within(card).findByText('AI 비서가 설정되지 않아 분석할 수 없습니다')).toBeInTheDocument()
     expect(within(card).queryByTestId('overview-work-profile-empty')).toBeNull()
   })
 
   test('결과 없는 FAILED 면 AI 분석 영역(work-profile-ai)은 없고 오류 문구는 보인다', async () => {
     renderTasks('/me/tasks/overview', undefined, {
-      profile: () => ({ ...createEmptyWorkProfile(), status: 'FAILED', error: 'AI 비서가 설정되지 않아 분석할 수 없어요' }),
+      profile: () => ({ ...createEmptyWorkProfile(), status: 'FAILED', error: 'AI 비서가 설정되지 않아 분석할 수 없습니다' }),
     })
     const card = await screen.findByTestId('overview-work-profile')
     expect(await within(card).findByTestId('work-profile-error')).toBeInTheDocument()
@@ -437,7 +437,7 @@ describe('업무 프로파일', () => {
   test('끝낸 이슈가 없는 NONE 이면 「다시 분석」을 누를 수 없다', async () => {
     renderTasks('/me/tasks/overview', undefined, { profile: () => createEmptyWorkProfile() })
     const card = await screen.findByTestId('overview-work-profile')
-    await within(card).findByText('이 기간에 끝낸 이슈가 없어 분석할 것이 없어요')
+    await within(card).findByText('이 기간에 끝낸 이슈가 없어 분석할 것이 없습니다')
     expect(within(card).getByRole('button', { name: '다시 분석' })).toBeDisabled()
   })
 

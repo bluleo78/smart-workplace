@@ -42,6 +42,18 @@ const ROWS_STEP_DELAY_MS = 16
 
 const DASH = <span className="text-muted-foreground">—</span>
 
+/** 최근 보고 칸의 예정 라벨·반복 표식 공용 줄어듦 규칙(WP-2997) — 최소 2.25rem 은 지키며 보고 글(shrink 1)보다 먼저(shrink 2) 줄어든다.
+ *  두 표식이 같은 값을 써야 나란히 있을 때 한쪽만 밀리지 않는다.
+ *  60% 상한은 보고 글이 있을 때만 건다(MARKER_WITH_NOTE_CLASS) — 보고 글이 없으면 표식이 칸 폭을 다 써서 「내…」로 줄지 않게.
+ *  행마다 cn 을 부르지 않게 경우별 문자열을 미리 둔다. */
+const MARKER_CLASS = 'min-w-9 shrink-[2]'
+const MARKER_WITH_NOTE_CLASS = `${MARKER_CLASS} max-w-[60%]`
+
+/** 반복 표식을 가장 좁은 3단계(표 폭 49.75rem 미만, 안쪽 약 52px)에서 숨기는 클래스 — 그 폭에는 표식 하나만 들어간다.
+ *  예정 라벨(다음 회차 대기)이나 보고 글이 함께 있으면 그쪽을 남기고 숨긴다. 둘 다 없으면 반복 표식이 유일한 내용이라 숨기지 않는다. */
+const RECURRENCE_HIDE_NARROW_CLASS = 'hidden @min-[49.75rem]/ai:inline-flex'
+
+
 /*
  * 좁은 폭 접기(WP-917) — 표 래퍼(@container/ai) 폭으로 판정한다(사이드바 펼침·접힘에 따라 같은 화면 폭에서도 표 폭이 달라서).
  * 제목 외 고정 칸 합은 45.25rem(WP-2834: 마지막 보고 칸을 「무소식 아이콘 + 23시간 전 + ⋯」 한 줄 몫 6.5rem 으로 넓힌 2rem 은 담당자 3rem·최근 보고 1rem 감소로 상쇄 — 임계값 불변) — 제목 칸 15rem 을 지키려면 60.25rem 미만에서 에이전트 유형(7rem)을 먼저 숨기고,
@@ -99,6 +111,9 @@ function AiCells({ it, tid }: { it: IssueResponse | null; tid: string }) {
   const { note, lastAt: ownAt } = reportLine(it)
   // 가족 머리 행은 하위까지 본 가장 최근 시각 기준 — 서버 정렬(가족 최근 시각)과 표시를 맞춘다.
   const lastAt = familyReportAt(it, ownAt)
+  const markerCls = note ? MARKER_WITH_NOTE_CLASS : MARKER_CLASS
+  // 최근 보고 칸에 표식(다음 회차 대기의 예정 라벨·반복 표식)이 있는가 — 있으면 보고 글 없는 「—」를 그리지 않는다.
+  const hasMarker = w?.state === 'SCHEDULED' || !!it.recurrence
   return (
     <>
       <td>
@@ -121,16 +136,29 @@ function AiCells({ it, tid }: { it: IssueResponse | null; tid: string }) {
           </>
         ) : DASH}
       </td>
-      {/* overflow-hidden — 3단계(4.5rem)에서 줄지 않는 예정 라벨이 옆 칸으로 넘치지 않게 자른다(전체는 각 title 툴팁). */}
-      <td className="overflow-hidden pr-4">
-        {/* 다음 회차 대기 — 예정 라벨을 최근 보고 앞에 두고 보고는 남는 폭에서 말줄임(한 줄). */}
-        <div className="flex min-w-0 items-center gap-1.5">
-          {w && <AgentNextRun w={w} className="shrink-0" data-testid={`${tid}-next-run`} />}
-          {/* 반복 작업(WP-989) — 예정 라벨 옆에 「↻ 매주 월·수 08:30」. */}
-          {it.recurrence && <RecurrenceMarker recurrence={it.recurrence} className="shrink-0" data-testid={`${tid}-recurrence`} />}
-          <p className="min-w-0 truncate font-normal text-muted-foreground" title={note ?? undefined} data-testid={`${tid}-note`}>
-            {note ?? '—'}
-          </p>
+      {/* 자르기는 칸(td)이 아니라 안쪽 줄에서 한다(overflow-hidden) — 칸 패딩(pr-4)이 잘린 글과 옆 칸 사이 간격으로 남는다.
+          예정 라벨·반복 표식은 줄어들 수 있어(글이 말줄임, 전체는 각 title 툴팁) 칸이 넉넉하면 말줄임으로 끝난다.
+          가장 좁은 3단계(4.5rem, 안쪽 약 56px)는 셋을 다 실을 수 없어 예정 라벨만 남긴다 — 반복 표식은 숨기고(반복 일정은 이슈 상세에서 본다),
+          보고 글은 최소 폭을 풀어 남는 폭에서만 보인다(전체는 title). 그래야 표식이 말줄임 없이 잘리지 않는다. */}
+      {/* pl-1 — 왼쪽 「AI 진행」 칸의 긴 배지(「다음 회차 대기」)가 칸 폭(92px)을 거의 다 채워, 이 칸 글과 간격이 2px 로 붙지 않게 4px 을 띄운다(머리 th 도 같은 값). */}
+      <td className="pl-1 pr-4">
+        {/* 다음 회차 대기 — 예정 라벨을 최근 보고 앞에 두고, 폭이 모자라면 표식(shrink 2)이 보고(shrink 1)보다 먼저 줄며 보고 글은 2단계 이상에서 최소 3rem 을 지킨다(한 줄). */}
+        <div className="flex min-w-0 items-center gap-1.5 overflow-hidden">
+          {w && <AgentNextRun w={w} className={markerCls} data-testid={`${tid}-next-run`} />}
+          {/* 반복 작업(WP-989) — 예정 라벨 옆에 「↻ 매주 월·수 08:30」. 예정 라벨이나 보고 글이 있는 행만 가장 좁은 단계에서 숨긴다. */}
+          {it.recurrence && (
+            <RecurrenceMarker
+              recurrence={it.recurrence}
+              className={w?.state === 'SCHEDULED' || note ? `${markerCls} ${RECURRENCE_HIDE_NARROW_CLASS}` : markerCls}
+              data-testid={`${tid}-recurrence`}
+            />
+          )}
+          {/* 보고 글이 없을 때 「—」는 표식(예정 라벨·반복)도 없어 칸이 빌 때만 — 표식 옆의 「—」는 자리만 먹어 예정 라벨을 「내…」로 줄였다(WP-2997 리뷰 후속). */}
+          {(note || !hasMarker) && (
+            <p className="truncate @min-[49.75rem]/ai:min-w-12 font-normal text-muted-foreground" title={note ?? undefined} data-testid={`${tid}-note`}>
+              {note ?? '—'}
+            </p>
+          )}
         </div>
       </td>
       <td className={PROGRESS_COL_CLASS}>{w ? <AgentProgress w={w} data-testid={`${tid}-progress`} /> : DASH}</td>
@@ -140,12 +168,14 @@ function AiCells({ it, tid }: { it: IssueResponse | null; tid: string }) {
           행 ⋯ 메뉴(WP-2834)는 칸을 더하지 않고(헤더 수·e2e 열 수 유지) 이 마지막 칸 오른쪽 끝에 한 줄 flex 로 놓는다 — 줄어들지 않고 보고 시각만 줄어든다. */}
       <td>
         <div className="flex min-w-0 items-center justify-between gap-1.5">
-          <div className="min-w-0">
+          {/* 시각 글이 칸보다 길어도(예: 긴 라벨) 말줄임으로 자르고, ⋯ 메뉴 밑으로 밀려들지 않게 한다(WP-2997). 전체 글은 각 요소 title.
+              감싸개는 flex + min-w-0 — 무소식 갈래(⚠ + 시각)는 inline-flex 라 블록 truncate 로는 말줄임이 그려지지 않아, 각 요소가 제 안에서 자른다(AgentLastReport 는 스스로 자른다). */}
+          <div className="flex min-w-0" data-testid={`${tid}-last-wrap`}>
             {lastAt ? (
-              <span className="whitespace-nowrap text-xs text-muted-foreground" title={`마지막 보고 ${relTime(lastAt)}`} data-testid={`${tid}-last`}>
+              <span className="truncate text-xs text-muted-foreground" title={`마지막 보고 ${relTime(lastAt)}`} data-testid={`${tid}-last`}>
                 {relTime(lastAt)}
               </span>
-            ) : w && w.state !== 'SUBMITTED' ? <AgentLastReport w={familyLastReport(it, w)} className="whitespace-nowrap" data-testid={`${tid}-last`} /> : DASH}
+            ) : w && w.state !== 'SUBMITTED' ? <AgentLastReport w={familyLastReport(it, w)} data-testid={`${tid}-last`} /> : DASH}
           </div>
           <AgentWorkRowMenu issue={it} testId={tid} />
         </div>
@@ -164,31 +194,34 @@ const AiTaskRow = memo(function AiTaskRow({ it, inGroup, showParent = !inGroup, 
       <td className="py-2.5"><IssueStatusIcon status={it.status} name={it.statusName} color={it.statusColor} /></td>
       <td><IssuePriorityBars priority={it.priority} /></td>
       <td className="font-mono text-muted-foreground">{it.projectKey}-{it.number}</td>
-      {/* overflow-hidden — 표 min-w 가 제목 최소 몫을 지키지만, 부모 칩·하위 진행 표시처럼 더 붙는 행이 옆 칸을 덮지 않게 안전망으로 자른다. */}
-      <td className="overflow-hidden">
-        <div className={cn('flex min-w-0 items-center gap-2 pr-4', inGroup && (depth === 2 ? 'pl-10' : 'pl-5'))}>
-          {it.type && (
-            <span className="shrink-0"><IssueTypeBadge type={it.type} size="sm" iconOnly /></span>
-          )}
-          {/* 부모 칩이 붙는 행은 제목을 줄이지 않고 칩 몫으로 9rem 을 남긴다(키 뒤에 부모 제목 앞 글자가 보이게).
-              들여쓴 「에픽 없음」 묶음 행(WP-1211)은 제목 최소 폭을 들여쓰기(1.25rem)만큼 줄여, 좁은 표에서도 칩 몫이 들여쓰기 전과 같게 남는다. */}
-          <Link
-            to={`/projects/${it.projectKey}/issues/${it.number}`}
-            className={cn(
-              'truncate font-medium hover:underline',
-              it.parent && showParent && inGroup ? 'min-w-[4.75rem]' : 'min-w-[6rem]',
-              it.parent && showParent && 'shrink-0 max-w-[calc(100%-9rem)]',
+      {/* overflow-hidden 은 패딩 없는 안쪽 줄에 둔다 — 표 min-w 가 제목 최소 몫을 지키지만, 부모 칩·하위 진행 표시처럼 더 붙는 행이 옆 칸을 덮지 않게 안전망으로 자른다.
+          간격(pr-4)·들여쓰기는 바깥 감싸개에 둔다 — 자르는 상자와 같은 곳에 두면 넘친 칩이 패딩 자리까지 채워 옆 칸과 붙는다. */}
+      <td>
+        <div className={cn('pr-4', inGroup && (depth === 2 ? 'pl-10' : 'pl-5'))}>
+          <div className="flex min-w-0 items-center gap-2 overflow-hidden">
+            {it.type && (
+              <span className="shrink-0"><IssueTypeBadge type={it.type} size="sm" iconOnly /></span>
             )}
-            title={it.title}
-          >
-            {it.title}
-          </Link>
-          <ChildProgress done={it.childDoneCount} total={it.childCount} testId={`${tid}-child-progress`} />
-          {it.parent && showParent && (
-            <span className="ml-auto flex min-w-0 justify-end overflow-hidden">
-              <ParentChip projectKey={it.projectKey} parent={it.parent} issueNumber={it.number} showKey />
-            </span>
-          )}
+            {/* 부모 칩이 붙는 행은 제목을 줄이지 않고 칩 몫으로 9rem 을 남긴다(키 뒤에 부모 제목 앞 글자가 보이게).
+                들여쓴 「에픽 없음」 묶음 행(WP-1211)은 제목 최소 폭을 들여쓰기(1.25rem)만큼 줄여, 좁은 표에서도 칩 몫이 들여쓰기 전과 같게 남는다. */}
+            <Link
+              to={`/projects/${it.projectKey}/issues/${it.number}`}
+              className={cn(
+                'truncate font-medium hover:underline',
+                it.parent && showParent && inGroup ? 'min-w-[4.75rem]' : 'min-w-[6rem]',
+                it.parent && showParent && 'shrink-0 max-w-[calc(100%-9rem)]',
+              )}
+              title={it.title}
+            >
+              {it.title}
+            </Link>
+            <ChildProgress done={it.childDoneCount} total={it.childCount} testId={`${tid}-child-progress`} />
+            {it.parent && showParent && (
+              <span className="ml-auto flex min-w-0 justify-end overflow-hidden">
+                <ParentChip projectKey={it.projectKey} parent={it.parent} issueNumber={it.number} showKey />
+              </span>
+            )}
+          </div>
         </div>
       </td>
       <AiCells it={it} tid={tid} />
@@ -256,7 +289,7 @@ export function AiTasksTable({ items, done = false, resetKey = '' }: { items: Is
             <th className={cn(LIST_HEAD_CELL_CLASS, 'w-[7.25rem] @min-[53.25rem]/ai:w-[92px]')}>AI 진행</th>
             {/* 묶음 들여쓰기·부모 칩이 들어오는 제목 칸에 폭을 더 준다 — 최근 보고는 고정 폭(말줄임 + title 툴팁).
                 표 49.75rem 미만 4.5rem(3단계) · 기본 10rem · 65.25rem 이상은 예정 라벨 몫만큼 15rem. */}
-            <th className={cn(LIST_HEAD_CELL_CLASS, 'w-[4.5rem] @min-[49.75rem]/ai:w-40 @min-[65.25rem]/ai:w-60')}>최근 보고</th>
+            <th className={cn(LIST_HEAD_CELL_CLASS, 'w-[4.5rem] pl-1 @min-[49.75rem]/ai:w-40 @min-[65.25rem]/ai:w-60')}>최근 보고</th>
             <th className={cn(LIST_HEAD_CELL_CLASS, 'w-20', PROGRESS_COL_CLASS)}>진행률</th>
             <th className={cn(LIST_HEAD_CELL_CLASS, 'w-12')}>담당자</th>
             <th className={cn(LIST_HEAD_CELL_CLASS, 'w-28', TOOL_COL_CLASS)}>에이전트 유형</th>

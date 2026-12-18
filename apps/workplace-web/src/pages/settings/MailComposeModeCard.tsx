@@ -32,7 +32,7 @@ export function MailComposeModeCard() {
     if (settings.isError) {
       return (
         <div className="flex items-center gap-3">
-          <p className="text-sm text-destructive">작성 방식을 불러오지 못했어요</p>
+          <p className="text-sm text-destructive">작성 방식을 불러오지 못했습니다</p>
           <Button variant="outline" size="sm" onClick={() => void settings.refetch()}>
             다시 시도
           </Button>
@@ -86,7 +86,7 @@ export function MailComposeModeCard() {
     <SettingsSection
       data-help="mail-compose-mode"
       title="작성 방식"
-      description="새 메일·답장·전달을 열 곳. 작성창 위 단추로 그때그때 바꿀 수 있어요."
+      description="새 메일·답장·전달을 열 곳. 작성창 위 단추로 그때그때 바꿀 수 있습니다."
       data-testid="mail-compose-mode-card"
     >
       {renderBody()}

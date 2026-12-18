@@ -57,7 +57,7 @@ export default function SsoSettingsPage() {
       <SettingsSection
         data-help="sso.login"
         title="SSO 로그인"
-        description='켜면 구성원이 Microsoft 계정으로 로그인할 수 있고, 비밀번호 없는 "SSO 전용" 구성원을 등록할 수 있어요.'
+        description='켜면 구성원이 Microsoft 계정으로 로그인할 수 있고, 비밀번호 없는 "SSO 전용" 구성원을 등록할 수 있습니다.'
       >
         {/* 행 라벨은 섹션 제목과 겹치지 않게 "…사용" 으로 두고, 스위치 접근 이름(aria-labelledby)으로도 쓴다. */}
         <SettingsToggleRow
@@ -82,7 +82,7 @@ export default function SsoSettingsPage() {
         <SettingsSection
           data-help="sso.consent"
           title="관리자 동의 링크"
-          description='회사 Entra(Microsoft 365) 관리자에게 전달해 한 번 승인받으세요. 승인 전에는 구성원이 "관리자 승인 필요" 오류로 로그인하지 못할 수 있어요.'
+          description='회사 Entra(Microsoft 365) 관리자에게 전달해 한 번 승인받으세요. 승인 전에는 구성원이 "관리자 승인 필요" 오류로 로그인하지 못할 수 있습니다.'
         >
           <div className="flex gap-2">
             <Input readOnly value={data.adminConsentUrl} className="text-xs" aria-label="관리자 동의 링크" />

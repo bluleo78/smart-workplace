@@ -9,8 +9,12 @@ import com.workplace.project.repository.ProjectMemberRepository;
 import com.workplace.project.service.PersonalAssigneeGuard;
 import com.workplace.user.dto.AssigneeInfo;
 import com.workplace.user.repository.UserRepository;
+import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
+import java.util.function.Function;
+import java.util.stream.Collectors;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Component;
 
@@ -62,16 +66,22 @@ class WorkflowMemberLookup {
    */
   record Snapshot(ProjectMembers members, List<ActiveMember> active) {}
 
-  /** 실효 구성원 중 프로젝트 활성 + 워크스페이스 활성인 사용자 정보. */
+  /**
+   * 실효 구성원 중 프로젝트 활성 + 워크스페이스 활성인 사용자 정보. 순서: 실효 구성원 순서(가입순 → 부서 이름순) — IN 조회는 순서를 보장하지 않아 다시
+   * 입힌다(WP-2995). 사용자 조회에 없는(삭제 등) username 은 건너뛰고 나머지 순서를 유지한다.
+   */
   private List<AssigneeInfo> activeInfos(long projectId) {
     List<String> usernames =
         memberRepository.findEffectiveByProject(projectId).stream()
             .filter(MemberResponse::active)
             .map(MemberResponse::username)
             .toList();
-    return userRepository.findAssigneeInfosByUsernames(usernames, TenantContext.get()).stream()
-        .filter(AssigneeInfo::isActive)
-        .toList();
+    Map<String, AssigneeInfo> byUsername =
+        userRepository.findAssigneeInfosByUsernames(usernames, TenantContext.get()).stream()
+            .collect(Collectors.toMap(AssigneeInfo::username, Function.identity(), (a, b) -> a));
+    // 실효 구성원 순서대로 꺼내되 활성인 것만, 같은 username 은 첫 위치 하나만 담는다.
+    return new LinkedHashSet<>(usernames)
+        .stream().map(byUsername::get).filter(i -> i != null && i.isActive()).toList();
   }
 
   /**

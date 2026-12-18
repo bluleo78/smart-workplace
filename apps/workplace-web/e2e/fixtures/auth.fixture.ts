@@ -98,6 +98,12 @@ export async function setupAuthMocks(page: Page, user: UserResponse, roles: Role
   await mockApi(page, 'GET', '/api/v1/projects', emptyPage)
   await mockApi(page, 'GET', '/api/v1/members', emptyPage)
   await mockApi(page, 'GET', '/api/v1/drive/spaces', [])
+  // 드라이브 사이드바 「Microsoft 365」 묶음(WP-2992) — 미연결 기본 스텁. 라이브러리를 보는 spec 이 나중에 등록해 덮는다.
+  await page.route('**/api/v1/drive/m365/libraries', (route) =>
+    route.request().method() === 'GET'
+      ? route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ configured: false, connected: false, accounts: [] }) })
+      : route.fallback(),
+  )
   // 아바타 주소 표(WP-1222) — 앱 루트가 로그인하면 한 번 부른다. 기본은 아무도 아바타가 없다(모두 이니셜). 아바타를 보는 spec 이 다시 등록한다.
   await mockApi(page, 'GET', '/api/v1/users/avatars', [])
   // 앱 링크 판정 설정(WP-1165) — 앱 셸이 한 번 부른다. 공개 호스트 없음(지금 호스트만 본다).

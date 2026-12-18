@@ -63,7 +63,7 @@ export function AgentKeyIssueDialog({
               </p>
               <p>
                 등록한 뒤에는 <code className="font-mono">{buildSwitchCommand(username)}</code> 로 이 AI로 일할 수
-                있어요.
+                있습니다.
               </p>
               {/* 모달이 열린 동안엔 도움말 패널을 열 수 없다 — 키를 잃지 않게 먼저 복사하고, 닫은 뒤 상세의 「연결 방법」(15장 agent.run.keys 와 같은 말)으로 보낸다. */}
               <p>플러그인을 아직 설치하지 않았으면 키를 먼저 복사한 뒤 창을 닫고 「접속 키」 아래의 「연결 방법」 을 누르세요.</p>

@@ -31,6 +31,8 @@ export interface TitleSyncState {
   pending: number
   /** 최근 보낸 제목과 보낸 시각(오래된 → 최근). 늦은 메아리 판별용. */
   sent: { title: string; at: number }[]
+  /** 알림이 사라진 뒤 제목 아래에 남는 실패 표시 — WP-2951. */
+  saveError: string | null
 }
 
 export type TitleSyncAction =
@@ -38,10 +40,12 @@ export type TitleSyncAction =
   | { type: 'blur' }
   | { type: 'change'; title: string }
   | { type: 'sent'; title: string; now: number }
-  | { type: 'settled' }
+  /** stale 는 새 입력에 밀린 오래된 요청의 완료 — saveError 를 지우지 않는다(WP-2951). */
+  | { type: 'settled'; stale?: boolean }
   | { type: 'failed' }
   | { type: 'abandoned' }
   | { type: 'remote'; title: string; now: number }
+  | { type: 'saveError'; message: string }
 
 /** 보낸 기록 보관 개수 — 메아리는 몇 초 안에 오므로 최근 몇 건이면 충분하다. */
 const SENT_HISTORY = 10
@@ -52,7 +56,7 @@ const sentIncludes = (s: TitleSyncState, title: string) => s.sent.some((e) => e.
 
 export function initTitleSync(remoteTitle: string): TitleSyncState {
   const remote = toSingleLine(remoteTitle)
-  return { local: remote, remote, focused: false, dirty: false, pending: 0, sent: [] }
+  return { local: remote, remote, focused: false, dirty: false, pending: 0, sent: [], saveError: null }
 }
 
 /** 내 입력이 진행 중이 아니면 원격 제목으로 맞춘다(늦은 메아리면 마지막에 보낸 제목). */
@@ -62,15 +66,27 @@ function settle(s: TitleSyncState): TitleSyncState {
   return local === s.local ? s : { ...s, local }
 }
 
+/**
+ * 입력이 원격(서버) 제목과 같아졌으면 실패 표시를 지운다(WP-2951) — 그 순간 실패한 제목은 입력에 없고
+ * 화면에 남은 제목은 이미 저장된 값이라 「이 제목은 저장되지 않았습니다」 가 사실이 아니기 때문이다.
+ * blur 로 되돌림·남이 제목을 바꿔 밀어냄·abandoned 되돌림이 모두 이 규칙을 쓴다.
+ */
+function clearSaveErrorIfReverted(s: TitleSyncState): TitleSyncState {
+  return s.local === s.remote ? { ...s, saveError: null } : s
+}
+
 export function titleSyncReducer(s: TitleSyncState, a: TitleSyncAction): TitleSyncState {
   switch (a.type) {
     case 'focus':
       return { ...s, focused: true }
     case 'blur':
-      return settle({ ...s, focused: false })
+      // blur 는 포커스를 떼는 순간 진행 중 입력을 원격 제목으로 되돌릴 수 있다(settle) — 되돌아 실패한 제목이
+      // 사라졌으면 표시도 지워야 한다(WP-2951). 안 그러면 저장된 제목 아래에 옛 실패 안내가 남는다.
+      return clearSaveErrorIfReverted(settle({ ...s, focused: false }))
     case 'change':
       // 응답 대기가 없는데 원격 제목으로 되돌렸으면 보낼 것이 없다(needsTitleSave 와 같은 판정).
-      return { ...s, local: a.title, dirty: needsTitleSave(s, a.title) }
+      // 새 입력은 새 시도 — 지난 실패 표시는 이 문자열에 대한 오류가 아니므로 바로 지운다(WP-2951).
+      return { ...s, local: a.title, dirty: needsTitleSave(s, a.title), saveError: null }
     case 'sent':
       return {
         ...s,
@@ -78,12 +94,23 @@ export function titleSyncReducer(s: TitleSyncState, a: TitleSyncAction): TitleSy
         pending: s.pending + 1,
         sent: [...s.sent, { title: a.title, at: a.now }].slice(-SENT_HISTORY),
       }
-    case 'settled':
-      return settle({ ...s, pending: Math.max(0, s.pending - 1) })
+    case 'settled': {
+      // 저장 성공 — 성공한 제목에 「저장되지 않았다」가 붙어 있으면 안 되므로 실패 표시를 지운다(WP-2951).
+      // 단 오래된(새 입력에 밀린) 요청의 완료는 지금 입력에 남은 실패의 결과가 아니므로 최신 실패 표시를
+      // 지우지 않는다 — 늦게 도착한 옛 제목 응답이 실패한 새 제목 아래 안내를 지우지 않게(WP-2951 검토 지적 2).
+      const next = settle({ ...s, pending: Math.max(0, s.pending - 1) })
+      return a.stale ? next : { ...next, saveError: null }
+    }
     case 'failed':
+      // 재시도 중 — 실패 표시는 그대로 남는다(WP-2951).
       return { ...s, pending: Math.max(0, s.pending - 1), dirty: true }
-    case 'abandoned':
-      return settle({ ...s, pending: Math.max(0, s.pending - 1), dirty: false })
+    case 'abandoned': {
+      const next = settle({ ...s, pending: Math.max(0, s.pending - 1), dirty: false })
+      // 입력이 원격 제목으로 되돌아 실패한 제목이 사라졌으면 표시도 지우고, 포커스 중이면(실패한 제목이 남아 있으면) 유지한다(WP-2951).
+      return clearSaveErrorIfReverted(next)
+    }
+    case 'saveError':
+      return { ...s, saveError: a.message }
     case 'remote': {
       const remote = toSingleLine(a.title)
       // 메아리로 볼 수 있는 최근 기록만 남긴다. 마지막에 보낸 제목은 판정 기준이라 시간과 무관하게 유지한다.
@@ -91,7 +118,8 @@ export function titleSyncReducer(s: TitleSyncState, a: TitleSyncAction): TitleSy
       const recent = s.sent.filter((e) => e === last || a.now - e.at <= ECHO_WINDOW_MS)
       // 최근에 보낸 적 없는 제목 = 진짜 원격 변경 → 보낸 기록은 더 이상 메아리 판별에 쓸 수 없다.
       const sent = recent.some((e) => e.title === remote) ? recent : []
-      return settle({ ...s, remote, sent })
+      // 남이 제목을 바꾸면 settle 내 실패한 제목이 입력에서 밀려날 수 있다 — 그 순간 표시를 같은 규칙으로 지운다(WP-2951).
+      return clearSaveErrorIfReverted(settle({ ...s, remote, sent }))
     }
   }
 }
@@ -123,11 +151,20 @@ export interface TitleSaverDeps {
   debounceMs: number
   /** 보냄 / 성공 / 일시 실패(다시 보냄) / 포기 — titleSyncReducer 의 sent·settled·failed·abandoned 로 잇는다. */
   onSent(title: string): void
-  onSettled(): void
+  /**
+   * 요청 하나가 끝났다 — titleSyncReducer 의 settled 로 잇는다.
+   * stale 는 새 입력에 밀린 오래된 요청의 완료 — 최신 실패의 표시(saveError)를 지우지 않도록 한다(WP-2951).
+   */
+  onSettled(stale: boolean): void
   onFailed(): void
   onAbandoned(): void
-  /** 실패 알림 — 성공하기 전까지 이어진 실패 중 첫 번째에만 부른다(재시도마다 토스트가 쌓이지 않게). */
-  onError(err: unknown): void
+  /**
+   * 실패 알림 — 성공하거나 사용자가 제목을 다시 입력하기 전까지 이어진 실패 중 첫 번째에만 부른다(재시도마다 토스트가 쌓이지 않게).
+   * 게이트를 소비하는 건 현재 시도의 실패뿐이다 — 오래된 인플라이트 요청의 실패는 알림만 주고 게이트를 닫지 않아
+   * 이어지는 새 시도의 실패도 다시 알린다. stale 일 때는 표시(saveError)도 세우지 않는다 — 입력에 남은 건 새 제목이라
+   * 그 실패가 아니기 때문이다(WP-2951).
+   */
+  onError(err: unknown, stale: boolean): void
 }
 
 export interface TitleSaver {
@@ -165,17 +202,26 @@ export function createTitleSaver(deps: TitleSaverDeps): TitleSaver {
     deps.onSent(title)
     deps.send(title).then(
       () => {
-        if (title === latest) attempts = 0
+        // 오래된(새 입력에 밀린) 요청의 성공은 게이트·시도 횟수를 건드리지 않는다 — 오래된 성공이 최신 시도의
+        // 연속 실패 게이트를 다시 열면 재시도 토스트가 다시 쌓이기 때문이다(WP-2951).
+        if (title !== latest) {
+          deps.onSettled(true)
+          return
+        }
+        attempts = 0
         errorShown = false
-        deps.onSettled()
+        deps.onSettled(false)
       },
       (err: unknown) => {
-        if (!errorShown) deps.onError(err)
-        errorShown = true
+        const stale = title !== latest
+        // 실패 알림은 게이트가 열려 있을 때만 — 연속 실패의 첫 번째. 게이트를 소비하는 건 현재 시도의 실패뿐이다:
+        // 오래된 인플라이트 요청의 실패가 새 입력이 연 게이트를 먹어 최신 시도의 알림을 놓치지 않게(WP-2951).
+        if (!errorShown) deps.onError(err, stale)
+        if (!stale) errorShown = true
         // 그새 더 최근 입력이 있으면(대기 중이든 이미 보냈든) 그 입력이 서버 값을 정한다 — 옛 제목은 다시 보내지 않고 이 요청만
         // 끝난 것으로 친다. dirty 로 표시하면 다시 보낼 사람이 없어 원격 제목을 영영 막는다.
-        if (title !== latest || pending != null) {
-          deps.onSettled()
+        if (stale || pending != null) {
+          deps.onSettled(stale)
           return
         }
         if (isPermanentTitleSaveError(err)) {
@@ -207,6 +253,8 @@ export function createTitleSaver(deps: TitleSaverDeps): TitleSaver {
       pending = title
       latest = title
       attempts = 0
+      // 새 입력은 새 시도 — 그 실패부터 다시 알린다(WP-2951).
+      errorShown = false
       timer = setTimeout(flush, deps.debounceMs)
     },
     flush,

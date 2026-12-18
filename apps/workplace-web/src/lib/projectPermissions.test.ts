@@ -5,6 +5,7 @@ import {
   canCreateIssueIn,
   canDeleteSavedView,
   canManageProject,
+  copySourceProjects,
   isIntakeOnly,
   isProjectOwner,
   selectableCreateProjects,
@@ -111,5 +112,30 @@ describe('selectableCreateProjects (WP-1768)', () => {
     ]
     expect(selectableCreateProjects(list).map((p) => p.key)).toEqual(['OPEN_MEMBER', 'B', 'A'])
     expect(selectableCreateProjects(undefined)).toEqual([])
+  })
+})
+
+describe('copySourceProjects (WP-2976)', () => {
+  const p = (name: string, type: 'TEAM' | 'PERSONAL' | 'OPEN', viewerIsMember: boolean) => ({ name, type, viewerIsMember })
+
+  it('개인 프로젝트는 항상 뺀다', () => {
+    const list = [p('나', 'PERSONAL', true), p('가', 'TEAM', true)]
+    expect(copySourceProjects(list, true).map((x) => x.name)).toEqual(['가'])
+  })
+
+  it('비멤버 팀 프로젝트는 ADMIN 일 때만 들어온다', () => {
+    const list = [p('가', 'TEAM', false)]
+    expect(copySourceProjects(list, false)).toEqual([])
+    expect(copySourceProjects(list, true).map((x) => x.name)).toEqual(['가'])
+  })
+
+  it('내가 멤버인 OPEN 프로젝트는 포함한다', () => {
+    expect(copySourceProjects([p('가', 'OPEN', true)], false).map((x) => x.name)).toEqual(['가'])
+  })
+
+  it('이름순(한국어)으로 정렬하고 undefined 는 빈 배열', () => {
+    const list = [p('나', 'TEAM', true), p('가', 'TEAM', true)]
+    expect(copySourceProjects(list, false).map((x) => x.name)).toEqual(['가', '나'])
+    expect(copySourceProjects(undefined, false)).toEqual([])
   })
 })

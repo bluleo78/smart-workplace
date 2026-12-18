@@ -3,7 +3,8 @@
 // - 상태: Works 가 실행하는 AI 면 상태 알약 + 한 줄(이슈 키·다음 확인·오류 사유), 외부는 마지막 접속 시각(+ 옛 플러그인이면 「업데이트 필요」, WP-1707),
 //   기본은 「—」.
 // - 실행 환경: Works 가 실행하는 AI 면 기본 환경이어도 이름(서버가 실제 실행 위치 이름을 싣는다), 그 밖은 「—」.
-// 행 높이를 맞추려고 칸마다 줄바꿈 없이 가로로 놓고, 긴 글은 잘라 title 로 전부 보인다.
+// 행 높이를 맞추려고 칸마다 줄바꿈 없이 가로로 놓고, 긴 글은 잘라 title 로 전부 보인다 —
+// 고정 표(xl table-fixed)라 글이 길어도 칸이 넓어지지 않아, 자르지 않으면 옆 칸을 덮는다(WP-2997).
 // 모바일은 에이전트 칸 오른쪽 두 줄에 알약·배지만(AgentMobileRuntime, WP-2762).
 // 「실행 방식」 옆 「계정」 칸(AgentAccountCell, WP-1513)도 여기 둔다 — 같은 한 줄·「—」 규칙을 따른다.
 
@@ -26,8 +27,9 @@ interface Props {
 
 const DETAIL_CLASS = {
   error: 'max-w-48 truncate text-xs text-destructive',
-  issue: 'font-mono text-xs',
-  nextCheck: 'text-xs text-muted-foreground',
+  // issue·nextCheck 도 error 처럼 줄 안에서 잘린다(WP-2997) — 말줄임은 truncate 만으로 먹는다(overflow:hidden 이라 flex 항목의 최소 폭이 0). min-w-0 은 둘러싼 flex 줄에 둔다.
+  issue: 'truncate font-mono text-xs',
+  nextCheck: 'truncate text-xs text-muted-foreground',
 } as const;
 
 /** 값이 없는 칸 — 비워 두면 데이터가 아직 안 온 것처럼 보여 「—」로 「해당 없음」을 밝힌다. */
@@ -51,7 +53,13 @@ function RuntimeBadge({ agent, summary }: Props) {
 
 /** 「실행 방식」 칸 — 배지 대신 같은 라벨을 글자로(WP-2955, 표 칸이 좁아 배지가 옆 칸을 밀지 않게). 모바일 셀의 배지는 그대로. */
 export function AgentRunModeCell({ agent, summary }: Props) {
-  return <span className="text-sm">{runModeLabel(agent, summary)}</span>;
+  // 라벨이 길면(예: 긴 방식 이름 + 「(지원 끝남)」) 고정 폭 칸을 넘어 「계정」 칸을 덮으므로 잘라 title 로 전부 보인다(WP-2997).
+  const label = runModeLabel(agent, summary);
+  return (
+    <span className="block truncate text-sm" title={label}>
+      {label}
+    </span>
+  );
 }
 
 /**
@@ -113,10 +121,17 @@ export function PluginUpdateBadge({ agent, ...rest }: { agent: AgentResponse; 'd
 export function AgentRunStateCell({ agent, summary }: Props) {
   if (!summary) {
     if (agent.runMode !== 'EXTERNAL') return <EmptyValue />;
+    // 마지막 접속 글 — title 과 본문이 같은 값이라 한 번만 계산한다.
+    const keyStatus = externalKeyStatusText(agent.lastKeyUsedAt);
     return (
-      <div className="flex items-center gap-1.5">
-        <span className="text-xs text-muted-foreground" data-testid={`agent-key-status-${agent.id}`}>
-          {externalKeyStatusText(agent.lastKeyUsedAt)}
+      <div className="flex min-w-0 items-center gap-1.5">
+        {/* 마지막 접속 글은 줄 안에서 잘리고(전체는 title), 「업데이트 필요」 배지는 줄어들지 않는다(WP-2997). */}
+        <span
+          className="truncate text-xs text-muted-foreground"
+          title={keyStatus}
+          data-testid={`agent-key-status-${agent.id}`}
+        >
+          {keyStatus}
         </span>
         <PluginUpdateBadge agent={agent} data-testid={`agent-plugin-update-${agent.id}`} />
       </div>
@@ -127,9 +142,10 @@ export function AgentRunStateCell({ agent, summary }: Props) {
   // 다시 시작된 사유(WP-1794) — 칸이 좁아 아이콘만 두고 글은 title·aria-label 로.
   const notice = runtimeNotice(summary);
   return (
-    // 알약과 설명을 한 줄로(칸의 줄바꿈 막기는 TableCell 이 한다) — 긴 오류 사유는 DETAIL_CLASS 가 잘라 title 로 보인다.
-    <div className="flex items-center gap-1.5">
-      <StatusBadge type={pill.type} data-testid={`agent-runtime-status-${agent.id}`}>
+    // 알약과 설명을 한 줄로(칸의 줄바꿈 막기는 TableCell 이 한다) — 긴 설명(이슈 키·다음 확인·오류 사유)은 DETAIL_CLASS 가 잘라 title 로 보인다.
+    // 줄(flex 컨테이너)에 min-w-0 이 있어야 줄이 칸 밑으로 줄고, 설명은 truncate 만으로 잘린다. 알약·아이콘은 shrink-0 이라 설명만 잘린다(WP-2997).
+    <div className="flex min-w-0 items-center gap-1.5">
+      <StatusBadge type={pill.type} className="shrink-0" data-testid={`agent-runtime-status-${agent.id}`}>
         {pill.label}
       </StatusBadge>
       {newWorkPaused(summary) && <NewWorkPausedIcon data-testid={`agent-new-work-paused-${agent.id}`} />}

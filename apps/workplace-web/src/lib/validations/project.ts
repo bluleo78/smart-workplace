@@ -2,6 +2,8 @@
 
 import { z } from 'zod';
 
+import { PROJECT_COPY_ITEM_VALUES, type ProjectCopyItem } from '../../types/project';
+
 // 프로젝트 키: 대문자/숫자 2~10자, 첫 글자는 대문자 — 채팅 앱 링크 읽기(lib/appLinks)도 같은 규칙을 쓴다.
 export const PROJECT_KEY_RE = /^[A-Z][A-Z0-9]{1,9}$/
 
@@ -12,6 +14,21 @@ export const projectKeySchema = z.string().regex(PROJECT_KEY_RE, {
 // 프로젝트 이름: 앞뒤 공백을 뺀 값으로 검증·전송한다 — 공백만 넣으면 서버 400 토스트 대신 이 필드의 「필수」 오류로 막는다(WP-465).
 const projectNameSchema = z.string().trim().min(1, '이름은 필수입니다').max(120, '이름은 120자 이하여야 합니다');
 
+/**
+ * 「설정 가져오기」로 원본 프로젝트에서 복사할 수 있는 항목(WP-2976) — 화면에 보이는 순서·라벨 그대로.
+ * value 는 서버 ProjectCopyItem enum 과 같다.
+ */
+export const PROJECT_COPY_ITEMS: readonly { value: ProjectCopyItem; label: string }[] = [
+  { value: 'STATUSES', label: '상태' },
+  { value: 'ISSUE_TYPES', label: '이슈 유형' },
+  { value: 'LABELS', label: '라벨' },
+  { value: 'COMPONENTS', label: '구성 요소' },
+  { value: 'FIELDS', label: '사용자 정의 필드' },
+  { value: 'TEMPLATES', label: '이슈 템플릿' },
+  { value: 'MEMBERS', label: '멤버' },
+  { value: 'WORKFLOWS', label: '워크플로우' },
+];
+
 // TEAM·OPEN 은 key 필수(위 정규식), PERSONAL 은 key 생략(서버 자동 생성).
 export const createProjectSchema = z
   .object({
@@ -19,6 +36,11 @@ export const createProjectSchema = z
     key: z.string().optional(),
     name: projectNameSchema,
     description: z.string().max(2000, '설명은 2000자 이하여야 합니다').optional(),
+    // 설정 가져오기(WP-2976) — 원본 프로젝트 키와 가져올 항목. 원본을 안 고르면 둘 다 비어 있다.
+    sourceKey: z.string().optional(),
+    copyItems: z
+      .array(z.enum(PROJECT_COPY_ITEM_VALUES))
+      .default([]),
   })
   .superRefine((val, ctx) => {
     // TEAM·OPEN 은 key 정규식 검증 (projectKeySchema 재사용으로 규칙 단일화). PERSONAL 의 key 는 submit 시 제거됨.
@@ -27,6 +49,14 @@ export const createProjectSchema = z
         code: 'custom',
         path: ['key'],
         message: '대문자/숫자 2~10자, 첫 글자는 대문자여야 합니다',
+      });
+    }
+    // 원본을 골랐으면 가져올 항목이 하나 이상이어야 한다(서버도 같은 규칙으로 400). 개인 프로젝트는 설정 가져오기를 쓰지 않는다.
+    if (val.type !== 'PERSONAL' && val.sourceKey && val.copyItems.length === 0) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['copyItems'],
+        message: '가져올 설정을 하나 이상 고르세요',
       });
     }
   });

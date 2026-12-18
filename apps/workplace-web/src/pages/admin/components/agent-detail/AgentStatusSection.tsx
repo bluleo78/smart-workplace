@@ -180,8 +180,8 @@ function UseToggle({ agent, running }: { agent: AgentResponse; running: boolean 
             <AlertDialogTitle>사용을 중지할까요?</AlertDialogTitle>
             <AlertDialogDescription>
               {agent.name}
-              {subjectParticle(agent.name)} 이 워크스페이스에 접속하거나 일할 수 없게 돼요.
-              {running ? ' 지금 실행 중이라 실행도 멈춰요.' : ''} 다시 사용으로 바꿔도 실행은 직접 시작해야 해요.
+              {subjectParticle(agent.name)} 이 워크스페이스에 접속하거나 일할 수 없게 됩니다.
+              {running ? ' 지금 실행 중이라 실행도 멈춥니다.' : ''} 다시 사용으로 바꿔도 실행은 직접 시작해야 합니다.
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
@@ -291,13 +291,13 @@ function RunGroup({ agent, run, modeTitle }: { agent: AgentResponse; run: WorksR
   // 알약 옆 설명 — 이슈 키·다음 확인·실패 사유가 없을 때 그 상태가 무엇인지 한 줄로.
   const stateNote =
     restartingWithNew
-      ? '새 설정으로 작업 공간을 다시 띄우고 있어요'
+      ? '새 설정으로 작업 공간을 다시 띄우고 있습니다'
       : status === 'STARTING' || (running && observed?.agentState == null)
-      ? '작업 공간을 준비하고 있어요'
+      ? '작업 공간을 준비하고 있습니다'
       : status === 'STOPPING'
-        ? '하던 일을 정리하고 있어요'
+        ? '하던 일을 정리하고 있습니다'
         : running && observed?.agentState === 'BLOCKED'
-          ? '사람의 답을 기다리고 있어요'
+          ? '사람의 답을 기다리고 있습니다'
           : null;
 
   // 실행 전 확인 — 계산은 useAgentStartChecks 가 하고(AI 화면 참고도 같은 판정을 쓴다), 여기서는 그리기만 한다.
@@ -624,8 +624,8 @@ function RunGroup({ agent, run, modeTitle }: { agent: AgentResponse; run: WorksR
             <AlertDialogDescription>
               {nowConfirm?.situation}{' '}
               {restartConfirm ? '지금 재시작하면' : '지금 적용하면'} 작업 공간을 새 설정으로 다시 띄우고, 뜬 뒤{' '}
-              {nowConfirm?.issueKey ? `${nowConfirm.issueKey} ${keyObjectParticle(nowConfirm.issueKey)}` : '하던 이슈를'} 이어 받아요.
-              커밋하지 않은 변경은 작업 공간에 남아요.
+              {nowConfirm?.issueKey ? `${nowConfirm.issueKey} ${keyObjectParticle(nowConfirm.issueKey)}` : '하던 이슈를'} 이어 받습니다.
+              커밋하지 않은 변경은 작업 공간에 남습니다.
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
@@ -657,8 +657,8 @@ function RunGroup({ agent, run, modeTitle }: { agent: AgentResponse; run: WorksR
                 {/* 키가 있으면 끊길 이슈를 조사와 함께 적고, 비면 「하던 일이」로 받친다 — 문장 자리만 바꾼다(WP-2018). */}
                 <p>
                   {confirmKeys.length > 0
-                    ? `하던 작업 ${confirmKeys.join(', ')} ${keySubjectParticle(confirmKeys.at(-1) ?? '')} 끊기고, 작업 공간의 커밋·push 하지 않은 변경은 지워져요.`
-                    : '하던 일이 끊기고, 작업 공간의 커밋·push 하지 않은 변경은 지워져요.'}
+                    ? `하던 작업 ${confirmKeys.join(', ')} ${keySubjectParticle(confirmKeys.at(-1) ?? '')} 끊기고, 작업 공간의 커밋·push 하지 않은 변경은 지워집니다.`
+                    : '하던 일이 끊기고, 작업 공간의 커밋·push 하지 않은 변경은 지워집니다.'}
                 </p>
                 <p>하던 작업을 마치게 하려면 「새 작업 받기」를 먼저 끄세요.</p>
               </div>

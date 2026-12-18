@@ -3,6 +3,7 @@
 // 계정 목록의 계정 창(AgentAccountDialog)이 쓴다. 글(value)과 확인 결과(check)는 부르는 쪽이 갖는다 — 제출 가능 여부를 그쪽이 정하므로.
 import { useMemo, useRef, useState } from 'react';
 
+import { CopyableCommand } from '@/components/CopyableCommand';
 import { Button } from '@/components/ui/button';
 import { Label } from '@/components/ui/label';
 import { Textarea } from '@/components/ui/textarea';
@@ -13,8 +14,11 @@ import type { LoginInfoCheck } from '@/lib/loginInfo';
 import { cn } from '@/lib/utils';
 import type { LoginProvider } from '@/types/providerCredential';
 
-/** 로그인 정보를 만드는 앞 두 단계와 그 파일 자리 — 프로그램마다. 로그인은 계정 목록 전용 계정으로 새로 한다(같은 로그인을 나눠 쓰면 한쪽이 풀린다). */
-const STEPS: Record<LoginProvider, { steps: React.ReactNode[]; path: string }> = {
+/**
+ * 로그인 정보를 만드는 앞 두 단계와 그 파일 자리 — 프로그램마다. 로그인은 계정 목록 전용 계정으로 새로 한다(같은 로그인을 나눠 쓰면 한쪽이 풀린다).
+ * macCommand — macOS 는 로그인 정보를 파일이 아닌 키체인에 두는 프로그램이 있어(Gemini), 키체인에서 꺼내 클립보드에 복사하는 명령을 따로 안내한다(WP-3010).
+ */
+const STEPS: Record<LoginProvider, { steps: React.ReactNode[]; path: string; macCommand?: string }> = {
   chatgpt: {
     steps: [<>내 컴퓨터 터미널에서 <Code>codex login</Code></>, '브라우저에서 이 목록 전용 ChatGPT 계정으로 로그인'],
     path: '~/.codex/auth.json',
@@ -26,6 +30,9 @@ const STEPS: Record<LoginProvider, { steps: React.ReactNode[]; path: string }> =
   gemini: {
     steps: [<>내 컴퓨터 터미널에서 <Code>agy login</Code></>, '브라우저에서 이 목록 전용 Google 계정으로 로그인'],
     path: '~/.gemini/antigravity-cli/antigravity-oauth-token-unified',
+    // macOS agy 는 로그인을 키체인에 go-keyring-base64:<base64> 로 둔다 — 그 원문을 그대로 클립보드에 담는다.
+    // 푸는 일(앞붙이 떼기·base64 풀기)은 미리 확인(lib/loginInfo)과 서버가 하므로 sed·base64 판 차이에 기대지 않는다.
+    macCommand: 'security find-generic-password -s gemini -a antigravity -w | pbcopy',
   },
 };
 
@@ -56,7 +63,13 @@ export function LoginInfoField({ provider, value, onChange, check }: Props) {
   const label = accountLabel(provider);
   // 크기는 요약(masked)에만 보이므로 그때만 잰다 — 타이핑마다 Blob 을 만들지 않게
   const size = useMemo(() => (masked ? formatFileSize(new Blob([value]).size) : ''), [masked, value]);
-  const { steps, path } = STEPS[provider];
+  const { steps, path, macCommand } = STEPS[provider];
+  // 파일 경로로 넣는 안내 — macOS 가 아닌 곳(Linux 등)과 다른 프로그램이 같이 쓴다
+  const fileItem = (
+    <>
+      <Code wrap>{path}</Code> 을 아래에 넣기
+    </>
+  );
 
   /** 넣은 내용을 비운다 — 요약 표시도 함께 풀어 다시 칸이 보이게 한다. */
   const clear = () => {
@@ -79,9 +92,21 @@ export function LoginInfoField({ provider, value, onChange, check }: Props) {
           {steps.map((s, i) => (
             <li key={i}>{s}</li>
           ))}
-          <li>
-            <Code wrap>{path}</Code> 을 아래에 넣기
-          </li>
+          {macCommand ? (
+            // macOS 와 그 밖(Linux 등)의 꺼내는 방법이 달라 마지막 단계를 두 줄로 나눈다
+            <li>
+              로그인 정보 꺼내기
+              <ul className="mt-1 list-disc space-y-1 pl-5">
+                <li>
+                  macOS: 터미널에서 아래 명령을 실행하고(처음엔 키체인 접근 허용 창이 뜹니다) 복사된 내용을 아래에 붙여 넣기
+                  <CopyableCommand command={macCommand} testId="login-info-mac-command" />
+                </li>
+                <li>Linux 등: {fileItem}</li>
+              </ul>
+            </li>
+          ) : (
+            <li>{fileItem}</li>
+          )}
         </ol>
       </div>
       <div className="space-y-1.5">
@@ -130,7 +155,7 @@ export function LoginInfoField({ provider, value, onChange, check }: Props) {
               e.preventDefault();
               void readFile(e.dataTransfer.files[0]);
             }}
-            placeholder={`${path} 파일을 끌어다 놓거나 내용을 붙여 넣습니다`}
+            placeholder={macCommand ? `복사한 내용을 붙여 넣거나 ${path} 파일을 끌어다 놓습니다` : `${path} 파일을 끌어다 놓거나 내용을 붙여 넣습니다`}
             className={cn('h-24 font-mono text-xs', dragging && 'border-primary')}
             spellCheck={false}
             autoComplete="off"
@@ -142,7 +167,7 @@ export function LoginInfoField({ provider, value, onChange, check }: Props) {
           // 붙여넣기·파일로 넣은 뒤에는 내용(토큰)을 화면에 펼치지 않는다 — 크기만 보이고 「지우기」로 다시 넣는다.
           <div className="flex items-center justify-between rounded-md border px-3 py-2 text-sm" data-testid="login-info-filled">
             <span>
-              로그인 정보를 넣었어요 <span className="text-xs text-muted-foreground">({size})</span>
+              로그인 정보를 넣었습니다 <span className="text-xs text-muted-foreground">({size})</span>
             </span>
             <Button type="button" size="sm" variant="ghost" onClick={clear}>
               지우기
@@ -152,7 +177,7 @@ export function LoginInfoField({ provider, value, onChange, check }: Props) {
         {check &&
           (check.ok ? (
             <p className="rounded-md bg-success-subtle px-3 py-2 text-xs text-success" data-testid="login-info-check">
-              {label} 정보예요{check.account ? ` · ${check.account}` : ''}
+              {label} 정보입니다{check.account ? ` · ${check.account}` : ''}
               {check.expiresAt ? ` · 로그인 만료 ${formatMonthDayClock(check.expiresAt.toISOString())}(이후 AI가 스스로 갱신)` : ''}
             </p>
           ) : (

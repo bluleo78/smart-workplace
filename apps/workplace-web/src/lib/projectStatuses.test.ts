@@ -3,7 +3,6 @@ import { describe, expect, it } from 'vitest';
 
 import type { ProjectStatus } from '../types/projectStatus';
 import {
-  canEditStatuses,
   CATEGORY_DEFAULT_COLOR,
   categorySpans,
   defaultMoveTarget,
@@ -68,15 +67,6 @@ describe('projectStatuses', () => {
     // 같은 완료 범주 안 이동(배포됨 → 완료)은 이미 완료라 묻지 않는다.
     expect(needsDoneConfirm(done, 'DONE', 1)).toBe(false);
     expect(needsDoneConfirm(st(4, '취소', 'CANCELED', 4), 'TODO', 1)).toBe(false);
-  });
-
-  it('canEditStatuses: OWNER+TEAM true, OWNER+PERSONAL false, MEMBER false', () => {
-    expect(canEditStatuses(true, 'TEAM')).toBe(true);
-    expect(canEditStatuses(true, 'OPEN')).toBe(true);
-    expect(canEditStatuses(true, 'PERSONAL')).toBe(false);
-    expect(canEditStatuses(false, 'TEAM')).toBe(false);
-    // 프로젝트를 아직 못 불러왔을 때(유형 미상)도 OWNER 면 편집 가능 — 서버가 개인 프로젝트를 최종 거절한다.
-    expect(canEditStatuses(true, undefined)).toBe(true);
   });
 
   it('validateStatusName: 공백만 → 「상태 이름을 입력해 주세요」', () => {

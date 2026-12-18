@@ -10,7 +10,7 @@ import { useAiMemoryChangeCount, useAiMemoryChanges, useUndoAiMemoryChange } fro
 import { toChangeLogEntry } from '@/lib/aiMemoryChange';
 
 const TITLE = 'AI가 정리한 기록';
-const INTRO = '대화가 끝나고 30분이 지나면 AI가 메모리를 정리해요. 직접 추가했거나 고정한 메모리는 바꾸지 않아요.';
+const INTRO = '대화가 끝나고 30분이 지나면 AI가 메모리를 정리합니다. 직접 추가했거나 고정한 메모리는 바꾸지 않습니다.';
 const TEST_ID_PREFIX = 'ai-memory-cleanup';
 
 /** 카드 안 안내 줄(횟수만 읽는다) + 기록 열기(열었을 때만 기록 목록을 읽는다). */
@@ -28,7 +28,7 @@ export function AiMemoryCleanupNotice() {
       >
         <AiIcon aria-hidden className="size-3.5 shrink-0 text-ai-accent" />
         <span className="min-w-0 flex-1 break-keep">
-          지난 30일 동안 AI가 메모리를 <span className="font-medium text-foreground">{count}번</span> 정리했어요
+          지난 30일 동안 AI가 메모리를 <span className="font-medium text-foreground">{count}번</span> 정리했습니다
         </span>
         <button
           type="button"
@@ -43,7 +43,7 @@ export function AiMemoryCleanupNotice() {
         open={open}
         onClose={() => setOpen(false)}
         title={TITLE}
-        intro={`${INTRO} 지난 30일 기록이에요.`}
+        intro={`${INTRO} 지난 30일 기록입니다.`}
         // 본문 안내 문구와 겹치지 않게 짧고 다른 문장으로 둔다 — 스크린리더가 같은 말을 두 번 읽지 않는다.
         sheetDescription="지난 30일 동안 AI가 정리한 기록"
         testIdPrefix={TEST_ID_PREFIX}

@@ -111,7 +111,7 @@ function renderWith(mode: MailComposeDefault | null, { path = '/mail/1', extra =
 
 /** 설정을 받아 캐시에 들어올 때까지 기다린다 — 받기 전에 열면 늘 우측 하단이라, 기본값 판정이 헛통과하지 않게. */
 async function settingsLoaded(view: ReturnType<typeof renderMail>, mode: MailComposeDefault) {
-  await waitFor(() => expect(view.queryClient.getQueryData(mailSettingsKey)).toEqual({ composeMode: mode }))
+  await waitFor(() => expect(view.queryClient.getQueryData(mailSettingsKey)).toMatchObject({ composeMode: mode }))
 }
 
 /** 작성창이 우측 하단(주차 칸)에 펼쳐져 있다 — 읽기 자리도, 최소화도 아니다. */

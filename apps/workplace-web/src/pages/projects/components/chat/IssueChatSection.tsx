@@ -195,7 +195,7 @@ function IssueChatSectionBody({
   const messagesLoaded = messagesQ.data !== undefined;
   const working = useAiWorkingBubbles(threadQ.data?.threadId, onThreadProgress, messages, messagesLoaded);
 
-  // 멘션 없이도 답하는 AI 의 작성창 안내 — 외부 실행 AI(WP-373)와 담당 AI(WP-1377) 모두 같은 형식(짧은 placeholder + 아래 한 줄,
+  // 멘션 없이도 답하는 AI 의 작성창 안내 — 외부 실행 AI(WP-373)와 담당 AI(WP-1377) 모두 같은 형식(짧은 placeholder,
   // WP-1499) 하나만 낸다. 둘 다 있으면 외부 실행 AI 안내가 우선이다(외부 실행 AI 가 실제로 이어 답하는 경로).
   // 담당 AI 의 AFTER_AI_REPLY 는 마지막 글 작성자로 판정하므로 렌더마다 messages(SSE·낙관적 추가 포함)로 다시 계산한다(한 번 훑기라 메모하지 않는다).
   // RichInput 이 placeholder 변경을 장식에 다시 반영하므로 컴포저를 다시 마운트할 필요는 없다.
@@ -356,12 +356,6 @@ function IssueChatSectionBody({
             // 외부 실행 AI(WP-373) 또는 지금 답할 차례인 담당 AI(WP-1377)에게 보내는 짧은 안내(WP-1499). 없으면 기본 안내.
             placeholder={hint?.placeholder}
           />
-          {/* 입력칸 아래 한 줄(WP-1377, WP-1499 부터 외부 실행 AI 도) — 멘션 없이 보내도 담당 AI 가 답한다는 것을 알린다. 컴포저와 같은 분기라 쓸 수 없는 사용자에겐 없다. 이름이 길어도 한 줄로 자르고 전체는 title 로 보인다. */}
-          {hint && (
-            <p className="-mt-2 truncate px-3 pb-2 text-xs text-muted-foreground" title={hint.note} data-testid="chat-implicit-agent-hint">
-              {hint.note}
-            </p>
-          )}
         </>
       )}
     </>

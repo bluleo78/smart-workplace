@@ -1,0 +1,269 @@
+// 드라이브 「Microsoft 365」 라이브러리 화면(WP-2992) — SharePoint·Teams 문서 라이브러리를 읽기 전용으로 오간다.
+// 올리기·이름 변경·이동·삭제는 SharePoint 에서 하므로 이 화면에는 쓰기 단추를 두지 않는다. 폴더 이동은 push 라 뒤로 가기가 위 폴더다.
+// 목록 줄은 권한을 주지 않는다 — 볼 수 있는지는 늘 서버가 사용자의 Microsoft 권한으로 다시 판정한다.
+
+import { Download, ExternalLink, Folder, MoreHorizontal } from 'lucide-react'
+import { useCallback, useMemo } from 'react'
+import { useNavigate, useParams, useSearchParams } from 'react-router-dom'
+
+import { m365ViewerItem } from '@/api/m365Drive'
+import { ActionMenuItems } from '@/components/ActionMenuItems'
+import { ChatEmptyState } from '@/components/chat/ChatEmptyState'
+import { FileTypeIcon } from '@/components/drive/FileTypeIcon'
+import { Breadcrumb, type BreadcrumbItem } from '@/components/layout/Breadcrumb'
+import { Page, pageGutterClass } from '@/components/layout/Page'
+import type { MobileSheetAction } from '@/components/mobile/MobileActionSheet'
+import { DropdownMenu, DropdownMenuContent, DropdownMenuTrigger } from '@/components/overlay/dropdown-menu'
+import { rowLinkActions } from '@/components/share/shareSheetActions'
+import { Badge } from '@/components/ui/badge'
+import { Button } from '@/components/ui/button'
+import { AttachmentViewer } from '@/components/viewer/AttachmentViewer'
+import { downloadViewerItem } from '@/components/viewer/downloadViewerItem'
+import { useViewerBundle } from '@/components/viewer/useViewerBundle'
+import { ViewerNotFound } from '@/components/viewer/ViewerNotFound'
+import { useM365Children, useM365Libraries } from '@/hooks/queries/useM365Drive'
+import { useDocumentTitle } from '@/hooks/useDocumentTitle'
+import { useHistoryParam } from '@/hooks/useHistoryParam'
+import { useIsMobile } from '@/hooks/useIsMobile'
+import { appUrl } from '@/lib/appUrl'
+import { ROW_ICON_BUTTON } from '@/lib/driveRecent'
+import { formatDateOnly } from '@/lib/formatters'
+import {
+  M365_VIEWER_KEY_PREFIX,
+  m365FilePath,
+  m365FolderPath,
+  m365LibraryName,
+  m365LibraryPath,
+  m365MetaLine,
+  m365SizeLabel,
+  parseAccount,
+} from '@/lib/m365Drive'
+import { cn } from '@/lib/utils'
+import type { SharePointItem } from '@/types/m365Drive'
+
+import { M365QueryState } from './m365/M365QueryState'
+
+/** 표 열 — 이름(남는 폭) · 수정한 사람 · 수정한 날 · 크기 · 메뉴. 좁은 폭은 이름 칸(메타 한 줄 포함)과 메뉴 칸만 둔다. */
+const ROW_GRID =
+  'grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-6 gap-y-2 sm:grid-cols-[minmax(0,1fr)_10rem_8rem_6rem_2rem] sm:gap-3'
+
+/** 「SharePoint · 읽기 전용」 배지 — 헤더 경로 뒤(데스크톱)와 본문 첫 줄(모바일)이 같은 모양을 쓴다. */
+function ReadonlyBadge() {
+  return (
+    <Badge variant="outline" data-testid="drive-m365-readonly-badge" className="text-[11px] text-muted-foreground">
+      SharePoint · 읽기 전용
+    </Badge>
+  )
+}
+
+/** 라이브러리 화면(/drive/m365/drives/:driveId[/items/:itemId]). */
+export function DriveM365LibraryView() {
+  const { driveId = '', itemId } = useParams<{ driveId: string; itemId?: string }>()
+  const [searchParams] = useSearchParams()
+  const account = parseAccount(searchParams.get('account'))
+  const navigate = useNavigate()
+  const isMobile = useIsMobile()
+  const libs = useM365Libraries()
+  const query = useM365Children(driveId, itemId ?? null, account)
+  const data = query.data
+
+  const path = data?.path ?? []
+  const atRoot = path.length === 0
+  // 하위 폴더에서는 응답이 라이브러리 이름을 주지 않는다 — 사이드바 캐시 이름 → 루트에서 본 폴더 이름 → 「SharePoint」 순.
+  const libraryName = m365LibraryName(libs.data, driveId) ?? (data && atRoot ? data.folder.name : 'SharePoint')
+  const currentName = data && !atRoot ? data.folder.name : libraryName
+  useDocumentTitle([currentName, 'Microsoft 365', '드라이브'])
+
+  // 경로 — 라이브러리 루트에서 시작해 path 각 칸(마지막은 지금 폴더라 to 없음).
+  const crumbs: BreadcrumbItem[] = [
+    {
+      key: 'root',
+      label: libraryName,
+      title: libraryName,
+      ...(!atRoot ? { to: m365LibraryPath(driveId, account) } : {}),
+      testId: 'drive-m365-crumb-root',
+    },
+    ...path.map((seg, i) => ({
+      key: `f-${seg.id}`,
+      label: seg.name,
+      title: seg.name,
+      ...(i < path.length - 1 ? { to: m365FolderPath(driveId, seg.id, account) } : {}),
+      testId: `drive-m365-crumb-${seg.id}`,
+    })),
+  ]
+  const crumbProps = { items: crumbs, 'aria-label': '폴더 경로', 'data-testid': 'drive-m365-breadcrumb' } as const
+
+  const openFolder = (item: SharePointItem) => navigate(m365FolderPath(driveId, item.id, account))
+
+  // 보기 창 — 폴더를 뺀 파일만 묶음으로 둔다. 파일 키는 'm365:{id}' 이고 ?preview 에는 접두어 없는 id 를 쓴다.
+  const previewParam = useHistoryParam('preview')
+  const viewerAccountId = data?.accountId ?? 0
+  const files = useMemo(() => (data?.items ?? []).filter((it) => !it.folder), [data])
+  const toItem = useCallback((it: SharePointItem) => m365ViewerItem(driveId, viewerAccountId, it), [driveId, viewerAccountId])
+  const preview = previewParam.value
+  const viewer = useViewerBundle({
+    list: files,
+    toItem,
+    currentKey: preview ? M365_VIEWER_KEY_PREFIX + preview : null,
+    ready: query.isSuccess || query.isError,
+    openKey: (k) => previewParam.open(k.slice(M365_VIEWER_KEY_PREFIX.length)),
+  })
+
+  /** 행 ⋯ 메뉴 — 링크는 공유용이라 계정 쿼리 없는 주소를 쓴다. */
+  function rowActions(item: SharePointItem): MobileSheetAction[] {
+    const links = rowLinkActions({
+      kind: item.folder ? 'folder' : 'file',
+      url: appUrl(item.folder ? m365FolderPath(driveId, item.id) : m365FilePath(driveId, item.id)),
+      title: item.name,
+    })
+    const actions: MobileSheetAction[] = []
+    if (!item.folder) {
+      actions.push({
+        key: 'download',
+        label: '다운로드',
+        icon: <Download />,
+        // 뷰어 다운로드와 같은 경로 — 실패 토스트·연타 방지를 함께 쓴다(조용한 실패·처리되지 않은 거부 방지).
+        onSelect: () => void downloadViewerItem(toItem(item)),
+      })
+    }
+    actions.push(...links)
+    const webUrl = item.webUrl
+    if (webUrl) {
+      actions.push({
+        key: 'open-sharepoint',
+        label: 'SharePoint에서 열기',
+        icon: <ExternalLink />,
+        onSelect: () => void window.open(webUrl, '_blank', 'noopener'),
+      })
+    }
+    return actions
+  }
+
+  let body
+  // 실패·로딩 안내는 파일 링크 화면과 같은 컴포넌트가 그린다.
+  if (!data) {
+    body = <M365QueryState query={query} />
+  } else {
+    body = (
+      <>
+        <p className={cn('py-2 text-xs text-muted-foreground', pageGutterClass)} data-testid="drive-m365-notice">
+          내 Microsoft 권한으로 볼 수 있는 파일만 보이고, 올리기·이름 변경·이동은 SharePoint 에서 합니다
+        </p>
+        {data.items.length === 0 ? (
+          <div data-testid="drive-m365-empty">
+            <ChatEmptyState icon={<Folder className="h-10 w-10" />} title="이 폴더는 비어 있습니다" description="" />
+          </div>
+        ) : (
+          <div role="table" aria-label="SharePoint 파일" data-testid="drive-m365-list">
+            <div role="row" className={cn(ROW_GRID, 'hidden border-b py-2 text-xs text-muted-foreground sm:grid', pageGutterClass)}>
+              <span role="columnheader">이름</span>
+              <span role="columnheader">수정한 사람</span>
+              <span role="columnheader">수정한 날</span>
+              <span role="columnheader">크기</span>
+              <span role="columnheader" className="sr-only">
+                메뉴
+              </span>
+            </div>
+            {data.items.map((item) => (
+              <M365Row
+                key={item.id}
+                item={item}
+                actions={() => rowActions(item)}
+                onOpen={() => (item.folder ? openFolder(item) : viewer.open(item))}
+              />
+            ))}
+          </div>
+        )}
+        {data.truncated && (
+          <p className={cn('py-3 text-xs text-muted-foreground', pageGutterClass)} data-testid="drive-m365-truncated">
+            항목이 많아 1000개까지만 보입니다 — 나머지는 SharePoint 에서 보세요
+          </p>
+        )}
+      </>
+    )
+  }
+
+  return (
+    <Page data-testid="drive-m365-view">
+      <Page.Header
+        srTitle={`Microsoft 365 — ${currentName}`}
+        title={isMobile ? currentName : undefined}
+        leadingGrow
+        leading={<Breadcrumb {...crumbProps} trailing={<ReadonlyBadge />} />}
+        actions={
+          data?.folder.webUrl ? (
+            <Button asChild variant="outline" size="sm" data-testid="drive-m365-open-sharepoint">
+              <a href={data.folder.webUrl} target="_blank" rel="noopener noreferrer">
+                SharePoint에서 열기
+              </a>
+            </Button>
+          ) : undefined
+        }
+      />
+      <Page.Body inset={false}>
+        {/* 모바일 — 헤더의 leading 은 그리지 않으므로 본문 첫 줄에 경로와 배지를 둔다. */}
+        {isMobile && (
+          <div className={cn('flex min-w-0 items-center gap-2 py-2', pageGutterClass)}>
+            <Breadcrumb {...crumbProps} />
+            <ReadonlyBadge />
+          </div>
+        )}
+        {body}
+      </Page.Body>
+      {viewer.bundle && (
+        <AttachmentViewer
+          items={viewer.bundle.items}
+          index={viewer.bundle.index}
+          onIndexChange={viewer.onIndexChange}
+          onClose={previewParam.close}
+          linkPath={viewer.current ? m365FilePath(driveId, viewer.current.id) : undefined}
+        />
+      )}
+      {viewer.missing && <ViewerNotFound onClose={previewParam.close} />}
+    </Page>
+  )
+}
+
+/** 목록 한 줄 — 이름(행 메뉴 항목은 메뉴가 열릴 때만 만든다 — actions 는 빌더)(아이콘·이름 / 모바일 메타) · 수정한 사람 · 수정한 날 · 크기. 마지막 칸은 ⋯ 메뉴. */
+function M365Row({ item, actions, onOpen }: { item: SharePointItem; actions: () => MobileSheetAction[]; onOpen: () => void }) {
+  return (
+    <div role="row" data-testid={`drive-m365-row-${item.id}`} className={cn(ROW_GRID, 'border-b py-2 text-sm hover:bg-accent/40', pageGutterClass)}>
+      <div role="cell" className="flex min-w-0 items-center gap-3">
+        {item.folder ? (
+          <Folder className="h-8 w-8 shrink-0 p-1 text-muted-foreground" aria-hidden />
+        ) : (
+          <FileTypeIcon mimeType={item.mimeType ?? ''} className="h-8 w-8 shrink-0 p-1" />
+        )}
+        <div className="min-w-0 flex-1">
+          <button type="button" onClick={onOpen} className="block max-w-full truncate text-left font-medium hover:underline">
+            {item.name}
+          </button>
+          <p className="truncate text-xs text-muted-foreground sm:hidden" data-testid={`drive-m365-meta-${item.id}`}>
+            {m365MetaLine(item)}
+          </p>
+        </div>
+      </div>
+      <span role="cell" className="hidden truncate text-muted-foreground sm:block">
+        {item.lastModifiedBy ?? ''}
+      </span>
+      <span role="cell" className="hidden truncate text-muted-foreground sm:block">
+        {item.lastModifiedAt ? formatDateOnly(item.lastModifiedAt) : ''}
+      </span>
+      <span role="cell" className="hidden truncate text-muted-foreground sm:block">
+        {m365SizeLabel(item)}
+      </span>
+      <div role="cell" className="flex justify-end">
+        <DropdownMenu>
+          <DropdownMenuTrigger asChild>
+            <button type="button" aria-label={`${item.name} 메뉴`} data-testid={`drive-m365-menu-${item.id}`} className={ROW_ICON_BUTTON}>
+              <MoreHorizontal className="h-4 w-4" />
+            </button>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="end" className="w-44 max-w-[calc(100vw-2rem)]">
+            <ActionMenuItems actions={actions()} itemTestId={(key) => `drive-m365-action-${key}`} />
+          </DropdownMenuContent>
+        </DropdownMenu>
+      </div>
+    </div>
+  )
+}

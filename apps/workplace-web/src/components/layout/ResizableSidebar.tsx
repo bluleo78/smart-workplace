@@ -37,6 +37,7 @@ export function ResizableSidebar({
   label = '목록 폭 조절',
   shortcut = true,
   collapsible = true,
+  hidden = false,
 }: {
   widthKey: string
   children: ReactNode
@@ -46,6 +47,8 @@ export function ResizableSidebar({
   shortcut?: boolean
   /** 접기를 지원할지 — 기본 true. false 면 접기 단추·단축키·접힘 상태가 없다(손잡이·폭은 그대로). 이미 자체 열기/닫기가 있는 패널용. */
   collapsible?: boolean
+  /** 틀 전체를 CSS 로 숨긴다(언마운트 없음 — 안쪽 상태 유지, 메일 크게 보기 WP-2277). 래퍼를 끼우면 틀의 parentElement 기준 상한 계산이 어긋나 틀 자체에 건다. */
+  hidden?: boolean
 }) {
   const [width, setWidth] = useState(() => readSidebarWidth(widthKey))
   const [collapsed, setCollapsed] = useState(() => collapsible && readSidebarCollapsed(widthKey))
@@ -64,7 +67,8 @@ export function ResizableSidebar({
   // Ctrl/Cmd+\ 단축키 — 입력창 포커스 중에도 동작(수정키가 있어 글자 입력과 겹치지 않는다).
   // e.repeat(키를 누르고 있는 자동 반복)은 무시해 접힘이 깜빡이지 않게 한다. 키는 e.key 기본, 배열에 따라 key 가 달라지는 경우를 위해 e.code 도 허용.
   useEffect(() => {
-    if (!shortcut || !collapsible) return
+    // hidden(보이지 않는 틀)일 때는 달지 않는다 — 안 보이는 접기를 바꿔 저장하지 않게.
+    if (!shortcut || !collapsible || hidden) return
     const onKeyDown = (e: KeyboardEvent) => {
       // 다른 곳에서 이미 처리한 키, 또는 모달이 열린 동안(뒤 패널이 접혀 저장되는 것)은 건너뛴다.
       if (e.defaultPrevented || document.querySelector('[role=dialog][aria-modal=true], [role=alertdialog][aria-modal=true]')) return
@@ -79,7 +83,7 @@ export function ResizableSidebar({
     }
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
-  }, [shortcut, collapsible, toggleCollapsed])
+  }, [shortcut, collapsible, hidden, toggleCollapsed])
   // 지금 화면의 상한(틀의 부모 폭 기준 — 앱 목록은 앱 영역, 에픽 패널은 태스크 section). 끌기·키보드는 틀의 보이는 폭에서 시작해 이 상한 안에서 바꾼다.
   const maxNow = () => {
     const container = frameRef.current?.parentElement?.clientWidth
@@ -128,7 +132,7 @@ export function ResizableSidebar({
       // 틀에는 z-index 를 두지 않는다 — stacking context 를 만들면 본문의 오버레이가 사이드바 아래로 가려진다. 대신 접기 단추에만 z-10(WP-2270).
       // 접힌 12px 띠는 aside 가 숨겨져 페이지와 구별되지 않으므로 border-r·bg-sidebar/40(다른 사이드바와 같은 토큰)을 준다(WP-2270).
       // max-w-[40%]: 틀의 부모(부모 flex 줄 — 앱 목록은 앱 영역, 에픽 패널은 태스크 section)의 40% — SIDEBAR_MAX_RATIO 와 같은 값.
-      className={cn('relative flex max-w-[40%] shrink-0 [&>aside]:w-full [&>aside]:min-w-0', collapsible && collapsed && 'border-r bg-sidebar/40 [&>aside]:hidden')}
+      className={cn('relative flex max-w-[40%] shrink-0 [&>aside]:w-full [&>aside]:min-w-0', collapsible && collapsed && 'border-r bg-sidebar/40 [&>aside]:hidden', hidden && 'hidden')}
     >
       {children}
       {/* 경계선 손잡이 — 경계선(border-r) 위에 걸쳐 좌우로 잡기 쉽게 둔다(AI 사이드 패널 손잡이와 같은 훅·모양). */}

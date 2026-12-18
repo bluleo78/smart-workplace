@@ -499,6 +499,8 @@ export interface MailToolClient {
     params: { folder: string; limit: number; query?: string; unread?: boolean; category?: string; needsReply?: boolean; flagged?: boolean },
   ): Promise<unknown>;
   getMail(messageId: number): Promise<unknown>;
+  /** GET /mail/messages/{id}/conversation — 같은 대화(스레드)의 메일을 최신순으로 최신 200통까지(휴지통·스팸 메일함과 앱 발송 사본 제외·그 밖의 모든 메일함, 각 행에 folderName). 남의 메일이면 404(WP-2981). */
+  getMailConversation(messageId: number): Promise<unknown[]>;
   /** GET .../summary — 없으면 생성해 캐시한다(메일 원문은 바꾸지 않음). */
   getMailSummary(messageId: number): Promise<unknown>;
   /** POST .../reply-draft — 초안 본문만 돌려준다(저장·발송 없음). */
@@ -547,10 +549,18 @@ export interface MailToolClient {
   getMailSyncStatus(accountId: number): Promise<{ phase: string; total: number; done: number; running: boolean }>;
   /** GET /mail/todo-suggestions?status= — 내 메일 할 일 제안(WP-2391)과 상태별 건수·기본 프로젝트 키(WP-2396). */
   listMailTodos(status: MailTodoStatus): Promise<MailTodoListRaw>;
-  /** POST /mail/todo-suggestions/{id}/accept — 제안을 내 이슈로 담는다. 이미 처리됐으면 409, 남의 제안이면 404, 프로젝트 멤버가 아니면 400. */
-  acceptMailTodo(id: number, body: { projectKey: string; title?: string; dueDate?: string; clearDueDate?: boolean }): Promise<{ issueKey: string }>;
+  /** POST /mail/todo-suggestions/{id}/accept — 제안을 내 이슈로 담는다(done:true 면 만든 이슈를 바로 닫는 「완료로 담기」, WP-2973). 이미 처리됐으면 409, 남의 제안이면 404, 프로젝트 멤버가 아니면 400. */
+  acceptMailTodo(
+    id: number,
+    body: { projectKey: string; title?: string; dueDate?: string; clearDueDate?: boolean; done?: boolean },
+  ): Promise<{ issueKey: string }>;
   /** POST /mail/todo-suggestions/{id}/dismiss — 「할 일 아님」 처리(204). 되돌릴 수 없다. */
   dismissMailTodo(id: number): Promise<void>;
+  /**
+   * POST /mail/todo-suggestions/{id}/complete — 이미 처리한 제안을 이슈 없이 「완료」로 옮긴다(204, WP-2973). 이미 처리됐으면 409(TODO_ALREADY_DECIDED), 남의 제안이면 404.
+   * 되돌리기(reopen)는 앱 완료 탭에서만 — 도구로 열지 않는다.
+   */
+  completeMailTodo(id: number): Promise<void>;
 }
 
 /** 메일 할 일 제안 상태(서버 MailTodoSuggestion status 에 자동 완료 DONE 포함). */
@@ -1151,7 +1161,15 @@ export interface CreateProjectBody {
   name: string;
   description?: string;
   type?: string;
+  /** WP-2975: 설정을 복사해 올 원본 프로젝트 키. 없으면 빈 프로젝트로 만든다. */
+  sourceKey?: string;
+  /** WP-2975: 가져올 설정 — sourceKey 가 있고 이것이 없으면 서버가 8가지 모두 복사한다. */
+  copyItems?: ProjectCopyItem[];
 }
+
+/** 원본 프로젝트에서 가져올 수 있는 설정 8가지(WP-2975) — 서버 ProjectCopyItem enum 과 같다. 목록은 이 상수 한 곳이고 타입은 여기서 뽑는다. */
+export const PROJECT_COPY_ITEMS = ['STATUSES', 'ISSUE_TYPES', 'LABELS', 'COMPONENTS', 'FIELDS', 'TEMPLATES', 'MEMBERS', 'WORKFLOWS'] as const;
+export type ProjectCopyItem = (typeof PROJECT_COPY_ITEMS)[number];
 
 // ── 워크플로우(WP-1988) ──
 

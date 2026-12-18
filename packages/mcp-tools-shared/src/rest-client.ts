@@ -600,6 +600,10 @@ export function createSharedToolClient(http: HttpLike): SharedToolClient {
       // WP-147: AI 조회는 사용자가 읽은 것이 아니다 — 읽음 처리·역동기화를 하지 않도록 markSeen=false.
       return (await http.get(`/mail/messages/${messageId}`, { params: { markSeen: false } })).data;
     },
+    async getMailConversation(messageId) {
+      // WP-2981: 대화 펼침은 읽기 전용 조회라 읽음 처리와 무관하다.
+      return (await http.get(`/mail/messages/${messageId}/conversation`)).data ?? [];
+    },
     async getMailSummary(messageId) {
       return (await http.get(`/mail/messages/${messageId}/summary`)).data;
     },
@@ -651,6 +655,10 @@ export function createSharedToolClient(http: HttpLike): SharedToolClient {
     },
     async dismissMailTodo(id) {
       await http.post(`/mail/todo-suggestions/${id}/dismiss`);
+    },
+    // WP-2973: 이미 처리한 제안을 이슈 없이 완료로 — 본문 없는 POST(204). 이미 처리됐으면 서버가 409.
+    async completeMailTodo(id) {
+      await http.post(`/mail/todo-suggestions/${id}/complete`);
     },
 
     // ── 구성원·연락처 ──

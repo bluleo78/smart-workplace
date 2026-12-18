@@ -8,6 +8,7 @@ import { Link, useLocation, useSearchParams } from 'react-router-dom';
 import { Page, pageGutterClass } from '@/components/layout/Page';
 import { HeaderIconAction } from '@/components/mobile/HeaderIconAction';
 import { Button } from '@/components/ui/button';
+import { useIsProjectOwner } from '@/hooks/useCanManageProject';
 import { useIsMobile } from '@/hooks/useIsMobile';
 import { cn } from '@/lib/utils';
 import type { IssueResponse, IssueStatus } from '@/types/issue';
@@ -25,7 +26,7 @@ import { PersonalBoardAiBox } from './PersonalBoardAiBox';
 import { PersonalChecklistView } from './PersonalChecklistView';
 import { PersonalTaskPanel } from './PersonalTaskPanel';
 
-// 개인 보드 — 시드된 상태에서 취소 범주를 뺀 3컬럼(WP-808 이후에도 편집 없음). 모듈 상수라 보드 memo 가 깨지지 않는다.
+// 개인 보드 — 시드된 상태에서 취소 범주를 뺀 3컬럼(WP-2971 부터 주인은 컬럼 머리에서 상태를 편집하지만 범주 띠·취소 컬럼은 계속 숨긴다). 모듈 상수라 보드 memo 가 깨지지 않는다.
 const PERSONAL_EXCLUDED: IssueStatus[] = ['CANCELED'];
 
 // 개인 툴바 옵션 — 사이클·유형·담당자그룹 제외, 뷰토글 'list'='체크리스트'.
@@ -57,6 +58,8 @@ const PERSONAL_FILTER_OPTIONS: IssueFilterBarOptions = {
 export function PersonalProjectDetail({ project }: { project: ProjectResponse }) {
   const isMobile = useIsMobile();
   const key = project.key;
+  // 상태 편집 권한(WP-2971) — 설정 화면과 같은 규칙: 개인 프로젝트의 주인은 OWNER 멤버다.
+  const statusEditable = useIsProjectOwner(key);
   const [params] = useSearchParams();
   const view = parseView(params);
   // 개인 뷰는 기존대로 최상위 이슈만 — topLevel 기본값이 팀 보드·목록 기본 범위(에픽 제외·하위 노출)로 바뀌어도
@@ -141,7 +144,7 @@ export function PersonalProjectDetail({ project }: { project: ProjectResponse })
                     filters={filters}
                     groupBy={groupBy}
                     excludeAiDelegated
-                    canEditStatuses={false}
+                    canEditStatuses={statusEditable}
                     excludeCategories={PERSONAL_EXCLUDED}
                     showCategoryBand={false}
                     cardTo={cardTo}

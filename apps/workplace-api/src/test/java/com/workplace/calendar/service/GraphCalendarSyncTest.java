@@ -6,6 +6,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import com.workplace.calendar.CalendarPalette;
@@ -26,7 +27,10 @@ import com.workplace.mail.outbound.GraphCalendarClient.GraphEvent;
 import com.workplace.mail.service.GraphTokenService;
 import com.workplace.support.ExternalClientMockedTestBase;
 import com.workplace.support.TestFixtures;
+import java.time.Duration;
 import java.time.OffsetDateTime;
+import java.time.ZoneOffset;
+import java.time.format.DateTimeFormatter;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -36,6 +40,7 @@ import org.jooq.impl.DSL;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.transaction.support.TransactionTemplate;
 
@@ -252,7 +257,7 @@ class GraphCalendarSyncTest extends ExternalClientMockedTestBase {
   }
 
   /**
-   * write-through 로 동기화 윈도우(−1mo/+3mo) 밖에 생성된 외부 일정은 prune 으로 삭제되지 않는다. (#501 stranded 버그의 거울상 차단)
+   * write-through 로 동기화 윈도우(−3mo/+3mo) 밖에 생성된 외부 일정은 prune 으로 삭제되지 않는다. (#501 stranded 버그의 거울상 차단)
    */
   @Test
   void sync_prune_does_not_delete_out_of_window_events() {
@@ -292,6 +297,150 @@ class GraphCalendarSyncTest extends ExternalClientMockedTestBase {
                         dsl.selectFrom(CALENDAR_EVENT)
                             .where(CALENDAR_EVENT.EXTERNAL_ID.eq("ext-far"))));
     assertThat(remaining).isEqualTo(1);
+  }
+
+  /** WP-2983: 지난 일정용 Graph 이벤트 — 시작·종료를 지정한 단순 일정(showAs 지정 가능). */
+  private static GraphEvent pastEvent(String id, OffsetDateTime start, String showAs) {
+    DateTimeFormatter f = DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm:ss.0000000");
+    return new GraphEvent(
+        id,
+        "지난 일정",
+        null,
+        null,
+        gdt(start.format(f), "UTC"),
+        gdt(start.plusHours(1).format(f), "UTC"),
+        false,
+        null,
+        null,
+        null,
+        false,
+        null,
+        null,
+        null,
+        null,
+        null,
+        showAs);
+  }
+
+  /** WP-2983: 동기화로 만든 컨테이너 달력에 external_id 일정을 직접 삽입한다(prune 은 동기화 시작 전 갱신분만 지우므로 먼저 삽입). */
+  private void insertSyncedEvent(long calId, String externalId, OffsetDateTime start) {
+    new TransactionTemplate(txManager)
+        .execute(
+            s ->
+                dsl.insertInto(CALENDAR_EVENT)
+                    .set(CALENDAR_EVENT.OWNER_ID, ownerId)
+                    .set(CALENDAR_EVENT.CALENDAR_ID, calId)
+                    .set(CALENDAR_EVENT.EXTERNAL_ID, externalId)
+                    .set(CALENDAR_EVENT.TITLE, "기존")
+                    .set(CALENDAR_EVENT.STARTS_AT, start)
+                    .set(CALENDAR_EVENT.ENDS_AT, start.plusHours(1))
+                    .set(CALENDAR_EVENT.ALL_DAY, false)
+                    // prune 은 updated_at 이 동기화 시작(JVM 시계)보다 이른 행만 지운다(WP-2156) — DB 시계 기본값에 기대지 않게
+                    // 1분 전으로 둔다.
+                    .set(
+                        CALENDAR_EVENT.UPDATED_AT,
+                        OffsetDateTime.now(ZoneOffset.UTC).minusMinutes(1))
+                    .execute());
+  }
+
+  /** WP-2983: external_id 로 행 수를 센다. */
+  private int countByExternalId(String externalId) {
+    return new TransactionTemplate(txManager)
+        .execute(
+            s ->
+                dsl.fetchCount(
+                    dsl.selectFrom(CALENDAR_EVENT)
+                        .where(CALENDAR_EVENT.EXTERNAL_ID.eq(externalId))));
+  }
+
+  /** WP-2983: 토큰·달력 목록 mock — 달력 하나("gcalW")를 돌려준다. */
+  private void stubCalendar() {
+    when(graphTokenService.getAccessToken(ownerId, accountId)).thenReturn("tok");
+    when(graphCalendarClient.listCalendars("tok"))
+        .thenReturn(List.of(new GraphCalendar("gcalW", "업무", "lightBlue", "", true, true, null)));
+  }
+
+  /** WP-2983: 지금−2개월에 시작한 Outlook 일정도 동기화로 들어온다. */
+  @Test
+  void sync_creates_event_starting_two_months_ago() {
+    stubCalendar();
+    OffsetDateTime start = OffsetDateTime.now(ZoneOffset.UTC).minusMonths(2);
+    when(graphCalendarClient.listCalendarView(eq("tok"), eq("gcalW"), any(), any()))
+        .thenReturn(List.of(pastEvent("ext-past", start, "busy")));
+
+    syncService.sync(ownerId, accountId);
+
+    assertThat(countByExternalId("ext-past")).isEqualTo(1);
+  }
+
+  /** WP-2983: 지금−2개월에 시작한 일정이 Outlook 에서 지워지면 prune 으로 Works 에서도 지워진다. */
+  @Test
+  void sync_prunes_deleted_event_two_months_ago() {
+    stubCalendar();
+    when(graphCalendarClient.listCalendarView(eq("tok"), eq("gcalW"), any(), any()))
+        .thenReturn(List.of());
+    syncService.sync(ownerId, accountId);
+    long calId = extRepo.listExternalCalendarIds(accountId).get(0);
+    insertSyncedEvent(calId, "ext-gone", OffsetDateTime.now(ZoneOffset.UTC).minusMonths(2));
+
+    syncService.sync(ownerId, accountId);
+
+    assertThat(countByExternalId("ext-gone")).isZero();
+  }
+
+  /** WP-2983: 구간(지금−3개월)보다 오래된 일정은 Graph 응답에 없어도 지우지 않는다. */
+  @Test
+  void sync_keeps_events_older_than_window() {
+    stubCalendar();
+    when(graphCalendarClient.listCalendarView(eq("tok"), eq("gcalW"), any(), any()))
+        .thenReturn(List.of());
+    syncService.sync(ownerId, accountId);
+    long calId = extRepo.listExternalCalendarIds(accountId).get(0);
+    insertSyncedEvent(calId, "ext-old", OffsetDateTime.now(ZoneOffset.UTC).minusMonths(4));
+
+    syncService.sync(ownerId, accountId);
+
+    assertThat(countByExternalId("ext-old")).isEqualTo(1);
+  }
+
+  /** WP-2983: 지난 일정의 showAs 만 바뀌어도 다음 동기화에서 반영된다. */
+  @Test
+  void sync_updates_showAs_of_past_event() {
+    stubCalendar();
+    OffsetDateTime start = OffsetDateTime.now(ZoneOffset.UTC).minusMonths(2);
+    when(graphCalendarClient.listCalendarView(eq("tok"), eq("gcalW"), any(), any()))
+        .thenReturn(List.of(pastEvent("ext-show", start, "busy")));
+    syncService.sync(ownerId, accountId);
+
+    when(graphCalendarClient.listCalendarView(eq("tok"), eq("gcalW"), any(), any()))
+        .thenReturn(List.of(pastEvent("ext-show", start, "oof")));
+    syncService.sync(ownerId, accountId);
+
+    String showAs =
+        new TransactionTemplate(txManager)
+            .execute(
+                s ->
+                    dsl.select(CALENDAR_EVENT.SHOW_AS)
+                        .from(CALENDAR_EVENT)
+                        .where(CALENDAR_EVENT.EXTERNAL_ID.eq("ext-show"))
+                        .fetchOne(CALENDAR_EVENT.SHOW_AS));
+    assertThat(showAs).isEqualTo("oof");
+  }
+
+  /** WP-2983: calendarView 조회 시작이 지금−3개월이다. */
+  @Test
+  void sync_requests_calendar_view_from_three_months_ago() {
+    stubCalendar();
+    when(graphCalendarClient.listCalendarView(eq("tok"), eq("gcalW"), any(), any()))
+        .thenReturn(List.of());
+
+    syncService.sync(ownerId, accountId);
+
+    ArgumentCaptor<OffsetDateTime> from = ArgumentCaptor.forClass(OffsetDateTime.class);
+    verify(graphCalendarClient).listCalendarView(eq("tok"), eq("gcalW"), from.capture(), any());
+    Duration diff =
+        Duration.between(from.getValue(), OffsetDateTime.now(ZoneOffset.UTC).minusMonths(3)).abs();
+    assertThat(diff).isLessThan(Duration.ofMinutes(1));
   }
 
   /** 본문(body)·미리보기를 지정한 Graph 이벤트 1건 — 7월 15일 10~11시(UTC). */

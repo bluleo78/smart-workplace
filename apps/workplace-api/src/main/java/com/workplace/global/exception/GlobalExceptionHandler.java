@@ -20,6 +20,7 @@ import com.workplace.cycle.exception.CycleNotFoundException;
 import com.workplace.cycle.exception.InvalidCycleDateRangeException;
 import com.workplace.cycle.exception.InvalidCycleForProjectException;
 import com.workplace.cycle.exception.InvalidCycleStatusException;
+import com.workplace.drive.m365.exception.SharePointContentAbortedException;
 import com.workplace.file.exception.FileBlobMissingException;
 import com.workplace.file.exception.FileNotFoundException;
 import com.workplace.file.exception.FileSizeLimitExceededException;
@@ -47,7 +48,6 @@ import com.workplace.issue.exception.IssueCommentNotFoundException;
 import com.workplace.issue.exception.IssueNotFoundException;
 import com.workplace.issue.exception.RequestedStatusNotFoundException;
 import com.workplace.issue.exception.StatusDeletedException;
-import com.workplace.issue.exception.StatusEditNotSupportedException;
 import com.workplace.issue.exception.StatusLastInCategoryException;
 import com.workplace.issue.exception.StatusLimitExceededException;
 import com.workplace.issue.exception.StatusMoveTargetRequiredException;
@@ -83,6 +83,7 @@ import com.workplace.milestone.exception.MilestoneNameDuplicatedException;
 import com.workplace.milestone.exception.MilestoneNotFoundException;
 import com.workplace.project.exception.ProjectAccessDeniedException;
 import com.workplace.project.exception.ProjectConflictException;
+import com.workplace.project.exception.ProjectCopySourceException;
 import com.workplace.project.exception.ProjectNotFoundException;
 import com.workplace.role.exception.RoleAssignedException;
 import com.workplace.role.exception.RoleNotFoundException;
@@ -531,7 +532,11 @@ public class GlobalExceptionHandler {
     com.workplace.calendar.exception.CalendarEventConflictException.class,
     com.workplace.user.exception.MemberConflictException.class,
     com.workplace.audit.exception.AuditLogExportLimitException.class,
-    com.workplace.drive.exception.DriveMoveSourceChangedException.class
+    com.workplace.drive.exception.DriveMoveSourceChangedException.class,
+    com.workplace.drive.m365.exception.M365NotConnectedException.class,
+    com.workplace.drive.m365.exception.SharePointForbiddenException.class,
+    com.workplace.drive.m365.exception.SharePointNotFoundException.class,
+    com.workplace.mail.exception.SharePointConsentRequiredException.class
   })
   public ResponseEntity<ErrorResponse> handleCoded(
       RuntimeException ex, HttpServletRequest request) {
@@ -1674,6 +1679,19 @@ public class GlobalExceptionHandler {
         .body(buildError(HttpStatus.CONFLICT, ex.getMessage(), null, request));
   }
 
+  /**
+   * 설정을 가져올 원본 프로젝트를 쓸 수 없는 경우(WP-2975) — 없음 404 · 권한 없음 403. 키 칸 409 와 갈라 보이도록 {@code errors} 에
+   * {@code sourceKey} 칸으로 싣는다.
+   */
+  @ExceptionHandler(ProjectCopySourceException.class)
+  public ResponseEntity<ErrorResponse> handleProjectCopySource(
+      ProjectCopySourceException ex, HttpServletRequest request) {
+    return ResponseEntity.status(ex.status())
+        .body(
+            buildError(
+                ex.status(), ex.getMessage(), Map.of("sourceKey", ex.getMessage()), request));
+  }
+
   /** 이슈를 찾을 수 없는 경우 404 반환. */
   @ExceptionHandler(IssueNotFoundException.class)
   public ResponseEntity<ErrorResponse> handleIssueNotFound(
@@ -2035,14 +2053,6 @@ public class GlobalExceptionHandler {
   @ExceptionHandler(StatusMoveTargetRequiredException.class)
   public ResponseEntity<ErrorResponse> handleStatusMoveTargetRequired(
       StatusMoveTargetRequiredException ex, HttpServletRequest request) {
-    return ResponseEntity.badRequest()
-        .body(buildError(HttpStatus.BAD_REQUEST, ex.getMessage(), null, request));
-  }
-
-  /** 개인 프로젝트 상태 편집 시도 — 400 (WP-807). */
-  @ExceptionHandler(StatusEditNotSupportedException.class)
-  public ResponseEntity<ErrorResponse> handleStatusEditNotSupported(
-      StatusEditNotSupportedException ex, HttpServletRequest request) {
     return ResponseEntity.badRequest()
         .body(buildError(HttpStatus.BAD_REQUEST, ex.getMessage(), null, request));
   }
@@ -2486,6 +2496,16 @@ public class GlobalExceptionHandler {
   @ExceptionHandler(AuditLogExportAbortedException.class)
   public void handleAuditLogExportAborted(AuditLogExportAbortedException ex)
       throws AuditLogExportAbortedException {
+    throw ex;
+  }
+
+  /**
+   * SharePoint 내용 중계가 응답을 보내기 시작한 뒤 원본 읽기가 실패한 경우(WP-2991 리뷰 후속). 감사 로그 내보내기 중단과 같은 까닭으로 JSON 본문을
+   * 쓰지 않고 다시 던져 연결을 끊는다 — 길이 없는 PDF 변환이 잘린 채 완료로 저장되지 않게. 원인은 컨트롤러가 이미 로그로 남겼다.
+   */
+  @ExceptionHandler(SharePointContentAbortedException.class)
+  public void handleSharePointContentAborted(SharePointContentAbortedException ex)
+      throws SharePointContentAbortedException {
     throw ex;
   }
 

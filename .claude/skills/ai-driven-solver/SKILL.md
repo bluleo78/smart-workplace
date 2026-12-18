@@ -271,6 +271,8 @@ cd apps/workplace-web && pnpm build && pnpm test:e2e
 
 # 백엔드 변경 포함 시
 cd apps/workplace-api && ./gradlew test -x generateJooq --tests "<관련테스트클래스>"
+# ArchUnit 테스트(com.workplace.architecture)는 test 에서 빠져 있다 — archTest 로 돌린다(WP-2994)
+cd apps/workplace-api && ./gradlew archTest -x generateJooq --tests "<ArchUnit 테스트 클래스>"
 
 # 전체 빌드 확인
 pnpm build

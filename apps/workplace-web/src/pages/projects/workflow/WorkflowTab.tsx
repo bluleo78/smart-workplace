@@ -26,7 +26,7 @@ import { useRestoreFocusAfterAction } from '@/hooks/useRestoreFocusAfterAction'
 import { focusLostOrDetached } from '@/hooks/useRestoreFocusOnExit'
 import { useUnsavedChangesWarning } from '@/hooks/useUnsavedChangesWarning'
 import { apiErrorResponse, apiErrorStatus, extractApiError, extractApiErrorCode, isConflictError } from '@/lib/api-error'
-import { withEul } from '@/lib/utils'
+import { cn, withEul } from '@/lib/utils'
 import { normalizeSingleLine } from '@/lib/visibleText'
 import { ACTIVE_RUN_STATUSES } from '@/lib/workflow'
 import type { WorkflowDraftSession } from '@/lib/workflowDraftSessions'
@@ -53,7 +53,8 @@ import { WorkflowGraphEditor } from './WorkflowGraphEditor'
 import { WorkflowProblemsBadge } from './WorkflowProblemsBadge'
 import { WorkflowProblemsPanel } from './WorkflowProblemsPanel'
 import { WorkflowRuns } from './WorkflowRuns'
-import { workflowSelectClass, WorkflowVersions } from './WorkflowVersions'
+import { WorkflowSelect } from './WorkflowSelect'
+import { WorkflowVersions } from './WorkflowVersions'
 import { workflowTabSearch, workflowViewFromParam } from './workflowView'
 import { countWorkflowYamlChanges } from './workflowYamlDiff'
 import { WorkflowYamlEditor, type WorkflowYamlEditorHandle } from './WorkflowYamlEditor'
@@ -408,16 +409,21 @@ interface WorkflowPickerProps {
 function WorkflowPicker({ summaries, selectedId, selectedName, selectRef, canManage, isLoggingOut, onSelect, onCreate, narrow = false }: WorkflowPickerProps & { narrow?: boolean }) {
   return (
     <>
-      <select
+      {/* WP-2978·WP-2987: 공용 WorkflowSelect(기본 모양을 끄고 앱 화살표로 그림) — Safari 에서도 높이·모양이 같다.
+          폭은 감싸개가 정한다(좁으면 남는 폭, 넓으면 200~320px 안에서 줄어든다). 좁은 첫 줄이 꽉 차도 select 의 최소 폭
+          (패딩 8+32px + 테두리 2px = 42px)보다 줄면 「+」와 겹치므로 그만큼은 남긴다.
+          높이는 옆 「+」·보기 탭과 같게 — 좁으면 40px, 넓으면 터치 기기여도 32px(공용 기본의 터치 40px 를 덮는다). */}
+      <WorkflowSelect
         ref={selectRef}
         aria-label="워크플로우 선택"
         title={selectedName}
-        className={`${workflowSelectClass} truncate ${narrow ? 'h-10 min-w-0 flex-1' : 'min-w-[200px] max-w-[320px]'}`}
+        wrapperClassName={narrow ? 'min-w-[42px] flex-1' : 'min-w-[200px] max-w-[320px]'}
+        className={narrow ? 'h-10' : 'pointer-coarse:h-8'}
         value={selectedId}
         onChange={(event) => onSelect(Number(event.target.value))}
       >
         {summaries.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
-      </select>
+      </WorkflowSelect>
       {canManage && (
         // 앱 전역 TooltipProvider 가 없어 여기서 직접 감싼다 — 없으면 화면이 오류 경계로 떨어진다(WP-2178 E2E 에서 확인).
         // IconHint 는 아이콘을 포커스 span/버튼으로 한 겹 더 감싸 진짜 버튼(+)에는 맞지 않아 쓰지 않는다.
@@ -875,12 +881,14 @@ function SelectedWorkflow({ renderPicker, detail, canManage, isLoggingOut, draft
   const picker = renderPicker(narrow)
 
   // 보기 전환 — 세그먼트(default variant) 탭. 실행 수는 진행 중일 때만 붙인다(없으면 「실행」, WP-2178).
-  // 좁으면 둘째 줄 전체 폭에 네 트리거가 같은 폭으로 나뉜다. ui/tabs 의 트리거 높이(100%-1px)는 목록 안쪽(패딩 3px 제외)의 백분율이라
-  // 목록을 h-10 으로 두면 트리거가 약 33px 이 된다 — 트리거에 h-10 을 직접 주고 목록은 패딩 6px 을 더한 46px 로 둔다.
+  // 좁으면 둘째 줄 전체 폭에 네 트리거가 같은 폭으로 나뉜다. ui/tabs 의 트리거 높이(100%-1px)는 목록 안쪽(패딩 2px·테두리 1px 제외)의 백분율이라
+  // 목록을 h-10 으로 두면 트리거가 약 33px 이 된다 — 트리거에 h-10 을 직접 주고 목록은 46px(= 트리거 40 + 패딩 2px*2 + 테두리 1px*2)로 둔다.
+  // WP-2978: 테두리 1px 를 더해도 칩 높이(넓음 약 25px·좁음 터치 영역 40px)가 줄지 않게 목록 패딩을 3px 에서 2px 로 줄인다.
   // ui/tabs 의 목록 기본 높이(group-data-[orientation=horizontal]/tabs:h-9)가 h-8·h-[46px] 보다 우선하므로 같은 변형 접두 클래스로 덮는다(E2E 로 높이 확인).
   const triggerClass = narrow ? 'h-10 flex-1 py-0.5' : 'py-0.5'
+  // WP-2978: 선택기·「+」와 같은 상자 모양으로 보이도록 테두리(border-input)·모서리(rounded-md)를 준다 — 목록만 테두리가 없어 따로 놀았다.
   const viewTabs = (
-    <TabsList ref={tabsListRef} variant="default" className={narrow ? 'h-[46px] w-full group-data-[orientation=horizontal]/tabs:h-[46px]' : 'h-8 group-data-[orientation=horizontal]/tabs:h-8'} aria-label="워크플로우 보기">
+    <TabsList ref={tabsListRef} variant="default" className={cn('rounded-md border border-input p-[2px]', narrow ? 'h-[46px] w-full group-data-[orientation=horizontal]/tabs:h-[46px]' : 'h-8 group-data-[orientation=horizontal]/tabs:h-8')} aria-label="워크플로우 보기">
       <TabsTrigger value="graph" className={triggerClass}>그래프</TabsTrigger>
       <TabsTrigger value="yaml" className={triggerClass}>YAML</TabsTrigger>
       <TabsTrigger value="runs" className={triggerClass}>{tabRunCount ? `실행 ${tabRunCount}` : '실행'}</TabsTrigger>

@@ -10,6 +10,8 @@
 //     타이머가 깨울 때는 gw-wake-check 로 일이 있는지 먼저 판정해, 빈 주기에는 부르지 않는다(WP-2331).
 //   - 신원·키: 이 칸 신원(GENIA_WORKS_AS)의 AI 키를 gw-lib 로 읽어 codex 프로세스의 환경 변수로만 넘긴다(명령줄·셸 도구에는 없다).
 //     키 저장소·헤더 스크립트에 닿는 도구 호출은 PreToolUse hook(guard.mjs)이 막는다.
+//   - 회차 감독(WP-3005): 끝난 명령(출력과 함께)·시작한 MCP 호출을 turnEventOf 로 읽어 turn.observe 에 알린다 — 같은 명령 반복·시간 상한이면 뼈대가 회차를 끊고,
+//     다음 회차는 turn.fresh 로 저장한 대화를 버리고 새 대화(resume 없음)로 시작한다.
 // 환경: GENIA_WORKS_MCP_URL(없으면 운영), GENIA_WORKS_TENANT, GENIA_WORKS_AGENT_DIR(start-agent 칸), GW_CODEX(테스트용 codex 경로).
 import { spawn } from 'node:child_process'
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
@@ -18,7 +20,7 @@ import { join } from 'node:path'
 import { createInterface } from 'node:readline'
 import { runExternalDriver } from '../genia/external-driver.mjs'
 import { shellQuote } from '../genia/loop.js'
-import { TOKEN_ENV, codexArgs, progressSummaryFrom, threadIdFrom } from './lib.mjs'
+import { TOKEN_ENV, codexArgs, parseEvent, progressSummaryOf, threadIdOf, turnEventOf } from './lib.mjs'
 
 runExternalDriver({
   name: 'codex',
@@ -28,8 +30,10 @@ runExternalDriver({
     const outFile = join(work, 'last.txt')
     let thread
     return {
-      run(loopArgs, key) {
+      run(loopArgs, key, turn) {
         rmSync(outFile, { force: true })
+        // 직전 회차를 구동기가 끊었으면(헛돌던 대화) 그 대화를 이어 받지 않는다 — argv 를 만들기 전에 버려야 resume 이 안 붙는다.
+        if (turn?.fresh) thread = undefined
         const argv = codexArgs({
           thread,
           outFile,
@@ -44,11 +48,17 @@ runExternalDriver({
         // --json 은 줄 단위로 읽어 대화 id 와 허용된 진행 요약만 기록한다 — 원시 출력은 쌓거나 로그하지 않는다.
         // 찾은 뒤에도 끝까지 읽어 버린다(읽기를 멈추면 파이프가 차서 codex 가 멈춘다).
         let id
-        const child = spawn(process.env.GW_CODEX || 'codex', argv, { env: env({ [TOKEN_ENV]: key }), stdio: ['ignore', 'pipe', 'inherit'] })
+        const child = spawn(process.env.GW_CODEX || 'codex', argv, { env: env({ [TOKEN_ENV]: key }), stdio: ['ignore', 'pipe', 'inherit'], detached: true })
         createInterface({ input: child.stdout }).on('line', (line) => {
-          if (!id) id = threadIdFrom(line)
-          const summary = progressSummaryFrom(line)
+          // 한 줄은 한 번만 해석한다 — 대화 id·진행 요약·회차 감독이 같은 이벤트 객체를 쓴다. JSON 이 아닌 줄(경고 등)은 건너뛴다.
+          const event = parseEvent(line)
+          if (event === undefined) return
+          if (!id) id = threadIdOf(event)
+          const summary = progressSummaryOf(event)
           if (summary) log(summary)
+          // 끝난 명령(출력과 함께)·시작한 MCP 호출은 회차 감독에 알린다 — 상한에 걸리면 뼈대가 회차를 끊는다.
+          const ev = turnEventOf(event)
+          if (ev) turn?.observe(ev)
         })
         return {
           child,

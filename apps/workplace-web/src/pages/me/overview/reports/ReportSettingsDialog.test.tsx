@@ -1,5 +1,5 @@
 // 「보고서 설정」 창(WP-1486) — 일일 보고 켬·시각·건너뜀을 바꾸면 바로 PUT(세 값 모두), 켜 두면 「다음 보고 …」,
-// 템플릿 링크(없으면 「켜면 노트에 만들어요」, 켜진 채 지웠으면 「다음 보고 때 다시 만들어요」), 비서 없음 경고, 「기본으로 되돌리기」 없음(P11), 도움말 대상.
+// 템플릿 링크(없으면 「켜면 노트에 만듭니다」, 켜진 채 지웠으면 「다음 보고 때 다시 만듭니다」), 비서 없음 경고, 「기본으로 되돌리기」 없음(P11), 도움말 대상.
 // WP-1655: 템플릿 링크 글자는 지금 경로(「템플릿 › 일일 보고」), 「저장 위치」는 고른 경로 + 「바꾸기」 → 고르기 창(달 폴더·템플릿 갈래 제외) → 위치 PUT,
 // 서버가 템플릿을 다시 만들었으면 알림 한 줄.
 import { screen, waitFor, within } from '@testing-library/react'
@@ -142,7 +142,7 @@ test('templateLinks_whenPresent_openWikiPage — 템플릿·저장 위치 링크
   expect(d).toHaveTextContent('한 줄 / 어제 / 오늘 / 막힌 것')
   expect(within(d).getByText('필요할 때 만들기')).toBeInTheDocument()
   expect(d).not.toHaveTextContent('월간도 이 템플릿')
-  expect(within(d).queryByText('켜면 노트에 만들어요')).toBeNull()
+  expect(within(d).queryByText('켜면 노트에 만듭니다')).toBeNull()
 })
 
 test('templateLinks_followServerPath — 템플릿을 옮겼으면 링크 글자가 지금 경로, 경로가 없으면 기본 이름', async () => {
@@ -164,7 +164,7 @@ test('changeLocation_savesAndCloses — 「바꾸기」 → 고르기 창(달 �
   await user.click(await within(d).findByRole('button', { name: '바꾸기' }))
   const picker = await screen.findByRole('dialog', { name: '보고 저장 위치' })
   expect(picker).toHaveAttribute('data-help', 'me.reports.location')
-  expect(picker).toHaveTextContent('새 보고를 고른 페이지 아래에 달별로 모아 만들어요. 이미 만든 보고는 그대로 둬요.')
+  expect(picker).toHaveTextContent('새 보고를 고른 페이지 아래에 달별로 모아 만듭니다. 이미 만든 보고는 그대로 둡니다.')
   await within(picker).findByRole('option', { name: /^팀/ })
   // 지금 위치 「보고」는 보이고, 그 아래 달 폴더와 그 아래 사람 페이지, 「템플릿」 갈래는 없다.
   expect(within(picker).getByRole('option', { name: /^보고.*지금 위치/ })).toBeInTheDocument()
@@ -211,7 +211,7 @@ test('locationPicker_empty_showsReportsHint — 고를 페이지가 없으면 �
   const d = await dialog()
   await user.click(await within(d).findByRole('button', { name: '바꾸기' }))
   const picker = await screen.findByRole('dialog', { name: '보고 저장 위치' })
-  expect(await within(picker).findByText('고를 페이지가 없으면 다음 보고 때 「보고」를 만들어요.')).toBeInTheDocument()
+  expect(await within(picker).findByText('고를 페이지가 없으면 다음 보고 때 「보고」를 만듭니다.')).toBeInTheDocument()
 })
 
 test('noSpace_hidesChangeButton — 내 노트 공간이 아직 없으면 「바꾸기」가 없다', async () => {
@@ -224,7 +224,7 @@ test('noSpace_hidesChangeButton — 내 노트 공간이 아직 없으면 「바
 test('templateRecreated_showsNotice — 서버가 템플릿을 다시 만들었으면 알림 한 줄', async () => {
   open(settings({ templateRecreatedAt: '2026-11-16T00:00:00Z' }))
   const d = await dialog()
-  expect(await within(d).findByTestId('me-report-template-recreated')).toHaveTextContent('템플릿을 다시 만들었어요')
+  expect(await within(d).findByTestId('me-report-template-recreated')).toHaveTextContent('템플릿을 다시 만들었습니다')
 })
 
 test('templateNotRecreated_noNotice — 다시 만든 적이 없으면 알림이 없다', async () => {
@@ -234,21 +234,21 @@ test('templateNotRecreated_noNotice — 다시 만든 적이 없으면 알림이
   expect(within(d).queryByTestId('me-report-template-recreated')).toBeNull()
 })
 
-test('templatesMissing_showsWillCreateText — 템플릿이 아직 없으면 링크 대신 「켜면 노트에 만들어요」', async () => {
+test('templatesMissing_showsWillCreateText — 템플릿이 아직 없으면 링크 대신 「켜면 노트에 만듭니다」', async () => {
   open(settings({ dailyTemplatePageId: null, weeklyTemplatePageId: null, dailyTemplatePath: null, weeklyTemplatePath: null, reportsPageId: null, spaceId: null }))
   const d = await dialog()
-  expect(await within(d).findAllByText('켜면 노트에 만들어요')).toHaveLength(2)
+  expect(await within(d).findAllByText('켜면 노트에 만듭니다')).toHaveLength(2)
   expect(within(d).queryByRole('link', { name: /템플릿 › 일일 보고/ })).toBeNull()
   // 「보고」가 아직 없으면 저장 위치는 글자만.
   expect(within(d).getByText('내 노트 › 보고')).toBeInTheDocument()
   expect(within(d).queryByRole('link', { name: '내 노트 › 보고' })).toBeNull()
 })
 
-test('templateDeletedWhileOn_showsWillRecreateText — 켜 둔 채 템플릿을 지웠으면 「다음 보고 때 다시 만들어요」', async () => {
+test('templateDeletedWhileOn_showsWillRecreateText — 켜 둔 채 템플릿을 지웠으면 「다음 보고 때 다시 만듭니다」', async () => {
   open(settings({ dailyEnabled: true, nextRunAt: '2026-11-13T00:00:00Z', dailyTemplatePageId: null, dailyTemplatePath: null }))
   const d = await dialog()
-  expect(await within(d).findByText('다음 보고 때 다시 만들어요')).toBeInTheDocument()
-  expect(within(d).queryByText('켜면 노트에 만들어요')).toBeNull()
+  expect(await within(d).findByText('다음 보고 때 다시 만듭니다')).toBeInTheDocument()
+  expect(within(d).queryByText('켜면 노트에 만듭니다')).toBeNull()
   expect(within(d).queryByRole('link', { name: /템플릿 › 일일 보고/ })).toBeNull()
   // 남아 있는 주간·월간 템플릿은 그대로 링크.
   expect(within(d).getByRole('link', { name: '템플릿 › 주간·월간 보고' })).toHaveAttribute('href', wikiPagePath(502))
@@ -257,7 +257,7 @@ test('templateDeletedWhileOn_showsWillRecreateText — 켜 둔 채 템플릿을 
 test('noAssistant_showsWarning — 비서가 없으면 경고 한 줄(켜기는 막지 않는다)', async () => {
   open(settings({ assistantAvailable: false }))
   const d = await dialog()
-  expect(await within(d).findByText('AI 비서가 없어 보고를 만들 수 없어요')).toBeInTheDocument()
+  expect(await within(d).findByText('AI 비서가 없어 보고를 만들 수 없습니다')).toBeInTheDocument()
   expect(within(d).getByRole('switch', { name: '일일 보고' })).toBeEnabled()
 })
 

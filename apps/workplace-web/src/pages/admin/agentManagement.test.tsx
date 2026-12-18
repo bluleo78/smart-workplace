@@ -458,7 +458,7 @@ test('위험 구역 · 에이전트 삭제 — 확인창 문구(조사·사용 �
   const dialog = await screen.findByTestId('agent-confirm-dialog')
   // 조사는 이름 받침에 맞춘다 — 「내부봇」은 받침 있음 → 「을」(WP-679). 기록이 있으면 사용 중지한다고 미리 알린다(WP-705).
   expect(dialog).toHaveTextContent('내부봇을 삭제할까요?')
-  expect(dialog).toHaveTextContent('이 AI가 남긴 기록이 있으면 지우지 않고 사용 중지로 바꿔요.')
+  expect(dialog).toHaveTextContent('이 AI가 남긴 기록이 있으면 지우지 않고 사용 중지로 바꿉니다.')
   await user.click(within(dialog).getByTestId('agent-confirm-confirm'))
 
   expect(await screen.findByText('에이전트를 삭제했습니다')).toBeInTheDocument()
@@ -1293,7 +1293,7 @@ test('맡은 일과 지시 — 저장 뒤 상세 다시 받기가 실패해도 �
   expect(screen.getByTestId('agent-name-input')).toHaveValue('저장 안 한 이름')
   // 받아 둔 값을 보이는 중이라고 위에 한 줄 알린다(WP-2279 리뷰 후속) — 다시 시도해 받으면 사라지고 입력은 그대로다.
   const stale = await screen.findByTestId('agent-detail-stale')
-  expect(stale).toHaveTextContent('최신 내용을 불러오지 못했어요 — 보이는 값이 낡았을 수 있어요.')
+  expect(stale).toHaveTextContent('최신 내용을 불러오지 못했습니다 — 보이는 값이 낡았을 수 있습니다.')
   failDetail = false
   await user.click(within(stale).getByRole('button', { name: '다시 시도' }))
   await waitFor(() => expect(screen.queryByTestId('agent-detail-stale')).not.toBeInTheDocument())
@@ -1455,7 +1455,7 @@ test('상태 — 사용 끄기는 확인창을 거쳐 active=false 로 저장되
   await user.click(toggle)
   const dialog = await screen.findByRole('alertdialog')
   expect(dialog).toHaveTextContent('사용을 중지할까요?')
-  expect(dialog).toHaveTextContent('내부봇이 이 워크스페이스에 접속하거나 일할 수 없게 돼요.')
+  expect(dialog).toHaveTextContent('내부봇이 이 워크스페이스에 접속하거나 일할 수 없게 됩니다.')
   await user.click(within(dialog).getByRole('button', { name: '사용 중지' }))
 
   await waitFor(() => expect(calls.actives).toEqual([{ active: false, expectedActive: true }]))
@@ -1570,7 +1570,7 @@ test('만료된 키는 「만료됨」으로 보이고 폐기 버튼이 없다 (
 test('없는 에이전트 주소는 찾을 수 없음 안내를 보이고 주소를 고치지 않는다', async () => {
   const api = agentApi()
   const { location } = renderScreen(<Screens />, { path: '/settings/agents/999', handlers: api.handlers })
-  expect(await screen.findByTestId('agent-detail-notfound')).toHaveTextContent('에이전트를 찾을 수 없어요')
+  expect(await screen.findByTestId('agent-detail-notfound')).toHaveTextContent('에이전트를 찾을 수 없습니다')
   expect(location()).toBe('/settings/agents/999')
 })
 
@@ -1855,7 +1855,7 @@ test('상세 — 다시 받기가 실패하면 고치던 이름은 두고 낡은
   // 다시 받기만 500 — 화면을 지우지 않고 안내를 띄운다.
   server.use(http.get('/api/v1/admin/agents/:id', () => HttpResponse.json({ message: '오류' }, { status: 500 }), { once: true }))
   await queryClient.invalidateQueries({ queryKey: ['agents', 'detail', 100] })
-  expect(await screen.findByTestId('agent-detail-stale')).toHaveTextContent('최신 내용을 불러오지 못했어요 — 보이는 값이 낡았을 수 있어요.')
+  expect(await screen.findByTestId('agent-detail-stale')).toHaveTextContent('최신 내용을 불러오지 못했습니다 — 보이는 값이 낡았을 수 있습니다.')
   expect(screen.getByTestId('agent-name-input')).toHaveValue('고치던 이름')
 
   // 다시 시도해 받으면 안내가 사라지고 고치던 값은 그대로다.

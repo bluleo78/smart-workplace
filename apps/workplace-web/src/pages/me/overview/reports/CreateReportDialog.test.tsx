@@ -1,5 +1,5 @@
 // 「보고서 만들기」 창(WP-1486) — 종류별 기본 기간(어제·지난주·지난달), 만들기 요청 본문, 409 이미 있음 → 열기/새로 만들기(force),
-// 만드는 중 3초 폴링 → 「다 만들었어요」·만든 노트 열기, 실패 토스트·다시 시도, 비서 없음이면 만들 수 없음, 저장 위치, 도움말 대상.
+// 만드는 중 3초 폴링 → 「다 만들었습니다」·만든 노트 열기, 실패 토스트·다시 시도, 비서 없음이면 만들 수 없음, 저장 위치, 도움말 대상.
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { http, HttpResponse } from 'msw'
 import { useState } from 'react'
@@ -126,7 +126,7 @@ test('conflict_showsExistingWithOpenAndCreateNew — 409 이미 있음 → 열�
   expect(await within(d).findByRole('button', { name: /만드는 중…/ })).toBeDisabled()
 })
 
-test('polling_doneShowsOpenCreatedNote — 만드는 중 → 3초 뒤 GENERATED → 「다 만들었어요」·만든 노트 열기', async () => {
+test('polling_doneShowsOpenCreatedNote — 만드는 중 → 3초 뒤 GENERATED → 「다 만들었습니다」·만든 노트 열기', async () => {
   const { user } = open({
     status: (n) =>
       n === 1
@@ -136,11 +136,11 @@ test('polling_doneShowsOpenCreatedNote — 만드는 중 → 3초 뒤 GENERATED 
   const d = await dialog()
   await user.click(await submit())
   expect(await within(d).findByRole('button', { name: /만드는 중…/ })).toBeDisabled()
-  expect(d).toHaveTextContent('1~3분 걸릴 수 있어요')
+  expect(d).toHaveTextContent('1~3분 걸릴 수 있습니다')
   await act(async () => {
     vi.advanceTimersByTime(3000)
   })
-  expect(await within(d).findByText('다 만들었어요')).toBeInTheDocument()
+  expect(await within(d).findByText('다 만들었습니다')).toBeInTheDocument()
   expect(within(d).getByRole('link', { name: '만든 노트 열기' })).toHaveAttribute('href', wikiPagePath(901))
 })
 
@@ -182,7 +182,7 @@ test('failed_showsErrorToast — 실패하면 오류 토스트와 「다시 시�
 test('noAssistant_disablesSubmit — 비서가 없으면 경고와 함께 만들 수 없다', async () => {
   open({ settings: settings({ assistantAvailable: false }) })
   const d = await dialog()
-  expect(await within(d).findByText('AI 비서가 없어 보고를 만들 수 없어요')).toBeInTheDocument()
+  expect(await within(d).findByText('AI 비서가 없어 보고를 만들 수 없습니다')).toBeInTheDocument()
   expect(within(d).getByRole('button', { name: '초안 만들기' })).toBeDisabled()
 })
 

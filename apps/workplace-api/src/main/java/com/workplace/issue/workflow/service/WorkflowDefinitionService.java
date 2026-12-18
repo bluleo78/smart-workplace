@@ -488,11 +488,7 @@ public class WorkflowDefinitionService {
     if (checked.hasError()) {
       throw WorkflowException.invalid(checked.problems());
     }
-    // 사람은 YAML 이 아니라 담당 지정 표(workflow_assignment)에 있다. 다만 롤링 배포(expand) 동안 옛 파드는 게시본 모델의
-    // memberUsernames 를 읽으므로,
-    // 게시 시점의 지정표 username 을 거기에도 계속 적는다 — 새 코드는 이 칸을 읽지 않는다(WP-2230).
-    WorkflowModel published =
-        withRoleMembers(checked.model(), assignmentLookup.assignmentsOf(locked.id()));
+    WorkflowModel published = publishedModel(checked, locked.id());
     boolean enableNow = enable && locked.activeVersionId() == null && !locked.enabled();
     boolean willBeEnabled = enableNow || locked.enabled();
     if (willBeEnabled) {
@@ -500,9 +496,7 @@ public class WorkflowDefinitionService {
     }
     // 번호 매김(max+1)은 위 행 잠금이 직렬화한다. 이곳의 유일 위반은 이름 중복이 아니므로 바꿔 읽지 않는다.
     WorkflowVersionRow version =
-        workflowRepository.insertVersion(
-            locked.id(), locked.draftYaml(), WorkflowModelJson.write(published), actorId);
-    workflowRepository.setActiveVersion(locked.id(), version.id());
+        insertActiveVersion(locked.id(), locked.draftYaml(), published, actorId);
     if (enableNow) {
       workflowRepository.updateEnabled(locked.id(), true);
     }
@@ -741,6 +735,42 @@ public class WorkflowDefinitionService {
     boolean hasError() {
       return problems.stream().anyMatch(p -> WorkflowProblem.ERROR.equals(p.severity()));
     }
+  }
+
+  /**
+   * 게시 검사({@link #check})를 통과하면 그 원문을 첫 게시 버전으로 쌓아 활성으로 둔다 — 통과하지 못하면(ERROR 가 있으면) 아무것도 쓰지 않고 false
+   * 다. {@link #publish} 와 같은 검사·모델 만들기·버전 쌓기를 쓰지만 권한·행 잠금·초안 충돌·켜기·시작 조건 겹침·이벤트는 보지 않고 켜지 않는다 —
+   * 프로젝트 복사(WP-2975)가 방금 만든 꺼진 정의를 게시본까지 옮길 때 쓴다. 활성 버전이 없는 새 정의 기준이다.
+   *
+   * @param workflowId 담당 지정표를 읽고 버전을 쌓을 정의 id(담당 지정을 먼저 옮겨 둔 뒤 부른다)
+   * @param yaml 게시할 원문
+   * @return 게시했으면 true
+   */
+  public boolean publishIfValid(long projectId, long workflowId, String yaml, long actorId) {
+    Checked checked = check(projectId, yaml, null, workflowId);
+    if (checked.hasError()) {
+      return false;
+    }
+    insertActiveVersion(workflowId, yaml, publishedModel(checked, workflowId), actorId);
+    return true;
+  }
+
+  /**
+   * 검증된 모델을 게시본으로 만든다 — 사람은 YAML 이 아니라 담당 지정 표(workflow_assignment)에 있다. 다만 롤링 배포(expand) 동안 옛 파드는
+   * 게시본 모델의 memberUsernames 를 읽으므로, 게시 시점의 지정표 username 을 거기에도 계속 적는다 — 새 코드는 이 칸을 읽지 않는다(WP-2230).
+   */
+  private WorkflowModel publishedModel(Checked checked, long workflowId) {
+    return withRoleMembers(checked.model(), assignmentLookup.assignmentsOf(workflowId));
+  }
+
+  /** 새 버전을 쌓고 활성으로 바꾼다. 번호 매김(max+1)은 호출부의 행 잠금(게시)이나 새 정의(복사)가 직렬화한다. */
+  private WorkflowVersionRow insertActiveVersion(
+      long workflowId, String yaml, WorkflowModel published, long actorId) {
+    WorkflowVersionRow version =
+        workflowRepository.insertVersion(
+            workflowId, yaml, WorkflowModelJson.write(published), actorId);
+    workflowRepository.setActiveVersion(workflowId, version.id());
+    return version;
   }
 
   /**

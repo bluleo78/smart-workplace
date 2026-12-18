@@ -36,7 +36,7 @@ test('모바일에서는_기본값이_새_창이어도_화면_전체', async () 
       ),
     ],
   })
-  await waitFor(() => expect(view.queryClient.getQueryData(mailSettingsKey)).toEqual({ composeMode: 'WINDOW' }))
+  await waitFor(() => expect(view.queryClient.getQueryData(mailSettingsKey)).toMatchObject({ composeMode: 'WINDOW' }))
   await view.user.click(await screen.findByTestId('mail-row-5'))
   await view.user.click(await screen.findByTestId('mail-reply'))
   await screen.findByTestId('mail-composer-body')

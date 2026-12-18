@@ -398,7 +398,7 @@ test('AI 분류가 꺼진 계정의 업무 메일만에 안내가 보인다 (WP-
     ],
   })
   await screen.findByTestId('mail-notify-section')
-  expect(screen.getByTestId('mail-notify-ai-off-1')).toHaveTextContent('AI 분류가 꺼져 있어 모든 새 메일로 알려요.')
+  expect(screen.getByTestId('mail-notify-ai-off-1')).toHaveTextContent('AI 분류가 꺼져 있어 모든 새 메일로 알립니다.')
   expect(screen.queryByTestId('mail-notify-ai-off-2')).not.toBeInTheDocument()
 })
 

@@ -77,7 +77,7 @@ export default function ChannelsWidget({
       ) : (
         <EmptyState
           icon={MessageSquare}
-          title="채널이 없어요"
+          title="채널이 없습니다"
           description="참여한 채널이 없습니다. 채팅 화면에서 채널에 참여해 보세요."
           testId="channels-empty"
           variant="widget"

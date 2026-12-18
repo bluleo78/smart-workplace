@@ -15,13 +15,32 @@ config:
   # 모델 slug — agy 설정의 model 로 들어간다. 화면은 선택지를 Pod 안 agy 가 보고한 그 계정의 모델 목록에서 채운다(optionsFrom, 엔트리포인트
   # report_models → gw-models). 서버는 Gemini 로그인으로 직접 조회하지 않는다 — 갱신 토큰이 Pod 의 로그인과 어긋날 수 있다.
   # 추론 강도(effort)는 모델 이름에 붙어 있다(예: gemini-4-neon-high) — 그래서 codex 와 달리 따로 고르는 effort 칸이 없다.
-  # options 는 보고가 오기 전(처음 띄우기 전·조회 실패)의 기본 선택지다.
+  # options 는 보고가 오기 전(처음 띄우기 전·조회 실패)의 기본 선택지 — 보고가 오면 화면은 이 목록 대신 그 계정의 보고 목록을 보인다(WP-3013).
+  # 2026-12-18 agy 1.5.29 `agy models`(유료 g1-pro-tier)로 확인한 목록(WP-3013) — agy 버전을 올리면 다시 확인한다(apps/workplace-agent-antigravity/Dockerfile).
   - key: model
     label: 모델
     type: select
     optionsFrom: account-models
     options:
-      - { value: gemini-4-neon-high, label: Gemini 4 Neon High }
+      - { value: gemini-4-neon-high, label: "Gemini 4 Neon (High)" }
+      - { value: gemini-4-neon-xhigh, label: "Gemini 4 Neon (XHigh)" }
+      - { value: gemini-4-neon-medium, label: "Gemini 4 Neon (Medium)" }
+      - { value: gemini-4-neon-low, label: "Gemini 4 Neon (Low)" }
+      - { value: gemini-4-carbon-medium, label: "Gemini 4 Carbon (Medium)" }
+      - { value: gemini-4-carbon-high, label: "Gemini 4 Carbon (High)" }
+      - { value: gemini-4-carbon-low, label: "Gemini 4 Carbon (Low)" }
+      - { value: gemini-4-hydrogen-high, label: "Gemini 4 Hydrogen (High)" }
+      - { value: gemini-4-hydrogen-xhigh, label: "Gemini 4 Hydrogen (XHigh)" }
+      - { value: gemini-4-hydrogen-medium, label: "Gemini 4 Hydrogen (Medium)" }
+      - { value: gemini-4-hydrogen-low, label: "Gemini 4 Hydrogen (Low)" }
+      - { value: gemini-pro-orchestrator-neon, label: "Orchestrator (Neon)" }
+      - { value: gemini-pro-orchestrator, label: "Orchestrator (Carbon)" }
+      - { value: claude-opus-5-5-low, label: "Claude Opus 5.5 (Low)" }
+      - { value: claude-opus-5-5-medium, label: "Claude Opus 5.5 (Medium)" }
+      - { value: claude-opus-5-5-high, label: "Claude Opus 5.5 (High)" }
+      - { value: claude-sonnet-5-5-low, label: "Claude Sonnet 5.5 (Low)" }
+      - { value: claude-sonnet-5-5-medium, label: "Claude Sonnet 5.5 (Medium)" }
+      - { value: claude-sonnet-5-5-high, label: "Claude Sonnet 5.5 (High)" }
     default: gemini-4-neon-high
     required: true
   - key: queue

@@ -30,7 +30,6 @@ import { useDeleteProject, useProject, useUpdateProject } from '../../hooks/quer
 import { useAuth } from '../../hooks/useAuth';
 import { handleApiError } from '../../lib/api-error';
 import { canManageProject, isProjectOwner } from '../../lib/projectPermissions';
-import { canEditStatuses } from '../../lib/projectStatuses';
 import { type UpdateProjectFormData,updateProjectSchema } from '../../lib/validations/project';
 import { CommentPermissionSettings } from './components/CommentPermissionSettings';
 import { ComponentManagement } from './components/ComponentManagement';
@@ -223,8 +222,8 @@ export default function ProjectSettingsPage() {
           {/* 노트 공간(WP-1480) — 프로젝트 OWNER 에게만. ADMIN 은 프로젝트 OWNER 가 아니면 서버가 연결을 거절해 canManage 가 아니라 isOwner 로 가린다. */}
           {isOwner && !isPersonal && project.data && <ProjectNoteSpaceSettings projectKey={key} />}
 
-          {/* 상태(WP-809) — 개인 프로젝트는 상태를 고칠 수 없어(서버 400) 섹션을 그리지 않는다. 편집은 OWNER 만, 멤버는 읽기 전용. */}
-          {!isPersonal && <StatusManagement projectKey={key} canEdit={canEditStatuses(isOwner, project.data?.type)} />}
+          {/* 상태(WP-809) — 개인 프로젝트도 그린다(WP-2971). 자리는 AI 어시스턴트 다음이고, 팀 프로젝트는 노트 공간 다음이다(개인은 노트 공간이 없다). 편집은 OWNER(개인 프로젝트는 주인)만, 멤버는 읽기 전용. */}
+          <StatusManagement projectKey={key} canEdit={isOwner} />
 
           <LabelManagement
             projectKey={key}

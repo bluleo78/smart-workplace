@@ -28,7 +28,7 @@ export function AISessionItems({
   onDelete: (id: string) => void;
 }) {
   if (sessions.length === 0) {
-    return <div className="px-2 py-1.5 text-sm text-muted-foreground">저장된 대화가 없어요</div>;
+    return <div className="px-2 py-1.5 text-sm text-muted-foreground">저장된 대화가 없습니다</div>;
   }
   return (
     <>

@@ -123,18 +123,18 @@ describe('modelFieldOptions', () => {
 
     expect(r.status).toBe('awaitingReport')
     expect(values(r)).toEqual(['opus', 'sonnet'])
-    expect(r.hint).toBe('AI를 한 번 켜면 그 계정의 모델 목록이 보입니다.')
+    expect(r.hint).toBe('기본 모델 목록을 보여 줍니다. AI를 켜면 이 계정이 실제로 쓸 수 있는 목록으로 바뀝니다.')
     expect(r.hint).not.toContain('불러오지 못해')
   })
 
-  test('로그인 계정(genia)도 같다 — 목록을 보고받으면 live 로 정적 선택지 뒤에 붙는다', () => {
+  test('로그인 계정(genia)도 같다 — 목록을 보고받으면 live 로 정적 선택지 대신 보고 목록(저장값은 맨 앞에 남는다)', () => {
     const base = { field: FIELD, account: 'genia' as const, credential: { provider: 'genia' as const, isPending: false }, saved: 'opus' }
 
     expect(modelFieldOptions({ ...base, query: loaded({ provider: 'genia', models: [] }) }).status).toBe('awaitingReport')
     const live = modelFieldOptions({ ...base, query: loaded({ provider: 'genia', models: [{ id: 'gpt-6-luna', label: 'GPT-6-Luna' }] }) })
     expect(live.status).toBe('live')
     expect(live.hint).toBeNull()
-    expect(values(live)).toEqual(['opus', 'sonnet', 'gpt-6-luna'])
+    expect(values(live)).toEqual(['opus', 'gpt-6-luna'])
   })
 
   test('로그인 계정이어도 조회가 실패(500)하면 failed — 안내를 바꾸지 않는다', () => {
@@ -181,7 +181,7 @@ describe('modelFieldOptions', () => {
 })
 
 // WP-1410 — OpenCode 템플릿(account opencode): 서버가 OpenAI 호환 연결의 모델을 실시간으로 조회한다. 로그인 계정이 아니므로
-// 「AI를 한 번 켜면 목록이 보입니다」(awaitingReport) 안내는 뜨지 않는다.
+// 「AI를 켜면 … 목록으로 바뀝니다」(awaitingReport) 안내는 뜨지 않는다.
 describe('modelFieldOptions — OpenCode 템플릿(opencode 계정)', () => {
   const OPENCODE_FIELD: AgentTemplateConfigField = {
     key: 'model',
@@ -208,7 +208,7 @@ describe('modelFieldOptions — OpenCode 템플릿(opencode 계정)', () => {
     const r = call(loaded({ provider: 'opencode', models: [] }))
 
     expect(r.status).toBe('failed')
-    expect(r.hint).not.toContain('한 번 켜면')
+    expect(r.hint).not.toContain('AI를 켜면')
     expect(values(r)).toEqual(['auto'])
   })
 
@@ -223,6 +223,71 @@ describe('modelFieldOptions — OpenCode 템플릿(opencode 계정)', () => {
 
     expect(r.status).toBe('otherAccount')
     expect(r.hint).toContain('OpenAI 호환')
+  })
+})
+
+// WP-3013 — Antigravity 템플릿(account gemini): gemini 는 로그인 계정이라 서버가 목록을 조회하지 못한다. 보고 전에는 템플릿의 정적 선택지
+// (agy models 기본 목록)를 보이고, Pod 가 보고하면 그 계정이 실제로 쓸 수 있는 보고 목록으로 바꾼다. 여기서는 정적 3개로 축약해 규칙을 못 박는다.
+describe('modelFieldOptions — Antigravity 템플릿(gemini 계정)', () => {
+  const STATIC = [
+    { value: 'gemini-4-neon-high', label: 'Gemini 4 Neon (High)' },
+    { value: 'gemini-4-neon-xhigh', label: 'Gemini 4 Neon (XHigh)' },
+    { value: 'claude-sonnet-5-5-high', label: 'Claude Sonnet 5.5 (High)' },
+  ]
+  const STATIC_VALUES = STATIC.map((o) => o.value)
+  const GEMINI_FIELD: AgentTemplateConfigField = {
+    key: 'model',
+    label: '모델',
+    type: 'select',
+    optionsFrom: 'account-models',
+    options: STATIC,
+    default: 'gemini-4-neon-high',
+    required: true,
+  }
+  const call = (query: AgentModelsQuery, saved = 'gemini-4-neon-high') =>
+    modelFieldOptions({ field: GEMINI_FIELD, account: 'gemini', credential: { provider: 'gemini', isPending: false }, query, saved })
+
+  test('보고 전(빈 목록)이면 awaitingReport — 정적 선택지 그대로, 새 안내', () => {
+    const r = call(loaded({ provider: 'gemini', models: [] }))
+
+    expect(r.status).toBe('awaitingReport')
+    expect(values(r)).toEqual(STATIC_VALUES)
+    expect(r.hint).toBe('기본 모델 목록을 보여 줍니다. AI를 켜면 이 계정이 실제로 쓸 수 있는 목록으로 바뀝니다.')
+  })
+
+  test('보고가 정적과 같으면 중복 없이 순서 그대로', () => {
+    const r = call(loaded({ provider: 'gemini', models: STATIC.map((o) => ({ id: o.value, label: o.label })) }))
+
+    expect(r.status).toBe('live')
+    expect(values(r)).toEqual(STATIC_VALUES)
+    expect(r.hint).toBeNull()
+  })
+
+  test('보고에만 있는 모델은 보고 순서대로 함께 보인다', () => {
+    const reported = [...STATIC.map((o) => ({ id: o.value, label: o.label })), { id: 'gemini-5-test', label: 'Gemini 5 Test' }]
+    const r = call(loaded({ provider: 'gemini', models: reported }))
+
+    expect(values(r)).toEqual([...STATIC_VALUES, 'gemini-5-test'])
+  })
+
+  test('보고가 정적보다 적으면(낮은 등급 계정) 보고 목록만 — 그 계정이 못 쓰는 정적 모델은 빠진다', () => {
+    const r = call(loaded({ provider: 'gemini', models: [{ id: 'gemini-4-neon-high', label: 'Gemini 4 Neon (High)' }] }))
+
+    expect(r.status).toBe('live')
+    expect(values(r)).toEqual(['gemini-4-neon-high'])
+  })
+
+  test('보고 뒤에도 저장값이 보고 목록 밖이면 맨 앞에 남는다 — 빈칸이 되지 않게', () => {
+    const r = call(loaded({ provider: 'gemini', models: [{ id: 'gemini-4-neon-high', label: 'Gemini 4 Neon (High)' }] }), 'claude-sonnet-5-5-high')
+
+    expect(values(r)).toEqual(['claude-sonnet-5-5-high', 'gemini-4-neon-high'])
+  })
+
+  test('저장값이 목록 밖이면 맨 앞', () => {
+    const r = call(loaded({ provider: 'gemini', models: [] }), 'gemini-3-old')
+
+    expect(values(r)[0]).toBe('gemini-3-old')
+    expect(values(r)).toEqual(['gemini-3-old', ...STATIC_VALUES])
   })
 })
 

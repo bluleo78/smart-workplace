@@ -45,8 +45,11 @@ export async function testMailConnection(
  * 기존 window.location.href = '/start' top-level 이동은 Bearer 헤더를 실을 수 없어
  * @AuthenticationPrincipal userId가 null → NPE 500. 대신 axios로 받고 location.href 이동.
  */
-export async function getM365AuthorizeUrl(): Promise<string> {
-  const { data } = await client.get<{ authorizeUrl: string }>('/mail/oauth/m365/start');
+export async function getM365AuthorizeUrl(opts?: { sharepoint?: boolean }): Promise<string> {
+  // sharepoint 일 때만 쿼리를 보낸다 — 드라이브(SharePoint) 읽기 범위 권한을 함께 요청(WP-2992).
+  const { data } = await client.get<{ authorizeUrl: string }>('/mail/oauth/m365/start', {
+    params: opts?.sharepoint ? { sharepoint: true } : undefined,
+  });
   return data.authorizeUrl;
 }
 

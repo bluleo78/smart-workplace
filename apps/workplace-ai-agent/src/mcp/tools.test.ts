@@ -31,6 +31,7 @@ function sharedMock(): MockedShared {
     listMailTodos: vi.fn().mockResolvedValue({ items: [] }),
     acceptMailTodo: vi.fn().mockResolvedValue({ issueKey: 'WP-1', created: true }),
     dismissMailTodo: vi.fn().mockResolvedValue(undefined),
+    completeMailTodo: vi.fn().mockResolvedValue(undefined),
     // 이슈(IssueToolClient)
     getIssueDetail: vi.fn().mockResolvedValue({}),
     createIssue: vi.fn().mockResolvedValue({}),
@@ -126,6 +127,7 @@ function sharedMock(): MockedShared {
     listMailAccounts: vi.fn().mockResolvedValue([]),
     listMail: vi.fn().mockResolvedValue([]),
     getMail: vi.fn().mockResolvedValue({}),
+    getMailConversation: vi.fn().mockResolvedValue([]), // WP-2981
     getMailSummary: vi.fn().mockResolvedValue({}),
     draftMailReply: vi.fn().mockResolvedValue({}),
     draftIssueFromMail: vi.fn().mockResolvedValue({}),
@@ -462,6 +464,7 @@ describe('프로필 구성', () => {
   it('WP-2396: accept_mail_todo·dismiss_mail_todo 는 recurring 쓰기 목록에 없다', () => {
     expect(RECURRING_RUN_WRITE_TOOLS).not.toContain('accept_mail_todo');
     expect(RECURRING_RUN_WRITE_TOOLS).not.toContain('dismiss_mail_todo');
+    expect(RECURRING_RUN_WRITE_TOOLS).not.toContain('complete_mail_todo'); // WP-2973
   });
 
   // WP-1766: 내 최근·즐겨찾기 노트는 읽기 도구라 비서 라우터와 반복 실행 허용 목록에 모두 든다.
@@ -484,7 +487,7 @@ describe('프로필 구성', () => {
       // 메시징
       'list_channel_messages', 'list_thread_replies', 'add_channel_message', 'list_channels',
       // 메일
-      'list_mail', 'get_mail', 'propose_send_mail', 'list_mail_accounts', 'sync_mail',
+      'list_mail', 'get_mail', 'get_mail_conversation', 'propose_send_mail', 'list_mail_accounts', 'sync_mail',
       // 연락처·구성원(#833)
       'list_contacts', 'get_external_contact', 'create_external_contact', 'update_external_contact', 'propose_delete_contact',
       'search_members', 'get_member', 'get_member_contact', 'propose_update_member_role', 'propose_update_member_active',
@@ -665,7 +668,7 @@ describe('프로필 구성', () => {
     expect(new Set(names).size).toBe(names.length);
     for (const r of RECURRING_RUN_TOOLS) expect(find(tools, r).annotations?.readOnlyHint, r).toBe(true);
     // 소유자 권한으로 메일·일정·연락처·노트·드라이브·이슈를 읽는다(홈 비서의 읽기 도구).
-    for (const r of ['list_mail', 'get_mail', 'list_events', 'get_event', 'list_contacts', 'search_wiki', 'search_drive', 'list_issues', 'read_file']) {
+    for (const r of ['list_mail', 'get_mail', 'get_mail_conversation', 'list_events', 'get_event', 'list_contacts', 'search_wiki', 'search_drive', 'list_issues', 'read_file']) {
       expect(names).toContain(r);
     }
     // 이슈 본문이 시킨 쓰기 — 코멘트·이슈·일정·메시지·노트·드라이브, 카드 전용이던 일정·프로젝트·채널 초대와 메일 발송·지우기까지.
@@ -2630,6 +2633,16 @@ describe('WP-349 확인 카드 ↔ create_project·add_project_member·add_chann
     expect(proposals[0].actionType).toBe('project.create_project');
     expect(c.sc.createProject).toHaveBeenCalledWith(proposals[0].params);
     expect(proposals[0].params).toEqual({ key: 'NEW', name: '새 프로젝트', description: '설명', type: 'OPEN' });
+  });
+
+  // WP-2975: 카드 params 는 확인 카드 실행기가 CreateProjectRequest 로 엄격 역직렬화하므로 서버 필드명(sourceKey)이어야 한다.
+  it('프로젝트 생성: 원본 프로젝트 인자는 카드 params 에서도 서버 필드명 sourceKey·copyItems 로 옮겨진다', async () => {
+    const { c, proposals, card, tool } = setup();
+    const input = { projectKey: 'IOS', name: 'iOS', sourceProjectKey: 'DEMO', copyItems: ['STATUSES', 'LABELS'] };
+    await card('propose_create_project').handler({ ...input, summary: 's' });
+    await tool('create_project').handler(input);
+    expect(c.sc.createProject).toHaveBeenCalledWith(proposals[0].params);
+    expect(proposals[0].params).toEqual({ key: 'IOS', name: 'iOS', sourceKey: 'DEMO', copyItems: ['STATUSES', 'LABELS'] });
   });
 
   it('멤버 추가·채널 초대: 같은 username 에서 같은 user id 를 고른다(직접 실행 멤버 추가는 MEMBER 고정)', async () => {

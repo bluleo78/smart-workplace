@@ -238,6 +238,36 @@ class GraphCalendarSyncIsolationTest extends ExternalClientMockedTestBase {
   }
 
   @Test
+  void sync_pruneCandidateReadFails_skipsPruneOnlyForThatCalendar() {
+    when(graphCalendarClient.listCalendars("tok")).thenReturn(List.of(cal("c1"), cal("c2")));
+    stubCalendar("c1", List.of(evt("a1", 1)));
+    stubCalendar("c2", List.of(evt("b1", 1)));
+    // 1회차: 정상 동기화 — 지울 후보 판정의 갱신 시각 가드를 피하게 행 갱신 시각을 과거로 당긴다.
+    syncService.sync(ownerId, accountId);
+    dsl.update(CALENDAR_EVENT)
+        .set(CALENDAR_EVENT.UPDATED_AT, OffsetDateTime.now().minusHours(1))
+        .where(CALENDAR_EVENT.OWNER_ID.eq(ownerId))
+        .execute();
+    long c1LocalId =
+        dsl.select(CALENDAR.ID)
+            .from(CALENDAR)
+            .where(CALENDAR.EXTERNAL_ACCOUNT_ID.eq(accountId).and(CALENDAR.EXTERNAL_ID.eq("c1")))
+            .fetchOne(CALENDAR.ID);
+
+    // 2회차: 두 달력 모두 일정이 사라졌고(Graph 단건 조회도 없음), c1 의 지울 후보 읽기만 DB 오류로 실패한다.
+    stubCalendar("c1", List.of());
+    stubCalendar("c2", List.of());
+    doThrow(new DataIntegrityViolationException("boom"))
+        .when(extRepo)
+        .findPruneCandidateExternalIds(eq(c1LocalId), any(), any(), any(), any());
+    syncService.sync(ownerId, accountId);
+
+    // c1 은 prune 을 건너뛰어 기존 행을 지키고, c2 는 평소대로 지워진다 — sync() 전체가 실패하지 않는다(WP-2988 리뷰·WP-1710).
+    assertThat(storedEventIds()).containsExactly("a1");
+    assertThat(storedCalendarIds()).containsExactlyInAnyOrder("c1", "c2");
+  }
+
+  @Test
   void sync_persistentCalendarFailure_stillDeletesCalendarsRemovedInOutlook() {
     when(graphCalendarClient.listCalendars("tok"))
         .thenReturn(List.of(cal("cA"), cal("cB"), cal("cC")));
@@ -283,8 +313,8 @@ class GraphCalendarSyncIsolationTest extends ExternalClientMockedTestBase {
 
     // 정상 달력은 세이브포인트 없는 빠른 길 한 번으로 끝나고, 일정별 격리(세이브포인트) 재시도에 들어가지 않는다(WP-1710).
     assertThat(storedEventIds()).containsExactlyInAnyOrder("e1", "e2", "e3");
-    verify(fetcher, times(1)).persistCalendar(any(), any(), any(), any(), any(), eq(false));
-    verify(fetcher, never()).persistCalendar(any(), any(), any(), any(), any(), eq(true));
+    verify(fetcher, times(1)).persistCalendar(any(), any(), any(), any(), any(), eq(false), any());
+    verify(fetcher, never()).persistCalendar(any(), any(), any(), any(), any(), eq(true), any());
   }
 
   @Test
@@ -296,7 +326,7 @@ class GraphCalendarSyncIsolationTest extends ExternalClientMockedTestBase {
     syncService.sync(ownerId, accountId);
 
     // 빠른 길이 실패한 달력만 일정별 격리로 한 번 더 저장한다.
-    verify(fetcher, times(1)).persistCalendar(any(), any(), any(), any(), any(), eq(true));
+    verify(fetcher, times(1)).persistCalendar(any(), any(), any(), any(), any(), eq(true), any());
     assertThat(storedEventIds()).containsExactly("e1");
   }
 
@@ -387,7 +417,7 @@ class GraphCalendarSyncIsolationTest extends ExternalClientMockedTestBase {
     failAfterRealUpsert("e1");
     Set<Long> attendees = syncAndCaptureAttendees();
 
-    verify(fetcher, times(1)).persistCalendar(any(), any(), any(), any(), any(), eq(true));
+    verify(fetcher, times(1)).persistCalendar(any(), any(), any(), any(), any(), eq(true), any());
     assertThat(attendees).containsExactly(userC);
   }
 
@@ -416,7 +446,7 @@ class GraphCalendarSyncIsolationTest extends ExternalClientMockedTestBase {
         .pruneEventsNotIn(eq(c1Id), any(), any(), any(), any());
     Set<Long> attendees = syncAndCaptureAttendees();
 
-    verify(fetcher, times(1)).persistCalendar(any(), any(), any(), any(), any(), eq(true));
+    verify(fetcher, times(1)).persistCalendar(any(), any(), any(), any(), any(), eq(true), any());
     assertThat(attendees).containsExactly(userC);
   }
 

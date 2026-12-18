@@ -178,6 +178,7 @@ export function scheduleMailMove(args: {
         pending.delete(entry)
         unhide(messageIds)
         dropPatch(entry, messageIds)
+        // WP-2982 펼친 대화 목록은 다시 받지 않는다 — 요청 전이라 서버 상태가 그대로이고, 대화 캐시는 미리 고치지 않는다(숨김은 목록 행에만 얹는다).
         args.onUndo?.()
       },
     },
@@ -243,6 +244,9 @@ async function commitMove(qc: QueryClient, entry: PendingMove): Promise<void> {
 
 /** 목록·안 읽은 수·메일함 목록·상세를 다시 받은 뒤 숨김을 푼다(그 사이 행이 깜빡 나타나지 않게). 얹은 목적지 값(WP-1742)도 그때 뗀다. */
 async function refreshThenUnhide(qc: QueryClient, accountId: number, okIds: number[], entry: PendingMove): Promise<void> {
+  // WP-2982 펼친 대화 목록은 목록 캐시와 따로라(대화 전체를 한 번 받아 둔다) 옮긴 메일이 그대로 남는다 — 같이 다시 받는다.
+  // 숨김 해제와는 상관없어(목록 행이 아니다) 기다리지 않는다.
+  void qc.invalidateQueries({ queryKey: mailMessageKeys.conversationAll() })
   await Promise.allSettled([
     qc.invalidateQueries({ queryKey: ['mail-messages', accountId] }),
     // WP-1708 휴지통으로 옮기거나 되살린 뒤 실시간 휴지통 수(확인 창·비우기 줄)가 낡지 않게 다시 받는다.

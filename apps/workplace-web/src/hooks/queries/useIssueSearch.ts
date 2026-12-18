@@ -16,6 +16,15 @@ export function issueSearchKey(projectKey: string, filters: IssueFilters, size: 
 }
 
 /**
+ * 체크리스트 「상태」 묶기(order=checklist·mode=status) 검색 키인가(WP-2971) — 상태 표시 순번이 커서라 상태를 더하거나 순서를 바꾸면
+ * 다시 받아야 한다(useProjectStatuses). 키 모양(issueSearchOptions 의 extra 가 끝)을 아는 이 모듈이 판정한다.
+ */
+export function isStatusOrderedChecklistKey(queryKey: readonly unknown[]): boolean {
+  const extra = queryKey[5] as Record<string, string> | undefined;
+  return extra?.order === 'checklist' && extra.mode === 'status';
+}
+
+/**
  * 이슈 검색 무한 쿼리 옵션 — useIssueSearch 와 보드 컬럼 관찰자(useIssueBoardColumns)가 같은 키·페이지 규칙을 쓰도록 모은다.
  * 키가 갈라지면 낙관적 패치(patchIssueInSearchCache)·무효화가 보드 컬럼 캐시를 놓친다.
  * extra(필터 밖 추가 파라미터, 예: 개인 목록 checklist 정렬)는 있을 때만 키 끝에 붙인다 — 없으면 기존 키 그대로라

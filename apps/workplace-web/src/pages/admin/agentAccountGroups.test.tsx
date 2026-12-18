@@ -3,7 +3,7 @@
 // 끌기 자체(포인터 좌표)는 jsdom 이 잴 수 없어 순수 함수(groupedRows.test.ts)와 E2E 가 지킨다. 모바일 머리는 뷰포트가 파일 하나뿐이라 agentAccountGroupsMobile.test.tsx 가 본다.
 import { act, screen, waitFor, within } from '@testing-library/react'
 import { delay, http, HttpResponse } from 'msw'
-import { expect, test, vi } from 'vitest'
+import { describe, expect, test, vi } from 'vitest'
 
 // WP-1693: 상태 배지가 다시 그려지는지 보려고 그 판정(배지 안에서만 부른다)을 그대로 통과시키며 지켜본다.
 vi.mock('@/lib/agentAccountUsage', async (importOriginal) => {
@@ -113,9 +113,12 @@ test('noGroups_rendersFlatList_withoutHeaders', async () => {
 test('groups_renderHeadersWithCounts_andUngroupedLast', async () => {
   render({ accounts: grouped, groups: twoGroups })
   const h1 = await screen.findByTestId('agent-account-group-header-1')
-  expect(h1).toHaveTextContent('개발 · 2')
-  expect(screen.getByTestId('agent-account-group-header-2')).toHaveTextContent('보안 · 0')
-  expect(screen.getByTestId('agent-account-group-header-none')).toHaveTextContent('그룹 없음 · 1')
+  expect(h1).toHaveTextContent('개발')
+  expect(screen.getByTestId('agent-account-group-count-1')).toHaveTextContent('2')
+  expect(screen.getByTestId('agent-account-group-header-2')).toHaveTextContent('보안')
+  expect(screen.getByTestId('agent-account-group-count-2')).toHaveTextContent('0')
+  expect(screen.getByTestId('agent-account-group-header-none')).toHaveTextContent('그룹 없음')
+  expect(screen.getByTestId('agent-account-group-count-none')).toHaveTextContent('1')
   expect(order()).toEqual([
     'agent-account-group-header-1',
     'agent-account-row-1',
@@ -125,6 +128,59 @@ test('groups_renderHeadersWithCounts_andUngroupedLast', async () => {
     'agent-account-group-header-none',
     'agent-account-row-3',
   ])
+})
+
+// WP-2961: 머리줄 이름 단추로 그룹을 접고 편다 — 접힌 그룹의 계정 줄만 사라지고 다른 그룹은 그대로, 처음엔 모두 펼쳐져 있다.
+test('groupHeader_toggle_collapsesAndExpandsItsAccounts', async () => {
+  const { user } = render({ accounts: [acc(1, '계정A', 1), acc(2, '계정B', 2)], groups: twoGroups })
+  const toggle = await screen.findByTestId('agent-account-group-toggle-1')
+  expect(toggle).toHaveAttribute('aria-expanded', 'true')
+  expect(screen.getByText('계정A')).toBeInTheDocument()
+  expect(screen.getByText('계정B')).toBeInTheDocument()
+  await user.click(toggle)
+  expect(screen.queryByText('계정A')).toBeNull()
+  expect(screen.getByText('계정B')).toBeInTheDocument()
+  expect(screen.getByTestId('agent-account-group-toggle-1')).toHaveAttribute('aria-expanded', 'false')
+  await user.click(screen.getByTestId('agent-account-group-toggle-1'))
+  expect(await screen.findByText('계정A')).toBeInTheDocument()
+  expect(screen.getByTestId('agent-account-group-toggle-1')).toHaveAttribute('aria-expanded', 'true')
+})
+
+// WP-2961 리뷰 후속: 접기 단추는 「<그룹 이름> 접기/펼치기」라는 이름을 가진다 — 상태에 따라 바뀐다.
+test('groupHeader_toggle_hasAccessibleNameFollowingState', async () => {
+  const { user } = render({ accounts: [acc(1, '계정A', 1)], groups: twoGroups })
+  await user.click(await screen.findByRole('button', { name: '개발 접기' }))
+  expect(screen.getByRole('button', { name: '개발 펼치기' })).toHaveAttribute('aria-expanded', 'false')
+  expect(screen.queryByRole('button', { name: '개발 접기' })).toBeNull()
+})
+
+// WP-2961 리뷰 후속: 접힌 그룹으로 옮기면 그 그룹이 펴져 줄이 사라지지 않는다(키보드 포커스를 잃지 않게).
+describe('movingIntoCollapsedGroup_expandsIt', () => {
+  const accounts = [acc(1, '계정A', 1), acc(3, '계정C', null), acc(4, '계정D', 2)]
+
+  test('rowMenuMoveUp', async () => {
+    const { user, calls } = render({ accounts, groups: twoGroups })
+    await user.click(await screen.findByTestId('agent-account-group-toggle-2'))
+    expect(screen.queryByTestId('agent-account-row-4')).toBeNull()
+    // 계정C 는 그룹 없음 맨 위 — 위로 가면 접힌 보안 그룹 맨 끝으로 들어간다
+    await user.click(screen.getByTestId('agent-account-menu-3'))
+    await user.click(await screen.findByTestId('agent-account-move-up-3'))
+    await waitFor(() => expect(calls).toHaveLength(1))
+    expect(screen.getByTestId('agent-account-group-toggle-2')).toHaveAttribute('aria-expanded', 'true')
+    expect(screen.getByTestId('agent-account-row-3')).toBeInTheDocument()
+    expect(screen.getByTestId('agent-account-row-4')).toBeInTheDocument()
+  })
+
+  test('rowMenuMoveToGroup', async () => {
+    const { user, calls } = render({ accounts, groups: twoGroups })
+    await user.click(await screen.findByTestId('agent-account-group-toggle-2'))
+    await user.click(screen.getByTestId('agent-account-menu-3'))
+    await openGroupSubmenu(user, 3)
+    await user.click(await screen.findByTestId('agent-account-move-group-3-2'))
+    await waitFor(() => expect(calls).toHaveLength(1))
+    expect(screen.getByTestId('agent-account-group-toggle-2')).toHaveAttribute('aria-expanded', 'true')
+    expect(screen.getByTestId('agent-account-row-3')).toBeInTheDocument()
+  })
 })
 
 test('allGrouped_hidesUngroupedHeader', async () => {
@@ -141,7 +197,8 @@ test('emptyGroup_showsEmptyRow', async () => {
 // 계정이 하나도 없어도 만든 그룹은 머리줄·「비어 있음」으로 보여야 한다 — 「계정 없음」 한 줄로 덮으면 방금 만든 그룹이 사라진 것처럼 보인다.
 test('noAccounts_withGroup_showsHeaderAndEmptyRow_notNoAccounts', async () => {
   render({ accounts: [], groups: [G(1, '개발')] })
-  expect(await screen.findByTestId('agent-account-group-header-1')).toHaveTextContent('개발 · 0')
+  expect(await screen.findByTestId('agent-account-group-header-1')).toHaveTextContent('개발')
+  expect(screen.getByTestId('agent-account-group-count-1')).toHaveTextContent('0')
   expect(screen.getByTestId('agent-account-group-empty-1')).toHaveTextContent('비어 있음')
   expect(screen.queryByText('계정 없음')).toBeNull()
 })
@@ -172,7 +229,8 @@ test('noAccounts_groupsFail_showsGroupError_notNoAccounts', async () => {
 test('ungroupedHeader_hasNoMenu_groupHeaderHas', async () => {
   render({ accounts: grouped, groups: twoGroups })
   const none = await screen.findByTestId('agent-account-group-header-none')
-  expect(within(none).queryByRole('button')).toBeNull()
+  // WP-2961: 이름은 접기 단추라 단추가 하나 있다 — 메뉴(⋯)만 없는지 본다.
+  expect(within(none).queryByRole('button', { name: /그룹 메뉴/ })).toBeNull()
   expect(within(screen.getByTestId('agent-account-group-header-1')).getByRole('button', { name: '개발 그룹 메뉴' })).toBeInTheDocument()
 })
 

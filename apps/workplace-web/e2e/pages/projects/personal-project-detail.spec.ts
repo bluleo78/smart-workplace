@@ -43,7 +43,7 @@ async function mockPersonal(page: import('@playwright/test').Page, issues = [cre
 }
 
 test('개인 프로젝트는 전용 셸과 팀 툴바(개인 옵션)를 렌더하고, 섹션 제목은 대문자 변환 없이 그리며, 워크플로우를 열었다 돌아올 수 있다', { tag: ['@wiring', '@layout', '@smoke'] }, async ({ authenticatedPage: page }) => {
-  // 기한 없는 작업 하나 — 「기한 없음」 섹션 제목(h3)의 textTransform 을 같이 본다(글자 변환은 CSS 라 jsdom 이 못 잰다).
+  // 기한 없는 작업 하나 — 「기한 없음」 섹션 제목(h2)의 textTransform 을 같이 본다(글자 변환은 CSS 라 jsdom 이 못 잰다).
   await mockPersonal(page, [createIssue({ projectKey: KEY, title: '할 일', dueDate: null })]);
   await page.goto(`/projects/${KEY}`);
 
@@ -67,9 +67,9 @@ test('개인 프로젝트는 전용 셸과 팀 툴바(개인 옵션)를 렌더�
   await expect(page.getByTestId('quick-filter-more-facet-closedIn')).toHaveCount(0);
 
   // 섹션 제목은 대문자 변환 없이 그린다.
-  const h3 = page.getByTestId('personal-section-noDue').locator('h3');
-  await expect(h3).toBeVisible();
-  expect(await h3.evaluate((el) => getComputedStyle(el).textTransform)).toBe('none');
+  const h2 = page.getByTestId('personal-section-noDue').locator('h2');
+  await expect(h2).toBeVisible();
+  expect(await h2.evaluate((el) => getComputedStyle(el).textTransform)).toBe('none');
 
   // 개인 프로젝트에는 워크플로우 진입점이 없다(WP-2638) — 머리줄에 링크가 없다.
   await expect(page.getByTestId('personal-project-detail')).toBeVisible();

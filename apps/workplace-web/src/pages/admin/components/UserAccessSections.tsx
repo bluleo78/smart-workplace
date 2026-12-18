@@ -54,7 +54,7 @@ export function UserActiveSection({
   // WP-909: 내 활성 계정은 끌 수 없으니 스위치를 처음부터 막고 이유를 보인다.
   const isSelfActive = currentUser?.id === user.id && user.isActive;
   const offLockReason = isSelfActive
-    ? '내 계정은 비활성화할 수 없어요.'
+    ? '내 계정은 비활성화할 수 없습니다.'
     : user.isActive
       ? lockedReason
       : undefined;
@@ -122,8 +122,8 @@ export function UserActiveSection({
         title="활성 상태"
         description={
           isAgent
-            ? '비활성 AI는 이 워크스페이스에 접속하거나 일할 수 없어요. 다른 워크스페이스에는 영향이 없어요.'
-            : '비활성 구성원은 이 워크스페이스에 들어올 수 없어요. 다른 워크스페이스에는 영향이 없어요.'
+            ? '비활성 AI는 이 워크스페이스에 접속하거나 일할 수 없습니다. 다른 워크스페이스에는 영향이 없습니다.'
+            : '비활성 구성원은 이 워크스페이스에 들어올 수 없습니다. 다른 워크스페이스에는 영향이 없습니다.'
         }
       >
         <SettingsToggleRow
@@ -222,7 +222,7 @@ export function UserRolesSection({
       description={
         user.kind === 'AGENT'
           ? '관리자 역할·관리 권한이 든 역할은 줄 수 없음'
-          : '이 구성원에게 줄 역할을 골라요.'
+          : '이 구성원에게 줄 역할을 고릅니다.'
       }
     >
       <div className="space-y-3">

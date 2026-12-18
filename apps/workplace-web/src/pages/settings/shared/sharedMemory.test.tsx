@@ -82,7 +82,7 @@ describe('공용 메모리 목록', () => {
     expect(screen.getByTestId('shared-memory-matched')).toHaveTextContent('2개 일치')
     expect(api.lists().at(-1)!.url.searchParams.get('q')).toBe('배포')
     await fill(user, screen.getByTestId('shared-memory-search'), '없는말')
-    await waitFor(() => expect(screen.getByTestId('shared-memory-matched')).toHaveTextContent("'없는말'과 일치하는 공용 메모리가 없어요."))
+    await waitFor(() => expect(screen.getByTestId('shared-memory-matched')).toHaveTextContent("'없는말'과 일치하는 공용 메모리가 없습니다."))
   })
 
   test('직접 추가는 그 공간으로 보내고 새 항목이 맨 위에 「내 이름 직접 추가」로 보이며 공간 개수가 는다', async () => {
@@ -164,7 +164,7 @@ describe('공용 메모리 목록', () => {
 
   test('읽을 공간이 하나도 없으면 안내만 보인다', async () => {
     await openShared({ spaces: [] })
-    expect(await screen.findByText('아직 볼 수 있는 공용 메모리 공간이 없어요.')).toBeInTheDocument()
+    expect(await screen.findByText('아직 볼 수 있는 공용 메모리 공간이 없습니다.')).toBeInTheDocument()
   })
 
   test('가득 찬 공간은 추가 버튼이 꺼지고 이유 한 줄을 잇는다', async () => {
@@ -172,7 +172,7 @@ describe('공용 메모리 목록', () => {
     await openShared({ spaces: [sharedSpace({ count: 50 })], items: { 'PROJECT:12': full } }, 'PROJECT:12')
     await waitFor(() => expect(screen.getByTestId('shared-space-count')).toHaveTextContent('50 / 50'))
     expect(screen.getByTestId('shared-memory-add')).toBeDisabled()
-    expect(screen.getByTestId('shared-memory-full-hint')).toHaveTextContent(/가득 찼어요 — 지우거나 합친 뒤 추가할 수 있어요/)
+    expect(screen.getByTestId('shared-memory-full-hint')).toHaveTextContent(/가득 찼습니다 — 지우거나 합친 뒤 추가할 수 있습니다/)
     expect(screen.getByTestId('shared-memory-add')).toHaveAttribute('aria-describedby', 'shared-memory-full-hint')
   })
 
@@ -270,7 +270,7 @@ describe('공용 메모리 기록', () => {
     expect(await dialog.findByTestId('shared-memory-history-loading')).toHaveAccessibleName('기록을 불러오는 중')
     await act(async () => held.release())
     const error = await dialog.findByTestId('shared-memory-history-error')
-    expect(error).toHaveTextContent('기록을 불러오지 못했어요')
+    expect(error).toHaveTextContent('기록을 불러오지 못했습니다')
     expect(dialog.queryByTestId('shared-memory-history-loading')).not.toBeInTheDocument()
     expect(dialog.queryAllByTestId('memory-log-item')).toHaveLength(0)
 

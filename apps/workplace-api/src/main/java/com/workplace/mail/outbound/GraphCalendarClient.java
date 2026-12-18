@@ -2,13 +2,16 @@ package com.workplace.mail.outbound;
 
 import com.fasterxml.jackson.annotation.JsonInclude;
 import com.fasterxml.jackson.annotation.JsonProperty;
+import com.workplace.mail.exception.GraphHttpException;
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
 import java.time.OffsetDateTime;
 import java.util.ArrayList;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import lombok.RequiredArgsConstructor;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
@@ -30,6 +33,10 @@ public class GraphCalendarClient {
    */
   static final Map<String, String> BODY_AS_TEXT =
       Map.of("Prefer", "outlook.body-content-type=\"text\"");
+
+  /** 일정 조회 $select 값 — calendarView 와 단건 조회(getEvent)가 같은 필드를 받도록 공유한다(WP-2988). */
+  private static final String EVENT_SELECT =
+      "id,subject,bodyPreview,body,start,end,isAllDay,location,organizer,attendees,isCancelled,iCalUId,onlineMeeting,categories,seriesMasterId,type,showAs";
 
   private final GraphApiClient api;
   private final ObjectMapper mapper; // GraphEventWrite 직렬화용
@@ -249,7 +256,8 @@ public class GraphCalendarClient {
             + start
             + "&endDateTime="
             + end
-            + "&$select=id,subject,bodyPreview,body,start,end,isAllDay,location,organizer,attendees,isCancelled,iCalUId,onlineMeeting,categories,seriesMasterId,type,showAs"
+            + "&$select="
+            + EVENT_SELECT
             + "&$top=50";
     while (url != null) {
       GraphEventPage page = api.get(accessToken, url, GraphEventPage.class, BODY_AS_TEXT);
@@ -257,6 +265,117 @@ public class GraphCalendarClient {
       url = page.nextLink(); // 절대 URL — GraphApiClient.get() 이 직접 수락
     }
     return all;
+  }
+
+  /**
+   * 일정 하나를 그 달력 안에서 단건 조회한다(GET /me/calendars/{calendarId}/events/{id}) — 동기화가 calendarView 에 안 온
+   * 기존 일정을 지우기 전에 정말 지워졌는지 확인한다(WP-2988). 구간 밖으로 옮긴 일정은 calendarView 에는 없어도 여기서는 온다.
+   *
+   * <p>/me/events 가 아니라 달력 경로를 쓰는 이유: 공유받은 달력도 /me/calendars/{id} 로 읽힌다(/me/events 는 남의 사서함 일정에 403
+   * 등이 날 수 있다). 다만 Exchange 일정 id 는 사서함 전역이라 달력 경로로 읽어도 다른 폴더의 일정이 올 수 있고, 지운 일정이 지운 편지함에 남아 읽히기도
+   * 한다. 그래서 찾았을 때 GET /me/events/{id}/calendar 로 그 일정이 정말 요청한 달력에 있는지 한 번 더 확인하고, 다르면 빈 값으로 돌려 옛
+   * 동작대로 지워지게 한다.
+   *
+   * @param accessToken Graph API Bearer 토큰
+   * @param externalCalendarId 일정이 속한 달력의 Graph id
+   * @param externalEventId 조회할 Graph 일정 id
+   * @return 그 달력의 일정, Graph 가 없음(404, ErrorItemNotFound)으로 답하거나 다른 달력의 일정이면 빈 값. 일정 조회의 그 밖의 오류(400
+   *     ErrorInvalidIdMalformed·429·500·네트워크)는 "모름"이라 그대로 던진다. 일정을 찾은 뒤의 소속 확인은 401·429·5xx 만
+   *     "모름"으로 던지고, 그 밖의 HTTP 오류(404·400·403 등 4xx)는 "이 달력에 있다고 확인하지 못함"이라 빈 값이다
+   */
+  public Optional<GraphEvent> getEvent(
+      String accessToken, String externalCalendarId, String externalEventId) {
+    String eventPath = pathSegment(externalEventId);
+    Optional<GraphEvent> found =
+        getSharedCalendarEvent(accessToken, externalCalendarId, externalEventId);
+    if (found.isEmpty()) return Optional.empty();
+    GraphEvent event = found.get();
+    // 소속 확인 — 찾았을 때만 한 번 더 부른다.
+    try {
+      JsonNode owner =
+          api.get(
+              accessToken,
+              "/me/events/" + eventPath + "/calendar?$select=id",
+              JsonNode.class,
+              Map.of(),
+              true);
+      String ownerId = owner == null ? null : owner.path("id").asString(null);
+      return externalCalendarId.equals(ownerId) ? Optional.of(event) : Optional.empty();
+    } catch (GraphHttpException e) {
+      // 토큰 만료(401)와 다시 하면 풀릴 수 있는 오류(429 호출 제한·5xx·408·423 등 — GraphHttpException.isTransient, 일정
+      // 조회와 같은
+      // 기준)는 "모름"으로 던져 이번에는 남긴다. 빈 값으로 보면 Outlook 에 남은 일정이 일시 오류 한 번에 지워진다(WP-2988 리뷰 후속).
+      if (e.status() == 401 || e.isTransient()) throw e;
+      // 그 밖(404·400·403 등 4xx)은 이 달력 소속을 확인하지 못한 것 — 빈 값으로 옛 동작(지움)을 따른다. 던지면 지운 편지함에 남아 달력 경로로
+      // 읽히는 일정이 소속 확인에서 매번 막혀 보호돼, Outlook 에서 정말 지운 일정이 Works 에 영영 남는다(WP-2988 리뷰).
+      return Optional.empty();
+    }
+  }
+
+  /**
+   * 달력 경로로 일정 하나를 읽되 소속 확인(/me/events/{id}/calendar)은 하지 않는다(WP-2990). 다른 사서함이 공유한 달력은 /me/events 가
+   * 남의 사서함 일정을 못 봐 소속 확인이 404·403 이 되므로, 그 달력에서는 이 메서드로 단건 존재만 확인한다. 위임 공유는 달력 폴더 단위라 다른 폴더로 옮긴 일정은
+   * 달력 경로로도 읽히지 않아(404) 지워도 안전하다. {@link #getEvent} 의 첫 GET 과 같은 URL·같은 없음 판정이다.
+   *
+   * @param accessToken Graph API Bearer 토큰
+   * @param externalCalendarId 일정이 속한 달력의 Graph id
+   * @param externalEventId 조회할 Graph 일정 id
+   * @return 찾은 일정, Graph 가 없음(404, ErrorItemNotFound)으로 답하거나 응답이 비면 빈 값. 그 밖의 오류는 "모름"이라 그대로 던진다
+   */
+  public Optional<GraphEvent> getSharedCalendarEvent(
+      String accessToken, String externalCalendarId, String externalEventId) {
+    try {
+      GraphEvent event =
+          api.get(
+              accessToken,
+              "/me/calendars/"
+                  + pathSegment(externalCalendarId)
+                  + "/events/"
+                  + pathSegment(externalEventId)
+                  + "?$select="
+                  + EVENT_SELECT,
+              GraphEvent.class,
+              BODY_AS_TEXT,
+              true);
+      return Optional.ofNullable(event);
+    } catch (GraphHttpException e) {
+      if (e.isNotFound()) return Optional.empty();
+      throw e;
+    }
+  }
+
+  /**
+   * 내 사서함 주소들을 읽는다(GET /me?$select=mail,userPrincipalName,proxyAddresses) — 공유 달력 판정에서 owner 가 내 별칭
+   * 주소인 내 보조 달력을 남의 것으로 오판하지 않으려고 쓴다(WP-2990 리뷰 후속). proxyAddresses 는 {@code SMTP:}·{@code smtp:}
+   * 접두어가 붙은 것만 주소로 받는다(X500 등은 버린다). 정규화는 호출부가 한다.
+   *
+   * @param accessToken Graph API Bearer 토큰
+   * @return mail·UPN·SMTP 별칭(빈 값은 뺌). 오류는 그대로 던진다
+   */
+  public Set<String> getMyMailboxAddresses(String accessToken) {
+    JsonNode me =
+        api.get(accessToken, "/me?$select=mail,userPrincipalName,proxyAddresses", JsonNode.class);
+    Set<String> addresses = new LinkedHashSet<>();
+    if (me == null) return addresses;
+    addIfPresent(addresses, me.path("mail").asString(null));
+    addIfPresent(addresses, me.path("userPrincipalName").asString(null));
+    for (JsonNode proxy : me.path("proxyAddresses")) {
+      String value = proxy.asString(null);
+      if (value != null && value.regionMatches(true, 0, "smtp:", 0, 5)) {
+        addIfPresent(addresses, value.substring(5));
+      }
+    }
+    return addresses;
+  }
+
+  /** 빈 값이 아니면 더한다. */
+  private static void addIfPresent(Set<String> addresses, String value) {
+    if (value != null && !value.isBlank()) addresses.add(value);
+  }
+
+  /** Graph id 를 URL 경로 조각으로 인코딩한다 — '/', '+', '=' 가 든 id 대비(공백은 %20). */
+  private static String pathSegment(String id) {
+    return URLEncoder.encode(id, StandardCharsets.UTF_8).replace("+", "%20");
   }
 
   // ── 쓰기 메서드 ───────────────────────────────────────────────────────────────

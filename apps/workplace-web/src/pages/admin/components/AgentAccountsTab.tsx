@@ -16,6 +16,7 @@ import {
   closestCenter,
   DndContext,
   type DragEndEvent,
+  type KeyboardCoordinateGetter,
   KeyboardSensor,
   PointerSensor,
   useSensor,
@@ -37,8 +38,21 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from '@/components/overlay/dropdown-menu';
-import { buildGroupedRows, type GroupedOrder, groupPositionText, type GroupRow, moveByInGroups, moveInGroupedRows } from '@/components/sortable/groupedRows';
-import { createSkippingKeyboardCoordinates } from '@/components/sortable/keyboardCoordinates';
+import {
+  buildGroupedRows,
+  type GroupedOrder,
+  groupPositionText,
+  type GroupRow,
+  headerIdOfGroup,
+  headerIdsOf,
+  headerPositionText,
+  isSkippedHeaderId,
+  moveByInGroups,
+  movedHeaderId,
+  moveInGroupedRows,
+  visibleGroupRows,
+} from '@/components/sortable/groupedRows';
+import { createSkippingKeyboardCoordinates, isKeyboardDrag } from '@/components/sortable/keyboardCoordinates';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { DeleteConfirmDialog } from '@/components/ui/delete-confirm-dialog';
@@ -57,6 +71,7 @@ import {
 import { useAgentAccounts, useDeleteAgentAccount, useReorderAgentAccounts } from '@/hooks/queries/useAgentAccounts';
 import { useLatestLayout } from '@/hooks/useLatest';
 import { useMinuteNow } from '@/hooks/useMinuteNow';
+import { useToggleSet } from '@/hooks/useToggleSet';
 import { accountLabel } from '@/lib/agentAccount';
 import { checkedText, lastUsedText } from '@/lib/agentAccountUsage';
 import { extractApiErrorCode, handleApiError, isConflictError } from '@/lib/api-error';
@@ -113,10 +128,6 @@ const SPACER_CLASSES = [
 /** 머리줄·빈 줄 이름 칸 — 계정 표의 이름 칸처럼 내용 폭(최대 14rem)이다(에이전트 표의 남는 폭 칸 대신). 긴 그룹 이름은 말줄임. */
 const NAME_CELL_CLASS = 'max-w-56 min-w-0';
 
-// 키보드가 멈추지 않을 자리 — 그룹 머리줄(group:<id>·group:none). 비어 있음 줄(empty:*)은 키보드 정지 지점으로 남는다.
-const isGroupHeaderId = (id: string) => id.startsWith('group:');
-// 머리줄을 건너뛰는 키보드 좌표 계산기 — 상태가 없어 한 번만 만든다.
-const coordinateGetter = createSkippingKeyboardCoordinates(isGroupHeaderId);
 
 interface Props {
   /** 머리 「+ 계정 추가」로 여는 창 — 단추는 페이지 머리(AgentManagementPage)에 있다. */
@@ -191,23 +202,41 @@ export function AgentAccountsTab({ createOpen, onCreateOpenChange, newGroupReque
   const rowsRef = useLatestLayout(rows);
   const listRef = useLatestLayout(list);
   const groupCountRef = useLatestLayout(groups.length);
+  // 접힌 그룹 머리줄 id(`group:3`·`group:none`) — 처음엔 모두 펼침. 이슈 목록 그룹 접기와 같은 꼴이다(WP-2961).
+  // 지금 있는 머리줄 id 만 유효 — 지워진 그룹의 id 가 접힘 모음에 남지 않게 훅이 알아서 덜어 낸다. expandGroup 은 접힌 그룹으로 옮긴 뒤 펴 주는 데 쓴다(WP-2961 리뷰 후속).
+  const headerIds = useMemo(() => headerIdsOf(rows), [rows]);
+  const [collapsed, toggleCollapse, expandGroup] = useToggleSet<string>(headerIds);
+  const collapsedRef = useLatestLayout(collapsed);
+  // 실제로 그리는 줄 — 접힌 그룹의 계정·빈 줄을 뺀다. 이동·저장·낭독·위/아래 가능 판정은 접힘과 무관하게 전체 rows 로 한다.
+  const shownRows = useMemo(() => visibleGroupRows(rows, collapsed), [rows, collapsed]);
   // 끌기 항목 id — 순서·구성이 같으면 같은 배열을 유지한다. 60초 다시 받기가 한 계정의 사용량만 바꿔도 새 배열을 넘기면
   // SortableContext 값이 바뀌어 메모한 모든 줄(useSortable)이 다시 그려진다(WP-1693 회귀). 머리줄·빈 줄 id 도 같은 열쇠에 든다.
-  const rowIdKey = rows.map((r) => r.id).join(',');
+  // 놓을 자리 id 는 보이는 줄만 — DOM 에 없는 줄은 dnd-kit 이 못 찾는다(WP-2961).
+  const rowIdKey = shownRows.map((r) => r.id).join(',');
   const rowIds = useMemo(() => (rowIdKey ? rowIdKey.split(',') : []), [rowIdKey]);
 
   // 순서·소속 저장 — 그룹이 없으면 소속은 보내지 않는다(옛 동작), 있으면 순서와 소속을 함께 보낸다. 범위 밖·같은 자리(null)는 무시.
+  // 옮긴 계정(movedId)이 접힌 그룹으로 들어갔으면 그 그룹을 편다 — 안 그러면 줄이 사라지며 키보드 포커스를 잃는다(WP-2961 리뷰 후속).
+  // 펴기는 저장(낙관적 갱신)보다 먼저 동기로 일어나, 줄이 한 번도 사라지지 않은 채 새 자리로 옮겨진다.
   const save = useCallback(
-    (next: GroupedOrder | null) => {
+    (next: GroupedOrder | null, movedId: number) => {
       if (!next) return;
+      const target = movedHeaderId(next, movedId);
+      if (target) expandGroup(target);
       saveOrder(groupCountRef.current > 0 ? { accountIds: next.agentIds, groupIds: next.groupIds } : { accountIds: next.agentIds });
     },
-    [saveOrder, groupCountRef],
+    [saveOrder, groupCountRef, expandGroup],
   );
 
   // ⋯ 메뉴 위로(-1)/아래로(+1) 이동 — 끌기의 키보드·터치 대체. 구역 끝이면 이웃 그룹으로 넘어간다. 맨 위·맨 아래 밖이면 무시(메뉴가 이미 비활성).
-  const onMove = useCallback((id: number, dir: -1 | 1) => save(moveByInGroups(rowsRef.current, id, dir)), [save, rowsRef]);
+  const onMove = useCallback((id: number, dir: -1 | 1) => save(moveByInGroups(rowsRef.current, id, dir), id), [save, rowsRef]);
 
+  // 머리줄을 건너뛰는 키보드 좌표 계산기 — 접힌 그룹의 머리줄은 정지 지점으로 남긴다(거기 놓으면 그 그룹 맨 끝으로, WP-2961).
+  // 접힘은 ref 로 최신을 읽어 계산기를 한 번만 만든다(센서 설정이 매 렌더 새로 만들어지지 않게).
+  const coordinateGetter = useCallback<KeyboardCoordinateGetter>(
+    (event, args) => createSkippingKeyboardCoordinates((id) => isSkippedHeaderId(id, collapsedRef.current))(event, args),
+    [collapsedRef],
+  );
   // 끌기 — 손잡이에서만 시작(distance 8 로 클릭과 구분), 키보드는 Space 집기 → 방향키(머리줄은 건너뜀) → Space 놓기.
   const sensors = useSensors(
     useSensor(PointerSensor, { activationConstraint: { distance: 8 } }),
@@ -217,12 +246,14 @@ export function AgentAccountsTab({ createOpen, onCreateOpenChange, newGroupReque
   const handleDragCancel = useCallback(() => setDragging(false), []);
   // 놓기 — 놓을 자리가 없거나 자기 자리면 무시한다. 줄은 놓는 순간의 화면 줄(끄는 중 보인 「그룹 없음」 자리 포함)로 계산한다.
   const handleDragEnd = useCallback(
-    ({ active, over }: DragEndEvent) => {
+    ({ active, over, activatorEvent }: DragEndEvent) => {
       setDragging(false);
       if (!over || over.id === active.id) return;
-      save(moveInGroupedRows(rowsRef.current, String(active.id), String(over.id)));
+      // 접힌 그룹 맨 끝 규칙은 키보드 놓기에만 — 마우스는 끄는 중 미리보기(arrayMove) 자리에 놓는다(WP-2961).
+      const collapsedTargets = isKeyboardDrag(activatorEvent) ? collapsedRef.current : undefined;
+      save(moveInGroupedRows(rowsRef.current, String(active.id), String(over.id), collapsedTargets), Number(active.id));
     },
-    [save, rowsRef],
+    [save, rowsRef, collapsedRef],
   );
   // 그룹 머리줄 메뉴 위로·아래로 — 그룹 순서만 바꾼다.
   const onMoveGroup = useCallback(
@@ -237,7 +268,14 @@ export function AgentAccountsTab({ createOpen, onCreateOpenChange, newGroupReque
     [groups, reorderGroups],
   );
   // 줄 메뉴 「그룹 옮기기」 처리기 — 참조를 고정해 메모한 줄이 깨지지 않게 한다(WP-1693).
-  const onSetGroup = useCallback((accountId: number, groupId: number | null) => setGroup({ accountId, groupId }), [setGroup]);
+  // 접힌 그룹으로 옮기면 그 그룹을 펴 줄이 사라지지 않게 한다(WP-2961).
+  const onSetGroup = useCallback(
+    (accountId: number, groupId: number | null) => {
+      expandGroup(headerIdOfGroup(groupId));
+      setGroup({ accountId, groupId });
+    },
+    [setGroup, expandGroup],
+  );
 
   // 스크린리더 안내 — 집기·자리 위·놓기·취소를 계정 이름(라벨)과 자리(머리줄이 있으면 「개발 그룹 2번째 자리」)로 알린다.
   const accessibility = useMemo(() => {
@@ -251,7 +289,8 @@ export function AgentAccountsTab({ createOpen, onCreateOpenChange, newGroupReque
     };
     const placeOf = (id: string | number) => {
       const r = rowOf(id);
-      if (r?.kind === 'header') return `${r.name} 머리줄 자리`;
+      // 접힌 그룹의 머리줄은 그 그룹 맨 끝에 넣는 자리다(WP-2961).
+      if (r?.kind === 'header') return headerPositionText(r.name, collapsedRef.current.has(r.id));
       if (r?.kind === 'empty') return '비어 있는 그룹 자리';
       return groupPositionText(rowsRef.current, String(id));
     };
@@ -270,7 +309,7 @@ export function AgentAccountsTab({ createOpen, onCreateOpenChange, newGroupReque
       onDragCancel: ({ active }) => `${nameOf(active.id)} 계정 이동을 취소했습니다.`,
     };
     return { announcements, screenReaderInstructions: SCREEN_READER_INSTRUCTIONS };
-  }, [rowsRef, listRef]);
+  }, [rowsRef, listRef, collapsedRef]);
 
   // 삭제 — 성공하면 확인 창을 닫고 알린다. 쓰는 AI 가 있으면(409 AGENT_ACCOUNT_IN_USE) 옮길 곳을 안내, 그 밖은 서버 문구.
   const confirmDelete = (a: AgentAccountResponse) =>
@@ -375,7 +414,7 @@ export function AgentAccountsTab({ createOpen, onCreateOpenChange, newGroupReque
               // 처리기는 setState·useCallback 로 고정한 것을 넘긴다(참조 고정) — 줄마다 새 함수를 만들면 메모한 줄이 늘 다시 그려진다(WP-1693).
               // 줄에는 갈 수 있는지(불리언)와 소속(숫자·null)만 내린다.
               <SortableContext items={rowIds} strategy={verticalListSortingStrategy}>
-                {withCreateRow(rows.map((row) => {
+                {withCreateRow(shownRows.map((row) => {
                   if (row.kind === 'header') {
                     const idx = groups.findIndex((g) => g.id === row.groupId);
                     return (
@@ -387,6 +426,8 @@ export function AgentAccountsTab({ createOpen, onCreateOpenChange, newGroupReque
                         count={row.count}
                         fixed={row.fixed}
                         droppable
+                        collapsed={collapsed.has(row.id)}
+                        onToggleCollapse={toggleCollapse}
                         isFirst={idx === 0}
                         isLast={idx === groups.length - 1}
                         highlighted={row.groupId != null && row.groupId === highlightId}
@@ -431,7 +472,7 @@ export function AgentAccountsTab({ createOpen, onCreateOpenChange, newGroupReque
                       onNewGroup={onNewGroup}
                     />
                   );
-                }), rows, createRow)}
+                }), shownRows, createRow)}
               </SortableContext>
             )}
           </TableBody>
@@ -454,8 +495,8 @@ export function AgentAccountsTab({ createOpen, onCreateOpenChange, newGroupReque
         onOpenChange={(o) => !o && setDeleting(null)}
         entityName="계정"
         itemName={deleting?.label ?? ''}
-        description={`「${deleting?.label ?? ''}」 계정을 삭제해요. 되돌릴 수 없어요.`}
-        impact={deleting && deleting.agents.length > 0 ? `이 계정을 쓰는 AI가 ${deleting.agents.length}명 있어요 — ${IN_USE_MESSAGE}.` : null}
+        description={`「${deleting?.label ?? ''}」 계정을 삭제합니다. 되돌릴 수 없습니다.`}
+        impact={deleting && deleting.agents.length > 0 ? `이 계정을 쓰는 AI가 ${deleting.agents.length}명 있습니다 — ${IN_USE_MESSAGE}.` : null}
         contentTestId="agent-account-delete-dialog"
         confirmTestId="agent-account-delete-confirm"
         onConfirm={() => deleting && confirmDelete(deleting)}

@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest'
 
 import type { MailServerFolder } from '@/types/mailFolder'
 
-import { isInboxView, mailMoveAvailability, mailMoveRowPatch, mailMoveTargets, mailMoveToastMessage, mailRowMoveScope } from './mailMoveActions'
+import { isInboxView, mailMoveAvailability, mailMoveRowPatch, mailMoveTargets, mailMoveToastMessage, mailRowMoveScope, mailRowOutsideView } from './mailMoveActions'
 
 const f = (o: Partial<MailServerFolder> & { id: number }): MailServerFolder => ({
   displayName: `메일함${o.id}`, parentId: null, role: 'USER', selectable: true, unreadCount: 0, totalCount: 0,
@@ -168,5 +168,37 @@ describe('mailMoveRowPatch', () => {
     expect(mailMoveRowPatch({ kind: 'RESTORE' }, folders)).toBeNull()
     expect(mailMoveRowPatch({ kind: 'FOLDER', folderId: 99 }, folders)).toBeNull()
     expect(mailMoveRowPatch({ kind: 'ARCHIVE' }, [])).toBeNull()
+  })
+})
+
+describe('mailRowOutsideView (WP-2982 펼친 대화에서 연 다른 메일함 메일 판정)', () => {
+  it('받은편지함 계열 보기는 INBOX 가 아닌 메일이 밖이고, 메일함 값을 모르는 행은 안이다', () => {
+    for (const kind of ['work', 'all', 'category', 'needsReply'] as const) {
+      const v = { kind, folderId: null }
+      expect(mailRowOutsideView(v, { folderRole: 'SENT', folderId: 7 })).toBe(true)
+      expect(mailRowOutsideView(v, { folderRole: 'ARCHIVE', folderId: 1 })).toBe(true)
+      expect(mailRowOutsideView(v, { folderRole: 'INBOX', folderId: null })).toBe(false)
+      expect(mailRowOutsideView(v, {})).toBe(false)
+      expect(mailRowOutsideView(v, null)).toBe(false)
+    }
+  })
+
+  it('보낸편지함 보기는 SENT 가 아닌 메일이 밖이다', () => {
+    const v = { kind: 'sent', folderId: null } as const
+    expect(mailRowOutsideView(v, { folderRole: 'INBOX' })).toBe(true)
+    expect(mailRowOutsideView(v, { folderRole: 'SENT' })).toBe(false)
+  })
+
+  it('내 메일함 보기는 다른 메일함 id 나 받은편지함·보낸편지함 역할이 밖이다', () => {
+    const v = { kind: 'folder', folderId: 2 } as const
+    expect(mailRowOutsideView(v, { folderId: 2, folderRole: 'USER' })).toBe(false)
+    expect(mailRowOutsideView(v, { folderId: 3, folderRole: 'USER' })).toBe(true)
+    expect(mailRowOutsideView(v, { folderId: null, folderRole: 'INBOX' })).toBe(true)
+    expect(mailRowOutsideView(v, { folderId: null, folderRole: 'SENT' })).toBe(true)
+  })
+
+  it('별표·임시보관함 보기는 판정하지 않는다', () => {
+    expect(mailRowOutsideView({ kind: 'flagged', folderId: null }, { folderRole: 'SENT' })).toBe(false)
+    expect(mailRowOutsideView({ kind: 'drafts', folderId: null }, { folderRole: 'SENT' })).toBe(false)
   })
 })

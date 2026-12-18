@@ -49,6 +49,7 @@ import { useDriveSpaces } from '../../hooks/queries/useDriveSpaces'
 import { useSharedWithMe } from '../../hooks/queries/useSharedWithMe'
 import { DRIVE_UPLOAD_LIMIT_TEXT } from '../../pages/drive/uploadLimit'
 import type { DriveQuota, DriveQuotaBreakdown, DriveSpace } from '../../types/drive'
+import { DriveM365Group } from './DriveM365Group'
 import { DriveSpaceMemberDialog } from './DriveSpaceMemberDialog'
 import { SpaceTypeIcon } from './SpaceTypeIcon'
 
@@ -434,6 +435,8 @@ export function DriveSidebar() {
             })}
           </nav>
         )}
+        {/* Microsoft 365(WP-2992) — SharePoint·Teams 문서 라이브러리 입구. 공간 목록 아래·첨부 모아보기 위. */}
+        <DriveM365Group />
       </div>
 
       {/* 하단 그룹 — 첨부 모아보기 + 저장 공간을 한 영역에(사이 구분선 없음). 상단만 스크롤 영역과 구분선.

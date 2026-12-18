@@ -2,6 +2,7 @@
 // 활성(미완료·미취소)만 섹션화하고 완료는 따로 반환(due 모드). 정렬은 우선순위→마감 공유.
 import { ISSUE_PRIORITY_OPTIONS, priorityRank } from '@/lib/issueGrouping';
 import type { IssueClientGroupBy, IssueResponse } from '@/types/issue';
+import type { ProjectStatus } from '@/types/projectStatus';
 
 export type PersonalBucketKey = 'overdue' | 'today' | 'thisWeek' | 'upcoming' | 'noDue';
 export interface PersonalGroup {
@@ -103,17 +104,34 @@ export interface ChecklistGrouping {
 }
 
 // groupBy=null → 마감 버킷(+완료 접힘). status/priority → 평탄 섹션(CANCELED 제외).
+// statuses — 프로젝트 상태 목록(서버 표시 순서). status 모드에서 상태마다 묶음을 만든다(WP-2971: 새 상태·바뀐 이름이 묶음에 보이게).
+// 목록이 비었거나 상태 id 가 없는 이슈는 범주 묶음으로 대신한다.
 export function groupChecklist(
   items: IssueResponse[],
   groupBy: IssueClientGroupBy | null,
   now: Date = new Date(),
+  statuses?: readonly ProjectStatus[],
 ): ChecklistGrouping {
   if (groupBy === 'status') {
-    const active = STATUS_GROUPS.map((g) => ({
-      key: g.status, // 섹션 key 재사용(테스트 testid 용)
-      label: g.label,
-      items: items.filter((it) => it.status === g.status).sort(sortByPriorityThenDue),
-    })).filter((g) => g.items.length > 0);
+    // 이슈를 한 번 훑어 묶음 key 별로 담는다 — 아는 상태면 `status-<id>`, 모르면(목록 없음·statusId 없음·낡은 목록) 범주 key.
+    const known = new Set((statuses ?? []).map((s) => s.id));
+    const buckets = new Map<string, IssueResponse[]>();
+    for (const it of items) {
+      if (it.status === 'CANCELED') continue;
+      const key = it.statusId != null && known.has(it.statusId) ? `status-${it.statusId}` : it.status;
+      // 기존 배열에 붙인다 — 항목마다 배열을 복사하면 O(n²) 이다(WP-2971 리뷰 후속).
+      const bucket = buckets.get(key);
+      if (bucket) bucket.push(it);
+      else buckets.set(key, [it]);
+    }
+    // 범주 순서(할 일→진행 중→완료)대로 그 범주의 상태 묶음(목록 순서) 뒤에 범주 대체 묶음을 둔다 — 낡은 목록의 할 일 작업이
+    // 「완료」 묶음 아래로 밀리지 않게(서버 섹션 순서와 같은 범주 순서를 지킨다). 섹션 key 는 테스트 testid 로도 쓴다.
+    const active = STATUS_GROUPS.flatMap((g) => [
+      ...(statuses ?? []).filter((s) => s.category === g.status).map((s) => ({ key: `status-${s.id}`, label: s.name })),
+      { key: g.status, label: g.label },
+    ])
+      .map((sec) => ({ ...sec, items: (buckets.get(sec.key) ?? []).sort(sortByPriorityThenDue) }))
+      .filter((g) => g.items.length > 0);
     return { sections: active, collapsedDone: [] };
   }
   if (groupBy === 'priority') {

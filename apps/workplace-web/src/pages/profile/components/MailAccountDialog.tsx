@@ -326,8 +326,8 @@ export function MailAccountDialog({
   // 저장이 막힌 이유 — 버튼만 회색이면 값을 다 채워도 왜 저장이 안 되는지 알 수 없었다(WP-928). 저장 버튼 아래에 보이고 버튼과 잇는다.
   const saveBlockedReason = (() => {
     if (canSave) return null;
-    if (shownStale) return '값을 바꿨어요 — 바꾼 값으로 다시 연결 테스트를 해야 저장할 수 있어요.';
-    if (shownResult) return '연결 테스트를 통과해야 저장할 수 있어요. 위 오류를 고친 뒤 다시 테스트하세요.';
+    if (shownStale) return '값을 바꿨습니다 — 바꾼 값으로 다시 연결 테스트를 해야 저장할 수 있습니다.';
+    if (shownResult) return '연결 테스트를 통과해야 저장할 수 있습니다. 위 오류를 고친 뒤 다시 테스트하세요.';
     return '저장하려면 먼저 「연결 테스트」로 IMAP·SMTP 연결을 확인하세요.';
   })();
 
@@ -597,7 +597,7 @@ export function MailAccountDialog({
                   <TestResultRow testId="mail-test-smtp" label="SMTP" ok={shownResult.smtpOk} error={shownResult.smtpError} stale={shownStale} />
                   {shownStale && (
                     <p data-testid="mail-test-stale" className="mt-1 text-xs text-muted-foreground">
-                      값을 바꿨어요 — 다시 테스트하세요.
+                      값을 바꿨습니다 — 다시 테스트하세요.
                     </p>
                   )}
                 </div>

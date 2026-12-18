@@ -94,14 +94,61 @@ function toOrder(rows: GroupRow[]): GroupedOrder {
  * 끌어 놓기 — activeId 줄을 overId 줄 자리로 옮긴 뒤의 {순서, 소속}. 개인 비서 구역은 대상이 아니라
  * active/over 가 그 안이면 null, 같은 줄이거나 active 가 항목이 아니어도 null.
  * 머리줄·빈 줄 위로 놓아도 끄는 중 표시(arrayMove)와 같은 자리에 놓는다 — 위로 끌면 머리줄 앞(앞 그룹 맨 끝), 아래로 끌면 그 줄 뒤.
+ * 단 overId 가 접힌 그룹의 머리줄이면(collapsed 에 든 id, WP-2961) 끌기 방향과 무관하게 그 그룹 맨 끝으로 넣는다 —
+ * 접힌 그룹은 항목 줄이 안 보여 「머리줄 앞·뒤」 구분이 의미 없고, 머리줄이 곧 그 그룹에 넣는 놓을 자리(키보드 정지 지점)이기 때문이다.
+ * collapsed 는 키보드 놓기에만 넘긴다 — 마우스 끌기는 미리보기(arrayMove)를 따라야 해 넘기지 않는다(호출하는 화면이 가른다).
  */
-export function moveInGroupedRows(rows: GroupRow[], activeId: string, overId: string): GroupedOrder | null {
+export function moveInGroupedRows(rows: GroupRow[], activeId: string, overId: string, collapsed?: ReadonlySet<string>): GroupedOrder | null {
   const base = withoutPersonal(rows);
   const from = base.findIndex((r) => r.id === activeId);
   const to = base.findIndex((r) => r.id === overId);
   if (from < 0 || to < 0 || from === to) return null;
   if (base[from].kind !== 'item') return null;
+  if (collapsed?.has(overId) && base[to].kind === 'header') {
+    // 접힌 그룹 맨 끝 — active 를 뺀 줄에서 그 머리줄 구역(다음 머리줄 앞)의 끝에 끼운다. 숨은 빈 자리 줄이 있어도 소속 계산에는 영향이 없다.
+    const rest = base.filter((_, i) => i !== from);
+    let end = rest.findIndex((r) => r.id === overId) + 1;
+    while (end < rest.length && rest[end].kind !== 'header') end++;
+    return toOrder([...rest.slice(0, end), base[from], ...rest.slice(end)]);
+  }
   return toOrder(arrayMove(base, from, to));
+}
+
+/**
+ * 접힘 모음에 남겨도 되는 머리줄 id 모음(WP-2961) — useToggleSet 의 validKeys 로 넘겨 지워진 그룹의 id 만 덜어 낸다.
+ * 고정 구역(그룹 없음·개인 비서)은 줄에서 잠시 빠져도(모두 그룹에 듦) 접힘을 지키려 늘 넣고,
+ * 줄이 비었으면(불러오는 중) undefined — 정리하지 않는다(불러오는 사이 접힘을 지우지 않게).
+ */
+export function headerIdsOf(rows: GroupRow[]): ReadonlySet<string> | undefined {
+  if (rows.length === 0) return undefined;
+  const ids = new Set<string>(['group:none', PERSONAL_HEADER_ID]);
+  for (const r of rows) if (r.kind === 'header') ids.add(r.id);
+  return ids;
+}
+
+/** 머리줄 위치 안내 — 접힌 그룹 머리줄은 「그 그룹 맨 끝」에 놓는 자리라 그렇게 읽는다(WP-2961). 두 탭이 같은 문구를 쓰게. */
+export function headerPositionText(name: string, collapsed: boolean): string {
+  return collapsed ? `${name} 그룹 맨 끝 자리` : `${name} 머리줄 자리`;
+}
+
+/** 그룹 id(null=그룹 없음)의 머리줄 id — group:<id>·group:none. 접힌 그룹 집합의 키와 같다. */
+export function headerIdOfGroup(groupId: number | null): string {
+  return groupId == null ? 'group:none' : `group:${groupId}`;
+}
+
+/** 저장 결과에서 itemId 항목이 놓인 구역의 머리줄 id — 항목이 결과에 없으면 null. 접힌 구역으로 옮겼는지 보는 데 쓴다(WP-2961). */
+export function movedHeaderId(order: GroupedOrder | null, itemId: number): string | null {
+  if (!order) return null;
+  const at = order.agentIds.indexOf(itemId);
+  return at < 0 ? null : headerIdOfGroup(order.groupIds[at]);
+}
+
+/**
+ * 키보드 방향키가 멈추지 않을 머리줄 판정(WP-2961) — 머리줄(group:*)은 건너뛰되, 접힌 그룹의 머리줄은 정지 지점으로 남긴다.
+ * 접힌 그룹은 항목 줄·빈 자리 줄이 없어 머리줄이 유일한 놓을 자리이기 때문이다(놓으면 그 그룹 맨 끝으로, moveInGroupedRows).
+ */
+export function isSkippedHeaderId(id: string, collapsed: ReadonlySet<string>): boolean {
+  return id.startsWith('group:') && !collapsed.has(id);
 }
 
 /**
@@ -183,4 +230,25 @@ export function groupPositionText(rows: GroupRow[], id: string): string {
   const name = header.kind === 'header' ? header.name : '';
   const label = header.kind === 'header' && header.fixed ? name : `${name} 그룹`;
   return `${label} ${n}번째 자리`;
+}
+
+/**
+ * 접힌 그룹의 항목·빈 자리 줄을 뺀 화면 줄 — 머리줄은 접혀도 남긴다(다시 펼칠 단추가 그 줄에 있다).
+ * collapsed 는 접힌 머리줄의 id(group:<id>·group:none·group:personal). 한 번 훑으며 접힌 머리줄을 만나면
+ * 다음 머리줄 전까지의 item·empty 를 건너뛴다. 접은 게 없으면 같은 배열(참조 그대로)을 돌려줘 불필요한 재계산을 피한다.
+ * 머리줄이 없는 평평한 목록은 건너뛸 구역이 없어 그대로다.
+ */
+export function visibleGroupRows(rows: GroupRow[], collapsed: ReadonlySet<string>): GroupRow[] {
+  if (collapsed.size === 0) return rows;
+  const out: GroupRow[] = [];
+  let hiding = false;
+  for (const r of rows) {
+    if (r.kind === 'header') {
+      hiding = collapsed.has(r.id);
+      out.push(r);
+    } else if (!hiding) {
+      out.push(r);
+    }
+  }
+  return out;
 }

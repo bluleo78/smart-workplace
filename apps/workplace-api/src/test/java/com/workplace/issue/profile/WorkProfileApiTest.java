@@ -161,7 +161,7 @@ class WorkProfileApiTest extends ExternalClientMockedTestBase {
             post("/api/v1/me/work-profile/analyze")
                 .header("Authorization", "Bearer " + tokenFor(a)))
         .andExpect(status().isTooManyRequests())
-        .andExpect(jsonPath("$.message").value("오늘은 더 분석할 수 없어요"));
+        .andExpect(jsonPath("$.message").value("오늘은 더 분석할 수 없습니다"));
   }
 
   @Test

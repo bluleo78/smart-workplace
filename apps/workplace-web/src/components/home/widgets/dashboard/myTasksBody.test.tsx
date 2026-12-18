@@ -74,7 +74,7 @@ test('담당 0건 + 오늘 구독 변동 → 긍정적 빈 상태, 오늘 변동
     [createIssue({ id: 20, number: 20, updatedAt: new Date().toISOString() }), createIssue({ id: 21, number: 21, updatedAt: '2026-06-01T00:00:00Z' })],
   )
   const empty = await screen.findByTestId('dash-mytasks-empty')
-  expect(empty).toHaveTextContent('지금 손댈 일이 없어요')
+  expect(empty).toHaveTextContent('지금 손댈 일이 없습니다')
   expect(empty).toHaveTextContent('구독 중 오늘 1건 변동')
   // 변동이 있으면 CTA 는 변동 링크 하나뿐 — 새 이슈 바로 가기는 없다.
   expect(within(empty).queryByRole('link', { name: /새 이슈/ })).toBeNull()

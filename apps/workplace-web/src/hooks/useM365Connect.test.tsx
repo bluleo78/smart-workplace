@@ -1,0 +1,181 @@
+// Microsoft 365 연결 팝업 훅·M365 뷰어 출처(WP-2992) — 실제 api → 훅 경로를 MSW 로 지난다.
+// 팝업은 window.open 을 가짜 창으로 바꾸고, 팝업의 결과는 같은 출처의 message 이벤트로 흉내 낸다(mailSettings.test 와 같은 방식).
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { act, renderHook, waitFor } from '@testing-library/react'
+import { http, HttpResponse } from 'msw'
+import type { ReactNode } from 'react'
+import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
+
+import { m365ContentPath, m365ViewerSource } from '@/api/m365Drive'
+import type { ViewerItem } from '@/components/viewer/types'
+import { server } from '@/test/msw/server'
+
+const downloadBlob = vi.hoisted(() => vi.fn())
+vi.mock('@/lib/download', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/download')>()),
+  downloadBlob,
+}))
+const toastError = vi.hoisted(() => vi.fn())
+vi.mock('sonner', () => ({ toast: { error: toastError, success: vi.fn() } }))
+
+import { useM365Connect } from './useM365Connect'
+
+const START = '/api/v1/mail/oauth/m365/start'
+
+/** 가짜 팝업 창 — location.href 로 인가 주소가 실렸는지 본다. */
+const fakePopup = () => ({ location: { href: '' }, closed: false, close: vi.fn() })
+
+function setup() {
+  const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  const invalidate = vi.spyOn(queryClient, 'invalidateQueries')
+  const wrapper = ({ children }: { children: ReactNode }) => (
+    <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>
+  )
+  const hook = renderHook(() => useM365Connect(), { wrapper })
+  return { ...hook, invalidate }
+}
+
+/** /start 응답을 받고 sharepoint 쿼리를 기록한다(없으면 null). */
+function startApi(status = 200) {
+  const seen: { sharepoint: string | null }[] = []
+  server.use(
+    http.get(START, ({ request }) => {
+      seen.push({ sharepoint: new URL(request.url).searchParams.get('sharepoint') })
+      if (status !== 200) return HttpResponse.json({ message: 'x' }, { status })
+      return HttpResponse.json({ authorizeUrl: 'https://login.microsoftonline.com/auth' })
+    }),
+  )
+  return seen
+}
+
+const postResult = (data: unknown) =>
+  act(() => {
+    window.dispatchEvent(new MessageEvent('message', { data, origin: window.location.origin }))
+  })
+
+beforeEach(() => {
+  toastError.mockClear()
+  downloadBlob.mockClear()
+})
+afterEach(() => {
+  vi.restoreAllMocks()
+})
+
+describe('useM365Connect', () => {
+  test('start() 는 sharepoint 없이 /start 를 부르고 팝업을 인가 주소로 보낸다', async () => {
+    const seen = startApi()
+    const popup = fakePopup()
+    vi.spyOn(window, 'open').mockReturnValue(popup as unknown as Window)
+    const { result } = setup()
+    act(() => result.current.start())
+    expect(result.current.phase).toBe('connecting')
+    await waitFor(() => expect(popup.location.href).toBe('https://login.microsoftonline.com/auth'))
+    expect(seen).toEqual([{ sharepoint: null }])
+  })
+
+  test('start({ sharepoint: true }) 는 ?sharepoint=true 로 부른다', async () => {
+    const seen = startApi()
+    vi.spyOn(window, 'open').mockReturnValue(fakePopup() as unknown as Window)
+    const { result } = setup()
+    act(() => result.current.start({ sharepoint: true }))
+    await waitFor(() => expect(seen).toHaveLength(1))
+    expect(seen[0].sharepoint).toBe('true')
+  })
+
+  test('팝업이 막히면 차단 토스트를 보이고 /start 를 부르지 않는다', async () => {
+    const seen = startApi()
+    vi.spyOn(window, 'open').mockReturnValue(null)
+    const { result } = setup()
+    act(() => result.current.start())
+    expect(toastError).toHaveBeenCalledWith('팝업이 차단되었습니다. 팝업을 허용한 뒤 다시 시도하세요.')
+    expect(result.current.phase).toBe('idle')
+    expect(seen).toHaveLength(0)
+  })
+
+  test('/start 가 실패하면 팝업을 닫고 실패 토스트 뒤 idle 로 돌아간다', async () => {
+    startApi(500)
+    const popup = fakePopup()
+    vi.spyOn(window, 'open').mockReturnValue(popup as unknown as Window)
+    const { result } = setup()
+    act(() => result.current.start())
+    await waitFor(() => expect(result.current.phase).toBe('idle'))
+    expect(popup.close).toHaveBeenCalled()
+    expect(toastError).toHaveBeenCalledWith('Microsoft 계정을 연결하지 못했습니다. 다시 시도해 주세요.')
+  })
+
+  test('성공 결과를 받으면 m365-drive 쿼리를 무효화하고 idle 로 돌아간다', async () => {
+    startApi()
+    vi.spyOn(window, 'open').mockReturnValue(fakePopup() as unknown as Window)
+    const { result, invalidate } = setup()
+    act(() => result.current.start())
+    await postResult({ source: 'm365-oauth', ok: true })
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: ['m365-drive'] })
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: ['mail-accounts'] })
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: ['calendar', 'calendars'] })
+    expect(result.current.phase).toBe('idle')
+  })
+
+  test('실패 결과를 받으면 실패 토스트 뒤 idle 로 돌아간다', async () => {
+    startApi()
+    vi.spyOn(window, 'open').mockReturnValue(fakePopup() as unknown as Window)
+    const { result, invalidate } = setup()
+    act(() => result.current.start())
+    await postResult({ source: 'm365-oauth', ok: false, error: 'connect_failed' })
+    expect(toastError).toHaveBeenCalledWith('Microsoft 계정을 연결하지 못했습니다. 다시 시도해 주세요.')
+    expect(invalidate).not.toHaveBeenCalled()
+    expect(result.current.phase).toBe('idle')
+  })
+
+  test('결과 없이 팝업이 닫히면 토스트 없이 idle 로 돌아간다', async () => {
+    startApi()
+    const popup = fakePopup()
+    vi.spyOn(window, 'open').mockReturnValue(popup as unknown as Window)
+    const { result } = setup()
+    act(() => result.current.start())
+    popup.closed = true
+    await waitFor(() => expect(result.current.phase).toBe('idle'), { timeout: 3000 })
+    expect(toastError).not.toHaveBeenCalled()
+  })
+})
+
+describe('m365ViewerSource', () => {
+  test('fetchConverted 는 꼬리 ?start=true 를 떼고 PDF 를 받는다', async () => {
+    let search = ''
+    server.use(
+      http.get('/api/v1/drive/m365/drives/d1/items/i1/content', ({ request }) => {
+        search = new URL(request.url).search
+        return new HttpResponse(new Blob(['%PDF-1.4']), { status: 200 })
+      }),
+    )
+    const res = await m365ViewerSource.fetchConverted('/api/v1/drive/m365/drives/d1/items/i1/content?accountId=7&format=pdf?start=true')
+    expect(res.status).toBe(200)
+    expect(search).toBe('?accountId=7&format=pdf')
+  })
+
+  test('fetchConverted 는 실패를 { status: "error" } 로 돌린다', async () => {
+    server.use(
+      http.get('/api/v1/drive/m365/drives/d1/items/i1/content', () => HttpResponse.json({ message: 'x' }, { status: 500 })),
+    )
+    const res = await m365ViewerSource.fetchConverted('/api/v1/drive/m365/drives/d1/items/i1/content?accountId=7&format=pdf')
+    expect(res).toEqual({ status: 'error' })
+  })
+
+  test('download 는 Content-Disposition 의 원래 이름으로 저장한다', async () => {
+    let search = ''
+    server.use(
+      http.get('/api/v1/drive/m365/drives/d1/items/i1/content', ({ request }) => {
+        search = new URL(request.url).search
+        return new HttpResponse(new Blob(['x']), {
+          status: 200,
+          headers: { 'Content-Disposition': "attachment; filename*=UTF-8''%EB%B3%B4%EA%B3%A0%EC%84%9C.docx" },
+        })
+      }),
+    )
+    await m365ViewerSource.download?.({
+      name: 'fallback.docx',
+      downloadPath: m365ContentPath('d1', 'i1', 7, 'download'),
+    } as ViewerItem)
+    expect(search).toContain('download=true')
+    expect(downloadBlob).toHaveBeenCalledWith('보고서.docx', expect.any(Blob))
+  })
+})

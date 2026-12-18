@@ -159,6 +159,68 @@ describe('titleSyncReducer — 실패·되돌림', () => {
     expect(needsTitleSave(s, '회의록')).toBe(false)
     expect(titleSyncReducer(s, { type: 'remote', title: '남이 바꾼 제목', now: 1 }).local).toBe('남이 바꾼 제목')
   })
+
+  it('saveError 는 실패 문구를 담고 change 는 지운다', () => {
+    const failed = run('회의록', { type: 'focus' }, { type: 'change', title: 'a'.repeat(300) }, { type: 'saveError', message: '최대 255까지 입력할 수 있습니다' })
+    expect(failed.saveError).toBe('최대 255까지 입력할 수 있습니다')
+    expect(titleSyncReducer(failed, { type: 'change', title: '짧은 제목' }).saveError).toBeNull()
+  })
+
+  it('settled(성공) 는 saveError 를 지운다', () => {
+    const failed = run('회의록', { type: 'saveError', message: '실패' })
+    expect(titleSyncReducer(failed, { type: 'settled' }).saveError).toBeNull()
+  })
+
+  it('abandoned 로 입력이 원격 제목으로 되돌면 saveError 가 지워지고, 포커스 중이면 남는다', () => {
+    const blurred = run('회의록', { type: 'saveError', message: '실패' }, { type: 'abandoned' })
+    expect(blurred.saveError).toBeNull()
+    expect(blurred.local).toBe('회의록')
+    const focused = run('회의록', { type: 'focus' }, { type: 'change', title: 'x'.repeat(300) }, { type: 'saveError', message: '실패' }, { type: 'abandoned' })
+    expect(focused.saveError).toBe('실패')
+  })
+
+  it('포커스 중 실패한 뒤 blur 로 입력이 원격 제목으로 되돌면 saveError 가 지워진다', () => {
+    // 400 포기(abandoned)는 포커스 중이라 실패한 제목과 표시를 남긴다 — blur 로 그 제목이 사라지면 표시도 사라져야 한다(WP-2951).
+    const s = run(
+      '회의록',
+      { type: 'focus' },
+      { type: 'change', title: 'x'.repeat(300) },
+      { type: 'saveError', message: '실패' },
+      { type: 'abandoned' },
+      { type: 'blur' },
+    )
+    expect(s.local).toBe('회의록')
+    expect(s.saveError).toBeNull()
+  })
+
+  it('다른 사람 제목이 와 실패한 제목이 입력에서 밀려나면 saveError 가 지워진다', () => {
+    // 흐름: B 저장 성공 → 300자 A 입력·blur → 400 포기(보낸 기록 메아리로 A 가 입력에 남음·표시 유지) → 남이 제목 C 로 변경.
+    // C 가 오면 settle 이 A 를 밀어내고(local === remote) — 「실패한 제목이 사라졌으면 표시도 지우고」 규칙이 적용된다(WP-2951).
+    const abandoned = run(
+      '회의록',
+      { type: 'focus' },
+      { type: 'change', title: '남이 본 내 제목' },
+      { type: 'sent', title: '남이 본 내 제목', now: 0 },
+      { type: 'settled' },
+      { type: 'remote', title: '남이 본 내 제목', now: 1 },
+      { type: 'change', title: 'x'.repeat(300) },
+      { type: 'sent', title: 'x'.repeat(300), now: 2 },
+      { type: 'blur' },
+      { type: 'saveError', message: '실패' },
+      { type: 'abandoned' },
+    )
+    // 밀려나기 전: 실패한 제목 A 가 입력에 남으니 표시도 남는다.
+    expect(abandoned.local).toBe('x'.repeat(300))
+    expect(abandoned.saveError).toBe('실패')
+    const s = titleSyncReducer(abandoned, { type: 'remote', title: '남이 바꾼 제목', now: 3 })
+    expect(s.local).toBe('남이 바꾼 제목')
+    expect(s.saveError).toBeNull()
+  })
+
+  it('failed(재시도 중) 는 saveError 를 유지한다', () => {
+    const s = run('회의록', { type: 'focus' }, { type: 'saveError', message: '실패' }, { type: 'failed' })
+    expect(s.saveError).toBe('실패')
+  })
 })
 
 // 제목 저장 스케줄러 — 일시 실패는 같은 제목을 간격을 두고 다시 보내고, 토스트는 연속 실패에 한 번만.
@@ -166,20 +228,31 @@ describe('createTitleSaver', () => {
   beforeEach(() => vi.useFakeTimers())
   afterEach(() => vi.useRealTimers())
 
+  /** 늦게 성공하는 요청 지연(ms) — 오래된 성공 응답이 최신 실패 뒤에 도착하는 겹친 in-flight 를 만들기 위해(WP-2951). */
+  const SLOW_OK_MS = 1500
+  /** 늦게 실패하는 요청 지연(ms) — 오래된 실패 응답의 도착 시각을 만들기 위해(WP-2951). */
+  const SLOW_FAIL_MS = 5000
+
+  /** send 결과를 호출마다 정해 주는 가짜 저장 — setup·setupSynced 가 함께 쓴다. */
+  function fakeSend(results: ('ok' | 'fail' | 'slow-fail' | 'slow-ok' | 'forbidden')[], sent: string[]) {
+    return (title: string): Promise<unknown> => {
+      sent.push(title)
+      const r = results.shift() ?? 'ok'
+      if (r === 'ok') return Promise.resolve()
+      if (r === 'slow-ok') return new Promise((resolve) => setTimeout(resolve, SLOW_OK_MS))
+      if (r === 'slow-fail') return new Promise((_, reject) => setTimeout(() => reject(new Error('timeout')), SLOW_FAIL_MS))
+      return Promise.reject(r === 'forbidden' ? { response: { status: 403 } } : new Error('network'))
+    }
+  }
+
   /** send 결과를 호출마다 정해 주는 가짜 저장 + 리듀서 연결 기록. */
-  function setup(results: ('ok' | 'fail' | 'slow-fail' | 'forbidden')[]) {
+  function setup(results: Parameters<typeof fakeSend>[0]) {
     const sent: string[] = []
     const events: string[] = []
     const errors: unknown[] = []
     const saver = createTitleSaver({
       debounceMs: 400,
-      send: (title) => {
-        sent.push(title)
-        const r = results.shift() ?? 'ok'
-        if (r === 'ok') return Promise.resolve()
-        if (r === 'slow-fail') return new Promise((_, reject) => setTimeout(() => reject(new Error('timeout')), 5000))
-        return Promise.reject(r === 'forbidden' ? { response: { status: 403 } } : new Error('network'))
-      },
+      send: fakeSend(results, sent),
       onSent: (t) => events.push(`sent:${t}`),
       onSettled: () => events.push('settled'),
       onFailed: () => events.push('failed'),
@@ -187,6 +260,33 @@ describe('createTitleSaver', () => {
       onError: (e) => errors.push(e),
     })
     return { saver, sent, events, errors }
+  }
+
+  /**
+   * 리듀서에 실제로 디스패치하는 harness — WikiEditor 처럼 saver 콜백이 제목 아래 실패 표시(saveError)까지
+   * 이어지는 것을 함께 본다(WP-2951). stale 인자도 WikiEditor 와 같은 규칙으로 쓴다: 알림은 오래된 실패도 받고,
+   * 표시(saveError)는 현재 시도의 실패만 세운다.
+   */
+  function setupSynced(results: Parameters<typeof fakeSend>[0]) {
+    let state = initTitleSync('회의록')
+    const errors: unknown[] = []
+    const sent: string[] = []
+    const dispatch = (a: TitleSyncAction) => {
+      state = titleSyncReducer(state, a)
+    }
+    const saver = createTitleSaver({
+      debounceMs: 400,
+      send: fakeSend(results, sent),
+      onSent: (t) => dispatch({ type: 'sent', title: t, now: Date.now() }),
+      onSettled: (stale) => dispatch({ type: 'settled', stale }),
+      onFailed: () => dispatch({ type: 'failed' }),
+      onAbandoned: () => dispatch({ type: 'abandoned' }),
+      onError: (e, stale) => {
+        errors.push(e)
+        if (!stale) dispatch({ type: 'saveError', message: '실패' })
+      },
+    })
+    return { saver, errors, sent, dispatch, state: () => state }
   }
 
   it('디바운스 뒤 보낸다', async () => {
@@ -213,6 +313,87 @@ describe('createTitleSaver', () => {
     expect(errors).toHaveLength(1)
     await vi.advanceTimersByTimeAsync(60_000)
     expect(sent).toHaveLength(3)
+  })
+
+  it('새 입력 뒤 실패는 다시 알리고, 그 제목의 자동 재시도는 다시 알리지 않는다', async () => {
+    // send 가 항상 실패하는 deps 로 만든 뒤: schedule('A') → flush → onError 1회,
+    // 같은 A 로 재시도 2번 → onError 는 여전히 1회. 이어서 schedule('B') → flush → onError 2회.
+    const { saver, errors } = setup(Array(20).fill('fail'))
+    saver.schedule('A')
+    saver.flush()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(errors).toHaveLength(1)
+    // 같은 제목 A 로 1s·2s 백오프 재시도가 두 번 더 돈다.
+    await vi.advanceTimersByTimeAsync(3000)
+    expect(errors).toHaveLength(1)
+    // 새 입력 B 는 새 시도 — 그 실패부터 다시 알린다.
+    saver.schedule('B')
+    saver.flush()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(errors).toHaveLength(2)
+  })
+
+  it('성공 뒤 다시 실패하면 다시 알린다', async () => {
+    // fail → ok → fail: 첫 실패로 게이트가 닫힌 뒤, 겹쳐 보낸 같은 제목의 성공이 게이트를 다시 열어야
+    // 이어지는 재시도 실패가 다시 울린다. 성공 리셋이 없으면 첫 실패의 게이트가 그대로 남아 셋째는 조용해진다.
+    const { saver, errors } = setup(['fail', 'ok', 'fail'])
+    saver.schedule('제목')
+    saver.flush()
+    // 인플라이트 중 같은 제목을 한 번 더 보낸다 — 응답 대기 중엔 needsTitleSave 가 참이라 실제로도 이어진다.
+    saver.schedule('제목')
+    saver.flush()
+    // 실패1(게이트 닫힘·재시도 예약) → 성공2(게이트 리셋) 순으로 처리된다.
+    await vi.advanceTimersByTimeAsync(0)
+    expect(errors).toHaveLength(1)
+    // 1s 뒤 재시도3 이 실패한다 — 성공이 게이트를 열었으므로 다시 알려야 한다.
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(errors).toHaveLength(2)
+  })
+
+  it('인플라이트 옛 제목의 실패가 새 입력의 게이트를 소비하지 않는다 — 이어지는 새 시도의 실패도 다시 알린다(WP-2951)', async () => {
+    // 흐름: A 인플라이트 중 schedule('B') 가 게이트를 연다 → A 가 먼저 실패해도 그 실패는 게이트를 닫지 않아야
+    // 이어지는 B 자체의 실패가 다시 알린다. 예전엔 A 의 실패가 게이트를 먹어 B 는 조용히 실패했다(스펙 목표 1 위반).
+    const { saver, errors } = setup(['slow-fail', 'slow-fail'])
+    saver.schedule('A')
+    saver.flush() // 디바운스 없이 바로 보내 A 를 인플라이트 로 만든다
+    saver.schedule('B') // 새 입력 — 게이트 리셋 + 디바운스 예약(A 는 여전히 대기 중)
+    await vi.advanceTimersByTimeAsync(400) // B 전송
+    await vi.advanceTimersByTimeAsync(4600) // t=5000: 옛 제목 A 의 실패 도착
+    expect(errors).toHaveLength(1)
+    await vi.advanceTimersByTimeAsync(400) // t=5400: 새 시도 B 의 실패 — 게이트가 남아 있으면 여기서 놓친다
+    expect(errors).toHaveLength(2)
+  })
+
+  it('오래된 요청의 늦은 성공도 최신 실패의 표시(saveError)를 지우지 않는다(WP-2951)', async () => {
+    // A·B 가 겹쳐 인플라이트 인 상태에서 B(400·영구) 실패로 표시가 선 뒤, 느린 A 의 성공 응답이 뒤에 도착해도
+    // 입력에 남은 실패한 제목 B 아래 안내가 사라지지 않아야 한다(스펙 목표 2).
+    const { saver, dispatch, state } = setupSynced(['slow-ok', 'forbidden'])
+    dispatch({ type: 'focus' })
+    dispatch({ type: 'change', title: 'A' })
+    saver.schedule('A')
+    saver.flush() // A 인플라이트(1.5s 뒤 성공)
+    dispatch({ type: 'change', title: 'B' })
+    saver.schedule('B')
+    await vi.advanceTimersByTimeAsync(400) // B 전송 → 403 포기 → 표시
+    expect(state().saveError).toBe('실패')
+    await vi.advanceTimersByTimeAsync(2000) // 늦은 A 성공 도착
+    expect(state().saveError).toBe('실패') // 오래된 완료가 최신 실패 표시를 지우면 안 된다
+  })
+
+  it('오래된 요청의 늦은 실패도 최신 실패의 표시(saveError)를 지우지 않는다(WP-2951)', async () => {
+    // 같은 겹친 in-flight 에서 오래된 A 가 실패로 끝나는 쪽 — 성공·실패 어느 쪽이든 오래된 완료는 표시를 지우지 않는다.
+    const { saver, errors, dispatch, state } = setupSynced(['slow-fail', 'forbidden'])
+    dispatch({ type: 'focus' })
+    dispatch({ type: 'change', title: 'A' })
+    saver.schedule('A')
+    saver.flush() // A 인플라이트(5s 뒤 실패)
+    dispatch({ type: 'change', title: 'B' })
+    saver.schedule('B')
+    await vi.advanceTimersByTimeAsync(400) // B 전송 → 403 포기 → 표시
+    expect(state().saveError).toBe('실패')
+    await vi.advanceTimersByTimeAsync(6000) // 늦은 A 실패 도착
+    expect(errors).toHaveLength(1) // 게이트는 B 가 이미 소비 — 오래된 실패는 알림만 더하지 않는다
+    expect(state().saveError).toBe('실패')
   })
 
   it('재시도는 상한(30s 간격·횟수)이 있고, 멈춘 뒤에도 blur·언마운트(flush) 때 다시 보낸다', async () => {

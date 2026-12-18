@@ -14,7 +14,7 @@ import type { IssueResponse } from '@/types/issue'
 
 import { createIssue, createIssueSearchResponse } from '../../../e2e/factories/issue.factory'
 import { makeEpicType, makeTaskType, systemTypes } from '../../../e2e/factories/issueType.factory'
-import { createProject } from '../../../e2e/factories/project.factory'
+import { createMember, createProject } from '../../../e2e/factories/project.factory'
 import { statusFieldsOf } from '../../../e2e/factories/projectStatus.factory'
 
 mockViewport()
@@ -29,8 +29,17 @@ const DONE1 = createIssue({ id: 31, number: 31, projectKey: KEY, title: '영수�
  * 프로젝트·메타·이슈 응답. 보드는 컬럼별 쿼리(statusId)라 그 상태(시드 id → 범주) 이슈만 돌려준다 — E2E board.spec 의 mock 과 같다.
  * queries 에는 이슈 목록 요청의 쿼리 문자열을 모은다.
  */
-function handlers({ issues = [TODO1, TODO2, PROG, DONE1], type = 'TEAM' as 'TEAM' | 'PERSONAL', queries = [] as URLSearchParams[] } = {}) {
+function handlers({
+  issues = [TODO1, TODO2, PROG, DONE1],
+  type = 'TEAM' as 'TEAM' | 'PERSONAL',
+  queries = [] as URLSearchParams[],
+  members = undefined as unknown[] | undefined,
+  statuses = undefined as unknown[] | undefined,
+} = {}) {
   return [
+    // 멤버·상태 목록 — 주어졌을 때만 깐다(없으면 셸 기본: 멤버 없음, 시드 4상태).
+    ...(members ? [http.get(`/api/v1/projects/${KEY}/members`, () => HttpResponse.json(members))] : []),
+    ...(statuses ? [http.get(`/api/v1/projects/${KEY}/statuses`, () => HttpResponse.json(statuses))] : []),
     http.get(`/api/v1/projects/${KEY}`, () => HttpResponse.json(createProject({ key: KEY, type, viewerIsMember: true }))),
     http.get(`/api/v1/projects/${KEY}/types`, () => HttpResponse.json(systemTypes())),
     http.get(`/api/v1/projects/${KEY}/issues`, ({ request }) => {
@@ -105,17 +114,40 @@ test('우선순위 그룹 보드도 상태 탭 — 탭 건수와 탭 안 그룹 
   const lo = createIssue({ id: 62, number: 62, projectKey: KEY, title: '낮음 할 일', type: makeTaskType(), status: 'TODO', priority: 'LOW' })
   openBoard(`/projects/${KEY}?view=board&group=priority&boardTab=1`, handlers({ issues: [hi, lo, PROG] }))
   expect(await screen.findByTestId('board-group-1-HIGH')).toHaveTextContent('높음 할 일')
+  expect(screen.getByRole('heading', { level: 2, name: /높음/ })).toBeInTheDocument()
   expect(screen.getByTestId('board-group-1-LOW')).toHaveTextContent('낮음 할 일')
   await waitFor(() => expect(screen.getByTestId('board-tab-count-1')).toHaveTextContent('2'))
   expect(screen.queryByTestId('issue-card-1047')).not.toBeInTheDocument()
 })
 
-test('개인 프로젝트 보드는 탭 3개(취소 없음)이고 상태 편집 ⋯·범주 색 띠가 없다', async () => {
+test('개인 프로젝트 보드는 주인이 아니면 탭 3개(취소 없음)이고 상태 편집 ⋯·범주 색 띠가 없다', async () => {
   openBoard(`/projects/${KEY}?view=board`, handlers({ type: 'PERSONAL' }))
   expect(await screen.findByTestId('board-tab-1')).toBeInTheDocument()
   expect(tab(3)).toBeInTheDocument()
   expect(screen.queryByTestId('board-tab-4')).not.toBeInTheDocument()
   expect(screen.queryByTestId('board-tab-menu')).not.toBeInTheDocument()
+  expect(screen.queryByTestId('board-tab-band-1')).not.toBeInTheDocument()
+})
+
+// WP-2971: 주인(OWNER 멤버 행)이면 개인 보드에도 탭 ⋯ 가 보이고, 새 상태는 새 탭이 된다. 범주 띠·취소 탭은 그대로 없다.
+test('개인 프로젝트 보드 주인은 탭 ⋯ 가 보이고 새 상태 탭이 생기며, 범주 띠·취소 탭은 없다', async () => {
+  openBoard(
+    `/projects/${KEY}?view=board`,
+    handlers({
+      type: 'PERSONAL',
+      members: [createMember({ userId: 1, role: 'OWNER' })],
+      statuses: [
+        { id: 1, name: '할 일', category: 'TODO', position: 0, color: 'GRAY' },
+        { id: 2, name: '진행 중', category: 'IN_PROGRESS', position: 1, color: 'BLUE' },
+        { id: 5, name: '검토 대기', category: 'IN_PROGRESS', position: 2, color: 'PURPLE' },
+        { id: 3, name: '완료', category: 'DONE', position: 3, color: 'GREEN' },
+        { id: 4, name: '취소', category: 'CANCELED', position: 4, color: 'GRAY' },
+      ],
+    }),
+  )
+  expect(await screen.findByTestId('board-tab-5')).toHaveTextContent('검토 대기')
+  expect(await screen.findByTestId('board-tab-menu')).toBeInTheDocument()
+  expect(screen.queryByTestId('board-tab-4')).not.toBeInTheDocument()
   expect(screen.queryByTestId('board-tab-band-1')).not.toBeInTheDocument()
 })
 

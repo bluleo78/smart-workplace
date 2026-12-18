@@ -441,6 +441,20 @@ public class MailTodoSuggestionRecord extends UpdatableRecordImpl<MailTodoSugges
         return (Long) get(28);
     }
 
+    /**
+     * Setter for <code>public.mail_todo_suggestion.reopened_at</code>.
+     */
+    public void setReopenedAt(OffsetDateTime value) {
+        set(29, value);
+    }
+
+    /**
+     * Getter for <code>public.mail_todo_suggestion.reopened_at</code>.
+     */
+    public OffsetDateTime getReopenedAt() {
+        return (OffsetDateTime) get(29);
+    }
+
     // -------------------------------------------------------------------------
     // Primary key information
     // -------------------------------------------------------------------------
@@ -464,7 +478,7 @@ public class MailTodoSuggestionRecord extends UpdatableRecordImpl<MailTodoSugges
     /**
      * Create a detached, initialised MailTodoSuggestionRecord
      */
-    public MailTodoSuggestionRecord(Long id, Long tenantId, Long userId, Long emailMessageId, String threadKey, String kind, String status, String title, LocalDate dueDate, String evidence, Long issueId, OffsetDateTime createdAt, OffsetDateTime updatedAt, OffsetDateTime decidedAt, Long replyCheckedMessageId, OffsetDateTime waitSince, OffsetDateTime delayedAt, OffsetDateTime autoCompletedAt, Long autoCompleteMessageId, String autoCompleteExcerpt, Long autoClosePrevStatusId, Long autoCloseDoneStatusId, OffsetDateTime answeredAt, Integer replyCheckFailures, String likelyDoneKind, OffsetDateTime likelyDoneAt, Long likelyDoneMessageId, String likelyDoneExcerpt, Long mineCheckedMessageId) {
+    public MailTodoSuggestionRecord(Long id, Long tenantId, Long userId, Long emailMessageId, String threadKey, String kind, String status, String title, LocalDate dueDate, String evidence, Long issueId, OffsetDateTime createdAt, OffsetDateTime updatedAt, OffsetDateTime decidedAt, Long replyCheckedMessageId, OffsetDateTime waitSince, OffsetDateTime delayedAt, OffsetDateTime autoCompletedAt, Long autoCompleteMessageId, String autoCompleteExcerpt, Long autoClosePrevStatusId, Long autoCloseDoneStatusId, OffsetDateTime answeredAt, Integer replyCheckFailures, String likelyDoneKind, OffsetDateTime likelyDoneAt, Long likelyDoneMessageId, String likelyDoneExcerpt, Long mineCheckedMessageId, OffsetDateTime reopenedAt) {
         super(MailTodoSuggestion.MAIL_TODO_SUGGESTION);
 
         setId(id);
@@ -496,6 +510,7 @@ public class MailTodoSuggestionRecord extends UpdatableRecordImpl<MailTodoSugges
         setLikelyDoneMessageId(likelyDoneMessageId);
         setLikelyDoneExcerpt(likelyDoneExcerpt);
         setMineCheckedMessageId(mineCheckedMessageId);
+        setReopenedAt(reopenedAt);
         resetTouchedOnNotNull();
     }
 }

@@ -57,7 +57,7 @@ function HistoryBody({ space, scrollRoot }: { space: SharedMemorySpace; scrollRo
       isUndoing={isUndoing}
       scrollRoot={scrollRoot}
       testIdPrefix={TEST_ID_PREFIX}
-      empty={<p className="py-2 text-sm text-muted-foreground">최근 90일 동안 바뀐 내용이 없어요.</p>}
+      empty={<p className="py-2 text-sm text-muted-foreground">최근 90일 동안 바뀐 내용이 없습니다.</p>}
     />
   );
 }

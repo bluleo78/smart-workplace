@@ -73,6 +73,13 @@ export interface ProjectMemberGroup {
   memberCount: number;
 }
 
+// 새 프로젝트를 만들 때 원본 프로젝트에서 가져올 설정 항목(WP-2975) — 백엔드 ProjectCopyItem enum 과 매칭.
+// 값 목록 하나에서 타입·검증(zod enum)·화면 목록을 모두 끌어내 세 곳이 따로 어긋나지 않게 한다.
+export const PROJECT_COPY_ITEM_VALUES = [
+  'STATUSES', 'ISSUE_TYPES', 'LABELS', 'COMPONENTS', 'FIELDS', 'TEMPLATES', 'MEMBERS', 'WORKFLOWS',
+] as const;
+export type ProjectCopyItem = (typeof PROJECT_COPY_ITEM_VALUES)[number];
+
 export interface CreateProjectRequest {
   // PERSONAL 은 생략(서버가 키 자동 생성). TEAM 은 필수.
   key?: string;
@@ -80,6 +87,10 @@ export interface CreateProjectRequest {
   description?: string;
   // 미지정 시 서버 기본값 TEAM.
   type?: ProjectType;
+  // 설정을 복사해 올 원본 프로젝트 키(WP-2976) — 지정하면 copyItems 도 하나 이상 보낸다. 개인 프로젝트는 쓰지 않는다.
+  sourceKey?: string;
+  // 원본에서 가져올 설정 항목.
+  copyItems?: ProjectCopyItem[];
 }
 
 /** 부분 수정 — 보낸 칸만 바뀐다. 저장소 칸은 빈 문자열이면 지운다(WP-1011). */

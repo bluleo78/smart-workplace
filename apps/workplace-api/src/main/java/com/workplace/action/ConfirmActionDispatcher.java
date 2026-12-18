@@ -216,7 +216,8 @@ public class ConfirmActionDispatcher {
       // 호출자가 OWNER 로 자동 등록되므로 callerId=principal 전달.
       CreateProjectRequest req = mapAndValidate(params, CreateProjectRequest.class);
       return new PreparedAction(
-          () -> projectService.validateCreatable(req), () -> projectService.create(callerId, req));
+          () -> projectService.validateCreatable(callerId, req),
+          () -> projectService.create(callerId, req));
     }
     if ("project.delete_project".equals(actionType)) {
       requireOnly(params, "key"); // #856: 모르는 필드를 조용히 버리지 않는다(#852)

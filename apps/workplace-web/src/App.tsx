@@ -94,6 +94,13 @@ const DriveSharedWithMeView = lazy(() =>
 const DriveStarredView = lazy(() =>
   import('./pages/drive/DriveStarredView').then((m) => ({ default: m.DriveStarredView })),
 )
+// WP-2992: Microsoft 365 — SharePoint·Teams 문서 라이브러리 화면.
+const DriveM365LibraryView = lazy(() =>
+  import('./pages/drive/DriveM365LibraryView').then((m) => ({ default: m.DriveM365LibraryView })),
+)
+const DriveM365FileLink = lazy(() =>
+  import('./pages/drive/DriveM365FileLink').then((m) => ({ default: m.DriveM365FileLink })),
+)
 // WP-1699: 최근 — 내가 열거나 올린 파일 목록.
 const DriveRecentView = lazy(() =>
   import('./pages/drive/DriveRecentView').then((m) => ({ default: m.DriveRecentView })),
@@ -372,6 +379,10 @@ export default function App() {
                   {/* WP-1539: 공유받은 항목 — 사내 공유 링크로 연 파일을 다시 찾는다 */}
                   <Route path="drive/shared" element={<DriveSharedWithMeView />} />
                   <Route path="drive/shared/:shareLinkId" element={<DriveSharedFolderView />} />
+                  {/* WP-2992: Microsoft 365 — SharePoint·Teams 문서 라이브러리를 읽기 전용으로 */}
+                  <Route path="drive/m365/drives/:driveId" element={<DriveM365LibraryView />} />
+                  <Route path="drive/m365/drives/:driveId/items/:itemId" element={<DriveM365LibraryView />} />
+                  <Route path="drive/m365/drives/:driveId/files/:itemId" element={<DriveM365FileLink />} />
                 </Route>
 
                 {/* 노트 알림 입구(WP-579) — 갈 곳을 정해 바로 넘기므로 노트 사이드바(모듈 레이아웃) 밖에 둔다. */}

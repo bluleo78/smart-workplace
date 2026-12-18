@@ -11,6 +11,8 @@
 //     같은 HOME 에 다른 칸(gw-drivers 의 살아 있는 pid)이 돌면 둔다(WP-2913 리뷰).
 //   - 신원·키: AI 키는 mcp_config.json 파일에만 둔다 — agy 프로세스의 환경 변수·명령줄·이 구동기의 로그에는 없다.
 //     키 설정 파일·키 저장소에 닿는 도구 호출은 PreToolUse hook(guard.mjs)이 막는다.
+//   - 회차 감독(WP-3005): 도구 호출 단계(step_update 의 tool)를 turn.observe 에 알린다 — 명령 인자를 믿고 읽을 수 없어 같은 명령 반복은 세지 않고,
+//     시간 상한이면 뼈대가 회차를 끊는다. 다음 회차는 turn.fresh 로 저장한 대화를 버리고 새 대화(--conversation 없음)로 시작한다.
 //   - 깨우기·none 확인은 공용 뼈대가 한다(알림 감시, gw-wake-check, checkStop).
 // 환경: GENIA_WORKS_MCP_URL(없으면 운영), GENIA_WORKS_TENANT, GENIA_WORKS_AGENT_DIR(start-agent 칸), GENIA_WORKS_MODEL(agy --model),
 //       GW_AGY(테스트용 agy 경로).
@@ -21,7 +23,7 @@ import { join } from 'node:path'
 import { createInterface } from 'node:readline'
 import { runExternalDriver } from '../genia/external-driver.mjs'
 import { shellQuote } from '../genia/loop.js'
-import { agyArgs, conversationIdFrom, hooksJson, mcpConfigJson, mcpConfigWithoutServer, nextConversation, parseEvent, progressSummaryFrom, registerDriver, responseFrom, unregisterDriver, writePrivateFile } from './lib.mjs'
+import { agyArgs, conversationIdFrom, hooksJson, mcpConfigJson, mcpConfigWithoutServer, nextConversation, parseEvent, progressSummaryFrom, registerDriver, responseFrom, turnEventOf, unregisterDriver, writePrivateFile } from './lib.mjs'
 
 runExternalDriver({
   name: 'agy',
@@ -79,8 +81,10 @@ runExternalDriver({
       }
     }
     return {
-      run(loopArgs, key) {
+      run(loopArgs, key, turn) {
         writeConfig(key)
+        // 직전 회차를 구동기가 끊었으면(헛돌던 대화) 그 대화를 이어 받지 않는다 — argv 를 만들기 전에 버려야 --conversation 이 안 붙는다.
+        if (turn?.fresh) conversation = undefined
         const argv = agyArgs({ conversation, model: process.env.GENIA_WORKS_MODEL, prompt: prompt(loopArgs) })
         log(conversation ? `work-loop 부름(대화 ${conversation} 이어서)` : 'work-loop 부름(새 대화)')
         log('Antigravity 회차 시작 — 진행 상황을 기다립니다')
@@ -88,7 +92,7 @@ runExternalDriver({
         // 찾은 뒤에도 끝까지 읽어 버린다(읽기를 멈추면 파이프가 차서 agy 가 멈춘다).
         let id
         let response = ''
-        const child = spawn(process.env.GW_AGY || 'agy', argv, { env: env({}), stdio: ['ignore', 'pipe', 'inherit'] })
+        const child = spawn(process.env.GW_AGY || 'agy', argv, { env: env({}), stdio: ['ignore', 'pipe', 'inherit'], detached: true })
         createInterface({ input: child.stdout }).on('line', (line) => {
           const event = parseEvent(line)
           if (!event) return // JSON 이 아닌 줄(경고 등)은 건너뛴다.
@@ -96,6 +100,9 @@ runExternalDriver({
           response = responseFrom(event) ?? response
           const summary = progressSummaryFrom(event)
           if (summary) log(summary)
+          // 도구 호출은 종류만 회차 감독에 알린다(인자는 읽지 않는다) — 시간 상한을 넘기면 뼈대가 회차를 끊는다.
+          const ev = turnEventOf(event)
+          if (ev) turn?.observe(ev)
         })
         return {
           child,

@@ -370,7 +370,7 @@ export const RECURRING_RUN_TOOLS: readonly string[] = [
   // 캘린더
   'list_events', 'get_event',
   // 메일
-  'list_mail_accounts', 'list_mail', 'get_mail', 'get_mail_summary',
+  'list_mail_accounts', 'list_mail', 'get_mail', 'get_mail_conversation', 'get_mail_summary', // WP-2981: 같은 대화의 메일 묶어 읽기
   // 연락처·사용자 그룹·구성원
   'list_contacts', 'get_external_contact', 'get_contact_facets', 'list_user_groups', 'get_user_group',
   'search_members', 'get_member', 'get_member_contact',
@@ -390,7 +390,7 @@ export const RECURRING_RUN_TOOLS: readonly string[] = [
  * 뺀 것: unassign_self(담당에서 빠지면 반복이 거둬진다), create_drive_download_link(지켜보는 사람이 없어 10분 링크를 쓸 곳이 없다),
  * 워크플로우 시작·이동·정의 저장(start/move_issue_workflow·update_workflow, WP-2033 — assistant 에만 배선. 이동은 되돌릴 수 없어 지켜보는 사람 없는
  * 반복 회차에서 움직이게 할지는 따로 정한다. 조회 get_issue_workflow·get_workflow·validate_workflow 도 RECURRING_RUN_TOOLS 에 아직 없다),
- * accept_mail_todo·dismiss_mail_todo(WP-2396 — 메일 할 일 제안을 이슈로 담거나 버리는 일은 사용자가 고른 것만 하는 일이라 지켜보는 사람 없는 반복 회차가 담거나 버리지 않게 한다. 버리기는 되돌릴 수도 없다. 조회 list_mail_todos 도 RECURRING_RUN_TOOLS 에 두지 않는다),
+ * accept_mail_todo·complete_mail_todo·dismiss_mail_todo(WP-2396·WP-2973 — 메일 할 일 제안을 이슈로 담거나 완료로 옮기거나 버리는 일은 사용자가 고른 것만 하는 일이라 지켜보는 사람 없는 반복 회차가 담거나 버리지 않게 한다. 버리기는 되돌릴 수도 없다. 조회 list_mail_todos 도 RECURRING_RUN_TOOLS 에 두지 않는다),
  * create_issue_template(WP-2356 — 이슈를 템플릿으로 저장하는 일은 사용자가 요청할 때만 하는 일이고, 지켜보는 사람 없는 반복 회차가 템플릿을 쌓을 이유가 없다),
  * export_issues(WP-2315 — 반복 회차가 드라이브에 파일을 만들 이유가 없고 매 회차 같은 파일이 쌓인다. 대화형 issue-agent 에서만 싣는다).
  */
@@ -471,7 +471,7 @@ export const ASSISTANT_ROUTER_TOOLS: readonly string[] = [
   // 메시징
   'list_channels', 'list_channel_messages', 'list_thread_replies',
   // 메일
-  'list_mail', 'get_mail',
+  'list_mail', 'get_mail', 'get_mail_conversation', // WP-2981: 같은 대화의 메일 묶어 읽기
   // 연락처·사용자 그룹·구성원
   'list_contacts', 'get_external_contact', 'get_contact_facets', 'list_user_groups', 'get_user_group',
   'search_members', 'get_member', 'get_member_contact',
@@ -1458,7 +1458,7 @@ export function buildTools(
       sharedTool('list_thread_replies'),   // #850: 스레드 답글 조회
       sharedTool('add_channel_message'),  // #333 M3: 메시징 쓰기(내부 쓰기 직접 실행)
       sharedTool('list_channels'), // #350: 채널 목록/탐색(q — 이름→channelId 해석)
-      sharedTool('list_mail'), sharedTool('get_mail'), proposeSendMailTool, // #333 M3: 메일 읽기 + 발송 제안
+      sharedTool('list_mail'), sharedTool('get_mail'), sharedTool('get_mail_conversation'), proposeSendMailTool, // #333 M3: 메일 읽기 + 발송 제안
       sharedTool('list_mail_accounts'), sharedTool('sync_mail'), // #333 M4: 메일 계정 목록 + 수동 동기화
       sharedTool('list_contacts'), sharedTool('get_external_contact'), sharedTool('create_external_contact'), sharedTool('update_external_contact'), proposeDeleteContactTool, // #333 M3: 연락처
       // #839: 연락처 facets·즐겨찾기·사용자 그룹. AI Chat 은 요청자 신원으로 호출하므로 개인 그룹·즐겨찾기는 사람의 것이 된다
@@ -1520,8 +1520,9 @@ export function buildTools(
       // WP-1341: 내 메일 분류 바꾸기 — 되돌릴 수 있는 쓰기라 mail-agent 가 직접 실행한다(라우터 목록에는 두지 않는다). 교정 기억은 라우터가 메모리 도구로 남긴다.
       sharedTool('update_mail_category'),
       // WP-2396: 메일 할 일 제안 조회·담기·할 일 아님 — 담기(이슈 생성)는 되돌릴 수 있는 쓰기라 mail-agent 가 직접 실행한다(담당은 요청자 신원으로 자동).
+      // WP-2973: 이미 처리한 제안을 이슈 없이 완료로 옮기는 complete_mail_todo 도 같다(되돌리기는 앱 완료 탭).
       // 할 일 아님은 되돌릴 수 없어 사용자가 명시적으로 요청할 때만 쓰도록 agent.md 가 안내한다. 라우터 목록·RECURRING_RUN_WRITE_TOOLS 에는 두지 않는다.
-      sharedTool('list_mail_todos'), sharedTool('accept_mail_todo'), sharedTool('dismiss_mail_todo'),
+      sharedTool('list_mail_todos'), sharedTool('accept_mail_todo'), sharedTool('complete_mail_todo'), sharedTool('dismiss_mail_todo'),
       buildReadChatAttachmentTool(client, agentId, homeSessionId, imageInput), // WP-234: 메인 AI 채팅 첨부 읽기(세션 바인딩)
       ...buildMemoryTools(client, agentId, homeSessionId), // WP-55: 메모리 도구(라우터 전용 쓰기 예외) — 요청자 신원·이 대화 세션
       buildSharedMemoryTool(client, agentId, homeSessionId), // WP-386: 공용 메모리 직접 요청(라우터 전용 쓰기 예외) — 요청자 신원·이 대화 세션(지금 공간 근거)

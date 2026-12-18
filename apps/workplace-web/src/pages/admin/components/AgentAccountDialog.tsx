@@ -52,14 +52,14 @@ const KINDS: readonly CredentialProvider[] = ['anthropic', 'opencode', 'chatgpt'
 const LABEL_MAX = 80;
 
 /** 수정 창의 OpenAI 호환 키 교체 안내 — 주소는 응답에 없어 다시 받는다. */
-const OPENCODE_REENTER_HINT = '주소는 보안상 다시 받지 않아요. 키를 바꾸려면 주소도 다시 넣어 주세요.';
+const OPENCODE_REENTER_HINT = '주소는 보안상 다시 받지 않습니다. 키를 바꾸려면 주소도 다시 넣어 주세요.';
 
 /**
  * 로그인 계정(ChatGPT·Gen:iA) 안내 — 같은 auth.json 을 두 곳에서 쓰면 갱신 토큰이 1회용이라 한쪽 로그인이 풀린다.
  * Gemini 는 이 규칙이 알려져 있지 않아 경고를 달지 않는다(WP-2902).
  */
 const LOGIN_FILE_WARNING =
-  '내 컴퓨터에서 쓰던 로그인 파일을 그대로 넣지 마세요. 이 계정용으로 새로 로그인한 파일을 넣어야 해요. 같은 로그인을 두 곳에서 쓰면 한쪽이 로그아웃돼요.';
+  '내 컴퓨터에서 쓰던 로그인 파일을 그대로 넣지 마세요. 이 계정용으로 새로 로그인한 파일을 넣어야 합니다. 같은 로그인을 두 곳에서 쓰면 한쪽이 로그아웃됩니다.';
 
 interface Props {
   /** 고칠 계정 — null 이면 추가. */
@@ -332,7 +332,7 @@ export function AgentAccountDialog({ account, onClose }: Props) {
             <div className="flex items-center justify-between gap-2 border-t pt-3">
               <div>
                 <p className="text-sm font-medium">키 교체</p>
-                <p className="text-xs text-muted-foreground">새 키를 넣으면 이 계정을 쓰는 AI가 다음 실행부터 새 키를 써요.</p>
+                <p className="text-xs text-muted-foreground">새 키를 넣으면 이 계정을 쓰는 AI가 다음 실행부터 새 키를 씁니다.</p>
               </div>
               <Button
                 type="button"
@@ -389,7 +389,7 @@ export function AgentAccountDialog({ account, onClose }: Props) {
                     </Button>
                     {probe.isSuccess && (
                       <span className="text-xs text-success" data-testid="agent-account-probe-result">
-                        연결됐어요 · 모델 {probe.data.models.length}개
+                        연결됐습니다 · 모델 {probe.data.models.length}개
                       </span>
                     )}
                     {probe.isError && (
@@ -398,7 +398,7 @@ export function AgentAccountDialog({ account, onClose }: Props) {
                       </span>
                     )}
                   </div>
-                  <p className="text-xs text-muted-foreground">모델은 이 계정을 쓰는 AI마다 AI 상세에서 골라요.</p>
+                  <p className="text-xs text-muted-foreground">모델은 이 계정을 쓰는 AI마다 AI 상세에서 고릅니다.</p>
                 </>
               )}
               {isLoginProvider(kind) && (

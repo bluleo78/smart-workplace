@@ -14,6 +14,7 @@ describe('mail-agent 정의', () => {
     expect(loaded['mail-agent'].tools).toEqual([
       'mcp__workplace__list_mail',
       'mcp__workplace__get_mail',
+      'mcp__workplace__get_mail_conversation', // WP-2981: 같은 대화의 메일 묶어 읽기
       'mcp__workplace__read_file', // WP-358: 메일 첨부 읽기(첫 호출 PENDING)
       // #855: AI 요약·답장 초안(저장·발송 없음)
       'mcp__workplace__get_mail_summary',
@@ -34,6 +35,7 @@ describe('mail-agent 정의', () => {
       // WP-2396: 메일 할 일 제안 조회·담기·할 일 아님
       'mcp__workplace__list_mail_todos',
       'mcp__workplace__accept_mail_todo',
+      'mcp__workplace__complete_mail_todo',
       'mcp__workplace__dismiss_mail_todo',
       // WP-351: 담당자가 프로젝트 멤버인지 미리 확인(get_project.members)
       'mcp__workplace__get_project',
@@ -83,6 +85,13 @@ describe('mail-agent 정의', () => {
     expect(prompt).toContain('alreadySyncing');
     expect(prompt).toContain('`bodyText`');
     expect(prompt).not.toContain('완료 응답만으로');
+  });
+
+  // WP-2981: 같은 대화의 메일을 묶어 읽는 도구 안내(본문은 get_mail 로 따로 읽는다).
+  it('get_mail_conversation 을 같은 대화 흐름이 필요할 때의 도구로 안내한다 (WP-2981)', () => {
+    const prompt = loaded['mail-agent'].prompt;
+    expect(prompt).toContain('get_mail_conversation(messageId)');
+    expect(prompt).toContain('`folderName`');
   });
 
   // WP-358: 메일 첨부는 첫 호출이 PENDING 이라 다시 부르라고 안내한다. 요약·답장 초안은 첨부를 읽지 않는다.

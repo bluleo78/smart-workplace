@@ -331,14 +331,14 @@ describe('AI 위임 작업 빈·실패 상태', () => {
     const { user } = renderAiTasks('/me/ai-tasks', [], createAiTaskCounts())
     const empty = await screen.findByTestId('ai-row-empty')
     expect(empty.querySelector('svg')).not.toBeNull()
-    expect(empty).toHaveTextContent('AI가 진행 중인 작업이 없어요')
-    expect(empty).toHaveTextContent('AI가 작업을 시작한 이슈만 여기에 표시돼요.')
+    expect(empty).toHaveTextContent('AI가 진행 중인 작업이 없습니다')
+    expect(empty).toHaveTextContent('AI가 작업을 시작한 이슈만 여기에 표시됩니다.')
     expect(screen.getByTestId('ai-empty-assign')).toHaveTextContent(/^내 작업에서 AI 배정하기$/)
     expect(screen.queryByTestId('ai-empty-reset')).not.toBeInTheDocument()
 
     await user.click(screen.getByTestId('ai-quick-blocked'))
-    await waitFor(() => expect(screen.getByTestId('ai-row-empty')).toHaveTextContent('조건에 맞는 AI 작업이 없어요'))
-    expect(screen.getByTestId('ai-row-empty')).not.toHaveTextContent('AI가 진행 중인 작업이 없어요')
+    await waitFor(() => expect(screen.getByTestId('ai-row-empty')).toHaveTextContent('조건에 맞는 AI 작업이 없습니다'))
+    expect(screen.getByTestId('ai-row-empty')).not.toHaveTextContent('AI가 진행 중인 작업이 없습니다')
     expect(screen.getByTestId('ai-empty-reset')).toHaveTextContent('필터 지우기') // WP-2086: 라벨 통일
     expect(screen.queryByTestId('ai-empty-assign')).not.toBeInTheDocument()
   })
@@ -353,17 +353,17 @@ describe('AI 위임 작업 빈·실패 상태', () => {
   // facet 만 걸려도 조건 빈 상태, 필터 지우기는 빠른 필터·facet 을 지우고 범위(scope)만 남긴다.
   test('facet 만 걸려도 조건 문구 — 필터 지우기는 빠른 필터·facet 을 지우고 범위는 남긴다', async () => {
     const { user, location } = renderAiTasks('/me/ai-tasks?scope=all&state=BLOCKED&status=DONE&priority=HIGH', [], createAiTaskCounts())
-    expect(await screen.findByTestId('ai-row-empty')).toHaveTextContent('조건에 맞는 AI 작업이 없어요')
+    expect(await screen.findByTestId('ai-row-empty')).toHaveTextContent('조건에 맞는 AI 작업이 없습니다')
     await user.click(screen.getByTestId('ai-empty-reset'))
     await waitFor(() => expect(location()).toBe('/me/ai-tasks?scope=all'))
-    await waitFor(() => expect(screen.getByTestId('ai-row-empty')).toHaveTextContent('AI가 진행 중인 작업이 없어요'))
+    await waitFor(() => expect(screen.getByTestId('ai-row-empty')).toHaveTextContent('AI가 진행 중인 작업이 없습니다'))
     expect(screen.getByTestId('ai-quick-all')).toHaveAttribute('aria-pressed', 'true')
     expect(screen.getByTestId('ai-scope-all')).toHaveAttribute('aria-pressed', 'true')
   })
 
   test('facet(status) 하나만 걸린 주소도 조건 빈 상태와 필터 지우기를 보인다', async () => {
     renderAiTasks('/me/ai-tasks?status=DONE', [], createAiTaskCounts())
-    expect(await screen.findByTestId('ai-row-empty')).toHaveTextContent('조건에 맞는 AI 작업이 없어요')
+    expect(await screen.findByTestId('ai-row-empty')).toHaveTextContent('조건에 맞는 AI 작업이 없습니다')
     expect(screen.getByTestId('ai-empty-reset')).toBeInTheDocument()
   })
 
@@ -372,7 +372,7 @@ describe('AI 위임 작업 빈·실패 상태', () => {
     renderAiTasks('/me/ai-tasks?state=DONE', [], createAiTaskCounts())
     const empty = await screen.findByTestId('ai-row-empty')
     expect(empty).toHaveTextContent('아직 완료된 AI 작업이 없습니다')
-    expect(empty).toHaveTextContent('AI가 작업을 끝내면 여기에 최근 종료순으로 쌓여요.')
+    expect(empty).toHaveTextContent('AI가 작업을 끝내면 여기에 최근 종료순으로 쌓입니다.')
     expect(empty.querySelector('svg')).not.toBeNull()
     expect(screen.queryByTestId('ai-empty-reset')).not.toBeInTheDocument()
     expect(screen.queryByTestId('ai-empty-assign')).not.toBeInTheDocument()
@@ -380,7 +380,7 @@ describe('AI 위임 작업 빈·실패 상태', () => {
 
   test('완료 칩 + facet 0건은 조건 문구와 필터 지우기를 유지한다', async () => {
     renderAiTasks('/me/ai-tasks?state=DONE&priority=HIGH', [], createAiTaskCounts())
-    expect(await screen.findByTestId('ai-row-empty')).toHaveTextContent('조건에 맞는 AI 작업이 없어요')
+    expect(await screen.findByTestId('ai-row-empty')).toHaveTextContent('조건에 맞는 AI 작업이 없습니다')
     expect(screen.getByTestId('ai-empty-reset')).toBeInTheDocument()
   })
 

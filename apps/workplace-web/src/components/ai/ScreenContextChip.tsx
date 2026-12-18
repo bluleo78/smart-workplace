@@ -35,7 +35,7 @@ interface Props {
 export function ScreenContextChip({ context, excluded, onExclude, onRestore }: Props) {
   const label = context ? chipLabel(context) : null;
   // 스크린리더 알림 문구 — 라벨/상태가 바뀔 때만 텍스트가 달라져 aria-live 가 1회 읽는다.
-  const announcement = !label ? '' : excluded ? '화면 정보 빼고 보내요' : `화면 정보: ${label}`;
+  const announcement = !label ? '' : excluded ? '화면 정보 빼고 보냅니다' : `화면 정보: ${label}`;
 
   return (
     <TooltipProvider>
@@ -50,7 +50,7 @@ export function ScreenContextChip({ context, excluded, onExclude, onRestore }: P
           className={`${CHIP_BASE} border-dashed border-border text-muted-foreground`}
         >
           <EyeOff className="h-3 w-3 shrink-0" aria-hidden />
-          <span className="min-w-0 truncate">화면 정보 빼고 보내요</span>
+          <span className="min-w-0 truncate">화면 정보 빼고 보냅니다</span>
           <button
             type="button"
             data-testid="chat-context-restore"
@@ -77,7 +77,7 @@ export function ScreenContextChip({ context, excluded, onExclude, onRestore }: P
             <TooltipTrigger asChild>
               <span tabIndex={0} data-testid="chat-context-label" className={`${FOCUS_RING} min-w-0 truncate rounded`}>
                 {label}
-                <span className="sr-only">, AI에게 함께 전달돼요</span>
+                <span className="sr-only">, AI에게 함께 전달됩니다</span>
               </span>
             </TooltipTrigger>
             <TooltipContent side="top" className={`${TOOLTIP_Z} max-w-xs break-words`}>
@@ -98,7 +98,7 @@ export function ScreenContextChip({ context, excluded, onExclude, onRestore }: P
               </button>
             </TooltipTrigger>
             <TooltipContent side="top" className={TOOLTIP_Z}>
-              이번 질문에만 빼기 · 보낸 뒤 다시 포함돼요
+              이번 질문에만 빼기 · 보낸 뒤 다시 포함됩니다
             </TooltipContent>
           </Tooltip>
         </div>

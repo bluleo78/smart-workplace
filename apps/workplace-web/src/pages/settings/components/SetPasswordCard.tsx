@@ -62,7 +62,7 @@ export function SetPasswordCard({ onDone }: SetPasswordCardProps) {
       // 「비밀번호 변경」 섹션과 같은 도움말 절 — 둘 중 하나만 그려지고 매뉴얼 설명(profile.password)도 같다(WP-1508).
       data-help="profile.password"
       title="비밀번호 설정"
-      description="이 계정은 SSO 로만 로그인해요. 비밀번호를 설정하면 아이디/비밀번호로도 로그인할 수 있어요."
+      description="이 계정은 SSO 로만 로그인합니다. 비밀번호를 설정하면 아이디/비밀번호로도 로그인할 수 있습니다."
     >
       <form onSubmit={form.handleSubmit(onSubmit)} className={cn('space-y-4', settingsFieldClass)}>
         <FormField label="새 비밀번호" htmlFor="set-new-password" error={form.formState.errors.newPassword?.message}>

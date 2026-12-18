@@ -19,7 +19,7 @@ import { type ReactNode, useCallback, useMemo } from 'react';
 
 import { useLatest } from '@/hooks/useLatest';
 
-import { createSkippingKeyboardCoordinates } from './keyboardCoordinates';
+import { createSkippingKeyboardCoordinates, isKeyboardDrag } from './keyboardCoordinates';
 
 /** 낭독 문구 생성 함수 모음 — name 은 줄 이름, position 은 1부터 센 자리. 없으면 기본 문구. */
 export interface SortableAnnouncementTexts {
@@ -37,7 +37,8 @@ const DEFAULT_INSTRUCTIONS = 'Space 키로 항목을 집고, 위아래 방향키
 
 /**
  * 끌어 옮길 수 있는 줄들을 감싸는 틀. rowIds 는 끌 수 있는 줄 id 와 놓을 자리 머리줄·빈 그룹 줄 id(WP-2916)를 화면 순서대로.
- * 놓으면 onMove(activeId, overId) 를 부른다 — 자기 자리·자리 밖이면 부르지 않는다.
+ * 놓으면 onMove(activeId, overId, viaKeyboard) 를 부른다 — 자기 자리·자리 밖이면 부르지 않는다.
+ * viaKeyboard 는 키보드(Space 집기)로 끈 놓기인지다 — 키보드 정지 지점에서만 다른 규칙을 쓰는 화면이 가른다(WP-2961).
  * onDragStart/onDragEnd 는 끌기 시작과 끝(놓기·취소 모두)을 알린다 — 끄는 동안만 보일 놓을 자리(그룹 없음)를 켜고 끄는 데 쓴다.
  */
 export function SortableTable({
@@ -50,7 +51,7 @@ export function SortableTable({
   children,
 }: {
   rowIds: string[];
-  onMove: (activeId: string, overId: string) => void;
+  onMove: (activeId: string, overId: string, viaKeyboard: boolean) => void;
   announcements?: SortableAnnouncementTexts;
   onDragStart?: () => void;
   onDragEnd?: () => void;
@@ -78,10 +79,10 @@ export function SortableTable({
   );
 
   const handleDragEnd = useCallback(
-    ({ active, over }: DragEndEvent) => {
+    ({ active, over, activatorEvent }: DragEndEvent) => {
       onDragEndRef.current?.();
       if (!over || over.id === active.id) return;
-      onMoveRef.current(String(active.id), String(over.id));
+      onMoveRef.current(String(active.id), String(over.id), isKeyboardDrag(activatorEvent));
     },
     [onMoveRef, onDragEndRef],
   );

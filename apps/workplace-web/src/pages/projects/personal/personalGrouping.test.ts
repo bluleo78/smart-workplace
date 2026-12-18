@@ -3,6 +3,7 @@
 import { describe, expect, it } from 'vitest';
 
 import type { IssueResponse } from '@/types/issue';
+import type { ProjectStatus } from '@/types/projectStatus';
 
 import { checklistOrderParams, dueBucketBounds, groupChecklist, sortByPriorityThenDue } from './personalGrouping';
 
@@ -86,6 +87,54 @@ describe('groupChecklist — 마감 기준(그룹 없음)', () => {
       NOW,
     );
     expect(titlesBySection(r).overdue).toEqual(['HH', 'H1', 'H2', 'L', 'LL']);
+  });
+});
+
+describe('groupChecklist — 프로젝트 상태 묶음(WP-2971)', () => {
+  const statuses: ProjectStatus[] = [
+    { id: 1, name: '할 일', category: 'TODO', position: 0 },
+    { id: 2, name: '진행 중', category: 'IN_PROGRESS', position: 1 },
+    { id: 5, name: '검토 대기', category: 'IN_PROGRESS', position: 2 },
+    { id: 3, name: '완료', category: 'DONE', position: 3 },
+    { id: 4, name: '취소', category: 'CANCELED', position: 4 },
+  ];
+  const items = [
+    issue({ id: 1, title: '할일A', status: 'TODO', statusId: 1 }),
+    issue({ id: 2, title: '진행B', status: 'IN_PROGRESS', statusId: 2 }),
+    issue({ id: 3, title: '검토C', status: 'IN_PROGRESS', statusId: 5 }),
+    issue({ id: 4, title: '취소D', status: 'CANCELED', statusId: 4 }),
+  ];
+
+  it('새 상태는 같은 범주여도 자기 묶음이고, 취소 범주 상태는 묶음이 없다', () => {
+    const r = groupChecklist(items, 'status', NOW, statuses);
+    expect(r.sections.map((s) => [s.key, s.label])).toEqual([
+      ['status-1', '할 일'],
+      ['status-2', '진행 중'],
+      ['status-5', '검토 대기'],
+    ]);
+    expect(titlesBySection(r)['status-5']).toEqual(['검토C']);
+  });
+
+  it('이름이 바뀌면 묶음 이름도 바뀐다', () => {
+    const renamed = statuses.map((s) => (s.id === 5 ? { ...s, name: '리뷰 중' } : s));
+    expect(groupChecklist(items, 'status', NOW, renamed).sections.map((s) => s.label)).toContain('리뷰 중');
+  });
+
+  it('상태 목록이 없으면 범주 묶음으로 대신한다', () => {
+    expect(groupChecklist(items, 'status', NOW, undefined).sections.map((s) => s.key)).toEqual(['TODO', 'IN_PROGRESS']);
+    expect(groupChecklist(items, 'status', NOW, []).sections.map((s) => s.key)).toEqual(['TODO', 'IN_PROGRESS']);
+  });
+
+  it('statusId 가 없는 이슈는 상태 묶음 뒤 범주 묶음에 담는다', () => {
+    const r = groupChecklist([...items, issue({ id: 9, title: '무상태', status: 'DONE', statusId: undefined })], 'status', NOW, statuses);
+    expect(r.sections.at(-1)).toMatchObject({ key: 'DONE', items: [expect.objectContaining({ title: '무상태' })] });
+  });
+
+  // 목록이 낡아 모르는 상태(방금 만든 할 일 상태)의 작업은 할 일 범주 자리에 — 「진행 중」·「완료」 묶음 아래로 밀리지 않는다.
+  it('모르는 상태의 작업은 그 범주의 상태 묶음 바로 뒤, 다음 범주 앞에 둔다', () => {
+    const r = groupChecklist([...items, issue({ id: 10, title: '새할일', status: 'TODO', statusId: 99 })], 'status', NOW, statuses);
+    expect(r.sections.map((s) => s.key)).toEqual(['status-1', 'TODO', 'status-2', 'status-5']);
+    expect(titlesBySection(r).TODO).toEqual(['새할일']);
   });
 });
 

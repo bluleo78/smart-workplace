@@ -144,7 +144,6 @@ const DISPLAY_SEED = [
 
 const KODI = { id: 77, username: 'kodi', name: '코디', kind: 'AGENT' as const }
 const HINT = '코디에게 메시지 (Shift+Enter 로 줄바꿈)'
-const HINT_NOTE = '담당 AI 코디 · 멘션 없이도 답합니다'
 
 /**
  * 질문 표시 시나리오 공용 — 질문한 AI(50)의 작업 상태·스레드의 외부 실행 AI 를 테스트가 바꾸고 이슈·스레드 재조회로 반영한다.
@@ -270,7 +269,6 @@ describe('이슈 챗 작성창 안내 (E2E 에서 옮김)', () => {
     const { handlers } = setupDisplay({ externalAgent: KODI })
     const { user } = await openChat(handlers, '배포 전에 확인할 게 있어요. 계속할까요?')
     expect(composerLine()).toHaveAttribute('data-placeholder', HINT)
-    expect(screen.getByTestId('chat-implicit-agent-hint')).toHaveTextContent(HINT_NOTE)
 
     // 드로워는 모달이라 닫고 상세의 담당자 선택기에서 사람 한 명으로 바꾼 뒤 다시 연다 — 변경 성공이 스레드 캐시를 무효화해 새 응답(externalAgent=null)을 받아야 한다.
     await user.keyboard('{Escape}')
@@ -282,14 +280,12 @@ describe('이슈 챗 작성창 안내 (E2E 에서 옮김)', () => {
 
     await user.click(screen.getByTestId('issue-chat-open'))
     await waitFor(() => expect(composerLine()).not.toHaveAttribute('data-placeholder', expect.stringMatching(/에게 메시지/)))
-    expect(screen.queryByTestId('chat-implicit-agent-hint')).not.toBeInTheDocument()
   })
 
   test('열려 있는 작성창은 다시 만들어지지 않고도 스레드 응답이 바뀌면 안내가 바뀐다', async () => {
     const { handlers, events, agentRef } = setupDisplay({ externalAgent: KODI })
     await openChat(handlers, '배포 전에 확인할 게 있어요. 계속할까요?')
     expect(composerLine()).toHaveAttribute('data-placeholder', HINT)
-    expect(screen.getByTestId('chat-implicit-agent-hint')).toHaveTextContent(HINT_NOTE)
 
     // 에디터가 다시 만들어지지 않았음을 증명할 표식 — DOM 요소가 바뀌면 사라진다.
     const editor = screen.getByTestId('chat-composer').querySelector('.ProseMirror')!
@@ -299,7 +295,6 @@ describe('이슈 챗 작성창 안내 (E2E 에서 옮김)', () => {
     agentRef.current = null
     await events.push(resourceChangedFrame({ resource: 'chat-thread', op: 'updated', projectKey: KEY, issueNumber: 1 }))
     await waitFor(() => expect(composerLine()).toHaveAttribute('data-placeholder', '메시지 입력 (Shift+Enter 로 줄바꿈)'))
-    expect(screen.queryByTestId('chat-implicit-agent-hint')).not.toBeInTheDocument()
     expect(screen.getByTestId('chat-composer').querySelector('.ProseMirror')).toHaveAttribute('data-mounted', 'same')
   })
 })

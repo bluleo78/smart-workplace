@@ -1,6 +1,7 @@
 // 로그인 정보 미리 보기(WP-1296·1297·2902) — 관리자가 붙여 넣은 Gen:iA·ChatGPT·Gemini(Antigravity) 로그인 정보(그 프로그램의 로그인 파일 내용)를
 // 브라우저에서 먼저 살펴 「어떤 로그인인지 · 어느 계정인지 · 언제까지인지」를 보여 주고, 다른 프로그램의 파일이면 연결 전에 알린다.
 // 판정 순서는 서버 LoginInfoNormalizer 와 같다 — 자기 모양이 아니면 Gemini → 나머지 순으로 어느 프로그램의 파일인지 알려 준다.
+// macOS 에서는 agy 가 토큰을 키체인에 `go-keyring-base64:<base64 JSON>` 으로 두므로, 그 원문을 붙여 넣어도 서버처럼 풀어 읽는다(WP-3010).
 // 최종 확인·다듬기(다른 공급자 자격 증명·API 키 제거)는 서버가 한다 — 여기서는 값을 보내기 전 사람이 알아볼 수 있게만 한다.
 import { loginFileRule } from '@/lib/agentAccount';
 import { urlBase64ToBytes } from '@/lib/push/keys';
@@ -82,6 +83,35 @@ function checkGemini(v: Record<string, unknown>): LoginInfoCheck {
   return { ok: true, account: null, expiresAt: null };
 }
 
+/** macOS 키체인(go-keyring)에 저장된 원문의 앞붙이 — 뒤에 표준 base64 로 감싼 JSON 이 온다(WP-3010). 서버 LoginInfoNormalizer 와 같다. */
+const KEYRING_PREFIX = 'go-keyring-base64:';
+
+/** ASCII 공백만 — 서버 Java \s 와 같다. JS \s·trim 은 NBSP·BOM 까지 지워 미리 확인만 통과하고 저장이 400 이 될 수 있다(서버 strip 은 NBSP·BOM 을 남긴다). */
+const ASCII_SPACE = /[ \t\n\v\f\r]/g;
+const ASCII_EDGE_SPACE = /^[ \t\n\v\f\r]+|[ \t\n\v\f\r]+$/g;
+
+/** Gemini 가 아닌 값을 Gemini 계정에 넣었을 때의 안내 — 서버 LoginInfoNormalizer.NOT_GEMINI 와 같다. */
+const NOT_GEMINI = 'Gemini 로그인 정보가 아니에요 — agy login 으로 로그인해 주세요.';
+
+/**
+ * 키체인 원문의 앞붙이 뒤 글을 풀어 JSON 글을 꺼낸다 — ASCII 공백(터미널 복사 때 섞인 줄바꿈 등)을 지운 뒤 base64 로 풀고
+ * 엄격한 UTF-8 로 읽는다(서버와 같은 규칙). 풀지 못하면 null — 원인·입력은 어디에도 싣지 않는다.
+ */
+function unwrapKeyring(body: string): string | null {
+  try {
+    const bin = atob(body.replace(ASCII_SPACE, ''));
+    const bytes = Uint8Array.from(bin, (c) => c.charCodeAt(0));
+    // fatal: 잘못된 UTF-8 이면 대체 문자로 얼버무리지 않고 던진다. ignoreBOM: BOM 도 그대로 남겨 서버처럼 JSON 읽기에서 걸러지게 한다
+    const text = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes);
+    return text;
+  } catch {
+    return null;
+  }
+}
+
+/** 로그인 정보를 읽지 못했을 때의 안내 — 서버 LoginInfoNormalizer.UNREADABLE 과 같다. */
+const UNREADABLE = '로그인 정보를 읽지 못했어요 — 파일 내용을 빠짐없이 붙여 넣어 주세요.';
+
 /** 로그인 정보(auth.json) 최대 길이 — 서버 @Size(max = 16384) 와 같다. 넘으면 보내도 400 이라 미리 막는다. */
 export const LOGIN_INFO_MAX = 16384;
 
@@ -93,18 +123,25 @@ export function checkLoginInfo(text: string, provider: LoginProvider): LoginInfo
     const file = loginFileRule(provider).fileName;
     return { ok: false, reason: `로그인 정보가 너무 깁니다 (최대 ${LOGIN_INFO_MAX}자) — ${file} 내용만 넣었는지 확인하세요` };
   }
+  // 앞붙이 확인은 ASCII 공백만 떼고 한다 — 서버 strip 도 BOM·NBSP 를 떼지 않아, 그것이 앞에 붙은 값은 양쪽 모두 키체인 원문으로 보지 않는다(드문 유니코드 공백은 웹이 더 엄격 — 안전한 쪽)
+  const trimmed = text.replace(ASCII_EDGE_SPACE, '');
+  const keyring = trimmed.startsWith(KEYRING_PREFIX);
+  // 키체인 원문은 풀기·JSON 객체 읽기 어느 쪽이 깨져도 gemini 는 「Gemini 아님」, 그 밖은 「읽지 못함」으로 거절한다(서버와 같다)
+  const unreadable: LoginInfoCheck = { ok: false, reason: keyring && provider === 'gemini' ? NOT_GEMINI : UNREADABLE };
+  const json = keyring ? unwrapKeyring(trimmed.slice(KEYRING_PREFIX.length)) : text;
+  if (json === null) return unreadable;
   let v: unknown;
   try {
-    v = JSON.parse(text);
+    v = JSON.parse(json);
   } catch {
-    return { ok: false, reason: '로그인 정보를 읽지 못했어요 — 파일 내용을 빠짐없이 붙여 넣어 주세요.' };
+    return unreadable;
   }
-  if (!isObject(v)) return { ok: false, reason: '로그인 정보를 읽지 못했어요 — 파일 내용을 빠짐없이 붙여 넣어 주세요.' };
+  if (!isObject(v)) return unreadable;
   if (provider === 'gemini') {
     if (looksLikeGemini(v)) return checkGemini(v);
     if (looksLikeChatgpt(v)) return { ok: false, reason: 'ChatGPT 로그인 정보예요 — Gemini 로그인 정보를 넣어 주세요.' };
     if (looksLikeGenia(v)) return { ok: false, reason: 'Gen:iA 로그인 정보예요 — Gemini 로그인 정보를 넣어 주세요.' };
-    return { ok: false, reason: 'Gemini 로그인 정보가 아니에요 — agy login 으로 로그인해 주세요.' };
+    return { ok: false, reason: NOT_GEMINI };
   }
   if (provider === 'chatgpt') {
     if (looksLikeChatgpt(v)) return checkChatgpt(v);

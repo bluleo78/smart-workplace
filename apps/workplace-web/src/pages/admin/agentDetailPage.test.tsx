@@ -410,7 +410,7 @@ describe('Works 실행 AI — 시작 막힘·접속 키 교체 시각', () => {
     const dialog = await screen.findByRole('alertdialog')
     expect(dialog).toHaveTextContent('지금 재시작할까요?')
     expect(dialog).toHaveTextContent('HR-2, WP-1')
-    expect(dialog).toHaveTextContent('이어 받아요')
+    expect(dialog).toHaveTextContent('이어 받습니다')
   })
 
   // 확인 창 게이트(WP-2018) — 하던 일이 있는 AI(작업 중·차단됨, 실패 포함)는 재시작 전에 확인을 거치고,
@@ -423,7 +423,7 @@ describe('Works 실행 AI — 시작 막힘·접속 키 교체 시각', () => {
     const dialog = await screen.findByRole('alertdialog')
     expect(dialog).toHaveTextContent('지금 재시작할까요?')
     // 리뷰 후속(WP-2018) — 가장 흔한 작업 중 문구가 제대로 나와야, 차단됨·시작 실패가 「아닌」 쪽으로 검증된다.
-    expect(dialog).toHaveTextContent('처리하고 있어요')
+    expect(dialog).toHaveTextContent('처리하고 있습니다')
     await user.click(within(dialog).getByRole('button', { name: '취소' }))
     await waitFor(() => expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument())
     expect(calls.actions).toEqual([])
@@ -438,8 +438,8 @@ describe('Works 실행 AI — 시작 막힘·접속 키 교체 시각', () => {
     expect(dialog).toHaveTextContent('지금 재시작할까요?')
     expect(dialog).toHaveTextContent('WP-1234')
     // 리뷰 후속(WP-2018) — 차단됨은 「사람의 답 대기」로, 작업 중 문구와 나눠 보인다.
-    expect(dialog).toHaveTextContent('사람의 답을 기다리고 있어요')
-    expect(dialog).not.toHaveTextContent('처리하고 있어요')
+    expect(dialog).toHaveTextContent('사람의 답을 기다리고 있습니다')
+    expect(dialog).not.toHaveTextContent('처리하고 있습니다')
     await user.click(within(dialog).getByRole('button', { name: '취소' }))
     await waitFor(() => expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument())
     expect(calls.actions).toEqual([])
@@ -452,8 +452,8 @@ describe('Works 실행 AI — 시작 막힘·접속 키 교체 시각', () => {
     const dialog = await screen.findByRole('alertdialog')
     expect(dialog).toHaveTextContent('지금 재시작할까요?')
     // 리뷰 후속(WP-2018) — 시작 실패는 「시작에 실패」로 나뉘고, 이슈 키 자리의 조사도 주제격(은/는) 이어야 한다(목적격은 문법이 깨진다).
-    expect(dialog).toHaveTextContent('시작에 실패했지만 WP-1 은 아직 하던 일이에요')
-    expect(dialog).not.toHaveTextContent('처리하고 있어요')
+    expect(dialog).toHaveTextContent('시작에 실패했지만 WP-1 은 아직 하던 일입니다')
+    expect(dialog).not.toHaveTextContent('처리하고 있습니다')
     await user.click(within(dialog).getByRole('button', { name: '재시작' }))
     await waitFor(() => expect(calls.actions).toEqual(['start']))
   })
@@ -550,7 +550,7 @@ describe('Works 실행 AI — 시작 막힘·접속 키 교체 시각', () => {
   })
 
   // 서버가 내려준 적용 시점(WP-2000) — 화면은 pendingApply·accountChangeAppliesNow 만 읽는다.
-  const NEW_COPY = '새 설정으로 작업 공간을 다시 띄우고 있어요'
+  const NEW_COPY = '새 설정으로 작업 공간을 다시 띄우고 있습니다'
 
   test('쉴 때 적용 대기 + 서버 NOW 면 새 문구만 — 배너 없이 작업 화면 보기·CPU 칸은 그대로 (WP-2000)', async () => {
     const observed = createObserved({ agentState: 'IDLE', startedAt: '2026-01-01T00:00:00Z' })
@@ -569,10 +569,10 @@ describe('Works 실행 AI — 시작 막힘·접속 키 교체 시각', () => {
     expect(screen.queryByTestId('agent-runtime-apply-pending')).not.toBeInTheDocument()
   })
 
-  test('시작 중 + 서버 NOW + startedAt 없으면 「작업 공간을 준비하고 있어요」 (WP-2000)', async () => {
+  test('시작 중 + 서버 NOW + startedAt 없으면 「작업 공간을 준비하고 있습니다」 (WP-2000)', async () => {
     const observed = createObserved({ startedAt: null })
     await renderDetail(works({ settings: { [id]: createSetting(id, { status: 'STARTING', desired: 'RUN', pendingApply: 'NOW', observed }) } }))
-    expect(await screen.findByText('작업 공간을 준비하고 있어요')).toBeInTheDocument()
+    expect(await screen.findByText('작업 공간을 준비하고 있습니다')).toBeInTheDocument()
     expect(screen.queryByText(NEW_COPY)).not.toBeInTheDocument()
   })
 
@@ -808,7 +808,7 @@ describe('Works 실행 AI — 시작 막힘·접속 키 교체 시각', () => {
     await user.click(await screen.findByTestId('agent-runtime-stop'))
     let dialog = await screen.findByRole('alertdialog')
     expect(within(dialog).getByText('AI 200 을 종료할까요?')).toBeInTheDocument()
-    expect(dialog).toHaveTextContent('하던 작업 WP-1489, WP-12 가 끊기고, 작업 공간의 커밋·push 하지 않은 변경은 지워져요.')
+    expect(dialog).toHaveTextContent('하던 작업 WP-1489, WP-12 가 끊기고, 작업 공간의 커밋·push 하지 않은 변경은 지워집니다.')
     expect(dialog).toHaveTextContent('하던 작업을 마치게 하려면 「새 작업 받기」를 먼저 끄세요.')
     await user.click(within(dialog).getByRole('button', { name: '취소' }))
     await waitFor(() => expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument())
@@ -848,7 +848,7 @@ describe('Works 실행 AI — 시작 막힘·접속 키 교체 시각', () => {
     await user.click(await screen.findByTestId('agent-runtime-stop'))
     const dialog = await screen.findByRole('alertdialog')
     expect(dialog).toHaveTextContent('AI 200 을 종료할까요?')
-    expect(dialog).toHaveTextContent('하던 일이 끊기고, 작업 공간의 커밋·push 하지 않은 변경은 지워져요.')
+    expect(dialog).toHaveTextContent('하던 일이 끊기고, 작업 공간의 커밋·push 하지 않은 변경은 지워집니다.')
     expect(calls.actions).toEqual([])
     await user.click(within(dialog).getByRole('button', { name: '종료' }))
     await waitFor(() => expect(calls.actions).toEqual(['stop']))
@@ -1517,7 +1517,7 @@ describe('찾을 수 없음·로딩', () => {
         handlers: [http.get('/api/v1/admin/agents/:id', () => HttpResponse.json({ message: '없음' }, { status: 404 })), ...runtime.handlers],
       },
     )
-    expect(await screen.findByTestId('agent-detail-notfound')).toHaveTextContent('에이전트를 찾을 수 없어요. 삭제됐거나 주소가 잘못됐어요.')
+    expect(await screen.findByTestId('agent-detail-notfound')).toHaveTextContent('에이전트를 찾을 수 없습니다. 삭제됐거나 주소가 잘못됐습니다.')
     expect(screen.getByRole('button', { name: '목록으로 돌아가기' })).toBeInTheDocument()
     expect(presentSections()).toEqual([])
     expect(screen.queryByTestId('agent-detail-page')).not.toBeInTheDocument()
@@ -1643,8 +1643,8 @@ describe('작업 공간 AI 의 계정 고르기(WP-1451)', () => {
     expect(within(dialog).getByTestId('agent-account-option-row-1')).toHaveTextContent('지금')
     expect(within(dialog).getByTestId('agent-account-choose-confirm')).toBeDisabled()
     // 다른 AI 수는 이 AI 를 빼고 센다
-    expect(within(dialog).getByTestId('agent-account-option-others-1')).toHaveTextContent('다른 AI 1명이 써요')
-    expect(within(dialog).getByTestId('agent-account-option-others-3')).toHaveTextContent('다른 AI 1명이 써요')
+    expect(within(dialog).getByTestId('agent-account-option-others-1')).toHaveTextContent('다른 AI 1명이 씁니다')
+    expect(within(dialog).getByTestId('agent-account-option-others-3')).toHaveTextContent('다른 AI 1명이 씁니다')
     const row3 = within(dialog).getByTestId('agent-account-option-row-3')
     expect(row3).toHaveTextContent('한도 도달')
     expect(within(dialog).getByTestId('agent-account-option-five-hour-3')).toHaveTextContent('104%')
@@ -1672,7 +1672,7 @@ describe('작업 공간 AI 의 계정 고르기(WP-1451)', () => {
     expect(within(within(dialog).getByTestId('agent-account-option-row-5')).getAllByText('한도 없음')).toHaveLength(1)
     expect(within(dialog).queryByTestId('agent-account-option-five-hour-5')).toBeNull()
     expect(within(dialog).queryByTestId('agent-account-option-weekly-5')).toBeNull()
-    expect(within(dialog).getByTestId('agent-account-option-others-5')).toHaveTextContent('다른 AI는 쓰지 않아요')
+    expect(within(dialog).getByTestId('agent-account-option-others-5')).toHaveTextContent('다른 AI는 쓰지 않습니다')
     // 고르기 전에는 바꾸기가 닫혀 있다
     expect(within(dialog).getByTestId('agent-account-choose-confirm')).toBeDisabled()
   })
@@ -1741,7 +1741,7 @@ describe('작업 공간 AI 의 계정 고르기(WP-1451)', () => {
 
   test('묶인 계정을 불러오지 못하면(404 가 아닌 실패) 오류 문구 — 빈 상태로 보이지 않는다', async () => {
     await renderDetail(claude({ failBoundGet: 500 }))
-    expect(await screen.findByTestId('agent-account-picker-error')).toHaveTextContent('고른 계정을 불러오지 못했어요')
+    expect(await screen.findByTestId('agent-account-picker-error')).toHaveTextContent('고른 계정을 불러오지 못했습니다')
     expect(screen.queryByTestId('agent-account-picker-empty')).not.toBeInTheDocument()
   })
 

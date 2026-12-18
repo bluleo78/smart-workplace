@@ -1,23 +1,20 @@
 // 이슈 챗 작성창 안내 — 멘션 없이도 답하는 AI(외부 실행 AI·담당 AI)를 알린다.
-// WP-1499: 외부 실행 AI(WP-373) 안내도 담당 AI(WP-1377)와 같은 형식 하나 — 짧은 placeholder + 입력칸 아래 한 줄.
+// WP-1499: 외부 실행 AI(WP-373) 안내도 담당 AI(WP-1377)와 같은 형식 하나 — 짧은 placeholder.
 import { SHIFT_ENTER_HINT } from '@/lib/submitEnter'
 import type { ChatImplicitAgent } from '@/types/chat'
 
-/** 멘션 없이도 답하는 AI(외부 실행 AI·담당 AI)의 작성창 안내(WP-1377·WP-1499) — placeholder 와 입력칸 아래 한 줄. */
+/** 멘션 없이도 답하는 AI(외부 실행 AI·담당 AI)의 작성창 안내(WP-1377·WP-1499) — 짧은 placeholder. */
 export interface AgentHint {
   placeholder: string;
-  note: string;
 }
 
 /**
  * 안내 문구를 만든다(WP-1499) — 외부 실행 AI·담당 AI 가 같은 문구를 쓰도록 한곳에 둔다.
- * 아래 한 줄은 「이(가)」 조사를 붙이지 않는다 — 영문·숫자·괄호로 끝나는 이름은 받침 판정이 안 돼 어색해서다.
  * 터치 셸은 Enter 가 줄바꿈이라 Shift+Enter 안내를 뺀다(ChatComposer 의 기본 문구와 같은 기준).
  */
 function agentHint(name: string, touchShell: boolean): AgentHint {
   return {
     placeholder: `${name}에게 메시지${touchShell ? '' : SHIFT_ENTER_HINT}`,
-    note: `담당 AI ${name} · 멘션 없이도 답합니다`,
   }
 }
 

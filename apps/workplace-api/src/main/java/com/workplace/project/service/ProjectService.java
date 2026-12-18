@@ -27,6 +27,7 @@ import com.workplace.project.dto.UpdateMemberRoleRequest;
 import com.workplace.project.dto.UpdateProjectRequest;
 import com.workplace.project.exception.ProjectAccessDeniedException;
 import com.workplace.project.exception.ProjectConflictException;
+import com.workplace.project.exception.ProjectCopySourceException;
 import com.workplace.project.exception.ProjectNotFoundException;
 import com.workplace.project.outbound.ProjectChangeNotifier;
 import com.workplace.project.repository.ProjectIssueSequenceRepository;
@@ -39,10 +40,12 @@ import java.time.OffsetDateTime;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
 import lombok.RequiredArgsConstructor;
+import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -71,6 +74,10 @@ public class ProjectService {
   private final ProjectMemberDeparture departure;
   private final MembershipGuard membershipGuard;
   private final ProjectChangeNotifier changeNotifier;
+
+  /** 원본 프로젝트의 설정을 새 프로젝트로 복사한다(WP-2975). */
+  private final ProjectSettingsCopier settingsCopier;
+
   private final ProjectStatusSummaryRepository
       statusSummaryRepository; // 간격 변경 시 다음 실행 시각을 당긴다(WP-1479)
 
@@ -84,7 +91,8 @@ public class ProjectService {
    * 거부(WP-1595).
    */
   public ProjectResponse create(Long callerId, CreateProjectRequest req) {
-    validateCreatable(req);
+    // 원본까지 확인한 결과를 그대로 받아 복사에 쓴다 — 원본을 두 번 읽지 않는다(WP-2975).
+    Optional<ProjectRow> source = validateCreatable(callerId, req);
     if ("PERSONAL".equals(req.typeOrDefault())) {
       return provisioner.createPersonal(callerId, req.name(), req.description(), false);
     }
@@ -96,6 +104,8 @@ public class ProjectService {
     sequenceRepository.initialize(row.id());
     // TEAM/OPEN 공유 프로젝트 — EPIC 포함 6종 시드.
     issueTypeService.seedSystemTypes(row.id(), true);
+    // 원본 설정 가져오기(WP-2975) — 시스템 유형 시드 뒤·생성 이벤트 앞, 같은 트랜잭션. 실패하면 프로젝트도 만들어지지 않는다.
+    source.ifPresent(src -> settingsCopier.copy(row, src, req.effectiveCopyItems(), callerId));
     // 멤버 등록 이후에 발행해야 수신자(생성자)가 명단에 포함된다. PERSONAL 경로는 호출자 본인만 쓰므로 발행하지 않는다.
     changeNotifier.changed(
         ProjectChangeNotifier.RESOURCE_PROJECT, OP_CREATED, row, row.id(), callerId);
@@ -109,16 +119,23 @@ public class ProjectService {
    * 프로젝트 생성 가능 여부만 판정한다(쓰기 없음). #842 — 확인 카드 사전검증(dry-run)과 실행 경로가 같은 술어를 공유해, 승인 후에야 드러나던 실패를 카드
    * 표시 시점에 미리 잡기 위한 공개 진입점. {@link #create} 가 그대로 호출하므로 술어가 두 벌이 되지 않는다.
    *
-   * <p>PERSONAL 은 provisioner 가 key 를 자동 생성하므로 key/중복 검증 대상이 아니다 — 여기서 바로 통과시킨다.
+   * <p>PERSONAL 은 provisioner 가 key 를 자동 생성하므로 key/중복 검증 대상이 아니다 — 원본 지정 검사만 하고 통과시킨다.
    *
-   * @throws IllegalArgumentException 지원하지 않는 유형 · 공유 프로젝트의 key 누락 — 입력 오류라 400(WP-1595)
+   * <p>검증 순서(WP-2975): 입력 오류 400(원본·가져올 설정 짝, 유형) → 키 충돌 409 → 원본 확인 404·403. 원본 권한은 호출자 기준이라 호출자
+   * id 를 받는다.
+   *
+   * @return 가져올 원본 프로젝트(권한 확인을 마친 행). 원본을 지정하지 않았으면 비어 있다
+   * @throws IllegalArgumentException 지원하지 않는 유형 · 공유 프로젝트의 key 누락 · 원본·가져올 설정 짝 오류 — 입력 오류라
+   *     400(WP-1595)
    * @throws ProjectConflictException key 중복 · 삭제된 프로젝트의 key — 기존 데이터와의 충돌이라 409
+   * @throws ProjectCopySourceException 원본이 없음(404) · 개인 프로젝트이거나 호출자가 원본 멤버도 관리자도 아님(403)
    */
   @Transactional(readOnly = true)
-  public void validateCreatable(CreateProjectRequest req) {
+  public Optional<ProjectRow> validateCreatable(Long callerId, CreateProjectRequest req) {
     String type = req.typeOrDefault();
+    validateCopyRequest(req, type);
     if ("PERSONAL".equals(type)) {
-      return;
+      return Optional.empty();
     }
     // 잘못된 type·key 누락은 요청 자체의 입력 오류다 — 409(충돌)로 내면 빈 key(@Pattern → 400)와 같은 부류인데 상태 코드가
     // 갈렸다. IllegalArgumentException 은 GlobalExceptionHandler 가 메시지 그대로 400 으로 돌려준다(WP-1595).
@@ -140,6 +157,45 @@ public class ProjectService {
       }
       throw new ProjectConflictException("이미 사용 중인 프로젝트 키입니다: " + req.key());
     }
+    return resolveSource(callerId, req);
+  }
+
+  /**
+   * 원본·가져올 설정 짝 검사(WP-2975) — 모두 요청 자체의 입력 오류라 400. copyItems 만 있고 원본이 없거나, 원본이 있는데 설정을 비워 보냈거나, 개인
+   * 프로젝트에 원본을 지정한 경우를 한국어 문구로 거절한다.
+   */
+  private void validateCopyRequest(CreateProjectRequest req, String type) {
+    if (!req.hasSource()) {
+      if (req.copyItems() != null) {
+        throw new IllegalArgumentException("가져올 원본 프로젝트를 고르세요");
+      }
+      return;
+    }
+    if ("PERSONAL".equals(type)) {
+      throw new IllegalArgumentException("개인 프로젝트는 설정을 가져올 수 없습니다");
+    }
+    if (req.copyItems() != null && req.effectiveCopyItems().isEmpty()) {
+      throw new IllegalArgumentException("가져올 설정을 하나 이상 고르세요");
+    }
+  }
+
+  /**
+   * 원본 프로젝트를 찾아 호출자가 가져올 수 있는지 확인한다(WP-2975). 없거나 삭제됨 → 404, 개인 프로젝트이거나 호출자가 멤버도 ADMIN 도 아님 → 403.
+   * {@code assertMember}/{@code assertReadable} 은 TEAM 비멤버에게 숨김 404 를 내므로 쓰지 않고 직접 판정한다 — 화면이 「권한
+   * 없음」과 「없음」을 구별해 안내해야 한다.
+   */
+  private Optional<ProjectRow> resolveSource(Long callerId, CreateProjectRequest req) {
+    if (!req.hasSource()) {
+      return Optional.empty();
+    }
+    ProjectRow source =
+        projectRepository
+            .findByKey(req.sourceKey())
+            .orElseThrow(() -> new ProjectCopySourceException(HttpStatus.NOT_FOUND));
+    if (source.isPersonal() || !accessGuard.isMemberOrAdmin(source, callerId)) {
+      throw new ProjectCopySourceException(HttpStatus.FORBIDDEN);
+    }
+    return Optional.of(source);
   }
 
   /**

@@ -10,6 +10,8 @@ Smart Workplace 의 **모듈러 모놀리스 백엔드**. identity(인증·권�
 
 예외(WP-2340): `devlink` 는 **읽기 조회·프로젝트 설정 권한 확인·MR 열림 시 이슈 자동 시작(WP-2343, 이슈 상태 쓰기 — global 포트 `IssueIntegrationStatusPort` 로 한다(WP-2367))** 을 위해 `agentruntime`(AI 저장소 토큰 — `AgentRepoCredentialService`·`AgentRepoCredentialRepository`·`RepoHosts`), `issue`(`IssueService.resolveAccessibleIssueId` 접근 확인·`IssueHistoryRepository`·`IssueHistoryEventType`·`IssueKeys` 이력 기록), `project`(`ProjectMemberRepository`·`MemberResponse` 멤버 AI 판별, `ProjectAccessGuard` 프로젝트 설정 API(WP-2343)의 접근 확인 — 저장소 주소 PATCH 와 같은 권한 규칙을 재사용하고 중복 구현하지 않는다), `user`(`UserKind`)를 직접 import 한다. 이슈 접근 권한·이력 형식·토큰 선택 규칙을 두 군데 복제하지 않으려는 것이다 — 새 import 를 늘리지 말고, 늘어나면 global 포트로 돌린다.
 
+예외(WP-2991): `drive.m365` 는 캘린더와 같이 M365 토큰·계정 처리를 재사용하려고 `mail`(`SharePointTokenService`·`GraphApiClient`·`EmailAccountRepository.GraphAccountRef`·mail 예외)을 직접 import 한다 — import 를 더 늘리지 않는다. 자격증명 복호화 실패(`errors.code`)는 `MailExceptionHandler` 의 `@RestControllerAdvice` 범위를 `drive.m365` 까지 넓혀 메일과 같은 응답으로 나간다(별도 처리기·import 없음).
+
 ## Commands
 
 ```bash
@@ -24,6 +26,8 @@ Smart Workplace 의 **모듈러 모놀리스 백엔드**. identity(인증·권�
 ./gradlew test --tests "*.AuthServiceTest.login_success"                  # 단일 메서드
 ./gradlew test --tests "com.workplace.auth.*"                             # 패키지 와일드카드
 ./gradlew test jacocoTestReport                                           # + 커버리지
+./gradlew archTest                                                        # ArchUnit 검사만(com.workplace.architecture, 별도 JVM — WP-2994)
+./gradlew archTest --tests "*JacksonArchTest"                             # ArchUnit 단일 클래스(test --tests 로는 0건 통과)
 
 # jOOQ codegen (Docker 데몬 필요, 로컬 DB 불필요 — Testcontainers)
 ./gradlew generateJooq                                       # → src/main/generated/

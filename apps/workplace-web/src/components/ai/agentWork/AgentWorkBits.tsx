@@ -152,19 +152,21 @@ export function AgentLastReport({
   if (w.stale)
     return (
       <span
-        className={cn('inline-flex items-center gap-1 text-xs text-warning-text', className)}
+        className={cn('inline-flex min-w-0 items-center gap-1 text-xs text-warning-text', className)}
         title={STALE_TOOLTIP}
         data-testid={testId}
       >
-        <AlertTriangle className="h-3 w-3" aria-hidden />
-        {relTime(w.updatedAt)}
+        <AlertTriangle className="h-3 w-3 shrink-0" aria-hidden />
+        {/* 글만 truncate — inline-flex 상자는 말줄임을 못 그리므로, 좁은 칸(호출부가 min-w-0 로 줄임)에서는 안쪽 글이 「…」로 준다. */}
+        <span className="truncate">{relTime(w.updatedAt)}</span>
       </span>
     )
   // 종료 여부는 행마다 endedAt 으로 정한다 — 완료 보기(칸 제목 「종료」)에서도 조회 사이 다시 시작된 행은 마지막 보고 시각이라 툴팁으로 구분한다.
   const rel = relTime(w.endedAt ?? w.updatedAt)
   const kind = w.endedAt ? '종료' : '마지막 보고'
   return (
-    <span className={cn('text-xs text-muted-foreground', className)} title={`${kind} ${rel}`} data-testid={testId}>
+    // min-w-0 truncate — 좁은 칸(flex 줄 안)에서 줄어들면 말줄임으로 준다. 무소식 갈래와 같이 이 컴포넌트가 자르기를 맡아 호출부는 크기만 정한다.
+    <span className={cn('min-w-0 truncate text-xs text-muted-foreground', className)} title={`${kind} ${rel}`} data-testid={testId}>
       {w.endedAt && endedLabel ? `종료 ${rel}` : rel}
     </span>
   )
@@ -173,7 +175,7 @@ export function AgentLastReport({
 /**
  * 다음 회차 시작 예정(WP-450) — 다음 회차 대기(SCHEDULED) 작업에서만 시계 아이콘 + 「내일 09:00 이후」 같은 한 줄을 그린다.
  * 정확한 시각은 마우스 올리면(title) 절대시간으로. suffix 가 있으면 라벨 뒤에 붙인다(레일: 「… 이후」 뒤 「시작」).
- * 한 줄을 지키도록 whitespace-nowrap — 좁은 곳은 호출부가 shrink 를 정한다.
+ * 한 줄을 지키도록 whitespace-nowrap, 글은 truncate — 좁은 곳은 호출부가 shrink 를 정한다(shrink-0 를 주면 줄지 않고, 안 주면 말줄임).
  */
 export function AgentNextRun({
   w,
@@ -192,14 +194,17 @@ export function AgentNextRun({
   let tip: string | undefined
   if (w.overdue) tip = OVERDUE_TOOLTIP
   else if (label.absolute) tip = `예정 ${label.absolute}`
+  const text = suffix && label.kind === 'at' ? `${label.text} ${suffix}` : label.text
   return (
     <span
-      className={cn('inline-flex items-center gap-1 whitespace-nowrap text-xs', w.overdue ? 'text-warning-text' : 'text-muted-foreground', className)}
+      className={cn('inline-flex min-w-0 items-center gap-1 text-xs', w.overdue ? 'text-warning-text' : 'text-muted-foreground', className)}
       title={tip}
       data-testid={testId}
     >
       {w.overdue ? <AlertTriangle className="h-3 w-3 shrink-0" aria-hidden /> : <Clock className="h-3 w-3 shrink-0" aria-hidden />}
-      {suffix && label.kind === 'at' ? `${label.text} ${suffix}` : label.text}
+      {/* 글만 truncate — 호출부가 shrink 를 허용하면(shrink-0 를 안 주면) 말줄임되고, 아이콘은 그대로 남는다.
+          잘린 라벨도 읽히게 글 위 title 에 라벨 전체를 둔다(겉 title 의 경고·정확한 시각은 괄호로 함께 — 글 위에서는 안쪽 title 이 뜬다). */}
+      <span className="truncate" title={tip ? `${text} (${tip})` : text}>{text}</span>
     </span>
   )
 }

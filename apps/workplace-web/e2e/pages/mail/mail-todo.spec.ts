@@ -1,5 +1,5 @@
 // 메일 할 일 제안(WP-2392) E2E — 사이드바 「할 일 제안」 → 목록 화면이 실제로 이어지는 @wiring 1건과,
-// 모바일(390px)에서 긴 제목·근거 카드의 두 버튼이 한 줄·카드 안에 놓이는지(@layout)만 남긴다.
+// 모바일(390px)에서 긴 제목·근거 카드의 세 버튼이 한 줄·카드 안에 놓이는지(@layout)만 남긴다.
 // 탭·그룹·담기/할 일 아님 동작·오류 상태는 src/pages/mail/mailTodo.test.tsx(화면 테스트)가 지킨다.
 import type { Page } from '@playwright/test'
 
@@ -36,6 +36,7 @@ function todo(overrides: Partial<MailTodoSuggestion> = {}): MailTodoSuggestion {
     likelyDoneAt: null,
     likelyDoneExcerpt: null,
     likelyDoneMailUrl: null,
+    decidedAt: null,
     ...overrides,
   }
 }
@@ -77,7 +78,7 @@ test.describe('메일 할 일 제안', () => {
     await expect(page.getByTestId('mail-todo-card-2')).toBeVisible()
   })
 
-  test('모바일에서 긴 제목·근거 카드의 두 버튼이 한 줄·카드 안에 있고 「담기」로 대화상자가 열린다', { tag: ['@layout'] }, async ({ authenticatedPage: page }) => {
+  test('모바일에서 긴 제목·근거 카드의 세 버튼이 한 줄·카드 안에 있고 「담기」로 대화상자가 열린다', { tag: ['@layout'] }, async ({ authenticatedPage: page }) => {
     await page.setViewportSize({ width: 390, height: 844 })
     const longTitle = '아주 긴 제목의 할 일 제안입니다 '.repeat(6).trim()
     const longEvidence = '근거 문장이 매우 길게 이어지는 경우에도 카드 밖으로 넘치지 않아야 합니다 '.repeat(5).trim()
@@ -88,9 +89,14 @@ test.describe('메일 할 일 제안', () => {
     await expect(card).toBeVisible()
     const cardBox = (await card.boundingBox())!
     const dismissBox = (await page.getByTestId('mail-todo-dismiss-1').boundingBox())!
+    const completeBox = (await page.getByTestId('mail-todo-complete-1').boundingBox())!
     const acceptBox = (await page.getByTestId('mail-todo-accept-1').boundingBox())!
 
-    expect(Math.abs(dismissBox.y - acceptBox.y)).toBeLessThanOrEqual(2)
+    // 세 단추(할 일 아님·이미 완료·담기)가 한 줄 — WP-2973
+    expect(Math.abs(dismissBox.y - completeBox.y)).toBeLessThanOrEqual(2)
+    expect(Math.abs(completeBox.y - acceptBox.y)).toBeLessThanOrEqual(2)
+    expect(dismissBox.x + dismissBox.width).toBeLessThanOrEqual(completeBox.x + 1)
+    expect(completeBox.x + completeBox.width).toBeLessThanOrEqual(acceptBox.x + 1)
     expect(acceptBox.x + acceptBox.width).toBeLessThanOrEqual(cardBox.x + cardBox.width)
     expect(dismissBox.x).toBeGreaterThanOrEqual(cardBox.x)
 

@@ -597,13 +597,96 @@ describe('Reconciler', () => {
         expect(reported.message ?? '').not.toContain('디스크 예약 없이 띄움');
       });
 
-      it('leavesUnpinnedDiskPendingPodAlone', async () => {
+      const SPREAD_MSG =
+        '0/3 nodes are available: 3 Insufficient ephemeral-storage. preemption: 0/3 nodes are available: 3 No preemption victims found for incoming pod.';
+
+      /** 처음 배치(Secret 에 노드 없음)라 고정되지 않은 Pod 가 디스크 예산 때문에 Pending. */
+      function seedUnpinnedPending(cluster: FakeCluster, message: string, pendingMinutes = 6) {
+        const agent = desiredAgent();
+        // Secret 에는 work-node 를 적지 않는다(네 번째 인자 없음). 세 번째 인자 'node-a' 는 시드 Pod 의 nodeName 일 뿐이라 아래에서 Pod 를 다시 시드하며 지운다
+        seedHostPathAgent(cluster, agent, 'node-a');
+        const { pod } = buildAgentResources(agent, ctx, diskCfg(), { claudeVersion: '57', repos: REPO_MOUNT });
+        cluster.seed({
+          ...pod,
+          spec: { ...pod.spec!, nodeName: undefined },
+          status: { phase: 'Pending', conditions: [
+              {
+                type: 'PodScheduled',
+                status: 'False',
+                reason: 'Unschedulable',
+                message,
+                lastTransitionTime: new Date(NOW.getTime() - pendingMinutes * 60_000),
+              },
+            ],
+          },
+        } as V1Pod);
+      }
+
+      /** 비고정 Pod 를 예약 없이 다시 띄운 상태까지 진행한다. */
+      async function relaunchUnpinned(cluster: FakeCluster, works: FakeWorks) {
+        seedUnpinnedPending(cluster, SPREAD_MSG);
+        const r = makeReconciler(cluster, works, [], diskCfg());
+        cluster.calls.length = 0;
+        await r.reconcileOnce();
+        expect(cluster.calls).toContain('delete Pod/agent-42');
+        cluster.finishPodDeletion('agent-42');
+        await r.reconcileOnce();
+        return r;
+      }
+
+      it('고정되지 않은 Pod 도 디스크만 모자라 Pending 이면 예약 없이 다시 띄우고 퍼뜨리기는 둔다', async () => {
         const cluster = new FakeCluster();
-        seedPending(cluster, undefined);
+        const works = new FakeWorks(desired([desiredAgent()]));
+        const r = await relaunchUnpinned(cluster, works);
+        const pod = cluster.get<V1Pod>('Pod', 'agent-42')!;
+        expect(pod.metadata?.annotations?.['genia.works/disk-request']).toBe('skipped');
+        for (const c of pod.spec!.containers) expect(c.resources?.requests?.['ephemeral-storage']).toBeUndefined();
+        expect(pod.spec?.affinity?.nodeAffinity).toBeUndefined();
+        expect(pod.spec?.topologySpreadConstraints).toHaveLength(1);
+        await r.reportObserved();
+        const msg = works.reportObserved.mock.calls.at(-1)![0][0].message as string;
+        expect(msg).toContain('디스크 예약 없이 띄움 — 디스크 예산이 남은 노드 없음');
+        expect(msg).not.toContain('노드 node-a');
+      });
+
+      it('예약 없이 띄운 비고정 Pod 가 배치된 뒤에도 보고 문구는 비고정용이다', async () => {
+        const cluster = new FakeCluster();
+        const works = new FakeWorks(desired([desiredAgent()]));
+        const r = await relaunchUnpinned(cluster, works);
+        const pod = cluster.get<V1Pod>('Pod', 'agent-42')!;
+        pod.spec = { ...pod.spec!, nodeName: 'node-b' };
+        pod.status = { phase: 'Running' };
+        await r.reportObserved();
+        const msg = works.reportObserved.mock.calls.at(-1)![0][0].message as string;
+        expect(msg).toContain('디스크 예약 없이 띄움 — 디스크 예산이 남은 노드 없음');
+        expect(msg).not.toContain('node-b');
+      });
+
+      it('고정되지 않은 Pod 는 Pending 5분 전에는 지우지도 ClusterCheck 를 깨우지도 않고, 5분 뒤에 둘 다 한다(WP-3002)', async () => {
+        const cluster = new FakeCluster();
+        seedUnpinnedPending(cluster, SPREAD_MSG, 4);
+        const clock = { t: NOW.getTime() };
+        const log = { info: () => undefined, warn: () => undefined, error: () => undefined };
+        const r = new Reconciler({ cluster, works: new FakeWorks(desired([desiredAgent()])), cfg: diskCfg(), now: () => new Date(clock.t), log });
+        cluster.calls.length = 0;
+        await r.reconcileOnce();
+        expect(cluster.calls.filter((c) => c.startsWith('delete'))).toEqual([]);
+        expect(await r.clusterNeedsReconcile()).toBe(false);
+        // 2분 더 흘러 Pending 이 6분째
+        clock.t += 2 * 60_000;
+        expect(await r.clusterNeedsReconcile()).toBe(true);
+        await r.reconcileOnce();
+        expect(cluster.calls).toContain('delete Pod/agent-42');
+      });
+
+      it('고정되지 않은 Pod 에 cpu 부족도 섞이면 지우지 않는다', async () => {
+        const cluster = new FakeCluster();
+        seedUnpinnedPending(cluster, '0/3 nodes are available: 1 Insufficient cpu, 2 Insufficient ephemeral-storage.');
         const r = makeReconciler(cluster, new FakeWorks(desired([desiredAgent()])), [], diskCfg());
         cluster.calls.length = 0;
         await r.reconcileOnce();
         expect(cluster.calls.filter((c) => c.startsWith('delete'))).toEqual([]);
+        expect(await r.clusterNeedsReconcile()).toBe(false);
       });
 
       it('doesNotRecreateSkippedPod', async () => {
@@ -2267,6 +2350,145 @@ describe('떠난 AI 의 작업 폴더 정리(WP-2358)', () => {
   }
 
   const recordOf = (cluster: FakeCluster, id = 42) => cluster.get<V1ConfigMap>('ConfigMap', `agent-${id}-leftover`);
+  const pinnedTerms = (node: string) => [{ matchFields: [{ key: 'metadata.name', operator: 'In', values: [node] }] }];
+  const termsOf = (cluster: FakeCluster) =>
+    cluster.get<V1Pod>('Pod', 'agent-42')?.spec?.affinity?.nodeAffinity?.requiredDuringSchedulingIgnoredDuringExecution?.nodeSelectorTerms;
+  const workNodeOf = (cluster: FakeCluster) => cluster.get<V1Secret>('Secret', 'agent-42')?.metadata?.annotations?.['genia.works/work-node'];
+  const deleted = (cluster: FakeCluster) => cluster.calls.includes('delete ConfigMap/agent-42-leftover');
+
+  it('끄고 곧바로 켜면 새 Secret·Pod 가 옛 노드를 잇고, 기록은 Secret 에 노드가 보인 다음 회차에 지운다', async () => {
+    const cluster = new FakeCluster();
+    cluster.instantPodDelete = true;
+    seedLeaving(cluster, { podNode: 'n1', secretNode: 'n1' });
+    const works = new FakeWorks(desired([]));
+    const { reconciler } = makeSweeper(cluster, works);
+    await reconciler.reconcileOnce(); // 끄기 — 기록을 쓰고 Secret 을 지운다
+    expect(recordOf(cluster)).toBeDefined();
+    expect(cluster.get('Secret', 'agent-42')).toBeUndefined();
+
+    works.desired = desired([desiredAgent()]); // 곧바로 켜기
+    cluster.calls.length = 0;
+    await reconciler.reconcileOnce();
+    expect(workNodeOf(cluster)).toBe('n1');
+    expect(termsOf(cluster)).toEqual(pinnedTerms('n1'));
+    expect(deleted(cluster)).toBe(false);
+    expect(recordOf(cluster)).toBeDefined();
+
+    cluster.calls.length = 0;
+    await reconciler.reconcileOnce(); // Secret 에 노드가 보인다 → 기록을 지운다
+    expect(deleted(cluster)).toBe(true);
+    expect(termsOf(cluster)).toEqual(pinnedTerms('n1'));
+  });
+
+  it('Secret 쓰기가 실패한 회차 뒤에도 기록이 남아 다음 회차에 노드를 잇는다', async () => {
+    const cluster = new FakeCluster();
+    seedRecord(cluster, 42, 'n1', NOW);
+    const { reconciler } = makeSweeper(cluster, new FakeWorks(desired([desiredAgent()])));
+    cluster.rejectApply = (obj) => (obj.kind === 'Secret' ? new ClusterError('apply', 'Secret', 'agent-42', 500, 'InternalError') : undefined);
+    await reconciler.reconcileOnce();
+    expect(deleted(cluster)).toBe(false);
+    expect(recordOf(cluster)).toBeDefined();
+    expect(cluster.get('Pod', 'agent-42')).toBeUndefined();
+
+    cluster.rejectApply = undefined;
+    await reconciler.reconcileOnce();
+    expect(workNodeOf(cluster)).toBe('n1');
+    expect(termsOf(cluster)).toEqual(pinnedTerms('n1'));
+    cluster.calls.length = 0;
+    await reconciler.reconcileOnce();
+    expect(deleted(cluster)).toBe(true);
+  });
+
+  it('Secret 에 이미 다른 work-node 가 있으면 그 값을 두고 기록은 지운다', async () => {
+    const cluster = new FakeCluster();
+    seedRecord(cluster, 42, 'n1', NOW);
+    cluster.seed(buildAgentSecret(42, ctx.locationId, 'agents', { 'agent-key': 'ak_old' }, { 'genia.works/work-node': 'n2' }));
+    const { reconciler } = makeSweeper(cluster, new FakeWorks(desired([desiredAgent()])));
+    await reconciler.reconcileOnce();
+    expect(deleted(cluster)).toBe(true);
+    expect(workNodeOf(cluster)).toBe('n2');
+    expect(termsOf(cluster)).toEqual(pinnedTerms('n2'));
+  });
+
+  it('정리 Pod 가 이미 성공한 뒤 AI 가 돌아오면 노드를 잇지 않고 기록·정리 Pod 를 지운다(WP-3002)', async () => {
+    const cluster = new FakeCluster();
+    cluster.instantPodDelete = true;
+    seedRecord(cluster, 42, 'n1', NOW);
+    seedSweep(cluster, 42, 'n1', succeeded('1024'));
+    const { reconciler } = makeSweeper(cluster, new FakeWorks(desired([desiredAgent()])));
+    await reconciler.reconcileOnce();
+    await reconciler.reconcileOnce();
+    // 폴더는 이미 비었으니 옛 노드에 고정하지 않는다
+    expect(workNodeOf(cluster)).toBeUndefined();
+    expect(termsOf(cluster)).toBeUndefined();
+    expect(recordOf(cluster)).toBeUndefined();
+    expect(cluster.get('Pod', 'agent-sweep-42')).toBeUndefined();
+  });
+
+  it('돌아온 AI 의 Pod 가 이미 다른 노드에 떠 있으면 기록 노드보다 그 nodeName 을 적는다', async () => {
+    const cluster = new FakeCluster();
+    seedRecord(cluster, 42, 'n1', NOW);
+    seedLeaving(cluster, { podNode: 'n9' }); // Secret 노드 없음
+    const { reconciler } = makeSweeper(cluster, new FakeWorks(desired([desiredAgent()])));
+    await reconciler.reconcileOnce();
+    expect(workNodeOf(cluster)).toBe('n9');
+    expect(deleted(cluster)).toBe(false);
+    cluster.calls.length = 0;
+    await reconciler.reconcileOnce();
+    expect(deleted(cluster)).toBe(true);
+  });
+
+  it('노드에 고정되지 않은 Pod 가 이미 있으면 기록 노드를 Secret 에 잇지 않고 기록은 남긴다', async () => {
+    const cluster = new FakeCluster();
+    seedRecord(cluster, 42, 'n1', NOW);
+    seedLeaving(cluster, {}); // Pod 는 nodeName·affinity 없음, Secret 노드 없음
+    const { reconciler } = makeSweeper(cluster, new FakeWorks(desired([desiredAgent()])));
+    await reconciler.reconcileOnce();
+    expect(workNodeOf(cluster)).toBeUndefined();
+    expect(recordOf(cluster)).toBeDefined();
+    expect(deleted(cluster)).toBe(false);
+  });
+
+  it('정리 기능이 꺼져 있으면 묵은 기록이 있어도 돌아온 AI 의 Secret 에 노드를 잇지 않는다', async () => {
+    const cluster = new FakeCluster();
+    seedRecord(cluster, 42, 'n1', new Date(NOW.getTime() - 8 * DAY)); // 켜져 있던 때 남은 묵은 기록
+    const off = runnerConfig({ workDiskType: 'hostPath', workSweepGraceDays: 0 });
+    const { reconciler } = makeSweeper(cluster, new FakeWorks(desired([desiredAgent()])), off);
+    await reconciler.reconcileOnce();
+    expect(cluster.get('Secret', 'agent-42')).toBeDefined();
+    expect(workNodeOf(cluster)).toBeUndefined();
+    expect(termsOf(cluster)).toBeUndefined();
+  });
+
+  it('기록 left-at 이 1시간 안이면 돌아온 AI 의 기록을 다시 쓰지 않는다', async () => {
+    const cluster = new FakeCluster();
+    const agent = desiredAgent();
+    seedRunningAgent(cluster, agent);
+    seedRecord(cluster, 42, 'n1', new Date(NOW.getTime() - 10 * 60_000));
+    const { reconciler } = makeSweeper(cluster, new FakeWorks(desired([agent])));
+    await reconciler.reconcileOnce();
+    expect(cluster.calls).not.toContain('apply ConfigMap/agent-42-leftover');
+  });
+
+  it('기록을 둔 채 돌아온 AI 는 묵은 기록만 한 번 새로 쓰고 로그도 한 번만 남겨, 다시 떠나도 유예가 새로 시작된다', async () => {
+    const cluster = new FakeCluster();
+    const agent = desiredAgent();
+    seedRunningAgent(cluster, agent);
+    seedRecord(cluster, 42, 'n1', new Date(NOW.getTime() - 2 * 3_600_000)); // 2시간 묵은 기록
+    const works = new FakeWorks(desired([agent]));
+    const { reconciler, logs } = makeSweeper(cluster, works);
+    await reconciler.reconcileOnce();
+    const ann = recordOf(cluster)?.metadata?.annotations;
+    expect(ann?.['genia.works/work-node']).toBe('n1');
+    expect(ann?.['genia.works/left-at']).toBe(NOW.toISOString());
+    await reconciler.reconcileOnce();
+    expect(cluster.calls.filter((c) => c === 'apply ConfigMap/agent-42-leftover')).toHaveLength(1);
+    expect(logs.filter((l) => String(l[1]).includes('기록을 둡니다'))).toHaveLength(1);
+
+    works.desired = desired([]); // 다시 떠난다
+    for (let i = 0; i < 3; i++) await reconciler.reconcileOnce();
+    expect(cluster.calls).not.toContain('apply Pod/agent-sweep-42');
+  });
 
   it('desired 에서 빠지는 회차에 Secret 을 지우기 전에 기록을 남긴다', async () => {
     const cluster = new FakeCluster();
@@ -2350,7 +2572,7 @@ describe('떠난 AI 의 작업 폴더 정리(WP-2358)', () => {
     expect((await reconciler.reconcileOnce()).retry).toBe('wait');
   });
 
-  it('유예 안에 AI 가 desired 로 돌아오면 기록이 지워지고 정리 Pod 는 없다', async () => {
+  it('유예 안에 AI 가 desired 로 돌아오면 정리 Pod 는 없고, Secret 에 노드가 없으면 기록은 남는다', async () => {
     const cluster = new FakeCluster();
     const agent = desiredAgent();
     seedRunningAgent(cluster, agent);
@@ -2358,12 +2580,12 @@ describe('떠난 AI 의 작업 폴더 정리(WP-2358)', () => {
     const { reconciler, clock } = makeSweeper(cluster, new FakeWorks(desired([agent])));
     advance(clock, 8 * DAY);
     await reconciler.reconcileOnce();
-    expect(recordOf(cluster)).toBeUndefined();
+    expect(recordOf(cluster)).toBeDefined();
     expect(cluster.get('Pod', 'agent-sweep-42')).toBeUndefined();
     expect(cluster.calls).not.toContain('apply Pod/agent-sweep-42');
   });
 
-  it('정리 Pod 가 시작 전(Pending)일 때 AI 가 돌아오면 정리 Pod 와 기록을 모두 지운다', async () => {
+  it('정리 Pod 가 시작 전(Pending)일 때 AI 가 돌아오면 정리 Pod 를 지우고 기록은 노드를 잇도록 남긴다', async () => {
     const cluster = new FakeCluster();
     cluster.instantPodDelete = true;
     const agent = desiredAgent();
@@ -2374,8 +2596,9 @@ describe('떠난 AI 의 작업 폴더 정리(WP-2358)', () => {
     await reconciler.reconcileOnce();
     // 아직 폴더를 건드리지 않았으니 지우고 돌아온 AI 를 살린다
     expect(cluster.get('Pod', 'agent-sweep-42')).toBeUndefined();
-    expect(recordOf(cluster)).toBeUndefined();
-    expect(logs).toContainEqual(['info', '작업 폴더 정리를 취소했습니다', { agentUserId: 42 }]);
+    // 돌아온 AI 의 Secret 에 노드가 아직 없어 기록은 남는다(WP-3002)
+    expect(recordOf(cluster)).toBeDefined();
+    expect(logs).toContainEqual(['info', '작업 폴더 정리를 취소했습니다 — 노드를 Secret 에 옮겨 적을 때까지 기록을 둡니다', { agentUserId: 42 }]);
   });
 
   it('정리 Pod 가 이미 Running(폴더 삭제 중)일 때 AI 가 돌아오면 끊지 않고 끝나기를 기다린 뒤 취소한다', async () => {
@@ -2396,7 +2619,9 @@ describe('떠난 AI 의 작업 폴더 정리(WP-2358)', () => {
     // 폴더를 다 비우고 끝나면 정리 Pod·기록을 지우고, 그다음 회차에 AI 를 만든다
     cluster.get<V1Pod>('Pod', 'agent-sweep-42')!.status = succeeded('2048');
     await reconciler.reconcileOnce();
+    // 폴더를 비운 뒤라 잇을 노드가 없다 — 정리 Pod 와 함께 기록도 지운다(WP-3002)
     expect(cluster.calls).toEqual(['delete Pod/agent-sweep-42', 'delete ConfigMap/agent-42-leftover']);
+    expect(recordOf(cluster)).toBeUndefined();
     expect(cluster.calls).not.toContain('apply Pod/agent-42');
     await reconciler.reconcileOnce();
     expect(cluster.calls).toContain('apply Pod/agent-42');
@@ -2411,20 +2636,26 @@ describe('떠난 AI 의 작업 폴더 정리(WP-2358)', () => {
     advance(clock, 8 * DAY);
 
     const first = await reconciler.reconcileOnce();
-    expect(cluster.calls).toEqual(['delete Pod/agent-sweep-42', 'delete ConfigMap/agent-42-leftover']);
+    expect(cluster.calls).toEqual(['delete Pod/agent-sweep-42', 'apply ConfigMap/agent-42-leftover']);
+    expect(recordOf(cluster)).toBeDefined();
     // 이 회차에는 AI 의 리소스를 만들지 않고 곧 다시 본다
     expect(first.retry).toBe('soon');
 
     // 정리 Pod 가 지우는 중인 동안에도 만들지 않는다
     cluster.calls.length = 0;
     const second = await reconciler.reconcileOnce();
-    expect(cluster.calls).toEqual([]);
+    expect(cluster.calls).toEqual([]); // 기록의 left-at 은 첫 회차에 새로 했으니 다시 쓰지 않는다
     expect(second.retry).toBe('soon');
 
     cluster.finishPodDeletion('agent-sweep-42');
     const third = await reconciler.reconcileOnce();
     expect(cluster.calls).toContain('apply Pod/agent-42');
     expect(third.retry).not.toBe('soon');
+    // 새 Pod 는 기록 노드에 고정되고, 기록은 Secret 에 노드가 보인 다음 회차에 지운다
+    expect(termsOf(cluster)).toEqual(pinnedTerms('n1'));
+    cluster.calls.length = 0;
+    await reconciler.reconcileOnce();
+    expect(cluster.calls).toContain('delete ConfigMap/agent-42-leftover');
   });
 
   it('기록 없는 정리 Pod 가 남은 채 desired 에 있는 AI 도 그 Pod 가 사라질 때까지 만들지 않는다', async () => {
@@ -2466,7 +2697,8 @@ describe('떠난 AI 의 작업 폴더 정리(WP-2358)', () => {
     // 삭제가 되면 다음 회차에 정리가 취소되고, 정리 Pod 가 사라진 회차에 AI 가 만들어진다
     failDelete = false;
     await reconciler.reconcileOnce();
-    expect(recordOf(cluster)).toBeUndefined();
+    // 기록은 Secret 에 노드가 적힐 때까지 남는다(WP-3002)
+    expect(recordOf(cluster)).toBeDefined();
     expect(cluster.calls).not.toContain('apply Pod/agent-42');
     cluster.finishPodDeletion('agent-sweep-42');
     await reconciler.reconcileOnce();
