@@ -477,6 +477,36 @@ class CalendarTagOutlookWriteTest extends ExternalClientMockedTestBase {
     assertThat(event(ownerId, localId("p1")).tagsEditable()).isFalse();
   }
 
+  /** WP-2996 리뷰 후속 — 앞 회차에 내 것으로 저장한 별칭 보조 달력은 /me 읽기가 한 회차 실패해도 내 것으로 남아 태그가 되써진다. */
+  @Test
+  void aliasOwnerCalendar_keepsStoredOwnMailbox_whenMyAddressesUnreadableLaterRound() {
+    when(graphCalendarClient.getMyMailboxAddresses("tok"))
+        .thenReturn(Set.of(me(), "alias-" + ownerId + "@test.local"));
+    syncCalendars(aliasAndCoworkerCalendars());
+    assertThat(event(ownerId, localId("p1")).tagsEditable()).isTrue();
+
+    // 두 번째 회차 — /me 가 일시 오류. 저장값 TRUE 를 유지하고, 동료 달력은 처음부터 FALSE 라 그대로 막힌다.
+    when(graphCalendarClient.getMyMailboxAddresses("tok")).thenThrow(new RuntimeException("429"));
+    syncCalendars(aliasAndCoworkerCalendars());
+
+    long own = localId("p1");
+    assertThat(event(ownerId, own).tagsEditable()).isTrue();
+    tagService.setEventTags(ownerId, own, List.of(tag("내 태그")));
+    verify(graphCalendarClient).patchCategories("tok", "p1", List.of("내 태그"));
+    assertThat(event(ownerId, localId("cw1")).tagsEditable()).isFalse();
+  }
+
+  /** WP-2996 리뷰 후속 — 처음 보는 별칭 보조 달력은 /me 가 계속 실패해도 저장값(FALSE)을 유지할 뿐 내 것으로 올리지 않는다. */
+  @Test
+  void aliasOwnerCalendar_firstSeenWhileUnreadable_staysNotOwnOnLaterUnreadableRound() {
+    when(graphCalendarClient.getMyMailboxAddresses("tok")).thenThrow(new RuntimeException("503"));
+    syncCalendars(aliasAndCoworkerCalendars());
+    syncCalendars(aliasAndCoworkerCalendars());
+
+    assertThat(event(ownerId, localId("p1")).tagsEditable()).isFalse();
+    assertThat(event(ownerId, localId("cw1")).tagsEditable()).isFalse();
+  }
+
   /**
    * 공유받은 읽기 전용 달력(canEdit=false)의 일정은 써 넣을 수 없다 — tagsEditable=false, PUT 은 409 이고 Graph 를 부르지 않는다.
    * 초대받아 남의 사본을 보는 사람(참석자로 보이지만 그 사서함 주인이 아님)도 같다.

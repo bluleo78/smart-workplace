@@ -78,6 +78,20 @@ public class ExternalCalendarRepository {
   }
 
   /**
+   * 이미 저장된 외부 달력의 내 사서함 표시(is_own_mailbox)를 읽는다 — 처음 보는 달력이면 false(WP-2996 리뷰 후속). /me 별칭을 읽지 못한
+   * 회차에 저장값을 유지하려고 쓴다.
+   */
+  public boolean isOwnMailbox(long externalAccountId, String externalId) {
+    return dsl.select(CALENDAR.IS_OWN_MAILBOX)
+        .from(CALENDAR)
+        .where(CALENDAR.EXTERNAL_ACCOUNT_ID.eq(externalAccountId))
+        .and(CALENDAR.EXTERNAL_ID.eq(externalId))
+        .fetchOptional(CALENDAR.IS_OWN_MAILBOX)
+        .map(Boolean.TRUE::equals)
+        .orElse(false);
+  }
+
+  /**
    * 외부 일정 upsert — 실제로 바뀌었는지도 함께 돌려준다(WP-1733).
    *
    * <p>(calendar_id, external_id) 충돌 시 동기화 필드 중 하나라도 다를 때만 갱신한다({@code DO UPDATE ... WHERE (기존 값)
