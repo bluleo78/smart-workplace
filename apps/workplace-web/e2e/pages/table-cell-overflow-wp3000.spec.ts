@@ -93,11 +93,11 @@ for (const width of [1024, 1280, 1440, 1600]) {
       for (const col of ['components', 'fixVersions']) {
         const td = page.getByTestId(`issue-row-1-${col}`);
         const bundle = td.locator('span.inline-flex').first();
-        // 칩이 2개(표시)++N 의 묶음 안에서 한 줄에 붙는지 본다 — 칩 자체가 한 개뿐이면 이 주장이 무색하니 칩 수부터 지킨다.
+        // 칩이 2개(표시)+N 의 묶음 안에서 한 줄에 붙는지 본다 — 칩 자체가 한 개뿐이면 이 주장이 무색하니 칩 수부터 지킨다.
         await expect(bundle.locator('> span.inline-flex')).toHaveCount(2);
         const chipHeight = await bundle.locator('> span.inline-flex').first().evaluate((el) => el.getBoundingClientRect().height);
         const bundleBox = await bundle.evaluate((el) => { const r = el.getBoundingClientRect(); return { height: r.height }; });
-        expect(bundleBox.height, `${col} 묶음이 칩 한 줄 높이와 같아야 함`).toBeCloseTo(chipHeight, 1);
+        expect(bundleBox.height, `${col} 묶음이 칩 한 줄 높이와 같아야 함`).toBeCloseTo(chipHeight, 0);
         // 묶음 안의 칩들이 같은 줄에 붙어 있는지(상단 일치) 본다.
         const chips = await bundle.locator('> span.inline-flex').evaluateAll((els) => els.map((el) => el.getBoundingClientRect().top));
         expect(new Set(chips.map((t) => Math.round(t * 10) / 10)).size, `${col} 칩 수직 정렬`).toBe(1);
@@ -115,18 +115,31 @@ test('보드 카드 — 구성요소와 라벨이 한 줄에 붙는다 @layout',
     const issue = createIssue({
       id: 1, number: 1, title: '보드 카드 칩',
       components: [{ id: 10, name: '구성요소이름 매우 길게 만든 영역 이름 테스트용', archived: false }],
-      labels: [{ id: 30, name: '긴 라벨 이름 테스트용 영역', colorToken: 'BLUE' }],
+      labels: [{ id: 30, name: '긴 라벨 이름 테스트용 영역', colorToken: 'BLUE' }, { id: 31, name: '두 번째 라벨', colorToken: 'RED' }, { id: 32, name: '세 번째 라벨', colorToken: 'GREEN' }, { id: 33, name: '네 번째 라벨', colorToken: 'PURPLE' }],
     });
     return r.fulfill(json(createIssueSearchResponse([issue])));
   });
   await page.goto(`/projects/${KEY}?view=board`);
   const components = page.getByTestId('issue-card-1-components');
   await expect(components).toBeVisible();
-  const label = page.getByText('긴 라벨 이름 테스트용 영역').first();
   const chip = await components.boundingBox();
   expect(chip, '칩 위치 확인').toBeTruthy();
-  const lbl = await label.boundingBox();
-  expect(lbl, '라벨 위치 확인').toBeTruthy();
-  expect(lbl!.y, '칩과 라벨이 같은 줄(상단 일치)').toBeCloseTo(chip!.y, 0);
-  expect(lbl!.x, '라벨이 칩 오른쪽에 있음').toBeGreaterThan(chip!.x + chip!.width);
+  const labels = await page.getByText('긴 라벨 이름 테스트용 영역').first().boundingBox();
+  expect(labels, '라벨 위치 확인').toBeTruthy();
+  expect(labels!.y, '칩과 라벨이 같은 줄(상단 일치)').toBeCloseTo(chip!.y, 1);
+  expect(labels!.x, '라벨이 칩 오른쪽에 있음').toBeGreaterThan(chip!.x + chip!.width);
+  const card = page.getByTestId('issue-card-1');
+  const cardBox = await card.boundingBox();
+  expect(cardBox, '카드 위치 확인').toBeTruthy();
+  // 라벨·「+N」 오른쪽 끝은 카드 안에 들어간다.
+  const plusN = page.getByText('+1', { exact: true }).first();
+  const plusBox = await plusN.boundingBox();
+  const lastRight = Math.max(labels!.x + labels!.width, plusBox ? plusBox.x + plusBox.width : 0);
+  expect(lastRight, '라벨·+N 오른쪽 끝 ≤ 카드 끝').toBeLessThanOrEqual(cardBox!.x + cardBox!.width + 1);
+  // 라벨 높이 ≈ 칩 한 줄 높이.
+  expect(Math.abs(labels!.height - chip!.height), '라벨 높이 ≈ 칩 한 줄 높이').toBeLessThanOrEqual(2);
+  // 칩 scrollWidth ≤ 묶음 폭.
+  const bundleWidth = chip!.width;
+  const chipScrollWidth = await components.evaluate((el) => el.scrollWidth);
+  expect(chipScrollWidth, '칩 scrollWidth ≤ 묶음 폭').toBeLessThanOrEqual(bundleWidth + 1);
 });

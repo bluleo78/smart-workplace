@@ -20,10 +20,10 @@ export function LabelChip({
     ? 'rounded-full border border-border font-normal text-muted-foreground'
     : `rounded ${c.bg} ${c.text}`;
   return (
-    <span className={`inline-flex items-center gap-1 ${padding} ${tone}`}>
+    <span className={`inline-flex min-w-0 max-w-full shrink items-center gap-1 whitespace-nowrap ${padding} ${tone}`}>
       <span className={`h-1.5 w-1.5 shrink-0 rounded-full ${c.dot}`} />
       {/* outline 은 이름을 6rem 에서 말줄임 — 레이블이 행의 제목·소속 칩 폭을 잡아먹지 않게. */}
-      {outline ? <span className="max-w-[6rem] truncate">{label.name}</span> : label.name}
+      {outline ? <span className="min-w-0 max-w-[6rem] truncate">{label.name}</span> : <span className="min-w-0 max-w-[8rem] truncate">{label.name}</span>}
     </span>
   );
 }

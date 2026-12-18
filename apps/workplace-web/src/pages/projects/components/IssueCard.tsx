@@ -300,7 +300,7 @@ export function IssueCard({
             <LabelChip key={l.id} label={l} size="sm" />
           ))}
           {issue.labels.length > 3 && (
-            <span className="text-xs text-muted-foreground">
+            <span className="shrink-0 whitespace-nowrap text-xs text-muted-foreground">
               +{issue.labels.length - 3}
             </span>
           )}
