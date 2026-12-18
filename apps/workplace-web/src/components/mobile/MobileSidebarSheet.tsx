@@ -17,11 +17,14 @@ export function MobileSidebarSheet({
   title,
   sidebar,
   widthKey,
+  sidebarHidden = false,
   children,
 }: {
   title: string
   sidebar: ReactNode
   widthKey: string
+  /** 데스크톱에서 사이드바를 CSS 로 숨긴다(언마운트하지 않음 — 목록 상태·드래그 대상 유지). 모바일 분기는 무시한다(예: 메일 크게 보기, WP-2277). */
+  sidebarHidden?: boolean
   children: ReactNode
 }) {
   const isMobile = useIsMobile()
@@ -69,7 +72,9 @@ export function MobileSidebarSheet({
           </SheetContent>
         </Sheet>
       ) : (
-        <ResizableSidebar widthKey={widthKey}>{sidebar}</ResizableSidebar>
+        <ResizableSidebar widthKey={widthKey} hidden={sidebarHidden}>
+          {sidebar}
+        </ResizableSidebar>
       )}
       {children}
     </MobileSidebarSheetCtx.Provider>

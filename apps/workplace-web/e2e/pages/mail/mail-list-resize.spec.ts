@@ -28,7 +28,14 @@ async function widthOf(loc: Locator) {
 
 /** 목록 폭이 target(px)에 tol 이내로 닿을 때까지 기다린다(렌더 지연 흡수). */
 async function expectListWidth(page: Page, target: number, tol = 2) {
-  await expect.poll(async () => Math.abs((await widthOf(list(page))) - target)).toBeLessThanOrEqual(tol)
+  // 메일함을 옮긴 직후엔 새 화면이 목록 틀을 다시 그리는 중이라 boundingBox 가 잠깐 null 이다(보인다고 확인한 직후에도 틀이 교체될 수 있다).
+  // null 이면 아직 못 잰 것으로 보고(Infinity) 재시도한다 — 고정 대기 없이 그려질 때까지 폴링한다.
+  await expect
+    .poll(async () => {
+      const box = await list(page).boundingBox()
+      return box ? Math.abs(box.width - target) : Infinity
+    })
+    .toBeLessThanOrEqual(tol)
 }
 
 /** 목록 틀의 부모(메일 영역) 폭 — 조절 전 배치·창 폭 상한의 기준. */
@@ -158,9 +165,11 @@ test.describe('메일 목록 폭 조절', () => {
       // 상세가 눌리지 않고 영역의 40% 가까이 남는다.
       expect.soft(await widthOf(pane(page)), '상세 폭').toBeGreaterThanOrEqual(areaW * 0.4 - 2)
       // 손잡이 값도 실제 폭 범위와 같다 — 최대는 영역의 60%, 최소는 그보다 크지 않다.
-      const max = Number(await handle(page).getAttribute('aria-valuemax'))
+      // 상한은 ResizeObserver 가 영역 폭 변화를 읽은 뒤 속성에 반영한다 — 폭을 막 줄인 직후엔 옛 값일 수 있어 반영될 때까지 폴링한다.
+      await expect
+        .poll(async () => Number(await handle(page).getAttribute('aria-valuemax')), { message: 'aria-valuemax' })
+        .toBeLessThanOrEqual(Math.floor(areaW * 0.6))
       const min = Number(await handle(page).getAttribute('aria-valuemin'))
-      expect.soft(max, 'aria-valuemax').toBeLessThanOrEqual(Math.floor(areaW * 0.6))
       // 영역이 534px 미만이면 하한도 60% 상한(±1)이다 — 320 으로 상한을 넘지 않는다.
       expect.soft(Math.abs(min - Math.floor(areaW * 0.6)), 'aria-valuemin').toBeLessThanOrEqual(1)
     })
