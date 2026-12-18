@@ -145,3 +145,19 @@ test('「할 일 없음」 2: 풀테스트는 lead 역할일 때만 fulltest-gre
   // 「저장소 점검」(project.md 「할 일 없을 때」)은 없앴다.
   assert.ok(!read('ref-select.md').includes('**저장소 점검**'));
 });
+
+// WP-3029 돌아온 방문 — 줄 머리로 한 줄을 찾는다.
+const lineOf = (file, head) => plain(read(file)).split('\n').find((l) => l.startsWith(head)) ?? '';
+
+test('돌아온 방문: ref-select.md 한 곳에 정의 — 내가 actor·시작 전 행·다음 하위만 HOLD (WP-3029)', () => {
+  const def = lineOf('ref-select.md', '- 돌아온 방문');
+  for (const w of ['list_my_workflow_turns', '내가 actor', '처음 받은 노드', '시작 전(SUBMITTED)인 것', 'UNRESPONSIVE', '검토자도 같다', '다음 하위(들어온 길이 next)는', 'HOLD']) assert.ok(def.includes(w), `정의에 ${w} 누락`);
+  assert.ok(lineOf('ref-select.md', '- 시작 전 후보').includes('돌아온 방문'), '「시작 전 후보」가 돌아온 방문을 가리키지 않는다');
+  assert.ok(lineOf('ref-workflow.md', '- 후보 고르기').includes('돌아온 방문(ref-select.md 「돌아온 방문」)이 아니면서'), '후보 고르기 HOLD 문장에 돌아온 방문 예외 누락');
+});
+
+test('쥔 동안 끼어들 일: interrupt.md 가 돌아온 방문을 맨 앞과 상관없이 끼어들 일로 보고 양보 규칙은 하나다 (WP-3029)', () => {
+  const what = lineOf('interrupt.md', '- 무엇');
+  for (const w of ['ref-select.md 「돌아온 방문」', 'list_my_workflow_turns', 'SUBMITTED', '반응 없음', '맨 앞 후보와 상관없이', '③ 이하는 끼어들지 않는다']) assert.ok(what.includes(w), `「무엇」에 ${w} 누락`);
+  assert.ok(lineOf('interrupt.md', '- 양보하는 때').includes('돌아온 방문도 이 한 규칙'), '「양보하는 때」에 돌아온 방문 누락');
+});
