@@ -26,9 +26,9 @@ describe('AiDelegationBox 무소식(WP-2689)', () => {
     expect(within(row).getByLabelText(STALE_TOOLTIP)).toBeInTheDocument()
   })
   it('[stale, SCHEDULED] 행은 다음 회차 대기 배지, 무소식 없음', () => {
-    const it = delegated(1)
-    it.agentWork = [createAgentWork({ state: 'WORKING', stale: true }), createAgentWork({ state: 'SCHEDULED' })]
-    renderScreen(<AiDelegationBox projectKey={KEY} items={[it]} />)
+    const item = delegated(1)
+    item.agentWork = [createAgentWork({ state: 'WORKING', stale: true }), createAgentWork({ state: 'SCHEDULED' })]
+    renderScreen(<AiDelegationBox projectKey={KEY} items={[item]} />)
     const row = screen.getByTestId('ai-box-row-1')
     expect(within(row).getByText('다음 회차 대기')).toBeInTheDocument()
     expect(within(row).queryByTitle(STALE_TOOLTIP)).toBeNull()
@@ -254,5 +254,50 @@ describe('AiDelegationBox 행 ⋯ 메뉴(WP-2834)', () => {
     await user.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: '닫기' }))
     await waitFor(() => expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument())
     expect(location()).toBe(`/projects/${KEY}`)
+  })
+})
+
+// WP-3025 — strip 카드: 제목을 두 줄까지 보이고, 경과 시간·상태 배지는 둘째(메타) 줄로 내려 제목과 겹치지 않게 한다.
+describe('AiDelegationBox 띠 카드 배치 (WP-3025)', () => {
+  const LONG = '아주 긴 제목의 위임 작업 — 카드 폭이 좁아도 제목이 한 줄은 온전히 보여야 한다'
+  const long = (n: number, state: Parameters<typeof createAgentWork>[0] = {}) => ({ ...delegated(n, { updatedAt: minutesAgo(30), ...state }), title: LONG })
+
+  it('strip 제목은 line-clamp-2 + title 속성이고 truncate 가 아니다', () => {
+    renderScreen(<AiDelegationBox projectKey={KEY} items={[long(1, { state: 'WORKING' })]} variant="strip" />)
+    const title = screen.getByTestId('ai-box-title-1')
+    expect(title).toHaveClass('line-clamp-2')
+    expect(title).not.toHaveClass('truncate')
+    expect(title).toHaveAttribute('title', LONG)
+  })
+
+  it('strip 은 경과 시간과 상태 배지가 메타 줄 안에 있다', () => {
+    renderScreen(<AiDelegationBox projectKey={KEY} items={[long(1, { state: 'WORKING' })]} variant="strip" />)
+    const meta = screen.getByTestId('ai-box-meta-1')
+    expect(within(meta).getByTestId('ai-box-last-1')).toBeInTheDocument()
+    expect(within(meta).getByText('작업 중')).toBeInTheDocument()
+  })
+
+  it('strip 래퍼는 w-96 max-w-full 이고 w-64 가 아니다', () => {
+    renderScreen(<AiDelegationBox projectKey={KEY} items={[long(1, { state: 'WORKING' })]} variant="strip" />)
+    const wrapper = screen.getByTestId('ai-box-row-1').parentElement
+    expect(wrapper).toHaveClass('w-96', 'max-w-full', 'shrink-0')
+    expect(wrapper).not.toHaveClass('w-64')
+  })
+
+  it('list 는 제목 truncate, 경과 시간은 메타 줄 밖(오른쪽)에 둔다', () => {
+    renderScreen(<AiDelegationBox projectKey={KEY} items={[long(1, { state: 'WORKING' })]} />)
+    const title = screen.getByTestId('ai-box-title-1')
+    expect(title).toHaveClass('truncate')
+    expect(title).not.toHaveClass('line-clamp-2')
+    expect(within(screen.getByTestId('ai-box-meta-1')).queryByTestId('ai-box-last-1')).toBeNull()
+    expect(screen.getByTestId('ai-box-last-1')).toBeInTheDocument()
+  })
+
+  it('상태가 없는 strip 카드도 제목과 메타 줄이 그려진다', () => {
+    const item = long(1)
+    item.agentWork = []
+    renderScreen(<AiDelegationBox projectKey={KEY} items={[item]} variant="strip" />)
+    expect(screen.getByTestId('ai-box-title-1')).toHaveTextContent(LONG)
+    expect(screen.getByTestId('ai-box-meta-1')).toBeInTheDocument()
   })
 })

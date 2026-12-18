@@ -16,6 +16,15 @@ export async function boxOf(l: Locator) {
   return stableBox(l)
 }
 
+/** inner 가 outer 안에 든다(네 변 모두, tol px 허용) — 카드 안 요소가 밖으로 넘치지 않는지 본다. */
+export async function expectInside(inner: Locator, outer: Locator, tol = 1) {
+  const [bi, bo] = await Promise.all([boxOf(inner), boxOf(outer)])
+  expect(bi.x, '왼쪽 변').toBeGreaterThanOrEqual(bo.x - tol)
+  expect(bi.x + bi.width, '오른쪽 변').toBeLessThanOrEqual(bo.x + bo.width + tol)
+  expect(bi.y, '위쪽 변').toBeGreaterThanOrEqual(bo.y - tol)
+  expect(bi.y + bi.height, '아래쪽 변').toBeLessThanOrEqual(bo.y + bo.height + tol)
+}
+
 /** 두 요소의 시작 x 가 tol(px) 이내로 같다. */
 export async function expectStartAligned(a: Locator, b: Locator, tol = 1) {
   const [ba, bb] = await Promise.all([boxOf(a), boxOf(b)])

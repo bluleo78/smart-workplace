@@ -62,37 +62,68 @@ function BoxRow({
   const lastAt = ownAt ?? work?.updatedAt;
   const assignee = work?.worker ?? issue.assignees.find((a) => a.kind === 'AGENT');
   const isOpen = taskParam.value === String(issue.number);
+  const isStrip = variant === 'strip';
   const className = cn(
-    'flex min-h-11 w-full min-w-0 items-center gap-2.5 rounded-md px-2 py-1.5 text-left hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
+    'flex min-h-11 w-full min-w-0 gap-2.5 rounded-md px-2 py-1.5 text-left hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
+    // strip 은 제목이 두 줄까지 늘어나므로 내용을 위쪽에 맞춘다(list 는 한 줄이라 가운데).
+    // 카드 래퍼가 기본 items-stretch 라 행이 카드 높이를 다 채워 한 줄 제목에도 hover·선택 배경이 아래 빈 띠로 남지 않는다.
+    isStrip ? 'items-start' : 'items-center',
     isOpen && 'bg-accent',
   );
+  // 경과 시간·상태 배지는 두 배치가 같은 요소를 쓰고 놓이는 자리만 다르다(strip: 메타 줄 안, list: 오른쪽 묶음). 둘 다 줄어들지 않는다.
+  // 모바일은 보고 시각을 숨겨 폭을 제목에 준다.
+  const lastEl =
+    !isMobile && lastAt ? (
+      <span className="shrink-0 text-xs text-muted-foreground" data-testid={`ai-box-last-${issue.number}`}>
+        {relTime(lastAt)}
+      </span>
+    ) : null;
+  const badgeEl = state ? (
+    <span className="shrink-0">
+      <AgentStateBadge state={state} stale={displayStale(issue)} hideIcon />
+    </span>
+  ) : null;
+  // list 는 반복·다음 실행을 줄어들지 않게 두고, strip 은 줄어들게 둔다(긴 규칙은 말줄임하고 뒤의 배지가 잘리지 않는다).
+  const fixedCls = isStrip ? undefined : 'shrink-0';
   const body = (
     <>
       {assignee && <AssigneeAvatar user={assignee} size="xs" />}
-      <span className="flex min-w-0 flex-1 flex-col">
-        <span className="truncate text-sm">{issue.title}</span>
-        <span className="flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground">
-          {work && <AgentNextRun w={work} className="shrink-0" />}
-          {issue.recurrence && <RecurrenceMarker recurrence={issue.recurrence} className="shrink-0" />}
+      <span className={cn('flex min-w-0 flex-1 flex-col', isStrip && 'gap-0.5')}>
+        {/* strip: 카드(w-96)에서 제목이 배지에 밀려 잘리지 않도록 두 줄까지 보이고, 긴 한 단어도 break-words 로 카드 안에서 꺾는다(WP-3025). */}
+        <span
+          className={isStrip ? 'line-clamp-2 break-words text-sm' : 'truncate text-sm'}
+          title={isStrip ? issue.title : undefined}
+          data-testid={`ai-box-title-${issue.number}`}
+        >
+          {issue.title}
+        </span>
+        {/* strip 의 둘째 줄은 경과 시간·상태 배지를 함께 담고, 넘치면 줄이 잘라 이웃 카드로 번지지 않게 한다. 상태가 없어도 줄 높이를 지킨다. */}
+        <span
+          className={cn('flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground', isStrip && 'min-h-4 overflow-hidden')}
+          data-testid={`ai-box-meta-${issue.number}`}
+        >
+          {work && <AgentNextRun w={work} className={fixedCls} />}
+          {issue.recurrence && <RecurrenceMarker recurrence={issue.recurrence} className={fixedCls} />}
+          {isStrip && lastEl}
+          {isStrip && badgeEl}
           {note && <span className="min-w-0 truncate">{note}</span>}
         </span>
       </span>
-      <span className="flex shrink-0 items-center gap-2">
-        {/* 모바일은 보고 시각을 숨긴다 — 폭을 제목에 준다. */}
-        {!isMobile && lastAt && (
-          <span className="text-xs text-muted-foreground" data-testid={`ai-box-last-${issue.number}`}>
-            {relTime(lastAt)}
-          </span>
-        )}
-        {state && <AgentStateBadge state={state} stale={displayStale(issue)} hideIcon />}
-      </span>
+      {!isStrip && (
+        <span className="flex shrink-0 items-center gap-2">
+          {lastEl}
+          {badgeEl}
+        </span>
+      )}
     </>
   );
   // 행 전체가 button/Link 라 ⋯ 메뉴(WP-2834)는 그 자식이 될 수 없다(상호작용 요소 중첩 금지) — flex 래퍼 안의 형제로 오른쪽에 둔다.
   // hover·선택 스타일은 래퍼가 아니라 행에 그대로 둔다. 카드(strip)의 테두리·배경·폭은 ⋯ 까지 감싸도록 래퍼가 가진다.
   const rowTestId = `ai-box-row-${issue.number}`;
-  const menu = <AgentWorkRowMenu issue={issue} testId={rowTestId} />;
-  const wrapperClassName = cn('flex min-w-0 items-center gap-0.5', variant === 'strip' ? 'w-64 shrink-0 rounded-md border bg-card pr-1' : 'w-full');
+  const menuEl = <AgentWorkRowMenu issue={issue} testId={rowTestId} />;
+  // strip 래퍼는 기본 items-stretch 라 행이 카드 높이를 채우고, ⋯ 메뉴만 위쪽에 붙인다.
+  const menu = isStrip ? <span className="self-start">{menuEl}</span> : menuEl;
+  const wrapperClassName = cn('flex min-w-0 gap-0.5', isStrip ? 'w-96 max-w-full shrink-0 rounded-md border bg-card pr-1' : 'w-full items-center');
   const row = cardTo ? (
     <Link to={cardTo(issue)} className={className} data-testid={rowTestId}>
       {body}
