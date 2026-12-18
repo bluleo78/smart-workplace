@@ -17,8 +17,10 @@ import {
   opencodeArgs,
   progressSummaryFrom,
   sessionIdFrom,
+  turnEventFrom,
 } from '../opencode/lib.mjs'
 import { GENIA_HEADER_SCRIPT_DENY, GENIA_KEY_PATH_DENY, RUNNER_HEADER_SCRIPT_DENY, RUNNER_KEY_PATH_DENY, toolBlockReason } from '../genia/loop.js'
+import { TURN_CUT_STREAK_MAX } from '../genia/turn-watch.js'
 
 const here = dirname(fileURLToPath(import.meta.url))
 const root = join(here, '..')
@@ -208,9 +210,11 @@ test('guard-plugin.js: OpenCode 가 부를 함수 하나만 내고, 그 함수�
 /**
  * 가짜 opencode 로 gw-opencode-loop 를 띄워 회차를 돌리고, until(out) 이 참이 될 때까지 기다린 뒤 끝낸다.
  * until 이 없으면 구동기가 스스로 끝나기를 기다린다. 첫 회차는 다음 확인 시각(과거 → 60초 뒤로 자름) 대신 바로 none 을 내게 할 수 있다.
- * 돌려주는 값: { calls(가짜가 받은 것), out(구동기 출력), err }.
+ * env 는 구동기(와 가짜 opencode)의 환경에 더한다 — 회차 감독 상한(GW_TURN_*)·가짜 동작(GW_TEST_MODE)을 정한다.
+ * settleMs 는 until 이 참이 된 뒤 구동기를 끝내기 전에 더 기다리는 시간(그 사이 더 부르지 않는지 볼 때 늘린다).
+ * 돌려주는 값: { calls(가짜가 받은 것), out(구동기 출력), err, dir(임시 폴더 — 가짜가 남긴 파일을 본다) }.
  */
-async function runOpencodeLoop({ as, until: done, firstNone = false }) {
+async function runOpencodeLoop({ as, until: done, firstNone = false, env: extraEnv = {}, settleMs = 300 }) {
   const dir = mkdtempSync(join(tmpdir(), 'gw-opencode-test-'))
   const home = join(dir, 'home')
   mkdirSync(home)
@@ -233,6 +237,32 @@ const n = prev.length
 const sid = 'ses_' + n
 const out = (o) => console.log(JSON.stringify({ sessionID: sid, ...o }))
 out({ type: 'step_start', part: {} })
+// 회차 감독 시험(WP-3005) — 첫 회차만 헛돈다: repeat 는 같은 명령을 계속 끝내고, slow 는 SIGTERM 을 무시한 채 오래 잔다(SIGKILL 유예 시험).
+// orphan 은 오래 자는 손자를 띄우고(pid 를 파일에 남김) 멈춘다(그룹째 끝내기 시험), repeat-all 은 모든 회차가 같은 명령을 되풀이한다(잇단 끊김 시험).
+// orphan-detached 는 손자를 제 그룹(detached)으로 띄워 그룹 신호가 닿지 않게 한다(프로세스 트리째 끝내기 시험).
+// poll 은 첫 회차에 같은 명령을 출력만 바꿔 되풀이한 뒤 정상으로 끝난다(폴링은 끊지 않는 시험).
+if (n === 1 && process.env.GW_TEST_MODE === 'poll') {
+  for (let i = 0; i < 10; i++) out({ type: 'tool_use', part: { tool: 'bash', state: { status: 'completed', input: { command: 'gh pr checks 1' }, output: 'pending ' + i } } })
+}
+if (n === 1 && process.env.GW_TEST_MODE === 'orphan-detached') {
+  const g = require('node:child_process').spawn('sleep', ['30'], { stdio: 'ignore', detached: true })
+  fs.writeFileSync(${JSON.stringify(join(dir, 'grandchild.pid'))}, String(g.pid))
+  setTimeout(() => {}, 30000)
+} else if (process.env.GW_TEST_MODE === 'repeat-all' || (n === 1 && process.env.GW_TEST_MODE === 'repeat')) {
+  for (let i = 0; i < 10; i++) out({ type: 'tool_use', part: { tool: 'bash', state: { status: 'completed', input: { command: 'echo token=PRIVATE_REPEAT' }, output: 'OUTPUT_PRIVATE' } } })
+  setTimeout(() => {}, 30000)
+} else if (n === 1 && process.env.GW_TEST_MODE === 'orphan-stubborn') {
+  // SIGTERM 을 무시하는 손자(node) — 가짜 자신은 SIGTERM 에 바로 끝난다. 손자는 준비되면 pid 를 남긴다.
+  const g = require('node:child_process').spawn(process.execPath, ['-e', "process.on('SIGTERM', () => {}); require('node:fs').writeFileSync(process.argv[1], String(process.pid)); setTimeout(() => {}, 30000)", ${JSON.stringify(join(dir, 'grandchild.pid'))}], { stdio: 'ignore' })
+  setTimeout(() => {}, 30000)
+} else if (n === 1 && process.env.GW_TEST_MODE === 'orphan') {
+  const g = require('node:child_process').spawn('sleep', ['30'], { stdio: 'ignore' })
+  fs.writeFileSync(${JSON.stringify(join(dir, 'grandchild.pid'))}, String(g.pid))
+  setTimeout(() => {}, 30000)
+} else if (n === 1 && process.env.GW_TEST_MODE === 'slow') {
+  process.on('SIGTERM', () => {})
+  setTimeout(() => {}, 30000)
+} else {
 console.log('malformed JSON')
 out({ type: 'tool_use', part: { tool: 'bash', state: { status: 'completed', input: { command: 'git status token=TOKEN_PRIVATE' }, output: 'OUTPUT_PRIVATE' } } })
 out({ type: 'tool_use', part: { tool: 'genia-works_list_issues', state: { status: 'completed', input: { value: 'ARGS_PRIVATE' }, output: 'RESULT_PRIVATE' } } })
@@ -243,6 +273,7 @@ const last = process.env.GW_TEST_FIRST_NONE === '1' || n > 1 ? '끝\\nGW-NEXT-CH
 out({ type: 'text', part: { text: last } })
 out({ type: 'step_finish', part: { reason: 'stop' } })
 console.error('opencode stderr line')
+}
 `,
   )
   chmodSync(fake, 0o755)
@@ -251,6 +282,7 @@ console.error('opencode stderr line')
   const p = spawn(join(root, 'scripts', 'gw-opencode-loop'), ['WP', '--queue', '"AI 개발팀"'], {
     env: {
       ...env,
+      ...extraEnv,
       GENIA_WORKS_AS: as,
       GW_OPENCODE: fake,
       GW_TEST_FIRST_NONE: firstNone ? '1' : '0',
@@ -268,12 +300,12 @@ console.error('opencode stderr line')
   const closed = new Promise((r) => p.on('close', r))
   if (done) {
     for (let i = 0; i < 150 && !done(out); i++) await new Promise((r) => setTimeout(r, 100))
-    await new Promise((r) => setTimeout(r, 300))
+    await new Promise((r) => setTimeout(r, settleMs))
     p.kill('SIGTERM')
   }
   await closed
   assert.ok(existsSync(record), out)
-  return { calls: JSON.parse(readFileSync(record, 'utf8')), out, err }
+  return { calls: JSON.parse(readFileSync(record, 'utf8')), out, err, dir }
 }
 
 test('gw-opencode-loop: 세션을 이어 부르고, 진행 요약·마지막 답만 내며, none 에서 상태가 RUN 이면 20분 뒤 재확인한다(키는 opencode 환경에만)', async () => {
@@ -313,4 +345,141 @@ test('gw-opencode-loop: AI 키 신원이 아니면 GW-NEXT-CHECK none 에서 멈
   assert.equal(calls.length, 1)
   assert.equal(calls[0].token, '')
   assert.ok(out.includes('다음 확인을 잡지 않습니다(GW-NEXT-CHECK none, AI 키 신원이 아님)'), out)
+})
+
+test('turnEventFrom: 끝난(completed·error) tool_use 만 — invalid·bash 명령·그 밖 도구로 가르고, 도는 중이거나 도구가 아니면 undefined', () => {
+  const tool = (t, status, input, output) => ev({ type: 'tool_use', part: { tool: t, state: { status, input, output } } })
+  assert.deepEqual(turnEventFrom(tool('bash', 'completed', { command: 'git status' })), { kind: 'command', text: 'git status', output: undefined })
+  assert.deepEqual(turnEventFrom(tool('bash', 'error', { command: 'ls' })), { kind: 'command', text: 'ls', output: undefined })
+  // 출력(state.output)은 그대로 넘긴다(문자열이 아니면 TurnWatch 가 '' 로 본다) — TurnWatch 가 명령·출력이 모두 같을 때만 반복으로 센다.
+  assert.deepEqual(turnEventFrom(tool('bash', 'completed', { command: 'ls' }, 'a\nb')), { kind: 'command', text: 'ls', output: 'a\nb' })
+  assert.deepEqual(turnEventFrom(tool('bash', 'completed', { command: 'ls' }, { x: 1 })), { kind: 'command', text: 'ls', output: { x: 1 } })
+  assert.deepEqual(turnEventFrom(tool('invalid', 'completed', { tool: 'x' })), { kind: 'invalid' })
+  assert.deepEqual(turnEventFrom(tool('invalid', 'error', {})), { kind: 'invalid' })
+  assert.deepEqual(turnEventFrom(tool('genia-works_list_issues', 'completed', { value: 1 })), { kind: 'tool' })
+  assert.deepEqual(turnEventFrom(tool('bash', 'completed', {})), { kind: 'tool' }) // 명령이 없는 bash 는 같은 명령으로 세지 않는다
+  for (const status of ['running', 'pending', undefined]) assert.equal(turnEventFrom(tool('bash', status, { command: 'ls' })), undefined)
+  for (const l of ['경고', ev({ type: 'text', part: { text: 'x' } }), ev({ type: 'step_finish', part: {} }), ev({ type: 'tool_use' })]) assert.equal(turnEventFrom(l), undefined)
+})
+
+const calledTwice = (o) => (o.match(/OpenCode 회차 시작/g) || []).length >= 2
+
+test('gw-opencode-loop: 같은 명령을 반복하면 정한 횟수에서 회차를 끊고 다음 회차를 새 세션으로 시작한다', { timeout: 30_000 }, async () => {
+  const { calls, out } = await runOpencodeLoop({ as: 'kodi', env: { GW_TEST_MODE: 'repeat', GW_TURN_REPEAT_MAX: '3' }, until: calledTwice })
+  assert.ok(out.includes('회차 끊음 — 같은 명령 3번 반복: 새 세션으로 다시 시작합니다'), out)
+  assert.ok(calls.length >= 2, out)
+  assert.ok(!calls[0].argv.includes('-s'))
+  assert.ok(!calls[1].argv.includes('-s'), '끊긴 다음 회차는 새 세션이다')
+  assert.ok(calls[1].argv.at(-1).startsWith('직전 회차를 구동기가 끊었다(같은 명령 3번 반복)'), calls[1].argv.at(-1))
+  assert.ok(!out.includes('PRIVATE_REPEAT'), '반복 명령 원문은 로그에 남기지 않는다')
+  // 끊긴 회차의 답은 버리고 곧바로 다시 부른다 — 끊은 줄 뒤에 두 번째 회차가 시작한다.
+  assert.ok(out.indexOf('회차 끊음') < out.lastIndexOf('OpenCode 회차 시작'), out)
+})
+
+test('gw-opencode-loop: 시간 상한을 넘긴 회차를 끊고 새 세션으로 잇는다(SIGTERM 을 무시하면 유예 뒤 SIGKILL)', { timeout: 30_000 }, async () => {
+  const { calls, out } = await runOpencodeLoop({
+    as: 'kodi',
+    env: { GW_TEST_MODE: 'slow', GW_TURN_MAX_MINUTES: '0.02', GW_TURN_KILL_GRACE_MS: '300' },
+    until: calledTwice,
+  })
+  assert.ok(out.includes('회차 끊음 — 시간 상한 0.02분 넘김: 새 세션으로 다시 시작합니다'), out)
+  assert.ok(out.includes('신호 SIGKILL 로 끝났습니다'), out)
+  assert.ok(calls.length >= 2, out)
+  assert.ok(!calls[1].argv.includes('-s'))
+  assert.ok(calls[1].argv.at(-1).startsWith('직전 회차를 구동기가 끊었다(시간 상한 0.02분 넘김)'), calls[1].argv.at(-1))
+})
+
+/** pid 의 프로세스가 살아 있는가 — 신호 0 은 보내지 않고 존재만 본다(없으면 ESRCH 로 throw). */
+function alive(pid) {
+  try {
+    process.kill(pid, 0)
+    return true
+  } catch {
+    return false
+  }
+}
+
+test('gw-opencode-loop: 회차를 끊을 때 모델이 띄운 손자까지 프로세스 그룹째 끝낸다', { timeout: 30_000 }, async () => {
+  const { calls, out, dir } = await runOpencodeLoop({
+    as: 'kodi',
+    env: { GW_TEST_MODE: 'orphan', GW_TURN_MAX_MINUTES: '0.02', GW_TURN_KILL_GRACE_MS: '300' },
+    until: calledTwice,
+  })
+  assert.ok(out.includes('회차 끊음 — 시간 상한 0.02분 넘김'), out)
+  assert.ok(calls.length >= 2, out)
+  const pid = Number(readFileSync(join(dir, 'grandchild.pid'), 'utf8'))
+  assert.ok(pid > 0)
+  // 신호가 닿아 손자가 거둬지기까지 잠깐 기다린다.
+  for (let i = 0; i < 30 && alive(pid); i++) await new Promise((r) => setTimeout(r, 100))
+  assert.equal(alive(pid), false, '끊긴 회차의 손자(sleep)가 고아로 남으면 안 된다')
+})
+
+test('gw-opencode-loop: 회차가 3번 잇달아 끊기면 곧바로 다시 부르지 않고 기본 간격 뒤로 미룬다', { timeout: 30_000 }, async () => {
+  assert.equal(TURN_CUT_STREAK_MAX, 3)
+  const backoff = '회차가 3번 잇달아 끊겨 바로 다시 부르지 않고 기본 간격 뒤에 다시 봅니다'
+  const { calls, out } = await runOpencodeLoop({
+    as: 'kodi',
+    env: { GW_TEST_MODE: 'repeat-all', GW_TURN_REPEAT_MAX: '2', GW_TURN_KILL_GRACE_MS: '300' },
+    until: (o) => o.includes(backoff),
+    // 미룬 뒤 넷째 회차가 바로 시작하지 않는지 보려 잠깐 더 기다린다.
+    settleMs: 2000,
+  })
+  assert.ok(out.includes(backoff), out)
+  assert.equal((out.match(/회차 끊음/g) || []).length, 3, out)
+  assert.equal(calls.length, 3, '셋째 끊김 뒤에는 곧바로 넷째 회차를 부르지 않는다')
+  assert.equal((out.match(/OpenCode 회차 시작/g) || []).length, 3, out)
+})
+
+test('gw-opencode-loop: 끊긴 회차의 직속 자식이 먼저 끝나도 SIGTERM 을 무시한 손자는 남은 그룹째 SIGKILL 로 정리한다', { timeout: 30_000 }, async () => {
+  // SIGKILL 유예를 길게 둬, 손자를 끝내는 것이 유예 타이머가 아니라 close 의 그룹 정리임을 본다.
+  const { calls, out, dir } = await runOpencodeLoop({
+    as: 'kodi',
+    env: { GW_TEST_MODE: 'orphan-stubborn', GW_TURN_MAX_MINUTES: '0.02', GW_TURN_KILL_GRACE_MS: '20000' },
+    until: calledTwice,
+  })
+  assert.ok(out.includes('회차 끊음 — 시간 상한 0.02분 넘김'), out)
+  assert.ok(out.includes('신호 SIGTERM 로 끝났습니다'), out)
+  assert.ok(calls.length >= 2, out)
+  const pid = Number(readFileSync(join(dir, 'grandchild.pid'), 'utf8'))
+  assert.ok(pid > 0)
+  for (let i = 0; i < 30 && alive(pid); i++) await new Promise((r) => setTimeout(r, 100))
+  assert.equal(alive(pid), false, 'SIGTERM 을 무시한 손자가 끊긴 회차 뒤에 남으면 안 된다')
+})
+
+test('gw-opencode-loop: 같은 명령이라도 출력이 바뀌는 폴링은 회차를 끊지 않고 세션을 이어 간다', { timeout: 30_000 }, async () => {
+  const { calls, out } = await runOpencodeLoop({ as: 'kodi', env: { GW_TEST_MODE: 'poll', GW_TURN_REPEAT_MAX: '3' }, until: calledTwice })
+  assert.ok(!out.includes('회차 끊음'), out)
+  assert.ok(calls.length >= 2, out)
+  // 끊기지 않았으니 다음 회차는 첫 세션을 이어 받는다.
+  assert.deepEqual(calls[1].argv.slice(3, 5), ['-s', 'ses_1'])
+})
+
+test('gw-opencode-loop: 회차를 끊을 때 제 그룹으로 빠져나간 손자도 프로세스 트리째 끝낸다', { timeout: 30_000 }, async () => {
+  const { calls, out, dir } = await runOpencodeLoop({
+    as: 'kodi',
+    env: { GW_TEST_MODE: 'orphan-detached', GW_TURN_MAX_MINUTES: '0.02', GW_TURN_KILL_GRACE_MS: '300' },
+    until: calledTwice,
+  })
+  assert.ok(out.includes('회차 끊음 — 시간 상한 0.02분 넘김'), out)
+  assert.ok(calls.length >= 2, out)
+  const pid = Number(readFileSync(join(dir, 'grandchild.pid'), 'utf8'))
+  assert.ok(pid > 0)
+  for (let i = 0; i < 30 && alive(pid); i++) await new Promise((r) => setTimeout(r, 100))
+  assert.equal(alive(pid), false, '그룹 밖 손자(detached sleep)가 끊긴 회차 뒤에 남으면 안 된다')
+})
+
+test('gw-opencode-loop: 구동기가 멈출 때 도는 회차의 runner 와 제 그룹으로 빠져나간 손자까지 끝낸다', { timeout: 30_000 }, async () => {
+  // 시간 상한은 기본(90분)이라 끊기지 않는다 — 회차가 도는 중에 구동기에 SIGTERM 을 보낸다.
+  const { calls, out, dir } = await runOpencodeLoop({
+    as: 'kodi',
+    env: { GW_TEST_MODE: 'orphan-detached' },
+    until: (o) => o.includes('OpenCode 회차 시작'),
+    settleMs: 1000,
+  })
+  assert.equal(calls.length, 1, out)
+  assert.ok(!out.includes('회차 끊음'), out)
+  const pid = Number(readFileSync(join(dir, 'grandchild.pid'), 'utf8'))
+  assert.ok(pid > 0)
+  for (let i = 0; i < 30 && alive(pid); i++) await new Promise((r) => setTimeout(r, 100))
+  assert.equal(alive(pid), false, '구동기가 멈춘 뒤 runner 의 손자가 고아로 남으면 안 된다')
 })

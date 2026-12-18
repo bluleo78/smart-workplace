@@ -53,8 +53,11 @@ export function opencodeArgs({ session, prompt }) {
   return ['run', '--format', 'json', ...(session ? ['-s', session] : []), prompt]
 }
 
-/** JSON 한 줄을 읽는다 — 객체가 아니면(깨진 줄·경고 등) undefined. */
-function parseEvent(line) {
+/**
+ * JSON 한 줄을 읽는다 — 객체가 아니면(깨진 줄·경고 등) undefined. 구동기는 줄마다 이것을 한 번 부르고 결과를 RunReader.addEvent·turnEventOf 에
+ * 넘긴다(줄마다 여러 번 JSON.parse 하지 않게).
+ */
+export function parseEvent(line) {
   try {
     const e = JSON.parse(line)
     return e && typeof e === 'object' && !Array.isArray(e) ? e : undefined
@@ -107,8 +110,11 @@ export class RunReader {
   failed = false
 
   add(line) {
-    // 한 줄은 한 번만 읽는다 — 세션 id·답·진행 요약이 같은 이벤트 객체를 쓴다.
-    const e = parseEvent(line)
+    return this.addEvent(parseEvent(line))
+  }
+
+  /** add 의 본체 — 이미 읽은 이벤트 객체(parseEvent)를 받는다. 세션 id·답·진행 요약이 같은 이벤트 객체를 쓴다. */
+  addEvent(e) {
     if (!e) return undefined
     if (!this.session) this.session = sessionOf(e)
     if (e.type === 'error') this.failed = true
@@ -139,6 +145,31 @@ export function lastAnswer(lines) {
   for (const l of lines) r.add(l)
   r.finish()
   return r.answer
+}
+
+/**
+ * OpenCode JSON 한 줄에서 회차 감독(TurnWatch)에 알릴 도구 호출 이벤트(WP-3005) — 끝난 tool_use(part.state.status 가 completed·error)만 센다.
+ * 아직 도는 중(running·pending)인 같은 호출을 두 번 세지 않게 하려는 것이다. tool `invalid`(잘못된 도구 호출) → { kind: 'invalid' },
+ * bash 의 command → { kind: 'command', text: 명령 원문, output: 출력(part.state.output — 문자열이 아니면 TurnWatch 가 '' 로 본다) }(둘 다 메모리에서 비교만 하고
+ * 어디에도 남기지 않는다 — 출력은 TurnWatch 가 해시로만 비교해, 출력이 바뀌는 폴링은 반복으로 세지 않는다), 그 밖의 도구 → { kind: 'tool' }.
+ * 해당 없으면 undefined.
+ */
+export function turnEventFrom(line) {
+  return turnEventOf(parseEvent(line))
+}
+
+/** turnEventFrom 의 본체 — 이미 읽은 이벤트 객체(parseEvent)를 받는다. */
+export function turnEventOf(e) {
+  const part = e?.part
+  if (e?.type !== 'tool_use' || !part || typeof part !== 'object') return undefined
+  const status = part.state?.status
+  if (status !== 'completed' && status !== 'error') return undefined
+  if (part.tool === 'invalid') return { kind: 'invalid' }
+  const command = part.state?.input?.command
+  if (part.tool === 'bash' && typeof command === 'string' && command.trim()) {
+    return { kind: 'command', text: command, output: part.state?.output }
+  }
+  return { kind: 'tool' }
 }
 
 /**

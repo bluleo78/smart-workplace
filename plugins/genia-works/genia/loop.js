@@ -758,10 +758,12 @@ export function conflictingMcpEntry(mcpJsonText) {
 /**
  * work-loop 를 부르는 프롬프트 — 플러그인 설치와 무관하게 스킬 파일을 직접 가리킨다(스킬은 Claude 플러그인과 한 벌).
  * 「이 스킬 폴더」를 알려 스킬 안의 `<이 스킬 폴더>/../../scripts/…` 경로가 풀리게 한다. 바깥 구동기(Codex·OpenCode)가 함께 쓴다.
+ * notice 가 있으면(직전 회차를 끊은 알림 — cutNotice) 그 줄을 맨 앞에 붙인다(WP-3005).
  */
-export function workLoopPrompt({ skillsDir, args }) {
+export function workLoopPrompt({ skillsDir, args, notice }) {
   const dir = skillsDir + '/work-loop'
   return [
+    ...(notice ? [notice] : []),
     `genia-works work-loop 스킬을 한 번 실행한다. 스킬 파일 ${dir}/SKILL.md 를 읽고 그대로 따른다(같은 폴더의 다른 .md 도 스킬이 가리키면 읽는다).`,
     `이 스킬 폴더는 ${dir} 이다. 인자: ${args}`,
   ].join('\n')

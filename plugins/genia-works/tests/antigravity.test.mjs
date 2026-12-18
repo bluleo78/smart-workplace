@@ -20,6 +20,8 @@ import {
   mcpConfigWithoutServer,
   registerDriver,
   unregisterDriver,
+  parseEvent,
+  turnEventOf,
 } from '../antigravity/lib.mjs'
 import { onceOnExit } from '../genia/external-driver.mjs'
 import { toolBlockReason, RUNNER_HEADER_SCRIPT_DENY, RUNNER_KEY_PATH_DENY } from '../genia/loop.js'
@@ -85,6 +87,14 @@ test('progressSummaryFrom: 도구 이름·답변만 요약하고 인자(paramete
   assert.equal(progressSummaryFrom(ans2), '답변: 내용')
   assert.equal(progressSummaryFrom('{broken'), undefined)
   assert.equal(progressSummaryFrom(JSON.stringify({ event: 'step_update', step_update: { step_type: 'thinking' } })), undefined)
+})
+
+test('turnEventOf: 도구 호출 단계만 { kind: tool } — 인자는 담지 않고, 그 밖의 이벤트는 undefined', () => {
+  const step = (step_type) => parseEvent(JSON.stringify({ event: 'step_update', step_update: { step_type, tool_name: 'run_command', tool_info: { parameters: { CommandLine: 'ls' } } } }))
+  assert.deepEqual(turnEventOf(step('tool')), { kind: 'tool' })
+  assert.equal(turnEventOf(step('agent_response')), undefined)
+  assert.equal(turnEventOf(parseEvent(JSON.stringify({ event: 'init', conversation_id: 'c1' }))), undefined)
+  assert.equal(turnEventOf(undefined), undefined)
 })
 
 test('guardDecision: 키 저장소·헤더 스크립트·agy 설정·구독 토큰은 막고, 평범한 명령은 통과', () => {
@@ -391,9 +401,9 @@ test('nextConversation: 실패면 새 대화(undefined), 성공이면 새 대화
 /**
  * 가짜 agy 로 gw-antigravity-loop 를 띄워 두 회차(첫 회차는 곧 다시, 둘째는 none)를 돌리고, until(out) 이 참이 될 때까지 기다린 뒤 끝낸다.
  * 가짜 agy 는 회차마다 받은 인자·환경(키 유무)·설정 파일 내용과 권한을 record.json 에 덧붙이고, 첫 회차 끝에 gw-keys 로 키를 바꾼다.
- * as — 칸 신원(GENIA_WORKS_AS). firstNone — 첫 회차부터 none. 돌려주는 값: { calls, out, err }.
+ * as — 칸 신원(GENIA_WORKS_AS). firstNone — 첫 회차부터 none. env — 구동기(와 가짜 agy)의 환경에 더한다(회차 감독 상한 GW_TURN_*·가짜 동작 GW_TEST_MODE). 돌려주는 값: { calls, out, err }.
  */
-async function runAgyLoop({ as, until: done, firstNone = false }) {
+async function runAgyLoop({ as, until: done, firstNone = false, env: extraEnv = {} }) {
   const dir = mkdtempSync(join(tmpdir(), 'gw-agy-test-'))
   const home = join(dir, 'home')
   mkdirSync(home)
@@ -423,6 +433,13 @@ prev.push({
 })
 fs.writeFileSync(${JSON.stringify(record)}, JSON.stringify(prev))
 console.log(JSON.stringify({ event: 'init', conversation_id: 'C1' }))
+// 회차 감독 시험(WP-3005) — 첫 회차만 오래 자다 SIGTERM 에 정상 종료(0)한다: 신호로 죽으면 nextConversation 이 어차피 새 대화로 가므로,
+// 정상 종료여야 「끊긴 회차의 대화 id 를 이어 받지 않는다」(turn.fresh)가 시험된다.
+if (prev.length === 1 && process.env.GW_TEST_MODE === 'slow') {
+  process.on('SIGTERM', () => process.exit(0))
+  setTimeout(() => {}, 30000)
+  return
+}
 console.log('malformed JSON')
 console.log(JSON.stringify({ step_update: { step_type: 'tool', tool_name: 'run_command', parameters: { CommandLine: 'echo SECRET_PRIVATE' } } }))
 const first = process.env.GW_TEST_FIRST_NONE !== '1' && prev.length === 1
@@ -436,6 +453,7 @@ if (first) spawnSync(${JSON.stringify(gwKeys)}, ['add', 'kodi'], { input: 'ak_FA
   const p = spawn(join(root, 'scripts', 'gw-antigravity-loop'), ['WP'], {
     env: {
       ...env,
+      ...extraEnv,
       GENIA_WORKS_AS: as,
       GW_AGY: fake,
       GW_TEST_FIRST_NONE: firstNone ? '1' : '0',
@@ -503,4 +521,19 @@ test('gw-antigravity-loop: AI 키 신원이 아니면 none 에서 멈춘다', { 
   assert.equal(calls.length, 1)
   assert.ok(out.includes('다음 확인을 잡지 않습니다(GW-NEXT-CHECK none, AI 키 신원이 아님)'), out)
   assert.ok(!out.includes('ak_FAKE_AGY'))
+})
+
+// 시간 상한만 본다 — agy 는 도구 인자를 믿고 읽을 수 없어 같은 명령 반복은 세지 않는다. 끊긴 다음 회차는 새 대화(--conversation 없음)로 잇는다.
+test('gw-antigravity-loop: 시간 상한을 넘긴 회차를 끊고 새 대화로 잇는다(정상 종료해도 그 대화를 이어 받지 않는다)', { timeout: 30_000 }, async () => {
+  const { calls, out } = await runAgyLoop({
+    as: 'kodi',
+    env: { GW_TEST_MODE: 'slow', GW_TURN_MAX_MINUTES: '0.02', GW_TURN_KILL_GRACE_MS: '300' },
+    until: (o) => (o.match(/Antigravity 회차 시작/g) || []).length >= 2,
+  })
+  assert.ok(out.includes('회차 끊음 — 시간 상한 0.02분 넘김: 새 세션으로 다시 시작합니다'), out)
+  assert.ok(calls.length >= 2, out)
+  assert.ok(!calls[0].argv.includes('--conversation'))
+  // 끊긴 회차가 대화 id(C1)를 알렸어도 이어 받지 않는다.
+  assert.ok(!calls[1].argv.includes('--conversation'), '끊긴 다음 회차는 새 대화다')
+  assert.ok(calls[1].argv.at(-1).startsWith('직전 회차를 구동기가 끊었다(시간 상한 0.02분 넘김)'), calls[1].argv.at(-1))
 })

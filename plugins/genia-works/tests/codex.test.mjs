@@ -6,7 +6,7 @@ import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, chmodSync, existsS
 import { tmpdir } from 'node:os'
 import { join, dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { progressSummaryFrom, codexArgs, threadIdFrom, guardDecision, tomlString, TOKEN_ENV } from '../codex/lib.mjs'
+import { progressSummaryFrom, codexArgs, threadIdFrom, guardDecision, tomlString, turnEventFrom, TOKEN_ENV } from '../codex/lib.mjs'
 import { workLoopPrompt } from '../genia/loop.js'
 import { RUNNER_HEADER_SCRIPT_DENY, RUNNER_KEY_PATH_DENY } from '../genia/loop.js'
 
@@ -164,9 +164,9 @@ test('guard: Codex PreToolUse 입력(Bash·apply_patch)에서 키 저장소·헤
 /**
  * 가짜 codex 로 gw-codex-loop 를 띄워 「GW-NEXT-CHECK none」 한 번을 받게 하고, until(out) 이 참이 될 때까지 기다린 뒤 끝낸다.
  * until 이 없으면 구동기가 스스로 끝나기를 기다린다(멈춘 구동기는 붙잡을 타이머·감시가 없다).
- * as — 칸 신원(GENIA_WORKS_AS). 키는 kodi 로만 등록한다. 돌려주는 값: { calls(가짜 codex 가 받은 것), out(구동기 출력) }.
+ * as — 칸 신원(GENIA_WORKS_AS). 키는 kodi 로만 등록한다. env — 구동기(와 가짜 codex)의 환경에 더한다(회차 감독 상한 GW_TURN_*·가짜 동작 GW_TEST_MODE). 돌려주는 값: { calls(가짜 codex 가 받은 것), out(구동기 출력) }.
  */
-async function runCodexLoopNone({ as, until: done, firstNone = false }) {
+async function runCodexLoopNone({ as, until: done, firstNone = false, env: extraEnv = {} }) {
   const dir = mkdtempSync(join(tmpdir(), 'gw-codex-test-'))
   const home = join(dir, 'home')
   mkdirSync(home)
@@ -184,6 +184,19 @@ const o = argv[argv.indexOf('-o') + 1]
 const prev = fs.existsSync(${JSON.stringify(record)}) ? JSON.parse(fs.readFileSync(${JSON.stringify(record)}, 'utf8')) : []
 prev.push({ argv, token: process.env.${TOKEN_ENV}, wakes: process.env.GENIA_WORKS_RUNNER_WAKES, mode: process.env.GENIA_WORKS_WAKE_MODE, mine: process.env.GENIA_WORKS_TOKEN ?? null })
 fs.writeFileSync(${JSON.stringify(record)}, JSON.stringify(prev))
+// 회차 감독 시험(WP-3005) — 첫 회차만 헛돈다: repeat 는 같은 출력으로 끝난 같은 명령을 계속 내고, slow 는 SIGTERM 을 무시한 채 오래 잔다.
+if (prev.length === 1 && process.env.GW_TEST_MODE === 'repeat') {
+  console.log(JSON.stringify({ type: 'thread.started', thread_id: 'T_STUCK' }))
+  for (let i = 0; i < 10; i++) {
+    console.log(JSON.stringify({ type: 'item.started', item: { type: 'command_execution', command: 'echo token=PRIVATE_REPEAT' } }))
+    console.log(JSON.stringify({ type: 'item.completed', item: { type: 'command_execution', command: 'echo token=PRIVATE_REPEAT', aggregated_output: 'OUTPUT_PRIVATE' } }))
+  }
+  setTimeout(() => {}, 30000)
+} else if (prev.length === 1 && process.env.GW_TEST_MODE === 'slow') {
+  console.log(JSON.stringify({ type: 'thread.started', thread_id: 'T_STUCK' }))
+  process.on('SIGTERM', () => {})
+  setTimeout(() => {}, 30000)
+} else {
 fs.writeFileSync(o, process.env.GW_TEST_FIRST_NONE === '1' ? '끝\\nGW-NEXT-CHECK none\\n' : (prev.length === 1 ? '첫 답\\nGW-NEXT-CHECK 2020-01-01T00:00:00Z\\n' : '끝\\nGW-NEXT-CHECK none\\n'))
 console.log(JSON.stringify({ type: 'thread.started', thread_id: 'T1' }))
 console.log('malformed JSON')
@@ -192,13 +205,14 @@ console.log(JSON.stringify({ type: 'item.started', item: { type: 'mcp_tool_call'
 console.log(JSON.stringify({ type: 'item.completed', item: { type: 'agent_message', text: '조사 중' } }))
 console.log(JSON.stringify({ type: 'item.updated', item: { type: 'todo_list', items: [{ text: 'TODO_PRIVATE', completed: true }] } }))
 console.error('Reading prompt from stdin...')
+}
 `,
   )
   chmodSync(fake, 0o755)
   // 알림 감시는 가짜 HOME 이라 AI 키 신원으로 붙지 못해 곧 끝난다 — 이 테스트는 부르기와 none 확인만 본다.
   // GENIA_AGENT_GENERATION 이 없어 gw-status 는 서버에 묻지 않고 RUN 을 낸다(Works 밖).
   const p = spawn(join(root, 'scripts', 'gw-codex-loop'), ['WP', '--queue', '"AI 개발팀"'], {
-    env: { ...env, GENIA_WORKS_AS: as, GW_CODEX: fake, GW_TEST_FIRST_NONE: firstNone ? '1' : '0', GENIA_WORKS_TOKEN: 'swp_MINE', GENIA_WORKS_API_URL: 'http://127.0.0.1:9/api/v1' },
+    env: { ...env, ...extraEnv, GENIA_WORKS_AS: as, GW_CODEX: fake, GW_TEST_FIRST_NONE: firstNone ? '1' : '0', GENIA_WORKS_TOKEN: 'swp_MINE', GENIA_WORKS_API_URL: 'http://127.0.0.1:9/api/v1' },
     stdio: ['ignore', 'pipe', 'pipe'],
   })
   let out = ''
@@ -248,4 +262,49 @@ test('gw-codex-loop: AI 키 신원이 아니면 GW-NEXT-CHECK none 에서 멈춘
   assert.equal(calls.length, 1)
   assert.ok(out.includes('다음 확인을 잡지 않습니다(GW-NEXT-CHECK none, AI 키 신원이 아님)'), out)
   assert.ok(!out.includes('ak_FAKE_CODEX_1'))
+})
+
+test('turnEventFrom: 끝난 명령(command_execution)·시작한 MCP 호출만 — 명령은 원문·출력과 함께, MCP 는 tool 로, 그 밖은 undefined', () => {
+  const ev = (type, item) => JSON.stringify({ type, item })
+  assert.deepEqual(turnEventFrom(ev('item.completed', { type: 'command_execution', command: 'git status', aggregated_output: 'clean' })), { kind: 'command', text: 'git status', output: 'clean' })
+  assert.deepEqual(turnEventFrom(ev('item.completed', { type: 'command_execution', command: 'git status' })), { kind: 'command', text: 'git status', output: undefined })
+  assert.deepEqual(turnEventFrom(ev('item.started', { type: 'mcp_tool_call', server: 'works', tool: 'issue_get' })), { kind: 'tool' })
+  // 같은 호출을 두 번 세지 않게 명령의 시작(item.started)·MCP 의 끝(item.completed)은 세지 않고, 명령이 비었거나 다른 항목·깨진 줄은 무시한다.
+  assert.equal(turnEventFrom(ev('item.started', { type: 'command_execution', command: 'git status' })), undefined)
+  assert.equal(turnEventFrom(ev('item.completed', { type: 'mcp_tool_call', server: 'works', tool: 'issue_get' })), undefined)
+  assert.equal(turnEventFrom(ev('item.completed', { type: 'command_execution', command: '   ' })), undefined)
+  assert.equal(turnEventFrom(ev('item.completed', { type: 'command_execution' })), undefined)
+  assert.equal(turnEventFrom(ev('item.completed', { type: 'agent_message', text: '답' })), undefined)
+  assert.equal(turnEventFrom(JSON.stringify({ type: 'thread.started', thread_id: 'T1' })), undefined)
+  assert.equal(turnEventFrom('깨진 JSON'), undefined)
+})
+
+const codexCalledTwice = (o) => (o.match(/Codex 회차 시작/g) || []).length >= 2
+
+test('gw-codex-loop: 같은 명령을 반복하면 정한 횟수에서 회차를 끊고 다음 회차를 새 대화로 시작한다(resume 없음)', { timeout: 30_000 }, async () => {
+  const { calls, out } = await runCodexLoopNone({ as: 'kodi', env: { GW_TEST_MODE: 'repeat', GW_TURN_REPEAT_MAX: '3' }, until: codexCalledTwice })
+  assert.ok(out.includes('회차 끊음 — 같은 명령 3번 반복: 새 세션으로 다시 시작합니다'), out)
+  assert.ok(calls.length >= 2, out)
+  assert.ok(!calls[0].argv.includes('resume'))
+  // 끊긴 회차가 대화 id(T_STUCK)를 알렸어도 이어 받지 않는다.
+  assert.ok(!calls[1].argv.includes('resume'), '끊긴 다음 회차는 새 대화다')
+  assert.ok(!calls[1].argv.includes('T_STUCK'))
+  assert.ok(calls[1].argv.at(-1).startsWith('직전 회차를 구동기가 끊었다(같은 명령 3번 반복)'), calls[1].argv.at(-1))
+  // 끊김 로그 줄에는 명령 원문이 없다(진행 요약 줄의 가린 미리보기는 별개).
+  const cutLine = out.split('\n').find((l) => l.includes('회차 끊음'))
+  assert.ok(cutLine && !cutLine.includes('PRIVATE_REPEAT') && !cutLine.includes('echo'), cutLine)
+  assert.ok(out.indexOf('회차 끊음') < out.lastIndexOf('Codex 회차 시작'), out)
+})
+
+test('gw-codex-loop: 시간 상한을 넘긴 회차를 끊고 새 대화로 잇는다(SIGTERM 을 무시하면 유예 뒤 SIGKILL)', { timeout: 30_000 }, async () => {
+  const { calls, out } = await runCodexLoopNone({
+    as: 'kodi',
+    env: { GW_TEST_MODE: 'slow', GW_TURN_MAX_MINUTES: '0.02', GW_TURN_KILL_GRACE_MS: '300' },
+    until: codexCalledTwice,
+  })
+  assert.ok(out.includes('회차 끊음 — 시간 상한 0.02분 넘김: 새 세션으로 다시 시작합니다'), out)
+  assert.ok(out.includes('신호 SIGKILL 로 끝났습니다'), out)
+  assert.ok(calls.length >= 2, out)
+  assert.ok(!calls[1].argv.includes('resume'))
+  assert.ok(calls[1].argv.at(-1).startsWith('직전 회차를 구동기가 끊었다(시간 상한 0.02분 넘김)'), calls[1].argv.at(-1))
 })

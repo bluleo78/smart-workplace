@@ -9,12 +9,14 @@
 //     타이머가 깨울 때는 gw-wake-check 로 일이 있는지 먼저 판정해, 빈 주기에는 부르지 않는다(WP-2331).
 //   - 신원·키: 이 칸 신원(GENIA_WORKS_AS)의 AI 키를 gw-lib 로 읽어 opencode 프로세스의 환경 변수로만 넘긴다(명령줄·설정 내용에는 없다).
 //     셸 도구의 환경에서는 키 보호 플러그인(guard-plugin.js)이 그 변수를 비우고, 키 저장소·헤더 스크립트에 닿는 도구 호출을 막는다.
+//   - 회차 감독(WP-3005): 도구 호출을 turnEventOf 로 읽어 turn.observe 에 알린다 — 같은 명령 반복·잘못된 도구 호출 연속·시간 상한이면 뼈대가 회차를 끊고,
+//     다음 회차는 turn.fresh 로 저장한 세션을 버리고 새 세션으로 시작한다.
 // 환경: GENIA_WORKS_MCP_URL(없으면 운영), GENIA_WORKS_TENANT, GENIA_WORKS_AGENT_DIR(start-agent 칸), GW_OPENCODE(테스트용 opencode 경로).
 import { spawn } from 'node:child_process'
 import { join } from 'node:path'
 import { createInterface } from 'node:readline'
 import { runExternalDriver } from '../genia/external-driver.mjs'
-import { RunReader, TOKEN_ENV, configContent, isSessionNotFound, nextSession, opencodeArgs } from './lib.mjs'
+import { RunReader, TOKEN_ENV, configContent, isSessionNotFound, nextSession, opencodeArgs, parseEvent, turnEventOf } from './lib.mjs'
 
 runExternalDriver({
   name: 'opencode',
@@ -22,7 +24,9 @@ runExternalDriver({
   setup: ({ root, log, version, mcpUrl, tenant, prompt, env }) => {
     let session
     return {
-      run(loopArgs, key) {
+      run(loopArgs, key, turn) {
+        // 직전 회차를 구동기가 끊었으면(헛돌던 세션) 그 세션을 이어 받지 않는다 — argv 를 만들기 전에 버려야 -s 가 안 붙는다.
+        if (turn?.fresh) session = undefined
         const argv = opencodeArgs({ session, prompt: prompt(loopArgs) })
         const childEnv = env({
           [TOKEN_ENV]: key,
@@ -38,10 +42,15 @@ runExternalDriver({
         // --format json 은 줄 단위로 읽어 세션 id·마지막 답·허용된 진행 요약만 남긴다 — 원시 출력은 쌓거나 로그하지 않는다.
         // 끝까지 읽어 버린다(읽기를 멈추면 파이프가 차서 opencode 가 멈춘다). stdin 은 닫아 둔다 — 열린 파이프면 opencode 가 시작하지 않는다(11-08 실측).
         const reader = new RunReader()
-        const child = spawn(process.env.GW_OPENCODE || 'opencode', argv, { env: childEnv, stdio: ['ignore', 'pipe', 'pipe'] })
+        const child = spawn(process.env.GW_OPENCODE || 'opencode', argv, { env: childEnv, stdio: ['ignore', 'pipe', 'pipe'], detached: true })
         createInterface({ input: child.stdout }).on('line', (line) => {
-          const summary = reader.add(line)
+          // 한 줄은 한 번만 해석한다 — 읽기(RunReader)와 회차 감독이 같은 이벤트 객체를 쓴다.
+          const event = parseEvent(line)
+          const summary = reader.addEvent(event)
           if (summary) log(summary)
+          // 끝난 도구 호출은 회차 감독에 알린다 — 상한에 걸리면 뼈대가 회차를 끊는다.
+          const ev = turnEventOf(event)
+          if (ev) turn?.observe(ev)
         })
         // stderr 는 그대로 칸에 흘려보내고, 이어 받을 세션이 없다는 오류만 알아 둔다(그때만 다음 회차를 새 세션으로).
         let notFound = false
