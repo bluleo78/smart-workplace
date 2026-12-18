@@ -62,13 +62,13 @@ function seedRunningAgent(cluster: FakeCluster, agent: RunnerDesiredAgent, locat
   );
 }
 
-function makeReconciler(cluster: FakeCluster, works: FakeWorks, logs: unknown[] = [], cfg = runnerConfig()) {
+function makeReconciler(cluster: FakeCluster, works: FakeWorks, logs: unknown[] = [], cfg = runnerConfig(), now: () => Date = () => NOW) {
   const log = {
     info: (...a: unknown[]) => logs.push(a),
     warn: (...a: unknown[]) => logs.push(a),
     error: (...a: unknown[]) => logs.push(a),
   };
-  return new Reconciler({ cluster, works, cfg, now: () => NOW, log });
+  return new Reconciler({ cluster, works, cfg, now, log });
 }
 
 function decodeSecret(cluster: FakeCluster, name: string) {
@@ -754,6 +754,175 @@ describe('Reconciler', () => {
           status: { phase: 'Pending', conditions: [{ type: 'PodScheduled', status: 'False', message: DISK_MSG }] },
         } as V1Pod);
         expect(await r.clusterNeedsReconcile()).toBe(true);
+      });
+    });
+
+    describe('작업 노드 사라짐(WP-3012)', () => {
+      const GONE_MSG = "0/2 nodes are available: 2 node(s) didn't satisfy plugin(s) [NodeAffinity]. preemption: 0/2 nodes are available: 2 Preemption is not helpful for scheduling.";
+      const SICK_MSG = "0/3 nodes are available: 1 node(s) were unschedulable, 2 node(s) didn't satisfy plugin(s) [NodeAffinity].";
+      const WORK_NODE = 'genia.works/work-node';
+
+      /**
+       * Secret 에는 secretNode 가 적혀 있고, Pod 는 podPin 노드에 고정된 채 message 사유로 Pending(아직 노드 배정 없음).
+       * 스케줄 실패 조건 시각은 한 시간 전 — 유예는 이 시각이 아니라 runner 가 문구를 처음 본 때부터 센다.
+       */
+      function seedLost(
+        cluster: FakeCluster,
+        message: string,
+        secretNode: string | undefined,
+        podPin: string | undefined,
+        cfg = hostCfg(),
+        deleting = false,
+      ) {
+        const agent = desiredAgent();
+        seedHostPathAgent(cluster, agent, 'node-a', secretNode);
+        const { pod } = buildAgentResources(agent, ctx, cfg, { claudeVersion: '57', workNode: podPin, repos: REPO_MOUNT });
+        const lastTransitionTime = new Date(NOW.getTime() - 60 * 60_000);
+        cluster.seed({
+          ...pod,
+          metadata: { ...pod.metadata, ...(deleting ? { deletionTimestamp: new Date(NOW.getTime() - 1000) } : {}) },
+          status: { phase: 'Pending', conditions: [{ type: 'PodScheduled', status: 'False', reason: 'Unschedulable', message, lastTransitionTime }] },
+        } as V1Pod);
+      }
+
+      /** 시계를 움직일 수 있는 reconciler — 먼저 클러스터 다시 보기로 문구를 처음 보게 한 뒤 유예(5분)만큼 시계를 넘긴다. */
+      async function lostReconciler(cluster: FakeCluster, works: FakeWorks, elapse = true, cfg = hostCfg()) {
+        const clock = { t: NOW.getTime() };
+        const r = makeReconciler(cluster, works, [], cfg, () => new Date(clock.t));
+        await r.reconcileOnce();
+        if (elapse) clock.t += 5 * 60_000;
+        cluster.calls.length = 0;
+        return { r, clock };
+      }
+
+      it('조건 시각이 오래됐어도 문구를 처음 본 지 5분이 안 됐으면 고정도 Pod 도 그대로 두고, 5분 뒤에 푼다', async () => {
+        const cluster = new FakeCluster();
+        seedLost(cluster, GONE_MSG, 'node-gone', 'node-gone');
+        const works = new FakeWorks(desired([desiredAgent()]));
+        const { r, clock } = await lostReconciler(cluster, works, false);
+        // 처음 본 회차 — 다른 사유로 한 시간 Pending 이던 Pod 의 문구가 막 바뀐 것과 같다
+        expect(cluster.get<V1Secret>('Secret', 'agent-42')?.metadata?.annotations?.[WORK_NODE]).toBe('node-gone');
+        clock.t += 5 * 60_000 - 1;
+        await r.reconcileOnce();
+        expect(cluster.get<V1Secret>('Secret', 'agent-42')?.metadata?.annotations?.[WORK_NODE]).toBe('node-gone');
+        expect(cluster.calls.filter((c) => c.startsWith('delete'))).toEqual([]);
+        expect(await r.clusterNeedsReconcile()).toBe(false);
+        clock.t += 1;
+        expect(await r.clusterNeedsReconcile()).toBe(true);
+        await r.reconcileOnce();
+        expect(cluster.get<V1Secret>('Secret', 'agent-42')?.metadata?.annotations?.[WORK_NODE]).toBeUndefined();
+        expect(cluster.calls).toContain('delete Pod/agent-42');
+      });
+
+      it('Secret 에 이미 고정이 없어도(앞 회차가 풀고 실패) Pod 가 고정된 채 사라지면 알림을 남기고 떠난 기록을 지운다', async () => {
+        const cluster = new FakeCluster();
+        seedLost(cluster, GONE_MSG, undefined, 'node-gone');
+        cluster.seed(buildLeftoverConfigMap(42, ctx.locationId, 'agents', 'node-gone', new Date('2026-12-18T00:00:00Z')));
+        const works = new FakeWorks(desired([desiredAgent()]));
+        const { r } = await lostReconciler(cluster, works);
+        await r.reconcileOnce();
+        expect(cluster.calls).toContain('delete Pod/agent-42');
+        expect(cluster.calls).toContain('delete ConfigMap/agent-42-leftover');
+        cluster.finishPodDeletion('agent-42');
+        await r.reconcileOnce();
+        await r.reportObserved();
+        const reported = works.reportObserved.mock.calls.at(-1)![0][0];
+        expect(reported.message).toContain('작업 노드 node-gone 가 사라져 고정 없이 다시 띄움');
+      });
+
+      it('지우는 중인 Pod 는 계획이 keep 이라 Secret 의 고정을 풀지 않는다', async () => {
+        const cluster = new FakeCluster();
+        seedLost(cluster, GONE_MSG, 'node-gone', 'node-gone', hostCfg(), true);
+        const { r } = await lostReconciler(cluster, new FakeWorks(desired([desiredAgent()])));
+        await r.reconcileOnce();
+        expect(cluster.get<V1Secret>('Secret', 'agent-42')?.metadata?.annotations?.[WORK_NODE]).toBe('node-gone');
+        expect(cluster.calls.filter((c) => c.startsWith('delete'))).toEqual([]);
+      });
+
+      it('고정 노드가 사라져 Pending 이면 고정·Pod·떠난 기록을 지우고 고정 없이 다시 띄운다', async () => {
+        const cluster = new FakeCluster();
+        seedLost(cluster, GONE_MSG, 'node-gone', 'node-gone');
+        // 옛 노드를 가리키는 떠난 기록 — 남기면 되살아나 같은 노드에 다시 고정시킨다
+        cluster.seed(buildLeftoverConfigMap(42, ctx.locationId, 'agents', 'node-gone', new Date('2026-12-18T00:00:00Z')));
+        const works = new FakeWorks(desired([desiredAgent()]));
+        const { r } = await lostReconciler(cluster, works);
+
+        await r.reconcileOnce();
+        expect(cluster.get<V1Secret>('Secret', 'agent-42')?.metadata?.annotations?.[WORK_NODE]).toBeUndefined();
+        expect(cluster.calls).toContain('delete Pod/agent-42');
+        expect(cluster.calls).toContain('delete ConfigMap/agent-42-leftover');
+        expect(cluster.get('ConfigMap', 'agent-42-leftover')).toBeUndefined();
+
+        cluster.finishPodDeletion('agent-42');
+        await r.reconcileOnce();
+        const pod = cluster.get<V1Pod>('Pod', 'agent-42')!;
+        expect(pod.spec?.affinity?.nodeAffinity).toBeUndefined();
+      });
+
+      it('관찰 보고에 사라진 노드 알림이 실린다', async () => {
+        const cluster = new FakeCluster();
+        seedLost(cluster, GONE_MSG, 'node-gone', 'node-gone');
+        const works = new FakeWorks(desired([desiredAgent()]));
+        const { r } = await lostReconciler(cluster, works);
+        await r.reconcileOnce();
+        cluster.finishPodDeletion('agent-42');
+        await r.reconcileOnce();
+
+        await r.reportObserved();
+        const reported = works.reportObserved.mock.calls.at(-1)![0][0];
+        expect(reported.message).toContain('작업 노드 node-gone 가 사라져 고정 없이 다시 띄움');
+      });
+
+      it('이 상태를 클러스터 다시 보기가 깨운다', async () => {
+        const cluster = new FakeCluster();
+        seedLost(cluster, GONE_MSG, 'node-gone', 'node-gone');
+        // lostReconciler 의 첫 회차가 lastDesired 를 받고 문구를 처음 본다 — 유예가 지나면 다시 보기가 깨운다
+        const { r } = await lostReconciler(cluster, new FakeWorks(desired([desiredAgent()])));
+        expect(await r.clusterNeedsReconcile()).toBe(true);
+      });
+
+      it('사유가 NotReady·cordon 등과 섞이면 고정도 Pod 도 그대로 둔다', async () => {
+        const cluster = new FakeCluster();
+        seedLost(cluster, SICK_MSG, 'node-gone', 'node-gone');
+        const { r } = await lostReconciler(cluster, new FakeWorks(desired([desiredAgent()])));
+        await r.reconcileOnce();
+        expect(cluster.get<V1Secret>('Secret', 'agent-42')?.metadata?.annotations?.[WORK_NODE]).toBe('node-gone');
+        expect(cluster.calls.filter((c) => c.startsWith('delete'))).toEqual([]);
+        expect(await r.clusterNeedsReconcile()).toBe(false);
+      });
+
+      it('고정되지 않은 Pod 는 친화 불일치만으로 Pending 이어도 아무것도 하지 않는다', async () => {
+        const cluster = new FakeCluster();
+        seedLost(cluster, GONE_MSG, undefined, undefined);
+        const { r } = await lostReconciler(cluster, new FakeWorks(desired([desiredAgent()])));
+        await r.reconcileOnce();
+        expect(cluster.calls.filter((c) => c.startsWith('delete'))).toEqual([]);
+      });
+
+      it('Secret 의 노드가 Pod 의 고정 노드와 다르면 어노테이션을 지우지 않고, 알림·떠난 기록 삭제도 하지 않는다 — Pod 만 다시 만든다', async () => {
+        const cluster = new FakeCluster();
+        seedLost(cluster, GONE_MSG, 'node-b', 'node-gone');
+        const works = new FakeWorks(desired([desiredAgent()]));
+        const { r } = await lostReconciler(cluster, works);
+        await r.reconcileOnce();
+        expect(cluster.get<V1Secret>('Secret', 'agent-42')?.metadata?.annotations?.[WORK_NODE]).toBe('node-b');
+        expect(cluster.calls).toContain('delete Pod/agent-42');
+        expect(cluster.calls).not.toContain('delete ConfigMap/agent-42-leftover');
+        cluster.finishPodDeletion('agent-42');
+        await r.reconcileOnce();
+        await r.reportObserved();
+        const reported = works.reportObserved.mock.calls.at(-1)![0][0];
+        expect(reported.message ?? '').not.toContain('고정 없이 다시 띄움');
+      });
+
+      it('pvc 방식이면 어노테이션을 건드리지 않는다', async () => {
+        const cluster = new FakeCluster();
+        seedLost(cluster, GONE_MSG, 'node-gone', 'node-gone');
+        const pvcCfg = runnerConfig({ workDiskType: 'pvc' });
+        const { r } = await lostReconciler(cluster, new FakeWorks(desired([desiredAgent()])), true, pvcCfg);
+        await r.reconcileOnce();
+        expect(cluster.get<V1Secret>('Secret', 'agent-42')?.metadata?.annotations?.[WORK_NODE]).toBe('node-gone');
+        expect(cluster.calls).not.toContain('delete ConfigMap/agent-42-leftover');
       });
     });
 

@@ -68,10 +68,14 @@ import {
   needsDiskSkip,
   ownedByLocation,
   planReconcile,
+  workNodeLost,
+  stampNodeLost,
+  type NodeLostSeen,
   REASON_NO_POD,
   pinnedNodeOf,
   REASON_DISK_BUDGET,
   REASON_POD_FINISHED,
+  REASON_WORK_NODE_LOST,
   type Action,
   type ActualAgent,
 } from './plan.js';
@@ -225,6 +229,16 @@ interface FinishNotice {
 }
 
 /**
+ * 고정 노드가 사라져 고정을 풀고 다시 띄운 알림(WP-3012) — node: 사라진 옛 노드, at: 알린 때(ms), generation: 그때의 desired generation.
+ * finishNotices 와 같은 수명(generation 이 바뀌거나 {@link RESTART_NOTICE_MS}(6시간)이 지나면 지운다). 메모리뿐이라 runner 재시작 시 사라진다.
+ */
+interface NodeLostNotice {
+  node: string;
+  at: number;
+  generation: number;
+}
+
+/**
  * 작업 폴더를 지운 알림(WP-2358) — at: 지운 때(ms), node: 폴더가 있던 노드, freedKib: 해방한 용량(모르면 undefined).
  * AI 가 desired 에도 클러스터에도 없어 관찰 보고에 실릴 곳이 없으므로 STOPPED 로 한 번 싣는다. 실린 묶음이 받아들여지면 버리고(매 보고에 되풀이하면
  * 다른 위치로 옮긴 AI 의 그 위치 STOPPING 보고와 번갈아 보인다), 보내지 못하면 다음 보고에 다시 싣는다 — 받아들여지지 못한 채 {@link RESTART_NOTICE_MS}(6시간)이 지나면 버린다.
@@ -276,6 +290,16 @@ export interface ReconcilerDeps {
  */
 type SecretState = { claudeVersion: string | undefined; loginVersion: string | undefined; repos: RepoMount; workNode: string | undefined };
 type SecretOutcome = ({ ok: true } & SecretState) | { ok: false; message?: string };
+
+/**
+ * 알림 맵에서 낡은 알림을 지운다 — desired 에서 빠졌거나 generation 이 바뀌었거나(다른 Pod 다) {@link RESTART_NOTICE_MS} 가 지난 것.
+ * finishNotices·nodeLostNotices 가 같은 수명이라 함께 쓴다.
+ */
+function pruneNotices(notices: Map<number, { at: number; generation: number }>, generationById: Map<number, number>, now: number) {
+  for (const [id, notice] of [...notices]) {
+    if (generationById.get(id) !== notice.generation || !isWithinNoticeWindow(notice.at, now)) notices.delete(id);
+  }
+}
 
 const errMessage = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
@@ -402,6 +426,13 @@ export class Reconciler {
   private readonly finishLoops = new Map<number, FinishLoop>();
   /** AI 별 「끝나 다시 띄운 Pod」 알림(WP-1794) — 관찰 보고 message 에 6시간 싣는다. 메모리뿐이라 runner 재시작 시 사라진다. */
   private readonly finishNotices = new Map<number, FinishNotice>();
+  /** AI 별 「고정 노드가 사라져 고정 없이 다시 띄운 Pod」 알림(WP-3012) — finishNotices 와 같은 수명으로 관찰 보고 message 에 6시간 싣는다. */
+  private readonly nodeLostNotices = new Map<number, NodeLostNotice>();
+  /**
+   * AI 별 「고정 노드 없음」 문구를 처음 본 때(WP-3012) — 유예 5분을 여기서 센다(PodScheduled 조건 시각은 message 가 바뀌어도 그대로라 쓰지 않는다).
+   * 조정 회차·관찰 보고·클러스터 다시 보기가 Pod 를 읽을 때마다 {@link stampNodeLost} 로 고친다. 메모리뿐이라 runner 재시작 시 처음부터 센다.
+   */
+  private readonly nodeLostSeen = new Map<number, NodeLostSeen>();
   /** AI 별 「작업 폴더를 지웠다」 알림(WP-2358) — 관찰 보고에 6시간 STOPPED 로 싣는다. 메모리뿐이라 runner 재시작 시 사라진다. */
   private readonly sweepNotices = new Map<number, SweepNotice>();
   /** 「기록을 둡니다」 로그를 이미 남긴 AI(WP-3002) — 기록을 두는 동안 회차마다 같은 로그가 쌓이지 않게 AI 마다 한 번만. 기록 ConfigMap 을 지우면 뺀다(메모리만). */
@@ -495,11 +526,21 @@ export class Reconciler {
     return { retry, pollIntervalSeconds: desired.pollIntervalSeconds };
   }
 
+  /**
+   * collectActual 에 「노드 없음 문구를 처음 본 때」(nodeLostSince, WP-3012)를 함께 싣는다 — 둘은 늘 짝이라 한곳에 둔다.
+   * 빼먹으면 nodeLostSince 가 영영 비어 사라진 노드의 고정을 조용히 풀지 못한다.
+   */
+  private collectStamped(resources: ManagedResources): ActualAgent[] {
+    const actual = collectActual(resources);
+    stampNodeLost(actual, this.nodeLostSeen, this.now());
+    return actual;
+  }
+
   /** 내 위치의 runner 리소스와 그것을 AI 별로 묶은 것 — 다른 위치 runner 리소스는 「내 것」이 아니라 지우지도 보고하지도 않는다. */
   private async observeCluster(locationId: number, signal?: AbortSignal): Promise<{ resources: ManagedResources; actual: ActualAgent[] }> {
     // signal 은 관찰 보고(WP-2368, 버려진 보고)·조정 회차·작업 화면(WP-2384, 제한 시간)이 넘긴다 — 멈춘 목록 조회를 끊개로 거두려고 listManaged 에 전한다
     const resources = ownedByLocation(await this.cluster.listManaged(signal), locationId);
-    return { resources, actual: collectActual(resources) };
+    return { resources, actual: this.collectStamped(resources) };
   }
 
   /** {@link observeCluster} 를 목록 읽기 제한 시간({@link withReadTimeout}, WP-2384) 안에서 — 조정 회차·작업 화면이 같이 쓴다. */
@@ -750,6 +791,20 @@ export class Reconciler {
         if (loop.count >= FINISH_FAIL_AFTER) {
           this.log.warn('AI Pod 가 계속 끝납니다 — FAILED 로 알립니다', { agentUserId: id, consecutive: loop.count, reason: loop.reason });
         }
+      } else if (pod && workNodeLost(pod, now)) {
+        // 고정 노드가 클러스터에서 사라져(유예 지남) 영영 Pending(WP-3012).
+        // 알림·떠난 기록 삭제는 「이번 회차에 풀었나」가 아니라 「Secret 에 고정이 없나」로 정한다 — 앞 회차가 고정을 풀고 여기 오기 전에 실패했어도
+        // 다음 회차가 알림과 정리를 마저 한다. pvc 방식은 Secret 에 노드를 쓰지 않으므로 대상이 아니다.
+        if (this.cfg.workDiskType === 'hostPath' && secret.workNode === undefined) {
+          // 알림을 남기고, 떠난 AI 기록(`agent-<id>-leftover`)도 지운다. 남기면 옛 노드를 가리키는 기록이 되살아나 같은 노드에 다시
+          // 고정시킨다(WP-3002). 기록이 없어도 delete 는 404 를 무시한다.
+          this.nodeLostNotices.set(id, { node: pod.pinnedNode, at: this.now().getTime(), generation: agent.generation });
+          await this.cluster.delete('ConfigMap', leftoverName(id), signal);
+        } else {
+          // Secret 이 다른 노드에 고정돼 있거나 pvc 방식 — 새 Pod 는 Secret 의 노드에 고정되므로 「고정 없이 다시 띄움」 알림도
+          // 떠난 기록 삭제도 하면 거짓이다. Pod 만 다시 만든다.
+          this.log.info('고정 노드가 사라졌지만 Secret 의 고정은 풀지 않아 Pod 만 다시 만듭니다', { agentUserId: id, node: pod.pinnedNode });
+        }
       } else if (pod && needsDiskSkip(pod, Boolean(this.cfg.diskRequest), now)) {
         // 디스크 예산 부족(WP-2359·WP-3002) — 이 generation 의 다음 create 는 디스크 예약을 뺀다
         this.diskSkips.set(id, agent.generation);
@@ -962,6 +1017,23 @@ export class Reconciler {
         this.log.warn('저장소 토큰을 받지 못했습니다', { agentUserId: id, error: errMessage(e) });
         fetchError = fetchError ?? e;
       }
+    }
+
+    // 고정 노드가 사라져(유예 지남) 영영 Pending 인 Pod(WP-3012) — Secret 의 고정 기록을 지워 다시 만드는 Pod 가 노드에 고정되지 않게 한다.
+    // 다시 만드는 호출(recreate)에서만 푼다 — 지우는 중이라 keep 인 Pod 는 풀어도 새 Pod 를 만들지 않아 고정만 조용히 사라진다.
+    // 판정은 plan 과 같은 workNodeLost 라 둘이 어긋나지 않는다. Secret 의 노드와 Pod 의 고정 노드가 같을 때만 지운다(그새 다른 노드로
+    // 바뀐 기록은 건드리지 않는다). 알림·떠난 기록 삭제는 recreate 분기가 「Secret 에 고정 없음」으로 정하므로 따로 상태를 두지 않는다.
+    // pvc 방식은 노드 기록을 쓰지 않아 건드리지 않는다.
+    if (
+      kind === 'recreate' &&
+      this.cfg.workDiskType === 'hostPath' &&
+      current.pod &&
+      !current.pod.deleting &&
+      workNodeLost(current.pod, this.now()) &&
+      current.pod.pinnedNode === ann[ANN_WORK_NODE]
+    ) {
+      this.log.info('작업 노드가 사라져 고정을 풉니다', { agentUserId: id, node: ann[ANN_WORK_NODE] });
+      delete ann[ANN_WORK_NODE];
     }
 
     // hostPath 작업 디스크 노드 — Pod 가 처음 배치되면 그 노드를 적어 둔다. 다시 만들 때(generation·모델 연결 교체) 같은 노드에
@@ -1278,13 +1350,12 @@ export class Reconciler {
    * 알림은 안정돼도 남겨 {@link RESTART_NOTICE_MS} 가 지나야 지운다.
    */
   private trackFinishLoops(desired: RunnerDesiredAgent[], actual: ActualAgent[], at: Date) {
-    if (this.finishLoops.size === 0 && this.finishNotices.size === 0) return;
+    if (this.finishLoops.size === 0 && this.finishNotices.size === 0 && this.nodeLostNotices.size === 0) return;
     const generationById = new Map(desired.map((d) => [d.agentUserId, d.generation]));
     const actualById = new Map(actual.map((a) => [a.agentUserId, a]));
     const now = at.getTime();
-    for (const [id, notice] of [...this.finishNotices]) {
-      if (generationById.get(id) !== notice.generation || !isWithinNoticeWindow(notice.at, now)) this.finishNotices.delete(id);
-    }
+    pruneNotices(this.finishNotices, generationById, now);
+    pruneNotices(this.nodeLostNotices, generationById, now);
     for (const [id, loop] of [...this.finishLoops]) {
       const readySince = actualById.get(id)?.pod?.readySince;
       const stable = readySince !== undefined && now - readySince.getTime() >= FINISH_STABLE_MS;
@@ -1339,7 +1410,7 @@ export class Reconciler {
     // 시간이 지나면 한국어 사유 오류로 끝나 ClusterCheck 가 경고만 남기고 다음 간격에 다시 본다.
     const listed = await this.timedRead('Pod 목록', (signal) => this.cluster.listManagedPods(signal));
     const pods = ownedByLocation({ pods: listed, pvcs: [], secrets: [], configMaps: [] }, desired.locationId);
-    const actual = collectActual(pods);
+    const actual = this.collectStamped(pods);
     // 조정 회차처럼 시각을 한 번만 읽어 두 판정이 같은 5분 경계를 보게 한다
     const now = this.now();
     this.trackFinishLoops(desired.agents, actual, now);
@@ -1348,7 +1419,7 @@ export class Reconciler {
       const failure = this.failures.get(a.agentUserId);
       if (failure?.blocking || failure?.rejectedGeneration !== undefined) return false;
       if (a.kind === 'create' && a.reason === REASON_NO_POD) return true;
-      if (a.kind === 'recreate' && a.reason === REASON_DISK_BUDGET) return true;
+      if (a.kind === 'recreate' && (a.reason === REASON_DISK_BUDGET || a.reason === REASON_WORK_NODE_LOST)) return true;
       return a.kind === 'recreate' && a.reason === REASON_POD_FINISHED && this.finishBackoffLeft(a.agentUserId) === 0;
     });
   }
@@ -1419,7 +1490,13 @@ export class Reconciler {
         !stopping && !failure && state.phase !== 'FAILED' && pod?.metadata?.annotations?.[ANN_DISK_REQUEST] === DISK_REQUEST_SKIPPED
           ? `디스크 예약 없이 띄움 — ${pinnedNodeOf(pod) ? `${diskNodeText(pod)}디스크 예산 초과` : '디스크 예산이 남은 노드 없음'}`
           : undefined;
-      const extras = [finishText, diskText].filter((t): t is string => Boolean(t));
+      // 고정 노드가 사라져 고정 없이 다시 띄웠으면(WP-3012) 그 사실을 알린다 — 작업 폴더가 옛 노드에 있어 새 노드에서는 비어 시작한다. 같은 방식으로 이어 붙인다
+      const lostKept = !stopping && !failure && state.phase !== 'FAILED' ? this.nodeLostNotices.get(id) : undefined;
+      const lostText =
+        lostKept && isWithinNoticeWindow(lostKept.at, this.now().getTime())
+          ? `작업 노드 ${lostKept.node} 가 사라져 고정 없이 다시 띄움 · ${formatNoticeTime(new Date(lostKept.at))}`
+          : undefined;
+      const extras = [finishText, diskText, lostText].filter((t): t is string => Boolean(t));
       const lastFinish = extras.length > 0 ? [state.message, ...extras].filter(Boolean).join(' / ') : undefined;
       const u = pod ? usage.get(name) : undefined;
       // Pod 를 못 만든 실패(클러스터 거절)는 Pod 가 없어 generation 이 null — 거절당한 그 회차의 desired generation 을 실어야 Works 가
