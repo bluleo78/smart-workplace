@@ -678,6 +678,9 @@ class MailTodoTaskWatchRepositoryTest extends IntegrationTestBase {
     long review = addStatus(s, "검토", "IN_PROGRESS");
     realHistoryThenReopen(s, review);
     statusDeletionService.delete(s.box().userId(), projectKey(s.issue().issueId()), review, null);
+    // 지운 뒤 같은 이름의 완료 상태를 만든다 — 이름 폴백이면 닫힘으로 보여 낡음이 되므로, 저장된 범주(IN_PROGRESS)만이 fresh 를 지킨다(WP-3017
+    // 리뷰 후속)
+    addStatus(s, "검토", "DONE");
 
     assertThat(listedInDone(s)).isTrue();
   }
