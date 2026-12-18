@@ -103,8 +103,8 @@ describe('데스크톱 레일 AI 그룹 (WP-2999)', () => {
     // AI 제안 단추는 화면에 하나뿐이고 상태·담당 그룹 안에는 없다.
     expect(screen.getAllByTestId('ai-classify-btn')).toHaveLength(1)
     expect(within(screen.getByTestId('property-group-status-people')).queryByTestId('ai-classify-btn')).not.toBeInTheDocument()
-    expect(screen.queryByTestId('property-group-workflow')).not.toBeInTheDocument()
-    expect(screen.queryByTestId('property-group-ai-handoff')).not.toBeInTheDocument()
+    // 그룹 순서는 위 목록이 본다 — 맡기기 절이 하나뿐인지 더 본다(옛 단독 그룹 testid 부재 단언은 늘 참이라 회귀를 못 잡았다).
+    expect(screen.getAllByTestId('ai-group-handoff')).toHaveLength(1)
   })
 
   test('워크플로우를 쓰지 않는 이슈면 작업 단계 절이 없다', async () => {

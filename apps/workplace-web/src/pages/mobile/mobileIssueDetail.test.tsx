@@ -500,8 +500,12 @@ describe('＋ 속성 시트', () => {
       expect(basic.nextElementSibling).toBe(ai)
       expect(follows(ai, planning)).toBe(true)
       expect(follows(planning, classification)).toBe(true)
-      expect(within(sheet).queryByTestId('property-group-workflow')).not.toBeInTheDocument()
-      expect(within(sheet).queryByTestId('property-group-ai-handoff')).not.toBeInTheDocument()
+      // 시트의 그룹 목록을 순서대로 보고 맡기기 절이 하나뿐인지 본다 — 옛 단독 그룹 testid 부재 단언은 늘 참이라 회귀를 못 잡았다.
+      expect(within(sheet).getAllByTestId('ai-group-handoff')).toHaveLength(1)
+      const groupIds = Array.from(sheet.querySelectorAll<HTMLElement>('[data-testid^="property-group-"]')).map((el) => el.dataset.testid)
+      expect(groupIds).toEqual([
+        'property-group-ai', 'property-group-planning', 'property-group-classification', 'property-group-relations', 'property-group-custom-fields',
+      ])
       expect(within(sheet).getAllByTestId('ai-classify-btn')).toHaveLength(1)
     })
 
