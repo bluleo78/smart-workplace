@@ -10,7 +10,7 @@ import { mockApi } from '../../fixtures/api-mock';
 import { expect, test } from '../../fixtures/auth.fixture';
 import { boxOf, expectInside } from '../../fixtures/layout';
 import type { IssueStatus } from '../../../src/types/issue';
-import type { Page } from '@playwright/test';
+import type { Locator, Page } from '@playwright/test';
 
 const KEY = 'PME';
 
@@ -94,41 +94,46 @@ test('띠 카드는 긴 제목을 두 줄로 보이고 경과 시간·상태 배
   // 제목이 두 줄로 감기고 카드 안에 든다(긴 한 단어도 넘치지 않음).
   expect(t.height).toBeGreaterThanOrEqual(lineHeight * 1.5);
   await expectInside(titleEl, card);
-  // 경과 시간·배지는 제목 아래 줄에 있어 겹치지 않고, 배지가 카드 오른쪽 끝 밖으로 밀리지 않는다.
+  // 경과 시간·배지는 제목 아래 줄에 있어 겹치지 않는다.
   expect(l.y).toBeGreaterThanOrEqual(t.y + t.height - 1);
   expect(b.y).toBeGreaterThanOrEqual(t.y + t.height - 1);
-  expect(b.x + b.width).toBeLessThanOrEqual(c.x + c.width);
+  // 배지는 행 상자 안에 있고(카드 전체가 아니라 행 — ⋯ 는 행 밖 형제다) ⋯ 단추와 겹치지 않는다.
+  await expectBadgeClearOfMenu(page, N, badge);
 });
 
-test('띠 카드 메타 줄은 반복·다음 회차 대기·오래 지난 작업이어도 카드 밖으로 넘치지 않고 배지가 끝까지 보인다', { tag: '@layout' }, async ({ authenticatedPage: page }) => {
-  // 반복 + 다음 회차 대기(예정 시각이 지남) + 2시간 넘게 지난(stale) + 보고 문구 — 메타 줄 요소가 가장 많은 경우.
-  const N = 920;
+/** 반복 + 다음 회차 대기 위임 작업 한 건을 띠에 올리고 보드를 연다 — 메타 줄 테스트 공용 준비(차이: 번호·제목·보고 문구·반복 규칙·작업 상태). */
+async function openRecurringStrip(
+  page: Page,
+  o: { n: number; title: string; note: string; recurrence: { rrule: string; time: string; enabled: boolean }; work: Parameters<typeof createAgentWork>[0] },
+) {
   const ai = [
     {
-      ...createIssue({
-        id: N,
-        number: N,
-        projectKey: KEY,
-        status: 'IN_PROGRESS',
-        title: '아침 브리핑',
-        assignees: [agentWorker],
-        agentWork: [
-          createAgentWork({
-            state: 'SCHEDULED',
-            nextRunAt: '2020-01-01T00:00:00Z',
-            overdue: true,
-            stale: true,
-            note: '지난 회차 결과를 정리해 두었고 다음 회차에서 이어서 처리합니다',
-          }),
-        ],
-      }),
-      // 긴 여러 요일 규칙 + 꺼짐 — 반복 표식이 가장 길어져 줄어들지 않으면 배지를 밀어내는 경우.
-      recurrence: { rrule: 'FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR,SA', time: '08:30', enabled: false },
+      ...createIssue({ id: o.n, number: o.n, projectKey: KEY, status: 'IN_PROGRESS', title: o.title, assignees: [agentWorker], agentWork: [createAgentWork({ state: 'SCHEDULED', note: o.note, ...o.work })] }),
+      recurrence: o.recurrence,
     },
   ];
   await setupStrip(page, ai);
-
   await page.goto(`/projects/${KEY}?view=board`);
+}
+
+/** 요소와 모든 자손이 자기 상자를 넘치지 않는다(말줄임·잘림 없음). */
+async function expectNoOverflow(loc: Locator, label: string) {
+  await expect(loc, `${label} 보임`).toBeVisible();
+  const over = await loc.evaluate((el) => Math.max(...[el, ...Array.from(el.querySelectorAll('*'))].map((e) => e.scrollWidth - e.clientWidth)));
+  expect(over, `${label} 안쪽 글이 잘리지 않음`).toBeLessThanOrEqual(1);
+}
+
+test('띠 카드 메타 줄은 반복·다음 회차 대기·오래 지난 작업이어도 카드 밖으로 넘치지 않고 배지가 끝까지 보인다', { tag: '@layout' }, async ({ authenticatedPage: page }) => {
+  // 반복 + 다음 회차 대기(예정 시각이 지남) + 2시간 넘게 지난(stale) + 보고 문구 — 메타 줄 요소가 가장 많은 경우.
+  // 긴 여러 요일 규칙 + 꺼짐 — 반복 표식이 가장 길어져 줄어들지 않으면 배지를 밀어내는 경우.
+  const N = 920;
+  await openRecurringStrip(page, {
+    n: N,
+    title: '아침 브리핑',
+    note: '지난 회차 결과를 정리해 두었고 다음 회차에서 이어서 처리합니다',
+    recurrence: { rrule: 'FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR,SA', time: '08:30', enabled: false },
+    work: { nextRunAt: '2020-01-01T00:00:00Z', overdue: true, stale: true },
+  });
   const card = page.getByTestId(`ai-box-row-${N}`).locator('xpath=..');
   const meta = page.getByTestId(`ai-box-meta-${N}`);
   await expect(meta).toBeVisible();
@@ -137,6 +142,33 @@ test('띠 카드 메타 줄은 반복·다음 회차 대기·오래 지난 작�
   const [c, m, b] = await Promise.all([boxOf(card), boxOf(meta), boxOf(badge)]);
   expect(b.width).toBeGreaterThan(0);
   expect(m.x + m.width).toBeLessThanOrEqual(c.x + c.width);
-  expect(b.x + b.width).toBeLessThanOrEqual(c.x + c.width);
   expect(b.x + b.width).toBeLessThanOrEqual(m.x + m.width + 1);
+  await expectBadgeClearOfMenu(page, N, badge);
 });
+
+test('띠 카드 메타 줄은 긴 보고 문구가 먼저 말줄임되고 다음 실행 시각·반복 표시는 잘리지 않는다', { tag: '@layout' }, async ({ authenticatedPage: page }) => {
+  // 다음 회차 대기 + 반복 + 아주 긴 보고 문구 — 줄어들 자리가 모자랄 때 보고 문구만 줄어야 한다.
+  const N = 930;
+  await openRecurringStrip(page, {
+    n: N,
+    title: '주간 점검',
+    note: '지난 회차 결과를 정리해 두었고 '.repeat(8),
+    recurrence: { rrule: 'FREQ=DAILY', time: '08:30', enabled: true },
+    work: { nextRunAt: new Date(Date.now() + 10 * 60_000).toISOString(), updatedAt: '' },
+  });
+  const note = page.getByTestId(`ai-box-note-${N}`);
+  // 카드(w-96)에서 보고 문구는 남는 자리가 거의 없어 폭이 0 에 가까울 수 있다 — 보이는지가 아니라 줄어들어 넘치는지를 본다.
+  await expect(note).toBeAttached();
+  // 보고 문구는 말줄임(넘침 있음), 다음 실행·반복 표시는 보이며 안쪽 글까지 잘리지 않는다(넘침 없음).
+  expect(await note.evaluate((el) => el.scrollWidth - el.clientWidth)).toBeGreaterThan(0);
+  await expectNoOverflow(page.getByTestId(`ai-box-next-${N}`), '다음 실행');
+  await expectNoOverflow(page.getByTestId(`ai-box-recur-${N}`), '반복 표시');
+});
+
+/** 배지가 행(ai-box-row-N) 상자 안에 있고 행 끝 ⋯ 단추 상자와 겹치지 않는다. */
+async function expectBadgeClearOfMenu(page: Page, n: number, badge: Locator) {
+  const [row, more, b] = await Promise.all([boxOf(page.getByTestId(`ai-box-row-${n}`)), boxOf(page.getByTestId(`ai-box-row-${n}-more`)), boxOf(badge)]);
+  expect(b.x, '배지 왼쪽').toBeGreaterThanOrEqual(row.x - 1);
+  expect(b.x + b.width, '배지 오른쪽이 행 안').toBeLessThanOrEqual(row.x + row.width + 1);
+  expect(b.x + b.width, '배지가 ⋯ 와 겹치지 않음').toBeLessThanOrEqual(more.x + 1);
+}

@@ -83,7 +83,7 @@ function BoxRow({
       <AgentStateBadge state={state} stale={displayStale(issue)} hideIcon />
     </span>
   ) : null;
-  // list 는 반복·다음 실행을 줄어들지 않게 두고, strip 은 줄어들게 둔다(긴 규칙은 말줄임하고 뒤의 배지가 잘리지 않는다).
+  // list 는 반복·다음 실행을 줄어들지 않게 두고, strip 은 줄어들게 둔다(긴 규칙은 말줄임하고 뒤의 배지가 잘리지 않는다). 단 strip 에서도 보고 문구(note)는 shrink-[999] 로 훨씬 먼저 줄어 다음 실행·반복이 같이 잘리지 않는다.
   const fixedCls = isStrip ? undefined : 'shrink-0';
   const body = (
     <>
@@ -102,11 +102,15 @@ function BoxRow({
           className={cn('flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground', isStrip && 'min-h-4 overflow-hidden')}
           data-testid={`ai-box-meta-${issue.number}`}
         >
-          {work && <AgentNextRun w={work} className={fixedCls} />}
-          {issue.recurrence && <RecurrenceMarker recurrence={issue.recurrence} className={fixedCls} />}
+          {work && <AgentNextRun w={work} className={fixedCls} data-testid={`ai-box-next-${issue.number}`} />}
+          {issue.recurrence && <RecurrenceMarker recurrence={issue.recurrence} className={fixedCls} data-testid={`ai-box-recur-${issue.number}`} />}
           {isStrip && lastEl}
           {isStrip && badgeEl}
-          {note && <span className="min-w-0 truncate">{note}</span>}
+          {note && (
+            <span className="min-w-0 shrink-[999] truncate" data-testid={`ai-box-note-${issue.number}`}>
+              {note}
+            </span>
+          )}
         </span>
       </span>
       {!isStrip && (
