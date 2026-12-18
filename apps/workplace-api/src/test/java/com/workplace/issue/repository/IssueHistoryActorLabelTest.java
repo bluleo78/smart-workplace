@@ -54,6 +54,29 @@ class IssueHistoryActorLabelTest extends IntegrationTestBase {
             .fetchOne(ISSUE.ID);
   }
 
+  /**
+   * 일반 INSERT 경로는 STATUS_CHANGED 를 거절한다 — 상태 id 가 빠진 행을 막고 insertStatusChanged 로 남기게 한다(WP-2985).
+   */
+  @Test
+  void genericInsert_rejectsStatusChanged() {
+    org.assertj.core.api.Assertions.assertThatThrownBy(
+            () -> historyRepository.insert(issueId, null, "STATUS_CHANGED", "A", "B"))
+        .isInstanceOf(IllegalArgumentException.class);
+    org.assertj.core.api.Assertions.assertThatThrownBy(
+            () -> historyRepository.insert(issueId, null, "라벨", "STATUS_CHANGED", "A", "B", null))
+        .isInstanceOf(IllegalArgumentException.class);
+    org.assertj.core.api.Assertions.assertThatThrownBy(
+            () ->
+                historyRepository.insertBatch(
+                    java.util.List.of(issueId), null, "STATUS_CHANGED", "A", "B"))
+        .isInstanceOf(IllegalArgumentException.class);
+    org.assertj.core.api.Assertions.assertThatThrownBy(
+            () ->
+                historyRepository.insertRows(
+                    java.util.List.of(issueId), java.util.List.of("B"), null, "STATUS_CHANGED"))
+        .isInstanceOf(IllegalArgumentException.class);
+  }
+
   @Test
   void actorLabel_shownAsActorName_whenNoActor() {
     historyRepository.insert(issueId, null, "GitLab 연동", "STATUS", "TODO", "DONE", null);

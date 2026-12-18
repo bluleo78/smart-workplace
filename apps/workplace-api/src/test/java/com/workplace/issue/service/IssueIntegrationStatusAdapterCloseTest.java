@@ -90,6 +90,7 @@ class IssueIntegrationStatusAdapterCloseTest extends IntegrationTestBase {
     assertThat(h.get(0).getActorLabel()).isEqualTo(LABEL);
     assertThat(h.get(0).getFromValue()).isEqualTo(todo.name());
     assertThat(h.get(0).getToValue()).isEqualTo(done.name());
+    assertThat(h.get(0).getToStatusId()).isEqualTo(done.id());
   }
 
   /** 이미 완료·취소인 이슈는 건드리지 않고 이력도 없다. */
@@ -127,6 +128,7 @@ class IssueIntegrationStatusAdapterCloseTest extends IntegrationTestBase {
     assertThat(h).hasSize(2);
     assertThat(h.get(1).getActorId()).isEqualTo(owner);
     assertThat(h.get(1).getActorLabel()).isNull();
+    assertThat(h.get(1).getToStatusId()).isEqualTo(closed.prevStatusId());
   }
 
   /** 닫은 뒤 사람이 상태를 바꾼 이력이 있으면(지금 상태가 같아 보여도) 되돌리지 않는다. */

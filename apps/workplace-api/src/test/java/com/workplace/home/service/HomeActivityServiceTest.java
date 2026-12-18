@@ -106,8 +106,8 @@ class HomeActivityServiceTest extends IntegrationTestBase {
   @Test
   void activity_systemHistoryWithLabelShowsLabel() {
     ChatFixtures.Setup s = fx.setup();
-    historyRepo.insert(
-        s.issueId(), null, "GitLab 연동", "STATUS_CHANGED", "TODO", "IN_PROGRESS", null);
+    historyRepo.insertStatusChanged(
+        s.issueId(), null, "GitLab 연동", "TODO", "IN_PROGRESS", null, null);
     historyRepo.insert(s.issueId(), null, "CREATED", null, null); // 라벨 없음 — 「시스템」 그대로
 
     List<ActivityEntryResponse> all =

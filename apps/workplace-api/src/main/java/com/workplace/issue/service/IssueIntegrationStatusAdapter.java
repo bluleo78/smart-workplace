@@ -3,7 +3,6 @@ package com.workplace.issue.service;
 import com.workplace.global.dto.UserSummary;
 import com.workplace.global.share.IssueIntegrationStatusPort;
 import com.workplace.issue.domain.IssueKeys;
-import com.workplace.issue.dto.IssueHistoryEventType;
 import com.workplace.issue.dto.IssueRow;
 import com.workplace.issue.dto.IssueStatuses;
 import com.workplace.issue.outbound.IssueChangeNotifier;
@@ -68,13 +67,13 @@ public class IssueIntegrationStatusAdapter implements IssueIntegrationStatusPort
       return false;
     }
     if (!issueRepository.startIfTodo(issueId, inProgress.id())) return false; // 그 사이 사람이 바꿈
-    historyRepository.insert(
+    historyRepository.insertStatusChanged(
         issueId,
         null,
         actorLabel,
-        IssueHistoryEventType.STATUS_CHANGED.name(),
         issue.statusName(),
         inProgress.name(),
+        inProgress.id(),
         OffsetDateTime.ofInstant(at, ZoneOffset.UTC));
 
     // 상태 변경 이벤트 — 행위자(사람)는 없고 라벨만 싣는다. 알림 수신자·AI 요약이 이 이벤트로 돈다.
@@ -156,14 +155,8 @@ public class IssueIntegrationStatusAdapter implements IssueIntegrationStatusPort
     if (!issueRepository.closeIfOpen(issueId, issue.statusId(), category, target.id(), closedAt)) {
       return Optional.empty(); // 그 사이 바뀜
     }
-    historyRepository.insert(
-        issueId,
-        actorUserId,
-        actorLabel,
-        IssueHistoryEventType.STATUS_CHANGED.name(),
-        issue.statusName(),
-        target.name(),
-        closedAt);
+    historyRepository.insertStatusChanged(
+        issueId, actorUserId, actorLabel, issue.statusName(), target.name(), target.id(), closedAt);
     // 행위자가 사람이면 이벤트에 요약을 싣고, 라벨 행위자면 null
     UserSummary actor =
         actorUserId == null
@@ -209,12 +202,13 @@ public class IssueIntegrationStatusAdapter implements IssueIntegrationStatusPort
     if (!issueRepository.reopenIfStatus(issueId, doneStatusId, prev.id(), prev.category())) {
       return false;
     }
-    historyRepository.insert(
+    historyRepository.insertStatusChanged(
         issueId,
         actorUserId,
-        IssueHistoryEventType.STATUS_CHANGED.name(),
+        null,
         issue.statusName(),
         prev.name(),
+        prev.id(),
         OffsetDateTime.ofInstant(at, ZoneOffset.UTC));
     var actor =
         userRepository

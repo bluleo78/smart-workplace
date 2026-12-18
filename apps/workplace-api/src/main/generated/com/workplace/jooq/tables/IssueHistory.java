@@ -110,6 +110,12 @@ public class IssueHistory extends TableImpl<IssueHistoryRecord> {
      */
     public final TableField<IssueHistoryRecord, String> ACTOR_LABEL = createField(DSL.name("actor_label"), SQLDataType.CLOB, this, "행위자(actor_id)가 없는 이력의 표시 이름(예: GitLab 연동, WP-2343). NULL 이면 시스템");
 
+    /**
+     * The column <code>public.issue_history.to_status_id</code>. STATUS_CHANGED
+     * 이력의 이후 상태 id(WP-2985). NULL 이면 옛 행 — 이름 기반 판정으로 폴백
+     */
+    public final TableField<IssueHistoryRecord, Long> TO_STATUS_ID = createField(DSL.name("to_status_id"), SQLDataType.BIGINT, this, "STATUS_CHANGED 이력의 이후 상태 id(WP-2985). NULL 이면 옛 행 — 이름 기반 판정으로 폴백");
+
     private IssueHistory(Name alias, Table<IssueHistoryRecord> aliased) {
         this(alias, aliased, (Field<?>[]) null, null);
     }

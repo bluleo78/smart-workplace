@@ -281,12 +281,14 @@ public class ProjectStatusDeletionService {
           issueRepository.reopenQuietly(
               rows.stream().map(IssueRow::id).toList(), IssueStatuses.IN_PROGRESS, inProgress.id());
           for (IssueRow epic : rows) {
-            historyRepository.insert(
+            historyRepository.insertStatusChanged(
                 epic.id(),
                 callerId,
-                IssueHistoryEventType.STATUS_CHANGED.name(),
+                null,
                 epics.get(epic.id()),
-                inProgress.name());
+                inProgress.name(),
+                inProgress.id(),
+                null);
           }
           if (!projectId.equals(project.id())) {
             projectRepository
