@@ -1,5 +1,5 @@
 import { useQueryClient } from '@tanstack/react-query'
-import { Archive, ArchiveRestore, Check, FolderInput, Forward, Inbox, Loader2, Mail, MailOpen, MailX, Moon, RefreshCw, Reply, ReplyAll, SearchX, Send, Star, Sun, Tag, Trash2, X, ZoomIn } from 'lucide-react'
+import { Archive, ArchiveRestore, Check, FolderInput, Forward, Inbox, Loader2, Mail, MailOpen, MailX, Maximize2, Minimize2, Moon, RefreshCw, Reply, ReplyAll, SearchX, Send, Star, Sun, Tag, Trash2, X, ZoomIn } from 'lucide-react'
 import { type ReactNode, useEffect, useMemo, useRef, useState } from 'react'
 import { Link, Navigate, useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { toast } from 'sonner'
@@ -55,6 +55,7 @@ import { conversationUnread, expandRow, expandRowIds, isConversationRow, pruneEx
 import { formatMailHeaderTime } from '@/lib/mailDetailTime'
 import { mailDragEnabled, mailDragItemsFor } from '@/lib/mailDnd'
 import { folderRangeDays } from '@/lib/mailFolders'
+import { isMailFullView, withMailFullView } from '@/lib/mailFullView'
 import { markSeenInKept, mergeKeptRows, withKeptRow, withOpenRow } from '@/lib/mailKeepRows'
 import { type MailListCache, mapMailListCache, serverOlderFolder } from '@/lib/mailListPages'
 import { pickMarkAllCloseFocus } from '@/lib/mailMarkAllFocus'
@@ -362,6 +363,8 @@ function MessageDetailPanel({
   onOpenMoveSheet,
   onChangeCategory,
   onOpenCategorySheet,
+  fullView = false,
+  onToggleFullView,
 }: {
   messageId: number | null
   /** 열린 메일의 계정(WP-1234) — 메일 링크(/mail/:accountId?messageId=)를 만든다. 상세 응답에는 계정이 없다. */
@@ -391,6 +394,10 @@ function MessageDetailPanel({
   onChangeCategory: ((messageId: number, category: string | null, before: MailCategoryState) => void) | null
   /** WP-1341 모바일 ⋯ 「분류 바꾸기」 — 분류 시트를 연다(시트는 메일함 화면이 그린다). */
   onOpenCategorySheet: (messageId: number, current: MailCategoryState) => void
+  /** WP-2277 크게 보기 켜짐 여부 — 단추의 눌림·라벨이 따른다(데스크톱만 쓴다). */
+  fullView?: boolean
+  /** WP-2277 크게 보기 켜고 끄기 — 없으면 단추를 그리지 않는다. */
+  onToggleFullView?: () => void
 }) {
   // WP-1908: 쿼리 결과를 통째로 받는다 — LoadErrorState 가 다시 시도·잠금을 꺼내고, 실패 판정은 다시 부르는 중에도 유지돼야 한다.
   const messageQuery = useMailMessage(messageId)
@@ -500,6 +507,21 @@ function MessageDetailPanel({
     ) : (
       body
     )
+  // WP-2277 크게 보기 단추 — 성공 제목 줄·로딩·오류 분기가 같은 것을 쓴다(불러오기 실패로 열린 크게 보기에서도 빠져나갈 길이 화면에 있어야 한다).
+  const fullViewButton = onToggleFullView ? (
+    <Button
+      variant="ghost"
+      size="icon-sm"
+      data-testid="mail-full-view-toggle"
+      aria-pressed={fullView}
+      aria-label={fullView ? '원래 크기로' : '크게 보기'}
+      onClick={onToggleFullView}
+    >
+      {fullView ? <Minimize2 aria-hidden /> : <Maximize2 aria-hidden />}
+    </Button>
+  ) : null
+  // 로딩·오류 분기용 줄 — 크게 보기일 때만 오른쪽 끝에 단추를 둔다(평소 크기에선 목록이 보여 빠져나갈 필요가 없다).
+  const fullViewExitBar = fullView && fullViewButton ? <div className="flex justify-end px-4 pt-2">{fullViewButton}</div> : null
   // 첫 조회가 실패한 뒤 다시 부르는 중(pending)에도 로딩이 아니라 오류 안내를 유지한다(WP-1908) — 초점이 단추에 남는다.
   if (isLoading && !failedWithoutData(messageQuery)) {
     // 감싸는 div 대신 Fragment — 로딩·오류·성공 어느 분기에서든 안내의 부모가 슬롯 contents div 로 같아,
@@ -507,6 +529,7 @@ function MessageDetailPanel({
     return withViewer(
       withMobileBar(
         <>
+          {fullViewExitBar}
           <MailDetailSrHeading />
           <p className="p-6 text-sm text-muted-foreground">불러오는 중…</p>
         </>,
@@ -520,6 +543,7 @@ function MessageDetailPanel({
     return withViewer(
       withMobileBar(
         <>
+          {fullViewExitBar}
           <MailDetailSrHeading />
           <LoadErrorState
             title="메일을 불러오지 못했습니다"
@@ -789,14 +813,19 @@ function MessageDetailPanel({
             {detail.confidential && <MailConfidentialBadge className="mr-2 align-middle" />}
             {mailDisplaySubject(detail)}
           </h2>
-          {headerTime && (
-            <time
-              data-testid="mail-detail-time"
-              dateTime={detail.receivedAt ?? detail.sentAt ?? undefined}
-              className="mt-1 shrink-0 whitespace-nowrap text-xs text-muted-foreground"
-            >
-              {headerTime}
-            </time>
+          {(headerTime || onToggleFullView) && (
+            <div className="mt-1 flex shrink-0 items-center gap-2">
+              {fullViewButton}
+              {headerTime && (
+                <time
+                  data-testid="mail-detail-time"
+                  dateTime={detail.receivedAt ?? detail.sentAt ?? undefined}
+                  className="shrink-0 whitespace-nowrap text-xs text-muted-foreground"
+                >
+                  {headerTime}
+                </time>
+              )}
+            </div>
           )}
         </div>
         {linkedBadge}
@@ -1964,16 +1993,23 @@ function MailInbox() {
   // Esc 로 선택 해제 — 열린 확인 창·메뉴·드롭다운(이 Esc 는 그것을 닫는 데 쓰인다)·한글 조합·글자 입력칸·select 의 Esc 는 건드리지 않는다.
   // 보이지 않는 선택(터치 셸)에는 처리기를 달지 않는다(selectable).
   const hasSelection = selectable && liveSel.ids.length > 0
+  // WP-2277 크게 보기 — 주소 view=full + 데스크톱 + 메일이 열려 있을 때만(주소가 단일 원천). 켜기·끄기는 replace 이동이고,
+  // 지금 history state(열림 마크)를 그대로 넘겨 useHistoryParam 의 마크를 잃지 않는다.
+  const fullView = isMailFullView(params, { isMobile, hasMessage: selectedId != null })
+  const setFullView = (on: boolean) => setParams(withMailFullView(params, on), { replace: true, state: location.state })
+  const setFullViewRef = useLatest(setFullView)
+  // 처리기 하나가 가드를 한 번만 통과시키고, 한 Esc 에 하나만 한다 — 크게 보기면 그것만 끄고(WP-2277), 아니면 선택을 푼다.
   useEffect(() => {
-    if (!hasSelection) return
+    if (!hasSelection && !fullView) return
     const onKey = (e: KeyboardEvent) => {
       if (!isPlainEscape(e) || isEscapeForInnerOverlay(e)) return
       if (isTextEntryTarget(e.target) || e.target instanceof HTMLSelectElement) return
-      setSelState({ key: keepKey, sel: EMPTY_MAIL_SELECTION })
+      if (fullView) setFullViewRef.current(false)
+      else setSelState({ key: keepKey, sel: EMPTY_MAIL_SELECTION })
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [hasSelection, keepKey])
+  }, [hasSelection, keepKey, fullView, setFullViewRef])
   // WP-1341 분류 바꾸기 — 보낸편지함·서버 메일함 보기(AI 배지를 끄는 보기)와 AI 분류가 꺼진 계정에는 없다.
   const changeCategory = useChangeMailCategory(accountIdNum)
   // WP-1742 별표 보기도 없다 — 받은편지함 밖 메일이 섞여 있어 분류(받은편지함 AI 분류)가 뜻이 없는 메일이 있다.
@@ -2302,6 +2338,8 @@ function MailInbox() {
       <ResultStatus conditionKey={String(liveSel.ids.length)} ready text={bulkSelectionAnnouncement(liveSel.ids.length)} testId="mail-bulk-status" />
       {/* 전폭 헤더 — 폴더명(경로). 검색·동기화 상태는 목록 위 FilterLine 이 맡는다(WP-1355). */}
       {showListChrome && (
+        // 크게 보기에서도 헤더는 숨기지 않는다 — 이 h-14 줄이 화면 위 가운데 떠 있는 AI·검색 단추 자리를 받치고(숨기면 단추가 메일 제목을 덮는다)
+        // 데스크톱 sr-only h1 도 여기 있어서다. 넓히는 것은 가로(트리·목록)만.
         <Page.Header
           // 모바일은 「현재 이름」 한 줄(§B-1 「모바일 헤더」), 데스크톱은 제목 자리에 경로(공용 Breadcrumb, WP-979).
           title={isMobile ? view.title : undefined}
@@ -2329,7 +2367,7 @@ function MailInbox() {
         {/* 목록 (마스터) — 좁은 화면 + 선택 시 숨김 */}
         {/* 데스크톱은 목록 칸 오른쪽 경계를 끌어 폭을 바꾼다(WP-2268) — 폭·최대 폭은 MailListFrame 이 소유 */}
         <MailListFrame
-          className={cn(selectedId != null && 'hidden lg:flex')}
+          className={cn(fullView ? 'hidden' : selectedId != null && 'hidden lg:flex')}
           data-testid="mail-list"
         >
           {/* 스크린리더 헤딩 탐색용 숨은 구역 헤딩(WP-1889) — 목록 칸을 헤딩으로 건너뛸 수 있게 한다 */}
@@ -2656,6 +2694,8 @@ function MailInbox() {
               onOpenMoveSheet={() => selectedId != null && setMoveSheet({ ids: [selectedId], partial: false })}
               onChangeCategory={categoryEditable && !openedOutside ? (id, c, before) => void changeCategory(id, c, before) : null}
               onOpenCategorySheet={(id, current) => setCategorySheet({ id, current })}
+              fullView={fullView}
+              onToggleFullView={isMobile ? undefined : () => setFullView(!fullView)}
             />
           </MailComposePaneSlot>
         </div>
