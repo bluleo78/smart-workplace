@@ -110,7 +110,7 @@ function* focusCandidates(remembered: HTMLElement | null, origin: HTMLElement | 
  * tabindex 없는 div 같은 요소는 건너뛴다 — 브라우저는 focus() 를 무시하지만 jsdom 은 초점을 줘 버려
  * 테스트에서 실제 동작과 어긋나므로, 브라우저가 초점을 주는 요소인지 먼저 본다.
  */
-function tryFocus(candidates: Iterable<HTMLElement>): boolean {
+export function tryFocus(candidates: Iterable<HTMLElement>): boolean {
   for (const el of candidates) {
     if (!el.isConnected || !(el.hasAttribute('tabindex') || el.matches(FOCUSABLE))) continue
     // 화면이 행으로 튀지 않게 스크롤 없이. 숨은 ⋯ 처럼 그래도 초점을 못 받으면 다음 후보로 넘어간다.
@@ -127,8 +127,18 @@ function tryFocus(candidates: Iterable<HTMLElement>): boolean {
  * 같은 이슈가 여러 번 그려질 수 있어(담당자로 묶은 보드 등) 문서 순서대로 시도하고, 접힌 묶음처럼 초점을 못 받으면 다음 것으로 넘어간다.
  */
 function tryRelocated(key: string): boolean {
-  for (const el of document.querySelectorAll<HTMLElement>(`[${MENU_ORIGIN_ATTR}]`)) {
-    if (el.getAttribute(MENU_ORIGIN_ATTR) === key && tryFocus(focusCandidates(null, el))) return true
+  return tryFocusByAttr(MENU_ORIGIN_ATTR, key)
+}
+
+/**
+ * 속성(attr) 값이 key 인 문서 안의 요소로 초점을 줬으면 true — 속성값을 직접 비교하고(CSS.escape 선택자 대신) 초점을 못 받는 요소는 건너뛴다.
+ * prefer 를 주면 그 점수가 높은 요소를 먼저 시도한다(같은 키가 여러 조각으로 그려질 때 원하는 조각 우선, 동점은 문서 순서). 캘린더 일정 초점 복원도 쓴다.
+ */
+export function tryFocusByAttr(attr: string, key: string, prefer?: (el: HTMLElement) => number): boolean {
+  const matches = [...document.querySelectorAll<HTMLElement>(`[${attr}]`)].filter((el) => el.getAttribute(attr) === key)
+  if (prefer) matches.sort((a, b) => prefer(b) - prefer(a))
+  for (const el of matches) {
+    if (tryFocus(focusCandidates(null, el))) return true
   }
   return false
 }

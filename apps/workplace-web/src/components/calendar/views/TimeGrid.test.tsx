@@ -380,7 +380,11 @@ describe('여러 날 종일 일정 막대 (WP-3024)', () => {
     vi.useFakeTimers({ toFake: ['Date'] })
     vi.setSystemTime(new Date(2026, 10, 21, 10))
   })
-  afterEach(() => vi.useRealTimers())
+  afterEach(() => {
+    vi.useRealTimers()
+    // 끌기 테스트가 심은 elementsFromPoint 를 걷는다(jsdom 엔 원래 없다).
+    delete (document as { elementsFromPoint?: unknown }).elementsFromPoint
+  })
 
   const multi = (id: number, title: string, from: string, to: string) =>
     calendarEvent({ id, title, allDay: true, startsAt: `${from}T00:00:00+09:00`, endsAt: `${to}T00:00:00+09:00` })
@@ -496,6 +500,94 @@ describe('여러 날 종일 일정 막대 (WP-3024)', () => {
     expect(screen.getByTestId('calendar-event-7-2026-11-18')).toBeInTheDocument()
   })
 
+  // 막대를 눌러 끌고(미리보기로 막대가 언마운트된다) 끌기 중 상태까지 진행하는 도우미 — 잡은 막대를 미리 눌러 초점을 둔다.
+  function pressAndDragBar(extra: Record<string, unknown> = {}) {
+    setupBars([multi(1, '출장', '2026-11-17', '2026-11-20')], { onMoveEvent: vi.fn(), canMoveEvent: () => true, ...extra })
+    const bar = screen.getByTestId('calendar-event-1')
+    const grid = screen.getByTestId('calendar-allday-bars')
+    grid.getBoundingClientRect = () => ({ left: 0, width: 700, top: 0, height: 20, right: 700, bottom: 20, x: 0, y: 0, toJSON: () => ({}) })
+    bar.focus()
+    const target = cellOf('11월 19일 목요일')
+    Object.defineProperty(document, 'elementsFromPoint', { configurable: true, value: () => [target] })
+    const at = (x: number) => ({ pointerId: 1, pointerType: 'mouse', button: 0, buttons: 1, clientX: x, clientY: 10 })
+    fireEvent.pointerDown(bar, at(350))
+    fireEvent.pointerMove(bar, at(380))
+    fireEvent.pointerMove(bar, at(450))
+    return { bar, at }
+  }
+
+  it('막대를 끌어 놓은 뒤 초점이 그 일정의 막대로 돌아온다(미리보기로 바뀌며 눌렀던 막대가 언마운트된다)', () => {
+    const { bar, at } = pressAndDragBar()
+    expect(bar.isConnected).toBe(false)
+    fireEvent.pointerUp(document.body, at(450))
+    expect(document.activeElement).toBe(screen.getByTestId('calendar-event-1'))
+  })
+
+  it('옮긴 뒤 저장 응답으로 일정이 다른 칸에 다시 그려져도(다른 요소) 초점이 그 일정 요소로 간다', () => {
+    const before = [oneDay(4, '옮길 일정', '2026-11-21', '2026-11-22')]
+    const props = { issueDues: [], anchor: new Date(2026, 10, 21), onCreateAt: vi.fn(), onSelectEvent: vi.fn(), onSelectIssue: vi.fn(), testid: 'calendar-view-week', onMoveEvent: vi.fn(), canMoveEvent: () => true }
+    const view = renderWithProviders(<TimeGrid {...props} events={before} days={weekOf(15)} />)
+    const chip = screen.getByTestId('calendar-event-4')
+    chip.focus()
+    const target = cellOf('11월 17일 화요일')
+    Object.defineProperty(document, 'elementsFromPoint', { configurable: true, value: () => [target] })
+    const at = (x: number) => ({ pointerId: 1, pointerType: 'mouse', button: 0, buttons: 1, clientX: x, clientY: 10 })
+    fireEvent.pointerDown(chip, at(650))
+    fireEvent.pointerMove(chip, at(620))
+    fireEvent.pointerMove(chip, at(250))
+    fireEvent.pointerUp(document.body, at(250))
+    // 저장 응답: 일정이 17일 칸으로 옮겨져 새 요소로 그려진다 — 초점이 body 로 떨어졌다가 되찾아야 한다.
+    view.rerender(<TimeGrid {...props} events={[oneDay(4, '옮길 일정', '2026-11-17', '2026-11-18')]} days={weekOf(15)} />)
+    const moved = screen.getByTestId('calendar-event-4')
+    expect(moved).not.toBe(chip)
+    expect(cellOf('11월 17일 화요일').contains(moved)).toBe(true)
+    expect(document.activeElement).toBe(moved)
+  })
+
+  it('조각이 둘인 자정 넘김 일정의 둘째 조각을 끌어 놓으면 초점이 잡은 쪽(둘째) 조각으로 돌아온다', () => {
+    setupBars(
+      [calendarEvent({ id: 9, title: '야근', startsAt: '2026-11-17T22:00:00+09:00', endsAt: '2026-11-18T02:00:00+09:00' })],
+      { onMoveEvent: vi.fn(), canMoveEvent: () => true },
+    )
+    const pieces = screen.getAllByTestId('calendar-event-9')
+    expect(pieces).toHaveLength(2)
+    const second = pieces[1]
+    second.focus()
+    const target = document.querySelector<HTMLElement>('[data-move-day="2026-11-20"][data-move-kind="grid"]')!
+    Object.defineProperty(document, 'elementsFromPoint', { configurable: true, value: () => [target] })
+    const at = (x: number) => ({ pointerId: 1, pointerType: 'mouse', button: 0, buttons: 1, clientX: x, clientY: 600 })
+    fireEvent.pointerDown(second, at(200))
+    fireEvent.pointerMove(second, at(230))
+    fireEvent.pointerMove(second, at(500))
+    fireEvent.pointerUp(document.body, at(500))
+    const after = screen.getAllByTestId('calendar-event-9')
+    // 놓은 날(20일) 조각이 없으니 잡은 날(18일) 조각 — 첫 조각(17일)이 아니다.
+    expect(document.activeElement?.closest('[data-move-day]')?.getAttribute('data-move-day')).toBe('2026-11-18')
+    expect(after).toContain(document.activeElement)
+  })
+
+  it('끄는 중 Esc 로 취소해도 초점이 원래 막대로 돌아온다', () => {
+    const { at } = pressAndDragBar()
+    fireEvent.keyDown(window, { key: 'Escape' })
+    expect(document.activeElement).toBe(screen.getByTestId('calendar-event-1'))
+    fireEvent.pointerUp(document.body, at(450))
+  })
+
+  it('일정을 끌어 놓은 직후(600ms 안)에도 빈 시간 칸을 클릭하면 새 일정 만들기가 열린다', () => {
+    const onCreateAt = vi.fn()
+    const { at } = pressAndDragBar({ onCreateAt })
+    fireEvent.pointerUp(document.body, at(450))
+    // 그 제스처의 click 은 문서 캡처에서 삼켜진다(만들기는 열리지 않는다)
+    fireEvent.click(document.body, { detail: 1 })
+    expect(onCreateAt).not.toHaveBeenCalled()
+    // 곧바로 이어진 새 클릭(누름 → 뗌 → click, detail 1)은 막히지 않는다
+    const slot = document.querySelector<HTMLElement>('[data-slot="0-9"]')!
+    fireEvent.pointerDown(slot, { pointerId: 2, pointerType: 'mouse', button: 0, buttons: 1, clientX: 10, clientY: 10 })
+    fireEvent.pointerUp(slot, { pointerId: 2, pointerType: 'mouse', button: 0, clientX: 10, clientY: 10 })
+    fireEvent.click(slot, { detail: 1 })
+    expect(onCreateAt).toHaveBeenCalledTimes(1)
+  })
+
   it('막대의 둘째 날을 눌러 다음 날 칸에 놓으면 하루 뒤로 옮긴다', () => {
     const onMoveEvent = vi.fn()
     setupBars([multi(1, '출장', '2026-11-17', '2026-11-20')], { onMoveEvent, canMoveEvent: () => true })
@@ -506,17 +598,13 @@ describe('여러 날 종일 일정 막대 (WP-3024)', () => {
     const target = cellOf('11월 19일 목요일')
     // 막대 겹층이 맨 위에 있어도 아래 칸을 찾는지 — elementsFromPoint 는 [막대, 칸] 순으로 돌려준다
     Object.defineProperty(document, 'elementsFromPoint', { configurable: true, value: () => [bar, target] })
-    try {
-      const at = (x: number) => ({ pointerId: 1, pointerType: 'mouse', button: 0, buttons: 1, clientX: x, clientY: 10 })
-      fireEvent.pointerDown(bar, at(350))
-      fireEvent.pointerMove(bar, at(380))
-      fireEvent.pointerMove(bar, at(450))
-      // 끄는 동안 잡은 막대는 미리보기로 바뀌어 언마운트되므로 놓는 pointerup 은 문서에 닿는다(window 리스너가 받는다).
-      fireEvent.pointerUp(document.body, at(450))
-      fireEvent.click(document.body)
-    } finally {
-      delete (document as { elementsFromPoint?: unknown }).elementsFromPoint
-    }
+    const at = (x: number) => ({ pointerId: 1, pointerType: 'mouse', button: 0, buttons: 1, clientX: x, clientY: 10 })
+    fireEvent.pointerDown(bar, at(350))
+    fireEvent.pointerMove(bar, at(380))
+    fireEvent.pointerMove(bar, at(450))
+    // 끄는 동안 잡은 막대는 미리보기로 바뀌어 언마운트되므로 놓는 pointerup 은 문서에 닿는다(window 리스너가 받는다).
+    fireEvent.pointerUp(document.body, at(450))
+    fireEvent.click(document.body)
     expect(onMoveEvent).toHaveBeenCalledTimes(1)
     const range = onMoveEvent.mock.calls[0][1]
     expect(new Date(range.startsAt).getDate()).toBe(18)
@@ -526,16 +614,12 @@ describe('여러 날 종일 일정 막대 (WP-3024)', () => {
   // 끌기 중간 화면을 보는 도우미 — pointerUp 전에 콜백을 돌리고 elementsFromPoint 를 정리한다.
   function dragMidway(from: HTMLElement, target: HTMLElement, x0: number, x1: number, check: () => void) {
     Object.defineProperty(document, 'elementsFromPoint', { configurable: true, value: () => [target] })
-    try {
-      const at = (x: number) => ({ pointerId: 1, pointerType: 'mouse', button: 0, buttons: 1, clientX: x, clientY: 10 })
-      fireEvent.pointerDown(from, at(x0))
-      fireEvent.pointerMove(from, at(x0 + 30))
-      fireEvent.pointerMove(from, at(x1))
-      check()
-      fireEvent.pointerCancel(from, at(x1))
-    } finally {
-      delete (document as { elementsFromPoint?: unknown }).elementsFromPoint
-    }
+    const at = (x: number) => ({ pointerId: 1, pointerType: 'mouse', button: 0, buttons: 1, clientX: x, clientY: 10 })
+    fireEvent.pointerDown(from, at(x0))
+    fireEvent.pointerMove(from, at(x0 + 30))
+    fireEvent.pointerMove(from, at(x1))
+    check()
+    fireEvent.pointerCancel(from, at(x1))
   }
 
   it('막대를 끄는 동안 칸 안에 미리보기 칩이 없고 겹층에 미리보기 막대 하나가 원래 줄에 놓인다', () => {
@@ -607,21 +691,17 @@ describe('여러 날 종일 일정 막대 (WP-3024)', () => {
     expect(screen.getByTestId('calendar-event-2').style.gridRow).toBe('1')
     const target = cellOf('11월 17일 화요일')
     Object.defineProperty(document, 'elementsFromPoint', { configurable: true, value: () => [target] })
-    try {
-      const at = (x: number) => ({ pointerId: 1, pointerType: 'mouse', button: 0, buttons: 1, clientX: x, clientY: 10 })
-      fireEvent.pointerDown(workshop, at(150))
-      fireEvent.pointerMove(workshop, at(180))
-      fireEvent.pointerMove(workshop, at(250))
-      const preview = within(grid).getByTestId('calendar-move-preview')
-      expect(preview.style.gridColumn).toBe('3 / span 2')
-      expect(preview.style.gridRow).toBe('1')
-      expect(screen.getByTestId('calendar-event-2').style.gridRow).toBe('2')
-      // 잡았던 원래 막대 요소는 언마운트됐지만 window 리스너라 놓기가 이어진다.
-      expect(workshop.isConnected).toBe(false)
-      fireEvent.pointerUp(document.body, at(250))
-    } finally {
-      delete (document as { elementsFromPoint?: unknown }).elementsFromPoint
-    }
+    const at = (x: number) => ({ pointerId: 1, pointerType: 'mouse', button: 0, buttons: 1, clientX: x, clientY: 10 })
+    fireEvent.pointerDown(workshop, at(150))
+    fireEvent.pointerMove(workshop, at(180))
+    fireEvent.pointerMove(workshop, at(250))
+    const preview = within(grid).getByTestId('calendar-move-preview')
+    expect(preview.style.gridColumn).toBe('3 / span 2')
+    expect(preview.style.gridRow).toBe('1')
+    expect(screen.getByTestId('calendar-event-2').style.gridRow).toBe('2')
+    // 잡았던 원래 막대 요소는 언마운트됐지만 window 리스너라 놓기가 이어진다.
+    expect(workshop.isConnected).toBe(false)
+    fireEvent.pointerUp(document.body, at(250))
     expect(onMoveEvent).toHaveBeenCalledTimes(1)
     expect(onMoveEvent.mock.calls[0][0].id).toBe(1)
     expect(new Date(onMoveEvent.mock.calls[0][1].startsAt).getDate()).toBe(17)
@@ -689,20 +769,16 @@ describe('여러 날 종일 일정 막대 (WP-3024)', () => {
     const source = within(tuesday).getByTestId('calendar-event-3')
     const wednesday = cellOf('11월 18일 수요일')
     Object.defineProperty(document, 'elementsFromPoint', { configurable: true, value: () => [wednesday] })
-    try {
-      const at = (x: number) => ({ pointerId: 1, pointerType: 'mouse', button: 0, buttons: 1, clientX: x, clientY: 10 })
-      fireEvent.pointerDown(source, at(250))
-      fireEvent.pointerMove(source, at(280))
-      fireEvent.pointerMove(source, at(350))
-      // 미리보기가 칸 cap 을 줄여 잡은 칩이 언마운트된다 — 그래도 끌기는 이어진다.
-      expect(source.isConnected).toBe(false)
-      expect(screen.getAllByTestId('calendar-move-preview').length).toBeGreaterThan(0)
-      for (const cell of screen.getAllByTestId('calendar-allday-cell')) expect(rowCount(cell)).toBeLessThanOrEqual(3)
-      // 놓는 pointerup 은 이미 사라진 칩이 아니라 문서에 닿는다.
-      fireEvent.pointerUp(document.body, at(350))
-    } finally {
-      delete (document as { elementsFromPoint?: unknown }).elementsFromPoint
-    }
+    const at = (x: number) => ({ pointerId: 1, pointerType: 'mouse', button: 0, buttons: 1, clientX: x, clientY: 10 })
+    fireEvent.pointerDown(source, at(250))
+    fireEvent.pointerMove(source, at(280))
+    fireEvent.pointerMove(source, at(350))
+    // 미리보기가 칸 cap 을 줄여 잡은 칩이 언마운트된다 — 그래도 끌기는 이어진다.
+    expect(source.isConnected).toBe(false)
+    expect(screen.getAllByTestId('calendar-move-preview').length).toBeGreaterThan(0)
+    for (const cell of screen.getAllByTestId('calendar-allday-cell')) expect(rowCount(cell)).toBeLessThanOrEqual(3)
+    // 놓는 pointerup 은 이미 사라진 칩이 아니라 문서에 닿는다.
+    fireEvent.pointerUp(document.body, at(350))
     expect(onMoveEvent).toHaveBeenCalledTimes(1)
     expect(onMoveEvent.mock.calls[0][0].id).toBe(3)
     expect(new Date(onMoveEvent.mock.calls[0][1].startsAt).getDate()).toBe(17)
@@ -718,17 +794,13 @@ describe('여러 날 종일 일정 막대 (WP-3024)', () => {
     const source = screen.getByTestId('calendar-event-4')
     const target = cellOf('11월 17일 화요일')
     Object.defineProperty(document, 'elementsFromPoint', { configurable: true, value: () => [target] })
-    try {
-      fireEvent.pointerDown(source, ptr(650))
-      fireEvent.pointerMove(source, ptr(620))
-      fireEvent.pointerMove(source, ptr(250))
-      fireEvent.pointerUp(document.body, ptr(250, 2))
-      expect(onMoveEvent).not.toHaveBeenCalled()
-      expect(screen.getByTestId('calendar-move-preview')).toBeInTheDocument()
-      fireEvent.pointerUp(document.body, ptr(250, 1))
-    } finally {
-      delete (document as { elementsFromPoint?: unknown }).elementsFromPoint
-    }
+    fireEvent.pointerDown(source, ptr(650))
+    fireEvent.pointerMove(source, ptr(620))
+    fireEvent.pointerMove(source, ptr(250))
+    fireEvent.pointerUp(document.body, ptr(250, 2))
+    expect(onMoveEvent).not.toHaveBeenCalled()
+    expect(screen.getByTestId('calendar-move-preview')).toBeInTheDocument()
+    fireEvent.pointerUp(document.body, ptr(250, 1))
     expect(onMoveEvent).toHaveBeenCalledTimes(1)
   })
 
@@ -748,24 +820,20 @@ describe('여러 날 종일 일정 막대 (WP-3024)', () => {
     expect(screen.getByTestId('calendar-more-2026-11-17')).toBeInTheDocument()
     const source = within(cellOf('11월 21일 토요일')).getByTestId('calendar-event-4')
     Object.defineProperty(document, 'elementsFromPoint', { configurable: true, value: () => [target] })
-    try {
-      fireEvent.pointerDown(source, ptr(650))
-      fireEvent.pointerMove(source, ptr(620))
-      fireEvent.pointerMove(source, ptr(250))
-      expect(screen.queryByTestId('calendar-more-2026-11-17')).toBeNull()
-      fireEvent.keyDown(window, { key: 'Escape' })
-      expect(screen.getByTestId('calendar-more-2026-11-17')).toBeInTheDocument()
-      expect(screen.queryByTestId('calendar-move-preview')).toBeNull()
-      // 다른 포인터의 pointerup 은 무시하고, 같은 포인터의 놓기 click 만 삼킨다 — 틱이 지난 뒤의 클릭은 열린다.
-      fireEvent.pointerUp(document.body, ptr(250, 2))
-      fireEvent.pointerUp(document.body, ptr(250, 1))
-      await act(async () => {
-        await new Promise((r) => setTimeout(r, 0))
-      })
-      fireEvent.click(within(cellOf('11월 21일 토요일')).getByTestId('calendar-event-4'))
-    } finally {
-      delete (document as { elementsFromPoint?: unknown }).elementsFromPoint
-    }
+    fireEvent.pointerDown(source, ptr(650))
+    fireEvent.pointerMove(source, ptr(620))
+    fireEvent.pointerMove(source, ptr(250))
+    expect(screen.queryByTestId('calendar-more-2026-11-17')).toBeNull()
+    fireEvent.keyDown(window, { key: 'Escape' })
+    expect(screen.getByTestId('calendar-more-2026-11-17')).toBeInTheDocument()
+    expect(screen.queryByTestId('calendar-move-preview')).toBeNull()
+    // 다른 포인터의 pointerup 은 무시하고, 같은 포인터의 놓기 click 만 삼킨다 — 틱이 지난 뒤의 클릭은 열린다.
+    fireEvent.pointerUp(document.body, ptr(250, 2))
+    fireEvent.pointerUp(document.body, ptr(250, 1))
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 0))
+    })
+    fireEvent.click(within(cellOf('11월 21일 토요일')).getByTestId('calendar-event-4'))
     expect(onMoveEvent).not.toHaveBeenCalled()
     expect(onSelectEvent).toHaveBeenCalledTimes(1)
   })
@@ -791,7 +859,6 @@ describe('여러 날 종일 일정 막대 (WP-3024)', () => {
       expect(reached).toHaveBeenCalledTimes(1)
     } finally {
       document.body.removeEventListener('click', reached)
-      delete (document as { elementsFromPoint?: unknown }).elementsFromPoint
     }
     expect(onMoveEvent).toHaveBeenCalledTimes(1)
   })
