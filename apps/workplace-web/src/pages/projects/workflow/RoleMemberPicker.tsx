@@ -41,7 +41,7 @@ export function RoleMemberPicker({ projectKey, excludeIds, disabled = false, lab
       <PopoverContent className="w-80 p-0" align="start" aria-label="구성원 선택">
         <Command>
           <CommandInput placeholder="구성원 검색" aria-label="구성원 검색" value={query} onValueChange={setQuery} />
-          <CommandList>
+          <CommandList label="구성원 후보">
             <CommandEmpty>결과 없음</CommandEmpty>
             {sections.map((section) => (
               <CommandGroup
