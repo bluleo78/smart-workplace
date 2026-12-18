@@ -15,10 +15,11 @@ export function ComponentChip({
   /** sm = 카드·목록 칸·모바일 행(작게), md = 상세·만들기 창. */
   size?: 'sm' | 'md';
 }) {
+  // 칩 루트는 flex-1 을 쓰지 않는다 — 목록 밖 flex 줄(팝오버·필터·레일·필드)에서 칩이 줄 폭만큼 늘면 다른 요소가 밀린다. min-w-0 shrink 만(이름 말줄임).
   return (
     <span
       className={cn(
-        'inline-flex max-w-full items-center gap-1 rounded-sm border border-border text-xs',
+        'inline-flex max-w-full min-w-0 shrink items-center gap-1 rounded-sm border border-border text-xs',
         size === 'sm' ? 'px-1 py-0' : 'px-1.5 py-0.5',
         // 보관: 실선 대신 점선 + 이름도 흐리게(활성은 foreground) — 글자색만으로는 구분이 약하다.
         component.archived ? 'border-dashed border-muted-foreground/50 text-muted-foreground' : 'text-foreground',
@@ -26,8 +27,8 @@ export function ComponentChip({
       title={component.archived ? `${component.name} (보관됨)` : component.name}
     >
       <Boxes className={cn('shrink-0 text-muted-foreground', size === 'sm' ? 'size-3' : 'size-3.5')} aria-hidden />
-      {/* 이름은 8rem 에서 말줄임 — 긴 영역 이름이 카드·칸 폭을 잡아먹지 않게. */}
-      <span className="max-w-[8rem] truncate">{component.name}</span>
+      {/* 이름은 칩 폭을 넘으면 말줄임 — 칸 좁을 때 칩이 줄어들게 */}
+      <span className="min-w-3 truncate">{component.name}</span>
       {component.archived && <span className="sr-only">(보관됨)</span>}
     </span>
   );
@@ -50,11 +51,12 @@ export function ComponentChips({
   testId?: string;
   className?: string;
 }) {
+  // 묶음은 한 줄로만 — 칩이 말줄임·수축해 좁은 칸을 채우고, 줄바꿈은 호출 측 className 이 결정한다.(issueListColumnDefs 가 준 className), flex-1 은 쓰지 않는다 — 카드 등에서 라벨을 밀어내지 않기 위해.
   if (components.length === 0) return null;
   const { shown, rest } = splitChips(components, max);
   return (
     <span
-      className={cn('inline-flex min-w-0 items-center gap-1', className)}
+      className={cn('inline-flex min-w-0 flex-nowrap items-center gap-1', className)}
       title={components.map((c) => (c.archived ? `${c.name} (보관됨)` : c.name)).join(', ')}
       data-testid={testId}
     >
