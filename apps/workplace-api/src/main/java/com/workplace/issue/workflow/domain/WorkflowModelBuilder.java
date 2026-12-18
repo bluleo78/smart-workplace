@@ -67,11 +67,18 @@ final class WorkflowModelBuilder {
 
   /** rebalance 맵의 after 기간 글(ISO-8601)을 확인한다(맵이 아니거나 off·비어 있으면 건너뜀, WP-2778). */
   private static void checkRebalanceDuration(Node node, List<String> base, ParseSession s) {
-    if (field(node, "after") instanceof ScalarNode d
+    checkRebalanceDurationKey(node, "after", base, s);
+    checkRebalanceDurationKey(node, "returnAfter", base, s); // WP-3028
+  }
+
+  /** rebalance 맵의 기간 칸 하나(after·returnAfter)를 확인한다. */
+  private static void checkRebalanceDurationKey(
+      Node node, String key, List<String> base, ParseSession s) {
+    if (field(node, key) instanceof ScalarNode d
         && YamlScalars.kind(d) != YamlScalars.Kind.NULL
         && parseDuration(d.getValue()) == null) {
       List<String> path = new ArrayList<>(base);
-      path.add("after");
+      path.add(key);
       s.errorAt(
           "DURATION_INVALID",
           () ->
@@ -508,7 +515,9 @@ final class WorkflowModelBuilder {
     if (node instanceof ScalarNode) {
       return "off".equals(str(node)) ? new WorkflowModel.Rebalance(null, true) : null;
     }
-    return new WorkflowModel.Rebalance(optionalDuration(entries(node).get("after")), false);
+    Map<String, Node> e = entries(node);
+    return new WorkflowModel.Rebalance(
+        optionalDuration(e.get("after")), false, optionalDuration(e.get("returnAfter")));
   }
 
   /** 기간 칸(없거나 글이 아니거나 읽을 수 없으면 null). */

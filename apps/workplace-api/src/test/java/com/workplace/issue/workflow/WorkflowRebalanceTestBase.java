@@ -3,10 +3,14 @@ package com.workplace.issue.workflow;
 import static com.workplace.jooq.Tables.AGENT_CONNECTION;
 import static com.workplace.jooq.Tables.AGENT_RUNTIME_SETTING;
 import static com.workplace.jooq.Tables.AGENT_WORK;
+import static com.workplace.jooq.Tables.AGENT_WORK_EVENT;
+import static com.workplace.jooq.Tables.ISSUE_ASSIGNEE;
+import static com.workplace.jooq.Tables.ISSUE_COMMENT;
 import static com.workplace.jooq.Tables.NODE_RUN;
 import static com.workplace.jooq.Tables.USER;
 import static com.workplace.jooq.Tables.WORKFLOW;
 import static com.workplace.jooq.Tables.WORKFLOW_RUN;
+import static com.workplace.jooq.Tables.WORKFLOW_RUN_EVENT;
 import static com.workplace.support.TestFixtures.uniqueProjectKey;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
@@ -276,5 +280,80 @@ abstract class WorkflowRebalanceTestBase extends IntegrationTestBase {
         .orderBy(NODE_RUN.ID.desc())
         .limit(1)
         .fetchSingle();
+  }
+
+  void setWorkState(long issue, long agent, String state) {
+    dsl.update(AGENT_WORK)
+        .set(AGENT_WORK.STATE, state)
+        .where(AGENT_WORK.ISSUE_ID.eq(issue))
+        .and(AGENT_WORK.WORKER_ID.eq(agent))
+        .and(AGENT_WORK.ENDED_AT.isNull())
+        .execute();
+  }
+
+  List<Long> issueAssignees(long issue) {
+    return dsl.select(ISSUE_ASSIGNEE.USER_ID)
+        .from(ISSUE_ASSIGNEE)
+        .where(ISSUE_ASSIGNEE.ISSUE_ID.eq(issue))
+        .fetch(ISSUE_ASSIGNEE.USER_ID);
+  }
+
+  List<String> comments(long issue) {
+    return dsl.select(ISSUE_COMMENT.BODY)
+        .from(ISSUE_COMMENT)
+        .where(ISSUE_COMMENT.ISSUE_ID.eq(issue))
+        .and(ISSUE_COMMENT.DELETED_AT.isNull())
+        .orderBy(ISSUE_COMMENT.ID)
+        .fetch(ISSUE_COMMENT.BODY);
+  }
+
+  /** 이슈 실행의 NODE_ASSIGNEES_CHANGED 이벤트 payload(일어난 순서). */
+  List<JsonNode> assigneeEvents(long issue) {
+    return dsl.select(WORKFLOW_RUN_EVENT.PAYLOAD)
+        .from(WORKFLOW_RUN_EVENT)
+        .join(WORKFLOW_RUN)
+        .on(WORKFLOW_RUN.ID.eq(WORKFLOW_RUN_EVENT.RUN_ID))
+        .where(WORKFLOW_RUN.ISSUE_ID.eq(issue))
+        .and(WORKFLOW_RUN_EVENT.TYPE.eq("NODE_ASSIGNEES_CHANGED"))
+        .orderBy(WORKFLOW_RUN_EVENT.ID)
+        .fetch(r -> om.readTree(r.value1().data()));
+  }
+
+  MockHttpServletRequestBuilder move(
+      long issue, String from, String outcome, String comment, int revision, String idemKey) {
+    Map<String, Object> body = new LinkedHashMap<>();
+    body.put("fromNode", from);
+    body.put("outcome", outcome);
+    if (comment != null) body.put("comment", comment);
+    body.put("expectedRevision", revision);
+    body.put("idempotencyKey", idemKey);
+    return post(API + "/issues/" + issue + "/workflow/move").content(om.writeValueAsString(body));
+  }
+
+  String name(long userId) {
+    return dsl.select(USER.NAME).from(USER).where(USER.ID.eq(userId)).fetchSingle().value1();
+  }
+
+  /** 그 이슈·AI 의 작업 행에 at 시각의 WORKING 보고(agent_work_event)를 넣는다(WP-3028). */
+  void reportWorking(long issue, long agent, Instant at) {
+    reportState(issue, agent, "WORKING", at);
+  }
+
+  /** 이 이슈의 그 AI 가장 최근 작업 행에 그 상태 보고 이벤트를 그 시각으로 넣는다(WP-3028 「시작함」 판정 시험용). */
+  void reportState(long issue, long agent, String state, Instant at) {
+    long workId =
+        dsl.select(AGENT_WORK.ID)
+            .from(AGENT_WORK)
+            .where(AGENT_WORK.ISSUE_ID.eq(issue))
+            .and(AGENT_WORK.WORKER_ID.eq(agent))
+            .orderBy(AGENT_WORK.ID.desc())
+            .limit(1)
+            .fetchSingle()
+            .value1();
+    dsl.insertInto(AGENT_WORK_EVENT)
+        .set(AGENT_WORK_EVENT.WORK_ID, workId)
+        .set(AGENT_WORK_EVENT.STATE, state)
+        .set(AGENT_WORK_EVENT.CREATED_AT, at.atOffset(ZoneOffset.UTC))
+        .execute();
   }
 }

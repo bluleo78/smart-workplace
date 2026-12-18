@@ -1,6 +1,7 @@
 package com.workplace.issue.repository;
 
 import static com.workplace.jooq.Tables.AGENT_WORK;
+import static com.workplace.jooq.Tables.AGENT_WORK_EVENT;
 import static com.workplace.jooq.Tables.ISSUE;
 import static com.workplace.jooq.Tables.PROJECT;
 import static com.workplace.jooq.Tables.USER;
@@ -9,6 +10,7 @@ import com.workplace.issue.domain.IssueKeys;
 import com.workplace.jooq.tables.AgentWork;
 import java.time.Instant;
 import java.time.OffsetDateTime;
+import java.time.ZoneOffset;
 import java.util.Collection;
 import java.util.HashMap;
 import java.util.List;
@@ -58,6 +60,42 @@ public class AiAgentRepository {
     public String issueKey() {
       return IssueKeys.format(projectKey, number);
     }
+  }
+
+  /**
+   * 일을 집었다는 보고 상태(WP-3028) — 작업 중·다른 AI 기다림·답변 필요·인증 필요·차단·다음 회차 대기. 시작 전(SUBMITTED)·검토 대기(앞 일을 마친
+   * 보고)·멈춤·끝난 상태는 이 방문을 집었다는 뜻이 아니라 뺀다.
+   */
+  private static final List<String> PICKED_UP_STATES =
+      List.of("WORKING", "WAITING", "INPUT_REQUIRED", "AUTH_REQUIRED", "BLOCKED", "SCHEDULED");
+
+  /**
+   * 그 작업자가 이 이슈에서 기준 시각 뒤에 일을 집었다고 보고했는지(WP-3028) — 끝난 작업 행의 이벤트도 보고, 열린 작업 행이 지금 그 상태면 그 상태가 바뀐
+   * 시각(없으면 마지막 갱신 시각)도 본다. 돌아온 방문을 옮길지 가를 때 「시작함」의 기준이다. WORKING 만 보면 집은 뒤 CI·다른 AI 를
+   * 기다리거나(WAITING) 사람에게 물은(INPUT_REQUIRED) AI 의 일을 빼앗게 된다.
+   */
+  public boolean reportedStartedSince(long issueId, long workerId, Instant since) {
+    OffsetDateTime at = since.atOffset(ZoneOffset.UTC);
+    // 값싼 열린 행 확인을 먼저 — 지금 그 상태면 이벤트 조인을 하지 않는다.
+    boolean openRow =
+        dsl.fetchExists(
+            dsl.selectOne()
+                .from(AGENT_WORK)
+                .where(AGENT_WORK.ISSUE_ID.eq(issueId))
+                .and(AGENT_WORK.WORKER_ID.eq(workerId))
+                .and(AGENT_WORK.ENDED_AT.isNull())
+                .and(AGENT_WORK.STATE.in(PICKED_UP_STATES))
+                .and(DSL.coalesce(AGENT_WORK.STATE_CHANGED_AT, AGENT_WORK.UPDATED_AT).gt(at)));
+    if (openRow) return true;
+    return dsl.fetchExists(
+        dsl.selectOne()
+            .from(AGENT_WORK_EVENT)
+            .join(AGENT_WORK)
+            .on(AGENT_WORK.ID.eq(AGENT_WORK_EVENT.WORK_ID))
+            .where(AGENT_WORK.ISSUE_ID.eq(issueId))
+            .and(AGENT_WORK.WORKER_ID.eq(workerId))
+            .and(AGENT_WORK_EVENT.STATE.in(PICKED_UP_STATES))
+            .and(AGENT_WORK_EVENT.CREATED_AT.gt(at)));
   }
 
   /** 가시 범위·호출자 없이 작업자들의 열린 작업 행 — 개수·자리 계산용이라 visible/mine 칸은 쓰지 않는다. */

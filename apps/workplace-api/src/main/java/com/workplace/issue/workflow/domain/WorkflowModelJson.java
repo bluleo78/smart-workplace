@@ -307,6 +307,10 @@ public final class WorkflowModelJson {
       if (n.rebalance().off()) {
         r.put("off", true);
       }
+      // 돌아온 방문 기다림(WP-3028) — 없으면 키를 쓰지 않는다.
+      if (n.rebalance().returnAfter() != null) {
+        r.put("returnAfter", n.rebalance().returnAfter().toString());
+      }
     }
     return o;
   }
@@ -375,7 +379,8 @@ public final class WorkflowModelJson {
   private static WorkflowModel.Rebalance readRebalance(JsonNode o) {
     return new WorkflowModel.Rebalance(
         o.hasNonNull("after") ? Duration.parse(text(o, "after")) : null,
-        o.path("off").asBoolean(false));
+        o.path("off").asBoolean(false),
+        o.hasNonNull("returnAfter") ? Duration.parse(text(o, "returnAfter")) : null);
   }
 
   /**

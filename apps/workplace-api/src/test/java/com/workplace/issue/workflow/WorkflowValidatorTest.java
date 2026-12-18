@@ -3062,6 +3062,30 @@ class WorkflowValidatorTest {
   }
 
   @Test
+  @DisplayName("rebalance.returnAfter 는 5분 이상이어야 한다(REBALANCE_TOO_SHORT, WP-3028)")
+  void rebalanceReturnAfterRules() {
+    for (String value : java.util.List.of("PT4M", "PT5M")) {
+      String doc =
+          wf(
+              ROLES_OWNER,
+              START_NODE
+                  + "  work:\n    type: agent_task\n    role: owner\n    rebalance: { returnAfter: "
+                  + value
+                  + " }\n    outcomes: { done: { to: end } }\n"
+                  + END_NODE,
+              START_TO_WORK);
+      List<WorkflowProblem> shorts = with(validate(doc), "REBALANCE_TOO_SHORT");
+      if (value.equals("PT4M")) {
+        assertThat(shorts).hasSize(1);
+        assertThat(shorts.get(0).message()).contains("rebalance.returnAfter");
+        assertThat(shorts.get(0).nodeKey()).isEqualTo("work");
+      } else {
+        assertThat(shorts).isEmpty();
+      }
+    }
+  }
+
+  @Test
   @DisplayName("review 는 에이전트 노드 결과에만 쓸 수 있고 1~40자여야 한다(WP-2364)")
   void outcomeReview_rules() {
     String human =

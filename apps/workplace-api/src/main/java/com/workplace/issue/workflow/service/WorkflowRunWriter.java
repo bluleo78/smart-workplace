@@ -726,6 +726,16 @@ class WorkflowRunWriter {
     return out;
   }
 
+  /**
+   * 그 방문({@code nodeRunId})의 담당이 바뀌기 전(previous)에 있던 사람 전부(WP-3028) — 다시 나누기가 「이 방문의 담당 이력」으로 돌아온
+   * 방문을 가를 때 쓴다. 바뀐 적이 없으면 빈 집합.
+   */
+  Set<Long> visitPreviousAssignees(long runId, long nodeRunId) {
+    Set<Long> out = new HashSet<>();
+    visitAssigneeDeltas(runId, nodeRunId, null).forEach(d -> out.addAll(d.before()));
+    return out;
+  }
+
   /** id 배열 노드를 집합으로 — 노드가 없으면 빈 집합. */
   private static Set<Long> idsOf(JsonNode array) {
     Set<Long> ids = new HashSet<>();
