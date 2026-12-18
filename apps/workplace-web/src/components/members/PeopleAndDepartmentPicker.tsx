@@ -588,7 +588,6 @@ export function PeopleAndDepartmentPicker({
             value={query}
             onValueChange={setQuery}
             placeholder={searchPlaceholder}
-            aria-label="사람·팀 검색"
             aria-describedby={keyHintId}
           />
           <p role="status" className="sr-only" data-testid={tid('announcement')}>

@@ -118,7 +118,7 @@ function openSection(
 /** 멤버 추가 창을 열고 검색창을 돌려준다. */
 async function openPicker(user: ScreenUser) {
   await user.click(await screen.findByTestId('member-add-trigger'))
-  return screen.findByLabelText('사람·팀 검색')
+  return screen.findByRole('combobox', { name: '이름·부서·그룹으로 검색' })
 }
 
 describe('프로젝트 멤버 — 조직도 부서(WP-1057)', () => {
@@ -431,7 +431,7 @@ describe('프로젝트 멤버 추가 창 — 사람 이어 받기(WP-1225)', () 
     expect(requests.map((r) => r.page)).toEqual(['0', '1'])
     // 닫으면 받아 둔 페이지를 첫 페이지만 남긴다 — 다시 열어도 둘째 페이지까지 차례로 다시 받지 않고, 이어 받을 자리가 다시 생긴다.
     await user.keyboard('{Escape}')
-    await waitFor(() => expect(screen.queryByLabelText('사람·팀 검색')).not.toBeInTheDocument())
+    await waitFor(() => expect(screen.queryByRole('combobox', { name: '이름·부서·그룹으로 검색' })).not.toBeInTheDocument())
     await openPicker(user)
     expect(await screen.findByTestId('project-member-picker-people-more')).toBeInTheDocument()
     expect(screen.queryByTestId('project-member-picker-person-121')).not.toBeInTheDocument()

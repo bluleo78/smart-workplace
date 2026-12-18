@@ -78,7 +78,6 @@ export function AuditUserFilter({
             value={query}
             onValueChange={setQuery}
             placeholder="이름·아이디로 검색"
-            aria-label="사용자 검색"
           />
           {/* 목록 이름을 주지 않으면 cmdk 기본값 영어 「Suggestions」로 읽힌다(WP-731). */}
           <CommandList label="사용자 후보">

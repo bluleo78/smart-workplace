@@ -101,7 +101,6 @@ export function MemberSearchPopover({
             value={query}
             onValueChange={setQuery}
             placeholder="이름·아이디·이메일로 검색"
-            aria-label="멤버 검색"
           />
           {/* agentOnly 면 AGENT 고정이라 토글 불필요, includeAgents 아니면 HUMAN 고정이라 토글이 의미 없음 —
               둘 중 하나면 탭 자체를 숨긴다(누르면 결과가 없는 '에이전트' 탭 노출 방지, #734). */}

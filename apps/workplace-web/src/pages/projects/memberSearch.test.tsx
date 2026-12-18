@@ -94,7 +94,7 @@ function openSettingsPage(initial: StubMember[]) {
  */
 async function openPicker(user: ScreenUser, query = '') {
   await user.click(await screen.findByTestId('member-add-trigger'))
-  const input = await screen.findByLabelText('사람·팀 검색')
+  const input = await screen.findByRole('combobox', { name: '이름·부서·그룹으로 검색' })
   if (query) {
     await user.click(input)
     await user.paste(query)
