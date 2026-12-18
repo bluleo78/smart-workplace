@@ -216,9 +216,10 @@ export type LeftoverAction =
 
 /**
  * 기록마다 할 일 하나. 판정 순서(앞이 이긴다):
- * 1. desired 에 돌아옴 → cancel — 되살아난 AI 의 작업 폴더는 절대 지우지 않는다(가장 위험한 실수라 가장 먼저 본다).
- *    다만 정리 Pod 가 이미 Running(rm -rf 중)이면 지우지 않고 wait — Pod 를 중간에 끊으면 반쯤 지운 폴더(.git 등이 빠진)가 남아 다시 뜬 AI 가 깨진 폴더를 쓴다.
- *    끝날 때까지 기다려 폴더를 다 비운 뒤(그동안 reconciler 가 그 AI 를 조정하지 않는다) 다음 회차에 cancel 로 Pod·기록을 지우고 AI 를 만든다.
+ * 1. desired 에 돌아옴 → 지우는 중이거나 시작 전·끝난(성공)이면 cancel — 폴더를 건드리지 않았거나 이미 비워졌거나 사라질 것이라 Pod·기록만 지운다.
+ *    실패면 retry — 반쯤 지워진 폴더를 그대로 쓰지 않고 다시 정리한다(간격 뒤). 도는 중(Running)이면 wait — 중간에 끊으면 반쯤 지운 폴더가 남는다.
+ *    정리 Pod 가 없으면 actualIds 에 있으면 cancel(폴더를 지우지 않는다), 없으면 sweep — 폴더가 아직 안 지워진 상태로 돌아온 경우다.
+ *    그동안 reconciler 가 그 AI 를 조정하지 않는다(held).
  * 2. runner 리소스(Pod·Secret 등)가 남음 → wait — 아직 끄는 중이라 폴더를 쓸 수 있다.
  * 3. 정리 Pod 가 지우는 중 → wait — 상태가 곧 사라지므로 판단을 미룬다.
  * 4. 정리 Pod 가 있음 → 끝났으면 finish(기록 정리), 실패면 간격 뒤 retry, 도는 중이면 wait.
@@ -237,9 +238,20 @@ export function planLeftovers(input: {
   const actions = leftovers.map((l): LeftoverAction => {
     const id = l.agentUserId;
     if (desiredIds.has(id)) {
-      const running = sweeps.get(id);
-      if (running?.phase === 'running' && !running.deleting) return { kind: 'wait', agentUserId: id, reason: 'sweep pod running, cancel after it finishes' };
-      return { kind: 'cancel', agentUserId: id };
+      const sweep = sweeps.get(id);
+      if (sweep && sweep.deleting) return { kind: 'cancel', agentUserId: id };
+      if (sweep?.phase === 'running') return { kind: 'wait', agentUserId: id, reason: 'sweep pod running, cancel after it finishes' };
+      if (sweep?.phase === 'failed') {
+        // 실패한 폴더 정리는 기록된 노드에 다시 실행한다 — 반쯤 지워진 폴더를 그대로 쓰지 않는다
+        const failedSince = sweep.finishedAt?.getTime() ?? 0;
+        return now.getTime() - failedSince >= SWEEP_RETRY_MS
+          ? { kind: 'retry', agentUserId: id }
+          : { kind: 'wait', agentUserId: id, reason: 'sweep failed, retry later' };
+      }
+      if (sweep) return { kind: 'cancel', agentUserId: id }; // 시작 전·끝난 Pod — 폴더를 건드리지 않았거나 이미 비웠다
+      // Pod 가 없는 기록 — 살아 있는 AI 면 폴더를 지우지 않는다, 안 뜬 AI 면 기록된 노드에 다시 정리한다
+      if (actualIds.has(id)) return { kind: 'cancel', agentUserId: id };
+      return { kind: 'sweep', agentUserId: id, node: l.node };
     }
     if (actualIds.has(id)) return { kind: 'wait', agentUserId: id, reason: 'agent resources still present' };
     const sweep = sweeps.get(id);
