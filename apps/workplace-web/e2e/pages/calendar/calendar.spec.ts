@@ -189,7 +189,8 @@ test.describe('주 보기 종일·시간 그리드 기하 (KST 고정)', { tag: 
 
       await page.goto('/calendar')
       await page.getByTestId('calendar-view-week-btn').click()
-      await expect(page.getByTestId('calendar-event-1')).toHaveCount(3)
+      // 여러 날 종일 일정은 날마다 칩이 아니라 막대 하나다(WP-3024).
+      await expect(page.getByTestId('calendar-event-1')).toHaveCount(1)
 
       const headers = page.getByTestId('calendar-day-header')
       const cells = page.getByTestId('calendar-allday-cell')
@@ -200,6 +201,13 @@ test.describe('주 보기 종일·시간 그리드 기하 (KST 고정)', { tag: 
         expect(Math.abs(c!.x - h!.x), `${i}번째 칸 x`).toBeLessThan(1)
         expect(Math.abs(c!.width - h!.width), `${i}번째 칸 폭`).toBeLessThan(1)
       }
+
+      // 막대가 6/8(월)~6/10(수) 헤더 열(1~3번째)의 왼쪽·오른쪽 끝에 맞는다 — 겹층이 칸과 같은 열 격자를 쓰는지(WP-3024). 이어지지 않는 끝은 2px 안쪽 여백이 있어 허용 오차는 3px.
+      const bar = (await page.getByTestId('calendar-event-1').boundingBox())!
+      const first = (await headers.nth(1).boundingBox())!
+      const last = (await headers.nth(3).boundingBox())!
+      expect(Math.abs(bar.x - first.x), '막대 왼쪽 끝').toBeLessThan(3)
+      expect(Math.abs(bar.x + bar.width - (last.x + last.width)), '막대 오른쪽 끝').toBeLessThan(3)
 
       const columns = page.getByTestId('calendar-day-column')
       await expect(columns).toHaveCount(7)

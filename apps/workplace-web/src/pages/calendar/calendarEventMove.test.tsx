@@ -119,7 +119,8 @@ describe('월 보기에서 다른 날로 끌기', () => {
     fireEvent.keyDown(window, { key: 'Escape' })
     expect(screen.queryByTestId('calendar-move-preview')).not.toBeInTheDocument()
     fireEvent.pointerUp(chip, { pointerId: 1, pointerType: 'mouse', clientX: 120, clientY: 100 })
-    fireEvent.click(chip)
+    // 실제 누름이 만든 click(detail 1) — 공용 swallowNextClick 은 detail 0 프로그램 click 은 지나가게 한다.
+    fireEvent.click(chip, { detail: 1 })
     await new Promise((r) => setTimeout(r, 50))
     expect(requests.patches).toHaveLength(0)
     expect(screen.queryByTestId('calendar-event-dialog')).not.toBeInTheDocument()

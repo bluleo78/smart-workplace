@@ -15,4 +15,13 @@ describe('capAllDay', () => {
   ])('일정 %i · 마감 %i', (events, dues, expected) => {
     expect(capAllDay(events, dues)).toEqual(expected)
   })
+
+  // 막대가 위 줄을 차지해 남은 줄 수(maxRows)가 줄어든 칸(WP-3024).
+  it.each([
+    [1, 0, 1, { shownEvents: 1, shownDues: 0, overflow: 0 }],
+    [2, 0, 1, { shownEvents: 0, shownDues: 0, overflow: 2 }],
+    [1, 1, 0, { shownEvents: 0, shownDues: 0, overflow: 2 }],
+  ])('일정 %i · 마감 %i · 남은 줄 %i', (events, dues, maxRows, expected) => {
+    expect(capAllDay(events, dues, maxRows)).toEqual(expected)
+  })
 })

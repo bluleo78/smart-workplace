@@ -2,7 +2,8 @@
 // WeekView(7일)·WorkWeekView(월~금 5일, WP-1815)·DayView(1일)가 동일한 레이아웃을 공유한다. 열은 days 길이만큼 flex-1 로 나뉜다.
 import { format, isSameDay } from 'date-fns'
 import { ko } from 'date-fns/locale'
-import { type PointerEvent as ReactPointerEvent, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { ChevronLeft, ChevronRight } from 'lucide-react'
+import { type PointerEvent as ReactPointerEvent, type ReactNode, useLayoutEffect, useMemo, useRef, useState } from 'react'
 
 import { DeclinedTitle } from '@/components/calendar/declinedEvent'
 import { ExtraTagDots } from '@/components/calendar/ExtraTagDots'
@@ -10,14 +11,16 @@ import { IssueDueChip } from '@/components/calendar/IssueDueChip'
 import { NowLine } from '@/components/calendar/NowLine'
 import { useMinuteNow } from '@/hooks/useMinuteNow'
 import { DRAG_THRESHOLD_PX, dragSlotRange, eventDisplayColor, eventsOnDay, HOUR_SLOT_PX, hourOffset, HOURS, initialGridScrollTop, issueDuesOnDay, layoutTimedEvents, nowLineTop, timedBlockDrawHeight, timedEventBox, timedEventColumnStyle, timedSegmentLabel } from '@/lib/calendar'
-import { isDeclinedByMe } from '@/lib/calendarEventView'
+import { eventTimeLines, isDeclinedByMe } from '@/lib/calendarEventView'
 import { dayColumnLabel, defaultTimeSlot, nextTimeSlot, timeSlotLabel, type TimeSlotPos } from '@/lib/calendarGridNav'
 import { type MovedRange, type ResizeEdge, resizeHandles, withRange } from '@/lib/calendarMove'
 import { resolvePalette } from '@/lib/calendarPalette'
 import { formatHourLabel24, formatLocalClockRange24, formatLocalMoveRange24 } from '@/lib/formatters'
 import type { CalendarEvent, IssueDueMarker } from '@/types/calendar'
 
-import { capAllDay } from './allDayCap'
+import { allDayBarShapeClass, type AllDayClip, barLanesOnDay, layoutAllDayBars, previewLayoutFor } from './allDayBars'
+import { ALL_DAY_MAX_ROWS, capAllDay } from './allDayCap'
+import { eventKey } from './eventKey'
 import { MoreEvents } from './MoreEvents'
 import { MovePreviewChip } from './MovePreviewChip'
 import { isMovingEvent, useEventMoveDrag } from './useEventMoveDrag'
@@ -41,6 +44,13 @@ export interface ViewProps {
   // 끌어 옮길 수 있는 일정인가(내 캘린더 + 읽기 전용 아님) — 아니면 눌러도 끌리지 않고 지금처럼 연다.
   canMoveEvent?: (e: CalendarEvent) => boolean
 }
+
+/**
+ * 막대 겹층·날 칸 grid 가 함께 쓰는 줄 높이·간격·위 여백(rem) — 둘이 어긋나면 칸이 비우는 줄과 막대 줄이 틀어진다.
+ * 글자 크기를 키운 사용자도 칩·막대·줄이 같은 비율로 커지게 px 대신 rem 으로 둔다(1.25rem = h-5, 0.125rem = 2px).
+ */
+const ALL_DAY_ROW_GRID_STYLE = { gridAutoRows: '1.25rem', rowGap: '0.125rem' } as const
+const ALL_DAY_PAD_TOP = '0.125rem'
 
 /** 늘이기 손잡이 순서 — 위(시작)·아래(종료) */
 const RESIZE_EDGES: ResizeEdge[] = ['start', 'end']
@@ -86,17 +96,43 @@ export function TimeGrid({
   // 부르는 쪽(주·작업주·일 보기)은 렌더마다 새 days 배열을 넘기므로 배열이 아니라 날짜 값으로 메모한다(WP-1154 — 배열 기준이면 끌기 중 매번
   // 다시 계산됐다). 블록 가로 위치·폭도 여기서 함께 만든다.
   const dayKey = days.map((d) => d.getTime()).join(',')
+  // 보이는 날짜 Date 목록 — dayKey 가 같으면 같은 배열이라 아래 메모·효과가 함께 쓴다.
+  const shownDays = useMemo(() => dayKey.split(',').map((t) => new Date(Number(t))), [dayKey])
   const layoutsByDay = useMemo(
     () =>
-      dayKey.split(',').map((t) => {
-        const day = new Date(Number(t))
-        return layoutTimedEvents(eventsOnDay(events, day).filter((e) => !e.allDay), day).map((l) => ({
+      shownDays.map((day) =>
+        layoutTimedEvents(eventsOnDay(events, day).filter((e) => !e.allDay), day).map((l) => ({
           ...l,
           columnStyle: timedEventColumnStyle(l.lane, l.span, l.lanes),
-        }))
-      }),
-    [events, dayKey],
+        })),
+      ),
+    [events, shownDays],
   )
+  // 여러 날 종일 일정 막대 배치(WP-3024) — 보이는 날 범위 안에서 줄(lane)을 정한다. 일정·날짜가 바뀔 때만 다시 계산한다.
+  const allDayLayout = useMemo(
+    () => layoutAllDayBars(events, shownDays),
+    [events, shownDays],
+  )
+  // 막대로 그린 일정의 키 — 칸 칩 목록에서 빼는 데 쓴다.
+  const barKeys = useMemo(() => new Set(allDayLayout.bars.map((b) => eventKey(b.event))), [allDayLayout])
+  // 끄는 일정이 원래 막대였으면(놓일 범위가 보이는 날에 걸친 여러 날 종일) 종일 막대 배치를 「끄는 일정을 놓일 날짜로 옮긴 사본으로 바꾼 일정들」로
+  // 다시 돌린 결과(previewLayout)로 통째로 그린다(previewLayoutFor) — 다른 막대가 놓은 뒤 줄로 미리 비켜나 미리보기에 가려지지 않고,
+  // 칸의 줄 자리표·상한 셈도 같은 결과로 한다. 사본이 줄 넘침 등으로 막대가 못 되면 null — 원래 배치를 두고 칸 칩 미리보기로 돌린다.
+  // movedEvent 는 렌더마다 새 객체라 의존에는 끄는 일정의 키와 놓일 범위(startsAt·endsAt)만 둔다 — 포인터가 같은 칸 안에서 움직여도 다시 계산하지 않는다.
+  const previewKey = move.preview ? eventKey(move.preview.event) : null
+  const previewStartsAt = move.preview?.range?.startsAt
+  const previewEndsAt = move.preview?.range?.endsAt
+  const previewLayout = useMemo(
+    () =>
+      movedEvent?.allDay && previewKey && barKeys.has(previewKey) ? previewLayoutFor(events, shownDays, movedEvent) : null,
+    // movedEvent 는 위 키·범위로 정해지는 파생값이라 의존에 넣지 않는다.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [events, shownDays, barKeys, previewKey, previewStartsAt, previewEndsAt],
+  )
+  // 지금 그리는 막대 배치 — 막대 미리보기 중이면 미리보기 결과, 아니면 실제 배치.
+  const shownLayout = previewLayout ?? allDayLayout
+  // 지금 막대로 그리는 일정의 키 — 칸 칩 목록에서 빼는 데 쓴다(미리보기 중 줄 넘침으로 밀린 일정은 칩으로 돌아온다).
+  const shownBarKeys = useMemo(() => new Set(shownLayout.bars.map((b) => eventKey(b.event))), [shownLayout])
   // 날짜가 바뀔 때만 새 값이 되는 지금(WP-1557) — 「오늘」 배지와 현재 시각 선을 그을 열 판정이 화면을 열어 둔 채 자정을 넘겨도 따라간다.
   // 분 단위로 두면 그리드 전체가 1분마다 다시 그려져, 분마다 움직이는 선 위치는 GridNowLine 이 스스로 갱신한다.
   const { now } = useMinuteNow('day')
@@ -131,12 +167,11 @@ export function TimeGrid({
     const el = gridScrollRef.current
     if (!el) return
     const current = new Date()
-    const shown = dayKey.split(',').map((t) => new Date(Number(t)))
-    if (!scrollInitializedRef.current || shown.some((d) => isSameDay(d, current))) {
-      el.scrollTop = initialGridScrollTop(shown, current)
+    if (!scrollInitializedRef.current || shownDays.some((d) => isSameDay(d, current))) {
+      el.scrollTop = initialGridScrollTop(shownDays, current)
     }
     scrollInitializedRef.current = true
-  }, [dayKey])
+  }, [shownDays])
 
   const columnY = (ev: ReactPointerEvent<HTMLDivElement>) =>
     ev.clientY - ev.currentTarget.getBoundingClientRect().top
@@ -210,64 +245,166 @@ export function TimeGrid({
       {/* 날짜 헤더 줄과 같이 스크롤 막대 자리를 비운다(WP-2664). */}
       <div className="flex border-b shrink-0 overflow-hidden [scrollbar-gutter:stable]">
         <div className="w-12 shrink-0 text-xs text-muted-foreground px-1 py-1 leading-5">종일</div>
-        {days.map((day) => {
-          // 종일은 eventsOnDay 공통 로직으로 매칭 — 캘린더 날짜 half-open 비교(다중일 종일은 걸친 날마다,
-          // 동기화 UTC 자정 종일도 의도한 날에만). MonthView 와 동일 chokepoint.
-          const allDayEvts = eventsOnDay(events, day).filter((e) => e.allDay)
-          // 마감일은 날짜 단위라 종일 줄에 함께 표시.
-          const dayDues = issueDuesOnDay(issueDues, day)
-          // 합계 3개 초과면 앞 2개만 그리고 나머지는 「+N」 팝오버로(WP-2669) — 종일 줄이 시간 그리드를 밀지 않게.
-          const cap = capAllDay(allDayEvts.length, dayDues.length)
-          return (
-            // min-w-0: 줄바꿈 없는 긴 제목(truncate)이 flex 항목 최소 폭을 키우면 칸이 날짜 헤더 열과 어긋난다(WP-538).
+        {/* 날짜 칸 묶음 — 막대 겹층이 칸과 같은 열 경계를 쓰도록 같은 relative 래퍼 안에 둔다(WP-3024). */}
+        <div className="relative flex flex-1 min-w-0">
+          {/* 여러 날 종일 일정 막대 겹층 — 칸과 같은 열 격자 위에 얹는다. 겹층 자체는 포인터를 통과시켜 칸의 클릭·놓을 자리 찾기를 가리지 않고,
+              막대 버튼만 포인터를 받는다. */}
+          {(shownLayout.bars.length > 0) && (
             <div
-              key={day.toISOString()}
-              data-testid="calendar-allday-cell"
-              role="group"
-              aria-label={`${dayColumnLabel(day)} 종일`}
-              data-move-day={format(day, 'yyyy-MM-dd')}
-              data-move-kind="day"
-              // 「+N」 팝오버에서 연 일정을 지워 「+N」 이 사라지면 초점이 이 칸으로 폴백한다 — 칸이 초점을 받을 수 있어야 body 로 떨어지지 않는다(WP-2669 리뷰 후속).
-              tabIndex={-1}
-              className="flex-1 min-w-0 border-l min-h-[28px] p-0.5 space-y-0.5 select-none"
+              data-testid="calendar-allday-bars"
+              // 놓을 자리 찾기(useEventMoveDrag)가 이 겹층 안 막대를 건너뛰는 표식
+              data-move-overlay
+              className="pointer-events-none absolute inset-x-0 z-[1] grid"
+              style={{
+                top: ALL_DAY_PAD_TOP,
+                gridTemplateColumns: `repeat(${days.length}, minmax(0, 1fr))`,
+                ...ALL_DAY_ROW_GRID_STYLE,
+              }}
             >
-              {allDayEvts.slice(0, cap.shownEvents).map((e) => (
-                <button
-                  key={`${e.id}-${e.occurrenceDate ?? 'single'}`}
-                  data-testid={`calendar-event-${e.occurrenceDate ? `${e.id}-${e.occurrenceDate}` : e.id}`}
-                  // 말줄임으로 잘린 긴 제목을 호버로 끝까지 읽게 한다(WP-2744).
-                  title={e.title}
-                  {...move.bind(e, day, 'day')}
-                  onClick={() => {
-                    if (move.consumeClick()) return
-                    onSelectEvent(e)
-                  }}
-                  className={`w-full text-left text-xs px-1 py-0.5 rounded ${resolvePalette(eventDisplayColor(e)).chipClass} truncate ${isDeclinedByMe(e) || isMovingEvent(move.preview, e) ? 'opacity-50' : ''}`}
-                >
-                  <ExtraTagDots event={e} />
-                  {/* 거절한 일정(WP-2149)은 흐림 + 「거절」 배지 + 제목 취소선 */}
-                  <DeclinedTitle declined={isDeclinedByMe(e)}>{e.title}</DeclinedTitle>
-                </button>
-              ))}
-              {/* 끌어 옮기는 종일 일정이 놓일 날 — 반투명 사본(WP-1328) */}
-              {movedEvent?.allDay && eventsOnDay([movedEvent], day).length > 0 && <MovePreviewChip preview={move.preview} />}
-              {dayDues.slice(0, cap.shownDues).map((m) => (
-                <IssueDueChip key={m.issueId} marker={m} onSelect={onSelectIssue} />
-              ))}
-              {cap.overflow > 0 && (
-                <MoreEvents
-                  day={day}
-                  dateLabel={format(day, 'yyyy-MM-dd')}
-                  events={allDayEvts}
-                  dues={dayDues}
-                  overflow={cap.overflow}
-                  onSelect={onSelectEvent}
-                  onSelectIssue={onSelectIssue}
-                />
-              )}
+              {shownLayout.bars.map((bar) => {
+                const e = bar.event
+                // 끄는 막대의 사본 — 놓일 자리를 반투명·포인터 무시로 그린다. 원래 자리의 막대는 사본이 대신하므로 그리지 않는다.
+                if (previewLayout && eventKey(e) === previewKey) {
+                  return (
+                    <div
+                      key={eventKey(e)}
+                      data-testid="calendar-move-preview"
+                      className={`pointer-events-none border border-primary bg-primary/15 font-medium text-primary ${allDayBarShapeClass(bar)}`}
+                      style={{ gridColumn: `${bar.start + 1} / span ${bar.span}`, gridRow: bar.lane + 1 }}
+                    >
+                      <AllDayBarContent bar={bar}>
+                        <span className="truncate">{e.title}</span>
+                      </AllDayBarContent>
+                    </div>
+                  )
+                }
+                const declined = isDeclinedByMe(e)
+                // 보이는 날 범위 안의 막대 한 조각 — 눌린 가로 위치로 어느 날을 잡았는지 정해 그날 기준으로 옮긴다.
+                // 일정의 실제 범위(보이는 범위가 아니라 시작~끝 날) — 막대가 날짜 그룹 밖 겹층이라 화면 읽기에 날짜를 이름으로 알려 준다.
+                // 일정 상세와 같은 날짜 문구(「10월 21일 (수) – 10월 23일 (금)」) — 배타 끝·월말 규칙을 한 곳(eventTimeLines)에 둔다.
+                const rangeLabel = eventTimeLines(e).date
+                return (
+                  // 막대 겹층이 DOM 에서 날짜 칸 묶음보다 앞이라 Tab 순서도 막대가 칸 칩보다 먼저다 — 여러 날 일정이 위에 보이는 순서와 같아 그대로 둔다.
+                  <button
+                    key={eventKey(e)}
+                    data-testid={`calendar-event-${eventKey(e)}`}
+                    data-continues-before={bar.continuesBefore ? 'true' : undefined}
+                    data-continues-after={bar.continuesAfter ? 'true' : undefined}
+                    title={e.title}
+                    style={{ gridColumn: `${bar.start + 1} / span ${bar.span}`, gridRow: bar.lane + 1 }}
+                    onPointerDown={(ev) => {
+                      // 막대는 이어지지 않는 끝에 여백이 있어 칸보다 좁다 — 겹층 격자(열 폭 = 격자 폭 / 날 수) 기준으로 눌린 열을 구한다.
+                      const grid = ev.currentTarget.parentElement?.getBoundingClientRect()
+                      const col = grid && grid.width > 0 ? Math.floor((ev.clientX - grid.left) / (grid.width / days.length)) : bar.start
+                      const pressed = Math.min(Math.max(col - bar.start, 0), bar.span - 1)
+                      move.bind(e, days[bar.start + pressed], 'day').onPointerDown(ev)
+                    }}
+                    onClick={() => {
+                      if (move.consumeClick()) return
+                      onSelectEvent(e)
+                    }}
+                    className={`pointer-events-auto select-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset ${allDayBarShapeClass(bar)} ${resolvePalette(eventDisplayColor(e)).chipClass} ${declined || isMovingEvent(move.preview, e) ? 'opacity-50' : ''}`}
+                  >
+                    <AllDayBarContent bar={bar} srHints>
+                      <ExtraTagDots event={e} />
+                      <span className="truncate">
+                        <DeclinedTitle declined={declined}>{e.title}</DeclinedTitle>
+                      </span>
+                      {rangeLabel && <span className="sr-only">{rangeLabel}</span>}
+                    </AllDayBarContent>
+                  </button>
+                )
+              })}
             </div>
-          )
-        })}
+          )}
+          {days.map((day, dayIndex) => {
+            // 종일은 eventsOnDay 공통 로직으로 매칭 — 캘린더 날짜 half-open 비교(다중일 종일은 걸친 날마다,
+            // 동기화 UTC 자정 종일도 의도한 날에만). MonthView 와 동일 chokepoint.
+            const allDayEvts = eventsOnDay(events, day).filter((e) => e.allDay)
+            // 막대로 그려진 일정은 칩에서 뺀다(막대 줄에 못 들어간 일정은 overflow 라 날마다 칩으로 남는다).
+            const chipEvts = allDayEvts.filter((e) => !shownBarKeys.has(eventKey(e)))
+            // 막대가 이 칸에서 차지한 줄 — 그 줄만 자리표로 비우고 나머지 빈 줄로 칩을 cap 한다.
+            const barLanes = barLanesOnDay(shownLayout.bars, dayIndex)
+            // 마감일은 날짜 단위라 종일 줄에 함께 표시.
+            const dayDues = issueDuesOnDay(issueDues, day)
+            // 합계가 남은 줄을 넘으면 「+N」 자리를 남기고 나머지는 팝오버로(WP-2669) — 종일 줄이 시간 그리드를 밀지 않게.
+            // 칩 미리보기(하루짜리를 끌거나 막대 미리보기를 못 둔 경우)는 칸의 칩 항목 맨 앞 하나로 셈에 넣는다 — 끄는 동안에도 줄 수가 ALL_DAY_MAX_ROWS 를 넘지 않게.
+            const hasChipPreview = !!movedEvent?.allDay && !previewLayout && eventsOnDay([movedEvent], day).length > 0
+            // 「[미리보기?, ...칩]」 항목 배열 하나를 capAllDay 로 한 번 자르고 종류별로 그린다.
+            const items: (CalendarEvent | 'preview')[] = hasChipPreview ? ['preview', ...chipEvts] : chipEvts
+            const cap = capAllDay(items.length, dayDues.length, ALL_DAY_MAX_ROWS - barLanes.length)
+            // 미리보기 자리조차 못 낸 「+N」 뿐인 칸(shownEvents 0)은 끄는 동안 「+N」 대신 미리보기를 그 줄에 그린다(놓으면 원래대로).
+            const previewReplacesMore = hasChipPreview && cap.shownEvents === 0 && cap.overflow > 0
+            const shownItems = items.slice(0, previewReplacesMore ? 1 : cap.shownEvents)
+            const showMore = cap.overflow > 0 && !previewReplacesMore
+            return (
+              // min-w-0: 줄바꿈 없는 긴 제목(truncate)이 flex 항목 최소 폭을 키우면 칸이 날짜 헤더 열과 어긋난다(WP-538).
+              <div
+                key={day.toISOString()}
+                data-testid="calendar-allday-cell"
+                role="group"
+                aria-label={`${dayColumnLabel(day)} 종일`}
+                data-move-day={format(day, 'yyyy-MM-dd')}
+                data-move-kind="day"
+                // 「+N」 팝오버에서 연 일정을 지워 「+N」 이 사라지면 초점이 이 칸으로 폴백한다 — 칸이 초점을 받을 수 있어야 body 로 떨어지지 않는다(WP-2669 리뷰 후속).
+                tabIndex={-1}
+                // 한 열 grid — 막대 줄은 자리표가 명시 배치로 차지하고, 칩·마감·「+N」 은 자동 배치라 빈 줄부터 채워진다.
+                // paddingTop(ALL_DAY_PAD_TOP)은 막대 겹층 top 과 맞춘 값이다.
+                style={{
+                  display: 'grid',
+                  gridTemplateColumns: 'minmax(0, 1fr)',
+                  ...ALL_DAY_ROW_GRID_STYLE,
+                  paddingTop: ALL_DAY_PAD_TOP,
+                }}
+                className="flex-1 min-w-0 border-l min-h-7 px-0.5 pb-0.5 select-none"
+              >
+                {/* 막대가 덮은 줄 자리표 — 명시 gridRow 라 자동 배치 항목이 이 줄을 건너뛴다. */}
+                {barLanes.map((lane) => (
+                  <div key={lane} aria-hidden="true" data-bar-lane={lane} style={{ gridRow: lane + 1 }} />
+                ))}
+                {/* 끌어 옮기는 하루짜리 종일 일정이 놓일 날의 반투명 사본(WP-1328)은 항목 맨 앞이라 자리가 모자라도 보인다. */}
+                {shownItems.map((e) =>
+                  e === 'preview' ? (
+                    <MovePreviewChip key="move-preview" preview={move.preview} compact />
+                  ) : (
+                  <button
+                    key={eventKey(e)}
+                    data-testid={`calendar-event-${eventKey(e)}`}
+                    // 말줄임으로 잘린 긴 제목을 호버로 끝까지 읽게 한다(WP-2744).
+                    title={e.title}
+                    {...move.bind(e, day, 'day')}
+                    onClick={() => {
+                      if (move.consumeClick()) return
+                      onSelectEvent(e)
+                    }}
+                    className={`box-border h-5 w-full text-left text-xs px-1 py-0 rounded ${resolvePalette(eventDisplayColor(e)).chipClass} truncate ${isDeclinedByMe(e) || isMovingEvent(move.preview, e) ? 'opacity-50' : ''}`}
+                  >
+                    <ExtraTagDots event={e} />
+                    {/* 거절한 일정(WP-2149)은 흐림 + 「거절」 배지 + 제목 취소선 */}
+                    <DeclinedTitle declined={isDeclinedByMe(e)}>{e.title}</DeclinedTitle>
+                  </button>
+                  ),
+                )}
+                {dayDues.slice(0, cap.shownDues).map((m) => (
+                  <IssueDueChip key={m.issueId} marker={m} onSelect={onSelectIssue} compact />
+                ))}
+                {showMore && (
+                  <MoreEvents
+                    compact
+                    day={day}
+                    dateLabel={format(day, 'yyyy-MM-dd')}
+                    // 「+N」 은 막대를 뺀 칩·마감만 세므로 팝오버도 같은 목록을 보인다(막대 일정은 위에 이미 보인다).
+                    events={chipEvts}
+                    dues={dayDues}
+                    overflow={cap.overflow}
+                    onSelect={onSelectEvent}
+                    onSelectIssue={onSelectIssue}
+                  />
+                )}
+              </div>
+            )
+          })}
+        </div>
       </div>
 
       {/* ── 시간 그리드 ── 모바일(max-lg)은 본문 좌우 스와이프(WP-136)가 이 자체 스크롤 요소에서 pointercancel 로 끊기지 않게
@@ -474,6 +611,38 @@ export function TimeGrid({
         })}
       </div>
     </div>
+  )
+}
+
+/**
+ * 종일 막대(실제·끌기 미리보기 공통)의 안쪽 — 이어짐 Chevron 사이에 내용(제목 등)을 둔다.
+ * srHints 면 Chevron 옆에 화면 읽기용 「앞에서 이어짐/뒤로 이어짐」 글을 붙인다(실제 막대만, 미리보기는 숨김 처리 대상이라 생략).
+ */
+function AllDayBarContent({
+  bar,
+  srHints,
+  children,
+}: {
+  bar: Pick<AllDayClip, 'continuesBefore' | 'continuesAfter'>
+  srHints?: boolean
+  children: ReactNode
+}) {
+  return (
+    <>
+      {bar.continuesBefore && (
+        <>
+          <ChevronLeft aria-hidden className="size-3 shrink-0" />
+          {srHints && <span className="sr-only">앞에서 이어짐</span>}
+        </>
+      )}
+      {children}
+      {bar.continuesAfter && (
+        <>
+          <ChevronRight aria-hidden className="size-3 shrink-0" />
+          {srHints && <span className="sr-only">뒤로 이어짐</span>}
+        </>
+      )}
+    </>
   )
 }
 

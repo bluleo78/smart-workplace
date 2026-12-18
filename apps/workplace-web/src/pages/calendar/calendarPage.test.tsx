@@ -171,9 +171,9 @@ describe('헤더·보기·표기', () => {
     expect(within(day).getByTestId('calendar-grid-now')).toHaveStyle({ top: `${14.5 * 48}px` })
   })
 
-  // 종일 일정 타임존(KST) — 다중일 종일 [6/8, 6/10) 은 8·9일 두 칸에 걸치고 배타적 끝인 10일엔 없다.
+  // 종일 일정 타임존(KST) — 다중일 종일 [6/8, 6/10) 은 8·9일을 덮는 막대 하나이고 배타적 끝인 10일엔 없다.
   // 주 보기 종일 행만 eventsOnDay 를 따로 부르는 호출부라 그 연결을 본다(규칙 자체는 lib/calendar.test 가 지킨다).
-  test('주 보기 종일 행 — 다중일 종일 일정이 걸친 날 칸마다 표시된다', async () => {
+  test('주 보기 종일 행 — 다중일 종일 일정이 걸친 날 범위의 막대 하나로 표시된다 (WP-3024)', async () => {
     const { user } = await renderCalendar({
       events: [
         calendarEvent({ id: 1, title: '워크숍', allDay: true, startsAt: '2026-06-08T00:00:00Z', endsAt: '2026-06-10T00:00:00Z' }),
@@ -181,7 +181,11 @@ describe('헤더·보기·표기', () => {
     })
     await user.click(screen.getByTestId('calendar-view-week-btn'))
     await screen.findByTestId('calendar-view-week')
-    await waitFor(() => expect(screen.getAllByTestId('calendar-event-1')).toHaveLength(2))
+    // 날마다 칩 둘이 아니라 이틀(6/8·6/9)에 걸친 막대 하나다.
+    const bar = await screen.findByTestId('calendar-event-1')
+    expect(screen.getAllByTestId('calendar-event-1')).toHaveLength(1)
+    expect(bar).toHaveTextContent('워크숍')
+    expect(bar.style.gridColumn).toMatch(/ \/ span 2$/)
   })
 
   // (기대 라벨은 vitest TZ=Asia/Seoul 에 의존한다)
@@ -618,9 +622,10 @@ describe('작업주 보기 (WP-1815)', () => {
     await user.click(screen.getByTestId('calendar-view-workweek-btn'))
     const grid = await screen.findByTestId('calendar-view-workweek')
     expect(headers(grid)).toEqual(['11.16 (월)', '11.17 (화)', '11.18 (수)', '11.19 (목)', '11.20 (금)'])
-    // 금~월 종일 일정은 작업주에서 금요일(11.20) 칸에만 걸린다(토·일 칸은 없다).
-    const fri = (await within(grid).findAllByTestId('calendar-allday-cell')).find((c) => c.dataset.moveDay === '2026-11-20')
-    expect(within(fri as HTMLElement).getByTestId('calendar-event-2')).toBeInTheDocument()
+    // 금~월 종일 일정은 작업주에서 금요일(11.20) 하나만 덮는 막대이고 뒤로 이어짐 표시가 붙는다(토·일 칸은 없다, WP-3024).
+    const bar = await within(grid).findByTestId('calendar-event-2')
+    expect(bar.style.gridColumn).toBe('5 / span 1')
+    expect(bar).toHaveAttribute('data-continues-after', 'true')
     expect(within(grid).queryByTestId('calendar-event-1')).not.toBeInTheDocument()
 
     await user.click(screen.getByTestId('calendar-view-week-btn'))

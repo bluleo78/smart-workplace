@@ -66,6 +66,7 @@ export function MoreEvents({
   overflow,
   onSelect,
   onSelectIssue,
+  compact = false,
 }: {
   day: Date
   dateLabel: string
@@ -74,6 +75,8 @@ export function MoreEvents({
   overflow: number
   onSelect: (e: CalendarEvent) => void
   onSelectIssue: (m: IssueDueMarker) => void
+  /** 종일 칸의 줄(1.25rem)에 맞추는 모양 — 단추 높이를 h-5 로 고정한다. 월 보기는 기본 모양. */
+  compact?: boolean
 }) {
   const [open, setOpen] = useState(false)
   // 접근 이름·머리말 — 마감 이슈가 없는 날은 기존 문구 그대로, 있으면 「일정·마감 이슈」 로 부른다.
@@ -97,7 +100,7 @@ export function MoreEvents({
           data-more-trigger={dateLabel}
           aria-label={moreLabel}
           onClick={(ev) => ev.stopPropagation()}
-          className="w-full rounded px-1 text-left text-xs text-muted-foreground hover:bg-accent hover:text-foreground"
+          className={`w-full rounded px-1 text-left text-xs text-muted-foreground hover:bg-accent hover:text-foreground ${compact ? 'box-border h-5 py-0' : ''}`}
         >
           +{overflow}
         </button>
