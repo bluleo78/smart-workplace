@@ -111,8 +111,9 @@ export function eventDayKeyRange(e: CalendarEvent): [number, number] | null {
     const startKey = dayKey(allDayLocalDate(e.startsAt))
     const endKey = dayKey(allDayLocalDate(e.endsAt))
     if (endKey <= startKey) return [startKey, startKey]
-    // endKey - 1 은 월 초에서 실제 전날이 아니지만 칸 키(유효한 날짜뿐)와 대소만 비교하므로 「endKey 보다 작은 칸」과 동치다.
-    return [startKey, endKey - 1]
+    // 마지막 날은 배타 끝의 실제 전날 키 — endKey - 1 은 월 초에서 실제 날짜가 아니라(20261100) 「보이는 마지막 날 뒤로 이어지나」 판정(WP-3024)이 틀렸다.
+    const end = allDayLocalDate(e.endsAt)
+    return [startKey, dayKey(new Date(end.getFullYear(), end.getMonth(), end.getDate() - 1))]
   }
   // 타임드: 시작 ≤ 그날 끝 && 종료 > 그날 시작. 종료 직전(1ms 전)이 속한 날까지가 마지막 날이다.
   const firstKey = dayKey(new Date(e.startsAt))

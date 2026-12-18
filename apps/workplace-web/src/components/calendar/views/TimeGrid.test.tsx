@@ -373,3 +373,447 @@ describe('자정 직전 짧은 조각은 24:00 줄 안에서 끝난다 (WP-2947)
     expect(height).toBeGreaterThanOrEqual(6)
   })
 })
+
+// 여러 날 종일 일정 막대 (WP-3024) — 종일 줄 위 겹층에 하나의 막대로 그리고, 칸은 막대 줄만큼 위를 비운다.
+describe('여러 날 종일 일정 막대 (WP-3024)', () => {
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(new Date(2026, 10, 21, 10))
+  })
+  afterEach(() => vi.useRealTimers())
+
+  const multi = (id: number, title: string, from: string, to: string) =>
+    calendarEvent({ id, title, allDay: true, startsAt: `${from}T00:00:00+09:00`, endsAt: `${to}T00:00:00+09:00` })
+  const oneDay = (id: number, title: string, day: string, next: string) => multi(id, title, day, next)
+  const cellOf = (label: string) => screen.getByRole('group', { name: `${label} 종일` })
+
+  function setupBars(events: ReturnType<typeof calendarEvent>[], extra: Record<string, unknown> = {}) {
+    const onSelectEvent = vi.fn()
+    renderWithProviders(
+      <TimeGrid
+        events={events}
+        issueDues={[]}
+        anchor={new Date(2026, 10, 21)}
+        onCreateAt={vi.fn()}
+        onSelectEvent={onSelectEvent}
+        onSelectIssue={vi.fn()}
+        testid="calendar-view-week"
+        days={weekOf(15)}
+        {...extra}
+      />,
+    )
+    return { onSelectEvent }
+  }
+
+  it('3일 종일 일정은 막대 하나(제목 한 번)이고 3칸에 걸친다', () => {
+    setupBars([multi(1, '출장', '2026-11-17', '2026-11-20')])
+    const bar = screen.getByTestId('calendar-event-1')
+    expect(screen.getAllByTestId('calendar-event-1')).toHaveLength(1)
+    expect(screen.getAllByText('출장')).toHaveLength(1)
+    expect(bar.style.gridColumn).toBe('3 / span 3')
+    expect(bar).not.toHaveAttribute('data-continues-before')
+    expect(bar).not.toHaveAttribute('data-continues-after')
+  })
+
+  it('막대 접근 이름에 일정의 실제 날짜 범위가 들어간다', () => {
+    setupBars([multi(1, '출장', '2026-11-17', '2026-11-20'), multi(2, '이틀', '2026-11-16', '2026-11-18')])
+    expect(screen.getByRole('button', { name: /11월 17일 \(화\) – 11월 19일 \(목\)/ })).toBe(screen.getByTestId('calendar-event-1'))
+    expect(screen.getByTestId('calendar-event-2')).toHaveAccessibleName(/11월 16일 \(월\) – 11월 17일 \(화\)/)
+  })
+
+  it('앞 주에서 이어지는 일정은 앞 이어짐 표시만 단다', () => {
+    setupBars([multi(1, '장기 출장', '2026-11-12', '2026-11-17')])
+    const bar = screen.getByTestId('calendar-event-1')
+    expect(bar).toHaveAttribute('data-continues-before', 'true')
+    expect(bar).not.toHaveAttribute('data-continues-after')
+    expect(within(bar).getByText('앞에서 이어짐')).toBeInTheDocument()
+    expect(within(bar).queryByText('뒤로 이어짐')).toBeNull()
+    expect(bar.style.gridColumn).toBe('1 / span 2')
+  })
+
+  it('막대를 누르면 onSelectEvent 가 그 일정으로 한 번 불린다', async () => {
+    const user = userEvent.setup()
+    const e = multi(1, '출장', '2026-11-17', '2026-11-20')
+    const { onSelectEvent } = setupBars([e])
+    await user.click(screen.getByTestId('calendar-event-1'))
+    expect(onSelectEvent).toHaveBeenCalledTimes(1)
+    expect(onSelectEvent.mock.calls[0][0].id).toBe(1)
+  })
+
+  it('막대 2줄을 덮는 날은 하루 일정 2개가 칩 없이 「+2」 가 되고, 막대 없는 날은 칩 2개다', () => {
+    setupBars([
+      multi(1, '막대 A', '2026-11-16', '2026-11-18'),
+      multi(2, '막대 B', '2026-11-16', '2026-11-18'),
+      oneDay(3, '하루 1', '2026-11-16', '2026-11-17'),
+      oneDay(4, '하루 2', '2026-11-16', '2026-11-17'),
+      oneDay(5, '하루 3', '2026-11-19', '2026-11-20'),
+      oneDay(6, '하루 4', '2026-11-19', '2026-11-20'),
+    ])
+    const covered = cellOf('11월 16일 월요일')
+    expect(within(covered).queryByTestId('calendar-event-3')).toBeNull()
+    expect(within(covered).queryByTestId('calendar-event-4')).toBeNull()
+    expect(screen.getByTestId('calendar-more-2026-11-16')).toHaveTextContent('+2')
+    const free = cellOf('11월 19일 목요일')
+    expect(within(free).getAllByTestId(/^calendar-event-/)).toHaveLength(2)
+    expect(screen.queryByTestId('calendar-more-2026-11-19')).toBeNull()
+  })
+
+  it('첫째 줄 막대가 끝난 날, 둘째 줄 막대만 지나는 날 하루 일정 2개는 칩 2개·「+N」 없음', () => {
+    setupBars([
+      // A 가 먼저 시작해 첫째 줄(lane 0), B 는 겹쳐 둘째 줄(lane 1)로 배치된다.
+      multi(1, '막대 A', '2026-11-15', '2026-11-18'),
+      multi(2, '막대 B', '2026-11-16', '2026-11-21'),
+      oneDay(3, '하루 1', '2026-11-19', '2026-11-20'),
+      oneDay(4, '하루 2', '2026-11-19', '2026-11-20'),
+    ])
+    const cell = cellOf('11월 19일 목요일')
+    expect(within(cell).getAllByTestId(/^calendar-event-/)).toHaveLength(2)
+    expect(screen.queryByTestId('calendar-more-2026-11-19')).toBeNull()
+    // 막대 B(둘째 줄)가 지나는 자리만 자리표로 비운다 — 칩은 1·3번째 줄에 자동 배치된다.
+    const holders = cell.querySelectorAll('[aria-hidden="true"][data-bar-lane]')
+    expect(holders).toHaveLength(1)
+    expect(holders[0]).toHaveAttribute('data-bar-lane', '1')
+    expect((holders[0] as HTMLElement).style.gridRow).toBe('2')
+  })
+
+  it('겹치는 여러 날 일정 3개 — 셋째는 막대 대신 덮는 날마다 칸 안 칩으로 남는다', () => {
+    setupBars([
+      multi(1, 'A', '2026-11-16', '2026-11-19'),
+      multi(2, 'B', '2026-11-16', '2026-11-19'),
+      multi(3, 'C', '2026-11-16', '2026-11-19'),
+    ])
+    expect(within(screen.getByTestId('calendar-allday-bars')).queryByTestId('calendar-event-3')).toBeNull()
+    for (const label of ['11월 16일 월요일', '11월 17일 화요일', '11월 18일 수요일']) {
+      expect(within(cellOf(label)).getByTestId('calendar-event-3')).toBeInTheDocument()
+    }
+  })
+
+  it('반복 종일 일정은 회차마다 다른 막대 testid 를 가진다', () => {
+    const a = { ...multi(7, '반복', '2026-11-16', '2026-11-18'), occurrenceDate: '2026-11-16' }
+    const b = { ...multi(7, '반복', '2026-11-18', '2026-11-20'), occurrenceDate: '2026-11-18' }
+    setupBars([a, b])
+    expect(screen.getByTestId('calendar-event-7-2026-11-16')).toBeInTheDocument()
+    expect(screen.getByTestId('calendar-event-7-2026-11-18')).toBeInTheDocument()
+  })
+
+  it('막대의 둘째 날을 눌러 다음 날 칸에 놓으면 하루 뒤로 옮긴다', () => {
+    const onMoveEvent = vi.fn()
+    setupBars([multi(1, '출장', '2026-11-17', '2026-11-20')], { onMoveEvent, canMoveEvent: () => true })
+    const bar = screen.getByTestId('calendar-event-1')
+    // 겹층 격자 폭 700px 에 7칸(11/15~11/21) — 열 폭 100px, x=350 은 넷째 열(11/18) = 막대의 둘째 날
+    const grid = screen.getByTestId('calendar-allday-bars')
+    grid.getBoundingClientRect = () => ({ left: 0, width: 700, top: 0, height: 20, right: 700, bottom: 20, x: 0, y: 0, toJSON: () => ({}) })
+    const target = cellOf('11월 19일 목요일')
+    // 막대 겹층이 맨 위에 있어도 아래 칸을 찾는지 — elementsFromPoint 는 [막대, 칸] 순으로 돌려준다
+    Object.defineProperty(document, 'elementsFromPoint', { configurable: true, value: () => [bar, target] })
+    try {
+      const at = (x: number) => ({ pointerId: 1, pointerType: 'mouse', button: 0, buttons: 1, clientX: x, clientY: 10 })
+      fireEvent.pointerDown(bar, at(350))
+      fireEvent.pointerMove(bar, at(380))
+      fireEvent.pointerMove(bar, at(450))
+      // 끄는 동안 잡은 막대는 미리보기로 바뀌어 언마운트되므로 놓는 pointerup 은 문서에 닿는다(window 리스너가 받는다).
+      fireEvent.pointerUp(document.body, at(450))
+      fireEvent.click(document.body)
+    } finally {
+      delete (document as { elementsFromPoint?: unknown }).elementsFromPoint
+    }
+    expect(onMoveEvent).toHaveBeenCalledTimes(1)
+    const range = onMoveEvent.mock.calls[0][1]
+    expect(new Date(range.startsAt).getDate()).toBe(18)
+    expect(new Date(range.endsAt).getDate()).toBe(21)
+  })
+
+  // 끌기 중간 화면을 보는 도우미 — pointerUp 전에 콜백을 돌리고 elementsFromPoint 를 정리한다.
+  function dragMidway(from: HTMLElement, target: HTMLElement, x0: number, x1: number, check: () => void) {
+    Object.defineProperty(document, 'elementsFromPoint', { configurable: true, value: () => [target] })
+    try {
+      const at = (x: number) => ({ pointerId: 1, pointerType: 'mouse', button: 0, buttons: 1, clientX: x, clientY: 10 })
+      fireEvent.pointerDown(from, at(x0))
+      fireEvent.pointerMove(from, at(x0 + 30))
+      fireEvent.pointerMove(from, at(x1))
+      check()
+      fireEvent.pointerCancel(from, at(x1))
+    } finally {
+      delete (document as { elementsFromPoint?: unknown }).elementsFromPoint
+    }
+  }
+
+  it('막대를 끄는 동안 칸 안에 미리보기 칩이 없고 겹층에 미리보기 막대 하나가 원래 줄에 놓인다', () => {
+    setupBars([multi(1, '출장', '2026-11-17', '2026-11-20')], { onMoveEvent: vi.fn(), canMoveEvent: () => true })
+    const bar = screen.getByTestId('calendar-event-1')
+    const grid = screen.getByTestId('calendar-allday-bars')
+    grid.getBoundingClientRect = () => ({ left: 0, width: 700, top: 0, height: 20, right: 700, bottom: 20, x: 0, y: 0, toJSON: () => ({}) })
+    dragMidway(bar, cellOf('11월 19일 목요일'), 350, 450, () => {
+      const previews = within(grid).getAllByTestId('calendar-move-preview')
+      expect(previews).toHaveLength(1)
+      // 11/18~11/20 — 주(11/15 시작)의 넷째 열부터 3칸, 원래 막대와 같은 첫째 줄
+      expect((previews[0] as HTMLElement).style.gridColumn).toBe('4 / span 3')
+      expect((previews[0] as HTMLElement).style.gridRow).toBe('1')
+      for (const cell of screen.getAllByTestId('calendar-allday-cell')) {
+        expect(within(cell).queryByTestId('calendar-move-preview')).toBeNull()
+      }
+    })
+  })
+
+  it('넘친 셋째 여러 날 일정을 끄는 동안 겹층 미리보기 막대 없이 놓일 날 칸마다 미리보기 칩 하나', () => {
+    setupBars(
+      [
+        multi(1, 'A', '2026-11-16', '2026-11-19'),
+        multi(2, 'B', '2026-11-16', '2026-11-19'),
+        multi(3, 'C', '2026-11-16', '2026-11-19'),
+      ],
+      { onMoveEvent: vi.fn(), canMoveEvent: () => true },
+    )
+    const grid = screen.getByTestId('calendar-allday-bars')
+    const source = within(cellOf('11월 16일 월요일')).getByTestId('calendar-event-3')
+    dragMidway(source, cellOf('11월 19일 목요일'), 150, 350, () => {
+      expect(within(grid).queryByTestId('calendar-move-preview')).toBeNull()
+      // 16일 잡고 19일에 놓으면 19~21일
+      for (const label of ['11월 19일 목요일', '11월 20일 금요일', '11월 21일 토요일']) {
+        expect(within(cellOf(label)).getAllByTestId('calendar-move-preview')).toHaveLength(1)
+      }
+      expect(screen.getAllByTestId('calendar-move-preview')).toHaveLength(3)
+    })
+  })
+
+  it('둘째 줄 막대를 빈 쪽으로 끄는 동안 미리보기는 놓은 뒤 배치와 같은 첫째 줄에 놓이고 원래 자리의 막대는 그려지지 않는다', () => {
+    setupBars(
+      [multi(1, 'A', '2026-11-16', '2026-11-19'), multi(2, 'B', '2026-11-16', '2026-11-19')],
+      { onMoveEvent: vi.fn(), canMoveEvent: () => true },
+    )
+    const grid = screen.getByTestId('calendar-allday-bars')
+    grid.getBoundingClientRect = () => ({ left: 0, width: 700, top: 0, height: 40, right: 700, bottom: 40, x: 0, y: 0, toJSON: () => ({}) })
+    const bar = screen.getByTestId('calendar-event-2')
+    dragMidway(bar, cellOf('11월 19일 목요일'), 150, 350, () => {
+      const preview = within(grid).getByTestId('calendar-move-preview')
+      expect(preview.style.gridRow).toBe('1')
+      expect(preview.className).toContain('pointer-events-none')
+      // 원래 자리의 막대(B)는 사본(미리보기)이 대신한다.
+      expect(screen.queryByTestId('calendar-event-2')).toBeNull()
+      expect(bar.isConnected).toBe(false)
+    })
+  })
+
+  it('팀 워크숍(16~18)을 17~19 로 끄는 동안 연말 휴가(18~)가 미리보기에 가려지지 않고 둘째 줄로 비켜나며, 놓으면 저장된다', () => {
+    const onMoveEvent = vi.fn()
+    setupBars(
+      [multi(1, '팀 워크숍', '2026-11-16', '2026-11-18'), multi(2, '연말 휴가', '2026-11-18', '2026-11-21')],
+      { onMoveEvent, canMoveEvent: () => true },
+    )
+    const grid = screen.getByTestId('calendar-allday-bars')
+    grid.getBoundingClientRect = () => ({ left: 0, width: 700, top: 0, height: 40, right: 700, bottom: 40, x: 0, y: 0, toJSON: () => ({}) })
+    const workshop = screen.getByTestId('calendar-event-1')
+    // 끌기 전에는 둘 다 첫째 줄
+    expect(screen.getByTestId('calendar-event-2').style.gridRow).toBe('1')
+    const target = cellOf('11월 17일 화요일')
+    Object.defineProperty(document, 'elementsFromPoint', { configurable: true, value: () => [target] })
+    try {
+      const at = (x: number) => ({ pointerId: 1, pointerType: 'mouse', button: 0, buttons: 1, clientX: x, clientY: 10 })
+      fireEvent.pointerDown(workshop, at(150))
+      fireEvent.pointerMove(workshop, at(180))
+      fireEvent.pointerMove(workshop, at(250))
+      const preview = within(grid).getByTestId('calendar-move-preview')
+      expect(preview.style.gridColumn).toBe('3 / span 2')
+      expect(preview.style.gridRow).toBe('1')
+      expect(screen.getByTestId('calendar-event-2').style.gridRow).toBe('2')
+      // 잡았던 원래 막대 요소는 언마운트됐지만 window 리스너라 놓기가 이어진다.
+      expect(workshop.isConnected).toBe(false)
+      fireEvent.pointerUp(document.body, at(250))
+    } finally {
+      delete (document as { elementsFromPoint?: unknown }).elementsFromPoint
+    }
+    expect(onMoveEvent).toHaveBeenCalledTimes(1)
+    expect(onMoveEvent.mock.calls[0][0].id).toBe(1)
+    expect(new Date(onMoveEvent.mock.calls[0][1].startsAt).getDate()).toBe(17)
+    expect(screen.queryByTestId('calendar-move-preview')).toBeNull()
+  })
+
+  it('하루 일정을 칩이 꽉 찬 날로 끄는 동안 그 칸은 3줄을 넘지 않고 「+N」 이 나온다', () => {
+    setupBars(
+      [
+        oneDay(3, '하루 1', '2026-11-19', '2026-11-20'),
+        oneDay(4, '하루 2', '2026-11-19', '2026-11-20'),
+        oneDay(5, '하루 3', '2026-11-19', '2026-11-20'),
+        oneDay(6, '옮길 일정', '2026-11-16', '2026-11-17'),
+      ],
+      { onMoveEvent: vi.fn(), canMoveEvent: () => true },
+    )
+    const target = cellOf('11월 19일 목요일')
+    const source = within(cellOf('11월 16일 월요일')).getByTestId('calendar-event-6')
+    dragMidway(source, target, 50, 350, () => {
+      const items = target.querySelectorAll('[data-testid^="calendar-event-"], [data-testid="calendar-move-preview"], [data-testid^="calendar-more-"]')
+      expect(items.length).toBeLessThanOrEqual(3)
+      expect(within(target).getByTestId('calendar-move-preview')).toBeInTheDocument()
+      expect(screen.getByTestId('calendar-more-2026-11-19')).toHaveTextContent('+2')
+      expect(rowCount(target)).toBeLessThanOrEqual(3)
+    })
+  })
+
+  it('막대를 끄는 동안 놓일 날 칸에 미리보기 줄이 자리표로 예약되고 그 칸의 하루 칩은 그대로 보인다', () => {
+    // 일~화 막대 A(첫째 줄), 목요일 하루 일정 X — A 를 수~금으로 끈다.
+    setupBars(
+      [multi(1, 'A', '2026-11-15', '2026-11-18'), oneDay(2, 'X', '2026-11-19', '2026-11-20')],
+      { onMoveEvent: vi.fn(), canMoveEvent: () => true },
+    )
+    const grid = screen.getByTestId('calendar-allday-bars')
+    grid.getBoundingClientRect = () => ({ left: 0, width: 700, top: 0, height: 20, right: 700, bottom: 20, x: 0, y: 0, toJSON: () => ({}) })
+    const bar = screen.getByTestId('calendar-event-1')
+    const thursday = cellOf('11월 19일 목요일')
+    expect(thursday.querySelector('[data-bar-lane]')).toBeNull()
+    dragMidway(bar, cellOf('11월 18일 수요일'), 50, 350, () => {
+      const preview = within(grid).getByTestId('calendar-move-preview')
+      expect(preview.style.gridRow).toBe('1')
+      expect(preview.style.gridColumn).toBe('4 / span 3')
+      expect(thursday.querySelector('[data-bar-lane="0"]')).not.toBeNull()
+      expect(within(thursday).getByTestId('calendar-event-2')).toBeInTheDocument()
+    })
+  })
+
+  // 칸의 줄 수 — 자리표(막대가 덮은 줄)·칩·마감·미리보기·「+N」 요소를 센다.
+  const rowCount = (cell: HTMLElement) =>
+    cell.querySelectorAll(
+      '[data-bar-lane], [data-testid^="calendar-event-"], [data-testid^="calendar-issue-due-"], [data-testid="calendar-move-preview"], [data-testid^="calendar-more-"]',
+    ).length
+
+  it('막대 줄에 못 들어가 칩으로 남은 여러 날 일정을 끌어도 칩이 사라진 뒤 놓으면 저장되고 미리보기가 사라진다', () => {
+    const onMoveEvent = vi.fn()
+    setupBars(
+      [
+        multi(1, 'A', '2026-11-16', '2026-11-20'),
+        multi(2, 'B', '2026-11-16', '2026-11-20'),
+        multi(3, 'C', '2026-11-16', '2026-11-20'),
+      ],
+      { onMoveEvent, canMoveEvent: () => true },
+    )
+    const tuesday = cellOf('11월 17일 화요일')
+    const source = within(tuesday).getByTestId('calendar-event-3')
+    const wednesday = cellOf('11월 18일 수요일')
+    Object.defineProperty(document, 'elementsFromPoint', { configurable: true, value: () => [wednesday] })
+    try {
+      const at = (x: number) => ({ pointerId: 1, pointerType: 'mouse', button: 0, buttons: 1, clientX: x, clientY: 10 })
+      fireEvent.pointerDown(source, at(250))
+      fireEvent.pointerMove(source, at(280))
+      fireEvent.pointerMove(source, at(350))
+      // 미리보기가 칸 cap 을 줄여 잡은 칩이 언마운트된다 — 그래도 끌기는 이어진다.
+      expect(source.isConnected).toBe(false)
+      expect(screen.getAllByTestId('calendar-move-preview').length).toBeGreaterThan(0)
+      for (const cell of screen.getAllByTestId('calendar-allday-cell')) expect(rowCount(cell)).toBeLessThanOrEqual(3)
+      // 놓는 pointerup 은 이미 사라진 칩이 아니라 문서에 닿는다.
+      fireEvent.pointerUp(document.body, at(350))
+    } finally {
+      delete (document as { elementsFromPoint?: unknown }).elementsFromPoint
+    }
+    expect(onMoveEvent).toHaveBeenCalledTimes(1)
+    expect(onMoveEvent.mock.calls[0][0].id).toBe(3)
+    expect(new Date(onMoveEvent.mock.calls[0][1].startsAt).getDate()).toBe(17)
+    expect(screen.queryByTestId('calendar-move-preview')).toBeNull()
+  })
+
+// 끌기 도우미 — pointerId 를 고를 수 있다.
+  const ptr = (x: number, pointerId = 1) => ({ pointerId, pointerType: 'mouse', button: 0, buttons: 1, clientX: x, clientY: 10 })
+
+  it('다른 pointerId 의 pointerup 은 끌기를 끝내지도 저장하지도 않는다', () => {
+    const onMoveEvent = vi.fn()
+    setupBars([oneDay(4, '옮길 일정', '2026-11-21', '2026-11-22')], { onMoveEvent, canMoveEvent: () => true })
+    const source = screen.getByTestId('calendar-event-4')
+    const target = cellOf('11월 17일 화요일')
+    Object.defineProperty(document, 'elementsFromPoint', { configurable: true, value: () => [target] })
+    try {
+      fireEvent.pointerDown(source, ptr(650))
+      fireEvent.pointerMove(source, ptr(620))
+      fireEvent.pointerMove(source, ptr(250))
+      fireEvent.pointerUp(document.body, ptr(250, 2))
+      expect(onMoveEvent).not.toHaveBeenCalled()
+      expect(screen.getByTestId('calendar-move-preview')).toBeInTheDocument()
+      fireEvent.pointerUp(document.body, ptr(250, 1))
+    } finally {
+      delete (document as { elementsFromPoint?: unknown }).elementsFromPoint
+    }
+    expect(onMoveEvent).toHaveBeenCalledTimes(1)
+  })
+
+  it('Esc 로 끌기를 취소하면 「+N」 이 돌아오고, 이후 다른 곳 pointerup 은 다음 클릭을 막지 않는다', async () => {
+    const onMoveEvent = vi.fn()
+    const { onSelectEvent } = setupBars(
+      [
+        multi(1, 'A', '2026-11-16', '2026-11-19'),
+        multi(2, 'B', '2026-11-16', '2026-11-19'),
+        oneDay(3, '칩', '2026-11-17', '2026-11-18'),
+        oneDay(5, '칩 둘', '2026-11-17', '2026-11-18'),
+        oneDay(4, '옮길 일정', '2026-11-21', '2026-11-22'),
+      ],
+      { onMoveEvent, canMoveEvent: () => true },
+    )
+    const target = cellOf('11월 17일 화요일')
+    expect(screen.getByTestId('calendar-more-2026-11-17')).toBeInTheDocument()
+    const source = within(cellOf('11월 21일 토요일')).getByTestId('calendar-event-4')
+    Object.defineProperty(document, 'elementsFromPoint', { configurable: true, value: () => [target] })
+    try {
+      fireEvent.pointerDown(source, ptr(650))
+      fireEvent.pointerMove(source, ptr(620))
+      fireEvent.pointerMove(source, ptr(250))
+      expect(screen.queryByTestId('calendar-more-2026-11-17')).toBeNull()
+      fireEvent.keyDown(window, { key: 'Escape' })
+      expect(screen.getByTestId('calendar-more-2026-11-17')).toBeInTheDocument()
+      expect(screen.queryByTestId('calendar-move-preview')).toBeNull()
+      // 다른 포인터의 pointerup 은 무시하고, 같은 포인터의 놓기 click 만 삼킨다 — 틱이 지난 뒤의 클릭은 열린다.
+      fireEvent.pointerUp(document.body, ptr(250, 2))
+      fireEvent.pointerUp(document.body, ptr(250, 1))
+      await act(async () => {
+        await new Promise((r) => setTimeout(r, 0))
+      })
+      fireEvent.click(within(cellOf('11월 21일 토요일')).getByTestId('calendar-event-4'))
+    } finally {
+      delete (document as { elementsFromPoint?: unknown }).elementsFromPoint
+    }
+    expect(onMoveEvent).not.toHaveBeenCalled()
+    expect(onSelectEvent).toHaveBeenCalledTimes(1)
+  })
+
+  it('끌어 옮겨 놓은 뒤 첫 click 은 잡은 요소가 없어도 window 에서 삼켜 조상까지 닿지 않는다', async () => {
+    const onMoveEvent = vi.fn()
+    setupBars([oneDay(4, '옮길 일정', '2026-11-21', '2026-11-22')], { onMoveEvent, canMoveEvent: () => true })
+    const source = screen.getByTestId('calendar-event-4')
+    const target = cellOf('11월 17일 화요일')
+    const reached = vi.fn()
+    document.body.addEventListener('click', reached)
+    Object.defineProperty(document, 'elementsFromPoint', { configurable: true, value: () => [target] })
+    try {
+      fireEvent.pointerDown(source, ptr(650))
+      fireEvent.pointerMove(source, ptr(620))
+      fireEvent.pointerMove(source, ptr(250))
+      fireEvent.pointerUp(document.body, ptr(250))
+      // 실제 누름이 만든 click 은 detail 이 1 이상이다(공용 swallowNextClick 은 detail 0 프로그램 click 은 지나가게 한다).
+      fireEvent.click(document.body, { detail: 1 })
+      expect(reached).not.toHaveBeenCalled()
+      // 일회성 — 다음 클릭은 닿는다.
+      fireEvent.click(document.body)
+      expect(reached).toHaveBeenCalledTimes(1)
+    } finally {
+      document.body.removeEventListener('click', reached)
+      delete (document as { elementsFromPoint?: unknown }).elementsFromPoint
+    }
+    expect(onMoveEvent).toHaveBeenCalledTimes(1)
+  })
+
+  it('끄는 동안 막대 2줄 칸의 하루 칩은 미리보기에 자리를 내주어 줄 수가 3 을 넘지 않는다', () => {
+    setupBars(
+      [
+        multi(1, 'A', '2026-11-16', '2026-11-19'),
+        multi(2, 'B', '2026-11-16', '2026-11-19'),
+        oneDay(3, '칩', '2026-11-17', '2026-11-18'),
+        oneDay(4, '옮길 일정', '2026-11-21', '2026-11-22'),
+      ],
+      { onMoveEvent: vi.fn(), canMoveEvent: () => true },
+    )
+    const target = cellOf('11월 17일 화요일')
+    const source = within(cellOf('11월 21일 토요일')).getByTestId('calendar-event-4')
+    dragMidway(source, target, 650, 250, () => {
+      // 남는 줄이 하나라 미리보기가 「+N」 자리를 차지한다 — 「+N」 은 안 보인다.
+      expect(within(target).getByTestId('calendar-move-preview')).toBeInTheDocument()
+      expect(within(target).queryByTestId('calendar-event-3')).toBeNull()
+      expect(screen.queryByTestId('calendar-more-2026-11-17')).toBeNull()
+      expect(rowCount(target)).toBeLessThanOrEqual(3)
+    })
+  })
+})
