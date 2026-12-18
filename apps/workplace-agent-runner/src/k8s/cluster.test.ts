@@ -254,6 +254,26 @@ describe('KubeCluster', () => {
     ]);
   });
 
+  it('delete 에 resourceVersion 을 주면 preconditions 를 실어 보낸다', async () => {
+    await cluster.delete('Pod', 'agent-sweep-1', undefined, { resourceVersion: '7' });
+    await cluster.delete('Pod', 'agent-sweep-2');
+    const [withRv, without] = seen.filter((s) => s.method === 'DELETE');
+    // 지우려는 그 판(resourceVersion)일 때만 지워지게 — 사이에 바뀌었으면 서버가 409 로 거절한다
+    expect(JSON.parse(withRv?.body ?? '{}').preconditions).toEqual({ resourceVersion: '7' });
+    // 주지 않으면 지금처럼 본문이 없다
+    expect(without?.body).toBe('');
+  });
+
+  it('delete 의 전제 조건이 어긋나 서버가 409 로 거절하면 ClusterError(409)로 던진다', async () => {
+    replyOn.set('/pods/agent-sweep-3', {
+      status: 409,
+      body: JSON.stringify({ kind: 'Status', apiVersion: 'v1', status: 'Failure', code: 409, reason: 'Conflict', message: 'Precondition failed: ResourceVersion in precondition: 1, ResourceVersion in object meta: 2' }),
+    });
+    const err = await cluster.delete('Pod', 'agent-sweep-3', undefined, { resourceVersion: '1' }).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(ClusterError);
+    expect((err as ClusterError).status).toBe(409);
+  });
+
   it('existsReadsByNameAndMapsNotFound', async () => {
     expect(await cluster.exists('ConfigMap', 'missing')).toBe(false);
     expect(await cluster.exists('Secret', 'agent-42')).toBe(true);

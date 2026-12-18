@@ -2871,6 +2871,56 @@ describe('떠난 AI 의 작업 폴더 정리(WP-2358)', () => {
     expect(cluster.calls).toContain('apply Pod/agent-42');
   });
 
+  it('목록 뒤 정리 Pod 가 Running 이 되면 취소가 그 Pod 를 지우지 않고 기록을 남긴 채 다음 회차로 미룬다', async () => {
+    const cluster = new FakeCluster();
+    cluster.instantPodDelete = true;
+    const agent = desiredAgent();
+    seedRecord(cluster, 42, 'n1', NOW);
+    seedSweep(cluster, 42, 'n1', { phase: 'Pending' });
+    cluster.get<V1Pod>('Pod', 'agent-sweep-42')!.metadata!.resourceVersion = '1';
+    const { reconciler, logs } = makeSweeper(cluster, new FakeWorks(desired([agent])));
+
+    // 목록을 돌려준 직후(= 판정 뒤, 삭제 전) 정리 Pod 가 Running(rm 시작)이 된 것처럼 바꾼다
+    const realList = cluster.listManaged.bind(cluster);
+    cluster.listManaged = async (signal) => {
+      const snapshot = await realList(signal);
+      const pod = cluster.get<V1Pod>('Pod', 'agent-sweep-42')!;
+      pod.status = { phase: 'Running' };
+      pod.metadata!.resourceVersion = '2';
+      return snapshot;
+    };
+    const first = await reconciler.reconcileOnce();
+    // 전제 조건이 어긋나 지우지 않았다 — 반쯤 지운 폴더가 남지 않게 정리 Pod·기록은 그대로 두고 AI 는 만들지 않는다
+    expect(cluster.get<V1Pod>('Pod', 'agent-sweep-42')).toBeDefined();
+    expect(recordOf(cluster)).toBeDefined();
+    expect(cluster.calls).not.toContain('apply Pod/agent-42');
+    expect(first.retry).toBe('soon');
+    expect(logs).toContainEqual(['info', '정리 Pod 상태가 바뀌어 취소를 다음 회차로 미룹니다', { agentUserId: 42 }]);
+    expect(logs.filter((l) => l[1] === '작업 폴더 정리 실패 — 다음 조정 때 다시 합니다')).toEqual([]);
+
+    // 감싸기를 풀면 다음 회차는 Running 이라 wait — 여전히 지우지 않는다
+    cluster.listManaged = realList;
+    cluster.calls.length = 0;
+    await reconciler.reconcileOnce();
+    expect(cluster.calls).toEqual([]);
+    expect(cluster.get<V1Pod>('Pod', 'agent-sweep-42')).toBeDefined();
+    expect(recordOf(cluster)).toBeDefined();
+  });
+
+  it('목록 뒤 바뀌지 않았으면 취소가 전제 조건을 걸고 지운다', async () => {
+    const cluster = new FakeCluster();
+    const agent = desiredAgent();
+    seedRecord(cluster, 42, 'n1', NOW);
+    seedSweep(cluster, 42, 'n1', { phase: 'Pending' });
+    cluster.get<V1Pod>('Pod', 'agent-sweep-42')!.metadata!.resourceVersion = '1';
+    const { reconciler } = makeSweeper(cluster, new FakeWorks(desired([agent])));
+
+    await reconciler.reconcileOnce();
+    expect(cluster.calls).toEqual(['delete Pod/agent-sweep-42', 'delete ConfigMap/agent-42-leftover']);
+    expect(cluster.get<V1Pod>('Pod', 'agent-sweep-42')?.metadata?.deletionTimestamp).toBeDefined();
+    expect(recordOf(cluster)).toBeUndefined();
+  });
+
   it('돌아온 AI 는 정리 Pod 가 완전히 사라진 뒤 회차에야 만든다', async () => {
     const cluster = new FakeCluster(); // Pod 삭제는 「지우는 중」으로만 바뀐다 — 종료 유예 동안 정리 Pod 가 폴더를 계속 비울 수 있다
     const agent = desiredAgent();

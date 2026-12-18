@@ -233,6 +233,15 @@ describe('collectLeftovers', () => {
     ]);
   });
 
+  it('collectLeftovers 는 정리 Pod 의 resourceVersion 을 읽는다', () => {
+    const withRv = sweepPod('1', { phase: 'Running' });
+    withRv.metadata = { ...withRv.metadata, resourceVersion: '12' };
+    const { sweeps } = collectLeftovers({ pods: [withRv, sweepPod('2', { phase: 'Running' })], pvcs: [], secrets: [], configMaps: [] });
+    expect(sweeps.get(1)?.resourceVersion).toBe('12');
+    // 없으면 필드를 두지 않는다
+    expect(sweeps.get(2)).not.toHaveProperty('resourceVersion');
+  });
+
   it('정리 Pod 의 세 상태·지운 용량·끝난 시각을 읽는다', () => {
     const { sweeps } = collectLeftovers({
       pods: [
