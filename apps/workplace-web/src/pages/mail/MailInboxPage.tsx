@@ -609,12 +609,8 @@ function MessageDetailPanel({
         title="메일 본문"
         html={bodyHtml}
         zoom={zoomPct}
-        className={cn(
-          'block min-h-[300px] w-full border-0',
-          // 확대 막대가 열려 있으면 막대 높이만큼 줄여, 막대 때문에 본문 아래쪽이 스크롤 영역 밖으로 밀려 가려지지 않게 한다.
-          // 막대 = 단추 h-8(2rem) + 위아래 테두리 2px + 아래 마진 mb-2(0.5rem) = 2.625rem. 리터럴이어야 Tailwind 가 만든다.
-          zoomBarOpen ? 'h-[calc(100cqh-1rem-2.625rem)]' : 'h-[calc(100cqh-1rem)]',
-        )}
+        // 높이는 바깥 본문 슬롯(flex 세로, 100cqh)이 정한다 — 확대 막대가 열리면 막대가 제 높이를 갖고 iframe 이 남은 높이를 채운다.
+        className="block min-h-0 w-full flex-1 border-0"
       />
     ) : detail.bodyText ? (
       <pre data-testid="mail-body-text" className={`whitespace-pre-wrap break-words font-sans ${BODY_TEXT_CLASS}`} style={textZoomStyle}>{detail.bodyText}</pre>
@@ -623,10 +619,13 @@ function MessageDetailPanel({
     )
     // 본문 확대 막대 — ⋯ 메뉴 「본문 확대」로 열고 ×로 닫는다(닫아도 비율은 유지). 본문 슬롯 맨 위.
     // sticky — 본문을 읽느라 아래로 스크롤한 뒤 열어도 막대가 화면 위에 붙어 보이게 한다(제자리면 위로 지나가 「아무 일 없음」처럼 보였다).
+    // HTML 본문은 스크롤 영역 높이(100cqh, 위아래 여백 1rem 제외)의 세로 flex 슬롯에 막대 + iframe(flex-1)으로 둔다 —
+    // 막대 높이를 숫자로 빼지 않아 단추 크기·글자 배율이 바뀌어도 본문 아래가 가려지지 않는다(리뷰 후속 #2994).
+    const htmlBody = showsHtml && bodyHtml
     const mobileBody = (
-      <>
+      <div data-testid="mail-body-slot" className={cn(htmlBody && 'flex h-[calc(100cqh-1rem)] min-h-[300px] flex-col')}>
         {zoomBarOpen && (
-          <div data-testid="mail-zoom-bar" className="sticky top-0 z-10 mb-2 flex items-center justify-between rounded-md border bg-muted px-1">
+          <div data-testid="mail-zoom-bar" className="sticky top-0 z-10 mb-2 flex shrink-0 items-center justify-between rounded-md border bg-muted px-1">
             <MailBodyZoomControls pct={zoomPct} onChange={setZoomPct} />
             <Button type="button" variant="ghost" size="sm" data-testid="mail-zoom-bar-close" aria-label="본문 확대 닫기" onClick={() => setZoomBarOpen(false)}>
               <X aria-hidden />
@@ -634,7 +633,7 @@ function MessageDetailPanel({
           </div>
         )}
         {mobileBodyContent}
-      </>
+      </div>
     )
     return withViewer(
       <MailMobileDetail
@@ -673,7 +672,8 @@ function MessageDetailPanel({
               </button>
             )}
             {/* WP-2276 본문 확대 — 메뉴가 닫히므로 본문 위에 확대 막대를 연다. */}
-            {hasBody && (
+            {/* 막대가 이미 열려 있으면 항목을 숨긴다 — 눌러도 바뀌는 것이 없어 무반응처럼 보였다(리뷰 후속 #2994). */}
+            {hasBody && !zoomBarOpen && (
               <button type="button" data-testid="mail-zoom-menu" onClick={() => setZoomBarOpen(true)}>
                 <ZoomIn aria-hidden className="h-4 w-4" />
                 본문 확대

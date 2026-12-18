@@ -36,6 +36,11 @@ describe('buildSandboxDoc zoom (WP-2276)', () => {
     expect(doc).toContain('font-size:16px')
     expect(doc).toContain('zoom:1.5')
   })
+
+  it('범위(80~200%) 밖 값은 끝값으로 잘라 넣는다', () => {
+    expect(buildSandboxDoc(html, false, undefined, false, undefined, 300)).toContain('html{zoom:2 !important}')
+    expect(buildSandboxDoc(html, false, undefined, false, undefined, 50)).toContain('html{zoom:0.8 !important}')
+  })
 })
 
 describe('withSandboxHead', () => {

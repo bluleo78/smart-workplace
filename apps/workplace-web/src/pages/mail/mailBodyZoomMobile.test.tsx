@@ -52,15 +52,20 @@ test('다른 메일을 열면 막대가 닫히고 100% 다', async () => {
   expect(screen.getByTestId('mail-body-html').getAttribute('srcdoc')).not.toContain('data-mail-zoom')
 })
 
-test('막대가 열리면 HTML 본문 iframe 높이가 막대 높이만큼 줄어든다', async () => {
+// 막대가 열린 동안 메뉴 항목은 눌러도 할 일이 없어 숨기고, 막대를 닫으면 다시 보인다(막대 기하·sticky 는 E2E @layout).
+test('막대가 열린 동안 ⋯ 메뉴에 「본문 확대」가 없고, 닫으면 다시 있다', async () => {
   const { user } = renderMail('/mail/1', { handlers })
   await user.click(await screen.findByTestId('mail-row-7'))
-  const frame = await screen.findByTestId('mail-body-html')
-  expect(frame.className).toContain('h-[calc(100cqh-1rem)]')
+  await screen.findByTestId('mail-body-html')
   await openMenuZoom(user)
-  await waitFor(() => expect(screen.getByTestId('mail-body-html').className).toContain('h-[calc(100cqh-1rem-2.625rem)]'))
+  await screen.findByTestId('mail-zoom-bar')
+  await user.click(screen.getByRole('button', { name: '메일 메뉴' }))
+  await screen.findByTestId('mail-flag')
+  expect(screen.queryByTestId('mail-zoom-menu')).not.toBeInTheDocument()
+  await user.keyboard('{Escape}')
   await user.click(screen.getByTestId('mail-zoom-bar-close'))
-  expect(screen.getByTestId('mail-body-html').className).toContain('h-[calc(100cqh-1rem)]')
+  await user.click(screen.getByRole('button', { name: '메일 메뉴' }))
+  expect(await screen.findByTestId('mail-zoom-menu')).toBeInTheDocument()
 })
 
 test('본문 없는 메일에서는 ⋯ 메뉴에 「본문 확대」가 없다', async () => {
