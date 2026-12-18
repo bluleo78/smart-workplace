@@ -1,7 +1,7 @@
 // planReconcile·collectActual — desired 와 클러스터에 남은 runner 리소스를 맞춰 AI 마다 할 일을 고르는 규칙.
 import { describe, expect, it } from 'vitest';
 import type { V1ConfigMap, V1PersistentVolumeClaim, V1Pod, V1Secret } from '@kubernetes/client-node';
-import { checkImages, collectActual, planReconcile, podDiskUnschedulable, REASON_DISK_BUDGET, type ActualAgent } from './plan.js';
+import { checkImages, collectActual, needsDiskSkip, planReconcile, podDiskUnschedulable, REASON_DISK_BUDGET, type ActualAgent } from './plan.js';
 import { desiredAgent } from './testing/fixtures.js';
 
 const MANAGED = { 'app.kubernetes.io/managed-by': 'genia-agent-runner' };
@@ -221,11 +221,13 @@ describe('디스크 예산 Pending 안전장치(WP-2359)', () => {
     expect(podDiskUnschedulable(pendingPod('0/1 nodes are available: 1 Insufficient ephemeral-storage, 1 Too many pods.'))).toBe(false);
   });
 
+  const T = new Date('2026-12-18T00:00:00Z');
+  const minAgo = (m: number) => new Date(T.getTime() - m * 60_000);
   const plan = (pod: Partial<NonNullable<ActualAgent['pod']>>, opts: { diskRequestEnabled?: boolean } = { diskRequestEnabled: true }) =>
     planReconcile(
       [desiredAgent({ agentUserId: 1, generation: 7 })],
       [actual({ agentUserId: 1, pod: { generation: 7, deleting: false, ...pod } })],
-      opts,
+      { ...opts, now: T },
     );
 
   it('recreatesPinnedDiskUnschedulablePod', () => {
@@ -248,8 +250,43 @@ describe('디스크 예산 Pending 안전장치(WP-2359)', () => {
     });
   });
 
-  it('keepsUnpinnedOrAlreadySkippedPod', () => {
-    expect(plan({ diskUnschedulable: true })[0].kind).toBe('keep');
+  it('고정되지 않은 Pod 도 디스크만 모자라 Pending 이면 recreate(WP-3002)', () => {
+    expect(plan({ diskUnschedulable: true, diskUnschedulableSince: minAgo(6) })).toEqual([
+      { kind: 'recreate', agentUserId: 1, reason: REASON_DISK_BUDGET },
+    ]);
+  });
+
+  it('needsDiskSkip — 비고정은 Pending 5분 뒤, 고정은 바로(WP-3002)', () => {
+    const base = { generation: 7, deleting: false, diskUnschedulable: true };
+    expect(needsDiskSkip({ ...base, diskUnschedulableSince: minAgo(4) }, true, T)).toBe(false);
+    expect(needsDiskSkip({ ...base, diskUnschedulableSince: minAgo(5) }, true, T)).toBe(true);
+    expect(needsDiskSkip({ ...base, diskUnschedulableSince: minAgo(6) }, true, T)).toBe(true);
+    expect(needsDiskSkip({ ...base, pinnedNode: 'node-a', diskUnschedulableSince: minAgo(1) }, true, T)).toBe(true);
+    // 시작 시각을 모르면 비고정 Pod 는 건너뛰지 않는다
+    expect(needsDiskSkip({ ...base }, true, T)).toBe(false);
+  });
+
+  it('collectActual — 시작 시각은 lastTransitionTime, 없거나 잘못되면 creationTimestamp, 둘 다 없으면 undefined', () => {
+    const since = (cond: object, creationTimestamp?: Date) =>
+      collectActual({
+        pods: [
+          {
+            metadata: { name: 'agent-1', labels: { ...MANAGED, 'genia.works/agent': '1' }, creationTimestamp },
+            status: { phase: 'Pending', conditions: [{ type: 'PodScheduled', status: 'False', message: DISK_MSG, ...cond }] },
+          } as V1Pod,
+        ],
+        pvcs: [],
+        secrets: [],
+        configMaps: [],
+      })[0].pod?.diskUnschedulableSince;
+    expect(since({ lastTransitionTime: minAgo(6) }, minAgo(30))).toEqual(minAgo(6));
+    expect(since({}, minAgo(6))).toEqual(minAgo(6));
+    expect(since({ lastTransitionTime: new Date('invalid') }, minAgo(6))).toEqual(minAgo(6));
+    expect(since({})).toBeUndefined();
+  });
+
+  it('keepsAlreadySkippedPod', () => {
+    expect(plan({ diskUnschedulable: true, diskRequestSkipped: true })[0].kind).toBe('keep');
     expect(plan({ pinnedNode: 'node-a', diskUnschedulable: true, diskRequestSkipped: true })[0].kind).toBe('keep');
   });
 });
