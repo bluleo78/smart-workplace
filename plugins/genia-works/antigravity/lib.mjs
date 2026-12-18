@@ -128,6 +128,14 @@ export function progressSummaryFrom(line) {
 }
 
 /**
+ * 회차 감독(TurnWatch)에 알릴 도구 호출 이벤트(WP-3005) — 도구 호출 단계(step_update 의 step_type 이 tool)면 { kind: 'tool' }, 아니면 undefined.
+ * 도구 인자는 믿고 읽을 수 없어 같은 명령 반복은 세지 않는다 — 종류만 알린다. 이미 읽은 이벤트 객체(parseEvent)를 받는다.
+ */
+export function turnEventOf(event) {
+  return event?.step_update?.step_type === 'tool' ? { kind: 'tool' } : undefined
+}
+
+/**
  * 키 보호 hook 판정 — agy PreToolUse 입력({ toolCall: { name, args } })을 받아 막을 이유 또는 undefined.
  * 판정 규칙은 genia·Codex 와 같고, antigravity 일 때만 agy 설정·구독 토큰 파일을 더 막는다(loop.js 의 toolBlockReason).
  */

@@ -45,27 +45,39 @@ export function codexArgs({ thread, outFile, mcpUrl, tenant, guardCommand, promp
   return args
 }
 
-/** codex exec --json 출력에서 대화 id(thread.started 의 thread_id). 없으면 undefined. */
+/**
+ * --json 한 줄을 한 번만 해석한다 — 구동기는 줄마다 이것을 부르고 결과를 아래 「…Of(event)」 함수에 넘긴다(줄마다 여러 번 JSON.parse 하지 않게).
+ * JSON 이 아닌 줄(경고 등)이면 undefined. 줄 글을 받는 「…From(line)」 함수는 테스트·단독 사용을 위해 둔다.
+ */
+export function parseEvent(line) {
+  try {
+    return JSON.parse(line)
+  } catch {
+    return undefined
+  }
+}
+
+/** 이벤트 하나에서 대화 id(thread.started 의 thread_id). 없으면 undefined. */
+export function threadIdOf(event) {
+  return event?.type === 'thread.started' && typeof event.thread_id === 'string' ? event.thread_id : undefined
+}
+
+/** codex exec --json 출력(여러 줄)에서 대화 id. 없으면 undefined. */
 export function threadIdFrom(jsonl) {
   for (const line of String(jsonl).split('\n')) {
-    try {
-      const e = JSON.parse(line)
-      if (e?.type === 'thread.started' && typeof e.thread_id === 'string') return e.thread_id
-    } catch {
-      // JSON 이 아닌 줄(경고 등)은 건너뛴다.
-    }
+    const id = threadIdOf(parseEvent(line))
+    if (id) return id
   }
   return undefined
 }
 
 /** Codex JSONL 한 줄에서 허용된 진행 필드만 요약한다 — 원시 이벤트·도구 출력·MCP 인자와 결과는 읽지 않는다. */
 export function progressSummaryFrom(line) {
-  let event
-  try {
-    event = JSON.parse(line)
-  } catch {
-    return undefined
-  }
+  return progressSummaryOf(parseEvent(line))
+}
+
+/** progressSummaryFrom 의 본체 — 이미 읽은 이벤트 객체를 받는다. */
+export function progressSummaryOf(event) {
   const item = event?.item
   if (!item || typeof item !== 'object') return undefined
   const hasText = (value) => typeof value === 'string' && value.trim().length > 0
@@ -83,6 +95,30 @@ export function progressSummaryFrom(line) {
     const completed = item.items.filter((todo) => todo.completed).length
     return `할 일: ${completed}/${item.items.length} 완료`
   }
+  return undefined
+}
+
+/**
+ * Codex JSONL 한 줄에서 회차 감독(TurnWatch)에 알릴 도구 호출 이벤트(WP-3005). 한 호출을 한 번만 세려고 항목마다 한 이벤트만 본다:
+ *   - command_execution(명령이 있을 때)은 끝난 항목(item.completed)만 → { kind: 'command', text: 명령 원문, output: aggregated_output }
+ *     (출력이 문자열이 아니면 TurnWatch 가 '' 로 본다).
+ *     출력이 끝나야 나오므로 시작(item.started)이 아니라 끝에서 센다 — TurnWatch 가 명령과 출력 해시가 모두 같을 때만 반복으로 세
+ *     출력이 바뀌는 폴링은 끊지 않는다. 명령·출력은 메모리에서 비교만 하고 어디에도 남기지 않는다.
+ *   - mcp_tool_call 은 시작한 항목(item.started)만 → { kind: 'tool' }.
+ * 그 밖이거나 깨진 줄이면 undefined.
+ */
+export function turnEventFrom(line) {
+  return turnEventOf(parseEvent(line))
+}
+
+/** turnEventFrom 의 본체 — 이미 읽은 이벤트 객체를 받는다. */
+export function turnEventOf(event) {
+  const item = event?.item
+  if (!item || typeof item !== 'object') return undefined
+  if (event?.type === 'item.completed' && item.type === 'command_execution' && typeof item.command === 'string' && item.command.trim()) {
+    return { kind: 'command', text: item.command, output: item.aggregated_output }
+  }
+  if (event?.type === 'item.started' && item.type === 'mcp_tool_call') return { kind: 'tool' }
   return undefined
 }
 
