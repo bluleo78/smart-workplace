@@ -280,6 +280,94 @@ class LoginInfoNormalizerTest {
     assertRejects(AgentProviders.GENIA, geminiAuthJson(), LoginInfoNormalizer.GEMINI_GIVEN_GENIA);
   }
 
+  /** macOS 키체인 원문(WP-3010) — 앞붙이 + 표준 base64 로 감싼 JSON. */
+  static String keyring(String json) {
+    return LoginInfoNormalizer.KEYRING_PREFIX
+        + Base64.getEncoder().encodeToString(json.getBytes(StandardCharsets.UTF_8));
+  }
+
+  /** Gemini — 키체인 원문을 풀면 파일 내용을 넣은 것과 같은 결과다(앞뒤 공백·base64 가운데 줄바꿈이 섞여도). */
+  @Test
+  void gemini_keyringRaw_decodedSameAsFile() throws Exception {
+    JsonNode expected =
+        OM.readTree(LoginInfoNormalizer.normalize(AgentProviders.GEMINI, geminiAuthJson()));
+
+    JsonNode plain =
+        OM.readTree(
+            LoginInfoNormalizer.normalize(AgentProviders.GEMINI, keyring(geminiAuthJson())));
+    assertThat(plain).isEqualTo(expected);
+
+    // 터미널에서 복사하며 섞이는 앞뒤 공백·줄바꿈(base64 가운데 포함)
+    String b64 =
+        Base64.getEncoder().encodeToString(geminiAuthJson().getBytes(StandardCharsets.UTF_8));
+    int half = b64.length() / 2;
+    String wrapped =
+        "  "
+            + LoginInfoNormalizer.KEYRING_PREFIX
+            + b64.substring(0, half)
+            + "\n"
+            + b64.substring(half)
+            + "\n";
+    JsonNode spaced = OM.readTree(LoginInfoNormalizer.normalize(AgentProviders.GEMINI, wrapped));
+    assertThat(spaced).isEqualTo(expected);
+  }
+
+  /** Gemini — 앞붙이만 있거나 base64·UTF-8 이 깨졌거나 풀린 것이 JSON 객체가 아니면 Gemini 아님 문구, 값은 싣지 않는다. */
+  @Test
+  void gemini_keyringBroken_rejectedAsNotGemini() {
+    String badUtf8 =
+        LoginInfoNormalizer.KEYRING_PREFIX
+            + Base64.getEncoder().encodeToString(new byte[] {(byte) 0xff, (byte) 0xfe});
+    for (String raw :
+        new String[] {
+          LoginInfoNormalizer.KEYRING_PREFIX,
+          LoginInfoNormalizer.KEYRING_PREFIX + "!!!" + SECRET_MARK,
+          keyring("[\"" + SECRET_MARK + "\"]"),
+          keyring("\"" + SECRET_MARK + "\""),
+          keyring("not json " + SECRET_MARK),
+          badUtf8
+        }) {
+      assertRejects(AgentProviders.GEMINI, raw, LoginInfoNormalizer.NOT_GEMINI);
+    }
+  }
+
+  /**
+   * ASCII 밖 공백은 지우지 않는다 — base64 가운데 NBSP 는 Gemini 아님, 앞에 붙은 BOM 은 키체인 원문으로 보지 않아 읽지 못함. 웹 미리
+   * 확인(lib/loginInfo.ts)도 같은 결과를 낸다.
+   */
+  @Test
+  void gemini_keyringNonAsciiSpace_rejected() {
+    String raw = keyring(geminiAuthJson());
+    int cut = LoginInfoNormalizer.KEYRING_PREFIX.length() + 10;
+    assertRejects(
+        AgentProviders.GEMINI,
+        raw.substring(0, cut) + "\u00A0" + raw.substring(cut),
+        LoginInfoNormalizer.NOT_GEMINI);
+    assertRejects(AgentProviders.GEMINI, "\uFEFF" + raw, LoginInfoNormalizer.UNREADABLE);
+  }
+
+  /** ChatGPT·Gen:iA — 앞붙이 뒤가 깨졌으면 읽지 못함 문구. */
+  @Test
+  void otherProviders_keyringBroken_unreadable() {
+    for (String provider : new String[] {AgentProviders.CHATGPT, AgentProviders.GENIA}) {
+      assertRejects(
+          provider, LoginInfoNormalizer.KEYRING_PREFIX + "!!!", LoginInfoNormalizer.UNREADABLE);
+      assertRejects(provider, LoginInfoNormalizer.KEYRING_PREFIX, LoginInfoNormalizer.UNREADABLE);
+      assertRejects(provider, keyring("[\"" + SECRET_MARK + "\"]"), LoginInfoNormalizer.UNREADABLE);
+    }
+  }
+
+  /** ChatGPT·Gen:iA 계정에 Gemini 키체인 원문을 넣으면 풀어서 Gemini 로그인 정보라고 알린다. */
+  @Test
+  void chatgptAndGenia_keyringGemini_toldGemini() {
+    assertRejects(
+        AgentProviders.CHATGPT,
+        keyring(geminiAuthJson()),
+        LoginInfoNormalizer.GEMINI_GIVEN_CHATGPT);
+    assertRejects(
+        AgentProviders.GENIA, keyring(geminiAuthJson()), LoginInfoNormalizer.GEMINI_GIVEN_GENIA);
+  }
+
   /** Gemini 는 이메일을 읽지 않는다 — 항상 null. */
   @Test
   void gemini_accountEmailIsNull() {

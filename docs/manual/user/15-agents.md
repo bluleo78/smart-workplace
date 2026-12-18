@@ -181,7 +181,7 @@ routes: [/settings/agents, /settings/agents/locations, /settings/agents/accounts
 1. 머리의 **+ 계정 추가** 를 누릅니다.
 2. **종류** 를 고릅니다.
 3. **라벨** 에 알아보기 쉬운 이름을 적습니다. 비우면 「Claude 구독 계정」처럼 종류 이름이 붙습니다.
-4. 종류에 맞는 값을 넣습니다. Claude 구독은 토큰(워크스페이스를 지정하지 않고 만든 Anthropic API 키라면 **Anthropic 워크스페이스 ID(선택)** 도), OpenAI 호환은 주소와 API 키(**연결 확인** 으로 미리 확인할 수 있습니다), ChatGPT 로그인은 로그인 정보 파일(auth.json)입니다. Gemini 로그인은 내 컴퓨터에서 `agy login` 을 하고, 이 목록 전용 Google 계정으로 로그인한 뒤 생기는 로그인 정보 파일(`~/.gemini/antigravity-cli/antigravity-oauth-token-unified`)입니다. Gen:iA 로그인은 5단계의 **로그인** 으로 바로 넣거나, ChatGPT 와 같이 로그인 정보 파일(auth.json)을 붙여 넣습니다.
+4. 종류에 맞는 값을 넣습니다. Claude 구독은 토큰(워크스페이스를 지정하지 않고 만든 Anthropic API 키라면 **Anthropic 워크스페이스 ID(선택)** 도), OpenAI 호환은 주소와 API 키(**연결 확인** 으로 미리 확인할 수 있습니다), ChatGPT 로그인은 로그인 정보 파일(auth.json)입니다. Gemini 로그인은 내 컴퓨터에서 `agy login` 을 하고 이 목록 전용 Google 계정으로 로그인한 뒤의 로그인 정보입니다. macOS 는 로그인 정보가 키체인에 있으니 창에 보이는 명령을 **복사** 해 터미널에서 실행하고 복사된 내용을 붙여 넣습니다. Linux 등은 로그인 정보 파일(`~/.gemini/antigravity-cli/antigravity-oauth-token-unified`)을 넣습니다. Gen:iA 로그인은 5단계의 **로그인** 으로 바로 넣거나, ChatGPT 와 같이 로그인 정보 파일(auth.json)을 붙여 넣습니다.
 5. Gen:iA 로그인을 브라우저로 넣으려면 붙여 넣는 칸 위의 **로그인** 을 누르고, 나타나는 **Microsoft 로그인 열기** 링크로 새 탭을 열어 회사 Microsoft 계정으로 로그인합니다. 「남은 시간」은 10분부터 줄어듭니다. 로그인이 끝나면 「로그인됨 — 이메일」이 보이고 계정이 이미 목록에 생겼으니 **추가** 를 누르지 않고 **닫기** 를 누릅니다.
 6. 그 밖의 종류는 **추가** 를 누릅니다. 같은 키의 계정이 이미 있으면 추가되지 않고 그 계정을 쓰라고 알려 줍니다.
 

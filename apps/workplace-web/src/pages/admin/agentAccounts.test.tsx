@@ -694,6 +694,13 @@ test('추가 — Gemini 로그인: 종류 순서·만드는 순서·긴 경로�
   expect(dialog).toHaveTextContent('agy login')
   expect(dialog).toHaveTextContent('브라우저에서 이 목록 전용 Google 계정으로 로그인')
   expect(dialog).toHaveTextContent('~/.gemini/antigravity-cli/antigravity-oauth-token-unified')
+  // macOS 는 키체인 명령(복사 단추 포함)을, Linux 등은 파일 경로를 따로 안내한다(WP-3010)
+  expect(within(dialog).getByTestId('login-info-mac-command').textContent).toBe(
+    'security find-generic-password -s gemini -a antigravity -w | pbcopy',
+  )
+  expect(dialog).toHaveTextContent('macOS')
+  expect(dialog).toHaveTextContent('Linux 등')
+  expect(within(dialog).getByRole('button', { name: '명령 복사' })).toBeInTheDocument()
   // Gemini 는 같은 로그인을 나눠 써도 한쪽이 풀리지 않는다 — 경고를 달지 않는다
   expect(within(dialog).queryByTestId('agent-account-login-warning')).not.toBeInTheDocument()
   expect(dialog).not.toHaveTextContent('한쪽이 로그아웃')
@@ -703,6 +710,28 @@ test('추가 — Gemini 로그인: 종류 순서·만드는 순서·긴 경로�
   expect(dialog).not.toHaveTextContent('rt-gem')
   await user.click(within(dialog).getByTestId('agent-account-submit'))
   await waitFor(() => expect(calls.creates).toEqual([{ provider: 'gemini', loginInfo: GEMINI_LOGIN }]))
+})
+
+test('추가 — Gemini 로그인: 키체인 원문을 붙여 넣으면 미리 확인을 통과하고 원문 그대로 보낸다', async () => {
+  const { user, calls } = renderWritable()
+  const dialog = await openCreate(user)
+  await user.click(within(dialog).getByTestId('agent-account-kind-gemini'))
+  const raw = 'go-keyring-base64:' + btoa(JSON.stringify({ token: { access_token: 'at-gem', refresh_token: 'rt-gem' } }))
+  await user.click(within(dialog).getByTestId('login-info-text'))
+  await user.paste(raw)
+  expect(within(dialog).getByTestId('login-info-check')).toHaveTextContent('Gemini 로그인 정보입니다')
+  expect(dialog).not.toHaveTextContent('rt-gem')
+  await user.click(within(dialog).getByTestId('agent-account-submit'))
+  await waitFor(() => expect(calls.creates).toEqual([{ provider: 'gemini', loginInfo: raw }]))
+})
+
+test('추가 — ChatGPT·Gen:iA 로그인 안내에는 macOS 키체인 명령이 없다', async () => {
+  const { user } = renderWritable()
+  const dialog = await openCreate(user)
+  await user.click(within(dialog).getByTestId('agent-account-kind-chatgpt'))
+  expect(within(dialog).queryByTestId('login-info-mac-command')).not.toBeInTheDocument()
+  await user.click(within(dialog).getByTestId('agent-account-kind-genia'))
+  expect(within(dialog).queryByTestId('login-info-mac-command')).not.toBeInTheDocument()
 })
 
 test('추가 — 로그인 정보를 직접 타이핑하면 칸이 그대로 남고, 붙여 넣어야 요약·「지우기」로 바뀐다', async () => {
