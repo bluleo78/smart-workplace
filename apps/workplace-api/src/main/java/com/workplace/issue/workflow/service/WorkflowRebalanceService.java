@@ -67,8 +67,9 @@ import org.springframework.transaction.support.TransactionTemplate;
  *
  * <p>돌아온 방문(WP-3028): 같은 실행에 같은 노드 키의 다른 방문이 있거나, 앞선 방문의 담당에 원래 AI 가 있으면(반려로 다시 들어온 노드·머지 뒤 검토 대기
  * 보고) 돌아온 방문이다. 노드에 {@code rebalance.returnAfter} 를 적었을 때만 옮기며, 원래 AI 가 기준 시각(들어간 시각 또는 마지막 담당 변경)
- * 뒤에 WORKING 으로 보고한 적이 없고, 접속이 끊겼으면(OFFLINE) 바로, 아니면 returnAfter 가 지나고 자리가 찬 채일 때 옮긴다. 댓글에는 앞 PR 을
- * 남겨 받은 AI 가 이어 하게 한다. 적지 않으면 돌아온 방문은 옮기지 않는다.
+ * 뒤에 일을 집었다는 보고({@code AiAgentRepository#reportedStartedSince} 가 정한 상태)가 없을 때, 접속이 끊겼거나(OFFLINE)
+ * 실행이 꺼졌으면(STOPPED) 바로, 아니면 returnAfter 가 지나고 자리가 찬 채일 때 옮긴다. 댓글에는 앞 PR 을 남겨 받은 AI 가 이어 하게 한다. 적지
+ * 않으면 돌아온 방문은 옮기지 않는다.
  */
 @Slf4j
 @Component
