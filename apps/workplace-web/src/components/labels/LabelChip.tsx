@@ -8,10 +8,13 @@ export function LabelChip({
   label,
   size = 'md',
   variant = 'filled',
+  maxNameWidth,
 }: {
   label: LabelSummary;
   size?: 'sm' | 'md';
   variant?: 'filled' | 'outline';
+  /** 이름 말줄임 상한(예: '8rem') — 줄 폭을 잡아야 하는 곳(보드 카드 등)에서만 지정. 지정 안 하면 깨지지 않고 줄 폭 전체. */
+  maxNameWidth?: string;
 }) {
   const c = LABEL_COLORS[label.colorToken];
   const padding = size === 'sm' ? 'px-1.5 py-0 text-xs' : 'px-2 py-0.5 text-xs';
@@ -19,11 +22,15 @@ export function LabelChip({
   const tone = outline
     ? 'rounded-full border border-border font-normal text-muted-foreground'
     : `rounded ${c.bg} ${c.text}`;
+  const nameClass = outline ? 'min-w-0 max-w-[6rem] truncate' : 'min-w-6 truncate';
+  const nameStyle = maxNameWidth && !outline ? { maxWidth: maxNameWidth } : undefined;
   return (
-    <span className={`inline-flex min-w-0 max-w-full shrink items-center gap-1 whitespace-nowrap ${padding} ${tone}`}>
+    <span
+      className={`inline-flex max-w-full shrink items-center gap-1 whitespace-nowrap ${padding} ${tone}`}
+      title={label.name}
+    >
       <span className={`h-1.5 w-1.5 shrink-0 rounded-full ${c.dot}`} />
-      {/* outline 은 이름을 6rem 에서 말줄임 — 레이블이 행의 제목·소속 칩 폭을 잡아먹지 않게. */}
-      {outline ? <span className="min-w-0 max-w-[6rem] truncate">{label.name}</span> : <span className="min-w-0 max-w-[8rem] truncate">{label.name}</span>}
+      <span className={nameClass} style={nameStyle}>{label.name}</span>
     </span>
   );
 }

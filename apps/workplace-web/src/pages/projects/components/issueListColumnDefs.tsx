@@ -148,8 +148,8 @@ function customFieldTitle(entry: IssueFieldEntry | undefined): string | undefine
 const DATE_CELL = 'overflow-hidden text-ellipsis whitespace-nowrap pr-3 text-muted-foreground';
 /** 텍스트 칸 공통 — 칸 폭 안에서 말줄임(안쪽 span 이 truncate). 칸 폭은 머리 행이 정한다(table-fixed). */
 const TEXT_CELL = 'pr-3';
-/** 칩 칸 공통 — 칸은 말줄임을 두지 않고, 칩 묶음이 칸 폭 안에 넘치지 않게 칩이 스스로 줄어들게 한다(칸 폭은 머리 행이 정한다). */
-const CHIP_CELL = 'pr-3';
+/** 칩 칸 공통 — 칩 묶음이 칸보다 넓어도 옆 칸 위로 그려지지 않게 칸에서 잘라낸다(말줄임 없이 자르지만 묶음 안 칩은 min-w-0 shrink + 이름 truncate 로 줄고, 칸 폭은 머리 행이 정한다). */
+const CHIP_CELL = 'overflow-hidden whitespace-nowrap pr-3';
 /** 시간 열 칸(WP-2307) — 숫자라 오른쪽 정렬·고정폭 숫자, 한 줄. */
 const TIME_CELL = 'overflow-hidden text-ellipsis whitespace-nowrap pr-3 text-right tabular-nums text-muted-foreground';
 
