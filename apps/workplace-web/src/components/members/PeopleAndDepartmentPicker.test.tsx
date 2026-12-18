@@ -26,4 +26,22 @@ describe('PeopleAndDepartmentPicker', () => {
     )
     expect(await screen.findByRole('dialog', { name: '사람·조직 선택' })).toBeInTheDocument()
   })
+  it('검색창이 보이는 안내와 같은 이름의 콤보박스로 읽힌다(WP-2967)', async () => {
+    renderScreen(
+      <PeopleAndDepartmentPicker
+        open
+        onOpenChange={vi.fn()}
+        trigger={<button type="button">추가</button>}
+        existingUserIds={new Set()}
+        onSelectPerson={vi.fn()}
+      />,
+      {
+        handlers: [
+          http.get('/api/v1/members', () => HttpResponse.json({ content: [], page: 0, size: 20, totalElements: 0, totalPages: 0 })),
+          http.get('/api/v1/user-groups', () => HttpResponse.json([])),
+        ],
+      },
+    )
+    expect(await screen.findByRole('combobox', { name: '이름·그룹으로 검색' })).toBeInTheDocument()
+  })
 })

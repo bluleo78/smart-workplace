@@ -158,6 +158,8 @@ export function PeopleAndDepartmentPicker({
   // 검색창 안내·키 안내의 대상 — 보이는 섹션만 이어 붙인다(「이름·부서·그룹으로 검색」, 「조직·그룹은 오른쪽 화살표로…」).
   const searchTargets = ['이름', showDepartments && '부서', showPersonalGroups && '그룹'].filter(Boolean).join('·')
   const expandTargets = [showDepartments && '조직', showPersonalGroups && '그룹'].filter(Boolean).join('·')
+  // 검색창 안내 문구 — 보이는 안내와 같은 값을 cmdk 의 label 로도 넘겨 접근 가능한 이름이 된다(WP-2967).
+  const searchPlaceholder = placeholder ?? `${searchTargets}${directionParticle(searchTargets)} 검색`
   const [query, setQuery] = useState('')
   // 검색창의 키 안내(aria-describedby) — 펼침은 → / ← 로만 하므로 읽기 도구 사용자에게 알린다(WP-1065).
   const keyHintId = useId()
@@ -581,11 +583,11 @@ export function PeopleAndDepartmentPicker({
         onWheel={(e) => e.stopPropagation()}
         onTouchMove={(e) => e.stopPropagation()}
       >
-        <Command className="min-h-0 flex-1" shouldFilter={false} value={current} onValueChange={setActive} onKeyDown={onKeyDown}>
+        <Command className="min-h-0 flex-1" label={searchPlaceholder} shouldFilter={false} value={current} onValueChange={setActive} onKeyDown={onKeyDown}>
           <CommandInput
             value={query}
             onValueChange={setQuery}
-            placeholder={placeholder ?? `${searchTargets}${directionParticle(searchTargets)} 검색`}
+            placeholder={searchPlaceholder}
             aria-label="사람·팀 검색"
             aria-describedby={keyHintId}
           />

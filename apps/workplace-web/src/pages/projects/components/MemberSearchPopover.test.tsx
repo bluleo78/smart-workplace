@@ -52,6 +52,11 @@ describe('MemberSearchPopover — 모드별 kind 탭·조회 범위', () => {
     expect(useUserSearch).toHaveBeenLastCalledWith('', 'ALL')
   })
 
+  it('검색창이 보이는 안내와 같은 이름의 콤보박스로 읽힌다(WP-2967)', async () => {
+    renderPopover({})
+    expect(await screen.findByRole('combobox', { name: '이름·아이디·이메일로 검색' })).toBeInTheDocument()
+  })
+
   it('사람 전용 호출부(옵션 없음): 탭이 없고 HUMAN 으로만 조회한다', () => {
     renderPopover({})
     for (const k of KIND_TABS) expect(screen.queryByTestId(`member-search-filter-${k}`)).not.toBeInTheDocument()

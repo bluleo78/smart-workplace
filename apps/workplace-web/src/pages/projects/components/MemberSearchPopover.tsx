@@ -95,7 +95,8 @@ export function MemberSearchPopover({
         collisionPadding={16}
         data-testid="member-search-popover"
       >
-        <Command shouldFilter={false}>
+        {/* 보이는 안내와 같은 값을 cmdk 의 label 로 넘겨 접근 가능한 이름이 된다(WP-2967). */}
+        <Command shouldFilter={false} label="이름·아이디·이메일로 검색">
           <CommandInput
             value={query}
             onValueChange={setQuery}
