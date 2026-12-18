@@ -4,7 +4,7 @@
 //   - 반복 상태 기계(loop.js 의 LoopDriver)·none 확인(checkStop)·알림 감시(watchEvents)·종료 신호 처리,
 //   - 회차 감독(WP-3005) — 한 회차가 시간 상한을 넘기거나(모든 구동기) run 이 알려 준 도구 호출로 같은 명령 반복·잘못된 호출 연속을 보이면
 //     자식의 프로세스 그룹과 프로세스 트리째 끊고(SIGTERM, 유예 뒤 SIGKILL — 모델이 띄운 테스트·개발 서버 같은 손자도 함께. 직속 자식이 먼저
-//     끝나도 남은 그룹·트리는 close 에서 SIGKILL 로 정리한다) 다음 회차를 새 세션으로 곧바로 다시 부른다.
+//     끝나도 남은 그룹·트리는 끊을 때부터 센 유예가 다 지난 뒤 SIGKILL 로 정리한다) 다음 회차를 새 세션으로 곧바로 다시 부른다.
 //     같은 명령 반복은 명령과 출력이 모두 같을 때만 센다 — 출력이 바뀌는 폴링은 끊지 않는다.
 //   - 남은 프로세스 정리: 끊은 회차와 구동기 종료(신호·잡지 못한 예외) 때만 그룹·트리를 끝낸다. 정상으로 끝난 회차는 일부러 남은 프로세스를
 //     건드리지 않는다 — 모델이 띄운 라이브 스택·개발 서버는 회차 뒤에도 살아 있으라고 띄운 것일 수 있다.
@@ -21,7 +21,7 @@ import { TURN_CUT_STREAK_MAX, TurnWatch, cutNotice, descendantPids, turnLimitsFr
 const DEFAULT_URL = 'https://genia-works.iacloud.kr/mcp'
 // 구동기가 멈출 때 SIGTERM 뒤 남은 프로세스가 끝나기를 기다리는 최대 시간·확인 간격 — 넘기면 SIGKILL 로 끝낸다.
 const STOP_GRACE_MS = 2000
-const STOP_POLL_MS = 100
+const STOP_POLL_MS = 250 // 한 번 볼 때마다 ps 를 부르므로 너무 잦지 않게(최대 8번)
 
 /**
  * pid(음수면 그 프로세스 그룹)에 신호를 보낸다(WP-3005) — 닿았으면 true. 이미 없으면(ESRCH) false, 권한이 없으면(EPERM) 프로세스는 있으니 true.
@@ -46,47 +46,130 @@ function killGroup(c, sig) {
 }
 
 /**
- * pid 의 자손 pid 를 지금 시점으로 잡는다(WP-3005) — `ps -A -o pid=,ppid=` 를 짧은 제한 시간으로 읽어 turn-watch.js 의 descendantPids 로 푼다.
+ * 지금 도는 프로세스 표를 읽는다(WP-3005) — `ps -A -o pid=,ppid=,pgid=,lstart=,stat=` 를 짧은 제한 시간으로 읽어 { text, rows(pid → 행) } 로 돌려준다.
+ * ps 는 UTC·C 로캘로 부른다 — lstart 가 지역 언어·시간대에 따라 달라지면 Date.parse 가 NaN 이 되어 sameProcessStart 가 늘 「같다」고 답해 pid 재사용
+ * 확인이 꺼진다. scripts/gw-lib.sh 의 gw_lstart·gw_proc_key 와 같은 규칙이라 둘을 함께 본다(바꿀 때 서로 맞춘다).
+ * 행: { pid, ppid, pgid, start(lstart 문자열 — pid 가 다시 쓰였는지 가리는 열쇠), stat }. lstart 는 「Fri Dec 18 12:50:18 2026」처럼 낱말 5개라 앞 3열(숫자)과
+ * 마지막 열(stat) 사이를 이어 붙인다 — macOS 와 Linux procps 가 같은 형식을 낸다. 형식이 틀린 줄은 건너뛴다. ps 가 실패하면(없음·시간 넘김 등) undefined.
+ */
+function readProcesses() {
+  let text
+  try {
+    text = execFileSync('ps', ['-A', '-o', 'pid=,ppid=,pgid=,lstart=,stat='], {
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'ignore'],
+      timeout: 2000,
+      env: { ...process.env, TZ: 'UTC0', LC_ALL: 'C' },
+    })
+  } catch {
+    return undefined
+  }
+  const rows = new Map()
+  for (const line of text.split('\n')) {
+    const cols = line.trim().split(/\s+/)
+    if (cols.length < 5 || !/^\d+$/.test(cols[0]) || !/^\d+$/.test(cols[1]) || !/^\d+$/.test(cols[2])) continue
+    rows.set(Number(cols[0]), { pid: Number(cols[0]), ppid: Number(cols[1]), pgid: Number(cols[2]), start: cols.slice(3, -1).join(' '), stat: cols[cols.length - 1] })
+  }
+  return { text, rows }
+}
+
+/**
+ * pid 가 이끄는 그룹과 자손의 모습을 지금 시점으로 잡는다(WP-3005) — { pgid, members(pid → { start, pgid }) }.
  * 왜: 진짜 opencode·codex 는 셸 도구를 제 프로세스 그룹·세션으로 띄울 수 있어 그룹 신호만으로는 닿지 않는다. 부모가 죽으면 자손이 init 으로
- * 옮겨 더는 찾을 수 없으니 신호를 보내기 전에 잡아 둔다. ps 가 실패하면(없음·시간 넘김 등) 빈 배열 — 그룹 신호만 보낸다.
+ * 옮겨 더는 찾을 수 없으니 신호를 보내기 전에 잡아 둔다. 자손은 turn-watch.js 의 descendantPids 로 풀고, 같은 그룹 구성원(pgid = pid)과 자식 자신도 넣는다.
+ * 시작 시각(start)도 함께 적어 둔다 — 유예 뒤 늦은 SIGKILL 이 그 사이 끝나 pid 가 다시 쓰인 남의 프로세스를 쏘지 않게 같은 프로세스인지 가리는 데 쓴다.
+ * pid 가 없거나 ps 가 실패하면 members 가 비어 있다 — 그룹 신호만 보내고, 남았는지는 liveMembers 가 신호 0 으로 본다.
  * bg-job(scripts/bg-job) 작업은 setsid 로 떠 띄운 셸 도구가 돌아오면 고아(부모 = init)가 되므로 자손으로 잡히지 않는다 — 의도한 것이다
  * (회차를 넘어 살아 있으라고 띄운 백그라운드 작업이라 끊기·종료에도 남긴다).
  */
-function snapshotTree(pid) {
-  if (!pid) return []
-  try {
-    const ps = execFileSync('ps', ['-A', '-o', 'pid=,ppid='], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], timeout: 2000 })
-    return descendantPids(ps, pid)
-  } catch {
-    return []
+function takeSnapshot(pid) {
+  const snap = { pgid: pid, members: new Map() }
+  if (!pid) return snap
+  const ps = readProcesses()
+  if (!ps) return snap
+  const tree = new Set(descendantPids(ps.text, pid))
+  for (const r of ps.rows.values()) {
+    if (r.pid === pid || r.pgid === pid || tree.has(r.pid)) snap.members.set(r.pid, { start: r.start, pgid: r.pgid })
   }
+  return snap
 }
 
 /**
- * 자식의 프로세스 그룹과 미리 잡아 둔 자손 pid 들에 신호를 보낸다(WP-3005) — 제 그룹·세션으로 빠져나간 손자까지 닿게.
- * 이미 끝난 pid(ESRCH)는 무시한다.
+ * 자식의 프로세스 그룹과 미리 잡아 둔 구성원들에 곧바로 신호를 보낸다(WP-3005) — 제 그룹·세션으로 빠져나간 손자까지 닿게.
+ * 이미 끝난 pid(ESRCH)는 무시한다. 방금 잡은 스냅샷에 쓰는 것이라 pid 가 다시 쓰였는지는 보지 않는다(유예 뒤 늦은 신호는 killVerified).
  */
-function killTree(c, pids, sig) {
+function killTree(c, snap, sig) {
   killGroup(c, sig)
-  for (const p of pids) signal(p, sig)
+  for (const p of snap.members.keys()) signal(p, sig)
 }
 
-/** pid(음수면 그룹)에 프로세스가 남아 있는가 — 신호 0 은 존재만 본다. */
+// 같은 프로세스로 볼 시작 시각 차이의 허용 범위(ms) — Linux procps 는 lstart 를 부팅 시각·클럭 틱에서 셈해 ps 를 부를 때마다 ±1초쯤 흔들릴 수 있다.
+const START_TOLERANCE_MS = 2000
+
+/**
+ * 스냅샷에 적어 둔 시작 시각(lstart 문자열) 둘이 같은 프로세스의 것인가(WP-3005). 문자열을 그대로 견주면 Linux 에서 ±1초 흔들려 살아 있는 프로세스를
+ * 「pid 가 다시 쓰였다」고 잘못 가려 SIGKILL 을 빠뜨릴 수 있으므로, 시각으로 풀어 START_TOLERANCE_MS 안이면 같다고 본다.
+ * 풀지 못하면(형식이 낯설다) 같다고 본다 — 확인하지 못해 못 죽이는 쪽보다 죽이는 쪽으로 틀린다.
+ */
+export function sameProcessStart(a, b) {
+  const ta = Date.parse(a)
+  const tb = Date.parse(b)
+  if (Number.isNaN(ta) || Number.isNaN(tb)) return true
+  return Math.abs(ta - tb) <= START_TOLERANCE_MS
+}
+
+/** pid(음수면 그룹)에 프로세스가 남아 있는가 — 신호 0 은 존재만 본다(좀비도 있다고 본다). */
 const exists = (pid) => signal(pid, 0)
 
 /**
- * 구동기가 멈출 때 자식의 그룹·트리를 끝낸다(WP-3005) — 트리를 잡고 SIGTERM, 최대 STOP_GRACE_MS 동안 STOP_POLL_MS 마다 남았는지 본 뒤
+ * 스냅샷의 구성원과 그 그룹에 아직 같은 프로세스로 도는(좀비가 아닌) 것을 돌려준다(WP-3005) — [{ pid, pgid }].
+ * 같은 프로세스인지는 pid 와 시작 시각이 모두 스냅샷과 같은지로 본다(그 사이 끝난 pid 가 다시 쓰였으면 시작 시각이 달라 빠진다 — sameProcessStart).
+ * 스냅샷에 없던 그룹 구성원(pgid 가 스냅샷의 그룹인 것 — 그 사이 새로 뜬 것·잡히기 전에 고아가 된 것)도 센다.
+ * 좀비(stat 이 Z 로 시작)는 이미 끝난 것으로 본다 — 구동기가 stop 에서 동기로 기다리는 동안은 이벤트 루프가 직속 자식의 끝남을 거두지 못해 좀비로 남는데,
+ * 신호 0 은 좀비도 「있다」고 답해 자식이 이미 끝났어도 유예를 다 기다리게 된다.
+ * 스냅샷을 못 잡았거나(구성원 없음) ps 를 못 쓰면 신호 0 으로 구성원·그룹의 존재만 본다(좀비·재사용을 가리지 못하지만 못 알아채는 쪽으로는 틀리지 않는다).
+ */
+function liveMembers(snap) {
+  const live = []
+  const ps = readProcesses()
+  if (!ps) {
+    for (const [p, m] of snap.members) if (exists(p)) live.push({ pid: p, pgid: m.pgid })
+    if (live.length === 0 && snap.pgid && exists(-snap.pgid)) live.push({ pid: snap.pgid, pgid: snap.pgid })
+    return live
+  }
+  for (const r of ps.rows.values()) {
+    if (r.stat.startsWith('Z')) continue
+    const m = snap.members.get(r.pid)
+    if ((m && sameProcessStart(m.start, r.start)) || (snap.pgid && r.pgid === snap.pgid)) live.push({ pid: r.pid, pgid: r.pgid })
+  }
+  return live
+}
+
+/**
+ * 유예가 지난 뒤의 늦은 SIGKILL(WP-3005) — 지금 도는 그룹 구성원(pgid 가 스냅샷의 그룹인 것)이 하나라도 있으면 그룹(-pgid)째 쏘고, 그룹 밖으로 빠져나간
+ * 스냅샷 구성원(트리)은 시작 시각이 같은 같은 프로세스인 것에만 따로 보낸다. 왜: 그룹은 구성원이 남아 있는 동안 pgid 가 다시 쓰이지 않아 안전하지만,
+ * 개별 pid 는 유예 동안 끝나 다시 쓰였으면 무관한 프로세스(다른 AI 의 작업·개발 서버)를 죽일 수 있다. 남은 게 없으면 아무것도 쏘지 않는다.
+ */
+function killVerified(c, snap, sig) {
+  const live = liveMembers(snap)
+  for (const m of live) signal(m.pid, sig)
+  if (live.some((m) => m.pgid === snap.pgid)) killGroup(c, sig)
+}
+
+/**
+ * 구동기가 멈출 때 자식의 그룹·트리를 끝낸다(WP-3005) — 스냅샷을 잡고 SIGTERM, 최대 STOP_GRACE_MS 동안 STOP_POLL_MS 마다 남았는지 본 뒤
  * 남은 것은 SIGKILL. 곧 process.exit 하므로 이벤트 루프를 못 쓴다 — Atomics.wait 로 동기 대기한다.
- * 직속 자식은 끝나도 이벤트 루프가 거두지 못해 좀비로 남아 있다고 보일 수 있다 — 그때는 유예를 다 기다린 뒤 SIGKILL(좀비에는 효과 없음)로 끝난다.
+ * 남았는지는 스냅샷 구성원과 같은 그룹의 도는(좀비가 아닌) 프로세스로 본다(liveMembers) — 잡히기 전에 고아가 된 그룹 구성원도 유예를 받고, 이벤트 루프가
+ * 거두지 못해 좀비로 남은 직속 자식 때문에 늘 유예를 다 기다리는 일은 없다.
  */
 function stopTree(c) {
-  const pid = c.pid
-  const tree = snapshotTree(pid)
-  killTree(c, tree, 'SIGTERM')
+  const snap = takeSnapshot(c.pid)
+  killTree(c, snap, 'SIGTERM')
   const sleeper = new Int32Array(new SharedArrayBuffer(4))
-  const alive = () => (pid && exists(-pid)) || tree.some((p) => exists(p))
+  const alive = () => liveMembers(snap).length > 0
   for (let waited = 0; waited < STOP_GRACE_MS && alive(); waited += STOP_POLL_MS) Atomics.wait(sleeper, 0, 0, STOP_POLL_MS)
-  killTree(c, tree, 'SIGKILL')
+  // 기다린 사이 끝나 pid 가 다시 쓰였을 수 있어 같은 프로세스인지 확인하고 보낸다.
+  killVerified(c, snap, 'SIGKILL')
 }
 
 /**
@@ -164,13 +247,15 @@ export function runExternalDriver({ name, command, setup }) {
   let lastCutReason
   // 잇달아 끊긴 회차 수 — 끊기지 않고 끝난 회차가 오면 0 으로 되돌린다. TURN_CUT_STREAK_MAX 에 이르면 곧바로 다시 부르지 않는다.
   let cutStreak = 0
+  // 끊긴 회차 중 SIGKILL 유예를 기다리는 것들 — { c, snap } 모음. 구동기가 그 사이 끝나면 타이머도 사라지므로 stop·exit 에서 이 목록을
+  // SIGKILL 로 마저 정리한다(WP-3005).
+  const lingering = new Set()
 
   function invoke(loopArgs) {
     const key = readKey()
     if (!key) log('AI 키를 찾지 못했습니다 — GENIA_WORKS_AS 와 등록된 키를 확인하세요(work-loop 이 신원 확인에서 멈춥니다)')
     const limits = turnLimitsFromEnv(process.env)
     const watch = new TurnWatch(limits)
-    let killTimer
     let closed = false // 이번 회차 자식이 이미 끝났는가 — 늦게 온 끊기(관찰·타이머)가 끝난 회차를 다시 끊지 않게
     // 이번 회차가 새 세션이어야 하는가 — 직전 회차가 끊겼을 때만. 알림(ctx.prompt)·fresh 는 이 한 회차만 쓰고 run 뒤에 비운다.
     const turn = {
@@ -184,20 +269,26 @@ export function runExternalDriver({ name, command, setup }) {
     lastCutReason = undefined
     child = r.child
     const c = child
-    // 끊을 때 잡은 자식의 자손 pid — 유예 뒤 SIGKILL·close 정리가 같은 목록을 쓴다(그때는 중간 셸이 죽어 자손이 init 으로 옮겨 다시 못 찾는다).
-    let tree = []
 
-    // 회차를 끊는다 — 로그 한 줄(명령 원문은 안 남긴다) 뒤 프로세스 트리를 잡고 그룹·트리에 SIGTERM, 유예 안에 안 끝나면 그룹·트리에 SIGKILL
-    // (SIGTERM 을 무시하는 자식 대비).
+    // 회차를 끊는다 — 로그 한 줄(명령 원문은 안 남긴다) 뒤 프로세스 트리를 잡고 그룹·트리에 SIGTERM, 유예가 지나면 남은 것에 SIGKILL
+    // (SIGTERM 을 무시하거나 느리게 끝나는 자식·손자 대비). SIGKILL 타이머는 직속 자식이 먼저 끝나도 그대로 둔다 — 남은 손자에게도 끊을 때부터 센
+    // 유예를 주고, killVerified 는 남은 게 없으면 아무것도 쏘지 않는다.
     // 까닭은 watch.reason 에 남는다 — watch 는 까닭을 한 번만 내므로 한 회차에 한 번만 불린다.
     // 이미 끝난 회차면(close 뒤 늦게 온 출력·타이머) 아무것도 하지 않는다 — 끊김으로 잘못 세지 않게.
     function cut(why) {
       if (closed) return
       log(`회차 끊음 — ${why}: 새 세션으로 다시 시작합니다`)
       // 신호보다 먼저 트리를 잡는다 — 신호로 중간 셸이 죽으면 그 자손은 init 으로 옮겨 더는 자식의 자손으로 보이지 않는다.
-      tree = snapshotTree(c.pid)
-      killTree(c, tree, 'SIGTERM')
-      killTimer = setTimeout(() => killTree(c, tree, 'SIGKILL'), limits.killGraceMs)
+      // 잡은 스냅샷은 유예 뒤 SIGKILL 도 같이 쓴다(그때는 중간 셸이 죽어 자손이 init 으로 옮겨 다시 못 찾는다).
+      const snap = takeSnapshot(c.pid)
+      killTree(c, snap, 'SIGTERM')
+      // 구동기가 그 사이 끝나면 타이머도 사라지므로 lingering 에 올려 stop·exit 가 마저 정리하게 한다.
+      const entry = { c, snap }
+      lingering.add(entry)
+      setTimeout(() => {
+        lingering.delete(entry)
+        killVerified(c, snap, 'SIGKILL')
+      }, limits.killGraceMs)
     }
     // 시간 상한 — 자식이 먼저 끝나면 close 에서 지운다.
     const maxTimer = setTimeout(() => {
@@ -215,16 +306,13 @@ export function runExternalDriver({ name, command, setup }) {
       heartbeat?.stop()
       heartbeat = undefined
       clearTimeout(maxTimer)
-      clearTimeout(killTimer)
       const text = r.finish(code)
       // 신호로 끝나면 code 는 null 이다 — OOM(SIGKILL)·바깥 종료가 보이게 신호 이름을 남긴다.
       if (signal) log(`${name} 가 신호 ${signal} 로 끝났습니다`)
       else if (code !== 0) log(`${name} 가 ${code} 로 끝났습니다`)
       if (watch.reason !== undefined) {
-        // 끊긴 회차는 직속 자식이 SIGTERM 으로 끝나도 SIGTERM 을 무시한 손자가 그룹·트리에 남을 수 있다 — close 에서 SIGKILL 타이머를 지웠으니
-        // 남은 그룹과 끊을 때 잡은 트리를 곧바로 SIGKILL 로 정리한다. 이미 비었으면 ESRCH 라 무시한다(그룹이 남아 있는 동안은 pgid 가 다시
-        // 쓰이지 않는다).
-        killTree(c, tree, 'SIGKILL')
+        // 끊긴 회차는 직속 자식이 SIGTERM 으로 끝나도 SIGTERM 을 무시하거나 정리에 시간이 걸리는 손자(테스트 러너·개발 서버)가 그룹·트리에 남을 수 있다 —
+        // cut 이 걸어 둔 SIGKILL 타이머가 끊을 때부터 센 유예 뒤에 남은 것을 정리한다(그대로 둔다).
         // 끊긴 회차 — 답은 버린다(끊기 전 GW-NEXT-CHECK 가 있어도 쓰지 않는다). 다음 회차는 새 세션·알림과 함께 부른다.
         lastCutReason = watch.reason
         cutStreak++
@@ -279,10 +367,17 @@ export function runExternalDriver({ name, command, setup }) {
   // 구동기 정리는 신호(stop)만이 아니라 정상 종료·잡지 못한 예외로 끝날 때도 한 번 돈다(WP-2913 리뷰 2차 — agy 는 이때 키 항목을 뺀다).
   const cleanup = shutdown && onceOnExit(shutdown)
   // 잡지 못한 예외 등으로 stop 을 거치지 않고 끝날 때도 자식(runner)을 고아로 남기지 않는다(WP-3005) — exit 처리기라 동기로 트리를 잡아
-  // 곧바로 SIGKILL 한다(기다릴 수 없다). stop 이 이미 정리했으면 child 가 남아 있어도 신호는 ESRCH 로 무시된다. snapshotTree·killTree 는 던지지 않는다.
+  // 곧바로 SIGKILL 한다(기다릴 수 없다). stop 이 이미 정리했으면 child 가 남아 있어도 신호는 ESRCH 로 무시된다. takeSnapshot·killTree 는 던지지 않는다.
   onceOnExit(() => {
-    if (child?.pid) killTree(child, snapshotTree(child.pid), 'SIGKILL')
+    if (child?.pid) killTree(child, takeSnapshot(child.pid), 'SIGKILL')
+    reapLingering()
   })
+
+  // 유예를 기다리던 끊긴 회차의 남은 그룹·트리를 곧바로 SIGKILL 로 정리한다 — 구동기가 끝나면 유예 타이머도 사라져 손자가 고아로 남기 때문(WP-3005).
+  function reapLingering() {
+    for (const { c, snap } of lingering) killVerified(c, snap, 'SIGKILL')
+    lingering.clear()
+  }
 
   function stop() {
     exiting = true
@@ -297,6 +392,7 @@ export function runExternalDriver({ name, command, setup }) {
       // 이미 정리했다 — exit 처리기가 같은 자식을 다시 잡지 않게 비운다.
       child = undefined
     }
+    reapLingering()
     cleanup?.()
     process.exit(0)
   }

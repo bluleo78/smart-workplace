@@ -150,7 +150,7 @@ export function lastAnswer(lines) {
 /**
  * OpenCode JSON 한 줄에서 회차 감독(TurnWatch)에 알릴 도구 호출 이벤트(WP-3005) — 끝난 tool_use(part.state.status 가 completed·error)만 센다.
  * 아직 도는 중(running·pending)인 같은 호출을 두 번 세지 않게 하려는 것이다. tool `invalid`(잘못된 도구 호출) → { kind: 'invalid' },
- * bash 의 command → { kind: 'command', text: 명령 원문, output: 출력(part.state.output — 문자열이 아니면 TurnWatch 가 '' 로 본다) }(둘 다 메모리에서 비교만 하고
+ * bash 의 command → { kind: 'command', text: 명령 원문, output: 출력(part.state.output, 없으면 실패 호출이 출력을 담는 part.state.error — 문자열이 아니면 TurnWatch 가 '' 로 본다) }(둘 다 메모리에서 비교만 하고
  * 어디에도 남기지 않는다 — 출력은 TurnWatch 가 해시로만 비교해, 출력이 바뀌는 폴링은 반복으로 세지 않는다), 그 밖의 도구 → { kind: 'tool' }.
  * 해당 없으면 undefined.
  */
@@ -167,7 +167,8 @@ export function turnEventOf(e) {
   if (part.tool === 'invalid') return { kind: 'invalid' }
   const command = part.state?.input?.command
   if (part.tool === 'bash' && typeof command === 'string' && command.trim()) {
-    return { kind: 'command', text: command, output: part.state?.output }
+    // 실패(error)한 호출은 출력을 state.error 에 담을 수 있다 — output 이 없으면 error 로 비교해, 서로 다른 실패를 같은 반복으로 세지 않게 한다.
+    return { kind: 'command', text: command, output: part.state?.output ?? part.state?.error }
   }
   return { kind: 'tool' }
 }
