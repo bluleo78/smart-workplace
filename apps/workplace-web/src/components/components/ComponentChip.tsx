@@ -27,8 +27,8 @@ export function ComponentChip({
       title={component.archived ? `${component.name} (보관됨)` : component.name}
     >
       <Boxes className={cn('shrink-0 text-muted-foreground', size === 'sm' ? 'size-3' : 'size-3.5')} aria-hidden />
-      {/* 이름은 칩 폭을 넘으면 말줄임 — 칸 좁을 때 칩이 줄어들게 */}
-      <span className="min-w-3 truncate">{component.name}</span>
+      {/* 이름 칸은 8rem 에서 말줄임 — 좁은 칸에서 칩이 줄어들되 글자가 통째로 사라지지 않게 */}
+      <span className="min-w-6 max-w-[8rem] truncate">{component.name}</span>
       {component.archived && <span className="sr-only">(보관됨)</span>}
     </span>
   );
@@ -51,7 +51,7 @@ export function ComponentChips({
   testId?: string;
   className?: string;
 }) {
-  // 묶음은 한 줄로만 — 칩이 말줄임·수축해 좁은 칸을 채우고, 줄바꿈은 호출 측 className 이 결정한다.(issueListColumnDefs 가 준 className), flex-1 은 쓰지 않는다 — 카드 등에서 라벨을 밀어내지 않기 위해.
+  // 묶음은 한 줄로만(flex-nowrap) — 칸이 좁으면 칩이 좌측부터 줄어들고 말줄임된다. td text-ellipsis 는 inline-flex 묶음에는 그리지 않으므로 자식 칩이 각자 줄어든다(이름 min-w-6 truncate). w-full 은 호출 측(목록 칸)이 줄 때만 — 카드에서 라벨을 밀어내지 않기 위해.
   if (components.length === 0) return null;
   const { shown, rest } = splitChips(components, max);
   return (
