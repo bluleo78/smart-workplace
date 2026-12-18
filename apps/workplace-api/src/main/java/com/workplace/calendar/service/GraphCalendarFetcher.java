@@ -151,11 +151,10 @@ public class GraphCalendarFetcher implements CalendarFetcher {
     // ── 1단계: HTTP 수집 — 트랜잭션 밖 ────────────────────────────────────────────
     String token = tokenService.getAccessToken(userId, accountId);
     List<GraphCalendar> calendars = graphClient.listCalendars(token);
-    // 내 사서함 주소 — 지우기 전 확인(공유 달력 판정)과 2단계 저장이 같은 값을 쓴다(WP-2990).
-    String mailboxOwner = mailboxOwnerAddress(calendars);
-
-    // 공유 달력 판정용 내 사서함 주소 묶음 — 별칭 owner 를 남의 것으로 오판하지 않게 계정의 별칭까지 모은다(WP-2990 리뷰 후속).
-    Set<String> myAddresses = myMailboxAddresses(token, accountId, calendars, mailboxOwner);
+    // 내 사서함 주소 묶음 — 지우기 전 공유 달력 판정(isOtherMailbox)과 2단계 저장의 내 사서함 판정(isOwnMailbox — 태그 되쓰기 허용)이 같은
+    // 값을 쓴다.
+    // 별칭 owner 를 남의 것으로 오판하지 않게 계정의 별칭까지 모은다(WP-2990 리뷰 후속·WP-2996).
+    Set<String> myAddresses = myMailboxAddresses(token, accountId, calendars);
 
     // 달력별 calendarView 를 먼저 모두 읽는다 — 지우기 전 확인에서 다른 달력에 온 일정을 가려내려고(WP-2990 리뷰 후속).
     List<List<GraphEvent>> views = new ArrayList<>();
@@ -209,7 +208,7 @@ public class GraphCalendarFetcher implements CalendarFetcher {
       try {
         result =
             persistCalendarWithFallback(
-                scope, cal, batch.events(), color, mailboxOwner, batch.guard());
+                scope, cal, batch.events(), color, myAddresses, batch.guard());
       } catch (RuntimeException e) {
         // 격리해도 달력 단위로 실패(트랜잭션 롤백) — 이 달력만 건너뛰고 다음 달력으로(WP-1710).
         // 참석자 명단은 시도마다 따로 모아 성공한 결과로만 돌려받으므로, 롤백된 시도의 명단은 여기서 합쳐지지 않는다(WP-1733).
@@ -437,13 +436,13 @@ public class GraphCalendarFetcher implements CalendarFetcher {
       GraphCalendar cal,
       List<GraphEvent> events,
       String color,
-      String mailboxOwner,
+      Set<String> myAddresses,
       PruneGuard guard) {
     try {
-      return persistCalendar(scope, cal, events, color, mailboxOwner, false, guard);
+      return persistCalendar(scope, cal, events, color, myAddresses, false, guard);
     } catch (RuntimeException fastFailure) {
       logCalendarFailure(scope, cal.id(), fastFailure, false);
-      return persistCalendar(scope, cal, events, color, mailboxOwner, true, guard);
+      return persistCalendar(scope, cal, events, color, myAddresses, true, guard);
     }
   }
 
@@ -506,9 +505,9 @@ public class GraphCalendarFetcher implements CalendarFetcher {
       GraphCalendar cal,
       List<GraphEvent> events,
       String color,
-      String mailboxOwner,
+      Set<String> myAddresses,
       boolean isolateEvents) {
-    return persistCalendar(scope, cal, events, color, mailboxOwner, isolateEvents, PruneGuard.NONE);
+    return persistCalendar(scope, cal, events, color, myAddresses, isolateEvents, PruneGuard.NONE);
   }
 
   /**
@@ -520,12 +519,12 @@ public class GraphCalendarFetcher implements CalendarFetcher {
       GraphCalendar cal,
       List<GraphEvent> events,
       String color,
-      String mailboxOwner,
+      Set<String> myAddresses,
       boolean isolateEvents,
       PruneGuard guard) {
     // 내 사서함 달력인가(WP-716) — 편집 권한으로 공유받은 동료 달력(canEdit=true)은 아니다. 범주 ↔ 태그는 내 사서함의 쓸 수 있는 달력만
     // 잇는다: 남의 사서함 범주로 태그를 만들면 지울 수도, 써 넣을 수도 없다.
-    boolean ownMailbox = isOwnMailbox(cal, mailboxOwner);
+    boolean ownMailbox = isOwnMailbox(cal, myAddresses);
     boolean categoryTags = cal.canEdit() && ownMailbox;
 
     return txTemplate.execute(
@@ -721,13 +720,18 @@ public class GraphCalendarFetcher implements CalendarFetcher {
   }
 
   /**
-   * 내 사서함 달력인가(WP-716) — 기본 달력이거나 owner 주소가 기본 달력의 owner 와 같다(대소문자 무시). owner 를 모르면 아니다(안전한 쪽 — 태그
-   * 써 넣기를 막을 뿐 일정 동기화는 그대로다).
+   * 내 사서함 달력인가(WP-716, WP-2996) — 기본 달력이거나 owner 주소가 내 주소 묶음({@link #myMailboxAddresses})에
+   * 있다(대소문자·앞뒤 공백 무시). 보조 달력이 owner 를 기본 주소가 아닌 별칭으로 돌려줘도 내 것으로 보려고 묶음으로 판정한다. owner 를 모르거나 묶음이 비면
+   * 아니다(안전한 쪽 — 태그 써 넣기를 막을 뿐 일정 동기화는 그대로다). {@link #isOtherMailbox} 는 모를 때 「남의 것 아님」 으로 가므로 둘은 모르는
+   * 경우의 방향이 반대다.
+   *
+   * @param myAddresses 정규화(소문자·앞뒤 공백 제거)한 내 사서함 주소들
    */
-  static boolean isOwnMailbox(GraphCalendar cal, String mailboxOwner) {
+  static boolean isOwnMailbox(GraphCalendar cal, Set<String> myAddresses) {
     if (cal.isDefaultCalendar()) return true;
     if (cal.owner() == null) return false;
-    return Texts.equalsStrippedIgnoreCase(cal.owner().address(), mailboxOwner);
+    String owner = normalizeAddress(cal.owner().address());
+    return owner != null && myAddresses.contains(owner);
   }
 
   /**
@@ -746,16 +750,18 @@ public class GraphCalendarFetcher implements CalendarFetcher {
   }
 
   /**
-   * 내 사서함 주소 묶음(WP-2990 리뷰 후속) — 기본 달력 owner 주소에, 그것과 다른 owner 의 달력이 있을 때만 Graph /me 의
-   * mail·UPN·별칭(proxyAddresses)을 더한다(공유 달력이 없는 계정은 호출을 늘리지 않는다). Works 메일 계정에 저장한 주소는 넣지 않는다 — 다른
-   * 사서함 주소로 등록된 계정이면 그 사서함의 공유 달력을 내 것으로 잘못 볼 수 있다({@link #mailboxOwnerAddress} 와 같은 까닭). /me 를 읽지
-   * 못하면(권한·일시 오류) 기본 달력 owner 만으로 판정한다 — 비우면 공유 달력이 모두 내 것으로 보여 WP-2990 이전처럼 옮긴 동료 일정이 지워지기 때문이다.
-   * 기본 달력 owner 를 모르면 내 주소를 모르는 것으로 보고 빈 묶음을 돌린다(공유 판정 안 함 — 옛 동작).
+   * 내 사서함 주소 묶음(WP-2990 리뷰 후속·WP-2996 — 공유 달력 판정과 내 사서함 판정이 함께 쓴다) — 기본 달력 owner 주소에, 그것과 다른 owner
+   * 의 달력이 있을 때만 Graph /me 의 mail·UPN·별칭(proxyAddresses)을 더한다(공유 달력이 없는 계정은 호출을 늘리지 않는다). Works 메일
+   * 계정에 저장한 주소는 넣지 않는다 — 다른 사서함 주소로 등록된 계정이면 그 사서함의 공유 달력을 내 것으로 잘못 볼 수 있다({@link
+   * #mailboxOwnerAddress} 와 같은 까닭). /me 를 읽지 못하면(권한·일시 오류) 기본 달력 owner 만으로 판정한다 — 비우면 공유 달력이 모두 내
+   * 것으로 보여 WP-2990 이전처럼 옮긴 동료 일정이 지워지기 때문이다. 기본 달력 owner 를 모르면 내 주소를 모르는 것으로 보고 빈 묶음을 돌린다(공유 판정 안 함
+   * — 옛 동작).
    */
   private Set<String> myMailboxAddresses(
-      String token, long accountId, List<GraphCalendar> calendars, String mailboxOwner) {
+      String token, long accountId, List<GraphCalendar> calendars) {
     Set<String> mine = new HashSet<>();
-    String owner = normalizeAddress(mailboxOwner);
+    // 씨앗은 기본 달력 owner 주소({@link #mailboxOwnerAddress})다.
+    String owner = normalizeAddress(mailboxOwnerAddress(calendars));
     if (owner == null) return mine;
     mine.add(owner);
     boolean anyOther = calendars.stream().anyMatch(cal -> isOtherMailbox(cal, mine));

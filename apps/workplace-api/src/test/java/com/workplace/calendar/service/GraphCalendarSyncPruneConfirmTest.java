@@ -335,6 +335,18 @@ class GraphCalendarSyncPruneConfirmTest extends ExternalClientMockedTestBase {
   }
 
   @Test
+  @DisplayName("isOwnMailbox — 기본 달력만 내 것, owner 모름·빈 묶음은 아님, 묶음 안 주소(대소문자·공백 무시)는 내 것")
+  void isOwnMailbox_table() {
+    Set<String> mine = Set.of("a@x", "alias@x");
+    assertThat(GraphCalendarFetcher.isOwnMailbox(calOf(true, "b@x"), mine)).isTrue();
+    assertThat(GraphCalendarFetcher.isOwnMailbox(calOf(false, null), mine)).isFalse();
+    assertThat(GraphCalendarFetcher.isOwnMailbox(calOf(false, "b@x"), Set.of())).isFalse();
+    assertThat(GraphCalendarFetcher.isOwnMailbox(calOf(false, " A@X "), mine)).isTrue();
+    assertThat(GraphCalendarFetcher.isOwnMailbox(calOf(false, "Alias@X"), mine)).isTrue();
+    assertThat(GraphCalendarFetcher.isOwnMailbox(calOf(false, "b@x"), mine)).isFalse();
+  }
+
+  @Test
   @DisplayName("isOtherMailbox — 기본 달력·owner 모름·내 주소 모름·대소문자/공백만 다름·별칭은 내 것, 묶음에 없는 주소만 남의 것")
   void isOtherMailbox_table() {
     Set<String> mine = Set.of("a@x", "alias@x");

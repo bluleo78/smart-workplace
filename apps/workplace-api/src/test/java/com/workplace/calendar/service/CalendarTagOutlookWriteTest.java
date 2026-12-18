@@ -43,6 +43,7 @@ import java.time.OffsetDateTime;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import org.jooq.DSLContext;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -418,6 +419,62 @@ class CalendarTagOutlookWriteTest extends ExternalClientMockedTestBase {
     assertThat(event(ownerId, own).tagsEditable()).isTrue();
     tagService.setEventTags(ownerId, own, List.of(mine));
     verify(graphCalendarClient).patchCategories("tok", "p1", List.of("내 태그"));
+  }
+
+  /** 별칭 owner 의 내 보조 달력 — 기본 달력 owner·동료 달력과 한 회차에 함께 둔다(WP-2996). */
+  private Map<GraphCalendar, List<GraphEvent>> aliasAndCoworkerCalendars() {
+    GraphCalendar coworker =
+        new GraphCalendar(
+            "gcoworker",
+            "동료 달력",
+            "lightGreen",
+            "",
+            false,
+            true,
+            new GraphEmail("동료", "coworker@test.local"));
+    GraphCalendar secondary =
+        new GraphCalendar(
+            "gsecond",
+            "개인",
+            "lightPink",
+            "",
+            false,
+            true,
+            new GraphEmail("나", "alias-" + ownerId + "@test.local"));
+    Map<GraphCalendar, List<GraphEvent>> cals = new LinkedHashMap<>();
+    cals.put(ownCalendar("gdefault", true), List.of());
+    cals.put(coworker, List.of(single("cw1", "동료 회의", 9, List.of("동료 범주"))));
+    cals.put(secondary, List.of(single("p1", "개인 일정", 10, List.of())));
+    return cals;
+  }
+
+  /** WP-2996 — owner 를 내 별칭으로 돌려주는 보조 달력은 내 것이라 되써지고, 같이 있는 동료 달력은 여전히 막힌다. */
+  @Test
+  void ownSecondaryCalendarWithAliasOwner_isEditable_andWritesBack_butCoworkerIsNot() {
+    when(graphCalendarClient.getMyMailboxAddresses("tok"))
+        .thenReturn(Set.of(me(), "alias-" + ownerId + "@test.local"));
+    syncCalendars(aliasAndCoworkerCalendars());
+
+    long mine = tag("내 태그");
+    long own = localId("p1");
+    assertThat(event(ownerId, own).tagsEditable()).isTrue();
+    tagService.setEventTags(ownerId, own, List.of(mine));
+    verify(graphCalendarClient).patchCategories("tok", "p1", List.of("내 태그"));
+
+    long shared = localId("cw1");
+    assertThat(event(ownerId, shared).tagsEditable()).isFalse();
+    assertThatThrownBy(() -> tagService.setEventTags(ownerId, shared, List.of(mine)))
+        .isInstanceOf(ExternalEventTagNotSupportedException.class);
+    verify(graphCalendarClient, never()).patchCategories(eq("tok"), eq("cw1"), any());
+  }
+
+  /** WP-2996 — 내 별칭을 읽지 못하면 별칭 보조 달력은 내 것으로 단정하지 않는다(태그만 막히고 동기화는 그대로). */
+  @Test
+  void aliasOwnerCalendar_whenMyAddressesUnreadable_isNotEditable() {
+    when(graphCalendarClient.getMyMailboxAddresses("tok")).thenThrow(new RuntimeException("boom"));
+    syncCalendars(aliasAndCoworkerCalendars());
+
+    assertThat(event(ownerId, localId("p1")).tagsEditable()).isFalse();
   }
 
   /**

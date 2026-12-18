@@ -22,6 +22,7 @@ import java.time.ZoneOffset;
 import java.time.format.DateTimeFormatter;
 import java.time.temporal.ChronoUnit;
 import java.util.List;
+import java.util.Set;
 import java.util.UUID;
 import org.jooq.DSLContext;
 import org.junit.jupiter.api.AfterEach;
@@ -114,13 +115,15 @@ class GraphCalendarSyncOverlapPruneTest extends ExternalClientMockedTestBase {
         event("evt-span", from.minusDays(1), from.plusDays(1), List.of(attendeeEmail));
     // Y: 구간 안의 평범한 일정.
     GraphEvent inside = event("evt-in", now.plusDays(1), now.plusDays(1).plusHours(1), List.of());
+    // 내 사서함 주소 묶음 — 운영처럼 정규화(소문자·앞뒤 공백 제거)한 값을 넘긴다.
+    Set<String> mine = Set.of(ownerEmail.strip().toLowerCase(java.util.Locale.ROOT));
 
     fetcher.persistCalendar(
         new SyncScope(ownerId, accountId, ownerEmail, now, from, to),
         cal,
         List.of(spanning, inside),
         "lightBlue",
-        ownerEmail,
+        mine,
         false);
     assertThat(storedEventIds()).containsExactlyInAnyOrder("evt-span", "evt-in");
 
@@ -132,7 +135,7 @@ class GraphCalendarSyncOverlapPruneTest extends ExternalClientMockedTestBase {
             cal,
             List.of(inside),
             "lightBlue",
-            ownerEmail,
+            mine,
             false);
 
     assertThat(storedEventIds()).containsExactly("evt-in");
