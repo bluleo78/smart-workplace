@@ -7,6 +7,7 @@ import { expect, test } from '../fixtures/auth.fixture';
 import { createPageResponse, mockApi } from '../fixtures/api-mock';
 import { createAccount, createUsage } from '../../src/test/kits/admin/agentAccounts';
 import { createUserListItem } from '../factories/auth.factory';
+import { mockAgentRuntimeNone, mockAgentDetail } from '../fixtures/agent-runtime-mock';
 import { auditRow, json } from './table-cell-overflow-helpers';
 
 test.describe.configure({ timeout: 60_000 });
@@ -16,8 +17,12 @@ const ACCOUNTS = [createAccount({ id: 1, label: 'Claude 팀 계정', status: 'NE
 
 async function openAgentAccounts(page: Page, width: number) {
   await page.setViewportSize({ width, height: 900 });
+  await mockAgentRuntimeNone(page);
+  await mockAgentDetail(page, () => []);
+  await page.route('**/api/v1/admin/agents', (r) => (r.request().method() === 'GET' ? r.fulfill(json([])) : r.fallback()));
+  await page.route('**/api/v1/admin/workspace-assistant', (r) => r.fulfill(json({ agentUserId: null, agentName: null, hasActiveToken: false, model: null, thinkingDepth: null })));
   await page.route('**/api/v1/admin/agent-accounts', (r) => (r.request().method() === 'GET' ? r.fulfill(json(ACCOUNTS)) : r.fallback()));
-  await page.route('**/api/v1/admin/agent-account-groups', (r) => r.fulfill(json([])));
+  await page.route('**/api/v1/admin/agent-account-groups', (r) => (r.request().method() === 'GET' ? r.fulfill(json([])) : r.fallback()));
   await page.goto('/settings/agents/accounts');
   await expect(page.getByTestId('agent-account-row-1')).toBeVisible();
 }
@@ -88,13 +93,14 @@ for (const width of [1024, 1280, 1440, 1600]) {
       for (const col of ['components', 'fixVersions']) {
         const td = page.getByTestId(`issue-row-1-${col}`);
         const bundle = td.locator('span.inline-flex').first();
-        // 칩들이 한 줄에 정렬(세로 상단 일치)이고 묶음 높이가 행 높이 안에 들어가는지 본다. 한 줄 = 묶음 높이가 칩 하나 높이와 같아야 한다.
-        const height = await bundle.evaluate((el) => el.clientHeight);
-        const rowHeight = await page.getByTestId('issue-row-1').evaluate((el) => el.clientHeight);
-        expect(height, `${col} 묶음이 행 높이 안에`).toBeLessThanOrEqual(rowHeight);
-        // 묶음 안의 칩들이 같은 줄에 붙어 있는지(수직 상단 일치) 본다.
+        // 칩이 2개(표시)+N 의 묶음 안에서 한 줄에 붙는지 본다 — 칩 자체가 한 개뿐이면 이 주장이 무색하니 칩 수부터 지킨다.
+        await expect(bundle.locator('> span.inline-flex')).toHaveCount(2);
+        const chipHeight = await bundle.locator('> span.inline-flex').first().evaluate((el) => el.getBoundingClientRect().height);
+        const bundleBox = await bundle.evaluate((el) => { const r = el.getBoundingClientRect(); return { height: r.height }; });
+        expect(bundleBox.height, `${col} 묶음이 칩 한 줄 높이와 같아야 함`).toBeCloseTo(chipHeight, 0);
+        // 묶음 안의 칩들이 같은 줄에 붙어 있는지(상단 일치) 본다.
         const chips = await bundle.locator('> span.inline-flex').evaluateAll((els) => els.map((el) => el.getBoundingClientRect().top));
-        expect(new Set(chips.map((t) => Math.round(t * 10) / 10)).size, `${col} 칩 수직 미사용 정렬`).toBeLessThanOrEqual(1);
+        expect(new Set(chips.map((t) => Math.round(t * 10) / 10)).size, `${col} 칩 수직 정렬`).toBe(1);
       }
     });
   });
@@ -103,31 +109,42 @@ for (const width of [1024, 1280, 1440, 1600]) {
 // ── 4. 보드 카드 — 칩과 라벨이 한 줄에 붙는다(@layout) ──
 test('보드 카드 — 구성요소와 라벨이 한 줄에 붙는다 @layout', { tag: '@layout' }, async ({ authenticatedPage: page }) => {
   await page.setViewportSize({ width: 1024, height: 900 });
-  await page.clock.setFixedTime(new Date('2026-12-18T03:00:00Z'));
-  await page.route(`**/api/v1/projects/${KEY}`, (r) => r.fulfill(json(createProject())));
-  await page.route(`**/api/v1/projects/${KEY}/members`, (r) => r.fulfill(json([])));
+  await setupProject(page);
   await page.route((url) => url.pathname === ISSUES_PATH, (r) => {
     if (r.request().method() !== 'GET') return r.fallback();
     const issue = createIssue({
       id: 1, number: 1, title: '보드 카드 칩',
-      components: [{ id: 10, name: '구성요소이름 매우 길게 만든 영역 이름 테스트용', archived: false }],
-      labels: [{ id: 30, name: '긴 라벨 이름 테스트용 영역', colorToken: 'BLUE' }],
+      components: [{ id: 10, name: '구성요소이름 매우 길게 만든 영역 이름 테스트용 긴버전', archived: false }],
+      labels: [{ id: 30, name: '긴 라벨 이름 테스트용 영역 일부', colorToken: 'BLUE' }, { id: 31, name: '두 번째 라벨 긴 이름', colorToken: 'RED' }, { id: 32, name: '세 번째 라벨 긴 이름', colorToken: 'GREEN' }, { id: 33, name: '네 번째 라벨 긴 이름', colorToken: 'PURPLE' }],
     });
     return r.fulfill(json(createIssueSearchResponse([issue])));
   });
   await page.goto(`/projects/${KEY}?view=board`);
   const components = page.getByTestId('issue-card-1-components');
   await expect(components).toBeVisible();
-  const label = page.getByText('긴 라벨 이름 테스트용 영역').first();
   const chip = await components.boundingBox();
-  const wrap = await components.evaluate((el) => {
-    const p = el.parentElement!;
-    const r = p.getBoundingClientRect();
-    return { left: r.left, right: r.right };
-  });
   expect(chip, '칩 위치 확인').toBeTruthy();
-  const lbl = await label.boundingBox();
-  expect(lbl, '라벨 위치 확인').toBeTruthy();
-  expect(chip!.x + chip!.width, '구성요소 칩이 줄 안에 있음').toBeLessThanOrEqual(wrap.right + 1);
-  expect(lbl!.y, '라벨이 같은 줄 아래 줄 안에(카드 높이 안에 든다)').toBeGreaterThanOrEqual(chip!.y - 2);
+  const labels = await page.getByText('긴 라벨 이름 테스트용 영역').first().boundingBox();
+  expect(labels, '라벨 위치 확인').toBeTruthy();
+  const card = page.getByTestId('issue-card-1');
+  const cardBox = await card.boundingBox();
+  expect(cardBox, '카드 위치 확인').toBeTruthy();
+  // 줄 컨테이너(overflow-hidden) 오른쪽 끝과 비교 — plusBox 가 없으면 0 이 들어가 「+1」 없음·잘림에도 통과하므로 먼저 보이게 요구한다.
+  const row = page.locator('div.mt-2.flex.min-w-0.flex-wrap').first();
+  const rowBox = await row.evaluate((el) => { const r = el.getBoundingClientRect(); return { right: r.right, width: r.width }; });
+  const plusN = page.getByText('+1', { exact: true }).first();
+  await expect(plusN, '「+N」 표시').toBeVisible();
+  const plusBox = await plusN.boundingBox();
+  const lastRight = Math.max(labels!.x + labels!.width, plusBox!.x + plusBox!.width);
+  expect(lastRight, '라벨·+N 줄(오른쪽 끝) 안에 들어감').toBeLessThanOrEqual(rowBox.right + 1);
+  // 라벨 높이 ≈ 칩 한 줄 높이.
+  expect(Math.abs(labels!.height - chip!.height), '라벨 높이 ≈ 칩 한 줄 높이').toBeLessThanOrEqual(2);
+  // 묶음(칩) 끝 ≤ 줄 끝 — 칩마다 scrollWidth ≤ clientWidth (칩 스스로가 줄보다 넓지 않음).
+  const bundleRight = await components.evaluate((el) => el.getBoundingClientRect().right);
+  expect(bundleRight, '묶음 끝 ≤ 줄 끝').toBeLessThanOrEqual(rowBox.right + 1);
+  const chipClient = await components.evaluate((el) => Array.from(el.querySelectorAll(':scope > span.inline-flex')).map((el) => ({ scrollWidth: el.scrollWidth, clientWidth: el.clientWidth })));
+  expect(chipClient.length, '칩 2개 fixture').toBeGreaterThanOrEqual(1);
+  for (const c of chipClient) {
+    expect(c.scrollWidth, '칩 scrollWidth ≤ clientWidth').toBeLessThanOrEqual(c.clientWidth + 1);
+  }
 });
