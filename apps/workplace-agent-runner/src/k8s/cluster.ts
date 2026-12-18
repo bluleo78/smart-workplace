@@ -48,8 +48,12 @@ export interface ClusterApi {
   exists(kind: ManagedKind, name: string, signal?: AbortSignal): Promise<boolean>;
   /** server-side apply(fieldManager genia-agent-runner). signal 이 끊기면 signal.reason 으로 끝난다(WP-2409 — exists·delete 도 같다). */
   apply(obj: KubernetesObject, signal?: AbortSignal): Promise<void>;
-  /** 없으면(404) 조용히 넘어간다. 부르는 쪽은 listManaged 로 찾은 이름만 넘긴다. */
-  delete(kind: ManagedKind, name: string, signal?: AbortSignal): Promise<void>;
+  /**
+   * 없으면(404) 조용히 넘어간다. 부르는 쪽은 listManaged 로 찾은 이름만 넘긴다.
+   * opts.resourceVersion 을 주면 삭제 전제 조건(preconditions)으로 실어, 그 사이 객체가 바뀌었으면(409) ClusterError(status 409)로 던진다 —
+   * 「내가 읽은 그 판」만 지우려는 호출이 읽은 뒤 바뀐 객체를 지우지 않게(WP-3016).
+   */
+  delete(kind: ManagedKind, name: string, signal?: AbortSignal, opts?: { resourceVersion?: string }): Promise<void>;
   /** Pod 이름 → 사용량. metrics.k8s.io 가 없으면 실패한다(부르는 쪽이 무시). */
   podMetrics(signal?: AbortSignal): Promise<Map<string, PodUsage>>;
   /** 네임스페이스 ResourceQuota 의 hard(상한)·used(사용량, 아직 없으면 빈 객체) — 그 이름의 쿼터가 없으면(404) null, 그 밖의 오류는 ClusterError(WP-1819). */
@@ -124,8 +128,8 @@ function wrap(e: unknown, op: string, kind: string, name: string): ClusterError 
   return new ClusterError(op, kind, name, e.code, reason, message);
 }
 
-/** 이름으로 한 개를 다루는 호출의 인자. */
-type NameQuery = { name: string; namespace: string };
+/** 이름으로 한 개를 다루는 호출의 인자. 삭제는 body(V1DeleteOptions)로 전제 조건을 더할 수 있다(WP-3016). */
+type NameQuery = { name: string; namespace: string; body?: { preconditions: { resourceVersion: string } } };
 
 /** 생성 API 호출의 마지막 options 인자 모양 — byKind 표가 읽기·삭제에도 signal 을 싣게 한다(WP-2409). */
 type CallOptions = { middleware: ObservableMiddleware[]; middlewareMergeStrategy: 'append' };
@@ -272,10 +276,12 @@ export class KubeCluster implements ClusterApi {
     }
   }
 
-  async delete(kind: ManagedKind, name: string, signal?: AbortSignal): Promise<void> {
+  async delete(kind: ManagedKind, name: string, signal?: AbortSignal, opts?: { resourceVersion?: string }): Promise<void> {
     signal?.throwIfAborted();
     try {
-      await this.byKind[kind].remove({ name, namespace: this.namespace }, callOptions(signal));
+      // resourceVersion 이 있을 때만 본문을 싣는다 — 없으면 예전처럼 본문 없는 삭제
+      const precondition = opts?.resourceVersion ? { body: { preconditions: { resourceVersion: opts.resourceVersion } } } : {};
+      await this.byKind[kind].remove({ name, namespace: this.namespace, ...precondition }, callOptions(signal));
     } catch (e) {
       if (isNotFound(e)) return;
       throw fail(e, signal, 'delete', kind, name);

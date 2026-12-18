@@ -120,6 +120,8 @@ export interface SweepPod {
   /** 종료 메시지가 `skip` — 폴더가 다른 위치의 것이라 지우지 않고 끝났다(SWEEP_SCRIPT). */
   skipped?: boolean;
   finishedAt?: Date;
+  /** 읽은 시점 Pod 의 resourceVersion — 지우기 전제 조건으로 써서 읽은 뒤 바뀐 Pod 를 지우지 않게 한다(WP-3016). */
+  resourceVersion?: string;
 }
 
 /** runner 라벨과 지정한 id 라벨이 모두 있는 리소스의 AI id — 아니면 null. */
@@ -174,6 +176,7 @@ function readSweepPod(id: number, pod: V1Pod): SweepPod {
     phase: sweepPhase(pod.status?.phase),
     deleting: Boolean(pod.metadata?.deletionTimestamp),
   };
+  if (pod.metadata?.resourceVersion) sweep.resourceVersion = pod.metadata.resourceVersion;
   const statuses = pod.status?.containerStatuses ?? [];
   const terminated = (statuses.find((s) => s.name === 'sweep') ?? statuses[0])?.state?.terminated;
   const message = terminated?.message?.trim();

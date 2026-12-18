@@ -1072,7 +1072,9 @@ export class Reconciler {
         case 'cancel':
           // 돌아온 AI 의 폴더는 지우면 안 된다 — 시작 전·끝난 정리 Pod 가 남았으면 그것부터 지운다(Running 인 정리 Pod 는 planLeftovers 가 wait 로 돌려 여기 오지 않는다 — 끊으면 반쯤 지운 폴더가 남는다)
           addTask(id, action.kind, async () => {
-            if (sweep && !sweep.deleting) await this.cluster.delete('Pod', sweepPodName(id), signal);
+            // 목록을 읽은 뒤 정리 Pod 가 Running(rm 시작)이 됐을 수 있다 — 목록 때의 resourceVersion 을 전제 조건으로 걸어 바뀌었으면 서버가 409 로
+            // 거절하게 한다(WP-3016). 거절되면 아래 ConfigMap 삭제까지 가지 않아 기록이 남고, 아래 공용 catch 가 다음 회차로 미룬다
+            if (sweep && !sweep.deleting) await this.cluster.delete('Pod', sweepPodName(id), signal, { resourceVersion: sweep.resourceVersion });
             await this.cluster.delete('ConfigMap', leftoverName(id), signal);
             this.log.info('작업 폴더 정리를 취소했습니다', { agentUserId: id });
             return undefined;
@@ -1139,6 +1141,12 @@ export class Reconciler {
         if (signal?.aborted) return undefined;
         // 취소·고아 정리 Pod 삭제가 실패하면 그 AI 는 이번 회차에 만들지 않는다(정리 Pod 가 아직 돌 수 있다). 재시도 힌트는 아래 held 한 곳에서만 낸다
         if ((task.kind === 'cancel' || task.kind === 'orphan') && desiredIds.has(task.id)) held.add(task.id);
+        // 취소의 전제 조건(목록 때 resourceVersion)이 어긋난 409 는 실패가 아니라 목록 뒤 정리 Pod 가 바뀐 것 — 끊으면 반쯤 지운 폴더가 남으니 기록을 둔 채
+        // 다음 회차에 새 목록으로 다시 판정한다(WP-3016). 경고 대신 알림 로그만 남긴다
+        if (task.kind === 'cancel' && e instanceof ClusterError && e.status === 409) {
+          this.log.info('정리 Pod 상태가 바뀌어 취소를 다음 회차로 미룹니다', { agentUserId: task.id });
+          return undefined;
+        }
         this.log.warn('작업 폴더 정리 실패 — 다음 조정 때 다시 합니다', { agentUserId: task.id, action: task.kind, error: errMessage(e) });
         return undefined;
       }

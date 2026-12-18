@@ -115,12 +115,16 @@ export class FakeCluster implements ClusterApi {
     this.objects.set(this.key(obj.kind ?? '', obj.metadata?.name ?? ''), structuredClone(obj));
   }
 
-  async delete(kind: ManagedKind, name: string, signal?: AbortSignal): Promise<void> {
+  async delete(kind: ManagedKind, name: string, signal?: AbortSignal, opts?: { resourceVersion?: string }): Promise<void> {
     await this.maybeHang('delete', signal); // WP-2409
     this.calls.push(`delete ${kind}/${name}`);
     const k = this.key(kind, name);
     const obj = this.objects.get(k);
     if (!obj) return;
+    // 실제 서버처럼 — 전제 조건의 resourceVersion 이 지금 객체와 다르면 지우지 않고 409(WP-3016)
+    if (opts?.resourceVersion !== undefined && obj.metadata?.resourceVersion !== opts.resourceVersion) {
+      throw new ClusterError('delete', kind, name, 409, 'Conflict', 'Precondition failed: resourceVersion');
+    }
     if ((kind === 'Pod' && !this.instantPodDelete) || (kind === 'PersistentVolumeClaim' && this.lingeringPvcDelete)) {
       obj.metadata = { ...obj.metadata, deletionTimestamp: new Date('2026-11-01T01:00:00Z') };
       return;
