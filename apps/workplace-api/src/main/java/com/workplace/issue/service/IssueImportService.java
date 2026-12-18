@@ -457,8 +457,15 @@ public class IssueImportService {
         return () -> historyRecorder.recordTypeChanged(actorId, issueId, from, to, at);
       }
       default -> {
-        // 단순 값 이력(상태·우선순위·제목·일정)은 (이전, 이후) 문자열 한 쌍으로 같은 방식으로 넣는다.
+        // 단순 값 이력(상태·우선순위·제목·일정)은 (이전, 이후) 문자열 한 쌍으로 같은 방식으로 넣는다. 상태 이력은 이후 상태 id 도 함께
+        // 남긴다(WP-2985).
         ValueChange v = valueChange(index, h, lookups.statuses());
+        if ("STATUS_CHANGED".equals(type)) {
+          Long toStatusId = h.toStatusId();
+          return () ->
+              historyRecorder.recordImportedStatusChanged(
+                  issueId, actorId, v.from(), v.to(), toStatusId, at);
+        }
         return () ->
             historyRecorder.recordImportedValue(issueId, actorId, type, v.from(), v.to(), at);
       }

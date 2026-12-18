@@ -78,8 +78,8 @@ public class IssueHistoryRepository {
   }
 
   /**
-   * 이력 한 건 INSERT 의 실제 구현 — actorLabel 은 행위자(actorId)가 없는 이력의 표시 이름(예: 「GitLab 연동」, WP-2343), null
-   * 이면 읽을 때 「시스템」으로 보인다. 다른 insert 오버로드는 모두 여기로 위임한다.
+   * 이력 한 건 INSERT(행위자 라벨 포함) — 실제 INSERT 는 insertRow 가 한다. actorLabel 은 행위자(actorId)가 없는 이력의 표시
+   * 이름(예: 「GitLab 연동」, WP-2343), null 이면 읽을 때 「시스템」으로 보인다.
    */
   public void insert(
       Long issueId,
@@ -89,6 +89,48 @@ public class IssueHistoryRepository {
       String fromValue,
       String toValue,
       OffsetDateTime createdAt) {
+    rejectStatusChanged(eventType);
+    insertRow(issueId, actorId, actorLabel, eventType, fromValue, toValue, null, createdAt);
+  }
+
+  /**
+   * 일반 INSERT 경로가 STATUS_CHANGED 를 남기지 못하게 막는다 — 이후 상태 id(to_status_id)가 빠진 행은 닫힘 판정(WP-2985)이 이름
+   * 폴백으로만 돼 상태 이름을 바꾸면 틀어진다. 상태 변경은 {@link #insertStatusChanged} 로만 남긴다.
+   */
+  private static void rejectStatusChanged(String eventType) {
+    if ("STATUS_CHANGED".equals(eventType)) {
+      throw new IllegalArgumentException("STATUS_CHANGED 이력은 insertStatusChanged 로 남긴다(상태 id 필요)");
+    }
+  }
+
+  /**
+   * 상태 변경(STATUS_CHANGED) 이력 한 건 INSERT — event_type 은 'STATUS_CHANGED' 로 고정한다. toStatusId 는 이후 상태
+   * id(WP-2985) 로, 상태 이름이 바뀌어도 닫힘 이력을 알아보게 한다(알 수 없으면 null — 옛 행처럼 이름으로 판정). actorLabel 은 행위자 없는
+   * 이력의 표시 이름, createdAt 이 null 이면 DB 기본값(지금)이다. 인자 개수가 같은 insert 오버로드와 뜻이 다른 자리를 헷갈리지 않도록 이름을 따로
+   * 둔다.
+   */
+  public void insertStatusChanged(
+      Long issueId,
+      Long actorId,
+      String actorLabel,
+      String fromValue,
+      String toValue,
+      Long toStatusId,
+      OffsetDateTime createdAt) {
+    insertRow(
+        issueId, actorId, actorLabel, "STATUS_CHANGED", fromValue, toValue, toStatusId, createdAt);
+  }
+
+  /** insert·insertStatusChanged 가 나눠 쓰는 실제 INSERT — toStatusId 는 STATUS_CHANGED 일 때만 채운다. */
+  private void insertRow(
+      Long issueId,
+      Long actorId,
+      String actorLabel,
+      String eventType,
+      String fromValue,
+      String toValue,
+      Long toStatusId,
+      OffsetDateTime createdAt) {
     var insert =
         dsl.insertInto(ISSUE_HISTORY)
             .set(ISSUE_HISTORY.ISSUE_ID, issueId)
@@ -96,7 +138,8 @@ public class IssueHistoryRepository {
             .set(ISSUE_HISTORY.ACTOR_LABEL, actorLabel)
             .set(ISSUE_HISTORY.EVENT_TYPE, eventType)
             .set(ISSUE_HISTORY.FROM_VALUE, fromValue)
-            .set(ISSUE_HISTORY.TO_VALUE, toValue);
+            .set(ISSUE_HISTORY.TO_VALUE, toValue)
+            .set(ISSUE_HISTORY.TO_STATUS_ID, toStatusId);
     if (createdAt != null) {
       insert = insert.set(ISSUE_HISTORY.CREATED_AT, createdAt);
     }
@@ -117,7 +160,7 @@ public class IssueHistoryRepository {
   /** 히스토리 한 건 INSERT(시각은 DB 기본값) — 일반 변경 기록용 편의 오버로드. */
   public void insert(
       Long issueId, Long actorId, String eventType, String fromValue, String toValue) {
-    insert(issueId, actorId, eventType, fromValue, toValue, null);
+    insert(issueId, actorId, null, eventType, fromValue, toValue, null);
   }
 
   /**
@@ -127,6 +170,7 @@ public class IssueHistoryRepository {
    */
   public void insertBatch(
       List<Long> issueIds, Long actorId, String eventType, String fromValue, String toValue) {
+    rejectStatusChanged(eventType);
     if (issueIds == null || issueIds.isEmpty()) return;
     dsl.insertInto(
             ISSUE_HISTORY,
@@ -153,6 +197,7 @@ public class IssueHistoryRepository {
    */
   public void insertRows(
       List<Long> issueIds, List<String> toValues, Long actorId, String eventType) {
+    rejectStatusChanged(eventType);
     // 두 배열 길이가 다르면 unnest 가 짧은 쪽을 NULL 로 채워 값 없는 이력이 남는다 — 부른 쪽 실수로 막는다.
     if (issueIds.size() != toValues.size())
       throw new IllegalArgumentException("issueIds 와 toValues 의 길이가 다르다");

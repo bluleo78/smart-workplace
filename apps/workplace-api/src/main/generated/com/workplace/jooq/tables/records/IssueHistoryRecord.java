@@ -150,6 +150,22 @@ public class IssueHistoryRecord extends UpdatableRecordImpl<IssueHistoryRecord> 
         return (String) get(8);
     }
 
+    /**
+     * Setter for <code>public.issue_history.to_status_id</code>. STATUS_CHANGED
+     * 이력의 이후 상태 id(WP-2985). NULL 이면 옛 행 — 이름 기반 판정으로 폴백
+     */
+    public void setToStatusId(Long value) {
+        set(9, value);
+    }
+
+    /**
+     * Getter for <code>public.issue_history.to_status_id</code>. STATUS_CHANGED
+     * 이력의 이후 상태 id(WP-2985). NULL 이면 옛 행 — 이름 기반 판정으로 폴백
+     */
+    public Long getToStatusId() {
+        return (Long) get(9);
+    }
+
     // -------------------------------------------------------------------------
     // Primary key information
     // -------------------------------------------------------------------------
@@ -173,7 +189,7 @@ public class IssueHistoryRecord extends UpdatableRecordImpl<IssueHistoryRecord> 
     /**
      * Create a detached, initialised IssueHistoryRecord
      */
-    public IssueHistoryRecord(Long id, Long issueId, Long actorId, String eventType, String fromValue, String toValue, OffsetDateTime createdAt, Long tenantId, String actorLabel) {
+    public IssueHistoryRecord(Long id, Long issueId, Long actorId, String eventType, String fromValue, String toValue, OffsetDateTime createdAt, Long tenantId, String actorLabel, Long toStatusId) {
         super(IssueHistory.ISSUE_HISTORY);
 
         setId(id);
@@ -185,6 +201,7 @@ public class IssueHistoryRecord extends UpdatableRecordImpl<IssueHistoryRecord> 
         setCreatedAt(createdAt);
         setTenantId(tenantId);
         setActorLabel(actorLabel);
+        setToStatusId(toStatusId);
         resetTouchedOnNotNull();
     }
 }

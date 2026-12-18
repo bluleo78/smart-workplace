@@ -125,7 +125,41 @@ class IssueHistoryRecorderTest {
 
     recorder().recordChanges(7L, before, after);
 
-    verify(repo).insert(99L, 7L, "STATUS_CHANGED", "TODO", "IN_PROGRESS");
+    verify(repo).insertStatusChanged(99L, 7L, null, "TODO", "IN_PROGRESS", null, null);
+    verifyNoMoreInteractions(repo);
+  }
+
+  @Test
+  void recordChanges_statusChange_writesStatusId() {
+    var before = row("T", "TODO", "MID", null);
+    var after =
+        new IssueRow(
+            99L,
+            1L,
+            1,
+            "T",
+            "body",
+            "IN_PROGRESS",
+            "MID",
+            null,
+            10L,
+            Instant.now(),
+            Instant.now(),
+            null,
+            1L,
+            null,
+            null,
+            null,
+            1,
+            null,
+            42L,
+            "진행 중",
+            null,
+            null);
+
+    recorder().recordChanges(7L, before, after);
+
+    verify(repo).insertStatusChanged(99L, 7L, null, "TODO", "진행 중", 42L, null);
     verifyNoMoreInteractions(repo);
   }
 

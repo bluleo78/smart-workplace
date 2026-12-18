@@ -41,8 +41,14 @@ public class IssueHistoryRecorder {
     // 바꿔도 이력은 당시 이름을 보여 준다. 예전 행의 범주 코드는 웹이 범주 라벨로 표시한다.
     if (!Objects.equals(before.statusId(), after.statusId())
         || !Objects.equals(before.status(), after.status())) {
-      historyRepository.insert(
-          before.id(), actorId, "STATUS_CHANGED", statusLabel(before), statusLabel(after));
+      historyRepository.insertStatusChanged(
+          before.id(),
+          actorId,
+          null,
+          statusLabel(before),
+          statusLabel(after),
+          after.statusId(),
+          null);
     }
     if (!Objects.equals(before.priority(), after.priority())) {
       historyRepository.insert(
@@ -516,11 +522,24 @@ public class IssueHistoryRecorder {
 
   /**
    * 단순 값 이력(상태·우선순위·제목·일정)을 원래 시각으로 기록 — 가져오기용. 일반 변경({@link #recordChanges})이 남기는 행과 같은 from/to
-   * 문자열을 넣는다.
+   * 문자열을 넣는다. 상태 변경(STATUS_CHANGED)은 상태 id 를 남겨야 하므로 받지 않는다 — {@link #recordImportedStatusChanged}
+   * 를 쓴다.
    */
   public void recordImportedValue(
       long issueId, long actorId, String eventType, String from, String to, OffsetDateTime at) {
+    if ("STATUS_CHANGED".equals(eventType)) {
+      throw new IllegalArgumentException("상태 변경 이력은 recordImportedStatusChanged 로 기록해야 합니다");
+    }
     historyRepository.insert(issueId, actorId, eventType, from, to, at);
+  }
+
+  /**
+   * 가져온 상태 변경(STATUS_CHANGED) 이력을 원래 시각으로 기록 — 이후 상태 id 도 함께 남겨(WP-2985) 가져온 뒤 상태 이름이 바뀌어도 닫힘 이력을
+   * 알아보게 한다. toStatusId 를 모르면 null.
+   */
+  public void recordImportedStatusChanged(
+      long issueId, long actorId, String from, String to, Long toStatusId, OffsetDateTime at) {
+    historyRepository.insertStatusChanged(issueId, actorId, null, from, to, toStatusId, at);
   }
 
   /** payload → JSON 문자열. 직렬화에 실패하면 빈 객체 {@code "{}"} — 이력 기록 실패가 본 작업을 막지 않게 한다. */

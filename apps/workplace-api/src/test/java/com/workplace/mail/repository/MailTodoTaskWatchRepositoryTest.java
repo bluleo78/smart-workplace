@@ -492,6 +492,128 @@ class MailTodoTaskWatchRepositoryTest extends IntegrationTestBase {
         .fetchOne(PROJECT_STATUS.NAME);
   }
 
+  /** 이슈 프로젝트의 해당 범주 첫 상태 id — 이력 TO_STATUS_ID 가 가리키는 값. */
+  private long firstStatusId(long issueId, String category) {
+    return dsl.select(PROJECT_STATUS.ID)
+        .from(PROJECT_STATUS)
+        .join(ISSUE)
+        .on(ISSUE.PROJECT_ID.eq(PROJECT_STATUS.PROJECT_ID))
+        .where(ISSUE.ID.eq(issueId))
+        .and(PROJECT_STATUS.CATEGORY.eq(category))
+        .orderBy(PROJECT_STATUS.POSITION, PROJECT_STATUS.ID)
+        .limit(1)
+        .fetchOne(PROJECT_STATUS.ID);
+  }
+
+  private String statusName(long statusId) {
+    return dsl.select(PROJECT_STATUS.NAME)
+        .from(PROJECT_STATUS)
+        .where(PROJECT_STATUS.ID.eq(statusId))
+        .fetchOne(PROJECT_STATUS.NAME);
+  }
+
+  private void renameStatus(long statusId, String name) {
+    dsl.update(PROJECT_STATUS)
+        .set(PROJECT_STATUS.NAME, name)
+        .where(PROJECT_STATUS.ID.eq(statusId))
+        .execute();
+  }
+
+  /** 표시한 뒤 이슈를 닫은 상태까지 만든다(WP-2985) — 이력은 호출자가 {@link #historyThenReopen} 으로 잇는다. */
+  private Seed markedAndClosed() {
+    Seed s = seed("MY_TASK");
+    long m = mail(s.box(), s.box().folderId(), s.thread(), 2, "b@x.com");
+    repo.markLikelyDone(s.suggestionId(), "DONE", m, "끝", false);
+    closeIssue(s.issue().issueId());
+    return s;
+  }
+
+  /** 표시 뒤(+1h) 상태 변경 이력을 넣고 이슈를 다시 연다. TO_VALUE·TO_STATUS_ID 는 호출자가 정한다. */
+  private void historyThenReopen(Seed s, String toValue, Long toStatusId) {
+    dsl.insertInto(ISSUE_HISTORY)
+        .set(ISSUE_HISTORY.ISSUE_ID, s.issue().issueId())
+        .set(ISSUE_HISTORY.ACTOR_ID, s.box().userId())
+        .set(ISSUE_HISTORY.EVENT_TYPE, "STATUS_CHANGED")
+        .set(ISSUE_HISTORY.TO_VALUE, toValue)
+        .set(ISSUE_HISTORY.TO_STATUS_ID, toStatusId)
+        .set(ISSUE_HISTORY.CREATED_AT, OffsetDateTime.now().plusHours(1))
+        .execute();
+    dsl.update(ISSUE)
+        .set(ISSUE.STATUS, "TODO")
+        .set(ISSUE.STATUS_ID, TestFixtures.defaultStatusId(ISSUE.PROJECT_ID, "TODO"))
+        .where(ISSUE.ID.eq(s.issue().issueId()))
+        .execute();
+  }
+
+  private boolean listedInDone(Seed s) {
+    return repo.list(s.box().userId(), "DONE").stream().anyMatch(r -> r.id() == s.suggestionId());
+  }
+
+  /** 닫힌 상태 id 로 남긴 이력은 그 뒤 완료 상태 이름을 바꿔도 닫힘으로 알아본다(WP-2985). */
+  @Test
+  void likelyDoneFresh_closedByStatusIdThenRenamed_isStale() {
+    Seed s = markedAndClosed();
+    long doneId = firstStatusId(s.issue().issueId(), "DONE");
+    historyThenReopen(s, statusName(doneId), doneId);
+    renameStatus(doneId, "끝");
+
+    assertThat(listedInDone(s)).isFalse();
+  }
+
+  /** 열린 상태 id 로 간 이력은, 그 옛 이름을 나중에 완료 상태가 갖게 돼도 닫힘이 아니다. */
+  @Test
+  void likelyDoneFresh_openStatusIdLaterNamedLikeDone_staysFresh() {
+    Seed s = markedAndClosed();
+    long openId = firstStatusId(s.issue().issueId(), "IN_PROGRESS");
+    long doneId = firstStatusId(s.issue().issueId(), "DONE");
+    String openName = statusName(openId);
+    historyThenReopen(s, openName, openId);
+    renameStatus(openId, "진행");
+    renameStatus(doneId, openName);
+
+    assertThat(listedInDone(s)).isTrue();
+  }
+
+  /** 상태 id 가 없는 옛 이력은 이름으로 알아본다 — 닫힌 이름이면 낡음. */
+  @Test
+  void likelyDoneFresh_legacyClosedNameRow_isStale() {
+    Seed s = markedAndClosed();
+    String doneName = statusName(firstStatusId(s.issue().issueId(), "DONE"));
+    historyThenReopen(s, doneName, null);
+
+    assertThat(listedInDone(s)).isFalse();
+  }
+
+  /** 상태 id 가 없는 옛 이력의 이름이 앞뒤 공백·대소문자만 달라도 V405 백필과 같이 같은 이름으로 보아 낡음이다. */
+  @Test
+  void likelyDoneFresh_legacyNameDiffersBySpaces_isStale() {
+    Seed s = markedAndClosed();
+    String doneName = statusName(firstStatusId(s.issue().issueId(), "DONE"));
+    historyThenReopen(s, " " + doneName.toUpperCase() + " ", null);
+
+    assertThat(listedInDone(s)).isFalse();
+  }
+
+  /** 상태 id 가 없는 옛 이력이 열린 상태 이름이면 낡음이 아니다. */
+  @Test
+  void likelyDoneFresh_legacyOpenRow_staysFresh() {
+    Seed s = markedAndClosed();
+    String openName = statusName(firstStatusId(s.issue().issueId(), "IN_PROGRESS"));
+    historyThenReopen(s, openName, null);
+
+    assertThat(listedInDone(s)).isTrue();
+  }
+
+  /** 가리키던 상태가 지워진 이력은 이름으로 판정한다. */
+  @Test
+  void likelyDoneFresh_deletedStatus_fallsBackToName() {
+    Seed s = markedAndClosed();
+    long doneId = firstStatusId(s.issue().issueId(), "DONE");
+    historyThenReopen(s, statusName(doneId), doneId + 1_000_000);
+
+    assertThat(listedInDone(s)).isFalse();
+  }
+
   /** 표시 뒤 열린 범주 안의 변경(TODO→IN_PROGRESS)은 낡음이 아니다 — 목록에 보이고 정리 작업도 지우지 않는다. */
   @Test
   void openToOpenAfterMark_keepsLikelyDone() {

@@ -168,6 +168,9 @@ public class MailTodoSuggestionRepository {
   /** 「완료된 듯」 근거 메일 — 근거 메일 열기 링크용 계정 id 를 얻으려 조인한다. */
   private static final EmailMessage LIKELY_DONE_MSG = EMAIL_MESSAGE.as("ld_msg");
 
+  /** 닫힘으로 보는 상태 범주(완료·취소). */
+  private static final List<String> CLOSED_CATEGORIES = List.of("DONE", "CANCELED");
+
   /**
    * 「완료된 듯」 표시가 살아 있는가(WP-2395) — 표시가 있고 이슈(삭제 안 됨)가 아직 열려 있을 때. 이슈를 닫으면 표시는 보이지 않고, 닫힌 담은 일이라 담은 할
    * 일에도 보이지 않는다({@link #ACCEPTED_LISTED}). ISSUE 는 left join 이라 이슈가 없으면 false(NULL 이 아니게 ISSUE.ID 를
@@ -183,22 +186,40 @@ public class MailTodoSuggestionRepository {
 
   /**
    * 표시가 낡지 않았는가(WP-2395) — 표시한 뒤 그 이슈가 닫힌 적이 없을 때 참. 표시 뒤 이슈를 닫았다 다시 열면 옛 근거 메일의 표시는 현재 상태와 맞지 않으므로
-   * 보이지 않게 한다. 열린 범주 안의 변경(TODO→IN_PROGRESS 등)은 낡음이 아니다. 닫힘 판정: 이력 TO_VALUE 가 상태 이름(때로 범주 코드)이라
-   * DONE/CANCELED 코드이거나, 그 프로젝트 상태 중 이름이 같고 범주가 DONE/CANCELED 인 것. 이력과 같은 DB 시계로 비교한다. 이슈 id 는 쿼리의
-   * ISSUE 별칭을 따른다.
+   * 보이지 않게 한다. 열린 범주 안의 변경(TODO→IN_PROGRESS 등)은 낡음이 아니다. 닫힘 판정: 이력 TO_STATUS_ID 가 있고 그 상태가 있으면 그
+   * 범주가 DONE/CANCELED 인지로만 본다. id 가 NULL(옛 행)이거나 상태가 지워졌을 때만 TO_VALUE(상태 이름·때로 범주 코드)로 폴백하고, 이름은
+   * V405 백필과 같이 대소문자·앞뒤 공백을 무시해 맞춘다. 이력과 같은 DB 시계로 비교한다. 이슈 id 는 쿼리의 ISSUE 별칭을 따른다.
    */
   private static Condition likelyDoneFresh() {
-    Condition closedTarget =
-        ISSUE_HISTORY
-            .TO_VALUE
-            .in("DONE", "CANCELED")
-            .or(
+    // id 가 있고 그 상태가 살아 있으면 그 상태의 범주로만 본다 — 이름이 바뀌거나 겹쳐도 흔들리지 않는다(id 가 NULL 이면 어느 행과도 안 맞는다)
+    Condition closedById =
+        DSL.exists(
+            DSL.selectOne()
+                .from(PROJECT_STATUS)
+                .where(PROJECT_STATUS.ID.eq(ISSUE_HISTORY.TO_STATUS_ID))
+                .and(PROJECT_STATUS.CATEGORY.in(CLOSED_CATEGORIES)));
+    // id 가 없거나(옛 행) 그 상태가 지워진 경우만 TO_VALUE 로 본다: 범주 코드이거나 닫힌 범주 상태 이름.
+    // 이름 비교는 V405 백필과 같은 규칙(lower(btrim))이다.
+    Condition closedByName =
+        DSL.not(
                 DSL.exists(
                     DSL.selectOne()
                         .from(PROJECT_STATUS)
-                        .where(PROJECT_STATUS.PROJECT_ID.eq(ISSUE.PROJECT_ID))
-                        .and(PROJECT_STATUS.NAME.eq(ISSUE_HISTORY.TO_VALUE))
-                        .and(PROJECT_STATUS.CATEGORY.in("DONE", "CANCELED"))));
+                        .where(PROJECT_STATUS.ID.eq(ISSUE_HISTORY.TO_STATUS_ID))))
+            .and(
+                ISSUE_HISTORY
+                    .TO_VALUE
+                    .in(CLOSED_CATEGORIES)
+                    .or(
+                        DSL.exists(
+                            DSL.selectOne()
+                                .from(PROJECT_STATUS)
+                                .where(PROJECT_STATUS.PROJECT_ID.eq(ISSUE.PROJECT_ID))
+                                .and(
+                                    DSL.lower(DSL.trim(PROJECT_STATUS.NAME))
+                                        .eq(DSL.lower(DSL.trim(ISSUE_HISTORY.TO_VALUE))))
+                                .and(PROJECT_STATUS.CATEGORY.in(CLOSED_CATEGORIES)))));
+    Condition closedTarget = closedById.or(closedByName);
     return DSL.notExists(
         DSL.selectOne()
             .from(ISSUE_HISTORY)
