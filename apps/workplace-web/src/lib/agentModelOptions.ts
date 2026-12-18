@@ -9,7 +9,7 @@ import { apiErrorStatus } from './api-error'
 /**
  * 모델 목록 상태 — loading=조회 중, live=계정 목록을 받음, noAccount=AI 계정이 연결돼 있지 않음,
  * otherAccount=연결된 계정 종류가 이 방식의 계정과 다름(그 계정의 목록은 조회하지 않는다),
- * awaitingReport=로그인 계정(genia·chatgpt)인데 아직 AI 가 보고한 목록이 없음(WP-1297), failed=그 밖의 실패·빈 목록.
+ * awaitingReport=로그인 계정(genia·chatgpt·gemini)인데 아직 AI 가 보고한 목록이 없음(WP-1297), failed=그 밖의 실패·빈 목록.
  */
 export type ModelOptionsStatus = 'loading' | 'live' | 'noAccount' | 'otherAccount' | 'awaitingReport' | 'failed'
 
@@ -28,8 +28,8 @@ function hintOf(status: ModelOptionsStatus, account: CredentialProvider | null |
         ? `연결된 AI 계정이 이 실행 방식에 맞지 않아 기본 선택지를 보여 줍니다. ${accountLabel(account)} 계정을 연결하면 그 계정의 모델이 보입니다.`
         : '연결된 AI 계정이 이 실행 방식에 맞지 않아 기본 선택지를 보여 줍니다.'
     case 'awaitingReport':
-      // 로그인 계정은 서버가 목록을 조회할 수 없다 — Pod 안 프로그램이 보고해야 채워지므로 실패가 아니라 「켜면 보인다」로 안내한다.
-      return 'AI를 한 번 켜면 그 계정의 모델 목록이 보입니다.'
+      // 로그인 계정은 서버가 조회할 수 없어 기본 선택지를 먼저 보이고, Pod 보고가 오면 그 목록으로 바뀐다 — 실패가 아니라 「켜면 바뀐다」로 안내한다.
+      return '기본 모델 목록을 보여 줍니다. AI를 켜면 이 계정이 실제로 쓸 수 있는 목록으로 바뀝니다.'
     case 'failed':
       return '계정의 모델 목록을 불러오지 못해 기본 선택지를 보여 줍니다.'
   }
@@ -63,6 +63,7 @@ export interface AgentModelsQuery {
  * 1. 연결된 계정 종류가 템플릿 계정과 같고(그때만 조회한다) 목록이 비어 있지 않을 때만 실시간 목록을 쓴다 — 방식을 바꾸는 중이라 다른 계정이
  *    연결돼 있으면 조회하지 않고 otherAccount 로 알린다. 로그인 계정이 주는 빈 목록도 쓰지 않고 「AI 를 켜면 보입니다」(awaitingReport)로 알린다.
  * 2. 정적 선택지(별칭 「Opus(최신)」 등)를 맨 앞에, 이어 실시간 목록을 두고 value 가 겹치면 앞의 것만 남긴다(WP-1405 Q1 → A).
+ *    다만 로그인 계정(genia·chatgpt·gemini)은 보고 목록이 오면 정적 선택지 대신 보고 목록만 쓴다(WP-3013) — 정적 선택지는 보고 전 기본 목록이다.
  * 3. 저장값이 선택지에 없으면 맨 앞에 그대로 덧붙인다 — 트리거가 빈칸이 되지 않게(서버 withSavedModel 과 같은 규칙).
  *
  * 서버가 안에서 정적 Anthropic 목록으로 폴백한 200 은 화면이 구분할 수 없다 — 그 목록도 계정이 쓸 수 있는 실제 id 라 live 로 둔다.
@@ -83,9 +84,12 @@ export function modelFieldOptions({
   const status = statusOf(account, credential, query)
   const live: AgentTemplateOption[] =
     status === 'live' ? (query.data?.models ?? []).map((m) => ({ value: m.id, label: m.label })) : []
+  // 로그인 계정(WP-3013)의 보고 목록은 그 계정이 실제로 쓸 수 있는 전부다 — 정적 선택지(유료 등급 기준 기본 목록)를 남기면 못 쓰는 모델을
+  // 고를 수 있으므로 보고가 오면 보고 목록으로 바꾼다. 별칭이 있는 서버 조회 계정(Claude 등)은 지금처럼 정적 선택지 뒤에 붙인다.
+  const replacesStatic = status === 'live' && query.data != null && isLoginProvider(query.data.provider)
   const options: AgentTemplateOption[] = []
   const seen = new Set<string>()
-  for (const o of [...field.options, ...live]) {
+  for (const o of replacesStatic ? live : [...field.options, ...live]) {
     if (seen.has(o.value)) continue
     seen.add(o.value)
     options.push(o)

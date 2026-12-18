@@ -154,7 +154,8 @@ COPY --chown=1001:1001 apps/workplace-agent-genia-code/skills/ /home/agent/.agen
 
 # Antigravity CLI(agy) — 고정 버전·sha512(구글 매니페스트 https://antigravity-cli-auto-updater-974169037036.us-central1.run.app/manifests/linux_amd64.json 의 값).
 # 버전을 올리면 AGY_VERSION·AGY_BUILD·AGY_SHA512 를 함께 바꾸고, 구동기(plugins/genia-works/antigravity)의 인자와 엔트리포인트의 `agy login --status`·`agy models`
-# 출력 규칙이 그대로 먹는지 확인한다(apps/workplace-agent-antigravity/README.md). 플러그인 받기 뒤에 두어 버전만 올릴 때 그 단계를 다시 하지 않는다.
+# 출력 규칙이 그대로 먹는지 확인한다(apps/workplace-agent-antigravity/README.md).
+# `agent-templates/antigravity.yaml` 의 모델 기본 선택지(model.options)도 새 버전의 `agy models` 로 다시 확인한다. 플러그인 받기 뒤에 두어 버전만 올릴 때 그 단계를 다시 하지 않는다.
 # tarball 맨 위에 실행 파일 `antigravity` 하나가 있다 — /opt/antigravity 에 풀고 /usr/local/bin 에 antigravity·agy 로 건다. 받은 파일은 sha512 로 확인한다.
 # 전역 설치라 root 로 하고, agy 가 agent 홈에 root 소유 파일을 남기지 않게 HOME 을 /root 로 둔다. 자동 업데이트는 끈다(고정 버전 — 아래 ENV).
 USER root
