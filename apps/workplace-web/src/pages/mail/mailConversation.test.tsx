@@ -621,3 +621,36 @@ test('펼친 대화의 하위 메일을 상세 ⋯ 로 보관하면 대표 행 �
     expect(document.activeElement).toBe(open)
   })
 })
+
+// WP-3019 리뷰 후속 — 대화 대표 한 통만 보관하면 같은 대화의 다른 메일이 남아 묶음 행이 새 대표로 다시 나타난다.
+// 다음 행으로 건너뛰면 묶음 자리를 지나치므로 목록 영역으로 보낸다(새 대표 id 는 다시 받기 전에는 모른다).
+test('펼친 대화에서 연 대표 메일을 상세 ⋯ 로 보관하면 다음 행이 아니라 목록 영역이 초점을 받는다', async () => {
+  // 앞 테스트가 실행 취소 대기열에 남긴 옮기기가 이 목록의 행을 숨기지 않게 비운다.
+  resetMailMoveQueueForTest()
+  const next = summary({ id: 9, subject: '다음 메일', folderId: INBOX_FOLDER })
+  const list = record('get', LIST, ({ url }) => HttpResponse.json(url.searchParams.get('view') === 'conversation' ? [rep(), next] : []))
+  const move = http.post('/api/v1/mail/accounts/1/messages/move', () => HttpResponse.json({ results: [] }))
+  const { user } = renderMail('/mail/1', { handlers: [list.handler, conversationApi().handler, settings('CONVERSATION').handler, anyDetail, move, ...archiveAndCounts] })
+  await user.click(await screen.findByTestId('mail-conv-toggle-3'))
+  const children = await screen.findByTestId('mail-conv-children-3')
+  // 펼친 목록 속 대표 메일 사본(mail-row-conv-3)을 눌러 연다.
+  await user.click(await within(children).findByTestId('mail-row-conv-3'))
+  await waitFor(() => expect(screen.getByTestId('mail-more')).toBeInTheDocument())
+  await user.click(within(await openMailMore(user)).getByTestId('mail-archive'))
+  await waitFor(() => expect(document.activeElement).toBe(screen.getByTestId('mail-list-scroll')))
+  expect(document.activeElement).not.toBe(screen.queryByTestId('mail-row-open-9'))
+})
+
+// 리뷰 후속(/code-review): 이 메일함에 대표 한 통뿐인 대화(다른 메일은 보낸편지함 회신)는 보관하면 묶음 행도 사라진다 — 지금처럼 다음 행으로.
+test('이 메일함 메일이 대표 하나뿐인 대화의 대표를 보관하면 다음 행이 초점을 받는다', async () => {
+  // 앞 테스트가 실행 취소 대기열에 남긴 옮기기(같은 id 3)가 이 목록의 행을 숨기지 않게 비운다.
+  resetMailMoveQueueForTest()
+  const solo = conversationSummary({ id: 3, subject: '견적 요청', receivedAt: '2026-06-03T03:00:00Z', conversation: { messageCount: 2, participants: [], unread: false, folderMessageIds: [3] } })
+  const next = summary({ id: 9, subject: '다음 메일', folderId: INBOX_FOLDER })
+  const list = record('get', LIST, ({ url }) => HttpResponse.json(url.searchParams.get('view') === 'conversation' ? [solo, next] : []))
+  const move = http.post('/api/v1/mail/accounts/1/messages/move', () => HttpResponse.json({ results: [] }))
+  const { user } = renderMail('/mail/1?messageId=3', { handlers: [list.handler, conversationApi().handler, settings('CONVERSATION').handler, anyDetail, move, ...archiveAndCounts] })
+  await screen.findByTestId('mail-more')
+  await user.click(within(await openMailMore(user)).getByTestId('mail-archive'))
+  await waitFor(() => expect(document.activeElement).toBe(screen.getByTestId('mail-row-open-9')))
+})

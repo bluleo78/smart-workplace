@@ -172,4 +172,29 @@ describe('useHistoryParam — close 가 닫기 전이를 일으켰는지 돌려�
       expect(result.current.location.search).toBe('?messageId=7')
     })
   })
+
+  // 리뷰 후속: URL 에 키가 이미 없으면 닫을 것이 없다 — 늦게 온 응답이 낡은 상세를 닫으려 해도 초점 예약이 생기지 않게 false.
+  test('이미 닫힌 상태에서 닫으면 false 이고, 뒤이은 열기·닫기는 그대로 된다', async () => {
+    window.history.replaceState(null, '', '/mail/1')
+    const { result } = renderHook(
+      () => ({ param: useHistoryParam('messageId'), location: useLocation() }),
+      { wrapper: ({ children }: { children: ReactNode }) => <BrowserRouter>{children}</BrowserRouter> },
+    )
+    let closed: boolean | undefined
+    act(() => {
+      closed = result.current.param.close()
+    })
+    expect(closed).toBe(false)
+    expect(result.current.location.search).toBe('')
+    // 무동작 닫기가 이 위치의 가드를 잡지 않았는지 — 열고 닫으면 정상 전이다.
+    act(() => {
+      result.current.param.open('7')
+    })
+    await waitFor(() => expect(result.current.param.value).toBe('7'))
+    act(() => {
+      closed = result.current.param.close()
+    })
+    expect(closed).toBe(true)
+    await waitFor(() => expect(result.current.param.value).toBeNull())
+  })
 })

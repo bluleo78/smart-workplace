@@ -1556,10 +1556,15 @@ function MailInbox() {
    */
   // 예약이 속한 보기 — view.key 는 상세를 닫을 때 분류 탭이 붙으며 바뀌므로 계정·검색·메일함에 보기 키(분류 탭은 하나로, 폴더·별표 등은 구분)를 더한다. WP-3019
   const closeFocusKey = `${accountId ?? ''}|${search}|${folderParam}|${closeFocusViewKey(view)}`
-  const focusAfterDetailClose = (order: readonly number[], closedId: number, removed: boolean) => {
+  const focusAfterDetailClose = (order: readonly number[], closedId: number, removed: boolean, bundleStays = false) => {
     // 펼친 대화의 하위 메일은 order 에 없어 이웃을 못 찾는다 — 그 대화 대표 행(order 에 있을 때)으로 이어 준다. WP-3019
     const viaConv = !order.includes(closedId) && childOrigin?.childId === closedId && order.includes(childOrigin.convId)
-    const rowId = viaConv ? pickCloseFocusRowId(order, childOrigin.convId, false) : pickCloseFocusRowId(order, closedId, removed)
+    // WP-3019 리뷰 후속: 대화 대표 한 통만 옮겨 다른 메일이 남으면 묶음 행은 새 대표 id 로 다시 나타난다 — 아직 모르는 id 라
+    // 다음 행으로 건너뛰지 않고 목록 영역(null)으로 보낸다(묶음 행 자리를 지나쳐 엉뚱한 메일로 가지 않게).
+    let rowId: number | null
+    if (bundleStays) rowId = null
+    else if (viaConv) rowId = pickCloseFocusRowId(order, childOrigin.convId, false)
+    else rowId = pickCloseFocusRowId(order, closedId, removed)
     setCloseFocus({ rowId, closedId, key: closeFocusKey })
   }
   // 낡은 예약은 버린다(렌더 중 상태 맞추기 — 이 파일의 kept·selState 와 같은 패턴): 닫혔다가 어떤 메일이든 다시 열렸을 때,
@@ -1940,7 +1945,11 @@ function MailInbox() {
       if (selectedId != null && ids.includes(selectedId)) {
         // WP-3019 함께 옮겨 사라질 다른 메일(선택 막대로 고른 이웃)은 받을 행에서 뺀다.
         const moving = new Set(ids)
-        if (mailParam.close()) focusAfterDetailClose(visibleOrder.filter((id) => id === selectedId || !moving.has(id)), selectedId, true)
+        // WP-3019 리뷰 후속: 열린 메일이 묶음 행의 대표이고, 그 대화의 이 메일함 메일(folderMessageIds — 다른 메일함 회신은 빼고) 중
+        // 옮기지 않는 메일이 남으면 묶음 행이 다른 대표로 다시 나타난다. 선택 막대로 함께 옮긴 다른 메일은 대화 밖이라 세지 않는다.
+        const openedRow = findRow(selectedId)
+        const bundleStays = !!openedRow && grouping && isConversationRow(openedRow) && expandRow(openedRow).ids.some((id) => !moving.has(id))
+        if (mailParam.close()) focusAfterDetailClose(visibleOrder.filter((id) => id === selectedId || !moving.has(id)), selectedId, true, bundleStays)
       }
       dropKept(ids)
     }
