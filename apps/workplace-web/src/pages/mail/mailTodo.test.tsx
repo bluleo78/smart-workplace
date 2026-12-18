@@ -101,7 +101,7 @@ test('「할 일 아님」 — dismiss 1회 요청, 다시 받은 목록에서 �
   await user.click(screen.getByTestId('mail-todo-dismiss-2'))
   await waitFor(() => expect(screen.queryByTestId('mail-todo-card-2')).not.toBeInTheDocument())
   expect(dismissed).toBe(1)
-  expect(await screen.findByText('할 일 아님으로 옮겼어요')).toBeInTheDocument()
+  expect(await screen.findByText('할 일 아님으로 옮겼습니다')).toBeInTheDocument()
   expect(screen.getByTestId('mail-todo-card-1')).toBeInTheDocument()
 })
 
@@ -127,7 +127,7 @@ test('「할 일 아님」을 두 카드에 연달아 눌러 앞 요청만 실�
   await waitFor(() => expect(screen.getByTestId('mail-todo-dismiss-1')).toBeDisabled())
   expect(screen.getByTestId('mail-todo-accept-1')).toBeDisabled()
   await user.click(screen.getByTestId('mail-todo-dismiss-2'))
-  await screen.findByText('할 일 아님으로 옮겼어요')
+  await screen.findByText('할 일 아님으로 옮겼습니다')
   releaseFirst()
   await waitFor(() => expect(screen.getByTestId('mail-todo-dismiss-1')).toBeEnabled())
   expect(screen.getByTestId('mail-todo-accept-1')).toBeEnabled()
@@ -166,16 +166,16 @@ test('「이미 완료」 — complete 1회 요청, 카드가 빠지고 토스�
   await screen.findByTestId('mail-todo-card-2')
   await user.click(screen.getByTestId('mail-todo-complete-2'))
   await waitFor(() => expect(screen.queryByTestId('mail-todo-card-2')).not.toBeInTheDocument())
-  expect(await screen.findByText('완료로 옮겼어요')).toBeInTheDocument()
+  expect(await screen.findByText('완료로 옮겼습니다')).toBeInTheDocument()
   expect(calls).toEqual(['complete 2'])
 
   await user.click(await screen.findByRole('button', { name: '되돌리기' }))
-  expect(await screen.findByText('제안으로 되돌렸어요')).toBeInTheDocument()
+  expect(await screen.findByText('제안으로 되돌렸습니다')).toBeInTheDocument()
   expect(calls).toEqual(['complete 2', 'reopen 2'])
   expect(await screen.findByTestId('mail-todo-card-2')).toBeInTheDocument()
 })
 
-test('reopen 응답이 ACCEPTED 면 「담은 할 일로 옮겼어요」 토스트', async () => {
+test('reopen 응답이 ACCEPTED 면 「담은 할 일로 옮겼습니다」 토스트', async () => {
   const { user } = renderScreen(<MailTodoPage />, {
     path: '/mail/1?folder=todos',
     handlers: [
@@ -187,7 +187,7 @@ test('reopen 응답이 ACCEPTED 면 「담은 할 일로 옮겼어요」 토스�
   await screen.findByTestId('mail-todo-card-1')
   await user.click(screen.getByTestId('mail-todo-complete-1'))
   await user.click(await screen.findByRole('button', { name: '되돌리기' }))
-  expect(await screen.findByText('담은 할 일로 옮겼어요')).toBeInTheDocument()
+  expect(await screen.findByText('담은 할 일로 옮겼습니다')).toBeInTheDocument()
 })
 
 test('「이미 완료」 요청 중에는 그 카드 단추가 모두 비활성이고 끝나면 다시 켜진다', async () => {
@@ -984,7 +984,7 @@ test('완료 탭 — 직접 완료만 있으면 「확인할 것」 제목은 �
   expect(screen.queryByTestId('mail-todo-done-head')).not.toBeInTheDocument()
 })
 
-test('완료 탭 — 직접 완료 카드 「되돌리기」는 reopen 을 1회 부르고 응답이 ACCEPTED 면 「담은 할 일로 옮겼어요」', async () => {
+test('완료 탭 — 직접 완료 카드 「되돌리기」는 reopen 을 1회 부르고 응답이 ACCEPTED 면 「담은 할 일로 옮겼습니다」', async () => {
   const calls: string[] = []
   const { user } = renderScreen(<MailTodoPage />, {
     path: '/mail/1?folder=todos&tab=done',
@@ -997,7 +997,7 @@ test('완료 탭 — 직접 완료 카드 「되돌리기」는 reopen 을 1회 
     ],
   })
   await user.click(await screen.findByTestId('mail-todo-reopen-21'))
-  expect(await screen.findByText('담은 할 일로 옮겼어요')).toBeInTheDocument()
+  expect(await screen.findByText('담은 할 일로 옮겼습니다')).toBeInTheDocument()
   expect(calls).toEqual(['reopen 21'])
 })
 
@@ -1017,7 +1017,7 @@ test('완료 탭 — 직접 완료 카드 「되돌리기」 요청 중에는 �
   await user.click(await screen.findByTestId('mail-todo-reopen-21'))
   await waitFor(() => expect(screen.getByTestId('mail-todo-reopen-21')).toBeDisabled())
   release()
-  expect(await screen.findByText('제안으로 되돌렸어요')).toBeInTheDocument()
+  expect(await screen.findByText('제안으로 되돌렸습니다')).toBeInTheDocument()
 })
 
 test('담기 — 「완료로 담기」 체크박스는 담당 뒤·근거 앞에 설명과 함께 있고, 켜면 단추 이름이 「완료로 담기」, body 에 done: true, 토스트 「P1-9 를 완료로 담았습니다」', async () => {

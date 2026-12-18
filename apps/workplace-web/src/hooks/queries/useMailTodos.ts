@@ -197,10 +197,10 @@ export function useDismissMailTodo() {
     mutationFn: (id: number) => dismissMailTodo(id),
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: mailTodoKeys.all });
-      toast.success('할 일 아님으로 옮겼어요');
+      toast.success('할 일 아님으로 옮겼습니다');
     },
     onError: (e) => {
-      handleApiError(e, '할 일 아님으로 옮기지 못했어요');
+      handleApiError(e, '할 일 아님으로 옮기지 못했습니다');
       if (isStaleMailTodoError(e)) qc.invalidateQueries({ queryKey: mailTodoKeys.all });
     },
   });
@@ -221,12 +221,12 @@ export function useDismissingMailTodoIds(): ReadonlySet<number> {
 /** 되돌리기 성공 처리 — 목록을 다시 받고, 돌아간 곳(응답 status)에 맞춰 토스트를 띄운다. 서버가 이슈 상태를 건드리지 않으므로 이슈 캐시는 두고 목록만 받는다. */
 function onReopenSuccess(qc: QueryClient, { status }: { status: string }) {
   qc.invalidateQueries({ queryKey: mailTodoKeys.all });
-  toast.success(status === 'SUGGESTED' ? '제안으로 되돌렸어요' : '담은 할 일로 옮겼어요');
+  toast.success(status === 'SUGGESTED' ? '제안으로 되돌렸습니다' : '담은 할 일로 옮겼습니다');
 }
 
 /** 되돌리기 실패 처리 — 오류 토스트를 띄우고, 이미 바뀐(409·404) 건이면 낡은 목록을 다시 받는다. */
 function onReopenError(qc: QueryClient, e: unknown) {
-  handleApiError(e, '되돌리지 못했어요');
+  handleApiError(e, '되돌리지 못했습니다');
   if (isStaleMailTodoError(e)) qc.invalidateQueries({ queryKey: mailTodoKeys.all });
 }
 
@@ -256,7 +256,7 @@ export function useCompleteMailTodo() {
     mutationFn: (id: number) => completeMailTodo(id),
     onSuccess: (_data, id) => {
       qc.invalidateQueries({ queryKey: mailTodoKeys.all });
-      toast('완료로 옮겼어요', {
+      toast('완료로 옮겼습니다', {
         action: {
           label: '되돌리기',
           onClick: () =>
@@ -268,7 +268,7 @@ export function useCompleteMailTodo() {
       });
     },
     onError: (e) => {
-      handleApiError(e, '완료로 옮기지 못했어요');
+      handleApiError(e, '완료로 옮기지 못했습니다');
       if (isStaleMailTodoError(e)) qc.invalidateQueries({ queryKey: mailTodoKeys.all });
     },
   });
