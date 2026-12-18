@@ -31,7 +31,7 @@ function drag(source: HTMLElement, target: HTMLElement, { dx = 20, dy = 0, up = 
   fireEvent.pointerMove(source, at(100 + dx, 100 + dy))
   if (!up) return
   fireEvent.pointerUp(source, at(100 + dx, 100 + dy))
-  fireEvent.click(source)
+  fireEvent.click(source, { detail: 1 })
 }
 
 // 6/10(수) 10:00~11:00 KST 회의 — 설명·장소·색·알림까지 채워 바디에 그대로 실리는지 본다.
@@ -56,7 +56,7 @@ describe('월 보기에서 다른 날로 끌기', () => {
     drag(chip, target, { up: false })
     expect(within(target).getByTestId('calendar-move-preview')).toHaveTextContent('팀 회의')
     fireEvent.pointerUp(chip, { pointerId: 1, pointerType: 'mouse', clientX: 120, clientY: 100 })
-    fireEvent.click(chip)
+    fireEvent.click(chip, { detail: 1 })
 
     await waitFor(() => expect(requests.patches).toHaveLength(1))
     const { url, body } = requests.patches[0]
@@ -166,7 +166,7 @@ describe('주 보기 시간 그리드에서 끌기', () => {
     drag(block, thursday, { dx: 0, dy: 48, up: false })
     expect(within(thursday).getByTestId('calendar-move-preview')).toHaveTextContent('11:00 – 12:00 팀 회의')
     fireEvent.pointerUp(block, { pointerId: 1, pointerType: 'mouse', clientX: 100, clientY: 148 })
-    fireEvent.click(block)
+    fireEvent.click(block, { detail: 1 })
 
     await waitFor(() => expect(requests.patches).toHaveLength(1))
     expect(requests.patches[0].body).toMatchObject({
@@ -199,7 +199,7 @@ describe('주 보기 시간 그리드에서 끌기', () => {
     drag(block, monday, { dx: 0, dy: 48, up: false })
     expect(within(monday).getByTestId('calendar-move-preview')).toHaveTextContent('11:00 – 12:00 팀 회의')
     fireEvent.pointerUp(block, { pointerId: 1, pointerType: 'mouse', clientX: 100, clientY: 148 })
-    fireEvent.click(block)
+    fireEvent.click(block, { detail: 1 })
 
     await waitFor(() => expect(requests.patches).toHaveLength(1))
     expect(requests.patches[0].body).toMatchObject({
@@ -230,7 +230,7 @@ describe('주 보기 시간 그리드에서 끌기', () => {
     drag(handle, screen.getAllByTestId('calendar-day-column')[3], { dx: 2, dy: 48, up: false })
     expect(screen.getByTestId('calendar-move-preview')).toHaveTextContent('10:00 – 12:00 팀 회의')
     fireEvent.pointerUp(handle, { pointerId: 1, pointerType: 'mouse', clientX: 102, clientY: 148 })
-    fireEvent.click(handle)
+    fireEvent.click(handle, { detail: 1 })
     await waitFor(() => expect(requests.patches).toHaveLength(1))
     expect(requests.patches[0].body).toMatchObject({ startsAt: '2026-06-10T01:00:00.000Z', endsAt: '2026-06-10T03:00:00.000Z' })
     expect(screen.queryByTestId('calendar-event-dialog')).not.toBeInTheDocument()
@@ -318,7 +318,7 @@ describe('옮길 수 없는 일정', () => {
     expect(screen.queryByTestId('calendar-move-preview')).not.toBeInTheDocument()
     const chip = screen.getByTestId('calendar-event-1')
     fireEvent.pointerUp(chip, { pointerId: 1, pointerType: 'mouse' })
-    fireEvent.click(chip)
+    fireEvent.click(chip, { detail: 1 })
     expect(await screen.findByTestId('calendar-event-dialog')).toBeInTheDocument()
     expect(requests.patches).toHaveLength(0)
   })

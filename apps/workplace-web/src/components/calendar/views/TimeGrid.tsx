@@ -20,7 +20,7 @@ import type { CalendarEvent, IssueDueMarker } from '@/types/calendar'
 
 import { allDayBarShapeClass, type AllDayClip, barLanesOnDay, layoutAllDayBars, previewLayoutFor } from './allDayBars'
 import { ALL_DAY_MAX_ROWS, capAllDay } from './allDayCap'
-import { eventKey } from './eventKey'
+import { eventKey, eventKeyAttr } from './eventKey'
 import { MoreEvents } from './MoreEvents'
 import { MovePreviewChip } from './MovePreviewChip'
 import { isMovingEvent, useEventMoveDrag } from './useEventMoveDrag'
@@ -288,6 +288,7 @@ export function TimeGrid({
                   <button
                     key={eventKey(e)}
                     data-testid={`calendar-event-${eventKey(e)}`}
+                    {...eventKeyAttr(e)}
                     data-continues-before={bar.continuesBefore ? 'true' : undefined}
                     data-continues-after={bar.continuesAfter ? 'true' : undefined}
                     title={e.title}
@@ -299,10 +300,7 @@ export function TimeGrid({
                       const pressed = Math.min(Math.max(col - bar.start, 0), bar.span - 1)
                       move.bind(e, days[bar.start + pressed], 'day').onPointerDown(ev)
                     }}
-                    onClick={() => {
-                      if (move.consumeClick()) return
-                      onSelectEvent(e)
-                    }}
+                    onClick={() => onSelectEvent(e)}
                     className={`pointer-events-auto select-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset ${allDayBarShapeClass(bar)} ${resolvePalette(eventDisplayColor(e)).chipClass} ${declined || isMovingEvent(move.preview, e) ? 'opacity-50' : ''}`}
                   >
                     <AllDayBarContent bar={bar} srHints>
@@ -373,10 +371,7 @@ export function TimeGrid({
                     // 말줄임으로 잘린 긴 제목을 호버로 끝까지 읽게 한다(WP-2744).
                     title={e.title}
                     {...move.bind(e, day, 'day')}
-                    onClick={() => {
-                      if (move.consumeClick()) return
-                      onSelectEvent(e)
-                    }}
+                    onClick={() => onSelectEvent(e)}
                     className={`box-border h-5 w-full text-left text-xs px-1 py-0 rounded ${resolvePalette(eventDisplayColor(e)).chipClass} truncate ${isDeclinedByMe(e) || isMovingEvent(move.preview, e) ? 'opacity-50' : ''}`}
                   >
                     <ExtraTagDots event={e} />
@@ -513,8 +508,6 @@ export function TimeGrid({
                         suppressClickRef.current = false
                         return
                       }
-                      // 일정을 끌어 옮긴 직후 칸으로 온 click 이면 새 일정을 열지 않는다(WP-1328).
-                      if (move.consumeClick()) return
                       createAtHour()
                     }}
                   />
@@ -558,8 +551,6 @@ export function TimeGrid({
                     {...move.bind(e, day, 'grid')}
                     onClick={(ev) => {
                       ev.stopPropagation()
-                      // 끌어 옮긴 직후의 click 이면 일정을 열지 않는다(WP-1328).
-                      if (move.consumeClick()) return
                       onSelectEvent(e)
                     }}
                     className={`text-xs text-left rounded ${resolvePalette(eventDisplayColor(e)).chipClass} overflow-hidden ${declined || isMovingEvent(move.preview, e) ? 'opacity-50' : ''}`}

@@ -160,8 +160,6 @@ export const MonthView = memo(function MonthView({
                     onClick={() => {
                       // 마우스로 눌러도 그 칸이 로빙 초점 칸이 되어 다음 Tab 진입이 그 칸으로 간다.
                       setFocusIndex(idx)
-                      // 일정을 끌어 옮긴 직후 칸으로 온 click 이면 새 일정을 열지 않는다(WP-1328).
-                      if (move.consumeClick()) return
                       onCreateAt(day)
                     }}
                     onKeyDown={(ev) => {
@@ -224,11 +222,7 @@ export const MonthView = memo(function MonthView({
                         testId={`calendar-event-${eventKey(e)}`}
                         dragHandlers={move.bind(e, day, 'day')}
                         moving={isMovingEvent(move.preview, e)}
-                        onSelect={(picked) => {
-                          // 끌어 옮긴 직후의 click 이면 일정을 열지 않는다.
-                          if (move.consumeClick()) return
-                          onSelectEvent(picked)
-                        }}
+                        onSelect={onSelectEvent}
                       />
                     ))}
 
