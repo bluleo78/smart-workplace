@@ -116,6 +116,13 @@ public class IssueHistory extends TableImpl<IssueHistoryRecord> {
      */
     public final TableField<IssueHistoryRecord, Long> TO_STATUS_ID = createField(DSL.name("to_status_id"), SQLDataType.BIGINT, this, "STATUS_CHANGED 이력의 이후 상태 id(WP-2985). NULL 이면 옛 행 — 이름 기반 판정으로 폴백");
 
+    /**
+     * The column <code>public.issue_history.to_status_category</code>.
+     * STATUS_CHANGED 이력의 이후 상태 범주(WP-3017) — 상태가 지워져도 닫힘 판정에 쓴다. NULL 이면 id →
+     * 이름 폴백
+     */
+    public final TableField<IssueHistoryRecord, String> TO_STATUS_CATEGORY = createField(DSL.name("to_status_category"), SQLDataType.CLOB, this, "STATUS_CHANGED 이력의 이후 상태 범주(WP-3017) — 상태가 지워져도 닫힘 판정에 쓴다. NULL 이면 id → 이름 폴백");
+
     private IssueHistory(Name alias, Table<IssueHistoryRecord> aliased) {
         this(alias, aliased, (Field<?>[]) null, null);
     }

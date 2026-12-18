@@ -6,9 +6,14 @@ import static com.workplace.jooq.Tables.EMAIL_MESSAGE;
 import static com.workplace.jooq.Tables.ISSUE;
 import static com.workplace.jooq.Tables.ISSUE_HISTORY;
 import static com.workplace.jooq.Tables.MAIL_TODO_SUGGESTION;
+import static com.workplace.jooq.Tables.PROJECT;
 import static com.workplace.jooq.Tables.PROJECT_STATUS;
 import static org.assertj.core.api.Assertions.assertThat;
 
+import com.workplace.issue.dto.CreateProjectStatusRequest;
+import com.workplace.issue.repository.IssueHistoryRepository;
+import com.workplace.issue.service.ProjectStatusDeletionService;
+import com.workplace.issue.service.ProjectStatusService;
 import com.workplace.mail.dto.MailTodoExtracted;
 import com.workplace.mail.repository.MailTodoSuggestionRepository.BodyState;
 import com.workplace.mail.repository.MailTodoSuggestionRepository.LikelyDone;
@@ -42,6 +47,9 @@ class MailTodoTaskWatchRepositoryTest extends IntegrationTestBase {
   @Autowired DSLContext dsl;
   @Autowired EmailContentRepository contentRepo;
   @Autowired MailTodoSuggestionRepository repo;
+  @Autowired IssueHistoryRepository historyRepository;
+  @Autowired ProjectStatusService statusService;
+  @Autowired ProjectStatusDeletionService statusDeletionService;
 
   /** 원본 메일 + 그 제안(이슈로 담음). */
   private record Seed(Box box, long sourceId, String thread, long suggestionId, IssueSeed issue) {}
@@ -464,11 +472,7 @@ class MailTodoTaskWatchRepositoryTest extends IntegrationTestBase {
     long m = mail(s.box(), s.box().folderId(), s.thread(), 2, "b@x.com");
     repo.markLikelyDone(s.suggestionId(), "DONE", m, "끝", false);
     closeIssue(s.issue().issueId());
-    dsl.update(ISSUE)
-        .set(ISSUE.STATUS, "TODO")
-        .set(ISSUE.STATUS_ID, TestFixtures.defaultStatusId(ISSUE.PROJECT_ID, "TODO"))
-        .where(ISSUE.ID.eq(s.issue().issueId()))
-        .execute();
+    reopen(s);
     dsl.insertInto(ISSUE_HISTORY)
         .set(ISSUE_HISTORY.ISSUE_ID, s.issue().issueId())
         .set(ISSUE_HISTORY.ACTOR_ID, s.box().userId())
@@ -538,6 +542,11 @@ class MailTodoTaskWatchRepositoryTest extends IntegrationTestBase {
         .set(ISSUE_HISTORY.TO_STATUS_ID, toStatusId)
         .set(ISSUE_HISTORY.CREATED_AT, OffsetDateTime.now().plusHours(1))
         .execute();
+    reopen(s);
+  }
+
+  /** 이슈를 다시 연다(TODO) — 이력을 넣은 뒤 부른다. */
+  private void reopen(Seed s) {
     dsl.update(ISSUE)
         .set(ISSUE.STATUS, "TODO")
         .set(ISSUE.STATUS_ID, TestFixtures.defaultStatusId(ISSUE.PROJECT_ID, "TODO"))
@@ -612,6 +621,85 @@ class MailTodoTaskWatchRepositoryTest extends IntegrationTestBase {
     historyThenReopen(s, statusName(doneId), doneId + 1_000_000);
 
     assertThat(listedInDone(s)).isFalse();
+  }
+
+  /** 이슈 프로젝트의 키 — 상태 추가·삭제 서비스가 프로젝트를 키로 받는다. */
+  private String projectKey(long issueId) {
+    return dsl.select(PROJECT.KEY)
+        .from(PROJECT)
+        .join(ISSUE)
+        .on(ISSUE.PROJECT_ID.eq(PROJECT.ID))
+        .where(ISSUE.ID.eq(issueId))
+        .fetchOne(PROJECT.KEY);
+  }
+
+  /** 이슈 프로젝트에 상태를 하나 더 만든다 — 범주의 마지막 상태는 지울 수 없어서 지울 상태 말고 하나가 더 있어야 한다. */
+  private long addStatus(Seed s, String name, String category) {
+    return statusService
+        .create(
+            s.box().userId(),
+            projectKey(s.issue().issueId()),
+            new CreateProjectStatusRequest(name, category, null, null))
+        .id();
+  }
+
+  /**
+   * 표시 뒤(+1h) 상태 변경 이력을 실제 쓰기 경로(insertStatusChanged)로 남기고 이슈를 다시 연다 — 이후 상태 범주는 손으로 넣지 않고 저장소가 채우게
+   * 한다(WP-3017).
+   */
+  private void realHistoryThenReopen(Seed s, long toStatusId) {
+    historyRepository.insertStatusChanged(
+        s.issue().issueId(),
+        s.box().userId(),
+        null,
+        "TODO",
+        statusName(toStatusId),
+        toStatusId,
+        OffsetDateTime.now().plusHours(1));
+    reopen(s);
+  }
+
+  /** 닫았던 완료 상태를 지워도(이력이 가리키던 id 가 사라져도) 이력에 남긴 범주로 닫힘을 알아본다 — 낡음(WP-3017). */
+  @Test
+  void likelyDoneFresh_closedStatusDeletedAfterReopen_isStale() {
+    Seed s = markedAndClosed();
+    long deployed = addStatus(s, "배포됨", "DONE"); // 완료 범주에 상태가 둘이 돼야 하나를 지울 수 있다
+    realHistoryThenReopen(s, deployed);
+    // 활성 이슈가 이 상태에 없으니 moveTo 없이 지운다. 시드 사용자가 프로젝트 OWNER 라 서비스 경로로 지울 수 있다.
+    statusDeletionService.delete(s.box().userId(), projectKey(s.issue().issueId()), deployed, null);
+
+    assertThat(listedInDone(s)).isFalse();
+  }
+
+  /** 열린 범주 상태로 갔다가 그 상태가 지워져도 낡음이 아니다 — 범주가 IN_PROGRESS 로 남아 있다(WP-3017). */
+  @Test
+  void likelyDoneFresh_openStatusDeleted_staysFresh() {
+    Seed s = markedAndClosed();
+    long review = addStatus(s, "검토", "IN_PROGRESS");
+    realHistoryThenReopen(s, review);
+    statusDeletionService.delete(s.box().userId(), projectKey(s.issue().issueId()), review, null);
+
+    assertThat(listedInDone(s)).isTrue();
+  }
+
+  /** 이력에 범주가 있으면 이름·id 가 지금 닫힌 상태를 가리켜도 범주가 이긴다(WP-3017) — 범주 → id → 이름 순. */
+  @Test
+  void likelyDoneFresh_categoryWinsOverName() {
+    Seed s = markedAndClosed();
+    String doneName = statusName(firstStatusId(s.issue().issueId(), "DONE"));
+    // 저장소는 없는 id 의 범주를 NULL 로 두므로, 범주가 IN_PROGRESS 인 행은 직접 만든다(판정 우선순위만 본다).
+    dsl.insertInto(ISSUE_HISTORY)
+        .set(ISSUE_HISTORY.ISSUE_ID, s.issue().issueId())
+        .set(ISSUE_HISTORY.ACTOR_ID, s.box().userId())
+        .set(ISSUE_HISTORY.EVENT_TYPE, "STATUS_CHANGED")
+        .set(ISSUE_HISTORY.TO_VALUE, doneName)
+        .set(ISSUE_HISTORY.TO_STATUS_ID, 9_000_000_000L)
+        .set(ISSUE_HISTORY.TO_STATUS_CATEGORY, "IN_PROGRESS")
+        .set(ISSUE_HISTORY.CREATED_AT, OffsetDateTime.now().plusHours(1))
+        .execute();
+    reopen(s);
+
+    assertThat(listedInDone(s)).isTrue();
   }
 
   /** 표시 뒤 열린 범주 안의 변경(TODO→IN_PROGRESS)은 낡음이 아니다 — 목록에 보이고 정리 작업도 지우지 않는다. */

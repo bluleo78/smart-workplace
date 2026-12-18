@@ -2,6 +2,7 @@ package com.workplace.issue.repository;
 
 import static com.workplace.jooq.Tables.ISSUE;
 import static com.workplace.jooq.Tables.ISSUE_HISTORY;
+import static com.workplace.jooq.Tables.PROJECT_STATUS;
 import static com.workplace.jooq.Tables.USER;
 
 import com.workplace.global.dto.UserSummary;
@@ -10,6 +11,7 @@ import java.time.OffsetDateTime;
 import java.util.List;
 import lombok.RequiredArgsConstructor;
 import org.jooq.DSLContext;
+import org.jooq.Field;
 import org.jooq.Record;
 import org.jooq.impl.DSL;
 import org.springframework.stereotype.Repository;
@@ -139,11 +141,26 @@ public class IssueHistoryRepository {
             .set(ISSUE_HISTORY.EVENT_TYPE, eventType)
             .set(ISSUE_HISTORY.FROM_VALUE, fromValue)
             .set(ISSUE_HISTORY.TO_VALUE, toValue)
-            .set(ISSUE_HISTORY.TO_STATUS_ID, toStatusId);
+            .set(ISSUE_HISTORY.TO_STATUS_ID, toStatusId)
+            .set(ISSUE_HISTORY.TO_STATUS_CATEGORY, categoryOfStatus(toStatusId));
     if (createdAt != null) {
       insert = insert.set(ISSUE_HISTORY.CREATED_AT, createdAt);
     }
     insert.execute();
+  }
+
+  /**
+   * 이후 상태 id 의 범주를 같은 INSERT 안에서 읽는 스칼라 서브쿼리(WP-3017) — 상태가 나중에 지워져도 이력에 그때의 범주가 남아 닫힘 여부를 알아보게 한다.
+   * toStatusId 가 null 이면 null(옛 행처럼 폴백), 없는 id 면 서브쿼리가 NULL 을 돌려 범주도 NULL 이다.
+   */
+  private static Field<String> categoryOfStatus(Long toStatusId) {
+    if (toStatusId == null) {
+      return DSL.inline((String) null, ISSUE_HISTORY.TO_STATUS_CATEGORY);
+    }
+    return DSL.field(
+        DSL.select(PROJECT_STATUS.CATEGORY)
+            .from(PROJECT_STATUS)
+            .where(PROJECT_STATUS.ID.eq(toStatusId)));
   }
 
   /** 기준 시각보다 뒤에 남은 STATUS_CHANGED 이력이 있는가 — 자동 완료 뒤 사람이 상태를 만졌는지 가린다(WP-2394). */

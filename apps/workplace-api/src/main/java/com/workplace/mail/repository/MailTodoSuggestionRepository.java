@@ -186,9 +186,10 @@ public class MailTodoSuggestionRepository {
 
   /**
    * 표시가 낡지 않았는가(WP-2395) — 표시한 뒤 그 이슈가 닫힌 적이 없을 때 참. 표시 뒤 이슈를 닫았다 다시 열면 옛 근거 메일의 표시는 현재 상태와 맞지 않으므로
-   * 보이지 않게 한다. 열린 범주 안의 변경(TODO→IN_PROGRESS 등)은 낡음이 아니다. 닫힘 판정: 이력 TO_STATUS_ID 가 있고 그 상태가 있으면 그
-   * 범주가 DONE/CANCELED 인지로만 본다. id 가 NULL(옛 행)이거나 상태가 지워졌을 때만 TO_VALUE(상태 이름·때로 범주 코드)로 폴백하고, 이름은
-   * V405 백필과 같이 대소문자·앞뒤 공백을 무시해 맞춘다. 이력과 같은 DB 시계로 비교한다. 이슈 id 는 쿼리의 ISSUE 별칭을 따른다.
+   * 보이지 않게 한다. 열린 범주 안의 변경(TODO→IN_PROGRESS 등)은 낡음이 아니다. 닫힘 판정 순서는 범주 → id → 이름이다(WP-3017): 이력에 남긴
+   * 이후 상태 범주(TO_STATUS_CATEGORY)가 있으면 그것만 보고(상태가 지워지거나 이름이 바뀌어도 변하지 않는다), 범주가 NULL(옛 행)일 때만
+   * TO_STATUS_ID 가 가리키는 살아 있는 상태의 범주로 보며, id 도 없거나 그 상태가 지워졌을 때만 TO_VALUE(상태 이름·때로 범주 코드)로 폴백한다.
+   * 이름은 V405 백필과 같이 대소문자·앞뒤 공백을 무시해 맞춘다. 이력과 같은 DB 시계로 비교한다. 이슈 id 는 쿼리의 ISSUE 별칭을 따른다.
    */
   private static Condition likelyDoneFresh() {
     // id 가 있고 그 상태가 살아 있으면 그 상태의 범주로만 본다 — 이름이 바뀌거나 겹쳐도 흔들리지 않는다(id 가 NULL 이면 어느 행과도 안 맞는다)
@@ -219,7 +220,13 @@ public class MailTodoSuggestionRepository {
                                     DSL.lower(DSL.trim(PROJECT_STATUS.NAME))
                                         .eq(DSL.lower(DSL.trim(ISSUE_HISTORY.TO_VALUE))))
                                 .and(PROJECT_STATUS.CATEGORY.in(CLOSED_CATEGORIES)))));
-    Condition closedTarget = closedById.or(closedByName);
+    // 범주가 있으면 그 범주로만 판정한다(WP-3017) — 범주가 IN_PROGRESS 인 행은 이름·id 가 닫힌 상태를 가리켜도 닫힘이 아니다.
+    // 범주가 NULL(옛 행·롤링 배포 중 구 파드 행)일 때만 기존 id → 이름 폴백으로 간다.
+    Condition closedTarget =
+        ISSUE_HISTORY
+            .TO_STATUS_CATEGORY
+            .in(CLOSED_CATEGORIES)
+            .or(ISSUE_HISTORY.TO_STATUS_CATEGORY.isNull().and(closedById.or(closedByName)));
     return DSL.notExists(
         DSL.selectOne()
             .from(ISSUE_HISTORY)
