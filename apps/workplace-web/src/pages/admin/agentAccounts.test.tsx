@@ -254,6 +254,12 @@ test('초기화 시각 — 5시간은 남은 시간, 주간은 브라우저 시�
   expect(weekly(1)).toHaveTextContent('11/13 (금) 오전 12:00 초기화')
   expect(weekly(2)).toHaveTextContent('11/11 (수) 오후 2:00 초기화')
   expect(weekly(11)).toHaveTextContent('11/12 (목) 오후 2:05 초기화')
+  // 지난 창이 아니면 보이는 글과 똑같은 말 툴팁을 띄우지 않는다(title 은 지난 창 설명에만)
+  expect(within(fiveHour(1)).getByText('2시간 25분 뒤 초기화')).not.toHaveAttribute('title')
+  expect(within(weekly(1)).getByText('11/13 (금) 오전 12:00 초기화')).not.toHaveAttribute('title')
+  // 앞날 문구는 한 줄로 자르지 않는다 — 좁은 칸에서 날짜가 「…」로 잘려 읽을 수 없게 되므로 줄바꿈되게 둔다
+  expect(within(fiveHour(1)).getByText('2시간 25분 뒤 초기화')).not.toHaveClass('truncate')
+  expect(within(weekly(1)).getByText('11/13 (금) 오전 12:00 초기화')).not.toHaveClass('truncate')
 })
 
 test('한도 없는 줄 — 5시간·주간 두 칸을 합쳐 「한도 없음」 한 번, 사용량 확인은 「—」, 마지막 사용은 쓰는 AI 칸에', async () => {
@@ -318,6 +324,11 @@ test('좁은 폭 카드 — 계정 칸 안에 유형·상태(+이유)·사용률
   expect(meta).toHaveTextContent('42%')
   expect(meta).toHaveTextContent('2시간 25분 뒤 초기화')
   expect(meta).toHaveTextContent('11/13 (금) 오전 12:00 초기화')
+  // grid 항목이 min-w-0 — 줄바꿈 없는 초기화 문구가 칸 최소 폭이 되어 좁은 폭에서 카드 밖으로 밀리지 않게.
+  // jsdom 은 기하를 못 잰다 — 줄 높이·가로 넘침은 e2e/pages/admin/agent-accounts-layout.spec.ts(@layout)가 재고, 여기는 자리를 고정한다.
+  const gridCell = meta.querySelector('.grid > div') as HTMLElement | null
+  expect(gridCell).not.toBeNull()
+  expect(gridCell).toHaveClass('min-w-0')
   expect(meta).toHaveTextContent('개발 AI')
   expect(meta).toHaveTextContent('마지막 사용 방금 전')
   expect(meta).toHaveTextContent('사용량 확인 2분 전')
@@ -376,7 +387,7 @@ test('다시 받기가 실패해도 이미 받은 줄은 그대로 둔다(표 �
   expect(screen.queryByTestId('agent-account-error')).not.toBeInTheDocument()
 })
 
-test('초기화 시각이 지난 창 — % 는 흐리게, 지난 날짜·남은 시간 대신 「초기화됨 · 다음 확인 때 갱신」, 막대는 경고 색 없이(5시간·주간 모두)', async () => {
+test('초기화 시각이 지난 창 — % 는 흐리게, 지난 날짜·남은 시간 대신 한 줄 「초기화됨 · 확인 대기」(설명은 title), 막대는 경고 색 없이(5시간·주간 모두)', async () => {
   await renderAccounts([
     createAccount({
       id: 1,
@@ -392,7 +403,13 @@ test('초기화 시각이 지난 창 — % 는 흐리게, 지난 날짜·남은 
   ])
   await screen.findByTestId('agent-account-row-1')
   for (const cell of [fiveHour(1), weekly(1)]) {
-    expect(cell).toHaveTextContent('초기화됨 · 다음 확인 때 갱신')
+    expect(cell).toHaveTextContent('초기화됨 · 확인 대기')
+    // 좁은 칸에서 줄바꿈이 생기지 않게 한 줄로 고정하고(WP-2954), 잘린 설명은 title 에 남는다
+    const resetEl = within(cell).getByText('초기화됨 · 확인 대기')
+    expect(resetEl).toHaveAttribute('title', '다음 확인 때 갱신')
+    expect(resetEl).toHaveClass('truncate')
+    // title 은 터치·스크린리더에 닿지 않아 같은 뜻을 화면 낭독용 글자로도 함께 낸다
+    expect(within(cell).getByText('다음 확인 때 갱신')).toHaveClass('sr-only')
     expect(within(cell).getByText(/^\d+%$/)).toHaveClass('text-muted-foreground')
     expect(bar(cell)).toHaveAttribute('data-tone', 'muted')
     expect(bar(cell).firstElementChild).not.toHaveClass('bg-destructive')

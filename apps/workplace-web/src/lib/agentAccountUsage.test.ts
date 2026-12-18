@@ -16,6 +16,7 @@ import {
   lastUsedText,
   usageBarTone,
   usageBarWidth,
+  WINDOW_RESET_HINT,
   WINDOW_RESET_TEXT,
 } from './agentAccountUsage';
 import { EMPTY_GLYPH } from './formatters';
@@ -143,12 +144,12 @@ describe('막대', () => {
 });
 
 describe('초기화 문구', () => {
-  test('5시간 — N시간 M분 뒤 / M분 뒤 / 정시 / 지났으면 「초기화됨 · 다음 확인 때 갱신」 / 없으면 null', () => {
+  test('5시간 — N시간 M분 뒤 / M분 뒤 / 정시 / 지났으면 「초기화됨 · 확인 대기」 / 없으면 null', () => {
     expect(formatResetCountdown('2026-11-09T03:25:00Z', NOW)).toBe('2시간 25분 뒤 초기화');
     expect(formatResetCountdown('2026-11-09T01:40:00Z', NOW)).toBe('40분 뒤 초기화');
     expect(formatResetCountdown('2026-11-09T01:00:30Z', NOW)).toBe('1분 뒤 초기화');
     expect(formatResetCountdown('2026-11-09T04:00:00Z', NOW)).toBe('3시간 뒤 초기화');
-    expect(formatResetCountdown('2026-11-09T00:59:00Z', NOW)).toBe('초기화됨 · 다음 확인 때 갱신');
+    expect(formatResetCountdown('2026-11-09T00:59:00Z', NOW)).toBe('초기화됨 · 확인 대기');
     expect(formatResetCountdown('2026-11-09T01:00:00Z', NOW)).toBe(WINDOW_RESET_TEXT);
     expect(formatResetCountdown(null, NOW)).toBeNull();
   });
@@ -163,9 +164,15 @@ describe('초기화 문구', () => {
     expect(formatWeeklyReset(null)).toBeNull();
   });
 
-  test('주간 — 초기화 시각이 지났으면 지난 날짜 대신 「초기화됨 · 다음 확인 때 갱신」', () => {
-    expect(formatWeeklyReset('2026-11-08T15:00:00Z', NOW)).toBe('초기화됨 · 다음 확인 때 갱신');
+  test('주간 — 초기화 시각이 지났으면 지난 날짜 대신 「초기화됨 · 확인 대기」', () => {
+    expect(formatWeeklyReset('2026-11-08T15:00:00Z', NOW)).toBe('초기화됨 · 확인 대기');
     expect(formatWeeklyReset('2026-11-12T15:00:00Z', NOW)).toBe('11/13 (금) 오전 12:00 초기화');
+  });
+
+  // 지난 창 문구 두 상수가 한 줄 고정·title 설명으로 나뉜다(WP-2954) — 표시·설명이 어긋나지 않게 여기서 고정한다
+  test('지난 창 문구 상수 — 짧은 문구와 title 설명', () => {
+    expect(WINDOW_RESET_TEXT).toBe('초기화됨 · 확인 대기');
+    expect(WINDOW_RESET_HINT).toBe('다음 확인 때 갱신');
   });
 });
 

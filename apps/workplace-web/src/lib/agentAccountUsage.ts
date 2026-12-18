@@ -77,8 +77,11 @@ export function isUnlimitedAccount(account: Pick<AgentAccountResponse, 'provider
 /** 막대 색 — 서버 「곧 한도」 기준(75%)과 같다. muted 는 초기화 시각이 지나 지금 값이 아닌 창. */
 export type UsageBarTone = 'destructive' | 'warning' | 'primary' | 'muted';
 
-/** 초기화 시각이 지난 창의 안내 — 지난 창의 % 는 이미 풀린 값이고 새 값은 다음 사용량 조회 때 온다. 5시간·주간이 같은 문구를 쓴다. */
-export const WINDOW_RESET_TEXT = '초기화됨 · 다음 확인 때 갱신';
+/** 초기화 시각이 지난 창의 안내 — 지난 창의 % 는 이미 풀린 값이고 새 값은 다음 사용량 조회 때 온다. 5시간·주간이 같은 문구를 쓴다. 표에서 한 줄로 끝나게 다른 행 길이 수준으로 줄이고(WP-2954), 빠진 설명은 화면의 title 로 준다. */
+export const WINDOW_RESET_TEXT = '초기화됨 · 확인 대기';
+
+/** 지난 창 문구의 설명 — 화면에는 짧게만 보이고 이 뜻은 title 로 보여 준다(WP-2954). */
+export const WINDOW_RESET_HINT = '다음 확인 때 갱신';
 
 /** 「곧 한도」로 보는 사용률(%) — workplace-api application.yml 의 near-limit-percent(75)와 같게 둔다 — 바꾸면 함께 바꾼다. */
 const NEAR_LIMIT_PERCENT = 75;
