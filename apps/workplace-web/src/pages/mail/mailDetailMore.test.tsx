@@ -1,9 +1,9 @@
 // 메일 상세 동작 줄 「더보기」(WP-2278) 화면 테스트 — 밖 5개 + ⋯ 더보기, 더보기 항목·순서, 보관 요청, 본문 확대 막대, 휴지통 보기.
 // 어떤 동작이 밖/더보기에 갈지의 판정은 lib/mailDetailActions.test.ts 가, 폭·한 줄은 E2E(@layout)가 본다.
-import { act, screen, waitFor, within } from '@testing-library/react'
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { http, HttpResponse } from 'msw'
-import { afterEach, expect, test, vi } from 'vitest'
+import { afterEach, describe, expect, test, vi } from 'vitest'
 
 import { UNDO_DELETE_DELAY_MS } from '@/lib/deleteWithUndo'
 import { resetMailMoveQueueForTest } from '@/lib/mailMoveQueue'
@@ -333,4 +333,154 @@ test('키보드로 − 를 눌러 80% 에 닿아 꺼져도 초점이 + 로 이�
   expect(screen.getByTestId('mail-zoom-reset')).toHaveTextContent('80%')
   expect(screen.getByTestId('mail-zoom-out')).toBeDisabled()
   expect(screen.getByTestId('mail-zoom-in')).toHaveFocus()
+})
+
+// WP-3019 상세가 안 읽음·보관·옮기기·삭제로 닫힌 뒤 초점이 body 로 떨어지지 않고 목록 행(없으면 빈 상태)으로 이어지는지.
+describe('상세가 닫힌 뒤 초점 (WP-3019)', () => {
+  const SUBJECTS: Record<number, string> = { 6: '하나', 7: '둘', 8: '셋', 9: '넷' }
+
+  /** 목록이 6·7·8 세 통(또는 ids 로 준 것)인 받은편지함 — 각 메일 상세 GET 도 함께 준다. */
+  function renderThree(openId: number, ids: number[] = [6, 7, 8], gate?: Promise<void>, clickOpen = false) {
+    // clickOpen 이면 /mail/1 로 들어와 목록에서 행을 눌러 연다(앱 안에서 연 메일 — 닫아도 목록을 새로 받지 않는 길).
+    return renderMail(clickOpen ? '/mail/1' : `/mail/1?messageId=${openId}`, {
+      accounts: [mailAccount({ aiEnabled: true })],
+      handlers: [
+        // gate 가 있으면 상세가 닫힌 뒤 새로 받는 목록(분류 탭이 붙은 요청)만 그 약속이 풀릴 때까지 붙잡아 둔다.
+        http.get(LIST, async ({ request }) => {
+          if (gate && new URL(request.url).searchParams.has('category')) await gate
+          return HttpResponse.json(ids.map((id) => summary({ id, subject: SUBJECTS[id], seen: true })))
+        }),
+        ...[...new Set([...ids, openId])].flatMap((id) => [
+          http.get(`/api/v1/mail/messages/${id}`, () => HttpResponse.json(detail({ id, subject: SUBJECTS[id], seen: true, bodyText: null, bodyHtml: '<p>본문</p>' }))),
+          http.get(`/api/v1/mail/messages/${id}/summary`, () => HttpResponse.json({ summary: '요약' })),
+          http.get(`/api/v1/mail/messages/${id}/linked-issue`, () => HttpResponse.json({ issueKey: null })),
+        ]),
+        http.get('/api/v1/mail/accounts/1/unread-counts', () => HttpResponse.json(unreadCounts({ classificationActive: true }))),
+        http.get('/api/v1/mail/accounts/1/folders', () => HttpResponse.json(FOLDERS)),
+        // 옮기기 요청은 실행 취소 토스트 뒤에 나가므로 단언에는 필요 없지만, 늦게 나가도 핸들러 누락이 되지 않게 둔다.
+        http.post('/api/v1/mail/accounts/1/messages/move', () => HttpResponse.json({ results: [] })),
+      ],
+    })
+  }
+
+  /** 앱 안에서 연 메일 — 목록 행을 눌러 상세를 연다. */
+  async function openByClick(user: ReturnType<typeof userEvent.setup>, id: number) {
+    await user.click(await screen.findByTestId(`mail-row-${id}`))
+    await screen.findByTestId('mail-more')
+  }
+
+  const expectFocusOnRow = (id: number) =>
+    waitFor(() => expect(document.activeElement).toBe(screen.getByTestId(`mail-row-open-${id}`)))
+
+  test('가운데 메일을 보관하면 다음 행으로 간다', async () => {
+    const { user } = renderThree(7)
+    await screen.findByTestId('mail-more')
+    await openMailMore(user)
+    await user.click(screen.getByTestId('mail-archive'))
+    await expectFocusOnRow(8)
+  })
+
+  test('마지막 메일을 보관하면 앞 행으로 간다', async () => {
+    const { user } = renderThree(8)
+    await screen.findByTestId('mail-more')
+    await openMailMore(user)
+    await user.click(screen.getByTestId('mail-archive'))
+    await expectFocusOnRow(7)
+  })
+
+  test('안 읽음으로 표시하면 행이 남으므로 그 행으로 간다', async () => {
+    const { user } = renderThree(7)
+    await screen.findByTestId('mail-more')
+    await openMailMore(user)
+    await user.click(screen.getByTestId('mail-mark-unread'))
+    await expectFocusOnRow(7)
+  })
+
+  test('상세 휴지통 단추로 삭제하면 다음 행으로 간다', async () => {
+    const { user } = renderThree(7)
+    await user.click(await screen.findByTestId('mail-trash'))
+    await expectFocusOnRow(8)
+  })
+
+  test('옮기기 하위 메뉴에서 메일함을 고르면 다음 행으로 간다', async () => {
+    const { user } = renderThree(7)
+    await screen.findByTestId('mail-more')
+    await openMailMore(user, 'mail-move')
+    const sub = await screen.findByTestId('mail-move-menu')
+    await user.click(within(sub).getByTestId('mail-move-target-folder-5'))
+    await expectFocusOnRow(8)
+  })
+
+  test('선택 막대로 이웃과 함께 보관하면 함께 사라지는 행이 아닌 앞 행으로 간다', async () => {
+    const { user } = renderThree(7)
+    await screen.findByTestId('mail-more')
+    fireEvent.click(await screen.findByTestId('mail-row-8'), { ctrlKey: true, detail: 1 })
+    await user.click(await screen.findByTestId('mail-bulk-archive'))
+    await expectFocusOnRow(6)
+  })
+
+  test('보관 직후 목록이 준비되기 전에 초점을 옮겨 두면 준비된 뒤에도 그대로다', async () => {
+    let release!: () => void
+    const gate = new Promise<void>((r) => (release = r))
+    const { user } = renderThree(7, [6, 7, 8], gate)
+    await screen.findByTestId('mail-more')
+    await openMailMore(user)
+    await user.click(screen.getByTestId('mail-archive'))
+    // 상세가 닫히고 새 목록을 기다리는 동안(불러오는 중) 사용자가 검색칸으로 옮긴다.
+    await screen.findByText('불러오는 중…')
+    const search = screen.getByTestId('mail-search')
+    search.focus()
+    release()
+    await screen.findByTestId('mail-row-open-8')
+    // 목록이 그려진 뒤 초점 이동 프레임이 지나갈 때까지 흘려도 검색칸에 있어야 한다.
+    await act(() => new Promise((r) => setTimeout(r, 100)))
+    expect(document.activeElement).toBe(search)
+  })
+
+  test('목록에서 행을 눌러 연 메일을 ⋯ 보관하면 다음 행으로 간다', async () => {
+    const { user } = renderThree(7, [6, 7, 8], undefined, true)
+    await openByClick(user, 7)
+    await openMailMore(user)
+    await user.click(screen.getByTestId('mail-archive'))
+    await expectFocusOnRow(8)
+  })
+
+  test('목록에서 행을 눌러 연 채 선택 막대로 이웃과 함께 보관하면 앞 행으로 간다', async () => {
+    const { user } = renderThree(7, [6, 7, 8], undefined, true)
+    await openByClick(user, 7)
+    fireEvent.click(screen.getByTestId('mail-row-8'), { ctrlKey: true, detail: 1 })
+    await user.click(await screen.findByTestId('mail-bulk-archive'))
+    await expectFocusOnRow(6)
+  })
+
+  test('닫힌 메일이 목록에 없으면 목록 영역으로 간다', async () => {
+    const { user } = renderThree(9, [6, 7, 8])
+    await screen.findByTestId('mail-more')
+    await openMailMore(user)
+    await user.click(screen.getByTestId('mail-archive'))
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByTestId('mail-list-scroll')))
+  })
+
+  test('보관 예약 뒤 같은 메일을 다시 열었다 뒤로 닫으면 낡은 예약으로 행 8 에 가지 않는다', async () => {
+    const { user } = renderThree(7, [6, 7, 8], undefined, true)
+    await openByClick(user, 7)
+    await openMailMore(user)
+    // 초점 이동 프레임이 지나기 전에 앞으로 가기로 같은 메일을 다시 연다(user.click 은 프레임이 지나도록 기다려 fireEvent 로 누른다).
+    fireEvent.click(screen.getByTestId('mail-archive'))
+    act(() => window.history.forward())
+    await screen.findByTestId('mail-detail')
+    act(() => window.history.back())
+    await waitFor(() => expect(screen.queryByTestId('mail-detail')).not.toBeInTheDocument())
+    await act(() => new Promise((r) => setTimeout(r, 100)))
+    expect(document.activeElement).not.toBe(screen.getByTestId('mail-row-open-8'))
+  })
+
+  test('하나뿐인 메일을 보관하면 빈 상태 안내로 간다', async () => {
+    const { user } = renderThree(7, [7])
+    await screen.findByTestId('mail-more')
+    await openMailMore(user)
+    await user.click(screen.getByTestId('mail-archive'))
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByTestId('mail-list-empty')))
+    expect(document.activeElement).not.toBe(document.body)
+  })
 })

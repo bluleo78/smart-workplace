@@ -40,6 +40,7 @@ import { useMailDarkHtml } from '@/hooks/useMailDarkHtml'
 import { useMarkReadOnOpen } from '@/hooks/useMarkReadOnOpen'
 import { useMessageListLongPress } from '@/hooks/useMessageListLongPress'
 import { useMessageSheet } from '@/hooks/useMessageSheet'
+import { focusLostOrDetached } from '@/hooks/useRestoreFocusOnExit'
 import { useSearchDraft } from '@/hooks/useSearchDraft'
 import { handleApiError } from '@/lib/api-error'
 import { appUrl, mailMessagePath } from '@/lib/appUrl'
@@ -50,6 +51,7 @@ import { UNDO_DELETE_DELAY_MS } from '@/lib/deleteWithUndo'
 import { isEscapeForInnerOverlay, isPlainEscape, isTextEntryTarget } from '@/lib/escapeOverlay'
 import { formatDateTime, formatFileSize, formatRelativeTime } from '@/lib/formatters'
 import { hasOpenMark, parseId } from '@/lib/historyParam'
+import { closeFocusViewKey, pickCloseFocusRowId } from '@/lib/mailCloseFocus'
 import { forwardAttachments } from '@/lib/mailComposeAttachments'
 import { confidentialDisplaySubject, mailDisplaySubject } from '@/lib/mailConfidentialSubject'
 import { conversationUnread, expandRow, expandRowIds, isConversationRow, pruneExpanded, shouldGroup } from '@/lib/mailConversation'
@@ -1129,13 +1131,32 @@ function MessageDetailPanel({
   )
 }
 
+// 목록 영역(스크롤 칸) — 빈 상태가 아닐 때 초점을 받는 대체 자리(WP-3019 초점 대체·가드가 함께 쓴다).
+const MAIL_LIST_SCROLL_SELECTOR = '[data-testid="mail-list-scroll"]'
+// 목록이 빈 상태로 바뀔 때 초점을 받는 안내(일괄 작업으로 보이는 메일을 모두 옮긴 직후).
+const MAIL_EMPTY_STATE_SELECTOR = '[data-testid="mail-box-empty"],[data-testid="mail-needsreply-empty"],[data-testid="mail-view-empty"],[data-testid="mail-category-empty"],[data-testid="mail-list-empty"]'
+/**
+ * 목록 영역 → 빈 상태 안내 순으로 초점을 준다(WP-3019 에서 clearSelectionKeepFocus 본문을 뽑음).
+ * 호출 시점(프레임 뒤)의 DOM 에서 찾는다 — 보이는 메일을 모두 옮기면 목록 영역이 사라지고 빈 상태로 바뀌어, 캡처해 둔 요소는 떨어져 나간다.
+ * 목록 영역은 ref 대신 data-testid 로 찾는다(ref 를 읽는 함수는 렌더 중 호출 경로에서 React Compiler 린트에 걸린다).
+ */
+function focusListOrEmpty() {
+  const list = document.querySelector<HTMLElement>(MAIL_LIST_SCROLL_SELECTOR)
+  if (list?.isConnected) {
+    list.focus()
+    return
+  }
+  // 목록 영역이 없으면 지금 그려진 빈 상태 안내로 초점을 옮긴다(스크린리더가 안내를 읽는다).
+  const empty = document.querySelector<HTMLElement>(MAIL_EMPTY_STATE_SELECTOR)
+  if (!empty) return
+  if (!empty.hasAttribute('tabindex')) empty.tabIndex = -1
+  empty.focus()
+}
+
 /**
  * 메일 라우트 — ?folder=drafts 면 임시보관함(WP-577, 앱 서버 임시저장 — 메시지 목록 API 를 쓰지 않는다)을, ?folder=scheduled 면 예약됨(WP-1787)을, 그 밖에는 메일함을 그린다.
  * 화면을 나눠 임시보관함에서는 메일함의 목록·동기화·읽음 훅이 돌지 않게 한다. 계정이 없으면 메일함이 첫 계정으로 보낸다.
  */
-// 목록이 빈 상태로 바뀔 때 초점을 받는 안내(일괄 작업으로 보이는 메일을 모두 옮긴 직후).
-const MAIL_EMPTY_STATE_SELECTOR = '[data-testid="mail-box-empty"],[data-testid="mail-needsreply-empty"],[data-testid="mail-view-empty"],[data-testid="mail-category-empty"],[data-testid="mail-list-empty"]'
-
 export function MailInboxPage() {
   const { accountId } = useParams()
   const [params] = useSearchParams()
@@ -1392,6 +1413,8 @@ function MailInbox() {
   // WP-2982 펼친 대화에서 연 메일(목록 행이 아닐 수 있다) — 다른 메일이 열려 있다가 누르면 URL 이 바뀌기 전 렌더에서 위 found 가
   // remembered 를 앞 메일로 덮어써 요약을 잃는다(읽기 창 작업 범위·AI 컨텍스트가 비게 된다). 그래서 따로 두고 열린 id 와 맞을 때만 쓴다.
   const [openedChild, setOpenedChild] = useState<EmailMessageSummary | null>(null)
+  // 펼친 대화에서 연 하위 메일과 그 대화 대표 행 id — 하위 메일은 목록 행이 아니라 닫을 때 받을 행을 대표 행으로 정한다. WP-3019
+  const [childOrigin, setChildOrigin] = useState<{ childId: number; convId: number } | null>(null)
   const selectedSummary = found ?? (remembered?.id === selectedId ? remembered : null) ?? (openedChild?.id === selectedId ? openedChild : null)
   // WP-187 읽음/안읽음 전환 — 새 훅은 모두 아래 !accountId 조기 return 보다 앞에 둔다(훅 순서).
   const toggleRead = useToggleRead()
@@ -1522,12 +1545,53 @@ function MailInbox() {
       }
     },
   )
+  const visibleOrder = useMemo(() => (messages ?? []).map((m) => m.id), [messages])
+  // WP-3019 상세가 닫힌 뒤 초점을 받을 행(null 이면 목록 영역 → 빈 상태). 상세가 실제로 닫힌 렌더 뒤에 한 번 쓰고 비운다.
+  const [closeFocus, setCloseFocus] = useState<{ rowId: number | null; closedId: number; key: string } | null>(null)
+  // 직전 렌더의 열린 메일 — 닫혔다가(null) 다시 열리는 순간을 렌더 중에 알아챈다.
+  const [prevSelectedId, setPrevSelectedId] = useState(selectedId)
+  /**
+   * 상세를 닫는 동작이 초점 받을 행을 예약한다(WP-3019) — 닫으면 눌렀던 단추가 사라져 초점이 body 로 떨어진다.
+   * 받을 행은 닫기 전 목록 순서로 정한다(order). 실제 이동은 아래 effect 가 상세가 닫힌 렌더 뒤에 한다.
+   */
+  // 예약이 속한 보기 — view.key 는 상세를 닫을 때 분류 탭이 붙으며 바뀌므로 계정·검색·메일함에 보기 키(분류 탭은 하나로, 폴더·별표 등은 구분)를 더한다. WP-3019
+  const closeFocusKey = `${accountId ?? ''}|${search}|${folderParam}|${closeFocusViewKey(view)}`
+  const focusAfterDetailClose = (order: readonly number[], closedId: number, removed: boolean) => {
+    // 펼친 대화의 하위 메일은 order 에 없어 이웃을 못 찾는다 — 그 대화 대표 행(order 에 있을 때)으로 이어 준다. WP-3019
+    const viaConv = !order.includes(closedId) && childOrigin?.childId === closedId && order.includes(childOrigin.convId)
+    const rowId = viaConv ? pickCloseFocusRowId(order, childOrigin.convId, false) : pickCloseFocusRowId(order, closedId, removed)
+    setCloseFocus({ rowId, closedId, key: closeFocusKey })
+  }
+  // 낡은 예약은 버린다(렌더 중 상태 맞추기 — 이 파일의 kept·selState 와 같은 패턴): 닫혔다가 어떤 메일이든 다시 열렸을 때,
+  // 닫은 메일과 다른 메일로 바로 바뀌었을 때, 계정·검색·메일함이 바뀌었을 때. 남겨 두면 예약 없는 나중 닫기(뒤로·Esc)가 엉뚱한 행으로 초점을 옮긴다.
+  if (prevSelectedId !== selectedId) {
+    setPrevSelectedId(selectedId)
+    if (closeFocus && prevSelectedId == null && selectedId != null) setCloseFocus(null)
+  }
+  if (closeFocus && ((selectedId != null && selectedId !== closeFocus.closedId) || closeFocus.key !== closeFocusKey)) setCloseFocus(null)
+  useEffect(() => {
+    // 상세가 닫히면 목록 보기(분류 탭 등)가 바뀌어 새 목록을 받는 동안 행이 없다 — 목록이 준비된 뒤에 한 번 준다.
+    // 새 목록 조회가 실패하면 기다려도 행이 오지 않으니 바로 대체한다.
+    if (!closeFocus || selectedId != null || (!listFailed && (listLoading || listPending))) return
+    // 목록이 그려진 뒤(다음 프레임)의 DOM 에서 찾는다. 열기 단추는 outline-none 이라 마우스 사용자에게 링이 생기지 않는다.
+    const frame = requestAnimationFrame(() => {
+      setCloseFocus(null)
+      // 기다리는 사이 사용자가 사이드바·검색칸 등으로 옮긴 초점은 건드리지 않는다 — body·없음·떨어진 요소일 때만 옮긴다.
+      // 목록 영역 자체는 옮겨도 된다: 선택 막대 동작(clearSelectionKeepFocus)이 먼저 준 우리 쪽 대체 초점이라 행 초점이 이긴다.
+      if (!focusLostOrDetached() && !document.activeElement?.matches(MAIL_LIST_SCROLL_SELECTOR)) return
+      const open = closeFocus.rowId == null ? null : document.querySelector<HTMLElement>(`[data-testid="mail-row-open-${closeFocus.rowId}"]`)
+      if (open?.isConnected) open.focus()
+      else focusListOrEmpty()
+    })
+    return () => cancelAnimationFrame(frame)
+  }, [closeFocus, selectedId, listLoading, listPending, listFailed])
   /**
    * 상세의 "안읽음으로 표시" — 안읽음 처리 후 상세를 닫고 목록으로 돌아간다(스펙 §C 상세 동작).
    * 목록 행·작업 시트의 전환은 열린 메일이어도 상세를 그대로 둔다(조회가 읽음 처리하지 않으므로 닫을 필요가 없다, WP-214).
    */
   const markUnreadAndClose = (id: number) => {
-    mailParam.close()
+    // WP-3019 실제로 닫혔을 때만 받을 행을 예약한다(닫기가 무동작이면 남은 예약이 나중 닫기를 엉뚱한 행으로 보낸다).
+    if (mailParam.close()) focusAfterDetailClose(visibleOrder, id, false)
     applyToggle(id, false)
   }
   // 행 버튼·작업 시트 공통 읽음 전환.
@@ -1764,12 +1828,6 @@ function MailInbox() {
   const olderLoading = olderMail.isPending && typeof olderRaw !== 'object'
   // 목록 스크롤 칸 — 공용 푸터 sentinel 의 root(미리 부르기 여유가 스크롤 칸 클리핑에 먹히지 않게, useLoadMoreSentinel).
   const [listScrollEl, setListScrollEl] = useState<HTMLDivElement | null>(null)
-  // 같은 요소를 ref 로도 쥔다 — 지연 콜백(rAF)이 렌더 값이 아닌 지금 요소를 읽게 한다.
-  const listScrollRef = useRef<HTMLDivElement | null>(null)
-  const setListScroll = (el: HTMLDivElement | null) => {
-    listScrollRef.current = el
-    setListScrollEl(el)
-  }
   // 공용 목록 끝 푸터(LoadMoreFooter) 어댑터 — 로컬 다음 페이지가 있으면 그것을, 없으면 서버 이전 메일을 「다음 페이지」로 본다(캘린더 목록과 같은 방식).
   const olderFailed = !hasNextPage && olderStatus === 'failed'
   const footerQuery = {
@@ -1879,7 +1937,11 @@ function MailInbox() {
     // (사라졌다 다시 나타나는 깜박임 방지) 상세도 닫지 않으며, 옮긴 뒤 목록을 다시 받아 메일함 배지만 바뀐다. 토스트·실행 취소는 그대로.
     const keepsRows = flaggedView && target.kind !== 'TRASH'
     if (!keepsRows) {
-      if (selectedId != null && ids.includes(selectedId)) mailParam.close()
+      if (selectedId != null && ids.includes(selectedId)) {
+        // WP-3019 함께 옮겨 사라질 다른 메일(선택 막대로 고른 이웃)은 받을 행에서 뺀다.
+        const moving = new Set(ids)
+        if (mailParam.close()) focusAfterDetailClose(visibleOrder.filter((id) => id === selectedId || !moving.has(id)), selectedId, true)
+      }
       dropKept(ids)
     }
     // 숨기지 않는 행은 대기 중에 목적지 메일함으로 보이게 한다(배지·보관 단추 판정 — 대기열이 읽을 때 얹는다).
@@ -1908,7 +1970,6 @@ function MailInbox() {
   if (selState.key !== keepKey) setSelState({ key: keepKey, sel: EMPTY_MAIL_SELECTION })
   // 데스크톱에서 고른 뒤 터치 셸·별표 보기로 바뀌면 보이지 않는 선택이 남지 않게 렌더 중에 비운다.
   if (!selectable && selState.sel.ids.length > 0) setSelState({ key: keepKey, sel: EMPTY_MAIL_SELECTION })
-  const visibleOrder = useMemo(() => (messages ?? []).map((m) => m.id), [messages])
   // 보이는 행 id 집합 — 펼침 줄이기·선택 줄이기가 함께 쓴다(렌더마다 새로 만들지 않게).
   const visibleSet = useMemo(() => new Set(visibleOrder), [visibleOrder])
   // WP-2982 펼친 대화 묶음(대표 id). 목록이 새로 고쳐져(60초 폴링 등) 대표가 바뀌거나 사라지면 남은 대표만 남긴다 —
@@ -1969,18 +2030,7 @@ function MailInbox() {
   const clearSelectionKeepFocus = () => {
     clearSelection()
     // 프레임 뒤에 지금 요소를 읽는다 — 보이는 메일을 모두 옮기면 목록 영역이 사라지고 빈 상태로 바뀌어, 캡처해 둔 요소는 떨어져 나간다.
-    requestAnimationFrame(() => {
-      const list = listScrollRef.current
-      if (list?.isConnected) {
-        list.focus()
-        return
-      }
-      // 목록 영역이 없으면 지금 그려진 빈 상태 안내로 초점을 옮긴다(스크린리더가 안내를 읽는다).
-      const empty = document.querySelector<HTMLElement>(MAIL_EMPTY_STATE_SELECTOR)
-      if (!empty) return
-      if (!empty.hasAttribute('tabindex')) empty.tabIndex = -1
-      empty.focus()
-    })
+    requestAnimationFrame(focusListOrEmpty)
   }
   /**
    * 행 선택 조작 — 선택이 비어 있고 열린 메일이 목록에 있으면 열린 메일을 먼저 선택에 넣고 그 위에 더한다
@@ -2128,15 +2178,15 @@ function MailInbox() {
   const permanentDeleteBusy = useRef(false)
   // 지금 열린 메일과 그 닫기 — 완전 삭제 응답은 누른 때의 렌더 값을 쥔 콜백으로 오므로, 그 사이 다른 메일을 열었으면 엉뚱한 상세를 닫지 않게
   // 응답 시점의 값을 읽는다(ref 는 이펙트·콜백에서만 — React Compiler 린트).
-  const liveDetailRef = useRef({ selectedId, close: mailParam.close })
-  useEffect(() => {
-    liveDetailRef.current = { selectedId, close: mailParam.close }
-  }, [selectedId, mailParam.close])
+  // order 는 닫힘 뒤 초점 예약(WP-3019)이 응답 시점의 목록 순서로 받을 행을 고르게 한다.
+  // focusAfterDetailClose 는 렌더마다 새로 만들어지므로(최신 보기 키를 쥔다) 매 렌더 갱신하는 useLatest 로 쥔다.
+  const liveDetailRef = useLatest({ selectedId, close: mailParam.close, order: visibleOrder, focusAfterDetailClose })
   // 지워지면 옮기기처럼 열린 상세를 닫고(지금도 그 메일이 열려 있을 때만) 유지 스냅샷에서도 빼 행이 되살아나지 않게 한다.
   const permanentDelete = usePermanentDeleteMail(accountIdNum, {
     onDeleted: (id) => {
       const live = liveDetailRef.current
-      if (live.selectedId === id) live.close()
+      // WP-3019 실제로 닫혔을 때만, 응답 시점의 보기 키로 예약한다(누른 때 키면 그 사이 검색 변경에 버려진다).
+      if (live.selectedId === id && live.close()) live.focusAfterDetailClose(live.order, id, true)
       dropKept([id])
     },
   })
@@ -2681,7 +2731,7 @@ function MailInbox() {
                   />
                 )}
                 {/* WP-2872 모두 읽음 확인 뒤 초점이 이 영역으로 오면(토글 없는 보기) 키보드 사용자에게 초점 링을 그린다. */}
-                <div ref={setListScroll} data-testid="mail-list-scroll" tabIndex={-1} className="flex-1 overflow-y-auto outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/40" {...longPress}>
+                <div ref={setListScrollEl} data-testid="mail-list-scroll" tabIndex={-1} className="flex-1 overflow-y-auto outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/40" {...longPress}>
                   {messages.map((m) => {
                     // WP-2982 대화 묶음 대표 행 — 보통 행과 같은 props 에 펼침·펼친 메일 열기를 더한다(props 객체로 묶으면 React Compiler 가 최적화를 건너뛰어 그대로 펼쳐 쓴다).
                     if (isGroupRow(m)) {
@@ -2715,6 +2765,7 @@ function MailInbox() {
                           onOpenChild={(id, child) => {
                             setRemembered(child)
                             setOpenedChild(child)
+                            setChildOrigin({ childId: id, convId: m.id })
                             mailParam.open(String(id))
                           }}
                           openId={selectedId}
