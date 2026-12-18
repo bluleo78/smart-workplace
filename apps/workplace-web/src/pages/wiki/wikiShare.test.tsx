@@ -651,7 +651,6 @@ const memberRow = (targetId: number, targetType: 'MEMBER' | 'EXTERNAL' = 'MEMBER
 /** 「사람·팀 추가」를 열고 검색창을 돌려준다. */
 async function openPicker(user: ScreenUser) {
   await user.click(await screen.findByTestId('wiki-share-add-person'))
-  // 팝오버는 모달 대화상자 밖(포털)에 그려져 접근성 트리에서 aria-hidden 으로 보일 수 있어 이름표로 찾는다.
   return screen.findByRole('combobox', { name: '이름·부서·그룹으로 검색' })
 }
 

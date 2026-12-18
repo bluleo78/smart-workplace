@@ -74,7 +74,7 @@ async function pickHong(user: ReturnType<typeof renderEventDialog>['user']) {
   // 새 일정 창의 제목 아래 칸은 첫 페인트 뒤 붙는다(WP-2544) — 칸이 붙기를 기다린다
   await user.click(await screen.findByTestId('attendee-add-btn'))
   const popover = await screen.findByTestId('attendee-picker-search')
-  // 검색 입력은 모달 다이얼로그 밖 포털에 그려져 역할 조회로 찾는다
+  // 검색 입력의 접근 이름은 cmdk 라벨에서 온다 — 역할 조회로 찾는다
   fireEvent.change(within(popover).getByRole('combobox', { name: '이름·부서·그룹으로 검색' }), { target: { value: '홍' } })
   await user.click(await screen.findByTestId('attendee-picker-person-2', {}, { timeout: 3000 }))
 }
