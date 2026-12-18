@@ -1,6 +1,6 @@
 // /settings/agents/accounts — AI 계정 표 칸 배치(WP-1465) E2E. 태블릿 폭(1024)에서 유형 배지가 옆 5시간 칸을 덮고
 // 고정 비율 칸이 한글 낱말을 가운데서 끊던 결함이 다시 생기지 않게, 실제 브라우저에서 칸 상자끼리 겹치지 않는지 잰다(@layout — jsdom 은 기하를 못 잰다).
-// 칸 문구·상태 판정은 src/pages/admin/agentAccounts.test.tsx(vitest)가 지킨다.
+// 좁은 폭(390·360) 카드의 초기화 문구 한 줄·가로 넘침도 같은 까닭으로 여기서 재고, 칸 문구·상태 판정은 src/pages/admin/agentAccounts.test.tsx(vitest)가 지킨다.
 import { type Locator, type Page } from '@playwright/test';
 
 import { expect, test } from '../../fixtures/auth.fixture';
@@ -51,6 +51,19 @@ function accounts(): AgentAccountResponse[] {
     createAccount({ id: 4, provider: 'opencode', label: '사내 모델', usage: createUsage({ status: 'UNLIMITED', lastUsedAt: ago }) }),
     createAccount({ id: 5, provider: 'genia', label: 'Gen:iA 운영', status: 'RELOGIN_REQUIRED', usage: createUsage({ status: 'RELOGIN_REQUIRED' }) }),
     createAccount({ id: 6, label: 'Claude 오래된 토큰', agents: [], usage: createUsage() }),
+    // 지난 창 — 짧게 줄인 「초기화됨 · 확인 대기」 와 앞날 주간 문구를 좁은 폭에서 한 줄·넘침으로 재기 위한 줄
+    createAccount({
+      id: 7,
+      label: '지난 창 검증',
+      usage: createUsage({
+        status: 'OK',
+        fiveHour: { usedPercent: 41, resetsAt: fromNow(-5 * MIN), observedAt: ago },
+        weekly: { usedPercent: 66, resetsAt: fromNow(-DAY), observedAt: ago },
+        checkedAt: ago,
+        succeededAt: ago,
+        lastUsedAt: ago,
+      }),
+    }),
   ];
 }
 
@@ -112,6 +125,14 @@ test.describe('/settings/agents/accounts 표 칸 배치', () => {
         const cell = page.getByTestId(`agent-account-type-${id}`);
         await expectInside(cell.locator('[data-slot="badge"]'), cell, `줄 ${id} 유형 배지`);
       }
+      // 표의 고정 비율 사용량 칸에서도 지난 창 문구가 한 줄에 다 들어가 말줄임으로 잘리지 않는다 —
+      // 설명 title 은 터치에서 볼 수 없어 잘리면 뜻을 잃는다(WP-2954)
+      for (const part of ['five-hour', 'weekly']) {
+        const text = page.getByTestId(`agent-account-${part}-7`).getByText('초기화됨 · 확인 대기');
+        await expect(text, `줄 7 ${part} 지난 창 문구`).toBeVisible();
+        const cut = await text.evaluate((el) => el.scrollWidth - el.clientWidth);
+        expect(cut, `줄 7 ${part} 지난 창 문구 잘림`).toBeLessThanOrEqual(0);
+      }
     });
   }
 
@@ -129,4 +150,65 @@ test.describe('/settings/agents/accounts 표 칸 배치', () => {
       await expectInside(badge, row.locator('td', { has: badge }), `줄 ${id} 이름 옆 배지`);
     }
   });
+
+  /**
+   * 좁은 카드의 초기화 문구 자리 — 줄 높이·가로 넘침·잘림은 jsdom 이 못 잰다(@layout).
+   * 지난 창 문구(「초기화됨 · 확인 대기」)만 truncate 로 한 줄이고, 앞날 문구(「11/13 (금) 오전 12:00 초기화」 등)는
+   * 잘리면 날짜를 읽을 수 없어 줄바꿈된다 — 그래서 지난 창은 한 줄, 둘 다 잘리지 않음(scrollWidth <= clientWidth)을 잰다(지난 창 설명 title 은 터치에서 안 보인다).
+   * 둘 다 칸(grid 항목, min-w-0)·짝 칸·카드가 밖으로 밀리지 않아야 한다.
+   */
+  async function expectResetTextsFit(page: Page, cardId: number, kind: 'stale' | 'future') {
+    const what = kind === 'stale' ? '지난 창' : '앞날';
+    const card = page.getByTestId(`agent-account-meta-${cardId}`);
+    // 화면 낭독용 설명(sr-only)은 보이는 문구가 아니라 뺀다
+    const texts = card.locator('span:not(.sr-only)', { hasText: kind === 'stale' ? '초기화됨' : /초기화$/ });
+    const count = await texts.count();
+    expect(count, `${what} 초기화 문구`).toBeGreaterThan(0);
+    for (let i = 0; i < count; i++) {
+      const where = `${what} 문구 ${i + 1}`;
+      const span = texts.nth(i);
+      await expect(span, where).toBeVisible();
+      if (kind === 'stale') {
+        const box = await span.boundingBox();
+        expect(box, `${where} 상자`).toBeTruthy();
+        if (box) expect(box.height, `${where} 높이 — 한 줄`).toBeLessThanOrEqual(17);
+      }
+      const fit = await span.evaluate((el) => {
+        // 문구를 담은 grid 항목(min-w-0)과 그 짝 grid — DOM 깊이에 기대지 않고 가장 가까운 것을 찾는다
+        const cell = el.closest('.grid > div');
+        const grid = el.closest('.grid');
+        if (!cell || !grid) return null;
+        return {
+          textCut: el.scrollWidth - el.clientWidth,
+          cellOverflow: cell.scrollWidth - cell.clientWidth,
+          gridOverflow: grid.scrollWidth - grid.clientWidth,
+          spanRight: el.getBoundingClientRect().right,
+          gridRight: grid.getBoundingClientRect().right,
+        };
+      });
+      expect(fit, `${where} 자리`).toBeTruthy();
+      if (!fit) continue;
+      // 어느 문구도 말줄임으로 잘리지 않는다 — 앞날 문구는 날짜를 읽어야 하고, 지난 창 문구도 터치에서는
+      // title 을 볼 수 없어 잘리면 뜻을 잃는다(지난 창 문구는 짧게 줄여 좁은 카드에서도 한 줄에 다 들어간다)
+      expect(fit.textCut, `${where} 잘림`).toBeLessThanOrEqual(0);
+      expect(fit.cellOverflow, `${where} 칸 넘침`).toBeLessThanOrEqual(1);
+      expect(fit.gridOverflow, `${where} 짝 넘침`).toBeLessThanOrEqual(1);
+      expect(fit.spanRight, `${where} 오른쪽 끝`).toBeLessThanOrEqual(fit.gridRight + 1);
+    }
+    // 카드(표 안 칸) 자체도 가로로 밀리지 않는다
+    const cardOverflow = await card.evaluate((el) => el.scrollWidth - el.clientWidth);
+    expect(cardOverflow, `${what} 카드 넘침`).toBeLessThanOrEqual(1);
+  }
+
+  for (const width of [390, 360]) {
+    test(`${width} — 좁은 카드의 지난 창 문구는 한 줄, 앞날 문구는 잘리지 않고 칸을 넘지 않는다`, { tag: '@layout' }, async ({ adminPage: page }) => {
+      await page.setViewportSize({ width, height: 844 });
+      await page.goto('/settings/agents/accounts');
+      await expect(page.getByTestId('agent-account-meta-7')).toBeVisible();
+      // 지난 창 — 짧게 줄인 「초기화됨 · 확인 대기」(5시간·주간 두 칸)
+      await expectResetTextsFit(page, 7, 'stale');
+      // 앞날 주간 문구 — 가장 긴 날짜·시각 문구가 잘리지도 넘치지도 않는지
+      await expectResetTextsFit(page, 3, 'future');
+    });
+  }
 });
