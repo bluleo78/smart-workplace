@@ -216,6 +216,38 @@ class AdminAgentAccountApiTest extends IntegrationTestBase {
     assertThat(stored.get("unified").has("x")).isTrue();
   }
 
+  /** macOS 키체인 원문(go-keyring-base64:<base64>)을 보내도 푼 JSON 을 정규화해 저장한다(WP-3010). */
+  @Test
+  void registerGemini_keychainRaw_storedDecoded() throws Exception {
+    String raw =
+        "go-keyring-base64:"
+            + Base64.getEncoder().encodeToString(GEMINI_JSON.getBytes(StandardCharsets.UTF_8));
+    long id =
+        json(registerGemini(raw)
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.provider").value("gemini")))
+            .get("id")
+            .asLong();
+
+    var row = accounts.findActive(id).orElseThrow();
+    JsonNode stored = om.readTree(encryptionService.decrypt(row.encryptedSecret()));
+    assertThat(stored).isEqualTo(om.readTree(GEMINI_JSON));
+  }
+
+  /** 앞붙이 뒤 base64 가 깨졌으면 400 과 Gemini 아님 문구 — 입력은 싣지 않는다. */
+  @Test
+  void registerGemini_keychainBrokenBase64_400() throws Exception {
+    String body =
+        registerGemini("go-keyring-base64:!!!secret-refresh-xyz")
+            .andExpect(status().isBadRequest())
+            .andReturn()
+            .getResponse()
+            .getContentAsString();
+    assertThat(body)
+        .contains("Gemini 로그인 정보가 아니에요 — agy login 으로 로그인해 주세요.")
+        .doesNotContain("secret-refresh-xyz");
+  }
+
   @Test
   void registerGemini_badInputs_400() throws Exception {
     String noRefresh = "{\"token\":{\"access_token\":\"secret-refresh-xyz\"}}";

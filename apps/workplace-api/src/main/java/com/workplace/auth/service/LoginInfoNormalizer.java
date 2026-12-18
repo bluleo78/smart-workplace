@@ -2,6 +2,9 @@ package com.workplace.auth.service;
 
 import com.workplace.auth.exception.InvalidProviderCredentialException;
 import com.workplace.global.json.JsonMappers;
+import java.nio.ByteBuffer;
+import java.nio.charset.CharacterCodingException;
+import java.nio.charset.CodingErrorAction;
 import java.nio.charset.StandardCharsets;
 import java.util.Base64;
 import java.util.List;
@@ -17,6 +20,9 @@ import tools.jackson.databind.node.ObjectNode;
  * <p>Gemini(Antigravity)는 예외로 다른 프로그램의 자격 증명 키({@link #FOREIGN_KEYS})만 빼고 나머지 키를 모두 남겨 다시 직렬화한다 —
  * 파일 형식이 공개 규격이 아니라 어떤 키가 필요한지 서버가 알 수 없고, 하나라도 빠지면 agy 가 로그인을 못 읽을 수 있어서다.
  *
+ * <p>macOS 에서는 agy 가 토큰을 파일 대신 키체인에 {@code go-keyring-base64:<base64 JSON>} 모양으로 둔다(WP-3010) — 이
+ * 원문을 그대로 붙여 넣어도 앞붙이를 떼고 풀어 파일 내용을 넣은 것과 같게 다룬다.
+ *
  * <p>예외 문구에는 입력 값을 절대 싣지 않는다(Jackson 파싱 오류 문구도 입력 조각을 인용하므로 버린다).
  */
 public final class LoginInfoNormalizer {
@@ -29,6 +35,9 @@ public final class LoginInfoNormalizer {
 
   /** Gemini 저장값에서 버리는 다른 프로그램의 자격 증명 키 — agy 의 키가 아님이 알려진 것만(그 밖은 남긴다). */
   private static final List<String> FOREIGN_KEYS = List.of("tokens", "OPENAI_API_KEY", "genia");
+
+  /** macOS 키체인(go-keyring)에 저장된 원문의 앞붙이 — 뒤에 표준 base64 로 감싼 JSON 이 온다(WP-3010). */
+  static final String KEYRING_PREFIX = "go-keyring-base64:";
 
   static final String UNREADABLE = "로그인 정보를 읽지 못했어요 — 파일 내용을 빠짐없이 붙여 넣어 주세요.";
   static final String EMPTY = "로그인 정보를 넣어 주세요.";
@@ -56,7 +65,9 @@ public final class LoginInfoNormalizer {
    */
   public static String normalize(String provider, String raw) {
     if (raw == null || raw.isBlank()) throw new InvalidProviderCredentialException(EMPTY);
-    JsonNode root = parseObject(raw.strip());
+    String text = raw.strip();
+    JsonNode root =
+        text.startsWith(KEYRING_PREFIX) ? unwrapKeyring(provider, text) : parseObject(text);
     ObjectNode out;
     if (AgentProviders.GEMINI.equals(provider)) out = gemini(root);
     else if (AgentProviders.CHATGPT.equals(provider)) out = chatgpt(root);
@@ -66,6 +77,39 @@ public final class LoginInfoNormalizer {
     } catch (JacksonException e) {
       throw new IllegalStateException("로그인 정보를 저장할 수 없습니다");
     }
+  }
+
+  /**
+   * 키체인 원문({@link #KEYRING_PREFIX} + base64)을 풀어 JSON 객체로 읽는다 — 앞붙이 뒤의 ASCII 공백(터미널 복사 때 섞인 줄바꿈 등)을
+   * 지우고 표준 base64 로 엄격히 풀어, 엄격한 UTF-8 로 읽는다. 풀기·JSON 객체 읽기 어느 쪽이 깨져도 {@link #keyringBroken} 으로
+   * provider 별 같은 문구로 거절한다(원인·입력은 싣지 않는다).
+   */
+  private static JsonNode unwrapKeyring(String provider, String text) {
+    String b64 = text.substring(KEYRING_PREFIX.length()).replaceAll("\\s", "");
+    String decoded;
+    try {
+      byte[] bytes = Base64.getDecoder().decode(b64);
+      decoded =
+          StandardCharsets.UTF_8
+              .newDecoder()
+              .onMalformedInput(CodingErrorAction.REPORT)
+              .onUnmappableCharacter(CodingErrorAction.REPORT)
+              .decode(ByteBuffer.wrap(bytes))
+              .toString();
+    } catch (IllegalArgumentException | CharacterCodingException e) {
+      throw keyringBroken(provider);
+    }
+    try {
+      return parseObject(decoded);
+    } catch (InvalidProviderCredentialException e) {
+      throw keyringBroken(provider);
+    }
+  }
+
+  /** 키체인 원문을 풀지 못했을 때의 거절 — gemini 는 Gemini 아님, 그 밖은 읽지 못함 문구(원인 없음). */
+  private static InvalidProviderCredentialException keyringBroken(String provider) {
+    return new InvalidProviderCredentialException(
+        AgentProviders.GEMINI.equals(provider) ? NOT_GEMINI : UNREADABLE);
   }
 
   /** JSON 객체로 읽는다 — 읽지 못하거나 객체가 아니면 400(원인 문구는 버린다). */
