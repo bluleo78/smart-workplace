@@ -484,3 +484,167 @@ describe('상세가 닫힌 뒤 초점 (WP-3019)', () => {
     expect(document.activeElement).not.toBe(document.body)
   })
 })
+
+/** 7·8 두 통이 있는 받은편지함 — 7 의 상세에서 AI 작업을 시작한 뒤 8 로 옮겨 가는 흐름을 본다(WP-3018). 초안 응답은 테스트가 푸는 약속으로 붙잡는다. */
+function renderTwoMails() {
+  // 응답을 붙잡아 둔 약속 — 키는 `종류:메일 id`. release 가 풀어 준다.
+  const pending: Record<string, (() => void)[]> = {}
+  const hold = (kind: string, id: number, body: object) =>
+    new Promise<Response>((resolve) => {
+      ;(pending[`${kind}:${id}`] ??= []).push(() => resolve(HttpResponse.json(body)))
+    })
+  const view = renderMail('/mail/1?messageId=7', {
+    accounts: [mailAccount({ aiEnabled: true })],
+    handlers: [
+      http.get(LIST, () => HttpResponse.json([summary({ id: 7, subject: '정산 자료', seen: true }), summary({ id: 8, subject: '회의 안건', seen: true })])),
+      ...[7, 8].flatMap((id) => [
+        http.get(`/api/v1/mail/messages/${id}`, () => HttpResponse.json(detail({ id, subject: id === 7 ? '정산 자료' : '회의 안건', seen: true, bodyText: null, bodyHtml: '<p>본문</p>' }))),
+        http.get(`/api/v1/mail/messages/${id}/summary`, () => HttpResponse.json({ summary: '요약' })),
+        http.get(`/api/v1/mail/messages/${id}/linked-issue`, () => HttpResponse.json({ issueKey: null })),
+        http.post(`/api/v1/mail/messages/${id}/issue-draft`, () => hold('issue-draft', id, { title: `초안 제목 ${id}`, body: '본문', priority: 'HIGH', suggestedProjectKey: 'FIN', candidateProjects: [{ key: 'FIN', name: '재무' }] })),
+        http.post(`/api/v1/mail/messages/${id}/reply-draft`, () => hold('reply-draft', id, { draftBody: `초안 ${id}` })),
+      ]),
+      http.get('/api/v1/projects/:key/members', () => HttpResponse.json([])),
+      http.get('/api/v1/mail/accounts/1/unread-counts', () => HttpResponse.json(unreadCounts({ classificationActive: true }))),
+      http.get('/api/v1/mail/accounts/1/folders', () => HttpResponse.json(FOLDERS)),
+    ],
+  })
+  return { ...view, release: (kind: string, id: number) => act(() => (pending[`${kind}:${id}`] ?? []).splice(0).forEach((f) => f())) }
+}
+
+/** 상세 ⋯ → 「AI 이슈 생성」을 누르고 열린 대화상자를 Esc 로 닫는다(초안 요청은 계속 진행 중). */
+async function startIssueDraftAndClose(user: ReturnType<typeof userEvent.setup>) {
+  await user.click(within(await openMailMore(user)).getByTestId('mail-ai-issue'))
+  await screen.findByRole('dialog')
+  await user.keyboard('{Escape}')
+  await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+}
+
+/** 7 에서 AI 이슈 초안을 시작해 둔 채 8 을 열고, 8 의 ⋯ 가 돌지 않는 것까지 본다. */
+async function startOn7ThenOpen8(user: ReturnType<typeof userEvent.setup>) {
+  await startIssueDraftAndClose(user)
+  await user.click(await screen.findByText('회의 안건'))
+  await waitFor(() => expect(screen.getByTestId('mail-more')).not.toHaveAttribute('aria-busy'))
+}
+
+/** 풀어 준 응답이 화면 상태에 닿을 때까지 잠깐 흘려보낸다 — 「바뀌지 않음」을 보는 부재 확인이라 조건 대기를 쓸 수 없다. */
+async function flushLateResponse() {
+  await act(async () => {
+    await new Promise((r) => setTimeout(r, 100))
+  })
+}
+
+describe('진행 중 표시는 시작한 메일에만 (WP-3018)', () => {
+  test('7 에서 AI 이슈 초안을 시작하고 8 로 옮기면 8 의 ⋯ 는 돌지 않고 AI 항목도 켜져 있다', async () => {
+    const { user } = renderTwoMails()
+    await screen.findByTestId('mail-more')
+    await startIssueDraftAndClose(user)
+    await user.click(await screen.findByText('회의 안건'))
+    await waitFor(() => expect(screen.getByTestId('mail-more')).toBeInTheDocument())
+    expect(screen.getByTestId('mail-more')).not.toHaveAttribute('aria-busy')
+    const menu = await openMailMore(user)
+    for (const id of ['mail-ai-issue', 'mail-ai-reply-draft']) {
+      expect(within(menu).getByTestId(id)).not.toHaveAttribute('aria-disabled', 'true')
+      expect(within(menu).getByTestId(id)).not.toHaveAttribute('data-disabled')
+    }
+  })
+
+  test('7 로 돌아오면 7 의 ⋯ 는 돌고, 약속을 풀면 멈춘다', async () => {
+    const { user, release } = renderTwoMails()
+    await screen.findByTestId('mail-more')
+    await startIssueDraftAndClose(user)
+    await user.click(await screen.findByText('회의 안건'))
+    await user.click(await screen.findByText('정산 자료'))
+    await waitFor(() => expect(screen.getByTestId('mail-more')).toHaveAttribute('aria-busy', 'true'))
+    release('issue-draft', 7)
+    await waitFor(() => expect(screen.getByTestId('mail-more')).not.toHaveAttribute('aria-busy'))
+  })
+
+  test('7 가 진행 중일 때 8 에서도 AI 이슈를 시작하면 둘 다 각자 상세에서 돈다', async () => {
+    const { user } = renderTwoMails()
+    await screen.findByTestId('mail-more')
+    await startOn7ThenOpen8(user)
+    await startIssueDraftAndClose(user)
+    await waitFor(() => expect(screen.getByTestId('mail-more')).toHaveAttribute('aria-busy', 'true'))
+    await user.click(await screen.findByText('정산 자료'))
+    await waitFor(() => expect(screen.getByTestId('mail-more')).toHaveAttribute('aria-busy', 'true'))
+  })
+
+  test('7 의 초안이 늦게 와도 8 에서 연 이슈 대화상자는 8 의 초안으로 채워진다', async () => {
+    const { user, release } = renderTwoMails()
+    await screen.findByTestId('mail-more')
+    await startOn7ThenOpen8(user)
+    // 8 에서 시작하고 대화상자는 연 채로 둔다.
+    await user.click(within(await openMailMore(user)).getByTestId('mail-ai-issue'))
+    await screen.findByTestId('mail-to-issue-dialog')
+    release('issue-draft', 7)
+    await flushLateResponse()
+    // 7 의 응답이 8 의 대화상자를 채우지 않는다 — 아직 「작성 중」.
+    await waitFor(() => expect(screen.queryByTestId('issue-draft-title')).not.toBeInTheDocument())
+    release('issue-draft', 8)
+    await waitFor(() => expect(screen.getByTestId('issue-draft-title')).toHaveValue('초안 제목 8'))
+  })
+
+  test('8 의 초안을 받은 뒤 7 의 응답이 늦게 와도 8 대화상자의 초안이 지워지지 않는다', async () => {
+    const { user, release } = renderTwoMails()
+    await screen.findByTestId('mail-more')
+    await startOn7ThenOpen8(user)
+    await user.click(within(await openMailMore(user)).getByTestId('mail-ai-issue'))
+    await screen.findByTestId('mail-to-issue-dialog')
+    release('issue-draft', 8)
+    await waitFor(() => expect(screen.getByTestId('issue-draft-title')).toHaveValue('초안 제목 8'))
+    // 늦게 온 7 의 응답이 한 칸을 덮어써 8 대화상자가 「작성 중」으로 되돌아가던 경합(WP-3018 /code-review).
+    release('issue-draft', 7)
+    await flushLateResponse()
+    expect(screen.getByTestId('issue-draft-title')).toHaveValue('초안 제목 8')
+  })
+
+  test('이슈 대화상자를 닫은 뒤 온 초안은 대화상자를 열지 않고 토스트의 「열기」로 그 초안 대화상자를 연다', async () => {
+    const { user, release } = renderTwoMails()
+    await screen.findByTestId('mail-more')
+    await startIssueDraftAndClose(user)
+    release('issue-draft', 7)
+    expect(await screen.findByText('「정산 자료」 메일의 AI 이슈 초안이 준비됐습니다')).toBeInTheDocument()
+    // 닫은 대화상자를 응답이 다시 열지 않는다.
+    expect(screen.queryByTestId('mail-to-issue-dialog')).not.toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: '열기' }))
+    await screen.findByTestId('mail-to-issue-dialog')
+    await waitFor(() => expect(screen.getByTestId('issue-draft-title')).toHaveValue('초안 제목 7'))
+  })
+
+  test('7 에서 AI 답장 초안을 시작하면 8 의 ⋯ 는 돌지 않고 7 로 돌아가면 돈다', async () => {
+    const { user } = renderTwoMails()
+    await screen.findByTestId('mail-more')
+    await user.click(within(await openMailMore(user)).getByTestId('mail-ai-reply-draft'))
+    await waitFor(() => expect(screen.getByTestId('mail-more')).toHaveAttribute('aria-busy', 'true'))
+    await user.click(await screen.findByText('회의 안건'))
+    await waitFor(() => expect(screen.getByTestId('mail-more')).not.toHaveAttribute('aria-busy'))
+    await user.click(await screen.findByText('정산 자료'))
+    await waitFor(() => expect(screen.getByTestId('mail-more')).toHaveAttribute('aria-busy', 'true'))
+  })
+})
+
+describe('늦게 온 AI 답장 초안 (WP-3018)', () => {
+  test('7 의 AI 답장 초안이 8 을 보는 동안 오면 작성창을 열지 않고 토스트의 「열기」로 연다', async () => {
+    const { user, release } = renderTwoMails()
+    await screen.findByTestId('mail-more')
+    await user.click(within(await openMailMore(user)).getByTestId('mail-ai-reply-draft'))
+    await user.click(await screen.findByText('회의 안건'))
+    await waitFor(() => expect(screen.getByTestId('mail-more')).not.toHaveAttribute('aria-busy'))
+    release('reply-draft', 7)
+    expect(await screen.findByText('「정산 자료」 메일의 AI 답장 초안이 준비됐습니다')).toBeInTheDocument()
+    expect(screen.queryByTestId('mail-compose-dock')).not.toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: '열기' }))
+    expect(await screen.findByTestId('mail-compose-dock')).toBeInTheDocument()
+    await waitFor(() => expect(screen.getByTestId('mail-composer-body')).toHaveTextContent('초안 7'))
+  })
+
+  test('같은 메일을 보는 동안 온 답장 초안은 지금처럼 작성창을 연다', async () => {
+    const { user, release } = renderTwoMails()
+    await screen.findByTestId('mail-more')
+    await user.click(within(await openMailMore(user)).getByTestId('mail-ai-reply-draft'))
+    release('reply-draft', 7)
+    expect(await screen.findByTestId('mail-compose-dock')).toBeInTheDocument()
+    expect(screen.queryByText('「정산 자료」 메일의 AI 답장 초안이 준비됐습니다')).not.toBeInTheDocument()
+  })
+})
