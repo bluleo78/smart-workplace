@@ -4,6 +4,7 @@ import { fireEvent, screen, waitFor } from '@testing-library/react'
 import { http, HttpResponse } from 'msw'
 import { expect, test } from 'vitest'
 
+import { composeInPane, paneDetailHandlers, paneMessages } from '@/test/kits/mail/compose-pane'
 import { renderMail } from '@/test/kits/mail/testkit-b4'
 
 import { detail, summary } from '../../../e2e/factories/mail.factory'
@@ -22,11 +23,12 @@ const listHidden = () => {
 /** 트리를 숨기는 hidden 클래스의 주인(ResizableSidebar 칸)이 숨었는지. */
 const treeHidden = () => screen.getByTestId('mail-folder-inbox').closest('.hidden') != null
 
-test('크게 보기 단추를 누르면 view=full 이 되고 목록·트리·경로 헤더가 숨고 단추가 눌림 상태가 된다', async () => {
+test('크게 보기 단추를 누르면 view=full 이 되고 목록·트리가 숨고 단추 이름이 「원래 크기로」로 바뀐다', async () => {
   const { user, location } = renderMail(OPEN, { messages: rows(), handlers: handlers() })
   const toggle = await screen.findByTestId('mail-full-view-toggle')
   expect(toggle).toHaveAccessibleName('크게 보기')
-  expect(toggle).toHaveAttribute('aria-pressed', 'false')
+  // 이름이 할 일을 말하므로 눌림 상태(aria-pressed)는 두지 않는다 — 「원래 크기로, 눌림」으로 겹쳐 읽히지 않게(WP-2277 리뷰 후속).
+  expect(toggle).not.toHaveAttribute('aria-pressed')
   expect(listHidden()).toBe(false)
   await user.click(toggle)
   await waitFor(() => expect(location()).toMatch(/view=full/))
@@ -35,8 +37,8 @@ test('크게 보기 단추를 누르면 view=full 이 되고 목록·트리·경
   // 헤더는 남긴다 — 떠 있는 AI·검색 단추 자리를 받치고 페이지 h1 을 지킨다.
   expect(screen.getByTestId('mail-breadcrumb').closest('header')).not.toHaveClass('hidden')
   expect(treeHidden()).toBe(true)
-  expect(screen.getByTestId('mail-full-view-toggle')).toHaveAttribute('aria-pressed', 'true')
   expect(screen.getByTestId('mail-full-view-toggle')).toHaveAccessibleName('원래 크기로')
+  expect(screen.getByTestId('mail-full-view-toggle')).not.toHaveAttribute('aria-pressed')
 })
 
 test('켠 단추를 다시 누르면 view 가 사라지고 목록·트리가 돌아온다', async () => {
@@ -81,7 +83,7 @@ test('크게 보기 중 다른 메일 주소로 바뀌어도 view=full 이 유�
   await waitFor(() => expect(location()).toMatch(/messageId=101/))
   expect(location()).toMatch(/view=full/)
   expect(listHidden()).toBe(true)
-  expect(await screen.findByTestId('mail-full-view-toggle')).toHaveAttribute('aria-pressed', 'true')
+  expect(await screen.findByTestId('mail-full-view-toggle')).toHaveAccessibleName('원래 크기로')
 })
 
 test('메일 없이 ?view=full 이면 목록·트리가 그대로 보이고 단추는 없다', async () => {
@@ -97,7 +99,6 @@ test('크게 보기로 연 메일의 불러오기가 실패해도 「원래 크�
     handlers: [http.get('/api/v1/mail/messages/100', () => HttpResponse.json({ message: '오류' }, { status: 500 }))],
   })
   const toggle = await screen.findByTestId('mail-full-view-toggle', undefined, { timeout: 15000 })
-  expect(toggle).toHaveAttribute('aria-pressed', 'true')
   expect(toggle).toHaveAccessibleName('원래 크기로')
   await user.click(toggle)
   await waitFor(() => expect(location()).not.toMatch(/view=/))
@@ -109,4 +110,27 @@ test('크게 보기 중 메일을 닫으면 messageId 와 함께 view 도 지워
   await user.click(await screen.findByTestId('mail-mark-unread'))
   await waitFor(() => expect(location()).not.toMatch(/messageId=/))
   expect(location()).not.toMatch(/view=/)
+})
+
+test('크게 보기 중 답장을 읽기 창으로 옮기면 크게 보기가 꺼져 목록·트리로 돌아갈 수 있다', async () => {
+  // 읽기 창 작성은 상세(와 「원래 크기로」 단추)를 감추고 작성기 안의 Esc 는 크게 보기를 끄지 않는다 — 켜 둔 채면 빠져나갈 길이 없다(WP-2277 리뷰 후속).
+  const { user, location } = renderMail('/mail/1?messageId=5&view=full', {
+    messages: paneMessages,
+    handlers: [
+      http.post('/api/v1/mail/drafts', () => HttpResponse.json({ id: 77, version: 1, updatedAt: '2026-11-18T00:00:00Z' })),
+      ...paneDetailHandlers(),
+    ],
+  })
+  await screen.findByTestId('mail-detail')
+  expect(listHidden()).toBe(true)
+  await user.click(await screen.findByTestId('mail-reply'))
+  await screen.findByTestId('mail-composer-body')
+  // 우측 하단 작성(dock)만으로는 상세가 그대로라 크게 보기를 끄지 않는다.
+  expect(location()).toMatch(/view=full/)
+  await user.click(screen.getByRole('button', { name: '읽기 창으로' }))
+  await waitFor(() => expect(composeInPane()).toBe(true))
+  await waitFor(() => expect(location()).not.toMatch(/view=/))
+  expect(location()).toMatch(/messageId=5/)
+  expect(listHidden()).toBe(false)
+  expect(treeHidden()).toBe(false)
 })

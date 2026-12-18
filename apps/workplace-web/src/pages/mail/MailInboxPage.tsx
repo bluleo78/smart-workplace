@@ -513,7 +513,7 @@ function MessageDetailPanel({
       variant="ghost"
       size="icon-sm"
       data-testid="mail-full-view-toggle"
-      aria-pressed={fullView}
+      // 이름이 지금 누르면 할 일(크게 보기·원래 크기로)을 말하므로 aria-pressed 는 두지 않는다 — 함께 두면 「원래 크기로, 눌림」으로 읽힌다(WP-2277 리뷰 후속).
       aria-label={fullView ? '원래 크기로' : '크게 보기'}
       onClick={onToggleFullView}
     >
@@ -2672,7 +2672,8 @@ function MailInbox() {
           data-testid="mail-detail-pane"
         >
           {/* 읽기 자리 슬롯(WP-1743) — 작성창을 「읽기 창으로」 옮길 자리. 읽기 창 작성 중에는 상세를 감춘다(MailComposePaneSlot). */}
-          <MailComposePaneSlot>
+          {/* 크게 보기 중 작성창이 읽기 자리를 차지하면 크게 보기를 끈다 — 상세와 함께 「원래 크기로」 단추가 감춰져 빠져나갈 길이 없어진다(WP-2277 리뷰 후속). */}
+          <MailComposePaneSlot onPaneTaken={fullView ? () => setFullView(false) : undefined}>
             {/* 모바일 상세 헤더(‹·제목·⋯·✦)는 MessageDetailPanel 이 그린다 — ⋯ 메뉴(원본 배경·AI 이슈)가 패널 상태를 쓴다(WP-400). */}
             <MessageDetailPanel
               messageId={selectedId}
