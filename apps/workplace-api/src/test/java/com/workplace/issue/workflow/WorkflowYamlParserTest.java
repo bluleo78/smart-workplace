@@ -1365,6 +1365,27 @@ class WorkflowYamlParserTest {
   }
 
   @Test
+  @DisplayName(
+      "rebalance.returnAfter 는 돌아온 방문 기다림으로 읽고, {}·off 는 null, 형식 오류는 DURATION_INVALID 다(WP-3028)")
+  void parsesRebalanceReturnAfter() {
+    WorkflowModel m =
+        parse(unresponsiveDoc("", "    rebalance: { after: PT45M, returnAfter: PT2H }\n", ""))
+            .model();
+    assertThat(m.rebalanceReturnAfter(m.nodes().get("work"))).isEqualTo(Duration.ofHours(2));
+    assertThat(m.rebalanceAfter(m.nodes().get("work"))).isEqualTo(Duration.ofMinutes(45));
+
+    WorkflowModel empty = parse(unresponsiveDoc("", "    rebalance: {}\n", "")).model();
+    assertThat(empty.rebalanceReturnAfter(empty.nodes().get("work"))).isNull();
+
+    WorkflowModel off = parse(unresponsiveDoc("", "    rebalance: off\n", "")).model();
+    assertThat(off.rebalanceReturnAfter(off.nodes().get("work"))).isNull();
+    assertThat(off.rebalanceReturnAfter(null)).isNull();
+
+    ParseResult bad = parse(unresponsiveDoc("", "    rebalance: { returnAfter: 2h }\n", ""));
+    assertThat(codes(bad)).contains("DURATION_INVALID");
+  }
+
+  @Test
   @DisplayName("rebalance.after 가 ISO-8601 이 아니면 DURATION_INVALID 다(WP-2778)")
   void rebalanceDurationInvalid() {
     ParseResult r = parse(unresponsiveDoc("", "    rebalance: { after: 30m }\n", ""));

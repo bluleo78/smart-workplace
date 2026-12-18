@@ -175,7 +175,8 @@
       "type": "object",
       "additionalProperties": false,
       "properties": {
-        "after": { "type": "string", "description": "재배정까지 기다리는 ISO-8601 기간(5분 이상, 기본 PT30M)" }
+        "after": { "type": "string", "description": "재배정까지 기다리는 ISO-8601 기간(5분 이상, 기본 PT30M)" },
+        "returnAfter": { "type": "string", "description": "돌아온 방문(같은 노드에 다시 들어옴·앞 노드를 같은 AI 가 맡음)을 다른 AI 로 옮기기까지 기다리는 ISO-8601 기간(5분 이상). 담당이 오프라인이면 기다리지 않는다. 적지 않으면 돌아온 방문은 옮기지 않는다" }
       }
     },
     "Timeout": {

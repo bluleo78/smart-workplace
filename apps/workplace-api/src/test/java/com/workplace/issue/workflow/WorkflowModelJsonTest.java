@@ -489,6 +489,29 @@ class WorkflowModelJsonTest {
   }
 
   @Test
+  @DisplayName("rebalance.returnAfter 는 JSON 으로 왕복하고, 없으면 키를 쓰지 않는다(WP-3028)")
+  void rebalanceReturnAfter_roundTrip() {
+    String yaml =
+        "schema: genia/workflow@1\nroles:\n  owner: {}\n"
+            + "nodes:\n  start: { type: start }\n  end: { type: end }\n"
+            + "  w:\n    type: agent_task\n    rebalance: { after: PT30M, returnAfter: PT2H }\n"
+            + "    outcomes: { done: { to: end } }\n"
+            + "start:\n  - { when: { assigneeRole: owner }, to: w }\n";
+    WorkflowModel model = WorkflowYamlParser.parse(yaml).model();
+    assertThat(model).isNotNull();
+    String json = WorkflowModelJson.write(model);
+    WorkflowModel back = WorkflowModelJson.read(json);
+    assertThat(back).isEqualTo(model);
+    assertThat(back.rebalanceReturnAfter(back.nodes().get("w")))
+        .isEqualTo(java.time.Duration.ofHours(2));
+
+    String plain =
+        WorkflowModelJson.write(
+            WorkflowYamlParser.parse(yaml.replace(", returnAfter: PT2H", "")).model());
+    assertThat(plain).doesNotContain("returnAfter");
+  }
+
+  @Test
   @DisplayName(
       "unresponsive·irreversible·defaults 는 JSON 으로 왕복하고, 새 칸 없는 옛 JSON 은 null·false 로 읽는다(WP-2246)")
   void unresponsive_roundTrip() {

@@ -38,6 +38,8 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.function.Function;
 import java.util.function.ToIntFunction;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
@@ -62,6 +64,11 @@ import org.springframework.transaction.support.TransactionTemplate;
  * <p>트랜잭션 구조는 {@link WorkflowUnresponsiveService} 와 같다: 후보 조회 한 번, 방문마다 잠그기 전 판정과 이슈 행을 잠근 뒤의
  * 재판정·쓰기를 짧은 트랜잭션(NESTED)으로 따로 연다. 한 방문의 실패는 그 방문만 되돌리고 로그를 남긴 뒤 다음 방문으로 간다. 쓰기는 관리자 담당 바꾸기와 같은
  * {@link WorkflowReassignService#writeVisitAssignees} 를 시스템 행위자(null)로 부른다.
+ *
+ * <p>돌아온 방문(WP-3028): 같은 실행에 같은 노드 키의 다른 방문이 있거나, 앞선 방문의 담당에 원래 AI 가 있으면(반려로 다시 들어온 노드·머지 뒤 검토 대기
+ * 보고) 돌아온 방문이다. 노드에 {@code rebalance.returnAfter} 를 적었을 때만 옮기며, 원래 AI 가 기준 시각(들어간 시각 또는 마지막 담당 변경)
+ * 뒤에 WORKING 으로 보고한 적이 없고, 접속이 끊겼으면(OFFLINE) 바로, 아니면 returnAfter 가 지나고 자리가 찬 채일 때 옮긴다. 댓글에는 앞 PR 을
+ * 남겨 받은 AI 가 이어 하게 한다. 적지 않으면 돌아온 방문은 옮기지 않는다.
  */
 @Slf4j
 @Component
@@ -140,11 +147,13 @@ public class WorkflowRebalanceService {
         WorkflowModel model = cached(models, run.versionId(), modelLoader::find).orElse(null);
         if (model == null) continue;
         // 실행·모델만으로 거를 수 있는 것은 잠그기 전·DB 를 더 읽기 전에 거른다.
-        Duration after = model.rebalanceAfter(model.nodes().get(visit.nodeKey()));
-        if (after == null
-            || visit.enteredAt().plus(after).isAfter(now)
-            || visit.visitNo() != 1
-            || visit.assigneeIds().size() != 1) {
+        Node visitNode = model.nodes().get(visit.nodeKey());
+        Duration after = model.rebalanceAfter(visitNode);
+        Duration returnAfter = model.rebalanceReturnAfter(visitNode);
+        if (visit.assigneeIds().size() != 1 || (after == null && returnAfter == null)) continue;
+        // returnAfter 가 없으면 첫 방문 규칙 그대로 거른다. 있으면 첫 방문인지 돌아온 방문인지는 plan 이 가른다(WP-3028).
+        if (returnAfter == null
+            && (visit.enteredAt().plus(after).isAfter(now) || visit.visitNo() != 1)) {
           continue;
         }
         // 잠그기 전 판정 — 옮길 일이 없으면 잠그지 않는다.
@@ -197,7 +206,8 @@ public class WorkflowRebalanceService {
       Agent original,
       long receiverId,
       Agent receiver,
-      Instant base) {}
+      Instant base,
+      boolean returned) {}
 
   /**
    * 방문 하나를 판정한다(잠그기 전·잠근 뒤 같은 함수). 옮길 수 없으면 null. 조건은 클래스 설명 참고.
@@ -214,16 +224,19 @@ public class WorkflowRebalanceService {
     Snapshot snapshot = runService.snapshot(project, issue, run);
     Node node = snapshot.model().nodes().get(visit.nodeKey());
     Duration after = snapshot.model().rebalanceAfter(node);
-    if (after == null) return null;
-    // DB 를 읽기 전에 메모리만으로 거를 수 있는 것부터 거른다.
-    // 같은 노드 키의 앞 방문이 있으면(되돌림·질문 뒤 돌아옴·다시 시도) 맥락이 있는 방문이라 옮기지 않는다.
-    if (visit.visitNo() != 1
-        || snapshot.nodeRuns().stream()
-            .anyMatch(r -> r.id() != visit.id() && r.nodeKey().equals(visit.nodeKey()))) {
-      return null;
-    }
+    Duration returnAfter = snapshot.model().rebalanceReturnAfter(node);
+    if (after == null && returnAfter == null) return null;
     // 방문 담당이 AI 한 명일 때만 — 여럿이 함께 맡은 노드는 누가 줄을 세웠는지 가를 수 없다.
     if (visit.assigneeIds().size() != 1) return null;
+    if (isReturned(snapshot, run.id(), visit, returnAfter != null)) {
+      // returnAfter 없는 정의의 다시 들어온 방문은 옮기지 않는다(옛 규칙 — WP-2778 그대로).
+      return returnAfter == null
+          ? null
+          : planReturned(snapshot, node, issue, run, visit, now, receivers, returnAfter);
+    }
+    if (after == null) return null;
+    // DB 를 읽기 전에 메모리만으로 거를 수 있는 것부터 거른다(첫 방문이 아니면 위에서 돌아온 방문으로 갈렸다).
+    if (visit.visitNo() != 1) return null;
     // 기다림 기준 시각 — 들어간 시각과 이 방문의 마지막 담당 변경(앞 다시 나누기·관리자 담당 바꾸기 등 까닭 무관) 중 늦은 것. 옮긴 노드가
     // 다시 rebalance.after 를 기다린 뒤에야 또 옮겨지게 해, 자리 찬 AI 사이를 오가며 「[재할당]」 댓글이 쌓이지 않게 한다. 잠그기 전·잠근 뒤
     // 판정이 같은 함수라 둘 다 이 기준을 쓴다(runDue 의 들어간 시각 거름은 DB 를 읽기 전 하한일 뿐이다).
@@ -240,7 +253,105 @@ public class WorkflowRebalanceService {
     Map<Long, Agent> avail = receivers.availability(candidates);
     Long best = choose(candidates, avail, id -> receivers.load(id, avail.get(id)), original);
     if (best == null) return null;
-    return new Plan(snapshot, node, originalId, original, best, avail.get(best), base);
+    return new Plan(snapshot, node, originalId, original, best, avail.get(best), base, false);
+  }
+
+  /**
+   * 돌아온 방문인가(WP-3028) — 같은 실행에 같은 노드 키의 다른 방문이 있거나, 이 방문보다 앞선(id 작은) 방문의 담당에 원래 AI 가 있다. 앞 노드 담당
+   * 조건은 노드에 returnAfter 를 적었을 때만 쓴다 — 안 적은 정의는 옛 분류(WP-2778)를 그대로 지킨다.
+   */
+  private boolean isReturned(
+      Snapshot snapshot, long runId, NodeRunRow visit, boolean returnAfterSet) {
+    if (snapshot.nodeRuns().stream()
+        .anyMatch(r -> r.id() != visit.id() && r.nodeKey().equals(visit.nodeKey()))) {
+      return true;
+    }
+    if (!returnAfterSet) return false;
+    // 이 방문의 담당 이력 — 지금 담당 + 옮기기 전 담당(previous). 앞 AI 에서 B 로 옮긴 뒤에도 돌아온 방문으로 남아 returnAfter 를 다시
+    // 기다린다.
+    // 지금 담당만으로 맞으면 담당 변경 이벤트를 읽지 않는다.
+    if (heldEarlierVisit(snapshot, visit, Set.copyOf(visit.assigneeIds()))) return true;
+    Set<Long> previous = writer.visitPreviousAssignees(runId, visit.id());
+    return !previous.isEmpty() && heldEarlierVisit(snapshot, visit, previous);
+  }
+
+  /** 이 방문보다 앞선(id 작은) 방문의 담당에 ids 중 누가 있는가. */
+  private static boolean heldEarlierVisit(Snapshot snapshot, NodeRunRow visit, Set<Long> ids) {
+    return snapshot.nodeRuns().stream()
+        .anyMatch(r -> r.id() < visit.id() && r.assigneeIds().stream().anyMatch(ids::contains));
+  }
+
+  /**
+   * 돌아온 방문 판정(WP-3028). returnAfter 를 안 적었으면 옮기지 않는다. 원래 AI 가 기준 시각 뒤 일을 집었다고 보고했으면(WORKING·WAITING
+   * 등 — {@code AiAgentRepository#reportedStartedSince}) 아님(잠깐 끊긴 AI 의 일을 빼앗지 않는다). 오프라인·실행 꺼짐이면 바로,
+   * 아니면 기준 시각+returnAfter 가 지났고 자리가 찬 채일 때만 받을 AI 를 고른다.
+   */
+  private Plan planReturned(
+      Snapshot snapshot,
+      Node node,
+      IssueRow issue,
+      RunRow run,
+      NodeRunRow visit,
+      Instant now,
+      Receivers receivers,
+      Duration returnAfter) {
+    Instant base = waitBase(run.id(), visit);
+    long originalId = visit.assigneeIds().getFirst();
+    // 사람·비활성이면 결과에 없어(null) 옮기지 않는다.
+    Agent original = availabilityService.byIds(List.of(originalId)).get(originalId);
+    if (original == null) return null;
+    // 집을 수 없는 AI(접속 끊김·실행 꺼짐)는 기다리지 않는다. 그 밖은 기준 시각+returnAfter 가 지났고 자리가 찬 채일 때만 — 값싼 이 판정을
+    // DB 를 읽는 「집음」 확인보다 먼저 한다.
+    if (!unreachable(original)
+        && (base.plus(returnAfter).isAfter(now)
+            || original.slots().used() < original.slots().limit())) {
+      return null;
+    }
+    if (aiAgentRepository.reportedStartedSince(issue.id(), originalId, base)) return null;
+    List<Long> candidates =
+        snapshot.members().nodeIds(node).stream().filter(id -> id != originalId).toList();
+    Map<Long, Agent> avail = receivers.availability(candidates);
+    Long best = choose(candidates, avail, id -> receivers.load(id, avail.get(id)), original);
+    if (best == null) return null;
+    return new Plan(snapshot, node, originalId, original, best, avail.get(best), base, true);
+  }
+
+  /**
+   * 일을 집을 수 없는 AI 인가(WP-3028) — 접속이 끊겼거나(OFFLINE) 실행이 꺼졌다(STOPPED, 가용성은 꺼짐을 접속 없음보다 먼저 알린다). 돌아온
+   * 방문은 기다려도 집지 못하니 바로 옮긴다.
+   */
+  private static boolean unreachable(Agent a) {
+    return AgentAvailabilityResponse.REASON_OFFLINE.equals(a.reason())
+        || AgentAvailabilityResponse.REASON_STOPPED.equals(a.reason());
+  }
+
+  /** 주소 끝의 PR(/pull/n)·MR(/merge_requests/n) 번호. */
+  private static final Pattern PR_NUMBER = Pattern.compile("/(?:pull|merge_requests)/(\\d+)");
+
+  /**
+   * 앞 PR 안내 문구(WP-3028) — 이 노드 자신의 출력에 prUrl 이 있으면 그것(반려로 다시 들어온 개발 노드의 자기 PR), 없으면 실행 맥락에서 prUrl 이
+   * 있는 노드 중 가장 최근에 방문한 노드의 값(검토 대기 보고처럼 PR 을 낸 앞 노드). 없으면 빈 문자열(옮기기는 그대로 된다).
+   */
+  private static String priorPrPhrase(Snapshot snapshot, String nodeKey) {
+    Map<String, Object> context = snapshot.context();
+    if (context == null) return "";
+    List<String> keys = new ArrayList<>();
+    keys.add(nodeKey);
+    List<NodeRunRow> visits = snapshot.nodeRuns();
+    for (int i = visits.size() - 1; i >= 0; i--) keys.add(visits.get(i).nodeKey());
+    for (String key : keys) {
+      if (!(context.get(key) instanceof Map<?, ?> out)) continue;
+      if (!(out.get("prUrl") instanceof String url) || url.isBlank()) continue;
+      Matcher m = PR_NUMBER.matcher(url);
+      StringBuilder s = new StringBuilder(" — 앞 PR ");
+      if (m.find()) s.append('#').append(m.group(1)).append(' ');
+      s.append(url);
+      if (out.get("branch") instanceof String b && !b.isBlank()) {
+        s.append(" (브랜치 ").append(b).append(')');
+      }
+      return s.append(" 에서 이어 하세요").toString();
+    }
+    return "";
   }
 
   /** 방문의 기다림 기준 시각 — max(들어간 시각, 이 방문의 마지막 NODE_ASSIGNEES_CHANGED 시각). */
@@ -371,14 +482,21 @@ public class WorkflowRebalanceService {
     boolean wChanged = originalWasWorkflowAssigned;
     // 기다린 시간은 옮길지 정한 기준 시각(들어간 시각 또는 이 방문의 마지막 담당 변경)부터 잰다 — 판정과 문구가 같은 시각을 보게.
     long minutes = Duration.between(plan.base(), now).toMinutes();
+    String why =
+        !(plan.returned() && unreachable(plan.original()))
+            ? " 가 다른 일을 하는 중이라 "
+            : AgentAvailabilityResponse.REASON_STOPPED.equals(plan.original().reason())
+                ? " 가 실행이 꺼져 "
+                : " 가 접속이 끊겨 ";
     String body =
         "[재할당] "
             + display(plan.original())
-            + " 가 다른 일을 하는 중이라 "
+            + why
             + display(plan.receiver())
             + " 로 옮김 (기다린 시간 "
             + minutes
-            + "분)";
+            + "분)"
+            + (plan.returned() ? priorPrPhrase(plan.snapshot(), visit.nodeKey()) : "");
     reassignService.writeVisitAssignees(
         new VisitAssigneeWrite(
             null,

@@ -703,6 +703,16 @@ public final class WorkflowValidator {
           path("nodes", k, "rebalance", "after"),
           k);
     }
+    // 돌아온 방문 기다림(WP-3028)도 같은 하한이다.
+    if ("agent_task".equals(n.type())
+        && n.rebalance().returnAfter() != null
+        && n.rebalance().returnAfter().compareTo(UNRESPONSIVE_MIN) < 0) {
+      error(
+          "REBALANCE_TOO_SHORT",
+          () -> "rebalance.returnAfter 은(는) 5분 이상이어야 합니다.",
+          path("nodes", k, "rebalance", "returnAfter"),
+          k);
+    }
   }
 
   /** 기간 칸마다 5분 미만이면 UNRESPONSIVE_TOO_SHORT(적지 않은 칸은 건너뜀). */

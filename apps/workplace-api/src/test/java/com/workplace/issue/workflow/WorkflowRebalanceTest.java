@@ -3,16 +3,13 @@ package com.workplace.issue.workflow;
 import static com.workplace.jooq.Tables.AGENT_RUNTIME_SETTING;
 import static com.workplace.jooq.Tables.AGENT_WORK;
 import static com.workplace.jooq.Tables.ISSUE;
-import static com.workplace.jooq.Tables.ISSUE_ASSIGNEE;
 import static com.workplace.jooq.Tables.ISSUE_COMMENT;
 import static com.workplace.jooq.Tables.NODE_RUN;
 import static com.workplace.jooq.Tables.USER;
 import static com.workplace.jooq.Tables.WORKFLOW_RUN;
-import static com.workplace.jooq.Tables.WORKFLOW_RUN_EVENT;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.Mockito.doAnswer;
-import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 
 import com.workplace.global.tenant.TenantContext;
 import com.workplace.issue.outbound.WorkflowRunEvents.WorkflowNodeEntered;
@@ -21,9 +18,7 @@ import com.workplace.issue.workflow.service.WorkflowRebalanceService;
 import com.workplace.jooq.tables.records.NodeRunRecord;
 import java.time.Duration;
 import java.time.Instant;
-import java.util.LinkedHashMap;
 import java.util.List;
-import java.util.Map;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -32,7 +27,6 @@ import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 import org.springframework.test.context.event.ApplicationEvents;
 import org.springframework.test.context.event.RecordApplicationEvents;
 import org.springframework.test.util.ReflectionTestUtils;
-import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
 import org.springframework.transaction.annotation.Transactional;
 import tools.jackson.databind.JsonNode;
 
@@ -486,31 +480,6 @@ class WorkflowRebalanceTest extends WorkflowRebalanceTestBase {
         .fetchOne(AGENT_WORK.STATE);
   }
 
-  private void setWorkState(long issue, long agent, String state) {
-    dsl.update(AGENT_WORK)
-        .set(AGENT_WORK.STATE, state)
-        .where(AGENT_WORK.ISSUE_ID.eq(issue))
-        .and(AGENT_WORK.WORKER_ID.eq(agent))
-        .and(AGENT_WORK.ENDED_AT.isNull())
-        .execute();
-  }
-
-  private List<Long> issueAssignees(long issue) {
-    return dsl.select(ISSUE_ASSIGNEE.USER_ID)
-        .from(ISSUE_ASSIGNEE)
-        .where(ISSUE_ASSIGNEE.ISSUE_ID.eq(issue))
-        .fetch(ISSUE_ASSIGNEE.USER_ID);
-  }
-
-  private List<String> comments(long issue) {
-    return dsl.select(ISSUE_COMMENT.BODY)
-        .from(ISSUE_COMMENT)
-        .where(ISSUE_COMMENT.ISSUE_ID.eq(issue))
-        .and(ISSUE_COMMENT.DELETED_AT.isNull())
-        .orderBy(ISSUE_COMMENT.ID)
-        .fetch(ISSUE_COMMENT.BODY);
-  }
-
   private List<Long> commentAuthors(long issue) {
     return dsl.select(ISSUE_COMMENT.AUTHOR_ID)
         .from(ISSUE_COMMENT)
@@ -518,33 +487,6 @@ class WorkflowRebalanceTest extends WorkflowRebalanceTestBase {
         .and(ISSUE_COMMENT.DELETED_AT.isNull())
         .orderBy(ISSUE_COMMENT.ID)
         .fetch(ISSUE_COMMENT.AUTHOR_ID);
-  }
-
-  /** 이슈 실행의 NODE_ASSIGNEES_CHANGED 이벤트 payload(일어난 순서). */
-  private List<JsonNode> assigneeEvents(long issue) {
-    return dsl.select(WORKFLOW_RUN_EVENT.PAYLOAD)
-        .from(WORKFLOW_RUN_EVENT)
-        .join(WORKFLOW_RUN)
-        .on(WORKFLOW_RUN.ID.eq(WORKFLOW_RUN_EVENT.RUN_ID))
-        .where(WORKFLOW_RUN.ISSUE_ID.eq(issue))
-        .and(WORKFLOW_RUN_EVENT.TYPE.eq("NODE_ASSIGNEES_CHANGED"))
-        .orderBy(WORKFLOW_RUN_EVENT.ID)
-        .fetch(r -> om.readTree(r.value1().data()));
-  }
-
-  private MockHttpServletRequestBuilder move(
-      long issue, String from, String outcome, String comment, int revision, String idemKey) {
-    Map<String, Object> body = new LinkedHashMap<>();
-    body.put("fromNode", from);
-    body.put("outcome", outcome);
-    if (comment != null) body.put("comment", comment);
-    body.put("expectedRevision", revision);
-    body.put("idempotencyKey", idemKey);
-    return post(API + "/issues/" + issue + "/workflow/move").content(om.writeValueAsString(body));
-  }
-
-  private String name(long userId) {
-    return dsl.select(USER.NAME).from(USER).where(USER.ID.eq(userId)).fetchSingle().value1();
   }
 
   private int runRevision(long issue) {

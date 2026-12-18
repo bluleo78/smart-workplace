@@ -112,6 +112,20 @@ public record WorkflowModel(
   }
 
   /**
+   * 노드에 적용되는 돌아온 방문 재배정 대기 시간(WP-3028). agent_task 이고 rebalance 가 있으며 off 가 아니고 returnAfter 를 적었으면
+   * 그 값, 그 밖에는 null — 돌아온 방문은 옮기지 않는다.
+   */
+  public Duration rebalanceReturnAfter(Node node) {
+    if (node == null
+        || !NodeTypes.AGENT_TASK.equals(node.type())
+        || node.rebalance() == null
+        || node.rebalance().off()) {
+      return null;
+    }
+    return node.rebalance().returnAfter();
+  }
+
+  /**
    * 실제로 적용되는 트리거 목록. 키가 없으면(null) 기본인 수동 시작 + 담당 지정(역할 거르기 없음)이고, 빈 목록이면 트리거 없음이다.
    *
    * <p>왜: 트리거 도입 전에 게시된 정의는 키가 없는데 지금과 똑같이 수동·담당 지정으로 시작해야 한다.
@@ -766,8 +780,15 @@ public record WorkflowModel(
    *
    * @param after 재배정까지 기다리는 시간(null 이면 기본 30분)
    * @param off 재배정 끔({@code rebalance: off})
+   * @param returnAfter 돌아온 방문(같은 노드에 다시 들어옴 등)을 다른 AI 로 옮기기까지 기다리는 시간(WP-3028, null 이면 돌아온 방문은 옮기지
+   *     않음 — 기본값 없음)
    */
-  public record Rebalance(Duration after, boolean off) {
+  public record Rebalance(Duration after, boolean off, Duration returnAfter) {
+    /** 옛 2칸 생성자 — returnAfter 는 null(돌아온 방문은 옮기지 않음)이다. 왜: 새 칸을 모르는 호출부가 같은 모양으로 만들게 한다. */
+    public Rebalance(Duration after, boolean off) {
+      this(after, off, null);
+    }
+
     /** 기간을 적지 않았을 때의 기본 — 30분. */
     public static final Duration DEFAULT_AFTER = Duration.ofMinutes(30);
   }
