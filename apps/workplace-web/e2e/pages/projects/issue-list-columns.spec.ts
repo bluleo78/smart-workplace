@@ -238,8 +238,8 @@ test.describe('이슈 목록 열 폭·스크롤 (WP-270)', { tag: '@layout' }, (
     await page.goto(`/projects/${KEY}?group=none&cols=priority,assignee,due,components,cf9,reporter`);
     await expect(page.getByTestId('issue-row-1-cf9')).toContainText('짧음', FIRST_LOAD);
     await expect(async () => {
-      // 칸 폭 = 열 폭(담당자 5rem·마감·구성요소·커스텀 필드 8rem) — 내용이 길어도 넓어지지 않는다.
-      const widths = { assignee: 80, due: 128, components: 128, cf9: 128 };
+      // 칸 폭 = 열 폭(담당자 5rem·마감·커스텀 필드 8rem·구성요소 9rem — WP-3000 이 칩 칸을 넓혔다) — 내용이 길어도 넓어지지 않는다.
+      const widths = { assignee: 80, due: 128, components: 144, cf9: 128 };
       for (const [key, px] of Object.entries(widths)) {
         const box = (await page.getByTestId(`issue-row-1-${key}`).boundingBox())!;
         expect(box.width, `${key} 칸 폭`).toBeLessThanOrEqual(px + 0.5);
