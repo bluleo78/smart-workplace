@@ -2378,6 +2378,47 @@ describe('떠난 AI 의 작업 폴더 정리(WP-2358)', () => {
     expect(logs).toContainEqual(['info', '작업 폴더 정리를 취소했습니다', { agentUserId: 42 }]);
   });
 
+  it('정리 Pod 가 실패한 뒤 취소되고 돌아온 AI 는 옛 노드 work-node 를 새 Secret 에 이어 적지 않는다', async () => {
+    const cluster = new FakeCluster();
+    cluster.instantPodDelete = true;
+    const agent = desiredAgent();
+    const { pod, configMap } = buildAgentResources(agent, ctx, sweepCfg(), {
+      claudeVersion: '57',
+      repos: REPO_MOUNT,
+      workNode: 'n1',
+    });
+    cluster.seed({ ...pod, spec: { ...pod.spec!, nodeName: 'n1' } } as V1Pod);
+    cluster.seed(configMap);
+    cluster.seed(
+      buildAgentSecret(
+        42,
+        ctx.locationId,
+        'agents',
+        { 'agent-key': 'ak_old', 'claude-token': 'sk-ant-old', 'repo-github-github.com': 'ghp_old' },
+        {
+          'genia.works/claude-version': '57',
+          'genia.works/repos-version': REPOS_V,
+          'genia.works/repo-hosts': 'GITHUB:github.com',
+          'genia.works/work-node': 'n1',
+        },
+      ),
+    );
+    seedRecord(cluster, 42, 'n1', NOW);
+    seedSweep(cluster, 42, 'n1', failedAt(NOW));
+    const { reconciler } = makeSweeper(cluster, new FakeWorks(desired([agent])));
+
+    // 취소는 이번 회차에 끝나도 AI 는 만들지 않는다(held)
+    await reconciler.reconcileOnce();
+    expect(cluster.get('Pod', 'agent-sweep-42')).toBeUndefined();
+    expect(recordOf(cluster)).toBeUndefined();
+    expect(cluster.calls).not.toContain('apply Pod/agent-42');
+
+    // 기록·정리 Pod 가 사라진 다음 회차에 새 Secret 은 옛 노드 work-node 없이 만들어진다
+    await reconciler.reconcileOnce();
+    const secret = cluster.get<V1Secret>('Secret', 'agent-42')!;
+    expect(secret.metadata?.annotations?.['genia.works/work-node']).toBeUndefined();
+  });
+
   it('정리 Pod 가 이미 Running(폴더 삭제 중)일 때 AI 가 돌아오면 끊지 않고 끝나기를 기다린 뒤 취소한다', async () => {
     const cluster = new FakeCluster();
     cluster.instantPodDelete = true;

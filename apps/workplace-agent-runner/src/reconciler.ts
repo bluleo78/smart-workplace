@@ -387,6 +387,8 @@ export class Reconciler {
    * (generation 이 바뀌면 다시 예약을 시도). 메모리 맵이라 runner 재시작으로 사라지면 한 번 더 Pending 을 거친 뒤 다시 생략으로 수렴한다.
    */
   private readonly diskSkips = new Map<number, number>();
+  /** 취소된 실패 정리 Pod 를 가진 AI — 그 AI 의 새 Secret 은 옛 노드 work-node 를 이어 적지 않는다(반쯤 지워진 폴더를 쓰지 않게). */
+  private readonly droppedWorkNodes = new Set<number>();
   /** AI 별 연속 끝남 기록(WP-1501) — failures 와 따로 둔다(reconcileDesired 가 할 일을 마치면 failures 를 지우므로). */
   private readonly finishLoops = new Map<number, FinishLoop>();
   /** AI 별 「끝나 다시 띄운 Pod」 알림(WP-1794) — 관찰 보고 message 에 6시간 싣는다. 메모리뿐이라 runner 재시작 시 사라진다. */
@@ -445,6 +447,7 @@ export class Reconciler {
     for (const id of [...this.failures.keys()]) if (!desiredById.has(id)) this.clearFailure(id);
     // 디스크 예약 생략 기록도 같다
     for (const id of [...this.diskSkips.keys()]) if (!desiredById.has(id)) this.diskSkips.delete(id);
+    for (const id of [...this.droppedWorkNodes]) if (!desiredById.has(id)) this.droppedWorkNodes.delete(id);
     this.trackFinishLoops(desired.agents, actual);
 
     // planReconcile 은 AI 마다 할 일 하나지만 id 로 한 번 더 거른다 — desired 에 같은 id 가 두 번 와도 한 AI 를 동시에 두 번 다루지 않게
@@ -800,6 +803,9 @@ export class Reconciler {
     const oldAnn = { ...(existing?.metadata?.annotations ?? {}) };
     const oldData = decodeData(existing);
     const ann = { ...oldAnn };
+    // 취소된 실패 정리 Pod 의 기록은 노드 잇기에서 뺀다 — 반쯤 지운 옛 폴더를 그대로 쓰지 않게
+    const dropped = this.droppedWorkNodes.delete(id);
+    if (dropped) delete ann[ANN_WORK_NODE];
     const data = { ...oldData };
     const fetches = secretFetches(agent.secrets, ann, this.now(), agent.loginRevision);
 
@@ -937,7 +943,7 @@ export class Reconciler {
 
     // hostPath 작업 디스크 노드 — Pod 가 처음 배치되면 그 노드를 적어 둔다. 다시 만들 때(generation·모델 연결 교체) 같은 노드에
     // 고정해 작업 폴더를 잃지 않게. 이미 적힌 값은 바꾸지 않는다(고정된 Pod 는 그 노드에만 뜨므로 같은 값이다).
-    if (this.cfg.workDiskType === 'hostPath' && !ann[ANN_WORK_NODE] && current.pod?.nodeName && !current.pod.deleting) {
+    if (this.cfg.workDiskType === 'hostPath' && !dropped && !ann[ANN_WORK_NODE] && current.pod?.nodeName && !current.pod.deleting) {
       ann[ANN_WORK_NODE] = current.pod.nodeName;
       this.log.info('작업 디스크 노드를 기록했습니다', { agentUserId: id, node: current.pod.nodeName });
     }
@@ -1075,6 +1081,8 @@ export class Reconciler {
             if (sweep && !sweep.deleting) await this.cluster.delete('Pod', sweepPodName(id), signal);
             await this.cluster.delete('ConfigMap', leftoverName(id), signal);
             this.log.info('작업 폴더 정리를 취소했습니다', { agentUserId: id });
+            // 실패한 정리 Pod 의 취소 — 옛 노드 폴더를 신뢰하지 않는다(반쯤 지워진 폴더 방지)
+            if (sweep?.phase === 'failed') this.droppedWorkNodes.add(id);
             return undefined;
           });
           break;
