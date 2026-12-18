@@ -166,6 +166,24 @@ public class IssueHistoryRecord extends UpdatableRecordImpl<IssueHistoryRecord> 
         return (Long) get(9);
     }
 
+    /**
+     * Setter for <code>public.issue_history.to_status_category</code>.
+     * STATUS_CHANGED 이력의 이후 상태 범주(WP-3017) — 상태가 지워져도 닫힘 판정에 쓴다. NULL 이면 id →
+     * 이름 폴백
+     */
+    public void setToStatusCategory(String value) {
+        set(10, value);
+    }
+
+    /**
+     * Getter for <code>public.issue_history.to_status_category</code>.
+     * STATUS_CHANGED 이력의 이후 상태 범주(WP-3017) — 상태가 지워져도 닫힘 판정에 쓴다. NULL 이면 id →
+     * 이름 폴백
+     */
+    public String getToStatusCategory() {
+        return (String) get(10);
+    }
+
     // -------------------------------------------------------------------------
     // Primary key information
     // -------------------------------------------------------------------------
@@ -189,7 +207,7 @@ public class IssueHistoryRecord extends UpdatableRecordImpl<IssueHistoryRecord> 
     /**
      * Create a detached, initialised IssueHistoryRecord
      */
-    public IssueHistoryRecord(Long id, Long issueId, Long actorId, String eventType, String fromValue, String toValue, OffsetDateTime createdAt, Long tenantId, String actorLabel, Long toStatusId) {
+    public IssueHistoryRecord(Long id, Long issueId, Long actorId, String eventType, String fromValue, String toValue, OffsetDateTime createdAt, Long tenantId, String actorLabel, Long toStatusId, String toStatusCategory) {
         super(IssueHistory.ISSUE_HISTORY);
 
         setId(id);
@@ -202,6 +220,7 @@ public class IssueHistoryRecord extends UpdatableRecordImpl<IssueHistoryRecord> 
         setTenantId(tenantId);
         setActorLabel(actorLabel);
         setToStatusId(toStatusId);
+        setToStatusCategory(toStatusCategory);
         resetTouchedOnNotNull();
     }
 }
