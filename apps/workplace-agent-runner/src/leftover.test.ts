@@ -397,6 +397,17 @@ describe('planLeftovers', () => {
     expect(plan([left(1, old)], [sweep(1, { phase: 'failed', deleting: true, finishedAt: old })])[0]?.kind).toBe('wait');
   });
 
+  it('정리를 시작한 기록은 Pod 가 없어도 반쯤 지워진 폴더를 다시 정리하지 않는다', () => {
+    const starTs = new Date(now.getTime() - SWEEP_RETRY_MS - 1);
+    const marked = { ...left(1, old), sweepStarted: starTs };
+    // 돌아온 AI — 기록만 취소한다(폴더를 건드리지 않는다)
+    expect(plan([marked], [], [1], [])[0]?.kind).toBe('cancel');
+    // 떠난 AI — 10 분 뒤 다시 정리한다(Pod 가 지워져도 표시는 남는다)
+    expect(plan([marked])[0]).toEqual({ kind: 'sweep', agentUserId: 1, node: 'node-a' });
+    const recentMark = { ...left(1, old), sweepStarted: new Date(now.getTime() - 1) };
+    expect(plan([recentMark])[0]?.kind).toBe('wait');
+  });
+
   it('정리 Pod 가 없으면 유예가 지난 뒤에만 sweep', () => {
     expect(plan([left(1, old)])).toEqual([{ kind: 'sweep', agentUserId: 1, node: 'node-a' }]);
     expect(plan([left(1, recent)])[0]?.kind).toBe('wait');

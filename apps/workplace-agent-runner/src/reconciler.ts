@@ -38,6 +38,7 @@ import {
   collectLeftovers,
   LEFTOVER_LABEL,
   leftoverName,
+  ANN_SWEEP_STARTED,
   planLeftovers,
   sweepPodName,
   type LeftoverAction,
@@ -1080,6 +1081,15 @@ export class Reconciler {
           break;
         case 'sweep':
           addTask(id, action.kind, async () => {
+            // 정리를 시작했다는 표시를 먼저 적는다(Pod 가 지워져도 남는 클러스터 상태) — Pod 가 다시 만들어지는 근거가 된다
+            const record = resources.configMaps.find((cm) => cm.metadata?.name === leftoverName(id));
+            if (record) {
+              const ann = { ...(record.metadata?.annotations ?? {}) };
+              if (!ann[ANN_SWEEP_STARTED]) {
+                ann[ANN_SWEEP_STARTED] = this.now().toISOString();
+                await this.cluster.apply({ ...record, metadata: { ...record.metadata, annotations: ann } }, signal);
+              }
+            }
             await this.cluster.apply(buildSweepPod(id, locationId, this.cfg, action.node), signal);
             this.log.info('작업 폴더 정리 Pod 를 만들었습니다', { agentUserId: id, node: action.node });
             // 떠난 AI 가 아닌 AI(돌아온 AI)면 이 회차에 만들지 않는다 — 새 정리 Pod 가 폴더를 지우는 동안 AI Pod 가 뜨지 않게

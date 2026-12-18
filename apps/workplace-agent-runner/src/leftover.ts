@@ -15,6 +15,8 @@ export const LEFTOVER_LABEL = 'genia.works/leftover';
 export const SWEEP_LABEL = 'genia.works/sweep';
 /** 기록 어노테이션 — AI 가 떠난(Secret 이 지워지기 직전 관찰한) 시각. 유예 기간의 시작점. */
 export const ANN_LEFT_AT = 'genia.works/left-at';
+/** 정리를 시작했다는 표시 — Pod 를 만들기 직전에 기록 ConfigMap 에 적는다(Pod 가 지워져도 남는 클러스터 상태). */
+export const ANN_SWEEP_STARTED = 'genia.works/sweep-started';
 /** 정리 Pod 가 실패했을 때 다시 만들기까지 기다리는 시간(10분) — 실패가 반복돼도 클러스터를 두드리지 않게. */
 export const SWEEP_RETRY_MS = 600_000;
 
@@ -49,7 +51,7 @@ export const SWEEP_SCRIPT = [
 ].join('\n');
 
 /** 기록 ConfigMap 의 data 는 비어 있다 — 노드·떠난 시각은 어노테이션에만 둔다(Secret 이 지워진 뒤에도 남는 유일한 기록). */
-export function buildLeftoverConfigMap(id: number, locationId: number, namespace: string, node: string, leftAt: Date): V1ConfigMap {
+export function buildLeftoverConfigMap(id: number, locationId: number, namespace: string, node: string, leftAt: Date, sweepStarted?: Date): V1ConfigMap {
   return {
     apiVersion: 'v1',
     kind: 'ConfigMap',
@@ -57,7 +59,7 @@ export function buildLeftoverConfigMap(id: number, locationId: number, namespace
       name: leftoverName(id),
       namespace,
       labels: { [MANAGED_BY_KEY]: MANAGED_BY_VALUE, [LOCATION_LABEL]: String(locationId), [LEFTOVER_LABEL]: String(id) },
-      annotations: { [ANN_WORK_NODE]: node, [ANN_LEFT_AT]: leftAt.toISOString() },
+      annotations: { [ANN_WORK_NODE]: node, [ANN_LEFT_AT]: leftAt.toISOString(), ...(sweepStarted ? { [ANN_SWEEP_STARTED]: sweepStarted.toISOString() } : {}) },
     },
   };
 }
@@ -107,6 +109,8 @@ export interface Leftover {
   agentUserId: number;
   node: string;
   leftAt: Date;
+  /** 정리를 시작했다는 표시 — 기록 ConfigMap 에 적힌 시각(없으면 Pod 가 처음 만든 시점, Pod 가 없는 기록에서는 undefined). */
+  sweepStarted?: Date;
 }
 
 /** 클러스터에서 읽은 정리 Pod 한 개의 상태. */
@@ -197,7 +201,8 @@ export function collectLeftovers(res: ManagedResources): { leftovers: Leftover[]
     const node = cm.metadata?.annotations?.[ANN_WORK_NODE];
     const leftAt = toDate(cm.metadata?.annotations?.[ANN_LEFT_AT]);
     if (!node || !leftAt) continue;
-    leftovers.push({ agentUserId: id, node, leftAt });
+    const sweepStarted = toDate(cm.metadata?.annotations?.[ANN_SWEEP_STARTED]);
+    leftovers.push({ agentUserId: id, node, leftAt, ...(sweepStarted ? { sweepStarted } : {}) });
   }
   const sweeps = new Map<number, SweepPod>();
   for (const pod of res.pods) {
@@ -249,7 +254,9 @@ export function planLeftovers(input: {
           : { kind: 'wait', agentUserId: id, reason: 'sweep failed, retry later' };
       }
       if (sweep) return { kind: 'cancel', agentUserId: id }; // 시작 전·끝난 Pod — 폴더를 건드리지 않았거나 이미 비웠다
-      // Pod 가 없는 기록 — 살아 있는 AI 면 폴더를 지우지 않는다, 안 뜬 AI 면 기록된 노드에 다시 정리한다
+      // Pod 가 없는 기록 — 정리를 시작한 기록이면 반쯤 지워진 폴더를 건드리지 않고 기록만 지운다(Pod 가 지워져도 표시는 남는다)
+      if (l.sweepStarted) return { kind: 'cancel', agentUserId: id };
+      // 정리를 시작하지 않은 기록 — 살아 있는 AI 면 폴더를 지우지 않는다, 안 뜬 AI 면 기록된 노드에 다시 정리한다
       if (actualIds.has(id)) return { kind: 'cancel', agentUserId: id };
       return { kind: 'sweep', agentUserId: id, node: l.node };
     }
@@ -268,6 +275,12 @@ export function planLeftovers(input: {
           : { kind: 'wait', agentUserId: id, reason: 'sweep failed, retry later' };
       }
       return { kind: 'wait', agentUserId: id, reason: 'sweep pod running' };
+    }
+    // Pod 가 없는 기록 — 정리를 시작한 기록이면 10 분 뒤 다시 정리한다(Pod 가 지워져도 표시는 남는다)
+    if (l.sweepStarted) {
+      return now.getTime() - l.sweepStarted.getTime() >= SWEEP_RETRY_MS
+        ? { kind: 'sweep', agentUserId: id, node: l.node }
+        : { kind: 'wait', agentUserId: id, reason: 'sweep started, retry later' };
     }
     return now.getTime() - l.leftAt.getTime() >= graceMs
       ? { kind: 'sweep', agentUserId: id, node: l.node }

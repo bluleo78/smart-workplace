@@ -2333,7 +2333,7 @@ describe('떠난 AI 의 작업 폴더 정리(WP-2358)', () => {
 
     advance(clock, 7 * DAY + 60_000);
     const late = await reconciler.reconcileOnce();
-    expect(cluster.calls).toEqual(['apply Pod/agent-sweep-42']);
+    expect(cluster.calls).toEqual(['apply ConfigMap/agent-42-leftover', 'apply Pod/agent-sweep-42']);
     expect(cluster.get<V1Pod>('Pod', 'agent-sweep-42')?.spec?.nodeName).toBe('n1');
     // 만든 직후(Pending)에는 짧은 재시도 힌트를 주지 않는다 — 다음 조정(주기 조회)이 끝남을 본다
     expect(late.retry).toBeUndefined();
@@ -2547,7 +2547,7 @@ describe('떠난 AI 의 작업 폴더 정리(WP-2358)', () => {
     // 모두 사라진 다음 회차에야 정리 Pod
     cluster.calls.length = 0;
     await reconciler.reconcileOnce();
-    expect(cluster.calls).toEqual(['apply Pod/agent-sweep-42']);
+    expect(cluster.calls).toEqual(['apply ConfigMap/agent-42-leftover', 'apply Pod/agent-sweep-42']);
   });
 
   it('정리 Pod 가 끝나면 Pod·기록을 지우고 다음 관찰 보고에 STOPPED 와 노드·크기를 싣는다', async () => {
@@ -2658,7 +2658,7 @@ describe('떠난 AI 의 작업 폴더 정리(WP-2358)', () => {
     // 다음 회차에 다시 만들어진다
     cluster.calls.length = 0;
     await reconciler.reconcileOnce();
-    expect(cluster.calls).toEqual(['apply Pod/agent-sweep-42']);
+    expect(cluster.calls).toEqual(['apply ConfigMap/agent-42-leftover', 'apply Pod/agent-sweep-42']);
   });
 
   it('기능이 꺼진 설정이면 기존 기록·정리 Pod 가 있어도 아무것도 하지 않는다', async () => {
