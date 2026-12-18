@@ -1246,11 +1246,28 @@ const DRAFT_READY_TOAST_MS = 10_000
  * WP-3018: 지금 화면에 바로 보일 수 없는 때 온 AI 초안을 「「<제목>」 메일의 AI <종류> 초안이 준비됐습니다 · 열기」 토스트로 알린다.
  * 답장·이슈 초안이 같은 문구·표시 시간을 쓰게 한곳에 둔다. 제목은 목록·상세와 같은 표시 제목(기밀 머리말 정리·빈 제목 대체)이다.
  */
-function notifyDraftReady(m: { subject?: string | null; confidential?: boolean | null }, kind: '답장' | '이슈', onOpen: () => void) {
+function notifyDraftReady(
+  m: { subject?: string | null; confidential?: boolean | null },
+  kind: '답장' | '이슈',
+  onOpen: () => void,
+  id?: string,
+) {
+  // id — 정해진 토스트 id(같은 id 면 바뀌어 하나만 남고, 그 id 로 닫을 수 있다).
   toast(`「${mailDisplaySubject(m)}」 메일의 AI ${kind} 초안이 준비됐습니다`, {
+    id,
     duration: DRAFT_READY_TOAST_MS,
     action: { label: '열기', onClick: onOpen },
   })
+}
+
+/**
+ * WP-3018 리뷰 후속: 메일별 AI 이슈 초안 토스트 id — 「준비됐습니다」(ready)와 「창을 닫은 뒤 다시」(guide) 안내. 새 요청·이슈 생성·화면 떠남 때 둘 다 닫는다.
+ * 안내는 id 가 달라야 한다 — 토스트는 「열기」를 누른 뒤 그 id 를 닫으므로 같은 id 로 띄운 안내가 곧바로 사라진다.
+ */
+const issueDraftToastId = (messageId: number, kind: 'ready' | 'guide' = 'ready') => `mail-issue-draft:${kind}:${messageId}`
+function dismissIssueDraftToasts(messageId: number) {
+  toast.dismiss(issueDraftToastId(messageId))
+  toast.dismiss(issueDraftToastId(messageId, 'guide'))
 }
 
 /** WP-3018: 메일 id 별 이슈 초안에 한 메일 것을 넣는다(withoutDraft 의 짝). */
@@ -1892,7 +1909,8 @@ function MailInbox() {
       )}
     </>
   )
-  const { openCompose } = useMailCompose()
+  // draft — 지금 열린 작성(없으면 null). 컨텍스트 값이라 읽어도 다시 그리기가 늘지 않는다(WP-3018 리뷰 후속: 열린 작성창을 AI 답장 초안이 덮지 않게).
+  const { openCompose, draft: openComposeDraft } = useMailCompose()
   // 작성 배치는 setter 만 쓴다 — size 를 읽지 않아야 크기 전환마다 이 큰 화면이 다시 그려지지 않는다(WP-1743).
   const { setSize: setComposeSize } = useMailComposeLayout()
   // 읽기 창 작성 중 다른 메일을 고르면 접는다 — 읽기 자리가 다른 메일로 바뀌어 쓰던 글과 어긋나지 않게(WP-1743, 접기 규칙 중 하나).
@@ -2442,12 +2460,19 @@ function MailInbox() {
   const selectedIdRef = useLatest(selectedId)
   // WP-3018: 메일 화면을 떠난 뒤 온 응답이 다른 화면 위에 작성창을 열지 않게, 이 화면이 떠 있는지 쥔다(최신 값 ref 는 떠난 뒤에도 마지막 값을 쥔다).
   const mountedRef = useRef(false)
+  // WP-3018 리뷰 후속: 이슈 초안 「열기」 토스트를 띄운 메일 — 그 토스트는 이 화면의 상태만 바꾸므로 화면을 떠나면 눌러도 아무 일이 없어 떠날 때 닫는다.
+  const issueToastMailIdsRef = useRef(new Set<number>())
   useEffect(() => {
     mountedRef.current = true
+    const issueToastMailIds = issueToastMailIdsRef.current
     return () => {
       mountedRef.current = false
+      for (const id of issueToastMailIds) dismissIssueDraftToasts(id)
+      issueToastMailIds.clear()
     }
   }, [])
+  // WP-3018 리뷰 후속: 작성창이 열려 있는지 응답 시점에 읽는다.
+  const composeOpenRef = useLatest(openComposeDraft != null)
   async function onAiReplyDraft(d: EmailMessageDetail) {
     const base = buildReply(d, false)
     try {
@@ -2456,7 +2481,8 @@ function MailInbox() {
       // AI 응답을 기다린 뒤 열려 클릭의 사용자 활성화가 지났다 — 새 창 기본값이어도 팝업이 막히므로 우측 하단으로 연다(읽기 창은 그대로, WP-1744).
       const init = { ...base, initialHtml: plainTextToMailHtml(draftBody) }
       // WP-3018: 다른 메일(또는 상세 닫힘·메일 화면을 떠남)을 보는 동안 온 초안은 작성창을 불쑥 열지 않고 토스트의 「열기」로 알린다 — 결과를 잃지 않으면서 지금 화면을 건드리지 않게.
-      if (mountedRef.current && selectedIdRef.current === d.id) {
+      // 리뷰 후속: 같은 메일이어도 이미 다른 작성창(직접 연 답장 등)이 열려 있으면 덮지 않고 토스트로 보낸다.
+      if (mountedRef.current && selectedIdRef.current === d.id && !composeOpenRef.current) {
         openCompose(init, { placement: 'default-inline' })
       } else {
         notifyDraftReady(d, '답장', () => openCompose(init, { placement: 'default-inline' }))
@@ -2468,21 +2494,49 @@ function MailInbox() {
   // #520 AI 이슈 생성 — 모달을 열고 AI 초안을 로드해 사전채움.
   // WP-3018: 응답 시점에 열린 이슈 대화상자를 읽으려 최신 값 ref 로 둔다(클로저는 요청 시작 때 값에 묶인다).
   const issueDialogRef = useLatest(issueDialog)
+  // WP-3018 리뷰 후속: 메일별 최신 이슈 초안 요청 순번 — 같은 메일에서 다시 시작했거나 이슈를 만든 뒤에는 옛 요청의 응답·「열기」가
+  // 새 초안이나 만든 이슈를 덮지 않게(중복 이슈 방지) 최신 요청의 것만 쓴다. 이슈를 만들면 순번을 올려 남은 요청을 모두 낡게 한다.
+  const issueReqSeqRef = useRef({ next: 0, latest: new Map<number, number>() })
+  function bumpIssueRequest(messageId: number): number {
+    const seq = ++issueReqSeqRef.current.next
+    issueReqSeqRef.current.latest.set(messageId, seq)
+    // 그 메일의 낡은 「열기」 토스트는 눌러도 열지 않으므로 함께 닫는다.
+    dismissIssueDraftToasts(messageId)
+    return seq
+  }
   async function onAiIssue(d: EmailMessageDetail) {
+    const seq = bumpIssueRequest(d.id)
+    const isLatest = () => issueReqSeqRef.current.latest.get(d.id) === seq
     // 이 메일의 지난 초안은 지우고 새로 받는다(다른 메일의 초안은 그대로).
     setDraftsById((m) => withoutDraft(m, d.id))
     setIssueDialog({ messageId: d.id, subject: d.subject ?? '' })
     try {
       const draft = await issueDraft.mutateAsync(d.id)
+      if (!isLatest()) return
       // WP-3018: 그 메일의 대화상자가 열려 있을 때만 채운다. 닫은 뒤(또는 다른 메일 대화상자를 연 동안) 온 초안은 쌓아 두지 않고,
       // 답장 초안과 같게 「열기」 토스트로 알린다 — 기다린 결과를 잃지 않게. 메일 화면을 떠났으면 열 대화상자가 없어 버린다.
       if (issueDialogRef.current?.messageId === d.id) {
         setDraftsById((m) => withDraft(m, d.id, draft))
       } else if (mountedRef.current) {
-        notifyDraftReady(d, '이슈', () => {
+        // 지금 떠 있는 토스트 id 종류 — 안내를 다시 띄울 때 번갈아 쓴다(누른 토스트의 id 는 누른 뒤 닫히므로 같은 id 로 다시 띄우면 곧 사라진다).
+        let shown: 'ready' | 'guide' = 'ready'
+        const open = () => {
+          if (!mountedRef.current || !isLatest()) return
+          const other = issueDialogRef.current
+          // 리뷰 후속: 다른 메일의 이슈 만들기 창이 열려 있으면 쓰던 편집을 지우지 않게 바꾸지 않고, 닫은 뒤 다시 열 수 있게 알린다.
+          if (other && other.messageId !== d.id) {
+            toast(`「${mailDisplaySubject(d)}」 메일의 AI 이슈 초안 — 열려 있는 이슈 만들기 창을 닫은 뒤 다시 「열기」를 눌러 주세요`, {
+              id: issueDraftToastId(d.id, (shown = shown === 'ready' ? 'guide' : 'ready')),
+              duration: DRAFT_READY_TOAST_MS,
+              action: { label: '열기', onClick: open },
+            })
+            return
+          }
           setDraftsById((m) => withDraft(m, d.id, draft))
           setIssueDialog({ messageId: d.id, subject: d.subject ?? '' })
-        })
+        }
+        notifyDraftReady(d, '이슈', open, issueDraftToastId(d.id))
+        issueToastMailIdsRef.current.add(d.id)
       }
     } catch {
       /* 토스트는 훅 onError 가 처리 */
@@ -3017,7 +3071,8 @@ function MailInbox() {
             setDraftsById((m) => withoutDraft(m, issueDialog.messageId))
             setIssueDialog(null)
           }}
-          onCreated={() => { /* linked-issue 무효화는 usePromoteToIssue 훅이 처리 */ }}
+          // linked-issue 무효화는 usePromoteToIssue 훅이 처리. WP-3018 리뷰 후속: 이슈를 만든 메일의 남은 초안 요청·「열기」는 낡게 한다(중복 이슈 방지).
+          onCreated={() => { bumpIssueRequest(issueDialog.messageId) }}
         />
       )}
     </Page>
