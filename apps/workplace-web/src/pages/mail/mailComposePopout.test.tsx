@@ -169,14 +169,14 @@ test('검증 오류(400)로 저장하지 못하면 그 사유를 알린다', asy
   const win = fakeWindow()
   vi.spyOn(window, 'open').mockReturnValue(win as unknown as Window)
   const post = record('post', '/api/v1/mail/drafts', () =>
-    HttpResponse.json({ status: 400, message: '받는사람 주소가 올바르지 않아요. 다시 확인해 주세요.' }, { status: 400 }),
+    HttpResponse.json({ status: 400, message: '올바르지 않은 이메일 주소: bad' }, { status: 400 }),
   )
   const view = renderMail('/mail/1', { handlers: [post.handler] })
   await view.user.click(await screen.findByTestId('mail-compose-new'))
   await view.user.click(await screen.findByTestId('mail-compose-popout'))
   await waitFor(() => expect(win.close).toHaveBeenCalled())
   expect(await screen.findByText('새 창으로 열지 못했습니다')).toBeInTheDocument()
-  expect(screen.getByText('받는사람 주소가 올바르지 않아요')).toBeInTheDocument()
+  expect(screen.getByText('올바르지 않은 이메일 주소: bad')).toBeInTheDocument()
   expect(screen.getByTestId('mail-compose-dock')).toBeInTheDocument()
 })
 
