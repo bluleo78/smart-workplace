@@ -40,7 +40,7 @@ function isSystemIssue(it: IssueResponse): boolean {
 }
 
 /** 열 폭(rem) — 쓰는 폭만 둔다. 새 폭을 쓰려면 아래 WIDTH_CLASS 에도 더해야 컴파일된다. */
-export type ColumnWidthRem = 2.25 | 5 | 7 | 8;
+export type ColumnWidthRem = 2.25 | 5 | 7 | 8 | 9;
 
 /**
  * 폭(rem) → 헤더 칸 클래스 `w-*` — 평면 목록·사이클 구간 표 모두 table-fixed 라 머리 행의 이 폭이 곧 열 폭이다.
@@ -52,6 +52,7 @@ export const WIDTH_CLASS: Record<ColumnWidthRem, string> = {
   5: 'w-20',
   7: 'w-28',
   8: 'w-32',
+  9: 'w-36',
 };
 
 /** 선택 열 하나의 정의. */
@@ -147,6 +148,8 @@ function customFieldTitle(entry: IssueFieldEntry | undefined): string | undefine
 const DATE_CELL = 'overflow-hidden text-ellipsis whitespace-nowrap pr-3 text-muted-foreground';
 /** 텍스트 칸 공통 — 칸 폭 안에서 말줄임(안쪽 span 이 truncate). 칸 폭은 머리 행이 정한다(table-fixed). */
 const TEXT_CELL = 'pr-3';
+/** 칩 칸 공통 — 칸은 말줄임을 두지 않고, 칩 묶음이 칸 폭 안에 넘치지 않게 칩이 스스로 줄어들게 한다(칸 폭은 머리 행이 정한다). */
+const CHIP_CELL = 'whitespace-nowrap pr-3';
 /** 시간 열 칸(WP-2307) — 숫자라 오른쪽 정렬·고정폭 숫자, 한 줄. */
 const TIME_CELL = 'overflow-hidden text-ellipsis whitespace-nowrap pr-3 text-right tabular-nums text-muted-foreground';
 
@@ -298,21 +301,21 @@ function builtinDef(key: BuiltinColumnKey): IssueListColumnDef {
       };
     case 'components':
       return {
-        key, header: '구성요소', side: 'right', widthRem: 8, testId: tid,
-        cellClass: () => TEXT_CELL,
+        key, header: '구성요소', side: 'right', widthRem: 9, testId: tid,
+        cellClass: () => CHIP_CELL,
         // 칩 2개 + 「+N」(스펙 6절), 툴팁에 전부. 구버전 응답(components 없음)·없음은 「—」.
         cellTitle: (it) => (it.components?.length ? it.components.map((c) => c.name).join(', ') : undefined),
         cell: (it) =>
-          it.components?.length ? <ComponentChips components={it.components} className="max-w-full overflow-hidden" /> : dash(),
+          it.components?.length ? <ComponentChips components={it.components} className="w-full" /> : dash(),
       };
     // 수정 버전·영향 버전(WP-888) — 구성요소 열과 같은 모양(칩 2개 + 「+N」, 툴팁에 전부).
     case 'fixVersions':
       return {
-        key, header: '수정 버전', side: 'right', widthRem: 8, testId: tid,
-        cellClass: () => TEXT_CELL,
+        key, header: '수정 버전', side: 'right', widthRem: 9, testId: tid,
+        cellClass: () => CHIP_CELL,
         cellTitle: (it) => (it.fixVersions?.length ? it.fixVersions.map((v) => v.name).join(', ') : undefined),
         cell: (it) =>
-          it.fixVersions?.length ? <VersionChips versions={it.fixVersions} className="max-w-full overflow-hidden" /> : dash(),
+          it.fixVersions?.length ? <VersionChips versions={it.fixVersions} className="w-full" /> : dash(),
       };
     // MR 상태(WP-2342) — 대표 상태 배지 + 나머지 MR 수(「열림 +2」). MR 가 없거나 구서버 응답(필드 없음)은 「—」. 정렬 단추는 없다.
     case 'mrState':
@@ -352,11 +355,11 @@ function builtinDef(key: BuiltinColumnKey): IssueListColumnDef {
       };
     case 'affectsVersions':
       return {
-        key, header: '영향 버전', side: 'right', widthRem: 8, testId: tid,
-        cellClass: () => TEXT_CELL,
+        key, header: '영향 버전', side: 'right', widthRem: 9, testId: tid,
+        cellClass: () => CHIP_CELL,
         cellTitle: (it) => (it.affectsVersions?.length ? it.affectsVersions.map((v) => v.name).join(', ') : undefined),
         cell: (it) =>
-          it.affectsVersions?.length ? <VersionChips versions={it.affectsVersions} className="max-w-full overflow-hidden" /> : dash(),
+          it.affectsVersions?.length ? <VersionChips versions={it.affectsVersions} className="w-full" /> : dash(),
       };
   }
 }
