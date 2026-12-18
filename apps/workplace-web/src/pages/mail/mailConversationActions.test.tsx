@@ -369,7 +369,7 @@ test('안 읽은 메일만 — 묶음 읽음 전환이 실패하면 낙관적으
   expect(screen.getByTestId('mail-conv-count-3')).toBeInTheDocument()
   // 2) 「안 읽음으로 표시」가 서버에서 실패 — 스냅샷이 안 읽음으로 남으면 서버가 안 읽음이 아니라는데도 막대가 남는다.
   await user.click(screen.getByTestId('mail-row-toggle-read-3'))
-  expect(await screen.findByText('3통의 읽음 상태를 바꾸지 못했어요')).toBeInTheDocument()
+  expect(await screen.findByText('3통의 읽음 상태를 바꾸지 못했습니다')).toBeInTheDocument()
   await waitFor(() => expect(screen.queryByTestId('mail-unread-bar-3')).not.toBeInTheDocument())
   expect(screen.getByTestId('mail-conv-count-3')).toBeInTheDocument()
 })

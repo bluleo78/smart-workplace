@@ -86,7 +86,7 @@ describe('작성 방식 카드', () => {
     await user.click(radio('새 창'))
     await waitFor(() => expect(puts).toHaveLength(1))
     expect(puts[0].body).toEqual({ composeMode: 'WINDOW' })
-    expect(await screen.findByText('메일 설정을 저장하지 못했어요')).toBeInTheDocument()
+    expect(await screen.findByText('메일 설정을 저장하지 못했습니다')).toBeInTheDocument()
     await waitFor(() => expect(radio('우측 하단')).toBeChecked())
     expect(radio('새 창')).not.toBeChecked()
   })
@@ -108,12 +108,12 @@ describe('작성 방식 카드', () => {
     await user.click(radio('새 창'))
     await waitFor(() => expect(puts).toHaveLength(2))
     expect(puts.map((p) => p.body.composeMode)).toEqual(['PANE', 'WINDOW'])
-    expect(await screen.findByText('메일 설정을 저장하지 못했어요')).toBeInTheDocument()
+    expect(await screen.findByText('메일 설정을 저장하지 못했습니다')).toBeInTheDocument()
     // 두 응답이 모두 처리된 뒤에도 마지막 선택(새 창)이 남는다.
     await delay(100)
     expect(radio('새 창')).toBeChecked()
     expect(radio('읽기 창')).not.toBeChecked()
-    expect(screen.getAllByText('메일 설정을 저장하지 못했어요')).toHaveLength(1)
+    expect(screen.getAllByText('메일 설정을 저장하지 못했습니다')).toHaveLength(1)
   })
 
   // 아래 두 테스트는 요청 순서가 아니라 사용자에게 보이는 결과만 고정한다(TanStack Query 5.100.11 은 onMutate 를 scope 대기보다 먼저 돌려
@@ -135,10 +135,10 @@ describe('작성 방식 카드', () => {
     await user.click(radio('새 창'))
     hold.release()
     await waitFor(() => expect(puts).toHaveLength(2))
-    expect(await screen.findByText('메일 설정을 저장하지 못했어요')).toBeInTheDocument()
+    expect(await screen.findByText('메일 설정을 저장하지 못했습니다')).toBeInTheDocument()
     await waitFor(() => expect(radio('새 창')).toBeChecked())
     expect(radio('읽기 창')).not.toBeChecked()
-    expect(screen.getAllByText('메일 설정을 저장하지 못했어요')).toHaveLength(1)
+    expect(screen.getAllByText('메일 설정을 저장하지 못했습니다')).toHaveLength(1)
   })
 
   test('연속_두_저장이_모두_실패하면_서버_값으로_돌아온다', async () => {

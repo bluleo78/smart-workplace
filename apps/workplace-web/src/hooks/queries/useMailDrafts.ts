@@ -96,14 +96,14 @@ export async function restoreMailDraft(qc: QueryClient, payload: MailDraftSaveRe
     void invalidateMailDrafts(qc, payload.accountId);
     return r;
   } catch (e) {
-    handleApiError(e, '되돌리지 못했어요');
+    handleApiError(e, '되돌리지 못했습니다');
     return null;
   }
 }
 
 /** 「임시저장을 버렸어요 · 되돌리기」 토스트 — 작성창과 임시보관함이 같은 모양으로 알린다. */
 export function toastDraftDiscarded(onUndo: () => void) {
-  toast('임시저장을 버렸어요', { action: { label: '되돌리기', onClick: onUndo } });
+  toast('임시저장을 버렸습니다', { action: { label: '되돌리기', onClick: onUndo } });
 }
 
 /**
@@ -212,7 +212,7 @@ export function useSendScheduledNow(accountId: number | undefined) {
       scheduleSentRefresh(qc, accountId, { immediate: false });
     },
     onError: (e) => {
-      toastScheduledTooLate(e, '지금 보내지 못했어요');
+      toastScheduledTooLate(e, '지금 보내지 못했습니다');
       // 이미 나갔다면 목록에 남은 행이 낡았다 — 다시 받는다.
       if (accountId != null) void invalidateMailDrafts(qc, accountId);
     },
@@ -231,7 +231,7 @@ export function useCancelScheduledMail(accountId: number | undefined) {
       if (accountId != null) void invalidateMailDrafts(qc, accountId);
     },
     onError: (e) => {
-      toastScheduledTooLate(e, '예약을 취소하지 못했어요');
+      toastScheduledTooLate(e, '예약을 취소하지 못했습니다');
       if (accountId != null) void invalidateMailDrafts(qc, accountId);
     },
   });
@@ -299,12 +299,12 @@ export function useOpenMailDraft() {
         } catch {
           /* 창 전환을 막았다 — 아래 토스트가 알린다 */
         }
-        toast('이 메일은 새 창에서 쓰는 중이에요');
+        toast('이 메일은 새 창에서 쓰는 중입니다');
         return;
       }
       // 기본값 「새 창」으로 옮기는 중인 임시저장 — 감춰진 작성창을 올려 봐야 아무 일도 없어 보이므로 열고 있다고만 알린다.
       if (!opts.force && isMovingToWindow(id)) {
-        toast('새 창을 여는 중이에요');
+        toast('새 창을 여는 중입니다');
         return;
       }
       // 이미 열린 같은 임시저장 — 앞으로 가져온다. 되돌리기가 넘긴 상세(detail)면 건너뛰고 아래에서 그 내용으로 바꿔 연다(WP-1786 코드 리뷰 —
@@ -344,7 +344,7 @@ export function useOpenMailDraft() {
             // 넘겨받았으면(맵이 다른 창을 가리킨다) 그만둔 일의 늦은 실패라 알리지 않는다. 아니면 메인 창에서 알린다.
             const superseded = win.closed || fetchingDraftWindows.get(id) !== win;
             win.close();
-            if (!superseded) handleApiError(e, '임시저장을 불러오지 못했어요');
+            if (!superseded) handleApiError(e, '임시저장을 불러오지 못했습니다');
             return;
           }
           // 받는 동안 사용자가 빈 창을 닫았다 — 그만둔 것이라 메인 창에 열지 않는다(↗ 와 같은 규칙).
@@ -381,7 +381,7 @@ export function useOpenMailDraft() {
         // 없어진 임시저장(404 DRAFT_NOT_FOUND)은 'gone' 으로 따로 알려 준다(WP-1786 리뷰 후속). quietGone 이면 토스트는 호출부가 띄운다
         // (충돌 「다시 불러오기」 — 작성창을 닫으며 「다른 곳에서 보냈거나 지웠어요」로 알린다). 다른 실패와 그 밖의 호출부는 전처럼 알린다.
         const gone = isMailDraftNotFound(e);
-        if (!(gone && opts.quietGone)) handleApiError(e, '임시저장을 불러오지 못했어요');
+        if (!(gone && opts.quietGone)) handleApiError(e, '임시저장을 불러오지 못했습니다');
         if (gone) return 'gone';
       }
     },
@@ -410,6 +410,6 @@ export function useDeleteMailDraft(accountId: number | undefined) {
       qc.removeQueries({ queryKey: mailDraftKeys.detail(detail.id) });
       toastDraftDiscarded(() => void restoreMailDraft(qc, savePayloadFromDetail(detail, preview)));
     },
-    onError: (e) => handleApiError(e, '임시저장을 지우지 못했어요'),
+    onError: (e) => handleApiError(e, '임시저장을 지우지 못했습니다'),
   });
 }

@@ -37,9 +37,9 @@ export function MailComposeWindowSync() {
         }
         if (!mine) return;
         if (type === 'saved') {
-          toast.success('임시보관함에 저장했어요');
+          toast.success('임시보관함에 저장했습니다');
         } else if (type === 'discarded') {
-          toast('임시저장을 버렸어요');
+          toast('임시저장을 버렸습니다');
         } else if (type === 'sentElsewhere' || type === 'sentElsewhereSaved') {
           // WP-1786 리뷰 후속 — 새 창이 다른 곳에서 보냈거나 지운 작성을 닫았다. 새 창은 곧 닫혀 토스트를 못 보므로 연 창이 알린다
           // (연 창이 듣고 있지 않으면 새 창이 스스로 안내한다 — MailComposeWindowPage).

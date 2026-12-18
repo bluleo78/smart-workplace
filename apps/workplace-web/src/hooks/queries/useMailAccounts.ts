@@ -152,7 +152,7 @@ export function useSetMailNotifyMode() {
     onError: (e, { id }, ctx) => {
       const prev = ctx?.previous;
       if (prev) patchNotifyMode(qc, id, prev);
-      handleApiError(e, '메일 알림 범위를 바꾸지 못했어요');
+      handleApiError(e, '메일 알림 범위를 바꾸지 못했습니다');
     },
     // 다시 받기는 마지막 저장이 끝날 때 한 번만 — 겹친 저장 중 먼저 끝난 쪽이 목록을 받아 오면 아직 저장 중인
     // 다른 계정의 낙관적 값을 서버의 옛 값으로 덮어 라디오가 되돌아간다. onSettled 시점에는 이 뮤테이션도 아직

@@ -440,7 +440,7 @@ test('첨부만 붙인 상태에서 ✕ 를 누르면 묻지 않고 그 첨부�
   await waitFor(() => expect(screen.queryByTestId('mail-compose-dock')).not.toBeInTheDocument())
   await waitFor(() => expect(drafts.calls).toHaveLength(1))
   expect(drafts.last().body).toMatchObject({ attachmentIds: [901], forwardAttachmentIds: [] })
-  expect(await screen.findByText('임시보관함에 저장했어요')).toBeInTheDocument()
+  expect(await screen.findByText('임시보관함에 저장했습니다')).toBeInTheDocument()
 })
 
 // 발송 400 — 서버 문구를 알리고 작성창·완료 칩을 그대로 둔다(첨부를 잃지 않게).
@@ -530,7 +530,7 @@ test('붙여 넣은 캡처는 올리는 동안 발송을 막고, 보낼 때 cid 
   expect(image).toHaveAttribute('data-pending', 'true')
   expect(image).toHaveTextContent('이미지 올리는 중…')
   await view.user.click(screen.getByTestId('mail-compose-send'))
-  expect(await screen.findByText('이미지를 올리는 중이에요. 다 올라간 뒤 보내 주세요')).toBeInTheDocument()
+  expect(await screen.findByText('이미지를 올리는 중입니다. 다 올라간 뒤 보내 주세요')).toBeInTheDocument()
   expect(send.calls).toHaveLength(0)
 
   await uploads.respond(0, 201, { id: 701, name: 'image.png', size: 68, mimeType: 'image/png', expiresAt: '2026-10-26T10:00:00Z' })

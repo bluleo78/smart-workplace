@@ -389,7 +389,7 @@ test('인용문만 지워도 ✕ 는 임시저장(quoteRemoved)하고, 읽기 �
   await waitFor(() => expect(screen.queryByTestId('mail-compose-dock')).not.toBeInTheDocument())
   await waitFor(() => expect(drafts.calls).toHaveLength(1))
   expect(drafts.last().body).toMatchObject({ mode: 'reply', sourceMessageId: 5, quoteRemoved: true })
-  expect(await screen.findByText('임시보관함에 저장했어요')).toBeInTheDocument()
+  expect(await screen.findByText('임시보관함에 저장했습니다')).toBeInTheDocument()
 
   await user.click(screen.getByTestId('mail-reply'))
   await user.click(await screen.findByRole('button', { name: '읽기 창으로' }))
@@ -528,7 +528,7 @@ test('「읽기 창으로」에서도 ✕ 는 묻지 않고 임시저장한 뒤 
   await waitFor(() => expect(screen.queryByTestId('mail-compose-dock')).not.toBeInTheDocument())
   await waitFor(() => expect(drafts.calls).toHaveLength(1))
   expect(drafts.last().body.bodyHtml).toContain('지우면 안 되는 본문')
-  expect(await screen.findByText('임시보관함에 저장했어요')).toBeInTheDocument()
+  expect(await screen.findByText('임시보관함에 저장했습니다')).toBeInTheDocument()
 })
 
 test('AI 검토 탭 ✨ 는 선택 전엔 ai-accent, 선택되면 탭 활성색을 상속한다(§7.2 상태 색 우선)', async () => {

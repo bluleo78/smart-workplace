@@ -113,7 +113,7 @@ test('calls setMailCategory and shows change toast with undo', async () => {
   await waitFor(() => expect(put.calls).toHaveLength(1))
   expect(put.last().body).toEqual({ category: '프로모션' })
   // 받침 없는 말에는 「로」, 받침 있는 말에는 「으로」 — 프로모션 → 「프로모션으로」.
-  expect(await screen.findByText('분류를 프로모션으로 바꿨어요')).toBeInTheDocument()
+  expect(await screen.findByText('분류를 프로모션으로 바꿨습니다')).toBeInTheDocument()
   // 목록은 다시 받고(분류 보기에서 빠지게), 상세는 다시 받지 않고 PUT 응답으로 메뉴 글자를 바로 바꾼다(WP-1346).
   await waitFor(() => expect(lists.calls.length).toBeGreaterThan(listsBefore))
   // 바꾼 분류가 더보기 메뉴의 체크로 바로 보인다.
@@ -136,7 +136,7 @@ test('undo restores previous user category', async () => {
   })
   const menu = await openCategoryMenu(user)
   await user.click(within(menu).getByRole('menuitemcheckbox', { name: '뉴스레터' }))
-  expect(await screen.findByText('분류를 뉴스레터로 바꿨어요')).toBeInTheDocument()
+  expect(await screen.findByText('분류를 뉴스레터로 바꿨습니다')).toBeInTheDocument()
   await user.click(screen.getByRole('button', { name: '되돌리기' }))
   await waitFor(() => expect(put.calls).toHaveLength(2))
   expect(put.last().body).toEqual({ category: '개인' })
@@ -159,7 +159,7 @@ test('shows memory toast and cancels created memory via delete', async () => {
   await waitFor(() => expect(learn.calls).toHaveLength(1))
   // 바꾸기 전 유효 분류 → 바꾼 분류.
   expect(learn.last().body).toEqual({ fromCategory: '업무', toCategory: '프로모션' })
-  expect(await screen.findByText(`AI 비서가 기억했어요: ${content}`)).toBeInTheDocument()
+  expect(await screen.findByText(`AI 비서가 기억했습니다: ${content}`)).toBeInTheDocument()
   await user.click(screen.getByRole('button', { name: '기억 취소' }))
   await waitFor(() => expect(del.calls).toHaveLength(1))
 })
@@ -177,7 +177,7 @@ test('cancel restores previous content when memory was updated', async () => {
   })
   const menu = await openCategoryMenu(user)
   await user.click(within(menu).getByRole('menuitemcheckbox', { name: '프로모션' }))
-  expect(await screen.findByText('AI 비서가 기억했어요: 원티드 메일은 프로모션으로 분류')).toBeInTheDocument()
+  expect(await screen.findByText('AI 비서가 기억했습니다: 원티드 메일은 프로모션으로 분류')).toBeInTheDocument()
   await user.click(screen.getByRole('button', { name: '기억 취소' }))
   await waitFor(() => expect(patch.calls).toHaveLength(1))
   expect(patch.last().body).toEqual({ content: '원티드 메일은 뉴스레터로 분류' })
@@ -201,8 +201,8 @@ test('shows no memory toast when learn says NONE or returns 204', async () => {
   menu = await openCategoryMenu(user)
   await user.click(within(menu).getByRole('menuitemcheckbox', { name: '개인' }))
   await waitFor(() => expect(learn.calls).toHaveLength(2))
-  expect(await screen.findByText('분류를 개인으로 바꿨어요')).toBeInTheDocument()
-  expect(screen.queryByText(/AI 비서가 기억했어요/)).not.toBeInTheDocument()
+  expect(await screen.findByText('분류를 개인으로 바꿨습니다')).toBeInTheDocument()
+  expect(screen.queryByText(/AI 비서가 기억했습니다/)).not.toBeInTheDocument()
 })
 
 test('shows revert item only when categoryByMe', async () => {
@@ -254,7 +254,7 @@ test('picking the current category is a no-op (no PUT, no toast)', async () => {
   // 메뉴는 닫히지만 저장·알림은 없다.
   await waitFor(() => expect(screen.queryByTestId('mail-category-menu')).not.toBeInTheDocument())
   expect(put.calls).toHaveLength(0)
-  expect(screen.queryByText(/분류를 .* 바꿨어요/)).not.toBeInTheDocument()
+  expect(screen.queryByText(/분류를 .* 바꿨습니다/)).not.toBeInTheDocument()
 })
 
 test('undo after learning also deletes the created memory and dismisses the memory toast', async () => {
@@ -271,12 +271,12 @@ test('undo after learning also deletes the created memory and dismisses the memo
   })
   const menu = await openCategoryMenu(user)
   await user.click(within(menu).getByRole('menuitemcheckbox', { name: '프로모션' }))
-  expect(await screen.findByText(`AI 비서가 기억했어요: ${content}`)).toBeInTheDocument()
+  expect(await screen.findByText(`AI 비서가 기억했습니다: ${content}`)).toBeInTheDocument()
   await user.click(screen.getByRole('button', { name: '되돌리기' }))
   await waitFor(() => expect(put.calls).toHaveLength(2))
   expect(put.last().body).toEqual({ category: null })
   await waitFor(() => expect(del.calls).toHaveLength(1))
-  await waitFor(() => expect(screen.queryByText(`AI 비서가 기억했어요: ${content}`)).not.toBeInTheDocument())
+  await waitFor(() => expect(screen.queryByText(`AI 비서가 기억했습니다: ${content}`)).not.toBeInTheDocument())
 })
 
 test('undo while learning is in flight reverts the late memory silently', async () => {
@@ -310,5 +310,5 @@ test('undo while learning is in flight reverts the late memory silently', async 
   // 늦게 온 학습 결과는 알림 없이 이전 문장으로 되돌린다.
   await waitFor(() => expect(patch.calls).toHaveLength(1))
   expect(patch.last().body).toEqual({ content: '원티드 메일은 뉴스레터로 분류' })
-  expect(screen.queryByText(/AI 비서가 기억했어요/)).not.toBeInTheDocument()
+  expect(screen.queryByText(/AI 비서가 기억했습니다/)).not.toBeInTheDocument()
 })

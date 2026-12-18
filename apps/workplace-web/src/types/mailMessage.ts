@@ -366,7 +366,7 @@ export function toCategoryState(m: { aiCategory?: string | null; categoryByMe?: 
 
 /**
  * WP-1341 분류 교정 학습 결과 — 백엔드 LearnMailCategoryResponse 와 1:1.
- * CREATE(새 기억)·UPDATE(기존 기억 고침)일 때만 「AI 비서가 기억했어요」 알림을 띄운다. previousContent 는 UPDATE 의 고치기 전 문장.
+ * CREATE(새 기억)·UPDATE(기존 기억 고침)일 때만 「AI 비서가 기억했습니다」 알림을 띄운다. previousContent 는 UPDATE 의 고치기 전 문장.
  */
 export interface LearnMailCategoryResult {
   action: 'CREATE' | 'UPDATE' | 'NONE';

@@ -162,11 +162,11 @@ function SignatureForm({ saved }: { saved: MailSignature }) {
         setSavedFlags({ autoNew: res.autoNew, autoReply: res.autoReply });
         if (res.droppedImageCount > 0) {
           // 서명은 저장됐지만 일부 이미지(file:·받기 실패·형식·크기 초과)는 빠졌다 — 직접 붙여 넣는 길을 알려 준다.
-          toast.warning(`이미지 ${res.droppedImageCount}개를 가져오지 못해 뺐어요`, {
-            description: '서명은 저장했어요. 이미지를 복사해 서명 칸에 직접 붙여 넣으세요',
+          toast.warning(`이미지 ${res.droppedImageCount}개를 가져오지 못해 뺐습니다`, {
+            description: '서명은 저장했습니다. 이미지를 복사해 서명 칸에 직접 붙여 넣으세요',
           });
         } else {
-          toast.success('서명을 저장했어요');
+          toast.success('서명을 저장했습니다');
         }
       },
     });

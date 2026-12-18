@@ -20,8 +20,8 @@ import { signatureEditorExtensions } from './signatureEditorExtensions';
 
 /** 서명 이미지 한 장 상한 — 서버 MailSignatureImageStore 의 512KB 와 같다(넘으면 서버가 빼므로 미리 알린다). */
 const MAX_SIGNATURE_IMAGE_BYTES = 512 * 1024;
-const IMAGE_TOO_BIG_MSG = '이미지는 512KB까지 넣을 수 있어요';
-const IMAGE_TYPE_MSG = 'PNG·JPEG·GIF·WebP 이미지만 넣을 수 있어요';
+const IMAGE_TOO_BIG_MSG = '이미지는 512KB까지 넣을 수 있습니다';
+const IMAGE_TYPE_MSG = 'PNG·JPEG·GIF·WebP 이미지만 넣을 수 있습니다';
 
 /**
  * 본문 칸 클래스 — 작성창 BOXED_EDITOR_CLASS(MailComposer)와 같은 테두리·여백. 서명은 짧아 최소 높이만 둔다.
@@ -163,7 +163,7 @@ export const MailSignatureEditor = forwardRef<MailSignatureEditorHandle, MailSig
         }
         blobToDataUri(file)
           .then((src) => editor.chain().focus().setImage({ src, alt: file.name }).run())
-          .catch(() => toast.error('이미지를 읽지 못했어요'));
+          .catch(() => toast.error('이미지를 읽지 못했습니다'));
       }
     }
 

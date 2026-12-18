@@ -167,7 +167,7 @@ export function useSyncMailFolder(accountId: number | undefined) {
     onSuccess: async (result, variables) => {
       // 호출이 겹쳐도 직접 누른 「더 가져오기」 결과를 빠뜨리지 않게 모든 mutation의 훅 수준에서 알린다.
       if (variables.older && !result.running) {
-        toast(result.saved > 0 ? `이전 메일 ${result.saved}통을 더 가져왔어요` : '이전 90일에는 가져올 메일이 없어요');
+        toast(result.saved > 0 ? `이전 메일 ${result.saved}통을 더 가져왔습니다` : '이전 90일에는 가져올 메일이 없습니다');
       }
       // 응답 전에 같은 메일함에서 필터를 바꿨다면, 지금 보이는 목록 조회까지 기다려 빈 상태를 일찍 확정하지 않는다.
       const activeFolderListKey = qc.getQueryCache()
@@ -198,7 +198,7 @@ export function useSyncMailFolder(accountId: number | undefined) {
         await refresh();
       }
     },
-    onError: (e) => handleApiError(e, '메일함을 가져오지 못했어요'),
+    onError: (e) => handleApiError(e, '메일함을 가져오지 못했습니다'),
   });
 }
 
@@ -242,7 +242,7 @@ export function useToggleRead() {
     },
     onError: (e, _v, ctx) => {
       ctx?.snapshot.forEach(([key, data]) => qc.setQueryData(key, data));
-      handleApiError(e, '읽음 상태를 바꾸지 못했어요');
+      handleApiError(e, '읽음 상태를 바꾸지 못했습니다');
     },
     onSettled: (_data, _error, { id }) => {
       // WP-2615: 성공·실패 무관하게 표시를 마감한다 — 이후 3초 안의 늦은 반향만 더 거르고 잊는다(실패해도 등록이 남지 않는다).
@@ -311,11 +311,11 @@ function useBulkSetSeen(seen: boolean) {
     onSuccess: (failed) => {
       if (failed.length === 0) return;
       revert(new Set(failed));
-      toast.error(`${failed.length}통의 읽음 상태를 바꾸지 못했어요`);
+      toast.error(`${failed.length}통의 읽음 상태를 바꾸지 못했습니다`);
     },
     onError: (e, ids) => {
       revert(new Set(ids));
-      handleApiError(e, '읽음 상태를 바꾸지 못했어요');
+      handleApiError(e, '읽음 상태를 바꾸지 못했습니다');
     },
     onSettled: (_data, _error, ids) => {
       // WP-2617: 성공·일부 실패·예외 무관하게 시작 때 등록한 메일 id 를 모두 마감한다 — 한 전환에서 id 마다 정확히 한 번(begin 과 짝).
@@ -365,7 +365,7 @@ export function useToggleFlag() {
     onError: (e, _v, ctx) => {
       ctx?.lists.forEach(([key, data]) => qc.setQueryData(key, data));
       if (ctx?.detail) qc.setQueryData(ctx.detailKey, ctx.detail);
-      handleApiError(e, '별표를 바꾸지 못했어요');
+      handleApiError(e, '별표를 바꾸지 못했습니다');
     },
     onSettled: () => {
       pendingToggles -= 1;
@@ -436,7 +436,7 @@ export function useMarkAllRead(accountId: number | undefined) {
     onSuccess: (updated) => {
       toast.success(`${updated}통 읽음 처리`);
     },
-    onError: (e) => handleApiError(e, '모두 읽음 처리하지 못했어요'),
+    onError: (e) => handleApiError(e, '모두 읽음 처리하지 못했습니다'),
   });
 }
 
@@ -753,7 +753,7 @@ export async function undoMailSend(qc: QueryClient, accountId: number, draftId: 
   } catch (e) {
     // 늦었다 — 이미 보내는 중(409 ALREADY_SENDING)이거나 보내고 지워졌다(404). 서버가 둘을 다 「이미 나감」으로 본다.
     if (isConflictError(e) || isNotFoundError(e)) toast('이미 보냄');
-    else handleApiError(e, '되돌리지 못했어요');
+    else handleApiError(e, '되돌리지 못했습니다');
     return false;
   }
   void invalidateMailDrafts(qc, accountId);
@@ -776,7 +776,7 @@ export function useSendMail(openDraft: OpenSentDraft | null) {
       // 새 창은 목록만 다시 받는다(그 창은 곧 닫힌다 — 메인 창이 알림을 받아 다시 받는다).
       else void invalidateMailDrafts(qc, accountId);
     },
-    // 실패 알림은 작성창이 정한다 — 보내는 동안 작성창을 닫았으면 「보내지 못해 임시보관함에 저장했어요」로 함께 알린다(WP-577).
+    // 실패 알림은 작성창이 정한다 — 보내는 동안 작성창을 닫았으면 「보내지 못해 임시보관함에 저장했습니다」로 함께 알린다(WP-577).
   });
 }
 
@@ -796,7 +796,7 @@ export function useRespondToInvite(messageId: number) {
       qc.invalidateQueries({ queryKey: calendarKeys.all });
     },
     onError: (e) => {
-      handleApiError(e, '초대에 응답하지 못했어요');
+      handleApiError(e, '초대에 응답하지 못했습니다');
       // 409 = 그사이 취소·변경돼 응답할 수 없는 초대 — 카드를 다시 받아 버튼을 내리고 안내를 보인다(PR #962 리뷰).
       if (isAxiosError(e) && e.response?.status === 409) {
         qc.invalidateQueries({ queryKey: mailMessageKeys.detail(messageId) });

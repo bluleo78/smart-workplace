@@ -27,8 +27,8 @@ const CC = [
   'qa-lead@example.com',
 ].join(', ')
 const SUMMARY = [
-  '• 나에게: 김민수 팀장이 금요일까지 릴리스 체크리스트 검토를 요청했어요.',
-  '• 핵심: 결제·알림 모듈 지연으로 1차 릴리스를 한 주 미루는 안을 논의해요.',
+  '• 나에게: 김민수 팀장이 금요일까지 릴리스 체크리스트 검토를 요청했습니다.',
+  '• 핵심: 결제·알림 모듈 지연으로 1차 릴리스를 한 주 미루는 안을 논의합니다.',
   '• 참고: 지난주 회의록과 첨부한 일정표를 함께 보면 좋아요.',
 ].join('\n')
 
@@ -139,7 +139,7 @@ describe('AI 요약', () => {
     // 생성 전엔 SKIPPED, 생성(POST) 뒤 조회는 만든 요약을 돌려준다(서버 저장 흉내).
     let generated = false
     const { user, api } = await openMail(11, {
-      summary11: () => (generated ? { summary: '• 핵심: 서버 점검 안내 자동 메일이에요.\n• 참고: 조치할 일은 없어요.', status: 'DONE' } : null),
+      summary11: () => (generated ? { summary: '• 핵심: 서버 점검 안내 자동 메일입니다.\n• 참고: 조치할 일은 없습니다.', status: 'DONE' } : null),
     })
     const button = await screen.findByTestId('mail-ai-summary-generate')
     expect(button).toHaveTextContent('AI 요약 보기')
@@ -147,7 +147,7 @@ describe('AI 요약', () => {
     await user.click(button)
     await waitFor(() => expect(api.posts).toContain('/api/v1/mail/messages/11/summary'))
     await waitFor(() => expect(summaryCard().open).toBe(true))
-    expect(within(summaryCard()).getByText(/조치할 일은 없어요/)).toBeVisible()
+    expect(within(summaryCard()).getByText(/조치할 일은 없습니다/)).toBeVisible()
 
     // 다른 메일을 열었다가 돌아오면 다른 요약과 같이 접힌 채.
     await reopen(user, 10)

@@ -104,7 +104,7 @@ test('↗ 는 손대지 않은 새 메일도 임시저장으로 만들고, 클�
   expect(post.calls[0].body).toMatchObject({ accountId: 1, mode: 'new', subject: '' })
   await waitFor(() => expect(screen.queryByTestId('mail-compose-dock')).not.toBeInTheDocument())
   expect(win.close).not.toHaveBeenCalled()
-  expect(screen.queryByText('임시보관함에 저장했어요')).not.toBeInTheDocument()
+  expect(screen.queryByText('임시보관함에 저장했습니다')).not.toBeInTheDocument()
 })
 
 test('팝업이 막히면 저장하지 않고 작성창을 그대로 둔 채 알린다', async () => {
@@ -113,7 +113,7 @@ test('팝업이 막히면 저장하지 않고 작성창을 그대로 둔 채 알
   const view = renderMail('/mail/1', { handlers: [post.handler] })
   await view.user.click(await screen.findByTestId('mail-compose-new'))
   await view.user.click(await screen.findByTestId('mail-compose-popout'))
-  expect(await screen.findByText('팝업이 막혀 새 창으로 열지 못했어요')).toBeInTheDocument()
+  expect(await screen.findByText('팝업이 막혀 새 창으로 열지 못했습니다')).toBeInTheDocument()
   expect(screen.getByTestId('mail-compose-dock')).toBeInTheDocument()
   expect(post.calls).toHaveLength(0)
 })
@@ -126,7 +126,7 @@ test('임시저장에 실패하면 빈 창을 닫고 작성창을 그대로 둔�
   await view.user.click(await screen.findByTestId('mail-compose-new'))
   await view.user.click(await screen.findByTestId('mail-compose-popout'))
   await waitFor(() => expect(win.close).toHaveBeenCalled())
-  expect(await screen.findByText('새 창으로 열지 못했어요')).toBeInTheDocument()
+  expect(await screen.findByText('새 창으로 열지 못했습니다')).toBeInTheDocument()
   expect(win.location.href).toBe('')
   expect(screen.getByTestId('mail-compose-dock')).toBeInTheDocument()
 })
@@ -175,7 +175,7 @@ test('검증 오류(400)로 저장하지 못하면 그 사유를 알린다', asy
   await view.user.click(await screen.findByTestId('mail-compose-new'))
   await view.user.click(await screen.findByTestId('mail-compose-popout'))
   await waitFor(() => expect(win.close).toHaveBeenCalled())
-  expect(await screen.findByText('새 창으로 열지 못했어요')).toBeInTheDocument()
+  expect(await screen.findByText('새 창으로 열지 못했습니다')).toBeInTheDocument()
   expect(screen.getByText('받는사람 주소가 올바르지 않아요')).toBeInTheDocument()
   expect(screen.getByTestId('mail-compose-dock')).toBeInTheDocument()
 })
@@ -211,7 +211,7 @@ test('새 창에서 쓰는 임시저장을 임시보관함에서 다시 열면 �
   rememberMailComposePopout(7, win as unknown as Window)
   await view.user.click(await screen.findByTestId('mail-draft-row-7'))
   expect(win.focus).toHaveBeenCalled()
-  expect(await screen.findByText('이 메일은 새 창에서 쓰는 중이에요')).toBeInTheDocument()
+  expect(await screen.findByText('이 메일은 새 창에서 쓰는 중입니다')).toBeInTheDocument()
   expect(screen.queryByTestId('mail-compose-dock')).not.toBeInTheDocument()
   expect(detailGet.calls).toHaveLength(0)
 
@@ -309,7 +309,7 @@ test('새 창 ✕ 저장이 실패하면 창을 닫지 않고 알린다', async 
   await waitFor(() => expect(subject()).toHaveValue('새 창 메일'))
   await view.user.type(subject(), '!')
   await view.user.click(screen.getByTestId('mail-compose-close'))
-  expect(await screen.findByText('임시저장하지 못했어요')).toBeInTheDocument()
+  expect(await screen.findByText('임시저장하지 못했습니다')).toBeInTheDocument()
   expect(close).not.toHaveBeenCalled()
   expect(heard).toHaveLength(0)
   expect(screen.getByTestId('mail-compose-dock')).toBeInTheDocument()
@@ -346,7 +346,7 @@ test('새 창에서 버리기가 실패하면 창을 남기고, 이어 쓴 내�
   const subject = () => screen.getByTestId('mail-compose-subject')
   await waitFor(() => expect(subject()).toHaveValue('새 창 메일'))
   await view.user.click(screen.getByTestId('mail-compose-discard'))
-  expect(await screen.findByText('임시저장을 버리지 못했어요')).toBeInTheDocument()
+  expect(await screen.findByText('임시저장을 버리지 못했습니다')).toBeInTheDocument()
   expect(close).not.toHaveBeenCalled()
   expect(heard).toHaveLength(0)
 
@@ -405,7 +405,7 @@ test('새 창 ✕ 가 검증 오류(400)로 저장하지 못하면 그 사유를
   expect(close).not.toHaveBeenCalled()
 })
 
-/** beforeunload 를 막는가(저장 안 한 변경 경고) — 창이 스스로 닫힐 때 「사이트에서 나가시겠어요?」가 뜨면 안 된다. */
+/** beforeunload 를 막는가(저장 안 한 변경 경고) — 창이 스스로 닫힐 때 「사이트에서 나가시겠습니다?」가 뜨면 안 된다. */
 const unloadBlocked = () => {
   const e = new Event('beforeunload', { cancelable: true })
   window.dispatchEvent(e)
@@ -767,7 +767,7 @@ test('새 창 작성에서도 inflight 확인이 404 면 닫히고, 메인 창�
 }, 20000)
 
 // WP-1786 리뷰 후속 — 연 메인 창이 없으면(주소로 바로 열었다·닫혔다·새로 고쳐졌다) 안내를 맡을 곳이 없다. 보냄과 같이 이 창이 안내를 보이고 열려 있다.
-test('메인 창이 듣고 있지 않으면 새 창이 「다른 곳에서 보냈거나 지웠어요」 안내를 보이고 닫히지 않는다 — 알림엔 연 창 id 를 싣지 않는다', async () => {
+test('메인 창이 듣고 있지 않으면 새 창이 「다른 곳에서 보냈거나 지웠습니다」 안내를 보이고 닫히지 않는다 — 알림엔 연 창 id 를 싣지 않는다', async () => {
   const close = vi.spyOn(window, 'close').mockImplementation(() => {})
   setOpener({ closed: true, __wpMailComposeListener: MAIL_COMPOSE_WINDOW_ID })
   const post = record<MailDraftSaveRequest>('post', '/api/v1/mail/drafts', created)
@@ -793,7 +793,7 @@ test('다른 곳에서 보낸 작성을 닫다가 저장에 실패하면 이 창
   const view = await pauseThenDelete(post.handler, WITH_OPENER)
   await waitFor(() => expect(post.calls).toHaveLength(1), { timeout: 10000 })
   expect(await screen.findByText('이 메일은 다른 곳에서 보냈거나 지웠습니다')).toBeInTheDocument()
-  expect(await screen.findByText('창을 닫지 않았어요. 고치거나 잠시 뒤 다시 닫아 주세요')).toBeInTheDocument()
+  expect(await screen.findByText('창을 닫지 않았습니다. 고치거나 잠시 뒤 다시 닫아 주세요')).toBeInTheDocument()
   expect(screen.getByTestId('mail-compose-dock')).toBeInTheDocument()
   expect(heard.some((m) => m.type === 'sentElsewhere' || m.type === 'sentElsewhereSaved' || m.type === 'saved')).toBe(false)
   // id 를 잃은 채 같은 메일을 또 보내지 않게 보내기를 막는다

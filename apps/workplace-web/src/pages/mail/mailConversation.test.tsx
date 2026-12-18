@@ -163,7 +163,7 @@ test('펼침을 불러오지 못하면 안내 문구가 보인다', async () => 
   const { user } = renderMail('/mail/1', { handlers: [fail, list.handler, settings('CONVERSATION').handler] })
   await user.click(await screen.findByTestId('mail-conv-toggle-3'))
   const children = await screen.findByTestId('mail-conv-children-3')
-  expect(await within(children).findByText('대화를 불러오지 못했어요', undefined, { timeout: 10_000 })).toBeInTheDocument()
+  expect(await within(children).findByText('대화를 불러오지 못했습니다', undefined, { timeout: 10_000 })).toBeInTheDocument()
 })
 
 test('안 읽은 메일이 있으면 굵게·막대, 모두 읽으면 없다', async () => {
@@ -477,7 +477,7 @@ test('안 읽은 메일만 — 묶음 읽음 전환이 일부만 실패하면 �
   const { user } = renderMail('/mail/1?unread=true', { handlers: srv.handlers })
   expect(await screen.findByTestId('mail-unread-bar-3')).toBeInTheDocument()
   await user.click(screen.getByTestId('mail-row-toggle-read-3'))
-  expect(await screen.findByText('1통의 읽음 상태를 바꾸지 못했어요')).toBeInTheDocument()
+  expect(await screen.findByText('1통의 읽음 상태를 바꾸지 못했습니다')).toBeInTheDocument()
   // 대표 2 의 묶음 행이 서버 값(안 읽음)으로 보이고, 「대화 전부 읽음」이라는 대표 3 사본은 남지 않는다.
   expect(await screen.findByTestId('mail-conv-count-2')).toBeInTheDocument()
   expect(screen.getByTestId('mail-unread-bar-2')).toBeInTheDocument()

@@ -188,7 +188,7 @@ test('기본값_WINDOW_이면_새_메일이_새_창으로_옮겨_간다', async 
   await waitFor(() => expect(screen.queryByTestId('mail-compose-dock')).not.toBeInTheDocument())
   expect(win.close).not.toHaveBeenCalled()
   expect(open).toHaveBeenCalledTimes(1)
-  expect(screen.queryByText('임시보관함에 저장했어요')).not.toBeInTheDocument()
+  expect(screen.queryByText('임시보관함에 저장했습니다')).not.toBeInTheDocument()
 })
 
 test('기본값_WINDOW_이면_메일_화면_밖에서도_새_창으로_연다', async () => {
@@ -215,7 +215,7 @@ test('기본값_WINDOW_인데_팝업이_막히면_우측_하단에_남고_안내
   const view = renderWith('WINDOW', { extra: [post.handler] })
   await settingsLoaded(view, 'WINDOW')
   await view.user.click(await screen.findByTestId('mail-compose-new'))
-  expect(await screen.findByText('팝업이 막혀 새 창으로 열지 못했어요')).toBeInTheDocument()
+  expect(await screen.findByText('팝업이 막혀 새 창으로 열지 못했습니다')).toBeInTheDocument()
   await expectDocked()
   // 차단된 창을 다시 열려 하지 않고, 옮기려는 임시저장도 만들지 않는다.
   expect(open).toHaveBeenCalledTimes(1)
@@ -300,7 +300,7 @@ test('기본값_WINDOW_여도_AI_답장_초안은_새_창을_열지_않고_우�
   await waitFor(() => expect(screen.getByTestId('mail-composer-body')).toHaveTextContent('AI 가 쓴 답장'))
   await expectDocked()
   expect(open).not.toHaveBeenCalled()
-  expect(screen.queryByText('팝업이 막혀 새 창으로 열지 못했어요')).not.toBeInTheDocument()
+  expect(screen.queryByText('팝업이 막혀 새 창으로 열지 못했습니다')).not.toBeInTheDocument()
 })
 
 test('기본값_PANE_이면_AI_답장_초안은_읽기_자리에_열린다', async () => {
@@ -372,7 +372,7 @@ test('앞_회차_새_창_옮기기_실패가_다음_회차의_감춤을_풀지_�
 
   // A 의 저장 실패가 늦게 도착한다 — A 의 알림은 뜨지만 B 의 우측 하단 창은 여전히 감춰져 있다.
   hold.release()
-  expect(await screen.findByText('새 창으로 열지 못했어요')).toBeInTheDocument()
+  expect(await screen.findByText('새 창으로 열지 못했습니다')).toBeInTheDocument()
   expect(screen.getByTestId('mail-compose-dock')).toHaveClass('invisible')
   expect(second.close).not.toHaveBeenCalled()
 })
@@ -392,7 +392,7 @@ test('미리_연_창을_시한_안에_꺼내지_않으면_닫고_우측_하단�
     expect(win.close).not.toHaveBeenCalled()
     await act(() => vi.advanceTimersByTimeAsync(MAIL_COMPOSE_SIGNATURE_WAIT_MS + 1_000))
     expect(win.close).toHaveBeenCalledTimes(1)
-    expect(await screen.findByText('새 창을 준비하지 못해 우측 하단에 열었어요')).toBeInTheDocument()
+    expect(await screen.findByText('새 창을 준비하지 못해 우측 하단에 열었습니다')).toBeInTheDocument()
     await expectDocked()
   } finally {
     vi.useRealTimers()
@@ -513,7 +513,7 @@ test('미리_연_창을_사용자가_닫았으면_시한에_안내하지_않는�
     await act(() => vi.advanceTimersByTimeAsync(MAIL_COMPOSE_SIGNATURE_WAIT_MS + 1_000))
     // 우측 하단엔 다시 보이지만 사용자가 닫은 것이라 안내하지 않는다.
     await expectDocked()
-    expect(screen.queryByText('새 창을 준비하지 못해 우측 하단에 열었어요')).not.toBeInTheDocument()
+    expect(screen.queryByText('새 창을 준비하지 못해 우측 하단에 열었습니다')).not.toBeInTheDocument()
   } finally {
     vi.useRealTimers()
   }
@@ -525,7 +525,7 @@ test('팝업이_막히고_첨부도_막힌_상태면_팝업_차단_안내를_보
   await settingsLoaded(view, 'WINDOW')
   await view.user.click(screen.getByTestId('open-compose-uploading'))
   // 창이 없으면 막힘 이유가 아니라 팝업 차단 안내를 보인다.
-  expect(await screen.findByText('팝업이 막혀 새 창으로 열지 못했어요')).toBeInTheDocument()
+  expect(await screen.findByText('팝업이 막혀 새 창으로 열지 못했습니다')).toBeInTheDocument()
   expect(screen.queryByText('새 창으로 열지 못해 우측 하단에 열었습니다')).not.toBeInTheDocument()
 })
 
@@ -639,7 +639,7 @@ test('작성기가_준비된_뒤_서명_조회가_10초_넘게_걸려도_새_창
     await screen.findByTestId('mail-composer-body')
     await act(() => vi.advanceTimersByTimeAsync(11_000))
     expect(win.close).not.toHaveBeenCalled()
-    expect(screen.queryByText('새 창을 준비하지 못해 우측 하단에 열었어요')).not.toBeInTheDocument()
+    expect(screen.queryByText('새 창을 준비하지 못해 우측 하단에 열었습니다')).not.toBeInTheDocument()
     await act(() => vi.advanceTimersByTimeAsync(1_000))
     hold.release()
     await waitFor(() => expect(win.location.href).toMatch(/^\/mail\/compose\?draftId=106&/))

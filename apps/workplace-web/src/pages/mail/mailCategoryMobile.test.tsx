@@ -48,7 +48,7 @@ test('mobile sheet lists five categories with 나에게만 적용됩니다', asy
   await user.click(options[0])
   await waitFor(() => expect(put.calls).toHaveLength(1))
   expect(put.last().body).toEqual({ category: '업무' })
-  expect(await screen.findByText('분류를 업무로 바꿨어요')).toBeInTheDocument()
+  expect(await screen.findByText('분류를 업무로 바꿨습니다')).toBeInTheDocument()
   await waitFor(() => expect(screen.queryByTestId('mail-category-sheet')).not.toBeInTheDocument())
 })
 
@@ -89,5 +89,5 @@ test('mobile sheet: picking the current category closes the sheet without saving
   await user.click(within(sheet).getByRole('menuitemcheckbox', { name: '뉴스레터' }))
   await waitFor(() => expect(screen.queryByTestId('mail-category-sheet')).not.toBeInTheDocument())
   expect(put.calls).toHaveLength(0)
-  expect(screen.queryByText(/분류를 .* 바꿨어요/)).not.toBeInTheDocument()
+  expect(screen.queryByText(/분류를 .* 바꿨습니다/)).not.toBeInTheDocument()
 })

@@ -50,7 +50,7 @@ export interface AiDraftError {
   permanent: boolean;
 }
 
-const FALLBACK_ERROR = '초안을 만들지 못했어요. 잠시 뒤 다시 시도해 주세요.';
+const FALLBACK_ERROR = '초안을 만들지 못했습니다. 잠시 뒤 다시 시도해 주세요.';
 
 export function useMailAiDraft(accountId: number | undefined) {
   const qc = useQueryClient();

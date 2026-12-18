@@ -90,7 +90,7 @@ test('상세 「완전히 삭제」 → 확인 창 제목·본문·사본 안내
   expect(within(screen.getByTestId('mail-more-menu')).getAllByRole('menuitem').at(-1)).toBe(button)
   await user.click(button)
   const dialog = await screen.findByTestId('mail-permanent-delete-confirm')
-  expect(within(dialog).getByRole('heading')).toHaveTextContent('메일을 완전히 삭제할까요?')
+  expect(within(dialog).getByRole('heading')).toHaveTextContent('메일을 완전히 삭제하시겠습니까?')
   expect(dialog).toHaveTextContent('"지운 메일" 메일을 메일 서버에서도 지웁니다. 되돌릴 수 없습니다.')
   expect(within(dialog).getByTestId('delete-impact')).toHaveTextContent(TRASH_COPY_NOTE)
   const ok = within(dialog).getByTestId('mail-permanent-delete-confirm-ok')

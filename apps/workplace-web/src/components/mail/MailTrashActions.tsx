@@ -114,7 +114,7 @@ export function MailTrashEmptyRow({
         onOpenChange={handleConfirmOpenChange}
         entityName="메일"
         itemName="휴지통"
-        title="휴지통을 비울까요?"
+        title="휴지통을 비우시겠습니까?"
         description={trashEmptyConfirmBody(confirmCount)}
         impact={TRASH_COPY_NOTE}
         actionLabel="비우기"
@@ -150,7 +150,7 @@ export function MailPermanentDeleteDialog({
       onOpenChange={onOpenChange}
       entityName="메일"
       itemName={mailSubjectText(subject)}
-      title="메일을 완전히 삭제할까요?"
+      title="메일을 완전히 삭제하시겠습니까?"
       description={permanentDeleteConfirmBody(subject)}
       impact={TRASH_COPY_NOTE}
       actionLabel="삭제"

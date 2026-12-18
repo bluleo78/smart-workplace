@@ -165,7 +165,7 @@ test('상세 받기 실패 → 오류 토스트, 작성 창은 열리지 않고 
   })
   await openMenu(10)
   await user.click(screen.getByTestId('mail-row-menu-reply'))
-  expect(await screen.findByText(/메일을 불러오지 못했어요|서버 오류/)).toBeInTheDocument()
+  expect(await screen.findByText(/메일을 불러오지 못했습니다|서버 오류/)).toBeInTheDocument()
   expect(screen.queryByTestId('mail-compose-dock')).not.toBeInTheDocument()
   expect(reads.calls).toHaveLength(0)
 })
@@ -230,7 +230,7 @@ test('옮기기 ▸ 하위 메뉴 — 옮기기 드롭다운과 같은 목록, �
   expect(moves.last().body).toEqual({ messageIds: [10], target: { kind: 'FOLDER', folderId: 6 } })
 })
 
-test('분류 바꾸기 ▸ 하위 메뉴 — 지금 분류 ✓, 고르면 PUT 과 「분류를 … 바꿨어요」', async () => {
+test('분류 바꾸기 ▸ 하위 메뉴 — 지금 분류 ✓, 고르면 PUT 과 「분류를 … 바꿨습니다」', async () => {
   const { user, categories } = renderList()
   await openMenu(10)
   const sub = await openSub(user, 'mail-row-menu-category', 'mail-row-menu-category-sub')
@@ -240,7 +240,7 @@ test('분류 바꾸기 ▸ 하위 메뉴 — 지금 분류 ✓, 고르면 PUT �
   await user.click(within(sub).getByRole('menuitemcheckbox', { name: '프로모션' }))
   await waitFor(() => expect(categories.calls).toHaveLength(1))
   expect(categories.last().body).toEqual({ category: '프로모션' })
-  expect(await screen.findByText('분류를 프로모션으로 바꿨어요')).toBeInTheDocument()
+  expect(await screen.findByText('분류를 프로모션으로 바꿨습니다')).toBeInTheDocument()
 })
 
 test('채팅·이슈로 보내기 — 그 메일 링크로 열고 메일은 열지 않는다(WP-1236 항목 유지)', async () => {

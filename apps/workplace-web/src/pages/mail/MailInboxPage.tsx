@@ -1619,7 +1619,7 @@ function MailInbox() {
       const r = await getViewUnreadCount(accountIdNum, captured.scope)
       if (markAllKeyRef.current !== captured.key) return
       if (r.count === 0) {
-        toast('안 읽은 메일이 없어요')
+        toast('안 읽은 메일이 없습니다')
         return
       }
       // 앞선 확인의 닫힘 복귀가 돌지 않아 남은 표지가 이번 취소·Esc 의 트리거 복귀를 막지 않게 열 때마다 지운다(WP-2872).
@@ -1627,7 +1627,7 @@ function MailInbox() {
       setMarkAllPending({ ...captured, count: r.count, asOf: r.asOf })
     } catch (e) {
       if (markAllKeyRef.current !== captured.key) return
-      handleApiError(e, '안 읽은 메일 수를 불러오지 못했어요')
+      handleApiError(e, '안 읽은 메일 수를 불러오지 못했습니다')
     }
   }
   const sync = useSyncMailbox(accountIdNum)
@@ -2205,7 +2205,7 @@ function MailInbox() {
     try {
       d = await qc.fetchQuery({ queryKey: mailMessageKeys.detail(m.id), queryFn: () => getMessage(m.id) })
     } catch (e) {
-      handleApiError(e, '메일을 불러오지 못했어요')
+      handleApiError(e, '메일을 불러오지 못했습니다')
       return
     }
     if (!m.seen) applyToggle(m.id, true)

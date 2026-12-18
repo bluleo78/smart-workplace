@@ -221,7 +221,7 @@ test('저장이 실패하면 이전 값으로 돌아간다 (WP-1740)', async () 
   const { user } = openMail({ accounts: [account({ id: 1, notifyMode: 'WORK' })], patch: () => new HttpResponse(null, { status: 500 }) })
   await screen.findByTestId('mail-notify-section')
   await user.click(radio(1, 'ALL'))
-  expect(await screen.findByText('메일 알림 범위를 바꾸지 못했어요')).toBeInTheDocument()
+  expect(await screen.findByText('메일 알림 범위를 바꾸지 못했습니다')).toBeInTheDocument()
   await waitFor(() => expect(radio(1, 'WORK')).toHaveAttribute('aria-checked', 'true'))
 })
 
