@@ -1,4 +1,4 @@
-// 「AI 작업 단계」 보임·조치 창 유지 판정 훅 — 레일 그룹과 시트 AI 카드가 같이 쓴다(WP-2829).
+// 「작업 단계」 절 보임·조치 창 유지 판정 훅 — 레일·시트 공용 AI 그룹(IssueAiGroup)이 쓴다(WP-2829).
 import { useEffect, useState } from 'react'
 
 import { type RecoverDialogHold, useRecoverDialogHold } from '@/lib/useRecoverDialogHold'
@@ -11,7 +11,7 @@ export interface StartDialogState {
 }
 
 /**
- * 「AI 작업 단계」를 보일지(hidden)와 조치 창 유지 상태(hold) — 레일 그룹과 모바일 시트 AI 카드의 작업 단계 절이 같이 쓴다.
+ * 「작업 단계」 절을 보일지(hidden)와 조치 창 유지 상태(hold) — 레일·시트 공용 AI 그룹(IssueAiGroup)의 작업 단계 절이 쓴다.
  * 왜: 두 곳이 같은 보임 규칙을 따라야 시트에서 창·오류가 사라지거나 옛 revision 창이 저절로 뜨는 일이 없다.
  */
 export function useWorkflowGroupShown(
@@ -21,10 +21,10 @@ export function useWorkflowGroupShown(
   canStart: boolean,
 ): { hidden: boolean; hold: RecoverDialogHold; startDialog: StartDialogState } {
   const visible = useIssueWorkflowCardVisible(issueId, projectId, canStart)
-  // 조치 창 유지 상태를 그룹에서 쥔다(WP-2439 리뷰 후속) — 실행이 없어지고 켜진 워크플로우도 없어 그룹이 숨을 조건이 돼도,
+  // 조치 창 유지 상태를 그룹에서 쥔다(WP-2439 리뷰 후속) — 실행이 없어지고 켜진 워크플로우도 없어 작업 단계 절이 숨을 조건이 돼도,
   // 보낸 창(실패 오류가 남은 창)이 있으면 그룹·카드를 내리지 않아 창과 오류가 사라지지 않게.
   const hold = useRecoverDialogHold()
-  // 시작 창도 같은 이유로 그룹에서 쥔다 — 열린 동안 편집 권한·수동 시작 정의가 바뀌어 그룹이 숨을 조건이 돼도 창과 오류를 남긴다.
+  // 시작 창도 같은 이유로 그룹에서 쥔다 — 열린 동안 편집 권한·수동 시작 정의가 바뀌어 작업 단계 절이 숨을 조건이 돼도 창과 오류를 남긴다.
   // 연 이슈 id 로 쥔다 — 시트처럼 key 없이 다른 이슈로 바뀌어도 옛 이슈에서 연 창이 새 이슈에 넘어가지 않는다(효과 없이 파생).
   const [openFor, setOpenFor] = useState<number | null>(null)
   const startOpen = openFor != null && openFor === issueId

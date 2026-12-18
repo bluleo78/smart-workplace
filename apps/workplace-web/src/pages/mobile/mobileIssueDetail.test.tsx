@@ -508,8 +508,8 @@ describe('＋ 속성 시트', () => {
     test('AI 카드 안 순서는 작업 단계 → AI 에게 맡기기 → AI 제안 받기, 구분선 2개', async () => {
       const { sheet } = await openSheet({ extra: wfHandlers })
       const ai = await within(sheet).findByTestId('property-group-ai')
-      const wf = await within(ai).findByTestId('sheet-ai-workflow')
-      const handoff = within(ai).getByTestId('sheet-ai-handoff')
+      const wf = await within(ai).findByTestId('ai-group-workflow')
+      const handoff = within(ai).getByTestId('ai-group-handoff')
       const classify = within(ai).getByTestId('ai-classify-btn')
       expect(wf).toHaveTextContent('작업 단계')
       expect(handoff).toHaveTextContent('AI에게 맡기기')
@@ -522,7 +522,7 @@ describe('＋ 속성 시트', () => {
     test('워크플로우가 없으면 「작업 단계」 절이 없고 구분선은 1개', async () => {
       const { sheet } = await openSheet()
       const ai = await within(sheet).findByTestId('property-group-ai')
-      expect(within(ai).queryByTestId('sheet-ai-workflow')).not.toBeInTheDocument()
+      expect(within(ai).queryByTestId('ai-group-workflow')).not.toBeInTheDocument()
       expect(ai).not.toHaveTextContent('작업 단계')
       expect(ai.querySelectorAll('section:not(:first-child)')).toHaveLength(1)
     })
@@ -530,7 +530,7 @@ describe('＋ 속성 시트', () => {
     test('편집 권한이 없으면 AI 제안 단추가 없고 구분선은 줄어든다', async () => {
       const { sheet } = await openSheet({ extra: wfHandlers, detailOver: { viewerCanEditWorkflow: false } })
       const ai = await within(sheet).findByTestId('property-group-ai')
-      await within(ai).findByTestId('sheet-ai-workflow')
+      await within(ai).findByTestId('ai-group-workflow')
       expect(within(ai).queryByTestId('ai-classify-btn')).not.toBeInTheDocument()
       expect(ai.querySelectorAll('section:not(:first-child)')).toHaveLength(1)
     })
@@ -544,7 +544,7 @@ describe('＋ 속성 시트', () => {
       await waitFor(() => expect(screen.queryByTestId('issue-more-props-sheet')).not.toBeInTheDocument())
       await user.click(screen.getByTestId('mobile-prop-more'))
       const again = await within(await screen.findByTestId('issue-more-props-sheet')).findByTestId('property-group-ai')
-      expect(within(again).queryByTestId('sheet-ai-handoff')).not.toBeInTheDocument()
+      expect(within(again).queryByTestId('ai-group-handoff')).not.toBeInTheDocument()
     })
   })
 

@@ -1,4 +1,4 @@
-// 이슈 상세 「AI 작업 단계」 카드(WP-1989·WP-2160) — 실행의 단계를 한 단계 한 줄 타임라인으로 보인다.
+// 이슈 상세 AI 그룹의 「작업 단계」 절(WP-1989·WP-2160) — 실행의 단계를 한 단계 한 줄 타임라인으로 보인다.
 // 왜: 워크플로우는 이슈 상태와 별개의 진행축이라 상태 칸과 섞지 않고 따로 둔다. 노드는 사람이 옮기기 전에는 저절로 바뀌지 않는다.
 // 단계 계산(본 흐름·방문 순서·질문 접기)은 lib/issueWorkflowSteps 순수 함수가 하고, 카드는 결과를 그리기만 한다 —
 // 계산 회귀는 그 모듈의 vitest 로, 화면 결과는 이 파일의 vitest 로 잡는다.
@@ -36,26 +36,9 @@ import { reassignScopeOf, useProjectWorkflows, useWorkflowVersion, type Workflow
 import { CancelRunDialog } from '../workflow/CancelRunDialog'
 import { IssueMigrateDialog } from '../workflow/IssueMigrateDialog'
 import { ReassignDialog } from '../workflow/ReassignDialog'
-import { IssuePropertyGroup } from './IssuePropertyGroup'
 import { RecoverActions } from './RecoverActions'
 import { StartWorkflowDialog } from './StartWorkflowDialog'
-import { type StartDialogState, useWorkflowGroupShown } from './useWorkflowGroupShown'
-
-/** 레일의 「AI 작업 단계」 그룹 — 카드를 보일 때만 그룹 머리째 그린다(숨길 때 레일은 예전과 한 줄도 다르지 않다). */
-export function IssueWorkflowGroup(props: IssueWorkflowCardProps) {
-  const { hidden, hold, startDialog } = useWorkflowGroupShown(props.issueId, props.projectId, props.canEdit && !props.closed)
-  if (hidden) return null
-  return (
-    <IssuePropertyGroup
-      title="AI 작업 단계"
-      storageKey="issue-rail:workflow"
-      defaultOpen={true}
-      testId="property-group-workflow"
-    >
-      <IssueWorkflowCard {...props} hold={hold} startDialog={startDialog} />
-    </IssuePropertyGroup>
-  )
-}
+import type { StartDialogState } from './useWorkflowGroupShown'
 
 export interface IssueWorkflowCardProps {
   issueId: number
@@ -71,10 +54,10 @@ export interface IssueWorkflowCardProps {
   closed?: boolean
 }
 
-/** 카드 속성 — 조치 창 유지 상태는 그룹이 쥐고 넘긴다(그룹이 보낸 창 동안 숨지 않게, WP-2439 리뷰 후속). */
+/** 카드 속성 — 조치 창 유지 상태는 AI 그룹이 쥐고 넘긴다(그룹이 보낸 창 동안 숨지 않게, WP-2439 리뷰 후속). */
 interface IssueWorkflowCardOwnProps extends IssueWorkflowCardProps {
   hold: RecoverDialogHold
-  /** 시작 창 열림 상태 — 그룹이 쥐고 넘긴다(열린 동안 canStart 가 바뀌어도 창 유지, WP-2912 리뷰 후속). */
+  /** 시작 창 열림 상태 — AI 그룹이 쥐고 넘긴다(열린 동안 canStart 가 바뀌어도 창 유지, WP-2912 리뷰 후속). */
   startDialog: StartDialogState
 }
 
@@ -251,7 +234,7 @@ function IssueWorkflowCardBody({ issueId, projectKey, projectId, issueNumber, ca
   const editable = canEdit && !closed
   // 이 이슈의 실행 취소 요청이 도는 중인지 — 실행 취소 창을 요청이 끝날 때까지 내리지 않는다(WP-2408). 다른 조치 요청은 세지 않는다.
   const recoverPending = useRecoverRequestPending(issueId, 'cancel')
-  // 조치 창 유지 상태(WP-2439)는 그룹이 넘긴 hold — 닫힌 이슈·실행이 없어져도 보낸 창을 RecoverActions 와 함께 남긴다.
+  // 조치 창 유지 상태(WP-2439)는 AI 그룹이 넘긴 hold — 닫힌 이슈·실행이 없어져도 보낸 창을 RecoverActions 와 함께 남긴다.
   // 부모가 RecoverActions 에 넘기는 canAct 와 같은 식 — 아래 닫기 효과와 그리는 쪽이 같은 값을 보게 한다.
   const canAct = editable && run?.status === 'SUSPENDED'
   const { openRevision, held, close } = hold
@@ -290,7 +273,7 @@ function IssueWorkflowCardBody({ issueId, projectKey, projectId, issueNumber, ca
         : [],
     [view.data, version.data?.model, start, now],
   )
-  // 카드는 IssueWorkflowGroup 안에서만 그려진다 — 그룹이 이미 「실행 있음 || (편집 가능·열린 이슈·수동 시작 정의 있음)」일 때만 보이므로 여기서 다시 거르지 않는다.
+  // 카드는 IssueAiGroup 의 「작업 단계」 절 안에서만 그려진다 — 절이 이미 「실행 있음 || (편집 가능·열린 이슈·수동 시작 정의 있음)」일 때만 보이므로 여기서 다시 거르지 않는다.
   if (!run) return null
   // 시작 단추 — 고칠 수 있는 열린 이슈의 실행 없음·끝난 실행에서, 수동 시작 가능한 정의가 하나라도 있을 때만(진행 중·멈춤이면 없다, WP-2912).
   const canStart = editable && isRunEnded(run) && manualStartWorkflows(list.data).length > 0
