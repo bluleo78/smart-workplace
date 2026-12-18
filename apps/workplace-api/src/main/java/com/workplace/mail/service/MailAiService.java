@@ -173,7 +173,7 @@ public class MailAiService {
     if (!personalTier && !assistantResolver.hasWorkspaceAssistant()) {
       return MailAiUnavailableException.assistantNotConfigured();
     }
-    return new MailAiUnavailableException("요약을 아직 만들 수 없어요. 잠시 후 다시 시도해 주세요.");
+    return new MailAiUnavailableException("요약을 아직 만들 수 없습니다. 잠시 후 다시 시도해 주세요.");
   }
 
   /** 개인 티어 여부 — AI 사용 계정 + 개인 비서(현행 규칙). */
@@ -344,7 +344,7 @@ public class MailAiService {
     String body = nz(r.body());
     if (body.isBlank()) {
       // 빈 본문을 성공으로 돌려주면 사용자가 "초안이 비었다"를 결과로 오해한다 — 실패(502)로 알려 다시 시도하게 한다.
-      throw new MailAiException("AI가 초안을 만들지 못했어요. 잠시 후 다시 시도해주세요.", null);
+      throw new MailAiException("AI가 초안을 만들지 못했습니다. 잠시 후 다시 시도해주세요.", null);
     }
     String aiSubject = r.subject() == null ? "" : r.subject().strip();
     return new MailComposeDraft(hasSubject || aiSubject.isEmpty() ? null : aiSubject, body);

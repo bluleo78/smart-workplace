@@ -698,7 +698,7 @@ class MailComposeServiceTest extends ExternalClientMockedTestBase {
                 composeService.send(
                     user, accountId, replyWithInline(List.of(new InlineImageRef(attId, "a.png")))))
         .isInstanceOf(MailSendException.class)
-        .hasMessageContaining("원본 메일의 이미지를 가져오지 못했어요");
+        .hasMessageContaining("원본 메일의 이미지를 가져오지 못했습니다");
     verify(graphApiClient, never()).sendMail(any(), any());
   }
 

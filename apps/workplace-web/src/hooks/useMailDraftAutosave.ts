@@ -55,7 +55,7 @@ export function hasUnsavedDraft(status: DraftSaveStatus, inflightUnsaved = false
 }
 
 /**
- * 400 검증 오류 문구를 저장 상태 줄에 맞게 줄인다 — 첫 문장만(「첨부 파일을 찾을 수 없어요. 만료됐을 수 있으니 …」 → 「첨부 파일을 찾을 수 없어요」).
+ * 400 검증 오류 문구를 저장 상태 줄에 맞게 줄인다 — 첫 문장만(「첨부 파일을 찾을 수 없습니다. 만료됐을 수 있으니 …」 → 「첨부 파일을 찾을 수 없습니다」).
  * 문구가 없으면 일반 안내.
  */
 export function shortSaveReason(message: string): string {
@@ -658,7 +658,7 @@ export function useMailDraftAutosave({
       try {
         await deleteMailDraft(s.id);
       } catch (e) {
-        // 이미 없으면(다른 곳에서 보냈거나 버림) 버린 것과 같다. 그 밖의 실패는 호출부가 「버리지 못했어요」로 알린다.
+        // 이미 없으면(다른 곳에서 보냈거나 버림) 버린 것과 같다. 그 밖의 실패는 호출부가 「버리지 못했습니다」로 알린다.
         // 지우지 못했으면 세션을 다시 살린다 — 작성창이 남는 경우(새 창, WP-1535) 이어 쓴 내용이 저장되고, 닫을 때 지금 내용을 저장한다.
         // 작성창이 이미 닫혔으면(앱 안 도크) 떨어진 세션이라 아무 저장도 걸리지 않는다.
         if (!isMailDraftNotFound(e)) {

@@ -48,7 +48,7 @@ export function permanentDeleteState(folder: MailServerFolder | undefined, pendi
  * 목록 위 「휴지통 비우기」 단추 — 미지원 → 진행 중 → 빈 휴지통 순으로 판정한다.
  * 빈 휴지통은 전체 수가 0 이고 보이는 목록도 비었을 때만이다. 전체 수는 liveCount(서버 실시간 수) 가 먼저고 모르는 동안(로딩·오류)은
  * folder.totalCount(마지막 목록 갱신 값) 로 판정한다 — 줄 글자(trashEmptyRowText) 와 같은 폴백 패턴이라, live 302통인데 로컬 목록만
- * 비어 있으면 줄은 「302통」인데 단추만 「비어 있어요」로 잠기지 않게 한다(새 정보를 모를 땐 기존 동작 유지).
+ * 비어 있으면 줄은 「302통」인데 단추만 「비어 있습니다」로 잠기지 않게 한다(새 정보를 모를 땐 기존 동작 유지).
  * 진행 중은 이유(TRASH_EMPTY_RUNNING_REASON)와 함께 비활성이고 라벨은 「비우는 중…」으로 바뀐다.
  */
 export function trashEmptyState(

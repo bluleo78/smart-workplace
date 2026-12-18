@@ -101,7 +101,7 @@ export async function restoreMailDraft(qc: QueryClient, payload: MailDraftSaveRe
   }
 }
 
-/** 「임시저장을 버렸어요 · 되돌리기」 토스트 — 작성창과 임시보관함이 같은 모양으로 알린다. */
+/** 「임시저장을 버렸습니다 · 되돌리기」 토스트 — 작성창과 임시보관함이 같은 모양으로 알린다. */
 export function toastDraftDiscarded(onUndo: () => void) {
   toast('임시저장을 버렸습니다', { action: { label: '되돌리기', onClick: onUndo } });
 }
@@ -262,7 +262,7 @@ const fetchingDraftWindows = new Map<number, Window>();
  * - 보내는 중인 행(WP-1786, QUEUED·SENDING — 실패 알림·딥링크·새 창 주소로 들어온 경우)은 쓰기 창으로 열지 않는다. 열어 다시 보내면
  *   같은 메일이 두 번 나갈 수 있다 — 「이 메일은 이미 보내는 중입니다」로 알리고(아직 대기면 「되돌리기」) 'sending' 을 돌려준다.
  *   되돌리기가 넘긴 detail 은 대기를 푼 뒤의 상세라 해당하지 않는다.
- * - 받기가 404 DRAFT_NOT_FOUND 면 'gone' 을 돌려준다(WP-1786 리뷰 후속). quietGone 이면 그때 「불러오지 못했어요」 토스트를 띄우지 않는다
+ * - 받기가 404 DRAFT_NOT_FOUND 면 'gone' 을 돌려준다(WP-1786 리뷰 후속). quietGone 이면 그때 「불러오지 못했습니다」 토스트를 띄우지 않는다
  *   — 호출부(충돌 「다시 불러오기」)가 작성창을 닫으며 따로 알린다.
  */
 export function useOpenMailDraft() {
@@ -379,7 +379,7 @@ export function useOpenMailDraft() {
         if (blocked) toastMailComposePopupBlocked();
       } catch (e) {
         // 없어진 임시저장(404 DRAFT_NOT_FOUND)은 'gone' 으로 따로 알려 준다(WP-1786 리뷰 후속). quietGone 이면 토스트는 호출부가 띄운다
-        // (충돌 「다시 불러오기」 — 작성창을 닫으며 「다른 곳에서 보냈거나 지웠어요」로 알린다). 다른 실패와 그 밖의 호출부는 전처럼 알린다.
+        // (충돌 「다시 불러오기」 — 작성창을 닫으며 「다른 곳에서 보냈거나 지웠습니다」로 알린다). 다른 실패와 그 밖의 호출부는 전처럼 알린다.
         const gone = isMailDraftNotFound(e);
         if (!(gone && opts.quietGone)) handleApiError(e, '임시저장을 불러오지 못했습니다');
         if (gone) return 'gone';

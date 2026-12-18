@@ -104,7 +104,7 @@ function draftServer(initial: MailDraftDetail[] = [], previews: Record<number, s
     const text = await request.clone().text()
     return { url: new URL(request.url), body: text ? JSON.parse(text) : null }
   }
-  const notFound = () => HttpResponse.json({ status: 404, message: '임시저장을 찾을 수 없어요', errors: { code: 'DRAFT_NOT_FOUND' } }, { status: 404 })
+  const notFound = () => HttpResponse.json({ status: 404, message: '임시저장을 찾을 수 없습니다', errors: { code: 'DRAFT_NOT_FOUND' } }, { status: 404 })
 
   const handlers = [
     http.get('/api/v1/mail/drafts/count', async ({ request }) => {
@@ -149,7 +149,7 @@ function draftServer(initial: MailDraftDetail[] = [], previews: Record<number, s
       const cur = drafts.get(id)
       if (!cur) return notFound()
       if (c.body.version !== cur.detail.version) {
-        return HttpResponse.json({ status: 409, message: '다른 창에서 이 임시저장을 먼저 고쳤어요', errors: { code: 'DRAFT_CONFLICT' } }, { status: 409 })
+        return HttpResponse.json({ status: 409, message: '다른 창에서 이 임시저장을 먼저 고쳤습니다', errors: { code: 'DRAFT_CONFLICT' } }, { status: 409 })
       }
       const next = apply(id, cur.detail.version + 1, c.body, cur.detail)
       drafts.set(id, { detail: next, preview: preview(c.body.bodyText) })
@@ -862,7 +862,7 @@ test('보내기를 두 번 눌러도 한 번만 나간다 — 진행 중인 임�
   expect(server.sends[0].body).toMatchObject({ subject: '보낼 메일 (고침)', draftId: 7 })
 })
 
-const sendFail = () => HttpResponse.json({ status: 502, message: '메일 서버에 보내지 못했어요' }, { status: 502 })
+const sendFail = () => HttpResponse.json({ status: 502, message: '메일 서버에 보내지 못했습니다' }, { status: 502 })
 
 // 보내는 동안엔 자동 저장을 멈추고, 실패하면 다시 켜 같은 임시저장에 PUT 한다.
 test('보내는 동안 고친 내용은 저장하지 않다가, 보내기가 실패하면 자동 저장을 다시 켜 같은 임시저장에 저장한다', async () => {
@@ -882,7 +882,7 @@ test('보내는 동안 고친 내용은 저장하지 않다가, 보내기가 실
   expect(saves(server)).toBe(0)
 
   sending.release()
-  expect(await screen.findByText('메일 서버에 보내지 못했어요')).toBeInTheDocument()
+  expect(await screen.findByText('메일 서버에 보내지 못했습니다')).toBeInTheDocument()
   expect(screen.getByTestId('mail-compose-dock')).toBeInTheDocument()
   await tick(DEBOUNCE)
   await waitFor(() => expect(server.puts).toHaveLength(1))
@@ -914,7 +914,7 @@ test('보내는 동안 ✕ 로 닫은 뒤 보내기가 실패하면 그 작성�
   expect(server.puts[0].url.pathname).toBe('/api/v1/mail/drafts/7')
   expect(server.puts[0].body).toMatchObject({ accountId: 1, subject: '보낼 메일 (고침)', version: 1 })
   expect(await screen.findByText('보내지 못해 임시보관함에 저장했습니다')).toBeInTheDocument()
-  expect(screen.getByText('메일 서버에 보내지 못했어요')).toBeInTheDocument()
+  expect(screen.getByText('메일 서버에 보내지 못했습니다')).toBeInTheDocument()
   expect(server.posts).toHaveLength(0)
 
   await view.user.click(screen.getByRole('button', { name: '다시 열기' }))
@@ -1263,14 +1263,14 @@ test('기본값_새_창에서_지워진_임시저장을_열면_빈_창을_닫고
   const win = fakeWindow()
   const open = vi.spyOn(window, 'open').mockReturnValue(win as unknown as Window)
   const server = draftServer([draftDetail({ id: 7, subject: '지워질 메일', version: 1 })])
-  server.override.get = () => HttpResponse.json({ status: 404, message: '임시저장을 찾을 수 없어요', errors: { code: 'DRAFT_NOT_FOUND' } }, { status: 404 })
+  server.override.get = () => HttpResponse.json({ status: 404, message: '임시저장을 찾을 수 없습니다', errors: { code: 'DRAFT_NOT_FOUND' } }, { status: 404 })
   const view = renderDrafts(server, '/mail/1?folder=drafts', [composeSettingsHandler('WINDOW')])
   await waitFor(() => expect(view.queryClient.getQueryData(mailSettingsKey)).toMatchObject({ composeMode: 'WINDOW' }))
 
   await view.user.click(await screen.findByTestId('mail-draft-row-7'))
   await waitFor(() => expect(win.close).toHaveBeenCalledTimes(1))
   // 메인 창에서 서버가 준 사유로 알린다(새 창 안에서 실패하지 않는다).
-  expect(await screen.findByText('임시저장을 찾을 수 없어요')).toBeInTheDocument()
+  expect(await screen.findByText('임시저장을 찾을 수 없습니다')).toBeInTheDocument()
   expect(win.location.href).toBe('')
   // 그 창은 기억되지 않는다 — 같은 행을 다시 눌러도 focus 하지 않고 새로 연다.
   await view.user.click(screen.getByTestId('mail-draft-row-7'))
@@ -1330,7 +1330,7 @@ test('기본값_새_창_조회가_404_면_다시_누를_때_쓰는_중이라고_
   const win = fakeWindow()
   const open = vi.spyOn(window, 'open').mockReturnValue(win as unknown as Window)
   const server = draftServer([draftDetail({ id: 7, subject: '지워질 메일', version: 1 })])
-  server.override.get = () => HttpResponse.json({ status: 404, message: '임시저장을 찾을 수 없어요', errors: { code: 'DRAFT_NOT_FOUND' } }, { status: 404 })
+  server.override.get = () => HttpResponse.json({ status: 404, message: '임시저장을 찾을 수 없습니다', errors: { code: 'DRAFT_NOT_FOUND' } }, { status: 404 })
   const view = renderDrafts(server, '/mail/1?folder=drafts', [composeSettingsHandler('WINDOW')])
   await waitFor(() => expect(view.queryClient.getQueryData(mailSettingsKey)).toMatchObject({ composeMode: 'WINDOW' }))
 

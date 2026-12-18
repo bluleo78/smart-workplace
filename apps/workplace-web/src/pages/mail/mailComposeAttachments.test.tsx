@@ -299,10 +299,10 @@ test('서버가 4xx 로 거절한 업로드는 서버 문구를 보이고 다시
   const uploads = holdUploads()
   const view = await openNew([uploads.handler])
   await attach(view, new File(['ZIP'], '큰파일.zip', { type: 'application/zip' }))
-  await uploads.respond(0, 400, { status: 400, message: '파일 하나는 25MB까지 올릴 수 있어요' })
+  await uploads.respond(0, 400, { status: 400, message: '파일 하나는 25MB까지 올릴 수 있습니다' })
 
   await waitFor(() => expect(chipEls()[0]).toHaveAttribute('data-status', 'error'))
-  expect(chipEls()[0]).toHaveTextContent('파일 하나는 25MB까지 올릴 수 있어요')
+  expect(chipEls()[0]).toHaveTextContent('파일 하나는 25MB까지 올릴 수 있습니다')
   expect(within(chipEls()[0]).queryByTestId('mail-compose-attachment-retry')).not.toBeInTheDocument()
   // 4xx 는 자동 재시도도 하지 않는다 — 한참 지나도 요청은 1번.
   await vi.advanceTimersByTimeAsync(5000)
@@ -446,7 +446,7 @@ test('첨부만 붙인 상태에서 ✕ 를 누르면 묻지 않고 그 첨부�
 // 발송 400 — 서버 문구를 알리고 작성창·완료 칩을 그대로 둔다(첨부를 잃지 않게).
 test('발송을 서버가 400 으로 거절하면 그 문구를 보여 주고 작성창과 첨부를 그대로 둔다', async () => {
   const uploads = holdUploads()
-  const send = sendHandler(() => HttpResponse.json({ status: 400, message: '첨부 파일이 만료됐어요. 다시 올려 주세요.' }, { status: 400 }))
+  const send = sendHandler(() => HttpResponse.json({ status: 400, message: '첨부 파일이 만료됐습니다. 다시 올려 주세요.' }, { status: 400 }))
   const view = await openNew([uploads.handler, send.handler])
   await fillTo(view)
   await attach(view, new File(['B'], 'b.pdf', { type: 'application/pdf' }))
@@ -454,7 +454,7 @@ test('발송을 서버가 400 으로 거절하면 그 문구를 보여 주고 �
   await waitFor(() => expect(screen.getByTestId('mail-compose-send')).toBeEnabled())
   await view.user.click(screen.getByTestId('mail-compose-send'))
 
-  expect(await screen.findByText('첨부 파일이 만료됐어요. 다시 올려 주세요.')).toBeInTheDocument()
+  expect(await screen.findByText('첨부 파일이 만료됐습니다. 다시 올려 주세요.')).toBeInTheDocument()
   expect(screen.getByTestId('mail-compose-dock')).toBeInTheDocument()
   expect(chipStatuses()).toEqual(['done'])
 })

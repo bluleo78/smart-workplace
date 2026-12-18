@@ -851,7 +851,7 @@ test('서버가 인라인 이미지 용량 초과(400)로 거부하면 그 문�
 
 // ── 초안 코칭(mail-coaching) ─────────────────────────────────────────────
 
-const coachHandler = (reply: () => Response = () => HttpResponse.json({ notes: [{ dimension: 'TONE', message: '명령조가 강해요' }], improvedBodyHtml: '<p>다듬은 개선본입니다</p>' })) =>
+const coachHandler = (reply: () => Response = () => HttpResponse.json({ notes: [{ dimension: 'TONE', message: '명령조가 강합니다' }], improvedBodyHtml: '<p>다듬은 개선본입니다</p>' })) =>
   record<{ bodyHtml: string; bodyText: string }>('post', '/api/v1/mail/draft-coaching', reply)
 
 async function openReplyForCoaching(coach = coachHandler()) {
@@ -874,7 +874,7 @@ test('AI 검토 탭 → 노트·개선본(격리 프레임) → 개선본으로 
   const { user, coach } = await openReplyForCoaching()
   await typeBody(user, '자료 빨리 보내주세요')
   await user.click(screen.getByTestId('mail-review-tab'))
-  expect(await screen.findByTestId('mail-coaching-note')).toHaveTextContent('명령조가 강해요')
+  expect(await screen.findByTestId('mail-coaching-note')).toHaveTextContent('명령조가 강합니다')
   const improved = screen.getByTestId('mail-coaching-improved')
   await waitFor(() => expect(improved.getAttribute('srcdoc')).toContain('다듬은 개선본입니다'))
   expect(improved.getAttribute('srcdoc')).toContain(SANDBOX_HEAD)

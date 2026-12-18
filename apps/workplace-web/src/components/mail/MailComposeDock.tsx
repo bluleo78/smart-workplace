@@ -907,7 +907,7 @@ const MailComposeDockBody = memo(function MailComposeDockBody({ aiFullscreen, po
       });
       return;
     }
-    // 앱 안 작성창 — 안내 토스트 하나로 알린다. 저장에 실패하면 「임시저장하지 못했어요 · 다시 열기」(notifySaved)도 띄워 쓴 것을 잃지 않게 한다.
+    // 앱 안 작성창 — 안내 토스트 하나로 알린다. 저장에 실패하면 「임시저장하지 못했습니다 · 다시 열기」(notifySaved)도 띄워 쓴 것을 잃지 않게 한다.
     const reopen = snapshotDraft();
     void autosave.flush().then((r) => {
       notifySentElsewhere(r.ok && r.wrote);

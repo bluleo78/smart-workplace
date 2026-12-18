@@ -424,7 +424,7 @@ class MailComposeAttachmentTest extends ExternalClientMockedTestBase {
                         List.of(png.id()),
                         List.of(new InlineUploadRef(png.id(), "paste-1@genia")))))
         .isInstanceOf(MailValidationException.class)
-        .hasMessageContaining("본문 이미지가 너무 커요")
+        .hasMessageContaining("본문 이미지가 너무 큽니다")
         .hasMessageContaining("최대 10MB")
         .hasMessageNotContaining("원본 메일");
     assertThat(greenMail.getReceivedMessages()).isEmpty();
@@ -700,7 +700,7 @@ class MailComposeAttachmentTest extends ExternalClientMockedTestBase {
     assertThatThrownBy(
             () -> composeService.validateSendable(user, accountId, request(null, List.of(src[1]))))
         .isInstanceOf(MailValidationException.class)
-        .hasMessage("첨부 파일이 너무 커요(지금 26.0MB). 메일 한 통에 모두 합쳐 25MB까지 보낼 수 있어요");
+        .hasMessage("첨부 파일이 너무 큽니다(지금 26.0MB). 메일 한 통에 모두 합쳐 25MB까지 보낼 수 있습니다");
   }
 
   /** Graph 첨부는 저장 크기가 이미 실제 크기라 보정하지 않는다 — 실제 25MB 를 1바이트라도 넘으면 거절. */

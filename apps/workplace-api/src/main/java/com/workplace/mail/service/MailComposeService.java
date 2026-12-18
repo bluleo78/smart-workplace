@@ -98,18 +98,18 @@ public class MailComposeService {
    */
   static final long MAX_INLINE_TOTAL_SMTP = 10L * 1024 * 1024;
 
-  static final String UPLOAD_UNUSABLE_MESSAGE = "첨부 파일을 찾을 수 없어요. 만료됐을 수 있으니 파일을 다시 올려 주세요";
+  static final String UPLOAD_UNUSABLE_MESSAGE = "첨부 파일을 찾을 수 없습니다. 만료됐을 수 있으니 파일을 다시 올려 주세요";
 
-  static final String FORWARD_MISSING_MESSAGE = "전달할 원본 첨부를 찾을 수 없어요";
+  static final String FORWARD_MISSING_MESSAGE = "전달할 원본 첨부를 찾을 수 없습니다";
 
   // 아래 셋은 발송 실패(502) 중 사용자가 읽을 수 있게 쓴 문구다 — 보낼 대기열이 실패 사유(send_error)로 그대로 남길 수 있는 허용 목록에 든다
   // (MailQueuedSender.userMessage, WP-1786). 문구를 바꾸면 허용 목록도 함께 따라간다.
-  static final String ATTACHMENT_READ_FAILED_MESSAGE = "첨부 파일을 읽지 못했어요. 파일을 다시 올려 주세요";
+  static final String ATTACHMENT_READ_FAILED_MESSAGE = "첨부 파일을 읽지 못했습니다. 파일을 다시 올려 주세요";
 
-  static final String FORWARD_FETCH_FAILED_MESSAGE = "전달할 원본 첨부를 가져오지 못했어요. 잠시 뒤 다시 보내 주세요";
+  static final String FORWARD_FETCH_FAILED_MESSAGE = "전달할 원본 첨부를 가져오지 못했습니다. 잠시 뒤 다시 보내 주세요";
 
   static final String QUOTED_IMAGE_FETCH_FAILED_MESSAGE =
-      "원본 메일의 이미지를 가져오지 못했어요. 인용문을 제거하고 다시 보내 주세요";
+      "원본 메일의 이미지를 가져오지 못했습니다. 인용문을 제거하고 다시 보내 주세요";
 
   /**
    * 본문에 붙여 넣은 이미지(WP-947)로 받는 형식 — 웹 작성창이 받는 형식(PNG·JPEG·GIF·WebP)과 같다. SVG 처럼 활성 내용을 품을 수 있는 형식이
@@ -251,7 +251,7 @@ public class MailComposeService {
     Set<Long> seen = new HashSet<>();
     for (Long id : ids) {
       if (id == null || !seen.add(id)) {
-        throw new MailValidationException("전달할 원본 첨부 목록이 올바르지 않아요");
+        throw new MailValidationException("전달할 원본 첨부 목록이 올바르지 않습니다");
       }
     }
     // 한 번에 조회 — 내 메일 첨부가 아닌 id 가 하나라도 있으면 거절(어느 것인지 드러내지 않는다).
@@ -286,12 +286,12 @@ public class MailComposeService {
               ? ", 원본 메일의 이미지 " + MailAttachmentSizes.formatMb(quotedImageBytes) + " 포함"
               : "";
       throw new MailValidationException(
-          "첨부 파일이 너무 커요(지금 "
+          "첨부 파일이 너무 큽니다(지금 "
               + MailAttachmentSizes.formatMb(totalBytes)
               + quoted
               + "). 메일 한 통에 모두 합쳐 "
               + (maxAttachmentTotal / (1024 * 1024))
-              + "MB까지 보낼 수 있어요");
+              + "MB까지 보낼 수 있습니다");
     }
   }
 
@@ -454,7 +454,7 @@ public class MailComposeService {
     requireInlineWithin(
         provider,
         total,
-        "원본 메일의 이미지가 너무 커요(지금 " + MailAttachmentSizes.formatMb(total),
+        "원본 메일의 이미지가 너무 큽니다(지금 " + MailAttachmentSizes.formatMb(total),
         "인용문을 제거하고 보내세요");
     return new QuotedImages(out, total);
   }
@@ -510,7 +510,7 @@ public class MailComposeService {
         provider,
         total,
         // 원본 메일 이미지가 함께 갈 때만 그 몫을 밝힌다 — 새 메일·인용문을 지운 답장에서 원본 이미지를 탓하지 않게(WP-1522)
-        (inline.isEmpty() ? "본문 이미지가 너무 커요(지금 " : "본문 이미지가 원본 메일의 이미지와 합쳐 너무 커요(지금 ")
+        (inline.isEmpty() ? "본문 이미지가 너무 큽니다(지금 " : "본문 이미지가 원본 메일의 이미지와 합쳐 너무 큽니다(지금 ")
             + MailAttachmentSizes.formatMb(total),
         "이미지를 줄이거나 첨부로 보내세요");
   }

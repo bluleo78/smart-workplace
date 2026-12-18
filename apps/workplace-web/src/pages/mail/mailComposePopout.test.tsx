@@ -405,7 +405,7 @@ test('새 창 ✕ 가 검증 오류(400)로 저장하지 못하면 그 사유를
   expect(close).not.toHaveBeenCalled()
 })
 
-/** beforeunload 를 막는가(저장 안 한 변경 경고) — 창이 스스로 닫힐 때 「사이트에서 나가시겠습니다?」가 뜨면 안 된다. */
+/** beforeunload 를 막는가(저장 안 한 변경 경고) — 창이 스스로 닫힐 때 「사이트에서 나가시겠습니까?」가 뜨면 안 된다. */
 const unloadBlocked = () => {
   const e = new Event('beforeunload', { cancelable: true })
   window.dispatchEvent(e)

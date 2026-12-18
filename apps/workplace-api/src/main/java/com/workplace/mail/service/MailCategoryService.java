@@ -218,7 +218,7 @@ public class MailCategoryService {
   /** 분류 5종 검사 — 밖이면 400(label 은 「분류는」·「바꾼 분류는」처럼 어느 값인지 알리는 머리말). */
   private static void requireCategory(String value, String label) {
     if (value == null || !EmailMessageRepository.CATEGORIES.contains(value)) {
-      throw new MailValidationException(label + " 업무·개인·알림·프로모션·뉴스레터 중 하나여야 해요.");
+      throw new MailValidationException(label + " 업무·개인·알림·프로모션·뉴스레터 중 하나여야 합니다.");
     }
   }
 

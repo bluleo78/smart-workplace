@@ -39,7 +39,7 @@ import org.springframework.stereotype.Component;
 public class SmtpMailTransport implements MailTransport {
 
   /** 받는 서버가 메일 크기로 거절했을 때 사용자 문구(WP-574). */
-  static final String SIZE_REJECTED_MESSAGE = "받는 메일 서버가 허용하는 크기를 넘었어요. 첨부를 줄이거나 나눠서 보내 주세요";
+  static final String SIZE_REJECTED_MESSAGE = "받는 메일 서버가 허용하는 크기를 넘었습니다. 첨부를 줄이거나 나눠서 보내 주세요";
 
   /**
    * 첨부가 있는 메일의 읽기·쓰기 타임아웃(ms, WP-574). 25MB 첨부는 base64 로 약 34MB 를 DATA 로 쓰고, 서버는 본문을 다 받은 뒤 크기·바이러스
@@ -107,11 +107,11 @@ public class SmtpMailTransport implements MailTransport {
   }
 
   /** 첨부가 전송 중 커지는 배율 안내(WP-1329) — 표준 MIME base64(원본 57바이트 → 78바이트, 줄바꿈 포함) 기준 약 1.37배. */
-  private static final String ENCODING_GROWTH_NOTE = "첨부는 전송 중 약 1.37배 커져요";
+  private static final String ENCODING_GROWTH_NOTE = "첨부는 전송 중 약 1.37배 커집니다";
 
   /**
    * 서버 크기 한도 사전 판정(WP-1329). 연결 뒤 EHLO 응답의 SIZE 확장(RFC 1870)을 읽어, 한도가 있으면 실제로 나갈 메일 바이트를 세어 넘으면 보내기
-   * 전에 거절한다. 받는 쪽 대부분이 25MB 안팎에서 막는데 첨부는 base64 로 약 1.37배 커져, 원본 합계 25MB 검사를 통과한 메일도 서버에서 552 로 거절될
+   * 전에 거절한다. 받는 쪽 대부분이 25MB 안팎에서 막는데 첨부는 base64 로 약 1.37배 커집니다, 원본 합계 25MB 검사를 통과한 메일도 서버에서 552 로 거절될
    * 수 있다 — DATA 를 다 올리고 거절당하는 대신 바로 두 크기를 알려 준다.
    *
    * @return 잰 메일 크기(바이트). 서버가 SIZE 를 알리지 않았거나 0(한도 없음)이면 재지 않고 -1
@@ -180,7 +180,7 @@ public class SmtpMailTransport implements MailTransport {
       // SMTPTransport 가 DATA 를 쓸 때 빼는 헤더(Bcc·Content-Length)는 세지 않는다 — 실제 전송 크기와 같게.
       message.writeTo(out, new String[] {"Bcc", "Content-Length"});
     } catch (IOException e) {
-      throw new MessagingException("메일 크기를 재지 못했어요", e);
+      throw new MessagingException("메일 크기를 재지 못했습니다", e);
     }
     return out.count;
   }
@@ -195,13 +195,13 @@ public class SmtpMailTransport implements MailTransport {
   }
 
   /**
-   * 서버 한도 사전 판정 문구 — 「메일 서버가 허용하는 크기(25.0MB)를 넘었어요(이 메일 27.4MB — …)」. EHLO SIZE 는 내 보내는 서버의 한도라
+   * 서버 한도 사전 판정 문구 — 「메일 서버가 허용하는 크기(25.0MB)를 넘었습니다(이 메일 27.4MB — …)」. EHLO SIZE 는 내 보내는 서버의 한도라
    * 「받는」 서버로 단정하지 않는다. 한도는 내림, 메일 크기는 올림으로 적어 두 수가 같아 보이지 않게 한다. 첨부가 있을 때만 커지는 배율을 덧붙인다.
    */
   static String sizeExceededMessage(long limitBytes, long messageBytes, boolean hasParts) {
     return "메일 서버가 허용하는 크기("
         + MailAttachmentSizes.formatMbFloor(limitBytes)
-        + ")를 넘었어요(이 메일 "
+        + ")를 넘었습니다(이 메일 "
         + MailAttachmentSizes.formatMb(messageBytes)
         + (hasParts ? " — " + ENCODING_GROWTH_NOTE : "")
         + "). 첨부를 줄이거나 나눠서 보내 주세요";
@@ -212,7 +212,7 @@ public class SmtpMailTransport implements MailTransport {
     if (messageBytes < 0) {
       return SIZE_REJECTED_MESSAGE;
     }
-    return "받는 메일 서버가 허용하는 크기를 넘었어요(이 메일 "
+    return "받는 메일 서버가 허용하는 크기를 넘었습니다(이 메일 "
         + MailAttachmentSizes.formatMb(messageBytes)
         + (hasAttachments ? " — " + ENCODING_GROWTH_NOTE : "")
         + "). 첨부를 줄이거나 나눠서 보내 주세요";
@@ -240,7 +240,7 @@ public class SmtpMailTransport implements MailTransport {
    * SMTP 크기 초과 거절인지 — 응답 코드 552(RFC 5321 저장 공간 초과, 크기 제한에 쓰인다) 또는 확장 상태 코드 5.3.4(메시지가 고정 크기 한도를 넘음,
    * RFC 3463). 예외가 원인·다음 예외(getNextException)로 감싸여 오므로 사슬을 따라가며 본다.
    *
-   * <p>단 확장 코드 5.2.2(받는 쪽 메일함 가득 참)가 붙은 552 는 크기 초과가 아니다 — 첨부를 줄여도 풀리지 않으므로 「크기를 넘었어요」로 안내하면 사용자를
+   * <p>단 확장 코드 5.2.2(받는 쪽 메일함 가득 참)가 붙은 552 는 크기 초과가 아니다 — 첨부를 줄여도 풀리지 않으므로 「크기를 넘었습니다」로 안내하면 사용자를
    * 잘못 이끈다. 그 층은 건너뛰고 사슬의 다음 예외를 본다(일반 발송 실패로 끝난다).
    */
   static boolean isSizeRejection(Throwable error) {

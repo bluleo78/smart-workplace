@@ -10,6 +10,6 @@ public class MailSignatureImageNotFoundException extends RuntimeException {
   public static final String CODE = "SIGNATURE_IMAGE_NOT_FOUND";
 
   public MailSignatureImageNotFoundException() {
-    super("서명 이미지를 찾을 수 없어요");
+    super("서명 이미지를 찾을 수 없습니다");
   }
 }

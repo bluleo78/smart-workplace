@@ -159,7 +159,7 @@ class EmailMessageEffectiveCategoryTest extends IntegrationTestBase {
 
   /**
    * WP-1347 과 함께 — 공용 분류가 재시도를 모두 소진해 최종 실패(분류 NULL·시도 시각 있음)여도 내가 고른 분류나 개인 비서 분류가 있으면 「분류 전」도
-   * 「분류하지 못했어요」도 아니다. 사본 분류가 없는 같은 상태의 메일만 둘 다 true 다.
+   * 「분류하지 못했습니다」도 아니다. 사본 분류가 없는 같은 상태의 메일만 둘 다 true 다.
    */
   @Test
   void categoryPendingAndFailed_areFalse_whenCopyCategorySet_evenIfSharedFailed() {

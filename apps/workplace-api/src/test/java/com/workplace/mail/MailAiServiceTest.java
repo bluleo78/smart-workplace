@@ -273,7 +273,7 @@ class MailAiServiceTest extends ExternalClientMockedTestBase {
 
     assertThatThrownBy(() -> mailAiService.summarize(userId, msgId))
         .isInstanceOf(MailAiUnavailableException.class)
-        .hasMessageContaining("요약을 아직 만들 수 없어요")
+        .hasMessageContaining("요약을 아직 만들 수 없습니다")
         .hasMessageNotContaining("설정되지 않았");
   }
 
@@ -786,7 +786,7 @@ class MailAiServiceTest extends ExternalClientMockedTestBase {
     verify(mailClient, never()).composeDraft(any());
   }
 
-  /** WP-2108: 「AI 요약」 버튼(강제 요약)도 직접 요청 — 대기 중이면 「요약을 아직 만들 수 없어요」 가 아니라 한도 안내. */
+  /** WP-2108: 「AI 요약」 버튼(강제 요약)도 직접 요청 — 대기 중이면 「요약을 아직 만들 수 없습니다」 가 아니라 한도 안내. */
   @Test
   void 강제요약은_비서가_대기중이면_한도_안내로_답한다() {
     long userId = TestFixtures.createHuman(dsl);

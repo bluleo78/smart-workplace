@@ -189,9 +189,9 @@ public class MailInviteService {
   }
 
   private static String notRespondableReason(CalendarInvite view) {
-    if ("CANCEL".equals(view.method())) return "취소된 일정에는 응답할 수 없어요";
+    if ("CANCEL".equals(view.method())) return "취소된 일정에는 응답할 수 없습니다";
     if (view.outdated()) return "이 초대는 이후 변경되었습니다 — 최신 메일에서 응답하세요";
-    return "이 초대에는 메일에서 응답할 수 없어요";
+    return "이 초대에는 메일에서 응답할 수 없습니다";
   }
 
   /**
@@ -297,7 +297,7 @@ public class MailInviteService {
         .orElseThrow(
             () ->
                 new MailInviteNotRespondableException(
-                    "Outlook 캘린더에서 이 초대의 일정을 찾지 못했어요 — Outlook 에서 응답해 주세요"));
+                    "Outlook 캘린더에서 이 초대의 일정을 찾지 못했습니다 — Outlook 에서 응답해 주세요"));
   }
 
   /** IMAP 계정: iCalendar METHOD:REPLY 메일을 주최자에게 SMTP 로 보낸다. 보낸편지함에는 남기지 않는다(응답은 일정 상태로 보인다). */

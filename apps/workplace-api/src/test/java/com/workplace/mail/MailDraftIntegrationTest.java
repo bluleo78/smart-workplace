@@ -331,7 +331,7 @@ class MailDraftIntegrationTest extends ExternalClientMockedTestBase {
     http(get("/api/v1/mail/drafts/" + id).header("Authorization", bearer(me)))
         .andExpect(status().isNotFound())
         .andExpect(jsonPath("$.errors.code").value("DRAFT_NOT_FOUND"))
-        .andExpect(jsonPath("$.message").value("임시저장을 찾을 수 없어요"));
+        .andExpect(jsonPath("$.message").value("임시저장을 찾을 수 없습니다"));
     Map<String, Object> again = body(acc);
     again.put("version", 2);
     putDraft(me, id, again)
