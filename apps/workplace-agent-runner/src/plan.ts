@@ -47,6 +47,14 @@ export interface ActualAgent {
     pinnedNode?: string;
     /** 디스크(ephemeral-storage) 예산 부족으로 배치 못 된 Pending 인지({@link podDiskUnschedulable}). */
     diskUnschedulable?: boolean;
+    /** 고정 노드가 사라졌다는 스케줄러 문구로 Pending 인지(WP-3012, {@link podNodeLost}) — 고정된 Pod 만 true. */
+    nodeLost?: boolean;
+    /**
+     * 그 문구를 runner 가 처음 본 때(WP-3012) — collectActual 은 채우지 않고 reconciler 가 {@link stampNodeLost} 로 메모리 기록에서 채운다.
+     * PodScheduled 조건의 lastTransitionTime 은 status 가 바뀔 때만 고쳐지고 message 가 바뀔 때는 그대로라(다른 사유로 오래 Pending 이던 Pod 의
+     * 문구가 노드 없음으로 바뀌어도 옛 시각) 유예의 시작점으로 쓰지 않는다. 없으면 유예가 차지 않은 것으로 본다({@link workNodeLost}).
+     */
+    nodeLostSince?: Date;
     /** 디스크 예약 없이 만든 Pod(어노테이션 disk-request=skipped) — 안전장치를 한 번 쓴 Pod 라 다시 갈지 않는다. */
     diskRequestSkipped?: boolean;
     /** 컨테이너 중 하나라도 ephemeral-storage request 를 가졌는지(runner 가 넣었든 LimitRange 기본값이든). */
@@ -76,6 +84,15 @@ export const REASON_NO_POD = 'no pod';
 export const REASON_POD_FINISHED = 'pod finished';
 /** 노드에 고정된 Pod 가 디스크 예산 부족으로 Pending — 예약 없이 다시 띄우는 안전장치(WP-2359). */
 export const REASON_DISK_BUDGET = 'pinned node out of disk budget';
+/** 노드에 고정된 Pod 의 노드가 클러스터에서 사라져 영영 Pending — 고정을 풀고 다시 띄운다(WP-3012). */
+export const REASON_WORK_NODE_LOST = 'pinned work node lost';
+
+/**
+ * 고정 노드 사라짐 판정의 유예(ms, WP-3012) — PodScheduled=False 가 이 시간 이상 이어져야 사라진 것으로 센다.
+ * 노드를 지웠다 같은 이름으로 다시 등록하거나 점검으로 잠시 빠지는 경우 곧 돌아오므로 바로 풀면 작업 폴더를 버린다.
+ * 사유 목록이 빈 변형처럼 증거가 약한 문구도 이 유예로 한 번 더 거른다.
+ */
+export const WORK_NODE_LOST_GRACE_MS = 300_000;
 
 export type ActionKind = 'create' | 'recreate' | 'keep' | 'delete' | 'reportStopped';
 
@@ -96,12 +113,24 @@ export function podFinished(pod: V1Pod): boolean {
   return phase === 'Succeeded' || phase === 'Failed';
 }
 
+/** Pod 의 PodScheduled 조건 — 스케줄 결과(디스크 예산 부족·노드 사라짐 판정과 조건 시각)를 읽는 곳이 함께 쓴다. */
+function podScheduledCondition(pod: V1Pod) {
+  return pod.status?.conditions?.find((c) => c.type === 'PodScheduled');
+}
+
+/** 조건 시각 값(Date 또는 문자열)을 Date 로 — 없거나 읽을 수 없으면 undefined. 조건 시각을 읽는 곳이 같은 방식으로 거르게 한다. */
+function validTime(t: Date | string | undefined): Date | undefined {
+  if (!t) return undefined;
+  const d = new Date(t);
+  return Number.isNaN(d.getTime()) ? undefined : d;
+}
+
 /**
  * 디스크 예산 때문에 배치 못 된 Pod 인지(WP-2359) — PodScheduled 조건이 False 이고 스케줄러 message 에 Insufficient ephemeral-storage 가 있을 때.
  * cpu·memory 부족·Pod 수 상한(Too many pods) 등 다른 사유가 함께 있으면 디스크 예약을 빼도 낫지 않으므로 false.
  */
 export function podDiskUnschedulable(pod: V1Pod): boolean {
-  const c = pod.status?.conditions?.find((x) => x.type === 'PodScheduled');
+  const c = podScheduledCondition(pod);
   if (c?.status !== 'False') return false;
   const message = c.message ?? '';
   // Pod 수 상한(Too many pods)도 함께 걸렸으면 디스크 예약을 빼도 낫지 않는다 — 지우지 않고, 관찰 보고도 「디스크 예산 초과」로 잘못 말하지 않게
@@ -111,6 +140,95 @@ export function podDiskUnschedulable(pod: V1Pod): boolean {
   // (nvidia.com/gpu 처럼 이름 안의 점은 그대로 둔다)
   const lacking = [...message.matchAll(/Insufficient ([A-Za-z0-9./-]+)/g)].map((m) => m[1].replace(/[.,]+$/, ''));
   return lacking.length > 0 && lacking.every((r) => r === EPHEMERAL_STORAGE);
+}
+
+/**
+ * 고정 노드가 클러스터에서 사라졌음을 말하는 사유 조각 — NodeAffinity PreFilter 가 `matchFields metadata.name` 을 노드 집합으로 좁힌 뒤(k8s 1.24+)
+ * 집합 밖 노드는 버전마다 다르게 보고된다: 1.32+ 는 `didn't satisfy plugin(s) [NodeAffinity]`, 1.30.0 은 `filtered out by the prefilter result`.
+ * (`didn't match Pod's node affinity/selector`·`didn't match node selector` 는 일부러 넣지 않는다 — 살아 있는 고정 노드도 nodeSelector·라벨이
+ * 바뀌면 그 사유를 내므로 사라짐의 증거가 아니다. 풀면 살아 있는 노드의 작업 폴더를 버린다.)
+ */
+const NODE_ABSENT_REASONS = ["didn't satisfy plugin(s) [NodeAffinity]", 'filtered out by the prefilter result'];
+
+/**
+ * 고정 노드가 사라져 배치 못 된 Pod 인지(WP-3012) — PodScheduled 조건이 False 이고 스케줄러 message 가 아래 중 하나일 때.
+ * - `nodeinfo not found for node name "<노드>"` 이고 그 노드가 Pod 의 고정 노드(pinnedNode)일 때 (k8s 1.24–1.31 의 일부 변형: 스케줄 사이클이
+ *   오류로 끝나 노드 목록이 없다). 다른 노드 이름이면 고정 노드가 사라졌다는 증거가 아니라 false.
+ * - `0/N nodes are available:` 뒤 사유 중 「노드 없음」 사유({@link NODE_ABSENT_REASONS})의 개수 합이 N 과 같을 때 — 모든 노드가 PreFilter 집합 밖이라는 뜻.
+ *   고정 노드가 살아 있으면 그 노드는 taint·cordon·자원 부족·셀렉터 불일치 같은 자기 사유를 내므로 합이 N 에 못 미친다.
+ * 사유 목록은 `nodes are available:` 뒤에서 `preemption:` 앞까지를 `, ` 로 나눠 읽고 끝 마침표를 뗀다. 사유 앞의 숫자가 그 사유를 낸 노드 수다.
+ * - 사유 목록이 비었을 때(k8s 1.28·1.29 후반 패치, 1.30.x 후반·1.31) — PreFilter 집합이 고정 노드 하나인데 그 노드가 스케줄러 목록에 없어 평가한 노드가 없다.
+ *   고정 노드가 살아 있으면 그 노드를 평가해 자기 사유를 내므로 목록이 비지 않는다. 증거가 약한 문구라 유예({@link workNodeLost}) 뒤에만 쓰인다.
+ * 풀지 못하는 형태(k8s ≤1.23 의 `didn't match Pod's node affinity/selector` 전부)는 false — Pod 는 전과 같이 Pending 으로 남는다.
+ * 파싱하지 못하면 false(고정을 풀지 않는 쪽이 안전하다).
+ */
+export function podNodeLost(pod: V1Pod, pinnedNode: string): boolean {
+  const c = podScheduledCondition(pod);
+  if (c?.status !== 'False') return false;
+  const message = c.message ?? '';
+  // 문구 속 노드 이름(따옴표 있든 없든)이 고정 노드와 같을 때만 — 다른 노드의 nodeinfo 오류로 살아 있는 고정을 풀지 않게
+  const info = /nodeinfo not found for node name "?([^"\s,]+)"?/.exec(message);
+  if (info) return info[1] === pinnedNode;
+  const head = /\b0\/(\d+) nodes are available:/.exec(message);
+  if (!head) return false;
+  const total = Number(head[1]);
+  if (!(total > 0)) return false;
+  const rest = message.slice(head.index + head[0].length);
+  const end = rest.indexOf('preemption:');
+  const reasons = (end < 0 ? rest : rest.slice(0, end))
+    .split(', ')
+    .map((r) => r.trim().replace(/\.+$/, '').trim())
+    .filter((r) => r.length > 0);
+  // 평가한 노드가 하나도 없다 — 고정 노드가 스케줄러 목록에 없다(1.28 후반~1.31 변형)
+  if (reasons.length === 0) return true;
+  let absent = 0;
+  for (const r of reasons) {
+    const m = /^(\d+)\s/.exec(r);
+    if (m && NODE_ABSENT_REASONS.some((k) => r.includes(k))) absent += Number(m[1]);
+  }
+  return absent === total;
+}
+
+/** {@link stampNodeLost} 의 메모리 기록 한 칸 — 노드 없음 문구를 처음 본 때와 그때의 Pod(generation·고정 노드). */
+export interface NodeLostSeen {
+  since: Date;
+  generation: number | null;
+  node: string;
+}
+
+/**
+ * 노드 없음 문구를 처음 본 시각을 기록하고 Pod 에 nodeLostSince 로 싣는다(WP-3012) — 유예는 이 시각부터 센다.
+ * 문구가 아니게 됐거나, 다른 Pod(generation·고정 노드가 다름)이거나, Pod 가 없어지면 기록을 지워 다음에 처음부터 센다.
+ * runner 가 다시 뜨면 기록이 사라져 유예를 처음부터 다시 센다(풀지 않는 쪽으로 늦어질 뿐이다).
+ */
+export function stampNodeLost(actual: ActualAgent[], seen: Map<number, NodeLostSeen>, now: Date): void {
+  const present = new Set<number>();
+  for (const a of actual) {
+    const pod = a.pod;
+    if (!pod?.nodeLost || !pod.pinnedNode) continue;
+    present.add(a.agentUserId);
+    let entry = seen.get(a.agentUserId);
+    if (!entry || entry.generation !== pod.generation || entry.node !== pod.pinnedNode) {
+      entry = { since: now, generation: pod.generation, node: pod.pinnedNode };
+      seen.set(a.agentUserId, entry);
+    }
+    pod.nodeLostSince = entry.since;
+  }
+  // 대개 기록이 비어 있다 — 지울 것이 있을 때만 훑는다(Map 은 돌며 지워도 된다)
+  if (seen.size > present.size) for (const id of seen.keys()) if (!present.has(id)) seen.delete(id);
+}
+
+/**
+ * 고정 노드가 사라졌다고 보고 고정을 풀어도 되는 Pod 인지(WP-3012) — 고정됐고({@link podNodeLost} 문구), runner 가 그 문구를 처음 본 때
+ * ({@link stampNodeLost}) 부터 유예({@link WORK_NODE_LOST_GRACE_MS}) 이상 이어졌을 때. 처음 본 때가 없으면 아직 아님(풀지 않는 쪽).
+ * planReconcile(recreate 사유)·recreate 분기(알림·떠난 기록 삭제)·ensureSecret(고정 풀기)가 이 한 함수로 판정해 셋이 어긋나지 않게 한다.
+ */
+export function workNodeLost(
+  pod: NonNullable<ActualAgent['pod']>,
+  now: Date,
+): pod is NonNullable<ActualAgent['pod']> & { pinnedNode: string; nodeLostSince: Date } {
+  if (!pod.pinnedNode || !pod.nodeLostSince) return false;
+  return now.getTime() - pod.nodeLostSince.getTime() >= WORK_NODE_LOST_GRACE_MS;
 }
 
 /** Pod 의 컨테이너(init 포함) 중 하나라도 ephemeral-storage request 를 가졌는지 — 기능을 끈 뒤에도 옛 request 로 Pending 인 Pod 를 알아보는 데 쓴다. */
@@ -147,9 +265,7 @@ export function pinnedNodeOf(pod: V1Pod): string | undefined {
 function readySince(pod: V1Pod): Date | undefined {
   if (pod.status?.phase !== 'Running') return undefined;
   const ready = pod.status.conditions?.find((c) => c.type === 'Ready');
-  if (ready?.status !== 'True' || !ready.lastTransitionTime) return undefined;
-  const at = new Date(ready.lastTransitionTime);
-  return Number.isNaN(at.getTime()) ? undefined : at;
+  return ready?.status === 'True' ? validTime(ready.lastTransitionTime) : undefined;
 }
 
 /** runner 라벨과 AI id 라벨이 모두 있는 리소스의 AI id — 아니면 null(만지지 않는다). */
@@ -188,7 +304,9 @@ export function collectActual(res: ManagedResources): ActualAgent[] {
   for (const p of res.pods) {
     const id = managedAgentId(p);
     if (id === null) continue;
-    const finished = podFinished(p as V1Pod);
+    const pod = p as V1Pod;
+    const finished = podFinished(pod);
+    const pinnedNode = pinnedNodeOf(pod);
     entry(id).pod = {
       generation: podGeneration(p),
       deleting: Boolean(p.metadata?.deletionTimestamp),
@@ -196,15 +314,16 @@ export function collectActual(res: ManagedResources): ActualAgent[] {
       loginVersion: p.metadata?.annotations?.[ANN_LOGIN_VERSION],
       reposVersion: p.metadata?.annotations?.[ANN_REPOS_VERSION],
       serviceAccount: p.metadata?.annotations?.[ANN_SERVICE_ACCOUNT],
-      nodeName: (p as V1Pod).spec?.nodeName || undefined,
+      nodeName: pod.spec?.nodeName || undefined,
       finished,
-      finishReason: finished ? podFinishReason(p as V1Pod) : undefined,
-      diskEvicted: finished && isDiskEviction(p as V1Pod) ? true : undefined,
-      readySince: readySince(p as V1Pod),
-      pinnedNode: pinnedNodeOf(p as V1Pod),
-      diskUnschedulable: podDiskUnschedulable(p as V1Pod),
+      finishReason: finished ? podFinishReason(pod) : undefined,
+      diskEvicted: finished && isDiskEviction(pod) ? true : undefined,
+      readySince: readySince(pod),
+      pinnedNode,
+      diskUnschedulable: podDiskUnschedulable(pod),
+      nodeLost: (pinnedNode !== undefined && podNodeLost(pod, pinnedNode)) || undefined,
       diskRequestSkipped: p.metadata?.annotations?.[ANN_DISK_REQUEST] === DISK_REQUEST_SKIPPED,
-      diskRequested: podRequestsDisk(p as V1Pod),
+      diskRequested: podRequestsDisk(pod),
     };
   }
   // [목록, 있음 칸, 지우는 중 칸] — 한 번 돌며 둘 다 채운다(ConfigMap 은 지우는 중을 따로 보지 않는다)
@@ -231,6 +350,9 @@ export function collectActual(res: ManagedResources): ActualAgent[] {
  * - desired 에 있고 Pod 없음 → create(applyNow 무관 — 새 AI 는 바로 띄운다)
  * - Pod 가 지우는 중 → keep(사라지면 다음 회차에 create)
  * - Pod 가 끝남(Succeeded·Failed) → recreate(generation·applyNow 무관 — 끝난 Pod 는 하던 일이 없고, 두면 영영 다시 뜨지 않는다)
+ * - 노드에 고정된 Pod 가 그 노드가 사라져 Pending → recreate(WP-3012, {@link podNodeLost}). generation·applyNow 무관 — 못 뜨는 Pod 라 하던 일이 없다.
+ *   고정을 푸는 일은 reconciler 몫이고 여기서는 다시 만들 사유만 낸다.
+ *   판정은 {@link workNodeLost} — 문구가 5분(opts.now 기준) 이상 이어졌을 때만(노드 재등록·점검으로 곧 돌아오는 경우를 거른다)
  * - 노드에 고정된 Pod 가 디스크만 모자라 Pending(예약 없이 띄운 Pod 는 제외) → recreate(WP-2359). 판정은 {@link needsDiskSkip} —
  *   기능이 켜졌거나(opts.diskRequestEnabled), 꺼졌어도 Pod 가 request 를 가졌을 때만. 이 규칙은 generation 검사보다 앞이라 applyNow=false 로 기다리던
  *   새 generation 도 이때 함께 반영된다(Pod 가 Pending 이라 하던 일이 없어 해롭지 않다)
@@ -241,11 +363,12 @@ export function collectActual(res: ManagedResources): ActualAgent[] {
 export function planReconcile(
   desired: RunnerDesiredAgent[],
   actual: ActualAgent[],
-  opts: { diskRequestEnabled?: boolean } = {},
+  opts: { diskRequestEnabled?: boolean; now?: Date } = {},
 ): Action[] {
   const actualById = new Map(actual.map((a) => [a.agentUserId, a]));
   const desiredIds = new Set(desired.map((d) => d.agentUserId));
   const actions: Action[] = [];
+  const now = opts.now ?? new Date();
 
   for (const d of desired) {
     const id = d.agentUserId;
@@ -256,6 +379,9 @@ export function planReconcile(
       actions.push({ kind: 'keep', agentUserId: id, reason: 'pod terminating' });
     } else if (pod.finished) {
       actions.push({ kind: 'recreate', agentUserId: id, reason: REASON_POD_FINISHED });
+    } else if (workNodeLost(pod, now)) {
+      // 고정 노드가 사라져(유예 지남) 영영 못 뜬다 — 고정을 풀고 다시 띄운다(generation·applyNow 무관). 고정이 없는 Pod 는 설정 오류라 건드리지 않는다
+      actions.push({ kind: 'recreate', agentUserId: id, reason: REASON_WORK_NODE_LOST });
     } else if (needsDiskSkip(pod, opts.diskRequestEnabled === true)) {
       // 고정 노드의 디스크 예산이 모자라 영영 못 뜬다 — 디스크 예약 없이 다시 띄운다(generation·applyNow 무관, 한 번만)
       actions.push({ kind: 'recreate', agentUserId: id, reason: REASON_DISK_BUDGET });
