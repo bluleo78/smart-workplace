@@ -48,6 +48,7 @@ import {
   weekMonthStart,
   weeksInWeekMonth,
 } from './timelineData'
+import { type GridSortOrder, isUndatedRow, nullsLastSort, shownDuration, shownStart } from './timelineGridSort'
 import { TimelineLegend } from './TimelineLegend'
 import type {
   TimelineCycleBand,
@@ -140,11 +141,6 @@ const isGroupTaskId = (id: unknown): id is string =>
 const groupKeyFromTaskId = (id: string) => id.slice(GROUP_ID_PREFIX.length).replace(/-nobar$/, '')
 // 미정 하위 task 의 id 네임스페이스 — 숫자 이슈번호와 분리해 정적 CSS(막대 숨김)·클릭 분기에 사용.
 const UNDATED_ID_PREFIX = 'undated-'
-// 그리드 시작일/기간 컬럼에서 "미정" 으로 표기할 행 — 미정 하위(undated) 또는 막대 없는 에픽 요약(nobar).
-const isUndatedRow = (row: unknown): boolean => {
-  const r = row as { undated?: boolean; nobar?: boolean }
-  return !!r.undated || !!r.nobar
-}
 
 // 이슈 상태별 막대 색상 — IssueStatusIcon/IssueStatusBadge 와 동일한 시맨틱 토큰(hex 금지). CANCELED 는 「취소」 상태 필터일 때만
 // 막대로 온다(WP-247) — 흐린 회색.
@@ -272,6 +268,16 @@ const SCALES_BY_ZOOM: Record<TimelineZoom, IScaleConfig[]> = {
 // 보기의 가장 작은 눈금 단위 — SVAR 축(_scales.minUnit)이 이 보기로 바뀌었는지 볼 때 쓴다.
 const minUnitOf = (zoom: TimelineZoom) => SCALES_BY_ZOOM[zoom][SCALES_BY_ZOOM[zoom].length - 1].unit
 
+// 지금 적용 중인 목록 정렬 — Gantt 의 'sort-tasks' intercept 가 SVAR 가 정렬하기 바로 앞에 넣는다(WP-3027 리뷰 후속).
+// 시작일·기간 열 비교 함수가 이번 정렬의 방향을 읽는다(SVAR 는 비교 함수에 방향을 넘기지 않고 내림차순이면 결과 부호만 뒤집는다).
+// 정렬은 intercept 바로 뒤에 동기로 도므로(lib-state EventBus.exec) 컴포넌트 밖 값이어도 그 정렬의 방향과 어긋나지 않는다 — 타임라인을
+// 둘 띄워도 각자의 정렬 직전에 덮어쓴다. 컴포넌트 안 ref 로 두면 열 설정을 렌더 중에 만들며 ref 를 넘기게 돼(react-hooks/refs) 밖에 둔다.
+let activeGridSort: { key: string; order: GridSortOrder }[] = []
+const gridSortOrder = (key: string): GridSortOrder => activeGridSort.find((s) => s.key === key)?.order ?? 'asc'
+// 같은 api 인스턴스에 두 번 구독하지 않게 구독한 인스턴스를 기억한다(WP-3027 리뷰 후속) — Gantt ref 콜백이 인라인이라
+// 렌더마다 null → api 로 다시 불려, apiRef 비교만으로는 리렌더마다 open-task·sort-tasks 구독이 쌓였다.
+const subscribedGanttApis = new WeakSet<IApi>()
+
 // SVAR 기본 그리드 컬럼 헤더가 영문(Task name/Start date/Duration)이라 앱 전체 한국어 UI와
 // 어긋남 — id/width 는 SVAR 기본값(getDefaultColumns)을 유지하고 header 텍스트만 교체한다.
 const GRID_COLUMNS: IColumnConfig[] = [
@@ -285,12 +291,14 @@ const GRID_COLUMNS: IColumnConfig[] = [
     header: '시작일',
     width: 120,
     align: 'center',
-    sort: true,
+    // placeholder 날짜가 아니라 보이는 값으로 비교하고 「미정」 행은 늘 뒤로(WP-3027 리뷰 후속).
+    sort: nullsLastSort(shownStart, () => gridSortOrder('start')),
     // 시작일만 있는 미정 하위는 「미정」 대신 실제 시작일을 보인다(WP-484) — 막대·기간은 여전히 없다(마감일 기준 일정).
-    template: (value: Date, row: ITask) => {
-      if (!isUndatedRow(row)) return value ? formatDateKey(value) : ''
-      const undatedStart = (row as { undatedStart?: string | null }).undatedStart
-      return undatedStart ? formatDateKey(parseISO(undatedStart)) : '미정'
+    // 보이는 값은 정렬 비교와 같은 shownStart 로 구한다 — 표시와 정렬 기준이 어긋나지 않게.
+    template: (_value: Date, row: ITask) => {
+      const shown = shownStart(row)
+      if (shown != null) return formatDateKey(new Date(shown))
+      return isUndatedRow(row) ? '미정' : ''
     },
   },
   {
@@ -298,7 +306,7 @@ const GRID_COLUMNS: IColumnConfig[] = [
     header: '기간',
     width: 100,
     align: 'center',
-    sort: true,
+    sort: nullsLastSort(shownDuration, () => gridSortOrder('duration')),
     // 기간은 일 단위 — 숫자만 보이면 며칠인지 알기 어려웠다(WP-633)
     template: (value: number, row: ITask) => (isUndatedRow(row) || value == null ? '' : `${value}일`),
   },
@@ -330,7 +338,7 @@ export function TimelineGantt({
   onLaneClick,
 }: TimelineGanttProps) {
   const apiRef = useRef<IApi | null>(null)
-  // 사용자가 고른 마지막 목록 정렬(WP-3027) — 아직 정렬하지 않았으면 null. SVAR 는 tasks 참조가 바뀌면 정렬을 비우므로 아래 이펙트에서 다시 건다.
+  // 사용자가 고른 마지막 목록 정렬(WP-3027) — 아직 정렬하지 않았으면 빈 배열. SVAR 는 tasks 참조가 바뀌면 정렬을 비우므로 아래 이펙트에서 다시 건다.
   const sortRef = useRef<{ key: string; order: 'asc' | 'desc' }[]>([])
   const containerRef = useRef<HTMLDivElement | null>(null)
   const todayLineRef = useRef<HTMLDivElement | null>(null)
@@ -1172,27 +1180,28 @@ export function TimelineGantt({
         <ThemeWrapper fonts={false}>
           <Gantt
             ref={(api) => {
-              // ref 콜백은 리렌더마다 불릴 수 있어 같은 api 인스턴스에 중복 구독하지 않도록 가드.
-              if (api && apiRef.current !== api) {
-                apiRef.current = api
-                // SVAR 트리 토글(그리드 화살표 클릭) → 접힘 상태를 페이지로 보고(#649).
-                // api.on 은 액션 스트림 구독 — 그룹 행(문자열 id)만 걸러 onToggleGroup 호출.
-                api.on('open-task', (ev: { id: unknown; mode: boolean }) => {
-                  if (isGroupTaskId(ev.id)) onToggleGroupRef.current(groupKeyFromTaskId(ev.id), ev.mode)
-                })
-                // 목록 정렬 기억(WP-3027) — 머리글 클릭 등 'sort-tasks' 가 불릴 때마다 {key, order} 를 ref 에 둔다.
-                // add(Ctrl/Cmd 클릭)면 SVAR 스토어 규칙대로 같은 key 는 방향만 바꾸고 없으면 덧붙이며, 아니면 그 한 열로 바꾼다.
-                api.on('sort-tasks', (ev: { key: string; order: 'asc' | 'desc'; add?: boolean }) => {
-                  const next = { key: ev.key, order: ev.order }
-                  const prev = sortRef.current
-                  if (!ev.add) sortRef.current = [next]
-                  else if (prev.some((p) => p.key === ev.key)) sortRef.current = prev.map((p) => (p.key === ev.key ? next : p))
-                  else sortRef.current = [...prev, next]
-                })
-                // 첫 진입 스크롤이 api 보다 먼저 와 남아 있으면 이제 건다(applyScroll).
-                if (scrollRef.current.date) applyScroll(scrollRef.current, apiRef, containerRef)
-              }
-              if (!api) apiRef.current = null
+              apiRef.current = api
+              // 같은 api 인스턴스에는 한 번만 구독한다(subscribedGanttApis) — 이 콜백은 렌더마다 null → api 로 다시 불린다.
+              if (!api || subscribedGanttApis.has(api)) return
+              subscribedGanttApis.add(api)
+              // SVAR 트리 토글(그리드 화살표 클릭) → 접힘 상태를 페이지로 보고(#649).
+              // api.on 은 액션 스트림 구독 — 그룹 행(문자열 id)만 걸러 onToggleGroup 호출.
+              api.on('open-task', (ev: { id: unknown; mode: boolean }) => {
+                if (isGroupTaskId(ev.id)) onToggleGroupRef.current(groupKeyFromTaskId(ev.id), ev.mode)
+              })
+              // 목록 정렬 기억(WP-3027) — 머리글 클릭 등 'sort-tasks' 가 불릴 때마다 {key, order} 를 ref 에 둔다.
+              // add(Ctrl/Cmd 클릭)면 SVAR 스토어 규칙대로 같은 key 는 방향만 바꾸고 없으면 덧붙이며, 아니면 그 한 열로 바꾼다.
+              // on(뒤)이 아니라 intercept(앞)로 받아 activeGridSort 에도 넣는다 — 시작일·기간 비교 함수가 이번 방향을 읽는다(리뷰 후속).
+              api.intercept('sort-tasks', (ev: { key: string; order: 'asc' | 'desc'; add?: boolean }) => {
+                const next = { key: ev.key, order: ev.order }
+                const prev = sortRef.current
+                if (!ev.add) sortRef.current = [next]
+                else if (prev.some((p) => p.key === ev.key)) sortRef.current = prev.map((p) => (p.key === ev.key ? next : p))
+                else sortRef.current = [...prev, next]
+                activeGridSort = sortRef.current
+              })
+              // 첫 진입 스크롤이 api 보다 먼저 와 남아 있으면 이제 건다(applyScroll).
+              if (scrollRef.current.date) applyScroll(scrollRef.current, apiRef, containerRef)
             }}
             tasks={tasks}
             links={links}

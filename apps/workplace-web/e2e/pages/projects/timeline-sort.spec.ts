@@ -1,5 +1,6 @@
-// 타임라인 목록 정렬 E2E (WP-3027) — SVAR 스토어가 tasks 참조가 바뀔 때(에픽 접기·펼치기) 고른 정렬을 비우는 실제 동작은
-// jsdom 페이지 테스트로 재현할 수 없어 브라우저로 본다(@wiring).
+// 타임라인 목록 정렬 E2E (WP-3027) — 정렬할 수 있는 열 머리글의 ↕ 글리프(의사 요소 계산 스타일·hover)는 브라우저가 있어야 잰다(@layout).
+// 정렬 유지(에픽 접기·펼치기)·미정 하위 자리는 SVAR 그리드 DOM 으로 판정되므로 src/pages/projects/timelineSort.test.tsx 로 옮겼다(리뷰 후속 —
+// 타임라인 화면의 @wiring 은 timeline.spec.ts 가 맡는다).
 import type { Page } from '@playwright/test';
 
 import { expect, test } from '../../fixtures/auth.fixture';
@@ -10,22 +11,6 @@ import { createProject } from '../../factories/project.factory';
 const KEY = 'WP';
 const EPIC_TYPE = makeEpicType();
 const GRID = '.timeline-gantt-root .wx-grid';
-
-// 그룹 기본 상태는 접힘 — 하위를 보려면 그룹 행의 토글을 눌러 펼친다(timeline-epic-tree.spec.ts 와 같은 방식).
-async function toggleGroup(page: Page, title: string) {
-  await page
-    .locator(`${GRID} .wx-row`, { hasText: title })
-    .locator('.wx-toggle-icon, [class*="toggle"]')
-    .first()
-    .click();
-}
-
-// 보이는 그리드 행의 이슈 열 텍스트를 위→아래 순서로. (하위 행 텍스트는 이슈 키가 앞에 붙는다)
-async function gridTitles(page: Page): Promise<string[]> {
-  return page.locator(`${GRID} .wx-table-box .wx-row`).evaluateAll((rows) =>
-    rows.map((r) => (r.querySelector('.wx-cell') as HTMLElement | null)?.textContent?.trim() ?? ''),
-  );
-}
 
 // 에픽 2개(40 가 에픽·60 나 에픽) 각각 하위 2건 + 에픽 없는 이슈 1건. 하위 제목 순서와 키 순서가 달라도 정렬 기준(키+제목)에서 순서가 갈리게 한다.
 function setupSortStubs(page: Page) {
@@ -62,75 +47,6 @@ test.beforeEach(async ({ authenticatedPage: page }) => {
   await setupSortStubs(page);
   await page.goto(`/projects/${KEY}/timeline?period=all`);
   await expect(page.locator(GRID)).toContainText('가 에픽');
-});
-
-// 이슈 머리글을 두 번 눌러(오름 → 내림) 내림차순으로 만든다.
-async function sortIssueDesc(page: Page) {
-  const header = issueHeader(page);
-  await header.click();
-  await header.click();
-  await expect(header).toHaveAttribute('aria-sort', 'descending');
-}
-
-// 에픽 행이 내림차순(나 에픽이 가 에픽보다 앞)인지 단언한다.
-function expectEpicsDesc(titles: string[]) {
-  const epics = titles.filter((t) => t.includes('에픽 ('));
-  expect(epics.findIndex((t) => t.startsWith('나 에픽'))).toBeLessThan(epics.findIndex((t) => t.startsWith('가 에픽')));
-}
-
-test('이슈 열로 내림차순 정렬한 뒤 에픽을 펼쳐도 정렬이 유지되고 하위도 같은 기준으로 정렬된다', { tag: '@wiring' }, async ({
-  authenticatedPage: page,
-}) => {
-  const header = issueHeader(page);
-  await expect(header).toHaveAttribute('aria-sort', 'none');
-
-  await sortIssueDesc(page);
-  const sortedGroups = await gridTitles(page);
-  expectEpicsDesc(sortedGroups);
-  const epicOrder = sortedGroups.filter((t) => t.includes('에픽 ('));
-
-  await toggleGroup(page, '가 에픽');
-  await expect(page.locator(GRID)).toContainText('다 하위');
-  await expect(header).toHaveAttribute('aria-sort', 'descending');
-  const expanded = await gridTitles(page);
-  // 에픽 행 순서는 그대로
-  expect(expanded.filter((t) => t.includes('에픽 ('))).toEqual(epicOrder);
-  // 하위도 내림차순(키가 앞에 붙은 텍스트 기준 — 42 다 하위 가 41 가 하위 보다 앞)
-  const kids = expanded.filter((t) => t.includes('하위'));
-  expect(kids).toEqual([expect.stringContaining('다 하위'), expect.stringContaining('가 하위')]);
-
-  await toggleGroup(page, '가 에픽');
-  await expect(page.locator(GRID)).not.toContainText('다 하위');
-  await expect(header).toHaveAttribute('aria-sort', 'descending');
-  expect((await gridTitles(page)).filter((t) => t.includes('에픽 ('))).toEqual(epicOrder);
-});
-
-test('정렬하지 않으면 펼쳐도 원래 순서 그대로다', { tag: '@wiring' }, async ({ authenticatedPage: page }) => {
-  const header = issueHeader(page);
-  await expect(header).toHaveAttribute('aria-sort', 'none');
-  const before = await gridTitles(page);
-
-  await toggleGroup(page, '가 에픽');
-  await expect(page.locator(GRID)).toContainText('가 하위');
-  await expect(header).toHaveAttribute('aria-sort', 'none');
-  const kids = (await gridTitles(page)).filter((t) => t.includes('하위'));
-  expect(kids).toEqual([expect.stringContaining('가 하위'), expect.stringContaining('다 하위')]);
-  // 접힌 행들(에픽 행) 순서는 정렬 전과 같다
-  expect((await gridTitles(page)).filter((t) => t.includes('에픽 ('))).toEqual(before.filter((t) => t.includes('에픽 (')));
-});
-
-// 눈금(일·주·월)을 바꾸면 SVAR 가 설정 변경으로 init 해 _sort 를 비운다 — 그래도 머리글 정렬 표시와 목록 순서가 유지돼야 한다.
-test('정렬한 뒤 눈금(일·주·월)을 바꿔도 정렬 표시가 유지된다', { tag: '@wiring' }, async ({ authenticatedPage: page }) => {
-  const header = issueHeader(page);
-  await sortIssueDesc(page);
-
-  const zoomGroup = page.getByRole('group', { name: '줌 전환' });
-  for (const label of ['월', '일']) {
-    await zoomGroup.getByRole('button', { name: label, exact: true }).click();
-    await expect(zoomGroup.getByRole('button', { name: label, exact: true })).toHaveAttribute('aria-pressed', 'true');
-    await expect(header).toHaveAttribute('aria-sort', 'descending');
-    expectEpicsDesc(await gridTitles(page));
-  }
 });
 
 // 정렬 가능한 열 머리글의 ::after 계산 스타일(↕ 글리프) — 의사 요소는 locator 로 못 잡아 evaluate 로 읽는다.
