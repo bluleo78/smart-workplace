@@ -2363,19 +2363,19 @@ describe('떠난 AI 의 작업 폴더 정리(WP-2358)', () => {
     expect(cluster.calls).not.toContain('apply Pod/agent-sweep-42');
   });
 
-  it('정리 Pod 가 시작 전(Pending)일 때 AI 가 돌아오면 정리 Pod 와 기록을 모두 지운다', async () => {
+  it('정리 Pod 가 시작 전(Pending)일 때 AI 가 돌아오면 기다려 시작될 때까지 폴더를 건드리지 않는다', async () => {
     const cluster = new FakeCluster();
     cluster.instantPodDelete = true;
     const agent = desiredAgent();
     seedRunningAgent(cluster, agent);
     seedRecord(cluster, 42, 'n1', NOW);
     seedSweep(cluster, 42, 'n1', { phase: 'Pending' });
-    const { reconciler, logs } = makeSweeper(cluster, new FakeWorks(desired([agent])));
-    await reconciler.reconcileOnce();
-    // 아직 폴더를 건드리지 않았으니 지우고 돌아온 AI 를 살린다
-    expect(cluster.get('Pod', 'agent-sweep-42')).toBeUndefined();
-    expect(recordOf(cluster)).toBeUndefined();
-    expect(logs).toContainEqual(['info', '작업 폴더 정리를 취소했습니다', { agentUserId: 42 }]);
+    const { reconciler } = makeSweeper(cluster, new FakeWorks(desired([agent])));
+    expect((await reconciler.reconcileOnce()).retry).toBeDefined();
+    // Pod 도 기록도 지우지 않는다 — 곧 시작해서 폴더를 비우므로 그때 취소한다
+    expect(cluster.get('Pod', 'agent-sweep-42')).toBeDefined();
+    expect(recordOf(cluster)).toBeDefined();
+    expect(cluster.calls).not.toContain('delete ConfigMap/agent-42-leftover');
   });
 
   it('실패한 정리 Pod 는 취소 대신 기록된 노드에 다시 만든다 — 옛 노드 work-node 를 새 Secret 에 이어 적지 않는다', async () => {
@@ -2445,15 +2445,15 @@ describe('떠난 AI 의 작업 폴더 정리(WP-2358)', () => {
     const { reconciler, clock } = makeSweeper(cluster, new FakeWorks(desired([agent])));
     advance(clock, 8 * DAY);
 
+    // 시작 전(Pending)이면 아무것도 하지 않고 — Pod 가 곧 시작해서 폴더를 비우므로 그때 취소한다
     const first = await reconciler.reconcileOnce();
-    expect(cluster.calls).toEqual(['delete Pod/agent-sweep-42', 'delete ConfigMap/agent-42-leftover']);
-    // 이 회차에는 AI 의 리소스를 만들지 않고 곧 다시 본다
+    expect(cluster.calls).toEqual([]);
     expect(first.retry).toBe('soon');
 
-    // 정리 Pod 가 지우는 중인 동안에도 만들지 않는다
-    cluster.calls.length = 0;
+    // 시작만 해서 끝나고 나면(성공) 지우고 회차에 만들지 않는다
+    cluster.get<V1Pod>('Pod', 'agent-sweep-42')!.status = succeeded('0');
     const second = await reconciler.reconcileOnce();
-    expect(cluster.calls).toEqual([]);
+    expect(cluster.calls).toEqual(['delete Pod/agent-sweep-42', 'delete ConfigMap/agent-42-leftover']);
     expect(second.retry).toBe('soon');
 
     cluster.finishPodDeletion('agent-sweep-42');
@@ -2479,7 +2479,7 @@ describe('떠난 AI 의 작업 폴더 정리(WP-2358)', () => {
     const cluster = new FakeCluster();
     const agent = desiredAgent();
     seedRecord(cluster, 42, 'n1', NOW);
-    seedSweep(cluster, 42, 'n1', { phase: 'Pending' });
+    seedSweep(cluster, 42, 'n1', succeeded('0'));
     let failDelete = true;
     const original = cluster.delete.bind(cluster);
     cluster.delete = async (kind, name) => {

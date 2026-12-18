@@ -221,9 +221,10 @@ export type LeftoverAction =
 
 /**
  * 기록마다 할 일 하나. 판정 순서(앞이 이긴다):
- * 1. desired 에 돌아옴 → 지우는 중이거나 시작 전·끝난(성공)이면 cancel — 폴더를 건드리지 않았거나 이미 비워졌거나 사라질 것이라 Pod·기록만 지운다.
+ * 1. desired 에 돌아옴 → 지우는 중이거나 끝난(성공)이면 cancel — 폴더를 건드리지 않았거나 이미 비워졌거나 사라질 것이라 Pod·기록만 지운다.
+ *    시작 전(Pending)이면 wait — 만든 직후라 Pod 가 곧 시작해서 폴더를 비우므로 그때 취소해야 한다.
  *    실패면 retry — 반쯤 지워진 폴더를 그대로 쓰지 않고 다시 정리한다(간격 뒤). 도는 중(Running)이면 wait — 중간에 끊으면 반쯤 지운 폴더가 남는다.
- *    정리 Pod 가 없으면 actualIds 에 있으면 cancel(폴더를 지우지 않는다), 없으면 sweep — 폴더가 아직 안 지워진 상태로 돌아온 경우다.
+ *    정리 Pod 가 없으면 정리를 시작한 기록은 간격 뒤 다시 정리하고(Pod 가 지워져도 표시는 남는다), 아니면 actualIds 에 있으면 cancel(폴더를 지우지 않는다), 없으면 sweep — 폴더가 아직 안 지워진 상태로 돌아온 경우다.
  *    그동안 reconciler 가 그 AI 를 조정하지 않는다(held).
  * 2. runner 리소스(Pod·Secret 등)가 남음 → wait — 아직 끄는 중이라 폴더를 쓸 수 있다.
  * 3. 정리 Pod 가 지우는 중 → wait — 상태가 곧 사라지므로 판단을 미룬다.
@@ -253,9 +254,14 @@ export function planLeftovers(input: {
           ? { kind: 'retry', agentUserId: id }
           : { kind: 'wait', agentUserId: id, reason: 'sweep failed, retry later' };
       }
-      if (sweep) return { kind: 'cancel', agentUserId: id }; // 시작 전·끝난 Pod — 폴더를 건드리지 않았거나 이미 비웠다
-      // Pod 가 없는 기록 — 정리를 시작한 기록이면 반쯤 지워진 폴더를 건드리지 않고 기록만 지운다(Pod 가 지워져도 표시는 남는다)
-      if (l.sweepStarted) return { kind: 'cancel', agentUserId: id };
+      if (sweep?.phase === 'pending') return { kind: 'wait', agentUserId: id, reason: 'sweep pod pending, cancel after it starts' };
+      if (sweep) return { kind: 'cancel', agentUserId: id }; // 끝난 Pod — 폴더를 건드리지 않았거나 이미 비웠다
+      // Pod 가 없는 기록 — 정리를 시작한 기록이면 반쯤 지워진 폴더를 다시 정리하지 않고 기다린다(Pod 가 지워져도 표시는 남는다)
+      if (l.sweepStarted) {
+        return now.getTime() - l.sweepStarted.getTime() >= SWEEP_RETRY_MS
+          ? { kind: 'sweep', agentUserId: id, node: l.node }
+          : { kind: 'wait', agentUserId: id, reason: 'sweep started, retry later' };
+      }
       // 정리를 시작하지 않은 기록 — 살아 있는 AI 면 폴더를 지우지 않는다, 안 뜬 AI 면 기록된 노드에 다시 정리한다
       if (actualIds.has(id)) return { kind: 'cancel', agentUserId: id };
       return { kind: 'sweep', agentUserId: id, node: l.node };
