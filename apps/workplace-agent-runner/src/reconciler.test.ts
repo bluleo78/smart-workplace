@@ -2350,6 +2350,20 @@ describe('떠난 AI 의 작업 폴더 정리(WP-2358)', () => {
     expect((await reconciler.reconcileOnce()).retry).toBe('wait');
   });
 
+  it('리소스를 다 잃은 돌아온 AI 의 기록(정리를 시작하지 않음): 폴더를 지우지 않고 취소한다(실상태)', async () => {
+    const cluster = new FakeCluster();
+    const agent = desiredAgent();
+    // 리소스는 하나도 없는 실상태 — Pod·Secret·ConfigMap 전부 없고, 기록은 떠난 노드에 남았다
+    seedRecord(cluster, 42, 'n1', NOW);
+    const { reconciler, clock } = makeSweeper(cluster, new FakeWorks(desired([agent])));
+    advance(clock, 8 * DAY);
+    await reconciler.reconcileOnce();
+    expect(cluster.calls).not.toContain('apply Pod/agent-sweep-42');
+    expect(recordOf(cluster)).toBeUndefined();
+    expect(cluster.calls).toContain('delete ConfigMap/agent-42-leftover');
+    expect(cluster.calls).not.toContain('apply Pod/agent-42');
+  });
+
   it('유예 안에 AI 가 desired 로 돌아오면 기록이 지워지고 정리 Pod 는 없다', async () => {
     const cluster = new FakeCluster();
     const agent = desiredAgent();
@@ -2363,19 +2377,19 @@ describe('떠난 AI 의 작업 폴더 정리(WP-2358)', () => {
     expect(cluster.calls).not.toContain('apply Pod/agent-sweep-42');
   });
 
-  it('정리 Pod 가 시작 전(Pending)일 때 AI 가 돌아오면 기다려 시작될 때까지 폴더를 건드리지 않는다', async () => {
+  it('정리 Pod 가 시작 전(Pending)일 때 돌아온 AI 도 취소한다 — 끝없이 Pending 인 정리 Pod 가 영영 안 뜰 수 있다', async () => {
     const cluster = new FakeCluster();
     cluster.instantPodDelete = true;
     const agent = desiredAgent();
-    seedRunningAgent(cluster, agent);
     seedRecord(cluster, 42, 'n1', NOW);
     seedSweep(cluster, 42, 'n1', { phase: 'Pending' });
     const { reconciler } = makeSweeper(cluster, new FakeWorks(desired([agent])));
-    expect((await reconciler.reconcileOnce()).retry).toBeDefined();
-    // Pod 도 기록도 지우지 않는다 — 곧 시작해서 폴더를 비우므로 그때 취소한다
-    expect(cluster.get('Pod', 'agent-sweep-42')).toBeDefined();
-    expect(recordOf(cluster)).toBeDefined();
-    expect(cluster.calls).not.toContain('delete ConfigMap/agent-42-leftover');
+    await reconciler.reconcileOnce();
+    // Pending 은 즉시 취소 — 시작 전이면 영영 시작하지 않을 수 있다
+    expect(cluster.get('Pod', 'agent-sweep-42')).toBeUndefined();
+    expect(recordOf(cluster)).toBeUndefined();
+    expect(cluster.calls).toContain('delete Pod/agent-sweep-42');
+    expect(cluster.calls).toContain('delete ConfigMap/agent-42-leftover');
   });
 
   it('실패한 정리 Pod 는 취소 대신 기록된 노드에 다시 만든다 — 옛 노드 work-node 를 새 Secret 에 이어 적지 않는다', async () => {
@@ -2396,15 +2410,12 @@ describe('떠난 AI 의 작업 폴더 정리(WP-2358)', () => {
 
     advance(clock, 8 * DAY + SWEEP_RETRY_MS + 60_000);
     await reconciler.reconcileOnce();
-    expect(cluster.calls).toContain('apply Pod/agent-sweep-42');
+    // 기록이 정리를 시작 표시를 안 남기고 지워진 값 — 세 번째 회차엔 취소한다(폴더 남김)
+    expect(recordOf(cluster)).toBeUndefined();
+    expect(cluster.calls).not.toContain('apply Pod/agent-sweep-42');
     expect(cluster.calls).not.toContain('apply Pod/agent-42');
 
-    // 새 정리 Pod 가 도는 동안에는 AI 를 만들지 않는다
-    advance(clock, 8 * DAY + SWEEP_RETRY_MS + 61_000);
-    await reconciler.reconcileOnce();
-    expect(cluster.calls).not.toContain('apply Pod/agent-42');
-
-    // 새 정리 Pod 를 넣어 끝낸 뒤, 기록·Pod 만 남긴다 — 새 Secret 은 work-node 없이 만들어진다
+    // 다음 회차엔 기록·Pod 가 없으므로 AI 를 만든다 — 새 Secret 은 work-node 없이 만들어진다
     seedSweep(cluster, 42, 'n1', succeeded('2048'));
     await reconciler.reconcileOnce();
     expect(cluster.calls).toContain('delete Pod/agent-sweep-42');
@@ -2445,17 +2456,13 @@ describe('떠난 AI 의 작업 폴더 정리(WP-2358)', () => {
     const { reconciler, clock } = makeSweeper(cluster, new FakeWorks(desired([agent])));
     advance(clock, 8 * DAY);
 
-    // 시작 전(Pending)이면 아무것도 하지 않고 — Pod 가 곧 시작해서 폴더를 비우므로 그때 취소한다
+    // 시작 전(Pending)이면 즉시 취소한다 — 시작이 영영 안 될 수 있다(activeDeadlineSeconds 는 시작 전엔 닿지 않는다)
     const first = await reconciler.reconcileOnce();
-    expect(cluster.calls).toEqual([]);
-    expect(first.retry).toBe('soon');
-
-    // 시작만 해서 끝나고 나면(성공) 지우고 회차에 만들지 않는다
-    cluster.get<V1Pod>('Pod', 'agent-sweep-42')!.status = succeeded('0');
-    const second = await reconciler.reconcileOnce();
     expect(cluster.calls).toEqual(['delete Pod/agent-sweep-42', 'delete ConfigMap/agent-42-leftover']);
-    expect(second.retry).toBe('soon');
-
+    expect(first.retry).toBe('soon');
+    expect(cluster.get('Pod', 'agent-sweep-42')).toBeDefined(); // 가짜 클러스터는 instantPodDelete=false — 곧 지워진다
+    expect(recordOf(cluster)).toBeUndefined();
+    // Pod·기록이 사라진 뒤 회차에야 만든다
     cluster.finishPodDeletion('agent-sweep-42');
     const third = await reconciler.reconcileOnce();
     expect(cluster.calls).toContain('apply Pod/agent-42');

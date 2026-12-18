@@ -38,6 +38,7 @@ import {
   collectLeftovers,
   LEFTOVER_LABEL,
   leftoverName,
+  ANN_LEFT_AT,
   ANN_SWEEP_STARTED,
   planLeftovers,
   sweepPodName,
@@ -1076,6 +1077,8 @@ export class Reconciler {
             if (sweep && !sweep.deleting) await this.cluster.delete('Pod', sweepPodName(id), signal);
             await this.cluster.delete('ConfigMap', leftoverName(id), signal);
             this.log.info('작업 폴더 정리를 취소했습니다', { agentUserId: id });
+            // 취소는 폴더를 지우지 않고 기록만 지우는 것 — 되살아나는 동안 폴더를 채우는 새 정리 Pod 를 다시 만들지 않는 1순위는 AI 가 아니라 폴더다. 새 정리 Pod 가 뜰 일은 없다
+            if (desiredIds.has(id)) held.add(id);
             return undefined;
           });
           break;
@@ -1083,12 +1086,12 @@ export class Reconciler {
           addTask(id, action.kind, async () => {
             // 정리를 시작했다는 표시를 먼저 적는다(Pod 가 지워져도 남는 클러스터 상태) — Pod 가 다시 만들어지는 근거가 된다
             const record = resources.configMaps.find((cm) => cm.metadata?.name === leftoverName(id));
-            if (record) {
-              const ann = { ...(record.metadata?.annotations ?? {}) };
-              if (!ann[ANN_SWEEP_STARTED]) {
-                ann[ANN_SWEEP_STARTED] = this.now().toISOString();
-                await this.cluster.apply({ ...record, metadata: { ...record.metadata, annotations: ann } }, signal);
-              }
+            if (record && !record.metadata?.annotations?.[ANN_SWEEP_STARTED]) {
+              // 서버 메타데이터(managedFields·resourceVersion·uid)를 떼고 새로 만든다(리소스를 새로 만들면 kubectl 이 서버 메타데이터에 의존하지 않는다)
+              const ann = record.metadata?.annotations ?? {};
+              const node = ann[ANN_WORK_NODE] ?? '';
+              const leftAt = ann[ANN_LEFT_AT] ? new Date(ann[ANN_LEFT_AT]) : this.now();
+              await this.cluster.apply(buildLeftoverConfigMap(id, locationId, this.cfg.namespace, node, leftAt, this.now()), signal);
             }
             await this.cluster.apply(buildSweepPod(id, locationId, this.cfg, action.node), signal);
             this.log.info('작업 폴더 정리 Pod 를 만들었습니다', { agentUserId: id, node: action.node });
@@ -1128,6 +1131,8 @@ export class Reconciler {
         case 'wait':
           // 돌고 있는(Running) 정리 Pod 만 끝나기를 곧 다시 보러 온다 — 시작 전(Pending)·지우는 중·실패 뒤 대기는 주기 조회에 맡긴다(시작이 영영 안 되면 힌트가 끝없이 돈다)
           if (sweep?.phase === 'running' && !sweep.deleting) addTask(id, action.kind, async () => 'wait');
+          // desired 에 돌아온 AI 의 'wait' 는 폴더를 지우지 않고 기다리는 것 — 그 AI 는 이번 회차에 조정하지 않는다(반쯤 지워진 폴더를 새로 만드는 사고를 막는다)
+          if (desiredIds.has(id)) held.add(id);
           break;
       }
     }
