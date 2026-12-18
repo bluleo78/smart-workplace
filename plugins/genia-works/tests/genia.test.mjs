@@ -34,7 +34,8 @@ import {
   wakeCheckMessage,
   workLoopPrompt,
 } from '../genia/loop.js'
-import { TurnWatch, descendantPids, turnLimitsFromEnv, cutNotice, TURN_MAX_MS, TURN_REPEAT_MAX, TURN_INVALID_MAX, TURN_KILL_GRACE_MS } from '../genia/turn-watch.js'
+import { sameProcessStart } from '../genia/external-driver.mjs'
+import { TurnWatch, descendantPids, turnLimitsFromEnv, cutNotice, TURN_MAX_MS, TURN_REPEAT_MAX, TURN_INVALID_MAX, TURN_KILL_GRACE_MS, WAIT_REPEAT_FACTOR } from '../genia/turn-watch.js'
 
 const NOW = Date.parse('2026-11-03T10:00:00Z')
 
@@ -1092,6 +1093,84 @@ test('TurnWatch: 같은 명령이라도 출력이 바뀌면(폴링) 반복으로
   assert.equal(v.observe({ kind: 'command', text: 'ls', output: '' }), '같은 명령 3번 반복')
   // 출력 원문은 감시자에 남지 않는다(해시만).
   assert.ok(!JSON.stringify(v).includes('"a"'))
+})
+
+test('TurnWatch: sleep·wait 로 기다린 뒤 되묻는 폴링은 같은 출력이 이어져도 일반 상한으로 끊지 않는다', () => {
+  const w = new TurnWatch({ maxMs: TURN_MAX_MS, repeatMax: 3, invalidMax: 5 })
+  for (const cmd of [
+    'sleep 30 && gh pr checks 1',
+    'sleep 30; gh pr checks 1',
+    'gh pr checks 1 || sleep 5',
+    'until gh pr checks 1; do sleep 5; done',
+    '(sleep 1 && gh pr checks 1)',
+    'wait $pid',
+    'usleep 500000 && gh pr checks 1',
+    '  sleep 30',
+    // 여러 줄 — 줄바꿈도 명령 구분자다.
+    'gh pr checks 1\nsleep 30',
+    'echo start\n  sleep 30 && gh pr checks 1',
+    // Codex 모양 — 셸 한 줄로 감싼 명령은 sleep 이 여는 따옴표 바로 뒤에 온다.
+    "/bin/bash -lc 'sleep 30 && gh pr checks 1'",
+    '/bin/zsh -lc "sleep 30 && gh pr checks 1"',
+    "bash -c 'gh pr checks 1; sleep 5'",
+  ]) {
+    // 같은 출력(pending)이 repeatMax 를 훌쩍 넘게 이어져도 끊지 않는다.
+    for (let i = 0; i < 6; i++) assert.equal(w.observe({ kind: 'command', text: cmd, output: 'pending' }), undefined, cmd)
+  }
+  assert.equal(w.reason, undefined)
+})
+
+test('TurnWatch: 기다림 명령은 명령 연속을 끊고, sleep 낱말이 인자일 뿐인 명령·timeout 래퍼는 그대로 센다', () => {
+  const w = new TurnWatch({ maxMs: TURN_MAX_MS, repeatMax: 3, invalidMax: 5 })
+  assert.equal(w.observe({ kind: 'command', text: 'pnpm test', output: 'fail' }), undefined)
+  assert.equal(w.observe({ kind: 'command', text: 'pnpm test', output: 'fail' }), undefined)
+  // 기다림 명령이 끼면 같은 명령 연속이 처음부터다.
+  assert.equal(w.observe({ kind: 'command', text: 'sleep 1', output: '' }), undefined)
+  assert.equal(w.observe({ kind: 'command', text: 'pnpm test', output: 'fail' }), undefined)
+  assert.equal(w.observe({ kind: 'command', text: 'pnpm test', output: 'fail' }), undefined)
+  assert.equal(w.observe({ kind: 'command', text: 'pnpm test', output: 'fail' }), '같은 명령 3번 반복')
+  // 명령 위치가 아닌 sleep·wait(인자·이름 일부)는 기다림으로 보지 않는다 — 같은 출력이 이어지면 센다.
+  // 따옴표 안 낱말(grep "sleep"·git commit -m "wait for CI"·echo 'wait')도 기다림이 아니다 — 따옴표는 -c·-lc 셸 스크립트 인자를 열 때만 명령 위치다.
+  for (const cmd of ['echo sleep', 'echo wait', 'grep -r sleeper src', 'timeout 60 pnpm test', 'git commit -m "no wait"', 'grep -rn "sleep" src', 'git commit -m "wait for CI"', "echo 'wait'"]) {
+    const v = new TurnWatch({ maxMs: TURN_MAX_MS, repeatMax: 3, invalidMax: 5 })
+    assert.equal(v.observe({ kind: 'command', text: cmd, output: 'x' }), undefined, cmd)
+    assert.equal(v.observe({ kind: 'command', text: cmd, output: 'x' }), undefined, cmd)
+    assert.equal(v.observe({ kind: 'command', text: cmd, output: 'x' }), '같은 명령 3번 반복', cmd)
+  }
+})
+
+test('TurnWatch: 기다리는 명령도 같은 출력이 계속되면 일반 상한의 WAIT_REPEAT_FACTOR 배에서 끊는다', () => {
+  assert.equal(WAIT_REPEAT_FACTOR, 4)
+  const w = new TurnWatch({ maxMs: TURN_MAX_MS, repeatMax: 3, invalidMax: 5 })
+  // 일반 상한(3)을 넘겨도 12번째 전까지는 끊지 않는다.
+  for (let i = 1; i < 12; i++) assert.equal(w.observe({ kind: 'command', text: 'pnpm test || sleep 5', output: 'FAIL' }), undefined, String(i))
+  assert.equal(w.observe({ kind: 'command', text: 'pnpm test || sleep 5', output: 'FAIL' }), '같은 명령 12번 반복')
+  assert.equal(w.reason, '같은 명령 12번 반복')
+  // 기본 repeatMax(8)면 32번째 — Codex 모양도 같다.
+  const v = new TurnWatch({ maxMs: TURN_MAX_MS, repeatMax: TURN_REPEAT_MAX, invalidMax: 5 })
+  for (let i = 1; i < 32; i++) assert.equal(v.observe({ kind: 'command', text: "/bin/bash -lc 'sleep 30 && gh pr checks 1'", output: 'pending' }), undefined, String(i))
+  assert.equal(v.observe({ kind: 'command', text: "/bin/bash -lc 'sleep 30 && gh pr checks 1'", output: 'pending' }), '같은 명령 32번 반복')
+  // 출력이 바뀌는 기다림 폴링은 얼마든 끊지 않는다.
+  const u = new TurnWatch({ maxMs: TURN_MAX_MS, repeatMax: 3, invalidMax: 5 })
+  for (let i = 0; i < 50; i++) assert.equal(u.observe({ kind: 'command', text: 'sleep 30 && gh pr checks 1', output: 'pending ' + i }), undefined)
+})
+
+test('sameProcessStart: 시작 시각이 ±2초 안이면 같은 프로세스, 그보다 어긋나면 다른 프로세스, 풀지 못하면 같다고 본다', () => {
+  const t = 'Fri Dec 18 12:50:18 2026'
+  assert.equal(sameProcessStart(t, t), true)
+  // Linux procps 의 ps 마다 ±1초 흔들림은 같은 프로세스다.
+  assert.equal(sameProcessStart(t, 'Fri Dec 18 12:50:19 2026'), true)
+  assert.equal(sameProcessStart(t, 'Fri Dec 18 12:50:17 2026'), true)
+  assert.equal(sameProcessStart(t, 'Fri Dec 18 12:50:20 2026'), true) // 경계(2초)
+  // 2초를 넘게 어긋나면 pid 가 다시 쓰인 다른 프로세스다.
+  assert.equal(sameProcessStart(t, 'Fri Dec 18 12:50:21 2026'), false)
+  assert.equal(sameProcessStart(t, 'Fri Dec 18 13:50:18 2026'), false)
+  // 날짜가 바뀌는 경계에서도 시각 차이로 본다(문자열 비교가 아니다).
+  assert.equal(sameProcessStart('Fri Dec 18 23:59:59 2026', 'Sat Dec 19 00:00:00 2026'), true)
+  // 풀지 못하면 같다고 본다 — 못 죽이는 쪽보다 죽이는 쪽으로 틀린다.
+  assert.equal(sameProcessStart('???', t), true)
+  assert.equal(sameProcessStart(t, ''), true)
+  assert.equal(sameProcessStart(undefined, t), true)
 })
 
 test('descendantPids: ps 출력에서 root 의 자손(손자 포함)만 너비 우선으로 찾고, 깨진 줄·남의 프로세스는 빼며 고리에도 끝난다', () => {
