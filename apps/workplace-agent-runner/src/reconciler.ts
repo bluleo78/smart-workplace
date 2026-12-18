@@ -320,6 +320,8 @@ interface Round {
   leftovers: Map<number, Leftover>;
   /** 정리 Pod 가 이미 성공한 AI id — ensureSecret 이 이 AI 의 기록 노드를 잇지 않는다(WP-3002). */
   sweptIds: Set<number>;
+  /** 회차 시각 — 끝난 Pod 기록 정리·조정 판정·디스크 예약 생략(5분)이 한 회차 안에서 같은 시각을 보게 한 번만 읽는다(WP-3002). */
+  now: Date;
   /** 회차 끊개(WP-2409) — 제한 시간이 지나면 끊겨, AI 별 할 일이 멈춘 외부 호출을 거두고 새 일을 시작하지 않는다. */
   signal?: AbortSignal;
 }
@@ -455,6 +457,7 @@ export class Reconciler {
       leftovers: this.sweepEnabled() ? new Map(collected.leftovers.map((l) => [l.agentUserId, l])) : new Map(),
       // 정리 Pod 가 이미 성공한 AI — 폴더가 비었거나 다른 위치 것이라 돌아온 AI 에 기록 노드를 이으면 안 된다
       sweptIds: new Set([...collected.sweeps.values()].filter((s) => s.phase === 'succeeded').map((s) => s.agentUserId)),
+      now: this.now(),
       signal,
     };
 
@@ -462,11 +465,11 @@ export class Reconciler {
     for (const id of [...this.failures.keys()]) if (!desiredById.has(id)) this.clearFailure(id);
     // 디스크 예약 생략 기록도 같다
     for (const id of [...this.diskSkips.keys()]) if (!desiredById.has(id)) this.diskSkips.delete(id);
-    this.trackFinishLoops(desired.agents, actual);
+    this.trackFinishLoops(desired.agents, actual, round.now);
 
     // planReconcile 은 AI 마다 할 일 하나지만 id 로 한 번 더 거른다 — desired 에 같은 id 가 두 번 와도 한 AI 를 동시에 두 번 다루지 않게
     const seen = new Set<number>();
-    const actions = planReconcile(desired.agents, actual, { diskRequestEnabled: Boolean(this.cfg.diskRequest), now: this.now() }).filter((a) => {
+    const actions = planReconcile(desired.agents, actual, { diskRequestEnabled: Boolean(this.cfg.diskRequest), now: round.now }).filter((a) => {
       if (seen.has(a.agentUserId)) return false;
       seen.add(a.agentUserId);
       return true;
@@ -549,6 +552,7 @@ export class Reconciler {
             round.secretsByName.get(secretName(id)),
             round.ctx,
             round.sweptIds.has(id) ? undefined : round.leftovers.get(id),
+            round.now,
             round.signal,
           );
         case 'delete':
@@ -612,6 +616,7 @@ export class Reconciler {
     existingSecret: V1Secret | undefined,
     ctx: AgentContext,
     leftover: Leftover | undefined,
+    now: Date,
     signal?: AbortSignal,
   ): Promise<Retry | undefined> {
     const id = agent.agentUserId;
@@ -684,7 +689,7 @@ export class Reconciler {
       return undefined;
     }
     // 실패 기록은 이 AI 의 할 일이 끝까지 된 뒤에 지운다 — 중간(Pod apply 거절 등)에 관찰 보고가 끼어들어도 사유가 사라지지 않게
-    const done = await this.convergePod(kind, agent, current, swapPod, secret, ctx, signal);
+    const done = await this.convergePod(kind, agent, current, swapPod, secret, ctx, now, signal);
     this.clearFailure(id);
     return done ? undefined : 'wait';
   }
@@ -700,6 +705,7 @@ export class Reconciler {
     swapPod: boolean,
     secret: SecretState,
     ctx: AgentContext,
+    now: Date,
     signal?: AbortSignal,
   ): Promise<boolean> {
     const id = agent.agentUserId;
@@ -744,7 +750,7 @@ export class Reconciler {
         if (loop.count >= FINISH_FAIL_AFTER) {
           this.log.warn('AI Pod 가 계속 끝납니다 — FAILED 로 알립니다', { agentUserId: id, consecutive: loop.count, reason: loop.reason });
         }
-      } else if (pod && needsDiskSkip(pod, Boolean(this.cfg.diskRequest), this.now())) {
+      } else if (pod && needsDiskSkip(pod, Boolean(this.cfg.diskRequest), now)) {
         // 디스크 예산 부족(WP-2359·WP-3002) — 이 generation 의 다음 create 는 디스크 예약을 뺀다
         this.diskSkips.set(id, agent.generation);
         this.log.info(
@@ -1112,8 +1118,11 @@ export class Reconciler {
         case 'cancel':
           // 돌아온 AI 의 폴더는 지우면 안 된다 — 시작 전·끝난 정리 Pod 가 남았으면 그것부터 지운다(Running 인 정리 Pod 는 planLeftovers 가 wait 로 돌려 여기 오지 않는다 — 끊으면 반쯤 지운 폴더가 남는다)
           addTask(id, action.kind, async () => {
-            if (sweep && !sweep.deleting) await this.cluster.delete('Pod', sweepPodName(id), signal);
+            const dropSweepPod = async () => {
+              if (sweep && !sweep.deleting) await this.cluster.delete('Pod', sweepPodName(id), signal);
+            };
             if (action.keepRecord) {
+              await dropSweepPod();
               // 기록이 돌아온 AI 의 노드를 잇는 유일한 출처 — Secret 에 work-node 가 적힐 때까지 둔다(WP-3002)
               // 그동안 AI 는 돌아와 있으니 left-at 을 지금으로 새로 한다 — 옛 시각이 남으면 Secret 에 잇기 전에 다시 떠날 때
               // 유예가 이미 지났다고 보고 바로 정리해 새 작업을 지우고, 이어 적지 못한 채 오래 머물러도 마찬가지다. 노드는 그대로 둔다.
@@ -1129,7 +1138,14 @@ export class Reconciler {
                 this.log.info('작업 폴더 정리를 취소했습니다 — 노드를 Secret 에 옮겨 적을 때까지 기록을 둡니다', { agentUserId: id });
               }
             } else {
+              // 정리가 성공한 기록은 기록을 먼저 지운다(done 경로와 같은 순서) — 정리 Pod 를 먼저 지우고 기록 삭제만 실패하면 다음 회차에
+              // 「정리 성공」 표시가 사라져 keepRecord 로 떨어지고 폴더가 비워진 옛 노드에 고정된다.
+              // 정리 Pod 가 아직 성공하지 않았으면(시작 전·실패) 거꾸로 Pod 를 먼저 — 기록만 지워지고 Pod 삭제가 실패하면 기록 없는 Pod 가
+              // 돌아온 AI 의 폴더를 지우기 시작할 수 있다. 기록이 남아 있으면 다음 회차의 취소가 Pod 삭제를 다시 한다
+              const swept = sweep?.phase === 'succeeded';
+              if (!swept) await dropSweepPod();
               await this.cluster.delete('ConfigMap', leftoverName(id), signal);
+              if (swept) await dropSweepPod();
               this.keptRecordLogged.delete(id);
               this.log.info('작업 폴더 정리를 취소했습니다', { agentUserId: id });
             }
@@ -1261,11 +1277,11 @@ export class Reconciler {
    * 바뀌어 다른 Pod 다)는 지운다. 연속 끝남 기록은 더해 새 Pod 가 Ready 로 {@link FINISH_STABLE_MS} 넘게 떠 있으면 지우고,
    * 알림은 안정돼도 남겨 {@link RESTART_NOTICE_MS} 가 지나야 지운다.
    */
-  private trackFinishLoops(desired: RunnerDesiredAgent[], actual: ActualAgent[]) {
+  private trackFinishLoops(desired: RunnerDesiredAgent[], actual: ActualAgent[], at: Date) {
     if (this.finishLoops.size === 0 && this.finishNotices.size === 0) return;
     const generationById = new Map(desired.map((d) => [d.agentUserId, d.generation]));
     const actualById = new Map(actual.map((a) => [a.agentUserId, a]));
-    const now = this.now().getTime();
+    const now = at.getTime();
     for (const [id, notice] of [...this.finishNotices]) {
       if (generationById.get(id) !== notice.generation || !isWithinNoticeWindow(notice.at, now)) this.finishNotices.delete(id);
     }
@@ -1324,9 +1340,11 @@ export class Reconciler {
     const listed = await this.timedRead('Pod 목록', (signal) => this.cluster.listManagedPods(signal));
     const pods = ownedByLocation({ pods: listed, pvcs: [], secrets: [], configMaps: [] }, desired.locationId);
     const actual = collectActual(pods);
-    this.trackFinishLoops(desired.agents, actual);
+    // 조정 회차처럼 시각을 한 번만 읽어 두 판정이 같은 5분 경계를 보게 한다
+    const now = this.now();
+    this.trackFinishLoops(desired.agents, actual, now);
     // Pod 만 넣었으니 desired 에 없는 AI 의 delete·reportStopped 도 나올 수 있으나 create·recreate 만 본다
-    return planReconcile(desired.agents, actual, { diskRequestEnabled: Boolean(this.cfg.diskRequest), now: this.now() }).some((a) => {
+    return planReconcile(desired.agents, actual, { diskRequestEnabled: Boolean(this.cfg.diskRequest), now }).some((a) => {
       const failure = this.failures.get(a.agentUserId);
       if (failure?.blocking || failure?.rejectedGeneration !== undefined) return false;
       if (a.kind === 'create' && a.reason === REASON_NO_POD) return true;

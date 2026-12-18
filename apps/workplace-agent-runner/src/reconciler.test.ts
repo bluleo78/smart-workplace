@@ -679,6 +679,27 @@ describe('Reconciler', () => {
         expect(cluster.calls).toContain('delete Pod/agent-42');
       });
 
+      it('한 회차는 시각을 한 번만 읽어 조정 판정과 디스크 예약 생략이 같은 5분 경계를 본다(WP-3002 리뷰 후속)', async () => {
+        const cluster = new FakeCluster();
+        cluster.instantPodDelete = true;
+        seedUnpinnedPending(cluster, SPREAD_MSG, 4);
+        // 첫 읽기만 Pending 6분째, 그 뒤 읽기는 4분째 — 회차 안에서 시각을 두 번 읽으면 두 판정이 어긋난다
+        let reads = 0;
+        const log = { info: () => undefined, warn: () => undefined, error: () => undefined };
+        const r = new Reconciler({
+          cluster,
+          works: new FakeWorks(desired([desiredAgent()])),
+          cfg: diskCfg(),
+          now: () => new Date(reads++ === 0 ? NOW.getTime() + 2 * 60_000 : NOW.getTime()),
+          log,
+        });
+        await r.reconcileOnce();
+        expect(cluster.calls).toContain('delete Pod/agent-42');
+        await r.reconcileOnce();
+        // 지운 회차가 예약 생략을 기억해, 다시 만든 Pod 는 디스크 예약이 없다
+        expect(cluster.get<V1Pod>('Pod', 'agent-42')?.metadata?.annotations?.['genia.works/disk-request']).toBe('skipped');
+      });
+
       it('고정되지 않은 Pod 에 cpu 부족도 섞이면 지우지 않는다', async () => {
         const cluster = new FakeCluster();
         seedUnpinnedPending(cluster, '0/3 nodes are available: 1 Insufficient cpu, 2 Insufficient ephemeral-storage.');
@@ -2425,6 +2446,60 @@ describe('떠난 AI 의 작업 폴더 정리(WP-2358)', () => {
     expect(cluster.get('Pod', 'agent-sweep-42')).toBeUndefined();
   });
 
+  it('정리가 성공한 기록의 취소는 기록을 먼저 지워, 기록 삭제가 실패해도 다음 회차에 옛 노드를 잇지 않는다(WP-3002 리뷰 후속)', async () => {
+    const cluster = new FakeCluster();
+    cluster.instantPodDelete = true;
+    seedRecord(cluster, 42, 'n1', NOW);
+    seedSweep(cluster, 42, 'n1', succeeded('1024'));
+    let failDelete = true;
+    const original = cluster.delete.bind(cluster);
+    cluster.delete = async (kind, name) => {
+      if (failDelete && kind === 'ConfigMap' && name === 'agent-42-leftover') {
+        cluster.calls.push(`delete ${kind}/${name}`);
+        throw new ClusterError('delete', 'ConfigMap', name, 500, 'InternalError');
+      }
+      return original(kind, name);
+    };
+    const { reconciler } = makeSweeper(cluster, new FakeWorks(desired([desiredAgent()])));
+    await reconciler.reconcileOnce();
+    // 기록 삭제가 실패했으니 정리 Pod(「정리 성공」 표시)는 남는다
+    expect(recordOf(cluster)).toBeDefined();
+    expect(cluster.get('Pod', 'agent-sweep-42')).toBeDefined();
+    failDelete = false;
+    await reconciler.reconcileOnce();
+    await reconciler.reconcileOnce();
+    expect(workNodeOf(cluster)).toBeUndefined();
+    expect(termsOf(cluster)).toBeUndefined();
+    expect(recordOf(cluster)).toBeUndefined();
+    expect(cluster.get('Pod', 'agent-sweep-42')).toBeUndefined();
+  });
+
+  it('정리 Pod 가 시작 전이고 Secret 에 노드가 있는 AI 가 돌아오면 Pod 를 먼저 지워, Pod 삭제가 실패해도 기록이 남아 다시 취소한다(WP-3002 리뷰 후속)', async () => {
+    const cluster = new FakeCluster();
+    cluster.instantPodDelete = true;
+    seedLeaving(cluster, { withPod: false, secretNode: 'n1' });
+    seedRecord(cluster, 42, 'n1', NOW);
+    seedSweep(cluster, 42, 'n1', { phase: 'Pending' });
+    let failDelete = true;
+    const original = cluster.delete.bind(cluster);
+    cluster.delete = async (kind, name) => {
+      if (failDelete && kind === 'Pod' && name === 'agent-sweep-42') {
+        cluster.calls.push(`delete ${kind}/${name}`);
+        throw new ClusterError('delete', 'Pod', name, 500, 'InternalError');
+      }
+      return original(kind, name);
+    };
+    const { reconciler } = makeSweeper(cluster, new FakeWorks(desired([desiredAgent()])));
+    await reconciler.reconcileOnce();
+    // Pod 삭제가 실패했으니 기록을 지우지 않는다 — 기록 없는 정리 Pod 가 돌아온 AI 의 폴더를 지우지 않게
+    expect(recordOf(cluster)).toBeDefined();
+    failDelete = false;
+    await reconciler.reconcileOnce();
+    expect(cluster.get('Pod', 'agent-sweep-42')).toBeUndefined();
+    expect(recordOf(cluster)).toBeUndefined();
+    expect(workNodeOf(cluster)).toBe('n1');
+  });
+
   it('돌아온 AI 의 Pod 가 이미 다른 노드에 떠 있으면 기록 노드보다 그 nodeName 을 적는다', async () => {
     const cluster = new FakeCluster();
     seedRecord(cluster, 42, 'n1', NOW);
@@ -2619,8 +2694,8 @@ describe('떠난 AI 의 작업 폴더 정리(WP-2358)', () => {
     // 폴더를 다 비우고 끝나면 정리 Pod·기록을 지우고, 그다음 회차에 AI 를 만든다
     cluster.get<V1Pod>('Pod', 'agent-sweep-42')!.status = succeeded('2048');
     await reconciler.reconcileOnce();
-    // 폴더를 비운 뒤라 잇을 노드가 없다 — 정리 Pod 와 함께 기록도 지운다(WP-3002)
-    expect(cluster.calls).toEqual(['delete Pod/agent-sweep-42', 'delete ConfigMap/agent-42-leftover']);
+    // 폴더를 비운 뒤라 잇을 노드가 없다 — 기록을 먼저, 정리 Pod 를 나중에 지운다(WP-3002)
+    expect(cluster.calls).toEqual(['delete ConfigMap/agent-42-leftover', 'delete Pod/agent-sweep-42']);
     expect(recordOf(cluster)).toBeUndefined();
     expect(cluster.calls).not.toContain('apply Pod/agent-42');
     await reconciler.reconcileOnce();

@@ -148,7 +148,7 @@ function podRequestsDisk(pod: V1Pod): boolean {
  * ephemeral-storage 말고 다른 Insufficient 가 하나라도 있으면 거짓으로 보아 보수적으로 판정한다. spread 는 ScheduleAnyway 라 예약을 빼도
  * 퍼뜨리기는 그대로다. 오토스케일러가 있으면 예약 부족 Pending 이 노드 추가 신호일 수 있으나, AI 가 무한히 못 뜨는 쪽이 더 나빠 같은 선택을 한다.
  * 기능이 켜져 있거나, 꺼졌어도 Pod 가 request 를 가진 때만(켜 두었던 때 만든 Pod 가 끈 뒤에도 Pending 에 남지 않게).
- * 단 고정되지 않은 Pod 는 디스크 부족 Pending 이 {@link UNPINNED_DISK_SKIP_AFTER_MS}(5분) 넘게 이어졌을 때만 참이다(일시적 부족이면 곧 배치되므로).
+ * 단 고정되지 않은 Pod 는 디스크 부족 Pending 이 {@link UNPINNED_DISK_SKIP_AFTER_MS}(5분) 이상 이어졌을 때만 참이다(일시적 부족이면 곧 배치되므로).
  * 시작 시각을 모르면(diskUnschedulableSince 없음) 건너뛰지 않는다. 고정 Pod 는 기다려도 다른 노드로 못 가므로 바로 참.
  * planReconcile 과 reconciler 가 이 한 함수로 판정해 둘이 어긋나지 않게 한다.
  */
@@ -287,7 +287,7 @@ export function planReconcile(
     } else if (pod.finished) {
       actions.push({ kind: 'recreate', agentUserId: id, reason: REASON_POD_FINISHED });
     } else if (needsDiskSkip(pod, opts.diskRequestEnabled === true, now)) {
-      // 디스크 예산이 모자라 못 뜬다(비고정은 5분 넘게 이어질 때) — 디스크 예약 없이 다시 띄운다(generation·applyNow 무관, 한 번만)
+      // 디스크 예산이 모자라 못 뜬다(비고정은 5분 이상 이어질 때) — 디스크 예약 없이 다시 띄운다(generation·applyNow 무관, 한 번만)
       actions.push({ kind: 'recreate', agentUserId: id, reason: REASON_DISK_BUDGET });
     } else if (pod.generation === d.generation) {
       actions.push({ kind: 'keep', agentUserId: id, reason: 'generation matches' });
