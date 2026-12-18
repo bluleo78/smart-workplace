@@ -33,7 +33,7 @@ export function VersionChip({
   const body = (
     <>
       <Triangle className={cn('shrink-0 text-muted-foreground', size === 'sm' ? 'size-3' : 'size-3.5')} aria-hidden />
-      {/* 이름 칸은 8rem 에서 말줄임 — 좁은 칸에서 칩이 줄어들되 글자가 통째로 사라지지 않게 */}
+      {/* 이름은 말줄임 — 칩이 묶음 안에서 줄어든 폭에 맞춰 말줄임된다 */}
       <span className="min-w-6 max-w-[8rem] truncate">{version.name}</span>
       {archived && <span className="sr-only">(보관됨)</span>}
     </>
@@ -67,7 +67,7 @@ export function VersionChips({
   testId?: string;
   className?: string;
 }) {
-  // 묶음은 한 줄로만(flex-nowrap) — 칸이 좁으면 칩이 좌측부터 줄어들고 말줄임된다. td text-ellipsis 는 inline-flex 묶음에는 그리지 않으므로 자식 칩이 각자 줄어든다(이름 min-w-6 truncate). w-full 은 호출 측(목록 칸)이 줄 때만 — 카드에서 라벨을 밀어내지 않기 위해.
+  // 묶음은 한 줄로만(flex-nowrap) — 칸이 좁으면 칩이 줄어드는 min-w-0 shrink 로 줄고 이름 truncate 로 잘린다. w-full 은 호출 측(목록 칸)이 줄 때만 — 카드에서 라벨을 밀어내지 않기 위해.
   if (versions.length === 0) return null;
   const { shown, rest } = splitChips(versions, max);
   return (
