@@ -2377,19 +2377,23 @@ describe('떠난 AI 의 작업 폴더 정리(WP-2358)', () => {
     expect(cluster.calls).not.toContain('apply Pod/agent-sweep-42');
   });
 
-  it('정리 Pod 가 시작 전(Pending)일 때 돌아온 AI 도 취소한다 — 끝없이 Pending 인 정리 Pod 가 영영 안 뜰 수 있다', async () => {
+  it('정리 Pod 가 시작 전(Pending)일 때 돌아온 AI 는 취소하지 않고 끝나기를 기다린다 — Pending 은 끝나지 않으므로', async () => {
     const cluster = new FakeCluster();
-    cluster.instantPodDelete = true;
     const agent = desiredAgent();
     seedRecord(cluster, 42, 'n1', NOW);
     seedSweep(cluster, 42, 'n1', { phase: 'Pending' });
     const { reconciler } = makeSweeper(cluster, new FakeWorks(desired([agent])));
     await reconciler.reconcileOnce();
-    // Pending 은 즉시 취소 — 시작 전이면 영영 시작하지 않을 수 있다
-    expect(cluster.get('Pod', 'agent-sweep-42')).toBeUndefined();
+    // Pending 은 취소하지 않는다 — 끝나기를 기다리고, 그 사이 AI Pod 도 만들지 않는다
+    expect(cluster.get('Pod', 'agent-sweep-42')).toBeDefined();
+    expect(recordOf(cluster)).toBeDefined();
+    expect(cluster.calls).not.toContain('delete Pod/agent-sweep-42');
+    expect(cluster.calls).not.toContain('delete ConfigMap/agent-42-leftover');
+
+    // 정리 Pod 가 끝나면 취소한다
+    cluster.get<V1Pod>('Pod', 'agent-sweep-42')!.status = succeeded('2048');
+    await reconciler.reconcileOnce();
     expect(recordOf(cluster)).toBeUndefined();
-    expect(cluster.calls).toContain('delete Pod/agent-sweep-42');
-    expect(cluster.calls).toContain('delete ConfigMap/agent-42-leftover');
   });
 
   it('실패한 정리 Pod 는 취소 대신 기록된 노드에 다시 만든다 — 옛 노드 work-node 를 새 Secret 에 이어 적지 않는다', async () => {
@@ -2456,13 +2460,17 @@ describe('떠난 AI 의 작업 폴더 정리(WP-2358)', () => {
     const { reconciler, clock } = makeSweeper(cluster, new FakeWorks(desired([agent])));
     advance(clock, 8 * DAY);
 
-    // 시작 전(Pending)이면 즉시 취소한다 — 시작이 영영 안 될 수 있다(activeDeadlineSeconds 는 시작 전엔 닿지 않는다)
+    // 시작 전(Pending)이면 끊지 않는다 — 끝나기를 기다리고, 그 사이 AI Pod 는 만들지 않는다
     const first = await reconciler.reconcileOnce();
-    expect(cluster.calls).toEqual(['delete Pod/agent-sweep-42', 'delete ConfigMap/agent-42-leftover']);
-    expect(first.retry).toBe('soon');
+    expect(cluster.calls).toEqual([]);
     expect(cluster.get('Pod', 'agent-sweep-42')).toBeDefined(); // 가짜 클러스터는 instantPodDelete=false — 곧 지워진다
+    expect(recordOf(cluster)).toBeDefined();
+    // held 된 그 AI 는 정리 Pod 가 사라질 때까지 기다린다 — 곧 다시 만든다
+    expect(first.retry).toBe('soon');
+    // 정리 Pod 가 끝나면 취소되고, Pod·기록이 사라진 뒤 회차에야 만든다
+    cluster.get<V1Pod>('Pod', 'agent-sweep-42')!.status = succeeded('2048');
+    await reconciler.reconcileOnce();
     expect(recordOf(cluster)).toBeUndefined();
-    // Pod·기록이 사라진 뒤 회차에야 만든다
     cluster.finishPodDeletion('agent-sweep-42');
     const third = await reconciler.reconcileOnce();
     expect(cluster.calls).toContain('apply Pod/agent-42');
@@ -2645,6 +2653,27 @@ describe('떠난 AI 의 작업 폴더 정리(WP-2358)', () => {
     await reconciler.reconcileOnce();
     await reconciler.reportObserved();
     expect(works.reportObserved.mock.calls.at(-1)?.[0]?.[0]?.message).toBe('작업 폴더를 정리했습니다 — n1');
+  });
+
+  it('연속 회차 — 표시가 남은 채 10 분이 지난 뒤 새 정리 Pod 를 만들고 표시 시각을 다시 적는다', async () => {
+    const cluster = new FakeCluster();
+    cluster.instantPodDelete = true;
+    seedRecord(cluster, 42, 'n1', NOW);
+    // 기록이 이미 정리를 시작한 상태 — 10 분 지나면 새 정리 Pod 를 만든다
+    cluster.objects.set('ConfigMap/agent-42-leftover', {
+      ...cluster.objects.get('ConfigMap/agent-42-leftover')!,
+      metadata: {
+        ...cluster.objects.get('ConfigMap/agent-42-leftover')!.metadata!,
+        annotations: { ...cluster.objects.get('ConfigMap/agent-42-leftover')!.metadata!.annotations, 'genia.works/sweep-started': new Date(NOW.getTime() - SWEEP_RETRY_MS - 1).toISOString() },
+      },
+    });
+    const { reconciler, clock } = makeSweeper(cluster, new FakeWorks(desired([])));
+    advance(clock, 7 * DAY);
+    await reconciler.reconcileOnce();
+    // 새 정리 Pod 를 만들고, 표시는 이번 회차의 시각으로 다시 적는다
+    expect(cluster.calls).toContain('apply Pod/agent-sweep-42');
+    const marked = cluster.objects.get('ConfigMap/agent-42-leftover')?.metadata?.annotations?.['genia.works/sweep-started'];
+    expect(marked).toBe(clock.now.toISOString());
   });
 
   it('실패한 정리 Pod 는 10 분이 지난 뒤에만 지워 다시 만든다', async () => {

@@ -1084,10 +1084,9 @@ export class Reconciler {
           break;
         case 'sweep':
           addTask(id, action.kind, async () => {
-            // 정리를 시작했다는 표시를 먼저 적는다(Pod 가 지워져도 남는 클러스터 상태) — Pod 가 다시 만들어지는 근거가 된다
+            // 표시를 남긴 채 새로 만든다 — 서버 메타데이터(managedFields·resourceVersion·uid)를 떼고 새로 만든다(리소스를 새로 만들면 kubectl 이 서버 메타데이터에 의존하지 않는다). 매 정리 Pod 만들 때마다 새 시각을 적어 연속 회차의 10 분 간격이 다시 시작되게 한다.
             const record = resources.configMaps.find((cm) => cm.metadata?.name === leftoverName(id));
-            if (record && !record.metadata?.annotations?.[ANN_SWEEP_STARTED]) {
-              // 서버 메타데이터(managedFields·resourceVersion·uid)를 떼고 새로 만든다(리소스를 새로 만들면 kubectl 이 서버 메타데이터에 의존하지 않는다)
+            if (record) {
               const ann = record.metadata?.annotations ?? {};
               const node = ann[ANN_WORK_NODE] ?? '';
               const leftAt = ann[ANN_LEFT_AT] ? new Date(ann[ANN_LEFT_AT]) : this.now();

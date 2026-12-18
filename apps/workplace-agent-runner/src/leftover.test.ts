@@ -350,9 +350,9 @@ describe('planLeftovers', () => {
   it('정리 Pod 가 Running 일 때 돌아온 AI 는 끊지 않고 끝나기를 기다린다', () => {
     const [a] = plan([left(1, old)], [sweep(1, { phase: 'running' })], [1], []);
     expect(a).toMatchObject({ kind: 'wait', agentUserId: 1 });
-    // 지우는 중이면 취소하고, 시작 전이면 시작될 때까지 기다린다 — 그때 취소해야 반쯤 지운 폴더를 남기지 않는다
-    expect(plan([left(1, old)], [sweep(1, { phase: 'running', deleting: true })], [1], [])).toEqual([{ kind: 'cancel', agentUserId: 1 }]);
-    expect(plan([left(1, old)], [sweep(1, { phase: 'pending' })], [1], [])).toEqual([{ kind: 'cancel', agentUserId: 1 }]);
+    // 지우는 중이거나 시작 전이면 기다린다 — 끊으면 반쯤 지운 폴더가 남거나 시작이 영영 될 수 있다
+    expect(plan([left(1, old)], [sweep(1, { phase: 'running', deleting: true })], [1], [])).toEqual([{ kind: 'wait', agentUserId: 1, reason: 'sweep pod deleting, cancel after it finishes' }]);
+    expect(plan([left(1, old)], [sweep(1, { phase: 'pending' })], [1], [])).toEqual([{ kind: 'wait', agentUserId: 1, reason: 'sweep pod pending, cancel after it finishes' }]);
   });
 
   it('runner 리소스가 남아 있으면 기다린다', () => {
@@ -400,8 +400,8 @@ describe('planLeftovers', () => {
   it('정리를 시작한 기록은 Pod 가 없어도 반쯤 지워진 폴더를 다시 정리한다', () => {
     const starTs = new Date(now.getTime() - SWEEP_RETRY_MS - 1);
     const marked = { ...left(1, old), sweepStarted: starTs };
-    // 돌아온 AI — 리소스가 남아 있으면 대기만 한다(폴더를 지우지 않는다)
-    expect(plan([marked], [], [1], [1])[0]).toEqual({ kind: 'wait', agentUserId: 1, reason: 'sweep started, keep folder' });
+    // 돌아온 AI — 리소스가 남아 있으면 기록만 지우고(폴더를 남기고) 조정을 재개한다
+    expect(plan([marked], [], [1], [1])[0]).toEqual({ kind: 'cancel', agentUserId: 1 });
     // 돌아온 AI — 리소스를 다 잃은 상태라면 10 분 뒤 다시 정리한다(Pod 가 지워져도 표시는 남는다)
     expect(plan([marked], [], [1], [])[0]).toEqual({ kind: 'sweep', agentUserId: 1, node: 'node-a' });
     // 떠난 AI — 10 분 뒤 다시 정리한다

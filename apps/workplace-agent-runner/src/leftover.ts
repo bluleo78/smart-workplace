@@ -221,9 +221,8 @@ export type LeftoverAction =
 
 /**
  * 기록마다 할 일 하나. 판정 순서(앞이 이긴다):
- * 1. desired 에 돌아옴 → 지우는 중이거나 끝난(성공)이면 cancel — 폴더를 건드리지 않았거나 이미 비워졌거나 사라질 것이라 Pod·기록만 지운다.
- *    시작 전(Pending)이면 cancel — 시작이 영영 안 될 수 있다(activeDeadlineSeconds 는 시작 전엔 닿지 않는다). 실패면 retry — 반쯤 지워진 폴더를 그대로 쓰지 않고 다시 정리한다(간격 뒤). 도는 중(Running)이면 wait — 중간에 끊으면 반쯤 지운 폴더가 남는다.
- *    정리 Pod 가 없으면: 정리를 시작한 기록은 실제 리소스가 남아 있으면 기다리고(폴더를 지우지 않는다), 없으면 간격 뒤 다시 정리한다(Pod 가 지워져도 표시는 남는다); 정리를 시작하지 않은 기록은 cancel(폴더 남김).
+ * 1. desired 에 돌아옴 → 지우는 중(deleting)이거나 도는 중(Running)이거나 시작 전(Pending)이면 wait — 끊으면 반쯤 지운 폴더가 남거나 시작이 영영 될 수 있다. 실패면 retry — 반쯤 지워진 폴더를 그대로 쓰지 않고 다시 정리한다(간격 뒤). 끝난(성공·스킵)이면 cancel — 폴더를 건드리지 않았거나 이미 비워졌거나 사라질 것이라 Pod·기록만 지운다.
+ *    정리 Pod 가 없으면: 돌아온 AI 는 기록만 지운다(폴더 남김); 실제 리소스가 없으면 간격 뒤 다시 정리한다(Pod 가 지워져도 표시는 남는다); 정리를 시작하지 않은 기록은 cancel(폴더 남김).
  *    그동안 reconciler 가 그 AI 를 조정하지 않는다(held).
  * 2. runner 리소스(Pod·Secret 등)가 남음 → wait — 아직 끄는 중이라 폴더를 쓸 수 있다.
  * 3. 정리 Pod 가 지우는 중 → wait — 상태가 곧 사라지므로 판단을 미룬다.
@@ -244,7 +243,7 @@ export function planLeftovers(input: {
     const id = l.agentUserId;
     if (desiredIds.has(id)) {
       const sweep = sweeps.get(id);
-      if (sweep && sweep.deleting) return { kind: 'cancel', agentUserId: id };
+      if (sweep && sweep.deleting) return { kind: 'wait', agentUserId: id, reason: 'sweep pod deleting, cancel after it finishes' };
       if (sweep?.phase === 'running') return { kind: 'wait', agentUserId: id, reason: 'sweep pod running, cancel after it finishes' };
       if (sweep?.phase === 'failed') {
         // 실패한 폴더 정리는 기록된 노드에 다시 실행한다 — 반쯤 지워진 폴더를 그대로 쓰지 않는다
@@ -253,11 +252,15 @@ export function planLeftovers(input: {
           ? { kind: 'retry', agentUserId: id }
           : { kind: 'wait', agentUserId: id, reason: 'sweep failed, retry later' };
       }
-      if (sweep?.phase === 'pending') return { kind: 'cancel', agentUserId: id };
-      if (sweep) return { kind: 'cancel', agentUserId: id }; // 끝난 Pod — 폴더를 건드리지 않았거나 이미 비웠다
-      // Pod 가 없는 기록 — 정리를 시작한 기록이면: 살아 있는 AI(실제 리소스가 있음)는 폴더를 지우지 않고 기다리게 하고, 실제 리소스가 없는 돌아온 AI 는 반쯤 지워진 폴더를 다시 정리한다 — 새 정리 Pod 가 폴더를 지우는 동안 AI 는 만들지 않는다(reconciler 의 held)
+      if (sweep?.phase === 'pending') {
+        // Pending 정리 Pod 는 취소하지 않는다 — 연속 회차가 다시 시작하면 반쯤 지워진 폴더가 새로 쓰인다
+        return { kind: 'wait', agentUserId: id, reason: 'sweep pod pending, cancel after it finishes' };
+      }
+      if (sweep) return { kind: 'cancel', agentUserId: id }; // 끝난 Pod(성공·스킵) — 폴더를 건드리지 않았거나 이미 비웠다
+      // Pod 가 없는 기록 — 정리를 시작한 기록이면: 돌아온 AI 는 기록만 지운다(폴더 남김, 폴더를 지우지 않음). 실제 리소스가 없는 돌아온 AI 는 10 분 뒤 다시 정리한다 — 새 정리 Pod 가 폴더를 지우는 동안 AI 는 만들지 않는다(reconciler 의 held)
       if (l.sweepStarted) {
-        if (actualIds.has(id)) return { kind: 'wait', agentUserId: id, reason: 'sweep started, keep folder' };
+        // 돌아온 AI 는 폴더를 지우지 않고 기록만 지운다(폴더 남김) — 기다려도 끝이 없으므로 조정을 재개한다
+        if (actualIds.has(id)) return { kind: 'cancel', agentUserId: id };
         return now.getTime() - l.sweepStarted.getTime() >= SWEEP_RETRY_MS
           ? { kind: 'sweep', agentUserId: id, node: l.node }
           : { kind: 'wait', agentUserId: id, reason: 'sweep started, retry later' };
