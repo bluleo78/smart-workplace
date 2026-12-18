@@ -45,8 +45,12 @@ export interface HistoryParam {
    * 낡은 위치(앞선 전이가 아직 안 닿음)라 아무것도 안 했으면 false — 전이 도착을 기다리는 호출부가 이 값으로 대기 여부를 가른다.
    */
   open: (value: string) => boolean
-  /** 닫기 — 마크 → 연 시점 직전, 마크 없고 idx>0 → -1(unmarkedClose='replace' 면 키만 지움), 콜드 → 키만 지우고 replace. */
-  close: () => void
+  /**
+   * 닫기 — 마크 → 연 시점 직전, 마크 없고 idx>0 → -1(unmarkedClose='replace' 면 키만 지움), 콜드 → 키만 지우고 replace.
+   * 반환값(WP-3019): 닫기 전이를 실제로 일으켰으면 true. 낡은 위치이거나 같은 위치에서 이미 닫았으면 false — 닫힘 뒤 할 일
+   * (초점 예약 등)을 닫힌 때만 하게 호출부가 가른다.
+   */
+  close: () => boolean
 }
 
 export function useHistoryParam(key: string, opts: UseHistoryParamOptions = {}): HistoryParam {
@@ -119,10 +123,11 @@ export function useHistoryParam(key: string, opts: UseHistoryParamOptions = {}):
     [snapshot, run, key, clear, mode],
   )
 
-  const close = useCallback(() => {
+  const close = useCallback((): boolean => {
     const snap = snapshot()
-    if (!snap || !guardRef.current.claim(location.key)) return
+    if (!snap || !guardRef.current.claim(location.key)) return false
     run(planClose(snap, key, { clear, mode, unmarkedClose }))
+    return true
   }, [snapshot, run, location.key, key, clear, mode, unmarkedClose])
 
   // 펴기 실행 — 같은 위치(location 객체)에서는 한 번만 결정한다(StrictMode 이중 실행·다시 그리기에도 항목이 더 쌓이지 않게).

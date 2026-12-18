@@ -80,6 +80,15 @@ async function requestDelete(user: TrashUser) {
   return screen.findByTestId('mail-permanent-delete-confirm')
 }
 
+test('열린 메일을 완전히 삭제해 상세가 닫히면 초점이 다음 행의 열기 단추로 간다 (WP-3019)', async () => {
+  const { user, deletes } = renderTrash()
+  await openDetail(user)
+  await user.click(await requestDelete(user).then((d) => within(d).getByTestId('mail-permanent-delete-confirm-ok')))
+  await waitFor(() => expect(deletes.calls).toHaveLength(1))
+  await waitFor(() => expect(screen.queryByTestId('mail-detail')).not.toBeInTheDocument())
+  await waitFor(() => expect(document.activeElement).toBe(screen.getByTestId('mail-row-open-11')))
+})
+
 test('상세 「완전히 삭제」 → 확인 창 제목·본문·사본 안내 → 「삭제」 → POST {messageIds:[10]} → 상세 닫힘·목록 다시 받음·토스트 「완전히 삭제했습니다」', async () => {
   const { user, deletes, lists, details } = renderTrash()
   await openDetail(user)

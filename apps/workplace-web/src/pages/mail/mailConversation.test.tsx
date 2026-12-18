@@ -603,3 +603,21 @@ test('안 읽은 메일만 — C 를 연 뒤 펼친 대화에서 B 를 열어 �
   // 읽기 창은 B 를 그대로 연다.
   expect(screenCtx.selected).toMatchObject({ id: 2 })
 })
+
+// WP-3019 펼친 대화의 하위 메일을 상세에서 보관해 닫으면, 목록에 없는 그 메일 대신 대화 대표 행이 초점을 받는다.
+test('펼친 대화의 하위 메일을 상세 ⋯ 로 보관하면 대표 행 열기 단추가 초점을 받는다', async () => {
+  const list = record('get', LIST, ({ url }) => HttpResponse.json(url.searchParams.get('view') === 'conversation' ? [rep()] : []))
+  const move = http.post('/api/v1/mail/accounts/1/messages/move', () => HttpResponse.json({ results: [] }))
+  const { user } = renderMail('/mail/1', { handlers: [list.handler, conversationApi().handler, settings('CONVERSATION').handler, anyDetail, move, ...archiveAndCounts] })
+  await user.click(await screen.findByTestId('mail-conv-toggle-3'))
+  const children = await screen.findByTestId('mail-conv-children-3')
+  await user.click(await within(children).findByTestId('mail-row-open-2'))
+  await screen.findByTestId('mail-more')
+  await user.click(within(await openMailMore(user)).getByTestId('mail-archive'))
+  // 하위 메일 2 는 목록 행이 아니므로 대표 행(펼친 하위 목록 밖의 열기 단추)으로 간다.
+  await waitFor(() => {
+    const open = screen.getAllByTestId('mail-row-open-3').find((el) => !screen.getByTestId('mail-conv-children-3').contains(el))
+    expect(open).toBeDefined()
+    expect(document.activeElement).toBe(open)
+  })
+})

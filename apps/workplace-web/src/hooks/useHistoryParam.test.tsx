@@ -130,3 +130,46 @@ describe('useHistoryParam — open 이 주소 전이를 일으켰는지 돌려�
     })
   })
 })
+
+// WP-3019 — close 의 반환값: 닫기 전이를 실제로 일으켰는지. 메일 상세는 닫힌 때만 초점 받을 행을 예약한다 —
+// 무동작 닫기 뒤에 예약이 남으면 나중의 다른 닫기(뒤로·Esc)가 엉뚱한 행으로 초점을 옮긴다.
+describe('useHistoryParam — close 가 닫기 전이를 일으켰는지 돌려준다 (WP-3019)', () => {
+  test('열린 상태에서 닫으면 true 이고 값이 비워진다, 같은 위치에서 다시 닫으면 false 다', async () => {
+    window.history.replaceState(null, '', '/mail/1')
+    const { result } = renderHook(
+      () => ({ param: useHistoryParam('messageId'), location: useLocation() }),
+      { wrapper: ({ children }: { children: ReactNode }) => <BrowserRouter>{children}</BrowserRouter> },
+    )
+    act(() => {
+      result.current.param.open('7')
+    })
+    await waitFor(() => expect(result.current.param.value).toBe('7'))
+
+    // 같은 렌더의 close 를 두 번 — 첫 번째만 전이를 일으키고, 두 번째는 같은 위치라 무동작이다.
+    const close = result.current.param.close
+    let first: boolean | undefined
+    let second: boolean | undefined
+    act(() => {
+      first = close()
+      second = close()
+    })
+    expect(first).toBe(true)
+    expect(second).toBe(false)
+    await waitFor(() => expect(result.current.param.value).toBeNull())
+  })
+
+  test('브라우저 key 가 라우터 위치와 어긋난 낡은 위치에서는 false 이고 주소도 그대로다', async () => {
+    await withStaleHistoryKey(() => {
+      const { result } = renderHook(
+        () => ({ param: useHistoryParam('messageId'), location: useLocation() }),
+        { wrapper: wrapper(['/mail/1', '/mail/1?messageId=7']) },
+      )
+      let closed: boolean | undefined
+      act(() => {
+        closed = result.current.param.close()
+      })
+      expect(closed).toBe(false)
+      expect(result.current.location.search).toBe('?messageId=7')
+    })
+  })
+})
