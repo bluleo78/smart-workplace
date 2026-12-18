@@ -23,6 +23,10 @@ test.describe('메일 본문 확대', () => {
 
       const iframe = page.getByTestId('mail-body-html')
       await expect(iframe).toBeVisible()
+      // WP-2278 확대 막대는 ⋯ 더보기 → 본문 확대로 본문 칸 위에 연다 — 막대가 열린 뒤의 자리를 기준으로 삼는다.
+      await page.getByTestId('mail-more').click()
+      await page.getByTestId('mail-zoom-menu').click()
+      await expect(page.getByTestId('mail-zoom-bar')).toBeVisible()
       const row = page.getByTestId('mail-row-10')
       const replyButton = page.getByRole('button', { name: '답장', exact: true }).first()
       const box = async (loc: typeof iframe) => {

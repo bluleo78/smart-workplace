@@ -484,6 +484,7 @@ test('보낸편지함 상세도 보낸 메일의 첨부 목록을 보여 준다'
   })
   await user.click(await screen.findByTestId('mail-folder-sent'))
   await user.click(await screen.findByTestId('mail-row-8'))
+  await user.click(await screen.findByTestId('mail-attachments-toggle'))
   const list = await screen.findByTestId('mail-attachments')
   expect(within(list).getAllByRole('listitem')).toHaveLength(2)
   expect(screen.getByTestId('mail-attachment-name-51')).toHaveTextContent('견적서.xlsx')

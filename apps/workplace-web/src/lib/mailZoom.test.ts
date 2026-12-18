@@ -1,8 +1,14 @@
 import { describe, expect, it } from 'vitest'
 
-import { canZoomIn, canZoomOut, MAIL_ZOOM_DEFAULT, zoomFactor, zoomIn, zoomOut } from './mailZoom'
+import { canZoomIn, canZoomOut, MAIL_ZOOM_DEFAULT, MAIL_ZOOM_MIN, zoomBarFocusTarget, zoomFactor, zoomIn, zoomOut } from './mailZoom'
 
 describe('mailZoom', () => {
+  it('막대를 열 때 초점은 켜진 단추 — + 먼저, 최대면 −', () => {
+    expect(zoomBarFocusTarget(100)).toBe('in')
+    expect(zoomBarFocusTarget(200)).toBe('out')
+    expect(zoomBarFocusTarget(MAIL_ZOOM_MIN)).toBe('in')
+  })
+
   it('한 단계씩 10% 올리고 내린다', () => {
     expect(zoomIn(100)).toBe(110)
     expect(zoomIn(zoomIn(100))).toBe(120)

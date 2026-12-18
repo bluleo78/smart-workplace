@@ -62,6 +62,8 @@ async function openAssigneeSelect(page: Page, assigneeName: string) {
 
   await page.goto('/mail/1')
   await page.getByTestId('mail-row-7').click()
+  // WP-2278 AI 이슈 생성은 ⋯ 더보기 메뉴 안에 있다.
+  await page.getByTestId('mail-more').click()
   await page.getByTestId('mail-ai-issue').click()
   const trigger = page.getByTestId('issue-draft-assignee')
   await expect(trigger).toBeVisible()

@@ -32,6 +32,17 @@ export function canZoomOut(pct: number): boolean {
   return pct > MAIL_ZOOM_MIN
 }
 
+/** 확대 막대를 열 때 초점을 받을 단추 — 확대(+)·축소(−). */
+export type ZoomBarFocusTarget = 'in' | 'out'
+
+/**
+ * 확대 막대를 열 때 초점을 받을 단추를 고른다 — 켜진 단추여야 초점이 body 로 떨어지지 않는다.
+ * + 가 켜져 있으면 +, 최대(200%)라 꺼졌으면 −(MIN < MAX 라 둘이 함께 꺼지는 일은 없다).
+ */
+export function zoomBarFocusTarget(pct: number): ZoomBarFocusTarget {
+  return canZoomIn(pct) ? 'in' : 'out'
+}
+
 /** CSS zoom 에 넣을 배율 — 120 → 1.2. */
 export function zoomFactor(pct: number): number {
   return pct / 100

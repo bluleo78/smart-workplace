@@ -1,4 +1,4 @@
-// WP-962 「옮기기」 대상 고르기 — 데스크톱은 드롭다운 메뉴(목록 행 hover 버튼·상세 툴바), 휴대폰·터치는 바텀 시트(길게 누르기 시트·상세 ⋯ 메뉴).
+// WP-962 「옮기기」 대상 고르기 — 데스크톱은 드롭다운 메뉴(목록 행 hover 버튼·선택 막대; 상세는 「더보기」의 하위 메뉴가 MailMoveTargetItems 를 쓴다), 휴대폰·터치는 바텀 시트(길게 누르기 시트·상세 ⋯ 메뉴).
 // 받은편지함·보관을 위에, 그 아래 「내 메일함」 트리를 깊이만큼 들여 보인다. 메일을 담지 못하는 묶음 메일함은 이름만(고를 수 없음).
 // 어떤 메일함을 둘지는 lib/mailMoveActions 의 mailMoveTargets 가 정한다(지금 보는 메일함 제외 등).
 import { Archive, Folder, Inbox } from 'lucide-react'
@@ -40,7 +40,7 @@ export const MAIL_MOVE_MENU_CONTENT_CLASS =
 
 /**
  * 「옮기기」 메뉴 항목 — 머리말 「옮길 메일함」, 기본 메일함, 구분선 아래 「내 메일함」 트리(깊이만큼 들여 씀).
- * 상세·행 hover 의 드롭다운(MailMoveMenu)과 행 우클릭 메뉴의 「옮기기 ▸」 하위 메뉴(WP-1730)가 같은 목록을 그리게 나눠 둔다.
+ * 행 hover·선택 막대의 드롭다운(MailMoveMenu)과 행 우클릭·상세 더보기의 「옮기기 ▸」 하위 메뉴(WP-1730)가 같은 목록을 그리게 나눠 둔다.
  */
 export function MailMoveTargetItems({
   targets,

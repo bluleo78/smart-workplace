@@ -67,6 +67,8 @@ test.describe('받은편지함', () => {
     const detailPanel = page.getByTestId('mail-detail')
     await expect(detailPanel).toContainText('프로젝트 회의 안내')
     await expect(detailPanel).toContainText('내일 오후 2시')
+    await expect(page.getByTestId('mail-attachments-toggle')).toContainText('첨부 1개')
+    await page.getByTestId('mail-attachments-toggle').click()
     await expect(page.getByTestId('mail-attachments')).toContainText('안건.pdf')
   })
 
@@ -129,6 +131,7 @@ test.describe('받은편지함', () => {
     await page.getByTestId('mail-row-10').click()
 
     // 첨부 칩을 누르면 뷰어가 열린다(다운로드는 뷰어 ⬇ 가 맡는다).
+    await page.getByTestId('mail-attachments-toggle').click()
     await page.getByTestId('mail-attachment-open-1').click()
     await expect(page.getByTestId('attachment-viewer')).toBeVisible()
     const downloadBtn = page.getByTestId('preview-download')

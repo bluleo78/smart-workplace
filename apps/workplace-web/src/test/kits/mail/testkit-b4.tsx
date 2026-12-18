@@ -2,6 +2,8 @@
 // App·인증 부팅·앱 셸(레일·인박스·AI 패널)은 거치지 않는다. 메일 화면이 실제로 쓰는 공급자만 둔다:
 // 작성 상태(MailComposeProvider)는 AppLayout 수준이라 여기서 감싸고, 도크가 AI 모드를 읽으므로 AIAssistantProvider 도 둔다.
 // 메일 기본 조회(계정·동기화 상태·목록·안 읽은 수·메일함·임시저장)는 빈 성공으로 깔고, 테스트가 handlers 로 덮는다(MSW 는 나중 등록 우선).
+import { screen } from '@testing-library/react'
+import type { UserEvent } from '@testing-library/user-event'
 import { http, HttpResponse, type RequestHandler } from 'msw'
 import type { ReactNode } from 'react'
 import { Route, Routes } from 'react-router-dom'
@@ -150,4 +152,20 @@ export function record<T = unknown>(
     return reply(call, calls.length)
   })
   return { handler, calls, last: () => calls[calls.length - 1] }
+}
+
+/**
+ * 데스크톱 메일 상세의 ⋯ 「더보기」 메뉴를 연다(WP-2278) — 안 읽음·보관·옮기기·분류·본문 확대·AI·완전히 삭제가 이 안에 있다.
+ * 상세가 그려질 때까지 기다린 뒤 누르고, 열린 메뉴 요소를 돌려준다. sub 를 주면 그 하위 메뉴 트리거(mail-move·mail-category)를
+ * 키보드(포커스 + ArrowRight)로 이어서 연다 — jsdom 은 호버로 연 하위 메뉴가 포인터가 움직이는 순간 닫힌다.
+ */
+export async function openMailMore(user: UserEvent, sub?: 'mail-move' | 'mail-category') {
+  await user.click(await screen.findByTestId('mail-more'))
+  const menu = await screen.findByTestId('mail-more-menu')
+  if (sub) {
+    const trigger = await screen.findByTestId(sub)
+    trigger.focus()
+    await user.keyboard('{ArrowRight}')
+  }
+  return menu
 }

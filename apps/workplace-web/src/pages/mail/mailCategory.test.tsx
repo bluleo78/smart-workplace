@@ -7,7 +7,7 @@ import { screen, waitFor, within } from '@testing-library/react'
 import { http, HttpResponse } from 'msw'
 import { expect, test } from 'vitest'
 
-import { record, renderMail } from '@/test/kits/mail/testkit-b4'
+import { openMailMore, record, renderMail } from '@/test/kits/mail/testkit-b4'
 import type { EmailMessageDetail, EmailMessageSummary } from '@/types/mailMessage'
 
 import { detail, mailServerFolder, summary } from '../../../e2e/factories/mail.factory'
@@ -38,9 +38,9 @@ function putCategory(learnable = false) {
   )
 }
 
-/** 상세 동작 줄의 분류 메뉴를 연다. */
+/** 상세 ⋯ 더보기(WP-2278)의 「분류 바꾸기 ▸」 하위 메뉴를 연다. */
 async function openCategoryMenu(user: ReturnType<typeof renderMail>['user']) {
-  await user.click(await screen.findByTestId('mail-category'))
+  await openMailMore(user, 'mail-category')
   return screen.findByTestId('mail-category-menu')
 }
 
@@ -54,11 +54,13 @@ test('shows category menu with current category checked in detail actions', asyn
       ),
     ],
   })
+  await screen.findByTestId('mail-more')
+  const more = await openMailMore(user)
   const trigger = await screen.findByTestId('mail-category')
-  expect(trigger).toHaveTextContent('분류: 업무')
-  await screen.findByTestId('mail-move')
+  expect(trigger).toHaveTextContent('분류 바꾸기')
   // 「옮기기」 뒤에 둔다.
-  expect(screen.getByTestId('mail-move').compareDocumentPosition(trigger) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+  expect(within(more).getByTestId('mail-move').compareDocumentPosition(trigger) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+  await user.keyboard('{Escape}')
   const menu = await openCategoryMenu(user)
   expect(within(menu).getByText('분류 바꾸기 · 나에게만 적용')).toBeInTheDocument()
   const items = within(menu).getAllByRole('menuitemcheckbox')
@@ -67,19 +69,22 @@ test('shows category menu with current category checked in detail actions', asyn
   expect(items.slice(1).every((i) => i.getAttribute('aria-checked') === 'false')).toBe(true)
 })
 
-test('shows 「분류」 when the mail has no category', async () => {
-  renderMail('/mail/1?messageId=10', { handlers: mailHandlers({ aiCategory: null, categoryByMe: false }) })
-  const trigger = await screen.findByTestId('mail-category')
-  expect(trigger.textContent?.trim()).toBe('분류')
+test('shows no checked item when the mail has no category', async () => {
+  const { user } = renderMail('/mail/1?messageId=10', { handlers: mailHandlers({ aiCategory: null, categoryByMe: false }) })
+  await screen.findByTestId('mail-more')
+  const menu = await openCategoryMenu(user)
+  const items = within(menu).getAllByRole('menuitemcheckbox')
+  expect(items.every((i) => i.getAttribute('aria-checked') === 'false')).toBe(true)
 })
 
 test('hides category menu in sent folder and server-folder view', async () => {
   const sent = renderMail('/mail/1?folder=sent&messageId=10', { handlers: mailHandlers({ aiCategory: '업무' }) })
   expect(await screen.findByTestId('mail-detail')).toBeInTheDocument()
+  await openMailMore(sent.user)
   expect(screen.queryByTestId('mail-category')).not.toBeInTheDocument()
   sent.unmount()
 
-  renderMail('/mail/1?box=5&messageId=10', {
+  const box = renderMail('/mail/1?box=5&messageId=10', {
     handlers: [
       ...mailHandlers({ aiCategory: '업무' }),
       http.get('/api/v1/mail/accounts/1/folders', () => HttpResponse.json([mailServerFolder({ id: 5, displayName: '프로젝트' })])),
@@ -90,6 +95,7 @@ test('hides category menu in sent folder and server-folder view', async () => {
   })
   expect(await screen.findByTestId('mail-detail')).toBeInTheDocument()
   // 옮기기는 보이는 보기 — 분류만 없다.
+  await openMailMore(box.user)
   expect(screen.getByTestId('mail-move')).toBeInTheDocument()
   expect(screen.queryByTestId('mail-category')).not.toBeInTheDocument()
 })
@@ -110,7 +116,10 @@ test('calls setMailCategory and shows change toast with undo', async () => {
   expect(await screen.findByText('분류를 프로모션으로 바꿨어요')).toBeInTheDocument()
   // 목록은 다시 받고(분류 보기에서 빠지게), 상세는 다시 받지 않고 PUT 응답으로 메뉴 글자를 바로 바꾼다(WP-1346).
   await waitFor(() => expect(lists.calls.length).toBeGreaterThan(listsBefore))
-  expect(screen.getByTestId('mail-category')).toHaveTextContent('분류: 프로모션')
+  // 바꾼 분류가 더보기 메뉴의 체크로 바로 보인다.
+  await openMailMore(user, 'mail-category')
+  expect(screen.getByRole('menuitemcheckbox', { name: '프로모션' })).toHaveAttribute('aria-checked', 'true')
+  await user.keyboard('{Escape}')
   expect(det.calls.length).toBe(detailsBefore)
   // learnable=false 면 학습을 부르지 않는다.
   expect(learn.calls).toHaveLength(0)

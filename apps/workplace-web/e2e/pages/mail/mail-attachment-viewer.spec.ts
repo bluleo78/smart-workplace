@@ -15,6 +15,7 @@ test.describe('메일 첨부 뷰어', () => {
     const contents = await stubMailWithAttachments(page)
     await page.goto('/mail/1')
     await page.getByTestId('mail-row-10').click()
+    await page.getByTestId('mail-attachments-toggle').click()
 
     // 인라인 이미지(5)는 본문에 쓰여 목록에서 빠지고 PDF·텍스트만 칩으로 남는다.
     await expect(page.getByTestId('mail-attachment-open-6')).toBeVisible()
@@ -63,6 +64,7 @@ test.describe('메일 첨부 뷰어', () => {
     await stubMailWithAttachments(page)
     await page.goto('/mail/1')
     await page.getByTestId('mail-row-10').click()
+    await page.getByTestId('mail-attachments-toggle').click()
     await page.getByTestId('mail-attachment-open-7').click()
     await expect(page.getByTestId('preview-body')).toContainText(MEMO_TEXT)
 
@@ -104,6 +106,7 @@ test.describe('메일 첨부 뷰어', () => {
     await mockApi(page, 'GET', '/api/v1/drive/spaces/1/items', { folders: [], files: [] })
     await page.goto('/mail/1')
     await page.getByTestId('mail-row-10').click()
+    await page.getByTestId('mail-attachments-toggle').click()
     await page.getByTestId('mail-attachment-open-7').click()
     await expect(page.getByTestId('preview-body')).toContainText(MEMO_TEXT)
 
@@ -129,6 +132,7 @@ test.describe('메일 첨부 뷰어', () => {
     await stubMailWithAttachments(page)
     await page.goto('/mail/1')
     await page.getByTestId('mail-row-12').click()
+    await page.getByTestId('mail-attachments-toggle').click()
     await page.getByTestId('mail-attachment-open-8').click()
     // 응답 헤더도 octet-stream 이지만 확장자(.PDF)로 PDF 렌더러가 그린다.
     await expectPdfPageVisible(page)

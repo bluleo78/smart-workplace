@@ -7,7 +7,7 @@ import { act, screen, waitFor, within } from '@testing-library/react'
 import { http, HttpResponse } from 'msw'
 import { expect, test } from 'vitest'
 
-import { record, renderMail } from '@/test/kits/mail/testkit-b4'
+import { openMailMore, record, renderMail } from '@/test/kits/mail/testkit-b4'
 
 import { createFile, personalSpace } from '../../../e2e/factories/drive.factory'
 import { calendarInvite, detail, mailAccount, summary } from '../../../e2e/factories/mail.factory'
@@ -53,6 +53,7 @@ test('AI 이슈 생성 → 초안으로 사전채움 → 담당을 AI 비서로 
     ]),
   ])
   // AI 버튼의 표식은 AiLabel 의 ✨ 아이콘이 맡는다(디자인시스템 §7.2 — 버튼에 색 직접 조합 없음).
+  await openMailMore(user)
   expect(screen.getByTestId('mail-ai-issue').querySelector('svg.lucide-sparkles')).not.toBeNull()
   await user.click(screen.getByTestId('mail-ai-issue'))
   expect(await screen.findByTestId('mail-to-issue-dialog')).toBeInTheDocument()
@@ -74,6 +75,7 @@ test('AI 이슈 생성 → 담당 목록이 사람·AI 그룹 구역 머리말�
       { userId: 10, username: 'free', name: '자유AI', kind: 'AGENT', role: 'MEMBER', createdAt: null, agentGroup: null },
     ]),
   ])
+  await openMailMore(user)
   await user.click(screen.getByTestId('mail-ai-issue'))
   await screen.findByTestId('mail-to-issue-dialog')
   await user.click(screen.getByTestId('issue-draft-assignee'))
@@ -86,6 +88,7 @@ test('AI 이슈 생성 대화상자 제목은 「이슈로 만들기」 + AI 초
     draftHandler({ title: 't', body: 'b', priority: 'HIGH', suggestedProjectKey: 'FIN', candidateProjects: [{ key: 'FIN', name: '재무' }] }),
     membersHandler(),
   ])
+  await openMailMore(user)
   await user.click(screen.getByTestId('mail-ai-issue'))
   const dialog = await screen.findByTestId('mail-to-issue-dialog')
   const heading = within(dialog).getByRole('heading')
@@ -112,6 +115,7 @@ test('보고자: 기본은 보낸 사람, 볼 수 없는 프로젝트로 바꾸�
     }),
     membersHandler(),
   ])
+  await openMailMore(user)
   await user.click(screen.getByTestId('mail-ai-issue'))
   expect(await screen.findByTestId('mail-to-issue-reporter')).toHaveTextContent('보낸 사람 (김보냄)')
   await waitFor(() => expect(screen.getByTestId('mail-to-issue-reporter-sender')).toBeChecked())
@@ -144,6 +148,7 @@ test('보고자: 외부 발신자는 「보낸 사람」을 고를 수 없고 re
     }),
     membersHandler(),
   ])
+  await openMailMore(user)
   await user.click(screen.getByTestId('mail-ai-issue'))
   expect(await screen.findByTestId('mail-to-issue-reporter')).toHaveTextContent('보낸 사람 (partner@outside.example)')
   expect(screen.getByTestId('mail-to-issue-reporter-sender')).toBeDisabled()
@@ -177,6 +182,7 @@ test('승격 대화상자의 취소는 대화상자를 닫는다', async () => {
     draftHandler({ title: '초안 제목', body: '초안 본문', priority: 'MID', suggestedProjectKey: 'FIN', candidateProjects: [{ key: 'FIN', name: '재무' }] }),
     membersHandler(),
   ])
+  await openMailMore(user)
   await user.click(screen.getByTestId('mail-ai-issue'))
   const dlg = await screen.findByTestId('mail-to-issue-dialog')
   await user.click(within(dlg).getByRole('button', { name: '취소' }))
@@ -197,6 +203,7 @@ test('이미 전환한 메일이면 409 문구를 토스트로 보이고 연결 
     () => (promoted ? 'FIN-3' : null),
   )
   expect(screen.queryByTestId('mail-linked-issue')).not.toBeInTheDocument()
+  await openMailMore(user)
   await user.click(screen.getByTestId('mail-ai-issue'))
   await waitFor(() => expect(screen.getByTestId('issue-draft-title')).toHaveValue('정산 자료 검토'))
   await user.click(screen.getByTestId('mail-to-issue-submit'))
@@ -256,6 +263,7 @@ test('칩을 그리기만 해서는 첨부를 받지 않는다 — 인라인 이
   const { contents, handlers } = viewerHandlers()
   const { user } = renderMail('/mail/1', { handlers })
   await user.click(await screen.findByTestId('mail-row-10'))
+  await user.click(await screen.findByTestId('mail-attachments-toggle'))
   expect(await screen.findByTestId('mail-attachment-open-6')).toBeInTheDocument()
   expect(screen.queryByTestId('mail-attachment-open-5')).not.toBeInTheDocument()
   await waitFor(() => expect(contents.calls.map((c) => c.url.pathname)).toEqual(['/api/v1/mail/attachments/5/content']))
@@ -268,6 +276,7 @@ test('칩을 그리기만 해서는 첨부를 받지 않는다 — 인라인 이
 test('다른 메일 주소로 바뀌면(?preview 그대로) 앞 메일 첨부를 계속 보여 주지 않고 찾을 수 없음 안내', async () => {
   const { user } = renderMail('/mail/1', { handlers: viewerHandlers().handlers })
   await user.click(await screen.findByTestId('mail-row-10'))
+  await user.click(await screen.findByTestId('mail-attachments-toggle'))
   await user.click(await screen.findByTestId('mail-attachment-open-7'))
   // 본문 칸(preview-body)은 뷰어가 열리면 바로 생기고 텍스트는 별도 콘텐츠 요청으로 채워진다 — 요소가 아니라 내용을 기다린다(WP-1032).
   await waitFor(() => expect(screen.getByTestId('preview-body')).toHaveTextContent(MEMO_TEXT), { timeout: 5000 })
@@ -371,6 +380,7 @@ function hwpHandlers(id: number, preview: () => Response) {
 async function openHwp(id: number, handlers: NonNullable<Parameters<typeof renderMail>[1]>['handlers']) {
   const view = renderMail('/mail/1', { handlers })
   await view.user.click(await screen.findByTestId('mail-row-13'))
+  await view.user.click(await screen.findByTestId('mail-attachments-toggle'))
   await view.user.click(await screen.findByTestId(`mail-attachment-open-${id}`))
   expect(await screen.findByTestId('attachment-viewer')).toHaveAccessibleName(`${HWP_NAME} 미리보기`)
   return view

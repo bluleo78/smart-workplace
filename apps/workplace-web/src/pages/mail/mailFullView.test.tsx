@@ -4,7 +4,7 @@ import { fireEvent, screen, waitFor } from '@testing-library/react'
 import { http, HttpResponse } from 'msw'
 import { expect, test } from 'vitest'
 
-import { renderMail } from '@/test/kits/mail/testkit-b4'
+import { openMailMore, renderMail } from '@/test/kits/mail/testkit-b4'
 
 import { detail, summary } from '../../../e2e/factories/mail.factory'
 
@@ -106,6 +106,7 @@ test('크게 보기로 연 메일의 불러오기가 실패해도 「원래 크�
 
 test('크게 보기 중 메일을 닫으면 messageId 와 함께 view 도 지워진다', async () => {
   const { user, location } = renderMail(OPEN + '&view=full', { messages: rows(), handlers: handlers() })
+  await openMailMore(user)
   await user.click(await screen.findByTestId('mail-mark-unread'))
   await waitFor(() => expect(location()).not.toMatch(/messageId=/))
   expect(location()).not.toMatch(/view=/)
