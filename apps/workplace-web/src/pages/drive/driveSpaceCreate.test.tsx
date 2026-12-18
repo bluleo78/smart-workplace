@@ -34,6 +34,7 @@ const personalSpace: DriveSpace = {
 const driveHandlers = (created: { space: DriveSpace | null }) => [
   http.get('/api/v1/drive/quota', () => HttpResponse.json({ usedBytes: 0, quotaBytes: 1024 * 1024 * 1024 })),
   http.get('/api/v1/drive/shared-with-me', () => HttpResponse.json([])),
+  http.get('/api/v1/drive/m365/libraries', () => HttpResponse.json({ configured: false, connected: false, accounts: [] })),
   http.get('/api/v1/drive/spaces', () =>
     HttpResponse.json([personalSpace, ...(created.space ? [created.space] : [])]),
   ),
@@ -243,6 +244,7 @@ describe('머리말·사용량·공간 목록', () => {
       handlers: [
         http.get('/api/v1/drive/quota', () => HttpResponse.json(quota)),
         http.get('/api/v1/drive/shared-with-me', () => HttpResponse.json([])),
+        http.get('/api/v1/drive/m365/libraries', () => HttpResponse.json({ configured: false, connected: false, accounts: [] })),
         http.get('/api/v1/drive/spaces', () => HttpResponse.json(spaces)),
       ],
     })
@@ -365,6 +367,7 @@ describe('팀 공간 ⋯ 메뉴', () => {
         ...handlers,
         http.get('/api/v1/drive/quota', () => HttpResponse.json({ usedBytes: 0, quotaBytes: 1024 ** 3 })),
         http.get('/api/v1/drive/shared-with-me', () => HttpResponse.json([])),
+        http.get('/api/v1/drive/m365/libraries', () => HttpResponse.json({ configured: false, connected: false, accounts: [] })),
         http.get('/api/v1/drive/spaces', () => HttpResponse.json([personalSpace, space])),
         // 멤버 창이 함께 받는 부서 멤버·조직도(WP-1056) — 부서는 DriveSpaceMemberDialog.test.tsx 가 보고 여기선 비워 둔다.
         http.get(`/api/v1/drive/spaces/${space.id}/member-groups`, () => HttpResponse.json([])),

@@ -43,7 +43,13 @@ class SharePointTokenServiceTest {
     graphApiClient = mock(GraphApiClient.class);
     encryption = mock(EncryptionService.class);
     Clock clock = Clock.fixed(Instant.parse("2026-12-17T00:00:00Z"), ZoneOffset.UTC);
-    service = new SharePointTokenService(accountRepo, graphApiClient, encryption, clock);
+    service =
+        new SharePointTokenService(
+            accountRepo,
+            graphApiClient,
+            encryption,
+            new M365GraphProperties("cid", "tid", "secret", "https://cb"),
+            clock);
     when(accountRepo.findOAuthTokens(1L, 10L))
         .thenReturn(Optional.of(new OAuthTokens("enc-rt", null, null)));
     when(encryption.decrypt("enc-rt")).thenReturn("rt-old");

@@ -41,6 +41,7 @@ public class SharePointTokenService {
   private final EmailAccountRepository accountRepo;
   private final GraphApiClient graphApiClient;
   private final EncryptionService encryption;
+  private final M365GraphProperties props;
   private final Clock clock;
 
   /** 키 accountId. */
@@ -50,8 +51,9 @@ public class SharePointTokenService {
   public SharePointTokenService(
       EmailAccountRepository accountRepo,
       GraphApiClient graphApiClient,
-      EncryptionService encryption) {
-    this(accountRepo, graphApiClient, encryption, Clock.systemUTC());
+      EncryptionService encryption,
+      M365GraphProperties props) {
+    this(accountRepo, graphApiClient, encryption, props, Clock.systemUTC());
   }
 
   /** 테스트에서 시계를 주입하기 위한 생성자. */
@@ -59,11 +61,20 @@ public class SharePointTokenService {
       EmailAccountRepository accountRepo,
       GraphApiClient graphApiClient,
       EncryptionService encryption,
+      M365GraphProperties props,
       Clock clock) {
     this.accountRepo = accountRepo;
     this.graphApiClient = graphApiClient;
     this.encryption = encryption;
+    this.props = props;
     this.clock = clock;
+  }
+
+  /**
+   * 서버에 Microsoft 앱(Entra) 설정이 있는지 — drive.m365 가 설정 클래스를 import 하지 않고 확인하게 mail 모듈이 설정을 직접 읽는다.
+   */
+  public boolean isConfigured() {
+    return props.isConfigured();
   }
 
   /** 본인의 M365 Graph 계정 목록(id 순). */

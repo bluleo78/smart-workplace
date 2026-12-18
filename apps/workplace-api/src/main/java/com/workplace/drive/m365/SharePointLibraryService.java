@@ -38,14 +38,14 @@ public class SharePointLibraryService {
   private final SharePointTokenCall tokenCall;
   private final GraphApiClient graph;
 
-  /** 본인의 M365 계정별 팀·사이트·라이브러리 목록. 계정이 없으면 connected=false. */
+  /** 본인의 M365 계정별 팀·사이트·라이브러리 목록. 계정이 없으면 connected=false, 앱 설정이 없으면 configured=false. */
   public M365LibrariesResponse list(long userId) {
     List<GraphAccountRef> accounts = tokens.listAccounts(userId);
     List<AccountLibraries> result = new ArrayList<>();
     for (GraphAccountRef a : accounts) {
       result.add(listAccount(userId, a));
     }
-    return new M365LibrariesResponse(!accounts.isEmpty(), result);
+    return new M365LibrariesResponse(tokens.isConfigured(), !accounts.isEmpty(), result);
   }
 
   /**
