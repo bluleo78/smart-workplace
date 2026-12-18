@@ -1180,7 +1180,7 @@ test('work-loop: 이슈를 쥔 동안 사이 확인·단계 사이에 3번 고�
 
 test('work-loop SKILL.md: 4번이 끼어든 일에 양보를 멈출 지점으로 두고 30분 예외를 한 곳에 둔다 (WP-1793)', () => {
   assert.ok(s4.includes('끼어든 일에 양보(작업 중 그대로'));
-  assert.ok(s4.includes('맨 앞이 ①·② 면 지금 이슈를 양보한다')); // WP-2708: ⓪(기차)을 없앴다
+  assert.ok(s4.includes('맨 앞이 ①·② 이거나 `ref-select.md` 「돌아온 방문」이면 지금 이슈를 양보한다')); // WP-2708: ⓪(기차)을 없앴다, WP-3029: 돌아온 방문도
   assert.ok(s4.includes('끼어든 일 하나는 같은 부르기에서'));
 });
 
