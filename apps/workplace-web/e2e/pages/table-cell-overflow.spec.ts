@@ -106,6 +106,9 @@ async function measureRow(row: Locator): Promise<CellMeasure[]> {
       for (const it of items) {
         // 안쪽 상자부터 칸까지 올라가며 overflow 로 자른다. 한 번 잘린 오른쪽 끝(vr)과 다음 상자를 견줘, 안쪽 말줄임이 이미 자른 글을 바깥 상자가 또 자른 것으로 세지 않는다.
         let vr = it.right;
+        // 글과 지금 상자(a) 사이에 inline 아닌 상자(inline-flex·inline-block·block 등)가 끼었는지 — 끼면 그 상자는 a 의 줄 안에서 한 덩어리라
+        // a 의 말줄임이 그 안의 글에 그려지지 않고 뚝 잘린다(무소식 「⚠ 시각」 inline-flex 를 바깥 truncate 가 자르던 경우).
+        let boxBetween = false;
         for (let a: Element | null = it.start; a; a = a.parentElement) {
           const s = getComputedStyle(a);
           if (s.overflowX !== 'visible') {
@@ -113,8 +116,8 @@ async function measureRow(row: Locator): Promise<CellMeasure[]> {
             const clipRight = ab.right - parseFloat(s.borderRightWidth);
             const clipLeft = ab.left + parseFloat(s.borderLeftWidth);
             if (vr > clipRight + 0.5) {
-              // 말줄임은 글이 블록 수준 상자 안에 직접 있을 때만 그려진다(flex·grid 컨테이너는 못 그린다).
-              const ellipsisDraws = s.textOverflow === 'ellipsis' && it.text && !/flex|grid/.test(s.display);
+              // 말줄임은 글이 블록 수준 상자 안에 직접(inline 상자만 거쳐) 있을 때만 그려진다(flex·grid 컨테이너는 못 그린다).
+              const ellipsisDraws = s.textOverflow === 'ellipsis' && it.text && !boxBetween && !/flex|grid/.test(s.display);
               // 말줄임으로 잘린 것은 정상이되, 말줄임 상자가 12px 미만이면 「…」도 안 보여 글이 사라진 것이다.
               if (ellipsisDraws) {
                 if (clipRight - clipLeft < 12) collapsed = true;
@@ -123,6 +126,7 @@ async function measureRow(row: Locator): Promise<CellMeasure[]> {
             }
           }
           if (a === cell) break;
+          if (!/^(inline|contents)$/.test(s.display)) boxBetween = true;
         }
         // 잘려서 한 점도 안 보이는 내용은 위치에 넣지 않는다.
         if (vr <= it.left + 0.5) continue;
@@ -307,9 +311,12 @@ for (const width of WIDTHS) {
 const AI_LIST = '/api/v1/me/ai-tasks';
 const AI_COUNTS = '/api/v1/me/ai-tasks/counts';
 
-/** 내일 09:00 KST 의 ISO — 화면 시계를 고정하지 않으므로(상대 시각 「n분 전」이 실제 시각 기준) 실행 시점에서 만든다. 라벨은 「내일 09:00 이후」. */
+/** 고정 시계(FIXED_NOW) 기준 n분 전 ISO — 이 절은 화면 시계를 FIXED_NOW(KST 12:00)로 고정해 KST 자정 근처에서도 「내일」 라벨·상대 시각이 흔들리지 않게 한다. */
+const fixedMinutesAgo = (min: number) => minutesAgo(min, Date.parse(FIXED_NOW));
+
+/** 고정 시계 기준 내일 09:00 KST 의 ISO — 라벨은 「내일 09:00 이후」. */
 function tomorrow0900Kst(): string {
-  const kst = new Date(Date.now() + 9 * 3600_000);
+  const kst = new Date(Date.parse(FIXED_NOW) + 9 * 3600_000);
   const day = Date.UTC(kst.getUTCFullYear(), kst.getUTCMonth(), kst.getUTCDate() + 1, 9, 0) - 9 * 3600_000;
   return new Date(day).toISOString();
 }
@@ -323,7 +330,7 @@ function scheduledIssue(id: number, title: string, rrule: string, time: string, 
     status: 'IN_PROGRESS',
     assignees: [agent],
     recurrence: { rrule, time, enabled: true },
-    agentWork: [createAgentWork({ state: 'SCHEDULED', nextRunAt: tomorrow0900Kst(), note, updatedAt: minutesAgo(90) })],
+    agentWork: [createAgentWork({ state: 'SCHEDULED', nextRunAt: tomorrow0900Kst(), note, updatedAt: fixedMinutesAgo(90) })],
   });
 }
 
@@ -353,7 +360,7 @@ function aiTaskRows(): IssueResponse[] {
           viewerCanCancel: true,
           progress: 64,
           note: '결제 승인 연동 모듈의 재시도 정책과 멱등 키 처리를 재설계하는 중입니다 — 보상 트랜잭션까지 포함',
-          updatedAt: minutesAgo(23 * 60 + 20),
+          updatedAt: fixedMinutesAgo(23 * 60 + 20),
         }),
       ],
     }),
@@ -364,15 +371,26 @@ function aiTaskRows(): IssueResponse[] {
       title: '잠금 정책',
       status: 'IN_PROGRESS',
       assignees: [agent],
-      agentWork: [createAgentWork({ state: 'INPUT_REQUIRED', note: '잠금 시간을 5분과 30분 중 어느 쪽으로 할까요? 보안팀 정책 문서에는 기준이 두 가지로 적혀 있습니다', updatedAt: minutesAgo(70) })],
+      agentWork: [createAgentWork({ state: 'INPUT_REQUIRED', note: '잠금 시간을 5분과 30분 중 어느 쪽으로 할까요? 보안팀 정책 문서에는 기준이 두 가지로 적혀 있습니다', updatedAt: fixedMinutesAgo(70) })],
+    }),
+    // 706 — 다음 회차 대기가 아닌(작업 중) 반복 행, 보고 글 없음 — 반복 표식이 유일한 내용이다(가장 좁은 단계에서도 보여야 한다).
+    createIssue({
+      id: 706,
+      number: 706,
+      title: '반복 작업 실행 중',
+      status: 'IN_PROGRESS',
+      assignees: [agent],
+      recurrence: { rrule: 'FREQ=WEEKLY;BYDAY=MO,WE', time: '08:30', enabled: true },
+      agentWork: [createAgentWork({ state: 'WORKING', progress: 30, note: null, updatedAt: fixedMinutesAgo(10) })],
     }),
   ];
 }
 
 async function openAiTasks(page: Page, width: number) {
   await page.setViewportSize({ width, height: 900 });
+  await page.clock.setFixedTime(FIXED_NOW);
   await mockApi(page, 'GET', AI_LIST, createIssueSearchResponse(aiTaskRows()));
-  await mockApi(page, 'GET', AI_COUNTS, createAiTaskCounts({ all: 5, scheduled: 3, inputRequired: 1, working: 1 }));
+  await mockApi(page, 'GET', AI_COUNTS, createAiTaskCounts({ all: 6, scheduled: 3, inputRequired: 1, working: 2 }));
   await page.goto('/me/ai-tasks');
   await expect(page.getByTestId('ai-row-701')).toBeVisible();
   return page.getByTestId('ai-tasks-table');
@@ -411,6 +429,47 @@ for (const width of WIDTHS) {
     });
   });
 }
+
+test.describe('/me/ai-tasks 무소식 마지막 보고 좁아짐', { tag: '@layout' }, () => {
+  test.use({ timezoneId: 'Asia/Seoul' });
+
+  // 실제 폭(6.5rem)에서는 「⚠ 23시간 전」이 다 들어가 잘리지 않으므로, 시각 감싸개 폭을 40px 로 묶어 잘리게 만든다.
+  // 무소식 갈래는 inline-flex 라, 감싸개가 블록 truncate 면 말줄임 없이 뚝 잘린다(리뷰 후속 1) — 글이 제 상자 안에서 「…」로 줄어야 한다.
+  // 표 폭 49.75rem 미만인 가장 좁은 단계(최근 보고 4.5rem)의 반복 표식 규칙(리뷰 후속 5).
+  // 리뷰 후속 2 — 보고 글이 없으면(「—」뿐) 예정 라벨에 60% 상한·보고 글 최소 폭을 걸지 않아, 보고 글이 있는 행보다 라벨을 넓게 쓴다.
+  test('보고 글 없는 다음 회차 대기 행은 예정 라벨을 보고 글 있는 행보다 넓게 쓴다 @1280', async ({ authenticatedPage: page }) => {
+    await openAiTasks(page, 1280);
+    const width = (id: string) => page.getByTestId(id).evaluate((e) => e.getBoundingClientRect().width);
+    await expect(page.getByTestId('ai-row-701-next-run')).toBeVisible();
+    const noNote = await width('ai-row-701-next-run');
+    const withNote = await width('ai-row-702-next-run');
+    expect(noNote, `보고 글 없는 행 ${noNote}px · 있는 행 ${withNote}px`).toBeGreaterThan(withNote + 8);
+  });
+
+  test('가장 좁은 단계에서 예정 라벨 없는 반복 표식은 보이고, 다음 회차 대기 행의 반복 표식은 숨는다 @3단계', async ({ authenticatedPage: page }) => {
+    const table = await openAiTasks(page, 1024);
+    // 테스트 배치(레일 접힘)에서는 1024 에서도 표가 넓어 3단계에 들지 않으므로, 표 래퍼(@container/ai) 폭을 46rem 으로 묶어 3단계로 만든다.
+    await table.evaluate((t) => {
+      let el: HTMLElement | null = t as HTMLElement;
+      while (el && !el.className.includes('@container/ai')) el = el.parentElement;
+      if (!el) throw new Error('@container/ai 래퍼를 못 찾음');
+      el.style.width = '46rem';
+      el.style.flex = 'none';
+    });
+    // 3단계 진입 확인 — 반복 표식은 다음 회차 대기 행에서 숨는다.
+    await expect(page.getByTestId('ai-row-701-recurrence')).toBeHidden();
+    // 706 — 예정 라벨·보고 글 없는 반복 행은 반복 표식이 유일한 내용이라 숨기지 않는다.
+    await expect(page.getByTestId('ai-row-706-recurrence')).toBeVisible();
+    await auditRow('작업 중 반복(706)', page.getByTestId('ai-row-706'), AI_TASK_PAIR_NAMES);
+  });
+
+  test('무소식 마지막 보고가 좁아져도 말줄임으로 준다 @1280', async ({ authenticatedPage: page }) => {
+    const table = await openAiTasks(page, 1280);
+    await expect(table.getByTestId('ai-row-704-last')).toBeVisible();
+    await page.addStyleTag({ content: '[data-testid="ai-row-704-last-wrap"] { max-width: 40px; }' });
+    await auditRow('무소식 좁아짐(704)', page.getByTestId('ai-row-704'), []);
+  });
+});
 
 // ───────────────────────────── 3. AI 명단(AiRoster) 표 ─────────────────────────────
 

@@ -152,19 +152,21 @@ export function AgentLastReport({
   if (w.stale)
     return (
       <span
-        className={cn('inline-flex items-center gap-1 text-xs text-warning-text', className)}
+        className={cn('inline-flex min-w-0 items-center gap-1 text-xs text-warning-text', className)}
         title={STALE_TOOLTIP}
         data-testid={testId}
       >
-        <AlertTriangle className="h-3 w-3" aria-hidden />
-        {relTime(w.updatedAt)}
+        <AlertTriangle className="h-3 w-3 shrink-0" aria-hidden />
+        {/* 글만 truncate — inline-flex 상자는 말줄임을 못 그리므로, 좁은 칸(호출부가 min-w-0 로 줄임)에서는 안쪽 글이 「…」로 준다. */}
+        <span className="truncate">{relTime(w.updatedAt)}</span>
       </span>
     )
   // 종료 여부는 행마다 endedAt 으로 정한다 — 완료 보기(칸 제목 「종료」)에서도 조회 사이 다시 시작된 행은 마지막 보고 시각이라 툴팁으로 구분한다.
   const rel = relTime(w.endedAt ?? w.updatedAt)
   const kind = w.endedAt ? '종료' : '마지막 보고'
   return (
-    <span className={cn('text-xs text-muted-foreground', className)} title={`${kind} ${rel}`} data-testid={testId}>
+    // min-w-0 truncate — 좁은 칸(flex 줄 안)에서 줄어들면 말줄임으로 준다. 무소식 갈래와 같이 이 컴포넌트가 자르기를 맡아 호출부는 크기만 정한다.
+    <span className={cn('min-w-0 truncate text-xs text-muted-foreground', className)} title={`${kind} ${rel}`} data-testid={testId}>
       {w.endedAt && endedLabel ? `종료 ${rel}` : rel}
     </span>
   )
