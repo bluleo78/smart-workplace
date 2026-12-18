@@ -2,7 +2,7 @@
 // 드라이브 「Microsoft 365」(WP-2992) — 사이드바 묶음의 연결 상태별 표시·이동·연결 요청을 renderScreen 으로 본다.
 import { screen, waitFor, within } from '@testing-library/react'
 import { act } from '@testing-library/react'
-import { http, HttpResponse, type RequestHandler } from 'msw'
+import { delay, http, HttpResponse, type RequestHandler } from 'msw'
 import { Route, Routes } from 'react-router-dom'
 import { afterEach, describe, expect, test, vi } from 'vitest'
 
@@ -150,10 +150,44 @@ describe('사이드바 Microsoft 365 묶음', () => {
     expect(await screen.findByText('표시할 라이브러리가 없습니다')).toBeInTheDocument()
   })
 
-  test('조회 실패 — inline 오류(drive-m365-error), 공간 목록은 그대로', async () => {
-    renderScreen(<DriveSidebar />, { path: '/drive/spaces/1', handlers: sidebarHandlers(500) })
-    expect(await screen.findByTestId('drive-m365-error')).toHaveTextContent('불러오지 못했습니다')
-    expect(screen.getByTestId('drive-spaces-header')).toBeInTheDocument()
+  test('조회 실패(설정 여부를 모름) — 묶음 전체를 숨기고 공간 목록은 그대로', async () => {
+    let libraryCalls = 0
+    renderScreen(<DriveSidebar />, {
+      path: '/drive/spaces/1',
+      handlers: [
+        http.get('/api/v1/drive/m365/libraries', () => {
+          libraryCalls++
+          return HttpResponse.json({ message: 'x' }, { status: 500 })
+        }),
+        ...sidebarHandlers(500),
+      ],
+    })
+    expect(await screen.findByTestId('drive-spaces-header')).toBeInTheDocument()
+    // libraries 요청이 실제로 실패로 끝난 뒤에 부재를 본다.
+    await waitFor(() => expect(libraryCalls).toBeGreaterThan(0))
+    await new Promise((r) => setTimeout(r, 100))
+    expect(screen.queryByTestId('drive-m365')).not.toBeInTheDocument()
+    expect(screen.queryByTestId('drive-m365-error')).not.toBeInTheDocument()
+  })
+
+  test('로딩 중에는 머리도 그리지 않는다', async () => {
+    let requested = false
+    renderScreen(<DriveSidebar />, {
+      path: '/drive/spaces/1',
+      handlers: [
+        // 끝나지 않는 libraries 핸들러를 맨 앞에 둬 나머지 목록 순서와 무관하게 이긴다.
+        http.get('/api/v1/drive/m365/libraries', async () => {
+          requested = true
+          await delay('infinite')
+          return HttpResponse.json({})
+        }),
+        ...sidebarHandlers({ configured: true, connected: false, accounts: [] }),
+      ],
+    })
+    expect(await screen.findByTestId('drive-spaces-header')).toBeInTheDocument()
+    await waitFor(() => expect(requested).toBe(true))
+    expect(screen.queryByTestId('drive-m365')).not.toBeInTheDocument()
+    expect(screen.queryByTestId('drive-m365-header')).not.toBeInTheDocument()
   })
 
   test('줄을 누르면 라이브러리 주소로 간다', async () => {
@@ -462,7 +496,7 @@ describe('파일 링크', () => {
   function itemHandler(path: { id: string; name: string }[] | { status: number; code: string }) {
     return http.get('/api/v1/drive/m365/drives/:driveId/items/:itemId', ({ params }) => {
       if (!Array.isArray(path)) return HttpResponse.json({ message: 'x', errors: { code: path.code } }, { status: path.status })
-      return HttpResponse.json({ driveId: 'b!t1', accountId: 7, item: { ...FILE, id: String(params.itemId) }, path })
+      return HttpResponse.json({ driveId: 'b!t1', accountId: 7, item: { ...FILE, id: String(params.itemId), name: path[path.length - 1]?.name ?? FILE.name }, path })
     })
   }
   const childrenAny = http.get('/api/v1/drive/m365/drives/:driveId/children', () =>
@@ -487,6 +521,66 @@ describe('파일 링크', () => {
       contentRecorder().handler,
     ])
     await waitFor(() => expect(location()).toBe('/drive/m365/drives/b!t1?preview=X1'))
+  })
+
+  test('잘린 목록(truncated)에 없는 파일은 항목 조회로 받아 보기 창을 연다', async () => {
+    renderAll('/drive/m365/drives/b!t1?account=7&preview=LATE', [
+      childrenHandler(listing({ items: [FOLDER, FILE], truncated: true })).handler,
+      itemHandler([{ id: 'LATE', name: '뒤쪽.docx' }]),
+      contentRecorder().handler,
+    ])
+    expect(await screen.findByRole('dialog')).toBeInTheDocument()
+    // 뷰어에 항목 조회로 받은 파일 이름이 보이고, 「찾을 수 없습니다」 안내는 없다.
+    expect(await screen.findByRole('dialog')).toHaveTextContent('뒤쪽.docx')
+    expect(screen.queryByTestId('preview-not-found')).not.toBeInTheDocument()
+  })
+
+  test('받은 항목이 다른 폴더 파일이면 없는 파일로 본다', async () => {
+    renderAll('/drive/m365/drives/b!t1?account=7&preview=LATE', [
+      childrenHandler(listing({ items: [FOLDER, FILE], truncated: true })).handler,
+      // 부모가 A 인 파일 — 지금은 루트라 이 폴더 파일이 아니다.
+      itemHandler([{ id: 'A', name: '폴더A' }, { id: 'LATE', name: '뒤쪽.docx' }]),
+    ])
+    expect(await screen.findByTestId('preview-not-found')).toBeInTheDocument()
+    expect(screen.queryByText('뒤쪽.docx')).not.toBeInTheDocument()
+  })
+
+  test('받은 항목은 이전 → 다음으로 돌아와도 묶음에 남는다(목록 끝)', async () => {
+    const { user, location } = renderAll('/drive/m365/drives/b!t1?account=7&preview=LATE', [
+      childrenHandler(listing({ items: [FOLDER, FILE], truncated: true })).handler,
+      itemHandler([{ id: 'LATE', name: '뒤쪽.docx' }]),
+      contentRecorder().handler,
+    ])
+    expect(await screen.findByText('뒤쪽.docx')).toBeInTheDocument()
+    await user.click(await screen.findByRole('button', { name: /이전/ }))
+    await waitFor(() => expect(location()).toContain('preview=X1'))
+    await user.click(await screen.findByRole('button', { name: /다음/ }))
+    await waitFor(() => expect(location()).toContain('preview=LATE'))
+    // 보기 창이 목록 끝(2 / 2)의 받은 파일로 돌아왔다.
+    expect(await screen.findByRole('dialog')).toHaveTextContent('뒤쪽.docx, 2개 중 2번째')
+    expect(screen.queryByTestId('preview-not-found')).not.toBeInTheDocument()
+  })
+
+  test('항목 조회가 500 으로 실패하면 「찾을 수 없습니다」 대신 실패 안내', async () => {
+    renderAll('/drive/m365/drives/b!t1?account=7&preview=LATE', [
+      childrenHandler(listing({ items: [FOLDER, FILE], truncated: true })).handler,
+      itemHandler({ status: 500, code: 'OTHER' }),
+    ])
+    expect(await screen.findByTestId('drive-m365-error')).toBeInTheDocument()
+    expect(screen.queryByTestId('preview-not-found')).not.toBeInTheDocument()
+  })
+
+  test('잘리지 않은 목록에 없는 id 는 항목 조회 없이 그대로 찾을 수 없음', async () => {
+    let itemCalls = 0
+    renderAll('/drive/m365/drives/b!t1?account=7&preview=NOPE', [
+      childrenHandler(listing({ items: [FOLDER, FILE], truncated: false })).handler,
+      http.get('/api/v1/drive/m365/drives/:driveId/items/:itemId', () => {
+        itemCalls++
+        return HttpResponse.json({})
+      }),
+    ])
+    expect(await screen.findByTestId('preview-not-found')).toBeInTheDocument()
+    expect(itemCalls).toBe(0)
   })
 
   test('SHAREPOINT_FORBIDDEN 이면 「볼 권한이 없습니다」', async () => {

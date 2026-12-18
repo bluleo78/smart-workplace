@@ -25,11 +25,12 @@ export function useM365Children(driveId: string, itemId: string | null, accountI
   })
 }
 
-/** 항목 하나(파일 링크 이동) — 재시도하지 않는다. */
-export function useM365Item(driveId: string, itemId: string, accountId: number | null) {
+/** 항목 하나(파일 링크 이동·잘린 목록 뒤 파일 보기) — 재시도하지 않는다. enabled=false 면 부르지 않는다. */
+export function useM365Item(driveId: string, itemId: string, accountId: number | null, enabled = true) {
   return useQuery({
     queryKey: m365DriveKeys.item(driveId, itemId, accountId),
     queryFn: () => m365DriveApi.item(driveId, itemId, accountId),
+    enabled,
     retry: false,
     staleTime: 30_000,
   })
