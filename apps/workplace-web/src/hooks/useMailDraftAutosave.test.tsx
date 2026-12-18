@@ -113,7 +113,7 @@ afterEach(() => {
 
 describe('shortSaveReason', () => {
   it('서버 문구의 첫 문장만 — 마침표는 뗀다, 비면 일반 안내', () => {
-    expect(shortSaveReason('첨부 파일을 찾을 수 없어요. 만료됐을 수 있으니 파일을 다시 올려 주세요')).toBe('첨부 파일을 찾을 수 없어요');
+    expect(shortSaveReason('첨부 파일을 찾을 수 없습니다. 만료됐을 수 있으니 파일을 다시 올려 주세요')).toBe('첨부 파일을 찾을 수 없습니다');
     expect(shortSaveReason('제목이 너무 깁니다')).toBe('제목이 너무 깁니다');
     expect(shortSaveReason('')).toBe('내용을 확인해 주세요');
   });
@@ -473,7 +473,7 @@ describe('useMailDraftAutosave', () => {
     expect(hook.result.current.status).toBe('conflict');
   });
 
-  it('저장 실패는 「저장하지 못했어요」 — 다시 시도하면 같은 내용을 다시 보낸다', async () => {
+  it('저장 실패는 「저장하지 못했습니다」 — 다시 시도하면 같은 내용을 다시 보낸다', async () => {
     const snap = { current: { payload: payload(), empty: false } };
     create.mockRejectedValueOnce(apiError(500)).mockResolvedValue({ id: 70, version: 1, updatedAt: '' });
     const { hook } = setup({ instanceId: 1 }, snap);

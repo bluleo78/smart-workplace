@@ -123,7 +123,7 @@ describe('shouldAutoInsertSignature', () => {
 
 describe('htmlToPlainText', () => {
   test('블록마다 줄을 나누고 빈 줄은 둘까지, 표 칸은 공백, 스타일 규칙은 읽지 않는다', () => {
-    expect(htmlToPlainText('<p>안녕</p><p></p><p>잘 부탁해요</p>')).toBe('안녕\n\n잘 부탁해요');
+    expect(htmlToPlainText('<p>안녕</p><p></p><p>잘 부탁합니다</p>')).toBe('안녕\n\n잘 부탁합니다');
     expect(htmlToPlainText('<style>p{color:red}</style><div><p>홍길동</p><p>팀장<br>010-1234</p></div>')).toBe('홍길동\n팀장\n010-1234');
     expect(htmlToPlainText('<table><tr><td>전화</td><td>02-1</td></tr></table>')).toBe('전화 02-1');
     expect(htmlToPlainText('<img src="x" onerror="window.__y=1">')).toBe('');
@@ -132,8 +132,8 @@ describe('htmlToPlainText', () => {
 
 describe('서명을 뺀 본문 평문(코칭 bodyText)', () => {
   test('splitSignature 의 body 를 평문으로 바꾸면 서명 글자가 없다', () => {
-    const { body, block } = splitSignature(appendSignature('<p>자료 부탁해요</p>', '<p>홍길동</p>'));
+    const { body, block } = splitSignature(appendSignature('<p>자료 부탁합니다</p>', '<p>홍길동</p>'));
     expect(block).not.toBeNull();
-    expect(htmlToPlainText(body)).toBe('자료 부탁해요');
+    expect(htmlToPlainText(body)).toBe('자료 부탁합니다');
   });
 });

@@ -93,7 +93,7 @@ public class MailDraftController {
 
   /**
    * 보내기 되돌리기(WP-1786) — 대기 중이면 풀어 임시보관 상세를 돌려준다. 이미 보내는 중이면 409 ALREADY_SENDING, 없으면 404(웹은 둘 다 「이미
-   * 보냈어요」).
+   * 보냈습니다」).
    */
   @PostMapping("/{draftId}/cancel-send")
   public MailDraftDetail cancelSend(

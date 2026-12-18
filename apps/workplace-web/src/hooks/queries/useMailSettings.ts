@@ -39,7 +39,7 @@ export function useUpdateMailSettings() {
       qc.setQueryData<MailUserSettings>(mailSettingsKey, (prev) => (prev ? { ...prev, ...body } : prev));
     },
     onError: (e) => {
-      handleApiError(e, '메일 설정을 저장하지 못했어요');
+      handleApiError(e, '메일 설정을 저장하지 못했습니다');
       void qc.invalidateQueries({ queryKey: mailSettingsKey });
     },
     onSettled: (data, err) => {

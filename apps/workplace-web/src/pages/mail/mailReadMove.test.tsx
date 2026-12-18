@@ -183,7 +183,7 @@ test('토글 실패(500 내부 문구) → 한국어 안내 토스트, 안 읽�
   const { user } = renderMail('/mail/1', { handlers: [read.handler, ...handlers] })
   await user.click(await screen.findByTestId('mail-row-toggle-read-10'))
   await waitFor(() => expect(read.calls).toHaveLength(1))
-  expect(await screen.findByText('읽음 상태를 바꾸지 못했어요')).toBeInTheDocument()
+  expect(await screen.findByText('읽음 상태를 바꾸지 못했습니다')).toBeInTheDocument()
   expect(screen.queryByText('An unexpected error occurred')).not.toBeInTheDocument()
   await waitFor(() => expect(screen.getByTestId('mail-unread-bar-10')).toBeInTheDocument())
   expect(screen.getByTestId('mail-row-toggle-read-10')).toHaveAttribute('aria-label', '읽음으로 표시')
@@ -299,7 +299,7 @@ test('검색 없이 안 읽은 수 0 → 모두 읽음 버튼 비활성', async 
   expect(screen.getByTestId('mail-mark-all-read')).toBeDisabled()
 })
 
-test('검색 중 건수 0 → 「안 읽은 메일이 없어요」 토스트만, 다이얼로그 없음', async () => {
+test('검색 중 건수 0 → 「안 읽은 메일이 없습니다」 토스트만, 다이얼로그 없음', async () => {
   const { handlers } = readStub()
   const { count } = markAll(0)
   const { user } = renderMail(`/mail/1?q=${encodeURIComponent('없는단어')}`, { handlers: [count.handler, ...handlers] })
@@ -307,7 +307,7 @@ test('검색 중 건수 0 → 「안 읽은 메일이 없어요」 토스트만,
   await user.click(screen.getByTestId('mail-mark-all-read'))
   await waitFor(() => expect(count.calls).toHaveLength(1))
   expect(count.last().url.searchParams.get('query')).toBe('없는단어')
-  expect(await screen.findByText('안 읽은 메일이 없어요')).toBeInTheDocument()
+  expect(await screen.findByText('안 읽은 메일이 없습니다')).toBeInTheDocument()
   expect(screen.queryByTestId('mail-mark-all-dialog')).not.toBeInTheDocument()
 })
 
@@ -561,7 +561,7 @@ test('일부 실패 → 실패한 메일만 돌아오고 사유를 알린다', a
   await user.click(await screen.findByTestId('mail-row-archive-10'))
   await passUndoDelay()
   await waitFor(() => expect(moves.calls).toHaveLength(1))
-  expect(await screen.findByText('메일을 옮기지 못했어요 — 메일 서버에서 메일을 찾을 수 없습니다')).toBeInTheDocument()
+  expect(await screen.findByText('메일을 옮기지 못했습니다 — 메일 서버에서 메일을 찾을 수 없습니다')).toBeInTheDocument()
   expect(await screen.findByTestId('mail-row-10')).toBeInTheDocument()
 })
 

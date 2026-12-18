@@ -54,7 +54,7 @@ test('☰ 시트의 임시보관함(개수) → 목록 → 행을 누르면 화�
   expect(server.puts.lastBody<{ bodyText: string }>()!.bodyText).toContain('쓰다 만 본문 이어서 씀')
   // 토스트·목록 갱신은 앱 타이머를 쓴다
   await page.clock.resume()
-  await expect(page.getByText('임시보관함에 저장했어요')).toBeVisible()
+  await expect(page.getByText('임시보관함에 저장했습니다')).toBeVisible()
   expect(page.url()).toBe(listUrl)
   await expect(row).toContainText('쓰다 만 본문 이어서 씀')
   await page.clock.runFor(DEBOUNCE * 2)

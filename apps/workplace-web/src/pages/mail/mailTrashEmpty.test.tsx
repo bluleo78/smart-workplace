@@ -106,7 +106,7 @@ test('줄 「메일 서버 휴지통 132통」 → 「휴지통 비우기」 →
   expect(button).toHaveTextContent(/^휴지통 비우기$/)
   await user.click(button)
   const dialog = await screen.findByTestId('mail-trash-empty-confirm')
-  expect(within(dialog).getByRole('heading')).toHaveTextContent('휴지통을 비울까요?')
+  expect(within(dialog).getByRole('heading')).toHaveTextContent('휴지통을 비우시겠습니까?')
   expect(dialog).toHaveTextContent(
     '메일 서버 휴지통의 메일 132통을 모두 완전히 삭제합니다. 앱에 보이지 않는 30일 지난 메일도 함께 지워집니다. 되돌릴 수 없습니다.',
   )

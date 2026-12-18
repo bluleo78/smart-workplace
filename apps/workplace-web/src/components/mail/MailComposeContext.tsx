@@ -321,7 +321,7 @@ export function MailComposeProvider({ children, popout = false }: { children: Re
         record.win.close();
         record.win = undefined;
         endWindowMove(record.instanceId);
-        if (!userClosed) toast('새 창을 준비하지 못해 우측 하단에 열었어요');
+        if (!userClosed) toast('새 창을 준비하지 못해 우측 하단에 열었습니다');
       }, ms);
     },
     [endWindowMove],

@@ -58,7 +58,7 @@ export function openMailComposeWindow(): Window | null {
 
 /** 팝업 차단 안내 — 새 창을 열지 못했을 때(↗·작성 방식 기본값 「새 창」·임시보관함에서 새 창으로 열기) 같은 문구로 알린다. */
 export function toastMailComposePopupBlocked(): void {
-  toast.error('팝업이 막혀 새 창으로 열지 못했어요', { description: '브라우저에서 이 사이트의 팝업을 허용해 주세요' });
+  toast.error('팝업이 막혀 새 창으로 열지 못했습니다', { description: '브라우저에서 이 사이트의 팝업을 허용해 주세요' });
 }
 
 /** 메시지 모양 확인 — 다른 postMessage(OAuth 콜백 등)와 섞이지 않게. */

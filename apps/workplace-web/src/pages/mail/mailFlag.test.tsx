@@ -85,7 +85,7 @@ test('failed flag request rolls the star back and shows an error toast', async (
   const det = detailRecorder()
   const { user } = renderMail('/mail/1?messageId=10', { handlers: [put.handler, det.handler, listHandler()] })
   await user.click(await screen.findByTestId('mail-row-star-10'))
-  expect(await screen.findByText('별표를 바꾸지 못했어요')).toBeInTheDocument()
+  expect(await screen.findByText('별표를 바꾸지 못했습니다')).toBeInTheDocument()
   expect(put.calls).toHaveLength(1)
   // 목록 행과 읽기 창 모두 이전 값으로.
   expect(screen.getByTestId('mail-row-star-10')).toHaveAttribute('aria-pressed', 'false')

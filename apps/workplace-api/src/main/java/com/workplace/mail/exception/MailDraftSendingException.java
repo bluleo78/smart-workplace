@@ -10,6 +10,6 @@ public class MailDraftSendingException extends RuntimeException {
   public static final String CODE = "DRAFT_SENDING";
 
   public MailDraftSendingException() {
-    super("보내는 중인 메일이라 고치거나 지울 수 없어요");
+    super("보내는 중인 메일이라 고치거나 지울 수 없습니다");
   }
 }

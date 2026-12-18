@@ -55,7 +55,7 @@ export function hasUnsavedDraft(status: DraftSaveStatus, inflightUnsaved = false
 }
 
 /**
- * 400 검증 오류 문구를 저장 상태 줄에 맞게 줄인다 — 첫 문장만(「첨부 파일을 찾을 수 없어요. 만료됐을 수 있으니 …」 → 「첨부 파일을 찾을 수 없어요」).
+ * 400 검증 오류 문구를 저장 상태 줄에 맞게 줄인다 — 첫 문장만(「첨부 파일을 찾을 수 없습니다. 만료됐을 수 있으니 …」 → 「첨부 파일을 찾을 수 없습니다」).
  * 문구가 없으면 일반 안내.
  */
 export function shortSaveReason(message: string): string {
@@ -111,7 +111,7 @@ interface Session {
   dirty: boolean;
   /** 저장 요청을 차례로 잇는 사슬 — 늘 성공으로 끝나는 promise(실패는 phase 로 남긴다). */
   chain: Promise<void>;
-  /** 이 세션에서 한 번이라도 저장했는가 — ✕ 로 닫을 때 「임시보관함에 저장했어요」를 띄울지. */
+  /** 이 세션에서 한 번이라도 저장했는가 — ✕ 로 닫을 때 「임시보관함에 저장했습니다」를 띄울지. */
   wrote: boolean;
   phase: SessionPhase;
   /** 보내는 중 — 자동 저장·닫을 때 저장을 멈춘다(보내면 서버가 임시저장을 지우므로 그 사이 저장이 새 임시저장을 만들지 않게). */
@@ -171,7 +171,7 @@ export interface DraftSendTicket {
   succeeded: () => void;
   /**
    * 보내지 못했다. 작성창이 그대로면 자동 저장을 다시 켜고 null(검증 오류면 그대로 둔다).
-   * 작성창이 닫혔거나 다른 작성으로 바뀌었으면 이 작성의 내용을 바로 저장하고 그 결과(promise)를 돌려준다 — 호출부가 「보내지 못해 임시보관함에 저장했어요」로 알린다.
+   * 작성창이 닫혔거나 다른 작성으로 바뀌었으면 이 작성의 내용을 바로 저장하고 그 결과(promise)를 돌려준다 — 호출부가 「보내지 못해 임시보관함에 저장했습니다」로 알린다.
    */
   failed: () => Promise<DraftFlushResult> | null;
   /**
@@ -348,7 +348,7 @@ export function useMailDraftAutosave({
       // 화면의 내용은 지금 세션일 때만 이 세션 것이다 — 보내는 중에 닫거나 바꾸는 순간의 내용도 여기서 잡아 둔다.
       const own = session.current === s;
       if (own && s.sending) s.snap = latest.current.getSnapshot();
-      // 없어진 임시저장은 저장한 것이 없는 것으로 알린다 — 닫을 때 「임시보관함에 저장했어요」를 띄우지 않는다.
+      // 없어진 임시저장은 저장한 것이 없는 것으로 알린다 — 닫을 때 「임시보관함에 저장했습니다」를 띄우지 않는다.
       // 보내는 중에 닫으면 저장하지 않고 알리지도 않는다(보내기가 결과를 알린다).
       // inflight 의 남은 변경은 flushSession 이 새 임시저장으로 돌린 뒤라 여기 오는 inflight 는 저장할 것이 없다.
       // sentElsewhere(WP-1786 리뷰 후속)는 남은 변경을 새 임시저장으로 남긴 것만 알린다 — 실패한 변경은 dirty 로 남아(다음 닫기에 다시 시도) ok 가 거짓이다.
@@ -658,7 +658,7 @@ export function useMailDraftAutosave({
       try {
         await deleteMailDraft(s.id);
       } catch (e) {
-        // 이미 없으면(다른 곳에서 보냈거나 버림) 버린 것과 같다. 그 밖의 실패는 호출부가 「버리지 못했어요」로 알린다.
+        // 이미 없으면(다른 곳에서 보냈거나 버림) 버린 것과 같다. 그 밖의 실패는 호출부가 「버리지 못했습니다」로 알린다.
         // 지우지 못했으면 세션을 다시 살린다 — 작성창이 남는 경우(새 창, WP-1535) 이어 쓴 내용이 저장되고, 닫을 때 지금 내용을 저장한다.
         // 작성창이 이미 닫혔으면(앱 안 도크) 떨어진 세션이라 아무 저장도 걸리지 않는다.
         if (!isMailDraftNotFound(e)) {

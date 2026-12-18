@@ -10,6 +10,6 @@ public class MailDraftConflictException extends RuntimeException {
   public static final String CODE = "DRAFT_CONFLICT";
 
   public MailDraftConflictException() {
-    super("다른 창에서 이 임시저장을 먼저 고쳤어요. 최신 내용을 다시 불러와 주세요");
+    super("다른 창에서 이 임시저장을 먼저 고쳤습니다. 최신 내용을 다시 불러와 주세요");
   }
 }

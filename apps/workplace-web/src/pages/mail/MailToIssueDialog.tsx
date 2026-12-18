@@ -72,7 +72,7 @@ export function MailToIssueDialog({
           ...(reporter === 'SENDER' ? { reporter: 'SENDER' as const } : {}),
         },
       })
-      toast.success(`이슈 ${issueKey} 를 만들었어요`)
+      toast.success(`이슈 ${issueKey} 를 만들었습니다`)
       onCreated(issueKey)
       onOpenChange(false)
     } catch {

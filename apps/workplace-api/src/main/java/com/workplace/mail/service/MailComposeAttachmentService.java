@@ -46,7 +46,7 @@ public class MailComposeAttachmentService {
     }
     if (file.getSize() > maxFileBytes) {
       throw new MailValidationException(
-          "파일은 하나에 " + (maxFileBytes / (1024 * 1024)) + "MB까지 첨부할 수 있어요");
+          "파일은 하나에 " + (maxFileBytes / (1024 * 1024)) + "MB까지 첨부할 수 있습니다");
     }
     StagedFileResponse staged = stagedUploadService.createFromMultipart(callerId, file);
     return new ComposeAttachmentResponse(

@@ -133,7 +133,7 @@ export async function mockDraftServer(page: Page, initial: MailDraftDetail[] = [
       const cur = drafts.get(id)
       const method = route.request().method()
       if (!cur) {
-        return route.fulfill({ status: 404, json: { status: 404, message: '임시저장을 찾을 수 없어요', errors: { code: 'DRAFT_NOT_FOUND' } } })
+        return route.fulfill({ status: 404, json: { status: 404, message: '임시저장을 찾을 수 없습니다', errors: { code: 'DRAFT_NOT_FOUND' } } })
       }
       if (method === 'GET') return route.fulfill({ json: cur.detail })
       if (method === 'DELETE') {

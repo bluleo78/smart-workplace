@@ -39,7 +39,7 @@ export interface EmailMessageSummary {
   aiNeedsReply: boolean | null;
   /** WP-186·WP-1347: 분류가 없음(시도 여부 무관) → "분류 전" 배지 */
   categoryPending: boolean;
-  /** WP-1347: 분류 재시도를 모두 소진한 최종 실패 → 「분류 전」 배지 title 만 「분류하지 못했어요」로 바뀐다. 옛 응답엔 없을 수 있다. */
+  /** WP-1347: 분류 재시도를 모두 소진한 최종 실패 → 「분류 전」 배지 title 만 「분류하지 못했습니다」로 바뀐다. 옛 응답엔 없을 수 있다. */
   categoryFailed?: boolean;
   /**
    * WP-1325: 보낸 사람이 이 워크스페이스 구성원이 아님(외부 메일) → 「외부」 태그. 목록 API 만 채우고 판정할 수 없으면 null.
@@ -366,7 +366,7 @@ export function toCategoryState(m: { aiCategory?: string | null; categoryByMe?: 
 
 /**
  * WP-1341 분류 교정 학습 결과 — 백엔드 LearnMailCategoryResponse 와 1:1.
- * CREATE(새 기억)·UPDATE(기존 기억 고침)일 때만 「AI 비서가 기억했어요」 알림을 띄운다. previousContent 는 UPDATE 의 고치기 전 문장.
+ * CREATE(새 기억)·UPDATE(기존 기억 고침)일 때만 「AI 비서가 기억했습니다」 알림을 띄운다. previousContent 는 UPDATE 의 고치기 전 문장.
  */
 export interface LearnMailCategoryResult {
   action: 'CREATE' | 'UPDATE' | 'NONE';

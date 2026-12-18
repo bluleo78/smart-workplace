@@ -11,6 +11,6 @@ public class MailDraftNotFoundException extends RuntimeException {
 
   public MailDraftNotFoundException(long id) {
     // 문구에 id 를 넣지 않는다 — 응답 message 로 그대로 나간다(WP-619 와 같은 규칙)
-    super("임시저장을 찾을 수 없어요");
+    super("임시저장을 찾을 수 없습니다");
   }
 }

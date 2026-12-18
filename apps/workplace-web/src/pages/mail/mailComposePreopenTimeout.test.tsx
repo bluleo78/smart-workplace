@@ -53,6 +53,6 @@ test('작성기가_준비되지_않으면_미리_연_창은_10초에_닫힌다',
     vi.advanceTimersByTime(100)
   })
   expect(win.close).toHaveBeenCalledTimes(1)
-  expect(toast).toHaveBeenCalledWith('새 창을 준비하지 못해 우측 하단에 열었어요')
+  expect(toast).toHaveBeenCalledWith('새 창을 준비하지 못해 우측 하단에 열었습니다')
   expect(result.current.isMovingToWindow(7)).toBe(false)
 })

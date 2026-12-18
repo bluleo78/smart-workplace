@@ -191,7 +191,7 @@ public class MailDraftService {
   @Transactional
   public MailDraftVersion update(long userId, long draftId, MailDraftSaveRequest req) {
     if (req.version() == null) {
-      throw new MailValidationException("임시저장 버전(version)이 필요해요");
+      throw new MailValidationException("임시저장 버전(version)이 필요합니다");
     }
     Fields fields = toFields(userId, req);
     MailDraftVersion saved =

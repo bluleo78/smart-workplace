@@ -95,12 +95,12 @@ describe('목록 보기 카드', () => {
     expect(put.calls).toHaveLength(0)
   })
 
-  test('저장 실패 시 「메일 설정을 저장하지 못했어요」', async () => {
+  test('저장 실패 시 「메일 설정을 저장하지 못했습니다」', async () => {
     const { user, puts } = openCards({ fail: true })
     await screen.findByRole('radiogroup', { name: '목록 보기' })
     await user.click(screen.getByTestId('mail-list-view-conversation'))
     await waitFor(() => expect(puts).toHaveLength(1))
-    expect(await screen.findByText('메일 설정을 저장하지 못했어요')).toBeInTheDocument()
+    expect(await screen.findByText('메일 설정을 저장하지 못했습니다')).toBeInTheDocument()
     await waitFor(() => expect(screen.getByTestId('mail-list-view-message')).toBeChecked())
   })
 

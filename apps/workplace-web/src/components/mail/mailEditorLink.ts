@@ -8,7 +8,7 @@ import type { Editor } from '@tiptap/react';
 
 /** 링크 주소가 허용되지 않을 때 대화상자에 보이는 안내(WP-2710) — 작성창·서명 편집기가 같은 문구를 쓴다. */
 export const LINK_URL_ERROR_MESSAGE =
-  '사용할 수 없는 주소예요. http://, https://, mailto:, tel: 로 시작하는 주소를 입력해 주세요';
+  '사용할 수 없는 주소입니다. http://, https://, mailto:, tel: 로 시작하는 주소를 입력해 주세요';
 
 /**
  * 링크 주소로 쓸 수 있는가(WP-2710) — http·https·mailto·tel 스킴(대소문자 무시)만 허용한다.

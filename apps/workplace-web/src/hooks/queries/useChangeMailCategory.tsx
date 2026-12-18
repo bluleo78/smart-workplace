@@ -35,9 +35,9 @@ interface ChangeSession {
 
 /**
  * 분류 바꾸기 훅 — 돌려주는 함수가 순서대로 한다. 이미 지금 분류를 다시 고르면 아무것도 하지 않는다(저장·알림 없음 —
- * 같은 값으로 저장하면 「바꿨어요」 알림과 학습이 헛돈다. 메뉴·시트가 각자 막지 않고 여기 한 곳에서 막는다).
+ * 같은 값으로 저장하면 「바꿨습니다」 알림과 학습이 헛돈다. 메뉴·시트가 각자 막지 않고 여기 한 곳에서 막는다).
  *  1. PUT(나에게만 적용) 2. 이 계정 목록·안 읽은 수 다시 받기 + 열린 상세는 PUT 응답으로 바로 고치기
- *  3. 「분류를 ○○(으)로 바꿨어요 [되돌리기]」 4. learnable 이면 학습 → CREATE·UPDATE 일 때만 기억 알림.
+ *  3. 「분류를 ○○(으)로 바꿨습니다 [되돌리기]」 4. learnable 이면 학습 → CREATE·UPDATE 일 때만 기억 알림.
  * [되돌리기]는 바꾸기 전의 *직접* 분류(없었으면 null = AI 분류)로 다시 저장한다 — 바꾸기 전에 보이던 AI 분류를 직접 분류로 굳히지 않게.
  * [되돌리기]는 바꾸기 전체를 되돌린다 — 학습이 기억을 남겼으면 그 기억도 되돌리고 기억 알림을 닫는다. 학습이 아직 진행 중이면
  * 응답이 오는 대로 알림 없이 되돌린다(교정을 취소했는데 그 교정에서 배운 기억만 남으면 안 된다).
@@ -61,7 +61,7 @@ export function useChangeMailCategory(accountId: number | undefined) {
       else await deleteAiMemory(memoryId)
       void qc.invalidateQueries({ queryKey: aiMemoryKeys.all })
     } catch (e) {
-      handleApiError(e, '기억을 취소하지 못했어요')
+      handleApiError(e, '기억을 취소하지 못했습니다')
     }
   }
   // 학습 — 개인 비서가 「왜 틀렸는지」를 메일 기억으로 남긴다. 기억할 것이 없으면(NONE·204) 알림 없음.
@@ -81,7 +81,7 @@ export function useChangeMailCategory(accountId: number | undefined) {
       return
     }
     void qc.invalidateQueries({ queryKey: aiMemoryKeys.all })
-    const toastId = toast(`AI 비서가 기억했어요: ${result.content}`, {
+    const toastId = toast(`AI 비서가 기억했습니다: ${result.content}`, {
       icon: <AiIcon className="size-4 text-ai-accent" aria-hidden />,
       duration: MEMORY_TOAST_MS,
       action: {
@@ -99,7 +99,7 @@ export function useChangeMailCategory(accountId: number | undefined) {
     session.undone = true
     setMailCategory(messageId, undoTo).then(
       (change) => refresh(messageId, change),
-      (e) => handleApiError(e, '분류를 되돌리지 못했어요'),
+      (e) => handleApiError(e, '분류를 되돌리지 못했습니다'),
     )
     const memory = session.memory
     if (memory) {
@@ -114,7 +114,7 @@ export function useChangeMailCategory(accountId: number | undefined) {
     try {
       change = await setMailCategory(messageId, category)
     } catch (e) {
-      handleApiError(e, '분류를 바꾸지 못했어요')
+      handleApiError(e, '분류를 바꾸지 못했습니다')
       return
     }
     refresh(messageId, change)
@@ -122,7 +122,7 @@ export function useChangeMailCategory(accountId: number | undefined) {
     // 되돌린 뒤 분류가 없으면(AI 분류도 없음) 알릴 분류 이름이 없어 알림을 띄우지 않는다 — 메뉴 글자가 「분류」로 바뀐다.
     if (change.aiCategory) {
       const undoTo = before.categoryByMe ? before.aiCategory : null
-      toast(`분류를 ${change.aiCategory}${directionParticle(change.aiCategory)} 바꿨어요`, {
+      toast(`분류를 ${change.aiCategory}${directionParticle(change.aiCategory)} 바꿨습니다`, {
         action: { label: '되돌리기', onClick: () => undo(session, messageId, undoTo) },
       })
     }

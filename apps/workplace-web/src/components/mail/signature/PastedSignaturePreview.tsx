@@ -84,7 +84,7 @@ export function PastedSignaturePreview({ html, onRepaste, onSwitchToEditor }: Pa
       <AlertDialog open={confirming} onOpenChange={setConfirming}>
         <AlertDialogContent>
           <AlertDialogHeader>
-            <AlertDialogTitle>편집기로 바꿀까요?</AlertDialogTitle>
+            <AlertDialogTitle>편집기로 바꾸시겠습니까?</AlertDialogTitle>
             <AlertDialogDescription>편집기로 바꾸면 일부 서식이 빠질 수 있습니다</AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>

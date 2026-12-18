@@ -44,6 +44,6 @@ export function useUpdateMailSignature() {
     // 진행 중인 재조회를 취소한다 — 저장 전 값으로 늦게 도착한 GET 이 저장 결과를 덮지 않게(알림 설정과 같은 이유).
     onMutate: () => qc.cancelQueries({ queryKey: mailSignatureKey }),
     onSuccess: (data) => qc.setQueryData(mailSignatureKey, data),
-    onError: (e) => handleApiError(e, '서명을 저장하지 못했어요'),
+    onError: (e) => handleApiError(e, '서명을 저장하지 못했습니다'),
   });
 }

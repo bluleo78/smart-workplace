@@ -124,7 +124,7 @@ describe('scheduleMailMove', () => {
     })
     schedule()
     lastToast().onDismiss!(fakeToast)
-    await vi.waitFor(() => expect(error).toHaveBeenCalledWith('메일을 옮기지 못했어요 — 메일 서버에서 메일을 찾을 수 없습니다'))
+    await vi.waitFor(() => expect(error).toHaveBeenCalledWith('메일을 옮기지 못했습니다 — 메일 서버에서 메일을 찾을 수 없습니다'))
     await vi.waitFor(() => expect(mailMoveHiddenSnapshot().size).toBe(0))
   })
 
@@ -142,7 +142,7 @@ describe('scheduleMailMove', () => {
     moveMessages.mockRejectedValue(internal500())
     schedule()
     lastToast().onAutoClose!(fakeToast)
-    await vi.waitFor(() => expect(error).toHaveBeenCalledWith('메일을 옮기지 못했어요'))
+    await vi.waitFor(() => expect(error).toHaveBeenCalledWith('메일을 옮기지 못했습니다'))
     // 영문 내부 문구가 두 번째 토스트로 따로 뜨지 않는다 — 안내 하나만.
     expect(error).toHaveBeenCalledTimes(1)
     expect(mailMoveHiddenSnapshot().size).toBe(0)
@@ -153,7 +153,7 @@ describe('scheduleMailMove', () => {
     moveMessages.mockRejectedValue(new AxiosError('Network Error', 'ERR_NETWORK'))
     schedule()
     lastToast().onAutoClose!(fakeToast)
-    await vi.waitFor(() => expect(error).toHaveBeenCalledWith('메일을 옮기지 못했어요. 네트워크 연결을 확인한 뒤 다시 시도하세요'))
+    await vi.waitFor(() => expect(error).toHaveBeenCalledWith('메일을 옮기지 못했습니다. 네트워크 연결을 확인한 뒤 다시 시도하세요'))
     expect(error).toHaveBeenCalledTimes(1)
     expect(mailMoveHiddenSnapshot().size).toBe(0)
   })
@@ -299,7 +299,7 @@ describe('scheduleMailMove', () => {
       move(ARCH)
       expect(mailMovePatchSnapshot().get(11)).toEqual(ARCH)
       lastToast().onAutoClose!(fakeToast)
-      await vi.waitFor(() => expect(error).toHaveBeenCalledWith('메일을 옮기지 못했어요'))
+      await vi.waitFor(() => expect(error).toHaveBeenCalledWith('메일을 옮기지 못했습니다'))
       expect(mailMovePatchSnapshot().has(11)).toBe(false)
     })
 

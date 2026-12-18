@@ -257,7 +257,7 @@ test('메일함 클릭 → folderId 로만 목록, 열 때 가져오기(older=fa
   await user.click(screen.getByTestId('mail-box-older'))
   await waitFor(() => expect(syncs.calls).toHaveLength(3))
   expect(syncs.last().url.searchParams.get('older')).toBe('true')
-  expect(await screen.findByText('이전 메일 4통을 더 가져왔어요')).toBeInTheDocument()
+  expect(await screen.findByText('이전 메일 4통을 더 가져왔습니다')).toBeInTheDocument()
 
   await user.click(screen.getByTestId('mail-unread-toggle'))
   await waitFor(() => expect(location()).toMatch(/box=6&unread=true|unread=true&box=6/))
@@ -289,7 +289,7 @@ test('더 가져오기 결과는 다른 메일함을 연 뒤에도 토스트로 
     await waitFor(() => expect(archiveSync.calls).toHaveLength(1))
 
     releaseOlder()
-    expect(await screen.findByText('이전 메일 2통을 더 가져왔어요')).toBeInTheDocument()
+    expect(await screen.findByText('이전 메일 2통을 더 가져왔습니다')).toBeInTheDocument()
   } finally {
     releaseOlder()
   }

@@ -91,7 +91,7 @@ describe('서명 카드', () => {
     await user.click(saveButton())
     await waitFor(() => expect(puts).toHaveLength(1))
     expect(puts[0].body).toEqual({ html: '<p>홍길동</p>', autoNew: true, autoReply: true, pasted: false })
-    expect(await screen.findByText('서명을 저장했어요')).toBeInTheDocument()
+    expect(await screen.findByText('서명을 저장했습니다')).toBeInTheDocument()
     await waitFor(() => expect(saveButton()).toBeDisabled())
     expect(screen.getByRole('switch', { name: '답장·전달' })).toBeChecked()
   })
@@ -136,7 +136,7 @@ describe('서명 카드', () => {
     await waitFor(() => expect(within(editor()).queryByText('홍길동')).not.toBeInTheDocument())
     await user.click(screen.getByRole('switch', { name: '답장·전달' }))
     release()
-    expect(await screen.findByText('서명을 저장했어요')).toBeInTheDocument()
+    expect(await screen.findByText('서명을 저장했습니다')).toBeInTheDocument()
     // 정리된 서버 값으로 갈아 끼우지 않는다 — 비운 편집기와 켠 스위치가 그대로이고, 저장할 것이 남아 있다.
     expect(within(editor()).queryByText('홍길동 (정리됨)')).not.toBeInTheDocument()
     expect(within(editor()).queryByText('홍길동')).not.toBeInTheDocument()
@@ -169,9 +169,9 @@ describe('서명 카드', () => {
     await within(await screen.findByTestId('mail-signature-editor')).findByText('홍길동')
     await user.click(screen.getByRole('switch', { name: '새 메일' }))
     await user.click(saveButton())
-    expect(await screen.findByText('이미지 2개를 가져오지 못해 뺐어요')).toBeInTheDocument()
-    expect(screen.getByText('서명은 저장했어요. 이미지를 복사해 서명 칸에 직접 붙여 넣으세요')).toBeInTheDocument()
-    expect(screen.queryByText('서명을 저장했어요')).not.toBeInTheDocument()
+    expect(await screen.findByText('이미지 2개를 가져오지 못해 뺐습니다')).toBeInTheDocument()
+    expect(screen.getByText('서명은 저장했습니다. 이미지를 복사해 서명 칸에 직접 붙여 넣으세요')).toBeInTheDocument()
+    expect(screen.queryByText('서명을 저장했습니다')).not.toBeInTheDocument()
   })
 
   test('저장 실패는 서버 문구로 알리고 다시 저장할 수 있다', async () => {
@@ -269,7 +269,7 @@ describe('붙여넣은 서명 「원본 그대로」', () => {
     expect(body.html).not.toMatch(/<style|<html|<!--/)
     // 링크의 원본 인라인 색이 클래스 규칙보다 앞서 남는다.
     expect(body.html).toContain('color:black;text-decoration:none')
-    expect(await screen.findByText('서명을 저장했어요')).toBeInTheDocument()
+    expect(await screen.findByText('서명을 저장했습니다')).toBeInTheDocument()
     // 저장 응답의 서명으로 미리 보기를 다시 그리고, 저장은 다시 꺼진다.
     await waitFor(() => expect(saveButton()).toBeDisabled())
     expect(screen.getByText(PREVIEW_LABEL)).toBeInTheDocument()

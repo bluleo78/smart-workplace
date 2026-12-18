@@ -25,7 +25,7 @@ interface BaseProps {
    * (스스로 수를 받아 0건이면 아무것도 그리지 않는 컴포넌트용 — {@link DeleteImpactNote}).
    */
   impact?: ReactNode;
-  /** 확인창 제목 — 기본 `${entityName} 삭제`(WP-1682: 「메일을 완전히 삭제할까요?」처럼 문장형 제목이 필요한 곳). */
+  /** 확인창 제목 — 기본 `${entityName} 삭제`(WP-1682: 「메일을 완전히 삭제하시겠습니까?」처럼 문장형 제목이 필요한 곳). */
   title?: ReactNode;
   /** 확인(파괴) 버튼 글자 — 기본 「삭제」(WP-1682: 「비우기」). */
   actionLabel?: string;

@@ -117,7 +117,7 @@ function ConversationChildren({
           <Skeleton className="h-4 w-2/3" />
         </div>
       ) : thread.isError ? (
-        <p className="border-b py-3 pr-4 pl-10 text-sm text-muted-foreground">대화를 불러오지 못했어요</p>
+        <p className="border-b py-3 pr-4 pl-10 text-sm text-muted-foreground">대화를 불러오지 못했습니다</p>
       ) : (
         // 서버 순서(최신순) 그대로 — 대표 메일 자신도 들어 있다. 선택·우클릭·hover 작업·끌기 없이 열기만 한다.
         thread.data.map((child) => (

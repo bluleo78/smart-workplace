@@ -389,7 +389,7 @@ test('인용문만 지워도 ✕ 는 임시저장(quoteRemoved)하고, 읽기 �
   await waitFor(() => expect(screen.queryByTestId('mail-compose-dock')).not.toBeInTheDocument())
   await waitFor(() => expect(drafts.calls).toHaveLength(1))
   expect(drafts.last().body).toMatchObject({ mode: 'reply', sourceMessageId: 5, quoteRemoved: true })
-  expect(await screen.findByText('임시보관함에 저장했어요')).toBeInTheDocument()
+  expect(await screen.findByText('임시보관함에 저장했습니다')).toBeInTheDocument()
 
   await user.click(screen.getByTestId('mail-reply'))
   await user.click(await screen.findByRole('button', { name: '읽기 창으로' }))
@@ -528,7 +528,7 @@ test('「읽기 창으로」에서도 ✕ 는 묻지 않고 임시저장한 뒤 
   await waitFor(() => expect(screen.queryByTestId('mail-compose-dock')).not.toBeInTheDocument())
   await waitFor(() => expect(drafts.calls).toHaveLength(1))
   expect(drafts.last().body.bodyHtml).toContain('지우면 안 되는 본문')
-  expect(await screen.findByText('임시보관함에 저장했어요')).toBeInTheDocument()
+  expect(await screen.findByText('임시보관함에 저장했습니다')).toBeInTheDocument()
 })
 
 test('AI 검토 탭 ✨ 는 선택 전엔 ai-accent, 선택되면 탭 활성색을 상속한다(§7.2 상태 색 우선)', async () => {
@@ -851,7 +851,7 @@ test('서버가 인라인 이미지 용량 초과(400)로 거부하면 그 문�
 
 // ── 초안 코칭(mail-coaching) ─────────────────────────────────────────────
 
-const coachHandler = (reply: () => Response = () => HttpResponse.json({ notes: [{ dimension: 'TONE', message: '명령조가 강해요' }], improvedBodyHtml: '<p>다듬은 개선본입니다</p>' })) =>
+const coachHandler = (reply: () => Response = () => HttpResponse.json({ notes: [{ dimension: 'TONE', message: '명령조가 강합니다' }], improvedBodyHtml: '<p>다듬은 개선본입니다</p>' })) =>
   record<{ bodyHtml: string; bodyText: string }>('post', '/api/v1/mail/draft-coaching', reply)
 
 async function openReplyForCoaching(coach = coachHandler()) {
@@ -874,7 +874,7 @@ test('AI 검토 탭 → 노트·개선본(격리 프레임) → 개선본으로 
   const { user, coach } = await openReplyForCoaching()
   await typeBody(user, '자료 빨리 보내주세요')
   await user.click(screen.getByTestId('mail-review-tab'))
-  expect(await screen.findByTestId('mail-coaching-note')).toHaveTextContent('명령조가 강해요')
+  expect(await screen.findByTestId('mail-coaching-note')).toHaveTextContent('명령조가 강합니다')
   const improved = screen.getByTestId('mail-coaching-improved')
   await waitFor(() => expect(improved.getAttribute('srcdoc')).toContain('다듬은 개선본입니다'))
   expect(improved.getAttribute('srcdoc')).toContain(SANDBOX_HEAD)

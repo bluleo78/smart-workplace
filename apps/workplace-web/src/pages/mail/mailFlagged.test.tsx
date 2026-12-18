@@ -298,7 +298,7 @@ test('unstar toast goes away when the PUT fails (the error toast still shows)', 
   })
   await user.click(await screen.findByTestId('mail-row-star-10'))
   expect(await screen.findByTestId('mail-unflag-toast')).toBeInTheDocument()
-  expect(await screen.findByText(/별표를 바꾸지 못했어요/)).toBeInTheDocument()
+  expect(await screen.findByText(/별표를 바꾸지 못했습니다/)).toBeInTheDocument()
   await waitFor(() => expect(screen.queryByTestId('mail-unflag-toast')).not.toBeInTheDocument())
   // 실패라 행은 별표 그대로 돌아온다.
   expect(await screen.findByTestId('mail-row-10')).toBeInTheDocument()
@@ -319,7 +319,7 @@ test('unstar toast goes away even when the PUT fails before the toast mounts (WP
   const { user } = renderMail('/mail/1?flagged=true', { handlers: server.handlers })
   await user.click(await screen.findByTestId('mail-row-star-10'))
   expect(await screen.findByTestId('mail-unflag-toast')).toBeInTheDocument()
-  expect(await screen.findByText(/별표를 바꾸지 못했어요/)).toBeInTheDocument()
+  expect(await screen.findByText(/별표를 바꾸지 못했습니다/)).toBeInTheDocument()
   // 토스트 유지 시간(5000ms)보다 짧게 기다린다 — 내리기가 사라졌다면 여기서 실패한다.
   await waitFor(() => expect(screen.queryByTestId('mail-unflag-toast')).not.toBeInTheDocument(), { timeout: 2000 })
   expect(await screen.findByTestId('mail-row-10')).toBeInTheDocument()

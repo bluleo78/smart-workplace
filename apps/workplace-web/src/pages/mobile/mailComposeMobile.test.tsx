@@ -126,7 +126,7 @@ test('쓴 내용이 있으면 시스템 뒤로가기는 임시저장한 뒤 닫�
   await waitFor(() => expect(api.drafts).toHaveLength(1))
   expect(api.drafts[0]).toMatchObject({ mode: 'reply', sourceMessageId: 10 })
   expect((api.drafts[0] as { bodyText: string }).bodyText).toContain('길게 쓴 답장')
-  expect(await screen.findByText('임시보관함에 저장했어요')).toBeInTheDocument()
+  expect(await screen.findByText('임시보관함에 저장했습니다')).toBeInTheDocument()
   expect(window.location.href).toBe(url)
   expect(screen.getByTestId('mail-reply')).toBeInTheDocument()
   // 다음 뒤로가기가 헛돌지 않게 표식도 남지 않는다.

@@ -317,7 +317,7 @@ test('일괄 읽음 — 하나가 실패해도 성공한 메일은 읽음으로 
   await waitFor(() => expect(screen.queryByTestId('mail-unread-bar-20')).not.toBeInTheDocument())
   await waitFor(() => expect(screen.getByTestId('mail-unread-bar-21')).toBeInTheDocument())
   expect(screen.queryByTestId('mail-unread-bar-22')).not.toBeInTheDocument()
-  expect(await screen.findAllByText('1통의 읽음 상태를 바꾸지 못했어요')).toHaveLength(1)
+  expect(await screen.findAllByText('1통의 읽음 상태를 바꾸지 못했습니다')).toHaveLength(1)
 })
 
 test('「열기」 단추에서 Ctrl·Shift 를 누른 채 Enter(키보드 click, detail 0)는 선택이 아니라 열기다', async () => {

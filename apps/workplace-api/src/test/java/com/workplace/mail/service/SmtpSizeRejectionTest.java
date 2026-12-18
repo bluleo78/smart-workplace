@@ -24,7 +24,7 @@ import org.junit.jupiter.api.Test;
 
 /**
  * SMTP 크기 초과 거절 판정(WP-574) — GreenMail 은 크기 제한 거절을 재현하지 못하므로 Angus 가 던지는 모양의 예외를 직접 만들어 본다. 맞으면 발송이
- * 502 가 아니라 400 「받는 메일 서버가 허용하는 크기를 넘었어요」로 끝난다.
+ * 502 가 아니라 400 「받는 메일 서버가 허용하는 크기를 넘었습니다」로 끝난다.
  *
  * <p>WP-1329: 연결 뒤 EHLO SIZE 확장으로 서버 한도를 읽어 보내기 전에 거절하는 사전 판정 — EHLO 만 답하는 작은 가짜 SMTP 서버로 본다.
  */
@@ -118,11 +118,11 @@ class SmtpSizeRejectionTest {
   void messages_showBothSizesInMbWithOneDecimal() {
     assertThat(SmtpMailTransport.sizeExceededMessage(25L * 1024 * 1024, 28_730_000L, true))
         .isEqualTo(
-            "메일 서버가 허용하는 크기(25.0MB)를 넘었어요(이 메일 27.4MB — 첨부는 전송 중 약 1.37배 커져요)."
+            "메일 서버가 허용하는 크기(25.0MB)를 넘었습니다(이 메일 27.4MB — 첨부는 전송 중 약 1.37배 커집니다)."
                 + " 첨부를 줄이거나 나눠서 보내 주세요");
     // 한도는 내림·메일은 올림 — 1바이트 넘어도 두 수가 같아 보이지 않는다. 첨부가 없으면 배율 안내를 빼다.
     assertThat(SmtpMailTransport.sizeExceededMessage(10_000_000L, 10_000_001L, false))
-        .isEqualTo("메일 서버가 허용하는 크기(9.5MB)를 넘었어요(이 메일 9.6MB). 첨부를 줄이거나 나눠서 보내 주세요");
+        .isEqualTo("메일 서버가 허용하는 크기(9.5MB)를 넘었습니다(이 메일 9.6MB). 첨부를 줄이거나 나눠서 보내 주세요");
     // 552 거절 — 잰 크기가 있으면 함께, 없으면 기존 문구
     assertThat(SmtpMailTransport.sizeRejectedMessage(28_730_000L, true)).contains("이 메일 27.4MB");
     assertThat(SmtpMailTransport.sizeRejectedMessage(-1, true))
@@ -146,7 +146,7 @@ class SmtpSizeRejectionTest {
       try {
         assertThatThrownBy(() -> SmtpMailTransport.requireWithinServerSize(t, message(5000)))
             .isInstanceOf(MailValidationException.class)
-            .hasMessageContaining("메일 서버가 허용하는 크기(0.0MB)를 넘었어요(이 메일 ");
+            .hasMessageContaining("메일 서버가 허용하는 크기(0.0MB)를 넘었습니다(이 메일 ");
       } finally {
         t.close();
       }

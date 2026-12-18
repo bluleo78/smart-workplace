@@ -282,7 +282,7 @@ describe('MailComposer 링크 삽입 오류', () => {
     await user.paste('javascript:alert(1)')
     await user.click(screen.getByTestId('link-url-confirm'))
     expect(screen.getByTestId('link-url-dialog')).toBeInTheDocument()
-    expect(screen.getByTestId('link-url-error')).toHaveTextContent('사용할 수 없는 주소예요')
+    expect(screen.getByTestId('link-url-error')).toHaveTextContent('사용할 수 없는 주소입니다')
     expect(input).toHaveAttribute('aria-invalid', 'true')
     await user.clear(input)
     expect(screen.queryByTestId('link-url-error')).toBeNull()

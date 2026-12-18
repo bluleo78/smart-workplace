@@ -104,7 +104,7 @@ function draftServer(initial: MailDraftDetail[] = [], previews: Record<number, s
     const text = await request.clone().text()
     return { url: new URL(request.url), body: text ? JSON.parse(text) : null }
   }
-  const notFound = () => HttpResponse.json({ status: 404, message: '임시저장을 찾을 수 없어요', errors: { code: 'DRAFT_NOT_FOUND' } }, { status: 404 })
+  const notFound = () => HttpResponse.json({ status: 404, message: '임시저장을 찾을 수 없습니다', errors: { code: 'DRAFT_NOT_FOUND' } }, { status: 404 })
 
   const handlers = [
     http.get('/api/v1/mail/drafts/count', async ({ request }) => {
@@ -149,7 +149,7 @@ function draftServer(initial: MailDraftDetail[] = [], previews: Record<number, s
       const cur = drafts.get(id)
       if (!cur) return notFound()
       if (c.body.version !== cur.detail.version) {
-        return HttpResponse.json({ status: 409, message: '다른 창에서 이 임시저장을 먼저 고쳤어요', errors: { code: 'DRAFT_CONFLICT' } }, { status: 409 })
+        return HttpResponse.json({ status: 409, message: '다른 창에서 이 임시저장을 먼저 고쳤습니다', errors: { code: 'DRAFT_CONFLICT' } }, { status: 409 })
       }
       const next = apply(id, cur.detail.version + 1, c.body, cur.detail)
       drafts.set(id, { detail: next, preview: preview(c.body.bodyText) })
@@ -262,7 +262,7 @@ test('빈 새 메일은 저장하지 않고 ✕ 로 조용히 닫힌다', async 
   await waitFor(() => expect(screen.queryByTestId('mail-compose-dock')).not.toBeInTheDocument())
   await tick(DEBOUNCE)
   expect(server.posts).toHaveLength(0)
-  expect(screen.queryByText('임시보관함에 저장했어요')).not.toBeInTheDocument()
+  expect(screen.queryByText('임시보관함에 저장했습니다')).not.toBeInTheDocument()
 })
 
 // 올리는 중 첨부는 id 가 없어 싣지 않고, 올라가면 그 id 로 다시 저장한다.
@@ -287,7 +287,7 @@ test('올리는 중인 첨부는 저장에 싣지 않고, 다 올라가면 그 i
 })
 
 // ✕ 는 디바운스를 기다리지 않고 바로 저장 → 닫기 → 토스트·개수, 닫은 뒤엔 더 저장하지 않는다.
-test('✕ 는 디바운스를 기다리지 않고 바로 저장한 뒤 닫고 「임시보관함에 저장했어요」', async () => {
+test('✕ 는 디바운스를 기다리지 않고 바로 저장한 뒤 닫고 「임시보관함에 저장했습니다」', async () => {
   const server = draftServer()
   const view = renderDrafts(server, '/mail/1')
   await openNew(view)
@@ -296,7 +296,7 @@ test('✕ 는 디바운스를 기다리지 않고 바로 저장한 뒤 닫고 �
   await waitFor(() => expect(screen.queryByTestId('mail-compose-dock')).not.toBeInTheDocument())
   await waitFor(() => expect(server.posts).toHaveLength(1))
   expect(server.posts[0].body).toMatchObject({ subject: '바로 닫기' })
-  expect(await screen.findByText('임시보관함에 저장했어요')).toBeInTheDocument()
+  expect(await screen.findByText('임시보관함에 저장했습니다')).toBeInTheDocument()
   await waitFor(() => expect(screen.getByTestId('mail-count-drafts')).toHaveTextContent('1'))
   await tick(DEBOUNCE * 2)
   expect(saves(server)).toBe(1)
@@ -436,8 +436,8 @@ test('없어진 임시저장(404) 상태에서 ✕ 는 저장하지 않고 토�
   await waitFor(() => expect(screen.queryByTestId('mail-compose-dock')).not.toBeInTheDocument())
   await tick(DEBOUNCE)
   expect([server.posts.length, server.puts.length]).toEqual([0, 1])
-  expect(screen.queryByText('임시보관함에 저장했어요')).not.toBeInTheDocument()
-  expect(screen.queryByText('임시저장하지 못했어요')).not.toBeInTheDocument()
+  expect(screen.queryByText('임시보관함에 저장했습니다')).not.toBeInTheDocument()
+  expect(screen.queryByText('임시저장하지 못했습니다')).not.toBeInTheDocument()
 })
 
 // 임시보관함 — 사이드바 개수·링크(주소·aria-current)·목록 조회 accountId·행(표식·받는 사람·제목·미리보기·첨부 수),
@@ -566,7 +566,7 @@ test('다시 연 임시저장은 고치기 전에는 저장하지 않는다 — 
   expect(await screen.findByTestId('mail-compose-quote')).toBeInTheDocument()
   await tick(DEBOUNCE * 3)
   expect(saves(server)).toBe(0)
-  expect(screen.queryByText('임시보관함에 저장했어요')).not.toBeInTheDocument()
+  expect(screen.queryByText('임시보관함에 저장했습니다')).not.toBeInTheDocument()
 })
 
 // 쓰던 작성이 열린 채 다른 임시저장을 열면 쓰던 것을 먼저 저장하고 알린다.
@@ -579,7 +579,7 @@ test('열린 작성을 두고 다른 임시저장을 열면 쓰던 것을 먼저
   await waitFor(() => expect(server.posts).toHaveLength(1))
   expect(server.posts[0].body).toMatchObject({ subject: '쓰던 새 메일' })
   await waitFor(() => expect(subject()).toHaveValue('보관된 메일'))
-  expect(await screen.findByText('임시보관함에 저장했어요')).toBeInTheDocument()
+  expect(await screen.findByText('임시보관함에 저장했습니다')).toBeInTheDocument()
 })
 
 // 이미 열린 임시저장을 다시 누르면 서버에서 다시 받지 않고 최소화만 풀어 쓰던 내용을 그대로 둔다.
@@ -703,7 +703,7 @@ test('행 휴지통 단추를 같은 틱에 두 번 눌러도 DELETE 는 1건이
   await waitFor(() => expect(screen.queryByTestId('mail-draft-row-7')).not.toBeInTheDocument())
   await tick(DEBOUNCE)
   expect(server.deletes).toHaveLength(1)
-  expect(screen.queryByText('임시저장을 지우지 못했어요')).not.toBeInTheDocument()
+  expect(screen.queryByText('임시저장을 지우지 못했습니다')).not.toBeInTheDocument()
 })
 
 // 여러 행을 잇달아 지울 때 — mutate 콜백은 마지막 호출만 불려, 먼저 지운 행이 실패하면 영영 막혀 다시 지울 수 없던 문제(코드 리뷰 지적).
@@ -724,7 +724,7 @@ test('두 행을 잇달아 지우다 먼저 지운 행이 실패하면 그 행 �
   await view.user.click(screen.getByTestId('mail-draft-trash-8'))
   await waitFor(() => expect(screen.queryByTestId('mail-draft-row-8')).not.toBeInTheDocument())
   release()
-  expect(await screen.findByText('임시저장을 지우지 못했어요')).toBeInTheDocument()
+  expect(await screen.findByText('임시저장을 지우지 못했습니다')).toBeInTheDocument()
   await waitFor(() => expect(screen.getByTestId('mail-draft-trash-7')).toBeEnabled())
   await view.user.click(screen.getByTestId('mail-draft-trash-7'))
   await waitFor(() => expect(server.deletes.filter((c) => c.url.pathname.endsWith('/7'))).toHaveLength(2))
@@ -771,7 +771,7 @@ test('목록에서 지우기가 실패하면 작성창과 아직 저장하지 �
   await view.user.click(screen.getByTestId('mail-draft-menu-7'))
   await view.user.click(await screen.findByTestId('mail-draft-delete-7'))
   await waitFor(() => expect(server.deletes).toHaveLength(1))
-  expect(await screen.findByText('임시저장을 지우지 못했어요')).toBeInTheDocument()
+  expect(await screen.findByText('임시저장을 지우지 못했습니다')).toBeInTheDocument()
   expect(screen.getByTestId('mail-compose-dock')).toBeInTheDocument()
   expect(subject()).toHaveValue('고치던 중')
   await tick(DEBOUNCE)
@@ -780,8 +780,8 @@ test('목록에서 지우기가 실패하면 작성창과 아직 저장하지 �
   expect(server.drafts.has(7)).toBe(true)
 })
 
-// 닫은 뒤 저장 실패 → 「임시저장하지 못했어요 · 다시 열기」, 다시 연 작성창은 저장 안 된 상태라 같은 id·같은 version 으로 다시 저장한다.
-test('닫은 뒤 저장이 실패하면 「임시저장하지 못했어요 · 다시 열기」 — 다시 연 작성창은 고치지 않아도 같은 임시저장에 받은 version 으로 다시 저장한다', async () => {
+// 닫은 뒤 저장 실패 → 「임시저장하지 못했습니다 · 다시 열기」, 다시 연 작성창은 저장 안 된 상태라 같은 id·같은 version 으로 다시 저장한다.
+test('닫은 뒤 저장이 실패하면 「임시저장하지 못했습니다 · 다시 열기」 — 다시 연 작성창은 고치지 않아도 같은 임시저장에 받은 version 으로 다시 저장한다', async () => {
   const server = draftServer([draftDetail({ id: 7, subject: '이어 쓸 메일', version: 1 })])
   server.override.put = (_c, n) => (n === 1 ? HttpResponse.json({ status: 500, message: 'boom' }, { status: 500 }) : undefined)
   const view = renderDrafts(server)
@@ -791,7 +791,7 @@ test('닫은 뒤 저장이 실패하면 「임시저장하지 못했어요 · �
   await view.user.click(screen.getByTestId('mail-compose-close'))
   await waitFor(() => expect(screen.queryByTestId('mail-compose-dock')).not.toBeInTheDocument())
   await waitFor(() => expect(server.puts).toHaveLength(1))
-  expect(await screen.findByText('임시저장하지 못했어요')).toBeInTheDocument()
+  expect(await screen.findByText('임시저장하지 못했습니다')).toBeInTheDocument()
 
   await view.user.click(screen.getByRole('button', { name: '다시 열기' }))
   await waitFor(() => expect(subject()).toHaveValue('이어 쓸 메일 (닫기 전)'))
@@ -818,19 +818,19 @@ test('새 메일 저장이 닫을 때 실패해 「다시 열기」로 열면 �
   await view.user.click(screen.getByTestId('mail-compose-close'))
   await waitFor(() => expect(server.posts).toHaveLength(2))
   expect(server.posts[1].body).toMatchObject({ subject: '새로 쓴 메일' })
-  expect(await screen.findByText('임시보관함에 저장했어요')).toBeInTheDocument()
+  expect(await screen.findByText('임시보관함에 저장했습니다')).toBeInTheDocument()
   expect(server.drafts.size).toBe(1)
 })
 
-// 작성창 🗑 의 DELETE 실패 — 「버리지 못했어요」, 되돌리기 없음, 행은 남는다.
-test('작성창 🗑 의 DELETE 가 실패하면 「되돌리기」 대신 「버리지 못했어요」를 알리고 임시저장을 그대로 둔다', async () => {
+// 작성창 🗑 의 DELETE 실패 — 「버리지 못했습니다」, 되돌리기 없음, 행은 남는다.
+test('작성창 🗑 의 DELETE 가 실패하면 「되돌리기」 대신 「버리지 못했습니다」를 알리고 임시저장을 그대로 둔다', async () => {
   const server = draftServer([draftDetail({ id: 7, subject: '못 버릴 메일' })])
   server.override.del = () => HttpResponse.json({ status: 500, message: 'boom' }, { status: 500 })
   const view = renderDrafts(server)
   await openRow(view, 7)
   await view.user.click(screen.getByTestId('mail-compose-discard'))
   await waitFor(() => expect(server.deletes).toHaveLength(1))
-  expect(await screen.findByText('임시저장을 버리지 못했어요')).toBeInTheDocument()
+  expect(await screen.findByText('임시저장을 버리지 못했습니다')).toBeInTheDocument()
   expect(screen.queryByRole('button', { name: '되돌리기' })).not.toBeInTheDocument()
   expect(screen.getByTestId('mail-draft-row-7')).toBeInTheDocument()
   expect(server.posts).toHaveLength(0)
@@ -862,7 +862,7 @@ test('보내기를 두 번 눌러도 한 번만 나간다 — 진행 중인 임�
   expect(server.sends[0].body).toMatchObject({ subject: '보낼 메일 (고침)', draftId: 7 })
 })
 
-const sendFail = () => HttpResponse.json({ status: 502, message: '메일 서버에 보내지 못했어요' }, { status: 502 })
+const sendFail = () => HttpResponse.json({ status: 502, message: '메일 서버에 보내지 못했습니다' }, { status: 502 })
 
 // 보내는 동안엔 자동 저장을 멈추고, 실패하면 다시 켜 같은 임시저장에 PUT 한다.
 test('보내는 동안 고친 내용은 저장하지 않다가, 보내기가 실패하면 자동 저장을 다시 켜 같은 임시저장에 저장한다', async () => {
@@ -882,7 +882,7 @@ test('보내는 동안 고친 내용은 저장하지 않다가, 보내기가 실
   expect(saves(server)).toBe(0)
 
   sending.release()
-  expect(await screen.findByText('메일 서버에 보내지 못했어요')).toBeInTheDocument()
+  expect(await screen.findByText('메일 서버에 보내지 못했습니다')).toBeInTheDocument()
   expect(screen.getByTestId('mail-compose-dock')).toBeInTheDocument()
   await tick(DEBOUNCE)
   await waitFor(() => expect(server.puts).toHaveLength(1))
@@ -891,7 +891,7 @@ test('보내는 동안 고친 내용은 저장하지 않다가, 보내기가 실
 })
 
 // 보내는 동안 ✕ 로 닫은 뒤 실패 — 그 작성의 내용으로 같은 임시저장에 저장하고 「다시 열기」로 연다.
-test('보내는 동안 ✕ 로 닫은 뒤 보내기가 실패하면 그 작성의 내용으로 임시저장하고 「보내지 못해 임시보관함에 저장했어요 · 다시 열기」', async () => {
+test('보내는 동안 ✕ 로 닫은 뒤 보내기가 실패하면 그 작성의 내용으로 임시저장하고 「보내지 못해 임시보관함에 저장했습니다 · 다시 열기」', async () => {
   const server = draftServer([draftDetail({ id: 7, subject: '보낼 메일', to: ['rcpt@test.local'] })])
   const sending = gate()
   server.override.send = async () => {
@@ -913,8 +913,8 @@ test('보내는 동안 ✕ 로 닫은 뒤 보내기가 실패하면 그 작성�
   await waitFor(() => expect(server.puts).toHaveLength(1))
   expect(server.puts[0].url.pathname).toBe('/api/v1/mail/drafts/7')
   expect(server.puts[0].body).toMatchObject({ accountId: 1, subject: '보낼 메일 (고침)', version: 1 })
-  expect(await screen.findByText('보내지 못해 임시보관함에 저장했어요')).toBeInTheDocument()
-  expect(screen.getByText('메일 서버에 보내지 못했어요')).toBeInTheDocument()
+  expect(await screen.findByText('보내지 못해 임시보관함에 저장했습니다')).toBeInTheDocument()
+  expect(screen.getByText('메일 서버에 보내지 못했습니다')).toBeInTheDocument()
   expect(server.posts).toHaveLength(0)
 
   await view.user.click(screen.getByRole('button', { name: '다시 열기' }))
@@ -943,7 +943,7 @@ test('보내는 동안 다른 작성으로 바꾼 뒤 실패하면 앞 작성의
   expect(server.puts[0].url.pathname).toBe('/api/v1/mail/drafts/7')
   expect(server.puts[0].body).toMatchObject({ subject: '앞 메일', version: 1 })
   expect(server.posts).toHaveLength(0)
-  expect(await screen.findByText('보내지 못해 임시보관함에 저장했어요')).toBeInTheDocument()
+  expect(await screen.findByText('보내지 못해 임시보관함에 저장했습니다')).toBeInTheDocument()
   expect(subject()).toHaveValue('새로 쓰는 메일')
 })
 
@@ -980,7 +980,7 @@ test('충돌 「다시 불러오기」가 실패하면 충돌 상태를 두고, 
   // 5xx 영문 내부 문구 — 화면엔 호출 측 한국어 안내(useMailDrafts 의 불러오기 실패 fallback)가 보이고 영문은 보이지 않는다(WP-1879)
   server.override.get = () => HttpResponse.json({ status: 500, message: 'An unexpected error occurred' }, { status: 500 })
   await view.user.click(screen.getByTestId('mail-compose-save-reload'))
-  expect(await screen.findByText('임시저장을 불러오지 못했어요')).toBeInTheDocument()
+  expect(await screen.findByText('임시저장을 불러오지 못했습니다')).toBeInTheDocument()
   expect(screen.queryByText('An unexpected error occurred')).not.toBeInTheDocument()
   expect(status()).toHaveAttribute('data-status', 'conflict')
   expect(subject()).toHaveValue('여기서 고친 제목')
@@ -989,7 +989,7 @@ test('충돌 「다시 불러오기」가 실패하면 충돌 상태를 두고, 
   await waitFor(() => expect(server.posts).toHaveLength(1))
   expect(server.posts[0].body).toMatchObject({ subject: '여기서 고친 제목' })
   expect(server.drafts.get(7)!.detail.subject).toBe('다른 탭 제목')
-  expect(await screen.findByText('임시보관함에 저장했어요')).toBeInTheDocument()
+  expect(await screen.findByText('임시보관함에 저장했습니다')).toBeInTheDocument()
 })
 
 // 제목 500자 상한, 400 검증 오류 — 원인을 짧게(title 에 전체) 보이고 다시 시도 없이, 같은 내용은 다시 보내지 않고 고치면 저장한다.
@@ -1263,14 +1263,14 @@ test('기본값_새_창에서_지워진_임시저장을_열면_빈_창을_닫고
   const win = fakeWindow()
   const open = vi.spyOn(window, 'open').mockReturnValue(win as unknown as Window)
   const server = draftServer([draftDetail({ id: 7, subject: '지워질 메일', version: 1 })])
-  server.override.get = () => HttpResponse.json({ status: 404, message: '임시저장을 찾을 수 없어요', errors: { code: 'DRAFT_NOT_FOUND' } }, { status: 404 })
+  server.override.get = () => HttpResponse.json({ status: 404, message: '임시저장을 찾을 수 없습니다', errors: { code: 'DRAFT_NOT_FOUND' } }, { status: 404 })
   const view = renderDrafts(server, '/mail/1?folder=drafts', [composeSettingsHandler('WINDOW')])
   await waitFor(() => expect(view.queryClient.getQueryData(mailSettingsKey)).toMatchObject({ composeMode: 'WINDOW' }))
 
   await view.user.click(await screen.findByTestId('mail-draft-row-7'))
   await waitFor(() => expect(win.close).toHaveBeenCalledTimes(1))
   // 메인 창에서 서버가 준 사유로 알린다(새 창 안에서 실패하지 않는다).
-  expect(await screen.findByText('임시저장을 찾을 수 없어요')).toBeInTheDocument()
+  expect(await screen.findByText('임시저장을 찾을 수 없습니다')).toBeInTheDocument()
   expect(win.location.href).toBe('')
   // 그 창은 기억되지 않는다 — 같은 행을 다시 눌러도 focus 하지 않고 새로 연다.
   await view.user.click(screen.getByTestId('mail-draft-row-7'))
@@ -1320,7 +1320,7 @@ test('기본값_새_창_조회_중에_같은_행을_다시_누르면_안내_없�
   expect(open).toHaveBeenCalledTimes(1)
   expect(win.focus).toHaveBeenCalled()
   // 조회가 끝나기 전에는 아직 쓰는 중이 아니다 — 거짓 안내를 띄우지 않는다.
-  expect(screen.queryByText('이 메일은 새 창에서 쓰는 중이에요')).not.toBeInTheDocument()
+  expect(screen.queryByText('이 메일은 새 창에서 쓰는 중입니다')).not.toBeInTheDocument()
   held.release()
   await waitFor(() => expect(win.location.href).toBe(`/mail/compose?draftId=7&opener=${MAIL_COMPOSE_WINDOW_ID}`))
   forgetMailComposePopout(7)
@@ -1330,7 +1330,7 @@ test('기본값_새_창_조회가_404_면_다시_누를_때_쓰는_중이라고_
   const win = fakeWindow()
   const open = vi.spyOn(window, 'open').mockReturnValue(win as unknown as Window)
   const server = draftServer([draftDetail({ id: 7, subject: '지워질 메일', version: 1 })])
-  server.override.get = () => HttpResponse.json({ status: 404, message: '임시저장을 찾을 수 없어요', errors: { code: 'DRAFT_NOT_FOUND' } }, { status: 404 })
+  server.override.get = () => HttpResponse.json({ status: 404, message: '임시저장을 찾을 수 없습니다', errors: { code: 'DRAFT_NOT_FOUND' } }, { status: 404 })
   const view = renderDrafts(server, '/mail/1?folder=drafts', [composeSettingsHandler('WINDOW')])
   await waitFor(() => expect(view.queryClient.getQueryData(mailSettingsKey)).toMatchObject({ composeMode: 'WINDOW' }))
 
@@ -1338,7 +1338,7 @@ test('기본값_새_창_조회가_404_면_다시_누를_때_쓰는_중이라고_
   await waitFor(() => expect(win.close).toHaveBeenCalledTimes(1))
   await view.user.click(screen.getByTestId('mail-draft-row-7'))
   await waitFor(() => expect(open).toHaveBeenCalledTimes(2))
-  expect(screen.queryByText('이 메일은 새 창에서 쓰는 중이에요')).not.toBeInTheDocument()
+  expect(screen.queryByText('이 메일은 새 창에서 쓰는 중입니다')).not.toBeInTheDocument()
 })
 
 test('기본값_새_창_조회가_성공하면_그_뒤_다시_누를_때는_그_창을_앞으로', async () => {
@@ -1352,7 +1352,7 @@ test('기본값_새_창_조회가_성공하면_그_뒤_다시_누를_때는_그_
   await waitFor(() => expect(win.location.href).toBe(`/mail/compose?draftId=7&opener=${MAIL_COMPOSE_WINDOW_ID}`))
   await view.user.click(screen.getByTestId('mail-draft-row-7'))
   expect(open).toHaveBeenCalledTimes(1)
-  expect(await screen.findByText('이 메일은 새 창에서 쓰는 중이에요')).toBeInTheDocument()
+  expect(await screen.findByText('이 메일은 새 창에서 쓰는 중입니다')).toBeInTheDocument()
   forgetMailComposePopout(7)
 })
 
@@ -1415,7 +1415,7 @@ test('기본값_WINDOW_인데_팝업이_막히면_임시보관함_행은_우측_
 
   await openRow(view, 7)
   await waitFor(() => expect(subject()).toHaveValue('막혀서 안에서 쓸 메일'))
-  expect(await screen.findByText('팝업이 막혀 새 창으로 열지 못했어요')).toBeInTheDocument()
+  expect(await screen.findByText('팝업이 막혀 새 창으로 열지 못했습니다')).toBeInTheDocument()
   expect(screen.getByText('브라우저에서 이 사이트의 팝업을 허용해 주세요')).toBeInTheDocument()
   // 막힌 뒤 다시 창을 열려 하지 않고 우측 하단에 보인다(감추지 않는다).
   expect(open).toHaveBeenCalledTimes(1)
@@ -1466,7 +1466,7 @@ test('새_창으로_옮기는_중인_임시저장을_다시_누르면_안내한�
 
   // 감춰진 작성창을 올리는 대신 열고 있다고 안내한다.
   await view.user.click(await screen.findByTestId('mail-draft-row-7'))
-  expect(await screen.findByText('새 창을 여는 중이에요')).toBeInTheDocument()
+  expect(await screen.findByText('새 창을 여는 중입니다')).toBeInTheDocument()
   expect(win.focus).not.toHaveBeenCalled()
   held.release()
   await waitFor(() => expect(win.location.href).toContain('draftId=7'))
@@ -1496,7 +1496,7 @@ test('조회_중_빈_창을_닫고_다시_누르면_새_창을_연다', async ()
   expect(first.focus).not.toHaveBeenCalled()
   held.release()
   await waitFor(() => expect(second.location.href).toBe(`/mail/compose?draftId=7&opener=${MAIL_COMPOSE_WINDOW_ID}`))
-  expect(screen.queryByText('이 메일은 새 창에서 쓰는 중이에요')).not.toBeInTheDocument()
+  expect(screen.queryByText('이 메일은 새 창에서 쓰는 중입니다')).not.toBeInTheDocument()
   expect(first.location.href).toBe('')
   forgetMailComposePopout(7)
 })
@@ -1569,7 +1569,7 @@ test('빈_창을_닫고_다시_누른_뒤_첫_조회가_실패해도_오류를_�
   held.release()
   await waitFor(() => expect(second.location.href).toBe(`/mail/compose?draftId=7&opener=${MAIL_COMPOSE_WINDOW_ID}`))
   // 그만둔 첫 창의 늦은 실패는 알리지 않고, 두 번째 창은 그대로 둔다.
-  expect(screen.queryByText('임시저장을 불러오지 못했어요')).not.toBeInTheDocument()
+  expect(screen.queryByText('임시저장을 불러오지 못했습니다')).not.toBeInTheDocument()
   expect(second.close).not.toHaveBeenCalled()
   forgetMailComposePopout(7)
 })
@@ -1635,10 +1635,10 @@ test('다른 곳에서 보내는 중이라 자동 저장이 409 DRAFT_SENDING �
   await waitFor(() => expect(server.posts).toHaveLength(1))
   expect(server.posts[0].body.subject).toBe('또 고침')
   expect(server.puts).toHaveLength(1)
-  expect(await screen.findByText('임시보관함에 저장했어요')).toBeInTheDocument()
+  expect(await screen.findByText('임시보관함에 저장했습니다')).toBeInTheDocument()
 })
 
-test('보내기가 409 DRAFT_SENDING 이면 「보내지 못해 임시보관함에 저장했어요」 대신 「이미 보내는 중」을 알리고 다시 저장하지 않는다', async () => {
+test('보내기가 409 DRAFT_SENDING 이면 「보내지 못해 임시보관함에 저장했습니다」 대신 「이미 보내는 중」을 알리고 다시 저장하지 않는다', async () => {
   const server = draftServer([draftDetail({ id: 7, subject: '이미 나가는 메일', to: ['rcpt@test.local'] })])
   const sending = gate()
   server.override.send = async () => {
@@ -1659,7 +1659,7 @@ test('보내기가 409 DRAFT_SENDING 이면 「보내지 못해 임시보관함�
   sending.release()
   expect(await screen.findByText('이 메일은 이미 보내는 중입니다')).toBeInTheDocument()
   await tick(DEBOUNCE * 2)
-  expect(screen.queryByText('보내지 못해 임시보관함에 저장했어요')).not.toBeInTheDocument()
+  expect(screen.queryByText('보내지 못해 임시보관함에 저장했습니다')).not.toBeInTheDocument()
   expect(server.puts).toHaveLength(0)
   expect(server.posts).toHaveLength(0)
 })
@@ -1856,18 +1856,18 @@ test('inflight 확인이 404 면 작성창이 닫히고 「이 메일은 다른 
   // 다른 창이 보냈고 행이 지워졌다 — 다시 확인이 404
   server.drafts.delete(7)
   await tick(DRAFT_INFLIGHT_RECHECK_MS)
-  // WP-1786 리뷰 후속 — 안내와 저장 결과를 한 토스트로(새 창과 같은 덧붙임). 「임시보관함에 저장했어요」를 따로 띄우지 않는다.
+  // WP-1786 리뷰 후속 — 안내와 저장 결과를 한 토스트로(새 창과 같은 덧붙임). 「임시보관함에 저장했습니다」를 따로 띄우지 않는다.
   expect(await screen.findByText('이 메일은 다른 곳에서 보냈거나 지웠습니다')).toBeInTheDocument()
   expect(await screen.findByText('쓰던 변경은 새 임시저장으로 남겼습니다')).toBeInTheDocument()
-  expect(screen.queryByText('임시보관함에 저장했어요')).not.toBeInTheDocument()
+  expect(screen.queryByText('임시보관함에 저장했습니다')).not.toBeInTheDocument()
   await waitFor(() => expect(screen.queryByTestId('mail-compose-dock')).not.toBeInTheDocument())
   await waitFor(() => expect(server.posts).toHaveLength(1))
   expect(server.posts[0].body.subject).toBe('두 탭 메일 (고침)')
 })
 
 // WP-1786 리뷰 후속 — 보내기가 풀려 다시 불러오는 사이 그 행이 다른 곳에서 보내지고 지워졌다(404). 충돌 상태로 남으면 id 없이 보내기가 켜져
-// 같은 메일이 두 번 나간다 — inflight 404 와 같이 닫고 알린다(「불러오지 못했어요」 토스트는 띄우지 않는다).
-test('보내기가 풀려 다시 불러오기 받기가 404 면 작성창이 닫히고 「다른 곳에서 보냈거나 지웠어요」 — 두 번째 보내기 POST 는 없다', async () => {
+// 같은 메일이 두 번 나간다 — inflight 404 와 같이 닫고 알린다(「불러오지 못했습니다」 토스트는 띄우지 않는다).
+test('보내기가 풀려 다시 불러오기 받기가 404 면 작성창이 닫히고 「다른 곳에서 보냈거나 지웠습니다」 — 두 번째 보내기 POST 는 없다', async () => {
   const server = await openPausedBySend('멈출 메일')
   const sendsBefore = server.sends.length
   // 다시 확인(첫 GET)은 풀림, 곧이은 다시 불러오기 GET 은 그 사이 보내고 지워져 404 다.
@@ -1878,7 +1878,7 @@ test('보내기가 풀려 다시 불러오기 받기가 404 면 작성창이 닫
   await tick(DRAFT_INFLIGHT_RECHECK_MS)
   expect(await screen.findByText('이 메일은 다른 곳에서 보냈거나 지웠습니다')).toBeInTheDocument()
   await waitFor(() => expect(screen.queryByTestId('mail-compose-dock')).not.toBeInTheDocument())
-  expect(screen.queryByText('임시저장을 불러오지 못했어요')).not.toBeInTheDocument()
+  expect(screen.queryByText('임시저장을 불러오지 못했습니다')).not.toBeInTheDocument()
   expect(server.sends).toHaveLength(sendsBefore)
   // 바뀐 것이 없던 작성이라 새 임시저장도 만들지 않는다
   expect(server.posts).toHaveLength(0)
@@ -1904,7 +1904,7 @@ test('inflight 확인이 404 이고 저장 못 한 변경이 없으면 닫히기
   await waitFor(() => expect(screen.queryByTestId('mail-compose-dock')).not.toBeInTheDocument())
   await waitFor(() => expect(server.lists.length).toBeGreaterThan(lists))
   expect(server.posts).toHaveLength(0)
-  expect(screen.queryByText('임시보관함에 저장했어요')).not.toBeInTheDocument()
+  expect(screen.queryByText('임시보관함에 저장했습니다')).not.toBeInTheDocument()
   // 저장한 변경이 없으면 덧붙임도 없다
   expect(screen.queryByText('쓰던 변경은 새 임시저장으로 남겼습니다')).not.toBeInTheDocument()
 })

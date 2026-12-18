@@ -185,7 +185,7 @@ function MailComposeWindow() {
     return () => clearTimeout(t);
   }, [phase, sentRound, undo]);
   // 창 닫기는 작성창이 내려간 커밋 뒤에 한다 — 여기서 바로 닫으면 저장 중이던 작성창의 나가기 경고(beforeunload)가 아직 걸려 있어
-  // 「사이트에서 나가시겠어요?」가 뜬다. 언마운트 정리가 새 효과보다 먼저 돌므로 이때는 경고가 풀려 있다.
+  // 「사이트에서 나가시겠습니까?」가 뜬다. 언마운트 정리가 새 효과보다 먼저 돌므로 이때는 경고가 풀려 있다.
   // 직접 연 탭처럼 스크립트로 닫을 수 없는 창이면 끝남 안내가 남는다.
   useEffect(() => {
     if (phase === 'done') window.close();

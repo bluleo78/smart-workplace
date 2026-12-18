@@ -729,12 +729,12 @@ const MailComposeDockBody = memo(function MailComposeDockBody({ aiFullscreen, po
   }
 
   /**
-   * 닫은 뒤 저장 결과 알림 — 저장된 임시저장이 있으면 「임시보관함에 저장했어요」.
+   * 닫은 뒤 저장 결과 알림 — 저장된 임시저장이 있으면 「임시보관함에 저장했습니다」.
    * 실패하면 쓴 내용을 잃지 않게 「다시 열기」로 같은 내용의 작성창을 다시 연다(그 창이 다시 자동 저장한다).
    */
   function notifySaved(r: DraftFlushResult, reopen: ComposeDraft) {
     if (!r.ok) {
-      toast.error('임시저장하지 못했어요', {
+      toast.error('임시저장하지 못했습니다', {
         action: {
           label: '다시 열기',
           // 저장 안 된 내용으로 연다 — 열자마자 다시 저장하고(새 메일 POST, 기존 임시저장 PUT), 그냥 닫아도 저장한다.
@@ -744,7 +744,7 @@ const MailComposeDockBody = memo(function MailComposeDockBody({ aiFullscreen, po
       });
       return;
     }
-    if (r.wrote) toast.success('임시보관함에 저장했어요');
+    if (r.wrote) toast.success('임시보관함에 저장했습니다');
   }
 
   /** 남은 저장을 바로 돌리고 결과를 알린다 — flush 가 지금 세션을 동기로 잡으므로 닫기·바꾸기보다 먼저 부른다. */
@@ -772,7 +772,7 @@ const MailComposeDockBody = memo(function MailComposeDockBody({ aiFullscreen, po
     const blockedByPendingImage = () => {
       if (!composerRef.current?.hasPendingImage()) return false;
       giveUp(preopened);
-      toast.error('이미지를 올리는 중이에요. 다 올라간 뒤 새 창으로 열어 주세요');
+      toast.error('이미지를 올리는 중입니다. 다 올라간 뒤 새 창으로 열어 주세요');
       return true;
     };
     // ↗ 를 직접 누른 경우는 창을 새로 열기 전에 막는다(열었다 닫는 깜빡임 방지). 미리 연 창은 아래에서 차례로 본다.
@@ -816,8 +816,8 @@ const MailComposeDockBody = memo(function MailComposeDockBody({ aiFullscreen, po
       }
       if (!r.ok || r.draftId == null) {
         giveUp(win);
-        toast.error('새 창으로 열지 못했어요', {
-          description: r.reason ?? '임시저장하지 못했어요. 잠시 뒤 다시 시도해 주세요',
+        toast.error('새 창으로 열지 못했습니다', {
+          description: r.reason ?? '임시저장하지 못했습니다. 잠시 뒤 다시 시도해 주세요',
         });
         return;
       }
@@ -898,7 +898,7 @@ const MailComposeDockBody = memo(function MailComposeDockBody({ aiFullscreen, po
           // 창이 남는다 — 안내를 여기서 보인다(메인 창에 넘길 onDone 이 아직 없다). 보내기 잠금과 나중의 ✕ 는 자동 저장 상태(sentElsewhere)가 잇는다.
           setLeavingFor((cur) => (cur === leavingId ? null : cur));
           notifySentElsewhere(false);
-          toast.error(r.reason ?? '임시저장하지 못했어요', { description: '창을 닫지 않았어요. 고치거나 잠시 뒤 다시 닫아 주세요' });
+          toast.error(r.reason ?? '임시저장하지 못했습니다', { description: '창을 닫지 않았습니다. 고치거나 잠시 뒤 다시 닫아 주세요' });
           return;
         }
         // 안내는 페이지가 정한다 — 메인 창이 듣고 있으면 그 창이, 없으면 이 창이 띄운다(MailComposeWindowPage).
@@ -907,7 +907,7 @@ const MailComposeDockBody = memo(function MailComposeDockBody({ aiFullscreen, po
       });
       return;
     }
-    // 앱 안 작성창 — 안내 토스트 하나로 알린다. 저장에 실패하면 「임시저장하지 못했어요 · 다시 열기」(notifySaved)도 띄워 쓴 것을 잃지 않게 한다.
+    // 앱 안 작성창 — 안내 토스트 하나로 알린다. 저장에 실패하면 「임시저장하지 못했습니다 · 다시 열기」(notifySaved)도 띄워 쓴 것을 잃지 않게 한다.
     const reopen = snapshotDraft();
     void autosave.flush().then((r) => {
       notifySentElsewhere(r.ok && r.wrote);
@@ -937,7 +937,7 @@ const MailComposeDockBody = memo(function MailComposeDockBody({ aiFullscreen, po
         if (!r.ok) {
           setLeavingFor((cur) => (cur === leavingId ? null : cur));
           // 검증 오류(400)면 실제 사유를, 그 밖이면 일반 안내를 보인다.
-          toast.error(r.reason ?? '임시저장하지 못했어요', { description: '창을 닫지 않았어요. 고치거나 잠시 뒤 다시 닫아 주세요' });
+          toast.error(r.reason ?? '임시저장하지 못했습니다', { description: '창을 닫지 않았습니다. 고치거나 잠시 뒤 다시 닫아 주세요' });
           return;
         }
         // 손대지 않은 작성을 옮기려 만든 임시저장을 새 창에서도 손대지 않았다 — 지우고 조용히 닫는다(앱 안 작성창과 같이 빈 작성은 남기지 않는다).
@@ -989,14 +989,14 @@ const MailComposeDockBody = memo(function MailComposeDockBody({ aiFullscreen, po
     }
     if (signature.isError) {
       // 조회 실패를 「서명 없음」으로 안내하면 서명이 있는 사람을 설정으로 헛걸음시킨다 — 다시 불러와 되면 그 자리에서 넣는다(펜을 누른 뜻).
-      toast.error('서명을 불러오지 못했어요', {
+      toast.error('서명을 불러오지 못했습니다', {
         action: {
           label: '다시 시도',
           onClick: () => {
             void signature.refetch().then((r) => {
               if (liveInstanceRef.current !== instanceId) return;
               if (r.isError) {
-                toast.error('서명을 불러오지 못했어요');
+                toast.error('서명을 불러오지 못했습니다');
                 return;
               }
               if (r.data && r.data.html !== '') composerRef.current?.insertSignature(r.data.html);
@@ -1006,8 +1006,8 @@ const MailComposeDockBody = memo(function MailComposeDockBody({ aiFullscreen, po
       });
       return;
     }
-    toast('서명이 아직 없어요', {
-      description: '설정 › 메일 계정에서 서명을 만들 수 있어요',
+    toast('서명이 아직 없습니다', {
+      description: '설정 › 메일 계정에서 서명을 만들 수 있습니다',
       action: { label: '서명 설정', onClick: goToSignatureSettings },
     });
   };
@@ -1035,7 +1035,7 @@ const MailComposeDockBody = memo(function MailComposeDockBody({ aiFullscreen, po
         () => popout.onDone('discarded', accountId),
         () => {
           setLeavingFor((cur) => (cur === leavingId ? null : cur));
-          toast.error('임시저장을 버리지 못했어요', { description: '임시보관함에 그대로 있어요' });
+          toast.error('임시저장을 버리지 못했습니다', { description: '임시보관함에 그대로 있습니다' });
         },
       );
       return;
@@ -1051,7 +1051,7 @@ const MailComposeDockBody = memo(function MailComposeDockBody({ aiFullscreen, po
           });
         });
       },
-      () => toast.error('임시저장을 버리지 못했어요', { description: '임시보관함에 그대로 있어요' }),
+      () => toast.error('임시저장을 버리지 못했습니다', { description: '임시보관함에 그대로 있습니다' }),
     );
   };
 
@@ -1232,7 +1232,7 @@ const MailComposeDockBody = memo(function MailComposeDockBody({ aiFullscreen, po
     if (sendLock.current) return;
     // 붙여 넣은 이미지가 아직 올라가는 중이면 보내지 않는다 — 그대로 보내면 받는 쪽에 빈 그림 자리만 남는다(WP-947).
     if (composerRef.current?.hasPendingImage()) {
-      toast.error('이미지를 올리는 중이에요. 다 올라간 뒤 보내 주세요');
+      toast.error('이미지를 올리는 중입니다. 다 올라간 뒤 보내 주세요');
       return;
     }
     sendLock.current = true;
@@ -1253,7 +1253,7 @@ const MailComposeDockBody = memo(function MailComposeDockBody({ aiFullscreen, po
           new Map(staged.map((s) => [s.imageId, pastedImageSrc(s.uploadId)])),
         );
       } catch {
-        toast.error('서명 이미지를 준비하지 못했어요');
+        toast.error('서명 이미지를 준비하지 못했습니다');
         sendLock.current = false;
         setPreparingSend(false);
         return;
@@ -1323,13 +1323,13 @@ const MailComposeDockBody = memo(function MailComposeDockBody({ aiFullscreen, po
     void saving.then((r) => {
       if (r.ok && r.draftId != null) {
         const id = r.draftId;
-        toast.error('보내지 못해 임시보관함에 저장했어요', {
+        toast.error('보내지 못해 임시보관함에 저장했습니다', {
           description: reason,
           // 쓰던 작성을 다시 여는 길이라 작성 방식 기본값을 쓰지 않는다(WP-1744 — placement 없음, 새 창으로 튀지 않고 우측 하단).
           action: { label: '다시 열기', onClick: () => void openDraft(id) },
         });
       } else if (!r.ok) {
-        toast.error('보내지 못했어요', {
+        toast.error('보내지 못했습니다', {
           description: reason,
           action: {
             label: '다시 열기',
@@ -1741,7 +1741,7 @@ const MailComposeDockBody = memo(function MailComposeDockBody({ aiFullscreen, po
                 // 503(AI off·비서 미설정) 등 서버가 친화적 메시지를 내려주면 그 메시지를 우선 표시(오류 코드 문자열은 보이지 않는다).
                 // 본문이 없으면 일반 재시도 안내로 폴백.
                 <p className="text-destructive" data-testid="mail-coaching-error">
-                  {extractApiError(coach.error, 'AI 검토에 실패했어요. 다시 시도해주세요.')}
+                  {extractApiError(coach.error, 'AI 검토에 실패했습니다. 다시 시도해주세요.')}
                 </p>
               )}
               {coach.data && (

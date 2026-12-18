@@ -72,7 +72,7 @@ test.describe('메일 작성창 화면 캡처 붙여넣기 (WP-947)', () => {
     await expect(image).toHaveText('이미지 올리는 중…')
     // 올리는 중에 보내면 막고 알린다 — 빈 그림이 나가지 않게.
     await page.getByTestId('mail-compose-send').click()
-    await expect(page.getByText('이미지를 올리는 중이에요. 다 올라간 뒤 보내 주세요')).toBeVisible()
+    await expect(page.getByText('이미지를 올리는 중입니다. 다 올라간 뒤 보내 주세요')).toBeVisible()
     expect(sends.count()).toBe(0)
 
     // 작성창 업로드(multipart)로 올라간다.

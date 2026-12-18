@@ -252,8 +252,8 @@ test('서명이_없으면_펜은_설정으로_안내한다', async () => {
   await openNew(view)
   expect(pen()).toHaveAttribute('aria-label', '서명 넣기')
   await view.user.click(pen())
-  expect(await screen.findByText('서명이 아직 없어요')).toBeInTheDocument()
-  expect(screen.getByText('설정 › 메일 계정에서 서명을 만들 수 있어요')).toBeInTheDocument()
+  expect(await screen.findByText('서명이 아직 없습니다')).toBeInTheDocument()
+  expect(screen.getByText('설정 › 메일 계정에서 서명을 만들 수 있습니다')).toBeInTheDocument()
   await view.user.click(screen.getByRole('button', { name: '서명 설정' }))
   await waitFor(() => expect(view.location()).toBe('/settings/mail'))
   // 데스크톱은 작성창을 그대로 둔다.
@@ -282,7 +282,7 @@ test('서명_이미지_사본_실패면_보내지_않는다', async () => {
   await openNew(view)
   await screen.findByTestId('mail-signature-block')
   await view.user.click(screen.getByTestId('mail-compose-send'))
-  expect(await screen.findByText('서명 이미지를 준비하지 못했어요')).toBeInTheDocument()
+  expect(await screen.findByText('서명 이미지를 준비하지 못했습니다')).toBeInTheDocument()
   expect(stage.calls).toHaveLength(1)
   expect(view.send.calls).toHaveLength(0)
   await waitFor(() => expect(screen.getByTestId('mail-compose-send')).not.toBeDisabled())
@@ -364,9 +364,9 @@ test('서명_조회_실패면_펜은_다시_시도를_안내하고_되면_넣는
   await openNew(view)
   await waitFor(() => expect(pen()).not.toBeDisabled())
   await view.user.click(pen())
-  // 실패를 「서명이 아직 없어요」로 보이지 않는다.
-  expect(await screen.findByText('서명을 불러오지 못했어요')).toBeInTheDocument()
-  expect(screen.queryByText('서명이 아직 없어요')).not.toBeInTheDocument()
+  // 실패를 「서명이 아직 없습니다」로 보이지 않는다.
+  expect(await screen.findByText('서명을 불러오지 못했습니다')).toBeInTheDocument()
+  expect(screen.queryByText('서명이 아직 없습니다')).not.toBeInTheDocument()
   fail = false
   await view.user.click(screen.getByRole('button', { name: '다시 시도' }))
   expect(await screen.findByTestId('mail-signature-block')).toBeInTheDocument()
@@ -438,21 +438,21 @@ test('AI_초안_되돌리기는_서명이_있던_본문으로', async () => {
 test('코칭_요청에는_서명이_실리지_않는다', async () => {
   const view = renderAi()
   await openAiNew(view)
-  await typeFirstLine(view, '자료 부탁해요')
+  await typeFirstLine(view, '자료 부탁합니다')
   await waitFor(() => expect(screen.getByTestId('mail-review-tab')).not.toBeDisabled())
   await view.user.click(screen.getByTestId('mail-review-tab'))
   await waitFor(() => expect(view.coach.calls).toHaveLength(1))
   const req = view.coach.last().body
-  expect(req.bodyHtml).toContain('자료 부탁해요')
+  expect(req.bodyHtml).toContain('자료 부탁합니다')
   expect(req.bodyHtml).not.toContain('data-mail-signature')
-  expect(req.bodyText).toContain('자료 부탁해요')
+  expect(req.bodyText).toContain('자료 부탁합니다')
   expect(req.bodyText).not.toContain('홍길동')
 })
 
 test('개선본으로_교체해도_서명은_끝에_남는다', async () => {
   const view = renderAi()
   await openAiNew(view)
-  await typeFirstLine(view, '자료 부탁해요')
+  await typeFirstLine(view, '자료 부탁합니다')
   await waitFor(() => expect(screen.getByTestId('mail-review-tab')).not.toBeDisabled())
   await view.user.click(screen.getByTestId('mail-review-tab'))
   await view.user.click(await screen.findByTestId('mail-coaching-apply'))

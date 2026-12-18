@@ -231,12 +231,12 @@ async function commitMove(qc: QueryClient, entry: PendingMove): Promise<void> {
     dropPatch(entry, failedIds)
     if (failed.length > 0 || failedIds.length > 0) {
       const reason = failed[0]?.error ?? '메일 서버에서 옮기지 못했습니다'
-      toast.error(failedIds.length > 1 ? `메일 ${failedIds.length}통을 옮기지 못했어요 — ${reason}` : `메일을 옮기지 못했어요 — ${reason}`)
+      toast.error(failedIds.length > 1 ? `메일 ${failedIds.length}통을 옮기지 못했습니다 — ${reason}` : `메일을 옮기지 못했습니다 — ${reason}`)
     }
   } catch (e) {
     unhide(ids)
     dropPatch(entry, ids)
-    handleApiError(e, '메일을 옮기지 못했어요')
+    handleApiError(e, '메일을 옮기지 못했습니다')
     return
   }
   await refreshThenUnhide(qc, accountId, okIds, entry)

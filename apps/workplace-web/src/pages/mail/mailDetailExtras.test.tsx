@@ -61,7 +61,7 @@ test('AI 이슈 생성 → 초안으로 사전채움 → 담당을 AI 비서로 
   await user.click(screen.getByTestId('issue-draft-assignee'))
   await user.click(await screen.findByRole('option', { name: /AI 비서/ }))
   await user.click(screen.getByTestId('mail-to-issue-submit'))
-  expect(await screen.findByText('이슈 FIN-12 를 만들었어요')).toBeInTheDocument()
+  expect(await screen.findByText('이슈 FIN-12 를 만들었습니다')).toBeInTheDocument()
   expect(promote.last().body).toMatchObject({ projectKey: 'FIN', title: '정산 자료 검토', priority: 'HIGH', assigneeIds: [9] })
 })
 
@@ -130,7 +130,7 @@ test('보고자: 기본은 보낸 사람, 볼 수 없는 프로젝트로 바꾸�
   await user.click(await screen.findByRole('option', { name: '재무' }))
   await waitFor(() => expect(screen.getByTestId('mail-to-issue-reporter-sender')).toBeChecked())
   await user.click(screen.getByTestId('mail-to-issue-submit'))
-  expect(await screen.findByText('이슈 FIN-13 를 만들었어요')).toBeInTheDocument()
+  expect(await screen.findByText('이슈 FIN-13 를 만들었습니다')).toBeInTheDocument()
   expect(promote.last().body).toMatchObject({ projectKey: 'FIN', reporter: 'SENDER' })
 })
 
@@ -155,7 +155,7 @@ test('보고자: 외부 발신자는 「보낸 사람」을 고를 수 없고 re
   expect(screen.getByTestId('mail-to-issue-reporter-reason')).toHaveTextContent('보낸 사람이 워크스페이스 구성원이 아니라 고를 수 없습니다')
   await waitFor(() => expect(screen.getByTestId('issue-draft-title')).toHaveValue('외부 요청'))
   await user.click(screen.getByTestId('mail-to-issue-submit'))
-  expect(await screen.findByText('이슈 FIN-14 를 만들었어요')).toBeInTheDocument()
+  expect(await screen.findByText('이슈 FIN-14 를 만들었습니다')).toBeInTheDocument()
   expect(promote.last().body).not.toHaveProperty('reporter')
 })
 
