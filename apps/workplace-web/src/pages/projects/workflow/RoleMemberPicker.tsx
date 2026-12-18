@@ -39,8 +39,9 @@ export function RoleMemberPicker({ projectKey, excludeIds, disabled = false, lab
         <Button type="button" variant="outline" size="sm" className="pointer-coarse:h-10" disabled={disabled}>{label}</Button>
       </PopoverTrigger>
       <PopoverContent className="w-80 p-0" align="start" aria-label="구성원 선택">
-        <Command>
-          <CommandInput placeholder="구성원 검색" aria-label="구성원 검색" value={query} onValueChange={setQuery} />
+        {/* 보이는 안내와 같은 값을 cmdk 의 label 로 넘겨 접근 가능한 이름이 된다(WP-2967). */}
+        <Command label="구성원 검색">
+          <CommandInput placeholder="구성원 검색" value={query} onValueChange={setQuery} />
           <CommandList>
             <CommandEmpty>결과 없음</CommandEmpty>
             {sections.map((section) => (

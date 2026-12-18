@@ -566,7 +566,7 @@ test('OWNER 가 멤버를 검색해 추가하면 {userId, role: EDITOR} 를 POST
   expect((mine as HTMLSelectElement).selectedOptions[0]).toHaveTextContent('소유자')
   await user.click(screen.getByTestId('wiki-member-add-trigger'))
   await screen.findByTestId('wiki-member-picker-search')
-  await user.type(screen.getByLabelText('사람·팀 검색'), '김편집')
+  await user.type(screen.getByRole('combobox', { name: '이름·부서로 검색' }), '김편집')
   // 검색어 결과가 오기 전(300ms debounce)의 사람 줄은 고를 수 없다 — 지금 검색어의 결과가 되어 고를 수 있을 때 누른다.
   await waitFor(() => expect(screen.getByTestId('wiki-member-picker-person-2')).not.toHaveAttribute('aria-disabled', 'true'))
   await user.click(screen.getByTestId('wiki-member-picker-person-2'))

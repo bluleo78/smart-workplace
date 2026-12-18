@@ -74,8 +74,8 @@ async function pickHong(user: ReturnType<typeof renderEventDialog>['user']) {
   // 새 일정 창의 제목 아래 칸은 첫 페인트 뒤 붙는다(WP-2544) — 칸이 붙기를 기다린다
   await user.click(await screen.findByTestId('attendee-add-btn'))
   const popover = await screen.findByTestId('attendee-picker-search')
-  // 검색 입력(aria-label 「사람·팀 검색」) — jsdom 에선 모달 다이얼로그 밖 포털이라 역할 조회 대신 이름표로 찾는다
-  fireEvent.change(within(popover).getByLabelText('사람·팀 검색'), { target: { value: '홍' } })
+  // 검색 입력의 접근 이름은 cmdk 라벨에서 온다 — 역할 조회로 찾는다
+  fireEvent.change(within(popover).getByRole('combobox', { name: '이름·부서·그룹으로 검색' }), { target: { value: '홍' } })
   await user.click(await screen.findByTestId('attendee-picker-person-2', {}, { timeout: 3000 }))
 }
 
@@ -143,7 +143,7 @@ test('새 일정: 한도를 넘는 조직은 추가가 막히고 「취소」가
   await user.keyboard('{Enter}')
   expect(screen.queryByTestId('attendee-group-confirm')).not.toBeInTheDocument()
   // 닫힌 뒤에는 검색칸으로 돌아와 바로 다시 찾을 수 있다
-  expect(within(screen.getByTestId('attendee-picker-search')).getByLabelText('사람·팀 검색')).toHaveFocus()
+  expect(within(screen.getByTestId('attendee-picker-search')).getByRole('combobox', { name: '이름·부서·그룹으로 검색' })).toHaveFocus()
 })
 
 test('새 일정: 한도(500명)까지 고르면 사람을 더 넣지 않고 그 까닭을 보이며, 조직 확인도 음수 없이 막는다(WP-1112)', async () => {
@@ -155,12 +155,12 @@ test('새 일정: 한도(500명)까지 고르면 사람을 더 넣지 않고 그
   // 다 찼다 — 고르기 창 아래에 까닭을 보이고, 사람을 골라도 넣지 않는다
   expect(await screen.findByTestId('attendee-limit-full')).toHaveTextContent('참석자는 500명까지라 더 넣을 수 없습니다')
   const popover = screen.getByTestId('attendee-picker-search')
-  fireEvent.change(within(popover).getByLabelText('사람·팀 검색'), { target: { value: '홍' } })
+  fireEvent.change(within(popover).getByRole('combobox', { name: '이름·부서·그룹으로 검색' }), { target: { value: '홍' } })
   await user.click(await screen.findByTestId('attendee-picker-person-2', {}, { timeout: 3000 }))
   expect(screen.queryByTestId('attendee-selected-2')).not.toBeInTheDocument()
 
   // 다른 조직을 고르면 남은 자리 0 — 「-N명만」이 아니라 더 넣을 수 없다고 알린다
-  fireEvent.change(within(popover).getByLabelText('사람·팀 검색'), { target: { value: '' } })
+  fireEvent.change(within(popover).getByRole('combobox', { name: '이름·부서·그룹으로 검색' }), { target: { value: '' } })
   await user.click(await screen.findByTestId('attendee-picker-personal-group-20'))
   expect(await screen.findByTestId('attendee-group-confirm-detail')).toHaveTextContent('참석자는 500명까지라 더 넣을 수 없습니다')
 })

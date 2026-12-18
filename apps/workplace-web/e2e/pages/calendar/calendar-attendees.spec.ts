@@ -269,7 +269,7 @@ async function expectOrgConfirmLineInside(page: Page, viewport: Viewport) {
   // 「N명 추가」·검색창·창 전체가 화면 안에 있다.
   const [addBox, searchBox, popBox] = await Promise.all([
     boxOf(add),
-    boxOf(page.getByRole('combobox', { name: '사람·팀 검색' })),
+    boxOf(page.getByRole('combobox', { name: '이름·부서·그룹으로 검색' })),
     boxOf(page.getByTestId('attendee-picker-search')),
   ])
   // 화면 아래 끝 = 모바일 하단 탭바 위(탭바가 없으면 0) — 탭바에 가린 버튼도 놓친다.

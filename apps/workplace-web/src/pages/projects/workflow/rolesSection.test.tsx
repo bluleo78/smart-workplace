@@ -204,7 +204,7 @@ it('「+ 구성원」을 그룹명으로 검색하면 머리말 없이 그 그�
   const { user } = setup()
   await user.click(await findHead(/개발자/))
   await user.click(screen.getByRole('button', { name: '+ 구성원' }))
-  await user.type(screen.getByPlaceholderText('구성원 검색'), '검수')
+  await user.type(await screen.findByRole('combobox', { name: '구성원 검색' }), '검수')
   const list = screen.getByRole('listbox')
   await waitFor(() => expect(within(list).queryByText('한디자인')).not.toBeInTheDocument())
   expect(within(list).queryAllByTestId(/^assignee-section-/)).toHaveLength(0)

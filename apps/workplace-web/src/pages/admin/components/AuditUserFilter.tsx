@@ -72,12 +72,12 @@ export function AuditUserFilter({
         </Button>
       </PopoverTrigger>
       <PopoverContent aria-label="사용자 선택" className="w-[280px] p-0" align="start" data-testid="audit-user-filter-popover">
-        <Command shouldFilter={false}>
+        {/* 보이는 안내와 같은 값을 cmdk 의 label 로 넘겨 접근 가능한 이름이 된다(WP-2967). */}
+        <Command shouldFilter={false} label="이름·아이디로 검색">
           <CommandInput
             value={query}
             onValueChange={setQuery}
             placeholder="이름·아이디로 검색"
-            aria-label="사용자 검색"
           />
           {/* 목록 이름을 주지 않으면 cmdk 기본값 영어 「Suggestions」로 읽힌다(WP-731). */}
           <CommandList label="사용자 후보">

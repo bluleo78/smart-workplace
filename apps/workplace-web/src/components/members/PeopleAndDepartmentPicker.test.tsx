@@ -29,6 +29,25 @@ describe('PeopleAndDepartmentPicker', () => {
     expect(await screen.findByRole('dialog', { name: '사람·조직 선택' })).toBeInTheDocument()
   })
 
+  it('검색창이 보이는 안내와 같은 이름의 콤보박스로 읽힌다(WP-2967)', async () => {
+    renderScreen(
+      <PeopleAndDepartmentPicker
+        open
+        onOpenChange={vi.fn()}
+        trigger={<button type="button">추가</button>}
+        existingUserIds={new Set()}
+        onSelectPerson={vi.fn()}
+      />,
+      {
+        handlers: [
+          http.get('/api/v1/members', () => HttpResponse.json({ content: [], page: 0, size: 20, totalElements: 0, totalPages: 0 })),
+          http.get('/api/v1/user-groups', () => HttpResponse.json([])),
+        ],
+      },
+    )
+    expect(await screen.findByRole('combobox', { name: '이름·그룹으로 검색' })).toBeInTheDocument()
+  })
+
   // cmdk 1.1.1 은 통제형 value 로 첫 후보를 골라도 aria-activedescendant 를 달지 않았다(patch 로 보정) — 키를 누르지 않은
   // 「검색 결과 1건」 상태에서 읽기 도구가 그 후보를 가리키는지 실제 사용처로 지킨다.
   it('검색 결과가 1건이면 키를 누르지 않아도 검색창·목록이 그 후보를 aria-activedescendant 로 가리킨다(WP-2964)', async () => {
@@ -58,7 +77,6 @@ describe('PeopleAndDepartmentPicker', () => {
       },
     )
 
-    // 이름이 아니라 role 로 찾는다 — cmdk 가 입력에 단 aria-labelledby(빈 label)가 aria-label 을 덮어 접근 가능한 이름이 비어 있다.
     const combobox = await screen.findByRole('combobox')
     await user.click(combobox)
     await user.paste('후보')

@@ -651,8 +651,7 @@ const memberRow = (targetId: number, targetType: 'MEMBER' | 'EXTERNAL' = 'MEMBER
 /** 「사람·팀 추가」를 열고 검색창을 돌려준다. */
 async function openPicker(user: ScreenUser) {
   await user.click(await screen.findByTestId('wiki-share-add-person'))
-  // 팝오버는 모달 대화상자 밖(포털)에 그려져 접근성 트리에서 aria-hidden 으로 보일 수 있어 이름표로 찾는다.
-  return screen.findByLabelText('사람·팀 검색')
+  return screen.findByRole('combobox', { name: '이름·부서·그룹으로 검색' })
 }
 
 describe('노트 공유 창 — 사람·팀 추가(WP-1023)', () => {
@@ -908,7 +907,7 @@ describe('노트 공유 창 — 공유 대상 고르기(WP-1048)', () => {
 
     // 「전체」 탭에서도 검색하면 모두에서 찾는다 — 잘렸던 부서24 가 나오고 안내는 없다.
     await user.click(screen.getByTestId('share-target-tab-all'))
-    await user.click(screen.getByLabelText('사람·팀 검색'))
+    await user.click(screen.getByRole('combobox', { name: '이름·부서·그룹으로 검색' }))
     await user.paste('부서24')
     expect(await screen.findByTestId('share-target-department-123')).toBeInTheDocument()
     expect(screen.queryByTestId('share-target-departments-more')).not.toBeInTheDocument()

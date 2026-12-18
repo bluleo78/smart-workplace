@@ -106,7 +106,7 @@ const DEV: WikiMemberGroup = { groupId: 10, name: '개발팀', role: 'EDITOR', m
 /** 멤버 추가 창을 열고 검색창을 돌려준다. */
 async function openPicker(user: ScreenUser) {
   await user.click(await screen.findByTestId('wiki-member-add-trigger'))
-  return screen.findByLabelText('사람·팀 검색')
+  return screen.findByRole('combobox', { name: '이름·부서로 검색' })
 }
 
 describe('노트 스페이스 멤버 — 조직도 부서(WP-1052)', () => {
