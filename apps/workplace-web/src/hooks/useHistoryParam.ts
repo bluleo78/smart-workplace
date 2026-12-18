@@ -47,7 +47,8 @@ export interface HistoryParam {
   open: (value: string) => boolean
   /**
    * 닫기 — 마크 → 연 시점 직전, 마크 없고 idx>0 → -1(unmarkedClose='replace' 면 키만 지움), 콜드 → 키만 지우고 replace.
-   * 반환값(WP-3019): 닫기 전이를 실제로 일으켰으면 true. 낡은 위치이거나 같은 위치에서 이미 닫았으면 false — 닫힘 뒤 할 일
+   * 반환값(WP-3019): 닫기 전이를 실제로 일으켰으면 true. 낡은 위치이거나, 같은 위치에서 이미 닫았거나, 주소에 키가 이미 없어
+   * 계획이 none 이면 false(none 은 가드도 잡지 않는다) — 닫힘 뒤 할 일
    * (초점 예약 등)을 닫힌 때만 하게 호출부가 가른다.
    */
   close: () => boolean
@@ -125,8 +126,11 @@ export function useHistoryParam(key: string, opts: UseHistoryParamOptions = {}):
 
   const close = useCallback((): boolean => {
     const snap = snapshot()
-    if (!snap || !guardRef.current.claim(location.key)) return false
-    run(planClose(snap, key, { clear, mode, unmarkedClose }))
+    if (!snap) return false
+    const plan = planClose(snap, key, { clear, mode, unmarkedClose })
+    // 'none' 은 가드를 잡지 않는다 — 낡은 호출이 이 위치의 진짜 닫기를 막지 않게(반환값 규칙은 HistoryParam.close JSDoc).
+    if (plan.kind === 'none' || !guardRef.current.claim(location.key)) return false
+    run(plan)
     return true
   }, [snapshot, run, location.key, key, clear, mode, unmarkedClose])
 
