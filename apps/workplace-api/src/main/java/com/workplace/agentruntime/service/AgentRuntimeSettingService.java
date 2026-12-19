@@ -21,6 +21,7 @@ import com.workplace.agentruntime.repository.AgentLocationRepository;
 import com.workplace.agentruntime.repository.AgentRuntimeProjectRepository;
 import com.workplace.agentruntime.repository.AgentRuntimeSettingRepository;
 import com.workplace.agentruntime.repository.AgentRuntimeSettingRepository.Row;
+import com.workplace.agentruntime.service.AgentRuntimeStatusResolver.HeldWork;
 import com.workplace.agentruntime.service.AgentRuntimeTransitions.State;
 import com.workplace.audit.service.AuditLogService;
 import com.workplace.auth.dto.ManagedKeyChain;
@@ -462,6 +463,17 @@ public class AgentRuntimeSettingService {
    * @param failureHeldUntilIdle 새 설정을 쉴 때로 미룬 옛 실패인지(WP-2000) — 응답은 서버 판정을, 「켜기」는 false 를 넘긴다
    */
   private static AgentRuntimeStatus statusOf(Row r, boolean failureHeldUntilIdle) {
+    // 위치 끊김은 끈 AI 전용 판정이라 응답 계산만 알려 준다 — 「켜기」는 켜져 있는(RUN) 행만 보므로 false.
+    return statusOf(r, failureHeldUntilIdle, false);
+  }
+
+  /**
+   * 위치 끊김까지 반영한 화면용 실행 상태(WP-3056).
+   *
+   * @param locationLost 끈 AI 의 실행 위치가 끊겼는지 — 응답({@link #toResponse})만 계산한다
+   */
+  private static AgentRuntimeStatus statusOf(
+      Row r, boolean failureHeldUntilIdle, boolean locationLost) {
     return AgentRuntimeStatusResolver.resolve(
         r.desired(),
         r.generation(),
@@ -471,7 +483,8 @@ public class AgentRuntimeSettingService {
         AgentRuntimeStatusResolver.currentPaneBlocked(r),
         failureHeldUntilIdle,
         // runner 의 접속 감시 결과 — 지금 generation 을 반영한 보고일 때만(WP-3034).
-        AgentRuntimeStatusResolver.currentConnection(r));
+        AgentRuntimeStatusResolver.currentConnection(r),
+        locationLost);
   }
 
   /** 구성원 확인 뒤 설정 행을 잠가 읽는다 — 없으면 404. */
@@ -558,7 +571,12 @@ public class AgentRuntimeSettingService {
           case NOW -> PendingApply.NOW;
           case AT_IDLE -> PendingApply.AT_IDLE;
         };
-    AgentRuntimeStatus status = statusOf(r, pendingApply == PendingApply.AT_IDLE);
+    // 실제 위치가 끊겼는지(WP-3056) — 이미 읽은 실제 위치 응답의 마지막 사용 시각만 본다(위치를 못 정하면 끊김 아님).
+    boolean locationLost =
+        effective != null && AgentLocationService.lost(effective.lastSeenAt(), now);
+    AgentRuntimeStatus status = statusOf(r, pendingApply == PendingApply.AT_IDLE, locationLost);
+    // 정지를 확인하지 못한 AI(OFF_UNCONFIRMED)는 쥔 작업 표시를 비운다(WP-3056).
+    HeldWork work = HeldWork.of(r, status);
     return new AgentRuntimeSettingResponse(
         r.agentUserId(),
         r.templateName(),
@@ -583,10 +601,10 @@ public class AgentRuntimeSettingService {
             r.memoryBytes(),
             r.startedAt(),
             r.observedAt(),
-            r.agentState(),
-            r.agentIssueKey(),
-            r.agentIssueKeys(),
-            r.agentNextCheckAt()),
+            work.agentState(),
+            work.issueKey(),
+            work.issueKeys(),
+            work.agentNextCheckAt()),
         pendingApply,
         RolloutPolicy.accountChangeAppliesNow(r, keys, now, properties.slotStaleAfter()),
         r.acceptNewWork(),

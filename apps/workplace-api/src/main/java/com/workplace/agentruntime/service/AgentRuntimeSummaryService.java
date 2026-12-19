@@ -11,6 +11,8 @@ import com.workplace.agentruntime.repository.AgentLocationRepository;
 import com.workplace.agentruntime.repository.AgentRuntimeProjectRepository;
 import com.workplace.agentruntime.repository.AgentRuntimeSettingRepository;
 import com.workplace.agentruntime.repository.AgentRuntimeSettingRepository.Row;
+import com.workplace.agentruntime.service.AgentLocationService.LostLocations;
+import com.workplace.agentruntime.service.AgentRuntimeStatusResolver.HeldWork;
 import com.workplace.auth.dto.ManagedKeyChain;
 import com.workplace.auth.service.AgentApiKeyService;
 import com.workplace.global.ai.AgentLastReports;
@@ -66,6 +68,9 @@ public class AgentRuntimeSummaryService {
             .map(AgentLocationRepository.Row::name)
             .findFirst()
             .orElse(null);
+    // 끊긴 위치(WP-3056) — 이미 읽은 위치 행으로 한 번에 구한다(AI 마다 다시 묻지 않는다). 기본 위치는 위치를 지정하지 않은 AI 가 쓴다.
+    OffsetDateTime now = OffsetDateTime.now();
+    LostLocations lostLocations = LostLocations.of(allLocations, now);
     // 시작 실패를 쉴 때로 미룬 AI 만 상태가 갈린다(WP-2000) — 켜져 있고 미반영 generation 이 있고 phase 가 FAILED 인 AI 의 키 사슬만
     // 한 번에 읽는다.
     Set<Long> failedPending =
@@ -84,10 +89,10 @@ public class AgentRuntimeSummaryService {
     // 마지막 진행 보고 시각(WP-3006)은 AI 마다 따로 읽지 않고 한 번에 읽는다 — 이슈 모듈 포트.
     Map<Long, Instant> lastReportAt =
         lastReports.lastReportAt(rows.stream().map(Row::agentUserId).toList());
-    OffsetDateTime now = OffsetDateTime.now();
     return rows.stream()
         .map(
             r -> {
+              boolean locationLost = lostLocations.lost(r.locationId());
               // 화면 상태를 한 번만 계산해 사유(접속 실패의 대체 문구)에도 쓴다(WP-3034).
               AgentRuntimeStatus status =
                   // 지금 Pod 의 차단 메시지면 읽을 때만 합쳐 FAILED 로 보인다(WP-1913) — runner 관찰 칸은 그대로다.
@@ -106,7 +111,11 @@ public class AgentRuntimeSummaryService {
                                   properties.slotStaleAfter())
                               == RolloutPolicy.Decision.AT_IDLE,
                       // runner 의 접속 감시 결과 — 지금 generation 을 반영한 보고일 때만 읽는다(WP-3034).
-                      AgentRuntimeStatusResolver.currentConnection(r));
+                      AgentRuntimeStatusResolver.currentConnection(r),
+                      // 끈 AI 의 위치가 끊겼는지(WP-3056) — 끊겼으면 OFF_UNCONFIRMED.
+                      locationLost);
+              // 정지를 확인하지 못한 AI(OFF_UNCONFIRMED)는 쥔 작업 표시를 비운다(WP-3056).
+              HeldWork work = HeldWork.of(r, status);
               return new AgentRuntimeSummaryResponse(
                   r.agentUserId(),
                   r.templateName(),
@@ -116,10 +125,10 @@ public class AgentRuntimeSummaryService {
                       .map(AgentTemplate.Card::title)
                       .orElse(null),
                   status,
-                  r.agentState(),
-                  r.agentIssueKey(),
-                  r.agentIssueKeys(),
-                  r.agentNextCheckAt(),
+                  work.agentState(),
+                  work.issueKey(),
+                  work.issueKeys(),
+                  work.agentNextCheckAt(),
                   r.locationId() == null ? defaultName : names.get(r.locationId()),
                   // 사유도 지금 Pod 의 차단 메시지를 먼저 싣는다 — 없으면 기존 관찰 메시지(실패 이유) 그대로(WP-1913). 접속 실패인데 이유가
                   // 비었으면 대체 문구(WP-3034).

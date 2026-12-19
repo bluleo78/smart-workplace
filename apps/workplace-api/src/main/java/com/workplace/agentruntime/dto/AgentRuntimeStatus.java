@@ -7,6 +7,11 @@ package com.workplace.agentruntime.dto;
 public enum AgentRuntimeStatus {
   /** 꺼져 있음. */
   OFF,
+  /**
+   * 끈 AI 의 실행 위치가 10분 넘게 끊겨 정지 보고를 받지 못해 꺼졌는지 확인하지 못함(WP-3056) — 화면은 주황 「종료됨」. 위치가 다시 붙어 정지를 보고하면
+   * OFF 로 바뀐다.
+   */
+  OFF_UNCONFIRMED,
   /** 켜는 중(아직 돌고 있다는 보고가 없음). */
   STARTING,
   /** 켜져 있고 최신 설정을 반영함. */

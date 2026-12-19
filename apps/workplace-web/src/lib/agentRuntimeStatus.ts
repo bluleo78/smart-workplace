@@ -64,6 +64,10 @@ export function statusPill(
   switch (status) {
     case 'OFF':
       return { label: '종료됨', type: 'inactive' };
+    // WP-3056: 끊긴 실행 위치에서 끈 AI — 문구는 OFF 와 같고(좁은 화면에서도 잘리지 않게) 정지를 확인 못 했다는 뜻으로 톤만 주황.
+    // 명시 case 가 없으면 default 로 흘러 「시작 중」으로 보인다.
+    case 'OFF_UNCONFIRMED':
+      return { label: '종료됨', type: 'warning' };
     case 'STARTING':
       return { label: '시작 중', type: 'info' };
     case 'STOPPING':
@@ -106,6 +110,11 @@ export function isRunningStatus(status: AgentRuntimeStatus): boolean {
   return status === 'STARTING' || isPodUp(status);
 }
 
+/** 꺼진 AI 인지 — 정지를 확인 못 한 종료(OFF_UNCONFIRMED, WP-3056)도 꺼진 것으로 본다. */
+export function isOffStatus(status: AgentRuntimeStatus): boolean {
+  return status === 'OFF' || status === 'OFF_UNCONFIRMED';
+}
+
 /**
  * 시작 실패가 쉴 때까지 미뤄진 상태인지(WP-2000) — 켜져 있는데(desired RUN) 실패(FAILED)이고 서버 판정이 「쉴 때 적용」(AT_IDLE)이다.
  * 하던 일이 있어 서버가 바꾸지 않고 기다리는 중이라, 화면은 이때도 실행 중처럼 차단 근거·끊기 확인을 보인다.
@@ -120,7 +129,7 @@ export function isFailureHeldUntilIdle(
 /** 상태 옆 한 줄의 종류 — 화면이 글자를 다시 읽지 않고 모양(이슈 링크·오류 색)을 고른다. */
 export type StatusDetail =
   | { kind: 'issue'; text: string; keys: string[] }
-  | { kind: 'nextCheck' | 'error'; text: string };
+  | { kind: 'nextCheck' | 'error' | 'note'; text: string };
 
 /** 현재 이슈 키 목록 — 칸별 합친 agentIssueKeys 가 있으면 그것, 비면(옛 서버 응답) agentIssueKey 하나. 화면의 이슈 표기는 모두 이 규칙을 쓴다. */
 export function currentIssueKeys(s: { agentIssueKey?: string | null; agentIssueKeys?: string[] | null }): string[] {
@@ -131,6 +140,7 @@ export function currentIssueKeys(s: { agentIssueKey?: string | null; agentIssueK
 /**
  * 상태 옆 한 줄 — 작업 중·차단됨이면 처리 중 이슈 키(여러 칸이 일하면 「첫 키 외 n건」, 전부는 keys — WP-1409),
  * 대기면 「다음 확인」+formatLocalDayClock24 표기(오늘이 아니면 날짜까지 — WP-2797), 실패면 사유. 보일 것이 없으면 null.
+ * 정지 확인 못 한 종료(OFF_UNCONFIRMED, WP-3056)는 서버가 준 사유를 차분한 한 줄(note)로.
  * 접속 실패(CONNECT_FAILED, WP-3034)도 FAILED 처럼 사유 한 줄 — 이유가 비었을 때의 대체 문구는 서버가 채워 보내므로 여기서는 message 를 그대로 쓴다.
  * 다시 띄우는 중은 경고 아이콘(runtimeNotice)이 맡는다.
  */
@@ -146,6 +156,8 @@ export function statusDetail(s: {
   now?: Date;
 }): StatusDetail | null {
   if (s.status === 'FAILED' || s.status === 'CONNECT_FAILED') return s.message ? { kind: 'error', text: s.message } : null;
+  // 정지 확인 못 한 종료(WP-3056) — 오류는 아니라 차분한 한 줄(note)로 서버가 준 사유(「실행 위치 연결 끊김 — 정지 확인 못 함」)를 보인다.
+  if (s.status === 'OFF_UNCONFIRMED') return s.message ? { kind: 'note', text: s.message } : null;
   if (s.status !== 'RUNNING' && s.status !== 'APPLY_PENDING') return null;
   if (s.agentState === 'WORKING' || s.agentState === 'BLOCKED') {
     const keys = currentIssueKeys(s);

@@ -8,6 +8,7 @@ import {
   formatMemory,
   formatUptime,
   freeSeats,
+  isOffStatus,
   isPodUp,
   isRunningStatus,
   locationDeleteBlockReason,
@@ -27,6 +28,8 @@ import {
 describe('statusPill — 상태 알약', () => {
   test.each([
     ['OFF', null, '종료됨', 'inactive'],
+    // WP-3056: 끊긴 실행 위치에서 끈 AI — OFF 와 같은 문구, 정지를 확인 못 했다는 뜻으로 주황(warning). 「시작 중」으로 빠지지 않는다.
+    ['OFF_UNCONFIRMED', null, '종료됨', 'warning'],
     ['STARTING', null, '시작 중', 'info'],
     ['STOPPING', null, '종료 중', 'inactive'],
     ['FAILED', null, '오류', 'error'],
@@ -85,7 +88,12 @@ describe('statusPill — 무소식 경고', () => {
 
 test('isRunningStatus — 켜는 중·켜짐·적용 대기만 켜진 상태', () => {
   expect(['STARTING', 'RUNNING', 'APPLY_PENDING'].every((s) => isRunningStatus(s as never))).toBe(true)
-  expect(['OFF', 'STOPPING', 'FAILED'].some((s) => isRunningStatus(s as never))).toBe(false)
+  expect(['OFF', 'OFF_UNCONFIRMED', 'STOPPING', 'FAILED'].some((s) => isRunningStatus(s as never))).toBe(false)
+})
+
+test('isOffStatus — 종료됨과 정지 확인 못 한 종료만 꺼진 상태 (WP-3056)', () => {
+  expect(['OFF', 'OFF_UNCONFIRMED'].every((s) => isOffStatus(s as never))).toBe(true)
+  expect(['STOPPING', 'STARTING', 'RUNNING', 'FAILED'].some((s) => isOffStatus(s as never))).toBe(false)
 })
 
 // TZ 전제: vitest 는 TZ=Asia/Seoul 고정이라(vitest.config.ts) 로컬 시각 == KST 다 — now·기대 문구(「12:30」)는 그 전제로 만든다.
@@ -100,6 +108,13 @@ describe('statusDetail — 상태 옆 한 줄', () => {
     for (const status of ['OFF', 'STOPPING', 'STARTING'] as const) {
       expect(statusDetail({ ...base, status, agentState: 'WORKING', agentIssueKey: 'WD-1' })).toBeNull()
     }
+  })
+  test('정지 확인 못 한 종료(OFF_UNCONFIRMED)는 서버가 준 사유를 한 줄로, 사유가 없으면 null (WP-3056)', () => {
+    expect(statusDetail({ ...base, status: 'OFF_UNCONFIRMED', message: '실행 위치 연결 끊김 — 정지 확인 못 함' })).toEqual({
+      kind: 'note',
+      text: '실행 위치 연결 끊김 — 정지 확인 못 함',
+    })
+    expect(statusDetail({ ...base, status: 'OFF_UNCONFIRMED', message: null })).toBeNull()
   })
   test('작업 중·차단됨이면 이슈 키, 키가 없으면 null', () => {
     expect(statusDetail({ ...base, agentState: 'WORKING', agentIssueKey: 'WD-319' })).toEqual({ kind: 'issue', text: 'WD-319', keys: ['WD-319'] })
@@ -257,7 +272,7 @@ describe('runtimeNotice — 다시 시작됐다는 경고 한 줄 (WP-1794)', ()
   test.each(['RUNNING', 'STARTING', 'APPLY_PENDING'] as const)('%s 이고 message 가 있으면 그 글', (status) => {
     expect(runtimeNotice({ status, message: msg })).toBe(msg)
   })
-  test.each(['FAILED', 'OFF', 'STOPPING'] as const)('%s 는 message 가 있어도 null', (status) => {
+  test.each(['FAILED', 'OFF', 'OFF_UNCONFIRMED', 'STOPPING'] as const)('%s 는 message 가 있어도 null', (status) => {
     expect(runtimeNotice({ status, message: msg })).toBeNull()
   })
   test('message 가 null·빈 글이면 null', () => {
@@ -288,7 +303,7 @@ describe('접속 감시 상태 — 다시 띄우는 중·접속 실패 (WP-3034)
   })
   test('isPodUp — Pod 가 떠 있는 네 상태만', () => {
     expect(['RUNNING', 'APPLY_PENDING', 'RECONNECTING', 'CONNECT_FAILED'].every((x) => isPodUp(x))).toBe(true)
-    expect(['OFF', 'STARTING', 'STOPPING', 'FAILED'].some((x) => isPodUp(x))).toBe(false)
+    expect(['OFF', 'OFF_UNCONFIRMED', 'STARTING', 'STOPPING', 'FAILED'].some((x) => isPodUp(x))).toBe(false)
   })
   test('두 상태 모두 실행 중으로 본다(재시작·종료 단추)', () => {
     expect(isRunningStatus('RECONNECTING')).toBe(true)
