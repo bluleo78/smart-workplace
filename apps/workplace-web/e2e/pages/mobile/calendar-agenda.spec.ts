@@ -1,5 +1,5 @@
 // 모바일 캘린더 일정 목록(WP-136) — 모바일 첫 화면 = 오늘부터 날짜별로 묶은 목록, 아래로 스크롤하면 30일씩 이어 불러오기,
-// 헤더 「10월 ▾」 미니 달력으로 날짜 이동, ☰ 시트는 [새 일정]+캘린더 토글만, 월·주·일 본문 좌우 스와이프.
+// 헤더 「2026년 10월 ▾」 미니 달력으로 날짜 이동, ☰ 시트는 [새 일정]+캘린더 토글만, 월·주·일 본문 좌우 스와이프.
 // 오늘 = 2026-10-13(화) 08:40 KST 고정. 일정 API 는 요청 범위(from/to)와 겹치는 일정만 돌려주는 메모리 스텁이라
 // 화면에 보이는 것은 실제로 보낸 요청 범위의 결과다(청크 범위·미니 달력 범위가 틀리면 행이 빠진다).
 // 초대받은 일정 표기·상세, 이슈 마감 행·이동, 진행 중 일정 묶음·순서, 월 보기 → 목록 시작일, 마감 조회 실패 다시 시도는
@@ -145,11 +145,11 @@ test('① ② 진입 — 목록이 기본, 오늘부터 날짜별 묶음·건수
   await expect(toolbar.getByTestId('calendar-today')).toBeVisible()
   await expect(toolbar.getByTestId('calendar-prev')).toHaveCount(0)
   await expect(toolbar.getByTestId('calendar-next')).toHaveCount(0)
-  // 헤더 제목 = 같은 해라 'M월' 버튼(접힘).
+  // 헤더 제목 = 제목 버튼(접힘, 제목은 늘 'yyyy년 M월').
   const toggle = page.getByTestId('calendar-title-toggle')
-  await expect(page.getByTestId('calendar-title')).toHaveText('10월')
+  await expect(page.getByTestId('calendar-title')).toHaveText('2026년 10월')
   await expect(toggle).toHaveAttribute('aria-expanded', 'false')
-  await expect(page.getByTestId('page-header').locator('h1')).toHaveText('10월')
+  await expect(page.getByTestId('page-header').locator('h1')).toHaveText('2026년 10월')
 
   // 오늘 머리글(강조 문구·건수)과 그 아래 행들 — 시간 칸·제목·보조 줄.
   const today = list.getByTestId('calendar-agenda-day-2026-10-13')
@@ -191,9 +191,9 @@ test('③ 목록 끝까지 스크롤하면 다음 30일을 요청해 그 일정�
   await expect(list.getByTestId('calendar-event-300')).toContainText('11월 하순 회고')
 
   await scrollToDay(page, '2026-11-20')
-  await expect(page.getByTestId('calendar-title')).toHaveText('11월')
+  await expect(page.getByTestId('calendar-title')).toHaveText('2026년 11월')
   await scrollToDay(page, '2026-10-20')
-  await expect(page.getByTestId('calendar-title')).toHaveText('10월')
+  await expect(page.getByTestId('calendar-title')).toHaveText('2026년 10월')
 })
 
 test('회귀 — 이슈 마감이 일정보다 늦게 [] 로 와도 첫 로드부터 헤더 월이 스크롤을 따라간다(접근성 이름 포함)', { tag: '@layout' }, async ({ authenticatedPage: page }) => {
@@ -205,7 +205,7 @@ test('회귀 — 이슈 마감이 일정보다 늦게 [] 로 와도 첫 로드�
   await expect(list.getByRole('button', { name: /^07:00\s*~\s*07:30\s*,\s*아침 스탠드업\s*,\s*팀 일정$/ })).toBeVisible()
   // 다음 청크를 부르지 않는 위치(11/1 묶음이 맨 위)까지만 — 청크가 늘면 묶음이 바뀌어 observer 가 다시 걸려 버그가 가려진다.
   await scrollToDay(page, '2026-11-01')
-  await expect(page.getByTestId('calendar-title')).toHaveText('11월')
+  await expect(page.getByTestId('calendar-title')).toHaveText('2026년 11월')
   expect(requests).toEqual([CHUNK1])
 })
 
@@ -275,7 +275,7 @@ test('④ 헤더 제목 탭 → 미니 달력(점·달 넘김) → 날짜 선택
   await expect(list.getByTestId('calendar-agenda-day-2026-10-16')).toContainText('10월 16일 (금)')
   await expect(list.getByTestId('calendar-agenda-day-2026-10-13')).toHaveCount(0)
   await expect(list.locator('[data-day-key]').first()).toHaveAttribute('data-day-key', '2026-10-16')
-  await expect(page.getByTestId('calendar-title')).toHaveText('10월')
+  await expect(page.getByTestId('calendar-title')).toHaveText('2026년 10월')
 
   // 다시 탭 → 펼침, 한 번 더 → 접힘.
   await toggle.click()
@@ -300,19 +300,19 @@ test('⑤ 월 보기로 바꾸면 ‹ › 가 돌아오고, 좌우 스와이프�
   await toCalendarMonthView(page)
   await expect(page.getByTestId('calendar-prev')).toBeVisible()
   await expect(page.getByTestId('calendar-next')).toBeVisible()
-  await expect(page.getByTestId('calendar-title')).toHaveText('10월')
+  await expect(page.getByTestId('calendar-title')).toHaveText('2026년 10월')
   await expect.poll(() => requests.map((r) => r.from)).toContain(OCT_GRID_FROM)
 
   // 왼쪽으로 밀기 → 다음 달(11월 그리드 조회·11월 일정 칩).
   await swipe(page, -150)
-  await expect(page.getByTestId('calendar-title')).toHaveText('11월')
+  await expect(page.getByTestId('calendar-title')).toHaveText('2026년 11월')
   await expect.poll(() => requests.map((r) => r.from)).toContain(NOV_GRID_FROM)
   const chip = page.getByTestId('calendar-view-month').getByTestId('calendar-event-300')
   await expect(chip).toBeVisible()
   // 오른쪽으로 밀기 → 이전 달.
   await swipe(page, 150)
-  await expect(page.getByTestId('calendar-title')).toHaveText('10월')
-  // 다른 해로 넘어가면 'yyyy년 M월'.
+  await expect(page.getByTestId('calendar-title')).toHaveText('2026년 10월')
+  // 제목은 늘 'yyyy년 M월' — 다른 해로 넘어가도 같은 형식.
   for (let i = 0; i < 3; i++) await swipe(page, -150)
   await expect(page.getByTestId('calendar-title')).toHaveText('2027년 1월')
   await swipe(page, 150)
@@ -321,7 +321,7 @@ test('⑤ 월 보기로 바꾸면 ‹ › 가 돌아오고, 좌우 스와이프�
   await swipe(page, 150, 0.6, 200)
 
   // 스와이프 뒤 그냥 탭 — 일정 칩이 다이얼로그를 연다(스와이프 직후 click 만 막는다).
-  await expect(page.getByTestId('calendar-title')).toHaveText('11월')
+  await expect(page.getByTestId('calendar-title')).toHaveText('2026년 11월')
   await chip.tap()
   await expect(page.getByTestId('calendar-event-dialog')).toBeVisible()
   await expect(page.getByTestId('calendar-form-title')).toHaveValue('11월 하순 회고')
@@ -348,7 +348,7 @@ test('⑤-2 주 보기 — 시간 그리드(자체 세로 스크롤) 위에서 �
   await expect(week.getByTestId('calendar-event-2')).toBeVisible()
   await expect(week.getByTestId('calendar-event-7')).toHaveCount(0)
   // 세로 스크롤은 그대로 된다(pan-y 는 세로 패닝을 브라우저에 남긴다).
-  await expect(page.getByTestId('calendar-title')).toHaveText('10월')
+  await expect(page.getByTestId('calendar-title')).toHaveText('2026년 10월')
 })
 
 test('미니 달력 접근성 — 제목 이름은 달 그대로, 펼침 상태·설명, 닫히면 포커스가 제목으로, Esc 로 접힘, 본문 이동에 패널 달이 따라간다', { tag: '@input' }, async ({ authenticatedPage: page }) => {
@@ -358,9 +358,9 @@ test('미니 달력 접근성 — 제목 이름은 달 그대로, 펼침 상태�
   const toggle = page.getByTestId('calendar-title-toggle')
   const mini = page.getByTestId('calendar-mobile-mini')
 
-  // 제목(h1)·버튼 이름은 보이는 달 그대로, 동작은 설명으로. 닫혀 있으면 aria-controls 없음.
-  await expect(page.getByRole('heading', { level: 1, name: '10월', exact: true })).toBeVisible()
-  await expect(toggle).toHaveAccessibleName('10월')
+  // 제목(h1)·버튼 이름은 보이는 달 그대로(제목은 늘 'yyyy년 M월'), 동작은 설명으로. 닫혀 있으면 aria-controls 없음.
+  await expect(page.getByRole('heading', { level: 1, name: '2026년 10월', exact: true })).toBeVisible()
+  await expect(toggle).toHaveAccessibleName('2026년 10월')
   await expect(toggle).toHaveAccessibleDescription('날짜를 골라 이동하는 달력')
   await expect(toggle).not.toHaveAttribute('aria-controls')
   // 제목 버튼 터치 높이 44px 이상 — 헤더(56px)는 그대로.
@@ -394,11 +394,11 @@ test('미니 달력 접근성 — 제목 이름은 달 그대로, 펼침 상태�
   await toggle.click()
   await expect(mini).toContainText('2026년 10월')
   await swipe(page, -150, 0.8)
-  await expect(page.getByTestId('calendar-title')).toHaveText('11월')
+  await expect(page.getByTestId('calendar-title')).toHaveText('2026년 11월')
   await expect(mini).toContainText('2026년 11월')
   await expect(mini.locator('td[data-day="2026-11-20"]')).toHaveClass(/day-has-items/)
   await swipe(page, 150, 0.8)
-  await expect(page.getByTestId('calendar-title')).toHaveText('10월')
+  await expect(page.getByTestId('calendar-title')).toHaveText('2026년 10월')
   await expect(mini).toContainText('2026년 10월')
 })
 
@@ -411,7 +411,7 @@ test('목록 재진입 — 월 보기에 갔다 오면 불러 둔 뒤 청크 없
   await expect(list.getByTestId('calendar-event-300')).toBeVisible()
   // 맨 위로 되돌린 뒤 바꾼다 — 목록에서 다른 보기로 가면 헤더가 보여 주던 달(맨 위 묶음)이 기준이라(CR3), 끝에 둔 채면 11월 월 보기가 된다.
   await list.evaluate((el) => el.scrollTo({ top: 0 }))
-  await expect(page.getByTestId('calendar-title')).toHaveText('10월')
+  await expect(page.getByTestId('calendar-title')).toHaveText('2026년 10월')
 
   const select = page.getByTestId('calendar-view-select')
   await select.selectOption('month')
@@ -421,7 +421,7 @@ test('목록 재진입 — 월 보기에 갔다 오면 불러 둔 뒤 청크 없
   // 청크 1개로 되돌아가 둘째 청크 일정은 다시 스크롤해야 보인다.
   await expect(list.getByTestId('calendar-event-300')).toHaveCount(0)
   expect(await list.evaluate((el) => el.scrollTop)).toBe(0)
-  await expect(page.getByTestId('calendar-title')).toHaveText('10월')
+  await expect(page.getByTestId('calendar-title')).toHaveText('2026년 10월')
   expect(requests.filter((r) => r.from === CHUNK2.from).length).toBe(1)
 })
 
@@ -476,10 +476,10 @@ test('⑦ [오늘] — 멀리 스크롤했거나 다른 날로 옮겼어도 오�
   await list.evaluate((el) => el.scrollTo({ top: el.scrollHeight }))
   await expect(list.getByTestId('calendar-event-300')).toBeVisible()
   await scrollToDay(page, '2026-11-20')
-  await expect(page.getByTestId('calendar-title')).toHaveText('11월')
+  await expect(page.getByTestId('calendar-title')).toHaveText('2026년 11월')
   await today.click()
   await expect.poll(() => list.evaluate((el) => el.scrollTop)).toBe(0)
-  await expect(page.getByTestId('calendar-title')).toHaveText('10월')
+  await expect(page.getByTestId('calendar-title')).toHaveText('2026년 10월')
   await expect(list.getByTestId('calendar-agenda-day-2026-10-13')).toContainText('오늘 · 10월 13일 (화)')
   // 청크가 1개로 돌아가 둘째 청크 일정(11/20)이 사라진다 — 줄어든 목록이 맨 위로 가기 전 한 프레임에 끝 센티널이 보이거나,
   // 클릭 전에 쌓인 센티널 콜백이 reset 뒤에 불려 둘째 청크를 다시 붙이던 경합의 회귀 방지. (page.clock 고정이라 요청 수는 캐시
@@ -608,7 +608,7 @@ test('자정을 넘길 때 목록을 아래로 읽는 중이면 그대로 두고
   await expect(list.getByTestId('calendar-agenda-day-2026-10-13')).toContainText('오늘 · 10월 13일 (화)')
   // 첫 묶음 아래(11/1 묶음이 맨 위)까지 내려 읽는 중 — 헤더가 11월로 바뀐 것으로 맨 위 날짜가 반영됐음을 확인.
   await scrollToDay(page, '2026-11-01')
-  await expect(page.getByTestId('calendar-title')).toHaveText('11월')
+  await expect(page.getByTestId('calendar-title')).toHaveText('2026년 11월')
   const scrolled = await list.evaluate((el) => el.scrollTop)
 
   // 다음 날 00:01 — 새 오늘(10/14) 머리글이 "오늘" 로 강조되는 같은 렌더에서 따라가기 판정이 끝난다. 따라갔다면 새 청크를 받는 동안
@@ -619,7 +619,7 @@ test('자정을 넘길 때 목록을 아래로 읽는 중이면 그대로 두고
   await expect(list.getByTestId('calendar-agenda-day-2026-10-13')).not.toContainText('오늘')
   // 스크롤 위치 유지 — 10/13 이 더는 오늘이 아니라 그 묶음의 지금 선(2px)이 빠진 만큼만 브라우저 스크롤 고정이 보정한다(맨 위로 튀지 않음).
   expect(Math.abs((await list.evaluate((el) => el.scrollTop)) - scrolled)).toBeLessThan(10)
-  await expect(page.getByTestId('calendar-title')).toHaveText('11월')
+  await expect(page.getByTestId('calendar-title')).toHaveText('2026년 11월')
   const newChunk = { from: '2026-10-13T15:00:00.000Z', to: '2026-11-12T15:00:00.000Z' }
   expect(requests).not.toContainEqual(newChunk)
 
@@ -636,7 +636,7 @@ test('자정에 따라가지 않은 뒤 미니 달력으로 지난 오늘을 직
   const list = agendaList(page)
   await expect(list.getByTestId('calendar-agenda-day-2026-10-13')).toBeVisible()
   await scrollToDay(page, '2026-11-01')
-  await expect(page.getByTestId('calendar-title')).toHaveText('11월')
+  await expect(page.getByTestId('calendar-title')).toHaveText('2026년 11월')
   await page.clock.fastForward('15:21:00')
   await expect(list.getByTestId('calendar-agenda-day-2026-10-14')).toContainText('오늘 · 10월 14일 (수)')
   await expect(list.getByTestId('calendar-agenda-day-2026-10-13')).toHaveCount(1)
@@ -668,11 +668,11 @@ test('목록에서 다음 달까지 내린 뒤 월 보기로 바꾸면 헤더가
   await list.evaluate((el) => el.scrollTo({ top: el.scrollHeight }))
   await expect(list.getByTestId('calendar-event-300')).toBeVisible()
   await scrollToDay(page, '2026-11-20')
-  await expect(page.getByTestId('calendar-title')).toHaveText('11월')
+  await expect(page.getByTestId('calendar-title')).toHaveText('2026년 11월')
 
   // 목록 시작(10/13)을 쓰면 10월 월 보기로 튄다 — 헤더가 보여 주던 11월 그대로.
   await toCalendarMonthView(page)
-  await expect(page.getByTestId('calendar-title')).toHaveText('11월')
+  await expect(page.getByTestId('calendar-title')).toHaveText('2026년 11월')
   await expect.poll(() => requests.map((r) => r.from)).toContain(NOV_GRID_FROM)
   await expect(page.getByTestId('calendar-view-month').getByText('11월 하순 회고')).toBeVisible()
 })

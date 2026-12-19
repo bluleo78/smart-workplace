@@ -22,14 +22,14 @@ test('설정: 앱 → 설정 → ‹ 는 앱 목록으로 돌아간다', { tag: 
 })
 
 test('캘린더 헤더: 390px 에서 제목이 읽히고 뷰 전환이 가능하다', { tag: '@layout' }, async ({ authenticatedPage: page }) => {
-  // 모바일 제목은 같은 해면 'M월', 다른 해면 'yyyy년 M월'(WP-136 — 「10월 ▾」 버튼, ▾ 는 아이콘).
+  // 모바일 제목은 늘 'yyyy년 M월'(WP-3068 — 「2026년 10월 ▾」 버튼, ▾ 는 아이콘).
   // 가장 긴 제목('yyyy년 12월' + ▾)을 만들려고 오늘을 2027-01 로 두고 월 보기에서 지난해 12월로 이동한다 — 실행 월과 무관.
   await page.clock.setFixedTime(new Date('2027-01-15T10:00:00'))
   await mockApi(page, 'GET', '/api/v1/calendars', [])
   await mockApi(page, 'GET', '/api/v1/calendar/events', [])
   await page.goto('/calendar')
   const title = page.getByTestId('calendar-title')
-  await expect(title).toHaveText('1월')
+  await expect(title).toHaveText('2027년 1월')
   // 뷰 전환 select 는 제목 폭(22px 탭 루트 제목)을 지키려 헤더 아래 도구 줄에 있다(U2-5).
   const select = page.getByTestId('calendar-view-select')
   await expect(select).toBeVisible()
