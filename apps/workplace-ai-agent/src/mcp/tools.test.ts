@@ -2428,6 +2428,15 @@ describe('#856 propose 도구', () => {
     expect(self.sink).toHaveLength(0);
   });
 
+  it('VIEWER 역할도 카드로 제안한다(추가·역할 변경, WP-3065)', async () => {
+    const c = client();
+    c.sc.searchMembers.mockResolvedValue([{ userId: 5, username: 'minsu', name: '김민수', active: true }]);
+    const add = await run(c, 'propose_add_project_member', { projectKey: 'WP', username: 'minsu', role: 'VIEWER', summary: 's' });
+    expect(add.sink[0]).toMatchObject({ actionType: 'project.add_member', params: { key: 'WP', userId: 5, role: 'VIEWER' } });
+    const chg = await run(c, 'propose_update_project_member_role', { projectKey: 'WP', username: 'minsu', role: 'VIEWER', summary: 's' });
+    expect(chg.sink[0]).toMatchObject({ actionType: 'project.update_member_role', params: { key: 'WP', userId: 5, role: 'VIEWER' } });
+  });
+
   it('propose_update_project_member_role / propose_remove_project_member → key·userId 로 매핑, 제거는 담당자 해제를 알린다', async () => {
     const c = client();
     directory(c, [member({})]);
@@ -2607,11 +2616,12 @@ describe('WP-349 확인 카드 ↔ create_project·add_project_member·add_chann
   it('카드 입력 스키마는 직접 실행 도구 스키마에 정해진 필드만 더한 것이다(add_project_member 의 role 은 카드만)', () => {
     const { card, tool } = setup();
     const summary = { type: 'string', minLength: 1 };
-    // OWNER 부여는 권한 변경이라 확인 카드에만 있다 — 직접 실행 도구에 role 이 새로 생기면 이 표가 깨진다.
-    const role = { type: 'string', enum: ['OWNER', 'MEMBER'] };
+    // add_project_member 의 role 은 직접 실행(MEMBER|VIEWER)과 카드(OWNER 까지 — OWNER 부여는 권한 변경이라 카드만) 모두에 있고 enum 만 다르다 —
+    // 카드가 직접 실행 스키마의 role 을 이 값으로 덮어쓴 것이 기대값이다. 다른 도구에 role 이 새로 생기면 이 표가 깨진다.
+    const role = { type: 'string', enum: ['OWNER', 'MEMBER', 'VIEWER'] };
     for (const [direct, cardName, extra] of [
       ['create_project', 'propose_create_project', { summary }],
-      ['add_project_member', 'propose_add_project_member', { role, summary }],
+      ['add_project_member', 'propose_add_project_member', { role, summary }], // role 은 직접 실행에도 있다(MEMBER|VIEWER) — 카드는 OWNER 까지
       ['add_channel_member', 'propose_add_channel_member', { summary }],
     ] as const) {
       const d = z.toJSONSchema(tool(direct).inputSchema) as { properties: Record<string, unknown>; required: string[] };
@@ -2622,6 +2632,7 @@ describe('WP-349 확인 카드 ↔ create_project·add_project_member·add_chann
     expect(Object.keys((z.toJSONSchema(tool('add_project_member').inputSchema) as { properties: object }).properties)).toEqual([
       'projectKey',
       'username',
+      'role',
     ]);
   });
 
@@ -2656,7 +2667,7 @@ describe('WP-349 확인 카드 ↔ create_project·add_project_member·add_chann
       ['project.add_member', { key: 'WP', userId: 5, role: 'OWNER' }],
       ['messaging.add_channel_member', { id: 3, userId: 5 }],
     ]);
-    // 카드는 OWNER 를 실을 수 있지만 직접 실행은 MEMBER 로만 추가한다(권한 부여는 카드만).
+    // 카드는 OWNER 를 실을 수 있지만 직접 실행은 role 을 생략하면 MEMBER 로 추가한다(권한 부여는 카드만).
     expect(c.sc.addProjectMember).toHaveBeenCalledWith('WP', { userId: 5, role: 'MEMBER' });
     expect(c.sc.addChannelMember).toHaveBeenCalledWith(3, 5);
   });

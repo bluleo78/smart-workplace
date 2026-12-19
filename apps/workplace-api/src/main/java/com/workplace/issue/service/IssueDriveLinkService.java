@@ -45,6 +45,11 @@ public class IssueDriveLinkService {
    */
   public void remove(long callerId, String key, int number, long driveFileId) {
     var target = resolveReadableIssue(callerId, key, number);
+    // 보기 전용(VIEWER) 멤버는 접수함(OPEN) 밖에서 링크를 지울 수 없다 — MEMBER 때 건 링크도 마찬가지다(WP-3065).
+    // OPEN 에서는 비멤버와 같게 자기가 건 링크를 지울 수 있다.
+    if (accessGuard.isViewerBlocked(target.project(), callerId)) {
+      throw new ProjectAccessDeniedException("보기 전용 멤버는 바꿀 수 없습니다");
+    }
     boolean canManage = isOwner(key, callerId);
     driveLinks.removeLink(callerId, driveFileId, SOURCE, target.issueId(), canManage);
     notifyUpdated(callerId, target);

@@ -167,7 +167,8 @@ public class IssueWorklogService {
   private record Viewer(long userId, String role) {
 
     boolean isMember() {
-      return role != null;
+      // 보기 전용(VIEWER)은 쓸 수 있는 구성원이 아니다 — 강등 전 기록도 못 고친다(WP-3065).
+      return ProjectAccessGuard.isWriterRole(role);
     }
 
     /** 프로젝트 관리자 — 댓글 삭제의 assertWithRole(OWNER) 와 같다(OWNER 멤버, ADMIN 우회). */

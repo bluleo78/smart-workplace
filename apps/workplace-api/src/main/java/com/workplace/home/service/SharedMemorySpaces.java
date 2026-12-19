@@ -151,7 +151,8 @@ public class SharedMemorySpaces {
     if (!isSharedProjectType(p)) return Optional.empty();
     SharedSpace space = new SharedSpace(SharedSpace.Type.PROJECT, p.id(), p.key(), p.name());
     boolean manage = "OWNER".equals(role) || admin;
-    boolean add = role != null || manage;
+    // 보기 전용(VIEWER)은 읽기만 한다 — 추가는 쓸 수 있는 구성원부터(WP-3065).
+    boolean add = ProjectAccessGuard.isWriterRole(role) || manage;
     return Optional.of(new Access(space, read, add && read, manage && read));
   }
 

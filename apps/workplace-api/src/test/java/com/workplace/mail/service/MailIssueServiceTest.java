@@ -412,4 +412,25 @@ class MailIssueServiceTest extends IntegrationTestBase {
                 .extracting(c -> c.senderSelectable(), c -> c.senderDefault())
                 .containsExactly(true, true));
   }
+
+  /** WP-3065 — 보기 전용(VIEWER) 구성원인 보낸 사람은 TEAM 에서 고를 수는 있지만 기본 보고자로는 고르지 않는다. */
+  @Test
+  void senderReporter_viewerIsSelectableButNotDefault() {
+    long sender = withMembership(TestFixtures.createHuman(dsl));
+    withMembership(callerId);
+    var team = projectService.get(callerId, projectKey);
+    projectService.addMember(
+        callerId, projectKey, new com.workplace.project.dto.AddMemberRequest(sender, "VIEWER"));
+    cleanupInTenant(
+        1L,
+        () ->
+            assertThat(
+                    senderReporter.candidate(
+                        team,
+                        java.util.Optional.of(
+                            new com.workplace.mail.repository.MailPeopleRepository.MemberMatch(
+                                sender, "보낸이", null))))
+                .extracting(c -> c.senderSelectable(), c -> c.senderDefault())
+                .containsExactly(true, false));
+  }
 }

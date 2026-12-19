@@ -302,7 +302,8 @@ public class IssueCycleService {
   /** 프로젝트 전 사이클 진행 집계 — 멤버 가드. */
   @Transactional(readOnly = true)
   public List<CycleProgress> progress(Long callerId, String projectKey) {
-    var project = accessGuard.assertMember(projectKey, callerId);
+    // 읽기 진입점 — 보기 전용(VIEWER) 멤버도 본다(WP-3065).
+    var project = accessGuard.assertProjectReader(projectKey, callerId);
     return issueCycleRepository.progressByProject(project.id());
   }
 }

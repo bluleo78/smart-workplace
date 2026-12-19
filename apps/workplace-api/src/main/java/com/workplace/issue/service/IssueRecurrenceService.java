@@ -1398,6 +1398,8 @@ public class IssueRecurrenceService {
     }
     memberRepository.findAllByProject(project.id()).stream()
         .filter(m -> UserKind.isAgent(m.kind()))
+        // 보기 전용(VIEWER) 멤버는 담당 후보가 아니다(WP-3065).
+        .filter(m -> ProjectAccessGuard.isWriterRole(m.role()))
         .forEach(m -> ids.add(m.userId()));
     if (ids.isEmpty()) return List.of();
     // WP-2639: 개인 작업은 주인의 개인 비서·공용 비서만 담당이 되므로 그 밖의 멤버 AI 는 후보에서 뺀다 — 저장(담당 교체)의 가드와 같은 판정이다.

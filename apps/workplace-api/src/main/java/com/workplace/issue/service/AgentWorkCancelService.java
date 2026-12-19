@@ -71,6 +71,7 @@ public class AgentWorkCancelService {
     // 권한 판정은 canCancelWork 한 곳이다 — 목록 행 플래그(flagCancelable)도 같은 규칙을 쓴다. AI 구성원 여부는 남의 행일 때만 읽는다.
     boolean allowed =
         canCancelWork(
+            project,
             issue,
             assigneeRepository.findUserIdsByIssue(issue.id()),
             callerId,
@@ -105,9 +106,11 @@ public class AgentWorkCancelService {
    * 규칙을 쓴다.
    *
    * @param callerIsAgent 호출자가 AI 구성원인지 — 자기 행이면 쓰지 않는다
-   * @param role 호출자의 프로젝트 역할 공급자 — 담당자·보고자로 이미 통과하면 부르지 않는다
+   * @param project 이슈의 프로젝트 — 보기 전용(VIEWER) 막힘 판정(OPEN 은 막지 않는다)에 쓴다
+   * @param role 호출자의 프로젝트 역할 공급자 — OPEN 프로젝트에서 담당자·보고자로 이미 통과하면 부르지 않는다
    */
   boolean canCancelWork(
+      ProjectRow project,
       IssueRow issue,
       Collection<Long> assigneeIds,
       long callerId,
@@ -116,21 +119,34 @@ public class AgentWorkCancelService {
       Supplier<String> role) {
     // 자기 행은 viewerCanCancel 을 거치지 않으므로 닫힌 이슈를 여기서 거른다(남의 행은 viewerCanCancel 이 거른다).
     if (callerId == workerId) return !IssueStatuses.isClosed(issue.status());
-    return !callerIsAgent && viewerCanCancel(issue, assigneeIds, callerId, role);
+    return !callerIsAgent && viewerCanCancel(project, issue, assigneeIds, callerId, role);
   }
 
   /**
-   * 조회자가 이 이슈의 끊긴 AI 작업을 정리할 수 있는지 — 열린 이슈이고 이슈 담당자 ∨ 보고자 ∨ 프로젝트 OWNER·회사 ADMIN. 상세 응답 플래그
-   * (viewerCanCancelAgentWork)와 {@link #canCancelWork} 가 이 규칙을 쓴다. 작업자 본인은 행마다 달라 여기에 넣지 않는다. 역할은
-   * 담당자·보고자가 아닐 때만 공급자로 읽는다(회사 ADMIN 조회 + 멤버십 조회가 비싸다).
+   * 조회자가 이 이슈의 끊긴 AI 작업을 정리할 수 있는지 — 열린 이슈이고 보기 전용(VIEWER, OPEN 밖) 멤버가 아니며 이슈 담당자 ∨ 보고자 ∨ 프로젝트
+   * OWNER·회사 ADMIN. 상세 응답 플래그(viewerCanCancelAgentWork)와 {@link #canCancelWork} 가 이 규칙을 쓴다. 작업자 본인은
+   * 행마다 달라 여기에 넣지 않는다. 역할(회사 ADMIN 조회 + 멤버십 조회가 비싸다)은 공급자로 받아 한 번만 읽는다 — OPEN 프로젝트에서는 담당자·보고자가 아닐
+   * 때만 읽는다.
    */
   public boolean viewerCanCancel(
-      IssueRow issue, Collection<Long> assigneeIds, long callerId, Supplier<String> role) {
+      ProjectRow project,
+      IssueRow issue,
+      Collection<Long> assigneeIds,
+      long callerId,
+      Supplier<String> role) {
     // 닫힌 이슈는 정리 API 가 404 로 거절한다 — 상세 플래그도 같은 규칙으로 false.
     if (IssueStatuses.isClosed(issue.status())) return false;
+    // 역할은 아래에서 다시 볼 수 있어 한 번만 읽는다.
+    Supplier<String> once = new Memo<>(role);
+    // 보기 전용(VIEWER) 멤버는 담당자·보고자여도 정리하지 못한다(WP-3065 리뷰) — 데이터를 바꾸는 쓰기라서다. 접수함(OPEN)은 VIEWER 를 막지
+    // 않으므로 역할을 읽지 않는다.
+    if (!"OPEN".equals(project.type())
+        && ProjectAccessGuard.isViewerBlockedAs(project, once.get())) {
+      return false;
+    }
     if (assigneeIds.contains(callerId)) return true;
     if (issue.reporterId() != null && issue.reporterId() == callerId) return true;
-    String r = role.get();
+    String r = once.get();
     return "OWNER".equals(r) || "ADMIN".equals(r);
   }
 
@@ -187,6 +203,7 @@ public class AgentWorkCancelService {
                       w.cleanable()
                           ? w.withViewerCanCancel(
                               canCancelWork(
+                                  project,
                                   row,
                                   assigneeIds,
                                   viewerId,
@@ -200,7 +217,7 @@ public class AgentWorkCancelService {
     return out;
   }
 
-  /** 처음 부를 때 한 번만 계산해 두는 공급자 — 목록 한 번에 조회자 AI 여부를 한 번만 읽으려는 것이다. */
+  /** 처음 부를 때 한 번만 계산해 두는 공급자 — 조회자 AI 여부·역할처럼 비싼 값을 한 번만 읽으려는 것이다. */
   private static final class Memo<T> implements Supplier<T> {
     private final Supplier<T> source;
     private T value;

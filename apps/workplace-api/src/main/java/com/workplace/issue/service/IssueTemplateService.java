@@ -182,7 +182,8 @@ public class IssueTemplateService {
   /** 수정·삭제 가능 판정 한 곳 — OWNER·ADMIN 이거나, 멤버이면서 그 템플릿을 만든 사람(만든 사람 null 은 OWNER·ADMIN 만). */
   private static boolean canManage(String role, Long callerId, IssueTemplateRow row) {
     if (isManager(role)) return true;
-    return role != null && callerId.equals(row.createdBy());
+    // 보기 전용(VIEWER)으로 강등된 사람은 예전에 만든 템플릿도 못 고친다(WP-3065).
+    return ProjectAccessGuard.isWriterRole(role) && callerId.equals(row.createdBy());
   }
 
   /** 수정·삭제 가드 — 못 하면 403. */

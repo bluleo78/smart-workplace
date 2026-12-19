@@ -7,6 +7,7 @@ import com.workplace.project.dto.MemberResponse;
 import com.workplace.project.dto.ProjectRow;
 import com.workplace.project.repository.ProjectMemberRepository;
 import com.workplace.project.service.PersonalAssigneeGuard;
+import com.workplace.project.service.ProjectAccessGuard;
 import com.workplace.user.dto.AssigneeInfo;
 import com.workplace.user.repository.UserRepository;
 import java.util.LinkedHashSet;
@@ -74,6 +75,8 @@ class WorkflowMemberLookup {
     List<String> usernames =
         memberRepository.findEffectiveByProject(projectId).stream()
             .filter(MemberResponse::active)
+            // 보기 전용(VIEWER)은 쓰기를 못 하므로 노드 담당·재배분 후보에서 뺀다(WP-3065). 이미 담당인 이슈는 건드리지 않는다.
+            .filter(m -> ProjectAccessGuard.isWriterRole(m.role()))
             .map(MemberResponse::username)
             .toList();
     Map<String, AssigneeInfo> byUsername =

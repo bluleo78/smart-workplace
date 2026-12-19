@@ -20,8 +20,8 @@ import org.springframework.stereotype.Repository;
  * 프로젝트 노트 공간(WP-1480)이 읽는 프로젝트 쪽 테이블. wiki 는 project 패키지의 자바 클래스를 import 하지 않으므로(도메인 간 직접 의존 금지 —
  * 백엔드 CLAUDE.md) 프로젝트·프로젝트 멤버·멤버 부서 테이블을 여기서 jOOQ 로 직접 읽는다. 쓰기는 하지 않는다 — 프로젝트가 진실이고 공간은 그것을 따라간다.
  *
- * <p>가정: project_member.role 은 OWNER|MEMBER, project_member_group 은 조직도 부서(SHARED)만 담는다(프로젝트 쪽 검증).
- * 이 가정이 깨지면 공간 멤버 매핑이 어긋나므로 부서는 SHARED 조건을 한 번 더 건다.
+ * <p>가정: project_member.role 은 OWNER|MEMBER|VIEWER, project_member_group 은 조직도 부서(SHARED)만 담는다(프로젝트
+ * 쪽 검증). 이 가정이 깨지면 공간 멤버 매핑이 어긋나므로 부서는 SHARED 조건을 한 번 더 건다.
  */
 @Repository
 @RequiredArgsConstructor
@@ -77,7 +77,7 @@ public class ProjectNoteSpaceRepository {
         .flatMap(this::findProject);
   }
 
-  /** 프로젝트 직접 멤버 행의 역할(OWNER|MEMBER). 직접 멤버가 아니면 empty — 연결 API 의 「프로젝트 OWNER」 판정용. */
+  /** 프로젝트 직접 멤버 행의 역할(OWNER|MEMBER|VIEWER). 직접 멤버가 아니면 empty — 연결 API 의 「프로젝트 OWNER」 판정용. */
   public Optional<String> findDirectRole(long projectId, long userId) {
     return dsl.select(PROJECT_MEMBER.ROLE)
         .from(PROJECT_MEMBER)

@@ -224,6 +224,44 @@ class ProjectNoteSpaceTest extends IntegrationTestBase {
         .isInstanceOfAny(WikiSpaceNotFoundException.class, WikiPageNotFoundException.class);
   }
 
+  /** 보기 전용(VIEWER) 멤버는 공간 역할 VIEWER, MEMBER 로 되돌리면 EDITOR(WP-3065). */
+  @Test
+  void viewer_member_maps_to_space_viewer() {
+    ProjectResponse p = project(ownerId, "V-" + suffix, "TEAM");
+    long spaceId = spaceIdOf(p);
+    long person = human();
+
+    projectService.addMember(ownerId, p.key(), new AddMemberRequest(person, "VIEWER"));
+    assertThat(spaceMembers.findDirectRole(spaceId, person)).contains("VIEWER");
+
+    projectService.updateMemberRole(
+        ownerId, p.key(), person, new UpdateMemberRoleRequest("MEMBER"));
+    assertThat(spaceMembers.findDirectRole(spaceId, person)).contains("EDITOR");
+  }
+
+  /**
+   * 프로젝트에 직접 보기 전용(VIEWER)인 사람이 멤버 부서에도 속하면 노트 공간 실효 역할은 VIEWER 다(WP-3065) — 직접 행이 이긴다. 부서
+   * 행(EDITOR)이 더 높아도 편집 권한이 새어 나오지 않는다. 노트를 고칠 수 있는지는 실효 역할로 판정하므로 역할만 고정한다.
+   */
+  @Test
+  void direct_viewer_in_member_department_stays_space_viewer() {
+    ProjectResponse p = project(ownerId, "VD-" + suffix, "TEAM");
+    long spaceId = spaceIdOf(p);
+    long dept = department("부서VD-" + suffix);
+    long person = human();
+    dsl.insertInto(USER_GROUP_MEMBER)
+        .set(USER_GROUP_MEMBER.GROUP_ID, dept)
+        .set(USER_GROUP_MEMBER.TARGET_TYPE, "MEMBER")
+        .set(USER_GROUP_MEMBER.TARGET_ID, person)
+        .execute();
+    projectGroupService.add(ownerId, p.key(), dept, null);
+    projectService.addMember(ownerId, p.key(), new AddMemberRequest(person, "VIEWER"));
+
+    assertThat(spaceMembers.findRole(spaceId, person)).contains("VIEWER");
+    assertThat(spaceMembers.findRoles(spaceId, List.of(person))).containsEntry(person, "VIEWER");
+    assertThat(spaceService.getSpace(person, spaceId).role()).isEqualTo("VIEWER");
+  }
+
   /** 프로젝트 멤버 부서 추가·제거 → 공간 부서 EDITOR 추가·제거. */
   @Test
   void department_changes_sync_to_space_groups() {

@@ -180,9 +180,9 @@ public class ProjectService {
   }
 
   /**
-   * 원본 프로젝트를 찾아 호출자가 가져올 수 있는지 확인한다(WP-2975). 없거나 삭제됨 → 404, 개인 프로젝트이거나 호출자가 멤버도 ADMIN 도 아님 → 403.
-   * {@code assertMember}/{@code assertReadable} 은 TEAM 비멤버에게 숨김 404 를 내므로 쓰지 않고 직접 판정한다 — 화면이 「권한
-   * 없음」과 「없음」을 구별해 안내해야 한다.
+   * 원본 프로젝트를 찾아 호출자가 가져올 수 있는지 확인한다(WP-2975). 없거나 삭제됨 → 404, 개인 프로젝트이거나 호출자가 멤버(보기 전용 포함)도 ADMIN 도
+   * 아님 → 403. {@code assertMember}/{@code assertReadable} 은 TEAM 비멤버에게 숨김 404 를 내므로 쓰지 않고 직접 판정한다 —
+   * 화면이 「권한 없음」과 「없음」을 구별해 안내해야 한다.
    */
   private Optional<ProjectRow> resolveSource(Long callerId, CreateProjectRequest req) {
     if (!req.hasSource()) {
@@ -192,7 +192,9 @@ public class ProjectService {
         projectRepository
             .findByKey(req.sourceKey())
             .orElseThrow(() -> new ProjectCopySourceException(HttpStatus.NOT_FOUND));
-    if (source.isPersonal() || !accessGuard.isMemberOrAdmin(source, callerId)) {
+    // 가져오기는 원본을 읽기만 하므로 보기 전용(VIEWER) 멤버도 된다(WP-3065 리뷰) — 쓸 수 있는 멤버만 보는 isMemberOrAdmin 대신 역할 유무로
+    // 본다.
+    if (source.isPersonal() || accessGuard.viewerRole(source, callerId) == null) {
       throw new ProjectCopySourceException(HttpStatus.FORBIDDEN);
     }
     return Optional.of(source);
@@ -308,7 +310,10 @@ public class ProjectService {
         () -> permissionChecker.hasPermission(callerId, "version:manage"));
   }
 
-  /** 호출자의 실제 멤버 역할(OWNER/MEMBER, 아니면 null) — 응답 viewerRole(WP-1011). ADMIN 우회 없이 멤버 행 한 번만 본다. */
+  /**
+   * 호출자의 실제 멤버 역할(OWNER/MEMBER/VIEWER, 아니면 null) — 응답 viewerRole(WP-1011). ADMIN 우회 없이 멤버 행 한 번만
+   * 본다.
+   */
   private String memberRole(ProjectRow project, Long callerId) {
     return memberRepository.find(project.id(), callerId).map(MemberRow::role).orElse(null);
   }
@@ -318,7 +323,8 @@ public class ProjectService {
    * 규칙). 이미 읽은 역할·ADMIN 여부로 계산해 목록 항목마다 멤버 행을 다시 읽지 않는다.
    */
   private static boolean viewerIsMember(ProjectRow project, String role, boolean isAdmin) {
-    return role != null || (isAdmin && !project.isPersonal());
+    // 보기 전용(VIEWER)은 멤버이되 쓸 수 있는 멤버가 아니다 — 화면의 쓰기 버튼 게이트(WP-3065).
+    return ProjectAccessGuard.isWriterRole(role) || (isAdmin && !project.isPersonal());
   }
 
   /**
@@ -436,6 +442,11 @@ public class ProjectService {
     ProjectRow project = accessGuard.assertReadable(projectKey, callerId);
     List<MemberResponse> members =
         orderAgentsBySettings(memberRepository.findEffectiveByProject(project.id()));
+    // 보기 전용(VIEWER) 멤버는 쓰기를 못 하므로 담당으로 새로 고를 수 없다(WP-3065) — 이미 담당인 이슈는 그대로 둔다.
+    members =
+        members.stream()
+            .map(m -> ProjectAccessGuard.isWriterRole(m.role()) ? m : m.withAssignable(false))
+            .toList();
     if (!project.isPersonal()) return members;
     // 개인 프로젝트는 담당으로 새로 고를 수 있는 AI 가 주인의 개인 비서·공용 비서뿐이다(WP-2639) — 허용 밖 AI 에 표시를 달아 화면이 후보에서 뺀다.
     List<Long> agentIds =
@@ -544,6 +555,8 @@ public class ProjectService {
     if (!WorkspaceActive.of(added.isActive(), membershipStatus.get())) {
       throw new ProjectConflictException("비활성화된 사용자는 멤버로 추가할 수 없습니다");
     }
+    // 보기 전용(VIEWER)은 사람이 팀·접수함 프로젝트에서만 쓴다(WP-3065) — AI·개인 프로젝트는 400.
+    checkViewerAllowed(project, added.kind(), req.role());
     // 개인 프로젝트: AGENT 만 멤버로 추가 허용 (담당자 지정용). HUMAN 은 비공개 유지 정책으로 차단.
     if ("PERSONAL".equals(project.type()) && !UserKind.isAgent(added.kind())) {
       throw new ProjectConflictException("개인 프로젝트에는 사람 멤버를 추가할 수 없습니다");
@@ -591,6 +604,14 @@ public class ProjectService {
     ProjectRow project = accessGuard.assertWithRole(projectKey, callerId, "OWNER");
     LockedTarget target = lockedTarget(project, memberUserId, lock);
     MemberRow current = target.member();
+    if (ProjectAccessGuard.VIEWER.equals(req.role())) {
+      // 대상은 멤버 행이 잠긴 실존 사용자다 — 없으면 데이터 불일치라 404 로 돌려준다.
+      var targetUser =
+          userRepository
+              .findById(memberUserId)
+              .orElseThrow(() -> new UserNotFoundException("사용자를 찾을 수 없습니다: " + memberUserId));
+      checkViewerAllowed(project, targetUser.kind(), req.role());
+    }
     if ("PERSONAL".equals(project.type())) {
       checkPersonalRoleChange(project, memberUserId, req.role());
     }
@@ -598,6 +619,14 @@ public class ProjectService {
       throw new ProjectConflictException("소유자가 최소 1명 이상 있어야 합니다");
     }
     return project;
+  }
+
+  /** 보기 전용(VIEWER) 지정 규칙(WP-3065) — AI 멤버와 개인 프로젝트 멤버는 보기 전용으로 둘 수 없다(400). 다른 역할이면 검사하지 않는다. */
+  private static void checkViewerAllowed(ProjectRow project, String userKind, String role) {
+    if (ProjectAccessGuard.VIEWER.equals(role)
+        && (project.isPersonal() || UserKind.isAgent(userKind))) {
+      throw new IllegalArgumentException("AI 와 개인 프로젝트 멤버는 보기 전용으로 둘 수 없습니다");
+    }
   }
 
   /**

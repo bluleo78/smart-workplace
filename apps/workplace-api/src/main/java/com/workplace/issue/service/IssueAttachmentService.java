@@ -393,6 +393,12 @@ public class IssueAttachmentService {
       throw new AttachmentNotFoundException(fileId);
     }
 
+    // 보기 전용(VIEWER) 멤버는 첨부자여도 지우지 못한다(WP-3065 리뷰) — MEMBER 때 올린 첨부를 VIEWER 가 된 뒤 지우는 길을 막는다.
+    // 접수함(OPEN)은
+    // 비멤버와 같은 규칙이라 막지 않는다(isViewerBlocked).
+    if (accessGuard.isViewerBlocked(project, callerId)) {
+      throw new ProjectAccessDeniedException("보기 전용 멤버는 첨부를 삭제할 수 없습니다");
+    }
     boolean isAttacher = att.attachedById().equals(callerId);
     boolean isOwner = false;
     if (!isAttacher) {

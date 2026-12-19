@@ -250,6 +250,35 @@ class AgentWorkCancelControllerTest extends AgentWorkTestSupport {
   }
 
   @Test
+  void 권한_보기_전용_담당자는_403이고_행은_그대로_플래그도_false() {
+    // VIEWER 는 담당자여도 데이터를 바꾸지 못한다(WP-3065 리뷰) — 담당자 판정보다 VIEWER 막힘을 먼저 본다.
+    long viewer = addMember("aw-vw", "VIEWER");
+    inTenantRun(() -> issueAssigneeRepository.add(issueId, viewer, humanId));
+    seedStaleWorking(agentId);
+
+    assertThat(flag(jwtOf(viewer))).isFalse();
+    var res = cancel(jwtOf(viewer), agentId);
+
+    assertThat(res.getStatusCode().value()).as(res.getBody()).isEqualTo(403);
+    assertThat(activeWork(issueId, agentId)).isPresent();
+    assertThat(cancelHistoryCount()).isZero();
+  }
+
+  @Test
+  void 권한_보기_전용_보고자는_403() {
+    long viewer = addMember("aw-vw-rep", "VIEWER");
+    inTenantRun(
+        () ->
+            dsl.update(ISSUE).set(ISSUE.REPORTER_ID, viewer).where(ISSUE.ID.eq(issueId)).execute());
+    seedStaleWorking(agentId);
+
+    var res = cancel(jwtOf(viewer), agentId);
+
+    assertThat(res.getStatusCode().value()).as(res.getBody()).isEqualTo(403);
+    assertThat(activeWork(issueId, agentId)).isPresent();
+  }
+
+  @Test
   void 권한_AI_담당자는_남의_기록을_정리하지_못하고_자기_기록은_정리한다() {
     // AI 는 담당자여도 사람(또는 다른 AI)의 끊긴 기록을 정리할 수 없다 — 사람 판단으로 둔다.
     seedStaleWorking(humanId);

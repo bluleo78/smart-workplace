@@ -2,6 +2,7 @@ package com.workplace.issue.service;
 
 import com.workplace.issue.exception.InactiveAssigneeException;
 import com.workplace.issue.exception.InvalidAssigneeForProjectException;
+import com.workplace.issue.exception.ViewerAssigneeException;
 import com.workplace.project.dto.ProjectRow;
 import com.workplace.project.repository.ProjectMemberRepository;
 import com.workplace.user.dto.AssigneeInfo;
@@ -25,6 +26,20 @@ final class AssigneePolicy {
       ProjectRow project, Collection<Long> userIds, ProjectMemberRepository memberRepo) {
     if (!memberRepo.lockMemberUserIds(project.id(), userIds).containsAll(userIds)) {
       throw new InvalidAssigneeForProjectException();
+    }
+  }
+
+  /**
+   * 새로 담당자가 되는 사용자 중 프로젝트 직접 역할이 보기 전용(VIEWER)인 사람이 있으면 거절한다(WP-3065) — 보기 전용 멤버는 일을 맡을 수 없다. 담당 후보
+   * 목록에서 빼는 것만으로는 직접 API·MCP·워크플로우·메일 이슈화 경로를 막지 못해, 담당 지정이 지나는 서버 한 곳에서 막는다. {@link
+   * #requireActive} 처럼 새로 넣는 사람만 본다 — 이미 담당인 사람이 나중에 보기 전용이 되어도 그대로 두는 변경은 막히지 않는다(호출측이 추가분만 넘긴다).
+   *
+   * @throws ViewerAssigneeException 추가 대상 중 보기 전용 멤버가 있을 때
+   */
+  static void requireNotViewer(
+      ProjectRow project, Collection<Long> newUserIds, ProjectMemberRepository memberRepo) {
+    if (!memberRepo.findViewerUserIds(project.id(), newUserIds).isEmpty()) {
+      throw new ViewerAssigneeException();
     }
   }
 
