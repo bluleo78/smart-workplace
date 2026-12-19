@@ -1312,13 +1312,21 @@ export class Reconciler {
               // AI 가 떠나 있는 사이 다른 노드로 옮겨졌으면(Secret 의 work-node 가 기록 노드와 다름) 옛 노드의 폴더는 이 기록이 지워지면 아무도 모르게 남는다(WP-3081)
               // — 지우기 전에 「옮긴 노드」 기록을 먼저 남긴다. 정리 Pod 가 이미 성공했으면 옛 폴더가 비었으니 남기지 않는다(Pending 이어도 지우는 것이라 남긴다).
               // 같은 (AI, 노드) 기록이 이미 있으면(앞 회차가 쓰고 이 기록 삭제만 실패) 덮어쓰지 않는다 — moved-at 이 유예 시작점이라 밀리면 안 된다.
-              // 던지면 아래 공용 catch 가 받아 떠난 기록이 남고 다음 회차에 다시 한다.
+              // 옮긴 기록 쓰기 실패는 그 자리에서 잡고, 뒤의 삭제가 던지면 아래 공용 catch 가 받아 떠난 기록이 남고 다음 회차에 다시 한다.
               const leftover = leftoverById.get(id);
               const nowNode = workNodeMap.get(id);
               if (leftover && nowNode && nowNode !== leftover.node && sweep?.phase !== 'succeeded') {
                 const movedRecordName = movedName(id, leftover.node);
                 if (!movedNames.has(movedRecordName)) {
-                  await this.cluster.apply(buildMovedConfigMap(id, locationId, this.cfg.namespace, leftover.node, this.now()), signal);
+                  // 옮긴 기록 쓰기 실패는 따로 잡는다(WP-3081 리뷰 후속) — AI 는 다른 노드(nowNode)로 옮겨 정리 Pod 의 노드와 겹치지 않으니
+                  // 공용 catch 의 held 로 조정을 막을 까닭이 없다. 떠난 기록·정리 Pod 는 그대로 두고 다음 회차에 다시 쓴다.
+                  try {
+                    await this.cluster.apply(buildMovedConfigMap(id, locationId, this.cfg.namespace, leftover.node, this.now()), signal);
+                  } catch (e) {
+                    if (signal?.aborted) throw e;
+                    this.log.warn('옮긴 노드 기록을 쓰지 못했습니다 — 다음 조정 때 다시 합니다', { agentUserId: id, node: leftover.node, error: errMessage(e) });
+                    return undefined;
+                  }
                   movedNames.add(movedRecordName);
                   this.log.info('옮긴 노드의 작업 폴더를 정리 대상으로 기록했습니다', { agentUserId: id, node: leftover.node });
                 }
@@ -1332,7 +1340,7 @@ export class Reconciler {
               await this.cluster.delete('ConfigMap', leftoverName(id), signal);
               if (swept) await dropSweepPod();
               this.keptRecordLogged.delete(id);
-        this.log.info('작업 폴더 정리를 취소했습니다', { agentUserId: id });
+              this.log.info('작업 폴더 정리를 취소했습니다', { agentUserId: id });
             }
             return undefined;
           }, { holdOnFailure: () => desiredIds.has(id), podPrecondition: true });

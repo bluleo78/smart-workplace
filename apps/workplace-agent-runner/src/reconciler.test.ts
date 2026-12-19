@@ -3356,6 +3356,18 @@ describe('옮긴 노드 정리(WP-3081)', () => {
     expect(leftoverOf(cluster)).toBeUndefined();
   });
 
+  it('옮긴 기록 쓰기가 실패해도 다른 노드로 옮긴 AI 는 held 로 잡지 않고 그 회차에 조정한다(WP-3081 리뷰 후속)', async () => {
+    const cluster = new FakeCluster();
+    seedLeft(cluster, 'n1');
+    seedAgent(cluster, { secretNode: 'n2', withPod: false });
+    const { reconciler } = makeSweeper(cluster, new FakeWorks(desired([desiredAgent()])));
+    cluster.rejectApply = (obj) => (obj.metadata?.name === MV1() ? new ClusterError('apply', 'ConfigMap', MV1(), 500, 'InternalError') : undefined);
+    const result = await reconciler.reconcileOnce();
+    expect(leftoverOf(cluster)).toBeDefined();
+    expect(cluster.calls).toContain('apply Pod/agent-42');
+    expect(result.retry).not.toBe('soon');
+  });
+
   it('같은 옮긴 기록이 이미 있으면 덮어쓰지 않는다', async () => {
     const cluster = new FakeCluster();
     const old = new Date(NOW.getTime() - 3 * DAY);
