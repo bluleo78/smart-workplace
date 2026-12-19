@@ -5,6 +5,7 @@ import { memo, useMemo } from 'react'
 import { CalendarTagSection } from '@/components/calendar/CalendarTagSection'
 import { miniCalendarDotClass, miniDayLabel, miniRestDayClassNames, miniRestDayModifiers } from '@/components/calendar/miniCalendarClass'
 import { sidebarTitleClass } from '@/components/layout/sidebar-link'
+import { LoadErrorState } from '@/components/LoadErrorState'
 import { useCloseSheetAfterMenu } from '@/components/mobile/MobileSidebarSheetContext'
 import {
   DropdownMenu,
@@ -16,7 +17,7 @@ import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Calendar } from '@/components/ui/calendar'
 import { Checkbox } from '@/components/ui/checkbox'
-import { useDefaultCalendarId, useUpdateCalendarSettings } from '@/hooks/queries/useCalendars'
+import { useCalendars, useDefaultCalendarId, useUpdateCalendarSettings } from '@/hooks/queries/useCalendars'
 import {
   type CalendarLayers,
   groupCalendarsBySource,
@@ -25,6 +26,7 @@ import {
 } from '@/lib/calendar'
 import { resolvePalette } from '@/lib/calendarPalette'
 import { HIT_AREA_COARSE, HIT_AREA_COARSE_TIGHT } from '@/lib/hitArea'
+import { failedWithoutData } from '@/lib/queryFailure'
 import { EMPTY_HOLIDAYS, type HolidayMap } from '@/lib/restDays'
 import type { Calendar as CalendarType, CalendarTag } from '@/types/calendar'
 
@@ -88,6 +90,10 @@ export const CalendarSidebar = memo(function CalendarSidebar({
   holidays = EMPTY_HOLIDAYS,
   hideMiniCalendar = false,
 }: CalendarSidebarProps) {
+  // 캘린더 목록 조회 상태(WP-3053) — 페이지와 같은 캐시를 구독한다. 첫 조회가 실패해 목록이 없으면 「내 캘린더」 아래를 실패 안내로 바꾼다.
+  // isError 가 아니라 failedWithoutData 라 다시 부르는 동안에도 안내가 남는다(WP-881). 다른 사이드바(그룹 트리 등)와 같은 모양이다.
+  const calendarsQuery = useCalendars()
+  const calendarsFailed = failedWithoutData(calendarsQuery)
   // 모바일 시트 안에서 시트 밖 다이얼로그를 여는 동작은 시트를 닫는다 — 남으면 다이얼로그를 닫은 뒤에도 본문을 덮는다(WP-578).
   // 버튼은 data-sheet-dismiss, ⋯ 메뉴 항목은 메뉴가 닫힌 뒤 닫는다. 캘린더·레이어 토글은 시트 안에서 이어 고르므로 둔다.
   const rowMenu = useCloseSheetAfterMenu()
@@ -284,7 +290,19 @@ export const CalendarSidebar = memo(function CalendarSidebar({
                   <Plus className="h-3.5 w-3.5" />
                 </Button>
               </div>
-              {local.map(renderItem)}
+              {/* 목록 조회 실패는 0건이 아니라 모르는 상태 — 빈 목록처럼 두지 않고 안내와 다시 시도를 보인다(WP-3053) */}
+              {calendarsFailed ? (
+                <LoadErrorState
+                  variant="inline"
+                  title="캘린더를 불러오지 못했습니다"
+                  queries={[calendarsQuery]}
+                  testId="calendar-list-error"
+                  // 모바일 ☰ 시트에서도 쓰므로 터치에서는 눌림 높이를 옆 행과 맞춘다(WP-1820).
+                  retryClassName="pointer-coarse:h-11"
+                />
+              ) : (
+                local.map(renderItem)
+              )}
             </div>
 
             {/* 계정별 연동 섹션 — 헤더: 이메일(일반 표기) + 공급자 회색 pill */}
