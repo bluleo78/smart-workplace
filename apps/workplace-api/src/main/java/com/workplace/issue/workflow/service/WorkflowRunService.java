@@ -1022,9 +1022,8 @@ public class WorkflowRunService {
     writer.applyAssignees(actorId, project, issue, add, remove);
     // 질문 이동(WP-2093): AI 의 질문은 이슈 댓글이 아니라 이슈 챗의 「답변 필요 질문」으로 남긴다 — 사람이 챗에서 질문을 보고 거기서 답하게.
     // 이 경우 node_run.comment_id 는 null 이고 질문 글 id 는 _qa 에 questionMessageId 로 남는다.
-    // 질문 알림(AI_QUESTION)도 챗 글 이벤트가 낸다. 질문 결과는 의견이 필수라(WP-3073, MoveRules) 여기 오면 질문 글이
-    // 늘 있다. 담당 교체 뒤에 쓰는 순서는 댓글과 같다(질문
-    // 알림이 새 담당에게 가게).
+    // 질문 알림(AI_QUESTION)도 챗 글 이벤트가 낸다. 질문 결과는 의견이 필수라(WP-3073, MoveRules) 여기 오면 질문 글이 늘 있다.
+    // 담당 교체 뒤에 쓰는 순서는 댓글과 같다(질문 알림이 새 담당에게 가게).
     WorkflowRunWriter.WrittenComment comment = null;
     Long questionMessageId = null;
     String questionText = null;

@@ -492,6 +492,15 @@ export function problemsForNode(graph: WorkflowGraph, problems: WorkflowProblem[
   return problemsByNode(graph, problems, showAsk, yaml).get(nodeKey) ?? []
 }
 
+/**
+ * 이 결과가 질문 결과인지(WP-3073 리뷰 후속) — 도착 노드의 returnTo 가 이 노드면 질문이다. 서버 OutputRules.isQuestion 과 같은 기준이다.
+ * 질문 결과는 정의의 requireComment 와 상관없이 서버가 늘 의견을 요구하므로, 편집기는 「의견 필수」를 끌 수 없게 보인다.
+ */
+export function isQuestionOutcome(graph: WorkflowGraph, nodeKey: string, to: string | undefined): boolean {
+  if (!to) return false
+  return graph.edges.some((e) => e.kind === 'returnTo' && e.from === to && e.to === nodeKey)
+}
+
 /** key 에서 나가는 ask 간선의 도착 노드 — 없으면 null. */
 export function askTarget(graph: WorkflowGraph, key: string): GraphNode | null {
   const edge = graph.edges.find((e) => e.kind === 'ask' && e.from === key)
