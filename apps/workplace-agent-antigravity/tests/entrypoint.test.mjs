@@ -392,6 +392,69 @@ test('같은 버전에서 옮긴 토큰 옆에 남은 옛 보관본(-unified·-s
   assert.equal(readFileSync(moved, 'utf8'), '{"access_token":"moved-by-agy"}');
 });
 
+test('새로 연결할 때 새 토큰을 놓지 못하면 agy 가 옮긴 토큰을 남기고 경고한다', (t) => {
+  // 쓰기(gw_write_atomic)가 실패하면(디스크 참 등) 살아 있던 로그인까지 잃지 않게 — 옮긴 토큰은 새 토큰이 놓인 뒤에만 지운다(WP-3046 리뷰 후속).
+  const f = fixture(t);
+  writeFileSync(f.d('run', 'login-info'), LOGIN);
+  const run = (version, pre = '') => callLib({ ...f.env, GENIA_LOGIN_VERSION: version }, `${BOOT} && ${pre} seed_login`);
+  // -unified 쓰기만 실패시키는 가짜 — 나머지(표식 등)는 원래 gw_write_atomic 으로.
+  const failToken = 'eval "orig_$(declare -f gw_write_atomic)" && gw_write_atomic() { case "$1" in *-unified) return 1;; esac; orig_gw_write_atomic "$@"; } &&';
+  const token = f.d('home', ...TOKEN_REL);
+  const moved = f.d('home', ...MOVED_REL);
+  assert.equal(run('11').status, 0);
+  rmSync(token);
+  writeFileSync(moved, '{"access_token":"moved-by-agy"}');
+
+  const failed = run('12', failToken);
+  assert.equal(failed.status, 0, failed.stderr);
+  assert.equal(readFileSync(moved, 'utf8'), '{"access_token":"moved-by-agy"}');
+  assert.match(failed.stdout + failed.stderr, /새 Gemini 로그인 정보를 놓지 못해/);
+  assertNoSecrets(failed.stdout + failed.stderr);
+
+  // 다음 부팅에 쓰기가 되면 그때 지운다.
+  assert.equal(run('12').status, 0);
+  assert.equal(existsSync(moved), false);
+  assert.equal(readFileSync(token, 'utf8'), `${LOGIN}\n`);
+});
+
+test('새로 연결할 때 표식만 못 써도 새 토큰이 놓였으면 agy 가 옮긴 옛 계정 토큰을 지운다', (t) => {
+  // 새 토큰(-unified)과 옛 계정의 옮긴 토큰이 함께 남으면 agy 가 어느 계정으로 돌지 알 수 없다(WP-3046 리뷰 후속).
+  if (process.getuid?.() === 0) return t.skip('root 는 권한과 상관없이 쓴다');
+  const f = fixture(t);
+  writeFileSync(f.d('run', 'login-info'), LOGIN);
+  const run = (version) => callLib({ ...f.env, GENIA_LOGIN_VERSION: version }, `${BOOT} && seed_login`);
+  const moved = f.d('home', ...MOVED_REL);
+  const state = f.d('work', 'agents', 'kodi', 'state');
+  assert.equal(run('11').status, 0);
+  rmSync(f.d('home', ...TOKEN_REL));
+  writeFileSync(moved, '{"access_token":"moved-by-agy"}');
+
+  chmodSync(state, 0o555);
+  t.after(() => { if (existsSync(state)) chmodSync(state, 0o755); });
+  const r = run('12');
+  chmodSync(state, 0o755);
+  assert.equal(r.status, 0, r.stderr);
+  assert.equal(existsSync(moved), false);
+  assert.equal(readFileSync(f.d('home', ...TOKEN_REL), 'utf8'), `${LOGIN}\n`);
+});
+
+test('같은 버전에서 옮긴 이름이 -unified 를 가리키는 링크면 진짜 토큰을 지우지 않는다', (t) => {
+  // 반대 방향 임시 조치(antigravity-oauth-token → -unified 링크) — 링크를 따라가 옮긴 토큰으로 보면 -unified 를 지워 끊긴 링크만 남는다(WP-3046 리뷰 후속).
+  const f = fixture(t);
+  writeFileSync(f.d('run', 'login-info'), LOGIN);
+  const run = () => callLib({ ...f.env, GENIA_LOGIN_VERSION: '11' }, `${BOOT} && seed_login && { can_launch && echo LAUNCH || echo BLOCKED; }`);
+  const token = f.d('home', ...TOKEN_REL);
+  const moved = f.d('home', ...MOVED_REL);
+  assert.equal(run().status, 0);
+  symlinkSync(token, moved);
+  const r = run();
+  assert.equal(r.status, 0, r.stderr);
+  assert.equal(readFileSync(token, 'utf8'), `${LOGIN}\n`);
+  assert.equal(lstatSync(moved).isSymbolicLink(), true);
+  assert.equal(readFileSync(moved, 'utf8'), `${LOGIN}\n`);
+  assert.match(r.stdout, /LAUNCH/);
+});
+
 test('로그인 마운트가 없으면 agy 가 옮긴 토큰도 지우고 칸을 띄우지 않는다', (t) => {
   // 연결 끊기 — 옮긴 토큰이 남으면 끊었는데도 로그인으로 보여 칸이 떠 버린다.
   const f = fixture(t);

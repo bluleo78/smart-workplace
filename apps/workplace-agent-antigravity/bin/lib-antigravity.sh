@@ -66,20 +66,32 @@ antigravity_env() {
 #   1. 같은 버전(표식이 GENIA_LOGIN_VERSION 과 같음)이고 옮긴 토큰이 있으면 아무것도 심지 않고, 남은 보관본·-session 표식은 지운다 —
 #      agy 가 갱신한 옮긴 토큰 옆에 옛 Secret 값이 남으면, 다음 Pod 에서 agy 가 다시 이전하며(이전 표시 ~/.gemini/config/.migrated 는 영속이 아니다)
 #      옮긴 토큰을 옛 값으로 덮을 수 있다. 옛 이미지가 되심은 보관본·임시 조치의 심볼릭 링크도 여기서 걷힌다(링크면 링크만 지운다).
+#      옮긴 이름이 링크면(-unified 를 가리키는 반대 방향 임시 조치) 이 길로 가지 않는다 — 링크를 따라 옮긴 토큰으로 보면 진짜 토큰(-unified)을 지운다.
 #   2. 연결이 끊겼거나(마운트 없음·빔) 새로 연결됐으면(표식 없음·버전 다름) 옮긴 토큰을 지운다 — 남기면 끊은 로그인이 살아 있거나 옛 계정이 새 토큰을 가린다.
+#      끊겼으면 먼저 지우고, 새로 연결됐으면 새 토큰이 -unified 에 놓인 뒤에만 지운다 — 쓰기가 실패하면(디스크 참 등) 살아 있던 로그인까지 잃지 않게.
+#      새 토큰을 놓지 못해 옮긴 토큰을 남기면 이 Pod 는 이전 계정으로 돈다 — 경고를 남기고, 다음 부팅(표식이 아직 옛 버전)에 다시 심는다.
+#      표식만 못 쓴 경우에도 새 토큰이 놓였으면 옮긴 토큰을 지운다 — 두 계정의 토큰이 함께 남지 않게.
 seed_login() {
   local had=1 same=0 before after src="$GENIA_RUN_DIR/login-info" mark="$AI_DIR/state/login-version"
   # 같은 연결인지(마운트가 있고 표식이 GENIA_LOGIN_VERSION 과 같음) — seed_login_file 이 덮지 않는 조건과 같다.
   if [ -s "$src" ] && [ -f "$mark" ] && [ "$(cat "$mark" 2>/dev/null)" = "${GENIA_LOGIN_VERSION:-}" ]; then same=1; fi
-  if [ "$same" = 1 ] && login_file_ready "$AGY_TOKEN_MOVED"; then
+  if [ "$same" = 1 ] && [ ! -L "$AGY_TOKEN_MOVED" ] && login_file_ready "$AGY_TOKEN_MOVED"; then
     rm -f "$AGY_TOKEN" "${AGY_TOKEN}-session"
     return 0
   fi
-  [ "$same" = 1 ] || rm -f "$AGY_TOKEN_MOVED"
+  [ -s "$src" ] || rm -f "$AGY_TOKEN_MOVED"
   login_file_ready "$AGY_TOKEN" || had=0
   before=$(cat "$mark" 2>/dev/null)
   seed_login_file "$AGY_TOKEN" Gemini
   after=$(cat "$mark" 2>/dev/null)
+  # 새로 연결됐으면 새 토큰이 놓였는지 보고 그제야 옮긴 토큰을 지운다(위 규칙 2). $(…) 는 끝 줄바꿈을 떼므로 gw_write_atomic 이 붙인 줄바꿈과 상관없이 비교된다.
+  if [ "$same" = 0 ] && [ -s "$src" ]; then
+    if [ "$(cat "$AGY_TOKEN" 2>/dev/null)" = "$(cat "$src")" ]; then
+      rm -f "$AGY_TOKEN_MOVED"
+    elif [ -e "$AGY_TOKEN_MOVED" ]; then
+      log "경고: 새 Gemini 로그인 정보를 놓지 못해 agy 가 옮긴 이전 로그인을 남깁니다 — 이 Pod 는 이전 계정으로 돌고, 다음 부팅에 다시 심습니다"
+    fi
+  fi
   if login_file_ready "$AGY_TOKEN"; then
     # 토큰을 새로 심었으면(보관본이 없었거나 login-version 이 바뀜 — 다른 구독 계정일 수 있다) 표식을 빈 600 파일로 다시 만든다(옛 내용 버림).
     # 같은 버전이라 토큰을 덮지 않았으면 이미 있는 표식은 그대로 두고(없을 때만 만든다) 권한만 600 으로 맞춘다.
