@@ -9,6 +9,7 @@ import { agentWorker as agent, createAgentWork, createAiTaskCounts, minutesAgo }
 import { createIssue, createIssueSearchResponse } from '../../factories/issue.factory'
 import { mockApi } from '../../fixtures/api-mock'
 import { expect, expectNoHorizontalOverflow, stubChat, test } from '../../fixtures/mobile.fixture'
+import { nextFrame } from '../../fixtures/wait'
 
 const ROWS = [
   createIssue({
@@ -90,17 +91,44 @@ test('진행률이 있는 행도 에이전트 유형·마지막 보고가 메타
   await expect(page.getByTestId('ai-row-377-last')).toHaveText('3시간 전')
 })
 
+/**
+ * 칩 줄이 끝까지 굴려졌으면 오른쪽 페이드가 없다(WP-3009). 끝에 닿았는지 먼저 확인하고 한 프레임(훅의 잼 시점)을 넘긴 뒤 본다 —
+ * 잼 전에는 페이드가 원래 없어 헛통과한다.
+ */
+async function expectNoFadeAtEnd(page: Page) {
+  const chips = page.getByTestId('ai-quick-chips')
+  await expect.poll(() => chips.evaluate((el) => el.scrollLeft + el.clientWidth >= el.scrollWidth - 1)).toBe(true)
+  await nextFrame(page)
+  await expect(page.getByTestId('ai-quick-chips-fade')).toHaveCount(0)
+}
+
 test('빠른 필터 칩은 가로 스크롤로 마지막 칩까지 닿는다', { tag: '@layout' }, async ({ authenticatedPage: page }) => {
   await setup(page)
   const chips = page.getByTestId('ai-quick-chips')
   const { scrollWidth, clientWidth } = await chips.evaluate((el) => ({ scrollWidth: el.scrollWidth, clientWidth: el.clientWidth }))
   expect(scrollWidth).toBeGreaterThan(clientWidth)
+  // 넘치는 칩 줄은 오른쪽 끝 페이드로 「더 있다」를 알리고(WP-3009), 끝까지 굴리면 사라진다.
+  const fade = page.getByTestId('ai-quick-chips-fade')
+  await expect(fade).toBeVisible()
   await expectNoHorizontalOverflow(page)
+  // 페이드는 클릭을 통과시킨다 — 페이드 가운데 점 아래에 있는 칩을 실제 좌표로 눌러, 페이드가 막지 않고 칩이 눌리는지 본다.
+  const fb = (await fade.boundingBox())!
+  const point = { x: fb.x + fb.width / 2, y: fb.y + fb.height / 2 }
+  const underFadeId = await page.evaluate(({ x, y }) => {
+    // 페이드는 pointer-events-none 이라 elementFromPoint 가 그 아래 칩을 돌려준다.
+    const hit = document.elementFromPoint(x, y)
+    // 칩 안의 건수(span)에 맞아도 칩 단추로 올라간다 — 눌림 상태는 단추에 있다.
+    return hit?.closest('button[aria-pressed]')?.getAttribute('data-testid') ?? null
+  }, point)
+  expect(underFadeId).toMatch(/^ai-quick-(?!chips|count)/)
+  await page.mouse.click(point.x, point.y)
+  await expect(page.getByTestId(underFadeId!)).toHaveAttribute('aria-pressed', 'true')
   // 마지막 칩은 완료(WP-396).
   const last = page.getByTestId('ai-quick-done')
   await chips.evaluate((el) => el.scrollTo({ left: el.scrollWidth }))
   await expect.poll(() => chips.evaluate((el) => el.scrollLeft)).toBeGreaterThan(0)
   await expect(last).toBeInViewport({ ratio: 1 })
+  await expectNoFadeAtEnd(page)
   await last.click()
   await expect(last).toHaveAttribute('aria-pressed', 'true')
 })
@@ -117,6 +145,10 @@ for (const [state, key] of [['DONE', 'done'], ['SCHEDULED', 'scheduled']] as con
     await expect(chip).toHaveAttribute('aria-pressed', 'true')
     await expect(chip).toBeInViewport({ ratio: 1 })
     expect(await page.evaluate(() => window.scrollY)).toBe(0)
+    // 「완료」는 줄 맨 끝 — 끝까지 굴려진 채 열리므로 오른쪽 페이드가 없다(WP-3009).
+    if (key === 'done') {
+      await expectNoFadeAtEnd(page)
+    }
 
     // 맨 앞 칩으로 바꾸면 줄이 다시 앞으로 돌아와 그 칩이 보인다.
     await page.getByTestId('ai-quick-chips').evaluate((el) => el.scrollTo({ left: el.scrollWidth }))

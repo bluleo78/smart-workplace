@@ -9,6 +9,7 @@ import { type ReactNode, useState } from 'react';
 import { FilterLine } from '@/components/filter/FilterLine';
 import { MobilePickerSheet } from '@/components/mobile/MobilePickerSheet';
 import { FilterInput } from '@/components/ui/filter-input';
+import { SCROLL_FADE_RIGHT } from '@/lib/scrollStyles';
 import { cn, euroRo } from '@/lib/utils';
 
 import { ISSUE_GROUP_BY_LABEL } from '../../../../lib/issueGrouping';
@@ -88,7 +89,7 @@ function ToolbarBody({
             {/* 조건 칩(오래 멈춤·기다리는 중·마감 기간, WP-1478) — 개요 링크로 온 조건을 보이고 × 로 푼다. */}
             <IssueConditionChips chips={c.conditionChips} onRemove={c.removeCondition} variant="mobile" />
           </div>
-          <div className="pointer-events-none absolute inset-y-0 right-0 w-6 bg-gradient-to-l from-background" aria-hidden="true" />
+          <div className={SCROLL_FADE_RIGHT} aria-hidden="true" />
         </div>
         <button
           type="button"
