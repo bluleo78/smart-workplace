@@ -162,6 +162,8 @@ COPY --chown=1001:1001 apps/workplace-agent-genia-code/skills/ /home/agent/.agen
 # overrides 는 설치 전에 시드 package.json 에 써 둬야 package.json·lock 이 한 번의 설치로 함께 맞아 opencode 가 다시 설치하지 않는다.
 # 설치 뒤 npm query 로 트리 전체의 두 패키지 판이 정확히 수정판뿐인지 확인한다(기대값·대상은 시드 package.json 의 overrides 에서 읽어 판을 한 곳에만 적는다) — 판이 다르거나 패키지가 빠지면 빌드가 멈춘다. 빠졌으면 overrides 와 이 검사를 함께 지운다.
 USER root
+# OPENCODE_VERSION 을 올리면 새 @opencode-ai/sdk·effect 가 요구하는 cross-spawn·toml 판이 위 overrides(7.1.2·5.0.1)와 맞는지 다시 본다 —
+# 아래 npm query 검사는 overrides 판과만 비교해, 상위가 더 높은 메이저를 요구해도 통과한다(WP-3078 리뷰 후속).
 ARG OPENCODE_VERSION=1.18.31
 RUN set -eux; \
     export HOME=/root; \
