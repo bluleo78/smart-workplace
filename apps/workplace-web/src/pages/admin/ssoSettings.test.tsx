@@ -39,8 +39,10 @@ async function openSso(over: Record<string, unknown> = {}, aiAvailable = true) {
     ],
   })
   const toggle = await screen.findByRole('switch', { name: 'SSO 로그인 사용' })
-  // 응답이 와 스위치가 서버 값을 반영할 때까지 기다린다.
-  await waitFor(() => expect(toggle).toHaveAttribute('aria-checked', String(Boolean(settings(over).enabled))))
+  // 응답이 올 때까지 기다린다 — 불러오기 전 스위치는 네이티브 disabled 라, 풀리면 불러온 것이다.
+  // (aria-checked 만 보면 꺼진 기본값은 응답 전에도 false 라 없음을 단언하는 테스트가 미리 통과한다 — WP-3045)
+  await waitFor(() => expect(toggle).toBeEnabled())
+  expect(toggle).toHaveAttribute('aria-checked', String(Boolean(settings(over).enabled)))
   return { ...view, puts, toggle }
 }
 
@@ -71,6 +73,10 @@ test('운영자 설정이 있으면 스위치 설명이 없다 (WP-3045)', async
 test('운영자 설정이 사라져도 켜져 있으면 끌 수 있다', async () => {
   const { user, toggle, puts } = await openSso({ available: false, enabled: true, adminConsentUrl: null })
   expect(toggle).toBeEnabled()
+  // WP-3045 리뷰 후속: 끌 수 있는 스위치라 「운영자 설정이 필요합니다」를 설명으로 잇지 않는다(이유 글은 화면에 남는다).
+  expect(screen.getByText('SSO 를 사용하려면 운영자 설정이 필요합니다.')).toBeInTheDocument()
+  expect(toggle).not.toHaveAttribute('aria-describedby')
+  expect(toggle).not.toHaveAttribute('aria-disabled', 'true')
   await user.click(toggle)
   await waitFor(() => expect(puts).toEqual([{ enabled: false }]))
 })
