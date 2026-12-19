@@ -29,6 +29,7 @@ const SETTINGS_TITLES: Record<string, string> = {
   agents: '에이전트',
   roles: '역할',
   sso: 'SSO',
+  holidays: '휴무일',
   'audit-logs': '감사 로그',
   'help-metrics': '도움말 측정',
   'ai-status': 'AI 현황',

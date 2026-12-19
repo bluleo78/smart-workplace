@@ -765,7 +765,7 @@ public class IssueRecurrenceService {
     // 놓친 평일 회차를 늦은 회차로 남겼으면(next 가 지금보다 앞) 다음 확인에서 곧 돈다 — 지난 시각을 다음 실행으로 보이지 않게 지금으로 보인다.
     Instant shown =
         next.isBefore(now) ? now : skipDays.displayNext(row.rrule(), row.runTime(), next);
-    String head = skipDay.kind() == IssueRecurrenceSkipDays.Kind.HOLIDAY ? "공휴일 건너뜀" : "휴무일 건너뜀";
+    String head = skipDay.kind() == IssueRecurrenceSkipDays.Kind.HOLIDAY ? "공휴일 건너뜀" : "회사 휴무일 건너뜀";
     String text =
         head
             + "("

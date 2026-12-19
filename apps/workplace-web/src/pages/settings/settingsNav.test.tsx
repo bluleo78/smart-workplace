@@ -96,6 +96,22 @@ describe('관리자', () => {
   })
 })
 
+// WP-3037 — 「휴무일」은 관리자에게만, SSO 바로 다음에 보인다.
+describe('휴무일 항목 (WP-3037)', () => {
+  test('관리자에게 「휴무일」이 SSO 바로 다음에 있다', async () => {
+    renderPage('/settings/profile', { ...ADMIN, handlers: settingsHandlers })
+    await sidebar()
+    const links = within(screen.getByRole('navigation', { name: '워크스페이스 관리' })).getAllByRole('link').map((a) => a.textContent?.trim())
+    expect(links[links.indexOf('SSO') + 1]).toBe('휴무일')
+  })
+
+  test('일반 사용자에게는 「휴무일」이 없다', async () => {
+    renderPage('/settings/profile', { handlers: settingsHandlers })
+    await sidebar()
+    expect(screen.queryByRole('link', { name: '휴무일' })).not.toBeInTheDocument()
+  })
+})
+
 describe('설정 사이드바 랜드마크', () => {
   test('관리자는 개인 설정·워크스페이스 관리·앱 설정 nav 와 사이드바에 이름이 있다 — 랜드마크 이름(WP-1774)', async () => {
     renderPage('/settings/profile', { ...ADMIN, handlers: settingsHandlers })

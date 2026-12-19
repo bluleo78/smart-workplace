@@ -54,6 +54,7 @@ import com.workplace.jooq.tables.ChatMessage;
 import com.workplace.jooq.tables.ChatMessageAttachment;
 import com.workplace.jooq.tables.ChatThread;
 import com.workplace.jooq.tables.ChatThreadMember;
+import com.workplace.jooq.tables.CompanyHoliday;
 import com.workplace.jooq.tables.ContactEntry;
 import com.workplace.jooq.tables.ContactFavorite;
 import com.workplace.jooq.tables.ContentAttachment;
@@ -482,6 +483,11 @@ public class Tables {
      * The table <code>public.chat_thread_member</code>.
      */
     public static final ChatThreadMember CHAT_THREAD_MEMBER = ChatThreadMember.CHAT_THREAD_MEMBER;
+
+    /**
+     * 회사 휴무일 — 관리자가 등록, 실행 일정의 건너뛰기가 공휴일과 함께 건너뛴다(WP-3037)
+     */
+    public static final CompanyHoliday COMPANY_HOLIDAY = CompanyHoliday.COMPANY_HOLIDAY;
 
     /**
      * The table <code>public.contact_entry</code>.

@@ -10,6 +10,8 @@ import static org.mockito.Mockito.doThrow;
 
 import com.workplace.auth.repository.PersonalAssistantRepository;
 import com.workplace.auth.service.AiAgentCredentialService;
+import com.workplace.calendar.dto.CompanyHolidayRequest;
+import com.workplace.calendar.service.CompanyHolidayService;
 import com.workplace.global.tenant.TenantContext;
 import com.workplace.issue.dto.CreateIssueRequest;
 import com.workplace.issue.dto.IssueRecurrenceRequest;
@@ -62,6 +64,7 @@ class IssueRecurrenceSkipHolidaysTest extends IntegrationTestBase {
   @Autowired IssueRecurrenceService recurrenceService;
   @Autowired IssueRecurrenceRules rules;
   @Autowired ApplicationEvents events;
+  @Autowired CompanyHolidayService companyHolidayService;
 
   /** 공휴일 기간 조회 실패를 심기 위한 감시 — 평소에는 실제 판정을 그대로 부른다. */
   @MockitoSpyBean IssueRecurrenceSkipDays skipDaysSpy;
@@ -333,6 +336,63 @@ class IssueRecurrenceSkipHolidaysTest extends IntegrationTestBase {
 
     assertThat(recurrenceService.runDue(kst("2027-04-05T09:01"))).isZero();
     assertThat(messages()).containsExactly("공휴일 건너뜀(임시공휴일) — 다음 실행 4월 6일(화) 09:00");
+  }
+
+  // ───────────────────────── 회사 휴무일(WP-3037) ─────────────────────────
+
+  @Test
+  void 회사_휴무일_회차는_실행_없이_회사_휴무일_건너뜀_글을_남긴다() {
+    // 2027-02-04(목) 창립기념일 — 매년 반복. 공휴일 표에는 없는 평일이다.
+    companyHolidayService.add(
+        owner, new CompanyHolidayRequest(LocalDate.of(2027, 2, 4), "창립기념일", true));
+    recurrenceService.save(owner, key, number, req(WEEKDAYS, true));
+    setNextRunAt(kst("2027-02-04T09:00"));
+
+    assertThat(recurrenceService.runDue(kst("2027-02-04T09:01"))).isZero();
+
+    assertThat(events.stream(IssueRecurringRunEvent.class).toList()).isEmpty();
+    assertThat(messages()).containsExactly("회사 휴무일 건너뜀(창립기념일) — 다음 실행 2월 5일(금) 09:00");
+    assertThat(row(ISSUE_RECURRENCE.NEXT_RUN_AT).toInstant()).isEqualTo(kst("2027-02-05T09:00"));
+  }
+
+  @Test
+  void 매년_반복_회사_휴무일은_다음_해도_건너뛴다() {
+    companyHolidayService.add(
+        owner, new CompanyHolidayRequest(LocalDate.of(2027, 2, 4), "창립기념일", true));
+
+    var days = skipDaysSpy.findBetween(LocalDate.of(2028, 2, 1), LocalDate.of(2028, 2, 10));
+
+    // 2028-02-04(금) — 같은 월·일.
+    assertThat(days.get(LocalDate.of(2028, 2, 4)))
+        .isEqualTo(
+            new IssueRecurrenceSkipDays.SkipDay(IssueRecurrenceSkipDays.Kind.COMPANY, "창립기념일"));
+  }
+
+  @Test
+  void 회사_휴무일을_지우면_다시_돈다() {
+    var created =
+        companyHolidayService.add(
+            owner, new CompanyHolidayRequest(LocalDate.of(2027, 2, 4), "창립기념일", false));
+    recurrenceService.save(owner, key, number, req(WEEKDAYS, true));
+    companyHolidayService.delete(owner, created.id());
+    setNextRunAt(kst("2027-02-04T09:00"));
+
+    assertThat(recurrenceService.runDue(kst("2027-02-04T09:01"))).isEqualTo(1);
+    assertThat(events.stream(IssueRecurringRunEvent.class).toList()).hasSize(1);
+    assertThat(messages()).isEmpty();
+  }
+
+  @Test
+  void 공휴일과_겹치면_공휴일_글이다() {
+    // 2027-03-01(월)은 삼일절 — 같은 날 회사 휴무일을 등록해도 공휴일이 이긴다.
+    companyHolidayService.add(
+        owner, new CompanyHolidayRequest(LocalDate.of(2027, 3, 1), "회사 쉬는 날", false));
+
+    var day = skipDaysSpy.findBetween(LocalDate.of(2027, 3, 1), LocalDate.of(2027, 3, 1));
+
+    assertThat(day.get(LocalDate.of(2027, 3, 1)).kind())
+        .isEqualTo(IssueRecurrenceSkipDays.Kind.HOLIDAY);
+    assertThat(day.get(LocalDate.of(2027, 3, 1)).name()).isEqualTo("삼일절");
   }
 
   // ───────────────────────────── 도우미 ─────────────────────────────

@@ -54,6 +54,9 @@ export const AUDIT_ACTION_TYPES = [
   { value: 'LOGIN_FAILED', label: '로그인 실패' },
   { value: 'USER_SSO_LINK', label: 'SSO 계정 연결' },
   { value: 'SSO_SETTING_CHANGED', label: 'SSO 설정 변경' },
+  // WP-3037 회사 휴무일 등록·삭제.
+  { value: 'COMPANY_HOLIDAY_CREATED', label: '회사 휴무일 등록' },
+  { value: 'COMPANY_HOLIDAY_DELETED', label: '회사 휴무일 삭제' },
   { value: 'AGENT_RUNTIME_CHANGED', label: 'AGENT 실행 방식 변경' },
   { value: 'WORKSPACE_ASSISTANT_SET', label: '공용 비서 지정' },
   { value: 'WORKSPACE_ASSISTANT_CLEARED', label: '공용 비서 해제' },
@@ -148,6 +151,7 @@ export const AUDIT_RESOURCES = [
   { value: 'user_api_token', label: 'API 토큰' },
   { value: 'oauth_connection', label: '연결된 앱' },
   { value: 'agent_api_key', label: 'AGENT API 키' },
+  { value: 'company_holiday', label: '회사 휴무일' },
   { value: 'agent_group', label: '에이전트 그룹' },
   { value: 'ai_agent_credential', label: 'AGENT 자격증명' },
   { value: 'platform', label: '플랫폼' },
