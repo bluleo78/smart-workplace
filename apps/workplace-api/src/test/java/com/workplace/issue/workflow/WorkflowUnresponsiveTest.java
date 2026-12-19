@@ -577,10 +577,15 @@ class WorkflowUnresponsiveTest extends IntegrationTestBase {
 
   /** AI 세션의 하트비트를 남긴다(WP-3034) — 다른 열린 이슈의 작업 중 행에 heartbeat_at 을 적는다(하트비트 API 가 하는 일). */
   private void heartbeat(long bot, Instant at) {
+    heartbeat(bot, at, "WORKING");
+  }
+
+  /** 지정한 상태의 행에 하트비트를 남긴다 — 쉬는 행(REVIEW 등)의 하트비트도 반응 없음 감시의 활동으로 치는지 보려고(PR #3043 리뷰 후속). */
+  private void heartbeat(long bot, Instant at, String state) {
     dsl.insertInto(AGENT_WORK)
         .set(AGENT_WORK.ISSUE_ID, createIssue())
         .set(AGENT_WORK.WORKER_ID, bot)
-        .set(AGENT_WORK.STATE, "WORKING")
+        .set(AGENT_WORK.STATE, state)
         .set(AGENT_WORK.HEARTBEAT_AT, at.atOffset(ZoneOffset.UTC))
         .execute();
   }
@@ -749,6 +754,60 @@ class WorkflowUnresponsiveTest extends IntegrationTestBase {
 
     // 판정에서 30분이 넘으면(20분 + 15분) 멈춘다.
     runDue(now.plus(Duration.ofMinutes(15)));
+    assertThat(runStatus(issue)).isEqualTo("SUSPENDED");
+    assertThat(events(issue).getFirst().get("rule").asString()).isEqualTo("PICKUP");
+  }
+
+  @Test
+  @DisplayName(
+      "다시 띄우는 중(RESTARTING)인 managed AI 는 마지막 활동이 31분 전이어도 판정 시각부터 센다 — 새 Pod 이 붙을 틈 없이 멈추지 않는다 (PR #3043 리뷰 후속)")
+  void runningManagedRestarting_countsFromVerdict_notActivity() {
+    long bot = agent("EXTERNAL");
+    long issue = started(agentYaml(bot, "", ""));
+    Instant now = enteredAt(issue, "work");
+    backdateEntered(issue, 3);
+    manageWith(bot, "RUN", "RUNNING");
+    heartbeat(bot, now.minus(Duration.ofMinutes(31)));
+    connectionVerdict(bot, "RESTARTING", now);
+
+    runDue(now.plus(Duration.ofMinutes(2)));
+
+    assertThat(runStatus(issue)).isEqualTo("RUNNING");
+    assertThat(events(issue)).isEmpty();
+  }
+
+  @Test
+  @DisplayName(
+      "쉬는 행(REVIEW)의 최근 하트비트도 반응 없음 감시에선 활동이다 — 이벤트 연결 없는 managed AI 가 작업을 검토로 넘기자마자 살아 있지 않게 되지 않는다 (PR #3043 리뷰 후속)")
+  void runningManaged_noVerdict_recentReviewHeartbeat_alive() {
+    long bot = agent("EXTERNAL");
+    long issue = started(agentYaml(bot, "", ""));
+    Instant entered = enteredAt(issue, "work");
+    staleConnection(bot, 120);
+    heartbeat(bot, entered, "REVIEW");
+    manageWith(bot, "RUN", "RUNNING");
+
+    runDue(entered.plus(Duration.ofMinutes(40)));
+
+    assertUntouched(issue);
+    assertThat(runStatus(issue)).isEqualTo("RUNNING");
+  }
+
+  @Test
+  @DisplayName(
+      "접속 실패 판정 시각이 마지막 활동보다 늦으면 먼저 안 시각(마지막 활동)부터 센다 — RESTARTING→CONNECT_FAILED 로 판정 시각이 밀려도 늦어지지 않는다 (PR #3043 리뷰 후속)")
+  void runningManagedConnectFailed_countsFromEarlierActivity() {
+    long bot = agent("EXTERNAL");
+    long issue = started(agentYaml(bot, "", ""));
+    Instant now = enteredAt(issue, "work");
+    backdateEntered(issue, 3);
+    manageWith(bot, "RUN", "RUNNING");
+    // 마지막 활동은 35분 전, 판정(CONNECT_FAILED)은 10분 전 — 판정 시각만 보면 30분 기준에 못 미친다.
+    heartbeat(bot, now.minus(Duration.ofMinutes(35)));
+    connectionVerdict(bot, "CONNECT_FAILED", now.minus(Duration.ofMinutes(10)));
+
+    runDue(now);
+
     assertThat(runStatus(issue)).isEqualTo("SUSPENDED");
     assertThat(events(issue).getFirst().get("rule").asString()).isEqualTo("PICKUP");
   }

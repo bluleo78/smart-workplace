@@ -196,8 +196,8 @@ public class RunnerDesiredStateService {
             }
           });
       // 마지막 활동 시각(WP-3034)은 AI 마다 따로 읽지 않고 한 번에 모아 읽는다(N+1 방지). 기록이 없는 AI 는 맵에 키가 없다.
-      // 정의(이벤트 연결·하트비트 중 늦은 것)는 포트 한 곳에 있다 — 반응 없음 감시와 같은 값이다.
-      Map<Long, Instant> activity = agentActivity.lastActivityAt(ids);
+      // 정의(이벤트 연결·작업 중 행 하트비트 중 늦은 것)는 포트 한 곳에 있다 — 쉬는 행의 멈춘 하트비트는 세지 않는다(PR #3043 리뷰 후속).
+      Map<Long, Instant> activity = agentActivity.lastWorkingActivityAt(ids);
       for (Row row : rows) {
         long id = row.agentUserId();
         AgentTemplate t = templates.get(id);

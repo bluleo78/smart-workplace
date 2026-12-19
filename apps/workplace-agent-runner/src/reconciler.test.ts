@@ -4391,6 +4391,17 @@ describe('connection watch (WP-3034)', () => {
     expect(lastReport(works)![0]).not.toHaveProperty('connection');
   });
 
+  it('neverRestartsWhenImageIsNotAllowed', async () => {
+    // PR #3043 리뷰 후속 — 허용 밖 이미지로 도는 Pod 은 지우면 다시 만들지 못해 이미지 차단 실패가 매 회차 「오류」로 쌓인다 — 다시 띄우지 않는다
+    const cfg = runnerConfig({ reconnectAfterMinutes: 30, connectFailAfterMinutes: 15, allowedImagePrefixes: ['elsewhere.example/'] });
+    const { cluster, works, r } = setup({ lastSeenAt: STALE, readyMinAgo: 31, cfg });
+    await r.reconcileOnce();
+    expect(cluster.calls.filter((c) => c.startsWith('delete'))).toEqual([]);
+    await r.reportObserved();
+    expect(lastReport(works)![0]).not.toHaveProperty('connection');
+    expect(lastReport(works)![0]).not.toHaveProperty('phase', 'FAILED');
+  });
+
   it('neverRestartsWhenLastSeenAtIsNull', async () => {
     // WP-3034 리뷰 — 접속·활동 기록이 한 번도 없으면(null) 이벤트 연결이 없는 이미지와 고장 난 Pod 를 가를 수 없어 다시 띄우지 않는다
     const { cluster, works, r } = setup({ lastSeenAt: null, readyMinAgo: 31 });

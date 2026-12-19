@@ -11,6 +11,7 @@ import com.workplace.agentruntime.dto.AgentRuntimeStatus;
 import com.workplace.agentruntime.dto.ApplyMode;
 import com.workplace.agentruntime.dto.Desired;
 import com.workplace.agentruntime.repository.AgentRuntimeSettingRepository.Row;
+import com.workplace.agentruntime.repository.VisibleRuntimeState;
 import com.workplace.agentruntime.service.AgentRuntimeStatusResolver;
 import java.util.List;
 import java.util.Map;
@@ -317,6 +318,22 @@ class AgentRuntimeStatusResolverTest {
             AgentRuntimeStatusResolver.currentConnection(
                 row(3, 3L, Desired.STOP, "CONNECT_FAILED")))
         .isNull();
+  }
+
+  /**
+   * PR #3043 리뷰 후속 — 실시간 변경 알림은 화면과 같은 걸러내기로 접속 판정을 견준다. 관찰 generation 이 뒤처진(화면에 안 보이는) 옛 판정이 바뀌어도
+   * 알리지 않고, 지금 generation 의 판정이 바뀌면 알린다.
+   */
+  @Test
+  void visibleRuntimeState_comparesFilteredConnection() {
+    assertThat(
+            VisibleRuntimeState.of(row(4, 3L, Desired.RUN, "RESTARTING"))
+                .differsFrom(row(4, 3L, Desired.RUN, "CONNECT_FAILED")))
+        .isFalse();
+    assertThat(
+            VisibleRuntimeState.of(row(3, 3L, Desired.RUN, "RESTARTING"))
+                .differsFrom(row(3, 3L, Desired.RUN, "CONNECT_FAILED")))
+        .isTrue();
   }
 
   /** 접속 실패에 이유가 없으면 대체 문구를, 이유가 있으면 그것을 보인다. */

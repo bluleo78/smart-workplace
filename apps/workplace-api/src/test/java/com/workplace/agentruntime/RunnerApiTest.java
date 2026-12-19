@@ -215,6 +215,21 @@ class RunnerApiTest extends IntegrationTestBase {
   }
 
   /**
+   * PR #3043 리뷰 후속 — 쉬는 행(REVIEW·WAITING)의 하트비트는 활동으로 치지 않는다. 이벤트 연결이 없는 옛 이미지가 쉬는 동안 멈춘 하트비트로 30분
+   * 뒤 다시 띄워지고 「접속 실패」로 보이지 않게, 작업 중(WORKING) 행의 하트비트만 센다.
+   */
+  @Test
+  void desired_lastSeenAt_ignoresHeartbeatOfIdleRows() throws Exception {
+    Instant now = Instant.now().truncatedTo(ChronoUnit.MICROS);
+    Instant old = now.minus(3, ChronoUnit.HOURS);
+    setLastSeen(a1, old);
+    seedWork(a1, "REVIEW", now.minus(5, ChronoUnit.HOURS), now.minus(1, ChronoUnit.MINUTES));
+    seedWork(a1, "WAITING", now.minus(5, ChronoUnit.HOURS), now.minus(2, ChronoUnit.MINUTES));
+
+    assertThat(lastSeenOf(a1)).isEqualTo(old);
+  }
+
+  /**
    * WP-3034 리뷰 — 작업 중 행의 updated_at 은 활동으로 치지 않는다. 사람이 답하면 서버가 WORKING·updated_at=now() 로 되돌리는 등 서버
    * 경로도 갱신해, 죽은 AI 가 살아 보여 재시작을 미루거나 회복으로 오인하게 된다. 하트비트가 없으면 오래된 접속 시각 그대로다.
    */

@@ -26,8 +26,19 @@ public class AgentActivityLookupImpl implements AgentActivityLookup {
 
   @Override
   public Map<Long, Instant> lastActivityAt(Collection<Long> agentIds) {
+    return merged(agentIds, false);
+  }
+
+  @Override
+  public Map<Long, Instant> lastWorkingActivityAt(Collection<Long> agentIds) {
+    return merged(agentIds, true);
+  }
+
+  /** 하트비트(workingOnly 면 작업 중 행만)와 이벤트 연결 시각을 AI 마다 늦은 쪽으로 합친다. */
+  private Map<Long, Instant> merged(Collection<Long> agentIds, boolean workingOnly) {
     if (agentIds.isEmpty()) return Map.of();
-    Map<Long, Instant> result = new HashMap<>(agentWorkRepository.lastHeartbeatAt(agentIds));
+    Map<Long, Instant> result =
+        new HashMap<>(agentWorkRepository.lastHeartbeatAt(agentIds, workingOnly));
     // 이벤트 연결 시각과 합친다 — 같은 AI 면 더 늦은 시각을 남긴다. 시각이 없는 행은 넣지 않는다(키 없음 = 기록 없음).
     agentConnectionRepository
         .findLastSeen(agentIds)

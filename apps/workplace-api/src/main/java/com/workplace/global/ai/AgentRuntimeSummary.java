@@ -40,6 +40,11 @@ public record AgentRuntimeSummary(
     return observedConnection != null;
   }
 
+  /** runner 가 다시 띄운 뒤에도 접속이 없어 접속 실패(CONNECT_FAILED)로 판정했는지(PR #3043 리뷰 후속). */
+  public boolean connectFailed() {
+    return "CONNECT_FAILED".equals(observedConnection);
+  }
+
   /** 키 목록을 불변으로(null 은 빈 목록). */
   public AgentRuntimeSummary {
     issueKeys = issueKeys == null ? List.of() : List.copyOf(issueKeys);

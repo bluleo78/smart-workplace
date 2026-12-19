@@ -581,13 +581,22 @@ export class Reconciler {
         {
           generation: agent.generation,
           readySince: round.actualById.get(id)?.pod?.readySince,
-          restartable: action.kind === 'keep' && action.reason === REASON_GENERATION_MATCHES,
+          // 띄울 수 없는 AI(허용 밖 이미지·blocked 실패)는 다시 띄우지 않는다(PR #3043 리뷰 후속) — 지운 뒤 다시 만들지 못해 실패가 매 회차 「오류」로 쌓인다
+          restartable: action.kind === 'keep' && action.reason === REASON_GENERATION_MATCHES && !this.cannotLaunch(agent),
           lastSeenAt: agent.lastSeenAt,
         },
         round.now,
       );
       return verdict === 'restart' ? { kind: 'recreate', agentUserId: id, reason: REASON_CONNECTION_LOST } : action;
     });
+  }
+
+  /**
+   * 띄울 수 없는 AI 인지 — 허용 밖 이미지이거나 Works 쪽이 바뀌어야 낫는 실패(blocked — 이름 충돌·모델 연결 종류 등)가 기록돼 있다.
+   * 쿼터 수용량 계산과 접속 감시의 다시 띄우기(PR #3043 리뷰 후속)가 같은 판정을 쓴다.
+   */
+  private cannotLaunch(agent: RunnerDesiredAgent): boolean {
+    return Boolean(this.failures.get(agent.agentUserId)?.blocking) || checkImages(agent, this.cfg.allowedImagePrefixes) !== null;
   }
 
   /**
@@ -1853,7 +1862,7 @@ export class Reconciler {
       let perPod: PodRequests = { cpuMillicores: 0, memoryBytes: 0, pvcs: 0 };
       for (const agent of desired.agents) {
         // 띄울 수 없는 AI(허용 밖 이미지·모델 연결 종류 등 blocked)는 쿼터를 쓰지 않으니 센 값에서 뺀다
-        if (this.failures.get(agent.agentUserId)?.blocking || checkImages(agent, this.cfg.allowedImagePrefixes)) continue;
+        if (this.cannotLaunch(agent)) continue;
         // 실제 Pod 를 만들 때와 같은 작업 디스크 방식으로 만들어 PVC 개수가 어긋나지 않게 한다
         const { pod, pvc } = buildAgentResources(agent, ctx, this.cfg, {
           workDisk: this.diskFor(actualById.get(agent.agentUserId) ?? emptyActual(agent.agentUserId)),
