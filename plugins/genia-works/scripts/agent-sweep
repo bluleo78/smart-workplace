@@ -283,6 +283,7 @@ as_repo() {
   _as_lc=$?
   case $_as_lc in
     0) ;;
+    # exit 2 에는 fetch 실패 말고 MAIN 거절(WP-3038 — 저장소 main 폴더가 아님)도 든다. 라벨 문자열은 테스트가 보므로 그대로 둔다.
     2)
       as_out "$2" "skip fetch-failed"
       as_repo_prune "$1" "$2" "$_as_lc"

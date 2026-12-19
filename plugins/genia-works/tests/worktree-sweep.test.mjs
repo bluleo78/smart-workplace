@@ -1309,3 +1309,16 @@ test('worktree-sweep list: AI 폴더 밖 MAIN 은 키 없는 detached 워크트�
   age(addDetached(main, 'mainfix'));
   assert.deepEqual(rows(main), []);
 });
+
+test('worktree-sweep list: 상대 경로·워크트리 MAIN 이면 exit 2 (WP-3038)', (tt) => {
+  const main = repo(tt);
+  const r1 = sweep(['list', 'MAIN', 'WP', 'ai-a']);
+  assert.equal(r1.status, 2);
+  assert.equal(r1.stdout, '');
+  assert.match(r1.stderr, /MAIN 이 저장소의 main 폴더 절대 경로가 아닙니다/);
+  const wtree = join(main, '.claude', 'worktrees', 'WP-9');
+  git(main, 'worktree', 'add', '-q', '-b', 'wp-9', wtree, 'main');
+  const r2 = sweep(['list', wtree, 'WP', 'ai-a']);
+  assert.equal(r2.status, 2);
+  assert.match(r2.stderr, /main 폴더가 아님/);
+});

@@ -6,6 +6,12 @@ import { readdirSync, readFileSync } from 'node:fs';
 
 const skillsDir = new URL('../skills/', import.meta.url);
 
+test('SKILL.md: MAIN 은 절대 경로이고 스크립트 판정과 같은 규칙으로 구하는 법을 적는다 (WP-3038)', () => {
+  const text = readFileSync(new URL('work-loop/SKILL.md', skillsDir), 'utf8');
+  assert.ok(text.includes('git rev-parse --path-format=absolute --git-dir --git-common-dir --show-toplevel'));
+  assert.ok(text.includes('git-dir 이 common-dir 과 같으면 show-toplevel, 아니면 common-dir 의 부모'));
+});
+
 test('스킬 폴더마다 SKILL.md 의 name 이 폴더 이름과 같고 description 이 있다', () => {
   const dirs = readdirSync(skillsDir, { withFileTypes: true }).filter((d) => d.isDirectory()).map((d) => d.name);
   assert.ok(dirs.includes('work-on'));

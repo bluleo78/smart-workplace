@@ -2,8 +2,8 @@
 // 알림 감시(watchEvents)만 자식 프로세스를 띄우는데, spawn·kill·타이머를 주입받아 테스트는 가짜로 돈다.
 // genia 쪽 연결(이벤트·명령·MCP 등록)은 index.ts 에 두고, 판단은 모두 여기서 한다. Claude Code 의 mod(hooks/register.js)와 lib.js 의 나눔과 같다.
 // 알림 감시(watchEvents)는 자식 프로세스를 띄운다 — spawn·kill·타이머는 주입할 수 있게 두어 테스트가 가짜로 돌린다.
-import { spawn as nodeSpawn } from 'node:child_process'
-import { appendFileSync, mkdirSync } from 'node:fs'
+import { spawn as nodeSpawn, execFileSync } from 'node:child_process'
+import { appendFileSync, mkdirSync, realpathSync } from 'node:fs'
 import { dirname } from 'node:path'
 import { createInterface } from 'node:readline'
 import { isKeyPath, isHeaderScriptCall, toolTargets, containsSecretKey, HEADER_SCRIPT_DENY, KEY_PATH_DENY } from '../hooks/lib.js'
@@ -759,14 +759,65 @@ export function conflictingMcpEntry(mcpJsonText) {
  * work-loop 를 부르는 프롬프트 — 플러그인 설치와 무관하게 스킬 파일을 직접 가리킨다(스킬은 Claude 플러그인과 한 벌).
  * 「이 스킬 폴더」를 알려 스킬 안의 `<이 스킬 폴더>/../../scripts/…` 경로가 풀리게 한다. 바깥 구동기(Codex·OpenCode)가 함께 쓴다.
  * notice 가 있으면(직전 회차를 끊은 알림 — cutNotice) 그 줄을 맨 앞에 붙인다(WP-3005).
+ * main(main 작업 폴더의 절대 경로)이 있으면 마지막 줄로 알려, 스킬의 `<MAIN>` 자리에 글자 MAIN 이 아닌 실제 경로가 들어가게 한다(WP-3038).
  */
-export function workLoopPrompt({ skillsDir, args, notice }) {
+export function workLoopPrompt({ skillsDir, args, notice, main }) {
   const dir = skillsDir + '/work-loop'
   return [
     ...(notice ? [notice] : []),
     `genia-works work-loop 스킬을 한 번 실행한다. 스킬 파일 ${dir}/SKILL.md 를 읽고 그대로 따른다(같은 폴더의 다른 .md 도 스킬이 가리키면 읽는다).`,
     `이 스킬 폴더는 ${dir} 이다. 인자: ${args}`,
+    ...(main ? [`MAIN(main 작업 폴더)은 ${main} 이다 — 스킬의 \`<MAIN>\` 자리에는 이 절대 경로를 그대로 넣는다(글자 MAIN 을 넘기지 않는다).`] : []),
   ].join('\n')
+}
+
+/**
+ * 폴더 dir 에서 git-dir·common-dir·show-toplevel 세 값을 읽는다(실패·옛 git 이면 undefined). GIT_DIR 등 저장소 지정 환경은 지워
+ * 부른 곳(훅 안 등)의 저장소가 아니라 dir 을 보게 하고, git 이 timeout(ms) 안에 끝나지 않으면 포기한다(멈춘 git 이 구동기 시작을 막지 않게).
+ * stderr 는 버린다 — 경고만 내고 성공한 git 도 stdout 으로 판정한다(WP-3038).
+ */
+function revParseMain(dir, timeout = 5000) {
+  const env = { ...process.env }
+  for (const k of ['GIT_DIR', 'GIT_WORK_TREE', 'GIT_COMMON_DIR', 'GIT_INDEX_FILE']) delete env[k]
+  try {
+    const out = execFileSync('git', ['-C', dir, 'rev-parse', '--path-format=absolute', '--git-dir', '--git-common-dir', '--show-toplevel'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], timeout, env })
+    const lines = out.replace(/\n$/, '').split('\n')
+    // 옛 git(2.31 미만)은 --path-format 을 글자 그대로 되돌려 주어 첫 줄이 '/' 로 시작하지 않는다.
+    if (lines.length !== 3 || !lines.every((l) => l.startsWith('/'))) return undefined
+    const [gitDir, common, top] = lines
+    return { gitDir, common, top }
+  } catch {
+    return undefined
+  }
+}
+
+/** 경로의 실제 경로(심볼릭 링크를 푼 값) — 없으면 undefined. */
+function realDir(p) {
+  try {
+    return realpathSync(p)
+  } catch {
+    return undefined
+  }
+}
+
+/**
+ * cwd 가 속한 저장소의 main 작업 폴더(절대 경로)를 구한다 — git-dir 이 common-dir 과 같으면 show-toplevel(--separate-git-dir·서브모듈도 작업 폴더가 나온다),
+ * 아니면(연결된 워크트리) common-dir 의 부모를 후보로 삼는다. 후보는 scripts/gw-lib.sh gw_check_main 과 같은 규칙(그 폴더의 git-dir == common-dir 이고
+ * show-toplevel 이 후보와 같은 실제 경로)으로 다시 확인해, 맞지 않으면(bare 저장소·separate-git-dir 클론의 워크트리 등) undefined — 스크립트가 거절할 값을
+ * 프롬프트로 넘기지 않게. 저장소 밖이거나 git 이 없어도 undefined(프롬프트에 MAIN 줄을 넣지 않는다)(WP-3038). 판정을 바꾸면 gw_check_main 도 함께 고친다.
+ */
+export function mainDirOf(cwd) {
+  // 두 번 부를 수 있어도 합쳐 5초 안에 끝낸다 — 시작 때 한 번 동기로 불리므로.
+  const deadline = Date.now() + 5000
+  const here = revParseMain(cwd)
+  if (!here) return undefined
+  const main = here.gitDir === here.common ? here.top : dirname(here.common)
+  const left = deadline - Date.now()
+  if (main !== here.top && left <= 0) return undefined
+  const check = main === here.top ? here : revParseMain(main, left)
+  if (!check || check.gitDir !== check.common) return undefined
+  const top = realDir(check.top)
+  return top !== undefined && top === realDir(main) ? main : undefined
 }
 
 /**

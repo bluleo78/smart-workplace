@@ -55,7 +55,7 @@ description: Use when the user runs /genia-works:work-loop <프로젝트 키> (u
 
 → 읽기: 이슈 챗·댓글·보고 글을 쓰거나 첨부할 때 — `ref-issue-ops.md` 「근거 이미지·파일」·「받는 사람은 @username 으로 지정한다」·「이슈 챗 글은 목적으로 도구를 고른다」
 
-- **이 세션의 프로젝트만 다룬다**. 라이브 스택 이름은 늘 `work-loop`. **MAIN** = main 작업 폴더(상태 `MAIN/.work-loop/state/`). 플러그인 스크립트는 `../../scripts/`
+- **이 세션의 프로젝트만 다룬다**. 라이브 스택 이름은 늘 `work-loop`. **MAIN** = main 작업 폴더의 절대 경로(실행기가 알려 주면 그 값. 아니면 `git rev-parse --path-format=absolute --git-dir --git-common-dir --show-toplevel` 세 줄에서 git-dir 이 common-dir 과 같으면 show-toplevel, 아니면 common-dir 의 부모. 그 후보에서 다시 같은 세 줄을 읽어 git-dir 이 common-dir 과 같고 show-toplevel 이 후보와 같은 폴더여야 한다 — 스크립트 판정과 같은 규칙. 맞지 않으면 MAIN 을 지어내지 말고 그 까닭을 알린다). `<MAIN>` 자리에 이 경로를 넣고, 스크립트는 그 밖의 값을 거절한다(상태 `MAIN/.work-loop/state/`). 플러그인 스크립트는 `../../scripts/`
 
 → 읽기: 위 규칙의 원문(요약의 조건·예외는 거기에만 있다 — 규칙을 적용하기 전에 읽는다) — `ref-rules.md` 「하지 않는다」·「검토자」·「오래 걸리는 작업」·「셸 명령」·「하위 에이전트」·「INPUT_REQUIRED」·「WAITING」·「검증 전 PR」·「보고 규칙」·「프로젝트·MAIN」
 

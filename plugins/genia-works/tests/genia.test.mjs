@@ -1,7 +1,7 @@
 // genia 확장의 순수 함수·반복 상태 기계 테스트(WP-1294) — genia 없이 node --test 로 돈다.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { readFileSync, mkdtempSync, mkdirSync } from 'node:fs'
+import { readFileSync, mkdtempSync, mkdirSync, realpathSync, rmSync } from 'node:fs'
 import { spawnSync } from 'node:child_process'
 import { tmpdir } from 'node:os'
 import { join, dirname } from 'node:path'
@@ -33,6 +33,7 @@ import {
   wakeCheck,
   wakeCheckMessage,
   workLoopPrompt,
+  mainDirOf,
 } from '../genia/loop.js'
 import { sameProcessStart } from '../genia/external-driver.mjs'
 import { TurnWatch, descendantPids, turnLimitsFromEnv, cutNotice, TURN_MAX_MS, TURN_REPEAT_MAX, TURN_INVALID_MAX, TURN_KILL_GRACE_MS, WAIT_REPEAT_FACTOR } from '../genia/turn-watch.js'
@@ -1226,4 +1227,54 @@ test('cutNotice·workLoopPrompt: notice 가 있으면 첫 줄, 없으면 그대�
   assert.equal(withNotice.split('\n')[0], notice)
   assert.equal(withNotice, notice + '\n' + base)
   assert.equal(workLoopPrompt({ skillsDir: '/p/skills', args: 'WP', notice: undefined }), base)
+})
+
+test('workLoopPrompt: main 이 있으면 MAIN 절대 경로 줄을 넣고, 없으면 그대로 (WP-3038)', () => {
+  const base = workLoopPrompt({ skillsDir: '/p/skills', args: 'WP' })
+  const withMain = workLoopPrompt({ skillsDir: '/p/skills', args: 'WP', main: '/r/WP' })
+  assert.ok(withMain.includes('MAIN(main 작업 폴더)은 /r/WP 이다'))
+  assert.ok(withMain.split('\n').at(-1).startsWith('MAIN(main 작업 폴더)은 /r/WP 이다'))
+  assert.equal(workLoopPrompt({ skillsDir: '/p/skills', args: 'WP', main: undefined }), base)
+})
+
+test('mainDirOf: 저장소 폴더·워크트리에서 main 폴더를, 저장소 밖에서 undefined (WP-3038)', () => {
+  const git = (cwd, ...a) => spawnSync('git', ['-C', cwd, ...a], { encoding: 'utf8' })
+  const repo = realpathSync(mkdtempSync(join(tmpdir(), 'wp3038-repo-')))
+  git(repo, 'init', '-q')
+  git(repo, '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '--allow-empty', '-m', 'i')
+  const wt = join(realpathSync(mkdtempSync(join(tmpdir(), 'wp3038-wt-'))), 'w')
+  git(repo, 'worktree', 'add', '-q', '-b', 'x', wt)
+  const outside = realpathSync(mkdtempSync(join(tmpdir(), 'wp3038-out-')))
+  assert.equal(mainDirOf(repo), repo)
+  assert.equal(mainDirOf(wt), repo)
+  assert.equal(mainDirOf(outside), undefined)
+  // --separate-git-dir 저장소는 .git 이 파일이어도 그 작업 폴더를 돌려준다.
+  const sepWork = realpathSync(mkdtempSync(join(tmpdir(), 'wp3038-sep-')))
+  const sepGit = realpathSync(mkdtempSync(join(tmpdir(), 'wp3038-sepg-')))
+  git(sepWork, 'init', '-q', '--separate-git-dir', join(sepGit, 'g'))
+  assert.equal(mainDirOf(sepWork), sepWork)
+  for (const d of [repo, dirname(wt), outside, sepWork, sepGit]) rmSync(d, { recursive: true, force: true })
+})
+
+test('mainDirOf: bare 저장소의 워크트리는 main 폴더를 구할 수 없어 undefined, GIT_DIR 이 있어도 cwd 를 본다 (WP-3038)', () => {
+  const git = (cwd, ...a) => spawnSync('git', ['-C', cwd, ...a], { encoding: 'utf8' })
+  const src = realpathSync(mkdtempSync(join(tmpdir(), 'wp3038-src-')))
+  git(src, 'init', '-q')
+  git(src, '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '--allow-empty', '-qm', 'init')
+  const bareParent = realpathSync(mkdtempSync(join(tmpdir(), 'wp3038-bare-')))
+  const bare = join(bareParent, 'r.git')
+  spawnSync('git', ['clone', '-q', '--bare', src, bare])
+  const wt = join(bareParent, 'wt')
+  git(bare, 'worktree', 'add', '-q', '--detach', wt)
+  assert.equal(mainDirOf(wt), undefined)
+  // 훅 안처럼 GIT_DIR 이 다른 저장소를 가리켜도 cwd 의 저장소를 본다.
+  const saved = process.env.GIT_DIR
+  process.env.GIT_DIR = join(bare)
+  try {
+    assert.equal(mainDirOf(src), src)
+  } finally {
+    if (saved === undefined) delete process.env.GIT_DIR
+    else process.env.GIT_DIR = saved
+  }
+  for (const d of [src, bareParent]) rmSync(d, { recursive: true, force: true })
 })

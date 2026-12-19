@@ -46,7 +46,7 @@
 # 접미사 워크트리(폴더 이름 ≠ 키)는 정리 보류 기록을 키가 아닌 폴더 이름(state/sweep/<폴더 이름>)에 적는다 — <키> 워크트리와 기록이 겹쳐
 # 매번 이유가 뒤집혀 다시 알리지 않게. remove 는 대상 폴더 이름의 그 기록도 지운다(<키> 의 상태를 남길 때도).
 #
-# 종료 코드: 0 = 성공 · 2 = 사용법 오류·fetch 실패·등록 안 된 워크트리·git 이 지우기를 거절함 · 3 = 남김(list 의 ok 가 아닌 이유가 생김)
+# 종료 코드: 0 = 성공 · 2 = 사용법 오류·MAIN 이 절대 경로의 main 폴더가 아님(WP-3038)·fetch 실패·등록 안 된 워크트리·git 이 지우기를 거절함 · 3 = 남김(list 의 ok 가 아닌 이유가 생김)
 here=$(cd "$(dirname "$0")" && pwd)
 . "$here/gw-lib.sh"
 
@@ -57,7 +57,8 @@ usage() {
 
 [ $# -ge 2 ] || usage
 _ws_cmd=$1 _ws_main=$2
-[ -d "$_ws_main" ] || { echo "MAIN 폴더가 없습니다: $_ws_main" >&2; exit 2; }
+# MAIN 이 절대 경로의 main 폴더가 아니면(없는 폴더 포함) 거절한다(WP-3038).
+gw_check_main "$_ws_main" || exit 2
 # remove 의 상대 경로는 부른 곳 기준이다 — MAIN 으로 옮기기 전에 적어 둔다. CDPATH 가 cd 를 엉뚱한 곳으로 보내지 않게 끈다.
 unset CDPATH
 _ws_cwd=$(pwd 2>/dev/null) || _ws_cwd=/
