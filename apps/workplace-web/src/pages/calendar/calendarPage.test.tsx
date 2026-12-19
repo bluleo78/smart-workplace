@@ -416,6 +416,29 @@ describe('미니 달력', () => {
     expect(btn.closest('td')?.className).toContain('text-destructive-text')
   })
 
+  // WP-3075 리뷰 — 공휴일 이름(WP-3033)과 오늘·선택됨이 한 이름에 함께 붙는다(「날짜 공휴일, 오늘, 선택됨」).
+  test('공휴일이면서 오늘·고른 날인 날짜 단추 이름에 공휴일·오늘·선택됨이 모두 붙는다 (WP-3075)', async () => {
+    const { user } = await renderCalendar(
+      {},
+      {
+        handlers: [
+          http.get('/api/v1/calendar/holidays', () =>
+            HttpResponse.json([
+              { date: '2026-06-10', name: '테스트공휴일' },
+              { date: '2026-06-03', name: '전국동시지방선거' },
+            ]),
+          ),
+        ],
+      },
+    )
+    // 처음엔 오늘(6/10)이 곧 고른 날이다.
+    expect(await within(mini()).findByRole('button', { name: '2026년 6월 10일 수요일 테스트공휴일, 오늘, 선택됨' })).toBeInTheDocument()
+    // 다른 공휴일을 고르면 그 날은 「공휴일, 선택됨」, 오늘은 「공휴일, 오늘」.
+    await user.click(within(mini()).getByRole('button', { name: '2026년 6월 3일 수요일 전국동시지방선거' }))
+    expect(await within(mini()).findByRole('button', { name: '2026년 6월 3일 수요일 전국동시지방선거, 선택됨' })).toBeInTheDocument()
+    expect(within(mini()).getByRole('button', { name: '2026년 6월 10일 수요일 테스트공휴일, 오늘' })).toBeInTheDocument()
+  })
+
   test('미니 달력과 본문 날짜가 양방향으로 따라간다', async () => {
     const { user } = await renderCalendar()
     expect(screen.getByTestId('calendar-title')).toHaveTextContent('2026년 6월')
@@ -435,6 +458,19 @@ describe('미니 달력', () => {
     await waitFor(() => expect(within(miniDay('2026-06-20')).getByRole('button')).toHaveAttribute('data-selected-single', 'true'))
     await user.click(screen.getByTestId('calendar-view-day-btn'))
     expect(await screen.findByTestId('calendar-view-day')).toHaveTextContent('6.20')
+  })
+
+  // WP-3075 — 날짜 단추 이름이 날짜만이면 스크린리더가 오늘·고른 날을 알리지 못한다. 순서는 「날짜, 오늘, 선택됨」 고정.
+  test('날짜 단추 이름에 오늘·선택됨이 붙는다 — 오늘이 고른 날이면 「, 오늘, 선택됨」 (WP-3075)', async () => {
+    const { user } = await renderCalendar()
+    // 처음엔 오늘(6/10)이 곧 고른 날(anchor)이다.
+    expect(within(mini()).getByRole('button', { name: '2026년 6월 10일 수요일, 오늘, 선택됨' })).toBeInTheDocument()
+    // 다른 날은 날짜만.
+    expect(within(mini()).getByRole('button', { name: '2026년 6월 15일 월요일' })).toBeInTheDocument()
+    // 6/20 을 고르면 그 날은 「, 선택됨」, 오늘은 「, 오늘」만 남는다.
+    await user.click(within(mini()).getByRole('button', { name: '2026년 6월 20일 토요일' }))
+    expect(await within(mini()).findByRole('button', { name: '2026년 6월 20일 토요일, 선택됨' })).toBeInTheDocument()
+    expect(within(mini()).getByRole('button', { name: '2026년 6월 10일 수요일, 오늘' })).toBeInTheDocument()
   })
 
   test('일정·마감이 있는 날에만 점을 찍는다', async () => {

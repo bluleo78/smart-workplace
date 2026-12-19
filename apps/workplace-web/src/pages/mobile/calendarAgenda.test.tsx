@@ -221,6 +221,47 @@ test('진행 중 일정 — 어제 시작한 여러 날 일정이 오늘 묶음 
   expect(screen.getAllByTestId('calendar-event-400')).toHaveLength(1)
 })
 
+// WP-3075 — 헤더 미니 달력 날짜 단추 이름에 오늘·선택됨이 붙는다(순서 「날짜, 오늘, 선택됨」 고정).
+test('헤더 미니 달력 날짜 단추 이름에 오늘·선택됨이 붙는다 (WP-3075)', async () => {
+  const cal = stubCalendar()
+  const { user } = openCalendar(cal.handlers)
+  await screen.findByTestId('calendar-agenda-day-2026-10-13')
+  // 처음엔 오늘(10/13)이 곧 고른 날(anchor)이다.
+  await user.click(screen.getByTestId('calendar-title-toggle'))
+  const mini = await screen.findByTestId('calendar-mobile-mini')
+  expect(within(mini).getByRole('button', { name: '2026년 10월 13일 화요일, 오늘, 선택됨' })).toBeInTheDocument()
+  // 다른 날은 날짜만.
+  await user.click(within(mini).getByRole('button', { name: '2026년 10월 16일 금요일' }))
+  await waitFor(() => expect(screen.queryByTestId('calendar-mobile-mini')).not.toBeInTheDocument())
+  // 다시 펼치면 고른 날은 「, 선택됨」, 오늘은 「, 오늘」만 남는다.
+  await user.click(screen.getByTestId('calendar-title-toggle'))
+  const reopened = await screen.findByTestId('calendar-mobile-mini')
+  expect(within(reopened).getByRole('button', { name: '2026년 10월 16일 금요일, 선택됨' })).toBeInTheDocument()
+  expect(within(reopened).getByRole('button', { name: '2026년 10월 13일 화요일, 오늘' })).toBeInTheDocument()
+})
+
+// WP-3075 리뷰 — 헤더 미니 달력도 공휴일 이름(WP-3033)과 오늘·선택됨을 한 이름에 함께 붙인다.
+test('헤더 미니 달력 — 공휴일이면서 오늘·고른 날인 날짜 단추 이름에 공휴일·오늘·선택됨이 모두 붙는다 (WP-3075)', async () => {
+  const cal = stubCalendar()
+  const holidayHandler = http.get('/api/v1/calendar/holidays', () =>
+    HttpResponse.json([
+      { date: '2026-10-13', name: '테스트공휴일', kind: 'PUBLIC' },
+      { date: '2026-10-16', name: '다른공휴일', kind: 'PUBLIC' },
+    ]),
+  )
+  const { user } = openCalendar([holidayHandler, ...cal.handlers])
+  await screen.findByTestId('calendar-agenda-day-2026-10-13')
+  await user.click(screen.getByTestId('calendar-title-toggle'))
+  const mini = await screen.findByTestId('calendar-mobile-mini')
+  expect(await within(mini).findByRole('button', { name: '2026년 10월 13일 화요일 테스트공휴일, 오늘, 선택됨' })).toBeInTheDocument()
+  await user.click(within(mini).getByRole('button', { name: '2026년 10월 16일 금요일 다른공휴일' }))
+  await waitFor(() => expect(screen.queryByTestId('calendar-mobile-mini')).not.toBeInTheDocument())
+  await user.click(screen.getByTestId('calendar-title-toggle'))
+  const reopened = await screen.findByTestId('calendar-mobile-mini')
+  expect(within(reopened).getByRole('button', { name: '2026년 10월 16일 금요일 다른공휴일, 선택됨' })).toBeInTheDocument()
+  expect(within(reopened).getByRole('button', { name: '2026년 10월 13일 화요일 테스트공휴일, 오늘' })).toBeInTheDocument()
+})
+
 test('월 보기에서 다른 달로 넘긴 뒤 목록으로 바꾸면 그 달 1일부터, 이번 달이면 오늘부터 보인다', async () => {
   const cal = stubCalendar()
   const { user } = openCalendar(cal.handlers)
