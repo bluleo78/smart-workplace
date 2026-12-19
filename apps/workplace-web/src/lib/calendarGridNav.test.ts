@@ -24,6 +24,15 @@ describe('nextMonthCellIndex', () => {
   })
 })
 
+describe('calendarDayLabel 공휴일 이름', () => {
+  it('요일 뒤에 이름, 오늘이면 「, 오늘」', () => {
+    expect(calendarDayLabel(new Date(2026, 11, 25), false, '성탄절')).toBe('2026년 12월 25일 금요일 성탄절')
+    expect(calendarDayLabel(new Date(2026, 11, 25), true, '성탄절')).toBe('2026년 12월 25일 금요일 성탄절, 오늘')
+    expect(dayColumnLabel(new Date(2026, 11, 25), '성탄절')).toBe('12월 25일 금요일 성탄절')
+    expect(dayColumnLabel(new Date(2026, 11, 25))).toBe('12월 25일 금요일')
+  })
+})
+
 describe('calendarDayLabel', () => {
   it('날짜 이름, 오늘이면 「, 오늘」 을 붙인다', () => {
     expect(calendarDayLabel(new Date(2026, 10, 21), false)).toBe('2026년 11월 21일 토요일')

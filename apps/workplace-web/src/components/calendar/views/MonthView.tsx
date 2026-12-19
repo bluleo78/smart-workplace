@@ -10,6 +10,8 @@ import { calendarDayLabel, defaultMonthFocusIndex, nextMonthCellIndex } from '@/
 import { withRange } from '@/lib/calendarMove'
 import { WEEKDAY_KO } from '@/lib/formatters'
 import { getRememberedMonthRowHeight, rememberMonthRowHeight } from '@/lib/monthRowHeight'
+import { EMPTY_HOLIDAYS, holidayName, restDayTextClass, restDayTone } from '@/lib/restDays'
+import { cn } from '@/lib/utils'
 import type { CalendarEvent } from '@/types/calendar'
 
 import { eventKey } from './eventKey'
@@ -32,6 +34,7 @@ export const MonthView = memo(function MonthView({
   onCreateAt,
   onMoveEvent,
   canMoveEvent,
+  holidays = EMPTY_HOLIDAYS,
 }: ViewProps) {
   // 일정 끌어 옮기기(WP-1328) — 칸 사이로 날짜만 옮긴다(타임드 일정은 시각 유지, 종일 ↔ 타임드 바꾸지 않음).
   const move = useEventMoveDrag({ onMoveEvent, canMoveEvent })
@@ -92,12 +95,13 @@ export const MonthView = memo(function MonthView({
         {/* ── 요일 헤더 ── 창이 낮아 스크롤될 때도 보이게 sticky. 끌어 옮기기 미리보기(z-10) 위(z-20). */}
         <div role="rowgroup" className="sticky top-0 z-20 shrink-0 bg-background">
           <div role="row" className="grid grid-cols-7 border-b">
-            {WEEKDAY_KO.map((d) => (
+            {WEEKDAY_KO.map((d, i) => (
               <div
                 key={d}
                 role="columnheader"
                 aria-label={`${d}요일`}
-                className="text-center text-xs font-medium py-2 text-muted-foreground"
+                // 일요일 빨강·토요일 파랑(WP-3033) — 평일은 지금처럼 muted.
+                className={cn('text-center text-xs font-medium py-2', restDayTextClass(i === 0 ? 'sunday' : i === 6 ? 'saturday' : null) || 'text-muted-foreground')}
               >
                 {d}
               </div>
@@ -131,6 +135,9 @@ export const MonthView = memo(function MonthView({
                 const visibleDueMarkers = dayDues.slice(0, visibleDues)
                 const inMonth = isSameMonth(day, anchor)
                 const isCurrentDay = isSameDay(day, today)
+                // 쉬는 날 색·공휴일 이름(WP-3033)
+                const tone = restDayTone(day, holidays)
+                const holiday = holidayName(day, holidays)
                 // 스크린리더용 그날 요약 — 화면에 다 못 그려도 전체 개수. 둘 다 0 이면 설명을 잇지 않는다.
                 const summary = [
                   dayEvents.length > 0 ? `일정 ${dayEvents.length}개` : null,
@@ -144,7 +151,7 @@ export const MonthView = memo(function MonthView({
                   <div
                     key={dateLabel}
                     role="gridcell"
-                    aria-label={calendarDayLabel(day, isCurrentDay)}
+                    aria-label={calendarDayLabel(day, isCurrentDay, holiday)}
                     aria-describedby={summary ? summaryId : undefined}
                     tabIndex={idx === focusIndex ? 0 : -1}
                     onFocus={() => {
@@ -195,16 +202,26 @@ export const MonthView = memo(function MonthView({
                       </span>
                     )}
                     {/* 날짜 숫자 — 오늘은 primary 원형 강조 */}
-                    <div
-                      className={`text-xs mb-1 w-6 h-6 flex items-center justify-center rounded-full ${
-                        isCurrentDay
-                          ? 'bg-primary text-primary-foreground font-bold'
-                          : inMonth
-                            ? ''
-                            : 'text-muted-foreground'
-                      }`}
-                    >
-                      {format(day, 'd')}
+                    <div className="mb-1 flex min-w-0 items-center gap-1">
+                      <div
+                        className={cn(
+                          'text-xs w-6 h-6 shrink-0 flex items-center justify-center rounded-full',
+                          isCurrentDay
+                            ? 'bg-primary text-primary-foreground font-bold'
+                            : [restDayTextClass(tone) || (inMonth ? '' : 'text-muted-foreground'), tone && !inMonth ? 'opacity-60' : ''],
+                        )}
+                      >
+                        {format(day, 'd')}
+                      </div>
+                      {/* 공휴일 이름 — 칸을 넘지 않게 자르고 전체는 title 로. 달 밖 날짜는 숫자처럼 흐리게. */}
+                      {holiday && (
+                        <span
+                          title={holiday}
+                          className={`min-w-0 truncate text-xs text-destructive-text ${inMonth ? '' : 'opacity-60'}`}
+                        >
+                          {holiday}
+                        </span>
+                      )}
                     </div>
 
                     {/* 이벤트 칩 (셀 높이만큼) — 거절한 일정은 흐림·제목 취소선·「거절」 배지로 보인다 (이슈 #489, WP-2149) */}

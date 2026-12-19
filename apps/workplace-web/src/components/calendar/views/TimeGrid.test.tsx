@@ -3,7 +3,7 @@ import { act, fireEvent, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { HOUR_SLOT_PX, timedSegmentLabel } from '@/lib/calendar'
+import { HOUR_SLOT_PX, timedSegmentLabel, workWeekDays } from '@/lib/calendar'
 import { renderWithProviders } from '@/test/renderWithProviders'
 import type { IssueDueMarker } from '@/types/calendar'
 
@@ -882,5 +882,67 @@ describe('여러 날 종일 일정 막대 (WP-3024)', () => {
       expect(screen.queryByTestId('calendar-more-2026-11-17')).toBeNull()
       expect(rowCount(target)).toBeLessThanOrEqual(3)
     })
+  })
+})
+
+// 쉬는 날 색·공휴일 이름(WP-3033)
+describe('TimeGrid 쉬는 날', () => {
+  const HOLIDAYS = new Map([['2027-01-01', ['신정']]])
+  const week = [27, 28, 29, 30, 31, 32, 33].map((n) => new Date(2026, 11, n))
+
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(new Date(2026, 11, 22, 10))
+  })
+  afterEach(() => vi.useRealTimers())
+
+  it('머리: 일·공휴일 빨강, 토 파랑, 공휴일 이름과 종일 칸 이름', () => {
+    renderWithProviders(
+      <TimeGrid events={[]} issueDues={[]} anchor={week[0]} holidays={HOLIDAYS} days={week} testid="calendar-view-week" onCreateAt={vi.fn()} onSelectEvent={vi.fn()} onSelectIssue={vi.fn()} />,
+    )
+    expect(screen.getByText('12.27 (일)')).toHaveClass('text-destructive-text')
+    expect(screen.getByText('1.1 (금)')).toHaveClass('text-destructive-text')
+    expect(screen.getByText('신정')).toBeInTheDocument()
+    expect(screen.getByText('1.2 (토)')).toHaveClass('text-info-text')
+    expect(screen.getByText('12.28 (월)')).not.toHaveClass('text-destructive-text')
+    expect(screen.getByRole('group', { name: '1월 1일 금요일 신정 종일' })).toBeInTheDocument()
+  })
+
+  const props = { events: [], issueDues: [], testid: 'calendar-view-week', onCreateAt: vi.fn(), onSelectEvent: vi.fn(), onSelectIssue: vi.fn() }
+
+  it('오늘이 공휴일이면 머리는 primary 배지를 지키고 빨강을 입히지 않으며 이름은 보인다', () => {
+    // 2026-12-22(화)가 오늘이고 그 날이 공휴일이라고 둔다.
+    const thisWeek = [20, 21, 22, 23, 24, 25, 26].map((n) => new Date(2026, 11, n))
+    renderWithProviders(<TimeGrid {...props} anchor={thisWeek[0]} days={thisWeek} holidays={new Map([['2026-12-22', ['임시공휴일']]])} />)
+    const badge = screen.getByTestId('calendar-today-badge')
+    expect(badge).toHaveTextContent('12.22 (화)')
+    expect(badge).toHaveClass('bg-primary', 'text-primary-foreground')
+    expect(badge).not.toHaveClass('text-destructive-text')
+    expect(screen.getByText('임시공휴일')).toBeInTheDocument()
+  })
+
+  it('오늘이 일요일이면 머리는 primary 배지를 지키고 빨강을 입히지 않는다(다른 일요일 머리는 빨강)', () => {
+    vi.setSystemTime(new Date(2026, 11, 27, 10))
+    const twoSundays = [27, 28, 29, 30, 31, 32, 33, 34].map((n) => new Date(2026, 11, n))
+    renderWithProviders(<TimeGrid {...props} anchor={twoSundays[0]} days={twoSundays} />)
+    const badge = screen.getByTestId('calendar-today-badge')
+    expect(badge).toHaveTextContent('12.27 (일)')
+    expect(badge).toHaveClass('bg-primary')
+    expect(badge).not.toHaveClass('text-destructive-text')
+    expect(screen.getByText('1.3 (일)')).toHaveClass('text-destructive-text')
+  })
+
+  it('작업주(월~금)는 토·일 머리가 없고, 월~금 공휴일만 빨강+이름이며 평일은 그대로다', () => {
+    const days = workWeekDays(new Date(2026, 11, 28))
+    renderWithProviders(
+      <TimeGrid {...props} anchor={days[0]} days={days} testid="calendar-view-workweek" holidays={new Map([['2026-12-30', ['연말 휴무']]])} />,
+    )
+    expect(screen.getAllByTestId('calendar-day-header')).toHaveLength(5)
+    expect(screen.queryByText(/\(토\)/)).toBeNull()
+    expect(screen.queryByText(/\(일\)/)).toBeNull()
+    expect(screen.getByText('12.30 (수)')).toHaveClass('text-destructive-text')
+    expect(screen.getByText('연말 휴무')).toBeInTheDocument()
+    expect(screen.getByText('12.29 (화)')).not.toHaveClass('text-destructive-text')
+    expect(screen.getByText('12.29 (화)')).not.toHaveClass('text-info-text')
   })
 })

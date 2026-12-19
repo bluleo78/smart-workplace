@@ -41,9 +41,9 @@ export function nextMonthCellIndex(index: number, key: string): number | null {
   return next < 0 || next >= MONTH_CELLS ? index : next
 }
 
-/** 날짜 칸의 접근 이름 — 「2026년 11월 21일 토요일」, 오늘이면 끝에 「, 오늘」. */
-export function calendarDayLabel(day: Date, today: boolean): string {
-  return format(day, 'yyyy년 M월 d일 EEEE', { locale: ko }) + (today ? ', 오늘' : '')
+/** 날짜 칸의 접근 이름 — 「2026년 12월 25일 금요일 성탄절」, 오늘이면 끝에 「, 오늘」. 공휴일 이름은 요일 뒤에 공백으로 잇는다. */
+export function calendarDayLabel(day: Date, today: boolean, holiday?: string | null): string {
+  return format(day, 'yyyy년 M월 d일 EEEE', { locale: ko }) + (holiday ? ` ${holiday}` : '') + (today ? ', 오늘' : '')
 }
 
 /**
@@ -87,9 +87,9 @@ export function nextTimeSlot(pos: TimeSlotPos, key: string, dayCount: number): T
   }
 }
 
-/** 날짜 열의 접근 이름 — 「11월 21일 토요일」. */
-export function dayColumnLabel(day: Date): string {
-  return format(day, 'M월 d일 EEEE', { locale: ko })
+/** 날짜 열의 접근 이름 — 「11월 21일 토요일」, 공휴일이면 요일 뒤에 이름. */
+export function dayColumnLabel(day: Date, holiday?: string | null): string {
+  return format(day, 'M월 d일 EEEE', { locale: ko }) + (holiday ? ` ${holiday}` : '')
 }
 
 /** 시간 칸의 접근 이름 — 「11월 21일 토요일 09:00 새 일정」. dayLabel 은 열마다 한 번 만든 dayColumnLabel 값. */
