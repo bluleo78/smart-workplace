@@ -23,7 +23,7 @@ import { Input } from '@/components/ui/input';
 import { Textarea } from '@/components/ui/textarea';
 import { useDocumentTitle } from '@/hooks/useDocumentTitle';
 import { PROJECT_TYPE_LABEL } from '@/lib/projectType';
-import { showsLoadError } from '@/lib/queryFailure';
+import { showsUnavailable } from '@/lib/queryFailure';
 import { cn, subjectParticle } from '@/lib/utils';
 
 import { useProjectMembers } from '../../hooks/queries/useProjectMembers';
@@ -120,7 +120,8 @@ export default function ProjectSettingsPage() {
   // 프로젝트를 볼 수 없으면(403·404) 관리 화면 대신 접근 불가 안내(WP-480). 훅을 모두 부른 뒤에 분기한다.
   // 404·403 은 접근 불가, 그 밖의 실패(5xx·연결 끊김)는 다시 시도 안내 — 다시 부르는 동안에도 안내를 지킨다(WP-3049).
   // 이 화면의 다른 조회(구성원 등)도 넘겨 다시 시도가 함께 실패한 것을 다시 부르게 한다(WP-3049).
-  if (showsLoadError(project)) return <ProjectUnavailableState query={project} projectKey={key} relatedQueries={[members]} />;
+  // WP-3057: 데이터가 있는 채 일시 실패(5xx·네트워크)한 재조회는 화면을 유지 — 데이터 없이 실패했거나 권한 잃음·삭제(401·403·404)일 때만 전체 안내(showsUnavailable).
+  if (showsUnavailable(project)) return <ProjectUnavailableState query={project} projectKey={key} relatedQueries={[members]} />;
 
   // 헤더는 로딩 중에도 같은 모양으로 먼저 보여, 데이터 도착 시 헤더가 뒤늦게 튀어나오지 않게 한다 — 로딩 분기는 본문 안에서만.
   // 설정 폼 폭 + 주석 섹션 — 다른 설정 화면과 같은 폭 체계(WP-397).

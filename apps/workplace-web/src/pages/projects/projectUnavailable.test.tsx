@@ -6,14 +6,22 @@ import { http, HttpResponse } from 'msw'
 import { Route, Routes } from 'react-router-dom'
 import { expect, test } from 'vitest'
 
+import { projectKeys } from '@/hooks/queries/useProjects'
 import CycleDetailPage from '@/pages/projects/cycles/CycleDetailPage'
 import CyclesPage from '@/pages/projects/CyclesPage'
 import ProjectSettingsPage from '@/pages/projects/ProjectSettingsPage'
 import TimelinePage from '@/pages/projects/timeline/TimelinePage'
 import VersionDetailPage from '@/pages/projects/versions/VersionDetailPage'
+import { projectSettingsHandlers } from '@/test/kits/projects/issueDetailStubs'
 import { InProjectTabs } from '@/test/kits/projects/projectTabs'
 import { shellHandlers } from '@/test/msw/baseHandlers'
+import { cycleReviewApi, reviewResponse } from '@/test/msw/cycleReviewHandlers'
+import { BASE as WP_BASE, KEY as WP_KEY, OWNER_MEMBERS, versionApi } from '@/test/msw/versionHandlers'
 import { renderScreen } from '@/test/renderScreen'
+
+import { createCycle } from '../../../e2e/factories/cycle.factory'
+import { createProject } from '../../../e2e/factories/project.factory'
+import { createVersion } from '../../../e2e/factories/version.factory'
 
 const KEY = 'SEC'
 
@@ -100,4 +108,50 @@ test.each(['settings', 'cycles', 'timeline'])('비멤버가 /projects/SEC/%s 를
   expect(screen.queryByTestId('project-delete')).not.toBeInTheDocument()
   expect(screen.queryByTestId('member-add-trigger')).not.toBeInTheDocument()
   expect(screen.queryByText('아직 사이클이 없습니다')).not.toBeInTheDocument()
+})
+
+// 데이터를 받은 뒤 배경 재조회(창 포커스·무효화)가 한 번 5xx 로 실패해도 보던 화면·입력 중인 폼을 지우지 않는다(WP-3057).
+// 전체 실패 안내는 데이터 없이 실패했을 때(failedWithoutData)만 — 위 WP-3049 테스트가 그 쪽을 지킨다.
+// 사이클·버전 화면 공용 MSW 응답(cycleReviewApi·versionApi)이 WP 키 고정이라 이 테스트만 WP 프로젝트(versionHandlers 의 KEY·BASE)를 쓴다.
+const project = createProject({ key: WP_KEY, viewerCanManageVersions: true })
+test.each([
+  { path: 'settings', handlers: () => projectSettingsHandlers(project, OWNER_MEMBERS), ready: () => waitFor(() => { const el = document.querySelector<HTMLInputElement>('#settings-name'); expect(el).not.toBeNull(); return el! }) },
+  {
+    path: 'cycles/7',
+    handlers: () => cycleReviewApi(reviewResponse({ cycle: createCycle({ id: 7, name: '스프린트 13', status: 'COMPLETED' }) })).handlers,
+    ready: () => screen.findByRole('heading', { name: '스프린트 13' }),
+  },
+  {
+    path: 'versions/1',
+    handlers: () => versionApi({ versions: [createVersion({ id: 1, name: '1.0.0' })] }).handlers,
+    ready: () => screen.findByRole('heading', { name: '1.0.0' }),
+  },
+])('데이터를 받은 뒤 프로젝트 재조회가 500 이어도 /projects/WP/$path 화면을 유지한다(WP-3057)', async ({ path, handlers, ready }) => {
+  // 첫 조회는 200, fail 을 켠 뒤의 재조회는 500 — 화면별 하위 조회보다 앞에 두어 프로젝트 GET 은 이 핸들러가 받는다
+  let fail = false
+  const projectHandler = http.get(WP_BASE, () => (fail ? HttpResponse.json({ message: '서버 오류' }, { status: 500 }) : HttpResponse.json(project)))
+  const { queryClient, user } = renderScreen(
+    <Routes>
+      <Route path="/projects/:key/settings" element={<ProjectSettingsPage />} />
+      <Route path="/projects/:key/cycles/:cycleId" element={<CycleDetailPage />} />
+      <Route path="/projects/:key/versions/:versionId" element={<VersionDetailPage />} />
+    </Routes>,
+    { path: `/projects/${WP_KEY}/${path}`, handlers: [projectHandler, ...handlers(), ...shellHandlers] },
+  )
+
+  // 화면 고유 요소 — 설정은 이름 입력 칸(입력 중인 글자가 재조회 실패 뒤에도 남아야 한다), 사이클·버전 상세는 제목
+  const el = await ready()
+  if (path === 'settings') {
+    await user.clear(el)
+    await user.type(el, '고치는 중인 이름')
+  }
+
+  // 프로젝트 쿼리만 다시 불러 500 으로 끝나게 한다 — refetchQueries 는 요청이 끝난 뒤 풀린다
+  fail = true
+  await queryClient.refetchQueries({ queryKey: projectKeys.detail(WP_KEY) })
+  expect(queryClient.getQueryState(projectKeys.detail(WP_KEY))?.status).toBe('error')
+
+  expect(screen.queryByTestId('project-load-error')).not.toBeInTheDocument()
+  expect(el).toBeInTheDocument()
+  if (path === 'settings') expect(el).toHaveValue('고치는 중인 이름')
 })

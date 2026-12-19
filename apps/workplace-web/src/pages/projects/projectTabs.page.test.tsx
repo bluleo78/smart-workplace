@@ -7,6 +7,7 @@ import { http, HttpResponse } from 'msw'
 import { Route, useNavigate } from 'react-router-dom'
 import { describe, expect, test, vi } from 'vitest'
 
+import { projectKeys } from '@/hooks/queries/useProjects'
 import { workflowDraftStorageKey, writeWorkflowDraftSessions } from '@/lib/workflowDraftSessions'
 import { PROJECT_TABS, type ProjectTabId } from '@/pages/projects/tabs/projectTabs'
 import { ProjectTabsLayout } from '@/pages/projects/tabs/ProjectTabsLayout'
@@ -529,6 +530,38 @@ describe('프로젝트 탭 — 마지막 탭으로 되돌리기', () => {
     release.release()
     expect(await screen.findByRole('navigation', { name: '프로젝트 탭' }, { timeout: SCREEN_LOAD_TIMEOUT })).toBeInTheDocument()
     expect(screen.queryByTestId('project-load-error')).not.toBeInTheDocument()
+  })
+
+  // WP-3057 — 데이터를 받은 뒤 배경 재조회가 5xx 로 실패하면 탭 줄·본문을 지우지 않고, 403·404(권한 잃음·삭제)면 전체 안내로 바꾼다.
+  test.each([
+    { status: 500, keeps: true },
+    { status: 403, keeps: false },
+    { status: 404, keeps: false },
+  ])('데이터를 받은 뒤 프로젝트 재조회가 $status 이면 탭을 유지하는가: $keeps (WP-3057)', async ({ status, keeps }) => {
+    // 첫 조회는 200, fail 을 켠 뒤의 재조회는 status
+    let fail = false
+    const { queryClient } = renderRoutesScreen(tabRoutes, `/projects/${KEY}`, {
+      projectTabs: NO_MEMORY,
+      handlers: [
+        http.get(`/api/v1/projects/${KEY}`, () =>
+          fail ? HttpResponse.json({ status, message: '실패' }, { status }) : HttpResponse.json(createProject({ key: KEY })),
+        ),
+      ],
+    })
+    expect(await screen.findByRole('navigation', { name: '프로젝트 탭' }, { timeout: SCREEN_LOAD_TIMEOUT })).toBeInTheDocument()
+
+    // 프로젝트 쿼리만 다시 불러 실패로 끝나게 한다 — refetchQueries 는 요청이 끝난 뒤 풀린다
+    fail = true
+    await queryClient.refetchQueries({ queryKey: projectKeys.detail(KEY) })
+    expect(queryClient.getQueryState(projectKeys.detail(KEY))?.status).toBe('error')
+
+    if (keeps) {
+      expect(screen.queryByTestId('project-load-error')).not.toBeInTheDocument()
+      expect(screen.getByRole('navigation', { name: '프로젝트 탭' })).toBeInTheDocument()
+    } else {
+      expect(await screen.findByRole('heading', { name: '프로젝트를 불러올 수 없습니다' })).toBeInTheDocument()
+      expect(screen.queryByRole('navigation', { name: '프로젝트 탭' })).not.toBeInTheDocument()
+    }
   })
 })
 
