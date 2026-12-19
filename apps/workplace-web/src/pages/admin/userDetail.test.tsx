@@ -331,7 +331,7 @@ test('역할 저장 뒤 다시 읽은 역할이 기준이 되어 버튼이 다�
   expect(screen.getByRole('checkbox', { name: /ADMIN/ })).toBeChecked()
 })
 
-const ACTIVE_REVERTED_MESSAGE = '저장했지만 다른 관리자가 곧바로 활성 상태를 다시 바꿨어요. 최신 상태로 맞췄습니다.'
+const ACTIVE_REVERTED_MESSAGE = '저장 직후 활성 상태가 다시 바뀌어 최신 상태로 맞췄습니다.'
 
 test('활성 스위치 저장이 성공하면 다시 읽은 서버 값으로 스위치를 맞춘다 (WP-3072)', async () => {
   // 저장은 끄기였지만 그 사이 다른 관리자가 다시 켜 서버 값은 활성이다 — 화면은 보낸 값이 아니라 서버 값을 따른다.
@@ -382,8 +382,8 @@ function RefetchingParent({ refetched }: { refetched: typeof INITIAL_USER }) {
 
 test('편집 중 user prop 이 재조회로 바뀌어도 체크를 시드한 역할을 본 값으로 보내 409 를 받는다 (WP-2919)', async () => {
   const roleSaves: unknown[] = []
-  // 다른 관리자가 ADMIN 을 더한 계정 — 재조회로 prop 이 이것이 된다.
-  const refetched = { ...INITIAL_USER, roles: [ROLES_LIST[0], ROLES_LIST[1]] }
+  // 다른 관리자가 USER 를 ADMIN 으로 바꾼 계정 — 재조회로 prop 이 이것이 된다. 관리자의 선택([USER, ADMIN])과 달라 고치던 선택은 그대로 둔다.
+  const refetched = { ...INITIAL_USER, roles: [ROLES_LIST[1]] }
   const { user } = renderScreen(<RefetchingParent refetched={refetched} />, {
     handlers: [
       http.put(`/api/v1/users/${USER_ID}/roles`, async ({ request }) => {
@@ -393,17 +393,61 @@ test('편집 중 user prop 이 재조회로 바뀌어도 체크를 시드한 역
       http.get(`/api/v1/users/${USER_ID}`, () => HttpResponse.json(refetched)),
     ],
   })
-  // 체크는 처음 계정([USER])으로 시드됐다. 그 뒤 prop 만 바뀐다.
-  await user.click(await screen.findByRole('button', { name: '재조회' }))
-  // 바뀐 것이 없으면 저장 단추가 꺼져 있다(WP-3072) — 체크를 하나 바꿔 저장한다. prop 은 이미 ADMIN 을 가졌지만 체크는 시드한 [USER] 그대로다.
-  await user.click(screen.getByRole('checkbox', { name: /ADMIN/ }))
+  // 체크는 처음 계정([USER])으로 시드됐다. 관리자가 ADMIN 을 체크하는 중에 prop 만 바뀐다 — 고치던 선택은 다시 채우지 않는다(WP-3072 리뷰 후속).
+  await user.click(await screen.findByRole('checkbox', { name: /ADMIN/ }))
+  await user.click(screen.getByRole('button', { name: '재조회' }))
   await user.click(screen.getByRole('button', { name: '역할 저장' }))
 
-  // prop 의 [1, 2] 가 아니라 체크를 시드한 [1] 이 본 값 — 그래서 서버가 충돌을 알아챈다.
+  // prop 의 [2] 가 아니라 체크를 시드한 [1] 이 본 값 — 그래서 서버가 충돌을 알아챈다.
   await waitFor(() => expect(roleSaves).toEqual([{ roleIds: [1, 2], expectedRoleIds: [1] }]))
   expect(await screen.findByText(ROLE_CONFLICT_MESSAGE)).toBeInTheDocument()
   // 충돌 뒤 최신 역할로 체크가 맞춰진다.
   await waitFor(() => expect(screen.getByRole('checkbox', { name: /ADMIN/ })).toBeChecked())
+})
+
+test('선택을 고치지 않은 채 user prop 이 다른 역할로 다시 읽히면 체크를 새 역할로 맞추고 저장 단추는 꺼진 채다 (WP-3072 리뷰 후속)', async () => {
+  // 다른 관리자가 ADMIN 을 더한 계정 — 재조회로 prop 이 이것이 된다.
+  const refetched = { ...INITIAL_USER, roles: [ROLES_LIST[0], ROLES_LIST[1]] }
+  const { user } = renderScreen(<RefetchingParent refetched={refetched} />, { handlers: [] })
+  expect(await screen.findByRole('checkbox', { name: /ADMIN/ })).not.toBeChecked()
+
+  await user.click(screen.getByRole('button', { name: '재조회' }))
+
+  // 체크가 서버 역할([USER, ADMIN])을 따른다 — 옛 역할로 남으면 같은 역할이라 저장이 꺼져 맞출 길이 없다.
+  await waitFor(() => expect(screen.getByRole('checkbox', { name: /ADMIN/ })).toBeChecked())
+  expect(screen.getByRole('checkbox', { name: /USER/ })).toBeChecked()
+  expect(screen.getByRole('button', { name: '역할 저장' })).toBeDisabled()
+})
+
+test('고치던 선택을 되돌리면 그사이 다시 읽힌 서버 역할로 맞춘다 (WP-3072 리뷰 후속)', async () => {
+  // 관리자가 ADMIN 을 체크한 사이 다른 관리자가 USER 를 ADMIN 으로 바꿨다.
+  const refetched = { ...INITIAL_USER, roles: [ROLES_LIST[1]] }
+  const { user } = renderScreen(<RefetchingParent refetched={refetched} />, { handlers: [] })
+  await user.click(await screen.findByRole('checkbox', { name: /ADMIN/ }))
+  await user.click(screen.getByRole('button', { name: '재조회' }))
+  // 고치던 중이라 체크는 그대로다.
+  expect(screen.getByRole('checkbox', { name: /USER/ })).toBeChecked()
+
+  // ADMIN 을 다시 풀어 처음 선택으로 되돌리면 — 옛 역할([USER])에 머물지 않고 서버 역할([ADMIN])로 맞춘다.
+  await user.click(screen.getByRole('checkbox', { name: /ADMIN/ }))
+
+  await waitFor(() => expect(screen.getByRole('checkbox', { name: /ADMIN/ })).toBeChecked())
+  expect(screen.getByRole('checkbox', { name: /USER/ })).not.toBeChecked()
+  expect(screen.getByRole('button', { name: '역할 저장' })).toBeDisabled()
+})
+
+test('고치던 선택과 같은 역할로 다시 읽히면 저장할 것이 없어 저장 단추가 꺼진다 — 헛 409 를 막는다 (WP-3072 리뷰 후속)', async () => {
+  // 관리자와 다른 관리자가 똑같이 ADMIN 을 더했다.
+  const refetched = { ...INITIAL_USER, roles: [ROLES_LIST[0], ROLES_LIST[1]] }
+  const { user } = renderScreen(<RefetchingParent refetched={refetched} />, { handlers: [] })
+  await user.click(await screen.findByRole('checkbox', { name: /ADMIN/ }))
+  expect(screen.getByRole('button', { name: '역할 저장' })).toBeEnabled()
+
+  await user.click(screen.getByRole('button', { name: '재조회' }))
+
+  await waitFor(() => expect(screen.getByRole('button', { name: '역할 저장' })).toBeDisabled())
+  expect(screen.getByRole('checkbox', { name: /ADMIN/ })).toBeChecked()
+  expect(screen.getByRole('checkbox', { name: /USER/ })).toBeChecked()
 })
 
 test('계정이 꺼진 구성원의 활성화가 거절되면 이유 토스트만 뜨고 스위치는 그대로다 (WP-2921)', async () => {

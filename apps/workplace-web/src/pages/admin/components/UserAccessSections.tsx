@@ -33,8 +33,8 @@ import type { UserDetailResponse } from '../../../types/user';
 
 type AccessUser = Pick<UserDetailResponse, 'id' | 'kind' | 'isActive' | 'roles'>;
 
-/** 활성 저장 직후 다시 읽은 서버 값이 보낸 값과 다를 때의 안내(WP-3072). */
-const ACTIVE_REVERTED_MESSAGE = '저장했지만 다른 관리자가 곧바로 활성 상태를 다시 바꿨어요. 최신 상태로 맞췄습니다.';
+/** 활성 저장 직후 다시 읽은 서버 값이 보낸 값과 다를 때의 안내(WP-3072). 원인(다른 탭·다른 관리자·계정 상태)이 여럿이라 주체를 말하지 않는다. */
+const ACTIVE_REVERTED_MESSAGE = '저장 직후 활성 상태가 다시 바뀌어 최신 상태로 맞췄습니다.';
 
 /**
  * 활성 상태 — 토글 행(라벨 왼쪽·스위치 오른쪽 끝). 끄기(활성→비활성)는 확인 대화상자를 거치고, 켜기는 바로 저장한다(#50).
@@ -177,10 +177,27 @@ export function UserRolesSection({
   'data-help'?: string;
 }) {
   const { user: currentUser } = useAuth();
-  const [selectedRoleIds, setSelectedRoleIds] = useState(() => user.roles.map((r) => r.id));
+  const propRoleIds = user.roles.map((r) => r.id);
+  const [selectedRoleIds, setSelectedRoleIds] = useState(propRoleIds);
   // 체크 선택을 시드한 서버 역할 — 저장 때 「본 값」으로 보낸다(WP-2919). user prop 은 에이전트 상세처럼 쿼리 재조회로 바뀔 수 있는데,
   // 그 값을 보내면 체크는 옛 값인 채 서버와 같아져 409 없이 다른 관리자의 변경을 덮는다. 그래서 선택과 같은 때에만 바꾼다.
-  const [baseRoleIds, setBaseRoleIds] = useState(() => user.roles.map((r) => r.id));
+  const [baseRoleIds, setBaseRoleIds] = useState(propRoleIds);
+  // 마지막으로 본 prop 역할(바뀜 감지용)과, 지금 알고 있는 서버 역할 — 저장 결과로도 바뀐다(WP-3072).
+  const [seenPropRoleIds, setSeenPropRoleIds] = useState(propRoleIds);
+  const [serverRoleIds, setServerRoleIds] = useState(propRoleIds);
+  if (!sameIdSet(seenPropRoleIds, propRoleIds)) {
+    setSeenPropRoleIds(propRoleIds);
+    setServerRoleIds(propRoleIds);
+  }
+  // 본 값이 서버 역할보다 낡았을 때, 선택을 고치지 않았거나(되돌린 경우 포함) 선택이 이미 서버 역할과 같으면 서버 역할로 맞춘다.
+  // 그대로 두면 같은 역할이라 저장이 꺼져 맞출 길이 없거나, 같은 값을 저장해 헛 409 를 받는다. 다르게 고치던 중이면 둔다 — 저장 때 409 로 알아챈다(WP-2919).
+  if (
+    !sameIdSet(baseRoleIds, serverRoleIds) &&
+    (sameIdSet(selectedRoleIds, baseRoleIds) || sameIdSet(selectedRoleIds, serverRoleIds))
+  ) {
+    setSelectedRoleIds(serverRoleIds);
+    setBaseRoleIds(serverRoleIds);
+  }
   const [isSaving, setIsSaving] = useState(false);
   const queryClient = useQueryClient();
   const isSelf = currentUser?.id === user.id;
@@ -203,6 +220,7 @@ export function UserRolesSection({
       const freshIds = fresh.roles.map((r) => r.id);
       setSelectedRoleIds(freshIds);
       setBaseRoleIds(freshIds);
+      setServerRoleIds(freshIds);
       onSaved(fresh);
       void queryClient.invalidateQueries({ queryKey: ['members'] });
     };
@@ -223,6 +241,7 @@ export function UserRolesSection({
       // 저장은 이미 됐다 — 다시 읽기 실패를 저장 실패로 보이지 않게 따로 알린다. 서버 역할은 이제 체크 선택과 같으니 그것을 기준으로 둔다.
       if (!(await tryRefresh())) {
         setBaseRoleIds(selectedRoleIds);
+        setServerRoleIds(selectedRoleIds);
         toast.error('역할은 저장했지만 최신 상태를 다시 읽지 못했어요. 새로 고침해 주세요.');
       }
     } finally {
@@ -242,7 +261,7 @@ export function UserRolesSection({
     >
       <div className="space-y-3">
         {/* 대상 종류에 맞는 역할만(WP-728) — 이미 가진 역할은 뺄 수 있게 그대로 보인다. */}
-        {assignableRoles(allRoles, user.kind, user.roles.map((r) => r.id)).map((role) => {
+        {assignableRoles(allRoles, user.kind, propRoleIds).map((role) => {
           // 자기 자신의 ADMIN 역할 제거 차단(#57)
           const isOwnAdminRole = isSelf && role.name === 'ADMIN';
           return (
