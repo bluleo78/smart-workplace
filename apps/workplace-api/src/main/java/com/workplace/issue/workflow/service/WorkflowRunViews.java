@@ -498,9 +498,9 @@ class WorkflowRunViews {
       return List.of();
     }
     for (int i = qa.size() - 1; i >= 0; i--) {
+      // 뒤 질문에 밀려난 항목(superseded)은 대기 질문이 아니다(WP-3084 리뷰 후속 C) — 답 채우기·웹 pendingQuestion 과 같은 기준.
       if (qa.get(i) instanceof Map<?, ?> e
-          && nodeKey.equals(e.get("answerNode"))
-          && e.get("answer") == null
+          && WorkflowRunService.isPendingQuestion(e, nodeKey)
           && e.get("question") instanceof String q) {
         return MentionParser.parse(q);
       }

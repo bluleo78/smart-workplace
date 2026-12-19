@@ -453,7 +453,9 @@ public class WorkflowRunQueryService {
             answerNode != null
                 && answerNode.isString()
                 && nodeKey.equals(answerNode.asString())
-                && WorkflowRunService.isUnanswered(answer);
+                && WorkflowRunService.isUnanswered(answer)
+                // 뒤 질문에 밀려난 항목은 대기 질문이 아니다(WP-3084 리뷰 후속 C) — 답 채우기와 같은 기준.
+                && !e.path(WorkflowRunService.SUPERSEDED_KEY).asBoolean(false);
         if (pending && question != null && question.isString()) {
           return question.asString();
         }

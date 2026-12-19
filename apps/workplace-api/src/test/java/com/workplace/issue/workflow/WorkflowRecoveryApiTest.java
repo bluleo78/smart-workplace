@@ -1013,6 +1013,59 @@ class WorkflowRecoveryApiTest extends IntegrationTestBase {
     assertThat(v.get("context").get("_qa")).hasSize(1);
   }
 
+  @Test
+  @DisplayName(
+      "MOVE_TO 미답 질문을 두고 다른 노드로 옮겼다가 그 질문 단계로 다시 — 앞 질문은 밀려남으로 표시되고 챗 답은 새 질문에만 붙는다(리뷰 후속 C)")
+  void moveTo_questionNode_again_supersedesPendingQuestion() {
+    long bot = agent("EXTERNAL");
+    long issue = startedIssue(askYaml(bot));
+    reportOk(issue, bot, "BLOCKED", "막혔습니다");
+    ok(recover(issue, "MOVE_TO", "work_ask", "앞 질문입니다", 1), pm);
+    suspendOpenVisit(issue, "work_ask");
+    ok(recover(issue, "MOVE_TO", "check", null, runRevision(issue)), pm);
+    suspendOpenVisit(issue, "check");
+
+    JsonNode v = ok(recover(issue, "MOVE_TO", "work_ask", "새 질문입니다", runRevision(issue)), pm);
+
+    JsonNode qa = v.get("context").get("_qa");
+    assertThat(qa).hasSize(2);
+    assertThat(qa.get(0).get("question").asString()).isEqualTo("앞 질문입니다");
+    assertThat(qa.get(0).get("superseded").asBoolean()).isTrue();
+    assertThat(qa.get(1).get("question").asString()).isEqualTo("새 질문입니다");
+    assertThat(qa.get(1).has("superseded")).isFalse();
+
+    long thread = chatThreadRepository.insertIfAbsent(issue);
+    TenantContext.set(1L);
+    expect(
+        post(API + "/chat/threads/" + thread + "/messages").content(json("body", "B 로 해 주세요")),
+        lead,
+        201);
+
+    var runRow = dsl.selectFrom(WORKFLOW_RUN).where(WORKFLOW_RUN.ISSUE_ID.eq(issue)).fetchSingle();
+    JsonNode after = om.readTree(runRow.get(WORKFLOW_RUN.CONTEXT).data()).get("_qa");
+    assertThat(runRow.get(WORKFLOW_RUN.CURRENT_NODE)).isEqualTo("work");
+    assertThat(after.get(1).get("answer").asString()).isEqualTo("B 로 해 주세요");
+    assertThat(after.get(0).has("answer")).isFalse();
+  }
+
+  /** 지금 노드의 열린 방문을 막힘·실행을 SUSPENDED 로 — 사람 노드에서 멈춘 실행을 흉내 낸다(복구 조치를 다시 걸 수 있게). */
+  private void suspendOpenVisit(long issue, String nodeKey) {
+    dsl.update(NODE_RUN)
+        .set(NODE_RUN.STATUS, "BLOCKED")
+        .where(NODE_RUN.NODE_KEY.eq(nodeKey))
+        .and(NODE_RUN.LEFT_AT.isNull())
+        .and(
+            NODE_RUN.RUN_ID.eq(
+                dsl.select(WORKFLOW_RUN.ID)
+                    .from(WORKFLOW_RUN)
+                    .where(WORKFLOW_RUN.ISSUE_ID.eq(issue))))
+        .execute();
+    dsl.update(WORKFLOW_RUN)
+        .set(WORKFLOW_RUN.STATUS, "SUSPENDED")
+        .where(WORKFLOW_RUN.ISSUE_ID.eq(issue))
+        .execute();
+  }
+
   /**
    * {@link #yaml(long, boolean)} 의 check 에 질문 경로 노드 check_ask(returnTo check, answered 만)를 더한 정의.
    */

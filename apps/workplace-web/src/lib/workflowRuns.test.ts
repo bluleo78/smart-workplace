@@ -302,6 +302,15 @@ describe('workflowRuns', () => {
     expect(pendingQuestion(ctx, 'a')).toBeNull()
     expect(pendingQuestion({}, 'b')).toBeNull()
   })
+
+  it('pendingQuestion_skipsSupersededEntry (WP-3084 리뷰 후속 C)', () => {
+    // 뒤 질문이 답을 받은 뒤에도 밀려난 앞 질문을 대기 질문으로 보이지 않는다 — 서버 질문 대기 판정과 같은 기준
+    const ctx = { _qa: [
+      { answerNode: 'b', question: '앞 질문', superseded: true },
+      { answerNode: 'b', question: '뒤 질문', answer: '답' },
+    ] }
+    expect(pendingQuestion(ctx, 'b')).toBeNull()
+  })
 })
 
 describe('traversedEdges', () => {
