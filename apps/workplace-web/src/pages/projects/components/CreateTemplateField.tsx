@@ -56,7 +56,7 @@ export function CreateTemplateField({
   // 우선순위가 없는 템플릿은 「바꾸기」가 우선순위를 건드리지 않으므로 문구에서 뺀다.
   const replaceNote = templates.find((t) => t.id === selectedId)?.defaultPriority != null ? '라벨·우선순위도' : '라벨도';
   return (
-    <div className="space-y-1" data-testid="create-template-field">
+    <div className="space-y-2" data-testid="create-template-field">
       <div className="flex items-center gap-2">
         <span className="text-sm font-medium" id="create-template-label">템플릿</span>
         {mobile ? (

@@ -65,7 +65,9 @@ export function IssueBodyImageButton({
         type="button"
         size="sm"
         variant="ghost"
-        className="h-9 gap-1 sm:h-7 px-2 text-xs text-muted-foreground"
+        // 높이는 size="sm"(h-8=32px)으로만 정한다 — 직접 주는 h-* 클래스는 최소 32px 타겟을
+        // 깨던 28px(sm:h-7)의 원인이었다(WP-3095). 높이는 size 표(04-components §E: sm=툴바 액션 32px)로만 정한다.
+        className="gap-1 px-2 text-xs text-muted-foreground"
         disabled={disabled}
         onClick={() => inputRef.current?.click()}
         data-testid={`${testId}-button`}

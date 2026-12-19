@@ -45,8 +45,8 @@ export function CreateAiHandoffSection({ ai, disabled = false }: { ai: CreateAiH
       {ai.expanded && (
         <div id="create-ai-handoff-panel" className="space-y-3 border-t px-3 py-3" data-testid="create-ai-handoff-panel">
           {/* 담당 AI — 이 프로젝트에서 서버가 실행하는 AI(내 AI 비서가 맨 앞, 남의 개인 비서는 없음, WP-1314 규칙). */}
-          <div className="space-y-1">
-            <span className="text-xs font-medium text-muted-foreground">담당 AI</span>
+          <div className="space-y-2">
+            <span className="block text-xs font-medium text-muted-foreground">담당 AI</span>
             {ai.agents.isError ? (
               <p role="alert" className="text-xs text-destructive">
                 맡길 수 있는 AI를 불러오지 못했습니다

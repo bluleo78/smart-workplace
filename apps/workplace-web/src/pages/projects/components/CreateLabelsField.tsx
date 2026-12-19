@@ -26,7 +26,7 @@ export function CreateLabelsField({
   const chosen = labels.filter((l) => value.includes(l.id));
   const available = labels.filter((l) => !value.includes(l.id));
   return (
-    <div className="space-y-1" data-testid="create-labels-field">
+    <div className="space-y-2" data-testid="create-labels-field">
       <div className="flex items-center justify-between gap-2">
         <span className="text-sm font-medium">라벨</span>
         <Popover open={open} onOpenChange={setOpen}>
@@ -63,7 +63,9 @@ export function CreateLabelsField({
             <button
               type="button"
               aria-label={`${l.name} 라벨 빼기`}
-              className="rounded p-0.5 text-muted-foreground hover:bg-accent"
+              // 최소 32×32 타겟(WP-3095) — p-0.5+12px 인 16×16 은 최소 타겟에 한참 못 미쳤다.
+              // min-h/w-8 로 32×32 를 확보하고 아이콘을 가운데 둔다(박스만 16→32 로 넓어진다).
+              className="inline-flex min-h-8 min-w-8 items-center justify-center rounded p-0.5 text-muted-foreground hover:bg-accent"
               onClick={() => onChange(value.filter((id) => id !== l.id))}
             >
               <X className="h-3 w-3" aria-hidden />

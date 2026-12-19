@@ -170,8 +170,8 @@ export function MobileIssueCreateSheet({ projectKey, open, onOpenChange, persona
                 </p>
               )}
               {parentVisible && !f.intakeOnly && (
-                <div className="space-y-1">
-                  <label htmlFor="create-parent-number" className="text-xs font-medium text-muted-foreground">상위 이슈 번호</label>
+                <div className="space-y-2">
+                  <label htmlFor="create-parent-number" className="block text-xs font-medium text-muted-foreground">상위 이슈 번호</label>
                   <input
                     id="create-parent-number"
                     type="number"

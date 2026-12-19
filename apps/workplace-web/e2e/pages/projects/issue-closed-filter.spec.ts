@@ -7,6 +7,7 @@
 import { createIssue, createIssueSearchResponse } from '../../factories/issue.factory';
 import { createProject } from '../../factories/project.factory';
 import { expect, test } from '../../fixtures/auth.fixture';
+import { boxOf } from '../../fixtures/layout';
 import { trackRequests } from '../../fixtures/requests';
 
 const KEY = 'WP';
@@ -190,5 +191,17 @@ test.describe('이슈 목록 — 완료일 기간 필터', () => {
       await page.setViewportSize({ width, height: 800 });
       await expectFilterChipsAllVisible(page, width);
     }
+  });
+  // WP-3095: 칩 트리거는 30px(border 가 높이를 2px 먹어 안쪽 트리거가 줄었다), 제거 단추는 26px 폭이었다 —
+  // 두 단추 모두 최소 32px 타겟인지 브라우저에서 잰다(jsdom 은 기하를 잴 수 없다).
+  test('빠른 필터 칩 — 트리거·제거 단추가 모두 32px 이상이다(WP-3095)', { tag: '@layout' }, async ({ authenticatedPage: page }) => {
+    await setup(page);
+    await page.goto(`/projects/${KEY}?closedIn=last-week`);
+    await expect(page.getByTestId('issue-row-7')).toBeVisible(FIRST_LOAD);
+    const trigger = await boxOf(page.getByTestId('quick-filter-closedIn-trigger'));
+    expect(trigger.height).toBeGreaterThanOrEqual(32);
+    const remove = await boxOf(page.getByTestId('quick-filter-closedIn-remove'));
+    expect(remove.height).toBeGreaterThanOrEqual(32);
+    expect(remove.width).toBeGreaterThanOrEqual(32);
   });
 });

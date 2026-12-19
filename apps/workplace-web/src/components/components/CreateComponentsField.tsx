@@ -20,7 +20,7 @@ export function CreateComponentsField({
   const chosen = components.filter((c) => value.includes(c.id));
   const hint = autoAssignHint(value, components, false);
   return (
-    <div className="space-y-1" data-testid="create-components-field">
+    <div className="space-y-2" data-testid="create-components-field">
       <div className="flex items-center justify-between gap-2">
         <span className="text-sm font-medium">구성요소</span>
         <ComponentPickerPopover components={components} value={value} onCommit={onChange} />

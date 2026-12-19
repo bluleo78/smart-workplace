@@ -21,8 +21,8 @@ export function IssueCreateProjectField({
   locked?: boolean;
 }) {
   return (
-    <div className="space-y-1">
-      <label className="text-sm font-medium" htmlFor="issue-create-project">프로젝트</label>
+    <div className="space-y-2">
+      <label className="block text-sm font-medium" htmlFor="issue-create-project">프로젝트</label>
       <Select value={value} onValueChange={(v) => { if (v) onChange(v); }} disabled={locked}>
         <SelectTrigger
           id="issue-create-project"
