@@ -76,6 +76,7 @@ class IssueRecurrenceRevivedOwnerTest extends IntegrationTestBase {
         agent,
         by,
         Instant.now().plusSeconds(3600),
+        false,
         false);
   }
 

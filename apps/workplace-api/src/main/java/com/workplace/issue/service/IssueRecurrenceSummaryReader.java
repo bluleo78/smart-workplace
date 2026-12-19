@@ -24,6 +24,8 @@ public class IssueRecurrenceSummaryReader implements IssueRecurrenceSummaries {
 
   private final IssueRecurrenceRepository repository;
   private final UserRepository userRepository;
+  // WP-3036: 건너뛰기를 켠 일정의 다음 실행은 건너뛸 날을 뺀 값으로 보인다.
+  private final IssueRecurrenceSkipDays skipDays;
 
   @Override
   public Optional<IssueRecurrenceSummary> find(long issueId) {
@@ -42,7 +44,7 @@ public class IssueRecurrenceSummaryReader implements IssueRecurrenceSummaries {
                   IssueRecurrenceRules.formatTime(r.runTime()),
                   r.enabled(),
                   names.get(r.agentUserId()),
-                  r.nextRunAt(),
+                  skipDays.displayNext(r),
                   names.get(r.createdBy()));
             });
   }

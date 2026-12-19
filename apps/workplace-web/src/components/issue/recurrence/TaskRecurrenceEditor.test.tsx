@@ -73,7 +73,7 @@ describe('TaskRecurrenceEditor 매월 여러 날짜(WP-1117)', () => {
     expect(screen.getByTestId('task-recurrence-other-monthdays')).toHaveTextContent('15일에도 반복합니다')
 
     await userEvent.click(screen.getByRole('button', { name: '저장' }))
-    expect(saved.bodies).toEqual([{ rrule: 'FREQ=MONTHLY;BYMONTHDAY=1,15', time: '09:00', agentUserId: 9 }])
+    expect(saved.bodies).toEqual([{ rrule: 'FREQ=MONTHLY;BYMONTHDAY=1,15', time: '09:00', agentUserId: 9, skipHolidays: false }])
     expect(onDone).toHaveBeenCalled()
   })
 
@@ -85,7 +85,7 @@ describe('TaskRecurrenceEditor 매월 여러 날짜(WP-1117)', () => {
     expect(screen.queryByTestId('task-recurrence-other-monthdays')).toBeNull()
 
     await userEvent.click(screen.getByRole('button', { name: '저장' }))
-    expect(saved.bodies).toEqual([{ rrule: 'FREQ=MONTHLY;BYMONTHDAY=15', time: '09:00', agentUserId: 9 }])
+    expect(saved.bodies).toEqual([{ rrule: 'FREQ=MONTHLY;BYMONTHDAY=15', time: '09:00', agentUserId: 9, skipHolidays: false }])
   })
 
   it('「1일만 반복」을 누르면 나머지 날짜를 빼고 1일로만 저장한다', async () => {
@@ -94,7 +94,7 @@ describe('TaskRecurrenceEditor 매월 여러 날짜(WP-1117)', () => {
     expect(screen.queryByTestId('task-recurrence-other-monthdays')).toBeNull()
 
     await userEvent.click(screen.getByRole('button', { name: '저장' }))
-    expect(saved.bodies).toEqual([{ rrule: 'FREQ=MONTHLY;BYMONTHDAY=1', time: '09:00', agentUserId: 9 }])
+    expect(saved.bodies).toEqual([{ rrule: 'FREQ=MONTHLY;BYMONTHDAY=1', time: '09:00', agentUserId: 9, skipHolidays: false }])
   })
 
   it('나머지 날짜가 29~31일이면 없는 달을 건너뛴다고 알린다', () => {
@@ -132,7 +132,7 @@ describe('TaskRecurrenceEditor 담당 AI(WP-1314)', () => {
     expect(screen.getByRole('combobox', { name: '담당 AI' })).toHaveTextContent('내 비서 (내 AI 비서)')
     await userEvent.click(screen.getByRole('button', { name: '매일' }))
     await userEvent.click(screen.getByRole('button', { name: '저장' }))
-    expect(saved.bodies).toEqual([{ rrule: 'FREQ=DAILY', time: '09:00', agentUserId: 5 }])
+    expect(saved.bodies).toEqual([{ rrule: 'FREQ=DAILY', time: '09:00', agentUserId: 5, skipHolidays: false }])
   })
 
   it('후보가 없으면 안내를 보이고 저장을 막는다', async () => {
@@ -226,8 +226,8 @@ describe('TaskRecurrenceEditor 한 번만·평일(WP-1315)', () => {
     await userEvent.click(screen.getByRole('button', { name: '평일' }))
     await userEvent.click(screen.getByRole('button', { name: '저장' }))
     expect(saved.bodies).toEqual([
-      { rrule: 'FREQ=ONCE', time: '09:00', agentUserId: 5 },
-      { rrule: 'FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR', time: '09:00', agentUserId: 5 },
+      { rrule: 'FREQ=ONCE', time: '09:00', agentUserId: 5, skipHolidays: false },
+      { rrule: 'FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR', time: '09:00', agentUserId: 5, skipHolidays: false },
     ])
   })
 
@@ -235,7 +235,7 @@ describe('TaskRecurrenceEditor 한 번만·평일(WP-1315)', () => {
     open('FREQ=ONCE;DATE=2999-01-05')
     expect(screen.getByRole('button', { name: '한 번만' })).toHaveAttribute('aria-pressed', 'true')
     await userEvent.click(screen.getByRole('button', { name: '저장' }))
-    expect(saved.bodies).toEqual([{ rrule: 'FREQ=ONCE;DATE=2999-01-05', time: '09:00', agentUserId: 9 }])
+    expect(saved.bodies).toEqual([{ rrule: 'FREQ=ONCE;DATE=2999-01-05', time: '09:00', agentUserId: 9, skipHolidays: false }])
   })
 })
 
@@ -275,7 +275,7 @@ describe('TaskRecurrenceEditor 몇 시간마다(WP-1373)', () => {
     expect(screen.getByTestId('task-recurrence-hourly-preview')).toHaveTextContent('09:00 · 12:00 · 15:00 · 18:00 에 실행 (하루 4회)')
 
     await userEvent.click(screen.getByRole('button', { name: '저장' }))
-    expect(saved.bodies).toEqual([{ rrule: 'FREQ=HOURLY;INTERVAL=3;BYDAY=MO,TU,WE,TH,SA;UNTILTIME=18:00', time: '09:00', agentUserId: 5 }])
+    expect(saved.bodies).toEqual([{ rrule: 'FREQ=HOURLY;INTERVAL=3;BYDAY=MO,TU,WE,TH,SA;UNTILTIME=18:00', time: '09:00', agentUserId: 5, skipHolidays: false }])
   })
 
   // WP-1413: 시간대를 정하지 않으면 하루 종일 — 서버는 그대로이므로 00:00 부터 23:59 까지로 보낸다.
@@ -283,7 +283,7 @@ describe('TaskRecurrenceEditor 몇 시간마다(WP-1373)', () => {
     renderWithProviders(<TaskRecurrenceEditor projectKey="TM" number={3} recurrence={null} onDone={vi.fn()} />)
     await userEvent.click(screen.getByRole('button', { name: '몇 시간마다' }))
     await userEvent.click(screen.getByRole('button', { name: '저장' }))
-    expect(saved.bodies).toEqual([{ rrule: 'FREQ=HOURLY;INTERVAL=2;BYDAY=MO,TU,WE,TH,FR;UNTILTIME=23:59', time: '00:00', agentUserId: 5 }])
+    expect(saved.bodies).toEqual([{ rrule: 'FREQ=HOURLY;INTERVAL=2;BYDAY=MO,TU,WE,TH,FR;UNTILTIME=23:59', time: '00:00', agentUserId: 5, skipHolidays: false }])
   })
 
   it('하루 종일로 저장된 일정은 스위치 꺼짐으로 열리고, 그대로 저장하면 같은 규칙을 보낸다', async () => {
@@ -298,7 +298,7 @@ describe('TaskRecurrenceEditor 몇 시간마다(WP-1373)', () => {
     expect(screen.getByRole('switch', { name: '시간대 정하기' })).toHaveAttribute('aria-checked', 'false')
     expect(screen.queryByTestId('task-recurrence-start')).toBeNull()
     await userEvent.click(screen.getByRole('button', { name: '저장' }))
-    expect(saved.bodies).toEqual([{ rrule: 'FREQ=HOURLY;INTERVAL=2;BYDAY=MO,TU,WE,TH,FR;UNTILTIME=23:59', time: '00:00', agentUserId: 9 }])
+    expect(saved.bodies).toEqual([{ rrule: 'FREQ=HOURLY;INTERVAL=2;BYDAY=MO,TU,WE,TH,FR;UNTILTIME=23:59', time: '00:00', agentUserId: 9, skipHolidays: false }])
   })
 
   it('스위치를 끄고 다시 켜면 입력했던 시각이 되살아나고, 끈 채 저장하면 하루 종일로 보낸다', async () => {
@@ -320,7 +320,7 @@ describe('TaskRecurrenceEditor 몇 시간마다(WP-1373)', () => {
 
     await userEvent.click(sw)
     await userEvent.click(screen.getByRole('button', { name: '저장' }))
-    expect(saved.bodies).toEqual([{ rrule: 'FREQ=HOURLY;INTERVAL=2;BYDAY=MO,TU,WE,TH,FR;UNTILTIME=23:59', time: '00:00', agentUserId: 5 }])
+    expect(saved.bodies).toEqual([{ rrule: 'FREQ=HOURLY;INTERVAL=2;BYDAY=MO,TU,WE,TH,FR;UNTILTIME=23:59', time: '00:00', agentUserId: 5, skipHolidays: false }])
   })
 
   it('저장된 몇 시간마다 일정을 열면 그 값으로 보이고, 그대로 저장하면 같은 규칙을 보낸다', async () => {
@@ -332,7 +332,7 @@ describe('TaskRecurrenceEditor 몇 시간마다(WP-1373)', () => {
     expect(screen.getByTestId('task-recurrence-start')).toHaveValue('09:00')
     expect(screen.getByTestId('task-recurrence-until')).toHaveValue('21:00')
     await userEvent.click(screen.getByRole('button', { name: '저장' }))
-    expect(saved.bodies).toEqual([{ rrule: 'FREQ=HOURLY;INTERVAL=4;BYDAY=SA,SU;UNTILTIME=21:00', time: '09:00', agentUserId: 9 }])
+    expect(saved.bodies).toEqual([{ rrule: 'FREQ=HOURLY;INTERVAL=4;BYDAY=SA,SU;UNTILTIME=21:00', time: '09:00', agentUserId: 9, skipHolidays: false }])
   })
 
   it('끝 시각이 시작 시각 이하면 저장하지 않고 이유를 보인다', async () => {
@@ -380,7 +380,7 @@ describe('TaskRecurrenceEditor 직접 실행(WP-2291)', () => {
     )
 
     await userEvent.click(screen.getByRole('button', { name: '저장' }))
-    expect(saved.bodies).toEqual([{ rrule: 'FREQ=MANUAL', time: '09:00', agentUserId: 9 }])
+    expect(saved.bodies).toEqual([{ rrule: 'FREQ=MANUAL', time: '09:00', agentUserId: 9, skipHolidays: false }])
     expect(onDone).toHaveBeenCalled()
   })
 
@@ -411,6 +411,6 @@ describe('TaskRecurrenceEditor 직접 실행(WP-2291)', () => {
     await userEvent.click(screen.getByRole('button', { name: '매일' }))
     expect(screen.getByTestId('task-recurrence-time')).toHaveValue('09:00')
     await userEvent.click(screen.getByRole('button', { name: '저장' }))
-    expect(saved.bodies).toEqual([{ rrule: 'FREQ=DAILY', time: '09:00', agentUserId: 9 }])
+    expect(saved.bodies).toEqual([{ rrule: 'FREQ=DAILY', time: '09:00', agentUserId: 9, skipHolidays: false }])
   })
 })

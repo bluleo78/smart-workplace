@@ -105,6 +105,7 @@ public class IssueRecurrenceRepository {
    * 비운다.
    *
    * @param assistantEnrolled 이 반복이 실행 AI 를 담당에 직접 넣었는지 — 서비스가 계산해 넘긴다(WP-1119)
+   * @param skipHolidays 공휴일·회사 휴무일 건너뛰기(WP-3036) 저장값 — 저장할 때마다 이 값으로 바뀐다
    */
   public void upsert(
       long issueId,
@@ -113,7 +114,8 @@ public class IssueRecurrenceRepository {
       long agentUserId,
       long createdBy,
       Instant nextRunAt,
-      boolean assistantEnrolled) {
+      boolean assistantEnrolled,
+      boolean skipHolidays) {
     OffsetDateTime next = utc(nextRunAt);
     dsl.insertInto(ISSUE_RECURRENCE)
         .set(ISSUE_RECURRENCE.ISSUE_ID, issueId)
@@ -126,6 +128,7 @@ public class IssueRecurrenceRepository {
         .set(ISSUE_RECURRENCE.CONSECUTIVE_FAILURES, 0)
         .set(ISSUE_RECURRENCE.DELETED, false)
         .set(ISSUE_RECURRENCE.ASSISTANT_ENROLLED, assistantEnrolled)
+        .set(ISSUE_RECURRENCE.SKIP_HOLIDAYS, skipHolidays)
         .onConflict(ISSUE_RECURRENCE.ISSUE_ID)
         .doUpdate()
         .set(ISSUE_RECURRENCE.RRULE, rrule)
@@ -145,6 +148,7 @@ public class IssueRecurrenceRepository {
         // 서비스 save 는 묘비가 있는 동안 거절(409)하므로 묘비가 되살아나는 것은 경합 때뿐이다 — 그때는 새 반복으로 되살린다.
         .set(ISSUE_RECURRENCE.DELETED, false)
         .set(ISSUE_RECURRENCE.ASSISTANT_ENROLLED, assistantEnrolled)
+        .set(ISSUE_RECURRENCE.SKIP_HOLIDAYS, skipHolidays)
         // WP-1407: 다시 저장하면 줄 대기를 비운다 — 다음 회차가 미래로 가면 줄에서 빠지고, 아직 시각이 지났으면 다음 폴이 다시 줄 세운다.
         .setNull(ISSUE_RECURRENCE.QUEUED_AT)
         .set(ISSUE_RECURRENCE.UPDATED_AT, OffsetDateTime.now(ZoneOffset.UTC))
@@ -424,6 +428,19 @@ public class IssueRecurrenceRepository {
   }
 
   /**
+   * 건너뛸 날의 회차를 넘겼다고 기록한다(WP-3036) — 다음 회차 시각과 줄 대기만 바꾼다. 회차 수·결과 대기·마지막 실행 시각·연속 실패 수는 실행하지 않은 회차라
+   * 건드리지 않는다({@link #markDispatched} 를 쓰지 않는다).
+   */
+  public void markSkipped(long issueId, Instant nextRunAt) {
+    dsl.update(ISSUE_RECURRENCE)
+        .set(ISSUE_RECURRENCE.NEXT_RUN_AT, utc(nextRunAt))
+        .setNull(ISSUE_RECURRENCE.QUEUED_AT)
+        .set(ISSUE_RECURRENCE.UPDATED_AT, OffsetDateTime.now(ZoneOffset.UTC))
+        .where(ISSUE_RECURRENCE.ISSUE_ID.eq(issueId))
+        .execute();
+  }
+
+  /**
    * 마지막 실행 시각만 바꾼다(WP-2291) — 직접 실행(FREQ=MANUAL)의 「지금 실행」은 테스트 실행 자리로 돌아 {@link #markDispatched} 를
    * 쓰지 않지만, 이슈 챗 새 글 표시(WP-1375)의 기준이 이 값이라 보낸 시각으로 옮긴다. 회차 수·다음 회차·실패 수·켜짐은 건드리지 않는다.
    */
@@ -663,6 +680,7 @@ public class IssueRecurrenceRepository {
         r.getPendingQuestionAnswerer(),
         r.getPendingQuestionActions(),
         r.getFollowUpTestBy(),
-        instant(r.getQueuedAt()));
+        instant(r.getQueuedAt()),
+        Boolean.TRUE.equals(r.getSkipHolidays()));
   }
 }

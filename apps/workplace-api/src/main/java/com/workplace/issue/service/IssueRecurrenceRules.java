@@ -18,6 +18,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.function.Predicate;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
@@ -424,6 +425,32 @@ public class IssueRecurrenceRules {
         .nextOccurrenceAfter(rrule, masterStart, after.atOffset(ZoneOffset.UTC), Set.of())
         .map(OffsetDateTime::toInstant)
         .orElse(null);
+  }
+
+  /** 건너뛸 날의 회차를 지나치며 다음 회차를 찾을 때 되풀이하는 상한 — 규칙이 늘 건너뛰는 날만 내도 끝나게 한다(WP-3036). */
+  static final int SKIP_SEARCH_LIMIT = 400;
+
+  /**
+   * after 이후(after 제외)의 첫 회차 중 KST 날짜가 skip 이 아닌 것(WP-3036) — 기존 계산({@link #nextRunAfter(String,
+   * LocalTime, Instant)})으로 다음 회차를 찾고, 그 날짜가 건너뛸 날이면 그날 끝(다음 날 00:00 직전)부터 다시 찾는다. 그날 회차는 몇 번이든 모두
+   * 건너뛰고 다음 날로 미루지 않는다. {@value #SKIP_SEARCH_LIMIT}번을 되풀이해도 건너뛰지 않을 회차가 없으면 null.
+   */
+  public Instant nextRunAfter(
+      String rrule, LocalTime runTime, Instant after, Predicate<LocalDate> skip) {
+    Instant from = after;
+    for (int i = 0; i < SKIP_SEARCH_LIMIT; i++) {
+      Instant next = nextRunAfter(rrule, runTime, from);
+      if (next == null) return null;
+      LocalDate date = next.atZone(KST).toLocalDate();
+      if (!skip.test(date)) return next;
+      from = endOfDay(date);
+    }
+    return null;
+  }
+
+  /** 그 KST 날짜의 마지막 순간(다음 날 00:00 의 1나노초 전) — 그날 회차를 모두 지나친 다음 회차 계산의 기준이다. */
+  public static Instant endOfDay(LocalDate date) {
+    return date.plusDays(1).atStartOfDay(KST).toInstant().minusNanos(1);
   }
 
   private static InvalidIssueRecurrenceException invalid(String message) {

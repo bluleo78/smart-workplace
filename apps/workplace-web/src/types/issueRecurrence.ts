@@ -25,6 +25,8 @@ export interface IssueRecurrence extends IssueRecurrenceSummary {
   editable?: boolean;
   /** 「지금 실행」(WP-1313)의 결과를 기다리는 중인지 — 버튼을 「실행 중」으로 잠근다. 구버전 서버는 빠진다(=false). */
   testRunning?: boolean;
+  /** 공휴일·회사 휴무일 건너뛰기(WP-3036) — 전체 응답에만 있다(요약에는 없음). 구버전 서버는 빠진다(=false). */
+  skipHolidays?: boolean;
 }
 
 /** 실행 일정의 담당 AI 후보(WP-1314) — GET …/recurrence/agents. 남의 개인 비서는 오지 않는다. */
@@ -42,4 +44,6 @@ export interface PutIssueRecurrenceRequest {
   time: string;
   /** 담당 AI(WP-1314) — 없으면 서버가 정한다(개인 작업은 소유자의 AI 비서). */
   agentUserId?: number;
+  /** 공휴일·회사 휴무일 건너뛰기(WP-3036) — 한 번만·직접 실행은 서버가 false 로 저장한다. */
+  skipHolidays?: boolean;
 }

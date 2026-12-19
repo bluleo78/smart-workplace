@@ -6,8 +6,10 @@
 // WP-1413: 순서를 간격(칩 뒤 「시간마다」 한 줄) → 요일 → 「시간대 정하기」 스위치(기본 꺼짐 = 하루 종일) → (켰을 때만) 「[시작] ~ [끝]」 → 미리보기로 바꿨다.
 import { useId } from 'react';
 
+import { Checkbox } from '@/components/ui/checkbox';
 import { Input } from '@/components/ui/input';
 import { Switch } from '@/components/ui/switch';
+import { useSkipHolidayPreview } from '@/hooks/queries/useSkipHolidayPreview';
 import {
   CREATE_FREQS,
   EDITOR_FREQS,
@@ -15,6 +17,7 @@ import {
   hourlyPreviewText,
   monthDayMaySkip,
   otherMonthDaysOf,
+  supportsSkipHolidays,
   type TaskRecurrenceForm,
   type TaskRecurrenceFreq,
   WEEKDAY_CODES,
@@ -143,6 +146,10 @@ export function TaskRecurrenceScheduleFields({
   const layout = CHIP_LAYOUTS[variant];
   // 「시간대 정하기」 스위치와 이름표를 잇는 id(WP-1413).
   const windowSwitchId = useId();
+  // 「공휴일·회사 휴무일 건너뛰기」 체크(WP-3036)와 그 미리보기 한 줄 — 체크가 보이는 빈도에서만.
+  const skipId = useId();
+  const showSkip = supportsSkipHolidays(form.freq);
+  const skipPreview = useSkipHolidayPreview(form);
 
   return (
     <div className="space-y-3">
@@ -284,6 +291,30 @@ export function TaskRecurrenceScheduleFields({
           )}
           {/* 시각 칸이 따로 없으므로 시간 기준(만들기 창은 「다음 실행 …」 미리보기)을 여기에 보인다. */}
           <p className="text-xs text-muted-foreground">{timeHint ?? '한국 시간'}</p>
+        </div>
+      )}
+
+      {/* 공휴일·회사 휴무일 건너뛰기(WP-3036) — 매일·평일·매주·매월·몇 시간마다에서만. 줄바꿈되게 고정 폭·nowrap 을 쓰지 않는다. */}
+      {showSkip && (
+        <div className="space-y-1">
+          <div className="flex items-start gap-2">
+            <Checkbox
+              id={skipId}
+              checked={form.skipHolidays}
+              onCheckedChange={(v) => onChange({ skipHolidays: v === true })}
+              disabled={locked}
+              className="mt-0.5"
+              data-testid="task-recurrence-skip-holidays"
+            />
+            <label htmlFor={skipId} className="text-sm">
+              공휴일·회사 휴무일 건너뛰기
+            </label>
+          </div>
+          {form.skipHolidays && skipPreview.notice && (
+            <p className="text-xs text-muted-foreground" data-testid="task-recurrence-skip-notice">
+              {skipPreview.notice}
+            </p>
+          )}
         </div>
       )}
 

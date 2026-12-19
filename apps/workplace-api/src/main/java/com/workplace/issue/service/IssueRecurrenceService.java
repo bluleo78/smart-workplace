@@ -38,12 +38,15 @@ import com.workplace.user.dto.UserResponse;
 import com.workplace.user.repository.UserRepository;
 import java.time.Duration;
 import java.time.Instant;
+import java.time.LocalDate;
 import java.time.LocalTime;
+import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Comparator;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 import java.util.OptionalLong;
@@ -214,6 +217,11 @@ public class IssueRecurrenceService {
   /** 한 질문에 남기는 멈춘 쓰기 수 상한 — 모델이 같은 쓰기를 끝없이 시도해도 행이 커지지 않게. */
   static final int PAUSED_ACTIONS_MAX = 20;
 
+  /** 건너뜀 글의 「다음 실행」 표기(예: 2월 10일(수) 09:00) — KST 벽시계. */
+  private static final DateTimeFormatter SKIP_NEXT_FORMAT =
+      DateTimeFormatter.ofPattern("M월 d일(E) HH:mm", Locale.KOREAN)
+          .withZone(IssueRecurrenceRules.KST);
+
   /** 이슈 챗 글 한도 — 보고 글(ReportAgentWorkRequest.message)과 같다. 넘으면 자른다. */
   static final int CHAT_BODY_MAX = 4000;
 
@@ -221,6 +229,8 @@ public class IssueRecurrenceService {
 
   private final IssueRecurrenceRepository repository;
   private final IssueRecurrenceRules rules;
+  // WP-3036: 공휴일·회사 휴무일 건너뛰기 — 건너뛸 날 판정과 표시용 다음 실행 계산.
+  private final IssueRecurrenceSkipDays skipDays;
   private final IssueRepository issueRepository;
   private final IssueAssigneeRepository assigneeRepository;
   private final ProjectRepository projectRepository;
@@ -343,7 +353,13 @@ public class IssueRecurrenceService {
     if (agentChanged) cancelWork(issue.id(), old.agentUserId());
     // 행의 실행 AI 를 담당 교체보다 먼저 새 비서로 바꾼다 — 예전 비서를 담당에서 빼면 담당 해제가 「그 AI 가 돌리던 반복」을 거두는데(WP-1114),
     // 그때 행이 아직 예전 비서면 이 반복이 지워져 회차 수·지난 실행 시각을 잃는다.
-    repository.upsert(issue.id(), rrule, time, agentId, callerId, next, enrolled);
+    // WP-3036: 한 번만·직접 실행은 건너뛸 회차가 없어 켜도 false 로 저장한다(400 아님).
+    boolean skipHolidays =
+        req != null
+            && Boolean.TRUE.equals(req.skipHolidays())
+            && !IssueRecurrenceRules.isOnce(rrule)
+            && !IssueRecurrenceRules.isManual(rrule);
+    repository.upsert(issue.id(), rrule, time, agentId, callerId, next, enrolled, skipHolidays);
     // 예전 AI 가 돌리던 회차·이어 처리의 결과는 받지 않는다(늦게 와도 조용히 무시된다). 예전 AI 가 남긴 질문의 답으로 새 AI 를 깨우지도 않는다
     // (WP-1312).
     if (agentChanged) repository.clearPending(issue.id());
@@ -357,7 +373,12 @@ public class IssueRecurrenceService {
     boolean running =
         old != null && !agentChanged && (old.pendingRunId() != null || old.followUpRunId() != null);
     agentWorkService.startOrUpdateTracked(
-        issue.id(), agentId, TOOL, running ? runningPatch() : scheduledPatch(rrule, next));
+        issue.id(),
+        agentId,
+        TOOL,
+        running
+            ? runningPatch()
+            : scheduledPatch(rrule, skipHolidays ? skipDays.displayNext(rrule, time, next) : next));
     return toResponse(repository.find(issue.id()).orElseThrow(), callerId);
   }
 
@@ -653,11 +674,7 @@ public class IssueRecurrenceService {
     boolean once = IssueRecurrenceRules.isOnce(row.rrule());
     Instant next = once ? null : rules.nextRunAfter(row.rrule(), row.runTime(), now);
     if (next == null && !once) {
-      log.warn(
-          "[recurrence] 다음 회차 계산 불가 — 반복을 끈다. issueId={} rrule={}", row.issueId(), row.rrule());
-      repository.disable(row.issueId());
-      post(row.agentUserId(), project, issue, NO_NEXT_NOTICE);
-      block(issue, row.agentUserId(), NOTE_NO_NEXT);
+      disableNoNext(row, issue, project);
       return false;
     }
 
@@ -671,6 +688,21 @@ public class IssueRecurrenceService {
       return false;
     }
     long runAs = resolved.getAsLong();
+
+    // WP-3036: 건너뛰기를 켠 일정은 회차 자신의 날짜(KST, next_run_at)가 건너뛸 날이면 「지금」이 언제든 실행하지 않는다. 공휴일 표는 저장 뒤 바뀔
+    // 수
+    // 있어(새 임시공휴일) 저장할 때가 아니라 실행 직전에 다시 확인한다. 글은 회차 날짜가 오늘일 때만 남기고, 서버 정지·줄 대기로 날짜가 지난 늦은 회차는
+    // 글 없이 조용히 넘긴다(다음 회차 시각만 옮김). 화면의 다음 실행({@link IssueRecurrenceSkipDays#displayNext})도 같은 규칙이다.
+    // 대행 주인을 못 보는 일정은 위에서 먼저 거뒀으므로 건너뜀 글도 남기지 않는다.
+    // 「한 번만」·「직접 실행」은 저장할 때 skipHolidays 가 항상 false 로 강제되므로 여기서 따로 거르지 않는다.
+    if (row.skipHolidays()) {
+      LocalDate day = row.nextRunAt().atZone(IssueRecurrenceRules.KST).toLocalDate();
+      Optional<IssueRecurrenceSkipDays.SkipDay> skipDay = skipDays.findSafely(day);
+      if (skipDay.isPresent()) {
+        skipRun(row, issue, project, skipDay.get(), day, now);
+        return false;
+      }
+    }
 
     Instant runAt = row.nextRunAt();
     String runId = row.issueId() + "-" + runAt.getEpochSecond();
@@ -708,6 +740,55 @@ public class IssueRecurrenceService {
             // 정기 회차는 맡긴 사람 권한 그대로 도니 runByOwner 를 싣지 않는다.
             null));
     return true;
+  }
+
+  /**
+   * 건너뛸 날의 회차를 실행하지 않고 넘긴다(WP-3036) — 담당 AI 이름으로 이슈 챗에 건너뜀 글을 하나 남기고, 다음 회차 시각만 그날 끝 뒤의 원래 다음 회차로
+   * 옮긴다(회차 날짜가 오늘이 아닌 늦은 회차는 글 없이 옮기기만 한다). 회차 수·마지막 실행·연속 실패·결과 대기는 건드리지 않고 실행 이벤트도 내지 않는다. 몇
+   * 시간마다처럼 하루에 회차가 여럿이어도 다음 회차가 이튿날 이후라 그날 글은 하나다. AI 작업은 「다음 회차 대기」 그대로 두고 다음 회차 시각만 건너뛴 값으로
+   * 바꾼다(답을 기다리는 질문 메모는 덮지 않는다).
+   */
+  private void skipRun(
+      IssueRecurrenceRow row,
+      IssueRow issue,
+      ProjectRow project,
+      IssueRecurrenceSkipDays.SkipDay skipDay,
+      LocalDate day,
+      Instant now) {
+    // 서버가 한참 멈췄다 켜져도 밀린 날을 하루씩 밟지 않게 지금 이후로 본다(실행 회차와 같은 규칙).
+    Instant after = IssueRecurrenceRules.endOfDay(day);
+    if (now.isAfter(after)) after = now;
+    Instant next = rules.nextRunAfter(row.rrule(), row.runTime(), after);
+    if (next == null) {
+      disableNoNext(row, issue, project);
+      return;
+    }
+    Instant shown = skipDays.displayNext(row.rrule(), row.runTime(), next);
+    String head = skipDay.kind() == IssueRecurrenceSkipDays.Kind.HOLIDAY ? "공휴일 건너뜀" : "휴무일 건너뜀";
+    String text =
+        head
+            + "("
+            + skipDay.name()
+            + ")"
+            + (shown == null ? "" : " — 다음 실행 " + SKIP_NEXT_FORMAT.format(shown));
+    log.info("[recurrence] 건너뛸 날 — 회차를 건너뛴다. issueId={} day={}", row.issueId(), day);
+    // 글은 회차 날짜가 오늘(KST)일 때만 남긴다 — 늦게 잡힌 회차는 조용히 넘긴다.
+    if (day.equals(now.atZone(IssueRecurrenceRules.KST).toLocalDate())) {
+      post(row.agentUserId(), project, issue, text);
+    }
+    repository.markSkipped(row.issueId(), next);
+    if (row.pendingQuestionMessageId() == null) {
+      agentWorkService.startOrUpdateTracked(
+          issue.id(), row.agentUserId(), TOOL, scheduledPatch(row.rrule(), shown));
+    }
+  }
+
+  /** 다음 회차를 더는 계산할 수 없을 때(runOne·skipRun 공통) 반복을 끄고 안내 글과 「차단됨」 기록을 남긴다. */
+  private void disableNoNext(IssueRecurrenceRow row, IssueRow issue, ProjectRow project) {
+    log.warn("[recurrence] 다음 회차 계산 불가 — 반복을 끈다. issueId={} rrule={}", row.issueId(), row.rrule());
+    repository.disable(row.issueId());
+    post(row.agentUserId(), project, issue, NO_NEXT_NOTICE);
+    block(issue, row.agentUserId(), NOTE_NO_NEXT);
   }
 
   /**
@@ -913,7 +994,7 @@ public class IssueRecurrenceService {
           TOOL,
           row.followUpRunId() != null
               ? followUpPatch()
-              : scheduledPatch(row.rrule(), row.nextRunAt()));
+              : scheduledPatch(row.rrule(), skipDays.displayNext(row)));
     }
     return failures;
   }
@@ -989,7 +1070,9 @@ public class IssueRecurrenceService {
         row.issueId(),
         row.agentUserId(),
         TOOL,
-        row.pendingRunId() != null ? runningPatch() : scheduledPatch(row.rrule(), row.nextRunAt()));
+        row.pendingRunId() != null
+            ? runningPatch()
+            : scheduledPatch(row.rrule(), skipDays.displayNext(row)));
   }
 
   /**
@@ -1265,13 +1348,15 @@ public class IssueRecurrenceService {
         r.rrule(),
         IssueRecurrenceRules.formatTime(r.runTime()),
         r.enabled(),
-        r.nextRunAt(),
+        // WP-3036: 건너뛰기를 켠 일정은 건너뛸 날을 뺀 실제 다음 실행을 보인다.
+        skipDays.displayNext(r),
         r.consecutiveFailures(),
         r.lastRunAt(),
         r.agentUserId(),
         agentName,
         !othersAssistant(r.agentUserId(), callerId),
-        r.testRunId() != null);
+        r.testRunId() != null,
+        r.skipHolidays());
   }
 
   // ───────────────────────────── 담당 AI(WP-1314) ─────────────────────────────

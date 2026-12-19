@@ -62,6 +62,8 @@ export interface TaskRecurrenceForm {
   untilTime: string;
   hourlyDays: WeekdayCode[];
   hourlyWindow: boolean;
+  /** 공휴일·회사 휴무일 건너뛰기(WP-3036) — 매일·평일·매주·매월·몇 시간마다에서만 뜻이 있다(저장 때 그 밖의 빈도는 false). */
+  skipHolidays: boolean;
 }
 
 /**
@@ -79,6 +81,7 @@ export const DEFAULT_TASK_RECURRENCE_FORM: TaskRecurrenceForm = {
   untilTime: '18:00',
   hourlyDays: ['MO', 'TU', 'WE', 'TH', 'FR'],
   hourlyWindow: false,
+  skipHolidays: false,
 };
 
 /** 「하루 종일」(시간대 꺼짐, WP-1413)의 저장 모양 — 시작 00:00, 끝 23:59. 서버를 바꾸지 않고 이 조합을 꺼짐으로 읽는다. */
@@ -124,6 +127,19 @@ function kstInstant(date: string, time: string): number {
   const [y, m, d] = date.split('-').map(Number);
   // 한국 시간은 UTC+9 — 분은 Date.UTC 가 시·분으로 넘겨 받는다.
   return Date.UTC(y, m - 1, d, -9, toMinutes(time));
+}
+
+/** 「공휴일·회사 휴무일 건너뛰기」(WP-3036)가 뜻 있는 빈도 — 한 번만·직접 실행·안 함에서는 체크를 보이지 않고 늘 false 로 저장한다. */
+export const SKIP_HOLIDAY_FREQS: readonly TaskRecurrenceFreq[] = ['DAILY', 'WEEKDAYS', 'WEEKLY', 'MONTHLY', 'HOURLY'];
+
+/** 이 빈도에서 건너뛰기 체크를 보이는가. */
+export function supportsSkipHolidays(freq: TaskRecurrenceFreq): boolean {
+  return SKIP_HOLIDAY_FREQS.includes(freq);
+}
+
+/** 저장 요청에 실을 건너뛰기 값 — 체크가 안 보이는 빈도는 켜 둔 값이 남아 있어도 false. */
+export function skipHolidaysPayload(form: TaskRecurrenceForm): boolean {
+  return supportsSkipHolidays(form.freq) && form.skipHolidays;
 }
 
 /** 한국 시간 연·월·일 → 'yyyy-MM-dd'. */
@@ -416,32 +432,46 @@ export function isOnceRule(rrule: string | null | undefined): boolean {
   return !!rrule && tokenizeRRule(rrule).map.get('FREQ') === 'ONCE';
 }
 
+/** 이 일정이 그 요일(code)·일(dayOfMonth)에 도는 날인가 — 다음 실행 계산과 건너뜀 안내가 같은 빈도별 판정을 쓴다. */
+function runsOnDay(form: TaskRecurrenceForm, code: WeekdayCode, dayOfMonth: number): boolean {
+  switch (form.freq) {
+    case 'DAILY':
+      return true;
+    case 'WEEKDAYS':
+      return WEEKDAYS_ONLY.includes(code);
+    case 'WEEKLY':
+      return form.byDay.includes(code);
+    case 'HOURLY':
+      return form.hourlyDays.includes(code);
+    case 'MONTHLY':
+      return [form.monthDay, ...form.otherMonthDays].includes(dayOfMonth);
+    default:
+      return false;
+  }
+}
+
 /**
  * 편집 중인 폼의 다음 실행 시각(WP-1315, 만들기 창의 「다음 실행 …」 미리보기) — 서버의 다음 회차 계산과 같은 규칙(한국 시간, now 뒤의 첫 회차).
  * 한 번만은 저장된 날짜가 아직 오지 않았으면 그날, 아니면 그 시각의 다음 때. 매월 29~31일은 그 날짜가 없는 달을 건너뛴다. 안 함·검사 실패면 null.
  */
-export function previewNextRun(form: TaskRecurrenceForm, now: Date = new Date()): Date | null {
+export function previewNextRun(form: TaskRecurrenceForm, now: Date = new Date(), skipDates?: ReadonlySet<string>): Date | null {
   // 직접 실행(WP-2291)은 다음 실행이 없다.
   if (form.freq === 'NONE' || form.freq === 'MANUAL' || validateTaskRecurrence(form)) return null;
   if (form.freq === 'ONCE') {
     const date = pendingOnceDate(form, now) ?? onceDateFor(form.time, now);
     return date ? new Date(kstInstant(date, form.time)) : null;
   }
-  const days = form.freq === 'WEEKDAYS' ? WEEKDAYS_ONLY : form.freq === 'HOURLY' ? form.hourlyDays : form.byDay;
   // 몇 시간마다(WP-1373)는 하루에 여러 회차 — 그날의 실행 시각 목록을 차례로 본다. 다른 빈도는 하루 한 번(time).
   const dayTimes = form.freq === 'HOURLY' ? hourlyRunTimes(form) : [form.time];
-  const monthDayList = [form.monthDay, ...form.otherMonthDays];
   const t = kstParts(now);
   // 오늘부터 하루씩 — 매월 31일도 두 달 안에 오므로 400일이면 넉넉하다.
   for (let i = 0; i < 400; i++) {
     const day = new Date(Date.UTC(t.y, t.m - 1, t.d + i));
     const date = ymd(day.getUTCFullYear(), day.getUTCMonth() + 1, day.getUTCDate());
     const code = WEEKDAY_CODES[(day.getUTCDay() + 6) % 7];
-    const hit =
-      form.freq === 'DAILY' ||
-      ((form.freq === 'WEEKLY' || form.freq === 'WEEKDAYS' || form.freq === 'HOURLY') && days.includes(code)) ||
-      (form.freq === 'MONTHLY' && monthDayList.includes(day.getUTCDate()));
-    if (!hit) continue;
+    if (!runsOnDay(form, code, day.getUTCDate())) continue;
+    // 건너뛸 날(공휴일·휴무일, WP-3036)은 회차가 없는 날로 본다 — 서버가 그날 회차를 모두 건너뛰는 것과 같다.
+    if (skipDates?.has(date)) continue;
     // 그날 회차 중 now 뒤의 첫 것 — 찾으면 바로 끝낸다.
     for (const hhmm of dayTimes) {
       const at = kstInstant(date, hhmm);
@@ -449,6 +479,71 @@ export function previewNextRun(form: TaskRecurrenceForm, now: Date = new Date())
     }
   }
   return null;
+}
+
+/** 건너뛸 날 한 건 — 공휴일 조회 응답의 날짜(yyyy-MM-dd)와 이름. */
+export interface SkippedDay {
+  date: string;
+  name: string;
+}
+
+/** 건너뜀 미리보기 범위 — 다음 실행부터 며칠을 보는가(WP-3036). */
+export const SKIP_PREVIEW_DAYS = 14;
+
+/**
+ * 건너뜀 미리보기가 조회할 날짜 범위(WP-3036) — 건너뛰기를 무시한 다음 실행 날짜부터 14일(양끝 포함, 한국 시간 yyyy-MM-dd).
+ * 건너뛰기가 뜻 없는 빈도이거나 다음 실행이 없으면 null.
+ */
+export function skipPreviewRange(form: TaskRecurrenceForm, now: Date = new Date()): { from: string; to: string } | null {
+  if (!supportsSkipHolidays(form.freq)) return null;
+  return skipPreviewRangeFrom(previewNextRun(form, now));
+}
+
+/** 건너뛰기를 무시한 다음 실행(start)부터의 건너뜀 미리보기 범위 — 다음 실행을 이미 구했을 때 다시 계산하지 않고 쓴다. 다음 실행이 없으면 null. */
+export function skipPreviewRangeFrom(start: Date | null): { from: string; to: string } | null {
+  if (!start) return null;
+  const t = kstParts(start);
+  const end = new Date(Date.UTC(t.y, t.m - 1, t.d + SKIP_PREVIEW_DAYS));
+  return { from: ymd(t.y, t.m, t.d), to: ymd(end.getUTCFullYear(), end.getUTCMonth() + 1, end.getUTCDate()) };
+}
+
+/** 이 일정이 그 날짜(yyyy-MM-dd)에 도는 날인가 — 공휴일이어도 일정이 안 도는 날(예: 월요일 매주 일정의 화요일)은 건너뜀 안내에서 뺀다. */
+function runsOnDate(form: TaskRecurrenceForm, date: string): boolean {
+  const [y, m, d] = date.split('-').map(Number);
+  const day = new Date(Date.UTC(y, m - 1, d));
+  return runsOnDay(form, WEEKDAY_CODES[(day.getUTCDay() + 6) % 7], d);
+}
+
+/** 공휴일 목록 중 이 일정이 실제로 도는 날과 겹치는 것만 — 건너뜀 안내·미리보기 다음 실행이 같이 쓴다. */
+export function skippedDaysOf(form: TaskRecurrenceForm, holidays: readonly SkippedDay[]): SkippedDay[] {
+  return holidays.filter((h) => runsOnDate(form, h.date));
+}
+
+/** 공휴일 표시 이름 — 끝의 괄호 한 덩이를 뗀다(「대체공휴일(설날)」 → 「대체공휴일」). 괄호만 있는 이름은 그대로. */
+function holidayDisplayName(name: string): string {
+  const stripped = name.replace(/\s*\([^()]*\)$/, '');
+  return stripped.trim() === '' ? name : stripped;
+}
+
+/**
+ * 건너뜀 안내 한 줄(WP-3036) — 「2월 8·9일은 공휴일(설날·대체공휴일)이라 건너뜁니다」. 같은 달의 날은 「·」로 잇고 달이 다르면 「, 」로 나눈다.
+ * 이름은 날짜 순서대로 겹침 없이 「·」로 잇는다. 건너뛸 날이 없으면 null.
+ */
+export function skippedDaysNotice(days: readonly SkippedDay[]): string | null {
+  if (days.length === 0) return null;
+  const sorted = [...days].sort((a, b) => a.date.localeCompare(b.date));
+  // 달별 날짜 모음(날짜 순서 유지) — 같은 날 공휴일이 여럿이어도 그날은 한 번만 센다.
+  const byMonth = new Map<number, number[]>();
+  for (const { date } of sorted) {
+    const [, m, d] = date.split('-').map(Number);
+    const list = byMonth.get(m) ?? [];
+    if (!list.includes(d)) list.push(d);
+    byMonth.set(m, list);
+  }
+  const dates = [...byMonth].map(([m, ds]) => `${m}월 ${ds.join('·')}일`).join(', ');
+  // 「대체공휴일(설날)」처럼 끝의 괄호 한 덩이는 안내에서 뗀다(서버 건너뜀 글과 같은 표기) — 뗀 뒤 같은 이름은 한 번만 쓴다.
+  const names = [...new Set(sorted.map((s) => holidayDisplayName(s.name)))].join('·');
+  return `${dates}은 공휴일(${names})이라 건너뜁니다`;
 }
 
 /** 다음 실행 문구 — 「다음 실행 10/29(목) 08:30」(한국 시간). 시각이 없거나 읽을 수 없으면 null. */

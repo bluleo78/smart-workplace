@@ -421,6 +421,22 @@ public class IssueRecurrenceRecord extends UpdatableRecordImpl<IssueRecurrenceRe
         return (OffsetDateTime) get(27);
     }
 
+    /**
+     * Setter for <code>public.issue_recurrence.skip_holidays</code>. 공휴일·회사 휴무일
+     * 건너뛰기 — 참이면 그날 회차를 모두 건너뛰고 다음 날 이후 회차로 넘긴다. 한 번만·직접 실행은 늘 false
+     */
+    public void setSkipHolidays(Boolean value) {
+        set(28, value);
+    }
+
+    /**
+     * Getter for <code>public.issue_recurrence.skip_holidays</code>. 공휴일·회사 휴무일
+     * 건너뛰기 — 참이면 그날 회차를 모두 건너뛰고 다음 날 이후 회차로 넘긴다. 한 번만·직접 실행은 늘 false
+     */
+    public Boolean getSkipHolidays() {
+        return (Boolean) get(28);
+    }
+
     // -------------------------------------------------------------------------
     // Primary key information
     // -------------------------------------------------------------------------
@@ -444,7 +460,7 @@ public class IssueRecurrenceRecord extends UpdatableRecordImpl<IssueRecurrenceRe
     /**
      * Create a detached, initialised IssueRecurrenceRecord
      */
-    public IssueRecurrenceRecord(Long issueId, Long tenantId, String rrule, LocalTime runTime, Long agentUserId, Long createdBy, Boolean enabled, OffsetDateTime nextRunAt, Integer consecutiveFailures, Integer runCount, String pendingRunId, Boolean deleted, OffsetDateTime lastRunAt, OffsetDateTime createdAt, OffsetDateTime updatedAt, Boolean assistantEnrolled, Long pendingQuestionMessageId, String pendingQuestionText, OffsetDateTime pendingQuestionAskedAt, String followUpRunId, OffsetDateTime followUpDispatchedAt, String testRunId, OffsetDateTime testRunDispatchedAt, Long testRunRequestedBy, Long pendingQuestionAnswerer, String pendingQuestionActions, Long followUpTestBy, OffsetDateTime queuedAt) {
+    public IssueRecurrenceRecord(Long issueId, Long tenantId, String rrule, LocalTime runTime, Long agentUserId, Long createdBy, Boolean enabled, OffsetDateTime nextRunAt, Integer consecutiveFailures, Integer runCount, String pendingRunId, Boolean deleted, OffsetDateTime lastRunAt, OffsetDateTime createdAt, OffsetDateTime updatedAt, Boolean assistantEnrolled, Long pendingQuestionMessageId, String pendingQuestionText, OffsetDateTime pendingQuestionAskedAt, String followUpRunId, OffsetDateTime followUpDispatchedAt, String testRunId, OffsetDateTime testRunDispatchedAt, Long testRunRequestedBy, Long pendingQuestionAnswerer, String pendingQuestionActions, Long followUpTestBy, OffsetDateTime queuedAt, Boolean skipHolidays) {
         super(IssueRecurrence.ISSUE_RECURRENCE);
 
         setIssueId(issueId);
@@ -475,6 +491,7 @@ public class IssueRecurrenceRecord extends UpdatableRecordImpl<IssueRecurrenceRe
         setPendingQuestionActions(pendingQuestionActions);
         setFollowUpTestBy(followUpTestBy);
         setQueuedAt(queuedAt);
+        setSkipHolidays(skipHolidays);
         resetTouchedOnNotNull();
     }
 }

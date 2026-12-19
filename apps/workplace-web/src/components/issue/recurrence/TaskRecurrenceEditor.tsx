@@ -28,6 +28,7 @@ import {
   nextRunText,
   parseTaskRRule,
   recurrencePausedText,
+  skipHolidaysPayload,
   type TaskRecurrenceForm,
   taskRunTime,
   validateTaskRecurrence,
@@ -72,7 +73,10 @@ export function TaskRecurrenceEditor({
   /** 저장·끄기 성공 또는 취소 뒤 부른다(팝오버·시트 닫기). */
   onDone: () => void;
 }) {
-  const [form, setForm] = useState<TaskRecurrenceForm>(() => parseTaskRRule(recurrence?.rrule, recurrence?.time));
+  const [form, setForm] = useState<TaskRecurrenceForm>(() => ({
+    ...parseTaskRRule(recurrence?.rrule, recurrence?.time),
+    skipHolidays: recurrence?.skipHolidays === true,
+  }));
   // 남의 개인 비서 일정은 주인만 바꾼다 — 읽기 전용으로 보이고 후보도 받지 않는다(구버전 서버는 editable 이 없어 고칠 수 있음).
   const editable = recurrence?.editable !== false;
   const agents = useIssueRecurrenceAgents(projectKey, number, editable);
@@ -117,7 +121,10 @@ export function TaskRecurrenceEditor({
       return;
     }
     // 시간대를 정하지 않은 몇 시간마다는 00:00 으로 보낸다(WP-1413 — 끝 23:59 와 함께 하루 종일).
-    save.mutate({ rrule, time: taskRunTime(form), agentUserId: agentId ?? undefined }, { onSuccess: onDone });
+    save.mutate(
+      { rrule, time: taskRunTime(form), agentUserId: agentId ?? undefined, skipHolidays: skipHolidaysPayload(form) },
+      { onSuccess: onDone },
+    );
   };
 
   return (

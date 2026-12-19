@@ -12,6 +12,8 @@ Smart Workplace 의 **모듈러 모놀리스 백엔드**. identity(인증·권�
 
 예외(WP-2991): `drive.m365` 는 캘린더와 같이 M365 토큰·계정 처리를 재사용하려고 `mail`(`SharePointTokenService`·`GraphApiClient`·`EmailAccountRepository.GraphAccountRef`·mail 예외)을 직접 import 한다 — import 를 더 늘리지 않는다. 자격증명 복호화 실패(`errors.code`)는 `MailExceptionHandler` 의 `@RestControllerAdvice` 범위를 `drive.m365` 까지 넓혀 메일과 같은 응답으로 나간다(별도 처리기·import 없음).
 
+예외(WP-3036): `issue` 는 반복 일정 계산·공휴일 건너뛰기를 위해 `calendar.service` 의 `RecurrenceExpander`(기존)·`HolidayService`(읽기 전용)를 직접 import 한다 — 공휴일 표·반복 전개를 두 벌로 두지 않으려는 것이다. import 를 더 늘리지 않는다.
+
 ## Commands
 
 ```bash

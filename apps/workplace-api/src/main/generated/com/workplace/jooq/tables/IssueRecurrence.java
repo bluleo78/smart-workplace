@@ -207,6 +207,12 @@ public class IssueRecurrence extends TableImpl<IssueRecurrenceRecord> {
      */
     public final TableField<IssueRecurrenceRecord, OffsetDateTime> QUEUED_AT = createField(DSL.name("queued_at"), SQLDataType.TIMESTAMPWITHTIMEZONE(6), this, "같은 AI 의 앞 회차가 끝나기를 기다리기 시작한 시각(WP-1407). 보내거나 끄면 비운다");
 
+    /**
+     * The column <code>public.issue_recurrence.skip_holidays</code>. 공휴일·회사 휴무일
+     * 건너뛰기 — 참이면 그날 회차를 모두 건너뛰고 다음 날 이후 회차로 넘긴다. 한 번만·직접 실행은 늘 false
+     */
+    public final TableField<IssueRecurrenceRecord, Boolean> SKIP_HOLIDAYS = createField(DSL.name("skip_holidays"), SQLDataType.BOOLEAN.nullable(false).defaultValue(DSL.field(DSL.raw("false"), SQLDataType.BOOLEAN)), this, "공휴일·회사 휴무일 건너뛰기 — 참이면 그날 회차를 모두 건너뛰고 다음 날 이후 회차로 넘긴다. 한 번만·직접 실행은 늘 false");
+
     private IssueRecurrence(Name alias, Table<IssueRecurrenceRecord> aliased) {
         this(alias, aliased, (Field<?>[]) null, null);
     }
