@@ -826,6 +826,29 @@ describe('마지막 보고 칸 미시작·오프라인(WP-3006)', () => {
     })
   })
 
+  // reportLine 이 시각을 주는 행(멈춘 워크플로우 실행) 이어도 담당 AI 가 오프라인이면 시각이 아니라 「AI 오프라인」 — 표·모바일 같은 규칙.
+  test.each(['데스크톱 표', '모바일 목록'])('%s — 멈춘 실행 행이어도 담당 AI 오프라인이면 시각 대신 「AI 오프라인」', (name) => {
+    const issue = createIssue({
+      id: 810, number: 31, projectKey: 'WP', assignees: [bot],
+      workflowSuspended: { nodeKey: 'n1', nodeName: '검토', suspendReason: null, suspendedAt: minutesAgo(30) },
+      agentWork: [createAgentWork({ worker: bot, state: 'WORKING', workerOffline: true, workerOfflineSince: minutesAgo(185) })],
+    })
+    render(<MemoryRouter>{name === '데스크톱 표' ? <AiTasksTable items={[issue]} /> : <AiTasksMobileList items={[issue]} />}</MemoryRouter>)
+    expect(last()).toHaveTextContent(/^AI 오프라인$/)
+    expect(last()).toHaveClass('text-destructive')
+    expect(screen.queryByText('30분 전')).toBeNull()
+  })
+
+  test('표·모바일 — 멈춘 실행 행의 담당 AI 가 온라인이면 멈춘 시각만 보인다', () => {
+    const issue = createIssue({
+      id: 810, number: 31, projectKey: 'WP', assignees: [bot],
+      workflowSuspended: { nodeKey: 'n1', nodeName: '검토', suspendReason: null, suspendedAt: minutesAgo(30) },
+      agentWork: [createAgentWork({ worker: bot, state: 'WORKING' })],
+    })
+    render(<MemoryRouter><AiTasksTable items={[issue]} /></MemoryRouter>)
+    expect(last()).toHaveTextContent(/^30분 전$/)
+  })
+
   test('표 — 미시작이 아닌 작업 예정 행은 마지막 보고 칸에 「—」', () => {
     render(<MemoryRouter><AiTasksTable items={[rowOf({ state: 'SUBMITTED', tool: null, updatedAt: minutesAgo(60), unreported: false })]} /></MemoryRouter>)
     expect(screen.queryByTestId('ai-row-810-last')).toBeNull()

@@ -232,8 +232,8 @@ class AgentRuntimeAdminViewApiTest extends IntegrationTestBase {
   }
 
   /**
-   * 요약 응답은 AI 의 마지막 진행 보고 시각(agentLastReportAt, WP-3006)을 싣는다 — 끝나지 않은 행 중 작업 예정이 아닌 행의 updated_at
-   * 이고, 그런 행이 없으면 null 이다.
+   * 요약 응답은 AI 의 마지막 진행 보고 시각(agentLastReportAt, WP-3006)을 싣는다 — 열린 이슈의 끝나지 않은 행 중 AI 가 일하는
+   * 상태(WORKING·BLOCKED· WAITING·SCHEDULED)인 행의 updated_at 이고, 그런 행이 없으면 null 이다.
    */
   @Test
   void summaries_carryAgentLastReportAt() throws Exception {

@@ -1,6 +1,7 @@
 package com.workplace.issue.service;
 
 import static com.workplace.jooq.Tables.AGENT_WORK;
+import static com.workplace.jooq.Tables.ISSUE;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import com.workplace.global.ai.AgentLastReports;
@@ -109,9 +110,45 @@ class AgentLastReportsTest extends IntegrationTestBase {
   void lastReportAt_takesMaxAcrossOpenRows() {
     row(issueA, "WORKING", ago(5, 0), null, null);
     Instant newer = ago(2, 0);
-    row(issueB, "REVIEW", newer, null, null);
+    row(issueB, "BLOCKED", newer, null, null);
 
     assertThat(lastReports.lastReportAt(List.of(agentId))).containsEntry(agentId, newer);
+  }
+
+  /** 사람 차례(REVIEW·INPUT_REQUIRED·AUTH_REQUIRED·PAUSED)로 멈춘 행만 있으면 AI 의 보고로 치지 않아 키가 없다. */
+  @Test
+  void lastReportAt_humanWaitingOnly_hasNoKey() {
+    row(issueA, "REVIEW", ago(0, 1), null, null);
+    row(issueB, "INPUT_REQUIRED", ago(0, 1), null, null);
+
+    assertThat(lastReports.lastReportAt(List.of(agentId))).doesNotContainKey(agentId);
+  }
+
+  /** AI 가 일하는 상태(WORKING·BLOCKED·WAITING·SCHEDULED)는 각각 보고로 센다. */
+  @Test
+  void lastReportAt_countsAgentWorkingStates() {
+    for (String state : List.of("WORKING", "BLOCKED", "WAITING", "SCHEDULED")) {
+      dsl.deleteFrom(AGENT_WORK).where(AGENT_WORK.WORKER_ID.eq(agentId)).execute();
+      Instant at = ago(3, 0);
+      row(issueA, state, at, null, null);
+
+      assertThat(lastReports.lastReportAt(List.of(agentId))).containsEntry(agentId, at);
+    }
+  }
+
+  /** 종료(DONE) 이슈에 남은 진행 중 행은 작업이 아니라 세지 않는다 — 열린 이슈의 행만 센다. */
+  @Test
+  void lastReportAt_ignoresRowsOnClosedIssues() {
+    Instant open = ago(6, 0);
+    row(issueA, "WORKING", open, null, null);
+    row(issueB, "WORKING", ago(0, 1), null, null);
+    dsl.update(ISSUE)
+        .set(ISSUE.STATUS, "DONE")
+        .set(ISSUE.STATUS_ID, TestFixtures.defaultStatusId(ISSUE.PROJECT_ID, "DONE"))
+        .where(ISSUE.ID.eq(issueB))
+        .execute();
+
+    assertThat(lastReports.lastReportAt(List.of(agentId))).containsEntry(agentId, open);
   }
 
   /** 빈 id 목록은 빈 맵 — 쿼리를 내지 않는다. */

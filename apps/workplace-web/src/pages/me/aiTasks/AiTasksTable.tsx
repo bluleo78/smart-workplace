@@ -113,6 +113,8 @@ function AiCells({ it, tid }: { it: IssueResponse | null; tid: string }) {
   const lastAt = familyReportAt(it, ownAt)
   // 마지막 보고 칸에 보일 작업(가족 기준) — 보일 것이 없으면(작업 예정이 미시작 아님) 「—」(WP-3006).
   const lastWork = w ? familyLastReport(it, w) : null
+  // 마지막 보고 칸의 갈래 — 한 번만 판정해 아래 삼항이 같은 값을 다시 계산하지 않게 한다.
+  const lastKind = lastWork ? lastReportKind(lastWork) : 'none'
   const markerCls = note ? MARKER_WITH_NOTE_CLASS : MARKER_CLASS
   // 최근 보고 칸에 표식(다음 회차 대기의 예정 라벨·반복 표식)이 있는가 — 있으면 보고 글 없는 「—」를 그리지 않는다.
   const hasMarker = w?.state === 'SCHEDULED' || !!it.recurrence
@@ -173,11 +175,14 @@ function AiCells({ it, tid }: { it: IssueResponse | null; tid: string }) {
           {/* 시각 글이 칸보다 길어도(예: 긴 라벨) 말줄임으로 자르고, ⋯ 메뉴 밑으로 밀려들지 않게 한다(WP-2997). 전체 글은 각 요소 title.
               감싸개는 flex + min-w-0 — 무소식 갈래(⚠ + 시각)는 inline-flex 라 블록 truncate 로는 말줄임이 그려지지 않아, 각 요소가 제 안에서 자른다(AgentLastReport 는 스스로 자른다). */}
           <div className="flex min-w-0" data-testid={`${tid}-last-wrap`}>
-            {lastAt ? (
+            {/* 담당 AI 오프라인(WP-3006)은 멈춘 실행·사람 차례의 시각(lastAt)보다 먼저 — 시각만 보이면 연결이 끊긴 AI 가 가려진다. */}
+            {lastWork && lastKind === 'offline' ? (
+              <AgentLastReport w={lastWork} data-testid={`${tid}-last`} />
+            ) : lastAt ? (
               <span className="truncate text-xs text-muted-foreground" title={`마지막 보고 ${relTime(lastAt)}`} data-testid={`${tid}-last`}>
                 {relTime(lastAt)}
               </span>
-            ) : lastWork && lastReportKind(lastWork) !== 'none' ? <AgentLastReport w={lastWork} data-testid={`${tid}-last`} /> : DASH}
+            ) : lastWork && lastKind !== 'none' ? <AgentLastReport w={lastWork} data-testid={`${tid}-last`} /> : DASH}
           </div>
           <AgentWorkRowMenu issue={it} testId={tid} />
         </div>
