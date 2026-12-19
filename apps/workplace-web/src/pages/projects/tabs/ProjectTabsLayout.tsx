@@ -14,6 +14,7 @@ import { useAuth } from '@/hooks/useAuth'
 import { useDocumentTitle } from '@/hooks/useDocumentTitle'
 import { useIsMobile } from '@/hooks/useIsMobile'
 import { apiErrorStatus } from '@/lib/api-error'
+import { showsLoadError } from '@/lib/queryFailure'
 import { pruneWorkflowDraftSessions, workflowDraftStorageKey } from '@/lib/workflowDraftSessions'
 import { useProjectWorkflows } from '@/lib/workflows'
 
@@ -134,8 +135,10 @@ export function ProjectTabsLayout() {
     [project.data],
   )
 
-  if (project.isLoading) return tabFallback
-  if (project.error || !context) return <ProjectUnavailableState />
+  // 조회 실패 안내는 isLoading 보다 먼저 — 다시 시도로 다시 부르는 동안(pending)에도 안내를 지켜 「로딩 중…」으로 바뀌지 않게 한다(WP-3049).
+  if (showsLoadError(project)) return <ProjectUnavailableState query={project} projectKey={key} />
+  // 실패 기록 없이 데이터도 없으면(오프라인으로 멈춘 첫 조회 등) 어느 안내로도 단정하지 않고 로딩으로 둔다(WP-3049).
+  if (project.isLoading || !context) return tabFallback
 
   // 조회 결과가 비어 있을 때만 숨긴 탭의 주소를 돌려보낸다. 조회에 실패하면 본문에서 다시 불러올 수 있다.
   if (workflowRoute && workflowVisible === false && workflows.data != null) return <Navigate replace to={projectTabPath(key, 'issues')} />

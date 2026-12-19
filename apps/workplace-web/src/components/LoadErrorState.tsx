@@ -16,6 +16,7 @@
 import { AlertTriangle, RefreshCw } from 'lucide-react'
 import { type ReactNode, useLayoutEffect, useRef } from 'react'
 
+import { useRegisterMobileResourceErrorHeading } from '@/components/mobile/MobileResourceErrorHeadingContext'
 import { Button } from '@/components/ui/button'
 import { koreanServerMessage } from '@/lib/api-error'
 import { cn } from '@/lib/utils'
@@ -59,6 +60,7 @@ export function LoadErrorState({
   retryClassName,
   focusAfterRetry,
   testId,
+  titleAs: Title = 'p',
 }: {
   /** 「…을(를) 불러오지 못했습니다」 — 무엇이 실패했는지 화면 말로. */
   title: string
@@ -88,7 +90,14 @@ export function LoadErrorState({
    */
   focusAfterRetry?: () => HTMLElement | null
   testId: string
+  /**
+   * block 제목 태그 — 기본 p. 화면에 다른 제목이 없는 전체 화면 실패 안내(프로젝트 불러오기 실패 등)는 'h1' 로 대표 제목을 준다(WP-3049).
+   * ResourceErrorState 와 같이 모바일 머리띠의 h1 중복을 막도록 등록한다. block 에서만 적용된다.
+   */
+  titleAs?: 'p' | 'h1'
 } & RetryProps) {
+  // h1 제목을 쓰는 block 만 모바일 머리띠에 알린다 — 훅은 조건 없이 부른다(WP-3049)
+  useRegisterMobileResourceErrorHeading(variant === 'block' && Title === 'h1')
   const onRetry = queries ? () => queries.forEach((q) => void q.refetch()) : onRetryProp
   const retrying = queries ? queries.some((q) => q.isFetching) : retryingProp
   // 서버 사유 — 서버가 쓴 한국어 안내만(error 가 없거나 한글 없는 문구면 없음 → 기본 설명)
@@ -338,7 +347,7 @@ export function LoadErrorState({
     >
       <AlertTriangle className="h-10 w-10 text-destructive" aria-hidden="true" />
       <div className="space-y-1">
-        <p className="text-sm font-medium">{title}</p>
+        <Title className="text-sm font-medium">{title}</Title>
         <p className="text-xs text-muted-foreground">{serverMessage ?? description}</p>
       </div>
       {action}

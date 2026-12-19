@@ -24,6 +24,14 @@ describe('LoadErrorState', () => {
     expect(onRetry).not.toHaveBeenCalled()
   })
 
+  // 전체 화면 실패 안내는 대표 제목(h1)이 필요하다 — 기본은 p(WP-3049)
+  it('titleAs=h1 이면 block 제목이 h1 이고 기본은 제목 태그가 아니다', () => {
+    const { rerender } = render(<LoadErrorState title="t" onRetry={() => {}} testId="x" />)
+    expect(screen.queryByRole('heading', { level: 1 })).toBeNull()
+    rerender(<LoadErrorState title="t" titleAs="h1" onRetry={() => {}} testId="x" />)
+    expect(screen.getByRole('heading', { level: 1, name: 't' })).toBeInTheDocument()
+  })
+
   it('보조 설명은 block 에만 보인다', () => {
     const { rerender } = render(<LoadErrorState title="t" description="잠시 뒤 다시" onRetry={() => {}} testId="x" />)
     expect(screen.getByText('잠시 뒤 다시')).toBeInTheDocument()
