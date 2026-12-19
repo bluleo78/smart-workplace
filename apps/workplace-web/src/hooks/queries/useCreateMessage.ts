@@ -1,9 +1,11 @@
 // 메시지 작성 mutation + optimistic UI. 임시 id 는 음수. onSuccess 시 서버 id 로 치환(임시 행이 사라졌으면 삽입) + id dedup
 // (SSE self-echo 가 같은 id 를 먼저 넣었을 수 있음). onError 시 그 전송의 임시 행만 걷고(스냅숏 복원 X — 다른 전송·SSE 행 보존, WP-1872) + toast.
 import { type InfiniteData, useMutation, useQueryClient } from '@tanstack/react-query';
+import { toast } from 'sonner';
 
 import { messagingApi } from '../../api/messaging';
 import { handleApiError } from '../../lib/api-error';
+import { failedWithoutData } from '../../lib/queryFailure';
 import type {
   CreateMessageRequest,
   MessagePage,
@@ -58,12 +60,13 @@ export function useCreateMessage(channelId: number, me: MeContext) {
       // 목록 조회가 이미 실패해 데이터가 없으면 합성 캐시를 만들지 않는다(WP-3052) — 만들면 화면의
       // 「메시지를 불러오지 못했습니다」가 사라지고 보낸 메시지 하나만 남아 대화가 비어 보인다.
       // 전송 뒤 복구 재조회(beginOptimisticSend 가 표시)가 목록을 다시 받는다.
+      // 판정은 화면의 실패 안내와 같은 공용 규칙(failedWithoutData)으로 한다 — 둘이 어긋나면 안내와 캐시가 따로 논다.
       const state = qc.getQueryState(key);
-      const failedWithoutData = state?.data === undefined && (state?.errorUpdateCount ?? 0) > 0;
+      const listFailed = failedWithoutData({ data: state?.data, errorUpdateCount: state?.errorUpdateCount ?? 0 });
 
       qc.setQueryData<InfiniteData<MessagePage>>(key, (old) => {
         if (!old) {
-          if (failedWithoutData) return old;
+          if (listFailed) return old;
           return {
             pages: [{ items: [optimistic], nextCursor: null, hasMore: false }],
             pageParams: [undefined],
@@ -73,7 +76,8 @@ export function useCreateMessage(channelId: number, me: MeContext) {
         return { ...old, pages: [{ ...first, items: [optimistic, ...first.items] }, ...rest] };
       });
 
-      return { tempId };
+      // listFailed 면 화면에 낙관 행이 없다 — 성공을 따로 알린다(onSuccess).
+      return { tempId, listFailed };
     },
 
     onSuccess: (saved, _payload, ctx) => {
@@ -82,6 +86,9 @@ export function useCreateMessage(channelId: number, me: MeContext) {
       const next = withLatestLinkPreviews(qc, channelId, saved);
       // 임시 행이 사라졌으면 저장 행을 넣고, 복구가 필요하면 마지막 전송 뒤 목록을 다시 부른다(WP-1872).
       if (ctx) settleOptimisticRow(qc, key, ctx.tempId, next, 'start');
+      // 목록이 실패한 채 보낸 메시지는 화면에 흔적이 없어(낙관 행 없음) 복구 재조회까지 실패하면 보냈는지 알 수 없다 —
+      // 다시 보내 중복되지 않게 전송 성공을 토스트로 알린다(WP-3052 리뷰 후속).
+      if (ctx?.listFailed) toast.success('메시지를 보냈습니다 — 목록을 다시 불러오면 대화에 보입니다');
     },
 
     onError: (err, _payload, ctx) => {

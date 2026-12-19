@@ -207,6 +207,30 @@ test.describe('채팅 뷰어 히스토리', () => {
     expect(await liveChatKey(page, 'teamChatPreview')).toBeNull()
   })
 
+  // WP-3052 리뷰 후속: 새로고침 뒤 메시지 목록이 실패해도 열림 항목을 지우지 않는다 — 실패를 「목록 준비 끝(ready)」으로 보면
+  // 그릴 행이 없어 표식을 지우고, 다시 시도가 성공해도 뷰어가 다시 열리지 않는다.
+  test('새로고침 뒤 메시지 목록이 실패했다가 다시 시도로 받으면 열림 항목이 다시 열린다', { tag: '@platform' }, async ({ authenticatedPage: page }) => {
+    await stubTeamChatAttachments(page)
+    await page.goto('/chat/channels/1')
+    await page.getByTestId('message-drive-link-70').click()
+    await expect(page.getByTestId('preview-body')).toContainText(LINK_TEXT)
+
+    // 새로고침 뒤 목록 조회는 다시 시도를 누르기 전까지 500(자동 재시도 포함) — 나중에 건 route 가 먼저 받고, 풀면 원래 목으로 넘긴다.
+    let failing = true
+    await page.route((u) => u.pathname === '/api/v1/messaging/channels/1/messages', (r) =>
+      failing ? r.fulfill({ status: 500, json: {} }) : r.fallback(),
+    )
+    await page.reload()
+    await expect(page.getByTestId('channel-messages-load-error')).toBeVisible()
+    await expect(viewerOf(page)).toHaveCount(0)
+    expect(await liveChatKey(page, 'teamChatPreview')).not.toBeNull()
+
+    failing = false
+    await page.getByTestId('channel-messages-load-error-retry').click()
+    await expect(page.getByTestId('preview-body')).toContainText(LINK_TEXT)
+    await expect(viewerOf(page)).toHaveCount(1)
+  })
+
 })
 
 test.describe('메인 AI 사이드 패널과 뷰어', { tag: '@input' }, () => {
