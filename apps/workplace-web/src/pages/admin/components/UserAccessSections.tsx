@@ -199,6 +199,9 @@ export function UserRolesSection({
     setBaseRoleIds(serverRoleIds);
   }
   const [isSaving, setIsSaving] = useState(false);
+  // 「가진 역할」 — prop 뿐 아니라 서버·본 값·체크 선택까지. 저장 뒤 다시 읽은 역할이 prop 에 안 닿아도 숨기는 종류의 역할을
+  // 목록에서 보고 풀 수 있게 한다(WP-3086).
+  const heldRoleIds = [...propRoleIds, ...serverRoleIds, ...baseRoleIds, ...selectedRoleIds];
   const queryClient = useQueryClient();
   const isSelf = currentUser?.id === user.id;
 
@@ -261,7 +264,7 @@ export function UserRolesSection({
     >
       <div className="space-y-3">
         {/* 대상 종류에 맞는 역할만(WP-728) — 이미 가진 역할은 뺄 수 있게 그대로 보인다. */}
-        {assignableRoles(allRoles, user.kind, propRoleIds).map((role) => {
+        {assignableRoles(allRoles, user.kind, heldRoleIds).map((role) => {
           // 자기 자신의 ADMIN 역할 제거 차단(#57)
           const isOwnAdminRole = isSelf && role.name === 'ADMIN';
           return (
