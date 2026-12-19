@@ -4,6 +4,7 @@
 // 알림 감시(watchEvents)는 자식 프로세스를 띄운다 — spawn·kill·타이머는 주입할 수 있게 두어 테스트가 가짜로 돌린다.
 import { spawn as nodeSpawn, execFileSync } from 'node:child_process'
 import { appendFileSync, mkdirSync, realpathSync } from 'node:fs'
+import { homedir, userInfo } from 'node:os'
 import { dirname, join } from 'node:path'
 import { createInterface } from 'node:readline'
 import { isKeyPath, isHeaderScriptCall, toolTargets, containsSecretKey, HEADER_SCRIPT_DENY, KEY_PATH_DENY } from '../hooks/lib.js'
@@ -648,12 +649,80 @@ const collapseSlashes = (t) => (t.includes('//') || t.includes('/./') ? t.replac
 // `config/plugins/../` 같은 경로 우회와 파일 이름까지 글롭·따옴표로 쓴 글(`mcp_conf*.json`)은 막지 못한다(README 한계).
 const AGY_SECRET_PATHS = [/\.gemini(?!\/config\/plugins\/)(?:$|[^\w-])/, /mcp_config\.json/]
 
+// 홈 폴더 통째를 가리키는 말들(WP-3074) — `~`·`$HOME`·`${HOME}`·홈 경로와 그 조상 경로(`/` 포함, 끝 `/` 없이).
+// 왜: `grep -r refresh_token ~` 처럼 .gemini 를 이름으로 쓰지 않고 홈 전체를 훑는 호출이 AGY_SECRET_PATHS 를 빠져나가
+// ~/.gemini 의 토큰을 대화로 흘리므로, 홈을 통째로 대상 삼는 단어를 따로 찾을 수 있게 홈 쪽 이름을 모아 둔다.
+export function homeRoots(home) {
+  // `~이름`·`~$USER` 도 홈이다(셸이 홈 경로로 펼친다, WP-3074 리뷰) — 이름은 홈 폴더의 마지막 칸으로 어림한다.
+  const roots = ['~', '$HOME', '${HOME}', '~$USER', '~${USER}']
+  let p = String(home ?? '').replace(/\/+$/, '')
+  const name = p.slice(p.lastIndexOf('/') + 1)
+  if (name) roots.push('~' + name)
+  while (p) {
+    roots.push(p)
+    const i = p.lastIndexOf('/')
+    p = i > 0 ? p.slice(0, i) : ''
+  }
+  if (String(home ?? '').startsWith('/')) roots.push('/')
+  return [...new Set(roots)]
+}
+
+// 명령 글에서 홈 루트 단어를 찾는다(WP-3074). 공백과 `;|&()<>=` 와 백틱으로 단어를 나누고 따옴표를 뗀 뒤,
+// ① 끝의 `/.`(반복 가능)·`/` 를 뗀 단어(빈 문자열은 `/`)가 루트와 같거나 ② `루트/` 로 시작하고 그 뒤 첫 칸(다음 `/` 전까지)이
+// 글롭이면 true. 왜: 홈 전체(`~`)나 `~/*`·`~/.gem*/…` 처럼 첫 칸을 글롭으로 쓴 글은 .gemini 를 가리키지만 이름이 안 드러나고,
+// `~/proj/*.md` 처럼 구체 폴더 아래의 글롭이나 `/home/u/repo/a.md` 같은 구체 경로는 홈 통째가 아니므로 통과시킨다.
+//  - 끝 `/.`: `~/.`·`"$HOME/."`·`~/''.` 는 홈 자신이므로 떼고 비교한다(그대로면 `.` 이 붙어 루트와 달라져 우회가 된다).
+//  - 백틱: `` `echo ~` `` 처럼 명령 치환 안의 `~` 가 단어로 갈라지게 구분자에 넣는다.
+//  - 글롭 판정: `/` 루트는 첫 칸이 글롭·점 문자로만 된 글(`/*`·`/.*`·`/*/*`)만 센다 — `grep -rn "/\*" src`·`awk '/[A-Z]/ …'`·
+//    `sed -n '/^[0-9]/p'` 처럼 `/` 로 시작하는 정규식·패턴이 `[` 등을 품은 것을 홈 훑기로 오탐하지 않으려는 것이다. 다른 루트(홈과
+//    그 위 폴더)는 첫 칸에 `*?[{` 가 하나라도 있으면 센다. `/h*/u` 같은 루트의 부분 글롭은 잡지 못한다(README 한계).
+//  - 인자 없는 `cd`: 홈으로 가는 명령이라 `cd && grep -r t .` 가 홈 훑기가 되므로, `cd` 단어가 끝이거나 바로 뒤가 명령 구분자
+//    (`;`·`&&`·`||`·`|`·`&`·`)`·백틱·줄바꿈)이면 true. `cd src && ls` 처럼 인자가 있으면 통과한다.
+//  - 옵션만 준 `cd --`·`cd -P` 와, 뒤가 리다이렉트·주석·`}` 인 `cd >/dev/null`·`cd # …`·`{ cd;}` 도 홈으로 가므로 같게 본다(WP-3074 리뷰).
+const BARE_CD = /(?:^|[\s;|&(`{])cd(?:[ \t]+-[-A-Za-z@]*)*[ \t]*(?:$|[;&|)`\n\r<>#}])/
+export function touchesHomeRoot(text, roots) {
+  const str = String(text ?? '')
+  if (BARE_CD.test(str)) return true
+  const words = str.split(/[\s;|&()<>=`]+/).map((w) => w.replace(/['"]/g, ''))
+  // 중괄호 펼치기(`{~,/x}`·`{$HOME,}`)는 셸이 물결·변수 펼치기보다 먼저 하므로, `{` 가 든 단어는 `{},` 로 한 번 더 나눠 그 조각도 본다
+  // (WP-3074 리뷰). 나누기 전 단어도 그대로 보아 `~/.gem{ini,x}/` 같은 첫 칸 글롭 판정은 그대로 둔다. `${HOME}` 은 조각나지 않게 먼저 접는다.
+  for (const w of [...words]) if (w.includes('{')) words.push(...w.replace(/\$\{(\w+)\}/g, '$$$1').split(/[{},]+/))
+  for (const word of words) {
+    if (!word) continue
+    const w = word.replace(/(?:\/+\.)+\/*$/, '').replace(/\/+$/, '') || '/'
+    for (const root of roots) {
+      if (w === root) return true
+      const prefix = root === '/' ? '/' : root + '/'
+      if (word.startsWith(prefix)) {
+        const first = word.slice(prefix.length).split('/')[0]
+        if (root === '/' ? /^[.*?]+$/.test(first) : /[*?[{]/.test(first)) return true
+      }
+    }
+  }
+  return false
+}
+
+// 홈 루트 단어 목록(WP-3074) — os.homedir() 에 더해 process.env.HOME 이 다르면 그 쪽 것까지 합친다(HOME 을 바꿔 띄운 칸에서 둘이 갈릴 수 있다).
+// 홈이 심볼릭 링크이거나 다른 실제 경로로도 닿으면(macOS `/System/Volumes/Data/Users/…`, Pod 의 링크된 HOME) 그 실제 경로와 조상도 넣고,
+// 로그인 이름의 `~이름` 도 넣는다(WP-3074 리뷰). 실제 경로·사용자 정보를 못 읽어도 판정은 이어 간다(가드는 예외를 내지 않는다).
+function defaultHomeRoots() {
+  const homes = [homedir(), process.env.HOME].filter(Boolean)
+  const roots = [...homes, ...homes.map(realDir)].filter(Boolean).flatMap(homeRoots)
+  try {
+    roots.push('~' + userInfo().username)
+  } catch {
+    // 사용자 정보를 못 읽는 환경 — 홈 폴더 이름으로 어림한 `~이름` 만 쓴다.
+  }
+  return [...new Set(roots)]
+}
+
 // 경로·명령이 아니라 글 내용이 담기는 인자 이름 — 파일 본문(CodeContent·ReplacementContent·ReplacementChunks)·커밋/챗 글·설명.
 // 내용은 읽기·실행 대상이 아니므로 보지 않는다 — 안 그러면 이 연동 코드나 README 를 고치거나 글에 .gemini 를 적기만 해도 막힌다(WP-2913 리뷰 2차 자체 검토).
 // 이름이 정확히 같을 때만 뺀다 — 부분 일치면 `NotebookPath`·`ContentPath` 같은 경로 인자까지 빠져 우회가 된다(WP-2913 리뷰 2차 /simplify).
 const CONTENT_KEYS = new Set([
   'CodeContent', 'ReplacementContent', 'TargetContent', 'ReplacementChunks', 'Instruction', 'Description', // agy 파일 편집 도구
   'body', 'content', 'message', 'note', 'comment', 'summary', 'title', 'text', // MCP 도구의 글 인자(챗·댓글·보고)
+  'description', 'reason', 'instructions', // MCP 도구의 소문자 설명 인자 — 홈 판정(WP-3074)이 글 속 `/`·`~` 를 오탐하지 않게
 ])
 
 // 값 안의 문자열을 모두 모은다 — 배열·객체 안까지, 내용 인자(CONTENT_KEYS)는 빼고(깊이 제한 — 순환·지나치게 깊은 입력에 매달리지 않게).
@@ -671,6 +740,8 @@ function collectStrings(value, out = [], depth = 0) {
 //                 「workdir=키 저장소, command=cat keys/x」처럼 명령에는 키 저장소가 보이지 않는 우회를 막는다.
 //   allStrings: 인자의 모든 문자열 값(배열·중첩 포함, 글 내용 인자는 빼고)을 본다 — agy 는 도구·인자 이름이 버전마다 바뀌어 목록으로는 빠지는 인자가 생긴다(WP-2913 리뷰 2차).
 //   secretPaths: 그 실행기 고유의 비밀 경로(키 저장소처럼 막는다).
+//   blockHomeRoot: 홈 폴더 통째를 대상으로 삼는 단어(`~`·`$HOME`·홈 경로·`~/*` 등)도 막는다(WP-3074) — `.gemini` 를 이름으로 쓰지 않고 홈 전체를
+//              `grep -r … ~` 로 훑으면 ~/.gemini 의 토큰이 대화로 새기 때문이다.
 // (OpenCode 1.18.31 도구 인자: bash command·workdir, read·write·edit·lsp filePath, glob pattern·path, grep pattern·path·include, list path —
 //  path·pattern 은 mod 와 같은 필드로, filePath 는 SCRIPT_FIELDS 로 이미 본다.)
 const CLI_GUARD_PROFILES = {
@@ -678,6 +749,7 @@ const CLI_GUARD_PROFILES = {
   antigravity: {
     allStrings: true,
     secretPaths: AGY_SECRET_PATHS,
+    blockHomeRoot: true,
   },
 }
 
@@ -685,9 +757,10 @@ const CLI_GUARD_PROFILES = {
  * 키를 지키는 도구 차단 판정(KEY_PATH_DENY·HEADER_SCRIPT_DENY 대응) — 막아야 하면 사람에게 보일 이유, 아니면 undefined.
  * bash 는 헤더 스크립트 실행도 막는다(그 출력이 활성 AI 키다). 우회(다른 이름으로 복사해 실행 등)는 막지 못한다 — README 에 적는다.
  * cli: 부르는 실행기 — 없거나 genia 면 genia 문구(/gw-as 안내), opencode·codex 면 명령을 안내하지 않는 문구(RUNNER_*)를 낸다(WP-1410).
- *      실행기별로 더 보는 인자·비밀 경로는 CLI_GUARD_PROFILES 가 정한다(opencode workdir, antigravity 모든 문자열 인자·.gemini 경로·mcp_config.json).
+ *      실행기별로 더 보는 인자·비밀 경로는 CLI_GUARD_PROFILES 가 정한다(opencode workdir, antigravity 모든 문자열 인자·.gemini 경로·mcp_config.json·홈 폴더 통째).
+ * home: 홈 폴더로 볼 경로 — 없으면 os.homedir() 와(다르면) process.env.HOME 둘 다(WP-3074, 홈 통째 판정은 antigravity 만).
  */
-export function toolBlockReason(toolName, input, { cli } = {}) {
+export function toolBlockReason(toolName, input, { cli, home } = {}) {
   // genia 가 아닌 실행기(바깥 구동기 — codex·opencode)는 모두 /gw-as 같은 genia 명령이 없다.
   const external = Boolean(cli) && cli !== 'genia'
   const keyDeny = external ? RUNNER_KEY_PATH_DENY : GENIA_KEY_PATH_DENY
@@ -706,6 +779,12 @@ export function toolBlockReason(toolName, input, { cli } = {}) {
   // 실행기 고유의 비밀 경로(WP-2913 — agy 의 키 설정·구독 토큰 폴더).
   const { secretPaths } = profile
   if (secretPaths && norm.some((t) => secretPaths.some((re) => re.test(t)))) return keyDeny
+  // 홈 폴더 통째를 대상으로 삼는 글(WP-3074) — `.gemini` 글자 없이 `grep -r refresh_token ~` 로 홈을 훑는 우회로 ~/.gemini 토큰이 새는 것을 막는다.
+  // 접힌 글(norm)에 적용하므로 `~//*`·`~/./*` 도 `~/*` 로 접혀 걸린다. 홈이 정해지지 않은 다른 실행기는 보지 않아 판정이 그대로다.
+  if (profile.blockHomeRoot) {
+    const roots = home ? homeRoots(home) : defaultHomeRoots()
+    if (norm.some((t) => touchesHomeRoot(t, roots))) return keyDeny
+  }
   // 셸 명령이 담기는 인자 — command 와, command 가 아닌 인자에 명령을 담는 실행기(agy run_command 의 CommandLine).
   // allStrings 실행기는 인자 이름이 바뀌어도 빠지지 않게 모은 문자열 모두를 명령처럼 본다(WP-2913 리뷰 2차 /simplify).
   const commands = profile.allStrings ? norm : typeof input?.command === 'string' ? [collapseSlashes(input.command)] : []
