@@ -214,8 +214,18 @@ public final class WikiPlainText {
    * 목록 줄 — 들여쓰기, 표시({@code - * +}·{@code 1.}·{@code 1)}) + 뒤 공백(또는 줄 끝: 글자 없는 {@code -} 도 항목),
    * 글자(1=들여쓰기, 2=표시+공백, 3=글자).
    */
+  /** 목록 표시 한 개 — {@code - * +}·{@code 1.}·{@code 1)}(번호는 세 자리까지). 목록 줄과 펜스 앞 표지 판정이 함께 쓴다. */
+  private static final String LIST_MARKER_UNIT = "(?:[-*+]|\\d{1,3}[.)])";
+
   private static final Pattern LIST_LINE =
-      Pattern.compile("^([ \\t]*)((?:[-*+]|\\d{1,3}[.)])(?:[ \\t]+|$))(.*)$");
+      Pattern.compile("^([ \\t]*)(" + LIST_MARKER_UNIT + "(?:[ \\t]+|$))(.*)$");
+
+  /**
+   * 펜스 줄 머리의 목록 표지(앞 공백 + {@code - }·{@code 1. }; 할 일 상자 뒤 펜스는 공유 스캐너가 HTML 블록으로 보지 않는다) — 인용 안이거나
+   * 표지가 없으면 빈 글자.
+   */
+  private static final Pattern FENCE_LIST_MARKER =
+      Pattern.compile("^([ ]*)(?:" + LIST_MARKER_UNIT + "[ ]+)+(?=```|~~~)");
 
   /**
    * 항목의 소속 열 = 들여쓰기 너비 + 이 값. 줄(항목·문단·들여쓴 제목)의 열이 소속 열 이상이면 그 항목 안이다.
@@ -659,15 +669,26 @@ public final class WikiPlainText {
     for (var f : fences) {
       out.append(md, last, f.start()).append('\n');
       if (!f.unclosed()) {
+        String marker = listMarkerBefore(md, f.start());
         String source = WikiPublicMarkdownMasker.embedSource(md, f);
         String text = keepMarks ? embedSummaryText(source) : WikiHtmlText.extract(source);
         // 블록 안 멘션 토큰(<@id>)은 숫자 id 일 뿐이라 펜스 밖처럼 지운다 — 끼운 글자는 뒤 규칙(⑤)을 타지 않으므로 여기서.
         text = WikiPublicMarkdownMasker.MENTION_TOKEN.matcher(text).replaceAll("");
-        out.append(" ".repeat(embedIndent(f.prefix()))).append(insert(inserts, text)).append('\n');
+        // 목록 표지 위에서 연 블록(`- ```html-embed`)은 그 표지를 자리표시 앞에 다시 써 항목으로 남긴다(표지를 버리면 앞 항목의 이어지는 줄이 된다).
+        out.append(marker.isEmpty() ? " ".repeat(embedIndent(f.prefix())) : marker)
+            .append(insert(inserts, text))
+            .append('\n');
       }
       last = f.end();
     }
     return out.append(md, last, md.length()).toString();
+  }
+
+  /** {@code start} 에서 시작하는 펜스 줄의 목록 표지. 번호 표지는 요약 목록 표지({@code - })로 통일한다. */
+  private static String listMarkerBefore(String md, int start) {
+    int end = md.indexOf('\n', start);
+    Matcher m = FENCE_LIST_MARKER.matcher(md).region(start, end < 0 ? md.length() : end);
+    return m.lookingAt() ? m.group(1) + "- " : "";
   }
 
   /**

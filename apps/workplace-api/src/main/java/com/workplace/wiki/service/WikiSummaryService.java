@@ -209,8 +209,8 @@ public class WikiSummaryService {
   }
 
   /**
-   * 요약 입력 글자를 만든다(WP-2632). HTML 문서 페이지는 원본 HTML 에서 제목·목록·표 구조를 남겨 뽑고(body 는 한 줄로 뭉친 글자라 구조가 없다),
-   * 노트는 마크다운 본문에서 줄 구조를 남겨 뽑는다. 원본이 없으면 노트와 같은 경로로 돌아간다.
+   * 요약 입력 글자를 만든다(WP-2632). HTML 문서 페이지는 원본 HTML 에서 제목·목록 구조를 남겨 뽑고(body 는 한 줄로 뭉친 글자라 구조가 없다), 노트는
+   * 마크다운 본문에서 줄 구조를 남겨 뽑는다. 원본이 없으면 노트와 같은 경로로 돌아간다.
    */
   static String summaryInput(WikiPageDetail page, String htmlSource) {
     if (page.kind() == WikiPageKind.HTML && htmlSource != null) {
