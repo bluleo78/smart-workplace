@@ -4,8 +4,6 @@ import com.workplace.agentaccount.dto.AgentUsageReportRequest;
 import com.workplace.auth.service.AgentProviders;
 import com.workplace.auth.service.PodAccountSource;
 import com.workplace.global.tenant.TenantContext;
-import java.math.BigDecimal;
-import java.math.RoundingMode;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
@@ -53,17 +51,12 @@ public class AgentUsageReportService {
   /** 보고된 창 하나를 저장용 스냅샷으로 — 사용률은 소수 둘째 자리로 맞춘다. */
   private static UsageSnapshot snapshot(
       UsageWindow window, AgentUsageReportRequest.Window w, Instant now) {
-    return new UsageSnapshot(
+    return UsageSnapshot.reported(
         window,
-        scale(w.usedPercent()),
+        w.usedPercent(),
         w.resetsAt(),
-        null,
-        now,
-        scale(w.secondaryUsedPercent()),
-        w.secondaryResetsAt());
-  }
-
-  private static BigDecimal scale(BigDecimal v) {
-    return v == null ? null : v.setScale(2, RoundingMode.HALF_UP);
+        w.secondaryUsedPercent(),
+        w.secondaryResetsAt(),
+        now);
   }
 }

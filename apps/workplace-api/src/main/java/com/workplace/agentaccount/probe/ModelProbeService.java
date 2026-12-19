@@ -159,19 +159,24 @@ public class ModelProbeService {
   /**
    * runner 가 보고한 결과를 반영한다 — PENDING(만료 전)일 때만 READY(목록, 중복 제거·최대 100개)/FAILED(사유 64자 자름, ok 인데 목록이
    * 비면 parse)로 쓴다. 이미 끝났거나 시간이 지난 행이면 아무것도 하지 않는다(늦게 온 결과가 끝난 행을 되돌리지 않게).
+   *
+   * @return 행을 READY(목록 있음)로 썼으면 true. 이미 끝났거나 만료라 쓰지 않았거나, FAILED(실패 보고·ok 인데 빈 목록 → parse)로 썼으면
+   *     false — 호출자가 「모델 목록이 실제로 남았는가」로 부가 처리(사용량 저장 등)를 가르게 한다
    */
-  public void complete(long probeId, boolean ok, List<ModelOption> models, String reason) {
+  public boolean complete(long probeId, boolean ok, List<ModelOption> models, String reason) {
     OffsetDateTime now = OffsetDateTime.now();
     // ok 인데 정리한 목록이 비면 받지 못한 것으로 본다 — 빈 READY 는 화면에 목록도 실패도 없어 「다시 받기」를 막는다
     List<ModelOption> normalized = ok ? modelJson.normalize(models) : List.of();
     boolean ready = !normalized.isEmpty();
-    repo.finishIfPending(
-        probeId,
-        cutoff(now),
-        ready ? ModelProbeRepository.READY : ModelProbeRepository.FAILED,
-        ready ? modelJson.serialize(normalized) : null,
-        ready ? null : ok ? REASON_PARSE : normalizeReason(reason),
-        now);
+    int written =
+        repo.finishIfPending(
+            probeId,
+            cutoff(now),
+            ready ? ModelProbeRepository.READY : ModelProbeRepository.FAILED,
+            ready ? modelJson.serialize(normalized) : null,
+            ready ? null : ok ? REASON_PARSE : normalizeReason(reason),
+            now);
+    return written > 0 && ready;
   }
 
   /**

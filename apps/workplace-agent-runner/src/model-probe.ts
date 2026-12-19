@@ -10,7 +10,7 @@ import { containerStatusOf, labeledId, toDate } from './leftover.js';
 import { isAllowedImage, podScheduledCondition } from './plan.js';
 import type { Retry } from './reconciler.js';
 import type { Logger } from './works/events.js';
-import { WorksHttpError, type ModelProbeResultBody, type ProbeModelOption, type RunnerModelProbe, type WorksClient } from './works/client.js';
+import { WorksHttpError, type ModelProbeResultBody, type ProbeModelOption, type ProbeUsage, type ProbeUsageWindow, type RunnerModelProbe, type WorksClient } from './works/client.js';
 
 /**
  * 받기 Pod·Secret 의 받기 id 라벨. 일부러 `genia.works/agent` 라벨은 쓰지 않는다 — collectActual 은 그 라벨로
@@ -25,8 +25,8 @@ export const probeName = (id: number) => `model-probe-${id}`;
  * 첫 받기가 `deadline` 으로 끊기지 않게 넉넉히 두되, Works 가 받기를 실패로 보는 5분보다는 짧게 잡는다.
  */
 const PROBE_DEADLINE_SECONDS = 240;
-/** 컨테이너가 시작한 뒤 이만큼(90초 = 이미지의 agy 60초 제한 + 여유)을 넘기면 runner 가 `deadline` 으로 본다 — 이미지 받기 시간은 세지 않는다. */
-const PROBE_RUN_LIMIT_MS = 90_000;
+/** 컨테이너가 시작한 뒤 이만큼(120초 = 이미지의 agy models 60초 + agy usage 30초 제한 + 여유)을 넘기면 runner 가 `deadline` 으로 본다 — 이미지 받기 시간은 세지 않는다. */
+const PROBE_RUN_LIMIT_MS = 120_000;
 /** 이미지를 받지 못한 채 Pending 으로 이만큼(1분) 넘으면 `image` 실패로 본다. */
 const IMAGE_PULL_GRACE_MS = 60_000;
 /**
@@ -67,7 +67,7 @@ export function buildProbeSecret(probe: RunnerModelProbe, locationId: number, cf
 }
 
 /**
- * 받기 Pod — 한 번 돌고 끝나는(restartPolicy Never) 제한 시간 Pod(240초 — 실제 실행 90초 제한은 runner 가 컨테이너 시작 시각으로 잰다). 이미지의 `/opt/genia/bin/model-probe` 가 로그인 정보를 시딩해
+ * 받기 Pod — 한 번 돌고 끝나는(restartPolicy Never) 제한 시간 Pod(240초 — 실제 실행 120초 제한은 runner 가 컨테이너 시작 시각으로 잰다). 이미지의 `/opt/genia/bin/model-probe` 가 로그인 정보를 시딩해
  * `agy models` 를 돌리고 결과를 종료 메시지에 남긴다. 원문은 Secret 볼륨으로만 들어간다(env·인자에 없음) — 에이전트 Pod 와 같은 경로·권한.
  * 쿠버네티스 API 토큰은 마운트하지 않는다(원문을 쥔 Pod 의 권한을 최소로).
  */
@@ -117,10 +117,13 @@ function assertPositive(n: number, what: string): void {
   if (!Number.isInteger(n) || n <= 0) throw new Error(`모델 받기 ${what} 가 양의 정수가 아닙니다: ${n}`);
 }
 
+/** 배열이 아닌 객체(null 제외)인지 — 종료 메시지 JSON 의 각 층을 읽기 전에 모양을 좁힌다. */
+const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
+
 /** `{error:"<코드>"}` 모양이면 그 코드(64자까지), 아니면 undefined. */
 function errorCodeOf(parsed: unknown): string | undefined {
-  if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) return undefined;
-  const error = (parsed as { error?: unknown }).error;
+  if (!isRecord(parsed)) return undefined;
+  const error = parsed.error;
   return typeof error === 'string' && error.length > 0 ? error.slice(0, REASON_MAX) : undefined;
 }
 
@@ -153,7 +156,42 @@ export function parseProbeMessage(msg: string | undefined): ModelProbeResultBody
     if (Array.isArray(efforts) && efforts.every((e) => typeof e === 'string')) model.efforts = efforts as string[];
     models.push(model);
   }
-  return models.length > 0 ? { ok: true, models } : { ok: false, reason: 'parse' };
+  if (models.length === 0) return { ok: false, reason: 'parse' };
+  const usage = usageOf((parsed as { usage?: unknown }).usage);
+  return usage ? { ok: true, models, usage } : { ok: true, models };
+}
+
+/** 0 이상 100 이하의 유한한 수인지 — 사용률(%)로 받을 수 있는 값. */
+const isPercent = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v) && v >= 0 && v <= 100;
+
+/** 서버가 Instant 로 읽으므로 agy_usage_json 과 같은 엄격한 UTC ISO-8601(Z 로 끝남)만 통과시킨다 — 날짜만·오프셋 시각은 버린다. */
+const ISO_UTC = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?Z$/;
+const isIso = (v: unknown): v is string => typeof v === 'string' && ISO_UTC.test(v) && !Number.isNaN(Date.parse(v));
+
+/**
+ * 사용량 창 하나를 고른다 — usedPercent 가 사용률이 아니면 창째 버리고(undefined), 선택 필드는 형식이 맞을 때만 싣는다.
+ * 모르는 키는 싣지 않는다(서버 본문 검증이 400 으로 보고 전체를 막지 않게).
+ */
+function usageWindowOf(raw: unknown): ProbeUsageWindow | undefined {
+  if (!isRecord(raw)) return undefined;
+  const w = raw;
+  if (!isPercent(w.usedPercent)) return undefined;
+  const out: ProbeUsageWindow = { usedPercent: w.usedPercent };
+  if (isIso(w.resetsAt)) out.resetsAt = w.resetsAt;
+  if (isPercent(w.secondaryUsedPercent)) out.secondaryUsedPercent = w.secondaryUsedPercent;
+  if (isIso(w.secondaryResetsAt)) out.secondaryResetsAt = w.secondaryResetsAt;
+  return out;
+}
+
+/** 종료 메시지의 usage 에서 5시간·주간 창을 고른다 — 남는 창이 없으면 undefined(사용량 실패는 모델 결과를 바꾸지 않는다). */
+function usageOf(raw: unknown): ProbeUsage | undefined {
+  if (!isRecord(raw)) return undefined;
+  const usage: ProbeUsage = {};
+  const fiveHour = usageWindowOf(raw.fiveHour);
+  const weekly = usageWindowOf(raw.weekly);
+  if (fiveHour) usage.fiveHour = fiveHour;
+  if (weekly) usage.weekly = weekly;
+  return usage.fiveHour || usage.weekly ? usage : undefined;
 }
 
 /** 받기 Pod 의 컨테이너 상태 — 종료 컨테이너(없으면 첫 컨테이너). */
@@ -166,7 +204,7 @@ const probeIdOf = (o: KubernetesObject) => labeledId(o, PROBE_LABEL);
  * 받기 Pod 를 읽어 「이제 올릴 결과」를 정한다 — 아직 끝나지 않았으면 undefined.
  * - Succeeded: 종료 메시지를 그대로 해석({@link parseProbeMessage}).
  * - Failed: 제한 시간 초과(status.reason DeadlineExceeded)는 `deadline`, 종료 메시지에 error 코드가 있으면 그것, 없으면 `failed`.
- * - 컨테이너가 시작한 지 90초를 넘겼는데도 안 끝났으면 `deadline`(시작 시각은 running·terminated 의 startedAt — 이미지 받기 시간은 세지 않는다).
+ * - 컨테이너가 시작한 지 120초를 넘겼는데도 안 끝났으면 `deadline`(시작 시각은 running·terminated 의 startedAt — 이미지 받기 시간은 세지 않는다).
  * - Pending 이고 이미지를 못 받는(ErrImagePull·ImagePullBackOff) 채 1분을 넘기면 `image`. 정상적으로 받는 중(ContainerCreating)은 실패가 아니다.
  * - 컨테이너를 만들 설정이 맞지 않으면(CreateContainerConfigError) 기다려도 낫지 않으니 바로 `config`.
  * - 배치되지 못한(PodScheduled=False·Unschedulable) 채 만든 지 3분을 넘기면 `unschedulable`(노드 추가를 기다릴 만큼) — 배치 전 Pod 에는 activeDeadlineSeconds 가 닿지 않아
@@ -339,6 +377,6 @@ export async function reconcileModelProbes(input: ReconcileModelProbesInput): Pr
       log.warn('Works 가 모델 목록 받기를 유효하지 않다고 해 결과를 올리지 않고 지웁니다', { probeId: id });
     }
     await removeResources(id);
-    log.info('모델 목록 받기를 마쳤습니다', { probeId: id, ok: outcome.ok, ...(outcome.ok ? { models: outcome.models.length } : { reason: outcome.reason }) });
+    log.info('모델 목록 받기를 마쳤습니다', { probeId: id, ok: outcome.ok, ...(outcome.ok ? { models: outcome.models.length, usage: !!outcome.usage } : { reason: outcome.reason }) });
   }
 }

@@ -20,6 +20,12 @@ const MODELS = {
     { id: 'gemini-4-neon-low', label: 'gemini-4-neon-low', efforts: [] },
   ],
 };
+// agy usage --json 출력 — Gemini Models 5h 0.25·weekly 0.9 남음(사용 75%·10%). 토큰 문자열을 섞어 창 값만 골라 내는지도 본다.
+const USAGE_OK = {
+  status: 'SUCCESS',
+  command: { data: { groups: [{ name: 'Gemini Models', buckets: [{ window: '5h', remaining_fraction: 0.25 }, { window: 'weekly', remaining_fraction: 0.9 }], note: 'fake-access-value' }] } },
+};
+const USAGE_NO_GEMINI = { status: 'SUCCESS', command: { data: { groups: [{ name: 'Other', buckets: [{ window: '5h', remaining_fraction: 0.5 }] }] } } };
 /** 출력·종료 메시지에 토큰 원문이 없어야 한다. */
 const assertNoSecrets = (text) => assert.doesNotMatch(text, /fake-access-value|fake-refresh-value/);
 
@@ -27,14 +33,27 @@ const assertNoSecrets = (text) => assert.doesNotMatch(text, /fake-access-value|f
  * 테스트 하나의 격리 환경 — 홈·로그인 정보·종료 메시지 파일·가짜 agy.
  * 가짜 agy 는 models 가 불리면 실행 시점의 토큰·표식 권한과 토큰 내용·HOME 을 out/ 에 남기고, mode 에 따라 답한다.
  */
-function fixture(t, { mode = 'ok', login = LOGIN, modelsTxt = MODELS_TXT } = {}) {
+function fixture(t, { mode = 'ok', login = LOGIN, modelsTxt = MODELS_TXT, usage = 'none' } = {}) {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'gw-probe-')));
   t.after(() => spawnSync('rm', ['-rf', root]));
   const d = (...p) => join(root, ...p);
   for (const p of ['home', 'out', 'run']) mkdirSync(d(p), { recursive: true });
   if (login !== null) writeFileSync(d('login-info'), login);
   writeFileSync(d('out', 'models.txt'), modelsTxt);
+  writeFileSync(d('out', 'usage.json'), JSON.stringify(usage === 'nogemini' ? USAGE_NO_GEMINI : USAGE_OK));
   writeFileSync(d('agy'), `#!/bin/sh
+echo "$1" >> "${d('out', 'calls')}"
+if [ "$1" = usage ]; then
+  case "${usage}" in
+    ok|nogemini) cat "${d('out', 'usage.json')}" ;;
+    fail) echo "usage boom with fake-access-value" >&2; exit 1 ;;
+    broken) echo "not json fake-access-value" ;;
+    hang) exec sleep 30 ;;
+    killed) kill -9 $ ;;
+    *) exit 1 ;;
+  esac
+  exit $?
+fi
 [ "$1" = models ] || exit 2
 tok="$HOME/.gemini/antigravity-cli/antigravity-oauth-token-unified"
 perm() { stat -f '%Lp' "$1" 2>/dev/null || stat -c '%a' "$1"; }
@@ -195,9 +214,89 @@ test('truncates over 4096 bytes', (t) => {
   assert.equal(body.models[0].id, 'gemini-model-0'); // 앞 모델을 지킨다
 });
 
+test('usage 성공이면 종료 메시지에 usage 가 붙는다', (t) => {
+  const f = fixture(t, { usage: 'ok' });
+  const r = f.run();
+  assert.equal(r.status, 0, r.stderr);
+  const out = JSON.parse(r.out);
+  assert.equal(out.usage.fiveHour.usedPercent, 75);
+  assert.equal(out.usage.weekly.usedPercent, 10);
+  assert.ok(out.models.length > 0);
+});
+
+test('usage 실패(종료 1)·깨진 JSON·Gemini 계열 없음이면 usage 없이 모델만', (t) => {
+  const reasons = { fail: 'failed', broken: 'parse', nogemini: 'parse' };
+  for (const usage of ['fail', 'broken', 'nogemini']) {
+    const f = fixture(t, { usage });
+    const r = f.run();
+    assert.equal(r.status, 0, r.stderr);
+    const out = JSON.parse(r.out);
+    assert.equal('usage' in out, false, usage);
+    assert.deepEqual(out, MODELS);
+    assert.match(r.stderr, new RegExp(`model-probe: usage ${reasons[usage]}`), usage);
+    assertNoSecrets(r.stdout + r.stderr + r.out);
+  }
+});
+
+test('usage 가 멈추면 AGY_USAGE_TIMEOUT 뒤 끊고 모델만', (t) => {
+  const f = fixture(t, { usage: 'hang' });
+  const started = Date.now();
+  const r = f.run({ AGY_USAGE_TIMEOUT: '1' });
+  assert.equal(r.status, 0, r.stderr);
+  const out = JSON.parse(r.out);
+  assert.equal('usage' in out, false);
+  assert.deepEqual(out, MODELS);
+  assert.match(r.stderr, /model-probe: usage timeout/);
+  assert.ok(Date.now() - started < 15000, 'agy usage 를 오래 기다리지 않는다');
+});
+
+test('models 실패면 usage 를 묻지 않는다', (t) => {
+  const f = fixture(t, { mode: 'signin', usage: 'ok' });
+  const r = f.run();
+  assert.equal(r.status, 1);
+  assert.deepEqual(JSON.parse(r.out), { error: 'sign_in' });
+  assert.doesNotMatch(readFileSync(f.d('out', 'calls'), 'utf8'), /usage/);
+});
+
+// 모델만으로는 한도 안(약 3.9KB)이지만 usage 를 붙이면 넘는 목록 — usage 때문에 모델이 줄거나 truncated 가 붙으면 안 된다.
+const NEAR_LIMIT = Array.from({ length: 40 }, (_, i) => `gemini-model-${String(i).padStart(2, '0')}   Gemini Model Number ${i} ${'x'.repeat(30)}`).join('\n');
+
+test('모델만으로 한도 안이면 usage 가 넘겨도 모델은 그대로(truncated 없음), usage 만 뺀다', (t) => {
+  const alone = fixture(t, { modelsTxt: NEAR_LIMIT + '\n' }).run();
+  const aloneSize = Buffer.byteLength(alone.out.trim());
+  assert.ok(aloneSize > 3800 && aloneSize <= 4096, `alone size ${aloneSize}`);
+  const f = fixture(t, { modelsTxt: NEAR_LIMIT + '\n', usage: 'ok' });
+  const r = f.run();
+  assert.equal(r.status, 0, r.stderr);
+  const body = JSON.parse(r.out);
+  assert.equal(body.models.length, 40);
+  assert.equal('truncated' in body, false);
+  assert.equal('usage' in body, false);
+  assert.match(r.stderr, /model-probe: usage dropped/);
+});
+
+test('usage 가 일찍 SIGKILL 로 끝나면 timeout 이 아니라 failed', (t) => {
+  const f = fixture(t, { usage: 'killed' });
+  const r = f.run({ AGY_USAGE_TIMEOUT: '30' });
+  assert.equal(r.status, 0, r.stderr);
+  assert.equal('usage' in JSON.parse(r.out), false);
+  assert.match(r.stderr, /model-probe: usage failed/);
+});
+
+test('모델 하나로도 usage 가 붙으면 넘을 때 usage 만 버리고 모델은 남긴다', (t) => {
+  const f = fixture(t, { modelsTxt: `gemini-huge   ${'가'.repeat(1325)}\n`, usage: 'ok' });
+  const r = f.run();
+  assert.equal(r.status, 0, r.stderr);
+  assert.ok(Buffer.byteLength(r.out) <= 4096, `size ${Buffer.byteLength(r.out)}`);
+  const body = JSON.parse(r.out);
+  assert.equal(body.models.length, 1);
+  assert.equal(body.models[0].id, 'gemini-huge');
+  assert.equal('usage' in body, false);
+});
+
 test('no secret in stdout/stderr/out', (t) => {
   for (const mode of ['ok', 'signin', 'broken']) {
-    const f = fixture(t, { mode });
+    const f = fixture(t, { mode, usage: 'ok' });
     const r = f.run();
     assertNoSecrets(r.stdout + r.stderr + (r.out ?? ''));
   }

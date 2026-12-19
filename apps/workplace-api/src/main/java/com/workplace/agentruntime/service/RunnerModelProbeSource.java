@@ -4,6 +4,7 @@ import com.workplace.agentruntime.dto.RunnerModelProbeSecretResponse;
 import com.workplace.auth.dto.ModelOption;
 import java.util.List;
 import java.util.Optional;
+import tools.jackson.databind.JsonNode;
 
 /**
  * runner 가 모델 목록 받기(WP-3014)를 읽고 쓰는 창구 — 받기 행은 agentaccount 모듈이 가지므로 agentruntime 은 이 인터페이스만 보고,
@@ -23,8 +24,14 @@ public interface RunnerModelProbeSource {
 
   /**
    * runner 의 결과를 반영한다. 그 위치의 받기 행이 아니거나 없으면 false(404), 그 밖에는 true — 이미 끝났거나 만료된 행이면 아무것도 쓰지 않고
-   * true(늦게 온 결과는 조용히 받는다).
+   * true(늦게 온 결과는 조용히 받는다). {@code usage}(WP-3043)는 이 결과를 받아들였고 ok 일 때만 그 계정의 사용량으로 저장한다 — 없거나 잘못돼도
+   * 모델 결과는 그대로다.
    */
   boolean complete(
-      long locationId, long probeId, boolean ok, List<ModelOption> models, String reason);
+      long locationId,
+      long probeId,
+      boolean ok,
+      List<ModelOption> models,
+      String reason,
+      JsonNode usage);
 }

@@ -28,7 +28,8 @@ public class RunnerModelProbeService {
   /** 결과 보고 — 이 위치의 받기가 아니면 RUNNER_SECRET_NOT_FOUND 404, 그 밖에는 조용히 받는다(늦은 결과는 무시). */
   public void result(RunnerPrincipal principal, long probeId, RunnerModelProbeResultRequest req) {
     boolean found =
-        source.complete(principal.locationId(), probeId, req.ok(), req.models(), req.reason());
+        source.complete(
+            principal.locationId(), probeId, req.ok(), req.models(), req.reason(), req.usage());
     if (!found) throw new RunnerSecretNotFoundException("받을 모델 목록 요청이 없습니다");
   }
 }
