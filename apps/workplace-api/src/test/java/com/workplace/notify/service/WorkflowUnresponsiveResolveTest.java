@@ -100,8 +100,8 @@ class WorkflowUnresponsiveResolveTest extends IntegrationTestBase {
     assign(a, h1, author);
     assign(a, h2, author);
     assign(b, h1, author);
-    service.createWorkflowUnresponsiveAndFanOut(a);
-    service.createWorkflowUnresponsiveAndFanOut(b);
+    service.createWorkflowUnresponsiveAndFanOut(a, null);
+    service.createWorkflowUnresponsiveAndFanOut(b, null);
     service.createAndFanOut(NotificationType.ISSUE_CHAT_MENTION, List.of(h1), author, a, null);
     String un = NotificationType.WORKFLOW_UNRESPONSIVE.name();
     // 받는 사람은 이슈 담당 h1·h2 둘뿐(소유자 멤버는 없다) — 정확히 2건이어야 한다.
@@ -129,13 +129,13 @@ class WorkflowUnresponsiveResolveTest extends IntegrationTestBase {
     long h1 = human();
     long a = seedIssue(author);
     assign(a, h1, author);
-    service.createWorkflowUnresponsiveAndFanOut(a);
+    service.createWorkflowUnresponsiveAndFanOut(a, null);
     String un = NotificationType.WORKFLOW_UNRESPONSIVE.name();
     List<Long> captured = service.unresolvedWorkflowUnresponsiveIds(a);
     assertThat(captured).isNotEmpty();
 
     // 잡은 뒤 새로 멈춰 간 알림 — created_at 을 잡기 전 시각으로 당겨도(트랜잭션 시작 시각이 앞선 경우) 정리되지 않아야 한다.
-    service.createWorkflowUnresponsiveAndFanOut(a);
+    service.createWorkflowUnresponsiveAndFanOut(a, null);
     List<Long> late =
         dsl.select(NOTIFICATION.ID)
             .from(NOTIFICATION)
@@ -172,7 +172,7 @@ class WorkflowUnresponsiveResolveTest extends IntegrationTestBase {
     long h1 = human();
     long a = seedIssue(author);
     assign(a, h1, author);
-    service.createWorkflowUnresponsiveAndFanOut(a);
+    service.createWorkflowUnresponsiveAndFanOut(a, null);
     List<Long> ids = service.unresolvedWorkflowUnresponsiveIds(a);
     assertThat(service.resolveWorkflowUnresponsive(ids)).isPositive();
     // 같은 알림을 다시 정리하면(그사이 읽힘) 바꾸지 않는다.
@@ -186,7 +186,7 @@ class WorkflowUnresponsiveResolveTest extends IntegrationTestBase {
     long h1 = human();
     long a = seedIssue(author);
     assign(a, h1, author);
-    service.createWorkflowUnresponsiveAndFanOut(a);
+    service.createWorkflowUnresponsiveAndFanOut(a, null);
     OffsetDateTime at = OffsetDateTime.now().minusMinutes(1).withNano(0);
     dsl.update(NOTIFICATION)
         .set(NOTIFICATION.ARCHIVED_AT, at)

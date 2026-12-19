@@ -19,7 +19,8 @@ import java.time.Instant;
  * @param statusName STATUS_CHANGED 알림의 새 상태 이름(WP-869). 이름을 남기기 전 알림·그 외 유형은 null — 프론트는 없으면 기존 문구
  * @param agentWorkState AI 작업 상태로 생긴 알림의 원인 상태(WP-913) — AI_REVIEW_REQUESTED=REVIEW,
  *     AI_WORK_FAILED=FAILED|REJECTED, 상태 경로 AI_QUESTION=AUTH_REQUIRED|BLOCKED|INPUT_REQUIRED. 이슈 챗
- *     질문으로 생긴 AI_QUESTION·그 외 유형은 null — 프론트가 상태별 문구를 고른다
+ *     질문으로 생긴 AI_QUESTION·그 외 유형은 null — 프론트가 상태별 문구를 고른다. WORKFLOW_UNRESPONSIVE 는 까닭이 오프라인(담당 AI
+ *     2시간 접속 없음)일 때 OFFLINE(WP-3035), 그 밖의 반응 없음은 null
  * @param mailDraftId 메일 발송 실패 알림(MAIL_SEND_FAILED, WP-1786)이 가리키는 임시보관 id — 누르면 그 임시보관을 쓰기 창으로 연다(그
  *     외 유형은 null). 임시보관은 그 뒤 지워질 수 있어 가리키는 행이 없을 수 있다
  * @param mailSendUnknown 메일 발송 실패 알림의 변형 — true 면 발송 중 멈춰 결과를 모르는 「보냈는지 확인하지 못함 — 보낸편지함을 확인해 주세요」,

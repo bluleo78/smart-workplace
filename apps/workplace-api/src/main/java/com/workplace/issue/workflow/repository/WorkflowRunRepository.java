@@ -1003,15 +1003,21 @@ public class WorkflowRunRepository {
     return out;
   }
 
+  /** 반응 없음 멈춤 이벤트 종류(WorkflowRunWriter.NODE_UNRESPONSIVE 와 같은 문자열) — 멈춘 까닭 매핑과 cause 읽기가 함께 쓴다. */
+  private static final String NODE_UNRESPONSIVE_EVENT = "NODE_UNRESPONSIVE";
+
   /**
    * 방문을 멈추는 이벤트 종류(WorkflowRunWriter 의 NODE_UNRESPONSIVE·NODE_BLOCKED·NODE_FAILED 와 같은 문자열,
    * WP-2362) — 멈춘 까닭(rule)이 이 종류에서 정해지고, AI 위임 작업 목록(AiTaskRepository)의 「조치 필요」 시각도 이 이벤트 시각을 쓴다.
    */
   public static final Map<String, String> SUSPEND_RULES =
       Map.of(
-          "NODE_UNRESPONSIVE", "UNRESPONSIVE",
-          "NODE_BLOCKED", "BLOCKED",
-          "NODE_FAILED", "FAILED");
+          NODE_UNRESPONSIVE_EVENT,
+          "UNRESPONSIVE",
+          "NODE_BLOCKED",
+          "BLOCKED",
+          "NODE_FAILED",
+          "FAILED");
 
   /** 멈춘 실행에 멈춤 이벤트가 없을 때(연쇄 방문 한도로 멈춤)의 rule — WorkflowRunViews.suspendReason 도 이 값을 쓴다. */
   public static final String VISIT_LIMIT_RULE = "VISIT_LIMIT";
@@ -1070,7 +1076,13 @@ public class WorkflowRunRepository {
     List<String> visitIds = rows.map(x -> Long.toString(x.value3()));
     Map<String, String> ruleByVisit = new LinkedHashMap<>();
     Map<String, OffsetDateTime> atByVisit = new LinkedHashMap<>();
-    dsl.select(payloadNodeRunId(), WORKFLOW_RUN_EVENT.TYPE, WORKFLOW_RUN_EVENT.AT)
+    // WP-3035: 반응 없음 이벤트의 payload rule(OFFLINE 등) — 가장 최근 멈춤 이벤트가 반응 없음일 때만 cause 로 싣는다.
+    Map<String, String> causeByVisit = new LinkedHashMap<>();
+    dsl.select(
+            payloadNodeRunId(),
+            WORKFLOW_RUN_EVENT.TYPE,
+            WORKFLOW_RUN_EVENT.AT,
+            DSL.field("{0}->>'rule'", String.class, WORKFLOW_RUN_EVENT.PAYLOAD))
         .from(WORKFLOW_RUN_EVENT)
         .where(WORKFLOW_RUN_EVENT.RUN_ID.in(runIds))
         .and(WORKFLOW_RUN_EVENT.TYPE.in(SUSPEND_RULES.keySet()))
@@ -1079,6 +1091,9 @@ public class WorkflowRunRepository {
         .forEach(
             e -> {
               ruleByVisit.put(e.value1(), SUSPEND_RULES.get(e.value2()));
+              if (NODE_UNRESPONSIVE_EVENT.equals(e.value2()))
+                causeByVisit.put(e.value1(), e.value4());
+              else causeByVisit.remove(e.value1());
               atByVisit.merge(e.value1(), e.value3(), (a, b) -> a.isAfter(b) ? a : b);
             });
     for (var x : rows) {
@@ -1094,7 +1109,8 @@ public class WorkflowRunRepository {
               ruleByVisit.getOrDefault(visit, VISIT_LIMIT_RULE),
               x.value7(),
               at.toInstant(),
-              Arrays.asList(x.value5())));
+              Arrays.asList(x.value5()),
+              causeByVisit.get(visit)));
     }
     return out;
   }

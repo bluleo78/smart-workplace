@@ -122,20 +122,23 @@ class WorkflowUnresponsiveTest extends IntegrationTestBase {
   }
 
   @Test
-  @DisplayName("깨운 뒤 30분 넘게 시작 안 하면 실행 SUSPENDED·방문 FAILED·이벤트 1건·담당 사람과 관리자에게 알림")
+  @DisplayName(
+      "접속하지 않은 외부 AI 가 시작 전 2시간 넘게 오프라인이면 실행 SUSPENDED·방문 FAILED·이벤트 1건·담당 사람과 관리자에게 알림(WP-3035)")
   void pickup_suspendsRun_failsVisit_recordsEvent_andNotifies() {
     long bot = agent("EXTERNAL");
     long issue = started(agentYaml(bot, "", ""));
     NodeRunRecord visit = visit(issue, "work");
     Instant entered = visit.getEnteredAt().toInstant();
 
-    runDue(entered.plus(Duration.ofMinutes(29)));
+    // WP-3035: 접속하지 않은 외부 AI 는 첫 방문에서 PICKUP(30분)이 아니라 오프라인 기준(2시간)으로 멈춘다 — 옮길 후보가 없어 OFFLINE 으로
+    // 멈춘다.
+    runDue(entered.plus(Duration.ofMinutes(119)));
     assertThat(runStatus(issue)).isEqualTo("RUNNING");
     assertThat(events(issue)).isEmpty();
 
-    assertThat(runDue(entered.plus(Duration.ofMinutes(31)))).isGreaterThanOrEqualTo(1);
+    assertThat(runDue(entered.plus(Duration.ofHours(2)))).isGreaterThanOrEqualTo(1);
 
-    String message = "담당 AI " + name(bot) + " 깨운 뒤 31분 동안 시작 안 함 · 마지막 접속 없음";
+    String message = "담당 AI " + name(bot) + " 2시간째 오프라인 · 마지막 접속 없음";
     assertThat(runStatus(issue)).isEqualTo("SUSPENDED");
     assertThat(runRevision(issue)).isEqualTo(1);
     NodeRunRecord after = visit(issue, "work");
@@ -145,8 +148,8 @@ class WorkflowUnresponsiveTest extends IntegrationTestBase {
     JsonNode p = events(issue).getFirst();
     assertThat(p.get("node").asString()).isEqualTo("work");
     assertThat(p.get("nodeRunId").asLong()).isEqualTo(visit.getId());
-    assertThat(p.get("rule").asString()).isEqualTo("PICKUP");
-    assertThat(p.get("thresholdMinutes").asLong()).isEqualTo(30);
+    assertThat(p.get("rule").asString()).isEqualTo("OFFLINE");
+    assertThat(p.get("thresholdMinutes").asLong()).isEqualTo(120);
     assertThat(p.get("message").asString()).isEqualTo(message);
     JsonNode agent = p.get("agents").get(0);
     assertThat(agent.get("id").asLong()).isEqualTo(bot);
@@ -223,6 +226,8 @@ class WorkflowUnresponsiveTest extends IntegrationTestBase {
     long bot2 = agent("EXTERNAL");
     long issue = started(agentYaml2(bot, bot2), bot, bot2);
     assertThat(visit(issue, "work").getAssigneeIds()).contains(bot, bot2);
+    // WP-3035: bot2 가 접속 중이어야 「다음 회차를 기다리는 반응 있음」이다 — 접속이 끊긴 채 2시간이 지나면 오프라인 규칙이 걸린다.
+    agentConnectionRepository.touch(List.of(bot2));
     // bot2 는 다음 회차를 기다리는 중(SCHEDULED) — 반응 있음.
     dsl.update(AGENT_WORK)
         .set(AGENT_WORK.STATE, "SCHEDULED")
@@ -243,6 +248,7 @@ class WorkflowUnresponsiveTest extends IntegrationTestBase {
     long bot2 = agent("EXTERNAL");
     long issue = started(agentYaml2(bot, bot2), bot, bot2);
 
+    // WP-3035: 여럿이 맡은 노드는 오프라인 이동 대상이 아니라(옮길 수 없는 방문) 접속하지 않은 AI 여도 예전처럼 31분 PICKUP 으로 멈춘다.
     runDue(enteredAt(issue, "work").plus(Duration.ofMinutes(31)));
 
     assertThat(runStatus(issue)).isEqualTo("SUSPENDED");
@@ -267,6 +273,12 @@ class WorkflowUnresponsiveTest extends IntegrationTestBase {
     long bot = agent("EXTERNAL");
     long issue = started(agentYaml(bot, "defaults:\n  unresponsive: { pickup: PT10M }\n", ""));
     Instant entered = enteredAt(issue, "work");
+    // WP-3035: 접속 안 한 외부 AI 는 시작 전에 PICKUP 이 아니라 오프라인(2시간) 규칙을 받는다. 정의값(pickup) 시험은 접속 중이지만 runner
+    // 가
+    // 다시 띄우는 중(RESTARTING)으로 판정해 살아 있지 않은 managed AI 로 PICKUP 판정을 받게 한다.
+    agentConnectionRepository.touch(List.of(bot));
+    manageWith(bot, "RUN", "RUNNING");
+    connectionVerdict(bot, "RESTARTING", entered.minus(Duration.ofMinutes(5)));
 
     runDue(entered.plus(Duration.ofMinutes(9)));
     assertThat(runStatus(issue)).isEqualTo("RUNNING");
@@ -279,9 +291,10 @@ class WorkflowUnresponsiveTest extends IntegrationTestBase {
   @Test
   @DisplayName("두 번 돌려도 이벤트·revision·알림은 한 번")
   void secondRun_noDuplicate() {
+    // WP-3035: 접속하지 않은 외부 AI 는 첫 방문에서 2시간 뒤에 OFFLINE 으로 멈춘다(예전엔 31분 PICKUP) — 3시간 뒤에 돌린다.
     long bot = agent("EXTERNAL");
     long issue = started(agentYaml(bot, "", ""));
-    Instant now = enteredAt(issue, "work").plus(Duration.ofHours(1));
+    Instant now = enteredAt(issue, "work").plus(Duration.ofHours(3));
 
     runDue(now);
     runDue(now.plus(Duration.ofMinutes(1)));
@@ -505,10 +518,11 @@ class WorkflowUnresponsiveTest extends IntegrationTestBase {
                                 .where(WORKFLOW_RUN.ISSUE_ID.eq(issue))))))
         .isEqualTo(1);
 
-    runDue(entered.plus(Duration.ofMinutes(31)));
+    // WP-3035: 접속하지 않은 외부 AI 는 2시간 뒤 OFFLINE 으로 멈춘다(예전엔 31분 PICKUP).
+    runDue(entered.plus(Duration.ofHours(2)));
     assertThat(runStatus(issue)).isEqualTo("SUSPENDED");
     assertThat(events(issue)).hasSize(1);
-    assertThat(events(issue).getFirst().get("rule").asString()).isEqualTo("PICKUP");
+    assertThat(events(issue).getFirst().get("rule").asString()).isEqualTo("OFFLINE");
   }
 
   @Test
@@ -609,24 +623,27 @@ class WorkflowUnresponsiveTest extends IntegrationTestBase {
 
   @Test
   @DisplayName(
-      "runner 판정이 없어도 활동 기록이 한 번도 없는 실행 중 managed AI 는 살아 있지 않아 31분에 PICKUP 으로 멈춘다 (WP-3034)")
+      "runner 판정이 없어도 접속·활동 기록이 한 번도 없는 실행 중 managed AI 는 시작 전 2시간 뒤 OFFLINE 으로 멈춘다 (WP-3034·WP-3035)")
   void runningManaged_noVerdict_noRecord_pickup() {
     long bot = agent("EXTERNAL");
     long issue = started(agentYaml(bot, "", ""));
     Instant entered = enteredAt(issue, "work");
     manageWith(bot, "RUN", "RUNNING");
 
-    runDue(entered.plus(Duration.ofMinutes(20)));
-    assertThat(runStatus(issue)).isEqualTo("RUNNING");
+    // WP-3035: 접속 기록이 한 번도 없는 외부 AI 는 시작 전에 PICKUP(31분)이 아니라 오프라인 기준(2시간)을 받는다 — 활동 창(45분)은 접속이 15분
+    // 창 안인
+    // AI 에게만 뜻이 있다.
     runDue(entered.plus(Duration.ofMinutes(31)));
+    assertThat(runStatus(issue)).isEqualTo("RUNNING");
+    runDue(entered.plus(Duration.ofHours(2)));
 
     assertThat(runStatus(issue)).isEqualTo("SUSPENDED");
-    assertThat(events(issue).getFirst().get("rule").asString()).isEqualTo("PICKUP");
+    assertThat(events(issue).getFirst().get("rule").asString()).isEqualTo("OFFLINE");
   }
 
   @Test
   @DisplayName(
-      "runner 판정이 없어도 마지막 활동이 50분 전인 실행 중 managed AI 는 살아 있지 않아 PICKUP 으로 멈춘다 — 들어간 시각과 활동 시각 중 늦은 쪽부터 센다 (WP-3034)")
+      "runner 판정이 없고 마지막 활동(하트비트)이 50분 전이며 접속이 없는 실행 중 managed AI 는 시작 전 2시간 뒤 OFFLINE 으로 멈춘다 (WP-3034·WP-3035)")
   void runningManaged_noVerdict_activity50MinOld_pickup() {
     long bot = agent("EXTERNAL");
     long issue = started(agentYaml(bot, "", ""));
@@ -634,18 +651,18 @@ class WorkflowUnresponsiveTest extends IntegrationTestBase {
     heartbeat(bot, entered.minus(Duration.ofMinutes(50)));
     manageWith(bot, "RUN", "RUNNING");
 
-    // 활동은 들어가기 전이라 들어간 시각부터 센다 — 20분에는 아직이다.
-    runDue(entered.plus(Duration.ofMinutes(20)));
-    assertThat(runStatus(issue)).isEqualTo("RUNNING");
+    // WP-3035: 하트비트만 있고 접속(이벤트 연결)이 없는 외부 AI 는 시작 전에 PICKUP 이 아니라 오프라인 기준(방문에 들어간 시각부터 2시간)을 받는다.
     runDue(entered.plus(Duration.ofMinutes(31)));
+    assertThat(runStatus(issue)).isEqualTo("RUNNING");
+    runDue(entered.plus(Duration.ofHours(2)));
 
     assertThat(runStatus(issue)).isEqualTo("SUSPENDED");
-    assertThat(events(issue).getFirst().get("rule").asString()).isEqualTo("PICKUP");
+    assertThat(events(issue).getFirst().get("rule").asString()).isEqualTo("OFFLINE");
   }
 
   @Test
   @DisplayName(
-      "3시간 기다리는 동안 활동하던 managed AI 가 runner 판정 없이 활동 창(45분)을 넘기면 마지막 활동부터 세어 멈춘다 (WP-3034)")
+      "3시간 기다리는 동안 활동하던 managed AI 는 하트비트가 활동 창(45분) 안이면 살아 있고, 창을 넘기면 접속 기록이 없어 OFFLINE 으로 멈춘다 (WP-3034·WP-3035)")
   void runningManaged_noVerdict_activityGoesStale_countsFromActivity() {
     long bot = agent("EXTERNAL");
     long issue = started(agentYaml(bot, "", ""));
@@ -654,15 +671,15 @@ class WorkflowUnresponsiveTest extends IntegrationTestBase {
     heartbeat(bot, now.minus(Duration.ofMinutes(40)));
     manageWith(bot, "RUN", "RUNNING");
 
-    // 활동 40분 전 — 창 안이라 살아 있다.
+    // 활동 40분 전 — 창 안이라 살아 있다. WP-3035: 접속 기록이 없어도 살아 있는 managed AI 는 오프라인이 아니다.
     runDue(now);
     assertThat(runStatus(issue)).isEqualTo("RUNNING");
     assertThat(events(issue)).isEmpty();
 
-    // 활동 50분 전 — 창 밖이라 살아 있지 않고, 기준은 들어간 시각(3시간 전)이 아니라 활동 시각이다(50분 ≥ 30분).
+    // 활동 50분 전 — 창 밖이라 살아 있지 않고 접속 기록도 없다. 방문에 3시간 있었으니 시작 전에도 PICKUP 이 아니라 OFFLINE 으로 멈춘다.
     runDue(now.plus(Duration.ofMinutes(10)));
     assertThat(runStatus(issue)).isEqualTo("SUSPENDED");
-    assertThat(events(issue).getFirst().get("rule").asString()).isEqualTo("PICKUP");
+    assertThat(events(issue).getFirst().get("rule").asString()).isEqualTo("OFFLINE");
   }
 
   @Test
@@ -705,6 +722,8 @@ class WorkflowUnresponsiveTest extends IntegrationTestBase {
   void runningManagedBeforeConnect_countsFromNotRunningSince() {
     long bot = agent("EXTERNAL");
     long issue = started(agentYaml(bot, "", ""));
+    // WP-3035: 접속 중(15분 창 안)이어야 오프라인(2시간) 규칙이 아닌 기존 PICKUP·살아 있음 판정을 받는다 — managed AI 의 판정 시각 시험.
+    agentConnectionRepository.touch(List.of(bot));
     Instant entered = enteredAt(issue, "work");
     manageWith(bot, "RUN", "RUNNING");
     // 40분에 꺼진 것을 감시가 봤고, 45분에 새 Pod 가 떴다(10분 유예 안이라 칸이 남는다). runner 는 35분에 다시 띄우기 시작했다.
@@ -742,6 +761,8 @@ class WorkflowUnresponsiveTest extends IntegrationTestBase {
   void runningManagedConnectFailed_countsFromVerdict_notEnteredAt() {
     long bot = agent("EXTERNAL");
     long issue = started(agentYaml(bot, "", ""));
+    // WP-3035: 접속 중(15분 창 안)이어야 오프라인(2시간) 규칙이 아닌 기존 PICKUP·살아 있음 판정을 받는다 — managed AI 의 판정 시각 시험.
+    agentConnectionRepository.touch(List.of(bot));
     Instant now = enteredAt(issue, "work");
     backdateEntered(issue, 3);
     manageWith(bot, "RUN", "RUNNING");
@@ -764,6 +785,8 @@ class WorkflowUnresponsiveTest extends IntegrationTestBase {
   void runningManagedRestarting_countsFromVerdict_notActivity() {
     long bot = agent("EXTERNAL");
     long issue = started(agentYaml(bot, "", ""));
+    // WP-3035: 접속 중(15분 창 안)이어야 오프라인(2시간) 규칙이 아닌 기존 PICKUP·살아 있음 판정을 받는다 — managed AI 의 판정 시각 시험.
+    agentConnectionRepository.touch(List.of(bot));
     Instant now = enteredAt(issue, "work");
     backdateEntered(issue, 3);
     manageWith(bot, "RUN", "RUNNING");
@@ -802,11 +825,15 @@ class WorkflowUnresponsiveTest extends IntegrationTestBase {
     Instant now = enteredAt(issue, "work");
     backdateEntered(issue, 3);
     manageWith(bot, "RUN", "RUNNING");
-    // 마지막 활동은 35분 전, 판정(CONNECT_FAILED)은 10분 전 — 판정 시각만 보면 30분 기준에 못 미친다.
-    heartbeat(bot, now.minus(Duration.ofMinutes(35)));
+    // WP-3035: 접속이 15분 창을 넘은 외부 AI 는 시작 전에 PICKUP 을 받지 않아 마지막 활동(= 마지막 접속)을 14분 전(창 안)으로 둔다.
+    // 판정(CONNECT_FAILED)은
+    // 10분 전 — 판정 시각만 보면 +17분에 27분이라 기준(30분) 전이지만, 먼저 안 시각(활동)부터 세면 31분이라 멈춘다.
+    staleConnection(bot, 14);
     connectionVerdict(bot, "CONNECT_FAILED", now.minus(Duration.ofMinutes(10)));
 
-    runDue(now);
+    runDue(now.plus(Duration.ofMinutes(10)));
+    assertThat(runStatus(issue)).isEqualTo("RUNNING");
+    runDue(now.plus(Duration.ofMinutes(17)));
 
     assertThat(runStatus(issue)).isEqualTo("SUSPENDED");
     assertThat(events(issue).getFirst().get("rule").asString()).isEqualTo("PICKUP");
@@ -817,6 +844,8 @@ class WorkflowUnresponsiveTest extends IntegrationTestBase {
   void runningManagedConnectFailed_verdictOld_pickup() {
     long bot = agent("EXTERNAL");
     long issue = started(agentYaml(bot, "", ""));
+    // WP-3035: 접속 중(15분 창 안)이어야 오프라인(2시간) 규칙이 아닌 기존 PICKUP·살아 있음 판정을 받는다 — managed AI 의 판정 시각 시험.
+    agentConnectionRepository.touch(List.of(bot));
     Instant now = enteredAt(issue, "work");
     backdateEntered(issue, 3);
     manageWith(bot, "RUN", "RUNNING");
@@ -965,17 +994,17 @@ class WorkflowUnresponsiveTest extends IntegrationTestBase {
     long bot = agent("EXTERNAL");
     long issue = started(agentYaml(bot, "", ""));
     Instant entered = enteredAt(issue, "work");
-    // 설정 행이 없는 외부 AI(끊김) — 시각 기록과 무관하게 기존 PICKUP 규칙으로 멈춘다.
+    // 설정 행이 없는 외부 AI(끊김) — 시각 기록과 무관하게 오프라인(2시간) 규칙으로 멈춘다(WP-3035).
     doThrow(new IllegalStateException("시험용 실패")).when(agentRuntimeSummaries).recordLiveness(any());
 
-    runDue(entered.plus(Duration.ofMinutes(31)));
+    runDue(entered.plus(Duration.ofHours(2)));
 
     assertThat(runStatus(issue)).isEqualTo("SUSPENDED");
   }
 
   @Test
   @DisplayName(
-      "접속이 15분 창을 넘어 끊긴 외부 AI 는 다른 이슈 WORKING 행이 있어도 31분에 PICKUP 으로 멈춘다 — 「다른 일」 문구 없음 (WP-2596)")
+      "접속이 15분 창을 넘어 끊긴 외부 AI 는 다른 이슈 WORKING 행이 있어도 2시간 뒤 OFFLINE 으로 멈춘다 — 「다른 일」 문구 없음 (WP-2596·WP-3035)")
   void externalDisconnected_pickup() {
     long bot = agent("EXTERNAL");
     long issue = started(agentYaml(bot, "", ""));
@@ -992,12 +1021,13 @@ class WorkflowUnresponsiveTest extends IntegrationTestBase {
         .set(AGENT_WORK.STATE, "WORKING")
         .execute();
 
-    runDue(enteredAt(issue, "work").plus(Duration.ofMinutes(31)));
+    // WP-3035: 접속이 끊긴 외부 AI 는 시작 전에 PICKUP 이 아니라 오프라인 시간(방문 기준 시각·마지막 접속 중 늦은 것부터 2시간)을 센다.
+    runDue(enteredAt(issue, "work").plus(Duration.ofHours(2)));
 
     assertThat(runStatus(issue)).isEqualTo("SUSPENDED");
     JsonNode p = events(issue).getFirst();
-    assertThat(p.get("rule").asString()).isEqualTo("PICKUP");
-    assertThat(p.get("message").asString()).doesNotContain("다른 일");
+    assertThat(p.get("rule").asString()).isEqualTo("OFFLINE");
+    assertThat(p.get("message").asString()).contains("오프라인").doesNotContain("다른 일");
     assertThat(p.get("agents").get(0).get("busyKeys")).isEmpty();
   }
 
@@ -1059,7 +1089,7 @@ class WorkflowUnresponsiveTest extends IntegrationTestBase {
         .suspendVisit(any(), any(), any(), any(), any(), any(), any());
 
     try {
-      assertThat(runDue(entered.plus(Duration.ofMinutes(31)))).isGreaterThanOrEqualTo(1);
+      assertThat(runDue(entered.plus(Duration.ofHours(2)))).isGreaterThanOrEqualTo(1);
     } finally {
       TenantContext.set(1L);
     }

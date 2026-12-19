@@ -21,7 +21,7 @@ import { isNotFoundError } from '@/lib/api-error'
 import { issuePath } from '@/lib/appUrl'
 import { formatDateTimeMinute } from '@/lib/formatters'
 import { useRecoverDialogHold } from '@/lib/useRecoverDialogHold'
-import { canCancelRunningStatus, canReassignStatus, isAskWaitingState, isLimitWaitStatus, limitWaitReasonText, limitWaitTitle, RUN_STATUS_DOT, RUN_STATUS_LABEL, RUN_STATUS_TEXT, UNRESPONSIVE_LABEL, useIssueWorkflow, useRecoverRequestPending } from '@/lib/workflow'
+import { canCancelRunningStatus, canReassignStatus, isAskWaitingState, isLimitWaitStatus, limitWaitReasonText, limitWaitTitle, RUN_STATUS_DOT, RUN_STATUS_LABEL, RUN_STATUS_TEXT, unresponsiveLabel, useIssueWorkflow, useRecoverRequestPending } from '@/lib/workflow'
 import {
   isRunActive,
   latestLimitWaitForVisit,
@@ -36,6 +36,7 @@ import {
   runLogEvents,
   runTimelineRows,
   runUserNames,
+  unresponsiveCause,
   unresponsiveMessage,
   type WorkflowRunDetail as RunDetail,
 } from '@/lib/workflowRuns'
@@ -444,10 +445,12 @@ function RunBanner({ detail, visit, projectKey, canRecover, meId, onLeave, onPic
     // 같은 방문의 가장 최근 멈춤 이벤트가 반응 없음일 때만(자동 재개 뒤 차단·실패가 덮을 수 있다).
     const unresponsive = visit ? latestUnresponsiveForVisit(detail.events, visit.id) : undefined
     const unresponsiveText = unresponsive && unresponsiveMessage(unresponsive)
-    const reason = unresponsiveText ? `${UNRESPONSIVE_LABEL} — ${unresponsiveText}` : (visit?.error ?? visit?.waitingReason ?? '멈춘 이유가 기록되지 않았습니다')
+    // WP-3035: 이벤트 payload.rule 이 OFFLINE 이면 말머리·제목이 「담당 AI 오프라인」 — 이슈 상세 배너와 같은 말.
+    const cause = unresponsive ? unresponsiveCause(unresponsive) : null
+    const reason = unresponsiveText ? `${unresponsiveLabel(cause)} — ${unresponsiveText}` : (visit?.error ?? visit?.waitingReason ?? '멈춘 이유가 기록되지 않았습니다')
     return (
       <div className="space-y-2 rounded-md border border-destructive/40 bg-destructive/10 p-3 text-sm" data-testid="run-suspended-banner">
-        <div className="font-medium text-destructive">{actionRequiredTitle(node?.name ?? run.currentNode)}</div>
+        <div className="font-medium text-destructive">{actionRequiredTitle(node?.name ?? run.currentNode, cause)}</div>
         <p>{reason}</p>
         {canRecover && <Button size="sm" variant="outline" onClick={onPickRecover}>조치 고르기</Button>}
       </div>

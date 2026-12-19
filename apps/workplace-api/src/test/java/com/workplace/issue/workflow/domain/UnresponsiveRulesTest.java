@@ -438,6 +438,299 @@ class UnresponsiveRulesTest {
     assertThat(judge(f, Duration.ofMinutes(31)).limitWait()).isTrue();
   }
 
+  // ---- WP-3035: 오프라인(OFFLINE) 판정 — 외부 AI 가 15분 안에 접속하지 않은 채 offlineAfter(2시간) 넘게 지남 ----
+
+  /** 오프라인 기준 시간(기본 PT2H). */
+  private static final Duration OFFLINE_AFTER = Duration.ofHours(2);
+
+  /** 오프라인 판정의 현재 시각 — 방문 기준 시각은 이보다 3시간 앞선 {@link #ENTERED} 로 둔다. */
+  private static final Instant NOW = ENTERED.plus(Duration.ofHours(3));
+
+  /** 접속 안 하는 외부 AI(비managed, alive=false) — 상태와 마지막 접속만 바꾼다. */
+  private static AgentFacts offline(String state, Instant lastSeenAt) {
+    return new AgentFacts(
+        7L,
+        "봇",
+        true,
+        false,
+        lastSeenAt,
+        state,
+        ENTERED,
+        false,
+        false,
+        List.of(),
+        "WP-9",
+        null,
+        null,
+        null);
+  }
+
+  /** 오프라인 규칙을 켠 판정(옮길 수 있는 방문) — 들어간 시각은 ENTERED, 방문 기준 시각·현재는 인자. */
+  private static Verdict judgeOffline(AgentFacts f, Instant visitBase) {
+    return UnresponsiveRules.judge(f, U, ENTERED, visitBase, OFFLINE_AFTER, true, NOW);
+  }
+
+  /** 오프라인 규칙을 켠 판정(옮길 수 없는 방문 — 돌아온 방문·여럿이 맡은 노드). */
+  private static Verdict judgeOfflineNotMovable(AgentFacts f, Instant visitBase) {
+    return UnresponsiveRules.judge(f, U, ENTERED, visitBase, OFFLINE_AFTER, false, NOW);
+  }
+
+  @Test
+  @DisplayName("옮길 수 없는 방문의 시작 전 오프라인은 3시간이어도 OFFLINE 이 아니라 기존 PICKUP 이다(WP-3035)")
+  void notStartedOfflineNotMovableKeepsPickup() {
+    AgentFacts f = offline("SUBMITTED", NOW.minus(Duration.ofHours(3)));
+    Verdict v = judgeOfflineNotMovable(f, NOW.minus(Duration.ofHours(3)));
+    assertThat(v.unresponsive()).isTrue();
+    assertThat(v.rule()).isEqualTo(UnresponsiveRules.PICKUP);
+  }
+
+  @Test
+  @DisplayName("옮길 수 있는 방문의 시작 전 오프라인은 2시간 미만이면 반응 있음 — PICKUP 기준(30분)을 넘어도 기다린다(WP-3035)")
+  void notStartedOfflineMovableUnderTwoHoursIsAlive() {
+    AgentFacts f = offline("SUBMITTED", NOW.minus(Duration.ofMinutes(90)));
+    Verdict v = judgeOffline(f, NOW.minus(Duration.ofMinutes(90)));
+    assertThat(v.alive()).isTrue();
+  }
+
+  @Test
+  @DisplayName("옮길 수 없는 방문이어도 시작한 행의 오프라인 2시간은 OFFLINE 이다(WP-3035)")
+  void startedOfflineNotMovableIsStillOffline() {
+    AgentFacts f = offline("INPUT_REQUIRED", NOW.minus(Duration.ofHours(2)));
+    Verdict v = judgeOfflineNotMovable(f, NOW.minus(Duration.ofHours(3)));
+    assertThat(v.rule()).isEqualTo(UnresponsiveRules.OFFLINE);
+  }
+
+  @Test
+  @DisplayName("시작 전 오프라인이 2시간 미만이면 PICKUP 도 OFFLINE 도 아니다")
+  void notStartedOfflineUnderTwoHoursIsAlive() {
+    AgentFacts f = offline("SUBMITTED", NOW.minus(Duration.ofMinutes(119)));
+    Verdict v = judgeOffline(f, NOW.minus(Duration.ofHours(3)));
+    assertThat(v.unresponsive()).isFalse();
+    assertThat(v.alive()).isTrue();
+  }
+
+  @Test
+  @DisplayName("시작 전 오프라인이 2시간이면 OFFLINE(기준 PT2H)")
+  void notStartedOfflineTwoHoursIsOffline() {
+    AgentFacts f = offline("SUBMITTED", NOW.minus(Duration.ofHours(2)));
+    Verdict v = judgeOffline(f, NOW.minus(Duration.ofHours(3)));
+    assertThat(v.unresponsive()).isTrue();
+    assertThat(v.rule()).isEqualTo(UnresponsiveRules.OFFLINE);
+    assertThat(v.threshold()).isEqualTo(OFFLINE_AFTER);
+  }
+
+  @Test
+  @DisplayName("오프라인 시계는 방문 기준 시각부터 센다 — 5시간 전 접속이어도 방문이 1시간 전이면 반응 있음")
+  void offlineClockStartsAtVisitBase() {
+    AgentFacts f = offline("SUBMITTED", NOW.minus(Duration.ofHours(5)));
+    assertThat(judgeOffline(f, NOW.minus(Duration.ofHours(1))).unresponsive()).isFalse();
+  }
+
+  @Test
+  @DisplayName("접속한 적 없는 AI 는 방문 기준 시각부터 센다")
+  void neverConnectedUsesVisitBase() {
+    AgentFacts f = offline("SUBMITTED", null);
+    assertThat(judgeOffline(f, NOW.minus(Duration.ofHours(2))).rule())
+        .isEqualTo(UnresponsiveRules.OFFLINE);
+    assertThat(judgeOffline(f, NOW.minus(Duration.ofMinutes(119))).unresponsive()).isFalse();
+  }
+
+  @Test
+  @DisplayName("시작한 행이 INPUT_REQUIRED 여도 오프라인 2시간이면 OFFLINE")
+  void startedInputRequiredOfflineIsOffline() {
+    AgentFacts f = offline("INPUT_REQUIRED", NOW.minus(Duration.ofHours(2)));
+    Verdict v = judgeOffline(f, NOW.minus(Duration.ofHours(3)));
+    assertThat(v.unresponsive()).isTrue();
+    assertThat(v.rule()).isEqualTo(UnresponsiveRules.OFFLINE);
+  }
+
+  @Test
+  @DisplayName("WORKING 소식 없음(SILENCE)이 오프라인보다 먼저다")
+  void workingSilenceWinsOverOffline() {
+    AgentFacts f = offline("WORKING", NOW.minus(Duration.ofHours(3)));
+    Verdict v = judgeOffline(f, NOW.minus(Duration.ofHours(3)));
+    assertThat(v.rule()).isEqualTo(UnresponsiveRules.SILENCE);
+  }
+
+  @Test
+  @DisplayName("한도에 닿은 계정이어도 OFFLINE 은 한도 대기로 바뀌지 않는다")
+  void offlineIsNotLimitWait() {
+    AgentFacts started =
+        withLimit(
+            offline("INPUT_REQUIRED", NOW.minus(Duration.ofHours(2))), limit("LIMIT_REACHED"));
+    Verdict v = judgeOffline(started, NOW.minus(Duration.ofHours(3)));
+    assertThat(v.rule()).isEqualTo(UnresponsiveRules.OFFLINE);
+    assertThat(v.unresponsive()).isTrue();
+    assertThat(v.limitWait()).isFalse();
+    AgentFacts notStarted =
+        withLimit(offline("SUBMITTED", NOW.minus(Duration.ofHours(2))), limit("LIMIT_REACHED"));
+    assertThat(judgeOffline(notStarted, NOW.minus(Duration.ofHours(3))).rule())
+        .isEqualTo(UnresponsiveRules.OFFLINE);
+  }
+
+  @Test
+  @DisplayName("내부 AI 는 오프라인이 아니다")
+  void internalAgentNeverOffline() {
+    AgentFacts f =
+        new AgentFacts(
+            7L,
+            "봇",
+            false,
+            false,
+            null,
+            "SUBMITTED",
+            ENTERED,
+            true,
+            false,
+            List.of(),
+            "WP-9",
+            null,
+            null,
+            null);
+    Verdict v = judgeOffline(f, NOW.minus(Duration.ofHours(10)));
+    assertThat(v.rule()).isNotEqualTo(UnresponsiveRules.OFFLINE);
+    assertThat(v.unresponsive()).isFalse();
+    assertThat(UnresponsiveRules.offlineFor(f, ENTERED, OFFLINE_AFTER, NOW)).isFalse();
+  }
+
+  @Test
+  @DisplayName("offlineAfter 가 null 이면 오프라인 규칙이 없다 — 기존 PICKUP 그대로")
+  void nullOfflineAfterKeepsPickup() {
+    AgentFacts f = offline("SUBMITTED", SEEN);
+    Verdict v = UnresponsiveRules.judge(f, U, ENTERED, ENTERED, null, true, NOW);
+    assertThat(v.rule()).isEqualTo(UnresponsiveRules.PICKUP);
+    assertThat(UnresponsiveRules.offlineFor(f, ENTERED, null, NOW)).isFalse();
+  }
+
+  @Test
+  @DisplayName("managed AI 가 살아 있으면(하트비트 등) 접속이 3시간 끊겼어도 OFFLINE 이 아니다 — 시작 전·시작함 모두(WP-3035)")
+  void managedAliveButNotOnlineIsNotOffline() {
+    Instant visit = NOW.minus(Duration.ofHours(3));
+    AgentFacts notStarted = managedStale("SUBMITTED", true);
+    assertThat(judgeOffline(notStarted, visit).unresponsive()).isFalse();
+    assertThat(UnresponsiveRules.offlineFor(notStarted, visit, OFFLINE_AFTER, NOW)).isFalse();
+    AgentFacts started = managedStale("INPUT_REQUIRED", true);
+    assertThat(judgeOffline(started, visit).unresponsive()).isFalse();
+    assertThat(UnresponsiveRules.offlineFor(started, visit, OFFLINE_AFTER, NOW)).isFalse();
+  }
+
+  @Test
+  @DisplayName("managed AI 가 살아 있지 않고 접속도 3시간 끊겼으면 OFFLINE")
+  void managedNotAliveAndNotOnlineIsOffline() {
+    AgentFacts f = managedStale("SUBMITTED", false);
+    Verdict v = judgeOffline(f, NOW.minus(Duration.ofHours(3)));
+    assertThat(v.rule()).isEqualTo(UnresponsiveRules.OFFLINE);
+  }
+
+  /** 접속이 3시간 전에 끊긴 managed 외부 AI — alive 만 인자(하트비트 등으로 살아 있는지). */
+  private static AgentFacts managedStale(String state, boolean alive) {
+    return new AgentFacts(
+        7L,
+        "봇",
+        true,
+        false,
+        NOW.minus(Duration.ofHours(3)),
+        state,
+        ENTERED,
+        alive,
+        true,
+        List.of(),
+        "WP-9",
+        null,
+        null,
+        null);
+  }
+
+  @Test
+  @DisplayName("접속 중인 외부 AI 는 오프라인이 아니다")
+  void onlineExternalIsNotOffline() {
+    AgentFacts f = external("INPUT_REQUIRED", true, true, List.of());
+    assertThat(judgeOffline(f, ENTERED).unresponsive()).isFalse();
+  }
+
+  @Test
+  @DisplayName("오프라인 기준 시각은 마지막 접속과 방문 기준 시각 중 늦은 것, 접속 기록이 없으면 방문 기준 시각")
+  void offlineBase_isLater() {
+    Instant visit = NOW.minus(Duration.ofHours(3));
+    assertThat(UnresponsiveRules.offlineBase(offline("SUBMITTED", null), visit)).isEqualTo(visit);
+    Instant older = visit.minus(Duration.ofHours(1));
+    assertThat(UnresponsiveRules.offlineBase(offline("SUBMITTED", older), visit)).isEqualTo(visit);
+    Instant newer = visit.plus(Duration.ofHours(1));
+    assertThat(UnresponsiveRules.offlineBase(offline("SUBMITTED", newer), visit)).isEqualTo(newer);
+  }
+
+  /** 접속은 3시간 전에 끊긴 비managed 외부 AI(시작한 행) — 행 갱신·하트비트 시각만 인자. */
+  private static AgentFacts startedOffline(String state, Instant rowAt, Instant beat) {
+    return new AgentFacts(
+        7L,
+        "봇",
+        true,
+        false,
+        NOW.minus(Duration.ofHours(3)),
+        state,
+        rowAt,
+        false,
+        false,
+        List.of(),
+        "WP-9",
+        beat,
+        null,
+        null);
+  }
+
+  @Test
+  @DisplayName("시작한 WORKING 은 접속이 3시간 끊겼어도 하트비트가 5분 전이면 OFFLINE 이 아니다(WP-3035)")
+  void startedWorkingRecentHeartbeatIsNotOffline() {
+    AgentFacts f =
+        startedOffline("WORKING", NOW.minus(Duration.ofHours(3)), NOW.minus(Duration.ofMinutes(5)));
+    Verdict v = judgeOffline(f, NOW.minus(Duration.ofHours(3)));
+    assertThat(v.unresponsive()).isFalse();
+    assertThat(UnresponsiveRules.offlineFor(f, NOW.minus(Duration.ofHours(3)), OFFLINE_AFTER, NOW))
+        .isFalse();
+  }
+
+  @Test
+  @DisplayName("시작한 WAITING 은 접속이 3시간 끊겼어도 행 갱신이 10분 전이면 OFFLINE 이 아니다(WP-3035)")
+  void startedWaitingRecentReportIsNotOffline() {
+    AgentFacts f = startedOffline("WAITING", NOW.minus(Duration.ofMinutes(10)), null);
+    assertThat(judgeOffline(f, NOW.minus(Duration.ofHours(3))).unresponsive()).isFalse();
+  }
+
+  @Test
+  @DisplayName("시작한 WAITING 이 접속·보고·하트비트 모두 2시간 넘게 없으면 OFFLINE(기존 동작)")
+  void startedWaitingEverythingStaleIsOffline() {
+    AgentFacts f =
+        startedOffline("WAITING", NOW.minus(Duration.ofHours(2)), NOW.minus(Duration.ofHours(2)));
+    Verdict v = judgeOffline(f, NOW.minus(Duration.ofHours(3)));
+    assertThat(v.rule()).isEqualTo(UnresponsiveRules.OFFLINE);
+  }
+
+  @Test
+  @DisplayName("시작 전(SUBMITTED) 행의 갱신·하트비트는 오프라인 기준에 세지 않는다 — 시스템이 쓴 행이라 AI 활동이 아니다(WP-3035)")
+  void submittedRowTimestampsDoNotCountAsActivity() {
+    Instant visit = NOW.minus(Duration.ofHours(3));
+    AgentFacts f =
+        startedOffline(
+            "SUBMITTED", NOW.minus(Duration.ofMinutes(5)), NOW.minus(Duration.ofMinutes(5)));
+    assertThat(UnresponsiveRules.offlineBase(f, visit)).isEqualTo(f.lastSeenAt());
+    assertThat(UnresponsiveRules.offlineFor(f, visit, OFFLINE_AFTER, NOW)).isTrue();
+  }
+
+  @Test
+  @DisplayName("OFFLINE 문구는 「담당 AI {이름} {경과} 오프라인 · 마지막 접속 HH:mm」")
+  void offlineMessage() {
+    AgentFacts f = offline("SUBMITTED", NOW.minus(Duration.ofHours(2)));
+    Instant visit = NOW.minus(Duration.ofHours(3));
+    Verdict v = judgeOffline(f, visit);
+    assertThat(UnresponsiveRules.message(f, v, ENTERED, visit, NOW))
+        .startsWith("담당 AI 봇 2시간째 오프라인 · 마지막 접속 ")
+        .isEqualTo("담당 AI 봇 2시간째 오프라인 · 마지막 접속 10:00");
+    // 접속 기록이 없으면 방문 기준 시각부터 센다.
+    AgentFacts never = offline("SUBMITTED", null);
+    assertThat(UnresponsiveRules.message(never, v, ENTERED, visit, NOW))
+        .isEqualTo("담당 AI 봇 3시간째 오프라인 · 마지막 접속 없음");
+  }
+
   private static Verdict judge(AgentFacts f, Duration elapsed) {
     return UnresponsiveRules.judge(f, U, ENTERED, ENTERED.plus(elapsed));
   }

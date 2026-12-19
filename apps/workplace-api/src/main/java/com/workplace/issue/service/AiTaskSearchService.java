@@ -214,7 +214,7 @@ public class AiTaskSearchService {
                 new WorkflowSuspendedView(
                     s.nodeKey(),
                     s.nodeName() == null ? s.nodeKey() : s.nodeName(),
-                    new IssueWorkflowView.SuspendReason(s.rule(), s.message()),
+                    new IssueWorkflowView.SuspendReason(s.rule(), s.message(), s.cause()),
                     s.suspendedAt(),
                     s.assigneeIds().stream().map(users::get).filter(Objects::nonNull).toList())));
     return out;
