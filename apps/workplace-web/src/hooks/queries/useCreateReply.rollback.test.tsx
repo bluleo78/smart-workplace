@@ -219,6 +219,20 @@ describe('useCreateReply — 실패 시 낙관 답글 되돌리기', () => {
     await act(async () => { b.resolve({ data: msg({ id: 502 }) }); await pb })
     expect(inv).toHaveBeenCalledTimes(2)
   })
+
+  // WP-3064: 답글 목록 조회가 데이터 없이 실패한 상태에서 보내면 onMutate 가 합성 1페이지 캐시를 만들지 않는다 —
+  // 실패 안내를 지우지 않고, 무효화로 재조회해 진짜 답글 목록을 되살린다.
+  it('답글 목록이 데이터 없이 실패한 채로 보내면 합성 캐시를 만들지 않고 무효화로 목록을 다시 받는다', async () => {
+    const qc = new QueryClient()
+    // data 없음 + errorUpdateCount 1 인 실패 상태를 미리 만든다.
+    await qc.prefetchQuery({ queryKey: messagingKeys.thread(PARENT), queryFn: () => Promise.reject(new Error('boom')), retry: false })
+    createMessage.mockImplementation(() => Promise.resolve({ data: msg({ id: 9601, body: '보냄' }) }))
+    const invalidate = vi.spyOn(qc, 'invalidateQueries')
+    const { result } = render(qc)
+    await act(async () => { await result.current.mutateAsync({ body: '보냄' }) })
+    expect(qc.getQueryData(messagingKeys.thread(PARENT))).toBeUndefined() // 합성 캐시 없음
+    expect(invalidate).toHaveBeenCalledTimes(1) // 복구 재조회
+  })
 })
 
 // 스레드 부모 거절 400 은 ThreadPanel 안내가 알리므로 오류 토스트를 또 띄우지 않는다(WP-2716). 다른 실패는 그대로 토스트.

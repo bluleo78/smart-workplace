@@ -8,8 +8,10 @@ import { screen, waitFor, within } from '@testing-library/react'
 import { http, HttpResponse, type RequestHandler } from 'msw'
 import { describe, expect, test, vi } from 'vitest'
 
+import { controllableEvents } from '@/test/kits/projects/issueDetailEvents'
 import { issueChatHandlers, recordRequests } from '@/test/kits/projects/issueDetailStubs'
 import { openIssueDetail } from '@/test/kits/projects/openIssueDetail'
+import { clickRetryAndExpectErrorKept, gate } from '@/test/loadErrorRetry'
 import { settleAbsence } from '@/test/nextFrames'
 import { PAGE_LOAD_TIMEOUT } from '@/test/renderPage'
 import type { ChatMessageResponse, ChatThreadResponse } from '@/types/chat'
@@ -241,5 +243,106 @@ describe('멘션 후보 배선 (WP-1492)', () => {
     await user.click(screen.getByTestId('chat-composer-submit'))
     await waitFor(() => expect(sent).toHaveLength(1))
     expect(sent[0]).toContain('<@50>')
+  })
+})
+
+describe('메시지 목록 조회 실패 (WP-3064)', () => {
+  // 목록이 데이터 없이 실패하면 빈 대화가 아니라 실패 안내 + 다시 시도다.
+  test.each([['500', () => HttpResponse.json({}, { status: 500 })], ['연결 끊김', () => HttpResponse.error()]])(
+    '메시지 목록이 %s 이면 「메시지를 불러오지 못했습니다」와 다시 시도를 보인다',
+    async (_n, reply) => {
+      await openChat(thread(), { handlers: [http.get(`/api/v1/chat/threads/${THREAD_ID}/messages`, reply)] })
+      const error = await screen.findByTestId('issue-chat-messages-error')
+      expect(error).toHaveTextContent('메시지를 불러오지 못했습니다')
+      expect(screen.getByTestId('issue-chat-messages-error-retry')).toBeInTheDocument()
+      expect(screen.queryByTestId('chat-empty')).not.toBeInTheDocument()
+      expect(screen.queryByTestId('chat-message-100')).not.toBeInTheDocument()
+    },
+  )
+
+  // 정상 빈 목록은 기존 빈 안내를 그대로 쓴다(실패 안내로 바뀌지 않는다).
+  test('목록이 정상적으로 비면 실패 안내 없이 빈 대화 안내가 나온다', async () => {
+    await openChat(thread({ recentMessages: [] }))
+    expect(await screen.findByTestId('chat-empty')).toHaveTextContent('아직 대화가 없습니다. 첫 메시지를 남겨보세요.')
+    expect(screen.queryByTestId('issue-chat-messages-error')).not.toBeInTheDocument()
+  })
+
+  // 다시 시도로 부르는 중(pending)에도 안내가 남아야 한다 — isError 로만 그리면 누르는 순간 안내가 번쩍 사라졌다(WP-881).
+  test('다시 시도가 성공하기 전까지 실패 안내가 남고, 성공하면 빈 대화 안내로 바뀐다', async () => {
+    let calls = 0
+    const second = gate()
+    const handler = http.get(`/api/v1/chat/threads/${THREAD_ID}/messages`, async () => {
+      calls += 1
+      if (calls === 1) return HttpResponse.json({}, { status: 500 })
+      // 둘째 응답을 붙잡아 다시 부르는 중의 안내 유지를 본 뒤 풀면 정상 빈 목록이다.
+      await second.promise
+      return HttpResponse.json({ items: [], nextCursor: null, hasMore: false })
+    })
+    const { user } = await openChat(thread(), { handlers: [handler] })
+    try {
+      await clickRetryAndExpectErrorKept(user, 'issue-chat-messages-error', () => calls)
+    } finally {
+      second.release()
+    }
+    expect(await screen.findByTestId('chat-empty')).toBeInTheDocument()
+    expect(screen.queryByTestId('issue-chat-messages-error')).not.toBeInTheDocument()
+  })
+
+  // 실패한 채로 글을 보내도 onMutate 가 합성 1페이지 캐시를 만들지 않아(WP-3064) 안내가 남고, 보낸 글 하나짜리 목록이 되지 않는다.
+  test('실패한 채로 글을 보내도 실패 안내가 남고 보낸 글 하나짜리 목록이 되지 않는다', async () => {
+    const saved = createChatMessage({ id: 1001, threadId: THREAD_ID, authorId: ME_ID, body: '보냄' })
+    let gets = 0
+    const { user } = await openChat(thread(), {
+      handlers: [
+        http.get(`/api/v1/chat/threads/${THREAD_ID}/messages`, () => {
+          gets += 1
+          return HttpResponse.json({}, { status: 500 })
+        }),
+        http.post(`/api/v1/chat/threads/${THREAD_ID}/messages`, () => HttpResponse.json(saved, { status: 201 })),
+      ],
+    })
+    await screen.findByTestId('issue-chat-messages-error')
+    const getsBeforeSend = gets
+    await user.type(screen.getByTestId('chat-composer-input'), '보냄')
+    await user.click(screen.getByTestId('chat-composer-submit'))
+    // 안내 존재만 기다리면 이미 떠 있는 안내로 곧바로 통과한다 — 전송 완료 뒤 무효화 재조회(GET 이 한 번 더)가
+    // 실제로 일어날 때까지 기다린 뒤, 실패 안내가 그대로이고 보낸 행이 합성 캐시에도 없는지를 단언한다.
+    await waitFor(() => expect(gets).toBeGreaterThan(getsBeforeSend))
+    expect(screen.getByTestId('issue-chat-messages-error')).toBeInTheDocument()
+    expect(screen.queryByTestId('chat-message-1001')).not.toBeInTheDocument()
+  })
+
+  // 라이브 검증에서 찾은 갈래(WP-3064) — 목록이 실패한 뒤 보낸 글이 성공하면 서버가 같은 글을 SSE 로 되돌려 주고,
+  // 그 프레임이 스레드 캐시의 recentMessages 를 갱신한다. 갱신된 시드는 messages 쿼리의 initialData 가 되는데,
+  // 데이터 없이 실패한 쿼리에는 TanStack Query 가 그 시드를 성공으로 넣어 실패 안내가 사라지고 보낸 글 하나만 남는다.
+  test('실패 뒤 SSE 가 스레드 시드를 갱신해도 실패 안내가 남고 보낸 글 하나짜리 목록이 되지 않는다', async () => {
+    const events = controllableEvents()
+    const saved = createChatMessage({ id: 1001, threadId: THREAD_ID, authorId: ME_ID, body: '보냄' })
+    let gets = 0
+    const { user } = await openChat(thread(), {
+      handlers: [
+        events.handler,
+        http.get(`/api/v1/chat/threads/${THREAD_ID}/messages`, () => {
+          gets += 1
+          return HttpResponse.json({}, { status: 500 })
+        }),
+        http.post(`/api/v1/chat/threads/${THREAD_ID}/messages`, () => HttpResponse.json(saved, { status: 201 })),
+        http.post(`/api/v1/chat/threads/${THREAD_ID}/read`, () => new HttpResponse(null, { status: 204 })),
+      ],
+    })
+    await screen.findByTestId('issue-chat-messages-error')
+    const getsBeforeSend = gets
+    await user.type(screen.getByTestId('chat-composer-input'), '보냄')
+    await user.click(screen.getByTestId('chat-composer-submit'))
+    await waitFor(() => expect(gets).toBeGreaterThan(getsBeforeSend))
+    // 보낸 글을 서버가 SSE 로 되돌려 준다 — 스레드 캐시의 recentMessages 가 이 메시지로 갱신된다.
+    await events.push(`event: chat.message.created\ndata: ${JSON.stringify(saved)}\n\n`)
+    // 같은 스트림 뒤의 typing 프레임이 화면에 붙으면 앞 created 프레임도 처리됐다(프레임은 순서대로 처리된다).
+    await events.push(
+      `event: chat.thread.typing\ndata: ${JSON.stringify({ threadId: THREAD_ID, userId: 99, name: 'AI Agent' })}\n\n`,
+    )
+    await screen.findByTestId('chat-typing')
+    expect(screen.getByTestId('issue-chat-messages-error')).toBeInTheDocument()
+    expect(screen.queryByTestId('chat-message-1001')).not.toBeInTheDocument()
   })
 })
