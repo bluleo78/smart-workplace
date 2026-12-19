@@ -362,8 +362,10 @@ function findScrollRoot(target: HTMLElement | null): HTMLElement | null {
  * 본문 상세 제목(h2)이 스크롤 영역 안에서 보이는 동안 true — 그때만 상단 바 제목을 감춘다(WP-3070 리뷰 2).
  * 메일 상세의 `useScrolledPast` 와 같은 IntersectionObserver 방식이다. 대상이 없으면(불러오는 중·오류·없음) effect 가
  * 관찰을 걸지 않으므로 바깥에서 제목을 켜 두어, 상세가 아직·더는 이름을 그리지 않을 때 정보를 상단 바 제목이 맡는다(리뷰 1).
+ * `isMobile` 을 함께 받는 것은 폭에 따라 스크롤 조상이 갈리는 배치(또는 폭 조건형 스크롤러)가 생겨도 낡은 조상으로
+ * 관찰하지 않도록, 폭 신호가 바뀌면 관찰을 다시 걸기 위해서다(리뷰 후속 2).
  */
-function useDetailTitleInView(target: HTMLElement | null): boolean {
+function useDetailTitleInView(target: HTMLElement | null, isMobile: boolean): boolean {
   // 대상이 처음 붙거나 바뀔 때는 「화면에 있는 쪽」으로 둔다 — IO 가 첫 보고를 내기 전 한 프레임 두 제목이 겹치지 않게.
   // effect 가 아니라 렌더 중 조정(React 의 props 가 바뀔 때 상태 고치는 법)으로 감싸, effect 안 setState 경고를 피한다.
   const [inView, setInView] = useState(true)
@@ -374,10 +376,18 @@ function useDetailTitleInView(target: HTMLElement | null): boolean {
   }
   useEffect(() => {
     if (!target || typeof IntersectionObserver === 'undefined') return
-    const io = new IntersectionObserver(([e]) => setInView(e.isIntersecting), { root: findScrollRoot(target) })
+    // 「화면에 있는 것」 — 겹치거나, 아래에 있어 아직 닿지 않았거나, 아래가 잘려 반만 남은 제목. 없다고 보는 것은
+    // 위로 스크롤돼 완전히 벗어난 경우뿐 — 메일 useScrolledPast 가 「위로 지나감」만 나간 것으로 보는 것과 같은 기준
+    // (아래·잘림 은 화면에 있는 것으로 둔다). 리뷰 후속 1.
+    const io = new IntersectionObserver(
+      ([e]) => setInView(e.isIntersecting || e.boundingClientRect.top >= (e.rootBounds?.top ?? 0)),
+      { root: findScrollRoot(target) },
+    )
     io.observe(target)
     return () => io.disconnect()
-  }, [target])
+    // isMobile: 지금은 ContactModuleLayout 의 스크롤기가 두 폭 공통이라 조상이 같아도, 폭에 따라 갈리는 배치가 생기면
+    // findScrollRoot 가 다른 요소를 가리킨다 — 렌더마다 새로 찾지 않고 폭 신호로 다시 건다.
+  }, [target, isMobile])
   return inView
 }
 
@@ -426,7 +436,8 @@ export function ContactsPage() {
   // 제목이 그려지지 않는 분기(불러오는 중·오류·없음)에서는 상단 바 제목이 「어느 연락처인지」를 맡는다(리뷰 1),
   // 본문 제목이 스크롤로 화면 밖에 나가면 다시 보여 준다(리뷰 2 — 메일 상세와 같은 장치).
   const [detailTitleEl, setDetailTitleEl] = useState<HTMLHeadingElement | null>(null)
-  const detailTitleInView = useDetailTitleInView(detailTitleEl)
+  // isMobile 을 함께 넘긴다 — 폭이 바뀌면 스크롤 조상이 갈릴 수 있어 관찰을 다시 걸어야 한다(리뷰 후속 2).
+  const detailTitleInView = useDetailTitleInView(detailTitleEl, isMobile)
   // 감추는 조건: 본문 제목이 실제로 붙어 있고 화면에 있는 동안만 — 그 밖에는 상단 바 제목을 켠다(titleVisible=true).
   const hideBarTitle = detailTitleEl != null && detailTitleInView
 
