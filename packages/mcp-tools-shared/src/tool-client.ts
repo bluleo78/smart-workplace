@@ -1140,7 +1140,7 @@ export interface ProjectToolClient extends ProjectMetaClient, IssueRelationTypeC
   /** POST /projects/{key}/members — 프로젝트 OWNER 만(WP-349). 이미 멤버·비활성·개인 프로젝트에 사람 추가는 409. */
   addProjectMember(
     projectKey: string,
-    body: { userId: number; role: 'OWNER' | 'MEMBER' },
+    body: { userId: number; role: 'OWNER' | 'MEMBER' | 'VIEWER' },
   ): Promise<{ userId: number; username: string; name?: string; role?: string; [key: string]: unknown }>;
   /** POST /projects/{key}/{labels|milestones|cycles} — 라벨·마일스톤·사이클 생성(WP-356). 이름 중복은 409. */
   createProjectMeta(projectKey: string, kind: ProjectMetaKind, body: Record<string, unknown>): Promise<unknown>;

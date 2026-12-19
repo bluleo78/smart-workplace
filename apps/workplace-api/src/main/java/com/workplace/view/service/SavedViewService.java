@@ -35,7 +35,8 @@ public class SavedViewService {
   /** 멤버용 — 호출자에게 보이는 뷰 목록(내 것 + SHARED). */
   @Transactional(readOnly = true)
   public List<SavedViewResponse> list(Long callerId, String projectKey) {
-    var project = accessGuard.assertMember(projectKey, callerId);
+    // 읽기 진입점 — 보기 전용(VIEWER) 멤버도 본다(WP-3065).
+    var project = accessGuard.assertProjectReader(projectKey, callerId);
     return repository.findVisible(project.id(), callerId).stream()
         .map(r -> toResponse(r, callerId))
         .toList();

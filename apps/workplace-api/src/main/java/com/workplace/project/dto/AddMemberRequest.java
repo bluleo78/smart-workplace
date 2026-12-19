@@ -6,4 +6,4 @@ import jakarta.validation.constraints.Pattern;
 
 /** 멤버 추가 요청. */
 public record AddMemberRequest(
-    @NotNull Long userId, @NotBlank @Pattern(regexp = "OWNER|MEMBER") String role) {}
+    @NotNull Long userId, @NotBlank @Pattern(regexp = "OWNER|MEMBER|VIEWER") String role) {}

@@ -2,6 +2,7 @@ package com.workplace.project.service;
 
 import com.workplace.global.security.PermissionChecker;
 import com.workplace.project.dto.MemberRow;
+import com.workplace.project.dto.ProjectRoles;
 import com.workplace.project.dto.ProjectRow;
 import com.workplace.project.exception.ProjectAccessDeniedException;
 import com.workplace.project.exception.ProjectNotFoundException;
@@ -28,6 +29,20 @@ public class ProjectAccessGuard {
   private final PermissionChecker permissionChecker;
 
   /**
+   * 보기 전용 멤버 역할(WP-3065) — 프로젝트를 읽기만 하고 데이터를 바꾸지 못한다. 순위는 OWNER > MEMBER > VIEWER 지만 {@link
+   * #assertWithRole} 의 역할 비교는 순위가 아니라 같은 값 비교다.
+   */
+  public static final String VIEWER = ProjectRoles.VIEWER;
+
+  /**
+   * 쓸 수 있는 멤버 역할인가 — 역할이 있고(멤버) 보기 전용이 아니면 true. 가드를 거치지 않고 역할 문자열만 보는 판정이 한 곳을 쓰게 한다. 멤버가
+   * 아니면(null) 거짓이다. ADMIN 은 호출자가 따로 본다.
+   */
+  public static boolean isWriterRole(String role) {
+    return role != null && !VIEWER.equals(role);
+  }
+
+  /**
    * 프로젝트가 존재하고, 호출자가 멤버(또는 ADMIN)인지 확인. 통과 시 프로젝트 row 반환.
    *
    * @throws ProjectNotFoundException 프로젝트가 없거나 soft-deleted 이거나, 볼 수 없는 프로젝트인 경우(WP-629)
@@ -48,7 +63,9 @@ public class ProjectAccessGuard {
   }
 
   /**
-   * 프로젝트 멤버십을 보장하며, requiredRole 이 지정되면 해당 역할 보유까지 검증. ADMIN 은 모든 검증을 우회.
+   * 프로젝트 멤버십을 보장하며, requiredRole 이 지정되면 해당 역할 보유까지 검증. ADMIN 은 모든 검증을 우회. requiredRole 이 null 이면 「쓸
+   * 수 있는 멤버」를 뜻해 보기 전용(VIEWER) 멤버는 403 이다(WP-3065, fail-closed) — 읽기 진입점은 {@link
+   * #assertProjectReader} 를 쓴다.
    *
    * @param projectKey 프로젝트 key
    * @param userId 호출자 ID
@@ -56,25 +73,47 @@ public class ProjectAccessGuard {
    * @return 검증된 프로젝트 row
    */
   public ProjectRow assertWithRole(String projectKey, Long userId, String requiredRole) {
-    ProjectRow project =
-        projectRepository.findByKey(projectKey).orElseThrow(ProjectNotFoundException::hidden);
+    ProjectRow project = resolve(projectKey);
     // ADMIN 은 멤버십/역할 검증을 우회 — 단, PERSONAL 은 소유자만 접근 (완전 비공개)
     if (adminBypass(project, userId)) {
       return project;
     }
-    MemberRow member = memberRepository.find(project.id(), userId).orElse(null);
-    if (member == null) {
-      // 볼 수조차 없는 프로젝트면 없는 프로젝트와 같은 404(WP-629) — 쓰기 경로가 403 이면 키를 바꿔 넣어 비공개 프로젝트의 존재를 알 수 있다.
-      // 볼 수 있는 프로젝트(OPEN)의 비멤버만 403.
-      if (!isReadable(project, userId)) {
-        throw ProjectNotFoundException.hidden();
-      }
-      throw new ProjectAccessDeniedException("프로젝트 멤버가 아닙니다");
+    MemberRow member = loadMember(project, userId);
+    if (requiredRole == null && VIEWER.equals(member.role())) {
+      throw new ProjectAccessDeniedException("보기 전용 멤버는 바꿀 수 없습니다");
     }
     if (requiredRole != null && !requiredRole.equals(member.role())) {
       throw new ProjectAccessDeniedException("권한이 부족합니다: " + requiredRole + " 필요");
     }
     return project;
+  }
+
+  /**
+   * 읽기 진입점용 멤버 가드(WP-3065) — {@link #assertMember} 와 같되 보기 전용(VIEWER) 멤버도 통과한다. 멤버 목록처럼 「멤버면 볼 수
+   * 있다」인 진입점만 쓴다. 쓰기 경로에 쓰면 VIEWER 가 쓰기를 하게 되므로 쓰지 않는다.
+   */
+  public ProjectRow assertProjectReader(String projectKey, Long userId) {
+    ProjectRow project = resolve(projectKey);
+    if (!adminBypass(project, userId)) {
+      loadMember(project, userId); // 역할은 보지 않는다 — 멤버이기만 하면 VIEWER 도 통과
+    }
+    return project;
+  }
+
+  /** 호출자의 멤버 행을 읽는다 — 멤버가 아니면 던진다(볼 수 없는 프로젝트면 404, OPEN 의 비멤버만 403). */
+  private MemberRow loadMember(ProjectRow project, Long userId) {
+    return memberRepository
+        .find(project.id(), userId)
+        .orElseThrow(
+            () -> {
+              // 볼 수조차 없는 프로젝트면 없는 프로젝트와 같은 404(WP-629) — 쓰기 경로가 403 이면 키를 바꿔 넣어 비공개 프로젝트의 존재를 알 수
+              // 있다.
+              // 볼 수 있는 프로젝트(OPEN)의 비멤버만 403.
+              if (!isReadable(project, userId)) {
+                return ProjectNotFoundException.hidden();
+              }
+              return new ProjectAccessDeniedException("프로젝트 멤버가 아닙니다");
+            });
   }
 
   /**
@@ -165,15 +204,38 @@ public class ProjectAccessGuard {
    * 이슈의 수정은 assertContentWritable 이 별도 제어.
    */
   public ProjectRow assertIssueCreatable(String projectKey, Long userId) {
-    return assertReadable(projectKey, userId);
+    ProjectRow project = assertReadable(projectKey, userId);
+    // 보기 전용(VIEWER) 멤버는 접수함(OPEN) 밖에서 이슈를 만들 수 없다(WP-3065) — OPEN 에서는 비멤버와 같은 접수 권한을 유지한다.
+    if (isViewerBlocked(project, userId)) {
+      throw new ProjectAccessDeniedException("보기 전용 멤버는 이슈를 만들 수 없습니다");
+    }
+    return project;
   }
 
   /**
-   * 호출자가 프로젝트 멤버이거나 (비PERSONAL) ADMIN 인지 반환. 워크플로 필드 편집 가능 여부 판단용 헬퍼로 assertContentWritable 내부에서도
-   * 사용한다.
+   * 호출자가 쓸 수 있는 프로젝트 멤버이거나 (비PERSONAL) ADMIN 인지 반환 — 보기 전용(VIEWER) 멤버는 false(WP-3065). 워크플로 필드 편집
+   * 가능 여부 판단용 헬퍼로 assertContentWritable 내부에서도 사용한다.
    */
   public boolean isMemberOrAdmin(ProjectRow project, Long userId) {
-    return adminBypass(project, userId) || memberRepository.find(project.id(), userId).isPresent();
+    return adminBypass(project, userId) || isWriter(project.id(), userId);
+  }
+
+  /** 쓸 수 있는 멤버(보기 전용 아닌 멤버)인가 — ADMIN 우회 없이 멤버 행의 역할만 본다. 멤버가 아니면 false. */
+  public boolean isWriter(Long projectId, Long userId) {
+    return memberRepository.find(projectId, userId).map(m -> isWriterRole(m.role())).orElse(false);
+  }
+
+  /**
+   * 보기 전용(VIEWER) 멤버라 쓰기가 막히는가(WP-3065) — 접수함(OPEN) 밖에서만 막는다(OPEN 에서는 비멤버와 같은 접수 권한을 유지). {@link
+   * #viewerRole} 이 ADMIN 우회를 먼저 보므로 VIEWER 로 넣은 ADMIN 은 막히지 않는다.
+   */
+  public boolean isViewerBlocked(ProjectRow project, Long callerId) {
+    return isViewerBlockedAs(project, viewerRole(project, callerId));
+  }
+
+  /** {@link #isViewerBlocked} 의 판정을 이미 읽은 viewerRole 로 한다 — 같은 멤버 행을 다시 읽지 않게. */
+  public static boolean isViewerBlockedAs(ProjectRow project, String viewerRole) {
+    return !"OPEN".equals(project.type()) && VIEWER.equals(viewerRole);
   }
 
   /**
@@ -188,7 +250,7 @@ public class ProjectAccessGuard {
   }
 
   /**
-   * 요청자의 이 프로젝트 역할 — ADMIN 우회 대상이면 "ADMIN", 아니면 멤버 role("OWNER"·"MEMBER"), 멤버가 아니면 null.
+   * 요청자의 이 프로젝트 역할 — ADMIN 우회 대상이면 "ADMIN", 아니면 멤버 role("OWNER"·"MEMBER"·"VIEWER"), 멤버가 아니면 null.
    * assertWithRole 과 같은 규칙을 역할·멤버 조회 각 1회로 내 준다 — 목록 항목마다 권한 플래그를 계산하는 곳(라벨 수정·삭제 가능 여부, WP-394)이
    * 쓴다.
    */
@@ -227,8 +289,8 @@ public class ProjectAccessGuard {
   }
 
   /**
-   * 이미 계산한 viewerRole("ADMIN"·"OWNER"·"MEMBER"·null)로 버전 변경 여부를 판정한다. 권한 코드는 필요할 때만 읽는다(ADMIN·비멤버는
-   * 조회 없음, OWNER 가 project:manage 를 가지면 version:manage 는 읽지 않음).
+   * 이미 계산한 viewerRole("ADMIN"·"OWNER"·"MEMBER"·"VIEWER"·null)로 버전 변경 여부를 판정한다. 권한 코드는 필요할 때만
+   * 읽는다(ADMIN·비멤버는 조회 없음, OWNER 가 project:manage 를 가지면 version:manage 는 읽지 않음).
    */
   public boolean canManageVersionsAs(String viewerRole, Long userId) {
     return versionManageAllowed(
@@ -253,15 +315,16 @@ public class ProjectAccessGuard {
   }
 
   /**
-   * 버전 변경 판정의 순수 규칙 한 곳 — ADMIN 이면 통과, 비멤버(null)는 거절, 멤버면 (OWNER ∧ project:manage) ∨
-   * version:manage. 권한은 공급자로 받아 필요할 때만 읽는다. viewerRole 은 {@link #viewerRole} 의 값.
+   * 버전 변경 판정의 순수 규칙 한 곳 — ADMIN 이면 통과, 비멤버(null)와 보기 전용(VIEWER)은 거절(회사 권한 version:manage 가 있어도,
+   * WP-3065), 멤버면 (OWNER ∧ project:manage) ∨ version:manage. 권한은 공급자로 받아 필요할 때만 읽는다. viewerRole 은
+   * {@link #viewerRole} 의 값.
    */
   public static boolean versionManageAllowed(
       String viewerRole, BooleanSupplier hasProjectManage, BooleanSupplier hasVersionManage) {
     if ("ADMIN".equals(viewerRole)) {
       return true;
     }
-    if (viewerRole == null) {
+    if (!isWriterRole(viewerRole)) {
       return false;
     }
     return ("OWNER".equals(viewerRole) && hasProjectManage.getAsBoolean())
@@ -270,13 +333,14 @@ public class ProjectAccessGuard {
 
   /**
    * 이슈 보고자를 바꿀 수 있는지(WP-944) — 프로젝트 OWNER·ADMIN, 또는 지금 보고자 본인(넘겨주기). 보고자는 내용 쓰기·삭제 권한에 쓰여
-   * (canWriteContent·softDelete) 일반 멤버에게는 열지 않는다. 바꾸기 API 와 상세 화면 플래그가 이 한 곳의 판정을 쓴다.
+   * (canWriteContent·softDelete) 일반 멤버에게는 열지 않는다. 바꾸기 API 와 상세 화면 플래그가 이 한 곳의 판정을 쓴다. 보기 전용(VIEWER)
+   * 멤버는 보고자 본인이어도 접수함(OPEN) 에서만 넘길 수 있다 — 비멤버와 같은 취급(WP-3065).
    */
   public boolean canChangeReporter(ProjectRow project, Long reporterId, Long callerId) {
-    if (reporterId != null && reporterId.equals(callerId)) {
-      return true;
-    }
     String role = viewerRole(project, callerId);
+    if (reporterId != null && reporterId.equals(callerId)) {
+      return !isViewerBlockedAs(project, role);
+    }
     return "OWNER".equals(role) || "ADMIN".equals(role);
   }
 

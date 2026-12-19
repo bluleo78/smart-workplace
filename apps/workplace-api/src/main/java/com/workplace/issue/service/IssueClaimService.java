@@ -14,7 +14,6 @@ import com.workplace.issue.workflow.repository.WorkflowRunRepository;
 import com.workplace.issue.workflow.service.WorkflowModelLoader;
 import com.workplace.label.dto.LabelSummary;
 import com.workplace.project.exception.ProjectAccessDeniedException;
-import com.workplace.project.repository.ProjectMemberRepository;
 import com.workplace.project.service.ProjectAccessGuard;
 import com.workplace.user.dto.UserKind;
 import com.workplace.user.repository.UserRepository;
@@ -38,7 +37,6 @@ import org.springframework.transaction.annotation.Transactional;
 public class IssueClaimService {
 
   private final ProjectAccessGuard accessGuard;
-  private final ProjectMemberRepository memberRepository;
   private final UserRepository userRepository;
   private final AgentRuntimeSettingService runtimeSettingService;
   private final IssueRepository issueRepository;
@@ -82,7 +80,8 @@ public class IssueClaimService {
     var project = accessGuard.assertMember(projectKey, callerId);
 
     // ADMIN 은 assertMember 를 우회하지만 담당자는 구성원뿐이라, 비구성원 ADMIN 은 잠금 전에 가드와 같은 오류로 거른다.
-    if (memberRepository.find(project.id(), callerId).isEmpty()) {
+    // 보기 전용(VIEWER) 구성원은 담당자가 될 수 없으므로 멤버 행의 역할까지 본다(WP-3065).
+    if (!accessGuard.isWriter(project.id(), callerId)) {
       throw new ProjectAccessDeniedException("프로젝트 멤버가 아닙니다");
     }
 

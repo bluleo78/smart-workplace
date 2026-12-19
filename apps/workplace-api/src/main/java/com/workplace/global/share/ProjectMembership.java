@@ -69,8 +69,9 @@ public final class ProjectMembership {
   }
 
   /**
-   * 사람(userId)의 프로젝트(projectId) 실효 역할 — 직접 멤버 역할이 있으면 그것(OWNER·MEMBER, 부서의 MEMBER 보다 낮지 않다), 없고 부서로
-   * 걸리면 MEMBER, 멤버가 아니면 NULL. 스칼라 부분 질의라 select 목록에 그대로 쓴다.
+   * 사람(userId)의 프로젝트(projectId) 실효 역할 — 직접 멤버 역할이 있으면 그것(OWNER·MEMBER·VIEWER — 부서의 MEMBER 와 겹쳐도 직접
+   * 역할이 이긴다. 직접 VIEWER 는 부서 MEMBER 보다 낮다), 없고 부서로 걸리면 MEMBER, 멤버가 아니면 NULL. 스칼라 부분 질의라 select 목록에
+   * 그대로 쓴다.
    */
   public static Field<String> effectiveRole(Field<Long> projectId, Field<Long> userId) {
     ProjectMember m = PROJECT_MEMBER.as("pms_er_m");

@@ -40,8 +40,9 @@ import org.springframework.transaction.annotation.Transactional;
  * 변경도 함께 롤백된다(프로젝트 멤버와 공간 멤버가 어긋난 채로 커밋되지 않게). 프로젝트 테이블은 {@link ProjectNoteSpaceRepository} 로만
  * 읽는다(도메인 간 자바 의존 금지).
  *
- * <p>멤버 매핑: 프로젝트 OWNER → 공간 OWNER, MEMBER(사람·AI) → EDITOR, 프로젝트 멤버 부서 → 공간 부서 EDITOR. 그 밖의 공간 직접
- * 멤버·부서는 뺀다. 테넌트 ADMIN 은 프로젝트 멤버 행이 없으면 넣지 않는다. 「마지막 OWNER」 보호는 맞추기에 적용하지 않는다 — 프로젝트 쪽이 소유자를 정한다.
+ * <p>멤버 매핑: 프로젝트 OWNER → 공간 OWNER, MEMBER(사람·AI) → EDITOR, VIEWER → VIEWER, 프로젝트 멤버 부서 → 공간 부서
+ * EDITOR. 그 밖의 공간 직접 멤버·부서는 뺀다. 테넌트 ADMIN 은 프로젝트 멤버 행이 없으면 넣지 않는다. 「마지막 OWNER」 보호는 맞추기에 적용하지 않는다 —
+ * 프로젝트 쪽이 소유자를 정한다.
  */
 @Slf4j
 @Service
@@ -65,6 +66,9 @@ public class ProjectNoteSpaceService {
   private static final String ALREADY_LINKED = "이미 프로젝트에 연결된 노트 공간입니다";
 
   private static final String EDITOR = "EDITOR";
+
+  /** 공간 보기 전용 역할 — 프로젝트 보기 전용(VIEWER) 멤버가 받는다(WP-3065). */
+  private static final String VIEWER = "VIEWER";
 
   private final ProjectNoteSpaceRepository projects;
   private final WikiSpaceRepository spaces;
@@ -306,6 +310,12 @@ public class ProjectNoteSpaceService {
 
   // ── 멤버 맞추기 ──
 
+  /** 프로젝트 역할 → 공간 역할 — OWNER 는 OWNER, 보기 전용(VIEWER)은 VIEWER, 그 밖(MEMBER)은 EDITOR(WP-3065). */
+  private static String spaceRoleOf(String projectRole) {
+    if (OWNER.equals(projectRole)) return OWNER;
+    return VIEWER.equals(projectRole) ? VIEWER : EDITOR;
+  }
+
   /**
    * 공간 멤버를 프로젝트에 맞춘다 — 원하는 상태와 지금 상태를 각각 한 번씩 읽어 차이만 반영한다(조회 수가 인원 수에 따라 늘지 않게 — 부서 하나로 수백 명이 오가도,
    * WP-1129 와 같은 이유). 부서로 들어오는 사람은 부서 행으로 다루므로 사람 단위로 손대지 않는다.
@@ -317,7 +327,7 @@ public class ProjectNoteSpaceService {
     Map<Long, String> wantPeople = new HashMap<>();
     projects
         .findDirectMemberRoles(project.id())
-        .forEach((userId, role) -> wantPeople.put(userId, OWNER.equals(role) ? OWNER : EDITOR));
+        .forEach((userId, role) -> wantPeople.put(userId, spaceRoleOf(role)));
     Set<Long> wantGroups = new LinkedHashSet<>(projects.findDepartmentGroupIds(project.id()));
     Map<Long, String> havePeople = members.findDirectRoles(spaceId);
     Map<Long, String> haveGroups = groups.findRoles(spaceId);

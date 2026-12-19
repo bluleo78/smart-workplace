@@ -247,6 +247,10 @@ public class IssueAssigneeService {
     // 규칙(AssigneePolicy). 기존 담당자는 유지(제거만 허용)하도록 추가분만 본다.
     // 추가 대상 사용자는 한 번만 읽어 활성 검사·외부 AI 작업 생성·이력 요약에 함께 쓴다. 테넌트는 요청 컨텍스트(이 프로젝트는 RLS 로 그
     // 테넌트 것만 보인다) — 컨텍스트 없는 내부 호출이면 findAssigneeInfos 가 전역 활성만 본다.
+    // 보기 전용(VIEWER) 멤버는 새 담당이 될 수 없다(WP-3065) — 교체·증분·워크플로우 이동이 모두 이 쓰기를 지난다. 추가분만 본다.
+    if (!toAdd.isEmpty()) {
+      AssigneePolicy.requireNotViewer(project, toAdd, memberRepository);
+    }
     List<AssigneeInfo> addedUsers = userRepository.findAssigneeInfos(toAdd, TenantContext.get());
     AssigneePolicy.requireActive(addedUsers);
     // 개인 작업의 AI 담당은 주인의 개인 비서·공용 비서만(WP-2639) — 추가분만 보므로 이미 들어가 있는 담당은 그대로 둔다.

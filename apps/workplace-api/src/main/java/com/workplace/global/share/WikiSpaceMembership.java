@@ -1,5 +1,6 @@
 package com.workplace.global.share;
 
+import static com.workplace.jooq.Tables.WIKI_SPACE;
 import static com.workplace.jooq.Tables.WIKI_SPACE_MEMBER;
 import static com.workplace.jooq.Tables.WIKI_SPACE_MEMBER_GROUP;
 
@@ -52,10 +53,31 @@ public final class WikiSpaceMembership {
             .unionAll(DSL.select(departmentRole(spaceId, userId).as("role")))
             .asTable("wsm_er");
     Field<String> role = roles.field("role", String.class);
+    // 프로젝트 노트 공간(linked_project_id 있음)은 직접 행이 최종이다(WP-3065) — 직접 보기 전용(VIEWER)인 사람이 멤버 부서의 EDITOR 로
+    // 편집 권한을 얻지 않게. 프로젝트 공간의 직접 행은 프로젝트 직접 역할을 그대로 옮긴 것이라 직접 행이 부서 행(최대 EDITOR)보다 낮은 경우는 VIEWER
+    // 뿐이다.
+    // 일반 노트 공간은 linked_project_id 가 없어 이 값이 NULL 이고, 기존대로 가장 높은 역할이 이긴다.
+    WikiSpaceMember dm = WIKI_SPACE_MEMBER.as("wsm_er_dm");
+    var ws = WIKI_SPACE.as("wsm_er_s");
+    Field<String> projectDirect =
+        DSL.field(
+            DSL.select(dm.ROLE)
+                .from(dm)
+                .join(ws)
+                .on(ws.ID.eq(dm.SPACE_ID))
+                .where(dm.SPACE_ID.eq(spaceId))
+                .and(dm.USER_ID.eq(userId))
+                .and(ws.LINKED_PROJECT_ID.isNotNull()));
     // 부서 역할이 없으면(NULL) 바깥에서 거른다 — NULL 행이 직접 VIEWER 와 같은 높이로 정렬돼 실효 역할이 NULL 로 나오지 않게. 안쪽 조건에 다시 쓰면
     // 부서 쪽 재귀 질의가 두 번 돌아 여기서 한 번만 거른다(WP-1166).
-    return DSL.field(
-        DSL.select(role).from(roles).where(role.isNotNull()).orderBy(rank(role).desc()).limit(1));
+    return DSL.coalesce(
+        projectDirect,
+        DSL.field(
+            DSL.select(role)
+                .from(roles)
+                .where(role.isNotNull())
+                .orderBy(rank(role).desc())
+                .limit(1)));
   }
 
   /**

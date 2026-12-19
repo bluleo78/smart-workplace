@@ -412,6 +412,31 @@ class ProjectSettingsCopyTest extends IntegrationTestBase {
         .containsOnly(ownerId);
   }
 
+  /** 원본의 보기 전용(VIEWER) 멤버는 새 프로젝트에도 VIEWER 로 옮긴다(WP-3065) — MEMBER 로 올라가지 않는다. */
+  @Test
+  void copies_viewer_member_as_viewer() {
+    DemoSource demo = seedDemo(ownerId);
+    long viewer = createUser();
+    projectService.addMember(ownerId, demo.key(), new AddMemberRequest(viewer, "VIEWER"));
+
+    String copy = copyInto(ownerId, demo, all());
+
+    assertThat(members(copy)).contains(viewer + "|VIEWER");
+  }
+
+  /** 원본의 보기 전용(VIEWER) 멤버도 원본을 읽을 수 있으니 가져오기 원본으로 쓸 수 있다(WP-3065 리뷰) — 쓰기 권한은 필요 없다. */
+  @Test
+  void viewer_of_source_can_copy_from_it() {
+    DemoSource demo = seedDemo(ownerId);
+    long viewer = createUser();
+    projectService.addMember(ownerId, demo.key(), new AddMemberRequest(viewer, "VIEWER"));
+
+    String copy = copyInto(viewer, demo, all());
+
+    assertThat(labels(copy)).containsExactly("긴급|RED", "백엔드|GREEN", "프론트|BLUE");
+    assertThat(members(copy)).contains(viewer + "|OWNER");
+  }
+
   /**
    * 리뷰 후속 — 복사로 더한 사람·부서는 기존 멤버 추가와 같은 변경 알림을 낸다. 사람은 project-member, 부서는 project-member-group 으로
    * 각각 한 번에 모아(만든 사람은 빼고) 새 프로젝트 범위로 낸다 — 같은 트랜잭션 리스너(노트 공간 멤버 맞추기)와 화면 갱신이 손으로 더한 멤버와 같게 돈다.

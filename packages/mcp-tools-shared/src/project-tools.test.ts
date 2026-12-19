@@ -1022,11 +1022,19 @@ describe('add_project_member (WP-349)', () => {
     expect(c.addProjectMember).not.toHaveBeenCalled();
   });
 
-  it('OWNER 부여(권한 변경)는 확인 카드만 한다 — 입력에 role 이 없고 role 을 줘도 늘 MEMBER 로 추가한다', async () => {
+  it('role 을 주면 그대로 보낸다 — VIEWER(보기 전용)는 직접 실행도 된다(WP-3065)', async () => {
     const c = mockClient();
-    expect(Object.keys((tool(c, 'add_project_member').inputSchema as unknown as { shape: object }).shape)).toEqual(['projectKey', 'username']);
-    await tool(c, 'add_project_member').handler({ projectKey: 'WP', username: 'minsu', role: 'OWNER' });
-    expect(c.addProjectMember).toHaveBeenCalledWith('WP', { userId: 5, role: 'MEMBER' });
+    expect(Object.keys((tool(c, 'add_project_member').inputSchema as unknown as { shape: object }).shape)).toEqual(['projectKey', 'username', 'role']);
+    await tool(c, 'add_project_member').handler({ projectKey: 'WP', username: 'minsu', role: 'VIEWER' });
+    expect(c.addProjectMember).toHaveBeenCalledWith('WP', { userId: 5, role: 'VIEWER' });
+    await tool(c, 'add_project_member').handler({ projectKey: 'WP', username: 'minsu', role: 'MEMBER' });
+    expect(c.addProjectMember).toHaveBeenLastCalledWith('WP', { userId: 5, role: 'MEMBER' });
+  });
+
+  it('OWNER 부여(권한 변경)는 확인 카드만 한다 — role OWNER 는 스키마가 거절하고 서버도 부르지 않는다', async () => {
+    const c = mockClient();
+    await expect(tool(c, 'add_project_member').handler({ projectKey: 'WP', username: 'minsu', role: 'OWNER' })).rejects.toThrow();
+    expect(c.addProjectMember).not.toHaveBeenCalled();
   });
 });
 

@@ -1,7 +1,7 @@
 // src/project-tools.ts — 프로젝트 조회 2종 + 이슈 목록 조회 + 프로젝트 정보 수정·생성·멤버 추가. 두 앱 공유(#846, #854, WP-349).
 // 생성·멤버 추가는 외부 MCP 에 직접 실행 도구로 노출하고, AI Chat 은 같은 작업을 propose_create_project·propose_add_project_member
 // 확인 카드로 한다(경로마다 도구 하나 — ai-agent 프로필에는 싣지 않는다). 두 경로가 입력 스키마(createProjectInput·addProjectMemberInput)와
-// 대상 해석(requireActiveMember)·요청 본문 변환(toCreateProjectBody)을 같이 쓴다. 직접 실행 멤버 추가는 MEMBER 로만 한다 — OWNER 로
+// 대상 해석(requireActiveMember)·요청 본문 변환(toCreateProjectBody)을 같이 쓴다. 직접 실행 멤버 추가는 MEMBER|VIEWER 만 한다 — OWNER 로
 // 들이는 것은 권한 부여(README "계속 빼 둘 것: 구성원 권한 변경")라 카드만 한다. 삭제·멤버 역할 변경·제거도 계속 확인 카드만 한다.
 import { toAgentWorkView } from './agent-work-view.js';
 import { z } from 'zod';
@@ -50,7 +50,7 @@ export const createProjectInput = z.object({
 });
 /**
  * 프로젝트 멤버 추가 입력(WP-349) — add_project_member 와 확인 카드 propose_add_project_member 가 같이 쓰는 기반.
- * role 은 없다: 직접 실행 도구는 늘 MEMBER 로 추가하고, OWNER 를 고를 수 있는 것은 카드(이 스키마 + role + summary)뿐이다 —
+ * role 은 MEMBER|VIEWER(보기 전용, WP-3065)이고 생략하면 MEMBER 다. OWNER 를 고를 수 있는 것은 카드(이 스키마의 role 을 넓히고 + summary)뿐이다 —
  * OWNER 는 멤버 관리·프로젝트 삭제까지 넘기는 권한 부여라 확인 없이 실행되는 도구에 두지 않는다.
  * #833: 숫자 id 대신 username 을 받는다. 이슈 도구(create_issue 의 assignees)와 같은 방식이며,
  * LLM 표면에 숫자 식별자를 노출하지 않으면 "연락처 id 를 userId 로 넣는" 사고 자체가 불가능해진다.
@@ -58,6 +58,7 @@ export const createProjectInput = z.object({
 export const addProjectMemberInput = z.object({
   projectKey: z.string().min(1),
   username: z.string().min(1),
+  role: z.enum(['MEMBER', 'VIEWER']).optional(),
 });
 
 /** 라벨 색 토큰 — 서버 ColorToken.ALL 과 같은 12색. */
@@ -609,16 +610,16 @@ export function buildProjectTools(client: ProjectToolClient & Pick<MemberToolCli
       // 멱등이 아니다. 워크스페이스 밖에 닿지 않는다.
       hints: { destructive: false, idempotent: false },
       description:
-        'Adds an active member (username from search_members) to a project as MEMBER; project OWNER only. Fails if already a member or for a ' +
-        'PERSONAL project (AI agents only). No notice.',
+        'Adds an active member (username from search_members) to a project as MEMBER by default or VIEWER; project OWNER only. Fails if already a member or for a ' +
+        'PERSONAL project (AI agents only). No notice. role VIEWER = view-only (people only).',
       inputSchema: addProjectMemberInput,
       async handler(args) {
-        const { projectKey, username } = addProjectMemberInput.parse(args);
+        const { projectKey, username, role } = addProjectMemberInput.parse(args);
         // 확인 카드(propose_add_project_member)와 같은 대상 판정·문구 — 없거나 비활성이면 서버를 부르지 않는다.
         const target = await requireActiveMember(client, username);
         if ('error' in target) throw new Error(target.error);
-        // 직접 실행은 MEMBER 고정 — OWNER 부여는 확인 카드(propose_add_project_member)만 한다.
-        const added = await client.addProjectMember(projectKey, { userId: target.member.userId, role: 'MEMBER' });
+        // role 생략은 MEMBER. OWNER 부여는 스키마가 막아 확인 카드(propose_add_project_member)만 한다.
+        const added = await client.addProjectMember(projectKey, { userId: target.member.userId, role: role ?? 'MEMBER' });
         // 숫자 userId 는 돌려주지 않는다(#833).
         return JSON.stringify({ projectKey, member: toProjectMemberView(added) });
       },

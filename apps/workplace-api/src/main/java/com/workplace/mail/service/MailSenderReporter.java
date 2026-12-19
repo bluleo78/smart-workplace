@@ -8,7 +8,6 @@ import com.workplace.mail.repository.MailPeopleRepository;
 import com.workplace.mail.repository.MailPeopleRepository.MemberMatch;
 import com.workplace.mail.util.MailAddresses;
 import com.workplace.project.dto.ProjectResponse;
-import com.workplace.project.repository.ProjectMemberRepository;
 import com.workplace.project.service.ProjectAccessGuard;
 import java.util.Optional;
 import lombok.RequiredArgsConstructor;
@@ -26,7 +25,6 @@ class MailSenderReporter {
 
   private final MailPeopleRepository peopleRepo;
   private final ProjectAccessGuard accessGuard;
-  private final ProjectMemberRepository memberRepository;
 
   /** 보낸 사람이 이 워크스페이스의 활성 사람 구성원이면 그 사람(나 제외). */
   Optional<MemberMatch> member(long callerId, AiContext ctx) {
@@ -57,7 +55,9 @@ class MailSenderReporter {
     boolean selectable = accessGuard.canRead(p.id(), senderId);
     boolean isDefault =
         selectable
-            && ("OPEN".equals(p.type()) || memberRepository.find(p.id(), senderId).isPresent());
+            && ("OPEN".equals(p.type())
+                // 보기 전용(VIEWER) 멤버는 쓸 수 있는 멤버가 아니라 기본 보고자로 고르지 않는다(WP-3065).
+                || accessGuard.isWriter(p.id(), senderId));
     return new CandidateProject(p.key(), p.name(), selectable, isDefault);
   }
 

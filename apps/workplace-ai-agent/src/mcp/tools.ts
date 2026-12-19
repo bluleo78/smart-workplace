@@ -147,9 +147,9 @@ const proposeDeleteUserGroupInput = z.object({ groupId: z.number().int().positiv
 const proposeCreateProjectInput = createProjectInput.extend({ summary: z.string().min(1) });
 const proposeDeleteProjectInput = z.object({ projectKey: z.string().min(1), summary: z.string().min(1) });
 // #833: 사람은 숫자 id 대신 username 으로 받는다. WP-349: 외부 MCP add_project_member 와 같은 공유 기반에 role·summary 를 더한다.
-// role(OWNER 포함)은 카드에만 있다 — OWNER 부여는 권한 변경이라 확인 없는 직접 실행 도구는 MEMBER 로만 추가한다.
+// 직접 실행 도구 role 은 MEMBER|VIEWER(선택) — OWNER 부여는 권한 변경이라 카드만 한다(WP-3065: VIEWER 보기 전용 추가).
 const proposeAddProjectMemberInput = addProjectMemberInput.extend({
-  role: z.enum(['OWNER', 'MEMBER']),
+  role: z.enum(['OWNER', 'MEMBER', 'VIEWER']),
   summary: z.string().min(1),
 });
 
@@ -173,7 +173,7 @@ const proposeRemoveAttendeeInput = z.object({
 const proposeUpdateProjectMemberRoleInput = z.object({
   projectKey: z.string().min(1),
   username: z.string().min(1),
-  role: z.enum(['OWNER', 'MEMBER']),
+  role: z.enum(['OWNER', 'MEMBER', 'VIEWER']),
   summary: z.string().min(1),
 });
 const proposeRemoveProjectMemberInput = z.object({
@@ -1230,7 +1230,7 @@ export function buildTools(
   const proposeUpdateProjectMemberRoleTool: McpTool = {
     name: 'propose_update_project_member_role',
     description:
-      '프로젝트 멤버의 역할 변경(OWNER/MEMBER)을 제안합니다. 직접 바꾸지 않고 확인 카드용 제안만 만듭니다. 프로젝트 OWNER 만 할 수 있고, ' +
+      '프로젝트 멤버의 역할 변경(OWNER/MEMBER/VIEWER 보기 전용)을 제안합니다. 직접 바꾸지 않고 확인 카드용 제안만 만듭니다. 프로젝트 OWNER 만 할 수 있고, ' +
       '마지막 OWNER 는 강등할 수 없습니다. username 은 get_project 의 members 중 한 명입니다.',
     inputSchema: proposeUpdateProjectMemberRoleInput,
     async handler(args) {

@@ -209,7 +209,7 @@ public class ProjectMember extends TableImpl<ProjectMemberRecord> {
     @Override
     public List<Check<ProjectMemberRecord>> getChecks() {
         return Arrays.asList(
-            Internal.createCheck(this, DSL.name("project_member_role_check"), "(((role)::text = ANY ((ARRAY['OWNER'::character varying, 'MEMBER'::character varying])::text[])))", true)
+            Internal.createCheck(this, DSL.name("project_member_role_check"), "(((role)::text = ANY ((ARRAY['OWNER'::character varying, 'MEMBER'::character varying, 'VIEWER'::character varying])::text[])))", true)
         );
     }
 

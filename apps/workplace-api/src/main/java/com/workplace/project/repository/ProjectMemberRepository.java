@@ -16,6 +16,7 @@ import com.workplace.jooq.tables.ProjectMember;
 import com.workplace.project.dto.MemberAgentGroup;
 import com.workplace.project.dto.MemberResponse;
 import com.workplace.project.dto.MemberRow;
+import com.workplace.project.dto.ProjectRoles;
 import java.time.OffsetDateTime;
 import java.util.ArrayList;
 import java.util.Collection;
@@ -63,7 +64,8 @@ public class ProjectMemberRepository {
    * 아니면 empty. 접근 가드·역할 판정이 쓴다. 추가 시각은 직접 행이 있을 때만 채운다.
    *
    * <p>모든 접근 가드가 매 요청 부르므로 한 문장으로 본다 — 실효 역할({@link ProjectMembership#effectiveRole})은 직접 행이 있으면 그
-   * 역할로 끝나고(직접 역할은 부서의 MEMBER 보다 낮지 않다), 없을 때만 부서 판정(재귀 상위 부서 조회)을 한다.
+   * 역할로 끝나고(직접 행이 있으면 그 역할이 이긴다 — 직접 VIEWER 는 부서 MEMBER 보다 낮아도 VIEWER), 없을 때만 부서 판정(재귀 상위 부서 조회)을
+   * 한다.
    */
   public Optional<MemberRow> find(Long projectId, Long userId) {
     Field<OffsetDateTime> created =
@@ -153,8 +155,9 @@ public class ProjectMemberRepository {
 
   /**
    * 프로젝트의 <b>실효</b> 멤버 전원(WP-1057) — 직접 멤버 행(가입순, direct=true) 뒤에 멤버로 둔 조직도 부서·하위 부서로만 들어온 활성
-   * 사람(이름순, 역할 MEMBER, direct=false). 직접 멤버이면서 부서에도 걸린 사람은 직접 행 하나로만 나온다(실효 역할 = 직접 행 역할 — 부서의
-   * MEMBER 보다 낮지 않다). 담당자·멘션·필터 후보와 멤버 관리 화면이 함께 쓴다. 부서 행이 없는 프로젝트(대부분)는 부서 조회를 건너뛴다.
+   * 사람(이름순, 역할 MEMBER, direct=false). 직접 멤버이면서 부서에도 걸린 사람은 직접 행 하나로만 나온다(실효 역할 = 직접 행 역할 — 직접 행이
+   * 이긴다. 직접 VIEWER 는 부서로 MEMBER 가 걸려도 VIEWER 로 나온다). 담당자·멘션·필터 후보와 멤버 관리 화면이 함께 쓴다. 부서 행이 없는
+   * 프로젝트(대부분)는 부서 조회를 건너뛴다.
    */
   public List<MemberResponse> findEffectiveByProject(Long projectId) {
     List<MemberResponse> out = new ArrayList<>(findAllByProject(projectId));
@@ -338,6 +341,18 @@ public class ProjectMemberRepository {
         .fetch()
         .forEach(r -> out.get(r.value1()).add(r.value2()));
     return out;
+  }
+
+  /** 주어진 사용자 중 이 프로젝트에 직접 행의 역할이 보기 전용(VIEWER)인 user_id(WP-3065) — 담당 후보 판정이 뺄 사람을 한 번에 고른다. */
+  public Set<Long> findViewerUserIds(Long projectId, Collection<Long> userIds) {
+    if (userIds.isEmpty()) return Set.of();
+    return new HashSet<>(
+        dsl.select(PROJECT_MEMBER.USER_ID)
+            .from(PROJECT_MEMBER)
+            .where(PROJECT_MEMBER.PROJECT_ID.eq(projectId))
+            .and(PROJECT_MEMBER.USER_ID.in(userIds))
+            .and(PROJECT_MEMBER.ROLE.eq(ProjectRoles.VIEWER))
+            .fetch(PROJECT_MEMBER.USER_ID));
   }
 
   /**

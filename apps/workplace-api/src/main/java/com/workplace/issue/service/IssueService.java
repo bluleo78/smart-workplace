@@ -401,6 +401,7 @@ public class IssueService {
     if (!assigneeIds.isEmpty()) {
       memberRepository.lockMemberUserIds(project.id(), assigneeIds);
       AssigneePolicy.requireMembers(project, assigneeIds, memberRepository);
+      AssigneePolicy.requireNotViewer(project, assigneeIds, memberRepository);
       assignees = userRepository.findAssigneeInfos(assigneeIds, TenantContext.get());
       AssigneePolicy.requireActive(assignees);
       // 개인 작업의 AI 담당은 주인의 개인 비서·공용 비서만(WP-2639).
@@ -773,6 +774,7 @@ public class IssueService {
     List<AssigneeInfo> assignees = List.of();
     if (!assigneeIds.isEmpty()) {
       AssigneePolicy.requireMembers(project, assigneeIds, memberRepository);
+      AssigneePolicy.requireNotViewer(project, assigneeIds, memberRepository);
       // 담당자는 이 워크스페이스에서 활성이어야 한다(전역 비활성·WP-417 정지 거부) — 담당자 교체와 같은 규칙(AssigneePolicy). 읽은 정보는
       // 실행 후속부(작업 생성·이벤트 요약)가 그대로 재사용한다.
       assignees = userRepository.findAssigneeInfos(assigneeIds, TenantContext.get());
@@ -1263,16 +1265,22 @@ public class IssueService {
     // viewer capability — 프론트 단일 소스. write 가드와 정확히 일치시켜 플래그가 실제 허용 여부를 예측하게 한다.
     //   워크플로(상태/유형 등)=멤버/ADMIN(assertMember 경로), 내용=멤버/ADMIN or (OPEN && reporter 본인),
     //   삭제=OWNER or reporter 본인(비멤버 reporter 는 처리팀이 손대기 전까지만 — softDelete 규칙, WP-634).
-    boolean memberOrAdmin = accessGuard.isMemberOrAdmin(project, callerId);
+    // 역할을 한 번만 읽어 쓸 수 있는 멤버·ADMIN 여부와 보기 전용 차단을 함께 낸다(ADMIN 은 viewerRole 이 "ADMIN" 으로 돌려줘 쓸 수 있는
+    // 쪽).
+    String viewerRole = accessGuard.viewerRole(project, callerId);
+    boolean memberOrAdmin = ProjectAccessGuard.isWriterRole(viewerRole);
     boolean isReporter = row.reporterId() != null && row.reporterId().equals(callerId);
     boolean isOwner = accessGuard.isOwner(project, callerId);
     boolean canWorkflow = memberOrAdmin;
     boolean canContent = memberOrAdmin || ("OPEN".equals(project.type()) && isReporter);
     // 댓글 = 내용 쓰기 권한 또는 설정을 켠 OPEN(WP-1495) — 위에서 계산한 canContent 를 재사용해 중복 조회를 피한다.
     boolean canComment = canContent || project.allowsNonMemberComment();
+    // 보기 전용 멤버는 접수함(OPEN) 밖에서 자기 이슈도 지울 수 없다(WP-3065).
+    boolean blockedViewer = ProjectAccessGuard.isViewerBlockedAs(project, viewerRole);
     boolean canDelete =
         isOwner
             || (isReporter
+                && !blockedViewer
                 && (memberOrAdmin
                     || untouchedByTeam(
                         row,
@@ -1321,6 +1329,7 @@ public class IssueService {
         summaryResponse.agentWork() != null
             && summaryResponse.agentWork().stream().anyMatch(AgentWorkView::cleanable)
             && agentWorkCancelService.viewerCanCancel(
+                project,
                 row,
                 assignees.stream().map(UserSummary::id).toList(),
                 callerId,
@@ -2266,11 +2275,17 @@ public class IssueService {
     if (!isReporter && !isOwner && !isAdmin) {
       throw new ProjectAccessDeniedException("이슈는 작성자나 프로젝트 소유자만 삭제할 수 있습니다");
     }
+    // 보기 전용(VIEWER) 멤버는 접수함(OPEN) 밖에서 자기 이슈도 지울 수 없다 — MEMBER 때 올린 이슈도 마찬가지(WP-3065).
+    // OPEN 에서는 비멤버 제보자와 같게 아래 규칙을 따른다. 역할은 한 번만 읽어 아래 멤버 판정에도 쓴다.
+    String viewerRole = accessGuard.viewerRole(project, callerId);
+    if (!isOwner && ProjectAccessGuard.isViewerBlockedAs(project, viewerRole)) {
+      throw new ProjectAccessDeniedException("보기 전용 멤버는 바꿀 수 없습니다");
+    }
     // 비멤버 제보자(공개 접수함 등)는 처리팀이 손대기 전까지만 지울 수 있다(WP-634) — 담당·답변·진행이 생긴 뒤
     // 제보자가 지우면 처리팀의 기록이 함께 사라지기 때문이다. 그 뒤 삭제는 OWNER 에게 요청한다.
     if (!isOwner
         && !isAdmin
-        && !accessGuard.isMemberOrAdmin(project, callerId)
+        && !ProjectAccessGuard.isWriterRole(viewerRole)
         && !untouchedByTeam(
             row,
             !assigneeRepository.findUserIdsByIssue(row.id()).isEmpty(),

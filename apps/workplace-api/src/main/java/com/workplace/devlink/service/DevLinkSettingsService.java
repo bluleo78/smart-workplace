@@ -25,7 +25,8 @@ public class DevLinkSettingsService {
   /** 설정과 조회 상태 — 행이 없으면 자동 연결 켬·상태 자동 변경 끔·동기화한 적 없음. */
   @Transactional(readOnly = true)
   public DevSyncSettingsResponse get(Long callerId, String projectKey) {
-    long projectId = accessGuard.assertMember(projectKey, callerId).id();
+    // 읽기 진입점 — 보기 전용(VIEWER) 멤버도 본다(WP-3065).
+    long projectId = accessGuard.assertProjectReader(projectKey, callerId).id();
     return view(projectId);
   }
 

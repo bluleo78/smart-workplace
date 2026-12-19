@@ -349,7 +349,8 @@ public class LabelService {
     if ("OWNER".equals(role) || "ADMIN".equals(role)) {
       return true;
     }
-    return role != null && callerId.equals(row.createdBy());
+    // 보기 전용(VIEWER)으로 강등된 사람은 예전에 만든 라벨도 못 고친다(WP-3065).
+    return ProjectAccessGuard.isWriterRole(role) && callerId.equals(row.createdBy());
   }
 
   /** LabelRow → LabelResponse 변환. */

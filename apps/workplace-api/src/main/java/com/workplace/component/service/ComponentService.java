@@ -206,10 +206,15 @@ public class ComponentService {
     Set<Long> members =
         memberRepository.findMemberUserIds(
             projectId, infos.stream().map(AssigneeInfo::id).toList());
+    Set<Long> viewers =
+        memberRepository.findViewerUserIds(
+            projectId, infos.stream().map(AssigneeInfo::id).toList());
     Map<Long, AssigneeInvalidReason> out = new HashMap<>();
     for (AssigneeInfo u : infos) {
       if (!u.isActive()) out.put(u.id(), AssigneeInvalidReason.INACTIVE);
-      else if (!members.contains(u.id())) out.put(u.id(), AssigneeInvalidReason.NOT_MEMBER);
+      else if (!members.contains(u.id()) || viewers.contains(u.id()))
+        // 보기 전용(VIEWER)은 쓰기를 못 하는 사람이라 담당으로는 구성원이 아닌 것과 같게 본다(WP-3065).
+        out.put(u.id(), AssigneeInvalidReason.NOT_MEMBER);
       else if (!UserKind.HUMAN.equals(u.kind())) out.put(u.id(), AssigneeInvalidReason.NOT_HUMAN);
     }
     return out;

@@ -117,9 +117,9 @@ public class ProjectSettingsCopier {
   }
 
   /**
-   * MEMBERS — 원본 직접 멤버를 역할(OWNER·MEMBER) 그대로, 그리고 멤버 부서를 그대로 새 프로젝트에 둔다. 만든 사람은 이미 OWNER 라 건너뛰고,
-   * 비활성(전역 비활성·이 워크스페이스 정지 — {@link MemberResponse#active()} 가 둘을 합쳐 준다)인 사람은 건너뛴다. AI 멤버도 사람과 똑같이
-   * 복사한다.
+   * MEMBERS — 원본 직접 멤버를 역할(OWNER·MEMBER·VIEWER) 그대로, 그리고 멤버 부서를 그대로 새 프로젝트에 둔다. 만든 사람은 이미 OWNER 라
+   * 건너뛰고, 비활성(전역 비활성·이 워크스페이스 정지 — {@link MemberResponse#active()} 가 둘을 합쳐 준다)인 사람은 건너뛴다. AI 멤버도
+   * 사람과 똑같이 복사한다.
    *
    * <p>더한 사람·부서는 기존 멤버 추가({@link ProjectService#addMember}·{@link ProjectMemberGroupService#add})와
    * 같은 변경 알림으로 알린다 — 사람은 사용자 id 를 싣는 project-member, 부서는 부서 id 를 싣는 project-member-group 으로 나눠, 각각

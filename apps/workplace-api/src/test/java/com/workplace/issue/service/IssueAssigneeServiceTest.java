@@ -348,6 +348,63 @@ class IssueAssigneeServiceTest extends IntegrationTestBase {
         .isInstanceOf(InvalidAssigneeForProjectException.class);
   }
 
+  /** 프로젝트 직접 역할을 보기 전용으로 바꾼다(WP-3065) — 이미 담당인 사람이 나중에 보기 전용이 된 상황을 만들 때도 쓴다. */
+  private void makeViewer(ProjectResponse p, Long userId) {
+    projectService.updateMemberRole(
+        dsl.select(com.workplace.jooq.Tables.PROJECT.OWNER_ID)
+            .from(com.workplace.jooq.Tables.PROJECT)
+            .where(com.workplace.jooq.Tables.PROJECT.ID.eq(p.id()))
+            .fetchOne(0, Long.class),
+        p.key(),
+        userId,
+        new com.workplace.project.dto.UpdateMemberRoleRequest("VIEWER"));
+  }
+
+  /** WP-3065: 보기 전용 멤버는 이슈를 만들 때 담당자로 지정할 수 없다 — 비구성원과 같은 400 계열. */
+  @Test
+  void viewer_cannot_be_assigned_on_create() {
+    Long owner = createUser("vw-c-owner");
+    Long viewer = createUser("vw-c-viewer");
+    ProjectResponse p = newProject(owner, "VWC1");
+    projectService.addMember(owner, p.key(), new AddMemberRequest(viewer, "VIEWER"));
+
+    assertThatThrownBy(
+            () ->
+                issueService.create(
+                    owner,
+                    p.key(),
+                    new CreateIssueRequest(
+                        "t", null, null, null, List.of(viewer), null, null, null)))
+        .isInstanceOf(InvalidAssigneeForProjectException.class)
+        .hasMessageContaining("보기 전용");
+  }
+
+  /** WP-3065: 담당자 교체·증분 변경으로 보기 전용 멤버를 새로 넣는 것은 막고, 이미 담당인 보기 전용 멤버는 그대로 둔다. */
+  @Test
+  void viewer_cannot_be_added_but_existing_viewer_assignee_is_kept() {
+    Long owner = createUser("vw-r-owner");
+    Long viewer = createUser("vw-r-viewer");
+    Long member = createUser("vw-r-member");
+    ProjectResponse p = newProject(owner, "VWR1");
+    projectService.addMember(owner, p.key(), new AddMemberRequest(viewer, "VIEWER"));
+    projectService.addMember(owner, p.key(), new AddMemberRequest(member, "MEMBER"));
+    IssueSeeds.insert(issueRepository, baseDsl, p.id(), 1, "t", null, "MID", null, owner);
+
+    assertThatThrownBy(() -> service.replace(owner, p.key(), 1, List.of(viewer)))
+        .isInstanceOf(InvalidAssigneeForProjectException.class);
+    assertThatThrownBy(() -> service.patch(owner, p.key(), 1, List.of(viewer), List.of()))
+        .isInstanceOf(InvalidAssigneeForProjectException.class);
+    assertThat(
+            repo.findUserIdsByIssue(issueRepository.findByProjectAndNumber(p.id(), 1).get().id()))
+        .isEmpty();
+
+    // 담당이던 사람이 나중에 보기 전용이 됐다 — 그대로 두는 변경(다른 사람 추가)은 막지 않는다.
+    service.replace(owner, p.key(), 1, List.of(member));
+    makeViewer(p, member);
+    assertThatCode(() -> service.replace(owner, p.key(), 1, List.of(member)))
+        .doesNotThrowAnyException();
+  }
+
   /**
    * WP-1080: 담당 중이던 구성원이 이 워크스페이스에서 정지되면 담당자 요약의 active 가 false 다(상세·목록 경로 모두) — 화면이 담당자 칸·작업 목록에서
    * 「비활성」으로 구분한다. 다른 담당자는 true, 활성 여부를 모르는 다른 응답의 요약은 JSON 에 active 를 싣지 않는다.
