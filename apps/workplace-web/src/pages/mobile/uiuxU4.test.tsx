@@ -234,7 +234,7 @@ describe('M1~M4 새 메시지·입력', () => {
   const DM_ID = 77
   const me = { user: { ...testAuthValue.user!, name: '나' } }
 
-  test('M1: 헤더 제목은 "새 메시지"(모듈 제목 "채팅" 바 대신), 본문 라벨은 스크린리더 전용(sr-only)', async () => {
+  test('M1: 헤더 제목은 "새 메시지"(모듈 제목 "대화" 바 대신), 본문 라벨은 스크린리더 전용(sr-only)', async () => {
     renderChat('/chat/new', { auth: me })
     expect(await screen.findByTestId('mobile-back-title')).toHaveTextContent('새 메시지')
     expect(screen.getAllByTestId('mobile-back')).toHaveLength(1)

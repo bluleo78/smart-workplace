@@ -46,7 +46,8 @@ export function ChatModuleLayout() {
           실시간 연결 중...
         </div>
       )}
-      <ResponsiveModuleLayout sidebar={<ChannelSidebar />} widthKey="chat" rootPath="/chat" title="채팅" listContext={<ChatListScreenContext />} />
+      {/* WP-3063: 좁은 폭 모듈 제목을 넓은 폭과 같은 「대화」로 맞춘다 — 두 폭에서 제목이 달라 생기던 혼동 제거 */}
+      <ResponsiveModuleLayout sidebar={<ChannelSidebar />} widthKey="chat" rootPath="/chat" title="대화" listContext={<ChatListScreenContext />} />
     </div>
   )
 }
