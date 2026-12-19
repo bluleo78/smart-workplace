@@ -1,9 +1,11 @@
 // 노트 「최근」(WP-1764) — 화면 컴포넌트 테스트(renderScreen + MSW). driveRecent.test.tsx 를 본뜸.
 // 날짜 묶음·공간 경로·마지막 활동 문구, 빈·오류(다시 시도)·다음 쪽 상태, 제목 링크 주소, ⋯ 링크 복사를 본다.
+import { onlineManager } from '@tanstack/react-query'
 import { act, screen, waitFor, within } from '@testing-library/react'
 import { delay, http, HttpResponse } from 'msw'
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
 
+import { wikiKeys } from '@/hooks/queries/wikiKeys'
 import { controlIntersection } from '@/test/kits/layout'
 import { wikiSpace, wikiSpacesHandler } from '@/test/kits/wiki/wikiSpaces'
 import { clickRetryAndExpectErrorKept, gate } from '@/test/loadErrorRetry'
@@ -89,19 +91,31 @@ describe('노트 최근 화면', () => {
         }),
       ],
     })
-    await user.click(await screen.findByTestId('wiki-recent-empty-create'))
+    const create = await screen.findByTestId('wiki-recent-empty-create')
+    // 공간 목록을 받기 전에는 누를 수 없다 — 받은 뒤 누른다.
+    await waitFor(() => expect(create).toBeEnabled())
+    await user.click(create)
     await waitFor(() => expect(location()).toBe('/wiki/spaces/2/pages/99'))
     expect(body).toEqual({ parentId: null, title: '' })
   })
 
   test('emptyGoesToNotesWhenNoEditableSpace — 편집할 공간이 없으면 「노트로 가기」', async () => {
-    // 응답 전에도 「노트로 가기」라 「만들기 없음」은 화면에서 시간 기대 없이 가릴 수 없다 — 고르기 규칙은 wikiEmptyNextAction.test 가 지키고,
-    // 여기서는 그 단추가 노트 홈으로 가는지를 본다.
+    let spacesCalls = 0
+    // 받는 동안은 「새 페이지 만들기」(누를 수 없음)라, 「노트로 가기」가 보이면 공간 조회가 끝난 것이다 — 팀·VIEWER 공간은 고르지 않는다.
     const { user, location } = renderScreen(<WikiRecentView />, {
       path: '/wiki/recent',
-      handlers: [recentHandler({ items: [], nextCursor: null }), wikiSpacesHandler([wikiSpace(4, 'TEAM', 'VIEWER')])],
+      handlers: [
+        recentHandler({ items: [], nextCursor: null }),
+        wikiSpacesHandler([wikiSpace(4, 'TEAM', 'VIEWER')], () => {
+          spacesCalls += 1
+        }),
+      ],
     })
-    await user.click(await screen.findByTestId('wiki-recent-empty-go-notes'))
+    // 공간 목록을 받은 뒤에 판정한다 — 받기 전 화면으로 통과하지 않게.
+    await waitFor(() => expect(spacesCalls).toBe(1))
+    const goNotes = await screen.findByTestId('wiki-recent-empty-go-notes')
+    expect(screen.queryByTestId('wiki-recent-empty-create')).toBeNull()
+    await user.click(goNotes)
     await waitFor(() => expect(location()).toBe('/wiki'))
   })
 
@@ -114,7 +128,8 @@ describe('노트 최근 화면', () => {
     expect(screen.queryByTestId('wiki-recent-empty-create')).toBeNull()
   })
 
-  test('emptyShowsGoNotesWhileSpacesLoading — 공간 목록을 받는 동안에는 「노트로 가기」, 받으면 「새 페이지 만들기」', async () => {
+  // 받는 동안 「노트로 가기」를 보였다가 같은 자리에서 바꾸면 바뀌는 순간 누른 사용자가 노트 홈으로 간다.
+  test('emptyDisablesCreateWhileSpacesLoading — 공간 목록을 받는 동안에는 「새 페이지 만들기」를 누를 수 없고, 받으면 누를 수 있다', async () => {
     const { promise, release } = gate()
     renderScreen(<WikiRecentView />, {
       path: '/wiki/recent',
@@ -123,9 +138,58 @@ describe('노트 최근 화면', () => {
         http.get('/api/v1/wiki/spaces', async () => { await promise; return HttpResponse.json([wikiSpace(2, 'PERSONAL', 'OWNER')]) }),
       ],
     })
-    expect(await screen.findByTestId('wiki-recent-empty-go-notes')).toBeInTheDocument()
+    expect(await screen.findByTestId('wiki-recent-empty-create')).toBeDisabled()
+    expect(screen.queryByTestId('wiki-recent-empty-go-notes')).toBeNull()
     await act(async () => { release() })
-    expect(await screen.findByTestId('wiki-recent-empty-create')).toBeInTheDocument()
+    await waitFor(() => expect(screen.getByTestId('wiki-recent-empty-create')).toBeEnabled())
+  })
+
+  // 오프라인이면 공간 조회가 실패하지 않고 멈춘다(pending·paused) — 누를 수 없는 단추만 남기지 않고 「노트로 가기」로 나갈 길을 둔다.
+  test('emptyGoesToNotesWhenSpacesPausedOffline — 오프라인으로 공간 조회가 멈추면 「노트로 가기」', async () => {
+    const view = renderScreen(<WikiRecentView />, {
+      path: '/wiki/recent',
+      handlers: [
+        http.get('/api/v1/wiki/recent', () => {
+          // 목록 응답 직후 오프라인 — 빈 상태가 그려질 때 시작하는 공간 조회가 멈춘다.
+          onlineManager.setOnline(false)
+          return HttpResponse.json({ items: [], nextCursor: null })
+        }),
+        wikiSpacesHandler([wikiSpace(2, 'PERSONAL', 'OWNER')]),
+      ],
+    })
+    try {
+      expect(await screen.findByTestId('wiki-recent-empty-go-notes')).toBeEnabled()
+      expect(view.queryClient.getQueryState(wikiKeys.spaces())?.fetchStatus).toBe('paused')
+    } finally {
+      // 온라인으로 되돌리기 전에 화면을 내린다 — 멈춘 조회가 다음 테스트 도중 다시 돌지 않게.
+      view.unmount()
+      onlineManager.setOnline(true)
+    }
+  })
+
+  // 받은 공간 목록이 있으면 다시 받기가 실패해도 단추가 같은 자리에서 「노트로 가기」로 바뀌지 않는다.
+  test('emptyKeepsCreateWhenSpacesRefetchFails — 공간 다시 받기가 실패해도 「새 페이지 만들기」를 유지한다', async () => {
+    let spacesCalls = 0
+    const view = renderScreen(<WikiRecentView />, {
+      path: '/wiki/recent',
+      handlers: [
+        recentHandler({ items: [], nextCursor: null }),
+        http.get('/api/v1/wiki/spaces', () => {
+          spacesCalls += 1
+          return spacesCalls === 1
+            ? HttpResponse.json([wikiSpace(2, 'PERSONAL', 'OWNER')])
+            : HttpResponse.json({ message: 'x' }, { status: 500 })
+        }),
+      ],
+    })
+    const create = await screen.findByTestId('wiki-recent-empty-create')
+    await waitFor(() => expect(create).toBeEnabled())
+    await act(async () => {
+      await view.queryClient.invalidateQueries({ queryKey: wikiKeys.spaces() })
+    })
+    await waitFor(() => expect(view.queryClient.getQueryState(wikiKeys.spaces())?.status).toBe('error'))
+    expect(screen.getByTestId('wiki-recent-empty-create')).toBeEnabled()
+    expect(screen.queryByTestId('wiki-recent-empty-go-notes')).toBeNull()
   })
 
   test('emptyDoubleClickCreatesOnce — 같은 틱에 두 번 눌러도 페이지는 한 번만 만든다', async () => {
@@ -143,6 +207,7 @@ describe('노트 최근 화면', () => {
       ],
     })
     const button = await screen.findByTestId('wiki-recent-empty-create')
+    await waitFor(() => expect(button).toBeEnabled())
     // 한 act 안에서 두 번 — disabled 가 다시 그려지기 전의 같은 틱 중복 클릭을 흉내 낸다.
     act(() => {
       button.dispatchEvent(new MouseEvent('click', { bubbles: true }))

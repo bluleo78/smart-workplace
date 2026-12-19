@@ -1,12 +1,8 @@
 import { describe, expect, it } from 'vitest'
 
-import type { WikiRole, WikiSpace, WikiSpaceType } from '../../types/wiki'
-import { pickWikiCreateSpaceId } from './wikiEmptyNextAction'
+import { wikiSpace as space } from '@/test/kits/wiki/wikiSpaces'
 
-/** 테스트용 공간 — 고르기에 쓰이는 id·type·role 만 의미가 있다. */
-function space(id: number, type: WikiSpaceType, role: WikiRole): WikiSpace {
-  return { id, type, name: `공간 ${id}`, ownerId: 1, role, createdAt: '2026-01-01T00:00:00Z' }
-}
+import { pickWikiCreateSpaceId } from './wikiEmptyNextAction'
 
 describe('pickWikiCreateSpaceId — 빈 상태에서 새 페이지를 만들 공간', () => {
   it('목록이 없거나 비면 null', () => {
