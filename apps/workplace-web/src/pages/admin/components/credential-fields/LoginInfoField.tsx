@@ -17,8 +17,11 @@ import type { LoginProvider } from '@/types/providerCredential';
 /**
  * 로그인 정보를 만드는 앞 두 단계와 그 파일 자리 — 프로그램마다. 로그인은 계정 목록 전용 계정으로 새로 한다(같은 로그인을 나눠 쓰면 한쪽이 풀린다).
  * macCommand — macOS 는 로그인 정보를 파일이 아닌 키체인에 두는 프로그램이 있어(Gemini), 키체인에서 꺼내 클립보드에 복사하는 명령을 따로 안내한다(WP-3010).
+ * legacy — 버전에 따라 파일 이름이 바뀐 프로그램의 옛 경로와 그 앞 안내(Gemini). agy 1.5.32 는 첫 기동에 antigravity-oauth-token-unified 를
+ * antigravity-oauth-token 으로 옮기고 옛 파일을 지우므로, path 는 새 이름을 먼저 안내하고 옛 agy 사용자를 위해 legacy 를 괄호로 덧붙인다(WP-3051).
+ * 안내 문구는 프로그램마다 달라 칸에 함께 둔다.
  */
-const STEPS: Record<LoginProvider, { steps: React.ReactNode[]; path: string; macCommand?: string }> = {
+const STEPS: Record<LoginProvider, { steps: React.ReactNode[]; path: string; legacy?: { note: string; path: string }; macCommand?: string }> = {
   chatgpt: {
     steps: [<>내 컴퓨터 터미널에서 <Code>codex login</Code></>, '브라우저에서 이 목록 전용 ChatGPT 계정으로 로그인'],
     path: '~/.codex/auth.json',
@@ -29,7 +32,8 @@ const STEPS: Record<LoginProvider, { steps: React.ReactNode[]; path: string; mac
   },
   gemini: {
     steps: [<>내 컴퓨터 터미널에서 <Code>agy login</Code></>, '브라우저에서 이 목록 전용 Google 계정으로 로그인'],
-    path: '~/.gemini/antigravity-cli/antigravity-oauth-token-unified',
+    path: '~/.gemini/antigravity-cli/antigravity-oauth-token',
+    legacy: { note: '이 파일이 없는 옛 agy 는', path: '~/.gemini/antigravity-cli/antigravity-oauth-token-unified' },
     // macOS agy 는 로그인을 키체인에 go-keyring-base64:<base64> 로 둔다 — 그 원문을 그대로 클립보드에 담는다.
     // 푸는 일(앞붙이 떼기·base64 풀기)은 미리 확인(lib/loginInfo)과 서버가 하므로 sed·base64 판 차이에 기대지 않는다.
     macCommand: 'security find-generic-password -s gemini -a antigravity -w | pbcopy',
@@ -63,11 +67,17 @@ export function LoginInfoField({ provider, value, onChange, check }: Props) {
   const label = accountLabel(provider);
   // 크기는 요약(masked)에만 보이므로 그때만 잰다 — 타이핑마다 Blob 을 만들지 않게
   const size = useMemo(() => (masked ? formatFileSize(new Blob([value]).size) : ''), [masked, value]);
-  const { steps, path, macCommand } = STEPS[provider];
+  const { steps, path, legacy, macCommand } = STEPS[provider];
   // 파일 경로로 넣는 안내 — macOS 가 아닌 곳(Linux 등)과 다른 프로그램이 같이 쓴다
   const fileItem = (
     <>
       <Code wrap>{path}</Code> 을 아래에 넣기
+      {legacy && (
+        <>
+          {' '}
+          ({legacy.note} <Code wrap>{legacy.path}</Code>)
+        </>
+      )}
     </>
   );
 
@@ -118,7 +128,7 @@ export function LoginInfoField({ provider, value, onChange, check }: Props) {
           <input
             ref={fileRef}
             type="file"
-            // Gemini 토큰 파일(antigravity-oauth-token-unified)은 확장자가 없어 .json 제한을 걸면 선택 창에서 막힌다 — 제한을 두지 않는다
+            // Gemini 토큰 파일(antigravity-oauth-token)은 확장자가 없어 .json 제한을 걸면 선택 창에서 막힌다 — 제한을 두지 않는다
             accept={loginFileRule(provider).jsonExtension ? 'application/json,.json' : undefined}
             className="hidden"
             onChange={(e) => void readFile(e.target.files?.[0])}

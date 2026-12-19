@@ -28,7 +28,10 @@ public final class AgentProviders {
   /** Codex 가 쓰는 ChatGPT 로그인 정보(auth.json). */
   public static final String CHATGPT = "chatgpt";
 
-  /** Antigravity(agy)가 쓰는 Gemini 로그인 정보(antigravity-oauth-token-unified 파일). */
+  /**
+   * Antigravity(agy)가 쓰는 Gemini 로그인 정보(antigravity-oauth-token 파일 — 이 파일이 없는 옛 agy 는
+   * antigravity-oauth-token-unified).
+   */
   public static final String GEMINI = "gemini";
 
   /** 계정을 누가 쓰는가 — SERVER: 서버(기본 실행 방식)가 직접 부른다, LOGIN: 그 프로그램 안에서만 쓰는 로그인 정보. */

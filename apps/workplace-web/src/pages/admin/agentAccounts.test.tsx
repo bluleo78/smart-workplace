@@ -677,6 +677,8 @@ test('추가 — ChatGPT 로그인: 목록 전용 로그인 안내를 보이고 
     '내 컴퓨터에서 쓰던 로그인 파일을 그대로 넣지 마세요. 이 계정용으로 새로 로그인한 파일을 넣어야 합니다. 같은 로그인을 두 곳에서 쓰면 한쪽이 로그아웃됩니다.',
   )
   expect(dialog).toHaveTextContent('브라우저에서 이 목록 전용 ChatGPT 계정으로 로그인')
+  // 옛 경로 덧붙임은 Gemini 만 — 다른 프로그램 안내에는 없다
+  expect(dialog).not.toHaveTextContent('이 파일이 없는 옛 agy')
   await user.click(within(dialog).getByTestId('login-info-text'))
   await user.paste(CHATGPT_LOGIN)
   expect(within(dialog).getByTestId('login-info-check')).toHaveTextContent('ChatGPT 로그인 정보입니다 · ai-dev@example.com')
@@ -710,7 +712,9 @@ test('추가 — Gemini 로그인: 종류 순서·만드는 순서·긴 경로�
   await user.click(within(dialog).getByTestId('agent-account-kind-gemini'))
   expect(dialog).toHaveTextContent('agy login')
   expect(dialog).toHaveTextContent('브라우저에서 이 목록 전용 Google 계정으로 로그인')
-  expect(dialog).toHaveTextContent('~/.gemini/antigravity-cli/antigravity-oauth-token-unified')
+  // agy 1.5.32 는 첫 기동에 -unified 를 antigravity-oauth-token 으로 옮기므로 새 경로가 먼저, 옛 버전 경로는 괄호로 덧붙인다(WP-3051)
+  expect(dialog).toHaveTextContent('~/.gemini/antigravity-cli/antigravity-oauth-token 을 아래에 넣기')
+  expect(dialog).toHaveTextContent('(이 파일이 없는 옛 agy 는 ~/.gemini/antigravity-cli/antigravity-oauth-token-unified)')
   // macOS 는 키체인 명령(복사 단추 포함)을, Linux 등은 파일 경로를 따로 안내한다(WP-3010)
   expect(within(dialog).getByTestId('login-info-mac-command').textContent).toBe(
     'security find-generic-password -s gemini -a antigravity -w | pbcopy',
@@ -927,7 +931,7 @@ test('추가 — 파일 선택은 Gemini 만 확장자 제한이 없다(토큰 �
   expect(within(dialog).getByTestId('login-info-file')).toHaveAttribute('accept', 'application/json,.json')
   await user.click(within(dialog).getByTestId('agent-account-kind-genia'))
   expect(within(dialog).getByTestId('login-info-file')).toHaveAttribute('accept', 'application/json,.json')
-  // Gemini 토큰 파일(antigravity-oauth-token-unified)은 확장자가 없어 제한을 걸면 선택 창에서 막힌다
+  // Gemini 토큰 파일(antigravity-oauth-token)은 확장자가 없어 제한을 걸면 선택 창에서 막힌다
   await user.click(within(dialog).getByTestId('agent-account-kind-gemini'))
   expect(within(dialog).getByTestId('login-info-file')).not.toHaveAttribute('accept')
 })

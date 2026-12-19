@@ -1,6 +1,6 @@
 # 「Antigravity」 템플릿(WP-2902) — Works 가 작업 공간에서 Antigravity CLI(agy)를 Gemini 구독 로그인으로 띄워 개발·테스트·PR 까지 맡긴다.
 # 이미지는 apps/workplace-agent-antigravity 를 릴리스가 빌드한 것이고(WP-2901), {appVersion} 은 API 가 자기 릴리스 버전으로 채운다.
-# AI 계정은 Gemini 로그인 정보(requires gemini → provider gemini — agy 의 ~/.gemini/antigravity-cli/antigravity-oauth-token-unified).
+# AI 계정은 Gemini 로그인 정보(requires gemini → provider gemini — agy 의 ~/.gemini/antigravity-cli/antigravity-oauth-token, 이 파일이 없는 옛 agy 는 …-unified).
 # plugins 는 두지 않는다 — genia-works(agy 구동기)와 개발 절차 플러그인은 이미지 빌드 때 굳힌다.
 name: antigravity
 version: "1"
