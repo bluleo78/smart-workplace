@@ -447,6 +447,25 @@ describe('buildAgentSecret', () => {
     expect(pod.spec?.initContainers).toBeUndefined();
     expect(pod.spec?.affinity).toBeUndefined();
   });
+
+  // WP-3015 리뷰 2·6 — 정리를 포기한 옛 노드에는 앉지 않는다: hostPath 경로(<base>/agent-<id>)는 모든 노드에서 같아,
+  // 옛 노드에 앉으면 반쯤 지워진 작업 폴더를 재사용한다
+  it('hostPathWorkDisk_withExcludedNode_keepsThatNodeOffLimitsAndRecordedNodeWins', () => {
+    const cfg = runnerConfig({ workDiskType: 'hostPath' });
+    const { pod } = buildAgentResources(desiredAgent(), ctx, cfg, { excludeNode: 'node-b' });
+
+    expect(pod.spec?.affinity?.nodeAffinity?.requiredDuringSchedulingIgnoredDuringExecution).toEqual({
+      nodeSelectorTerms: [{ matchFields: [{ key: 'metadata.name', operator: 'NotIn', values: ['node-b'] }] }],
+    });
+    // 고정(workNode)이 있으면 그쪽이 이긴다 — 둘을 함께 넣으면 모순된 친화라 영영 스케줄링되지 않는다
+    const { pod: pinned } = buildAgentResources(desiredAgent(), ctx, cfg, { workNode: 'node-b', excludeNode: 'node-b' });
+    expect(pinned.spec?.affinity?.nodeAffinity?.requiredDuringSchedulingIgnoredDuringExecution).toEqual({
+      nodeSelectorTerms: [{ matchFields: [{ key: 'metadata.name', operator: 'In', values: ['node-b'] }] }],
+    });
+    // pvc 방식은 노드 로컬 폴더를 쓰지 않아 해당 없다
+    const { pod: pvcPod } = buildAgentResources(desiredAgent(), ctx, runnerConfig({ workDiskType: 'pvc' }), { excludeNode: 'node-b' });
+    expect(pvcPod.spec?.affinity).toBeUndefined();
+  });
 });
 
 describe('buildAgentResources 디스크 요청(WP-2359)', () => {

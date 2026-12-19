@@ -8,10 +8,14 @@ import type { V1ConfigMap, V1Pod } from '@kubernetes/client-node';
 import {
   ANN_LEFT_AT,
   ANN_MOVED_AT,
+  ANN_SWEEP_RAN,
+  ANN_SWEEP_STARTED,
   LEFTOVER_LABEL,
   MOVED_LABEL,
   MOVED_SWEEP_LABEL,
+  SWEEP_GIVE_UP_MS,
   SWEEP_LABEL,
+  SWEEP_PENDING_WAIT_MS,
   SWEEP_RETRY_MS,
   SWEEP_SCRIPT,
   buildLeftoverConfigMap,
@@ -59,6 +63,21 @@ describe('buildLeftoverConfigMap', () => {
     const cm = buildLeftoverConfigMap(7, 3, 'agents', 'node-a', LEFT_AT);
     expect(cm.metadata?.labels).not.toHaveProperty(AGENT_LABEL);
     expect(collectActual({ pods: [], pvcs: [], secrets: [], configMaps: [cm] })).toEqual([]);
+  });
+
+  it('정리 표시 두 개(sweep-started·sweep-ran)를 어노테이션에 남기고, 넘기지 않으면 두지 않는다', () => {
+    const started = new Date('2026-12-01T00:00:00Z');
+    const ran = new Date('2026-12-01T00:01:00Z');
+    const withMarks = buildLeftoverConfigMap(7, 3, 'agents', 'node-a', LEFT_AT, { sweepStarted: started, sweepRan: ran });
+    expect(withMarks.metadata?.annotations).toEqual({
+      [ANN_WORK_NODE]: 'node-a',
+      [ANN_LEFT_AT]: '2026-11-20T00:00:00.000Z',
+      [ANN_SWEEP_STARTED]: '2026-12-01T00:00:00.000Z',
+      [ANN_SWEEP_RAN]: '2026-12-01T00:01:00.000Z',
+    });
+    // 표시를 넘기지 않은 기록 다시 쓰기는 표시를 지운다 — 이미 있는 기록은 leftoverMarks 로 표시를 그대로 넘겨야 한다
+    expect(buildLeftoverConfigMap(7, 3, 'agents', 'node-a', LEFT_AT).metadata?.annotations).not.toHaveProperty(ANN_SWEEP_STARTED);
+    expect(buildLeftoverConfigMap(7, 3, 'agents', 'node-a', LEFT_AT).metadata?.annotations).not.toHaveProperty(ANN_SWEEP_RAN);
   });
 });
 
@@ -252,6 +271,25 @@ describe('collectLeftovers', () => {
     expect(sweeps.get(2)).not.toHaveProperty('resourceVersion');
   });
 
+  it('정리 표시(sweep-started·sweep-ran)를 읽어 기록에 싣는다', () => {
+    const started = '2026-12-01T00:00:00Z';
+    const ran = '2026-12-01T00:05:00Z';
+    const { leftovers } = collectLeftovers({
+      pods: [],
+      pvcs: [],
+      secrets: [],
+      configMaps: [
+        cm({ ...MANAGED, [LEFTOVER_LABEL]: '1' }, { ...goodAnn, [ANN_SWEEP_STARTED]: started, [ANN_SWEEP_RAN]: ran }),
+        cm({ ...MANAGED, [LEFTOVER_LABEL]: '2' }, { ...goodAnn, [ANN_SWEEP_STARTED]: started }),
+        cm({ ...MANAGED, [LEFTOVER_LABEL]: '3' }, { ...goodAnn, [ANN_SWEEP_RAN]: 'not-a-date' }),
+      ],
+    });
+    expect(leftovers[0]).toEqual({ agentUserId: 1, node: 'node-a', leftAt: LEFT_AT, sweepStarted: new Date(started), sweepRan: new Date(ran) });
+    // 표시가 하나뿐이면 그 칸만 채운다
+    expect(leftovers[1]).toEqual({ agentUserId: 2, node: 'node-a', leftAt: LEFT_AT, sweepStarted: new Date(started) });
+    expect(leftovers[2]).toEqual({ agentUserId: 3, node: 'node-a', leftAt: LEFT_AT });
+  });
+
   it('정리 Pod 의 세 상태·지운 용량·끝난 시각을 읽는다', () => {
     const { sweeps } = collectLeftovers({
       pods: [
@@ -327,7 +365,8 @@ describe('collectLeftovers', () => {
         pods: [res],
         pvcs: [],
         secrets: [],
-        configMaps: [cm({ ...MANAGED, [LEFTOVER_LABEL]: '1' }, goodAnn)],
+        // 증거(sweep-ran)가 있는 기록일 때만 실패 Pod 를 지운다 — 판정의 다른 갈래는 아래 planLeftovers 테스트가 본다(WP-3015 리뷰 4)
+        configMaps: [cm({ ...MANAGED, [LEFTOVER_LABEL]: '1' }, { ...goodAnn, [ANN_SWEEP_RAN]: LEFT_AT.toISOString() })],
       });
       return planLeftovers({ leftovers, sweeps, desiredIds: new Set(), actualIds: new Set(), workNodeIds: new Set(), now, graceMs: 0 })[0]?.kind;
     };
@@ -361,6 +400,7 @@ describe('planLeftovers', () => {
     desired: number[] = [],
     actual: number[] = [],
     workNodes: number[] = [],
+    since?: [number, Date][],
   ) =>
     planLeftovers({
       leftovers,
@@ -368,12 +408,19 @@ describe('planLeftovers', () => {
       desiredIds: new Set(desired),
       actualIds: new Set(actual),
       workNodeIds: new Set(workNodes),
+      ...(since ? { desiredSince: new Map(since) } : {}),
       now,
       graceMs,
     });
 
-  it('desired 에 돌아온 AI 는 기록을 취소한다(다른 조건보다 먼저)', () => {
-    expect(plan([left(1, old)], [sweep(1, { phase: 'failed' })], [1], [1])).toEqual([{ kind: 'cancel', agentUserId: 1, keepRecord: true }]);
+  it('desired 에 돌아온 AI 는 다른 조건(실제 리소스)보다 먼저 본다', () => {
+    // 실패한 정리 Pod — 반쯤 지워졌을 수 있어 폴더를 그대로 두지 않고, 재시도 간격이 지난 뒤 Pod 를 지워 다시 정리한다
+    const failed = { ...left(1, old), sweepRan: new Date(now.getTime() - SWEEP_RETRY_MS - 1) };
+    expect(plan([failed], [sweep(1, { phase: 'failed' })], [1], [1])).toEqual([{ kind: 'retry', agentUserId: 1 }]);
+    // 기록에 증거가 없으면 Pod 를 지우는 순간 유일한 증거가 사라진다 — 기록에 남을 때까지 기다린다(WP-3015 리뷰 4)
+    expect(plan([left(1, old)], [sweep(1, { phase: 'failed' })], [1], [1])).toEqual([{ kind: 'wait', agentUserId: 1, reason: 'sweep failed, evidence not recorded yet' }]);
+    // 간격이 안 지났으면 기다린다 — 실제 리소스가 있어도 기다림이 이긴다(held 로 AI 를 만들지 않는다)
+    expect(plan([failed], [sweep(1, { phase: 'failed', finishedAt: new Date(now.getTime() - 1) })], [1], [1])[0]?.kind).toBe('wait');
   });
 
   it('정리 Pod 가 이미 성공했으면(폴더를 지웠거나 skip) 돌아온 AI 에 잇지 않으므로 keepRecord 없이 취소한다(WP-3002)', () => {
@@ -402,9 +449,24 @@ describe('planLeftovers', () => {
   it('정리 Pod 가 Running 일 때 돌아온 AI 는 끊지 않고 끝나기를 기다린다', () => {
     const [a] = plan([left(1, old)], [sweep(1, { phase: 'running' })], [1], []);
     expect(a).toMatchObject({ kind: 'wait', agentUserId: 1 });
-    // 지우는 중이거나 시작 전이면 취소한다
-    expect(plan([left(1, old)], [sweep(1, { phase: 'running', deleting: true })], [1], [])).toEqual([{ kind: 'cancel', agentUserId: 1, keepRecord: true }]);
+    // 지우는 중이면 끊지 않고 기다린다 — 끊으면 반쯤 지운 폴더(.git 등이 빠진)가 남는다
+    expect(plan([left(1, old)], [sweep(1, { phase: 'running', deleting: true })], [1], [])).toEqual([{ kind: 'wait', agentUserId: 1, reason: 'sweep pod deleting, cancel after it finishes' }]);
+    // 시작 전(Pending) + 증거 없음 — 표시(sweep-started)가 있어도 기다리지 않고 바로 취소한다(main 동작). 기다리는 사이 Pod 가 떠
+    // rm 이 끝나면 지킬 수 있었던 폴더를 잃는다(WP-3015 리뷰 1)
     expect(plan([left(1, old)], [sweep(1, { phase: 'pending' })], [1], [])).toEqual([{ kind: 'cancel', agentUserId: 1, keepRecord: true }]);
+    const started = { ...left(1, old), sweepStarted: now };
+    expect(plan([started], [sweep(1, { phase: 'pending' })], [1], [])).toEqual([{ kind: 'cancel', agentUserId: 1, keepRecord: true }]);
+    const timedOut = { ...left(1, old), sweepStarted: new Date(now.getTime() - SWEEP_PENDING_WAIT_MS - 1) };
+    expect(plan([timedOut], [sweep(1, { phase: 'pending' })], [1], [])[0]).toEqual({ kind: 'cancel', agentUserId: 1, keepRecord: true });
+    // 증거(sweep-ran)가 있는 시작 전 — 기한(SWEEP_PENDING_WAIT_MS) 안에는 기다리고, 넘으면 Pod 를 지워 다시 만든다(WP-3015 리뷰 1·2)
+    const ran = { ...started, sweepRan: new Date(now.getTime() - SWEEP_RETRY_MS - 1) };
+    expect(plan([ran], [sweep(1, { phase: 'pending' })], [1], [])[0]?.kind).toBe('wait');
+    const ranTimedOut = { ...timedOut, sweepRan: new Date(now.getTime() - SWEEP_RETRY_MS - 1) };
+    expect(plan([ranTimedOut], [sweep(1, { phase: 'pending' })], [1], [])[0]).toEqual({ kind: 'retry', agentUserId: 1 });
+    // 표시(sweep-started)를 못 쓴 Pod 는 Pod 생성 시각을 기점으로 잰다 — 없으면 매 회차 「기한 지남」이 되어 지우고 다시 만든다(WP-3015 리뷰 4)
+    const noStarted = { ...left(1, old), sweepRan: new Date(now.getTime() - SWEEP_RETRY_MS - 1) };
+    expect(plan([noStarted], [sweep(1, { phase: 'pending', createdAt: new Date(now.getTime() - 1) })], [1], [])[0]?.kind).toBe('wait');
+    expect(plan([noStarted], [sweep(1, { phase: 'pending', createdAt: new Date(now.getTime() - SWEEP_PENDING_WAIT_MS - 1) })], [1], [])[0]).toEqual({ kind: 'retry', agentUserId: 1 });
   });
 
   it('runner 리소스가 남아 있으면 기다린다', () => {
@@ -437,16 +499,79 @@ describe('planLeftovers', () => {
 
   it('정리 Pod 가 실패하면 재시도 간격이 지난 뒤에만 retry', () => {
     const fin = (ms: number) => new Date(now.getTime() - ms);
-    expect(plan([left(1, old)], [sweep(1, { phase: 'failed', finishedAt: fin(SWEEP_RETRY_MS) })])[0]?.kind).toBe('retry');
-    expect(plan([left(1, old)], [sweep(1, { phase: 'failed', finishedAt: fin(SWEEP_RETRY_MS - 1) })])[0]?.kind).toBe('wait');
-    // 끝난 시각을 끝내 모르면 오래된 것으로 본다 — 영영 재시도하지 않는 일이 없게(collectLeftovers 가 대체 시각을 채워 드문 경우)
-    expect(plan([left(1, old)], [sweep(1, { phase: 'failed' })])[0]?.kind).toBe('retry');
+    // 증거(sweep-ran)가 기록에 있는 실패 Pod — 간격 뒤에 지우고 다시 만든다
+    const ran = { ...left(1, old), sweepRan: new Date(now.getTime() - SWEEP_RETRY_MS - 1) };
+    expect(plan([ran], [sweep(1, { phase: 'failed', finishedAt: fin(SWEEP_RETRY_MS) })])[0]?.kind).toBe('retry');
+    expect(plan([ran], [sweep(1, { phase: 'failed', finishedAt: fin(SWEEP_RETRY_MS - 1) })])[0]?.kind).toBe('wait');
+    // 끝난 시각을 끝내 모르면 오래된 것으로 본다 — 영영 재시도하지 않는 일이 없게(collectLeftovers 가 대체 시각을 채운다)
+    expect(plan([ran], [sweep(1, { phase: 'failed' })])[0]?.kind).toBe('retry');
+    // 기록에 증거가 없으면 Pod 를 지우지 않는다 — 그 Failed Pod 가 유일한 증거라(WP-3015 리뷰 4)
+    expect(plan([left(1, old)], [sweep(1, { phase: 'failed', finishedAt: fin(SWEEP_RETRY_MS) })])[0]?.kind).toBe('wait');
   });
 
   it('정리 Pod 가 도는 중이거나 지우는 중이면 기다린다', () => {
     expect(plan([left(1, old)], [sweep(1, { phase: 'running' })])[0]?.kind).toBe('wait');
     expect(plan([left(1, old)], [sweep(1, { phase: 'succeeded', deleting: true })])[0]?.kind).toBe('wait');
     expect(plan([left(1, old)], [sweep(1, { phase: 'failed', deleting: true, finishedAt: old })])[0]?.kind).toBe('wait');
+  });
+
+  it('sweep-started 표시만 있는 기록은 돌아온 AI 의 폴더를 다시 정리하지 않는다(WP-3015 리뷰 3)', () => {
+    // sweep-started 는 Pod 를 만들기 직후에 적는 표시라 rm 이 돌았다는 증거가 아니다 — 증거가 없으면 폴더를 남긴다
+    const started = { ...left(1, old), sweepStarted: new Date(now.getTime() - SWEEP_RETRY_MS - 1) };
+    expect(plan([started], [], [1], [])[0]).toEqual({ kind: 'cancel', agentUserId: 1, keepRecord: true });
+    // Secret 에 work-node 가 이미 있으면 기록까지 지운다 — 옛 노드에 잇지 않으므로 기록을 둘 까닭이 없다
+    expect(plan([started], [], [1], [1], [1])[0]).toEqual({ kind: 'cancel', agentUserId: 1 });
+    // 떠난 AI 는 표시만으로도 간격 뒤 다시 정리한다(폴더를 지우는 쪽)
+    expect(plan([started])[0]).toEqual({ kind: 'sweep', agentUserId: 1, node: 'node-a' });
+    expect(plan([{ ...left(1, old), sweepStarted: new Date(now.getTime() - 1) }])[0]?.kind).toBe('wait');
+  });
+
+  it('rm 이 돌았다는 증거(sweep-ran)가 있으면 돌아온 AI 도 간격 뒤 다시 정리한다(WP-3015)', () => {
+    const ranAt = new Date(now.getTime() - SWEEP_RETRY_MS - 1);
+    const ran = { ...left(1, old), sweepStarted: ranAt, sweepRan: ranAt };
+    // 실제 리소스가 남아 있으면 지울 주체가 없다 — 기다려도 풀리지 않아 held 로 붙들지 않고 기록을 취소한다(WP-3015 리뷰 2)
+    expect(plan([ran], [], [1], [1])[0]).toEqual({ kind: 'cancel', agentUserId: 1, warn: true });
+    // 리소스가 없으면 간격 뒤 다시 정리한다
+    expect(plan([ran], [], [1], [])[0]).toEqual({ kind: 'sweep', agentUserId: 1, node: 'node-a' });
+    // 간격이 안 지났으면 기다린다 — 그 AI 는 held 로 이번 회차에 만들지 않는다
+    const fresh = { ...left(1, old), sweepStarted: new Date(now.getTime() - 1), sweepRan: new Date(now.getTime() - 1) };
+    expect(plan([fresh], [], [1], [])[0]).toMatchObject({ kind: 'wait' });
+    // 표시는 Pod 를 만든 때를 기준으로 간격을 잰다 — sweep-started 가 없으면 증거 시각을 쓴다
+    const noStarted = { ...left(1, old), sweepRan: new Date(now.getTime() - 1) };
+    expect(plan([noStarted], [], [1], [])[0]).toMatchObject({ kind: 'wait' });
+    const noStartedOld = { ...left(1, old), sweepRan: ranAt };
+    expect(plan([noStartedOld], [], [1], [])[0]).toEqual({ kind: 'sweep', agentUserId: 1, node: 'node-a' });
+  });
+
+  it('정리가 총 기한(SWEEP_GIVE_UP_MS)을 넘으면 기록·고정을 버리고 고정 없이 새 폴더로 뜨게 한다(WP-3015 리뷰 1·3·7)', () => {
+    // 첫 증거로부터 기한 안 — 그대로 기다린다(held). 재시도 간격도 안 지났다
+    const fresh = { ...left(1, old), sweepRan: new Date(now.getTime() - SWEEP_RETRY_MS + 1) };
+    expect(plan([fresh], [sweep(1, { phase: 'running' })], [1], [])[0]?.kind).toBe('wait');
+    expect(plan([fresh], [sweep(1, { phase: 'failed', finishedAt: new Date(now.getTime() - 1) })], [1], [])[0]?.kind).toBe('wait');
+    expect(plan([fresh], [], [1], [])[0]?.kind).toBe('wait');
+    // 기한이 넘었어도 **정리 Pod 가 있는 회차는 기록을 버리지 않는다** — rm 이 도는 중(Pod 지우기)에 Pod 를 지우면
+    // 반쯤 지운 폴더가 그대로 남는다(WP-3015 리뷰 1). 실패·시작 전 Pod 는 아래 갈래가 기한을 넘겨 Pod 를 지우고,
+    // 그 다음 회차(= Pod 없음)에 여기로 온다
+    const expired = { ...left(1, old), sweepRan: new Date(now.getTime() - SWEEP_GIVE_UP_MS - 1) };
+    expect(plan([expired], [sweep(1, { phase: 'running' })], [1], [])[0]?.kind).toBe('wait');
+    expect(plan([expired], [sweep(1, { phase: 'running', deleting: true })], [1], [])[0]?.kind).toBe('wait');
+    expect(plan([expired], [sweep(1, { phase: 'pending', createdAt: new Date(now.getTime() - 1) })], [1], [])[0]?.kind).toBe('wait');
+    expect(plan([expired], [sweep(1, { phase: 'failed', finishedAt: new Date(now.getTime() - 1) })], [1], [])[0]?.kind).toBe('wait');
+    expect(plan([expired], [sweep(1, { phase: 'failed', finishedAt: new Date(now.getTime() - SWEEP_RETRY_MS - 1) })], [1], [])[0]?.kind).toBe('retry');
+    // 정리 Pod 가 없는 회차에 기한이 넘으면 기록·고정을 버린다 — 영영 뜨지 않는 AI 를 막는다
+    expect(plan([expired], [], [1], [1])[0]).toEqual({ kind: 'giveUp', agentUserId: 1 });
+    // 기점은 증거 시각과 돌아온 시각 중 늦은 쪽 — 오래 떠있다 방금 돌아온 AI 를 곧바로 버리지 않는다(WP-3015 리뷰 7).
+    // 버리는 대신(정리 Pod 를 다시 만들어) 폴더를 정리하러 간다 — 그 정리가 계속 실패해야 한 뒤에 버린다
+    expect(plan([expired], [], [1], [], [], [[1, new Date(now.getTime() - 1)]])[0]).toEqual({ kind: 'sweep', agentUserId: 1, node: 'node-a' });
+    expect(
+      plan([expired], [], [1], [1], [], [[1, new Date(now.getTime() - SWEEP_GIVE_UP_MS - 1)]])[0],
+    ).toEqual({ kind: 'giveUp', agentUserId: 1 });
+    // 정리가 이미 성공했으면 폴더가 비어 취소가 더 맞다 — giveUp 의 경고 없이 기록만 지운다(WP-3002)
+    expect(plan([expired], [sweep(1, { phase: 'succeeded' })], [1], [])[0]).toEqual({ kind: 'cancel', agentUserId: 1 });
+    // 증거가 없는 기록은 기한과 무관하다(기다림 자체가 없다)
+    expect(plan([{ ...left(1, old) }], [sweep(1, { phase: 'running' })], [1], [])[0]?.kind).toBe('wait');
+    // 떠난(비desired) AI 는 기한과 무관하다 — 그대로 정리를 마친다
+    expect(plan([expired], [sweep(1, { phase: 'running' })])[0]?.kind).toBe('wait');
   });
 
   it('정리 Pod 가 없으면 유예가 지난 뒤에만 sweep', () => {

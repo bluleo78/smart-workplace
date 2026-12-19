@@ -283,11 +283,16 @@ export function needsDiskSkip(pod: NonNullable<ActualAgent['pod']>, diskRequestE
   return pod.diskUnschedulableSince !== undefined && now.getTime() - pod.diskUnschedulableSince.getTime() >= UNPINNED_DISK_SKIP_AFTER_MS;
 }
 
-/** hostPath 방식으로 노드에 고정한 Pod 의 노드 — nodeAffinity 필수 조건의 matchFields(metadata.name) 첫 값. 없으면 undefined. */
+/**
+ * hostPath 방식으로 노드에 고정한 Pod 의 노드 — nodeAffinity 필수 조건의 matchFields(metadata.name) 중 **`In`(고정)** 첫 값.
+ * `NotIn`(친화 제한 excludeNode — WP-3015 리뷰 2·6) 은 고정이 아니므로 제외한다: 제한 값을 고정으로 읽으면
+ * 「다른 노드에 앉은 것 확인 후 제한 해제」(WP-3015 리뷰 1)가 고정과 같다고 보아 영영 풀리지 않는다.
+ * 없으면 undefined.
+ */
 export function pinnedNodeOf(pod: V1Pod): string | undefined {
   const terms = pod.spec?.affinity?.nodeAffinity?.requiredDuringSchedulingIgnoredDuringExecution?.nodeSelectorTerms ?? [];
   for (const t of terms) {
-    const f = t.matchFields?.find((m) => m.key === 'metadata.name');
+    const f = t.matchFields?.find((m) => m.key === 'metadata.name' && m.operator === 'In');
     if (f?.values?.[0]) return f.values[0];
   }
   return undefined;

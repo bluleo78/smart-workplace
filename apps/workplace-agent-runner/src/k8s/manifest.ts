@@ -317,6 +317,12 @@ export interface BuildAgentOptions {
   workDisk?: 'pvc' | 'hostPath';
   /** true 면 디스크 요청값(ephemeral-storage request)·노드 퍼뜨리기를 넣지 않고 Pod 어노테이션 `disk-request=skipped` 만 남긴다(설정에 diskRequest 가 있을 때만). */
   skipDiskRequest?: boolean;
+  /**
+   * 정리를 포기한 AI(WP-3015 리뷰 2·6)의 옛 노드 — 그 노드에는 앉지 않게 한다. 반쯤 지워진 옛 작업 폴더가 남아 있어, 같은
+   * hostPath 경로(`<base>/agent-<id>`)를 그대로 쓰면 깨진 폴더를 재사용한다. `workNode`(고정)가 있으면 고정이 이긴다 — 둘을 함께
+   * 넣으면 모순된 친화로 영영 스케줄링되지 않는다(고정된 AI 는 정의상 옛 노드에만 뜰 수 있다).
+   */
+  excludeNode?: string;
 }
 
 /**
@@ -505,12 +511,21 @@ export function buildAgentResources(
       ...(Object.keys(cfg.nodeSelector).length ? { nodeSelector: cfg.nodeSelector } : {}),
       // 노드 로컬 작업 폴더는 다른 노드에서 보이지 않는다 — 처음 뜬 노드에 묶는다(그 노드가 사라지면 Pending, 끄고 켜면 풀린다).
       // spec.nodeName 과 같은 값인 노드 이름(metadata.name)으로 맞춘다 — hostname 라벨은 노드 이름과 다를 수 있다.
-      ...(hostPathDisk && workNode
+      // 고정이 없을 때는 정리를 포기한 옛 노드에서만 뜨지 않게 한다(WP-3015 리뷰 2·6) — 반쯤 지워진 폴더를 재사용하지 않기 위해
+      ...(hostPathDisk && (workNode || opts.excludeNode)
         ? {
             affinity: {
               nodeAffinity: {
                 requiredDuringSchedulingIgnoredDuringExecution: {
-                  nodeSelectorTerms: [{ matchFields: [{ key: 'metadata.name', operator: 'In', values: [workNode] }] }],
+                  nodeSelectorTerms: [
+                    {
+                      matchFields: [
+                        workNode
+                          ? { key: 'metadata.name', operator: 'In', values: [workNode] }
+                          : { key: 'metadata.name', operator: 'NotIn', values: [opts.excludeNode as string] },
+                      ],
+                    },
+                  ],
                 },
               },
             },
