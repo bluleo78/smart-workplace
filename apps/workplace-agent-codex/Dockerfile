@@ -8,9 +8,9 @@
 FROM mcr.microsoft.com/playwright:v1.60.0-noble
 
 # GitLab CLI(WP-1276) — 플러그인 gw-repo 가 GitLab MR 을 다룰 때 쓴다. apt 에 없어 공식 릴리스 .deb 를 아키텍처별 해시로 확인해 받는다.
-ARG GLAB_VERSION=1.135.0
-ARG GLAB_SHA256_AMD64=e2eba0ce951b1cdf96b7f7b5a81a6048df38f7ee9b62013c771cfbf9c8302a05
-ARG GLAB_SHA256_ARM64=8d11f94990025840e659f9578dde2ca2baf9f33cfc4d32a2a0cb499b64e8c4e1
+ARG GLAB_VERSION=1.140.0
+ARG GLAB_SHA256_AMD64=ae615c2ab15169ab257f757732c52bf41ec884214d50281e03200bd70f2e0ede
+ARG GLAB_SHA256_ARM64=4c9e0359204ad51558b5c4fc8540b5b6c85681c2eec1da54585f23e815f16a0a
 
 # Claude Code — 실행하지 않고 빌드 때 플러그인을 받는 데만 쓴다(아래). Claude 이미지와 같은 버전으로 둔다.
 ARG CLAUDE_CODE_VERSION=2.1.330

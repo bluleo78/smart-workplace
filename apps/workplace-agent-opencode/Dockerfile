@@ -8,9 +8,9 @@
 FROM mcr.microsoft.com/playwright:v1.60.0-noble
 
 # GitLab CLI(WP-1276) — 플러그인 gw-repo 가 GitLab MR 을 다룰 때 쓴다. apt 에 없어 공식 릴리스 .deb 를 아키텍처별 해시로 확인해 받는다.
-ARG GLAB_VERSION=1.135.0
-ARG GLAB_SHA256_AMD64=e2eba0ce951b1cdf96b7f7b5a81a6048df38f7ee9b62013c771cfbf9c8302a05
-ARG GLAB_SHA256_ARM64=8d11f94990025840e659f9578dde2ca2baf9f33cfc4d32a2a0cb499b64e8c4e1
+ARG GLAB_VERSION=1.140.0
+ARG GLAB_SHA256_AMD64=ae615c2ab15169ab257f757732c52bf41ec884214d50281e03200bd70f2e0ede
+ARG GLAB_SHA256_ARM64=4c9e0359204ad51558b5c4fc8540b5b6c85681c2eec1da54585f23e815f16a0a
 
 # Claude Code — 실행하지 않고 빌드 때 플러그인을 받는 데만 쓴다(아래). Claude 이미지와 같은 버전으로 둔다.
 ARG CLAUDE_CODE_VERSION=2.1.330
@@ -158,16 +158,21 @@ COPY --chown=1001:1001 apps/workplace-agent-genia-code/skills/ /home/agent/.agen
 # 설정 폴더 시드(WP-2650) — opencode run 은 매번 ~/.config/opencode 에 @opencode-ai/plugin 을 설치하려 들고, 저사양 Pod 에서 그 설치가 OOM 을 낸다.
 # 그 폴더에 package.json·package-lock.json·node_modules 가 이미 있으면 설치하지 않으므로(실측), 같은 버전을 빌드 때 시드 폴더에 설치해 두고
 # 엔트리포인트가 부팅 때 설정 폴더로 복사한다(seed_opencode_deps). OPENCODE_VERSION 을 올릴 때 같은 번호의 @opencode-ai/plugin 이 있어야 한다(opencode 가 자기 버전과 같은 번호를 요구한다 — 실측). 읽기만 되면 되므로 agent 가 읽을 수 있게 둔다(umask 기본).
+# 전이 의존 cross-spawn 7.0.6(CVE-2026-137199·137197 등)·toml 4.3.0 을 overrides 로 수정판(7.1.2·5.0.1 — 7.1.0 은 137197 이 남아 7.x 최신)에 고정한다 — @opencode-ai/sdk·effect 가 올리면 지운다(WP-3078).
+# overrides 는 설치 전에 시드 package.json 에 써 둬야 package.json·lock 이 한 번의 설치로 함께 맞아 opencode 가 다시 설치하지 않는다.
+# 설치 뒤 npm query 로 트리 전체의 두 패키지 판이 정확히 수정판뿐인지 확인한다(기대값·대상은 시드 package.json 의 overrides 에서 읽어 판을 한 곳에만 적는다) — 판이 다르거나 패키지가 빠지면 빌드가 멈춘다. 빠졌으면 overrides 와 이 검사를 함께 지운다.
 USER root
 ARG OPENCODE_VERSION=1.18.31
 RUN set -eux; \
     export HOME=/root; \
     npm install -g --no-fund --no-audit "opencode-ai@${OPENCODE_VERSION}"; \
     mkdir -p /opt/genia/opencode-config-seed; \
+    printf '%s\n' '{"overrides":{"cross-spawn":"7.1.2","toml":"5.0.1"}}' > /opt/genia/opencode-config-seed/package.json; \
     npm install --no-fund --no-audit --save-exact --prefix /opt/genia/opencode-config-seed "@opencode-ai/plugin@${OPENCODE_VERSION}"; \
     test -f /opt/genia/opencode-config-seed/node_modules/@opencode-ai/plugin/package.json; \
     test -f /opt/genia/opencode-config-seed/package-lock.json; \
     test "$(jq -r '.dependencies["@opencode-ai/plugin"]' /opt/genia/opencode-config-seed/package.json)" = "${OPENCODE_VERSION}"; \
+    test "$(npm query --prefix /opt/genia/opencode-config-seed "$(jq -r '.overrides | keys | map("#" + .) | join(", ")' /opt/genia/opencode-config-seed/package.json)" | jq -r '.[] | "\(.name)@\(.version)"' | sort -u)" = "$(jq -r '.overrides | to_entries[] | "\(.key)@\(.value)"' /opt/genia/opencode-config-seed/package.json | sort)"; \
     npm cache clean --force; \
     opencode --version
 # 사내 모델 서버의 루트 CA(공개 인증서, Gen:iA Code 이미지와 같은 파일) — 시스템 CA 에 넣어 curl·git(과 setup_ca 의 합친 번들)이 믿게 한다(root 만 할 수 있다).

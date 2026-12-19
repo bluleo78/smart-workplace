@@ -931,8 +931,11 @@ test('dockerfilesShareGlabAndNpmTarFixes', () => {
     assert.ok(base, `claude-code ${name}`);
     for (const [app, d] of dockerfiles) assert.equal(arg(d, name), base, `${app} ${name}`);
   }
-  // glab 은 1.135.0 으로 올린다(WP-2448) — 값이 바뀌었는지 고정해 되돌림을 막는다
-  assert.equal(arg(dockerfiles[0][1], 'GLAB_VERSION'), '1.135.0');
+  // glab 은 1.140.0 으로 올린다(WP-3078 — go1.27.5·x/net 0.64.0) — 값이 바뀌었는지 고정해 되돌림을 막는다
+  assert.equal(arg(dockerfiles[0][1], 'GLAB_VERSION'), '1.140.0');
+  // glab 설치 파일의 sha256 도 같이 고정한다 — 판만 바뀌고 체크섬이 옛 값으로 남는 실수를 막는다
+  assert.equal(arg(dockerfiles[0][1], 'GLAB_SHA256_AMD64'), 'ae615c2ab15169ab257f757732c52bf41ec884214d50281e03200bd70f2e0ede');
+  assert.equal(arg(dockerfiles[0][1], 'GLAB_SHA256_ARM64'), '4c9e0359204ad51558b5c4fc8540b5b6c85681c2eec1da54585f23e815f16a0a');
   // tar 는 수정판으로 고정한다 — 5종이 함께 옛 판으로 돌아가도 일치 단언은 통과하므로(WP-2448 최종 리뷰 지적)
   assert.equal(arg(dockerfiles[0][1], 'NPM_TAR_VERSION'), '7.5.24');
   for (const [app, d] of dockerfiles) {
