@@ -111,7 +111,7 @@ public class HolidayRefreshService {
           continue;
         }
         warnDroppedDays(year, holidays);
-        repo.replaceYear(year, holidays, "KASI");
+        repo.replaceYear(year, holidays, HolidayRepository.SOURCE_KASI);
         updated.add(year);
       } catch (Exception e) {
         failed.add(year);

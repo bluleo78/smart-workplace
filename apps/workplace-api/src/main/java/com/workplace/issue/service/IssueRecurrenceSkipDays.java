@@ -1,6 +1,7 @@
 package com.workplace.issue.service;
 
 import com.workplace.calendar.dto.Holiday;
+import com.workplace.calendar.service.CompanyHolidayService;
 import com.workplace.calendar.service.HolidayService;
 import com.workplace.issue.dto.IssueRecurrenceRow;
 import java.time.Instant;
@@ -17,7 +18,8 @@ import org.springframework.stereotype.Component;
 
 /**
  * 실행 일정이 건너뛸 날의 판정(WP-3036) — 한 곳에서 정한다. 건너뛸 날은 공휴일({@link HolidayService} — 전역 공휴일 표)과 회사 휴무일의
- * 합이다. 회사 휴무일은 지금 빈 목록이다 — 하위 이슈 2(WP-3037 등)가 채운다. 같은 날 둘 다면 공휴일이 이긴다(글 머리가 「공휴일 건너뜀」).
+ * 합이다. 회사 휴무일은 관리자가 등록한 워크스페이스별 휴무일이다({@link CompanyHolidayService}, WP-3037). 같은 날 둘 다면 공휴일이 이긴다(글
+ * 머리가 「공휴일 건너뜀」).
  *
  * <p>이슈 모듈이 calendar.service 를 읽는 선례는 {@link com.workplace.calendar.service.RecurrenceExpander} 를
  * 쓰는 {@link IssueRecurrenceRules} 와 같다.
@@ -46,6 +48,7 @@ public class IssueRecurrenceSkipDays {
   static final int WINDOW_DAYS = 366;
 
   private final HolidayService holidayService;
+  private final CompanyHolidayService companyHolidayService;
   private final IssueRecurrenceRules rules;
 
   /**
@@ -69,7 +72,10 @@ public class IssueRecurrenceSkipDays {
     }
     Map<LocalDate, SkipDay> days = new LinkedHashMap<>();
     names.forEach((d, n) -> days.put(d, new SkipDay(Kind.HOLIDAY, String.join("·", n))));
-    // 회사 휴무일(하위 2 가 채운다) — 지금은 없다. 채울 때 공휴일이 없는 날만 putIfAbsent 로 넣는다.
+    // 회사 휴무일(WP-3037) — 공휴일이 없는 날만 putIfAbsent 로 넣어 같은 날이면 공휴일이 이긴다.
+    companyHolidayService
+        .between(from, to)
+        .forEach((d, n) -> days.putIfAbsent(d, new SkipDay(Kind.COMPANY, String.join("·", n))));
     return days;
   }
 

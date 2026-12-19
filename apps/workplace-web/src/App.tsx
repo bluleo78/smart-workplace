@@ -31,6 +31,7 @@ const [UserListPage, loadUserListPage] = preloadableLazy(() => import('./pages/a
 const UserDetailPage = lazy(() => import('./pages/admin/UserDetailPage'))
 const [RoleListPage, loadRoleListPage] = preloadableLazy(() => import('./pages/admin/RoleListPage'))
 const SsoSettingsPage = lazy(() => import('./pages/admin/SsoSettingsPage'))
+const HolidaySettingsPage = lazy(() => import('./pages/admin/HolidaySettingsPage'))
 const RoleDetailPage = lazy(() => import('./pages/admin/RoleDetailPage'))
 const [AuditLogListPage, loadAuditLogListPage] = preloadableLazy(() => import('./pages/admin/AuditLogListPage'))
 const HelpMetricsPage = lazy(() => import('./pages/admin/HelpMetricsPage'))
@@ -433,6 +434,8 @@ export default function App() {
                     <Route path="settings/roles" element={<RoleListPage />} />
                     <Route path="settings/roles/:id" element={<RoleDetailPage />} />
                     <Route path="settings/sso" element={<SsoSettingsPage />} />
+                    {/* WP-3037 회사 휴무일 */}
+                    <Route path="settings/holidays" element={<HolidaySettingsPage />} />
                     {/* 앱 설정(WP-887) — 앱마다 한 화면. 옛 노트 공유 주소는 새 주소로 보낸다. */}
                     <Route path="settings/apps/work" element={<WorkAppSettingsPage />} />
                     <Route path="settings/apps/wiki" element={<WikiSharingPage />} />

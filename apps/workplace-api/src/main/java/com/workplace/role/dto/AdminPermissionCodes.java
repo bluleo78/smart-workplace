@@ -28,6 +28,7 @@ public final class AdminPermissionCodes {
           "wiki_share:manage",
           "user-group:manage",
           "issue_relation_type:manage",
+          "holiday:manage",
           "platform:tenant:create",
           "platform:tenant:read",
           "platform:tenant:suspend",

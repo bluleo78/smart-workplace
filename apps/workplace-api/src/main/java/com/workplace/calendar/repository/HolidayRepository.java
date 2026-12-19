@@ -5,9 +5,11 @@ import static com.workplace.jooq.Tables.PUBLIC_HOLIDAY;
 import com.workplace.calendar.dto.Holiday;
 import com.workplace.calendar.dto.HolidayKind;
 import java.time.LocalDate;
+import java.time.OffsetDateTime;
 import java.util.List;
 import lombok.RequiredArgsConstructor;
 import org.jooq.DSLContext;
+import org.jooq.impl.DSL;
 import org.springframework.stereotype.Repository;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -18,6 +20,9 @@ import org.springframework.transaction.annotation.Transactional;
 @Repository
 @RequiredArgsConstructor
 public class HolidayRepository {
+  /** 공공 API(KASI)에서 받아 넣은 행의 source 값. */
+  public static final String SOURCE_KASI = "KASI";
+
   private final DSLContext dsl;
 
   /** 양끝을 포함한 기간의 공휴일을 날짜·이름 순으로 돌려준다. */
@@ -68,6 +73,26 @@ public class HolidayRepository {
       insert = insert.values(h.date(), h.name(), h.kind().name(), source);
     }
     insert.onConflictDoNothing().execute();
+  }
+
+  /**
+   * 기간 안 공휴일 요약(WP-3037 — 설정 › 휴무일 화면의 올해 요약).
+   *
+   * @param count 기간 안 공휴일 건수
+   * @param latestRefreshedAt KASI 출처 행의 가장 늦은 입력 시각(없으면 null) — DEFAULT(기본 표) 행은 마이그레이션 시각이라 갱신
+   *     시각으로 보이면 안 되므로 뺀다
+   */
+  public record Summary(int count, OffsetDateTime latestRefreshedAt) {}
+
+  /** 기간 안 공휴일 건수와 공공 API(KASI) 마지막 갱신 시각을 한 번에 구한다. */
+  @Transactional(readOnly = true)
+  public Summary summarizeBetween(LocalDate from, LocalDate to) {
+    return dsl.select(
+            DSL.count(),
+            DSL.max(PUBLIC_HOLIDAY.UPDATED_AT).filterWhere(PUBLIC_HOLIDAY.SOURCE.eq(SOURCE_KASI)))
+        .from(PUBLIC_HOLIDAY)
+        .where(PUBLIC_HOLIDAY.HOLIDAY_DATE.between(from, to))
+        .fetchSingle(r -> new Summary(r.value1(), r.value2()));
   }
 
   /** 기간 안에 공휴일 행이 하나라도 있는지(행을 읽지 않고 존재만 본다). */

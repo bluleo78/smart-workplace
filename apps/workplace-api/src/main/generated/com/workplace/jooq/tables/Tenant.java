@@ -53,6 +53,7 @@ import com.workplace.jooq.tables.ChatMessage.ChatMessagePath;
 import com.workplace.jooq.tables.ChatMessageAttachment.ChatMessageAttachmentPath;
 import com.workplace.jooq.tables.ChatThread.ChatThreadPath;
 import com.workplace.jooq.tables.ChatThreadMember.ChatThreadMemberPath;
+import com.workplace.jooq.tables.CompanyHoliday.CompanyHolidayPath;
 import com.workplace.jooq.tables.ContactEntry.ContactEntryPath;
 import com.workplace.jooq.tables.ContactFavorite.ContactFavoritePath;
 import com.workplace.jooq.tables.Cycle.CyclePath;
@@ -679,6 +680,19 @@ public class Tenant extends TableImpl<TenantRecord> {
             _chatMessageAttachment = new ChatMessageAttachmentPath(this, null, Keys.CHAT_MESSAGE_ATTACHMENT__CHAT_MESSAGE_ATTACHMENT_TENANT_ID_FKEY.getInverseKey());
 
         return _chatMessageAttachment;
+    }
+
+    private transient CompanyHolidayPath _companyHoliday;
+
+    /**
+     * Get the implicit to-many join path to the
+     * <code>public.company_holiday</code> table
+     */
+    public CompanyHolidayPath companyHoliday() {
+        if (_companyHoliday == null)
+            _companyHoliday = new CompanyHolidayPath(this, null, Keys.COMPANY_HOLIDAY__COMPANY_HOLIDAY_TENANT_ID_FKEY.getInverseKey());
+
+        return _companyHoliday;
     }
 
     private transient DriveFileActivityPath _driveFileActivity;
