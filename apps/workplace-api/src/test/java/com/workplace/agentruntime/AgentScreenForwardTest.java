@@ -13,6 +13,8 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.awaitility.Awaitility.await;
 
 import com.workplace.agentruntime.dto.CreateAgentLocationRequest;
+import com.workplace.agentruntime.screen.AgentScreenRelay;
+import com.workplace.agentruntime.screen.ScreenRelayTestHooks;
 import com.workplace.agentruntime.service.AgentLocationService;
 import com.workplace.agentruntime.service.AgentRuntimeSettingService;
 import com.workplace.global.security.JwtTokenProvider;
@@ -62,6 +64,9 @@ import tools.jackson.databind.ObjectMapper;
  * 돌아오고, 메모리 짝(Pair)은 이 서버에 있다. 내부 경로의 토큰·위치 검사와 공개 runner 경로의 경로 행 대조도 본다.
  *
  * <p>시드·도우미는 {@link AgentScreenRelayTest} 와 같은 방식(시드 커밋, 끝나면 지움).
+ *
+ * <p>행 주인을 바꿔 두면 릴레이의 30초 임대 갱신이 그 짝을 「경로 잃음」으로 닫아 status ended 텍스트가 바이너리 프레임보다 먼저 온다(풀테스트에서는 컨텍스트를
+ * 공유해 갱신 타이머가 계속 돈다). 그래서 테스트 동안 갱신을 멈춘다(WP-3040).
  */
 class AgentScreenForwardTest extends IntegrationTestBase {
 
@@ -73,6 +78,7 @@ class AgentScreenForwardTest extends IntegrationTestBase {
   @Autowired AgentLocationService locationService;
   @Autowired AgentRuntimeSettingService settingService;
   @Autowired JwtTokenProvider jwt;
+  @Autowired AgentScreenRelay relay;
 
   @Value("${workplace.ai-agent.internal-token}")
   String internalToken;
@@ -90,6 +96,8 @@ class AgentScreenForwardTest extends IntegrationTestBase {
 
   @BeforeEach
   void seed() {
+    // 행 주인을 바꾸는 테스트라 30초 임대 갱신이 짝을 닫지 않도록 먼저 갱신을 멈춘다(WP-3040).
+    ScreenRelayTestHooks.pauseRenew(relay, true);
     WebSocketContainer container = ContainerProvider.getWebSocketContainer();
     // 테스트 클라이언트도 기본 8KB 상한이라 큰 프레임을 받으려면 올려야 한다(실제 브라우저·runner 는 상한이 크다).
     container.setDefaultMaxBinaryMessageBufferSize(64 * 1024);
@@ -138,6 +146,8 @@ class AgentScreenForwardTest extends IntegrationTestBase {
 
   @AfterEach
   void cleanup() {
+    // 다른 정리가 던져도 갱신이 다른 테스트에 영향 주지 않도록 가장 먼저 푼다(WP-3040).
+    ScreenRelayTestHooks.pauseRenew(relay, false);
     sockets.forEach(
         s -> {
           try {
