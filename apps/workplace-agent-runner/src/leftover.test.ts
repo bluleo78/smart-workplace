@@ -7,18 +7,28 @@ import { afterEach, describe, expect, it } from 'vitest';
 import type { V1ConfigMap, V1Pod } from '@kubernetes/client-node';
 import {
   ANN_LEFT_AT,
+  ANN_MOVED_AT,
   LEFTOVER_LABEL,
+  MOVED_LABEL,
+  MOVED_SWEEP_LABEL,
   SWEEP_LABEL,
   SWEEP_RETRY_MS,
   SWEEP_SCRIPT,
   buildLeftoverConfigMap,
+  buildMovedConfigMap,
+  buildMovedSweepPod,
   buildSweepPod,
   collectLeftovers,
   leftoverName,
+  movedName,
+  movedSweepPodName,
   planLeftovers,
+  planMovedNodes,
+  workNodeById,
   sweepPodName,
   workNodeIds,
   type Leftover,
+  type MovedRecord,
   type SweepPod,
 } from './leftover.js';
 import { collectActual, emptyActual, type ActualAgent } from './plan.js';
@@ -453,5 +463,165 @@ describe('planLeftovers', () => {
       [5, 'wait'],
       [9, 'sweep'],
     ]);
+  });
+});
+
+describe('옮긴 노드 — 이름·모양', () => {
+  const cfg = runnerConfig({ workHostPath: '/var/lib/genia-agents', workSweepImage: 'busybox:1.37' });
+
+  it('이름에 노드 해시 8자가 들어가고 노드가 다르면 해시도 다르다', () => {
+    expect(movedName(42, 'n1')).toMatch(/^agent-42-moved-[0-9a-f]{8}$/);
+    const hash = movedName(42, 'n1').slice('agent-42-moved-'.length);
+    expect(movedSweepPodName(42, 'n1')).toBe(`agent-sweep-42-${hash}`);
+    expect(movedName(42, 'n2')).not.toBe(movedName(42, 'n1'));
+  });
+
+  it('buildMovedConfigMap 은 moved 라벨만 달고 노드·옮긴 시각을 어노테이션에 둔다', () => {
+    const c = buildMovedConfigMap(42, 1, 'agents', 'n1', LEFT_AT);
+    expect(c.metadata?.name).toBe(movedName(42, 'n1'));
+    expect(c.metadata?.labels).toEqual({ [MANAGED_BY_KEY]: MANAGED_BY_VALUE, [LOCATION_LABEL]: '1', [MOVED_LABEL]: '42' });
+    expect(c.metadata?.labels).not.toHaveProperty(LEFTOVER_LABEL);
+    expect(c.metadata?.labels).not.toHaveProperty(AGENT_LABEL);
+    expect(c.metadata?.annotations).toEqual({ [ANN_WORK_NODE]: 'n1', [ANN_MOVED_AT]: '2026-11-20T00:00:00.000Z' });
+  });
+
+  it('buildMovedSweepPod 는 떠난 정리 Pod 와 spec 이 같고 이름·라벨만 다르다', () => {
+    const pod = buildMovedSweepPod(42, 1, cfg, 'n1');
+    expect(pod.spec).toEqual(buildSweepPod(42, 1, cfg, 'n1').spec);
+    expect(pod.metadata?.name).toBe(movedSweepPodName(42, 'n1'));
+    expect(pod.metadata?.labels).toEqual({ [MANAGED_BY_KEY]: MANAGED_BY_VALUE, [LOCATION_LABEL]: '1', [MOVED_SWEEP_LABEL]: '42' });
+    expect(pod.metadata?.labels).not.toHaveProperty(SWEEP_LABEL);
+  });
+});
+
+describe('옮긴 노드 — collectLeftovers', () => {
+  const movedCm = (name: string, node: string | undefined, at: string | undefined, id = '42'): V1ConfigMap => ({
+    metadata: {
+      name,
+      labels: { ...MANAGED, [MOVED_LABEL]: id },
+      annotations: { ...(node ? { [ANN_WORK_NODE]: node } : {}), ...(at ? { [ANN_MOVED_AT]: at } : {}) },
+    },
+  });
+
+  it('올바른 기록만 moved 로 모으고 노드 없음·시각 불량·해시 불일치는 건너뛴다', () => {
+    const at = '2026-12-01T00:00:00Z';
+    const out = collectLeftovers({
+      pods: [],
+      pvcs: [],
+      secrets: [],
+      configMaps: [
+        movedCm(movedName(42, 'n1'), 'n1', at),
+        movedCm(movedName(42, 'n2'), undefined, at),
+        movedCm(movedName(42, 'n3'), 'n3', 'nope'),
+        movedCm(movedName(42, 'other'), 'n4', at),
+      ],
+    });
+    expect(out.moved).toEqual([{ agentUserId: 42, node: 'n1', movedAt: new Date(at), name: movedName(42, 'n1'), podName: movedSweepPodName(42, 'n1') }]);
+    expect(out.leftovers).toEqual([]);
+  });
+
+  it('moved-sweep Pod 는 Pod 이름 키의 movedSweeps 로, 떠난 sweep Pod 는 sweeps 로 갈라 모은다', () => {
+    const moved: V1Pod = { metadata: { name: movedSweepPodName(42, 'n1'), labels: { ...MANAGED, [MOVED_SWEEP_LABEL]: '42' } }, status: { phase: 'Running' } };
+    const left = sweepPod('42', { phase: 'Running' });
+    const out = collectLeftovers({ pods: [moved, left], pvcs: [], secrets: [], configMaps: [] });
+    expect([...out.movedSweeps.keys()]).toEqual([movedSweepPodName(42, 'n1')]);
+    expect(out.movedSweeps.get(movedSweepPodName(42, 'n1'))?.phase).toBe('running');
+    expect([...out.sweeps.keys()]).toEqual([42]);
+  });
+});
+
+describe('planMovedNodes', () => {
+  const DAY = 86_400_000;
+  const graceMs = 7 * DAY;
+  const now = new Date('2026-12-04T00:00:00Z');
+  const old = new Date(now.getTime() - 8 * DAY);
+  const recent = new Date(now.getTime() - 1 * DAY);
+  const rec = (id: number, node: string, movedAt: Date): MovedRecord => ({ agentUserId: id, node, movedAt, name: movedName(id, node), podName: movedSweepPodName(id, node) });
+  const sw = (id: number, node: string, s: Partial<SweepPod> & Pick<SweepPod, 'phase'>): [string, SweepPod] => [
+    movedSweepPodName(id, node),
+    { agentUserId: id, deleting: false, ...s },
+  ];
+  const plan = (moved: MovedRecord[], o: { sweeps?: [string, SweepPod][]; nodes?: [number, string][]; desired?: number[] } = {}) =>
+    planMovedNodes({
+      moved,
+      movedSweeps: new Map(o.sweeps ?? []),
+      workNodeById: new Map(o.nodes ?? []),
+      desiredIds: new Set(o.desired ?? []),
+      now,
+      graceMs,
+    });
+  const kinds = (a: ReturnType<typeof plan>) => a.map((x) => x.kind);
+
+  it('work-node 가 기록 노드와 같으면 cancel(desired 여부 무관), 정리 Pod 가 Running 이면 wait', () => {
+    const r = rec(1, 'n1', old);
+    expect(kinds(plan([r], { nodes: [[1, 'n1']] }))).toEqual(['cancel']);
+    expect(kinds(plan([r], { nodes: [[1, 'n1']], desired: [1] }))).toEqual(['cancel']);
+    expect(kinds(plan([r], { nodes: [[1, 'n1']], sweeps: [sw(1, 'n1', { phase: 'running' })] }))).toEqual(['wait']);
+    for (const phase of ['pending', 'failed', 'succeeded'] as const) {
+      expect(kinds(plan([r], { nodes: [[1, 'n1']], sweeps: [sw(1, 'n1', { phase })] }))).toEqual(['cancel']);
+    }
+    // 지우는 중인 Running 은 끊을 것이 없다
+    expect(kinds(plan([r], { nodes: [[1, 'n1']], sweeps: [sw(1, 'n1', { phase: 'running', deleting: true })] }))).toEqual(['cancel']);
+  });
+
+  it('desired 인데 work-node 가 없으면 유예가 지나도 wait, desired 에서 빠졌으면 유예 뒤 sweep', () => {
+    const r = rec(1, 'n1', old);
+    expect(kinds(plan([r], { desired: [1] }))).toEqual(['wait']);
+    expect(plan([r])[0]).toMatchObject({ kind: 'sweep', record: r });
+    expect(kinds(plan([rec(1, 'n1', recent)]))).toEqual(['wait']);
+  });
+
+  it('desired 인데 work-node 가 없으면 정리 Pod Running 은 wait(끊지 않음), Pending 은 stop, 없음·지우는 중·끝남은 wait', () => {
+    const r = rec(1, 'n1', old);
+    const o = (s: [string, SweepPod]) => ({ desired: [1], sweeps: [s] });
+    expect(plan([r], o(sw(1, 'n1', { phase: 'running' })))[0]).toMatchObject({ kind: 'wait', record: r });
+    expect(plan([r], o(sw(1, 'n1', { phase: 'pending' })))[0]).toMatchObject({ kind: 'stop', record: r });
+    expect(kinds(plan([r], { desired: [1] }))).toEqual(['wait']);
+    expect(kinds(plan([r], o(sw(1, 'n1', { phase: 'pending', deleting: true }))))).toEqual(['wait']);
+    expect(kinds(plan([r], o(sw(1, 'n1', { phase: 'running', deleting: true }))))).toEqual(['wait']);
+    expect(kinds(plan([r], o(sw(1, 'n1', { phase: 'succeeded' }))))).toEqual(['wait']);
+    expect(kinds(plan([r], o(sw(1, 'n1', { phase: 'failed' }))))).toEqual(['wait']);
+  });
+
+  it('work-node 가 다른 노드면 유예 전 wait, 지나면 sweep', () => {
+    expect(kinds(plan([rec(1, 'n1', recent)], { nodes: [[1, 'n2']], desired: [1] }))).toEqual(['wait']);
+    expect(kinds(plan([rec(1, 'n1', old)], { nodes: [[1, 'n2']], desired: [1] }))).toEqual(['sweep']);
+  });
+
+  it('정리 Pod 상태별 — 지우는 중 wait, Succeeded finish, Failed 는 간격 뒤 retry, 도는 중 wait', () => {
+    const r = rec(1, 'n1', old);
+    const o = (s: [string, SweepPod]) => ({ nodes: [[1, 'n2']] as [number, string][], sweeps: [s] });
+    expect(kinds(plan([r], o(sw(1, 'n1', { phase: 'succeeded', deleting: true }))))).toEqual(['wait']);
+    expect(plan([r], o(sw(1, 'n1', { phase: 'succeeded', freedKib: 12 })))[0]).toMatchObject({ kind: 'finish', freedKib: 12 });
+    expect(plan([r], o(sw(1, 'n1', { phase: 'succeeded', skipped: true })))[0]).toMatchObject({ kind: 'finish', skipped: true });
+    const fin = (ms: number) => new Date(now.getTime() - ms);
+    expect(kinds(plan([r], o(sw(1, 'n1', { phase: 'failed', finishedAt: fin(SWEEP_RETRY_MS - 1) }))))).toEqual(['wait']);
+    expect(kinds(plan([r], o(sw(1, 'n1', { phase: 'failed', finishedAt: fin(SWEEP_RETRY_MS) }))))).toEqual(['retry']);
+    expect(kinds(plan([r], o(sw(1, 'n1', { phase: 'running' }))))).toEqual(['wait']);
+    expect(kinds(plan([r], o(sw(1, 'n1', { phase: 'pending' }))))).toEqual(['wait']);
+  });
+
+  it('다른 노드 기록의 정리 Pod 는 섞이지 않는다', () => {
+    const out = plan([rec(1, 'n1', old)], { nodes: [[1, 'n2']], sweeps: [sw(1, 'n3', { phase: 'succeeded' })] });
+    expect(kinds(out)).toEqual(['sweep']);
+  });
+
+  it('결과는 기록 이름 오름차순', () => {
+    const rs = [rec(9, 'a', old), rec(2, 'b', old), rec(5, 'c', recent)];
+    const out = plan(rs);
+    expect(out.map((a) => a.record.name)).toEqual(rs.map((r) => r.name).sort());
+  });
+});
+
+describe('workNodeById', () => {
+  it('지워지는 중인 Secret·workNode 없음은 뺀다', () => {
+    const a = (agentUserId: number, o: Partial<ActualAgent>): ActualAgent => ({ ...emptyActual(agentUserId), ...o });
+    const out = workNodeById([
+      a(1, { secret: true, workNode: 'n1' }),
+      a(2, { secret: true, secretDeleting: true, workNode: 'n2' }),
+      a(3, { secret: true }),
+      a(4, { workNode: 'n4' }),
+    ]);
+    expect([...out]).toEqual([[1, 'n1']]);
   });
 });
