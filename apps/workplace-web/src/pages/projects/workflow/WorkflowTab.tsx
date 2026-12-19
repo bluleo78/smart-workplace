@@ -798,7 +798,8 @@ function SelectedWorkflow({ renderPicker, detail, canManage, isLoggingOut, draft
     // 좁은 폭에서는 게시본과 같아지면 바닥 줄(=게시 단추)이 언마운트된다 — 단추가 없으면 다음 대상(스위치·탭)으로 넘긴다(WP-2178)
     if (showNoChangesReason && button) return button.closest<HTMLElement>(`[${DISABLED_REASON_WRAPPER_ATTR}]`)
     if (button && !button.disabled) return button
-    if (toggle && !toggle.disabled) return toggle
+    // 스위치는 저장 중(busy)·켤 수 없음(locked) 모두 네이티브 disabled 없이 aria-disabled 라 늘 초점을 받는다 — 잠긴 이유를 읽어 주는 스위치도 대상이다(WP-3044).
+    if (toggle) return toggle
     return tabsListRef.current?.querySelector<HTMLElement>('[role="tab"][data-state="active"]')
   }
   const draftActionFocus = useRestoreFocusAfterAction({
