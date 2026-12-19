@@ -46,8 +46,9 @@ import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/comp
 import { useIsMobile } from '@/hooks/useIsMobile'
 import { useLatestLayout } from '@/hooks/useLatest'
 import { useWikiLastSpaceKey } from '@/hooks/useWikiLastVisitedKey'
+import { isNotFoundOrForbiddenError } from '@/lib/api-error'
 import { parseId } from '@/lib/historyParam'
-import { failedWithoutData } from '@/lib/queryFailure'
+import { failedWithoutData, useFailureKindWithoutData } from '@/lib/queryFailure'
 import { wikiSpaceShareTarget } from '@/lib/shareTarget'
 import { cn } from '@/lib/utils'
 import { readWikiLastVisited } from '@/lib/wikiLastVisited'
@@ -349,7 +350,9 @@ export function WikiSidebar({
   const rememberedSpaceId = onSpacelessRoute && !embedded && lastSpaceKey ? readWikiLastVisited(lastSpaceKey) : null
   const spaceId =
     spaceIdFromRoute ?? (rememberedSpaceId != null && spaces?.some((s) => s.id === rememberedSpaceId) ? rememberedSpaceId : null)
-  const { data: pages } = useWikiTree(spaceId)
+  // 트리 조회 결과 전체를 쥔다 — data 만 쓰면 첫 조회 실패(500·연결 끊김)가 빈 트리로 읽혀 「페이지가 없다」처럼 보인다(WP-3079).
+  const treeQuery = useWikiTree(spaceId)
+  const pages = treeQuery.data
   const {
     create: createPage,
     createFromHtml,
@@ -542,6 +545,10 @@ export function WikiSidebar({
   // 볼 수 없거나 없는 공간 주소(WP-559) — 만들어도 404 라 ＋ 를 숨기고, 모바일은 목록이 화면 전체라 여기서 안내한다(데스크톱은 본문이 그린다).
   const spaceUnavailable = isWikiSpaceUnavailable(spacesQuery, spaceId)
   const showSpaceUnavailable = isMobile && spaceUnavailable
+  // 페이지 트리 첫 조회 실패(WP-3079) — 데이터 없이 실패했을 때만 트리 자리에 실패 안내 + 다시 시도(공간 목록 WP-865 와 같은 기준).
+  // 없거나 볼 수 없는 공간(공간 없음 판정, 또는 트리 404·403 — 공간 목록이 다시 불리는 동안에도 마지막 실패 종류로)은 안내하지 않는다.
+  const treeGone = useFailureKindWithoutData(treeQuery, spaceId, isNotFoundOrForbiddenError) === true
+  const treeError = failedWithoutData(treeQuery) && !spaceUnavailable && !treeGone
 
   // 공간이 정해지지 않았으면(null) 열 곳이 없다 — 예전엔 /wiki/spaces/null/... 로 가던 죽은 경로.
   const openPage = (id: number) => {
@@ -952,6 +959,16 @@ export function WikiSidebar({
       {/* 모바일은 공간 화면이 목록이라 본문 빈 상태가 없다 — 페이지 0개면 트리 대신 생성 진입점을 준다(WP-179). */}
       {showSpaceUnavailable ? (
         <WikiSpaceUnavailableState onBack={() => navigate(routes.homePath())} />
+      ) : treeError ? (
+        // 트리 자리를 대신해 flex-1 영역을 채운다 — 실패해도 위 ＋(새 노트)·공간 메뉴는 그대로 쓴다(WP-3079).
+        // 감싸는 div 를 두지 않는다 — 다시 시도 성공 뒤 초점을 옮길 영역(안내의 부모)이 트리 nav 로 바뀌며 사라지면 초점이 body 로 떨어진다.
+        <LoadErrorState
+          variant="inline"
+          title="페이지 목록을 불러오지 못했습니다"
+          queries={[treeQuery]}
+          testId="wiki-sidebar-tree-error"
+          className="min-h-0 flex-1"
+        />
       ) : showNoPages ? (
         <WikiNoPages
           className="flex-1"
