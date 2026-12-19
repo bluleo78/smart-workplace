@@ -1,5 +1,7 @@
-package com.workplace.calendar.holiday;
+package com.workplace.calendar.repository;
 
+import com.workplace.calendar.dto.Holiday;
+import com.workplace.calendar.dto.HolidayKind;
 import java.time.LocalDate;
 import java.util.List;
 

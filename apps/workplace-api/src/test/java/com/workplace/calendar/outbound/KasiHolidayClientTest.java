@@ -1,8 +1,9 @@
-package com.workplace.calendar.holiday;
+package com.workplace.calendar.outbound;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
 import com.sun.net.httpserver.HttpServer;
+import com.workplace.calendar.config.HolidayProperties;
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;

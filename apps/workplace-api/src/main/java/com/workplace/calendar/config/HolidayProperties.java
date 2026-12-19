@@ -1,4 +1,4 @@
-package com.workplace.calendar.holiday;
+package com.workplace.calendar.config;
 
 import java.time.Duration;
 import org.springframework.boot.context.properties.ConfigurationProperties;

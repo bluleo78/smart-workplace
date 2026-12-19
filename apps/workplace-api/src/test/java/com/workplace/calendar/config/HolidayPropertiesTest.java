@@ -1,4 +1,4 @@
-package com.workplace.calendar.holiday;
+package com.workplace.calendar.config;
 
 import static org.assertj.core.api.Assertions.assertThat;
 

@@ -1,8 +1,10 @@
-package com.workplace.calendar.holiday;
+package com.workplace.calendar.repository;
 
 import static com.workplace.jooq.Tables.PUBLIC_HOLIDAY;
 import static org.assertj.core.api.Assertions.assertThat;
 
+import com.workplace.calendar.dto.Holiday;
+import com.workplace.calendar.dto.HolidayKind;
 import com.workplace.support.IntegrationTestBase;
 import java.time.LocalDate;
 import java.util.List;

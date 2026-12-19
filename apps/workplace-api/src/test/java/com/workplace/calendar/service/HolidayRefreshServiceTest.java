@@ -1,9 +1,14 @@
-package com.workplace.calendar.holiday;
+package com.workplace.calendar.service;
 
 import static com.workplace.jooq.Tables.PUBLIC_HOLIDAY;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import com.sun.net.httpserver.HttpServer;
+import com.workplace.calendar.config.HolidayProperties;
+import com.workplace.calendar.dto.Holiday;
+import com.workplace.calendar.dto.HolidayKind;
+import com.workplace.calendar.outbound.KasiHolidayClient;
+import com.workplace.calendar.repository.HolidayRepository;
 import com.workplace.support.IntegrationTestBase;
 import java.io.IOException;
 import java.net.InetSocketAddress;
@@ -179,6 +184,62 @@ class HolidayRefreshServiceTest extends IntegrationTestBase {
 
     assertThat(count(2027)).isEqualTo(1);
     assertThat(count(2028)).isZero();
+  }
+
+  @Test
+  void droppedDefaultDay_warnsWithDateAndName(CapturedOutput output) {
+    // 기본 표 2027 에는 설날 연휴(2/6~2/9)가 있다 — 응답에 신정만 있으면 그 날들이 빠진다.
+    byYear.put("2027", new String[] {"200", ok(item(20270101, "신정"))});
+
+    service("SECRET-KEY-123").refresh(2027);
+
+    assertThat(output.getAll()).contains("기존 표의 날이 빠짐").contains("2027-02-");
+    assertThat(output.getAll()).doesNotContain("SECRET-KEY-123");
+    assertThat(output.getAll().split("기존 표의 날이 빠짐", -1)).hasSize(2);
+  }
+
+  @Test
+  void droppedDayAfterEarlierRefresh_stillWarns(CapturedOutput output) {
+    // 앞선 갱신으로 출처가 KASI 가 된 행도 다음 응답에서 빠지면 알린다(기본 표 행만 보던 때는 놓쳤다).
+    repo.replaceYear(
+        2027,
+        List.of(
+            new Holiday(LocalDate.of(2027, 1, 1), "신정", HolidayKind.PUBLIC),
+            new Holiday(LocalDate.of(2027, 9, 15), "추석", HolidayKind.PUBLIC)),
+        "KASI");
+    byYear.put("2027", new String[] {"200", ok(item(20270101, "신정"))});
+
+    service("KEY").refresh(2027);
+
+    assertThat(output.getAll()).contains("기존 표의 날이 빠짐").contains("2027-09-15 추석");
+  }
+
+  @Test
+  void oneOfTwoSameDayHolidaysDropped_warns(CapturedOutput output) {
+    // 같은 날 공휴일이 둘인데 응답에 하나만 오면 빠진 쪽 이름을 알린다.
+    repo.replaceYear(
+        2027,
+        List.of(
+            new Holiday(LocalDate.of(2027, 5, 5), "어린이날", HolidayKind.PUBLIC),
+            new Holiday(LocalDate.of(2027, 5, 5), "시험공휴일", HolidayKind.PUBLIC)),
+        "KASI");
+    byYear.put("2027", new String[] {"200", ok(item(20270505, "어린이날"))});
+
+    service("KEY").refresh(2027);
+
+    assertThat(output.getAll()).contains("기존 표의 날이 빠짐").contains("2027-05-05 시험공휴일");
+  }
+
+  @Test
+  void renamedSameDay_doesNotWarn(CapturedOutput output) {
+    // 날은 그대로이고 이름만 바뀌면(응답의 그 날 건수가 줄지 않음) 빠진 것으로 보지 않는다.
+    repo.replaceYear(
+        2027, List.of(new Holiday(LocalDate.of(2027, 3, 3), "시험이름A", HolidayKind.PUBLIC)), "KASI");
+    byYear.put("2027", new String[] {"200", ok(item(20270303, "시험이름B"))});
+
+    service("KEY").refresh(2027);
+
+    assertThat(output.getAll()).doesNotContain("기존 표의 날이 빠짐");
   }
 
   @Test
