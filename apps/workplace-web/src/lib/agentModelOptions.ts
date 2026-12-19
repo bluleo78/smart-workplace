@@ -1,6 +1,7 @@
 // 작업 설정 「모델」 칸 선택지(WP-1405) — 템플릿 칸이 optionsFrom: account-models 이면 그 AI 에 연결된 계정의 모델 목록으로 선택지를 채운다.
 // 화면(WorkSettingsFields)은 조회 결과를 이 함수에 넘기기만 한다 — 합치기·상태 판정·저장값 보존 규칙을 한 곳에서 단위 테스트하려고 순수 함수로 둔다.
 
+import type { ModelProbeState } from '../api/models'
 import type { AgentTemplateConfigField, AgentTemplateOption } from '../types/agentRuntime'
 import type { CredentialProvider, ModelOption } from '../types/providerCredential'
 import { accountFits, accountLabel, isLoginProvider } from './agentAccount'
@@ -10,8 +11,19 @@ import { apiErrorStatus } from './api-error'
  * 모델 목록 상태 — loading=조회 중, live=계정 목록을 받음, noAccount=AI 계정이 연결돼 있지 않음,
  * otherAccount=연결된 계정 종류가 이 방식의 계정과 다름(그 계정의 목록은 조회하지 않는다),
  * awaitingReport=로그인 계정(genia·chatgpt·gemini)인데 아직 AI 가 보고한 목록이 없음(WP-1297), failed=그 밖의 실패·빈 목록.
+ * probing·probeFailed(WP-3014)=Gemini 로그인 계정의 목록을 서버가 받는 중·받지 못함 — 둘 다 기본(정적) 목록에서 고를 수 있다.
+ * probeNone(WP-3014)=Gemini 계정인데 받기 기록이 없음(이 기능 전에 넣은 계정) — 관리자가 「목록 받기」로 받기를 건다.
  */
-export type ModelOptionsStatus = 'loading' | 'live' | 'noAccount' | 'otherAccount' | 'awaitingReport' | 'failed'
+export type ModelOptionsStatus =
+  | 'loading'
+  | 'live'
+  | 'noAccount'
+  | 'otherAccount'
+  | 'awaitingReport'
+  | 'probing'
+  | 'probeFailed'
+  | 'probeNone'
+  | 'failed'
 
 /** 칸 아래 도움말 한 줄 — live 는 없다. 서버 오류 메시지를 그대로 붙이지 않는다(토큰·내부 정보가 섞일 수 있어서). */
 function hintOf(status: ModelOptionsStatus, account: CredentialProvider | null | undefined): string | null {
@@ -30,6 +42,12 @@ function hintOf(status: ModelOptionsStatus, account: CredentialProvider | null |
     case 'awaitingReport':
       // 로그인 계정은 서버가 조회할 수 없어 기본 선택지를 먼저 보이고, Pod 보고가 오면 그 목록으로 바뀐다 — 실패가 아니라 「켜면 바뀐다」로 안내한다.
       return '기본 모델 목록을 보여 줍니다. AI를 켜면 이 계정이 실제로 쓸 수 있는 목록으로 바뀝니다.'
+    case 'probing':
+      return '이 계정의 모델 목록을 받는 중입니다…'
+    case 'probeFailed':
+      return '이 계정의 모델 목록을 받지 못해 기본 목록을 보여 줍니다. AI를 켜면 실제 목록으로 바뀝니다.'
+    case 'probeNone':
+      return '이 계정의 모델 목록을 아직 받지 않아 기본 목록을 보여 줍니다. 목록을 받거나 AI를 켜면 실제 목록으로 바뀝니다.'
     case 'failed':
       return '계정의 모델 목록을 불러오지 못해 기본 선택지를 보여 줍니다.'
   }
@@ -60,7 +78,7 @@ export const SAVED_NOT_IN_REPORT_HINT = '선택한 모델이 이 계정 목록�
 
 /** 모델 목록 조회 결과 중 이 함수가 보는 부분(react-query 결과와 같은 이름). */
 export interface AgentModelsQuery {
-  data: { provider: CredentialProvider; models: ModelOption[] } | undefined
+  data: { provider: CredentialProvider; models: ModelOption[]; probe?: ModelProbeState } | undefined
   error: unknown
   isPending: boolean
 }
@@ -113,7 +131,8 @@ export function modelFieldOptions({
 }
 /**
  * 상태를 정한다 — 먼저 연결된 계정(없음 → noAccount, 다른 종류 → otherAccount, 아직 모름 → loading, 조회 실패 → failed),
- * 맞는 계정이면 모델 목록 조회 결과(404 → noAccount, 응답 계정이 다르면 otherAccount, 로그인 계정의 빈 목록 → awaitingReport,
+ * 맞는 계정이면 모델 목록 조회 결과(404 → noAccount, 응답 계정이 다르면 otherAccount, 로그인 계정의 빈 목록 → probe 가 PENDING·FAILED 면
+ * probing·probeFailed, 받기 기록이 없는 Gemini 계정이면 probeNone, 아니면 awaitingReport,
  * 그 밖의 빈 목록·오류 → failed).
  */
 function statusOf(
@@ -131,7 +150,13 @@ function statusOf(
     if (!fits(query.data.provider)) return 'otherAccount'
     if (query.data.models.length > 0) return 'live'
     // 로그인 계정(WP-1297)의 빈 목록은 실패가 아니라 AI 가 아직 목록을 보고하지 않은 것 — 서버가 조회할 수 없는 계정이다.
-    return isLoginProvider(query.data.provider) ? 'awaitingReport' : 'failed'
+    // 다만 Gemini 계정은 서버가 일회성 Pod 로 목록을 받는다(WP-3014) — 받는 중·받지 못함이면 그 상태를 먼저 알린다.
+    if (!isLoginProvider(query.data.provider)) return 'failed'
+    if (query.data.probe === 'PENDING') return 'probing'
+    if (query.data.probe === 'FAILED') return 'probeFailed'
+    // 받기 기록이 없는 Gemini 계정(이 기능 전에 넣은 계정) — 서버가 받기를 건 적이 없으니 관리자가 걸 수 있게 따로 알린다
+    if (query.data.provider === 'gemini') return 'probeNone'
+    return 'awaitingReport'
   }
   if (query.error) return apiErrorStatus(query.error) === 404 ? 'noAccount' : 'failed'
   return query.isPending ? 'loading' : 'failed'

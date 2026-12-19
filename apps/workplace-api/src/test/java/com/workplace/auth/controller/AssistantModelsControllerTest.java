@@ -302,7 +302,8 @@ class AssistantModelsControllerTest extends ExternalClientMockedTestBase {
         .thenReturn(
             Map.of(
                 agent,
-                new PodAccountSource.BoundRef(new ActiveCredentialRef(7L, "anthropic"), 1L)));
+                new PodAccountSource.BoundRef(
+                    new ActiveCredentialRef(7L, "anthropic"), 1L, 0L, 0L)));
     when(podAccountSource.findBoundSecret(agent))
         .thenReturn(Optional.of(new ActiveProviderSecret(7L, "anthropic", token, "wrkspc_bound")));
     when(modelsClient.listAnthropicModels(token, "wrkspc_bound"))
@@ -600,7 +601,7 @@ class AssistantModelsControllerTest extends ExternalClientMockedTestBase {
             Map.of(
                 agent,
                 new PodAccountSource.BoundRef(
-                    new ActiveCredentialRef(secretVersion, "anthropic"), 1L)));
+                    new ActiveCredentialRef(secretVersion, "anthropic"), 1L, 0L, 0L)));
     when(podAccountSource.findBoundSecret(agent))
         .thenReturn(Optional.of(new ActiveProviderSecret(secretVersion, "anthropic", token, null)));
     when(modelsClient.listAnthropicModels(eq(token), isNull()))
@@ -630,7 +631,7 @@ class AssistantModelsControllerTest extends ExternalClientMockedTestBase {
             Map.of(
                 agent,
                 new PodAccountSource.BoundRef(
-                    new ActiveCredentialRef(secretVersion, "anthropic"), 1L)));
+                    new ActiveCredentialRef(secretVersion, "anthropic"), 1L, 0L, 0L)));
     when(podAccountSource.findBoundSecret(agent))
         .thenReturn(
             Optional.of(new ActiveProviderSecret(secretVersion, "anthropic", accountToken, null)));
@@ -673,7 +674,7 @@ class AssistantModelsControllerTest extends ExternalClientMockedTestBase {
             Map.of(
                 agent,
                 new PodAccountSource.BoundRef(
-                    new ActiveCredentialRef(credentialId, "chatgpt"), 2L)));
+                    new ActiveCredentialRef(credentialId, "chatgpt"), 2L, 0L, 0L)));
     reportedModels.report(
         agent, credentialId, List.of(new ModelOption("gpt-6-luna", "GPT-6-Luna")));
     reportedModels.report(
@@ -697,7 +698,7 @@ class AssistantModelsControllerTest extends ExternalClientMockedTestBase {
             Map.of(
                 agent,
                 new PodAccountSource.BoundRef(
-                    new ActiveCredentialRef(secretVersion, "opencode"), 1L)));
+                    new ActiveCredentialRef(secretVersion, "opencode"), 1L, 0L, 0L)));
     when(podAccountSource.findBoundSecret(agent))
         .thenReturn(
             Optional.of(
@@ -727,7 +728,8 @@ class AssistantModelsControllerTest extends ExternalClientMockedTestBase {
         .thenReturn(
             Map.of(
                 agent,
-                new PodAccountSource.BoundRef(new ActiveCredentialRef(3L, "anthropic"), 1L)));
+                new PodAccountSource.BoundRef(
+                    new ActiveCredentialRef(3L, "anthropic"), 1L, 0L, 0L)));
     when(podAccountSource.findBoundSecret(agent)).thenReturn(Optional.empty());
 
     adminModels(admin, agent).andExpect(status().isNotFound());

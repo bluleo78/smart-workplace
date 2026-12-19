@@ -7,6 +7,7 @@ package com.workplace.jooq;
 import com.workplace.jooq.tables.AgentAccount;
 import com.workplace.jooq.tables.AgentAccountBinding;
 import com.workplace.jooq.tables.AgentAccountLoginRefresh;
+import com.workplace.jooq.tables.AgentAccountModelProbe;
 import com.workplace.jooq.tables.AgentAccountUsage;
 import com.workplace.jooq.tables.AgentAccountUsageCheck;
 import com.workplace.jooq.tables.AgentApiKey;
@@ -244,6 +245,8 @@ public class Indexes {
     public static final Index IDX_AGENT_ACCOUNT_BINDING_ACCOUNT = Internal.createIndex(DSL.name("idx_agent_account_binding_account"), AgentAccountBinding.AGENT_ACCOUNT_BINDING, new OrderField[] { AgentAccountBinding.AGENT_ACCOUNT_BINDING.ACCOUNT_ID }, false);
     public static final Index IDX_AGENT_ACCOUNT_GROUP = Internal.createIndex(DSL.name("idx_agent_account_group"), AgentAccount.AGENT_ACCOUNT, new OrderField[] { AgentAccount.AGENT_ACCOUNT.GROUP_ID }, false);
     public static final Index IDX_AGENT_ACCOUNT_LOGIN_REFRESH_TENANT = Internal.createIndex(DSL.name("idx_agent_account_login_refresh_tenant"), AgentAccountLoginRefresh.AGENT_ACCOUNT_LOGIN_REFRESH, new OrderField[] { AgentAccountLoginRefresh.AGENT_ACCOUNT_LOGIN_REFRESH.TENANT_ID }, false);
+    public static final Index IDX_AGENT_ACCOUNT_MODEL_PROBE_ACCOUNT = Internal.createIndex(DSL.name("idx_agent_account_model_probe_account"), AgentAccountModelProbe.AGENT_ACCOUNT_MODEL_PROBE, new OrderField[] { AgentAccountModelProbe.AGENT_ACCOUNT_MODEL_PROBE.ACCOUNT_ID }, false);
+    public static final Index IDX_AGENT_ACCOUNT_MODEL_PROBE_PENDING = Internal.createIndex(DSL.name("idx_agent_account_model_probe_pending"), AgentAccountModelProbe.AGENT_ACCOUNT_MODEL_PROBE, new OrderField[] { AgentAccountModelProbe.AGENT_ACCOUNT_MODEL_PROBE.LOCATION_ID, AgentAccountModelProbe.AGENT_ACCOUNT_MODEL_PROBE.REQUESTED_AT }, false);
     public static final Index IDX_AGENT_ACCOUNT_TENANT = Internal.createIndex(DSL.name("idx_agent_account_tenant"), AgentAccount.AGENT_ACCOUNT, new OrderField[] { AgentAccount.AGENT_ACCOUNT.TENANT_ID }, false);
     public static final Index IDX_AGENT_ACCOUNT_USAGE_CHECK_TENANT = Internal.createIndex(DSL.name("idx_agent_account_usage_check_tenant"), AgentAccountUsageCheck.AGENT_ACCOUNT_USAGE_CHECK, new OrderField[] { AgentAccountUsageCheck.AGENT_ACCOUNT_USAGE_CHECK.TENANT_ID }, false);
     public static final Index IDX_AGENT_ACCOUNT_USAGE_TENANT = Internal.createIndex(DSL.name("idx_agent_account_usage_tenant"), AgentAccountUsage.AGENT_ACCOUNT_USAGE, new OrderField[] { AgentAccountUsage.AGENT_ACCOUNT_USAGE.TENANT_ID }, false);

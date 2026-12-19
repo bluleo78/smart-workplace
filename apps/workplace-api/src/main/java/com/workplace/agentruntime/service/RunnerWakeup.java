@@ -14,13 +14,13 @@ import org.springframework.stereotype.Component;
  */
 @Component
 @RequiredArgsConstructor
-class RunnerWakeup {
+public class RunnerWakeup {
 
   private final AgentLocationService locationService;
   private final ApplicationEventPublisher events;
 
   /** 실제 위치(지정 위치 ?? 기본 위치)의 runner 에 다시 조회하라고 알린다. 위치가 하나도 없으면 알릴 곳이 없다. */
-  void publishChanged(long tenantId, Long locationId) {
+  public void publishChanged(long tenantId, Long locationId) {
     Long effective = locationService.effectiveLocationId(locationId);
     if (effective != null) events.publishEvent(new AgentRuntimeDesiredChanged(tenantId, effective));
   }

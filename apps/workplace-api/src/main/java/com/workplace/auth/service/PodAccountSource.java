@@ -26,9 +26,11 @@ public interface PodAccountSource {
   /**
    * 묶인 계정 참조 한 건 — runner 버전 참조와, 같은 계정 행에서 읽은 로그인 내용 변경 번호(WP-1450). runner desired 가 묶음·계정을 한 번만
    * 읽고 둘 다 쓰도록 함께 싣는다. {@code loginRevision} 은 genia·chatgpt 계정에서만 뜻이 있다(서버 갱신·Pod 되가져오기는
-   * secret_version 을 바꾸지 않으므로 runner 는 이 번호로 내용 변경을 안다).
+   * secret_version 을 바꾸지 않으므로 runner 는 이 번호로 내용 변경을 안다). {@code accountId}·{@code secretVersion} 은
+   * 같은 계정 행의 값이다 — 호출자가 묶음·계정을 다시 읽지 않고 그 계정의 받기 행(WP-3014)을 찾는 데 쓴다.
    */
-  record BoundRef(ActiveCredentialRef ref, long loginRevision) {}
+  record BoundRef(
+      ActiveCredentialRef ref, long loginRevision, long accountId, long secretVersion) {}
 
   /**
    * AI 가 묶인 계정의 원문 — {@code ActiveProviderSecret(secret_version, 종류, 복호화 원문)}. 묶이지 않았거나 계정이 폐기됐으면

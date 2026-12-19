@@ -5,18 +5,15 @@ import com.workplace.auth.dto.ModelOption;
 import com.workplace.auth.repository.AgentReportedModelRepository;
 import com.workplace.auth.repository.AiAgentCredentialRepository;
 import com.workplace.global.tenant.TenantContext;
-import java.util.LinkedHashMap;
 import java.util.List;
-import java.util.Locale;
-import java.util.Map;
 import java.util.Optional;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.annotation.Transactional;
-import tools.jackson.core.JacksonException;
-import tools.jackson.core.type.TypeReference;
-import tools.jackson.databind.ObjectMapper;
+import org.springframework.transaction.support.TransactionTemplate;
 
 /**
  * 로그인 계정 모델 목록 보고 서비스(WP-1297). ChatGPT 로그인은 refresh token 이 1회용이라 Works 서버가 저장된 로그인으로 모델 목록을 조회하면
@@ -34,17 +31,12 @@ import tools.jackson.databind.ObjectMapper;
 @RequiredArgsConstructor
 public class AgentReportedModelService {
 
-  /**
-   * 저장 형식 — 응답 계약({@link ModelOption})이 바뀌어도 이미 저장된 JSON 이 깨지지 않게 저장용 레코드를 따로 둔다(지원 단계는 소문자 그대로).
-   */
-  private record Stored(String id, String label, List<String> efforts) {}
-
-  private static final TypeReference<List<Stored>> STORED_LIST = new TypeReference<>() {};
-
   private final AgentReportedModelRepository repo;
   private final AiAgentCredentialRepository credentials;
   private final PodAccountSource podAccountSource;
-  private final ObjectMapper objectMapper;
+  private final AccountModelProbeSource probeSource;
+  private final ModelOptionJson modelJson;
+  private final PlatformTransactionManager txManager;
 
   /**
    * 보고를 저장한다. 활성 연결이 로그인 계정(genia·chatgpt)이고 Pod 가 보고한 로그인 version 이 그 행일 때만, 또는 버전이 그 AI 가 묶인 로그인
@@ -56,13 +48,53 @@ public class AgentReportedModelService {
    */
   public void report(long agentUserId, long loginVersion, List<ModelOption> models) {
     if (TenantContext.get() == null) return;
+    // 판정 순서는 옛 동작 그대로 — 활성 연결을 먼저 보고, 아니면 묶인 계정을 본다(묶음 조회는 이 판정 안에서만, 실패해도 던지지 않는다).
     if (!isAcceptedLoginVersion(agentUserId, loginVersion)) return;
-    repo.upsert(agentUserId, loginVersion, toJson(dedupe(models)));
+    // 정리·직렬화는 한 번만 — Pod 보고 저장과 받기 결과 반영이 같은 JSON 을 쓴다.
+    List<ModelOption> normalized = modelJson.normalize(models);
+    String json = modelJson.serialize(normalized);
+    repo.upsert(agentUserId, loginVersion, json);
+    // 비어 있는 보고는 받기 상태를 가리지 않도록 반영하지 않는다.
+    if (!normalized.isEmpty()) {
+      reflectToProbe(agentUserId, loginVersion, json);
+    }
+  }
+
+  /**
+   * WP-3014: 묶인 Gemini 계정이고 보고가 그 계정 버전이면 같은 목록을 받기 결과로도 반영한다(같은 계정을 쓰는 다른 AI 의 모델 목록도 이 값으로 채워진다).
+   * 보고 저장은 이미 끝났으므로 이 반영이 어떻게 실패해도 보고를 잃지 않게 세이브포인트(NESTED) 안에서 한다 — 안에서 난 SQL 오류는 Postgres 트랜잭션을
+   * abort 시키는데, 세이브포인트로 되돌리면 바깥 트랜잭션(보고 저장)은 멀쩡히 커밋된다. 실패는 잡아 로그만 남긴다(보고 응답은 그대로 성공).
+   */
+  private void reflectToProbe(long agentUserId, long loginVersion, String json) {
+    TransactionTemplate nested = new TransactionTemplate(txManager);
+    nested.setPropagationBehavior(TransactionDefinition.PROPAGATION_NESTED);
+    try {
+      nested.executeWithoutResult(
+          status -> {
+            PodAccountSource.BoundRef bound = findBound(agentUserId);
+            if (bound != null
+                && AgentProviders.GEMINI.equals(AgentProviders.normalize(bound.ref().provider()))
+                && bound.ref().id() == loginVersion) {
+              probeSource.onPodReport(bound.accountId(), bound.secretVersion(), json);
+            }
+          });
+    } catch (RuntimeException e) {
+      log.warn("Pod 보고의 받기 결과 반영 실패(보고는 저장됨): agent={} {}", agentUserId, e.getMessage());
+    }
+  }
+
+  /** AI 가 묶인 계정(폐기 아님) — 없거나 조회가 실패하면 null. 판정 자체의 안전장치라 조회가 실패해도 던지지 않는다(저장 판정은 옛 동작대로 거절). */
+  private PodAccountSource.BoundRef findBound(long agentUserId) {
+    try {
+      return podAccountSource.findBoundRefs(List.of(agentUserId)).get(agentUserId);
+    } catch (RuntimeException e) {
+      return null;
+    }
   }
 
   /**
    * 보고 버전이 지금 저장 대상인가 — 활성 로그인 연결 행이거나, AI 가 묶인 로그인 계정의 version({@link PodAccountSource} 참조가 폐기되지
-   * 않은 계정만 싣는다). 판정 자체의 안전장치 — 확인이 안 되면 옛 동작대로 저장하지 않는다.
+   * 않은 계정만 싣는다). 확인이 안 되면 옛 동작대로 저장하지 않는다.
    */
   private boolean isAcceptedLoginVersion(long agentUserId, long loginVersion) {
     Optional<AiAgentCredentialRow> active = credentials.findActive(agentUserId);
@@ -71,14 +103,10 @@ public class AgentReportedModelService {
         && active.get().id() == loginVersion) {
       return true;
     }
-    try {
-      var bound = podAccountSource.findBoundRefs(List.of(agentUserId)).get(agentUserId);
-      return bound != null
-          && AgentProviders.isLogin(AgentProviders.normalize(bound.ref().provider()))
-          && bound.ref().id() == loginVersion;
-    } catch (RuntimeException e) {
-      return false;
-    }
+    PodAccountSource.BoundRef bound = findBound(agentUserId);
+    return bound != null
+        && AgentProviders.isLogin(AgentProviders.normalize(bound.ref().provider()))
+        && bound.ref().id() == loginVersion;
   }
 
   /**
@@ -87,41 +115,6 @@ public class AgentReportedModelService {
    */
   @Transactional(readOnly = true)
   public List<ModelOption> findFor(long agentUserId, long credentialId) {
-    Optional<String> json = repo.find(agentUserId, credentialId);
-    if (json.isEmpty()) return List.of();
-    try {
-      return objectMapper.readValue(json.get(), STORED_LIST).stream()
-          .map(
-              s ->
-                  ModelOption.withLabelFallback(
-                      s.id(),
-                      s.label(),
-                      s.efforts() == null
-                          ? null
-                          : s.efforts().stream().map(e -> e.toUpperCase(Locale.ROOT)).toList()))
-          .toList();
-    } catch (JacksonException e) {
-      // 저장 때 우리가 만든 JSON 이라 오지 않는다 — 와도 드롭다운 전체가 막히지 않게 빈 목록으로.
-      log.warn("보고된 모델 목록을 읽지 못해 빈 목록으로 대체: agent={}", agentUserId);
-      return List.of();
-    }
-  }
-
-  /** 같은 id 가 거듭 오면 앞의 것만 남기고, 이름이 없으면 id 로 채운다(순서 유지). */
-  private static List<ModelOption> dedupe(List<ModelOption> models) {
-    Map<String, ModelOption> byId = new LinkedHashMap<>();
-    for (ModelOption m : models) {
-      byId.putIfAbsent(m.id(), ModelOption.withLabelFallback(m.id(), m.label(), m.efforts()));
-    }
-    return List.copyOf(byId.values());
-  }
-
-  private String toJson(List<ModelOption> models) {
-    try {
-      return objectMapper.writeValueAsString(
-          models.stream().map(m -> new Stored(m.id(), m.label(), m.efforts())).toList());
-    } catch (JacksonException e) {
-      throw new IllegalStateException("모델 목록을 저장 형식으로 바꾸지 못했습니다", e);
-    }
+    return modelJson.read(repo.find(agentUserId, credentialId).orElse(null));
   }
 }

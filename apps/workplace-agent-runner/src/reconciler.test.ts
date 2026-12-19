@@ -4210,3 +4210,35 @@ describe('abortLater (WP-2409)', () => {
     }
   });
 });
+
+// Gemini 계정 모델 목록 받기(WP-3014) — 조정 회차에 일회성 Pod 가 함께 돈다
+describe('Reconciler 모델 목록 받기', () => {
+  const probes = [{ id: 17, provider: 'gemini', image: 'docker.io/iacloudops/genia-works-agent-antigravity:1.2.3' }];
+
+  it('desired 의 modelProbes 로 Secret·Pod 를 만들고 곧 다시 보자고 한다', async () => {
+    const cluster = new FakeCluster();
+    const works = new FakeWorks({ ...desired([]), modelProbes: probes });
+    const result = await makeReconciler(cluster, works).reconcileOnce();
+    expect(cluster.calls).toEqual(['apply Secret/model-probe-17', 'apply Pod/model-probe-17']);
+    expect(result.retry).toBe('wait');
+  });
+
+  it('modelProbes 가 없는 옛 서버는 받기를 건드리지 않는다', async () => {
+    const cluster = new FakeCluster();
+    const works = new FakeWorks(desired([]));
+    const result = await makeReconciler(cluster, works).reconcileOnce();
+    expect(cluster.calls).toEqual([]);
+    expect(works.getModelProbeSecret).not.toHaveBeenCalled();
+    expect(result.retry).toBeUndefined();
+  });
+
+  it('받기 Pod 는 AI 리소스로 세지 않아 STOPPED 보고·AI 삭제에 섞이지 않는다', async () => {
+    const cluster = new FakeCluster();
+    const works = new FakeWorks({ ...desired([]), modelProbes: probes });
+    const reconciler = makeReconciler(cluster, works);
+    await reconciler.reconcileOnce();
+    await reconciler.reconcileOnce();
+    expect(works.reportObserved).not.toHaveBeenCalled();
+    expect(cluster.calls.filter((c) => c.startsWith('delete'))).toEqual([]);
+  });
+});

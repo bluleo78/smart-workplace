@@ -119,7 +119,7 @@ export function podFinished(pod: V1Pod): boolean {
 }
 
 /** Pod 의 PodScheduled 조건 — 스케줄 결과(디스크 예산 부족·노드 사라짐 판정과 조건 시각)를 읽는 곳이 함께 쓴다. */
-function podScheduledCondition(pod: V1Pod) {
+export function podScheduledCondition(pod: V1Pod) {
   return pod.status?.conditions?.find((c) => c.type === 'PodScheduled');
 }
 
@@ -434,10 +434,16 @@ export function planReconcile(
   return actions;
 }
 
+/** 이미지가 있고 허용 접두어 안인지 — 에이전트 Pod 와 모델 목록 받기 Pod 가 같은 규칙을 쓴다. */
+export function isAllowedImage(image: string | undefined, allowedPrefixes: string[]): boolean {
+  if (!image) return false;
+  return allowedPrefixes.some((p) => image.startsWith(p));
+}
+
 /** 템플릿 이미지·sidecar 이미지가 허용 접두어 안인지. 밖이면 사유, 안이면 null. */
 export function checkImages(agent: RunnerDesiredAgent, allowedPrefixes: string[]): string | null {
   const images = [agent.image, ...(agent.sidecars ?? []).map((s) => s.image)];
-  const bad = images.filter((img) => !img || !allowedPrefixes.some((p) => img.startsWith(p)));
+  const bad = images.filter((img) => !isAllowedImage(img, allowedPrefixes));
   if (bad.length === 0) return null;
   return `허용되지 않은 이미지라 띄우지 않습니다: ${bad.join(', ')}`;
 }

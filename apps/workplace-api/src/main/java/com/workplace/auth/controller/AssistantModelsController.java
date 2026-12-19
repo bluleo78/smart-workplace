@@ -12,6 +12,7 @@ import com.workplace.auth.exception.AssistantModelsProbeException;
 import com.workplace.auth.exception.InvalidProviderCredentialException;
 import com.workplace.auth.outbound.AiAgentModelsClient;
 import com.workplace.auth.repository.PersonalAssistantRepository;
+import com.workplace.auth.service.AccountModelProbeSource;
 import com.workplace.auth.service.AgentProviders;
 import com.workplace.auth.service.AgentReportedModelService;
 import com.workplace.auth.service.AiAgentCredentialService;
@@ -28,12 +29,14 @@ import java.util.List;
 import java.util.stream.Stream;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.http.HttpStatus;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
 import tools.jackson.databind.ObjectMapper;
 
@@ -55,6 +58,7 @@ public class AssistantModelsController {
   private final ModelBaseUrlGuard urlGuard;
   private final WorkspaceMemberGuard memberGuard;
   private final AgentReportedModelService reportedModels;
+  private final AccountModelProbeSource probeSource;
 
   /**
    * 관리자 — 임의 baseURL+apiKey 로 등록 전 모델 프로브. 이 핸들러 자체는 리포지토리를 호출하지 않지만, 같은 컨트롤러가 {@link
@@ -84,6 +88,22 @@ public class AssistantModelsController {
     // WP-703: 다른 워크스페이스 AI 의 연결로 모델을 조회하지 못하게(404).
     memberGuard.require(userId);
     return resolveAgentModels(userId);
+  }
+
+  /**
+   * 관리자 — AGENT 가 묶인 Gemini 계정의 모델 목록을 다시 받는다(WP-3014). 받기를 다시 걸고 바로 202 로 돌려준다 — 결과는 runner 가 일회성
+   * Pod 로 받아 오는 대로 모델 목록 조회(GET)가 보여 준다. 응답의 probe 는 PENDING(받는 중) 또는 연결된 위치가 없을 때 FAILED. 이미 받는
+   * 중이면 409(MODEL_PROBE_IN_PROGRESS), 묶인 Gemini 계정이 없으면 400(MODEL_PROBE_NOT_SUPPORTED).
+   */
+  @PostMapping("/api/v1/admin/agents/{userId}/models/refresh")
+  @RequirePermission("user:write")
+  @RequireAdmin // WP-729: AI 관리는 ADMIN 만
+  @ResponseStatus(HttpStatus.ACCEPTED)
+  @Transactional
+  public AgentModelsResponse adminRefreshModels(@PathVariable Long userId) {
+    // WP-703: 다른 워크스페이스 AI 는 404.
+    memberGuard.require(userId);
+    return new AgentModelsResponse(AgentProviders.GEMINI, List.of(), probeSource.refresh(userId));
   }
 
   /**
@@ -159,7 +179,11 @@ public class AssistantModelsController {
   private AgentModelsResponse resolveBoundModels(long agentId, PodAccountSource.BoundRef binding) {
     String provider = AgentProviders.normalize(binding.ref().provider());
     if (AgentProviders.isLogin(provider)) {
-      return new AgentModelsResponse(provider, reportedModels.findFor(agentId, binding.ref().id()));
+      List<ModelOption> reported = reportedModels.findFor(agentId, binding.ref().id());
+      if (AgentProviders.GEMINI.equals(provider) && reported.isEmpty()) {
+        return geminiProbeModels(binding, provider);
+      }
+      return new AgentModelsResponse(provider, reported);
     }
     ActiveProviderSecret secret = null;
     try {
@@ -185,6 +209,19 @@ public class AssistantModelsController {
     // WP-1496: 계정에 워크스페이스 ID 가 있으면 함께 넘긴다.
     return new AgentModelsResponse(
         provider, anthropicModels(secret.plaintext(), secret.workspaceId(), null));
+  }
+
+  /**
+   * 묶인 Gemini 계정인데 Pod 보고가 비어 있을 때(WP-3014) — 그 계정의 받기 행이 READY 면 그 목록, 아니면 빈 목록에 받기
+   * 상태(PENDING·FAILED)를 싣는다. 행이 아직 없으면(받기 기능 전에 만든 계정 등) 상태 없이 빈 목록. 서버가 Gemini 로그인으로 직접 조회하지 않는 것은
+   * 그대로다 — 받기는 runner 의 일회성 Pod 가 한다.
+   */
+  private AgentModelsResponse geminiProbeModels(
+      PodAccountSource.BoundRef binding, String provider) {
+    return probeSource
+        .forAccount(binding.accountId())
+        .map(view -> new AgentModelsResponse(provider, view.models(), view.probe()))
+        .orElseGet(() -> new AgentModelsResponse(provider, List.of(), null));
   }
 
   /**

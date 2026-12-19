@@ -143,6 +143,15 @@ OpenCode 템플릿(`opencode`)은 Works 의 「OpenAI 호환」 연결(모델 �
 - 보고는 최선 노력이다 — 스크립트는 실패해도(키 없음·서버 오류·닿지 못함) 표준 오류에 한 줄만 남기고 늘 종료 0 이다. 엔트리포인트는 실패 때문에 칸을 멈추지 않는다. 목록을 뽑은 출력·로그에 로그인 토큰이 섞이지 않게 한다(모델 목록만 넘긴다).
 - 서버는 보고한 `loginVersion` 이 지금 활성 연결 행 id 와 같을 때만 저장한다(다르면 저장 없이 204) — 로그인을 바꾼 직후 옛 Pod 가 늦게 보고해도 새 연결에 옛 계정의 목록이 들어가지 않는다. 조회도 저장된 보고의 연결 행이 지금 활성 행과 같을 때만 쓴다. 관리자가 연결을 다른 로그인으로 바꾸면 Pod 가 다시 만들어지므로(위 「로그인 정보」) 새 Pod 의 첫 보고가 목록을 채운다.
 
+## 모델 목록 받기 Pod (WP-3014)
+
+Gemini 계정(Antigravity)은 AI 를 켜기 전에도 그 계정이 받는 모델 목록을 알아야 한다(관리자 화면 「모델」). runner 가 계정 로그인 정보로 이 이미지를 일회성 Pod `model-probe-<id>` 로 한 번 띄워 목록을 받는다(runner 쪽 규칙은 `agent-runner-api.md`).
+
+- 명령은 `/opt/genia/bin/model-probe`(Antigravity 이미지의 `bin/`) 하나 — 엔트리포인트·감독·플러그인·`lib.sh` 를 거치지 않고, env 도 받지 않는다(`config.json`·`GENIA_LOGIN_VERSION`·`AI_DIR` 없음). 로그인 정보는 `/run/genia/login-info`(읽기 전용 Secret, 에이전트 Pod 와 같은 자리)에서 읽고 UID/GID 1001 로 돈다.
+- 동작: `HOME` 이 쓸 수 없으면 임시 폴더로 바꾼다 → 로그인 정보를 내용 그대로 `$HOME/.gemini/antigravity-cli/antigravity-oauth-token-unified`(600) 에 두고 빈 600 `-session` 표식을 만든다(`seed_login` 과 같다) → `timeout -k 5 60 agy models`(SIGTERM 을 무시하면 5초 뒤 강제 종료) → `lib-antigravity.sh` 의 `agy_models_json` 으로 목록을 만든다. 끝나면 심은 토큰을 지운다.
+- 결과는 종료 메시지(`/dev/termination-log`, 4096 바이트)에 한 줄 JSON 으로 적는다. 성공은 종료 0 과 `{"models":[{"id","label","efforts":[]}…]}` — 한도를 넘으면 뒤 모델부터 덜어 내고 `"truncated":true` 를 붙인다. 실패는 종료 1 과 `{"error":"<코드>"}` — `sign_in`(로그인 정보가 비었거나 agy 가 로그인을 요구함)·`timeout`(60초 안에 못 끝남)·`parse`(목록 모양이 아님·비었음)·`failed`(그 밖). runner 는 이 밖에 `deadline`(컨테이너 시작 뒤 90초 초과 또는 Pod `activeDeadlineSeconds` 240초 초과 — 이미지 받기 시간은 90초에 들지 않는다)·`image`(이미지를 못 받음)·`conflict`(같은 이름의 남의 Pod·Secret 이 있어 만들지 않음)·`rejected`(클러스터가 만들기를 거절 — 쿼터·PodSecurity·검증)·`config`(CreateContainerConfigError)·`unschedulable`(만든 지 3분이 지나도 배치되지 못함 — 노드 추가를 기다릴 만큼)을 스스로 붙인다. 받기 Pod 에도 AI Pod 와 같은 규칙으로 추가 CA(`/run/genia/ca`)·hostAliases 를 싣고, 이미지는 엔트리포인트와 같은 `setup_ca` 로 CA 를 합친 뒤 `agy models` 를 돈다.
+- 토큰·agy 원문 출력은 표준 출력·오류·종료 메시지 어디에도 내지 않는다(사유 코드만).
+
 ## 작업 디스크 (WP-1270)
 
 - **hostPath(기본)**: `/work` 는 노드 폴더 `<hostPath>/agent-<id>` 다. kubelet 이 root 소유로 만들고 fsGroup 도 적용되지 않으므로,

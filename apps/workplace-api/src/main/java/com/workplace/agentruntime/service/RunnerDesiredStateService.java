@@ -9,6 +9,7 @@ import com.workplace.agentruntime.dto.RunnerClaudeSecretResponse;
 import com.workplace.agentruntime.dto.RunnerDesiredAgent;
 import com.workplace.agentruntime.dto.RunnerDesiredResponse;
 import com.workplace.agentruntime.dto.RunnerLoginSecretResponse;
+import com.workplace.agentruntime.dto.RunnerModelProbe;
 import com.workplace.agentruntime.dto.RunnerNodeDisk;
 import com.workplace.agentruntime.dto.RunnerObservedAgent;
 import com.workplace.agentruntime.dto.RunnerObservedRequest;
@@ -102,6 +103,7 @@ public class RunnerDesiredStateService {
   private final AgentAccountUsageTouch accountUsageTouch;
   private final RunnerWakeup wakeup;
   private final AgentNodeDiskAlertService nodeDiskAlerts;
+  private final RunnerModelProbeSource modelProbeSource;
 
   /**
    * 템플릿 이름@버전 → runner 모양으로 바꾼 자원·보조 컨테이너·플러그인. 템플릿은 시작 때 한 번 읽혀 바뀌지 않으므로 요청마다 다시 바꾸지 않는다. 응답과 같은
@@ -213,7 +215,27 @@ public class RunnerDesiredStateService {
         POLL_INTERVAL_SECONDS,
         properties.mcpUrl(),
         properties.apiUrl(),
-        agents);
+        agents,
+        modelProbes(location.id()));
+  }
+
+  /**
+   * 이 위치의 모델 목록 받기(WP-3014) — 유효 PENDING 마다 gemini 와 antigravity 템플릿의 이미지(그 이미지에 {@code agy} 가 있다)를
+   * 싣는다. 이미지를 줄 템플릿이 없으면 runner 가 돌릴 수 없으므로 싣지 않는다(받기는 5분 뒤 시간 초과로 끝난다). 읽기만 한다 — 만료는 거르기만 하고 쓰지
+   * 않는다.
+   */
+  private List<RunnerModelProbe> modelProbes(long locationId) {
+    List<Long> ids = modelProbeSource.pendingIdsAt(locationId);
+    if (ids.isEmpty()) return List.of();
+    Optional<String> image =
+        registry.list().stream()
+            .filter(t -> AgentProviders.GEMINI.equals(t.account()) && t.image() != null)
+            .map(AgentTemplate::image)
+            .findFirst();
+    if (image.isEmpty()) return List.of();
+    return ids.stream()
+        .map(id -> new RunnerModelProbe(id, AgentProviders.GEMINI, image.get()))
+        .toList();
   }
 
   /**

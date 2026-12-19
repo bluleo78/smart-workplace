@@ -10,6 +10,7 @@ import java.util.List;
  * @param pollIntervalSeconds 변경 스트림을 놓쳐도 맞춰지도록 runner 가 다시 조회할 주기(초)
  * @param mcpUrl AI 가 붙을 MCP 주소
  * @param apiUrl AI 가 부를 REST 주소({@code /api/v1} 까지)
+ * @param modelProbes 이 위치에서 runner 가 일회성 Pod 로 돌릴 Gemini 계정 모델 목록 받기(WP-3014) — 없으면 빈 목록
  */
 public record RunnerDesiredResponse(
     long locationId,
@@ -18,4 +19,5 @@ public record RunnerDesiredResponse(
     int pollIntervalSeconds,
     String mcpUrl,
     String apiUrl,
-    List<RunnerDesiredAgent> agents) {}
+    List<RunnerDesiredAgent> agents,
+    List<RunnerModelProbe> modelProbes) {}

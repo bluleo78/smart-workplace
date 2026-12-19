@@ -60,3 +60,29 @@ describe('HttpWorksClient passesTheSignalToFetch', () => {
     expect(inits.map((i) => i.signal!.aborted)).toEqual([true, true, true]);
   });
 });
+
+// 모델 목록 받기(WP-3014) — 원문 404 는 null, 결과 보고 204(본문 없음)는 오류 없이 끝난다
+describe('HttpWorksClient 모델 목록 받기', () => {
+  it('getModelProbeSecret — 200 이면 본문, 404 RUNNER_SECRET_NOT_FOUND 면 null, 그 밖 오류는 던진다', async () => {
+    const ok = new HttpWorksClient('http://works', 'token', (async () => new Response('{"id":17,"provider":"gemini","payload":"{}"}', { status: 200 })) as unknown as typeof fetch);
+    expect(await ok.getModelProbeSecret(17)).toEqual({ id: 17, provider: 'gemini', payload: '{}' });
+    const notFound = new HttpWorksClient('http://works', 'token', (async () =>
+      new Response('{"errors":[{"code":"RUNNER_SECRET_NOT_FOUND"}]}', { status: 404 })) as unknown as typeof fetch);
+    expect(await notFound.getModelProbeSecret(17)).toBeNull();
+    const broken = new HttpWorksClient('http://works', 'token', (async () => new Response('{}', { status: 500 })) as unknown as typeof fetch);
+    await expect(broken.getModelProbeSecret(17)).rejects.toThrow();
+  });
+
+  it('putModelProbeResult — PUT 으로 본문을 보내고 204 를 받아 끝난다', async () => {
+    const calls: { url: string; init: RequestInit }[] = [];
+    const impl = (async (url: string | URL | Request, init?: RequestInit) => {
+      calls.push({ url: String(url), init: init ?? {} });
+      return new Response(null, { status: 204 });
+    }) as unknown as typeof fetch;
+    const client = new HttpWorksClient('http://works', 'token', impl);
+    await expect(client.putModelProbeResult(17, { ok: false, reason: 'sign_in' })).resolves.toBeUndefined();
+    expect(calls[0]!.url).toBe('http://works/api/v1/agent-runtime/runner/model-probes/17/result');
+    expect(calls[0]!.init.method).toBe('PUT');
+    expect(calls[0]!.init.body).toBe('{"ok":false,"reason":"sign_in"}');
+  });
+});

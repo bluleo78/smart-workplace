@@ -1503,6 +1503,158 @@ describe('작업 설정 「모델」 — 연결된 계정의 모델 목록(WP-14
   })
 })
 
+// WP-3014 — Gemini(Antigravity) 계정의 모델 목록 받기: 서버가 계정을 넣거나 로그인 정보를 바꾸면 켜지 않아도 목록을 받는다.
+// 받는 중에는 돌아가는 표시, 못 받으면 실패 문구와 「다시 받기」, 다시 받으면 받는 중으로 돌아간다. 다시 받기는 못 받았을 때(= Gemini 계정)만 보인다.
+describe('작업 설정 「모델」 — Gemini 계정 목록 받기(WP-3014)', () => {
+  const id = 710
+  const ANTIGRAVITY_TEMPLATE = {
+    ...CLAUDE_TEMPLATE,
+    name: 'antigravity',
+    card: { ...CLAUDE_TEMPLATE.card, title: 'Antigravity' },
+    requires: ['gemini', 'repo'],
+    account: 'gemini' as const,
+    config: CLAUDE_TEMPLATE.config.map((f) =>
+      f.key === 'model'
+        ? { ...f, options: [{ value: 'gemini-4-neon-high', label: 'Gemini 4 Neon (High)' }], default: 'gemini-4-neon-high' }
+        : f,
+    ),
+  }
+  const gemini = (over: Partial<Opts> = {}): Opts => ({
+    agent: createAgent(id, { runtime: 'EXTERNAL', runMode: 'WORKSPACE' }),
+    settings: { [id]: createSetting(id, { templateName: 'antigravity', config: { model: 'gemini-4-neon-high', queue: 'AI 개발팀' } }) },
+    templates: [...TEMPLATES, ANTIGRAVITY_TEMPLATE],
+    accounts: [createAccount({ id: 5, provider: 'gemini', label: 'Gemini 계정' })],
+    boundAccounts: { [id]: 5 },
+    ...over,
+  })
+  const hint = () => screen.queryByTestId('agent-runtime-config-model-hint')
+  const refreshButton = () => screen.queryByTestId('agent-runtime-config-model-refresh')
+  const body = (probe: 'PENDING' | 'FAILED' | null) => ({ provider: 'gemini', models: [], probe })
+  /** 받기 상태를 서버처럼 기억하는 목록·다시 받기 핸들러 — 다시 받기가 PENDING 으로 바꾼다. refreshes 는 POST 횟수. */
+  const probeApi = (state: { probe: 'PENDING' | 'FAILED' | null }, refresh?: () => Response) => {
+    const refreshes = { count: 0 }
+    const extra = http.post('/api/v1/admin/agents/:id/models/refresh', () => {
+      refreshes.count += 1
+      if (refresh) return refresh()
+      state.probe = 'PENDING'
+      return HttpResponse.json(body('PENDING'), { status: 202 })
+    })
+    return { refreshes, extra, models: () => HttpResponse.json(body(state.probe)) }
+  }
+
+  test('받는 중이면 받는 중 문구와 돌아가는 표시, 다시 받기는 없고 기본 목록에서 고를 수 있다', async () => {
+    const api = probeApi({ probe: 'PENDING' })
+    const { user } = await renderDetail(gemini({ models: api.models }))
+
+    await waitFor(() => expect(hint()).toHaveTextContent('이 계정의 모델 목록을 받는 중입니다…'))
+    expect(hint()?.querySelector('svg.animate-spin')).not.toBeNull()
+    expect(refreshButton()).not.toBeInTheDocument()
+    await user.click(screen.getByTestId('agent-runtime-config-model'))
+    expect(within(await screen.findByRole('listbox')).getAllByRole('option').map((o) => o.textContent)).toEqual(['Gemini 4 Neon (High)'])
+  })
+
+  test('실패 상태에서 다시 받기를 누르면 POST refresh 가 가고 받는 중 문구로 바뀐다', async () => {
+    const state = { probe: 'FAILED' as 'PENDING' | 'FAILED' | null }
+    const api = probeApi(state)
+    const { user } = await renderDetail(gemini({ models: api.models, extraHandlers: [api.extra] }))
+
+    await waitFor(() =>
+      expect(hint()).toHaveTextContent('이 계정의 모델 목록을 받지 못해 기본 목록을 보여 줍니다. AI를 켜면 실제 목록으로 바뀝니다.'),
+    )
+    expect(hint()?.querySelector('svg.animate-spin')).toBeNull()
+    await user.click(await screen.findByTestId('agent-runtime-config-model-refresh'))
+
+    await waitFor(() => expect(hint()).toHaveTextContent('이 계정의 모델 목록을 받는 중입니다…'))
+    expect(api.refreshes.count).toBe(1)
+    expect(refreshButton()).not.toBeInTheDocument()
+  })
+
+  test('받기 기록이 없는 Gemini 계정(이 기능 전에 넣은 계정)은 「목록 받기」로 받기를 걸 수 있다', async () => {
+    const state = { probe: null as 'PENDING' | 'FAILED' | null }
+    const api = probeApi(state)
+    const { user } = await renderDetail(gemini({ models: api.models, extraHandlers: [api.extra] }))
+
+    await waitFor(() =>
+      expect(hint()).toHaveTextContent('이 계정의 모델 목록을 아직 받지 않아 기본 목록을 보여 줍니다. 목록을 받거나 AI를 켜면 실제 목록으로 바뀝니다.'),
+    )
+    const button = await screen.findByTestId('agent-runtime-config-model-refresh')
+    expect(button).toHaveTextContent('목록 받기')
+    await user.click(button)
+
+    await waitFor(() => expect(hint()).toHaveTextContent('이 계정의 모델 목록을 받는 중입니다…'))
+    expect(api.refreshes.count).toBe(1)
+  })
+
+  test('다시 받기 요청 중에는 버튼이 비활성이라 한 번만 간다', async () => {
+    let release: () => void = () => {}
+    const gate = new Promise<void>((resolve) => (release = resolve))
+    const api = probeApi({ probe: 'FAILED' }, () => HttpResponse.json(body('PENDING'), { status: 202 }))
+    const slow = http.post('/api/v1/admin/agents/:id/models/refresh', async () => {
+      api.refreshes.count += 1
+      await gate
+      return HttpResponse.json(body('PENDING'), { status: 202 })
+    })
+    const { user } = await renderDetail(gemini({ models: api.models, extraHandlers: [slow] }))
+
+    const button = await screen.findByTestId('agent-runtime-config-model-refresh')
+    await user.click(button)
+    await waitFor(() => expect(button).toBeDisabled())
+    await user.click(button)
+    await act(async () => release())
+
+    await waitFor(() => expect(hint()).toHaveTextContent('받는 중입니다'))
+    expect(api.refreshes.count).toBe(1)
+  })
+
+  test('이미 받는 중이라 409 면 토스트 없이 다시 조회해 받는 중으로 보인다', async () => {
+    const state = { probe: 'FAILED' as 'PENDING' | 'FAILED' | null }
+    const api = probeApi(state, () => {
+      state.probe = 'PENDING'
+      return HttpResponse.json({ code: 'MODEL_PROBE_IN_PROGRESS', message: '이미 모델 목록을 받는 중입니다.' }, { status: 409 })
+    })
+    const { user } = await renderDetail(gemini({ models: api.models, extraHandlers: [api.extra] }))
+
+    await user.click(await screen.findByTestId('agent-runtime-config-model-refresh'))
+
+    await waitFor(() => expect(hint()).toHaveTextContent('받는 중입니다'))
+    expect(screen.queryByText('이미 모델 목록을 받는 중입니다.')).not.toBeInTheDocument()
+  })
+
+  test('다시 받기가 그 밖의 오류로 실패하면 오류 토스트를 띄우고 실패 문구가 그대로다', async () => {
+    const api = probeApi({ probe: 'FAILED' }, () => HttpResponse.json({ message: '모델 목록을 받을 수 없습니다.' }, { status: 500 }))
+    const { user } = await renderDetail(gemini({ models: api.models, extraHandlers: [api.extra] }))
+
+    await user.click(await screen.findByTestId('agent-runtime-config-model-refresh'))
+
+    expect(await screen.findByText('모델 목록을 받을 수 없습니다.')).toBeInTheDocument()
+    expect(hint()).toHaveTextContent('받지 못해')
+    await waitFor(() => expect(refreshButton()).toBeEnabled())
+  })
+
+  test('받은 목록이 오면 받기 안내와 다시 받기가 사라지고 그 목록으로 바뀐다', async () => {
+    const live = () => HttpResponse.json({ provider: 'gemini', models: [{ id: 'gemini-5-test', label: 'Gemini 5 Test' }], probe: null })
+    const { user } = await renderDetail(gemini({ models: live }))
+
+    await user.click(await screen.findByTestId('agent-runtime-config-model'))
+    await waitFor(() => expect(within(screen.getByRole('listbox')).getAllByRole('option').map((o) => o.textContent)).toEqual(['Gemini 4 Neon (High)', 'Gemini 5 Test']))
+    // 받은 목록이 오면 정적 선택지는 빠지고, 저장값(정적 기본 모델)이 목록에 없다는 안내만 남는다
+    expect(refreshButton()).not.toBeInTheDocument()
+    expect(hint()).toHaveTextContent('선택한 모델이 이 계정 목록에 없습니다')
+  })
+
+  test('Gemini 계정이 아니면(Claude) 목록이 비어도 다시 받기 버튼이 없다', async () => {
+    await renderDetail({
+      agent: createAgent(id, { runtime: 'EXTERNAL', runMode: 'WORKSPACE' }),
+      settings: { [id]: createSetting(id) },
+      claudeFor: [id],
+      models: () => HttpResponse.json({ provider: 'anthropic', models: [] }),
+    })
+
+    await waitFor(() => expect(hint()).toHaveTextContent('불러오지 못해'))
+    expect(refreshButton()).not.toBeInTheDocument()
+  })
+})
+
 describe('찾을 수 없음·로딩', () => {
   test('없는 에이전트(404)는 찾을 수 없음 안내와 목록으로 돌아가기만 보이고 섹션이 없다', async () => {
     const runtime = agentRuntimeApi()
