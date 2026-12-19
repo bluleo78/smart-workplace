@@ -524,10 +524,7 @@ public class WorkflowRecoveryService {
     }
     return qa.stream()
         .anyMatch(
-            x ->
-                x instanceof Map<?, ?> m
-                    && answerNode.equals(m.get("answerNode"))
-                    && WorkflowRunService.isUnanswered(m.get("answer")));
+            x -> x instanceof Map<?, ?> m && WorkflowRunService.isPendingQuestion(m, answerNode));
   }
 
   /**

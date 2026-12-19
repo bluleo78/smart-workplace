@@ -88,6 +88,9 @@ public class WorkflowRunService {
   /** 질문·답 기록(context 예약 키)과 남기는 최대 개수. */
   static final String QA_KEY = "_qa";
 
+  /** _qa 항목 중 같은 답 노드의 뒤 질문에 밀려난 미답 질문 표시(WP-3084 리뷰 후속 C) — 답·질문 대기 판정에서 뺀다. */
+  static final String SUPERSEDED_KEY = "superseded";
+
   static final int QA_MAX = 50;
 
   /** 질문 대기 노드에서 질문한 AI 노드로 돌아가는 결과 키(WP-2093 챗 답 이동). */
@@ -941,9 +944,7 @@ public class WorkflowRunService {
       return null;
     }
     for (int i = qa.size() - 1; i >= 0; i--) {
-      if (qa.get(i) instanceof Map<?, ?> m
-          && answerNode.equals(m.get("answerNode"))
-          && isUnanswered(m.get("answer"))) {
+      if (qa.get(i) instanceof Map<?, ?> m && isPendingQuestion(m, answerNode)) {
         return m.get("questionMessageId") instanceof Number n ? n.longValue() : null;
       }
     }
@@ -959,6 +960,17 @@ public class WorkflowRunService {
    */
   static boolean isUnanswered(Object answer) {
     return answer == null || (answer instanceof JsonNode node && node.isNull());
+  }
+
+  /**
+   * _qa 항목(Map)이 그 답 노드가 아직 받을 질문인지 — 답 노드가 같고 미답이며, 뒤 질문에 밀려나지({@link #SUPERSEDED_KEY}) 않았다. 같은 답
+   * 노드에 미답 질문이 둘 쌓이면 답이 어느 쪽에 붙는지·화면이 어느 질문을 보이는지가 갈리므로(WP-3084 리뷰 후속 C) 답 채우기·질문 글 찾기·복구의 미답 판정이
+   * 모두 이 기준을 쓴다.
+   */
+  static boolean isPendingQuestion(Map<?, ?> entry, String answerNode) {
+    return answerNode.equals(entry.get("answerNode"))
+        && isUnanswered(entry.get("answer"))
+        && !Boolean.TRUE.equals(entry.get(SUPERSEDED_KEY));
   }
 
   /**
@@ -1424,6 +1436,13 @@ public class WorkflowRunService {
     return entry;
   }
 
+  /** _qa 항목(Map)의 고칠 수 있는 사본 — 키는 글자로, 순서는 그대로. 계획의 맵은 공유되므로 고칠 때는 늘 이 사본을 쓴다. */
+  private static Map<String, Object> copyEntry(Map<?, ?> entry) {
+    Map<String, Object> copy = new LinkedHashMap<>();
+    entry.forEach((k, v) -> copy.put(String.valueOf(k), v));
+    return copy;
+  }
+
   /**
    * planned 의 _qa 목록 뒤에 항목을 더한 새 context 사본(최근 {@link #QA_MAX} 개만). 이동의 질문과 복구 옮기기의 질문 글이 같이 쓴다.
    */
@@ -1432,6 +1451,17 @@ public class WorkflowRunService {
     List<Object> qa = new ArrayList<>();
     if (planned.get(QA_KEY) instanceof List<?> previous) {
       qa.addAll(previous);
+    }
+    // 같은 답 노드의 앞 미답 질문은 밀려난 것으로 표시한다(WP-3084 리뷰 후속 C) — 답을 받기 전에 다른 노드로 옮겼다가 같은 질문 단계로 다시
+    // 오면 미답 항목이 둘 쌓여, 답·질문 대기 표시가 어느 항목을 보는지 갈렸다. 항목은 지우지 않아 질문 기록은 남는다.
+    if (entry.get("answerNode") instanceof String key) {
+      for (int i = 0; i < qa.size(); i++) {
+        if (qa.get(i) instanceof Map<?, ?> m && isPendingQuestion(m, key)) {
+          Map<String, Object> superseded = copyEntry(m);
+          superseded.put(SUPERSEDED_KEY, true);
+          qa.set(i, superseded);
+        }
+      }
     }
     qa.add(entry);
     while (qa.size() > QA_MAX) {
@@ -1482,11 +1512,8 @@ public class WorkflowRunService {
       qa.addAll(previous);
     }
     for (int i = qa.size() - 1; i >= 0; i--) {
-      if (qa.get(i) instanceof Map<?, ?> m
-          && from.key().equals(m.get("answerNode"))
-          && isUnanswered(m.get("answer"))) {
-        Map<String, Object> filled = new LinkedHashMap<>();
-        m.forEach((k, v) -> filled.put(String.valueOf(k), v));
+      if (qa.get(i) instanceof Map<?, ?> m && isPendingQuestion(m, from.key())) {
+        Map<String, Object> filled = copyEntry(m);
         if (commentBody != null) {
           filled.put("answer", commentBody);
         }

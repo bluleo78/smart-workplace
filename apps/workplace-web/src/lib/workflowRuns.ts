@@ -583,13 +583,16 @@ export function runTimelineRows(detail: WorkflowRunDetail): (RunMoveRow | Reassi
   return merged
 }
 
-/** 지금 노드에서 아직 답하지 않은 질문 — 서버 _qa 의 마지막 미답 항목(answerNode 가 그 노드). 없으면 null. */
+/**
+ * 지금 노드에서 아직 답하지 않은 질문 — 서버 _qa 의 마지막 미답 항목(answerNode 가 그 노드). 없으면 null.
+ * 뒤 질문에 밀려난 항목(superseded, WP-3084 리뷰 후속 C)은 대기 질문이 아니다 — 서버 질문 대기 판정과 같은 기준.
+ */
 export function pendingQuestion(context: Record<string, unknown>, nodeKey: string): string | null {
   const qa = context['_qa']
   if (!Array.isArray(qa)) return null
   for (let i = qa.length - 1; i >= 0; i--) {
-    const e = qa[i] as { answerNode?: string; answer?: unknown; question?: unknown }
-    if (e && e.answerNode === nodeKey && e.answer == null && typeof e.question === 'string') return e.question
+    const e = qa[i] as { answerNode?: string; answer?: unknown; question?: unknown; superseded?: unknown }
+    if (e && e.answerNode === nodeKey && e.answer == null && e.superseded !== true && typeof e.question === 'string') return e.question
   }
   return null
 }

@@ -709,9 +709,10 @@ export function buildWorkflowTools(
       hints: { destructive: true, idempotent: false },
       description:
         // WP-3084 리뷰 후속: 질문 노드로 옮길 때 comment 를 빼면 AI 가 422 만 받으므로 설명에 적는다(노출 상한 때문에 짧게).
-        'Acts on a SUSPENDED run: RETRY·ON_ERROR·CANCEL·MOVE_TO(toNode, admin; a question node needs comment, posted as chat question). ' +
-        'Running run: CANCEL only (admin). Past an irreversible node: confirmIrreversible. ' +
-        'MIGRATE: to the published version (admin; visited nodes must exist there; dryRun=check).',
+        // 예외 둘(리뷰 후속 B) — 이미 그 질문 단계에서 미답 질문으로 멈췄거나 방문 상한에 걸리면 질문 글을 새로 올리지 않아 comment 가 선택이다.
+        'SUSPENDED run: RETRY·ON_ERROR·CANCEL·MOVE_TO(toNode, admin; question node: comment required → chat question, ' +
+        'unless pending there/visit limit). Running: CANCEL only (admin). Past irreversible node: confirmIrreversible. ' +
+        'MIGRATE: to published version (admin; visited nodes must exist; dryRun=check).',
       inputSchema: recoverIssueWorkflowInput,
       async handler(args) {
         const { issueKey, action, toNode, comment, expectedRevision, confirmIrreversible, dryRun } = recoverIssueWorkflowInput.parse(args);

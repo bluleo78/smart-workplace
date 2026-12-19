@@ -83,7 +83,7 @@ function RecoverBody({
   // 모델·지금 노드를 모르면 오류 경로의 대상 노드를 알 수 없어 그 경로는 내놓지 않는다.
   const onError = model && currentNode ? currentNode.onError : undefined
   const onErrorTarget = onError ? model?.nodes.find((n) => n.key === onError.to) : undefined
-  // 옮길 후보 — 지금 노드와 시작 노드는 뺀다.
+  // 옮길 후보 — 지금 노드와 시작 노드는 뺀다(그래서 서버의 「같은 질문 단계 미답 질문」 예외는 고를 수 없다, WP-3084 리뷰 후속 A).
   const moveCandidates = (model?.nodes ?? []).filter((n) => n.key !== currentNode?.key && n.type !== 'start')
   // 기본 선택: 오류 경로가 있으면 그것, 없으면 다시 시도(고르는 것은 늘 사람 — 단추를 눌러야 실행된다).
   const [action, setAction] = useState<RecoverAction>(onError ? 'ON_ERROR' : 'RETRY')

@@ -1,5 +1,5 @@
 // 조치 창의 되돌릴 수 없는 단계 경고(WP-2246) — 경고 대상 노드로 옮길 때만 상자·체크가 나오고 체크해야 보낼 수 있다.
-import { fireEvent, screen, waitFor } from '@testing-library/react'
+import { fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { http, HttpResponse } from 'msw'
 import { useState } from 'react'
 import { describe, expect, it, vi } from 'vitest'
@@ -203,6 +203,20 @@ describe('조치 창 — 질문 단계로 옮기기(WP-3084)', () => {
     expect(screen.getByRole('textbox', { name: '남길 말(선택)' })).toBeInTheDocument()
     expect(screen.queryByText('이슈 챗에 질문 글로 남습니다')).not.toBeInTheDocument()
     expect(screen.getByRole('button', { name: '확인' })).toBeEnabled()
+  })
+
+  it('recoverDialog_stoppedQuestionNode_notOffered (리뷰 후속 A)', async () => {
+    // 서버는 「멈춘 노드 = 대상 질문 단계」이고 미답 질문이 남으면 새 질문 글을 올리지 않는다 — 창은 지금 노드를 옮길 후보에서 빼므로
+    // 그 경우를 고를 수 없어, 「질문(필수)」 안내와 서버 처리가 어긋나지 않는다.
+    const askNode = qModel.nodes.find((n) => n.key === 'ask')
+    const r = renderScreen(
+      <RecoverDialog open onOpenChange={() => {}} issueId={70} projectKey="WP" revision={3} currentNode={askNode} model={qModel} canManage onDone={() => {}} />,
+      { handlers: [] },
+    )
+    await r.user.click(await screen.findByRole('radio', { name: '다른 노드로 옮기기' }))
+    const options = within(screen.getByRole('combobox', { name: '옮길 노드' })).getAllByRole('option').map((o) => (o as HTMLOptionElement).value)
+    expect(options).not.toContain('ask')
+    expect(options).toContain('a')
   })
 })
 
