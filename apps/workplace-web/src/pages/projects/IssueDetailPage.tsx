@@ -2,7 +2,7 @@
 
 import { useQueryClient } from '@tanstack/react-query';
 import { BookmarkPlus, Eye, EyeOff, FileQuestion, MoreHorizontal, Trash2 } from 'lucide-react';
-import { type ReactNode, useCallback, useMemo, useRef, useState } from 'react';
+import { type ReactNode, type Ref, useCallback, useMemo, useRef, useState } from 'react';
 import { Navigate, useLocation, useNavigate, useParams } from 'react-router-dom';
 import { toast } from 'sonner';
 
@@ -12,6 +12,7 @@ import { Page, pageGutterClass } from '@/components/layout/Page';
 import { ResourceErrorState } from '@/components/layout/ResourceErrorState';
 import { LoadErrorState } from '@/components/LoadErrorState';
 import { type EditBarControls, MobileEditBar } from '@/components/mobile/MobileEditBar';
+import { useRegisterMobilePageHeading } from '@/components/mobile/MobilePageHeadingContext';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/overlay/dropdown-menu';
 import { CopyLinkButton } from '@/components/share/CopyLinkButton';
 import { LinkMenuItems } from '@/components/share/LinkMenuItems';
@@ -93,6 +94,19 @@ import { fetchLatestIssueValues } from './hooks/fetchLatestIssueValues';
 import { useExternalEditNotice } from './hooks/useExternalEditNotice';
 import { useVersionedPatch } from './hooks/useVersionedPatch';
 import { ISSUES_TAB_STATE, projectTabPath } from './tabs/projectTabs';
+
+/**
+ * 이슈 상세 본문 제목 h1 — 그리는 동안 모바일 문맥에 등록해 상세 바(‹ + 이슈 키)를 span 으로 내린다(보이는 h1 하나, WP-3062).
+ * aria-label 명시 — 없으면 자식 편집 버튼 이름("제목 편집")이 heading 이름에 붙어 "{제목} 제목 편집"으로 읽힌다(#791, WCAG 1.3.1).
+ */
+function IssueTitleHeading({ ref, title, children }: { ref: Ref<HTMLHeadingElement>; title: string; children: ReactNode }) {
+  useRegisterMobilePageHeading(true);
+  return (
+    <h1 ref={ref} className="text-2xl leading-8 font-semibold tracking-tight" aria-label={title}>
+      {children}
+    </h1>
+  );
+}
 
 // 이슈 상세 페이지 — URL 파라미터에서 프로젝트 키와 이슈 번호를 받아 단건 조회.
 export default function IssueDetailPage() {
@@ -629,14 +643,11 @@ export default function IssueDetailPage() {
             <div className="flex-1 space-y-6 @min-[1032px]:min-w-[360px]">
               {/* 제목 + 유형/차단 배지 — 헤더는 브레드크럼만 담당하므로 본문 상단으로 이동(Jira 패턴). */}
               <div className="space-y-2" data-testid="issue-title-heading">
-                {/* aria-label 명시 — 없으면 자식 편집 버튼의 aria-label("제목 편집")까지
-                    heading accessible name에 concatenate 되어 스크린리더가 "{제목} 제목 편집"으로
-                    읽는다 (#791, WCAG 1.3.1). */}
                 <InlineEditableTitle
                   heading={(content) => (
-                    <h1 ref={titleRef} className="text-2xl leading-8 font-semibold tracking-tight" aria-label={summary.title}>
+                    <IssueTitleHeading ref={titleRef} title={summary.title}>
                       {content}
-                    </h1>
+                    </IssueTitleHeading>
                   )}
                   title={summary.title}
                   onSave={(t) => patch({ title: t, version: versioned.baseVersion('title') })}
