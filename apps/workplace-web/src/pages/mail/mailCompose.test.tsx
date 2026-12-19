@@ -12,6 +12,7 @@ import { http, HttpResponse } from 'msw'
 import { afterEach, expect, test, vi } from 'vitest'
 
 import { SANDBOX_HEAD, SCROLLING_DOCUMENT_STYLE } from '@/lib/sandboxedHtml'
+import { settleHistory } from '@/test/history'
 import { composeInPane as hostInPane } from '@/test/kits/mail/compose-pane'
 import { record, renderMail } from '@/test/kits/mail/testkit-b4'
 import type { UserGroupMemberHit } from '@/types/userGroup'
@@ -1262,7 +1263,7 @@ test('구성원을 받는 사이 실제 작성 도크에서 칩을 빼도 그룹
 })
 
 test('작성 도크가 열린 상태에서 최소화 단추에 초점 있으면 Esc 는 읽기 창을 닫지 않는다', async () => {
-  const { user } = renderMail('/mail/1?messageId=7', {
+  const { user, location } = renderMail('/mail/1?messageId=7', {
     handlers: [
       http.get('/api/v1/mail/accounts/1/messages', () => HttpResponse.json([summary({ id: 7, seen: true })])),
       http.get('/api/v1/mail/messages/7', () => HttpResponse.json(detail({ id: 7, seen: true }))),
@@ -1273,5 +1274,26 @@ test('작성 도크가 열린 상태에서 최소화 단추에 초점 있으면 
   await screen.findByTestId('mail-compose-dock')
   screen.getByTestId('mail-compose-minimize').focus()
   await user.keyboard('{Escape}')
-  await waitFor(() => expect(screen.getByTestId('mail-detail')).toBeInTheDocument())
+  // 닫힘이 늦게(주소 이동 정리 뒤) 와도 잡아내도록 — 비동기 이동이 끝날 틱을 흘린 뒤 주소에 messageId=7 이 남아 있는지 본다
+  // (waitFor 는 첫 확인에서 통과해 늦은 닫힘을 놓쳤다 — WP-3022 리뷰 후속 3).
+  await settleHistory()
+  expect(location()).toContain('messageId=7')
+  expect(screen.getByTestId('mail-detail')).toBeInTheDocument()
+})
+
+test('작성 도크가 열린 상태에서 초점이 도크 밖(body)이어도 Esc 는 상세를 닫지 않는다', async () => {
+  const { user, location } = renderMail('/mail/1?messageId=7', {
+    handlers: [
+      http.get('/api/v1/mail/accounts/1/messages', () => HttpResponse.json([summary({ id: 7, seen: true })])),
+      http.get('/api/v1/mail/messages/7', () => HttpResponse.json(detail({ id: 7, seen: true }))),
+    ],
+  })
+  await screen.findByTestId('mail-detail')
+  await user.click(await screen.findByTestId('mail-compose-new'))
+  await screen.findByTestId('mail-compose-dock')
+  // 가드가 e.target 만 보던 때는 도크 밖에서 누른 Esc 가 상세를 닫아 글 쓰는 중 읽기가 사라졌다 — 도크 열림 상태로 가드한다(WP-3022 리뷰 후속 2).
+  fireEvent.keyDown(document.body, { key: 'Escape' })
+  await settleHistory()
+  expect(location()).toContain('messageId=7')
+  expect(screen.getByTestId('mail-detail')).toBeInTheDocument()
 })
