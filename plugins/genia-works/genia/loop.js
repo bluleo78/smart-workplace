@@ -4,7 +4,7 @@
 // 알림 감시(watchEvents)는 자식 프로세스를 띄운다 — spawn·kill·타이머는 주입할 수 있게 두어 테스트가 가짜로 돌린다.
 import { spawn as nodeSpawn, execFileSync } from 'node:child_process'
 import { appendFileSync, mkdirSync, realpathSync } from 'node:fs'
-import { dirname } from 'node:path'
+import { dirname, join } from 'node:path'
 import { createInterface } from 'node:readline'
 import { isKeyPath, isHeaderScriptCall, toolTargets, containsSecretKey, HEADER_SCRIPT_DENY, KEY_PATH_DENY } from '../hooks/lib.js'
 
@@ -818,6 +818,21 @@ export function mainDirOf(cwd) {
   if (!check || check.gitDir !== check.common) return undefined
   const top = realDir(check.top)
   return top !== undefined && top === realDir(main) ? main : undefined
+}
+
+/**
+ * 구동기의 MAIN — start-agent 칸이면(agentDir·projectKey 가 있으면) 저장소를 두는 자리 `<agentDir>/repos/<projectKey>` 만 본다.
+ * 그 폴더가 저장소 main 폴더 그 자체일 때만 쓰고(그 자리가 저장소가 아니면 git 이 위로 올라가 AI 폴더 저장소를 내므로 같은 실제 경로인지 견준다),
+ * 아니면 undefined 다 — 칸의 cwd 는 그 자리 자체라 cwd 로 다시 구하면 같은 까닭으로 AI 폴더 저장소가 나간다(WP-3038 리뷰 후속).
+ * 칸이 아니면(사람이 띄움) cwd 로 {@link mainDirOf} 를 구한다. 못 구하면 undefined(프롬프트에 MAIN 줄을 넣지 않는다).
+ * gw-status 의 gw_status_main 과 같은 규칙이다 — 함께 고친다.
+ */
+export function driverMainDir({ agentDir, projectKey, cwd }) {
+  if (!agentDir || !projectKey) return mainDirOf(cwd)
+  // 없는 자리면 mainDirOf 가 undefined 다. 저장소가 아닌 자리면 git 이 위로 올라가 다른 폴더를 내므로 자리 자체인지 실제 경로로 견준다.
+  const candidate = join(agentDir, 'repos', projectKey)
+  const main = mainDirOf(candidate)
+  return main !== undefined && realDir(main) === realDir(candidate) ? main : undefined
 }
 
 /**

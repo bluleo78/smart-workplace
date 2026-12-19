@@ -2578,6 +2578,67 @@ test('gw-status: cwd 가 저장소가 아니고 GW_STATUS_MAIN 도 없어도 AI 
   }
 });
 
+test('gw-status: AI 폴더의 repos/<키> 가 main 폴더가 아니면 cwd 의 git 으로 다시 구하지 않고 IDLE 그대로 (WP-3038 리뷰 후속)', async () => {
+  run('gw-keys', ['add', 'ai-dev'], { input: 'ak_FAKE_DEV\n' });
+  const srv = await fakeStatusServer({ body: '{"desired":"RUN"}' });
+  const ai = mkdtempSync(join(tmpdir(), 'gw-ai-'));
+  mkdirSync(join(ai, 'repos', 'WP'), { recursive: true }); // git 저장소가 아니다
+  const main = fullTestMain();
+  try {
+    assert.equal(job(['start', main, 'green', main, '--', 'sleep', '30']).status, 0);
+    const env = { GENIA_WORKS_AS: 'ai-dev', GENIA_WORKS_API_URL: srv.url, GENIA_AGENT_GENERATION: '7', GENIA_WORKS_AGENT_DIR: ai, GENIA_WORKS_PROJECT: 'WP', PATH: process.env.PATH, HOME: home };
+    const p = spawn(join(scripts, 'gw-status'), ['IDLE'], { cwd: main, env });
+    let out = '';
+    p.stdout.on('data', (x) => (out += x));
+    await new Promise((r) => p.on('close', r));
+    assert.equal(out, 'RUN\n');
+    // cwd(다른 저장소)의 풀테스트를 AI 폴더 칸의 것으로 잘못 보지 않는다 — 칸의 cwd 는 repos/<키> 자체라 git 이 AI 폴더 저장소를 낼 수 있다.
+    assert.equal(statusBody(srv.reqs[0].body).state, 'IDLE');
+  } finally {
+    job(['stop', main, 'green']);
+    srv.close();
+  }
+});
+
+test('gw-status: --separate-git-dir 클론의 main 폴더에서도 git 으로 MAIN 을 구해 풀테스트를 본다 (WP-3038 리뷰 후속)', async () => {
+  run('gw-keys', ['add', 'ai-dev'], { input: 'ak_FAKE_DEV\n' });
+  const srv = await fakeStatusServer({ body: '{"desired":"RUN"}' });
+  const work = realpathSync(mkdtempSync(join(tmpdir(), 'gw-sep-')));
+  const gdir = realpathSync(mkdtempSync(join(tmpdir(), 'gw-sepg-')));
+  git('init', '-q', '--separate-git-dir', join(gdir, 'g'), work);
+  mkdirSync(join(work, '.work-loop', 'state', 'jobs'), { recursive: true });
+  try {
+    assert.equal(job(['start', work, 'green', work, '--', 'sleep', '30']).status, 0);
+    const env = { GENIA_WORKS_AS: 'ai-dev', GENIA_WORKS_API_URL: srv.url, GENIA_AGENT_GENERATION: '7', PATH: process.env.PATH, HOME: home };
+    const p = spawn(join(scripts, 'gw-status'), ['IDLE'], { cwd: work, env });
+    let out = '';
+    p.stdout.on('data', (x) => (out += x));
+    await new Promise((r) => p.on('close', r));
+    assert.equal(out, 'RUN\n');
+    assert.equal(statusBody(srv.reqs[0].body).state, 'WORKING');
+  } finally {
+    job(['stop', work, 'green']);
+    srv.close();
+  }
+});
+
+test('gw-status: bg-job 이 MAIN 을 거절(exit 2)하면 삼키지 않고 표준 오류에 한 줄 알린 뒤 IDLE 그대로 (WP-3038 리뷰 후속)', async () => {
+  run('gw-keys', ['add', 'ai-dev'], { input: 'ak_FAKE_DEV\n' });
+  const srv = await fakeStatusServer({ body: '{"desired":"RUN"}' });
+  const notMain = mkdtempSync(join(tmpdir(), 'gw-notmain-')); // git 저장소가 아니라 bg-job 이 거절한다
+  mkdirSync(join(notMain, '.work-loop', 'state', 'jobs'), { recursive: true });
+  writeFileSync(join(notMain, '.work-loop', 'state', 'jobs', 'green.pid'), String(process.pid));
+  try {
+    const env = { GENIA_WORKS_AS: 'ai-dev', GENIA_WORKS_API_URL: srv.url, GENIA_AGENT_GENERATION: '7', GW_STATUS_MAIN: notMain, PATH: process.env.PATH };
+    const r = await runAsync('gw-status', ['IDLE'], env);
+    assert.deepEqual([r.status, r.stdout], [0, 'RUN\n']);
+    assert.equal(statusBody(srv.reqs[0].body).state, 'IDLE');
+    assert.match(r.stderr, /bg-job status 가 exit 2\(MAIN 거절 등\)로 끝나 백그라운드 작업 green/);
+  } finally {
+    srv.close();
+  }
+});
+
 test('gw-status: cwd 가 저장소가 아니고 repos/<키> 에 풀테스트가 없거나 폴더가 없으면 IDLE 그대로 (WP-2412)', async () => {
   run('gw-keys', ['add', 'ai-dev'], { input: 'ak_FAKE_DEV\n' });
   const srv = await fakeStatusServer({ body: '{"desired":"RUN"}' });

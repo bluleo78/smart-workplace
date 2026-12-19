@@ -263,9 +263,17 @@ as_repo_prune() {
 as_repo() {
   _as_busy=""
   _as_kept=0
-  # --skip-active 이고 칸이 도는 저장소면 list 도 부르지 않고 건너뛴다. status 는 읽기 전용이고 늘 exit 0 이다(held <pid> | free).
+  # --skip-active 이고 칸이 도는 저장소면 list 도 부르지 않고 건너뛴다. status 는 읽기 전용이고 held <pid> | free 를 exit 0 으로 낸다.
+  # exit 0 이 아니면(WP-3038 — 저장소 main 폴더가 아니어서 MAIN 거절 exit 2 등) 칸이 쥐었는지 알 수 없으니 held 처럼 건너뛴다 —
+  # 모르는 채로 떠난 저장소 판정·as_repo_prune 까지 가면 도는 칸의 저장소를 지울 수 있다(WP-3038 리뷰 후속).
   if [ -n "$_as_skip_active" ]; then
-    case $("$here/loop-lock" status "$1" </dev/null 2>/dev/null) in
+    _as_held=$("$here/loop-lock" status "$1" </dev/null 2>/dev/null)
+    _as_lrc=$?
+    if [ "$_as_lrc" != 0 ]; then
+      as_out "$2" "skip 잠금 확인 실패($_as_lrc) — 건너뜀"
+      return 0
+    fi
+    case $_as_held in
       held*)
         as_out "$2" "skip 칸이 도는 저장소 — 건너뜀"
         return 0
