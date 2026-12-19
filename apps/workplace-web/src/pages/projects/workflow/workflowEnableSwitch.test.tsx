@@ -51,3 +51,14 @@ it('읽기 전용 배지도 한 줄로 둔다(WP-3041)', () => {
   setup({ canManage: false })
   expect(screen.getByText('사용 안 함').className).toContain('whitespace-nowrap')
 })
+
+// WP-3044 리뷰 후속: 이유 글은 잠긴 스위치(게시본 없음·꺼짐)에만 설명으로 잇는다 — 켜진 채 게시본이 사라진 스위치는 끌 수 있다
+it('켤 수 없는 이유는 잠긴 스위치에만 설명으로 잇는다(WP-3044)', () => {
+  const { props, view } = setup()
+  const hint = screen.getByText('게시하면 켤 수 있습니다')
+  expect(screen.getByRole('switch', { name: '워크플로우 사용' })).toHaveAttribute('aria-describedby', hint.id)
+  view.rerender(<WorkflowEnableSwitch {...props} enabled />)
+  const toggle = screen.getByRole('switch', { name: '워크플로우 사용' })
+  expect(toggle).not.toHaveAttribute('aria-describedby')
+  expect(toggle).not.toHaveAttribute('aria-disabled', 'true')
+})

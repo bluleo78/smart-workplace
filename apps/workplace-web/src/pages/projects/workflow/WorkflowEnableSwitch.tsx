@@ -37,6 +37,8 @@ export function WorkflowEnableSwitch({ enabled, canManage, hasPublishedVersion, 
   // 훅이라 `!canManage` 조기 반환보다 앞에서 부른다.
   const hintId = useId()
   const label = enabled ? '사용 중' : '사용 안 함'
+  // 켤 수 없음 — 게시본이 없고 꺼져 있다. 버전이 사라진 채 켜진 워크플로우는 끌 수 있어 잠그지 않는다.
+  const locked = !hasPublishedVersion && !enabled
 
   if (!canManage) return <span className={BADGE}>{label}</span>
 
@@ -55,12 +57,11 @@ export function WorkflowEnableSwitch({ enabled, canManage, hasPublishedVersion, 
         <BusySwitch
           ref={switchRef}
           aria-label="워크플로우 사용"
-          // WP-3044: 켤 수 없는 이유 글을 설명으로 이어 보조기기가 스위치와 함께 읽게 한다(이유 글이 있을 때만).
-          aria-describedby={!hasPublishedVersion ? hintId : undefined}
+          // WP-3044: 켤 수 없는 이유 글을 설명으로 이어 보조기기가 스위치와 함께 읽게 한다 — 잠긴 때만.
+          aria-describedby={locked ? hintId : undefined}
           checked={enabled}
-          // 버전이 사라진 채 켜진 워크플로우도 끌 수는 있어야 한다(서버는 끄기를 늘 받는다) — 막는 것은 켜기뿐.
-          // WP-3044: 네이티브 disabled 면 Tab 초점을 못 받아 aria-describedby 의 이유가 읽히지 않는다 — locked(aria-disabled·초점 유지·바꾸기 무시)로 막는다.
-          locked={!hasPublishedVersion && !enabled}
+          // 막는 것은 켜기뿐(서버는 끄기를 늘 받는다). WP-3044: 네이티브 disabled 면 Tab 초점을 못 받아 aria-describedby 의 이유가 읽히지 않는다 — locked(aria-disabled·초점 유지·바꾸기 무시)로 막는다.
+          locked={locked}
           busy={busy}
           onCheckedChange={handleChange}
         />
