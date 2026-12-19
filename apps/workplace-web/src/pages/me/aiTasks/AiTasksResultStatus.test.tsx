@@ -1,9 +1,13 @@
 // AI 위임 작업 결과 안내 영역(WP-2877 리뷰 후속 #2830) — 관찰자 없이 캐시만 읽는 안내 영역이 낡은 캐시 값을 읽지 않는지.
 // 보기(조회하는 쪽)를 띄우지 않고 영역만 띄워, 효과·타이머 순서와 상관없이 「낡은 항목은 확정으로 보지 않는다」를 지킨다.
+import { useQuery } from '@tanstack/react-query'
 import { act, screen } from '@testing-library/react'
+import { useState } from 'react'
 import { Link } from 'react-router-dom'
-import { describe, expect, test } from 'vitest'
+import { describe, expect, test, vi } from 'vitest'
 
+import type { AiAgentsResponse } from '@/api/aiAgents'
+import { aiAgentsKeys } from '@/hooks/queries/useAiAgents'
 import { aiTasksKeys } from '@/hooks/queries/useAiTasks'
 import { renderScreen } from '@/test/renderScreen'
 
@@ -55,5 +59,47 @@ describe('AI 위임 작업 결과 안내 — 캐시 신선도 (WP-2877)', () => 
     })
     await user.click(screen.getByText('차단됨으로'))
     expect(await screen.findByText('이슈별 · 차단됨 3건')).toBeInTheDocument()
+  })
+})
+
+/** AI별 보기(AiAgentsView)처럼 렌더 중 useQuery 가 캐시 항목을 만드는 프로브 — 같은 키를 쓴다. */
+function AgentsProbe() {
+  useQuery<AiAgentsResponse>({
+    queryKey: aiAgentsKeys.scope('MINE'),
+    queryFn: () => Promise.resolve({ agents: [] } as unknown as AiAgentsResponse),
+  })
+  return <p>AI별 보기</p>
+}
+
+/** 보기 전환처럼 버튼을 누르면 프로브를 뒤늦게 마운트한다. */
+function Switcher() {
+  const [on, setOn] = useState(false)
+  return (
+    <>
+      <button onClick={() => setOn(true)}>AI별로</button>
+      {on && <AgentsProbe />}
+    </>
+  )
+}
+
+describe('AI 위임 작업 결과 안내 — 캐시 알림 시점 (WP-3089)', () => {
+  test('AI별 보기의 쿼리가 렌더 중 캐시 항목을 만들어도 렌더 중 setState 오류가 나지 않는다 (WP-3089)', async () => {
+    // 원래 출력은 그대로 두고(다른 오류가 가려지지 않게) 호출만 엿본다
+    const errorSpy = vi.spyOn(console, 'error')
+    try {
+      const { user } = renderScreen(
+        <>
+          <AiTasksResultStatus agents scope="mine" />
+          <Switcher />
+        </>,
+        { path: '/me/ai-tasks' },
+      )
+      await user.click(screen.getByText('AI별로'))
+      expect(await screen.findByText('AI별 보기')).toBeInTheDocument()
+      const rendering = errorSpy.mock.calls.filter((c) => c.some((a) => String(a).includes('Cannot update a component')))
+      expect(rendering).toHaveLength(0)
+    } finally {
+      errorSpy.mockRestore()
+    }
   })
 })
