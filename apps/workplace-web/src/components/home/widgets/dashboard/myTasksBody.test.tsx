@@ -141,6 +141,8 @@ test('어제/오늘 요약만 실패하면 그 줄 자리에 실패 안내와 �
   const notice = await screen.findByTestId('dash-mytasks-today-error')
   expect(notice).toHaveTextContent('오늘 요약을 불러오지 못했습니다')
   expect(notice).toHaveTextContent('다시 시도')
+  // 띠 아래 간격은 부제 링크 터치 확장(HIT_AREA_COARSE_TIGHT, 5px) 이상이어야 한다(WP-2926 리뷰 후속) — mb-1(4px) 회귀를 막는다.
+  expect(notice).toHaveClass('mb-2')
   // 안내 줄의 다시 시도 단추는 작게 — 기본 크기면 줄이 커져 위젯 높이를 민다.
   expect(within(notice).getByRole('button', { name: /다시 시도/ })).toHaveClass('h-6')
   expect(screen.queryByTestId('dash-mytasks-today')).not.toBeInTheDocument()

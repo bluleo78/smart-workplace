@@ -60,6 +60,32 @@ test('홈 — 메일 분류 안내의 「닫기」·「켜기」와 위젯 머�
   await expectTouchTarget(waiting, 36)
 })
 
+// WP-2926 리뷰 후속 — 오늘 요약 실패 띠(LoadErrorState)가 보일 때의 갈래. 띠 아래 간격이 부제 링크의 포인터 터치 확장
+// (HIT_AREA_COARSE_TIGHT, 사방 5px)보다 좁으면 링크 ::after 가 위로 솟아 띠의 「다시 시도」 단추 아래를 덮는다(레이아웃 기하 — @layout).
+test('홈 — 내 작업 요약 실패 띠 아래 간격이 부제 링크 터치 확장(5px)보다 좁지 않다', { tag: '@layout' }, async ({ authenticatedPage: page }) => {
+  expect(await page.evaluate(() => matchMedia('(pointer: coarse)').matches)).toBe(true)
+  await mockApi(page, 'GET', '/api/v1/me/issues', createIssueSearchResponse([createIssue({ id: 7, number: 7 })]))
+  await page.route((u) => u.pathname === '/api/v1/me/dashboard', (r) =>
+    r.request().method() === 'GET'
+      ? r.fulfill({ json: { widgets: [{ id: 'my_tasks', type: 'my_tasks', count: 3, hidden: false, collapsed: false }] } })
+      : r.fallback())
+  // 오늘 요약만 실패 — 나머지 조회는 성공해 위젯 본문(부제 링크)은 그대로 그려져 띠 갈래를 재현한다.
+  await mockApi(page, 'GET', '/api/v1/me/overview/today', { message: '오류' }, { status: 500 })
+  await page.goto('/')
+
+  const banner = page.getByTestId('dash-mytasks-today-error')
+  await expect(banner).toBeVisible()
+  await expect(banner.getByTestId('dash-mytasks-today-error-retry')).toBeVisible()
+  const waiting = page.getByRole('link', { name: /^\d+\+?건\s*이 나를 기다림$/ })
+  await waiting.scrollIntoViewIfNeeded()
+  // 띠 상자 아래 ~ 링크 상단 사이 간격이 터치 확장 폭 이상인지 먼저 잰다 — mb-1(4px) 회귀면 여기서 먼저 붉는다.
+  // 5 는 hitArea.ts HIT_AREA_COARSE_TIGHT(-inset-[5px]) 와 한 쌍 — 확장 폭을 바꾸면 이 단언도 함께 갱신한다.
+  const bannerBox = (await banner.boundingBox())!
+  const linkBox = (await waiting.boundingBox())!
+  expect(linkBox.y - (bannerBox.y + bannerBox.height), '띠 아래 ↔ 부제 링크 간격(px)').toBeGreaterThanOrEqual(5)
+  await expectTouchTarget(waiting, 36)
+})
+
 test('드라이브 — 「공간」 머리말의 「팀 공간 만들기」', { tag: '@layout' }, async ({ authenticatedPage: page }) => {
   await page.route((u) => u.pathname === '/api/v1/drive/spaces', (r) =>
     r.request().method() === 'GET' ? r.fulfill({ json: [personalSpace(), createSpace()] }) : r.fallback())
