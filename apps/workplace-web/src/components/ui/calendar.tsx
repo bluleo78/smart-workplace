@@ -1,5 +1,5 @@
-// 주의: shadcn 생성 파일이지만 한국어 라벨(WP-652·793·1548)과 포맷터 캐시(WP-2799)를 손으로 더했다.
-// `npx shadcn` 으로 다시 생성하면 이 변경이 사라지니, 다시 생성한 뒤 라벨·cachedDateFormatter 호출을 되살린다.
+// 주의: shadcn 생성 파일이지만 한국어 라벨(WP-652·793·1548), 날짜 단추 이름의 오늘·선택됨(WP-3075, dayButtonLabel)과 포맷터 캐시(WP-2799)를 손으로 더했다.
+// `npx shadcn` 으로 다시 생성하면 이 변경이 사라지니, 다시 생성한 뒤 라벨·dayButtonLabel·cachedDateFormatter 호출을 되살린다.
 import * as React from "react"
 import {
   ChevronDownIcon,
@@ -15,6 +15,7 @@ import { ko } from "date-fns/locale"
 
 import { cn } from "@/lib/utils"
 import { cachedDateFormatter } from "@/lib/dateFormatterCache"
+import { dayButtonLabel } from "@/lib/calendarDayButtonLabel"
 import { Button, buttonVariants } from "@/components/ui/button"
 
 function Calendar({
@@ -27,9 +28,12 @@ function Calendar({
   components,
   locale = ko,
   labels,
+  dayHoliday,
   ...props
 }: React.ComponentProps<typeof DayPicker> & {
   buttonVariant?: React.ComponentProps<typeof Button>["variant"]
+  /** 날짜 단추 이름에 붙일 공휴일 이름 — 「날짜 공휴일, 오늘, 선택됨」 순서로 붙는다(WP-3033·3075). */
+  dayHoliday?: (date: Date) => string | null | undefined
 }) {
   const defaultClassNames = getDefaultClassNames()
 
@@ -48,9 +52,10 @@ function Calendar({
         labelGrid: (date) =>
           cachedDateFormatter("ko-KR", { year: "numeric", month: "long" }).format(date),
         labelWeekday: (date) => cachedDateFormatter("ko-KR", { weekday: "long" }).format(date),
-        labelDayButton: (date) =>
-          cachedDateFormatter("ko-KR", { year: "numeric", month: "long", day: "numeric", weekday: "long" }).format(date),
         ...labels,
+        // modifiers 를 버리면 화면 읽기 도구가 오늘·고른 날짜를 알리지 못한다 — today·selected 를 이름에 붙인다(WP-3075).
+        // 호출처 labels 뒤에 둬 늘 이것이 쓰인다 — labels.labelDayButton 을 넘겨도 오늘·선택됨을 잃지 않는다. 공휴일 이름은 dayHoliday 로 받는다.
+        labelDayButton: (date, modifiers) => dayButtonLabel(date, modifiers, dayHoliday?.(date)),
       }}
       showOutsideDays={showOutsideDays}
       className={cn(

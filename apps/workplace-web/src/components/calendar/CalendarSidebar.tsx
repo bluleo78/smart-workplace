@@ -3,7 +3,7 @@ import { CalendarCheck, CalendarDays, MoreHorizontal, Pencil, Plus, Trash2 } fro
 import { memo, useMemo } from 'react'
 
 import { CalendarTagSection } from '@/components/calendar/CalendarTagSection'
-import { miniCalendarDotClass, miniDayLabel, miniRestDayClassNames, miniRestDayModifiers } from '@/components/calendar/miniCalendarClass'
+import { miniCalendarDotClass, miniRestDayClassNames, miniRestDayModifiers } from '@/components/calendar/miniCalendarClass'
 import { sidebarTitleClass } from '@/components/layout/sidebar-link'
 import { LoadErrorState } from '@/components/LoadErrorState'
 import { useCloseSheetAfterMenu } from '@/components/mobile/MobileSidebarSheetContext'
@@ -27,7 +27,7 @@ import {
 import { resolvePalette } from '@/lib/calendarPalette'
 import { HIT_AREA_COARSE, HIT_AREA_COARSE_TIGHT } from '@/lib/hitArea'
 import { failedWithoutData } from '@/lib/queryFailure'
-import { EMPTY_HOLIDAYS, type HolidayMap } from '@/lib/restDays'
+import { EMPTY_HOLIDAYS, type HolidayMap, holidayName } from '@/lib/restDays'
 import type { Calendar as CalendarType, CalendarTag } from '@/types/calendar'
 
 interface CalendarSidebarProps {
@@ -104,7 +104,6 @@ export const CalendarSidebar = memo(function CalendarSidebar({
   // 미니 달력 점 표식 — 리터럴로 매 렌더 새 prop 을 만들지 않게 markedDates 참조가 같을 땐 다시 계산하지 않는다(WP-2799).
   // 쉬는 날 색(WP-3033)도 같은 modifier 묶음에 — 공휴일 맵이 바뀔 때만 다시 만든다.
   const modifiers = useMemo(() => ({ hasItems: markedDates, ...miniRestDayModifiers(holidays) }), [markedDates, holidays])
-  const dayLabels = useMemo(() => ({ labelDayButton: miniDayLabel(holidays) }), [holidays])
   return (
     // 랜드마크 이름(WP-1774) — 스크린리더가 사이드바를 구분하도록 접근 이름을 붙인다.
     <aside aria-label="캘린더 사이드바" className="flex w-56 shrink-0 flex-col overflow-y-auto border-r bg-sidebar/40">
@@ -130,7 +129,7 @@ export const CalendarSidebar = memo(function CalendarSidebar({
             className="w-full px-2 pb-2 [--cell-size:1.75rem]"
             modifiers={modifiers}
             modifiersClassNames={{ hasItems: miniCalendarDotClass, ...miniRestDayClassNames }}
-            labels={dayLabels}
+            dayHoliday={(d) => holidayName(d, holidays)}
           />
         </div>
       )}
