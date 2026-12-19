@@ -187,9 +187,11 @@ test('모름 상태에서 400 PERMANENT_DELETE_UNSUPPORTED → 메일함 목록�
   expect(await screen.findByText('완전히 삭제하지 못했습니다 — 이 메일 서버는 완전히 삭제를 지원하지 않습니다')).toBeInTheDocument()
   await waitFor(() => expect(folders.calls.length).toBeGreaterThan(foldersBefore))
   await waitFor(() => expect(screen.getByTestId('mail-trash-empty')).toBeDisabled())
+  // 메뉴를 열어 본 뒤 그 메뉴를 Esc 로 닫는다 — 메뉴가 없을 때의 Esc 는 상세를 닫으므로(WP-3022) 열기 전에 누르지 않는다.
   await waitFor(async () => {
+    const disabled = (await openItem(user)).getAttribute('aria-disabled')
     await user.keyboard('{Escape}')
-    expect(await openItem(user)).toHaveAttribute('aria-disabled', 'true')
+    expect(disabled).toBe('true')
   })
 })
 
