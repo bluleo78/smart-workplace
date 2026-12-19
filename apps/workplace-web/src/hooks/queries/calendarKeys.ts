@@ -18,4 +18,7 @@ export const calendarKeys = {
   noteEventsAll: ['calendar', 'noteEvents'] as const,
   noteEvents: (pageId: number) => ['calendar', 'noteEvents', pageId] as const,
   tagFeed: (id: number) => ['calendar', 'tags', id, 'feed'] as const,
+  // 범위 공휴일 표(WP-3033 리뷰 후속) — calendarSettings 처럼 all 접두 밖이라 일정을 바꿀 때마다 무효화되지 않는다(공휴일 표는 일정과 무관하고
+  // 거의 바뀌지 않는다). 서버 표가 바뀌면 staleTime(1시간)이 지나거나 화면을 다시 열 때 반영된다
+  holidays: (from: string, to: string) => ['calendar-holidays', from, to] as const,
 }
