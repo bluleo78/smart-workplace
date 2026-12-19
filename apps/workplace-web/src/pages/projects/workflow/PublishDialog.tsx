@@ -51,7 +51,7 @@ export function PublishDialog({
         )}
         <DialogFooter>
           <Button disabled={publishing} variant="outline" onClick={() => onOpenChange(false)}>취소</Button>
-          <Button disabled={!canPublish || running === null} onClick={onPublish}>{publishing ? '게시 중…' : '게시'}</Button>
+          <Button disabled={publishing || !canPublish || running === null} onClick={onPublish}>{publishing ? '게시 중…' : '게시'}</Button>
         </DialogFooter>
       </DialogContent>
     </Dialog>
