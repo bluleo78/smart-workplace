@@ -22,6 +22,7 @@ import {
   startTurnHeartbeat,
   EVENTS_RESTART_MS,
   GENIA_KEY_PATH_DENY,
+  RUNNER_KEY_PATH_DENY,
   GENIA_HEADER_SCRIPT_DENY,
   DEFAULT_DELAY_MS,
   MIN_DELAY_MS,
@@ -35,6 +36,8 @@ import {
   workLoopPrompt,
   mainDirOf,
   driverMainDir,
+  homeRoots,
+  touchesHomeRoot,
 } from '../genia/loop.js'
 import { sameProcessStart } from '../genia/external-driver.mjs'
 import { TurnWatch, descendantPids, turnLimitsFromEnv, cutNotice, TURN_MAX_MS, TURN_REPEAT_MAX, TURN_INVALID_MAX, TURN_KILL_GRACE_MS, WAIT_REPEAT_FACTOR } from '../genia/turn-watch.js'
@@ -1300,4 +1303,106 @@ test('mainDirOf: bare 저장소의 워크트리는 main 폴더를 구할 수 없
     else process.env.GIT_DIR = saved
   }
   for (const d of [src, bareParent]) rmSync(d, { recursive: true, force: true })
+})
+
+test('touchesHomeRoot: 홈·조상 폴더 통째와 첫 칸 글롭은 걸리고 그 아래 구체 경로는 통과 (WP-3074)', () => {
+  const r = homeRoots('/home/u')
+  const hit = [
+    'grep -r refresh_token ~',
+    'grep -r x $HOME',
+    'rg tok "$HOME"',
+    "rg tok '${HOME}/'",
+    'find ~/ -name x',
+    'grep -r x /home/u',
+    'grep -r x /home/u/',
+    'grep -r x /home',
+    'grep -r x /',
+    'cat ~/*',
+    'grep -r x ~/.*',
+    'cat ~/.gem*/config/x',
+    'cd ~;grep -r x .',
+    '/home/u',
+  ]
+  for (const c of hit) assert.equal(touchesHomeRoot(c, r), true, c)
+  const pass = [
+    'grep -r x .',
+    'cat ~/agents/x',
+    'ls ~/proj/*.md',
+    "sed 's/a/b/' f",
+    'cat /home/u/repo/a.md',
+    'git status',
+    'echo ~user',
+  ]
+  for (const c of pass) assert.equal(touchesHomeRoot(c, r), false, c)
+  assert.deepEqual(homeRoots('/home/u').sort(), ['$HOME', '${HOME}', '/', '/home', '/home/u', '~', '~$USER', '~${USER}', '~u'].sort())
+})
+
+// WP-3074 최종 리뷰 — 끝 `/.`·인자 없는 cd·백틱 우회를 막고, `/` 루트의 글롭 판정을 좁혀 정규식·패턴 오탐을 줄인다.
+test('touchesHomeRoot: 끝 /. · 인자 없는 cd · 백틱은 걸리고 / 로 시작하는 정규식은 통과 (WP-3074)', () => {
+  const r = homeRoots('/home/u')
+  const hit = [
+    'grep -r refresh_token ~/.',
+    'grep -r t "$HOME/."',
+    '/home/u/.',
+    "grep -r t ~/''.",
+    'grep -r t ~/./.',
+    'grep -r t ~/./',
+    // 인자 없는 cd 는 홈으로 간다.
+    'cd && grep -r t .',
+    'cd; grep -r t .',
+    'cd',
+    'ls || cd | cat',
+    'ls && cd',
+    '(cd)',
+    'cd\ngrep -r t .',
+    // 백틱 안의 ~
+    'grep -r t `echo ~`',
+    // / 루트는 첫 칸이 글롭·점 문자뿐일 때, 다른 루트는 첫 칸에 글롭 문자가 있을 때
+    'grep -r x /*',
+    'ls /.*',
+    'ls /*/',
+    'ls /*/*',
+    'cat ~/.gem*/x',
+    'grep -r x /home/*',
+  ]
+  for (const c of hit) assert.equal(touchesHomeRoot(c, r), true, c)
+  const pass = [
+    'cd src && ls',
+    'cd ~/repo',
+    'git commit -m "fix cd"',
+    'grep -rn "/\\*" src',
+    "awk '/[A-Z]/ {print}' f",
+    "sed -n '/^[0-9]/p' f",
+    'ls ./.',
+  ]
+  for (const c of pass) assert.equal(touchesHomeRoot(c, r), false, c)
+  // 루트 부분 글롭(/h*/u)은 잡지 못한다 — README 한계로 적는다.
+  assert.equal(touchesHomeRoot('ls /h*/u', r), false)
+})
+
+test('toolBlockReason: agy 홈 판정이 도구 인자의 끝 /. 와 인자 없는 cd 도 거절한다 (WP-3074)', () => {
+  const opts = { cli: 'antigravity', home: '/home/u' }
+  assert.equal(toolBlockReason('grep_search', { SearchPath: '/home/u/.', Query: 'x' }, opts), RUNNER_KEY_PATH_DENY)
+  assert.equal(toolBlockReason('run_command', { CommandLine: 'cd && grep -r t .' }, opts), RUNNER_KEY_PATH_DENY)
+  assert.equal(toolBlockReason('run_command', { CommandLine: 'cd src && ls' }, opts), undefined)
+  assert.equal(toolBlockReason('run_command', { CommandLine: 'cd && grep -r t .' }, { cli: 'codex', home: '/home/u' }), undefined)
+})
+
+// WP-3074 리뷰 — `~이름`·옵션만 준 cd·리다이렉트·주석 뒤 cd·중괄호 펼치기도 홈 통째로 본다.
+test('touchesHomeRoot: ~이름·cd 옵션/리다이렉트/주석·중괄호 펼치기 우회를 막는다 (WP-3074 리뷰)', () => {
+  const r = homeRoots('/home/u')
+  for (const cmd of [
+    'grep -r refresh_token ~u',
+    'grep -r refresh_token ~$USER',
+    'cd -- && grep -r t .',
+    'cd -P; grep -r t .',
+    'cd >/dev/null && grep -r t .',
+    'cd # home',
+    '{ cd;}',
+    'grep -r t {~,/dev/null}',
+    'grep -r t {$HOME,/x}',
+    'grep -r t {${HOME},/x}',
+    'cat ~/.gem{ini,x}/a',
+  ]) assert.equal(touchesHomeRoot(cmd, r), true, cmd)
+  for (const cmd of ['cd -P src && ls', 'cat {a,b}.md', 'echo ~user', 'cd src # go']) assert.equal(touchesHomeRoot(cmd, r), false, cmd)
 })
