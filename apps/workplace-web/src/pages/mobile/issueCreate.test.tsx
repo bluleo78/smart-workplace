@@ -282,7 +282,7 @@ describe('모바일 이슈 생성 시트 — AI 에게 맡기기(WP-1315)', () =
     await user.click(within(sheet).getByTestId('create-only'))
     await waitFor(() => expect(sent).toEqual(['PUT recurrence']))
     expect(api.posts).toHaveLength(1)
-    expect(puts).toEqual([{ rrule: 'FREQ=DAILY', time: '09:00', agentUserId: 5 }])
+    expect(puts).toEqual([{ rrule: 'FREQ=DAILY', time: '09:00', agentUserId: 5, skipHolidays: false }])
   })
 
   test('헤더의 「만들고 지금 실행」은 일정 저장 뒤 지금 실행까지 보낸다', async () => {
@@ -363,7 +363,7 @@ describe('모바일 이슈 생성 시트 — AI 에게 맡기기(WP-1315)', () =
 
     await user.click(screen.getByTestId('issue-create-submit'))
     await waitFor(() => expect(sent).toEqual(['PUT recurrence']))
-    expect(puts).toEqual([{ rrule: 'FREQ=MANUAL', time: '09:00', agentUserId: 5 }])
+    expect(puts).toEqual([{ rrule: 'FREQ=MANUAL', time: '09:00', agentUserId: 5, skipHolidays: false }])
   })
 })
 

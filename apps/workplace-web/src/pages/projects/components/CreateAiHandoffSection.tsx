@@ -14,14 +14,16 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/overlay/select';
-import { agentOptionLabel, createHandoffSummary, nextRunText, previewNextRun } from '@/lib/issueRecurrence';
+import { useSkipHolidayPreview } from '@/hooks/queries/useSkipHolidayPreview';
+import { agentOptionLabel, createHandoffSummary, nextRunText } from '@/lib/issueRecurrence';
 import { cn } from '@/lib/utils';
 
 import type { CreateAiHandoff } from '../hooks/useCreateAiHandoff';
 
 export function CreateAiHandoffSection({ ai, disabled = false }: { ai: CreateAiHandoff; disabled?: boolean }) {
   const summary = ai.active ? createHandoffSummary(ai.agent, ai.form) : ai.loading ? '불러오는 중…' : '안 함';
-  const preview = nextRunText(previewNextRun(ai.form)?.toISOString());
+  // 다음 실행 미리보기 — 건너뛰기를 켰으면 공휴일을 뺀 시각(WP-3036).
+  const preview = nextRunText(useSkipHolidayPreview(ai.form).nextRun?.toISOString());
   const noAgent = ai.agents.isSuccess && ai.options.length === 0;
   return (
     <div className="rounded-md border" data-testid="create-ai-handoff">

@@ -24,6 +24,9 @@ import {
   recurrenceLabel,
   recurrencePausedText,
   runNowState,
+  skipHolidaysPayload,
+  skippedDaysNotice,
+  skippedDaysOf,
   taskRunTime,
   validateTaskRecurrence,
 } from './issueRecurrence'
@@ -471,5 +474,42 @@ describe('직접 실행 FREQ=MANUAL (WP-2291)', () => {
   test('다음 실행은 없고 검사는 늘 통과한다', () => {
     expect(previewNextRun(form({ freq: 'MANUAL' }), NOW)).toBeNull()
     expect(validateTaskRecurrence(form({ freq: 'MANUAL', time: 'xx' }))).toBeNull()
+  })
+})
+
+describe('건너뜀 안내(WP-3036)', () => {
+  test('같은 달 연속 날은 「2월 8·9일」, 이름은 「·」로 잇는다', () => {
+    expect(
+      skippedDaysNotice([
+        { date: '2027-02-08', name: '설날' },
+        { date: '2027-02-09', name: '대체공휴일(설날)' },
+      ]),
+    ).toBe('2월 8·9일은 공휴일(설날·대체공휴일)이라 건너뜁니다')
+  })
+
+  test('없으면 null', () => {
+    expect(skippedDaysNotice([])).toBeNull()
+  })
+
+  test('일정이 안 도는 날의 공휴일은 뺀다(월요일 매주 일정의 화요일 공휴일)', () => {
+    const form = { ...DEFAULT_TASK_RECURRENCE_FORM, freq: 'WEEKLY' as const, byDay: ['MO' as const], skipHolidays: true }
+    const days = skippedDaysOf(form, [
+      { date: '2027-02-08', name: '설날' },
+      { date: '2027-02-09', name: '대체공휴일' },
+    ])
+    expect(days.map((d) => d.date)).toEqual(['2027-02-08'])
+  })
+
+  test('건너뛸 날은 다음 실행 미리보기에서 빠진다', () => {
+    const form = { ...DEFAULT_TASK_RECURRENCE_FORM, freq: 'WEEKDAYS' as const, skipHolidays: true }
+    const now = new Date('2027-02-05T10:00:00+09:00')
+    const next = previewNextRun(form, now, new Set(['2027-02-08', '2027-02-09']))
+    expect(next?.toISOString()).toBe('2027-02-10T00:00:00.000Z')
+  })
+
+  test('한 번만·직접 실행은 켜 둔 값이 남아도 false 로 보낸다', () => {
+    expect(skipHolidaysPayload({ ...DEFAULT_TASK_RECURRENCE_FORM, freq: 'ONCE', skipHolidays: true })).toBe(false)
+    expect(skipHolidaysPayload({ ...DEFAULT_TASK_RECURRENCE_FORM, freq: 'MANUAL', skipHolidays: true })).toBe(false)
+    expect(skipHolidaysPayload({ ...DEFAULT_TASK_RECURRENCE_FORM, freq: 'DAILY', skipHolidays: true })).toBe(true)
   })
 })
