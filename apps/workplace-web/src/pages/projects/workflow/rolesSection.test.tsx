@@ -214,6 +214,19 @@ it('「+ 구성원」을 그룹명으로 검색하면 머리말 없이 그 그�
   expect(within(row).getByTestId('assignee-group-2')).toHaveTextContent('검수팀')
 })
 
+// WP-3020 — 후보 목록이 cmdk 기본 영어 이름("Suggestions") 대신 한국어 이름으로 읽힌다. 결과 없음에서도 이름은 같다.
+it('「+ 구성원」 후보 목록은 「구성원 후보」라는 이름으로 읽힌다 — 결과가 없어도', async () => {
+  const { user } = setup()
+  await user.click(await findHead(/개발자/))
+  await user.click(screen.getByRole('button', { name: '+ 구성원' }))
+  expect(screen.getByRole('listbox', { name: '구성원 후보' })).toBeInTheDocument()
+  await user.type(await screen.findByRole('combobox', { name: '구성원 검색' }), '없는사람zzz')
+  // 정말 결과가 없는 상태에서 이름을 본다 — 필터가 걸리기 전 목록을 보고 통과하지 않게
+  const list = screen.getByRole('listbox', { name: '구성원 후보' })
+  expect(await within(list).findByText('결과 없음')).toBeInTheDocument()
+  expect(screen.queryByRole('listbox', { name: 'Suggestions' })).not.toBeInTheDocument()
+})
+
 it('저장 응답 전에는 고르기·빼기가 꺼져 낡은 지정으로 두 번째 저장이 만들어지지 않는다', async () => {
   const { user } = setup({ opts: { putDelay: 300 } })
   await user.click(await findHead(/개발자/))

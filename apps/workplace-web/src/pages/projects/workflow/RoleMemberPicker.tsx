@@ -42,7 +42,8 @@ export function RoleMemberPicker({ projectKey, excludeIds, disabled = false, lab
         {/* 보이는 안내와 같은 값을 cmdk 의 label 로 넘겨 접근 가능한 이름이 된다(WP-2967). */}
         <Command label="구성원 검색">
           <CommandInput placeholder="구성원 검색" value={query} onValueChange={setQuery} />
-          <CommandList>
+          {/* cmdk 는 label 이 없으면 목록 이름을 영어 "Suggestions" 로 달아, 한국어 접근 이름을 준다(WP-3020). */}
+          <CommandList label="구성원 후보">
             <CommandEmpty>결과 없음</CommandEmpty>
             {sections.map((section) => (
               <CommandGroup
