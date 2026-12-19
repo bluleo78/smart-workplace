@@ -8,6 +8,7 @@ import com.workplace.calendar.exception.CompanyHolidayDuplicateException;
 import com.workplace.calendar.exception.CompanyHolidayNotFoundException;
 import com.workplace.calendar.repository.CompanyHolidayRepository;
 import com.workplace.calendar.repository.HolidayRepository;
+import com.workplace.global.util.InvisibleChars;
 import com.workplace.user.dto.UserResponse;
 import com.workplace.user.repository.UserRepository;
 import java.time.LocalDate;
@@ -35,6 +36,9 @@ public class CompanyHolidayService {
   private static final ZoneId KST = ZoneId.of("Asia/Seoul");
   private static final String AUDIT_RESOURCE = "company_holiday";
 
+  /** 휴무일 이름 최대 길이(앞뒤 공백을 뗀 뒤) — 열 길이와 같다. */
+  private static final int NAME_MAX = 50;
+
   private final CompanyHolidayRepository repository;
   private final HolidayRepository publicHolidayRepository;
   private final AuditLogService auditLogService;
@@ -58,7 +62,12 @@ public class CompanyHolidayService {
    */
   @Transactional
   public CompanyHoliday add(long actorId, CompanyHolidayRequest req) {
-    String name = req.name().strip();
+    // 길이·빈칸 검사는 앞뒤 공백을 뗀 이름으로 한다 — 공백(전각 포함)만이거나 50자 넘으면 400.
+    // strip() 이 못 떼는 줄바꿈 없는 공백(U+00A0)·보이지 않는 글자도 함께 뗀다. 길이는 열(VARCHAR)과 같게 코드 포인트로 센다.
+    String name = InvisibleChars.stripEdges(req.name());
+    if (name.isEmpty() || name.codePointCount(0, name.length()) > NAME_MAX) {
+      throw new IllegalArgumentException("이름은 1~" + NAME_MAX + "자로 입력해 주세요");
+    }
     // 월·일 중복 판정이 동시 요청에 엇갈리지 않게 워크스페이스 단위로 줄 세운 뒤 검사한다(트랜잭션 끝에 풀림).
     repository.lockTenantForAdd();
     for (CompanyHoliday existing : repository.findAll()) {

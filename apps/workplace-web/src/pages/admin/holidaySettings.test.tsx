@@ -16,7 +16,7 @@ const BASE = {
 }
 
 /** 화면을 띄운다 — POST 본문은 posts, DELETE 한 id 는 deletes, GET 횟수는 gets.n 에 쌓인다. */
-async function openHolidays(over: Record<string, unknown> = {}, postStatus = 201) {
+async function openHolidays(over: Record<string, unknown> = {}, postStatus = 201, deleteStatus = 204) {
   const posts: unknown[] = []
   const deletes: string[] = []
   const gets = { n: 0 }
@@ -36,7 +36,9 @@ async function openHolidays(over: Record<string, unknown> = {}, postStatus = 201
       }),
       http.delete('/api/v1/admin/holidays/:id', ({ params }) => {
         deletes.push(String(params.id))
-        return new HttpResponse(null, { status: 204 })
+        return deleteStatus === 204
+          ? new HttpResponse(null, { status: 204 })
+          : HttpResponse.json({ message: '휴무일을 찾을 수 없습니다' }, { status: deleteStatus })
       }),
     ],
   })
@@ -117,4 +119,43 @@ test('삭제 단추가 DELETE 를 보낸다', async () => {
   const { user, deletes } = await openHolidays()
   await user.click(screen.getByRole('button', { name: '창립기념일 삭제' }))
   await waitFor(() => expect(deletes).toEqual(['7']))
+})
+
+// 다른 관리자가 먼저 지워 404 가 나도 목록을 다시 읽어 지워진 행이 남지 않게 한다.
+test('삭제가 404 여도 목록을 다시 읽고 실패 토스트는 내지 않는다', async () => {
+  const { user, deletes, gets } = await openHolidays({}, 201, 404)
+  await user.click(screen.getByRole('button', { name: '창립기념일 삭제' }))
+  await waitFor(() => expect(deletes).toEqual(['7']))
+  await waitFor(() => expect(gets.n).toBe(2))
+  expect(screen.queryByText('휴무일을 찾을 수 없습니다')).not.toBeInTheDocument()
+})
+
+// 추가 실패 안내는 입력을 고치면 사라진다(고친 값에 대한 안내가 아니므로).
+test('추가 실패 안내는 입력을 바꾸면 사라진다', async () => {
+  const { user } = await openHolidays({}, 409)
+  await fill(user)
+  await user.click(screen.getByRole('button', { name: '추가' }))
+  expect(await screen.findByRole('alert')).toHaveTextContent('이미 있는 휴무일입니다')
+  await user.type(screen.getByLabelText('이름'), '2')
+  await waitFor(() => expect(screen.queryByRole('alert')).not.toBeInTheDocument())
+})
+
+// 첫 조회 중·실패 때 공휴일 절이 빈 채로 남지 않는다.
+test('공휴일 절도 불러오는 중·실패 상태를 보인다', async () => {
+  // 응답을 붙잡아 두었다가 풀어 「불러오는 중」을 확실히 본 뒤 실패 응답을 보낸다.
+  let release: () => void = () => {}
+  const held = new Promise<void>((r) => (release = r))
+  renderScreen(withAssistant(<HolidaySettingsPage />), {
+    path: '/settings/holidays',
+    auth: { user: { ...testAuthValue.user!, aiAvailable: true } },
+    handlers: [
+      http.get('/api/v1/admin/holidays', async () => {
+        await held
+        return HttpResponse.json({ message: 'boom' }, { status: 500 })
+      }),
+    ],
+  })
+  expect(await screen.findByTestId('public-holiday-loading')).toHaveTextContent('불러오는 중…')
+  release()
+  expect(await screen.findByTestId('public-holiday-error')).toHaveTextContent('공휴일 정보를 불러오지 못했습니다')
 })

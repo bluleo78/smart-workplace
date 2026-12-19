@@ -78,17 +78,18 @@ public class HolidayRepository {
   /**
    * 기간 안 공휴일 요약(WP-3037 — 설정 › 휴무일 화면의 올해 요약).
    *
-   * @param count 기간 안 공휴일 건수
+   * @param count 기간 안 공휴일 날짜 수(같은 날 공휴일이 둘이어도 하루)
    * @param latestRefreshedAt KASI 출처 행의 가장 늦은 입력 시각(없으면 null) — DEFAULT(기본 표) 행은 마이그레이션 시각이라 갱신
    *     시각으로 보이면 안 되므로 뺀다
    */
   public record Summary(int count, OffsetDateTime latestRefreshedAt) {}
 
-  /** 기간 안 공휴일 건수와 공공 API(KASI) 마지막 갱신 시각을 한 번에 구한다. */
+  /** 기간 안 공휴일 날짜 수와 공공 API(KASI) 마지막 갱신 시각을 한 번에 구한다. */
   @Transactional(readOnly = true)
   public Summary summarizeBetween(LocalDate from, LocalDate to) {
     return dsl.select(
-            DSL.count(),
+            // 한 날짜에 공휴일이 둘(같은 날 두 명절)이어도 「올해 공휴일 N일」은 하루로 센다.
+            DSL.countDistinct(PUBLIC_HOLIDAY.HOLIDAY_DATE),
             DSL.max(PUBLIC_HOLIDAY.UPDATED_AT).filterWhere(PUBLIC_HOLIDAY.SOURCE.eq(SOURCE_KASI)))
         .from(PUBLIC_HOLIDAY)
         .where(PUBLIC_HOLIDAY.HOLIDAY_DATE.between(from, to))
