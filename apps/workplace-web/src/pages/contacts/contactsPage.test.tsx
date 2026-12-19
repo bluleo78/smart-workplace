@@ -892,7 +892,9 @@ test('목록 행 — 긴 이름과 보조 줄에 전체 글 title 이 붙는다 
 
 // ── 좁은 폭 상세 헤더 제목(WP-3070) ─────────────────────────────
 // 좁은 폭에서 상단 바 제목(h1)과 본문 상세 카드 제목(h2)이 같은 이름으로 두 번 보이던 결함 —
-// 상세 MobileDetailBar 에 titleVisible={false} 를 넘겨 상단 제목을 화면·보조기술에서 감춘다(본문 h2 만 남는다).
+// 본문 이름 제목(h2)이 화면에 있는 동안에만 상단 바 제목을 감춘다(titleVisible={!hideBarTitle}).
+// 제목이 그려지지 않는 분기(불러오는 중·오류·없음)에서는 상단 바 제목이 이름을 맡고(리뷰 1),
+// 스크롤로 본문 제목이 위로 벗어나면 다시 보인다(리뷰 2) — 아래에 있어 아직 닿지 않은 경우는 화면에 있는 것으로 본다(리뷰 후속 1).
 
 /**
  * 모바일 폭에서의 연락처 화면 — 모바일 상세 헤더의 ✦ 단추(DetailAiButton)가 AI 공급자를 읽으므로
@@ -923,7 +925,7 @@ test('모바일 상세에서 상단 바 제목은 숨고 본문 제목만 남는
   expect(screen.queryByTestId('page-header')).not.toBeInTheDocument()
 
   // 상세를 닫으면(선택 해제) 상세 헤더는 사라지고 목록 헤더 「연락처」 가 다시 보인다 —
-  // titleVisible={false} 는 상세가 열릴 때만 그 헤더에 넘기는 값이라 닫힌 뒤 제목이 없어지지 않는다(WP-3070 리뷰 초점).
+  // 상단 바 제목 표시(titleVisible={!hideBarTitle}) 는 상세가 열릴 때만 그 헤더에 넘기는 값이라 닫힌 뒤 제목이 없어지지 않는다(WP-3070 리뷰 초점).
   await user.click(screen.getByTestId('mobile-back'))
   await waitFor(() => expect(location()).not.toContain('contact='))
   expect(screen.queryByTestId('contact-back')).not.toBeInTheDocument()
@@ -1016,13 +1018,28 @@ class FakeIO {
   unobserve(el: Element) { this.observed.delete(el) }
   disconnect() { this.observed.clear() }
   takeRecords() { return [] }
-  /** el 이 화면에 있음/나감을 보고한다 — 스크롤 판정을 흉내 낸다. */
-  report(el: Element, isIntersecting: boolean) {
-    this.callback([{ target: el, isIntersecting } as IntersectionObserverEntry], this as unknown as IntersectionObserver)
+  /**
+   * el 이 화면에 있음/나감을 보고한다 — 스크롤 판정을 흉내 낸다(jsdom 은 기하를 재지 못한다).
+   * `top` 은 제목 위쪽의 y 좌표(루트 top 은 0 으로 둔다) — 음수면 위로 벗어났고, 양수면 아래에 있어 아직 닿지 않았다.
+   * 기본값 -1 은 「위로 벗어난」 쪽이다 — 0 은 경계값이라 화면에 있는 쪽으로 판정돼 `report(el, false)` 의 직관을 깨게 된다.
+   */
+  report(el: Element, isIntersecting: boolean, top = -1) {
+    this.callback(
+      [
+        {
+          target: el,
+          isIntersecting,
+          boundingClientRect: { top },
+          rootBounds: { top: 0 },
+        } as unknown as IntersectionObserverEntry,
+      ],
+      this as unknown as IntersectionObserver,
+    )
   }
 }
 
 // WP-3070 리뷰 2 — 본문 제목이 화면에 있는 동안만 상단 바 제목을 감추고, 스크롤로 화면 밖에 나가면 다시 보인다(메일 상세 useScrolledPast 와 같은 장치).
+// 리뷰 후속 1 — 「보이지 않음」은 위로 스크롤돼 벗어난 경우뿐: 아래에 있어 아직 닿지 않은 제목은 화면에 있는 것으로 본다.
 test('본문 제목이 화면에서 벗어나면 상단 바 제목이 다시 보인다 (WP-3070 리뷰 2)', async () => {
   FakeIO.instances = []
   vi.stubGlobal('IntersectionObserver', FakeIO)
@@ -1037,12 +1054,36 @@ test('본문 제목이 화면에서 벗어나면 상단 바 제목이 다시 보
   act(() => { io!.report(bodyTitle, true) })
   expect(title).toHaveAttribute('aria-hidden', 'true')
   expect(title.className).toContain('opacity-0')
-  // 스크롤로 본문 제목이 화면 밖으로 나가면 — 상단 바 제목이 다시 이름을 알린다
-  act(() => { io!.report(bodyTitle, false) })
+  // 위로 스크롤돼 화면 위로 벗어나면 — 상단 바 제목이 다시 이름을 알린다(top < 루트 top)
+  act(() => { io!.report(bodyTitle, false, -100) })
   expect(title).not.toHaveAttribute('aria-hidden')
   expect(title.className).not.toContain('opacity-0')
   expect(title).toHaveTextContent(memberDetail().name)
+  // 아래에 있어 아직 닿지 않은 제목은 화면에 있는 것으로 본다 — 상단 제목은 감춰져 있어야 한다(리뷰 후속 1)
+  act(() => { io!.report(bodyTitle, false, 500) })
+  expect(title).toHaveAttribute('aria-hidden', 'true')
+  expect(title.className).toContain('opacity-0')
   // 다시 화면에 들어오면 또 한 번만 보이도록 감춘다
   act(() => { io!.report(bodyTitle, true) })
   expect(title).toHaveAttribute('aria-hidden', 'true')
+})
+
+// WP-3070 리뷰 후속 2 — 폭이 바뀌면 스크롤 조상이 갈릴 수 있다. findScrollRoot 를 h2 가 바뀔 때만 읽으면
+// 낡은 조상으로 판정하므로, isMobile 을 effect 의존성에 넣어 관찰을 새로 건다.
+test('폭이 바뀌면 본문 제목 관찰을 다시 건다 (WP-3070 리뷰 후속 2)', async () => {
+  FakeIO.instances = []
+  vi.stubGlobal('IntersectionObserver', FakeIO)
+  act(() => { viewport.setWidth(390) })
+  renderContactsMobile('/contacts?contact=member:1', [emptyTree(), listHandler([]), memberDetailHandler()])
+  await screen.findByTestId('contact-detail-member')
+  const bodyTitle = screen.getByRole('heading', { level: 2, name: memberDetail().name })
+  const liveBefore = FakeIO.instances.filter((i) => i.observed.has(bodyTitle))
+  expect(liveBefore).toHaveLength(1)
+  // 좁은 폭 → 넓은 폭: useIsMobile 이 바뀌어 관찰 effect 가 다시 돌고, 앞 관찰은 끊긴다 —
+  // 같은 h2 노드를 새 인스턴스가 다시 관찰해야 isMobile dep 만으로 성립한다(h2 재마운트로는 통과할 수 없다).
+  act(() => { viewport.setWidth(DESKTOP_WIDTH) })
+  const liveAfter = FakeIO.instances.filter((i) => i.observed.has(bodyTitle))
+  expect(liveAfter).toHaveLength(1)
+  expect(liveAfter[0]).not.toBe(liveBefore[0])
+  expect(liveBefore[0].observed.size).toBe(0)
 })
