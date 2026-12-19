@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { MAX_WORKLOG_NOTE_LENGTH } from './duration.js';
 import { AGENT_WORK_STATE_INPUTS } from './tool-client.js';
 import { nullAsOmitted } from './tool-definitions.js';
+import { WIKI_EDITS_MAX, wikiEditItem } from './wiki-edit-input.js';
 
 /**
  * 이슈 본문·코멘트 본문 최대 길이(WP-885) — API IssueTextLimits.BODY_MAX·웹 ISSUE_BODY_MAX_LENGTH 와 같은 값.
@@ -128,6 +129,8 @@ export const updateIssueInput = z.object({
   issueKey: z.string().min(1),
   title: z.string().max(200).optional(),
   body: z.string().max(ISSUE_BODY_MAX_LENGTH).optional(),
+  // WP-3059: 본문 부분 고치기 — 노트 update_wiki_page 의 edits 와 같은 항목·상한(긴 본문 전체를 다시 보내지 않게). version 필수, body 와 함께 못 준다(핸들러가 거절).
+  bodyEdits: z.array(wikiEditItem).min(1).max(WIKI_EDITS_MAX).optional(),
   // WP-2113(리뷰 후속): 제목·본문 변경 시 서버가 요구하는 낙관적 동시성 토큰 — get_issue_detail 응답의 version 을
   // 읽은 그 값을 그대로 넘긴다. 쓰기 직전에 새로 읽어 넣으면 언제나 맞아 서버가 막으려는 덮어쓰기를 그대로 두기 때문이다.
   version: z.number().int().min(0).optional(),

@@ -4,7 +4,7 @@ import { buildSharedIssueTools } from './issue-tools.js';
 import { INITIATIVE_EPIC_LIMIT } from './issue-detail.js';
 import type { IssueToolClient } from './tool-client.js';
 import { resultText } from './mcp-content.js';
-import { updateIssueInput } from './schemas.js';
+import { ISSUE_BODY_MAX_LENGTH, updateIssueInput } from './schemas.js';
 
 /** 관계 유형 목록 mock(GET /issue-relation-types) — 기본 유형 일부 + 사용자 정의 유형 + 숨긴 유형. */
 const relationType = (o: Record<string, unknown>) => ({ id: 0, code: null, name: '', directed: true, outwardLabel: '', inwardLabel: null, externalOnly: false, hidden: false, sortOrder: 1000, ...o });
@@ -2287,5 +2287,150 @@ describe('get_issue_detail 크기 옵션 (WP-1494)', () => {
   it('도구 설명이 새 옵션을 알린다', () => {
     const d = buildSharedIssueTools(mockClient()).find((x) => x.name === 'get_issue_detail')!.description;
     for (const k of ['comments:N', 'max 200', 'history:false', 'historyTotal', 'bodyMaxChars', 'bodyTruncated', 'parent, children']) expect(d).toContain(k);
+  });
+});
+
+// WP-3059: update_issue 의 bodyEdits — 긴 본문을 통째로 다시 보내지 않고 찾아 바꾸기·섹션 교체로 고친다.
+describe('update_issue bodyEdits (WP-3059)', () => {
+  /** 상세가 주어진 본문·version 을 돌려주는 mock 과 update_issue 도구. */
+  function setup(body: string | null, version = 5) {
+    const c = mockClient();
+    vi.mocked(c.getIssueDetail).mockResolvedValue({ summary: { version }, body });
+    const t = buildSharedIssueTools(c).find((x) => x.name === 'update_issue')!;
+    return { c, t };
+  }
+  /** 거절이면 오류 문구를 돌려주고, 그때 아무것도 쓰지 않았음을 함께 확인한다. */
+  async function rejected(c: IssueToolClient, run: () => Promise<unknown>): Promise<string> {
+    const err = await run().then(
+      () => undefined,
+      (e: Error) => e,
+    );
+    expect(err).toBeInstanceOf(Error);
+    expect(c.updateIssueContent).not.toHaveBeenCalled();
+    expect(c.addIssueDriveLink).not.toHaveBeenCalled();
+    return (err as Error).message;
+  }
+
+  it('찾아 바꾸기 — 적용한 본문을 version 과 함께 내용 PATCH 한 번으로 보내고 changedLines 를 돌려준다', async () => {
+    const { c, t } = setup('# 제목\n\n- a\n- b\n');
+    const out = JSON.parse(resultText(await t.handler({ issueKey: 'WP-12', version: 5, bodyEdits: [{ oldText: '- a', newText: '- A' }] })));
+    expect(c.updateIssueContent).toHaveBeenCalledTimes(1);
+    expect(c.updateIssueContent).toHaveBeenCalledWith('WP-12', expect.objectContaining({ body: '# 제목\n\n- A\n- b\n', version: 5 }));
+    // bodyEdits 자체는 서버로 보내지 않는다.
+    expect(vi.mocked(c.updateIssueContent).mock.calls[0][1]).not.toHaveProperty('bodyEdits');
+    expect(out.ok).toBe(true);
+    expect(out.changedLines).toBe(1);
+  });
+
+  it('섹션 교체 — 제목 줄부터 하위 제목까지 한 구간을 바꾼다(content 에 제목 줄을 포함, 노트 edits 와 같다)', async () => {
+    const { c, t } = setup('## 완료 기준\n- x\n### 세부\n- y\n## 결정\n- z\n');
+    await t.handler({ issueKey: 'WP-12', version: 5, bodyEdits: [{ section: '## 완료 기준', content: '## 완료 기준\n- 새\n' }] });
+    expect(c.updateIssueContent).toHaveBeenCalledWith('WP-12', expect.objectContaining({ body: '## 완료 기준\n- 새\n## 결정\n- z\n' }));
+  });
+
+  it('앞 edit 이 만든 글을 뒤 edit 이 찾는다(차례 적용)', async () => {
+    const { c, t } = setup('a-x');
+    await t.handler({ issueKey: 'WP-12', version: 5, bodyEdits: [{ oldText: 'a', newText: 'b' }, { oldText: 'b-x', newText: 'c' }] });
+    expect(c.updateIssueContent).toHaveBeenCalledWith('WP-12', expect.objectContaining({ body: 'c' }));
+  });
+
+  it('body 와 함께 주면 상세도 읽지 않고 거절한다', async () => {
+    const { c, t } = setup('a');
+    const msg = await rejected(c, () => t.handler({ issueKey: 'WP-12', version: 5, body: '전체', bodyEdits: [{ oldText: 'a', newText: 'b' }] }));
+    expect(msg).toBe('body(전체 교체)는 bodyEdits(부분 고치기)와 함께 줄 수 없습니다 — 하나만 쓰세요.');
+    expect(c.getIssueDetail).not.toHaveBeenCalled();
+  });
+
+  it('version 이 없으면 상세도 읽지 않고 거절한다', async () => {
+    const { c, t } = setup('a');
+    const msg = await rejected(c, () => t.handler({ issueKey: 'WP-12', bodyEdits: [{ oldText: 'a', newText: 'b' }] }));
+    expect(msg).toBe('bodyEdits 에는 get_issue_detail 의 version 이 필요합니다.');
+    expect(c.getIssueDetail).not.toHaveBeenCalled();
+  });
+
+  it('상세의 version 이 다르면 저장하지 않고 두 version 을 알린다', async () => {
+    const { c, t } = setup('a', 6);
+    const msg = await rejected(c, () => t.handler({ issueKey: 'WP-12', version: 5, bodyEdits: [{ oldText: 'a', newText: 'b' }] }));
+    expect(msg).toBe('본문이 그사이 바뀌었습니다(읽은 version 5, 지금 6) — get_issue_detail 로 다시 읽으세요. 저장하지 않았습니다.');
+  });
+
+  it('oldText 가 0곳이면 bodyEdits[i] 와 get_issue_detail 안내로 거절한다', async () => {
+    const { c, t } = setup('a');
+    const msg = await rejected(c, () => t.handler({ issueKey: 'WP-12', version: 5, bodyEdits: [{ oldText: 'a', newText: 'b' }, { oldText: 'zzz', newText: 'y' }] }));
+    expect(msg).toContain('bodyEdits[1]');
+    expect(msg).toContain('get_issue_detail 로 다시 읽고 맞춰 보세요');
+  });
+
+  it('oldText 가 2곳이면 거절한다', async () => {
+    const { c, t } = setup('a a');
+    const msg = await rejected(c, () => t.handler({ issueKey: 'WP-12', version: 5, bodyEdits: [{ oldText: 'a', newText: 'b' }] }));
+    expect(msg).toContain('bodyEdits[0]');
+    expect(msg).toContain('2번 나옵니다');
+  });
+
+  it('없는 제목이면 get_issue_detail 로 본문을 다시 읽으라고 거절한다', async () => {
+    const { c, t } = setup('## 있는 제목\n- x\n');
+    const msg = await rejected(c, () => t.handler({ issueKey: 'WP-12', version: 5, bodyEdits: [{ section: '## 없는 제목', content: 'z' }] }));
+    expect(msg).toContain('bodyEdits[0]');
+    expect(msg).toContain('get_issue_detail 로 본문을 다시 읽고 제목 줄을 그대로 옮기세요');
+  });
+
+  it('적용한 본문이 상한을 넘으면 거절한다', async () => {
+    const { c, t } = setup('a');
+    const msg = await rejected(c, () => t.handler({ issueKey: 'WP-12', version: 5, bodyEdits: [{ oldText: 'a', newText: 'b'.repeat(ISSUE_BODY_MAX_LENGTH + 1) }] }));
+    expect(msg).toBe(`bodyEdits 를 적용한 본문이 ${ISSUE_BODY_MAX_LENGTH}자를 넘습니다 — 저장하지 않았습니다.`);
+  });
+
+  it('거절은 driveFileId 와 함께여도 드라이브 링크를 쓰기 전에 던진다', async () => {
+    const { c, t } = setup('a');
+    await rejected(c, () => t.handler({ issueKey: 'WP-12', version: 5, driveFileId: 77, bodyEdits: [{ oldText: 'zzz', newText: 'y' }] }));
+  });
+
+  it('한 항목에 oldText 와 section 을 함께 주면 입력 검사가 노트와 같은 문구로 거절한다', () => {
+    const r = updateIssueInput.safeParse({ issueKey: 'WP-12', version: 1, bodyEdits: [{ oldText: 'a', newText: 'b', section: '## s', content: 'c' }] });
+    expect(r.success).toBe(false);
+    expect(JSON.stringify(r.error?.issues)).toContain('한 edit 은 {oldText,newText} 또는 {section,content} 중 하나만 채웁니다.');
+  });
+
+  it('CRLF 본문에는 LF 로 보낸 여러 줄 oldText 도 맞고 줄끝을 살린다', async () => {
+    const { c, t } = setup('a\r\nb\r\n');
+    await t.handler({ issueKey: 'WP-12', version: 5, bodyEdits: [{ oldText: 'a\nb', newText: 'c\nd' }] });
+    expect(c.updateIssueContent).toHaveBeenCalledWith('WP-12', expect.objectContaining({ body: 'c\r\nd\r\n' }));
+  });
+
+  it('본문이 null 이면 빈 본문으로 보고 섹션은 제목 없음 오류가 된다', async () => {
+    const { c, t } = setup(null);
+    const msg = await rejected(c, () => t.handler({ issueKey: 'WP-12', version: 5, bodyEdits: [{ section: '## 결정', content: 'x' }] }));
+    expect(msg).toContain("제목 '## 결정' 을 찾지 못했습니다");
+  });
+
+  it('status 와 함께 주면 내용 PATCH 한 번에 body·상태가 함께 가고 content 결과가 ok 다', async () => {
+    const { c, t } = setup('a');
+    const out = JSON.parse(resultText(await t.handler({ issueKey: 'WP-12', version: 5, status: 'DONE', bodyEdits: [{ oldText: 'a', newText: 'b' }] })));
+    expect(c.updateIssueContent).toHaveBeenCalledTimes(1);
+    expect(c.updateIssueContent).toHaveBeenCalledWith('WP-12', expect.objectContaining({ body: 'b', version: 5, status: 'DONE' }));
+    expect(out.results.content).toBe('ok');
+  });
+
+  it('newText 가 같은 글이면 changedLines 0 이고 PATCH 는 보낸다', async () => {
+    const { c, t } = setup('a\nb\n');
+    const out = JSON.parse(resultText(await t.handler({ issueKey: 'WP-12', version: 5, bodyEdits: [{ oldText: 'a', newText: 'a' }] })));
+    expect(out.changedLines).toBe(0);
+    expect(c.updateIssueContent).toHaveBeenCalledTimes(1);
+  });
+
+  it('내용 PATCH 가 실패하면 changedLines 없이 content 실패를 알린다', async () => {
+    const { c, t } = setup('a');
+    vi.mocked(c.updateIssueContent).mockRejectedValue(Object.assign(new Error('conflict'), { response: { status: 409, data: { message: '최신 내용을 다시 확인해 주세요' } } }));
+    const out = JSON.parse(resultText(await t.handler({ issueKey: 'WP-12', version: 5, bodyEdits: [{ oldText: 'a', newText: 'b' }] })));
+    expect(out.ok).toBe(false);
+    expect(out).not.toHaveProperty('changedLines');
+    expect(out.results.content).toMatch(/^failed/);
+  });
+
+  it('bodyEdits 를 주지 않으면 changedLines 가 없다', async () => {
+    const { t } = setup('a');
+    const out = JSON.parse(resultText(await t.handler({ issueKey: 'WP-12', title: 'x', version: 5 })));
+    expect(out).not.toHaveProperty('changedLines');
   });
 });
