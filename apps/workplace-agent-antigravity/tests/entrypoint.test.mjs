@@ -41,6 +41,39 @@ const MODELS_REPORTED = {
     { id: 'gemini-4-neon-low', label: 'gemini-4-neon-low', efforts: [] },
   ],
 };
+/** agy usage --json 가짜 출력 — 이슈 WP-3039 의 실제 응답 예(Gemini 계열 두 창 + 쓰지 않은 Claude·GPT 계열 두 창은 reset_time 없음). */
+const USAGE_JSON = JSON.stringify({
+  status: 'SUCCESS',
+  command: {
+    name: 'usage',
+    data: {
+      groups: [
+        {
+          name: 'Gemini Models',
+          description: 'Models within this group: Gemini Neon',
+          buckets: [
+            { id: 'gemini-weekly', window: 'weekly', remaining_fraction: 0.959, reset_time: '2026-12-19T23:51:13Z' },
+            { id: 'gemini-5h', window: '5h', remaining_fraction: 1, reset_time: '2026-12-19T06:14:08Z' },
+          ],
+        },
+        {
+          name: 'Claude and GPT models',
+          description: 'Models within this group: Claude Opus 5.5',
+          buckets: [
+            { id: '3p-weekly', window: 'weekly', remaining_fraction: 1 },
+            { id: '3p-5h', window: '5h', remaining_fraction: 1 },
+          ],
+        },
+      ],
+    },
+  },
+});
+/** USAGE_JSON 을 agy_usage_json 이 바꾼 값 — Claude·GPT 계열은 reset_time 이 없어 secondaryResetsAt 이 없다. */
+const USAGE_REPORTED = {
+  fiveHour: { usedPercent: 0, resetsAt: '2026-12-19T06:14:08Z', secondaryUsedPercent: 0 },
+  weekly: { usedPercent: 4.1, resetsAt: '2026-12-19T23:51:13Z', secondaryUsedPercent: 0 },
+};
+
 /** 토큰 파일 이름(agy 가 읽는 자리 — 홈 아래, AI 폴더로 이어진다). */
 const TOKEN_REL = ['.gemini', 'antigravity-cli', 'antigravity-oauth-token-unified'];
 
@@ -48,7 +81,7 @@ const TOKEN_REL = ['.gemini', 'antigravity-cli', 'antigravity-oauth-token-unifie
  * 테스트 하나의 격리 환경 — 홈·/run/genia·/work·가짜 명령·굳힌 플러그인 폴더·격리 tmux.
  * 굳힌 플러그인 폴더는 이미지가 COPY 하는 폴더들을 저장소의 진짜 것으로 링크하고, scripts 는 파일마다 링크하되 gw-models·gw-boot 만 가짜로 둔다.
  */
-function fixture(t, { env: extra = {}, gwModels = true } = {}) {
+function fixture(t, { env: extra = {}, gwModels = true, gwUsage = true } = {}) {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'gw-agy-')));
   const d = (...p) => join(root, ...p);
   for (const p of ['home', 'run', 'work', 'bin', 'out', 'tmp', 'plugin/scripts']) mkdirSync(d(p), { recursive: true });
@@ -58,6 +91,7 @@ function fixture(t, { env: extra = {}, gwModels = true } = {}) {
   writeFileSync(d('run', 'repo-tokens', 'github', 'github.com'), 'ghp_secrettoken\n');
   writeFileSync(d('tmp', 'system.pem'), 'SYSTEM-ROOTS\n');
   writeFileSync(d('out', 'models.txt'), MODELS_TXT);
+  writeFileSync(d('out', 'usage.json'), USAGE_JSON);
 
   exe(d('bin', 'gh'), `#!/bin/sh
 printf 'args %s\\n' "$*" >> "$FAKE_OUT/gh.log"
@@ -73,6 +107,13 @@ exit 0
   // 그 밖(구동기가 부른다 — 칸 폴더 이름별로 받은 env·인자를 남기고 기다린다. AI 키는 값 대신 있음만 적는다).
   exe(d('bin', 'agy'), `#!/bin/sh
 case "$1" in
+  usage)
+    # usage --json — usage-fail 이면 stderr 에 비밀 비슷한 줄을 내고 3, usage-hang 이면 멈춤, usage.json 이 출력(없으면 로그인 안 됨 문구만)
+    n=$(cat "$FAKE_OUT/usage-count" 2>/dev/null || echo 0); echo $((n + 1)) > "$FAKE_OUT/usage-count"
+    if [ -f "$FAKE_OUT/usage-fail" ]; then echo "stderr-should-not-leak" >&2; exit 3; fi
+    [ -f "$FAKE_OUT/usage-hang" ] && exec sleep 3574
+    if [ -f "$FAKE_OUT/usage.json" ]; then cat "$FAKE_OUT/usage.json"; exit 0; fi
+    echo "Error: Please sign in" >&2; exit 1 ;;
   --version) [ -n "\${FAKE_AGY_BROKEN:-}" ] && exit 1; [ -f "$FAKE_OUT/version-hang" ] && exec sleep 3573; echo "1.5.32"; exit 0 ;;
   login)
     [ "$2" = "--status" ] || exit 2
@@ -121,7 +162,7 @@ exec ${realCurl} "$@"
   // ../hooks/lib.js·../skills 를 찾는다.
   for (const p of ['antigravity', 'genia', 'hooks', 'skills', '.claude-plugin', 'package.json']) symlinkSync(join(pluginRoot, p), d('plugin', p));
   for (const f of readdirSync(pluginScripts)) {
-    if (f === 'gw-models' || f === 'gw-boot') continue;
+    if (f === 'gw-models' || f === 'gw-boot' || f === 'gw-usage') continue;
     symlinkSync(join(pluginScripts, f), d('plugin', 'scripts', f));
   }
   if (gwModels) {
@@ -129,6 +170,14 @@ exec ${realCurl} "$@"
 if [ -f "$FAKE_OUT/gw-models-fail" ]; then echo "gw-models: 모델 목록 보고 실패(HTTP 503) — 보고하지 않고 계속합니다" >&2; exit 0; fi
 n=$(ls "$FAKE_OUT" | grep -c '^gw-models-[0-9]')
 { printf 'as=%s\\n' "$GENIA_WORKS_AS"; cat; } > "$FAKE_OUT/gw-models-$((n + 1))"
+exit 0
+`);
+  }
+  if (gwUsage) {
+    exe(d('plugin', 'scripts', 'gw-usage'), `#!/bin/sh
+if [ -f "$FAKE_OUT/gw-usage-fail" ]; then echo "gw-usage: 사용량 보고 실패(HTTP 503) — 보고하지 않고 계속합니다" >&2; exit 0; fi
+n=$(ls "$FAKE_OUT" | grep -c '^gw-usage-[0-9]')
+{ printf 'as=%s\\n' "$GENIA_WORKS_AS"; cat; } > "$FAKE_OUT/gw-usage-$((n + 1))"
 exit 0
 `);
   }
@@ -181,8 +230,13 @@ exit 0
       .filter((n) => /^gw-models-\d+$/.test(n))
       .sort()
       .map((n) => readFileSync(d('out', n), 'utf8'));
+  const usageReports = () =>
+    readdirSync(d('out'))
+      .filter((n) => /^gw-usage-\d+$/.test(n))
+      .sort()
+      .map((n) => readFileSync(d('out', n), 'utf8'));
   const count = (name) => (existsSync(d('out', name)) ? Number(readFileSync(d('out', name), 'utf8').trim()) : 0);
-  return { root, d, env, tmux, reports, modelsCalls: () => count('models-count'), statusCalls: () => count('status-count'), read: (...p) => readFileSync(d(...p), 'utf8') };
+  return { root, d, env, tmux, reports, usageReports, modelsCalls: () => count('models-count'), usageCalls: () => count('usage-count'), statusCalls: () => count('status-count'), read: (...p) => readFileSync(d(...p), 'utf8') };
 }
 
 /** lib.sh + lib-antigravity.sh 를 읽고 함수(셸 한 줄)를 부른다. */
@@ -721,6 +775,179 @@ test('옛 플러그인(gw-models 없음)이면 모델 목록 보고는 한 번�
   assert.equal((r.stderr.match(/이 플러그인 버전에는 gw-models 가 없습니다/g) ?? []).length, 1);
   assert.equal(f.reports().length, 0);
   assert.equal(f.modelsCalls(), 0); // 알릴 곳이 없으면 agy models 를 띄우지 않는다
+});
+
+// ---------------------------------------------------------------- 사용량 보고(report_usage)
+
+/** agy_usage_json 을 원문 문자열로 불러 { status, out } 을 낸다. */
+function usageJson(f, raw) {
+  writeFileSync(f.d('out', 'raw.json'), raw);
+  const r = callLib(f.env, `agy_usage_json "${f.d('out', 'raw.json')}"; echo "RC=$?"`);
+  const m = r.stdout.match(/^([\s\S]*?)RC=(\d+)\n?$/);
+  return { rc: Number(m[2]), out: m[1].trim(), stderr: r.stderr };
+}
+
+test('agy_usage_json 은 Gemini 계열을 창 값으로, Claude·GPT 계열을 secondary 로 바꾼다', (t) => {
+  const f = fixture(t);
+  const ok = usageJson(f, USAGE_JSON);
+  assert.equal(ok.rc, 0, ok.stderr);
+  assert.equal(ok.out.split('\n').length, 1); // 한 줄 JSON
+  assert.deepEqual(JSON.parse(ok.out), USAGE_REPORTED);
+
+  // Claude·GPT 계열에 reset_time 과 0 이 아닌 사용률이 있으면 secondaryResetsAt 도 싣는다(1 - 0.8 → 20, 반올림 소수 둘째 자리)
+  const raw = JSON.parse(USAGE_JSON);
+  raw.command.data.groups[1].buckets[0] = { id: '3p-weekly', window: 'weekly', remaining_fraction: 0.8333, reset_time: '2026-12-20T00:00:00Z' };
+  const sec = usageJson(f, JSON.stringify(raw));
+  assert.equal(sec.rc, 0, sec.stderr);
+  assert.deepEqual(JSON.parse(sec.out).weekly, {
+    usedPercent: 4.1,
+    resetsAt: '2026-12-19T23:51:13Z',
+    secondaryUsedPercent: 16.67,
+    secondaryResetsAt: '2026-12-20T00:00:00Z',
+  });
+});
+
+test('agy_usage_json 은 reset_time 이 없으면 resetsAt 을 싣지 않고, 창 하나만 있어도 그 창만 낸다', (t) => {
+  const f = fixture(t);
+  const raw = JSON.parse(USAGE_JSON);
+  delete raw.command.data.groups[0].buckets[0].reset_time; // weekly
+  raw.command.data.groups[0].buckets.pop(); // 5h 버킷 없음
+  raw.command.data.groups.pop(); // Claude·GPT 계열 없음
+  const r = usageJson(f, JSON.stringify(raw));
+  assert.equal(r.rc, 0, r.stderr);
+  assert.deepEqual(JSON.parse(r.out), { weekly: { usedPercent: 4.1 } });
+  assert.doesNotMatch(r.out, /resetsAt|secondary|fiveHour/);
+});
+
+test('agy_usage_json 은 깨진 JSON·빈 출력·status 실패·Gemini 계열 없음·쓸 수 있는 창 없음을 1 로 낸다', (t) => {
+  const f = fixture(t);
+  const withGemini = (mutate) => {
+    const raw = JSON.parse(USAGE_JSON);
+    mutate(raw);
+    return JSON.stringify(raw);
+  };
+  const bad = {
+    broken: '{"status":"SUCC',
+    empty: '',
+    text: 'Error: Please sign in',
+    status: withGemini((r) => (r.status = 'ERROR')),
+    noGemini: withGemini((r) => r.command.data.groups.shift()),
+    noGroups: withGemini((r) => delete r.command.data.groups),
+    // 범위 밖(음수·1 초과)·숫자가 아닌 remaining_fraction 은 그 버킷을 버리고, 남은 창이 없으면 실패
+    outOfRange: withGemini((r) => r.command.data.groups[0].buckets.forEach((b, i) => (b.remaining_fraction = i === 0 ? 1.5 : -0.1))),
+    notNumber: withGemini((r) => r.command.data.groups[0].buckets.forEach((b) => (b.remaining_fraction = '0.5'))),
+    otherWindows: withGemini((r) => r.command.data.groups[0].buckets.forEach((b) => (b.window = '1d'))),
+  };
+  for (const [name, raw] of Object.entries(bad)) {
+    const r = usageJson(f, raw);
+    assert.equal(r.rc, 1, name);
+    assert.equal(r.out, '', name);
+  }
+  // 한 버킷만 범위 밖이면 그것만 버리고 나머지 창은 낸다
+  const one = usageJson(f, withGemini((r) => (r.command.data.groups[0].buckets[0].remaining_fraction = 2)));
+  assert.equal(one.rc, 0);
+  assert.deepEqual(Object.keys(JSON.parse(one.out)), ['fiveHour']);
+});
+
+test('agy usage 출력을 gw-usage 표준 입력으로 보낸다', (t) => {
+  const f = fixture(t);
+  const r = callLib(f.env, `${BOOT} && report_usage && echo "WAIT=$((AGY_USAGE_NEXT - SECONDS))"`);
+  assert.equal(r.status, 0, r.stderr);
+  const reports = f.usageReports();
+  assert.equal(reports.length, 1, r.stderr);
+  const { as, body } = parseReport(reports[0]);
+  assert.equal(as, 'kodi');
+  assert.deepEqual(body, USAGE_REPORTED);
+  assert.match(r.stderr, /Antigravity 사용량을 알렸습니다/);
+  assert.match(r.stdout, /WAIT=(59\d|600)/); // 간격 기본값 600 초
+  // 임시 파일을 남기지 않는다
+  assert.deepEqual(readdirSync(f.d('work', 'tmp')).filter((n) => n.startsWith('agy-usage.')), []);
+  // 간격이 지나기 전까지 다시 묻지 않는다 — 지나면 다시 묻는다
+  assert.equal(callLib(f.env, `${BOOT} && report_usage && report_usage && report_usage`).status, 0);
+  assert.equal(f.usageCalls(), 2);
+  assert.equal(callLib({ ...f.env, AGY_USAGE_INTERVAL: '0' }, `${BOOT} && report_usage && report_usage`).status, 0);
+  assert.equal(f.usageCalls(), 4);
+  assertNoSecrets(r.stdout + r.stderr);
+});
+
+test('agy usage 가 실패하거나 형식이 다르면 경고만 하고 gw-usage 를 부르지 않으며 10분 뒤 다시 한다', (t) => {
+  const f = fixture(t);
+  writeFileSync(f.d('out', 'usage-fail'), '');
+  const r = callLib(f.env, `${BOOT} && report_usage && echo "WAIT=$((AGY_USAGE_NEXT - SECONDS))" && report_usage && report_usage`);
+  assert.equal(r.status, 0, r.stderr);
+  assert.equal(f.usageCalls(), 1); // 10분이 지나기 전엔 다시 묻지 않는다
+  assert.equal(f.usageReports().length, 0);
+  assert.match(r.stdout, /WAIT=(59\d|600)/);
+  assert.match(r.stderr, /Antigravity 사용량을 읽지 못했습니다\(agy 종료 코드 3 — /);
+  assert.doesNotMatch(r.stderr, /stderr-should-not-leak/);
+  assert.deepEqual(readdirSync(f.d('work', 'tmp')).filter((n) => n.startsWith('agy-usage.')), []);
+
+  // 종료 0 이어도 Gemini 계열이 없으면(파서 실패) 보고하지 않는다
+  const g = fixture(t);
+  writeFileSync(g.d('out', 'usage.json'), '{"status":"SUCCESS","command":{"data":{"groups":[]}}}');
+  const gr = callLib(g.env, `${BOOT} && report_usage`);
+  assert.equal(gr.status, 0, gr.stderr);
+  assert.equal(g.usageReports().length, 0);
+  assert.match(gr.stderr, /Antigravity 사용량의 형식이 다르거나 비었습니다/);
+
+  // gw-usage 가 stderr 한 줄로 실패를 알리면 그 줄을 로그에 옮기고 성공으로 치지 않는다
+  const h2 = fixture(t);
+  writeFileSync(h2.d('out', 'gw-usage-fail'), '');
+  const hr = callLib({ ...h2.env, AGY_USAGE_RETRY: '0' }, `${BOOT} && report_usage && report_usage`);
+  assert.equal(hr.status, 0, hr.stderr);
+  assert.equal(h2.usageCalls(), 2);
+  assert.match(hr.stderr, /경고: gw-usage: 사용량 보고 실패\(HTTP 503\)/);
+  assert.doesNotMatch(hr.stderr, /알렸습니다/);
+});
+
+test('agy usage 가 답하지 않으면 제한 시간으로 끊고 경고한다', (t) => {
+  const f = fixture(t);
+  writeFileSync(f.d('out', 'usage-hang'), '');
+  const r = callLib({ ...f.env, AGY_USAGE_TIMEOUT: '1' }, `${BOOT} && report_usage && echo "WAIT=$((AGY_USAGE_NEXT - SECONDS))"`);
+  assert.equal(r.status, 0, r.stderr);
+  assert.match(r.stderr, /Antigravity 사용량을 읽지 못했습니다\(agy 종료 코드 1\d\d — 128 이상은 1 초 제한으로 끊은 것\)/);
+  assert.match(r.stdout, /WAIT=(59\d|600)/);
+  assert.equal(f.usageReports().length, 0);
+  assert.deepEqual(readdirSync(f.d('work', 'tmp')).filter((n) => n.startsWith('agy-usage.')), []);
+});
+
+test('칸의 agy 가 도는 동안은 agy usage 를 띄우지 않고 10분 뒤로 미룬다', (t) => {
+  const f = fixture(t);
+  const r = callLib(
+    f.env,
+    [
+      BOOT,
+      '( cd "$FAKE_OUT" && exec "$(dirname "$FAKE_OUT")/bin/agy" --output-format stream-json --dangerously-skip-permissions -p x ) & pane=$!',
+      'i=0; while ! agy_panes_busy && [ $i -lt 50 ]; do sleep 0.1; i=$((i + 1)); done',
+      'report_usage; echo "WAIT=$((AGY_USAGE_NEXT - SECONDS))"',
+      'kill $pane 2>/dev/null; wait $pane 2>/dev/null',
+    ].join('\n'),
+  );
+  assert.equal(r.status, 0, r.stderr);
+  assert.match(r.stdout, /WAIT=(59\d|600)/);
+  assert.match(r.stderr, /칸의 agy 가 도는 중이라 사용량 묻기를 600 초 미룹니다/);
+  assert.equal(f.usageCalls(), 0);
+  assert.equal(f.usageReports().length, 0);
+});
+
+test('옛 플러그인(gw-usage 없음)이면 사용량 보고는 한 번만 경고하고 agy usage 를 띄우지 않는다', (t) => {
+  const f = fixture(t, { gwUsage: false });
+  const r = callLib({ ...f.env, AGY_USAGE_INTERVAL: '0' }, `${BOOT} && report_usage && report_usage`);
+  assert.equal(r.status, 0, r.stderr);
+  assert.equal((r.stderr.match(/이 플러그인 버전에는 gw-usage 가 없습니다/g) ?? []).length, 1);
+  assert.equal(f.usageReports().length, 0);
+  assert.equal(f.usageCalls(), 0);
+});
+
+test('before_supervise 는 띄울 수 있을 때 모델 목록 다음에 사용량을 보고한다', (t) => {
+  const f = fixture(t);
+  writeFileSync(f.d('run', 'login-info'), LOGIN);
+  const r = callLib({ ...f.env, GENIA_LOGIN_VERSION: '11' }, `${BOOT} && seed_login && SUPERVISE_TICKS=1 && before_supervise`);
+  assert.equal(r.status, 0, r.stderr);
+  assert.equal(f.reports().length, 1);
+  assert.equal(f.usageReports().length, 1);
+  assert.ok(r.stderr.indexOf('모델 목록을 알렸습니다') < r.stderr.indexOf('사용량을 알렸습니다'));
+  assertNoSecrets(r.stdout + r.stderr);
 });
 
 // ---------------------------------------------------------------- 이미지·카탈로그(Dockerfile 정적 확인)

@@ -98,6 +98,19 @@ public class AgentAccountUsage extends TableImpl<AgentAccountUsageRecord> {
      */
     public final TableField<AgentAccountUsageRecord, OffsetDateTime> OBSERVED_AT = createField(DSL.name("observed_at"), SQLDataType.TIMESTAMPWITHTIMEZONE(6).nullable(false), this, "");
 
+    /**
+     * The column
+     * <code>public.agent_account_usage.secondary_used_percent</code>.
+     * Claude·GPT 계열 사용률(0~100). Antigravity 계정만 채운다. 판정에 쓰지 않는다.
+     */
+    public final TableField<AgentAccountUsageRecord, BigDecimal> SECONDARY_USED_PERCENT = createField(DSL.name("secondary_used_percent"), SQLDataType.NUMERIC(5, 2), this, "Claude·GPT 계열 사용률(0~100). Antigravity 계정만 채운다. 판정에 쓰지 않는다.");
+
+    /**
+     * The column <code>public.agent_account_usage.secondary_resets_at</code>.
+     * Claude·GPT 계열 창 초기화 시각(모르면 null).
+     */
+    public final TableField<AgentAccountUsageRecord, OffsetDateTime> SECONDARY_RESETS_AT = createField(DSL.name("secondary_resets_at"), SQLDataType.TIMESTAMPWITHTIMEZONE(6), this, "Claude·GPT 계열 창 초기화 시각(모르면 null).");
+
     private AgentAccountUsage(Name alias, Table<AgentAccountUsageRecord> aliased) {
         this(alias, aliased, (Field<?>[]) null, null);
     }

@@ -365,6 +365,36 @@ class AgentAccountUsageCollectorTest extends IntegrationTestBase {
     assertThat(usage.findChecks(List.of(genia, opencode))).isEmpty();
   }
 
+  /** WP-3042: Gemini 는 서버 조회 대상이 아니다(Pod 가 보고) — 조회기 호출도 확인 행도 없다. */
+  @Test
+  void collectTenant_skipsGeminiAccounts() {
+    long gemini = account("gemini", "gemini-secret", "ACTIVE");
+
+    collector.collectTenant(1L);
+    assertThat(collector.collectAccount(1L, gemini)).isFalse();
+
+    assertThat(calls).noneMatch(c -> c.startsWith("gemini:"));
+    assertThat(usage.findChecks(List.of(gemini))).isEmpty();
+  }
+
+  /** WP-3042: Pod 보고 저장은 버전이 맞을 때만 — 맞으면 저장·성공 기록, 다르면 저장 없이 false. */
+  @Test
+  void saveReported_savesOnlyForCurrentVersion() {
+    long id = account("gemini", "gemini-secret", "ACTIVE");
+    long version = accounts.findActive(id).orElseThrow().secretVersion();
+
+    assertThat(collector.saveReported(1L, id, version + 1, reading("50.00"))).isFalse();
+    assertThat(usage.findSnapshots(List.of(id))).isEmpty();
+
+    assertThat(collector.saveReported(1L, id, version, reading("50.00"))).isTrue();
+    assertThat(usage.findSnapshots(List.of(id)).get(id).get(0).usedPercent())
+        .isEqualByComparingTo("50.00");
+    assertThat(usage.findChecks(List.of(id)).get(id).succeededAt()).isNotNull();
+
+    accounts.revoke(id);
+    assertThat(collector.saveReported(1L, id, version, reading("60.00"))).isFalse();
+  }
+
   @Test
   void networkFailure_retriedOnceInSameRound() {
     long id = account("anthropic", "tok-retry", "ACTIVE");

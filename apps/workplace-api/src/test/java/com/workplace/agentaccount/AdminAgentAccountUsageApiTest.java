@@ -184,6 +184,47 @@ class AdminAgentAccountUsageApiTest extends IntegrationTestBase {
   }
 
   @Test
+  void listAccounts_windowCarriesSecondary() throws Exception {
+    long claude =
+        accountService
+            .register(admin, new AgentAccountRequest("anthropic", TOKEN, null, "구독", null, null))
+            .id();
+    long chatgpt =
+        accountService
+            .register(
+                admin,
+                new AgentAccountRequest("chatgpt", null, null, null, chatgptAuthJson(), null))
+            .id();
+    Instant base = Instant.now().truncatedTo(ChronoUnit.SECONDS);
+    Instant reset = base.plus(5, ChronoUnit.HOURS);
+    usage.saveSuccess(claude, List.of(snap(UsageWindow.FIVE_HOUR, "40.00", reset, base)), false);
+    // 두 번째 계정은 Claude·GPT 계열 값이 함께 실린 스냅샷(Antigravity 형태)
+    usage.saveSuccess(
+        chatgpt,
+        List.of(
+            new UsageSnapshot(
+                UsageWindow.FIVE_HOUR,
+                new BigDecimal("78.00"),
+                reset,
+                null,
+                base,
+                new BigDecimal("12.50"),
+                reset.plusSeconds(60))),
+        false);
+
+    String body = listBody();
+
+    JsonNode w = item(body, chatgpt).get("usage").get("fiveHour");
+    assertThat(w.get("secondaryUsedPercent").decimalValue())
+        .isEqualByComparingTo(new BigDecimal("12.5"));
+    assertThat(Instant.parse(w.get("secondaryResetsAt").asString()))
+        .isEqualTo(reset.plusSeconds(60));
+    JsonNode c = item(body, claude).get("usage").get("fiveHour");
+    assertThat(c.get("secondaryUsedPercent").isNull()).isTrue();
+    assertThat(c.get("secondaryResetsAt").isNull()).isTrue();
+  }
+
+  @Test
   void replacingSecretClearsUsage() throws Exception {
     long claude =
         accountService

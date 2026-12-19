@@ -48,6 +48,44 @@ class AgentAccountUsageRepositoryTest extends IntegrationTestBase {
     return new UsageSnapshot(w, new BigDecimal(pct), at.plusSeconds(3600), "allowed", at);
   }
 
+  /** Claude·GPT 계열 값까지 실은 7인자 스냅샷. */
+  private UsageSnapshot snapWithSecondary(UsageWindow w, String pct, String secPct, Instant at) {
+    return new UsageSnapshot(
+        w,
+        new BigDecimal(pct),
+        at.plusSeconds(3600),
+        null,
+        at,
+        new BigDecimal(secPct),
+        at.plusSeconds(7200));
+  }
+
+  @Test
+  void saveSuccess_storesSecondaryColumns() {
+    Instant t0 = Instant.parse("2026-11-09T00:00:00Z");
+    usage.saveSuccess(
+        account, List.of(snapWithSecondary(UsageWindow.FIVE_HOUR, "78.00", "12.50", t0)), false);
+
+    UsageSnapshot s = usage.findSnapshots(List.of(account)).get(account).get(0);
+    assertThat(s.usedPercent()).isEqualByComparingTo("78.00");
+    assertThat(s.secondaryUsedPercent()).isEqualByComparingTo("12.50");
+    assertThat(s.secondaryResetsAt()).isEqualTo(t0.plusSeconds(7200));
+  }
+
+  @Test
+  void saveSuccess_withoutSecondary_clearsPreviousSecondary() {
+    Instant t0 = Instant.parse("2026-11-09T00:00:00Z");
+    usage.saveSuccess(
+        account, List.of(snapWithSecondary(UsageWindow.FIVE_HOUR, "78.00", "12.50", t0)), false);
+    // 같은 창을 secondary 없는 값으로 다시 저장 — 전에 Gemini 였다가 바뀐 계정에 옛 값이 남으면 안 된다
+    usage.saveSuccess(account, List.of(snap(UsageWindow.FIVE_HOUR, "30.00", t0)), false);
+
+    UsageSnapshot s = usage.findSnapshots(List.of(account)).get(account).get(0);
+    assertThat(s.usedPercent()).isEqualByComparingTo("30.00");
+    assertThat(s.secondaryUsedPercent()).isNull();
+    assertThat(s.secondaryResetsAt()).isNull();
+  }
+
   @Test
   void tryClaim_firstWins_secondFalse() {
     assertThat(usage.tryClaim(1L, account, Duration.ofMinutes(10), Duration.ofMinutes(2))).isTrue();

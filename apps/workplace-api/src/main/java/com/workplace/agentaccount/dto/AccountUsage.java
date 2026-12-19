@@ -32,6 +32,13 @@ public record AccountUsage(
    * @param usedPercent 사용률(0~100, 소수 둘째 자리)
    * @param resetsAt 창이 초기화되는 시각
    * @param observedAt 이 값을 읽은 시각
+   * @param secondaryUsedPercent Claude·GPT 계열 사용률(Antigravity 계정만, 없으면 null)
+   * @param secondaryResetsAt Claude·GPT 계열 창 초기화 시각(모르면 null)
    */
-  public record Window(BigDecimal usedPercent, Instant resetsAt, Instant observedAt) {}
+  public record Window(
+      BigDecimal usedPercent,
+      Instant resetsAt,
+      Instant observedAt,
+      BigDecimal secondaryUsedPercent,
+      Instant secondaryResetsAt) {}
 }

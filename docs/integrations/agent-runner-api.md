@@ -326,6 +326,22 @@ runner 가 아니라 **Pod 안의 AI** 가 자기 AI 키(`Authorization: Bearer 
 - 조회: 관리자 화면의 「모델」 칸이 쓰는 `GET /api/v1/admin/agents/{userId}/models` 가 로그인 계정이면 저장된 보고를 `{provider, models:[{id,label,efforts}]}` 로 돌려준다(`efforts` 는 다른 계정과 같게 대문자 `LOW`…). **보고 당시의 연결 행이 지금의 활성 행과 같을 때만** 쓰고, 보고가 없거나 연결을 다른 계정으로 바꿨으면(새 행) 빈 목록이다 — Pod 가 다시 부팅·보고하면 채워진다. 화면은 빈 목록이면 템플릿 기본 선택지를 보이고 「기본 모델 목록을 보여 줍니다. AI를 켜면 이 계정이 실제로 쓸 수 있는 목록으로 바뀝니다.」로 안내하며, 보고가 있으면 기본 선택지 대신 보고 목록을 보인다(WP-3013).
 - 본문 검증 실패는 400, AI 키(`ak_`)가 아닌 인증(사람 로그인·개인 토큰 등)으로 부르면 403(`AGENT_ONLY`).
 
+## 사용량 보고 — `PUT /api/v1/agent-runtime/me/usage` (Antigravity Pod 안의 AI 가 부름, WP-3042)
+
+Gemini 로그인(`gemini`)으로 묶인 AI 가 `agy usage --json` 에서 뽑은 **5시간·주간 창 사용률**을 알린다. 서버가 저장된 로그인으로 직접 조회하면 Pod 안 프로그램의 로그인이 풀릴 수 있어 Pod 가 자기 AI 키(`Authorization: Bearer ak_…`)로 올린다. 여러 워크스페이스에 속한 AI 는 `X-On-Behalf-Of-Tenant` 를 함께 보낸다.
+
+```json
+{ "loginVersion": 42,
+  "fiveHour": { "usedPercent": 78, "resetsAt": "2026-12-19T08:00:00Z", "secondaryUsedPercent": 12.5, "secondaryResetsAt": "2026-12-19T09:00:00Z" },
+  "weekly":   { "usedPercent": 4.1 } }
+```
+
+- `loginVersion`: 필수. Pod 가 받은 로그인 정보의 `version`(= 묶인 계정의 `secret_version`, env `GENIA_LOGIN_VERSION`). **지금 묶인 계정의 버전과 같을 때만 저장한다.**
+- `fiveHour`·`weekly`: 창별 값, **둘 중 하나는 있어야 한다**(둘 다 없으면 400). `usedPercent` 필수(0~100, 밖이면 400) — Gemini 계열 사용률로 `(1 − remaining_fraction) × 100`. 서버가 소수 둘째 자리로 반올림(HALF_UP)해 저장한다. `resetsAt` 은 초기화 시각(ISO-8601, `reset_time` 이 없으면 생략 — 화면에 초기화 문구가 없다). `secondaryUsedPercent`(0~100)·`secondaryResetsAt` 은 Claude·GPT 계열 값(선택)으로 **표시에만 쓰고** 상태·한도 알림 판정에는 쓰지 않는다.
+- 저장하면 계정 목록의 사용량(상태·막대)이 Claude·ChatGPT 와 같이 보이고, Gemini 계열이 100% 이상으로 새로 한도에 닿으면 활성 관리자에게 한도 알림이 나간다. 보고 전의 Gemini 계정은 「모름」이다.
+- 응답은 늘 `204`(본문 없음). **저장 없이 204 로 무시하는 때**: 묶인 계정이 없을 때, 묶인 계정이 Gemini 가 아닐 때(Claude 구독 등), `loginVersion` 이 계정의 현재 버전과 다를 때(계정을 바꾸는 중의 옛 Pod), 워크스페이스가 정해지지 않은 호출.
+- 본문 검증 실패는 400, AI 키(`ak_`)가 아닌 인증으로 부르면 403(`AGENT_ONLY`). 키·본문은 로그에 남지 않는다.
+
 ## 로그인 받기·올리기 — `GET`·`PUT /api/v1/agent-runtime/me/login` (Pod 안의 AI 가 부름)
 
 ChatGPT 로그인(`chatgpt`)의 갱신 토큰은 1회용이라, 한 계정을 쓰는 Pod 들이 각자 갱신하면 로그인이 풀린다. 그래서 묶인 계정은 **서버가 만료 전에 갱신**하고(`server_refresh_ready` 인 계정만 — 사람이 넣었거나 교체한 계정, Pod 가 더 새 로그인을 올린 계정), Pod 는 자기 AI 키(`Authorization: Bearer ak_…`)로 이 API 를 5분마다 불러 갱신된 `auth.json` 을 받아 간다(WP-1450). 서버가 갱신하면 `loginRevision` 만 올라 runner 는 Pod 를 다시 만들지 않고 Secret 의 `login-info` 만 새로 받는다 — 하지만 `login-info` 는 subPath 로 마운트돼 Secret 이 바뀌어도 떠 있는 Pod 안 파일은 그대로라 Pod 가 이 API 로 직접 받는다(Secret 갱신은 다음에 다시 만들어지는 Pod 를 위한 것). 영구 갱신 실패(갱신 토큰 무효)면 계정은 `RELOGIN_REQUIRED` 가 되고 `server_refresh_ready` 도 내려가 사람이 원문을 교체하거나 Pod 가 더 새 로그인을 올릴 때까지 서버는 갱신을 시도하지 않는다. 만료 전 토큰은 마지막 갱신 뒤 `min-interval`(기본 12시간)이 지나야 다시 갱신한다. 여러 워크스페이스에 속한 AI 는 `X-On-Behalf-Of-Tenant: <GENIA_WORKS_TENANT>` 를 함께 보낸다.

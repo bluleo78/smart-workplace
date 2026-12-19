@@ -2138,7 +2138,7 @@ test('gw-plugin-version: Claude 가 받은 마켓플레이스 주소에서 최�
 
 test('gw-plugin-version: 마켓플레이스 기록이 없으면 API 주소의 호스트에서 읽고, 설치된 것이 같거나 더 높으면 ok, 닿지 못하면 ? unknown', async () => {
   const installed = installedVersion();
-  for (const [latest, verdict] of [[installed, 'ok'], ['0.0.9', 'ok'], ['0.1.100', 'update']]) {
+  for (const [latest, verdict] of [[installed, 'ok'], ['0.0.9', 'ok'], ['0.1.101', 'update']]) {
     const srv = await fakeProjectServer({ body: marketplace(latest) });
     try {
       const r = await runAsync('gw-plugin-version', [], { GENIA_WORKS_API_URL: srv.url });
@@ -3185,6 +3185,69 @@ test('gw-models: generation 은 있는지만 본다(서버에 보내지 않는�
     assert.equal(srv.reqs.length, 1);
   } finally {
     srv.close();
+  }
+});
+
+// ---------------------------------------------------------------- gw-usage — Gemini 사용량 보고 (WP-3042)
+
+const USAGE_BODY = '{"fiveHour":{"usedPercent":12.5,"resetsAt":"2026-12-19T09:00:00Z"},"weekly":{"usedPercent":40}}';
+
+test('gw-usage: GENIA_AGENT_GENERATION 이 없으면 서버에 보내지 않고 조용히 끝난다', async () => {
+  run('gw-keys', ['add', 'ai-dev'], { input: 'ak_FAKE_DEV\n' });
+  const srv = await fakeStatusServer({ status: 204, body: '' });
+  try {
+    const r = await runAsyncWithInput('gw-usage', [], USAGE_BODY, { GENIA_WORKS_AS: 'ai-dev', GENIA_WORKS_API_URL: srv.url });
+    assert.deepEqual([r.status, r.stdout, r.stderr], [0, '', '']);
+    assert.equal(srv.reqs.length, 0);
+  } finally {
+    srv.close();
+  }
+});
+
+test('gw-usage: 정상이면 표준 입력 본문에 loginVersion 을 덧붙여 PUT 한다 — 키는 내지 않는다', async () => {
+  run('gw-keys', ['add', 'ai-dev'], { input: 'ak_FAKE_DEV\n' });
+  const srv = await fakeStatusServer({ status: 204, body: '' });
+  const env = { GENIA_WORKS_AS: 'ai-dev', GENIA_WORKS_API_URL: srv.url, GENIA_AGENT_GENERATION: '7', GENIA_LOGIN_VERSION: '42', GENIA_WORKS_TENANT: '3' };
+  try {
+    const r = await runAsyncWithInput('gw-usage', [], USAGE_BODY + '\n', env);
+    assert.deepEqual([r.status, r.stdout, r.stderr], [0, '', '']);
+    const [q] = srv.reqs;
+    assert.equal(q.method, 'PUT');
+    assert.equal(q.url, '/api/v1/agent-runtime/me/usage');
+    assert.equal(q.headers.authorization, 'Bearer ak_FAKE_DEV');
+    assert.equal(q.headers['x-on-behalf-of-tenant'], '3');
+    assert.deepEqual(JSON.parse(q.body), { ...JSON.parse(USAGE_BODY), loginVersion: 42 });
+    assert.doesNotMatch(r.stdout + r.stderr, /ak_FAKE_DEV/);
+  } finally {
+    srv.close();
+  }
+});
+
+test('gw-usage: 서버가 실패하면 경고 한 줄만 내고 종료 0 — 입력이 비었거나 객체가 아니면 보내지 않는다', async () => {
+  run('gw-keys', ['add', 'ai-dev'], { input: 'ak_FAKE_DEV\n' });
+  const env = { GENIA_WORKS_AS: 'ai-dev', GENIA_AGENT_GENERATION: '7', GENIA_LOGIN_VERSION: '42' };
+  const fail = await fakeStatusServer({ status: 500, body: '{}' });
+  try {
+    const r = await runAsyncWithInput('gw-usage', [], USAGE_BODY, { ...env, GENIA_WORKS_API_URL: fail.url });
+    assert.equal(r.status, 0);
+    assert.equal(r.stdout, '');
+    assert.match(r.stderr, /^gw-usage: 사용량 보고 실패\(HTTP 500\)/);
+    assert.equal(r.stderr.trim().split('\n').length, 1);
+    assert.doesNotMatch(r.stderr, /ak_FAKE_DEV/);
+  } finally {
+    fail.close();
+  }
+  for (const bad of ['', 'not json', '["x"]', '{}{}']) {
+    const srv = await fakeStatusServer({ status: 204, body: '' });
+    try {
+      const r = await runAsyncWithInput('gw-usage', [], bad, { ...env, GENIA_WORKS_API_URL: srv.url });
+      assert.equal(r.status, 0);
+      assert.match(r.stderr, /^gw-usage: /);
+      assert.equal(r.stderr.trim().split('\n').length, 1);
+      assert.equal(srv.reqs.length, 0);
+    } finally {
+      srv.close();
+    }
   }
 });
 

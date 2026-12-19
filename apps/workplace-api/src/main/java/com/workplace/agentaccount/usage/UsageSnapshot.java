@@ -11,10 +11,25 @@ import java.time.Instant;
  * @param resetsAt 창이 리셋되는 시각(모르면 null)
  * @param limitStatus provider 가 알린 창별 상태 문구(없으면 null)
  * @param observedAt 이 값을 관측한 시각
+ * @param secondaryUsedPercent Claude·GPT 계열 사용률(Antigravity 계정만, 없으면 null) — 표시용이며 판정에 쓰지 않는다
+ * @param secondaryResetsAt Claude·GPT 계열 창이 리셋되는 시각(모르면 null)
  */
 public record UsageSnapshot(
     UsageWindow window,
     BigDecimal usedPercent,
     Instant resetsAt,
     String limitStatus,
-    Instant observedAt) {}
+    Instant observedAt,
+    BigDecimal secondaryUsedPercent,
+    Instant secondaryResetsAt) {
+
+  /** Claude·GPT 계열 값이 없는 스냅샷(Claude·ChatGPT 조회기 등 기존 경로). */
+  public UsageSnapshot(
+      UsageWindow window,
+      BigDecimal usedPercent,
+      Instant resetsAt,
+      String limitStatus,
+      Instant observedAt) {
+    this(window, usedPercent, resetsAt, limitStatus, observedAt, null, null);
+  }
+}

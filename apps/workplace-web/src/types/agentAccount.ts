@@ -25,6 +25,9 @@ export interface UsageWindow {
   usedPercent: number;
   resetsAt: string | null;
   observedAt: string | null;
+  /** Gemini 계정의 Claude·GPT 계열 사용률(WP-3042) — 판정·막대에는 쓰지 않고 title 로만 보인다. 없으면 null·생략. */
+  secondaryUsedPercent?: number | null;
+  secondaryResetsAt?: string | null;
 }
 
 /** 계정 사용량 블록 — 창 값은 마지막 성공 값이라 조회가 실패해도 남아 있을 수 있다. */

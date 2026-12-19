@@ -3,7 +3,7 @@
 # lib.sh 그대로, 여기에는 Antigravity(agy) 만의 일을 둔다:
 #   - 플러그인 고르기(use_plugin) — 빌드 때 굳힌 genia-works(antigravity 구동기 포함)만 쓴다.
 #   - 환경·전역 지시·로그인 시딩(antigravity_env·write_antigravity_agents_md·seed_login),
-#     모델 목록 보고(report_models·agy_models_json), 감독 회차 훅(before_supervise·can_launch·pane_blocked_reason — tick 은 lib.sh).
+#     모델 목록 보고(report_models·agy_models_json), 사용량 보고(report_usage·agy_usage_json — Gemini 5시간·주간 사용량, WP-3042), 감독 회차 훅(before_supervise·can_launch·pane_blocked_reason — tick 은 lib.sh).
 # Antigravity CLI(agy)는 이미지에 고정 버전으로 넣는다(Dockerfile) — Gen:iA Code 처럼 Pod 가 받지 않는다.
 # Codex 이미지와 달리 로그인 동기화(sync_login)·추론 강도 맞추기는 없다 — Gemini 구독의 refresh token 은 재사용할 수 있어 서버로 되올릴 필요가 없고,
 # 추론 강도는 모델 이름에 붙어 있다고 보아(예: …-high) 따로 넘기지 않는다. 칸의 agy 가 도는 동안 agy 를 더 띄우지 않는 검사(agy_panes_busy)는 Codex 와 같다
@@ -16,6 +16,9 @@ AGY_BIN=${AGY_BIN:-agy}                                          # 로그인 상
 AGY_MODELS_INTERVAL=${AGY_MODELS_INTERVAL:-21600}                # 모델 목록 보고 간격(초) — 6시간
 AGY_MODELS_RETRY=${AGY_MODELS_RETRY:-600}                        # 보고에 실패했을 때 다시 해 볼 때까지(초) — 회차(60초)마다 경고하지 않게
 AGY_MODELS_TIMEOUT=${AGY_MODELS_TIMEOUT:-60}                     # agy models 를 기다리는 최대 초 — 넘으면 끊는다(감독이 멈추지 않게)
+AGY_USAGE_INTERVAL=${AGY_USAGE_INTERVAL:-600}                    # 사용량 보고 간격(초) — 10분
+AGY_USAGE_RETRY=${AGY_USAGE_RETRY:-600}                          # 사용량 보고에 실패했거나 칸이 도는 중일 때 다시 해 볼 때까지(초)
+AGY_USAGE_TIMEOUT=${AGY_USAGE_TIMEOUT:-60}                       # agy usage 를 기다리는 최대 초 — 넘으면 끊는다(감독이 멈추지 않게)
 AGY_STATUS_TIMEOUT=${AGY_STATUS_TIMEOUT:-30}                     # agy login --status 를 기다리는 최대 초 — 넘으면 로그인 안 됨으로 본다
 AGY_VERSION_TIMEOUT=${AGY_VERSION_TIMEOUT:-20}                   # 부팅 때 agy --version 을 기다리는 최대 초 — 넘으면 답이 없는 것으로 보고 부팅을 잇는다
 # using-superpowers 스킬 파일 — 이미지가 superpowers 를 ~/.agents/skills 아래에 둔다(전역 지시가 이 경로를 가리킨다).
@@ -170,10 +173,13 @@ pane_blocked_reason() {
   return 1
 }
 
-# 감독 회차마다 칸 살피기 전(lib.sh tick 의 훅) — 띄울 수 있으면 때가 된 모델 목록 보고(report_models). 첫 회차에는 칸이 아직 없고,
+# 감독 회차마다 칸 살피기 전(lib.sh tick 의 훅) — 띄울 수 있으면 때가 된 모델 목록 보고(report_models)와 사용량 보고(report_usage). 첫 회차에는 칸이 아직 없고,
 # start_projects(저장소 받기)가 길어도 화면의 모델 선택지가 일찍 채워진다. 늘 0.
 before_supervise() {
-  if can_launch; then report_models; fi
+  if can_launch; then
+    report_models
+    report_usage
+  fi
   return 0
 }
 
@@ -261,6 +267,95 @@ report_models() {
     AGY_MODELS_NEXT=$((SECONDS + AGY_MODELS_INTERVAL))
   else
     AGY_MODELS_NEXT=$((SECONDS + AGY_MODELS_RETRY))
+  fi
+  return 0
+}
+
+# agy usage --json 출력 → gw-usage 본문 한 줄 {"fiveHour":{"usedPercent","resetsAt"?,"secondaryUsedPercent"?,"secondaryResetsAt"?},"weekly":{…}} — agy_usage_json <원문 파일>.
+# 규칙(WP-3042):
+#   - .status 가 "SUCCESS" 가 아니면 실패. command.data.groups 에 name 이 "Gemini Models" 인 계열이 없어도 실패.
+#   - 창 매핑은 "5h" → fiveHour, "weekly" → weekly. remaining_fraction 이 0~1 숫자가 아닌 버킷은 무시한다(범위 밖 값을 서버에 보내지 않게).
+#   - usedPercent = (1 - remaining_fraction) × 100 을 소수 둘째 자리로 반올림. resetsAt 은 reset_time 이 문자열일 때만 싣는다(안 쓴 창에는 없다).
+#   - secondary* 는 name 에 "Claude" 가 든 계열(Claude and GPT models)의 같은 창 값 — 화면의 title 로만 쓰이고 판정에는 안 쓰인다.
+#   - Gemini 계열 창이 하나도 안 나오면 실패 — 빈 값을 보내 마지막 값을 흐리지 않게. 깨진 JSON·빈 출력도 실패(1).
+# shellcheck disable=SC2016 # jq 프로그램이라 셸이 풀지 않게 작은따옴표로 둔다.
+AGY_USAGE_JQ='def valid_bucket($w): select(.window == $w and (.remaining_fraction | type) == "number" and .remaining_fraction >= 0 and .remaining_fraction <= 1);
+  def first_bucket($groups; $w): [ $groups[] | (.buckets // [])[] | valid_bucket($w) ] | first;
+  def pct: (((1 - .remaining_fraction) * 10000) | round) / 100;
+  def reset($key): if (.reset_time | type) == "string" then { ($key): .reset_time } else {} end;
+  if .status != "SUCCESS" then error("status") else . end
+  | [ .command.data.groups[]? ] as $groups
+  | [ $groups[] | select(.name == "Gemini Models") ] as $gemini
+  | [ $groups[] | select((.name | type) == "string" and (.name | contains("Claude"))) ] as $claude
+  | def window($w):
+      first_bucket($gemini; $w) as $g
+      | first_bucket($claude; $w) as $c
+      | if $g == null then null
+        else { usedPercent: ($g | pct) } + ($g | reset("resetsAt"))
+          + (if $c == null then {} else { secondaryUsedPercent: ($c | pct) } + ($c | reset("secondaryResetsAt")) end)
+        end;
+    { fiveHour: window("5h"), weekly: window("weekly") }
+  | with_entries(select(.value != null))
+  | if length > 0 then . else error("empty") end'
+agy_usage_json() {
+  jq -ce "$AGY_USAGE_JQ" < "$1" 2>/dev/null || return 1 # 파싱 실패(2)·error(5)·출력 없음(4) 모두 1 로 맞춘다
+}
+
+# 사용량을 한 번 받아 Works 에 알린다 — 실패면 사유를 경고 한 줄로 남기고 0 이 아닌 값. agy_models_report_once 와 같은 모양이다.
+#   agy usage --json 은 AGY_USAGE_TIMEOUT 초 안에 끝나야 한다(bg_wait_timeout). stderr 는 버린다(무엇이 섞일지 모른다) — 실패는 종료 코드와 모양만.
+#   받은 원문·본문은 $GENIA_WORK/tmp 의 600 파일로만 다루고 끝나면 지운다. 본문에는 창별 값만 있다(토큰·로그인 정보 없음).
+#   옛 플러그인(gw-usage 없음)이면 알릴 곳이 없어 agy 를 띄우지 않고 한 번만 경고한 뒤 성공으로 친다.
+#   gw-usage 는 늘 0 으로 끝나고 실패 사유를 stderr 한 줄로만 낸다(비밀 없음) — 그 줄이 있으면 로그에 옮기고 실패로 친다(10분 뒤 다시 하게).
+agy_usage_report_once() {
+  local gw="$GW_SCRIPTS/gw-usage" raw body err rc
+  if [ ! -x "$gw" ]; then
+    if [ -z "${AGY_USAGE_WARNED:-}" ]; then
+      log "경고: 이 플러그인 버전에는 gw-usage 가 없습니다 — Antigravity 사용량을 Works 에 알리지 못합니다"
+      AGY_USAGE_WARNED=1
+    fi
+    return 0
+  fi
+  raw=$(umask 077 && mktemp "$GENIA_WORK/tmp/agy-usage.XXXXXX") || {
+    log "경고: 사용량을 받을 임시 파일을 $GENIA_WORK/tmp 에 만들지 못했습니다 — $AGY_USAGE_RETRY 초 뒤 다시 합니다"
+    return 1
+  }
+  body="$raw.body"
+  err="$raw.err"
+  rc=0
+  bg_wait_timeout "$AGY_USAGE_TIMEOUT" "$AGY_BIN" usage --json > "$raw" 2>/dev/null </dev/null || rc=$?
+  if [ "$rc" != 0 ]; then
+    log "경고: Antigravity 사용량을 읽지 못했습니다(agy 종료 코드 $rc — 128 이상은 $AGY_USAGE_TIMEOUT 초 제한으로 끊은 것) — $AGY_USAGE_RETRY 초 뒤 다시 합니다"
+  elif ! (umask 077 && agy_usage_json "$raw" > "$body"); then
+    rc=1
+    log "경고: Antigravity 사용량의 형식이 다르거나 비었습니다(로그인이 안 됐거나 Gemini 계열이 없을 수 있습니다) — $AGY_USAGE_RETRY 초 뒤 다시 합니다"
+  else
+    # 신원은 이 AI — 엔트리포인트 셸에는 GENIA_WORKS_AS 가 없어 여기서 넘긴다(키는 gw-usage 가 키 저장소에서 읽는다). stdout 은 버린다.
+    (umask 077 && GENIA_WORKS_AS="$GENIA_AGENT_NAME" "$gw" < "$body" >/dev/null 2> "$err")
+    if [ -s "$err" ]; then
+      rc=1
+      log "경고: $(head -n 1 "$err") — $AGY_USAGE_RETRY 초 뒤 다시 합니다"
+    else
+      log "Antigravity 사용량을 알렸습니다"
+    fi
+  fi
+  rm -f "$raw" "$body" "$err"
+  return "$rc"
+}
+
+# 사용량 보고 — 묶인 Gemini 구독의 5시간·주간 사용량을 Works 에 알린다(agy_usage_report_once). 관리자 AI 계정 표의 막대·상태가 이 값으로 채워진다.
+# 언제: 띄울 수 있는 첫 감독 회차, 그 뒤 AGY_USAGE_INTERVAL(10분)마다. 실패하면 AGY_USAGE_RETRY 뒤.
+# 칸의 agy 가 도는 동안은 묻지 않고 AGY_USAGE_RETRY 뒤 다시 본다 — agy usage 가 토큰 파일을 고쳐 쓰는지 이 환경에서 확인할 수 없어
+#   모델 목록 보고와 같이 안전한 쪽(칸이 쉬는 틈에만)으로 한다. 구동기는 work-loop 한 번을 부르는 동안만 agy 를 띄우므로 쉬는 틈이 생긴다.
+AGY_USAGE_NEXT=0
+report_usage() {
+  [ "$SECONDS" -ge "$AGY_USAGE_NEXT" ] || return 0
+  if agy_panes_busy; then
+    log "칸의 agy 가 도는 중이라 사용량 묻기를 $AGY_USAGE_RETRY 초 미룹니다(토큰 파일 갱신이 겹치지 않게)"
+    AGY_USAGE_NEXT=$((SECONDS + AGY_USAGE_RETRY))
+  elif agy_usage_report_once; then
+    AGY_USAGE_NEXT=$((SECONDS + AGY_USAGE_INTERVAL))
+  else
+    AGY_USAGE_NEXT=$((SECONDS + AGY_USAGE_RETRY))
   fi
   return 0
 }

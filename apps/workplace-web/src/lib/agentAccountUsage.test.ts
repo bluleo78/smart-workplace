@@ -14,6 +14,7 @@ import {
   isUnlimitedAccount,
   isWindowReset,
   lastUsedText,
+  secondaryUsageTitle,
   usageBarTone,
   usageBarWidth,
   WINDOW_RESET_HINT,
@@ -180,7 +181,8 @@ describe('한도 없음·사용량 확인·마지막 사용 문구', () => {
   test('opencode·genia 또는 UNLIMITED 는 한도 없는 줄', () => {
     expect(isUnlimitedAccount({ provider: 'opencode', usage: null })).toBe(true);
     expect(isUnlimitedAccount({ provider: 'genia', usage: null })).toBe(true);
-    expect(isUnlimitedAccount({ provider: 'gemini', usage: null })).toBe(true);
+    // Gemini 는 사용량을 보고받으므로 한도 없음이 아니다(WP-3042)
+    expect(isUnlimitedAccount({ provider: 'gemini', usage: null })).toBe(false);
     expect(isUnlimitedAccount({ provider: 'anthropic', usage: usage({ status: 'UNLIMITED' }) })).toBe(true);
     expect(isUnlimitedAccount({ provider: 'chatgpt', usage: usage({ status: 'OK' }) })).toBe(false);
   });
@@ -205,5 +207,20 @@ describe('한도 없음·사용량 확인·마지막 사용 문구', () => {
     const later = new Date('2026-11-09T01:10:00Z');
     expect(checkedText({ provider: 'anthropic', usage: usage({ checkedAt: '2026-11-09T00:58:00Z' }) }, later)).toBe('12분 전');
     expect(lastUsedText(usage({ lastUsedAt: '2026-11-09T00:57:00Z' }), later)).toBe('마지막 사용 13분 전');
+  });
+});
+
+describe('Gemini 계정(WP-3042)', () => {
+  test('보고 전이면 「확인 전」·「—」·사용량 확인 없음', () => {
+    const gemini = { provider: 'gemini' as const, status: 'ACTIVE' as const, usage: null };
+    expect(accountStatusPill(gemini)).toMatchObject({ label: '확인 전', type: 'unknown' });
+    expect(emptyWindowText(gemini)).toBe(EMPTY_GLYPH);
+    expect(checkedText(gemini)).toBeNull();
+  });
+
+  test('secondaryUsageTitle — 내림 정수, 없으면 undefined', () => {
+    expect(secondaryUsageTitle({ secondaryUsedPercent: 12.9 })).toBe('Claude·GPT 계열 12%');
+    expect(secondaryUsageTitle({ secondaryUsedPercent: null })).toBeUndefined();
+    expect(secondaryUsageTitle({})).toBeUndefined();
   });
 });

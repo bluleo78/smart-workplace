@@ -203,16 +203,7 @@ public class AgentAccountUsageCollector {
     }
     String status = current.get().status();
     if (outcome.succeeded()) {
-      // 이전 판정은 저장 전 값으로 해야 하므로 알림 준비는 저장 앞에서, 이벤트 발행은 저장 뒤에 한다 — 알림 준비 실패가 사용량 저장을 되돌리지 않게.
-      Optional<AiLimitWaitNoticeEvent> notice =
-          prepareLimitNotice(tenantId, current.get(), outcome.reading());
-      usage.saveSuccess(probed.id(), outcome.reading().windows(), outcome.reading().limitReached());
-      notice.ifPresent(this::publishQuietly);
-      // 조회 성공은 저장된 키가 지금 통한다는 증거다 — 「확인 필요」뿐 아니라 「다시 로그인 필요」(일시 장애 중 401 로 넘어갔을 수 있다)도 「정상」으로
-      // 되돌린다. 안 그러면 상태 계산에서 RELOGIN_REQUIRED 가 이겨 이후 조회가 계속 성공해도 빨간 표시가 남는다.
-      if (STATUS_NEEDS_CHECK.equals(status) || STATUS_RELOGIN_REQUIRED.equals(status)) {
-        accounts.updateStatus(probed.id(), STATUS_ACTIVE);
-      }
+      applySuccess(tenantId, current.get(), outcome.reading(), false);
     } else {
       usage.saveFailure(probed.id(), outcome.errorCode(), outcome.errorMessage());
       if (STATUS_NEEDS_CHECK.equals(status) && UNAUTHORIZED_CODES.contains(outcome.errorCode())) {
@@ -220,6 +211,50 @@ public class AgentAccountUsageCollector {
       }
     }
     return true;
+  }
+
+  /**
+   * 성공한 결과를 저장하고 한도 전환 알림을 내며 계정 상태를 되돌린다(트랜잭션 안, 계정 행을 이미 잠가 확인한 뒤). 서버 조회({@link #save})와 Pod
+   * 보고({@link #saveReported})가 같이 쓴다.
+   */
+  private void applySuccess(
+      long tenantId, AgentAccountRow account, UsageReading reading, boolean replaceWindows) {
+    // 이전 판정은 저장 전 값으로 해야 하므로 알림 준비는 저장 앞에서, 이벤트 발행은 저장 뒤에 한다 — 알림 준비 실패가 사용량 저장을 되돌리지 않게.
+    Optional<AiLimitWaitNoticeEvent> notice = prepareLimitNotice(tenantId, account, reading);
+    usage.saveSuccess(account.id(), reading.windows(), reading.limitReached(), replaceWindows);
+    notice.ifPresent(this::publishQuietly);
+    // 조회 성공은 저장된 키가 지금 통한다는 증거다 — 「확인 필요」뿐 아니라 「다시 로그인 필요」(일시 장애 중 401 로 넘어갔을 수 있다)도 「정상」으로
+    // 되돌린다. 안 그러면 상태 계산에서 RELOGIN_REQUIRED 가 이겨 이후 조회가 계속 성공해도 빨간 표시가 남는다.
+    String status = account.status();
+    if (STATUS_NEEDS_CHECK.equals(status) || STATUS_RELOGIN_REQUIRED.equals(status)) {
+      accounts.updateStatus(account.id(), STATUS_ACTIVE);
+    }
+  }
+
+  /**
+   * Pod 가 올린 사용량을 저장한다(WP-3042) — Gemini 계정은 서버가 조회하지 못해 Pod 가 보고한다. 트랜잭션 안에서 계정 행을 잠가 폐기되지 않았고
+   * {@code secretVersion} 이 지금 버전과 같을 때만 서버 조회와 같은 성공 저장 경로({@link #applySuccess})를 탄다 — 아니면 저장 없이
+   * false. 조회 임대는 잡지도 풀지도 않는다(서버가 조회하지 않는 계정이라 임대가 없고, 있어도 다른 조회의 것이다).
+   *
+   * <p>현재 테넌트(TenantContext)가 tenantId 로 서 있어야 한다.
+   *
+   * <p>보고에 없는 창의 옛 값은 지운다(보고는 그때 있는 창 전부다).
+   *
+   * @return 저장했으면 true, 계정이 폐기됐거나 원문 버전이 달라 버렸으면 false
+   */
+  public boolean saveReported(
+      long tenantId, long accountId, long secretVersion, UsageReading reading) {
+    return Boolean.TRUE.equals(
+        tx.execute(
+            s -> {
+              Optional<AgentAccountRow> current = accounts.findActiveForUpdate(accountId);
+              if (current.isEmpty() || current.get().secretVersion() != secretVersion) {
+                return false;
+              }
+              // Pod 보고는 그때 있는 창 전부라 창을 갈아 끼운다 — 빠진 창의 옛 값이 판정에 남지 않게.
+              applySuccess(tenantId, current.get(), reading, true);
+              return true;
+            }));
   }
 
   /**
