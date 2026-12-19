@@ -346,6 +346,41 @@ function ContactSearchInput({
   )
 }
 
+/**
+ * 본문 상세 제목(h2)에서 위로 올라가 가장 가까운 스크롤 조상(overflow-y 를 넘기는 요소)을 찾는다.
+ * 찾지 못하면 null — IntersectionObserver 의 root 없음은 뷰포트 기준이라 어느 쪽이든 같은 판정이 난다(WP-3070).
+ */
+function findScrollRoot(target: HTMLElement | null): HTMLElement | null {
+  for (let el = target?.parentElement ?? null; el && el !== document.body; el = el.parentElement) {
+    const overflowY = getComputedStyle(el).overflowY
+    if (overflowY === 'auto' || overflowY === 'scroll') return el
+  }
+  return null
+}
+
+/**
+ * 본문 상세 제목(h2)이 스크롤 영역 안에서 보이는 동안 true — 그때만 상단 바 제목을 감춘다(WP-3070 리뷰 2).
+ * 메일 상세의 `useScrolledPast` 와 같은 IntersectionObserver 방식이다. 대상이 없으면(불러오는 중·오류·없음) effect 가
+ * 관찰을 걸지 않으므로 바깥에서 제목을 켜 두어, 상세가 아직·더는 이름을 그리지 않을 때 정보를 상단 바 제목이 맡는다(리뷰 1).
+ */
+function useDetailTitleInView(target: HTMLElement | null): boolean {
+  // 대상이 처음 붙거나 바뀔 때는 「화면에 있는 쪽」으로 둔다 — IO 가 첫 보고를 내기 전 한 프레임 두 제목이 겹치지 않게.
+  // effect 가 아니라 렌더 중 조정(React 의 props 가 바뀔 때 상태 고치는 법)으로 감싸, effect 안 setState 경고를 피한다.
+  const [inView, setInView] = useState(true)
+  const [prevTarget, setPrevTarget] = useState(target)
+  if (prevTarget !== target) {
+    setPrevTarget(target)
+    setInView(true)
+  }
+  useEffect(() => {
+    if (!target || typeof IntersectionObserver === 'undefined') return
+    const io = new IntersectionObserver(([e]) => setInView(e.isIntersecting), { root: findScrollRoot(target) })
+    io.observe(target)
+    return () => io.disconnect()
+  }, [target])
+  return inView
+}
+
 /** 통합 연락처 목록 + 마스터-디테일. 보기(type·group)는 ContactSidebar 와 URL searchParams 로 공유하고, 검색(q)은 목록 위 키워드 필터 줄이 쓴다(WP-976, WP-1355). */
 // WP-2875 연락처 삭제 뒤 초점 다시 확인(50ms 간격).
 // 옮기기 시도 — 8회 ≈ 400ms, 목록 갱신을 넘긴다. 마지막 회차엔 인접 행이 없어도 대체로 옮긴다.
@@ -386,6 +421,14 @@ export function ContactsPage() {
   const isMobile = useIsMobile()
   // 모바일에서 상세가 열리면 목록 헤더("연락처"·＋·☰·🔔) 대신 상세 헤더 한 줄만 둔다(U1-1).
   const showListChrome = !(isMobile && selected != null)
+
+  // 좁은 폭 상단 바 제목 표시(WP-3070) — 본문 이름 제목(h2)이 화면에 있는 동안만 감춘다.
+  // 제목이 그려지지 않는 분기(불러오는 중·오류·없음)에서는 상단 바 제목이 「어느 연락처인지」를 맡는다(리뷰 1),
+  // 본문 제목이 스크롤로 화면 밖에 나가면 다시 보여 준다(리뷰 2 — 메일 상세와 같은 장치).
+  const [detailTitleEl, setDetailTitleEl] = useState<HTMLHeadingElement | null>(null)
+  const detailTitleInView = useDetailTitleInView(detailTitleEl)
+  // 감추는 조건: 본문 제목이 실제로 붙어 있고 화면에 있는 동안만 — 그 밖에는 상단 바 제목을 켠다(titleVisible=true).
+  const hideBarTitle = detailTitleEl != null && detailTitleInView
 
   // q 갱신 — 통합 목록은 바뀐 목록에 없는 상세가 남지 않게 열린 상세(?contact)도 같은 항목에서 닫는다(WP-206).
   // 그룹 보기는 검색어가 바뀌어도 상세를 그대로 둔다(WP-999) — 그 검색은 서버가 그 그룹과 하위 조직에서 다시 찾는데(WP-1000),
@@ -711,8 +754,12 @@ export function ContactsPage() {
           >
             {/* 모바일 상세 헤더 — ‹·연락처 이름·✦ 한 줄(탭바가 숨으므로 ✦ 포함). URL 이 탭 루트라 레이아웃 상세 분기 대신 직접 그린다. */}
             {/* 상세가 열렸을 때만 그린다 — 숨긴 채 늘 두면 그룹 보기 헤더의 ‹(mobile-back)와 testid 가 겹친다(WP-977). */}
-            {isMobile && selected != null && <MobileDetailBar data-testid="contact-back" title={detailName} onBack={contactParam.close} />}
-            <ContactDetailPanel selected={selected} onDeleted={handleContactDeleted} onClose={contactParam.close} />
+            {/* 본문 상세 카드에 같은 이름 제목(h2)이 있고 그 제목이 화면에 있는 동안만 상단 제목을 감춘다 — 화면·보조기술에서 한 번만 읽히게(WP-3070).
+                본문 제목이 아직·더는 없으면(불러오는 중·오류·없음) 상단 제목이 그대로 보인다(리뷰 1), 스크롤로 본문 제목이 화면 밖에 나가면 다시 보인다(리뷰 2). */}
+            {isMobile && selected != null && (
+              <MobileDetailBar data-testid="contact-back" title={detailName} titleVisible={!hideBarTitle} onBack={contactParam.close} />
+            )}
+            <ContactDetailPanel selected={selected} onDeleted={handleContactDeleted} onClose={contactParam.close} titleRef={setDetailTitleEl} />
           </div>
         </Page.Body>
       </Page>

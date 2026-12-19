@@ -1,5 +1,5 @@
 import { Star, Users,UserX } from 'lucide-react'
-import { useState } from 'react'
+import { type Ref, useState } from 'react'
 
 import { EmptyState } from '@/components/layout/EmptyState'
 import { LoadErrorState } from '@/components/LoadErrorState'
@@ -40,15 +40,20 @@ function ContactDetailSrHeading() {
 /**
  * 선택된 연락처 상세 패널. 멤버=프로필+그룹(읽기전용), 외부=연락 필드 + editable 시 수정/삭제.
  * onClose 는 선택을 닫는다(목록으로) — 없거나 볼 수 없는 연락처(404)에서 「다시 시도」 대신 쓴다(WP-555).
+ * titleRef 는 본문 이름 제목(h2) — 상단 바 제목과 같은 이름이 두 번 보이지 않게 스크롤에 맞춰 가리는 판정에 쓴다(WP-3070).
+ * 이름 제목이 그려지지 않는 분기(빈·불러오는 중·오류·없음)에서는 ref 가 null 로 돌아가 상단 바 제목이 정보를 맡는다.
  */
 export function ContactDetailPanel({
   selected,
   onDeleted,
   onClose,
+  titleRef,
 }: {
   selected: ContactSelection | null
   onDeleted?: () => void
   onClose?: () => void
+  /** 본문 이름 제목(h2) 참조 — 부모(연락처 화면)가 상단 바 제목 표시를 정하는 데 쓴다(WP-3070). */
+  titleRef?: Ref<HTMLHeadingElement>
 }) {
   const query = useContactDetail(selected)
   const { data, isLoading, isError, error } = query
@@ -122,7 +127,7 @@ export function ContactDetailPanel({
       <div data-testid="contact-detail-member" className="p-4">
         <div className="mb-1 flex items-center gap-2">
           {/* WP-2584: 공백 없는 긴 이름은 flex 항목의 기본 min-width(auto) 때문에 줄어들지 못하고 패널 밖으로 넘쳤다 — min-w-0 + break-words 로 줄바꿈하고 별 단추는 shrink-0 으로 밀려나지 않게 한다. */}
-          <h2 className="min-w-0 break-words text-lg font-semibold">{m.name}</h2>
+          <h2 ref={titleRef} className="min-w-0 break-words text-lg font-semibold">{m.name}</h2>
           {/* 멤버 즐겨찾기 토글 버튼 */}
           <button
             type="button"
@@ -159,7 +164,7 @@ export function ContactDetailPanel({
         <div className="min-w-0">
           <div className="flex items-center gap-2">
             {/* WP-2584: 위 멤버 제목과 같은 까닭 — 긴 무공백 이름을 줄바꿈하고 별 단추는 줄어들지 않게 한다. */}
-            <h2 className="min-w-0 break-words text-lg font-semibold">{e.name}</h2>
+            <h2 ref={titleRef} className="min-w-0 break-words text-lg font-semibold">{e.name}</h2>
             {/* 외부 연락처 즐겨찾기 토글 버튼 */}
             <button
               type="button"
