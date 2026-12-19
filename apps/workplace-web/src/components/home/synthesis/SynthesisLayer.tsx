@@ -24,7 +24,7 @@ import { usePriorityItems } from '@/hooks/queries/usePriorityItems'
 import { useVisibleCalendarEvents } from '@/hooks/queries/useVisibleCalendarEvents'
 import { onTodayEvents, todayRange } from '@/lib/calendarRange'
 import { HIT_AREA_COARSE_TIGHT } from '@/lib/hitArea'
-import { showsLoadError } from '@/lib/queryFailure'
+import { failedWithoutData, showsLoadError } from '@/lib/queryFailure'
 import { cn } from '@/lib/utils'
 import type { CalendarEvent, IssueDueMarker } from '@/types/calendar'
 import type { MailSummary, MessagingSummary } from '@/types/dashboard'
@@ -206,10 +206,11 @@ export function SynthesisLayer({ previewData }: { previewData?: SynthesisPreview
   const dueLoading = !previewData && (!todayReady || dues.isLoading)
   const failedSources = previewData ? [] : attentionSources.filter(showsLoadError)
   // 행을 만드는 소스 4개 + AI 우선순위 — 빈 목록을 「다 확인했습니다」로 말하기 전에 봐야 할 실패(WP-3047).
-  // 우선순위는 정렬 점수만 주어 행을 만들지 않으므로(위 주석) 부분 실패 배너·스켈레톤 게이트(failedSources)에는 넣지 않는다 —
-  // 행이 있는데 우선순위만 실패하면 「일부 항목을 불러오지 못했습니다」는 사실이 아니기 때문이다.
+  // 우선순위는 위 주석대로 failedSources(부분 실패 배너·스켈레톤 게이트)에는 넣지 않는다 — 행이 있는데 우선순위만 실패하면 「일부 항목을 불러오지 못했습니다」는 사실이 아니기 때문이다.
+  // attentionFailed 에는 failedWithoutData(데이터 없이 실패)만 넣는다 — showsLoadError 은 캐시에 응답이 남은 채 재조회만 실패한
+  // 경우(staleTime 5분 뒤 500)까지 안내로 그리는데, 그 실패는 정렬 점수 폴백이라 빈 목록이 맞아 안내를 띄우면 요동친다(WP-881).
   // concat 이 아니라 스프레드 배열 리터럴 — 쿼리 결과 타입이 제각각이라 .concat 은 타입이 안 맞는다.
-  const attentionFailed = previewData ? [] : [...failedSources, ...(showsLoadError(priority) ? [priority] : [])]
+  const attentionFailed = previewData ? [] : [...failedSources, ...(failedWithoutData(priority) ? [priority] : [])]
 
   // 우선순위 응답 전에는 빈 목록을 확정할 수 없다 — 「다 확인했습니다」를 먼저 그렸다가 실패 안내로 바뀌는 플리커를 막는다(WP-3047).
   // 다만 이미 실패해 안내를 보이는 동안(다시 시도 중 — TanStack Query 가 데이터 없이 실패한 쿼리를 다시 부르면 status 가 pending

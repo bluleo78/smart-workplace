@@ -229,6 +229,28 @@ describe('목록 불러오기 실패 상태 (WP-865)', () => {
     expect(screen.queryByTestId('dashboard-attention-error')).not.toBeInTheDocument()
   })
 
+  // 데이터가 있는 채 재조회만 실패하면 — 우선순위는 정렬 점수만 주므로 그때 빈 목록이 맞다(WP-3047 리뷰 후속).
+  // 실패 안내를 띄우면 다시 시도 → 「다 확인했습니다」 → 안내로 요동치고 다시 시도 초점이 body 로 떨어진다(WP-881).
+  test('홈 — 우선순위 데이터가 있는 채 재조회만 실패하면 「다 확인했습니다」를 그대로 보인다', async () => {
+    let failing = false
+    let calls = 0
+    const priority = http.get('/api/v1/me/priority-items', () => {
+      calls += 1
+      return failing ? HttpResponse.json({ message: '서버 오류' }, { status: 500 }) : HttpResponse.json({ items: [] })
+    })
+    const { queryClient } = renderPage('/', { handlers: [synthesisDashboard, priority] })
+    expect(await screen.findByTestId('dashboard-attention-empty', {}, { timeout: PAGE_LOAD_TIMEOUT })).toHaveTextContent('다 확인했습니다')
+    await waitFor(() => expect(calls).toBeGreaterThan(0))
+    // 캐시에 응답을 남긴 채 재조회가 실패한다(staleTime 5분 뒤 서버 500).
+    failing = true
+    await act(() => queryClient.invalidateQueries({ queryKey: ['priority-items'] }))
+    await waitFor(() => expect(calls).toBeGreaterThan(1))
+    await act(() => new Promise((r) => setTimeout(r, 50)))
+    expect(screen.queryByTestId('dashboard-attention-error')).not.toBeInTheDocument()
+    expect(screen.queryByTestId('dashboard-attention-skeleton')).not.toBeInTheDocument()
+    expect(screen.getByTestId('dashboard-attention-empty')).toHaveTextContent('다 확인했습니다')
+  })
+
   // 우선순위 응답 전에는 빈 목록을 확정할 수 없다 — 4 소스가 빈 값으로 먼저 도착해도 「다 확인했습니다」를 먼저 그리면
   // 500 도착 시 실패 안내로 바뀌는 플리커가 난다. 스켈레톤으로 기다렸다가 실패 안내로 잇는다(WP-3047).
   test('홈 — 우선순위 응답 전에는 「다 확인했습니다」를 먼저 그리지 않는다', async () => {
