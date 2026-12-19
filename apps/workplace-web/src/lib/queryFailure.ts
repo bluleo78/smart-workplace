@@ -3,6 +3,7 @@
 // 안내를 그리면 다시 시도를 누르는 순간 안내가 사라졌다가(「불러오는 중…」·빈 상태) 다시 실패하면 새로 그려져,
 // 키보드 초점이 body 로 사라졌다. 실패 횟수(errorUpdateCount)는 다시 부르는 중에도 남으므로 그것으로 판정한다.
 
+import type { QueryClient, QueryKey } from '@tanstack/react-query'
 import { useState } from 'react'
 
 import { isNotFoundError, isNotFoundOrForbiddenError } from '@/lib/api-error'
@@ -16,6 +17,17 @@ export type QueryFailureState = { data?: unknown; errorUpdateCount: number; isPl
  */
 export function failedWithoutData(q: QueryFailureState): boolean {
   return (q.data === undefined || q.isPlaceholderData === true) && q.errorUpdateCount > 0
+}
+
+/**
+ * 캐시에 있는 조회 상태로 {@link failedWithoutData} 를 판정한다(WP-3064 리뷰) — 렌더 밖(onMutate 등)에서
+ * QueryClient 만으로 판정할 때 쓴다. `QueryState` 에는 `isPlaceholderData` 가 없어 그 필드는 넣지 않는다
+ * (캐스트로 읽으면 늘 undefined — placeholder 는 쿼리 데이터가 아니라 관찰자 화면 값이라 state.data 로 드러나지 않고,
+ * 없는 데이터로 이미 걸러진다).
+ */
+export function failedWithoutDataInCache(qc: QueryClient, key: QueryKey): boolean {
+  const state = qc.getQueryState(key)
+  return failedWithoutData({ data: state?.data, errorUpdateCount: state?.errorUpdateCount ?? 0 })
 }
 
 /** 실패 안내를 그릴지 — 지금 실패 상태(isError, 데이터가 남은 재조회 실패 포함)이거나 첫 실패 뒤 다시 부르는 중. isError 대신 쓴다. */

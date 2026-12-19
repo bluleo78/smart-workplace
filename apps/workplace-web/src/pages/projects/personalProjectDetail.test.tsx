@@ -887,13 +887,25 @@ describe('채팅 서랍(WP-1374 — WP-1372 링크·알림 진입 보존)', () =
 
   /** 다른 사람의 메시지(id 5) 1건이 있는 읽지 않은 스레드. */
   function withUnreadThread(api: ReturnType<typeof personalApi>) {
+    // 스레드 미리보기(recentMessages)와 목록 조회가 같은 메시지를 줘야 한다 — 목록이 진실이라 시드(자리표시자)를
+    // 덮어쓰는데, 목록이 빈 배열이면 열자마자 메시지가 사라진다(WP-3064 리뷰의 placeholder 방식).
+    const message = createChatMessage({
+      id: 5,
+      threadId: 100,
+      authorId: 99,
+      authorName: '아키',
+      authorKind: 'AGENT',
+      body: '확인 부탁드려요',
+    })
     const thread = createChatThread({
       members: [createChatMember({ userId: 1, lastReadMessageId: null })],
-      recentMessages: [createChatMessage({ id: 5, threadId: 100, authorId: 99, authorName: '아키', authorKind: 'AGENT', body: '확인 부탁드려요' })],
+      recentMessages: [message],
     })
     api.handlers.unshift(
       http.get(`${BASE}/issues/1/chat/thread`, () => HttpResponse.json(thread)),
-      http.get('/api/v1/chat/threads/100/messages', () => HttpResponse.json({ items: [], nextCursor: null, hasMore: false })),
+      http.get('/api/v1/chat/threads/100/messages', () =>
+        HttpResponse.json({ items: [message], nextCursor: null, hasMore: false }),
+      ),
       http.post('/api/v1/chat/threads/100/read', () => new HttpResponse(null, { status: 204 })),
     )
   }

@@ -521,19 +521,21 @@ test.describe('이슈 chat panel', () => {
     };
     await setupCommonStubs(page, detailRef);
     const stubs = freshStubs();
+    // 스레드 미리보기와 목록 조회가 같은 메시지를 줘야 한다 — 목록이 진실이라 시드(자리표시자)를 덮어쓰는데,
+    // 목록이 비면 메시지가 사라져 툴바 판정을 못 한다(WP-3064 리뷰의 placeholder 방식).
+    const message = createChatMessage({
+      id: 620,
+      threadId: THREAD_ID,
+      authorId: ME_ID,
+      authorName: '테스트 사용자',
+      authorKind: 'HUMAN',
+      body: '본인 메시지 — 툴바가 포커스로 드러나면 안 된다',
+    });
     stubs.thread = {
       ...stubs.thread,
-      recentMessages: [
-        createChatMessage({
-          id: 620,
-          threadId: THREAD_ID,
-          authorId: ME_ID,
-          authorName: '테스트 사용자',
-          authorKind: 'HUMAN',
-          body: '본인 메시지 — 툴바가 포커스로 드러나면 안 된다',
-        }),
-      ],
+      recentMessages: [message],
     };
+    stubs.messages = [message];
     await setupChatStubs(page, stubs);
     await page.goto(`/projects/${PROJECT_KEY}/issues/${ISSUE_NUMBER}`);
 

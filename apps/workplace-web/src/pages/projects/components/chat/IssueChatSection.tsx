@@ -9,6 +9,7 @@ import { AiWorkingBubble } from '@/components/chat/AiWorkingBubble';
 import { finePointerStore } from '@/lib/mobile/mediaQueryStore';
 
 import { chatApi } from '../../../../api/chat';
+import { LoadErrorState } from '../../../../components/LoadErrorState';
 import { Button } from '../../../../components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '../../../../components/ui/card';
 import { Skeleton } from '../../../../components/ui/skeleton';
@@ -26,6 +27,7 @@ import { onChatTyping, onThreadProgress } from '../../../../hooks/useChatStream'
 import { useIsTouchShell } from '../../../../hooks/useIsTouchShell';
 import { agentQuestionWorks } from '../../../../lib/agentWork';
 import { deleteMessageWithUndo } from '../../../../lib/deleteWithUndo';
+import { failedWithoutData } from '../../../../lib/queryFailure';
 import { ChatComposer } from './ChatComposer';
 import { ChatMessageEditor } from './ChatMessageEditor';
 import { ChatMessageList } from './ChatMessageList';
@@ -93,7 +95,10 @@ function IssueChatSectionBody({
     [issueFailed, hasIssue, agentWork],
   );
 
-  // 스레드 응답의 최근 메시지를 다음 페이지 정보와 함께 첫 페이지로 시드한다(WP-365).
+  // 스레드 응답의 최근 메시지를 다음 페이지 정보와 함께 첫 페이지로 시드한다(WP-365·WP-3064 리뷰).
+  // recentMessages 가 빈 목록이어도 시드한다 — 빈 페이지 자리표시자여야 열자마자 빈 대화 안내가 바로 보인다.
+  // 목록 조회 실패 판정은 이 시드가 아니라 useChatMessages 의 오류 횟수 + 오류 뒤 시드 막기가 잡으므로
+  // 시드(빈 페이지 포함)가 실패 안내를 덮지 않는다.
   const initialFirstPage = useMemo(
     () =>
       threadQ.data
@@ -109,13 +114,21 @@ function IssueChatSectionBody({
   const messagesQ = useChatMessages({
     threadId: threadQ.data?.threadId,
     initialFirstPage,
-    initialDataUpdatedAt: threadQ.dataUpdatedAt,
   });
 
   const messages = useMemo(
     () => (messagesQ.data?.pages ?? []).flatMap((p) => p.items),
     [messagesQ.data],
   );
+  // WP-3064: 메시지 목록이 첫 조회에 실패하면 빈 대화 안내 대신 실패 안내(다시 시도)를 본다 —
+  // 전송이 있어도 합성 캐시를 만들지 않았으니 messages 가 비어 있다.
+  const messagesFailed = failedWithoutData(messagesQ);
+
+  // WP-3064 리뷰: 목록이 실패한 채로 보낸 글은 합성 행이 막혀 목록에 남지 않고 성공 토스트도 없다 —
+  // 보낸 사실만 안내로 남기고, 목록이 살아나면(실패가 풀리면) 없앤다. 없애기는 렌더 중 상태 고치기로 한다
+  // (효과 없이 같은 트리에서 다시 그리는 React 권장 패턴 — set-state-in-effect 를 피하기 위해).
+  const [sentUnconfirmed, setSentUnconfirmed] = useState(false);
+  if (sentUnconfirmed && !messagesFailed) setSentUnconfirmed(false);
 
   // WP-1492: @ 후보 = 스레드 참여자 + 이 프로젝트의 AI 구성원 — 아직 대화에 없는 AI 도 멘션하면 서버가 스레드에 넣고 깨운다.
   // 프로젝트 멤버는 이슈 상세와 같은 쿼리 키라 캐시를 공유한다. 받기 전·실패면 참여자만 후보다.
@@ -137,6 +150,8 @@ function IssueChatSectionBody({
       kind: 'HUMAN',
     },
     mentionCandidates,
+    // 캐시가 아직 없을 때(첫 조회 진행 중) 낙관 행의 바닥이 되는 시드 첫 페이지 — 시드 메시지가 전송 중 사라지지 않게(WP-3064 리뷰).
+    initialFirstPage,
   );
   const updateMutation = useUpdateChatMessage(threadId);
   const deleteMutation = useDeleteChatMessage(threadId);
@@ -276,8 +291,15 @@ function IssueChatSectionBody({
 
   const thread = threadQ.data;
 
-  // 메시지 목록 — embedded 면 부모 높이를 채움(fill).
-  const messageList = (
+  // 메시지 목록 — embedded 면 부모 높이를 채움(fill). 목록 조회가 데이터 없이 실패하면 실패 안내가 목록 자리에 선다(WP-3064).
+  const messageList = messagesFailed ? (
+    <LoadErrorState
+      variant="inline"
+      title="메시지를 불러오지 못했습니다"
+      queries={[messagesQ]}
+      testId="issue-chat-messages-error"
+    />
+  ) : (
     <ChatMessageList
       messages={messages}
       currentUserId={me?.id ?? 0}
@@ -338,12 +360,23 @@ function IssueChatSectionBody({
         </p>
       ) : (
         <>
+          {/* 실패한 채로 보낸 글 — 목록에 남지 않으므로 보낸 사실만 알린다. 목록이 살아나면 렌더 중 상태 고치기로 없어진다(WP-3064 리뷰). */}
+          {sentUnconfirmed && (
+            <p
+              className="px-4 pb-1 text-xs text-muted-foreground"
+              data-testid="chat-send-unconfirmed"
+            >
+              보냈지만 목록을 새로 받지 못했습니다 — 목록을 다시 받으면 확인할 수 있습니다.
+            </p>
+          )}
           <ChatComposer
             threadId={threadId}
             members={mentionCandidates}
             onSubmit={(body, fileIds, driveFileIds) =>
               createMutation.mutateAsync({ body, fileIds, driveFileIds }).then((r) => {
                 onPosted?.(body)
+                // 목록이 실패한 채로 보냈으면 목록에 남지 않는다(합성 행 막기) — 보낸 사실만 안내한다(WP-3064 리뷰).
+                if (messagesFailed) setSentUnconfirmed(true)
                 return r
               })
             }

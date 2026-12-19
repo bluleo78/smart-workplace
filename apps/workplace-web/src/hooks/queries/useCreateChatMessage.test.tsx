@@ -147,4 +147,18 @@ describe('useCreateChatMessage — 실패 시 낙관 행 되돌리기', () => {
     await act(async () => { b.resolve({ data: msg({ id: 502 }) }); await pb })
     expect(inv).toHaveBeenCalledTimes(2)
   })
+
+  // WP-3064: 목록 조회가 데이터 없이 실패한 상태에서 보내면 onMutate 가 합성 1페이지 캐시를 만들지 않는다 —
+  // 실패 안내를 지우고 보낸 글 하나짜리 목록으로 바뀌지 않게 하고, 무효화로 재조회해 진짜 목록을 되살린다.
+  it('목록이 데이터 없이 실패한 채로 보내면 합성 1페이지를 만들지 않고 무효화로 목록을 다시 받는다', async () => {
+    const qc = new QueryClient()
+    // data 없음 + errorUpdateCount 1 인 실패 상태를 미리 만든다.
+    await qc.prefetchQuery({ queryKey: chatKeys.messages(TH), queryFn: () => Promise.reject(new Error('boom')), retry: false })
+    createMessage.mockImplementation(() => Promise.resolve({ data: msg({ id: 100, body: '보냄' }) }))
+    const invalidate = vi.spyOn(qc, 'invalidateQueries')
+    const { result } = setup(qc)
+    await act(async () => { await result.current.mutateAsync({ body: '보냄' }) })
+    expect(qc.getQueryData(chatKeys.messages(TH))).toBeUndefined() // 합성 캐시 없음
+    expect(invalidate).toHaveBeenCalledTimes(1) // 복구 재조회
+  })
 })
