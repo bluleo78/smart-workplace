@@ -248,7 +248,7 @@ describe('modelFieldOptions — Antigravity 템플릿(gemini 계정)', () => {
     modelFieldOptions({ field: GEMINI_FIELD, account: 'gemini', credential: { provider: 'gemini', isPending: false }, query, saved })
 
   test('받기 기록도 보고도 없으면(빈 목록) probeNone — 정적 선택지 그대로, 목록 받기 안내', () => {
-    const r = call(loaded({ provider: 'gemini', models: [] }))
+    const r = call(loaded({ provider: 'gemini', models: [], canProbe: true }))
 
     expect(r.status).toBe('probeNone')
     expect(values(r)).toEqual(STATIC_VALUES)
@@ -273,8 +273,14 @@ describe('modelFieldOptions — Antigravity 템플릿(gemini 계정)', () => {
   })
 
   test('probe 가 null 이거나 없고 목록이 비었으면 probeNone(다른 로그인 계정의 awaitingReport 는 위 genia 테스트)', () => {
-    expect(call(loaded({ provider: 'gemini', models: [], probe: null })).status).toBe('probeNone')
-    expect(call(loaded({ provider: 'gemini', models: [] })).status).toBe('probeNone')
+    expect(call(loaded({ provider: 'gemini', models: [], probe: null, canProbe: true })).status).toBe('probeNone')
+    expect(call(loaded({ provider: 'gemini', models: [], canProbe: true })).status).toBe('probeNone')
+  })
+
+  // 리뷰 후속: 이관 전 옛 Gemini 연결(묶인 계정 없음)은 다시 받기가 늘 400 이라 「목록 받기」 대신 Pod 보고를 기다린다
+  test('받기를 걸 수 없는(canProbe 아님) Gemini 연결의 빈 목록은 awaitingReport', () => {
+    expect(call(loaded({ provider: 'gemini', models: [], canProbe: false })).status).toBe('awaitingReport')
+    expect(call(loaded({ provider: 'gemini', models: [] })).status).toBe('awaitingReport')
   })
 
   test('받은 목록이 오면 probe 는 무시하고 live — 보고 목록으로 바꾼다', () => {

@@ -431,8 +431,7 @@ public class AgentAccountService {
       throw duplicateOr(e);
     }
     // WP-3014: 이관 백필(serverRefreshReady=false)은 받기를 걸지 않는다 — 재시작마다 옛 Gemini 연결이 한꺼번에 받기 Pod 를 띄우고,
-    // runner 가
-    // 없으면 FAILED(no_location) 행만 쌓인다. 이관된 계정은 화면의 「목록 받기」 로 받는다.
+    // runner 가 없으면 FAILED(no_location) 행만 쌓인다. 이관된 계정은 화면의 「목록 받기」 로 받는다.
     if (serverRefreshReady) requestModelProbe(provider, id);
     return id;
   }

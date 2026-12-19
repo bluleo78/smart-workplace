@@ -1529,7 +1529,8 @@ describe('작업 설정 「모델」 — Gemini 계정 목록 받기(WP-3014)', 
   })
   const hint = () => screen.queryByTestId('agent-runtime-config-model-hint')
   const refreshButton = () => screen.queryByTestId('agent-runtime-config-model-refresh')
-  const body = (probe: 'PENDING' | 'FAILED' | null) => ({ provider: 'gemini', models: [], probe })
+  // 묶인 Gemini 계정 응답 — 서버가 받기를 걸 수 있다고 알린다(canProbe)
+  const body = (probe: 'PENDING' | 'FAILED' | null) => ({ provider: 'gemini', models: [], probe, canProbe: true })
   /** 받기 상태를 서버처럼 기억하는 목록·다시 받기 핸들러 — 다시 받기가 PENDING 으로 바꾼다. refreshes 는 POST 횟수. */
   const probeApi = (state: { probe: 'PENDING' | 'FAILED' | null }, refresh?: () => Response) => {
     const refreshes = { count: 0 }
@@ -1583,6 +1584,17 @@ describe('작업 설정 「모델」 — Gemini 계정 목록 받기(WP-3014)', 
 
     await waitFor(() => expect(hint()).toHaveTextContent('이 계정의 모델 목록을 받는 중입니다…'))
     expect(api.refreshes.count).toBe(1)
+  })
+
+  // 리뷰 후속: 이관 전 옛 Gemini 연결(묶인 계정 없음)은 서버가 받기를 걸 수 없어(canProbe false) 다시 받기가 늘 400 — 단추 대신 켜면 바뀐다고 안내
+  test('받기를 걸 수 없는 옛 Gemini 연결은 「목록 받기」 없이 AI를 켜면 바뀐다고 안내한다', async () => {
+    const models = () => HttpResponse.json({ provider: 'gemini', models: [], probe: null, canProbe: false })
+    await renderDetail(gemini({ models }))
+
+    await waitFor(() =>
+      expect(hint()).toHaveTextContent('기본 모델 목록을 보여 줍니다. AI를 켜면 이 계정이 실제로 쓸 수 있는 목록으로 바뀝니다.'),
+    )
+    expect(refreshButton()).not.toBeInTheDocument()
   })
 
   test('다시 받기 요청 중에는 버튼이 비활성이라 한 번만 간다', async () => {

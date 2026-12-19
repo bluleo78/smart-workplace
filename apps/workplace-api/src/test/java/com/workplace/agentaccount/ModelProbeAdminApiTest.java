@@ -156,7 +156,8 @@ class ModelProbeAdminApiTest extends IntegrationTestBase {
         .andExpect(status().isOk())
         .andExpect(jsonPath("$.provider").value("gemini"))
         .andExpect(jsonPath("$.models.length()").value(0))
-        .andExpect(jsonPath("$.probe").value("PENDING"));
+        .andExpect(jsonPath("$.probe").value("PENDING"))
+        .andExpect(jsonPath("$.canProbe").value(true));
 
     runnerResult(OK_RESULT);
 
@@ -250,6 +251,31 @@ class ModelProbeAdminApiTest extends IntegrationTestBase {
     assertThat(r.failReason()).isNull();
     assertThat(r.finishedAt()).isNull();
     assertThat(r.modelsJson()).isNull();
+  }
+
+  /**
+   * 다시 받기는 받기 id 를 새로 뽑는다 — runner 리소스 이름(model-probe-&lt;id&gt;)이 옛 받기와 겹치지 않고, 옛 id 로 늦게 온 결과는 새
+   * 요청에 올라가지 않는다(404).
+   */
+  @Test
+  void refresh_assignsNewId_andRejectsOldIdResult() throws Exception {
+    long oldId = row().id();
+    runnerResult("{\"ok\":false,\"reason\":\"sign_in\"}");
+
+    adminRefresh(agentA).andExpect(status().isAccepted());
+
+    long newId = row().id();
+    assertThat(newId).isNotEqualTo(oldId);
+    useTenant(1L);
+    mvc.perform(
+            put(RUNNER + "/model-probes/" + oldId + "/result")
+                .header("Authorization", "Bearer " + runnerToken)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(OK_RESULT))
+        .andExpect(status().isNotFound());
+    useTenant(1L);
+    assertThat(row().status()).isEqualTo("PENDING");
+    assertThat(row().modelsJson()).isNull();
   }
 
   /** 끝난(READY) 뒤 다시 받기도 목록을 비우고 PENDING 으로 되돌린다. */

@@ -1,9 +1,9 @@
 // 작업 설정 「모델」 칸 선택지(WP-1405) — 템플릿 칸이 optionsFrom: account-models 이면 그 AI 에 연결된 계정의 모델 목록으로 선택지를 채운다.
 // 화면(WorkSettingsFields)은 조회 결과를 이 함수에 넘기기만 한다 — 합치기·상태 판정·저장값 보존 규칙을 한 곳에서 단위 테스트하려고 순수 함수로 둔다.
 
-import type { ModelProbeState } from '../api/models'
+import type { AgentModels } from '../api/models'
 import type { AgentTemplateConfigField, AgentTemplateOption } from '../types/agentRuntime'
-import type { CredentialProvider, ModelOption } from '../types/providerCredential'
+import type { CredentialProvider } from '../types/providerCredential'
 import { accountFits, accountLabel, isLoginProvider } from './agentAccount'
 import { apiErrorStatus } from './api-error'
 
@@ -12,7 +12,8 @@ import { apiErrorStatus } from './api-error'
  * otherAccount=연결된 계정 종류가 이 방식의 계정과 다름(그 계정의 목록은 조회하지 않는다),
  * awaitingReport=로그인 계정(genia·chatgpt·gemini)인데 아직 AI 가 보고한 목록이 없음(WP-1297), failed=그 밖의 실패·빈 목록.
  * probing·probeFailed(WP-3014)=Gemini 로그인 계정의 목록을 서버가 받는 중·받지 못함 — 둘 다 기본(정적) 목록에서 고를 수 있다.
- * probeNone(WP-3014)=Gemini 계정인데 받기 기록이 없음(이 기능 전에 넣은 계정) — 관리자가 「목록 받기」로 받기를 건다.
+ * probeNone(WP-3014)=묶인 Gemini 계정인데 받기 기록이 없음(이 기능 전에 넣은 계정) — 관리자가 「목록 받기」로 받기를 건다.
+ * 서버가 받기를 걸 수 없다고 하면(canProbe 아님 — 이관 전 옛 연결) awaitingReport 다.
  */
 export type ModelOptionsStatus =
   | 'loading'
@@ -78,7 +79,7 @@ export const SAVED_NOT_IN_REPORT_HINT = '선택한 모델이 이 계정 목록�
 
 /** 모델 목록 조회 결과 중 이 함수가 보는 부분(react-query 결과와 같은 이름). */
 export interface AgentModelsQuery {
-  data: { provider: CredentialProvider; models: ModelOption[]; probe?: ModelProbeState } | undefined
+  data: AgentModels | undefined
   error: unknown
   isPending: boolean
 }
@@ -132,7 +133,7 @@ export function modelFieldOptions({
 /**
  * 상태를 정한다 — 먼저 연결된 계정(없음 → noAccount, 다른 종류 → otherAccount, 아직 모름 → loading, 조회 실패 → failed),
  * 맞는 계정이면 모델 목록 조회 결과(404 → noAccount, 응답 계정이 다르면 otherAccount, 로그인 계정의 빈 목록 → probe 가 PENDING·FAILED 면
- * probing·probeFailed, 받기 기록이 없는 Gemini 계정이면 probeNone, 아니면 awaitingReport,
+ * probing·probeFailed, 받기 기록이 없고 받기를 걸 수 있는(canProbe) Gemini 계정이면 probeNone, 아니면 awaitingReport,
  * 그 밖의 빈 목록·오류 → failed).
  */
 function statusOf(
@@ -154,8 +155,9 @@ function statusOf(
     if (!isLoginProvider(query.data.provider)) return 'failed'
     if (query.data.probe === 'PENDING') return 'probing'
     if (query.data.probe === 'FAILED') return 'probeFailed'
-    // 받기 기록이 없는 Gemini 계정(이 기능 전에 넣은 계정) — 서버가 받기를 건 적이 없으니 관리자가 걸 수 있게 따로 알린다
-    if (query.data.provider === 'gemini') return 'probeNone'
+    // 받기 기록이 없는 Gemini 계정(이 기능 전에 넣은 계정) — 서버가 받기를 건 적이 없으니 관리자가 걸 수 있게 따로 알린다.
+    // 서버가 받기를 걸 수 있다고 할 때만(canProbe — 묶인 계정) — 이관 전 옛 Gemini 연결은 다시 받기가 늘 400 이라 Pod 보고를 기다린다.
+    if (query.data.provider === 'gemini' && query.data.canProbe) return 'probeNone'
     return 'awaitingReport'
   }
   if (query.error) return apiErrorStatus(query.error) === 404 ? 'noAccount' : 'failed'

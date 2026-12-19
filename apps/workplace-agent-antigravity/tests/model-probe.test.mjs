@@ -46,6 +46,7 @@ cp "$tok" "${d('out', 'token-copy')}"
 case "${mode}" in
   hang) exec sleep 30 ;;
   hang-ignore-term) trap '' TERM; while :; do sleep 1; done ;;
+  killed) kill -9 $$ ;;
   signin) echo "Fetching available models..."; echo "Error: Please sign in to view available models." >&2; exit 1 ;;
   broken) echo "boom" >&2; exit 3 ;;
   *) cat "${d('out', 'models.txt')}" ;;
@@ -150,6 +151,14 @@ test('SIGTERM 을 무시하는 agy 도 -k 로 끊어 timeout 으로 본다', (t)
   assert.equal(r.status, 1);
   assert.deepEqual(JSON.parse(r.out), { error: 'timeout' });
   assert.ok(Date.now() - started < 15000, 'agy 를 오래 기다리지 않는다');
+});
+
+// 리뷰 후속: 137 은 OOM 킬러 등 다른 SIGKILL 도 낸다 — 제한 시간에 닿기 전에 끝났으면 시간 초과가 아니라 failed
+test('제한 시간 전에 SIGKILL 로 끝난 agy 는 timeout 이 아니라 failed', (t) => {
+  const f = fixture(t, { mode: 'killed' });
+  const r = f.run({ AGY_MODELS_TIMEOUT: '30' });
+  assert.equal(r.status, 1);
+  assert.deepEqual(JSON.parse(r.out), { error: 'failed' });
 });
 
 test('agy failure without sign-in text -> failed; garbage output -> parse', (t) => {
