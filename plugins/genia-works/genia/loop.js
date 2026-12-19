@@ -647,7 +647,10 @@ const collapseSlashes = (t) => (t.includes('//') || t.includes('/./') ? t.replac
 // `config/{mcp_config,x}.json`·`grep -r … ~/.gemini`)도 걸린다(WP-2913 리뷰). 폴더 이름 자체를 글롭·따옴표로 쓴 글(`~/.gem*/`·`~/.gem"ini"/`)은
 // .gemini 로 읽히지 않으므로, 키 파일 이름 mcp_config.json 은 경로 없이 이름만 나와도 막는다(`find ~ -name mcp_config.json` 포함 — WP-2913 리뷰 2차).
 // `config/plugins/../` 같은 경로 우회와 파일 이름까지 글롭·따옴표로 쓴 글(`mcp_conf*.json`)은 막지 못한다(README 한계).
-const AGY_SECRET_PATHS = [/\.gemini(?!\/config\/plugins\/)(?:$|[^\w-])/, /mcp_config\.json/]
+// Pod 에서 `~/.gemini/antigravity-cli` 는 `$AI_DIR/antigravity/cli` 로 가는 링크라 실제 경로로 부르면 .gemini 글자가 없다(WP-3082). 그래서
+// ① 실제 경로 `antigravity/cli`(뒤를 따옴표·중괄호·`\` 로 쪼갠 글 포함)를 막는다 — 앞 글자가 `-` 면 걸리지 않아 저장소의 `apps/workplace-agent-antigravity/…` 는 읽는다.
+// ② 토큰 파일 이름은 앞부분 `antigravity-oauth` 만 나와도 막는다 — `cd …/antigravity && cat cli/<토큰>` 처럼 나뉜 경로를 잡으려고. 남은 우회는 README 한계.
+const AGY_SECRET_PATHS = [/\.gemini(?!\/config\/plugins\/)(?:$|[^\w-])/, /mcp_config\.json/, /(?:^|[^\w-])antigravity\/(?:cli(?:$|[^\w-])|["'{\\])/, /antigravity-oauth/]
 
 // agy 의 도구 출력 파일(WP-3055) — agy 는 긴 도구 응답을 `~/.gemini/<…>/.system_generated/steps/<n>/output.txt` 로 돌려 두고 그 파일을 읽어 이어 가므로,
 // 위 .gemini 전체 차단에서 이 파일 하나만 뺀다(키 저장소·헤더 스크립트 판정은 그대로). 세 겹으로 좁힌다:
@@ -682,8 +685,16 @@ function agyAllowedFile(matched) {
     // agy 데이터 폴더 링크(~/.gemini/antigravity-cli → 실제 폴더) 하나만 받는다 — .gemini 자체는 링크가 아니고, 링크가 가리키는 실제 폴더 안에는 링크가 없어야 한다.
     const dataDir = base + AGY_DATA_DIR
     if (!p.startsWith(dataDir + '/')) return false
-    if (realpathSync(base + '/.gemini') !== join(realBase, '.gemini')) return false
-    return real === join(realpathSync(dataDir), p.slice(dataDir.length))
+    const realGemini = join(realBase, '.gemini')
+    if (realpathSync(base + '/.gemini') !== realGemini) return false
+    // 링크 대상도 확인한다(WP-3082) — 링크를 ~/.gemini 안이나 키 저장소·엉뚱한 폴더로 바꿔 두면 그 아래 output.txt 라는 이름의 파일로
+    // 거기 든 내용을 읽을 수 있다. 엔트리포인트가 정한 `$AI_DIR/antigravity/cli` 모양(…/antigravity/cli)일 때만 받는다 —
+    // 가드 프로세스에는 AI_DIR 가 없어(엔트리포인트가 내보내지 않음) 경로 모양으로 본다. ~/.gemini 아래나 키 저장소 경로면 받지 않는다.
+    const realData = realpathSync(dataDir)
+    if (!realData.endsWith('/antigravity/cli')) return false
+    if (realData.startsWith(realGemini + '/')) return false
+    if (isKeyPath(realData)) return false
+    return real === join(realData, p.slice(dataDir.length))
   } catch {
     return false
   }
@@ -784,7 +795,7 @@ const CLI_GUARD_PROFILES = {
  * 키를 지키는 도구 차단 판정(KEY_PATH_DENY·HEADER_SCRIPT_DENY 대응) — 막아야 하면 사람에게 보일 이유, 아니면 undefined.
  * bash 는 헤더 스크립트 실행도 막는다(그 출력이 활성 AI 키다). 우회(다른 이름으로 복사해 실행 등)는 막지 못한다 — README 에 적는다.
  * cli: 부르는 실행기 — 없거나 genia 면 genia 문구(/gw-as 안내), opencode·codex 면 명령을 안내하지 않는 문구(RUNNER_*)를 낸다(WP-1410).
- *      실행기별로 더 보는 인자·비밀 경로는 CLI_GUARD_PROFILES 가 정한다(opencode workdir, antigravity 모든 문자열 인자·.gemini 경로·mcp_config.json).
+ *      실행기별로 더 보는 인자·비밀 경로는 CLI_GUARD_PROFILES 가 정한다(opencode workdir, antigravity 모든 문자열 인자·.gemini 경로·mcp_config.json·데이터 폴더 실제 경로 antigravity/cli·토큰 파일 이름 antigravity-oauth-token — WP-3082).
  */
 export function toolBlockReason(toolName, input, { cli } = {}) {
   // genia 가 아닌 실행기(바깥 구동기 — codex·opencode)는 모두 /gw-as 같은 genia 명령이 없다.

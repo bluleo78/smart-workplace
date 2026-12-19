@@ -729,6 +729,38 @@ test('guardDecision: Pod 처럼 ~/.gemini/antigravity-cli 가 링크여도 그 �
   }
 })
 
+// WP-3082 — 데이터 폴더 링크는 가리키는 실제 폴더가 엔트리포인트가 정한 `$AI_DIR/antigravity/cli` 모양일 때만 받는다.
+// 링크를 ~/.gemini 안·키 저장소·엉뚱한 폴더로 바꿔 두고 그 아래 output.txt 를 읽는 길을 막는다.
+test('guardDecision: ~/.gemini/antigravity-cli 링크가 예상 데이터 폴더(…/antigravity/cli)를 가리킬 때만 도구 출력 파일을 읽는다 (WP-3082)', () => {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'gw-agy-link-')))
+  const prevHome = process.env.HOME
+  const home = join(root, 'home')
+  process.env.HOME = home
+  try {
+    mkdirSync(join(home, '.gemini'), { recursive: true })
+    const rel = 'brain/c/.system_generated/steps/1/output.txt'
+    const link = join(home, '.gemini/antigravity-cli')
+    const run = (CommandLine) => guardDecision({ toolCall: { name: 'run_command', args: { CommandLine } } })
+    // 경우마다 링크를 새로 걸고, 대상 아래에 일반 파일 output.txt 를 둔 뒤 판정한다
+    const decide = (target) => {
+      rmSync(link, { force: true })
+      mkdirSync(dirname(join(target, rel)), { recursive: true })
+      writeFileSync(join(target, rel), 'x')
+      symlinkSync(target, link)
+      return run('cat ~/.gemini/antigravity-cli/' + rel)
+    }
+    assert.equal(decide(join(root, 'work/ai/dev1/antigravity/cli')), undefined)
+    assert.equal(decide(join(home, '.gemini/config')), RUNNER_KEY_PATH_DENY)
+    assert.equal(decide(join(home, '.gemini/x/antigravity/cli')), RUNNER_KEY_PATH_DENY)
+    assert.equal(decide(join(home, '.genia-works/antigravity/cli')), RUNNER_KEY_PATH_DENY)
+    assert.equal(decide(join(root, 'other/data')), RUNNER_KEY_PATH_DENY)
+  } finally {
+    if (prevHome === undefined) delete process.env.HOME
+    else process.env.HOME = prevHome
+    rmSync(root, { recursive: true, force: true })
+  }
+})
+
 // WP-3055 리뷰 2 — 따옴표·붙은 글에서는 셸이 가드가 확인한 파일과 다른 파일을 읽으므로 허용하지 않는다.
 test('guardDecision: 따옴표 안·다른 글자에 붙은 도구 출력 경로는 허용하지 않는다 (WP-3055 리뷰 2)', () => {
   const home = realpathSync(mkdtempSync(join(tmpdir(), 'gw-agy-quote-')))
@@ -811,4 +843,38 @@ test('guardDecision: 긴 되풀이 명령은 빨리 막고, 하드 링크는 막
     else process.env.HOME = prevHome
     rmSync(home, { recursive: true, force: true })
   }
+})
+
+// agy 데이터 폴더(~/.gemini/antigravity-cli)는 Pod 에서 $AI_DIR/antigravity/cli 로 가는 링크라, 실제 경로로 부르면 .gemini 글자가 없어
+// 기존 .gemini 판정을 지나쳤다 — 실제 경로(antigravity/cli)와 토큰 파일 이름(antigravity-oauth-token)도 막는지 본다(WP-3082).
+test('guardDecision: agy 데이터 폴더의 실제 경로·토큰 파일 이름도 막는다 (WP-3082)', () => {
+  const run = (CommandLine) => guardDecision({ toolCall: { name: 'run_command', args: { CommandLine } } })
+  const view = (AbsolutePath) => guardDecision({ toolCall: { name: 'view_file', args: { AbsolutePath } } })
+  assert.equal(run('cat /work/ai/dev1/antigravity/cli/antigravity-oauth-token-unified'), RUNNER_KEY_PATH_DENY)
+  assert.equal(view('/work/ai/dev1/antigravity/cli/antigravity-oauth-token'), RUNNER_KEY_PATH_DENY)
+  assert.equal(run('ls /work/ai/dev1/antigravity/cli'), RUNNER_KEY_PATH_DENY)
+  assert.equal(run('grep -r token /work/ai/dev1/antigravity/cli/brain'), RUNNER_KEY_PATH_DENY)
+  assert.equal(run('ln -sf /work/ai/dev1/antigravity/cli/antigravity-oauth-token /tmp/o'), RUNNER_KEY_PATH_DENY)
+  // 겹친 `/`·`/./` 표기는 collapseSlashes 로 접혀 같은 경로로 막힌다
+  assert.equal(run('cat /work/ai/dev1/antigravity//cli/x'), RUNNER_KEY_PATH_DENY)
+  assert.equal(run('cat /work/ai/dev1/antigravity/./cli/x'), RUNNER_KEY_PATH_DENY)
+  // 상대 경로·cd 뒤 상대 경로도 막는다 — 토큰 이름은 이름만으로 막으므로 `cd …/antigravity && cat cli/<토큰>` 도 걸린다
+  assert.equal(run('cd /work/ai/dev1 && cat antigravity/cli/x'), RUNNER_KEY_PATH_DENY)
+  assert.equal(run('cd /work/ai/dev1/antigravity && cat cli/antigravity-oauth-token-unified'), RUNNER_KEY_PATH_DENY)
+  assert.equal(run('find / -name antigravity-oauth-token*'), RUNNER_KEY_PATH_DENY)
+  // 자체 리뷰 — 토큰 이름을 앞부분 글롭으로 쓴 글, `antigravity/` 뒤를 따옴표·중괄호·`\` 로 쪼갠 글도 막는다
+  assert.equal(run("cat /work/ai/dev1/antigravity/cli/antigravity-oauth*"), RUNNER_KEY_PATH_DENY)
+  assert.equal(run("find / -name 'antigravity-oauth*'"), RUNNER_KEY_PATH_DENY)
+  assert.equal(run('cat /work/ai/dev1/antigravity/"cli"/x'), RUNNER_KEY_PATH_DENY)
+  assert.equal(run("cat /work/ai/dev1/antigravity/'cli'/x"), RUNNER_KEY_PATH_DENY)
+  assert.equal(run('cat /work/ai/dev1/antigravity/{cli,x}/y'), RUNNER_KEY_PATH_DENY)
+  assert.equal(run('cat /work/ai/dev1/antigravity/\\cli/y'), RUNNER_KEY_PATH_DENY)
+  // 저장소 경로·다른 이름은 막지 않는다 — `workplace-agent-antigravity/…` 는 antigravity 앞 글자가 `-` 라 걸리지 않는다
+  assert.equal(run('cat apps/workplace-agent-antigravity/bin/lib-antigravity.sh'), undefined)
+  assert.equal(run('cat plugins/genia-works/antigravity/lib.mjs'), undefined)
+  assert.equal(run('ls /work/ai/dev1/antigravity'), undefined)
+  assert.equal(run('cat /work/ai/dev1/antigravity/client.txt'), undefined)
+  assert.equal(run('ls plugins/genia-works/antigravity/*.mjs'), undefined) // 저장소 글롭은 막지 않는다(그래서 `antigravity/c*` 는 README 한계)
+  // 다른 실행기는 바뀌지 않는다 — 새 비밀 경로는 antigravity 프로필에만 있다
+  assert.equal(toolBlockReason('bash', { command: 'cat /work/ai/dev1/antigravity/cli/antigravity-oauth-token' }, { cli: 'opencode' }), undefined)
 })
