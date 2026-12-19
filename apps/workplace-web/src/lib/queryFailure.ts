@@ -5,7 +5,7 @@
 
 import { useState } from 'react'
 
-import { apiErrorStatus, isNotFoundError } from '@/lib/api-error'
+import { isNotFoundError, isNotFoundOrForbiddenError } from '@/lib/api-error'
 
 /** 판정에 쓰는 쿼리 상태 — useQuery·useInfiniteQuery 결과 그대로 넘긴다. */
 export type QueryFailureState = { data?: unknown; errorUpdateCount: number; isPlaceholderData?: boolean }
@@ -24,11 +24,12 @@ export function showsLoadError(q: QueryFailureState & { isError: boolean }): boo
 }
 
 /**
- * 대상 화면 전체를 「불러올 수 없음」 안내로 바꿀지(WP-3057) — 데이터 없이 실패했거나, 데이터가 있어도 재조회가 401·403·404(권한 잃음·삭제)로 실패했다.
+ * 대상 화면 전체를 「불러올 수 없음」 안내로 바꿀지(WP-3057) — 데이터 없이 실패했거나, 데이터가 있어도 재조회가 403·404(권한 잃음·삭제)로 실패했다.
  * 데이터가 있는 채 5xx·네트워크로 한 번 실패한 재조회는 일시 실패라 보던 화면(입력 중인 폼)을 지우지 않는다. showsLoadError 대신 쓴다.
+ * 403·404 판정은 ProjectUnavailableState 와 같은 isNotFoundOrForbiddenError — 401(세션 만료)은 토큰 갱신·로그인 흐름이 처리한다.
  */
 export function showsUnavailable(q: QueryFailureState & { isError: boolean; error: unknown }): boolean {
-  return failedWithoutData(q) || (q.isError && [401, 403, 404].includes(apiErrorStatus(q.error) ?? 0))
+  return failedWithoutData(q) || (q.isError && isNotFoundOrForbiddenError(q.error))
 }
 
 /**
