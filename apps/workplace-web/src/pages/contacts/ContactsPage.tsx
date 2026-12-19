@@ -711,7 +711,10 @@ export function ContactsPage() {
           >
             {/* 모바일 상세 헤더 — ‹·연락처 이름·✦ 한 줄(탭바가 숨으므로 ✦ 포함). URL 이 탭 루트라 레이아웃 상세 분기 대신 직접 그린다. */}
             {/* 상세가 열렸을 때만 그린다 — 숨긴 채 늘 두면 그룹 보기 헤더의 ‹(mobile-back)와 testid 가 겹친다(WP-977). */}
-            {isMobile && selected != null && <MobileDetailBar data-testid="contact-back" title={detailName} onBack={contactParam.close} />}
+            {/* 본문 상세 카드에 같은 이름 제목(h2)이 있어 상단 제목을 감춘다 — 화면·보조기술에서 한 번만 읽히게(WP-3070). */}
+            {isMobile && selected != null && (
+              <MobileDetailBar data-testid="contact-back" title={detailName} titleVisible={false} onBack={contactParam.close} />
+            )}
             <ContactDetailPanel selected={selected} onDeleted={handleContactDeleted} onClose={contactParam.close} />
           </div>
         </Page.Body>
