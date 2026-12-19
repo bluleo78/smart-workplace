@@ -35,6 +35,7 @@ import com.workplace.global.tenant.TenantContext;
 import com.workplace.support.IntegrationTestBase;
 import com.workplace.support.TestFixtures;
 import java.math.BigDecimal;
+import java.time.Duration;
 import java.time.Instant;
 import java.time.OffsetDateTime;
 import java.util.List;
@@ -516,6 +517,58 @@ class RunnerModelProbeApiTest extends IntegrationTestBase {
     assertThat(rows.get(0).get(AGENT_ACCOUNT_USAGE.USED_PERCENT)).isEqualByComparingTo("30.00");
     assertThat(rows.get(1).get(AGENT_ACCOUNT_USAGE.WINDOW_KEY)).isEqualTo("7d");
     assertThat(rows.get(1).get(AGENT_ACCOUNT_USAGE.USED_PERCENT)).isEqualByComparingTo("42.00");
+  }
+
+  /** 초기화 시각이 이미 지난 버린 창의 옛 값은 지운다(WP-3043 리뷰 후속) — 지난 주기의 100% 가 계정을 「한도 도달」에 묶지 않게. */
+  @Test
+  void result_oneWindowDropped_resetPassedStoredWindowDeleted() throws Exception {
+    // 초기화 시각이 지난 주간 창 — 100% 로 심으면 한도 알림이 나가 정리가 깨지므로 90%
+    seedWeekly(new BigDecimal("90"), Instant.now().minusSeconds(60), Instant.now());
+    putResultCommitted(
+        okWithUsage("{\"fiveHour\":{\"usedPercent\":30},\"weekly\":{\"usedPercent\":100.5}}"));
+    var rows = usageRows();
+    assertThat(rows).hasSize(1);
+    assertThat(rows.get(0).get(AGENT_ACCOUNT_USAGE.WINDOW_KEY)).isEqualTo("5h");
+  }
+
+  /** 초기화 시각 없이 한 주기(주간 7일)보다 오래 관측된 버린 창의 옛 값은 지운다(WP-3043 리뷰 후속). */
+  @Test
+  void result_oneWindowDropped_oldStoredWindowWithoutResetDeleted() throws Exception {
+    seedWeekly(new BigDecimal("90"), null, Instant.now().minus(Duration.ofDays(8)));
+    putResultCommitted(okWithUsage("{\"fiveHour\":{\"usedPercent\":35},\"weekly\":{}}"));
+    var rows = usageRows();
+    assertThat(rows).hasSize(1);
+    assertThat(rows.get(0).get(AGENT_ACCOUNT_USAGE.USED_PERCENT)).isEqualByComparingTo("35.00");
+  }
+
+  /** 버린 창의 옛 값이 아직 같은 주기의 것이면(초기화 시각이 미래) 오래 관측됐어도 남긴다(WP-3043 리뷰 후속). */
+  @Test
+  void result_oneWindowDropped_currentStoredWindowKept() throws Exception {
+    seedWeekly(
+        new BigDecimal("42"),
+        Instant.now().plus(Duration.ofDays(1)),
+        Instant.now().minus(Duration.ofDays(8)));
+    putResultCommitted(okWithUsage("{\"fiveHour\":{\"usedPercent\":30},\"weekly\":{}}"));
+    var rows = usageRows();
+    assertThat(rows).hasSize(2);
+    assertThat(rows.get(1).get(AGENT_ACCOUNT_USAGE.USED_PERCENT)).isEqualByComparingTo("42.00");
+  }
+
+  /** 저장된 주간 창 하나를 심는다 — 버린 창 판정 테스트의 옛 값. */
+  private void seedWeekly(BigDecimal used, Instant resetsAt, Instant observedAt) throws Exception {
+    ModelProbeRow before = row();
+    callInTenant(
+        1L,
+        () ->
+            usageCollector.saveReported(
+                1L,
+                account,
+                before.secretVersion(),
+                new UsageReading(
+                    List.of(
+                        UsageSnapshot.reported(
+                            UsageWindow.WEEKLY, used, resetsAt, null, null, observedAt)),
+                    false)));
   }
 
   /** runner 가 버린 창을 빈 객체로 보내면 버린 창으로 본다 — 저장된 그 창을 지우지 않는다(WP-3043 리뷰). */
