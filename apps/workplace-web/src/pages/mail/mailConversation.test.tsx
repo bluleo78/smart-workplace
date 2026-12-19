@@ -654,3 +654,16 @@ test('이 메일함 메일이 대표 하나뿐인 대화의 대표를 보관하�
   await user.click(within(await openMailMore(user)).getByTestId('mail-archive'))
   await waitFor(() => expect(document.activeElement).toBe(screen.getByTestId('mail-row-open-9')))
 })
+
+test('펼친 대화의 하위 메일에서 뒤로 가면 대표 행으로 초점이 돌아온다', async () => {
+  // 앞 테스트가 실행 취소 대기열에 남긴 옮기기(같은 id 3)가 이 목록의 행을 숨기지 않게 비운다.
+  resetMailMoveQueueForTest()
+  const { user, location } = renderGrouped('/mail/1')
+  await user.click(await screen.findByTestId('mail-conv-toggle-3'))
+  const children = await screen.findByTestId('mail-conv-children-3')
+  await user.click(await within(children).findByTestId('mail-row-open-2'))
+  await waitFor(() => expect(location()).toMatch(/messageId=2(&|$)/))
+  act(() => window.history.back())
+  await waitFor(() => expect(location()).not.toMatch(/messageId=/))
+  await waitFor(() => expect(document.activeElement).toBe(screen.getByTestId('mail-row-open-3')))
+})

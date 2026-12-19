@@ -358,3 +358,14 @@ test('한 통 옮기기로 숨은 메일은 선택에서 빠져, 실행 취소�
   expect(screen.getByTestId('mail-row-select-10')).not.toBeChecked()
   expect(screen.getByTestId('mail-row-select-11')).toBeChecked()
 })
+
+test('열린 상세가 있고 선택이 걸린 상태에서 Esc 는 상세만 닫는다', async () => {
+  const { user } = renderBulk('/mail/1', { extra: { handlers: [http.get('/api/v1/mail/messages/11', () => HttpResponse.json({ ...detail({ id: 11 }), seen: true }))] } })
+  await user.click(await screen.findByTestId('mail-row-11'))
+  await screen.findByTestId('mail-detail')
+  ctrlClick(12)
+  expect(await screen.findByTestId('mail-selection-count')).toHaveTextContent('2개 선택')
+  await user.keyboard('{Escape}')
+  await waitFor(() => expect(screen.queryByTestId('mail-detail')).not.toBeInTheDocument())
+  expect(await screen.findByTestId('mail-selection-count')).toHaveTextContent('2개 선택')
+})
