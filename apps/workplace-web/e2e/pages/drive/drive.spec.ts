@@ -308,6 +308,40 @@ test('선택 도구막대 — 이동·ZIP·삭제·선택 해제 버튼은 최�
   }).toPass()
 })
 
+// WP-3100 — 헤더 액션 단추 4개가 한 줄에서 36·30·28·30px 로 제각각이고 주요 CTA 인 업로드가 가장 작았다.
+// 같은 높이(≥32px)로 통일하고 최소 타겟 32×32 를 만족하는지, 빈 상태 업로드 CTA(32px)와도 갈리지 않는지 함께 본다.
+// 박스 크기는 jsdom 이 못 재서 실제 브라우저에 둔다(@layout).
+test('헤더 액션 단추 — 링크 복사·새 폴더·업로드·휴지통은 같은 높이 32px 이상이다 (WP-3100)', { tag: '@layout' }, async ({ authenticatedPage: page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await stubSpaces(page)
+  // 공간 단건(`/spaces/1`)까지 와야 space.name 이 붙어 folderShareTarget 이 잡히고 헤더 「링크 복사」(copy-link-button) 가 뜬다.
+  // 이 스펙의 stubSpaces 는 목록만 모킹하므로 단건을 따로 깐다(drive-file-rename.spec 와 같은 방식).
+  await page.route(
+    (url) => url.pathname === `/api/v1/drive/spaces/${SPACE_ID}`,
+    (route) =>
+      route.request().method() === 'GET'
+        ? route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(personalSpace({ id: SPACE_ID })) })
+        : route.fallback(),
+  )
+  await stubItems(page, () => ({ folders: [], files: [] }))
+  await page.goto(`/drive/spaces/${SPACE_ID}`)
+  await expect(page.getByTestId('drive-page')).toBeVisible()
+
+  await expect(async () => {
+    const heights: number[] = []
+    for (const id of ['copy-link-button', 'drive-new-folder', 'drive-upload', 'trash-toggle']) {
+      const box = await measureBox(page.getByTestId(id), id)
+      expect(box.height, `${id} 높이`).toBeGreaterThanOrEqual(32)
+      expect(box.width, `${id} 너비`).toBeGreaterThanOrEqual(32)
+      heights.push(box.height)
+    }
+    expect(Math.max(...heights) - Math.min(...heights), '헤더 단추 높이 차').toBeLessThanOrEqual(1)
+    // 빈 상태 「업로드」 CTA 와 헤더 「업로드」 가 같은 높이여야 한다(이슈의 28↔32 갈림).
+    const emptyBox = await measureBox(page.getByTestId('drive-empty-upload'), 'drive-empty-upload')
+    expect(Math.abs(emptyBox.height - heights[2]), '빈 상태 업로드와 헤더 업로드 높이 차').toBeLessThanOrEqual(1)
+  }).toPass()
+})
+
 // WP-2767 — 사이드바 「공간」 머리의 「팀 공간 만들기」 + 단추는 박스가 16×16 이라 최소 타겟 24px(WCAG 2.5.8)에 못 미쳤다.
 // 박스만 키우고 음수 여백으로 상쇄하므로 머리 줄 높이는 그대로여야 한다 — 구현 전 실측 높이(HEADER_H)와 같은지 함께 본다.
 // 박스 크기는 jsdom 이 못 재서 실제 브라우저에 둔다(@layout).
