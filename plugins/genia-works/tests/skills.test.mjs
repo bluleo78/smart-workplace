@@ -1635,3 +1635,13 @@ test('work-loop: IDLE 뒤 이어 할 때 WORKING 을 다시 보내고, 30분 끊
   assert.match(workLoopRaw('ref-process.md'), re);
   assert.match(workLoopRaw('ref-process.md'), /bg-job 으로 옮/);
 });
+
+// WP-3058: 상태만 보는 get_issue_workflow 호출은 instructions: false 로 노드 지시를 뺀다. 4번에서 내 노드로 가른 이슈는 기본 호출로 다시 읽는다.
+test('상태만 보는 get_issue_workflow 호출은 instructions: false 를 쓰고, 내 노드는 기본 호출로 다시 읽는다 (WP-3058)', () => {
+  for (const f of ['ref-workflow.md', 'ref-select.md', 'interrupt.md']) {
+    assert.ok(workLoopRaw(f).includes('instructions: false'), f + ' 에 instructions: false 가 없다');
+  }
+  const wf = workLoopRaw('ref-workflow.md');
+  assert.ok(wf.includes('기본 호출(지시 포함)로 한 번 다시 읽는다'));
+  assert.ok(workLoopRaw('ref-process.md').includes('지시가 있는 기본 호출로 다시 읽는다'));
+});

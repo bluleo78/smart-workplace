@@ -36,7 +36,9 @@ import type {
   WorkflowUserRow,
 } from './tool-client.js';
 
-export const issueWorkflowInput = z.object({ issueKey: z.string().min(1) });
+// WP-3058: instructions:false 면 응답의 currentNode.instructions(노드 지시 전문)만 뺀다 — 상태만 볼 때 긴 지시로 컨텍스트를 채우지 않게.
+// 생략·true·null 은 지금 응답과 같다(null 을 보내는 클라이언트 대비 nullAsOmitted).
+export const issueWorkflowInput = z.object({ issueKey: z.string().min(1), instructions: nullAsOmitted(z.boolean()) });
 export const startIssueWorkflowInput = z.object({
   issueKey: z.string().min(1),
   // 생략하면 켜진 게시본이 하나일 때 그것을 쓴다(여럿이면 이름 목록과 함께 거절).
@@ -619,11 +621,17 @@ export function buildWorkflowTools(
       kind: 'read',
       description:
         "Issue's workflow run: current node (instructions, assignees: empty until role assigned, handoff: prior move's comment), outcomes (key for move_issue_workflow, name; required outputs, comment, assignee candidates), " +
-        'path, remaining, revision, limitWait.',
+        'path, remaining, revision, limitWait. instructions:false omits node instructions (status checks).',
       inputSchema: issueWorkflowInput,
       async handler(args) {
-        const { issueKey } = issueWorkflowInput.parse(args);
-        return viewJson(await client.getIssueWorkflow(issueKey), client);
+        const { issueKey, instructions } = issueWorkflowInput.parse(args);
+        const view = await client.getIssueWorkflow(issueKey);
+        // WP-3058: false 면 currentNode 를 얕은 복사해 instructions 키를 지운다(원본 view 는 건드리지 않는다). 실행 없음(currentNode null)은 그대로.
+        if (instructions === false && view.currentNode) {
+          const { instructions: _omitted, ...node } = view.currentNode;
+          return viewJson({ ...view, currentNode: node } as IssueWorkflowViewRow, client);
+        }
+        return viewJson(view, client);
       },
     },
     {
