@@ -103,6 +103,26 @@ describe('제목 인라인 수정 (#117)', () => {
     expect(screen.getByRole('heading', { level: 1, name: '원본 제목' })).toBeInTheDocument()
   })
 
+  test('제목을 고치는 동안 heading 의 접근 이름은 입력 중인 값이고, 취소하면 저장된 제목으로 돌아온다 (WP-3083)', async () => {
+    const { user } = await openEditable()
+    const input = await editTitle(user, '고치는 중')
+    const h1 = screen.getByRole('heading', { level: 1 })
+    expect(h1).not.toHaveAttribute('aria-label')
+    expect(h1).toHaveAccessibleName('고치는 중')
+    await user.type(input, '{Escape}')
+    await waitFor(() => expect(screen.queryByTestId('issue-title-input')).not.toBeInTheDocument())
+    expect(screen.getByRole('heading', { level: 1, name: '원본 제목' })).toBeInTheDocument()
+  })
+
+  test('저장 실패 뒤 다시 열린 제목 편집에서도 heading 에 aria-label 이 없다 (WP-3083)', async () => {
+    const { user } = await openEditable({ patchStatus: 500 })
+    const input = await editTitle(user, '실패할 제목')
+    await user.type(input, '{Enter}')
+    expect(await screen.findByText('저장 실패')).toBeInTheDocument()
+    await waitFor(() => expect(screen.getByRole('textbox', { name: '이슈 제목' })).toHaveValue('실패할 제목'))
+    expect(screen.getByRole('heading', { level: 1 })).not.toHaveAttribute('aria-label')
+  })
+
   test('제목을 고쳐 Enter 하면 PATCH {title} 이 나가고 새 제목이 보인다', async () => {
     const { user, patches } = await openEditable()
     const input = await editTitle(user, '수정된 제목')
