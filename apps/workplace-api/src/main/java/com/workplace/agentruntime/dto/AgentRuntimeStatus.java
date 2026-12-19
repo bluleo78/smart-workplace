@@ -16,5 +16,9 @@ public enum AgentRuntimeStatus {
   /** 끄는 중. */
   STOPPING,
   /** 실행 실패. */
-  FAILED
+  FAILED,
+  /** 접속이 끊겨 runner 가 Pod 를 다시 띄우는 중(WP-3034). */
+  RECONNECTING,
+  /** 다시 띄웠는데도 Pod 가 Works 에 접속하지 않음(WP-3034) — runner 는 더 재시작하지 않는다. */
+  CONNECT_FAILED
 }

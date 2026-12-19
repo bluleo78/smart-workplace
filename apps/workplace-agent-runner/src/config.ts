@@ -83,6 +83,12 @@ export interface RunnerConfig {
    */
   workSweepImage: string;
   /**
+   * Works 접속 감시 기준(분, WP-3034) — Pod 가 Ready 로 이만큼 Works 에 접속하지 않으면 한 번 다시 띄운다. 둘 중 하나라도 0 이면 감시를 끈다.
+   */
+  reconnectAfterMinutes: number;
+  /** 다시 띄운 뒤 이만큼(분) 안에도 접속하지 않으면 「접속 실패」로 알리고 더는 다시 띄우지 않는다. */
+  connectFailAfterMinutes: number;
+  /**
    * 쿠버네티스 API 를 쓸 수 있게 할 AI 와 그 ServiceAccount(WP-2135) — AI 사용자 id → 이 네임스페이스의 ServiceAccount 이름.
    * 배포 담당 AI 처럼 클러스터 권한이 필요한 AI 만 여기 적는다. Helm `agent.serviceAccounts` 로만 정해지고 Works 에서는 바꿀 수 없다 —
    * Works 관리자(또는 Works 가 뚫린 경우)가 임의의 AI 에 클러스터 권한을 붙이지 못하게. 권한(Role·RoleBinding)은 클러스터 운영자가 따로 만든다.
@@ -298,6 +304,9 @@ const envSchema = z
       // 떠난 AI 의 노드 작업 폴더 정리(WP-2358) — 0 이면 끔. 1년을 넘는 유예는 사실상 정리를 안 하는 것이라 막는다.
       WORK_SWEEP_GRACE_DAYS: intEnv('7', 0, 365, 'WORK_SWEEP_GRACE_DAYS 는 0~365 의 정수여야 합니다'),
       WORK_SWEEP_IMAGE: optionalStr('busybox:1.37'),
+      // Works 접속 감시(WP-3034) — 0 이면 감시를 끈다. 하루(1440분)를 넘는 기준은 사실상 감시하지 않는 것이라 막는다.
+      AGENT_RUNNER_RECONNECT_AFTER_MINUTES: intEnv('30', 0, 1440, 'AGENT_RUNNER_RECONNECT_AFTER_MINUTES 는 0~1440 의 정수여야 합니다'),
+      AGENT_RUNNER_CONNECT_FAIL_AFTER_MINUTES: intEnv('15', 0, 1440, 'AGENT_RUNNER_CONNECT_FAIL_AFTER_MINUTES 는 0~1440 의 정수여야 합니다'),
     })
     .transform((e, ctx): Omit<RunnerConfig, 'runnerToken'> & { tokenFile: string } => {
       // 디스크 요청 — 켜졌고 값이 있을 때만 수량을 검사한다(꺼져 있으면 값이 틀려도 무시). 0 이하·해석 불가는 시작 실패.
@@ -338,6 +347,8 @@ const envSchema = z
         serviceAccounts: e.AGENT_SERVICE_ACCOUNTS,
         workSweepGraceDays: e.WORK_SWEEP_GRACE_DAYS,
         workSweepImage: e.WORK_SWEEP_IMAGE as string,
+        reconnectAfterMinutes: e.AGENT_RUNNER_RECONNECT_AFTER_MINUTES,
+        connectFailAfterMinutes: e.AGENT_RUNNER_CONNECT_FAIL_AFTER_MINUTES,
       };
     });
 

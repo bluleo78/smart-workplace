@@ -91,6 +91,13 @@ export const REASON_POD_FINISHED = 'pod finished';
 export const REASON_DISK_BUDGET = 'out of disk budget';
 /** 노드에 고정된 Pod 의 노드가 클러스터에서 사라져 영영 Pending — 고정을 풀고 다시 띄운다(WP-3012). */
 export const REASON_WORK_NODE_LOST = 'pinned work node lost';
+/**
+ * Pod 가 Ready 인데 Works 접속이 한참 없어 자동으로 다시 띄운다(WP-3034). planReconcile 이 내는 사유가 아니라 reconcileOnce 가
+ * ConnectionWatch 판정으로 keep 을 recreate 로 바꿀 때 붙인다 — 그래서 클러스터 다시 보기(clusterNeedsReconcile)가 이 사유로 조정을 깨우지 않는다.
+ */
+export const REASON_CONNECTION_LOST = 'no works connection';
+/** generation 이 같아 그대로 두는 keep 의 사유 — 접속 감시는 이때만 Pod 를 다시 띄운다(WP-3034). */
+export const REASON_GENERATION_MATCHES = 'generation matches';
 
 /**
  * 고정 노드 사라짐 판정의 유예(ms, WP-3012) — PodScheduled=False 가 이 시간 이상 이어져야 사라진 것으로 센다.
@@ -415,7 +422,7 @@ export function planReconcile(
       // 디스크 예산이 모자라 못 뜬다(비고정은 5분 이상 이어질 때) — 디스크 예약 없이 다시 띄운다(generation·applyNow 무관, 한 번만)
       actions.push({ kind: 'recreate', agentUserId: id, reason: REASON_DISK_BUDGET });
     } else if (pod.generation === d.generation) {
-      actions.push({ kind: 'keep', agentUserId: id, reason: 'generation matches' });
+      actions.push({ kind: 'keep', agentUserId: id, reason: REASON_GENERATION_MATCHES });
     } else if (d.applyNow) {
       actions.push({ kind: 'recreate', agentUserId: id, reason: `generation ${pod.generation} → ${d.generation}` });
     } else {

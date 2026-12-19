@@ -150,6 +150,20 @@ test('failsWhenWorkSweepGraceDaysIsNotAnInteger', () => {
   assert.ok(pvc.ok, pvc.err);
 });
 
+test('passesConnectionWatchMinutes', () => {
+  // WP-3034 — Works 접속 감시 기준(분). 기본 30·15, 0 은 「끔」이라 기본값으로 되돌아가면 안 된다
+  assert.equal(JSON.parse(envValue(BASE.out, 'AGENT_RUNNER_RECONNECT_AFTER_MINUTES')), '30');
+  assert.equal(JSON.parse(envValue(BASE.out, 'AGENT_RUNNER_CONNECT_FAIL_AFTER_MINUTES')), '15');
+  const off = render({ set: { 'connectionWatch.reconnectAfterMinutes': '0' } });
+  assert.ok(off.ok, off.err);
+  assert.equal(JSON.parse(envValue(off.out, 'AGENT_RUNNER_RECONNECT_AFTER_MINUTES')), '0');
+  assert.equal(JSON.parse(envValue(off.out, 'AGENT_RUNNER_CONNECT_FAIL_AFTER_MINUTES')), '15');
+  // 정수가 아닌 값이 int64 변환으로 조용히 0(= 끔)이 되면 안 된다
+  const bad = render({ json: { 'connectionWatch.connectFailAfterMinutes': 'abc' } });
+  assert.equal(bad.ok, false);
+  assert.match(bad.err, /connectFailAfterMinutes/);
+});
+
 test('caBundleRendersConfigMapOrUsesExistingAndPassesNameToRunner', () => {
   // WP-1276 — 기본은 추가 CA 없음
   assert.equal(envValue(BASE.out, 'AGENT_CA_CONFIGMAP'), undefined);

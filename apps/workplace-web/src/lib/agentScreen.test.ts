@@ -71,9 +71,16 @@ describe('helpers', () => {
   });
 
   it('opens only while the workspace is up', () => {
-    expect(canViewScreen('RUNNING')).toBe(true);
-    expect(canViewScreen('APPLY_PENDING')).toBe(true);
-    for (const s of ['OFF', 'STARTING', 'STOPPING', 'FAILED']) expect(canViewScreen(s)).toBe(false);
+    expect(canViewScreen('RUNNING', 'RUNNING')).toBe(true);
+    expect(canViewScreen('APPLY_PENDING', 'RUNNING')).toBe(true);
+    // WP-3034: 접속 감시 두 상태는 Pod 단계가 RUNNING 일 때만 연다(서버 isRunning 은 접속을 빼고 다시 계산해 RUNNING·APPLY_PENDING 만 허용).
+    expect(canViewScreen('RECONNECTING', 'RUNNING')).toBe(true);
+    expect(canViewScreen('CONNECT_FAILED', 'RUNNING')).toBe(true);
+    // 다시 띄운 새 Pod 가 아직 뜨는 중이면 서버가 409 를 내므로 단추를 숨긴다.
+    expect(canViewScreen('RECONNECTING', 'STARTING')).toBe(false);
+    expect(canViewScreen('CONNECT_FAILED', 'STARTING')).toBe(false);
+    expect(canViewScreen('RECONNECTING', null)).toBe(false);
+    for (const s of ['OFF', 'STARTING', 'STOPPING', 'FAILED']) expect(canViewScreen(s, 'RUNNING')).toBe(false);
   });
 });
 

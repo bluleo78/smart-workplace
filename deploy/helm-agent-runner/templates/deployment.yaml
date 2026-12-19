@@ -120,6 +120,20 @@ spec:
             # 작업 화면 입력 허용(WP-1277) — 기본 꺼짐
             - name: SCREEN_ALLOW_INPUT
               value: {{ (.Values.screen | default dict).allowInput | default false | toString | quote }}
+            # Works 접속 감시(WP-3034) — 0 은 「끔」이라 default 로 기본값이 되지 않게 hasKey 로 본다.
+            # 정수가 아닌 값(문자열·소수·null)은 int64 변환이 조용히 0(= 끔)으로 만들므로 렌더를 실패시킨다
+            {{- $watch := .Values.connectionWatch | default dict }}
+            {{- range $key, $fallback := dict "reconnectAfterMinutes" 30 "connectFailAfterMinutes" 15 }}
+            {{- $minutes := $fallback }}
+            {{- if hasKey $watch $key }}
+            {{- $minutes = index $watch $key }}
+            {{- end }}
+            {{- if not (and (has (kindOf $minutes) (list "int" "int64" "float64")) (eq (float64 $minutes) (floor (float64 $minutes)))) }}
+            {{- fail (printf "connectionWatch.%s 는 정수(0~1440)여야 합니다 — 받은 값: %v" $key $minutes) }}
+            {{- end }}
+            - name: {{ ternary "AGENT_RUNNER_RECONNECT_AFTER_MINUTES" "AGENT_RUNNER_CONNECT_FAIL_AFTER_MINUTES" (eq $key "reconnectAfterMinutes") }}
+              value: {{ $minutes | int64 | quote }}
+            {{- end }}
             - name: DIND_STORAGE_LIMIT
               value: {{ .Values.dind.storageLimit | quote }}
             - name: DIND_GC_THRESHOLD_PERCENT

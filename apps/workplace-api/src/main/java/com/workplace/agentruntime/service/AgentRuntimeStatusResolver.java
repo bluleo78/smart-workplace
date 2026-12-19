@@ -5,6 +5,7 @@ import com.workplace.agentruntime.dto.ApplyMode;
 import com.workplace.agentruntime.dto.Desired;
 import com.workplace.agentruntime.repository.AgentRuntimeSettingRepository.Row;
 import com.workplace.agentruntime.repository.AgentRuntimeSlotRepository;
+import java.time.Instant;
 import java.time.OffsetDateTime;
 
 /**
@@ -16,11 +17,20 @@ public final class AgentRuntimeStatusResolver {
   /** runner 가 보고하는 「떠서 도는 중」 phase — 상태 판정과 가용성 조회(WP-2247)가 함께 쓴다. */
   public static final String PHASE_RUNNING = "RUNNING";
 
+  /** 접속 감시 결과 — runner 가 접속이 없어 Pod 를 다시 띄우는 중(WP-3034). */
+  public static final String CONNECTION_RESTARTING = "RESTARTING";
+
+  /** 접속 감시 결과 — 다시 띄웠는데도 접속하지 않아 runner 가 더 재시작하지 않음(WP-3034). */
+  public static final String CONNECTION_CONNECT_FAILED = "CONNECT_FAILED";
+
+  /** 접속 실패인데 runner 가 이유를 싣지 않았을 때 사유 자리에 보이는 대체 문구(WP-3034). */
+  public static final String CONNECT_FAILED_FALLBACK = "다시 띄운 뒤에도 Works 에 접속하지 않았습니다";
+
   private AgentRuntimeStatusResolver() {}
 
   /**
-   * 차단 칸·미룬 실패 없이 계산하는 오버로드 — 규칙 전체는 아래 {@link #resolve(Desired, long, Long, Long, String, String,
-   * boolean)} 가 정한다(같은 판정, 차단 칸·미룬 실패만 없음).
+   * 차단 칸·미룬 실패 없이 계산하는 오버로드 — 규칙 전체는 아래 8인자 {@link #resolve(Desired, long, Long, Long, String,
+   * String, boolean, String)} 가 정한다(같은 판정, 차단 칸·미룬 실패만 없음).
    */
   public static AgentRuntimeStatus resolve(
       Desired desired, long generation, Long observedGeneration, String phase) {
@@ -28,8 +38,8 @@ public final class AgentRuntimeStatusResolver {
   }
 
   /**
-   * 실패 generation 없이 계산하는 오버로드 — 옛 호출·테스트용. 규칙은 아래 7인자 {@link #resolve(Desired, long, Long, Long,
-   * String, String, boolean)} 가 정한다(failedGeneration=null).
+   * 실패 generation·접속 감시 결과 없이 계산하는 오버로드 — 옛 호출·테스트용. 규칙은 아래 8인자 {@link #resolve(Desired, long,
+   * Long, Long, String, String, boolean, String)} 가 정한다(failedGeneration=null, connection=null).
    */
   public static AgentRuntimeStatus resolve(
       Desired desired,
@@ -45,7 +55,8 @@ public final class AgentRuntimeStatusResolver {
         null,
         phase,
         paneBlockedMessage,
-        failureHeldUntilIdle);
+        failureHeldUntilIdle,
+        null);
   }
 
   /**
@@ -64,6 +75,10 @@ public final class AgentRuntimeStatusResolver {
    *       설정을 쉴 때로 미룬 실패, WP-2000) FAILED 로 둔다 — 아직 새 설정으로 다시 뜨는 중이 아니라서
    *   <li>desired=STOP 이고 phase 가 없거나 STOPPED → OFF
    *   <li>desired=STOP → STOPPING(드레인 중에는 위 1번 규칙이 아직 이긴다 — 설계 결정 4)
+   *   <li>접속 감시 결과(WP-3034) — CONNECT_FAILED → CONNECT_FAILED, RESTARTING → RECONNECTING. 끄기·실패보다
+   *       뒤라 꺼지는 AI·실패한 AI 에는 접속 상태가 가리지 못하고, 아래 STARTING·APPLY_PENDING 보다 앞이라 Pod 가 다시 뜨는 동안에도 「다시
+   *       띄우는 중」으로 보인다. 관찰 generation 이 뒤처진 보고는 호출자가 {@link #currentConnection} 으로 걸러 null 을
+   *       넘긴다(재시작한 뒤 옛 접속 실패가 남지 않게)
    *   <li>관찰 generation 이 없거나 phase=STARTING → STARTING
    *   <li>관찰 generation 이 뒤처졌고 phase=RUNNING → APPLY_PENDING
    *   <li>phase=RUNNING → RUNNING
@@ -74,6 +89,8 @@ public final class AgentRuntimeStatusResolver {
    * @param paneBlockedMessage 진입점이 보고한 차단 이유 — null·공백이면 차단 없음(기존 규칙대로 계산)
    * @param failureHeldUntilIdle 서버 판정({@code RolloutPolicy.pending})이 「쉴 때 적용」이라 옛 generation 의 실패가
    *     그대로 남아 있는 경우 — 판정은 호출자가 한 곳에서 내려 넘기고 여기서는 다시 계산하지 않는다
+   * @param connection runner 가 보고한 접속 감시 결과(RESTARTING·CONNECT_FAILED) — null 이면 접속 문제 없음. {@link
+   *     #currentConnection} 이 지금 generation 의 보고만 걸러 준 값을 넘긴다
    */
   public static AgentRuntimeStatus resolve(
       Desired desired,
@@ -82,7 +99,8 @@ public final class AgentRuntimeStatusResolver {
       Long failedGeneration,
       String phase,
       String paneBlockedMessage,
-      boolean failureHeldUntilIdle) {
+      boolean failureHeldUntilIdle,
+      String connection) {
     if (blocked(paneBlockedMessage) && !alreadyOff(desired, phase)) {
       return AgentRuntimeStatus.FAILED;
     }
@@ -100,6 +118,11 @@ public final class AgentRuntimeStatusResolver {
           ? AgentRuntimeStatus.OFF
           : AgentRuntimeStatus.STOPPING;
     }
+    // 접속 감시 결과 — 켜져 있는 AI 에서만 읽는다(끄기는 위에서 이미 반환). 접속이 안 되는 Pod 는 phase 가 RUNNING 이어도 일할 수 없으니
+    // STARTING·
+    // RUNNING 판정보다 먼저 보인다.
+    if (CONNECTION_CONNECT_FAILED.equals(connection)) return AgentRuntimeStatus.CONNECT_FAILED;
+    if (CONNECTION_RESTARTING.equals(connection)) return AgentRuntimeStatus.RECONNECTING;
     if (observedGeneration == null || "STARTING".equals(phase)) return AgentRuntimeStatus.STARTING;
     if (PHASE_RUNNING.equals(phase)) {
       return observedGeneration < generation
@@ -107,6 +130,25 @@ public final class AgentRuntimeStatusResolver {
           : AgentRuntimeStatus.RUNNING;
     }
     return AgentRuntimeStatus.STARTING;
+  }
+
+  /**
+   * 지금 반영할 접속 감시 결과(WP-3034) — 켜져 있고 runner 가 **지금 generation 을 반영한** 보고일 때만 저장한 값을 읽는다. 사람이 재시작·설정
+   * 변경으로 generation 이 오르면 관찰 generation 이 뒤처지므로 옛 Pod 의 접속 실패가 새 요청을 가리지 않고, 새 Pod 가 보고하면 다시 읽힌다.
+   * 꺼진 AI·관찰 전(관찰 generation 없음)에도 읽지 않는다. 읽는 셋(목록·상세·켜기)이 한 판정을 쓰게 여기만 정의한다.
+   */
+  public static String currentConnection(Row r) {
+    if (r.desired() != Desired.RUN || r.observedGeneration() == null) return null;
+    return r.observedGeneration() == r.generation() ? r.observedConnection() : null;
+  }
+
+  /**
+   * {@link #currentConnection} 이 읽은 판정이 시작된 시각(WP-3034, 다시 띄운 때·실패로 정한 때) — 판정을 읽지 않으면(걸러짐·없음) 시각도
+   * null 이다. 판정과 시각이 같은 걸러내기를 따르게 여기 함께 둔다.
+   */
+  public static Instant currentConnectionSince(Row r) {
+    if (currentConnection(r) == null || r.observedConnectionSince() == null) return null;
+    return r.observedConnectionSince().toInstant();
   }
 
   /**
@@ -266,11 +308,17 @@ public final class AgentRuntimeStatusResolver {
   }
 
   /**
-   * 사유 자리에 싣는 메시지(WP-1913) — 진입점 차단 메시지가 있으면(공백 제외) 그 쪽을, 없으면 runner 관찰 메시지를 그대로. 요약 목록 「메시지」와 상세
-   * observed.message 가 같은 공백 판정({@link #blocked})을 쓰게 한 곳에서만 정의한다 — 갈리면 공백 메시지인데 상태는 차단이 아닌 채 사유
-   * 자리만 비는 화면이 나온다.
+   * 사유 자리에 싣는 메시지(WP-1913·WP-3034) — 진입점 차단 메시지가 있으면(공백 제외) 그 쪽을, 없으면 runner 관찰 메시지를 그대로. 요약 목록
+   * 「메시지」와 상세 observed.message 가 같은 공백 판정({@link #blocked})을 쓰게 한 곳에서만 정의한다 — 갈리면 공백 메시지인데 상태는 차단이
+   * 아닌 채 사유 자리만 비는 화면이 나온다. 접속 실패(CONNECT_FAILED)인데 사유가 비어 있으면(null·공백) 대체 문구({@link
+   * #CONNECT_FAILED_FALLBACK})를 쓴다 — 이유 없는 「접속 실패」 알약만 보이지 않게(화면은 이 값을 그대로 보인다).
    */
-  public static String reason(String paneBlockedMessage, String observedMessage) {
-    return blocked(paneBlockedMessage) ? paneBlockedMessage : observedMessage;
+  public static String reason(
+      String paneBlockedMessage, String observedMessage, AgentRuntimeStatus status) {
+    String reason = blocked(paneBlockedMessage) ? paneBlockedMessage : observedMessage;
+    if (status == AgentRuntimeStatus.CONNECT_FAILED && (reason == null || reason.isBlank())) {
+      return CONNECT_FAILED_FALLBACK;
+    }
+    return reason;
   }
 }

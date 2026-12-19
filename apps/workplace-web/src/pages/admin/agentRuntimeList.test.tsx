@@ -202,6 +202,21 @@ test('오류 — 알약 「오류」, 사유(빨간 글씨, 잘리면 title 로 
   expect(locationCell(25)).toHaveTextContent(/^PoC$/)
 })
 
+test('접속 실패 — 알약 「접속 실패」(오류 톤), 이유가 데스크톱 상태 칸과 모바일 1줄에 보인다 (WP-3034)', async () => {
+  await renderList({ summaries: [createSummary(23, { status: 'CONNECT_FAILED', message: '다시 띄운 뒤 15분 동안 Works 에 접속하지 않았습니다' })] })
+  expect(within(stateCell(23)).getByTestId('agent-runtime-status-23')).toHaveTextContent('접속 실패')
+  expect(within(stateCell(23)).getByTestId('agent-runtime-detail-23')).toHaveTextContent('다시 띄운 뒤 15분 동안 Works 에 접속하지 않았습니다')
+  expect(within(stateCell(23)).getByTestId('agent-runtime-detail-23')).toHaveClass('text-destructive')
+  expect(within(screen.getByTestId('agent-meta-23')).getByTestId('agent-runtime-detail-23-m')).toHaveTextContent('다시 띄운 뒤 15분')
+  expect(screen.queryByTestId('agent-runtime-notice-23')).not.toBeInTheDocument()
+})
+
+test('다시 띄우는 중 — 알약 「다시 띄우는 중」(info), 이유 줄 없음 (WP-3034)', async () => {
+  await renderList({ summaries: [createSummary(23, { status: 'RECONNECTING', agentState: 'WORKING', message: null })] })
+  expect(within(stateCell(23)).getByTestId('agent-runtime-status-23')).toHaveTextContent('다시 띄우는 중')
+  expect(screen.queryByTestId('agent-runtime-detail-23')).not.toBeInTheDocument()
+})
+
 test('Works 실행 AI 라도 실행 위치 이름이 없으면(기본 위치 없음) 실행 환경 칸은 「—」다', async () => {
   await renderList({ summaries: [createSummary(23, { status: 'OFF', locationName: null })] })
   expect(locationCell(23)).toHaveTextContent(/^—$/)

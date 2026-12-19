@@ -241,7 +241,17 @@ class AgentRuntimeSummariesLivenessReportPathTest extends IntegrationTestBase {
         new RunnerObservedRequest(
             List.of(
                 new RunnerObservedAgent(
-                    agent, generation, "RUNNING", null, null, null, podStartedAt, null, podUid))));
+                    agent,
+                    generation,
+                    "RUNNING",
+                    null,
+                    null,
+                    null,
+                    podStartedAt,
+                    null,
+                    podUid,
+                    null,
+                    null))));
     // 관찰이 started_at·정체를 실제로 채웠는지 바로 확인한다 — 안 채우면 뒤 단언이 빈 값으로 통과하는 허수 검증이 된다.
     assertObservedPod(podStartedAt, podUid);
   }

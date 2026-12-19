@@ -51,6 +51,7 @@ export function workingReportStale(
 /**
  * 상태 알약 — 실행 중이면(RUNNING·APPLY_PENDING) AI 가 보고한 일 상태로 나눈다. 아직 보고가 없으면 「시작 중」.
  * 문구는 에이전트 상세 시안(WP-1281)의 상태 종류를 일반 용어로(WP-1513) — 종료됨·시작 중·작업 중·대기 중·차단됨·오류·종료 중.
+ * 접속 감시(WP-3034)의 두 상태는 일 상태와 무관하게 고정 문구다 — 다시 띄우는 중(info)·접속 실패(error).
  * 작업 중인데 마지막 진행 보고(lastReportAt)가 2시간 넘었으면 라벨은 그대로 두고 톤만 경고로 바꾼다(WP-3006) —
  * 「일하는 중」이라고 믿고 지나치지 않게. lastReportAt·now 는 선택이라 다른 호출부(위치 탭·상세)는 그대로 동작한다.
  */
@@ -69,6 +70,11 @@ export function statusPill(
       return { label: '종료 중', type: 'inactive' };
     case 'FAILED':
       return { label: '오류', type: 'error' };
+    // WP-3034: default 로 흘려 「작업 중」으로 보이지 않게 명시한다 — Works 에 붙지 않는 AI 가 일하는 것처럼 보이면 안 된다.
+    case 'RECONNECTING':
+      return { label: '다시 띄우는 중', type: 'info' };
+    case 'CONNECT_FAILED':
+      return { label: '접속 실패', type: 'error' };
     default:
       // 작업 중·차단됨은 AI 위임 작업 상태와 같은 말이라 AGENT_STATE_LABEL 을 그대로 쓴다(WP-1513).
       if (agentState === 'WORKING')
@@ -79,9 +85,25 @@ export function statusPill(
   }
 }
 
-/** 실행 중인 상태인지 — 「재시작」「종료」를 보일지. */
+/** 접속 감시(WP-3034)의 상태인지 — 다시 띄우는 중(RECONNECTING)·접속 실패(CONNECT_FAILED). */
+export function isConnectionWatchStatus(status: string): boolean {
+  return status === 'RECONNECTING' || status === 'CONNECT_FAILED';
+}
+
+/**
+ * Pod 가 떠 있는 상태인지(WP-3034) — 실행 중(RUNNING)·쉴 때 적용 대기(APPLY_PENDING)·접속 감시 상태({@link isConnectionWatchStatus}).
+ * 접속 실패도 Pod 는 떠 있다.
+ */
+export function isPodUp(status: string): boolean {
+  return status === 'RUNNING' || status === 'APPLY_PENDING' || isConnectionWatchStatus(status);
+}
+
+/**
+ * 실행 중인 상태인지 — 「재시작」「종료」를 보일지. 켜는 중(STARTING)이거나 Pod 가 떠 있으면({@link isPodUp}) 실행 중이다.
+ * 접속 감시의 두 상태(RECONNECTING·CONNECT_FAILED, WP-3034)도 Pod 가 떠 있으므로 실행 중이다 — 특히 접속 실패는 재시작이 사람의 해결책이다.
+ */
 export function isRunningStatus(status: AgentRuntimeStatus): boolean {
-  return status === 'STARTING' || status === 'RUNNING' || status === 'APPLY_PENDING';
+  return status === 'STARTING' || isPodUp(status);
 }
 
 /**
@@ -109,6 +131,8 @@ export function currentIssueKeys(s: { agentIssueKey?: string | null; agentIssueK
 /**
  * 상태 옆 한 줄 — 작업 중·차단됨이면 처리 중 이슈 키(여러 칸이 일하면 「첫 키 외 n건」, 전부는 keys — WP-1409),
  * 대기면 「다음 확인」+formatLocalDayClock24 표기(오늘이 아니면 날짜까지 — WP-2797), 실패면 사유. 보일 것이 없으면 null.
+ * 접속 실패(CONNECT_FAILED, WP-3034)도 FAILED 처럼 사유 한 줄 — 이유가 비었을 때의 대체 문구는 서버가 채워 보내므로 여기서는 message 를 그대로 쓴다.
+ * 다시 띄우는 중은 경고 아이콘(runtimeNotice)이 맡는다.
  */
 export function statusDetail(s: {
   status: AgentRuntimeStatus;
@@ -121,7 +145,7 @@ export function statusDetail(s: {
   /** 「다음 확인」 날짜 판정의 기준 시각 — 기본은 지금, 테스트에서 고정한다. */
   now?: Date;
 }): StatusDetail | null {
-  if (s.status === 'FAILED') return s.message ? { kind: 'error', text: s.message } : null;
+  if (s.status === 'FAILED' || s.status === 'CONNECT_FAILED') return s.message ? { kind: 'error', text: s.message } : null;
   if (s.status !== 'RUNNING' && s.status !== 'APPLY_PENDING') return null;
   if (s.agentState === 'WORKING' || s.agentState === 'BLOCKED') {
     const keys = currentIssueKeys(s);
@@ -135,10 +159,12 @@ export function statusDetail(s: {
 /**
  * 실행 중에도 보여야 하는 경고 한 줄(WP-1794) — 작업 공간이 메모리 한도로 다시 시작됐거나 쫓겨나 다시 떴다는 글.
  * agent-runner 가 최근 6시간 동안 observed message 에 싣는다. statusDetail 은 FAILED 에서만 message 를 보여 별도 함수로 둔다.
- * 실행 중(RUNNING·APPLY_PENDING·STARTING)이고 글이 비어 있지 않을 때만 그 글, 아니면 null(FAILED 는 기존 오류 사유가 맡는다).
+ * 실행 중(RUNNING·APPLY_PENDING·STARTING·RECONNECTING)이고 글이 비어 있지 않을 때만 그 글, 아니면 null(FAILED 는 기존 오류 사유가 맡는다).
+ * 다시 띄우는 중(RECONNECTING, WP-3034)은 runner 의 「…다시 띄웠습니다」 글을 그대로 보인다. 접속 실패(CONNECT_FAILED)는 이유를
+ * statusDetail 이 이미 보이므로 null — 같은 글이 두 번 나오지 않게.
  */
 export function runtimeNotice(s: { status: AgentRuntimeStatus; message: string | null | undefined }): string | null {
-  if (!isRunningStatus(s.status)) return null;
+  if (!isRunningStatus(s.status) || s.status === 'CONNECT_FAILED') return null;
   return s.message || null;
 }
 

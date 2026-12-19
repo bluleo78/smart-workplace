@@ -4242,3 +4242,172 @@ describe('Reconciler 모델 목록 받기', () => {
     expect(cluster.calls.filter((c) => c.startsWith('delete'))).toEqual([]);
   });
 });
+describe('connection watch (WP-3034)', () => {
+  const MIN = 60_000;
+  /** 오래 끊긴 AI 의 마지막 활동 — 감시 시작보다 한참 전(기록 없음 null 은 다시 띄우지 않으므로 재시작 시험은 이 값을 쓴다). */
+  const STALE = new Date(NOW.getTime() - 120 * MIN).toISOString();
+  const watchCfg = () => runnerConfig({ reconnectAfterMinutes: 30, connectFailAfterMinutes: 15 });
+
+  /** Pod 를 Ready 로 만든다 — readySince(ms)가 Ready 조건이 바뀐 시각이다. */
+  function setReady(cluster: FakeCluster, readySinceMs: number) {
+    const pod = cluster.get<V1Pod>('Pod', 'agent-42')!;
+    pod.status = {
+      phase: 'Running',
+      containerStatuses: [{ name: 'agent', ready: true, restartCount: 0, image: 'x', imageID: 'x' }],
+      conditions: [{ type: 'Ready', status: 'True', lastTransitionTime: new Date(readySinceMs) }],
+    } as V1Pod['status'];
+  }
+
+  /**
+   * 떠 있는 AI 하나와 시계. Reconciler 를 만든 뒤 시계를 밀어야 한다 — worksReachableSince 가 Reconciler 생성 시각이라
+   * 만들자마자 31분을 기대하면 Works 장애 보호에 걸려 재시작이 없다.
+   */
+  function setup(opts: { lastSeenAt?: string | null; cfg?: ReturnType<typeof runnerConfig>; readyMinAgo: number; elapseMin?: number }) {
+    const cluster = new FakeCluster();
+    const logs: unknown[] = [];
+    const agent = desiredAgent(opts.lastSeenAt === undefined ? {} : { lastSeenAt: opts.lastSeenAt });
+    seedRunningAgent(cluster, desiredAgent());
+    const works = new FakeWorks(desired([agent]));
+    const clock = { t: NOW.getTime() };
+    const r = makeReconciler(cluster, works, logs, opts.cfg ?? watchCfg(), () => new Date(clock.t));
+    clock.t += (opts.elapseMin ?? 32) * MIN;
+    setReady(cluster, clock.t - opts.readyMinAgo * MIN);
+    return { cluster, works, logs, clock, r };
+  }
+
+  const lastReport = (works: FakeWorks) => works.reportObserved.mock.calls.at(-1)?.[0];
+
+  it('recreatesPodOnceWhenNoWorksConnectionFor31Minutes', async () => {
+    const { cluster, works, logs, r } = setup({ lastSeenAt: STALE, readyMinAgo: 31 });
+    await r.reconcileOnce();
+    expect(cluster.calls).toEqual([`delete Pod/${podNameOf(42)}`]);
+    expect(logs).toContainEqual(expect.arrayContaining([expect.stringContaining('Works 접속이 없어')]));
+    await r.reportObserved();
+    expect(lastReport(works)).toEqual([
+      expect.objectContaining({ agentUserId: 42, connection: 'RESTARTING', message: expect.stringContaining('다시 띄웠습니다') }),
+    ]);
+  });
+
+  it('retriesRestartNextRoundWhenPodDeleteFailsOnce', async () => {
+    // 삭제가 실패한 회차는 「다시 띄웠다」를 적지 않는다 — 보고에 RESTARTING 이 없고, 다음 회차가 다시 시도한다(WP-3034)
+    const { cluster, works, clock, r } = setup({ lastSeenAt: STALE, readyMinAgo: 31 });
+    const del = vi.spyOn(cluster, 'delete').mockRejectedValueOnce(new ClusterError('delete', 'Pod', 'agent-42', 503, 'ServiceUnavailable', 'down'));
+    await r.reconcileOnce();
+    expect(cluster.calls.filter((c) => c.startsWith('delete'))).toEqual([]);
+    await r.reportObserved();
+    expect(lastReport(works)![0]).not.toHaveProperty('connection');
+    // 다음 회차 — 같은 Pod 가 그대로 떠 있으므로 다시 판정해 이번에는 지운다
+    clock.t += 5_000;
+    await r.reconcileOnce();
+    expect(del).toHaveBeenCalledTimes(2);
+    expect(cluster.calls.filter((c) => c.startsWith('delete'))).toEqual([`delete Pod/${podNameOf(42)}`]);
+    await r.reportObserved();
+    expect(lastReport(works)![0]).toMatchObject({ agentUserId: 42, connection: 'RESTARTING' });
+  });
+
+  it('restartsAtMostOnceEvenAfterAFailedDeleteRetry', async () => {
+    // 삭제가 한 번 실패해도 성공한 뒤에는 같은 generation 에서 더 띄우지 않는다
+    const { cluster, works, clock, r } = setup({ lastSeenAt: STALE, readyMinAgo: 31 });
+    vi.spyOn(cluster, 'delete').mockRejectedValueOnce(new ClusterError('delete', 'Pod', 'agent-42', 503, 'ServiceUnavailable', 'down'));
+    await r.reconcileOnce();
+    clock.t += 5_000;
+    await r.reconcileOnce();
+    expect(cluster.calls.filter((c) => c.startsWith('delete'))).toHaveLength(1);
+    // 새 Pod 가 떴지만 여전히 접속이 없다 — 15분이 지나도 더 띄우지 않고 실패로만 알린다
+    cluster.finishPodDeletion(podNameOf(42));
+    await r.reconcileOnce();
+    setReady(cluster, clock.t);
+    clock.t += 16 * MIN;
+    await r.reconcileOnce();
+    clock.t += 60 * MIN;
+    await r.reconcileOnce();
+    expect(cluster.calls.filter((c) => c.startsWith('delete'))).toHaveLength(1);
+    await r.reportObserved();
+    expect(lastReport(works)![0]).toMatchObject({ connection: 'CONNECT_FAILED' });
+  });
+
+  it('keepsPodReadyFor29Minutes', async () => {
+    const { cluster, works, r } = setup({ lastSeenAt: STALE, readyMinAgo: 29 });
+    await r.reconcileOnce();
+    expect(cluster.calls.filter((c) => c.startsWith('delete'))).toEqual([]);
+    await r.reportObserved();
+    expect(lastReport(works)![0]).not.toHaveProperty('connection');
+    expect(lastReport(works)![0]).not.toHaveProperty('connectionSince');
+  });
+
+  it('reportsConnectFailedAfter15MinutesAndStopsRestarting', async () => {
+    const { cluster, works, clock, r } = setup({ lastSeenAt: STALE, readyMinAgo: 31 });
+    await r.reconcileOnce();
+    expect(cluster.calls).toEqual([`delete Pod/${podNameOf(42)}`]);
+    // 지워진 Pod 가 사라지면 다음 회차가 새 Pod 를 만들고, 그 Pod 도 접속하지 않은 채 Ready 가 된다
+    cluster.finishPodDeletion(podNameOf(42));
+    await r.reconcileOnce();
+    expect(cluster.get('Pod', podNameOf(42))).toBeDefined();
+    setReady(cluster, clock.t);
+    clock.t += 16 * MIN;
+    cluster.calls.length = 0;
+    await r.reconcileOnce();
+    expect(cluster.calls.filter((c) => c.startsWith('delete'))).toEqual([]);
+    await r.reportObserved();
+    expect(lastReport(works)).toEqual([
+      expect.objectContaining({
+        connection: 'CONNECT_FAILED',
+        message: expect.stringContaining('다시 띄운 뒤 15분 동안 Works 에 접속하지 않았습니다'),
+      }),
+    ]);
+  });
+
+  it('clusterCheckDoesNotWakeForConnectionLoss', async () => {
+    // 감시는 조정 회차 박자로만 돈다 — 30초 다시 보기가 재시작을 깨우지 않는다
+    const { cluster, clock, r } = setup({ lastSeenAt: STALE, readyMinAgo: 0, elapseMin: 0 });
+    await r.reconcileOnce();
+    clock.t += 31 * MIN;
+    setReady(cluster, clock.t - 31 * MIN);
+    expect(await r.clusterNeedsReconcile()).toBe(false);
+    expect(cluster.calls.filter((c) => c.startsWith('delete'))).toEqual([]);
+  });
+
+  it('reconcilerResetsReachableSinceAfterDesiredFailure', async () => {
+    // Review Focus 7 — Works 가 막혔다 돌아온 첫 회차에 한꺼번에 다시 띄우지 않는다
+    const { cluster, works, clock, r } = setup({ readyMinAgo: 120, elapseMin: 60 });
+    works.desired = desired([desiredAgent({ lastSeenAt: new Date(clock.t - 40 * MIN).toISOString() })]);
+    vi.spyOn(works, 'getDesired').mockRejectedValueOnce(new Error('works down'));
+    await expect(r.reconcileOnce()).rejects.toThrow('works down');
+    await r.reconcileOnce();
+    expect(cluster.calls.filter((c) => c.startsWith('delete'))).toEqual([]);
+    clock.t += 29 * MIN;
+    await r.reconcileOnce();
+    expect(cluster.calls.filter((c) => c.startsWith('delete'))).toEqual([]);
+    clock.t += 2 * MIN;
+    await r.reconcileOnce();
+    expect(cluster.calls.filter((c) => c.startsWith('delete'))).toEqual([`delete Pod/${podNameOf(42)}`]);
+  });
+
+  it('defaultFixtureConfigNeverWatches', async () => {
+    const { cluster, works, r } = setup({ lastSeenAt: STALE, readyMinAgo: 31, cfg: runnerConfig() });
+    await r.reconcileOnce();
+    expect(cluster.calls.filter((c) => c.startsWith('delete'))).toEqual([]);
+    await r.reportObserved();
+    expect(lastReport(works)![0]).not.toHaveProperty('connection');
+  });
+
+  it('neverRestartsWhenLastSeenAtIsNull', async () => {
+    // WP-3034 리뷰 — 접속·활동 기록이 한 번도 없으면(null) 이벤트 연결이 없는 이미지와 고장 난 Pod 를 가를 수 없어 다시 띄우지 않는다
+    const { cluster, works, r } = setup({ lastSeenAt: null, readyMinAgo: 31 });
+    await r.reconcileOnce();
+    expect(cluster.calls.filter((c) => c.startsWith('delete'))).toEqual([]);
+    await r.reportObserved();
+    expect(lastReport(works)![0]).not.toHaveProperty('connection');
+  });
+
+  it('neverWatchesWhenServerOmitsLastSeenAt', async () => {
+    const { cluster, r } = setup({ readyMinAgo: 31 });
+    await r.reconcileOnce();
+    expect(cluster.calls.filter((c) => c.startsWith('delete'))).toEqual([]);
+  });
+});
+
+/** 테스트에서 Pod 이름 — manifest 의 podName 과 같은 규칙(agent-<id>). */
+function podNameOf(id: number) {
+  return `agent-${id}`;
+}

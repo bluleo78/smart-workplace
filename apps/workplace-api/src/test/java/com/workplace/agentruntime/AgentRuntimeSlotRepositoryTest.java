@@ -993,7 +993,7 @@ class AgentRuntimeSlotRepositoryTest extends IntegrationTestBase {
         true,
         List.of(
             new RunnerObservedAgent(
-                agent, null, "RUNNING", null, null, null, startedAt, null, null)));
+                agent, null, "RUNNING", null, null, null, startedAt, null, null, null, null)));
   }
 
   /** runner 가 관찰한 started_at 이 보고한 Pod 시작보다 30초 넘게 늦으면 보고한 값을 비운다 — 더 이른 값이면 그대로(WP-1958). */
@@ -1144,7 +1144,7 @@ class AgentRuntimeSlotRepositoryTest extends IntegrationTestBase {
         true,
         List.of(
             new RunnerObservedAgent(
-                agent, null, phase, null, null, null, startedAt, null, podUid)));
+                agent, null, phase, null, null, null, startedAt, null, podUid, null, null)));
   }
 
   /**

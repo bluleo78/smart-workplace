@@ -66,6 +66,9 @@ export function runnerConfig(overrides: Partial<RunnerConfig> = {}): RunnerConfi
     // 기존 테스트가 정리 기능 없이 돌도록 기본은 끔(0) — 정리 테스트만 일수를 덮어쓴다(WP-2358)
     workSweepGraceDays: 0,
     workSweepImage: 'busybox:1.37',
+    // 기존 테스트가 Ready 시각 없는 Pod 로 갑자기 재시작되지 않게 접속 감시는 기본 끔(0) — 켜려면 덮어쓴다(WP-3034)
+    reconnectAfterMinutes: 0,
+    connectFailAfterMinutes: 0,
     ...overrides,
   };
 }

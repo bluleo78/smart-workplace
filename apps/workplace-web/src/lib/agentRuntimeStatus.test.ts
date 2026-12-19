@@ -8,6 +8,7 @@ import {
   formatMemory,
   formatUptime,
   freeSeats,
+  isPodUp,
   isRunningStatus,
   locationDeleteBlockReason,
   locationOptionLabel,
@@ -263,6 +264,35 @@ describe('runtimeNotice — 다시 시작됐다는 경고 한 줄 (WP-1794)', ()
     expect(runtimeNotice({ status: 'RUNNING', message: null })).toBeNull()
     expect(runtimeNotice({ status: 'RUNNING', message: '' })).toBeNull()
     expect(runtimeNotice({ status: 'RUNNING', message: undefined })).toBeNull()
+  })
+})
+
+describe('접속 감시 상태 — 다시 띄우는 중·접속 실패 (WP-3034)', () => {
+  const base = { agentState: null, agentIssueKey: null, agentNextCheckAt: null } as const
+  test('RECONNECTING 은 info 「다시 띄우는 중」, CONNECT_FAILED 는 error 「접속 실패」', () => {
+    expect(statusPill('RECONNECTING', 'WORKING')).toEqual({ label: '다시 띄우는 중', type: 'info' })
+    expect(statusPill('CONNECT_FAILED', 'IDLE')).toEqual({ label: '접속 실패', type: 'error' })
+  })
+  test('CONNECT_FAILED 는 서버가 채운 이유를 FAILED 처럼 한 줄로 보이고, 경고 아이콘 글은 없다', () => {
+    expect(statusDetail({ ...base, status: 'CONNECT_FAILED', message: '다시 띄운 뒤 15분 동안 Works 에 접속하지 않았습니다' })).toEqual({
+      kind: 'error',
+      text: '다시 띄운 뒤 15분 동안 Works 에 접속하지 않았습니다',
+    })
+    // 이유가 비었을 때의 대체 문구는 서버(AgentRuntimeStatusResolver.reason)가 채워 보낸다 — 화면은 따로 만들지 않는다
+    expect(statusDetail({ ...base, status: 'CONNECT_FAILED', message: null })).toBeNull()
+    expect(runtimeNotice({ status: 'CONNECT_FAILED', message: 'x' })).toBeNull()
+    expect(runtimeNotice({ status: 'RECONNECTING', message: 'Works 접속이 30분 넘게 없어 작업 공간을 다시 띄웠습니다' })).toContain('다시 띄웠습니다')
+  })
+  test('RECONNECTING 은 한 줄 설명이 없다(다시 띄운 글은 경고 아이콘이 맡는다)', () => {
+    expect(statusDetail({ ...base, status: 'RECONNECTING', message: 'Works 접속이 30분 넘게 없어 작업 공간을 다시 띄웠습니다' })).toBeNull()
+  })
+  test('isPodUp — Pod 가 떠 있는 네 상태만', () => {
+    expect(['RUNNING', 'APPLY_PENDING', 'RECONNECTING', 'CONNECT_FAILED'].every((x) => isPodUp(x))).toBe(true)
+    expect(['OFF', 'STARTING', 'STOPPING', 'FAILED'].some((x) => isPodUp(x))).toBe(false)
+  })
+  test('두 상태 모두 실행 중으로 본다(재시작·종료 단추)', () => {
+    expect(isRunningStatus('RECONNECTING')).toBe(true)
+    expect(isRunningStatus('CONNECT_FAILED')).toBe(true)
   })
 })
 

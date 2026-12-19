@@ -2,6 +2,7 @@ package com.workplace.issue.workflow.service;
 
 import com.workplace.global.ai.AgentAccountLimit;
 import com.workplace.global.ai.AgentAccountLimits;
+import com.workplace.global.ai.AgentActivityLookup;
 import com.workplace.global.ai.AgentRuntimeSummaries;
 import com.workplace.global.ai.AgentRuntimeSummary;
 import com.workplace.global.realtime.AgentConnectionRepository;
@@ -78,6 +79,9 @@ public class WorkflowUnresponsiveService {
   private final ProjectRepository projectRepository;
   private final AgentConnectionRepository agentConnectionRepository;
   private final AgentRuntimeSummaries agentRuntimeSummaries;
+  // managed AI 의 마지막 활동 시각(WP-3034, 이벤트 연결·하트비트 중 늦은 것) — 실행기 desired 의 lastSeenAt 과 같은 정의를 포트 한
+  // 곳에서 읽는다.
+  private final AgentActivityLookup agentActivity;
   private final AiAgentRepository aiAgentRepository;
   private final WorkflowAgentWorkBridge bridge;
   private final ApplicationEventPublisher publisher;
@@ -95,6 +99,14 @@ public class WorkflowUnresponsiveService {
    */
   static final Duration RECHECK_AFTER = Duration.ofMinutes(5);
 
+  /**
+   * managed AI 의 활동 창(WP-3034) — 마지막 활동(이벤트 연결·하트비트 중 늦은 것)이 이보다 오래되면 Pod 가 떠 있어도 살아 있지 않다고 본다.
+   * 실행기의 접속 감시 기준(다시 띄우기 30분 + 다시 띄운 뒤 접속 실패 15분)을 더한 값이라, 보통은 실행기의 판정(RESTARTING·CONNECT_FAILED)이
+   * 먼저 나오고 이 창은 판정이 없을 때(실행기 재시작으로 메모리 판정이 사라짐·한 번도 활동 기록이 없어 실행기가 다시 띄우지 않는 AI)만 뒷받침한다. 실행기 기준을
+   * 바꾸면(Helm connectionWatch) 함께 맞춘다.
+   */
+  static final Duration MANAGED_ACTIVITY_WINDOW = Duration.ofMinutes(45);
+
   /** 후보 조회·방문마다 쓰는 짧은 트랜잭션 — NESTED 를 고른 이유는 {@link WorkflowTimerService} 의 같은 칸과 같다. */
   private final TransactionTemplate visitTx;
 
@@ -105,6 +117,7 @@ public class WorkflowUnresponsiveService {
       ProjectRepository projectRepository,
       AgentConnectionRepository agentConnectionRepository,
       AgentRuntimeSummaries agentRuntimeSummaries,
+      AgentActivityLookup agentActivity,
       AiAgentRepository aiAgentRepository,
       WorkflowAgentWorkBridge bridge,
       ApplicationEventPublisher publisher,
@@ -118,6 +131,7 @@ public class WorkflowUnresponsiveService {
     this.projectRepository = projectRepository;
     this.agentConnectionRepository = agentConnectionRepository;
     this.agentRuntimeSummaries = agentRuntimeSummaries;
+    this.agentActivity = agentActivity;
     this.aiAgentRepository = aiAgentRepository;
     this.bridge = bridge;
     this.publisher = publisher;
@@ -555,17 +569,52 @@ public class WorkflowUnresponsiveService {
   }
 
   /**
+   * managed AI 가 살아 있는지(WP-2596·WP-3034) — Pod 가 돌고(running), 실행기가 접속 문제(다시 띄우는 중·접속 실패)로 판정하지 않았고,
+   * 마지막 활동이 {@link #MANAGED_ACTIVITY_WINDOW} 안이다. 실행기의 판정만 믿으면 실행기 재시작(메모리 판정이 사라짐)·활동 기록이 한 번도 없는
+   * AI(실행기가 다시 띄우지 않음)를 영영 살아 있다고 보므로 활동 창을 뒷받침으로 둔다.
+   *
+   * @param activityAt 마지막 활동(이벤트 연결·하트비트 중 늦은 것, 없으면 null — 기록이 없으면 살아 있지 않다)
+   */
+  private static boolean managedAlive(
+      AgentRuntimeSummary summary, Instant activityAt, Instant now) {
+    return summary.running()
+        && !summary.connectionLost()
+        && activityAt != null
+        && !activityAt.isBefore(now.minus(MANAGED_ACTIVITY_WINDOW));
+  }
+
+  /**
+   * managed AI 가 살아 있지 않게 된 시각(WP-2753·WP-3034) — 실행 설정 요약이 없으면 null. 요약의 꺼진 시각이 기본이고, Pod 는 떠
+   * 있는데(running) 살아 있지 않은 AI 는 꺼진 시각이 남지 않을 수 있으므로(Pod 가 꺼질 때만 적힌다) 견줄 시각과 더 늦은 쪽을 쓴다 — 실행기가 접속 문제로
+   * 판정했으면 그 판정 시각, 아니면(활동이 창 밖·없음) 마지막 활동 시각(없으면 꺼진 시각 그대로 — 그것도 없으면 호출 쪽이 방문에 들어간 시각을 쓴다). 그러지 않으면
+   * 시작 안 함 기준이 방문에 들어간 시각으로 돌아가, 살아 있는 동안 오래 기다린 방문이 살아 있지 않게 되자마자 멈춘다.
+   */
+  private static Instant notAliveSince(AgentRuntimeSummary summary, Instant activityAt) {
+    if (summary == null) return null;
+    Instant since = summary.notRunningSince();
+    if (!summary.running()) return since;
+    Instant other = summary.connectionLost() ? summary.observedConnectionSince() : activityAt;
+    // 둘 중 늦은 것 — 하나가 없으면 다른 하나.
+    if (other == null || (since != null && since.isAfter(other))) return since;
+    return other;
+  }
+
+  /**
    * 담당 AI 마다 판정 사실을 모은다. 접속(agent_connection)·실행 설정 요약·열린 작업 행은 담당 AI id 로 한 번씩 읽는다 — 가용성
    * 조회(WP-2244 {@code AgentAvailabilityService})와 같은 출처·같은 꺼짐 기준(외부 AI 만, 마지막 접속 15분, DB 시계)이다. 마지막
    * 소식 계산용으로 행의 하트비트 시각(WP-2352)도 함께 넘기고, managed AI 가 이 이슈의 하위 키를 들고 있으면 그 키는 빼고 이 이슈 키를 더해 「들고 있지
-   * 않음」으로 몰리지 않게 한다. {@code alive}(WP-2596)는 종류별로 정한다 — managed 는 실행 설정 요약의 running, 비managed 외부 AI
-   * 는 15분 안 접속, 내부 AI 는 늘 true.
+   * 않음」으로 몰리지 않게 한다. {@code alive}(WP-2596·WP-3034)는 종류별로 정한다 — managed 는 {@link
+   * #managedAlive}(running·실행기 판정 없음·마지막 활동 {@link #MANAGED_ACTIVITY_WINDOW} 안), 비managed 외부 AI 는
+   * 15분 안 접속, 내부 AI 는 늘 true. managed 의 마지막 활동은 managed AI id 로만 한 번에 읽는다.
    */
   private List<AgentFacts> factsOf(
       IssueRow issue, List<AssigneeInfo> agents, String issueKey, Instant now) {
     List<Long> ids = agents.stream().map(AssigneeInfo::id).toList();
     Map<Long, LastSeen> seen = agentConnectionRepository.findLastSeen(ids);
     Map<Long, AgentRuntimeSummary> summaries = agentRuntimeSummaries.summariesOf(ids);
+    // managed AI 의 마지막 활동(WP-3034) — 실행 설정 요약이 있는 AI 만 한 번에 읽는다(N+1 없음, 없으면 부르지 않는다). 키 없음 = 기록 없음.
+    Map<Long, Instant> activity =
+        summaries.isEmpty() ? Map.of() : agentActivity.lastActivityAt(summaries.keySet());
     // 계정 한도(WP-2401) — 묶이지 않은 AI·폐기 계정은 결과에 없어 null(지금 규칙 그대로)이 된다.
     Map<Long, AgentAccountLimit> limits = agentAccountLimits.limitsOf(ids, now);
     // 판정에는 이 이슈의 진행 행만 쓴다 — 다른 이슈 행은 바쁨 판정이 쓰던 것인데 WP-2596 에서 바쁨을 없앴다.
@@ -579,17 +628,26 @@ public class WorkflowUnresponsiveService {
     for (AssigneeInfo a : agents) {
       LastSeen s = seen.get(a.id());
       boolean external = a.isExternalAgent();
+      AgentRuntimeSummary summary = summaries.get(a.id());
+      // managed AI(실행 설정 요약 있음)도 접속 중 여부를 계산한다 — 까닭 문구의 마지막 접속 표기에만 쓰고 살아 있음 판정에는 쓰지 않는다(WP-3034).
+      // 비managed 는 외부 AI 만 접속을 본다(지금 규칙 그대로).
       boolean online =
-          external
+          (external || summary != null)
               && s != null
               && AiAgentStatusService.isConnectedWithin(
                   s.at(), s.now(), AiAgentStatusService.ASSIGNABLE_ONLINE_WINDOW);
       WorkRow row = here.get(a.id());
-      AgentRuntimeSummary summary = summaries.get(a.id());
-      // 살아 있음(WP-2596) — managed 는 실행 설정 요약의 running, 비managed 외부 AI 는 접속 중, 내부 AI 는 늘 true.
-      // 시작 안 함 판정은 살아 있는 AI 에게 하지 않는다(바빠서 못 집은 것이므로). 배정 가용성(AgentAvailabilityService)과 달리
-      // managed 는 접속을 보지 않는다 — 이슈 본문이 running 만으로 정했다.
-      boolean alive = summary != null ? summary.running() : (!external || online);
+      // managed AI 의 마지막 활동(WP-3034) — 이벤트 연결과 하트비트 중 늦은 것(실행기 desired 의 lastSeenAt 과 같은 정의).
+      Instant activityAt = activity.get(a.id());
+      // 살아 있음(WP-2596) — managed 는 running·실행기 판정 없음·활동 45분 안, 비managed 외부 AI 는 접속 중, 내부 AI 는 늘
+      // true.
+      // 시작 안 함 판정은 살아 있는 AI 에게 하지 않는다(바빠서 못 집은 것이므로). managed 의 활동 창은 실행기의 30분+15분 뒤라 실행기 판정이
+      // 먼저 나오고, 판정이 없을 때만 이 창이 뒷받침한다(WP-3034).
+      boolean alive =
+          summary != null ? managedAlive(summary, activityAt, now) : (!external || online);
+      // 살아 있지 않게 된 시각(WP-2753) — 실행 설정 행이 없는 외부·내부 AI 는 null. Pod 는 떠 있는데 살아 있지 않은 managed AI 는 꺼진
+      // 시각과 판정 시각(판정이 있으면)·마지막 활동 시각(없으면) 중 늦은 쪽을 쓴다(WP-3034).
+      Instant notAliveSince = notAliveSince(summary, activityAt);
       List<String> held = summary == null ? List.of() : summary.issueKeys();
       // 하위 이슈 키 = 이 이슈 일(WP-2352) — 소식 없음의 「들고 있지 않음」 판정이 하위 키를 들고 있는 AI 를 몰지 않게 넘기는 키만 다듬는다.
       if (!held.isEmpty()) {
@@ -610,8 +668,7 @@ public class WorkflowUnresponsiveService {
               issueKey,
               row == null ? null : row.heartbeatAt(),
               limits.get(a.id()),
-              // 살아 있지 않게 된 시각(WP-2753) — 실행 설정 행이 없는 외부·내부 AI 는 null.
-              summary != null ? summary.notRunningSince() : null));
+              notAliveSince));
     }
     return facts;
   }

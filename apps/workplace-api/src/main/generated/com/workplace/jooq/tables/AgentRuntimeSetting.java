@@ -305,6 +305,17 @@ public class AgentRuntimeSetting extends TableImpl<AgentRuntimeSettingRecord> {
      */
     public final TableField<AgentRuntimeSettingRecord, OffsetDateTime> NOT_RUNNING_SINCE = createField(DSL.name("not_running_since"), SQLDataType.TIMESTAMPWITHTIMEZONE(6), this, "살아 있음(desired RUN · phase RUNNING · 칸 안 막힘)이 아니게 된 것을 감시가 처음 본 시각(WP-2753). 살아 있으면 NULL — 감시 회차 시작에 기록·비운다");
 
+    /**
+     * The column <code>public.agent_runtime_setting.observed_connection</code>.
+     */
+    public final TableField<AgentRuntimeSettingRecord, String> OBSERVED_CONNECTION = createField(DSL.name("observed_connection"), SQLDataType.VARCHAR(16), this, "");
+
+    /**
+     * The column
+     * <code>public.agent_runtime_setting.observed_connection_since</code>.
+     */
+    public final TableField<AgentRuntimeSettingRecord, OffsetDateTime> OBSERVED_CONNECTION_SINCE = createField(DSL.name("observed_connection_since"), SQLDataType.TIMESTAMPWITHTIMEZONE(6), this, "");
+
     private AgentRuntimeSetting(Name alias, Table<AgentRuntimeSettingRecord> aliased) {
         this(alias, aliased, (Field<?>[]) null, null);
     }
@@ -459,6 +470,7 @@ public class AgentRuntimeSetting extends TableImpl<AgentRuntimeSettingRecord> {
             Internal.createCheck(this, DSL.name("agent_runtime_setting_agent_state_check"), "(((agent_state)::text = ANY ((ARRAY['IDLE'::character varying, 'WORKING'::character varying, 'BLOCKED'::character varying])::text[])))", true),
             Internal.createCheck(this, DSL.name("agent_runtime_setting_apply_mode_check"), "(((apply_mode)::text = ANY ((ARRAY['IDLE'::character varying, 'NOW'::character varying])::text[])))", true),
             Internal.createCheck(this, DSL.name("agent_runtime_setting_desired_check"), "(((desired)::text = ANY ((ARRAY['RUN'::character varying, 'STOP'::character varying])::text[])))", true),
+            Internal.createCheck(this, DSL.name("agent_runtime_setting_observed_connection_check"), "(((observed_connection)::text = ANY ((ARRAY['RESTARTING'::character varying, 'CONNECT_FAILED'::character varying])::text[])))", true),
             Internal.createCheck(this, DSL.name("agent_runtime_setting_phase_check"), "(((phase)::text = ANY ((ARRAY['STARTING'::character varying, 'RUNNING'::character varying, 'STOPPING'::character varying, 'STOPPED'::character varying, 'FAILED'::character varying])::text[])))", true),
             Internal.createCheck(this, DSL.name("agent_runtime_setting_slot_limit_check"), "(((slot_limit >= 1) AND (slot_limit <= 20)))", true)
         );

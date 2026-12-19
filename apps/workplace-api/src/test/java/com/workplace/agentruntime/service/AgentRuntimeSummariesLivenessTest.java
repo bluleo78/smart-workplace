@@ -272,9 +272,13 @@ class AgentRuntimeSummariesLivenessTest extends IntegrationTestBase {
     assertThat(since().toInstant()).isEqualTo(T0.toInstant());
   }
 
-  /** summariesOf 가 칸을 싣는다 — 살아 있지 않으면 값, RUN·RUNNING 이면 칸에 남은 값이 있어도 null. */
+  /**
+   * summariesOf 가 칸을 그대로 싣는다 — RUN·RUNNING 이어도 칸에 남은 값을 가리지 않는다(WP-3034). 다시 뜬 AI 가 Ready 뒤 접속 전 틈에
+   * 「살아 있지 않음」(접속 기준)이 되므로, 그 틈 동안 꺼진 시각부터 시작 안 함을 세려면 칸이 필요하다. recordLiveness 가 새 Pod 가 유예를 넘겨 살 때
+   * 칸을 비우므로 오래 살아 있는 AI 의 칸은 이미 null 이다.
+   */
   @Test
-  void summariesOf_carriesNotRunningSince() {
+  void summariesOf_carriesNotRunningSince_evenWhileRunning() {
     phase("STARTING");
     setSince(T0);
     AgentRuntimeSummary notRunning = summaries.summariesOf(List.of(agent)).get(agent);
@@ -284,6 +288,6 @@ class AgentRuntimeSummariesLivenessTest extends IntegrationTestBase {
     phase("RUNNING");
     AgentRuntimeSummary running = summaries.summariesOf(List.of(agent)).get(agent);
     assertThat(running.running()).isTrue();
-    assertThat(running.notRunningSince()).isNull();
+    assertThat(running.notRunningSince()).isEqualTo(Instant.from(T0));
   }
 }

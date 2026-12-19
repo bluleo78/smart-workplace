@@ -1,6 +1,8 @@
 package com.workplace.agentruntime;
 
+import static com.workplace.jooq.Tables.AGENT_CONNECTION;
 import static com.workplace.jooq.Tables.AGENT_RUNTIME_SETTING;
+import static com.workplace.jooq.Tables.AGENT_WORK;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.authentication;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
@@ -21,13 +23,21 @@ import com.workplace.agentruntime.repository.AgentRuntimeSlotRepository;
 import com.workplace.agentruntime.service.AgentLocationService;
 import com.workplace.agentruntime.service.AgentRuntimeSettingService;
 import com.workplace.auth.service.AgentApiKeyService;
+import com.workplace.global.realtime.AgentConnectionRepository;
 import com.workplace.global.realtime.ResourceChangedEvent;
 import com.workplace.global.security.JwtTokenProvider;
 import com.workplace.global.tenant.TenantContext;
+import com.workplace.issue.repository.IssueRepository;
+import com.workplace.issue.support.IssueSeeds;
+import com.workplace.project.dto.CreateProjectRequest;
+import com.workplace.project.service.ProjectService;
 import com.workplace.support.IntegrationTestBase;
 import com.workplace.support.TestFixtures;
 import com.workplace.support.WebSessionAuth;
+import java.time.Instant;
 import java.time.OffsetDateTime;
+import java.time.ZoneOffset;
+import java.time.temporal.ChronoUnit;
 import java.util.List;
 import java.util.Map;
 import org.jooq.DSLContext;
@@ -71,6 +81,9 @@ class RunnerApiTest extends IntegrationTestBase {
   @Autowired AgentApiKeyService keyService;
   @Autowired AgentRuntimeSlotRepository slots;
   @Autowired ApplicationEvents appEvents;
+  @Autowired AgentConnectionRepository agentConnections;
+  @Autowired ProjectService projectService;
+  @Autowired IssueRepository issueRepository;
 
   private long admin;
   private AgentRuntimeTestFixtures fx;
@@ -130,6 +143,106 @@ class RunnerApiTest extends IntegrationTestBase {
         .set(AGENT_RUNTIME_SETTING.APPLY_MODE, mode)
         .where(AGENT_RUNTIME_SETTING.AGENT_USER_ID.eq(agent))
         .execute();
+  }
+
+  /** desired 응답 agents 배열에서 AI 한 명의 항목. */
+  private static JsonNode agentNode(JsonNode agents, long agentUserId) {
+    for (JsonNode n : agents) {
+      if (n.get("agentUserId").asLong() == agentUserId) {
+        return n;
+      }
+    }
+    throw new AssertionError("desired 에 AI 가 없다: " + agentUserId);
+  }
+
+  /** WP-3034 — 접속 기록이 있으면 그 시각, 없으면 null 을 싣는다(runner 가 null 과 「옛 서버」를 가른다). */
+  @Test
+  void desired_carriesLastSeenAt_nullWithoutConnection() throws Exception {
+    agentConnections.touch(List.of(a1));
+    // a1 은 L1 기본 위치 — 접속 기록 없는 AI 를 L1 에 하나 더 켜서 null 을 확인한다.
+    long silent = fx.runningAgent(null);
+    JsonNode agents = fx.json(desired(t1).andExpect(status().isOk())).get("agents");
+    JsonNode one = agentNode(agents, a1);
+    assertThat(one.get("lastSeenAt").isTextual()).isTrue();
+    JsonNode none = agentNode(agents, silent);
+    // 키는 있고 값만 null — 키가 없으면 runner 가 「옛 서버」로 보고 감시를 건너뛴다.
+    assertThat(none.has("lastSeenAt")).isTrue();
+    assertThat(none.get("lastSeenAt").isNull()).isTrue();
+  }
+
+  /** 접속 기록 시각을 직접 맞춘다(WP-3034) — 행이 없으면 만든 뒤 덮는다. */
+  private void setLastSeen(long agent, Instant at) {
+    agentConnections.touch(List.of(agent));
+    dsl.update(AGENT_CONNECTION)
+        .set(AGENT_CONNECTION.LAST_SEEN_AT, at.atOffset(ZoneOffset.UTC))
+        .where(AGENT_CONNECTION.USER_ID.eq(agent))
+        .execute();
+  }
+
+  /** 새 프로젝트의 열린 이슈 하나에 AI 의 진행 중 작업 행을 넣는다(WP-3034) — heartbeat 가 null 이면 비운다. */
+  private void seedWork(long agent, String state, Instant updatedAt, Instant heartbeat) {
+    String key = TestFixtures.uniqueProjectKey("R");
+    var project = projectService.create(admin, new CreateProjectRequest(key, "PR-" + key, "x"));
+    long issue =
+        IssueSeeds.insert(issueRepository, baseDsl, project.id(), 1, "w", null, "MID", null, admin)
+            .id();
+    dsl.insertInto(AGENT_WORK)
+        .set(AGENT_WORK.ISSUE_ID, issue)
+        .set(AGENT_WORK.WORKER_ID, agent)
+        .set(AGENT_WORK.TOOL, "claude-code")
+        .set(AGENT_WORK.STATE, state)
+        .set(AGENT_WORK.UPDATED_AT, updatedAt.atOffset(ZoneOffset.UTC))
+        .set(AGENT_WORK.STATE_CHANGED_AT, updatedAt.atOffset(ZoneOffset.UTC))
+        .set(AGENT_WORK.HEARTBEAT_AT, heartbeat == null ? null : heartbeat.atOffset(ZoneOffset.UTC))
+        .execute();
+  }
+
+  /** desired 응답에서 AI 한 명의 lastSeenAt(시각). */
+  private Instant lastSeenOf(long agent) throws Exception {
+    JsonNode agents = fx.json(desired(t1).andExpect(status().isOk())).get("agents");
+    return Instant.parse(agentNode(agents, agent).get("lastSeenAt").asText());
+  }
+
+  /** WP-3034 리뷰 — 이벤트 연결(SSE)은 오래 끊겼어도 AI 세션이 하트비트를 보내면(MCP 로 일하는 중) 그 시각을 싣는다. */
+  @Test
+  void desired_lastSeenAt_usesRecentHeartbeatOverOldConnection() throws Exception {
+    Instant now = Instant.now().truncatedTo(ChronoUnit.MICROS);
+    setLastSeen(a1, now.minus(3, ChronoUnit.HOURS));
+    Instant beat = now.minus(2, ChronoUnit.MINUTES);
+    seedWork(a1, "WORKING", now.minus(5, ChronoUnit.HOURS), beat);
+
+    assertThat(lastSeenOf(a1)).isEqualTo(beat);
+  }
+
+  /**
+   * WP-3034 리뷰 — 작업 중 행의 updated_at 은 활동으로 치지 않는다. 사람이 답하면 서버가 WORKING·updated_at=now() 로 되돌리는 등 서버
+   * 경로도 갱신해, 죽은 AI 가 살아 보여 재시작을 미루거나 회복으로 오인하게 된다. 하트비트가 없으면 오래된 접속 시각 그대로다.
+   */
+  @Test
+  void desired_lastSeenAt_ignoresServerSideWorkingUpdate() throws Exception {
+    Instant now = Instant.now().truncatedTo(ChronoUnit.MICROS);
+    Instant old = now.minus(3, ChronoUnit.HOURS);
+    setLastSeen(a1, old);
+    seedWork(a1, "WORKING", now.minus(1, ChronoUnit.MINUTES), null);
+
+    assertThat(lastSeenOf(a1)).isEqualTo(old);
+  }
+
+  /**
+   * WP-3034 리뷰 — Pod 가 뜰 때 진입점이 남기는 agent_reported_at 은 활동으로 치지 않는다(세션이 죽은 Pod 가 회복한 것처럼 보여 재시작이
+   * 되풀이되지 않게). 작업 행이 없으면 오래된 접속 시각 그대로다.
+   */
+  @Test
+  void desired_lastSeenAt_ignoresAgentReportedAt() throws Exception {
+    Instant now = Instant.now().truncatedTo(ChronoUnit.MICROS);
+    Instant old = now.minus(3, ChronoUnit.HOURS);
+    setLastSeen(a1, old);
+    dsl.update(AGENT_RUNTIME_SETTING)
+        .set(AGENT_RUNTIME_SETTING.AGENT_REPORTED_AT, now.atOffset(ZoneOffset.UTC))
+        .where(AGENT_RUNTIME_SETTING.AGENT_USER_ID.eq(a1))
+        .execute();
+
+    assertThat(lastSeenOf(a1)).isEqualTo(old);
   }
 
   /** desired 응답에서 A1 의 applyNow. */
@@ -621,6 +734,54 @@ class RunnerApiTest extends IntegrationTestBase {
                 .where(AGENT_RUNTIME_SETTING.AGENT_USER_ID.eq(a1))
                 .fetchOne(0, Long.class))
         .isNull();
+  }
+
+  /** 설정 행에 저장된 관찰 접속 칸(WP-3034). */
+  private org.jooq.Record2<String, OffsetDateTime> observedConnectionOf(long agent) {
+    return dsl.select(
+            AGENT_RUNTIME_SETTING.OBSERVED_CONNECTION,
+            AGENT_RUNTIME_SETTING.OBSERVED_CONNECTION_SINCE)
+        .from(AGENT_RUNTIME_SETTING)
+        .where(AGENT_RUNTIME_SETTING.AGENT_USER_ID.eq(agent))
+        .fetchOne();
+  }
+
+  /**
+   * WP-3034: 보고의 connection·connectionSince 를 저장하고, connection 을 빼고 보고하면 저장 칸이
+   * 지워진다(failedGeneration 과 같이 보고 값 그대로 덮어쓴다 — 회복·옛 runner).
+   */
+  @Test
+  void observed_withoutConnection_clearsStoredConnection() throws Exception {
+    long g = fx.generationOf(a1);
+    String base =
+        "{\"agents\":[{\"agentUserId\":"
+            + a1
+            + ",\"observedGeneration\":"
+            + g
+            + ",\"phase\":\"RUNNING\"";
+    OffsetDateTime since = OffsetDateTime.now().minusMinutes(3);
+
+    observed(
+            t1,
+            base + ",\"connection\":\"CONNECT_FAILED\",\"connectionSince\":\"" + since + "\"}]}")
+        .andExpect(status().isOk());
+    assertThat(observedConnectionOf(a1).value1()).isEqualTo("CONNECT_FAILED");
+    assertThat(observedConnectionOf(a1).value2()).isNotNull();
+
+    observed(t1, base + "}]}").andExpect(status().isOk());
+    assertThat(observedConnectionOf(a1).value1()).isNull();
+    assertThat(observedConnectionOf(a1).value2()).isNull();
+  }
+
+  /** WP-3034: 모르는 connection 값은 DB 제약 위반(500)이 아니라 400 이다. */
+  @Test
+  void observed_unknownConnection_returns400() throws Exception {
+    observed(
+            t1,
+            "{\"agents\":[{\"agentUserId\":"
+                + a1
+                + ",\"phase\":\"RUNNING\",\"connection\":\"WHATEVER\"}]}")
+        .andExpect(status().isBadRequest());
   }
 
   /** 설정 행에 저장된 관찰 Pod 정체(WP-1968). */

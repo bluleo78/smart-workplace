@@ -548,14 +548,237 @@ class WorkflowUnresponsiveTest extends IntegrationTestBase {
   }
 
   @Test
-  @DisplayName("실행 중(RUN·RUNNING)인 managed AI 는 아직 시작하지 않아도 10시간 뒤까지 멈추지 않는다 (WP-2596)")
+  @DisplayName(
+      "실행 중이고 접속한(RUN·RUNNING) managed AI 는 아직 시작하지 않아도 활동 창(45분) 안이면 30분 기준을 넘겨도 멈추지 않는다 (WP-2596·WP-3034)")
   void runningManaged_notStarted_neverSuspended() {
     long bot = agent("EXTERNAL");
     long issue = started(agentYaml(bot, "", ""));
     agentConnectionRepository.touch(List.of(bot));
     manageWith(bot, "RUN", "RUNNING");
 
-    runDue(enteredAt(issue, "work").plus(Duration.ofHours(10)));
+    runDue(enteredAt(issue, "work").plus(Duration.ofMinutes(40)));
+
+    assertUntouched(issue);
+    assertThat(runStatus(issue)).isEqualTo("RUNNING");
+  }
+
+  /**
+   * runner 의 접속 감시 판정(WP-3034)을 지금 generation 의 보고로 적는다 — 관찰 generation 을 설정 generation 과 맞춰야 요약이
+   * 판정을 읽는다 (옛 generation 의 판정은 걸러진다).
+   */
+  private void connectionVerdict(long bot, String connection, Instant since) {
+    dsl.update(AGENT_RUNTIME_SETTING)
+        .set(AGENT_RUNTIME_SETTING.OBSERVED_GENERATION, AGENT_RUNTIME_SETTING.GENERATION)
+        .set(AGENT_RUNTIME_SETTING.OBSERVED_CONNECTION, connection)
+        .set(AGENT_RUNTIME_SETTING.OBSERVED_CONNECTION_SINCE, since.atOffset(ZoneOffset.UTC))
+        .where(AGENT_RUNTIME_SETTING.AGENT_USER_ID.eq(bot))
+        .execute();
+  }
+
+  /** AI 세션의 하트비트를 남긴다(WP-3034) — 다른 열린 이슈의 작업 중 행에 heartbeat_at 을 적는다(하트비트 API 가 하는 일). */
+  private void heartbeat(long bot, Instant at) {
+    dsl.insertInto(AGENT_WORK)
+        .set(AGENT_WORK.ISSUE_ID, createIssue())
+        .set(AGENT_WORK.WORKER_ID, bot)
+        .set(AGENT_WORK.STATE, "WORKING")
+        .set(AGENT_WORK.HEARTBEAT_AT, at.atOffset(ZoneOffset.UTC))
+        .execute();
+  }
+
+  @Test
+  @DisplayName(
+      "이벤트 연결은 오래 끊겼어도 하트비트가 최근이면 runner 판정 없는 실행 중 managed AI 는 살아 있다 — MCP 로 일하는 중 (WP-3034)")
+  void runningManaged_noVerdict_recentHeartbeat_alive() {
+    long bot = agent("EXTERNAL");
+    long issue = started(agentYaml(bot, "", ""));
+    Instant entered = enteredAt(issue, "work");
+    staleConnection(bot, 120);
+    heartbeat(bot, entered);
+    manageWith(bot, "RUN", "RUNNING");
+
+    runDue(entered.plus(Duration.ofMinutes(40)));
+
+    assertUntouched(issue);
+    assertThat(runStatus(issue)).isEqualTo("RUNNING");
+  }
+
+  @Test
+  @DisplayName(
+      "runner 판정이 없어도 활동 기록이 한 번도 없는 실행 중 managed AI 는 살아 있지 않아 31분에 PICKUP 으로 멈춘다 (WP-3034)")
+  void runningManaged_noVerdict_noRecord_pickup() {
+    long bot = agent("EXTERNAL");
+    long issue = started(agentYaml(bot, "", ""));
+    Instant entered = enteredAt(issue, "work");
+    manageWith(bot, "RUN", "RUNNING");
+
+    runDue(entered.plus(Duration.ofMinutes(20)));
+    assertThat(runStatus(issue)).isEqualTo("RUNNING");
+    runDue(entered.plus(Duration.ofMinutes(31)));
+
+    assertThat(runStatus(issue)).isEqualTo("SUSPENDED");
+    assertThat(events(issue).getFirst().get("rule").asString()).isEqualTo("PICKUP");
+  }
+
+  @Test
+  @DisplayName(
+      "runner 판정이 없어도 마지막 활동이 50분 전인 실행 중 managed AI 는 살아 있지 않아 PICKUP 으로 멈춘다 — 들어간 시각과 활동 시각 중 늦은 쪽부터 센다 (WP-3034)")
+  void runningManaged_noVerdict_activity50MinOld_pickup() {
+    long bot = agent("EXTERNAL");
+    long issue = started(agentYaml(bot, "", ""));
+    Instant entered = enteredAt(issue, "work");
+    heartbeat(bot, entered.minus(Duration.ofMinutes(50)));
+    manageWith(bot, "RUN", "RUNNING");
+
+    // 활동은 들어가기 전이라 들어간 시각부터 센다 — 20분에는 아직이다.
+    runDue(entered.plus(Duration.ofMinutes(20)));
+    assertThat(runStatus(issue)).isEqualTo("RUNNING");
+    runDue(entered.plus(Duration.ofMinutes(31)));
+
+    assertThat(runStatus(issue)).isEqualTo("SUSPENDED");
+    assertThat(events(issue).getFirst().get("rule").asString()).isEqualTo("PICKUP");
+  }
+
+  @Test
+  @DisplayName(
+      "3시간 기다리는 동안 활동하던 managed AI 가 runner 판정 없이 활동 창(45분)을 넘기면 마지막 활동부터 세어 멈춘다 (WP-3034)")
+  void runningManaged_noVerdict_activityGoesStale_countsFromActivity() {
+    long bot = agent("EXTERNAL");
+    long issue = started(agentYaml(bot, "", ""));
+    Instant now = enteredAt(issue, "work");
+    backdateEntered(issue, 3);
+    heartbeat(bot, now.minus(Duration.ofMinutes(40)));
+    manageWith(bot, "RUN", "RUNNING");
+
+    // 활동 40분 전 — 창 안이라 살아 있다.
+    runDue(now);
+    assertThat(runStatus(issue)).isEqualTo("RUNNING");
+    assertThat(events(issue)).isEmpty();
+
+    // 활동 50분 전 — 창 밖이라 살아 있지 않고, 기준은 들어간 시각(3시간 전)이 아니라 활동 시각이다(50분 ≥ 30분).
+    runDue(now.plus(Duration.ofMinutes(10)));
+    assertThat(runStatus(issue)).isEqualTo("SUSPENDED");
+    assertThat(events(issue).getFirst().get("rule").asString()).isEqualTo("PICKUP");
+  }
+
+  @Test
+  @DisplayName(
+      "runner 가 접속 실패(CONNECT_FAILED)로 판정한 실행 중 managed AI 는 활동이 최근이어도 31분에 PICKUP 으로 멈춘다 (WP-3034)")
+  void runningManaged_connectFailed_pickup() {
+    long bot = agent("EXTERNAL");
+    long issue = started(agentYaml(bot, "", ""));
+    Instant entered = enteredAt(issue, "work");
+    agentConnectionRepository.touch(List.of(bot));
+    heartbeat(bot, entered.plus(Duration.ofMinutes(30)));
+    manageWith(bot, "RUN", "RUNNING");
+    connectionVerdict(bot, "CONNECT_FAILED", entered.minus(Duration.ofMinutes(5)));
+
+    runDue(entered.plus(Duration.ofMinutes(31)));
+
+    assertThat(runStatus(issue)).isEqualTo("SUSPENDED");
+    assertThat(events(issue).getFirst().get("rule").asString()).isEqualTo("PICKUP");
+  }
+
+  @Test
+  @DisplayName("runner 가 다시 띄우는 중(RESTARTING)인 managed AI 도 살아 있지 않아 31분에 PICKUP 으로 멈춘다 (WP-3034)")
+  void runningManaged_restarting_pickup() {
+    long bot = agent("EXTERNAL");
+    long issue = started(agentYaml(bot, "", ""));
+    Instant entered = enteredAt(issue, "work");
+    agentConnectionRepository.touch(List.of(bot));
+    manageWith(bot, "RUN", "RUNNING");
+    connectionVerdict(bot, "RESTARTING", entered.minus(Duration.ofMinutes(5)));
+
+    runDue(entered.plus(Duration.ofMinutes(31)));
+
+    assertThat(runStatus(issue)).isEqualTo("SUSPENDED");
+    assertThat(events(issue).getFirst().get("rule").asString()).isEqualTo("PICKUP");
+  }
+
+  @Test
+  @DisplayName(
+      "다시 띄우는 중인 managed AI 는 판정보다 꺼진 시각이 늦으면 꺼진 시각부터 센다 — 오래 기다린 방문이 곧바로 멈추지 않는다 (WP-3034·WP-2753)")
+  void runningManagedBeforeConnect_countsFromNotRunningSince() {
+    long bot = agent("EXTERNAL");
+    long issue = started(agentYaml(bot, "", ""));
+    Instant entered = enteredAt(issue, "work");
+    manageWith(bot, "RUN", "RUNNING");
+    // 40분에 꺼진 것을 감시가 봤고, 45분에 새 Pod 가 떴다(10분 유예 안이라 칸이 남는다). runner 는 35분에 다시 띄우기 시작했다.
+    dsl.update(AGENT_RUNTIME_SETTING)
+        .set(
+            AGENT_RUNTIME_SETTING.NOT_RUNNING_SINCE,
+            entered.plus(Duration.ofMinutes(40)).atOffset(ZoneOffset.UTC))
+        .set(
+            AGENT_RUNTIME_SETTING.STARTED_AT,
+            entered.plus(Duration.ofMinutes(45)).atOffset(ZoneOffset.UTC))
+        .where(AGENT_RUNTIME_SETTING.AGENT_USER_ID.eq(bot))
+        .execute();
+    connectionVerdict(bot, "RESTARTING", entered.plus(Duration.ofMinutes(35)));
+
+    runDue(entered.plus(Duration.ofMinutes(50)));
+    // 40분 + 30분 전이라 멈추지 않는다.
+    assertThat(runStatus(issue)).isEqualTo("RUNNING");
+
+    runDue(entered.plus(Duration.ofMinutes(71)));
+    assertThat(runStatus(issue)).isEqualTo("SUSPENDED");
+  }
+
+  /** 방문이 {@code hours} 시간 전에 들어간 것으로 돌린다 — 살아 있는 AI 를 오래 기다린 상황. */
+  private void backdateEntered(long issue, int hours) {
+    NodeRunRecord v = visit(issue, "work");
+    dsl.update(NODE_RUN)
+        .set(NODE_RUN.ENTERED_AT, v.getEnteredAt().minusHours(hours))
+        .where(NODE_RUN.ID.eq(v.getId()))
+        .execute();
+  }
+
+  @Test
+  @DisplayName(
+      "3시간 기다리는 동안 살아 있던 managed AI 를 runner 가 접속 실패로 판정하면 판정 시각부터 센다 — 곧바로 멈추지 않는다 (WP-3034)")
+  void runningManagedConnectFailed_countsFromVerdict_notEnteredAt() {
+    long bot = agent("EXTERNAL");
+    long issue = started(agentYaml(bot, "", ""));
+    Instant now = enteredAt(issue, "work");
+    backdateEntered(issue, 3);
+    manageWith(bot, "RUN", "RUNNING");
+    // 20분 전에 접속 실패로 판정됨 — 30분 기준에 아직 못 미친다.
+    connectionVerdict(bot, "CONNECT_FAILED", now.minus(Duration.ofMinutes(20)));
+
+    runDue(now);
+    assertThat(runStatus(issue)).isEqualTo("RUNNING");
+    assertThat(events(issue)).isEmpty();
+
+    // 판정에서 30분이 넘으면(20분 + 15분) 멈춘다.
+    runDue(now.plus(Duration.ofMinutes(15)));
+    assertThat(runStatus(issue)).isEqualTo("SUSPENDED");
+    assertThat(events(issue).getFirst().get("rule").asString()).isEqualTo("PICKUP");
+  }
+
+  @Test
+  @DisplayName("접속 실패 판정이 이미 기준 시간을 넘긴 managed AI 는 방문이 오래돼도 PICKUP 으로 멈춘다 (WP-3034)")
+  void runningManagedConnectFailed_verdictOld_pickup() {
+    long bot = agent("EXTERNAL");
+    long issue = started(agentYaml(bot, "", ""));
+    Instant now = enteredAt(issue, "work");
+    backdateEntered(issue, 3);
+    manageWith(bot, "RUN", "RUNNING");
+    connectionVerdict(bot, "CONNECT_FAILED", now.minus(Duration.ofMinutes(45)));
+
+    runDue(now);
+
+    assertThat(runStatus(issue)).isEqualTo("SUSPENDED");
+    assertThat(events(issue).getFirst().get("rule").asString()).isEqualTo("PICKUP");
+  }
+
+  @Test
+  @DisplayName(
+      "user.agent_runtime 이 EXTERNAL 이 아니어도 실행 중이고 접속한 managed AI 는 살아 있어 30분 기준을 넘겨도 멈추지 않는다 (WP-3034)")
+  void runningManaged_nonExternalRuntime_connected_alive() {
+    long bot = agent("INTERNAL");
+    long issue = started(agentYaml(bot, "", ""));
+    agentConnectionRepository.touch(List.of(bot));
+    manageWith(bot, "RUN", "RUNNING");
+
+    runDue(enteredAt(issue, "work").plus(Duration.ofMinutes(40)));
 
     assertUntouched(issue);
     assertThat(runStatus(issue)).isEqualTo("RUNNING");
@@ -720,6 +943,16 @@ class WorkflowUnresponsiveTest extends IntegrationTestBase {
   }
 
   // ───────────────────────── 시험 도우미 ─────────────────────────
+
+  /** bot 의 마지막 접속을 DB 시계 기준 {@code minutesAgo} 분 전으로 둔다 — 15분 창 밖이면 접속이 끊긴 것이다. */
+  private void staleConnection(long bot, int minutesAgo) {
+    dsl.insertInto(AGENT_CONNECTION)
+        .set(AGENT_CONNECTION.USER_ID, bot)
+        .set(
+            AGENT_CONNECTION.LAST_SEEN_AT,
+            DSL.field("now() - make_interval(mins => {0})", OffsetDateTime.class, minutesAgo))
+        .execute();
+  }
 
   /** managed AI 의 원하는 상태·관찰 단계를 바꾼다(행은 이미 있다). */
   private void setRuntime(long bot, String desired, String phase) {

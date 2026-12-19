@@ -84,8 +84,20 @@ export interface AgentLocationTokenResponse {
 export type AgentDesired = 'RUN' | 'STOP';
 export type AgentApplyMode = 'IDLE' | 'NOW';
 
-/** 화면 상태(서버가 원하는 상태 + 본 상태로 계산) — APPLY_PENDING=새 설정이 쉴 때 반영되길 기다림. */
-export type AgentRuntimeStatus = 'OFF' | 'STARTING' | 'RUNNING' | 'APPLY_PENDING' | 'STOPPING' | 'FAILED';
+/**
+ * 화면 상태(서버가 원하는 상태 + 본 상태로 계산) — APPLY_PENDING=새 설정이 쉴 때 반영되길 기다림.
+ * RECONNECTING=Works 에 접속하지 않아 실행기가 한 번 다시 띄우는 중, CONNECT_FAILED=다시 띄운 뒤에도 접속하지 않아 멈춤(WP-3034) —
+ * 두 상태 모두 Pod 는 떠 있다.
+ */
+export type AgentRuntimeStatus =
+  | 'OFF'
+  | 'STARTING'
+  | 'RUNNING'
+  | 'APPLY_PENDING'
+  | 'STOPPING'
+  | 'FAILED'
+  | 'RECONNECTING'
+  | 'CONNECT_FAILED';
 
 /** runner 가 본 상태 + AI 가 스스로 보고한 일 상태. */
 export interface AgentObservedState {
