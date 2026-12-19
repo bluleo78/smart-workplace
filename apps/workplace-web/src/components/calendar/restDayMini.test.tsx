@@ -72,6 +72,9 @@ describe.each(['panel', 'sidebar'] as const)('작은 달력(%s) 쉬는 날', (ki
   const day = (root: HTMLElement, n: string, month = 12) => within(root).getByRole('button', { name: new RegExp(`2026년 ${month}월 ${n}일`) })
 
   it('토요일 파랑·일요일과 공휴일 빨강이고 공휴일 버튼 이름에 이름이 붙는다', () => {
+    // 오늘에는 「, 오늘」이 붙으므로(WP-3075) 실제 날짜가 12/24·12/25 인 날에도 이름 단언이 맞게 오늘을 12/10 으로 고정한다.
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(new Date(2026, 11, 10, 12))
     const root = renderMini(kind, new Date(2026, 11, 10), HOLIDAYS)
     expectGuarded(day(root, '26').closest('td'), 'info')
     expectGuarded(day(root, '27').closest('td'), 'destructive')

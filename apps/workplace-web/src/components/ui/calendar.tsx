@@ -1,5 +1,5 @@
-// 주의: shadcn 생성 파일이지만 한국어 라벨(WP-652·793·1548)과 포맷터 캐시(WP-2799)를 손으로 더했다.
-// `npx shadcn` 으로 다시 생성하면 이 변경이 사라지니, 다시 생성한 뒤 라벨·cachedDateFormatter 호출을 되살린다.
+// 주의: shadcn 생성 파일이지만 한국어 라벨(WP-652·793·1548), 날짜 단추 이름의 오늘·선택됨(WP-3075, dayButtonLabel)과 포맷터 캐시(WP-2799)를 손으로 더했다.
+// `npx shadcn` 으로 다시 생성하면 이 변경이 사라지니, 다시 생성한 뒤 라벨·dayButtonLabel·cachedDateFormatter 호출을 되살린다.
 import * as React from "react"
 import {
   ChevronDownIcon,
@@ -15,7 +15,11 @@ import { ko } from "date-fns/locale"
 
 import { cn } from "@/lib/utils"
 import { cachedDateFormatter } from "@/lib/dateFormatterCache"
+import { dayButtonLabel } from "@/lib/calendarDayButtonLabel"
 import { Button, buttonVariants } from "@/components/ui/button"
+
+// DayPicker 의 props 는 mode 로 갈리는 유니온이라 그냥 Omit 하면 갈래가 합쳐져 mode·selected 타입이 깨진다 — 갈래마다 뺀다.
+type DistributiveOmit<T, K extends PropertyKey> = T extends unknown ? Omit<T, K> : never
 
 function Calendar({
   className,
@@ -27,9 +31,14 @@ function Calendar({
   components,
   locale = ko,
   labels,
+  dayHoliday,
   ...props
-}: React.ComponentProps<typeof DayPicker> & {
+}: DistributiveOmit<React.ComponentProps<typeof DayPicker>, "labels"> & {
+  /** 날짜 단추 이름(labelDayButton)은 이 컴포넌트가 늘 정하므로 받지 않는다 — 공휴일 이름은 dayHoliday 로 준다(WP-3075). */
+  labels?: Omit<NonNullable<React.ComponentProps<typeof DayPicker>["labels"]>, "labelDayButton">
   buttonVariant?: React.ComponentProps<typeof Button>["variant"]
+  /** 날짜 단추 이름에 붙일 공휴일 이름 — 「날짜 공휴일, 오늘, 선택됨」 순서로 붙는다(WP-3033·3075). */
+  dayHoliday?: (date: Date) => string | null | undefined
 }) {
   const defaultClassNames = getDefaultClassNames()
 
@@ -48,9 +57,11 @@ function Calendar({
         labelGrid: (date) =>
           cachedDateFormatter("ko-KR", { year: "numeric", month: "long" }).format(date),
         labelWeekday: (date) => cachedDateFormatter("ko-KR", { weekday: "long" }).format(date),
-        labelDayButton: (date) =>
-          cachedDateFormatter("ko-KR", { year: "numeric", month: "long", day: "numeric", weekday: "long" }).format(date),
         ...labels,
+        // modifiers 를 버리면 화면 읽기 도구가 오늘·고른 날짜를 알리지 못한다 — today·selected 를 이름에 붙인다(WP-3075).
+        // labels 타입이 labelDayButton 을 받지 않고, 호출처 labels 뒤에 둬 늘 이것이 쓰인다. 공휴일 이름은 dayHoliday 로 받는다.
+        // react-day-picker v9 는 범위 선택에서 시작·끝뿐 아니라 가운데 날(range_middle)에도 selected 를 켜, 범위 안 모든 날에 「선택됨」이 붙는다.
+        labelDayButton: (date, modifiers) => dayButtonLabel(date, modifiers, dayHoliday?.(date)),
       }}
       showOutsideDays={showOutsideDays}
       className={cn(
