@@ -82,7 +82,11 @@ public class IssueClaimService {
     // ADMIN 은 assertMember 를 우회하지만 담당자는 구성원뿐이라, 비구성원 ADMIN 은 잠금 전에 가드와 같은 오류로 거른다.
     // 보기 전용(VIEWER) 구성원은 담당자가 될 수 없으므로 멤버 행의 역할까지 본다(WP-3065).
     if (!accessGuard.isWriter(project.id(), callerId)) {
-      throw new ProjectAccessDeniedException("프로젝트 멤버가 아닙니다");
+      // VIEWER 로 넣은 회사 ADMIN 은 멤버라 「멤버가 아닙니다」가 틀린 안내다 — 보기 전용 문구로 가른다(WP-3065 리뷰 후속).
+      throw new ProjectAccessDeniedException(
+          accessGuard.isViewerMember(project.id(), callerId)
+              ? "보기 전용 멤버는 담당자가 될 수 없습니다"
+              : "프로젝트 멤버가 아닙니다");
     }
 
     // 외부 실행 AI 만 — 사람·내부 실행 AI 가 가져가면 이슈만 대기열을 떠나 방치된다(CLAIM_AGENT_ONLY 참조).
