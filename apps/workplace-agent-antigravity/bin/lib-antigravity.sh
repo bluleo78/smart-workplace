@@ -22,6 +22,9 @@ AGY_VERSION_TIMEOUT=${AGY_VERSION_TIMEOUT:-20}                   # 부팅 때 ag
 AGY_SUPERPOWERS_SKILL=${AGY_SUPERPOWERS_SKILL:-$HOME/.agents/skills/superpowers/using-superpowers/SKILL.md}
 # agy 의 구독 로그인 토큰 — 보관본 자리. 규칙은 lib.sh 의 seed_login_file, 영속 폴더는 antigravity_env 의 링크가 잇는다.
 AGY_TOKEN="$HOME/.gemini/antigravity-cli/antigravity-oauth-token-unified"
+# agy 1.5.32 는 첫 기동에서 위 토큰(-unified)과 -session 표식을 이 이름으로 옮기고 옛 두 파일을 지운다(migrate.go) — 옮긴 뒤에도 로그인이 살아 있으므로
+# 칸 띄우기 판정(can_launch·pane_blocked_reason)은 두 이름 중 하나만 있어도 로그인으로 본다. 시딩(seed_login)은 보관본 이름에 심고, 옮긴 토큰은 지키거나 지우기만 한다.
+AGY_TOKEN_MOVED="$HOME/.gemini/antigravity-cli/antigravity-oauth-token"
 
 # 7 의 폴더 신뢰 훅(lib.sh) — agy 구동기는 --dangerously-skip-permissions 로 돌아 신뢰 물음이 없다. ~/.claude.json 은 쓰지 않는다.
 trust_folders() { return 0; }
@@ -59,12 +62,24 @@ antigravity_env() {
 # (agy 가 이 표식으로 구독 로그인을 인식한다). 토큰을 새로 심은 부팅에서는 빈 파일로 다시 만들고, 같은 버전이면 agy 가 스스로 쓴 표식을 지킨다.
 # 보관본을 지웠으면 표식도 지운다. 로그인이 없으면 agy 가 인증 오류로 끝나 work-loop 가 돌지 않으므로 can_launch 가 막는다.
 # 연결을 새로 하면 runner 가 Pod 를 다시 만든다.
+# agy 가 토큰을 옮긴 뒤(AGY_TOKEN_MOVED)의 규칙 — seed_login_file 은 보관본(-unified)이 없으면 다시 심으므로 그 앞에서 가른다:
+#   1. 같은 버전(표식이 GENIA_LOGIN_VERSION 과 같음)이고 옮긴 토큰이 있으면 아무것도 심지 않고, 남은 보관본·-session 표식은 지운다 —
+#      agy 가 갱신한 옮긴 토큰 옆에 옛 Secret 값이 남으면, 다음 Pod 에서 agy 가 다시 이전하며(이전 표시 ~/.gemini/config/.migrated 는 영속이 아니다)
+#      옮긴 토큰을 옛 값으로 덮을 수 있다. 옛 이미지가 되심은 보관본·임시 조치의 심볼릭 링크도 여기서 걷힌다(링크면 링크만 지운다).
+#   2. 연결이 끊겼거나(마운트 없음·빔) 새로 연결됐으면(표식 없음·버전 다름) 옮긴 토큰을 지운다 — 남기면 끊은 로그인이 살아 있거나 옛 계정이 새 토큰을 가린다.
 seed_login() {
-  local had=1 before after
+  local had=1 same=0 before after src="$GENIA_RUN_DIR/login-info" mark="$AI_DIR/state/login-version"
+  # 같은 연결인지(마운트가 있고 표식이 GENIA_LOGIN_VERSION 과 같음) — seed_login_file 이 덮지 않는 조건과 같다.
+  if [ -s "$src" ] && [ -f "$mark" ] && [ "$(cat "$mark" 2>/dev/null)" = "${GENIA_LOGIN_VERSION:-}" ]; then same=1; fi
+  if [ "$same" = 1 ] && login_file_ready "$AGY_TOKEN_MOVED"; then
+    rm -f "$AGY_TOKEN" "${AGY_TOKEN}-session"
+    return 0
+  fi
+  [ "$same" = 1 ] || rm -f "$AGY_TOKEN_MOVED"
   login_file_ready "$AGY_TOKEN" || had=0
-  before=$(cat "$AI_DIR/state/login-version" 2>/dev/null)
+  before=$(cat "$mark" 2>/dev/null)
   seed_login_file "$AGY_TOKEN" Gemini
-  after=$(cat "$AI_DIR/state/login-version" 2>/dev/null)
+  after=$(cat "$mark" 2>/dev/null)
   if login_file_ready "$AGY_TOKEN"; then
     # 토큰을 새로 심었으면(보관본이 없었거나 login-version 이 바뀜 — 다른 구독 계정일 수 있다) 표식을 빈 600 파일로 다시 만든다(옛 내용 버림).
     # 같은 버전이라 토큰을 덮지 않았으면 이미 있는 표식은 그대로 두고(없을 때만 만든다) 권한만 600 으로 맞춘다.
@@ -153,13 +168,18 @@ agy_panes_busy() {
   pgrep -f -- "$AGY_PANE_PATTERN" >/dev/null 2>&1
 }
 
-# 칸을 띄울 수 있는지(lib.sh tick 의 훅) — 토큰 보관본이 있고 agy 가 로그인됐다고 답할 때만. 아니면 칸도 알림 감시 창도 띄우지 않고 모델 목록도 묻지 않는다.
-can_launch() { login_file_ready "$AGY_TOKEN" && agy_signed_in_once_per_tick; }
+# agy 의 구독 로그인 토큰이 있는지 — 보관본 이름(-unified) 또는 agy 가 옮긴 이름(AGY_TOKEN_MOVED) 중 하나가 내용이 있는 파일이면 0.
+agy_token_ready() {
+  login_file_ready "$AGY_TOKEN" || login_file_ready "$AGY_TOKEN_MOVED"
+}
+
+# 칸을 띄울 수 있는지(lib.sh tick 의 훅) — 토큰(보관본 또는 agy 가 옮긴 것)이 있고 agy 가 로그인됐다고 답할 때만. 아니면 칸도 알림 감시 창도 띄우지 않고 모델 목록도 묻지 않는다.
+can_launch() { agy_token_ready && agy_signed_in_once_per_tick; }
 
 # 막힌 이번 회차의 까닭을 다시 판정한다(lib.sh tick 의 훅) — 토큰이 없는지, 있는데 agy 가 로그인을 인정하지 않는지를 사유로 적는다.
 # 둘 다 아니면 풀렸다 — 사유 파일은 남기고 1 을 돌려, 다음 회차의 pane_report_ok_once 가 ok 를 보고한 뒤 지우게 한다(lib.sh 주석).
 pane_blocked_reason() {
-  if ! login_file_ready "$AGY_TOKEN"; then
+  if ! agy_token_ready; then
     pane_blocked "경고: Gemini(Antigravity) 로그인 정보가 연결되지 않았습니다 — 관리 화면에서 연결하세요(연결 전에는 칸을 띄우지 않습니다)"
     return 0
   fi

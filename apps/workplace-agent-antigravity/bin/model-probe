@@ -39,8 +39,10 @@ fail() {
 }
 
 # 임시 폴더와 심은 토큰을 지운다 — Pod 는 곧 사라지지만 임시 HOME 이든 이미지 HOME 이든 토큰을 남기지 않는다.
+# agy 1.5.32 는 agy models 를 부를 때 토큰을 antigravity-oauth-token(AGY_TOKEN_MOVED)으로 옮기므로 그 자리도 지운다(WP-3046).
 cleanup() {
   [ -z "$AGY_TOKEN" ] || rm -f "$AGY_TOKEN" "${AGY_TOKEN}-session"
+  [ -z "$AGY_TOKEN_MOVED" ] || rm -f "$AGY_TOKEN_MOVED"
   [ -z "$WORK" ] || rm -rf "$WORK"
   [ -z "$HOME_TMP" ] || rm -rf "$HOME_TMP"
 }
@@ -59,6 +61,7 @@ export HOME
 # lib-antigravity.sh 는 source 때 HOME 으로 AGY_TOKEN 을 정하므로 HOME 을 정한 뒤에 읽는다. AGY_BIN 도 여기서 기본값(agy)이 정해진다.
 # lib.sh 는 이미지에서 같은 폴더(/opt/genia/bin)에 있고, 저장소에서 돌릴 때(테스트)는 Claude Code 이미지 폴더의 것을 읽는다(엔트리포인트와 같은 규칙).
 AGY_TOKEN=""
+AGY_TOKEN_MOVED="" # 밖에서 물려받은 값으로 source 전 cleanup 이 엉뚱한 파일을 지우지 않게 비운다
 here=$(dirname "$0")
 COMMON_LIB="$here/lib.sh"
 [ -f "$COMMON_LIB" ] || COMMON_LIB="$here/../../workplace-agent-claude-code/bin/lib.sh"
