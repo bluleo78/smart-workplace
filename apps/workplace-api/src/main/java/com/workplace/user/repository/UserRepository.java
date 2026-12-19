@@ -21,11 +21,13 @@ import java.time.LocalDateTime;
 import java.time.OffsetDateTime;
 import java.util.Collection;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import lombok.RequiredArgsConstructor;
 import org.jooq.Condition;
 import org.jooq.DSLContext;
@@ -205,6 +207,23 @@ public class UserRepository {
       String runtime,
       String description,
       String maxDifficulty) {}
+
+  /**
+   * 주어진 사용자 중 외부 실행 AI(kind=AGENT, runtime=EXTERNAL)의 id(WP-3006 — 작업 행의 「담당 AI 오프라인」 판단 대상). id 로만
+   * 좁히는 조회라 호출자가 이미 테넌트 범위로 얻은 id 만 넘긴다. 빈 입력이면 DB 를 부르지 않는다.
+   */
+  public Set<Long> findExternalAgentIds(Collection<Long> userIds) {
+    if (userIds.isEmpty()) {
+      return Set.of();
+    }
+    return new HashSet<>(
+        dsl.select(USER.ID)
+            .from(USER)
+            .where(USER.ID.in(userIds))
+            .and(USER.KIND.eq(UserKind.AGENT))
+            .and(USER.AGENT_RUNTIME.eq(AgentRuntime.EXTERNAL))
+            .fetch(USER.ID));
+  }
 
   /**
    * 이 테넌트에서 활성(워크스페이스 기준)인 AI — 개인 비서 제외, 이름순. 관리 목록({@link #findAgents})과 같은 기준이되 30초마다 읽는 화면용이라 키

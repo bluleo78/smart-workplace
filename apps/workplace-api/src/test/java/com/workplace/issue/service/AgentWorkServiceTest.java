@@ -138,6 +138,64 @@ class AgentWorkServiceTest extends IntegrationTestBase {
     assertThat(list).extracting(AgentWorkView::stale).containsOnly(false);
   }
 
+  /** SUBMITTED 행의 updated_at 을 DB 시계 기준 {@code interval} 전으로 돌린다 — 2시간 경계를 JVM 시계 차이 없이 재현한다. */
+  private void setUpdatedAtAgo(long workerId, String interval) {
+    dsl.execute(
+        "update agent_work set updated_at = now() - ?::interval where issue_id = ? and worker_id = ?",
+        interval,
+        issueId,
+        workerId);
+  }
+
+  /**
+   * WP-3006: 작업 예정(SUBMITTED)이 2시간 넘게 시작 보고 없이 머문 행만 unreported — 담당자로 지정만 되고 AI 가 일을 시작하지 못한 상태.
+   * stale(작업 중 무소식)과는 다른 신호라 stale 은 계속 false 다.
+   */
+  @Test
+  void viewsByIssueIds_작업예정_2시간넘으면_unreported_WP3006() {
+    insert(issueId, agentId, null, "SUBMITTED");
+
+    setUpdatedAtAgo(agentId, "2 hours 1 minute");
+    var over = service.viewsByIssueIds(List.of(issueId)).get(issueId);
+    assertThat(over).hasSize(1);
+    assertThat(over.get(0).unreported()).isTrue();
+    assertThat(over.get(0).stale()).isFalse();
+
+    setUpdatedAtAgo(agentId, "1 hour 59 minutes");
+    var under = service.viewsByIssueIds(List.of(issueId)).get(issueId);
+    assertThat(under.get(0).unreported()).isFalse();
+  }
+
+  /** WP-3006: 작업 중(WORKING)은 오래 조용해도 unreported 가 아니다 — 그건 stale 의 몫이다. */
+  @Test
+  void viewsByIssueIds_작업중은_unreported_아님_WP3006() {
+    insert(issueId, agentId, "claude-code", "WORKING");
+    dsl.update(AGENT_WORK)
+        .set(AGENT_WORK.UPDATED_AT, OffsetDateTime.now().minusHours(3))
+        .where(AGENT_WORK.WORKER_ID.eq(agentId))
+        .execute();
+
+    var list = service.viewsByIssueIds(List.of(issueId)).get(issueId);
+    assertThat(list.get(0).unreported()).isFalse();
+    assertThat(list.get(0).stale()).isTrue();
+  }
+
+  /** WP-3006: 종료 작업(endedViewsByIds)은 updated_at 이 오래돼도 unreported 가 아니다. */
+  @Test
+  void endedViewsByIds_는_unreported_아님_WP3006() {
+    var row = insert(issueId, agentId, null, "SUBMITTED").orElseThrow();
+    setUpdatedAtAgo(agentId, "3 hours");
+    dsl.update(AGENT_WORK)
+        .set(AGENT_WORK.STATE, "CANCELED")
+        .set(AGENT_WORK.ENDED_AT, OffsetDateTime.now().minusHours(1))
+        .where(AGENT_WORK.ID.eq(row.id()))
+        .execute();
+
+    var ended = service.endedViewsByIds(List.of(row.id())).get(issueId);
+    assertThat(ended).isNotNull();
+    assertThat(ended.unreported()).isFalse();
+  }
+
   /** WP-2689: 보고가 끊긴 기록은 순위가 높아도 살아 있는 기록 뒤 — 대표(첫 건)가 멈춘 작업에 가려지지 않는다. */
   @Test
   void viewsByIssueIds_끊긴_기록은_살아있는_기록_뒤로_WP2689() {

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 
 import type { AgentWorkView } from '../types/issue'
-import { AGENT_STATE_LABEL, agentQuestionWorks, agentStateTone, agentToolLabel, displayStale, displayState, isAgentQuestion, primaryWork, progressView } from './agentWork'
+import { AGENT_STATE_LABEL, agentQuestionWorks, agentStateTone, agentToolLabel, displayStale, displayState, isAgentQuestion, lastReportKind, OFFLINE_NO_SINCE_TOOLTIP, primaryWork, progressView, unreportedTooltip, workerOfflineTooltip } from './agentWork'
 
 const w = (state: AgentWorkView['state'], extra: Partial<AgentWorkView> = {}): AgentWorkView => ({
   worker: { id: 1, username: 'me', name: '나', kind: 'HUMAN' }, tool: 'claude-code', state, note: null,
@@ -107,4 +107,33 @@ describe('agentQuestionWorks (WP-391)', () => {
     expect(m.get(10)?.waiting).toBe(false)
   })
   it('목록이 없으면 빈 맵', () => expect(agentQuestionWorks(undefined).size).toBe(0))
+})
+
+// 마지막 보고 칸이 무엇을 보일지(WP-3006) — 오프라인 > (작업 예정 미시작 | 무소식) > 보통. 종료 행은 지금대로.
+describe('lastReportKind (WP-3006)', () => {
+  it('오프라인이 가장 먼저 — 미시작·무소식과 겹쳐도 오프라인', () => {
+    expect(lastReportKind(w('SUBMITTED', { workerOffline: true, unreported: true }))).toBe('offline')
+    expect(lastReportKind(w('WORKING', { workerOffline: true, stale: true }))).toBe('offline')
+  })
+  it('작업 예정은 unreported 일 때만 미시작, 아니면 칸에 보일 것이 없다', () => {
+    expect(lastReportKind(w('SUBMITTED', { unreported: true }))).toBe('unreported')
+    expect(lastReportKind(w('SUBMITTED', { unreported: false }))).toBe('none')
+    expect(lastReportKind(w('SUBMITTED'))).toBe('none')
+  })
+  it('작업 중 무소식은 stale, 아니면 보통', () => {
+    expect(lastReportKind(w('WORKING', { stale: true }))).toBe('stale')
+    expect(lastReportKind(w('WORKING'))).toBe('normal')
+  })
+  it('종료 행은 오프라인·미시작을 무시하고 지금대로(보통)', () => {
+    expect(lastReportKind(w('COMPLETED', { endedAt: '2026-10-14T01:00:00Z', workerOffline: true }))).toBe('normal')
+  })
+})
+
+describe('툴팁 문구 (WP-3006)', () => {
+  it('미시작', () => expect(unreportedTooltip('2시간 전')).toBe('넘겨받고 2시간 전 이후 시작 보고 없음'))
+  it('오프라인 — 끊긴 시각을 알 때·모를 때', () => {
+    expect(workerOfflineTooltip('3시간 전')).toBe('담당 AI 오프라인 — 3시간 전부터 연결 끊김')
+    expect(workerOfflineTooltip(null)).toBe(OFFLINE_NO_SINCE_TOOLTIP)
+    expect(OFFLINE_NO_SINCE_TOOLTIP).toBe('담당 AI 오프라인 — 하루 넘게 연결 없음')
+  })
 })

@@ -24,6 +24,18 @@ public record AgentWorkView(
     Instant updatedAt,
     boolean stale,
     boolean overdue,
+    /**
+     * 시작 보고 없음(WP-3006) — 작업 예정(SUBMITTED)인데 일정 시간 넘게 AI 가 시작 보고를 하지 않은 경우만 true. 작업 중 무소식(stale)과
+     * 달리 아직 시작도 안 한 상태라 화면이 따로 알린다.
+     */
+    boolean unreported,
+    /**
+     * 담당 AI 오프라인(WP-3006) — 작업자가 외부 AI 이고 지금 연결이 끊긴 경우만 true. 서버 안 AI·사람·연결 중이면 false. 진행 중 행에만 채우고
+     * 종료 행은 늘 false.
+     */
+    boolean workerOffline,
+    /** 끊긴 시각 — 오프라인이고 시각을 알 때만 있고(한 번도 연결 없음·하루 넘게 지남은 모름) 아니면 JSON 에서 생략. */
+    @JsonInclude(JsonInclude.Include.NON_NULL) Instant workerOfflineSince,
     /** 종료 시각 — 종료 작업(AI 위임 작업 「완료」 보기의 대표)만 있고 진행 중이면 JSON 에서 생략(WP-396). */
     @JsonInclude(JsonInclude.Include.NON_NULL) Instant endedAt,
     /** 다음 실행 시각 — 다음 회차 대기(SCHEDULED)이고 시각을 정했을 때만 있고 아니면 JSON 에서 생략(WP-450). */
@@ -34,7 +46,10 @@ public record AgentWorkView(
      */
     boolean viewerCanCancel) {
 
-  /** 저장 행 + 작업자 → 뷰. stale·overdue 는 DB 시계로 조회 시 계산된 값을 그대로 쓴다(앱 서버 시계 차이 배제). */
+  /**
+   * 저장 행 + 작업자 → 뷰. stale·overdue·unreported 는 DB 시계로 조회 시 계산된 값을 그대로 쓴다(앱 서버 시계 차이 배제).
+   * workerOffline 은 여기서 false 이고 진행 중 목록 조립이 얹는다.
+   */
   public static AgentWorkView of(AgentWorkWithWorker w) {
     var r = w.work();
     return new AgentWorkView(
@@ -49,6 +64,9 @@ public record AgentWorkView(
         r.updatedAt(),
         w.stale(),
         w.overdue(),
+        w.unreported(),
+        false,
+        null,
         r.endedAt(),
         r.nextRunAt(),
         false);
@@ -73,8 +91,33 @@ public record AgentWorkView(
         updatedAt,
         stale,
         overdue,
+        unreported,
+        workerOffline,
+        workerOfflineSince,
         endedAt,
         nextRunAt,
         v);
+  }
+
+  /** 담당 AI 오프라인 여부만 바꾼 사본(WP-3006) — 연결 상태는 DB 의 다른 표라 저장 행에서 만든 뷰에 서비스가 한 번에 모아 얹는다. */
+  public AgentWorkView withWorkerOffline(boolean offline, Instant since) {
+    return new AgentWorkView(
+        worker,
+        tool,
+        state,
+        note,
+        progress,
+        stepsDone,
+        stepsTotal,
+        startedAt,
+        updatedAt,
+        stale,
+        overdue,
+        unreported,
+        offline,
+        since,
+        endedAt,
+        nextRunAt,
+        viewerCanCancel);
   }
 }

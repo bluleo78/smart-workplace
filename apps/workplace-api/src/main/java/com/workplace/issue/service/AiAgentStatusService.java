@@ -221,13 +221,9 @@ public class AiAgentStatusService implements AgentSlotCounter {
     Boolean connected = null;
     Instant disconnectedAt = null;
     if (AgentRuntime.EXTERNAL.equals(a.runtime())) {
-      // 판정 시계는 시각을 읽은 같은 문장의 DB now() 하나 — 파드 시계가 섞이지 않는다. 행이 없으면(한 번도 안 붙음) 끊김·시각 모름.
-      connected = lastSeen != null && isConnected(lastSeen.at(), lastSeen.now());
-      if (!connected
-          && lastSeen != null
-          && lastSeen.at().isAfter(lastSeen.now().minus(DISCONNECT_RETENTION))) {
-        disconnectedAt = lastSeen.at();
-      }
+      var offline = offlineOf(lastSeen);
+      connected = !offline.offline();
+      disconnectedAt = offline.since();
     }
     return new AiAgentStatus(
         new UserSummary(a.id(), a.username(), a.name(), UserKind.AGENT),
@@ -239,6 +235,23 @@ public class AiAgentStatusService implements AgentSlotCounter {
         hidden,
         slotRows(rows).size(),
         slotLimit);
+  }
+
+  /**
+   * 외부 AI 한 명의 오프라인 판정(WP-3006 로 「AI별」 화면과 작업 행이 같이 쓰려고 뺐다) — 판정 시계는 시각을 읽은 같은 문장의 DB now() 하나라 파드
+   * 시계가 섞이지 않는다. 행이 없으면(한 번도 안 붙음) 끊김·시각 모름. 끊긴 시각({@code since})은 {@link #DISCONNECT_RETENTION} 안일
+   * 때만 싣고, 지나면 「언제 끊겼는지 모름」으로 null. 연결 중이면 {@code offline=false}.
+   */
+  static AgentOfflineLookup.AgentOffline offlineOf(LastSeen lastSeen) {
+    boolean connected = lastSeen != null && isConnected(lastSeen.at(), lastSeen.now());
+    if (connected) {
+      return new AgentOfflineLookup.AgentOffline(false, null);
+    }
+    Instant since =
+        lastSeen != null && lastSeen.at().isAfter(lastSeen.now().minus(DISCONNECT_RETENTION))
+            ? lastSeen.at()
+            : null;
+    return new AgentOfflineLookup.AgentOffline(true, since);
   }
 
   /**

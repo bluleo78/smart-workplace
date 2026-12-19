@@ -10,7 +10,7 @@ import { http, HttpResponse } from 'msw'
 import { MemoryRouter } from 'react-router-dom'
 import { afterEach, describe, expect, test, vi } from 'vitest'
 
-import { STALE_TOOLTIP } from '@/lib/agentWork'
+import { OFFLINE_NO_SINCE_TOOLTIP, STALE_TOOLTIP } from '@/lib/agentWork'
 import { renderScreen } from '@/test/renderScreen'
 import type { IssueResponse } from '@/types/issue'
 import type { UserSummary } from '@/types/user'
@@ -764,6 +764,83 @@ describe('stale 대표 작업 행', () => {
     expect(screen.queryByTestId('agent-stale-mark')).toBeNull()
     expect(screen.getAllByTitle(STALE_TOOLTIP)).toHaveLength(1)
     expect(screen.getByTestId('ai-row-801-last')).toHaveAttribute('title', STALE_TOOLTIP)
+  })
+})
+
+// 마지막 보고 칸의 미시작·담당 AI 오프라인 경고(WP-3006) — 표·모바일 목록이 같은 글·툴팁·색을 보인다.
+describe('마지막 보고 칸 미시작·오프라인(WP-3006)', () => {
+  const bot = { id: 9, username: 'bot', name: '봇', kind: 'AGENT' as const }
+  const rowOf = (work: Parameters<typeof createAgentWork>[0]) =>
+    createIssue({ id: 810, number: 31, projectKey: 'WP', assignees: [bot], agentWork: [createAgentWork({ worker: bot, ...work })] })
+  const last = () => screen.getByTestId('ai-row-810-last')
+
+  describe.each(['데스크톱 표', '모바일 목록'])('%s', (name) => {
+    const show = (work: Parameters<typeof createAgentWork>[0]) =>
+      render(<MemoryRouter>{name === '데스크톱 표' ? <AiTasksTable items={[rowOf(work)]} /> : <AiTasksMobileList items={[rowOf(work)]} />}</MemoryRouter>)
+
+    test('작업 예정 + unreported → 노란 ⚠ 와 상대 시각, 툴팁은 넘겨받고 이후 시작 보고 없음', () => {
+      show({ state: 'SUBMITTED', tool: null, updatedAt: minutesAgo(121), unreported: true })
+      expect(last()).toHaveTextContent(/^2시간 전$/)
+      expect(last()).toHaveAttribute('title', '넘겨받고 2시간 전 이후 시작 보고 없음')
+      expect(last().querySelector('svg')).not.toBeNull()
+      expect(last()).toHaveClass('text-warning-text')
+    })
+
+    test('오프라인 + 끊긴 시각 → 빨간 「AI 오프라인」, 툴팁에 끊긴 시각', () => {
+      show({ state: 'WORKING', workerOffline: true, workerOfflineSince: minutesAgo(185) })
+      expect(last()).toHaveTextContent(/^AI 오프라인$/)
+      expect(last()).toHaveAttribute('title', '담당 AI 오프라인 — 3시간 전부터 연결 끊김')
+      expect(last().querySelector('svg')).not.toBeNull()
+      expect(last()).toHaveClass('text-destructive')
+    })
+
+    test('오프라인 + 끊긴 시각 모름(null·누락) → 하루 넘게 연결 없음 툴팁', () => {
+      show({ state: 'WORKING', workerOffline: true, workerOfflineSince: null })
+      expect(last()).toHaveAttribute('title', OFFLINE_NO_SINCE_TOOLTIP)
+    })
+
+    test.each([
+      ['작업 예정 + 미시작', { state: 'SUBMITTED' as const, tool: null, unreported: true, updatedAt: minutesAgo(130) }],
+      ['작업 중 + 무소식', { state: 'WORKING' as const, stale: true, updatedAt: minutesAgo(300) }],
+    ])('오프라인이면 %s 보다 먼저 — 오프라인만 보인다', (_n, work) => {
+      show({ ...work, workerOffline: true, workerOfflineSince: minutesAgo(185) })
+      expect(last()).toHaveTextContent(/^AI 오프라인$/)
+      expect(screen.queryByTitle(STALE_TOOLTIP)).toBeNull()
+      expect(screen.queryByTitle(/시작 보고 없음/)).toBeNull()
+    })
+
+    test('10분 전 보고한 작업 중·1시간 전 작업 예정(unreported 아님)은 경고가 없다', () => {
+      show({ state: 'WORKING', updatedAt: minutesAgo(10) })
+      expect(last()).toHaveTextContent(/^10분 전$/)
+      expect(last()).not.toHaveClass('text-warning-text')
+      expect(last()).not.toHaveClass('text-destructive')
+      expect(last().querySelector('svg')).toBeNull()
+    })
+
+    test('1시간 전 넘겨받은 작업 예정(unreported 아님)은 노랑·빨강 경고도 시작 보고 없음 툴팁도 없다', () => {
+      const { container } = show({ state: 'SUBMITTED', tool: null, updatedAt: minutesAgo(60), unreported: false })
+      expect(container.querySelector('.text-warning-text')).toBeNull()
+      expect(container.querySelector('.text-destructive')).toBeNull()
+      expect(screen.queryByTitle(/시작 보고 없음/)).toBeNull()
+      expect(screen.queryByText('AI 오프라인')).toBeNull()
+    })
+  })
+
+  test('표 — 미시작이 아닌 작업 예정 행은 마지막 보고 칸에 「—」', () => {
+    render(<MemoryRouter><AiTasksTable items={[rowOf({ state: 'SUBMITTED', tool: null, updatedAt: minutesAgo(60), unreported: false })]} /></MemoryRouter>)
+    expect(screen.queryByTestId('ai-row-810-last')).toBeNull()
+    expect(screen.getByTestId('ai-row-810-last-wrap')).toHaveTextContent(/^—$/)
+  })
+
+  test('표 — 가족 머리의 작업 예정 행은 가족 보고가 아닌 자기 시각으로 미시작을 보인다', () => {
+    const issue = createIssue({
+      id: 810, number: 31, projectKey: 'WP', assignees: [bot],
+      aiGroup: { epicNumber: null, size: 2, epicChildCount: 0, epicChildDoneCount: 0, family: { lastReportAt: minutesAgo(5), stale: false } },
+      agentWork: [createAgentWork({ worker: bot, state: 'SUBMITTED', tool: null, updatedAt: minutesAgo(180), unreported: true })],
+    })
+    render(<MemoryRouter><AiTasksTable items={[issue]} /></MemoryRouter>)
+    expect(last()).toHaveTextContent(/^3시간 전$/)
+    expect(last()).toHaveAttribute('title', '넘겨받고 3시간 전 이후 시작 보고 없음')
   })
 })
 

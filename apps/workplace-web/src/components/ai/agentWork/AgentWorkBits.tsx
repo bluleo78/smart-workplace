@@ -5,7 +5,7 @@ import { Link } from 'react-router-dom'
 import { AiSignalBadge } from '@/components/ai/AiSignalBadge'
 import { relTime } from '@/components/ai/relTime'
 import { Badge } from '@/components/ui/badge'
-import { ACTION_REQUIRED_LABEL, AGENT_STATE_LABEL, type AgentDisplayState, agentStateTone, agentToolLabel, nextRunLabel, OVERDUE_TOOLTIP, progressView, STALE_TOOLTIP } from '@/lib/agentWork'
+import { ACTION_REQUIRED_LABEL, AGENT_STATE_LABEL, type AgentDisplayState, agentStateTone, agentToolLabel, lastReportKind, nextRunLabel, OVERDUE_TOOLTIP, progressView, STALE_TOOLTIP, unreportedTooltip, workerOfflineTooltip } from '@/lib/agentWork'
 import { cn } from '@/lib/utils'
 import { RUN_STATUS_TONE } from '@/lib/workflow'
 import type { AgentWorkView } from '@/types/issue'
@@ -132,7 +132,11 @@ export function AgentProgress({
 }
 
 /**
- * 마지막 보고 시각 — 작업 중인데 2시간 넘게 소식 없으면 경고색 + 아이콘. 작업 예정(SUBMITTED)은 아직 아무 보고가 없으므로 그리지 않는다(updatedAt 은 행 생성 시각일 뿐).
+ * 마지막 보고 칸 — 갈래는 lastReportKind(lib/agentWork)가 정한다(우선순위: 오프라인 > 미시작·무소식 > 보통).
+ * - 담당 AI 오프라인(WP-3006): 빨강 ⚠ + 「AI 오프라인」, 툴팁에 끊긴 시각(모르면 「하루 넘게 연결 없음」).
+ * - 작업 예정(SUBMITTED)인데 넘겨받고 2시간 넘게 시작 보고가 없음(unreported, WP-3006): 무소식과 같은 노란 ⚠ + 넘겨받은 시각(updatedAt).
+ *   아니면 그리지 않는다 — updatedAt 은 행 생성 시각일 뿐 「마지막 보고」가 아니다(표는 hasLastReport 로 미리 묻고 「—」를 그린다).
+ * - 작업 중인데 2시간 넘게 소식 없음(stale): 노란 ⚠ + 시각.
  * 종료 작업(endedAt 있음, 완료 보기 WP-396)은 마지막 보고 대신 종료 시각을 보인다 — 목록이 종료 시각순이라 칸과 정렬이 맞도록. 판정은 행마다이고
  * 툴팁에 「종료」/「마지막 보고」를 밝히며,
  * 칸 제목이 없는 곳(모바일 메타 줄)은 endedLabel 로 글자에도 「종료」를 붙인다.
@@ -143,30 +147,41 @@ export function AgentLastReport({
   endedLabel,
   'data-testid': testId,
 }: {
-  w: Pick<AgentWorkView, 'updatedAt' | 'stale' | 'state' | 'endedAt'>
+  w: Pick<AgentWorkView, 'updatedAt' | 'stale' | 'state' | 'endedAt' | 'unreported' | 'workerOffline' | 'workerOfflineSince'>
   className?: string
   endedLabel?: boolean
   'data-testid'?: string
 }) {
-  if (w.state === 'SUBMITTED') return null
-  if (w.stale)
+  const kind = lastReportKind(w)
+  if (kind === 'none') return null
+  if (kind !== 'normal') {
+    // 경고 갈래(오프라인·미시작·무소식) — 색·툴팁·글만 다르고 모양은 같다. 오프라인이 빨강으로 가장 급하다(WP-3006).
+    const warn =
+      kind === 'offline'
+        ? {
+            tone: 'text-destructive',
+            title: workerOfflineTooltip(w.workerOfflineSince ? relTime(w.workerOfflineSince) : null),
+            text: 'AI 오프라인',
+          }
+        : {
+            tone: 'text-warning-text',
+            title: kind === 'unreported' ? unreportedTooltip(relTime(w.updatedAt)) : STALE_TOOLTIP,
+            text: relTime(w.updatedAt),
+          }
     return (
-      <span
-        className={cn('inline-flex min-w-0 items-center gap-1 text-xs text-warning-text', className)}
-        title={STALE_TOOLTIP}
-        data-testid={testId}
-      >
+      <span className={cn('inline-flex min-w-0 items-center gap-1 text-xs', warn.tone, className)} title={warn.title} data-testid={testId}>
         <AlertTriangle className="h-3 w-3 shrink-0" aria-hidden />
         {/* 글만 truncate — inline-flex 상자는 말줄임을 못 그리므로, 좁은 칸(호출부가 min-w-0 로 줄임)에서는 안쪽 글이 「…」로 준다. */}
-        <span className="truncate">{relTime(w.updatedAt)}</span>
+        <span className="truncate">{warn.text}</span>
       </span>
     )
+  }
   // 종료 여부는 행마다 endedAt 으로 정한다 — 완료 보기(칸 제목 「종료」)에서도 조회 사이 다시 시작된 행은 마지막 보고 시각이라 툴팁으로 구분한다.
   const rel = relTime(w.endedAt ?? w.updatedAt)
-  const kind = w.endedAt ? '종료' : '마지막 보고'
+  const label = w.endedAt ? '종료' : '마지막 보고'
   return (
     // min-w-0 truncate — 좁은 칸(flex 줄 안)에서 줄어들면 말줄임으로 준다. 무소식 갈래와 같이 이 컴포넌트가 자르기를 맡아 호출부는 크기만 정한다.
-    <span className={cn('min-w-0 truncate text-xs text-muted-foreground', className)} title={`${kind} ${rel}`} data-testid={testId}>
+    <span className={cn('min-w-0 truncate text-xs text-muted-foreground', className)} title={`${label} ${rel}`} data-testid={testId}>
       {w.endedAt && endedLabel ? `종료 ${rel}` : rel}
     </span>
   )

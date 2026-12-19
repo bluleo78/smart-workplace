@@ -119,6 +119,12 @@ export interface AgentWorkView {
   nextRunAt?: string | null;
   // 종료 시각 — 종료 작업(완료 보기의 대표)만, 진행 중이면 서버가 생략한다(WP-396).
   endedAt?: string;
+  // 작업 예정(SUBMITTED)인데 넘겨받고 2시간 넘게 시작 보고가 없으면 true(WP-3006) — 판정은 서버, 웹은 다시 계산하지 않는다.
+  unreported?: boolean;
+  // 담당 AI 가 오프라인(연결 끊김)이면 true(WP-3006). 종료된 행에는 서버가 싣지 않는다.
+  workerOffline?: boolean;
+  // 담당 AI 연결이 끊긴 시각(ISO) — 모르면 서버가 생략한다(null 과 같게 본다, WP-3006).
+  workerOfflineSince?: string | null;
 }
 
 /** AI 위임 작업 행의 묶음(WP-375, WP-1211) — /me/ai-tasks 만 싣는다. 모든 행이 묶음 하나에 들고 화면은 묶음마다 머리 줄을 그린다.

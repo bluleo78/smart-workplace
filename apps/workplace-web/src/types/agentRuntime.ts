@@ -160,6 +160,8 @@ export interface AgentRuntimeSummary {
   message: string | null;
   /** 「새 작업 받기」(WP-1514) — false 면 상태 칸에 「새 작업 안 받음」. 옛 서버 응답엔 없을 수 있다. */
   acceptNewWork?: boolean;
+  /** 이 AI 가 열린 일 행들에 마지막으로 진행 보고한 시각(WP-3006) — 보고가 없거나 옛 서버 응답이면 null·없음. */
+  agentLastReportAt?: string | null;
 }
 
 /** AI 한 명의 저장소 토큰(WP-1268) — 호스트마다 하나. 토큰 원문은 서버가 돌려주지 않는다. */

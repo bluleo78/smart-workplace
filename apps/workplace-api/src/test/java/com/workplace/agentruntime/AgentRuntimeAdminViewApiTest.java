@@ -1,6 +1,7 @@
 package com.workplace.agentruntime;
 
 import static com.workplace.jooq.Tables.AGENT_RUNTIME_SETTING;
+import static com.workplace.jooq.Tables.AGENT_WORK;
 import static com.workplace.jooq.Tables.PROJECT;
 import static com.workplace.jooq.Tables.PROJECT_MEMBER;
 import static com.workplace.support.TestFixtures.uniqueProjectKey;
@@ -21,11 +22,16 @@ import com.workplace.agentruntime.service.AgentRuntimeSettingService;
 import com.workplace.auth.service.AgentApiKeyService;
 import com.workplace.global.realtime.ResourceChangedEvent;
 import com.workplace.global.tenant.TenantContext;
+import com.workplace.issue.repository.IssueRepository;
+import com.workplace.issue.support.IssueSeeds;
+import com.workplace.project.dto.CreateProjectRequest;
+import com.workplace.project.service.ProjectService;
 import com.workplace.support.IntegrationTestBase;
 import com.workplace.support.TestFixtures;
 import com.workplace.support.WebSessionAuth;
 import com.workplace.user.outbound.TenantAdminAudienceResolver;
 import java.time.OffsetDateTime;
+import java.time.temporal.ChronoUnit;
 import java.util.List;
 import java.util.Map;
 import org.jooq.DSLContext;
@@ -65,6 +71,8 @@ class AgentRuntimeAdminViewApiTest extends IntegrationTestBase {
   @Autowired AgentApiKeyService keyService;
   @Autowired TenantAdminAudienceResolver adminAudience;
   @Autowired ApplicationEvents appEvents;
+  @Autowired ProjectService projectService;
+  @Autowired IssueRepository issueRepository;
 
   private long admin;
   private AgentRuntimeTestFixtures fx;
@@ -221,6 +229,42 @@ class AgentRuntimeAdminViewApiTest extends IntegrationTestBase {
     JsonNode c = summaryOf(list, elsewhere);
     assertThat(c.get("status").asString()).isEqualTo("STARTING");
     assertThat(c.get("locationName").asString()).isEqualTo("L2");
+  }
+
+  /**
+   * 요약 응답은 AI 의 마지막 진행 보고 시각(agentLastReportAt, WP-3006)을 싣는다 — 끝나지 않은 행 중 작업 예정이 아닌 행의 updated_at
+   * 이고, 그런 행이 없으면 null 이다.
+   */
+  @Test
+  void summaries_carryAgentLastReportAt() throws Exception {
+    long reporting = fx.runningAgent(null);
+    long silent = fx.runningAgent(null);
+    TenantContext.set(1L);
+    String key = uniqueProjectKey("R");
+    var project = projectService.create(admin, new CreateProjectRequest(key, "PR-" + key, "x"));
+    long issueId =
+        IssueSeeds.insert(issueRepository, dsl, project.id(), 1, "t", null, "MID", null, admin)
+            .id();
+    OffsetDateTime at = OffsetDateTime.now().minusHours(11).truncatedTo(ChronoUnit.MICROS);
+    dsl.insertInto(AGENT_WORK)
+        .set(AGENT_WORK.ISSUE_ID, issueId)
+        .set(AGENT_WORK.WORKER_ID, reporting)
+        .set(AGENT_WORK.TOOL, "claude-code")
+        .set(AGENT_WORK.STATE, "WORKING")
+        .set(AGENT_WORK.UPDATED_AT, at)
+        .set(AGENT_WORK.STATE_CHANGED_AT, at)
+        .execute();
+
+    JsonNode list =
+        fx.json(
+            call(admin, get("/api/v1/admin/agent-runtime-summaries")).andExpect(status().isOk()));
+
+    assertThat(
+            OffsetDateTime.parse(summaryOf(list, reporting).get("agentLastReportAt").asString())
+                .toInstant())
+        .isEqualTo(at.toInstant());
+    assertThat(summaryOf(list, silent).has("agentLastReportAt")).isTrue();
+    assertThat(summaryOf(list, silent).get("agentLastReportAt").isNull()).isTrue();
   }
 
   /**

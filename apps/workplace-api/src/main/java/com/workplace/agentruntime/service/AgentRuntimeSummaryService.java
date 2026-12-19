@@ -12,8 +12,10 @@ import com.workplace.agentruntime.repository.AgentRuntimeSettingRepository;
 import com.workplace.agentruntime.repository.AgentRuntimeSettingRepository.Row;
 import com.workplace.auth.dto.ManagedKeyChain;
 import com.workplace.auth.service.AgentApiKeyService;
+import com.workplace.global.ai.AgentLastReports;
 import com.workplace.global.tenant.TenantContext;
 import com.workplace.user.service.WorkspaceMemberGuard;
+import java.time.Instant;
 import java.time.OffsetDateTime;
 import java.util.List;
 import java.util.Map;
@@ -39,6 +41,7 @@ public class AgentRuntimeSummaryService {
   private final WorkspaceMemberGuard memberGuard;
   private final AgentApiKeyService agentKeys;
   private final AgentRuntimeProperties properties;
+  private final AgentLastReports lastReports;
 
   /**
    * 이 워크스페이스에서 실행 설정 행이 있는 모든 AI 의 실행 상태 요약 — AI id 순. 설정 전체 1회 + 위치 전체 1회로 읽고(AI 마다 다시 읽지 않는다),
@@ -77,6 +80,9 @@ public class AgentRuntimeSummaryService {
         failedPending.isEmpty()
             ? Map.of()
             : agentKeys.managedChains(failedPending, TenantContext.get());
+    // 마지막 진행 보고 시각(WP-3006)은 AI 마다 따로 읽지 않고 한 번에 읽는다 — 이슈 모듈 포트.
+    Map<Long, Instant> lastReportAt =
+        lastReports.lastReportAt(rows.stream().map(Row::agentUserId).toList());
     OffsetDateTime now = OffsetDateTime.now();
     return rows.stream()
         .map(
@@ -112,7 +118,8 @@ public class AgentRuntimeSummaryService {
                     // 사유도 지금 Pod 의 차단 메시지를 먼저 싣는다 — 없으면 기존 관찰 메시지(실패 이유) 그대로(WP-1913).
                     AgentRuntimeStatusResolver.reason(
                         AgentRuntimeStatusResolver.currentPaneBlocked(r), r.observedMessage()),
-                    r.acceptNewWork()))
+                    r.acceptNewWork(),
+                    lastReportAt.get(r.agentUserId())))
         .toList();
   }
 

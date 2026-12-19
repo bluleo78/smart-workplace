@@ -188,3 +188,48 @@ describe('AgentWorkCard 끊긴 기록 정리', () => {
     await waitFor(() => expect(document.querySelector('[data-sonner-toast]')).not.toBeNull())
   })
 })
+
+// 마지막 보고 칸의 미시작·담당 AI 오프라인 경고(WP-3006) — AI 위임 작업 표·모바일 목록과 같은 글·툴팁.
+describe('AgentWorkCard 미시작·오프라인(WP-3006)', () => {
+  const rel = (min: number) => new Date(Date.now() - min * 60_000).toISOString()
+  const base = (extra: Partial<AgentWorkView>): AgentWorkView =>
+    ({
+      worker: { id: 7, username: 'bot', name: '봇', kind: 'AGENT', active: true },
+      tool: null,
+      state: 'SUBMITTED',
+      note: null,
+      progress: null,
+      stepsDone: null,
+      stepsTotal: null,
+      startedAt: rel(300),
+      updatedAt: rel(121),
+      stale: false,
+      ...extra,
+    }) as AgentWorkView
+
+  test.each([false, true])('미시작 — 노란 ⚠ 와 시각, 넘겨받고 이후 시작 보고 없음 툴팁(stacked=%s)', (stacked) => {
+    renderWithProviders(<AgentWorkCard list={[base({ unreported: true })]} onOpenChat={vi.fn()} stacked={stacked} />)
+    const last = screen.getByTestId('agent-work-7-last')
+    expect(last).toHaveTextContent(/^2시간 전$/)
+    expect(last).toHaveAttribute('title', '넘겨받고 2시간 전 이후 시작 보고 없음')
+    expect(last).toHaveClass('text-warning-text')
+    expect(last.querySelector('svg')).not.toBeNull()
+  })
+
+  test('오프라인 — 빨간 「AI 오프라인」 + 끊긴 시각 툴팁, 시각을 모르면 하루 넘게 문구', () => {
+    const { rerender } = renderWithProviders(
+      <AgentWorkCard list={[base({ state: 'WORKING', workerOffline: true, workerOfflineSince: rel(185) })]} onOpenChat={vi.fn()} />,
+    )
+    const last = screen.getByTestId('agent-work-7-last')
+    expect(last).toHaveTextContent(/^AI 오프라인$/)
+    expect(last).toHaveAttribute('title', '담당 AI 오프라인 — 3시간 전부터 연결 끊김')
+    expect(last).toHaveClass('text-destructive')
+    rerender(<AgentWorkCard list={[base({ state: 'WORKING', workerOffline: true })]} onOpenChat={vi.fn()} />)
+    expect(screen.getByTestId('agent-work-7-last')).toHaveAttribute('title', '담당 AI 오프라인 — 하루 넘게 연결 없음')
+  })
+
+  test('작업 예정(unreported 아님)은 마지막 보고 칸이 없다', () => {
+    renderWithProviders(<AgentWorkCard list={[base({ unreported: false })]} onOpenChat={vi.fn()} />)
+    expect(screen.queryByTestId('agent-work-7-last')).toBeNull()
+  })
+})

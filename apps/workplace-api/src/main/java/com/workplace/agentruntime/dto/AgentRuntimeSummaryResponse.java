@@ -1,5 +1,6 @@
 package com.workplace.agentruntime.dto;
 
+import java.time.Instant;
 import java.time.OffsetDateTime;
 import java.util.List;
 
@@ -16,6 +17,8 @@ import java.util.List;
  *     없으면 null
  * @param acceptNewWork 새 작업을 받는지(WP-1514) — false 면 하던 작업만 마치는 중
  * @param message runner 가 보고한 관찰 메시지(예: 실패 이유, 없으면 null)
+ * @param agentLastReportAt AI 의 마지막 진행 보고 시각(WP-3006) — 끝나지 않은 작업 중 시작 전이 아닌 행의 updated_at 최댓값, 없으면
+ *     null
  */
 public record AgentRuntimeSummaryResponse(
     long agentUserId,
@@ -28,4 +31,5 @@ public record AgentRuntimeSummaryResponse(
     OffsetDateTime agentNextCheckAt,
     String locationName,
     String message,
-    boolean acceptNewWork) {}
+    boolean acceptNewWork,
+    Instant agentLastReportAt) {}
