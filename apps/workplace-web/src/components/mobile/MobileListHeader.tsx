@@ -6,7 +6,7 @@ import { cn } from '@/lib/utils'
 
 import { mobileRootHeaderClass, mobileRootTitleClass } from './headerClass'
 import { MobileHelpButton } from './MobileHelpButton'
-import { useHasMobileResourceErrorHeading } from './MobileResourceErrorHeadingContext'
+import { useHasMobilePageHeading } from './MobilePageHeadingContext'
 import { MobileSearchButton } from './MobileSearchButton'
 import { NotificationBell } from './NotificationBell'
 
@@ -25,8 +25,8 @@ export function MobileListHeader({
   actions?: ReactNode
   hideBell?: boolean
 }) {
-  const hasErrorHeading = useHasMobileResourceErrorHeading()
-  const Title = hasErrorHeading ? 'span' : 'h1'
+  const hasPageHeading = useHasMobilePageHeading()
+  const Title = hasPageHeading ? 'span' : 'h1'
   return (
     // 규격은 모바일 PageHeader(탭 루트)와 공유 — 홈·캘린더(PageHeader)와 채팅·작업(이 헤더)의 높이·제목·여백이 같아진다(U1-3).
     <div data-testid="mobile-list-header" className={mobileRootHeaderClass}>

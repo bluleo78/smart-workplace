@@ -6,6 +6,7 @@ import { useSearchParams } from 'react-router-dom'
 
 import { Page } from '@/components/layout/Page'
 import { pageTitleClass } from '@/components/layout/sidebar-link'
+import { useRegisterMobilePageHeading } from '@/components/mobile/MobilePageHeadingContext'
 import { cn } from '@/lib/utils'
 
 import { AiAgentsView } from './aiAgents/AiAgentsView'
@@ -16,6 +17,8 @@ import { AiTasksToolbar } from './aiTasks/AiTasksToolbar'
 import { MeTaskFilterBar } from './MeTaskFilterBar'
 
 export default function AiDelegatedTasksPage() {
+  // WP-3011: 모듈 바 「작업」을 h1 에서 내린다(본문 제목이 h1).
+  useRegisterMobilePageHeading(true)
   const [params] = useSearchParams()
   const agents = params.get('view') === 'agents'
   const scope = aiTaskScope(params)
