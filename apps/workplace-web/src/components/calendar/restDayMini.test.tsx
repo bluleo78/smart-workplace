@@ -58,8 +58,13 @@ function renderMini(kind: 'panel' | 'sidebar', month: Date, holidays: ReturnType
       markedDates={[]}
       holidays={holidays}
     />,
-    // 사이드바가 부르는 태그 목록 — 빈 목록
-    { handlers: [http.get('/api/v1/calendar/tags', () => HttpResponse.json([]))] },
+    // 사이드바가 부르는 태그 목록·캘린더 목록(WP-3053 의 실패 안내용 조회) — 빈 목록
+    {
+      handlers: [
+        http.get('/api/v1/calendar/tags', () => HttpResponse.json([])),
+        http.get('/api/v1/calendars', () => HttpResponse.json([])),
+      ],
+    },
   )
   return screen.getByTestId('calendar-mini')
 }
