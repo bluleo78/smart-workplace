@@ -3,6 +3,8 @@ import { keepPreviousData, useQuery } from '@tanstack/react-query'
 import { holidayApi } from '@/api/holidays'
 import { EMPTY_HOLIDAYS, type HolidayMap, holidaysByDate } from '@/lib/restDays'
 
+import { calendarKeys } from './calendarKeys'
+
 /**
  * [from,to](yyyy-MM-dd) 범위의 공휴일 맵. 공휴일 표는 거의 바뀌지 않아 1시간 동안 신선하게 둔다.
  * 로딩·실패면 빈 맵 — 캘린더는 토·일 색만 보이고 이름만 빠진 채 깨지지 않는다.
@@ -12,7 +14,7 @@ import { EMPTY_HOLIDAYS, type HolidayMap, holidaysByDate } from '@/lib/restDays'
  */
 export function useHolidays(from: string, to: string, { enabled = true }: { enabled?: boolean } = {}): HolidayMap {
   const { data } = useQuery({
-    queryKey: ['calendar', 'holidays', from, to],
+    queryKey: calendarKeys.holidays(from, to),
     queryFn: () => holidayApi.list(from, to).then((r) => holidaysByDate(r.data)),
     staleTime: 60 * 60 * 1000,
     placeholderData: keepPreviousData,

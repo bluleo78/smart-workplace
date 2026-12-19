@@ -50,11 +50,11 @@ import {
   useDeleteCalendarTag,
   useUpdateCalendarTag,
 } from '@/hooks/queries/useCalendarTags'
+import { useHolidays } from '@/hooks/queries/useHolidays'
 import { useMyIssueDues } from '@/hooks/queries/useMyIssueDues'
 import { useAuth } from '@/hooks/useAuth'
 import { currentRestoreTarget } from '@/hooks/useDialogFocusRestore'
 import { useHistoryParam } from '@/hooks/useHistoryParam'
-import { useHolidays } from '@/hooks/useHolidays'
 import { useHorizontalSwipe } from '@/hooks/useHorizontalSwipe'
 import { useIsMobile } from '@/hooks/useIsMobile'
 import { focusRow } from '@/hooks/useListFocusRescue'
