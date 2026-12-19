@@ -453,3 +453,32 @@ test('⋯ 메뉴를 키보드로 열어 작업 기록 정리 확인 창을 열�
   await expect(more).toBeFocused()
   await expect(page.getByTestId('ai-row-460')).toBeVisible()
 })
+
+// 툴바 단추 높이(WP-3110) — 범위·빠른 필터 facet·뷰 전환이 32px 한 높이이고 윗선이 같다. 클래스 단언은 jsdom 이 하지만 실제 높이·윗선은 브라우저만 잴 수 있다.
+async function expectToolbarBoxes(page: Page, ids: string[]) {
+  const boxes = await Promise.all(ids.map(async (id) => (await page.getByTestId(id).boundingBox())!))
+  for (const [i, b] of boxes.entries()) expect(Math.abs(b.height - 32), ids[i]).toBeLessThanOrEqual(0.5)
+  const ys = boxes.map((b) => b.y)
+  expect(Math.max(...ys) - Math.min(...ys), '윗선').toBeLessThanOrEqual(0.5)
+}
+
+test('툴바 범위·필터 칩·뷰 전환과 빠른 필터 칩이 32px 이고 툴바 윗선이 같다 (WP-3110)', { tag: '@layout' }, async ({ authenticatedPage: page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 })
+  await setup(page)
+  await page.goto('/me/ai-tasks?scope=all')
+  await expect(page.getByTestId('ai-row-412')).toBeVisible()
+  await expectToolbarBoxes(page, ['ai-scope-mine', 'ai-scope-all', 'quick-filter-status-trigger', 'quick-filter-priority-trigger', 'ai-view-issues', 'ai-view-agents'])
+  const chips = page.getByTestId('ai-quick-chips').getByRole('button')
+  const n = await chips.count()
+  expect(n).toBeGreaterThan(0)
+  for (let i = 0; i < n; i++) expect(Math.abs((await chips.nth(i).boundingBox())!.height - 32)).toBeLessThanOrEqual(0.5)
+})
+
+test('AI별 보기에서도 범위와 뷰 전환이 32px 한 윗선이다 (WP-3110)', { tag: '@layout' }, async ({ authenticatedPage: page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 })
+  await setup(page)
+  await mockApi(page, 'GET', '/api/v1/me/ai-agents', createAiAgentsResponse([createAiAgentStatus(11, 'AI 개발자1', { works: [] })]))
+  await page.goto('/me/ai-tasks?view=agents')
+  await expect(page.getByTestId('ai-agent-11')).toBeVisible()
+  await expectToolbarBoxes(page, ['ai-scope-mine', 'ai-scope-all', 'ai-view-issues', 'ai-view-agents'])
+})

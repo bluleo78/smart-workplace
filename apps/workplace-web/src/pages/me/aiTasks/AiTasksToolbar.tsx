@@ -7,7 +7,6 @@ import { useSearchParams } from 'react-router-dom'
 
 import { Button } from '@/components/ui/button'
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip'
-import { cn } from '@/lib/utils'
 
 // 보기 전환(WP-1201) — 이슈별(기본, 이 화면의 원래 목록)과 AI별(AI 한 명이 한 줄인 명단).
 const VIEWS = [
@@ -42,15 +41,14 @@ export function AiTasksToolbar({
 
   return (
     <div className="flex flex-wrap items-center gap-2" data-testid="ai-tasks-toolbar">
-      {/* 범위 — 캘린더 뷰 전환과 같은 버튼 그룹(켜짐은 채움 + aria-pressed). */}
-      <div className="inline-flex items-center gap-0.5 rounded-md border p-0.5" role="group" aria-label="범위">
+      {/* 범위 — 뷰 전환과 같은 낱 단추 쌍(켜짐 default 채움·꺼짐 outline + aria-pressed).
+          WP-3110: 예전엔 테두리 상자(p-0.5) 안 h-7 단추라 툴바 다른 단추(32px)보다 작고 윗선이 어긋났다 — 상자를 없애 모두 h-8 로 맞춘다. */}
+      <div className="inline-flex items-center gap-1" role="group" aria-label="범위">
         {SCOPES.map((s) => (
           <Button
             key={s.key}
             size="sm"
-            variant={scope === s.key ? 'default' : 'ghost'}
-            // 시안 높이(그룹 테두리 안 h-7), 꺼진 쪽은 흐린 글자 — 켜진 쪽 채움과 대비되게.
-            className={cn('h-7', scope !== s.key && 'text-muted-foreground')}
+            variant={scope === s.key ? 'default' : 'outline'}
             aria-pressed={scope === s.key}
             data-testid={`ai-scope-${s.key}`}
             onClick={() => setParam('scope', s.key === 'all' ? 'all' : null)}
