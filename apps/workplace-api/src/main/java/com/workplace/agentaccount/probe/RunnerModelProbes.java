@@ -127,8 +127,9 @@ public class RunnerModelProbes implements RunnerModelProbeSource {
    * 대기·SQL 오류)는 savepoint 까지만 되돌려 이미 쓴 모델 결과를 지키고, 커밋 콜백·새 트랜잭션처럼 두 번째 커넥션을 빌리지 않아 동시 보고가 커넥션 풀을 막지
    * 않는다. 실패는 probeId 만 로그에 남기고 삼킨다(값·원문은 싣지 않는다).
    *
-   * <p>보고된 창이 범위 밖·모양 틀림으로 버려졌으면 저장된 창을 갈아 끼우지 않는다 — 버려진 창의 옛 값이 지워지지 않게 남은 창만 덮어쓴다. 버린 창이 없으면 Pod
-   * 보고와 같이 보고에 없는 창의 옛 값을 지운다(보고는 그때 있는 창 전부다).
+   * <p>보고된 창이 범위 밖·모양 틀림으로 버려졌으면 저장된 창을 갈아 끼우지 않는다 — 버려진 창의 옛 값이 지워지지 않게 남은 창만 덮어쓴다. 다만 그 옛 값이 지난
+   * 주기의 것이면 저장 쪽이 지운다(리뷰 후속 — {@link AgentAccountUsageCollector#saveReported}). 버린 창이 없으면 Pod 보고와
+   * 같이 보고에 없는 창의 옛 값을 지운다(보고는 그때 있는 창 전부다).
    */
   private void saveUsage(ModelProbeRow row, long probeId, JsonNode usage) {
     if (!usage.isObject()) return;

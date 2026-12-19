@@ -252,7 +252,8 @@ public class AgentAccountUsageCollector {
 
   /**
    * {@link #saveReported(long, long, long, UsageReading)} 와 같되 창을 갈아 끼울지 호출자가 정한다(WP-3043 리뷰) — 모델
-   * 목록 받기의 사용량처럼 보고 일부가 버려졌으면 {@code replaceWindows=false} 로 남은 창만 덮어써 버려진 창의 옛 값을 지키게 한다.
+   * 목록 받기의 사용량처럼 보고 일부가 버려졌으면 {@code replaceWindows=false} 로 남은 창만 덮어써 버려진 창의 옛 값을 지키게 한다. 다만 지킨 옛
+   * 값이 지난 주기의 것이면 지운다({@link AgentAccountUsageRepository#deleteStaleWindowsExcept}).
    *
    * @return 저장했으면 true, 계정이 폐기됐거나 원문 버전이 달라 버렸으면 false
    */
@@ -270,6 +271,14 @@ public class AgentAccountUsageCollector {
                 return false;
               }
               // Pod 보고는 그때 있는 창 전부라 보통 창을 갈아 끼운다 — 빠진 창의 옛 값이 판정에 남지 않게(일부가 버려진 보고는 호출자가 끈다).
+              if (!replaceWindows) {
+                // 버린 창의 옛 값은 아직 같은 주기의 것일 때만 남긴다(받은 창은 곧 덮어쓰므로 건드리지 않는다). 저장 앞에서 지워 한도 알림의
+                // 이전 판정이 곧 지울 옛 창을 보지 않게 한다.
+                usage.deleteStaleWindowsExcept(
+                    accountId,
+                    reading.windows().stream().map(w -> w.window().key()).toList(),
+                    Instant.now());
+              }
               applySuccess(tenantId, current.get(), reading, replaceWindows);
               return true;
             }));

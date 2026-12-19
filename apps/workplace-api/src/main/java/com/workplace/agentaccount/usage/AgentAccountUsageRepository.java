@@ -135,6 +135,36 @@ public class AgentAccountUsageRepository {
   }
 
   /**
+   * 보고에서 버려진 창(keptKeys 밖)의 낡은 옛 값을 지운다(WP-3043 리뷰 후속) — 일부가 버려진 보고는 버린 창의 옛 값을 남기지만, 영영 남으면 초기화 시각
+   * 없는 100% 옛 창이 계정을 「한도 도달」에 묶는다. 그래서 옛 값은 아직 같은 주기의 것일 때만 둔다: 초기화 시각이 있으면 그 시각이 지났을 때(한도 판정과 같게
+   * 지금보다 앞일 때), 없으면 관측 시각이 그 창 한 주기(5시간·7일)보다 오래됐을 때 지운다.
+   *
+   * @param keptKeys 이번 보고에서 받은 창 키 — 이 창들은 이어서 덮어쓰므로 건드리지 않는다
+   * @param now 판정 시각(한도 판정과 같은 앱 시계)
+   */
+  @Transactional
+  public void deleteStaleWindowsExcept(long accountId, Collection<String> keptKeys, Instant now) {
+    OffsetDateTime at = odt(now);
+    for (UsageWindow w : UsageWindow.values()) {
+      if (keptKeys.contains(w.key())) continue;
+      dsl.deleteFrom(AGENT_ACCOUNT_USAGE)
+          .where(AGENT_ACCOUNT_USAGE.ACCOUNT_ID.eq(accountId))
+          .and(AGENT_ACCOUNT_USAGE.WINDOW_KEY.eq(w.key()))
+          .and(
+              // 초기화 시각이 null 이면 lt 가 참이 아니므로 두 번째 갈래만 본다.
+              AGENT_ACCOUNT_USAGE
+                  .RESETS_AT
+                  .lt(at)
+                  .or(
+                      AGENT_ACCOUNT_USAGE
+                          .RESETS_AT
+                          .isNull()
+                          .and(AGENT_ACCOUNT_USAGE.OBSERVED_AT.lt(odt(now.minus(w.period()))))))
+          .execute();
+    }
+  }
+
+  /**
    * 조회 실패를 저장한다 — 스냅샷은 건드리지 않아 마지막 성공 값이 남고, 조회 기록 행만 시도 시각(DB 시계 now() — {@link #saveSuccess} 와 같은
    * 까닭)·실패 이유로 갱신하며 임대를 푼다.
    *
