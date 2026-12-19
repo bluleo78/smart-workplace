@@ -50,21 +50,25 @@ export function WorkflowEnableSwitch({ enabled, canManage, hasPublishedVersion, 
   return (
     <>
       {/* 좁은 머리줄에서 한글이 글자 중간에서 끊기지 않게 한다(WP-3041) — 상태 문구는 한 줄(nowrap), 안내 문구는 어절 단위(break-keep)로
-          줄을 바꾸고, 자리가 모자라면 flex-wrap 으로 안내 문구가 통째로 다음 줄로 내려간다(label 최소 폭 = 가장 긴 어절). */}
+          줄을 바꾸고, 자리가 모자라면 flex-wrap 으로 안내 문구가 통째로 다음 줄로 내려간다.
+          스위치와 상태 문구는 줄바꿈 없는 묶음으로 두어 label 이 줄어들어도 둘이 다른 줄로 갈라지지 않는다 — 내려가는 것은 안내 문구뿐
+          (label 최소 폭 = 스위치 묶음과 안내 문구의 가장 긴 어절 중 넓은 쪽). */}
       <label className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-xs text-muted-foreground">
-        <BusySwitch
-          ref={switchRef}
-          aria-label="워크플로우 사용"
-          // WP-3044: 켤 수 없는 이유 글을 설명으로 이어 보조기기가 스위치와 함께 읽게 한다(이유 글이 있을 때만).
-          aria-describedby={!hasPublishedVersion ? hintId : undefined}
-          checked={enabled}
-          // 버전이 사라진 채 켜진 워크플로우도 끌 수는 있어야 한다(서버는 끄기를 늘 받는다) — 막는 것은 켜기뿐.
-          // WP-3044: 네이티브 disabled 면 Tab 초점을 못 받아 aria-describedby 의 이유가 읽히지 않는다 — locked(aria-disabled·초점 유지·바꾸기 무시)로 막는다.
-          locked={!hasPublishedVersion && !enabled}
-          busy={busy}
-          onCheckedChange={handleChange}
-        />
-        <span className="whitespace-nowrap">{label}</span>
+        <span data-testid="workflow-enable-switch-group" className="inline-flex items-center gap-1.5 whitespace-nowrap">
+          <BusySwitch
+            ref={switchRef}
+            aria-label="워크플로우 사용"
+            // WP-3044: 켤 수 없는 이유 글을 설명으로 이어 보조기기가 스위치와 함께 읽게 한다(이유 글이 있을 때만).
+            aria-describedby={!hasPublishedVersion ? hintId : undefined}
+            checked={enabled}
+            // 버전이 사라진 채 켜진 워크플로우도 끌 수는 있어야 한다(서버는 끄기를 늘 받는다) — 막는 것은 켜기뿐.
+            // WP-3044: 네이티브 disabled 면 Tab 초점을 못 받아 aria-describedby 의 이유가 읽히지 않는다 — locked(aria-disabled·초점 유지·바꾸기 무시)로 막는다.
+            locked={!hasPublishedVersion && !enabled}
+            busy={busy}
+            onCheckedChange={handleChange}
+          />
+          <span>{label}</span>
+        </span>
         {!hasPublishedVersion && (
           <span id={hintId} className="break-keep">
             게시하면 켤 수 있습니다

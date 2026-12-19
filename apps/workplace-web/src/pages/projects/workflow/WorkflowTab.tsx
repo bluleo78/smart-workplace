@@ -412,12 +412,14 @@ function WorkflowPicker({ summaries, selectedId, selectedName, selectRef, canMan
       {/* WP-2978·WP-2987: 공용 WorkflowSelect(기본 모양을 끄고 앱 화살표로 그림) — Safari 에서도 높이·모양이 같다.
           폭은 감싸개가 정한다(좁으면 남는 폭, 넓으면 200~320px 안에서 줄어든다). 좁은 첫 줄이 꽉 차도 select 의 최소 폭
           (패딩 8+32px + 테두리 2px = 42px)보다 줄면 「+」와 겹치므로 그만큼은 남긴다.
+          좁으면 기본 폭을 112px 로 둔다(WP-3041) — 줄 나누기는 기본 폭으로 정해져, 0 이면 옆 사용 스위치가 남는 폭을 다 받아
+          선택기가 42px(화살표만)로 눌린다. 112px 면 이름을 읽을 폭이 모자랄 때 스위치가 먼저 아래 줄로 내려간다.
           높이는 옆 「+」·보기 탭과 같게 — 좁으면 40px, 넓으면 터치 기기여도 32px(공용 기본의 터치 40px 를 덮는다). */}
       <WorkflowSelect
         ref={selectRef}
         aria-label="워크플로우 선택"
         title={selectedName}
-        wrapperClassName={narrow ? 'min-w-[42px] flex-1' : 'min-w-[200px] max-w-[320px]'}
+        wrapperClassName={narrow ? 'min-w-[42px] flex-[1_1_112px]' : 'min-w-[200px] max-w-[320px]'}
         className={narrow ? 'h-10' : 'pointer-coarse:h-8'}
         value={selectedId}
         onChange={(event) => onSelect(Number(event.target.value))}
@@ -942,13 +944,17 @@ function SelectedWorkflow({ renderPicker, detail, canManage, isLoggingOut, draft
   return (
     <Tabs ref={setRoot} value={view} onValueChange={setView} activationMode="manual" className="min-h-0 flex-1 gap-0">
       {/* 머리 — 넓으면 한 줄: 선택·「+」·보기 전환(왼쪽), 검사·저장·게시·사용(오른쪽). 좁으면 두 줄:
-          첫 줄 [선택기][+][검사][사용 스위치], 둘째 줄 전체 폭 보기 탭. 저장·게시는 바닥 줄로 간다(WP-2178). */}
+          첫 줄 [선택기][+][검사][사용 스위치], 둘째 줄 전체 폭 보기 탭. 저장·게시는 바닥 줄로 간다(WP-2178).
+          첫 줄이 모자라면(붐비는 초안은 390px 에서도) 사용 스위치가 넘치지 않고 그 아래 줄로 내려간다 — 선택기는 이름을 읽을 폭을 지킨다(WP-3041). */}
       {narrow ? (
         <div data-workflow-chrome="" className="space-y-2 border-b px-3 py-2">
-          <div data-testid="workflow-header-main" className="flex items-center gap-2">
+          <div data-testid="workflow-header-main" className="flex flex-wrap items-center gap-2">
             {picker}
             {problemsBadge}
-            {enableSwitch}
+            {/* WP-3041: 스위치 자리의 기본 폭은 최소 폭(스위치 묶음)이고, 남는 폭은 이 자리가 자기 한 줄 폭(max-w-max)까지 먼저 받는다(grow 를 크게).
+                선택기는 기본 폭 112px 를 지키므로, 첫 줄에 선택기 이름을 읽을 폭이 남지 않으면(문제 배지·안내가 함께 있는 붐비는 초안 등)
+                스위치가 넘치지 않고 아래 줄로 내려간다. */}
+            <div className="w-min max-w-max grow-[999]">{enableSwitch}</div>
             {changeLive}
           </div>
           <div data-testid="workflow-header-views">{viewTabs}</div>

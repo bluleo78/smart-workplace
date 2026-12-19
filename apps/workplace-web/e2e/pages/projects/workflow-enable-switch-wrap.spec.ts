@@ -30,6 +30,12 @@ async function mockDraftWorkflow(page: Page) {
   await page.route('**/api/v1/workflows/42/versions', (route) => route.fulfill({ json: [] }))
 }
 
+/** 두 상자의 세로 범위가 겹친다 — 같은 줄에 있다 */
+function expectSameRow(a: { y: number, height: number }, b: { y: number, height: number }, message: string) {
+  expect(a.y, message).toBeLessThan(b.y + b.height)
+  expect(a.y + a.height, message).toBeGreaterThan(b.y)
+}
+
 /** label 안 글자 마디마다 — 각 어절이 차지한 줄 수와 마디 전체의 줄 수를 잰다(Range 의 줄 상자 top 을 센다). */
 function measureWords(label: Element) {
   const lineCount = (r: Range) => new Set([...r.getClientRects()].map((b) => Math.round(b.top))).size
@@ -69,7 +75,21 @@ for (const width of [390, 340]) {
     expect(texts[0].lines).toBe(1)
     // 안내 문구는 어절마다 한 줄 안에 있다(어절 사이에서만 줄이 바뀐다)
     for (const w of texts[1].words) expect(w, w.word).toMatchObject({ lines: 1 })
-    // 붐비는 머리줄(문제 배지 + 안내)도 화면 가로를 넘지 않는다
+    // 스위치와 상태 문구는 같은 줄에 있다(줄바꿈 없는 묶음 — 내려가는 것은 안내 문구뿐)
+    const switchBox = (await toggle.boundingBox())!
+    const statusBox = (await page.getByTestId('workflow-enable-switch-group').getByText('사용 안 함').boundingBox())!
+    expectSameRow(statusBox, switchBox, '상태 문구가 스위치 줄에 있다')
+    // 선택기가 스위치 자리에 밀려 화살표만(42px) 남지 않는다 — 고른 워크플로우 이름을 읽을 폭이 남고, 모자라면 스위치가 아래 줄로 내려간다
+    const picker = (await page.getByRole('combobox', { name: '워크플로우 선택' }).boundingBox())!
+    expect(picker.width, '선택기 폭').toBeGreaterThanOrEqual(100)
+    // 스위치는 선택기와 겹치지 않는다(같은 줄이면 오른쪽, 아니면 아래 줄)
+    expect(switchBox.x >= picker.x + picker.width || switchBox.y >= picker.y + picker.height, '스위치가 선택기와 겹치지 않는다').toBe(true)
+    // 붐비는 머리줄(문제 배지 + 안내)도 화면 가로를 넘지 않는다 — 문서만 보면 overflow 숨김 안에서 넘친 것을 놓치므로 머리줄 요소 자체도 본다
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true)
+    const header = await page.getByTestId('workflow-header-main').evaluate((el) => ({
+      scrollWidth: el.scrollWidth, clientWidth: el.clientWidth, right: el.getBoundingClientRect().right, viewport: window.innerWidth,
+    }))
+    expect(header.scrollWidth, '머리줄 안 넘침').toBeLessThanOrEqual(header.clientWidth)
+    expect(header.right, '머리줄 오른쪽 끝').toBeLessThanOrEqual(header.viewport)
   })
 }
