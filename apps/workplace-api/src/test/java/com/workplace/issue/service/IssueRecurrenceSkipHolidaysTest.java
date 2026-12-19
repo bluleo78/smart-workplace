@@ -5,6 +5,8 @@ import static com.workplace.jooq.Tables.CHAT_MESSAGE;
 import static com.workplace.jooq.Tables.CHAT_THREAD;
 import static com.workplace.jooq.Tables.ISSUE_RECURRENCE;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.doThrow;
 
 import com.workplace.auth.repository.PersonalAssistantRepository;
 import com.workplace.auth.service.AiAgentCredentialService;
@@ -30,6 +32,7 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 import org.springframework.test.context.event.ApplicationEvents;
 import org.springframework.test.context.event.RecordApplicationEvents;
 import org.springframework.transaction.annotation.Transactional;
@@ -59,6 +62,9 @@ class IssueRecurrenceSkipHolidaysTest extends IntegrationTestBase {
   @Autowired IssueRecurrenceService recurrenceService;
   @Autowired IssueRecurrenceRules rules;
   @Autowired ApplicationEvents events;
+
+  /** 공휴일 기간 조회 실패를 심기 위한 감시 — 평소에는 실제 판정을 그대로 부른다. */
+  @MockitoSpyBean IssueRecurrenceSkipDays skipDaysSpy;
 
   private long owner;
   private long agent;
@@ -193,7 +199,7 @@ class IssueRecurrenceSkipHolidaysTest extends IntegrationTestBase {
   }
 
   @Test
-  void 멈춘_사이_지나간_공휴일_회차는_실행도_글도_없이_조용히_넘긴다() {
+  void 멈춘_사이_지나간_공휴일_회차는_실행도_글도_없이_넘기고_놓친_평일_회차는_늦게_한_번_돈다() {
     recurrenceService.save(owner, key, number, req(WEEKDAYS, true));
     setNextRunAt(kst("2027-02-08T09:00"));
 
@@ -202,8 +208,66 @@ class IssueRecurrenceSkipHolidaysTest extends IntegrationTestBase {
 
     assertThat(events.stream(IssueRecurringRunEvent.class).toList()).isEmpty();
     assertThat(messages()).isEmpty();
-    // 다음 회차는 지금(2/10 10:00) 이후 첫 회차 — 오늘 09:00 은 지났으니 2/11.
+    // 지난 2/9(대체공휴일)도 글 없이 넘기고, 놓친 2/10 09:00 평일 회차는 지금 이후로 당기지 않는다 — 사라지지 않게(WP-3036 리뷰 후속).
+    assertThat(row(ISSUE_RECURRENCE.NEXT_RUN_AT).toInstant()).isEqualTo(kst("2027-02-10T09:00"));
+    // 다음 확인에서 늦은 회차로 한 번 돌고, 그다음은 지금 이후 첫 회차(2/11)다.
+    assertThat(recurrenceService.runDue(kst("2027-02-10T10:01"))).isEqualTo(1);
+    assertThat(events.stream(IssueRecurringRunEvent.class).toList()).hasSize(1);
     assertThat(row(ISSUE_RECURRENCE.NEXT_RUN_AT).toInstant()).isEqualTo(kst("2027-02-11T09:00"));
+  }
+
+  @Test
+  void 지난_건너뛸_날이_여럿이면_한_번에_넘기고_첫_평일_회차를_남긴다() {
+    recurrenceService.save(owner, key, number, req(WEEKDAYS, true));
+    // 2/10(수)를 회사 행사 임시공휴일로 — 2/8·2/9·2/10 이 모두 건너뛸 날이다.
+    dsl.execute(
+        "insert into public_holiday (holiday_date, name, kind, source) values"
+            + " (date '2027-02-10', '임시공휴일', 'TEMPORARY', 'KASI')");
+    setNextRunAt(kst("2027-02-08T09:00"));
+
+    // 2/12(금) 10:00 에 깨어남 — 지난 2/9·2/10 은 글 없이 넘기고, 놓친 2/11(목) 회차를 늦은 회차로 남긴다.
+    Instant wake = kst("2027-02-12T10:00");
+    assertThat(recurrenceService.runDue(wake)).isZero();
+    assertThat(messages()).isEmpty();
+    assertThat(row(ISSUE_RECURRENCE.NEXT_RUN_AT).toInstant()).isEqualTo(kst("2027-02-11T09:00"));
+    // AI 작업의 다음 실행은 지난 2/11 이 아니라 곧(지금) 돈다고 보인다.
+    var work =
+        dsl.select(AGENT_WORK.NEXT_RUN_AT)
+            .from(AGENT_WORK)
+            .where(AGENT_WORK.ISSUE_ID.eq(issueId))
+            .and(AGENT_WORK.ENDED_AT.isNull())
+            .fetchOne(AGENT_WORK.NEXT_RUN_AT);
+    assertThat(work.toInstant()).isEqualTo(wake);
+  }
+
+  @Test
+  void 공휴일_표를_못_읽으면_지난_회차를_되살리지_않고_지금_이후로_넘긴다() {
+    recurrenceService.save(owner, key, number, req(WEEKDAYS, true));
+    setNextRunAt(kst("2027-02-08T09:00"));
+    // 실행 직전 판정(하루 조회)은 되지만 지난 날을 넘길 때 읽는 기간 조회만 실패하는 경우.
+    doThrow(new IllegalStateException("holiday down")).when(skipDaysSpy).predicateFrom(any());
+
+    assertThat(recurrenceService.runDue(kst("2027-02-10T10:00"))).isZero();
+
+    // 2/9(대체공휴일)가 건너뛸 날인지 알 수 없으니 되살리지 않는다 — 지금 이후 첫 회차(2/11).
+    assertThat(row(ISSUE_RECURRENCE.NEXT_RUN_AT).toInstant()).isEqualTo(kst("2027-02-11T09:00"));
+    assertThat(events.stream(IssueRecurringRunEvent.class).toList()).isEmpty();
+  }
+
+  @Test
+  void 멈췄다_깨어난_날이_건너뛸_날이면_그날_글은_남긴다() {
+    recurrenceService.save(owner, key, number, req(WEEKDAYS, true));
+    setNextRunAt(kst("2027-02-08T09:00"));
+
+    // 2/8(설날) 회차를 놓치고 2/9(대체공휴일) 10:00 에 깨어남 — 지난 2/8 은 조용히 넘기되 오늘 2/9 회차는 남겨 그날 글을 쓴다.
+    assertThat(recurrenceService.runDue(kst("2027-02-09T10:00"))).isZero();
+    assertThat(messages()).isEmpty();
+    assertThat(row(ISSUE_RECURRENCE.NEXT_RUN_AT).toInstant()).isEqualTo(kst("2027-02-09T09:00"));
+
+    assertThat(recurrenceService.runDue(kst("2027-02-09T10:01"))).isZero();
+    assertThat(messages()).containsExactly("공휴일 건너뜀(대체공휴일) — 다음 실행 2월 10일(수) 09:00");
+    assertThat(row(ISSUE_RECURRENCE.NEXT_RUN_AT).toInstant()).isEqualTo(kst("2027-02-10T09:00"));
+    assertThat(events.stream(IssueRecurringRunEvent.class).toList()).isEmpty();
   }
 
   @Test
