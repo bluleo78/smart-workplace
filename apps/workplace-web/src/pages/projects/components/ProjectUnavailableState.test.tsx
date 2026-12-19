@@ -15,6 +15,11 @@ function failedQuery(status?: number, refetch: () => unknown = vi.fn()) {
   return { error, isError: true, isFetching: false, data: undefined, errorUpdateCount: 1, refetch }
 }
 
+/** 같은 화면의 다른 조회 — 기본은 데이터 없이 실패한 채 멈춘 상태. */
+function relatedQuery(overrides: Partial<{ isError: boolean; isFetching: boolean; errorUpdateCount: number; data: unknown }> = {}) {
+  return { isError: true, isFetching: false, errorUpdateCount: 1, data: undefined as unknown, refetch: vi.fn(), ...overrides }
+}
+
 function renderState(query: ReturnType<typeof failedQuery>) {
   return render(
     <MemoryRouter>
@@ -73,5 +78,39 @@ describe('ProjectUnavailableState', () => {
     renderState(failedQuery(500, refetch))
     fireEvent.click(screen.getByRole('button', { name: /다시 시도/ }))
     expect(refetch).toHaveBeenCalledTimes(1)
+  })
+
+  // 같은 화면의 다른 조회가 함께 실패했으면 다시 시도가 같이 다시 부른다 — 실패하지 않은 조회는 부르지 않는다(WP-3049)
+  it('다시 시도는 함께 실패한 다른 조회도 다시 부르고, 성공한 조회는 건드리지 않는다', () => {
+    const projectRefetch = vi.fn()
+    const failedRelated = relatedQuery()
+    const okRelated = relatedQuery({ isError: false, errorUpdateCount: 0, data: [] })
+    render(
+      <MemoryRouter>
+        <ProjectUnavailableState query={failedQuery(500, projectRefetch)} projectKey="WP" relatedQueries={[failedRelated, okRelated]} />
+      </MemoryRouter>,
+    )
+    fireEvent.click(screen.getByRole('button', { name: /다시 시도/ }))
+    expect(projectRefetch).toHaveBeenCalledTimes(1)
+    expect(failedRelated.refetch).toHaveBeenCalledTimes(1)
+    expect(okRelated.refetch).not.toHaveBeenCalled()
+  })
+
+  // 데이터 없이 실패한 조회는 다시 부르는 동안 isError 가 꺼진다(pending) — 그래도 잠금을 지켜야 한다
+  it('함께 실패한 다른 조회를 다시 부르는 동안(pending)에는 다시 시도를 잠근다', () => {
+    const refetch = vi.fn()
+    render(
+      <MemoryRouter>
+        <ProjectUnavailableState
+          query={failedQuery(500, refetch)}
+          projectKey="WP"
+          relatedQueries={[relatedQuery({ isError: false, isFetching: true })]}
+        />
+      </MemoryRouter>,
+    )
+    const retry = screen.getByRole('button', { name: /다시 시도/ })
+    expect(retry).toHaveAttribute('aria-busy', 'true')
+    fireEvent.click(retry)
+    expect(refetch).not.toHaveBeenCalled()
   })
 })
