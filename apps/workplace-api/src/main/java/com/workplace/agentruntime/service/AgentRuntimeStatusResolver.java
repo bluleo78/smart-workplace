@@ -7,6 +7,7 @@ import com.workplace.agentruntime.repository.AgentRuntimeSettingRepository.Row;
 import com.workplace.agentruntime.repository.AgentRuntimeSlotRepository;
 import java.time.Instant;
 import java.time.OffsetDateTime;
+import java.util.List;
 
 /**
  * 원하는 상태와 관찰 상태로 화면용 실행 상태를 정하는 순수 함수(WP-1247). 저장 값만으로 계산하므로 상태 칸을 따로 두지 않는다 — runner 보고와 관리자 변경이
@@ -26,11 +27,14 @@ public final class AgentRuntimeStatusResolver {
   /** 접속 실패인데 runner 가 이유를 싣지 않았을 때 사유 자리에 보이는 대체 문구(WP-3034). */
   public static final String CONNECT_FAILED_FALLBACK = "다시 띄운 뒤에도 Works 에 접속하지 않았습니다";
 
+  /** 끈 AI 의 위치가 끊겨 정지를 확인하지 못할 때 사유 자리에 보이는 문구(WP-3056). */
+  public static final String LOCATION_LOST_REASON = "실행 위치 연결 끊김 — 정지 확인 못 함";
+
   private AgentRuntimeStatusResolver() {}
 
   /**
-   * 차단 칸·미룬 실패 없이 계산하는 오버로드 — 규칙 전체는 아래 8인자 {@link #resolve(Desired, long, Long, Long, String,
-   * String, boolean, String)} 가 정한다(같은 판정, 차단 칸·미룬 실패만 없음).
+   * 차단 칸·미룬 실패 없이 계산하는 오버로드 — 규칙 전체는 아래 9인자 {@link #resolve(Desired, long, Long, Long, String,
+   * String, boolean, String, boolean)} 가 정한다(같은 판정, 차단 칸·미룬 실패만 없음).
    */
   public static AgentRuntimeStatus resolve(
       Desired desired, long generation, Long observedGeneration, String phase) {
@@ -38,8 +42,9 @@ public final class AgentRuntimeStatusResolver {
   }
 
   /**
-   * 실패 generation·접속 감시 결과 없이 계산하는 오버로드 — 옛 호출·테스트용. 규칙은 아래 8인자 {@link #resolve(Desired, long,
-   * Long, Long, String, String, boolean, String)} 가 정한다(failedGeneration=null, connection=null).
+   * 실패 generation·접속 감시 결과 없이 계산하는 오버로드 — 옛 호출·테스트용. 규칙은 아래 9인자 {@link #resolve(Desired, long,
+   * Long, Long, String, String, boolean, String, boolean)} 가 정한다(failedGeneration=null,
+   * connection=null).
    */
   public static AgentRuntimeStatus resolve(
       Desired desired,
@@ -59,12 +64,36 @@ public final class AgentRuntimeStatusResolver {
         null);
   }
 
+  /** 위치 연결 정보 없이 — locationLost=false 로 아래 9인자에 맡긴다. */
+  public static AgentRuntimeStatus resolve(
+      Desired desired,
+      long generation,
+      Long observedGeneration,
+      Long failedGeneration,
+      String phase,
+      String paneBlockedMessage,
+      boolean failureHeldUntilIdle,
+      String connection) {
+    return resolve(
+        desired,
+        generation,
+        observedGeneration,
+        failedGeneration,
+        phase,
+        paneBlockedMessage,
+        failureHeldUntilIdle,
+        connection,
+        false);
+  }
+
   /**
-   * 차단 메시지·실패 generation 을 함께 받는 판정(WP-1913·WP-2019) — 진입점이 칸을 띄우지 못한 사유는 runner 관찰 칸과 분리된
-   * pane_blocked 칸에 저장하므로, 읽는 쪽에서만 화면 상태·사유로 합친다. 판정만 읽기에서 하고 저장한 칸은 건드리지 않는다(설계 결정 5, runner 관찰
-   * 보고와 무관). 규칙은 위에서부터 처음 맞는 것:
+   * 차단 메시지·실패 generation·실행 위치 끊김을 함께 받는 판정(WP-1913·WP-2019·WP-3056) — 진입점이 칸을 띄우지 못한 사유는 runner 관찰
+   * 칸과 분리된 pane_blocked 칸에 저장하므로, 읽는 쪽에서만 화면 상태·사유로 합친다. 판정만 읽기에서 하고 저장한 칸은 건드리지 않는다(설계 결정 5,
+   * runner 관찰 보고와 무관). 규칙은 위에서부터 처음 맞는 것:
    *
    * <ol>
+   *   <li>(0번) 끄기(STOP)인데 아직 멈춘 보고가 없고({@link #alreadyOff} 아님) 실행 위치가 끊겼으면 OFF_UNCONFIRMED({@link
+   *       #offUnconfirmed}) — 끊긴 위치에선 정지 보고가 오지 않아 차단·실패·종료 중 어느 상태든 영영 머물기 때문이다
    *   <li>차단 메시지가 있으면(공백 제외) FAILED — 끄는 중(드레인)에도 차단이 먼저다(설계 결정 4): 이유가 보여야 화면에서 무엇이 막혔는지 안다. 단,
    *       원하는 상태가 끄기(STOP)이고 아직 멈췄거나 관찰된 바가 없으면(3번 규칙의 OFF 조건, {@link #alreadyOff}) 물러나 아래로 넘긴다 —
    *       꺼진 뒤에도 「오류」가 영원히 남지 않게(읽기 판정, 저장한 차단 칸은 그대로 둔다)
@@ -91,6 +120,8 @@ public final class AgentRuntimeStatusResolver {
    *     그대로 남아 있는 경우 — 판정은 호출자가 한 곳에서 내려 넘기고 여기서는 다시 계산하지 않는다
    * @param connection runner 가 보고한 접속 감시 결과(RESTARTING·CONNECT_FAILED) — null 이면 접속 문제 없음. {@link
    *     #currentConnection} 이 지금 generation 의 보고만 걸러 준 값을 넘긴다
+   * @param locationLost AI 의 실행 위치가 끊겼는지({@link AgentLocationService.LostLocations#lost}) — 켜 두는 AI
+   *     는 영향 없음
    */
   public static AgentRuntimeStatus resolve(
       Desired desired,
@@ -100,7 +131,11 @@ public final class AgentRuntimeStatusResolver {
       String phase,
       String paneBlockedMessage,
       boolean failureHeldUntilIdle,
-      String connection) {
+      String connection,
+      boolean locationLost) {
+    if (offUnconfirmed(desired, phase, locationLost)) {
+      return AgentRuntimeStatus.OFF_UNCONFIRMED;
+    }
     if (blocked(paneBlockedMessage) && !alreadyOff(desired, phase)) {
       return AgentRuntimeStatus.FAILED;
     }
@@ -149,6 +184,31 @@ public final class AgentRuntimeStatusResolver {
   public static Instant currentConnectionSince(Row r) {
     if (currentConnection(r) == null || r.observedConnectionSince() == null) return null;
     return r.observedConnectionSince().toInstant();
+  }
+
+  /**
+   * 끈 AI 가 끊긴 위치에 있어 정지를 확인하지 못하는가(WP-3056) — 끄기(STOP)이고 아직 멈춘 보고가 없으며({@link #alreadyOff} 아님) 위치가
+   * 끊겼을 때. 호출부가 상태뿐 아니라 쥔 작업 표시를 비울지 정할 때도 같은 판정을 쓰게 한 곳에 둔다.
+   */
+  public static boolean offUnconfirmed(Desired desired, String phase, boolean locationLost) {
+    return desired == Desired.STOP && !alreadyOff(desired, phase) && locationLost;
+  }
+
+  /**
+   * AI 가 쥔 작업 표시(상태·이슈 키·다음 확인 시각)(WP-3056) — 정지를 확인하지 못한 AI(OFF_UNCONFIRMED)는 일하는 것처럼 보이지 않게 비운다.
+   * 응답 값만 비우고 저장 칸은 건드리지 않는다. 상세·목록 응답이 같은 규칙을 한 곳에서 쓰게 한다.
+   */
+  public record HeldWork(
+      String agentState, String issueKey, List<String> issueKeys, OffsetDateTime agentNextCheckAt) {
+
+    /** 행의 쥔 작업 — 화면 상태가 OFF_UNCONFIRMED 면 빈 값. */
+    public static HeldWork of(Row r, AgentRuntimeStatus status) {
+      if (status == AgentRuntimeStatus.OFF_UNCONFIRMED) {
+        return new HeldWork(null, null, List.of(), null);
+      }
+      return new HeldWork(
+          r.agentState(), r.agentIssueKey(), r.agentIssueKeys(), r.agentNextCheckAt());
+    }
   }
 
   /**
@@ -315,6 +375,7 @@ public final class AgentRuntimeStatusResolver {
    */
   public static String reason(
       String paneBlockedMessage, String observedMessage, AgentRuntimeStatus status) {
+    if (status == AgentRuntimeStatus.OFF_UNCONFIRMED) return LOCATION_LOST_REASON;
     String reason = blocked(paneBlockedMessage) ? paneBlockedMessage : observedMessage;
     if (status == AgentRuntimeStatus.CONNECT_FAILED && (reason == null || reason.isBlank())) {
       return CONNECT_FAILED_FALLBACK;

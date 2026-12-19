@@ -223,6 +223,22 @@ test('Works 실행 AI 라도 실행 위치 이름이 없으면(기본 위치 없
   expect(screen.queryByTestId('agent-runtime-location-23')).not.toBeInTheDocument()
 })
 
+test('정지 확인 못 한 종료 — 알약 「종료됨」(OFF 와 같은 알약)·사유 한 줄, 「작업 중」은 없고 새 작업 안 받음 아이콘도 없다 (WP-3056)', async () => {
+  await renderList({
+    summaries: [
+      createSummary(23, { status: 'OFF_UNCONFIRMED', agentState: null, message: '실행 위치 연결 끊김 — 정지 확인 못 함', acceptNewWork: false }),
+      createSummary(24, { status: 'OFF' }),
+    ],
+  })
+  const pill = within(stateCell(23)).getByTestId('agent-runtime-status-23')
+  expect(pill).toHaveTextContent(/^종료됨$/)
+  // OFF 알약과 같은 컴포넌트 경로(StatusBadge) — 문구가 같아 좁은 화면에서도 잘리지 않는다. 톤만 주황(warning)으로 다르다.
+  expect(pill.tagName).toBe(within(stateCell(24)).getByTestId('agent-runtime-status-24').tagName)
+  expect(within(stateCell(23)).queryByText('작업 중')).not.toBeInTheDocument()
+  expect(within(stateCell(23)).getByTestId('agent-runtime-detail-23')).toHaveTextContent('실행 위치 연결 끊김 — 정지 확인 못 함')
+  expect(within(stateCell(23)).queryByRole('img', { name: '새 작업 안 받음' })).not.toBeInTheDocument()
+})
+
 test('차단됨 — 알약 「차단됨」과 이슈 키', async () => {
   await renderList()
   expect(screen.getByTestId('agent-runtime-status-26')).toHaveTextContent('차단됨')

@@ -10,9 +10,13 @@ import static org.assertj.core.api.Assertions.assertThat;
 import com.workplace.agentruntime.dto.AgentRuntimeStatus;
 import com.workplace.agentruntime.dto.ApplyMode;
 import com.workplace.agentruntime.dto.Desired;
+import com.workplace.agentruntime.repository.AgentLocationRepository;
 import com.workplace.agentruntime.repository.AgentRuntimeSettingRepository.Row;
 import com.workplace.agentruntime.repository.VisibleRuntimeState;
+import com.workplace.agentruntime.service.AgentLocationService;
+import com.workplace.agentruntime.service.AgentLocationService.LostLocations;
 import com.workplace.agentruntime.service.AgentRuntimeStatusResolver;
+import java.time.OffsetDateTime;
 import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.api.Test;
@@ -349,6 +353,86 @@ class AgentRuntimeStatusResolverTest {
         .startsWith("다시 띄운 뒤 15분");
     // 다른 상태는 이유가 비어도 대체 문구를 쓰지 않는다.
     assertThat(AgentRuntimeStatusResolver.reason(null, null, AgentRuntimeStatus.RUNNING)).isNull();
+  }
+
+  /** 끊긴 위치에서 끄는 중인 AI 는 정지 보고가 영영 오지 않으니 「정지 확인 못 함」(OFF_UNCONFIRMED)으로 읽는다(WP-3056). */
+  @Test
+  void stopOnLostLocationIsOffUnconfirmed() {
+    assertThat(resolve(STOP, 5, 4L, null, "RUNNING", null, false, null, true))
+        .isEqualTo(AgentRuntimeStatus.OFF_UNCONFIRMED);
+  }
+
+  /** 이미 멈춘 보고가 있으면 위치가 끊겨도 확실히 꺼진 것이라 OFF. */
+  @Test
+  void stopOnLostLocationAlreadyStoppedIsOff() {
+    assertThat(resolve(STOP, 5, 5L, null, "STOPPED", null, false, null, true))
+        .isEqualTo(AgentRuntimeStatus.OFF);
+    assertThat(resolve(STOP, 5, null, null, null, null, false, null, true))
+        .isEqualTo(AgentRuntimeStatus.OFF);
+  }
+
+  /** 위치가 연결돼 있으면 기존대로 끄는 중. */
+  @Test
+  void stopOnConnectedLocationIsStopping() {
+    assertThat(resolve(STOP, 5, 4L, null, "RUNNING", null, false, null, false))
+        .isEqualTo(AgentRuntimeStatus.STOPPING);
+  }
+
+  /** 켜 두는 AI 는 위치가 끊겨도 판정이 그대로다(끊김은 끄기에만 영향). */
+  @Test
+  void runOnLostLocationUnchanged() {
+    assertThat(resolve(RUN, 5, 5L, null, "RUNNING", null, false, null, true))
+        .isEqualTo(AgentRuntimeStatus.RUNNING);
+  }
+
+  /** 차단 메시지가 남은 채 끈 AI 도 끊긴 위치면 FAILED 가 아니라 OFF_UNCONFIRMED. */
+  @Test
+  void blockedStopOnLostLocationIsOffUnconfirmed() {
+    assertThat(resolve(STOP, 5, 5L, null, "RUNNING", "막힘", false, null, true))
+        .isEqualTo(AgentRuntimeStatus.OFF_UNCONFIRMED);
+  }
+
+  /** 실패한 채 끈 AI 도 끊긴 위치면 FAILED 가 아니라 OFF_UNCONFIRMED. */
+  @Test
+  void failedStopOnLostLocationIsOffUnconfirmed() {
+    assertThat(resolve(STOP, 5, 5L, null, "FAILED", null, false, null, true))
+        .isEqualTo(AgentRuntimeStatus.OFF_UNCONFIRMED);
+  }
+
+  /** OFF_UNCONFIRMED 사유는 옛 메시지가 아니라 끊김 안내 문구다. */
+  @Test
+  void reasonForOffUnconfirmed() {
+    assertThat(AgentRuntimeStatusResolver.reason(null, "옛 메시지", AgentRuntimeStatus.OFF_UNCONFIRMED))
+        .isEqualTo("실행 위치 연결 끊김 — 정지 확인 못 함");
+  }
+
+  /** 마지막 사용이 10분을 넘어야 끊김 — 한 번도 안 쓴 위치(null)는 끊김이 아니다. */
+  @Test
+  void lostRequiresTenMinutes() {
+    OffsetDateTime now = OffsetDateTime.now();
+    assertThat(AgentLocationService.lost(now.minusMinutes(11), now)).isTrue();
+    assertThat(AgentLocationService.lost(now.minusMinutes(3), now)).isFalse();
+    assertThat(AgentLocationService.lost(null, now)).isFalse();
+  }
+
+  /** 위치를 지정하지 않은 설정은 기본 위치의 끊김을 따른다 — 기본 위치도 없으면 끊김이 아니다. */
+  @Test
+  void locationLostUsesDefault() {
+    OffsetDateTime now = OffsetDateTime.now();
+    var lostDefault = row(7L, true, now.minusMinutes(11));
+    var healthy = row(3L, false, now.minusMinutes(1));
+    var lost = LostLocations.of(List.of(lostDefault, healthy), now);
+    assertThat(lost.lost(null)).isTrue();
+    assertThat(lost.lost(3L)).isFalse();
+    assertThat(LostLocations.of(List.of(row(7L, false, now.minusMinutes(11))), now).lost(null))
+        .isFalse();
+  }
+
+  /** 위치 행 — 끊김 판정에 쓰는 id·기본 여부·마지막 사용 시각만 채운다. */
+  private static AgentLocationRepository.Row row(
+      long id, boolean isDefault, OffsetDateTime lastSeenAt) {
+    return new AgentLocationRepository.Row(
+        id, "loc-" + id, null, isDefault, 3, "prefix", lastSeenAt, null, null);
   }
 
   /** 접속 칸만 의미 있는 최소 저장 행 — 나머지 칸은 비운다. */

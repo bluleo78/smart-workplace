@@ -4,6 +4,7 @@ import com.workplace.agentruntime.dto.Desired;
 import com.workplace.agentruntime.repository.AgentRuntimeSettingRepository;
 import com.workplace.agentruntime.repository.AgentRuntimeSettingRepository.Row;
 import com.workplace.agentruntime.repository.AgentRuntimeSlotRepository;
+import com.workplace.agentruntime.service.AgentLocationService.LostLocations;
 import com.workplace.global.ai.AgentRuntimeSummaries;
 import com.workplace.global.ai.AgentRuntimeSummary;
 import java.time.Duration;
@@ -37,17 +38,32 @@ public class AgentRuntimeSummariesImpl implements AgentRuntimeSummaries {
   static final Duration RECOVERY_GRACE = Duration.ofMinutes(10);
 
   private final AgentRuntimeSettingRepository settings;
+  private final AgentLocationService locationService;
 
   /** 설정 행이 있는 AI 만 담는다. */
   @Override
   @Transactional(readOnly = true)
   public Map<Long, AgentRuntimeSummary> summariesOf(Collection<Long> agentIds) {
+    if (agentIds.isEmpty()) return Map.of();
     Map<Long, AgentRuntimeSummary> result = new HashMap<>();
-    for (Row r : settings.findByAgentIds(agentIds)) {
+    List<Row> rows = settings.findByAgentIds(agentIds);
+    // 끊긴 위치(WP-3056)는 끈 채 아직 멈추지 않은 AI 가 있을 때만 한 번 읽는다 — 위치 끊김은 그런 AI 에만 영향이라 대부분의 호출은 위치를 읽지 않는다.
+    LostLocations lostLocations =
+        rows.stream()
+                .anyMatch(
+                    r -> AgentRuntimeStatusResolver.offUnconfirmed(r.desired(), r.phase(), true))
+            ? locationService.lostLocations()
+            : null;
+    for (Row r : rows) {
       boolean paneBlocked = paneBlocked(r);
       boolean running = isRunning(r, paneBlocked);
       OffsetDateTime since = r.notRunningSince();
       String connection = AgentRuntimeStatusResolver.currentConnection(r);
+      // 정지를 확인하지 못한 AI(OFF_UNCONFIRMED)는 쥔 작업이 없는 것으로 내린다(WP-3056) — 응답 값만이고 저장 칸은 그대로다.
+      boolean heldWorkHidden =
+          lostLocations != null
+              && AgentRuntimeStatusResolver.offUnconfirmed(
+                  r.desired(), r.phase(), lostLocations.lost(r.locationId()));
       result.put(
           r.agentUserId(),
           new AgentRuntimeSummary(
@@ -58,7 +74,7 @@ public class AgentRuntimeSummariesImpl implements AgentRuntimeSummaries {
               r.acceptNewWork(),
               paneBlocked,
               running,
-              r.agentIssueKeys(),
+              heldWorkHidden ? List.of() : r.agentIssueKeys(),
               // 칸을 가리지 않고 그대로 싣는다(WP-3034) — 반응 없음 감시의 「살아 있음」이 running 에 runner 의 접속 판정까지 보므로, 다시
               // 띄우는 중인 AI 가 「살아 있지 않음」이 되어도 꺼진 시각부터 셀 수 있어야 한다. recordLiveness 는 새 Pod 가
               // 유예(RECOVERY_GRACE) 넘게 살아야 칸을 비우고, pickupBase 는 !alive 일 때만 칸을 본다.

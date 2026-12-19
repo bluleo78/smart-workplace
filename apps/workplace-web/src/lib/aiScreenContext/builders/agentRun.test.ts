@@ -29,6 +29,13 @@ describe('agentRunEvidence', () => {
     ]);
   });
 
+  it('정지 확인 못 한 종료(OFF_UNCONFIRMED)도 OFF 처럼 꺼짐으로 싣는다 — 막힌 이유도 같다 (WP-3056)', () => {
+    expect(agentRunEvidence({ status: 'OFF_UNCONFIRMED', observed: null, blockReason: '저장소를 먼저 연결해 주세요' })).toEqual([
+      ['실행 상태', '종료됨'],
+      ['실행 전 확인', '저장소를 먼저 연결해 주세요'],
+    ]);
+  });
+
   it('실행 중이면 막힌 이유는 싣지 않고, 알약이 이미 차단됨이면 AI 상태를 되풀이하지 않는다', () => {
     expect(agentRunEvidence({ status: 'RUNNING', observed: { ...OBS, agentState: 'BLOCKED' }, blockReason: '무시' })).toEqual([
       ['실행 상태', '차단됨'],

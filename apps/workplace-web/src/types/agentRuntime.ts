@@ -88,9 +88,11 @@ export type AgentApplyMode = 'IDLE' | 'NOW';
  * 화면 상태(서버가 원하는 상태 + 본 상태로 계산) — APPLY_PENDING=새 설정이 쉴 때 반영되길 기다림.
  * RECONNECTING=Works 에 접속하지 않아 실행기가 한 번 다시 띄우는 중, CONNECT_FAILED=다시 띄운 뒤에도 접속하지 않아 멈춤(WP-3034) —
  * 두 상태 모두 Pod 는 떠 있다.
+ * OFF_UNCONFIRMED=끈 AI 의 실행 위치 연결이 10분 넘게 끊겨 정지를 확인하지 못한 채 꺼진 것으로 본다(WP-3056) — 화면은 OFF 와 같이 다룬다.
  */
 export type AgentRuntimeStatus =
   | 'OFF'
+  | 'OFF_UNCONFIRMED'
   | 'STARTING'
   | 'RUNNING'
   | 'APPLY_PENDING'

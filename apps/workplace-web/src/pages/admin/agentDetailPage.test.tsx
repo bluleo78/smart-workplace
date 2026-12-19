@@ -719,6 +719,21 @@ describe('Works 실행 AI — 시작 막힘·접속 키 교체 시각', () => {
     expect(screen.queryByRole('switch', { name: '새 작업 받기' })).not.toBeInTheDocument()
   })
 
+  test('정지 확인 못 한 종료(OFF_UNCONFIRMED)는 「종료됨」과 사유가 보이고 「시작」이 활성이며 「종료」·「재시작」·새 작업 받기 스위치는 없다 (WP-3056)', async () => {
+    const setting = createSetting(id, {
+      status: 'OFF_UNCONFIRMED',
+      desired: 'STOP',
+      observed: createObserved({ message: '실행 위치 연결 끊김 — 정지 확인 못 함' }),
+    })
+    await renderDetail(works({ settings: { [id]: setting } }))
+    expect(await screen.findByTestId('agent-runtime-status')).toHaveTextContent('종료됨')
+    expect(screen.getByTestId('agent-runtime-detail')).toHaveTextContent('실행 위치 연결 끊김 — 정지 확인 못 함')
+    expect(screen.queryByText('작업 중')).not.toBeInTheDocument()
+    await waitFor(() => expect(screen.getByTestId('agent-runtime-start')).toBeEnabled())
+    expect(screen.queryByTestId('agent-runtime-restart')).not.toBeInTheDocument()
+    expect(screen.queryByRole('switch', { name: '새 작업 받기' })).not.toBeInTheDocument()
+  })
+
   // 「동시 진행」(WP-1754) — 한 번에 맡는 이슈 수. 템플릿 기본값을 고르면 null 을 보내 기본을 따른다.
   describe('동시 진행', () => {
     const running = () => createSetting(id, { status: 'RUNNING', desired: 'RUN', observed: createObserved({ agentState: 'IDLE' }) })

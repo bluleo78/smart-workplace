@@ -15,7 +15,7 @@ import { Badge } from '@/components/ui/badge';
 import { StatusBadge } from '@/components/ui/status-badge';
 
 import { externalKeyStatusText, pluginUpdateInfo } from '../../../lib/agentRuntime';
-import { runtimeNotice, statusDetail, statusPill, workingReportStale } from '../../../lib/agentRuntimeStatus';
+import { isOffStatus, runtimeNotice, statusDetail, statusPill, workingReportStale } from '../../../lib/agentRuntimeStatus';
 import type { AgentResponse } from '../../../types/agent';
 import type { AgentAccountResponse } from '../../../types/agentAccount';
 import type { AgentRuntimeSummary } from '../../../types/agentRuntime';
@@ -31,6 +31,8 @@ const DETAIL_CLASS = {
   // issue·nextCheck 도 error 처럼 줄 안에서 잘린다(WP-2997) — 말줄임은 truncate 만으로 먹는다(overflow:hidden 이라 flex 항목의 최소 폭이 0). min-w-0 은 둘러싼 flex 줄에 둔다.
   issue: 'truncate font-mono text-xs',
   nextCheck: 'truncate text-xs text-muted-foreground',
+  // 정지 확인 못 한 종료의 사유(WP-3056) — 오류가 아니라 차분하게, 줄 안에서 잘린다.
+  note: 'truncate text-xs text-muted-foreground',
 } as const;
 
 /** 값이 없는 칸 — 비워 두면 데이터가 아직 안 온 것처럼 보여 「—」로 「해당 없음」을 밝힌다. */
@@ -85,7 +87,8 @@ export function AgentAccountCell({ agentId, account }: { agentId: number; accoun
  * 종료됐거나 종료 중인 AI 는 시작할 때 값이 다시 켜지므로 상세 화면처럼 배지를 보이지 않는다.
  */
 function newWorkPaused(summary: AgentRuntimeSummary): boolean {
-  if (summary.status === 'OFF' || summary.status === 'STOPPING') return false;
+  // 정지 확인 못 한 종료(OFF_UNCONFIRMED, WP-3056)도 꺼진 AI — 다시 시작할 때 값이 켜지므로 OFF 와 같이 배지를 보이지 않는다.
+  if (isOffStatus(summary.status) || summary.status === 'STOPPING') return false;
   return summary.acceptNewWork === false;
 }
 

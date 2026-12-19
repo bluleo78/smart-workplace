@@ -25,10 +25,13 @@ import com.workplace.user.repository.UserRepository;
 import java.time.Duration;
 import java.time.OffsetDateTime;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
+import java.util.stream.Collectors;
 import lombok.RequiredArgsConstructor;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
@@ -47,6 +50,12 @@ public class AgentLocationService {
 
   /** 이 시간 안에 토큰을 쓴 위치만 CONNECTED 로 본다(runner 가 주기적으로 부르는 것을 전제). */
   static final Duration CONNECTED_WITHIN = Duration.ofMinutes(2);
+
+  /**
+   * 이 시간 넘게 토큰을 쓰지 않은 위치는 「끊김」으로 본다(WP-3056) — runner 가 끊긴 위치에선 정지 보고가 오지 않아 끈 AI 가 영영 「종료 중」에 머물기
+   * 때문. {@link #CONNECTED_WITHIN} 보다 훨씬 길게 잡아 잠깐의 끊김·재시작에는 흔들리지 않게 한다. 설정으로 빼지 않는다.
+   */
+  public static final Duration LOST_AFTER = Duration.ofMinutes(10);
 
   /** 새 위치의 기본 자리 수(요청에 없을 때). */
   private static final int DEFAULT_CAPACITY = 3;
@@ -322,6 +331,49 @@ public class AgentLocationService {
     if (r.lastSeenAt() == null) return LocationConnection.PENDING;
     boolean recent = r.lastSeenAt().isAfter(OffsetDateTime.now().minus(CONNECTED_WITHIN));
     return recent ? LocationConnection.CONNECTED : LocationConnection.DISCONNECTED;
+  }
+
+  /**
+   * 마지막 사용 시각이 {@link #LOST_AFTER} 보다 오래됐는가(WP-3056). 한 번도 쓰지 않은 위치(null — PENDING·토큰 재발급 직후)는 끊긴 게
+   * 아니라 아직 연결 전이므로 false.
+   */
+  public static boolean lost(OffsetDateTime lastSeenAt, OffsetDateTime now) {
+    return lastSeenAt != null && lastSeenAt.isBefore(now.minus(LOST_AFTER));
+  }
+
+  /**
+   * 끊긴 위치 조회 결과(WP-3056) — 끊긴 위치 id 와 기본 위치 id 를 한 번 읽은 위치 행으로 함께 들고, AI 마다 다시 묻지 않고 설정의 실제 위치가
+   * 끊겼는지 답한다.
+   *
+   * @param lostIds 끊긴({@link AgentLocationService#lost}) 위치 id
+   * @param defaultId 기본 위치 id — 위치를 지정하지 않은 AI 가 쓴다(없으면 null)
+   */
+  public record LostLocations(Set<Long> lostIds, Long defaultId) {
+
+    /** 위치 행들에서 끊긴 위치와 기본 위치를 뽑는다 — 같은 {@code now} 로 모든 위치를 판정한다. */
+    public static LostLocations of(Collection<Row> rows, OffsetDateTime now) {
+      Set<Long> lostIds =
+          rows.stream()
+              .filter(r -> AgentLocationService.lost(r.lastSeenAt(), now))
+              .map(Row::id)
+              .collect(Collectors.toSet());
+      Long defaultId = rows.stream().filter(Row::isDefault).map(Row::id).findFirst().orElse(null);
+      return new LostLocations(lostIds, defaultId);
+    }
+
+    /**
+     * AI 설정의 실제 위치가 끊겼는가 — 실제 위치는 설정 값이 있으면 그것, 없으면 기본 위치. 실제 위치를 정할 수 없으면(둘 다 null) 끊긴 것으로 보지 않는다.
+     */
+    public boolean lost(Long settingLocationId) {
+      Long actual = settingLocationId != null ? settingLocationId : defaultId;
+      return actual != null && lostIds.contains(actual);
+    }
+  }
+
+  /** 이 워크스페이스의 위치를 한 번 읽어 끊긴 위치·기본 위치를 구한다 — 목록·요약이 AI 마다 다시 묻지 않게 한다(WP-3056). */
+  @Transactional(readOnly = true)
+  public LostLocations lostLocations() {
+    return LostLocations.of(locations.findAll(), OffsetDateTime.now());
   }
 
   /** 비었으면 null, 아니면 앞뒤 공백을 뗀 값. */
