@@ -200,13 +200,6 @@ export function agendaTitle(day: Date, today: Date): string {
   return isSameDay(day, today) ? `오늘 · ${label}` : label
 }
 
-// 모바일 헤더 월 라벨 — 올해면 "10월", 다른 해면 "2027년 10월".
-export function headerMonthLabel(d: Date, today: Date): string {
-  return d.getFullYear() === today.getFullYear()
-    ? format(d, 'M월', { locale: ko })
-    : format(d, 'yyyy년 M월', { locale: ko })
-}
-
 // 오늘 묶음의 "지금" 표시 — 날짜 묶음 하나(items, 정렬 끝난 상태)와 현재 시각으로 계산한다.
 // - past[i]: 끝난 시간 지정 일정(endsAt <= now)이면 true — 흐리게 그린다. 종일·이슈 마감·이어지는 일정(continued)은 흐리게 하지 않는다.
 // - nowIndex: 빨간 지금 선을 그릴 위치(그 인덱스 행 바로 앞). 아직 안 끝난 첫 시간 지정 일정 앞이고,

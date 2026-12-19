@@ -14,7 +14,6 @@ import {
   duesWithinLoaded,
   eventDate,
   groupAgendaDays,
-  headerMonthLabel,
 } from './calendarAgenda'
 
 // 테스트용 일정 — 필요한 필드만 덮어쓴다.
@@ -299,20 +298,6 @@ describe('agendaTitle', () => {
   it('오늘이 아니면 "M월 d일 (E)"', () => {
     expect(agendaTitle(new Date(2026, 9, 14), today)).toBe('10월 14일 (수)')
     expect(agendaTitle(new Date(2026, 10, 5), today)).toBe('11월 5일 (목)')
-  })
-})
-
-describe('headerMonthLabel', () => {
-  const today = new Date('2026-10-13T03:00:00Z')
-
-  it('같은 해면 "M월"', () => {
-    expect(headerMonthLabel(new Date(2026, 9, 1), today)).toBe('10월')
-    expect(headerMonthLabel(new Date(2026, 0, 31), today)).toBe('1월')
-  })
-
-  it('다른 해면 "yyyy년 M월"', () => {
-    expect(headerMonthLabel(new Date(2027, 0, 5), today)).toBe('2027년 1월')
-    expect(headerMonthLabel(new Date(2025, 11, 31), today)).toBe('2025년 12월')
   })
 })
 
