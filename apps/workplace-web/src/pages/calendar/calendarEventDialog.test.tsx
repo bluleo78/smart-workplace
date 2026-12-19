@@ -1330,3 +1330,25 @@ describe('표시 형식 (WP-2928)', () => {
     expect(requests.patches[0].body).not.toHaveProperty('showAs')
   })
 })
+
+// WP-3105 — 일정 창 제목은 다른 창과 같은 기본 다이얼로그 제목 스타일(18px 굵게)이어야 한다.
+// 작은 회색 글씨로 되돌아가면 위계가 깨지므로 클래스로 고정한다 — 크기는 tailwind-merge 가 text-lg 하나만 남기니 text-lg 로, 색은 크기와 따로 남으니 text-muted-foreground 가 없는지로 본다.
+describe('대화상자 제목 위계 (WP-3105)', () => {
+  test('새 일정 창 제목 「새 일정」은 기본 제목 스타일이다', async () => {
+    const { user } = await renderCalendar()
+    await user.click(screen.getByTestId('calendar-new-event'))
+    const dialog = await screen.findByTestId('calendar-event-dialog')
+    const heading = within(dialog).getByRole('heading', { name: '새 일정' })
+    expect(heading).toHaveClass('text-lg', 'font-semibold')
+    expect(heading).not.toHaveClass('text-muted-foreground')
+  })
+
+  // 조직자가 자기 일정을 누르면 보기 없이 바로 편집 창이 열린다(기존 편집 테스트와 같은 여는 방법).
+  test('편집 창 제목 「일정 수정」도 기본 제목 스타일이다', async () => {
+    const { user } = await renderCalendar({ events: [calendarEvent({ id: 1, title: '팀 회의' })] })
+    const dialog = await openEvent(user, 'calendar-event-1')
+    const heading = within(dialog).getByRole('heading', { name: '일정 수정' })
+    expect(heading).toHaveClass('text-lg', 'font-semibold')
+    expect(heading).not.toHaveClass('text-muted-foreground')
+  })
+})
