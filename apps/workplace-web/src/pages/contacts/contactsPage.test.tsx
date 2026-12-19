@@ -4,13 +4,18 @@
 // contacts-external-crud.spec.ts 에서 옮겼다. 라우트 → 목록 API → 상세 배선(@wiring), 한글 IME 연속 입력(@input),
 // 좁은 폭에서 목록이 숨는 2단 배치(@layout)는 contacts.spec.ts 의 E2E 가 지킨다.
 // App 전체 대신 모듈 레이아웃(사이드바) + ContactsPage 만 renderScreen 으로 띄운다(testkit-b8).
+// 좁은 폭 상세 헤더 제목 숨김(WP-3070)은 같은 파일에서 폭만 바꿔 본다 — 아래 viewport 참고.
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
-import { http, HttpResponse } from 'msw'
-import { describe, expect, test } from 'vitest'
+import { delay, http, HttpResponse, type RequestHandler } from 'msw'
+import { afterEach, describe, expect, test, vi } from 'vitest'
 
+import { ContactModuleLayout } from '@/components/contacts/ContactModuleLayout'
+import { ContactsPage } from '@/pages/contacts/ContactsPage'
 import { emptyTree, record, type Recorded, renderContacts } from '@/test/kits/contacts/testkit-b8'
+import { renderMobileModule } from '@/test/kits/mobile/mobileScreen'
 import { clickRetryAndExpectErrorKept, gate } from '@/test/loadErrorRetry'
 import { nextFrames } from '@/test/nextFrames'
+import { mockResizableViewport } from '@/test/viewport'
 
 import {
   external,
@@ -21,6 +26,19 @@ import {
 } from '../../../e2e/factories/contacts.factory'
 import { contactKeys } from '../../hooks/queries/contactKeys'
 import type { ContactSummary } from '../../types/contact'
+
+// 좁은 폭 상세 헤더(WP-3070) — 이 파일의 나머지 테스트는 데스크톱 폭 판정이라 폭을 바꿀 수 있는 뷰포트를 쓴다
+// (mailAccountsError 와 같은 방식). 파일 맨 위(첫 렌더 전)에서 한 번 — mediaQueryStore 가 이 스텁의 mql 을
+// 캐시하므로 그 뒤로 폭 변경이 이 객체를 통해 흐른다.
+const DESKTOP_WIDTH = 1280
+const viewport = mockResizableViewport({ width: DESKTOP_WIDTH, height: 900, pointer: 'fine' })
+
+afterEach(() => {
+  // 스크롤 연동 테스트가 넣은 가짜 IntersectionObserver 가 다음 테스트에 새지 않게(setup 의 빈 구현으로 되돌림).
+  vi.unstubAllGlobals()
+  // 좁은 폭으로 끝난 테스트가 다음(데스크톱 판정) 테스트에 새지 않게 되돌린다 — 화면이 아직 떠 있어도 act 로 감싼다.
+  if (viewport.width() !== DESKTOP_WIDTH) act(() => { viewport.setWidth(DESKTOP_WIDTH) })
+})
 
 /** 목록 요청 기록 + search·type·favorite·organization·title 로 거르는 목록 GET(E2E stubList 와 같은 규칙). 첫 멤버는 즐겨찾기. */
 function listHandler(lists: Recorded[], base: () => ContactSummary[] = () => [member({ isFavorite: true }), external()]) {
@@ -870,4 +888,161 @@ test('목록 행 — 긴 이름과 보조 줄에 전체 글 title 이 붙는다 
   expect(nameSpan).toHaveAttribute('title', '이름뿐')
   // 이름 span 의 다음 형제 = 비어 있는 보조 줄 span.
   expect(nameSpan.nextElementSibling!).not.toHaveAttribute('title')
+})
+
+// ── 좁은 폭 상세 헤더 제목(WP-3070) ─────────────────────────────
+// 좁은 폭에서 상단 바 제목(h1)과 본문 상세 카드 제목(h2)이 같은 이름으로 두 번 보이던 결함 —
+// 상세 MobileDetailBar 에 titleVisible={false} 를 넘겨 상단 제목을 화면·보조기술에서 감춘다(본문 h2 만 남는다).
+
+/**
+ * 모바일 폭에서의 연락처 화면 — 모바일 상세 헤더의 ✦ 단추(DetailAiButton)가 AI 공급자를 읽으므로
+ * renderContacts(공급자 없음) 대신 앱 상태 공급자와 함께 띄운다(contactsDeleteFocusMobile 와 같은 모양).
+ */
+function renderContactsMobile(path: string, handlers: RequestHandler[]) {
+  return renderMobileModule(<ContactModuleLayout />, [['/contacts', <ContactsPage />]], { path, handlers })
+}
+
+// WP-3070 — 좁은 폭 상세: 상단 바 제목을 감춰 같은 이름이 두 번 보이지 않는다(본문 h2 만 남음).
+test('모바일 상세에서 상단 바 제목은 숨고 본문 제목만 남는다 (WP-3070)', async () => {
+  // 모바일 폭으로 만든 뒤 상세가 열린 라우트로 렌더 — 폭 변경은 렌더 전(구독 화면 없음)이라 act 는 복원(afterEach)과 형태를 맞춘 것.
+  act(() => { viewport.setWidth(390) })
+  const { user, location } = renderContactsMobile('/contacts?contact=member:1', [
+    emptyTree(),
+    listHandler([]),
+    memberDetailHandler(),
+  ])
+  await screen.findByTestId('contact-detail-member')
+  const title = screen.getByTestId('mobile-back-title')
+  // 상단 제목은 같은 이름이지만 화면·보조기술에서 숨는다 — aria-hidden + opacity-0
+  expect(title).toHaveAttribute('aria-hidden', 'true')
+  expect(title.className).toContain('opacity-0')
+  expect(title).toHaveTextContent(memberDetail().name)
+  // 본문 제목은 그대로 — 멤버 상세의 이름 h2 가 유일한 보이는 제목이다
+  expect(screen.getByRole('heading', { level: 2, name: memberDetail().name })).toBeInTheDocument()
+  // 상세가 열린 동안엔 목록 헤더를 그리지 않는다(상단 제목 자리가 상세 바로 바뀐다).
+  expect(screen.queryByTestId('page-header')).not.toBeInTheDocument()
+
+  // 상세를 닫으면(선택 해제) 상세 헤더는 사라지고 목록 헤더 「연락처」 가 다시 보인다 —
+  // titleVisible={false} 는 상세가 열릴 때만 그 헤더에 넘기는 값이라 닫힌 뒤 제목이 없어지지 않는다(WP-3070 리뷰 초점).
+  await user.click(screen.getByTestId('mobile-back'))
+  await waitFor(() => expect(location()).not.toContain('contact='))
+  expect(screen.queryByTestId('contact-back')).not.toBeInTheDocument()
+  expect(screen.getByTestId('page-header')).toHaveTextContent('연락처')
+})
+
+// 외부 연락처도 같은 패널 컴포넌트라 본문 제목이 남는다 — 멤버 경로만의 동작이 아님을 겨눈다(WP-3070 리뷰 초점).
+test('모바일 외부 연락처 상세에서도 상단 제목이 숨고 본문 제목이 남는다 (WP-3070)', async () => {
+  act(() => { viewport.setWidth(390) })
+  renderContactsMobile('/contacts?contact=external:100', [
+    emptyTree(),
+    listHandler([]),
+    http.get('/api/v1/contacts/external/100', () => HttpResponse.json(externalDetail())),
+  ])
+  await screen.findByTestId('contact-detail-external')
+  const title = screen.getByTestId('mobile-back-title')
+  expect(title).toHaveAttribute('aria-hidden', 'true')
+  expect(title.className).toContain('opacity-0')
+  expect(title).toHaveTextContent(externalDetail().name)
+  expect(screen.getByRole('heading', { level: 2, name: externalDetail().name })).toBeInTheDocument()
+})
+
+// 데스크톱 폭에서는 상세 헤더(MobileDetailBar)를 그리지 않는다 — 변경이 Page.Header 제목에 닿지 않음을 고정(WP-3070 리뷰 초점).
+test('데스크톱 상세에서도 Page.Header 「연락처」 제목이 그대로다 (WP-3070)', async () => {
+  renderContacts('/contacts?contact=member:1', {
+    handlers: [emptyTree(), listHandler([]), memberDetailHandler()],
+  })
+  await screen.findByTestId('contact-detail-member')
+  expect(screen.getByTestId('page-header')).toHaveTextContent('연락처')
+  expect(screen.queryByTestId('contact-back')).not.toBeInTheDocument()
+  expect(screen.queryByTestId('mobile-back-title')).not.toBeInTheDocument()
+  expect(screen.getByRole('heading', { level: 2, name: memberDetail().name })).toBeInTheDocument()
+})
+
+// ── 좁은 폭 상단 바 제목 — 불러오는 중·오류·스크롤(WP-3070 리뷰 1·2) ─────────────────
+
+// WP-3070 리뷰 1 — 본문 이름 제목이 그려지기 전에는 상단 바 제목이 「어느 연락처인지」를 맡는다.
+// titleVisible 을 늘 false 로 두던 이전에는 로딩 중 화면 어디에도 이름이 없었다.
+test('상세가 불러오는 동안에는 상단 바 제목이 보이고 본문 제목이 붙으면 감춰진다 (WP-3070 리뷰 1)', async () => {
+  act(() => { viewport.setWidth(390) })
+  renderContactsMobile('/contacts?contact=member:1', [
+    emptyTree(),
+    listHandler([]),
+    http.get('/api/v1/contacts/members/1', async () => {
+      await delay(1200)
+      return HttpResponse.json(memberDetail())
+    }),
+  ])
+  // 목록이 채워진 뒤(행 이름으로 상단 바 제목이 채워진 뒤) 상세 응답을 기다리는 순간을 본다 —
+  // 본문 이름 제목은 아직 없고, 상단 바 제목만 화면·보조기술에 남아 있어야 한다(aria-hidden 없음·opacity 없음).
+  await screen.findByTestId('contact-row-MEMBER-1')
+  const title = await screen.findByTestId('mobile-back-title')
+  expect(screen.queryByTestId('contact-detail-member')).not.toBeInTheDocument()
+  expect(title).not.toHaveAttribute('aria-hidden')
+  expect(title.className).not.toContain('opacity-0')
+  expect(title).toHaveTextContent(memberDetail().name)
+  // 본문 제목이 붙으면 같은 이름이 한 번만 보이도록 상단 제목을 감춘다
+  await screen.findByTestId('contact-detail-member')
+  await waitFor(() => expect(title).toHaveAttribute('aria-hidden', 'true'))
+  expect(title.className).toContain('opacity-0')
+})
+
+// WP-3070 리뷰 1 — 조회 실패(500)도 같은 분기: 본문 제목이 없으므로 상단 바 제목이 이름을 알린다.
+test('상세 조회가 실패하면 상단 바 제목이 그대로 보인다 (WP-3070 리뷰 1)', async () => {
+  act(() => { viewport.setWidth(390) })
+  renderContactsMobile('/contacts?contact=member:1', [
+    emptyTree(),
+    listHandler([]),
+    http.get('/api/v1/contacts/members/1', () => HttpResponse.json({ message: 'boom' }, { status: 500 })),
+  ])
+  await screen.findByTestId('contact-detail-load-error')
+  const title = screen.getByTestId('mobile-back-title')
+  expect(title).not.toHaveAttribute('aria-hidden')
+  expect(title.className).not.toContain('opacity-0')
+  expect(title).toHaveTextContent(memberDetail().name)
+  // 본문 쪽에는 이름 제목이 없다(오류 안내만 있다)
+  expect(screen.queryByRole('heading', { level: 2, name: memberDetail().name })).not.toBeInTheDocument()
+})
+
+/** 가짜 IntersectionObserver — 본문 제목의 교차 보고를 테스트가 직접 일으킨다(jsdom 은 기하를 재지 못한다). */
+class FakeIO {
+  static instances: FakeIO[] = []
+  readonly observed = new Set<Element>()
+  readonly callback: IntersectionObserverCallback
+  constructor(callback: IntersectionObserverCallback) {
+    this.callback = callback
+    FakeIO.instances.push(this)
+  }
+  observe(el: Element) { this.observed.add(el) }
+  unobserve(el: Element) { this.observed.delete(el) }
+  disconnect() { this.observed.clear() }
+  takeRecords() { return [] }
+  /** el 이 화면에 있음/나감을 보고한다 — 스크롤 판정을 흉내 낸다. */
+  report(el: Element, isIntersecting: boolean) {
+    this.callback([{ target: el, isIntersecting } as IntersectionObserverEntry], this as unknown as IntersectionObserver)
+  }
+}
+
+// WP-3070 리뷰 2 — 본문 제목이 화면에 있는 동안만 상단 바 제목을 감추고, 스크롤로 화면 밖에 나가면 다시 보인다(메일 상세 useScrolledPast 와 같은 장치).
+test('본문 제목이 화면에서 벗어나면 상단 바 제목이 다시 보인다 (WP-3070 리뷰 2)', async () => {
+  FakeIO.instances = []
+  vi.stubGlobal('IntersectionObserver', FakeIO)
+  act(() => { viewport.setWidth(390) })
+  renderContactsMobile('/contacts?contact=member:1', [emptyTree(), listHandler([]), memberDetailHandler()])
+  await screen.findByTestId('contact-detail-member')
+  const title = screen.getByTestId('mobile-back-title')
+  const bodyTitle = screen.getByRole('heading', { level: 2, name: memberDetail().name })
+  const io = FakeIO.instances.find((i) => i.observed.has(bodyTitle))
+  expect(io).toBeDefined()
+  // 본문 제목이 화면에 있는 동안 — 두 제목이 겹치지 않게 상단 제목은 감춰져 있다
+  act(() => { io!.report(bodyTitle, true) })
+  expect(title).toHaveAttribute('aria-hidden', 'true')
+  expect(title.className).toContain('opacity-0')
+  // 스크롤로 본문 제목이 화면 밖으로 나가면 — 상단 바 제목이 다시 이름을 알린다
+  act(() => { io!.report(bodyTitle, false) })
+  expect(title).not.toHaveAttribute('aria-hidden')
+  expect(title.className).not.toContain('opacity-0')
+  expect(title).toHaveTextContent(memberDetail().name)
+  // 다시 화면에 들어오면 또 한 번만 보이도록 감춘다
+  act(() => { io!.report(bodyTitle, true) })
+  expect(title).toHaveAttribute('aria-hidden', 'true')
 })
