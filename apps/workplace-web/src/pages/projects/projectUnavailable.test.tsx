@@ -111,7 +111,7 @@ test.each(['settings', 'cycles', 'timeline'])('비멤버가 /projects/SEC/%s 를
 })
 
 // 데이터를 받은 뒤 배경 재조회(창 포커스·무효화)가 한 번 5xx 로 실패해도 보던 화면·입력 중인 폼을 지우지 않는다(WP-3057).
-// 전체 실패 안내는 데이터 없이 실패했을 때(failedWithoutData)만 — 위 WP-3049 테스트가 그 쪽을 지킨다.
+// 전체 실패 안내는 데이터 없이 실패했을 때(위 WP-3049 테스트), 또는 재조회가 403·404(권한 잃음·삭제)일 때만(showsUnavailable).
 // 사이클·버전 화면 공용 MSW 응답(cycleReviewApi·versionApi)이 WP 키 고정이라 이 테스트만 WP 프로젝트(versionHandlers 의 KEY·BASE)를 쓴다.
 const project = createProject({ key: WP_KEY, viewerCanManageVersions: true })
 test.each([

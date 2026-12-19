@@ -13,7 +13,7 @@ import { useWikiProjectSpace } from '@/hooks/queries/useWikiProjectSpace'
 import { useAuth } from '@/hooks/useAuth'
 import { useDocumentTitle } from '@/hooks/useDocumentTitle'
 import { useIsMobile } from '@/hooks/useIsMobile'
-import { apiErrorStatus } from '@/lib/api-error'
+import { isNotFoundOrForbiddenError } from '@/lib/api-error'
 import { showsUnavailable } from '@/lib/queryFailure'
 import { pruneWorkflowDraftSessions, workflowDraftStorageKey } from '@/lib/workflowDraftSessions'
 import { useProjectWorkflows } from '@/lib/workflows'
@@ -78,8 +78,8 @@ export function ProjectTabsLayout() {
     const projectId = project.data?.id
     if (!user || projectId === undefined) return
     const storageKey = workflowDraftStorageKey(user.id, activeTenant?.tenantId, projectId)
-    // 권한 거절·삭제는 확정된 무효 상태다. 네트워크·5xx 오류나 목록의 일시 실패는 캐시 초안을 보존한다.
-    if ([401, 403, 404].includes(apiErrorStatus(project.error) ?? 0)) {
+    // 권한 거절·삭제(403·404)는 확정된 무효 상태라 초안을 지운다 — 그 밖의 실패(5xx·네트워크·401)는 보존한다. showsUnavailable 과 같은 판정.
+    if (isNotFoundOrForbiddenError(project.error)) {
       pruneWorkflowDraftSessions(storageKey, new Set(), false)
       return
     }
@@ -136,7 +136,7 @@ export function ProjectTabsLayout() {
   )
 
   // 조회 실패 안내는 isLoading 보다 먼저 — 다시 시도로 다시 부르는 동안(pending)에도 안내를 지켜 「로딩 중…」으로 바뀌지 않게 한다(WP-3049).
-  // WP-3057: 데이터가 있는 채 일시 실패(5xx·네트워크)한 재조회는 화면을 유지 — 데이터 없이 실패했거나 권한 잃음·삭제(401·403·404)일 때만 전체 안내(showsUnavailable).
+  // WP-3057: 데이터가 있는 채 일시 실패한 재조회는 화면을 유지한다 — 판정은 showsUnavailable.
   if (showsUnavailable(project)) return <ProjectUnavailableState query={project} projectKey={key} />
   // 실패 기록 없이 데이터도 없으면(오프라인으로 멈춘 첫 조회 등) 어느 안내로도 단정하지 않고 로딩으로 둔다(WP-3049).
   if (project.isLoading || !context) return tabFallback
