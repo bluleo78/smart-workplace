@@ -1,8 +1,10 @@
-package com.workplace.calendar.holiday;
+package com.workplace.calendar.outbound;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import com.workplace.calendar.dto.Holiday;
+import com.workplace.calendar.dto.HolidayKind;
 import java.time.LocalDate;
 import java.util.List;
 import org.junit.jupiter.api.Test;
@@ -39,6 +41,60 @@ class KasiHolidayParserTest {
 
   private static String arrayOf(String... items) {
     return "{\"item\":[" + String.join(",", items) + "]}";
+  }
+
+  @Test
+  void parse_blankOrNull_throwsWithReason() {
+    assertThatThrownBy(() -> KasiHolidayParser.parse(null))
+        .isInstanceOf(KasiHolidayParser.InvalidResponseException.class)
+        .hasMessageContaining("비어");
+    assertThatThrownBy(() -> KasiHolidayParser.parse("  \n"))
+        .isInstanceOf(KasiHolidayParser.InvalidResponseException.class)
+        .hasMessageContaining("비어");
+  }
+
+  @Test
+  void parse_portalXmlError_reportsReasonCodeOnly() {
+    String xml =
+        " <OpenAPI_ServiceResponse><cmmMsgHeader><errMsg>SERVICE ERROR</errMsg>"
+            + "<returnAuthMsg>SERVICE_KEY_IS_NOT_REGISTERED_ERROR</returnAuthMsg>"
+            + "<returnReasonCode>30</returnReasonCode></cmmMsgHeader></OpenAPI_ServiceResponse>";
+    assertThatThrownBy(() -> KasiHolidayParser.parse(xml))
+        .isInstanceOf(KasiHolidayParser.InvalidResponseException.class)
+        .hasMessageContaining("returnReasonCode=30")
+        .hasMessageNotContaining("SERVICE_KEY")
+        .hasMessageNotContaining("OpenAPI_ServiceResponse");
+  }
+
+  @Test
+  void parse_xmlWithBom_stillReportsReasonCode() {
+    // BOM(U+FEFF)으로 시작해도 XML 오류로 알아보고 원인 코드를 남긴다.
+    String xml =
+        "\uFEFF<OpenAPI_ServiceResponse><cmmMsgHeader>"
+            + "<returnReasonCode>22</returnReasonCode></cmmMsgHeader></OpenAPI_ServiceResponse>";
+    assertThatThrownBy(() -> KasiHolidayParser.parse(xml))
+        .isInstanceOf(KasiHolidayParser.InvalidResponseException.class)
+        .hasMessageContaining("returnReasonCode=22");
+  }
+
+  @Test
+  void parse_kasiXmlResponse_reportsResultCode() {
+    // _type=json 이 무시돼 특일 정보가 XML(response)로 오면 그 resultCode 를 남긴다.
+    String xml =
+        "<response><header><resultCode>22</resultCode>"
+            + "<resultMsg>LIMITED_NUMBER_OF_SERVICE_REQUESTS_EXCEEDS_ERROR</resultMsg></header></response>";
+    assertThatThrownBy(() -> KasiHolidayParser.parse(xml))
+        .isInstanceOf(KasiHolidayParser.InvalidResponseException.class)
+        .hasMessageContaining("resultCode=22")
+        .hasMessageNotContaining("LIMITED");
+  }
+
+  @Test
+  void parse_htmlErrorPage_isNotJsonWithoutXmlClaim() {
+    // 코드가 없는 마크업(게이트웨이 오류 페이지 등)은 XML 오류라 단정하지 않는다.
+    assertThatThrownBy(() -> KasiHolidayParser.parse("<html><body>502 Bad Gateway</body></html>"))
+        .isInstanceOf(KasiHolidayParser.InvalidResponseException.class)
+        .hasMessage("특일 정보 응답이 JSON 이 아니다");
   }
 
   @Test

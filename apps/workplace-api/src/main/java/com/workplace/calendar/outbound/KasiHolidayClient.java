@@ -1,5 +1,6 @@
-package com.workplace.calendar.holiday;
+package com.workplace.calendar.outbound;
 
+import com.workplace.calendar.config.HolidayProperties;
 import java.net.URI;
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;

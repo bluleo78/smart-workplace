@@ -1,4 +1,4 @@
-package com.workplace.calendar.holiday;
+package com.workplace.calendar.dto;
 
 /** 공휴일 종류. DB public_holiday.kind 문자열과 이름이 같다. */
 public enum HolidayKind {

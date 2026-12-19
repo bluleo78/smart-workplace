@@ -1,7 +1,9 @@
-package com.workplace.calendar.holiday;
+package com.workplace.calendar.repository;
 
 import static com.workplace.jooq.Tables.PUBLIC_HOLIDAY;
 
+import com.workplace.calendar.dto.Holiday;
+import com.workplace.calendar.dto.HolidayKind;
 import java.time.LocalDate;
 import java.util.List;
 import lombok.RequiredArgsConstructor;

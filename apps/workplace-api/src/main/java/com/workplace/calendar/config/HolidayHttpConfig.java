@@ -1,5 +1,6 @@
-package com.workplace.calendar.holiday;
+package com.workplace.calendar.config;
 
+import com.workplace.calendar.outbound.KasiHolidayClient;
 import com.workplace.global.outbound.OutboundJson;
 import org.springframework.boot.http.client.ClientHttpRequestFactoryBuilder;
 import org.springframework.boot.http.client.HttpClientSettings;

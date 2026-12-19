@@ -1,11 +1,16 @@
-package com.workplace.calendar.holiday;
+package com.workplace.calendar.outbound;
 
+import com.workplace.calendar.dto.Holiday;
+import com.workplace.calendar.dto.HolidayKind;
 import com.workplace.global.json.JsonMappers;
+import com.workplace.global.util.Texts;
 import java.time.LocalDate;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 import tools.jackson.core.JacksonException;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
@@ -28,6 +33,13 @@ public final class KasiHolidayParser {
   /** 대체공휴일이 원래 공휴일을 찾아 거슬러 올라가는 최대 일수. */
   private static final int SUBSTITUTE_LOOKBACK_DAYS = 3;
 
+  /**
+   * XML 응답의 원인 코드 — 포털 오류(OpenAPI_ServiceResponse)의 returnReasonCode, {@code _type=json} 이 무시된 특일
+   * 정보 XML(response)의 resultCode. 숫자만 받아 본문 내용이 섞이지 않게 한다.
+   */
+  private static final Pattern XML_CODE =
+      Pattern.compile("<(returnReasonCode|resultCode)>\\s*(\\d{1,4})\\s*</\\1>");
+
   private KasiHolidayParser() {}
 
   /**
@@ -49,9 +61,23 @@ public final class KasiHolidayParser {
    *     resultCode 외에 응답 내용을 담지 않는다.
    */
   public static List<Holiday> parse(String json) {
+    // 앞뒤의 공백·BOM(U+FEFF) 등 보이지 않는 글자를 떼어(공용 규칙 Texts) BOM 붙은 XML 오류도 알아보게 한다.
+    String body = Texts.stripInvisibleToNull(json);
+    if (body == null) {
+      throw new InvalidResponseException("특일 정보 응답 본문이 비어 있다");
+    }
+    // 공공데이터포털은 키 미등록·만료·한도 초과를 HTTP 200 + XML 로 준다. 본문·서비스 키는 메시지에 넣지 않고 원인 코드 숫자만 남긴다.
+    // 코드가 없는 마크업(게이트웨이 HTML 등)은 XML 오류라 단정하지 않고 JSON 이 아니라고만 한다.
+    if (body.startsWith("<")) {
+      Matcher m = XML_CODE.matcher(body);
+      throw new InvalidResponseException(
+          m.find()
+              ? "특일 정보 응답이 JSON 이 아닌 XML 오류다 " + m.group(1) + "=" + m.group(2)
+              : "특일 정보 응답이 JSON 이 아니다");
+    }
     JsonNode root;
     try {
-      root = MAPPER.readTree(json);
+      root = MAPPER.readTree(body);
     } catch (JacksonException | NullPointerException e) {
       // 원인 예외 메시지에 본문이 섞일 수 있어 담지 않는다.
       throw new InvalidResponseException("특일 정보 응답이 JSON 이 아니다");

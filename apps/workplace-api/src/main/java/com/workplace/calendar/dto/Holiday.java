@@ -1,4 +1,4 @@
-package com.workplace.calendar.holiday;
+package com.workplace.calendar.dto;
 
 import java.time.LocalDate;
 
