@@ -13,6 +13,8 @@ import { DRAGGABLE_PAGE_ROLE_DESCRIPTION } from '@/lib/dnd/useSortableItem'
 import { listenRenderProbe } from '@/lib/renderProbe'
 import { wikiLastSpaceKey, writeWikiLastVisited } from '@/lib/wikiLastVisited'
 import { fireAtTimeStamp } from '@/test/imeEvents'
+import { server } from '@/test/msw/server'
+import { settleAbsence } from '@/test/nextFrames'
 import { renderScreen } from '@/test/renderScreen'
 import type { WikiMember, WikiPageSummary, WikiSpace } from '@/types/wiki'
 
@@ -1522,4 +1524,127 @@ test('「새 페이지」·「노트」 메뉴는 생성 요청 중 비활성이
   expect(screen.getByTestId('wiki-new-note')).toHaveAttribute('aria-disabled', 'true')
   release!()
   await waitFor(() => expect(btn).toBeEnabled())
+})
+
+// 페이지 트리 조회 실패 안내(WP-3079) — 트리 첫 조회가 실패하면 빈 트리 대신 실패 안내 + 다시 시도를 보인다.
+// 데이터가 남은 재조회 실패는 failedWithoutData 단위 테스트가 지킨다 — 여기서 다시 쓰지 않는다.
+describe('페이지 트리 조회 실패 안내', () => {
+  const spacesOk = () => http.get('/api/v1/wiki/spaces', () => HttpResponse.json([PERSONAL]))
+  const serverError = () => HttpResponse.json({ message: '서버 오류' }, { status: 500 })
+
+  test('트리 조회가 500 이면 실패 안내와 다시 시도를 보이고, 다시 시도가 성공하면 트리를 그린다', async () => {
+    const { user } = renderScreen(<WikiSidebarRoutes />, {
+      path: '/wiki/spaces/1',
+      handlers: [spacesOk(), http.get('/api/v1/wiki/spaces/:id/pages', serverError)],
+    })
+    const error = await screen.findByTestId('wiki-sidebar-tree-error')
+    expect(error).toHaveTextContent('페이지 목록을 불러오지 못했습니다')
+    const retry = screen.getByRole('button', { name: '다시 시도' })
+    // 성공 응답으로 바꾼 뒤 다시 시도 — 안내가 사라지고 트리가 그려진다.
+    server.use(http.get('/api/v1/wiki/spaces/:id/pages', () => HttpResponse.json([wikiPageSummary({ id: 7, title: '첫 노트', position: 0 })])))
+    await user.click(retry)
+    expect(await screen.findByText('첫 노트')).toBeInTheDocument()
+    expect(screen.queryByTestId('wiki-sidebar-tree-error')).not.toBeInTheDocument()
+    // 다시 시도로 누른 버튼이 사라져도 초점이 body 로 떨어지지 않고 새로 그린 사이드바 안에 남는다(body 면 사이드바가 품지 않아 실패).
+    await waitFor(() =>
+      expect(screen.getByRole('complementary', { name: '노트 사이드바' })).toContainElement(document.activeElement as HTMLElement),
+    )
+  })
+
+  // 실패 안내를 그리지 않아야 하는 응답들 — 진짜 0개(200 빈 배열), 목록에 없는 공간의 404(공간 없음 처리가 먼저).
+  test.each([
+    { name: '트리가 빈 배열', path: '/wiki/spaces/1', reply: () => HttpResponse.json([]) },
+    { name: '없는 공간 주소의 트리 404', path: '/wiki/spaces/99', reply: () => HttpResponse.json({ message: '없음' }, { status: 404 }) },
+  ])('$name 이면 트리 실패 안내를 그리지 않는다', async ({ path, reply }) => {
+    let treeRequested = false
+    renderScreen(<WikiSidebarRoutes />, {
+      path,
+      handlers: [
+        spacesOk(),
+        http.get('/api/v1/wiki/spaces/:id/pages', () => {
+          treeRequested = true
+          return reply()
+        }),
+      ],
+    })
+    await waitFor(() => expect(treeRequested).toBe(true))
+    // 응답이 쿼리 상태에 반영된 뒤(act 로 감싼 대기) 안내가 없음을 본다.
+    await settleAbsence()
+    expect(screen.queryByTestId('wiki-sidebar-tree-error')).not.toBeInTheDocument()
+  })
+
+  // 목록에 남은 공간의 트리 403·404(WP-3079 리뷰 후속) — 공간 목록을 한 번 다시 불러, 사라졌으면 공간 없음 처리에 맡기고
+  // 그래도 남았으면 빈 트리 대신 실패 안내 + 다시 시도를 보인다.
+  test.each([
+    { name: '403 뒤 다시 부른 목록에서 공간이 사라지면', status: 403, after: [] as WikiSpace[], showsError: false },
+    { name: '404 뒤 다시 부른 목록에서 공간이 사라지면', status: 404, after: [] as WikiSpace[], showsError: false },
+    { name: '403 뒤 다시 부른 목록에도 공간이 남으면', status: 403, after: [PERSONAL], showsError: true },
+  ])('목록에 있는 공간의 트리 $name — 목록을 다시 불러 판정한다', async ({ status, after, showsError }) => {
+    let spacesCalls = 0
+    // 트리 실패가 첫 목록 응답보다 늦게 오게 한다 — 목록이 실패보다 낡은 경우를 재현한다(응답 순서에 기대지 않게, /code-review).
+    let firstSpacesServed!: () => void
+    const spacesServed = new Promise<void>((resolve) => (firstSpacesServed = resolve))
+    renderScreen(<WikiSidebarRoutes />, {
+      path: '/wiki/spaces/1',
+      handlers: [
+        http.get('/api/v1/wiki/spaces', () => {
+          const body = spacesCalls++ === 0 ? [PERSONAL] : after
+          firstSpacesServed()
+          return HttpResponse.json(body)
+        }),
+        http.get('/api/v1/wiki/spaces/:id/pages', async () => {
+          await spacesServed
+          await new Promise((r) => setTimeout(r, 20))
+          return HttpResponse.json({ message: '없음' }, { status })
+        }),
+      ],
+    })
+    await waitFor(() => expect(spacesCalls).toBe(2))
+    if (showsError) {
+      expect(await screen.findByTestId('wiki-sidebar-tree-error')).toHaveTextContent('페이지 목록을 불러오지 못했습니다')
+    } else {
+      await settleAbsence()
+      expect(screen.queryByTestId('wiki-sidebar-tree-error')).not.toBeInTheDocument()
+    }
+    // 목록은 한 번만 다시 부른다(실패·남음에도 되풀이하지 않는다).
+    await settleAbsence()
+    expect(spacesCalls).toBe(2)
+  })
+
+  test('목록에 남은 공간의 트리 403 안내에서 다시 시도가 또 403 이어도 안내와 초점이 사이드바에 남는다', async () => {
+    let spacesCalls = 0
+    const { user } = renderScreen(<WikiSidebarRoutes />, {
+      path: '/wiki/spaces/1',
+      handlers: [
+        http.get('/api/v1/wiki/spaces', async () => {
+          // 다시 부르는 목록은 늦게 와서, 그 사이(목록 조회 중)의 화면을 볼 수 있게 한다.
+          if (spacesCalls++ > 0) await new Promise((r) => setTimeout(r, 150))
+          return HttpResponse.json([PERSONAL])
+        }),
+        http.get('/api/v1/wiki/spaces/:id/pages', async () => {
+          await new Promise((r) => setTimeout(r, 20))
+          return HttpResponse.json({ message: '권한 없음' }, { status: 403 })
+        }),
+      ],
+    })
+    await screen.findByTestId('wiki-sidebar-tree-error')
+    const before = spacesCalls
+    await user.click(screen.getByRole('button', { name: '다시 시도' }))
+    // 다시 시도가 또 403 이라 목록을 다시 부른다 — 그동안에도 안내가 빠지지 않고 초점이 사이드바 안에 남는다.
+    await waitFor(() => expect(spacesCalls).toBeGreaterThan(before))
+    expect(screen.getByTestId('wiki-sidebar-tree-error')).toBeInTheDocument()
+    expect(screen.getByRole('complementary', { name: '노트 사이드바' })).toContainElement(document.activeElement as HTMLElement)
+    await settleAbsence()
+    expect(screen.getByTestId('wiki-sidebar-tree-error')).toBeInTheDocument()
+    expect(screen.getByRole('complementary', { name: '노트 사이드바' })).toContainElement(document.activeElement as HTMLElement)
+  })
+
+  test('공간 목록과 트리가 함께 실패하면 두 안내를 각자 자리에 보인다', async () => {
+    renderScreen(<WikiSidebarRoutes />, {
+      path: '/wiki/spaces/1',
+      handlers: [http.get('/api/v1/wiki/spaces', serverError), http.get('/api/v1/wiki/spaces/:id/pages', serverError)],
+    })
+    expect(await screen.findByTestId('wiki-sidebar-spaces-error')).toBeInTheDocument()
+    expect(await screen.findByTestId('wiki-sidebar-tree-error')).toBeInTheDocument()
+  })
 })
