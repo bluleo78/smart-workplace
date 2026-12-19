@@ -132,9 +132,18 @@ public final class WorkflowRunEvents {
    * SSE·푸시는 그 커밋 뒤에 나간다. 알림이 실패하면 멈춤도 함께 되돌아가 다음 poll 에서 다시 판정한다.
    *
    * @param message 멈춘 까닭 문구(방문 error 와 같음)
+   * @param cause 멈춘 까닭 규칙(WP-3035) — PICKUP·SILENCE·OFFLINE(판정 규칙 이름). 알림 모듈이 OFFLINE 일 때 「담당 AI
+   *     오프라인」 문구를 고르게 알림 행에 싣는다. 모르면 null
    */
   public record WorkflowNodeUnresponsive(
-      long tenantId, long runId, long issueId, String nodeKey, String message) {}
+      long tenantId, long runId, long issueId, String nodeKey, String message, String cause) {
+
+    /**
+     * 담당 AI 가 오프라인 기준 시간(2시간) 넘게 접속하지 않아 멈춘 까닭(WP-3035) — 감시 판정 규칙 이름({@code
+     * UnresponsiveRules.OFFLINE})과 같은 값이다. 알림 모듈이 이 값일 때만 알림 행의 까닭 칸에 싣고 「담당 AI 오프라인」 문구를 쓴다.
+     */
+    public static final String CAUSE_OFFLINE = "OFFLINE";
+  }
 
   /**
    * 반응 없음으로 멈춘 실행이 담당 AI 의 보고·이동으로 자동 재개됐다(WP-2351) — 멈출 때 보낸 「조치 필요」(WORKFLOW_UNRESPONSIVE) 알림은 더

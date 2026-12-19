@@ -4,7 +4,7 @@ import { ISSUE_CHAT_QUERY } from '@/lib/issueChatParam'
 import type { AgentWorkState, AgentWorkView, IssueResponse, WorkflowSuspendedView, WorkflowTurnView } from '../types/issue'
 import { localParts, parseUtcDate, sameDay, WEEKDAY_KO } from './formatters'
 import { ownLookup } from './ownLookup'
-import { suspendReasonText } from './suspendReason'
+import { isOfflineCause, OFFLINE_LABEL, suspendReasonText } from './suspendReason'
 
 /** 사용자 관점 라벨 — "내가 할 일"이 드러나게(답변 필요·검토 필요), 메일의 "회신 필요"와 같은 어휘. */
 export const AGENT_STATE_LABEL: Record<AgentWorkState | 'NOT_STARTED', string> = {
@@ -39,9 +39,13 @@ export type AgentDisplayState = AgentWorkState | 'NOT_STARTED' | 'ACTION_REQUIRE
 /** 조치 필요 배지·칩 글자 — 멈춘 워크플로우 실행(UNRESPONSIVE·BLOCKED·FAILED·VISIT_LIMIT)을 사람이 풀어야 한다는 뜻. */
 export const ACTION_REQUIRED_LABEL = '조치 필요'
 
-/** 조치 필요 제목 — 「<노드 이름> — 조치 필요」. 이슈 상세 배너·실행 상세 배너·목록 최근 보고가 같은 글을 쓴다. */
-export function actionRequiredTitle(nodeName: string): string {
-  return `${nodeName} — ${ACTION_REQUIRED_LABEL}`
+/**
+ * 조치 필요 제목 — 「<노드 이름> — 조치 필요」. 이슈 상세 배너·실행 상세 배너·목록 최근 보고가 같은 글을 쓴다.
+ * 오프라인 2시간으로 멈춘 것(cause OFFLINE, WP-3035)은 「<노드 이름> — 조치 필요 — 담당 AI 오프라인」 — 알림 문구와 같은 말이 제목에도 보이게 한다.
+ */
+export function actionRequiredTitle(nodeName: string, cause?: string | null): string {
+  const base = `${nodeName} — ${ACTION_REQUIRED_LABEL}`
+  return isOfflineCause(cause) ? `${base} — ${OFFLINE_LABEL}` : base
 }
 
 /** 종료 상태 — 서버 AgentWorkState.TERMINAL 과 같은 넷. AI 위임 작업 「완료」 칩이 이 묶음으로 요청한다(WP-396). */
@@ -227,7 +231,7 @@ export function stateLinkPath(
  * 까닭 메시지가 없으면 「<노드 이름> — 조치 필요」. 사람 차례 노트(humanTurnNote)와 같은 자리에 들어간다.
  */
 export function actionRequiredNote(s: Pick<WorkflowSuspendedView, 'nodeName' | 'suspendReason'>): string {
-  return suspendReasonText(s.suspendReason) ?? actionRequiredTitle(s.nodeName)
+  return suspendReasonText(s.suspendReason) ?? actionRequiredTitle(s.nodeName, s.suspendReason?.cause)
 }
 
 /**

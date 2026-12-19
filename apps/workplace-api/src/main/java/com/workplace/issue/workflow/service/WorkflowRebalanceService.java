@@ -11,6 +11,8 @@ import com.workplace.issue.repository.AiAgentRepository;
 import com.workplace.issue.repository.IssueRepository;
 import com.workplace.issue.service.AgentAvailabilityService;
 import com.workplace.issue.workflow.domain.RunState;
+import com.workplace.issue.workflow.domain.UnresponsiveRules;
+import com.workplace.issue.workflow.domain.UnresponsiveRules.AgentFacts;
 import com.workplace.issue.workflow.domain.WorkflowModel;
 import com.workplace.issue.workflow.domain.WorkflowModel.Node;
 import com.workplace.issue.workflow.repository.NodeRunRow;
@@ -28,6 +30,7 @@ import com.workplace.user.dto.AssigneeInfo;
 import com.workplace.user.repository.UserRepository;
 import java.time.Duration;
 import java.time.Instant;
+import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
@@ -78,6 +81,16 @@ public class WorkflowRebalanceService {
   /** payload reason — 담당 변경 이벤트가 사람이 아니라 다시 나누기가 바꾼 것임을 표시한다. */
   static final String REASON_REBALANCE = "rebalance";
 
+  /**
+   * payload reason — 담당 AI 가 오프라인 기준 시간 넘게 접속하지 않아 반응 없음 감시가 옮긴 것임을 표시한다(WP-3035). 저장 자리(담당 변경 이벤트
+   * payload 의 reason)는 자유 문자열이라 enum·CHECK·화이트리스트가 없다.
+   */
+  static final String REASON_REBALANCE_OFFLINE = "rebalance_offline";
+
+  /** 「[재할당]」 댓글의 마지막 접속 시각 표기(M/d HH:mm) 기준 시간대 — 화면(한국)과 같은 서울 시각(WP-3035). */
+  private static final DateTimeFormatter LAST_SEEN_FORMAT =
+      DateTimeFormatter.ofPattern("M/d HH:mm");
+
   private final WorkflowRunRepository runRepository;
   private final WorkflowModelLoader modelLoader;
   private final IssueRepository issueRepository;
@@ -97,6 +110,9 @@ public class WorkflowRebalanceService {
   @Value("${workplace.workflow.rebalance.enabled:true}")
   private boolean enabled;
 
+  /** 외부 AI 가 이 시간 넘게 접속하지 않으면 오프라인으로 보고 시작 전 노드를 옮긴다(WP-3035, 반응 없음 감시와 같은 값). */
+  private final Duration offlineAfter;
+
   public WorkflowRebalanceService(
       WorkflowRunRepository runRepository,
       WorkflowModelLoader modelLoader,
@@ -109,7 +125,8 @@ public class WorkflowRebalanceService {
       WorkflowRunWriter writer,
       ProjectAccessGuard accessGuard,
       UserRepository userRepository,
-      PlatformTransactionManager txManager) {
+      PlatformTransactionManager txManager,
+      @Value("${workplace.workflow.offline-after:PT2H}") Duration offlineAfter) {
     this.runRepository = runRepository;
     this.modelLoader = modelLoader;
     this.issueRepository = issueRepository;
@@ -121,6 +138,7 @@ public class WorkflowRebalanceService {
     this.writer = writer;
     this.accessGuard = accessGuard;
     this.userRepository = userRepository;
+    this.offlineAfter = offlineAfter;
     this.visitTx = new TransactionTemplate(txManager);
     this.visitTx.setPropagationBehavior(TransactionDefinition.PROPAGATION_NESTED);
   }
@@ -425,6 +443,146 @@ public class WorkflowRebalanceService {
   }
 
   /**
+   * 오프라인 이동의 방문 기준 시각(WP-3035) — 방문 들어간 시각과 마지막 담당 변경 시각 중 늦은 것(재분배의 기다림 기준과 같다). 오프라인 시간은 이 시각과
+   * 마지막 접속 중 늦은 것부터 센다({@link UnresponsiveRules#offlineBase}). 반응 없음 감시가 멈춤 판정과 {@link
+   * #moveOffline} 에 같은 시각을 쓰도록 공개한다. 반응 없음 감시는 시작 전 AI 의 PICKUP 기준으로도 이 시각을 쓴다(담당을 바꾸면 새 담당이 시간을 새로
+   * 받는다).
+   */
+  public Instant offlineVisitBase(long runId, NodeRunRow visit) {
+    return waitBase(runId, visit);
+  }
+
+  /**
+   * 오프라인 이동({@link #moveOffline})이 옮길 수 있는 방문인지(WP-3035) — 첫 방문(visitNo 1)이고 담당이 AI 한 명. 반응 없음 감시도
+   * 같은 정의로 「시작 전 PICKUP 을 2시간까지 미룰지」를 정한다(옮길 수 없는 방문은 기다려도 옮겨지지 않으니 예전처럼 PICKUP 으로 알린다). 「다시 시도」는
+   * 방문 번호를 하나 올리므로 다시 시도한 방문은 옮길 수 없는 방문이 되어 PICKUP 으로 돌아간다 — 받아들인 한계다(WP-3028 범위).
+   */
+  public static boolean offlineMovable(NodeRunRow visit) {
+    return visit.visitNo() == 1 && visit.assigneeIds().size() == 1;
+  }
+
+  /**
+   * 오프라인 2시간 담당의 시작 전 노드를 온라인 후보로 옮긴다(WP-3035). 반응 없음 감시가 멈추기 전에 부른다 — 옮겼으면 멈추지 않는다. 노드의 {@code
+   * rebalance} 설정·after·원래 AI 의 자리 참 여부는 보지 않는다(AI 가 접속하지 않아 아예 집지 못하니 설정과 무관하게 옮긴다). 다만 서버 스위치
+   * {@code workplace.workflow.rebalance.enabled=false} 면 옮기지 않는다 — 「자동 재할당을 끈다」는 운영 뜻은 하나라 스위치를 따로
+   * 두지 않고, 호출자(반응 없음 감시)가 OFFLINE 으로 멈추고 알린다.
+   *
+   * <p>옮길 조건(모두 참): 실행 RUNNING · 지금 방문이 {@code nodeKey} 의 열린 첫 방문이고 반응 없음 감시가 켜진 agent_task · 방문
+   * 담당이 AI 한 명 · 그 AI 가 이 일을 시작하지 않음(작업 행 없음·SUBMITTED) · {@link UnresponsiveRules#offlineFor}(외부
+   * AI 가 접속 중이 아니고 방문 기준 시각·마지막 접속 중 늦은 것부터 offlineAfter 지남). 받을 AI 는 기존 {@link #choose}·{@link
+   * #canReceive} 로 고르고(오프라인 후보는 받지 못한다), 쓰기는 재분배와 같은 {@link #write} 경로다. 후보가 없으면 옮기지 않는다(호출자가
+   * 오프라인으로 멈춘다).
+   *
+   * <p>방문 트랜잭션(NESTED) 안에서 이슈 행을 잠근 뒤 판정·쓰기까지 한 번에 한다. 호출자가 이미 같은 이슈를 잠갔어도 다시 잠그는 것은 무해하다.
+   *
+   * @return 옮겼으면 true, 대상이 아니거나 후보가 없으면 false
+   */
+  public boolean moveOffline(long runId, String nodeKey, Instant now) {
+    // 서버 스위치가 꺼져 있으면 판정 없이 옮기지 않는다(runDue 와 같은 스위치) — 감시가 OFFLINE 으로 멈추고 알린다.
+    if (!enabled) return false;
+    return Boolean.TRUE.equals(visitTx.execute(s -> moveOfflineLocked(runId, nodeKey, now)));
+  }
+
+  /** {@link #moveOffline} 본체 — 이슈 행을 잠근 뒤 다시 판정하고 옮긴다(방문 트랜잭션 안). */
+  private boolean moveOfflineLocked(long runId, String nodeKey, Instant now) {
+    RunRow found = runRepository.findRun(runId).orElse(null);
+    if (found == null) return false;
+    IssueRow issue = issueRepository.findActiveByIdForNoKeyUpdate(found.issueId()).orElse(null);
+    if (issue == null || IssueStatuses.isClosed(issue.status())) return false;
+    // 잠근 뒤 실행을 다시 읽는다 — 그사이 멈췄거나 노드를 떠났을 수 있다.
+    RunRow run = runRepository.findActiveByIssue(issue.id()).orElse(null);
+    if (run == null || run.id() != runId || !RunState.RUNNING.equals(run.status())) return false;
+    NodeRunRow visit = NodeRunRow.latestVisit(runRepository.findNodeRuns(runId), run.currentNode());
+    if (visit == null
+        || !visit.nodeKey().equals(nodeKey)
+        || visit.leftAt() != null
+        || !RunState.NODE_ACTIVE.equals(visit.status())
+        // 첫 방문·담당 AI 한 명일 때만 — 되돌림으로 돌아온 방문은 앞 맥락이 있어 옮기지 않고, 여럿이 맡은 노드는 누가 오프라인인지 가를 수 없다.
+        || !offlineMovable(visit)) {
+      return false;
+    }
+    ProjectRow project = projectOf(issue).orElse(null);
+    if (project == null) return false;
+    Snapshot snapshot = runService.snapshot(project, issue, run);
+    Node node = snapshot.model().nodes().get(nodeKey);
+    // 반응 없음 감시가 꺼진 노드(agent_task 가 아니거나 off)는 오프라인 이동도 없다.
+    var unresponsive = snapshot.model().effectiveUnresponsive(node);
+    if (unresponsive == null || unresponsive.off()) return false;
+    long originalId = visit.assigneeIds().getFirst();
+    if (started(issue.id(), originalId)) return false;
+    // 사람·비활성이면 결과에 없어(null) 옮기지 않는다.
+    Agent original = availabilityService.byIds(List.of(originalId)).get(originalId);
+    if (original == null) return false;
+    Instant base = waitBase(run.id(), visit);
+    AgentFacts facts = offlineFacts(originalId, original);
+    if (!UnresponsiveRules.offlineFor(facts, base, offlineAfter, now)) return false;
+
+    List<Long> candidates =
+        snapshot.members().nodeIds(node).stream().filter(id -> id != originalId).toList();
+    Receivers receivers = new Receivers();
+    Map<Long, Agent> avail = receivers.availability(candidates);
+    Long best = choose(candidates, avail, id -> receivers.load(id, avail.get(id)), original);
+    if (best == null) return false;
+    Plan plan = new Plan(snapshot, node, originalId, original, best, avail.get(best), base, false);
+    String body = offlineBody(plan, facts, now);
+    write(project, issue, run, visit, plan, now, REASON_REBALANCE_OFFLINE, body);
+    return true;
+  }
+
+  /**
+   * 오프라인 판정에 쓰는 사실 — 가용성 조회({@link Agent})의 외부 여부·접속 중(15분)·마지막 접속만 {@link AgentFacts} 에 옮겨 담는다. 반응
+   * 없음 감시가 쓰는 같은 판정 함수({@link UnresponsiveRules#offlineFor})를 그대로 부르려는 것이라 나머지 칸은 판정에 쓰이지 않는다.
+   *
+   * <p>{@code alive}: 오프라인 판정은 「접속 중이 아니고 살아 있지도 않음」일 때만 선다. 비managed AI 는 alive == online 이라 그대로
+   * 맞춘다. managed AI 의 살아 있음(WP-3034 — 하트비트·runner 판정·활동 창)은 가용성 조회에 없어 여기서 다시 계산하지 않고 online 과 같게
+   * 둔다 — 이 메서드는 반응 없음 감시가 자기 판정으로 이미 OFFLINE(= 살아 있지 않음 포함)이라고 한 뒤에만 부르므로 안전하다(감시가 managed 의 살아 있음을
+   * 이미 걸렀다).
+   */
+  private static AgentFacts offlineFacts(long id, Agent a) {
+    boolean online = Boolean.TRUE.equals(a.online());
+    return new AgentFacts(
+        id,
+        display(a),
+        AgentRuntime.EXTERNAL.equals(a.agentRuntime()),
+        online,
+        a.lastSeenAt(),
+        null,
+        null,
+        online,
+        false,
+        List.of(),
+        null,
+        null,
+        null,
+        null);
+  }
+
+  /**
+   * 오프라인 이동 댓글 — 「[재할당] {이전} 가 {h시간 m분|m분} 동안 접속하지 않아 {새 담당} 로 옮김 (마지막 접속 {M/d HH:mm}|접속 기록 없음)」.
+   * 접속하지 않은 시간은 오프라인을 세는 기준({@link UnresponsiveRules#offlineBase})부터 지금까지다. 마지막 접속은 서울 시각, 기록이 없으면
+   * 안내 문구.
+   */
+  private static String offlineBody(Plan plan, AgentFacts facts, Instant now) {
+    Duration away = Duration.between(UnresponsiveRules.offlineBase(facts, plan.base()), now);
+    long minutes = Math.max(0, away.toMinutes());
+    String elapsed = minutes >= 60 ? (minutes / 60) + "시간 " + (minutes % 60) + "분" : minutes + "분";
+    String lastSeen =
+        facts.lastSeenAt() == null
+            ? "접속 기록 없음"
+            : "마지막 접속 "
+                + LAST_SEEN_FORMAT.format(facts.lastSeenAt().atZone(UnresponsiveRules.SEOUL));
+    return "[재할당] "
+        + display(plan.original())
+        + " 가 "
+        + elapsed
+        + " 동안 접속하지 않아 "
+        + display(plan.receiver())
+        + " 로 옮김 ("
+        + lastSeen
+        + ")";
+  }
+
+  /**
    * 방문 하나를 다시 판정하고 옮긴다(방문 트랜잭션 안). 이슈 행을 먼저 잠가 — 이동·조치·보고와 같은 순서 — 그사이 바뀌지 못하게 한 뒤 실행 RUNNING·지금
    * 방문이 후보와 같고 열림·원래 AI 미시작·자리 참을 다시 확인한다. 원래 AI 가 그사이 일을 집었으면 아무것도 쓰지 않는다.
    *
@@ -470,17 +628,6 @@ public class WorkflowRebalanceService {
    */
   private void write(
       ProjectRow project, IssueRow issue, RunRow run, NodeRunRow visit, Plan plan, Instant now) {
-    long originalId = plan.originalId();
-    long receiverId = plan.receiverId();
-    List<Long> currentIssueAssignees = plan.snapshot().issueAssignees();
-    Set<Long> nextW = new LinkedHashSet<>(visit.workflowAssignedIds());
-    boolean originalWasWorkflowAssigned = nextW.remove(originalId);
-    // 받을 AI 는 원래 AI 가 워크플로우 담당일 때만 그 자리를 이어받는다 — 사람이 이슈 담당으로 넣은 원래 AI 였다면 받을 AI 도
-    // 이슈 담당에만 넣어(workflow_assigned_ids 에 더하지 않음) 노드를 떠날 때 이슈에서 빠지지 않게 한다.
-    boolean receiverTakesWorkflowSlot =
-        originalWasWorkflowAssigned && !currentIssueAssignees.contains(receiverId);
-    if (receiverTakesWorkflowSlot) nextW.add(receiverId);
-    boolean wChanged = originalWasWorkflowAssigned;
     // 기다린 시간은 옮길지 정한 기준 시각(들어간 시각 또는 이 방문의 마지막 담당 변경)부터 잰다 — 판정과 문구가 같은 시각을 보게.
     long minutes = Duration.between(plan.base(), now).toMinutes();
     String why =
@@ -498,6 +645,33 @@ public class WorkflowRebalanceService {
             + minutes
             + "분)"
             + (plan.returned() ? priorPrPhrase(plan.snapshot(), visit.nodeKey()) : "");
+    write(project, issue, run, visit, plan, now, REASON_REBALANCE, body);
+  }
+
+  /**
+   * 담당 바꾸기 쓰기의 공용 부분 — 재분배({@link #REASON_REBALANCE})와 오프라인 이동({@link #REASON_REBALANCE_OFFLINE},
+   * WP-3035)이 사유 코드와 댓글 본문만 달리하고 같은 경로(방문 담당·이슈 담당·워크플로우 담당 자리·이벤트·댓글)로 쓴다.
+   */
+  private void write(
+      ProjectRow project,
+      IssueRow issue,
+      RunRow run,
+      NodeRunRow visit,
+      Plan plan,
+      Instant now,
+      String reason,
+      String body) {
+    long originalId = plan.originalId();
+    long receiverId = plan.receiverId();
+    List<Long> currentIssueAssignees = plan.snapshot().issueAssignees();
+    Set<Long> nextW = new LinkedHashSet<>(visit.workflowAssignedIds());
+    boolean originalWasWorkflowAssigned = nextW.remove(originalId);
+    // 받을 AI 는 원래 AI 가 워크플로우 담당일 때만 그 자리를 이어받는다 — 사람이 이슈 담당으로 넣은 원래 AI 였다면 받을 AI 도
+    // 이슈 담당에만 넣어(workflow_assigned_ids 에 더하지 않음) 노드를 떠날 때 이슈에서 빠지지 않게 한다.
+    boolean receiverTakesWorkflowSlot =
+        originalWasWorkflowAssigned && !currentIssueAssignees.contains(receiverId);
+    if (receiverTakesWorkflowSlot) nextW.add(receiverId);
+    boolean wChanged = originalWasWorkflowAssigned;
     reassignService.writeVisitAssignees(
         new VisitAssigneeWrite(
             null,
@@ -510,7 +684,7 @@ public class WorkflowRebalanceService {
             Set.of(receiverId),
             Set.of(originalId),
             wChanged ? List.copyOf(nextW) : null,
-            REASON_REBALANCE,
+            reason,
             () -> {
               WrittenComment written =
                   writer.comment(commentAuthor(project, issue, run, receiverId), issue.id(), body);

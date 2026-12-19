@@ -11,7 +11,7 @@ import {
   type LimitWaitView,
   type ReassignScope,
   type RunStatus,
-  UNRESPONSIVE_LABEL,
+  unresponsiveLabel,
   type WorkflowUser,
 } from './workflow'
 import { outcomeDisplayName } from './workflowNames'
@@ -112,6 +112,12 @@ export function unresponsiveMessage(e: WorkflowRunEvent): string | null {
   return typeof m === 'string' && m !== '' ? m : null
 }
 
+/** 담당 AI 반응 없음 이벤트의 세부 까닭(payload.rule — OFFLINE·SILENCE·PICKUP 등, WP-3035) — 글이 아니면 null. */
+export function unresponsiveCause(e: WorkflowRunEvent): string | null {
+  const r = e.payload?.['rule']
+  return typeof r === 'string' && r !== '' ? r : null
+}
+
 /**
  * 지금 방문(nodeRunId)에 묶인 멈춤 이벤트(NODE_UNRESPONSIVE·NODE_BLOCKED·NODE_FAILED) 중 가장 최근 것이 반응 없음이면 그 이벤트를 돌려준다.
  * 서버 WorkflowRunViews.suspendReason 과 같은 규칙 — 자동 재개가 같은 방문을 다시 열어 뒤의 차단·실패가 앞의 반응 없음을 덮을 수 있다.
@@ -175,7 +181,8 @@ export function runLogEvents(events: readonly WorkflowRunEvent[], now: Date = ne
   for (const e of events) {
     if (e.type === 'NODE_UNRESPONSIVE') {
       const message = unresponsiveMessage(e)
-      if (message != null) lines.push({ kind: 'unresponsive', id: `ev-${e.id}`, at: e.at, text: `${UNRESPONSIVE_LABEL} — ${message}` })
+      // WP-3035: payload.rule 이 OFFLINE 이면 말머리를 「담당 AI 오프라인」으로 — 멈춘 까닭 줄(suspendReasonText)과 같은 말.
+      if (message != null) lines.push({ kind: 'unresponsive', id: `ev-${e.id}`, at: e.at, text: `${unresponsiveLabel(unresponsiveCause(e))} — ${message}` })
     } else if (e.type === 'NODE_RESUMED') {
       const reason = e.payload?.['reason']
       // 사유가 없으면 via(REPORT·MOVE)로 서버와 같은 기본 문구를 고른다 — 이동으로 풀린 것을 보고로 적지 않게.

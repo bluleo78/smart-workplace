@@ -1,6 +1,7 @@
 package com.workplace.issue.workflow;
 
 import static com.workplace.jooq.Tables.AGENT_ACCOUNT_USAGE_CHECK;
+import static com.workplace.jooq.Tables.AGENT_RUNTIME_SETTING;
 import static com.workplace.jooq.Tables.AGENT_WORK;
 import static com.workplace.jooq.Tables.NODE_RUN;
 import static com.workplace.jooq.Tables.USER;
@@ -184,6 +185,7 @@ class WorkflowUnresponsiveLimitTest extends IntegrationTestBase {
   @DisplayName("한도가 풀리면 풀림을 남기고 다시 깨우며, 시작 안 함은 풀린 시각부터 다시 센다")
   void limitClearedAfterResetWakesAgentAndRestartsPickup() {
     long bot = agent("EXTERNAL");
+    notAlive(bot); // WP-3035: 접속 중이어도 살아 있지 않은 AI 라야 시작 안 함(PICKUP)으로 멈춘다.
     long issue = started(agentYaml(bot));
     Instant entered = enteredAt(issue);
     Instant resetsAt = entered.plus(Duration.ofHours(2));
@@ -211,7 +213,7 @@ class WorkflowUnresponsiveLimitTest extends IntegrationTestBase {
     runDue(cleared.plus(Duration.ofMinutes(31)));
     assertThat(runStatus(issue)).isEqualTo("SUSPENDED");
     assertThat(visit(issue).getError())
-        .isEqualTo("담당 AI " + name(bot) + " 깨운 뒤 31분 동안 시작 안 함 · 마지막 접속 없음");
+        .startsWith("담당 AI " + name(bot) + " 깨운 뒤 31분 동안 시작 안 함 · 마지막 접속 ");
     assertThat(events(issue, "NODE_UNRESPONSIVE")).hasSize(1);
   }
 
@@ -366,12 +368,15 @@ class WorkflowUnresponsiveLimitTest extends IntegrationTestBase {
   void rewakeKeepsWorkingRowStateButWakesIt() {
     long botA = agent("EXTERNAL");
     long botB = agent("EXTERNAL");
+    // WP-3035: B 는 managed 로 이 이슈 키를 들고 있지 않아(소식 없음 + 한도) 반응 없음으로 본다 — 접속 중인 일반 외부 AI 는 소식이 끊겨도 꺼진
+    // 것이 아니다.
+    notAlive(botB);
     long issue = started(agentYaml2(botA, botB), botA, botB);
     Instant entered = enteredAt(issue);
     Instant resetsAt = entered.plus(Duration.ofHours(3));
     bindLimited(botA, "한도계정FA", resetsAt);
     bindLimited(botB, "한도계정FB", resetsAt);
-    // B 는 일하다 소식이 끊김(진입 시각에 마지막 보고, 접속 기록 없음 → 꺼짐) — 소식 없음 + 한도.
+    // B 는 일하다 소식이 끊김(진입 시각에 마지막 보고, 이 이슈 키를 들고 있지 않음) — 소식 없음 + 한도.
     setRow(issue, botB, "WORKING", entered);
 
     runDue(entered.plus(Duration.ofMinutes(61)));
@@ -393,6 +398,7 @@ class WorkflowUnresponsiveLimitTest extends IntegrationTestBase {
   @DisplayName("담당 둘 중 하나는 반응 없음, 하나는 한도면 멈추지 않고 한도 AI 만 대기로 남긴다")
   void oneUnresponsiveOneLimitedWaitsInsteadOfSuspending() {
     long botA = agent("EXTERNAL");
+    notAlive(botA); // WP-3035: A 는 접속 중이어도 살아 있지 않아 시작 안 함(반응 없음)으로 본다.
     long botB = agent("EXTERNAL");
     long issue = started(agentYaml2(botA, botB), botA, botB);
     Instant entered = enteredAt(issue);
@@ -413,6 +419,7 @@ class WorkflowUnresponsiveLimitTest extends IntegrationTestBase {
   @DisplayName("계정 조회가 5분 넘게 오래됐으면 멈추기 전에 한 번 다시 조회하고 그 회차는 미룬다")
   void staleCheckDefersSuspensionOnce() {
     long bot = agent("EXTERNAL");
+    notAlive(bot); // WP-3035: 접속 중이어도 살아 있지 않은 AI 라야 시작 안 함(PICKUP)으로 멈춘다.
     long issue = started(agentYaml(bot));
     Instant entered = enteredAt(issue);
     long account = bindOk(bot, "보통계정H", entered.plus(Duration.ofHours(2)));
@@ -437,6 +444,7 @@ class WorkflowUnresponsiveLimitTest extends IntegrationTestBase {
   @DisplayName("오래된 조회를 다시 요청했지만 선점하지 못했으면 그 회차에 멈춘다")
   void staleCheckNotClaimedSuspendsNow() {
     long bot = agent("EXTERNAL");
+    notAlive(bot); // WP-3035: 접속 중이어도 살아 있지 않은 AI 라야 시작 안 함(PICKUP)으로 멈춘다.
     long issue = started(agentYaml(bot));
     Instant entered = enteredAt(issue);
     long account = bindOk(bot, "보통계정I", entered.plus(Duration.ofHours(2)));
@@ -550,6 +558,7 @@ class WorkflowUnresponsiveLimitTest extends IntegrationTestBase {
   @DisplayName("계정의 마지막 조회 시각이 없으면 오래된 것으로 보고 다시 조회를 요청한다")
   void nullCheckedAtCountsAsStale() {
     long bot = agent("EXTERNAL");
+    notAlive(bot); // WP-3035: 접속 중이어도 살아 있지 않은 AI 라야 멈추기 직전 재조회에 닿는다.
     long issue = started(agentYaml(bot));
     Instant entered = enteredAt(issue);
     long account =
@@ -568,6 +577,7 @@ class WorkflowUnresponsiveLimitTest extends IntegrationTestBase {
   @DisplayName("계정에 묶이지 않은 AI 는 지금처럼 멈추고 재조회하지 않는다")
   void unboundAgentKeepsCurrentBehavior() {
     long bot = agent("EXTERNAL");
+    notAlive(bot); // WP-3035: 접속 중이어도 살아 있지 않은 AI 라야 시작 안 함(PICKUP)으로 멈춘다.
     long issue = started(agentYaml(bot));
     Instant entered = enteredAt(issue);
 
@@ -761,12 +771,41 @@ class WorkflowUnresponsiveLimitTest extends IntegrationTestBase {
     return id;
   }
 
-  /** 프로젝트 구성원 AI — runtime 은 INTERNAL|EXTERNAL. */
+  /**
+   * 프로젝트 구성원 AI — runtime 은 INTERNAL|EXTERNAL. WP-3035: 외부 AI 는 접속 중(15분 창 안)으로 둔다 — 접속하지 않은 외부 AI
+   * 는 시작 전에 PICKUP 이 아니라 오프라인(2시간) 규칙을 받고, 오프라인은 한도 대기로 바뀌지 않아 이 시험의 한도 대기 흐름을 탈 수 없다. 접속 중인 AI 는
+   * 예전처럼 PICKUP 기준을 넘기고 한도에 닿으면 한도 대기가 된다.
+   */
   private long agent(String runtime) {
     long id = withMembership(TestFixtures.createAgentNoToken(dsl));
     dsl.update(USER).set(USER.AGENT_RUNTIME, runtime).where(USER.ID.eq(id)).execute();
     projectMemberRepository.insert(projectId, id, "MEMBER");
+    if ("EXTERNAL".equals(runtime)) agentConnectionRepository.touch(List.of(id));
     return id;
+  }
+
+  /**
+   * 접속 중이지만 살아 있지 않은 AI 로 만든다(WP-3035) — 실행 중(RUN·RUNNING)인 managed AI 를 runner 가 접속
+   * 문제(RESTARTING)로 판정한 상태라 한도가 아니면 PICKUP 으로 멈춘다. 한도 아닌 AI 가 시작 안 함으로 멈추는 흐름을 시험할 때 쓴다(접속 중인 일반 외부
+   * AI 는 살아 있어 멈추지 않고, 접속이 끊긴 외부 AI 는 오프라인(2시간) 규칙을 받는다). 판정 시각은 방문에 들어가기 전이라 시작 안 함 기준은 방문에 들어간
+   * 시각부터 센다.
+   */
+  private void notAlive(long bot) {
+    dsl.insertInto(AGENT_RUNTIME_SETTING)
+        .set(AGENT_RUNTIME_SETTING.AGENT_USER_ID, bot)
+        .set(AGENT_RUNTIME_SETTING.TEMPLATE_NAME, "claude-code")
+        .set(AGENT_RUNTIME_SETTING.TEMPLATE_VERSION, "1")
+        .set(AGENT_RUNTIME_SETTING.DESIRED, "RUN")
+        .set(AGENT_RUNTIME_SETTING.PHASE, "RUNNING")
+        .execute();
+    dsl.update(AGENT_RUNTIME_SETTING)
+        .set(AGENT_RUNTIME_SETTING.OBSERVED_GENERATION, AGENT_RUNTIME_SETTING.GENERATION)
+        .set(AGENT_RUNTIME_SETTING.OBSERVED_CONNECTION, "RESTARTING")
+        .set(
+            AGENT_RUNTIME_SETTING.OBSERVED_CONNECTION_SINCE,
+            Instant.now().minus(Duration.ofMinutes(5)).atOffset(ZoneOffset.UTC))
+        .where(AGENT_RUNTIME_SETTING.AGENT_USER_ID.eq(bot))
+        .execute();
   }
 
   private String username(long userId) {

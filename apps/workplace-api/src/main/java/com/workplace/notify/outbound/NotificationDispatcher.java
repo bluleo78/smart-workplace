@@ -418,7 +418,7 @@ public class NotificationDispatcher {
    */
   @EventListener
   public void onWorkflowNodeUnresponsive(WorkflowNodeUnresponsive e) {
-    service.createWorkflowUnresponsiveAndFanOut(e.issueId());
+    service.createWorkflowUnresponsiveAndFanOut(e.issueId(), e.cause());
   }
 
   /**

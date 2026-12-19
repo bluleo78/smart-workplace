@@ -106,8 +106,11 @@ public record IssueWorkflowView(
    *
    * @param rule UNRESPONSIVE(반응 없음 감시)·BLOCKED(담당 AI 차단 보고)·FAILED(담당 AI 실패 보고)·VISIT_LIMIT(연쇄 한도)
    * @param message 방문의 error 글(없으면 null)
+   * @param cause 반응 없음 멈춤의 세부 까닭(WP-3035) — 멈춤 이벤트 payload 의 rule(OFFLINE·SILENCE·PICKUP 등). 반응 없음이
+   *     아니거나 기록이 없으면 null. rule 은 MCP·플러그인 계약이라 늘 UNRESPONSIVE 로 두고, 화면이 「담당 AI 오프라인」을 가르는 데만 cause
+   *     를 쓴다.
    */
-  public record SuspendReason(String rule, String message) {}
+  public record SuspendReason(String rule, String message, String cause) {}
 
   /**
    * 넘겨받은 의견 — 지금 노드로 넘긴 이동의 의견 댓글. 질문(ask) 왕복 방문은 건너뛴 마지막 일반 이동 기준이다(WP-2266).

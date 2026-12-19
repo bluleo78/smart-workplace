@@ -6,16 +6,31 @@
 export interface SuspendReason {
   rule: 'UNRESPONSIVE' | 'BLOCKED' | 'FAILED' | 'VISIT_LIMIT'
   message: string | null
+  /** 반응 없음 멈춤의 세부 까닭(WP-3035) — OFFLINE(오프라인 2시간)·PICKUP·SILENCE 등. 옛 서버 응답·반응 없음이 아닌 멈춤은 없음/null. */
+  cause?: string | null
 }
 
 /** 담당 AI 반응 없음으로 멈췄을 때 까닭 앞에 붙이는 말머리(까닭 줄·이동 기록 줄 공통). */
 export const UNRESPONSIVE_LABEL = '담당 AI 반응 없음'
 
+/** 담당 AI 가 오프라인이라 멈췄을 때의 말머리(WP-3035) — cause 가 OFFLINE 인 반응 없음 멈춤. */
+export const OFFLINE_LABEL = '담당 AI 오프라인'
+
+/** 반응 없음 멈춤의 cause(또는 이벤트 payload rule)가 OFFLINE 인지 — 이 판정을 화면 곳곳이 같이 쓴다. */
+export function isOfflineCause(cause: string | null | undefined): boolean {
+  return cause === 'OFFLINE'
+}
+
+/** 반응 없음 멈춤의 말머리 — OFFLINE 이면 「담당 AI 오프라인」, 그 밖(PICKUP·SILENCE·없음)은 「담당 AI 반응 없음」. */
+export function unresponsiveLabel(cause: string | null | undefined): string {
+  return isOfflineCause(cause) ? OFFLINE_LABEL : UNRESPONSIVE_LABEL
+}
+
 /**
- * 멈춘 까닭 줄 문구(WP-2246) — UNRESPONSIVE 면 「담당 AI 반응 없음 — {message}」, 그 밖은 message 그대로.
+ * 멈춘 까닭 줄 문구(WP-2246) — UNRESPONSIVE 면 「담당 AI 반응 없음 — {message}」(cause 가 OFFLINE 이면 「담당 AI 오프라인 — {message}」, WP-3035), 그 밖은 message 그대로.
  * message 가 비면 줄을 그리지 않도록 null 을 돌려준다.
  */
 export function suspendReasonText(reason: SuspendReason | null | undefined): string | null {
   if (!reason?.message) return null
-  return reason.rule === 'UNRESPONSIVE' ? `${UNRESPONSIVE_LABEL} — ${reason.message}` : reason.message
+  return reason.rule === 'UNRESPONSIVE' ? `${unresponsiveLabel(reason.cause)} — ${reason.message}` : reason.message
 }

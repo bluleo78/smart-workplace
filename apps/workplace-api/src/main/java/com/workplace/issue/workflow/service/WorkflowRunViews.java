@@ -316,12 +316,33 @@ class WorkflowRunViews {
       return null;
     }
     // 세 멈춤 이벤트 중 가장 최근 것 하나를 한 번에 읽는다 — 없으면 연쇄 한도다.
+    var latest =
+        runRepository.findLatestVisitEvent(
+            s.runId(), WorkflowRunWriter.SUSPEND_EVENTS, current.id());
     String rule =
-        runRepository
-            .findLatestVisitEvent(s.runId(), WorkflowRunWriter.SUSPEND_EVENTS, current.id())
+        latest
             .map(e -> WorkflowRunRepository.SUSPEND_RULES.get(e.type()))
             .orElse(WorkflowRunRepository.VISIT_LIMIT_RULE);
-    return new SuspendReason(rule, current.error());
+    // WP-3035: 반응 없음 이벤트의 payload rule(OFFLINE 등)을 cause 로 싣는다 — 화면이 「담당 AI 오프라인」을 가른다.
+    String cause =
+        latest
+            .filter(e -> WorkflowRunWriter.NODE_UNRESPONSIVE.equals(e.type()))
+            .map(e -> causeOf(e.payloadJson()))
+            .orElse(null);
+    return new SuspendReason(rule, current.error(), cause);
+  }
+
+  /**
+   * 반응 없음 이벤트 payload 의 rule(OFFLINE·SILENCE·PICKUP 등) — 읽지 못하거나 없으면 null(구 이벤트는 cause 없이 기존 문구).
+   */
+  private String causeOf(String payloadJson) {
+    if (payloadJson == null) return null;
+    try {
+      var rule = objectMapper.readTree(payloadJson).path("rule");
+      return rule.isTextual() ? rule.asText() : null;
+    } catch (Exception ex) {
+      return null;
+    }
   }
 
   /**

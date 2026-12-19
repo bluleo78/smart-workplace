@@ -37,8 +37,14 @@ public final class UnresponsiveRules {
    */
   public static final String LIMIT_WAIT = "LIMIT_WAIT";
 
+  /**
+   * 외부 AI 가 15분 안에 접속하지 않은 채 오프라인 기준 시간(기본 2시간)을 넘김(WP-3035). 시작 전·시작 뒤 모두 해당하며, 시작 전이면 PICKUP 을 내지
+   * 않고(오프라인 AI 를 깨워도 소용없으므로) 이 판정으로 대신한다. 한도 대기로 바뀌지 않는다.
+   */
+  public static final String OFFLINE = "OFFLINE";
+
   /** 까닭 문구의 시각은 서울 시각으로 적는다(사용자 화면 기준). */
-  private static final ZoneId SEOUL = ZoneId.of("Asia/Seoul");
+  public static final ZoneId SEOUL = ZoneId.of("Asia/Seoul");
 
   private static final DateTimeFormatter HH_MM = DateTimeFormatter.ofPattern("HH:mm");
 
@@ -104,7 +110,7 @@ public final class UnresponsiveRules {
   /**
    * 한 AI 의 판정 결과.
    *
-   * @param rule PICKUP·SILENCE·LIMIT_WAIT(반응 있음이면 null) — PICKUP_BUSY 는 WP-2596 이후 나오지 않는다
+   * @param rule PICKUP·SILENCE·LIMIT_WAIT·OFFLINE(반응 있음이면 null) — PICKUP_BUSY 는 WP-2596 이후 나오지 않는다
    * @param threshold 적용한 기준 시간(반응 있음이면 null)
    * @param busyKeys PICKUP_BUSY 문구용 다른 일 이슈 키 — WP-2596 이후 PICKUP_BUSY 가 나오지 않아 판정은 늘 빈 목록
    */
@@ -146,12 +152,96 @@ public final class UnresponsiveRules {
    * 않는다)이 새 방문을 들어오자마자 멈추지 않게 한다. 「지났다」는 기준 시각 이상이다(기다림 타이머와 같은 경계).
    */
   public static Verdict judge(AgentFacts f, Unresponsive u, Instant enteredAt, Instant now) {
+    // 오프라인 규칙 없음(offlineAfter null) — 기존 판정 그대로(WP-3035 이전 호출부·테스트 호환).
+    return judge(f, u, enteredAt, enteredAt, null, false, now);
+  }
+
+  /**
+   * 오프라인 규칙을 더한 판정(WP-3035) — {@code offlineAfter} 가 null 이면 {@link #judge(AgentFacts,
+   * Unresponsive, Instant, Instant)} 와 같다.
+   *
+   * <ol>
+   *   <li>시작 전: 외부 AI 가 오프라인이고 <b>옮길 수 있는 방문</b>({@code movable})이면 PICKUP 을 내지 않는다 — 오프라인 시간이
+   *       {@code offlineAfter} 이상이면 OFFLINE, 아니면 반응 있음(그 시간 안에 감시가 온라인 후보로 옮길 기회를 준다). 접속 중이거나 내부
+   *       AI 거나 옮길 수 없는 방문(돌아온 방문·여럿이 맡은 노드)이면 기존 PICKUP 규칙 그대로 — 옮길 수 없는 노드까지 2시간을 기다리게 하면 사람이 알게
+   *       되는 때만 늦어진다
+   *   <li>시작함: 기존 판정(WORKING 의 SILENCE)이 반응 없음이면 그대로, 아니면 오프라인 시간이 넘었을 때 OFFLINE — 최근 보고·하트비트가 있으면
+   *       그때부터 센다({@link #offlineBase})
+   *   <li>OFFLINE 은 한도 대기(LIMIT_WAIT)로 바꾸지 않는다 — 한도 계정이어도 AI 가 접속하지 않은 것이 까닭이라 사람이 봐야 한다
+   * </ol>
+   *
+   * @param visitBase 오프라인을 세는 방문 기준 시각(재분배의 waitBase — 방문 들어간 시각·마지막 담당 바꾼 시각 중 늦은 것)
+   * @param offlineAfter 오프라인 기준 시간(null 이면 오프라인 규칙 없음)
+   * @param movable 이 방문을 {@code moveOffline} 이 옮길 수 있는지(첫 방문·담당 AI 한 명). 시작 전 PICKUP 을 미루는 것은 옮길 수
+   *     있는 방문뿐이다. 시작한 행의 OFFLINE(2시간)은 이 값과 무관하다
+   */
+  public static Verdict judge(
+      AgentFacts f,
+      Unresponsive u,
+      Instant enteredAt,
+      Instant visitBase,
+      Duration offlineAfter,
+      boolean movable,
+      Instant now) {
+    boolean offlineExternal = offlineCandidate(f, offlineAfter);
+    if (offlineExternal && !f.started() && movable) {
+      // 시작 전 오프라인 AI — 깨워도 소용없으니 PICKUP 대신 오프라인 시간만 본다. 옮길 수 없는 방문(돌아온 방문·여럿이 맡은 노드)은 기다려 봐야 옮겨지지
+      // 않으므로 이 분기를 타지 않고 기존 PICKUP(31분)으로 사람에게 알린다(WP-3035).
+      return offlineFor(f, visitBase, offlineAfter, now)
+          ? offlineVerdict(offlineAfter)
+          : Verdict.ofAlive();
+    }
     Verdict v = judgeBase(f, u, enteredAt, now);
     // 반응 없음인데 계정이 사용 한도에 닿았으면 멈춤이 아니라 한도 대기다(WP-2401) — 한도가 아닌 상태·묶이지 않은 AI 는 그대로.
     if (v.unresponsive() && f.limit() != null && f.limit().limitReached()) {
       return new Verdict(false, LIMIT_WAIT, v.threshold(), v.busyKeys());
     }
+    if (!v.unresponsive() && offlineFor(f, visitBase, offlineAfter, now)) {
+      return offlineVerdict(offlineAfter);
+    }
     return v;
+  }
+
+  /** OFFLINE 판정 — 기준 시간은 오프라인 기준 시간이다. */
+  private static Verdict offlineVerdict(Duration offlineAfter) {
+    return new Verdict(true, OFFLINE, offlineAfter, List.of());
+  }
+
+  /**
+   * 오프라인을 세는 기준 시각(WP-3035) — 마지막 접속·방문 기준 시각 중 늦은 것. 접속한 적이 없으면(null) 방문 기준 시각. 접속 기록이 방문보다 오래된 AI
+   * 가 새 방문(다시 시도·담당 바꾸기)에서 곧바로 오프라인으로 몰리지 않게, 방문 때부터 새로 센다.
+   *
+   * <p>시작한 행({@link AgentFacts#started})은 마지막 소식(행 갱신·하트비트 시각)도 함께 센다 — 이벤트 연결 없이 MCP 로만 일하는
+   * 비managed 외부 AI 는 접속 기록(agent_connection)이 쌓이지 않지만 보고·하트비트는 몇 분마다 남기므로, 접속만 보면 일하는 중에 2시간에 멈추게
+   * 된다. 최근 보고·하트비트는 활동이다. 시작 전(행 없음·SUBMITTED)은 세지 않는다 — SUBMITTED 행은 AI 가 아니라 시스템이 만들고 갱신하는 행이라 AI
+   * 의 활동을 뜻하지 않는다. 그래서 {@code moveOffline}(시작 전 노드만 다룸)이 쓰는 판정은 달라지지 않는다.
+   */
+  public static Instant offlineBase(AgentFacts f, Instant visitBase) {
+    // 시작한 행은 마지막 소식(행 갱신·하트비트)을 함께 센다 — SILENCE 의 lastNews 와 같은 계산이라 그대로 쓴다.
+    Instant base = f.started() ? lastNews(f, visitBase) : visitBase;
+    Instant seen = f.lastSeenAt();
+    return seen != null && seen.isAfter(base) ? seen : base;
+  }
+
+  /**
+   * 외부 AI 가 오프라인 기준 시간 넘게 접속하지 않았는지(WP-3035) — 외부이고 접속 중이 아니며 {@link #offlineBase} + offlineAfter 가
+   * 지금 이전(이상)이다. {@code offlineAfter} 가 null 이면 false, 내부 AI 는 늘 false.
+   */
+  public static boolean offlineFor(
+      AgentFacts f, Instant visitBase, Duration offlineAfter, Instant now) {
+    if (!offlineCandidate(f, offlineAfter)) return false;
+    return !offlineBase(f, visitBase).plus(offlineAfter).isAfter(now);
+  }
+
+  /**
+   * 오프라인을 따질 AI 인지(WP-3035) — 오프라인 규칙이 켜져 있고(offlineAfter 있음) 외부 AI 이며 15분 안에 접속하지 않았고 <b>살아 있지도
+   * 않다</b>. 「살아 있지 않다」를 함께 보는 까닭: Works 가 띄우는(managed) AI 는 이벤트 연결이 없어도 MCP 하트비트로 일할 수 있고, 하트비트는 접속
+   * 기록 (agent_connection)과 따로 쌓인다. 접속만 보면 일하는 AI 를 오프라인으로 몰아 옮기거나 멈추게 되므로, 살아 있음(WP-3034 —
+   * running·runner 판정 없음· 마지막 활동 45분 안)이 이기게 한다. 비managed 외부 AI 는 alive == online 이라 달라지는 것이 없고, 내부
+   * AI 는 외부가 아니라 늘 제외된다.
+   */
+  public static boolean offlineCandidate(AgentFacts f, Duration offlineAfter) {
+    return offlineAfter != null && f.external() && !f.online() && !f.alive();
   }
 
   /** 계정 한도를 보기 전의 기본 판정(WP-2249 규칙 그대로). */
@@ -205,11 +295,18 @@ public final class UnresponsiveRules {
    *   <li>PICKUP_BUSY 「담당 AI {이름} 다른 일({키들}) 중이라 {경과} 시작 안 함」(경과는 「{m}분째」·「{h}시간째」·「{h}시간
    *       {m}분째」)(키가 없으면 괄호 없이 「다른 일 중이라」) — WP-2596 이후 판정이 내지 않아 그 전 판정과 같은 문구를 만들 때만 쓴다
    *   <li>SILENCE 「담당 AI {이름} {경과} 소식 없음 · 마지막 접속 {HH:mm}」
+   *   <li>OFFLINE 「담당 AI {이름} {경과} 오프라인 · 마지막 접속 {HH:mm}」(WP-3035, 경과는 오프라인 기준 시각부터)
    * </ul>
    *
    * 접속 기록이 없으면 「마지막 접속 없음」, 시각은 서울 시각이다.
    */
   public static String message(AgentFacts f, Verdict v, Instant enteredAt, Instant now) {
+    return message(f, v, enteredAt, enteredAt, now);
+  }
+
+  /** 방문 기준 시각을 아는 까닭 문구(WP-3035) — OFFLINE 의 경과를 {@link #offlineBase} 부터 센다. 그 밖의 규칙은 위와 같다. */
+  public static String message(
+      AgentFacts f, Verdict v, Instant enteredAt, Instant visitBase, Instant now) {
     String who = "담당 AI " + f.name() + " ";
     return switch (v.rule()) {
       case PICKUP ->
@@ -228,6 +325,11 @@ public final class UnresponsiveRules {
         Duration quiet = Duration.between(lastNews(f, enteredAt), now);
         yield who + elapsedText(quiet) + " 소식 없음 · " + lastSeen(f);
       }
+      case OFFLINE ->
+          who
+              + elapsedText(Duration.between(offlineBase(f, visitBase), now))
+              + " 오프라인 · "
+              + lastSeen(f);
       default -> throw new IllegalArgumentException("반응 없음 판정이 아닙니다: " + v.rule());
     };
   }
@@ -240,7 +342,17 @@ public final class UnresponsiveRules {
    */
   public static String message(
       List<AgentFacts> facts, List<Verdict> verdicts, Instant enteredAt, Instant now) {
-    String first = message(facts.getFirst(), verdicts.getFirst(), enteredAt, now);
+    return message(facts, verdicts, enteredAt, enteredAt, now);
+  }
+
+  /** 방문 기준 시각을 아는 여럿 담당 문구(WP-3035) — 첫 AI 가 OFFLINE 이면 그 경과를 방문 기준 시각으로 센다. */
+  public static String message(
+      List<AgentFacts> facts,
+      List<Verdict> verdicts,
+      Instant enteredAt,
+      Instant visitBase,
+      Instant now) {
+    String first = message(facts.getFirst(), verdicts.getFirst(), enteredAt, visitBase, now);
     return facts.size() > 1 ? first + " 외 " + (facts.size() - 1) + "명" : first;
   }
 

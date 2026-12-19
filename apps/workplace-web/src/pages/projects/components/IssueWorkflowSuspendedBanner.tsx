@@ -58,7 +58,7 @@ export function IssueWorkflowSuspendedBanner({ issueId, projectKey, canEdit, isM
         {isSuspended ? (
           <div className="min-w-0 space-y-1">
             <div className="font-medium text-destructive-text" data-testid="issue-workflow-suspended-title">
-              {actionRequiredTitle(cur?.name ?? cur?.key ?? '워크플로우')}
+              {actionRequiredTitle(cur?.name ?? cur?.key ?? '워크플로우', cur?.suspendReason?.cause)}
               {cur?.enteredAt && <span className="ml-1 text-xs font-normal">{`· 단계 진입 ${formatRelativeTime(cur.enteredAt)}`}</span>}
             </div>
             {reason && <p className="text-xs text-destructive-text" data-testid="issue-workflow-suspended-reason">{reason}</p>}

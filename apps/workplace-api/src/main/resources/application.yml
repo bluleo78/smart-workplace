@@ -102,6 +102,9 @@ workplace:
     rebalance:
       enabled: true
       delay: PT1H
+    # 오프라인 이동·멈춤(WP-3035) — 외부 AI 가 이 시간 넘게 접속하지 않으면(마지막 접속·방문 기준 시각 중 늦은 것부터) 시작 전 노드는 온라인 후보로
+    # 옮기고, 옮길 곳이 없거나 이미 시작한 노드는 「담당 AI 오프라인」으로 멈춘다(ISO-8601).
+    offline-after: PT2H
   # 외부에서 닿는 웹 기준 주소(WP-369) — 드라이브 전송 링크 URL({이 값}/api/v1/public/drive/transfer/{token})을 만든다.
   # 웹 nginx·vite 가 /api 를 api 로 넘기므로 웹 주소 = 공개 API 주소. 기본값 localhost 는 local·test 전용이며
   # prod 프로필은 application-prod.yml 이 기본값을 비우고 PublicBaseUrlCheck 가 비었거나 localhost 면 기동을 막는다.

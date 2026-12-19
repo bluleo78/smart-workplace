@@ -4,6 +4,7 @@ import com.workplace.global.util.AppWebLinks;
 import com.workplace.global.util.KoreanParticles;
 import com.workplace.global.util.Texts;
 import com.workplace.issue.outbound.AgentWorkNoticeEvent;
+import com.workplace.issue.outbound.WorkflowRunEvents.WorkflowNodeUnresponsive;
 import com.workplace.notify.dto.NotificationType;
 import java.util.Map;
 import java.util.Set;
@@ -149,7 +150,7 @@ public class PushContentService {
                           i.projectKey() + "-" + i.number() + " " + i.title(), 120),
                       // 타이머 알림(WP-1987)·반응 없음 멈춤(WP-2249)은 행위자가 없어 「시스템」 접두를 붙이지 않는다.
                       e.type().isActorlessWorkflow()
-                          ? label(e.type())
+                          ? actorlessLabel(e)
                           : actor + afterActor(e, issueLabel(e)),
                       issueUrl(i.projectKey(), i.number(), e.type()),
                       "issue-" + e.issueId(),
@@ -251,6 +252,18 @@ public class PushContentService {
     // 과 같은 규칙.
     boolean labelActor = e.actorId() == null && e.actorLabel() != null;
     return labelActor && text.startsWith("님") ? text.substring(1) : text;
+  }
+
+  /**
+   * 행위자 없는 워크플로우 알림 문구 — 종류 문구 그대로이되, 담당 AI 반응 없음 멈춤(WP-2249)에 까닭 OFFLINE 이 실려 있으면(WP-3035, 알림 행의
+   * agentWorkState) 「오프라인」 문구로 바꾼다. 웹 notifText 의 같은 분기와 같은 문구다.
+   */
+  private static String actorlessLabel(InboxPushRequestedEvent e) {
+    if (e.type() == NotificationType.WORKFLOW_UNRESPONSIVE
+        && WorkflowNodeUnresponsive.CAUSE_OFFLINE.equals(e.agentWorkState())) {
+      return "조치 필요 — 담당 AI 오프라인";
+    }
+    return label(e.type());
   }
 
   private static String issueLabel(InboxPushRequestedEvent e) {

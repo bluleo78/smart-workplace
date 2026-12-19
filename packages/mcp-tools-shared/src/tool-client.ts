@@ -1208,7 +1208,12 @@ export interface IssueWorkflowViewRow {
     nodeRunStatus: string;
     instructions: string | null;
     /** 지금 방문이 BLOCKED·FAILED 일 때 멈춘 까닭(WP-2246) — 아니면 null. 옛 서버엔 없을 수 있다. */
-    suspendReason?: { rule: 'UNRESPONSIVE' | 'BLOCKED' | 'FAILED' | 'VISIT_LIMIT'; message: string | null } | null;
+    suspendReason?: {
+      rule: 'UNRESPONSIVE' | 'BLOCKED' | 'FAILED' | 'VISIT_LIMIT';
+      message: string | null;
+      /** WP-3035: 반응 없음(UNRESPONSIVE)의 세부 까닭 — 'OFFLINE'(담당 AI 가 2시간 넘게 접속하지 않음)이면 채워지고 그 밖에는 없다. 옛 서버엔 없을 수 있다. */
+      cause?: string | null;
+    } | null;
     /** WP-2401: 담당 AI 계정 사용 한도 대기 — 아니면 null. 옛 서버엔 없을 수 있다. */
     limitWait?: { agentNames: string[]; resetsAt: string | null } | null;
     /** WP-2266: 이 노드로 넘겨받은 의견 — 앞 노드가 일반 이동에 남긴 댓글. 없으면 null(옛 서버엔 칸이 없을 수 있다). */

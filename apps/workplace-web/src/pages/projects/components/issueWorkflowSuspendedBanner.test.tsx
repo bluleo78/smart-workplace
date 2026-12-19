@@ -73,6 +73,31 @@ describe('워크플로우 조치 필요 배너', () => {
     expect(screen.queryByTestId('issue-workflow-suspended-guide')).not.toBeInTheDocument()
   })
 
+  // WP-3035 — 오프라인 2시간으로 멈춘 실행: rule 은 UNRESPONSIVE 그대로, cause OFFLINE 이 제목·까닭 머리말을 가른다.
+  test('offlineCause_showsOfflineTitleAndHeadline', async () => {
+    const offline = {
+      ...suspended,
+      currentNode: { ...suspended.currentNode, suspendReason: { rule: 'UNRESPONSIVE', cause: 'OFFLINE', message: '담당 AI 봇 2시간째 오프라인 · 마지막 접속 09:10' } },
+    }
+    renderScreen(banner(), { handlers: handlers(offline) })
+    await screen.findByTestId('issue-workflow-suspended-banner')
+    expect(screen.getByTestId('issue-workflow-suspended-title')).toHaveTextContent('조치 필요 — 담당 AI 오프라인')
+    expect(screen.getByTestId('issue-workflow-suspended-reason')).toHaveTextContent('담당 AI 오프라인 — 담당 AI 봇 2시간째 오프라인 · 마지막 접속 09:10')
+    expect(screen.getByTestId('issue-workflow-suspended-reason')).not.toHaveTextContent('반응 없음')
+  })
+
+  test.each([[undefined], [null], ['PICKUP'], ['SILENCE']])('cause_%s_keepsExistingWording', async (cause) => {
+    const view = {
+      ...suspended,
+      currentNode: { ...suspended.currentNode, suspendReason: { rule: 'UNRESPONSIVE', cause, message: '30분 동안 작업을 시작하지 않았습니다' } },
+    }
+    renderScreen(banner(), { handlers: handlers(view) })
+    await screen.findByTestId('issue-workflow-suspended-banner')
+    expect(screen.getByTestId('issue-workflow-suspended-title')).toHaveTextContent('개발 — 조치 필요')
+    expect(screen.getByTestId('issue-workflow-suspended-title')).not.toHaveTextContent('오프라인')
+    expect(screen.getByTestId('issue-workflow-suspended-reason')).toHaveTextContent('담당 AI 반응 없음 — 30분 동안 작업을 시작하지 않았습니다')
+  })
+
   test('recoverButton_opensRecoverDialog', async () => {
     const { user } = renderScreen(banner(), { handlers: handlers(suspended) })
     await user.click(await screen.findByRole('button', { name: '조치' }))

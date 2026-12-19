@@ -15,7 +15,7 @@ import type { SuspendReason } from './suspendReason'
 import { type MigrationReason, useProjectWorkflows, type WorkflowSummary } from './workflows'
 
 // 멈춘 까닭 타입·문구는 의존성 없는 lib/suspendReason 에 있다 — 기존 import 경로가 그대로 되도록 다시 내보낸다(WP-2362).
-export { type SuspendReason, suspendReasonText, UNRESPONSIVE_LABEL } from './suspendReason'
+export { OFFLINE_LABEL, type SuspendReason, suspendReasonText, UNRESPONSIVE_LABEL, unresponsiveLabel } from './suspendReason'
 
 export type RunStatus = 'RUNNING' | 'WAITING' | 'SUSPENDED' | 'COMPLETED' | 'CANCELED'
 

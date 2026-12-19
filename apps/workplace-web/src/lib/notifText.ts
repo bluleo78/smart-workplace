@@ -1,6 +1,8 @@
 // 인박스 알림 동작 문구 — 행위자 이름 뒤에 붙는 부분(InboxList). 순수 함수라 vitest 로 지킨다(WP-869).
 import type { NotificationResponse } from '@/types/notification';
 
+import { ACTION_REQUIRED_LABEL } from './agentWork';
+import { isOfflineCause, OFFLINE_LABEL } from './suspendReason';
 import { directionParticle } from './utils';
 
 /** 회신 대기 지연 알림의 행 제목(WP-2394) — 서버 푸시 제목과 같은 문구. 알림 행 제목(notifTarget)과 동작 문구가 함께 쓴다. */
@@ -59,6 +61,9 @@ export const ACTION_LABEL: Record<NotificationResponse['type'], string> = {
   WORKFLOW_UNRESPONSIVE: '조치 필요 — 담당 AI 반응 없음',
 };
 
+// WP-3035 오프라인 2시간으로 멈춘 알림 — 서버가 알림 행 agentWorkState 에 OFFLINE 을 싣는다. 서버 푸시(PushContentService)와 같은 문구.
+const WORKFLOW_UNRESPONSIVE_OFFLINE = `${ACTION_REQUIRED_LABEL} — ${OFFLINE_LABEL}`;
+
 // 메일 보내기 실패 중 결과를 모르는 변형(WP-1786, mailSendUnknown) — 보내다 멈춰 나갔는지 모르니 보낸편지함을 보게 한다.
 export const MAIL_SEND_UNKNOWN = '보냈는지 확인하지 못함 — 보낸편지함을 확인해 주세요';
 
@@ -104,6 +109,8 @@ function notificationActionWithNim(n: NotificationResponse): string {
   if (n.type === 'STATUS_CHANGED' && n.statusName) {
     return `님이 상태를 '${n.statusName}'${directionParticle(n.statusName)} 변경했습니다`;
   }
+  // WP-3035: 담당 AI 반응 없음 멈춤은 까닭이 OFFLINE 이면 「오프라인」 문구 — 알림 종류는 그대로라 agentWorkState 로만 가른다.
+  if (n.type === 'WORKFLOW_UNRESPONSIVE' && isOfflineCause(n.agentWorkState)) return WORKFLOW_UNRESPONSIVE_OFFLINE;
   const state = n.agentWorkState;
   const byState = state && STATE_LABEL_ALLOWED[n.type]?.includes(state) ? AGENT_WORK_STATE_LABEL[state] : undefined;
   return byState ?? ACTION_LABEL[n.type];

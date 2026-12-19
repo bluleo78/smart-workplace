@@ -75,6 +75,18 @@ describe('notificationAction — 담당 AI 반응 없음 (WP-2249)', () => {
   it('조치 필요 문구', () => {
     expect(notificationAction(n({ type: 'WORKFLOW_UNRESPONSIVE' }))).toBe('조치 필요 — 담당 AI 반응 없음');
   });
+
+  // WP-3035 — 오프라인 2시간 멈춤: 서버가 알림 행 agentWorkState 에 OFFLINE 을 싣는다. 그 밖의 까닭은 기존 문구.
+  it('까닭이 OFFLINE 이면 「담당 AI 오프라인」 문구', () => {
+    expect(notificationAction(n({ type: 'WORKFLOW_UNRESPONSIVE', agentWorkState: 'OFFLINE' }))).toBe('조치 필요 — 담당 AI 오프라인');
+  });
+  it('OFFLINE 이 아닌 값·없음은 반응 없음 문구 그대로', () => {
+    expect(notificationAction(n({ type: 'WORKFLOW_UNRESPONSIVE', agentWorkState: 'WORKING' }))).toBe('조치 필요 — 담당 AI 반응 없음');
+    expect(notificationAction(n({ type: 'WORKFLOW_UNRESPONSIVE', agentWorkState: null }))).toBe('조치 필요 — 담당 AI 반응 없음');
+  });
+  it('다른 알림 종류의 OFFLINE 은 영향을 주지 않는다', () => {
+    expect(notificationAction(n({ type: 'COMMENTED', agentWorkState: 'OFFLINE' }))).toBe('님이 코멘트를 남겼습니다');
+  });
 });
 
 // WP-1985 — 워크플로우 되돌림 한도: 서버 푸시(PushContentService)와 같은 문구.

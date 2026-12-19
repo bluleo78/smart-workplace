@@ -425,6 +425,26 @@ class PushContentServiceTest extends IntegrationTestBase {
         1L, type, PushCategory.ISSUE, List.of(99L), actor, issueId, null, null, null, null, state);
   }
 
+  /**
+   * 담당 AI 반응 없음 멈춤 푸시(WP-3035) — 알림 칸 agentWorkState 에 까닭 OFFLINE 이 실리면 「오프라인」 문구, 그 밖(까닭 없음·다른 값)은
+   * 기존 「반응 없음」 문구. 행위자 없는 독립 문구라 이름 접두가 붙지 않는다.
+   */
+  @Test
+  void forInbox_workflowUnresponsive_offlineCauseUsesOfflinePhrase() {
+    seedIssue();
+    PushMessage offline =
+        content.forInbox(agentWorkEvent(NotificationType.WORKFLOW_UNRESPONSIVE, "OFFLINE"));
+    PushMessage silence =
+        content.forInbox(agentWorkEvent(NotificationType.WORKFLOW_UNRESPONSIVE, null));
+    PushMessage other =
+        content.forInbox(agentWorkEvent(NotificationType.WORKFLOW_UNRESPONSIVE, "PICKUP"));
+
+    assertThat(offline.body()).isEqualTo("조치 필요 — 담당 AI 오프라인");
+    assertThat(silence.body()).isEqualTo("조치 필요 — 담당 AI 반응 없음");
+    assertThat(other.body()).isEqualTo("조치 필요 — 담당 AI 반응 없음");
+    assertThat(offline.category()).isEqualTo(PushCategory.ISSUE);
+  }
+
   /** 검토 요청(WP-913) — ISSUE 분류, 이슈 상세로(챗 드로워 없이). */
   @Test
   void forInbox_aiReviewRequested_buildsIssueMessage() {

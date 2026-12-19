@@ -7,6 +7,7 @@ import com.workplace.global.service.UserMentionHydrator;
 import com.workplace.global.tenant.TenantContext;
 import com.workplace.global.util.AfterCommit;
 import com.workplace.issue.outbound.AgentWorkNoticeEvent;
+import com.workplace.issue.outbound.WorkflowRunEvents.WorkflowNodeUnresponsive;
 import com.workplace.notify.dto.NotificationCursor;
 import com.workplace.notify.dto.NotificationResponse;
 import com.workplace.notify.dto.NotificationSettingItem;
@@ -306,16 +307,21 @@ public class NotificationService {
    * #workflowManagerIds}), 중복 제거. 행위자 없음·열람 권한·설정(ISSUE_AI_FAILED 줄)·푸시(ISSUE)는 기존 create 경로 그대로.
    *
    * <p>감시의 방문 트랜잭션 안에서 동기로 불리므로(멈춤과 알림을 함께 커밋·롤백) SSE 는 그 커밋 뒤에 보낸다 — 타이머 알림과 같다.
+   *
+   * <p>멈춘 까닭(WP-3035) — 까닭이 오프라인({@link WorkflowNodeUnresponsive#CAUSE_OFFLINE})이면 알림 행의
+   * agent_work_state 칸(AI 작업 상태 알림의 「원인 상태」 칸, 알림 응답의 {@code agentWorkState})에 그 값을 실어 웹·푸시가 「담당 AI
+   * 오프라인」 문구를 고르게 한다. 그 밖의 까닭(PICKUP·SILENCE)·까닭 모름은 칸을 비워 둔다 — 기존 알림과 같은 모양이라 기존 「반응 없음」 문구 그대로다.
    */
   @Transactional
-  public void createWorkflowUnresponsiveAndFanOut(long issueId) {
+  public void createWorkflowUnresponsiveAndFanOut(long issueId, String cause) {
     Set<Long> recipients = new LinkedHashSet<>(repo.findHumanAssigneeIds(issueId));
     recipients.addAll(repo.findActiveHumanOwnerIds(issueId));
-    create(
-        IssueNotice.of(NotificationType.WORKFLOW_UNRESPONSIVE, null, issueId, null),
-        List.copyOf(recipients),
-        false,
-        true);
+    IssueNotice notice =
+        IssueNotice.of(NotificationType.WORKFLOW_UNRESPONSIVE, null, issueId, null);
+    if (WorkflowNodeUnresponsive.CAUSE_OFFLINE.equals(cause)) {
+      notice = notice.withAgentWorkState(cause);
+    }
+    create(notice, List.copyOf(recipients), false, true);
   }
 
   /**

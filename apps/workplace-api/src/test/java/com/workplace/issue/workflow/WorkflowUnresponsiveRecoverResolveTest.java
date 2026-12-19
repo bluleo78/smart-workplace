@@ -193,7 +193,7 @@ class WorkflowUnresponsiveRecoverResolveTest extends IntegrationTestBase {
     long issue = started(agentYaml(bot));
     report(issue, bot, state, "멈춤", 200);
     // 정리가 실제로 돌게 반응 없음 알림도 심는다 — 없으면 정리 요청이 나지 않아 다른 종류를 건드려도 이 테스트가 실패하지 못한다(WP-2405 리뷰 후속).
-    notificationService.createWorkflowUnresponsiveAndFanOut(issue);
+    notificationService.createWorkflowUnresponsiveAndFanOut(issue, null);
     notificationService.createWorkflowVisitLimitAndFanOut(issue, lead);
     assertThat(unreadUnresponsive(issue)).isPositive();
     int otherBefore = unreadOfType(issue, "WORKFLOW_VISIT_LIMIT");
@@ -333,9 +333,12 @@ class WorkflowUnresponsiveRecoverResolveTest extends IntegrationTestBase {
     return published.getFirst();
   }
 
-  /** 감시가 반응 없음으로 멈추게 한다. */
+  /**
+   * 감시가 반응 없음으로 멈추게 한다. WP-3035: 접속하지 않은 외부 AI 는 첫 방문에서 31분 PICKUP 이 아니라 오프라인 기준(2시간)에 멈추므로 2시간 뒤에
+   * 돌린다(멈춘 까닭 OFFLINE).
+   */
   private void suspendUnresponsive(long issue) {
-    runDue(enteredAt(issue, "work").plus(Duration.ofMinutes(31)));
+    runDue(enteredAt(issue, "work").plus(Duration.ofHours(2)));
     assertThat(runStatus(issue)).isEqualTo("SUSPENDED");
   }
 
