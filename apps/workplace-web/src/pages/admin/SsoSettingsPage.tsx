@@ -19,8 +19,10 @@ export default function SsoSettingsPage() {
   const { data } = useSsoSettings()
   // WP-3045: 켤 수 없는 이유 글을 스위치 설명(aria-describedby)으로 잇는 id — 스크린리더가 스위치에 초점이 갈 때 이유를 함께 읽게 한다.
   const hintId = useId()
-  // 운영자 설정이 없어(available=false) 이유 글을 보이고 스위치 설명으로 잇는 때 — 두 곳이 같은 조건을 쓴다.
+  // 운영자 설정이 없어(available=false) 이유 글을 보이는 때.
   const needsOperator = !!data && !data.available
+  // 켤 수 없어 잠근 때 — 운영자 설정이 없고 꺼져 있다. 설정이 사라졌어도 켜져 있으면 끌 수 있어 잠그지 않는다.
+  const locked = needsOperator && !data?.enabled
   const setEnabled = useSetSsoEnabled()
   // 끄기 확인 다이얼로그 — SSO 전용 구성원이 있을 때만.
   const [confirmOff, setConfirmOff] = useState(false)
@@ -70,13 +72,13 @@ export default function SsoSettingsPage() {
             // 운영자 env 가 사라져(available=false) 켤 수는 없어도, 이미 켜져 있으면 끌 수는 있어야 한다.
             <BusySwitch
               aria-labelledby="sso-toggle-label"
-              // 이유 글이 있을 때만 잇는다(없는 id 를 가리키지 않게).
-              aria-describedby={needsOperator ? hintId : undefined}
+              // 잠긴 때만 이유 글을 설명으로 잇는다.
+              aria-describedby={locked ? hintId : undefined}
               checked={data?.enabled ?? false}
               // 불러오기 전은 정말 쓸 수 없는 때라 disabled 를 그대로 쓴다(BusySwitch 약속).
               disabled={!data}
               // disabled 면 Tab 초점을 못 받아 설명이 읽히지 않는다 — locked 로 aria-disabled 만 알리고 초점은 남긴다(WP-3045).
-              locked={needsOperator && !data?.enabled}
+              locked={locked}
               busy={setEnabled.isPending}
               onCheckedChange={onToggle}
             />
