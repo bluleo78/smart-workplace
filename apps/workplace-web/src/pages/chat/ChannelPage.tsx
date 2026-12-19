@@ -49,6 +49,7 @@ import { channelHashName } from '@/lib/channelHashName'
 import { channelEmptyAction } from '@/lib/chatEmptyAction'
 import { chatEntryAnchor } from '@/lib/chatEntryAnchor'
 import { channelMentionCandidates } from '@/lib/mentionCandidates'
+import { failedWithoutData } from '@/lib/queryFailure'
 import { firstUnreadMessageId, unreadFromOthersCount } from '@/lib/unreadBoundary'
 import { cn } from '@/lib/utils'
 import type { ChannelResponse, MessageResponse, UserKind } from '@/types/messaging'
@@ -102,6 +103,9 @@ export default function ChannelPage() {
   useDocumentTitle([detail.data && channelHashName(detail.data.name, ' '), '대화'])
   const messagesQuery = useChannelMessages(channelId)
   const { data } = messagesQuery
+  // 메시지 목록이 데이터 없이 실패했는지(WP-3052) — 빈 영역으로 두면 「대화가 사라졌다」로 오인한다. isError 가 아니라 failedWithoutData 로
+  // 판정해 다시 시도로 부르는 중(pending)에도 안내를 유지한다(WP-881).
+  const messagesFailed = failedWithoutData(messagesQuery)
   // useMemo — 같은 조회 결과면 같은 배열(WP-2543): 목록 훅이 이 화면이 다시 그려질 때마다 새로 돌지 않게.
   const messages = useMemo(() => data?.pages.flatMap((p) => p.items) ?? [], [data])
   // 메시지 링크(?message) — 그 메시지까지 거슬러 올라가 강조한다(WP-1236). 스레드 답글이 아니면 진입 앵커도 그 메시지다.
@@ -295,7 +299,9 @@ export default function ChannelPage() {
               unreadDividerBeforeId={unreadDividerBeforeId}
               renderCatchup={renderCatchup}
               emptyState={
-                data ? (
+                messagesFailed ? (
+                  <LoadErrorState title="메시지를 불러오지 못했습니다" queries={[messagesQuery]} testId="channel-messages-load-error" />
+                ) : data ? (
                   <ChatEmptyState
                     icon={<Hash className={emptyStateIconClass} />}
                     title={channelHashName(channel.name)}

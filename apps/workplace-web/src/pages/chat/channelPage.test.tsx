@@ -14,6 +14,7 @@ import { DriveUploadProvider } from '@/components/drive/upload/DriveUploadProvid
 import { messagingKeys } from '@/hooks/queries/messagingKeys'
 import { DrivePage } from '@/pages/drive/DrivePage'
 import { API, renderChat } from '@/test/kits/chat/testkit-b5'
+import { clickRetryAndExpectErrorKept, gate } from '@/test/loadErrorRetry'
 import { renderScreen } from '@/test/renderScreen'
 import type { ChannelResponse, MessageProposal, MessageResponse } from '@/types/messaging'
 
@@ -1005,6 +1006,95 @@ describe('빈 상태', () => {
     expect(within(empty).queryByRole('button')).not.toBeInTheDocument()
     // 행동이 없으면 action 슬롯의 감싸개(mt-2)도 그리지 않는다 — 설명 아래 빈 여백이 생기지 않게(WP-1859).
     expect(empty.querySelector('.mt-2')).toBeNull()
+  })
+})
+
+describe('메시지 목록 조회 실패(WP-3052)', () => {
+  const CHANNEL_ID = 810
+  const channel = () => createChannel({ id: CHANNEL_ID, name: '실패방', memberCount: 1, role: 'OWNER' })
+  const messagesPath = `${API}/messaging/channels/${CHANNEL_ID}/messages`
+
+  // 메시지 목록이 데이터 없이 실패하면 빈 영역이 아니라 실패 안내 + 다시 시도다(「이 채널의 시작」으로 오인하지 않게).
+  test.each([
+    ['500', () => HttpResponse.json({}, { status: 500 })],
+    ['연결 끊김', () => HttpResponse.error()],
+  ])('메시지 목록이 %s 이면 실패 안내와 다시 시도를 보인다', async (_name, reply) => {
+    openChannel(channel(), { handlers: [http.get(messagesPath, reply)] })
+    const error = await screen.findByTestId('channel-messages-load-error')
+    expect(error).toHaveTextContent('메시지를 불러오지 못했습니다')
+    expect(screen.getByTestId('channel-messages-load-error-retry')).toBeInTheDocument()
+    expect(screen.queryByText(/채널의 시작입니다/)).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: '멤버 초대' })).not.toBeInTheDocument()
+  })
+
+  test('다시 시도가 성공하면 시작 안내가 보인다', async () => {
+    let calls = 0
+    const second = gate()
+    const handler = http.get(messagesPath, async () => {
+      calls += 1
+      if (calls === 1) return HttpResponse.json({}, { status: 500 })
+      await second.promise
+      return HttpResponse.json({ items: [], nextCursor: null, hasMore: false })
+    })
+    const { user } = openChannel(channel(), { handlers: [handler] })
+    try {
+      // 다시 부르는 중(pending)에도 안내·초점이 남는다
+      await clickRetryAndExpectErrorKept(user, 'channel-messages-load-error', () => calls)
+    } finally {
+      second.release()
+    }
+    expect(await screen.findByText(/채널의 시작입니다/)).toBeInTheDocument()
+    expect(screen.queryByTestId('channel-messages-load-error')).not.toBeInTheDocument()
+  })
+
+  test('다시 시도도 실패하면 안내가 남는다', async () => {
+    let calls = 0
+    const second = gate()
+    const handler = http.get(messagesPath, async () => {
+      calls += 1
+      // 둘째 응답을 붙잡아 다시 부르는 중의 안내 유지를 본 뒤 풀면 또 500 이다.
+      if (calls === 2) await second.promise
+      return HttpResponse.json({}, { status: 500 })
+    })
+    const { user } = openChannel(channel(), { handlers: [handler] })
+    try {
+      await clickRetryAndExpectErrorKept(user, 'channel-messages-load-error', () => calls)
+    } finally {
+      second.release()
+    }
+    await waitFor(() => expect(screen.getByTestId('channel-messages-load-error-retry')).not.toHaveAttribute('aria-busy'))
+    expect(screen.getByTestId('channel-messages-load-error')).toHaveTextContent('메시지를 불러오지 못했습니다')
+    expect(screen.queryByText(/채널의 시작입니다/)).not.toBeInTheDocument()
+  })
+
+  // 실패한 채로 보내도 낙관 행이 빈 캐시를 채우지 않는다 — 안내가 사라지고 보낸 메시지 하나만 남으면 대화가 빈 것처럼 보인다.
+  test.each([
+    ['목록이 계속 실패하면 안내가 남는다', false],
+    ['전송 뒤 다시 받은 목록이 성공하면 목록이 보인다', true],
+  ])('실패한 채로 메시지를 보내도 %s', async (_name, recovers) => {
+    const saved = createMessage({ id: 9811, channelId: CHANNEL_ID, authorId: 1, body: '안녕' })
+    let gets = 0
+    const send = capture('post', `/messaging/channels/${CHANNEL_ID}/messages`, () => HttpResponse.json(saved, { status: 201 }))
+    const list = http.get(messagesPath, () => {
+      gets += 1
+      if (!recovers || gets === 1) return HttpResponse.json({}, { status: 500 })
+      return HttpResponse.json({ items: [saved], nextCursor: null, hasMore: false })
+    })
+    const { user } = openChannel({ ...channel(), member: true }, { handlers: [list, send.handler] })
+    await screen.findByTestId('channel-messages-load-error')
+    await user.type(await screen.findByTestId('message-composer-input'), '안녕')
+    await user.click(screen.getByTestId('message-composer-submit'))
+    await waitFor(() => expect(send.bodies).toHaveLength(1))
+    // 전송이 끝나면 목록을 다시 받는다(복구 재조회).
+    await waitFor(() => expect(gets).toBe(2))
+    if (recovers) {
+      expect(await screen.findByTestId('message-body-9811')).toBeInTheDocument()
+      expect(screen.queryByTestId('channel-messages-load-error')).not.toBeInTheDocument()
+    } else {
+      await waitFor(() => expect(screen.getByTestId('channel-messages-load-error-retry')).not.toHaveAttribute('aria-busy'))
+      expect(screen.getByTestId('channel-messages-load-error')).toHaveTextContent('메시지를 불러오지 못했습니다')
+      expect(screen.queryByTestId('message-body-9811')).not.toBeInTheDocument()
+    }
   })
 })
 

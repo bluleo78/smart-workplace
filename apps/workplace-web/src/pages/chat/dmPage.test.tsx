@@ -9,7 +9,7 @@ import { http, HttpResponse } from 'msw'
 import { describe, expect, test } from 'vitest'
 
 import { API, recorder, renderChat } from '@/test/kits/chat/testkit-b5'
-import { gate } from '@/test/loadErrorRetry'
+import { clickRetryAndExpectErrorKept, gate } from '@/test/loadErrorRetry'
 import { testAuthValue } from '@/test/renderWithProviders'
 import type { DmResponse } from '@/types/messaging'
 
@@ -658,5 +658,117 @@ describe('DM 스레드', () => {
     expect(await screen.findByTestId('dm-title')).toHaveTextContent('김사원')
     expect(await within(await screen.findByTestId('thread-panel')).findByText('DM 답글')).toBeInTheDocument()
     expect(screen.queryByTestId('rename-channel-modal')).not.toBeInTheDocument()
+  })
+})
+
+describe('메시지 목록 조회 실패(WP-3052)', () => {
+  const DM_ID = 940
+  const dm = () => createDm({ id: DM_ID, participants: [createDmParticipant({ userId: 1, name: MY_NAME }), createDmParticipant({ userId: 2, name: '홍길동' })] })
+  const messagesPath = `${API}/messaging/channels/${DM_ID}/messages`
+  // 빈 DM 의 시작 안내(dmEmptyDescription) — 실패 안내가 떠 있는 동안에는 없어야 한다.
+  const START_NOTICE = /홍길동 님과의 메시지 시작입니다/
+
+  // 메시지 목록이 데이터 없이 실패하면 빈 영역이 아니라 실패 안내 + 다시 시도다(「메시지 시작」으로 오인하지 않게).
+  test.each([
+    ['500', () => HttpResponse.json({}, { status: 500 })],
+    ['연결 끊김', () => HttpResponse.error()],
+  ])('메시지 목록이 %s 이면 실패 안내와 다시 시도를 보인다', async (_name, reply) => {
+    openDm(dm(), [], [http.get(messagesPath, reply)])
+    const error = await screen.findByTestId('dm-messages-load-error')
+    expect(error).toHaveTextContent('메시지를 불러오지 못했습니다')
+    expect(screen.getByTestId('dm-messages-load-error-retry')).toBeInTheDocument()
+    expect(screen.queryByText(START_NOTICE)).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: '첫 메시지 보내기' })).not.toBeInTheDocument()
+  })
+
+  // 상세(/channels/{id})가 아직 pending 이어도(entryPending) 메시지 실패 안내가 먼저 보여야 한다 — 분기 순서 회귀를 막는다.
+  test('상세 조회가 아직 끝나지 않았어도 메시지 목록이 실패하면 실패 안내를 보인다', async () => {
+    const detailGate = gate()
+    const target = dm()
+    renderChat(`/chat/dms/${DM_ID}`, {
+      auth,
+      dms: [target],
+      channels: [],
+      handlers: [
+        http.get(`${API}/messaging/channels/${DM_ID}`, async () => {
+          await detailGate.promise
+          return HttpResponse.json(createChannel({ id: DM_ID, kind: 'DM', member: true }))
+        }),
+        http.get(messagesPath, () => HttpResponse.json({}, { status: 500 })),
+      ],
+    })
+    try {
+      expect(await screen.findByTestId('dm-messages-load-error')).toHaveTextContent('메시지를 불러오지 못했습니다')
+      expect(screen.queryByText(START_NOTICE)).not.toBeInTheDocument()
+    } finally {
+      detailGate.release()
+    }
+  })
+
+  test('다시 시도가 성공하면 시작 안내가 보인다', async () => {
+    let calls = 0
+    const second = gate()
+    const handler = http.get(messagesPath, async () => {
+      calls += 1
+      if (calls === 1) return HttpResponse.json({}, { status: 500 })
+      await second.promise
+      return HttpResponse.json({ items: [], nextCursor: null, hasMore: false })
+    })
+    const { user } = openDm(dm(), [], [handler])
+    try {
+      // 다시 부르는 중(pending)에도 안내·초점이 남는다
+      await clickRetryAndExpectErrorKept(user, 'dm-messages-load-error', () => calls)
+    } finally {
+      second.release()
+    }
+    expect(await screen.findByText(START_NOTICE)).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: '첫 메시지 보내기' })).toBeInTheDocument()
+    expect(screen.queryByTestId('dm-messages-load-error')).not.toBeInTheDocument()
+  })
+
+  test('다시 시도도 실패하면 안내가 남는다', async () => {
+    let calls = 0
+    const second = gate()
+    const handler = http.get(messagesPath, async () => {
+      calls += 1
+      // 둘째 응답을 붙잡아 다시 부르는 중의 안내 유지를 본 뒤 풀면 또 500 이다.
+      if (calls === 2) await second.promise
+      return HttpResponse.json({}, { status: 500 })
+    })
+    const { user } = openDm(dm(), [], [handler])
+    try {
+      await clickRetryAndExpectErrorKept(user, 'dm-messages-load-error', () => calls)
+    } finally {
+      second.release()
+    }
+    await waitFor(() => expect(screen.getByTestId('dm-messages-load-error-retry')).not.toHaveAttribute('aria-busy'))
+    expect(screen.getByTestId('dm-messages-load-error')).toHaveTextContent('메시지를 불러오지 못했습니다')
+    expect(screen.queryByText(START_NOTICE)).not.toBeInTheDocument()
+  })
+
+  // 실패한 채로 보내도 낙관 행이 빈 캐시를 채우지 않는다 — 안내가 사라지고 보낸 메시지 하나만 남으면 대화가 빈 것처럼 보인다.
+  test('실패한 채로 메시지를 보내도 목록이 계속 실패하면 안내가 남는다', async () => {
+    const saved = createMessage({ id: 9941, channelId: DM_ID, authorId: 1, body: '안녕' })
+    const posts: unknown[] = []
+    let gets = 0
+    const { user } = openDm(dm(), [], [
+      http.get(messagesPath, () => {
+        gets += 1
+        return HttpResponse.json({}, { status: 500 })
+      }),
+      http.post(messagesPath, async ({ request }) => {
+        posts.push(await request.json())
+        return HttpResponse.json(saved, { status: 201 })
+      }),
+    ])
+    await screen.findByTestId('dm-messages-load-error')
+    await user.type(await screen.findByTestId('message-composer-input'), '안녕')
+    await user.click(screen.getByTestId('message-composer-submit'))
+    await waitFor(() => expect(posts).toHaveLength(1))
+    // 전송이 끝나면 목록을 다시 받는다(복구 재조회) — 또 실패해도 안내가 남는다.
+    await waitFor(() => expect(gets).toBe(2))
+    await waitFor(() => expect(screen.getByTestId('dm-messages-load-error-retry')).not.toHaveAttribute('aria-busy'))
+    expect(screen.getByTestId('dm-messages-load-error')).toHaveTextContent('메시지를 불러오지 못했습니다')
+    expect(screen.queryByTestId('message-body-9941')).not.toBeInTheDocument()
   })
 })

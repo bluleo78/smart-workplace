@@ -21,6 +21,7 @@ import { ThreadPanel } from '@/components/chat/ThreadPanel'
 import { useComposerFocus } from '@/components/chat/useComposerFocus'
 import { emptyStateIconClass } from '@/components/layout/empty-state'
 import { Page, pageGutterClass } from '@/components/layout/Page'
+import { LoadErrorState } from '@/components/LoadErrorState'
 import type { MentionCandidate } from '@/components/mentions/types'
 import { Button } from '@/components/ui/button'
 import { messagingKeys } from '@/hooks/queries/messagingKeys'
@@ -47,6 +48,7 @@ import { dmEmptyAction } from '@/lib/chatEmptyAction'
 import { chatEntryAnchor } from '@/lib/chatEntryAnchor'
 import { dmDisplayName, isDmRecipientInactive } from '@/lib/dm'
 import { channelMentionCandidates } from '@/lib/mentionCandidates'
+import { failedWithoutData } from '@/lib/queryFailure'
 import { firstUnreadMessageId, unreadFromOthersCount } from '@/lib/unreadBoundary'
 import { cn } from '@/lib/utils'
 import type { DmResponse, UserKind } from '@/types/messaging'
@@ -115,6 +117,10 @@ export default function DmPage() {
   // AI 작업 중 유령 버블 — ChannelPage 와 같은 훅(DM 채널의 channelId === dmId).
   const messagesLoaded = data !== undefined
   const working = useAiWorkingBubbles(dmId, onChannelProgress, messages, messagesLoaded)
+
+  // 메시지 목록이 데이터 없이 실패했는지(WP-3052) — 빈 영역으로 두면 「대화가 사라졌다」로 오인한다. isError 가 아니라 failedWithoutData 로
+  // 판정해 다시 시도로 부르는 중(pending)에도 안내를 유지한다(WP-881).
+  const messagesFailed = failedWithoutData(messagesQuery)
 
   // ── 캐치업(L1) 배선 — ChannelPage 와 동일 로직, dmId 기준. DM 도 채널이므로 watermark·요약 API 재사용.
   const detail = useChannelDetail(dmId)
@@ -286,8 +292,11 @@ export default function DmPage() {
             renderCatchup={renderCatchup}
             readStates={readStates}
             markReadWhenVisible
+            // 메시지 목록 실패(WP-3052)는 entryPending(첫 조회 전) 이어도 안내를 보인다 — 실패한 조회는 영영 loaded 가 안 되기 때문이다.
             emptyState={
-              !entryPending ? (
+              messagesFailed ? (
+                <LoadErrorState title="메시지를 불러오지 못했습니다" queries={[messagesQuery]} testId="dm-messages-load-error" />
+              ) : !entryPending ? (
                 <ChatEmptyState
                   icon={<MessageSquare className={emptyStateIconClass} />}
                   title={dmDisplayName(dm, me.id)}
