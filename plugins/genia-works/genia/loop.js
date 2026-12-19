@@ -789,27 +789,69 @@ export function homeRoots(home) {
 //  - 옵션만 준 `cd --`·`cd -P` 와, 뒤가 리다이렉트(`cd >/dev/null`·`cd 2>/dev/null`)·주석·`}` 인 `cd # …`·`{ cd;}` 도 홈으로 가므로 같게 본다(WP-3074 리뷰).
 //  - 따옴표 안의 글자(`git commit -m "run cd; then build"`)는 셸이 명령으로 돌리지 않으므로 인자 없는 cd 판정 전에 지운다(WP-3074 리뷰 2차).
 //    다만 셸이 푸는 `$`·백틱이 든 겹따옴표(`"$(cd; pwd)"`)는 지우지 않고(stripQuotedForCd), 글을 다시 셸에 넘기는 명령
-//    (`sh -c '…'`·`bash -lc "…"`·`eval '…'`·`su -c`)이 있으면 따옴표 안도 명령이므로 지우지 않고 본다.
+//    (`sh -c '…'`·`bash -lc "…"`·`eval '…'`·`su -c`·`csh -c`·`ssh 호스트 '…'`·`script -c '…'`·`sudo -s`·`runuser -c`·`watch '…'`·
+//    `tmux`·`screen`·`flock -c`·`parallel`)이 있으면 따옴표 안도 명령이므로 지우지 않고 본다(ssh 부터는 WP-3074 리뷰 후속).
+//  - 줄바꿈이 있고 `#`(주석)이나 `<<`(heredoc)가 있으면 따옴표 짝을 셸처럼 맞출 수 없으므로(주석·heredoc 본문의 `'` 는 따옴표가 아니다)
+//    따옴표를 지우지 않고 본다(WP-3074 리뷰 후속) — `echo x #'⏎cd; grep -r t .⏎#'` 로 다음 줄의 cd 를 숨기지 못하게.
 //  - HOME 펼치기(WP-3074 리뷰 2차): `${HOME}` 이 아닌 `${HOME…}` 매개변수 펼치기(`${HOME%/}`·`${HOME:0}`·`${HOME#}`·`${HOME:-x}`)와,
 //    HOME·printenv·getent 를 품은 명령 치환(`$(printenv HOME)`·`` `getent passwd u` ``)은 홈 경로가 되므로 홈으로 본다.
 //    치환 안의 `$HOME/구체 경로`(`$(cat $HOME/a)`)는 홈 통째가 아니라 HOME 뒤가 `/`·`}/` 이면 세지 않는다.
+//    `$(` 는 homeInSubstitution 이 다음 `)` 까지 잘라 길이 제한 없이 선형으로 본다. 백틱 쪽은 다음 백틱에서 멈춰 제곱이 되지 않는다.
 // 앞 경계에만 따옴표를 넣는다 — 셸에 다시 넘기는 글(`sh -c "cd; …"`)은 따옴표 바로 뒤의 cd 가 명령 첫머리다.
 // 뒤 경계에는 넣지 않는다 — 넣으면 `cd "$REPO"`·`cd 'x'` 처럼 따옴표로 준 인자를 인자 없는 cd 로 오탐한다.
-const BARE_CD = /(?:^|[\s;|&(`{'"])cd(?:[ \t]+-[-A-Za-z@]*)*[ \t]*(?:$|[;&|)`\n\r#}]|\d*[<>])/
-const SHELL_REENTRY = /(?:^|[\s;|&(`{/])(?:(?:ba|z|da|k|fi)?sh|eval|su)(?=[\s;|&)`]|$)/
+const BARE_CD = /(?:^|[\s;|&(`{'"!])cd(?:[ \t]+-[-A-Za-z@]*)*[ \t]*(?:$|[;&|)`\n\r#}]|\d*[<>])/
+// 글을 다시 셸·인터프리터에 넘기는 명령 — 셸·감싸는 명령·인터프리터·명령을 받는 git 하위 명령(WP-3074 리뷰 4차).
+const REENTRY_SHELLS = ['(?:ba|z|da|k|fi|c|tc|s|a|mk)?sh', 'eval']
+const REENTRY_WRAPPERS = ['su', 'sudo', 'doas', 'runuser', 'script', 'watch', 'tmux', 'screen', 'flock', 'parallel', 'xargs', 'env', 'expect']
+const REENTRY_INTERPRETERS = ['g?awk', 'perl', 'python[0-9.]*', 'node', 'bun', 'deno', 'ruby', 'php', 'lua[0-9.]*', 'tclsh', 'wish', 'pwsh', 'powershell', 'osascript']
+const REENTRY_GIT = ['rebase', 'submodule', 'bisect', 'filter-branch']
+const SHELL_REENTRY = new RegExp(
+  String.raw`(?:^|[\s;|&(\`{/])(?:` +
+    [...REENTRY_SHELLS, ...REENTRY_WRAPPERS, ...REENTRY_INTERPRETERS, ...REENTRY_GIT].join('|') +
+    String.raw`)(?=[\s;|&)\`]|$)`,
+)
 const HOME_PARAM_EXPANSION = /\$\{HOME(?![\w}])/
-const HOME_SUBSTITUTION = /\$\([^)]*\b(?:HOME\b(?!\}?\/)|printenv\b|getent\b)|`[^`]*\b(?:HOME\b(?!\}?\/)|printenv\b|getent\b)[^`]*`/
+const HOME_WORD = String.raw`\b(?:HOME\b(?!\}?\/)|printenv\b|getent\b)`
+const HOME_WORD_RE = new RegExp(HOME_WORD)
+// 명령 치환 안의 HOME 등 — `)` 로 자른 조각마다 첫 `$(` 뒤를, 백틱은 첫 백틱 뒤 전부를 본다(따옴표 속 글자 백틱으로 짝이 어긋나
+// 진짜 치환이 밖으로 읽히지 않게, WP-3074 리뷰 5차).
+// 조각마다 한 번씩이라 긴 입력에서도 선형이다(WP-3074 리뷰 4차 — `\$\([^)]*?HOME`·`` `[^`]*?HOME[^`]*` `` 정규식은 시작 위치마다
+// 끝까지 훑어 제곱이 되고, 길이 제한은 우회가 된다).
+function homeInSubstitution(str) {
+  if (!HOME_WORD_RE.test(str)) return false
+  for (const piece of str.split(')')) {
+    const i = piece.indexOf('$(')
+    if (i !== -1 && HOME_WORD_RE.test(piece.slice(i + 2))) return true
+  }
+  const tick = str.indexOf('`')
+  return tick !== -1 && HOME_WORD_RE.test(str.slice(tick + 1))
+}
 // 인자 없는 cd 판정용 따옴표 지우기(WP-3074 리뷰 3차) — 셸처럼 한 글자씩 읽어 짝을 맞춘다. 정규식 하나로 지우면 `\'` 나
 // `"$a'"` 속 `'` 를 따옴표로 잘못 짝지어 그 사이의 진짜 명령(`; cd; grep -r t .`)까지 지워 버린다.
 //  - 따옴표 밖 `\x` 는 이스케이프라 두 글자를 그대로 둔다. 홑따옴표 안은 이스케이프가 없다.
 //  - 겹따옴표 안은 `\x` 를 건너뛰고, 셸이 푸는 `$`·백틱이 들었으면 원문을 두며(`"$(cd; pwd)"`), 아니면 `''` 로 바꾼다.
+//  - `$'…'`(ANSI-C 따옴표)는 안에서도 `\x` 가 이스케이프라 `\'` 를 건너뛰며 짝을 찾는다(WP-3074 리뷰 후속) — 홑따옴표처럼 읽으면
+//    `echo $'\' ' ; cd; grep -r t . #'` 의 `\'` 를 끝으로 잘못 짝지어 진짜 cd 를 숨긴다.
+//    `$$` 는 PID 펼치기라 두 글자를 함께 넘긴다 — `$$'…'` 의 `'` 는 평범한 홑따옴표다. 이스케이프된 `\$` 는 앞의 `\x` 갈래가 먼저 먹어
+//    `\$$'…'` 의 `$'` 는 ANSI-C 따옴표로 읽힌다(WP-3074 리뷰 4차).
 //  - 짝이 안 맞으면(닫히지 않은 따옴표) 원문을 그대로 돌려줘 아무것도 숨기지 않는다.
-function stripQuotedForCd(str) {
+//  - ansiC 가 false 면 `$'` 를 `$` 와 평범한 홑따옴표로 읽는다 — dash(/bin/sh)는 `$'…'` 를 모른다. 부르는 쪽은 두 읽기를 모두 보고
+//    어느 쪽이든 인자 없는 cd 가 보이면 거절한다(WP-3074 리뷰 6차 — `echo $'\\' ; cd; grep -r t . #'` 는 dash 에서 cd 가 돈다).
+function stripQuotedForCd(str, ansiC = true) {
   let out = ''
   let i = 0
   while (i < str.length) {
     const c = str[i]
     if (c === '\\') { out += str.slice(i, i + 2); i += 2; continue }
+    if (c === '$' && str[i + 1] === '$') { out += '$$'; i += 2; continue }
+    if (ansiC && c === '$' && str[i + 1] === "'") {
+      let j = i + 2
+      while (j < str.length && str[j] !== "'") j += str[j] === '\\' ? 2 : 1
+      if (j >= str.length) return str
+      out += "''"
+      i = j + 1
+      continue
+    }
     if (c === "'") {
       const end = str.indexOf("'", i + 1)
       if (end < 0) return str
@@ -835,6 +877,15 @@ function stripQuotedForCd(str) {
   }
   return out
 }
+// 인자 없는 cd 판정에서 따옴표 안도 명령으로 볼 글인지 — 셸에 다시 넘기는 명령(SHELL_REENTRY)이 있거나,
+// 줄바꿈과 주석 `#`·heredoc `<<` 가 함께 있어 따옴표 짝을 셸처럼 맞출 수 없는 글(WP-3074 리뷰 후속).
+// git 별칭의 `!` 는 뒤 글을 셸로 돌린다 — `git -c alias.x='!…'`·`git config alias.x '!…'`(섹션 이름은 대소문자를 가리지 않는다)·
+// `GIT_CONFIG_VALUE_<n>='!…'` 환경 변수(WP-3074 리뷰 5차).
+// 이름·번호 길이를 묶고 공백 겹침을 없애 긴 입력에서도 선형이다(/simplify).
+const GIT_SHELL_ALIAS = /(?:alias\.[^=\s'"]{1,64}|GIT_CONFIG_VALUE_\d{1,4})[=\s]\s*['"]?!|GIT_CONFIG_PARAMETERS/i
+function keepsQuotesForCd(str) {
+  return SHELL_REENTRY.test(str) || GIT_SHELL_ALIAS.test(str) || (/[\n\r]/.test(str) && /#|<</.test(str))
+}
 // 단어 끝의 `/.`·`/` 를 모두 뗀다(`~/.`·`~//./` → `~`) — 정규식 `(?:\/+\.)+\/*$` 는 `/./././…x` 같은 긴 단어에서 시작 위치마다
 // 끝까지 되짚어 제곱 시간이 들므로, 뒤에서부터 한 번만 훑는다.
 function trimDotSlashTail(word) {
@@ -846,11 +897,21 @@ function trimDotSlashTail(word) {
   }
   return word.slice(0, end)
 }
+// 인자 없는 cd 가 보이는지 — 따옴표를 지운 글을 bash(`$'…'` ANSI-C)·dash(평범한 홑따옴표) 두 읽기로 모두 본다(WP-3074 리뷰 6차).
+// 줄 이음(`\⏎`)은 셸이 따옴표를 읽기 전에 지우므로 지운 글도 함께 본다 — `$\⏎'…'` 는 셸에서 `$'…'` 다. `\\⏎` 처럼 줄 이음이
+// 아닌 경우를 잘못 지울 수 있어 원래 글도 그대로 보고, 어느 쪽이든 보이면 거절한다(거절 쪽으로 기울인다, /code-review).
+function hasBareCd(str) {
+  const joined = str.replace(/\\\r?\n/g, '')
+  const texts = joined === str ? [str] : [str, joined]
+  return texts.some((t) => keepsQuotesForCd(t)
+    ? BARE_CD.test(t)
+    : BARE_CD.test(stripQuotedForCd(t)) || (t.includes("$'") && BARE_CD.test(stripQuotedForCd(t, false))))
+}
 export function touchesHomeRoot(text, roots) {
   const str = String(text ?? '')
   // `cd` 글자가 없으면 인자 없는 cd 일 수 없으므로 따옴표 지우기를 건너뛴다.
-  if (str.includes('cd') && BARE_CD.test(SHELL_REENTRY.test(str) ? str : stripQuotedForCd(str))) return true
-  if (HOME_PARAM_EXPANSION.test(str) || HOME_SUBSTITUTION.test(str)) return true
+  if (str.includes('cd') && hasBareCd(str)) return true
+  if (HOME_PARAM_EXPANSION.test(str) || homeInSubstitution(str)) return true
   const words = str.split(/[\s;|&()<>=`]+/).map((w) => w.replace(/['"]/g, ''))
   // 중괄호 펼치기(`{~,/x}`·`{$HOME,}`)는 셸이 물결·변수 펼치기보다 먼저 하므로, `{` 가 든 단어는 `{},` 로 한 번 더 나눠 그 조각도 본다
   // (WP-3074 리뷰). 나누기 전 단어도 그대로 보아 `~/.gem{ini,x}/` 같은 첫 칸 글롭 판정은 그대로 둔다. `${HOME}` 은 조각나지 않게 먼저 접는다.
@@ -897,18 +958,35 @@ const CONTENT_KEYS = new Set([
 // 키 저장소·.gemini·헤더 스크립트 판정은 이 목록과 상관없이 모든 문자열(collectStrings)을 그대로 본다.
 // 명령 인자는 이름 목록으로, 경로 인자는 이름 끝(…Path·…Dir·…Directory·…File·…Folder, 복수 포함 — SearchPath·DirectoryPath·AbsolutePath·
 // TargetFile·SearchDirectory·file_path·notebook_path)으로 고른다 — agy 는 버전마다 인자 이름이 바뀌어 끝말로 보아야 새 경로 인자가 빠지지 않는다.
+// 고른 인자(command·…Path) 아래 객체에서는 본문 인자(CONTENT_KEYS)만 고르지 않는다 — `files: [{ path, content }]` 의 본문을 명령으로 보지 않게.
+// 자유 글 이름(query·name 등)은 맨 위에서 고르지 않을 뿐, 고른 경로 인자 아래의 name·query(`files: [{ name: '/srv/agent' }]`·
+// `SearchPath: { query: '~' }`)는 경로로 본다(WP-3074 리뷰 6차).
 const HOME_COMMAND_KEYS = new Set(['commandline', 'command', 'cmd', 'code', 'script', 'cwd', 'workdir', 'glob', 'uri'])
 const HOME_PATH_KEY = /(?:paths?|dirs?|director(?:y|ies)|files?|folders?)$/i
-const isHomeCheckKey = (k) => HOME_COMMAND_KEYS.has(k.toLowerCase()) || HOME_PATH_KEY.test(k)
+// 끝말이 같아도 경로가 아닌 인자 이름(WP-3074 리뷰 후속) — `profile`(프로필 이름)·`xpath`(XML 질의)는 자유 글이라 그 `/` 를 홈으로 오탐한다.
+// 소문자로 이어 쓴 경로 인자(`outputdir`·`basedir`·`logfile`)와 `IndexPath`·`SandboxPath` 는 그대로 보아야 하므로 정확히 이 이름만 뺀다.
+// 이름 전체이거나, 밑줄·camelCase 낱말 경계(`elementXPath`·`userProfile`·`user_profile`)로 끝날 때만 — `IndexPath`·`RegexPath` 의 소문자 x 는 경계가 아니다.
+const NOT_PATH_KEY = /(?:^|_)(?:profiles?|xpaths?)$/i
+const NOT_PATH_KEY_CAMEL = /[a-z0-9](?:X[Pp]aths?|Profiles?)$/
+const isPathKey = (k) => HOME_PATH_KEY.test(k) && !NOT_PATH_KEY.test(k) && !NOT_PATH_KEY_CAMEL.test(k)
+const isHomeCheckKey = (k) => HOME_COMMAND_KEYS.has(k.toLowerCase()) || isPathKey(k)
 
 // 홈 판정용 글 모으기 — 명령·경로 인자(isHomeCheckKey)의 문자열만. 그 인자가 배열·객체면 안의 문자열을 모두 넣고,
 // 아니면 중첩 객체 안의 명령·경로 인자를 찾아 내려간다(깊이 제한은 collectStrings 와 같다).
+// 고른 표시는 아래로 이어받되 본문 인자(CONTENT_KEYS)에서는 끊고, 이름 없이 온 맨 위 배열 안의 객체만 이름으로 다시 고른다 —
+// `[{ query: '/' }]` 는 자유 글, `{ command: { argv: [...] } }` 처럼 고른 인자 아래 객체는 그대로 고른다(WP-3074 리뷰 4·5차).
+const isPlainObject = (v) => v !== null && typeof v === 'object' && !Array.isArray(v)
 function collectHomeTexts(value, out = [], depth = 0, picked = false) {
   if (typeof value === 'string') {
     if (picked) out.push(value)
   } else if (value && typeof value === 'object' && depth < 8) {
     const isArray = Array.isArray(value)
-    for (const [k, v] of Object.entries(value)) collectHomeTexts(v, out, depth + 1, picked || (!isArray && isHomeCheckKey(k)))
+    for (const [k, v] of Object.entries(value)) {
+      const keep = isArray
+        ? picked && !(depth === 0 && isPlainObject(v))
+        : isHomeCheckKey(k) || (picked && !CONTENT_KEYS.has(k))
+      collectHomeTexts(v, out, depth + 1, keep)
+    }
   }
   return out
 }
@@ -975,7 +1053,8 @@ export function toolBlockReason(toolName, input, { cli, home } = {}) {
   // 명령·경로 인자만 본다(collectHomeTexts, WP-3074 리뷰 2차) — 노트 글·검색어의 `/`·`~` 를 홈으로 오탐하지 않게.
   if (profile.blockHomeRoot) {
     // 명령·경로 인자가 없는 호출(대부분의 MCP 도구)은 홈 루트(실제 경로·사용자 정보 조회)를 만들지 않는다.
-    const homeTexts = [...new Set(collectHomeTexts(input))].map(collapseSlashes)
+    // 이름 없이 온 맨 위 글·배열(`"grep -r x ~"`·`["grep -r x ~"]`)은 명령으로 본다(WP-3074 리뷰 후속).
+    const homeTexts = [...new Set(collectHomeTexts(input, [], 0, typeof input === 'string' || Array.isArray(input)))].map(collapseSlashes)
     if (homeTexts.length) {
       const roots = home ? homeRoots(home) : defaultHomeRoots()
       if (homeTexts.some((t) => touchesHomeRoot(t, roots))) return keyDeny

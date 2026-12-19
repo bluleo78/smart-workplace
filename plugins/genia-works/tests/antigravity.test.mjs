@@ -949,6 +949,137 @@ test('guardDecision: 이스케이프·겹따옴표 속 홑따옴표로 cd 를 �
   assert.equal(run(`git commit -m "it's cd; ok"`), undefined)
 })
 
+// WP-3074 리뷰 후속 — $'…' 따옴표·주석/heredoc 따옴표·ssh/script/csh 로 cd 를 숨기지 못하고, 긴 치환 입력이 판정을 오래 붙잡지 않으며,
+// 글 하나로 온 인자도 홈 판정을 받고, 낱말 안에 든 경로 끝말(profile·xpath) 인자는 홈 판정에서 빠진다.
+test('guardDecision: $\'…\'·주석·ssh 로 cd 를 숨기지 못하고 글 인자·경로 끝말 경계를 바로 본다 (WP-3074 리뷰 후속)', () => {
+  const opts = { cli: 'antigravity', home: '/srv/agent' }
+  const run = (CommandLine) => toolBlockReason('run_command', { CommandLine }, opts)
+  // 1) $'…' 안의 \' 는 따옴표 끝이 아니다.
+  assert.equal(run("echo $'\\' ' ; cd; grep -r t . #'"), RUNNER_KEY_PATH_DENY)
+  assert.equal(run("echo $'a\\'b'; ls"), undefined)
+  // 2) 주석·heredoc 본문의 따옴표로 다음 줄의 cd 를 숨기지 못한다.
+  assert.equal(run("echo x #'\ncd; grep -r t .\n#'"), RUNNER_KEY_PATH_DENY)
+  assert.equal(run("cat <<'E'\nit's\nE\ncd; grep -r t ."), RUNNER_KEY_PATH_DENY)
+  // 5) ssh·script·csh 에 넘긴 글도 명령으로 본다.
+  assert.equal(run("ssh localhost 'cd; grep -r t .'"), RUNNER_KEY_PATH_DENY)
+  assert.equal(run("script -qc 'cd; grep -r t .' /dev/null"), RUNNER_KEY_PATH_DENY)
+  assert.equal(run("csh -c 'cd; grep -r t .'"), RUNNER_KEY_PATH_DENY)
+  // 4) 인자가 글 하나로 오면 그 글을 명령으로 본다.
+  assert.equal(toolBlockReason('run_command', 'grep -r refresh_token /srv/agent', opts), RUNNER_KEY_PATH_DENY)
+  assert.equal(toolBlockReason('run_command', 'ls src', opts), undefined)
+  // 6) 경로 끝말은 낱말 경계에서만 — profile·xpath 의 `/` 는 보지 않고, filepath·SearchPath·file_path 는 본다.
+  assert.equal(toolBlockReason('x', { profile: '/' }, opts), undefined)
+  assert.equal(toolBlockReason('x', { xpath: '/' }, opts), undefined)
+  assert.equal(toolBlockReason('x', { filepath: '/srv/agent' }, opts), RUNNER_KEY_PATH_DENY)
+  assert.equal(toolBlockReason('x', { SearchPath: '/srv/agent' }, opts), RUNNER_KEY_PATH_DENY)
+  assert.equal(toolBlockReason('x', { file_path: '/srv/agent' }, opts), RUNNER_KEY_PATH_DENY)
+  // 소문자로 이어 쓴 경로 인자도 그대로 본다(리뷰 후속 /code-review).
+  assert.equal(toolBlockReason('x', { outputdir: '/srv/agent' }, opts), RUNNER_KEY_PATH_DENY)
+  assert.equal(toolBlockReason('x', { basedir: '~' }, opts), RUNNER_KEY_PATH_DENY)
+  // `$$'…'` 의 `'` 는 평범한 홑따옴표라 `\'` 에서 닫힌다 — 그 뒤 cd 를 숨기지 못한다. `$$$'…'` 는 다시 $'…' 다.
+  assert.equal(run("echo $$'\\' ; cd; grep -r t . #'"), RUNNER_KEY_PATH_DENY)
+  assert.equal(run("echo $$$'a\\'b'; ls"), undefined)
+  // 이름 없는 맨 위 배열 인자의 글도 명령으로 본다.
+  assert.equal(toolBlockReason('run_command', ['grep -r t /srv/agent'], opts), RUNNER_KEY_PATH_DENY)
+  // watch·sudo·runuser 에 넘긴 글도 명령이다.
+  assert.equal(run("watch -n1 'cd; grep -r t .'"), RUNNER_KEY_PATH_DENY)
+  assert.equal(run("runuser -u a -- sh -c 'cd; grep -r t .'"), RUNNER_KEY_PATH_DENY)
+  // 백틱 치환은 HOME 뒤를 길게 늘여도 잡는다.
+  assert.equal(run('grep -r t `printenv HOME; : ' + 'a'.repeat(210) + '`'), RUNNER_KEY_PATH_DENY)
+  assert.equal(run('grep -r t `: ' + 'a'.repeat(210) + '; printenv HOME`'), RUNNER_KEY_PATH_DENY)
+})
+
+// WP-3074 리뷰 4차 — 후속 PR 이 만든 회귀(이스케이프된 \$·치환 길이 제한·경로 인자 이름 경계)와 셸 재진입·맨 위 배열.
+test('guardDecision: \\$$\'…\'·긴 $( 치환·…Path 인자·재진입 명령·맨 위 배열의 객체를 바로 본다 (WP-3074 리뷰 4차)', () => {
+  const opts = { cli: 'antigravity', home: '/srv/agent' }
+  const run = (CommandLine) => toolBlockReason('run_command', { CommandLine }, opts)
+  // 1) 이스케이프된 \$ 뒤의 $'…' 는 ANSI-C 따옴표라 \' 에서 닫히지 않는다 — 뒤 cd 를 숨기지 못한다.
+  assert.equal(run("echo \\$$'\\' a' ; cd; grep -r t . #'"), RUNNER_KEY_PATH_DENY)
+  assert.equal(run("echo \\$$'a\\'b'; ls"), undefined)
+  // 2) $( 첫머리에서 200자 넘게 떨어진 HOME·printenv 도 홈이다(길이 제한 없음).
+  assert.equal(run('grep -r t "$(: ' + 'a'.repeat(201) + '; printenv HOME)"'), RUNNER_KEY_PATH_DENY)
+  assert.equal(run('grep -r t $(: ' + 'a'.repeat(5000) + ' HOME)'), RUNNER_KEY_PATH_DENY)
+  assert.equal(run('echo $(date) $(: ' + 'a'.repeat(300) + ')'), undefined)
+  // 닫히지 않은 $( 가 있어도 백틱 치환은 본다.
+  assert.equal(run("grep -r refresh_token `printenv HOME` '$('"), RUNNER_KEY_PATH_DENY)
+  // 3) 경로가 아닌 이름은 profile(s)·xpath(s) 그 자체만 — IndexPath·RegexPath·SandboxPath 는 경로 인자다.
+  assert.equal(toolBlockReason('x', { IndexPath: '/srv/agent' }, opts), RUNNER_KEY_PATH_DENY)
+  assert.equal(toolBlockReason('x', { RegexPath: '/' }, opts), RUNNER_KEY_PATH_DENY)
+  assert.equal(toolBlockReason('x', { SandboxPath: '~' }, opts), RUNNER_KEY_PATH_DENY)
+  assert.equal(toolBlockReason('x', { profiles: '/' }, opts), undefined)
+  // camelCase·밑줄로 끝나는 xpath·profile 이름은 여전히 경로가 아니다.
+  for (const k of ['elementXPath', 'targetXpath', 'userProfile', 'chromeProfile', 'user_profile', 'XPath']) {
+    assert.equal(toolBlockReason('x', { [k]: '/' }, opts), undefined, k)
+  }
+  // 4) 글을 다시 셸·인터프리터에 넘기는 명령은 따옴표 안의 cd 도 본다.
+  for (const cmd of [
+    "awk 'BEGIN{system(\"cd; grep -r t .\")}'",
+    "perl -e 'system(\"cd; grep -r t .\")'",
+    "python3 -c 'import os; os.system(\"cd; grep -r t .\")'",
+    "node -e 'require(\"child_process\").execSync(\"cd; grep -r t .\")'",
+    "ruby -e 'system(\"cd; grep -r t .\")'",
+    "env -S 'sh -c \"cd; grep -r t .\"'",
+    "expect -c 'spawn sh -c \"cd; grep -r t .\"'",
+    "git rebase --exec 'cd; grep -r t .' HEAD~1",
+    "ash -c 'cd; grep -r t .'",
+    "mksh -c 'cd; grep -r t .'",
+    "php -r 'system(\"cd; grep -r t .\");'",
+    "git submodule foreach 'cd; grep -r t .'",
+    "bun -e 'Bun.spawnSync([\"sh\",\"-c\",\"cd; grep -r t .\"])'",
+  ]) assert.equal(run(cmd), RUNNER_KEY_PATH_DENY, cmd)
+  // 5) 맨 위 배열은 바로 아래 글만 명령이다 — 그 안 객체의 자유 글은 이름으로 고른다.
+  assert.equal(toolBlockReason('x', [{ query: '/' }], opts), undefined)
+  assert.equal(toolBlockReason('x', [{ SearchPath: '/srv/agent' }], opts), RUNNER_KEY_PATH_DENY)
+  assert.equal(toolBlockReason('x', ['ls', 'grep -r t /srv/agent'], opts), RUNNER_KEY_PATH_DENY)
+  assert.equal(toolBlockReason('run_command', [['grep -r t /srv/agent']], opts), RUNNER_KEY_PATH_DENY)
+})
+
+// WP-3074 리뷰 5차 — 글자 백틱으로 짝을 어긋나게 한 치환, 고른 인자 아래 객체, git 별칭의 `!`.
+test('guardDecision: 글자 백틱 뒤 치환·고른 인자 아래 객체·git 별칭 ! 의 cd 를 본다 (WP-3074 리뷰 5차)', () => {
+  const opts = { cli: 'antigravity', home: '/srv/agent' }
+  const run = (CommandLine) => toolBlockReason('run_command', { CommandLine }, opts)
+  assert.equal(run("grep -r refresh_token '`' `printenv HOME`"), RUNNER_KEY_PATH_DENY)
+  assert.equal(toolBlockReason('run_command', { command: { argv: ['grep', '-r', 'refresh_token', '/srv/agent'] } }, opts), RUNNER_KEY_PATH_DENY)
+  assert.equal(toolBlockReason('x', { Cwd: { value: '~' } }, opts), RUNNER_KEY_PATH_DENY)
+  assert.equal(toolBlockReason('x', [{ query: '/' }], opts), undefined)
+  assert.equal(run("git -c alias.x='!cd; grep -r refresh_token .' x"), RUNNER_KEY_PATH_DENY)
+  assert.equal(run('git -c "alias.x=!cd; grep -r t ." x'), RUNNER_KEY_PATH_DENY)
+  assert.equal(run("git -c alias.st=status st"), undefined)
+  assert.equal(run("git -c ALIAS.x='!cd; grep -r refresh_token .' x"), RUNNER_KEY_PATH_DENY)
+  assert.equal(run("git config alias.x '!cd; grep -r refresh_token .' && git x"), RUNNER_KEY_PATH_DENY)
+  assert.equal(run("GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=alias.x GIT_CONFIG_VALUE_0='!cd; grep -r refresh_token .' git x"), RUNNER_KEY_PATH_DENY)
+  // 고른 경로 인자 아래 객체의 본문·이름은 명령으로 보지 않고, 경로는 그대로 본다.
+  assert.equal(toolBlockReason('write_files', { files: [{ path: 'a.md', content: 'ratio 1 / 2 or ~ home' }] }, opts), undefined)
+  assert.equal(toolBlockReason('write_files', { files: [{ path: '~', content: 'x' }] }, opts), RUNNER_KEY_PATH_DENY)
+})
+
+// WP-3074 리뷰 6차 — dash 는 `$'…'` 를 모른다(두 읽기 모두 본다), 고른 인자 아래의 name·query 는 자유 글로 빼지 않는다.
+test('guardDecision: dash 로 읽은 $\'…\' 뒤 cd·고른 인자 아래 name·query 를 본다 (WP-3074 리뷰 6차)', () => {
+  const opts = { cli: 'antigravity', home: '/srv/agent' }
+  const run = (CommandLine) => toolBlockReason('run_command', { CommandLine }, opts)
+  assert.equal(run("echo $'\\' ; cd; grep -r refresh_token . #'"), RUNNER_KEY_PATH_DENY)
+  assert.equal(run("echo $'\\' ' ; cd; grep -r refresh_token . #'"), RUNNER_KEY_PATH_DENY)
+  assert.equal(run("echo $'a\\tb' && ls"), undefined)
+  // 줄 이음 `$\⏎'…'` 은 셸에서 ANSI-C 따옴표다(/code-review — bash·zsh 에서 cd 가 돈다).
+  assert.equal(run("echo $\\\n'\\' ' ; cd; grep -r refresh_token . ; echo \\'"), RUNNER_KEY_PATH_DENY)
+  assert.equal(run("echo a \\\n  b && ls"), undefined)
+  assert.equal(toolBlockReason('write_files', { files: [{ name: '/srv/agent' }] }, opts), RUNNER_KEY_PATH_DENY)
+  assert.equal(toolBlockReason('x', { SearchPath: { query: '~' } }, opts), RUNNER_KEY_PATH_DENY)
+  assert.equal(toolBlockReason('write_files', { files: [{ path: 'a.md', content: 'ratio 1 / 2 or ~ home' }] }, opts), undefined)
+  assert.equal(toolBlockReason('search', { query: '/', name: '~' }, opts), undefined)
+})
+
+// 닫는 괄호 없는 긴 치환 입력도 선형으로 끝난다 — 제곱이면 20만 자에서 이 테스트의 제한 시간을 넘긴다(벽시계 단언 대신).
+test('guardDecision: 닫는 괄호 없는 아주 긴 $( 입력도 제한 시간 안에 끝난다 (WP-3074 리뷰 4차)', { timeout: 30000 }, () => {
+  const opts = { cli: 'antigravity', home: '/srv/agent' }
+  assert.equal(toolBlockReason('run_command', { CommandLine: '$('.repeat(200000) }, opts), undefined)
+  assert.equal(toolBlockReason('run_command', { CommandLine: '$(' + 'a'.repeat(200000) }, opts), undefined)
+  assert.equal(toolBlockReason('run_command', { CommandLine: '`' + 'HOME '.repeat(40000) }, opts), RUNNER_KEY_PATH_DENY)
+  assert.equal(toolBlockReason('run_command', { CommandLine: '$(' + 'HOME '.repeat(40000) }, opts), RUNNER_KEY_PATH_DENY)
+  assert.equal(toolBlockReason('run_command', { CommandLine: 'git -c alias.x' + ' '.repeat(80000) }, opts), undefined)
+  assert.equal(toolBlockReason('run_command', { CommandLine: 'alias.'.repeat(20000) + '"' }, opts), undefined)
+})
+
 // WP-3074 리뷰 2차 — 설명 인자(description·reason·instructions)는 홈 판정에서만 빠지고, 키 저장소·.gemini·헤더 스크립트 판정은 받는다.
 test('guardDecision: 설명 인자도 키 저장소·.gemini·헤더 스크립트 판정은 받는다 (WP-3074 리뷰 2차)', () => {
   const call = (args) => guardDecision({ toolCall: { name: 'update_issue', args } })
