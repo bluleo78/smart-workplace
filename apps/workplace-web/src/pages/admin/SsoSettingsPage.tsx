@@ -1,5 +1,5 @@
 // WP-48 설정 › 워크스페이스 관리 › SSO — "SSO 로그인 사용" 토글과 관리자 동의 링크.
-import { useState } from 'react'
+import { useId, useState } from 'react'
 import { toast } from 'sonner'
 
 import { BusySwitch } from '@/components/BusySwitch'
@@ -17,6 +17,10 @@ import { copyToClipboard } from '@/lib/copyToClipboard'
 
 export default function SsoSettingsPage() {
   const { data } = useSsoSettings()
+  // WP-3045: 켤 수 없는 이유 글을 스위치 설명(aria-describedby)으로 잇는 id — 스크린리더가 스위치에 초점이 갈 때 이유를 함께 읽게 한다.
+  const hintId = useId()
+  // 운영자 설정이 없어(available=false) 이유 글을 보이고 스위치 설명으로 잇는 때 — 두 곳이 같은 조건을 쓴다.
+  const needsOperator = !!data && !data.available
   const setEnabled = useSetSsoEnabled()
   // 끄기 확인 다이얼로그 — SSO 전용 구성원이 있을 때만.
   const [confirmOff, setConfirmOff] = useState(false)
@@ -66,15 +70,20 @@ export default function SsoSettingsPage() {
             // 운영자 env 가 사라져(available=false) 켤 수는 없어도, 이미 켜져 있으면 끌 수는 있어야 한다.
             <BusySwitch
               aria-labelledby="sso-toggle-label"
+              // 이유 글이 있을 때만 잇는다(없는 id 를 가리키지 않게).
+              aria-describedby={needsOperator ? hintId : undefined}
               checked={data?.enabled ?? false}
-              disabled={!data?.available && !data?.enabled}
+              // 불러오기 전은 정말 쓸 수 없는 때라 disabled 를 그대로 쓴다(BusySwitch 약속).
+              disabled={!data}
+              // disabled 면 Tab 초점을 못 받아 설명이 읽히지 않는다 — locked 로 aria-disabled 만 알리고 초점은 남긴다(WP-3045).
+              locked={needsOperator && !data?.enabled}
               busy={setEnabled.isPending}
               onCheckedChange={onToggle}
             />
           }
         />
-        {data && !data.available && (
-          <p className="text-sm text-muted-foreground">SSO 를 사용하려면 운영자 설정이 필요합니다.</p>
+        {needsOperator && (
+          <p id={hintId} className="text-sm text-muted-foreground">SSO 를 사용하려면 운영자 설정이 필요합니다.</p>
         )}
       </SettingsSection>
 

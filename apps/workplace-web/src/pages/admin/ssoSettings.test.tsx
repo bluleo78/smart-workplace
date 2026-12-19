@@ -1,7 +1,7 @@
 // 설정 › SSO(SsoSettingsPage, WP-48) — 화면 컴포넌트 테스트(WP-971, WP-995).
 // 운영자 미설정 비활성·켜져 있으면 끌 수 있음·SSO 전용 구성원 확인·Clipboard API 없을 때 대체 복사(WP-836)·칸·확인창의 도움말 절 연결(WP-1508)은
 // 브라우저 없이 판정되므로 e2e/pages/settings/sso.spec.ts 에서 옮겼다. 사이드바 → SSO 이동 배선(@wiring)과 실제 클립보드 복사(@platform)는 sso.spec.ts 에 남는다.
-import { screen, waitFor, within } from '@testing-library/react'
+import { act, screen, waitFor, within } from '@testing-library/react'
 import { http, HttpResponse } from 'msw'
 import { expect, test } from 'vitest'
 
@@ -44,10 +44,27 @@ async function openSso(over: Record<string, unknown> = {}, aiAvailable = true) {
   return { ...view, puts, toggle }
 }
 
-test('운영자 미설정이면 토글이 비활성이고 안내가 보인다', async () => {
-  const { toggle } = await openSso({ available: false, adminConsentUrl: null })
-  await waitFor(() => expect(toggle).toBeDisabled())
+test('운영자 미설정이면 토글이 잠기고 초점 때 이유가 읽힌다 (WP-3045)', async () => {
+  const { user, toggle, puts } = await openSso({ available: false, adminConsentUrl: null })
+  await waitFor(() => expect(toggle).toHaveAttribute('aria-disabled', 'true'))
   expect(screen.getByText('SSO 를 사용하려면 운영자 설정이 필요합니다.')).toBeInTheDocument()
+  // 네이티브 disabled 가 아니라 aria-disabled 라야 Tab 초점을 받아 이유를 읽을 수 있다.
+  expect(toggle).toBeEnabled()
+  act(() => toggle.focus())
+  expect(toggle).toHaveFocus()
+  // 비활성 이유가 스위치의 접근 가능한 설명으로 읽혀야 한다.
+  expect(toggle).toHaveAccessibleDescription('SSO 를 사용하려면 운영자 설정이 필요합니다.')
+  // 잠겨 있으니 눌러도 저장 요청이 없고 값도 그대로다.
+  await user.click(toggle)
+  expect(puts).toEqual([])
+  expect(toggle).toHaveAttribute('aria-checked', 'false')
+})
+
+// WP-3045: 운영자 설정이 있으면 이유 글이 없으니 스위치에 설명 연결도 없어야 한다(없는 id 를 가리키지 않는다).
+test('운영자 설정이 있으면 스위치 설명이 없다 (WP-3045)', async () => {
+  const { toggle } = await openSso()
+  expect(toggle).not.toHaveAttribute('aria-describedby')
+  expect(screen.queryByText('SSO 를 사용하려면 운영자 설정이 필요합니다.')).not.toBeInTheDocument()
 })
 
 // 운영자 env 가 사라져도 이미 켜져 있으면 끌 수 있어야 한다.
