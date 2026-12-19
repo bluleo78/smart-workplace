@@ -4,9 +4,9 @@
 import { useMemo } from 'react'
 import { getDefaultClassNames } from 'react-day-picker'
 
-import { miniCalendarDotClass, miniDayLabel, miniRestDayClassNames, miniRestDayModifiers } from '@/components/calendar/miniCalendarClass'
+import { miniCalendarDotClass, miniRestDayClassNames, miniRestDayModifiers } from '@/components/calendar/miniCalendarClass'
 import { Calendar } from '@/components/ui/calendar'
-import { EMPTY_HOLIDAYS, type HolidayMap } from '@/lib/restDays'
+import { EMPTY_HOLIDAYS, type HolidayMap, holidayName } from '@/lib/restDays'
 
 // ui/calendar 기본 root 는 w-fit(그리드 = 칸 7개 폭)이라 화면 가운데 280px 에만 그려진다 — 패널 폭 전체로 편다.
 // classNames 는 키 단위로 덮어쓰므로 react-day-picker 기본 클래스(rdp-root)는 다시 붙인다.
@@ -42,7 +42,6 @@ export function MobileMiniCalendarPanel({
   holidays = EMPTY_HOLIDAYS,
 }: MobileMiniCalendarPanelProps) {
   const modifiers = useMemo(() => ({ hasItems: markedDates, ...miniRestDayModifiers(holidays) }), [markedDates, holidays])
-  const dayLabels = useMemo(() => ({ labelDayButton: miniDayLabel(holidays) }), [holidays])
   return (
     <div
       id={id}
@@ -74,7 +73,7 @@ export function MobileMiniCalendarPanel({
         }}
         modifiers={modifiers}
         modifiersClassNames={{ hasItems: miniCalendarDotClass, ...miniRestDayClassNames }}
-        labels={dayLabels}
+        dayHoliday={(d) => holidayName(d, holidays)}
       />
     </div>
   )

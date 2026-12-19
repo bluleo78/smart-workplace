@@ -1,5 +1,4 @@
-import { cachedDateFormatter } from '@/lib/dateFormatterCache'
-import { type HolidayMap,holidayName, restDayTone } from '@/lib/restDays'
+import { type HolidayMap, restDayTone } from '@/lib/restDays'
 
 // 미니 월 캘린더 공용 클래스 — 데스크톱 사이드바 미니 캘린더와 모바일 헤더 미니 달력(WP-136)이 같은 점 모양을 쓴다.
 /**
@@ -35,13 +34,4 @@ export function miniRestDayModifiers(holidays: HolidayMap) {
 export const miniRestDayClassNames = {
   saturday: 'not-data-[today=true]:not-data-[selected=true]:text-info-text data-[outside=true]:opacity-60',
   redDay: 'not-data-[today=true]:not-data-[selected=true]:text-destructive-text data-[outside=true]:opacity-60',
-}
-
-/** 작은 달력 날짜 버튼의 접근 이름 — 기본 「2026년 12월 25일 금요일」 뒤에 공휴일 이름을 붙인다(없으면 기본 그대로). */
-export function miniDayLabel(holidays: HolidayMap) {
-  return (date: Date) => {
-    const base = cachedDateFormatter('ko-KR', { year: 'numeric', month: 'long', day: 'numeric', weekday: 'long' }).format(date)
-    const name = holidayName(date, holidays)
-    return name ? `${base} ${name}` : base
-  }
 }
