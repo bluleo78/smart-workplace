@@ -4,6 +4,7 @@
 // 표시 제목 폭 → 편집 입력 minWidth 는 「제목 편집 폭 (WP-2774)」 describe.
 import { act, fireEvent, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
+import type { ReactNode } from 'react'
 import { toast } from 'sonner'
 import { describe, expect, it, vi } from 'vitest'
 
@@ -615,4 +616,21 @@ describe('InlineEditableTitle 말줄임 툴팁(WP-2728)', () => {
     renderWithProviders(<InlineEditableTitle title={LONG} onSave={vi.fn()} disabled={false} commitOnBlur={false} />)
     expect(screen.getByText(LONG)).not.toHaveAttribute('title')
   })
+})
+
+// WP-3083 — heading 콜백은 두 번째 인자로 편집 여부를 받는다(편집 중 제목 감싸개가 접근 이름을 바꾸는 근거).
+describe('InlineEditableTitle heading 콜백 편집 상태 (WP-3083)', () => {
+  // 데스크톱(입력칸)·모바일(textarea, commitOnBlur=false) 두 편집 경로 모두
+  it.each([{ commitOnBlur: true }, { commitOnBlur: false }])(
+    'heading 콜백은 보기 모드에서 editing=false, 편집 모드에서 editing=true 를 받는다 (commitOnBlur=$commitOnBlur)',
+    ({ commitOnBlur }) => {
+      const heading = vi.fn((c: ReactNode) => <h1>{c}</h1>)
+      renderWithProviders(
+        <InlineEditableTitle title="원본" onSave={vi.fn(async () => true)} disabled={false} commitOnBlur={commitOnBlur} heading={heading} />,
+      )
+      expect(heading).toHaveBeenLastCalledWith(expect.anything(), { editing: false })
+      fireEvent.click(screen.getByRole('button', { name: '제목 편집' }))
+      expect(heading).toHaveBeenLastCalledWith(expect.anything(), { editing: true })
+    },
+  )
 })

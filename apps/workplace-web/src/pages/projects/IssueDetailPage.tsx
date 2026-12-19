@@ -97,12 +97,13 @@ import { ISSUES_TAB_STATE, projectTabPath } from './tabs/projectTabs';
 
 /**
  * 이슈 상세 본문 제목 h1 — 그리는 동안 모바일 문맥에 등록해 상세 바(‹ + 이슈 키)를 span 으로 내린다(보이는 h1 하나, WP-3062).
- * aria-label 명시 — 없으면 자식 편집 버튼 이름("제목 편집")이 heading 이름에 붙어 "{제목} 제목 편집"으로 읽힌다(#791, WCAG 1.3.1).
+ * 보기 모드엔 aria-label 명시 — 없으면 자식 편집 버튼 이름("제목 편집")이 heading 이름에 붙어 "{제목} 제목 편집"으로 읽힌다(#791, WCAG 1.3.1).
+ * 편집 중엔 h1 이 입력칸을 감싸 이름이 입력 값에서 계산되므로 저장된 제목을 붙이지 않는다 — 화면 읽기 도구가 옛 제목을 읽지 않게(WP-3083).
  */
-function IssueTitleHeading({ ref, title, children }: { ref: Ref<HTMLHeadingElement>; title: string; children: ReactNode }) {
+function IssueTitleHeading({ ref, title, editing, children }: { ref: Ref<HTMLHeadingElement>; title: string; editing: boolean; children: ReactNode }) {
   useRegisterMobilePageHeading(true);
   return (
-    <h1 ref={ref} className="text-2xl leading-8 font-semibold tracking-tight" aria-label={title}>
+    <h1 ref={ref} className="text-2xl leading-8 font-semibold tracking-tight" aria-label={editing ? undefined : title}>
       {children}
     </h1>
   );
@@ -644,8 +645,8 @@ export default function IssueDetailPage() {
               {/* 제목 + 유형/차단 배지 — 헤더는 브레드크럼만 담당하므로 본문 상단으로 이동(Jira 패턴). */}
               <div className="space-y-2" data-testid="issue-title-heading">
                 <InlineEditableTitle
-                  heading={(content) => (
-                    <IssueTitleHeading ref={titleRef} title={summary.title}>
+                  heading={(content, { editing }) => (
+                    <IssueTitleHeading ref={titleRef} title={summary.title} editing={editing}>
                       {content}
                     </IssueTitleHeading>
                   )}

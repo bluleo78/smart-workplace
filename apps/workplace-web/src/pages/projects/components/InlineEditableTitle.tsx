@@ -74,9 +74,10 @@ export function InlineEditableTitle({
   /**
    * 제목·입력칸을 감쌀 제목 요소(h1 등) — 표시 모드의 제목·연필, 편집 모드의 입력칸만 감싼다.
    * 충돌·그사이 바뀜 안내(role=alert·단추)는 감싸개 밖(앞 형제)에 둔다 — 제목 접근 이름(aria-label)에 안내가 가려지고 제목 안에 컨트롤이 생기는 것을 막는다(WP-2095 리뷰 6).
+   * 두 번째 인자로 편집 여부 — 편집 중엔 저장된 제목을 접근 이름으로 붙이지 않게(WP-3083).
    * 없으면 감싸지 않는다(기본은 그대로 돌려줌 — 개인 작업 패널·모바일).
    */
-  heading?: (content: ReactNode) => ReactNode;
+  heading?: (content: ReactNode, state: { editing: boolean }) => ReactNode;
 }) {
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState(title);
@@ -282,7 +283,7 @@ export function InlineEditableTitle({
         </button>
       </span>
     );
-    return heading(display);
+    return heading(display, { editing: false });
   }
 
   // 모바일 — 자동 확장 textarea(rows=1). Enter 는 줄바꿈이 아니라 저장(R5), Esc 취소. 한글 조합·확정 꼬리 Enter 는 무시.
@@ -364,7 +365,7 @@ export function InlineEditableTitle({
   return (
     <div className="space-y-2" {...containerProps}>
       {banner}
-      {heading(field)}
+      {heading(field, { editing: true })}
     </div>
   );
 }
