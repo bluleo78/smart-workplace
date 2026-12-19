@@ -132,13 +132,54 @@ dependencies {
     testRuntimeOnly("org.junit.platform:junit-platform-launcher")
 }
 
+// 테스트 JVM 의 OOM 힙 덤프(각 ~2.5GB)가 작업 폴더에 지워지지 않고 쌓이는 문제(WP-3080)를 막는다.
+// 덤프는 build/heapdumps 에만 쓰게 하고, Test 시작 때 그 폴더와 옛 기본 위치(프로젝트 폴더의 java_pid*.hprof)를 합쳐
+// 정리한다 — 늘 남는 수는 「최신 1개 + 최근 1시간 안의 덤프」(포크 여럿이 한 회차에 OOM 한 덤프)다.
+val heapDumpDir: File = layout.buildDirectory.dir("heapdumps").get().asFile
+
+// 정리 로직은 스크립트 함수가 아니라 object 에 둔다 — 스크립트 함수를 task 람다에서 부르면 스크립트 객체가 캡처돼
+// 설정 캐시 직렬화가 실패한다(--configuration-cache 를 쓰는 pre-commit·full-regression 이 깨진다).
+object HeapDumpPruner {
+    /** 최근 이만큼 안에 바뀐 덤프는 지우지 않는다 — 같은 회차의 다른 Test 태스크(archTest)나 아직 쓰는 중인 덤프를 지우지 않게. */
+    private const val RECENT_MS = 60 * 60 * 1000L
+    private val PID_ONLY = Regex("""java_pid(\d+)\.hprof""")
+
+    fun prune(dumpDir: File, legacyDir: File, now: Long, log: (String) -> Unit) {
+        // 덤프 폴더와 옛 위치의 *.hprof 를 모아 수정 시각 내림차순으로 정렬한다.
+        val dumps = listOf(dumpDir, legacyDir)
+            .flatMap { dir ->
+                dir.listFiles { f -> f.isFile && f.name.endsWith(".hprof") && (dir == dumpDir || f.name.startsWith("java_pid")) }
+                    ?.toList() ?: emptyList()
+            }
+            .sortedByDescending { it.lastModified() }
+        // 최신 1개(분석 대상)와 최근 1시간 안의 덤프만 두고 나머지는 지운다.
+        val old = dumps.drop(1).filter { now - it.lastModified() >= RECENT_MS }
+        old.forEach { f -> if (f.delete()) log("힙 덤프 삭제: ${f.absolutePath}") }
+        // 남긴 덤프가 JVM 기본 이름(java_pid<pid>.hprof)이면 수정 시각을 붙여 이름을 비운다 — JVM 은 같은 이름이 있으면
+        // 덮어쓰지 않아, Pod 안에서 PID 가 다시 쓰이면 다음 OOM 의 덤프가 생기지 않는다.
+        (dumps - old.toSet()).forEach { f ->
+            val m = PID_ONLY.matchEntire(f.name) ?: return@forEach
+            val target = File(f.parentFile, "java_pid${m.groupValues[1]}-${f.lastModified()}.hprof")
+            if (!target.exists()) f.renameTo(target)
+        }
+    }
+}
+
 tasks.withType<Test> {
     useJUnitPlatform()
     // 테스트 워커 힙: Gradle 기본 512m 은 캐시된 Spring 컨텍스트(포크마다 최대 32개)에서 OOM("Java heap space")으로
     // 워커가 죽는다. 여유를 두고 1.5g 로 올리고, 재발 시 원인 분석용 힙 덤프를 남긴다. ArchUnit 전체 임포트는 이 힙에
     // 얹히면 OOM 이 나서 archTest 로 뗐다(WP-2994).
+    // 덤프는 build/heapdumps 로 고정하고(WP-3080) 시작 전 폴더를 만들고 정리한다(JVM 은 폴더가 없으면 덤프를 못 쓴다).
+    // 끝에서는 정리하지 않는다 — 방금 OOM 한 포크들의 덤프를 분석 전에 지우지 않게. 다음 Test 시작이 줄인다.
     maxHeapSize = "1536m"
-    jvmArgs("-XX:+HeapDumpOnOutOfMemoryError")
+    val dumpDir = heapDumpDir
+    val legacyDir = projectDir
+    jvmArgs("-XX:+HeapDumpOnOutOfMemoryError", "-XX:HeapDumpPath=${dumpDir.absolutePath}")
+    doFirst {
+        dumpDir.mkdirs()
+        HeapDumpPruner.prune(dumpDir, legacyDir, System.currentTimeMillis()) { logger.lifecycle(it) }
+    }
     // 테스트 클래스를 여러 JVM 포크로 나눠 병렬 실행(WP-114). 포크마다 Testcontainers DB·저장소 루트
     // (application-test.yml, worker 번호별)가 따로라 격리가 유지된다. JVM 내부 병렬은 쓰지 않는다 —
     // IntegrationTestBase 의 세션 GUC 리셋이 단일 스레드 실행을 전제로 한다.

@@ -30,12 +30,17 @@
 # 로컬 설계 폴더(WP-2707): list 전에 저장소 .git/info/exclude 에 `docs/superpowers/`·`.superpowers/` 를 넣는다(agent-project repo·sync 와 같다, gw_git_exclude —
 #   이미 있으면 더하지 않고 실패해도 진행). 그 폴더의 새 파일은 dirty 로 세지 않아 워크트리가 지워진다. 이미 추적 중인 파일을 고친 것은 여전히 dirty 다.
 #   --skip-active 로 건너뛴 저장소에는 넣지 않는다. 떠난 저장소 폴더를 지울 때는 MAIN 의 그 폴더에 무시된 파일이 있으면 「커밋 안 한 변경」으로 남긴다.
+# 힙 덤프(WP-3080): 저장소마다 24시간(1440분) 넘은 덤프(`.work-loop/state/`·`build/heapdumps/` 아래의 `*.hprof`, 어디서든 `java_pid*.hprof`)를 지운다(as_heapdumps, as_repo 맨 앞 — --skip-active 로 건너뛰는 저장소도 한다).
+#   풀테스트 api 테스트 JVM 의 OOM 힙 덤프(각 ~2.5GB)가 AI 작업 폴더로 옮겨져 쌓여 디스크를 채운 일이 있어, gradle 이 테스트 시작 때 정리하는 것(build.gradle.kts HeapDumpPruner)을
+#   넘어 밖으로 옮겨진 덤프를 잡는 안전망이다. 칸이 도는 저장소가 사고 지점이라 건너뜀과 상관없이 돈다. 하루 안 된 덤프는 분석 중일 수 있어 두고,
+#   node_modules·.git 아래는 찾지 않는다(찾는 시간과 남의 파일을 피한다). 워크트리를 포함해 저장소 안의 덤프 자리를 본다.
 # 이슈 챗 알림은 하지 않는다(MCP 가 없다) — 남긴 이슈는 칸의 work-loop 2-1 이 맡아 알린다. 정리 보류 기록(state/sweep/<키>)은 쓰지 않는다.
 #
 # stdout 한 줄씩 `<프로젝트 키>\t<결과>` — 결과는 worktree-sweep remove 의 출력(removed …·kept …) 그대로이거나:
 #   skip 칸이 도는 저장소 — 건너뜀(--skip-active 이고 loop-lock status 가 held) ·
 #   kept <이슈 키>: <상태>(list 의 ok 아닌 상태, 또는 서버의 끝나지 않은 상태) · kept <이슈 키>: 상태 확인 실패(<gw-issue-status 종료 코드>) ·
 #   kept <이슈 키>: 서버에 닿지 못함 · kept <키>: 지우기 실패(<종료 코드>) · skip fetch-failed(list 가 fetch 에 실패) · skip list-failed(<종료 코드>) ·
+#   removed heapdump <저장소 기준 상대 경로>(24시간 넘은 힙 덤프를 지움, WP-3080) · kept heapdump <상대 경로>: 지우기 실패(남은 후보 수에는 세지 않는다) ·
 #   (떠난 저장소만, WP-2706) removed repo(repos/<키> 폴더째 지움) · removed repo: 쓰레기 남음(옮긴 뒤 rm 이 다 지우지 못함 — 다음 시작이 치움) ·
 #   kept repo: <이유>(list 실패·남긴 후보 <n>개·워크트리 <n>개 남음·커밋 안 한 변경·원격 확인 실패·올리지 않은 커밋·stash 있음·칸을 띄우는 중·칸이 도는 중·지우기 실패)
 # 실패한 조회·지우기의 이유 한 줄은 stderr 로 그대로 흘린다. 종료 코드: 0(남긴 것이 있어도) · 2 사용법(AI 폴더가 아님·알 수 없는 옵션·인자 수 오류).
@@ -259,10 +264,33 @@ as_repo_prune() {
   return 0
 }
 
+# 24시간 넘은 힙 덤프 지우기 — as_heapdumps <저장소> <프로젝트 키>(WP-3080).
+# 지우지 못한 줄은 as_out 을 거치지 않고 직접 낸다 — `kept ` 로 시작해도 이슈 후보가 아니라 떠난 저장소의 _as_kept 를 올리면 안 된다.
+as_heapdumps() {
+  # 대상은 덤프가 생기거나 옮겨지는 곳만 — work-loop 상태 폴더·gradle 덤프 폴더 아래의 *.hprof 와 어디서든 JVM 기본 이름(java_pid*) 이다.
+  # 저장소에 넣어 둔 다른 .hprof(테스트 자료 등)는 checkout 시각이 mtime 이라 지우면 워크트리가 dirty 가 되므로 건드리지 않는다.
+  _as_hl=$(find "$1" \( -name node_modules -o -name .git \) -prune -o -type f -name '*.hprof' \( -path '*/.work-loop/state/*' -o -path '*/build/heapdumps/*' -o -name 'java_pid*' \) -mmin +1440 -print 2>/dev/null </dev/null)
+  [ -n "$_as_hl" ] || return 0
+  while IFS= read -r _as_hf; do
+    # 이름에 줄바꿈이 든 파일은 줄로 잘려 없는 경로가 된다 — 없는 것을 지웠다고 내지 않는다.
+    [ -f "$_as_hf" ] || continue
+    if rm -f -- "$_as_hf" </dev/null 2>/dev/null; then
+      printf '%s\tremoved heapdump %s\n' "$2" "${_as_hf#"$1"/}"
+    else
+      printf '%s\tkept heapdump %s: 지우기 실패\n' "$2" "${_as_hf#"$1"/}"
+    fi
+  done <<HEAPDUMP_EOF
+$_as_hl
+HEAPDUMP_EOF
+  return 0
+}
+
 # 저장소 하나 — as_repo <저장소> <프로젝트 키>.
 as_repo() {
   _as_busy=""
   _as_kept=0
+  # 오래된 힙 덤프는 건너뜀(--skip-active) 판정보다 먼저 지운다(WP-3080).
+  as_heapdumps "$1" "$2"
   # --skip-active 이고 칸이 도는 저장소면 list 도 부르지 않고 건너뛴다. status 는 읽기 전용이고 held <pid> | free 를 exit 0 으로 낸다.
   # exit 0 이 아니면(WP-3038 — 저장소 main 폴더가 아니어서 MAIN 거절 exit 2 등) 칸이 쥐었는지 알 수 없으니 held 처럼 건너뛴다 —
   # 모르는 채로 떠난 저장소 판정·as_repo_prune 까지 가면 도는 칸의 저장소를 지울 수 있다(WP-3038 리뷰 후속).

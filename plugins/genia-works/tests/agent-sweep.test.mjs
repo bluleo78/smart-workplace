@@ -4,7 +4,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
 import { createServer } from 'node:http';
-import { mkdtempSync, mkdirSync, writeFileSync, existsSync, rmSync, realpathSync, symlinkSync, chmodSync, readdirSync, readFileSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, writeFileSync, existsSync, rmSync, realpathSync, symlinkSync, chmodSync, readdirSync, readFileSync, utimesSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -947,6 +947,60 @@ test('agent-sweep 은 exclude 에 두 줄이 이미 있는 떠난 저장소라�
     assert.equal(existsSync(join(a, 'docs', 'superpowers', 'plans', 'p.md')), true);
     assert.equal(existsSync(join(b, 'apps', 'web', '.superpowers', 'sdd', 'progress.md')), true);
     assert.equal(existsSync(c), false);
+  } finally {
+    srv.close();
+  }
+});
+
+/** 힙 덤프 파일 하나 — 경로(저장소 기준)에 두고 mtime 을 hoursAgo 시간 전으로 맞춘다(WP-3080). */
+function dump(main, rel, hoursAgo) {
+  const p = join(main, rel);
+  mkdirSync(dirname(p), { recursive: true });
+  writeFileSync(p, 'hprof');
+  const when = new Date(Date.now() - hoursAgo * 3600 * 1000);
+  utimesSync(p, when, when);
+  return p;
+}
+
+test('오래된 힙 덤프는 덤프 자리에서 지우고 새 덤프·저장소 자료는 남긴다 (WP-3080)', async (t) => {
+  const f = fixture(t);
+  const wp = f.repo('WP');
+  const old1 = dump(wp, '.work-loop/state/jobs/old.hprof', 25);
+  const old2 = dump(wp, '.claude/worktrees/x/apps/workplace-api/build/heapdumps/old2.hprof', 25);
+  const fresh = dump(wp, '.work-loop/state/jobs/new.hprof', 0);
+  const mod = dump(wp, 'node_modules/pkg/old3.hprof', 25);
+  const pid = dump(wp, 'apps/workplace-api/java_pid42.hprof', 25);
+  const fixtureDump = dump(wp, 'src/test/resources/sample.hprof', 25);
+  const srv = await fakeServer({});
+  try {
+    const r = await runAsync(f, 'agent-sweep', [f.aiDir], { GENIA_WORKS_API_URL: srv.url, ...fakePs(f) });
+    assert.equal(r.status, 0, r.stderr);
+    assert.equal(existsSync(old1), false);
+    assert.equal(existsSync(old2), false);
+    assert.equal(existsSync(fresh), true);
+    assert.equal(existsSync(mod), true);
+    assert.equal(existsSync(pid), false);
+    assert.equal(existsSync(fixtureDump), true);
+    assert.match(r.stdout, /^WP\tremoved heapdump apps\/workplace-api\/java_pid42\.hprof$/m);
+    assert.match(r.stdout, /^WP\tremoved heapdump \.work-loop\/state\/jobs\/old\.hprof$/m);
+    assert.match(r.stdout, /^WP\tremoved heapdump \.claude\/worktrees\/x\/apps\/workplace-api\/build\/heapdumps\/old2\.hprof$/m);
+  } finally {
+    srv.close();
+  }
+});
+
+test('칸이 도는 저장소(--skip-active)도 오래된 힙 덤프는 지운다 (WP-3080)', async (t) => {
+  const f = fixture(t);
+  const wp = f.repo('WP');
+  holdLoopLock(wp, ACTIVE_KEY);
+  const old = dump(wp, '.work-loop/state/jobs/old.hprof', 25);
+  const srv = await fakeServer({});
+  try {
+    const r = await runAsync(f, 'agent-sweep', ['--skip-active', f.aiDir], { GENIA_WORKS_API_URL: srv.url, ...fakePs(f) });
+    assert.equal(r.status, 0, r.stderr);
+    assert.equal(existsSync(old), false);
+    assert.match(r.stdout, /^WP\tskip 칸이 도는 저장소 — 건너뜀$/m);
+    assert.match(r.stdout, /^WP\tremoved heapdump \.work-loop\/state\/jobs\/old\.hprof$/m);
   } finally {
     srv.close();
   }

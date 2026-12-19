@@ -69,6 +69,15 @@ main push 마다 CI `verify` 가 web vitest 를 돕니다. 풀테스트는 vites
 | web E2E | `scripts/husky/run-locked.sh sh -c 'cd apps/workplace-web && E2E_SERVER=preview pnpm test:e2e <spec>'` |
 | admin E2E | `cd apps/workplace-admin && pnpm test:e2e <spec>` |
 
+## 힙 덤프 (WP-3080)
+
+api 테스트 JVM 이 OOM 으로 죽으면 힙 덤프(`*.hprof`, 각 ~2.5GB)가 남습니다. 디스크를 채우지 않도록 다음 규칙을 따릅니다.
+
+- 위치는 `apps/workplace-api/build/heapdumps` 로 고정입니다. 옛 기본 위치(`apps/workplace-api/java_pid*.hprof`)에 남은 덤프도 같이 셉니다.
+- gradle 이 테스트를 시작할 때마다 최신 1개와 최근 1시간 안의 덤프(한 회차에 포크 여럿이 OOM 한 것)만 남기고 지웁니다. 끝에서는 지우지 않아 방금 난 덤프는 모두 남습니다. 남긴 덤프의 JVM 기본 이름 `java_pid<pid>.hprof` 는 `java_pid<pid>-<수정 시각>.hprof` 로 바꿉니다(JVM 은 같은 이름이 있으면 새 덤프를 쓰지 않는다).
+- 분석은 그 자리에서 합니다. `.work-loop/state/` 같은 곳으로 옮기지 않습니다. 옮겼다면 분석 뒤 바로 지웁니다.
+- 안전망: 플러그인 agent-sweep(Pod 부팅·감독의 디스크 정리)이 24시간 넘은 덤프를 지웁니다 — 대상은 `.work-loop/state/` 아래와 `build/heapdumps/` 아래의 `*.hprof`, 그리고 어디서든 `java_pid*.hprof` 입니다(저장소에 넣어 둔 다른 `.hprof` 는 건드리지 않는다).
+
 ## 생성 코드 (jOOQ)
 
 `apps/workplace-api/src/main/generated`(jOOQ)는 손 머지가 충돌하면 다시 만들어 넣습니다. 머지 워크트리에서 다음을 돌립니다(Docker 필요 — 임시 Postgres 에 마이그레이션을 적용해 만든다).
