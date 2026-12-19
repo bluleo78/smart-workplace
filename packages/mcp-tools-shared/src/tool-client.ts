@@ -1211,7 +1211,7 @@ export interface IssueWorkflowViewRow {
     suspendReason?: {
       rule: 'UNRESPONSIVE' | 'BLOCKED' | 'FAILED' | 'VISIT_LIMIT';
       message: string | null;
-      /** WP-3035: 반응 없음(UNRESPONSIVE)의 세부 까닭 — 'OFFLINE'(담당 AI 가 2시간 넘게 접속하지 않음)이면 채워지고 그 밖에는 없다. 옛 서버엔 없을 수 있다. */
+      /** WP-3035: 반응 없음(UNRESPONSIVE) 멈춤의 세부 까닭 — 멈춤 이벤트의 판정 규칙(PICKUP·SILENCE·OFFLINE 등, OFFLINE 은 담당 AI 가 2시간 넘게 접속하지 않음). 반응 없음이 아니거나 기록이 없으면 null. 옛 서버엔 없을 수 있다. */
       cause?: string | null;
     } | null;
     /** WP-2401: 담당 AI 계정 사용 한도 대기 — 아니면 null. 옛 서버엔 없을 수 있다. */

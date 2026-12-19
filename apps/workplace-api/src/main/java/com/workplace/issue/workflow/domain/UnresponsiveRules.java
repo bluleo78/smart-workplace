@@ -192,12 +192,15 @@ public final class UnresponsiveRules {
           : Verdict.ofAlive();
     }
     Verdict v = judgeBase(f, u, enteredAt, now);
-    // 반응 없음인데 계정이 사용 한도에 닿았으면 멈춤이 아니라 한도 대기다(WP-2401) — 한도가 아닌 상태·묶이지 않은 AI 는 그대로.
-    if (v.unresponsive() && f.limit() != null && f.limit().limitReached()) {
-      return new Verdict(false, LIMIT_WAIT, v.threshold(), v.busyKeys());
-    }
-    if (!v.unresponsive() && offlineFor(f, visitBase, offlineAfter, now)) {
+    boolean limited = f.limit() != null && f.limit().limitReached();
+    // 오프라인 시간을 넘겼으면 OFFLINE — 기존 판정이 반응 있음일 때, 또는 한도에 닿았을 때(WP-3035 리뷰 후속: 한도가 풀려도 접속하지 않은 AI 는
+    // 일을 잇지 못하니 한도 대기보다 먼저 사람에게 알린다). 기존 판정이 한도 아닌 반응 없음(SILENCE 등)이면 그 판정을 그대로 쓴다.
+    if ((!v.unresponsive() || limited) && offlineFor(f, visitBase, offlineAfter, now)) {
       return offlineVerdict(offlineAfter);
+    }
+    // 반응 없음인데 계정이 사용 한도에 닿았으면 멈춤이 아니라 한도 대기다(WP-2401) — 한도가 아닌 상태·묶이지 않은 AI 는 그대로.
+    if (v.unresponsive() && limited) {
+      return new Verdict(false, LIMIT_WAIT, v.threshold(), v.busyKeys());
     }
     return v;
   }
