@@ -6,6 +6,7 @@ import { useEffect, useState } from 'react'
 import { MessageComposer } from '@/components/chat/MessageComposer'
 import { MessageList } from '@/components/chat/MessageList'
 import { subPaneHeaderClass } from '@/components/layout/Page'
+import { LoadErrorState } from '@/components/LoadErrorState'
 import type { MentionCandidate } from '@/components/mentions/types'
 import { MobileDetailBar } from '@/components/mobile/MobileDetailBar'
 import { Button } from '@/components/ui/button'
@@ -14,6 +15,7 @@ import { useMarkThreadRead } from '@/hooks/queries/useMarkThreadRead'
 import { useThreadReplies } from '@/hooks/queries/useThreadReplies'
 import { useIsMobile } from '@/hooks/useIsMobile'
 import { channelHashName } from '@/lib/channelHashName'
+import { failedWithoutData } from '@/lib/queryFailure'
 import { isThreadParentRejected } from '@/lib/threadParentRejected'
 import { cn } from '@/lib/utils'
 import type { MessageResponse, UserKind } from '@/types/messaging'
@@ -43,7 +45,9 @@ const REJECTED_ROOT_NOTICE = '이 메시지에는 답글을 달 수 없습니다
 
 export function ThreadPanel({ channelId, channelName, isDm = false, parent, members, me, archived, blockedNotice, canMarkRead = true, onClose }: ThreadPanelProps) {
   const isMobile = useIsMobile()
-  const { data } = useThreadReplies(parent.id)
+  const repliesQ = useThreadReplies(parent.id)
+  const { data } = repliesQ
+  const repliesFailed = failedWithoutData(repliesQ)
   // 스레드 답글은 ASC 페이지. MessageList 가 내부에서 reverse 하므로 reverse 해서 넘긴다(원복).
   const replies = (data?.pages.flatMap((p) => p.items) ?? []).slice().reverse()
   const reply = useCreateReply(channelId, parent.id, me)
@@ -118,7 +122,8 @@ export function ThreadPanel({ channelId, channelName, isDm = false, parent, memb
         <div className="border-t" />
         {/* 답글 목록 — 답글 id 로 채널 watermark 가 전진하면 안 되므로 mark-read 비활성. */}
         <MessageList
-          messages={replies}
+          // 답글 조회가 실패하면 합성/빈 안내를 그리지 않는다 — 실패 안내(LoadErrorState)가 대신 보인다(WP-3064).
+          messages={repliesFailed ? [] : replies}
           // 답글 첫 조회 전엔 첨부 뷰어 열림 표식을 지우지 않는다(WP-279).
           ready={data !== undefined}
           channelId={channelId}
@@ -128,21 +133,33 @@ export function ThreadPanel({ channelId, channelName, isDm = false, parent, memb
           disableMarkRead
           readOnly={archived}
           emptyState={
-            /* 답글 0건일 때 빈 공백 대신 안내 메시지 표시. 보관된 채널은 답글을 쓸 수 없으니 답글을 권하지 않는다(WP-843). */
-            <div className="flex flex-col items-center gap-2 py-8 text-center text-sm text-muted-foreground">
-              <MessageSquare className="h-6 w-6" />
-              {archived || rootDeleted ? (
-                <p>답글이 없습니다.</p>
-              ) : (
-                <>
-                  <p>아직 답글이 없습니다.</p>
-                  <p className="text-xs">첫 번째 답글을 남겨보세요.</p>
-                </>
-              )}
-            </div>
+            repliesFailed
+              ? undefined
+              : /* 답글 0건일 때 빈 공백 대신 안내 메시지 표시. 보관된 채널은 답글을 쓸 수 없으니 답글을 권하지 않는다(WP-843). */
+                <div className="flex flex-col items-center gap-2 py-8 text-center text-sm text-muted-foreground">
+                  <MessageSquare className="h-6 w-6" />
+                  {archived || rootDeleted ? (
+                    <p>답글이 없습니다.</p>
+                  ) : (
+                    <>
+                      <p>아직 답글이 없습니다.</p>
+                      <p className="text-xs">첫 번째 답글을 남겨보세요.</p>
+                    </>
+                  )}
+                </div>
           }
         />
       </div>
+      {repliesFailed && (
+        <div className="border-t px-1 py-1">
+          <LoadErrorState
+            variant="inline"
+            title="답글을 불러오지 못했습니다"
+            queries={[repliesQ]}
+            testId="thread-replies-error"
+          />
+        </div>
+      )}
       {serverRejectedRoot && !composerNotice && (
         <p role="alert" className="border-t px-3 pt-2 text-sm text-muted-foreground" data-testid="thread-root-deleted-notice">
           {REJECTED_ROOT_NOTICE}

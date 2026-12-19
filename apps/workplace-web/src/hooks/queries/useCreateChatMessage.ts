@@ -9,6 +9,7 @@ import { chatApi } from '../../api/chat';
 import type { MentionCandidate } from '../../components/mentions/types';
 import { handleApiError } from '../../lib/api-error';
 import { hydrateMentions } from '../../lib/chat-mentions';
+import { failedWithoutData } from '../../lib/queryFailure';
 import type {
   ChatMessagePage,
   ChatMessageResponse,
@@ -42,6 +43,13 @@ export function useCreateChatMessage(
       const key = chatKeys.messages(threadId);
       // 조회 취소 + 복구 필요 표시(캐시 없음/진행 중 조회). 스냅숏은 들고 가지 않는다.
       await beginOptimisticSend(qc, key);
+
+      // WP-3064: 목록이 이미 실패했다면 합성 1페이지를 만들지 않는다 — 실패 안내가 보이게 목록은 그대로 두고,
+      // 전송 끝난 뒤 복구 재조회로 진짜 목록을 되살린다.
+      const state = qc.getQueryState(key);
+      if (failedWithoutData({ data: state?.data, errorUpdateCount: state?.errorUpdateCount ?? 0, isPlaceholderData: (state as { isPlaceholderData?: boolean } | undefined)?.isPlaceholderData })) {
+        return undefined;
+      }
 
       const tempId = -Math.floor(Math.random() * 1_000_000_000);
       const optimistic: ChatMessageResponse = {
@@ -81,6 +89,7 @@ export function useCreateChatMessage(
       const key = chatKeys.messages(threadId);
       // 임시 행 → 서버 메시지 치환(없으면 삽입, SSE echo 와 id dedup), 복구가 필요하면 마지막 전송 뒤 목록 재조회(WP-1872).
       if (ctx) settleOptimisticRow(qc, key, ctx.tempId, saved, 'start');
+      else finishOptimisticSend(qc, key);
     },
 
     onError: (err, _payload, ctx) => {
