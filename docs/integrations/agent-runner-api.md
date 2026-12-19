@@ -179,11 +179,13 @@ Gemini 로그인 계정을 넣거나 원문을 바꾸면(WP-3014) Works 가 그 
 **결과 보고** — `PUT /api/v1/agent-runtime/runner/model-probes/{id}/result` → `204`
 
 ```json
-{ "ok": true, "models": [{ "id": "gemini-4-neon-high", "label": "Gemini 4 Neon (High)", "efforts": ["LOW", "HIGH"] }] }
+{ "ok": true, "models": [{ "id": "gemini-4-neon-high", "label": "Gemini 4 Neon (High)", "efforts": ["LOW", "HIGH"] }],
+  "usage": { "fiveHour": { "usedPercent": 75, "resetsAt": "2026-12-19T10:00:00Z", "secondaryUsedPercent": 10 }, "weekly": { "usedPercent": 5 } } }
 { "ok": false, "reason": "sign_in" }
 ```
 
 - 종료 메시지의 `models` 를 `ok:true`·`models` 로, `error` 를 `ok:false`·`reason` 으로 옮긴다. 목록은 중복을 덜고 최대 100개만 저장하며 `reason` 은 64자로 자른다.
+- `usage`(선택, WP-3043)는 종료 메시지의 `usage` 를 그대로 옮긴 것으로 창 `fiveHour`·`weekly` 각각 `usedPercent`(0~100)·`resetsAt`·`secondaryUsedPercent`·`secondaryResetsAt`(ISO-8601)을 가진다. Works 는 **이 결과를 받아들였고 `ok:true` 일 때만**, 그 받기의 계정·원문 버전이 아직 지금 것이면 그 계정의 5시간·주간 사용량으로 저장한다(소수 둘째 자리 반올림). 범위 밖 `usedPercent` 는 그 창을, 범위 밖 `secondaryUsedPercent` 는 보조 값만, 형식이 틀린 시각은 그 시각만 버리고 모델 결과는 그대로 받는다(사용량 때문에 400 이 되지 않는다). 끝났거나 만료된 받기·`ok:false`·원문이 바뀐 뒤의 `usage` 는 저장하지 않는다. 버린 창이 없으면 보고에 없는(키 없음·`null`) 창의 옛 값을 지우고(Pod 사용량 보고와 같다), 버린 창이 하나라도 있으면 저장된 창을 갈아 끼우지 않고 받은 창만 덮어쓴다 — runner 는 종료 메시지에 있었지만 버린 창을 빈 객체 `{}` 로 보내 이것을 알린다.
 - 이미 끝났거나 5분이 지난 받기에 늦게 온 결과는 `204` 로 받고 **무시한다**(끝난 상태를 되돌리지 않는다). 이 위치의 받기가 아니거나 없는 id 면 404 `RUNNER_SECRET_NOT_FOUND`.
 
 ### 관찰 상태 보고 — `POST /api/v1/agent-runtime/runner/observed`

@@ -128,7 +128,27 @@ export interface ProbeModelOption {
 }
 
 /** 모델 목록 받기 결과 — 보고 본문이자 받기 Pod 를 읽은 결과다. ok 면 models, 아니면 reason(64자 이하 짧은 코드). */
-export type ModelProbeResultBody = { ok: true; models: ProbeModelOption[] } | { ok: false; reason: string };
+export type ModelProbeResultBody = { ok: true; models: ProbeModelOption[]; usage?: ProbeUsage } | { ok: false; reason: string };
+
+/** 받기 Pod 가 함께 돌려준 사용량 창 하나(WP-3043) — usedPercent 는 0~100, resetsAt 류는 ISO 시각. */
+export interface ProbeUsageWindow {
+  usedPercent: number;
+  resetsAt?: string;
+  secondaryUsedPercent?: number;
+  secondaryResetsAt?: string;
+}
+
+/**
+ * 종료 메시지에 있었지만 runner 가 버린 창(WP-3043 리뷰) — 빈 객체로 보내 Works 가 「보고 안 됨」과 갈라, 버린 창이 있는 보고로는
+ * 저장된 창을 갈아 끼우지 않게 한다(버린 창의 옛 값이 지워지지 않게).
+ */
+export type RejectedUsageWindow = Record<string, never>;
+
+/** 계정의 5시간·주간 사용량 — 읽은 창은 그 값, 있었지만 버린 창은 빈 객체, 종료 메시지에 없던 창은 키가 없다. */
+export interface ProbeUsage {
+  fiveHour?: ProbeUsageWindow | RejectedUsageWindow;
+  weekly?: ProbeUsageWindow | RejectedUsageWindow;
+}
 
 /** AI 의 저장소 토큰 전부(활성만, host 오름차순) — 등록이 없으면 version null·빈 배열. */
 export interface RepoSecretsResponse {
