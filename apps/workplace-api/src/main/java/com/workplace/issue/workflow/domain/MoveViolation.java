@@ -71,6 +71,14 @@ public record MoveViolation(int status, String code, String message, Map<String,
   }
 
   /**
+   * 복구 「노드로 옮기기」로 질문 단계에 보내는데 질문(남길 말)이 없다(WP-3084) — 조치에는 결과가 없어 commentRequired 의 「이 결과로」 문구가 맞지
+   * 않으므로 같은 코드에 조치에 맞는 문구를 싣는다(코드로 가르는 클라이언트는 그대로 동작한다).
+   */
+  public static MoveViolation recoverQuestionRequired() {
+    return new MoveViolation(422, "WORKFLOW_COMMENT_REQUIRED", "질문 단계로 옮기려면 질문을 적어 주세요.", Map.of());
+  }
+
+  /**
    * 질문 결과의 의견(이슈 챗 질문 글이 된다, WP-2093)이 챗 글 상한을 넘는다 — 그대로 올리면 챗 본문 DB 제약에 걸려 500 이 나므로 이동 전에 거절한다.
    */
   public static MoveViolation questionTooLong(int max) {

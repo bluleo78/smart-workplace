@@ -40,6 +40,18 @@ public final class OutputRules {
   }
 
   /**
+   * 질문 경로 노드인지 — 질문의 답을 받는 노드(returnTo 가 있는 human_task 이고 결과가 모두 answered). 복구 「노드로 옮기기」가 이 노드로 보낼
+   * 때 남길 말을 질문 글로 받는 판정이며 웹 isQuestionPathNode 와 같은 조건이다.
+   */
+  public static boolean isQuestionPathNode(Node node) {
+    return node != null
+        && NodeTypes.HUMAN_TASK.equals(node.type())
+        && node.returnTo() != null
+        && !node.outcomes().isEmpty()
+        && node.outcomes().keySet().stream().allMatch(ReservedOutcomes.ANSWERED::equals);
+  }
+
+  /**
    * 이 결과로 넘길 때 의견이 꼭 있어야 하는지 — 정의의 requireComment, 또는 질문 결과(WP-3073: 의견이 이슈 챗 질문 글이 되므로 비면 확인자가 답할
    * 질문이 남지 않는다). 서버 이동 판정(MoveRules)과 화면에 내보내는 결과 뷰가 이 한 곳을 같이 써 둘이 어긋나지 않게 한다.
    */

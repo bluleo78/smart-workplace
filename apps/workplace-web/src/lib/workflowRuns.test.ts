@@ -186,6 +186,40 @@ describe('workflowRuns', () => {
     expect(rows.find((r) => r.id === '4')!.question).toBeNull()
   })
 
+  // WP-3084 리뷰: 일반 질문 이동과 복구 옮기기 질문(via:'recover' 항목)이 섞여도 각자 제 질문과 짝지어진다.
+  it('runMoveRows_mixesNormalAndRecoverQuestions', () => {
+    const runs = [
+      visit(1, 'work', '2026-01-01T00:00:01Z', '2026-01-01T00:10:00Z', { nodeName: '작업', outcome: 'ask' }),
+      visit(2, 'work_ask', '2026-01-01T00:10:00Z', '2026-01-01T00:11:00Z', { nodeName: '질문 답변' }),
+      visit(3, 'work', '2026-01-01T00:11:00Z', '2026-01-01T00:12:00Z', { nodeName: '작업' }),
+      visit(4, 'work_ask', '2026-01-01T00:12:00Z', '2026-01-01T00:13:00Z', { nodeName: '질문 답변' }),
+      visit(5, 'work', '2026-01-01T00:13:00Z', '2026-01-01T00:14:00Z', { nodeName: '작업', outcome: 'ask' }),
+      visit(6, 'work_ask', '2026-01-01T00:14:00Z', '2026-01-01T00:15:00Z', { nodeName: '질문 답변' }),
+      visit(7, 'work', '2026-01-01T00:15:00Z', '2026-01-01T00:16:00Z', { nodeName: '작업' }),
+      // 오류 경로처럼 결과도 복구 질문 글도 없이 들어온 방문 — 질문이 붙지 않고 다른 방문의 짝을 밀지 않는다
+      visit(8, 'work_ask', '2026-01-01T00:16:00Z', null, { nodeName: '질문 답변' }),
+    ]
+    const d = detail(runs)
+    d.model = mkAskModel()
+    // 복구 옮기기 이벤트가 질문 글 id 와 연 방문 id 를 남긴다(WP-3084) — 그 방문(4)과 짝짓는다. 이벤트 시각이 방문보다 늦게 적혀도
+    // (시각 정밀도·출처 차이) 방문 id 로 짝지으므로 뒤 방문(8)에 붙지 않는다
+    d.events = [
+      { id: 1, type: 'OVERRIDE_MOVED', payload: { to: 'work_ask', questionMessageId: 77, questionNodeRunId: 4 }, actor: null, at: '2026-01-01T00:12:00.5Z' },
+    ]
+    d.run.context = {
+      _qa: [
+        { answerNode: 'work_ask', question: '일반 질문 1' },
+        { answerNode: 'work_ask', question: '복구 질문', via: 'recover', questionMessageId: 77 },
+        { answerNode: 'work_ask', question: '일반 질문 2' },
+      ],
+    }
+    const rows = runMoveRows(d)
+    expect(rows.find((r) => r.id === '2')!.question).toBe('일반 질문 1')
+    expect(rows.find((r) => r.id === '4')!.question).toBe('복구 질문')
+    expect(rows.find((r) => r.id === '6')!.question).toBe('일반 질문 2')
+    expect(rows.find((r) => r.id === '8')!.question).toBeNull()
+  })
+
   it('runMoveRows_onlyStartVisit', () => {
     const rows = runMoveRows(detail([visit(1, 'start', '2026-01-01T00:00:00Z', null, { nodeName: '시작' })]))
     expect(rows).toHaveLength(1)

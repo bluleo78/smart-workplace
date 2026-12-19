@@ -1,14 +1,18 @@
 package com.workplace.issue.workflow.service;
 
+import com.workplace.global.util.PersonNames;
 import com.workplace.issue.dto.IssueRow;
 import com.workplace.issue.dto.IssueStatuses;
 import com.workplace.issue.exception.IssueNotFoundException;
+import com.workplace.issue.outbound.IssueChatPoster;
 import com.workplace.issue.repository.IssueRepository;
+import com.workplace.issue.service.IssueBodyImageService;
 import com.workplace.issue.workflow.domain.AssigneeResolution;
 import com.workplace.issue.workflow.domain.MoveRules;
 import com.workplace.issue.workflow.domain.MoveRules.MovePlan;
 import com.workplace.issue.workflow.domain.MoveViolation;
 import com.workplace.issue.workflow.domain.NodeTypes;
+import com.workplace.issue.workflow.domain.OutputRules;
 import com.workplace.issue.workflow.domain.ReservedOutcomes;
 import com.workplace.issue.workflow.domain.RunState;
 import com.workplace.issue.workflow.domain.WorkflowModel;
@@ -67,6 +71,8 @@ public class WorkflowRecoveryService {
   private final WorkflowRunWriter writer;
   private final WorkflowRunViews views;
   private final WorkflowAgentWorkBridge agentWorkBridge;
+  private final IssueChatPoster chatPoster;
+  private final IssueBodyImageService bodyImageService;
 
   /**
    * 조치 하나를 한다. 공통 거절: 활성 실행 없음·이슈 닫힘 409 NOT_ACTIVE, revision 다름 409 STALE(지금 revision 을 싣는다), 멈추지
@@ -288,8 +294,38 @@ public class WorkflowRecoveryService {
               .toList());
     }
     // 대상에 머문 적이 없어 keep 기준이 비면 대상 역할에서 고른다.
-    Outcome keep = new Outcome(RECOVER_OUTCOME, toNode, AssigneeResolution.KEEP, false, null);
-    relocate(c, withRoleFallback(c, keep), comment, WorkflowRunWriter.OVERRIDE_MOVED, crossed);
+    Outcome keep =
+        withRoleFallback(
+            c, new Outcome(RECOVER_OUTCOME, toNode, AssigneeResolution.KEEP, false, null));
+    relocate(c, keep, comment, WorkflowRunWriter.OVERRIDE_MOVED, crossed);
+  }
+
+  /**
+   * 관리자 옮기기가 남길 말을 이슈 챗 질문 글로 남기는지(WP-3084) — 질문 경로 노드(답을 받는 human_task)에 실제로 머물 때(방문 상한으로 멈추지 않을
+   * 때)다. 답을 기다리던 그 질문 단계에서 멈춘 실행을 같은 단계로 다시 옮기면 앞 질문이 아직 답을 기다리므로 새 질문을 받지 않는다(리뷰 후속).
+   */
+  private static boolean asRecoveryQuestion(Context c, String toNode, MovePlan plan) {
+    Route route = plan.route();
+    if (!toNode.equals(route.stopNode())
+        || route.limitExceeded()
+        || !OutputRules.isQuestionPathNode(c.before().model().nodes().get(toNode))) {
+      return false;
+    }
+    return !(c.node().key().equals(toNode) && hasUnansweredQuestion(plan.context(), toNode));
+  }
+
+  /**
+   * 질문 글이 될 남길 말 검사 — 질문 글 없이 질문 대기가 되면 답할 질문이 보이지 않으므로 정상 이동(WP-3073 MoveRules)처럼 의견을 필수로 받고 챗 본문
+   * 상한을 지킨다. 쓰기 전에 불러 거절해도 아무것도 바뀌지 않는다.
+   */
+  private static void checkQuestionComment(String comment) {
+    if (comment == null || !PersonNames.hasVisibleChar(comment)) {
+      throw WorkflowException.fromViolation(MoveViolation.recoverQuestionRequired());
+    }
+    if (comment.codePointCount(0, comment.length()) > IssueChatPoster.BODY_MAX) {
+      throw WorkflowException.fromViolation(
+          MoveViolation.questionTooLong(IssueChatPoster.BODY_MAX));
+    }
   }
 
   /**
@@ -358,6 +394,13 @@ public class WorkflowRecoveryService {
     if (plan.resolution().violation() != null) {
       throw WorkflowException.fromViolation(plan.resolution().violation());
     }
+    // 관리자 옮기기가 질문 단계에 머물면 남길 말이 이슈 챗 질문 글이 된다(WP-3084) — 어떤 것도 쓰기 전에 의견을 검사한다.
+    boolean asQuestion =
+        WorkflowRunWriter.OVERRIDE_MOVED.equals(eventType)
+            && asRecoveryQuestion(c, outcome.to(), plan);
+    if (asQuestion) {
+      checkQuestionComment(comment);
+    }
     Route route = plan.route();
     List<Long> next = plan.resolution().assignees();
     NodeRunRow leaving = c.visit();
@@ -372,12 +415,44 @@ public class WorkflowRecoveryService {
     boolean retry = WorkflowRunWriter.RETRIED.equals(eventType);
 
     writer.applyAssignees(c.actorId(), c.project(), c.issue(), diff.add(), diff.remove());
-    Long commentId = commentId(c, comment);
+    Long commentId = null;
+    Long questionMessageId = null;
+    Map<String, Object> savedContext = plan.context();
+    if (asQuestion) {
+      // 이동의 질문(askMove)과 같이 file:N 자리표시는 챗 글 첨부로 붙이고, 담당 교체 뒤에 써서 질문 알림이 새 담당에게 가게 한다.
+      // 방문 comment_id 는 null, 질문 글 id 는 _qa 의 questionMessageId 와 이벤트에 남는다.
+      IssueBodyImageService.ChatBody chatBody =
+          bodyImageService.resolveStagedPlaceholdersForChat(
+              c.actorId(), comment, IssueChatPoster.BODY_MAX);
+      questionMessageId =
+          chatPoster.post(
+              c.actorId(),
+              c.project().key(),
+              c.issue().number(),
+              chatBody.body(),
+              true,
+              chatBody.fileIds(),
+              null);
+      // 질문한 노드는 멈춘 노드가 아니라 질문 단계의 returnTo 다(리뷰 후속) — 일반 질문 이동의 askNode(= returnTo)와 같게 해야 단계 목록의
+      // 「질문 n건」이 그 노드 행에 붙고, 답을 받아 돌아간 AI 가 읽는 _qa 도 맞는다(다른 노드에서 옮겨 와도).
+      Map<String, Object> entry =
+          WorkflowRunService.questionEntry(
+              model.nodes().get(outcome.to()).returnTo(),
+              outcome.to(),
+              chatBody.body(),
+              questionMessageId,
+              c.actorId());
+      // 복구 옮기기로 들어온 질문 표시 — 이동 기록 화면이 일반 질문 이동과 따로 짝짓는다(이 항목은 결과 이동이 아니다).
+      entry.put("via", "recover");
+      savedContext = WorkflowRunService.appendQuestion(savedContext, entry);
+    } else {
+      commentId = commentId(c, comment);
+    }
     advance(
         c,
         WorkflowRunService.statusOf(model, route),
         route.stopNode(),
-        writer.json(plan.context()),
+        writer.json(savedContext),
         now);
     closeVisit(c, commentId, now);
     Map<String, Object> payload =
@@ -385,8 +460,14 @@ public class WorkflowRecoveryService {
             "from", c.node().key(),
             "to", outcome.to(),
             "added", List.copyOf(diff.add()),
-            "removed", List.copyOf(diff.remove()),
-            "commentId", commentId);
+            "removed", List.copyOf(diff.remove()));
+    if (questionMessageId != null) {
+      // 질문 글로 남긴 복구 옮기기(WP-3084)는 댓글 대신 질문 글 id 를 남긴다 — 실행 상세가 이 id 로 _qa 항목과 방문을 짝짓는다.
+      // commentId 칸은 넣지 않는다 — 댓글이 없는데 null 칸이 있으면 이동 기록이 댓글 짝짓기로 읽힐 수 있다.
+      payload.put("questionMessageId", questionMessageId);
+    } else {
+      payload.put("commentId", commentId);
+    }
     if (WorkflowRunWriter.OVERRIDE_MOVED.equals(eventType)) {
       // 관리자 옮기기는 누가 규칙을 건너뛰었는지 내용에도 남긴다(payload 는 jsonb 라 키 순서는 저장되지 않는다).
       payload.put("actor", c.actorId());
@@ -398,7 +479,7 @@ public class WorkflowRecoveryService {
       // 다음 진입이 이 다시 시도의 방문을 알아보게 닫은 멈춘 방문을 남긴다(task 다시 시도의 RETRIED 와 같은 칸).
       payload.put("nodeRunId", leaving.id());
     }
-    writer.event(c.run().id(), eventType, payload, c.actorId(), now);
+    long eventId = writer.event(c.run().id(), eventType, payload, c.actorId(), now);
     // 이동과 같은 순서 — 반복 회수 → 떠난 노드의 AI 작업 닫기 → 다음 노드 진입(같은 AI 가 다음 노드도 맡으면 닫은 뒤에 새 SUBMITTED 를 연다).
     agentWorkBridge.retireRemovedAgents(c.issue().id(), diff.remove());
     if (NodeTypes.AGENT_TASK.equals(c.node().type())) {
@@ -406,26 +487,47 @@ public class WorkflowRecoveryService {
       // 를 연다.
       agentWorkBridge.handOffNodeAgents(c.issue().id(), leaving.assigneeIds());
     }
-    writer.enter(
-        new WorkflowRunWriter.Entry(
-            c.run().id(),
-            c.issue().id(),
-            model,
-            c.before().nodeRuns(),
-            null,
-            c.node().returnTo(),
-            route,
-            next,
-            diff.nextWorkflowAssigned(),
-            leaving.assigneeIds(),
-            leaving.workflowAssignedIds(),
-            c.actorId(),
-            now,
-            Set.copyOf(diff.add()),
-            retry,
-            false,
-            // onError 로 보냄은 들어갈 노드를 정의가 정한다 — 그 노드 담당이 행위자여도 차례를 알리게 표시한다(WP-2267 리뷰 후속)
-            WorkflowRunWriter.ON_ERROR_MOVED.equals(eventType)));
+    Long enteredVisitId =
+        writer.enter(
+            new WorkflowRunWriter.Entry(
+                c.run().id(),
+                c.issue().id(),
+                model,
+                c.before().nodeRuns(),
+                null,
+                c.node().returnTo(),
+                route,
+                next,
+                diff.nextWorkflowAssigned(),
+                leaving.assigneeIds(),
+                leaving.workflowAssignedIds(),
+                c.actorId(),
+                now,
+                Set.copyOf(diff.add()),
+                retry,
+                // 질문 글을 올렸으면 질문 글 이벤트가 알림을 내므로 차례 알림을 건너뛴다(이동의 questionMessageId != null 과 같다)
+                questionMessageId != null,
+                // onError 로 보냄은 들어갈 노드를 정의가 정한다 — 그 노드 담당이 행위자여도 차례를 알리게 표시한다(WP-2267 리뷰 후속)
+                WorkflowRunWriter.ON_ERROR_MOVED.equals(eventType)));
+    if (questionMessageId != null && enteredVisitId != null) {
+      // 질문 글을 올린 옮기기는 진입이 연 질문 단계 방문 id 를 이벤트에 싣는다(리뷰 후속) — 실행 상세가 시각이 아니라 이 id 로 질문과 방문을
+      // 짝지어, 시각 정밀도가 다르거나 같은 질문 단계에 다시 들어와도 뒤 방문에 질문이 붙지 않는다. 방문 id 는 진입 뒤에야 알 수 있지만
+      // 이벤트는 진입 이벤트(VISIT_LIMIT 등)보다 먼저 쌓아 id 순서(옮기기 → 진입)를 지키고, 이 칸만 뒤에 더한다.
+      runRepository.putEventPayloadNumber(eventId, "questionNodeRunId", enteredVisitId);
+    }
+  }
+
+  /** context 의 _qa 에 그 질문 단계가 받을 미답 질문 항목이 있는지. */
+  private static boolean hasUnansweredQuestion(Map<String, Object> context, String answerNode) {
+    if (context == null || !(context.get(WorkflowRunService.QA_KEY) instanceof List<?> qa)) {
+      return false;
+    }
+    return qa.stream()
+        .anyMatch(
+            x ->
+                x instanceof Map<?, ?> m
+                    && answerNode.equals(m.get("answerNode"))
+                    && WorkflowRunService.isUnanswered(m.get("answer")));
   }
 
   /**

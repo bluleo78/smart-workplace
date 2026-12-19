@@ -142,7 +142,8 @@ class WorkflowUnresponsiveRecoverResolveTest extends IntegrationTestBase {
     suspendUnresponsive(issue);
     assertThat(unreadUnresponsive(issue)).isPositive();
 
-    ok(recover(issue, "MOVE_TO", "work_ask", null, runRevision(issue)), pm);
+    // 질문 경로 노드(work_ask)로 옮기려면 질문이 필요하다(WP-3084).
+    ok(recover(issue, "MOVE_TO", "work_ask", "어느 쪽으로 할까요?", runRevision(issue)), pm);
 
     // 재개 이벤트의 노드는 떠난 노드(work)가 아니라 옮겨 간 노드다(WP-2405 리뷰 후속).
     assertThat(oneResumed(issue).nodeKey()).isEqualTo("work_ask");
