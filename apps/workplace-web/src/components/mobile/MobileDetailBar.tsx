@@ -7,7 +7,7 @@ import { cn } from '@/lib/utils'
 
 import { DetailAiButton } from './DetailAiButton'
 import { mobileBackButtonClass, mobileDetailBarClass, mobileDetailTitleClass } from './headerClass'
-import { useHasMobileResourceErrorHeading } from './MobileResourceErrorHeadingContext'
+import { useHasMobilePageHeading } from './MobilePageHeadingContext'
 import { useMobileBack } from './useMobileBack'
 
 export function MobileDetailBar({
@@ -40,8 +40,8 @@ export function MobileDetailBar({
   className?: string
   'data-testid'?: string
 }) {
-  const hasErrorHeading = useHasMobileResourceErrorHeading()
-  const Title = hasErrorHeading ? 'span' : 'h1'
+  const hasPageHeading = useHasMobilePageHeading()
+  const Title = hasPageHeading ? 'span' : 'h1'
   const defaultBack = useMobileBack()
   const onBack = onBackOverride ?? defaultBack
   const titleHidden = titleVisible === false

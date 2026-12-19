@@ -16,7 +16,7 @@
 import { AlertTriangle, RefreshCw } from 'lucide-react'
 import { type ReactNode, useLayoutEffect, useRef } from 'react'
 
-import { useRegisterMobileResourceErrorHeading } from '@/components/mobile/MobileResourceErrorHeadingContext'
+import { useRegisterMobilePageHeading } from '@/components/mobile/MobilePageHeadingContext'
 import { Button } from '@/components/ui/button'
 import { koreanServerMessage } from '@/lib/api-error'
 import { cn } from '@/lib/utils'
@@ -97,7 +97,7 @@ export function LoadErrorState({
   titleAs?: 'p' | 'h1'
 } & RetryProps) {
   // h1 제목을 쓰는 block 만 모바일 머리띠에 알린다 — 훅은 조건 없이 부른다(WP-3049)
-  useRegisterMobileResourceErrorHeading(variant === 'block' && Title === 'h1')
+  useRegisterMobilePageHeading(variant === 'block' && Title === 'h1')
   const onRetry = queries ? () => queries.forEach((q) => void q.refetch()) : onRetryProp
   const retrying = queries ? queries.some((q) => q.isFetching) : retryingProp
   // 서버 사유 — 서버가 쓴 한국어 안내만(error 가 없거나 한글 없는 문구면 없음 → 기본 설명)

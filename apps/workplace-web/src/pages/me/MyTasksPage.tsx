@@ -6,6 +6,7 @@ import { useRegisterAiScreenContext } from '@/components/ai/screen-context/useAi
 import { InfiniteIssueList } from '@/components/issue/InfiniteIssueList'
 import { Page } from '@/components/layout/Page'
 import { pageTitleClass } from '@/components/layout/sidebar-link'
+import { useRegisterMobilePageHeading } from '@/components/mobile/MobilePageHeadingContext'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { useMeIssues } from '@/hooks/queries/useMeIssues'
 import { useWatchedIssues } from '@/hooks/queries/useWatchedIssues'
@@ -109,6 +110,8 @@ function WatchedTab({ scrollRoot }: { scrollRoot: Element | null }) {
 }
 
 export default function MyTasksPage() {
+  // WP-3011: 모듈 바 「작업」을 h1 에서 내린다 — 훅이라 잘못된 탭 Navigate 조기 반환 앞에서 부른다.
+  useRegisterMobilePageHeading(true)
   const navigate = useNavigate()
   const { tab } = useParams<{ tab: string }>()
   const isKnownTab = isMyTasksTab(tab)

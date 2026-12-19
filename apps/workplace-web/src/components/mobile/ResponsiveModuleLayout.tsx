@@ -17,7 +17,7 @@ import { cn } from '@/lib/utils'
 import { MobileBackBar } from './MobileBackBar'
 import { MobileDetailCtx } from './MobileDetailContext'
 import { MobileListHeader } from './MobileListHeader'
-import { MobileResourceErrorHeadingContext } from './MobileResourceErrorHeadingContext'
+import { MobilePageHeadingContext } from './MobilePageHeadingContext'
 import { mobileSidebarListClass } from './sidebarListClass'
 import { useListScrollRestore } from './useListScrollRestore'
 
@@ -61,13 +61,13 @@ export function ResponsiveModuleLayout({
     setHeaderCount((n) => n + 1)
     return () => setHeaderCount((n) => n - 1)
   }, [])
-  // 오류가 본문 제목을 맡는 동안만 모바일 모듈명의 h1 의미를 내려 중복 제목을 막는다.
-  const [errorHeadingCount, setErrorHeadingCount] = useState(0)
-  const registerErrorHeading = useCallback(() => {
-    setErrorHeadingCount((n) => n + 1)
-    return () => setErrorHeadingCount((n) => n - 1)
+  // 본문(오류든 정상 화면이든)이 화면 제목 h1 을 맡는 동안만 모바일 모듈명의 h1 의미를 내려 중복 제목을 막는다.
+  const [pageHeadingCount, setPageHeadingCount] = useState(0)
+  const registerPageHeading = useCallback(() => {
+    setPageHeadingCount((n) => n + 1)
+    return () => setPageHeadingCount((n) => n - 1)
   }, [])
-  const errorHeadingCtx = useMemo(() => ({ hasErrorHeading: errorHeadingCount > 0, register: registerErrorHeading }), [errorHeadingCount, registerErrorHeading])
+  const pageHeadingCtx = useMemo(() => ({ hasPageHeading: pageHeadingCount > 0, register: registerPageHeading }), [pageHeadingCount, registerPageHeading])
   const detailCtx = useMemo(() => ({ title, register }), [title, register])
   // 목록 분기 여부 — 목록 = 모듈 루트 또는 경로 표가 탭 루트로 정한 하위 목록(노트 공간 /wiki/spaces/:id 처럼 2단 목록, WP-178).
   const isList = isMobile && (norm(pathname) === rootPath || isTabRoot(pathname))
@@ -114,7 +114,7 @@ export function ResponsiveModuleLayout({
   }
 
   return (
-    <MobileResourceErrorHeadingContext.Provider value={isMobile ? errorHeadingCtx : null}>
+    <MobilePageHeadingContext.Provider value={isMobile ? pageHeadingCtx : null}>
       <MobileDetailCtx.Provider value={isMobile && !isList ? detailCtx : null}>
         {branch}
         {!isList && (
@@ -127,6 +127,6 @@ export function ResponsiveModuleLayout({
           </PageHost>
         )}
       </MobileDetailCtx.Provider>
-    </MobileResourceErrorHeadingContext.Provider>
+    </MobilePageHeadingContext.Provider>
   )
 }
