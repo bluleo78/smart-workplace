@@ -260,6 +260,11 @@ class ProjectNoteSpaceTest extends IntegrationTestBase {
     assertThat(spaceMembers.findRole(spaceId, person)).contains("VIEWER");
     assertThat(spaceMembers.findRoles(spaceId, List.of(person))).containsEntry(person, "VIEWER");
     assertThat(spaceService.getSpace(person, spaceId).role()).isEqualTo("VIEWER");
+    // 멤버 목록에도 실제로는 없는 「조직으로 편집자」가 실리지 않는다(WP-3065 리뷰 후속).
+    assertThat(spaceService.listMembers(ownerId, spaceId))
+        .filteredOn(m -> m.userId() == person)
+        .singleElement()
+        .satisfies(m -> assertThat(m.departmentRole()).isNull());
   }
 
   /** 프로젝트 멤버 부서 추가·제거 → 공간 부서 EDITOR 추가·제거. */

@@ -162,6 +162,9 @@ public class WikiSpaceMemberRepository {
   /**
    * 직접 멤버 목록(이름순) — 부서로 받는 역할이 직접 역할보다 높은 사람은 그 역할도 싣는다(WP-1102, 아니면 null). 부서 역할은 멤버 부서 트리를 한 번 펼친
    * 질의 하나로 모두 구한다(WP-1166 — 예전에는 멤버 행마다 재귀 질의가 돌았다). 높은지는 서버가 판정해 화면이 역할 서열을 따로 갖지 않게 한다.
+   *
+   * <p>프로젝트 노트 공간(linked_project_id 있음)은 직접 행이 실효 역할로 최종이라({@link WikiSpaceMembership}, WP-3065) 부서
+   * 역할을 싣지 않는다 — 직접 보기 전용(VIEWER)인 사람에게 실제로는 없는 「조직으로 편집자」가 보이지 않게(WP-3065 리뷰 후속).
    */
   public List<WikiMemberResponse> listMembers(long spaceId) {
     var rows =
@@ -174,10 +177,18 @@ public class WikiSpaceMemberRepository {
             .fetch();
     if (rows.isEmpty()) return List.of();
     Map<Long, String> deptRole = new HashMap<>();
-    dsl.fetch(
-            WikiSpaceMembership.departmentRoles(
-                DSL.val(spaceId), rows.getValues(WIKI_SPACE_MEMBER.USER_ID)))
-        .forEach(r -> deptRole.merge(r.value1(), r.value2(), SpaceRoles::higher));
+    boolean projectSpace =
+        dsl.fetchExists(
+            DSL.selectOne()
+                .from(WIKI_SPACE)
+                .where(WIKI_SPACE.ID.eq(spaceId))
+                .and(WIKI_SPACE.LINKED_PROJECT_ID.isNotNull()));
+    if (!projectSpace) {
+      dsl.fetch(
+              WikiSpaceMembership.departmentRoles(
+                  DSL.val(spaceId), rows.getValues(WIKI_SPACE_MEMBER.USER_ID)))
+          .forEach(r -> deptRole.merge(r.value1(), r.value2(), SpaceRoles::higher));
+    }
     return rows.map(
         r ->
             new WikiMemberResponse(

@@ -322,6 +322,17 @@ class ProjectViewerAccessTest extends IntegrationTestBase {
   }
 
   @Test
+  @DisplayName("ADMIN 을 VIEWER 로 넣으면 가져가기는 403 이고 문구는 「보기 전용 멤버는 담당자가 될 수 없습니다」(WP-3065 리뷰 후속)")
+  void adminViewerClaimSaysViewer() throws Exception {
+    long admin = human();
+    TestFixtures.grantRole(dsl, admin, "ADMIN");
+    memberRepository.insert(team.id(), admin, "VIEWER");
+    call(post(issuePath() + "/claim"), admin, "{\"queueLabel\":\"q\"}")
+        .andExpect(status().isForbidden())
+        .andExpect(jsonPath("$.message").value("보기 전용 멤버는 담당자가 될 수 없습니다"));
+  }
+
+  @Test
   @DisplayName("공유 메모리 프로젝트 공간: VIEWER 는 읽기만 되고 추가는 안 된다")
   void sharedMemoryViewerReadsButCannotAdd() {
     var a = sharedSpaces.access(viewer, SpaceKey.of("PROJECT", team.id())).orElseThrow();

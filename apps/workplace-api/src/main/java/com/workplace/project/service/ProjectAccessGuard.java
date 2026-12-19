@@ -225,6 +225,11 @@ public class ProjectAccessGuard {
     return memberRepository.find(projectId, userId).map(m -> isWriterRole(m.role())).orElse(false);
   }
 
+  /** 보기 전용(VIEWER) 멤버인가 — ADMIN 우회 없이 멤버 행의 역할만 본다. 비멤버와 거절 문구를 가를 때 쓴다(WP-3065 리뷰 후속). */
+  public boolean isViewerMember(Long projectId, Long userId) {
+    return memberRepository.find(projectId, userId).map(m -> VIEWER.equals(m.role())).orElse(false);
+  }
+
   /**
    * 보기 전용(VIEWER) 멤버라 쓰기가 막히는가(WP-3065) — 접수함(OPEN) 밖에서만 막는다(OPEN 에서는 비멤버와 같은 접수 권한을 유지). {@link
    * #viewerRole} 이 ADMIN 우회를 먼저 보므로 VIEWER 로 넣은 ADMIN 은 막히지 않는다.
