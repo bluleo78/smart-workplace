@@ -413,3 +413,21 @@ describe('applyWikiEditsWithCount (WP-2668)', () => {
     expect(() => applyWikiEditsWithCount(long, [{ oldText: '줄 1\n', newText: 'X\n' }, { oldText: '없는 글', newText: 'Y' }])).toThrow(/^edits\[1\]/);
   });
 });
+
+describe('applyWikiEdits 오류 이름·다시 읽는 도구 옵션 (WP-3059)', () => {
+  it('label 을 주면 오류 접두사가 edits[i] 대신 그 이름이 된다', () => {
+    expect(() => applyWikiEdits('a\n', [{ oldText: 'x', newText: 'y' }], { label: 'bodyEdits', rereadHint: 'get_issue_detail 로 다시 읽고 맞춰 보세요' })).toThrow(
+      /^bodyEdits\[0\]: oldText 를 본문에서 찾지 못했습니다.*get_issue_detail 로 다시 읽고 맞춰 보세요/,
+    );
+  });
+  it('rereadTool 을 주면 섹션 못 찾음 문구의 도구 이름이 바뀐다', () => {
+    expect(() => applyWikiEdits('# A\n', [{ section: 'B', content: 'x' }], { label: 'bodyEdits', rereadTool: 'get_issue_detail' })).toThrow(
+      new Error("bodyEdits[0]: 제목 'B' 을 찾지 못했습니다 — get_issue_detail 로 본문을 다시 읽고 제목 줄을 그대로 옮기세요. 저장하지 않았습니다."),
+    );
+  });
+  it('옵션이 없으면 지금 문구 그대로다', () => {
+    expect(() => applyWikiEdits('# A\n', [{ section: 'B', content: 'x' }])).toThrow(
+      new Error("edits[0]: 제목 'B' 을 찾지 못했습니다 — get_wiki_page 로 본문을 다시 읽고 제목 줄을 그대로 옮기세요. 저장하지 않았습니다."),
+    );
+  });
+});

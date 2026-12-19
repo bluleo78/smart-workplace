@@ -7,6 +7,7 @@ import { z } from 'zod';
 import { nullAsOmitted } from './tool-definitions.js';
 import { cursorPageView, dropEmpty, omitKeys, truncatedView } from './compact.js';
 import { htmlToText } from './html-text.js';
+import { WIKI_EDITS_MAX, wikiEditItem } from './wiki-edit-input.js';
 import { applyWikiEdits, applyWikiEditsWithCount, buildMergeDiff, buildOutline, countChangedLines, countEditLines, readLineRange, readSection } from './wiki-edit.js';
 import { toSeoulIso } from './issue-view.js';
 import type { SharedTool } from './mcp-tool.js';
@@ -111,31 +112,8 @@ export function toClaimedAttachmentsView(claimed: WikiClaimedAttachment[]) {
   };
 }
 
+// update_wiki_page 의 edits 상한·항목 스키마는 wiki-edit-input.ts 에 둔다(update_issue bodyEdits 와 공용).
 // 서버는 부분 수정을 지원한다(title/body 생략 = 현재 값 유지) — 기준 판(version) 규칙은 아래 updateWikiPageInput 주석.
-/** update_wiki_page 의 edits 상한(WP-2498 「내가 정한 것」). */
-export const WIKI_EDITS_MAX = 50;
-/**
- * edits 한 개 — 찾아 바꾸기(oldText+newText) 또는 섹션 교체(section+content) 중 하나만. 두 모양을 z.union 으로 두면 외부 MCP 클라이언트가
- * 싫어하는 anyOf 가 되고 정의 크기도 커져, 선택 칸 네 개를 한 객체에 두고 한 쌍만 채웠는지 검사한다.
- */
-const wikiEditItem = z
-  .object({
-    oldText: z.string().optional(),
-    newText: z.string().optional(),
-    section: z.string().optional(),
-    content: z.string().optional(),
-  })
-  .superRefine((e, ctx) => {
-    const replace = e.oldText !== undefined || e.newText !== undefined;
-    const section = e.section !== undefined || e.content !== undefined;
-    if (replace === section) {
-      ctx.addIssue({ code: 'custom', message: '한 edit 은 {oldText,newText} 또는 {section,content} 중 하나만 채웁니다.' });
-    } else if (replace && (e.oldText === undefined || e.newText === undefined)) {
-      ctx.addIssue({ code: 'custom', message: 'oldText 와 newText 를 함께 넣습니다.' });
-    } else if (section && (e.section === undefined || e.content === undefined)) {
-      ctx.addIssue({ code: 'custom', message: 'section 과 content 를 함께 넣습니다.' });
-    }
-  });
 // WP-2630: 노트 수정은 이 도구 하나다 — 본문을 바꾸는 방법은 body(전체)·html(HTML 문서 전체)·edits(부분) 중 하나만, 셋 다 없으면 제목만 바꾼다.
 // WP-2629: bodyFileId·htmlFileId(스테이징 파일 = body·html 전체 교체)도 같은 출처라 다섯 중 하나만 받는다.
 // version: body/html(및 그 파일 출처) 전체 교체에는 기준 판(필수). edits 에는 선택(다르면 baseChanged — 적용은 늘 현재 본문 기준). 제목만 바꿀 때는 선택(없으면 현재 판을 읽어 쓴다).

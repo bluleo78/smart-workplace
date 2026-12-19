@@ -187,9 +187,16 @@ function nearbyEol(text: string, at: number, length: number): string {
   return before ? before[1] : '\n';
 }
 
-/** applyWikiEdits 선택 값 — rereadHint 는 oldText 를 못 찾았을 때 오류에 붙일 「다시 읽는 법」이다. HTML 문서는 뽑은 글자(body)가 아니라 원본(includeSource)을 읽어야 해서 호출자가 바꾼다. */
+/**
+ * applyWikiEdits 선택 값 — rereadHint 는 oldText 를 못 찾았을 때 오류에 붙일 「다시 읽는 법」이다. HTML 문서는 뽑은 글자(body)가 아니라 원본(includeSource)을 읽어야 해서 호출자가 바꾼다.
+ * label·rereadTool 은 노트 말고 다른 곳(이슈 update_issue 의 bodyEdits)이 이 적용기를 쓸 때 오류가 그 입력 이름·그 읽기 도구를 가리키게 한다(WP-3059).
+ */
 export interface ApplyWikiEditsOptions {
   rereadHint?: string;
+  /** 오류 접두사 이름 — `${label}[i]`. 기본 'edits'. */
+  label?: string;
+  /** 오류가 본문을 다시 읽으라고 안내할 도구 이름. 기본 'get_wiki_page'. rereadHint 를 주지 않으면 그 기본 안내도 이 이름으로 만든다. */
+  rereadTool?: string;
 }
 
 /**
@@ -202,14 +209,17 @@ export function applyWikiEdits(body: string, edits: readonly WikiEdit[], options
 
 /** edits 를 차례로 적용하며 거친 본문을 모두 돌려준다 — [원본, edits[0] 뒤, …, 마지막 뒤]. 세기가 edit 별 수를 필요할 때만 다시 쓰게 둔다(WP-2668 리뷰 후속). */
 function applyWikiEditSteps(body: string, edits: readonly WikiEdit[], options: ApplyWikiEditsOptions): string[] {
-  const rereadHint = options.rereadHint ?? 'get_wiki_page 로 다시 읽고 맞춰 보세요';
   const steps = [body];
-  edits.forEach((edit, i) => steps.push(applyOneWikiEdit(steps[i], edit, `edits[${i}]`, rereadHint)));
+  const label = options.label ?? 'edits';
+  const rereadTool = options.rereadTool ?? 'get_wiki_page';
+  // 두 안내가 서로 다른 도구를 가리키지 않게 기본 안내는 rereadTool 로 만든다(HTML 문서처럼 다르게 읽어야 하면 호출자가 rereadHint 를 준다).
+  const rereadHint = options.rereadHint ?? `${rereadTool} 로 다시 읽고 맞춰 보세요`;
+  edits.forEach((edit, i) => steps.push(applyOneWikiEdit(steps[i], edit, `${label}[${i}]`, rereadHint, rereadTool)));
   return steps;
 }
 
-/** edit 하나를 적용한 본문을 돌려준다 — 실패하면 label(edits[i])을 붙여 던진다. */
-function applyOneWikiEdit(text: string, edit: WikiEdit, label: string, rereadHint: string): string {
+/** edit 하나를 적용한 본문을 돌려준다 — 실패하면 label(기본 edits[i])을 붙여 던진다. */
+function applyOneWikiEdit(text: string, edit: WikiEdit, label: string, rereadHint: string, rereadTool: string): string {
   if ('oldText' in edit) {
     if (edit.oldText === '') throw new Error(`${label}: oldText 가 비어 있습니다 — 바꿀 글을 넣으세요.`);
     // 줄바꿈은 CRLF·LF 어느 쪽이든 맞춘다 — 부분 읽기는 \r 을 뺀 글을 돌려주므로(stripCr) 받은 여러 줄 글을 그대로 보내도 찾아야 한다.
@@ -228,7 +238,7 @@ function applyOneWikiEdit(text: string, edit: WikiEdit, label: string, rereadHin
   const headings = parseHeadings(lines);
   const found = findSectionHeadings(headings, edit.section);
   if (found.length === 0) {
-    throw new Error(`${label}: 제목 '${edit.section}' 을 찾지 못했습니다 — get_wiki_page 로 본문을 다시 읽고 제목 줄을 그대로 옮기세요. 저장하지 않았습니다.`);
+    throw new Error(`${label}: 제목 '${edit.section}' 을 찾지 못했습니다 — ${rereadTool} 로 본문을 다시 읽고 제목 줄을 그대로 옮기세요. 저장하지 않았습니다.`);
   }
   if (found.length > 1) {
     throw new Error(

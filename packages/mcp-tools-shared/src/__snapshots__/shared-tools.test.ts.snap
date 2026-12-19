@@ -4393,6 +4393,29 @@ exports[`buildSharedTools > 도구별 입력 JSON 스키마 스냅샷 1`] = `
           "maxLength": 50000,
           "type": "string",
         },
+        "bodyEdits": {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "content": {
+                "type": "string",
+              },
+              "newText": {
+                "type": "string",
+              },
+              "oldText": {
+                "type": "string",
+              },
+              "section": {
+                "type": "string",
+              },
+            },
+            "type": "object",
+          },
+          "maxItems": 50,
+          "minItems": 1,
+          "type": "array",
+        },
         "clearDueDate": {
           "type": "boolean",
         },
