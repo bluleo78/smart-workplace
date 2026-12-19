@@ -17,6 +17,7 @@ import { useRemoteQueryReset } from '@/components/filter/useRemoteQueryReset';
 import { MobileSheetShell } from '@/components/mobile/MobileSheetShell';
 import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
+import { SCROLL_FADE_RIGHT } from '@/lib/scrollStyles';
 import { cn } from '@/lib/utils';
 
 import type { IssueFilterControls } from '../../hooks/useIssueFilterControls';
@@ -131,7 +132,7 @@ export function MobileQuickFilterRow({ controls }: { controls: MobileQuickFilter
           </button>
         )}
       </div>
-      <div className="pointer-events-none absolute inset-y-0 right-0 w-6 bg-gradient-to-l from-background" aria-hidden="true" />
+      <div className={SCROLL_FADE_RIGHT} aria-hidden="true" />
 
       <MobileSheetShell
         open={sheet != null}
