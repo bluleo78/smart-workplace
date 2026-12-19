@@ -548,7 +548,27 @@ export function WikiSidebar({
   // 페이지 트리 첫 조회 실패(WP-3079) — 데이터 없이 실패했을 때만 트리 자리에 실패 안내 + 다시 시도(공간 목록 WP-865 와 같은 기준).
   // 없거나 볼 수 없는 공간(공간 없음 판정, 또는 트리 404·403 — 공간 목록이 다시 불리는 동안에도 마지막 실패 종류로)은 안내하지 않는다.
   const treeGone = useFailureKindWithoutData(treeQuery, spaceId, isNotFoundOrForbiddenError) === true
-  const treeError = failedWithoutData(treeQuery) && !spaceUnavailable && !treeGone
+  // 트리는 404·403 인데 공간 목록에는 아직 남은 공간(권한을 막 잃음 등 — WP-3079 리뷰 후속) — 목록이 그 실패보다 낡았으면 한 번 다시 불러
+  // 공간 없음 판정이 돌게 하고, 다시 불러도(성공이든 실패든) 목록에 남으면 빈 트리로 두지 않고 실패 안내 + 다시 시도를 보인다.
+  // 목록 응답(성공·실패) 시각이 트리 실패 시각보다 늦으면 다시 부르지 않는다 — 목록 조회가 실패해도 되풀이되지 않는다.
+  // 같은 밀리초면 순서를 알 수 없어 한 번 다시 부른다(다시 부른 응답은 늦으므로 한 번에 그친다).
+  const spacesCheckedAt = Math.max(spacesQuery.dataUpdatedAt, spacesQuery.errorUpdatedAt)
+  const spacesOlderThanTreeGone = treeGone && !spaceUnavailable && spacesCheckedAt <= treeQuery.errorUpdatedAt
+  const refetchSpaces = spacesQuery.refetch
+  const spacesFetching = spacesQuery.isFetching
+  useEffect(() => {
+    if (spacesOlderThanTreeGone && !spacesFetching) void refetchSpaces()
+  }, [spacesOlderThanTreeGone, spacesFetching, refetchSpaces])
+  // 한 번 보인 안내는 다시 시도가 또 403·404 로 끝나 목록을 다시 부르는 동안에도 그대로 둔다 — 안내(와 누른 다시 시도 단추)가 빠졌다
+  // 다시 그려지면 초점이 body 로 떨어진다(WP-881). 공간 없음 판정이 서거나 트리가 회복되면 그때 사라진다(/code-review).
+  const [treeErrorShownFor, setTreeErrorShownFor] = useState<number | null>(null)
+  const treeFailedHere = failedWithoutData(treeQuery) && !spaceUnavailable
+  const treeError =
+    treeFailedHere && (!treeGone || (!spacesOlderThanTreeGone && !spacesFetching) || treeErrorShownFor === spaceId)
+  // 렌더 중 보정(useFailureKindWithoutData 와 같은 방식) — 같은 값이면 다시 쓰지 않아 렌더가 되풀이되지 않는다.
+  if (treeError && treeErrorShownFor !== spaceId) setTreeErrorShownFor(spaceId)
+  // 트리가 회복되면 표시를 지운다 — 같은 공간이 나중에 다시 실패하면 그때도 목록을 먼저 확인하게(/simplify).
+  else if (treeQuery.isSuccess && treeErrorShownFor !== null) setTreeErrorShownFor(null)
 
   // 공간이 정해지지 않았으면(null) 열 곳이 없다 — 예전엔 /wiki/spaces/null/... 로 가던 죽은 경로.
   const openPage = (id: number) => {
