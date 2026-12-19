@@ -21,6 +21,7 @@ import { issueChatPath } from '@/lib/agentWork'
 import { extractApiErrorCode } from '@/lib/api-error'
 import { formatRelativeTime, parseUtcDate } from '@/lib/formatters'
 import { issueCommentPath } from '@/lib/issueCommentLink'
+import { hasVisibleText } from '@/lib/visibleText'
 import {
   bannerOutcomes,
   isAskWaiting,
@@ -352,7 +353,8 @@ function BannerBody({
 
   // 필수 의견이 비었으면 넘기지 않고 의견 칸에 초점 + 오류를 보인다.
   function checkComment(o: WorkflowOutcomeView): boolean {
-    if (!o.requireComment || comment.trim() !== '') return true
+    // 서버 MoveRules 와 같은 「그려지는 글자」 기준 — 제로폭만 있는 의견이 화면을 통과해 서버 422 로 막히지 않게(WP-3073: 질문 결과는 늘 의견 필수)
+    if (!o.requireComment || hasVisibleText(comment)) return true
     setCommentError(`${outcomeDisplayName(o.key, o.name)} 하려면 의견을 적어 주세요`)
     commentRef.current?.focus()
     return false

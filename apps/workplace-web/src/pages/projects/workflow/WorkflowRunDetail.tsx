@@ -112,6 +112,9 @@ function CenterNotice({ onBack, children }: { onBack: () => void; children: Reac
   )
 }
 
+/** WP-3073: 질문 글 없이 질문 대기에 든 옛 실행의 배너 안내 — 서버가 이제 의견 없는 질문을 막지만 이미 대기 중인 실행은 남아 있다. */
+const ASK_EMPTY_NOTICE = '질문 글이 남지 않았습니다 — 질문한 사람에게 이슈 챗에 물을 내용을 남겨 달라고 요청해 주세요.'
+
 /**
  * 실행 상세 — 고른 실행 하나를 읽어 가운데 칸(머리·배너·캔버스)과 오른쪽 칸(이동 기록) 두 형제 section 으로 그린다(부모 grid 의 두 칸).
  * 없으면(404)·실패·다른 워크플로우면 가운데 칸 하나에 안내만 보이고 목록은 그대로 남는다(부모가 따로 그린다).
@@ -423,6 +426,8 @@ function RunBanner({ detail, visit, projectKey, canRecover, meId, onLeave, onPic
         <div className="space-y-1 rounded-md border border-warning/40 bg-warning-subtle p-3 text-sm" data-testid="run-waiting-banner">
           <div className="font-medium text-warning-text">{`${node.name ?? node.key} — 질문 대기`}</div>
           {first && <p>{`「${first}」`}</p>}
+          {/* WP-3073: 질문 글 없이 질문 대기에 든 옛 실행 — 왜 답할 내용이 안 보이는지 알리고 질문자에게 챗에 남겨 달라 하도록 안내한다. */}
+          {!first && <p className="text-xs text-warning-text" data-testid="run-ask-empty">{ASK_EMPTY_NOTICE}</p>}
           <p className="text-xs">{assigneeLine(assignees)}</p>
           <Button asChild variant="outline" size="sm"><Link to={issueChatPath(projectKey, run.issueNumber)}>챗에서 답하기</Link></Button>
         </div>

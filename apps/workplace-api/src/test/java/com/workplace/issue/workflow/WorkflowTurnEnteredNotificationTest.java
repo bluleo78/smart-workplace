@@ -173,19 +173,19 @@ class WorkflowTurnEnteredNotificationTest extends IntegrationTestBase {
   }
 
   @Test
-  @DisplayName("의견 없이 ask 로 질문 대기 노드에 들어가면 질문 글도 AI_QUESTION 도 없으므로 WORKFLOW_TURN 을 보낸다")
-  void questionWaitNode_askWithoutComment_notified() {
+  @DisplayName("의견 없이 ask 로 이동하면 422 WORKFLOW_COMMENT_REQUIRED — 실행은 그대로이고 진입 이벤트·알림도 없다(WP-3073)")
+  void questionWaitNode_askWithoutComment_rejected() {
     long bot = agent();
     long issue = startedIssue(bot);
     events.clear();
 
-    ok(move(issue, "work", "ask", 0, "k1"), pm);
+    JsonNode err = expect(move(issue, "work", "ask", 0, "k1"), pm, 422);
 
-    WorkflowNodeEntered entered = entered().getFirst();
-    assertThat(entered.nodeKey()).isEqualTo("work_ask");
-    assertThat(entered.turnNotice()).isTrue();
+    assertThat(err.toString()).contains("WORKFLOW_COMMENT_REQUIRED");
+    assertThat(currentRevision(issue)).isZero();
+    assertThat(entered()).isEmpty();
     dispatchEntered();
-    assertThat(turnRecipients(issue)).containsExactly(lead);
+    assertThat(turnRecipients(issue)).isEmpty();
   }
 
   @Test

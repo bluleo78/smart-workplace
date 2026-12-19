@@ -300,6 +300,7 @@ describe('실행 상세', () => {
     expect(within(screen.getByTestId('run-waiting-banner')).getByText('「@박 @사용자 어느 쪽?」')).toBeVisible()
     expect(screen.queryByText(/- A/)).not.toBeInTheDocument()
     expect(screen.getByRole('link', { name: '챗에서 답하기' })).toHaveAttribute('href', '/projects/WP/issues/70?chat=1')
+    expect(screen.queryByTestId('run-ask-empty')).not.toBeInTheDocument() // WP-3073: 질문 글이 있으면 안내 없음
     expect(screen.queryByTestId('issue-workflow-banner')).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: '넘기기' })).not.toBeInTheDocument()
   })
@@ -317,6 +318,27 @@ describe('실행 상세', () => {
     setup(d, { meId: 4 })
     const banner = await screen.findByTestId('run-waiting-banner')
     expect(within(banner).getByText('담당 없음')).toBeVisible()
+  })
+
+  // WP-3073: 질문 글 없이 질문 대기에 든 옛 실행은 배너가 그 사실을 알리고 챗 링크는 그대로 둔다. 질문 글이 있으면 안내가 없다.
+  it('askWaiting_emptyQuestion_showsNoticeAndChatLink', async () => {
+    const mk = (qa: unknown) => ({
+      ...detail('WAITING', { nodeKey: 'work_ask', nodeName: '질문 답변' }, { currentNode: 'work_ask', context: qa }),
+      model: mkAskModel(),
+    })
+    setup(mk({ _qa: [{ answerNode: 'work_ask', answer: null }] }), { meId: 4 })
+    const banner = await screen.findByTestId('run-waiting-banner')
+    expect(within(banner).getByTestId('run-ask-empty')).toHaveTextContent('질문 글이 남지 않았습니다 — 질문한 사람에게 이슈 챗에 물을 내용을 남겨 달라고 요청해 주세요.')
+    expect(within(banner).getByRole('link', { name: '챗에서 답하기' })).toBeVisible()
+  })
+
+  it('askWaiting_noQa_showsNotice', async () => {
+    const d = {
+      ...detail('WAITING', { nodeKey: 'work_ask', nodeName: '질문 답변' }, { currentNode: 'work_ask', context: {} }),
+      model: mkAskModel(),
+    }
+    setup(d, { meId: 4 })
+    expect(await screen.findByTestId('run-ask-empty')).toBeVisible()
   })
 
   // WP-2093 리뷰 후속: 질문 노드에 다른 결과도 있으면 질문 대기 상자 대신 일반 사람 차례 — 담당인 나에게 배너가 보인다(배너가 answered 를 뺀다).

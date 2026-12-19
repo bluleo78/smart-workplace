@@ -287,8 +287,8 @@ public class WorkflowException extends RuntimeException {
   }
 
   /**
-   * 질문 이동(ask)이 아닌데 시안 첨부(fileIds)·답 선택지(options)를 보냈거나, 질문 이동인데 붙일 질문 글(의견)이 비었다(WP-2147). 둘 다 질문
-   * 글에 붙는 것이라 붙일 글이 없으면 조용히 버리지 않고 거절한다.
+   * 질문 이동(ask)이 아닌데 시안 첨부(fileIds)·답 선택지(options)를 보냈다(WP-2147). 둘 다 질문 글에 붙는 것이라 붙일 글이 없으면 조용히 버리지
+   * 않고 거절한다. 질문 이동인데 의견이 빈 경우는 MoveRules 가 의견 필수(WORKFLOW_COMMENT_REQUIRED)로 먼저 막는다(WP-3073).
    */
   public static WorkflowException questionExtrasWithoutQuestion() {
     return new WorkflowException(
