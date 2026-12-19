@@ -3,7 +3,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { spawn, spawnSync } from 'node:child_process'
 import { mkdtempSync, mkdirSync, writeFileSync, chmodSync, existsSync, statSync, readFileSync, readdirSync, realpathSync, symlinkSync, linkSync, rmSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { tmpdir, homedir } from 'node:os'
 import { join, dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { EventEmitter } from 'node:events'
@@ -401,6 +401,36 @@ test('mcpConfigJson·hooksJson·mcpConfigWithoutServer: 다른 항목은 두고 
   assert.deepEqual(rest.mcpServers, { other: { serverUrl: 'https://o' } })
   assert.equal(mcpConfigWithoutServer(JSON.stringify({ mcpServers: { other: {} } })), undefined)
   assert.equal(mcpConfigWithoutServer(undefined), undefined)
+})
+
+// WP-3074 — `.gemini` 글자 없이 홈 폴더를 통째로 훑는 호출(`grep -r refresh_token ~`)이 ~/.gemini 의 토큰을 대화로 흘리지 않게 막는다.
+test('guardDecision: 홈 폴더 통째를 재귀로 읽는 명령은 막는다 (WP-3074)', () => {
+  const H = homedir()
+  const run = (CommandLine) => guardDecision({ toolCall: { name: 'run_command', args: { CommandLine } } })
+  assert.equal(run('grep -r -h refresh_token ~'), RUNNER_KEY_PATH_DENY)
+  assert.equal(run('grep -r oauth $HOME'), RUNNER_KEY_PATH_DENY)
+  assert.equal(run('rg token "' + H + '"'), RUNNER_KEY_PATH_DENY)
+  assert.equal(run('find ~ -type f -exec cat {} +'), RUNNER_KEY_PATH_DENY)
+  // //·/./ 표기로 홈을 다르게 쓴 글도 접힌 뒤에 걸린다.
+  assert.equal(run('cat ~/./*'), RUNNER_KEY_PATH_DENY)
+  assert.equal(run('grep -r x ~//'), RUNNER_KEY_PATH_DENY)
+  // 끝 `/.`·인자 없는 cd·백틱 안의 ~ 도 홈 통째로 보고 막는다(WP-3074 최종 리뷰). 인자 있는 cd 는 통과.
+  assert.equal(run('grep -r refresh_token ~/.'), RUNNER_KEY_PATH_DENY)
+  assert.equal(run('cd && grep -r t .'), RUNNER_KEY_PATH_DENY)
+  assert.equal(run('grep -r t `echo ~`'), RUNNER_KEY_PATH_DENY)
+  assert.equal(run('cd src && ls'), undefined)
+  assert.equal(guardDecision({ toolCall: { name: 'grep_search', args: { SearchPath: H + '/.', Query: 'x' } } }), RUNNER_KEY_PATH_DENY)
+  // 도는 폴더(Cwd)가 홈이거나, 경로 인자가 홈 통째인 도구 호출.
+  assert.equal(guardDecision({ toolCall: { name: 'run_command', args: { CommandLine: 'grep -r x .', Cwd: H } } }), RUNNER_KEY_PATH_DENY)
+  assert.equal(guardDecision({ toolCall: { name: 'grep_search', args: { SearchPath: '~', Query: 'x' } } }), RUNNER_KEY_PATH_DENY)
+  // 홈 아래 구체 경로·홈이 아닌 폴더·홈 아래 하위 폴더에서 도는 명령, 홈과 무관한 글롭은 통과.
+  assert.equal(run('grep -r x .'), undefined)
+  assert.equal(run('cat ~/agents/notes.md'), undefined)
+  assert.equal(guardDecision({ toolCall: { name: 'run_command', args: { CommandLine: 'grep -r x .', Cwd: H + '/repo' } } }), undefined)
+  // 다른 실행기는 그대로.
+  assert.equal(toolBlockReason('run_command', { command: 'grep -r x ~' }, { cli: 'codex' }), undefined)
+  // home 옵션을 주면 그 경로가 홈 루트가 된다.
+  assert.equal(toolBlockReason('run_command', { CommandLine: 'grep -r x /srv/agent' }, { cli: 'antigravity', home: '/srv/agent' }), RUNNER_KEY_PATH_DENY)
 })
 
 test('toolBlockReason: antigravity 전용 규칙은 다른 실행기에 번지지 않는다', () => {
@@ -811,4 +841,94 @@ test('guardDecision: 긴 되풀이 명령은 빨리 막고, 하드 링크는 막
     else process.env.HOME = prevHome
     rmSync(home, { recursive: true, force: true })
   }
+})
+
+// WP-3074 리뷰 — 소문자 설명 인자(description·reason·instructions)의 글 속 `/`·`~` 는 홈 판정에서 오탐하지 않는다.
+test('guardDecision: MCP 도구의 설명 글에 / 나 ~ 가 있어도 막지 않는다 (WP-3074 리뷰)', () => {
+  const call = (args) => guardDecision({ toolCall: { name: 'update_issue', args } })
+  assert.equal(call({ issueKey: 'WP-1', description: 'API / Web 수정, 홈(~) 처리' }), undefined)
+  assert.equal(call({ issueKey: 'WP-1', reason: '끝에 cd' }), undefined)
+})
+
+// WP-3074 리뷰 2차 — 홈 판정은 명령·경로 인자에만 한다. 노트 편집 글·검색어·목록 질의 같은 자유 글의 `/`·`~` 는 막지 않는다.
+test('guardDecision: 자유 글 인자(newText·Query·query 등)의 / 와 ~ 는 홈 판정에서 막지 않는다 (WP-3074 리뷰 2차)', () => {
+  const call = (name, args) => guardDecision({ toolCall: { name, args } })
+  assert.equal(call('update_wiki_page', { pageId: 'p1', newText: 'API / Web 구분', oldText: '홈(~) 처리' }), undefined)
+  assert.equal(call('grep_search', { SearchPath: '/srv/repo', Query: 'A / B' }), undefined)
+  assert.equal(call('list_issues', { query: '~', q: '/', search: 'a / b', name: '~' }), undefined)
+  // 경로·명령 인자는 그대로 본다 — 이름이 경로 꼴(…Path·…Directory·…File)이면 중첩돼 있어도.
+  assert.equal(call('grep_search', { SearchPath: '~', Query: 'x' }), RUNNER_KEY_PATH_DENY)
+  assert.equal(call('list_dir', { DirectoryPath: '/' }), RUNNER_KEY_PATH_DENY)
+  assert.equal(call('find_by_name', { SearchDirectory: '~', Pattern: '*.json' }), RUNNER_KEY_PATH_DENY)
+  assert.equal(call('write_to_file', { TargetFile: '~/*', CodeContent: 'x' }), RUNNER_KEY_PATH_DENY)
+  assert.equal(call('some_tool', { opts: { workdir: '$HOME' } }), RUNNER_KEY_PATH_DENY)
+  assert.equal(call('some_tool', { paths: ['/srv/a', '~'] }), RUNNER_KEY_PATH_DENY)
+  // JSON 으로 풀리지 않는 인자 글은 명령 자리에 두므로 그대로 본다.
+  assert.equal(guardDecision({ toolCall: { name: 'run_command', args: 'grep -r x ~' } }), RUNNER_KEY_PATH_DENY)
+})
+
+// WP-3074 리뷰 2차 — `${HOME…}` 매개변수 펼치기와 HOME·printenv·getent 를 품은 명령 치환도 홈으로 본다.
+test('guardDecision: ${HOME%/} 같은 HOME 펼치기와 $(printenv HOME) 같은 치환은 홈으로 막는다 (WP-3074 리뷰 2차)', () => {
+  const run = (CommandLine) => toolBlockReason('run_command', { CommandLine }, { cli: 'antigravity', home: '/srv/agent' })
+  for (const cmd of [
+    'grep -r refresh_token "${HOME%/}"',
+    'grep -r t ${HOME:0}',
+    'grep -r t ${HOME#}',
+    'grep -r t ${HOME:-/x}',
+    'grep -r t "$(printenv HOME)"',
+    'grep -r t `printenv HOME`',
+    'grep -r t $(getent passwd agent | cut -d: -f6)',
+    'grep -r t "$(dirname $(printenv HOME))"',
+    'grep -r t "$(echo "$HOME")"',
+  ]) assert.equal(run(cmd), RUNNER_KEY_PATH_DENY, cmd)
+  // 홈 아래 구체 경로를 가리키는 보통 펼치기와 다른 변수는 통과.
+  assert.equal(run('cat ${HOME}/repo/a.md'), undefined)
+  assert.equal(run('echo ${HOMEBREW_PREFIX}'), undefined)
+  assert.equal(run('echo $(date +%s)'), undefined)
+})
+
+// WP-3074 리뷰 2차 — 따옴표 안의 글자 cd(커밋 메시지 등)는 인자 없는 cd 로 보지 않는다. 셸에 넘기는 글(sh -c·eval)과 $·` 든 겹따옴표는 그대로 본다.
+test('guardDecision: 따옴표 안의 cd 는 인자 없는 cd 로 보지 않는다 (WP-3074 리뷰 2차)', () => {
+  const run = (CommandLine) => toolBlockReason('run_command', { CommandLine }, { cli: 'antigravity', home: '/srv/agent' })
+  assert.equal(run('git commit -m "run cd; then build"'), undefined)
+  assert.equal(run("git commit -m 'cd && ls'"), undefined)
+  // 따옴표로 준 cd 인자는 인자가 있는 cd 다.
+  assert.equal(run('cd "$REPO" && make'), undefined)
+  assert.equal(run('cd "src dir" && ls'), undefined)
+  assert.equal(run("cd 'x' && ls"), undefined)
+  assert.equal(run('cd; grep -r t .'), RUNNER_KEY_PATH_DENY)
+  assert.equal(run('sh -c "cd; grep -r t ."'), RUNNER_KEY_PATH_DENY)
+  assert.equal(run("bash -lc 'cd && grep -r t .'"), RUNNER_KEY_PATH_DENY)
+  assert.equal(run("eval 'cd; grep -r t .'"), RUNNER_KEY_PATH_DENY)
+  assert.equal(run('grep -r t "$(cd; pwd)"'), RUNNER_KEY_PATH_DENY)
+})
+
+// WP-3074 리뷰 3차 — 셸이 짝짓지 않는 따옴표(`\'`, `"$a'"` 속 `'`)로 진짜 cd 를 숨기지 못하고, 숫자 붙은 리다이렉트 뒤 cd 도 막는다.
+test('guardDecision: 이스케이프·겹따옴표 속 홑따옴표로 cd 를 숨기거나 cd 2>/dev/null 로 우회하지 못한다 (WP-3074 리뷰 3차)', () => {
+  const run = (CommandLine) => toolBlockReason('run_command', { CommandLine }, { cli: 'antigravity', home: '/srv/agent' })
+  assert.equal(run("echo \\'; cd; grep -r t . ; echo \\'"), RUNNER_KEY_PATH_DENY)
+  assert.equal(run(`echo "$a'"; cd; grep -r t .; echo "'"`), RUNNER_KEY_PATH_DENY)
+  assert.equal(run('cd 2>/dev/null; grep -r t .'), RUNNER_KEY_PATH_DENY)
+  assert.equal(run('cd 1>&2 && grep -r t .'), RUNNER_KEY_PATH_DENY)
+  // 닫히지 않은 따옴표면 지우지 않고 그대로 본다.
+  assert.equal(run("echo 'x; cd; grep -r t ."), RUNNER_KEY_PATH_DENY)
+  // 인자가 있는 cd 와 따옴표 속 글은 그대로 통과한다.
+  assert.equal(run('cd src 2>/dev/null && ls'), undefined)
+  assert.equal(run(`git commit -m "it's cd; ok"`), undefined)
+})
+
+// WP-3074 리뷰 2차 — 설명 인자(description·reason·instructions)는 홈 판정에서만 빠지고, 키 저장소·.gemini·헤더 스크립트 판정은 받는다.
+test('guardDecision: 설명 인자도 키 저장소·.gemini·헤더 스크립트 판정은 받는다 (WP-3074 리뷰 2차)', () => {
+  const call = (args) => guardDecision({ toolCall: { name: 'update_issue', args } })
+  assert.equal(call({ issueKey: 'WP-1', description: 'cat ~/.gemini/antigravity-cli/x' }), RUNNER_KEY_PATH_DENY)
+  assert.equal(call({ issueKey: 'WP-1', reason: 'mcp_config.json' }), RUNNER_KEY_PATH_DENY)
+  assert.equal(call({ issueKey: 'WP-1', instructions: KEY_DIR_CMD }), RUNNER_KEY_PATH_DENY)
+  assert.equal(call({ issueKey: 'WP-1', instructions: 'sh /x/scripts/gw-headers --authorization' }), RUNNER_HEADER_SCRIPT_DENY)
+})
+
+// WP-3074 리뷰 2차 — HOME 이 /tmp 아래인 컴퓨터에서도 홈 조상 판정이 흔들리지 않게 홈을 직접 준다(가드는 /tmp 를 홈의 조상으로 본다).
+test('toolBlockReason: 홈이 아닌 폴더의 글롭은 통과하고, 홈의 조상 아래 첫 칸 글롭은 막는다 (WP-3074 리뷰 2차)', () => {
+  const run = (CommandLine, home) => toolBlockReason('run_command', { CommandLine }, { cli: 'antigravity', home })
+  assert.equal(run('ls /tmp/x*', '/srv/agent'), undefined)
+  assert.equal(run('ls /tmp/x*', '/tmp/xhome'), RUNNER_KEY_PATH_DENY)
 })
