@@ -1085,6 +1085,8 @@ describe('메시지 목록 조회 실패(WP-3052)', () => {
     await user.type(await screen.findByTestId('message-composer-input'), '안녕')
     await user.click(screen.getByTestId('message-composer-submit'))
     await waitFor(() => expect(send.bodies).toHaveLength(1))
+    // 목록에 낙관 행이 없어 보낸 흔적이 없다 — 전송 성공을 토스트로 알린다(WP-3052 리뷰 후속).
+    expect(await screen.findByText('메시지를 보냈습니다 — 목록을 다시 불러오면 대화에 보입니다')).toBeInTheDocument()
     // 전송이 끝나면 목록을 다시 받는다(복구 재조회).
     await waitFor(() => expect(gets).toBe(2))
     if (recovers) {
@@ -1123,6 +1125,8 @@ describe('입력창 첨부', () => {
     await waitFor(() => expect(send.bodies).toHaveLength(1))
     expect(send.bodies[0]).toMatchObject({ body: '', fileIds: [8810] })
     expect(await screen.findByTestId('attachment-card-8810')).toHaveTextContent('spec.pdf')
+    // 목록이 정상이면 보낸 메시지가 대화에 보이므로 따로 알리지 않는다(WP-3052 리뷰 후속의 토스트는 목록 실패 때만).
+    expect(screen.queryByText('메시지를 보냈습니다 — 목록을 다시 불러오면 대화에 보입니다')).not.toBeInTheDocument()
   })
 
   // #152: 업로드가 끝나기 전엔 전송이 막힌다(「업로드 중…」) — 눌러도 전송 요청이 없고, 끝나면 「보내기」로 돌아온다.

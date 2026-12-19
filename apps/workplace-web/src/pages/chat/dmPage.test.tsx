@@ -765,6 +765,8 @@ describe('메시지 목록 조회 실패(WP-3052)', () => {
     await user.type(await screen.findByTestId('message-composer-input'), '안녕')
     await user.click(screen.getByTestId('message-composer-submit'))
     await waitFor(() => expect(posts).toHaveLength(1))
+    // 목록에 낙관 행이 없어 보낸 흔적이 없다 — 전송 성공을 토스트로 알린다(WP-3052 리뷰 후속).
+    expect(await screen.findByText('메시지를 보냈습니다 — 목록을 다시 불러오면 대화에 보입니다')).toBeInTheDocument()
     // 전송이 끝나면 목록을 다시 받는다(복구 재조회) — 또 실패해도 안내가 남는다.
     await waitFor(() => expect(gets).toBe(2))
     await waitFor(() => expect(screen.getByTestId('dm-messages-load-error-retry')).not.toHaveAttribute('aria-busy'))
