@@ -1307,7 +1307,7 @@ export function CalendarPage() {
     </div>
   )
 
-  // 모바일·데스크톱 제목은 같은 `yyyy년 M월` — 좁은 폭에서도 보는 해가 드러난다(WP-3068). 「10월 ▾」 버튼으로 미니 달력을
+  // 모바일·데스크톱 제목은 같은 `yyyy년 M월` — 좁은 폭에서도 보는 해가 드러난다(WP-3068). 「2026년 10월 ▾」 버튼으로 미니 달력을
   // 펼치고, ▾ 는 aria-hidden 아이콘이라 제목 텍스트·h1 이름은 보이는 달 그대로이며 동작은 aria-expanded·헤더 밖 숨긴
   // 설명(aria-describedby)으로 알린다.
   const headerLabel = format(headerMonth, 'yyyy년 M월')
