@@ -98,9 +98,10 @@ function RecoverBody({
   if (currentNode?.irreversible && (irreversibleGuardNodes ?? []).length > 0) passed.add(currentNode.key)
   const irreversibleNames = (model?.nodes ?? []).filter((n) => n.irreversible && passed.has(n.key)).map((n) => n.name ?? n.key)
   const warnNames = (irreversibleNames.length > 0 ? irreversibleNames : [moveCandidates.find((n) => n.key === toNode)?.name ?? toNode]).join(', ')
-  // 고른 노드가 질문 단계(human_task·returnTo·answered 결과)면 질문이 필수다(WP-3084) — 서버도 비면 422 commentRequired 로 막는다.
+  // 도착할 노드가 질문 단계(human_task·returnTo·answered 결과)면 질문이 필수다(WP-3084·WP-3098) — 서버도 비면 422 commentRequired 로 막는다.
+  // 도착 노드: 옮기기는 고른 노드, 오류 경로로 보내기는 오류 경로의 대상 노드. 다시 시도는 화면이 미답 질문 여부를 몰라 따지지 않는다(서버 422 문구로 알림).
   // 왜: 질문 없이 질문 단계로 가면 이슈 챗에 질문 글이 없어 답할 곳이 비게 된다.
-  const pickedNode = action === 'MOVE_TO' ? moveCandidates.find((n) => n.key === toNode) : undefined
+  const pickedNode = action === 'MOVE_TO' ? moveCandidates.find((n) => n.key === toNode) : action === 'ON_ERROR' ? onErrorTarget : undefined
   const needsQuestion = !!pickedNode && isQuestionPathNode(pickedNode.type, pickedNode.returnTo, pickedNode.outcomes.map((o) => o.key))
   const [error, setError] = useState<string | null>(null)
   // 옮기기인데 경고 대상 자료가 아직 없으면(로딩·실패) 확인을 막는다 — 서버만 아는 경고를 화면이 놓치지 않게.

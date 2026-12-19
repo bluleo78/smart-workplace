@@ -220,6 +220,34 @@ describe('workflowRuns', () => {
     expect(rows.find((r) => r.id === '8')!.question).toBeNull()
   })
 
+  // WP-3098: 오류 경로(ON_ERROR_MOVED)·다시 시도(RETRIED)로 질문 단계에 들어온 방문도 이벤트의 질문 글 id·방문 id 로 질문과 짝지어진다.
+  it.each(['ON_ERROR_MOVED', 'RETRIED'])('runMoveRows_pairsRecoverQuestion_%s', (type) => {
+    const runs = [
+      visit(1, 'work', '2026-01-01T00:00:01Z', '2026-01-01T00:10:00Z', { nodeName: '작업', outcome: 'ask' }),
+      visit(2, 'work_ask', '2026-01-01T00:10:00Z', '2026-01-01T00:11:00Z', { nodeName: '질문 답변' }),
+      visit(3, 'work', '2026-01-01T00:11:00Z', '2026-01-01T00:12:00Z', { nodeName: '작업' }),
+      visit(4, 'work_ask', '2026-01-01T00:12:00Z', '2026-01-01T00:13:00Z', { nodeName: '질문 답변' }),
+      visit(5, 'work', '2026-01-01T00:13:00Z', '2026-01-01T00:14:00Z', { nodeName: '작업' }),
+      // 복구 질문 글 없이 들어온 뒤 방문 — 질문이 붙지 않는다
+      visit(6, 'work_ask', '2026-01-01T00:14:00Z', null, { nodeName: '질문 답변' }),
+    ]
+    const d = detail(runs)
+    d.model = mkAskModel()
+    d.events = [
+      { id: 1, type, payload: { to: 'work_ask', questionMessageId: 77, questionNodeRunId: 4 }, actor: null, at: '2026-01-01T00:12:00.5Z' },
+    ]
+    d.run.context = {
+      _qa: [
+        { answerNode: 'work_ask', question: '일반 질문 1' },
+        { answerNode: 'work_ask', question: '복구 질문', via: 'recover', questionMessageId: 77 },
+      ],
+    }
+    const rows = runMoveRows(d)
+    expect(rows.find((r) => r.id === '2')!.question).toBe('일반 질문 1')
+    expect(rows.find((r) => r.id === '4')!.question).toBe('복구 질문')
+    expect(rows.find((r) => r.id === '6')!.question).toBeNull()
+  })
+
   it('runMoveRows_onlyStartVisit', () => {
     const rows = runMoveRows(detail([visit(1, 'start', '2026-01-01T00:00:00Z', null, { nodeName: '시작' })]))
     expect(rows).toHaveLength(1)

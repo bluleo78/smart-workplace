@@ -857,7 +857,7 @@ class WorkflowRecoveryApiTest extends IntegrationTestBase {
     assertThat(runStatus(issue)).isEqualTo("SUSPENDED");
     assertThat(runRevision(issue)).isEqualTo(1);
     assertThat(chatBodies(issue)).isEmpty();
-    assertThat(dsl.fetchCount(ISSUE_COMMENT, ISSUE_COMMENT.ISSUE_ID.eq(issue))).isZero();
+    assertThat(commentCount(issue)).isZero();
   }
 
   @Test
@@ -866,7 +866,7 @@ class WorkflowRecoveryApiTest extends IntegrationTestBase {
     long bot = agent("EXTERNAL");
     long issue = startedIssue(askYaml(bot));
     reportOk(issue, bot, "BLOCKED", "막혔습니다");
-    int commentsBefore = dsl.fetchCount(ISSUE_COMMENT, ISSUE_COMMENT.ISSUE_ID.eq(issue));
+    int commentsBefore = commentCount(issue);
 
     JsonNode v = ok(recover(issue, "MOVE_TO", "work_ask", "어느 쪽으로 할까요?", 1), pm);
 
@@ -887,8 +887,7 @@ class WorkflowRecoveryApiTest extends IntegrationTestBase {
     assertThat(rows.getFirst().get(CHAT_MESSAGE.BODY)).isEqualTo("어느 쪽으로 할까요?");
     assertThat(rows.getFirst().get(CHAT_MESSAGE.IS_QUESTION)).isTrue();
     assertThat(rows.getFirst().get(CHAT_MESSAGE.AUTHOR_ID)).isEqualTo(pm);
-    assertThat(dsl.fetchCount(ISSUE_COMMENT, ISSUE_COMMENT.ISSUE_ID.eq(issue)))
-        .isEqualTo(commentsBefore);
+    assertThat(commentCount(issue)).isEqualTo(commentsBefore);
     JsonNode qa = v.get("context").get("_qa").get(0);
     assertThat(qa.get("askNode").asString()).isEqualTo("work");
     assertThat(qa.get("answerNode").asString()).isEqualTo("work_ask");
@@ -962,7 +961,7 @@ class WorkflowRecoveryApiTest extends IntegrationTestBase {
 
     ok(recover(issue, "MOVE_TO", "check", "관리자가 넘깁니다", 1), pm);
 
-    assertThat(dsl.fetchCount(ISSUE_COMMENT, ISSUE_COMMENT.ISSUE_ID.eq(issue))).isEqualTo(1);
+    assertThat(commentCount(issue)).isEqualTo(1);
     assertThat(chatBodies(issue)).isEmpty();
   }
 
@@ -1039,6 +1038,299 @@ class WorkflowRecoveryApiTest extends IntegrationTestBase {
         .where(CHAT_THREAD.ISSUE_ID.eq(issue))
         .orderBy(CHAT_MESSAGE.ID)
         .fetch(CHAT_MESSAGE.BODY);
+  }
+
+  /** 이슈 댓글 수 — 질문 글로 남긴 조치가 댓글을 늘리지 않는지 보는 단언에 쓴다. */
+  private int commentCount(long issue) {
+    return dsl.fetchCount(ISSUE_COMMENT, ISSUE_COMMENT.ISSUE_ID.eq(issue));
+  }
+
+  // ───────────────────────── 질문 경로 노드로 오류 경로·다시 시도 (WP-3098) ─────────────────────────
+
+  @Test
+  @DisplayName("ON_ERROR 질문 경로 노드 — 의견이 없거나 공백·제로폭뿐이면 422 WORKFLOW_COMMENT_REQUIRED, 아무것도 쓰지 않는다")
+  void onError_questionNode_withoutComment_422() {
+    long bot = agent("EXTERNAL");
+    long issue = startedIssue(askOnErrorYaml(bot, "work_ask"));
+    reportOk(issue, bot, "BLOCKED", "막혔습니다");
+    int commentsBefore = commentCount(issue);
+
+    for (String blank : new String[] {null, "", "   ", "\u200b"}) {
+      JsonNode body = expect(recover(issue, "ON_ERROR", null, blank, 1), lead, 422);
+      assertThat(code(body)).isEqualTo("WORKFLOW_COMMENT_REQUIRED");
+    }
+
+    assertThat(runStatus(issue)).isEqualTo("SUSPENDED");
+    assertThat(runRevision(issue)).isEqualTo(1);
+    assertThat(chatBodies(issue)).isEmpty();
+    assertThat(commentCount(issue)).isEqualTo(commentsBefore);
+  }
+
+  @Test
+  @DisplayName("ON_ERROR 질문 경로 노드 — 의견은 이슈 챗 질문 글이 되고 댓글은 늘지 않으며 _qa 에 질문 항목·이벤트에 질문 글 id 가 남는다")
+  void onError_questionNode_postsChatQuestion() {
+    long bot = agent("EXTERNAL");
+    long issue = startedIssue(askOnErrorYaml(bot, "work_ask"));
+    reportOk(issue, bot, "BLOCKED", "막혔습니다");
+    int commentsBefore = commentCount(issue);
+
+    JsonNode v = ok(recover(issue, "ON_ERROR", null, "어느 쪽으로 할까요?", 1), lead);
+
+    assertThat(v.get("currentNode").get("key").asString()).isEqualTo("work_ask");
+    assertThat(runStatus(issue)).isEqualTo("WAITING");
+    var rows =
+        dsl.select(
+                CHAT_MESSAGE.ID,
+                CHAT_MESSAGE.AUTHOR_ID,
+                CHAT_MESSAGE.IS_QUESTION,
+                CHAT_MESSAGE.BODY)
+            .from(CHAT_MESSAGE)
+            .join(CHAT_THREAD)
+            .on(CHAT_THREAD.ID.eq(CHAT_MESSAGE.THREAD_ID))
+            .where(CHAT_THREAD.ISSUE_ID.eq(issue))
+            .fetch();
+    assertThat(rows).hasSize(1);
+    assertThat(rows.getFirst().get(CHAT_MESSAGE.BODY)).isEqualTo("어느 쪽으로 할까요?");
+    assertThat(rows.getFirst().get(CHAT_MESSAGE.IS_QUESTION)).isTrue();
+    assertThat(rows.getFirst().get(CHAT_MESSAGE.AUTHOR_ID)).isEqualTo(lead);
+    assertThat(commentCount(issue)).isEqualTo(commentsBefore);
+    JsonNode qa = v.get("context").get("_qa").get(0);
+    assertThat(qa.get("askNode").asString()).isEqualTo("work");
+    assertThat(qa.get("answerNode").asString()).isEqualTo("work_ask");
+    assertThat(qa.get("via").asString()).isEqualTo("recover");
+    assertThat(qa.get("questionMessageId").asLong())
+        .isEqualTo(rows.getFirst().get(CHAT_MESSAGE.ID));
+    JsonNode payload =
+        om.readTree(
+            lastEventOfType(issue, "ON_ERROR_MOVED").get(WORKFLOW_RUN_EVENT.PAYLOAD).data());
+    assertThat(payload.get("questionMessageId").asLong())
+        .isEqualTo(rows.getFirst().get(CHAT_MESSAGE.ID));
+    assertThat(payload.has("commentId")).isFalse();
+  }
+
+  @Test
+  @DisplayName("ON_ERROR — onError 대상이 decision 이고 그 기본 간선이 질문 경로 노드면 의견 없이 422, 의견이 있으면 질문 글이 된다")
+  void onError_viaDecision_toQuestionNode_requiresComment() {
+    long bot = agent("EXTERNAL");
+    long issue = startedIssue(askOnErrorYaml(bot, "qroute"));
+    reportOk(issue, bot, "BLOCKED", "막혔습니다");
+
+    JsonNode body = expect(recover(issue, "ON_ERROR", null, null, 1), lead, 422);
+
+    assertThat(code(body)).isEqualTo("WORKFLOW_COMMENT_REQUIRED");
+    assertThat(runStatus(issue)).isEqualTo("SUSPENDED");
+    assertThat(chatBodies(issue)).isEmpty();
+
+    JsonNode v = ok(recover(issue, "ON_ERROR", null, "어느 쪽으로 할까요?", 1), lead);
+
+    assertThat(v.get("currentNode").get("key").asString()).isEqualTo("work_ask");
+    assertThat(chatBodies(issue)).containsExactly("어느 쪽으로 할까요?");
+    assertThat(v.get("context").get("_qa").get(0).get("answerNode").asString())
+        .isEqualTo("work_ask");
+  }
+
+  @Test
+  @DisplayName("ON_ERROR 질문 경로가 아닌 노드 — 의견 없이도 되고 이슈 댓글·챗 글은 없다")
+  void onError_nonQuestionNode_commentStaysOptional() {
+    long bot = agent("EXTERNAL");
+    long issue = startedIssue(askOnErrorYaml(bot, "triage"));
+    reportOk(issue, bot, "BLOCKED", "막혔습니다");
+
+    ok(recover(issue, "ON_ERROR", null, null, 1), lead);
+
+    assertThat(runStatus(issue)).isEqualTo("WAITING");
+    assertThat(commentCount(issue)).isZero();
+    assertThat(chatBodies(issue)).isEmpty();
+  }
+
+  @Test
+  @DisplayName("ON_ERROR 질문 경로가 아닌 노드 — 의견을 주면 이슈 댓글이 되고 챗 글은 없다")
+  void onError_nonQuestionNode_commentIsIssueComment() {
+    long bot = agent("EXTERNAL");
+    long issue = startedIssue(askOnErrorYaml(bot, "triage"));
+    reportOk(issue, bot, "BLOCKED", "막혔습니다");
+
+    ok(recover(issue, "ON_ERROR", null, "사람이 정리합니다", 1), lead);
+
+    assertThat(commentBodies(issue)).contains("사람이 정리합니다");
+    assertThat(chatBodies(issue)).isEmpty();
+  }
+
+  @Test
+  @DisplayName("RETRY 답을 기다리던 질문 단계 — 의견 없이 되고 새 질문 글·미답 항목을 더 쌓지 않는다")
+  void retry_questionNode_withPendingQuestion_noNewQuestion() {
+    long bot = agent("EXTERNAL");
+    long issue = startedIssue(askYaml(bot));
+    reportOk(issue, bot, "BLOCKED", "막혔습니다");
+    ok(recover(issue, "MOVE_TO", "work_ask", "어느 쪽으로 할까요?", 1), pm);
+    suspendQuestionVisit(issue);
+
+    JsonNode v = ok(recover(issue, "RETRY", null, null, runRevision(issue)), lead);
+
+    assertThat(v.get("currentNode").get("key").asString()).isEqualTo("work_ask");
+    assertThat(chatBodies(issue)).containsExactly("어느 쪽으로 할까요?");
+    assertThat(v.get("context").get("_qa")).hasSize(1);
+    assertThat(v.get("context").get("_qa").get(0).has("answer")).isFalse();
+  }
+
+  @Test
+  @DisplayName("RETRY 미답 질문이 없는 질문 단계 — 의견 없이 422, 의견이 있으면 질문 글 1건 더·_qa 항목·이벤트에 질문 글 id")
+  void retry_questionNode_withoutPending_requiresComment() {
+    long bot = agent("EXTERNAL");
+    long issue = startedIssue(askYaml(bot));
+    reportOk(issue, bot, "BLOCKED", "막혔습니다");
+    ok(recover(issue, "MOVE_TO", "work_ask", "어느 쪽으로 할까요?", 1), pm);
+    suspendQuestionVisit(issue);
+    // 저장 상태에서 앞 질문 항목을 비운다 — 질문 단계에 멈췄지만 답을 기다리는 질문이 없는 실행
+    dsl.execute("update workflow_run set context = context - '_qa' where issue_id = ?", issue);
+    int revision = runRevision(issue);
+    int commentsBefore = commentCount(issue);
+
+    for (String blank : new String[] {null, "", "   "}) {
+      JsonNode body = expect(recover(issue, "RETRY", null, blank, revision), lead, 422);
+      assertThat(code(body)).isEqualTo("WORKFLOW_COMMENT_REQUIRED");
+      assertThat(commentCount(issue)).isEqualTo(commentsBefore);
+    }
+    assertThat(runStatus(issue)).isEqualTo("SUSPENDED");
+    assertThat(runRevision(issue)).isEqualTo(revision);
+    assertThat(chatBodies(issue)).containsExactly("어느 쪽으로 할까요?");
+
+    JsonNode v = ok(recover(issue, "RETRY", null, "다시 여쭙니다", revision), lead);
+
+    assertThat(chatBodies(issue)).containsExactly("어느 쪽으로 할까요?", "다시 여쭙니다");
+    assertThat(commentCount(issue)).isEqualTo(commentsBefore);
+    assertThat(v.get("context").get("_qa")).hasSize(1);
+    JsonNode qa = v.get("context").get("_qa").get(0);
+    assertThat(qa.get("askNode").asString()).isEqualTo("work");
+    assertThat(qa.get("answerNode").asString()).isEqualTo("work_ask");
+    assertThat(qa.get("question").asString()).isEqualTo("다시 여쭙니다");
+    assertThat(qa.get("via").asString()).isEqualTo("recover");
+    JsonNode payload =
+        om.readTree(lastEventOfType(issue, "RETRIED").get(WORKFLOW_RUN_EVENT.PAYLOAD).data());
+    assertThat(payload.get("questionMessageId").asLong())
+        .isEqualTo(qa.get("questionMessageId").asLong());
+    assertThat(payload.has("commentId")).isFalse();
+    assertThat(payload.has("questionNodeRunId")).isTrue();
+  }
+
+  @Test
+  @DisplayName("MOVE_TO — 대상이 decision 이고 그 기본 간선이 질문 경로 노드면 의견 없이 422(상태 그대로), 의견이 있으면 질문 글이 된다")
+  void moveTo_viaDecision_toQuestionNode_requiresComment() {
+    long bot = agent("EXTERNAL");
+    long issue = startedIssue(askOnErrorYaml(bot, "triage"));
+    reportOk(issue, bot, "BLOCKED", "막혔습니다");
+    int commentsBefore = commentCount(issue);
+
+    JsonNode body = expect(recover(issue, "MOVE_TO", "qroute", null, 1), pm, 422);
+
+    assertThat(code(body)).isEqualTo("WORKFLOW_COMMENT_REQUIRED");
+    assertThat(runStatus(issue)).isEqualTo("SUSPENDED");
+    assertThat(runRevision(issue)).isEqualTo(1);
+    assertThat(chatBodies(issue)).isEmpty();
+    assertThat(commentCount(issue)).isEqualTo(commentsBefore);
+
+    JsonNode v = ok(recover(issue, "MOVE_TO", "qroute", "어느 쪽으로 할까요?", 1), pm);
+
+    assertThat(v.get("currentNode").get("key").asString()).isEqualTo("work_ask");
+    assertThat(chatBodies(issue)).containsExactly("어느 쪽으로 할까요?");
+    assertThat(v.get("context").get("_qa").get(0).get("answerNode").asString())
+        .isEqualTo("work_ask");
+    assertThat(commentCount(issue)).isEqualTo(commentsBefore);
+  }
+
+  @Test
+  @DisplayName(
+      "RETRY 연쇄 한도로 멈춘 decision 이 질문 경로 노드로 이어지면 의견 없이 422, 의견이 있으면 질문 글·_qa(via=recover)·RETRIED 이벤트에 질문 글 id")
+  void retry_afterAutoLimit_intoQuestionNode_requiresComment() {
+    long issue = startedIssue(chainQuestionYaml(21));
+    // triage → d1…d21 — 20 단계를 넘어 d21 에서 멈춘다(d21 의 기본 간선은 질문 경로 노드 work_ask).
+    ok(
+        post(API + "/issues/" + issue + "/workflow/move")
+            .content(
+                json(
+                    "fromNode",
+                    "triage",
+                    "outcome",
+                    "go",
+                    "expectedRevision",
+                    0,
+                    "idempotencyKey",
+                    "k1")),
+        lead);
+    assertThat(runStatus(issue)).isEqualTo("SUSPENDED");
+    int revision = runRevision(issue);
+    int commentsBefore = commentCount(issue);
+
+    JsonNode body = expect(recover(issue, "RETRY", null, null, revision), lead, 422);
+
+    assertThat(code(body)).isEqualTo("WORKFLOW_COMMENT_REQUIRED");
+    assertThat(runStatus(issue)).isEqualTo("SUSPENDED");
+    assertThat(runRevision(issue)).isEqualTo(revision);
+    assertThat(chatBodies(issue)).isEmpty();
+
+    JsonNode v = ok(recover(issue, "RETRY", null, "어느 쪽으로 할까요?", revision), lead);
+
+    assertThat(v.get("currentNode").get("key").asString()).isEqualTo("work_ask");
+    assertThat(chatBodies(issue)).containsExactly("어느 쪽으로 할까요?");
+    assertThat(commentCount(issue)).isEqualTo(commentsBefore);
+    JsonNode qa = v.get("context").get("_qa").get(0);
+    assertThat(qa.get("answerNode").asString()).isEqualTo("work_ask");
+    assertThat(qa.get("via").asString()).isEqualTo("recover");
+    JsonNode payload =
+        om.readTree(lastEventOfType(issue, "RETRIED").get(WORKFLOW_RUN_EVENT.PAYLOAD).data());
+    assertThat(payload.get("questionMessageId").asLong())
+        .isEqualTo(qa.get("questionMessageId").asLong());
+  }
+
+  @Test
+  @DisplayName("RETRY 질문 경로가 아닌 task 노드 — 의견은 지금처럼 선택이고 있으면 이슈 댓글이다")
+  void retry_normalTask_commentStaysOptional() {
+    long bot = agent("EXTERNAL");
+    long issue = startedIssue(askYaml(bot));
+    reportOk(issue, bot, "BLOCKED", "막혔습니다");
+
+    ok(recover(issue, "RETRY", null, null, 1), lead);
+    assertThat(chatBodies(issue)).isEmpty();
+    assertThat(commentCount(issue)).isZero();
+  }
+
+  /** work_ask 의 열린 질문 단계 방문을 막힌 것처럼 만들고 실행을 멈춘 상태로 둔다(질문 단계를 AI 가 맡아 반응 없음으로 멈춘 경우와 같은 저장 상태). */
+  private void suspendQuestionVisit(long issue) {
+    dsl.update(NODE_RUN)
+        .set(NODE_RUN.STATUS, "BLOCKED")
+        .where(NODE_RUN.NODE_KEY.eq("work_ask"))
+        .and(NODE_RUN.LEFT_AT.isNull())
+        .and(
+            NODE_RUN.RUN_ID.eq(
+                dsl.select(WORKFLOW_RUN.ID)
+                    .from(WORKFLOW_RUN)
+                    .where(WORKFLOW_RUN.ISSUE_ID.eq(issue))))
+        .execute();
+    dsl.update(WORKFLOW_RUN)
+        .set(WORKFLOW_RUN.STATUS, "SUSPENDED")
+        .where(WORKFLOW_RUN.ISSUE_ID.eq(issue))
+        .execute();
+  }
+
+  /**
+   * {@link #askYaml(long)} 의 work 에 onError(→ target, lead)를 더한 정의. target 이 qroute 면 기본 간선이
+   * work_ask 인 decision 을 더한다(work 의 결과 route 로 닿게 해 게시 검증의 도달 가능성을 맞춘다).
+   */
+  private String askOnErrorYaml(long bot, String target) {
+    String yaml =
+        askYaml(bot)
+            .replace(
+                "instructions: 작업",
+                "instructions: 작업\n    onError: { to: " + target + ", assignTo: lead }")
+            .replace(
+                "      escalate: { to: triage, assignTo: lead }\n",
+                "      escalate: { to: triage, assignTo: lead }\n"
+                    + "      route: { to: qroute, assignTo: lead }\n")
+            .replace(
+                "  end: { type: end }\n",
+                "  qroute: { type: decision, default: work_ask }\n  end: { type: end }\n");
+    assertThat(yaml).contains("onError: { to: " + target).contains("qroute: { type: decision");
+    return yaml;
   }
 
   // ───────────────────────── 취소 ─────────────────────────
@@ -1282,6 +1574,43 @@ class WorkflowRecoveryApiTest extends IntegrationTestBase {
       - { when: { assigneeRole: lead }, to: triage }
     """
         .formatted(username(lead), username(dev), nodes);
+  }
+
+  /**
+   * n 개의 decision 이 줄지고 마지막 dn 의 기본 간선이 질문 경로 노드(work_ask)로 가는 정의 — 21 이면 연쇄 한도(20)를 넘어 d21 에서 멈추고,
+   * 다시 시도(RETRY)가 d21 을 새 연쇄 계수로 지나 질문 단계에 닿는다.
+   */
+  private String chainQuestionYaml(int n) {
+    StringBuilder nodes = new StringBuilder();
+    for (int i = 1; i <= n; i++) {
+      nodes.append("  d").append(i).append(": { type: decision, default: ");
+      nodes.append(i == n ? "work_ask" : "d" + (i + 1)).append(" }\n");
+    }
+    return """
+    schema: genia/workflow@1
+    name: 질문으로 이어지는 연쇄
+    roles:
+      lead: { members: ["%s"] }
+    nodes:
+      start: { type: start }
+      triage:
+        type: human_task
+        role: lead
+        outcomes:
+          go: { to: d1, assignTo: lead }
+          ask: { to: work_ask, assignTo: lead, requireComment: true }
+          done: { to: end }
+    %s  work_ask:
+        type: human_task
+        role: lead
+        returnTo: triage
+        outcomes:
+          answered: { to: triage, assignTo: keep, requireComment: true }
+      end: { type: end }
+    start:
+      - { when: { assigneeRole: lead }, to: triage }
+    """
+        .formatted(username(lead), nodes);
   }
 
   /**

@@ -708,8 +708,8 @@ export function buildWorkflowTools(
       // 같은 revision 의 재시도는 서버가 409 로 막는다(멱등 아님). CANCEL 은 진행 중 실행도 되돌릴 수 없게 끝내므로 destructive(WP-2408).
       hints: { destructive: true, idempotent: false },
       description:
-        // WP-3084 리뷰 후속: 질문 노드로 옮길 때 comment 를 빼면 AI 가 422 만 받으므로 설명에 적는다(노출 상한 때문에 짧게).
-        'Acts on a SUSPENDED run: RETRY·ON_ERROR·CANCEL·MOVE_TO(toNode, admin; a question node needs comment, posted as chat question). ' +
+        // WP-3084·WP-3098: 질문 노드로 가는 조치에서 comment 를 빼면 AI 가 422 만 받으므로 설명에 적는다(노출 상한 때문에 짧게).
+        'Acts on a SUSPENDED run: RETRY·ON_ERROR·CANCEL·MOVE_TO(toNode, admin); landing on a question node needs comment (chat question). ' +
         'Running run: CANCEL only (admin). Past an irreversible node: confirmIrreversible. ' +
         'MIGRATE: to the published version (admin; visited nodes must exist there; dryRun=check).',
       inputSchema: recoverIssueWorkflowInput,

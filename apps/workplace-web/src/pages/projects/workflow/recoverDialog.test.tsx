@@ -206,6 +206,57 @@ describe('조치 창 — 질문 단계로 옮기기(WP-3084)', () => {
   })
 })
 
+// WP-3098: 오류 경로의 대상이 질문 단계면 「오류 경로로 보내기」도 질문이 필수다(서버가 422 로 막는 것과 같게).
+describe('조치 창 — 오류 경로가 질문 단계(WP-3098)', () => {
+  const setupE = (targetKey: 'ask' | 'a') => {
+    const failing = node('fail', '실패', { onError: { to: targetKey } })
+    const eModel = {
+      ...model,
+      nodes: [...model.nodes, failing, node('ask', '질문', { type: 'human_task', returnTo: 'a', outcomes: [{ key: 'answered' }] })],
+    } as unknown as WorkflowModel
+    const posts: Record<string, unknown>[] = []
+    const r = renderScreen(
+      <RecoverDialog open onOpenChange={() => {}} issueId={70} projectKey="WP" revision={3} currentNode={failing as never} model={eModel} canManage onDone={() => {}} />,
+      { handlers: [http.post(base + '/issues/70/workflow/recover', async ({ request }) => { posts.push((await request.json()) as Record<string, unknown>); return HttpResponse.json({}) })] },
+    )
+    return { ...r, posts }
+  }
+
+  it('onError_toQuestionNode_requiresQuestion', async () => {
+    const { user, posts } = setupE('ask')
+    // 오류 경로가 있으면 기본 선택이 오류 경로로 보내기다
+    const box = await screen.findByRole('textbox', { name: '질문(필수)' })
+    expect(screen.getByText('이슈 챗에 질문 글로 남습니다')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: '확인' })).toBeDisabled()
+    await user.type(box, '   ')
+    expect(screen.getByRole('button', { name: '확인' })).toBeDisabled()
+    await user.clear(box)
+    await user.type(box, '어떻게 할까요?')
+    expect(screen.getByRole('button', { name: '확인' })).toBeEnabled()
+    await user.click(screen.getByRole('button', { name: '확인' }))
+    await waitFor(() => expect(posts).toHaveLength(1))
+    expect(posts[0]).toEqual({ action: 'ON_ERROR', comment: '어떻게 할까요?', expectedRevision: 3 })
+  })
+
+  it('onError_toNormalNode_commentOptional', async () => {
+    const { user, posts } = setupE('a')
+    expect(await screen.findByRole('textbox', { name: '남길 말(선택)' })).toBeInTheDocument()
+    expect(screen.queryByText('이슈 챗에 질문 글로 남습니다')).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: '확인' })).toBeEnabled()
+    await user.click(screen.getByRole('button', { name: '확인' }))
+    await waitFor(() => expect(posts).toHaveLength(1))
+    expect(posts[0]).toEqual({ action: 'ON_ERROR', expectedRevision: 3 })
+  })
+
+  // 다시 시도는 화면이 미답 질문 여부를 몰라 질문을 강제하지 않는다 — 오류 경로 대상이 질문 단계여도 마찬가지.
+  it('retry_notForcedEvenIfErrorTargetIsQuestion', async () => {
+    const { user } = setupE('ask')
+    await user.click(await screen.findByRole('radio', { name: '다시 시도' }))
+    expect(screen.getByRole('textbox', { name: '남길 말(선택)' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: '확인' })).toBeEnabled()
+  })
+})
+
 // WP-2428 리뷰 후속 2: 「보낸 창」 표시를 비우는 onClosed 는 닫힘이 모두 끝난 뒤에 불린다 —
 // 닫는 순간에 같이 비우면 창이 즉시 언마운트돼 퇴장 애니메이션과 포커스 복원이 끊긴다.
 describe('조치 창 — 닫힘 뒤 알리기', () => {
