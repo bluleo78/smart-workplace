@@ -119,7 +119,7 @@ export default function NewMessagePage() {
 
   return (
     <Page data-testid="new-message-page">
-      {/* 페이지 표준 헤더 "새 메시지" — 데스크톱은 h-14 바, 모바일은 병합 상세 헤더로 레이아웃의 모듈 제목("채팅") 바를 대신한다(M1).
+      {/* 페이지 표준 헤더 "새 메시지" — 데스크톱은 h-14 바, 모바일은 병합 상세 헤더로 레이아웃의 모듈 제목("대화") 바를 대신한다(M1).
           액션이 없으므로 모바일 ⋯ 는 두지 않는다. */}
       <Page.Header title="새 메시지" mobileActions={null} />
       <Page.Body padded={false} className="flex-col">
