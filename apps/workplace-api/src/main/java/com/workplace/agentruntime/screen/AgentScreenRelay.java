@@ -168,6 +168,15 @@ public class AgentScreenRelay {
   private final ScheduledExecutorService renewer;
 
   /**
+   * 갱신 멈춤 표시 {@link #renewPaused} 와 갱신 실행을 묶는 전용 잠금(WP-3040). 중계 모니터({@code this})는 attach·close 가
+   * 쓰므로 그 아래서 DB 갱신을 돌리지 않으려 따로 둔다(WP-2013).
+   */
+  private final Object renewLock = new Object();
+
+  /** 테스트용 갱신 멈춤 표시 — {@link #renewLock} 아래에서만 읽고 쓴다. 운영에서는 항상 false. */
+  private boolean renewPaused;
+
+  /**
    * 브라우저 드레인 뒤 닫기를 맡는 별도 스레드들(WP-2015 리뷰 후속 ①) — 타이머는 단일 스레드라 거기서 드레인 대기(세션당 최대 2초)를 직접 하면 같은 스레드의
    * 핑·만료 확인과 뒤 세션의 닫기가 밀린다. 타이머·종료 경로에서 오는 닫기는 여기로 넘기고, 브라우저·runner 가 직접 닫힌 핸들러 경로는 그 스레드가 곧 닫힘이라
    * 그대로 기다린다. 세션마다 작업 하나씩 넣어 같이 돌리므로, 종료 때 기다리는 시간은 세션 수만큼 곱해지지 않고 가장 긴 드레인 하나(2초)만큼이다 — 붙여 놓으면 빠른
@@ -206,10 +215,29 @@ public class AgentScreenRelay {
     this.service = service;
   }
 
-  /** 1초 타이머와 임대 갱신 스레드를 멈춘다(테스트용 — 끼어들어 결과가 흔들리지 않게 테스트가 tick·갱신을 직접 부른다). */
+  /**
+   * 1초 타이머와 임대 갱신 스레드를 멈춘다(테스트용 — 끼어들어 결과가 흔들리지 않게 테스트가 tick·갱신을 직접 부른다). 되돌릴 수 없으니 테스트가 직접 만든 중계에만
+   * 쓴다 — 공유 스프링 컨텍스트의 중계는 {@link #pauseRenewForTest(boolean)} 로 갱신만 잠시 멈춘다.
+   */
   void stopTimerForTest() {
     timer.shutdownNow();
     renewer.shutdownNow();
+  }
+
+  /**
+   * 테스트용 임대 갱신 멈춤 — 켜 두면 {@link #renew()} 가 아무것도 하지 않고 돌아온다(WP-3040). 파드 넘기기 통합 테스트는 경로 행의 주인 파드를
+   * 바꿔 「다른 파드 소유」를 흉내 내는데, 그 사이 30초 갱신이 돌면 중계가 행을 잃은 것으로 보고 세션을 ROUTE_LOST 로 닫아 테스트가 흔들린다. 운영 코드는
+   * 부르지 않는다(기본 꺼짐). {@link #stopTimerForTest()} 는 갱신 스레드를 되돌릴 수 없게 끄므로 여러 테스트 클래스가 함께 쓰는 스프링 컨텍스트의
+   * 중계에는 쓰지 못한다 — 그래서 켜고 끌 수 있는 표시를 따로 둔다.
+   *
+   * <p>잠금은 중계 모니터({@code this})가 아닌 전용 {@link #renewLock} 이다 — attach·close 가 {@code this} 를 쓰는데 그
+   * 아래서 DB 갱신을 하면 WP-2013 이 걷어 낸 정지가 되살아난다. 갱신이 도는 중이면 끝나기를 기다렸다 표시를 바꾸므로, 반환 뒤에는 멈춤 상태에서 새 갱신이
+   * 시작되지 않음이 보장된다.
+   */
+  void pauseRenewForTest(boolean paused) {
+    synchronized (renewLock) {
+      this.renewPaused = paused;
+    }
   }
 
   /** 세션 id 로 중계 상태를 찾는다(테스트용 접근자). */
@@ -704,7 +732,11 @@ public class AgentScreenRelay {
    */
   void renew() {
     try {
-      renewRoutes();
+      // 멈춤 표시를 읽고 갱신을 도는 동안 renewLock 을 쥔다 — 테스트가 멈춤을 켜면 돌던 갱신이 끝난 뒤에야 돌아온다.
+      synchronized (renewLock) {
+        if (renewPaused) return;
+        renewRoutes();
+      }
     } catch (Throwable e) {
       log.warn("작업 화면 경로 임대 갱신 실패", e);
     }

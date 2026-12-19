@@ -252,6 +252,23 @@ class AgentScreenRelayRouteTest {
         .anyMatch(t -> t.contains("\"ended\"") && t.contains(AgentScreenRelay.REASON_ROUTE_LOST));
   }
 
+  /** 테스트용 갱신 멈춤 동안은 행이 빠져도 짝을 닫지 않고, 다시 켜면 평소처럼 닫는다(WP-3040). */
+  @Test
+  void renew_paused_skipsUntilResumed() throws Exception {
+    UUID id = reserveHere();
+    relay.attachBrowser(id, socket(), false);
+    routes.remove(id);
+
+    relay.pauseRenewForTest(true);
+    relay.renew();
+    assertThat(relay.pairOf(id)).isNotNull();
+    verify(routes, never()).renew(anyString(), anyCollection());
+
+    relay.pauseRenewForTest(false);
+    relay.renew();
+    assertThat(relay.pairOf(id)).isNull();
+  }
+
   @Test
   void renew_extendsLiveRowsOfThisPod() {
     UUID id = reserveHere();
