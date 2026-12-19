@@ -1009,6 +1009,15 @@ public class GlobalExceptionHandler {
     return ResponseEntity.status(HttpStatus.BAD_REQUEST).body(response);
   }
 
+  // 공휴일 조회 기간 오류(from>to, 366일 초과) — 400(WP-3032)
+  @ExceptionHandler(com.workplace.calendar.exception.HolidayRangeInvalidException.class)
+  public ResponseEntity<ErrorResponse> handleHolidayRangeInvalid(
+      com.workplace.calendar.exception.HolidayRangeInvalidException ex,
+      HttpServletRequest request) {
+    ErrorResponse response = buildError(HttpStatus.BAD_REQUEST, ex.getMessage(), null, request);
+    return ResponseEntity.status(HttpStatus.BAD_REQUEST).body(response);
+  }
+
   /** 연동 캘린더 강제 리셋 시도 → 409 Conflict. */
   @ExceptionHandler(com.workplace.calendar.exception.ExternalCalendarResetNotAllowedException.class)
   public ResponseEntity<ErrorResponse> handleExternalCalendarReset(

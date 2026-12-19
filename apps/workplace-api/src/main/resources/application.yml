@@ -72,6 +72,14 @@ spring:
 
 # 파일 저장·첨부 통합 설정 (workplace.storage.* 단일 네임스페이스 — 모든 도메인 공유).
 workplace:
+  holiday:
+    kasi:
+      # 특일 정보(공휴일) 서비스 — 공공데이터포털 한국천문연구원 특일 정보. 서비스 키가 비면 매일 갱신을 건너뛰고 마이그레이션 기본 표(2026~2027)만 쓴다(WP-3032).
+      # 키는 로그에 남기지 않는다. 포털의 Encoding 키(% 포함)와 Decoding 키 모두 쓸 수 있다.
+      service-key: ${KASI_SERVICE_KEY:}
+      base-url: https://apis.data.go.kr/B090041/openapi/service/SpcdeInfoService
+      connect-timeout: 5s
+      read-timeout: 10s
   scheduler:
     # 스케줄러 테넌트 트랜잭션(TenantScopedRunner.forEachActiveTenant)의 문장 하나당 제한(WP-2203) — 장시간 쿼리가 읽기 잠금을 쥐어 배포 마이그레이션을 막는 것을 막는다.
     tenant-statement-timeout: 30s

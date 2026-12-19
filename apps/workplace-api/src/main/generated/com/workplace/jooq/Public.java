@@ -166,6 +166,7 @@ import com.workplace.jooq.tables.ProjectReportSetting;
 import com.workplace.jooq.tables.ProjectStatus;
 import com.workplace.jooq.tables.ProjectStatusSummary;
 import com.workplace.jooq.tables.ProjectVersion;
+import com.workplace.jooq.tables.PublicHoliday;
 import com.workplace.jooq.tables.PushSubscription;
 import com.workplace.jooq.tables.PushVapidKey;
 import com.workplace.jooq.tables.RefreshToken;
@@ -1060,6 +1061,12 @@ public class Public extends SchemaImpl {
     public final ProjectVersion PROJECT_VERSION = ProjectVersion.PROJECT_VERSION;
 
     /**
+     * 대한민국 공휴일(전역 표). 모든 테넌트가 같은 값을 공유하므로 tenant_id·RLS 가 없다. 기본 표(DEFAULT)로
+     * 시작해 특일 정보 API(KASI) 갱신이 연도 단위로 교체한다.
+     */
+    public final PublicHoliday PUBLIC_HOLIDAY = PublicHoliday.PUBLIC_HOLIDAY;
+
+    /**
      * The table <code>public.push_subscription</code>.
      */
     public final PushSubscription PUSH_SUBSCRIPTION = PushSubscription.PUSH_SUBSCRIPTION;
@@ -1520,6 +1527,7 @@ public class Public extends SchemaImpl {
             ProjectStatus.PROJECT_STATUS,
             ProjectStatusSummary.PROJECT_STATUS_SUMMARY,
             ProjectVersion.PROJECT_VERSION,
+            PublicHoliday.PUBLIC_HOLIDAY,
             PushSubscription.PUSH_SUBSCRIPTION,
             PushVapidKey.PUSH_VAPID_KEY,
             RefreshToken.REFRESH_TOKEN,
