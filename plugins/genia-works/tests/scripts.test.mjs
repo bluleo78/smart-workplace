@@ -323,7 +323,7 @@ function lock(cmd, main) {
   return run('loop-lock', [cmd, main], { env: { GW_PRUNE_PS_ONLY: '1' } });
 }
 function lockMain(line) {
-  const main = mkdtempSync(join(tmpdir(), 'gw-main-'));
+  const main = gitMain('gw-main-');
   const f = join(main, '.work-loop', 'state', 'loop.lock');
   if (line !== undefined) {
     mkdirSync(dirname(f), { recursive: true });
@@ -475,6 +475,12 @@ function jobTmp(prefix) {
   jobMade.push(dir);
   return dir;
 }
+/** MAIN 용 git 저장소 폴더 — loop-lock·bg-job 은 MAIN 이 git 저장소여야 받는다(WP-3038). 끝에 jobMade 정리 목록에서 지운다. */
+function gitMain(prefix) {
+  const dir = jobTmp(prefix);
+  git('init', '-q', dir);
+  return dir;
+}
 after(() => {
   for (const dir of jobMade) {
     try {
@@ -521,7 +527,7 @@ function waitDone(main, key, runJob = job) {
 }
 
 test('bg-job start/status: 작업 폴더에서 명령을 돌려 로그를 남기고, 끝나면 passed·failed <코드>', () => {
-  const main = jobTmp('gw-main-');
+  const main = gitMain('gw-main-');
   const work = jobTmp('gw-work-');
   assert.equal(job(['status', main, 'WP-1']).stdout.trim(), 'none');
   const r = job(['start', main, 'WP-1', work, '--', 'sh', '-c', 'pwd; echo done']);
@@ -538,7 +544,7 @@ test('bg-job start/status: 작업 폴더에서 명령을 돌려 로그를 남기
 
 // WP-1637 — 기차 게이트는 첫 이슈 키로 띄워, 워크트리 정리(worktree-sweep)가 키가 아니라 작업 폴더로도 도는 작업을 찾아야 한다.
 test('bg-job start: 작업 폴더의 실제 경로를 <키>.dir 에 남기고, clear·stop 이 그 파일도 지운다 (WP-1637)', () => {
-  const main = jobTmp('gw-main-');
+  const main = gitMain('gw-main-');
   const work = jobTmp('gw-work-');
   const dir = join(main, '.work-loop', 'state', 'jobs', 'WP-6.dir');
   job(['start', main, 'WP-6', work, '--', 'true']);
@@ -553,7 +559,7 @@ test('bg-job start: 작업 폴더의 실제 경로를 <키>.dir 에 남기고, c
 });
 
 test('bg-job start: 돌고 있으면 새로 띄우지 않고 running 으로 exit 1, clear 도 거절하고, stop 은 자식까지 그룹째 끝낸다', () => {
-  const main = jobTmp('gw-main-');
+  const main = gitMain('gw-main-');
   const work = jobTmp('gw-work-');
   job(['start', main, 'WP-2', work, '--', 'sleep', '5']);
   assert.equal(job(['status', main, 'WP-2']).stdout.trim(), 'running');
@@ -588,7 +594,7 @@ test('bg-job stop: 어느 sh 에서나 받는 `kill -s <신호> -- <그룹>` 꼴
 });
 
 test('bg-job stop: dash 로 불러도 그룹이 실제로 끝난 뒤에 ok 를 낸다 (WP-1207)', DASH_ONLY, () => {
-  const main = jobTmp('gw-main-');
+  const main = gitMain('gw-main-');
   const work = jobTmp('gw-work-');
   let pid = '';
   try {
@@ -612,7 +618,7 @@ test('bg-job stop: dash 로 불러도 그룹이 실제로 끝난 뒤에 ok 를 �
 test('bg-job stop: setsid 가 늦어도 start 직후 stop 의 ok 는 작업이 끝났다는 뜻이다 (WP-1965)', () => {
   const { shim, env } = slowSetsidShim();
   const dash = spawnSync('sh', ['-c', 'command -v dash']).stdout.toString().trim();
-  const main = jobTmp('gw-main-');
+  const main = gitMain('gw-main-');
   const work = jobTmp('gw-work-');
   const pids = [];
   try {
@@ -656,7 +662,7 @@ test('bg-job stop: setsid 가 늦어도 start 직후 stop 의 ok 는 작업이 �
 // 고정 시각(예: 0.3초)에 보면 느린 CI 에서 start 가 pid 파일을 쓰기 전에 봐 흔들리므로 pid 파일이 생기기를 기다린다.
 test('bg-job start: setsid 를 기다리는 동안에도 status 는 running 이다 (WP-1965)', async () => {
   const { shim, env } = slowSetsidShim();
-  const main = jobTmp('gw-main-');
+  const main = gitMain('gw-main-');
   const work = jobTmp('gw-work-');
   let out = '';
   const child = spawn(join(scripts, 'bg-job'), ['start', main, 'WP-6', work, '--', 'sleep', '30'], { env });
@@ -684,7 +690,7 @@ test('bg-job start: setsid 를 기다리는 동안에도 status 는 running 이�
 // WP-1965 리뷰 후속 — 시작 시각 없이 "<pid>-" 로 남은 pid 파일이면 그 pid 가 재사용된 남의 프로세스일 수 있다. stop 은 그 pid 에 직접 신호를
 // 보내지 않아야 한다(그룹 신호만). 이 테스트와 같은 그룹의 sleep 을 남의 프로세스로 두면 그룹 신호는 닿지 않으니, 살아남고 stop 은 끝내지 못했다(exit 2)고 한다.
 test('bg-job stop: 시작 시각 없는 pid 파일의 pid 에는 직접 신호를 보내지 않는다 (WP-1965)', async () => {
-  const main = jobTmp('gw-main-');
+  const main = gitMain('gw-main-');
   const dir = join(main, '.work-loop', 'state', 'jobs');
   mkdirSync(dir, { recursive: true });
   const other = spawn('sleep', ['30']);
@@ -704,7 +710,7 @@ test('bg-job stop: 시작 시각 없는 pid 파일의 pid 에는 직접 신호�
 });
 
 test('bg-job status: exit 파일 없이 프로세스가 사라졌거나 pid 가 재사용됐으면 lost, clear 뒤에는 none', () => {
-  const main = jobTmp('gw-main-');
+  const main = gitMain('gw-main-');
   const dir = join(main, '.work-loop', 'state', 'jobs');
   mkdirSync(dir, { recursive: true });
   writeFileSync(join(dir, 'WP-3.pid'), '999999-Thu_Oct_15_06_00_00_2026\n');
@@ -722,7 +728,7 @@ test('bg-job status: exit 파일 없이 프로세스가 사라졌거나 pid 가 
 });
 
 test('bg-job: 이상한 이슈 키·없는 작업 폴더·-- 빠짐·모르는 명령이면 exit 2', () => {
-  const main = jobTmp('gw-main-');
+  const main = gitMain('gw-main-');
   assert.equal(job(['status', main, '../x']).status, 2);
   assert.equal(job(['start', main, 'WP-4', join(main, 'nope'), '--', 'true']).status, 2);
   assert.equal(job(['start', main, 'WP-4', main, 'true']).status, 2);
@@ -753,8 +759,8 @@ function readOr(file) {
 
 test('bg-job start: 같은 AI 폴더의 두 작업은 겹치지 않는다 (WP-2414)', () => {
   const ai = jobTmp('gw-ai-');
-  const main1 = jobTmp('gw-main-');
-  const main2 = jobTmp('gw-main-');
+  const main1 = gitMain('gw-main-');
+  const main2 = gitMain('gw-main-');
   const work1 = jobTmp('gw-work-');
   const work2 = jobTmp('gw-work-');
   try {
@@ -783,7 +789,7 @@ test('bg-job start: 같은 AI 폴더의 두 작업은 겹치지 않는다 (WP-24
 
 test('bg-job stop: 잠금을 기다리는 작업도 끝내고 잠금을 쥔 쪽은 그대로 (WP-2414)', async () => {
   const ai = jobTmp('gw-ai-');
-  const main = jobTmp('gw-main-');
+  const main = gitMain('gw-main-');
   const work = jobTmp('gw-work-');
   // 바깥에서 gw-test-lock 으로 잠금을 쥔다 — 획득 줄을 볼 때까지 기다린다.
   const holder = spawn(join(scripts, 'gw-test-lock'), ['sleep', '20'], { env: jobEnv(ai), stdio: ['ignore', 'pipe', 'pipe'] });
@@ -814,7 +820,7 @@ test('bg-job stop: 잠금을 기다리는 작업도 끝내고 잠금을 쥔 쪽�
 // WP-2414 — 잠금 안에서 부른 start 도 재진입 표시를 물려주지 않는다: 작업은 스스로 잠금을 잡아야 한다.
 test('bg-job start: 재진입 표시가 env 에 있어도 작업은 잠금을 잡는다 (WP-2414)', () => {
   const ai = jobTmp('gw-ai-');
-  const main = jobTmp('gw-main-');
+  const main = gitMain('gw-main-');
   const work = jobTmp('gw-work-');
   const lockPath = join(realpathSync(ai), '.test-gate.lock');
   const env = { ...jobEnv(ai), TEST_GATE_LOCK_HELD: '1', TEST_GATE_LOCK_HELD_PATH: lockPath };
@@ -850,7 +856,7 @@ function jobPid(main, key) {
 
 test('bg-job start: 이슈 키 작업이 도는 동안 GW_BG_HEARTBEAT_SEC 마다 gw-heartbeat <키> 를 부른다 (WP-2693)', () => {
   const { run, hbLog } = hbJob();
-  const main = jobTmp('gw-main-');
+  const main = gitMain('gw-main-');
   const work = jobTmp('gw-work-');
   assert.match(run(['start', main, 'WP-1', work, '--', 'sleep', '5']).stdout, /^started \d+$/m);
   assert.equal(waitDone(main, 'WP-1', run), 'passed');
@@ -862,7 +868,7 @@ test('bg-job start: 이슈 키 작업이 도는 동안 GW_BG_HEARTBEAT_SEC 마�
 
 test('bg-job start: 이슈 키가 아닌 작업(green)은 하트비트를 보내지 않는다 (WP-2693)', () => {
   const { run, hbLog } = hbJob();
-  const main = jobTmp('gw-main-');
+  const main = gitMain('gw-main-');
   const work = jobTmp('gw-work-');
   run(['start', main, 'green', work, '--', 'sleep', '3']);
   assert.equal(waitDone(main, 'green', run), 'passed');
@@ -874,7 +880,7 @@ test('bg-job: 하트비트 호출이 도는 중에 작업이 끝나도 곁 루�
   const { run } = hbJob({ fakeHb: '#!/bin/sh\nsleep 30\n' });
   const work = jobTmp('gw-work-');
   // 정상 종료 경로만 곁 루프의 TERM trap 을 본다(stop 은 그룹째 끝낸다): 첫 하트비트(sleep 30)가 도는 중에 작업(1초)이 끝나면 곧 그룹이 빈다.
-  const mainA = jobTmp('gw-main-');
+  const mainA = gitMain('gw-main-');
   run(['start', mainA, 'WP-6', work, '--', 'sleep', '1']);
   assert.equal(waitDone(mainA, 'WP-6', run), 'passed');
   assert.ok(pollUntil(() => !groupAlive(jobPid(mainA, 'WP-6')), 3000), '정상 종료 뒤 하트비트 자손이 남았다');
@@ -884,20 +890,20 @@ test('bg-job: 작업이 끝나거나 stop 하면 곁 루프가 남지 않는다 
   const { run, hbLog } = hbJob();
   const work = jobTmp('gw-work-');
   // (a) 정상 종료 — 끝난 뒤 1초 안에 그룹에 프로세스가 없다(진행 중이던 sleep 도 남기지 않는다).
-  const mainA = jobTmp('gw-main-');
+  const mainA = gitMain('gw-main-');
   run(['start', mainA, 'WP-2', work, '--', 'sleep', '2']);
   assert.equal(waitDone(mainA, 'WP-2', run), 'passed');
   spawnSync('sleep', ['1']);
   assert.equal(groupAlive(jobPid(mainA, 'WP-2')), false, '정상 종료 뒤 곁 루프가 남았다');
   // (b) stop — ok 뒤 그룹에 프로세스가 없다. stop 이 pid 파일을 지우므로 start 출력에서 pid 를 읽는다.
-  const mainB = jobTmp('gw-main-');
+  const mainB = gitMain('gw-main-');
   const started = run(['start', mainB, 'WP-3', work, '--', 'sleep', '30']).stdout.match(/started (\d+)/);
   assert.ok(started);
   spawnSync('sleep', ['1.5']);
   assert.equal(run(['stop', mainB, 'WP-3']).stdout.trim(), 'ok');
   assert.equal(groupAlive(started[1]), false, 'stop 뒤 곁 루프가 남았다');
   // (c) 실패·즉시 종료 — 첫 하트비트가 곧바로 나가도 작업 결과는 그대로다.
-  const mainC = jobTmp('gw-main-');
+  const mainC = gitMain('gw-main-');
   run(['start', mainC, 'WP-4', work, '--', 'sh', '-c', 'exit 3']);
   assert.equal(waitDone(mainC, 'WP-4', run), 'failed 3');
   run(['start', mainC, 'WP-5', work, '--', 'true']);
@@ -915,7 +921,7 @@ test('bg-job start: 세션이 고른 신원을 곁 루프의 gw-heartbeat 가 �
   const sessions = join(home, '.genia-works', 'sessions');
   mkdirSync(sessions, { recursive: true });
   writeFileSync(join(sessions, 'fixed-key'), 'ai-x\n');
-  const main = jobTmp('gw-main-');
+  const main = gitMain('gw-main-');
   const work = jobTmp('gw-work-');
   try {
     assert.match(run(['start', main, 'WP-1', work, '--', 'sleep', '3']).stdout, /^started \d+$/m);
@@ -932,7 +938,7 @@ test('bg-job start: 세션이 고른 신원을 곁 루프의 gw-heartbeat 가 �
 test('bg-job: 하트비트 실패 줄은 .hb 에 남고 작업 로그에 섞이지 않으며 clear·stop 이 지운다 (WP-2693)', () => {
   const { run } = hbJob({ fakeHb: '#!/bin/sh\necho "hb-fail" >&2\n' });
   const work = jobTmp('gw-work-');
-  const mainA = jobTmp('gw-main-');
+  const mainA = gitMain('gw-main-');
   const jobs = join(mainA, '.work-loop', 'state', 'jobs');
   run(['start', mainA, 'WP-6', work, '--', 'sleep', '2']);
   assert.equal(waitDone(mainA, 'WP-6', run), 'passed');
@@ -2396,7 +2402,7 @@ test('gw-status: 보고가 실패해도(서버 오류·닿지 못함·이상한 
 
 /** 풀테스트 작업 시나리오용 임시 MAIN — bg-job 은 진짜 ps 로 본다(가짜 ps 표는 작업 프로세스를 모른다). */
 function fullTestMain() {
-  const main = mkdtempSync(join(tmpdir(), 'gw-main-'));
+  const main = gitMain('gw-main-');
   mkdirSync(join(main, '.work-loop', 'state', 'jobs'), { recursive: true });
   return main;
 }
@@ -2543,6 +2549,8 @@ test('gw-status: MAIN 을 못 구하면(git 아님·GW_STATUS_MAIN 없음) IDLE 
 function aiFolderMain(key) {
   const ai = mkdtempSync(join(tmpdir(), 'gw-ai-'));
   const main = join(ai, 'repos', key);
+  mkdirSync(main, { recursive: true });
+  git('init', '-q', main); // MAIN 은 git 저장소여야 bg-job 이 받는다(WP-3038)
   mkdirSync(join(main, '.work-loop', 'state', 'jobs'), { recursive: true });
   return { ai, main };
 }
@@ -2591,6 +2599,7 @@ tmuxTest('sweep: 판정 none 의 IDLE 보고도 AI 폴더의 running 풀테스�
   const wp = await fakeClaudePane(wrapper, tmux, 'WP', IDLE);
   const main = join(d, 'repos', 'WP');
   mkdirSync(join(main, '.work-loop', 'state', 'jobs'), { recursive: true });
+  git('init', '-q', main); // MAIN 은 git 저장소여야 bg-job 이 받는다(WP-3038)
   const f = judgeFakes(d, 'none same 2026-12-04T10:00:00Z');
   // 진짜 gw-status 로 넘기는 얇은 훅 — judge 가 넘기는 환경 그대로 cwd 는 저장소가 아닌 곳이다.
   const hook = join(d, 'real-status');
@@ -6085,4 +6094,134 @@ test('dirLock_selfPidIsTheSubshellsOwn: 하위 셸 안의 넘겨받기 표지 �
   const top = dirLockSh('echo "$(gw_self_pid) $$"', []);
   const [a, b] = top.stdout.trim().split(' ');
   assert.equal(a, b);
+});
+
+// ---------------------------------------------------------------- <MAIN> 경로 검사 (WP-3038)
+// 한 실행기가 글자 "MAIN" 을 그대로 넘겨 저장소 아래 MAIN/ 폴더가 생긴 적이 있다 — 절대 경로의 main 폴더가 아니면 파일을 만들기 전에 거절한다.
+
+/** git 저장소(커밋 하나) 폴더 — 검사를 통과하는 정상 MAIN. */
+function chkTmp(prefix = 'gw-chk-') {
+  return jobTmp(prefix); // 파일 끝 after() 가 지운다(워크트리는 폴더째)
+}
+
+function mainRepo(prefix = 'gw-chk-') {
+  const dir = gitMain(prefix);
+  git('-C', dir, 'commit', '--allow-empty', '-qm', 'init');
+  return dir;
+}
+
+test('loop-lock acquire: 상대 경로 MAIN 이면 exit 2 이고 MAIN/ 을 만들지 않는다 (WP-3038)', () => {
+  const cwd = chkTmp();
+  const r = spawnSync(join(scripts, 'loop-lock'), ['acquire', 'MAIN'], { cwd, encoding: 'utf8', env: { PATH: `${bin}:${process.env.PATH}`, HOME: home, FAKE_PS_TABLE: table, GW_START_PID: '500', GW_PRUNE_PS_ONLY: '1' } });
+  assert.equal(r.status, 2);
+  assert.equal(r.stdout, '');
+  assert.match(r.stderr, /MAIN 이 저장소의 main 폴더 절대 경로가 아닙니다/);
+  assert.equal(existsSync(join(cwd, 'MAIN')), false);
+});
+
+test('loop-lock acquire: git 저장소가 아닌 절대 경로·워크트리 경로면 exit 2, .work-loop 을 만들지 않는다 (WP-3038)', () => {
+  const plain = chkTmp();
+  const r1 = lock('acquire', plain);
+  assert.equal(r1.status, 2);
+  assert.match(r1.stderr, /git 저장소가 아님 — .*fatal/);
+  assert.equal(existsSync(join(plain, '.work-loop')), false);
+
+  const main = mainRepo();
+  const wtree = join(main, 'wt');
+  git('-C', main, 'worktree', 'add', '-q', wtree);
+  const r2 = lock('acquire', wtree);
+  assert.equal(r2.status, 2);
+  assert.match(r2.stderr, /main 폴더가 아님/);
+  assert.equal(existsSync(join(wtree, '.work-loop')), false);
+  assert.equal(lock('status', join(main, 'nope')).status, 2);
+});
+
+test('loop-lock acquire: --separate-git-dir 로 만든 저장소의 작업 폴더는 받는다 (WP-3038)', () => {
+  const work = chkTmp();
+  const gitdir = chkTmp();
+  git('init', '-q', '--separate-git-dir', join(gitdir, 'g'), work);
+  const r = lock('acquire', work);
+  assert.equal(r.status, 0, r.stderr);
+  assert.equal(r.stdout.trim(), 'ok');
+});
+
+test('loop-lock acquire: 심볼릭 링크로 가리킨 main 폴더는 받는다 (WP-3038)', () => {
+  const main = mainRepo();
+  const link = join(chkTmp(), 'link');
+  symlinkSync(main, link);
+  const r = lock('acquire', link);
+  assert.equal(r.status, 0, r.stderr);
+  assert.equal(r.stdout.trim(), 'ok');
+});
+
+test('bg-job status: 상대 경로 MAIN 이면 exit 2, 아무것도 만들지 않는다 (WP-3038)', () => {
+  const cwd = chkTmp();
+  const r = spawnSync(join(scripts, 'bg-job'), ['status', 'MAIN', 'WP-1'], { cwd, encoding: 'utf8' });
+  assert.equal(r.status, 2);
+  assert.equal(r.stdout, '');
+  assert.match(r.stderr, /MAIN 이 저장소의 main 폴더 절대 경로가 아닙니다/);
+  assert.deepEqual(readdirSync(cwd), []);
+});
+
+
+// WP-3038 리뷰 반려 후속 — git 경고·옛 git·GIT_* 환경
+/** 진짜 git 앞에 끼우는 가짜 git 폴더 — body 는 sh 본문(진짜 git 은 REAL_GIT 로 부른다). */
+function fakeGitDir(body) {
+  const dir = jobTmp('gw-fakegit-');
+  const real = spawnSync('sh', ['-c', 'command -v git'], { encoding: 'utf8' }).stdout.trim();
+  writeFileSync(join(dir, 'git'), '#!/bin/sh\nREAL_GIT=' + real + '\n' + body + '\n', { mode: 0o755 });
+  return dir;
+}
+
+function loopLockStatus(main, pathPrefix, extraEnv = {}) {
+  return spawnSync(join(scripts, 'loop-lock'), ['status', main], {
+    encoding: 'utf8',
+    env: { PATH: `${pathPrefix ? pathPrefix + ':' : ''}${bin}:${process.env.PATH}`, HOME: home, FAKE_PS_TABLE: table, GW_PRUNE_PS_ONLY: '1', ...extraEnv },
+  });
+}
+
+test('gw_check_main: git 이 경고만 내고 성공하면 진짜 MAIN 을 받는다 (WP-3038)', () => {
+  const main = mainRepo();
+  const fake = fakeGitDir('echo "warning: unable to access /x/.gitconfig: Permission denied" >&2\nexec "$REAL_GIT" "$@"');
+  const r = loopLockStatus(main, fake);
+  assert.equal(r.status, 0, r.stderr);
+  assert.equal(r.stdout.trim(), 'free');
+});
+
+test('gw_check_main: git 2.31 미만(--path-format 을 그대로 되돌림)이면 「git 2.31 이상 필요」로 거절한다 (WP-3038)', () => {
+  const main = mainRepo();
+  const fake = fakeGitDir('printf "%s\\n" --path-format=absolute .git .git');
+  const r = loopLockStatus(main, fake);
+  assert.equal(r.status, 2);
+  assert.match(r.stderr, /git 2\.31 이상 필요/);
+});
+
+test('gw_check_main: git 이 실패하면 stderr 첫 줄을 까닭에 붙인다 (WP-3038)', () => {
+  const dir = jobTmp('gw-chk-nogit-');
+  const r = loopLockStatus(dir);
+  assert.equal(r.status, 2);
+  assert.match(r.stderr, /git 저장소가 아님 — .*fatal/);
+});
+
+test('gw_check_main: GIT_DIR 이 다른 저장소를 가리켜도(훅 안) 받은 MAIN 을 판정한다 (WP-3038)', () => {
+  const main = mainRepo();
+  const other = mainRepo();
+  const ok = loopLockStatus(main, '', { GIT_DIR: join(other, '.git'), GIT_WORK_TREE: other });
+  assert.equal(ok.status, 0, ok.stderr);
+  const wt = join(jobTmp('gw-chk-wt-'), 'wt');
+  git('-C', main, 'worktree', 'add', '-q', '--detach', wt);
+  const bad = loopLockStatus(wt, '', { GIT_DIR: join(main, '.git') });
+  assert.equal(bad.status, 2);
+  assert.match(bad.stderr, /main 폴더가 아님/);
+});
+
+test('gw_check_main: 통과하면 부른 셸의 GIT_* 저장소 지정을 지워 뒤 git 명령도 MAIN 을 다룬다 (WP-3038)', () => {
+  const main = mainRepo();
+  const other = mainRepo();
+  const r = spawnSync('sh', ['-c', '. "$1/gw-lib.sh"; gw_check_main "$2" && git -C "$2" rev-parse --show-toplevel', 'sh', scripts, main], {
+    encoding: 'utf8',
+    env: { PATH: process.env.PATH, HOME: home, GIT_DIR: join(other, '.git'), GIT_WORK_TREE: other },
+  });
+  assert.equal(r.status, 0, r.stderr);
+  assert.equal(realpathSync(r.stdout.trim()), realpathSync(main));
 });

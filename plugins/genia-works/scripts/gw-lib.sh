@@ -297,6 +297,72 @@ gw_real_dir() {
   (CDPATH='' cd -- "$1" && pwd -P)
 }
 
+# 실패 한 줄을 stderr 에 내고 1 을 돌려준다 — gw_check_main 이 까닭마다 바로 끝내는 데 쓴다.
+_gw_cm_fail() {
+  echo "MAIN 이 저장소의 main 폴더 절대 경로가 아닙니다: $1 ($2)" >&2
+  return 1
+}
+
+# <MAIN> 인자 검사(WP-3038) — 저장소 main 작업 폴더의 절대 경로여야 한다. 한 실행기가 글자 "MAIN" 을 그대로 넘겨
+# 저장소 아래 MAIN/.work-loop 이 생긴 적이 있어, 파일을 만들기 전에 잘못된 값을 거절한다.
+# 통과(0)는 출력 없음. 실패(1)는 stderr 한 줄(까닭: 절대 경로가 아님·폴더가 없음·git 저장소가 아님·main 폴더가 아님(워크트리·하위 폴더)).
+# 판정: 값이 / 로 시작하는 폴더이고, git 한 번 호출(--git-dir·--git-common-dir·--show-toplevel 세 줄)이 성공하며,
+# git-dir 이 common-dir 과 같고(연결된 워크트리가 아님) show-toplevel 이 값과 같은 실제 경로(하위 폴더가 아님)일 때 통과한다 — 심볼릭 링크로 불러도 실제 경로로 견준다.
+# 「git 저장소가 아님」일 때는 git 이 낸 stderr 첫 줄을 ' — ' 로 까닭 뒤에 붙인다(dubious ownership 같은 원인을 알아보게).
+# 판정은 genia/loop.js mainDirOf 와 같은 규칙 — 함께 고친다.
+# 전제: --path-format=absolute 는 git 2.31 이상이 필요하다(gw-status·procedure-check 도 같은 전제) — 옛 git 은 그 옵션을 글자 그대로 되돌려 주므로
+# 그것을 보면 「git 2.31 이상 필요」로 거절한다. --separate-git-dir 클론·서브모듈(.git 이 파일)도 작업 폴더 기준으로 판정하므로 통과한다.
+# 성공 때는 stdout 만 읽는다 — git 이 경고(읽을 수 없는 전역 gitconfig 등)만 내고 성공해도 진짜 MAIN 을 거절하지 않게. stderr 는 실패 까닭에만 쓴다.
+# GIT_DIR·GIT_WORK_TREE·GIT_COMMON_DIR·GIT_INDEX_FILE 은 부른 셸에서 지운다 — git 훅 안에서 불려도 그 저장소가 아니라 받은 값을 판정하고,
+# 검사 뒤 스크립트의 git 명령(git -C <MAIN> …)도 다른 저장소가 아니라 MAIN 을 다루게 하려는 것이다(이 함수를 부르는 스크립트는 모두 MAIN 만 다룬다).
+gw_check_main() {
+  case $1 in
+    /*) ;;
+    *) _gw_cm_fail "$1" "절대 경로가 아님"; return 1 ;;
+  esac
+  [ -d "$1" ] || { _gw_cm_fail "$1" "폴더가 없음"; return 1; }
+  unset GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR GIT_INDEX_FILE
+  # 성공 때는 stdout 만 읽는다. 실패(드묾)일 때만 한 번 더 불러 stderr 첫 줄을 까닭으로 쓴다 — 늘 임시 파일을 만들지 않게.
+  if ! _gw_cm_out=$(git -C "$1" rev-parse --path-format=absolute --git-dir --git-common-dir --show-toplevel 2>/dev/null); then
+    _gw_cm_err=$(git -C "$1" rev-parse --git-dir 2>&1 >/dev/null | sed -n 1p)
+    _gw_cm_fail "$1" "git 저장소가 아님 — ${_gw_cm_err:-git rev-parse 실패}"
+    return 1
+  fi
+  {
+    IFS= read -r _gw_cm_gd
+    IFS= read -r _gw_cm_cd
+    IFS= read -r _gw_cm_tl
+  } <<EOF
+$_gw_cm_out
+EOF
+  # 옛 git 은 --path-format 을 글자 그대로 되돌려 주어 세 줄 중 하나라도 / 로 시작하지 않는다(loop.js mainDirOf 와 같은 판정).
+  _gw_cm_old=""
+  for _gw_cm_l in "$_gw_cm_gd" "$_gw_cm_cd" "$_gw_cm_tl"; do
+    case $_gw_cm_l in
+      /*) ;;
+      *) _gw_cm_old=1 ;;
+    esac
+  done
+  if [ -n "$_gw_cm_old" ]; then
+    _gw_cm_fail "$1" "git 2.31 이상 필요"
+    return 1
+  fi
+  # git-dir 과 common-dir 은 같은 저장소 안의 값이라 git 이 준 문자열 그대로 견준다(다르면 연결된 워크트리).
+  if [ "$_gw_cm_gd" != "$_gw_cm_cd" ]; then
+    _gw_cm_fail "$1" "main 폴더가 아님(워크트리·하위 폴더)"
+    return 1
+  fi
+  # show-toplevel 은 값 그대로 같으면 통과, 다를 때만 실제 경로로 풀어 견준다(심볼릭 링크 경로 통과).
+  [ "$_gw_cm_tl" = "$1" ] && return 0
+  _gw_cm_tl=$(gw_real_dir "$_gw_cm_tl" 2>/dev/null) || _gw_cm_tl=""
+  _gw_cm_me=$(gw_real_dir "$1" 2>/dev/null) || _gw_cm_me=""
+  if [ -z "$_gw_cm_tl" ] || [ "$_gw_cm_tl" != "$_gw_cm_me" ]; then
+    _gw_cm_fail "$1" "main 폴더가 아님(워크트리·하위 폴더)"
+    return 1
+  fi
+  return 0
+}
+
 # 경로 $1 이 있고(끊어진 심볼릭 링크도 있는 것으로 본다) 마지막으로 바뀐 지 $2 분이 넘었으면 0 — 나이 판정을 한 곳에 둔다
 # (잠금의 「주인 없이 1분」, 정리의 「임시 워크트리 24시간」). 없는 경로는 find 를 띄우지 않고 1. find 는 링크를 따라가지 않으므로 링크 자신의 시각을 본다.
 gw_older_than_min() {

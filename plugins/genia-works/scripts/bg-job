@@ -6,7 +6,7 @@
 #   bg-job clear  <MAIN> <이슈 키>                                  # 끝난 작업의 파일을 지운다 — 돌고 있으면 "running" 으로 exit 1
 #   bg-job stop   <MAIN> <이슈 키>                                  # 돌고 있는 작업을 프로세스 그룹째 끝내고 파일을 지운다 — "ok", 끝내지 못하면 exit 2
 #
-# 종료 코드: 0 = 성공(status 는 상태와 상관없이 0) · 1 = 이미 실행 중 · 2 = 사용법 오류·파일을 못 씀·띄우지 못함·(stop) 끝내지 못함
+# 종료 코드: 0 = 성공(status 는 상태와 상관없이 0) · 1 = 이미 실행 중 · 2 = 사용법 오류·MAIN 이 절대 경로의 main 폴더가 아님(WP-3038)·파일을 못 씀·띄우지 못함·(stop) 끝내지 못함
 #
 # 명령은 gw-test-lock 아래서 돈다 — 같은 AI 폴더의 무거운 작업과 겹치지 않게. 기다리는 동안도 running, 로그에 대기 줄.
 # stop 은 그룹째라 기다리는 잠금 프로세스도 끝난다(WP-2414).
@@ -41,6 +41,8 @@ _bj_cmd=$1 _bj_main=$2 _bj_key=$3
 shift 3
 # 이슈 키는 파일 이름으로 쓰므로 경로 조작을 막는다.
 gw_valid_name "$_bj_key" || usage
+# MAIN 이 절대 경로의 main 폴더가 아니면 파일을 만들기 전에 거절한다(WP-3038).
+gw_check_main "$_bj_main" || exit 2
 _bj_dir="$_bj_main/.work-loop/state/jobs"
 _bj_base="$_bj_dir/$_bj_key"
 

@@ -15,7 +15,7 @@ import { execFileSync } from 'node:child_process'
 import { readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { LoopDriver, checkStop, noneDecisionMessage, projectKeyOf, wakeCheck, wakeCheckMessage, startTurnHeartbeat, watchEvents, workLoopPrompt } from './loop.js'
+import { LoopDriver, checkStop, noneDecisionMessage, projectKeyOf, wakeCheck, wakeCheckMessage, startTurnHeartbeat, watchEvents, workLoopPrompt, mainDirOf } from './loop.js'
 import { TURN_CUT_STREAK_MAX, TurnWatch, cutNotice, descendantPids, turnLimitsFromEnv } from './turn-watch.js'
 
 const DEFAULT_URL = 'https://genia-works.iacloud.kr/mcp'
@@ -224,6 +224,9 @@ export function runExternalDriver({ name, command, setup }) {
     }
   }
 
+  // 구동기는 칸 폴더(= 저장소 main 폴더)에서 뜬다 — 시작 때 한 번 MAIN 절대 경로를 구해 프롬프트로 알린다(WP-3038).
+  const mainDir = mainDirOf(process.cwd())
+
   const { run, shutdown } = setup({
     root,
     log,
@@ -231,7 +234,7 @@ export function runExternalDriver({ name, command, setup }) {
     mcpUrl: process.env.GENIA_WORKS_MCP_URL || DEFAULT_URL,
     tenant: process.env.GENIA_WORKS_TENANT,
     // 직전 회차를 끊었으면 그 알림을 붙인다 — invoke 가 run 을 부른 뒤 lastCutReason 을 비우므로 끊긴 다음 한 회차에만 쓰인다.
-    prompt: (loopArgs) => workLoopPrompt({ skillsDir: join(root, 'skills'), args: loopArgs, notice: lastCutReason === undefined ? undefined : cutNotice(lastCutReason) }),
+    prompt: (loopArgs) => workLoopPrompt({ skillsDir: join(root, 'skills'), args: loopArgs, main: mainDir, notice: lastCutReason === undefined ? undefined : cutNotice(lastCutReason) }),
     env: (extra) => {
       const env = { ...process.env, ...extra, GENIA_WORKS_WAKE_MODE: 'runner', GENIA_WORKS_RUNNER_WAKES: '1' }
       delete env.GENIA_WORKS_TOKEN
