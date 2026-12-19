@@ -410,7 +410,7 @@ AI 가 `report_agent_work`(`INPUT_REQUIRED` + `message`)로 사람에게 물을 
 ### 이슈 워크플로우 (WP-1988)
 
 - 실행 3종은 `issue` 앱, 정의 3종은 `project` 앱이다. 입력은 사람이 읽는 값(issueKey·워크플로우 이름·username)이고 서버 id 는 도구가 푼다. 응답에 숫자 사용자 id 를 싣지 않는다 — 사람은 `{username, name}`.
-- `get_issue_workflow`(read): 이슈의 실행 상태 — 현재 노드·결과 후보·지나온 경로·남은 노드·`revision`(이동 때 `expectedRevision` 으로 넘긴다).
+- `get_issue_workflow`(read): 이슈의 실행 상태 — 현재 노드·결과 후보·지나온 경로·남은 노드·`revision`(이동 때 `expectedRevision` 으로 넘긴다). `instructions: false` 면 `currentNode.instructions`(노드 지시 전문)를 뺀다 — 상태만 볼 때(WP-3058).
 - `start_issue_workflow`(write, 멱등 아님): 이슈에 워크플로우를 시작한다. `workflowName` 을 생략하면 켜진 게시본이 하나일 때 그것을 쓰고, 여럿이면 이름 목록과 함께 거절한다. 선택 `startNode`(노드 키)·`assignees`(username) 를 주면 그 단계에서 그 담당으로 시작한다(시작 규칙 밖 단계는 프로젝트 관리자만, assignees 는 서버 호출 전에 id 로 푼다).
 - `move_issue_workflow`(write, 멱등): 현재 노드(`fromNode`)에서 결과(`outcome`)로 이동한다. 필수 출력·코멘트·다음 담당(username)을 주고 `expectedRevision` 이 어긋나면 `WORKFLOW_STALE`. 공백뿐인 `comment` 는 본문에서 뺀다. 멱등 키는 `issueKey:fromNode:revision:outcome`. `runId`(get_issue_workflow 의 값)를 주면 그 실행을 겨눈다. 응답의 `context._qa`(질문·답 기록)는 `askedBy`·`answeredBy` 를 `{username, name}` 으로, 본문의 `<@id>` 를 `@이름(username)` 으로 풀고 못 찾은 사람은 칸을 빼거나 `@(알 수 없는 사용자)` 로 둔다(get·start 도 같다).
 - `reassign_issue_workflow`(write, 멱등, WP-2242): 진행 중 노드의 담당만 바꾼다(노드는 그대로). `nodeKey`·`expectedRevision`·`assignees`(username, 비울 수 없음)·선택 `comment`·`runId`(주면 지금 실행과 다를 때 서버를 부르지 않고 거절). 관리 권한이 없으면 403 `WORKFLOW_NOT_MANAGER`, 그사이 바뀌면 409 `WORKFLOW_STALE`.

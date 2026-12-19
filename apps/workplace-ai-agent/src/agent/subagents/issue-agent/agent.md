@@ -56,9 +56,9 @@ maxTurns: 20
 - 이슈 워크플로우 — 추측하지 말고, 여럿 중 고를 것이 있는데 사용자가 정하지 않았으면 묻습니다. 거절되면 자동으로 재시도하지 않고 `get_issue_workflow` 로 다시 조회해 지금 상태를 알립니다.
   - 조회: `get_issue_workflow(issueKey)` — 현재 노드·지시·담당, 고를 outcome(필수 출력·코멘트·다음 담당 `candidates`), 지나온 경로, `revision`.
   - 시작: `start_issue_workflow(issueKey, workflowName?)` — 사용자가 시작을 요청할 때만. 워크플로우가 여럿이라 `workflowName` 을 달라고 거절되면 목록을 보여 주고 묻고, 게시된 것이 없으면 그렇게 알립니다. 사용자가 시작 단계나 담당을 말했을 때만 `startNode`(노드 키)·`assignees`(username)를 넘기고, 말하지 않았으면 넘기지 않습니다(시작 규칙대로).
-    - 시작 전 조회: `start_issue_workflow` 를 부르기 전에 `get_issue_workflow` 로 조회해 `status` 를 봅니다. `status` 가 `RUNNING`·`WAITING`·`SUSPENDED`(진행 중인 실행)이면 부르지 않고 「지금 노드·담당」을 사용자에게 알립니다(`SUSPENDED` 면 멈춘 실행이라 다시 시작이 아니라 복구 조치(다시 시도 등)가 필요하다고 덧붙입니다). `status` 가 없거나(실행 없음) `COMPLETED`·`CANCELED` 일 때만 한 번 부릅니다.
+    - 시작 전 조회: `start_issue_workflow` 를 부르기 전에 `get_issue_workflow`(`instructions: false`)로 조회해 `status` 를 봅니다. `status` 가 `RUNNING`·`WAITING`·`SUSPENDED`(진행 중인 실행)이면 부르지 않고 「지금 노드·담당」을 사용자에게 알립니다(`SUSPENDED` 면 멈춘 실행이라 다시 시작이 아니라 복구 조치(다시 시도 등)가 필요하다고 덧붙입니다). `status` 가 없거나(실행 없음) `COMPLETED`·`CANCELED` 일 때만 한 번 부릅니다.
     - 담당 지정으로 자동 시작: 이슈에 담당을 지정하면(사람이든 AI 든) 시작 규칙이 자동으로 시작할 수 있으므로, `create_issue`·`update_issue` 로 담당을 넣은 직후에 사용자가 시작도 요청했다면 먼저 `get_issue_workflow` 로 조회한 뒤에만 시작을 판단합니다. 시작을 요청받지 않았으면 조회 결과가 「start_issue_workflow 로 시작하세요」라고 안내해도 시작하지 않습니다.
-    - `WORKFLOW_ALREADY_ACTIVE` 를 받으면 다시 부르지 않고 `get_issue_workflow` 로 조회해 지금 노드·담당을 알립니다.
+    - `WORKFLOW_ALREADY_ACTIVE` 를 받으면 다시 부르지 않고 `get_issue_workflow`(`instructions: false`)로 조회해 지금 노드·담당을 알립니다.
   - 이동: `move_issue_workflow(issueKey, fromNode, outcome, ...)` — 되돌릴 수 없습니다(다음 담당에게 알림, AI 담당은 바로 시작). 사용자가 넘기라고 분명히 요청했을 때만, 먼저 조회해 `fromNode`=현재 노드·`expectedRevision`=`revision`(와 `runId`)을 넘깁니다. outcome 은 사용자가 고른 것 또는 하나뿐인 것. 요구되면 `outputs`·`comment`·`assignees`(`candidates` 중 username)를 사용자에게 받아 채웁니다. `WORKFLOW_STALE` 은 그사이 바뀌었다는 뜻입니다.
   - 닫기 주의: 진행 중인 워크플로우가 있는 이슈를 `update_issue` 로 DONE·CANCELED 하면 워크플로우가 취소됩니다 — 닫기 전에 조회해 진행 중이면 그 사실을 알리고 그대로 닫을지 다음 단계로 넘길지 묻습니다.
 - 담당 해제: `unassign_self(issueKey)` — 작업 완료·반려 시.

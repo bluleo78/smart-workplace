@@ -120,6 +120,47 @@ async function errorText(p: Promise<unknown>): Promise<string> {
 }
 
 describe('get_issue_workflow', () => {
+  // WP-3058: instructions:false 는 currentNode.instructions 키만 뺀다 — 나머지 칸은 기본 응답과 같다.
+  it('getIssueWorkflow_instructionsFalse: false 면 currentNode 에서 instructions 키만 빠진다', async () => {
+    const c = mockClient();
+    const a = out(await tool(c, 'get_issue_workflow').handler({ issueKey: 'WP-7' }));
+    const b = out(await tool(c, 'get_issue_workflow').handler({ issueKey: 'WP-7', instructions: false }));
+    expect('instructions' in b.currentNode).toBe(false);
+    const { instructions: _i, ...rest } = a.currentNode;
+    expect(b.currentNode).toEqual(rest);
+    expect({ ...b, currentNode: null }).toEqual({ ...a, currentNode: null });
+  });
+
+  it('getIssueWorkflow_instructionsTrueOrNull: true·null 은 기본 응답과 같다', async () => {
+    const c = mockClient();
+    const a = out(await tool(c, 'get_issue_workflow').handler({ issueKey: 'WP-7' }));
+    const t1 = out(await tool(c, 'get_issue_workflow').handler({ issueKey: 'WP-7', instructions: true }));
+    const n1 = out(await tool(c, 'get_issue_workflow').handler({ issueKey: 'WP-7', instructions: null }));
+    expect(t1).toEqual(a);
+    expect(n1).toEqual(a);
+    expect(a.currentNode.instructions).toBe('PR 을 올리고 prUrl 을 남기세요.');
+  });
+
+  it('getIssueWorkflow_instructionsFalseNoRun: 실행이 없어도 오류 없이 기본 응답과 같다', async () => {
+    const c = mockClient();
+    c.getIssueWorkflow.mockResolvedValue({ ...runningView, status: null, currentNode: null, outcomes: [] } as unknown as IssueWorkflowViewRow);
+    const a = out(await tool(c, 'get_issue_workflow').handler({ issueKey: 'WP-7' }));
+    const b = out(await tool(c, 'get_issue_workflow').handler({ issueKey: 'WP-7', instructions: false }));
+    expect(b).toEqual(a);
+  });
+
+  it('getIssueWorkflow_instructionsFalseDoesNotMutate: false 호출이 원본 view 를 바꾸지 않는다', async () => {
+    const view = structuredClone(runningView);
+    const c = mockClient();
+    c.getIssueWorkflow.mockResolvedValue(view);
+    await tool(c, 'get_issue_workflow').handler({ issueKey: 'WP-7', instructions: false });
+    expect(view.currentNode!.instructions).toBe('PR 을 올리고 prUrl 을 남기세요.');
+  });
+
+  it('getIssueWorkflow_descriptionMentionsInstructionsFalse: 설명이 instructions:false 를 안내한다', () => {
+    expect(tool(mockClient(), 'get_issue_workflow').description).toContain('instructions:false');
+  });
+
   // WP-2266: 지금 노드로 넘긴 앞 노드의 의견(handoff)을 그대로 싣는다 — 넘긴 사람은 username·name 만(숫자 id 없음), 본문 멘션 토큰은 이름으로 푼다.
   it('getIssueWorkflow_handoff: handoff 가 있으면 fromNodeName·by·comment 를 싣고 숫자 id 는 뺀다', async () => {
     const view = {

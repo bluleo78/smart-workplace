@@ -31,6 +31,8 @@ describe('SYSTEM_PROMPT', () => {
   // WP-1994: 진행 중 워크플로우가 있으면 닫지 않는다.
   it('진행 중 워크플로우가 있으면 상태 변경·담당 해제를 하지 않게 안내한다', () => {
     expect(SYSTEM_PROMPT).toContain('get_issue_workflow');
+    // WP-3058: 상태만 보는 확인이라 노드 지시는 뺀다.
+    expect(SYSTEM_PROMPT).toContain('instructions: false');
     expect(SYSTEM_PROMPT).toContain('이슈를 닫으면 워크플로우가 취소됩니다');
   });
 

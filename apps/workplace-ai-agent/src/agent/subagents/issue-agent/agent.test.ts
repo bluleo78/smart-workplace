@@ -171,10 +171,12 @@ describe('issue-agent 정의', () => {
   it('WP-2962: 시작 전에 조회해 진행 중이면 부르지 않고, 자동 시작·재호출 금지를 안내한다', () => {
     const prompt = loaded['issue-agent'].prompt;
     const phrases = [
-      '`start_issue_workflow` 를 부르기 전에 `get_issue_workflow` 로 조회',
+      '`start_issue_workflow` 를 부르기 전에 `get_issue_workflow`(`instructions: false`)로 조회',
       '`status` 가 `RUNNING`·`WAITING`·`SUSPENDED`(진행 중인 실행)이면 부르지 않고',
       '멈춘 실행이라 다시 시작이 아니라 복구 조치',
-      '`get_issue_workflow` 로 조회해 지금 노드·담당을 알립니다',
+      '`get_issue_workflow`(`instructions: false`)로 조회해 지금 노드·담당을 알립니다',
+      // WP-3058: 지시를 보여 주는 「조회:」 줄은 기본 호출 그대로
+      '조회: `get_issue_workflow(issueKey)` — 현재 노드·지시·담당',
       '`status` 가 없거나(실행 없음) `COMPLETED`·`CANCELED` 일 때만 한 번 부릅니다',
       '(사람이든 AI 든) 시작 규칙이 자동으로 시작할 수 있으므로, `create_issue`·`update_issue` 로 담당을 넣은 직후',
       '시작을 요청받지 않았으면 조회 결과가 「start_issue_workflow 로 시작하세요」라고 안내해도 시작하지 않습니다',
