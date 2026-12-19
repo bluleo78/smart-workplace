@@ -640,6 +640,20 @@ function patchTargets(patchText) {
 // 겹친 `/` 와 `/./` 를 `/` 하나로 접는다. `..` 같은 다른 우회는 막지 못한다(README 의 한계).
 const collapseSlashes = (t) => (t.includes('//') || t.includes('/./') ? t.replace(/\/(?:\.?\/)+/g, '/') : t)
 
+// 셸이 지우는 따옴표·`\` 를 뺀 글(WP-3082 리뷰 후속) — 실행기 비밀 경로 판정에서 이름을 쪼갠 글(`antigravity/c"li"`)을 잡으려고 쓴다.
+// 셸처럼 줄 잇기(`\`+줄바꿈)는 짝으로 지우고, `$'…'` 는 안의 `\xHH`·`\NNN` 을 풀고(그 밖 `\X` 는 X 로), `$"…"` 는 보통 따옴표로 본다 — 그 뒤 남은 따옴표·`\` 를 지운다.
+const ansiC = (body) =>
+  body.replace(/\\(?:x([0-9a-fA-F]{1,2})|([0-7]{1,3})|([\s\S]))/g, (_, hex, oct, ch) =>
+    hex ? String.fromCharCode(parseInt(hex, 16)) : oct ? String.fromCharCode(parseInt(oct, 8)) : ch)
+const unquoteText = (t) =>
+  /["'\\]/.test(t)
+    ? t
+        .replace(/\\\n/g, '')
+        .replace(/\$'((?:[^'\\]|\\[\s\S])*)'/g, (_, body) => ansiC(body))
+        .replace(/\$"/g, '"')
+        .replace(/["'\\]/g, '')
+    : t
+
 // agy 가 건드리면 안 되는 곳(WP-2913) — antigravity 일 때만 본다. 읽히면 대화로 새므로 키 저장소처럼 막는다.
 // ~/.gemini 아래 전부와 폴더 자체를 막고 .gemini/config/plugins/… 만 둔다(에이전트가 그 아래 스킬 파일을 읽는다). 그 안에
 // mcp_config.json(이 칸의 MCP 키 값)·hooks.json·구독 로그인 토큰과 대화 기록(antigravity-cli)이 있다.
@@ -648,9 +662,10 @@ const collapseSlashes = (t) => (t.includes('//') || t.includes('/./') ? t.replac
 // .gemini 로 읽히지 않으므로, 키 파일 이름 mcp_config.json 은 경로 없이 이름만 나와도 막는다(`find ~ -name mcp_config.json` 포함 — WP-2913 리뷰 2차).
 // `config/plugins/../` 같은 경로 우회와 파일 이름까지 글롭·따옴표로 쓴 글(`mcp_conf*.json`)은 막지 못한다(README 한계).
 // Pod 에서 `~/.gemini/antigravity-cli` 는 `$AI_DIR/antigravity/cli` 로 가는 링크라 실제 경로로 부르면 .gemini 글자가 없다(WP-3082). 그래서
-// ① 실제 경로 `antigravity/cli`(뒤를 따옴표·중괄호·`\` 로 쪼갠 글 포함)를 막는다 — 앞 글자가 `-` 면 걸리지 않아 저장소의 `apps/workplace-agent-antigravity/…` 는 읽는다.
+// ① 실제 경로 `antigravity/cli`(바로 뒤를 중괄호·`$`·백틱으로 펼친 글 포함)를 막는다 — 앞 글자가 `-` 면 걸리지 않아 저장소의 `apps/workplace-agent-antigravity/…` 는 읽는다.
+//   따옴표·`\` 로 쪼갠 글(`c"li"`·`c\li`·`antigrav"ity"`)은 그 글자를 지운 글로도 판정해 잡는다(unquoteText, WP-3082 리뷰 후속).
 // ② 토큰 파일 이름은 앞부분 `antigravity-oauth` 만 나와도 막는다 — `cd …/antigravity && cat cli/<토큰>` 처럼 나뉜 경로를 잡으려고. 남은 우회는 README 한계.
-const AGY_SECRET_PATHS = [/\.gemini(?!\/config\/plugins\/)(?:$|[^\w-])/, /mcp_config\.json/, /(?:^|[^\w-])antigravity\/(?:cli(?:$|[^\w-])|["'{\\])/, /antigravity-oauth/]
+const AGY_SECRET_PATHS = [/\.gemini(?!\/config\/plugins\/)(?:$|[^\w-])/, /mcp_config\.json/, /(?:^|[^\w-])antigravity\/(?:cli(?:$|[^\w-])|[{$`])/, /antigravity-oauth/]
 
 // agy 의 도구 출력 파일(WP-3055) — agy 는 긴 도구 응답을 `~/.gemini/<…>/.system_generated/steps/<n>/output.txt` 로 돌려 두고 그 파일을 읽어 이어 가므로,
 // 위 .gemini 전체 차단에서 이 파일 하나만 뺀다(키 저장소·헤더 스크립트 판정은 그대로). 세 겹으로 좁힌다:
@@ -969,7 +984,15 @@ export function toolBlockReason(toolName, input, { cli, home } = {}) {
   // 허용 경로(WP-3055)는 실행기 프로필이 지운 글로만 판정한다 — isKeyPath·헤더 판정은 원래 norm 을 쓴다.
   const { secretPaths, allowedTexts } = profile
   const secretTexts = allowedTexts ? allowedTexts(toolName, input, norm) : norm
-  if (secretPaths && secretTexts.some((t) => secretPaths.some((re) => re.test(t)))) return keyDeny
+  // 따옴표·`\` 를 지운 글로도 본다(WP-3082 리뷰 후속) — 셸은 그 글자를 지운 뒤 경로로 쓰므로 `antigravity/c"li"` 가 실제 경로가 된다. 원래 글도 그대로 본다.
+  if (
+    secretPaths &&
+    secretTexts.some((t) => {
+      const u = unquoteText(t) // 글마다 한 번만 만든다 — 따옴표·`\` 가 없으면 같은 글이라 다시 보지 않는다
+      return secretPaths.some((re) => re.test(t) || (u !== t && re.test(u)))
+    })
+  )
+    return keyDeny
   // 홈 폴더 통째를 대상으로 삼는 글(WP-3074) — `.gemini` 글자 없이 `grep -r refresh_token ~` 로 홈을 훑는 우회로 ~/.gemini 토큰이 새는 것을 막는다.
   // 겹친 `/` 를 접은 글에 적용하므로 `~//*`·`~/./*` 도 `~/*` 로 접혀 걸린다. 홈이 정해지지 않은 다른 실행기는 보지 않아 판정이 그대로다.
   // 명령·경로 인자만 본다(collectHomeTexts, WP-3074 리뷰 2차) — 노트 글·검색어의 `/`·`~` 를 홈으로 오탐하지 않게.
