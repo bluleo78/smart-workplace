@@ -696,7 +696,12 @@ public class AgentAccountService {
   private static AccountUsage.Window windowOf(List<UsageSnapshot> snapshots, UsageWindow w) {
     for (UsageSnapshot s : snapshots) {
       if (s.window() == w)
-        return new AccountUsage.Window(s.usedPercent(), s.resetsAt(), s.observedAt());
+        return new AccountUsage.Window(
+            s.usedPercent(),
+            s.resetsAt(),
+            s.observedAt(),
+            s.secondaryUsedPercent(),
+            s.secondaryResetsAt());
     }
     return null;
   }

@@ -11,6 +11,7 @@ import {
   formatUsedPercent,
   formatWeeklyReset,
   isUnlimitedAccount,
+  secondaryUsageTitle,
   usageBarTone,
   WINDOW_RESET_HINT,
   WINDOW_RESET_TEXT,
@@ -53,7 +54,8 @@ function AccountUsageCell({
   // 지난 창 문구인지 — 한 줄 자르기·설명 툴팁·화면 낭독용 설명이 모두 이 하나로 정해진다
   const resetIsStale = reset === WINDOW_RESET_TEXT;
   return (
-    <div className="flex flex-col gap-1">
+    // Gemini 창은 Claude·GPT 계열 값을 칸 title 로 준다(막대·색은 Gemini 값 기준)
+    <div className="flex flex-col gap-1" title={secondaryUsageTitle(window)}>
       <span className={cn('text-sm tabular-nums', stale && 'text-muted-foreground')} data-stale={stale || undefined}>
         {formatUsedPercent(window.usedPercent)}
       </span>

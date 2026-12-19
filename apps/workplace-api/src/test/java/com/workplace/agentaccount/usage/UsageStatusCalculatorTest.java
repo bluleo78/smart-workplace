@@ -83,9 +83,18 @@ class UsageStatusCalculatorTest {
         .isEqualTo("UNLIMITED");
   }
 
+  /** WP-3042: Gemini 는 Pod 가 사용량을 보고하므로 한도 없음이 아니다 — 보고 전엔 모름. */
   @Test
-  void gemini_isUnlimited() {
+  void gemini_withoutCheck_isUnknown() {
     assertThat(UsageStatusCalculator.status("gemini", "ACTIVE", List.of(), null, NEAR, T))
+        .isEqualTo("UNKNOWN");
+  }
+
+  @Test
+  void genia_andOpencode_stillUnlimited() {
+    assertThat(UsageStatusCalculator.status("genia", "ACTIVE", List.of(), null, NEAR, T))
+        .isEqualTo("UNLIMITED");
+    assertThat(UsageStatusCalculator.status("opencode", "ACTIVE", List.of(), null, NEAR, T))
         .isEqualTo("UNLIMITED");
   }
 

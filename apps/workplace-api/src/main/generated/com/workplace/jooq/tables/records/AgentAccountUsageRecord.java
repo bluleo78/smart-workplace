@@ -119,6 +119,40 @@ public class AgentAccountUsageRecord extends UpdatableRecordImpl<AgentAccountUsa
         return (OffsetDateTime) get(6);
     }
 
+    /**
+     * Setter for
+     * <code>public.agent_account_usage.secondary_used_percent</code>.
+     * Claude·GPT 계열 사용률(0~100). Antigravity 계정만 채운다. 판정에 쓰지 않는다.
+     */
+    public void setSecondaryUsedPercent(BigDecimal value) {
+        set(7, value);
+    }
+
+    /**
+     * Getter for
+     * <code>public.agent_account_usage.secondary_used_percent</code>.
+     * Claude·GPT 계열 사용률(0~100). Antigravity 계정만 채운다. 판정에 쓰지 않는다.
+     */
+    public BigDecimal getSecondaryUsedPercent() {
+        return (BigDecimal) get(7);
+    }
+
+    /**
+     * Setter for <code>public.agent_account_usage.secondary_resets_at</code>.
+     * Claude·GPT 계열 창 초기화 시각(모르면 null).
+     */
+    public void setSecondaryResetsAt(OffsetDateTime value) {
+        set(8, value);
+    }
+
+    /**
+     * Getter for <code>public.agent_account_usage.secondary_resets_at</code>.
+     * Claude·GPT 계열 창 초기화 시각(모르면 null).
+     */
+    public OffsetDateTime getSecondaryResetsAt() {
+        return (OffsetDateTime) get(8);
+    }
+
     // -------------------------------------------------------------------------
     // Primary key information
     // -------------------------------------------------------------------------
@@ -142,7 +176,7 @@ public class AgentAccountUsageRecord extends UpdatableRecordImpl<AgentAccountUsa
     /**
      * Create a detached, initialised AgentAccountUsageRecord
      */
-    public AgentAccountUsageRecord(Long tenantId, Long accountId, String windowKey, BigDecimal usedPercent, OffsetDateTime resetsAt, String limitStatus, OffsetDateTime observedAt) {
+    public AgentAccountUsageRecord(Long tenantId, Long accountId, String windowKey, BigDecimal usedPercent, OffsetDateTime resetsAt, String limitStatus, OffsetDateTime observedAt, BigDecimal secondaryUsedPercent, OffsetDateTime secondaryResetsAt) {
         super(AgentAccountUsage.AGENT_ACCOUNT_USAGE);
 
         setTenantId(tenantId);
@@ -152,6 +186,8 @@ public class AgentAccountUsageRecord extends UpdatableRecordImpl<AgentAccountUsa
         setResetsAt(resetsAt);
         setLimitStatus(limitStatus);
         setObservedAt(observedAt);
+        setSecondaryUsedPercent(secondaryUsedPercent);
+        setSecondaryResetsAt(secondaryResetsAt);
         resetTouchedOnNotNull();
     }
 }

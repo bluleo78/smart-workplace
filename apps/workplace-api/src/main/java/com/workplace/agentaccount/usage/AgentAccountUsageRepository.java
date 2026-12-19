@@ -84,6 +84,25 @@ public class AgentAccountUsageRepository {
    */
   @Transactional
   public void saveSuccess(long accountId, List<UsageSnapshot> windows, boolean limitReached) {
+    saveSuccess(accountId, windows, limitReached, false);
+  }
+
+  /**
+   * 조회 성공을 저장한다 — {@code replaceWindows} 가 true 면 받은 창 밖의 스냅샷 행을 먼저 지운다(WP-3042). Pod 보고는 agy 가 그때
+   * 내는 창 전부라, 보고에서 빠진 창은 더는 없는 창이다 — 지우지 않으면 초기화 시각 없이 100% 로 남은 옛 창이 계정을 한도 도달로 영영 붙잡는다. 서버 조회는 일부
+   * 창만 올 수 있어 false(없는 창은 이전 값 유지).
+   */
+  @Transactional
+  public void saveSuccess(
+      long accountId, List<UsageSnapshot> windows, boolean limitReached, boolean replaceWindows) {
+    if (replaceWindows) {
+      dsl.deleteFrom(AGENT_ACCOUNT_USAGE)
+          .where(AGENT_ACCOUNT_USAGE.ACCOUNT_ID.eq(accountId))
+          .and(
+              AGENT_ACCOUNT_USAGE.WINDOW_KEY.notIn(
+                  windows.stream().map(w -> w.window().key()).toList()))
+          .execute();
+    }
     Field<OffsetDateTime> dbNow = DSL.currentOffsetDateTime();
     for (UsageSnapshot w : windows) {
       // 값 칸을 한 번만 만들어 INSERT 와 충돌 시 UPDATE 에 같이 쓴다(칸 목록 중복 방지).
@@ -92,6 +111,9 @@ public class AgentAccountUsageRepository {
       values.put(AGENT_ACCOUNT_USAGE.RESETS_AT, odt(w.resetsAt()));
       values.put(AGENT_ACCOUNT_USAGE.LIMIT_STATUS, w.limitStatus());
       values.put(AGENT_ACCOUNT_USAGE.OBSERVED_AT, odt(w.observedAt()));
+      // secondary 는 null 이어도 늘 쓴다 — 계정이 바뀌어 더는 보고되지 않는 옛 값이 섞이지 않게 덮는다.
+      values.put(AGENT_ACCOUNT_USAGE.SECONDARY_USED_PERCENT, w.secondaryUsedPercent());
+      values.put(AGENT_ACCOUNT_USAGE.SECONDARY_RESETS_AT, odt(w.secondaryResetsAt()));
       dsl.insertInto(AGENT_ACCOUNT_USAGE)
           .set(AGENT_ACCOUNT_USAGE.ACCOUNT_ID, accountId)
           .set(AGENT_ACCOUNT_USAGE.WINDOW_KEY, w.window().key())
@@ -193,7 +215,9 @@ public class AgentAccountUsageRepository {
                   r.getUsedPercent(),
                   instant(r.getResetsAt()),
                   r.getLimitStatus(),
-                  instant(r.getObservedAt())));
+                  instant(r.getObservedAt()),
+                  r.getSecondaryUsedPercent(),
+                  instant(r.getSecondaryResetsAt())));
     }
     return out;
   }

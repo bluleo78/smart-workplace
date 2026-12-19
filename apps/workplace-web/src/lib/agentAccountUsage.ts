@@ -66,8 +66,9 @@ export function emptyWindowText(account: Pick<AgentAccountResponse, 'status' | '
   return usageLookupSucceeded(account) ? '값 없음' : EMPTY_GLYPH;
 }
 
-/** 한도를 조회하지 않는 종류 — OpenAI 호환·Gen:iA·Gemini. 서버 UsageStatusCalculator 의 UNLIMITED 판정과 같다. */
-const UNLIMITED_PROVIDERS: readonly CredentialProvider[] = ['opencode', 'genia', 'gemini'];
+/** 한도를 조회하지 않는 종류 — OpenAI 호환·Gen:iA. 서버 UsageStatusCalculator 의 UNLIMITED 판정과 같다.
+ * Gemini 는 AI Pod 가 10분마다 올리는 사용량(WP-3042)이 있어 여기 없다 — 보고 전이면 「확인 전」. */
+const UNLIMITED_PROVIDERS: readonly CredentialProvider[] = ['opencode', 'genia'];
 
 /** 한도 없는 줄인지 — 5시간·주간 칸을 합쳐 「한도 없음」 한 번, 사용량 확인 칸은 「—」(조회하지 않는다). */
 export function isUnlimitedAccount(account: Pick<AgentAccountResponse, 'provider' | 'usage'>): boolean {
@@ -106,6 +107,12 @@ export function isWindowReset(window: Pick<UsageWindow, 'resetsAt'>, now: Date):
 /** 화면에 보일 사용률 — 내림한 정수 %(74.9 를 75 로 올려 「곧 한도」 기준과 어긋나 보이지 않게). 100 을 넘어도 그대로 보인다. */
 export function formatUsedPercent(usedPercent: number): string {
   return `${Math.floor(usedPercent)}%`;
+}
+
+/** Gemini 창의 Claude·GPT 계열 사용률 안내(title) — 「Claude·GPT 계열 12%」. 값이 없으면 undefined(title 을 달지 않는다). */
+export function secondaryUsageTitle(window: Pick<UsageWindow, 'secondaryUsedPercent'>): string | undefined {
+  const percent = window.secondaryUsedPercent;
+  return percent == null ? undefined : `Claude·GPT 계열 ${formatUsedPercent(percent)}`;
 }
 
 /** 막대 채움 폭(0~100) — 100 을 넘는 값도 막대는 가득까지만. */

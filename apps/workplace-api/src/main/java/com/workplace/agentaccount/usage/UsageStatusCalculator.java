@@ -10,7 +10,8 @@ import java.util.List;
  *
  * <ol>
  *   <li>계정이 RELOGIN_REQUIRED → {@link #RELOGIN_REQUIRED} — 조회 결과보다 「다시 로그인」이 먼저 할 일이다.
- *   <li>Gen:iA·Gemini·OpenAI 호환 → {@link #UNLIMITED} — 조회하지 않는 종류(한도 없음).
+ *   <li>Gen:iA·OpenAI 호환 → {@link #UNLIMITED} — 조회하지 않는 종류(한도 없음). Gemini 는 서버가 조회하진 않지만 Pod 가 사용량을
+ *       보고하므로(WP-3042) 한도 없음이 아니다 — 보고 전엔 아래 「한 번도 시도하지 않음」으로 모름이다.
  *   <li>한 번도 시도하지 않음 → {@link #UNKNOWN}, 마지막 시도가 실패 → {@link #CHECK_FAILED}(이전 성공 값은 응답에 함께 실린다).
  *   <li>한 창이라도 100% 이상이거나 provider 가 한도 도달을 알림 → {@link #LIMIT_REACHED}.
  *   <li>두 창 중 최대 사용률이 임박 기준 이상 → {@link #NEAR_LIMIT}, 그 밖 → {@link #OK}.
@@ -55,9 +56,7 @@ public final class UsageStatusCalculator {
       BigDecimal nearLimitPercent,
       Instant now) {
     if (RELOGIN_REQUIRED.equals(accountStatus)) return RELOGIN_REQUIRED;
-    if (AgentProviders.GENIA.equals(provider)
-        || AgentProviders.GEMINI.equals(provider)
-        || AgentProviders.OPENCODE.equals(provider)) {
+    if (AgentProviders.GENIA.equals(provider) || AgentProviders.OPENCODE.equals(provider)) {
       return UNLIMITED;
     }
     if (check == null || check.checkedAt() == null) return UNKNOWN;
