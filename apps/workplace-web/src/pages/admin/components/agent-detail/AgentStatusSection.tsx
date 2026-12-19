@@ -341,8 +341,8 @@ function RunGroup({ agent, run, modeTitle }: { agent: AgentResponse; run: WorksR
   const onRestart = () => (interrupts ? openNowConfirm('restart', () => action.mutate('restart')) : action.mutate('restart'));
   // 실제로 도는 실행 환경이 사용량을 잴 수 없다고 알려 왔으면 CPU·메모리를 「알 수 없음」으로(WP-1280)
   const usageUnknown = metricsUnavailable(saved?.effectiveLocation);
-  // ⋯ 메뉴의 「작업 화면 보기」(WP-1277) — 작업 공간이 떠 있을 때만(시작 중·종료 중·오류는 붙을 화면이 없다)
-  const showScreenItem = canViewScreen(status);
+  // ⋯ 메뉴의 「작업 화면 보기」(WP-1277) — 작업 공간이 떠 있을 때만(시작 중·종료 중·오류는 붙을 화면이 없다). 접속 감시 상태는 Pod 단계까지 본다(WP-3034).
+  const showScreenItem = canViewScreen(status, observed?.phase ?? null);
   // 경고 줄 — 줄인 문구가 원문과 다르면 원문을 화면 읽기 전용으로 함께 둔다.
   const shortNotice = notice ? shortRuntimeNotice(notice) : null;
 

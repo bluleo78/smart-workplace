@@ -181,7 +181,9 @@ public class AgentScreenService {
             AgentRuntimeStatusResolver.currentPaneBlocked(r),
             // phase FAILED 는 미룬 실패든 곧 다시 뜰 것이든 지금 실행 중이 아니다 — 어느 쪽이어도 허용하지 않으니 판정을 물을 필요가
             // 없다(WP-2000).
-            false);
+            false,
+            // 접속 감시 결과는 보지 않는다(WP-3034) — Pod 가 떠 있는지만 본다(접속 실패·다시 띄우는 중이어도 Pod 가 떠 있으면 RUNNING).
+            null);
     return s == AgentRuntimeStatus.RUNNING || s == AgentRuntimeStatus.APPLY_PENDING;
   }
 

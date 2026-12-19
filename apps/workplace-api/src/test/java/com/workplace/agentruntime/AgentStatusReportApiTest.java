@@ -1336,7 +1336,7 @@ class AgentStatusReportApiTest extends IntegrationTestBase {
         true,
         List.of(
             new RunnerObservedAgent(
-                agent, null, phase, null, null, null, startedAt, null, podUid)));
+                agent, null, phase, null, null, null, startedAt, null, podUid, null, null)));
   }
 
   /**

@@ -26,6 +26,8 @@ export function agentRunEvidence(i: {
 }): Array<[string, FactValue]> {
   const out: Array<[string, FactValue]> = [['실행 상태', statusPill(i.status, i.observed?.agentState).label]];
   if (i.status === 'FAILED' && i.observed?.message) out.push(['실패 사유', i.observed.message]);
+  // 접속 실패(WP-3034) — 알약만으로는 왜 멈췄는지 모르므로 runner 가 보낸 이유를 근거로 싣는다.
+  if (i.status === 'CONNECT_FAILED' && i.observed?.message) out.push(['접속 실패 사유', i.observed.message]);
   // 실행 중이거나 쉴 때로 미룬 실패(held, WP-2000)일 때만 AI 상태를 근거로 싣고, 알약이 이미 「차단됨」이면 같은 말을 되풀이하지 않는다.
   const pillLabel = out[0][1];
   if ((isRunningStatus(i.status) || i.held) && i.observed?.agentState === 'BLOCKED' && pillLabel !== AGENT_STATE_LABEL.BLOCKED) {

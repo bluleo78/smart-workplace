@@ -2,6 +2,7 @@ package com.workplace.agentruntime.service;
 
 import com.workplace.agentruntime.config.AgentRuntimeProperties;
 import com.workplace.agentruntime.dto.AgentRuntimeProjectResponse;
+import com.workplace.agentruntime.dto.AgentRuntimeStatus;
 import com.workplace.agentruntime.dto.AgentRuntimeSummaryResponse;
 import com.workplace.agentruntime.dto.AgentTemplate;
 import com.workplace.agentruntime.dto.Desired;
@@ -86,40 +87,49 @@ public class AgentRuntimeSummaryService {
     OffsetDateTime now = OffsetDateTime.now();
     return rows.stream()
         .map(
-            r ->
-                new AgentRuntimeSummaryResponse(
-                    r.agentUserId(),
-                    r.templateName(),
-                    registry
-                        .find(r.templateName())
-                        .map(AgentTemplate::card)
-                        .map(AgentTemplate.Card::title)
-                        .orElse(null),
-                    // 지금 Pod 의 차단 메시지면 읽을 때만 합쳐 FAILED 로 보인다(WP-1913) — runner 관찰 칸은 그대로다.
-                    AgentRuntimeStatusResolver.resolve(
-                        r.desired(),
-                        r.generation(),
-                        r.observedGeneration(),
-                        r.failedGeneration(),
-                        r.phase(),
-                        AgentRuntimeStatusResolver.currentPaneBlocked(r),
-                        failedPending.contains(r.agentUserId())
-                            && RolloutPolicy.pending(
-                                    r,
-                                    chains.getOrDefault(r.agentUserId(), ManagedKeyChain.EMPTY),
-                                    now,
-                                    properties.slotStaleAfter())
-                                == RolloutPolicy.Decision.AT_IDLE),
-                    r.agentState(),
-                    r.agentIssueKey(),
-                    r.agentIssueKeys(),
-                    r.agentNextCheckAt(),
-                    r.locationId() == null ? defaultName : names.get(r.locationId()),
-                    // 사유도 지금 Pod 의 차단 메시지를 먼저 싣는다 — 없으면 기존 관찰 메시지(실패 이유) 그대로(WP-1913).
-                    AgentRuntimeStatusResolver.reason(
-                        AgentRuntimeStatusResolver.currentPaneBlocked(r), r.observedMessage()),
-                    r.acceptNewWork(),
-                    lastReportAt.get(r.agentUserId())))
+            r -> {
+              // 화면 상태를 한 번만 계산해 사유(접속 실패의 대체 문구)에도 쓴다(WP-3034).
+              AgentRuntimeStatus status =
+                  // 지금 Pod 의 차단 메시지면 읽을 때만 합쳐 FAILED 로 보인다(WP-1913) — runner 관찰 칸은 그대로다.
+                  AgentRuntimeStatusResolver.resolve(
+                      r.desired(),
+                      r.generation(),
+                      r.observedGeneration(),
+                      r.failedGeneration(),
+                      r.phase(),
+                      AgentRuntimeStatusResolver.currentPaneBlocked(r),
+                      failedPending.contains(r.agentUserId())
+                          && RolloutPolicy.pending(
+                                  r,
+                                  chains.getOrDefault(r.agentUserId(), ManagedKeyChain.EMPTY),
+                                  now,
+                                  properties.slotStaleAfter())
+                              == RolloutPolicy.Decision.AT_IDLE,
+                      // runner 의 접속 감시 결과 — 지금 generation 을 반영한 보고일 때만 읽는다(WP-3034).
+                      AgentRuntimeStatusResolver.currentConnection(r));
+              return new AgentRuntimeSummaryResponse(
+                  r.agentUserId(),
+                  r.templateName(),
+                  registry
+                      .find(r.templateName())
+                      .map(AgentTemplate::card)
+                      .map(AgentTemplate.Card::title)
+                      .orElse(null),
+                  status,
+                  r.agentState(),
+                  r.agentIssueKey(),
+                  r.agentIssueKeys(),
+                  r.agentNextCheckAt(),
+                  r.locationId() == null ? defaultName : names.get(r.locationId()),
+                  // 사유도 지금 Pod 의 차단 메시지를 먼저 싣는다 — 없으면 기존 관찰 메시지(실패 이유) 그대로(WP-1913). 접속 실패인데 이유가
+                  // 비었으면 대체 문구(WP-3034).
+                  AgentRuntimeStatusResolver.reason(
+                      AgentRuntimeStatusResolver.currentPaneBlocked(r),
+                      r.observedMessage(),
+                      status),
+                  r.acceptNewWork(),
+                  lastReportAt.get(r.agentUserId()));
+            })
         .toList();
   }
 

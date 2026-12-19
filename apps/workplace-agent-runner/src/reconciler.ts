@@ -60,6 +60,7 @@ import {
   type ObservedNodeDisk,
   type PressureAgent,
 } from './k8s/nodeDisk.js';
+import { ConnectionWatch } from './connectionWatch.js';
 import { clip, formatNoticeTime, isWithinNoticeWindow, toObserved } from './observe.js';
 import {
   checkImages,
@@ -73,7 +74,9 @@ import {
   type NodeLostSeen,
   REASON_NO_POD,
   pinnedNodeOf,
+  REASON_CONNECTION_LOST,
   REASON_DISK_BUDGET,
+  REASON_GENERATION_MATCHES,
   REASON_POD_FINISHED,
   REASON_WORK_NODE_LOST,
   type Action,
@@ -445,6 +448,8 @@ export class Reconciler {
    * 크기는 노드×AI 로 묶이고, 같은 노드·AI 가 다시 쫓겨나도 한 칸을 덮어쓴다.
    */
   private readonly diskEvictions = new Map<string, { node: string; agentUserId: number }>();
+  /** AI 별 Works 접속 감시(WP-3034) — 접속 없는 Ready Pod 를 한 번 다시 띄우고 실패를 알린다. 메모리뿐이라 runner 재시작 시 사라진다. */
+  private readonly connectionWatch: ConnectionWatch;
   /** 마지막으로 조정이 끝까지 돈 시각(/healthz). */
   lastSuccessAt: Date | undefined;
   /** 조정 회차의 목록 읽기 제한 시간(WP-2384). */
@@ -463,6 +468,14 @@ export class Reconciler {
     this.now = deps.now ?? (() => new Date());
     this.log = deps.log;
     this.podCommand = deps.podCommand;
+    // 분 → ms. 시작 시각이 Works 장애 보호의 처음 기준 시각이라 now 를 정한 뒤에 만든다
+    this.connectionWatch = new ConnectionWatch(
+      {
+        reconnectAfterMs: deps.cfg.reconnectAfterMinutes * 60_000,
+        connectFailAfterMs: deps.cfg.connectFailAfterMinutes * 60_000,
+      },
+      this.now(),
+    );
   }
 
   /**
@@ -472,7 +485,15 @@ export class Reconciler {
    */
   async reconcileOnce(signal?: AbortSignal): Promise<ReconcileResult> {
     // signal(WP-2409): ReconcileLoop 의 회차 제한 시간 끊개 — getDesired 와 AI 별 할 일의 Works·k8s 호출에 넘겨 멈춘 호출을 거둔다
-    const desired = await this.works.getDesired(signal);
+    let desired: RunnerDesired;
+    try {
+      desired = await this.works.getDesired(signal);
+    } catch (e) {
+      // Works 가 멈췄던 동안은 AI 의 접속도 못 본 것이라 접속 감시가 믿을 수 없다 — 돌아온 첫 성공 때 기준 시각을 새로 잡는다(WP-3034)
+      this.connectionWatch.noteDesiredFetch(false, this.now());
+      throw e;
+    }
+    this.connectionWatch.noteDesiredFetch(true, this.now());
     this.lastDesired = desired;
     // 멈춘 목록 조회가 회차를 영영 붙들지 않게 제한 시간을 둔다(WP-2384) — 끊기면 한국어 사유로 던져 ReconcileLoop 가 재시도한다
     const { resources, actual } = await this.observeClusterTimed(desired.locationId, signal);
@@ -498,14 +519,18 @@ export class Reconciler {
     // 디스크 예약 생략 기록도 같다
     for (const id of [...this.diskSkips.keys()]) if (!desiredById.has(id)) this.diskSkips.delete(id);
     this.trackFinishLoops(desired.agents, actual, round.now);
+    // desired 에서 빠진 AI 의 접속 감시 기억도 버린다(WP-3034)
+    this.connectionWatch.retain(desiredById);
 
     // planReconcile 은 AI 마다 할 일 하나지만 id 로 한 번 더 거른다 — desired 에 같은 id 가 두 번 와도 한 AI 를 동시에 두 번 다루지 않게
     const seen = new Set<number>();
-    const actions = planReconcile(desired.agents, actual, { diskRequestEnabled: Boolean(this.cfg.diskRequest), now: round.now }).filter((a) => {
+    const planned = planReconcile(desired.agents, actual, { diskRequestEnabled: Boolean(this.cfg.diskRequest), now: round.now }).filter((a) => {
       if (seen.has(a.agentUserId)) return false;
       seen.add(a.agentUserId);
       return true;
     });
+    // 접속 없는 Ready Pod 는 plan 이 keep 이라도 한 번 다시 띄운다(WP-3034). plan 의 판단은 건드리지 않고 그 결과를 바꿔 끼운다
+    const actions = this.watchConnections(planned, round);
     // 떠난 AI 의 노드 폴더 정리 판정(WP-2358)은 AI 조정보다 먼저 한다 — 정리 Pod 가 도는 중에 AI 가 desired 로 돌아왔다면(cancel) 그 Pod 부터
     // 지워야 한다. 조정이 먼저 돌면 새 Pod 가 뜬 뒤에야 정리 Pod 가 지워져, 그 사이(종료 유예 동안) 되살아난 AI 의 작업 폴더를 계속 비운다.
     // 판정은 회차 처음에 읽은 목록 기준이라 먼저 돌아도 안전하다 — 이번 회차의 삭제가 새로 쓰는 기록은 목록에 없어 같은 회차에 정리되지 않고,
@@ -537,6 +562,32 @@ export class Reconciler {
     signal?.throwIfAborted();
     this.lastSuccessAt = this.now();
     return { retry, pollIntervalSeconds: desired.pollIntervalSeconds };
+  }
+
+  /**
+   * 접속 감시(WP-3034) — desired 의 모든 AI 를 {@link ConnectionWatch.judge} 에 넘기고, 'restart' 면 그 AI 의 할 일을 recreate(REASON_CONNECTION_LOST)로 바꾼다.
+   * judge 는 모든 desired AI 에 부른다(Pod 를 갈아 끼우는 중에도 「다시 띄운 뒤 15분」 실패 시계는 돌아야 하므로). 다시 띄우는 결정은 generation 이 같아
+   * 그대로 두기로 한 AI(keep, REASON_GENERATION_MATCHES)에만 한다 — 다른 이유로 Pod 를 만지는 중이면 그쪽에 맡긴다.
+   * 클러스터 다시 보기(clusterNeedsReconcile)는 이것을 부르지 않아 재시작을 깨우지 않는다 — 감시는 조정 회차(주기 조회·이벤트) 박자로만 돈다.
+   * 「다시 띄웠다」는 기억은 여기서 만들지 않는다 — convergePod 가 Pod 삭제에 성공한 뒤 `commitRestart` 로 적는다(삭제 전에 어디서 끝나도 다음 회차가 다시 시도).
+   */
+  private watchConnections(actions: Action[], round: Round): Action[] {
+    return actions.map((action) => {
+      const id = action.agentUserId;
+      const agent = round.desiredById.get(id);
+      if (!agent) return action;
+      const verdict = this.connectionWatch.judge(
+        id,
+        {
+          generation: agent.generation,
+          readySince: round.actualById.get(id)?.pod?.readySince,
+          restartable: action.kind === 'keep' && action.reason === REASON_GENERATION_MATCHES,
+          lastSeenAt: agent.lastSeenAt,
+        },
+        round.now,
+      );
+      return verdict === 'restart' ? { kind: 'recreate', agentUserId: id, reason: REASON_CONNECTION_LOST } : action;
+    });
   }
 
   /**
@@ -608,6 +659,8 @@ export class Reconciler {
             round.sweptIds.has(id) ? undefined : round.leftovers.get(id),
             round.now,
             round.signal,
+            // 접속 감시가 시킨 재시작인지(WP-3034) — 할 일의 사유로 한 번 정해 넘기고, 아래에서는 문자열을 다시 견주지 않는다
+            action.reason === REASON_CONNECTION_LOST,
           );
         case 'delete':
           await this.deleteAgent(current, round.ctx.locationId, round.signal);
@@ -672,6 +725,7 @@ export class Reconciler {
     leftover: Leftover | undefined,
     now: Date,
     signal?: AbortSignal,
+    connectionRestart = false,
   ): Promise<Retry | undefined> {
     const id = agent.agentUserId;
     // 이미지 검사는 Pod 를 지우거나 만들기 직전에 쓴다. create·recreate 는 키를 받기 전에 본다 — 띄우지 못할 AI 의 키를 받으면
@@ -743,7 +797,7 @@ export class Reconciler {
       return undefined;
     }
     // 실패 기록은 이 AI 의 할 일이 끝까지 된 뒤에 지운다 — 중간(Pod apply 거절 등)에 관찰 보고가 끼어들어도 사유가 사라지지 않게
-    const done = await this.convergePod(kind, agent, current, swapPod, secret, ctx, now, signal);
+    const done = await this.convergePod(kind, agent, current, swapPod, secret, ctx, now, signal, connectionRestart);
     this.clearFailure(id);
     return done ? undefined : 'wait';
   }
@@ -761,6 +815,7 @@ export class Reconciler {
     ctx: AgentContext,
     now: Date,
     signal?: AbortSignal,
+    connectionRestart = false,
   ): Promise<boolean> {
     const id = agent.agentUserId;
 
@@ -825,10 +880,16 @@ export class Reconciler {
           pod.pinnedNode ? '고정 노드의 디스크 예산이 모자라 디스크 예약 없이 다시 띄웁니다' : '디스크 예산이 남은 노드가 없어 디스크 예약 없이 다시 띄웁니다',
           { agentUserId: id, ...(pod.pinnedNode ? { node: pod.pinnedNode } : {}) },
         );
+      } else if (connectionRestart) {
+        // 접속 감시(WP-3034)가 시킨 재시작 — generation 은 그대로라 아래 else 의 「generation 이 바뀌어」는 거짓 로그가 된다
+        this.log.info('Works 접속이 없어 Pod 를 다시 만듭니다', { agentUserId: id, generation: agent.generation });
       } else {
         this.log.info('generation 이 바뀌어 Pod 를 다시 만듭니다', { agentUserId: id, generation: agent.generation });
       }
       await this.cluster.delete('Pod', podName(id), signal);
+      // 접속 감시(WP-3034)가 시킨 재시작은 삭제가 성공한 뒤에야 「다시 띄웠다」고 적는다 — 삭제가 던졌거나 회차가 끊겨 여기 못 오면
+      // 기억이 없어 다음 회차가 다시 시도하고, 관찰 보고도 RESTARTING 을 거짓으로 싣지 않는다
+      if (connectionRestart) this.connectionWatch.commitRestart(id, agent.generation, now);
       return false;
     }
 
@@ -1488,7 +1549,8 @@ export class Reconciler {
     };
     const [{ usage, available: metricsAvailable }, quota] = await Promise.all([fetchMetrics(), this.observeQuota(desired, actual, signal)]);
 
-    const desiredIds = new Set(desired.agents.map((a) => a.agentUserId));
+    // desired 를 id 로 한 번만 묶어 「desired 에 있는가」와 「지금 generation」을 함께 읽는다
+    const desiredById = new Map(desired.agents.map((a) => [a.agentUserId, a]));
     const report = (id: number, stopping: boolean): RunnerObservedAgent => {
       const name = podName(id);
       const pod = podsByName.get(name);
@@ -1520,6 +1582,9 @@ export class Reconciler {
       const extras = [finishText, diskText, lostText].filter((t): t is string => Boolean(t));
       const lastFinish = extras.length > 0 ? [state.message, ...extras].filter(Boolean).join(' / ') : undefined;
       const u = pod ? usage.get(name) : undefined;
+      // 접속 감시 결과(WP-3034) — 실패 기록이 있거나 내려가는 중이면 싣지 않는다(FAILED 가 이긴다). 지금 desired 의 generation 과 같은 기억만 싣는다
+      const generation = desiredById.get(id)?.generation;
+      const watch = !stopping && !failure && generation !== undefined ? this.connectionWatch.report(id, generation) : undefined;
       // Pod 를 못 만든 실패(클러스터 거절)는 Pod 가 없어 generation 이 null — 거절당한 그 회차의 desired generation 을 실어야 Works 가
       // 「이 요청의 실패」로 받아들이고, 옛 generation 의 실패가 새 요청을 가리지 않는다(그새 새 generation 이 와도 새 요청이 덮이지 않게
       // 지금 desired 의 것이 아니다). Secret 거절은 rejectedGeneration 이 없다 — 키가 Pod 에 전달된 것으로 읽혀 Works 가 키를 재발급하지 않게.
@@ -1532,6 +1597,14 @@ export class Reconciler {
         // WP-2019: 새 설정 자체의 실패(runner 실패 기록)가 일어난 desired generation — 실패 기록이 없으면(연속 끝남·관찰 FAILED 포함) null
         failedGeneration: failureEntry?.generation ?? null,
         ...(lastFinish ? { message: clip(lastFinish) } : {}),
+        // 감시 결과가 없으면 키를 넣지 않는다 — 서버는 생략을 null 로 받아 칸을 지운다. 이유 문구는 기존 message 앞에 붙인다
+        ...(watch
+          ? {
+              connection: watch.connection,
+              connectionSince: watch.connectionSince,
+              message: clip([watch.message, lastFinish ?? state.message].filter(Boolean).join(' / ')),
+            }
+          : {}),
         ...(failure ? { phase: 'FAILED' as const, message: clip(failure) } : {}),
         cpuMillicores: u?.cpuMillicores ?? null,
         memoryBytes: u?.memoryBytes ?? null,
@@ -1539,13 +1612,13 @@ export class Reconciler {
     };
     const agents = [
       ...desired.agents.map((a) => report(a.agentUserId, false)),
-      ...actual.filter((a) => !desiredIds.has(a.agentUserId)).map((a) => report(a.agentUserId, true)),
-      ...this.sweptReports(desiredIds, new Set(actual.map((a) => a.agentUserId))),
+      ...actual.filter((a) => !desiredById.has(a.agentUserId)).map((a) => report(a.agentUserId, true)),
+      ...this.sweptReports(desiredById, new Set(actual.map((a) => a.agentUserId))),
     ];
     // 작업 폴더 정리 알림은 실린 묶음이 받아들여진 뒤에만 지운다(보내기가 던지면 남아 다음 보고에 다시 싣는다)
     const sweptIds = new Set(this.sweepNotices.keys());
     const dropSwept = (batch: RunnerObservedAgent[]) => {
-      for (const a of batch) if (sweptIds.has(a.agentUserId) && !desiredIds.has(a.agentUserId)) this.sweepNotices.delete(a.agentUserId);
+      for (const a of batch) if (sweptIds.has(a.agentUserId) && !desiredById.has(a.agentUserId)) this.sweepNotices.delete(a.agentUserId);
     };
 
     // 노드 디스크(WP-2361) — 압박 신호와 마지막으로 끝난(아직 못 보낸) 측정만 싣는다. 측정(df·du)은 뒤에서 따로 돌아 보고를 늦추지 않는다
@@ -1586,7 +1659,7 @@ export class Reconciler {
    * 받아들여진 알림은 reportObserved 가 묶음을 보낸 뒤 지운다.
    * 문구는 `작업 폴더를 정리했습니다 — <노드> <크기>`(크기를 모르면 생략). 6시간이 지난 알림은 여기서 버린다.
    */
-  private sweptReports(desiredIds: Set<number>, actualIds: Set<number>): RunnerObservedAgent[] {
+  private sweptReports(desiredIds: { has(agentUserId: number): boolean }, actualIds: Set<number>): RunnerObservedAgent[] {
     const now = this.now().getTime();
     const out: RunnerObservedAgent[] = [];
     for (const [id, notice] of [...this.sweepNotices]) {

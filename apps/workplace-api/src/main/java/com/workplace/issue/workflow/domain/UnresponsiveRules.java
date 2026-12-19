@@ -52,15 +52,17 @@ public final class UnresponsiveRules {
    * @param lastSeenAt 마지막 접속 시각(기록 없으면 null) — 문구에만 쓴다
    * @param rowState 이 이슈의 진행 중 agent_work 상태(행 없으면 null)
    * @param rowUpdatedAt 그 행의 마지막 갱신 시각(행 없으면 null)
-   * @param alive 담당 AI 가 살아 있는지(WP-2596) — managed 는 실행 설정 요약의 running, 비managed 외부 AI 는 접속
-   *     중(online), 내부 AI 는 늘 true. 시작 안 함 판정은 살아 있으면 하지 않는다
+   * @param alive 담당 AI 가 살아 있는지(WP-2596·WP-3034) — managed 는 실행 설정 요약의 running 이면서 runner 가 접속
+   *     문제(다시 띄우는 중·접속 실패)로 판정하지 않았고 마지막 활동(이벤트 연결·하트비트 중 늦은 것)이 45분 안(online 은 보지 않는다), 비managed
+   *     외부 AI 는 접속 중(online), 내부 AI 는 늘 true. 시작 안 함 판정은 살아 있으면 하지 않는다
    * @param managed Works 가 띄우는 AI(실행 설정 행이 있음)인지
    * @param issueKeys managed AI 가 보고한 지금 들고 있는 이슈 키(agent_issue_keys, 없으면 빈 목록)
    * @param issueKey 감시하는 이 이슈의 키
    * @param rowHeartbeatAt 그 행의 마지막 하트비트 시각(WP-2352, AI 가 살아 있다고 알린 시각 — 행 없거나 없으면 null)
    * @param limit 담당 AI 가 묶인 Claude 계정의 사용 한도 사실(WP-2401, 계정에 묶이지 않았으면 null)
-   * @param notRunningSince 담당 AI 가 살아 있지 않게 된 시각(WP-2753, 실행 설정 요약의 not_running_since — 살아 있거나 기록
-   *     없으면 null). 시작 안 함 기준 시각을 「들어간 시각」과 이 값 중 늦은 것으로 잡는 데 쓴다
+   * @param notRunningSince 담당 AI 가 살아 있지 않게 된 시각(WP-2753, 실행 설정 요약의 not_running_since — 기록 없으면
+   *     null). running 인데 살아 있지 않으면 꺼진 시각과 runner 판정 시각(판정이 있으면)·마지막 활동 시각(판정이 없으면) 중 늦은
+   *     것이다(WP-3034). 시작 안 함 기준 시각을 「들어간 시각」과 이 값 중 늦은 것으로 잡는 데 쓰며, {@code alive} 가 아닐 때만 본다
    */
   public record AgentFacts(
       long id,

@@ -75,6 +75,8 @@ class RolloutPolicyTest {
         paneBlockedPodUid,
         true,
         null,
+        null,
+        null,
         null);
   }
 
@@ -122,6 +124,8 @@ class RolloutPolicyTest {
         null,
         null,
         true,
+        null,
+        null,
         null,
         null);
   }

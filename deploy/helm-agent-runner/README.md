@@ -176,6 +176,19 @@ agent:
 - 새 권한은 필요 없습니다(기존 Role 의 Pod·ConfigMap 권한). 정리 Pod 는 root + hostPath 로 도는데, AI Pod 의 root init 컨테이너·hostPath 가 이미 요구하는 네임스페이스 PodSecurity 수준과 같습니다.
 - **한계**: 이 기능을 켜기 전에 떠난 AI 의 폴더는 기록이 없어 정리되지 않습니다 — 아래 「삭제」처럼 노드에서 직접 지웁니다. 고정한 노드가 사라진 경우 등 정리 Pod 가 시작되지 못하면 정리 Pod 가 Pending 으로 남은 채 일반 조정 주기마다 다시 살펴볼 뿐(횟수 제한 없음) 끝나지 않습니다 — `kubectl get pods -l app.kubernetes.io/managed-by=genia-agent-runner` 로 `agent-sweep-*` 를 확인하고, 관리자가 기록 ConfigMap(`agent-<id>-leftover`)과 Pod 를 지웁니다. 유예 안에 돌아온 AI 는 기록에 적힌 노드에 고정되어 옛 폴더를 그대로 씁니다(기록 노드가 사라졌으면 그 노드를 기다리며 Pending 으로 남습니다). 기능을 끄면(`graceDays: 0`) 이미 있는 기록·정리 Pod 는 건드리지 않고 그대로 남습니다. `graceDays` 는 정수여야 하며 정수가 아니면 차트 렌더가 실패합니다.
 
+## Works 접속 감시(WP-3034)
+
+Pod 는 Ready 인데 AI 가 Works 에 접속하지 못하는 경우(이벤트 연결이 끊긴 채 멈춤 등)를 runner 가 알아채 한 번 다시 띄우고, 그래도 안 되면 관리자 화면에 「접속 실패」로 알립니다.
+
+| 값 | 기본 | 설명 |
+|---|---|---|
+| `connectionWatch.reconnectAfterMinutes` | `30` | Pod 가 Ready 로 이만큼(분, 0~1440) Works 에 접속하지 않으면 Pod 를 한 번 다시 만듭니다(runner env `AGENT_RUNNER_RECONNECT_AFTER_MINUTES`) |
+| `connectionWatch.connectFailAfterMinutes` | `15` | 다시 띄운 뒤 이만큼(분, 0~1440) 안에도 접속하지 않으면 「접속 실패」로 알리고 더는 다시 띄우지 않습니다(runner env `AGENT_RUNNER_CONNECT_FAIL_AFTER_MINUTES`) |
+
+- **둘 중 하나라도 0 이면 감시를 끕니다.** 값은 정수여야 하며 정수가 아니면 차트 렌더가 실패합니다.
+- Works 가 멈췄다 돌아온 첫 회차에 AI 를 한꺼번에 다시 띄우지 않도록 runner 시작·Works 조회 실패 뒤 처음 성공한 때부터 센다. 기억은 runner 메모리뿐이라 runner 를 다시 띄우면 처음부터 셉니다.
+- Works 가 `lastSeenAt` 을 내려주지 않는 옛 서버에서는 감시하지 않습니다.
+
 ## 삭제 — AI Pod 정리 주의
 
 **`helm uninstall` 은 runner 가 만든 AI Pod·Secret·ConfigMap(과 PVC)을 지우지 않습니다**(차트가 만든 리소스가 아니기 때문).

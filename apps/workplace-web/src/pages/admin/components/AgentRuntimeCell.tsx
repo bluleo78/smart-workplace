@@ -227,18 +227,25 @@ export function AgentMobileRuntime({ agent, summary }: Props) {
   );
 }
 
-/** 모바일 1줄 — Works 실행 AI 는 상태 알약(+ 새 작업 안 받음 아이콘), 외부는 마지막 접속, 기본은 비움. */
+/** 모바일 1줄 — Works 실행 AI 는 상태 알약(+ 새 작업 안 받음 아이콘, 접속 실패면 이유), 외부는 마지막 접속, 기본은 비움. */
 function MobileStateLine({ agent, summary }: Props) {
   if (!summary) {
     if (agent.runMode !== 'EXTERNAL') return null;
     return <span className="truncate text-xs text-muted-foreground">{externalKeyStatusText(agent.lastKeyUsedAt)}</span>;
   }
   const pill = statusPill(summary.status, summary.agentState, summary.agentLastReportAt);
+  // 오류 이유(접속 실패 등, WP-3034) — 모바일 1줄에서도 알약 뒤에 한 줄로 보인다. 이슈 키·다음 확인은 데스크톱 상태 칸에만 둔다.
+  const detail = statusDetail(summary);
   return (
     <>
-      <StatusBadge type={pill.type}>{pill.label}</StatusBadge>
+      <StatusBadge type={pill.type} className="shrink-0">{pill.label}</StatusBadge>
       <ReportAgo summary={summary} data-testid={`agent-runtime-report-${agent.id}-m`} />
       {newWorkPaused(summary) && <NewWorkPausedIcon />}
+      {detail?.kind === 'error' && (
+        <span className="truncate text-xs text-destructive" title={detail.text} data-testid={`agent-runtime-detail-${agent.id}-m`}>
+          {detail.text}
+        </span>
+      )}
     </>
   );
 }

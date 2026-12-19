@@ -136,6 +136,46 @@ class AgentRuntimeAdminViewApiTest extends IntegrationTestBase {
         .andExpect(jsonPath("$.updated").value(1));
   }
 
+  /**
+   * runner 관찰 보고 한 건에 접속 감시 결과(connection·connectionSince)와 메시지를 싣는다(WP-3034) — connection 이 null
+   * 이면 키를 싣지 않는다(옛 runner·회복과 같다).
+   */
+  private void observedWithConnection(
+      long agent, long generation, String phase, String connection, String message)
+      throws Exception {
+    String conn =
+        connection == null
+            ? ""
+            : ",\"connection\":\""
+                + connection
+                + "\",\"connectionSince\":\""
+                + OffsetDateTime.now()
+                + "\"";
+    runner(
+            post(RUNNER + "/observed")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(
+                    "{\"agents\":[{\"agentUserId\":"
+                        + agent
+                        + ",\"observedGeneration\":"
+                        + generation
+                        + ",\"phase\":\""
+                        + phase
+                        + "\",\"message\":\""
+                        + message
+                        + "\""
+                        + conn
+                        + "}]}"))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.updated").value(1));
+  }
+
+  /** 관리자 요약 목록. */
+  private JsonNode summaries() throws Exception {
+    return fx.json(
+        call(admin, get("/api/v1/admin/agent-runtime-summaries")).andExpect(status().isOk()));
+  }
+
   /** AI 키로 상태 보고. */
   private void report(String key, String body) throws Exception {
     useTenant(1L);
@@ -720,6 +760,97 @@ class AgentRuntimeAdminViewApiTest extends IntegrationTestBase {
 
     observed(agent, g, "FAILED", 250);
     assertThat(runtimeEvents()).hasSize(2);
+  }
+
+  /** WP-3034 — runner 가 CONNECT_FAILED 를 보고하면 요약이 「접속 실패」 상태와 그 이유를 보인다. */
+  @Test
+  void summary_connectFailedShowsReason() throws Exception {
+    long agent = fx.runningAgent(null);
+    long gen = fx.generationOf(agent);
+    observedWithConnection(
+        agent, gen, "RUNNING", "CONNECT_FAILED", "다시 띄운 뒤 15분 동안 Works 에 접속하지 않았습니다");
+
+    JsonNode s = summaryOf(summaries(), agent);
+    assertThat(s.get("status").asString()).isEqualTo("CONNECT_FAILED");
+    assertThat(s.get("message").asString()).isEqualTo("다시 띄운 뒤 15분 동안 Works 에 접속하지 않았습니다");
+    // 상세도 같은 상태다.
+    call(admin, get("/api/v1/admin/agents/" + agent + "/runtime-setting"))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.status").value("CONNECT_FAILED"));
+  }
+
+  /** WP-3034 — 이유가 비어 있는 접속 실패는 서버 대체 문구를 보인다. */
+  @Test
+  void summary_connectFailedWithoutMessage_showsFallback() throws Exception {
+    long agent = fx.runningAgent(null);
+    observedWithConnection(agent, fx.generationOf(agent), "RUNNING", "CONNECT_FAILED", "");
+
+    JsonNode s = summaryOf(summaries(), agent);
+    assertThat(s.get("status").asString()).isEqualTo("CONNECT_FAILED");
+    assertThat(s.get("message").asString()).isEqualTo("다시 띄운 뒤에도 Works 에 접속하지 않았습니다");
+  }
+
+  /** WP-3034 — 다시 띄우는 중(RESTARTING)이면 Pod 가 STARTING 이어도 「다시 띄우는 중」. */
+  @Test
+  void summary_restartingShowsReconnecting() throws Exception {
+    long agent = fx.runningAgent(null);
+    observedWithConnection(agent, fx.generationOf(agent), "STARTING", "RESTARTING", "");
+
+    assertThat(summaryOf(summaries(), agent).get("status").asString()).isEqualTo("RECONNECTING");
+  }
+
+  /** WP-3034 — 사람이 재시작(generation+1)하면 옛 접속 실패는 보이지 않는다(관찰이 뒤처진 보고는 읽지 않는다). */
+  @Test
+  void summary_connectFailedClearedByRestart() throws Exception {
+    long agent = fx.runningAgent(null);
+    observedWithConnection(agent, fx.generationOf(agent), "RUNNING", "CONNECT_FAILED", "접속 실패");
+    assertThat(summaryOf(summaries(), agent).get("status").asString()).isEqualTo("CONNECT_FAILED");
+
+    call(admin, post("/api/v1/admin/agents/" + agent + "/runtime-setting/restart"))
+        .andExpect(status().isOk());
+
+    String after = summaryOf(summaries(), agent).get("status").asString();
+    assertThat(after).isNotEqualTo("CONNECT_FAILED").isIn("STARTING", "APPLY_PENDING");
+  }
+
+  /** WP-3034 — 「켜기」가 접속 실패 AI 를 다시 시작한다(generation +1, 실패한 AI 의 켜기와 같다). */
+  @Test
+  void start_whenConnectFailed_restarts() throws Exception {
+    long agent = fx.runningAgent(null);
+    long gen = fx.generationOf(agent);
+    observedWithConnection(agent, gen, "RUNNING", "CONNECT_FAILED", "접속 실패");
+
+    TenantContext.set(1L);
+    settingService.start(admin, agent);
+
+    assertThat(fx.generationOf(agent)).isEqualTo(gen + 1);
+  }
+
+  /** WP-3034 — 다시 띄우는 중인 AI 의 「켜기」는 아무것도 하지 않는다(접속 실패만 다시 시작이다). */
+  @Test
+  void start_whenReconnecting_doesNothing() throws Exception {
+    long agent = fx.runningAgent(null);
+    long gen = fx.generationOf(agent);
+    observedWithConnection(agent, gen, "RUNNING", "RESTARTING", "");
+
+    TenantContext.set(1L);
+    settingService.start(admin, agent);
+
+    assertThat(fx.generationOf(agent)).isEqualTo(gen);
+  }
+
+  /** WP-3034 — phase·generation·message 가 같아도 connection 만 바뀌면 목록 실시간 갱신이 한 번 나간다. */
+  @Test
+  void observed_connectionOnlyChange_publishesRuntimeEvent() throws Exception {
+    long agent = fx.runningAgent(null);
+    long gen = fx.generationOf(agent);
+    observedWithConnection(agent, gen, "RUNNING", null, "m");
+    appEvents.clear();
+
+    observedWithConnection(agent, gen, "RUNNING", "RESTARTING", "m");
+
+    assertThat(runtimeEvents()).hasSize(1);
+    assertThat(runtimeEvents().get(0).ids()).containsExactly(agent);
   }
 
   /**

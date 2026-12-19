@@ -211,7 +211,11 @@ public class AgentRuntimeSettingService {
       // 실행에 실패한 AI 를 다시 켜면 다시 시작과 같다 — 어느 화면의 「켜기」든 실패한 AI 를 다시 띄우게(그대로 두면 켜져 있다며 아무것도 하지 않는다).
       // 쉴 때로 미룬 실패(하던 일이 있는 AI)는 failureHeldUntilIdle=false 로 판정해 FAILED 로 치지 않는다 — 켜기가 일하는 AI 를 끊지
       // 않게(WP-2000).
-      if (statusOf(row, false) == AgentRuntimeStatus.FAILED) {
+      // WP-3034 접속 실패(CONNECT_FAILED)도 실패와 같다 — runner 가 더 재시작하지 않으므로 사람이 「켜기」로 다시 띄운다. 다시 띄우는
+      // 중(RECONNECTING)은
+      // runner 가 하는 중이라 건드리지 않는다.
+      AgentRuntimeStatus current = statusOf(row, false);
+      if (current == AgentRuntimeStatus.FAILED || current == AgentRuntimeStatus.CONNECT_FAILED) {
         return restartLocked(callerId, agentId, row);
       }
       return toResponse(row, locationService.effectiveLocationId(row.locationId()));
@@ -465,7 +469,9 @@ public class AgentRuntimeSettingService {
         r.failedGeneration(),
         r.phase(),
         AgentRuntimeStatusResolver.currentPaneBlocked(r),
-        failureHeldUntilIdle);
+        failureHeldUntilIdle,
+        // runner 의 접속 감시 결과 — 지금 generation 을 반영한 보고일 때만(WP-3034).
+        AgentRuntimeStatusResolver.currentConnection(r));
   }
 
   /** 구성원 확인 뒤 설정 행을 잠가 읽는다 — 없으면 404. */
@@ -552,6 +558,7 @@ public class AgentRuntimeSettingService {
           case NOW -> PendingApply.NOW;
           case AT_IDLE -> PendingApply.AT_IDLE;
         };
+    AgentRuntimeStatus status = statusOf(r, pendingApply == PendingApply.AT_IDLE);
     return new AgentRuntimeSettingResponse(
         r.agentUserId(),
         r.templateName(),
@@ -564,13 +571,14 @@ public class AgentRuntimeSettingService {
         r.desired(),
         r.applyMode(),
         r.generation(),
-        statusOf(r, pendingApply == PendingApply.AT_IDLE),
+        status,
         new ObservedState(
             r.observedGeneration(),
             r.phase(),
-            // 관찰 메시지 자리에 지금 Pod 의 차단 메시지를 먼저 합친다(WP-1913) — 상태가 FAILED 인 사유가 같은 곳에서 보이게.
+            // 관찰 메시지 자리에 지금 Pod 의 차단 메시지를 먼저 합친다(WP-1913) — 상태가 FAILED 인 사유가 같은 곳에서 보이게. 접속 실패인데
+            // 이유가 비었으면 대체 문구(WP-3034).
             AgentRuntimeStatusResolver.reason(
-                AgentRuntimeStatusResolver.currentPaneBlocked(r), r.observedMessage()),
+                AgentRuntimeStatusResolver.currentPaneBlocked(r), r.observedMessage(), status),
             r.cpuMillicores(),
             r.memoryBytes(),
             r.startedAt(),

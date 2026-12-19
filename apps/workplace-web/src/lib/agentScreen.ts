@@ -1,7 +1,7 @@
 // 작업 화면 보기(WP-1277) — Works 의 작업 화면 WebSocket 제어 프레임 읽기·상태 전이·창 이름·글자 크기 같은 순수 판정.
 // 바이너리 프레임은 터미널 바이트라 여기서 다루지 않는다(xterm 이 그대로 그린다).
 
-import { currentIssueKeys } from './agentRuntimeStatus';
+import { currentIssueKeys, isConnectionWatchStatus, isPodUp } from './agentRuntimeStatus';
 
 /** 화면 연결이 끊겼을 때의 기본 이유 — runner 가 이유를 주지 않을 때와 소켓이 닫힐 때 같은 문구를 쓴다. */
 const SCREEN_DISCONNECTED_REASON = '작업 화면 연결이 끊겼습니다';
@@ -57,9 +57,15 @@ export type AgentScreenFrame =
   | { type: 'input'; enabled: boolean; allowed: boolean }
   | { type: 'error'; message: string };
 
-/** 작업 화면을 열 수 있는 상태 — 작업 공간이 떠 있을 때(실행 중·쉴 때 적용 대기)만. 서버도 같은 기준으로 409 를 낸다. */
-export function canViewScreen(status: string): boolean {
-  return status === 'RUNNING' || status === 'APPLY_PENDING';
+/**
+ * 작업 화면을 열 수 있는 상태 — 작업 공간이 떠 있을 때(실행 중·쉴 때 적용 대기)만. 서버도 같은 기준으로 409 를 낸다.
+ * 접속 감시의 두 상태(다시 띄우는 중·접속 실패, WP-3034)는 관찰 단계(phase)가 RUNNING 일 때만 연다 — 서버 AgentScreenService.isRunning 은
+ * 접속 판정을 빼고 상태를 다시 계산해 RUNNING·APPLY_PENDING 만 허용하므로, 다시 띄운 새 Pod 가 아직 STARTING 이면 409 다.
+ *
+ * @param phase runner 가 본 Pod 단계(observed.phase, 없으면 null)
+ */
+export function canViewScreen(status: string, phase: string | null): boolean {
+  return isPodUp(status) && (!isConnectionWatchStatus(status) || phase === 'RUNNING');
 }
 
 /** 텍스트 프레임 한 개를 읽는다 — 모양이 틀리면 null(무시). */

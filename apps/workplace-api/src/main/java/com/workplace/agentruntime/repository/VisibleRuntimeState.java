@@ -12,8 +12,9 @@ import java.util.List;
  * <p>화면 상태(OFF·RUNNING …)는 넣지 않는다 — 원하는 상태·generation(보고가 바꾸지 않는다)과 여기 있는 관찰 generation·실패
  * generation(WP-2019)·phase 로 거의 정해진다. 다만 시작 실패(FAILED)의 화면 상태는 적용 판정({@code RolloutPolicy})에도 달려
  * 있어 이 값이 같아도 바뀔 수 있다(WP-2000) — 호출자가 판정 전후를 따로 견주어 알린다. CPU·메모리·관찰 시각도 넣지 않는다 — 보고(약 60초)마다 바뀌어
- * 넣으면 보고마다 알림이 나간다. 시각은 {@link Instant} 로 견준다 — 같은 순간이 오프셋만 달라 다르게 보이지 않게. 현재 이슈 키 목록(WP-1409)도 화면에
- * 보이므로 넣는다.
+ * 넣으면 보고마다 알림이 나간다. 접속 감시 결과(observedConnection, WP-3034)는 화면 상태를 바꾸므로 넣고, 그 시작
+ * 시각(connectionSince)은 상태가 같으면 화면도 같아 넣지 않는다. 시각은 {@link Instant} 로 견준다 — 같은 순간이 오프셋만 달라 다르게 보이지
+ * 않게. 현재 이슈 키 목록(WP-1409)도 화면에 보이므로 넣는다.
  */
 public record VisibleRuntimeState(
     Long observedGeneration,
@@ -24,7 +25,8 @@ public record VisibleRuntimeState(
     String agentState,
     String agentIssueKey,
     List<String> agentIssueKeys,
-    Instant agentNextCheckAt) {
+    Instant agentNextCheckAt,
+    String observedConnection) {
 
   /** 저장 행에서 화면에 보이는 값만 뽑는다. */
   public static VisibleRuntimeState of(Row r) {
@@ -37,7 +39,8 @@ public record VisibleRuntimeState(
         r.agentState(),
         r.agentIssueKey(),
         r.agentIssueKeys(),
-        instant(r.agentNextCheckAt()));
+        instant(r.agentNextCheckAt()),
+        r.observedConnection());
   }
 
   /** 이 값이 쓴 뒤 행과 다른지 — 화면에 보이는 것이 바뀌었는지. */

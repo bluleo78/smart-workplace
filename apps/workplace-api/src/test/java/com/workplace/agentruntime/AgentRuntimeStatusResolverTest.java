@@ -8,6 +8,12 @@ import static com.workplace.agentruntime.service.AgentRuntimeStatusResolver.reso
 import static org.assertj.core.api.Assertions.assertThat;
 
 import com.workplace.agentruntime.dto.AgentRuntimeStatus;
+import com.workplace.agentruntime.dto.ApplyMode;
+import com.workplace.agentruntime.dto.Desired;
+import com.workplace.agentruntime.repository.AgentRuntimeSettingRepository.Row;
+import com.workplace.agentruntime.service.AgentRuntimeStatusResolver;
+import java.util.List;
+import java.util.Map;
 import org.junit.jupiter.api.Test;
 
 /** WP-1247 — 원하는 상태·관찰 상태로 화면 상태를 정하는 규칙(위에서부터 처음 맞는 것) 단위 테스트. */
@@ -227,23 +233,150 @@ class AgentRuntimeStatusResolverTest {
    */
   @Test
   void resolve_whenFailedGenerationReachesCurrent_returnsFailedEvenIfObservedBehind() {
-    assertThat(resolve(RUN, 5, 4L, 5L, "FAILED", null, false)).isEqualTo(AgentRuntimeStatus.FAILED);
-    assertThat(resolve(RUN, 5, null, 5L, "FAILED", null, false))
+    assertThat(resolve(RUN, 5, 4L, 5L, "FAILED", null, false, null))
+        .isEqualTo(AgentRuntimeStatus.FAILED);
+    assertThat(resolve(RUN, 5, null, 5L, "FAILED", null, false, null))
         .isEqualTo(AgentRuntimeStatus.FAILED);
   }
 
   /** 옛 generation 의 실패(failedGeneration < generation)는 새 요청을 가리지 못한다. */
   @Test
   void resolve_whenFailedGenerationIsOlder_returnsStarting() {
-    assertThat(resolve(RUN, 6, 4L, 5L, "FAILED", null, false))
+    assertThat(resolve(RUN, 6, 4L, 5L, "FAILED", null, false, null))
         .isEqualTo(AgentRuntimeStatus.STARTING);
   }
 
   /** 끄기가 실패 뒤에 오면(generation 이 오름) failedGeneration 이 옛 것이라 끄는 중으로 보인다. */
   @Test
   void resolve_whenStopAfterFailedGeneration_returnsStopping() {
-    assertThat(resolve(STOP, 6, 4L, 5L, "FAILED", null, false))
+    assertThat(resolve(STOP, 6, 4L, 5L, "FAILED", null, false, null))
         .isEqualTo(AgentRuntimeStatus.STOPPING);
+  }
+
+  // ---------------------------------------------------------------- WP-3034 접속 감시 결과
+
+  /** 지금 generation 을 반영한 보고가 접속 실패(CONNECT_FAILED)면 그 상태로 보인다. */
+  @Test
+  void resolve_connectFailedAtCurrentGeneration_returnsConnectFailed() {
+    assertThat(resolve(RUN, 3, 3L, null, "RUNNING", null, false, "CONNECT_FAILED"))
+        .isEqualTo(AgentRuntimeStatus.CONNECT_FAILED);
+  }
+
+  /** 다시 띄우는 중(RESTARTING)이면 Pod 가 STARTING 이어도 「다시 띄우는 중」이 이긴다. */
+  @Test
+  void resolve_restartingWhileStarting_returnsReconnecting() {
+    assertThat(resolve(RUN, 3, 3L, null, "STARTING", null, false, "RESTARTING"))
+        .isEqualTo(AgentRuntimeStatus.RECONNECTING);
+  }
+
+  /** 끄기(STOP)는 접속 상태보다 먼저다 — 꺼지는 AI 에 접속 실패가 남지 않는다. */
+  @Test
+  void resolve_stopWins_overConnection() {
+    assertThat(resolve(STOP, 3, 3L, null, "RUNNING", null, false, "CONNECT_FAILED"))
+        .isEqualTo(AgentRuntimeStatus.STOPPING);
+  }
+
+  /** 실행 실패(phase=FAILED)는 접속 상태보다 먼저다. */
+  @Test
+  void resolve_phaseFailedWins_overConnection() {
+    assertThat(resolve(RUN, 3, 3L, null, "FAILED", null, false, "RESTARTING"))
+        .isEqualTo(AgentRuntimeStatus.FAILED);
+  }
+
+  /** 진입점 차단은 접속 상태보다 먼저다. */
+  @Test
+  void resolve_paneBlockedWins_overConnection() {
+    assertThat(resolve(RUN, 3, 3L, null, "RUNNING", "막힘", false, "CONNECT_FAILED"))
+        .isEqualTo(AgentRuntimeStatus.FAILED);
+  }
+
+  /** 접속 값이 없으면(null) 기존 규칙 그대로 — 7인자 호출과 같은 결과. */
+  @Test
+  void resolve_withoutConnection_keepsOldRules() {
+    assertThat(resolve(RUN, 3, 3L, null, "RUNNING", null, false, null))
+        .isEqualTo(AgentRuntimeStatus.RUNNING);
+    assertThat(resolve(RUN, 3, 3L, null, "RUNNING", null, false, null))
+        .isEqualTo(AgentRuntimeStatus.RUNNING);
+  }
+
+  /** 사람이 재시작해 generation 이 오르면(관찰이 뒤처지면) 옛 접속 실패를 읽지 않는다. */
+  @Test
+  void currentConnection_ignoresConnectionWhenObservedGenerationBehind() {
+    assertThat(
+            AgentRuntimeStatusResolver.currentConnection(row(4, 3L, Desired.RUN, "CONNECT_FAILED")))
+        .isNull();
+    assertThat(
+            AgentRuntimeStatusResolver.currentConnection(row(3, 3L, Desired.RUN, "CONNECT_FAILED")))
+        .isEqualTo("CONNECT_FAILED");
+    // 관찰 generation 이 없거나(뜬 적 없음) 꺼진 AI 도 읽지 않는다.
+    assertThat(
+            AgentRuntimeStatusResolver.currentConnection(
+                row(3, null, Desired.RUN, "CONNECT_FAILED")))
+        .isNull();
+    assertThat(
+            AgentRuntimeStatusResolver.currentConnection(
+                row(3, 3L, Desired.STOP, "CONNECT_FAILED")))
+        .isNull();
+  }
+
+  /** 접속 실패에 이유가 없으면 대체 문구를, 이유가 있으면 그것을 보인다. */
+  @Test
+  void reason_connectFailedWithoutMessage_usesFallback() {
+    assertThat(AgentRuntimeStatusResolver.reason(null, null, AgentRuntimeStatus.CONNECT_FAILED))
+        .isEqualTo(AgentRuntimeStatusResolver.CONNECT_FAILED_FALLBACK);
+    assertThat(AgentRuntimeStatusResolver.reason(" ", "", AgentRuntimeStatus.CONNECT_FAILED))
+        .isEqualTo(AgentRuntimeStatusResolver.CONNECT_FAILED_FALLBACK);
+    assertThat(
+            AgentRuntimeStatusResolver.reason(
+                null, "다시 띄운 뒤 15분 동안 Works 에 접속하지 않았습니다", AgentRuntimeStatus.CONNECT_FAILED))
+        .startsWith("다시 띄운 뒤 15분");
+    // 다른 상태는 이유가 비어도 대체 문구를 쓰지 않는다.
+    assertThat(AgentRuntimeStatusResolver.reason(null, null, AgentRuntimeStatus.RUNNING)).isNull();
+  }
+
+  /** 접속 칸만 의미 있는 최소 저장 행 — 나머지 칸은 비운다. */
+  private static Row row(
+      long generation, Long observedGeneration, Desired desired, String connection) {
+    return new Row(
+        1L,
+        "t",
+        "v",
+        null,
+        Map.of(),
+        desired,
+        ApplyMode.NOW,
+        generation,
+        observedGeneration,
+        null,
+        "RUNNING",
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        List.of(),
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        true,
+        null,
+        null,
+        connection,
+        null);
   }
 
   private static java.time.OffsetDateTime at(int second) {

@@ -217,6 +217,8 @@ AI Pod 는 Deployment 없는 맨 Pod(`restartPolicy: Always`)다. 떠 있어야 
 
 계속 끝나는 AI(DinD `emptyDir` sizeLimit 초과·노드 압박으로 거듭 Evicted)는 끝없이 바로 다시 띄우지 않는다. 첫 번째는 바로, 연속으로 다시 만들수록 마지막으로 다시 만든 때부터 30초·1분·2분·5분(이후 5분)을 기다린 뒤 다시 만든다(실제로는 다음 `CLUSTER_CHECK_SECONDS` 확인 때). 끝난 Pod 를 지우기 전에 `status.reason`·`message` 를 로그에 남기고, runner 가 끝난 Pod 를 알아채 지운 때(다시 띄운 때 — Pod 가 실제로 끝난 시각이 아니다)부터 6시간 동안(`RESTART_NOTICE_MS`) 관찰 보고에 지금 phase 그대로 message `이전 Pod 가 끝나 다시 띄웠습니다 — <reason — message>` 를 싣는다(컨테이너 재시작 알림이 있으면 `재시작 알림 / 끝난 Pod 알림` 으로 함께). 단 `FAILED`(runner 실패, 또는 관찰상 CrashLoopBackOff·ImagePullBackOff·ErrImagePull·Pod phase Failed 처럼 `FAILED` 로 보이는 상태)로 보고할 때는 실패 사유만 싣고 이 알림은 싣지 않는다. 연속 3번째부터는 `FAILED`(message `AI Pod 가 연속 N번 끝나 간격을 늘려 다시 띄웁니다 — <사유>`)로 보고한다. 새 Pod 가 Ready 로 10분 넘게 떠 있거나 `generation` 이 바뀌면 연속 횟수를 0 으로 되돌린다. 횟수는 runner 메모리에만 있어 runner 가 다시 뜨면 0 부터다.
 
+**Works 접속 감시(WP-3034)** — Pod 가 Ready 로 30분(`AGENT_RUNNER_RECONNECT_AFTER_MINUTES`, Helm `connectionWatch.reconnectAfterMinutes`) 넘게 떠 있는데 Works 가 그 AI 의 접속(desired 의 `lastSeenAt`)을 보지 못했거나 30분 넘게 끊겼으면 runner 가 Pod 만 한 번 다시 만든다(PVC·Secret 유지, generation 이 같을 때만). 다시 만든 시각부터 15분(`AGENT_RUNNER_CONNECT_FAIL_AFTER_MINUTES`) 안에 새 접속이 없으면 관찰 보고에 `connection=CONNECT_FAILED` 를 싣고 더는 다시 띄우지 않는다. 둘 중 하나라도 0 이면 감시를 끈다. runner 시작·Works 조회 실패 뒤 처음 성공한 때부터 센다(Works 가 멈췄다 돌아온 첫 회차에 AI 를 한꺼번에 다시 띄우지 않게). 기억은 runner 메모리뿐이라 runner 가 다시 뜨면 처음부터 센다. 클러스터 다시 보기(`CLUSTER_CHECK_SECONDS`)는 이 재시작을 깨우지 않는다.
+
 ## config.json
 
 ```json

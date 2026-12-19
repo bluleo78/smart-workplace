@@ -673,6 +673,36 @@ public class AgentRuntimeSettingRecord extends UpdatableRecordImpl<AgentRuntimeS
         return (OffsetDateTime) get(42);
     }
 
+    /**
+     * Setter for <code>public.agent_runtime_setting.observed_connection</code>.
+     */
+    public void setObservedConnection(String value) {
+        set(43, value);
+    }
+
+    /**
+     * Getter for <code>public.agent_runtime_setting.observed_connection</code>.
+     */
+    public String getObservedConnection() {
+        return (String) get(43);
+    }
+
+    /**
+     * Setter for
+     * <code>public.agent_runtime_setting.observed_connection_since</code>.
+     */
+    public void setObservedConnectionSince(OffsetDateTime value) {
+        set(44, value);
+    }
+
+    /**
+     * Getter for
+     * <code>public.agent_runtime_setting.observed_connection_since</code>.
+     */
+    public OffsetDateTime getObservedConnectionSince() {
+        return (OffsetDateTime) get(44);
+    }
+
     // -------------------------------------------------------------------------
     // Primary key information
     // -------------------------------------------------------------------------
@@ -696,7 +726,7 @@ public class AgentRuntimeSettingRecord extends UpdatableRecordImpl<AgentRuntimeS
     /**
      * Create a detached, initialised AgentRuntimeSettingRecord
      */
-    public AgentRuntimeSettingRecord(Long tenantId, Long agentUserId, String templateName, String templateVersion, Long locationId, JSONB config, String desired, String applyMode, Long generation, Long observedGeneration, String phase, String observedMessage, Integer cpuMillicores, Long memoryBytes, OffsetDateTime startedAt, OffsetDateTime observedAt, String agentState, String agentIssueKey, OffsetDateTime agentNextCheckAt, OffsetDateTime agentReportedAt, Long updatedBy, OffsetDateTime createdAt, OffsetDateTime updatedAt, String[] agentIssueKeys, Boolean acceptNewWork, String runtimeImage, String runtimePluginVersion, Short slotLimit, String paneBlockedMessage, OffsetDateTime paneBlockedAt, Long paneBlockedGeneration, OffsetDateTime reportedPodStartedAt, OffsetDateTime paneBlockedPodStartedAt, Long failedGeneration, String observedPodUid, String previousPodUid, String agentReportedPodUid, OffsetDateTime agentReportedPodStartedAt, String paneBlockedPodUid, String basislessPodUid, OffsetDateTime basislessMarkedAt, OffsetDateTime basislessPodStartedRaw, OffsetDateTime notRunningSince) {
+    public AgentRuntimeSettingRecord(Long tenantId, Long agentUserId, String templateName, String templateVersion, Long locationId, JSONB config, String desired, String applyMode, Long generation, Long observedGeneration, String phase, String observedMessage, Integer cpuMillicores, Long memoryBytes, OffsetDateTime startedAt, OffsetDateTime observedAt, String agentState, String agentIssueKey, OffsetDateTime agentNextCheckAt, OffsetDateTime agentReportedAt, Long updatedBy, OffsetDateTime createdAt, OffsetDateTime updatedAt, String[] agentIssueKeys, Boolean acceptNewWork, String runtimeImage, String runtimePluginVersion, Short slotLimit, String paneBlockedMessage, OffsetDateTime paneBlockedAt, Long paneBlockedGeneration, OffsetDateTime reportedPodStartedAt, OffsetDateTime paneBlockedPodStartedAt, Long failedGeneration, String observedPodUid, String previousPodUid, String agentReportedPodUid, OffsetDateTime agentReportedPodStartedAt, String paneBlockedPodUid, String basislessPodUid, OffsetDateTime basislessMarkedAt, OffsetDateTime basislessPodStartedRaw, OffsetDateTime notRunningSince, String observedConnection, OffsetDateTime observedConnectionSince) {
         super(AgentRuntimeSetting.AGENT_RUNTIME_SETTING);
 
         setTenantId(tenantId);
@@ -742,6 +772,8 @@ public class AgentRuntimeSettingRecord extends UpdatableRecordImpl<AgentRuntimeS
         setBasislessMarkedAt(basislessMarkedAt);
         setBasislessPodStartedRaw(basislessPodStartedRaw);
         setNotRunningSince(notRunningSince);
+        setObservedConnection(observedConnection);
+        setObservedConnectionSince(observedConnectionSince);
         resetTouchedOnNotNull();
     }
 }

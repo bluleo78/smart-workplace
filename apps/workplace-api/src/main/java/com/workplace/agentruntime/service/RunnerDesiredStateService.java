@@ -37,10 +37,12 @@ import com.workplace.auth.service.AiAgentCredentialService;
 import com.workplace.auth.service.AiAgentCredentialService.ActiveProviderSecret;
 import com.workplace.auth.service.PodAccountSource;
 import com.workplace.auth.service.PodAccountSource.BoundRef;
+import com.workplace.global.ai.AgentActivityLookup;
 import com.workplace.global.realtime.ResourceChangedEvent;
 import com.workplace.user.dto.UserResponse;
 import com.workplace.user.repository.UserRepository;
 import java.time.Duration;
+import java.time.Instant;
 import java.time.OffsetDateTime;
 import java.util.ArrayList;
 import java.util.Collection;
@@ -104,6 +106,9 @@ public class RunnerDesiredStateService {
   private final RunnerWakeup wakeup;
   private final AgentNodeDiskAlertService nodeDiskAlerts;
   private final RunnerModelProbeSource modelProbeSource;
+
+  /** AI 의 마지막 활동 시각(WP-3034, 이벤트 연결·하트비트 중 늦은 것) — desired 항목의 {@code lastSeenAt} 을 채운다. */
+  private final AgentActivityLookup agentActivity;
 
   /**
    * 템플릿 이름@버전 → runner 모양으로 바꾼 자원·보조 컨테이너·플러그인. 템플릿은 시작 때 한 번 읽혀 바뀌지 않으므로 요청마다 다시 바꾸지 않는다. 응답과 같은
@@ -190,6 +195,9 @@ public class RunnerDesiredStateService {
               loginRevisions.put(id, boundRefs.get(id).loginRevision());
             }
           });
+      // 마지막 활동 시각(WP-3034)은 AI 마다 따로 읽지 않고 한 번에 모아 읽는다(N+1 방지). 기록이 없는 AI 는 맵에 키가 없다.
+      // 정의(이벤트 연결·하트비트 중 늦은 것)는 포트 한 곳에 있다 — 반응 없음 감시와 같은 값이다.
+      Map<Long, Instant> activity = agentActivity.lastActivityAt(ids);
       for (Row row : rows) {
         long id = row.agentUserId();
         AgentTemplate t = templates.get(id);
@@ -205,6 +213,8 @@ public class RunnerDesiredStateService {
                 loginVersions.get(id),
                 loginRevisions.get(id),
                 reposVersions.get(id),
+                // 접속·활동 기록이 모두 없으면 null — runner 는 null(기록 없음)과 키 없음(옛 서버)을 가른다.
+                activity.get(id),
                 now));
       }
     }
@@ -618,6 +628,7 @@ public class RunnerDesiredStateService {
    *     OpenCode 는 Pod 에 넘길 원문의 해시. 아니면 null)
    * @param loginRevision 묶인 로그인 계정의 내용 변경 번호(WP-1450, 아니면 null)
    * @param reposVersion 저장소 토큰 버전(등록·교체·폐기 시각의 epoch 밀리초, 행이 없으면 null)
+   * @param lastSeenAt AI 의 마지막 활동 시각(WP-3034) — 이벤트 연결(agent_connection)·하트비트 중 늦은 것. 둘 다 없으면 null
    */
   private RunnerDesiredAgent toAgent(
       RunnerPrincipal principal,
@@ -629,6 +640,7 @@ public class RunnerDesiredStateService {
       Long loginVersion,
       Long loginRevision,
       Long reposVersion,
+      Instant lastSeenAt,
       OffsetDateTime now) {
     TemplateShape shape = shapeOf(t);
     return new RunnerDesiredAgent(
@@ -646,7 +658,8 @@ public class RunnerDesiredStateService {
         shape.plugins(),
         row.config(),
         secretsFor(t, keys.live(), credential, loginVersion, reposVersion),
-        loginVersion == null ? null : loginRevision);
+        loginVersion == null ? null : loginRevision,
+        lastSeenAt);
   }
 
   /** 템플릿 한 개의 runner 모양 — 이름@버전마다 한 번만 바꾼다. */

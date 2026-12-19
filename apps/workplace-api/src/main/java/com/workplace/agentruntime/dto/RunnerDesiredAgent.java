@@ -1,5 +1,6 @@
 package com.workplace.agentruntime.dto;
 
+import java.time.Instant;
 import java.util.List;
 import java.util.Map;
 
@@ -16,6 +17,9 @@ import java.util.Map;
  * @param loginRevision 묶인 로그인 계정의 내용 변경 번호(WP-1450 — 서버 갱신·되가져오기 때 오른다. secret_version 은 그대로라
  *     generation·loginVersion 이 안 바뀌어 Pod 는 갈리지 않고, runner 가 이 번호가 달라진 것만 보고 새 로그인을 받아 간다). 묶인 로그인
  *     계정이 아니면 null
+ * @param lastSeenAt AI 의 마지막 활동 시각(WP-3034) — 이벤트 연결(agent_connection)·하트비트(작업 행 heartbeat_at) 중 늦은
+ *     것. 둘 다 없으면 null. runner 가 Pod 가 떠 있어도 일하지 못하는 AI 를 알아보는 접속 감시에 쓴다(이벤트 연결만 끊기고 MCP 로 일하는 AI 는
+ *     살아 있다고 본다)
  */
 public record RunnerDesiredAgent(
     long agentUserId,
@@ -31,4 +35,5 @@ public record RunnerDesiredAgent(
     List<Map<String, Object>> plugins,
     Map<String, String> config,
     List<RunnerSecretRef> secrets,
-    Long loginRevision) {}
+    Long loginRevision,
+    Instant lastSeenAt) {}

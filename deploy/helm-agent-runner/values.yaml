@@ -105,6 +105,12 @@ dind:
 
 terminationGraceSeconds: 60
 
+# Works 실행 AI 의 접속 감시(WP-3034) — Pod 가 Ready 로 reconnectAfterMinutes 동안 Works 에 접속하지 않으면 한 번 다시 띄우고,
+# 그 뒤 connectFailAfterMinutes 안에도 접속하지 않으면 「접속 실패」로 알린다. 둘 중 하나라도 0 이면 감시를 끈다.
+connectionWatch:
+  reconnectAfterMinutes: 30
+  connectFailAfterMinutes: 15
+
 # 네임스페이스 자원 상한 — AI 가 늘어나 노드를 다 먹지 않게.
 # runner 는 AI Pod 의 모든 컨테이너에 requests 를 둔다: agent 는 템플릿 값(없으면 cpu 1·memory 2Gi), dind 는 dind.resources,
 # 그 밖의 사이드카는 cpu 100m·memory 128Mi. AI 한 명 기본 템플릿(agent 2/4Gi + dind 250m/512Mi)이면 아래 cpu 16 으로 7명까지 뜬다

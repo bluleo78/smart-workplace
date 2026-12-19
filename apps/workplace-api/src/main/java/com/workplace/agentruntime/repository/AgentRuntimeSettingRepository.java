@@ -105,7 +105,11 @@ public class AgentRuntimeSettingRepository {
       @With boolean acceptNewWork,
       @With Integer slotLimit,
       /** 살아 있지 않게 된 시각(WP-2753) — 살아 있거나 기록이 없으면 null. {@code recordLiveness} 가 쓴다. */
-      OffsetDateTime notRunningSince) {
+      OffsetDateTime notRunningSince,
+      /** runner 가 보고한 접속 감시 결과(WP-3034) — RESTARTING·CONNECT_FAILED, 정상이면 null. 보고마다 덮어쓴다. */
+      String observedConnection,
+      /** 위 접속 상태가 시작된 시각(WP-3034) — 정상이면 null. */
+      OffsetDateTime observedConnectionSince) {
 
     /** 아직 반영하지 않은 generation 이 있는지 — generation ≠ 마지막 관찰 generation(뜬 적 없으면 늘 참). */
     public boolean hasUnappliedGeneration() {
@@ -160,7 +164,9 @@ public class AgentRuntimeSettingRepository {
         Optional.ofNullable(r.get(AGENT_RUNTIME_SETTING.SLOT_LIMIT))
             .map(Short::intValue)
             .orElse(null),
-        r.get(AGENT_RUNTIME_SETTING.NOT_RUNNING_SINCE));
+        r.get(AGENT_RUNTIME_SETTING.NOT_RUNNING_SINCE),
+        r.get(AGENT_RUNTIME_SETTING.OBSERVED_CONNECTION),
+        r.get(AGENT_RUNTIME_SETTING.OBSERVED_CONNECTION_SINCE));
   }
 
   /**
@@ -332,7 +338,19 @@ public class AgentRuntimeSettingRepository {
     for (RunnerObservedAgent o : reports) last.put(o.agentUserId(), o);
 
     var s = AGENT_RUNTIME_SETTING;
-    List<org.jooq.Row9<Long, Long, String, String, Integer, Long, OffsetDateTime, Long, String>>
+    List<
+            org.jooq.Row11<
+                Long,
+                Long,
+                String,
+                String,
+                Integer,
+                Long,
+                OffsetDateTime,
+                Long,
+                String,
+                String,
+                OffsetDateTime>>
         rows = new ArrayList<>();
     for (RunnerObservedAgent o : last.values()) {
       rows.add(
@@ -349,11 +367,13 @@ public class AgentRuntimeSettingRepository {
               // COALESCE · 새 Pod 판정이 갈리지 않게 한다(WP-1968 2차 반려 ⑤).
               DSL.cast(
                   AgentRuntimeSlotRepository.nullIfNoIdentity(o.podUid()),
-                  s.OBSERVED_POD_UID.getDataType())));
+                  s.OBSERVED_POD_UID.getDataType()),
+              DSL.cast(o.connection(), s.OBSERVED_CONNECTION.getDataType()),
+              DSL.cast(o.connectionSince(), s.OBSERVED_CONNECTION_SINCE.getDataType())));
     }
     @SuppressWarnings("unchecked")
     Table<?> v =
-        DSL.values(rows.toArray(new org.jooq.Row9[0]))
+        DSL.values(rows.toArray(new org.jooq.Row11[0]))
             .as(
                 "v",
                 "agent_user_id",
@@ -364,7 +384,9 @@ public class AgentRuntimeSettingRepository {
                 "mem",
                 "started_at",
                 "failed_gen",
-                "pod_uid");
+                "pod_uid",
+                "connection",
+                "connection_since");
     Field<Long> vId = v.field("agent_user_id", Long.class);
     Field<Long> vGen = v.field("gen", Long.class);
     Field<String> vPhase = v.field("phase", String.class);
@@ -374,6 +396,8 @@ public class AgentRuntimeSettingRepository {
     Field<OffsetDateTime> vStart = v.field("started_at", OffsetDateTime.class);
     Field<Long> vFailedGen = v.field("failed_gen", Long.class);
     Field<String> vUid = v.field("pod_uid", String.class);
+    Field<String> vConnection = v.field("connection", String.class);
+    Field<OffsetDateTime> vConnectionSince = v.field("connection_since", OffsetDateTime.class);
 
     // 받을 행 — 이 위치의 AI, 그리고 정지 보고(STOPPING·STOPPED)를 보낸 꺼진 AI(desired STOP)는 위치와 무관하게(WP-1751). 위치가
     // 바뀐 뒤
@@ -449,6 +473,10 @@ public class AgentRuntimeSettingRepository {
         // WP-2019 실패 generation 은 GREATEST 가 아니라 보고 값 그대로 — runner 가 기록을 지우면 null 로 같이 지워져야 옛 실패가
         // 남지 않는다.
         .set(s.FAILED_GENERATION, vFailedGen)
+        // WP-3034 접속 감시 결과도 실패 generation 처럼 보고 값 그대로 — 생략·null 이면 칸이 지워져야 회복·옛 runner 의 보고가 옛 접속
+        // 상태를 남기지 않는다.
+        .set(s.OBSERVED_CONNECTION, vConnection)
+        .set(s.OBSERVED_CONNECTION_SINCE, vConnectionSince)
         .set(s.PHASE, vPhase)
         .set(s.OBSERVED_MESSAGE, vMessage)
         .set(s.CPU_MILLICORES, vCpu)

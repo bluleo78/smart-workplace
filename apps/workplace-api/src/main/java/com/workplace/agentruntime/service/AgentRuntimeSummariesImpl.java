@@ -47,6 +47,7 @@ public class AgentRuntimeSummariesImpl implements AgentRuntimeSummaries {
       boolean paneBlocked = paneBlocked(r);
       boolean running = isRunning(r, paneBlocked);
       OffsetDateTime since = r.notRunningSince();
+      String connection = AgentRuntimeStatusResolver.currentConnection(r);
       result.put(
           r.agentUserId(),
           new AgentRuntimeSummary(
@@ -58,8 +59,13 @@ public class AgentRuntimeSummariesImpl implements AgentRuntimeSummaries {
               paneBlocked,
               running,
               r.agentIssueKeys(),
-              // 살아 있으면 칸에 남은 값이 있어도 없는 것으로 본다(유예 안이면 칸이 남을 수 있는 틈).
-              running || since == null ? null : since.toInstant()));
+              // 칸을 가리지 않고 그대로 싣는다(WP-3034) — 반응 없음 감시의 「살아 있음」이 running 에 runner 의 접속 판정까지 보므로, 다시
+              // 띄우는 중인 AI 가 「살아 있지 않음」이 되어도 꺼진 시각부터 셀 수 있어야 한다. recordLiveness 는 새 Pod 가
+              // 유예(RECOVERY_GRACE) 넘게 살아야 칸을 비우고, pickupBase 는 !alive 일 때만 칸을 본다.
+              since == null ? null : since.toInstant(),
+              // runner 의 접속 판정(WP-3034) — 지금 generation 을 반영한 보고만(화면 상태와 같은 걸러내기).
+              connection,
+              AgentRuntimeStatusResolver.currentConnectionSince(r)));
     }
     return result;
   }

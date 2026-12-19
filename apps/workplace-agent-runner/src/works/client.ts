@@ -41,6 +41,11 @@ export interface RunnerDesiredAgent {
   secrets: RunnerSecretRef[];
   /** 묶인 로그인 계정의 내용 변경 번호(WP-1450) — 서버가 같은 계정의 로그인을 갱신하면 오른다. 로그인이 없으면 null. 옛 서버는 필드 없음. */
   loginRevision?: number | null;
+  /**
+   * Works 가 본 이 AI 의 마지막 활동 시각(ISO, WP-3034) — 이벤트 연결·하트비트(AI 세션이 도구를 쓰는 동안 10분마다) 중 늦은 것. null 이면 기록이 한 번도
+   * 없어 다시 띄우지 않고, 키 자체가 없으면(옛 서버) runner 는 접속 감시를 하지 않는다 — 「기록 없음」과 「모름」을 갈라 옛 서버에서 멀쩡한 AI 를 다시 띄우지 않게.
+   */
+  lastSeenAt?: string | null;
 }
 
 /** 이 위치에서 돌려야 할 Gemini 계정 모델 목록 받기 한 건(WP-3014) — 일회성 Pod 를 image 로 띄운다. */
@@ -64,6 +69,12 @@ export interface RunnerDesired {
 
 export type RunnerPhase = 'STARTING' | 'RUNNING' | 'STOPPING' | 'STOPPED' | 'FAILED';
 
+/**
+ * 접속 감시가 알리는 상태(WP-3034) — RESTARTING: Works 접속이 없어 한 번 다시 띄웠다 / CONNECT_FAILED: 다시 띄운 뒤에도 접속하지 않았다.
+ * 값은 서버 DB CHECK·DTO 검증과 같다.
+ */
+export type ObservedConnection = 'RESTARTING' | 'CONNECT_FAILED';
+
 /** 관찰 보고의 AI 한 명. 모르는 칸은 null 로 보낸다(Works 는 null 이면 그대로 둔다). */
 export interface RunnerObservedAgent {
   agentUserId: number;
@@ -77,6 +88,12 @@ export interface RunnerObservedAgent {
   startedAt: string | null;
   /** 지금 떠 있는 Pod 의 `metadata.uid` — 서버가 지금 Pod 판정에 쓴다(WP-1968). Pod 없으면 null. */
   podUid: string | null;
+  /**
+   * 접속 감시 결과(WP-3034) — 감시 중인 일이 없으면 키를 아예 싣지 않는다(서버는 생략을 null 로 받아 칸을 지운다).
+   * connectionSince 는 그 상태가 시작된 시각(ISO).
+   */
+  connection?: ObservedConnection | null;
+  connectionSince?: string | null;
 }
 
 export interface AgentKeyResponse {

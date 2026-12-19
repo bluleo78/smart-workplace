@@ -49,7 +49,24 @@ describe('loadConfig', () => {
       terminationGraceSeconds: 60,
       imagePullSecrets: [],
       serviceAccounts: {},
+      reconnectAfterMinutes: 30,
+      connectFailAfterMinutes: 15,
     });
+  });
+
+  it('reads connection watch minutes with defaults 30 and 15', () => {
+    // WP-3034 — 0 은 감시 끔이라 기본값으로 되돌아가지 않는다
+    const cfg = loadConfig({ ...BASE, AGENT_RUNNER_RECONNECT_AFTER_MINUTES: '45', AGENT_RUNNER_CONNECT_FAIL_AFTER_MINUTES: '0' }, readFile);
+    expect(cfg.reconnectAfterMinutes).toBe(45);
+    expect(cfg.connectFailAfterMinutes).toBe(0);
+    for (const bad of ['-1', 'abc', '1441']) {
+      expect(() => loadConfig({ ...BASE, AGENT_RUNNER_RECONNECT_AFTER_MINUTES: bad }, readFile)).toThrow(
+        'AGENT_RUNNER_RECONNECT_AFTER_MINUTES 는 0~1440 의 정수여야 합니다',
+      );
+      expect(() => loadConfig({ ...BASE, AGENT_RUNNER_CONNECT_FAIL_AFTER_MINUTES: bad }, readFile)).toThrow(
+        'AGENT_RUNNER_CONNECT_FAIL_AFTER_MINUTES 는 0~1440 의 정수여야 합니다',
+      );
+    }
   });
 
   it('diskRequestOffByDefault', () => {
