@@ -220,7 +220,9 @@ it('「+ 구성원」 후보 목록은 「구성원 후보」라는 이름으로
   await user.click(await findHead(/개발자/))
   await user.click(screen.getByRole('button', { name: '+ 구성원' }))
   expect(screen.getByRole('listbox', { name: '구성원 후보' })).toBeInTheDocument()
-  await user.type(await screen.findByRole('combobox', { name: '구성원 검색' }), '없는사람zzz')
+  // 값만 채우면 되므로 한 글자씩 치지 않고 붙여 넣는다 — 부하에서 user.type 이 느려 시간 초과가 나지 않게
+  await user.click(await screen.findByRole('combobox', { name: '구성원 검색' }))
+  await user.paste('없는사람zzz')
   // 정말 결과가 없는 상태에서 이름을 본다 — 필터가 걸리기 전 목록을 보고 통과하지 않게
   const list = screen.getByRole('listbox', { name: '구성원 후보' })
   expect(await within(list).findByText('결과 없음')).toBeInTheDocument()
