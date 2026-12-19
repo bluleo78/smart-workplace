@@ -1,6 +1,7 @@
 package com.workplace.issue.workflow;
 
 import static com.workplace.jooq.Tables.AGENT_ACCOUNT_USAGE_CHECK;
+import static com.workplace.jooq.Tables.AGENT_CONNECTION;
 import static com.workplace.jooq.Tables.AGENT_RUNTIME_SETTING;
 import static com.workplace.jooq.Tables.AGENT_WORK;
 import static com.workplace.jooq.Tables.NODE_RUN;
@@ -305,6 +306,40 @@ class WorkflowUnresponsiveLimitTest extends IntegrationTestBase {
     assertThat(clears.getFirst().get("agents").get(0).get("id").asLong()).isEqualTo(bot);
     assertThat(wakes(issue)).hasSize(1);
     assertThat(wakes(issue).getFirst().agentIds()).containsExactly(bot);
+  }
+
+  @Test
+  @DisplayName("한도 대기 중인 시작한 AI 가 오프라인 2시간을 넘기면 한도가 남아도 OFFLINE 으로 멈추고 깨우지 않는다(WP-3035 리뷰 후속)")
+  void limitWaitingStartedAgentOfflineSuspends() {
+    // 접속은 들어갈 때 한 번뿐인 외부 AI — 일을 시작한 뒤 한도에 닿고 접속이 끊긴다.
+    long bot = agent("EXTERNAL");
+    long issue = started(agentYaml(bot));
+    Instant entered = enteredAt(issue);
+    setRow(issue, bot, "WORKING", entered);
+    bindLimited(bot, "한도계정O", entered.plus(Duration.ofHours(5)));
+    // 접속 판정은 DB 시각(now())으로 하므로 마지막 접속을 3시간 전으로 돌려 접속 끊김(살아 있지 않음)으로 만든다. 오프라인 경과는 마지막 소식(들어간
+    // 시각)부터 감시 시각으로 센다.
+    dsl.update(AGENT_CONNECTION)
+        .set(
+            AGENT_CONNECTION.LAST_SEEN_AT,
+            entered.minus(Duration.ofHours(3)).atOffset(ZoneOffset.UTC))
+        .where(AGENT_CONNECTION.USER_ID.eq(bot))
+        .execute();
+    // 소식 없음(SILENCE) 기준이 오프라인 2시간보다 먼저 와 한도 대기에 들어간다.
+    runDue(entered.plus(Duration.ofMinutes(61)));
+    assertThat(events(issue, "NODE_LIMIT_WAIT")).hasSize(1);
+    assertThat(runStatus(issue)).isEqualTo("RUNNING");
+    appEvents.clear();
+
+    // 한도는 아직이지만 오프라인 2시간을 넘겼다 — 대기에 묶여 아무도 모르는 채 남지 않고 멈춘다.
+    runDue(entered.plus(Duration.ofHours(2)).plus(Duration.ofMinutes(1)));
+
+    assertThat(runStatus(issue)).isEqualTo("SUSPENDED");
+    List<JsonNode> stops = events(issue, "NODE_UNRESPONSIVE");
+    assertThat(stops).hasSize(1);
+    assertThat(stops.getFirst().get("rule").asString()).isEqualTo("OFFLINE");
+    assertThat(wakes(issue)).isEmpty();
+    assertThat(events(issue, "NODE_LIMIT_CLEARED")).isEmpty();
   }
 
   @Test

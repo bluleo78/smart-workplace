@@ -493,6 +493,27 @@ class UnresponsiveRulesTest {
   }
 
   @Test
+  @DisplayName("시작한 뒤 오프라인 2시간을 넘긴 AI 는 계정이 한도여도 한도 대기가 아니라 OFFLINE 이다(WP-3035 리뷰 후속)")
+  void startedOfflineLimitReachedIsOfflineNotLimitWait() {
+    // 행은 3시간 전(ENTERED)에 바뀌어 SILENCE 가 반응 없음이고, 접속도 3시간 전이라 오프라인 2시간을 넘겼다.
+    AgentFacts f =
+        withLimit(offline("WORKING", NOW.minus(Duration.ofHours(3))), limit("LIMIT_REACHED"));
+    Verdict v = judgeOffline(f, ENTERED);
+    assertThat(v.rule()).isEqualTo(UnresponsiveRules.OFFLINE);
+    assertThat(v.unresponsive()).isTrue();
+    assertThat(v.limitWait()).isFalse();
+  }
+
+  @Test
+  @DisplayName("시작한 AI 가 한도이고 오프라인 2시간 전이면 그대로 한도 대기다(WP-3035 리뷰 후속)")
+  void startedLimitReachedUnderOfflineIsLimitWait() {
+    AgentFacts f =
+        withLimit(offline("WORKING", NOW.minus(Duration.ofMinutes(90))), limit("LIMIT_REACHED"));
+    Verdict v = judgeOffline(f, ENTERED);
+    assertThat(v.limitWait()).isTrue();
+  }
+
+  @Test
   @DisplayName("옮길 수 없는 방문이어도 시작한 행의 오프라인 2시간은 OFFLINE 이다(WP-3035)")
   void startedOfflineNotMovableIsStillOffline() {
     AgentFacts f = offline("INPUT_REQUIRED", NOW.minus(Duration.ofHours(2)));

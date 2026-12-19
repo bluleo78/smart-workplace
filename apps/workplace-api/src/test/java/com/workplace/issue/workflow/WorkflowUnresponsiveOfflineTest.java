@@ -432,6 +432,10 @@ class WorkflowUnresponsiveOfflineTest extends WorkflowRebalanceTestBase {
     runDue(changed.plus(Duration.ofMinutes(31)));
 
     assertThat(runStatus(issue)).isEqualTo("SUSPENDED");
+    // 문구도 A 를 판정한 기준(마지막 소식)으로 센다 — 담당 바꿈 시각부터 세면 「31분째」로 실제보다 짧게 보인다(리뷰 후속).
+    List<JsonNode> events = unresponsiveEvents(issue);
+    assertThat(events).hasSize(1);
+    assertThat(events.getFirst().get("message").asString()).contains("1시간 21분째 소식 없음");
   }
 
   // ───────────────────────── 시험 도우미 ─────────────────────────

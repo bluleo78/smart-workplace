@@ -294,15 +294,12 @@ public class WorkflowUnresponsiveService {
   /**
    * 방문 판정 결과.
    *
-   * @param judged 담당 판정(LIMIT_WAIT·SUSPEND 때)
-   * @param base 판정·문구의 기준 시각 — 대기 아님: 들어간 시각·한도 풀림 시각·마지막 담당 바꿈 시각 중 늦은 것(시작 전 AI 의 PICKUP 기준). 대기
-   *     중: 마지막 한도 이벤트가 WAIT 자신이라 방문 들어간 시각 기준이다
+   * @param judged 담당 판정(LIMIT_WAIT·SUSPEND 때) — 문구의 기준 시각도 여기서 AI 마다 읽는다({@link Judged#judgeBase})
    * @param waitAgents 대기 중일 때 WAIT payload 의 agents(CLEARED payload 에 그대로 싣는다)
    * @param wakeIds 다시 깨울 AI(CLEAR_RESET 때)
    */
-  private record Decision(
-      Action action, Judged judged, Instant base, JsonNode waitAgents, List<Long> wakeIds) {
-    static final Decision NONE = new Decision(Action.NONE, null, null, null, List.of());
+  private record Decision(Action action, Judged judged, JsonNode waitAgents, List<Long> wakeIds) {
+    static final Decision NONE = new Decision(Action.NONE, null, null, List.of());
   }
 
   /**
@@ -344,7 +341,7 @@ public class WorkflowUnresponsiveService {
     Judged judged = judgeAll(issue, visit, rule, base, true, now, projectKeys);
     if (judged == null || judged.anyAlive()) return Decision.NONE;
     Action action = judged.anyLimitWait() ? Action.LIMIT_WAIT : Action.SUSPEND;
-    return new Decision(action, judged, judged.pickupBase(), null, List.of());
+    return new Decision(action, judged, null, List.of());
   }
 
   /**
@@ -398,7 +395,12 @@ public class WorkflowUnresponsiveService {
     JsonNode waitAgents = w.agentsNode();
     // 풀림(alive)은 담당 AI 가 실제로 일을 시작했을 때만 — 살아 있어도 아직 시작 전이면 한도가 풀리기 전까지 대기를 유지한다(WP-2596).
     if (judged != null && judged.anyStarted()) {
-      return new Decision(Action.CLEAR_ALIVE, judged, base, waitAgents, List.of());
+      return new Decision(Action.CLEAR_ALIVE, judged, waitAgents, List.of());
+    }
+    // 대기 중에 오프라인 2시간을 넘긴 AI 가 있고 아무도 반응 있음·한도 대기가 아니면 멈춘다(WP-3035) — 한도에 먼저 닿아 대기에 들어간 AI 도
+    // 접속하지 않으면 사람이 봐야 한다. 한도가 풀릴 때 접속하지 않은 AI 를 깨우고(CLEAR_RESET) 시계를 다시 세지 않게 풀림 판정보다 먼저 본다.
+    if (judged != null && judged.offlineStop()) {
+      return new Decision(Action.SUSPEND, judged, waitAgents, List.of());
     }
     // 대기 AI 중 지금도 이 방문 담당인 AI 만 본다 — 담당에서 빠진 AI 는 풀린 것으로 본다.
     Set<Long> assigned = new HashSet<>(visit.assigneeIds());
@@ -418,7 +420,7 @@ public class WorkflowUnresponsiveService {
     boolean stillLimited =
         waiting.stream().map(limits::get).anyMatch(l -> l != null && l.limitReached());
     if (stillLimited) return Decision.NONE;
-    return new Decision(Action.CLEAR_RESET, judged, base, waitAgents, waiting);
+    return new Decision(Action.CLEAR_RESET, judged, waitAgents, waiting);
   }
 
   /**
@@ -484,8 +486,8 @@ public class WorkflowUnresponsiveService {
   }
 
   /**
-   * 반응 없음 멈춤 — 실패 보고와 같은 멈춤 쓰기 뒤 알림 이벤트를 낸다. 문구의 경과는 기준 시각(base)부터다(오프라인은 방문 기준 시각·마지막 접속 중 늦은
-   * 것부터).
+   * 반응 없음 멈춤 — 실패 보고와 같은 멈춤 쓰기 뒤 알림 이벤트를 낸다. 문구의 경과는 첫 AI 를 판정한 기준 시각({@link
+   * Judged#judgeBase})부터다(오프라인은 방문 기준 시각·마지막 접속 중 늦은 것부터).
    *
    * <p>오프라인(WP-3035)이고 아직 시작하지 않은 노드는 멈추기 전에 온라인 후보로 옮겨 본다 — 옮겼으면 멈춤도 알림도 없다(false). 옮길 곳이 없으면
    * OFFLINE 으로 멈춘다. 이미 시작한 노드는 옮기지 않고 바로 멈춘다.
@@ -499,9 +501,14 @@ public class WorkflowUnresponsiveService {
         && tryMoveOffline(run, visit, now)) {
       return false;
     }
+    // 문구는 첫 AI 를 판정한 기준 시각으로 센다 — 시작한 AI 의 SILENCE 는 들어간 시각(base), 시작 전 AI 의 PICKUP 은 담당 바꿈 시각부터.
     String message =
         UnresponsiveRules.message(
-            facts, verdicts, decision.base(), decision.judged().visitBase(), now);
+            facts,
+            verdicts,
+            decision.judged().judgeBase(facts.getFirst()),
+            decision.judged().visitBase(),
+            now);
     if (!bridge.suspendVisit(
         run,
         visit,
@@ -542,9 +549,26 @@ public class WorkflowUnresponsiveService {
     }
   }
 
-  /** 담당 AI 모두의 사실과 판정(같은 순서). visitBase 는 오프라인을 세는 방문 기준 시각(WP-3035)이다. */
+  /**
+   * 담당 AI 모두의 사실과 판정(같은 순서). base 는 시작한 AI 의 SILENCE 기준, pickupBase 는 시작 전 AI 의 PICKUP 기준,
+   * visitBase 는 오프라인을 세는 방문 기준 시각(WP-3035)이다.
+   */
   private record Judged(
-      List<AgentFacts> facts, List<Verdict> verdicts, Instant visitBase, Instant pickupBase) {
+      List<AgentFacts> facts,
+      List<Verdict> verdicts,
+      Instant base,
+      Instant visitBase,
+      Instant pickupBase) {
+    /** 이 AI 를 판정한 기준 시각 — 시작했으면 base, 아니면 pickupBase. */
+    Instant judgeBase(AgentFacts f) {
+      return judgeBase(f, base, pickupBase);
+    }
+
+    /** judgeAll 이 판정할 때와 문구를 만들 때가 같은 규칙을 쓰게 한 곳에 둔다. */
+    static Instant judgeBase(AgentFacts f, Instant base, Instant pickupBase) {
+      return f.started() ? base : pickupBase;
+    }
+
     /** 한 명이라도 반응 있음(반응 없음도 한도 대기도 아님). */
     boolean anyAlive() {
       return verdicts.stream().anyMatch(Verdict::alive);
@@ -559,6 +583,13 @@ public class WorkflowUnresponsiveService {
     /** 한 명이라도 한도 대기. */
     boolean anyLimitWait() {
       return verdicts.stream().anyMatch(Verdict::limitWait);
+    }
+
+    /** 한도 대기 중에도 멈출지 — 반응 있음·한도 대기가 아무도 없고 OFFLINE 이 한 명이라도 있다(WP-3035). */
+    boolean offlineStop() {
+      return !anyAlive()
+          && !anyLimitWait()
+          && verdicts.stream().anyMatch(v -> UnresponsiveRules.OFFLINE.equals(v.rule()));
     }
   }
 
@@ -606,11 +637,17 @@ public class WorkflowUnresponsiveService {
     boolean movable = WorkflowRebalanceService.offlineMovable(visit);
     List<Verdict> verdicts = new ArrayList<>();
     for (AgentFacts f : facts) {
-      Instant judgeBase = f.started() ? base : pickupBase;
       verdicts.add(
-          UnresponsiveRules.judge(f, rule, judgeBase, visitBase, offlineAfter, movable, now));
+          UnresponsiveRules.judge(
+              f,
+              rule,
+              Judged.judgeBase(f, base, pickupBase),
+              visitBase,
+              offlineAfter,
+              movable,
+              now));
     }
-    return new Judged(facts, verdicts, visitBase, pickupBase);
+    return new Judged(facts, verdicts, base, visitBase, pickupBase);
   }
 
   /**
