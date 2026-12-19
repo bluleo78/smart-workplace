@@ -1,6 +1,7 @@
 // 떠난 AI 의 노드 작업 폴더 정리(WP-2358) — 기록 ConfigMap·정리 Pod 의 모양과 「언제 무엇을 할지」 판정(순수 함수).
 // hostPath 작업 디스크는 AI 를 끄거나 옮겨도 노드에 폴더가 남는다. 일정 유예 뒤에도 돌아오지 않으면 일회성 Pod 로 그 폴더만 지운다.
 // 클러스터 호출은 reconciler 가 한다 — 여기는 모양을 만들고 읽고 판정만 한다.
+import { createHash } from 'node:crypto';
 import type { KubernetesObject, V1ConfigMap, V1Pod } from '@kubernetes/client-node';
 import type { RunnerConfig } from './config.js';
 import type { ManagedResources } from './k8s/cluster.js';
@@ -16,11 +17,31 @@ export const LEFTOVER_LABEL = 'genia.works/leftover';
 export const SWEEP_LABEL = 'genia.works/sweep';
 /** 기록 어노테이션 — AI 가 떠난(Secret 이 지워지기 직전 관찰한) 시각. 유예 기간의 시작점. */
 export const ANN_LEFT_AT = 'genia.works/left-at';
+/**
+ * 「옮긴 노드」 기록(WP-3081)·그 정리 Pod 의 id 라벨. 떠난 기록과 같은 이유로 `genia.works/agent` 라벨은 달지 않고,
+ * 떠난 기록(LEFTOVER_LABEL·SWEEP_LABEL)과 라벨을 나눠 서로의 수집·고아 판정에 섞이지 않게 한다.
+ */
+export const MOVED_LABEL = 'genia.works/moved';
+export const MOVED_SWEEP_LABEL = 'genia.works/moved-sweep';
+/** 옮긴 노드 기록 어노테이션 — AI 의 work-node 가 바뀐 것을 처음 본 시각. 유예 기간의 시작점. */
+export const ANN_MOVED_AT = 'genia.works/moved-at';
 /** 정리 Pod 가 실패했을 때 다시 만들기까지 기다리는 시간(10분) — 실패가 반복돼도 클러스터를 두드리지 않게. */
 export const SWEEP_RETRY_MS = 600_000;
 
 export const leftoverName = (id: number) => `agent-${id}-leftover`;
 export const sweepPodName = (id: number) => `agent-sweep-${id}`;
+
+/** 노드 이름의 짧은 해시(sha256 앞 8자 hex) — 한 AI 가 여러 노드를 거쳐도 노드마다 기록·정리 Pod 이름이 겹치지 않게 한다. */
+export function nodeHash(node: string): string {
+  return createHash('sha256').update(node).digest('hex').slice(0, 8);
+}
+/** 옮긴 노드 기록·정리 Pod 이름 — 해시를 한 번만 계산해 둘을 함께 만든다. */
+function movedNamesOf(id: number, node: string): { name: string; podName: string } {
+  const h = nodeHash(node);
+  return { name: `agent-${id}-moved-${h}`, podName: `agent-sweep-${id}-${h}` };
+}
+export const movedName = (id: number, node: string) => movedNamesOf(id, node).name;
+export const movedSweepPodName = (id: number, node: string) => movedNamesOf(id, node).podName;
 
 /**
  * 폴더 한 곳을 지우는 셸 — 인자 $1 = AI id, $2 = 이 정리를 만든 위치 id. 둘 다 숫자일 때만(아니면 exit 2) `$BASE/agent-<id>` 를 대상으로 삼는다(경로 조작 방지).
@@ -51,14 +72,19 @@ export const SWEEP_SCRIPT = [
 
 /** 기록 ConfigMap 의 data 는 비어 있다 — 노드·떠난 시각은 어노테이션에만 둔다(Secret 이 지워진 뒤에도 남는 유일한 기록). */
 export function buildLeftoverConfigMap(id: number, locationId: number, namespace: string, node: string, leftAt: Date): V1ConfigMap {
+  return recordConfigMap(leftoverName(id), LEFTOVER_LABEL, ANN_LEFT_AT, id, locationId, namespace, node, leftAt);
+}
+
+/** 기록 ConfigMap 공용 몸통 — 이름·id 라벨·시각 어노테이션 키만 떠난/옮긴 기록이 다르다. */
+function recordConfigMap(name: string, idLabel: string, atKey: string, id: number, locationId: number, namespace: string, node: string, at: Date): V1ConfigMap {
   return {
     apiVersion: 'v1',
     kind: 'ConfigMap',
     metadata: {
-      name: leftoverName(id),
+      name,
       namespace,
-      labels: { [MANAGED_BY_KEY]: MANAGED_BY_VALUE, [LOCATION_LABEL]: String(locationId), [LEFTOVER_LABEL]: String(id) },
-      annotations: { [ANN_WORK_NODE]: node, [ANN_LEFT_AT]: leftAt.toISOString() },
+      labels: { [MANAGED_BY_KEY]: MANAGED_BY_VALUE, [LOCATION_LABEL]: String(locationId), [idLabel]: String(id) },
+      annotations: { [ANN_WORK_NODE]: node, [atKey]: at.toISOString() },
     },
   };
 }
@@ -69,15 +95,25 @@ export function buildLeftoverConfigMap(id: number, locationId: number, namespace
  * id 는 셸 인자·폴더 이름이 되므로 양의 정수만 받는다.
  */
 export function buildSweepPod(id: number, locationId: number, cfg: RunnerConfig, node: string): V1Pod {
+  return sweepPodOf(id, locationId, cfg, node, sweepPodName(id), { [SWEEP_LABEL]: String(id) });
+}
+
+/** 옮긴 노드의 정리 Pod — {@link buildSweepPod} 와 spec 이 같고 이름(노드 해시)·라벨(moved-sweep)만 다르다. */
+export function buildMovedSweepPod(id: number, locationId: number, cfg: RunnerConfig, node: string): V1Pod {
+  return sweepPodOf(id, locationId, cfg, node, movedSweepPodName(id, node), { [MOVED_SWEEP_LABEL]: String(id) });
+}
+
+/** 정리 Pod 공용 몸통 — 이름·id 라벨만 호출한 쪽이 정한다. */
+function sweepPodOf(id: number, locationId: number, cfg: RunnerConfig, node: string, name: string, idLabel: Record<string, string>): V1Pod {
   if (!Number.isInteger(id) || id <= 0) throw new Error(`정리 Pod 의 AI id 가 양의 정수가 아닙니다: ${id}`);
   if (!Number.isInteger(locationId) || locationId <= 0) throw new Error(`정리 Pod 의 위치 id 가 양의 정수가 아닙니다: ${locationId}`);
   return {
     apiVersion: 'v1',
     kind: 'Pod',
     metadata: {
-      name: sweepPodName(id),
+      name,
       namespace: cfg.namespace,
-      labels: { [MANAGED_BY_KEY]: MANAGED_BY_VALUE, [LOCATION_LABEL]: String(locationId), [SWEEP_LABEL]: String(id) },
+      labels: { [MANAGED_BY_KEY]: MANAGED_BY_VALUE, [LOCATION_LABEL]: String(locationId), ...idLabel },
     },
     spec: {
       // 스케줄러를 거치지 않고 그 노드에 바로 — 폴더는 그 노드에만 있다
@@ -102,6 +138,23 @@ export function buildSweepPod(id: number, locationId: number, cfg: RunnerConfig,
   };
 }
 
+/** 옮긴 노드 기록 ConfigMap — {@link buildLeftoverConfigMap} 와 같은 모양, 노드마다 하나(이름에 노드 해시). */
+export function buildMovedConfigMap(id: number, locationId: number, namespace: string, node: string, movedAt: Date): V1ConfigMap {
+  return recordConfigMap(movedName(id, node), MOVED_LABEL, ANN_MOVED_AT, id, locationId, namespace, node, movedAt);
+}
+
+/** 클러스터에 남은 「옮긴 노드」 기록 한 건. */
+export interface MovedRecord {
+  agentUserId: number;
+  /** 옛 노드 — 지울 폴더가 있는 곳. */
+  node: string;
+  movedAt: Date;
+  /** 기록 ConfigMap 이름 — 지울 때·정렬에 쓴다. */
+  name: string;
+  /** 이 기록의 정리 Pod 이름({@link movedSweepPodName}) — 기록마다 한 번만 계산해 싣는다. */
+  podName: string;
+}
+
 /** 클러스터에 남은 「떠난 AI」 기록 한 건. */
 export interface Leftover {
   agentUserId: number;
@@ -122,6 +175,8 @@ export interface SweepPod {
   finishedAt?: Date;
   /** 읽은 시점 Pod 의 resourceVersion — 지우기 전제 조건으로 써서 읽은 뒤 바뀐 Pod 를 지우지 않게 한다(WP-3016). */
   resourceVersion?: string;
+  /** Pod 가 고정된 노드(spec.nodeName) — 기록 없는 옮긴 노드 정리 Pod 가 어느 노드 폴더를 지우는지 알 때 쓴다(WP-3081). */
+  nodeName?: string;
 }
 
 /** runner 라벨과 지정한 id 라벨이 모두 있는 리소스의 AI id — 아니면 null. */
@@ -183,6 +238,7 @@ function readSweepPod(id: number, pod: V1Pod): SweepPod {
     deleting: Boolean(pod.metadata?.deletionTimestamp),
   };
   if (pod.metadata?.resourceVersion) sweep.resourceVersion = pod.metadata.resourceVersion;
+  if (pod.spec?.nodeName) sweep.nodeName = pod.spec.nodeName;
   const terminated = containerStatusOf(pod, 'sweep')?.state?.terminated;
   const message = terminated?.message?.trim();
   if (message && /^\d+$/.test(message)) sweep.freedKib = Number(message);
@@ -197,9 +253,29 @@ function readSweepPod(id: number, pod: V1Pod): SweepPod {
  * 나열한 리소스에서 기록과 정리 Pod 를 모은다. 라벨·어노테이션이 어긋난 것(노드 비어 있음·날짜 못 읽음 등)은 건너뛴다 —
  * 잘못된 기록으로 엉뚱한 노드에 정리 Pod 를 띄우지 않게.
  */
-export function collectLeftovers(res: ManagedResources): { leftovers: Leftover[]; sweeps: Map<number, SweepPod> } {
+export function collectLeftovers(res: ManagedResources): {
+  leftovers: Leftover[];
+  sweeps: Map<number, SweepPod>;
+  moved: MovedRecord[];
+  /** 키 = 정리 Pod 이름(한 AI 에 노드마다 하나). 기록이 있는 Pod 의 nodeName 은 기록 노드로 채운다. */
+  movedSweeps: Map<string, SweepPod>;
+  /** 라벨은 있는데 노드·시각·이름 해시가 맞지 않아 건너뛴 옮긴 기록의 이름 — 부르는 쪽이 경고만 한다. */
+  invalidMoved: string[];
+} {
   const leftovers: Leftover[] = [];
+  const moved: MovedRecord[] = [];
+  const invalidMoved: string[] = [];
   for (const cm of res.configMaps) {
+    if (cm.metadata?.labels?.[MOVED_LABEL] !== undefined) {
+      const movedId = labeledId(cm, MOVED_LABEL);
+      const node = cm.metadata?.annotations?.[ANN_WORK_NODE];
+      const movedAt = toDate(cm.metadata?.annotations?.[ANN_MOVED_AT]);
+      // 이름의 노드 해시가 노드와 맞지 않으면(손으로 고친 기록) 건너뛴다 — 엉뚱한 노드에 정리 Pod 를 띄우지 않게
+      const names = movedId !== null && node ? movedNamesOf(movedId, node) : undefined;
+      if (movedId !== null && node && movedAt && names && cm.metadata?.name === names.name) moved.push({ agentUserId: movedId, node, movedAt, name: names.name, podName: names.podName });
+      else invalidMoved.push(cm.metadata?.name ?? '');
+      continue;
+    }
     const id = labeledId(cm, LEFTOVER_LABEL);
     if (id === null) continue;
     const node = cm.metadata?.annotations?.[ANN_WORK_NODE];
@@ -208,11 +284,22 @@ export function collectLeftovers(res: ManagedResources): { leftovers: Leftover[]
     leftovers.push({ agentUserId: id, node, leftAt });
   }
   const sweeps = new Map<number, SweepPod>();
+  const movedSweeps = new Map<string, SweepPod>();
+  const movedNodeByPod = new Map(moved.map((r) => [r.podName, r.node] as const));
   for (const pod of res.pods) {
+    const movedSweepId = labeledId(pod, MOVED_SWEEP_LABEL);
+    if (movedSweepId !== null && pod.metadata?.name) {
+      const sweep = readSweepPod(movedSweepId, pod);
+      // 기록이 있으면 기록 노드가 정리 대상 노드다(이름의 해시와 맞다) — 없으면 Pod 의 spec.nodeName 을 그대로 쓴다
+      const recordNode = movedNodeByPod.get(pod.metadata.name);
+      if (recordNode !== undefined) sweep.nodeName = recordNode;
+      movedSweeps.set(pod.metadata.name, sweep);
+      continue;
+    }
     const id = labeledId(pod, SWEEP_LABEL);
     if (id !== null) sweeps.set(id, readSweepPod(id, pod));
   }
-  return { leftovers, sweeps };
+  return { leftovers, sweeps, moved, movedSweeps, invalidMoved };
 }
 
 export type LeftoverAction =
@@ -222,6 +309,33 @@ export type LeftoverAction =
   | { kind: 'finish'; agentUserId: number; node: string; freedKib: number | undefined; skipped?: true }
   | { kind: 'retry'; agentUserId: number }
   | { kind: 'wait'; agentUserId: number; reason: string };
+
+/** 정리 Pod 상태 사다리의 결과 — 떠난 기록·옮긴 기록이 각자의 모양으로 옮겨 담는다. */
+type SweepStep =
+  | { kind: 'wait'; reason: string }
+  | { kind: 'finish'; freedKib?: number; skipped?: true }
+  | { kind: 'retry' }
+  | { kind: 'sweep' };
+
+/**
+ * 정리 Pod 상태 사다리(떠난·옮긴 기록 공용): 지우는 중 wait → Succeeded finish → Failed 는 간격(SWEEP_RETRY_MS) 뒤 retry·아니면 wait →
+ * 그 밖(도는 중·시작 전) wait → Pod 없음이면 유예(graceMs, since 부터)가 지났을 때 sweep·아니면 wait.
+ */
+function sweepStep(sweep: SweepPod | undefined, since: Date, now: Date, graceMs: number): SweepStep {
+  if (sweep) {
+    if (sweep.deleting) return { kind: 'wait', reason: 'sweep pod terminating' };
+    if (sweep.phase === 'succeeded') {
+      return { kind: 'finish', ...(sweep.freedKib !== undefined ? { freedKib: sweep.freedKib } : {}), ...(sweep.skipped ? { skipped: true as const } : {}) };
+    }
+    if (sweep.phase === 'failed') {
+      // 끝난 시각을 끝내 모르는 Pod 는 오래된 것으로 본다(collectLeftovers 가 대체 시각을 채우므로 드문 경우) — 영영 안 도는 것보다 낫다
+      const failedSince = sweep.finishedAt?.getTime() ?? 0;
+      return now.getTime() - failedSince >= SWEEP_RETRY_MS ? { kind: 'retry' } : { kind: 'wait', reason: 'sweep failed, retry later' };
+    }
+    return { kind: 'wait', reason: 'sweep pod running' };
+  }
+  return now.getTime() - since.getTime() >= graceMs ? { kind: 'sweep' } : { kind: 'wait', reason: 'within grace period' };
+}
 
 /**
  * 기록마다 할 일 하나. 판정 순서(앞이 이긴다):
@@ -257,24 +371,17 @@ export function planLeftovers(input: {
       return workNodeIds.has(id) ? { kind: 'cancel', agentUserId: id } : { kind: 'cancel', agentUserId: id, keepRecord: true };
     }
     if (actualIds.has(id)) return { kind: 'wait', agentUserId: id, reason: 'agent resources still present' };
-    const sweep = sweeps.get(id);
-    if (sweep) {
-      if (sweep.deleting) return { kind: 'wait', agentUserId: id, reason: 'sweep pod terminating' };
-      if (sweep.phase === 'succeeded') {
-        return { kind: 'finish', agentUserId: id, node: l.node, freedKib: sweep.freedKib, ...(sweep.skipped ? { skipped: true as const } : {}) };
-      }
-      if (sweep.phase === 'failed') {
-        // 끝난 시각을 끝내 모르는 Pod 는 오래된 것으로 본다(collectLeftovers 가 대체 시각을 채우므로 드문 경우) — 영영 안 도는 것보다 낫다
-        const failedSince = sweep.finishedAt?.getTime() ?? 0;
-        return now.getTime() - failedSince >= SWEEP_RETRY_MS
-          ? { kind: 'retry', agentUserId: id }
-          : { kind: 'wait', agentUserId: id, reason: 'sweep failed, retry later' };
-      }
-      return { kind: 'wait', agentUserId: id, reason: 'sweep pod running' };
+    const step = sweepStep(sweeps.get(id), l.leftAt, now, graceMs);
+    switch (step.kind) {
+      case 'finish':
+        return { kind: 'finish', agentUserId: id, node: l.node, freedKib: step.freedKib, ...(step.skipped ? { skipped: true as const } : {}) };
+      case 'sweep':
+        return { kind: 'sweep', agentUserId: id, node: l.node };
+      case 'retry':
+        return { kind: 'retry', agentUserId: id };
+      case 'wait':
+        return { kind: 'wait', agentUserId: id, reason: step.reason };
     }
-    return now.getTime() - l.leftAt.getTime() >= graceMs
-      ? { kind: 'sweep', agentUserId: id, node: l.node }
-      : { kind: 'wait', agentUserId: id, reason: 'within grace period' };
   });
   return actions.sort((a, b) => a.agentUserId - b.agentUserId);
 }
@@ -284,5 +391,54 @@ export function planLeftovers(input: {
  * 「노드가 적혔다」로 보지 않는다 — 그래야 떠난 기록을 너무 일찍 지우지 않는다.
  */
 export function workNodeIds(actual: ActualAgent[]): Set<number> {
-  return new Set(actual.filter((a) => a.secret && !a.secretDeleting && a.workNode).map((a) => a.agentUserId));
+  return new Set(workNodeById(actual).keys());
+}
+
+export type MovedAction = { kind: 'cancel' | 'stop' | 'sweep' | 'finish' | 'retry' | 'wait'; record: MovedRecord; freedKib?: number; skipped?: true; reason?: string };
+
+/**
+ * 옮긴 노드 기록마다 할 일 하나(WP-3081). 판정 순서(앞이 이긴다):
+ * 1. AI 의 work-node 가 기록 노드와 같음 → 옛 폴더를 다시 쓰는 중이라 cancel(desired 여부 무관).
+ *    다만 정리 Pod 가 Running(rm -rf 중)이면 끊지 않고 wait — 반쯤 지운 폴더를 남기지 않는다.
+ * 2. desired 에 있는데 work-node 가 아직 없음 — 노드를 아직 못 정한 것이라 어느 폴더가 옛 것인지 알 수 없다(유예가 지나도 정리하지 않는다).
+ *    고정이 풀린 AI Pod 가 옛 노드에 앉을 수 있어 정리 Pod 가 그 AI 와 겹치면 안 된다(그동안 reconciler 가 AI 를 held 로 잡는다):
+ *    정리 Pod 가 Running(지우는 중 아님)이면 끊지 않고 wait(반쯤 지운 폴더를 남기지 않는다) · Pending(지우는 중 아님)이면 stop —
+ *    정리 Pod 만 지우고 기록은 남긴다(영영 안 뜨는 Pending 정리 Pod 가 AI 를 영영 held 로 막지 않게. Pod 가 사라지면 held 가 풀려
+ *    AI 가 조정되고 work-node 가 적힌다) · 그 밖(없음·지우는 중·끝남)은 wait.
+ * 3. 그 밖(다른 노드로 옮김, 또는 desired 에서 빠지고 Secret 도 없음) → 정리 Pod 상태에 따라
+ *    지우는 중 wait · Succeeded finish · Failed 는 간격 뒤 retry · 도는 중 wait · 없음은 유예(graceMs) 지나면 sweep.
+ * 결과는 기록 이름 오름차순 — 로그·테스트가 안정적이도록.
+ */
+export function planMovedNodes(input: {
+  moved: MovedRecord[];
+  movedSweeps: Map<string, SweepPod>;
+  workNodeById: Map<number, string>;
+  desiredIds: Set<number>;
+  now: Date;
+  graceMs: number;
+}): MovedAction[] {
+  const { moved, movedSweeps, workNodeById, desiredIds, now, graceMs } = input;
+  const actions = moved.map((record): MovedAction => {
+    const id = record.agentUserId;
+    const sweep = movedSweeps.get(record.podName);
+    const current = workNodeById.get(id);
+    if (current === record.node) {
+      if (sweep?.phase === 'running' && !sweep.deleting) return { kind: 'wait', record, reason: 'sweep pod running, cancel after it finishes' };
+      return { kind: 'cancel', record };
+    }
+    if (current === undefined && desiredIds.has(id)) {
+      if (sweep && !sweep.deleting && sweep.phase === 'running') return { kind: 'wait', record, reason: 'work node not decided yet, sweep pod running' };
+      if (sweep && !sweep.deleting && sweep.phase === 'pending') return { kind: 'stop', record };
+      return { kind: 'wait', record, reason: 'work node not decided yet' };
+    }
+    return { ...sweepStep(sweep, record.movedAt, now, graceMs), record };
+  });
+  return actions.sort((a, b) => (a.record.name < b.record.name ? -1 : a.record.name > b.record.name ? 1 : 0));
+}
+
+/** AI id → Secret(지워지는 중 아님)에 적힌 work-node — {@link workNodeIds} 와 같은 조건. */
+export function workNodeById(actual: ActualAgent[]): Map<number, string> {
+  const m = new Map<number, string>();
+  for (const a of actual) if (a.secret && !a.secretDeleting && a.workNode) m.set(a.agentUserId, a.workNode);
+  return m;
 }

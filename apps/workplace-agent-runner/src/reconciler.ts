@@ -35,15 +35,18 @@ import { maxRequests, podRequests, quotaCapacity, quotaReason, type AiUsage, typ
 import {
   buildLeftoverConfigMap,
   buildSweepPod,
+  buildMovedConfigMap,
+  buildMovedSweepPod,
   collectLeftovers,
-  workNodeIds,
+  workNodeById,
   LEFTOVER_LABEL,
   leftoverName,
+  movedName,
   planLeftovers,
+  planMovedNodes,
   sweepPodName,
   type Leftover,
   type LeftoverAction,
-  type SweepPod,
 } from './leftover.js';
 import {
   duCommand,
@@ -254,7 +257,15 @@ interface SweepNotice {
 }
 
 /** sweepLeftovers 가 한 회차에 하는 일의 종류 — planLeftovers 의 판정에 「기록 없는 정리 Pod 치우기(orphan)」를 더한 것. */
-type SweepTaskKind = LeftoverAction['kind'] | 'orphan';
+type SweepTaskKind = LeftoverAction['kind'] | 'orphan' | 'moved-cancel' | 'moved-stop' | 'moved-sweep' | 'moved-finish' | 'moved-retry' | 'moved-wait' | 'moved-orphan';
+
+/** sweepLeftovers 한 건의 실패 처리 표시 — kind 목록을 공용 catch 에 나열하지 않게 할 일이 스스로 말한다. */
+interface SweepTaskOpts {
+  /** 실패했을 때 그 AI 를 이번 회차 조정에서 뺄지(정리 Pod 가 아직 돌 수 있어 AI 와 겹칠 수 있으면 true). */
+  holdOnFailure?: () => boolean;
+  /** 정리 Pod 를 목록 때 resourceVersion 전제 조건으로 지우는 일 — 409 는 실패가 아니라 목록 뒤 Pod 가 바뀐 것이다(WP-3016). */
+  podPrecondition?: true;
+}
 
 /** KiB 를 읽기 쉬운 크기로 — 1MiB 미만은 KiB, 1GiB 미만은 MiB, 그 이상은 GiB(소수 한 자리). */
 function formatKib(kib: number): string {
@@ -539,7 +550,7 @@ export class Reconciler {
     const actualIds = new Set(round.actualById.keys());
     // 끊긴 회차는 새 일(정리·AI 별 할 일·STOPPED 보고)을 시작하지 않는다(WP-2409)
     signal?.throwIfAborted();
-    const sweep = await this.sweepLeftovers(desired.locationId, resources, collected.sweeps, round.leftovers, new Set(desiredById.keys()), actualIds, workNodeIds(actual), signal);
+    const sweep = await this.sweepLeftovers(desired.locationId, resources, collected, new Set(desiredById.keys()), actualIds, workNodeById(actual), signal);
     // Gemini 계정 모델 목록 받기(WP-3014) — AI 와 상관없는 일회성 Pod 라 정리 다음에 따로 돈다. 끊김 말고는 던지지 않고, 도는 중인 받기가 있으면 곧 다시 보자는 힌트를 낸다
     signal?.throwIfAborted();
     const probeRetry = await reconcileModelProbes({
@@ -1235,17 +1246,20 @@ export class Reconciler {
   private async sweepLeftovers(
     locationId: number,
     resources: ManagedResources,
-    sweeps: Map<number, SweepPod>,
-    leftoverById: Map<number, Leftover>,
+    collected: ReturnType<typeof collectLeftovers>,
     desiredIds: Set<number>,
     actualIds: Set<number>,
-    workNodeIdSet: Set<number>,
+    workNodeMap: Map<number, string>,
     signal?: AbortSignal,
   ): Promise<{ retry: Retry | undefined; held: Set<number> }> {
     const held = new Set<number>();
     if (!this.sweepEnabled()) return { retry: undefined, held };
-    const leftovers = [...leftoverById.values()];
+    const { sweeps, moved: movedRecords, movedSweeps } = collected;
+    const leftoverById = new Map(collected.leftovers.map((l) => [l.agentUserId, l] as const));
+    const leftovers = collected.leftovers;
     const known = new Set(leftovers.map((l) => l.agentUserId));
+    // 이번 회차 목록에 있는 옮긴 기록 이름 — 같은 회차에 쓴 것은 더한다(클러스터에 다시 묻지 않는다)
+    const movedNames = new Set(movedRecords.map((r) => r.name));
     // 다른 길로(관리자 삭제 등) 사라진 기록의 로그 표시는 버린다 — 묵은 id 가 쌓이지 않게
     for (const id of this.keptRecordLogged) if (!known.has(id)) this.keptRecordLogged.delete(id);
     // desired 에 있는 AI 의 정리 Pod 는 기록이 있든 없든 폴더를 비우는 중일 수 있다 — 사라질 때까지 그 AI 는 조정하지 않는다
@@ -1259,11 +1273,11 @@ export class Reconciler {
     if (invalid.length > 0) this.log.warn('읽을 수 없는 작업 폴더 정리 기록이 있습니다', { names: invalid });
 
     const graceMs = this.cfg.workSweepGraceDays * 86_400_000;
-    const actions = planLeftovers({ leftovers, sweeps, desiredIds, actualIds, workNodeIds: workNodeIdSet, now: this.now(), graceMs });
-    const tasks: { id: number; kind: SweepTaskKind; run: () => Promise<Retry | undefined> }[] = [];
+    const actions = planLeftovers({ leftovers, sweeps, desiredIds, actualIds, workNodeIds: new Set(workNodeMap.keys()), now: this.now(), graceMs });
+    const tasks: ({ id: number; kind: SweepTaskKind; run: () => Promise<Retry | undefined> } & SweepTaskOpts)[] = [];
     // 한 건의 할 일을 묶음에 넣는다 — 힌트를 내지 않는 일은 run 이 undefined 를 돌려준다
-    const addTask = (id: number, kind: SweepTaskKind, run: () => Promise<Retry | undefined>): void => {
-      tasks.push({ id, kind, run });
+    const addTask = (id: number, kind: SweepTaskKind, run: () => Promise<Retry | undefined>, opts: SweepTaskOpts = {}): void => {
+      tasks.push({ id, kind, run, ...opts });
     };
 
     for (const action of actions) {
@@ -1295,6 +1309,20 @@ export class Reconciler {
                 this.log.info('작업 폴더 정리를 취소했습니다 — 노드를 Secret 에 옮겨 적을 때까지 기록을 둡니다', { agentUserId: id });
               }
             } else {
+              // AI 가 떠나 있는 사이 다른 노드로 옮겨졌으면(Secret 의 work-node 가 기록 노드와 다름) 옛 노드의 폴더는 이 기록이 지워지면 아무도 모르게 남는다(WP-3081)
+              // — 지우기 전에 「옮긴 노드」 기록을 먼저 남긴다. 정리 Pod 가 이미 성공했으면 옛 폴더가 비었으니 남기지 않는다(Pending 이어도 지우는 것이라 남긴다).
+              // 같은 (AI, 노드) 기록이 이미 있으면(앞 회차가 쓰고 이 기록 삭제만 실패) 덮어쓰지 않는다 — moved-at 이 유예 시작점이라 밀리면 안 된다.
+              // 던지면 아래 공용 catch 가 받아 떠난 기록이 남고 다음 회차에 다시 한다.
+              const leftover = leftoverById.get(id);
+              const nowNode = workNodeMap.get(id);
+              if (leftover && nowNode && nowNode !== leftover.node && sweep?.phase !== 'succeeded') {
+                const movedRecordName = movedName(id, leftover.node);
+                if (!movedNames.has(movedRecordName)) {
+                  await this.cluster.apply(buildMovedConfigMap(id, locationId, this.cfg.namespace, leftover.node, this.now()), signal);
+                  movedNames.add(movedRecordName);
+                  this.log.info('옮긴 노드의 작업 폴더를 정리 대상으로 기록했습니다', { agentUserId: id, node: leftover.node });
+                }
+              }
               // 정리가 성공한 기록은 기록을 먼저 지운다(done 경로와 같은 순서) — 정리 Pod 를 먼저 지우고 기록 삭제만 실패하면 다음 회차에
               // 「정리 성공」 표시가 사라져 keepRecord 로 떨어지고 폴더가 비워진 옛 노드에 고정된다.
               // 정리 Pod 가 아직 성공하지 않았으면(시작 전·실패) 거꾸로 Pod 를 먼저 — 기록만 지워지고 Pod 삭제가 실패하면 기록 없는 Pod 가
@@ -1304,10 +1332,10 @@ export class Reconciler {
               await this.cluster.delete('ConfigMap', leftoverName(id), signal);
               if (swept) await dropSweepPod();
               this.keptRecordLogged.delete(id);
-              this.log.info('작업 폴더 정리를 취소했습니다', { agentUserId: id });
+        this.log.info('작업 폴더 정리를 취소했습니다', { agentUserId: id });
             }
             return undefined;
-          });
+          }, { holdOnFailure: () => desiredIds.has(id), podPrecondition: true });
           break;
         case 'sweep':
           addTask(id, action.kind, async () => {
@@ -1350,15 +1378,132 @@ export class Reconciler {
       }
     }
 
+    // 옮긴 노드 기록(WP-3081) — 떠난 기록과 따로 판정한다. 정리 Pod 가 떠난 정리 Pod 와 라벨·이름이 달라 서로의 수집·orphan 판정에 섞이지 않는다.
+    // held 규칙 하나: desired AI 가 정리 Pod 의 노드와 「겹칠 수 있음」(Secret work-node 가 없거나 그 노드와 같음 — 고정이 풀린 AI Pod(WP-3012)가
+    // 옛 노드에 앉거나 옛 폴더를 다시 쓴다)이고 그 정리 Pod 가 끝나지 않았으면(Pending·Running·지우는 중 — 기록이 있든 없든) 그 AI 는 이번 회차에
+    // 조정하지 않는다. rm -rf 중인 폴더를 AI 가 함께 쓰지 않게. work-node 가 확실히 다른 노드면 옛 노드 폴더라 AI 와 무관하다.
+    const mayOverlap = (id: number, node: string | undefined): boolean => {
+      if (!desiredIds.has(id)) return false;
+      const current = workNodeMap.get(id);
+      // 정리 Pod 의 노드를 모르면 겹칠 수 있다고 본다(안전한 쪽)
+      return current === undefined || node === undefined || current === node;
+    };
+    // 정리 Pod 의 노드는 sweep.nodeName — 기록이 있으면 기록 노드(collectLeftovers 가 채움), 없으면 Pod 의 spec.nodeName
+    for (const sweep of movedSweeps.values()) {
+      if (sweep.phase === 'succeeded' || sweep.phase === 'failed') continue;
+      if (mayOverlap(sweep.agentUserId, sweep.nodeName)) held.add(sweep.agentUserId);
+    }
+    // 실패했을 때 그 AI 와 정리 Pod 의 노드가 겹칠 수 있으면 조정하지 않는다(WP-3081, 떠난 기록 cancel 과 같은 뜻)
+    const holdIfOverlap = (id: number, node: string | undefined) => ({ holdOnFailure: () => mayOverlap(id, node), podPrecondition: true as const });
+    // 읽을 수 없는 옮긴 노드 기록(라벨은 있는데 노드·시각·이름 해시가 맞지 않아 건너뛴 것) — 떠난 기록의 invalid 와 같이 경고만 한다(지우지 않는다)
+    if (collected.invalidMoved.length > 0) this.log.warn('읽을 수 없는 옮긴 노드 작업 폴더 정리 기록이 있습니다', { names: collected.invalidMoved });
+    for (const action of planMovedNodes({ moved: movedRecords, movedSweeps, workNodeById: workNodeMap, desiredIds, now: this.now(), graceMs })) {
+      const { record } = action;
+      const id = record.agentUserId;
+      const podName = record.podName;
+      const sweep = movedSweeps.get(podName);
+      switch (action.kind) {
+        case 'cancel':
+          // 옛 폴더를 다시 쓰는 중 — 정리 Pod(있으면)부터 지우고 기록을 지운다. 정리 Pod 는 목록 때 resourceVersion 을 전제로 걸어 그 뒤 Running 이 됐으면 409 로 거절되게 한다(WP-3016)
+          addTask(
+            id,
+            'moved-cancel',
+            async () => {
+              if (sweep && !sweep.deleting) await this.cluster.delete('Pod', podName, signal, { resourceVersion: sweep.resourceVersion });
+              await this.cluster.delete('ConfigMap', record.name, signal);
+              this.log.info('옮긴 노드 작업 폴더 정리를 취소했습니다', { agentUserId: id, node: record.node });
+              return undefined;
+            },
+            holdIfOverlap(id, record.node),
+          );
+          break;
+        case 'stop':
+          // work-node 를 아직 모르는 desired AI 의 시작 전(Pending) 정리 Pod — 정리 Pod 만 지우고 기록은 남긴다. 영영 안 뜨는 Pending 이 AI 를
+          // 영영 held 로 막지 않게 하려는 것이다. Pod 가 사라진 회차에 held 가 풀려 AI 가 조정되고 work-node 가 적히면 기록을 다시 판정한다.
+          // 목록 때 resourceVersion 을 전제로 걸어 그사이 Running(rm 시작)이 됐으면 409 로 끊지 않는다(WP-3016)
+          addTask(
+            id,
+            'moved-stop',
+            async () => {
+              if (sweep && !sweep.deleting) await this.cluster.delete('Pod', podName, signal, { resourceVersion: sweep.resourceVersion });
+              this.log.info('작업 노드가 정해지지 않아 옮긴 노드 정리 Pod 를 멈춥니다 — 기록은 둡니다', { agentUserId: id, node: record.node });
+              return undefined;
+            },
+            holdIfOverlap(id, record.node),
+          );
+          break;
+        case 'sweep':
+          addTask(id, 'moved-sweep', async () => {
+            await this.cluster.apply(buildMovedSweepPod(id, locationId, this.cfg, record.node), signal);
+            this.log.info('옮긴 노드의 작업 폴더 정리 Pod 를 만들었습니다', { agentUserId: id, node: record.node });
+            return undefined;
+          });
+          break;
+        case 'finish':
+          // 기록을 먼저 지운다 — 떠난 기록의 finish 와 같은 이유
+          addTask(id, 'moved-finish', async () => {
+            await this.cluster.delete('ConfigMap', record.name, signal);
+            if (action.skipped) {
+              this.log.warn('옮기기 전 노드의 작업 폴더가 다른 위치의 것이라 지우지 않았습니다', { agentUserId: id, node: record.node });
+            } else if (action.freedKib === 0) {
+              // 지울 폴더가 없었다 — 떠난 기록의 0 KiB 가지와 같게 「지웠다」고 말하지 않는다
+              this.log.info('옮기기 전 노드의 작업 폴더가 이미 없었습니다', { agentUserId: id, node: record.node });
+            } else {
+              this.log.info('옮기기 전 노드의 작업 폴더를 지웠습니다', { agentUserId: id, node: record.node, freedKiB: action.freedKib });
+            }
+            await this.cluster.delete('Pod', podName, signal);
+            return undefined;
+          });
+          break;
+        case 'retry':
+          addTask(id, 'moved-retry', async () => {
+            await this.cluster.delete('Pod', podName, signal);
+            this.log.info('실패한 옮긴 노드 정리 Pod 를 지웁니다 — 다시 만듭니다', { agentUserId: id, node: record.node });
+            return undefined;
+          });
+          break;
+        case 'wait':
+          // 돌고 있는(Running) 정리 Pod 만 끝남을 곧 다시 보러 온다 — 떠난 기록의 wait 와 같다
+          if (sweep?.phase === 'running' && !sweep.deleting) addTask(id, 'moved-wait', async () => 'wait');
+          break;
+      }
+    }
+    // 기록 없는 옮긴 노드 정리 Pod — 기록이 취소·삭제됐는데 Pod 가 남은 것이라 치운다. 다만 Running(rm 중)이면 끊지 않고 끝나기를 기다린다
+    // (끊으면 반쯤 지운 폴더가 남는다 — 끝나면 다음 회차에 Succeeded 로 지운다). 그 밖은 목록 때 resourceVersion 을 전제로 지운다(WP-3016).
+    // held 는 위의 규칙 하나가 정한다(노드가 겹칠 수 있는 desired AI 만)
+    const recordedPods = new Set(movedRecords.map((r) => r.podName));
+    for (const [podName, sweep] of movedSweeps) {
+      if (recordedPods.has(podName) || sweep.deleting) continue;
+      if (sweep.phase === 'running') {
+        addTask(sweep.agentUserId, 'moved-wait', async () => 'wait');
+        continue;
+      }
+      addTask(
+        sweep.agentUserId,
+        'moved-orphan',
+        async () => {
+          this.log.warn('기록 없는 옮긴 노드 정리 Pod 를 지웁니다', { agentUserId: sweep.agentUserId, podName });
+          await this.cluster.delete('Pod', podName, signal, { resourceVersion: sweep.resourceVersion });
+          return undefined;
+        },
+        holdIfOverlap(sweep.agentUserId, sweep.nodeName),
+      );
+    }
+
     // 기록 없는 정리 Pod — 기록이 취소·삭제됐는데 Pod 가 남은 것(지우기 실패 등)이라, 돌아온 AI 의 폴더를 지우지 않게 치운다
     for (const sweep of sweeps.values()) {
       if (known.has(sweep.agentUserId) || sweep.deleting) continue;
       const id = sweep.agentUserId;
-      addTask(id, 'orphan', async () => {
-        this.log.warn('기록 없는 정리 Pod 를 지웁니다', { agentUserId: id });
-        await this.cluster.delete('Pod', sweepPodName(id), signal);
-        return undefined;
-      });
+      addTask(
+        id,
+        'orphan',
+        async () => {
+          this.log.warn('기록 없는 정리 Pod 를 지웁니다', { agentUserId: id });
+          await this.cluster.delete('Pod', sweepPodName(id), signal);
+          return undefined;
+        },
+        { holdOnFailure: () => desiredIds.has(id) },
+      );
     }
 
     const results = await mapLimit(tasks, CONCURRENCY, async (task): Promise<Retry | undefined> => {
@@ -1370,10 +1515,11 @@ export class Reconciler {
         // 끊김은 정리 실패가 아니다 — held·경고 없이 넘기고, 회차는 ReconcileLoop 가 이미 오류로 끝냈다(WP-2409)
         if (signal?.aborted) return undefined;
         // 취소·고아 정리 Pod 삭제가 실패하면 그 AI 는 이번 회차에 만들지 않는다(정리 Pod 가 아직 돌 수 있다). 재시도 힌트는 아래 held 한 곳에서만 낸다
-        if ((task.kind === 'cancel' || task.kind === 'orphan') && desiredIds.has(task.id)) held.add(task.id);
+        // 옮긴 노드 정리 Pod 를 지우는 일도 같다(409 포함) — 노드가 겹칠 수 있는 AI 만(WP-3081)
+        if (task.holdOnFailure?.()) held.add(task.id);
         // 취소의 전제 조건(목록 때 resourceVersion)이 어긋난 409 는 실패가 아니라 목록 뒤 정리 Pod 가 바뀐 것 — 끊으면 반쯤 지운 폴더가 남으니 기록을 둔 채
         // 다음 회차에 새 목록으로 다시 판정한다(WP-3016). 경고 대신 알림 로그만 남긴다
-        if (task.kind === 'cancel' && e instanceof ClusterError && e.status === 409) {
+        if (task.podPrecondition && e instanceof ClusterError && e.status === 409) {
           this.log.info('정리 Pod 상태가 바뀌어 취소를 다음 회차로 미룹니다', { agentUserId: task.id });
           return undefined;
         }
