@@ -149,6 +149,65 @@ describe('parseProbeMessage', () => {
     expect(parseProbeMessage('[1]')).toEqual({ ok: false, reason: 'parse' });
   });
 
+  describe('usage', () => {
+    const msg = (usage: unknown) => JSON.stringify({ models: [{ id: 'g' }], usage });
+    const base = { ok: true, models: [{ id: 'g', label: 'g' }] };
+
+    it('5시간·주간 사용량을 골라 싣는다', () => {
+      const r = parseProbeMessage(
+        msg({ fiveHour: { usedPercent: 75, resetsAt: '2026-12-19T23:00:00Z', secondaryUsedPercent: 10 }, weekly: { usedPercent: 5 } }),
+      );
+      expect(r).toEqual({
+        ...base,
+        usage: { fiveHour: { usedPercent: 75, resetsAt: '2026-12-19T23:00:00Z', secondaryUsedPercent: 10 }, weekly: { usedPercent: 5 } },
+      });
+    });
+
+    it('모르는 키·잘못된 형식의 선택 필드는 뺀다', () => {
+      const r = parseProbeMessage(
+        msg({ fiveHour: { usedPercent: 1, resetsAt: 5, secondaryUsedPercent: 'x', secondaryResetsAt: 'not-a-date', extra: 1 }, other: { usedPercent: 3 } }),
+      );
+      expect(r).toEqual({ ...base, usage: { fiveHour: { usedPercent: 1 } } });
+    });
+
+    it.each([['문자열', '5'], ['음수', -1], ['100 초과', 100.5], ['없음', undefined]])('usedPercent 가 %s 이면 그 창을 빈 객체(버림 표시)로 보낸다', (_n, v) => {
+      const r = parseProbeMessage(msg({ fiveHour: { usedPercent: v }, weekly: { usedPercent: 5 } }));
+      expect(r).toEqual({ ...base, usage: { fiveHour: {}, weekly: { usedPercent: 5 } } });
+    });
+
+    it('객체가 아닌 창도 빈 객체로, 없거나 null 인 창은 싣지 않는다', () => {
+      expect(parseProbeMessage(msg({ fiveHour: 'x', weekly: { usedPercent: 5 } }))).toEqual({ ...base, usage: { fiveHour: {}, weekly: { usedPercent: 5 } } });
+      expect(parseProbeMessage(msg({ fiveHour: null, weekly: { usedPercent: 5 } }))).toEqual({ ...base, usage: { weekly: { usedPercent: 5 } } });
+    });
+
+    it('시각은 엄격한 UTC ISO(Z)만 싣는다', () => {
+      const w = (resetsAt: string) => parseProbeMessage(msg({ fiveHour: { usedPercent: 1, resetsAt } }));
+      expect(w('2026-12-19')).toEqual({ ...base, usage: { fiveHour: { usedPercent: 1 } } });
+      expect(w('2026-12-19T10:00:00+09:00')).toEqual({ ...base, usage: { fiveHour: { usedPercent: 1 } } });
+      expect(w('2026-12-19T10:00:00.5Z')).toEqual({
+        ...base,
+        usage: { fiveHour: { usedPercent: 1, resetsAt: '2026-12-19T10:00:00.5Z' } },
+      });
+    });
+
+    it('남은 창이 없으면 usage 키가 없고 models 는 ok', () => {
+      const r = parseProbeMessage(msg({ fiveHour: { usedPercent: '5' } }));
+      expect(r).toEqual(base);
+      expect('usage' in r).toBe(false);
+    });
+
+    it.each([['배열', []], ['null', null], ['문자열', 'x']])('usage 가 %s 이면 usage 없이 ok', (_n, v) => {
+      const r = parseProbeMessage(msg(v));
+      expect(r).toEqual(base);
+      expect('usage' in r).toBe(false);
+    });
+
+    it('error 결과에는 usage 가 없다', () => {
+      const r = parseProbeMessage('{"error":"sign_in","usage":{"fiveHour":{"usedPercent":5}}}');
+      expect(r).toEqual({ ok: false, reason: 'sign_in' });
+    });
+  });
+
   it('error 코드는 그대로(64자까지)', () => {
     expect(parseProbeMessage('{"error":"sign_in"}')).toEqual({ ok: false, reason: 'sign_in' });
     expect(parseProbeMessage(JSON.stringify({ error: 'x'.repeat(100) }))).toEqual({ ok: false, reason: 'x'.repeat(64) });
@@ -213,6 +272,22 @@ describe('reconcileModelProbes', () => {
     expect(cluster.get('Secret', 'model-probe-17')).toBeUndefined();
   });
 
+  it('Succeeded + usage → usage 를 그대로 올리고 로그에는 사용률 값이 없다', async () => {
+    const cluster = new FakeCluster();
+    seedProbe(cluster, terminated('{"models":[{"id":"g"}],"usage":{"fiveHour":{"usedPercent":73.5},"weekly":{"usedPercent":41.25}}}'));
+    const works = new FakeWorks(desiredWith([probe]));
+    const { log } = await run(cluster, works);
+    expect(works.putModelProbeResult).toHaveBeenCalledWith(
+      17,
+      { ok: true, models: [{ id: 'g', label: 'g' }], usage: { fiveHour: { usedPercent: 73.5 }, weekly: { usedPercent: 41.25 } } },
+      undefined,
+    );
+    expect(log.info).toHaveBeenCalledWith('모델 목록 받기를 마쳤습니다', { probeId: 17, ok: true, models: 1, usage: true });
+    const logged = JSON.stringify([log.info.mock.calls, log.warn.mock.calls, log.error.mock.calls]);
+    expect(logged).not.toContain('73.5');
+    expect(logged).not.toContain('41.25');
+  });
+
   it('Succeeded 인데 메시지가 error 면 그 사유로 실패 보고', async () => {
     const cluster = new FakeCluster();
     seedProbe(cluster, terminated('{"error":"sign_in"}'));
@@ -270,12 +345,25 @@ describe('reconcileModelProbes', () => {
     expect(retry).toBe('wait');
   });
 
-  it('컨테이너가 시작한 지 100초가 넘었으면 deadline 으로 올리고 치운다', async () => {
+  it('컨테이너가 시작한 지 100초면 아직 deadline 이 아니다(실행 제한 120초)', async () => {
     const cluster = new FakeCluster();
     seedProbe(cluster, {
       phase: 'Running',
       containerStatuses: [
         { name: 'probe', image: IMAGE, imageID: '', ready: true, restartCount: 0, state: { running: { startedAt: new Date('2026-12-18T00:58:20Z') } } },
+      ],
+    });
+    const works = new FakeWorks(desiredWith([probe]));
+    await run(cluster, works);
+    expect(works.putModelProbeResult).not.toHaveBeenCalled();
+  });
+
+  it('컨테이너가 시작한 지 121초가 넘었으면 deadline 으로 올리고 치운다', async () => {
+    const cluster = new FakeCluster();
+    seedProbe(cluster, {
+      phase: 'Running',
+      containerStatuses: [
+        { name: 'probe', image: IMAGE, imageID: '', ready: true, restartCount: 0, state: { running: { startedAt: new Date('2026-12-18T00:57:59Z') } } },
       ],
     });
     const works = new FakeWorks(desiredWith([probe]));

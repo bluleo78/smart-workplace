@@ -219,16 +219,18 @@ public class AgentAccountUsageCollector {
    */
   private void applySuccess(
       long tenantId, AgentAccountRow account, UsageReading reading, boolean replaceWindows) {
-    // 이전 판정은 저장 전 값으로 해야 하므로 알림 준비는 저장 앞에서, 이벤트 발행은 저장 뒤에 한다 — 알림 준비 실패가 사용량 저장을 되돌리지 않게.
+    // 이전 판정은 저장 전 값으로 해야 하므로 알림 준비는 저장 앞에서, 이벤트 발행은 저장·상태 갱신 뒤 맨 끝에 한다 — 알림 준비 실패가 사용량 저장을 되돌리지 않게.
     Optional<AiLimitWaitNoticeEvent> notice = prepareLimitNotice(tenantId, account, reading);
     usage.saveSuccess(account.id(), reading.windows(), reading.limitReached(), replaceWindows);
-    notice.ifPresent(this::publishQuietly);
     // 조회 성공은 저장된 키가 지금 통한다는 증거다 — 「확인 필요」뿐 아니라 「다시 로그인 필요」(일시 장애 중 401 로 넘어갔을 수 있다)도 「정상」으로
     // 되돌린다. 안 그러면 상태 계산에서 RELOGIN_REQUIRED 가 이겨 이후 조회가 계속 성공해도 빨간 표시가 남는다.
     String status = account.status();
     if (STATUS_NEEDS_CHECK.equals(status) || STATUS_RELOGIN_REQUIRED.equals(status)) {
       accounts.updateStatus(account.id(), STATUS_ACTIVE);
     }
+    // 알림 발행은 마지막에 — 앞의 쓰기가 실패해 savepoint(받기 결과 경로)나 트랜잭션이 되돌려지면 저장되지 않은 사용량으로 알림이 나가지 않게(WP-3043
+    // 리뷰).
+    notice.ifPresent(this::publishQuietly);
   }
 
   /**
@@ -245,6 +247,21 @@ public class AgentAccountUsageCollector {
    */
   public boolean saveReported(
       long tenantId, long accountId, long secretVersion, UsageReading reading) {
+    return saveReported(tenantId, accountId, secretVersion, reading, true);
+  }
+
+  /**
+   * {@link #saveReported(long, long, long, UsageReading)} 와 같되 창을 갈아 끼울지 호출자가 정한다(WP-3043 리뷰) — 모델
+   * 목록 받기의 사용량처럼 보고 일부가 버려졌으면 {@code replaceWindows=false} 로 남은 창만 덮어써 버려진 창의 옛 값을 지키게 한다.
+   *
+   * @return 저장했으면 true, 계정이 폐기됐거나 원문 버전이 달라 버렸으면 false
+   */
+  public boolean saveReported(
+      long tenantId,
+      long accountId,
+      long secretVersion,
+      UsageReading reading,
+      boolean replaceWindows) {
     return Boolean.TRUE.equals(
         tx.execute(
             s -> {
@@ -252,8 +269,8 @@ public class AgentAccountUsageCollector {
               if (current.isEmpty() || current.get().secretVersion() != secretVersion) {
                 return false;
               }
-              // Pod 보고는 그때 있는 창 전부라 창을 갈아 끼운다 — 빠진 창의 옛 값이 판정에 남지 않게.
-              applySuccess(tenantId, current.get(), reading, true);
+              // Pod 보고는 그때 있는 창 전부라 보통 창을 갈아 끼운다 — 빠진 창의 옛 값이 판정에 남지 않게(일부가 버려진 보고는 호출자가 끈다).
+              applySuccess(tenantId, current.get(), reading, replaceWindows);
               return true;
             }));
   }

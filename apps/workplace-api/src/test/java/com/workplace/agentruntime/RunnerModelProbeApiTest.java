@@ -1,8 +1,19 @@
 package com.workplace.agentruntime;
 
+import static com.workplace.jooq.Tables.AGENT_ACCOUNT;
 import static com.workplace.jooq.Tables.AGENT_ACCOUNT_MODEL_PROBE;
+import static com.workplace.jooq.Tables.AGENT_ACCOUNT_USAGE;
+import static com.workplace.jooq.Tables.AGENT_LOCATION;
 import static com.workplace.jooq.Tables.AGENT_RUNNER_TOKEN;
+import static com.workplace.jooq.Tables.MEMBERSHIP;
+import static com.workplace.jooq.Tables.USER;
+import static com.workplace.jooq.Tables.USER_ROLE;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyBoolean;
+import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.doThrow;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
@@ -13,14 +24,22 @@ import com.workplace.agentaccount.dto.AgentAccountRequest;
 import com.workplace.agentaccount.probe.ModelProbeRow;
 import com.workplace.agentaccount.probe.ModelProbeService;
 import com.workplace.agentaccount.service.AgentAccountService;
+import com.workplace.agentaccount.usage.AgentAccountUsageCollector;
+import com.workplace.agentaccount.usage.UsageReading;
+import com.workplace.agentaccount.usage.UsageSnapshot;
+import com.workplace.agentaccount.usage.UsageWindow;
 import com.workplace.agentruntime.dto.CreateAgentLocationRequest;
 import com.workplace.agentruntime.service.AgentLocationService;
 import com.workplace.agentruntime.service.AgentTemplateRegistry;
 import com.workplace.global.tenant.TenantContext;
 import com.workplace.support.IntegrationTestBase;
 import com.workplace.support.TestFixtures;
+import java.math.BigDecimal;
+import java.time.Instant;
 import java.time.OffsetDateTime;
+import java.util.List;
 import org.jooq.DSLContext;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -28,6 +47,8 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.system.CapturedOutput;
 import org.springframework.boot.test.system.OutputCaptureExtension;
 import org.springframework.http.MediaType;
+import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
+import org.springframework.test.context.transaction.TestTransaction;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.ResultActions;
 import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
@@ -60,6 +81,10 @@ class RunnerModelProbeApiTest extends IntegrationTestBase {
   private long l2;
   private long account;
   private long probeId;
+  private boolean committed;
+
+  /** 사용량 저장 실패를 심기 위한 감시 — 평소에는 실제 저장기를 그대로 부른다. */
+  @MockitoSpyBean AgentAccountUsageCollector usageCollector;
 
   @BeforeEach
   void seed() {
@@ -98,7 +123,7 @@ class RunnerModelProbeApiTest extends IntegrationTestBase {
   }
 
   private ModelProbeRow row() {
-    return probes.findCurrent(account).orElseThrow();
+    return callInTenant(1L, () -> probes.findCurrent(account).orElseThrow());
   }
 
   private void moveToLocation(long locationId) {
@@ -261,6 +286,352 @@ class RunnerModelProbeApiTest extends IntegrationTestBase {
                 .contentType(MediaType.APPLICATION_JSON)
                 .content("{\"ok\":false}"))
         .andExpect(status().isNotFound());
+  }
+
+  private static final String MODELS = "\"models\":[{\"id\":\"gemini-x\",\"label\":\"G\"}]";
+
+  /** 반복되는 5시간 창 조각 — 사용률 30 하나만 든 usage. */
+  private static final String FIVE_HOUR_30 = "{\"fiveHour\":{\"usedPercent\":30}}";
+
+  /** ok + 모델 + usage 본문 — usageJson 은 usage 값 자리에 그대로 들어간다. */
+  private static String okWithUsage(String usageJson) {
+    return "{\"ok\":true," + MODELS + ",\"usage\":" + usageJson + "}";
+  }
+
+  private void putResult(String body) throws Exception {
+    runner(
+            put(BASE + "/model-probes/" + probeId + "/result")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(body))
+        .andExpect(status().isNoContent());
+  }
+
+  /** 이 계정의 창 키별 저장 사용량 행. */
+  private org.jooq.Result<org.jooq.Record> usageRows() {
+    return callInTenant(
+        1L,
+        () ->
+            dsl.select()
+                .from(AGENT_ACCOUNT_USAGE)
+                .where(AGENT_ACCOUNT_USAGE.ACCOUNT_ID.eq(account))
+                .orderBy(AGENT_ACCOUNT_USAGE.WINDOW_KEY)
+                .fetch());
+  }
+
+  /**
+   * 결과를 보고한 뒤 테스트 트랜잭션을 커밋한다 — 실제 요청처럼 모델 결과와 사용량이 함께 커밋돼 남는지 본다. 커밋한 행은 {@link #cleanupCommitted}
+   * 가 지운다.
+   */
+  private void putResultCommitted(String body) throws Exception {
+    putResult(body);
+    committed = true;
+    TestTransaction.flagForCommit();
+    TestTransaction.end();
+  }
+
+  /** 커밋한 테스트가 남긴 계정(받기·사용량은 cascade)·위치(runner 토큰은 cascade)를 지운다. */
+  @AfterEach
+  void cleanupCommitted() {
+    if (!committed) return;
+    cleanupInTenant(
+        1L,
+        () -> {
+          dsl.deleteFrom(AGENT_ACCOUNT).where(AGENT_ACCOUNT.ID.eq(account)).execute();
+          dsl.deleteFrom(AGENT_LOCATION).where(AGENT_LOCATION.ID.in(l1, l2)).execute();
+          // seed 가 만든 관리자(사용자·ACTIVE 멤버십·ADMIN 역할)도 지운다 — 남으면 다른 테스트의 멤버·관리자 수/알림 대상에 섞인다.
+          // 멤버십·역할은 사용자 삭제 때 함께 지워진다(FK cascade) — 앱 역할은 membership 을 직접 지울 권한이 없다.
+          dsl.deleteFrom(USER).where(USER.ID.eq(admin)).execute();
+          assertThat(dsl.fetchCount(MEMBERSHIP, MEMBERSHIP.USER_ID.eq(admin))).isZero();
+          assertThat(dsl.fetchCount(USER_ROLE, USER_ROLE.USER_ID.eq(admin))).isZero();
+        });
+  }
+
+  /** ok + usage 결과는 모델을 READY 로 쓰고 5시간·주간 사용량을 그 계정에 저장한다(소수 둘째 자리). */
+  @Test
+  void result_okWithUsage_savesAccountUsage() throws Exception {
+    putResultCommitted(
+        "{\"ok\":true,"
+            + MODELS
+            + ",\"usage\":{\"fiveHour\":{\"usedPercent\":75,\"resetsAt\":\"2026-12-19T10:00:00Z\","
+            + "\"secondaryUsedPercent\":10.456},\"weekly\":{\"usedPercent\":5}}}");
+
+    assertThat(row().status()).isEqualTo("READY");
+    var rows = usageRows();
+    assertThat(rows).hasSize(2);
+    var five = rows.get(0);
+    assertThat(five.get(AGENT_ACCOUNT_USAGE.WINDOW_KEY)).isEqualTo("5h");
+    assertThat(five.get(AGENT_ACCOUNT_USAGE.USED_PERCENT)).isEqualByComparingTo("75.00");
+    assertThat(five.get(AGENT_ACCOUNT_USAGE.SECONDARY_USED_PERCENT))
+        .isEqualByComparingTo(new BigDecimal("10.46"));
+    assertThat(five.get(AGENT_ACCOUNT_USAGE.RESETS_AT)).isNotNull();
+    var weekly = rows.get(1);
+    assertThat(weekly.get(AGENT_ACCOUNT_USAGE.WINDOW_KEY)).isEqualTo("7d");
+    assertThat(weekly.get(AGENT_ACCOUNT_USAGE.USED_PERCENT)).isEqualByComparingTo("5.00");
+  }
+
+  /** usage 가 없으면 모델만 쓰고 사용량 행은 없다. */
+  @Test
+  void result_withoutUsage_keepsModelsOnly() throws Exception {
+    putResultCommitted("{\"ok\":true," + MODELS + "}");
+
+    assertThat(row().status()).isEqualTo("READY");
+    assertThat(usageRows()).isEmpty();
+  }
+
+  /** 범위 밖 사용률은 사용량만 버리고 모델 결과는 그대로 READY. */
+  @Test
+  void result_usageOutOfRange_ignoredButModelsReady() throws Exception {
+    putResultCommitted(okWithUsage("{\"fiveHour\":{\"usedPercent\":150}}"));
+
+    assertThat(row().status()).isEqualTo("READY");
+    assertThat(usageRows()).isEmpty();
+  }
+
+  /** 사용률이 숫자가 아니면("n/a") 400 없이 204 로 모델은 READY, 사용량 행은 없다. */
+  @Test
+  void result_usedPercentNotNumber_modelsReadyNoUsage() throws Exception {
+    putResultCommitted(okWithUsage("{\"fiveHour\":{\"usedPercent\":\"n/a\"}}"));
+
+    assertThat(row().status()).isEqualTo("READY");
+    assertThat(usageRows()).isEmpty();
+  }
+
+  /** usage 자체가 객체가 아니어도(문자열) 400 없이 모델은 READY. */
+  @Test
+  void result_usageNotObject_modelsReadyNoUsage() throws Exception {
+    putResultCommitted(okWithUsage("\"x\""));
+
+    assertThat(row().status()).isEqualTo("READY");
+    assertThat(usageRows()).isEmpty();
+  }
+
+  /** 잘못된 시각은 그 값만 null — 요청 전체를 400 으로 막지 않고 사용량은 저장된다. */
+  @Test
+  void result_malformedResetsAt_savedWithNullResetsAt() throws Exception {
+    putResultCommitted(
+        "{\"ok\":true,"
+            + MODELS
+            + ",\"usage\":{\"fiveHour\":{\"usedPercent\":20,\"resetsAt\":\"2026-12-19\"}}}");
+
+    assertThat(row().status()).isEqualTo("READY");
+    var rows = usageRows();
+    assertThat(rows).hasSize(1);
+    assertThat(rows.get(0).get(AGENT_ACCOUNT_USAGE.USED_PERCENT)).isEqualByComparingTo("20.00");
+    assertThat(rows.get(0).get(AGENT_ACCOUNT_USAGE.RESETS_AT)).isNull();
+  }
+
+  /** 보조 사용률만 범위 밖이면 주 사용률은 저장하고 보조만 비운다. */
+  @Test
+  void result_secondaryOutOfRange_primarySavedSecondaryNull() throws Exception {
+    putResultCommitted(
+        "{\"ok\":true,"
+            + MODELS
+            + ",\"usage\":{\"fiveHour\":{\"usedPercent\":40,\"secondaryUsedPercent\":-5,"
+            + "\"secondaryResetsAt\":\"2026-12-19T10:00:00Z\"}}}");
+
+    assertThat(row().status()).isEqualTo("READY");
+    var rows = usageRows();
+    assertThat(rows).hasSize(1);
+    assertThat(rows.get(0).get(AGENT_ACCOUNT_USAGE.USED_PERCENT)).isEqualByComparingTo("40.00");
+    assertThat(rows.get(0).get(AGENT_ACCOUNT_USAGE.SECONDARY_USED_PERCENT)).isNull();
+    assertThat(rows.get(0).get(AGENT_ACCOUNT_USAGE.SECONDARY_RESETS_AT)).isNull();
+  }
+
+  /** 사용량 저장이 예외를 던져도 요청은 204 이고 모델 결과(READY·목록)는 그대로 남는다. */
+  @Test
+  void result_usageSaveThrows_modelsStillReady() throws Exception {
+    doThrow(new IllegalStateException("boom"))
+        .when(usageCollector)
+        .saveReported(anyLong(), anyLong(), anyLong(), any(), anyBoolean());
+
+    putResultCommitted(okWithUsage(FIVE_HOUR_30));
+
+    ModelProbeRow r = row();
+    assertThat(r.status()).isEqualTo("READY");
+    assertThat(r.modelsJson()).contains("gemini-x");
+    assertThat(usageRows()).isEmpty();
+  }
+
+  /**
+   * 사용량은 받기 결과와 같은 트랜잭션에서 저장된다(WP-3043 리뷰 1) — 커밋 콜백·새 트랜잭션으로 두 번째 커넥션을 빌리지 않으므로 커밋 전 같은 트랜잭션에서 이미
+   * 보인다.
+   */
+  @Test
+  void result_usageSavedInSameTransaction_beforeCommit() throws Exception {
+    putResult(okWithUsage(FIVE_HOUR_30));
+
+    assertThat(row().status()).isEqualTo("READY");
+    assertThat(usageRows()).hasSize(1);
+  }
+
+  /**
+   * 사용량 저장이 DB 에 쓴 뒤 실패해도 savepoint 까지만 되돌린다 — 모델 결과(READY·목록)는 커밋되고 반쯤 쓴 사용량은 남지 않는다(WP-3043 리뷰
+   * 1).
+   */
+  @Test
+  void result_usageSaveFailsAfterWrite_rolledBackToSavepoint_modelsReady() throws Exception {
+    doAnswer(
+            inv -> {
+              inv.callRealMethod();
+              throw new IllegalStateException("boom after write");
+            })
+        .when(usageCollector)
+        .saveReported(anyLong(), anyLong(), anyLong(), any(), anyBoolean());
+
+    putResultCommitted(okWithUsage(FIVE_HOUR_30));
+
+    ModelProbeRow r = row();
+    assertThat(r.status()).isEqualTo("READY");
+    assertThat(r.modelsJson()).contains("gemini-x");
+    assertThat(usageRows()).isEmpty();
+  }
+
+  /** 한 창이 범위 밖으로 버려지면 저장된 다른 창(여기서는 주간)을 지우지 않고 남은 창만 덮어쓴다(WP-3043 리뷰 3) — 버린 창의 옛 값이 그대로 남는다. */
+  @Test
+  void result_oneWindowDropped_keepsStoredWindow() throws Exception {
+    ModelProbeRow before = row();
+    Instant now = Instant.now();
+    callInTenant(
+        1L,
+        () ->
+            usageCollector.saveReported(
+                1L,
+                account,
+                before.secretVersion(),
+                new UsageReading(
+                    List.of(
+                        UsageSnapshot.reported(
+                            UsageWindow.FIVE_HOUR, new BigDecimal("10"), null, null, null, now),
+                        UsageSnapshot.reported(
+                            UsageWindow.WEEKLY, new BigDecimal("42"), null, null, null, now)),
+                    false)));
+
+    putResultCommitted(
+        okWithUsage("{\"fiveHour\":{\"usedPercent\":30},\"weekly\":{\"usedPercent\":100.5}}"));
+
+    assertThat(row().status()).isEqualTo("READY");
+    var rows = usageRows();
+    assertThat(rows).hasSize(2);
+    assertThat(rows.get(0).get(AGENT_ACCOUNT_USAGE.WINDOW_KEY)).isEqualTo("5h");
+    assertThat(rows.get(0).get(AGENT_ACCOUNT_USAGE.USED_PERCENT)).isEqualByComparingTo("30.00");
+    assertThat(rows.get(1).get(AGENT_ACCOUNT_USAGE.WINDOW_KEY)).isEqualTo("7d");
+    assertThat(rows.get(1).get(AGENT_ACCOUNT_USAGE.USED_PERCENT)).isEqualByComparingTo("42.00");
+  }
+
+  /** runner 가 버린 창을 빈 객체로 보내면 버린 창으로 본다 — 저장된 그 창을 지우지 않는다(WP-3043 리뷰). */
+  @Test
+  void result_emptyObjectWindow_treatedAsDropped_keepsStoredWindow() throws Exception {
+    ModelProbeRow before = row();
+    Instant now = Instant.now();
+    callInTenant(
+        1L,
+        () ->
+            usageCollector.saveReported(
+                1L,
+                account,
+                before.secretVersion(),
+                new UsageReading(
+                    List.of(
+                        UsageSnapshot.reported(
+                            UsageWindow.WEEKLY, new BigDecimal("42"), null, null, null, now)),
+                    false)));
+
+    putResultCommitted(okWithUsage("{\"fiveHour\":{\"usedPercent\":30},\"weekly\":{}}"));
+
+    var rows = usageRows();
+    assertThat(rows).hasSize(2);
+    assertThat(rows.get(1).get(AGENT_ACCOUNT_USAGE.USED_PERCENT)).isEqualByComparingTo("42.00");
+  }
+
+  /** JSON null 창은 보고되지 않은 창이다 — 버린 창이 없으므로 Pod 보고처럼 저장된 그 창을 지운다. */
+  @Test
+  void result_nullWindow_treatedAsMissing_replacesStoredWindows() throws Exception {
+    ModelProbeRow before = row();
+    Instant now = Instant.now();
+    callInTenant(
+        1L,
+        () ->
+            usageCollector.saveReported(
+                1L,
+                account,
+                before.secretVersion(),
+                new UsageReading(
+                    List.of(
+                        UsageSnapshot.reported(
+                            UsageWindow.WEEKLY, new BigDecimal("42"), null, null, null, now)),
+                    false)));
+
+    putResultCommitted(okWithUsage("{\"fiveHour\":{\"usedPercent\":30},\"weekly\":null}"));
+
+    var rows = usageRows();
+    assertThat(rows).hasSize(1);
+    assertThat(rows.get(0).get(AGENT_ACCOUNT_USAGE.WINDOW_KEY)).isEqualTo("5h");
+  }
+
+  /** 두 창이 모두 받아지면 보고에 없던 창은 Pod 보고처럼 지운다 — 여기서는 5시간만 보고돼 저장된 주간이 사라진다. */
+  @Test
+  void result_noWindowDropped_replacesStoredWindows() throws Exception {
+    ModelProbeRow before = row();
+    Instant now = Instant.now();
+    callInTenant(
+        1L,
+        () ->
+            usageCollector.saveReported(
+                1L,
+                account,
+                before.secretVersion(),
+                new UsageReading(
+                    List.of(
+                        UsageSnapshot.reported(
+                            UsageWindow.WEEKLY, new BigDecimal("42"), null, null, null, now)),
+                    false)));
+
+    putResultCommitted(okWithUsage(FIVE_HOUR_30));
+
+    var rows = usageRows();
+    assertThat(rows).hasSize(1);
+    assertThat(rows.get(0).get(AGENT_ACCOUNT_USAGE.WINDOW_KEY)).isEqualTo("5h");
+  }
+
+  /** ok=true 인데 정리한 목록이 비어 FAILED(parse)가 되면 그 결과의 usage 는 저장하지 않는다. */
+  @Test
+  void result_okWithEmptyModels_failedParse_noUsage() throws Exception {
+    putResultCommitted("{\"ok\":true,\"models\":[],\"usage\":" + FIVE_HOUR_30 + "}");
+
+    ModelProbeRow r = row();
+    assertThat(r.status()).isEqualTo("FAILED");
+    assertThat(r.failReason()).isEqualTo("parse");
+    assertThat(usageRows()).isEmpty();
+  }
+
+  /** 이미 만료된 받기에 늦게 온 usage 는 저장하지 않는다. */
+  @Test
+  void result_afterTimeout_usageIgnored() throws Exception {
+    makeStale();
+    putResultCommitted(okWithUsage(FIVE_HOUR_30));
+
+    assertThat(usageRows()).isEmpty();
+  }
+
+  /** 받기 뒤 계정 원문이 바뀌었으면(옛 secret_version 받기) usage 를 저장하지 않는다. */
+  @Test
+  void result_afterSecretRotated_usageIgnored() throws Exception {
+    dsl.update(AGENT_ACCOUNT)
+        .set(AGENT_ACCOUNT.SECRET_VERSION, AGENT_ACCOUNT.SECRET_VERSION.plus(1))
+        .where(AGENT_ACCOUNT.ID.eq(account))
+        .execute();
+    putResultCommitted(okWithUsage(FIVE_HOUR_30));
+
+    assertThat(usageRows()).isEmpty();
+  }
+
+  /** ok=false 와 함께 온 usage 는 저장하지 않는다. */
+  @Test
+  void result_failWithUsage_usageIgnored() throws Exception {
+    putResultCommitted("{\"ok\":false,\"reason\":\"parse\",\"usage\":" + FIVE_HOUR_30 + "}");
+
+    assertThat(row().status()).isEqualTo("FAILED");
+    assertThat(usageRows()).isEmpty();
   }
 
   /** 원문 받기 요청이 지나가도 로그에 원문(갱신 토큰)이 남지 않는다. */
