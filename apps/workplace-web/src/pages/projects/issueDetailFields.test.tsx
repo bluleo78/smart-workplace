@@ -535,7 +535,7 @@ describe('AI 에게 맡기기(WP-1314)', () => {
     await user.click(within(pop).getByRole('button', { name: '매일' }))
     await user.click(within(pop).getByRole('button', { name: '저장' }))
 
-    await waitFor(() => expect(puts).toEqual([{ rrule: 'FREQ=DAILY', time: '09:00', agentUserId: 7 }]))
+    await waitFor(() => expect(puts).toEqual([{ rrule: 'FREQ=DAILY', time: '09:00', agentUserId: 7, skipHolidays: false }]))
     await waitFor(() => expect(within(group).getByTestId('task-recurrence-trigger')).toHaveAccessibleName('AI에게 맡기기: 팀 AI · ↻ 매일 09:00'))
   })
 

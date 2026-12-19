@@ -1055,7 +1055,7 @@ describe('AI 에게 맡기기(WP-989, WP-1314)', () => {
     const before = { detail: api.detailGets.length, list: api.searches.length }
     await user.click(within(pop).getByRole('button', { name: '저장' }))
 
-    await waitFor(() => expect(api.recurrencePuts).toEqual([{ rrule: 'FREQ=WEEKLY;BYDAY=MO,WE', time: '08:30', agentUserId: 9 }]))
+    await waitFor(() => expect(api.recurrencePuts).toEqual([{ rrule: 'FREQ=WEEKLY;BYDAY=MO,WE', time: '08:30', agentUserId: 9, skipHolidays: false }]))
     await waitFor(() => expect(api.detailGets.length).toBeGreaterThan(before.detail))
     await waitFor(() => expect(api.searches.length).toBeGreaterThan(before.list))
     await waitFor(() => expect(screen.queryByTestId('task-recurrence-popover')).not.toBeInTheDocument())
@@ -1093,7 +1093,7 @@ describe('AI 에게 맡기기(WP-989, WP-1314)', () => {
     fireEvent.change(day, { target: { value: '31' } })
     expect(within(pop).getByTestId('task-recurrence-monthday-hint')).toHaveTextContent('그 날짜가 없는 달은 건너뜁니다')
     await user.click(within(pop).getByRole('button', { name: '저장' }))
-    await waitFor(() => expect(api.recurrencePuts).toEqual([{ rrule: 'FREQ=MONTHLY;BYMONTHDAY=31', time: '09:00', agentUserId: 9 }]))
+    await waitFor(() => expect(api.recurrencePuts).toEqual([{ rrule: 'FREQ=MONTHLY;BYMONTHDAY=31', time: '09:00', agentUserId: 9, skipHolidays: false }]))
   })
 
   test('요일을 모두 끄고 저장하면 요청 없이 「요일을 하나 이상 고르세요」', async () => {
@@ -1122,7 +1122,7 @@ describe('AI 에게 맡기기(WP-989, WP-1314)', () => {
     await user.click(within(pop).getByRole('button', { name: '매일' }))
     await user.click(within(pop).getByRole('button', { name: '저장' }))
     expect(await screen.findByText('쓸 수 있는 AI 비서가 없습니다 — 개인 비서를 연결하거나 관리자에게 공통 비서 지정을 요청하세요')).toBeInTheDocument()
-    expect(api.recurrencePuts).toEqual([{ rrule: 'FREQ=DAILY', time: '09:00', agentUserId: 9 }])
+    expect(api.recurrencePuts).toEqual([{ rrule: 'FREQ=DAILY', time: '09:00', agentUserId: 9, skipHolidays: false }])
     expect(screen.getByTestId('task-recurrence-popover')).toBeInTheDocument()
     expect(trigger).toHaveTextContent('안 함')
   })

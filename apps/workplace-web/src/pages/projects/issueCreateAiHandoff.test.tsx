@@ -126,7 +126,7 @@ describe('새 이슈 대화상자 — AI 에게 맡기기 (WP-1315)', () => {
     await waitFor(() => expect(screen.queryByRole('dialog', { name: '새 이슈' })).toBeNull())
     expect(sent.filter((s) => s.call !== 'GET agents')).toEqual([
       { call: 'POST issue', body: expect.objectContaining({ title: '회의록 정리' }) },
-      { call: 'PUT recurrence', body: { rrule: 'FREQ=WEEKLY;BYDAY=MO,WE', time: '09:00', agentUserId: 7 } },
+      { call: 'PUT recurrence', body: { rrule: 'FREQ=WEEKLY;BYDAY=MO,WE', time: '09:00', agentUserId: 7, skipHolidays: false } },
       { call: 'POST test-run', body: null },
     ])
     expect(await screen.findByText('작업을 만들고 지금 실행을 시작했습니다 — 결과는 작업 채팅에 남습니다')).toBeInTheDocument()
@@ -141,7 +141,7 @@ describe('새 이슈 대화상자 — AI 에게 맡기기 (WP-1315)', () => {
     await user.click(within(dialog).getByRole('button', { name: '만들기만' }))
     await waitFor(() => expect(screen.queryByRole('dialog', { name: '새 이슈' })).toBeNull())
     expect(sent.map((s) => s.call).filter((c) => c !== 'GET agents')).toEqual(['POST issue', 'PUT recurrence'])
-    expect(sent.find((s) => s.call === 'PUT recurrence')?.body).toEqual({ rrule: 'FREQ=ONCE', time: '09:00', agentUserId: 5 })
+    expect(sent.find((s) => s.call === 'PUT recurrence')?.body).toEqual({ rrule: 'FREQ=ONCE', time: '09:00', agentUserId: 5, skipHolidays: false })
     expect(await screen.findByText('작업을 만들고 실행 일정을 저장했습니다')).toBeInTheDocument()
   })
 
@@ -320,6 +320,7 @@ describe('새 이슈 대화상자 — AI 에게 맡기기 (WP-1315)', () => {
       rrule: 'FREQ=HOURLY;INTERVAL=2;BYDAY=MO,TU,WE,TH,FR;UNTILTIME=18:00',
       time: '07:00',
       agentUserId: 5,
+      skipHolidays: false,
     })
   })
 
@@ -337,6 +338,7 @@ describe('새 이슈 대화상자 — AI 에게 맡기기 (WP-1315)', () => {
       rrule: 'FREQ=HOURLY;INTERVAL=2;BYDAY=MO,TU,WE,TH,FR;UNTILTIME=23:59',
       time: '00:00',
       agentUserId: 5,
+      skipHolidays: false,
     })
   })
 
@@ -364,7 +366,7 @@ describe('새 이슈 대화상자 — AI 에게 맡기기 (WP-1315)', () => {
     await waitFor(() => expect(screen.queryByRole('dialog', { name: '새 이슈' })).toBeNull())
     expect(sent.filter((s) => s.call !== 'GET agents')).toEqual([
       { call: 'POST issue', body: expect.objectContaining({ title: '회의록 정리' }) },
-      { call: 'PUT recurrence', body: { rrule: 'FREQ=MANUAL', time: '09:00', agentUserId: 5 } },
+      { call: 'PUT recurrence', body: { rrule: 'FREQ=MANUAL', time: '09:00', agentUserId: 5, skipHolidays: false } },
     ])
     expect(await screen.findByText('작업을 만들고 AI에게 맡겼습니다')).toBeInTheDocument()
   })

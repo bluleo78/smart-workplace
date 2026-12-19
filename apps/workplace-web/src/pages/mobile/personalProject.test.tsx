@@ -188,7 +188,7 @@ test('AI 에게 맡기기 칩 → 매일 07:00 저장 → PUT 1회, 칩이 「�
   await user.clear(time)
   await user.type(time, '07:00')
   await user.click(within(sheet).getByRole('button', { name: '저장' }))
-  await waitFor(() => expect(seen.putRecurrence).toEqual([{ rrule: 'FREQ=DAILY', time: '07:00', agentUserId: 9 }]))
+  await waitFor(() => expect(seen.putRecurrence).toEqual([{ rrule: 'FREQ=DAILY', time: '07:00', agentUserId: 9, skipHolidays: false }]))
   await waitFor(() => expect(screen.queryByTestId('issue-recurrence-sheet')).not.toBeInTheDocument())
   expect(screen.getByTestId('mobile-prop-recurrence')).toHaveTextContent('비서 · ↻ 매일 07:00')
 })
