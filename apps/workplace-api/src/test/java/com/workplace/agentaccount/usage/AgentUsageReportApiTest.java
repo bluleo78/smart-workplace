@@ -1,6 +1,7 @@
 package com.workplace.agentaccount.usage;
 
 import static com.workplace.jooq.Tables.AGENT_ACCOUNT;
+import static com.workplace.jooq.Tables.AGENT_ACCOUNT_USAGE_CHECK;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.authentication;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
@@ -9,6 +10,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import com.workplace.agentaccount.dto.AgentAccountRequest;
+import com.workplace.agentaccount.dto.AgentUsageReportRequest;
 import com.workplace.agentaccount.service.AgentAccountBindingService;
 import com.workplace.agentaccount.service.AgentAccountService;
 import com.workplace.agentruntime.dto.CreateAgentLocationRequest;
@@ -23,6 +25,8 @@ import com.workplace.support.TestFixtures;
 import com.workplace.support.WebSessionAuth;
 import java.math.BigDecimal;
 import java.time.Instant;
+import java.time.OffsetDateTime;
+import java.time.ZoneOffset;
 import java.time.temporal.ChronoUnit;
 import java.util.List;
 import java.util.Map;
@@ -68,6 +72,7 @@ class AgentUsageReportApiTest extends IntegrationTestBase {
   @Autowired AgentRuntimeSettingService settingService;
   @Autowired AgentApiKeyService keyService;
   @Autowired ApplicationEvents events;
+  @Autowired AgentUsageReportService usageReportService;
 
   private long admin;
   private long account;
@@ -199,6 +204,47 @@ class AgentUsageReportApiTest extends IntegrationTestBase {
         .isEqualByComparingTo(new BigDecimal("20.00"));
     assertThat(u.get("status").asString()).isNotEqualTo("LIMIT_REACHED");
     assertThat(windowRows()).isEqualTo(1);
+  }
+
+  /** 그 계정의 확인 기록 SUCCEEDED_AT. */
+  private OffsetDateTime succeededAt() {
+    return dsl.select(AGENT_ACCOUNT_USAGE_CHECK.SUCCEEDED_AT)
+        .from(AGENT_ACCOUNT_USAGE_CHECK)
+        .where(AGENT_ACCOUNT_USAGE_CHECK.ACCOUNT_ID.eq(account))
+        .fetchOne(AGENT_ACCOUNT_USAGE_CHECK.SUCCEEDED_AT);
+  }
+
+  @Test
+  void report_serviceWithoutWindows_keepsStoredWindows() throws Exception {
+    // WP-3090: HTTP 검증(isAnyWindowPresent)을 거치지 않고 서비스를 직접 불러도, 창 없는 보고는 저장된 창과 확인 기록을 건드리지 않는다.
+    String both =
+        "{\"loginVersion\":"
+            + version
+            + ",\"fiveHour\":"
+            + window("30", null, null)
+            + ",\"weekly\":"
+            + window("40", null, null)
+            + "}";
+    report(key, both).andExpect(status().isNoContent());
+    assertThat(windowRows()).isEqualTo(2);
+
+    // 테스트가 한 트랜잭션이라 DB now() 가 같다 — 확인 기록이 덮이면 드러나도록 옛 시각으로 고정해 둔다.
+    OffsetDateTime fixed = OffsetDateTime.of(2020, 1, 1, 0, 0, 0, 0, ZoneOffset.UTC);
+    dsl.update(AGENT_ACCOUNT_USAGE_CHECK)
+        .set(AGENT_ACCOUNT_USAGE_CHECK.SUCCEEDED_AT, fixed)
+        .where(AGENT_ACCOUNT_USAGE_CHECK.ACCOUNT_ID.eq(account))
+        .execute();
+
+    TenantContext.set(1L);
+    usageReportService.report(agent, new AgentUsageReportRequest(version, null, null));
+
+    assertThat(windowRows()).isEqualTo(2);
+    JsonNode u = usageOf(account);
+    assertThat(u.get("fiveHour").get("usedPercent").decimalValue())
+        .isEqualByComparingTo(new BigDecimal("30.00"));
+    assertThat(u.get("weekly").get("usedPercent").decimalValue())
+        .isEqualByComparingTo(new BigDecimal("40.00"));
+    assertThat(succeededAt().toInstant()).isEqualTo(fixed.toInstant());
   }
 
   @Test

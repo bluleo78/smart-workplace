@@ -239,12 +239,15 @@ public class AgentAccountUsageCollector {
    *
    * <p>현재 테넌트(TenantContext)가 tenantId 로 서 있어야 한다.
    *
-   * <p>보고에 없는 창의 옛 값은 지운다(보고는 그때 있는 창 전부다).
+   * <p>보고에 없는 창의 옛 값은 지운다(보고는 그때 있는 창 전부다). 창이 하나도 없는 보고는 저장하지 않고 false(WP-3090).
    *
-   * @return 저장했으면 true, 계정이 폐기됐거나 원문 버전이 달라 버렸으면 false
+   * @return 저장했으면 true, 창이 없거나 계정이 폐기됐거나 원문 버전이 달라 버렸으면 false
    */
   public boolean saveReported(
       long tenantId, long accountId, long secretVersion, UsageReading reading) {
+    // 창이 없으면 저장할 값이 없다 — 저장하면 확인 기록이 성공으로 덮인다(WP-3090). HTTP 는 isAnyWindowPresent 로 막지만
+    // 갈아 끼우기(replaceWindows)를 하는 유일한 경로라 여기서도 막는다.
+    if (reading.windows().isEmpty()) return false;
     return Boolean.TRUE.equals(
         tx.execute(
             s -> {
