@@ -854,23 +854,23 @@ it('workflowTab_draftActions_failedSave_clearsRestoreFlag', async () => {
   expect(document.body).toHaveFocus()
 })
 
-it('workflowTab_draftActions_publishAndSwitchBlocked_focusGoesToActiveTab', async () => {
+it('workflowTab_draftActions_publishAndSwitchBlocked_focusGoesToLockedSwitch', async () => {
   renderWorkflow()
   server.use(
-    // 게시본이 없고 꺼져 있으면 사용 스위치가 disabled 다
+    // 게시본이 없고 꺼져 있으면 사용 스위치가 잠긴다(locked, WP-3044)
     http.get('/api/v1/workflows/42', () => HttpResponse.json({ ...workflowDetail, activeVersion: null })),
     http.post('/api/v1/workflows/validate', () => HttpResponse.json({ problems: [] })),
     http.put('/api/v1/workflows/42/draft', () => HttpResponse.json({ draftUpdatedAt: nextDraftTime, problems: [{ ...workflowProblem, severity: 'ERROR' }] })),
   )
   await workflowYamlBox()
-  await waitFor(() => expect(screen.getByRole('switch', { name: '워크플로우 사용' })).toBeDisabled())
+  await waitFor(() => expect(screen.getByRole('switch', { name: '워크플로우 사용' })).toHaveAttribute('aria-disabled', 'true'))
   await typeWorkflowYaml('name: 변경 있음')
   const save = await screen.findByRole('button', { name: '초안 저장' })
   act(() => save.focus())
   fireEvent.click(save)
   await waitFor(() => expect(screen.queryByRole('button', { name: '초안 저장' })).not.toBeInTheDocument())
-  // 게시(ERROR)·스위치가 모두 막혔으면 선택된 보기 탭으로 간다
-  await waitFor(() => expect(screen.getByRole('tab', { name: 'YAML' })).toHaveFocus())
+  // 게시가 막히고 스위치는 잠겼으면 잠긴 이유를 읽어 주는 스위치로 간다(WP-3044)
+  await waitFor(() => expect(screen.getByRole('switch', { name: '워크플로우 사용' })).toHaveFocus())
 })
 
 it('workflowTab_draftActions_publishBlockedByOtherReason_focusGoesToEnableSwitch', async () => {
@@ -2022,11 +2022,39 @@ it('enableSwitch_off_turnsOnAndShowsOverlapMessageKeepingSwitchOff', async () =>
   expect(screen.queryByRole('button', { name: '최신 초안 불러오기' })).not.toBeInTheDocument()
 })
 
-it('enableSwitch_noPublishedVersion_disabledWithHint', async () => {
+it('enableSwitch_noPublishedVersion_lockedWithHint', async () => {
+  // WP-3044: 켤 수 없는 스위치는 네이티브 disabled 가 아니라 locked(aria-disabled) — Tab 초점을 받아 이유가 읽힌다.
+  // 43 번의 PATCH 를 모아 잠긴 스위치를 눌러도 요청이 안 나가는지 본다.
+  const bodies: unknown[] = []
+  server.use(http.patch('/api/v1/workflows/43', async ({ request }) => {
+    bodies.push(await request.json())
+    return HttpResponse.json({ ...workflowDetail, id: 43, enabled: true })
+  }))
   renderWorkflow({ multiple: true, search: '?workflow=43&view=yaml' })
   const toggle = await screen.findByRole('switch', { name: '워크플로우 사용' })
-  expect(toggle).toBeDisabled()
+  expect(toggle).toHaveAttribute('aria-disabled', 'true')
+  expect(toggle).toBeEnabled()
+  expect(toggle).not.toBeChecked()
   expect(screen.getByText('게시하면 켤 수 있습니다')).toBeVisible()
+  // WP-3044: 이유 글이 스위치 설명으로 이어져 보조기기가 비활성 이유를 읽는다.
+  expect(toggle).toHaveAccessibleDescription('게시하면 켤 수 있습니다')
+  // 초점을 받아도 설명이 그대로다.
+  act(() => toggle.focus())
+  expect(toggle).toHaveFocus()
+  expect(toggle).toHaveAccessibleDescription('게시하면 켤 수 있습니다')
+  // 눌러도 켜지지 않고 요청·대화상자도 없다.
+  await userEvent.click(toggle)
+  expect(bodies).toEqual([])
+  expect(toggle).not.toBeChecked()
+  expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+})
+
+it('enableSwitch_published_noHintDescription', async () => {
+  // WP-3044: 게시 버전이 있으면 이유 글도 설명 연결도 없다.
+  renderWorkflow()
+  const toggle = await screen.findByRole('switch', { name: '워크플로우 사용' })
+  expect(toggle).not.toHaveAttribute('aria-describedby')
+  expect(screen.queryByText('게시하면 켤 수 있습니다')).not.toBeInTheDocument()
 })
 
 it('enableSwitch_nonManager_readOnlyBadgeWithoutSwitch', async () => {
