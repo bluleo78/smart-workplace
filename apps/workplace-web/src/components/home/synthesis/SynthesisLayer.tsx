@@ -205,11 +205,25 @@ export function SynthesisLayer({ previewData }: { previewData?: SynthesisPreview
   // 기준일 확정 전(마감 조회 보류)에는 마감 의존분도 로딩으로 본다.
   const dueLoading = !previewData && (!todayReady || dues.isLoading)
   const failedSources = previewData ? [] : attentionSources.filter(showsLoadError)
+  // 행을 만드는 소스 4개 + AI 우선순위 — 빈 목록을 「다 확인했습니다」로 말하기 전에 봐야 할 실패(WP-3047).
+  // 우선순위는 정렬 점수만 주어 행을 만들지 않으므로(위 주석) 부분 실패 배너·스켈레톤 게이트(failedSources)에는 넣지 않는다 —
+  // 행이 있는데 우선순위만 실패하면 「일부 항목을 불러오지 못했습니다」는 사실이 아니기 때문이다.
+  // concat 이 아니라 스프레드 배열 리터럴 — 쿼리 결과 타입이 제각각이라 .concat 은 타입이 안 맞는다.
+  const attentionFailed = previewData ? [] : [...failedSources, ...(showsLoadError(priority) ? [priority] : [])]
+
+  // 우선순위 응답 전에는 빈 목록을 확정할 수 없다 — 「다 확인했습니다」를 먼저 그렸다가 실패 안내로 바뀌는 플리커를 막는다(WP-3047).
+  // 다만 이미 실패해 안내를 보이는 동안(다시 시도 중 — TanStack Query 가 데이터 없이 실패한 쿼리를 다시 부르면 status 가 pending
+  // 으로 돌아가 isLoading 이 참이 된다, WP-881)은 스켈레톤으로 되돌리지 않는다 — 안내 → 스켈레톤 → 안내 요동을 막는다.
+  const attentionLoading =
+    attentionSources.some((q) => q.isLoading) || (priority.isLoading && !showsLoadError(priority))
 
   // WP-2076 — 행을 만드는 소스 중 아직 응답이 없는 게 하나라도 있고, 실패 소스가 없으며(실패 안내를 스켈레톤이 가리지 않게),
   // 아직 행을 못 만들었으면 = 아무것도 확인 못 한 상태 → 실제와 같은 자리 수의 스켈레톤으로 자리를 채운다.
+  // dueLoading(카운트 셀 로딩 플래그)은 스켈레톤 조건에 따로 넣지 않는다 — 이 조건이 기준일 미확정을 바깥 !todayReady 로,
+  // 마감 로딩(dues.isLoading)을 dues ∈ attentionSources 인 attentionLoading 으로 이미 각각 다루기 때문이다.
+  // dues 를 attentionSources 에서 빼지 말 것(빼면 마감 로딩이 새지 않는다).
   const showAttentionSkeleton =
-    !previewData && top.length === 0 && (!todayReady || (failedSources.length === 0 && (dueLoading || attentionSources.some((q) => q.isLoading))))
+    !previewData && top.length === 0 && (!todayReady || (failedSources.length === 0 && attentionLoading))
 
   // WP-2076 리뷰 후속 ③ — 240px 하한은 로딩 스켈레톤과 데이터(부분 오류 배너 226/234 포함) 분기에만 넣는다.
   // 미리 보기(previewData)에는 넣지 않고, 로딩이 끝난 빈 상태(46px)·오류(94px) 분기는 자연 높이를 그대로 둬
@@ -304,11 +318,11 @@ export function SynthesisLayer({ previewData }: { previewData?: SynthesisPreview
                   <Skeleton key={i} data-testid="dashboard-attention-skeleton-row" className="h-7 rounded border-l-2 border-dashed" />
                 ))}
               </div>
-            ) : top.length === 0 && failedSources.length > 0 ? (
+            ) : top.length === 0 && attentionFailed.length > 0 ? (
               <LoadErrorState
                 variant="inline"
                 title="지금 신경 쓸 일을 불러오지 못했습니다"
-                queries={failedSources}
+                queries={attentionFailed}
                 className="rounded-md border border-border"
                 testId="dashboard-attention-error"
               />
