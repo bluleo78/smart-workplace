@@ -5,7 +5,7 @@ import { toast } from 'sonner'
 
 import { userGroupsApi } from '@/api/userGroups'
 import { ActionMenuItems } from '@/components/ActionMenuItems'
-import { LoadErrorState, type RetryableQuery } from '@/components/LoadErrorState'
+import { LoadErrorState } from '@/components/LoadErrorState'
 import type { MobileSheetAction } from '@/components/mobile/MobileActionSheet'
 import { TouchRowActionsMenu } from '@/components/mobile/TouchRowActionsMenu'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuTrigger } from '@/components/overlay/dropdown-menu'
@@ -223,32 +223,22 @@ function GroupAddButton({ label, testId, onClick }: { label: string; testId: str
 const SECTION_HEADER_CLASS = 'flex min-h-9 items-center justify-between px-3 pb-1 pointer-coarse:min-h-12'
 
 /**
- * 그룹 칸 본문 — 조직도·내 그룹이 같은 순서(실패 → 로딩 → 빈 → 목록)를 쓴다(WP-3054).
- * 실패를 먼저 보아야 다시 시도 중(pending)에도 안내가 남고, 「없습니다」는 조회가 성공해 비었을 때만 보인다.
+ * 그룹 칸 본문 — 조직도·내 그룹이 같은 순서(로딩 → 빈 → 목록)를 쓴다(WP-3054).
+ * 조회 실패는 여기서 그리지 않는다 — 두 칸이 한 요청(/user-groups)을 나눠 그리므로 실패 안내는
+ * GroupTree 가 그룹 영역 위에 하나만 둔다(같은 실패를 두 번 읽거나 「다시 시도」가 둘 생기지 않게).
  */
 function GroupSectionBody({
-  query,
-  failed,
-  errorTitle,
-  errorTestId,
+  isLoading,
   emptyText,
   nodes,
   renderNode,
 }: {
-  query: RetryableQuery & { isLoading: boolean }
-  failed: boolean
-  errorTitle: string
-  errorTestId: string
+  isLoading: boolean
   emptyText: string
   nodes: UserGroupNode[] | undefined
   renderNode: (node: UserGroupNode) => ReactNode
 }) {
-  if (failed) {
-    return (
-      <LoadErrorState variant="inline" title={errorTitle} queries={[query]} testId={errorTestId} className="px-3 py-1" />
-    )
-  }
-  if (query.isLoading) return <div className="px-3 py-1 text-xs text-muted-foreground">불러오는 중…</div>
+  if (isLoading) return <div className="px-3 py-1 text-xs text-muted-foreground">불러오는 중…</div>
   if (!nodes?.length) return <div className="px-3 py-1 text-xs text-muted-foreground">{emptyText}</div>
   return <>{nodes.map(renderNode)}</>
 }
@@ -359,6 +349,16 @@ export function GroupTree({ selectedId, onSelect }: Props) {
 
   return (
     <div className="mt-6 space-y-3">
+      {/* 조회 실패 — 조직도·내 그룹이 한 요청을 나눠 그리므로 안내·「다시 시도」는 영역 위에 하나만(WP-3054) */}
+      {failed && (
+        <LoadErrorState
+          variant="inline"
+          title="조직도·내 그룹을 불러오지 못했습니다"
+          queries={[groupsQuery]}
+          testId="group-tree-error"
+          className="px-3 py-1"
+        />
+      )}
       {/* 공유 조직도 — 관리(추가·수정·삭제)는 ADMIN 만 */}
       <div>
         <div className={SECTION_HEADER_CLASS}>
@@ -367,25 +367,24 @@ export function GroupTree({ selectedId, onSelect }: Props) {
             <GroupAddButton label="새 조직 그룹" testId="org-create" onClick={() => openCreate('SHARED')} />
           )}
         </div>
-        <GroupSectionBody
-          query={groupsQuery}
-          failed={failed}
-          errorTitle="조직도를 불러오지 못했습니다"
-          errorTestId="org-tree-error"
-          emptyText="조직도가 없습니다"
-          nodes={data?.shared}
-          renderNode={(n) => (
-            <TreeNode
-              key={n.id}
-              node={n}
-              depth={0}
-              selectedId={selectedId}
-              onSelect={handleSelect}
-              actionsFor={orgActions}
-              testPrefix="org"
-            />
-          )}
-        />
+        {!failed && (
+          <GroupSectionBody
+            isLoading={groupsQuery.isLoading}
+            emptyText="조직도가 없습니다"
+            nodes={data?.shared}
+            renderNode={(n) => (
+              <TreeNode
+                key={n.id}
+                node={n}
+                depth={0}
+                selectedId={selectedId}
+                onSelect={handleSelect}
+                actionsFor={orgActions}
+                testPrefix="org"
+              />
+            )}
+          />
+        )}
       </div>
 
       {/* 내 그룹 — 개인, 본인이 관리 */}
@@ -394,25 +393,24 @@ export function GroupTree({ selectedId, onSelect }: Props) {
           <span className="text-xs font-semibold text-muted-foreground">내 그룹</span>
           <GroupAddButton label="새 그룹" testId="group-create" onClick={() => openCreate('PERSONAL')} />
         </div>
-        <GroupSectionBody
-          query={groupsQuery}
-          failed={failed}
-          errorTitle="내 그룹을 불러오지 못했습니다"
-          errorTestId="group-tree-error"
-          emptyText="그룹이 없습니다"
-          nodes={data?.personal}
-          renderNode={(n) => (
-            <TreeNode
-              key={n.id}
-              node={n}
-              depth={0}
-              selectedId={selectedId}
-              onSelect={handleSelect}
-              actionsFor={personalActions}
-              testPrefix="group"
-            />
-          )}
-        />
+        {!failed && (
+          <GroupSectionBody
+            isLoading={groupsQuery.isLoading}
+            emptyText="그룹이 없습니다"
+            nodes={data?.personal}
+            renderNode={(n) => (
+              <TreeNode
+                key={n.id}
+                node={n}
+                depth={0}
+                selectedId={selectedId}
+                onSelect={handleSelect}
+                actionsFor={personalActions}
+                testPrefix="group"
+              />
+            )}
+          />
+        )}
       </div>
 
       <GroupForm
