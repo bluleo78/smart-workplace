@@ -96,6 +96,8 @@ describeSkillTools('work-loop', {
   get_issue_chat: ['issueKey', 'after'],
   update_issue: ['issueKey', 'assignees', 'status', 'labels', 'body', 'parent', 'fileIds'],
   get_issue_detail: ['issueKey'],
+  // WP-3058: 상태만 볼 때 노드 지시 전문을 빼는 instructions 인자 — 이름이 바뀌면 zod 가 조용히 버려 다시 전문을 받게 되니 여기서 지킨다.
+  get_issue_workflow: ['issueKey', 'instructions'],
   create_issue: ['projectKey', 'title', 'body', 'priority', 'dueDate', 'assignees', 'parent', 'fileIds', 'labels', 'type'],
   upload_file: ['name'],
   add_comment: ['issueKey', 'body'],

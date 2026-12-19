@@ -1642,6 +1642,9 @@ test('상태만 보는 get_issue_workflow 호출은 instructions: false 를 쓰�
     assert.ok(workLoopRaw(f).includes('instructions: false'), f + ' 에 instructions: false 가 없다');
   }
   const wf = workLoopRaw('ref-workflow.md');
-  assert.ok(wf.includes('기본 호출(지시 포함)로 한 번 다시 읽는다'));
-  assert.ok(workLoopRaw('ref-process.md').includes('지시가 있는 기본 호출로 다시 읽는다'));
+  assert.ok(wf.includes('가르기 전에 기본 호출(지시 포함)로 다시 읽어 그 응답으로 가른다'));
+  assert.ok(workLoopRaw('ref-process.md').includes('가르기 전에 언제나 지시가 있는 기본 호출로 다시 읽는다'));
+  // 4번 요약도 3번뿐 아니라 쥔 동안 확인·돌아온 방문에서 읽은 응답까지 가르기 전에 다시 읽게 한다(WP-3058 리뷰 후속).
+  assert.ok(workLoopRaw('SKILL.md').includes('가르기 전에 언제나 지시가 있는 기본 호출로 다시 읽어 그 응답으로 가른다'));
+  assert.ok(workLoopRaw('interrupt.md').includes('가르기 전에 지시가 있는 기본 호출로 다시 읽는다'));
 });
