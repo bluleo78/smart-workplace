@@ -90,7 +90,9 @@ public class AgentAccountPodSource implements PodAccountSource {
                 agentId,
                 new BoundRef(
                     new ActiveCredentialRef(versionId(binding, row), row.provider()),
-                    row.loginRevision()));
+                    row.loginRevision(),
+                    row.id(),
+                    row.secretVersion()));
           }
         });
     return out;
@@ -288,7 +290,7 @@ public class AgentAccountPodSource implements PodAccountSource {
    * 연결 경로가 내던 버전과 똑같다(이관된 Pod 가 다시 만들어지지 않는다). 원문을 교체하면 secret_version 이 바뀌어 계정 버전으로 넘어간다(사람이 의도한
    * 변경 → Pod 교체).
    */
-  static long versionId(Binding binding, AgentAccountRow row) {
+  public static long versionId(Binding binding, AgentAccountRow row) {
     Long override = binding.versionIdOverride();
     if (override != null
         && Long.valueOf(row.secretVersion()).equals(binding.overrideSecretVersion())) {

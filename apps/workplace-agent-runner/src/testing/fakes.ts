@@ -7,6 +7,8 @@ import type {
   ObservedNodeDisk,
   ObservedQuota,
   SecretPayloadResponse,
+  ModelProbeResultBody,
+  ModelProbeSecretResponse,
   RepoSecretsResponse,
   RunnerDesired,
   RunnerObservedAgent,
@@ -168,6 +170,14 @@ export class FakeWorks implements WorksClient {
     version: 1730505600000,
     tokens: [{ kind: 'GITHUB', host: 'github.com', token: `ghp_plain_${agentUserId}` }],
   }));
+  /** 기본: 받기 원문 있음(가짜 JSON) — 404(null) 를 보려면 mockImplementation. */
+  getModelProbeSecret = vi.fn(async (id: number, _signal?: AbortSignal): Promise<ModelProbeSecretResponse | null> => ({
+    id,
+    provider: 'gemini',
+    payload: `{"token":"probe-secret-${id}"}`,
+  }));
+  /** 기본: 204 로 받음. */
+  putModelProbeResult = vi.fn(async (_id: number, _body: ModelProbeResultBody, _signal?: AbortSignal): Promise<void> => {});
   reportObserved = vi.fn(async (agents: RunnerObservedAgent[], _metricsAvailable?: boolean, _quota?: ObservedQuota, _nodeDisks?: ObservedNodeDisk[], _signal?: AbortSignal) => ({
     updated: agents.length,
     ignored: [] as number[],

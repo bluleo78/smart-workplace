@@ -5,7 +5,7 @@ import type { KubernetesObject, V1ConfigMap, V1Pod } from '@kubernetes/client-no
 import type { RunnerConfig } from './config.js';
 import type { ManagedResources } from './k8s/cluster.js';
 import type { ActualAgent } from './plan.js';
-import { ANN_WORK_NODE, LOCATION_LABEL, MANAGED_BY_KEY, MANAGED_BY_VALUE } from './k8s/manifest.js';
+import { ANN_WORK_NODE, LOCATION_LABEL, MANAGED_BY_KEY, MANAGED_BY_VALUE, podSchedulingSpec } from './k8s/manifest.js';
 
 /**
  * 기록 ConfigMap·정리 Pod 의 AI id 라벨. 일부러 `genia.works/agent` 라벨은 쓰지 않는다 —
@@ -85,8 +85,7 @@ export function buildSweepPod(id: number, locationId: number, cfg: RunnerConfig,
       restartPolicy: 'Never',
       activeDeadlineSeconds: 3600,
       terminationGracePeriodSeconds: 5,
-      ...(cfg.tolerations.length ? { tolerations: cfg.tolerations } : {}),
-      ...(cfg.imagePullSecrets.length ? { imagePullSecrets: cfg.imagePullSecrets.map((name) => ({ name })) } : {}),
+      ...podSchedulingSpec(cfg, { pinned: true }),
       containers: [
         {
           name: 'sweep',
@@ -126,15 +125,21 @@ export interface SweepPod {
 }
 
 /** runner 라벨과 지정한 id 라벨이 모두 있는 리소스의 AI id — 아니면 null. */
-function labeledId(o: KubernetesObject, label: string): number | null {
+export function labeledId(o: KubernetesObject, label: string): number | null {
   const labels = o.metadata?.labels ?? {};
   if (labels[MANAGED_BY_KEY] !== MANAGED_BY_VALUE) return null;
   const v = labels[label];
   return v && /^\d+$/.test(v) ? Number(v) : null;
 }
 
+/** Pod 의 컨테이너 상태 — 이름이 같은 컨테이너, 없으면 첫 컨테이너(정리·모델 목록 받기 Pod 는 컨테이너가 하나다). */
+export function containerStatusOf(pod: V1Pod, name: string) {
+  const statuses = pod.status?.containerStatuses ?? [];
+  return statuses.find((s) => s.name === name) ?? statuses[0];
+}
+
 /** 시각 문자열·Date 를 Date 로 — 읽을 수 없으면 undefined. */
-function toDate(v: Date | string | undefined): Date | undefined {
+export function toDate(v: Date | string | undefined): Date | undefined {
   if (!v) return undefined;
   const at = new Date(v);
   return Number.isNaN(at.getTime()) ? undefined : at;
@@ -178,8 +183,7 @@ function readSweepPod(id: number, pod: V1Pod): SweepPod {
     deleting: Boolean(pod.metadata?.deletionTimestamp),
   };
   if (pod.metadata?.resourceVersion) sweep.resourceVersion = pod.metadata.resourceVersion;
-  const statuses = pod.status?.containerStatuses ?? [];
-  const terminated = (statuses.find((s) => s.name === 'sweep') ?? statuses[0])?.state?.terminated;
+  const terminated = containerStatusOf(pod, 'sweep')?.state?.terminated;
   const message = terminated?.message?.trim();
   if (message && /^\d+$/.test(message)) sweep.freedKib = Number(message);
   if (message === 'skip') sweep.skipped = true;

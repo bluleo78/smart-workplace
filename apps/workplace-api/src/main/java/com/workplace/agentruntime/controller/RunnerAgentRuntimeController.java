@@ -4,12 +4,15 @@ import com.workplace.agentruntime.dto.RunnerAgentKeyResponse;
 import com.workplace.agentruntime.dto.RunnerClaudeSecretResponse;
 import com.workplace.agentruntime.dto.RunnerDesiredResponse;
 import com.workplace.agentruntime.dto.RunnerLoginSecretResponse;
+import com.workplace.agentruntime.dto.RunnerModelProbeResultRequest;
+import com.workplace.agentruntime.dto.RunnerModelProbeSecretResponse;
 import com.workplace.agentruntime.dto.RunnerObservedRequest;
 import com.workplace.agentruntime.dto.RunnerObservedResponse;
 import com.workplace.agentruntime.dto.RunnerPrincipal;
 import com.workplace.agentruntime.dto.RunnerReposSecretResponse;
 import com.workplace.agentruntime.realtime.RunnerSseRegistry;
 import com.workplace.agentruntime.service.RunnerDesiredStateService;
+import com.workplace.agentruntime.service.RunnerModelProbeService;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.CacheControl;
@@ -19,6 +22,7 @@ import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
@@ -35,6 +39,7 @@ import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 public class RunnerAgentRuntimeController {
 
   private final RunnerDesiredStateService service;
+  private final RunnerModelProbeService modelProbes;
   private final RunnerSseRegistry sseRegistry;
 
   /** 이 위치에 떠 있어야 할 AI 목록. */
@@ -89,6 +94,28 @@ public class RunnerAgentRuntimeController {
     return ResponseEntity.ok()
         .cacheControl(CacheControl.noStore())
         .body(service.reposSecret(principal, agentUserId));
+  }
+
+  /**
+   * 모델 목록 받기용 로그인 정보 원문(WP-3014) — 캐시 금지. 이 위치의 유효 PENDING 받기만(다른 위치·끝남·만료·없음은
+   * RUNNER_SECRET_NOT_FOUND 404).
+   */
+  @GetMapping("/model-probes/{probeId}/secret")
+  public ResponseEntity<RunnerModelProbeSecretResponse> modelProbeSecret(
+      @AuthenticationPrincipal RunnerPrincipal principal, @PathVariable long probeId) {
+    return ResponseEntity.ok()
+        .cacheControl(CacheControl.noStore())
+        .body(modelProbes.secret(principal, probeId));
+  }
+
+  /** 모델 목록 받기 결과 보고(WP-3014) — 204. 이 위치의 받기가 아니면 404, 이미 끝났거나 만료된 받기의 늦은 결과는 204 로 받고 무시한다. */
+  @PutMapping("/model-probes/{probeId}/result")
+  public ResponseEntity<Void> modelProbeResult(
+      @AuthenticationPrincipal RunnerPrincipal principal,
+      @PathVariable long probeId,
+      @RequestBody RunnerModelProbeResultRequest req) {
+    modelProbes.result(principal, probeId, req);
+    return ResponseEntity.noContent().build();
   }
 
   /** 변경 스트림 — 첫 코멘트 connected, 이벤트 agent-runtime.changed {"locationId":n}. */

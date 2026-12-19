@@ -43,6 +43,13 @@ export interface RunnerDesiredAgent {
   loginRevision?: number | null;
 }
 
+/** 이 위치에서 돌려야 할 Gemini 계정 모델 목록 받기 한 건(WP-3014) — 일회성 Pod 를 image 로 띄운다. */
+export interface RunnerModelProbe {
+  id: number;
+  provider: 'gemini' | string;
+  image: string;
+}
+
 export interface RunnerDesired {
   locationId: number;
   locationName: string;
@@ -51,6 +58,8 @@ export interface RunnerDesired {
   mcpUrl: string;
   apiUrl: string;
   agents: RunnerDesiredAgent[];
+  /** 모델 목록 받기(WP-3014) — 옛 서버는 필드 없음. */
+  modelProbes?: RunnerModelProbe[];
 }
 
 export type RunnerPhase = 'STARTING' | 'RUNNING' | 'STOPPING' | 'STOPPED' | 'FAILED';
@@ -86,6 +95,23 @@ export interface SecretPayloadResponse {
   provider: string;
   payload: string;
 }
+
+/** 모델 목록 받기의 로그인 원문(WP-3014) — payload 는 계정에 저장된 Gemini 로그인 정보 JSON 문자열. 원문이라 로그에 남기지 않는다. */
+export interface ModelProbeSecretResponse {
+  id: number;
+  provider: string;
+  payload: string;
+}
+
+/** 받은 모델 한 개 — Works 의 ModelOption 과 같은 모양(efforts 는 선택). */
+export interface ProbeModelOption {
+  id: string;
+  label: string;
+  efforts?: string[];
+}
+
+/** 모델 목록 받기 결과 — 보고 본문이자 받기 Pod 를 읽은 결과다. ok 면 models, 아니면 reason(64자 이하 짧은 코드). */
+export type ModelProbeResultBody = { ok: true; models: ProbeModelOption[] } | { ok: false; reason: string };
 
 /** AI 의 저장소 토큰 전부(활성만, host 오름차순) — 등록이 없으면 version null·빈 배열. */
 export interface RepoSecretsResponse {
@@ -130,6 +156,10 @@ export interface WorksClient {
     nodeDisks?: ObservedNodeDisk[],
     signal?: AbortSignal,
   ): Promise<ObservedResponse>;
+  /** 모델 목록 받기의 로그인 원문(WP-3014) — 이 위치의 유효한 받기가 아니면(404 RUNNER_SECRET_NOT_FOUND) null. 원문이라 로그에 남기지 않는다. */
+  getModelProbeSecret(id: number, signal?: AbortSignal): Promise<ModelProbeSecretResponse | null>;
+  /** 모델 목록 받기 결과 보고(WP-3014) — 204(본문 없음). 이미 끝난 받기에 늦게 와도 서버가 받고 무시한다. */
+  putModelProbeResult(id: number, body: ModelProbeResultBody, signal?: AbortSignal): Promise<void>;
 }
 
 /**
@@ -193,6 +223,8 @@ export class HttpWorksClient implements WorksClient {
       signal: signal ? AbortSignal.any([timeout, signal]) : timeout,
     });
     if (!res.ok) throw new WorksHttpError(res.status, path, await errorCode(res));
+    // 204(본문 없음)는 JSON 으로 읽지 않는다
+    if (res.status === 204) return undefined as T;
     return (await res.json()) as T;
   }
 
@@ -213,13 +245,26 @@ export class HttpWorksClient implements WorksClient {
   }
 
   /** `…/secrets/<name>` 를 받는다 — 등록된 연결이 없으면(404 RUNNER_SECRET_NOT_FOUND) null. 그 밖의 오류는 던진다. */
-  private async getSecretOrNull(agentUserId: number, name: 'claude' | 'login', signal?: AbortSignal): Promise<SecretPayloadResponse | null> {
+  private getSecretOrNull(agentUserId: number, name: 'claude' | 'login', signal?: AbortSignal): Promise<SecretPayloadResponse | null> {
+    return this.getOrNull<SecretPayloadResponse>(`/agents/${agentUserId}/secrets/${name}`, signal);
+  }
+
+  /** GET 한 결과를 돌려주되 404 RUNNER_SECRET_NOT_FOUND 면 null — 그 밖의 오류는 던진다. */
+  private async getOrNull<T>(path: string, signal?: AbortSignal): Promise<T | null> {
     try {
-      return await this.call<SecretPayloadResponse>('GET', `/agents/${agentUserId}/secrets/${name}`, undefined, signal);
+      return await this.call<T>('GET', path, undefined, signal);
     } catch (e) {
       if (e instanceof WorksHttpError && e.status === 404 && e.code === 'RUNNER_SECRET_NOT_FOUND') return null;
       throw e;
     }
+  }
+
+  getModelProbeSecret(id: number, signal?: AbortSignal): Promise<ModelProbeSecretResponse | null> {
+    return this.getOrNull<ModelProbeSecretResponse>(`/model-probes/${id}/secret`, signal);
+  }
+
+  async putModelProbeResult(id: number, body: ModelProbeResultBody, signal?: AbortSignal): Promise<void> {
+    await this.call<void>('PUT', `/model-probes/${id}/result`, body, signal);
   }
 
   getRepoSecrets(agentUserId: number, signal?: AbortSignal): Promise<RepoSecretsResponse> {

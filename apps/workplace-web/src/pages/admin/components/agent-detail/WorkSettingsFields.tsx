@@ -1,17 +1,21 @@
 // 작업 설정 칸(WP-1281) — 방식이 정한 칸(모델·추론 강도·대기열 라벨 등) + 실행 환경. 칸 설명·자원 안내는 매뉴얼 15장 「작업 설정을 바꾼다」 도움말 절(agent.run.settings)에 있다(WP-1507).
 // 「실행 › 작업 설정」 묶음과, 다른 방식에서 이 방식으로 바꿀 때 펼치는 칸이 함께 쓴다. 칸은 방식 정의대로 그린다 — 이 화면은 방식 이름을 모른다.
 
+import { Loader2 } from 'lucide-react';
+
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/overlay/select';
+import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 
 import { useAgentBoundAccount } from '../../../../hooks/queries/useAgentAccounts';
 import { useAgentProviderCredentialMeta } from '../../../../hooks/queries/useAgentProviderCredential';
 import { useAgentLocations } from '../../../../hooks/queries/useAgentRuntime';
-import { useAgentModels } from '../../../../hooks/queries/useAssistant';
+import { useAgentModels, useRefreshAgentModels } from '../../../../hooks/queries/useAssistant';
 import { accountFits } from '../../../../lib/agentAccount';
 import { modelFieldOptions, withSavedOption } from '../../../../lib/agentModelOptions';
 import { locationOptionLabel } from '../../../../lib/agentRuntimeStatus';
+import { handleApiError } from '../../../../lib/api-error';
 import type { AgentTemplateConfigField, AgentTemplateOption } from '../../../../types/agentRuntime';
 import { DEFAULT_LOCATION, type WorkSettingsDraft } from './useWorkSettingsDraft';
 
@@ -110,20 +114,42 @@ function AccountModelSelect({ field, draft, agentId, id }: { field: AgentTemplat
   // 돌리고, 그 실패가 「불러오지 못해」로 잘못 보이기 때문이다. 연결 조회는 AI 계정 묶음·방식 바꾸기 확인 창과 같은 훅(같은 캐시)이다.
   const fits = connected != null && accountFits(connected, { mode: 'WORKSPACE', template: draft.template });
   const models = useAgentModels(fits ? agentId : null, fits ? boundAccount?.id ?? null : null);
-  const { options, hint } = modelFieldOptions({
+  const { options, hint, status } = modelFieldOptions({
     field,
     account,
     credential: { provider: connected, isPending: credential.isPending },
     query: { data: models.data, error: models.error, isPending: models.isPending },
     saved: draft.config[field.key],
   });
+  // 「다시 받기」·「목록 받기」(WP-3014) — Gemini 계정의 목록을 못 받았거나 받은 적이 없을 때만 보인다(probeFailed·probeNone 은 Gemini 계정에서만 나온다). 목록 키와 같은 계정 id 를 넘긴다.
+  const refreshLabel = status === 'probeFailed' ? '다시 받기' : status === 'probeNone' ? '목록 받기' : null;
+  const refresh = useRefreshAgentModels(agentId, boundAccount?.id ?? null);
+  // 409(이미 받는 중)는 훅이 처리한다(던지지 않고 목록을 다시 조회) — 여기 오는 오류는 그 밖의 것뿐이다.
+  const onRefresh = () => refresh.mutate(undefined, { onError: (error) => handleApiError(error, '모델 목록을 다시 받지 못했습니다.') });
   return (
     <>
       <FieldSelect field={field} draft={draft} id={id} options={options} />
       {hint && (
-        <p className="text-xs text-muted-foreground" data-testid={`agent-runtime-config-${field.key}-hint`}>
-          {hint}
-        </p>
+        // 좁은 화면에서는 문구만 줄바꿈하고 「다시 받기」는 오른쪽에 붙어 있게 한다(문구 min-w-0 + 단추 shrink-0).
+        <div className="flex items-start justify-between gap-2">
+          <p className="flex min-w-0 items-start gap-1.5 text-xs text-muted-foreground" data-testid={`agent-runtime-config-${field.key}-hint`}>
+            {status === 'probing' && <Loader2 className="mt-0.5 size-3 shrink-0 animate-spin" aria-hidden="true" />}
+            <span>{hint}</span>
+          </p>
+          {refreshLabel && (
+            <Button
+              type="button"
+              variant="link"
+              size="sm"
+              className="h-auto shrink-0 p-0 text-xs"
+              disabled={refresh.isPending}
+              onClick={onRefresh}
+              data-testid={`agent-runtime-config-${field.key}-refresh`}
+            >
+              {refreshLabel}
+            </Button>
+          )}
+        </div>
       )}
     </>
   );

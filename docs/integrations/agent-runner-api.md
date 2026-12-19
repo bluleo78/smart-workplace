@@ -46,6 +46,9 @@ Works 가 관리하는 AI(실행 템플릿이 「작업 공간」인 AI)를 실�
         { "name": "repos", "source": "WORKS", "version": 1730505600000, "rotateAfter": null }
       ]
     }
+  ],
+  "modelProbes": [
+    { "id": 17, "provider": "gemini", "image": "docker.io/iacloudops/genia-works-agent-antigravity:1.2.3" }
   ]
 }
 ```
@@ -55,6 +58,7 @@ Works 가 관리하는 AI(실행 템플릿이 「작업 공간」인 AI)를 실�
 - `generation` 은 Pod 환경변수 `GENIA_AGENT_GENERATION` 으로도 넣는다. 이 값이 있어야 Pod 안의 AI 가 상태를 보고한다(아래 「AI 상태 보고」 — 없으면 보고하지 않아 쉴 때 교체가 늦어진다).
 - `mcpUrl`·`apiUrl` 은 Pod 의 MCP 주소와 `GENIA_WORKS_API_URL`(`/api/v1` 까지 포함) 로 넣는다.
 - 실행 템플릿이 사라진 AI 는 싣지 않는다(띄울 방법이 없다 — 관리자 화면이 따로 알린다).
+- `modelProbes` 는 이 위치에서 돌려야 할 Gemini 계정 모델 목록 받기(WP-3014)다 — 없으면 빈 목록. 아래 「모델 목록 받기(일회성 Pod)」.
 
 #### 언제 Pod 를 다시 만드나 — `generation` 과 `applyNow`
 
@@ -154,6 +158,31 @@ Works 가 그 AI 의 키(`ak_…`)를 새로 발급해 **원문을 이 응답으
 - 이 위치에서 켜져 있는 AI 만(아니면 404 `RUNNER_AGENT_NOT_FOUND`). 등록이 없으면 `version: null`·빈 `tokens`(404 가 아니다).
 - 토큰을 등록·교체·폐기하면 `version` 이 바뀐다 — 다시 받아 Secret 의 `repo-*` 키를 모두 바꾼다. 이것은 `generation` 을 올리지 않는다. gh 로그인이 Pod 시작 때 고정되므로 runner 가 Pod 를 다시 만든다(계약 문서 「저장소 토큰」).
 - 받을 때마다 Works 가 각 토큰의 「최근 사용」을 갱신한다. 받은 원문은 로그에 남기지 않는다.
+
+### 모델 목록 받기(일회성 Pod) — `GET …/runner/model-probes/{id}/secret`·`PUT …/runner/model-probes/{id}/result`
+
+Gemini 로그인 계정을 넣거나 원문을 바꾸면(WP-3014) Works 가 그 계정의 모델 목록 받기를 이 위치에 맡긴다. runner 는 AI Pod 와 별개로 **일회성 Pod 를 한 번** 돌려 `agy models` 결과를 보고한다. desired 의 `modelProbes[]`(`{id, provider:"gemini", image}`)에 있는 항목이 그 일이고, 변경 스트림 이벤트가 오거나 다음 조회 때 보인다. 받기 한 건은 요청 뒤 5분이 지나면 Works 가 실패(`timeout`)로 보고 desired 에서 뺀다 — Pod 는 `activeDeadlineSeconds` 240초(kubelet 이 Pod 를 받은 때부터 — 이미지 받기 시간 포함)로 만들고, runner 는 컨테이너가 시작(`state.running.startedAt`)한 지 90초가 지나도 안 끝났으면 `deadline` 으로 보고한 뒤 지운다. 이미지를 정상적으로 받는 중(ContainerCreating)은 실패가 아니다 — 받지 못하는(ErrImagePull·ImagePullBackOff) 채 1분이 넘으면 `image`. 그 밖에 runner 는 같은 이름의 남의 Pod·Secret 이 있으면 원문을 받지 않고 `conflict`, 클러스터가 만들기를 거절하면 `rejected`, CreateContainerConfigError 면 `config`, 만든 지 3분(오토스케일러 노드 추가 대기)이 지나도 배치되지 못하면 `unschedulable` 로 바로 보고한다. 받기 Secret 이 이미 있으면 원문을 다시 받지 않는다.
+
+**원문 받기** — `GET /api/v1/agent-runtime/runner/model-probes/{id}/secret` (`Cache-Control: no-store`)
+
+```json
+{ "id": 17, "provider": "gemini", "payload": "{\"token\": {…}, …}" }
+```
+
+- `payload` 는 계정에 저장된 Gemini 로그인 정보 JSON 원문이다. runner 는 Pod 의 Secret(로그인 정보)에 그대로 넣고 해석하지 않으며 로그에 남기지 않는다.
+- 404 `RUNNER_SECRET_NOT_FOUND`: 이 위치의 유효한 받기가 아님 — 다른 위치·없는 id·이미 끝남·5분 지남(이때 Works 가 실패로 기록한다)·그 사이 계정 원문이 바뀌었거나 폐기됨. runner 는 그 받기를 그만둔다.
+
+**Pod 계약** — runner 는 desired 의 `image`(antigravity 작업 공간 이미지)로 Pod 하나를 만들고, 받은 `payload` 를 AI Pod 의 로그인 정보와 같은 방식으로 넣어 `agy models` 를 돌린 뒤 **종료 메시지**(termination message)에 한 줄 JSON 을 남기고 끝낸다. 성공은 `{"models":[{"id":"gemini-4-neon-high","label":"Gemini 4 Neon (High)","efforts":["LOW","HIGH"]}],"truncated":false}`(`efforts`·`truncated` 는 선택), 실패는 `{"error":"<코드>"}`(예: `sign_in`·`timeout`·`parse`)다. 토큰·원문은 담지 않는다. 끝난 Pod 는 runner 가 지운다.
+
+**결과 보고** — `PUT /api/v1/agent-runtime/runner/model-probes/{id}/result` → `204`
+
+```json
+{ "ok": true, "models": [{ "id": "gemini-4-neon-high", "label": "Gemini 4 Neon (High)", "efforts": ["LOW", "HIGH"] }] }
+{ "ok": false, "reason": "sign_in" }
+```
+
+- 종료 메시지의 `models` 를 `ok:true`·`models` 로, `error` 를 `ok:false`·`reason` 으로 옮긴다. 목록은 중복을 덜고 최대 100개만 저장하며 `reason` 은 64자로 자른다.
+- 이미 끝났거나 5분이 지난 받기에 늦게 온 결과는 `204` 로 받고 **무시한다**(끝난 상태를 되돌리지 않는다). 이 위치의 받기가 아니거나 없는 id 면 404 `RUNNER_SECRET_NOT_FOUND`.
 
 ### 관찰 상태 보고 — `POST /api/v1/agent-runtime/runner/observed`
 

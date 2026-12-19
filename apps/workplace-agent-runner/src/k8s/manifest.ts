@@ -7,6 +7,7 @@ import type {
   V1EnvVar,
   V1PersistentVolumeClaim,
   V1Pod,
+  V1PodSpec,
   V1ResourceRequirements,
   V1Secret,
   V1Volume,
@@ -121,13 +122,37 @@ export interface RepoMount {
 }
 
 /** agent 컨테이너 사용자 — 작업 공간 이미지의 agent 사용자와 같은 UID/GID. */
-const AGENT_UID = 1001;
+export const AGENT_UID = 1001;
 const DIND_SOCKET_DIR = '/dind';
 
 export const podName = (agentUserId: number) => `agent-${agentUserId}`;
 export const pvcName = (agentUserId: number) => `agent-${agentUserId}-work`;
 export const secretName = (agentUserId: number) => `agent-${agentUserId}`;
 export const configMapName = (agentUserId: number) => `agent-${agentUserId}`;
+/**
+ * 일회성 Pod(정리·모델 목록 받기)가 쓰는 배치·이미지 받기 설정 — 설정에 값이 있을 때만 싣는다(nodeSelector·tolerations·imagePullSecrets).
+ * `pinned` 는 Pod 가 nodeName 으로 이미 노드에 못 박혀 있다는 뜻 — 그러면 nodeSelector 는 싣지 않는다(정리 Pod 는 폴더가 있는 그 노드에 바로 간다).
+ */
+export function podSchedulingSpec(cfg: RunnerConfig, opts: { pinned?: boolean } = {}): Partial<Pick<V1PodSpec, 'nodeSelector' | 'tolerations' | 'imagePullSecrets'>> {
+  return {
+    ...(!opts.pinned && Object.keys(cfg.nodeSelector).length ? { nodeSelector: cfg.nodeSelector } : {}),
+    ...(cfg.tolerations.length ? { tolerations: cfg.tolerations } : {}),
+    ...(cfg.imagePullSecrets.length ? { imagePullSecrets: cfg.imagePullSecrets.map((name) => ({ name })) } : {}),
+  };
+}
+
+/**
+ * 추가 CA(WP-1276) 마운트 — 설정에 ConfigMap 이 있으면 그 `ca.crt` 를 `/run/genia/ca` 폴더째 꽂는 마운트·볼륨, 없으면 undefined.
+ * AI Pod 와 모델 목록 받기 Pod(WP-3014)가 같은 규칙으로 꽂게 한 곳에 둔다 — 이미지가 이 경로를 시스템 CA 와 합친다(lib.sh setup_ca).
+ */
+export function caBundle(cfg: RunnerConfig): { mount: V1VolumeMount; volume: V1Volume } | undefined {
+  if (!cfg.caConfigMap) return undefined;
+  return {
+    mount: { name: 'ca-bundle', mountPath: '/run/genia/ca', readOnly: true },
+    volume: { name: 'ca-bundle', configMap: { name: cfg.caConfigMap, items: [{ key: 'ca.crt', path: 'ca.crt' }] } },
+  };
+}
+
 /** hostPath 방식의 노드 쪽 작업 폴더 — `<상위 폴더>/agent-<id>`. */
 export const workHostDir = (base: string, agentUserId: number) => `${base}/agent-${agentUserId}`;
 
@@ -393,9 +418,10 @@ export function buildAgentResources(
     });
   }
   // 추가 CA(WP-1276) — 위치에 둔 ConfigMap 의 ca.crt 를 폴더째 꽂는다. 이미지가 시스템 CA 와 합친다(계약 문서 「추가 CA」).
-  if (cfg.caConfigMap) {
-    volumeMounts.push({ name: 'ca-bundle', mountPath: '/run/genia/ca', readOnly: true });
-    volumes.push({ name: 'ca-bundle', configMap: { name: cfg.caConfigMap, items: [{ key: 'ca.crt', path: 'ca.crt' }] } });
+  const ca = caBundle(cfg);
+  if (ca) {
+    volumeMounts.push(ca.mount);
+    volumes.push(ca.volume);
   }
   if (dindSidecar) volumes.push({ name: 'dind-storage', emptyDir: { sizeLimit: cfg.dindStorageLimit } });
 

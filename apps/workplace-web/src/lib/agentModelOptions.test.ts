@@ -247,12 +247,51 @@ describe('modelFieldOptions — Antigravity 템플릿(gemini 계정)', () => {
   const call = (query: AgentModelsQuery, saved = 'gemini-4-neon-high') =>
     modelFieldOptions({ field: GEMINI_FIELD, account: 'gemini', credential: { provider: 'gemini', isPending: false }, query, saved })
 
-  test('보고 전(빈 목록)이면 awaitingReport — 정적 선택지 그대로, 새 안내', () => {
+  test('받기 기록도 보고도 없으면(빈 목록) probeNone — 정적 선택지 그대로, 목록 받기 안내', () => {
     const r = call(loaded({ provider: 'gemini', models: [] }))
 
-    expect(r.status).toBe('awaitingReport')
+    expect(r.status).toBe('probeNone')
     expect(values(r)).toEqual(STATIC_VALUES)
-    expect(r.hint).toBe('기본 모델 목록을 보여 줍니다. AI를 켜면 이 계정이 실제로 쓸 수 있는 목록으로 바뀝니다.')
+    expect(r.hint).toBe('이 계정의 모델 목록을 아직 받지 않아 기본 목록을 보여 줍니다. 목록을 받거나 AI를 켜면 실제 목록으로 바뀝니다.')
+  })
+
+  // WP-3014 — 계정을 넣거나 로그인 정보를 바꾸면 서버가 켜지 않아도 목록을 받는다. 받는 동안·실패 뒤에도 정적(기본) 목록에서 고를 수 있다.
+  test('probing — 받는 중이면 정적 선택지 그대로, 받는 중 문구(보고 전 안내가 아님)', () => {
+    const r = call(loaded({ provider: 'gemini', models: [], probe: 'PENDING' }))
+
+    expect(r.status).toBe('probing')
+    expect(values(r)).toEqual(STATIC_VALUES)
+    expect(r.hint).toBe('이 계정의 모델 목록을 받는 중입니다…')
+  })
+
+  test('probeFailed — 받지 못했으면 정적 선택지 그대로, 실패 문구', () => {
+    const r = call(loaded({ provider: 'gemini', models: [], probe: 'FAILED' }))
+
+    expect(r.status).toBe('probeFailed')
+    expect(values(r)).toEqual(STATIC_VALUES)
+    expect(r.hint).toBe('이 계정의 모델 목록을 받지 못해 기본 목록을 보여 줍니다. AI를 켜면 실제 목록으로 바뀝니다.')
+  })
+
+  test('probe 가 null 이거나 없고 목록이 비었으면 probeNone(다른 로그인 계정의 awaitingReport 는 위 genia 테스트)', () => {
+    expect(call(loaded({ provider: 'gemini', models: [], probe: null })).status).toBe('probeNone')
+    expect(call(loaded({ provider: 'gemini', models: [] })).status).toBe('probeNone')
+  })
+
+  test('받은 목록이 오면 probe 는 무시하고 live — 보고 목록으로 바꾼다', () => {
+    const models = [{ id: 'gemini-5-test', label: 'Gemini 5 Test' }]
+    for (const probe of ['PENDING', 'FAILED'] as const) {
+      const r = call(loaded({ provider: 'gemini', models, probe }), 'gemini-5-test')
+
+      expect(r.status).toBe('live')
+      expect(values(r)).toEqual(['gemini-5-test'])
+    }
+  })
+
+  test('받는 중·실패여도 정적 밖 저장값은 맨 앞에 덧붙이고 「목록에 없습니다」 안내는 내지 않는다', () => {
+    const r = call(loaded({ provider: 'gemini', models: [], probe: 'FAILED' }), 'gemini-3-old')
+
+    expect(values(r)).toEqual(['gemini-3-old', ...STATIC_VALUES])
+    expect(r.hint).not.toBe(SAVED_NOT_IN_REPORT_HINT)
   })
 
   test('보고가 정적과 같으면 중복 없이 순서 그대로', () => {

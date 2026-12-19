@@ -8,6 +8,7 @@ import com.workplace.jooq.tables.AgentAccount;
 import com.workplace.jooq.tables.AgentAccountBinding;
 import com.workplace.jooq.tables.AgentAccountGroup;
 import com.workplace.jooq.tables.AgentAccountLoginRefresh;
+import com.workplace.jooq.tables.AgentAccountModelProbe;
 import com.workplace.jooq.tables.AgentAccountUsage;
 import com.workplace.jooq.tables.AgentAccountUsageCheck;
 import com.workplace.jooq.tables.AgentApiKey;
@@ -248,6 +249,11 @@ public class Tables {
      * The table <code>public.agent_account_login_refresh</code>.
      */
     public static final AgentAccountLoginRefresh AGENT_ACCOUNT_LOGIN_REFRESH = AgentAccountLoginRefresh.AGENT_ACCOUNT_LOGIN_REFRESH;
+
+    /**
+     * Gemini 계정 모델 목록 받기 — secret_version 한 건당 한 행(WP-3014)
+     */
+    public static final AgentAccountModelProbe AGENT_ACCOUNT_MODEL_PROBE = AgentAccountModelProbe.AGENT_ACCOUNT_MODEL_PROBE;
 
     /**
      * The table <code>public.agent_account_usage</code>.

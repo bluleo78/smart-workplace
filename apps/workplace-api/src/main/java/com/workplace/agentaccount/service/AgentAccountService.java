@@ -11,6 +11,7 @@ import com.workplace.agentaccount.exception.AgentAccountGroupNotFoundException;
 import com.workplace.agentaccount.exception.AgentAccountInUseException;
 import com.workplace.agentaccount.exception.AgentAccountNotFoundException;
 import com.workplace.agentaccount.exception.AgentAccountOrderMismatchException;
+import com.workplace.agentaccount.probe.ModelProbeService;
 import com.workplace.agentaccount.repository.AgentAccountBindingRepository;
 import com.workplace.agentaccount.repository.AgentAccountGroupRepository;
 import com.workplace.agentaccount.repository.AgentAccountRepository;
@@ -106,6 +107,7 @@ public class AgentAccountService {
   private final ObjectMapper objectMapper;
   private final AgentRuntimeImmediateInputs immediateInputs;
   private final AgentAccountUsageRepository usageRepository;
+  private final ModelProbeService modelProbes;
   private final AgentAccountUsageProperties usageProperties;
   private final AnthropicCredentialVerifier anthropicVerifier;
 
@@ -411,21 +413,41 @@ public class AgentAccountService {
       String status,
       Long createdBy,
       boolean serverRefreshReady) {
+    long id;
     try {
-      return accounts.insert(
-          provider,
-          label,
-          encryptionService.encrypt(parts.plaintext()),
-          parts.accountEmail(),
-          parts.lastRefreshedAt(),
-          status,
-          parts.fingerprint(),
-          createdBy,
-          serverRefreshReady,
-          parts.workspaceId());
+      id =
+          accounts.insert(
+              provider,
+              label,
+              encryptionService.encrypt(parts.plaintext()),
+              parts.accountEmail(),
+              parts.lastRefreshedAt(),
+              status,
+              parts.fingerprint(),
+              createdBy,
+              serverRefreshReady,
+              parts.workspaceId());
     } catch (IntegrityConstraintViolationException e) {
       throw duplicateOr(e);
     }
+    // WP-3014: 이관 백필(serverRefreshReady=false)은 받기를 걸지 않는다 — 재시작마다 옛 Gemini 연결이 한꺼번에 받기 Pod 를 띄우고,
+    // runner 가
+    // 없으면 FAILED(no_location) 행만 쌓인다. 이관된 계정은 화면의 「목록 받기」 로 받는다.
+    if (serverRefreshReady) requestModelProbe(provider, id);
+    return id;
+  }
+
+  /**
+   * Gemini 계정이면 그 계정의 현재 secret_version 으로 모델 목록 받기를 요청한다(WP-3014) — AI 를 켜지 않아도 그 계정의 실제 모델 목록이
+   * 화면에 보이게. 등록·기존 연결 등록 다리·원문 교체가 {@code insertAccount}·{@code replaceSecret} 를 거치므로 한 곳에서 건다(시작
+   * 때의 이관 백필은 {@code insertAccount} 가 걸러 부르지 않는다). 받기 요청은 위치가 없어도 던지지 않으므로(FAILED 행으로 남김) 계정 저장을 막지
+   * 않는다. 다른 종류 계정은 아무것도 하지 않는다.
+   */
+  private void requestModelProbe(String provider, long accountId) {
+    if (!AgentProviders.GEMINI.equals(provider)) return;
+    accounts
+        .findActive(accountId)
+        .ifPresent(row -> modelProbes.request(accountId, row.secretVersion()));
   }
 
   /**
@@ -460,6 +482,8 @@ public class AgentAccountService {
     }
     // 남은 사용량·실패 이유는 옛 키의 것이다 — 같은 트랜잭션에서 비워 「모름」으로 두고, 다음 회차가 간격을 기다리지 않고 새 키를 조회하게 한다(WP-1449).
     usageRepository.resetForNewSecret(id);
+    // 새 secret_version 의 모델 목록 받기를 요청한다(Gemini 만, WP-3014) — 옛 버전의 받기 결과는 현재 버전이 아니라 자연히 가려진다.
+    requestModelProbe(provider, id);
     // 원문을 바꾸면 secret_version 이 새로 나와 이 계정을 쓰는 모든 AI 의 desired 버전이 바뀐다 — runner 가 폴링을 기다리지 않고 다시
     // 받아 가게 알린다(generation 은 그대로). 미뤄 둔 generation 의 NOW 표시는 위에서 계정 행보다 먼저 했다.
     immediateInputs.notifyChanged(boundAgents, callerId);

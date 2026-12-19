@@ -1,0 +1,116 @@
+#!/usr/bin/env bash
+# Gemini 계정 모델 목록 받기용 일회성 Pod 의 프로그램(WP-3014) — runner 가 계정의 로그인 정보로 이 이미지를 한 번 띄워 `agy models` 를 묻고,
+# 결과 JSON 을 종료 메시지(기본 /dev/termination-log)에 적고 끝난다. 엔트리포인트(감독·칸·플러그인)는 거치지 않는다 — 다만 추가 CA 는
+# 엔트리포인트와 같은 lib.sh 의 setup_ca 로 합친다(runner 가 AI Pod 처럼 /run/genia/ca 를 꽂는다 — 사내 프록시 등에서 agy 가 Google 에 닿게).
+# lib.sh 가 bash 라 이 파일도 bash 로 돈다(이미지의 /bin/sh 는 dash).
+#
+# 입력(env 는 모두 테스트용 — Pod 는 아무 env 도 주지 않는다):
+#   MODEL_PROBE_LOGIN   로그인 정보 파일(기본 /run/genia/login-info — runner 가 Secret 을 읽기 전용으로 마운트)
+#   MODEL_PROBE_OUT     결과를 적을 파일(기본 /dev/termination-log)
+#   AGY_BIN             agy 실행 파일(기본 agy), AGY_MODELS_TIMEOUT agy models 를 기다릴 최대 초(기본 60)
+#   GENIA_RUN_DIR       추가 CA 를 찾을 폴더(기본 /run/genia — ca/ca.crt), GENIA_SYSTEM_CA 합칠 시스템 CA(lib.sh 기본값)
+# 출력(한 줄 JSON — runner 가 그대로 파싱한다):
+#   성공(종료 0)  {"models":[{"id","label","efforts":[]}…]} — 4096 바이트를 넘으면 뒤 모델부터 덜어 내고 "truncated":true 를 덧붙인다.
+#   실패(종료 1)  {"error":"sign_in|timeout|parse|failed"} — 사유 코드 하나만. 토큰·agy 원문 출력은 어디에도 내지 않는다.
+# 로그인 토큰은 에이전트 Pod 의 seed_login 과 같게 심는다: 내용 그대로(600) $HOME/.gemini/antigravity-cli/antigravity-oauth-token-unified +
+# 빈 600 `-session` 표식(agy 가 이 표식으로 구독 로그인을 인식한다). 목록 해석(agy_models_json)은 같은 폴더의 lib-antigravity.sh 를 쓴다.
+# lib.sh·lib-antigravity.sh 는 엔트리포인트와 같은 순서로 source 한다 — 둘 다 정의·기본값만 있는 파일이라 AI_DIR 없이 읽어도 되고,
+# 여기서는 setup_ca·agy_models_json 만 부른다(antigravity_env 등은 부르지 않는다).
+
+umask 077
+
+LOGIN=${MODEL_PROBE_LOGIN:-/run/genia/login-info}
+OUT=${MODEL_PROBE_OUT:-/dev/termination-log}
+MAX_BYTES=4096 # 종료 메시지 한도(쿠버네티스 4096 바이트)
+WORK=""        # 받은 원문·오류를 두는 임시 폴더 — 끝날 때 토큰과 함께 지운다
+HOME_TMP=""    # HOME 을 쓸 수 없어 만든 임시 홈(있을 때만) — 끝날 때 지운다
+
+# 결과를 OUT 에 적는다 — emit <JSON 한 줄>. 줄바꿈 없이 적는다(한도 계산에 끼지 않게). OUT 에 못 써도 조용히 넘어간다(종료 코드로 이미 알 수 있다).
+emit() {
+  printf '%s' "$1" > "$OUT" 2>/dev/null
+}
+
+# 실패로 끝낸다 — fail <코드>. 임시 파일(토큰 포함)을 치우고 {"error":"<코드>"} 를 적은 뒤 종료 1.
+fail() {
+  cleanup
+  emit "{\"error\":\"$1\"}"
+  echo "model-probe: $1" >&2 # 코드만 — 로그에서 사유를 볼 수 있게(비밀 없음)
+  exit 1
+}
+
+# 임시 폴더와 심은 토큰을 지운다 — Pod 는 곧 사라지지만 임시 HOME 이든 이미지 HOME 이든 토큰을 남기지 않는다.
+cleanup() {
+  [ -z "$AGY_TOKEN" ] || rm -f "$AGY_TOKEN" "${AGY_TOKEN}-session"
+  [ -z "$WORK" ] || rm -rf "$WORK"
+  [ -z "$HOME_TMP" ] || rm -rf "$HOME_TMP"
+}
+
+# HOME 을 정한다 — 이미지의 /home/agent 가 쓸 수 없으면(읽기 전용·소유 불일치) 임시 폴더를 홈으로 쓴다.
+if [ -z "${HOME:-}" ] || [ ! -d "$HOME" ] || [ ! -w "$HOME" ]; then
+  HOME_TMP=$(mktemp -d 2>/dev/null) || {
+    emit '{"error":"failed"}'
+    echo "model-probe: failed" >&2
+    exit 1
+  }
+  HOME=$HOME_TMP
+fi
+export HOME
+
+# lib-antigravity.sh 는 source 때 HOME 으로 AGY_TOKEN 을 정하므로 HOME 을 정한 뒤에 읽는다. AGY_BIN 도 여기서 기본값(agy)이 정해진다.
+# lib.sh 는 이미지에서 같은 폴더(/opt/genia/bin)에 있고, 저장소에서 돌릴 때(테스트)는 Claude Code 이미지 폴더의 것을 읽는다(엔트리포인트와 같은 규칙).
+AGY_TOKEN=""
+here=$(dirname "$0")
+COMMON_LIB="$here/lib.sh"
+[ -f "$COMMON_LIB" ] || COMMON_LIB="$here/../../workplace-agent-claude-code/bin/lib.sh"
+LIB="$here/lib-antigravity.sh"
+[ -r "$COMMON_LIB" ] || fail failed
+[ -r "$LIB" ] || fail failed
+# shellcheck source=../../workplace-agent-claude-code/bin/lib.sh
+. "$COMMON_LIB"
+# shellcheck source=lib-antigravity.sh
+. "$LIB"
+TIMEOUT_SECS=${AGY_MODELS_TIMEOUT:-60}
+
+# 추가 CA(사내 프록시·자체 서명 등) — 엔트리포인트와 같은 단계(setup_ca): /run/genia/ca/ca.crt 가 있으면 시스템 CA 와 합친 묶음을
+# $HOME 에 두고 SSL_CERT_FILE·NODE_EXTRA_CA_CERTS 등을 내보내 agy 가 물려받는다. 없으면 아무것도 하지 않고, 합치지 못해도 경고만 남긴다.
+setup_ca
+
+# 로그인 정보가 없거나 비었으면 agy 를 띄울 것도 없다(runner 가 받지 못한 경우).
+[ -s "$LOGIN" ] || fail sign_in
+
+WORK=$(mktemp -d 2>/dev/null) || fail failed
+RAW="$WORK/raw"
+ERR="$WORK/err"
+
+# 토큰 심기 — 내용 그대로(변환 없음) 600 으로, 같은 이름의 빈 -session 표식도 600 으로.
+mkdir -p "$(dirname "$AGY_TOKEN")" || fail failed
+cat "$LOGIN" > "$AGY_TOKEN" || fail failed
+: > "${AGY_TOKEN}-session" || fail failed
+chmod 600 "$AGY_TOKEN" "${AGY_TOKEN}-session" || fail failed
+
+# agy models — 제한 시간 안에 끝나야 한다. 표준 입력은 막고(물음이 와도 멈추지 않게) 출력·오류는 임시 파일로만 받는다(화면에 내지 않는다).
+# 종료 124 는 timeout 이 시간 초과로 끊은 것, 137 은 SIGTERM 을 무시해 -k 5 뒤 SIGKILL 로 끊은 것(둘 다 timeout). 그 밖의 비 0 은 로그인 안 됨 문구(sign in)가 출력·오류에 있으면 sign_in, 아니면 failed.
+rc=0
+timeout -k 5 "$TIMEOUT_SECS" "$AGY_BIN" models </dev/null > "$RAW" 2> "$ERR" || rc=$?
+if [ "$rc" = 124 ] || [ "$rc" = 137 ]; then
+  fail timeout
+elif [ "$rc" != 0 ]; then
+  if grep -qi 'sign in' "$RAW" "$ERR" 2>/dev/null; then
+    fail sign_in
+  fi
+  fail failed
+fi
+
+# 목록 해석 — 모델이 하나도 없으면 실패(빈 목록을 결과로 남기지 않는다).
+BODY=$(agy_models_json "$RAW") || fail parse
+
+# 종료 메시지 한도 — 넘으면 뒤 모델부터 덜어 내고 "truncated":true 를 붙인다(붙은 뒤의 크기로 잰다). 모델 하나로도 넘으면 쓸 수 없는 결과다.
+RESULT=$(printf '%s' "$BODY" | jq -c --argjson max "$MAX_BYTES" '
+  def size: tojson | utf8bytelength;
+  def fit: if ((. + {truncated: true} | size) > $max) and ((.models | length) > 1) then (.models |= .[:-1]) | fit else . end;
+  if size <= $max then . else fit | .truncated = true end' 2>/dev/null) || fail parse
+[ "$(printf '%s' "$RESULT" | wc -c)" -le "$MAX_BYTES" ] || fail parse
+
+cleanup
+emit "$RESULT"
+exit 0

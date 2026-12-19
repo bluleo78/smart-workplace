@@ -10,6 +10,7 @@ import com.workplace.jooq.Public;
 import com.workplace.jooq.tables.AgentAccountBinding.AgentAccountBindingPath;
 import com.workplace.jooq.tables.AgentAccountGroup.AgentAccountGroupPath;
 import com.workplace.jooq.tables.AgentAccountLoginRefresh.AgentAccountLoginRefreshPath;
+import com.workplace.jooq.tables.AgentAccountModelProbe.AgentAccountModelProbePath;
 import com.workplace.jooq.tables.AgentAccountUsage.AgentAccountUsagePath;
 import com.workplace.jooq.tables.AgentAccountUsageCheck.AgentAccountUsageCheckPath;
 import com.workplace.jooq.tables.Tenant.TenantPath;
@@ -313,6 +314,19 @@ public class AgentAccount extends TableImpl<AgentAccountRecord> {
             _agentAccountLoginRefresh = new AgentAccountLoginRefreshPath(this, null, Keys.AGENT_ACCOUNT_LOGIN_REFRESH__AGENT_ACCOUNT_LOGIN_REFRESH_ACCOUNT_ID_FKEY.getInverseKey());
 
         return _agentAccountLoginRefresh;
+    }
+
+    private transient AgentAccountModelProbePath _agentAccountModelProbe;
+
+    /**
+     * Get the implicit to-many join path to the
+     * <code>public.agent_account_model_probe</code> table
+     */
+    public AgentAccountModelProbePath agentAccountModelProbe() {
+        if (_agentAccountModelProbe == null)
+            _agentAccountModelProbe = new AgentAccountModelProbePath(this, null, Keys.AGENT_ACCOUNT_MODEL_PROBE__AGENT_ACCOUNT_MODEL_PROBE_ACCOUNT_ID_FKEY.getInverseKey());
+
+        return _agentAccountModelProbe;
     }
 
     private transient AgentAccountUsagePath _agentAccountUsage;

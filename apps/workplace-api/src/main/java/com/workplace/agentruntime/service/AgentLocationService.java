@@ -96,6 +96,18 @@ public class AgentLocationService {
     return locations.findDefaultId();
   }
 
+  /**
+   * 그 위치의 runner 가 지금 연결돼 있는가(WP-3014) — 토큰을 {@link #CONNECTED_WITHIN} 안에 쓴 위치만 true. 없는 위치·다른
+   * 워크스페이스 위치는 false. 계정 모델 목록 받기가 일을 맡길 위치를 고를 때 쓴다.
+   */
+  @Transactional(readOnly = true)
+  public boolean isConnected(long locationId) {
+    return locations
+        .findById(locationId)
+        .map(r -> connectionOf(r) == LocationConnection.CONNECTED)
+        .orElse(false);
+  }
+
   /** AI 의 실제 위치 — 지정 위치 ?? 기본 위치(둘 다 없으면 null). 실행 설정·상태 보고가 이벤트를 낼 위치를 정할 때 쓴다. */
   @Transactional(readOnly = true)
   public Long effectiveLocationId(Long locationId) {

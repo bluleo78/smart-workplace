@@ -80,6 +80,7 @@ import {
   type ActualAgent,
 } from './plan.js';
 import { refVersion, secretFetches } from './secrets.js';
+import { reconcileModelProbes } from './model-probe.js';
 import type { PodCommand } from './screen.js';
 import type { ObservedQuota, RunnerDesired, RunnerDesiredAgent, RunnerObservedAgent, WorksClient } from './works/client.js';
 import type { Logger } from './works/events.js';
@@ -514,11 +515,23 @@ export class Reconciler {
     // 끊긴 회차는 새 일(정리·AI 별 할 일·STOPPED 보고)을 시작하지 않는다(WP-2409)
     signal?.throwIfAborted();
     const sweep = await this.sweepLeftovers(desired.locationId, resources, collected.sweeps, round.leftovers, new Set(desiredById.keys()), actualIds, workNodeIds(actual), signal);
+    // Gemini 계정 모델 목록 받기(WP-3014) — AI 와 상관없는 일회성 Pod 라 정리 다음에 따로 돈다. 끊김 말고는 던지지 않고, 도는 중인 받기가 있으면 곧 다시 보자는 힌트를 낸다
+    signal?.throwIfAborted();
+    const probeRetry = await reconcileModelProbes({
+      cluster: this.cluster,
+      works: this.works,
+      desired,
+      resources,
+      cfg: this.cfg,
+      signal,
+      log: this.log,
+      now: this.now,
+    });
     const runnable = actions.filter((a) => !sweep.held.has(a.agentUserId));
     const retries = await mapLimit(runnable, CONCURRENCY, (action) => this.runAction(action, round));
     signal?.throwIfAborted();
     const afterStopped = sooner(retries.reduce(sooner, undefined), await this.reportStopped(round.stops, signal));
-    const retry = sooner(afterStopped, sweep.retry);
+    const retry = sooner(sooner(afterStopped, sweep.retry), probeRetry);
 
     // 마지막 STOPPED 보고 조각에서 끊긴 회차는 성공이 아니다 — /healthz 가 쓰는 성공 시각을 남기지 않는다(WP-2409)
     signal?.throwIfAborted();

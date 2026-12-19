@@ -1,5 +1,6 @@
 package com.workplace.agentaccount;
 
+import static com.workplace.jooq.Tables.AGENT_ACCOUNT_MODEL_PROBE;
 import static com.workplace.jooq.Tables.AGENT_RUNTIME_SETTING;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -552,6 +553,24 @@ class AgentAccountBackfillTest extends IntegrationTestBase {
   }
 
   // ---- runner 버전 이어받기(일하던 Pod 를 다시 만들지 않는다) ----
+
+  /**
+   * WP-3014: 시작 때의 이관 백필은 옛 Gemini 연결로 계정을 만들어도 모델 목록 받기(받기 행)를 걸지 않는다 — 재시작마다 받기 Pod 가 한꺼번에 뜨거나
+   * runner 가 없을 때 FAILED 행이 쌓이지 않게. 반면 사람이 등록하는 경로는 받기를 건다.
+   */
+  @Test
+  void backfillDoesNotRequestModelProbeForGemini() {
+    String gemini =
+        "{\"token\":{\"access_token\":\"a\",\"refresh_token\":\"secret-refresh-xyz\","
+            + "\"expiry\":\"2026-12-16T05:00:00Z\"},\"auth_method\":\"oauth\",\"unified\":{\"x\":1}}";
+    long agent = podAgentWithLegacy("antigravity", "gemini", gemini);
+
+    assertThat(runBackfill()).isEqualTo(1);
+
+    long accountId = boundAccount(agent).orElseThrow();
+    assertThat(accountRow(accountId).provider()).isEqualTo("gemini");
+    assertThat(dsl.fetchCount(AGENT_ACCOUNT_MODEL_PROBE)).isZero();
+  }
 
   /** 원하는 상태를 RUN 으로 바로 바꾼다 — runner 계약만 보려고 행을 직접 고친다. */
   private void run(long agent) {

@@ -23,8 +23,8 @@ import {
   updateMyAssistantSettings,
   updateWorkspaceAssistantSettings,
 } from '../../api/assistant';
-import { getAgentModels, getMyAssistantModels } from '../../api/models';
-import { isNotFoundError } from '../../lib/api-error';
+import { getAgentModels, getMyAssistantModels, refreshAgentModels } from '../../api/models';
+import { apiErrorStatus, isNotFoundError } from '../../lib/api-error';
 import { GENIA_LOGIN_POLL_MS } from '../../lib/geniaLogin';
 import type { GeniaLoginResponse, GeniaLoginStartRequest } from '../../types/agentAccount';
 import type { UpdateAssistantSettings } from '../../types/assistant';
@@ -147,6 +147,38 @@ export function useAgentModels(userId: number | null, accountId?: number | null)
     enabled: userId != null,
     staleTime: 5 * 60_000,
     queryFn: () => getAgentModels(userId as number),
+    // WP-3014: Gemini 계정 목록을 받는 중(probe=PENDING)이면 5초마다 다시 조회해 새로고침 없이 결과를 보인다.
+    // 서버가 5분 지난 PENDING 을 읽을 때 FAILED 로 돌려주므로 조회는 거기서 저절로 멈춘다(상한을 따로 두지 않는다).
+    refetchInterval: (query) => (query.state.data?.probe === 'PENDING' ? MODEL_PROBE_POLL_MS : false),
+  });
+}
+
+/** 받는 중 다시 조회하는 간격(ms). */
+const MODEL_PROBE_POLL_MS = 5_000;
+
+/**
+ * 관리자 — Gemini 계정 모델 목록 다시 받기(WP-3014). 성공(202)하면 응답(PENDING)을 같은 키의 목록 캐시에 넣어 곧바로 「받는 중」으로 보이고
+ * 그 뒤 다시 조회가 이어받는다. 이미 받는 중이라 409 면 오류가 아니므로 던지지 않고 목록을 다시 조회해 받는 중으로 맞춘다(409 처리는 여기 한 곳) —
+ * 그 밖의 오류 토스트는 호출 측이 한다.
+ *
+ * @param accountId useAgentModels 에 준 것과 같은 묶음 계정 id(키가 같아야 같은 캐시를 채운다)
+ */
+export function useRefreshAgentModels(userId: number | null, accountId?: number | null) {
+  const qc = useQueryClient();
+  const key = providerModelsKeys.forAgent(userId, accountId ?? null);
+  return useMutation({
+    mutationFn: async () => {
+      try {
+        return await refreshAgentModels(userId as number);
+      } catch (error) {
+        if (apiErrorStatus(error) !== 409) throw error;
+        await qc.invalidateQueries({ queryKey: key });
+        return null;
+      }
+    },
+    onSuccess: (data) => {
+      if (data) qc.setQueryData(key, data);
+    },
   });
 }
 
