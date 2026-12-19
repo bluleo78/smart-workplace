@@ -270,6 +270,15 @@ test('dockerfileBakesOpencodeConfigSeedWithSameVersion', () => {
   assert.match(dockerfile, /--save-exact/);
   // 시드 최상위 package.json 의 plugin 이 정확한 버전(OPENCODE_VERSION)으로 고정됐는지 빌드가 확인한다.
   assert.match(dockerfile, /\.dependencies\["@opencode-ai\/plugin"\]' \S+package\.json\)" = "\$\{OPENCODE_VERSION\}"/);
+  // 시드 package.json 에 overrides 를 설치 전에 써 둔다(WP-3078) — 전이 의존 cross-spawn·toml 을 수정판에 고정. 설치 뒤 쓰면 lock 과 어긋나 opencode 가 다시 설치한다.
+  assert.match(dockerfile, /"overrides":\s*\{\s*"cross-spawn":\s*"7\.1\.2",\s*"toml":\s*"5\.0\.1"\s*\}/);
+  const iOverrides = dockerfile.search(/"overrides":\s*\{\s*"cross-spawn"/);
+  const iInstall = dockerfile.indexOf('"@opencode-ai/plugin@${OPENCODE_VERSION}"');
+  assert.ok(iOverrides > 0 && iInstall > iOverrides, 'overrides 쓰기 → plugin 설치 순서');
+  // 빌드가 트리 전체의 설치 판을 검사한다 — 다른 판이 하나라도 남으면 이미지가 빌드되지 않는다.
+  // 대상·기대값은 시드 package.json 의 overrides 에서 읽는다 — 판은 overrides 한 곳(위 단언)에만 적는다.
+  assert.match(dockerfile, /npm query --prefix \/opt\/genia\/opencode-config-seed "\$\(jq -r '\.overrides \| keys \| map\("#" \+ \.\) \| join\(", "\)' \/opt\/genia\/opencode-config-seed\/package\.json\)"/);
+  assert.match(dockerfile, /= "\$\(jq -r '\.overrides \| to_entries\[\] \| "\\\(\.key\)@\\\(\.value\)"' \/opt\/genia\/opencode-config-seed\/package\.json \| sort\)"/);
   const ep = readFileSync(entrypoint, 'utf8');
   const i = ep.indexOf('\nopencode_env'), j = ep.indexOf('\nseed_opencode_deps'), k = ep.indexOf('\nwrite_opencode_config');
   assert.ok(i > 0 && j > i && k > j, 'opencode_env → seed_opencode_deps → write_opencode_config 순서');

@@ -17,9 +17,9 @@ ARG NPM_TAR_VERSION=7.5.24
 # playwright-cli(WP-1404) — 화면 탐색 스킬이 쓰는 브라우저 명령. 두 작업 공간 이미지가 같은 버전을 쓴다.
 ARG PLAYWRIGHT_CLI_VERSION=0.1.15
 # GitLab CLI(WP-1276) — 플러그인 gw-repo 가 GitLab MR 을 다룰 때 쓴다. apt 에 없어 공식 릴리스 .deb 를 아키텍처별 해시로 확인해 받는다.
-ARG GLAB_VERSION=1.135.0
-ARG GLAB_SHA256_AMD64=e2eba0ce951b1cdf96b7f7b5a81a6048df38f7ee9b62013c771cfbf9c8302a05
-ARG GLAB_SHA256_ARM64=8d11f94990025840e659f9578dde2ca2baf9f33cfc4d32a2a0cb499b64e8c4e1
+ARG GLAB_VERSION=1.140.0
+ARG GLAB_SHA256_AMD64=ae615c2ab15169ab257f757732c52bf41ec884214d50281e03200bd70f2e0ede
+ARG GLAB_SHA256_ARM64=4c9e0359204ad51558b5c4fc8540b5b6c85681c2eec1da54585f23e815f16a0a
 # kubectl(WP-2136) — 배포 담당 AI 가 허용 목록 ServiceAccount(WP-2135)로 운영에 반영할 때 쓴다. 다른 AI 는 토큰이 없어 써도 아무것도 못 한다.
 # 운영·PoC 서버(v1.36)와 같은 minor 로 고정한다(kubectl 은 서버와 ±1 minor 까지 맞는다 — 클러스터를 올리면 함께 올린다).
 ARG KUBECTL_VERSION=v1.36.8
