@@ -307,14 +307,19 @@ report_models() {
 # 규칙(WP-3042):
 #   - .status 가 "SUCCESS" 가 아니면 실패. command.data.groups 에 name 이 "Gemini Models" 인 계열이 없어도 실패.
 #   - 창 매핑은 "5h" → fiveHour, "weekly" → weekly. remaining_fraction 이 0~1 숫자가 아닌 버킷은 무시한다(범위 밖 값을 서버에 보내지 않게).
-#   - usedPercent = (1 - remaining_fraction) × 100 을 소수 둘째 자리로 반올림. resetsAt 은 reset_time 이 문자열일 때만 싣는다(안 쓴 창에는 없다).
+#   - usedPercent = (1 - remaining_fraction) × 100 을 소수 둘째 자리로 반올림. resetsAt 은 reset_time 이 UTC ISO-8601 시각(예 2026-12-19T23:51:13Z, 소수 초 허용)으로 읽힐 때만 싣는다(안 쓴 창에는 없다).
+#     꼴을 정규식으로 먼저 보고(strptime 은 자릿수 모자람·앞뒤 공백을 받아 준다) 다시 시각 글자로 바꿔 같을 때만 받는다(2월 30일·60초 같은 없는 시각을 거른다).
+#     형식이 다른 값(빈 글자·오프셋·다른 꼴)은 그 칸만 빼고 보낸다 — 서버의 Instant 파싱이 실패하면 보고 전체가 400 이 되어 10분마다 실패하기 때문이다.
 #   - secondary* 는 name 에 "Claude" 가 든 계열(Claude and GPT models)의 같은 창 값 — 화면의 title 로만 쓰이고 판정에는 안 쓰인다.
 #   - Gemini 계열 창이 하나도 안 나오면 실패 — 빈 값을 보내 마지막 값을 흐리지 않게. 깨진 JSON·빈 출력도 실패(1).
 # shellcheck disable=SC2016 # jq 프로그램이라 셸이 풀지 않게 작은따옴표로 둔다.
 AGY_USAGE_JQ='def valid_bucket($w): select(.window == $w and (.remaining_fraction | type) == "number" and .remaining_fraction >= 0 and .remaining_fraction <= 1);
   def first_bucket($groups; $w): [ $groups[] | (.buckets // [])[] | valid_bucket($w) ] | first;
   def pct: (((1 - .remaining_fraction) * 10000) | round) / 100;
-  def reset($key): if (.reset_time | type) == "string" then { ($key): .reset_time } else {} end;
+  def iso_utc: type == "string"
+    and test("^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]+)?Z$")
+    and (sub("\\.[0-9]+Z$"; "Z") as $s | ($s | try (fromdateiso8601 | todateiso8601) catch null) == $s);
+  def reset($key): if (.reset_time | iso_utc) then { ($key): .reset_time } else {} end;
   if .status != "SUCCESS" then error("status") else . end
   | [ .command.data.groups[]? ] as $groups
   | [ $groups[] | select(.name == "Gemini Models") ] as $gemini

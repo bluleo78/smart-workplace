@@ -17,8 +17,9 @@ import org.springframework.stereotype.Service;
  * 서버가 저장된 로그인으로 직접 조회하지 못하는(Pod 의 로그인이 풀릴 수 있는) 종류라 Pod 가 보고한다.
  *
  * <p>저장 조건은 모델 목록 보고({@code AgentReportedModelService})와 같은 결이다 — AI 가 묶인 계정이 폐기되지 않은 Gemini 이고 보고의
- * loginVersion 이 그 계정의 현재 {@code secret_version} 일 때만 저장한다. 아니면(묶음 없음·Claude 같은 다른 종류·계정을 바꾸는 중의 옛
- * Pod·테넌트 미정) 조용히 무시한다 — Pod 가 어긋남으로 실패 신호를 받지 않게. 평문 로그인 정보는 다루지 않고 로그에도 아무것도 싣지 않는다.
+ * loginVersion 이 지금 묶음의 runner 로그인 version({@code AgentAccountPodSource.versionId} — 보통 계정의 {@code
+ * secret_version}, 이관 백필 AI 는 옛 연결 id)일 때만 저장한다. 아니면(묶음 없음·Claude 같은 다른 종류·계정을 바꾸는 중의 옛 Pod·테넌트 미정)
+ * 조용히 무시한다 — Pod 가 어긋남으로 실패 신호를 받지 않게. 평문 로그인 정보는 다루지 않고 로그에도 아무것도 싣지 않는다.
  */
 @Service
 @RequiredArgsConstructor

@@ -234,7 +234,8 @@ public class AgentAccountUsageCollector {
   /**
    * Pod 가 올린 사용량을 저장한다(WP-3042) — Gemini 계정은 서버가 조회하지 못해 Pod 가 보고한다. 트랜잭션 안에서 계정 행을 잠가 폐기되지 않았고
    * {@code secretVersion} 이 지금 버전과 같을 때만 서버 조회와 같은 성공 저장 경로({@link #applySuccess})를 탄다 — 아니면 저장 없이
-   * false. 조회 임대는 잡지도 풀지도 않는다(서버가 조회하지 않는 계정이라 임대가 없고, 있어도 다른 조회의 것이다).
+   * false. 조회 임대는 잡지 않는다. 성공 저장({@link AgentAccountUsageRepository#saveSuccess})이 조회 기록 행의
+   * 임대(lease_until)를 비우지만, Gemini 는 서버 주기 조회 대상이 아니라 잡힌 임대가 없어 다른 조회를 끊지 않는다.
    *
    * <p>현재 테넌트(TenantContext)가 tenantId 로 서 있어야 한다.
    *

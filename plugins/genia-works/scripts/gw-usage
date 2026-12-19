@@ -3,8 +3,8 @@
 # 표준 입력은 {"fiveHour":{"usedPercent":12.5,"resetsAt":"…"},"weekly":{"usedPercent":40}} 한 덩어리(JSON)다. 창 하나만 있어도 된다.
 # 왜: Antigravity(Gemini) 계정의 사용량은 Pod 안에서만(`agy usage --json`) 알 수 있어, 뽑은 값을 이 스크립트로 보고하고 관리자 AI 계정 표의 막대가 그 보고를 받아 쓴다.
 # - GENIA_AGENT_GENERATION(runner 가 Pod 에 넣는 generation)이 없으면 Works 가 띄운 AI 가 아니다 — 서버에 보내지 않고 조용히 끝낸다.
-# - GENIA_LOGIN_VERSION(Pod 가 받은 로그인 정보의 version = 묶인 계정의 secret_version)이 없으면 로그인이 없다 — 보고할 사용량이 의미 없어 조용히 끝낸다.
-#   있으면 본문에 "loginVersion" 으로 덧붙여 보낸다 — 서버는 그것이 AI 가 묶인 Gemini 계정의 지금 secret_version 과 같을 때만 저장한다(관리자가 로그인을 바꾼 직후 옛 Pod 의
+# - GENIA_LOGIN_VERSION(Pod 가 받은 runner 로그인 version — 보통 묶인 계정의 secret_version, 이관 백필 AI 는 옛 연결 id)이 없으면 로그인이 없다 — 보고할 사용량이 의미 없어 조용히 끝낸다.
+#   있으면 본문에 "loginVersion" 으로 덧붙여 보낸다 — 서버는 그것이 AI 가 묶인 Gemini 계정의 지금 로그인 version 과 같을 때만 저장한다(관리자가 로그인을 바꾼 직후 옛 Pod 의
 #   보고가 새 계정의 사용량으로 저장되는 것을 막는다). 표준 입력 {"fiveHour"…} 모양은 그대로이고 jq 로 덧붙인다(gw-agent-projects·gw-repo 와 같은 의존).
 # - 보고는 최선 노력이다: 실패해도(키 없음·서버 오류·닿지 못함·입력 이상) 일을 막지 않고 표준 오류에 한 줄만 알린 뒤 늘 종료 0.
 # - 성공하면 아무것도 출력하지 않는다(서버는 204). 서버는 묶인 계정이 Gemini 가 아니면 저장 없이 204 로 무시한다.
