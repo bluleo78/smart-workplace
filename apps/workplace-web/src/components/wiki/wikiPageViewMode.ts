@@ -8,8 +8,11 @@
  * 캐시만 있는 노트(다른 노트에 갔다 돌아옴)는 재조회 중에도 바로 에디터로 그리되, 그 재조회가 실패하면 오류 화면(#788)이다 —
  * 그 사이 지워진 노트를 캐시로 붙잡으면 낡은 제목·빈 본문·접근 불가 띠에 갇혀 나갈 길이 없다.
  * 처음부터 못 불러온 노트(데이터 없음)도 오류 화면이다.
+ *
+ * 'load-error'(WP-3050) — 404·403 이 아닌 실패(5xx·네트워크)는 「없음·권한 없음」 안내 대신 다시 시도가 있는 실패 안내다.
+ * 실패 뒤 다시 부르는 동안(TanStack 이 pending 으로 돌려 'loading' 이 됨)에도 같은 안내를 둔다 — 떼어지면 초점이 사라진다(lib/queryFailure).
  */
-export type WikiPageViewMode = 'empty' | 'loading' | 'error' | 'editor'
+export type WikiPageViewMode = 'empty' | 'loading' | 'error' | 'load-error' | 'editor'
 
 export function wikiPageViewMode(i: {
   pageId: number | null
@@ -19,7 +22,15 @@ export function wikiPageViewMode(i: {
   dataId: number | undefined
   /** 이 화면에서 pageId 의 조회 성공을 확인했다(isConfirmedLoad). */
   loadedInThisView: boolean
+  /** 실패 종류(useFailureKindWithoutData + isWikiPageGone) — false 면 404·403 이 아닌 실패(지금이거나 다시 부르는 중). */
+  failureIsGone?: boolean
 }): WikiPageViewMode {
+  const mode = baseMode(i)
+  return i.failureIsGone === false && (mode === 'error' || mode === 'loading') ? 'load-error' : mode
+}
+
+/** 실패 종류를 보기 전의 분기 — 없음·불러오는 중·오류·에디터. */
+function baseMode(i: { pageId: number | null; isLoading: boolean; isError: boolean; dataId: number | undefined; loadedInThisView: boolean }): WikiPageViewMode {
   if (i.pageId == null) return 'empty'
   // 다른 노트의 데이터로 에디터를 그리지 않도록 id 까지 맞춘다(placeholderData 를 나중에 켜도 안전).
   const hasPage = i.dataId === i.pageId

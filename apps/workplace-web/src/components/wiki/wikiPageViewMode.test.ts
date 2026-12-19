@@ -29,6 +29,15 @@ describe('wikiPageViewMode', () => {
   // 다른 노트에 갔다 돌아오는 사이 지워진 노트 — 캐시만 있고 이 화면에서 확인한 적이 없으므로 #788 오류 화면으로 간다.
   it('캐시로 다시 연 노트가 재조회에서 실패하면 오류 화면', () =>
     expect(wikiPageViewMode({ ...base, isError: true, loadedInThisView: false })).toBe('error'))
+  // WP-3050: 404·403 이 아닌 실패는 다시 시도가 있는 실패 안내 — 다시 부르는 중(pending → loading)에도 그대로.
+  it('404·403 이 아닌 첫 조회 실패는 load-error', () =>
+    expect(wikiPageViewMode({ ...base, isError: true, dataId: undefined, loadedInThisView: false, failureIsGone: false })).toBe('load-error'))
+  it('실패 뒤 다시 부르는 중에도 load-error', () =>
+    expect(wikiPageViewMode({ ...base, isLoading: true, dataId: undefined, loadedInThisView: false, failureIsGone: false })).toBe('load-error'))
+  it('404·403 실패는 그대로 오류 화면', () =>
+    expect(wikiPageViewMode({ ...base, isError: true, dataId: undefined, loadedInThisView: false, failureIsGone: true })).toBe('error'))
+  it('이 화면에서 불러온 노트는 5xx 재조회 실패에도 에디터 유지(WP-296)', () =>
+    expect(wikiPageViewMode({ ...base, isError: true, failureIsGone: false })).toBe('editor'))
 })
 
 // 이 화면에서 "불러온 것으로 확인"하는 시점 — 캐시가 아니라 이번 조회가 성공으로 끝났을 때만.
