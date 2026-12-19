@@ -34,6 +34,7 @@ import {
   wakeCheckMessage,
   workLoopPrompt,
   mainDirOf,
+  driverMainDir,
 } from '../genia/loop.js'
 import { sameProcessStart } from '../genia/external-driver.mjs'
 import { TurnWatch, descendantPids, turnLimitsFromEnv, cutNotice, TURN_MAX_MS, TURN_REPEAT_MAX, TURN_INVALID_MAX, TURN_KILL_GRACE_MS, WAIT_REPEAT_FACTOR } from '../genia/turn-watch.js'
@@ -1254,6 +1255,28 @@ test('mainDirOf: 저장소 폴더·워크트리에서 main 폴더를, 저장소 
   git(sepWork, 'init', '-q', '--separate-git-dir', join(sepGit, 'g'))
   assert.equal(mainDirOf(sepWork), sepWork)
   for (const d of [repo, dirname(wt), outside, sepWork, sepGit]) rmSync(d, { recursive: true, force: true })
+})
+
+test('driverMainDir: AI 폴더가 git 저장소여도 repos/<키> 저장소를 MAIN 으로, 그 자리가 main 폴더가 아니면 undefined (WP-3038 리뷰 후속)', () => {
+  const git = (cwd, ...a) => spawnSync('git', ['-C', cwd, ...a], { encoding: 'utf8' })
+  const ai = realpathSync(mkdtempSync(join(tmpdir(), 'wp3038-ai-')))
+  git(ai, 'init', '-q') // AI 폴더 자체가 git 저장소
+  const wp = join(ai, 'repos', 'WP')
+  mkdirSync(wp, { recursive: true })
+  git(wp, 'init', '-q')
+  mkdirSync(join(ai, 'repos', 'OPS'), { recursive: true }) // 저장소가 아닌 자리 — git 이 위로 올라가 AI 폴더를 낸다
+  const other = realpathSync(mkdtempSync(join(tmpdir(), 'wp3038-other-')))
+  git(other, 'init', '-q')
+  // cwd 가 AI 폴더여도 repos/WP 를 MAIN 으로 낸다(예전에는 AI 폴더 저장소가 나갔다).
+  assert.equal(driverMainDir({ agentDir: ai, projectKey: 'WP', cwd: ai }), wp)
+  // repos/OPS 는 저장소가 아니다 — cwd(칸은 그 자리 자체)로 다시 구하지 않고 undefined. AI 폴더 저장소를 내지 않는다.
+  assert.equal(driverMainDir({ agentDir: ai, projectKey: 'OPS', cwd: join(ai, 'repos', 'OPS') }), undefined)
+  assert.equal(driverMainDir({ agentDir: ai, projectKey: 'OPS', cwd: other }), undefined)
+  // repos/<키> 가 없어도 undefined.
+  assert.equal(driverMainDir({ agentDir: ai, projectKey: 'NONE', cwd: ai }), undefined)
+  // 칸이 아니면(agentDir 없음) cwd 그대로.
+  assert.equal(driverMainDir({ agentDir: undefined, projectKey: 'WP', cwd: other }), other)
+  for (const d of [ai, other]) rmSync(d, { recursive: true, force: true })
 })
 
 test('mainDirOf: bare 저장소의 워크트리는 main 폴더를 구할 수 없어 undefined, GIT_DIR 이 있어도 cwd 를 본다 (WP-3038)', () => {

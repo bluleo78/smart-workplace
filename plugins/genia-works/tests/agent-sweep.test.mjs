@@ -314,6 +314,32 @@ test('agent-sweep --skip-active: 살아 있는 칸이 쥔 저장소는 list 도 
   }
 });
 
+test('agent-sweep --skip-active: 잠금 확인(loop-lock status)이 실패하는 저장소는 칸이 쥐었는지 몰라 건너뛴다 (WP-3038 리뷰 후속)', async (t) => {
+  const f = fixture(t);
+  const ops = f.repo('OPS');
+  f.worktree(ops, 'OPS-7', 'fix/ops-7');
+  // 다른 저장소의 연결된 워크트리(.git 이 파일) — 저장소로는 세지만 main 폴더가 아니어서 loop-lock status 가 MAIN 거절로 exit 2.
+  const src = mkdtempSync(join(tmpdir(), 'sweep-src-'));
+  t.after(() => rmSync(src, { recursive: true, force: true }));
+  spawnSync('git', ['-C', src, 'init', '-q']);
+  spawnSync('git', ['-C', src, '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '--allow-empty', '-m', 'i']);
+  const plain = join(f.aiDir, 'repos', 'ZZ');
+  spawnSync('git', ['-C', src, 'worktree', 'add', '-q', '--detach', plain]);
+  writeFileSync(join(plain, 'keep.txt'), 'x');
+  const srv = await fakeServer({ 'OPS-7': 'DONE' });
+  try {
+    const r = await runAsync(f, 'agent-sweep', ['--skip-active', f.aiDir], { GENIA_WORKS_API_URL: srv.url, ...fakePs(f) });
+    assert.equal(r.status, 0, r.stderr);
+    assert.deepEqual(lines(r.stdout), [
+      ['OPS', 'removed OPS-7'],
+      ['ZZ', 'skip 잠금 확인 실패(2) — 건너뜀'],
+    ]);
+    assert.equal(existsSync(join(plain, 'keep.txt')), true); // 떠난 저장소 판정·폴더 지우기까지 가지 않았다
+  } finally {
+    srv.close();
+  }
+});
+
 test('agent-sweep --skip-active: 칸이 없는(잠금 없음·죽은 pid) 저장소는 지금처럼 지운다 (WP-2398)', async (t) => {
   const f = fixture(t);
   const wp = f.repo('WP');

@@ -179,7 +179,16 @@ collect_local() {
     printf '%s\n' "${_w_b%.*}"
   done | LC_ALL=C sort -u)
   for _w_k in $_w_keys; do
-    _w_st=$("$here/bg-job" status "$MAIN" "$_w_k" 2>/dev/null | head -n 1)
+    # exit 2(MAIN 거절 — WP-3038 — 같은 사용 오류)는 삼키지 않고 한 줄 알린다(리뷰 후속). 상태는 지금처럼 unknown 으로 지문에 넣는다.
+    # 구동기(loop.js wakeCheck)는 stdout 만 읽어 이 줄이 남지 않을 수 있다 — 사람이 부를 때·감시 창 로그에 남는다.
+    _w_out=$("$here/bg-job" status "$MAIN" "$_w_k" 2>/dev/null)
+    if [ $? = 2 ]; then
+      echo "gw-wake-check: bg-job status 가 exit 2(MAIN 거절 등)로 끝나 백그라운드 작업 $_w_k 상태를 보지 못했습니다: $MAIN" >&2
+    fi
+    # 첫 줄만 — 파이프·head 를 띄우지 않고 읽는다.
+    IFS= read -r _w_st <<EOF || :
+$_w_out
+EOF
     _w_st=${_w_st%% *}
     [ -n "$_w_st" ] || _w_st=unknown
     _w_jl="$_w_jl

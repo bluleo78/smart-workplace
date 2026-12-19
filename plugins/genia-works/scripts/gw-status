@@ -64,13 +64,32 @@ gw_status_main() {
     printf %s "$GW_STATUS_MAIN"
     return 0
   fi
+  # AI 폴더 자리와 git 으로 구한 값은 bg-job 이 받는 MAIN(gw_check_main 통과)일 때만 낸다(WP-3038 리뷰 후속) — 거절될 값을 내면 bg-job status 가
+  # exit 2 로 끝나 도는 풀테스트를 못 보고 IDLE 이 나간다. 검사는 하위 셸에서 해 GIT_* 지우기가 이 스크립트에 번지지 않게 한다.
+  # AI 폴더 자리가 있는데 main 폴더가 아니면 git 으로 다시 구하지 않는다 — 칸의 cwd 는 그 자리 자체라 git 이 위로 올라가 AI 폴더 저장소를 낸다
+  # (genia/loop.js driverMainDir 와 같은 규칙 — 함께 고친다).
   if [ -n "${GENIA_WORKS_AGENT_DIR:-}" ] && [ -n "${GENIA_WORKS_PROJECT:-}" ] && [ -d "$GENIA_WORKS_AGENT_DIR/repos/$GENIA_WORKS_PROJECT" ]; then
+    (gw_check_main "$GENIA_WORKS_AGENT_DIR/repos/$GENIA_WORKS_PROJECT" 2>/dev/null) || return 1
     printf %s "$GENIA_WORKS_AGENT_DIR/repos/$GENIA_WORKS_PROJECT"
     return 0
   fi
-  _gs_common=$(git rev-parse --path-format=absolute --git-common-dir 2>/dev/null) || _gs_common=""
-  [ -n "$_gs_common" ] || return 1
-  dirname "$_gs_common"
+  # main 폴더 후보 — git-dir 이 common-dir 과 같으면 show-toplevel(--separate-git-dir 클론도 작업 폴더), 아니면(연결된 워크트리) common-dir 의 부모.
+  # loop.js mainDirOf 와 같은 규칙이다.
+  _gs_rp=$(git rev-parse --path-format=absolute --git-dir --git-common-dir --show-toplevel 2>/dev/null) || return 1
+  {
+    IFS= read -r _gs_gd
+    IFS= read -r _gs_cd
+    IFS= read -r _gs_tl
+  } <<EOF
+$_gs_rp
+EOF
+  if [ "$_gs_gd" = "$_gs_cd" ]; then
+    _gs_cand=$_gs_tl
+  else
+    _gs_cand=$(dirname "$_gs_cd") || return 1
+  fi
+  (gw_check_main "$_gs_cand" 2>/dev/null) || return 1
+  printf %s "$_gs_cand"
 }
 # 바꿔 보고했는지(1) — 서버가 그 보고에 DRAIN·RESTART 로 답하면 끝에서 HOLD 로 바꿔 낸다(아래).
 _gs_converted=0
@@ -135,8 +154,16 @@ gw_status_running_job() {
     gw_older_than_min "$_gj_pid" "$_gj_max" && _gj_over=1
     # 키 있는 이슈 작업을 이미 골랐고 이 작업은 상한 안이면 결과가 정해졌으니 bg-job 을 부르지 않는다.
     [ -n "$_gj_over" ] || [ -z "$_gs_job_key" ] || continue
-    # 파이프의 종료 코드는 head 의 것이라 실패하지 않는다 — 읽지 못하면 빈 값이라 running 이 아니다.
-    _gj_st=$("$here/bg-job" status "$_gs_main" "$_gj_name" 2>/dev/null | head -n 1)
+    # 읽지 못하면 빈 값이라 running 이 아니다. exit 2(MAIN 거절 — WP-3038 — 같은 사용 오류)는 삼키지 않고 한 줄 알린다(리뷰 후속) — 도는 작업을 못 본 까닭이 남게.
+    _gj_out=$("$here/bg-job" status "$_gs_main" "$_gj_name" 2>/dev/null)
+    if [ $? = 2 ]; then
+      echo "gw-status: bg-job status 가 exit 2(MAIN 거절 등)로 끝나 백그라운드 작업 $_gj_name 을 보지 못했습니다: $_gs_main" >&2
+      continue
+    fi
+    # 첫 줄만 — 파이프·head 를 띄우지 않고 읽는다.
+    IFS= read -r _gj_st <<EOF || :
+$_gj_out
+EOF
     [ "${_gj_st%% *}" = running ] || continue
     if [ -n "$_gj_over" ]; then
       if [ "$_gj_name" = green ]; then

@@ -15,7 +15,7 @@ import { execFileSync } from 'node:child_process'
 import { readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { LoopDriver, checkStop, noneDecisionMessage, projectKeyOf, wakeCheck, wakeCheckMessage, startTurnHeartbeat, watchEvents, workLoopPrompt, mainDirOf } from './loop.js'
+import { LoopDriver, checkStop, noneDecisionMessage, projectKeyOf, wakeCheck, wakeCheckMessage, startTurnHeartbeat, watchEvents, workLoopPrompt, driverMainDir } from './loop.js'
 import { TURN_CUT_STREAK_MAX, TurnWatch, cutNotice, descendantPids, turnLimitsFromEnv } from './turn-watch.js'
 
 const DEFAULT_URL = 'https://genia-works.iacloud.kr/mcp'
@@ -224,8 +224,14 @@ export function runExternalDriver({ name, command, setup }) {
     }
   }
 
-  // 구동기는 칸 폴더(= 저장소 main 폴더)에서 뜬다 — 시작 때 한 번 MAIN 절대 경로를 구해 프롬프트로 알린다(WP-3038).
-  const mainDir = mainDirOf(process.cwd())
+  // 시작 때 한 번 MAIN 절대 경로를 구해 프롬프트로 알린다(WP-3038). start-agent 칸은 AI 폴더의 repos/<키> 만 본다 —
+  // AI 폴더 자체가 git 저장소면 cwd 로 구한 값은 엉뚱한 저장소일 수 있다(WP-3038 리뷰 후속). 사람이 띄운 구동기만 cwd 로 구한다.
+  const mainDir = driverMainDir({
+    agentDir: process.env.GENIA_WORKS_AGENT_DIR,
+    // agent-project 가 칸에 넣는 폴더 키를 먼저 쓴다(gw-status 와 같다) — 인자는 사람이 친 대소문자 그대로일 수 있다.
+    projectKey: process.env.GENIA_WORKS_PROJECT || projectKey,
+    cwd: process.cwd(),
+  })
 
   const { run, shutdown } = setup({
     root,
