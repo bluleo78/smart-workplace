@@ -159,6 +159,53 @@ describe('조치 창 — 되돌릴 수 없는 단계 경고', () => {
   })
 })
 
+describe('조치 창 — 질문 단계로 옮기기(WP-3084)', () => {
+  const qModel = {
+    ...model,
+    nodes: [...model.nodes, node('ask', '질문', { type: 'human_task', returnTo: 'a', outcomes: [{ key: 'answered' }] })],
+  } as unknown as WorkflowModel
+  const setupQ = () => {
+    const posts: Record<string, unknown>[] = []
+    const r = renderScreen(
+      <RecoverDialog open onOpenChange={() => {}} issueId={70} projectKey="WP" revision={3} currentNode={model.nodes[4]} model={qModel} canManage onDone={() => {}} />,
+      { handlers: [http.post(base + '/issues/70/workflow/recover', async ({ request }) => { posts.push((await request.json()) as Record<string, unknown>); return HttpResponse.json({}) })] },
+    )
+    return { ...r, posts }
+  }
+
+  it('recoverDialog_moveToQuestionNode_requiresQuestion', async () => {
+    const { user, posts } = setupQ()
+    await user.click(await screen.findByRole('radio', { name: '다른 노드로 옮기기' }))
+    await user.selectOptions(screen.getByRole('combobox', { name: '옮길 노드' }), 'ask')
+    const box = screen.getByRole('textbox', { name: '질문(필수)' })
+    expect(screen.getByText('이슈 챗에 질문 글로 남습니다')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: '확인' })).toBeDisabled()
+    await user.type(box, '   ')
+    expect(screen.getByRole('button', { name: '확인' })).toBeDisabled()
+    // 제로폭 공백만 있어도 서버처럼 빈 질문으로 본다
+    await user.clear(box)
+    await user.paste('\u200B\u200B')
+    expect(screen.getByRole('button', { name: '확인' })).toBeDisabled()
+    await user.clear(box)
+    await user.type(box, '어떻게 할까요?')
+    expect(screen.getByRole('button', { name: '확인' })).toBeEnabled()
+    await user.click(screen.getByRole('button', { name: '확인' }))
+    await waitFor(() => expect(posts).toHaveLength(1))
+    expect(posts[0]).toEqual({ action: 'MOVE_TO', toNode: 'ask', comment: '어떻게 할까요?', expectedRevision: 3 })
+  })
+
+  it('recoverDialog_switchBackToNormalNode_optional', async () => {
+    const { user } = setupQ()
+    await user.click(await screen.findByRole('radio', { name: '다른 노드로 옮기기' }))
+    await user.selectOptions(screen.getByRole('combobox', { name: '옮길 노드' }), 'ask')
+    expect(screen.getByRole('button', { name: '확인' })).toBeDisabled()
+    await user.selectOptions(screen.getByRole('combobox', { name: '옮길 노드' }), 'a')
+    expect(screen.getByRole('textbox', { name: '남길 말(선택)' })).toBeInTheDocument()
+    expect(screen.queryByText('이슈 챗에 질문 글로 남습니다')).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: '확인' })).toBeEnabled()
+  })
+})
+
 // WP-2428 리뷰 후속 2: 「보낸 창」 표시를 비우는 onClosed 는 닫힘이 모두 끝난 뒤에 불린다 —
 // 닫는 순간에 같이 비우면 창이 즉시 언마운트돼 퇴장 애니메이션과 포커스 복원이 끊긴다.
 describe('조치 창 — 닫힘 뒤 알리기', () => {

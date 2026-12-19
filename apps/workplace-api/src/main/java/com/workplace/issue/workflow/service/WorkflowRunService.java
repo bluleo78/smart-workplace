@@ -1406,6 +1406,43 @@ public class WorkflowRunService {
   }
 
   /**
+   * _qa 에 쌓을 질문 항목 {@code {askNode, answerNode, question, questionMessageId, askedBy}} — 값이 없는 칸은
+   * 넣지 않는다. 이동의 질문과 복구 옮기기(WP-3084)의 질문 글이 같은 모양을 쓰도록 한 곳에 둔다.
+   */
+  static Map<String, Object> questionEntry(
+      String askNode, String answerNode, String question, Long questionMessageId, long askedBy) {
+    Map<String, Object> entry = new LinkedHashMap<>();
+    entry.put("askNode", askNode);
+    entry.put("answerNode", answerNode);
+    if (question != null) {
+      entry.put("question", question);
+    }
+    if (questionMessageId != null) {
+      entry.put("questionMessageId", questionMessageId);
+    }
+    entry.put("askedBy", askedBy);
+    return entry;
+  }
+
+  /**
+   * planned 의 _qa 목록 뒤에 항목을 더한 새 context 사본(최근 {@link #QA_MAX} 개만). 이동의 질문과 복구 옮기기의 질문 글이 같이 쓴다.
+   */
+  static Map<String, Object> appendQuestion(
+      Map<String, Object> planned, Map<String, Object> entry) {
+    List<Object> qa = new ArrayList<>();
+    if (planned.get(QA_KEY) instanceof List<?> previous) {
+      qa.addAll(previous);
+    }
+    qa.add(entry);
+    while (qa.size() > QA_MAX) {
+      qa.removeFirst();
+    }
+    Map<String, Object> copy = new LinkedHashMap<>(planned);
+    copy.put(QA_KEY, List.copyOf(qa));
+    return copy;
+  }
+
+  /**
    * 저장할 context — {@link MovePlan#context()}(이번 출력을 덮은 것)를 그대로 쓰고, 질문·답이면 예약 키 {@code _qa} 만 새 목록으로
    * 바꾼 사본을 만든다. 계획의 맵과 그 안의 노드·질문 맵은 바꾸지 않는다(얕은 불변 사본이라 안쪽은 공유된다).
    *
@@ -1434,39 +1471,31 @@ public class WorkflowRunService {
     if (!question && !answer) {
       return planned;
     }
+    if (question) {
+      // 질문 항목 더하기·QA_MAX 자르기는 복구 옮기기(WP-3084)와 같은 함수를 쓴다.
+      return appendQuestion(
+          planned,
+          questionEntry(from.key(), outcome.to(), commentBody, questionMessageId, actorId));
+    }
     List<Object> qa = new ArrayList<>();
     if (planned.get(QA_KEY) instanceof List<?> previous) {
       qa.addAll(previous);
     }
-    if (question) {
-      Map<String, Object> entry = new LinkedHashMap<>();
-      entry.put("askNode", from.key());
-      entry.put("answerNode", outcome.to());
-      if (commentBody != null) {
-        entry.put("question", commentBody);
-      }
-      if (questionMessageId != null) {
-        entry.put("questionMessageId", questionMessageId);
-      }
-      entry.put("askedBy", actorId);
-      qa.add(entry);
-    } else {
-      for (int i = qa.size() - 1; i >= 0; i--) {
-        if (qa.get(i) instanceof Map<?, ?> m
-            && from.key().equals(m.get("answerNode"))
-            && isUnanswered(m.get("answer"))) {
-          Map<String, Object> filled = new LinkedHashMap<>();
-          m.forEach((k, v) -> filled.put(String.valueOf(k), v));
-          if (commentBody != null) {
-            filled.put("answer", commentBody);
-          }
-          filled.put("answeredBy", actorId);
-          if (answerMessageId != null) {
-            filled.put("answerMessageId", answerMessageId);
-          }
-          qa.set(i, filled);
-          break;
+    for (int i = qa.size() - 1; i >= 0; i--) {
+      if (qa.get(i) instanceof Map<?, ?> m
+          && from.key().equals(m.get("answerNode"))
+          && isUnanswered(m.get("answer"))) {
+        Map<String, Object> filled = new LinkedHashMap<>();
+        m.forEach((k, v) -> filled.put(String.valueOf(k), v));
+        if (commentBody != null) {
+          filled.put("answer", commentBody);
         }
+        filled.put("answeredBy", actorId);
+        if (answerMessageId != null) {
+          filled.put("answerMessageId", answerMessageId);
+        }
+        qa.set(i, filled);
+        break;
       }
     }
     while (qa.size() > QA_MAX) {

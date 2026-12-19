@@ -485,8 +485,11 @@ class WorkflowRunWriter {
    * 노드에 들어간다 — 지나는 자동 노드는 COMPLETED(entered=left), 머무는 노드는 ACTIVE, end 는 COMPLETED, 한도를 넘었으면 멈춘 자동
    * 노드에 FAILED. 실행 이벤트와 도메인 이벤트도 여기서 낸다(머무는 task 에 NodeEntered, end 에 RunEnded, 방문 한도에
    * VisitLimitReached).
+   *
+   * @return 머무는 노드에 연 방문 id — 머물지 않으면(연쇄 한도·end) null. 복구 옮기기의 질문 글이 이 방문과 짝지어지게 이벤트에 남긴다(WP-3084
+   *     리뷰 후속)
    */
-  void enter(Entry e) {
+  Long enter(Entry e) {
     Map<String, Integer> visits = new HashMap<>();
     Map<String, Integer> forward = new HashMap<>();
     List<NodeRunRow> existing = e.existing();
@@ -526,7 +529,7 @@ class WorkflowRunWriter {
           "자동 이동이 " + e.route().passed().size() + "단계를 넘어 멈췄습니다. 정의의 decision 연결을 확인해 주세요.",
           e.now());
       event(e, AUTO_LIMIT, map("node", stop, "steps", e.route().passed().size()), null);
-      return;
+      return null;
     }
     if ("end".equals(node.type())) {
       runRepository.insertClosedNodeRun(
@@ -538,17 +541,18 @@ class WorkflowRunWriter {
           "runId",
           e.runId(),
           tenantId -> new WorkflowRunEnded(tenantId, e.runId(), e.issueId(), RunState.COMPLETED));
-      return;
+      return null;
     }
-    runRepository.insertNodeRun(
-        e.runId(),
-        stop,
-        visitNo,
-        RunState.NODE_ACTIVE,
-        e.stopAssignees(),
-        e.stopWorkflowAssigned(),
-        viaReturn,
-        e.now());
+    NodeRunRow entered =
+        runRepository.insertNodeRun(
+            e.runId(),
+            stop,
+            visitNo,
+            RunState.NODE_ACTIVE,
+            e.stopAssignees(),
+            e.stopWorkflowAssigned(),
+            viaReturn,
+            e.now());
     boolean retry = e.route().passed().isEmpty() && e.retry();
     if (!retry) {
       checkVisitLimit(e, node, viaReturn, forward, e.actorId());
@@ -569,6 +573,8 @@ class WorkflowRunWriter {
         // WP-2711: 넘겨받는 외부 AI 의 작업 행 note — 「앞 노드(결과) → 지금 노드」. 지금 노드 이름은 정의의 이름(없으면 키)이다.
         // AI 노드만 받는 note 라 다른 노드는 만들지 않는다.
         NodeTypes.AGENT_TASK.equals(node.type()) ? handoffNote(e, node) : null);
+    // 저장소가 행을 돌려주지 않는 경우(단위 테스트의 목 등)는 짝지을 방문을 모르는 것으로 본다.
+    return entered == null ? null : entered.id();
   }
 
   /** 진입한 AI 노드에 남길 「앞 노드(결과) → 지금 노드」 문구(WP-2711) — 앞 노드를 모르는 진입(handoff 없음)은 「→ 지금 노드」. */
@@ -792,15 +798,16 @@ class WorkflowRunWriter {
                 tenantId, e.runId(), e.issueId(), node.key(), count, e.actorId()));
   }
 
-  /** 실행 이벤트 한 줄. */
-  void event(long runId, String type, Map<String, Object> payload, Long actorId, Instant at) {
-    runRepository.insertEvent(runId, type, json(payload), actorId, at);
+  /** 실행 이벤트 한 줄 — 쌓은 이벤트 id 를 돌려준다. */
+  long event(long runId, String type, Map<String, Object> payload, Long actorId, Instant at) {
+    long id = runRepository.insertEvent(runId, type, json(payload), actorId, at);
     // WP-2289: 실행 화면 실시간 갱신 — 시작은 created, 나머지는 updated. 같은 트랜잭션 여러 줄은 실행당 1건으로 합쳐진다.
     if (RUN_STARTED.equals(type)) {
       runChangeNotifier.created(runId);
     } else {
       runChangeNotifier.changed(runId);
     }
+    return id;
   }
 
   private void event(Entry e, String type, Map<String, Object> payload, Long actorId) {

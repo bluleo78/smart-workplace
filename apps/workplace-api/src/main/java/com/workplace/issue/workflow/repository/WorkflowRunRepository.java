@@ -576,14 +576,31 @@ public class WorkflowRunRepository {
         .isPresent();
   }
 
-  /** 실행 이벤트를 쌓는다. {@code actorId} 는 시스템이 일으킨 것이면 null. */
-  public void insertEvent(long runId, String type, String payloadJson, Long actorId, Instant at) {
-    dsl.insertInto(WORKFLOW_RUN_EVENT)
+  /** 실행 이벤트를 쌓고 그 id 를 돌려준다. {@code actorId} 는 시스템이 일으킨 것이면 null. */
+  public long insertEvent(long runId, String type, String payloadJson, Long actorId, Instant at) {
+    return dsl.insertInto(WORKFLOW_RUN_EVENT)
         .set(WORKFLOW_RUN_EVENT.RUN_ID, runId)
         .set(WORKFLOW_RUN_EVENT.TYPE, type)
         .set(WORKFLOW_RUN_EVENT.PAYLOAD, JSONB.valueOf(payloadJson))
         .set(WORKFLOW_RUN_EVENT.ACTOR_ID, actorId)
         .set(WORKFLOW_RUN_EVENT.AT, utc(at))
+        .returningResult(WORKFLOW_RUN_EVENT.ID)
+        .fetchSingle()
+        .value1();
+  }
+
+  /**
+   * 이미 쌓은 이벤트 내용에 숫자 칸 하나를 더한다(WP-3084 리뷰 후속) — 복구 옮기기가 진입 뒤에야 아는 질문 단계 방문 id 를 싣되, 이벤트는 진입 이벤트보다
+   * 먼저 쌓아 id 순서(옮기기 → 진입)를 지키려는 것이다.
+   */
+  public void putEventPayloadNumber(long eventId, String key, long value) {
+    dsl.update(WORKFLOW_RUN_EVENT)
+        .set(
+            WORKFLOW_RUN_EVENT.PAYLOAD,
+            DSL.field(
+                "{0} || jsonb_build_object({1}, {2})",
+                JSONB.class, WORKFLOW_RUN_EVENT.PAYLOAD, DSL.val(key), DSL.val(value)))
+        .where(WORKFLOW_RUN_EVENT.ID.eq(eventId))
         .execute();
   }
 

@@ -437,17 +437,19 @@ export interface RunMoveRow {
  * 이동 기록 — 방문마다 한 줄(앞 노드 → 이 노드), 시간 역순.
  * 이동을 한 사람·결과는 앞 방문이 가진 값이고, 첫 줄(시작)은 시작한 사람이다. assigned 는 이 방문에서 워크플로우가 담당으로 넣은 사람.
  * WP-2157: 가장 이른 방문이 start 노드이고 다음 방문이 있으면 「시작 → 첫 노드」 두 줄 대신 한 줄(from null, to 첫 노드)로 합친다.
- * 질문 단계로 들어간 줄에는 run.context._qa 의 질문 첫 줄을 붙인다(원래 노드에서 질문해 들어온 방문만, 그 방문 목록 끝과 항목 목록 끝을 맞춰 짝지음).
+ * 질문 단계로 들어간 줄에는 run.context._qa 의 질문 첫 줄을 붙인다(일반 질문 방문은 항목 목록과 끝을 맞추고, 복구 옮기기 방문은 질문 글 id 로 짝지음).
  */
 export function runMoveRows(detail: WorkflowRunDetail): RunMoveRow[] {
   const visits = [...detail.nodeRuns].sort((a, b) => a.id - b.id)
   const nodeByKey = new Map(detail.model.nodes.map((n) => [n.key, n]))
   const names = runUserNames(detail)
   const qa = detail.run.context['_qa']
-  const entries = Array.isArray(qa) ? (qa as { answerNode?: string; question?: unknown }[]) : []
+  const entries = Array.isArray(qa) ? (qa as { answerNode?: string; question?: unknown; via?: unknown; questionMessageId?: unknown }[]) : []
   // WP-2157: 질문과 짝지을 수 있는 방문 = 앞 방문이 이 질문 단계의 returnTo 노드이고, 그 방문의 결과가 이 질문 단계로 가는 결과인 방문
-  // (원래 노드에서 질문 결과로 들어온 방문 — 서버가 _qa 항목을 남기는 경우와 같다). recover MOVE_TO 로 들어온 방문은 결과 이동이
-  // 아니라 _qa 항목이 없으므로 짝에서 뺀다(같은 returnTo 노드에서 옮겨 와도 — 끼면 질문이 한 칸씩 밀린다).
+  // (원래 노드에서 질문 결과로 들어온 방문 — 서버가 _qa 항목을 남기는 경우). 이 방문들은 같은 노드의 일반 항목과 끝을 맞춰 짝짓는다.
+  // WP-3084: 관리자 복구 옮기기로 질문 단계에 들어온 방문은 서버가 질문 글을 올리고 _qa 항목(via:'recover')과 옮기기 이벤트(OVERRIDE_MOVED)에
+  // 같은 questionMessageId 를 남긴다 — 끝 맞추기 대신 이 id 로 정확히 짝짓는다(오류 경로·다른 노드 결과·옛 복구 옮기기로 들어온 방문은 이벤트에
+  // 질문 글 id 가 없어 질문이 붙지 않고, 순서가 밀리지도 않는다).
   const askVisitsOfNode = new Map<string, number[]>()
   // 첫 방문은 앞 방문이 없어 질문으로 들어온 방문일 수 없다 — 1부터 본다.
   for (let i = 1; i < visits.length; i++) {
@@ -455,27 +457,50 @@ export function runMoveRows(detail: WorkflowRunDetail): RunMoveRow[] {
     const prev = visits[i - 1]
     const node = nodeByKey.get(v.nodeKey)
     if (!node || !isQuestionPathNode(node.type, node.returnTo, node.outcomes.map((o) => o.key))) continue
-    if (prev.nodeKey !== node.returnTo || prev.outcome == null) continue
     const owner = nodeByKey.get(prev.nodeKey)
-    if (!owner?.outcomes.some((o) => o.key === prev.outcome && o.to === v.nodeKey)) continue
+    const viaOutcome =
+      prev.nodeKey === node.returnTo &&
+      prev.outcome != null &&
+      owner?.outcomes.some((o) => o.key === prev.outcome && o.to === v.nodeKey)
+    if (!viaOutcome) continue
     const ids = askVisitsOfNode.get(v.nodeKey)
     if (ids) ids.push(v.id)
     else askVisitsOfNode.set(v.nodeKey, [v.id])
   }
-  // 질문 항목을 답할 노드별로 한 번 묶어 둔다(방문마다 다시 거르지 않게).
+  // 질문 항목을 답할 노드별로 한 번 묶어 둔다(방문마다 다시 거르지 않게). 복구 옮기기 항목은 질문 글 id 로 따로 찾는다.
   const entriesOfNode = new Map<string, { question?: unknown }[]>()
+  const recoverEntryByMessage = new Map<number, { question?: unknown }>()
   for (const x of entries) {
     if (!x || x.answerNode === undefined) continue
+    if (x.via === 'recover') {
+      if (typeof x.questionMessageId === 'number') recoverEntryByMessage.set(x.questionMessageId, x)
+      continue
+    }
     const list = entriesOfNode.get(x.answerNode)
     if (list) list.push(x)
     else entriesOfNode.set(x.answerNode, [x])
   }
+  // 복구 옮기기 이벤트 → 그 이벤트가 연 질문 단계 방문: 서버가 이벤트에 그 방문 id(questionNodeRunId)를 싣는다 — 시각으로 짝짓지 않아
+  // 시각 정밀도가 다르거나 같은 질문 단계에 다시 들어와도 뒤 방문에 질문이 붙지 않는다(리뷰 후속).
+  const recoverMessageOfVisit = new Map<number, number>()
+  for (const e of detail.events ?? []) {
+    const qid = e.payload?.['questionMessageId']
+    const visitId = e.payload?.['questionNodeRunId']
+    if (e.type !== 'OVERRIDE_MOVED' || typeof qid !== 'number' || typeof visitId !== 'number') continue
+    recoverMessageOfVisit.set(visitId, qid)
+  }
   const questionOf = (v: WorkflowNodeRun): string | null => {
-    const ids = askVisitsOfNode.get(v.nodeKey)
-    if (!ids || !ids.includes(v.id)) return null
-    const mine = entriesOfNode.get(v.nodeKey) ?? []
-    // 서버는 최근 QA_MAX 개만 남기므로 앞이 잘릴 수 있다 — 짝지을 방문 목록의 끝과 항목 목록의 끝을 맞춘다. 항목이 더 적으면 앞 방문은 null.
-    const e = mine[mine.length - (ids.length - ids.indexOf(v.id))]
+    let e: { question?: unknown } | undefined
+    const qid = recoverMessageOfVisit.get(v.id)
+    if (qid !== undefined) {
+      e = recoverEntryByMessage.get(qid)
+    } else {
+      const ids = askVisitsOfNode.get(v.nodeKey)
+      if (!ids || !ids.includes(v.id)) return null
+      const mine = entriesOfNode.get(v.nodeKey) ?? []
+      // 서버는 최근 QA_MAX 개만 남기므로 앞이 잘릴 수 있다 — 짝지을 방문 목록의 끝과 항목 목록의 끝을 맞춘다. 항목이 더 적으면 앞 방문은 null.
+      e = mine[mine.length - (ids.length - ids.indexOf(v.id))]
+    }
     if (!e || typeof e.question !== 'string') return null
     const line = questionFirstLine(e.question)
     return line == null ? null : mentionTokensAsNames(line, names)

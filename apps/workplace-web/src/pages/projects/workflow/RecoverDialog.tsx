@@ -10,7 +10,8 @@ import { RadioGroup, RadioGroupItem } from '@/components/ui/radio-group'
 import { Textarea } from '@/components/ui/textarea'
 import { extractApiErrorCode } from '@/lib/api-error'
 import { objectParticle } from '@/lib/utils'
-import { type RecoverAction, useRecoverIssueWorkflow, workflowErrorMessage } from '@/lib/workflow'
+import { hasVisibleText } from '@/lib/visibleText'
+import { isQuestionPathNode, type RecoverAction, useRecoverIssueWorkflow, workflowErrorMessage } from '@/lib/workflow'
 import type { WorkflowModel, WorkflowModelNode } from '@/lib/workflows'
 
 import { WorkflowSelect } from './WorkflowSelect'
@@ -97,6 +98,10 @@ function RecoverBody({
   if (currentNode?.irreversible && (irreversibleGuardNodes ?? []).length > 0) passed.add(currentNode.key)
   const irreversibleNames = (model?.nodes ?? []).filter((n) => n.irreversible && passed.has(n.key)).map((n) => n.name ?? n.key)
   const warnNames = (irreversibleNames.length > 0 ? irreversibleNames : [moveCandidates.find((n) => n.key === toNode)?.name ?? toNode]).join(', ')
+  // 고른 노드가 질문 단계(human_task·returnTo·answered 결과)면 질문이 필수다(WP-3084) — 서버도 비면 422 commentRequired 로 막는다.
+  // 왜: 질문 없이 질문 단계로 가면 이슈 챗에 질문 글이 없어 답할 곳이 비게 된다.
+  const pickedNode = action === 'MOVE_TO' ? moveCandidates.find((n) => n.key === toNode) : undefined
+  const needsQuestion = !!pickedNode && isQuestionPathNode(pickedNode.type, pickedNode.returnTo, pickedNode.outcomes.map((o) => o.key))
   const [error, setError] = useState<string | null>(null)
   // 옮기기인데 경고 대상 자료가 아직 없으면(로딩·실패) 확인을 막는다 — 서버만 아는 경고를 화면이 놓치지 않게.
   const guardMissing = action === 'MOVE_TO' && guardState !== 'ready'
@@ -112,7 +117,7 @@ function RecoverBody({
         action,
         ...(action === 'MOVE_TO' ? { toNode } : {}),
         ...(needsConfirm ? { confirmIrreversible: true } : {}),
-        ...(comment.trim() !== '' ? { comment: comment.trim() } : {}),
+        ...(hasVisibleText(comment) ? { comment: comment.trim() } : {}),
         expectedRevision: revision,
       })
       toast.success('조치했어요.')
@@ -175,7 +180,8 @@ function RecoverBody({
             )}
           </p>
         )}
-        <Textarea aria-label="남길 말(선택)" placeholder="남길 말(선택)" rows={3} value={comment} onChange={(e) => setComment(e.target.value)} />
+        <Textarea aria-label={needsQuestion ? '질문(필수)' : '남길 말(선택)'} placeholder={needsQuestion ? '질문(필수)' : '남길 말(선택)'} rows={3} value={comment} onChange={(e) => setComment(e.target.value)} />
+        {needsQuestion && <p className="text-sm text-muted-foreground">이슈 챗에 질문 글로 남습니다</p>}
         {movedAway && !recover.isPending && (
           <p role="status" className="text-sm text-muted-foreground" data-testid="recover-moved-away">
             실행이 다른 곳에서 진행됐습니다 — 창을 닫아 주세요
@@ -185,7 +191,7 @@ function RecoverBody({
       </div>
       <DialogFooter>
         <Button type="button" variant="outline" onClick={onClose}>취소</Button>
-        <Button type="button" disabled={recover.isPending || movedAway || (action === 'MOVE_TO' && toNode === '') || guardMissing || (needsConfirm && !confirmed)} onClick={() => void submit()}>
+        <Button type="button" disabled={recover.isPending || movedAway || (action === 'MOVE_TO' && toNode === '') || guardMissing || (needsQuestion && !hasVisibleText(comment)) || (needsConfirm && !confirmed)} onClick={() => void submit()}>
           확인
         </Button>
       </DialogFooter>

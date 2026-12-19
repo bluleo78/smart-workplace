@@ -1,6 +1,8 @@
 package com.workplace.issue.workflow;
 
 import static com.workplace.jooq.Tables.AGENT_WORK;
+import static com.workplace.jooq.Tables.CHAT_MESSAGE;
+import static com.workplace.jooq.Tables.CHAT_THREAD;
 import static com.workplace.jooq.Tables.ISSUE;
 import static com.workplace.jooq.Tables.ISSUE_ASSIGNEE;
 import static com.workplace.jooq.Tables.ISSUE_COMMENT;
@@ -16,6 +18,7 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 
 import com.workplace.auth.dto.IssueAgentKeyRequest;
 import com.workplace.auth.service.AgentApiKeyService;
+import com.workplace.chat.repository.ChatThreadRepository;
 import com.workplace.global.security.AgentToolContext;
 import com.workplace.global.security.JwtTokenProvider;
 import com.workplace.global.tenant.TenantContext;
@@ -71,6 +74,7 @@ class WorkflowRecoveryApiTest extends IntegrationTestBase {
   @Autowired ProjectMemberRepository projectMemberRepository;
   @Autowired ApplicationEvents events;
   @Autowired AgentApiKeyService agentKeyService;
+  @Autowired ChatThreadRepository chatThreadRepository;
 
   /** 프로젝트 OWNER(관리자). */
   private long pm;
@@ -834,6 +838,207 @@ class WorkflowRecoveryApiTest extends IntegrationTestBase {
 
     assertThat(v.get("currentNode").get("key").asString()).isEqualTo("check");
     assertThat(runStatus(issue)).isEqualTo("WAITING");
+  }
+
+  // ───────────────────────── 질문 경로 노드로 옮기기 (WP-3084) ─────────────────────────
+
+  @Test
+  @DisplayName("MOVE_TO 질문 경로 노드 — 의견이 없거나 공백·제로폭뿐이면 422 WORKFLOW_COMMENT_REQUIRED, 아무것도 쓰지 않는다")
+  void moveTo_questionNode_withoutComment_422() {
+    long bot = agent("EXTERNAL");
+    long issue = startedIssue(askYaml(bot));
+    reportOk(issue, bot, "BLOCKED", "막혔습니다");
+
+    for (String blank : new String[] {null, "", "   ", "\u200b\u200b"}) {
+      JsonNode body = expect(recover(issue, "MOVE_TO", "work_ask", blank, 1), pm, 422);
+      assertThat(code(body)).isEqualTo("WORKFLOW_COMMENT_REQUIRED");
+    }
+
+    assertThat(runStatus(issue)).isEqualTo("SUSPENDED");
+    assertThat(runRevision(issue)).isEqualTo(1);
+    assertThat(chatBodies(issue)).isEmpty();
+    assertThat(dsl.fetchCount(ISSUE_COMMENT, ISSUE_COMMENT.ISSUE_ID.eq(issue))).isZero();
+  }
+
+  @Test
+  @DisplayName("MOVE_TO 질문 경로 노드 — 의견은 이슈 챗 질문 글이 되고 이슈 댓글은 늘지 않으며 _qa 에 질문 항목이 남는다")
+  void moveTo_questionNode_postsChatQuestion() {
+    long bot = agent("EXTERNAL");
+    long issue = startedIssue(askYaml(bot));
+    reportOk(issue, bot, "BLOCKED", "막혔습니다");
+    int commentsBefore = dsl.fetchCount(ISSUE_COMMENT, ISSUE_COMMENT.ISSUE_ID.eq(issue));
+
+    JsonNode v = ok(recover(issue, "MOVE_TO", "work_ask", "어느 쪽으로 할까요?", 1), pm);
+
+    assertThat(v.get("currentNode").get("key").asString()).isEqualTo("work_ask");
+    assertThat(runStatus(issue)).isEqualTo("WAITING");
+    var rows =
+        dsl.select(
+                CHAT_MESSAGE.ID,
+                CHAT_MESSAGE.AUTHOR_ID,
+                CHAT_MESSAGE.IS_QUESTION,
+                CHAT_MESSAGE.BODY)
+            .from(CHAT_MESSAGE)
+            .join(CHAT_THREAD)
+            .on(CHAT_THREAD.ID.eq(CHAT_MESSAGE.THREAD_ID))
+            .where(CHAT_THREAD.ISSUE_ID.eq(issue))
+            .fetch();
+    assertThat(rows).hasSize(1);
+    assertThat(rows.getFirst().get(CHAT_MESSAGE.BODY)).isEqualTo("어느 쪽으로 할까요?");
+    assertThat(rows.getFirst().get(CHAT_MESSAGE.IS_QUESTION)).isTrue();
+    assertThat(rows.getFirst().get(CHAT_MESSAGE.AUTHOR_ID)).isEqualTo(pm);
+    assertThat(dsl.fetchCount(ISSUE_COMMENT, ISSUE_COMMENT.ISSUE_ID.eq(issue)))
+        .isEqualTo(commentsBefore);
+    JsonNode qa = v.get("context").get("_qa").get(0);
+    assertThat(qa.get("askNode").asString()).isEqualTo("work");
+    assertThat(qa.get("answerNode").asString()).isEqualTo("work_ask");
+    assertThat(qa.get("question").asString()).isEqualTo("어느 쪽으로 할까요?");
+    assertThat(qa.get("questionMessageId").asLong())
+        .isEqualTo(rows.getFirst().get(CHAT_MESSAGE.ID));
+    assertThat(qa.get("askedBy").asLong()).isEqualTo(pm);
+    // 복구 옮기기로 들어온 질문 항목 표시(이동 기록 짝짓기용)
+    assertThat(qa.get("via").asString()).isEqualTo("recover");
+    JsonNode payload =
+        om.readTree(
+            lastEventOfType(issue, "OVERRIDE_MOVED").get(WORKFLOW_RUN_EVENT.PAYLOAD).data());
+    assertThat(payload.get("questionMessageId").asLong())
+        .isEqualTo(rows.getFirst().get(CHAT_MESSAGE.ID));
+    assertThat(payload.has("commentId")).isFalse();
+    // 리뷰 후속: 진입이 연 질문 단계 방문 id 를 싣는다 — 실행 상세가 시각이 아니라 이 id 로 질문과 방문을 짝짓는다
+    long askVisit =
+        dsl.select(NODE_RUN.ID)
+            .from(NODE_RUN)
+            .join(WORKFLOW_RUN)
+            .on(WORKFLOW_RUN.ID.eq(NODE_RUN.RUN_ID))
+            .where(WORKFLOW_RUN.ISSUE_ID.eq(issue))
+            .and(NODE_RUN.NODE_KEY.eq("work_ask"))
+            .fetchSingle(NODE_RUN.ID);
+    assertThat(payload.get("questionNodeRunId").asLong()).isEqualTo(askVisit);
+  }
+
+  @Test
+  @DisplayName("MOVE_TO 질문 경로 노드 — 멈춘 노드가 아니라 질문 단계의 returnTo 를 _qa askNode 로 적는다(다른 노드에서 옮겨 와도)")
+  void moveTo_questionNode_askNodeIsReturnTo() {
+    long bot = agent("EXTERNAL");
+    long issue = startedIssue(checkAskYaml(bot));
+    reportOk(issue, bot, "BLOCKED", "막혔습니다");
+
+    // work 에서 멈춘 실행을 check 의 질문 단계(check_ask, returnTo check)로 옮긴다
+    JsonNode v = ok(recover(issue, "MOVE_TO", "check_ask", "확인할 것이 있습니다", 1), pm);
+
+    assertThat(v.get("currentNode").get("key").asString()).isEqualTo("check_ask");
+    JsonNode qa = v.get("context").get("_qa").get(0);
+    assertThat(qa.get("askNode").asString()).isEqualTo("check");
+    assertThat(qa.get("answerNode").asString()).isEqualTo("check_ask");
+  }
+
+  @Test
+  @DisplayName("MOVE_TO 질문 경로 노드 — 챗 질문 글 뒤 구성원의 챗 글이 답이 되어 returnTo 노드로 돌아간다")
+  void moveTo_questionNode_chatAnswerReturns() {
+    long bot = agent("EXTERNAL");
+    long issue = startedIssue(askYaml(bot));
+    reportOk(issue, bot, "BLOCKED", "막혔습니다");
+    ok(recover(issue, "MOVE_TO", "work_ask", "어느 쪽으로 할까요?", 1), pm);
+
+    long thread = chatThreadRepository.insertIfAbsent(issue);
+    TenantContext.set(1L);
+    expect(
+        post(API + "/chat/threads/" + thread + "/messages").content(json("body", "A 로 해 주세요")),
+        lead,
+        201);
+
+    var runRow = dsl.selectFrom(WORKFLOW_RUN).where(WORKFLOW_RUN.ISSUE_ID.eq(issue)).fetchSingle();
+    JsonNode run = om.readTree(runRow.get(WORKFLOW_RUN.CONTEXT).data());
+    assertThat(runRow.get(WORKFLOW_RUN.CURRENT_NODE)).isEqualTo("work");
+    assertThat(run.get("_qa").get(0).get("answer").asString()).isEqualTo("A 로 해 주세요");
+  }
+
+  @Test
+  @DisplayName("MOVE_TO 질문 경로가 아닌 노드 — 의견은 지금처럼 이슈 댓글이고 챗 글은 없다")
+  void moveTo_normalNode_commentStillIssueComment() {
+    long bot = agent("EXTERNAL");
+    long issue = startedIssue(askYaml(bot));
+    reportOk(issue, bot, "BLOCKED", "막혔습니다");
+
+    ok(recover(issue, "MOVE_TO", "check", "관리자가 넘깁니다", 1), pm);
+
+    assertThat(dsl.fetchCount(ISSUE_COMMENT, ISSUE_COMMENT.ISSUE_ID.eq(issue))).isEqualTo(1);
+    assertThat(chatBodies(issue)).isEmpty();
+  }
+
+  /** {@link #yaml(long, boolean)} 에 질문 경로 노드 work_ask(returnTo work, answered 만)를 더한 정의. */
+  private String askYaml(long bot) {
+    String yaml =
+        yaml(bot, false)
+            .replace(
+                "      escalate: { to: triage, assignTo: lead }\n",
+                "      escalate: { to: triage, assignTo: lead }\n"
+                    + "      ask: { to: work_ask, assignTo: lead, requireComment: true }\n")
+            .replace(
+                "  end: { type: end }\n",
+                "  work_ask:\n    type: human_task\n    role: lead\n    returnTo: work\n"
+                    + "    outcomes:\n      answered: { to: work, assignTo: keep, requireComment: true }\n"
+                    + "  end: { type: end }\n");
+    assertThat(yaml).contains("work_ask:").contains("ask: { to: work_ask");
+    return yaml;
+  }
+
+  @Test
+  @DisplayName("MOVE_TO 답을 기다리던 질문 단계에서 멈춘 실행을 그 단계로 — 의견 없이 되고 새 질문 글·미답 항목을 더 쌓지 않는다")
+  void moveTo_sameQuestionNode_withPendingQuestion_keepsQuestion() {
+    long bot = agent("EXTERNAL");
+    long issue = startedIssue(askYaml(bot));
+    reportOk(issue, bot, "BLOCKED", "막혔습니다");
+    ok(recover(issue, "MOVE_TO", "work_ask", "어느 쪽으로 할까요?", 1), pm);
+    // 질문 단계의 열린 방문이 막힌 것처럼 만든다(질문 단계를 AI 가 맡아 반응 없음으로 멈춘 경우와 같은 저장 상태)
+    dsl.update(NODE_RUN)
+        .set(NODE_RUN.STATUS, "BLOCKED")
+        .where(NODE_RUN.NODE_KEY.eq("work_ask"))
+        .and(NODE_RUN.LEFT_AT.isNull())
+        .and(
+            NODE_RUN.RUN_ID.eq(
+                dsl.select(WORKFLOW_RUN.ID)
+                    .from(WORKFLOW_RUN)
+                    .where(WORKFLOW_RUN.ISSUE_ID.eq(issue))))
+        .execute();
+    dsl.update(WORKFLOW_RUN)
+        .set(WORKFLOW_RUN.STATUS, "SUSPENDED")
+        .where(WORKFLOW_RUN.ISSUE_ID.eq(issue))
+        .execute();
+
+    JsonNode v = ok(recover(issue, "MOVE_TO", "work_ask", null, runRevision(issue)), pm);
+
+    assertThat(v.get("currentNode").get("key").asString()).isEqualTo("work_ask");
+    assertThat(chatBodies(issue)).containsExactly("어느 쪽으로 할까요?");
+    assertThat(v.get("context").get("_qa")).hasSize(1);
+  }
+
+  /**
+   * {@link #yaml(long, boolean)} 의 check 에 질문 경로 노드 check_ask(returnTo check, answered 만)를 더한 정의.
+   */
+  private String checkAskYaml(long bot) {
+    String yaml =
+        yaml(bot, false)
+            .replace(
+                "  check: { type: human_task, role: lead, outcomes: { ok: { to: end } } }\n",
+                "  check:\n    type: human_task\n    role: lead\n    outcomes:\n"
+                    + "      ok: { to: end }\n"
+                    + "      ask: { to: check_ask, assignTo: lead, requireComment: true }\n"
+                    + "  check_ask:\n    type: human_task\n    role: lead\n    returnTo: check\n"
+                    + "    outcomes:\n      answered: { to: check, assignTo: keep, requireComment: true }\n");
+    assertThat(yaml).contains("check_ask:").contains("returnTo: check");
+    return yaml;
+  }
+
+  /** 이슈 챗 글 본문(작성 순). */
+  private List<String> chatBodies(long issue) {
+    return dsl.select(CHAT_MESSAGE.BODY)
+        .from(CHAT_MESSAGE)
+        .join(CHAT_THREAD)
+        .on(CHAT_THREAD.ID.eq(CHAT_MESSAGE.THREAD_ID))
+        .where(CHAT_THREAD.ISSUE_ID.eq(issue))
+        .orderBy(CHAT_MESSAGE.ID)
+        .fetch(CHAT_MESSAGE.BODY);
   }
 
   // ───────────────────────── 취소 ─────────────────────────
