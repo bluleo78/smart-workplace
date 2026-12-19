@@ -8,6 +8,7 @@ import { delay, http, HttpResponse } from 'msw'
 import { afterEach, describe, expect, onTestFinished, test } from 'vitest'
 
 import { controlIntersection } from '@/test/kits/layout'
+import { wikiSpace, wikiSpacesHandler } from '@/test/kits/wiki/wikiSpaces'
 import { clickRetryAndExpectErrorKept, gate } from '@/test/loadErrorRetry'
 import { renderScreen } from '@/test/renderScreen'
 import type { WikiStarredItem } from '@/types/wiki'
@@ -111,10 +112,12 @@ describe('노트 즐겨찾기 화면', () => {
     expect(within(rows[0]).getByRole('link', { name: '노트2' })).toHaveAttribute('href', '/wiki/spaces/3/pages/2')
   })
 
-  test('showsEmpty — 「즐겨찾기 없음」', async () => {
-    renderScreen(<WikiStarredView />, { path: '/wiki/starred', handlers: [starredHandler([])] })
+  test('showsEmpty — 「즐겨찾기 없음」과 다음 행동 단추', async () => {
+    renderScreen(<WikiStarredView />, { path: '/wiki/starred', handlers: [starredHandler([]), wikiSpacesHandler([wikiSpace(2, 'PERSONAL', 'OWNER')])] })
     const empty = await screen.findByTestId('wiki-starred-empty')
     expect(empty).toHaveTextContent('즐겨찾기 없음')
+    // WP-3097: 새 페이지 만들기 단추(편집할 공간이 없으면 「노트로 가기」).
+    expect(await within(empty).findByRole('button', { name: '새 페이지 만들기' })).toBeInTheDocument()
     // WP-2459: 빈 상태 안내 문구와 헤더 meta.
     expect(within(empty).getByText('페이지 제목 줄·최근 목록의 별이나 페이지 메뉴의 「즐겨찾기」를 누르면 여기에 모입니다.')).toBeInTheDocument()
     expect(screen.getByText('별표한 페이지')).toBeInTheDocument()
@@ -122,6 +125,15 @@ describe('노트 즐겨찾기 화면', () => {
     const title = within(empty).getByText('즐겨찾기 없음')
     expect(title).toHaveClass('text-sm', 'font-medium')
     expect(title).not.toHaveClass('font-semibold')
+  })
+
+  test('emptyGoesToNotesWhenNoEditableSpace — 편집할 공간이 없으면 「노트로 가기」', async () => {
+    const { user, location } = renderScreen(<WikiStarredView />, {
+      path: '/wiki/starred',
+      handlers: [starredHandler([]), wikiSpacesHandler([wikiSpace(4, 'TEAM', 'VIEWER')])],
+    })
+    await user.click(await screen.findByTestId('wiki-starred-empty-go-notes'))
+    await waitFor(() => expect(location()).toBe('/wiki'))
   })
 
   test('showsErrorWithRetry — 500 이면 오류 안내, 다시 시도로 재요청', async () => {
@@ -156,6 +168,7 @@ describe('노트 즐겨찾기 화면', () => {
           server.length = 0
           return new HttpResponse(null, { status: 204 })
         }),
+        wikiSpacesHandler([wikiSpace(2, 'PERSONAL', 'OWNER')]), // 비면 빈 상태가 공간 목록을 받는다(WP-3097).
       ],
     })
     const row = await screen.findByTestId('wiki-starred-row-1')
@@ -383,6 +396,7 @@ describe('노트 즐겨찾기 화면 — 실패 뒤 다시 시도하는 동안 �
       handlers: [
         idsHandler([]),
         http.get('/api/v1/wiki/starred', async () => { await promise; return HttpResponse.json({ items: [], nextCursor: null }) }),
+        wikiSpacesHandler([wikiSpace(2, 'PERSONAL', 'OWNER')]), // 비면 빈 상태가 공간 목록을 받는다(WP-3097).
       ],
     })
     expect(await screen.findByText('불러오는 중…')).toBeInTheDocument()

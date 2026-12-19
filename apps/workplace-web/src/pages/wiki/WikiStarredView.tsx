@@ -7,13 +7,13 @@ import { useMemo, useState } from 'react'
 import { Link } from 'react-router-dom'
 
 import { ActionMenuItems } from '@/components/ActionMenuItems'
-import { ListEmptyState } from '@/components/issue/ListEmptyState'
 import { Page, pageGutterClass } from '@/components/layout/Page'
 import { LoadErrorState } from '@/components/LoadErrorState'
 import type { MobileSheetAction } from '@/components/mobile/MobileActionSheet'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuTrigger } from '@/components/overlay/dropdown-menu'
 import { copyShareLink } from '@/components/share/shareActions'
 import { LoadMoreFooter } from '@/components/ui/load-more-footer'
+import { WikiListEmptyState } from '@/components/wiki/WikiListEmptyState'
 import { WikiStarButton } from '@/components/wiki/WikiStarButton'
 import { useWikiStarred, useWikiStarredIdSet } from '@/hooks/queries/useWikiStars'
 import { wikiSpacePagePath } from '@/lib/appUrl'
@@ -64,7 +64,8 @@ export function WikiStarredView() {
     // 다음 쪽이 남았으면 빈 상태가 아니다 — 받아 둔 행을 다 뺐거나 첫 쪽이 비어도 뒤에 줄이 있을 수 있어, 목록 + 더 보기를 그린다.
     body = (
       // WP-2459: 별을 누르는 곳을 알려 주는 설명을 더한다(드라이브 별표 빈 상태와 같은 구성).
-      <ListEmptyState
+      // WP-3097: 다음 행동 단추(새 페이지 만들기 / 노트로 가기)를 더한다.
+      <WikiListEmptyState
         icon={Star}
         title="즐겨찾기 없음"
         description="페이지 제목 줄·최근 목록의 별이나 페이지 메뉴의 「즐겨찾기」를 누르면 여기에 모입니다."

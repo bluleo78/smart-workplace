@@ -1,10 +1,11 @@
 // 노트 「최근」(WP-1764) — 화면 컴포넌트 테스트(renderScreen + MSW). driveRecent.test.tsx 를 본뜸.
 // 날짜 묶음·공간 경로·마지막 활동 문구, 빈·오류(다시 시도)·다음 쪽 상태, 제목 링크 주소, ⋯ 링크 복사를 본다.
 import { act, screen, waitFor, within } from '@testing-library/react'
-import { http, HttpResponse } from 'msw'
+import { delay, http, HttpResponse } from 'msw'
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
 
 import { controlIntersection } from '@/test/kits/layout'
+import { wikiSpace, wikiSpacesHandler } from '@/test/kits/wiki/wikiSpaces'
 import { clickRetryAndExpectErrorKept, gate } from '@/test/loadErrorRetry'
 import { renderScreen } from '@/test/renderScreen'
 import type { WikiRecentItem, WikiRecentPage } from '@/types/wiki'
@@ -59,14 +60,97 @@ describe('노트 최근 화면', () => {
     expect(path).toHaveClass('sm:hidden')
   })
 
-  test('emptyState — 「최근 노트 없음」', async () => {
-    renderScreen(<WikiRecentView />, { path: '/wiki/recent', handlers: [recentHandler({ items: [], nextCursor: null })] })
+  test('emptyState — 「최근 노트 없음」과 설명, 다음 행동 단추', async () => {
+    renderScreen(<WikiRecentView />, {
+      path: '/wiki/recent',
+      handlers: [recentHandler({ items: [], nextCursor: null }), wikiSpacesHandler([wikiSpace(2, 'PERSONAL', 'OWNER')])],
+    })
     const empty = await screen.findByTestId('wiki-recent-empty')
     expect(empty).toHaveTextContent('최근 노트 없음')
+    // WP-3097: 무엇이 모이는지 설명하고 다음 행동 단추를 둔다.
+    expect(within(empty).getByText('노트를 열거나 고치면 여기에 모입니다.')).toBeInTheDocument()
+    expect(await within(empty).findByRole('button', { name: '새 페이지 만들기' })).toBeInTheDocument()
     // WP-1924: 드라이브 「최근」과 같은 빈 상태 규격(제목 14px 500, 600 아님).
     const title = within(empty).getByText('최근 노트 없음')
     expect(title).toHaveClass('text-sm', 'font-medium')
     expect(title).not.toHaveClass('font-semibold')
+  })
+
+  test('emptyCreatesInPersonalSpace — 「새 페이지 만들기」가 개인 공간에 빈 페이지를 만들고 연다', async () => {
+    let body: unknown = null
+    const { user, location } = renderScreen(<WikiRecentView />, {
+      path: '/wiki/recent',
+      handlers: [
+        recentHandler({ items: [], nextCursor: null }),
+        wikiSpacesHandler([wikiSpace(4, 'TEAM', 'OWNER'), wikiSpace(2, 'PERSONAL', 'OWNER')]),
+        http.post('/api/v1/wiki/spaces/2/pages', async ({ request }) => {
+          body = await request.json()
+          return HttpResponse.json({ id: 99, title: '', version: 1 })
+        }),
+      ],
+    })
+    await user.click(await screen.findByTestId('wiki-recent-empty-create'))
+    await waitFor(() => expect(location()).toBe('/wiki/spaces/2/pages/99'))
+    expect(body).toEqual({ parentId: null, title: '' })
+  })
+
+  test('emptyGoesToNotesWhenNoEditableSpace — 편집할 공간이 없으면 「노트로 가기」', async () => {
+    // 응답 전에도 「노트로 가기」라 「만들기 없음」은 화면에서 시간 기대 없이 가릴 수 없다 — 고르기 규칙은 wikiEmptyNextAction.test 가 지키고,
+    // 여기서는 그 단추가 노트 홈으로 가는지를 본다.
+    const { user, location } = renderScreen(<WikiRecentView />, {
+      path: '/wiki/recent',
+      handlers: [recentHandler({ items: [], nextCursor: null }), wikiSpacesHandler([wikiSpace(4, 'TEAM', 'VIEWER')])],
+    })
+    await user.click(await screen.findByTestId('wiki-recent-empty-go-notes'))
+    await waitFor(() => expect(location()).toBe('/wiki'))
+  })
+
+  test('emptyGoesToNotesWhenSpacesFail — 공간 목록을 못 받으면 만들기 대신 「노트로 가기」', async () => {
+    renderScreen(<WikiRecentView />, {
+      path: '/wiki/recent',
+      handlers: [recentHandler({ items: [], nextCursor: null }), http.get('/api/v1/wiki/spaces', () => HttpResponse.json({ message: 'x' }, { status: 500 }))],
+    })
+    expect(await screen.findByTestId('wiki-recent-empty-go-notes')).toHaveTextContent('노트로 가기')
+    expect(screen.queryByTestId('wiki-recent-empty-create')).toBeNull()
+  })
+
+  test('emptyShowsGoNotesWhileSpacesLoading — 공간 목록을 받는 동안에는 「노트로 가기」, 받으면 「새 페이지 만들기」', async () => {
+    const { promise, release } = gate()
+    renderScreen(<WikiRecentView />, {
+      path: '/wiki/recent',
+      handlers: [
+        recentHandler({ items: [], nextCursor: null }),
+        http.get('/api/v1/wiki/spaces', async () => { await promise; return HttpResponse.json([wikiSpace(2, 'PERSONAL', 'OWNER')]) }),
+      ],
+    })
+    expect(await screen.findByTestId('wiki-recent-empty-go-notes')).toBeInTheDocument()
+    await act(async () => { release() })
+    expect(await screen.findByTestId('wiki-recent-empty-create')).toBeInTheDocument()
+  })
+
+  test('emptyDoubleClickCreatesOnce — 같은 틱에 두 번 눌러도 페이지는 한 번만 만든다', async () => {
+    let posts = 0
+    renderScreen(<WikiRecentView />, {
+      path: '/wiki/recent',
+      handlers: [
+        recentHandler({ items: [], nextCursor: null }),
+        wikiSpacesHandler([wikiSpace(2, 'PERSONAL', 'OWNER')]),
+        http.post('/api/v1/wiki/spaces/2/pages', async () => {
+          posts += 1
+          await delay(50)
+          return HttpResponse.json({ id: 99, title: '', version: 1 })
+        }),
+      ],
+    })
+    const button = await screen.findByTestId('wiki-recent-empty-create')
+    // 한 act 안에서 두 번 — disabled 가 다시 그려지기 전의 같은 틱 중복 클릭을 흉내 낸다.
+    act(() => {
+      button.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+      button.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    })
+    await waitFor(() => expect(posts).toBe(1))
+    await delay(100)
+    expect(posts).toBe(1)
   })
 
   test('errorStateRetries — 실패 안내의 다시 시도로 재요청한다', async () => {
@@ -183,7 +267,10 @@ describe('노트 최근 화면 — 실패 뒤 다시 시도하는 동안 안내�
     const { promise, release } = gate()
     renderScreen(<WikiRecentView />, {
       path: '/wiki/recent',
-      handlers: [http.get('/api/v1/wiki/recent', async () => { await promise; return HttpResponse.json({ items: [], nextCursor: null }) })],
+      handlers: [
+        http.get('/api/v1/wiki/recent', async () => { await promise; return HttpResponse.json({ items: [], nextCursor: null }) }),
+        wikiSpacesHandler([wikiSpace(2, 'PERSONAL', 'OWNER')]), // 비면 빈 상태가 공간 목록을 받는다(WP-3097).
+      ],
     })
     expect(await screen.findByText('불러오는 중…')).toBeInTheDocument()
     await act(async () => { release() })

@@ -5,7 +5,13 @@ import { Button } from '@/components/ui/button'
 import { cn } from '@/lib/utils'
 
 /** 빈 상태 다음 행동 버튼 하나. */
-type EmptyStateAction = { label: string; onClick: () => void; testId: string }
+export type EmptyStateAction = {
+  label: string
+  onClick: () => void
+  testId: string
+  /** 진행 중 등으로 누를 수 없을 때(예: 노트 빈 상태의 새 페이지 만들기, WP-3097). */
+  disabled?: boolean
+}
 
 /**
  * 목록 빈 상태(WP-919) — 디자인 시스템 empty state 4요소(아이콘·제목·설명·액션, DS 06 §B).
@@ -50,7 +56,7 @@ export function ListEmptyState({
             {[action, secondaryAction].map(
               (a) =>
                 a && (
-                  <Button key={a.testId} variant="outline" size="sm" onClick={a.onClick} data-testid={a.testId}>
+                  <Button key={a.testId} variant="outline" size="sm" onClick={a.onClick} disabled={a.disabled} data-testid={a.testId}>
                     {a.label}
                   </Button>
                 ),
