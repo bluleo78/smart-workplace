@@ -43,6 +43,8 @@ export interface AgentModels {
   provider: CredentialProvider;
   models: ModelOption[];
   probe?: ModelProbeState;
+  /** 관리자가 「다시 받기」로 받기를 걸 수 있는가(WP-3014) — 묶인 Gemini 계정만 true. 이관 전 옛 Gemini 연결은 false. */
+  canProbe?: boolean;
 }
 
 // 관리자 — AGENT 의 저장된 자격증명 기준 모델 목록. anthropic 은 정적 목록, opencode 는 실시간 프로브, gemini 는 받기 상태(probe)를 함께 싣는다.

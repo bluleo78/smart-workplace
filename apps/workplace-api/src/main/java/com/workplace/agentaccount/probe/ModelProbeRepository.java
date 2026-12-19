@@ -11,6 +11,9 @@ import org.jooq.DSLContext;
 import org.jooq.JSONB;
 import org.jooq.Record;
 import org.jooq.SelectOnConditionStep;
+import org.jooq.Sequence;
+import org.jooq.impl.DSL;
+import org.jooq.impl.SQLDataType;
 import org.springframework.stereotype.Repository;
 
 /**
@@ -24,6 +27,10 @@ public class ModelProbeRepository {
   static final String PENDING = "PENDING";
   static final String READY = "READY";
   static final String FAILED = "FAILED";
+
+  /** 받기 행 id 시퀀스(BIGSERIAL) — 다시 받기 때 id 를 새로 뽑는다({@link #resetUnlessPending}). */
+  private static final Sequence<Long> ID_SEQ =
+      DSL.sequence(DSL.name("agent_account_model_probe_id_seq"), SQLDataType.BIGINT);
 
   private final DSLContext dsl;
 
@@ -162,6 +169,10 @@ public class ModelProbeRepository {
    * status·location·requested_at=now·목록/사유/끝난 시각 비움으로 덮는다. 단 <b>유효한 PENDING</b>({@code
    * requestedAfter} 이후에 요청된 PENDING)이면 덮지 않는다(0행) — 동시에 두 번 눌러도 한 번만 걸린다.
    *
+   * <p>덮을 때 id 도 새로 뽑는다 — runner 는 받기 id 로 Pod·Secret 이름({@code model-probe-<id>})을 짓고 결과도 그 id 로
+   * 올린다. 같은 id 를 다시 쓰면 다른 위치로 다시 고른 받기가 옛 위치의 리소스와 이름이 겹치고, 같은 위치에 남은 옛 Pod 의 결과가 새 요청의 결과로 올라간다. 새
+   * id 면 옛 id 는 요청 목록에서 사라져 runner 가 그 리소스를 치우고, 늦게 온 옛 결과는 맞는 행이 없어 버려진다.
+   *
    * @param status 위치를 골랐으면 PENDING, 못 골랐으면 FAILED(이때 failReason·finishedAt 을 함께 준다)
    * @return 쓴 행 수(막혔으면 0)
    */
@@ -184,6 +195,7 @@ public class ModelProbeRepository {
         .set(AGENT_ACCOUNT_MODEL_PROBE.FINISHED_AT, finishedAt)
         .onConflict(AGENT_ACCOUNT_MODEL_PROBE.TENANT_ID, AGENT_ACCOUNT_MODEL_PROBE.SECRET_VERSION)
         .doUpdate()
+        .set(AGENT_ACCOUNT_MODEL_PROBE.ID, ID_SEQ.nextval())
         .set(AGENT_ACCOUNT_MODEL_PROBE.LOCATION_ID, locationId)
         .set(AGENT_ACCOUNT_MODEL_PROBE.STATUS, status)
         .set(AGENT_ACCOUNT_MODEL_PROBE.REQUESTED_AT, now)

@@ -684,7 +684,26 @@ class AssistantModelsControllerTest extends ExternalClientMockedTestBase {
         .andExpect(status().isOk())
         .andExpect(jsonPath("$.provider").value("chatgpt"))
         .andExpect(jsonPath("$.models.length()").value(1))
-        .andExpect(jsonPath("$.models[0].id").value("gpt-6-luna"));
+        .andExpect(jsonPath("$.models[0].id").value("gpt-6-luna"))
+        // 받기(WP-3014)는 묶인 Gemini 계정만 — 다른 로그인 계정은 다시 받기를 걸 수 없다
+        .andExpect(jsonPath("$.canProbe").value(false));
+  }
+
+  @Test // WP-3014 리뷰 후속: 묶인 계정 없이 옛 AI별 로그인 연결만 있으면 받기 행을 둘 계정이 없어 canProbe=false(「목록 받기」 단추 없음).
+  void 관리자_AGENT_옛_로그인연결은_받기를_걸수없다() throws Exception {
+    Long admin = createHumanUserForTest("ADMIN");
+    Long agent = createAgentUserWithMembership("models-legacy-login");
+    TenantContext.set(1L);
+    settingService.put(
+        admin, agent, new PutAgentRuntimeSettingRequest("test-chatgpt", null, Map.of(), null));
+    credentials.register(admin, agent, "chatgpt", chatgptLogin("b@example.test"), "codex", null);
+    when(podAccountSource.findBoundRefs(List.of(agent))).thenReturn(Map.of());
+
+    adminModels(admin, agent)
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.provider").value("chatgpt"))
+        .andExpect(jsonPath("$.models.length()").value(0))
+        .andExpect(jsonPath("$.canProbe").value(false));
   }
 
   @Test // 묶인 OpenAI 호환 계정은 그 계정의 연결 설정으로 조회한다(providerId 접두 유지).

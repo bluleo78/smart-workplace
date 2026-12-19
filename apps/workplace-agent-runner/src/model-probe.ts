@@ -46,7 +46,7 @@ const PROBE_CONTAINER = 'probe';
  * - conflict: 같은 이름(model-probe-<id>)의 남의 Pod·Secret 이 있어 만들지 않았다(절대 규칙 — 남의 리소스는 덮어쓰지 않는다).
  * - rejected: 클러스터가 Pod·Secret 만들기를 거절했다(쿼터·PodSecurity·검증 — 다시 보내도 같은 답).
  * - config: 컨테이너를 만들 설정이 맞지 않다(CreateContainerConfigError — 추가 CA ConfigMap 이 없는 등).
- * - unschedulable: 1분이 지나도 노드에 배치되지 못했다 — activeDeadlineSeconds 는 kubelet 이 재므로 배치 전 Pod 에는 닿지 않는다.
+ * - unschedulable: 3분(UNSCHEDULABLE_GRACE_MS)이 지나도 노드에 배치되지 못했다 — activeDeadlineSeconds 는 kubelet 이 재므로 배치 전 Pod 에는 닿지 않는다.
  */
 export const REASON_CONFLICT = 'conflict';
 export const REASON_REJECTED = 'rejected';

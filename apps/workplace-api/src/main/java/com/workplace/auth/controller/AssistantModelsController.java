@@ -103,7 +103,8 @@ public class AssistantModelsController {
   public AgentModelsResponse adminRefreshModels(@PathVariable Long userId) {
     // WP-703: 다른 워크스페이스 AI 는 404.
     memberGuard.require(userId);
-    return new AgentModelsResponse(AgentProviders.GEMINI, List.of(), probeSource.refresh(userId));
+    return new AgentModelsResponse(
+        AgentProviders.GEMINI, List.of(), probeSource.refresh(userId), true);
   }
 
   /**
@@ -180,10 +181,12 @@ public class AssistantModelsController {
     String provider = AgentProviders.normalize(binding.ref().provider());
     if (AgentProviders.isLogin(provider)) {
       List<ModelOption> reported = reportedModels.findFor(agentId, binding.ref().id());
-      if (AgentProviders.GEMINI.equals(provider) && reported.isEmpty()) {
+      boolean gemini = AgentProviders.GEMINI.equals(provider);
+      if (gemini && reported.isEmpty()) {
         return geminiProbeModels(binding, provider);
       }
-      return new AgentModelsResponse(provider, reported);
+      // 묶인 Gemini 계정은 Pod 보고가 있어도 다시 받기를 걸 수 있다(canProbe)
+      return new AgentModelsResponse(provider, reported, null, gemini);
     }
     ActiveProviderSecret secret = null;
     try {
@@ -213,15 +216,15 @@ public class AssistantModelsController {
 
   /**
    * 묶인 Gemini 계정인데 Pod 보고가 비어 있을 때(WP-3014) — 그 계정의 받기 행이 READY 면 그 목록, 아니면 빈 목록에 받기
-   * 상태(PENDING·FAILED)를 싣는다. 행이 아직 없으면(받기 기능 전에 만든 계정 등) 상태 없이 빈 목록. 서버가 Gemini 로그인으로 직접 조회하지 않는 것은
-   * 그대로다 — 받기는 runner 의 일회성 Pod 가 한다.
+   * 상태(PENDING·FAILED)를 싣는다. 행이 아직 없으면(받기 기능 전에 만든 계정 등) 상태 없이 빈 목록. 묶인 계정이라 다시 받기를 걸 수 있으므로
+   * canProbe 는 늘 true 다. 서버가 Gemini 로그인으로 직접 조회하지 않는 것은 그대로다 — 받기는 runner 의 일회성 Pod 가 한다.
    */
   private AgentModelsResponse geminiProbeModels(
       PodAccountSource.BoundRef binding, String provider) {
     return probeSource
         .forAccount(binding.accountId())
-        .map(view -> new AgentModelsResponse(provider, view.models(), view.probe()))
-        .orElseGet(() -> new AgentModelsResponse(provider, List.of(), null));
+        .map(view -> new AgentModelsResponse(provider, view.models(), view.probe(), true))
+        .orElseGet(() -> new AgentModelsResponse(provider, List.of(), null, true));
   }
 
   /**
