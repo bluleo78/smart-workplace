@@ -3,7 +3,8 @@
 // genia 쪽 연결(이벤트·명령·MCP 등록)은 index.ts 에 두고, 판단은 모두 여기서 한다. Claude Code 의 mod(hooks/register.js)와 lib.js 의 나눔과 같다.
 // 알림 감시(watchEvents)는 자식 프로세스를 띄운다 — spawn·kill·타이머는 주입할 수 있게 두어 테스트가 가짜로 돌린다.
 import { spawn as nodeSpawn, execFileSync } from 'node:child_process'
-import { appendFileSync, mkdirSync, realpathSync } from 'node:fs'
+import { appendFileSync, lstatSync, mkdirSync, realpathSync } from 'node:fs'
+import { homedir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { createInterface } from 'node:readline'
 import { isKeyPath, isHeaderScriptCall, toolTargets, containsSecretKey, HEADER_SCRIPT_DENY, KEY_PATH_DENY } from '../hooks/lib.js'
@@ -648,6 +649,103 @@ const collapseSlashes = (t) => (t.includes('//') || t.includes('/./') ? t.replac
 // `config/plugins/../` 같은 경로 우회와 파일 이름까지 글롭·따옴표로 쓴 글(`mcp_conf*.json`)은 막지 못한다(README 한계).
 const AGY_SECRET_PATHS = [/\.gemini(?!\/config\/plugins\/)(?:$|[^\w-])/, /mcp_config\.json/]
 
+// agy 의 도구 출력 파일(WP-3055) — agy 는 긴 도구 응답을 `~/.gemini/<…>/.system_generated/steps/<n>/output.txt` 로 돌려 두고 그 파일을 읽어 이어 가므로,
+// 위 .gemini 전체 차단에서 이 파일 하나만 뺀다(키 저장소·헤더 스크립트 판정은 그대로). 세 겹으로 좁힌다:
+// ① 글 모양 — 시작은 `~/`·`$HOME/`·`${HOME}/`·절대 경로이고 그 앞은 글 시작·공백뿐, 뒤도 글 끝·공백뿐이다(리뷰 2 — 따옴표·`=`·다른 글자에 붙은
+//    경로는 셸이 `~`·`$HOME` 을 풀지 않거나 다른 경로로 읽으므로 가드가 확인한 파일과 셸이 읽는 파일이 달라진다). 폴더 조각은 `.`·`..` 가 아니고,
+//    뒤가 `/` 인 상위 우회·글롭·중괄호는 모양에 맞지 않는다. 앞 절대 경로 조각은 `@`·`+` 가 든 HOME(`/work/agents/<이메일>`)도 받되(리뷰 3)
+//    셸 특수 글자는 받지 않고, `.gemini` 가 될 수 없게 해 긴 글에서도 판정이 느려지지 않는다(느려지면 hook 시간 초과로 통과된다).
+// ② 판정 때 실제 파일 — 일반 파일이고 .gemini 아래에 링크가 없어야 한다(agyAllowedFile, 링크로 바꾼 output.txt·없는 파일 만들기 막기).
+//    다만 agy 의 데이터 폴더 `~/.gemini/antigravity-cli` 는 Pod 엔트리포인트가 `$AI_DIR/antigravity/cli` 로 잇는 링크이고, 도구 출력 파일은 그 아래
+//    `brain/<대화 id>/.system_generated/steps/<n>/output.txt` 에 있다(agy 1.5.32 바이너리 안내문 `<appDataDir>/brain/<conversation-id>/.system_generated/…`,
+//    CLI appDataDir = `~/.gemini/antigravity-cli/`). 그 링크 하나만 받아 주고 링크가 가리키는 실제 폴더 안에서는 다시 링크가 없어야 한다(리뷰 1).
+// ③ 읽기 호출만 — 판정 뒤에 셸이 돌므로 한 명령 안의 `ln -sf … && cat …`·쓰기는 ② 로 못 막는다. 읽기 도구이거나 셸 연산자·치환·리다이렉트 없는
+//    읽기 명령 하나(sed 는 -i·w 로 쓸 수 있어 뺀다)일 때만 허용한다. 셸 명령에서는 따옴표 안에 든 경로는 허용하지 않는다(리뷰 2 —
+//    `"x ~/…"` 처럼 공백 뒤라도 따옴표 안이면 셸은 한 덩어리 글자로 읽는다).
+const AGY_ALLOW_PATH = /(?<!\S)(?:~\/|\$HOME\/|\$\{HOME\}\/|\/(?:(?!\.{1,2}\/|\.gemini\/)[^\s/'"`;&|<>()$\\{}*?[\]!#]+\/)*)\.gemini\/(?:(?!\.{1,2}\/)[\w.-]+\/)*\.system_generated\/steps\/\d+\/output\.txt(?!\S)/g
+const AGY_READ_TOOLS = new Set(['view_file', 'read_file', 'read'])
+// agy 의 데이터 폴더 — Pod 에서는 영속 폴더로 가는 링크다(apps/workplace-agent-antigravity/bin/lib-antigravity.sh antigravity_env).
+const AGY_DATA_DIR = '/.gemini/antigravity-cli'
+const AGY_READ_COMMAND = /^\s*(?:cat|head|tail|wc|nl|grep)(?:\s[^;&|<>`$\\(){}\n\r]*)?$/
+
+// ② — HOME 등 .gemini 위가 링크인 것은 괜찮다(Pod 의 HOME 이 링크여도 허용이 듣게). 없거나 오류면 false 라 그대로 막힌다.
+function agyAllowedFile(matched) {
+  const p = matched.replace(/^(?:~|\$HOME|\$\{HOME\})\//, () => homedir().replace(/\/+$/, '') + '/')
+  const base = p.slice(0, p.indexOf('/.gemini/'))
+  try {
+    // 하드 링크(nlink > 1)는 다른 파일(토큰)과 같은 내용일 수 있어 받지 않는다 — agy 가 만드는 출력 파일은 링크가 하나다(자체 리뷰).
+    const st = lstatSync(p)
+    if (!st.isFile() || st.nlink > 1) return false
+    const real = realpathSync(p)
+    const realBase = realpathSync(base || '/')
+    if (real === join(realBase, p.slice(base.length))) return true
+    // agy 데이터 폴더 링크(~/.gemini/antigravity-cli → 실제 폴더) 하나만 받는다 — .gemini 자체는 링크가 아니고, 링크가 가리키는 실제 폴더 안에는 링크가 없어야 한다.
+    const dataDir = base + AGY_DATA_DIR
+    if (!p.startsWith(dataDir + '/')) return false
+    if (realpathSync(base + '/.gemini') !== join(realBase, '.gemini')) return false
+    return real === join(realpathSync(dataDir), p.slice(dataDir.length))
+  } catch {
+    return false
+  }
+}
+
+// 허용을 볼 글의 상한 — 도구 출력 파일을 읽는 호출은 짧다. 넘으면 허용하지 않고 원래 글로 판정해, 긴 글로 hook 시간(10초)을 넘겨
+// 판정 없이 통과되는 길을 막는다(자체 리뷰 — 경로를 수천 번 되풀이한 글이 판정을 느리게 했다).
+const AGY_ALLOW_MAX_TEXT = 16_384
+const AGY_ALLOW_MAX_MATCHES = 8
+
+// 글의 각 자리가 셸 따옴표('…'·"…") 안인지 한 번 훑어 표로 만든다 — ③ 의 읽기 명령에는 \ 가 없으므로 따옴표 짝만 센다.
+// 읽기 도구의 경로 인자는 셸을 거치지 않지만, 따옴표 든 경로가 그 자리에 올 일이 없어 같이 막아도 잃는 것이 없다.
+function shellQuoteMask(text) {
+  const inside = new Uint8Array(text.length)
+  let quote = ''
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i]
+    if (quote) {
+      inside[i] = 1
+      if (c === quote) quote = ''
+    } else if (c === "'" || c === '"') {
+      quote = c
+      inside[i] = 1
+    }
+  }
+  return inside
+}
+
+// AGY_ALLOW_PATH 에 맞고 따옴표 밖인 경로를 공백으로 지운다 — allowed(경로) 가 true 인 것만. 상한을 넘는 글·매치는 지우지 않는다(그대로 막힌다).
+// 따옴표 표는 첫 매치에서야 만든다(매치 없는 글에 표를 만들지 않게).
+function stripAllowedPaths(text, allowed) {
+  if (text.length > AGY_ALLOW_MAX_TEXT) return text
+  let inside
+  let n = 0
+  return text.replace(AGY_ALLOW_PATH, (m, at) => {
+    inside ??= shellQuoteMask(text)
+    return ++n <= AGY_ALLOW_MAX_MATCHES && !inside[at] && allowed(m) ? ' ' : m
+  })
+}
+
+// ③ 판정용 — 홑따옴표 안(셸이 아무것도 풀지 않는다)과 $·`·\ 없는 겹따옴표 안은 글자 그대로라 지우고 본다.
+// grep 패턴의 `|`·`(`·`{` 를 받게 한다(자체 리뷰). 겹따옴표 안의 $·`·\ 는 셸이 풀므로 지우지 않아 그대로 걸린다.
+const removeShellLiterals = (t) => t.replace(/'[^']*'|"[^"$`\\]*"/g, "''")
+
+// secretPaths 판정에 쓸 글 — ①② 에 맞는 경로를 공백으로 지운 글(③ 이 아니면 지우지 않는다). 지운 자리는 공백이라 한 명령의 다른 경로는 그대로 걸린다.
+// 도구 출력 경로가 없는 보통 호출은 아무것도 하지 않는다(모든 agy 도구 호출이 거치는 길이라). 셸 명령은 파일을 보기 전에 모양(③)부터 보고,
+// 같은 경로의 파일 확인은 호출 하나에서 한 번만 한다.
+function agyAllowedTexts(toolName, input, norm) {
+  if (!norm.some((t) => t.includes('/.system_generated/steps/'))) return norm
+  if (!AGY_READ_TOOLS.has(toolName)) {
+    if (toolName !== 'run_command' || typeof input?.CommandLine !== 'string') return norm
+    const shape = stripAllowedPaths(collapseSlashes(input.CommandLine), () => true)
+    if (!AGY_READ_COMMAND.test(removeShellLiterals(shape))) return norm
+  }
+  const seen = new Map()
+  const allowed = (m) => {
+    if (!seen.has(m)) seen.set(m, agyAllowedFile(m))
+    return seen.get(m)
+  }
+  return norm.map((t) => stripAllowedPaths(t, allowed))
+}
+
 // 경로·명령이 아니라 글 내용이 담기는 인자 이름 — 파일 본문(CodeContent·ReplacementContent·ReplacementChunks)·커밋/챗 글·설명.
 // 내용은 읽기·실행 대상이 아니므로 보지 않는다 — 안 그러면 이 연동 코드나 README 를 고치거나 글에 .gemini 를 적기만 해도 막힌다(WP-2913 리뷰 2차 자체 검토).
 // 이름이 정확히 같을 때만 뺀다 — 부분 일치면 `NotebookPath`·`ContentPath` 같은 경로 인자까지 빠져 우회가 된다(WP-2913 리뷰 2차 /simplify).
@@ -678,6 +776,7 @@ const CLI_GUARD_PROFILES = {
   antigravity: {
     allStrings: true,
     secretPaths: AGY_SECRET_PATHS,
+    allowedTexts: agyAllowedTexts, // secretPaths 판정에서 agy 도구 출력 파일만 빼는 글(WP-3055)
   },
 }
 
@@ -704,8 +803,10 @@ export function toolBlockReason(toolName, input, { cli } = {}) {
   const norm = [...new Set(texts)].map(collapseSlashes)
   if (norm.some(isKeyPath)) return keyDeny
   // 실행기 고유의 비밀 경로(WP-2913 — agy 의 키 설정·구독 토큰 폴더).
-  const { secretPaths } = profile
-  if (secretPaths && norm.some((t) => secretPaths.some((re) => re.test(t)))) return keyDeny
+  // 허용 경로(WP-3055)는 실행기 프로필이 지운 글로만 판정한다 — isKeyPath·헤더 판정은 원래 norm 을 쓴다.
+  const { secretPaths, allowedTexts } = profile
+  const secretTexts = allowedTexts ? allowedTexts(toolName, input, norm) : norm
+  if (secretPaths && secretTexts.some((t) => secretPaths.some((re) => re.test(t)))) return keyDeny
   // 셸 명령이 담기는 인자 — command 와, command 가 아닌 인자에 명령을 담는 실행기(agy run_command 의 CommandLine).
   // allStrings 실행기는 인자 이름이 바뀌어도 빠지지 않게 모은 문자열 모두를 명령처럼 본다(WP-2913 리뷰 2차 /simplify).
   const commands = profile.allStrings ? norm : typeof input?.command === 'string' ? [collapseSlashes(input.command)] : []

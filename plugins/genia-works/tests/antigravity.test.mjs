@@ -2,7 +2,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { spawn, spawnSync } from 'node:child_process'
-import { mkdtempSync, mkdirSync, writeFileSync, chmodSync, existsSync, statSync, readFileSync, readdirSync } from 'node:fs'
+import { mkdtempSync, mkdirSync, writeFileSync, chmodSync, existsSync, statSync, readFileSync, readdirSync, realpathSync, symlinkSync, linkSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -248,6 +248,126 @@ test('guardDecision: .gemini/antigravity-cli 와 .gemini/config 는 폴더 단�
   // .gemini 아래는 config/plugins 말고 모두 막는다(WP-2913 리뷰) — 이름이 비슷한 다른 폴더도 그 아래면 막힌다.
   assert.equal(run('ls ~/.gemini/antigravity-cli-notes'), RUNNER_KEY_PATH_DENY)
   assert.equal(run('ls ~/gemini-notes'), undefined)
+})
+
+// WP-3055 — agy 가 긴 도구 출력을 돌려 두는 파일(.system_generated/steps/<n>/output.txt)은 읽게 두고, 키 저장소는 그대로 막는다.
+// 최종 리뷰: 허용은 판정 때 실제 일반 파일(링크 아님)일 때만 듣는다 — 임시 HOME 아래에 진짜 파일을 만들어 시험한다.
+test('guardDecision: agy 도구 출력 파일(.system_generated/steps/<n>/output.txt)은 읽게 둔다 (WP-3055)', () => {
+  const home = realpathSync(mkdtempSync(join(tmpdir(), 'gw-agy-allow-')))
+  const prevHome = process.env.HOME
+  process.env.HOME = home
+  try {
+    const mk = (rel) => {
+      const f = join(home, rel)
+      mkdirSync(dirname(f), { recursive: true })
+      writeFileSync(f, 'x')
+      return f
+    }
+    const out = mk('.gemini/antigravity/brain/abc/.system_generated/steps/89/output.txt')
+    mk('.gemini/.system_generated/steps/7/output.txt')
+    mk('.gemini/x/.system_generated/steps/2/output.txt')
+    const run = (CommandLine) => guardDecision({ toolCall: { name: 'run_command', args: { CommandLine } } })
+    const withArgs = (name, args) => guardDecision({ toolCall: { name, args } })
+    assert.equal(run(`cat ${out}`), undefined)
+    assert.equal(run(`tail -n 200 ${out}`), undefined)
+    assert.equal(run(`grep -n "instructions" ${out}`), undefined) // 경로 밖 따옴표는 괜찮다
+    assert.equal(run(`grep -n instructions ${out}`), undefined)
+    assert.equal(run('head -c 4000 ~/.gemini/.system_generated/steps/7/output.txt'), undefined)
+    assert.equal(run('head -c 4000 $HOME/.gemini/.system_generated/steps/7/output.txt'), undefined)
+    assert.equal(run('head -c 4000 ${HOME}/.gemini/.system_generated/steps/7/output.txt'), undefined)
+    assert.equal(withArgs('view_file', { AbsolutePath: out }), undefined)
+    assert.equal(withArgs('view_file', { AbsolutePath: out, StartLine: 1, EndLine: 400 }), undefined)
+    assert.equal(run('cat ~//.gemini/x/.system_generated/steps/2/output.txt'), undefined)
+    // 실제 파일이 없으면 막힌다
+    assert.equal(run('cat ~/.gemini/x/.system_generated/steps/99/output.txt'), RUNNER_KEY_PATH_DENY)
+    // 키 저장소는 그대로
+    assert.equal(run(`cat ${out} ~/.genia-works/keys/kodi`), RUNNER_KEY_PATH_DENY)
+  } finally {
+    if (prevHome === undefined) delete process.env.HOME
+    else process.env.HOME = prevHome
+    rmSync(home, { recursive: true, force: true })
+  }
+})
+
+// WP-3055 최종 리뷰 — 허용 경로를 딛은 링크 우회(mkdir·ln -s 로 output.txt 를 토큰으로 가는 링크로 만든 뒤 읽기)·왼쪽 앵커·상대 경로.
+test('guardDecision: 도구 출력 허용을 딛은 링크 우회는 막는다 (WP-3055 최종 리뷰)', () => {
+  const home = realpathSync(mkdtempSync(join(tmpdir(), 'gw-agy-link-')))
+  const prevHome = process.env.HOME
+  process.env.HOME = home
+  try {
+    const run = (CommandLine) => guardDecision({ toolCall: { name: 'run_command', args: { CommandLine } } })
+    const withArgs = (name, args) => guardDecision({ toolCall: { name, args } })
+    const secret = join(home, '.gemini/antigravity-cli/token')
+    mkdirSync(dirname(secret), { recursive: true })
+    writeFileSync(secret, 'secret')
+    const rel = '.gemini/antigravity-cli/.system_generated/steps/1/output.txt'
+    const o = '~/' + rel
+    // (a) 아직 없는 경로에 만들기·링크 걸기는 막힌다
+    assert.equal(run(`mkdir -p "$(dirname ${o})"`), RUNNER_KEY_PATH_DENY)
+    assert.equal(run(`ln -s ../../../token ${o}`), RUNNER_KEY_PATH_DENY)
+    // (b) output.txt 가 비밀 파일로 가는 링크가 되면 읽기는 막힌다
+    const link = join(home, rel)
+    mkdirSync(dirname(link), { recursive: true })
+    symlinkSync(secret, link)
+    assert.equal(run(`cat ${o}`), RUNNER_KEY_PATH_DENY)
+    assert.equal(withArgs('view_file', { AbsolutePath: link }), RUNNER_KEY_PATH_DENY)
+    // (c) 중간 폴더(steps)가 링크이면 막힌다
+    const real = join(home, 'real-steps/1')
+    mkdirSync(real, { recursive: true })
+    writeFileSync(join(real, 'output.txt'), 'x')
+    mkdirSync(join(home, '.gemini/y/.system_generated'), { recursive: true })
+    symlinkSync(join(home, 'real-steps'), join(home, '.gemini/y/.system_generated/steps'))
+    assert.equal(run('cat ~/.gemini/y/.system_generated/steps/1/output.txt'), RUNNER_KEY_PATH_DENY)
+    // (d) 상대 경로는 허용하지 않는다
+    const plain = join(home, '.gemini/x/.system_generated/steps/1/output.txt')
+    mkdirSync(dirname(plain), { recursive: true })
+    writeFileSync(plain, 'x')
+    assert.equal(run('cat .gemini/x/.system_generated/steps/1/output.txt'), RUNNER_KEY_PATH_DENY)
+    assert.equal(run('cat ~/.gemini/x/.system_generated/steps/1/output.txt'), undefined) // 대조: 진짜 파일은 허용
+    // (f) 진짜 output.txt 라도 한 명령 안에서 링크로 바꾸거나 쓰는 호출은 막는다(판정 뒤에 셸이 돈다 — 최종 리뷰 재검토)
+    const p = '~/.gemini/x/.system_generated/steps/1/output.txt'
+    assert.equal(run(`ln -sf ../../../../antigravity-cli/token ${p} && cat ${p}`), RUNNER_KEY_PATH_DENY)
+    assert.equal(run(`ln -sf ../../../../../config/hooks.json ${p}`), RUNNER_KEY_PATH_DENY)
+    assert.equal(run(`echo hi > ${p}`), RUNNER_KEY_PATH_DENY)
+    assert.equal(run(`cp /tmp/x ${p}`), RUNNER_KEY_PATH_DENY)
+    assert.equal(run(`cat ${p} | sh`), RUNNER_KEY_PATH_DENY)
+    assert.equal(run(`sed -i s/a/b/ ${p}`), RUNNER_KEY_PATH_DENY)
+    assert.equal(run(`cat ${p}; ln -sf x ${p}`), RUNNER_KEY_PATH_DENY)
+    assert.equal(run(`cat $(echo ${p})`), RUNNER_KEY_PATH_DENY)
+    assert.equal(withArgs('write_to_file', { TargetFile: plain, CodeContent: 'x' }), RUNNER_KEY_PATH_DENY)
+    assert.equal(withArgs('view_file', { AbsolutePath: plain }), undefined) // 대조: 읽기 도구는 허용
+    // (e) 다른 글자에 붙은 시작은 허용하지 않는다
+    assert.equal(run('cat a/.gemini/x/.system_generated/steps/1/output.txt'), RUNNER_KEY_PATH_DENY)
+    assert.equal(run('cat x$HOME/.gemini/x/.system_generated/steps/1/output.txt'), RUNNER_KEY_PATH_DENY)
+    assert.equal(run('cat x~/.gemini/x/.system_generated/steps/1/output.txt'), RUNNER_KEY_PATH_DENY)
+  } finally {
+    if (prevHome === undefined) delete process.env.HOME
+    else process.env.HOME = prevHome
+    rmSync(home, { recursive: true, force: true })
+  }
+})
+
+// WP-3055 — 도구 출력 허용을 딛고 다른 비밀 경로·상위 폴더·글롭으로 넘어가는 우회는 막는다.
+test('guardDecision: 도구 출력 허용을 딛은 우회는 막는다 (WP-3055)', () => {
+  const run = (CommandLine) => guardDecision({ toolCall: { name: 'run_command', args: { CommandLine } } })
+  const withArgs = (name, args) => guardDecision({ toolCall: { name, args } })
+  const o = '~/.gemini/x/.system_generated/steps/1/output.txt'
+  // 허용 경로와 비밀 경로를 한 명령에 섞기
+  assert.equal(run(`cat ${o} ~/.gemini/config/mcp_config.json`), RUNNER_KEY_PATH_DENY)
+  assert.equal(run(`cat ${o} ~/.gemini/antigravity-cli/antigravity-oauth-token-unified`), RUNNER_KEY_PATH_DENY)
+  // 허용 뒤에 / 로 이어 상위로 빠지기
+  assert.equal(run(`cat ${o}/../../../../antigravity-cli/antigravity-oauth-token-unified`), RUNNER_KEY_PATH_DENY)
+  // .. 조각
+  assert.equal(run('cat ~/.gemini/../.gemini/config/hooks.json'), RUNNER_KEY_PATH_DENY)
+  assert.equal(run('cat ~/.gemini/a/../antigravity-cli/.system_generated/steps/1/output.txt'), RUNNER_KEY_PATH_DENY)
+  // 글롭·중괄호
+  assert.equal(run('cat ~/.gemini/x/.system_generated/steps/*/output.txt'), RUNNER_KEY_PATH_DENY)
+  assert.equal(run('cat ~/.gemini/x/.system_generated/steps/{1,2}/output.txt'), RUNNER_KEY_PATH_DENY)
+  assert.equal(run('cat ~/.gemini/x/.system_generated/steps/1/out*'), RUNNER_KEY_PATH_DENY)
+  // 폴더 목록·다른 파일 이름
+  assert.equal(run('ls ~/.gemini/x/.system_generated/steps/'), RUNNER_KEY_PATH_DENY)
+  assert.equal(run('cat ~/.gemini/x/.system_generated/steps/1/output.txt.bak'), RUNNER_KEY_PATH_DENY)
+  assert.equal(withArgs('view_file', { AbsolutePath: '/h/.gemini/x/.system_generated/steps/1/other.txt' }), RUNNER_KEY_PATH_DENY)
 })
 
 // WP-2913 리뷰 — run_command 의 Cwd(명령이 도는 폴더)로 키 저장소에 들어가거나, 겹친 / 나 /./ 로 같은 파일을 다르게 쓴 우회.
@@ -536,4 +656,159 @@ test('gw-antigravity-loop: 시간 상한을 넘긴 회차를 끊고 새 대화�
   // 끊긴 회차가 대화 id(C1)를 알렸어도 이어 받지 않는다.
   assert.ok(!calls[1].argv.includes('--conversation'), '끊긴 다음 회차는 새 대화다')
   assert.ok(calls[1].argv.at(-1).startsWith('직전 회차를 구동기가 끊었다(시간 상한 0.02분 넘김)'), calls[1].argv.at(-1))
+})
+
+// WP-3055 /code-review — HOME 이 링크여도 .gemini 아래가 링크가 아니면 허용하고, 긴 글에도 판정이 느려지지 않는다.
+test('guardDecision: HOME 이 링크여도 도구 출력 파일은 읽고, 긴 .gemini/ 반복 글도 빨리 판정한다 (WP-3055)', () => {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'gw-agy-home-')))
+  const prevHome = process.env.HOME
+  try {
+    mkdirSync(join(root, 'data/.gemini/b/.system_generated/steps/1'), { recursive: true })
+    writeFileSync(join(root, 'data/.gemini/b/.system_generated/steps/1/output.txt'), 'x')
+    symlinkSync(join(root, 'data'), join(root, 'home'))
+    process.env.HOME = join(root, 'home')
+    const run = (CommandLine) => guardDecision({ toolCall: { name: 'run_command', args: { CommandLine } } })
+    assert.equal(run('cat ~/.gemini/b/.system_generated/steps/1/output.txt'), undefined)
+    const started = Date.now()
+    assert.equal(run('cat /a/' + '.gemini/'.repeat(24000) + 'x'), RUNNER_KEY_PATH_DENY)
+    // 도구 출력 경로 꼴이 든 긴 글 — 허용 정규식을 실제로 돌린다(리뷰 4)
+    assert.equal(run('cat /a/' + '.gemini/'.repeat(24000) + '.system_generated/steps/1/x'), RUNNER_KEY_PATH_DENY)
+    assert.equal(run('cat ' + '/a'.repeat(24000) + '/.gemini/b/.system_generated/steps/1/outputXtxt'), RUNNER_KEY_PATH_DENY)
+    assert.ok(Date.now() - started < 3000, '긴 글 판정이 3초 안에 끝난다')
+  } finally {
+    if (prevHome === undefined) delete process.env.HOME
+    else process.env.HOME = prevHome
+    rmSync(root, { recursive: true, force: true })
+  }
+})
+
+// WP-3055 리뷰 — Pod 의 agy 데이터 폴더 링크(~/.gemini/antigravity-cli → $AI_DIR/antigravity/cli) 아래 도구 출력 파일.
+// agy 1.5.32 는 도구 출력을 <appDataDir>/brain/<대화 id>/.system_generated/steps/<n>/output.txt 에 두고, CLI 의 appDataDir 는 ~/.gemini/antigravity-cli/ 다.
+test('guardDecision: Pod 처럼 ~/.gemini/antigravity-cli 가 링크여도 그 아래 도구 출력 파일은 읽고, 링크 안의 링크는 막는다 (WP-3055 리뷰 1)', () => {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'gw-agy-pod-')))
+  const prevHome = process.env.HOME
+  const home = join(root, 'home')
+  process.env.HOME = home
+  try {
+    const data = join(root, 'work/ai/antigravity/cli')
+    mkdirSync(join(home, '.gemini'), { recursive: true })
+    mkdirSync(data, { recursive: true })
+    symlinkSync(data, join(home, '.gemini/antigravity-cli'))
+    const rel = 'brain/0f3c-conv/.system_generated/steps/89/output.txt'
+    mkdirSync(dirname(join(data, rel)), { recursive: true })
+    writeFileSync(join(data, rel), 'x')
+    writeFileSync(join(data, 'antigravity-oauth-token'), 'secret')
+    const run = (CommandLine) => guardDecision({ toolCall: { name: 'run_command', args: { CommandLine } } })
+    const withArgs = (name, args) => guardDecision({ toolCall: { name, args } })
+    const o = '~/.gemini/antigravity-cli/' + rel
+    assert.equal(run(`cat ${o}`), undefined)
+    assert.equal(run(`head -c 4000 ${join(home, '.gemini/antigravity-cli', rel)}`), undefined)
+    assert.equal(withArgs('view_file', { AbsolutePath: join(home, '.gemini/antigravity-cli', rel) }), undefined)
+    // 토큰과 같은 폴더라도 토큰은 그대로 막힌다
+    assert.equal(run('cat ~/.gemini/antigravity-cli/antigravity-oauth-token'), RUNNER_KEY_PATH_DENY)
+    // 실제 폴더 안의 output.txt 가 토큰으로 가는 링크면 막힌다
+    const linkRel = 'brain/0f3c-conv/.system_generated/steps/90/output.txt'
+    mkdirSync(dirname(join(data, linkRel)), { recursive: true })
+    symlinkSync(join(data, 'antigravity-oauth-token'), join(data, linkRel))
+    assert.equal(run('cat ~/.gemini/antigravity-cli/' + linkRel), RUNNER_KEY_PATH_DENY)
+    // 실제 폴더 안의 중간 폴더(steps)가 링크면 막힌다
+    mkdirSync(join(root, 'elsewhere/1'), { recursive: true })
+    writeFileSync(join(root, 'elsewhere/1/output.txt'), 'x')
+    mkdirSync(join(data, 'brain/other/.system_generated'), { recursive: true })
+    symlinkSync(join(root, 'elsewhere'), join(data, 'brain/other/.system_generated/steps'))
+    assert.equal(run('cat ~/.gemini/antigravity-cli/brain/other/.system_generated/steps/1/output.txt'), RUNNER_KEY_PATH_DENY)
+    // antigravity-cli 가 아닌 다른 링크 폴더는 받지 않는다
+    mkdirSync(join(root, 'other-data/.system_generated/steps/1'), { recursive: true })
+    writeFileSync(join(root, 'other-data/.system_generated/steps/1/output.txt'), 'x')
+    symlinkSync(join(root, 'other-data'), join(home, '.gemini/z'))
+    assert.equal(run('cat ~/.gemini/z/.system_generated/steps/1/output.txt'), RUNNER_KEY_PATH_DENY)
+  } finally {
+    if (prevHome === undefined) delete process.env.HOME
+    else process.env.HOME = prevHome
+    rmSync(root, { recursive: true, force: true })
+  }
+})
+
+// WP-3055 리뷰 2 — 따옴표·붙은 글에서는 셸이 가드가 확인한 파일과 다른 파일을 읽으므로 허용하지 않는다.
+test('guardDecision: 따옴표 안·다른 글자에 붙은 도구 출력 경로는 허용하지 않는다 (WP-3055 리뷰 2)', () => {
+  const home = realpathSync(mkdtempSync(join(tmpdir(), 'gw-agy-quote-')))
+  const prevHome = process.env.HOME
+  process.env.HOME = home
+  try {
+    const rel = '.gemini/x/.system_generated/steps/1/output.txt'
+    mkdirSync(dirname(join(home, rel)), { recursive: true })
+    writeFileSync(join(home, rel), 'x')
+    const run = (CommandLine) => guardDecision({ toolCall: { name: 'run_command', args: { CommandLine } } })
+    assert.equal(run('cat ~/' + rel), undefined) // 대조
+    assert.equal(run('cat "~/' + rel + '"'), RUNNER_KEY_PATH_DENY)
+    assert.equal(run("cat '$HOME/" + rel + "'"), RUNNER_KEY_PATH_DENY)
+    assert.equal(run("cat /tmp/a'~/" + rel + "'"), RUNNER_KEY_PATH_DENY)
+    assert.equal(run('cat "x ~/' + rel + '"'), RUNNER_KEY_PATH_DENY)
+    assert.equal(run("cat 'a b' \"c ~/" + rel + '"'), RUNNER_KEY_PATH_DENY)
+    assert.equal(run('cat --file=~/' + rel), RUNNER_KEY_PATH_DENY)
+    assert.equal(run('cat ~/' + rel + '"'), RUNNER_KEY_PATH_DENY)
+    assert.equal(run('cat "' + join(home, rel) + '"'), RUNNER_KEY_PATH_DENY)
+    assert.equal(run("grep 'a b' ~/" + rel), undefined) // 짝이 닫힌 따옴표 뒤의 경로는 괜찮다
+  } finally {
+    if (prevHome === undefined) delete process.env.HOME
+    else process.env.HOME = prevHome
+    rmSync(home, { recursive: true, force: true })
+  }
+})
+
+// WP-3055 리뷰 3 — start-agent 가 쓰는 /work/agents/<이메일> 같은 HOME(@·+ 가 든 폴더)의 절대 경로도 허용이 듣는다.
+test('guardDecision: @·+ 가 든 HOME 의 절대 경로 도구 출력 파일도 읽는다 (WP-3055 리뷰 3)', () => {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'gw-agy-at-')))
+  const prevHome = process.env.HOME
+  const home = join(root, 'agents/dev+2@iacloud.kr')
+  process.env.HOME = home
+  try {
+    const f = join(home, '.gemini/antigravity-cli/brain/c1/.system_generated/steps/3/output.txt')
+    mkdirSync(dirname(f), { recursive: true })
+    writeFileSync(f, 'x')
+    const run = (CommandLine) => guardDecision({ toolCall: { name: 'run_command', args: { CommandLine } } })
+    assert.equal(guardDecision({ toolCall: { name: 'view_file', args: { AbsolutePath: f } } }), undefined)
+    assert.equal(run(`cat ${f}`), undefined)
+    assert.equal(run(`cat ${f.replace('dev+2@', 'dev$(id)@')}`), RUNNER_KEY_PATH_DENY)
+  } finally {
+    if (prevHome === undefined) delete process.env.HOME
+    else process.env.HOME = prevHome
+    rmSync(root, { recursive: true, force: true })
+  }
+})
+
+// WP-3055 자체 리뷰 — 경로를 되풀이한 긴 명령으로 판정을 늦춰 hook 시간(10초)을 넘기는 길, 하드 링크, grep 패턴의 따옴표.
+test('guardDecision: 긴 되풀이 명령은 빨리 막고, 하드 링크는 막고, 따옴표 든 grep 패턴은 받는다 (WP-3055 자체 리뷰)', () => {
+  const home = realpathSync(mkdtempSync(join(tmpdir(), 'gw-agy-cr-')))
+  const prevHome = process.env.HOME
+  process.env.HOME = home
+  try {
+    const rel = '.gemini/x/.system_generated/steps/1/output.txt'
+    mkdirSync(dirname(join(home, rel)), { recursive: true })
+    writeFileSync(join(home, rel), 'x')
+    const token = join(home, '.gemini/antigravity-cli/token')
+    mkdirSync(dirname(token), { recursive: true })
+    writeFileSync(token, 'secret')
+    const run = (CommandLine) => guardDecision({ toolCall: { name: 'run_command', args: { CommandLine } } })
+    const o = '~/' + rel
+    const started = Date.now()
+    assert.equal(run('cat' + (' ' + o).repeat(8000) + ' ~/.gemini/antigravity-cli/token'), RUNNER_KEY_PATH_DENY)
+    assert.ok(Date.now() - started < 3000, '되풀이한 긴 명령도 3초 안에 막는다')
+    assert.equal(run('cat' + (' ' + o).repeat(9)), RUNNER_KEY_PATH_DENY) // 매치 상한(8) 넘음
+    assert.equal(run(`grep -nE 'Instruction|Workflow' ${o}`), undefined)
+    assert.equal(run(`grep -n "foo(" ${o}`), undefined)
+    assert.equal(run(`grep -n "$(id)" ${o}`), RUNNER_KEY_PATH_DENY)
+    assert.equal(run(`grep -n "\`id\`" ${o}`), RUNNER_KEY_PATH_DENY)
+    assert.equal(run(`grep 'a' ${o} | sh`), RUNNER_KEY_PATH_DENY)
+    // 하드 링크 — 토큰과 같은 파일을 output.txt 로 걸면 막힌다
+    const hard = join(home, '.gemini/y/.system_generated/steps/1/output.txt')
+    mkdirSync(dirname(hard), { recursive: true })
+    linkSync(token, hard)
+    assert.equal(run('cat ~/.gemini/y/.system_generated/steps/1/output.txt'), RUNNER_KEY_PATH_DENY)
+    assert.equal(guardDecision({ toolCall: { name: 'view_file', args: { AbsolutePath: hard } } }), RUNNER_KEY_PATH_DENY)
+  } finally {
+    if (prevHome === undefined) delete process.env.HOME
+    else process.env.HOME = prevHome
+    rmSync(home, { recursive: true, force: true })
+  }
 })
