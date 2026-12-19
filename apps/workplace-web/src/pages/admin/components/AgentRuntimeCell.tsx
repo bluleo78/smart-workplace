@@ -102,14 +102,16 @@ function NewWorkPausedIcon({ 'data-testid': testId }: { 'data-testid'?: string }
 }
 
 /**
- * 「보고 n분 전」(WP-3006) — 실행 중(RUNNING·APPLY_PENDING)인 AI 의 마지막 진행 보고 시각. 없으면 null.
+ * 「보고 n분 전」(WP-3006) — 실행 중(RUNNING·APPLY_PENDING)이고 AI 가 상태를 보고한(agentState 있음) AI 의 마지막 진행 보고 시각.
+ * 보고 시각이 없거나 아직 상태 보고 전(시작 중)이면 null.
  * 경고 글자색은 알약이 경고 톤일 때(작업 중 + 2시간 넘게 무소식, workingReportStale 한 곳)만, 그 밖은 muted —
  * 대기 중·차단됨·시작 중인 AI 는 사람·일정을 기다리는 오래된 행이 있어도 경고하지 않는다.
  * 데스크톱 상태 칸과 모바일 1줄이 같이 쓴다(둘 다 DOM 에 있어 testid 가 겹치지 않게 호출부가 준다).
  */
 function ReportAgo({ summary, 'data-testid': testId }: { summary: AgentRuntimeSummary; 'data-testid': string }) {
   if (summary.status !== 'RUNNING' && summary.status !== 'APPLY_PENDING') return null;
-  if (!summary.agentLastReportAt) return null;
+  // AI 상태 보고가 아직 없으면(방금 재시작해 「시작 중」) 이전 실행 때의 낡은 행 시각을 보이지 않는다.
+  if (!summary.agentLastReportAt || !summary.agentState) return null;
   const text = `보고 ${relTime(summary.agentLastReportAt)}`;
   return (
     <span

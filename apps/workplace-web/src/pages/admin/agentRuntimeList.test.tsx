@@ -269,6 +269,15 @@ test('대기 중이면 11시간 전 보고여도 알약은 초록 「대기 중�
   }
 })
 
+test('실행 중이어도 AI 상태 보고 전(agentState 없음, 시작 중)이면 낡은 시각의 「보고 …」가 없다 (WP-3006)', async () => {
+  await renderList({
+    summaries: [createSummary(23, { status: 'RUNNING', agentState: null, agentLastReportAt: new Date(NOW.getTime() - 11 * 3_600_000).toISOString() })],
+  })
+  expect(screen.queryByTestId('agent-runtime-report-23')).not.toBeInTheDocument()
+  expect(screen.queryByTestId('agent-runtime-report-23-m')).not.toBeInTheDocument()
+  expect(screen.queryByText(/보고 \d+/)).not.toBeInTheDocument()
+})
+
 test('종료됨·보고 없음이면 「보고 …」가 없다 (WP-3006)', async () => {
   await renderList({
     summaries: [

@@ -1,5 +1,6 @@
 package com.workplace.issue.repository;
 
+import static com.workplace.jooq.Tables.AGENT_RUNTIME_SETTING;
 import static com.workplace.jooq.Tables.AGENT_WORK;
 import static com.workplace.jooq.Tables.AGENT_WORK_EVENT;
 import static com.workplace.jooq.Tables.ISSUE;
@@ -12,6 +13,7 @@ import com.workplace.global.tenant.WorkspaceActive;
 import com.workplace.issue.dto.AgentWorkPatch;
 import com.workplace.issue.dto.AgentWorkState;
 import com.workplace.issue.dto.IssueStatuses;
+import com.workplace.user.dto.AgentRuntime;
 import com.workplace.user.dto.UserKind;
 import java.time.Duration;
 import java.time.Instant;
@@ -124,12 +126,22 @@ public class AgentWorkRepository {
    * 시작 보고 없음(unreported, WP-3006) — 담당자로 지정돼 작업 예정(SUBMITTED)인데 {@link #STALE_AFTER} 넘게 AI 가 시작 보고를
    * 하지 않았다. SUBMITTED 는 WORKING 으로 넘어가기 전이라 heartbeat 도 없으므로 updated_at 만 본다(stale 과 달리 heartbeat 를
    * 보지 않는다). stale 은 작업 중 무소식이라 둘은 상태로 서로 배타다.
+   *
+   * <p>외부(EXTERNAL) AI 만 대상이다 — 내부 AI 는 슬롯이 날 때까지 SUBMITTED 로 기다리는 게 정상이고, 「새 작업 받기」 를 끈
+   * (agent_runtime_setting.accept_new_work=false) AI 는 일부러 새 일을 시작하지 않으므로, 둘 다 시작 보고가 없어도 경고하지 않는다.
+   * 설정 행이 없는 AI(외부 AI 는 대개 없다)는 받는 쪽(기본값 true)으로 본다. USER 와 조인된 쿼리에서만 쓴다.
    */
   public static Condition unreported() {
     return AGENT_WORK
         .STATE
         .eq(AgentWorkState.SUBMITTED)
-        .and(AGENT_WORK.UPDATED_AT.le(staleBefore()));
+        .and(AGENT_WORK.UPDATED_AT.le(staleBefore()))
+        .and(USER.AGENT_RUNTIME.eq(AgentRuntime.EXTERNAL))
+        .andNotExists(
+            DSL.selectOne()
+                .from(AGENT_RUNTIME_SETTING)
+                .where(AGENT_RUNTIME_SETTING.AGENT_USER_ID.eq(AGENT_WORK.WORKER_ID))
+                .and(AGENT_RUNTIME_SETTING.ACCEPT_NEW_WORK.isFalse()));
   }
 
   /**
@@ -168,10 +180,12 @@ public class AgentWorkRepository {
   }
 
   /**
-   * AI 들의 마지막 진행 보고 시각(WP-3006) — 끝나지 않은({@link #liveRow}) 행 중 작업 예정(SUBMITTED)이 아닌 행의 updated_at
-   * 최댓값. SUBMITTED 는 AI 가 아직 시작 보고를 하지 않은 행이라 보고로 치지 않고, heartbeat_at 은 상태 보고가 아니라 보지 않는다(무소식 판정의
-   * heartbeat 와 일부러 다르다). 그런 행이 없는 AI 는 결과에 없다. 부분 인덱스 agent_work_worker_active_idx(worker_id)
-   * WHERE ended_at IS NULL 로 AI 들의 진행 중 행만 읽는다.
+   * AI 들의 마지막 진행 보고 시각(WP-3006) — AI 가 직접 일하는 상태(WORKING·BLOCKED·WAITING·SCHEDULED)의 끝나지 않은({@link
+   * #liveRow}) 행 중 열린 이슈({@link #issueOpen})의 것만 updated_at 최댓값을 낸다. 사람
+   * 차례(REVIEW·INPUT_REQUIRED·AUTH_REQUIRED· PAUSED)로 멈춘 행은 AI 가 조용한 게 정상이라 빼고(안 빼면 「보고 n시간 전」 경고가
+   * 거짓으로 뜬다), SUBMITTED 는 AI 가 아직 시작 보고를 하지 않은 행이라 보고로 치지 않으며, 종료 이슈에 남은 행도 작업이 아니라 뺀다.
+   * heartbeat_at 은 상태 보고가 아니라 보지 않는다(무소식 판정의 heartbeat 와 일부러 다르다). 그런 행이 없는 AI 는 결과에 없다. 부분 인덱스
+   * agent_work_worker_active_idx(worker_id) WHERE ended_at IS NULL 로 AI 들의 진행 중 행만 읽는다.
    */
   public Map<Long, Instant> lastReportAt(Collection<Long> agentIds) {
     if (agentIds.isEmpty()) return Map.of();
@@ -179,9 +193,17 @@ public class AgentWorkRepository {
     Map<Long, Instant> result = new HashMap<>();
     dsl.select(AGENT_WORK.WORKER_ID, last)
         .from(AGENT_WORK)
+        .join(ISSUE)
+        .on(ISSUE.ID.eq(AGENT_WORK.ISSUE_ID))
         .where(AGENT_WORK.WORKER_ID.in(agentIds))
         .and(liveRow())
-        .and(AGENT_WORK.STATE.ne(AgentWorkState.SUBMITTED))
+        .and(issueOpen())
+        .and(
+            AGENT_WORK.STATE.in(
+                AgentWorkState.WORKING,
+                AgentWorkState.BLOCKED,
+                AgentWorkState.WAITING,
+                AgentWorkState.SCHEDULED))
         .groupBy(AGENT_WORK.WORKER_ID)
         .fetch()
         .forEach(r -> result.put(r.value1(), r.value2().toInstant()));

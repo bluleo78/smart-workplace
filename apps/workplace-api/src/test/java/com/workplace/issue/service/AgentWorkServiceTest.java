@@ -1,8 +1,10 @@
 package com.workplace.issue.service;
 
+import static com.workplace.jooq.Tables.AGENT_RUNTIME_SETTING;
 import static com.workplace.jooq.Tables.AGENT_WORK;
 import static com.workplace.jooq.Tables.AGENT_WORK_EVENT;
 import static com.workplace.jooq.Tables.ISSUE;
+import static com.workplace.jooq.Tables.USER;
 import static com.workplace.support.TestFixtures.uniqueProjectKey;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -33,6 +35,7 @@ import java.time.OffsetDateTime;
 import java.util.List;
 import java.util.Optional;
 import org.jooq.DSLContext;
+import org.jooq.JSONB;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -153,6 +156,7 @@ class AgentWorkServiceTest extends IntegrationTestBase {
    */
   @Test
   void viewsByIssueIds_작업예정_2시간넘으면_unreported_WP3006() {
+    dsl.update(USER).set(USER.AGENT_RUNTIME, "EXTERNAL").where(USER.ID.eq(agentId)).execute();
     insert(issueId, agentId, null, "SUBMITTED");
 
     setUpdatedAtAgo(agentId, "2 hours 1 minute");
@@ -164,6 +168,48 @@ class AgentWorkServiceTest extends IntegrationTestBase {
     setUpdatedAtAgo(agentId, "1 hour 59 minutes");
     var under = service.viewsByIssueIds(List.of(issueId)).get(issueId);
     assertThat(under.get(0).unreported()).isFalse();
+  }
+
+  /** WP-3006: 내부(INTERNAL) AI 의 작업 예정은 슬롯을 기다리는 게 정상이라 2시간이 넘어도 unreported 가 아니다. */
+  @Test
+  void viewsByIssueIds_내부AI_작업예정은_unreported_아님_WP3006() {
+    // createAgentNoToken 의 기본 실행 방식은 INTERNAL.
+    insert(issueId, agentId, null, "SUBMITTED");
+    setUpdatedAtAgo(agentId, "2 hours 1 minute");
+
+    var list = service.viewsByIssueIds(List.of(issueId)).get(issueId);
+    assertThat(list).hasSize(1);
+    assertThat(list.get(0).unreported()).isFalse();
+  }
+
+  /** WP-3006: 외부 AI 라도 「새 작업 받기」 를 끈(accept_new_work=false) AI 는 일부러 시작하지 않으므로 unreported 가 아니다. */
+  @Test
+  void viewsByIssueIds_받기꺼진_외부AI_작업예정은_unreported_아님_WP3006() {
+    dsl.update(USER).set(USER.AGENT_RUNTIME, "EXTERNAL").where(USER.ID.eq(agentId)).execute();
+    dsl.insertInto(AGENT_RUNTIME_SETTING)
+        .set(AGENT_RUNTIME_SETTING.AGENT_USER_ID, agentId)
+        .set(AGENT_RUNTIME_SETTING.TEMPLATE_NAME, "claude-code")
+        .set(AGENT_RUNTIME_SETTING.TEMPLATE_VERSION, "1")
+        .set(AGENT_RUNTIME_SETTING.DESIRED, "RUN")
+        .set(AGENT_RUNTIME_SETTING.PHASE, "RUNNING")
+        .set(AGENT_RUNTIME_SETTING.ACCEPT_NEW_WORK, false)
+        .set(AGENT_RUNTIME_SETTING.CONFIG, JSONB.valueOf("{\"model\":\"opus\"}"))
+        .execute();
+    insert(issueId, agentId, null, "SUBMITTED");
+    setUpdatedAtAgo(agentId, "2 hours 1 minute");
+
+    var list = service.viewsByIssueIds(List.of(issueId)).get(issueId);
+    assertThat(list.get(0).unreported()).isFalse();
+  }
+
+  /** WP-3006: 사람 작업자만 있는 이슈는 오프라인 조회 없이도 뷰가 나오고 workerOffline 은 false 다. */
+  @Test
+  void viewsByIssueIds_사람작업자만_workerOffline_false_WP3006() {
+    insert(issueId, humanId, "claude-code", "WORKING");
+
+    var list = service.viewsByIssueIds(List.of(issueId)).get(issueId);
+    assertThat(list).hasSize(1);
+    assertThat(list.get(0).workerOffline()).isFalse();
   }
 
   /** WP-3006: 작업 중(WORKING)은 오래 조용해도 unreported 가 아니다 — 그건 stale 의 몫이다. */

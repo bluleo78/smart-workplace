@@ -1,6 +1,7 @@
 package com.workplace.issue.service;
 
 import com.workplace.auth.outbound.PersonalAssistantDisabled;
+import com.workplace.global.dto.UserSummary;
 import com.workplace.issue.dto.AgentWorkPatch;
 import com.workplace.issue.dto.AgentWorkState;
 import com.workplace.issue.dto.AgentWorkTransition;
@@ -15,6 +16,7 @@ import com.workplace.issue.outbound.IssueChangeNotifier;
 import com.workplace.issue.outbound.IssueHumanReplyPosted;
 import com.workplace.issue.repository.AgentServerRunRepository;
 import com.workplace.issue.repository.AgentWorkRepository;
+import com.workplace.issue.repository.AgentWorkRepository.AgentWorkWithWorker;
 import com.workplace.issue.repository.IssueAssigneeRepository;
 import com.workplace.issue.repository.IssueRecurrenceRepository;
 import com.workplace.issue.repository.IssueRepository;
@@ -28,6 +30,7 @@ import com.workplace.project.dto.ProjectRow;
 import com.workplace.project.repository.ProjectRepository;
 import com.workplace.user.dto.AgentRuntime;
 import com.workplace.user.dto.AssigneeInfo;
+import com.workplace.user.dto.UserKind;
 import com.workplace.user.outbound.AgentRuntimeChanged;
 import java.util.ArrayList;
 import java.util.Collection;
@@ -101,13 +104,16 @@ public class AgentWorkService {
       Collection<Long> issueIds, boolean withOffline) {
     var found = repository.findActiveByIssueIds(issueIds);
     if (found.isEmpty()) return Map.of();
-    // 담당 AI 오프라인(WP-3006) — 작업자 id 를 모아 한 번에 조회해 행마다 조회하지 않는다. 오프라인이 아니면 맵에 없다.
-    Map<Long, AgentOfflineLookup.AgentOffline> offline =
+    // 담당 AI 오프라인(WP-3006) — AI(AGENT) 작업자 id 만 모아 한 번에 조회해 행마다 조회하지 않는다. 사람 작업자만 있는 이슈 목록·상세는
+    // 이미 메모리에 있는 작업자 종류로 걸러 빈 묶음이 되고, 빈 묶음이면 조회가 DB 를 부르지 않는다. 오프라인이 아니면 맵에 없다.
+    Map<Long, AgentOfflineLookup.AgentOffline> offlineById =
         withOffline
             ? offlineLookup.of(
                 found.values().stream()
                     .flatMap(List::stream)
-                    .map(w -> w.worker().id())
+                    .map(AgentWorkWithWorker::worker)
+                    .filter(u -> UserKind.isAgent(u.kind()))
+                    .map(UserSummary::id)
                     .collect(Collectors.toSet()))
             : Map.of();
     return found.entrySet().stream()
@@ -116,7 +122,7 @@ public class AgentWorkService {
                 Map.Entry::getKey,
                 e ->
                     e.getValue().stream()
-                        .map(w -> withOffline(AgentWorkView.of(w), offline))
+                        .map(w -> withOffline(AgentWorkView.of(w), offlineById))
                         .sorted(URGENCY_ORDER)
                         .toList()));
   }

@@ -20,7 +20,7 @@ import { ProjectRunHead } from '@/components/issue/ProjectRunHead'
 import { RecurrenceMarker } from '@/components/issue/recurrence/RecurrenceMarker'
 import { IssueStatusIcon } from '@/components/issues/IssueStatusIcon'
 import { ParentChip } from '@/components/issues/ParentChip'
-import { displayState, primaryWork, reportLine, stateLinkPath } from '@/lib/agentWork'
+import { displayState, lastReportKind, primaryWork, reportLine, stateLinkPath } from '@/lib/agentWork'
 import { splitByProject } from '@/lib/projectRuns'
 import { cn } from '@/lib/utils'
 import type { IssueResponse } from '@/types/issue'
@@ -41,6 +41,9 @@ function MobileRow({ it, depth = 1, showParent = false }: { it: IssueResponse; d
   const { note, lastAt: ownAt } = reportLine(it)
   // 가족 머리 행은 하위까지 본 가장 최근 시각 기준 — 서버 정렬과 표시를 맞춘다(WP-2362 리뷰 후속).
   const lastAt = familyReportAt(it, ownAt)
+  // 마지막 보고 칸에 보일 작업(가족 기준)과 담당 AI 오프라인 여부(WP-3006).
+  const lastWork = w ? familyLastReport(it, w) : null
+  const offline = !!lastWork && lastReportKind(lastWork) === 'offline'
   const tid = `ai-row-${it.id}`
   return (
     <li className={cn('border-b px-1 py-2.5', depth === 2 && 'pl-10')} data-testid={tid}>
@@ -79,8 +82,9 @@ function MobileRow({ it, depth = 1, showParent = false }: { it: IssueResponse; d
               {w && <AgentToolChip tool={w.tool} data-testid={`${tid}-tool`} />}
               {w && <AgentProgress w={w} variant="text" hideEmpty className="shrink-0" data-testid={`${tid}-progress`} />}
               {/* 가족 머리는 하위까지 본 최근 보고 기준(WP-1800). */}
-              {w && !it.workflowSuspended && <AgentLastReport w={familyLastReport(it, w)} className="shrink-0" endedLabel data-testid={`${tid}-last`} />}
-              {lastAt && (
+              {/* 담당 AI 오프라인(WP-3006)은 멈춘 실행의 시각(lastAt)보다 먼저 — 데스크톱 표와 같은 규칙. */}
+              {lastWork && (offline || !it.workflowSuspended) && <AgentLastReport w={lastWork} className="shrink-0" endedLabel data-testid={`${tid}-last`} />}
+              {lastAt && !offline && (
                 <span className="shrink-0 text-xs text-muted-foreground" title={`마지막 보고 ${relTime(lastAt)}`} data-testid={`${tid}-last`}>
                   {relTime(lastAt)}
                 </span>
