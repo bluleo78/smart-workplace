@@ -3,7 +3,7 @@ import { CalendarCheck, CalendarDays, MoreHorizontal, Pencil, Plus, Trash2 } fro
 import { memo, useMemo } from 'react'
 
 import { CalendarTagSection } from '@/components/calendar/CalendarTagSection'
-import { miniCalendarDotClass } from '@/components/calendar/miniCalendarClass'
+import { miniCalendarDotClass, miniDayLabel, miniRestDayClassNames, miniRestDayModifiers } from '@/components/calendar/miniCalendarClass'
 import { sidebarTitleClass } from '@/components/layout/sidebar-link'
 import { useCloseSheetAfterMenu } from '@/components/mobile/MobileSidebarSheetContext'
 import {
@@ -25,6 +25,7 @@ import {
 } from '@/lib/calendar'
 import { resolvePalette } from '@/lib/calendarPalette'
 import { HIT_AREA_COARSE, HIT_AREA_COARSE_TIGHT } from '@/lib/hitArea'
+import { EMPTY_HOLIDAYS, type HolidayMap } from '@/lib/restDays'
 import type { Calendar as CalendarType, CalendarTag } from '@/types/calendar'
 
 interface CalendarSidebarProps {
@@ -57,6 +58,8 @@ interface CalendarSidebarProps {
   onOpenTagFeed: (tag: CalendarTag) => void
   /** 일정/마감이 있어 점(dot)을 찍을 날짜들. */
   markedDates: Date[]
+  /** 작은 달력 범위의 공휴일(WP-3033) — 없으면 토·일 색만. */
+  holidays?: HolidayMap
   /**
    * 미니 캘린더 숨김 — 모바일 ☰ 시트 전용(WP-136). 모바일은 날짜 이동을 헤더 제목 버튼의 미니 달력이 맡아,
    * 시트에는 [새 일정]과 캘린더 토글만 남겨 스크롤 없이 한 번에 보이게 한다. 데스크톱 사이드바는 기본값(표시) 그대로.
@@ -82,6 +85,7 @@ export const CalendarSidebar = memo(function CalendarSidebar({
   onDeleteTag,
   onOpenTagFeed,
   markedDates,
+  holidays = EMPTY_HOLIDAYS,
   hideMiniCalendar = false,
 }: CalendarSidebarProps) {
   // 모바일 시트 안에서 시트 밖 다이얼로그를 여는 동작은 시트를 닫는다 — 남으면 다이얼로그를 닫은 뒤에도 본문을 덮는다(WP-578).
@@ -92,7 +96,9 @@ export const CalendarSidebar = memo(function CalendarSidebar({
   const defaultCalendarId = useDefaultCalendarId(calendars, { writableOnly: true })
   const setDefault = useUpdateCalendarSettings()
   // 미니 달력 점 표식 — 리터럴로 매 렌더 새 prop 을 만들지 않게 markedDates 참조가 같을 땐 다시 계산하지 않는다(WP-2799).
-  const modifiers = useMemo(() => ({ hasItems: markedDates }), [markedDates])
+  // 쉬는 날 색(WP-3033)도 같은 modifier 묶음에 — 공휴일 맵이 바뀔 때만 다시 만든다.
+  const modifiers = useMemo(() => ({ hasItems: markedDates, ...miniRestDayModifiers(holidays) }), [markedDates, holidays])
+  const dayLabels = useMemo(() => ({ labelDayButton: miniDayLabel(holidays) }), [holidays])
   return (
     // 랜드마크 이름(WP-1774) — 스크린리더가 사이드바를 구분하도록 접근 이름을 붙인다.
     <aside aria-label="캘린더 사이드바" className="flex w-56 shrink-0 flex-col overflow-y-auto border-r bg-sidebar/40">
@@ -117,7 +123,8 @@ export const CalendarSidebar = memo(function CalendarSidebar({
             onMonthChange={onSelectDate}
             className="w-full px-2 pb-2 [--cell-size:1.75rem]"
             modifiers={modifiers}
-            modifiersClassNames={{ hasItems: miniCalendarDotClass }}
+            modifiersClassNames={{ hasItems: miniCalendarDotClass, ...miniRestDayClassNames }}
+            labels={dayLabels}
           />
         </div>
       )}

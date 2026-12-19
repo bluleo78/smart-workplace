@@ -23,6 +23,7 @@ import {
 } from '@/lib/calendarAgenda'
 import { isDeclinedByMe, showAsLabel } from '@/lib/calendarEventView'
 import { resolvePalette } from '@/lib/calendarPalette'
+import { EMPTY_HOLIDAYS, type HolidayMap, holidayName, restDayTextClass, restDayTone } from '@/lib/restDays'
 import { cn } from '@/lib/utils'
 import type { CalendarEvent, IssueDueMarker } from '@/types/calendar'
 
@@ -33,13 +34,15 @@ export interface MobileAgendaViewProps {
   now: Date
   onSelectEvent: (e: CalendarEvent) => void
   onSelectIssue: (marker: IssueDueMarker) => void
+  /** 보이는 범위의 공휴일(WP-3033) — 날짜 머리의 색·이름. 없으면 토·일 색만. */
+  holidays?: HolidayMap
 }
 
 // 행 공통 — 좌우 여백 16 · 시간 칸 44 · 간격 10. 지금 선(AgendaNowLine)의 왼쪽 시작점 70px 이 이 합(막대 위치)이다.
 const ROW_CLASS = 'flex min-h-11 w-full items-stretch gap-2.5 row-divider px-4 py-2 text-left active:bg-accent'
 
 /** 모바일 일정 목록 뷰 — 자체 스크롤 컨테이너(센티널·맨 위 날짜 관찰의 root). */
-export function MobileAgendaView({ agenda, now, onSelectEvent, onSelectIssue }: MobileAgendaViewProps) {
+export function MobileAgendaView({ agenda, now, onSelectEvent, onSelectIssue, holidays = EMPTY_HOLIDAYS }: MobileAgendaViewProps) {
   // 스크롤 컨테이너 — 센티널 rootMargin 이 이 요소 기준으로 동작하도록 state 로 들고 observer 들에 root 로 넘긴다(WP-94).
   const [scrollEl, setScrollEl] = useState<HTMLDivElement | null>(null)
   const { start, days, isLoading, isLoadingMore, isFetching, isError, hasMore, autoPaused, loadedChunks, loadMore, retry, scrollKey } =
@@ -164,6 +167,7 @@ export function MobileAgendaView({ agenda, now, onSelectEvent, onSelectIssue }: 
               todayKey={todayKey}
               now={d.day.getTime() === todayKey ? now : null}
               sectionRef={registerSection}
+              holidays={holidays}
               onSelectEvent={select.event}
               onSelectIssue={select.issue}
             />
@@ -204,6 +208,7 @@ const DaySection = memo(function DaySection({
   todayKey,
   now,
   sectionRef,
+  holidays,
   onSelectEvent,
   onSelectIssue,
 }: {
@@ -213,12 +218,16 @@ const DaySection = memo(function DaySection({
   /** 오늘 묶음일 때만 지금 시각, 아니면 null. */
   now: Date | null
   sectionRef: (el: HTMLElement) => () => void
+  holidays: HolidayMap
   onSelectEvent: (e: CalendarEvent) => void
   onSelectIssue: (marker: IssueDueMarker) => void
 }) {
   const isToday = now != null
   const nowState = now ? agendaNowState(day.items, now) : null
   const title = agendaTitle(day.day, new Date(todayKey))
+  // 쉬는 날 색·공휴일 이름(WP-3033) — 오늘 머리는 primary 강조를 지키려 색을 입히지 않는다(이름은 보인다).
+  const tone = restDayTone(day.day, holidays)
+  const name = holidayName(day.day, holidays)
 
   return (
     // aria-label 을 달지 않는다 — 이름 있는 section 은 날짜마다 region 랜드마크가 되어 랜드마크 목록을 덮는다. 묶음 이름은 h2 가 맡는다.
@@ -229,10 +238,20 @@ const DaySection = memo(function DaySection({
         <span
           className={cn(
             'flex items-center justify-between border-b px-4 py-1.5 text-xs font-semibold',
-            isToday ? 'bg-primary/10 text-primary' : 'bg-muted text-muted-foreground',
+            isToday ? 'bg-primary/10 text-primary' : ['bg-muted', restDayTextClass(tone) || 'text-muted-foreground'],
           )}
         >
-          <span>{title}</span>
+          <span className="min-w-0 truncate">
+            {title}
+            {name && (
+              <>
+                <Sep text=" " />
+                <span className="ml-1.5 font-normal" title={name}>
+                  {name}
+                </span>
+              </>
+            )}
+          </span>
           <Sep text=", " />
           <span className="font-normal text-muted-foreground">{day.items.length}건</span>
         </span>

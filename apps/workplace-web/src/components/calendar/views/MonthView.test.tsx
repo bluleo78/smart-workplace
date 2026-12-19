@@ -406,3 +406,66 @@ describe('MonthView 긴 제목 툴팁 (WP-2744)', () => {
     expect(chips.map((c) => c.getAttribute('title'))).toContain(LONG)
   })
 })
+
+// 쉬는 날 색·공휴일 이름(WP-3033)
+describe('MonthView 쉬는 날', () => {
+  const HOLIDAYS = new Map([
+    ['2026-12-25', ['성탄절']],
+    ['2027-01-01', ['신정']],
+    ['2026-12-08', ['대체공휴일(설날)']],
+  ])
+  const cell = (name: string | RegExp) => screen.getByRole('gridcell', { name })
+  const numberOf = (c: HTMLElement) => within(c).getByText(/^\d+$/)
+
+  function renderMonth() {
+    return renderWithProviders(
+      <MonthView events={[]} issueDues={[]} anchor={new Date(2026, 11, 1)} holidays={HOLIDAYS} onCreateAt={vi.fn()} onSelectEvent={vi.fn()} onSelectIssue={vi.fn()} />,
+    )
+  }
+
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(new Date(2026, 11, 20, 10))
+  })
+  afterEach(() => vi.useRealTimers())
+
+  it('요일 머리: 일 빨강·토 파랑·월 무색', () => {
+    renderMonth()
+    expect(screen.getByRole('columnheader', { name: '일요일' })).toHaveClass('text-destructive-text')
+    expect(screen.getByRole('columnheader', { name: '토요일' })).toHaveClass('text-info-text')
+    const mon = screen.getByRole('columnheader', { name: '월요일' })
+    expect(mon).not.toHaveClass('text-destructive-text')
+    expect(mon).not.toHaveClass('text-info-text')
+  })
+
+  it('토 파랑·일 빨강 숫자, 공휴일 이름과 접근 이름', () => {
+    renderMonth()
+    expect(numberOf(cell(/^2026년 12월 26일/))).toHaveClass('text-info-text')
+    expect(numberOf(cell(/^2026년 12월 27일/))).toHaveClass('text-destructive-text')
+    const xmas = cell('2026년 12월 25일 금요일 성탄절')
+    expect(within(xmas).getByText('성탄절')).toBeInTheDocument()
+    expect(numberOf(xmas)).toHaveClass('text-destructive-text')
+  })
+
+  it('달 밖 공휴일(다음 달 1일 신정)은 빨강을 유지하고 흐리게 이름이 보인다', () => {
+    renderMonth()
+    const c = cell(/^2027년 1월 1일/)
+    expect(numberOf(c)).toHaveClass('text-destructive-text', 'opacity-60')
+    expect(within(c).getByText('신정')).toBeInTheDocument()
+  })
+
+  it('오늘이 일요일이면 원형 강조만 있고 색 클래스는 없다', () => {
+    vi.setSystemTime(new Date(2026, 11, 27, 10))
+    renderMonth()
+    const n = numberOf(cell('2026년 12월 27일 일요일, 오늘'))
+    expect(n).toHaveClass('bg-primary')
+    expect(n).not.toHaveClass('text-destructive-text')
+  })
+
+  it('긴 공휴일 이름은 잘리고 title 에 전체가 있다', () => {
+    renderMonth()
+    const name = screen.getByText('대체공휴일(설날)')
+    expect(name).toHaveClass('truncate')
+    expect(name).toHaveAttribute('title', '대체공휴일(설날)')
+  })
+})

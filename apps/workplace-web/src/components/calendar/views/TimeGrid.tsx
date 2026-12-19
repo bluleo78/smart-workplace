@@ -16,6 +16,7 @@ import { dayColumnLabel, defaultTimeSlot, nextTimeSlot, timeSlotLabel, type Time
 import { type MovedRange, type ResizeEdge, resizeHandles, withRange } from '@/lib/calendarMove'
 import { resolvePalette } from '@/lib/calendarPalette'
 import { formatHourLabel24, formatLocalClockRange24, formatLocalMoveRange24 } from '@/lib/formatters'
+import { EMPTY_HOLIDAYS, type HolidayMap, holidayName, restDayTextClass, restDayTone } from '@/lib/restDays'
 import type { CalendarEvent, IssueDueMarker } from '@/types/calendar'
 
 import { allDayBarShapeClass, type AllDayClip, barLanesOnDay, layoutAllDayBars, previewLayoutFor } from './allDayBars'
@@ -43,6 +44,8 @@ export interface ViewProps {
   onMoveEvent?: (e: CalendarEvent, range: MovedRange) => void
   // 끌어 옮길 수 있는 일정인가(내 캘린더 + 읽기 전용 아님) — 아니면 눌러도 끌리지 않고 지금처럼 연다.
   canMoveEvent?: (e: CalendarEvent) => boolean
+  /** 날짜(yyyy-MM-dd) → 공휴일 이름들(WP-3033). 없으면 빈 맵 — 토·일 색만 보이고 이름은 없다. */
+  holidays?: HolidayMap
 }
 
 /**
@@ -83,6 +86,7 @@ export function TimeGrid({
   onCreateAt,
   onMoveEvent,
   canMoveEvent,
+  holidays = EMPTY_HOLIDAYS,
   days,
   testid,
 }: TimeGridProps) {
@@ -218,6 +222,9 @@ export function TimeGrid({
           // 오늘 날짜 컬럼 강조 — 월간 뷰와 동일한 primary 원형 스타일 적용
           // 판정 기준은 날짜가 바뀔 때 새로 읽는 now — 현재 시각 선 열과 같은 기준이라 자정을 넘기면 함께 옮겨 간다(WP-1557).
           const todayCol = isSameDay(day, now)
+          // 쉬는 날 색·공휴일 이름(WP-3033) — 오늘 배지는 primary 강조가 우선이라 색을 입히지 않는다.
+          const tone = restDayTone(day, holidays)
+          const holiday = holidayName(day, holidays)
           return (
             <div
               key={day.toISOString()}
@@ -231,11 +238,17 @@ export function TimeGrid({
                 className={
                   todayCol
                     ? 'inline-flex max-w-full min-h-7 items-center justify-center rounded-2xl bg-primary px-2 py-0.5 font-bold leading-tight text-primary-foreground'
-                    : ''
+                    : restDayTextClass(tone)
                 }
               >
                 {format(day, 'M.d (EEE)', { locale: ko })}
               </span>
+              {/* 공휴일 이름 — 좁은 열에서는 한 줄로 자르고 전체는 title 로 보인다. 공휴일은 늘 빨강이다. */}
+              {holiday && (
+                <div title={holiday} className="truncate px-1 text-xs font-normal text-destructive-text">
+                  {holiday}
+                </div>
+              )}
             </div>
           )
         })}
@@ -341,7 +354,7 @@ export function TimeGrid({
                 key={day.toISOString()}
                 data-testid="calendar-allday-cell"
                 role="group"
-                aria-label={`${dayColumnLabel(day)} 종일`}
+                aria-label={`${dayColumnLabel(day, holidayName(day, holidays))} 종일`}
                 data-move-day={format(day, 'yyyy-MM-dd')}
                 data-move-kind="day"
                 // 「+N」 팝오버에서 연 일정을 지워 「+N」 이 사라지면 초점이 이 칸으로 폴백한다 — 칸이 초점을 받을 수 있어야 body 로 떨어지지 않는다(WP-2669 리뷰 후속).
@@ -424,7 +437,7 @@ export function TimeGrid({
         {/* 날짜별 컬럼 */}
         {days.map((day, dayIndex) => {
           // 열 이름과 그 열 시간 칸 24개 이름에 함께 쓴다 — 칸마다 날짜를 다시 format 하지 않게 열마다 한 번.
-          const dayLabel = dayColumnLabel(day)
+          const dayLabel = dayColumnLabel(day, holidayName(day, holidays))
           // 끌어 옮기는 시간 일정이 놓일 자리 상자(WP-1328) — 실제 블록과 같은 timedEventBox 를 쓰되 그리기 높이만
           // 2px 줄여(WP-2927) 놓일 블록과 같은 아래쪽 틈 모양으로 미리 보이게 한다(그날 24시까지의 조각은 틈 없음,
           // WP-2927 리뷰 후속). 레이아웃 높이는 그대로다.

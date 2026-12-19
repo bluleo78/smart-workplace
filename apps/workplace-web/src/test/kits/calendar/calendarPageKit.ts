@@ -124,6 +124,8 @@ export function calendarApi(opts: ApiOptions = {}) {
       return new HttpResponse(null, { status: 204 })
     }),
     http.get('/api/v1/calendar/tags', () => HttpResponse.json([])),
+    // 공휴일(WP-3033) — 캘린더 화면이 늘 부른다. 빈 표면 토·일 색만 보인다.
+    http.get('/api/v1/calendar/holidays', () => HttpResponse.json([])),
     // 새 일정 폼의 참석자 고르기가 구성원 목록을 미리 부른다.
     http.get('/api/v1/members', () => HttpResponse.json({ content: [], page: 0, size: 20, totalElements: 0, totalPages: 0 })),
     http.get('/api/v1/calendar/events', () => {

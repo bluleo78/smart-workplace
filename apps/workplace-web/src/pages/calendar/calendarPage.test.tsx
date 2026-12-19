@@ -406,6 +406,16 @@ describe('미니 달력', () => {
     expect(within(mini()).queryByRole('navigation', { name: /navigation bar/i })).not.toBeInTheDocument()
   })
 
+  // WP-3033 — CalendarPage 가 작은 달력 범위로 부른 공휴일이 사이드바 미니 달력에 닿는다(색 modifier + 버튼 이름).
+  test('공휴일 조회 결과가 사이드바 미니 달력 날짜 버튼 이름에 실린다 (WP-3033)', async () => {
+    await renderCalendar(
+      {},
+      { handlers: [http.get('/api/v1/calendar/holidays', () => HttpResponse.json([{ date: '2026-06-03', name: '전국동시지방선거' }]))] },
+    )
+    const btn = await within(mini()).findByRole('button', { name: '2026년 6월 3일 수요일 전국동시지방선거' })
+    expect(btn.closest('td')?.className).toContain('text-destructive-text')
+  })
+
   test('미니 달력과 본문 날짜가 양방향으로 따라간다', async () => {
     const { user } = await renderCalendar()
     expect(screen.getByTestId('calendar-title')).toHaveTextContent('2026년 6월')

@@ -94,6 +94,31 @@ function openCalendar(handlers: ReturnType<typeof stubCalendar>['handlers']) {
 const list = () => screen.getByTestId('calendar-view-agenda')
 const firstDayKey = () => list().querySelector<HTMLElement>('[data-day-key]')?.dataset.dayKey
 
+/** 끝 센티널이 보이면 곧바로 교차했다고 알리는 IntersectionObserver — 스크롤 없이 「화면에 닿는」 연쇄 불러오기를 일으킨다. */
+function intersectSentinelsAtOnce() {
+  const original = globalThis.IntersectionObserver
+  globalThis.IntersectionObserver = class {
+    readonly root = null
+    readonly rootMargin = ''
+    readonly thresholds = []
+    private cb: IntersectionObserverCallback
+    constructor(cb: IntersectionObserverCallback) {
+      this.cb = cb
+    }
+    observe(el: Element) {
+      queueMicrotask(() => this.cb([{ target: el, isIntersecting: true } as IntersectionObserverEntry], this as unknown as IntersectionObserver))
+    }
+    unobserve() {}
+    disconnect() {}
+    takeRecords() {
+      return []
+    }
+  } as unknown as typeof IntersectionObserver
+  onTestFinished(() => {
+    globalThis.IntersectionObserver = original
+  })
+}
+
 test('초대받은 일정 — 목록은 「초대받은 일정」, 창은 입력칸 없는 상세 보기·캘린더 칩·반복 문장(WP-604·WP-708)', async () => {
   const invited = calendarEvent({
     id: 50, title: '주간 회의', startsAt: kst('2026-10-13', '11:00'), endsAt: kst('2026-10-13', '12:00'),
@@ -365,28 +390,7 @@ test('열어 둔 채 시간이 흐르면 지금 선이 따라가고, 자정을 �
 })
 
 test('일정이 없으면 90일(빈 청크 3개)에서 자동 불러오기를 멈추고 "다음 30일 더 보기" 로 한 청크씩', async () => {
-  // 끝 센티널이 보이면 곧바로 교차했다고 알리는 IntersectionObserver — 스크롤 없이 「화면에 닿는」 연쇄 불러오기를 일으킨다.
-  const original = globalThis.IntersectionObserver
-  globalThis.IntersectionObserver = class {
-    readonly root = null
-    readonly rootMargin = ''
-    readonly thresholds = []
-    private cb: IntersectionObserverCallback
-    constructor(cb: IntersectionObserverCallback) {
-      this.cb = cb
-    }
-    observe(el: Element) {
-      queueMicrotask(() => this.cb([{ target: el, isIntersecting: true } as IntersectionObserverEntry], this as unknown as IntersectionObserver))
-    }
-    unobserve() {}
-    disconnect() {}
-    takeRecords() {
-      return []
-    }
-  } as unknown as typeof IntersectionObserver
-  onTestFinished(() => {
-    globalThis.IntersectionObserver = original
-  })
+  intersectSentinelsAtOnce()
   const cal = stubCalendar({ events: [], issues: [] })
   const { user } = openCalendar(cal.handlers)
   const more = await screen.findByRole('button', { name: '다음 30일 더 보기' })
@@ -401,4 +405,27 @@ test('일정이 없으면 90일(빈 청크 3개)에서 자동 불러오기를 �
   await waitFor(() => expect(screen.getByTestId('calendar-agenda-empty')).toHaveTextContent('앞으로 120일간 일정이 없습니다'))
   expect(screen.getByRole('button', { name: '다음 30일 더 보기' })).toBeInTheDocument()
   expect(cal.requests).toEqual([CHUNK1, CHUNK2, CHUNK3, { from: '2027-01-10T15:00:00.000Z', to: '2027-02-09T15:00:00.000Z' }])
+})
+
+// WP-3033 — 모바일 목록은 첫 30일이 아니라 불러온 청크 전체의 공휴일을 받아 머리에 빨강+이름을 보인다.
+test('공휴일 — 첫 30일 밖(셋째 청크)의 공휴일 머리도 빨강+이름이고, 조회는 시작일부터 최대 청크 끝까지 1년 안이다', async () => {
+  intersectSentinelsAtOnce()
+  const christmas = calendarEvent({ id: 310, title: '연말 회식', startsAt: kst('2026-12-25', '18:00'), endsAt: kst('2026-12-25', '20:00') })
+  const cal = stubCalendar({ events: [...baseEvents(), christmas] })
+  const holidayRequests: { from: string; to: string }[] = []
+  const holidayHandler = http.get('/api/v1/calendar/holidays', ({ request }) => {
+    const q = new URL(request.url).searchParams
+    const from = q.get('from') ?? ''
+    const to = q.get('to') ?? ''
+    holidayRequests.push({ from, to })
+    // 서버처럼 요청 범위(포함) 안의 공휴일만 돌려준다.
+    const all = [{ date: '2026-12-25', name: '성탄절', kind: 'PUBLIC' }]
+    return HttpResponse.json(all.filter((h) => h.date >= from && h.date <= to))
+  })
+  openCalendar([holidayHandler, ...cal.handlers])
+  const head = (await screen.findByTestId('calendar-agenda-day-2026-12-25')).firstElementChild
+  await waitFor(() => expect(head).toHaveTextContent('성탄절'))
+  expect(head).toHaveClass('text-destructive-text')
+  // 시작일(오늘 10/13)부터 12청크(360일) 끝날까지 — 한 번에 받아 키가 청크마다 바뀌지 않고, 서버 1년 제한 안이다.
+  expect(holidayRequests).toContainEqual({ from: '2026-10-13', to: '2027-10-07' })
 })
