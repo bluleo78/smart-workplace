@@ -7,7 +7,7 @@ import {
 } from '@/components/ui/dialog'
 
 /** 헤더 알약(게시 버전·초안 있음)과 같은 모양 — 읽기 전용 배지용. */
-const BADGE = 'rounded border px-1.5 text-xs text-muted-foreground'
+const BADGE = 'whitespace-nowrap rounded border px-1.5 text-xs text-muted-foreground'
 
 /**
  * 워크플로우 머리줄의 사용 스위치(WP-2119).
@@ -49,7 +49,9 @@ export function WorkflowEnableSwitch({ enabled, canManage, hasPublishedVersion, 
 
   return (
     <>
-      <label className="flex items-center gap-1.5 text-xs text-muted-foreground">
+      {/* 좁은 머리줄에서 한글이 글자 중간에서 끊기지 않게 한다(WP-3041) — 상태 문구는 한 줄(nowrap), 안내 문구는 어절 단위(break-keep)로
+          줄을 바꾸고, 자리가 모자라면 flex-wrap 으로 안내 문구가 통째로 다음 줄로 내려간다(label 최소 폭 = 가장 긴 어절). */}
+      <label className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-xs text-muted-foreground">
         <BusySwitch
           ref={switchRef}
           aria-label="워크플로우 사용"
@@ -62,8 +64,12 @@ export function WorkflowEnableSwitch({ enabled, canManage, hasPublishedVersion, 
           busy={busy}
           onCheckedChange={handleChange}
         />
-        {label}
-        {!hasPublishedVersion && <span id={hintId}>게시하면 켤 수 있습니다</span>}
+        <span className="whitespace-nowrap">{label}</span>
+        {!hasPublishedVersion && (
+          <span id={hintId} className="break-keep">
+            게시하면 켤 수 있습니다
+          </span>
+        )}
       </label>
       <Dialog open={confirmingOff} onOpenChange={setConfirmingOff}>
         <DialogContent>
