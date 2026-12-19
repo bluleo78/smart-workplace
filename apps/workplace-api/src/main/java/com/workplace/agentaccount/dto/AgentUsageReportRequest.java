@@ -12,8 +12,9 @@ import java.time.Instant;
  * Pod 사용량 보고 요청(WP-3042) — Antigravity(Gemini) AI 의 Pod 가 `agy usage --json` 에서 뽑은 5시간·주간 창의 사용률을
  * 알린다. 서버가 저장된 로그인으로 직접 조회하면 Pod 안 프로그램의 로그인이 풀릴 수 있어 Pod 가 자기 AI 키로 올린다.
  *
- * @param loginVersion Pod 가 받은 로그인 정보의 version(= 묶인 계정의 secret_version, env `GENIA_LOGIN_VERSION`)
- *     — 지금 계정 버전과 다르면 옛 로그인의 보고라 저장하지 않는다
+ * @param loginVersion runner 로그인 version(env `GENIA_LOGIN_VERSION`, desired 의 `login.version` 과 같은
+ *     값 — 보통 묶인 계정의 `secret_version`, 이관 백필로 묶인 AI 는 옛 연결 id. `AgentAccountPodSource.versionId`) —
+ *     지금 묶음의 로그인 version(versionId)과 다르면 옛 로그인의 보고라 저장하지 않는다
  * @param fiveHour 5시간 창(없을 수 있다)
  * @param weekly 주간 창(없을 수 있다) — 5시간 창과 둘 다 없으면 400
  */

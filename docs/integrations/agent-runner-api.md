@@ -339,10 +339,10 @@ Gemini 로그인(`gemini`)으로 묶인 AI 가 `agy usage --json` 에서 뽑은 
   "weekly":   { "usedPercent": 4.1 } }
 ```
 
-- `loginVersion`: 필수. Pod 가 받은 로그인 정보의 `version`(= 묶인 계정의 `secret_version`, env `GENIA_LOGIN_VERSION`). **지금 묶인 계정의 버전과 같을 때만 저장한다.**
+- `loginVersion`: 필수. runner 로그인 version(env `GENIA_LOGIN_VERSION`, desired 의 `login.version` 과 같은 값 — 보통 묶인 계정의 `secret_version`, 이관 백필로 묶인 AI 는 옛 연결 id. `AgentAccountPodSource.versionId`). **지금 묶음의 로그인 version 과 같을 때만 저장한다.**
 - `fiveHour`·`weekly`: 창별 값, **둘 중 하나는 있어야 한다**(둘 다 없으면 400). `usedPercent` 필수(0~100, 밖이면 400) — Gemini 계열 사용률로 `(1 − remaining_fraction) × 100`. 서버가 소수 둘째 자리로 반올림(HALF_UP)해 저장한다. `resetsAt` 은 초기화 시각(ISO-8601, `reset_time` 이 없으면 생략 — 화면에 초기화 문구가 없다). `secondaryUsedPercent`(0~100)·`secondaryResetsAt` 은 Claude·GPT 계열 값(선택)으로 **표시에만 쓰고** 상태·한도 알림 판정에는 쓰지 않는다.
 - 저장하면 계정 목록의 사용량(상태·막대)이 Claude·ChatGPT 와 같이 보이고, Gemini 계열이 100% 이상으로 새로 한도에 닿으면 활성 관리자에게 한도 알림이 나간다. 보고 전의 Gemini 계정은 「모름」이다.
-- 응답은 늘 `204`(본문 없음). **저장 없이 204 로 무시하는 때**: 묶인 계정이 없을 때, 묶인 계정이 Gemini 가 아닐 때(Claude 구독 등), `loginVersion` 이 계정의 현재 버전과 다를 때(계정을 바꾸는 중의 옛 Pod), 워크스페이스가 정해지지 않은 호출.
+- 응답은 늘 `204`(본문 없음). **저장 없이 204 로 무시하는 때**: 묶인 계정이 없을 때, 묶인 계정이 Gemini 가 아닐 때(Claude 구독 등), `loginVersion` 이 지금 묶음의 로그인 version(versionId)과 다를 때(계정을 바꾸는 중의 옛 Pod), 워크스페이스가 정해지지 않은 호출.
 - 본문 검증 실패는 400, AI 키(`ak_`)가 아닌 인증으로 부르면 403(`AGENT_ONLY`). 키·본문은 로그에 남지 않는다.
 
 ## 로그인 받기·올리기 — `GET`·`PUT /api/v1/agent-runtime/me/login` (Pod 안의 AI 가 부름)

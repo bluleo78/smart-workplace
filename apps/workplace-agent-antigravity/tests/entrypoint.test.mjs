@@ -990,6 +990,24 @@ test('agy_usage_json 은 reset_time 이 없으면 resetsAt 을 싣지 않고, �
   assert.doesNotMatch(r.out, /resetsAt|secondary|fiveHour/);
 });
 
+test('agy_usage_json 은 ISO-8601 UTC 로 읽히지 않는 reset_time 은 그 칸만 빼고 낸다(서버 400 방지)', (t) => {
+  const f = fixture(t);
+  for (const bad of ['', 'soon', '2026-12-19 23:51:13', '2026-12-19T23:51:13+09:00', 1734652273, '2026-1-9T3:5:1Z', '2026-12-19T23:51:13Z ', ' 2026-12-19T23:51:13Z', '2026-02-30T00:00:00Z', '2026-12-19T23:51:60Z']) {
+    const raw = JSON.parse(USAGE_JSON);
+    raw.command.data.groups[0].buckets[0].reset_time = bad; // Gemini weekly
+    raw.command.data.groups[1].buckets[0].reset_time = bad; // Claude·GPT weekly
+    const r = usageJson(f, JSON.stringify(raw));
+    assert.equal(r.rc, 0, `${JSON.stringify(bad)}: ${r.stderr}`);
+    const weekly = JSON.parse(r.out).weekly;
+    assert.deepEqual(weekly, { usedPercent: 4.1, secondaryUsedPercent: 0 }, JSON.stringify(bad));
+  }
+  // 소수 초가 붙은 UTC 시각은 그대로 싣는다
+  const raw = JSON.parse(USAGE_JSON);
+  raw.command.data.groups[0].buckets[0].reset_time = '2026-12-19T23:51:13.250Z';
+  const ok = usageJson(f, JSON.stringify(raw));
+  assert.equal(JSON.parse(ok.out).weekly.resetsAt, '2026-12-19T23:51:13.250Z');
+});
+
 test('agy_usage_json 은 깨진 JSON·빈 출력·status 실패·Gemini 계열 없음·쓸 수 있는 창 없음을 1 로 낸다', (t) => {
   const f = fixture(t);
   const withGemini = (mutate) => {
@@ -1092,6 +1110,8 @@ test('칸의 agy 가 도는 동안은 agy usage 를 띄우지 않고 10분 뒤�
       'i=0; while ! agy_panes_busy && [ $i -lt 50 ]; do sleep 0.1; i=$((i + 1)); done',
       'report_usage; echo "WAIT=$((AGY_USAGE_NEXT - SECONDS))"',
       'kill $pane 2>/dev/null; wait $pane 2>/dev/null',
+      // 죽인 칸의 종료 코드(143)가 wait 를 거쳐 스크립트 종료 코드로 새면 타이밍에 따라 실패한다 — 위 단언만 보게 0 으로 끝낸다.
+      'true',
     ].join('\n'),
   );
   assert.equal(r.status, 0, r.stderr);
