@@ -16,7 +16,7 @@ import { shareTargetStore } from '@/lib/shareTarget'
 import { wikiLastVisitedKey,writeWikiLastVisited } from '@/lib/wikiLastVisited'
 import { htmlScriptsCheckHandlers } from '@/test/kits/wiki/htmlScriptsCheck'
 import { attachSilentCollab,editorSideHandlers } from '@/test/kits/wiki/testkit-b3-msw'
-import { gate } from '@/test/loadErrorRetry'
+import { clickRetryAndExpectErrorKept, gate } from '@/test/loadErrorRetry'
 import { renderScreen } from '@/test/renderScreen'
 import type {
   WikiBacklink,
@@ -301,6 +301,90 @@ describe('공간 첫 화면', () => {
     await waitFor(() => expect(shareTargetStore.get()?.kind).toBe('page'))
   })
 
+})
+
+// ── 노트 페이지 조회 실패(WP-3050) — 서버·네트워크 실패를 「없음·권한 없음」과 갈라 다시 시도를 둔다 ──────
+
+describe('노트 페이지 조회 실패(WP-3050)', () => {
+  const PAGE_PATH = '/wiki/spaces/1/pages/300'
+
+  // 서버가 실패했을 뿐인데 「없다·권한 없다」로 단정하면 안 된다 — 500 도 연결 끊김도 같은 실패 안내.
+  test.each([
+    ['500', () => HttpResponse.json({ status: 500, message: '서버 오류' }, { status: 500 })],
+    ['연결 끊김', () => HttpResponse.error()],
+  ])('%s 이면 실패 안내와 다시 시도를 보이고, 없음·권한 없음 안내는 없다', async (_label, reply) => {
+    open({ path: PAGE_PATH, handlers: [http.get('/api/v1/wiki/pages/300', reply)] })
+    const error = await screen.findByTestId('wiki-page-load-error')
+    expect(error).toHaveTextContent('노트 페이지를 불러오지 못했습니다')
+    expect(within(error).getByRole('button', { name: /다시 시도/ })).toBeInTheDocument()
+    expect(screen.queryByTestId('wiki-page-unavailable')).not.toBeInTheDocument()
+  })
+
+  test('다시 시도로 불러오면 노트가 열린다 — 다시 부르는 동안 안내·초점은 남는다', async () => {
+    const { promise: held, release } = gate()
+    let calls = 0
+    const { user } = open({
+      path: PAGE_PATH,
+      tree: () => [wikiPageSummary({ id: 300, title: '복구된 노트' })],
+      handlers: [
+        http.get('/api/v1/wiki/pages/300', async () => {
+          calls += 1
+          // 첫 호출만 500 — renderScreen 은 자동 재시도를 끄므로 다시 시도 클릭이 두 번째 호출이 된다.
+          if (calls === 1) return HttpResponse.json({ status: 500, message: '서버 오류' }, { status: 500 })
+          // 두 번째 호출은 붙잡아 두고, 그동안(pending) 안내가 skeleton 으로 떼어지지 않는지 본다.
+          await held
+          return HttpResponse.json(wikiPageDetail({ id: 300, title: '복구된 노트' }))
+        }),
+      ],
+    })
+    try {
+      await clickRetryAndExpectErrorKept(user, 'wiki-page-load-error', () => calls)
+      expect(screen.queryByTestId('wiki-page-skeleton')).not.toBeInTheDocument()
+    } finally {
+      // 단언이 실패해도 붙잡은 요청을 풀어 끝나지 않은 요청이 실패 원인을 가리지 않게 한다.
+      release()
+    }
+    const header = await screen.findByTestId('wiki-page-header')
+    expect(header).toHaveTextContent('복구된 노트')
+    expect(screen.queryByTestId('wiki-page-load-error')).not.toBeInTheDocument()
+    expect(calls).toBe(2)
+  })
+
+  test('다시 시도가 또 실패하면 같은 안내가 남고 존재하지 않음 문구로 바뀌지 않는다', async () => {
+    const { promise: held, release } = gate()
+    let calls = 0
+    const { user } = open({
+      path: PAGE_PATH,
+      handlers: [
+        http.get('/api/v1/wiki/pages/300', async () => {
+          calls += 1
+          if (calls === 2) await held
+          return HttpResponse.json({ status: 500, message: '서버 오류' }, { status: 500 })
+        }),
+      ],
+    })
+    let retry: HTMLElement
+    try {
+      retry = await clickRetryAndExpectErrorKept(user, 'wiki-page-load-error', () => calls)
+    } finally {
+      release()
+    }
+    // 두 번째 호출도 500 — 안내가 그대로 남고, 단추는 바쁨이 풀려 다시 누를 수 있다.
+    await waitFor(() => expect(retry).not.toHaveAttribute('aria-busy', 'true'))
+    expect(screen.getByTestId('wiki-page-load-error')).toHaveTextContent('노트 페이지를 불러오지 못했습니다')
+    expect(screen.queryByTestId('wiki-page-unavailable')).not.toBeInTheDocument()
+  })
+
+  test('403 이면 기존 안내(존재하지 않거나 접근 권한이 없습니다)이고 다시 시도는 없다', async () => {
+    open({
+      path: PAGE_PATH,
+      handlers: [http.get('/api/v1/wiki/pages/300', () => HttpResponse.json({ status: 403, message: '권한 없음' }, { status: 403 }))],
+    })
+    const notice = await screen.findByTestId('wiki-page-unavailable')
+    expect(notice).toHaveTextContent('존재하지 않거나 접근 권한이 없습니다')
+    expect(within(notice).queryByRole('button', { name: /다시 시도/ })).not.toBeInTheDocument()
+    expect(screen.queryByTestId('wiki-page-load-error')).not.toBeInTheDocument()
+  })
 })
 
 // ── 노트 열기 직후(WP-2790) — 캐시 경로 지연 마운트·에디터 마운트의 「데워짐」 표시 ─────────────

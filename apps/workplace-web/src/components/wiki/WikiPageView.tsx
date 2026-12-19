@@ -8,9 +8,11 @@ import { AiLabel } from '@/components/ai/AiLabel'
 import { useRegisterAiScreenContext } from '@/components/ai/screen-context/useAiScreenContext'
 import { emptyStateDescriptionClass, emptyStateIconClass, emptyStateTitleClass } from '@/components/layout/empty-state'
 import { ResourceErrorState } from '@/components/layout/ResourceErrorState'
+import { LoadErrorState } from '@/components/LoadErrorState'
 import { useRegisterShareTarget } from '@/components/share/useRegisterShareTarget'
 import { Button } from '@/components/ui/button'
 import { buildWikiContext } from '@/lib/aiScreenContext/builders/wiki'
+import { useFailureKindWithoutData } from '@/lib/queryFailure'
 import { wikiSpaceShareTarget } from '@/lib/shareTarget'
 import { cn } from '@/lib/utils'
 
@@ -47,7 +49,11 @@ export function WikiPageView({
   /** false 면 「마지막으로 본 노트」를 기록·정리하지 않는다 — 프로젝트 탭(WP-1481)은 노트 앱의 복원 위치를 건드리지 않는다. */
   recordLastVisited?: boolean
 }) {
-  const { data: page, isLoading, isError, error, isSuccess, isFetching } = useWikiPage(pageId)
+  // 다시 시도(LoadErrorState)가 refetch·isFetching 을 써야 해 결과 전체도 pageQuery 로 받는다(WP-3050).
+  const pageQuery = useWikiPage(pageId)
+  const { data: page, isLoading, isError, error, isSuccess, isFetching } = pageQuery
+  // 실패 종류(404·403 이면 true)를 다시 부르는 동안에도 잇는다(WP-3050, lib/queryFailure) — 본문 자리 분기(wikiPageViewMode 'load-error')가 쓴다.
+  const failureIsGone = useFailureKindWithoutData(pageQuery, pageId, isWikiPageGone)
   // 네트워크로 처음 도착한 노트의 에디터 마운트는 미룬 값으로(WP-2790) — 조회 결과 알림은 동기 렌더라 에디터 트리 전체가 한 작업으로 그려졌다.
   // 미룬 값은 낮은 우선순위로 다시 그려 렌더가 쪼개져 양보한다. 그동안은 skeleton 을 그대로 둔다. 캐시에서 바로 나온 노트는 미루지 않는다(holdEditorMount).
   const deferredPage = useDeferredValue(page)
@@ -115,7 +121,7 @@ export function WikiPageView({
   }, [loadedPageId])
 
   // 본문 자리 분기 — 이 화면에서 불러온 노트는 재조회가 실패해도(삭제 SSE 뒤 404) 에디터를 유지한다(WP-296).
-  const mode = wikiPageViewMode({ pageId, isLoading, isError, dataId: page?.id, loadedInThisView: nextConfirm.confirmed })
+  const mode = wikiPageViewMode({ pageId, isLoading, isError, dataId: page?.id, loadedInThisView: nextConfirm.confirmed, failureIsGone })
   // 공간 주소만 열었는데 내 공간 목록에 없으면(남의·없는 공간) 「새 페이지 만들기」 빈 상태 대신 안내만 둔다(WP-559) —
   // 만들기를 눌러도 404 라 쓸모없고, 페이지 주소의 접근 불가 안내와 같은 모양으로 맞춘다.
   if (mode === 'empty' && isWikiSpaceUnavailable(spaces, spaceId)) {
@@ -153,8 +159,20 @@ export function WikiPageView({
       </div>
     )
   }
+  // 404·403 이 아닌 실패(5xx·네트워크) — 「없음·권한 없음」 대신 다시 시도가 있는 실패 안내(WP-3050).
+  if (mode === 'load-error') {
+    return (
+      <LoadErrorState
+        title="노트 페이지를 불러오지 못했습니다"
+        queries={[pageQuery]}
+        error={error}
+        testId="wiki-page-load-error"
+        className="flex-1"
+      />
+    )
+  }
   if (mode === 'error') {
-    /** #788: 존재하지 않는 페이지 ID 등 로드 실패 — 무한 skeleton 대신 ResourceErrorState(4요소) 표시. */
+    /** #788: 존재하지 않는 페이지 ID 등 로드 실패 — 무한 skeleton 대신 ResourceErrorState(4요소) 표시. 404·403 만 온다(그 밖은 'load-error', WP-3050). */
     // 404 면 이 페이지를 덮는 공유가 있는지 먼저 묻는다(WP-987) — 스페이스 멤버가 아닌 사람이 노트 주소를 받았으면 공유 보기로 옮겨 연다.
     if (pageId != null && isAxiosError(error) && error.response?.status === 404) {
       return <WikiPageShareFallback pageId={pageId} onBack={() => navigate(routes.homePath())} />
