@@ -105,7 +105,8 @@ function NotesBody({ projectKey, spaceId }: { projectKey: string; spaceId: numbe
         <Skeleton className="h-8 w-1/3" />
       </div>
     ) : (
-      <WikiPageView pageId={pageId} spaceId={spaceId} recordLastVisited={false} />
+      // 데스크톱 /notes 는 첫 페이지를 바로 열어 「노트 목록으로」가 실패한 페이지로 되돌아올 수 있다 — 모바일(목록 화면)에만 둔다(WP-3050).
+      <WikiPageView pageId={pageId} spaceId={spaceId} recordLastVisited={false} loadErrorExit={isMobile} />
     )
 
   return (

@@ -119,6 +119,14 @@ describe('프로젝트 노트 탭', () => {
     expect(location()).toBe(`/projects/${KEY}/notes`)
   })
 
+  // 데스크톱 /notes 는 첫 페이지(21)를 바로 연다 — 「노트 목록으로」가 실패한 그 페이지로 되돌아오는 헛단추가 되지 않게 두지 않는다(WP-3050).
+  test('첫 페이지 조회가 500 이면 실패 안내·다시 시도만 보이고 「노트 목록으로」는 없다', async () => {
+    open(`/projects/${KEY}/notes/21`, ok, [http.get('/api/v1/wiki/pages/21', serverError)])
+    const error = await screen.findByTestId('wiki-page-load-error', {}, { timeout: PAGE_LOAD_TIMEOUT })
+    expect(within(error).getByRole('button', { name: /다시 시도/ })).toBeInTheDocument()
+    expect(within(error).queryByRole('button', { name: '노트 목록으로' })).not.toBeInTheDocument()
+  })
+
   test('페이지 주소가 숫자가 아니면 페이지 없음 안내를 보인다', async () => {
     open(`/projects/${KEY}/notes/abc`, ok)
     expect(await screen.findByTestId('wiki-page-unavailable', {}, { timeout: PAGE_LOAD_TIMEOUT })).toBeInTheDocument()

@@ -320,6 +320,18 @@ describe('노트 페이지 조회 실패(WP-3050)', () => {
     expect(screen.queryByTestId('wiki-page-unavailable')).not.toBeInTheDocument()
   })
 
+  // 서버가 계속 실패해도 다시 시도만 남지 않는다 — 404·403 안내와 같은 「노트 목록으로」로 나간다(WP-3050 리뷰 후속).
+  test('계속 실패해도 「노트 목록으로」로 실패한 노트 밖 공간으로 나간다', async () => {
+    const { user, location } = open({
+      path: PAGE_PATH,
+      handlers: [http.get('/api/v1/wiki/pages/300', () => HttpResponse.json({ status: 500, message: '서버 오류' }, { status: 500 }))],
+    })
+    const error = await screen.findByTestId('wiki-page-load-error')
+    await user.click(within(error).getByRole('button', { name: '노트 목록으로' }))
+    await waitFor(() => expect(location()).toBe('/wiki/spaces/1'))
+    expect(screen.queryByTestId('wiki-page-load-error')).not.toBeInTheDocument()
+  })
+
   test('다시 시도로 불러오면 노트가 열린다 — 다시 부르는 동안 안내·초점은 남는다', async () => {
     const { promise: held, release } = gate()
     let calls = 0

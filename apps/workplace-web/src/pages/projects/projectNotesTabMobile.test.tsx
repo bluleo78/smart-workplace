@@ -1,7 +1,7 @@
 // 프로젝트 「노트」 탭(WP-1481) — 모바일 목록/상세 분리. 노트 앱처럼 pageId 없으면 트리 전체, 있으면 페이지 전체이고
 // 첫 페이지로 자동 이동하지 않는다. 뷰포트는 파일 하나에 하나라 모바일 전용 파일로 둔다.
 import { screen, waitFor, within } from '@testing-library/react'
-import { http, HttpResponse } from 'msw'
+import { http, HttpResponse, type RequestHandler } from 'msw'
 import { describe, expect, test } from 'vitest'
 
 import { mobileWikiListClass } from '@/components/mobile/sidebarListClass'
@@ -23,10 +23,11 @@ const TREE: WikiPageSummary[] = [
   wikiPageSummary({ id: 22, parentId: null, position: 1, title: '두번째' }),
 ]
 
-function open(path: string, tree: WikiPageSummary[] = TREE) {
+function open(path: string, tree: WikiPageSummary[] = TREE, extra: RequestHandler[] = []) {
   attachSilentCollab()
   return renderPage(path, {
     handlers: [
+      ...extra,
       ...projectScreen(KEY, { project: createProject({ key: KEY, name: '워크플레이스' }) }).handlers,
       ...editorSideHandlers,
       http.get(`/api/v1/wiki/project-spaces/${KEY}`, () => HttpResponse.json({ id: SPACE_ID, name: '워크플레이스', projectKey: KEY })),
@@ -61,6 +62,17 @@ describe('프로젝트 노트 탭 — 모바일', () => {
     await waitFor(() => expect(location()).toBe(`/projects/${KEY}/notes/22`))
     expect(await screen.findByRole('heading', { name: '두번째' }, { timeout: PAGE_LOAD_TIMEOUT })).toBeInTheDocument()
     expect(screen.queryByTestId('wiki-tree-nav')).not.toBeInTheDocument()
+  })
+
+  // 모바일 /notes 는 목록(트리)만 보이고 자동으로 페이지를 열지 않는다 — 「노트 목록으로」가 실패한 페이지 밖 목록으로 나간다(WP-3050).
+  test('페이지 조회가 500 이면 실패 안내의 「노트 목록으로」로 탭 목록에 나간다', async () => {
+    const { user, location } = open(`/projects/${KEY}/notes/21`, TREE, [
+      http.get('/api/v1/wiki/pages/21', () => HttpResponse.json({ message: '오류' }, { status: 500 })),
+    ])
+    const error = await screen.findByTestId('wiki-page-load-error', {}, { timeout: PAGE_LOAD_TIMEOUT })
+    await user.click(within(error).getByRole('button', { name: '노트 목록으로' }))
+    await waitFor(() => expect(location()).toBe(`/projects/${KEY}/notes`))
+    expect(await screen.findByTestId('wiki-tree-row-21')).toBeInTheDocument()
   })
 
   test('페이지 주소로 직접 들어와도 트리 없이 페이지만 보인다', async () => {
