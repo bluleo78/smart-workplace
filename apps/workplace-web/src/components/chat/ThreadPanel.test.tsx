@@ -7,21 +7,51 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type { MentionCandidate } from '@/components/mentions/types'
 import { renderWithProviders } from '@/test/renderWithProviders'
-import type { MessageResponse, UserKind } from '@/types/messaging'
+import type { MessagePage, MessageResponse, UserKind } from '@/types/messaging'
 
 import { ThreadPanel } from './ThreadPanel'
 
-const mocks = vi.hoisted(() => ({
-  replies: [] as MessageResponse[],
-  markThreadRead: vi.fn(),
-  replyMutate: vi.fn(),
-}))
+/** 더미 useThreadReplies 가 돌려줄 쿼리 상태 — 실패 시험(WP-3064)이 data 없이 오류 상태로 통째로 바꿔 끼운다. */
+type RepliesQueryMock = {
+  data: { pages: MessagePage[] } | undefined
+  errorUpdateCount: number
+  isError: boolean
+  isFetching: boolean
+  refetch: () => unknown
+}
 
-// 답글 목록은 호출마다 현재 mocks.replies 를 그대로 돌려준다 — 도달 수를 시험을 바꿔 제어.
+const mocks = vi.hoisted(() => {
+  // 기본은 정상 shape(데이터 있음·오류 없음) + 다시 시도 연결(queries)이 요구하는 isFetching·refetch.
+  const repliesQuery: RepliesQueryMock = {
+    data: { pages: [{ items: [], nextCursor: null, hasMore: false }] },
+    errorUpdateCount: 0,
+    isError: false,
+    isFetching: false,
+    refetch: vi.fn(),
+  }
+  return {
+    replies: [] as MessageResponse[],
+    markThreadRead: vi.fn(),
+    replyMutate: vi.fn(),
+    // 답글 목록 쿼리 상태(WP-3064) — 실패 시험이 통째로 갈아 끼우고 beforeEach 는 NORMAL_REPLIES_QUERY 로 되돌린다.
+    repliesQuery,
+  }
+})
+
+// 정상 쿼리 상태 — 실패 시험이 덮어 쓴 뒤 beforeEach 에서 이 참조로 되돌린다(테스트는 객체를 고치지 않고 통째로 교체만 한다).
+const NORMAL_REPLIES_QUERY = mocks.repliesQuery
+
+// 답글 목록 쿼리 — 쿼리 상태(오류·다시 시도)는 mocks.repliesQuery 를 그대로 흘린다.
+// 정상 모드(q.data 정의)의 data 만 호출 때마다 현재 mocks.replies 를 담아, 재렌더 시험(WP-1470)이 답글을 바꿔도 반영된다.
+// 실패 시험(WP-3064)은 data: undefined 을 넣어 통째로 덮어써, 그대로 흘린 값으로 컴포넌트가 실패 판정을 한다.
 vi.mock('@/hooks/queries/useThreadReplies', () => ({
-  useThreadReplies: () => ({
-    data: { pages: [{ items: mocks.replies, nextCursor: null, hasMore: false }] },
-  }),
+  useThreadReplies: () => {
+    const q = mocks.repliesQuery
+    return {
+      ...q,
+      data: q.data === undefined ? undefined : { pages: [{ items: mocks.replies, nextCursor: null, hasMore: false }] },
+    }
+  },
 }))
 
 vi.mock('@/hooks/queries/useMarkThreadRead', () => ({
@@ -272,5 +302,49 @@ describe('ThreadPanel 서버가 거절한 루트 (WP-2716)', () => {
     await waitFor(() => expect(screen.getByText(NOTICE)).toBeTruthy())
     rerender(panelElement({ parent: makeParent({ id: 2 }) }))
     expect(screen.queryByText(NOTICE)).toBeNull()
+  })
+})
+
+// WP-3064: 답글 목록이 데이터 없이 실패하면 빈 스레드(「아직 답글이 없습니다」)가 아니라 실패 안내 + 다시 시도다.
+// 두 안내가 글자가 비슷해 testId 로 가른다.
+describe('답글 목록 조회 실패 (WP-3064)', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    mocks.replies = []
+    // 실패 시험이 바꾼 쿼리 상태를 정상 값으로 되돌린다 — 뒤 테스트가 실패 안내를 보지 않게.
+    mocks.repliesQuery = NORMAL_REPLIES_QUERY
+  })
+
+  it('답글 목록이 실패하면 「아직 답글이 없습니다」 대신 실패 안내와 다시 시도를 보인다', () => {
+    mocks.repliesQuery = { data: undefined, errorUpdateCount: 1, isError: true, isFetching: false, refetch: vi.fn() }
+    renderPanel()
+    expect(screen.getByTestId('thread-replies-error')).toHaveTextContent('답글을 불러오지 못했습니다')
+    expect(screen.getByTestId('thread-replies-error-retry')).toBeInTheDocument()
+    expect(screen.queryByText('아직 답글이 없습니다.')).not.toBeInTheDocument()
+  })
+
+  it('답글이 정상적으로 0건이면 실패 안내 없이 「아직 답글이 없습니다」가 나온다', () => {
+    renderPanel()
+    expect(screen.getByText('아직 답글이 없습니다.')).toBeInTheDocument()
+    expect(screen.queryByTestId('thread-replies-error')).not.toBeInTheDocument()
+  })
+
+  // WP-3064 리뷰: 실패한 채로 보낸 답글은 합성 행이 막혀 목록에 남지 않고 성공 토스트도 없다 —
+  // 보낸 사실만 안내로 남기고, 목록이 살아나면(실패가 풀리면) 안내가 없어진다.
+  it('실패 중 보낸 답글은 보낸 사실 안내를 남기고, 목록이 살아나면 없어진다', async () => {
+    mocks.repliesQuery = { data: undefined, errorUpdateCount: 1, isError: true, isFetching: false, refetch: vi.fn() }
+    mocks.replyMutate.mockResolvedValue({ id: 50 })
+    const { rerender } = renderPanel()
+    fireEvent.click(screen.getByRole('button', { name: '보내기' }))
+    await waitFor(() => expect(screen.getByTestId('thread-send-unconfirmed')).toBeInTheDocument())
+    expect(screen.getByTestId('thread-send-unconfirmed')).toHaveTextContent('보냈지만 목록을 새로 받지 못했습니다')
+    expect(screen.getByTestId('thread-replies-error')).toBeInTheDocument()
+    expect(screen.queryByText('아직 답글이 없습니다.')).not.toBeInTheDocument()
+
+    // 목록이 살아나면 안내는 없어진다.
+    mocks.repliesQuery = NORMAL_REPLIES_QUERY
+    rerender(panelElement())
+    await waitFor(() => expect(screen.queryByTestId('thread-send-unconfirmed')).not.toBeInTheDocument())
+    expect(screen.queryByTestId('thread-replies-error')).not.toBeInTheDocument()
   })
 })

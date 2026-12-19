@@ -83,7 +83,7 @@ function upsertItem(items: ChatMessageResponse[], msg: ChatMessageResponse): Cha
 }
 
 // 스레드 캐시(chatKeys.thread) 중 해당 threadId 의 recentMessages 를 update 로 고친다.
-// 서랍은 열 때 이 recentMessages 로 messages 캐시를 시드하고 staleTime 안에서는 refetch 하지 않으므로,
+// 서랍은 열 때 이 recentMessages 를 messages 자리표시자(placeholder)로 보여 주므로,
 // 받은 이벤트를 여기에도 반영해 두어야 열었을 때 보인다(WP-1914). messages 캐시가 있을 때도 함께 고친다 —
 // 닫힌 서랍의 messages 캐시가 gcTime 뒤 지워지면 다음 시드는 다시 이 recentMessages 에서 오기 때문이다.
 function updateThreadRecent(
@@ -120,8 +120,9 @@ function applyThreadRecent(
   if (data?.threadId !== threadId || !Array.isArray(data.recentMessages)) return;
   // setQueryData 는 무효화 표시를 지우므로(멤버 변경 등으로 걸린 다음 refetch 가 사라진다) 쓰기 뒤 다시 건다(요청은 보내지 않음).
   const wasInvalidated = q.state.isInvalidated;
-  // updatedAt 을 원래 값으로 유지한다 — 서랍이 initialDataUpdatedAt 으로 시드 신선도를 판단하므로,
-  // 시각을 올리면 재연결 사이 놓친 메시지가 있는 시드가 신선한 것으로 보여 refetch 가 생략된다.
+  // updatedAt 을 원래 값으로 유지한다 — 시각을 올리면 스레드 쿼리가 신선해져, 재연결 사이 놓친 메시지가
+  // 있는 스레드도 다음 열 때 다시 읽히지 않는다. (메시지 목록 시드 신선도는 이 시각을 쓰지 않는다 —
+  // 목록은 placeholder 로 보여 주고 목록 조회는 매번 나간다, WP-3064 리뷰.)
   qc.setQueryData<ChatThreadResponse>(
     q.queryKey,
     { ...data, recentMessages: update(data.recentMessages) },

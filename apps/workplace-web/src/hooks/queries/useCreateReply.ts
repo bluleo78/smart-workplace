@@ -4,6 +4,7 @@ import { type InfiniteData, type QueryClient, useMutation, useQueryClient } from
 
 import { messagingApi } from '../../api/messaging';
 import { handleApiError } from '../../lib/api-error';
+import { failedWithoutDataInCache } from '../../lib/queryFailure';
 import { isThreadParentRejected } from '../../lib/threadParentRejected';
 import type { MessagePage, MessageResponse, UserKind } from '../../types/messaging';
 import { withLatestLinkPreviews } from './linkPreviewCache';
@@ -86,6 +87,10 @@ export function useCreateReply(channelId: number, parentMessageId: number, me: M
       // 조회 취소 + 복구 필요 표시(캐시 없음/진행 중 조회). 스냅숏은 들고 가지 않는다.
       await beginOptimisticSend(qc, threadKey);
 
+      // WP-3064: 답글 목록이 이미 실패했다면 합성 1페이지를 만들지 않는다 — 실패 안내가 보이게 두고,
+      // 전송 끝난 뒤 복구 재조회로 진짜 목록을 되살린다(합성 캐시는 data 를 채워 실패 판정을 지운다).
+      if (failedWithoutDataInCache(qc, threadKey)) return undefined;
+
       // 스레드 캐시에만 낙관적 답글을 넣는다 — 부모 replyCount 는 건드리지 않는다(SSE echo 가 +1).
       const tempId = appendOptimisticReply(qc, channelId, parentMessageId, me, body);
 
@@ -98,6 +103,7 @@ export function useCreateReply(channelId: number, parentMessageId: number, me: M
       const next = withLatestLinkPreviews(qc, channelId, saved);
       // 임시 답글이 사라졌으면 저장 답글을 끝에 넣고, 복구가 필요하면 마지막 전송 뒤 목록을 다시 부른다(WP-1872).
       if (ctx) settleOptimisticRow(qc, threadKey, ctx.tempId, next, 'end');
+      else finishOptimisticSend(qc, threadKey);
     },
 
     onError: (err, _body, ctx) => {
