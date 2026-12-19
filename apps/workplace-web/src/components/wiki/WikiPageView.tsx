@@ -43,11 +43,17 @@ export function WikiPageView({
   pageId,
   spaceId,
   recordLastVisited = true,
+  loadErrorExit = true,
 }: {
   pageId: number | null
   spaceId: number
   /** false 면 「마지막으로 본 노트」를 기록·정리하지 않는다 — 프로젝트 탭(WP-1481)은 노트 앱의 복원 위치를 건드리지 않는다. */
   recordLastVisited?: boolean
+  /**
+   * false 면 불러오기 실패 안내에 「노트 목록으로」를 두지 않는다(WP-3050) — 데스크톱 프로젝트 탭은 노트 홈이 첫 페이지를 바로 열어
+   * 실패한 그 페이지로 되돌아올 수 있고, 트리가 곁에 있어 나갈 길이 이미 있다.
+   */
+  loadErrorExit?: boolean
 }) {
   // 다시 시도(LoadErrorState)가 refetch·isFetching 을 써야 해 결과 전체도 pageQuery 로 받는다(WP-3050).
   const pageQuery = useWikiPage(pageId)
@@ -67,6 +73,8 @@ export function WikiPageView({
   if (nextConfirm !== confirmState) setConfirmState(nextConfirm)
   const { create: createPage, isPending: createPending } = useCreateWikiPageAndOpen(spaceId)
   const navigate = useNavigate()
+  // 실패·접근 불가 안내의 「노트 목록으로」가 함께 쓰는 나가는 길 — 노트 홈.
+  const goNoteHome = () => navigate(routes.homePath())
   const routes = useWikiRoutes()
   const lastVisitedKey = useWikiLastVisitedKey()
 
@@ -125,7 +133,7 @@ export function WikiPageView({
   // 공간 주소만 열었는데 내 공간 목록에 없으면(남의·없는 공간) 「새 페이지 만들기」 빈 상태 대신 안내만 둔다(WP-559) —
   // 만들기를 눌러도 404 라 쓸모없고, 페이지 주소의 접근 불가 안내와 같은 모양으로 맞춘다.
   if (mode === 'empty' && isWikiSpaceUnavailable(spaces, spaceId)) {
-    return <WikiSpaceUnavailableState onBack={() => navigate(routes.homePath())} />
+    return <WikiSpaceUnavailableState onBack={goNoteHome} />
   }
   if (mode === 'empty') {
     // 읽기 전용 공간(VIEWER)이면 만들기 버튼 대신 안내만 둔다(WP-602) — 눌러도 403 이다.
@@ -168,6 +176,14 @@ export function WikiPageView({
         error={error}
         testId="wiki-page-load-error"
         className="flex-1"
+        // 계속 실패해도 나갈 길 — 노트 앱 홈은 보던 노트가 실패하면 첫 공간으로 가 같은 화면으로 되돌아오지 않는다.
+        action={
+          loadErrorExit ? (
+            <Button type="button" variant="outline" size="sm" onClick={goNoteHome}>
+              노트 목록으로
+            </Button>
+          ) : undefined
+        }
       />
     )
   }
@@ -175,9 +191,9 @@ export function WikiPageView({
     /** #788: 존재하지 않는 페이지 ID 등 로드 실패 — 무한 skeleton 대신 ResourceErrorState(4요소) 표시. 404·403 만 온다(그 밖은 'load-error', WP-3050). */
     // 404 면 이 페이지를 덮는 공유가 있는지 먼저 묻는다(WP-987) — 스페이스 멤버가 아닌 사람이 노트 주소를 받았으면 공유 보기로 옮겨 연다.
     if (pageId != null && isAxiosError(error) && error.response?.status === 404) {
-      return <WikiPageShareFallback pageId={pageId} onBack={() => navigate(routes.homePath())} />
+      return <WikiPageShareFallback pageId={pageId} onBack={goNoteHome} />
     }
-    return <WikiPageUnavailableState onBack={() => navigate(routes.homePath())} />
+    return <WikiPageUnavailableState onBack={goNoteHome} />
   }
   // !page 는 타입 좁히기용 — 모드가 'editor' 면 page 가 있다.
   if (mode === 'loading' || !page) {
