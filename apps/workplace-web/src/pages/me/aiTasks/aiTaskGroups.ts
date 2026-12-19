@@ -33,11 +33,13 @@ function pushRow(group: GroupEntry, it: IssueResponse) {
   else group.children.push(it)
 }
 
-/** 가족 머리 행의 마지막 보고 시각·정체 여부를 가족 전체 기준으로 바꾼다(WP-1800). 진행 중(endedAt 없음)이고 가족 최근 보고가 있을 때만 — 아니면 w 그대로.
+/** 가족 머리 행의 마지막 보고 시각·정체 여부를 가족 전체 기준으로 바꾼다(WP-1800). 진행 중(endedAt 없음)이고 가족 최근 보고가 있을 때만 — 아니면 w 그대로(작업 예정은 제외).
+ *  서버가 싣는 unreported·workerOffline·workerOfflineSince 는 spread 로 그대로 남는다.
  *  정체 경고는 가족 값이 끄기만 하고 새로 켜지는 않는다 — 서버 stale 은 머리의 살아 있는 작업 중 하나라도 무소식이면 참이라, 대표 작업이 무소식이 아닌데(예: 답변 필요) 경고가 뜨지 않게. */
 export function familyLastReport(it: IssueResponse, w: AgentWorkView): AgentWorkView {
   const family = it.aiGroup?.family
-  if (!family?.lastReportAt || w.endedAt) return w
+  // 작업 예정(SUBMITTED)은 시작 보고가 없는 행이라 가족의 보고 시각이 아니라 행 자신의 updatedAt(넘겨받은 시각)이 「미시작」 경고의 기준이다(WP-3006).
+  if (!family?.lastReportAt || w.endedAt || w.state === 'SUBMITTED') return w
   return { ...w, updatedAt: family.lastReportAt, stale: w.stale && (family.stale ?? false) }
 }
 

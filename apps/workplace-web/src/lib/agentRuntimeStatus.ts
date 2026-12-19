@@ -18,12 +18,47 @@ export interface StatusPill {
 }
 
 /**
+ * 작업 중인 AI 가 이 시간(2시간)을 넘겨 보고가 없으면 무소식으로 본다 — 이슈 작업 행의 stale 기준과 같은 2시간이다(WP-2689·WP-3006).
+ * 다만 입력이 다르다: 행 stale 은 updated_at·heartbeat 중 늦은 쪽을 보지만, 여기 lastReportAt 은 heartbeat 를 일부러 보지 않는다(진행 보고만 센다).
+ */
+const REPORT_STALE_MS = 7_200_000;
+
+/**
+ * 마지막 진행 보고가 2시간을 넘었는지(WP-3006) — 시각이 없거나 해석 못 하면 false(경고하지 않는다).
+ * 알약 색과 「보고 n분 전」 글자색이 같은 기준을 쓰도록 순수 함수 한 곳에 둔다.
+ */
+export function reportStale(lastReportAt: string | null | undefined, now: Date = new Date()): boolean {
+  if (!lastReportAt) return false;
+  const reported = new Date(lastReportAt).getTime();
+  if (Number.isNaN(reported)) return false;
+  return now.getTime() - reported > REPORT_STALE_MS;
+}
+
+/**
+ * 「작업 중」인데 무소식인지(WP-3006) — 실행 중(RUNNING·APPLY_PENDING)이고 AI 가 보고한 일 상태가 WORKING 이며 마지막 진행 보고가 2시간 넘었다.
+ * 알약 경고 톤과 「보고 n분 전」 글자색이 둘 다 이 한 함수를 따라 어긋나지 않는다 — 대기 중·차단됨·시작 중은 오래된 행이 사람·일정을 기다릴 뿐이라 경고하지 않는다.
+ */
+export function workingReportStale(
+  status: AgentRuntimeStatus,
+  agentState: AgentObservedState['agentState'] | null | undefined,
+  lastReportAt: string | null | undefined,
+  now?: Date,
+): boolean {
+  if (status !== 'RUNNING' && status !== 'APPLY_PENDING') return false;
+  return agentState === 'WORKING' && reportStale(lastReportAt, now);
+}
+
+/**
  * 상태 알약 — 실행 중이면(RUNNING·APPLY_PENDING) AI 가 보고한 일 상태로 나눈다. 아직 보고가 없으면 「시작 중」.
  * 문구는 에이전트 상세 시안(WP-1281)의 상태 종류를 일반 용어로(WP-1513) — 종료됨·시작 중·작업 중·대기 중·차단됨·오류·종료 중.
+ * 작업 중인데 마지막 진행 보고(lastReportAt)가 2시간 넘었으면 라벨은 그대로 두고 톤만 경고로 바꾼다(WP-3006) —
+ * 「일하는 중」이라고 믿고 지나치지 않게. lastReportAt·now 는 선택이라 다른 호출부(위치 탭·상세)는 그대로 동작한다.
  */
 export function statusPill(
   status: AgentRuntimeStatus,
   agentState: AgentObservedState['agentState'] | null | undefined,
+  lastReportAt?: string | null,
+  now?: Date,
 ): StatusPill {
   switch (status) {
     case 'OFF':
@@ -36,7 +71,8 @@ export function statusPill(
       return { label: '오류', type: 'error' };
     default:
       // 작업 중·차단됨은 AI 위임 작업 상태와 같은 말이라 AGENT_STATE_LABEL 을 그대로 쓴다(WP-1513).
-      if (agentState === 'WORKING') return { label: AGENT_STATE_LABEL.WORKING, type: 'active' };
+      if (agentState === 'WORKING')
+        return { label: AGENT_STATE_LABEL.WORKING, type: reportStale(lastReportAt, now) ? 'warning' : 'active' };
       if (agentState === 'IDLE') return { label: '대기 중', type: 'active' };
       if (agentState === 'BLOCKED') return { label: AGENT_STATE_LABEL.BLOCKED, type: 'warning' };
       return { label: '시작 중', type: 'info' };

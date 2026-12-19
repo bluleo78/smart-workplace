@@ -124,6 +124,17 @@ describe('familyLastReport', () => {
     expect(familyLastReport(it_(2, none(1)), w)).toBe(w)
     expect(familyLastReport(it_(3, { ...none(1), family: { headNumber: 1 } }), w)).toBe(w)
   })
+  // WP-3006 — 서버가 싣는 미시작·오프라인 필드는 덮어쓰기로 사라지지 않는다.
+  it('오프라인 필드는 가족 값으로 덮어쓴 뒤에도 그대로 남는다', () => {
+    const head = it_(1, { ...none(1), family: { lastReportAt: '2026-01-05T00:00:00Z', stale: true } })
+    const off = { ...w, workerOffline: true, workerOfflineSince: '2026-01-01T00:00:00Z', unreported: false }
+    expect(familyLastReport(head, off)).toMatchObject({ workerOffline: true, workerOfflineSince: '2026-01-01T00:00:00Z' })
+  })
+  it('작업 예정(SUBMITTED) 행은 가족 보고로 시각을 바꾸지 않는다 — 「넘겨받고 N 이후」는 이 행 자신의 시각이다', () => {
+    const head = it_(1, { ...none(1), family: { lastReportAt: '2026-01-05T00:00:00Z', stale: false } })
+    const submitted = { ...w, state: 'SUBMITTED', unreported: true } as unknown as AgentWorkView
+    expect(familyLastReport(head, submitted)).toBe(submitted)
+  })
 })
 
 // WP-2362 리뷰 후속 — 멈춤·사람 차례 행의 마지막 보고 시각을 서버 정렬(가족 최근 시각)과 맞춘다.

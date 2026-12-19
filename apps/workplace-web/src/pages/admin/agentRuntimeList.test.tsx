@@ -228,6 +228,58 @@ test('종료됨 — 알약만 있고 한 줄 설명은 없다', async () => {
   expect(screen.queryByTestId('agent-runtime-detail-27')).not.toBeInTheDocument()
 })
 
+test('작업 중이고 11시간 전이 마지막 보고면 「보고 11시간 전」이 경고색이고 알약이 경고 톤이다 (WP-3006)', async () => {
+  await renderList({
+    summaries: [createSummary(23, { status: 'RUNNING', agentState: 'WORKING', agentIssueKey: 'WD-319', agentLastReportAt: new Date(NOW.getTime() - 11 * 3_600_000).toISOString() })],
+  })
+  const report = within(stateCell(23)).getByTestId('agent-runtime-report-23')
+  expect(report).toHaveTextContent('보고 11시간 전')
+  expect(report).toHaveClass('text-warning-text')
+  expect(within(stateCell(23)).getByTestId('agent-runtime-status-23')).toHaveTextContent('작업 중')
+  expect(within(stateCell(23)).getByTestId('agent-runtime-status-23').className).toMatch(/warning/)
+  // 모바일 알약 옆에도 같은 글.
+  expect(within(screen.getByTestId('agent-meta-23')).getByTestId('agent-runtime-report-23-m')).toHaveTextContent('보고 11시간 전')
+})
+
+test('6분 전 보고는 「보고 6분 전」이 muted 글자이고 알약은 초록(active)이다 (WP-3006)', async () => {
+  await renderList({
+    summaries: [createSummary(23, { status: 'RUNNING', agentState: 'WORKING', agentIssueKey: 'WD-319', agentLastReportAt: new Date(NOW.getTime() - 6 * 60_000).toISOString() })],
+  })
+  const report = within(stateCell(23)).getByTestId('agent-runtime-report-23')
+  expect(report).toHaveTextContent('보고 6분 전')
+  expect(report).toHaveClass('text-muted-foreground')
+  expect(report).not.toHaveClass('text-warning-text')
+  expect(within(stateCell(23)).getByTestId('agent-runtime-status-23').className).not.toMatch(/warning/)
+})
+
+test('대기 중이면 11시간 전 보고여도 알약은 초록 「대기 중」이고 「보고 11시간 전」은 muted 이다 (WP-3006)', async () => {
+  await renderList({
+    summaries: [createSummary(23, { status: 'RUNNING', agentState: 'IDLE', agentLastReportAt: new Date(NOW.getTime() - 11 * 3_600_000).toISOString() })],
+  })
+  const pill = within(stateCell(23)).getByTestId('agent-runtime-status-23')
+  expect(pill).toHaveTextContent('대기 중')
+  expect(pill.className).not.toMatch(/warning/)
+  // 데스크톱 상태 칸과 모바일 알약 옆 글 모두 경고색이 아니다.
+  const desktop = within(stateCell(23)).getByTestId('agent-runtime-report-23')
+  const mobile = within(screen.getByTestId('agent-meta-23')).getByTestId('agent-runtime-report-23-m')
+  for (const report of [desktop, mobile]) {
+    expect(report).toHaveTextContent('보고 11시간 전')
+    expect(report).toHaveClass('text-muted-foreground')
+    expect(report).not.toHaveClass('text-warning-text')
+  }
+})
+
+test('종료됨·보고 없음이면 「보고 …」가 없다 (WP-3006)', async () => {
+  await renderList({
+    summaries: [
+      createSummary(23, { status: 'OFF', agentLastReportAt: new Date(NOW.getTime() - 11 * 3_600_000).toISOString() }),
+      createSummary(24, { status: 'RUNNING', agentState: 'WORKING', agentLastReportAt: null }),
+    ],
+  })
+  expect(screen.queryByTestId('agent-runtime-report-23')).not.toBeInTheDocument()
+  expect(screen.queryByTestId('agent-runtime-report-24')).not.toBeInTheDocument()
+})
+
 test('행을 누르면 시트 대신 상세 페이지(/settings/agents/:id)로 이동한다', async () => {
   const { user, location } = await renderList()
   await user.click(screen.getByTestId('agent-row-23'))

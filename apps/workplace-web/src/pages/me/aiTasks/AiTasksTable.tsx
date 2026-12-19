@@ -24,7 +24,7 @@ import { ParentChip } from '@/components/issues/ParentChip'
 import { IssueTypeBadge } from '@/components/issueTypes/IssueTypeBadge'
 import { AssigneeAvatar } from '@/components/users/UserAvatar'
 import { useResetOnChange } from '@/hooks/useResetOnChange'
-import { agentToolLabel, displayState, humanTurnOnly, primaryWork, progressView, reportLine, stateLinkPath } from '@/lib/agentWork'
+import { agentToolLabel, displayState, humanTurnOnly, lastReportKind, primaryWork, progressView, reportLine, stateLinkPath } from '@/lib/agentWork'
 import { LIST_HEAD_CELL_CLASS } from '@/lib/listStyles'
 import { splitByProject } from '@/lib/projectRuns'
 import { isInactiveUser, withInactiveSuffix } from '@/lib/userStatus'
@@ -111,6 +111,8 @@ function AiCells({ it, tid }: { it: IssueResponse | null; tid: string }) {
   const { note, lastAt: ownAt } = reportLine(it)
   // 가족 머리 행은 하위까지 본 가장 최근 시각 기준 — 서버 정렬(가족 최근 시각)과 표시를 맞춘다.
   const lastAt = familyReportAt(it, ownAt)
+  // 마지막 보고 칸에 보일 작업(가족 기준) — 보일 것이 없으면(작업 예정이 미시작 아님) 「—」(WP-3006).
+  const lastWork = w ? familyLastReport(it, w) : null
   const markerCls = note ? MARKER_WITH_NOTE_CLASS : MARKER_CLASS
   // 최근 보고 칸에 표식(다음 회차 대기의 예정 라벨·반복 표식)이 있는가 — 있으면 보고 글 없는 「—」를 그리지 않는다.
   const hasMarker = w?.state === 'SCHEDULED' || !!it.recurrence
@@ -175,7 +177,7 @@ function AiCells({ it, tid }: { it: IssueResponse | null; tid: string }) {
               <span className="truncate text-xs text-muted-foreground" title={`마지막 보고 ${relTime(lastAt)}`} data-testid={`${tid}-last`}>
                 {relTime(lastAt)}
               </span>
-            ) : w && w.state !== 'SUBMITTED' ? <AgentLastReport w={familyLastReport(it, w)} data-testid={`${tid}-last`} /> : DASH}
+            ) : lastWork && lastReportKind(lastWork) !== 'none' ? <AgentLastReport w={lastWork} data-testid={`${tid}-last`} /> : DASH}
           </div>
           <AgentWorkRowMenu issue={it} testId={tid} />
         </div>

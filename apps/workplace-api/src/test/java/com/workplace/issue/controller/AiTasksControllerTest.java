@@ -1,5 +1,6 @@
 package com.workplace.issue.controller;
 
+import static com.workplace.jooq.Tables.AGENT_CONNECTION;
 import static com.workplace.jooq.Tables.AGENT_WORK;
 import static com.workplace.jooq.Tables.ISSUE;
 import static com.workplace.jooq.Tables.ISSUE_ASSIGNEE;
@@ -40,6 +41,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import org.jooq.DSLContext;
+import org.jooq.impl.DSL;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -2076,6 +2078,56 @@ class AiTasksControllerTest extends IntegrationTestBase {
     String url = "/api/v1/me/ai-tasks?scope=ALL&size=100&agentState=" + DONE_STATES;
     assertThat(canCancelAs(asg, url, "ended")).isFalse();
     assertThat(canCancelAs(me, url, "ended")).isFalse();
+  }
+
+  /** 작업 행 담당 AI 가 끊긴 외부 AI 면 workerOffline=true 와 끊긴 시각이 실리고, 연결 중이거나 서버 안 AI 면 false(WP-3006). */
+  @Test
+  void 작업_행에_담당_AI_오프라인_여부와_끊긴_시각이_실린다() throws Exception {
+    long off = externalAgent("ai-off");
+    seedLastSeenMinutesAgo(off, 10);
+    long on = externalAgent("ai-on");
+    seedLastSeenMinutesAgo(on, 1);
+    long offIssue = issue("worker-off", me);
+    assign(offIssue, off);
+    work(offIssue, off, "WORKING");
+    long onIssue = issue("worker-on", me);
+    assign(onIssue, on);
+    work(onIssue, on, "WORKING");
+    long internalIssue = issue("worker-internal", me);
+    assign(internalIssue, agent);
+    work(internalIssue, agent, "WORKING");
+
+    JsonNode body = getJson("/api/v1/me/ai-tasks?scope=ALL&size=100");
+
+    JsonNode offView = rowOf(body, "worker-off").at("/agentWork/0");
+    assertThat(offView.get("workerOffline").asBoolean()).isTrue();
+    Instant since = Instant.parse(offView.get("workerOfflineSince").asString());
+    assertThat(since)
+        .isBetween(
+            Instant.now().minus(Duration.ofMinutes(10)).minusSeconds(30),
+            Instant.now().minus(Duration.ofMinutes(10)).plusSeconds(30));
+    JsonNode onView = rowOf(body, "worker-on").at("/agentWork/0");
+    assertThat(onView.get("workerOffline").asBoolean()).isFalse();
+    assertThat(onView.has("workerOfflineSince")).isFalse();
+    assertThat(rowOf(body, "worker-internal").at("/agentWork/0/workerOffline").asBoolean())
+        .isFalse();
+  }
+
+  /** 외부 실행 AI(EXTERNAL) 시드. */
+  private long externalAgent(String prefix) {
+    long id = createAgentUser(prefix);
+    dsl.update(USER).set(USER.AGENT_RUNTIME, "EXTERNAL").where(USER.ID.eq(id)).execute();
+    return id;
+  }
+
+  /** DB now() 기준 n분 전 시각으로 연결 행만 만든다. */
+  private void seedLastSeenMinutesAgo(long agent, int minutes) {
+    dsl.insertInto(AGENT_CONNECTION)
+        .set(AGENT_CONNECTION.USER_ID, agent)
+        .set(
+            AGENT_CONNECTION.LAST_SEEN_AT,
+            DSL.field("now() - make_interval(mins => {0})", OffsetDateTime.class, minutes))
+        .execute();
   }
 
   /** USER 역할이 부여된 사람 사용자 시드. */

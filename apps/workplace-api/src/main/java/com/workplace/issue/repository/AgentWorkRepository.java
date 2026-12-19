@@ -74,9 +74,9 @@ public class AgentWorkRepository {
       // 다음 실행 시각 — 다음 회차 대기(SCHEDULED)에서 AI 가 정했을 때만 값이 있다(WP-450).
       Instant nextRunAt) {}
 
-  /** 작업 행 + 작업자 요약(목록·상세 표시용). stale·overdue 는 DB 시계로 계산한 무소식·예정 지연 여부. */
+  /** 작업 행 + 작업자 요약(목록·상세 표시용). stale·overdue·unreported 는 DB 시계로 계산한 무소식·예정 지연·시작 보고 없음 여부. */
   public record AgentWorkWithWorker(
-      AgentWorkRow work, UserSummary worker, boolean stale, boolean overdue) {}
+      AgentWorkRow work, UserSummary worker, boolean stale, boolean overdue, boolean unreported) {}
 
   /**
    * "살아 있는 AI 작업" 의 단일 정의 — ISSUE 와 조인된 상태에서 진행 중 행({@link #liveRow})이고 이슈가 종료되지 않은({@link
@@ -121,6 +121,18 @@ public class AgentWorkRepository {
   }
 
   /**
+   * 시작 보고 없음(unreported, WP-3006) — 담당자로 지정돼 작업 예정(SUBMITTED)인데 {@link #STALE_AFTER} 넘게 AI 가 시작 보고를
+   * 하지 않았다. SUBMITTED 는 WORKING 으로 넘어가기 전이라 heartbeat 도 없으므로 updated_at 만 본다(stale 과 달리 heartbeat 를
+   * 보지 않는다). stale 은 작업 중 무소식이라 둘은 상태로 서로 배타다.
+   */
+  public static Condition unreported() {
+    return AGENT_WORK
+        .STATE
+        .eq(AgentWorkState.SUBMITTED)
+        .and(AGENT_WORK.UPDATED_AT.le(staleBefore()));
+  }
+
+  /**
    * 무소식 기준 시각 — DB 시계의 지금에서 {@link #STALE_AFTER} 를 뺀 값. WP-1800 부터 AI 위임 작업 목록이 가족(부모·하위) 최근 보고의
    * 무소식 판정에 같은 기준을 쓰도록 공개한다.
    */
@@ -153,6 +165,27 @@ public class AgentWorkRepository {
           AND (heartbeat_at IS NULL OR heartbeat_at < now() - interval '1 minute')
         """,
         DSL.val(issueId), DSL.val(agentUserId), DSL.val(AgentWorkState.WORKING));
+  }
+
+  /**
+   * AI 들의 마지막 진행 보고 시각(WP-3006) — 끝나지 않은({@link #liveRow}) 행 중 작업 예정(SUBMITTED)이 아닌 행의 updated_at
+   * 최댓값. SUBMITTED 는 AI 가 아직 시작 보고를 하지 않은 행이라 보고로 치지 않고, heartbeat_at 은 상태 보고가 아니라 보지 않는다(무소식 판정의
+   * heartbeat 와 일부러 다르다). 그런 행이 없는 AI 는 결과에 없다. 부분 인덱스 agent_work_worker_active_idx(worker_id)
+   * WHERE ended_at IS NULL 로 AI 들의 진행 중 행만 읽는다.
+   */
+  public Map<Long, Instant> lastReportAt(Collection<Long> agentIds) {
+    if (agentIds.isEmpty()) return Map.of();
+    Field<OffsetDateTime> last = DSL.max(AGENT_WORK.UPDATED_AT);
+    Map<Long, Instant> result = new HashMap<>();
+    dsl.select(AGENT_WORK.WORKER_ID, last)
+        .from(AGENT_WORK)
+        .where(AGENT_WORK.WORKER_ID.in(agentIds))
+        .and(liveRow())
+        .and(AGENT_WORK.STATE.ne(AgentWorkState.SUBMITTED))
+        .groupBy(AGENT_WORK.WORKER_ID)
+        .fetch()
+        .forEach(r -> result.put(r.value1(), r.value2().toInstant()));
+    return result;
   }
 
   /** (이슈, 작업자)의 진행 중 작업 1건. */
@@ -581,10 +614,11 @@ public class AgentWorkRepository {
     if (issueIds == null || issueIds.isEmpty()) return Map.of();
     Field<Boolean> staleField = DSL.field(stale()).as("is_stale");
     Field<Boolean> overdueField = DSL.field(overdue()).as("is_overdue");
+    Field<Boolean> unreportedField = DSL.field(unreported()).as("is_unreported");
     var rows =
         dsl.select(AGENT_WORK.fields())
             .select(USER.USERNAME, USER.NAME, USER.KIND, WORKER_ACTIVE)
-            .select(staleField, overdueField)
+            .select(staleField, overdueField, unreportedField)
             .from(AGENT_WORK)
             .join(USER)
             .on(USER.ID.eq(AGENT_WORK.WORKER_ID))
@@ -601,7 +635,10 @@ public class AgentWorkRepository {
     for (Record r : rows) {
       var w =
           withWorker(
-              r, Boolean.TRUE.equals(r.get(staleField)), Boolean.TRUE.equals(r.get(overdueField)));
+              r,
+              Boolean.TRUE.equals(r.get(staleField)),
+              Boolean.TRUE.equals(r.get(overdueField)),
+              Boolean.TRUE.equals(r.get(unreportedField)));
       result.computeIfAbsent(w.work().issueId(), k -> new ArrayList<>()).add(w);
     }
     return result;
@@ -609,7 +646,7 @@ public class AgentWorkRepository {
 
   /**
    * 지정한 종료 작업들을 작업자 요약과 함께 조회해 이슈 id 로 돌려준다(WP-396) — AI 위임 작업 「완료」 보기에서 목록 쿼리가 고른 대표 종료 작업. 어떤 행을
-   * 고를지는 목록 쿼리가 행을 걸리게 한 조건으로 정하고, 여기서는 그 id 만 읽는다. 끝난 작업이라 stale 은 항상 false.
+   * 고를지는 목록 쿼리가 행을 걸리게 한 조건으로 정하고, 여기서는 그 id 만 읽는다. 끝난 작업이라 stale·overdue·unreported 는 항상 false.
    */
   public Map<Long, AgentWorkWithWorker> findEndedByIds(Collection<Long> workIds) {
     if (workIds == null || workIds.isEmpty()) return Map.of();
@@ -626,7 +663,7 @@ public class AgentWorkRepository {
         .fetch()
         .forEach(
             r -> {
-              var w = withWorker(r, false, false);
+              var w = withWorker(r, false, false, false);
               result.put(w.work().issueId(), w);
             });
     return result;
@@ -639,7 +676,8 @@ public class AgentWorkRepository {
   private static final Field<Boolean> WORKER_ACTIVE = WorkspaceActive.field();
 
   /** AGENT_WORK 컬럼 + 작업자(USERNAME·NAME·KIND·활성) 를 가진 Record → 작업 행 + 작업자 요약. */
-  private static AgentWorkWithWorker withWorker(Record r, boolean stale, boolean overdue) {
+  private static AgentWorkWithWorker withWorker(
+      Record r, boolean stale, boolean overdue, boolean unreported) {
     var row = toRow(r);
     var worker =
         new UserSummary(
@@ -648,7 +686,7 @@ public class AgentWorkRepository {
             r.get(USER.NAME),
             r.get(USER.KIND),
             r.get(WORKER_ACTIVE));
-    return new AgentWorkWithWorker(row, worker, stale, overdue);
+    return new AgentWorkWithWorker(row, worker, stale, overdue, unreported);
   }
 
   /**

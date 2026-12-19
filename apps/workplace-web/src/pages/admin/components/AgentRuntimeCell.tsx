@@ -10,11 +10,12 @@
 
 import { TriangleAlert } from 'lucide-react';
 
+import { relTime } from '@/components/ai/relTime';
 import { Badge } from '@/components/ui/badge';
 import { StatusBadge } from '@/components/ui/status-badge';
 
 import { externalKeyStatusText, pluginUpdateInfo } from '../../../lib/agentRuntime';
-import { runtimeNotice, statusDetail, statusPill } from '../../../lib/agentRuntimeStatus';
+import { runtimeNotice, statusDetail, statusPill, workingReportStale } from '../../../lib/agentRuntimeStatus';
 import type { AgentResponse } from '../../../types/agent';
 import type { AgentAccountResponse } from '../../../types/agentAccount';
 import type { AgentRuntimeSummary } from '../../../types/agentRuntime';
@@ -101,6 +102,27 @@ function NewWorkPausedIcon({ 'data-testid': testId }: { 'data-testid'?: string }
 }
 
 /**
+ * 「보고 n분 전」(WP-3006) — 실행 중(RUNNING·APPLY_PENDING)인 AI 의 마지막 진행 보고 시각. 없으면 null.
+ * 경고 글자색은 알약이 경고 톤일 때(작업 중 + 2시간 넘게 무소식, workingReportStale 한 곳)만, 그 밖은 muted —
+ * 대기 중·차단됨·시작 중인 AI 는 사람·일정을 기다리는 오래된 행이 있어도 경고하지 않는다.
+ * 데스크톱 상태 칸과 모바일 1줄이 같이 쓴다(둘 다 DOM 에 있어 testid 가 겹치지 않게 호출부가 준다).
+ */
+function ReportAgo({ summary, 'data-testid': testId }: { summary: AgentRuntimeSummary; 'data-testid': string }) {
+  if (summary.status !== 'RUNNING' && summary.status !== 'APPLY_PENDING') return null;
+  if (!summary.agentLastReportAt) return null;
+  const text = `보고 ${relTime(summary.agentLastReportAt)}`;
+  return (
+    <span
+      className={`shrink-0 whitespace-nowrap text-xs ${workingReportStale(summary.status, summary.agentState, summary.agentLastReportAt) ? 'text-warning-text' : 'text-muted-foreground'}`}
+      title={text}
+      data-testid={testId}
+    >
+      {text}
+    </span>
+  );
+}
+
+/**
  * 「업데이트 필요」 배지(WP-1707) — 외부 AI 가 보고한 플러그인이 이 릴리스의 버전보다 낮을 때만(판정은 pluginUpdateInfo 한 곳).
  * 목록 상태 칸과 모바일 오른쪽 둘째 줄이 같이 쓴다. title 로 「플러그인 0.1.49 → 0.1.51」을 보인다.
  */
@@ -137,7 +159,7 @@ export function AgentRunStateCell({ agent, summary }: Props) {
       </div>
     );
   }
-  const pill = statusPill(summary.status, summary.agentState);
+  const pill = statusPill(summary.status, summary.agentState, summary.agentLastReportAt);
   const detail = statusDetail(summary);
   // 다시 시작된 사유(WP-1794) — 칸이 좁아 아이콘만 두고 글은 title·aria-label 로.
   const notice = runtimeNotice(summary);
@@ -148,6 +170,7 @@ export function AgentRunStateCell({ agent, summary }: Props) {
       <StatusBadge type={pill.type} className="shrink-0" data-testid={`agent-runtime-status-${agent.id}`}>
         {pill.label}
       </StatusBadge>
+      <ReportAgo summary={summary} data-testid={`agent-runtime-report-${agent.id}`} />
       {newWorkPaused(summary) && <NewWorkPausedIcon data-testid={`agent-new-work-paused-${agent.id}`} />}
       {detail && (
         <span
@@ -208,10 +231,11 @@ function MobileStateLine({ agent, summary }: Props) {
     if (agent.runMode !== 'EXTERNAL') return null;
     return <span className="truncate text-xs text-muted-foreground">{externalKeyStatusText(agent.lastKeyUsedAt)}</span>;
   }
-  const pill = statusPill(summary.status, summary.agentState);
+  const pill = statusPill(summary.status, summary.agentState, summary.agentLastReportAt);
   return (
     <>
       <StatusBadge type={pill.type}>{pill.label}</StatusBadge>
+      <ReportAgo summary={summary} data-testid={`agent-runtime-report-${agent.id}-m`} />
       {newWorkPaused(summary) && <NewWorkPausedIcon />}
     </>
   );

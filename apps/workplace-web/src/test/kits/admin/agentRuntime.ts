@@ -172,6 +172,7 @@ export function createSummary(agentUserId: number, overrides: Partial<AgentRunti
     locationName: '기본 클러스터',
     message: null,
     acceptNewWork: true,
+    agentLastReportAt: null,
     ...overrides,
   }
 }

@@ -13,11 +13,13 @@ import {
   locationOptionLabel,
   metricsUnavailable,
   parseMemoryQuantity,
+  reportStale,
   runtimeNotice,
   shortRuntimeNotice,
   statusDetail,
   statusPill,
   usageLine,
+  workingReportStale,
   workResourceText,
 } from './agentRuntimeStatus'
 
@@ -40,6 +42,43 @@ describe('statusPill — 상태 알약', () => {
   test('실행 중인데 아직 보고가 없으면 시작 중', () => {
     expect(statusPill('RUNNING', null)).toEqual({ label: '시작 중', type: 'info' })
     expect(statusPill('RUNNING', undefined)).toEqual({ label: '시작 중', type: 'info' })
+  })
+})
+
+// 무소식 경고(WP-3006) — 작업 중인데 마지막 진행 보고가 2시간 넘게 없으면 알약이 warning, 라벨은 그대로.
+describe('statusPill — 무소식 경고', () => {
+  const NOW = new Date('2026-11-02T03:00:00Z')
+  const ago = (ms: number) => new Date(NOW.getTime() - ms).toISOString()
+  const H = 3_600_000
+
+  test.each(['RUNNING', 'APPLY_PENDING'] as const)('%s 작업 중이고 11시간 전 보고면 warning(라벨은 작업 중)', (status) => {
+    expect(statusPill(status, 'WORKING', ago(11 * H), NOW)).toEqual({ label: '작업 중', type: 'warning' })
+  })
+  test('6분 전 보고면 지금처럼 active', () => {
+    expect(statusPill('RUNNING', 'WORKING', ago(6 * 60_000), NOW)).toEqual({ label: '작업 중', type: 'active' })
+  })
+  test('보고 시각이 없으면 active', () => {
+    expect(statusPill('RUNNING', 'WORKING', null, NOW)).toEqual({ label: '작업 중', type: 'active' })
+    expect(statusPill('RUNNING', 'WORKING', undefined, NOW)).toEqual({ label: '작업 중', type: 'active' })
+  })
+  test('대기 중은 오래된 보고여도 경고가 아니다', () => {
+    expect(statusPill('RUNNING', 'IDLE', ago(11 * H), NOW)).toEqual({ label: '대기 중', type: 'active' })
+  })
+  test('reportStale — 정확히 2시간은 아니고 넘어야 경고, 없거나 해석 못 하면 false', () => {
+    expect(reportStale(ago(2 * H), NOW)).toBe(false)
+    expect(reportStale(ago(2 * H + 1), NOW)).toBe(true)
+    expect(reportStale(null, NOW)).toBe(false)
+    expect(reportStale('not-a-date', NOW)).toBe(false)
+  })
+
+  test('workingReportStale — 실행 중 + 작업 중 + 2시간 넘게 무소식일 때만 true (알약·글자색 공용)', () => {
+    expect(workingReportStale('RUNNING', 'WORKING', ago(3 * H), NOW)).toBe(true)
+    expect(workingReportStale('APPLY_PENDING', 'WORKING', ago(3 * H), NOW)).toBe(true)
+    expect(workingReportStale('RUNNING', 'WORKING', ago(10 * 60_000), NOW)).toBe(false)
+    expect(workingReportStale('RUNNING', 'IDLE', ago(11 * H), NOW)).toBe(false)
+    expect(workingReportStale('RUNNING', 'BLOCKED', ago(11 * H), NOW)).toBe(false)
+    expect(workingReportStale('RUNNING', null, ago(11 * H), NOW)).toBe(false)
+    expect(workingReportStale('OFF', 'WORKING', ago(11 * H), NOW)).toBe(false)
   })
 })
 

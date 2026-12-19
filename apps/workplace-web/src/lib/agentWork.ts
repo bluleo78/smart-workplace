@@ -76,6 +76,35 @@ export function agentStateTone(state: AgentWorkState | 'NOT_STARTED'): AgentStat
 /** 2시간 넘게 보고가 없을 때(stale) 툴팁. */
 export const STALE_TOOLTIP = '2시간 넘게 보고가 없습니다'
 
+/** 담당 AI 가 오프라인인데 끊긴 시각을 모를 때(WP-3006) 툴팁 — 서버가 시각을 못 구했다는 뜻이라 「하루 넘게」로 말한다. */
+export const OFFLINE_NO_SINCE_TOOLTIP = '담당 AI 오프라인 — 하루 넘게 연결 없음'
+
+/** 담당 AI 오프라인 툴팁(WP-3006) — rel 은 끊긴 시각의 상대 표기(예: 「3시간 전」), 시각을 모르면 null. */
+export function workerOfflineTooltip(rel: string | null): string {
+  return rel ? `담당 AI 오프라인 — ${rel}부터 연결 끊김` : OFFLINE_NO_SINCE_TOOLTIP
+}
+
+/** 작업 예정인데 시작 보고가 없을 때(unreported, WP-3006) 툴팁 — rel 은 넘겨받은 시각(행 updatedAt)의 상대 표기. */
+export function unreportedTooltip(rel: string): string {
+  return `넘겨받고 ${rel} 이후 시작 보고 없음`
+}
+
+/** 마지막 보고 칸이 무엇을 보일지(WP-3006). none = 보일 것이 없음(작업 예정이 아직 정상 범위). */
+export type LastReportKind = 'offline' | 'unreported' | 'stale' | 'normal' | 'none'
+
+/**
+ * 마지막 보고 칸의 갈래를 정한다 — 우선순위는 오프라인 > (작업 예정 미시작 | 무소식) > 보통.
+ * 종료 행(endedAt)은 오프라인·미시작을 보지 않고 지금대로 종료 시각을 보인다. 작업 예정은 unreported 가 아니면 none
+ * (updatedAt 이 행 생성 시각일 뿐이라 「마지막 보고」가 아니다). 호출부는 none 일 때 「—」를 그릴 수 있도록 이 함수로 먼저 묻는다.
+ */
+export function lastReportKind(
+  w: Pick<AgentWorkView, 'state' | 'stale' | 'endedAt' | 'unreported' | 'workerOffline'>,
+): LastReportKind {
+  if (!w.endedAt && w.workerOffline) return 'offline'
+  if (w.state === 'SUBMITTED') return !w.endedAt && w.unreported ? 'unreported' : 'none'
+  return w.stale ? 'stale' : 'normal'
+}
+
 /** 다음 회차 예정 시각이 2시간 넘게 지났는데 시작하지 않았을 때(overdue) 툴팁. */
 export const OVERDUE_TOOLTIP = '예정 시각이 2시간 넘게 지났습니다'
 

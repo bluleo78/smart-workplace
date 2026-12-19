@@ -76,6 +76,8 @@ public class AgentWorkService {
   private final IssueRecurrenceRepository recurrenceRepository;
   private final AgentServerRunRepository serverRunRepository;
   private final IssueRepository issueRepository;
+  // 진행 중 작업 행에 담당 AI 오프라인 여부를 싣는다(WP-3006).
+  private final AgentOfflineLookup offlineLookup;
   private final ProjectRepository projectRepository;
   private final IssueChangeNotifier notifier;
   // 진행 상태 알림(AgentWorkNoticeEvent)·챗 답 재개 깨우기(AgentsResumedByChatReply)를 낸다.
@@ -88,13 +90,42 @@ public class AgentWorkService {
   /** 이슈들의 진행 중 작업을 급한 순으로 정렬해 이슈별로 돌려준다. 작업 없는 이슈는 키가 없다. */
   @Transactional(readOnly = true)
   public Map<Long, List<AgentWorkView>> viewsByIssueIds(Collection<Long> issueIds) {
+    return viewsByIssueIds(issueIds, true);
+  }
+
+  /**
+   * {@code withOffline} 가 false 면 담당 AI 오프라인 조회(사용자 종류·연결 시각 두 쿼리)를 건너뛴다 — AI 진행 보고의 응답처럼 보고한 AI 가
+   * 막 연결돼 있어 오프라인일 수 없고 화면이 쓰지도 않는 자리에서, 잦은 보고마다 쿼리를 더하지 않으려는 것이다(WP-3006).
+   */
+  private Map<Long, List<AgentWorkView>> viewsByIssueIds(
+      Collection<Long> issueIds, boolean withOffline) {
     var found = repository.findActiveByIssueIds(issueIds);
     if (found.isEmpty()) return Map.of();
+    // 담당 AI 오프라인(WP-3006) — 작업자 id 를 모아 한 번에 조회해 행마다 조회하지 않는다. 오프라인이 아니면 맵에 없다.
+    Map<Long, AgentOfflineLookup.AgentOffline> offline =
+        withOffline
+            ? offlineLookup.of(
+                found.values().stream()
+                    .flatMap(List::stream)
+                    .map(w -> w.worker().id())
+                    .collect(Collectors.toSet()))
+            : Map.of();
     return found.entrySet().stream()
         .collect(
             Collectors.toMap(
                 Map.Entry::getKey,
-                e -> e.getValue().stream().map(AgentWorkView::of).sorted(URGENCY_ORDER).toList()));
+                e ->
+                    e.getValue().stream()
+                        .map(w -> withOffline(AgentWorkView.of(w), offline))
+                        .sorted(URGENCY_ORDER)
+                        .toList()));
+  }
+
+  /** 뷰에 작업자의 오프라인 판정을 얹는다 — 맵에 없으면(온라인·외부 AI 아님) 그대로. */
+  private static AgentWorkView withOffline(
+      AgentWorkView v, Map<Long, AgentOfflineLookup.AgentOffline> offline) {
+    var o = offline.get(v.worker().id());
+    return o == null ? v : v.withWorkerOffline(o.offline(), o.since());
   }
 
   /** 지정한 종료 작업들의 뷰를 이슈 id 로(WP-396 — AI 위임 작업 「완료」 보기의 대표 배지, 고르는 건 목록 쿼리). */
@@ -164,7 +195,7 @@ public class AgentWorkService {
     notifyChanged(issueId, workerId);
     // 동시 종료로 조회에서 이슈가 빠지면(종료 이슈 제외) NPE 대신 409 로 답한다.
     var view =
-        viewsByIssueIds(List.of(issueId)).getOrDefault(issueId, List.of()).stream()
+        viewsByIssueIds(List.of(issueId), false).getOrDefault(issueId, List.of()).stream()
             .filter(v -> v.worker().id() == workerId)
             .findFirst()
             .orElseThrow(AgentWorkIssueClosedException::new);
