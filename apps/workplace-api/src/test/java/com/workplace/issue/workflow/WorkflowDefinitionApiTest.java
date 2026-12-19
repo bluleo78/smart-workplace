@@ -408,6 +408,33 @@ class WorkflowDefinitionApiTest extends IntegrationTestBase {
   }
 
   @Test
+  @DisplayName("이미 게시된 뒤 활성 버전 없음(0)을 봤다며 게시하면 409 WORKFLOW_PUBLISH_CONFLICT, 버전은 늘지 않는다")
+  void publish_staleActiveVersionNo_conflict() {
+    long id = create("흐름", task(username(ownerId), "gpu", "end"));
+    ok(publishReq(id, null), ownerId);
+
+    assertCode(expect(publishReqAt(id, 0), ownerId, 409), "WORKFLOW_PUBLISH_CONFLICT");
+    assertThat(versionCount(id)).isEqualTo(1);
+  }
+
+  @Test
+  @DisplayName("본 활성 버전 번호가 지금과 같으면 다시 게시되어 번호가 는다")
+  void publish_matchingActiveVersionNo_ok() {
+    long id = create("흐름", task(username(ownerId), "gpu", "end"));
+    ok(publishReq(id, null), ownerId);
+
+    assertThat(expect(publishReqAt(id, 1), ownerId, 200).get("versionNo").asInt()).isEqualTo(2);
+  }
+
+  @Test
+  @DisplayName("첫 게시에 활성 버전 없음(0)을 보냈으면 통과해 번호 1")
+  void publish_firstPublish_zeroExpected_ok() {
+    long id = create("흐름", task(username(ownerId), "gpu", "end"));
+
+    assertThat(expect(publishReqAt(id, 0), ownerId, 200).get("versionNo").asInt()).isEqualTo(1);
+  }
+
+  @Test
   @DisplayName("경고는 게시를 막지 않고, 같은 내용을 다시 게시해도 번호가 1 → 2 로 는다")
   void publish_allowedWithWarnings_versionIncrements() {
     long id = create("흐름", task(username(ownerId), "gpu", "end"));
@@ -2130,6 +2157,12 @@ class WorkflowDefinitionApiTest extends IntegrationTestBase {
   /** 게시 요청. */
   private MockHttpServletRequestBuilder publishReq(long id, String expected) {
     return post(path(id) + "/publish").content(body("expectedDraftUpdatedAt", expected));
+  }
+
+  /** 게시 요청 — 게시 직전에 본 활성 버전 번호(0 = 없음)를 함께 싣는다(WP-3071). */
+  private MockHttpServletRequestBuilder publishReqAt(long id, int expectedActiveVersionNo) {
+    return post(path(id) + "/publish")
+        .content(body("expectedActiveVersionNo", expectedActiveVersionNo));
   }
 
   /** 되돌리기 요청(expected 는 null 이어도 실어 보낸다 — 본문 없는 호출은 경로로 바로 부른다). */

@@ -461,8 +461,8 @@ it('publishDialog_mentionsRunningRuns', async () => {
   const dialog = screen.getByRole('dialog')
   expect(await within(dialog).findByText('진행 중 실행 4은 시작한 버전으로 계속')).toBeVisible()
   fireEvent.click(within(dialog).getByRole('button', { name: '게시' }))
-  await waitFor(() => expect(publishedBody).toEqual({ expectedDraftUpdatedAt: draftTime }))
-  expect(publishedBody).toEqual({ expectedDraftUpdatedAt: draftTime })
+  await waitFor(() => expect(publishedBody).toEqual({ expectedDraftUpdatedAt: draftTime, expectedActiveVersionNo: 2 }))
+  expect(publishedBody).toEqual({ expectedDraftUpdatedAt: draftTime, expectedActiveVersionNo: 2 })
   // 꺼진 채 게시해도 꺼진 채 — 스위치는 꺼짐, 글자는 「사용 안 함」(첫 게시가 아니므로 enable 은 보내지 않는다).
   expect(screen.getByRole('switch', { name: '워크플로우 사용' })).not.toBeChecked()
   expect(screen.getByText('사용 안 함')).toBeVisible()
@@ -565,7 +565,7 @@ it('publish_confirmationUsesOpenedDraftTimestamp', async () => {
   expect(screen.getByText('사용 중')).toBeInTheDocument()
   fireEvent.click(within(dialog).getByRole('button', { name: '게시' }))
   expect(await screen.findByRole('button', { name: '최신 초안 불러오기' })).toBeVisible()
-  expect(publishBody).toEqual({ expectedDraftUpdatedAt: draftTime })
+  expect(publishBody).toEqual({ expectedDraftUpdatedAt: draftTime, expectedActiveVersionNo: 2 })
 })
 
 it('publishDialog_disablesUntilRunCountLoaded_andRetriesFailure', async () => {
@@ -2094,7 +2094,7 @@ it('publishDialog_firstPublish_checkboxDefaultsOnAndSendsEnableTrue', async () =
   const dialog = await openFirstPublishDialog()
   expect(within(dialog).getByRole('checkbox', { name: '게시하고 바로 사용' })).toBeChecked()
   fireEvent.click(within(dialog).getByRole('button', { name: '게시' }))
-  await waitFor(() => expect(bodies).toEqual([{ expectedDraftUpdatedAt: draftTime, enable: true }]))
+  await waitFor(() => expect(bodies).toEqual([{ expectedDraftUpdatedAt: draftTime, enable: true, expectedActiveVersionNo: 0 }]))
 })
 
 it('publishDialog_firstPublish_uncheckedDoesNotEnable', async () => {
@@ -2108,7 +2108,7 @@ it('publishDialog_firstPublish_uncheckedDoesNotEnable', async () => {
   fireEvent.click(within(dialog).getByRole('button', { name: '게시' }))
   await waitFor(() => expect(bodies).toHaveLength(1))
   // 체크를 풀면 enable:false 를 명시해 보낸다(첫 게시의 선택을 서버에 그대로 전한다).
-  expect(bodies).toEqual([{ expectedDraftUpdatedAt: draftTime, enable: false }])
+  expect(bodies).toEqual([{ expectedDraftUpdatedAt: draftTime, enable: false, expectedActiveVersionNo: 0 }])
 })
 
 it('publishDialog_firstPublish_overlapShowsMessageNotDraftConflict', async () => {
@@ -2118,6 +2118,19 @@ it('publishDialog_firstPublish_overlapShowsMessageNotDraftConflict', async () =>
   const dialog = await openFirstPublishDialog()
   fireEvent.click(within(dialog).getByRole('button', { name: '게시' }))
   expect(await screen.findByText("시작 조건이 '다른 흐름' 과 겹칩니다.")).toBeVisible()
+  expect(screen.queryByRole('button', { name: '최신 초안 불러오기' })).not.toBeInTheDocument()
+})
+
+// WP-3071 — 게시 충돌 409 는 초안 충돌 배너가 아니라 서버 안내로 보인다
+it('publishDialog_publishConflict_showsServerMessageNotDraftConflict', async () => {
+  const message = '그사이 다른 게시가 먼저 끝났습니다. 새로 불러온 뒤 다시 확인해 주세요.'
+  server.use(http.post('/api/v1/workflows/43/publish', () => HttpResponse.json({
+    message, errors: { code: 'WORKFLOW_PUBLISH_CONFLICT' },
+  }, { status: 409 })))
+  const dialog = await openFirstPublishDialog()
+  fireEvent.click(within(dialog).getByRole('button', { name: '게시' }))
+  expect(await screen.findByText(message)).toBeVisible()
+  expect(screen.queryByText(/다른 곳에서 초안이 바뀌었습니다/)).not.toBeInTheDocument()
   expect(screen.queryByRole('button', { name: '최신 초안 불러오기' })).not.toBeInTheDocument()
 })
 
@@ -2138,7 +2151,48 @@ it('publishDialog_withPublishedVersion_noCheckboxAndNoEnableInBody', async () =>
   expect(within(dialog).queryByRole('checkbox')).not.toBeInTheDocument()
   await waitFor(() => expect(within(dialog).getByRole('button', { name: '게시' })).toBeEnabled())
   fireEvent.click(within(dialog).getByRole('button', { name: '게시' }))
-  await waitFor(() => expect(bodies).toEqual([{ expectedDraftUpdatedAt: draftTime }]))
+  await waitFor(() => expect(bodies).toEqual([{ expectedDraftUpdatedAt: draftTime, expectedActiveVersionNo: 2 }]))
+})
+
+// WP-3071 — 게시 응답을 기다리는 동안 게시 단추를 연타해도 요청은 한 번만 가고, 단추는 잠긴다
+it('publishDialog_doubleClick_sendsSinglePublishRequest', async () => {
+  const publishRequest = vi.fn()
+  server.use(http.post('/api/v1/workflows/43/publish', async () => {
+    publishRequest()
+    await delay(200)
+    return HttpResponse.json({ versionNo: 1, runningRunsOnOlderVersions: 0 })
+  }))
+  const dialog = await openFirstPublishDialog()
+  const button = within(dialog).getByRole('button', { name: '게시' })
+  // 같은 틱의 두 번 클릭 — fireEvent 는 매번 다시 그려 두 번째가 disabled 에 막히므로 한 act 안에서 보낸다
+  act(() => {
+    button.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    button.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+  })
+  await waitFor(() => expect(within(dialog).getByRole('button', { name: '게시 중…' })).toBeDisabled())
+  await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+  expect(publishRequest).toHaveBeenCalledTimes(1)
+})
+
+// WP-3071 — 확인 창을 열 때 본 활성 버전 번호를 함께 보낸다(없으면 0)
+it('publish_sendsSeenActiveVersionNo', async () => {
+  renderWorkflow()
+  const bodies: unknown[] = []
+  server.use(
+    http.get('/api/v1/workflows/42/versions/2', () => HttpResponse.json({ versionNo: 2, sourceYaml: 'name: 게시본과 다른 원문', model: { nodes: [] } })),
+    http.post('/api/v1/workflows/42/publish', async ({ request }) => {
+      bodies.push(await request.json())
+      return HttpResponse.json({ versionNo: 3, runningRunsOnOlderVersions: 0 })
+    }),
+  )
+  const open = await screen.findByRole('button', { name: '게시' })
+  await waitFor(() => expect(open).toBeEnabled())
+  fireEvent.click(open)
+  const dialog = screen.getByRole('dialog')
+  await waitFor(() => expect(within(dialog).getByRole('button', { name: '게시' })).toBeEnabled())
+  fireEvent.click(within(dialog).getByRole('button', { name: '게시' }))
+  await waitFor(() => expect(bodies).toHaveLength(1))
+  expect((bodies[0] as { expectedActiveVersionNo: number }).expectedActiveVersionNo).toBe(2)
 })
 
 // WP-2133 리뷰 후속 — 변경 없음 상태에서 사용 스위치를 켜고 끄는(busy) 동안에도 게시 사유 감싸개(역할·Tab 정지·이름)가 그대로 남는다

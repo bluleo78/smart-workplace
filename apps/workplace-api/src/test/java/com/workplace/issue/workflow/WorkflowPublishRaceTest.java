@@ -155,6 +155,21 @@ class WorkflowPublishRaceTest extends IntegrationTestBase {
   }
 
   @Test
+  @DisplayName("첫 게시 더블 클릭(둘 다 활성 버전 없음 0 을 봄)이면 하나만 게시되고 하나는 409")
+  void concurrentFirstPublish_sameExpectedActive_oneConflict() throws Exception {
+    long id = seedWorkflow("더블 클릭");
+
+    List<String> results =
+        race(
+            held -> held.lockById(id).orElseThrow(),
+            List.of(() -> publishExpecting(id, 0), () -> publishExpecting(id, 0)));
+
+    assertThat(results).containsExactlyInAnyOrder("OK", "WORKFLOW_PUBLISH_CONFLICT");
+    List<WorkflowVersionSummaryRow> versions = callInTenant(1L, () -> repo.findVersions(id));
+    assertThat(versions).extracting(WorkflowVersionSummaryRow::versionNo).containsExactly(1);
+  }
+
+  @Test
   @DisplayName("같은 시각을 보고 동시에 저장하면 하나만 저장되고 하나는 409")
   void concurrentSave_sameExpected_oneConflict() throws Exception {
     long id = seedWorkflow("저장 경합");
@@ -264,6 +279,11 @@ class WorkflowPublishRaceTest extends IntegrationTestBase {
   /** 자기 TenantContext·트랜잭션으로 게시한다 — 어떤 예외도 잡지 않는다. */
   private int publish(long id) {
     return callInTenant(1L, () -> service.publish(id, null, false, ownerId).versionNo());
+  }
+
+  /** 본 활성 버전 번호를 싣고 게시한 결과를 글로 — 게시 충돌 외 예외는 그대로 던진다. */
+  private String publishExpecting(long id, int expectedActiveVersionNo) {
+    return codeOf(() -> service.publish(id, null, expectedActiveVersionNo, false, ownerId));
   }
 
   /** 초안 저장의 결과를 글로 — 충돌 외 예외는 그대로 던진다. */

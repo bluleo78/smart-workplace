@@ -123,6 +123,7 @@ public class WorkflowController {
         workflowService.publish(
             id,
             req == null ? null : req.expectedDraftUpdatedAt(),
+            req == null ? null : req.expectedActiveVersionNo(),
             req != null && Boolean.TRUE.equals(req.enable()),
             callerId(auth)));
   }

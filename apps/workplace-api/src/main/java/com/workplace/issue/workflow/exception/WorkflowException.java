@@ -68,6 +68,15 @@ public class WorkflowException extends RuntimeException {
         HttpStatus.CONFLICT, "WORKFLOW_ALREADY_ACTIVE", "이 이슈에는 이미 진행 중인 워크플로우가 있습니다.", List.of());
   }
 
+  /** 게시하려고 본 활성 버전이 그사이 바뀌었다(다른 게시가 먼저 끝남, WP-3071). */
+  public static WorkflowException publishConflict() {
+    return new WorkflowException(
+        HttpStatus.CONFLICT,
+        "WORKFLOW_PUBLISH_CONFLICT",
+        "그사이 다른 게시가 먼저 끝났습니다. 새로 불러온 뒤 다시 확인해 주세요.",
+        List.of());
+  }
+
   /** 진행 중인 실행이 있어 삭제할 수 없다(WP-2180). */
   public static WorkflowException hasActiveRuns() {
     return new WorkflowException(

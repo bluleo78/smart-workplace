@@ -184,7 +184,7 @@ it('검증 중 그래프로 바꿔도 실패를 확인하고 다시 검증한 �
   // 관리자의 그래프는 게시본이 아니라 초안 편집기다(WP-1995) — 게시 뒤에도 편집기가 그대로 보인다.
   expect(screen.getByRole('button', { name: '+ 노드' })).toBeVisible()
   expect(savedBody).toEqual({ yaml: updatedYaml, expectedDraftUpdatedAt: draftTime })
-  expect(publishedBody).toEqual({ expectedDraftUpdatedAt: nextDraftTime })
+  expect(publishedBody).toEqual({ expectedDraftUpdatedAt: nextDraftTime, expectedActiveVersionNo: 2 })
 })
 
 it('워크플로우를 바꿨다가 돌아와도 저장 충돌이 난 YAML과 복구 안내가 남는다', async () => {
@@ -273,7 +273,7 @@ it('publishSaveThenConflict_keepsSavedDraftClean', async () => {
   await dialog.findByText('진행 중 실행 4은 시작한 버전으로 계속')
   fireEvent.click(dialog.getByRole('button', { name: '게시' }))
   expect(await screen.findByRole('button', { name: '최신 초안 불러오기' })).toBeVisible()
-  expect(publishBody).toEqual({ expectedDraftUpdatedAt: nextDraftTime })
+  expect(publishBody).toEqual({ expectedDraftUpdatedAt: nextDraftTime, expectedActiveVersionNo: 2 })
   expect(readWorkflowYaml()).toBe(savedYaml)
   expect(hasUnsavedInput()).toBe(false)
   latest = { ...workflowDetail, draftYaml: 'name: 이후 외부 변경', draftUpdatedAt: '2026-11-22T10:00:03Z' }

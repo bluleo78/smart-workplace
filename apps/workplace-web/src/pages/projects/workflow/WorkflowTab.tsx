@@ -76,9 +76,17 @@ function WorkflowHeader({ children }: { children: ReactNode }) {
   return <div data-workflow-chrome="" className="flex flex-wrap items-center gap-2 border-b px-4 py-2">{children}</div>
 }
 
-/** 켜기·게시가 다른 워크플로우와 시작 조건이 겹쳐 거절됐는지(409, errors.code) — 초안 충돌(같은 409)과 구분한다. */
-function isStartOverlapError(error: unknown): boolean {
-  return extractApiErrorCode(error) === 'WORKFLOW_START_CONDITION_OVERLAP'
+/** 초안 충돌이 아닌 409 코드 — 켜기·게시의 시작 조건 겹침, 본 활성 버전과 다른 게시(WP-3071). 서버 안내를 그대로 보인다. */
+const NON_DRAFT_CONFLICT_CODES = new Set(['WORKFLOW_START_CONDITION_OVERLAP', 'WORKFLOW_PUBLISH_CONFLICT'])
+
+/** 초안 충돌 409 인지 — 같은 409 라도 위 코드들은 초안 충돌 배너로 보내지 않는다. */
+function isDraftConflictError(error: unknown): boolean {
+  return isConflictError(error) && !NON_DRAFT_CONFLICT_CODES.has(extractApiErrorCode(error) ?? '')
+}
+
+/** 게시가 본 활성 버전과 달라 거절됐는지(409, errors.code) — 초안 충돌(같은 409)과 구분한다(WP-3071). */
+function isPublishConflictError(error: unknown): boolean {
+  return extractApiErrorCode(error) === 'WORKFLOW_PUBLISH_CONFLICT'
 }
 
 /** 신원이 바뀐 뒤 도착한 초안 응답은 새 사용자·테넌트 화면에 이어 쓰지 않는다. */
@@ -358,6 +366,8 @@ interface PublishConfirmation {
   yaml: string
   edit: DraftEdit | null
   expectedDraftUpdatedAt: string
+  // 창을 열 때 본 활성 버전 번호(0 = 없음) — 그 사이 다른 게시가 있었으면 서버가 409 로 거절한다(WP-3071)
+  expectedActiveVersionNo: number
 }
 
 type WorkflowAction =
@@ -567,6 +577,8 @@ function SelectedWorkflow({ renderPicker, detail, canManage, isLoggingOut, draft
 
   // 게시가 성공해 확인 창을 닫는 중인지 — 창의 onCloseAutoFocus 가 한 번 읽고 비운다(WP-2178 리뷰)
   const publishSucceededRef = useRef(false)
+  // 게시 요청이 진행 중인지 — 리렌더 전에 들어오는 연타(더블 클릭)를 동기적으로 막는다. 쓰기 뮤테이션이 끝나면(onSettled) 푼다(WP-3071)
+  const publishInFlightRef = useRef(false)
   // 「옮기기」 단추가 달린 게시 토스트의 id — 단추는 이 컴포넌트의 상태(migrateFrom)를 바꾸므로,
   // 워크플로우를 바꾸거나 탭을 떠나 언마운트되면 아무것도 열지 못하는 죽은 단추가 되기 전에 닫는다.
   // 게시를 여러 번 하면 토스트도 여럿이라 id 를 모두 모은다. 게시 응답이 언마운트 뒤에 오면 단추 없이 띄우도록 마운트 여부도 둔다.
@@ -583,6 +595,8 @@ function SelectedWorkflow({ renderPicker, detail, canManage, isLoggingOut, draft
   }, [])
   const write = useMutation({
     mutationKey: workflowKeys.detail(id),
+    // 게시 연타 막기 표지는 뮤테이션 자체의 onSettled 에서 푼다 — 호출마다 단 onSettled 는 다음 mutate 가 덮거나 언마운트되면 불리지 않아 표지가 남는다. 게시 아닌 쓰기가 끝날 때는 풀지 않는다(WP-3071)
+    onSettled: (_data, _error, action) => { if (action.type === 'publish') publishInFlightRef.current = false },
     mutationFn: async (action: WorkflowAction) => {
       if (isLoggingOut) throw new Error('로그아웃 중에는 워크플로우를 변경할 수 없습니다.')
       const generation = getWorkflowDraftGeneration()
@@ -627,7 +641,7 @@ function SelectedWorkflow({ renderPicker, detail, canManage, isLoggingOut, draft
         }
         // 로그아웃·로그인·테넌트 전환이 저장 도중 끝났다면 이전 화면의 게시 요청을 새 토큰으로 보내지 않는다.
         assertWorkflowDraftGeneration(generation)
-        const result = await workflowApi.publish(id, publishTime, action.enable)
+        const result = await workflowApi.publish(id, publishTime, action.enable, confirmation.expectedActiveVersionNo)
         assertWorkflowDraftGeneration(generation)
         // 게시가 성공해 창이 닫힐 때만 포커스 복원을 요청한다(onCloseAutoFocus) — Esc·실패로 닫힌 창은 게시 단추가 남아 창이 그대로 돌려준다
         publishSucceededRef.current = true
@@ -651,8 +665,12 @@ function SelectedWorkflow({ renderPicker, detail, canManage, isLoggingOut, draft
       } catch (error) {
         if (generation !== getWorkflowDraftGeneration()) throw error
         setPublishConfirmation(null)
-        // 켜기 겹침 409 는 초안 충돌이 아니다 — 서버 메시지(겹친 다른 워크플로우 이름 포함)를 그대로 보인다.
-        if (isConflictError(error) && action.type !== 'reload' && !isStartOverlapError(error)) {
+        // 게시 충돌 409 도 초안 충돌이 아니다 — 다른 게시가 먼저 끝난 것이라, 서버 안내를 보이고 활성 버전(상세·버전 목록)을 다시 불러온다.
+        if (isPublishConflictError(error)) {
+          void queryClient.invalidateQueries({ queryKey: workflowKeys.detail(id) })
+        }
+        // 켜기 겹침·게시 충돌 409 는 초안 충돌이 아니다 — 서버 메시지(겹친 다른 워크플로우 이름 등)를 그대로 보인다.
+        if (action.type !== 'reload' && isDraftConflictError(error)) {
           updateDraft(id, { edit: unsavedEdit, conflict: true }, generation)
           throw error
         }
@@ -822,7 +840,7 @@ function SelectedWorkflow({ renderPicker, detail, canManage, isLoggingOut, draft
           // 지난 게시의 표지가 (창이 onCloseAutoFocus 없이 사라져) 남았어도 이번 창에 이어지지 않게 연 때 비운다
           publishSucceededRef.current = false
           setEnableOnPublish(true)
-          setPublishConfirmation({ yaml, edit, expectedDraftUpdatedAt: expected })
+          setPublishConfirmation({ yaml, edit, expectedDraftUpdatedAt: expected, expectedActiveVersionNo: activeVersionNo ?? 0 })
         }}
       >게시</Button>
     </DisabledReasonTooltip>
@@ -1115,7 +1133,10 @@ function SelectedWorkflow({ renderPicker, detail, canManage, isLoggingOut, draft
           runningLoadError={versions.isError && !versions.isFetching}
           onRetryRunning={() => void versions.refetch()}
           onPublish={() => {
-            if (publishConfirmation) write.mutate({ type: 'publish', confirmation: publishConfirmation, enable: activeVersionNo === null ? enableOnPublish : undefined })
+            // 응답을 기다리는 동안 다시 눌러도 게시 요청은 하나만 간다 — 같은 내용의 버전이 둘 생기지 않게
+            if (!publishConfirmation || publishInFlightRef.current) return
+            publishInFlightRef.current = true
+            write.mutate({ type: 'publish', confirmation: publishConfirmation, enable: activeVersionNo === null ? enableOnPublish : undefined })
           }}
           firstPublish={activeVersionNo === null}
           enableOnPublish={enableOnPublish}

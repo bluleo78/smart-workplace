@@ -468,6 +468,12 @@ public class WorkflowDefinitionService {
     return out;
   }
 
+  /** 활성 버전 검사 없이 게시 — 옛 호출부용 위임. */
+  public PublishResult publish(
+      long workflowId, Instant expectedDraftUpdatedAt, boolean enable, long actorId) {
+    return publish(workflowId, expectedDraftUpdatedAt, null, enable, actorId);
+  }
+
   /**
    * 게시 — 잠근 초안을 검증해 ERROR 가 없으면 새 버전으로 쌓고 활성으로 바꾼다. 경고와 같은 내용의 재게시는 허용하고, 초안과 그 시각은 그대로 둔다. 원문은 적은
    * 그대로 두고, 모델은 사람을 담지 않는다(사람은 담당 지정표에 있다, WP-2230).
@@ -477,12 +483,19 @@ public class WorkflowDefinitionService {
    * 게시했으면 그 선택을 덮지 않는다.
    *
    * @param expectedDraftUpdatedAt 게시하려고 본 초안의 시각(null 이면 충돌 검사 생략)
+   * @param expectedActiveVersionNo 본 활성 버전 번호(null 이면 검사 생략, 0 이면 활성 버전 없음, n 이면 버전 n) — 잠근 행의 값과
+   *     다르면 409 로 거절해 더블 클릭·동시 게시로 같은 내용 버전이 둘 쌓이는 것을 막는다(WP-3071)
    * @param enable true 면 첫 게시와 함께 켠다(이미 게시 버전이 있으면 무시)
    */
   public PublishResult publish(
-      long workflowId, Instant expectedDraftUpdatedAt, boolean enable, long actorId) {
+      long workflowId,
+      Instant expectedDraftUpdatedAt,
+      Integer expectedActiveVersionNo,
+      boolean enable,
+      long actorId) {
     WorkflowRow locked = lockForWrite(workflowId, actorId);
     assertNotChanged(locked, expectedDraftUpdatedAt);
+    assertActiveVersion(locked, expectedActiveVersionNo);
     Checked checked =
         check(locked.projectId(), locked.draftYaml(), locked.activeVersionId(), locked.id());
     if (checked.hasError()) {
@@ -964,6 +977,23 @@ public class WorkflowDefinitionService {
   private void assertNameFree(long projectId, String name, Long exceptId) {
     if (workflowRepository.existsByName(projectId, name, exceptId)) {
       throw WorkflowException.nameTaken();
+    }
+  }
+
+  /** 잠근 행의 활성 버전 번호(활성 없음·지워짐은 0)가 본 번호와 다르면 게시 충돌로 거절한다(null 이면 생략). */
+  private void assertActiveVersion(WorkflowRow locked, Integer expected) {
+    if (expected == null) {
+      return;
+    }
+    int current =
+        locked.activeVersionId() == null
+            ? 0
+            : workflowRepository
+                .findVersionById(locked.activeVersionId())
+                .map(WorkflowVersionRow::versionNo)
+                .orElse(0);
+    if (current != expected) {
+      throw WorkflowException.publishConflict();
     }
   }
 
