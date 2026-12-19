@@ -380,6 +380,42 @@ function RefetchingParent({ refetched }: { refetched: typeof INITIAL_USER }) {
   )
 }
 
+test('AI 의 숨은 역할이 저장 결과로 체크되면 목록에 보이고, 풀어도 사라지지 않아 다시 체크할 수 있다 (WP-3086)', async () => {
+  // 에이전트는 관리 권한 역할(HR)이 목록에 안 보인다. 부모가 prop 을 바꾸지 않아 HR 은 저장 뒤 다시 읽기로만 들어온다.
+  const agent = createUserDetail({
+    id: USER_ID,
+    name: '테스트 에이전트',
+    username: `agent${USER_ID}`,
+    email: `agent${USER_ID}@example.com`,
+    kind: 'AGENT',
+    roles: [KIND_ROLES[0]],
+  })
+  const reread = { ...agent, roles: [KIND_ROLES[0], KIND_ROLES[3]] }
+  const { user } = renderScreen(
+    // onSaved 가 prop 을 바꾸지 않는 부모 — 숨은 역할은 컴포넌트 안의 서버 역할로만 알려진다.
+    <UserRolesSection user={agent} allRoles={KIND_ROLES} onSaved={() => {}} />,
+    {
+      handlers: [
+        http.put(`/api/v1/users/${USER_ID}/roles`, () => new HttpResponse(null, { status: 204 })),
+        http.get(`/api/v1/users/${USER_ID}`, () => HttpResponse.json(reread)),
+      ],
+    },
+  )
+  await user.click(await screen.findByRole('checkbox', { name: /VIEWER/ }))
+  // 처음엔 숨은 역할이 목록에 없다.
+  expect(screen.queryByRole('checkbox', { name: /HR/ })).toBeNull()
+
+  await user.click(screen.getByRole('button', { name: '역할 저장' }))
+
+  // 저장 뒤 다시 읽힌 서버 역할(HR)이 목록에 보이고 체크돼 있다.
+  expect(await screen.findByRole('checkbox', { name: /HR/ })).toBeChecked()
+  // 풀어도 사라지지 않아 다시 체크할 수 있다.
+  await user.click(screen.getByRole('checkbox', { name: /HR/ }))
+  expect(screen.getByRole('checkbox', { name: /HR/ })).not.toBeChecked()
+  await user.click(screen.getByRole('checkbox', { name: /HR/ }))
+  expect(screen.getByRole('checkbox', { name: /HR/ })).toBeChecked()
+})
+
 test('편집 중 user prop 이 재조회로 바뀌어도 체크를 시드한 역할을 본 값으로 보내 409 를 받는다 (WP-2919)', async () => {
   const roleSaves: unknown[] = []
   // 다른 관리자가 USER 를 ADMIN 으로 바꾼 계정 — 재조회로 prop 이 이것이 된다. 관리자의 선택([USER, ADMIN])과 달라 고치던 선택은 그대로 둔다.

@@ -259,7 +259,12 @@ export function AgentRolesSection({ agent }: { agent: AgentResponse }) {
       data-help="agent.roles"
       user={user.data}
       allRoles={roles.data}
-      onSaved={(updated) => qc.setQueryData(roleKeys.user(agent.id), updated)}
+      onSaved={async (updated) => {
+        // 진행 중인 재조회를 먼저 취소한다 — 저장 전에 시작해 늦게 끝난 응답이 캐시를 덮으면 역할 칸이 그것을 서버 역할로 받아(WP-3072)
+        // 방금 한 체크를 되돌린다(WP-3086). onSaved 뒤에 시작된 재조회는 그대로 받는다.
+        await qc.cancelQueries({ queryKey: roleKeys.user(agent.id) });
+        qc.setQueryData(roleKeys.user(agent.id), updated);
+      }}
     />
   );
 }
