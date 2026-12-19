@@ -301,6 +301,76 @@ class MoveRulesTest {
         .isEqualTo("WORKFLOW_COMMENT_REQUIRED");
   }
 
+  /** work 노드에 질문 결과(ask → work_ask, returnTo=work)가 있는 모델 — ask 의 requireComment 를 고른다(WP-3073). */
+  private static WorkflowModel askModel(boolean askRequireComment) {
+    Node ask = RunModels.task("work_ask", "developer", RunModels.out("answered", "work", null));
+    Node askNode =
+        new Node(
+            ask.key(),
+            ask.type(),
+            ask.name(),
+            ask.roleKey(),
+            ask.instructions(),
+            ask.use(),
+            ask.requires(),
+            ask.outputs(),
+            ask.outcomes(),
+            ask.conditions(),
+            ask.defaultTo(),
+            ask.maxVisits(),
+            ask.timeout(),
+            ask.onError(),
+            "work");
+    return RunModels.model(
+        List.of(RunModels.role("developer", "dev1@example.com", "dev2@example.com")),
+        List.of(),
+        RunModels.start("start"),
+        RunModels.task(
+            "work",
+            "developer",
+            new Outcome("ask", "work_ask", "developer", askRequireComment, null),
+            RunModels.out("done", "end", null)),
+        askNode,
+        RunModels.end("end"));
+  }
+
+  private static List<MoveViolation> checkAsk(WorkflowModel model, String outcome, String comment) {
+    RunState s = RunModels.state(model, "work", 0, list(DEV1), ids(DEV1), Map.of(), Map.of());
+    MoveRequest r = new MoveRequest("work", outcome, null, list(DEV1), comment, 0, "k");
+    Node from = model.nodes().get("work");
+    return MoveRules.check(
+        from,
+        from.outcomes().get(outcome),
+        r,
+        s,
+        new MoveActor(DEV1, false),
+        RunModels.specMembers(model));
+  }
+
+  @Test
+  @DisplayName(
+      "질문 결과는 정의에 requireComment 가 없어도 의견이 필수다 — 비거나 공백·제로폭이면 COMMENT_REQUIRED, 있으면 통과(WP-3073)")
+  void askOutcome_requiresCommentEvenWhenNotDeclared() {
+    WorkflowModel model = askModel(false);
+    for (String empty : new String[] {null, "  ", "\u200B"}) {
+      assertThat(firstCode(checkAsk(model, "ask", empty))).isEqualTo("WORKFLOW_COMMENT_REQUIRED");
+    }
+    assertThat(checkAsk(model, "ask", "무엇을?")).isEmpty();
+  }
+
+  @Test
+  @DisplayName("질문 결과에 requireComment 를 선언해도 COMMENT_REQUIRED 위반은 한 번만 쌓인다(WP-3073)")
+  void askOutcome_declaredRequireComment_singleViolation() {
+    List<MoveViolation> v = checkAsk(askModel(true), "ask", null);
+    assertThat(v).extracting(MoveViolation::code).containsExactly("WORKFLOW_COMMENT_REQUIRED");
+  }
+
+  @Test
+  @DisplayName("질문이 아닌 결과는 requireComment 가 false 면 의견 없이 넘어간다(WP-3073)")
+  void nonAskOutcome_withoutComment_passes() {
+    assertThat(checkAsk(askModel(false), "done", null)).isEmpty();
+  }
+
   @Test
   @DisplayName("단계 8 의 위반은 모두 모으고 결과·출력·의견·담당 순서로 둔다")
   void stageEightViolations_allCollectedInOrder() {

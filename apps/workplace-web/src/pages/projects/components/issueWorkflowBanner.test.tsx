@@ -119,6 +119,19 @@ describe('워크플로우 사람 차례 배너', () => {
     expect(screen.getByRole('textbox', { name: '의견' })).toHaveAttribute('aria-invalid', 'false')
   })
 
+  // WP-3073: 서버(MoveRules)와 같은 「그려지는 글자」 기준 — 제로폭만 있는 의견은 빈 의견으로 막고 보내지 않는다.
+  test('requireComment_zeroWidthOnly_blocks', async () => {
+    const moves: Record<string, unknown>[] = []
+    setup(run({ outcomes: [outcome({ key: 'ask', name: '질문', requireComment: true })] }), moves)
+    const user = userEvent.setup()
+    const box = await screen.findByRole('textbox', { name: '의견' })
+    await user.click(box)
+    await user.paste('\u200B\u200B')
+    await user.click(screen.getByRole('button', { name: '질문' }))
+    expect(moves).toHaveLength(0)
+    expect(screen.getByRole('alert')).toHaveTextContent('질문 하려면 의견을 적어 주세요')
+  })
+
   test('confirm_oneClickMoves', async () => {
     const moves: Record<string, unknown>[] = []
     setup(run({ outcomes: [outcome({ key: 'approve', name: '확정' }), outcome({ key: 'revise', name: '수정 요청', requireComment: true })] }), moves)

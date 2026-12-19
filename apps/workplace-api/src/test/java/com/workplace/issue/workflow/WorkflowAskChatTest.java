@@ -19,6 +19,7 @@ import static org.mockito.Mockito.clearInvocations;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
@@ -633,7 +634,8 @@ class WorkflowAskChatTest extends IntegrationTestBase {
   }
 
   @Test
-  @DisplayName("의견을 요구하지 않는 질문 이동이라도 의견 없이 fileIds·options 만 주면 400(WP-2147)")
+  @DisplayName(
+      "의견을 요구하지 않게 정의한 질문 이동도 의견 없이 fileIds·options 만 주면 의견 필수 422 가 먼저다(WP-2147, WP-3073)")
   void questionExtras_onBlankAsk_rejected() {
     long bot = agent();
     long wf =
@@ -647,9 +649,33 @@ class WorkflowAskChatTest extends IntegrationTestBase {
 
     Map<String, Object> blankAsk = moveBody("work", "ask", null, 0, "k-b");
     blankAsk.put("options", List.of("가", "나"));
-    assertThat(expectAsAgent(moveWith(issue, blankAsk), bot, 400).toString())
-        .contains("WORKFLOW_QUESTION_EXTRAS_ONLY");
+    assertThat(expectAsAgent(moveWith(issue, blankAsk), bot, 422).toString())
+        .contains("WORKFLOW_COMMENT_REQUIRED");
     assertThat(chatBodies(issue)).isEmpty();
+  }
+
+  @Test
+  @DisplayName("실행 조회에서 질문 결과는 정의에 requireComment 가 없어도 true 로, 질문이 아닌 결과는 false 로 보인다(WP-3073)")
+  void runView_askOutcome_requireCommentTrue() {
+    long bot = agent();
+    long wf =
+        publish(
+            yaml(bot)
+                .replace(
+                    "ask: { to: work_ask, assignTo: lead, requireComment: true }",
+                    "ask: { to: work_ask, assignTo: lead }"));
+    long issue = issue(lead);
+    ok(startReq(issue, wf), pm);
+
+    JsonNode view = ok(get(API + "/issues/" + issue + "/workflow"), pm);
+
+    boolean askSeen = false;
+    for (JsonNode o : view.get("outcomes")) {
+      boolean isAsk = "ask".equals(o.get("key").asString());
+      askSeen |= isAsk;
+      assertThat(o.get("requireComment").asBoolean()).as(o.get("key").asString()).isEqualTo(isAsk);
+    }
+    assertThat(askSeen).isTrue();
   }
 
   @Test
@@ -664,8 +690,8 @@ class WorkflowAskChatTest extends IntegrationTestBase {
   }
 
   @Test
-  @DisplayName("보이지 않는 글자뿐인 질문 의견은 챗 글을 올리지 않고(챗 빈 글 거절로 실패하지 않고) 이동만 한다")
-  void askMove_invisibleOnlyComment_noChatPost() {
+  @DisplayName("보이지 않는 글자뿐인 질문 의견은 의견 없음으로 422 — 이동도 챗 글도 없다(WP-3073)")
+  void askMove_invisibleOnlyComment_rejected() {
     long bot = agent();
     long wf =
         publish(
@@ -676,13 +702,11 @@ class WorkflowAskChatTest extends IntegrationTestBase {
     long issue = issue(lead);
     ok(startReq(issue, wf), pm);
 
-    JsonNode moved = expectAsAgent(move(issue, "work", "ask", "​​", 0, "k-zw"), bot);
+    JsonNode err = expectAsAgent(move(issue, "work", "ask", "\u200B\u200B", 0, "k-zw"), bot, 422);
 
+    assertThat(err.toString()).contains("WORKFLOW_COMMENT_REQUIRED");
     assertThat(chatBodies(issue)).isEmpty();
-    assertThat(run(issue).get(WORKFLOW_RUN.CURRENT_NODE)).isEqualTo("work_ask");
-    JsonNode qa = moved.get("context").get("_qa").get(0);
-    assertThat(qa.has("question")).isFalse();
-    assertThat(qa.has("questionMessageId")).isFalse();
+    assertThat(run(issue).get(WORKFLOW_RUN.CURRENT_NODE)).isEqualTo("work");
   }
 
   @Test

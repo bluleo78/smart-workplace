@@ -240,7 +240,8 @@ class WorkflowRunViews {
               toNodeName,
               requiredOutputs(model, node, o),
               choiceOutputs(model, node, o),
-              o.requireComment(),
+              // 질문 결과는 의견이 필수다(WP-3073) — 서버 이동 판정(MoveRules)과 같은 함수로 화면에 알린다.
+              OutputRules.commentRequired(model, node, o),
               o.assignTo(),
               summaries(opt.candidates(), users),
               opt.required()));

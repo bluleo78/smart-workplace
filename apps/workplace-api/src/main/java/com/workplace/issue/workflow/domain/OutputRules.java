@@ -40,6 +40,14 @@ public final class OutputRules {
   }
 
   /**
+   * 이 결과로 넘길 때 의견이 꼭 있어야 하는지 — 정의의 requireComment, 또는 질문 결과(WP-3073: 의견이 이슈 챗 질문 글이 되므로 비면 확인자가 답할
+   * 질문이 남지 않는다). 서버 이동 판정(MoveRules)과 화면에 내보내는 결과 뷰가 이 한 곳을 같이 써 둘이 어긋나지 않게 한다.
+   */
+  public static boolean commentRequired(WorkflowModel model, Node from, Outcome outcome) {
+    return outcome.requireComment() || isQuestion(model, from, outcome);
+  }
+
+  /**
    * 출력 위반 — MISSING(빠진 required) 다음 INVALID(형식·선언 밖·크기) 순서, 각각 한 건에 키를 모은다.
    *
    * @param outputs 요청 출력(null 은 빈 맵). 값이 null 인 키는 보내지 않은 것으로 본다
