@@ -55,8 +55,15 @@ export function useCreateMessage(channelId: number, me: MeContext) {
         deleted: false,
       };
 
+      // 목록 조회가 이미 실패해 데이터가 없으면 합성 캐시를 만들지 않는다(WP-3052) — 만들면 화면의
+      // 「메시지를 불러오지 못했습니다」가 사라지고 보낸 메시지 하나만 남아 대화가 비어 보인다.
+      // 전송 뒤 복구 재조회(beginOptimisticSend 가 표시)가 목록을 다시 받는다.
+      const state = qc.getQueryState(key);
+      const failedWithoutData = state?.data === undefined && (state?.errorUpdateCount ?? 0) > 0;
+
       qc.setQueryData<InfiniteData<MessagePage>>(key, (old) => {
         if (!old) {
+          if (failedWithoutData) return old;
           return {
             pages: [{ items: [optimistic], nextCursor: null, hasMore: false }],
             pageParams: [undefined],
