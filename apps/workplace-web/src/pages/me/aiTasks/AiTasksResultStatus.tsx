@@ -2,7 +2,7 @@
 // 영역(ResultStatus)은 페이지에 늘 하나만 마운트하고, 여기서 보기별 {key, ready, text} 만 계산한다(연락처 목록과 같은 구조).
 // 건수는 쿼리 관찰자를 두지 않고 각 보기가 채운 캐시 상태만 구독해 읽는다(리뷰 후속 #2830) — 관찰자를 두면 안 쓰는 보기의 캐시가
 // 가비지 수집되지 않아(낡은 명단·여러 쪽 다시 받기) AI별 30초 갱신 타이머도 둘이 됐다. 요청·갱신은 보기의 쿼리만 한다.
-import { hashKey, type QueryKey, type QueryState, useQueryClient } from '@tanstack/react-query'
+import { hashKey, notifyManager, type QueryKey, type QueryState, useQueryClient } from '@tanstack/react-query'
 import { useCallback, useMemo, useState, useSyncExternalStore } from 'react'
 import { useSearchParams } from 'react-router-dom'
 
@@ -25,11 +25,15 @@ type Value = { key: string; ready: boolean; text: string }
 function useCachedQueryState<T>(queryKey: QueryKey, staleTime: number): { state: QueryState<T> | undefined; fresh: boolean } {
   const client = useQueryClient()
   const hash = hashKey(queryKey)
+  // 다른 컴포넌트(보기의 useQuery)가 렌더 중 캐시 항목을 만들면 'added' 이벤트가 그 렌더 안에서 동기로 오므로, onChange 를 그대로 부르면
+  // 렌더 중 다른 컴포넌트를 갱신한다는 React 경고가 난다(WP-3089). TanStack useBaseQuery 처럼 notifyManager.batchCalls 로 렌더 밖으로 미룬다.
   const subscribe = useCallback(
-    (onChange: () => void) =>
-      client.getQueryCache().subscribe((event) => {
-        if (event.query.queryHash === hash) onChange()
-      }),
+    (onChange: () => void) => {
+      const notify = notifyManager.batchCalls(onChange)
+      return client.getQueryCache().subscribe((event) => {
+        if (event.query.queryHash === hash) notify()
+      })
+    },
     [client, hash],
   )
   const state = useSyncExternalStore(subscribe, () => client.getQueryCache().get<T>(hash)?.state)
