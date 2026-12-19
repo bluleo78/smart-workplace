@@ -49,6 +49,7 @@ case "${mode}" in
   killed) kill -9 $$ ;;
   signin) echo "Fetching available models..."; echo "Error: Please sign in to view available models." >&2; exit 1 ;;
   broken) echo "boom" >&2; exit 3 ;;
+  migrate) mv "$tok" "\${tok%-unified}"; rm -f "$tok-session"; cat "${d('out', 'models.txt')}" ;; # agy 1.5.32 처럼 토큰을 새 이름으로 옮긴다(WP-3046)
   *) cat "${d('out', 'models.txt')}" ;;
 esac
 `);
@@ -83,6 +84,16 @@ test('token file is 600 and session marker exists', (t) => {
   assert.equal(readFileSync(f.d('out', 'token-copy'), 'utf8'), LOGIN); // 내용 변환 없이 그대로
   // 끝난 뒤에는 토큰을 남기지 않는다.
   assert.equal(existsSync(f.d('home', '.gemini', 'antigravity-cli', 'antigravity-oauth-token-unified')), false);
+});
+
+test('agy 가 토큰을 antigravity-oauth-token 으로 옮겨도 끝난 뒤 남기지 않는다', (t) => {
+  // agy 1.5.32 는 agy models 를 부를 때 -unified 를 antigravity-oauth-token 으로 옮긴다(WP-3046) — 옮긴 토큰도 지워야 토큰이 남지 않는다.
+  const f = fixture(t, { mode: 'migrate' });
+  const r = f.run();
+  assert.equal(r.status, 0, r.stderr);
+  const cli = f.d('home', '.gemini', 'antigravity-cli');
+  assert.equal(existsSync(join(cli, 'antigravity-oauth-token')), false);
+  assert.equal(existsSync(join(cli, 'antigravity-oauth-token-unified')), false);
 });
 
 test('unwritable HOME falls back to a temp dir', (t) => {

@@ -43,6 +43,8 @@ const MODELS_REPORTED = {
 };
 /** 토큰 파일 이름(agy 가 읽는 자리 — 홈 아래, AI 폴더로 이어진다). */
 const TOKEN_REL = ['.gemini', 'antigravity-cli', 'antigravity-oauth-token-unified'];
+/** agy 1.5.32 가 첫 기동 때 토큰을 옮겨 두는 이름(WP-3046). */
+const MOVED_REL = ['.gemini', 'antigravity-cli', 'antigravity-oauth-token'];
 
 /**
  * 테스트 하나의 격리 환경 — 홈·/run/genia·/work·가짜 명령·굳힌 플러그인 폴더·격리 tmux.
@@ -298,6 +300,112 @@ test('로그인 마운트가 없으면 토큰과 표식을 지우고 칸을 띄�
   assert.match(r.stderr, /Gemini 로그인 정보가 연결되지 않았습니다 — 관리 화면에서 연결하세요\(연결 전에는 칸을 띄우지 않습니다\)/);
   assert.match(r.stdout, /BLOCKED/);
   assert.equal(f.statusCalls(), 0); // 토큰이 없으면 agy 에 묻지 않는다
+  assertNoSecrets(r.stdout + r.stderr);
+});
+
+test('agy 가 토큰을 antigravity-oauth-token 으로 옮긴 뒤에도 칸을 막지 않는다', (t) => {
+  // agy 1.5.32 는 첫 기동에서 -unified·-session 을 antigravity-oauth-token 으로 옮기고 옛 두 파일을 지운다(migrate.go) — 옮긴 이름도 로그인으로 인정해야 한다.
+  const f = fixture(t);
+  const moved = f.d('home', ...MOVED_REL);
+  const boot = callLib(f.env, BOOT);
+  assert.equal(boot.status, 0, boot.stderr);
+  assert.equal(existsSync(f.d('home', ...TOKEN_REL)), false); // 옛 이름(-unified)은 없다
+  writeFileSync(moved, LOGIN, { mode: 0o600 });
+  const ok = callLib(f.env, `${BOOT} && { can_launch && echo LAUNCH || echo BLOCKED; } && { pane_blocked_reason; echo rc=$?; }`);
+  assert.equal(ok.status, 0, ok.stderr);
+  assert.match(ok.stdout, /LAUNCH/);
+  assert.match(ok.stdout, /rc=1/);
+  assert.ok(f.statusCalls() >= 1); // 토큰을 인정했으니 agy 에 로그인 상태를 묻는다
+
+  // 옮긴 토큰이 빈 파일이면 로그인이 아니다 — 막고 agy 에 묻지 않는다.
+  const g = fixture(t);
+  assert.equal(callLib(g.env, BOOT).status, 0);
+  writeFileSync(g.d('home', ...MOVED_REL), '');
+  const empty = callLib(g.env, `${BOOT} && { can_launch && echo LAUNCH || echo BLOCKED; }`);
+  assert.equal(empty.status, 0, empty.stderr);
+  assert.match(empty.stdout, /BLOCKED/);
+  assert.equal(g.statusCalls(), 0);
+  assertNoSecrets(ok.stdout + ok.stderr + empty.stdout + empty.stderr);
+});
+
+test('agy 가 옮긴 토큰은 같은 버전이면 다시 심지 않고 새 버전이면 지운 뒤 다시 심는다', (t) => {
+  // agy 1.5.32 가 -unified·-session 을 옮긴 토큰으로 바꾸고 지운 뒤에 seed_login 이 -unified 를 되심으면, 갱신된 옮긴 토큰과 옛 보관본이 공존해 어느 쪽이 맞는지 알 수 없다.
+  const f = fixture(t);
+  writeFileSync(f.d('run', 'login-info'), LOGIN);
+  const run = (version) => callLib({ ...f.env, GENIA_LOGIN_VERSION: version }, `${BOOT} && seed_login`);
+  const token = f.d('home', ...TOKEN_REL);
+  const session = `${token}-session`;
+  const moved = f.d('home', ...MOVED_REL);
+  const mark = f.d('work', 'agents', 'kodi', 'state', 'login-version');
+  assert.equal(run('11').status, 0);
+
+  // agy 가 옮겼다 — 옛 두 파일은 없고 옮긴 토큰만 있다. 같은 버전이면 아무것도 심지 않는다.
+  rmSync(token);
+  rmSync(session);
+  writeFileSync(moved, '{"access_token":"moved-by-agy"}');
+  const same = run('11');
+  assert.equal(same.status, 0, same.stderr);
+  assert.equal(existsSync(token), false);
+  assert.equal(existsSync(session), false);
+  assert.equal(readFileSync(moved, 'utf8'), '{"access_token":"moved-by-agy"}');
+
+  // 새 버전(새로 연결) — 옮긴 토큰을 지우고 새 토큰을 심는다.
+  assert.equal(run('12').status, 0);
+  assert.equal(existsSync(moved), false);
+  assert.equal(readFileSync(token, 'utf8'), `${LOGIN}\n`);
+  assert.equal(statSync(session).size, 0);
+
+  // 표식이 사라졌을 때도 같다 — 옮긴 토큰을 지우고 다시 심는다.
+  rmSync(token);
+  rmSync(session);
+  writeFileSync(moved, '{"access_token":"moved-by-agy"}');
+  rmSync(mark);
+  assert.equal(run('12').status, 0);
+  assert.equal(existsSync(moved), false);
+  assert.equal(readFileSync(token, 'utf8'), `${LOGIN}\n`);
+});
+
+test('같은 버전에서 옮긴 토큰 옆에 남은 옛 보관본(-unified·-session)은 지우고 옮긴 토큰을 지킨다', (t) => {
+  // 옛 이미지는 agy 가 옮긴 뒤에도 부팅마다 -unified 를 되심었다 — 둘이 함께 남은 Pod 에서 agy 가 다시 이전하면 갱신된 옮긴 토큰을 옛 Secret 값으로 덮는다.
+  // 임시 조치로 건 심볼릭 링크(-unified → 옮긴 토큰)도 링크만 지우고 대상은 남긴다.
+  const f = fixture(t);
+  writeFileSync(f.d('run', 'login-info'), LOGIN);
+  const run = (version) => callLib({ ...f.env, GENIA_LOGIN_VERSION: version }, `${BOOT} && seed_login && { can_launch && echo LAUNCH || echo BLOCKED; }`);
+  const token = f.d('home', ...TOKEN_REL);
+  const session = `${token}-session`;
+  const moved = f.d('home', ...MOVED_REL);
+  assert.equal(run('11').status, 0);
+
+  // 옛 보관본·표식과 옮긴 토큰이 함께 있다 — 옛 두 파일을 지우고 옮긴 토큰은 그대로 둔다. 칸은 뜬다.
+  writeFileSync(moved, '{"access_token":"moved-by-agy"}');
+  const both = run('11');
+  assert.equal(both.status, 0, both.stderr);
+  assert.equal(existsSync(token), false);
+  assert.equal(existsSync(session), false);
+  assert.equal(readFileSync(moved, 'utf8'), '{"access_token":"moved-by-agy"}');
+  assert.match(both.stdout, /LAUNCH/);
+
+  // 임시 조치의 링크 — 링크만 지운다.
+  symlinkSync(moved, token);
+  assert.equal(run('11').status, 0);
+  assert.equal(existsSync(token), false);
+  assert.equal(readFileSync(moved, 'utf8'), '{"access_token":"moved-by-agy"}');
+});
+
+test('로그인 마운트가 없으면 agy 가 옮긴 토큰도 지우고 칸을 띄우지 않는다', (t) => {
+  // 연결 끊기 — 옮긴 토큰이 남으면 끊었는데도 로그인으로 보여 칸이 떠 버린다.
+  const f = fixture(t);
+  writeFileSync(f.d('run', 'login-info'), LOGIN);
+  assert.equal(callLib({ ...f.env, GENIA_LOGIN_VERSION: '11' }, `${BOOT} && seed_login`).status, 0);
+  const moved = f.d('home', ...MOVED_REL);
+  rmSync(f.d('home', ...TOKEN_REL));
+  writeFileSync(moved, '{"access_token":"moved-by-agy"}');
+  rmSync(f.d('run', 'login-info'));
+  const r = callLib(f.env, `${BOOT} && seed_login && { can_launch && echo LAUNCH || echo BLOCKED; }`);
+  assert.equal(r.status, 0, r.stderr);
+  assert.equal(existsSync(moved), false);
+  assert.match(r.stdout, /BLOCKED/);
+  assert.equal(f.statusCalls(), 0);
   assertNoSecrets(r.stdout + r.stderr);
 });
 
