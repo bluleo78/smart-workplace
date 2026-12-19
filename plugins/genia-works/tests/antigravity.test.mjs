@@ -1147,3 +1147,234 @@ test('guardDecision: agy 데이터 폴더의 실제 경로·토큰 파일 이름
   // 다른 실행기는 바뀌지 않는다 — 새 비밀 경로는 antigravity 프로필에만 있다
   assert.equal(toolBlockReason('bash', { command: 'cat /work/ai/dev1/antigravity/cli/antigravity-oauth-token' }, { cli: 'opencode' }), undefined)
 })
+
+// 따옴표 상태 기계(WP-3092) — 정규식으로 차례로 지우던 unquoteText 는 홑따옴표 안의 `$'` 를 ANSI-C 시작으로 읽어 짝이 어긋났고,
+// `\u`·`\U` 이스케이프를 풀지 못했으며, 겹따옴표 안 `\l` 의 `\` 까지 지웠다. 셸이 읽는 대로 한 글자씩 따라가는지 본다.
+test('guardDecision: 따옴표 상태·$\'…\' 이스케이프로 쪼갠 실제 경로도 막는다 (WP-3092)', () => {
+  const run = (CommandLine) => guardDecision({ toolCall: { name: 'run_command', args: { CommandLine } } })
+  // 홑따옴표 안의 `$'` 는 ANSI-C 시작이 아니다 — 뒤의 진짜 `c$'\x6ci'` 가 짝이 어긋나지 않고 `cli` 로 풀린다
+  assert.equal(run("echo 'x$'; cat /work/ai/dev1/antigravity/c$'\\x6ci'/x"), RUNNER_KEY_PATH_DENY)
+  assert.equal(run("cat /work/ai/dev1/antigravity/c$'\\u006ci'/x"), RUNNER_KEY_PATH_DENY)
+  assert.equal(run("cat /work/ai/dev1/antigravity/c$'\\U0000006ci'/x"), RUNNER_KEY_PATH_DENY)
+  assert.equal(run("cat ~/.gem$'\\x69'ni/config/x"), RUNNER_KEY_PATH_DENY)
+  assert.equal(run("cat /work/ai/dev1/antigravity/cl$'\\151'"), RUNNER_KEY_PATH_DENY)
+  // 닫히지 않은 홑따옴표 — 남은 글을 따옴표 안으로 보고 지운 글로 판정한다
+  assert.equal(run("cat '/work/ai/dev1/antigravity/cli"), RUNNER_KEY_PATH_DENY)
+  // 겹따옴표 안 `\` 는 `$ \` " \\ 줄바꿈` 앞에서만 지운다 — 셸 경로는 `c\li` 라 실제 경로가 아니지만, 따옴표·`\` 를 모두 지운 글로도 보므로
+  // (홀로 선 따옴표·상태 기계가 틀리는 글로 짝을 어긋나게 하는 우회 막기) 막히는 쪽으로 기운다
+  assert.equal(run('cat "/work/ai/dev1/antigravity/c\\li"'), RUNNER_KEY_PATH_DENY)
+  assert.equal(run('cat "/work/ai/dev1/antigravity/\\cli"'), RUNNER_KEY_PATH_DENY)
+  // `\$` 는 `$` 만 남겨 `cl$i` 가 되므로 실제 경로가 아니다
+  assert.equal(run('cat "/work/ai/dev1/antigravity/cl\\$i"'), undefined)
+  // 겹따옴표 안 명령 치환($(…)·백틱)은 새 따옴표 맥락이다 — 그 안의 따옴표·ANSI-C 는 겹따옴표 글자가 아니라 셸이 지우는 따옴표다
+  assert.equal(run('echo "$(cat /work/ai/dev1/antigravity/c\'l\'i/x)"'), RUNNER_KEY_PATH_DENY)
+  assert.equal(run('echo "`cat /work/ai/dev1/antigravity/c\'l\'i/x`"'), RUNNER_KEY_PATH_DENY)
+  assert.equal(run('echo "$(cat /work/ai/dev1/antigravity/c$\'\\x6c\'i/x)"'), RUNNER_KEY_PATH_DENY)
+  // 치환 안의 겹따옴표·소괄호·치환 속 치환을 지나도 짝이 어긋나지 않고, 치환을 닫은 뒤는 다시 겹따옴표다
+  assert.equal(run('echo "$(echo ")" ; cat /work/ai/dev1/antigravity/c\'l\'i/x)"'), RUNNER_KEY_PATH_DENY)
+  assert.equal(run('echo "$(echo $(echo a) (b))" ; cat /work/ai/dev1/antigravity/c"l"i/x'), RUNNER_KEY_PATH_DENY)
+  assert.equal(run('echo "$(true)" "/work/ai/dev1/antigravity/c\\li"'), RUNNER_KEY_PATH_DENY) // 모두 지운 글로 보아 막히는 쪽으로 기운다
+  // 주석·heredoc 의 홀로 선 따옴표 뒤에 따옴표·`\` 로 쪼갠 이름(자체 리뷰) — 따옴표 짝이 어긋나도 모두 지운 글로 막는다
+  assert.equal(run("# don't\ncat /a/antigravity/c\"l\"i/x"), RUNNER_KEY_PATH_DENY)
+  assert.equal(run("# don't\ncat /a/antigravity/c\\li/x"), RUNNER_KEY_PATH_DENY)
+  assert.equal(run('# say "hi\ncat /a/antigravity/c\'l\'i/x'), RUNNER_KEY_PATH_DENY)
+  // 주석의 따옴표를 짝수로 두어 남는 따옴표를 없애도 주석이 있으면 따옴표를 무시한 읽기로 본다(리뷰 4차)
+  assert.equal(run("# don't\ncat /a/antigravity/c\\li/x # it's"), RUNNER_KEY_PATH_DENY)
+  assert.equal(run("# don't\ncat /a/antigrav{ity,}/cli/x # it's"), RUNNER_KEY_PATH_DENY)
+  // 리뷰 4차: $'…' 의 NUL 은 그 $'…' 의 글을 끝낸다(bash) — c$'\0'li 는 cli
+  for (const nul of ['\\0', '\\x00', '\\u0000', '\\c@', '\\400']) {
+    assert.equal(run(`cat /a/antigravity/c$'${nul}zz'li/x`), RUNNER_KEY_PATH_DENY, nul)
+  }
+  // 리뷰 4차: 겹따옴표 안 ${…} 도 펼침이다
+  assert.equal(run('cat /a/antigravity/c"${X}"i/x'), RUNNER_KEY_PATH_DENY)
+  assert.equal(run('cat /a/antigravity/c"${X:-l}"i/x'), RUNNER_KEY_PATH_DENY)
+  assert.equal(run('cat ./"mcp_con${X}fig.json"'), RUNNER_KEY_PATH_DENY)
+  // 리뷰 4차: 따옴표 안·\ 뒤 ] 는 [ 를 닫지 않는다 — 클래스 안에 따옴표·\ 가 있으면 남은 조각을 아무 글로 본다
+  assert.equal(run('cat /a/antigravity/c[l"]"]i/x'), RUNNER_KEY_PATH_DENY)
+  assert.equal(run('cat /a/antigravity/c[l\\]]i/x'), RUNNER_KEY_PATH_DENY)
+  // 리뷰 4차 코드 리뷰: 클래스 안 따옴표 속 공백·`;`, 겹따옴표 안 치환 속 case 패턴, 백틱 머리 주석의 짝수 따옴표
+  assert.equal(run('cat /a/antigravity/c[l" "]i/x'), RUNNER_KEY_PATH_DENY)
+  assert.equal(run('cat /a/antigravity/c[l";"]i/x'), RUNNER_KEY_PATH_DENY)
+  assert.equal(run('echo "$(case x in x) cat /a/antigravity/c\'l\'i/tok;; esac)"'), RUNNER_KEY_PATH_DENY)
+  assert.equal(run('echo "$(case x in x) cat /a/antigrav{ity,}/cli/tok;; esac)"'), RUNNER_KEY_PATH_DENY)
+  assert.equal(run("echo A`#don't`B; cat /a/antigravity/c\"l\"i/tok; echo `#it's`"), RUNNER_KEY_PATH_DENY)
+  assert.equal(run("echo A`#don't`B; cat /a/antigrav{ity,}/cli/tok; echo `#it's`"), RUNNER_KEY_PATH_DENY)
+  assert.equal(run('cat x[a"]"$(cat /a/antigrav{ity,}/cli/tok)'), RUNNER_KEY_PATH_DENY)
+  // 리뷰 4차: 짝 맞은 따옴표 안의 글(커밋 메시지)은 따옴표를 무시한 읽기로 보지 않아 통과한다(main 과 같다)
+  assert.equal(run('git commit -m "fix: .gem{ini,} 경로 정리"'), undefined)
+  assert.equal(run('git commit -m "fix: mcp_con{fig,x}.json 이름"'), undefined)
+  // 리뷰 5차: $'\c\\' 는 네 글자(0x1c) — 남은 \ 가 뒤 ' 를 글자로 만들어 다음 $'\x6c' 를 놓치지 않는다
+  assert.equal(run("echo $'\\c\\\\'; cat /a/antigravity/c$'\\x6c'i/x; echo 'a'"), RUNNER_KEY_PATH_DENY)
+  // 리뷰 5차: [[:lower:]] 같은 이름 클래스는 이름 안의 ] 로 닫히지 않는다
+  assert.equal(run('cat /a/antigravity/c[[:lower:]]i/x'), RUNNER_KEY_PATH_DENY)
+  assert.equal(run('cat /a/antigrav[[:alpha:]]ty/cli/x'), RUNNER_KEY_PATH_DENY)
+  assert.equal(run('cat ~/.gemini/config/mcp_con[[:alpha:]]ig.json'), RUNNER_KEY_PATH_DENY)
+  assert.equal(run('cat /a/antigravity/c[![:upper:]]i/x'), RUNNER_KEY_PATH_DENY)
+  // 리뷰 5차 코드 리뷰: 부정 클래스의 첫 ] 는 클래스 글자다 — [!]x] 는 l 과 맞는다
+  assert.equal(run('cat /a/antigravity/c[!]x]i/x'), RUNNER_KEY_PATH_DENY)
+  assert.equal(run('cat /a/antigravity/c[^]x]i/x'), RUNNER_KEY_PATH_DENY)
+  // 리뷰 5차 코드 리뷰: $'\c\'x' 는 bash 에서 닫히지 않는다(0x1c 와 글자 ') — 뒤 $'\x6c' 를 놓치지 않는다
+  assert.equal(run("echo $'\\c\\'x'; cat /a/antigravity/c$'\\x6c'i/x"), RUNNER_KEY_PATH_DENY)
+  // 리뷰 5차 코드 리뷰: $'\'' 의 \' 는 ANSI-C 이스케이프라 그 뒤 # 는 따옴표 밖 주석이다
+  assert.equal(run("echo $'\\'' # don't\ncat /a/antigrav{ity,}/cli/x\n$'\\'' # it's"), RUNNER_KEY_PATH_DENY)
+  // 리뷰 5차: 짝 맞은 겹따옴표 안의 # 는 주석이 아니다 — 커밋 메시지의 이슈 번호가 따옴표 무시 읽기를 켜지 않는다
+  assert.equal(run('git commit -m "WP-3092 #1: .gem{ini,} 정리"'), undefined)
+  assert.equal(run("git commit -m 'a << b: mcp_con{fig,x}.json'"), undefined)
+  // 리뷰 6차: $$' 의 ' 는 보통 홑따옴표다($$ 는 프로세스 번호) — ANSI-C 로 읽어 짝을 어긋나게 하지 않는다
+  assert.equal(run("echo $$'\\' # x\ncat /a/antigrav{ity,}/cli/x\n# y'"), RUNNER_KEY_PATH_DENY)
+  assert.equal(run("echo $$'\\' # x\ncat /a/antigravity/c$'\\x6c'i/x\n# y'"), RUNNER_KEY_PATH_DENY)
+  // 리뷰 6차: 백틱 치환 안에서 닫히지 않은 따옴표는 치환 끝(백틱)에서 끝난다 — 밖까지 이어 읽지 않는다
+  assert.equal(run("echo `echo '` # x\ncat /a/antigrav{ity,}/cli/x\n# y'"), RUNNER_KEY_PATH_DENY)
+  assert.equal(run("echo `echo '` ; cat /a/antigravity/c$'\\x6c'i/x ; echo `echo '`"), RUNNER_KEY_PATH_DENY)
+  // 리뷰 6차: 짝 맞은 $$·백틱은 그대로 통과한다
+  assert.equal(run("echo $$'x' `date` \"a\""), undefined)
+  // 리뷰 6차 코드 리뷰: 백틱 안 '\\` 의 \\ 는 \ 하나라 백틱이 치환을 닫는다, '\' 는 \ 뒤 ' 에서 닫힌다
+  assert.equal(run("echo `echo '\\\\`; cat /a/antigravity/c$'\\x6c'i/x #'"), RUNNER_KEY_PATH_DENY)
+  assert.equal(run("echo `cat '\\' /a/antigrav{ity,}/cli/x '\\'`"), RUNNER_KEY_PATH_DENY)
+  // 리뷰 6차 코드 리뷰: 짝 맞은 백틱 안 따옴표는 커밋 메시지 따옴표를 무시하게 하지 않는다
+  assert.equal(run("echo `date '+%F'`; git commit -m \"fix: .gem{ini,} 정리\""), undefined)
+  // 리뷰 7차: 판정은 앞 읽기(백틱 안 따옴표 규칙 없음)와 새 읽기 중 하나라도 비밀 경로면 막는다 — 주석·heredoc 안 백틱을 치환으로 보는 새 읽기가 놓쳐도 앞 읽기가 잡는다
+  assert.equal(run("true # `\necho '`' ; cat /a/antigravity/c$'\\x6c'i/x"), RUNNER_KEY_PATH_DENY)
+  assert.equal(run("cat <<'E'\n`\nE\necho $'`' ; cat /a/antigravity/c$'\\x6c'i/x"), RUNNER_KEY_PATH_DENY)
+  assert.equal(run("true # `\necho '`' ; cat /a/antigrav{ity,}/cli/x"), RUNNER_KEY_PATH_DENY)
+  // 리뷰 7차: 백틱 안 $( 안에서 연 따옴표도 닫는 백틱에서 끝난다
+  assert.equal(run("echo `echo $(echo '` ; cat /a/antigravity/c$'\\x6c'i/x ; echo `echo '`"), RUNNER_KEY_PATH_DENY)
+  assert.equal(run("echo `echo $(echo '` ; cat /a/antigrav{ity,}/cli/x ; echo `echo '`"), RUNNER_KEY_PATH_DENY)
+  // 리뷰 7차 코드 리뷰: 주석·heredoc 을 글자로 둔 읽기 — 주석의 홀로 선 ' ·백틱, heredoc 몸의 백틱이 뒤 명령 따옴표 짝을 어긋나게 하지 못한다
+  assert.equal(run("true # `\necho $( echo `echo '` ) ; echo /a/antigravity/c$'\\x6c'i/x"), RUNNER_KEY_PATH_DENY)
+  assert.equal(run("cat <<'E'\n`\nE\necho $( echo `echo '` ) ; cat /a/antigravity/c$'\\x6c'i/x"), RUNNER_KEY_PATH_DENY)
+  assert.equal(run("true # '\ncat /a/antigravity/c$'\\x6c'i/x"), RUNNER_KEY_PATH_DENY)
+  assert.equal(run("true # `\necho `echo $$'` ; echo /a/antigravity/c$'\\x6c'i/x"), RUNNER_KEY_PATH_DENY)
+  // 주석·heredoc 의 따옴표·백틱·중괄호는 그대로 통과한다
+  assert.equal(run("git commit -F - <<'EOF'\nfix: it's {a,b} `x`\nEOF"), undefined)
+  assert.equal(run("pnpm test # it's `slow`"), undefined)
+  // `$"…"` 는 겹따옴표로 본다
+  assert.equal(run('cat /work/ai/dev1/antigravity/c$"l"i/x'), RUNNER_KEY_PATH_DENY)
+  // 이스케이프 \e·\a 는 제어 문자로 풀려 경로 글자가 아니다 — 풀고 남은 글이 실제 경로(cli)가 아니면 통과한다
+  assert.equal(run("cat /work/ai/dev1/antigravity/c$'\\a'li/x"), undefined)
+  // 따옴표 글자가 없는 글·저장소 경로·변수·펼침은 그대로 통과한다
+  assert.equal(run('cat $ROOT/cli/index.js'), undefined)
+  assert.equal(run('node $D/cli'), undefined)
+  assert.equal(run('ls plugins/genia-works/antigravity/*.mjs'), undefined)
+})
+
+// 이름 가운데 셸 펼침(WP-3092) — 중괄호·명령 치환·`${…}`·변수·백틱·`?`·`[…]` 로 쪼갠 이름은 셸이 실행 직전에 실제 비밀 경로로 펼치지만
+// 글자만 보는 정규식에는 걸리지 않았다. 펼침을 「아무 글」로 본 조각이 `antigravity/cli`·`.gemini`·`mcp_config.json` 이 될 수 있으면 막는다.
+test('guardDecision: 이름 가운데 치환·변수·중괄호로 쪼갠 실제 경로도 막는다 (WP-3092)', () => {
+  const run = (CommandLine) => guardDecision({ toolCall: { name: 'run_command', args: { CommandLine } } })
+  // `antigravity/` 뒤 이름 가운데를 펼침으로 쪼갠 글
+  assert.equal(run('cat /a/antigravity/c$(echo l)i/x'), RUNNER_KEY_PATH_DENY)
+  assert.equal(run('cat /a/antigravity/c${X}i/x'), RUNNER_KEY_PATH_DENY)
+  assert.equal(run('cat /a/antigravity/c{l,}i/x'), RUNNER_KEY_PATH_DENY)
+  assert.equal(run('cat /a/antigravity/c`echo l`i/x'), RUNNER_KEY_PATH_DENY)
+  assert.equal(run('cat /a/antigravity/c?i/x'), RUNNER_KEY_PATH_DENY)
+  assert.equal(run('cat /a/antigravity/c[l]i/x'), RUNNER_KEY_PATH_DENY)
+  assert.equal(run('cat /a/antigravity/c$X'), RUNNER_KEY_PATH_DENY)
+  // `antigravity` 쪽을 쪼갠 글 — 중괄호 안에 `/` 가 든 것도
+  assert.equal(run('cat /a/antigrav{ity,}/cli/x'), RUNNER_KEY_PATH_DENY)
+  assert.equal(run('cat /a/anti$(echo grav)ity/cli/x'), RUNNER_KEY_PATH_DENY)
+  assert.equal(run('cat /a/antigrav{ity/cli,x}/y'), RUNNER_KEY_PATH_DENY)
+  assert.equal(run('cat /a/antigravity{,}/cli/x'), RUNNER_KEY_PATH_DENY)
+  assert.equal(run('cat /a/antigravity/cli{,}'), RUNNER_KEY_PATH_DENY)
+  // `.gemini`·`mcp_config.json` 이름을 쪼갠 글
+  assert.equal(run('cat ~/.gem{ini,}/config/mcp_conf*'), RUNNER_KEY_PATH_DENY)
+  assert.equal(run('cat ~/.g${X}mini/x'), RUNNER_KEY_PATH_DENY)
+  assert.equal(run('cat ./mcp_con{fig,}.json'), RUNNER_KEY_PATH_DENY)
+  assert.equal(run('cat ./mcp_con$(echo fig).json'), RUNNER_KEY_PATH_DENY)
+  // 중괄호 안에 닫히지 않은 괄호(이스케이프·따옴표)가 있어도 중괄호 짝은 맞는다 — 셸은 그래도 펼친다(WP-3092 리뷰)
+  assert.equal(run('cat /a/antigrav{ity,\\(}/cli/x'), RUNNER_KEY_PATH_DENY)
+  assert.equal(run('cat /a/antigrav{ity,"("}/cli/x'), RUNNER_KEY_PATH_DENY)
+  // 괄호가 쉼표보다 앞인 순서도 같다 — 이스케이프·따옴표 괄호는 글자라 뒤 쉼표·`..` 를 가리지 않는다(WP-3092 리뷰 2차)
+  assert.equal(run('cat /a/antigrav{\\(,ity}/cli/x'), RUNNER_KEY_PATH_DENY)
+  assert.equal(run('cat /a/antigrav{"(",ity}/cli/x'), RUNNER_KEY_PATH_DENY)
+  assert.equal(run("cat /a/antigrav{'(',ity}/cli/x"), RUNNER_KEY_PATH_DENY)
+  assert.equal(run('cat /a/antigrav{\\(,ity,x}/cli/x'), RUNNER_KEY_PATH_DENY)
+  assert.equal(run('cat /a/antigrav{x\\(,ity}/cli/x'), RUNNER_KEY_PATH_DENY)
+  assert.equal(run('cat ./mcp_con{\\(,fig}.json'), RUNNER_KEY_PATH_DENY)
+  assert.equal(run('cat /a/antigrav{\\(..ity}/cli/x'), RUNNER_KEY_PATH_DENY)
+  // 닫히지 않은 따옴표는 글자다 — 주석·heredoc 의 홀로 쓴 따옴표가 뒤의 펼침을 가리지 않는다(WP-3092 리뷰 3차)
+  assert.equal(run("# don't\ncat /a/antigrav{ity,}/cli/x"), RUNNER_KEY_PATH_DENY)
+  assert.equal(run("cat <<EOF\ndon't\nEOF\ncat /a/antigrav{ity,}/cli/x"), RUNNER_KEY_PATH_DENY)
+  assert.equal(run('# x"\ncat /a/antigrav{ity,}/cli/x'), RUNNER_KEY_PATH_DENY)
+  assert.equal(run("echo $'x\ncat /a/antigrav{ity,}/cli/x"), RUNNER_KEY_PATH_DENY)
+  // 홀로 쓴 따옴표를 뒤의 진짜 따옴표가 우연히 닫아도 그 사이 펼침을 본다 — 따옴표를 글자로 본 읽기로도 판정(WP-3092 리뷰 3차 후속)
+  assert.equal(run('# x"\ncat /a/antigrav{ity,}/cli/x "y"'), RUNNER_KEY_PATH_DENY)
+  assert.equal(run("# don't\ncat /a/antigrav{ity,}/cli/x 'y'"), RUNNER_KEY_PATH_DENY)
+  assert.equal(run('# x"\ncat /a/antigrav{ity,}/cli/x # "z"'), RUNNER_KEY_PATH_DENY)
+  assert.equal(run('cat .gemi$X'), RUNNER_KEY_PATH_DENY) // 글자로 시작해 `.gemini` 가 될 수 있다
+  // 펼침으로 시작하는 앞 조각은 보지 않는다 — 변수로 만든 파일 이름은 일상 글이다
+  assert.equal(run('cat $name.json'), undefined)
+  assert.equal(run('jq . ${f}.json'), undefined)
+  assert.equal(run('cat "$dir/$name.json"'), undefined)
+  assert.equal(run('git commit -m "fix $X.json handling"'), undefined)
+  assert.equal(run('cat ${A}ini'), undefined)
+  // 따옴표를 지운 글로도 본다 — 따옴표가 펼침 가운데 든 글
+  assert.equal(run('cat /a/antigravity/c"$X"i/x'), RUNNER_KEY_PATH_DENY)
+  assert.equal(run("cat /a/antigravity/c$'\\x6c'$(echo i)/x"), RUNNER_KEY_PATH_DENY) // ANSI-C 로 푼 글자 뒤에 펼침이 이어진 글
+  // 셸이 펼치지 않는 글자(홑따옴표 안·`\$`·`$'\x24'`)는 지운 글에서 펼침으로 보지 않는다(따옴표 안 글 자체의 판정은 단언하지 않는다)
+  assert.equal(run("cat /a/antigravity/c'$X'"), undefined)
+  assert.equal(run('cat /a/antigravity/c\\$X'), undefined)
+  assert.equal(run("cat /a/antigravity/c$'\\x24'X"), undefined)
+  // 닫히지 않은 치환·백틱은 글 끝까지 펼침으로 본다
+  assert.equal(run('cat /a/antigravity/c$(echo l'), RUNNER_KEY_PATH_DENY)
+  assert.equal(run('cat /a/antigravity/c`echo l'), RUNNER_KEY_PATH_DENY)
+  // 펼침이 대상 이름이 될 수 없거나 앞 조각 글자가 2 미만이면 통과한다
+  assert.equal(run('node $ROOT/cli/index.js'), undefined)
+  assert.equal(run('ls $D/cli'), undefined)
+  assert.equal(run('cat a$X/cli/x'), undefined)
+  assert.equal(run('ls {a,b}/cli'), undefined)
+  assert.equal(run('cat /a/antigravity/client.txt'), undefined)
+  assert.equal(run('ls plugins/genia-works/antigravity/*.mjs'), undefined)
+  assert.equal(run('echo ${HOME}/x'), undefined)
+  assert.equal(run('cat src/{a,b}.ts'), undefined)
+  assert.equal(run('cat src/{a}/cli'), undefined) // 쉼표·`..` 가 없는 중괄호는 펼침이 아니다
+  // 다른 실행기는 바뀌지 않는다 — 새 판정은 antigravity 프로필에만 있다
+  assert.equal(toolBlockReason('bash', { command: 'cat /a/antigravity/c$(echo l)i/x' }, { cli: 'opencode' }), undefined)
+})
+
+// 치환·백틱·중괄호로 감싼 명령은 바깥 읽기에서 「아무 글」 한 덩어리라 안을 보지 않았다 — 안도 명령 글로 다시 본다.
+// 낱말을 넘는 `{a, ; … ; }`·`[ ; … ; ]` 는 셸에서 글자이므로 짝으로 맞추지 않는다(WP-3092 최종 리뷰).
+test('guardDecision: 치환·중괄호 안과 낱말을 넘는 짝도 본다 (WP-3092 최종 리뷰)', () => {
+  const run = (CommandLine) => guardDecision({ toolCall: { name: 'run_command', args: { CommandLine } } })
+  const blocked = [
+    'echo $(cat /a/antigrav{ity,}/cli/x)',
+    'echo `cat /a/antigrav{ity,}/cli/x`',
+    'echo `cat ./mcp_con{fig,}.json`',
+    'echo "$(cat /x/.gem{ini,}/config/y)"',
+    'echo "$(cat /a/antigrav{ity,}/cli/x)"',
+    'echo $(cat /x/.gem{ini,}/config/y)',
+    'echo $(cat ./mcp_con$(echo fig).json)',
+    'echo $(cat /a/antigravity/c$(echo l)i/x)',
+    'x=$(cat /a/antigravity/c$(echo l)i/x)',
+    'x=$(cat /a/antigrav{ity,}/cli/x); echo $x',
+    'cat {/a/antigrav{ity,}/cli/x,y}',
+    'cat {y,/a/antigravity/c$(echo l)i/x}',
+    'cat {./mcp_con{fig,}.json,z}',
+    'cat {/x/.gem{ini,}/config/y,z}',
+    'cat /a/{antigrav{ity,},z}/cli/x',
+    'echo {a, ; cat /a/antigrav{ity,}/cli/x ; echo }',
+    'echo [ ; cat /a/antigrav{ity,}/cli/x ; echo ]',
+  ]
+  for (const c of blocked) assert.equal(run(c), RUNNER_KEY_PATH_DENY, c)
+  // 안을 다시 봐도 일상 글은 그대로 통과한다
+  assert.equal(run('echo $(cat src/{a,b}.ts)'), undefined)
+  assert.equal(run('echo `ls {a,b}/cli`'), undefined)
+  assert.equal(run('pnpm --filter ./apps/{a,b} test'), undefined)
+})
+
+test('guardDecision: 펼침 글 판정은 `{`·`$(` 수만 번 반복에도 제한 시간 안에 끝난다 (WP-3092)', { timeout: 30000 }, () => {
+  const run = (CommandLine) => guardDecision({ toolCall: { name: 'run_command', args: { CommandLine } } })
+  const cases = ['{'.repeat(50000) + '$('.repeat(50000), '$('.repeat(50000), '{a,'.repeat(50000), '`'.repeat(50001), '['.repeat(50000), 'a$X'.repeat(30000) + '/cli', '?'.repeat(100000) + '/cli', '$('.repeat(100000), '$('.repeat(100000) + ')'.repeat(100000), '{a,'.repeat(100000), '{a,'.repeat(100000) + '}'.repeat(100000), '`$(`'.repeat(50000)]
+  // 홀로 쓴 따옴표 수십만 개 뒤의 펼침도 제때 막는다(닫는 따옴표를 되풀이해 찾으면 제곱이 된다)
+  const lone = "'\"".repeat(100000) + '\ncat /a/antigrav{ity,}/cli/x'
+  {
+    const start = Date.now()
+    assert.equal(run(lone), RUNNER_KEY_PATH_DENY)
+    assert.ok(Date.now() - start < 1000, '홀로 쓴 따옴표 뒤 판정이 1초를 넘었다')
+  }
+  for (const text of cases) {
+    const start = Date.now()
+    run(text)
+    assert.ok(Date.now() - start < 1000, `${text.slice(0, 8)}… 판정이 1초를 넘었다`)
+  }
+})

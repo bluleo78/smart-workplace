@@ -640,19 +640,573 @@ function patchTargets(patchText) {
 // 겹친 `/` 와 `/./` 를 `/` 하나로 접는다. `..` 같은 다른 우회는 막지 못한다(README 의 한계).
 const collapseSlashes = (t) => (t.includes('//') || t.includes('/./') ? t.replace(/\/(?:\.?\/)+/g, '/') : t)
 
-// 셸이 지우는 따옴표·`\` 를 뺀 글(WP-3082 리뷰 후속) — 실행기 비밀 경로 판정에서 이름을 쪼갠 글(`antigravity/c"li"`)을 잡으려고 쓴다.
-// 셸처럼 줄 잇기(`\`+줄바꿈)는 짝으로 지우고, `$'…'` 는 안의 `\xHH`·`\NNN` 을 풀고(그 밖 `\X` 는 X 로), `$"…"` 는 보통 따옴표로 본다 — 그 뒤 남은 따옴표·`\` 를 지운다.
-const ansiC = (body) =>
-  body.replace(/\\(?:x([0-9a-fA-F]{1,2})|([0-7]{1,3})|([\s\S]))/g, (_, hex, oct, ch) =>
-    hex ? String.fromCharCode(parseInt(hex, 16)) : oct ? String.fromCharCode(parseInt(oct, 8)) : ch)
-const unquoteText = (t) =>
-  /["'\\]/.test(t)
-    ? t
-        .replace(/\\\n/g, '')
-        .replace(/\$'((?:[^'\\]|\\[\s\S])*)'/g, (_, body) => ansiC(body))
-        .replace(/\$"/g, '"')
-        .replace(/["'\\]/g, '')
-    : t
+// ANSI-C 따옴표(`$'…'`) 안의 한 이스케이프를 푼다(WP-3092) — `body[i]` 는 `\` 다. [푼 글, 다음 읽을 자리] 를 돌려준다.
+// 셸(bash)이 푸는 모양을 따른다: `\a \b \e \E \f \n \r \t \v \\ \' \" \?`·`\NNN`(8진 1~3자리)·`\xHH`(1~2)·`\uHHHH`(1~4)·`\UHHHHHHHH`(1~8)·`\cX`.
+// 이전엔 `\x`·`\NNN` 만 풀고 `\u`·`\U`·`\c` 는 글자만 남겨, `c$'\u006ci'` 같이 쪼갠 경로가 가드가 보는 글과 셸이 쓰는 경로가 달랐다.
+// 자릿수가 모자라거나 모르는 `\X` 는 `\X` 그대로 둔다(셸도 그대로 남긴다). 0x10FFFF 를 넘는 `\U` 값은 글자가 될 수 없어 버린다.
+const ANSI_C_SIMPLE = { a: '\x07', b: '\b', e: '\x1b', E: '\x1b', f: '\f', n: '\n', r: '\r', t: '\t', v: '\v', '\\': '\\', "'": "'", '"': '"', '?': '?' }
+// `body[from…]` 에서 re 에 맞는 글자가 최대 max 개 이어지는 끝 자리(WP-3092) — 이스케이프마다 클로저를 새로 만들지 않게 밖에 둔다.
+const scanDigits = (body, from, max, re) => {
+  let j = from
+  while (j < body.length && j - from < max && re.test(body[j])) j++
+  return j
+}
+const ansiCEscape = (body, i) => {
+  const c = body[i + 1]
+  if (c === undefined) return ['\\', i + 1] // 글 끝에 홀로 남은 `\`
+  if (Object.hasOwn(ANSI_C_SIMPLE, c)) return [ANSI_C_SIMPLE[c], i + 2]
+  // 숫자 이스케이프 — 8진은 `\` 바로 뒤 1~3자리, `\x`·`\u`·`\U` 는 16진 1~2·1~4·1~8자리
+  if (c >= '0' && c <= '7') {
+    const j = scanDigits(body, i + 1, 3, /[0-7]/)
+    return [String.fromCharCode(parseInt(body.slice(i + 1, j), 8) & 0xff), j] // 셸처럼 한 바이트로 접는다
+  }
+  const hexMax = c === 'x' ? 2 : c === 'u' ? 4 : c === 'U' ? 8 : 0
+  if (hexMax) {
+    const j = scanDigits(body, i + 2, hexMax, /[0-9a-fA-F]/)
+    if (j === i + 2) return ['\\' + c, i + 2] // 16진 자리가 하나도 없으면 셸도 `\x` 를 그대로 둔다
+    const code = parseInt(body.slice(i + 2, j), 16)
+    return [code > 0x10ffff ? '' : String.fromCodePoint(code), j]
+  }
+  // `\c\\`·`\c\'` 는 bash 가 4글자를 먹는다 — `\\` 는 `\` 하나로 읽어 0x1c, `\'` 는 이스케이프라 문자열을 닫지 않고 0x1c 뒤 글자 `'` 를 남긴다.
+  // 3글자로 읽으면 남은 글자가 뒤 따옴표 짝을 어긋나게 한다(WP-3092 리뷰 5차)
+  if (c === 'c' && body[i + 2] === '\\' && (body[i + 3] === '\\' || body[i + 3] === "'")) return ['\x1c' + (body[i + 3] === "'" ? "'" : ''), i + 4]
+  if (c === 'c' && i + 2 < body.length && body[i + 2] !== "'") return [String.fromCharCode(body.charCodeAt(i + 2) & 0x1f), i + 3] // 제어 문자 `\cX`
+  return ['\\' + c, i + 2] // 모르는 이스케이프는 그대로
+}
+
+// 셸이 지우는 따옴표·`\` 를 뺀 글(WP-3082 리뷰 후속, WP-3092 에서 상태 기계로) — 실행기 비밀 경로 판정에서 이름을 쪼갠 글(`antigravity/c"li"`)을 잡으려고 쓴다.
+// 왼쪽부터 한 글자씩 읽으며 셸의 따옴표 상태(보통·홑·겹·ANSI-C)를 따라간다. 이전엔 정규식 몇 개로 차례로 지워서, 홑따옴표 안의 `$'`
+// (`echo 'x$'; cat c$'\x6ci'`)를 ANSI-C 시작으로 잘못 읽어 뒤 따옴표의 짝이 어긋났고, 겹따옴표 안 `\l` 의 `\` 까지 지웠다(셸은 남긴다).
+//  - 보통: `\`+줄바꿈은 둘 다 지우고, `\X` 는 X 만 남긴다. `'`·`"`·`$"`·`$'` 는 각 상태를 연다(따옴표 글자는 지운다).
+//  - 홑따옴표: 닫는 `'` 까지 글자 그대로. 겹따옴표: `\` 뒤가 `$`·백틱·`"`·`\` 면 그 글자만, 줄바꿈이면 둘 다 지우고 그 밖은 `\` 를 남긴다.
+//  - ANSI-C: 닫는 `'` 까지 ansiCEscape 로 이스케이프를 푼다.
+//  - 겹따옴표 안 명령 치환 `$(…)`·백틱(`…`): 셸은 거기서 새 따옴표 맥락을 시작하므로(`"$(cat c'l'i)"` 의 `'l'` 은 따옴표다) 보통 상태로 돌아가
+//    닫는 `)`·백틱에서 겹따옴표로 되돌아온다. 되돌아갈 자리는 스택에 쌓는다(치환 안의 겹따옴표·치환 속 치환도 같다).
+// 닫히지 않은 따옴표·치환은 글 끝까지 그 상태로 읽는다 — 짝 없는 따옴표로 남은 글을 숨길 수 없게 남은 글도 지운 글로 판정한다.
+// 한 번 훑는 선형 처리라 긴 글에서도 느려지지 않는다(느리면 hook 시간 초과로 통과된다). 따옴표·`\` 가 없으면 같은 글을 돌려준다.
+// mask(WP-3092): 셸이 펼치지 않는 글자 — 홑따옴표·ANSI-C·`\` 뒤의 `$`·백틱·`{`·`?`·`[`, 겹따옴표 안의 `{`·`?`·`[` — 를 EXP_LITERAL_MASK 로 바꿔 돌려준다.
+// 펼침 경로 판정(expandableSecretPath)이 지운 글에서 「따옴표로 막은 `$X`」(`cl\$i`·`'$X'`)를 실제 펼침으로 오탐하지 않게 하려는 것이다.
+const EXP_LITERAL_MASK = '\uE000'
+// 백틱 치환 안에서 bash 가 먼저 `\` 를 지우는 글자(`\``·`\\`·`\$`) — 홑따옴표 안이어도 짝으로 읽는다(WP-3092 리뷰 6차 코드 리뷰)
+const isTickEscape = (t, i) => t[i] === '\\' && (t[i + 1] === '`' || t[i + 1] === '\\' || t[i + 1] === '$')
+// tickAware(WP-3092 리뷰 7차): 참이면 「새 읽기」 — `$$` 를 두 글자로 읽고, 백틱 치환 안에서 연 따옴표는 닫는 백틱에서 끝내며(치환 속 `$(` 안이어도),
+// 치환 안 `\``·`\\`·`\$` 를 bash 처럼 먼저 푼다. 거짓이면 「앞 읽기」(6f6940277 까지의 읽기) — 주석·heredoc 안 백틱을 치환으로 잘못 보는 글은
+// 앞 읽기가, `$$'`·백틱 안 따옴표로 짝을 어긋나게 한 글은 새 읽기가 잡는다. 판정은 두 읽기 중 하나라도 비밀 경로면 막는다.
+// commentAware(WP-3092 리뷰 7차 코드 리뷰): 참이면 따옴표 밖 주석(낱말 머리 `#` 부터 줄 끝)과 heredoc 몸(`<<` 뒤 다음 줄부터 끝 표시 줄까지)을
+// 글자 그대로 둔다 — bash 는 그 안의 따옴표·백틱을 보지 않는다. 주석의 홀로 선 `'`·백틱이 뒤 명령의 따옴표 짝을 어긋나게 하는 우회를 이 읽기가 잡는다.
+// (heredoc 몸이 셸로 다시 들어가는 `sh <<E` 같은 글은 다른 읽기가 몸을 명령으로 읽어 잡는다.)
+const HEREDOC_HEAD = /^<<(-?)[ \t]*(['"]?)([A-Za-z0-9_.-]+)\2/
+const unquoteText = (t, mask = false, tickAware = true, commentAware = false) => {
+  if (!/["'\\]/.test(t)) return t
+  const out = []
+  // 펼치지 않는 글자 하나를 낸다(mask 일 때만 펼침 글자를 가린다). inDouble: 겹따옴표 안이면 `$`·백틱은 여전히 펼쳐지므로 가리지 않는다.
+  const lit = (ch, inDouble) => out.push(mask && (inDouble ? '{?[' : '$`{?[').includes(ch) ? EXP_LITERAL_MASK : ch)
+  let state = 'normal' // 'normal' | 'single' | 'double' | 'ansi'
+  let ansiNul = false // ANSI-C 안에서 NUL 을 만났다 — bash 는 거기서 그 `$'…'` 의 글을 끝내므로 닫는 `'` 까지 버린다(WP-3092 리뷰 4차)
+  // 치환(`$(`·백틱) 안으로 들어가며 쌓는 되돌아갈 자리 — { back: 닫으면 돌아갈 상태, tick: 백틱 치환인가, depth: `$(` 안 안쪽 `(` 깊이 }
+  const stack = []
+  let ticks = 0 // 스택에 든 백틱 치환 수
+  const heredocs = [] // 몸을 아직 읽지 않은 heredoc — { end: 끝 표시, tabs: `<<-` 인가 }
+  let hd = null // 맞춘 heredoc 머리
+  let i = 0
+  while (i < t.length) {
+    const ch = t[i]
+    if (tickAware && ticks > 0 && ch === '`') {
+      // 백틱 치환 안 — bash 는 따옴표·`$(` 를 보지 않고 다음 백틱에서 치환을 끝내므로, 닫히지 않은 따옴표·`$(` 도 여기서 끝난다(WP-3092 리뷰 6·7차).
+      // 가장 가까운 백틱 치환까지 스택을 내린다 — 각 자리는 한 번만 내려가므로 선형이다
+      out.push(ch)
+      let top = stack.pop()
+      while (!top.tick) top = stack.pop()
+      ticks--
+      state = top.back
+      ansiNul = false
+      i++
+    } else if (tickAware && ticks > 0 && state === 'single' && isTickEscape(t, i)) {
+      // `'\\`` 의 `\\` 는 `\` 하나이고 그 뒤 백틱이 치환을 닫는다
+      lit(t[i + 1], false)
+      i += 2
+    } else if (state === 'single') {
+      if (ch === "'") state = 'normal'
+      else lit(ch, false)
+      i++
+    } else if (state === 'ansi') {
+      if (ch === "'") {
+        state = 'normal'
+        ansiNul = false
+        i++
+      } else if (ch === '\\') {
+        const [text, next] = ansiCEscape(t, i)
+        for (const x of text) {
+          if (x === '\0') ansiNul = true // `\0`·`\x00`·`\u0000`·`\c@`·`\400` — c$'\0'li 는 셸에서 cli 다
+          if (!ansiNul) lit(x, false)
+        }
+        i = next
+      } else {
+        if (!ansiNul) lit(ch, false)
+        i++
+      }
+    } else if (state === 'double') {
+      if (ch === '"') {
+        state = 'normal' // 겹따옴표를 닫으면 그 겹따옴표를 연 맥락(최상위 또는 치환 안)의 보통 상태다
+        i++
+      } else if (ch === '\\') {
+        const n = t[i + 1]
+        if (n === '\n') i += 2 // 줄 잇기
+        else if (n === '$' || n === '`' || n === '"' || n === '\\') {
+          lit(n, false)
+          i += 2
+        } else {
+          out.push(ch) // 그 밖의 `\X` 는 `\` 를 남긴다
+          i++
+        }
+      } else if (ch === '$' && t[i + 1] === '{') {
+        out.push('${') // 겹따옴표 안 `${…}` 도 펼쳐진다 — `{` 를 가리면 `c"${X}"i` 를 놓친다(WP-3092 리뷰 4차)
+        i += 2
+      } else if (ch === '$' && t[i + 1] === '(') {
+        out.push('$(')
+        stack.push({ back: 'double', tick: false, depth: 0 })
+        state = 'normal'
+        i += 2
+      } else if (ch === '`') {
+        out.push(ch)
+        stack.push({ back: 'double', tick: true, depth: 0 })
+        ticks++
+        state = 'normal'
+        i++
+      } else {
+        lit(ch, true)
+        i++
+      }
+    } else if (commentAware && ch === '#' && (i === 0 || /[\s;&|()`]/.test(t[i - 1]))) {
+      // 주석 — 줄 끝까지 글자 그대로(따옴표·백틱을 보지 않는다)
+      let j = t.indexOf('\n', i)
+      if (j < 0) j = t.length
+      for (let k = i; k < j; k++) lit(t[k], false)
+      i = j
+    } else if (commentAware && ch === '<' && t[i + 1] === '<' && t[i + 2] !== '<' && t[i - 1] !== '<' && (hd = HEREDOC_HEAD.exec(t.slice(i, i + 256)))) {
+      // heredoc 머리 — 끝 표시를 적어 두고, 이 명령 줄이 끝나는 줄바꿈 뒤 몸을 글자 그대로 둔다(`<<<` 는 here-string 이라 보지 않는다)
+      const [head, dash, , end] = hd
+      heredocs.push({ end, tabs: dash === '-' })
+      for (const x of head) lit(x, false)
+      i += head.length
+    } else if (commentAware && ch === '\n' && heredocs.length) {
+      // 명령 줄 끝 — 쌓인 heredoc 몸을 차례로 글자 그대로 넘긴다(끝 표시 줄까지, 없으면 글 끝까지)
+      out.push(ch)
+      i++
+      for (const h of heredocs) {
+        while (i < t.length) {
+          let j = t.indexOf('\n', i)
+          if (j < 0) j = t.length
+          const line = t.slice(i, j)
+          for (const x of line) lit(x, false)
+          if (j < t.length) out.push('\n')
+          i = j + 1
+          if ((h.tabs ? line.replace(/^\t+/, '') : line) === h.end) break
+        }
+      }
+      heredocs.length = 0
+    } else if (ch === '\\') {
+      if (i + 1 < t.length && t[i + 1] !== '\n') lit(t[i + 1], false) // `\X` → X, `\`+줄바꿈·글 끝 `\` 는 지운다
+      i += 2
+    } else if (ch === "'") {
+      state = 'single'
+      i++
+    } else if (ch === '"') {
+      state = 'double'
+      i++
+    } else if (tickAware && ch === '$' && t[i + 1] === '$') {
+      out.push('$$') // `$$`(프로세스 번호) — 뒤 `'`·`"` 는 보통 따옴표다. `$$'` 를 ANSI-C 로 읽으면 따옴표 짝이 어긋난다(WP-3092 리뷰 6차)
+      i += 2
+    } else if (ch === '$' && t[i + 1] === "'") {
+      state = 'ansi'
+      i += 2
+    } else if (ch === '$' && t[i + 1] === '"') {
+      state = 'double'
+      i += 2
+    } else if (ch === '`') {
+      // 보통 상태의 백틱 — 열려 있는 백틱 치환이면 닫고(겹따옴표 안에서 열었다면 겹따옴표로 되돌아간다), 아니면 새 백틱 치환을 연다
+      out.push(ch)
+      const top = stack[stack.length - 1]
+      if (top && top.tick) {
+        state = top.back
+        stack.pop()
+        ticks--
+      } else {
+        stack.push({ back: 'normal', tick: true, depth: 0 })
+        ticks++
+      }
+      i++
+    } else if (ch === '(' || ch === ')') {
+      out.push(ch)
+      const top = stack[stack.length - 1]
+      if (top && !top.tick) {
+        if (ch === '(') top.depth++
+        else if (top.depth > 0) top.depth--
+        else {
+          state = top.back // 이 `)` 가 치환을 닫는다
+          stack.pop()
+        }
+      }
+      i++
+    } else if (ch === '$' && t[i + 1] === '(') {
+      // 보통 상태의 `$(` — 안도 보통 상태지만, 안에서 연 따옴표 속 `)` 와 짝이 어긋나지 않게 닫는 자리를 쌓아 둔다
+      out.push('$(')
+      stack.push({ back: 'normal', tick: false, depth: 0 })
+      i += 2
+    } else {
+      out.push(ch)
+      i++
+    }
+  }
+  return out.join('')
+}
+
+// 펼침이 든 경로 조각 판정(WP-3092)
+// 왜: 셸은 이름 가운데의 중괄호 `{…,…}`·명령 치환 `$(…)`·`${…}`·변수 `$X`·백틱·`?`·`[…]` 를 실행 직전에 펼쳐 실제 경로로 만든다.
+//   `/a/antigrav{ity,}/cli/x`·`/a/antigravity/c$(echo l)i/x`·`~/.gem{ini,}/config/x` 는 글자만 보는 AGY_SECRET_PATHS 에 안 걸려
+//   Pod 의 구독 토큰(antigravity/cli)·.gemini·mcp_config.json 이 대화로 샐 수 있었다.
+// 어떻게: 글을 경로 조각으로 읽고, 펼침 자리를 「아무 글」로 본 패턴으로 만들어 대상 이름(`.gemini`·`mcp_config.json`·`antigravity/cli`)이 될 수 있으면 막는다.
+//  - 조각 나눔: `/` 는 조각 끝(다음 조각은 같은 경로), 공백·`;&|<>()=:` 은 경로 끝. 짝 맞춘 `$(…)`·`${…}`·백틱·`{…}` 는 한 덩어리라 안의 `/`·공백은 나누지 않는다.
+//  - 펼침: `{…}`(안에 바깥 `,` 나 `..` 가 있을 때만 — 아니면 글자)·`$(…)`·`${…}`·`$이름`·`$숫자`·`$특수`·백틱 → 글자 수 무관(STAR), `?`·`[…]` → 글자 하나(ANY).
+//    짝이 안 닫힌 `$(`·`${`·백틱은 글 끝까지 펼침으로 본다(셸이 어떻게 읽든 잡도록). 글롭 `*` 는 펼침이 아니라 글자로 본다 —
+//    저장소의 `plugins/genia-works/antigravity/*.mjs` 를 막지 않으려고(README 한계).
+//  - 오탐 방지: 앞 조각(`.gemini`·`mcp_config.json`·`antigravity` 자리)의 펼침 밖 글자가 2 미만이면(`$D`·`a$X`) 보지 않는다 — `node $ROOT/cli/index.js` 가 안 걸리게.
+//    뒤 조각(`cli` 자리)은 글자 수를 따지지 않는다(`antigravity/c$X`).
+// 한 번 훑는 선형 처리 — 짝은 미리 한 번에(스택) 맞추고, 조각은 최소 길이가 대상보다 길면(최대 15) 더는 쌓지 않으며, 맞춤은 정규식이 아니라
+// O(대상×조각) 글롭 맞춤이라 `{`·`$(` 수만 번 반복에도 느려지거나 정규식이 폭주하지 않는다(느리면 hook 시간 초과로 통과된다).
+const EXP_STAR = 0 // 글자 수 무관한 펼침
+const EXP_ANY = 1 // 글자 하나인 펼침(`?`·`[…]`)
+const EXP_MAX_LEN = 15 // 보는 대상 이름 중 가장 긴 것(`mcp_config.json`·`antigravity/cli`) — 이보다 긴 조각은 어느 대상도 못 맞춘다
+const expNewPiece = () => ({ tokens: [], min: 0, lits: 0, exp: false, dead: false })
+// 조각에 글자 하나(펼침 밖) 쌓기 — 최소 길이가 한도를 넘으면 죽은 조각(더는 안 쌓는다)
+const expAddLit = (p, ch) => {
+  if (p.dead) return
+  p.lits++
+  p.min++
+  if (p.min > EXP_MAX_LEN) p.dead = true
+  else p.tokens.push(ch)
+}
+// 조각에 펼침 쌓기 — 연달아 오는 STAR 는 하나로 합친다
+const expAddExp = (p, kind) => {
+  if (p.dead) return
+  p.exp = true
+  if (kind === EXP_ANY) {
+    p.min++
+    if (p.min > EXP_MAX_LEN) p.dead = true
+    else p.tokens.push(EXP_ANY)
+  } else if (p.tokens[p.tokens.length - 1] !== EXP_STAR) p.tokens.push(EXP_STAR)
+}
+// 토큰(글자·STAR·ANY)이 대상 글 전체와 맞는가 — 두 포인터 글롭 맞춤(별에서 되돌아가는 O(대상×토큰))
+const expMatch = (tokens, target) => {
+  let ti = 0
+  let si = 0
+  let star = -1
+  let mark = 0
+  while (si < target.length) {
+    const tk = tokens[ti]
+    if (ti < tokens.length && tk === EXP_STAR) {
+      star = ti++
+      mark = si
+    } else if (ti < tokens.length && (tk === EXP_ANY || tk === target[si])) {
+      ti++
+      si++
+    } else if (star >= 0) {
+      ti = star + 1
+      si = ++mark
+    } else return false
+  }
+  while (tokens[ti] === EXP_STAR) ti++
+  return ti === tokens.length
+}
+// 한 경로(조각 목록)가 비밀 이름이 될 수 있는가
+const expPathHits = (pieces) => {
+  for (let i = 0; i < pieces.length; i++) {
+    const p = pieces[i]
+    if (p.dead || p.lits < 2) continue // 펼침 밖 글자가 2 미만이면 보지 않는다
+    // 앞 조각은 펼침이 아닌 글자로 시작해야 한다 — `$name.json`·`${f}.json`·`${A}ini` 처럼 펼침으로 시작하는 조각은 `mcp_config.json` 등이 될 수 있어도 일상 글(변수 파일 이름)이라 오탐이 커서 보지 않는다(README 한계)
+    if (typeof p.tokens[0] !== 'string') continue
+    if (p.exp && (expMatch(p.tokens, '.gemini') || expMatch(p.tokens, 'mcp_config.json'))) return true
+    const n = pieces[i + 1]
+    if (!p.exp && !(n && n.exp)) continue
+    if (expMatch(p.tokens, 'antigravity/cli')) return true // 조각 하나에 `/` 까지 든 경우(`antigrav{ity/cli,x}`)
+    if (n && !n.dead) {
+      // 이은 조각 판정이 `antigravity`+`cli` 따로 맞추기를 포함한다(11+1+3 = EXP_MAX_LEN)
+      if (p.min + 1 + n.min <= EXP_MAX_LEN && expMatch([...p.tokens, '/', ...n.tokens], 'antigravity/cli')) return true
+    }
+  }
+  return false
+}
+const EXP_WORD_END = /[\s;&|<>]/ // 셸 낱말을 끝내는 글자(중괄호 짝 맞춤용)
+const EXP_SEP = /[\s;&|<>()=:]/
+// 글 t 를 훑어 같은 짝으로 닫히는 자리를 한 번에 찾는다 — close[i] = i 의 짝(`{`→`}`·`$(` 의 `(`→`)`), 없으면 -1. spread[i] = `{`(`${` 아님) 안에 바깥 `,`·`..` 가 있어 펼치는가.
+// 중괄호와 괄호는 따로 짝을 맞추고(WP-3092 리뷰), 셸이 글자로만 보는 것은 짝 맞춤에 세지 않는다(WP-3092 리뷰 2차):
+//  - `\X`·홑따옴표·겹따옴표·`$'…'` 안의 글자(`\(`·`"("`·`'('`·`"}"`)는 모두 그냥 글자다 — `antigrav{\(,ity}` 의 `\(` 가 뒤 쉼표를 가리지 않는다.
+//  - 괄호는 따옴표 밖의 `$(` 만 연다(명령·산술 치환). 맨 `(` 는 세지 않는다. 백틱 안의 쉼표·`..` 도 바깥 것이 아니라 세지 않는다.
+// 쉼표·`..` 는 그 중괄호를 연 뒤 열린 `$(`·백틱 안이 아닌 것(바깥)만 센다. 닫히지 않은 따옴표는 글자로 보고 바로 뒤부터 계속 훑는다(주석·heredoc 의 `don't`).
+// 따옴표는 한 번 건너뛰는 선형 처리라 긴 글에서도 느려지지 않는다.
+// ignoreQuotes 면 따옴표를 그냥 글자로 본다(`\X` 는 그대로 이스케이프) — 주석·heredoc 의 홀로 쓴 따옴표를 뒤의 진짜 따옴표가 우연히 닫아
+// 그 사이 중괄호 펼침이 가려지는 글(`# x"⏎cat …antigrav{ity,}/cli/x "y"`)을 이 읽기로 잡는다(WP-3092 리뷰 3차).
+// tickAware: unquoteText 와 같은 「새 읽기」(참)·「앞 읽기」(거짓) 가르기(WP-3092 리뷰 7차).
+const expPairs = (t, ignoreQuotes = false, tickAware = true) => {
+  const n = t.length
+  const close = new Int32Array(n).fill(-1)
+  const spread = new Uint8Array(n)
+  const braces = [] // 열린 `{` 자리
+  const braceOpenParens = [] // 그 `{` 를 열 때 열려 있던 `$(` 수
+  const braceOpenTick = [] // 그 `{` 를 열 때 백틱 안이었는가
+  const parens = [] // 열린 `$(` 의 `(` 자리
+  let tick = false
+  // 닫는 따옴표를 한 번 못 찾으면 그 뒤로도 없으므로 표시해 둔다 — 홀로 쓴 따옴표 수십만 개에서도 선형(다시 찾으면 제곱이 된다)
+  let noSingle = false
+  let noDouble = false
+  let noAnsi = false
+  let tickStray = false // 백틱 치환 안에서 닫히지 않은 따옴표가 있었다
+  let tickParens = 0 // 백틱 치환을 열 때 열려 있던 `$(` 수 — 치환이 닫히면 그 안에서 연 `$(` 도 끝난다
+  let i = 0
+  while (i < n) {
+    const c = t[i]
+    if (c === '\\') i += 2 // 이스케이프된 글자
+    else if (tickAware && c === '$' && t[i + 1] === '$') i += 2 // `$$`(프로세스 번호) — 뒤 `'` 는 ANSI-C 가 아니라 보통 따옴표다(WP-3092 리뷰 6차)
+    else if (c === "'" && !noSingle && !ignoreQuotes) {
+      // 홑따옴표 — 닫는 `'` 까지 글자. 백틱 치환 안이면 bash 가 다음 백틱에서 치환을 끝내므로 그 앞에서 닫혀야 한다(WP-3092 리뷰 6차)
+      let j = i + 1
+      // 백틱 치환 안의 `\``·`\\`·`\$` 만 짝으로 건너뛴다 — 그 밖의 `\X` 는 홑따옴표 안 글자라 `'a\'` 는 `\` 뒤 `'` 에서 닫힌다(코드 리뷰)
+      const tt = tickAware && tick
+      while (j < n && t[j] !== "'" && !(tt && t[j] === '`')) j += tt && isTickEscape(t, j) ? 2 : 1
+      if (j >= n) noSingle = true // 닫는 따옴표가 없다 — 이 뒤로도 없으므로 다시 찾지 않는다. 이 `'` 는 글자로 보고 바로 뒤부터 계속 훑는다
+      else if (t[j] === '`') tickStray = true // 치환 안에서 닫히지 않았다 — 이 `'` 는 글자로 본다
+      i = j < n && t[j] === "'" ? j + 1 : i + 1
+    } else if (c === '"' && !noDouble && !ignoreQuotes) {
+      let j = i + 1
+      while (j < n && t[j] !== '"' && !(tickAware && tick && t[j] === '`')) j += t[j] === '\\' ? 2 : 1
+      if (j >= n) noDouble = true // 안 닫힌 `"` 는 글자(# 주석·heredoc 의 홀로 쓴 따옴표가 뒤 펼침을 가리지 않게)
+      else if (t[j] === '`') tickStray = true
+      i = j < n && t[j] === '"' ? j + 1 : i + 1
+    } else if (c === '$' && t[i + 1] === "'" && !noAnsi && !ignoreQuotes) {
+      let j = i + 2
+      while (j < n && t[j] !== "'" && !(tickAware && tick && t[j] === '`')) j += t[j] === '\\' ? 2 : 1 // ANSI-C 는 `\'` 도 글자
+      if (j >= n) noAnsi = true // 안 닫힌 `$'` 도 글자
+      else if (t[j] === '`') tickStray = true
+      i = j < n && t[j] === "'" ? j + 1 : i + 1
+    } else if (c === '`') {
+      tick = !tick
+      if (tick) tickParens = parens.length
+      else if (tickAware) {
+        // 닫는 백틱은 치환 안에서 열고 닫지 않은 `$(` 도 끝낸다(WP-3092 리뷰 7차) — 그 안에서 연 중괄호도 함께 버린다
+        while (parens.length > tickParens) parens.pop()
+        while (braces.length && braceOpenParens[braceOpenParens.length - 1] > parens.length) {
+          braces.pop()
+          braceOpenParens.pop()
+          braceOpenTick.pop()
+        }
+      }
+      i++
+    } else if (c === '$' && t[i + 1] === '(') {
+      parens.push(i + 1)
+      i += 2
+    } else if (c === ')') {
+      if (parens.length) close[parens.pop()] = i
+      // 닫힌 `$(` 안에서 연 중괄호는 밖의 `}` 와 짝이 되지 않는다(WP-3092 최종 리뷰)
+      while (braces.length && braceOpenParens[braceOpenParens.length - 1] > parens.length) {
+        braces.pop()
+        braceOpenParens.pop()
+        braceOpenTick.pop()
+      }
+      i++
+    } else if (c === '{') {
+      braces.push(i)
+      braceOpenParens.push(parens.length)
+      braceOpenTick.push(tick)
+      i++
+    } else if (c === '}') {
+      if (braces.length) {
+        close[braces.pop()] = i
+        braceOpenParens.pop()
+        braceOpenTick.pop()
+      }
+      i++
+    } else if (c === ',' || (c === '.' && t[i + 1] === '.')) {
+      const top = braces[braces.length - 1]
+      // `${X:-a,b}` 의 쉼표는 변수 펼치기 안이라 세지 않는다
+      if (top !== undefined && braceOpenParens[braceOpenParens.length - 1] === parens.length && braceOpenTick[braceOpenTick.length - 1] === tick && t[top - 1] !== '$') spread[top] = 1
+      i++
+    } else if (EXP_WORD_END.test(c)) {
+      // 중괄호 펼침은 한 낱말 안에서만 짝이 된다 — 따옴표 밖 공백·`;&|<>` 를 넘는 `{a, ; … ; }` 는 셸에서 그냥 글자다(WP-3092 최종 리뷰).
+      // 같은 `$(`·백틱 깊이에서 연 맨 `{`(`${` 는 낱말을 넘을 수 있어 그대로 둔다)만 버린다. 각 `{` 는 한 번만 버려지므로 선형이다.
+      while (braces.length) {
+        const top = braces[braces.length - 1]
+        if (t[top - 1] === '$' || braceOpenParens[braceOpenParens.length - 1] !== parens.length || braceOpenTick[braceOpenTick.length - 1] !== tick) break
+        braces.pop()
+        braceOpenParens.pop()
+        braceOpenTick.pop()
+      }
+      i++
+    } else i++
+  }
+  return { close, spread, stray: noSingle || noDouble || noAnsi || tickStray } // stray: 짝 없이 남은 따옴표가 있었는가(따옴표 무시 읽기를 할지 정한다)
+}
+// 따옴표 짝을 믿을 수 없는 글 — 펼침 판정의 따옴표 무시 읽기(expPairs ignoreQuotes)를 이때만 해,
+// 짝 맞은 따옴표 안의 글(`git commit -m "fix: .gem{ini,}"`)이 새로 거절되지 않게 한다(WP-3092). 짝 없이 남은 따옴표는 호출부가 expPairs 의 stray 로
+// 따로 보고, 이 함수는 짝이 맞아도 믿을 수 없는 두 때를 본다:
+//  - 따옴표 밖에 주석(낱말 머리의 `#` — 백틱 치환 머리 포함)이나 heredoc(`<<`)이 있다(따옴표 안의 `#`·`<<` 는 글자다) — 셸은 그 안의 따옴표를 따옴표로 보지 않아, `# don't … # it's` 처럼
+//    짝수로 둔 따옴표가 그 사이 명령의 펼침을 가릴 수 있다.
+//  - 겹따옴표 안에 `$(`·백틱이 있다 — 치환 안은 새 따옴표 맥락인데 `case` 패턴의 `)` 같은 글을 이 읽기가 치환 끝으로 잘못 볼 수 있다.
+const quotesUntrusted = (t, tickAware = true) => {
+  // 따옴표 상태(보통·홑·겹)를 따라 읽어, 따옴표 밖의 주석 머리 `#`·heredoc `<<` 만 센다 — 짝 맞은 겹따옴표 안의 `#`(`git commit -m "WP-1 #1: …"`)는
+  // 글자라 따옴표를 믿어도 된다(WP-3092 리뷰 5차). 겹따옴표 안 `$(`·백틱은 그대로 믿을 수 없는 때다.
+  // q: '' 보통 · "'" 홑 · '"' 겹 · 'a' ANSI-C(`$'…'` — `\` 가 다음 글자를 이스케이프해 `\'` 로 닫히지 않는다, 코드 리뷰)
+  let q = ''
+  for (let i = 0; i < t.length; i++) {
+    const c = t[i]
+    if (q === "'") {
+      if (c === "'") q = ''
+    } else if (q === 'a') {
+      if (c === '\\') i++
+      else if (c === "'") q = ''
+    } else if (q === '"') {
+      if (c === '\\') i++
+      else if (c === '"') q = ''
+      else if (c === '`' || (c === '$' && t[i + 1] === '(')) return true
+    } else if (c === '\\') i++
+    else if (tickAware && c === '$' && t[i + 1] === '$') i++ // `$$` 뒤 `'` 는 ANSI-C 가 아니다 — $ 를 둘씩 읽어 홀짝을 가른다(WP-3092 리뷰 6차)
+    else if (c === '$' && t[i + 1] === "'") {
+      q = 'a'
+      i++
+    } else if (c === "'" || c === '"') q = c
+    else if (c === '#' && (i === 0 || /[\s;&|()`]/.test(t[i - 1]))) return true
+    else if (c === '<' && t[i + 1] === '<') return true
+  }
+  return false
+}
+const EXP_DEPTH = 8 // 치환·중괄호 안을 다시 보는 깊이 한도 — 일은 O(글 길이 × 깊이)라 선형이다
+// 각 자리에서 다음 백틱·`]`·경로 끝(EXP_SEP 나 `/`)이 나오는 자리를 오른쪽부터 한 번에 구한다(없으면 글 길이).
+// 안쪽을 다시 볼 때 매번 indexOf 로 글 끝까지 찾으면 제곱이 되므로 미리 만들어 둔다.
+const expNext = (t) => {
+  const n = t.length
+  const tick = new Int32Array(n + 1).fill(n)
+  const bracket = new Int32Array(n + 1).fill(n)
+  const stop = new Int32Array(n + 1).fill(n)
+  // 다음 따옴표·`\`·`[` 자리 — `[…]` 의 닫는 `]` 가 따옴표·`\` 로 가려졌거나 안에 `[:lower:]` 같은 이름 클래스가 있는지 보려고
+  const special = new Int32Array(n + 1).fill(n)
+  for (let i = n - 1; i >= 0; i--) {
+    const c = t[i]
+    tick[i] = c === '`' ? i : tick[i + 1]
+    bracket[i] = c === ']' ? i : bracket[i + 1]
+    stop[i] = c === '/' || EXP_SEP.test(c) ? i : stop[i + 1]
+    special[i] = c === '"' || c === "'" || c === '\\' || c === '[' ? i : special[i + 1]
+  }
+  return { tick, bracket, stop, special }
+}
+// 펼침 경로 판정 — 따옴표를 헤아린 읽기와 따옴표를 글자로 본 읽기 중 하나라도 비밀 경로가 되면 막는다(WP-3092 리뷰 3차).
+// 홀로 쓴 따옴표가 뒤 따옴표와 우연히 짝지어 펼침을 가리는 글을 따옴표 무시 읽기가 잡는다 — 따옴표 짝을 믿을 수 없을 때(quotesUntrusted)만. 두 번 훑어도 선형이다.
+// 앞 읽기와 새 읽기가 다를 수 있는 글 — 둘은 백틱과 `$$` 에서만 다르게 읽는다. 둘 다 없으면 앞 읽기를 건너뛴다
+const tickSensitive = (t) => t.includes('`') || t.includes('$$')
+const expandableSecretPath = (t) => {
+  // 펼침이 될 만한 글자가 없으면 볼 것이 없다
+  if (!/[{$`?[]/.test(t)) return false
+  const nx = expNext(t)
+  // 새 읽기와 앞 읽기(tickAware) 중 하나라도 비밀 경로면 막는다(WP-3092 리뷰 7차) — 새 따옴표 규칙이 앞 읽기가 막던 글을 다시 열지 않게
+  const quoted = /["']/.test(t)
+  let untrusted = false
+  for (const tickAware of tickSensitive(t) ? [true, false] : [true]) {
+    const pairs = expPairs(t, false, tickAware)
+    if (expScan(t, pairs, nx, 0, t.length, 0, false)) return true
+    // 따옴표 글자가 없으면 따옴표 무시 읽기가 같으므로 다시 훑지 않는다(stray 면 따옴표가 있다)
+    untrusted ||= pairs.stray || (quoted && quotesUntrusted(t, tickAware))
+  }
+  return untrusted && expScan(t, expPairs(t, true), nx, 0, t.length, 0, false)
+}
+// 짝 정보(close·spread)로 글 t 의 [start, end) 를 경로 조각으로 나눠 비밀 경로가 되는지 본다.
+// 바깥 읽기에서 `$(…)`·`${…}`·백틱·펼치는 `{…,…}` 는 「아무 글」 한 덩어리지만, 그 안도 따로 명령 글로 다시 본다(WP-3092 최종 리뷰) —
+// `echo $(cat /a/antigrav{ity,}/cli/x)`·`cat {/a/antigrav{ity,}/cli/x,y}` 처럼 치환·중괄호로 감싼 명령을 잡으려고. 중괄호 안(alt)은
+// 바깥 쉼표가 갈래를 나누므로 경로 끝으로 본다. 깊이 EXP_DEPTH 까지만 다시 본다.
+const expScan = (t, pairs, nx, start, end, depth, alt) => {
+  const { close, spread } = pairs
+  // 짝이 [start, end) 안에서 닫히면 그 자리, 아니면 -1(안 닫힘 — 이 구간 끝까지 펼침)
+  const closeIn = (k) => (close[k] >= 0 && close[k] < end ? close[k] : -1)
+  // 안쪽 [s, e) 를 다시 본다(깊이 한도 안에서만)
+  const inner = (s, e, isAlt) => depth < EXP_DEPTH && s < e && expScan(t, pairs, nx, s, e, depth + 1, isAlt)
+  let pieces = []
+  let cur = expNewPiece()
+  let i = start
+  while (i < end) {
+    const c = t[i]
+    if (c === '/') {
+      pieces.push(cur)
+      cur = expNewPiece()
+      i++
+    } else if (EXP_SEP.test(c) || (alt && c === ',')) {
+      pieces.push(cur)
+      if (expPathHits(pieces)) return true
+      pieces = []
+      cur = expNewPiece()
+      i++
+    } else if (c === '$') {
+      const n = i + 1 < end ? t[i + 1] : undefined
+      if (n === '(' || n === '{') {
+        expAddExp(cur, EXP_STAR)
+        const j = closeIn(i + 1)
+        if (inner(i + 2, j >= 0 ? j : end, false)) return true
+        i = j >= 0 ? j + 1 : end // 안 닫히면 구간 끝까지
+      } else if (n !== undefined && /[A-Za-z_]/.test(n)) {
+        expAddExp(cur, EXP_STAR)
+        i += 2
+        while (i < end && /[A-Za-z0-9_]/.test(t[i])) i++
+      } else if (n !== undefined && /[0-9@*#?$!-]/.test(n)) {
+        expAddExp(cur, EXP_STAR)
+        i += 2
+      } else {
+        expAddLit(cur, c)
+        i++
+      }
+    } else if (c === '`') {
+      expAddExp(cur, EXP_STAR)
+      const j = nx.tick[i + 1] < end ? nx.tick[i + 1] : -1
+      if (inner(i + 1, j >= 0 ? j : end, false)) return true
+      i = j >= 0 ? j + 1 : end
+    } else if (c === '{') {
+      const j = closeIn(i)
+      if (j >= 0 && spread[i]) {
+        expAddExp(cur, EXP_STAR)
+        if (inner(i + 1, j, true)) return true
+        i = j + 1
+      } else {
+        expAddLit(cur, c)
+        i++
+      }
+    } else if (c === '?') {
+      expAddExp(cur, EXP_ANY)
+      i++
+    } else if (c === '[') {
+      // `[]` 는 글자 클래스가 아니다 — 안에 한 글자 이상. 같은 낱말·같은 경로 조각 안의 `]` 와만 짝이 된다(공백·`;`·`/` 를 넘지 않는다, WP-3092 최종 리뷰)
+      // 첫 글자(부정 `!`·`^` 뒤라면 그다음 글자)의 `]` 는 클래스 글자다(`[]a]`·`[!]x]`, 코드 리뷰)
+      const first = i + 1 < end && (t[i + 1] === '!' || t[i + 1] === '^') ? i + 3 : i + 2
+      const j = first <= end ? nx.bracket[first] : end
+      // 안에 `[` 가 있으면 `[:lower:]`·`[=a=]`·`[.a.]` 같은 이름 클래스일 수 있다 — 셸은 이름 안의 `]` 로 닫지 않고 짝 `:]` 뒤 `]` 에서 닫는다
+      // (`c[[:lower:]]i` 는 `cli` 와 맞는다). 따옴표 갈래와 같이 남은 조각을 「아무 글」로 본다(WP-3092 리뷰 5차)
+      if (j < end && nx.special[i + 1] < j) {
+        // 클래스 안에 따옴표·`\` 가 있다 — 셸은 따옴표 안·`\` 뒤 `]` 로 클래스를 닫지 않아(`c[l"]"]i` 는 `cli` 와 맞는다) 어디서 닫히는지
+        // 따지기 애매하다. 이 경로 조각의 남은 글을 통째로 「아무 글」로 보아 막는 쪽으로 기운다(WP-3092 리뷰 4차)
+        // 따옴표 안의 공백·`;`(`c[l" "]i`)도 클래스 글자라 경로 끝보다 먼저 본다(코드 리뷰). 건너뛴 글은 따로 명령으로 다시 본다(그 안의 `$(`·백틱).
+        expAddExp(cur, EXP_STAR)
+        const k = Math.min(nx.stop[i + 1], end)
+        if (inner(i + 1, k, false)) return true
+        i = k
+      } else if (j >= end || nx.stop[i + 1] < j) {
+        expAddLit(cur, c)
+        i++
+      } else {
+        expAddExp(cur, EXP_ANY)
+        i = j + 1
+      }
+    } else {
+      expAddLit(cur, c) // `*` 도 글자다(글롭은 펼침으로 보지 않는다)
+      i++
+    }
+  }
+  pieces.push(cur)
+  return expPathHits(pieces)
+}
 
 // agy 가 건드리면 안 되는 곳(WP-2913) — antigravity 일 때만 본다. 읽히면 대화로 새므로 키 저장소처럼 막는다.
 // ~/.gemini 아래 전부와 폴더 자체를 막고 .gemini/config/plugins/… 만 둔다(에이전트가 그 아래 스킬 파일을 읽는다). 그 안에
@@ -1032,6 +1586,7 @@ const CLI_GUARD_PROFILES = {
     secretPaths: AGY_SECRET_PATHS,
     allowedTexts: agyAllowedTexts, // secretPaths 판정에서 agy 도구 출력 파일만 빼는 글(WP-3055)
     blockHomeRoot: true,
+    expandableSecret: true, // 이름 가운데를 셸 펼침(중괄호·치환·변수·백틱·`?`·`[…]`)으로 쪼갠 비밀 경로도 본다(WP-3092)
   },
 }
 
@@ -1039,7 +1594,7 @@ const CLI_GUARD_PROFILES = {
  * 키를 지키는 도구 차단 판정(KEY_PATH_DENY·HEADER_SCRIPT_DENY 대응) — 막아야 하면 사람에게 보일 이유, 아니면 undefined.
  * bash 는 헤더 스크립트 실행도 막는다(그 출력이 활성 AI 키다). 우회(다른 이름으로 복사해 실행 등)는 막지 못한다 — README 에 적는다.
  * cli: 부르는 실행기 — 없거나 genia 면 genia 문구(/gw-as 안내), opencode·codex 면 명령을 안내하지 않는 문구(RUNNER_*)를 낸다(WP-1410).
- *      실행기별로 더 보는 인자·비밀 경로는 CLI_GUARD_PROFILES 가 정한다(opencode workdir, antigravity 모든 문자열 인자·.gemini 경로·mcp_config.json·홈 폴더 통째·데이터 폴더 실제 경로 antigravity/cli·토큰 파일 이름 antigravity-oauth-token — WP-3082).
+ *      실행기별로 더 보는 인자·비밀 경로는 CLI_GUARD_PROFILES 가 정한다(opencode workdir, antigravity 모든 문자열 인자·.gemini 경로·mcp_config.json·홈 폴더 통째·데이터 폴더 실제 경로 antigravity/cli·토큰 파일 이름 antigravity-oauth-token — WP-3082, 이름 가운데 셸 펼침으로 쪼갠 경로 — WP-3092).
  * home: 홈 폴더로 볼 경로 — 없으면 os.homedir() 와(다르면) process.env.HOME 둘 다(WP-3074, 홈 통째 판정은 antigravity 만).
  */
 export function toolBlockReason(toolName, input, { cli, home } = {}) {
@@ -1060,14 +1615,37 @@ export function toolBlockReason(toolName, input, { cli, home } = {}) {
   if (norm.some(isKeyPath)) return keyDeny
   // 실행기 고유의 비밀 경로(WP-2913 — agy 의 키 설정·구독 토큰 폴더).
   // 허용 경로(WP-3055)는 실행기 프로필이 지운 글로만 판정한다 — isKeyPath·헤더 판정은 원래 norm 을 쓴다.
-  const { secretPaths, allowedTexts } = profile
+  const { secretPaths, allowedTexts, expandableSecret } = profile
   const secretTexts = allowedTexts ? allowedTexts(toolName, input, norm) : norm
   // 따옴표·`\` 를 지운 글로도 본다(WP-3082 리뷰 후속) — 셸은 그 글자를 지운 뒤 경로로 쓰므로 `antigravity/c"li"` 가 실제 경로가 된다. 원래 글도 그대로 본다.
   if (
     secretPaths &&
     secretTexts.some((t) => {
       const u = unquoteText(t) // 글마다 한 번만 만든다 — 따옴표·`\` 가 없으면 같은 글이라 다시 보지 않는다
-      return secretPaths.some((re) => re.test(t) || (u !== t && re.test(u)))
+      // 따옴표·`\` 를 모두 지운 글로도 본다(WP-3092 자체 리뷰) — 주석·heredoc 의 홀로 선 따옴표(`# don't`)가
+      // 상태 기계의 따옴표 짝을 어긋나게 하거나 `"$(case …)"` 처럼 상태 기계가 틀리는 글로 뒤의 `c"l"i`·`c\li` 를 숨기는 우회를 막으려고
+      // 조건 없이 늘 본다. 겹따옴표 안 `"c\li"` 처럼 셸 경로가 실제 경로가 아닌 글도 막히는 쪽으로 기운다.
+      // 앞 읽기(tickAware 거짓)로 지운 글도 본다(WP-3092 리뷰 7차) — 새 읽기와 같으면 다시 보지 않는다
+      const uOld = u !== t && tickSensitive(t) ? unquoteText(t, false, false) : u
+      // 주석·heredoc 을 글자로 둔 읽기(리뷰 7차 코드 리뷰) — `#`·`<<` 가 있을 때만 만든다
+      const hasCommentish = u !== t && /#|<</.test(t)
+      const uC = hasCommentish ? unquoteText(t, false, true, true) : u
+      if (secretPaths.some((re) => re.test(t) || (u !== t && re.test(u)) || (uOld !== u && re.test(uOld)) || (uC !== u && re.test(uC)))) return true
+      if (u !== t) {
+        const bare = t.replace(/\\\n/g, '').replace(/["'\\]/g, '') // 위 두 판정이 빗나갈 때만 만든다
+        if (secretPaths.some((re) => re.test(bare))) return true
+      }
+      // 펼침이 든 경로 조각(WP-3092) — 원래 글과 지운 글 둘 다 본다. 프로필이 켠 실행기(antigravity)만 보므로 다른 실행기 판정은 그대로다.
+      // 지운 글은 셸이 펼치지 않는 글자(홑따옴표·`\$` 등)를 가린 꼴로 본다 — 지운 글에 남은 `$` 가 따옴표로 막은 글자인지 알 수 있게.
+      if (!expandableSecret) return false
+      if (expandableSecretPath(t)) return true
+      if (u === t) return false
+      const m = unquoteText(t, true)
+      if (expandableSecretPath(m)) return true
+      const mOld = tickSensitive(t) ? unquoteText(t, true, false) : m
+      if (mOld !== m && expandableSecretPath(mOld)) return true
+      const mC = hasCommentish ? unquoteText(t, true, true, true) : m
+      return mC !== m && expandableSecretPath(mC)
     })
   )
     return keyDeny
