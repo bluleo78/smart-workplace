@@ -1260,3 +1260,18 @@ test('구성원을 받는 사이 실제 작성 도크에서 칩을 빼도 그룹
   expect(await screen.findByText('개발 주간회의에서 3명을 넣었습니다.')).toBeInTheDocument()
   expect(chips('to')).toEqual(['김개발 <kim@iacloud.kr>', 'David Han <dhan@partner.co.kr>', 'Erin <erin@partner.co.kr>'])
 })
+
+test('작성 도크가 열린 상태에서 최소화 단추에 초점 있으면 Esc 는 읽기 창을 닫지 않는다', async () => {
+  const { user } = renderMail('/mail/1?messageId=7', {
+    handlers: [
+      http.get('/api/v1/mail/accounts/1/messages', () => HttpResponse.json([summary({ id: 7, seen: true })])),
+      http.get('/api/v1/mail/messages/7', () => HttpResponse.json(detail({ id: 7, seen: true }))),
+    ],
+  })
+  await screen.findByTestId('mail-detail')
+  await user.click(await screen.findByTestId('mail-compose-new'))
+  await screen.findByTestId('mail-compose-dock')
+  screen.getByTestId('mail-compose-minimize').focus()
+  await user.keyboard('{Escape}')
+  await waitFor(() => expect(screen.getByTestId('mail-detail')).toBeInTheDocument())
+})

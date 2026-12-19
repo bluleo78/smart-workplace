@@ -1601,22 +1601,37 @@ function MailInbox() {
    */
   // 예약이 속한 보기 — view.key 는 상세를 닫을 때 분류 탭이 붙으며 바뀌므로 계정·검색·메일함에 보기 키(분류 탭은 하나로, 폴더·별표 등은 구분)를 더한다. WP-3019
   const closeFocusKey = `${accountId ?? ''}|${search}|${folderParam}|${closeFocusViewKey(view)}`
-  const focusAfterDetailClose = (order: readonly number[], closedId: number, removed: boolean, bundleStays = false) => {
-    // 펼친 대화의 하위 메일은 order 에 없어 이웃을 못 찾는다 — 그 대화 대표 행(order 에 있을 때)으로 이어 준다. WP-3019
+  // 받을 행 판정 — closeDetail 경로와 popstate(렌더 중 예약)가 함께 쓴다(WP-3019).
+  // 펼친 대화의 하위 메일은 order 에 없어 이웃을 못 찾는다 — 그 대화 대표 행(order 에 있을 때)으로 이어 준다.
+  const pickCloseFocusRow = (order: readonly number[], closedId: number, removed: boolean, bundleStays = false): number | null => {
     const viaConv = !order.includes(closedId) && childOrigin?.childId === closedId && order.includes(childOrigin.convId)
     // WP-3019 리뷰 후속: 대화 대표 한 통만 옮겨 다른 메일이 남으면 묶음 행은 새 대표 id 로 다시 나타난다 — 아직 모르는 id 라
     // 다음 행으로 건너뛰지 않고 목록 영역(null)으로 보낸다(묶음 행 자리를 지나쳐 엉뚱한 메일로 가지 않게).
-    let rowId: number | null
-    if (bundleStays) rowId = null
-    else if (viaConv) rowId = pickCloseFocusRowId(order, childOrigin.convId, false)
-    else rowId = pickCloseFocusRowId(order, closedId, removed)
-    setCloseFocus({ rowId, closedId, key: closeFocusKey })
+    if (bundleStays) return null
+    if (viaConv) return pickCloseFocusRowId(order, childOrigin.convId, false)
+    return pickCloseFocusRowId(order, closedId, removed)
   }
+  const focusAfterDetailClose = (order: readonly number[], closedId: number, removed: boolean, bundleStays = false) => {
+    setCloseFocus({ rowId: pickCloseFocusRow(order, closedId, removed, bundleStays), closedId, key: closeFocusKey })
+  }
+  // 상세 닫기 공통 — 실제로 닫혔을 때만 받을 행을 예약한다(뒤로·Esc·명시적 닫기 모두).
+  const closeDetail = (id: number | null, removed = false) => {
+    if (id == null) return
+    if (mailParam.close()) focusAfterDetailClose(visibleOrder, id, removed)
+  }
+  // 렌더마다 새로 만들어지는 closeDetail 을 Esc 이펙트도 들지 않게 ref 로 쥔다 — 매 렌더 이펙트 재장착 방지.
+  const closeDetailRef = useLatest(closeDetail)
   // 낡은 예약은 버린다(렌더 중 상태 맞추기 — 이 파일의 kept·selState 와 같은 패턴): 닫혔다가 어떤 메일이든 다시 열렸을 때,
   // 닫은 메일과 다른 메일로 바로 바뀌었을 때, 계정·검색·메일함이 바뀌었을 때. 남겨 두면 예약 없는 나중 닫기(뒤로·Esc)가 엉뚱한 행으로 초점을 옮긴다.
   if (prevSelectedId !== selectedId) {
     setPrevSelectedId(selectedId)
     if (closeFocus && prevSelectedId == null && selectedId != null) setCloseFocus(null)
+    // 뒤로가기(popstate)로 닫히면 closeDetail 을 거치지 않으므로 렌더 중에 예약한다 — 열린 메일이 사라졌을 때만.
+    // popstate(뒤로가기)·계정/메일함 전환으로 열린 메일이 사라지는 경로도 같은 판정을 쓴다 — 초점은 아래 effect 의
+    // body/떨어진 요소 판정을 통과했을 때만 옮긴다(열린 화면에서 이미 초점이 다른 데 있으면 건드리지 않는다).
+    if (prevSelectedId != null && selectedId == null && !closeFocus) {
+      setCloseFocus({ rowId: pickCloseFocusRow(visibleOrder, prevSelectedId, false), closedId: prevSelectedId, key: closeFocusKey })
+    }
   }
   if (closeFocus && ((selectedId != null && selectedId !== closeFocus.closedId) || closeFocus.key !== closeFocusKey)) setCloseFocus(null)
   useEffect(() => {
@@ -1628,7 +1643,10 @@ function MailInbox() {
       setCloseFocus(null)
       // 기다리는 사이 사용자가 사이드바·검색칸 등으로 옮긴 초점은 건드리지 않는다 — body·없음·떨어진 요소일 때만 옮긴다.
       // 목록 영역 자체는 옮겨도 된다: 선택 막대 동작(clearSelectionKeepFocus)이 먼저 준 우리 쪽 대체 초점이라 행 초점이 이긴다.
-      if (!focusLostOrDetached() && !document.activeElement?.matches(MAIL_LIST_SCROLL_SELECTOR)) return
+      const active = document.activeElement
+      // 닫힌 메일의 열기 단추가 아직 초점을 잡고 있으면 잃은 것으로 본다(뒤로가기 경로) — 그 행은 여전히 화면에 있다.
+      const ownRowOpen = active?.getAttribute('data-testid') === `mail-row-open-${closeFocus.closedId}`
+      if (!(focusLostOrDetached() || ownRowOpen) && !active?.matches(MAIL_LIST_SCROLL_SELECTOR)) return
       const open = closeFocus.rowId == null ? null : document.querySelector<HTMLElement>(`[data-testid="mail-row-open-${closeFocus.rowId}"]`)
       if (open?.isConnected) open.focus()
       else focusListOrEmpty()
@@ -1641,7 +1659,7 @@ function MailInbox() {
    */
   const markUnreadAndClose = (id: number) => {
     // WP-3019 실제로 닫혔을 때만 받을 행을 예약한다(닫기가 무동작이면 남은 예약이 나중 닫기를 엉뚱한 행으로 보낸다).
-    if (mailParam.close()) focusAfterDetailClose(visibleOrder, id, false)
+    closeDetail(id)
     applyToggle(id, false)
   }
   // 행 버튼·작업 시트 공통 읽음 전환.
@@ -2207,25 +2225,28 @@ function MailInbox() {
     notifyPartial(truncated)
   }
   // Esc 로 선택 해제 — 열린 확인 창·메뉴·드롭다운(이 Esc 는 그것을 닫는 데 쓰인다)·한글 조합·글자 입력칸·select 의 Esc 는 건드리지 않는다.
-  // 보이지 않는 선택(터치 셸)에는 처리기를 달지 않는다(selectable).
+  // 터치 셸(selectable 아님)에는 처리기를 달지 않는다. 선택도 없고 열린 상세·크게 보기도 없으면 달지 않는다.
   const hasSelection = selectable && liveSel.ids.length > 0
   // WP-2277 크게 보기 — 주소 view=full + 데스크톱 + 메일이 열려 있을 때만(주소가 단일 원천). 켜기·끄기는 replace 이동이고,
   // 지금 history state(열림 마크)를 그대로 넘겨 useHistoryParam 의 마크를 잃지 않는다.
   const fullView = isMailFullView(params, { isMobile, hasMessage: selectedId != null })
   const setFullView = (on: boolean) => setParams(withMailFullView(params, on), { replace: true, state: location.state })
   const setFullViewRef = useLatest(setFullView)
-  // 처리기 하나가 가드를 한 번만 통과시키고, 한 Esc 에 하나만 한다 — 크게 보기면 그것만 끄고(WP-2277), 아니면 선택을 푼다.
+  // 처리기 하나가 가드를 한 번만 통과시키고, 한 Esc 에 하나만 한다 — 크게 보기면 그것만 끄고(WP-2277), 아니면 열린 상세를 닫고(초점 예약), 아니면 선택을 푼다. WP-3022 리뷰: 선택과 상세가 동시에 있을 때는 가장 최근에 연 레이어(상세)를 닫는 것이 맞다 — 선택을 먼저 풀면 고른 걸 다시 고르는 번거움이 생긴다.
   useEffect(() => {
-    if (!hasSelection && !fullView) return
+    if (!hasSelection && !fullView && selectedId == null) return
     const onKey = (e: KeyboardEvent) => {
       if (!isPlainEscape(e) || isEscapeForInnerOverlay(e)) return
+      // 비모달 답장 도크(mail-compose-dock) 안의 Esc — 도크 고유 동작에 맡긴다. 닫으면 글 쓰는 중에도 상세가 닫힌다(WP-3022 리뷰).
+      if ((e.target as HTMLElement | null)?.closest?.('[data-testid="mail-compose-dock"]')) return
       if (isTextEntryTarget(e.target) || e.target instanceof HTMLSelectElement) return
       if (fullView) setFullViewRef.current(false)
+      else if (selectedId != null) closeDetailRef.current(selectedId)
       else setSelState({ key: keepKey, sel: EMPTY_MAIL_SELECTION })
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [hasSelection, keepKey, fullView, setFullViewRef])
+  }, [hasSelection, keepKey, fullView, setFullViewRef, selectedId, closeDetailRef])
   // WP-1341 분류 바꾸기 — 보낸편지함·서버 메일함 보기(AI 배지를 끄는 보기)와 AI 분류가 꺼진 계정에는 없다.
   const changeCategory = useChangeMailCategory(accountIdNum)
   // WP-1742 별표 보기도 없다 — 받은편지함 밖 메일이 섞여 있어 분류(받은편지함 AI 분류)가 뜻이 없는 메일이 있다.
@@ -2981,7 +3002,7 @@ function MailInbox() {
                 if (selectedId != null) markUnreadAndClose(selectedId)
               }}
               onToggleFlag={toggleFlagFromView}
-              onBack={mailParam.close}
+              onBack={() => closeDetail(selectedId)}
               moveActions={selectedId != null ? moveActionsFor(selectedId) : null}
               onOpenMoveSheet={() => selectedId != null && setMoveSheet({ ids: [selectedId], partial: false })}
               onChangeCategory={categoryEditable && !openedOutside ? (id, c, before) => void changeCategory(id, c, before) : null}

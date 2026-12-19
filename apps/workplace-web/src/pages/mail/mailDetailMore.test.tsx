@@ -721,3 +721,58 @@ describe('늦게 온 AI 초안 리뷰 후속 (WP-3018)', () => {
     await waitFor(() => expect(screen.getByTestId('mail-composer-body')).toHaveTextContent('초안 7'))
   })
 })
+
+// WP-3022 상세를 Esc 또는 브라우저 뒤로가기로 닫아도 초점이 body 로 떨어지지 않고 목록 행(없으면 빈 상태)으로 이어지는지.
+describe('상세가 닫힌 뒤 초점 (WP-3022)', () => {
+  /** 목록이 6·7·8 세 통인 받은편지함 — 초기 주소로 7 의 상세를 연다. */
+  function renderThree(openId: number) {
+    return renderMail(`/mail/1?messageId=${openId}`, {
+      handlers: [
+        http.get(LIST, () => HttpResponse.json([summary({ id: 6, subject: '하나', seen: true }), summary({ id: 7, subject: '둘', seen: true }), summary({ id: 8, subject: '셋', seen: true })])),
+        http.get('/api/v1/mail/messages/6', () => HttpResponse.json(detail({ id: 6, subject: '하나', seen: true }))),
+        http.get('/api/v1/mail/messages/7', () => HttpResponse.json(detail({ id: 7, subject: '둘', seen: true }))),
+        http.get('/api/v1/mail/messages/8', () => HttpResponse.json(detail({ id: 8, subject: '셋', seen: true }))),
+      ],
+    })
+  }
+
+  test('Esc 로 닫으면 그 행으로 간다(행이 없으면 목록 영역으로)', async () => {
+    const { user } = renderThree(7)
+    await screen.findByTestId('mail-more')
+    await user.keyboard('{Escape}')
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByTestId('mail-row-open-7')))
+  })
+
+  test('마지막 메일로 닫아도 그 행으로 간다(뒤에서 오는 경우)', async () => {
+    const { user } = renderThree(8)
+    await screen.findByTestId('mail-more')
+    await user.keyboard('{Escape}')
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByTestId('mail-row-open-8')))
+  })
+
+  test('열린 메일이 목록에 없으면 목록 영역으로 간다', async () => {
+    const { user } = renderMail('/mail/1?messageId=9', {
+      handlers: [
+        http.get(LIST, () => HttpResponse.json([summary({ id: 6, subject: '하나', seen: true }), summary({ id: 8, subject: '셋', seen: true })])),
+        http.get('/api/v1/mail/messages/9', () => HttpResponse.json(detail({ id: 9, subject: '아홉', seen: true }))),
+      ],
+    })
+    await screen.findByTestId('mail-more')
+    await user.keyboard('{Escape}')
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByTestId('mail-list-scroll')))
+  })
+
+  test('브라우저 뒤로가기로 닫으면 그 행으로 간다', async () => {
+    const { user } = renderMail('/mail/1', {
+      handlers: [
+        http.get(LIST, () => HttpResponse.json([summary({ id: 6, subject: '하나', seen: true }), summary({ id: 7, subject: '둘', seen: true }), summary({ id: 8, subject: '셋', seen: true })])),
+        http.get('/api/v1/mail/messages/7', () => HttpResponse.json(detail({ id: 7, subject: '둘', seen: true }))),
+      ],
+    })
+    await user.click(await screen.findByTestId('mail-row-7'))
+    await screen.findByTestId('mail-more')
+    act(() => window.history.back())
+    await waitFor(() => expect(screen.queryByTestId('mail-detail')).not.toBeInTheDocument())
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByTestId('mail-row-open-7')))
+  })
+})
