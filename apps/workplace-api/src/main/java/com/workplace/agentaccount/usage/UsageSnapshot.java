@@ -1,6 +1,7 @@
 package com.workplace.agentaccount.usage;
 
 import java.math.BigDecimal;
+import java.math.RoundingMode;
 import java.time.Instant;
 
 /**
@@ -31,5 +32,28 @@ public record UsageSnapshot(
       String limitStatus,
       Instant observedAt) {
     this(window, usedPercent, resetsAt, limitStatus, observedAt, null, null);
+  }
+
+  /** 사용률을 소수 둘째 자리로 반올림한다(HALF_UP, null 은 null) — 보고·받기 결과가 같은 자릿수로 저장되게 한 곳에 둔다. */
+  public static BigDecimal scalePercent(BigDecimal v) {
+    return v == null ? null : v.setScale(2, RoundingMode.HALF_UP);
+  }
+
+  /** Pod·받기 결과가 보고한 창 하나의 스냅샷 — 사용률(주·보조)은 소수 둘째 자리로 맞추고, 한도 도달 문구는 provider 가 알리지 않으므로 null. */
+  public static UsageSnapshot reported(
+      UsageWindow window,
+      BigDecimal usedPercent,
+      Instant resetsAt,
+      BigDecimal secondaryUsedPercent,
+      Instant secondaryResetsAt,
+      Instant now) {
+    return new UsageSnapshot(
+        window,
+        scalePercent(usedPercent),
+        resetsAt,
+        null,
+        now,
+        scalePercent(secondaryUsedPercent),
+        secondaryResetsAt);
   }
 }
