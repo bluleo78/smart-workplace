@@ -1,6 +1,7 @@
 // 캘린더 태그 순수 함수(WP-714) — 태그 피커·사이드바가 공유한다. 화면 없이 단위 테스트로 고정한다(calendarTag.test.ts).
 import { PALETTE_KEYS } from '@/lib/calendarPalette'
 import { hashString } from '@/lib/project-color'
+import { sameIdSet } from '@/lib/sameIdSet'
 import type { CalendarEvent, CalendarTagRef } from '@/types/calendar'
 
 /**
@@ -39,11 +40,12 @@ export function toggleTagId(selected: number[], id: number): number[] {
   return selected.includes(id) ? selected.filter((x) => x !== id) : [...selected, id]
 }
 
-/** 두 태그 id 목록이 같은 집합인지 — 순서는 따지지 않는다. 피커가 이미 서버에 있는 집합을 다시 보내지 않으려고 쓴다. */
+/**
+ * 두 태그 id 목록이 같은 집합인지 — 순서는 따지지 않는다. 피커가 이미 서버에 있는 집합을 다시 보내지 않으려고 쓴다.
+ * 비교는 sameIdSet 과 공용이다(WP-3072).
+ */
 export function sameTagIds(a: number[], b: number[]): boolean {
-  if (a.length !== b.length) return false
-  const set = new Set(a)
-  return b.every((id) => set.has(id))
+  return sameIdSet(a, b)
 }
 
 /**

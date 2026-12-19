@@ -27,15 +27,19 @@ import { useAuth } from '../../../hooks/useAuth';
 import { handleApiError } from '../../../lib/api-error';
 import { assignableRoles } from '../../../lib/assignableRoles';
 import { isMemberConflict } from '../../../lib/memberConflict';
+import { sameIdSet } from '../../../lib/sameIdSet';
 import type { RoleResponse } from '../../../types/role';
 import type { UserDetailResponse } from '../../../types/user';
 
 type AccessUser = Pick<UserDetailResponse, 'id' | 'kind' | 'isActive' | 'roles'>;
 
+/** 활성 저장 직후 다시 읽은 서버 값이 보낸 값과 다를 때의 안내(WP-3072). */
+const ACTIVE_REVERTED_MESSAGE = '저장했지만 다른 관리자가 곧바로 활성 상태를 다시 바꿨어요. 최신 상태로 맞췄습니다.';
+
 /**
  * 활성 상태 — 토글 행(라벨 왼쪽·스위치 오른쪽 끝). 끄기(활성→비활성)는 확인 대화상자를 거치고, 켜기는 바로 저장한다(#50).
  * WP-417: 비활성은 이 워크스페이스 멤버십 정지라 문구도 워크스페이스 범위로 쓴다. AI 는 같은 정지를 「일할 수 없음」으로 안내한다.
- * onChanged 는 저장에 성공한 새 값을 알린다 — 부모가 화면 값·목록을 갱신한다.
+ * onChanged 는 저장 뒤 서버에서 다시 읽은 활성 값을 알린다(다시 읽기 실패 시 보낸 값, WP-3072) — 부모가 화면 값·목록을 갱신한다.
  */
 export function UserActiveSection({
   user,
@@ -59,6 +63,16 @@ export function UserActiveSection({
       ? lockedReason
       : undefined;
 
+  // 서버의 지금 활성 값을 읽는다. 읽기가 실패하면 undefined(WP-3072).
+  const readActive = async (): Promise<boolean | undefined> => {
+    try {
+      const { data: fresh } = await usersApi.getUserById(user.id);
+      return fresh.isActive;
+    } catch {
+      return undefined;
+    }
+  };
+
   const toggle = async () => {
     if (isSelfActive) {
       toast.error('자신의 계정을 비활성화할 수 없습니다.');
@@ -69,18 +83,19 @@ export function UserActiveSection({
       // 화면이 본 활성 값을 함께 보낸다 — 그 사이 다른 관리자가 바꿨으면 서버가 409 MEMBER_CONFLICT 로 막는다(WP-2919).
       await usersApi.setUserActive(user.id, { active: !user.isActive, expectedActive: user.isActive });
       // 성공 토스트는 두지 않는다 — 스위치·라벨이 곧 피드백이고, 우상단 토스트가 오른쪽 끝 스위치를 가린다(WP-397).
-      onChanged(!user.isActive);
+      // 저장 뒤 서버 값을 다시 읽어 화면이 서버를 따르게 한다 — 읽기가 실패해도 저장은 됐으니 보낸 값으로 둔다.
+      const sent = !user.isActive;
+      const fresh = (await readActive()) ?? sent;
+      // 다른 값이면 다른 관리자가 곧바로 되돌린 것이다 — 말없이 되돌아가면 클릭이 안 먹힌 것처럼 보여 알린다.
+      if (fresh !== sent) toast.info(ACTIVE_REVERTED_MESSAGE);
+      onChanged(fresh);
     } catch (error) {
       // 서버 문구(충돌이면 「다른 관리자가 먼저…」)를 알린다.
       handleApiError(error, '상태 변경에 실패했습니다.');
-      // 충돌이면 최신 활성 값으로 스위치를 맞춘다(WP-2919). 다시 읽기가 실패해도 안내는 이미 떴다 — 화면은 다음 읽기 때 맞춰진다.
+      // 충돌이면 최신 활성 값으로 스위치를 맞춘다(WP-2919). 다시 읽기가 실패하면 지금 값 그대로 둔다.
       if (isMemberConflict(error)) {
-        try {
-          const { data: fresh } = await usersApi.getUserById(user.id);
-          onChanged(fresh.isActive);
-        } catch {
-          // 위 안내로 충분하다.
-        }
+        const fresh = await readActive();
+        if (fresh !== undefined) onChanged(fresh);
       }
     } finally {
       setIsToggling(false);
@@ -252,7 +267,7 @@ export function UserRolesSection({
           );
         })}
       </div>
-      <Button onClick={save} disabled={isSaving}>
+      <Button onClick={save} disabled={isSaving || sameIdSet(selectedRoleIds, baseRoleIds)}>
         {isSaving ? '저장 중...' : '역할 저장'}
       </Button>
     </SettingsSection>

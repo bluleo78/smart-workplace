@@ -92,7 +92,14 @@ test('역할을 모두 해제하고 저장하면 오류 토스트만 띄우고 �
 })
 
 test('활성 상태 끄기는 이 워크스페이스 범위로 안내하고, 확인하면 active=false 로 저장된다 (WP-417)', async () => {
-  const { user, calls } = renderDetail()
+  // 저장 뒤 다시 읽기(WP-3072)가 서버의 꺼진 값을 돌려준다.
+  let gets = 0
+  const { user, calls } = renderDetail(INITIAL_USER, ROLES_LIST, [
+    http.get(`/api/v1/users/${USER_ID}`, () => {
+      gets += 1
+      return HttpResponse.json(gets === 1 ? INITIAL_USER : { ...INITIAL_USER, isActive: false })
+    }),
+  ])
   expect(
     await screen.findByText('비활성 구성원은 이 워크스페이스에 들어올 수 없습니다. 다른 워크스페이스에는 영향이 없습니다.'),
   ).toBeInTheDocument()
@@ -245,10 +252,11 @@ test('활성 변경이 늦게 끝나도 그사이 저장한 역할을 되돌리�
       roleSaves.push(await request.json())
       return new HttpResponse(null, { status: 204 })
     }),
-    // 첫 읽기는 USER, 역할 저장 뒤 다시 읽기는 USER+ADMIN.
+    // 첫 읽기는 USER, 역할 저장 뒤 다시 읽기는 USER+ADMIN, 활성 저장 뒤 다시 읽기(WP-3072)는 USER+ADMIN·꺼짐.
     http.get(`/api/v1/users/${USER_ID}`, () => {
       gets += 1
-      return HttpResponse.json(gets === 1 ? INITIAL_USER : { ...INITIAL_USER, roles: ROLES_LIST })
+      if (gets === 1) return HttpResponse.json(INITIAL_USER)
+      return HttpResponse.json({ ...INITIAL_USER, roles: ROLES_LIST, isActive: gets < 3 })
     }),
   ])
 
@@ -261,9 +269,11 @@ test('활성 변경이 늦게 끝나도 그사이 저장한 역할을 되돌리�
   releaseActive()
   await waitFor(() => expect(screen.getByRole('switch', { name: '활성 상태' })).not.toBeChecked())
 
+  // 방금 저장한 역할이 기준이라 그대로면 저장 단추가 꺼져 있다(WP-3072) — USER 를 빼 바꾼 뒤 저장한다.
+  await user.click(screen.getByRole('checkbox', { name: /USER/ }))
   await user.click(screen.getByRole('button', { name: '역할 저장' }))
   await waitFor(() => expect(roleSaves).toHaveLength(2))
-  expect(roleSaves[1]).toEqual({ roleIds: [1, 2], expectedRoleIds: [1, 2] })
+  expect(roleSaves[1]).toEqual({ roleIds: [2], expectedRoleIds: [1, 2] })
 })
 
 test('역할 저장이 됐는데 다시 읽기만 실패하면 저장 실패가 아니라 다시 읽지 못했다고 알린다 (WP-2919)', async () => {
@@ -281,10 +291,78 @@ test('역할 저장이 됐는데 다시 읽기만 실패하면 저장 실패가 
   expect(await screen.findByText('역할이 저장되었습니다.')).toBeInTheDocument()
   expect(await screen.findByText('역할은 저장했지만 최신 상태를 다시 읽지 못했어요. 새로 고침해 주세요.')).toBeInTheDocument()
   expect(screen.queryByText('역할 저장에 실패했습니다.')).not.toBeInTheDocument()
-  // 다음 저장의 본 값은 방금 저장한 선택이다(서버 역할이 이제 그것이다).
+  // 다음 저장의 본 값은 방금 저장한 선택이다(서버 역할이 이제 그것이다). 그대로면 단추가 꺼져 있으니(WP-3072) USER 를 빼고 저장한다.
+  expect(screen.getByRole('button', { name: '역할 저장' })).toBeDisabled()
+  await user.click(screen.getByRole('checkbox', { name: /USER/ }))
   await user.click(screen.getByRole('button', { name: '역할 저장' }))
   await waitFor(() => expect(calls.roleSaves).toHaveLength(2))
-  expect(calls.roleSaves[1]).toEqual({ roleIds: [1, 2], expectedRoleIds: [1, 2] })
+  expect(calls.roleSaves[1]).toEqual({ roleIds: [2], expectedRoleIds: [1, 2] })
+})
+
+// WP-3072 — 바뀐 것 없는 역할 저장 막기, 활성 변경 뒤 서버 값 다시 읽기.
+test('역할이 처음 그대로면 역할 저장 버튼이 꺼져 있고, 바꾸면 켜지고, 되돌리면 다시 꺼진다 (WP-3072)', async () => {
+  const { user, calls } = renderDetail()
+  const admin = await screen.findByRole('checkbox', { name: /ADMIN/ })
+  expect(screen.getByRole('button', { name: '역할 저장' })).toBeDisabled()
+
+  await user.click(admin)
+  expect(screen.getByRole('button', { name: '역할 저장' })).toBeEnabled()
+
+  await user.click(admin)
+  expect(screen.getByRole('button', { name: '역할 저장' })).toBeDisabled()
+  expect(calls.roleSaves).toEqual([])
+})
+
+test('역할 저장 뒤 다시 읽은 역할이 기준이 되어 버튼이 다시 꺼진다 (WP-3072)', async () => {
+  let gets = 0
+  const { user } = renderDetail(INITIAL_USER, ROLES_LIST, [
+    // 첫 읽기는 USER, 저장 뒤 다시 읽기는 USER+ADMIN.
+    http.get(`/api/v1/users/${USER_ID}`, () => {
+      gets += 1
+      return HttpResponse.json(gets === 1 ? INITIAL_USER : { ...INITIAL_USER, roles: ROLES_LIST })
+    }),
+  ])
+  await user.click(await screen.findByRole('checkbox', { name: /ADMIN/ }))
+  await user.click(screen.getByRole('button', { name: '역할 저장' }))
+
+  expect(await screen.findByText('역할이 저장되었습니다.')).toBeInTheDocument()
+  await waitFor(() => expect(gets).toBeGreaterThanOrEqual(2))
+  await waitFor(() => expect(screen.getByRole('button', { name: '역할 저장' })).toBeDisabled())
+  expect(screen.getByRole('checkbox', { name: /ADMIN/ })).toBeChecked()
+})
+
+const ACTIVE_REVERTED_MESSAGE = '저장했지만 다른 관리자가 곧바로 활성 상태를 다시 바꿨어요. 최신 상태로 맞췄습니다.'
+
+test('활성 스위치 저장이 성공하면 다시 읽은 서버 값으로 스위치를 맞춘다 (WP-3072)', async () => {
+  // 저장은 끄기였지만 그 사이 다른 관리자가 다시 켜 서버 값은 활성이다 — 화면은 보낸 값이 아니라 서버 값을 따른다.
+  const { user, calls } = renderDetail(INITIAL_USER, ROLES_LIST, [
+    http.get(`/api/v1/users/${USER_ID}`, () => HttpResponse.json(INITIAL_USER)),
+  ])
+  await user.click(await screen.findByRole('switch', { name: '활성 상태' }))
+  await user.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: '비활성화' }))
+
+  await waitFor(() => expect(calls.actives).toEqual([{ active: false, expectedActive: true }]))
+  // 말없이 되돌아가지 않게 다른 관리자가 바꿨다고 알린다 — 알림이 뜬 뒤에는 다시 읽기가 끝나 스위치도 서버 값이다.
+  expect(await screen.findByText(ACTIVE_REVERTED_MESSAGE)).toBeInTheDocument()
+  expect(screen.getByRole('switch', { name: '활성 상태' })).toBeChecked()
+})
+
+test('활성 저장은 됐는데 다시 읽기가 실패하면 보낸 값으로 두고 실패 문구를 띄우지 않는다 (WP-3072)', async () => {
+  let gets = 0
+  const { user, calls } = renderDetail(INITIAL_USER, ROLES_LIST, [
+    // 첫 읽기(상세)는 성공, 저장 뒤 다시 읽기는 실패.
+    http.get(`/api/v1/users/${USER_ID}`, () => {
+      gets += 1
+      return gets === 1 ? HttpResponse.json(INITIAL_USER) : HttpResponse.json({}, { status: 500 })
+    }),
+  ])
+  await user.click(await screen.findByRole('switch', { name: '활성 상태' }))
+  await user.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: '비활성화' }))
+
+  await waitFor(() => expect(calls.actives).toEqual([{ active: false, expectedActive: true }]))
+  await waitFor(() => expect(gets).toBeGreaterThanOrEqual(2))
+  await waitFor(() => expect(screen.getByRole('switch', { name: '활성 상태' })).not.toBeChecked())
+  expect(screen.queryByText('상태 변경에 실패했습니다.')).not.toBeInTheDocument()
 })
 
 /**
@@ -317,10 +395,12 @@ test('편집 중 user prop 이 재조회로 바뀌어도 체크를 시드한 역
   })
   // 체크는 처음 계정([USER])으로 시드됐다. 그 뒤 prop 만 바뀐다.
   await user.click(await screen.findByRole('button', { name: '재조회' }))
+  // 바뀐 것이 없으면 저장 단추가 꺼져 있다(WP-3072) — 체크를 하나 바꿔 저장한다. prop 은 이미 ADMIN 을 가졌지만 체크는 시드한 [USER] 그대로다.
+  await user.click(screen.getByRole('checkbox', { name: /ADMIN/ }))
   await user.click(screen.getByRole('button', { name: '역할 저장' }))
 
   // prop 의 [1, 2] 가 아니라 체크를 시드한 [1] 이 본 값 — 그래서 서버가 충돌을 알아챈다.
-  await waitFor(() => expect(roleSaves).toEqual([{ roleIds: [1], expectedRoleIds: [1] }]))
+  await waitFor(() => expect(roleSaves).toEqual([{ roleIds: [1, 2], expectedRoleIds: [1] }]))
   expect(await screen.findByText(ROLE_CONFLICT_MESSAGE)).toBeInTheDocument()
   // 충돌 뒤 최신 역할로 체크가 맞춰진다.
   await waitFor(() => expect(screen.getByRole('checkbox', { name: /ADMIN/ })).toBeChecked())
