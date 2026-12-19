@@ -51,6 +51,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.OptionalLong;
 import java.util.Set;
+import java.util.function.Predicate;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.context.ApplicationEventPublisher;
@@ -692,7 +693,8 @@ public class IssueRecurrenceService {
     // WP-3036: 건너뛰기를 켠 일정은 회차 자신의 날짜(KST, next_run_at)가 건너뛸 날이면 「지금」이 언제든 실행하지 않는다. 공휴일 표는 저장 뒤 바뀔
     // 수
     // 있어(새 임시공휴일) 저장할 때가 아니라 실행 직전에 다시 확인한다. 글은 회차 날짜가 오늘일 때만 남기고, 서버 정지·줄 대기로 날짜가 지난 늦은 회차는
-    // 글 없이 조용히 넘긴다(다음 회차 시각만 옮김). 화면의 다음 실행({@link IssueRecurrenceSkipDays#displayNext})도 같은 규칙이다.
+    // 글 없이 조용히 넘긴다(다음 회차 시각만 옮김 — 놓친 평일 회차는 늦은 회차로 남긴다, {@link #nextAfterSkippedDay}). 화면의 다음
+    // 실행({@link IssueRecurrenceSkipDays#displayNext})도 같은 규칙이다.
     // 대행 주인을 못 보는 일정은 위에서 먼저 거뒀으므로 건너뜀 글도 남기지 않는다.
     // 「한 번만」·「직접 실행」은 저장할 때 skipHolidays 가 항상 false 로 강제되므로 여기서 따로 거르지 않는다.
     if (row.skipHolidays()) {
@@ -743,10 +745,10 @@ public class IssueRecurrenceService {
   }
 
   /**
-   * 건너뛸 날의 회차를 실행하지 않고 넘긴다(WP-3036) — 담당 AI 이름으로 이슈 챗에 건너뜀 글을 하나 남기고, 다음 회차 시각만 그날 끝 뒤의 원래 다음 회차로
-   * 옮긴다(회차 날짜가 오늘이 아닌 늦은 회차는 글 없이 옮기기만 한다). 회차 수·마지막 실행·연속 실패·결과 대기는 건드리지 않고 실행 이벤트도 내지 않는다. 몇
-   * 시간마다처럼 하루에 회차가 여럿이어도 다음 회차가 이튿날 이후라 그날 글은 하나다. AI 작업은 「다음 회차 대기」 그대로 두고 다음 회차 시각만 건너뛴 값으로
-   * 바꾼다(답을 기다리는 질문 메모는 덮지 않는다).
+   * 건너뛸 날의 회차를 실행하지 않고 넘긴다(WP-3036) — 담당 AI 이름으로 이슈 챗에 건너뜀 글을 하나 남기고, 다음 회차 시각만 그날 끝 뒤의 다음 회차로
+   * 옮긴다({@link #nextAfterSkippedDay} — 늦게 켜졌으면 지난 건너뛸 날은 넘기고 놓친 평일 회차는 늦은 회차로 남긴다). 회차 날짜가 오늘이 아닌
+   * 늦은 회차는 글 없이 옮기기만 한다. 회차 수·마지막 실행·연속 실패·결과 대기는 건드리지 않고 실행 이벤트도 내지 않는다. 몇 시간마다처럼 하루에 회차가 여럿이어도 다음
+   * 회차가 이튿날 이후라 그날 글은 하나다. AI 작업은 「다음 회차 대기」 그대로 두고 다음 회차 시각만 건너뛴 값으로 바꾼다(답을 기다리는 질문 메모는 덮지 않는다).
    */
   private void skipRun(
       IssueRecurrenceRow row,
@@ -755,15 +757,14 @@ public class IssueRecurrenceService {
       IssueRecurrenceSkipDays.SkipDay skipDay,
       LocalDate day,
       Instant now) {
-    // 서버가 한참 멈췄다 켜져도 밀린 날을 하루씩 밟지 않게 지금 이후로 본다(실행 회차와 같은 규칙).
-    Instant after = IssueRecurrenceRules.endOfDay(day);
-    if (now.isAfter(after)) after = now;
-    Instant next = rules.nextRunAfter(row.rrule(), row.runTime(), after);
+    Instant next = nextAfterSkippedDay(row, day, now);
     if (next == null) {
       disableNoNext(row, issue, project);
       return;
     }
-    Instant shown = skipDays.displayNext(row.rrule(), row.runTime(), next);
+    // 놓친 평일 회차를 늦은 회차로 남겼으면(next 가 지금보다 앞) 다음 확인에서 곧 돈다 — 지난 시각을 다음 실행으로 보이지 않게 지금으로 보인다.
+    Instant shown =
+        next.isBefore(now) ? now : skipDays.displayNext(row.rrule(), row.runTime(), next);
     String head = skipDay.kind() == IssueRecurrenceSkipDays.Kind.HOLIDAY ? "공휴일 건너뜀" : "휴무일 건너뜀";
     String text =
         head
@@ -781,6 +782,46 @@ public class IssueRecurrenceService {
       agentWorkService.startOrUpdateTracked(
           issue.id(), row.agentUserId(), TOOL, scheduledPatch(row.rrule(), shown));
     }
+  }
+
+  /**
+   * 건너뛴 날 뒤의 다음 회차(WP-3036 리뷰 후속) — 그날 끝 뒤 첫 회차부터 본다. 서버가 멈췄다 늦게 켜져 그 회차가 이미 지났어도:
+   *
+   * <ul>
+   *   <li>건너뛸 날이 아니면 그대로 둔다 — 다음 확인에서 늦은 회차로 한 번 돈다(건너뛰기를 끈 일정의 늦은 회차와 같다). 지금 이후로 당기면 그 평일 회차가 실행도
+   *       글도 없이 사라진다.
+   *   <li>건너뛸 날이 오늘(KST)이면 그대로 둔다 — 다음 확인에서 그날 건너뜀 글을 남긴다.
+   *   <li>지난 건너뛸 날이면 글 없이 그다음 회차로 넘어간다 — 밀린 날을 확인마다 하루씩 밟지 않게 여기서 한 번에 넘긴다.
+   * </ul>
+   *
+   * 공휴일 표는 한 번만 읽는다({@link IssueRecurrenceSkipDays#predicateFrom} — 날짜마다 읽으면 긴 휴무 뒤 잠근 행 하나가 수백 번
+   * 조회한다). 읽지 못하면(조회 실패) 지난 회차가 건너뛸 날인지 알 수 없으니 되살리지 않고 지금 이후 첫 회차로 넘긴다 — 건너뛰라고 한 공휴일 회차를 늦게 돌리지
+   * 않게(fail-closed). 표 기간({@value IssueRecurrenceSkipDays#WINDOW_DAYS}일)을 넘는 긴 휴무도 지금 이후로 넘긴다. 다음
+   * 회차가 없으면 null.
+   */
+  private Instant nextAfterSkippedDay(IssueRecurrenceRow row, LocalDate day, Instant now) {
+    Instant next =
+        rules.nextRunAfter(row.rrule(), row.runTime(), IssueRecurrenceRules.endOfDay(day));
+    if (next == null || !next.isBefore(now)) return next;
+    Predicate<LocalDate> skip;
+    try {
+      skip = skipDays.predicateFrom(day.plusDays(1));
+    } catch (RuntimeException e) {
+      log.warn("[recurrence] 공휴일 기간 조회 실패 — 지난 회차를 되살리지 않고 지금 이후로 넘긴다. day={}", day, e);
+      return rules.nextRunAfter(row.rrule(), row.runTime(), now);
+    }
+    LocalDate today = now.atZone(IssueRecurrenceRules.KST).toLocalDate();
+    LocalDate windowEnd = day.plusDays(1 + IssueRecurrenceSkipDays.WINDOW_DAYS);
+    while (next != null && next.isBefore(now)) {
+      LocalDate nextDay = next.atZone(IssueRecurrenceRules.KST).toLocalDate();
+      if (!nextDay.isBefore(windowEnd)) break;
+      if (nextDay.equals(today) || !skip.test(nextDay)) return next;
+      next = rules.nextRunAfter(row.rrule(), row.runTime(), IssueRecurrenceRules.endOfDay(nextDay));
+    }
+    // 표 기간을 넘긴 긴 휴무 — 지금 이후 첫 회차로 넘긴다(그때 다시 건너뛸 날인지 본다).
+    if (next != null && next.isBefore(now))
+      next = rules.nextRunAfter(row.rrule(), row.runTime(), now);
+    return next;
   }
 
   /** 다음 회차를 더는 계산할 수 없을 때(runOne·skipRun 공통) 반복을 끄고 안내 글과 「차단됨」 기록을 남긴다. */
