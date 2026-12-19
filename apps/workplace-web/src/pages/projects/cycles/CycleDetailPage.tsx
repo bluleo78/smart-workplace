@@ -14,6 +14,7 @@ import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { useDocumentTitle } from '@/hooks/useDocumentTitle';
 import { useIsMobile } from '@/hooks/useIsMobile';
 import { isNotFoundError } from '@/lib/api-error';
+import { showsLoadError } from '@/lib/queryFailure';
 import { cn } from '@/lib/utils';
 
 import { IssueTypeBadge } from '../../../components/issueTypes/IssueTypeBadge';
@@ -92,7 +93,8 @@ function CycleDetail({ projectKey: key, cycleId }: { projectKey: string; cycleId
 
   useDocumentTitle([cycle?.name ?? '사이클', project.data?.name]);
 
-  if (project.error) return <ProjectUnavailableState />;
+  // 404·403 은 접근 불가, 그 밖의 실패(5xx·연결 끊김)는 다시 시도 안내 — 다시 부르는 동안에도 안내를 지킨다(WP-3049).
+  if (showsLoadError(project)) return <ProjectUnavailableState query={project} projectKey={key} />;
 
   const back = () => navigate(`/projects/${key}/cycles`);
   // 같은 문구를 조건과 본문에 두 번 쓰지 않도록 한 번만 만든다.

@@ -11,6 +11,7 @@ import { Button } from '@/components/ui/button';
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { useDocumentTitle } from '@/hooks/useDocumentTitle';
 import { useIsMobile } from '@/hooks/useIsMobile';
+import { showsLoadError } from '@/lib/queryFailure';
 
 import { IssueTypeBadge } from '../../../components/issueTypes/IssueTypeBadge';
 import { useIssueTypes } from '../../../hooks/queries/useIssueTypes';
@@ -61,7 +62,8 @@ export default function VersionDetailPage() {
   // AI 화면 컨텍스트 — 조기 반환 앞에서 한 번만 등록한다(버전을 못 찾으면 null).
   useRegisterAiScreenContext(version ? buildVersionDetailContext({ projectKey: key, version, today }) : null);
 
-  if (project.error) return <ProjectUnavailableState />;
+  // 404·403 은 접근 불가, 그 밖의 실패(5xx·연결 끊김)는 다시 시도 안내 — 다시 부르는 동안에도 안내를 지킨다(WP-3049).
+  if (showsLoadError(project)) return <ProjectUnavailableState query={project} projectKey={key} />;
 
   const back = () => navigate(`/projects/${key}/versions`);
   const dueLabel = version ? daysLeftLabel(version, today) : null;

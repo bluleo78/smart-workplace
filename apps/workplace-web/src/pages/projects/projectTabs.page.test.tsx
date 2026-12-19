@@ -14,6 +14,7 @@ import { issueDetailSubHandlers, recordRequests } from '@/test/kits/projects/iss
 import { projectScreen } from '@/test/kits/projects/projectScreens'
 import { renderRoutesScreen, SCREEN_LOAD_TIMEOUT } from '@/test/kits/projects/routeScreen'
 import { draftTime, readWorkflowYaml, workflowDetail, workflowYamlBox } from '@/test/kits/projects/workflowTestSupport'
+import { clickRetryAndExpectErrorKept, gate } from '@/test/loadErrorRetry'
 import { rememberProjectTab } from '@/test/projectTabMemory'
 import { PAGE_LOAD_TIMEOUT, renderPage, settleHistory } from '@/test/renderPage'
 import type { ProjectResponse } from '@/types/project'
@@ -505,6 +506,29 @@ describe('프로젝트 탭 — 마지막 탭으로 되돌리기', () => {
     expect(screen.queryByRole('tablist')).not.toBeInTheDocument()
     expect(getItem.mock.calls.filter(([k]) => k === STORE_KEY)).toEqual([])
     expect(stored()).toBeNull()
+  })
+
+  // WP-3049 — 5xx 는 없음·권한 없음이 아니라 일시 장애다. 안내를 가르고, 다시 부르는 동안에도 안내를 지킨다.
+  test('프로젝트 조회가 500 이면 「불러오지 못했습니다」+ 다시 시도 — 다시 부르는 동안 안내가 남고, 성공하면 탭 줄이 뜬다', async () => {
+    const release = gate()
+    let calls = 0
+    const { user } = renderRoutesScreen(tabRoutes, `/projects/${KEY}`, {
+      projectTabs: NO_MEMORY,
+      handlers: [
+        http.get(`/api/v1/projects/${KEY}`, async () => {
+          calls += 1
+          if (calls === 1) return HttpResponse.json({ status: 500, message: '서버 오류' }, { status: 500 })
+          await release.promise
+          return HttpResponse.json(createProject({ key: KEY }))
+        }),
+      ],
+    })
+    expect(await screen.findByText('프로젝트를 불러오지 못했습니다', {}, { timeout: SCREEN_LOAD_TIMEOUT })).toBeInTheDocument()
+    expect(screen.queryByText('요청한 프로젝트가 존재하지 않거나 접근 권한이 없습니다.')).not.toBeInTheDocument()
+    await clickRetryAndExpectErrorKept(user, 'project-load-error', () => calls)
+    release.release()
+    expect(await screen.findByRole('navigation', { name: '프로젝트 탭' }, { timeout: SCREEN_LOAD_TIMEOUT })).toBeInTheDocument()
+    expect(screen.queryByTestId('project-load-error')).not.toBeInTheDocument()
   })
 })
 
