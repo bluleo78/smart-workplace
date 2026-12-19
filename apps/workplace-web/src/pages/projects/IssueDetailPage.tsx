@@ -10,6 +10,7 @@ import { useAssistant } from '@/components/ai/AIAssistantContext';
 import { useRegisterAiScreenContext } from '@/components/ai/screen-context/useAiScreenContext';
 import { Page, pageGutterClass } from '@/components/layout/Page';
 import { ResourceErrorState } from '@/components/layout/ResourceErrorState';
+import { LoadErrorState } from '@/components/LoadErrorState';
 import { type EditBarControls, MobileEditBar } from '@/components/mobile/MobileEditBar';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/overlay/dropdown-menu';
 import { CopyLinkButton } from '@/components/share/CopyLinkButton';
@@ -36,6 +37,7 @@ import { commentIdFromHash } from '@/lib/issueCommentLink';
 import { isClosedStatus } from '@/lib/issueGrouping';
 import { parseIssueNumberParam } from '@/lib/issueKey';
 import { projectIssuesPath } from '@/lib/projectTabPaths';
+import { failedWithoutData, useFailureKindWithoutData } from '@/lib/queryFailure';
 import type { ShareTarget } from '@/lib/shareTarget';
 import { cn } from '@/lib/utils';
 
@@ -61,7 +63,7 @@ import { useIsMobile } from '../../hooks/useIsMobile';
 import { useReturnOnEscape, useReturnToIssueOrigin } from '../../hooks/useIssueOrigin';
 import { aiClassifyApplyToast } from '../../lib/aiClassifyResult';
 import { buildIssueDetailContext } from '../../lib/aiScreenContext/builders/issue';
-import { extractApiError, isNotFoundError } from '../../lib/api-error';
+import { extractApiError, isNotFoundOrForbiddenError } from '../../lib/api-error';
 import { issueDeleteChildrenWarning, issueDeleteEntityName } from '../../lib/issueDeleteText';
 import { releasesParentType } from '../../lib/issueTypeParentLink';
 import { isProjectOwner, workflowLockedNotice } from '../../lib/projectPermissions';
@@ -101,7 +103,7 @@ export default function IssueDetailPage() {
   // 개인 프로젝트 여부 판별 — 개인 프로젝트의 이슈는 풀페이지 대신 패널로 귀결시킨다.
   const project = useProject(key);
   const issueQuery = useIssue(key, issueNumber, { prefetchWorkflow: true });
-  const { data, isLoading, error, refetch } = issueQuery;
+  const { data, isLoading, error } = issueQuery;
   // 탭 제목 — 「{키-번호} {제목}」(WP-814). 불러오기 전에는 주소 기본값(작업 관리).
   useDocumentTitle([data && `${data.summary.projectKey}-${data.summary.number} ${data.summary.title}`]);
   // 409(버전 충돌)는 useVersionedPatch 가 판정해 안내하므로 useUpdateIssue 의 충돌 토스트는 끈다(WP-2095).
@@ -193,9 +195,12 @@ export default function IssueDetailPage() {
   // 삭제 확인 다이얼로그 open 상태 — shadcn AlertDialog 제어형.
   const [deletePending, setDeletePending] = useState(false);
   // 채팅 드로워 open 상태 — URL ?chat=1 (시스템 뒤로가기가 드로워부터 닫도록, H2). 헤더 채팅 버튼으로 연다.
-  // 팀 이슈 상세를 그릴 준비가 됐는지 — 이슈를 받았고, 없는 이슈가 아니며, 팀 프로젝트로 확정됐다(개인이면 패널로 리다이렉트).
+  // 없거나 볼 수 없는 이슈(404·403)인지 — 다시 부르는 동안(TanStack 이 pending 으로 돌림)에도 마지막 실패 종류를 잇는다(WP-3048, lib/queryFailure).
+  // 아래 「찾을 수 없음」 카드와 준비 판정이 함께 쓴다 — 남은 데이터가 있는 채 403 이 와도 서랍·ESC 가 카드 뒤에서 걸리지 않게.
+  const issueGone = useFailureKindWithoutData(issueQuery, `${key}-${issueNumber}`, isNotFoundOrForbiddenError) === true;
+  // 팀 이슈 상세를 그릴 준비가 됐는지 — 이슈를 받았고, 없거나 볼 수 없는 이슈가 아니며, 팀 프로젝트로 확정됐다(개인이면 패널로 리다이렉트).
   // 채팅 서랍 펴기(WP-1414)와 ESC 복귀(#885)가 같은 조건을 쓴다.
-  const teamIssueReady = !!data && !isNotFoundError(error) && project.data != null && project.data.type !== 'PERSONAL';
+  const teamIssueReady = !!data && !issueGone && project.data != null && project.data.type !== 'PERSONAL';
   // 알림·링크로 서랍이 열린 채 들어오면 「이슈 → 채팅」 두 항목으로 펴서 닫기가 이슈 상세로 돌아오게 한다(WP-1414).
   // 준비된 뒤에만 편다 — 개인 프로젝트는 아래 리다이렉트(WP-1372)가 chat 을 넘겨받아야 하고,
   // 로딩·없는 이슈 화면엔 서랍이 없어 항목만 늘어난다.
@@ -259,12 +264,11 @@ export default function IssueDetailPage() {
     return <Navigate to={projectIssuesPath(key, params.toString())} replace />; // 이슈 목록 고정 주소(WP-2085)
   }
 
-  if (isLoading) return <p className="w-full p-6 text-muted-foreground">로딩 중…</p>;
   // 원격 삭제(resource.changed deleted) 후 재조회가 404 면 TanStack Query 가 마지막 data 를 남기므로,
   // data 유무보다 먼저 404 를 확인해 stale 이슈(편집 컨트롤 포함) 대신 not-found 상태를 보여준다.
-  // 주소의 번호가 1 이상의 정수가 아니면(/issues/abc) 조회 자체를 하지 않으므로 같은 not-found 로 보인다(WP-925) —
-  // 아래의 「다시 시도」 안내는 다시 해도 소용이 없다.
-  if (isNotFoundError(error) || !(Number.isInteger(issueNumber) && issueNumber > 0))
+  // 주소의 번호가 1 이상의 정수가 아니면(/issues/abc) 조회 자체를 하지 않으므로 같은 not-found 로 보인다(WP-925).
+  // 403(접근 권한 없음)도 같은 카드다 — 카드 설명이 「삭제되었거나 접근 권한이 없습니다」이고 다시 시도해도 같다(WP-3048).
+  if (issueGone || !(Number.isInteger(issueNumber) && issueNumber > 0))
     return (
       <ResourceErrorState
         icon={FileQuestion}
@@ -274,12 +278,19 @@ export default function IssueDetailPage() {
         onAction={() => navigate(projectTabPath(key, 'issues'), { state: ISSUES_TAB_STATE })}
       />
     );
-  if (!data) return (
-    <div className="w-full p-6 text-center">
-      <p className="text-sm text-destructive mb-2">이슈를 찾을 수 없습니다</p>
-      <Button variant="outline" size="sm" onClick={() => refetch()}>다시 시도</Button>
-    </div>
-  );
+  // 그 밖의 데이터 없는 실패(5xx·네트워크)는 이슈가 없다는 뜻이 아니다 — 불러오기 실패 안내와 다시 시도(WP-3048).
+  // 로딩 판정보다 먼저 본다 — 다시 시도로 pending 이 되어도 안내를 그대로 두어 「로딩 중…」으로 바뀌며 초점을 잃지 않게(failedWithoutData, WP-881).
+  if (failedWithoutData(issueQuery) || (!isLoading && !data))
+    return (
+      <LoadErrorState
+        title="이슈를 불러오지 못했습니다"
+        titleAs="h1"
+        testId="issue-detail-load-error"
+        queries={[issueQuery]}
+        error={error}
+      />
+    );
+  if (isLoading || !data) return <p className="w-full p-6 text-muted-foreground">로딩 중…</p>;
 
   const { summary, body, comments, history } = data;
   // SUBTASK 여부 — 부모 슬롯(SUBTASK 만) / 자식 섹션(비SUBTASK 만) 분기에 사용 (Phase 4a).
