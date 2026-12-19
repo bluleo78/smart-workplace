@@ -82,9 +82,8 @@ public final class MoveRules {
     List<MoveViolation> violations =
         new ArrayList<>(OutputRules.check(state.model(), from, outcome, request.outputs()));
     // 의견 없음 = 그려지는 글자가 없음 — 댓글 API 의 @VisibleText(WP-777)와 같은 기준이라 제로폭만 있는 빈 댓글이 생기지 않는다.
-    // 질문 결과는 정의의 requireComment 와 상관없이 의견이 필수다(WP-3073, OutputRules.commentRequired) — 선언된
-    // requireComment 와 겹쳐도
-    // 위반은 한 번만 쌓인다.
+    // 질문 결과는 정의의 requireComment 와 상관없이 의견이 필수다(WP-3073, OutputRules.commentRequired).
+    // 선언된 requireComment 와 겹쳐도 위반은 한 번만 쌓인다.
     if (OutputRules.commentRequired(state.model(), from, outcome)
         && (request.comment() == null || !PersonNames.hasVisibleChar(request.comment()))) {
       violations.add(MoveViolation.commentRequired());

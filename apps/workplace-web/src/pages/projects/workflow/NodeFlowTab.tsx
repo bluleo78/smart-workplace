@@ -9,7 +9,7 @@ import type { WorkflowProblem } from '@/lib/workflows'
 
 import { CollapsibleRow } from './CollapsibleRow'
 import {
-  applyOrRefuse, askFixFor, askTarget, type DrawerFocus, moveTargets, nextOutcomeName, nodeLabel, type NodeTabProps, type PlacedProblem, worstLevel,
+  applyOrRefuse, askFixFor, askTarget, type DrawerFocus, isQuestionOutcome, moveTargets, nextOutcomeName, nodeLabel, type NodeTabProps, type PlacedProblem, worstLevel,
 } from './drawerModel'
 import { DrawerSection } from './DrawerShell'
 import { FieldProblems } from './FieldProblems'
@@ -37,9 +37,12 @@ function outcomeTitle(outcome: Outcome): string {
 /**
  * 결과 한 줄(WP-2179) — 접힌 머리 「<이름> → <도착 노드>」, 의견 필수면 오른쪽 「의견 필수」.
  * 펼치면 「이름」 | 「다음」(도착 노드), 「의견 필수」 체크박스. 휴지통은 「<이름> 결과 지우기」.
+ * 질문 결과(question)는 서버가 늘 의견을 요구하므로(WP-3073) 체크된 채 비활성으로 두고 그 까닭을 한 줄 보인다.
  */
-function OutcomeRow({ outcome, targets, graph, readOnly, open, onOpenChange, problems, onChange, onRemove }: {
+function OutcomeRow({ outcome, question, targets, graph, readOnly, open, onOpenChange, problems, onChange, onRemove }: {
   outcome: Outcome
+  /** 질문 결과(도착 노드의 returnTo 가 이 노드) — 의견이 늘 필수다 */
+  question: boolean
   /** 「다음」에 고를 수 있는 노드(moveTargets) */
   targets: GraphNode[]
   graph: NodeTabProps['graph']
@@ -54,12 +57,14 @@ function OutcomeRow({ outcome, targets, graph, readOnly, open, onOpenChange, pro
   const id = useId()
   const title = outcomeTitle(outcome)
   const target = graph.nodes.find((n) => n.key === outcome.to)
+  // 질문 결과는 정의의 requireComment 와 상관없이 의견이 필수다 — 접힌 머리 「의견 필수」와 체크박스를 서버 판정에 맞춘다
+  const commentRequired = outcome.requireComment || question
   return (
     <CollapsibleRow
       title={title}
       // 도착이 비었으면 화살표 글을 그리지 않는다
       titleSuffix={outcome.to ? `→ ${nodeLabel(target, outcome.to)}` : undefined}
-      summary={outcome.requireComment ? '의견 필수' : undefined}
+      summary={commentRequired ? '의견 필수' : undefined}
       problemLevel={worstLevel(problems)}
       open={open}
       onOpenChange={onOpenChange}
@@ -93,12 +98,13 @@ function OutcomeRow({ outcome, targets, graph, readOnly, open, onOpenChange, pro
       </div>
       <label className="flex items-center gap-2 text-sm pointer-coarse:min-h-10">
         <Checkbox
-          checked={outcome.requireComment}
-          disabled={readOnly}
+          checked={commentRequired}
+          disabled={readOnly || question}
           onCheckedChange={(v) => onChange({ ...outcome, requireComment: v === true })}
         />
         의견 필수
       </label>
+      {question && <p className="text-xs text-muted-foreground">질문은 늘 의견이 필요합니다</p>}
       <FieldProblems problems={problems} />
     </CollapsibleRow>
   )
@@ -180,6 +186,7 @@ export function NodeFlowTab({ yaml, graph, nodeKey, detail, readOnly, onChange, 
             <OutcomeRow
               key={outcome.key}
               outcome={outcome}
+              question={isQuestionOutcome(graph, nodeKey, outcome.to)}
               targets={targets}
               graph={graph}
               readOnly={readOnly}

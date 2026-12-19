@@ -123,6 +123,26 @@ it('requireComment_writesYaml_andShowsInHead', async () => {
   expect(rowHead('제출')).toHaveTextContent(/의견 필수$/)
 })
 
+// WP-3073 리뷰 후속 — 질문 결과(도착 노드의 returnTo 가 이 노드)는 서버가 늘 의견을 요구하므로, 정의에 requireComment 가 없어도
+// 「의견 필수」가 체크된 채 비활성이고 까닭 한 줄과 접힌 머리 「의견 필수」가 보인다. 질문이 아닌 결과는 그 한 줄이 없다.
+it('questionOutcome_commentRequiredCheckedDisabled_withReason', async () => {
+  const initial = YAML.replace('ask: { to: answer, requireComment: true }', 'ask: { to: answer }')
+  renderWithProviders(<Harness nodeKey="build" initial={initial} />)
+  expect(rowHead('질문')).toHaveTextContent(/의견 필수$/)
+  await userEvent.click(rowHead('질문'))
+  const box = within(outcomes()).getByRole('checkbox', { name: '의견 필수' })
+  expect(box).toBeChecked()
+  expect(box).toBeDisabled()
+  expect(within(outcomes()).getByText('질문은 늘 의견이 필요합니다')).toBeInTheDocument()
+})
+
+it('nonQuestionOutcome_noQuestionReason', async () => {
+  renderWithProviders(<Harness nodeKey="build" />)
+  await userEvent.click(rowHead('제출'))
+  expect(within(outcomes()).getByRole('checkbox', { name: '의견 필수' })).toBeEnabled()
+  expect(within(outcomes()).queryByText('질문은 늘 의견이 필요합니다')).not.toBeInTheDocument()
+})
+
 it('emptyName_headShowsNoName', async () => {
   renderWithProviders(<Harness nodeKey="build" />)
   await userEvent.click(rowHead('제출'))
