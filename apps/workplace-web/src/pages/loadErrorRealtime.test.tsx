@@ -30,9 +30,44 @@ function failingThenOk(path: string, body: JsonBodyType) {
   return { state, handler }
 }
 
+/**
+ * 첫 조회는 바로 실패하고, 그 뒤 재조회는 release() 로 열어 주기 전까지 pending 으로 붙잡는다 —
+ * 재조회 중(TanStack Query 가 데이터 없이 실패한 쿼리를 다시 부르면 status 가 pending)의 화면을
+ * 관찰하기 위한 것(WP-881, WP-3047). 안내가 스켈레톤으로 사라지는지 그 창에서 본다.
+ */
+function failingThenOkHeld(path: string, body: JsonBodyType) {
+  const state = { failing: true, calls: 0, recover: () => void (state.failing = false) }
+  let open: (() => void) | null = null
+  const handler = http.get(path, async () => {
+    state.calls += 1
+    // 첫 조회는 그대로 답하고, 재조회부터는 테스트가 열어 줄 때까지 붙잡는다.
+    if (state.calls > 1) await new Promise<void>((resolve) => { open = resolve })
+    return state.failing ? HttpResponse.json({ message: '서버 오류' }, { status: 500 }) : HttpResponse.json(body)
+  })
+  const release = () => {
+    const resume = open
+    open = null
+    resume?.()
+  }
+  return { state, handler, release }
+}
+
 const synthesisDashboard = http.get('/api/v1/me/dashboard', () =>
   HttpResponse.json({ widgets: [{ id: 'synthesis', type: 'synthesis', count: 5, hidden: false }] }),
 )
+
+// 최근 대화 1건을 만드는 메시징 요약 — 「지금 신경 쓸 일」에 행이 하나는 있는 상태가 필요할 때 쓴다(같은 payload 두 곳 중복 제거).
+const messagingOneRow = () =>
+  http.get('/api/v1/me/messaging-summary', () =>
+    HttpResponse.json({
+      unreadConversationCount: 1, needsReplyCount: 0, aiAttentionCount: 1, attentionCount: 1,
+      recent: [{
+        kind: 'CHANNEL', conversationId: 5, label: '#dev', lastAuthorName: '박서연', lastMessagePreview: '배포 확인 부탁',
+        lastMessageAt: new Date(Date.now() - 5 * 60 * 1000).toISOString(), unreadCount: 1, mentioned: false,
+        needsReply: false, newThreadReplyCount: 0, aiReason: '배포 여부 질문',
+      }],
+    }),
+  )
 
 describe('목록 불러오기 실패 상태 (WP-865)', () => {
   // 공간 목록이 실패하면 사이드바·본문 모두 실패 안내, 다시 시도하면 첫(개인) 공간으로 들어가고 사이드바 목록이 돌아온다.
@@ -134,40 +169,90 @@ describe('목록 불러오기 실패 상태 (WP-865)', () => {
       handlers: [
         synthesisDashboard,
         http.get('/api/v1/me/mail-summary', () => HttpResponse.json({ message: '서버 오류' }, { status: 500 })),
-        http.get('/api/v1/me/messaging-summary', () =>
-          HttpResponse.json({
-            unreadConversationCount: 1, needsReplyCount: 0, aiAttentionCount: 1, attentionCount: 1,
-            recent: [{
-              kind: 'CHANNEL', conversationId: 5, label: '#dev', lastAuthorName: '박서연', lastMessagePreview: '배포 확인 부탁',
-              lastMessageAt: new Date(Date.now() - 5 * 60 * 1000).toISOString(), unreadCount: 1, mentioned: false,
-              needsReply: false, newThreadReplyCount: 0, aiReason: '배포 여부 질문',
-            }],
-          }),
-        ),
+        messagingOneRow(),
       ],
     })
     expect(await screen.findByTestId('dashboard-attention-focus', {}, { timeout: PAGE_LOAD_TIMEOUT })).toHaveTextContent('#dev')
     expect(await screen.findByTestId('dashboard-attention-partial-error')).toHaveTextContent('일부 항목을 불러오지 못했습니다')
   })
 
-  // AI 우선순위는 정렬 점수만 주므로, 그것만 실패하면 빈 상태는 그대로 「다 확인했습니다」(실패 안내 없음).
-  test('홈 — AI 우선순위만 실패하면 빈 상태는 그대로 「다 확인했습니다」', async () => {
-    let answered = false
+  // AI 우선순위만 실패해도 빈 목록을 「다 확인했습니다」라고 말하지 않는다 — 실패 안내와 다시 시도를 보이고,
+  // 다시 시도가 성공하면 「다 확인했습니다」로 돌아온다(WP-3047).
+  test('홈 — AI 우선순위만 실패하면 빈 상태 대신 실패 안내와 다시 시도를 보인다', async () => {
+    const priority = failingThenOkHeld('/api/v1/me/priority-items', { items: [] })
+    const { user } = renderPage('/', { handlers: [synthesisDashboard, priority.handler] })
+    expect(await screen.findByTestId('dashboard-attention-error', {}, { timeout: PAGE_LOAD_TIMEOUT })).toHaveTextContent('지금 신경 쓸 일을 불러오지 못했습니다')
+    expect(screen.queryByTestId('dashboard-attention-empty')).not.toBeInTheDocument()
+    // 우선순위 실패 응답이 화면에 반영된 뒤에 본다 — 응답 전에 보면 실패를 안내로 바꾸는 결함도 통과해 버린다.
+    await waitFor(() => expect(priority.state.calls).toBeGreaterThan(0))
+    await act(() => new Promise((r) => setTimeout(r, 50)))
+    // 다시 시도하는 동안(재조회가 pending 으로 붙잡힌 창)에도 안내는 남는다 — 그때 스켈레톤으로 바뀌면
+    // 안내 → 스켈레톤 → 안내 요동이 나고 키보드 초점이 흐른다(TanStack Query 가 status 를 pending 으로 돌린다, WP-881).
+    const callsBeforeRetry = priority.state.calls
+    await user.click(screen.getByTestId('dashboard-attention-error-retry'))
+    await waitFor(() => expect(priority.state.calls).toBeGreaterThan(callsBeforeRetry))
+    expect(screen.getByTestId('dashboard-attention-error')).toBeInTheDocument()
+    expect(screen.queryByTestId('dashboard-attention-skeleton')).not.toBeInTheDocument()
+    expect(screen.queryByTestId('dashboard-attention-empty')).not.toBeInTheDocument()
+    // 재조회를 열어 실패로 마무리해도 안내는 그대로다.
+    priority.release()
+    await act(() => new Promise((r) => setTimeout(r, 50)))
+    expect(screen.getByTestId('dashboard-attention-error')).toBeInTheDocument()
+    expect(screen.queryByTestId('dashboard-attention-empty')).not.toBeInTheDocument()
+    // 다시 시도가 성공하면 「다 확인했습니다」로 돌아온다.
+    priority.state.recover()
+    const callsBeforeSuccess = priority.state.calls
+    await user.click(screen.getByTestId('dashboard-attention-error-retry'))
+    await waitFor(() => expect(priority.state.calls).toBeGreaterThan(callsBeforeSuccess))
+    priority.release()
+    expect(await screen.findByTestId('dashboard-attention-empty')).toHaveTextContent('다 확인했습니다')
+    expect(screen.queryByTestId('dashboard-attention-error')).not.toBeInTheDocument()
+  })
+
+  // 행이 있는데 AI 우선순위만 실패하면 — 실제로 빠진 항목이 없으므로 일부 실패 배너를 띄우지 않는다(WP-3047).
+  // 우선순위는 정렬 점수만 주어 행을 만들지 않으므로 failedSources(부분 배너)에 넣지 않는다.
+  test('홈 — 행이 있는데 AI 우선순위만 실패하면 일부 실패 배너는 없다', async () => {
+    const priorityFail = failingThenOk('/api/v1/me/priority-items', { items: [] })
     renderPage('/', {
       handlers: [
         synthesisDashboard,
-        http.get('/api/v1/me/priority-items', () => {
-          answered = true
-          return HttpResponse.json({ message: '서버 오류' }, { status: 500 })
-        }),
+        // 행을 만드는 소스는 정상(행 1개).
+        messagingOneRow(),
+        priorityFail.handler,
       ],
     })
-    expect(await screen.findByTestId('dashboard-attention-empty', {}, { timeout: PAGE_LOAD_TIMEOUT })).toHaveTextContent('다 확인했습니다')
-    // 우선순위 실패 응답이 화면에 반영된 뒤에 본다 — 응답 전에 보면 실패를 안내로 바꾸는 결함도 통과해 버린다.
-    await waitFor(() => expect(answered).toBe(true))
+    expect(await screen.findByTestId('dashboard-attention-focus', {}, { timeout: PAGE_LOAD_TIMEOUT })).toBeInTheDocument()
+    // 우선순위 실패가 화면에 반영된 뒤에 본다 — 배너 부재 단언이 실제 실패 상태에서 검증되게.
+    await waitFor(() => expect(priorityFail.state.calls).toBeGreaterThan(0))
     await act(() => new Promise((r) => setTimeout(r, 50)))
-    expect(screen.getByTestId('dashboard-attention-empty')).toHaveTextContent('다 확인했습니다')
+    expect(screen.queryByTestId('dashboard-attention-partial-error')).not.toBeInTheDocument()
     expect(screen.queryByTestId('dashboard-attention-error')).not.toBeInTheDocument()
+  })
+
+  // 우선순위 응답 전에는 빈 목록을 확정할 수 없다 — 4 소스가 빈 값으로 먼저 도착해도 「다 확인했습니다」를 먼저 그리면
+  // 500 도착 시 실패 안내로 바뀌는 플리커가 난다. 스켈레톤으로 기다렸다가 실패 안내로 잇는다(WP-3047).
+  test('홈 — 우선순위 응답 전에는 「다 확인했습니다」를 먼저 그리지 않는다', async () => {
+    // 우선순위 첫 응답을 테스트가 직접 열어 준다 — 벽시계 delay 에 기대면 부하가 큰 실행에서 깨진다(WP-3047).
+    let releasePriority: () => void = () => {}
+    const priorityGate = new Promise<void>((resolve) => {
+      releasePriority = resolve
+    })
+    const prioritySlowFail = http.get('/api/v1/me/priority-items', async () => {
+      await priorityGate
+      return HttpResponse.json({ message: '서버 오류' }, { status: 500 })
+    })
+    renderPage('/', { handlers: [synthesisDashboard, prioritySlowFail] })
+    // 4 소스와 기준일 확정은 카운트 칸 스켈레톤이 모두 사라졌는지로 본다 — 이 전에는 기준일 미확정·소스 로딩만으로도
+    // 「지금 신경 쓸 일」 스켈레톤이 나와, 스켈레톤 단언이 초기 로딩에 걸려 검증 없이 통과할 수 있다.
+    // 카운트 칸은 리마운트될 수 있어 매번 다시 조회한다 — 넘겨 둔 DOM 노드가 떨어지면 단언이 헛통과한다.
+    await waitFor(() => expect(screen.getByTestId('dashboard-counts').querySelectorAll('[data-slot="skeleton"]')).toHaveLength(0))
+    expect(await screen.findByTestId('dashboard-attention-skeleton', {}, { timeout: PAGE_LOAD_TIMEOUT })).toBeInTheDocument()
+    expect(screen.queryByTestId('dashboard-attention-empty')).not.toBeInTheDocument()
+    // 우선순위 응답을 열어 500 을 보낸다 — 도착하면 Task 1 의 실패 안내로 바뀐다.
+    await act(async () => {
+      releasePriority()
+    })
+    expect(await screen.findByTestId('dashboard-attention-error', {}, { timeout: PAGE_LOAD_TIMEOUT })).toBeInTheDocument()
   })
 })
 
