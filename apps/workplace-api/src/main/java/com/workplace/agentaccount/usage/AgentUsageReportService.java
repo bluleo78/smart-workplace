@@ -27,8 +27,8 @@ public class AgentUsageReportService {
   private final AgentAccountUsageCollector collector;
 
   /**
-   * 보고를 저장한다(저장 조건은 클래스 설명). 사용률은 소수 둘째 자리로 반올림(HALF_UP)하고 한도 도달 여부는 provider 가 알리지 않으므로 false — 한도
-   * 판정은 사용률(100% 이상)로 한다. 한도에 새로 닿으면 수집기의 저장 경로가 활성 관리자에게 알린다.
+   * 보고를 저장한다(저장 조건은 클래스 설명 — 창이 하나도 없는 보고는 수집기가 버린다). 사용률은 소수 둘째 자리로 반올림(HALF_UP)하고 한도 도달 여부는
+   * provider 가 알리지 않으므로 false — 한도 판정은 사용률(100% 이상)로 한다. 한도에 새로 닿으면 수집기의 저장 경로가 활성 관리자에게 알린다.
    */
   public void report(long agentUserId, AgentUsageReportRequest req) {
     Long tenantId = TenantContext.get();

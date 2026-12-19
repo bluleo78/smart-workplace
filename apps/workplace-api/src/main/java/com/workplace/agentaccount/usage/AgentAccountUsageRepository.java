@@ -88,14 +88,15 @@ public class AgentAccountUsageRepository {
   }
 
   /**
-   * 조회 성공을 저장한다 — {@code replaceWindows} 가 true 면 받은 창 밖의 스냅샷 행을 먼저 지운다(WP-3042). Pod 보고는 agy 가 그때
-   * 내는 창 전부라, 보고에서 빠진 창은 더는 없는 창이다 — 지우지 않으면 초기화 시각 없이 100% 로 남은 옛 창이 계정을 한도 도달로 영영 붙잡는다. 서버 조회는 일부
-   * 창만 올 수 있어 false(없는 창은 이전 값 유지).
+   * 조회 성공을 저장한다 — {@code replaceWindows} 가 true 면 받은 창 밖의 스냅샷 행을 먼저 지운다(WP-3042) — 받은 창이 없으면 지우지
+   * 않는다(WP-3090). Pod 보고는 agy 가 그때 내는 창 전부라, 보고에서 빠진 창은 더는 없는 창이다 — 지우지 않으면 초기화 시각 없이 100% 로 남은 옛
+   * 창이 계정을 한도 도달로 영영 붙잡는다. 서버 조회는 일부 창만 올 수 있어 false(없는 창은 이전 값 유지).
    */
   @Transactional
   public void saveSuccess(
       long accountId, List<UsageSnapshot> windows, boolean limitReached, boolean replaceWindows) {
-    if (replaceWindows) {
+    // 빈 목록이면 notIn([]) 이 모든 창을 지우므로 건너뛴다(WP-3090) — 받은 창이 없으면 지울 근거도 없다.
+    if (replaceWindows && !windows.isEmpty()) {
       dsl.deleteFrom(AGENT_ACCOUNT_USAGE)
           .where(AGENT_ACCOUNT_USAGE.ACCOUNT_ID.eq(accountId))
           .and(

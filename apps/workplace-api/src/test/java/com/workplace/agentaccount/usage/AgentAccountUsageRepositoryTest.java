@@ -199,6 +199,36 @@ class AgentAccountUsageRepositoryTest extends IntegrationTestBase {
     assertThat(check.errorCode()).isNull();
   }
 
+  /** WP-3090: 빈 창 목록으로 저장해도(replaceWindows 여부와 무관) 저장된 창을 지우지 않는다. */
+  @Test
+  void saveSuccess_replaceWithEmptyList_keepsWindows() {
+    Instant t0 = Instant.parse("2026-11-09T00:00:00Z");
+    usage.saveSuccess(
+        account,
+        List.of(snap(UsageWindow.FIVE_HOUR, "10.00", t0), snap(UsageWindow.WEEKLY, "20.00", t0)),
+        false);
+
+    usage.saveSuccess(account, List.of(), false, true);
+    assertWindowsUnchanged(t0);
+
+    usage.saveSuccess(account, List.of(), false, false);
+    assertWindowsUnchanged(t0);
+  }
+
+  /** 5시간 10%·주간 20% 두 창이 처음 값 그대로 남아 있는지 확인한다. */
+  private void assertWindowsUnchanged(Instant observedAt) {
+    List<UsageSnapshot> got = usage.findSnapshots(List.of(account)).get(account);
+    assertThat(got).hasSize(2);
+    UsageSnapshot five =
+        got.stream().filter(s -> s.window() == UsageWindow.FIVE_HOUR).findFirst().orElseThrow();
+    UsageSnapshot week =
+        got.stream().filter(s -> s.window() == UsageWindow.WEEKLY).findFirst().orElseThrow();
+    assertThat(five.usedPercent()).isEqualByComparingTo("10.00");
+    assertThat(five.observedAt()).isEqualTo(observedAt);
+    assertThat(week.usedPercent()).isEqualByComparingTo("20.00");
+    assertThat(week.observedAt()).isEqualTo(observedAt);
+  }
+
   @Test
   void saveFailure_keepsSnapshots() {
     Instant t0 = Instant.parse("2026-11-09T00:00:00Z");

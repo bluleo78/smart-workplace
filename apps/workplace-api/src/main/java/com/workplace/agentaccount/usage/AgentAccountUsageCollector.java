@@ -241,9 +241,9 @@ public class AgentAccountUsageCollector {
    *
    * <p>현재 테넌트(TenantContext)가 tenantId 로 서 있어야 한다.
    *
-   * <p>보고에 없는 창의 옛 값은 지운다(보고는 그때 있는 창 전부다).
+   * <p>보고에 없는 창의 옛 값은 지운다(보고는 그때 있는 창 전부다). 창이 하나도 없는 보고는 저장하지 않고 false(WP-3090).
    *
-   * @return 저장했으면 true, 계정이 폐기됐거나 원문 버전이 달라 버렸으면 false
+   * @return 저장했으면 true, 창이 없거나 계정이 폐기됐거나 원문 버전이 달라 버렸으면 false
    */
   public boolean saveReported(
       long tenantId, long accountId, long secretVersion, UsageReading reading) {
@@ -254,7 +254,7 @@ public class AgentAccountUsageCollector {
    * {@link #saveReported(long, long, long, UsageReading)} 와 같되 창을 갈아 끼울지 호출자가 정한다(WP-3043 리뷰) — 모델
    * 목록 받기의 사용량처럼 보고 일부가 버려졌으면 {@code replaceWindows=false} 로 남은 창만 덮어써 버려진 창의 옛 값을 지키게 한다.
    *
-   * @return 저장했으면 true, 계정이 폐기됐거나 원문 버전이 달라 버렸으면 false
+   * @return 저장했으면 true, 창이 없거나 계정이 폐기됐거나 원문 버전이 달라 버렸으면 false
    */
   public boolean saveReported(
       long tenantId,
@@ -262,6 +262,9 @@ public class AgentAccountUsageCollector {
       long secretVersion,
       UsageReading reading,
       boolean replaceWindows) {
+    // 창이 없으면 저장할 값이 없다 — 저장하면 확인 기록이 성공으로 덮인다(WP-3090). HTTP 는 isAnyWindowPresent 로 막지만
+    // 갈아 끼우기(replaceWindows)를 하는 저장 경로가 모두 여기를 지나므로 여기서도 막는다.
+    if (reading.windows().isEmpty()) return false;
     return Boolean.TRUE.equals(
         tx.execute(
             s -> {
