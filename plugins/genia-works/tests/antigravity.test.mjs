@@ -3,7 +3,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { spawn, spawnSync } from 'node:child_process'
 import { mkdtempSync, mkdirSync, writeFileSync, chmodSync, existsSync, statSync, readFileSync, readdirSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { tmpdir, homedir } from 'node:os'
 import { join, dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { EventEmitter } from 'node:events'
@@ -283,6 +283,37 @@ test('mcpConfigJson·hooksJson·mcpConfigWithoutServer: 다른 항목은 두고 
   assert.equal(mcpConfigWithoutServer(undefined), undefined)
 })
 
+// WP-3074 — `.gemini` 글자 없이 홈 폴더를 통째로 훑는 호출(`grep -r refresh_token ~`)이 ~/.gemini 의 토큰을 대화로 흘리지 않게 막는다.
+test('guardDecision: 홈 폴더 통째를 재귀로 읽는 명령은 막는다 (WP-3074)', () => {
+  const H = homedir()
+  const run = (CommandLine) => guardDecision({ toolCall: { name: 'run_command', args: { CommandLine } } })
+  assert.equal(run('grep -r -h refresh_token ~'), RUNNER_KEY_PATH_DENY)
+  assert.equal(run('grep -r oauth $HOME'), RUNNER_KEY_PATH_DENY)
+  assert.equal(run('rg token "' + H + '"'), RUNNER_KEY_PATH_DENY)
+  assert.equal(run('find ~ -type f -exec cat {} +'), RUNNER_KEY_PATH_DENY)
+  // //·/./ 표기로 홈을 다르게 쓴 글도 접힌 뒤에 걸린다.
+  assert.equal(run('cat ~/./*'), RUNNER_KEY_PATH_DENY)
+  assert.equal(run('grep -r x ~//'), RUNNER_KEY_PATH_DENY)
+  // 끝 `/.`·인자 없는 cd·백틱 안의 ~ 도 홈 통째로 보고 막는다(WP-3074 최종 리뷰). 인자 있는 cd 는 통과.
+  assert.equal(run('grep -r refresh_token ~/.'), RUNNER_KEY_PATH_DENY)
+  assert.equal(run('cd && grep -r t .'), RUNNER_KEY_PATH_DENY)
+  assert.equal(run('grep -r t `echo ~`'), RUNNER_KEY_PATH_DENY)
+  assert.equal(run('cd src && ls'), undefined)
+  assert.equal(guardDecision({ toolCall: { name: 'grep_search', args: { SearchPath: H + '/.', Query: 'x' } } }), RUNNER_KEY_PATH_DENY)
+  // 도는 폴더(Cwd)가 홈이거나, 경로 인자가 홈 통째인 도구 호출.
+  assert.equal(guardDecision({ toolCall: { name: 'run_command', args: { CommandLine: 'grep -r x .', Cwd: H } } }), RUNNER_KEY_PATH_DENY)
+  assert.equal(guardDecision({ toolCall: { name: 'grep_search', args: { SearchPath: '~', Query: 'x' } } }), RUNNER_KEY_PATH_DENY)
+  // 홈 아래 구체 경로·홈이 아닌 폴더·홈 아래 하위 폴더에서 도는 명령, 홈과 무관한 글롭은 통과.
+  assert.equal(run('grep -r x .'), undefined)
+  assert.equal(run('cat ~/agents/notes.md'), undefined)
+  assert.equal(run('ls /tmp/x*'), undefined)
+  assert.equal(guardDecision({ toolCall: { name: 'run_command', args: { CommandLine: 'grep -r x .', Cwd: H + '/repo' } } }), undefined)
+  // 다른 실행기는 그대로.
+  assert.equal(toolBlockReason('run_command', { command: 'grep -r x ~' }, { cli: 'codex' }), undefined)
+  // home 옵션을 주면 그 경로가 홈 루트가 된다.
+  assert.equal(toolBlockReason('run_command', { CommandLine: 'grep -r x /srv/agent' }, { cli: 'antigravity', home: '/srv/agent' }), RUNNER_KEY_PATH_DENY)
+})
+
 test('toolBlockReason: antigravity 전용 규칙은 다른 실행기에 번지지 않는다', () => {
   assert.equal(toolBlockReason('bash', { command: 'cat ~/.gemini/config/mcp_config.json' }, { cli: 'codex' }), undefined)
   assert.equal(toolBlockReason('bash', { command: 'ls ~/.gemini/config ~/.gemini/antigravity-cli' }, { cli: 'codex' }), undefined)
@@ -536,4 +567,11 @@ test('gw-antigravity-loop: 시간 상한을 넘긴 회차를 끊고 새 대화�
   // 끊긴 회차가 대화 id(C1)를 알렸어도 이어 받지 않는다.
   assert.ok(!calls[1].argv.includes('--conversation'), '끊긴 다음 회차는 새 대화다')
   assert.ok(calls[1].argv.at(-1).startsWith('직전 회차를 구동기가 끊었다(시간 상한 0.02분 넘김)'), calls[1].argv.at(-1))
+})
+
+// WP-3074 리뷰 — 소문자 설명 인자(description·reason·instructions)의 글 속 `/`·`~` 는 홈 판정에서 오탐하지 않는다.
+test('guardDecision: MCP 도구의 설명 글에 / 나 ~ 가 있어도 막지 않는다 (WP-3074 리뷰)', () => {
+  const call = (args) => guardDecision({ toolCall: { name: 'update_issue', args } })
+  assert.equal(call({ issueKey: 'WP-1', description: 'API / Web 수정, 홈(~) 처리' }), undefined)
+  assert.equal(call({ issueKey: 'WP-1', reason: '끝에 cd' }), undefined)
 })
