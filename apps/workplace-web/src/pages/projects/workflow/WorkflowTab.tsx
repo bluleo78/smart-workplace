@@ -787,7 +787,8 @@ function SelectedWorkflow({ renderPicker, detail, canManage, isLoggingOut, draft
   // 이미 맞춰 둔 부품이라 손으로 aria-disabled·sr-only 설명·클릭 가드를 다시 만들지 않는다. 변경이 없으면 채운 primary 대신 outline 으로 그린다.
   // 되돌리기·초안 저장·충돌 배너의 「최신 초안 불러오기」는 누르면 사라져 포커스가 body 로 떨어진다 — 공용 훅이 그 단추를 키보드로 눌렀을 때만
   // 편집·쓰기가 끝나고 잠깐의 막힘(busy·검사 중·변경 확인 중)이 풀린 뒤 옮긴다(막힘 중엔 게시가 disabled 라 스위치로 잘못 가지 않게).
-  // 대상: 게시가 변경 없음 사유로만 막혔으면 감싸개, 열려 있으면 게시 단추, 오래 막혔으면(ERROR·권한 등, focus() 가 무시된다) 사용 스위치 → 선택된 보기 탭.
+  // 대상: 게시가 변경 없음 사유로만 막혔으면 감싸개, 열려 있으면 게시 단추, 오래 막혔으면(ERROR·권한 등, focus() 가 무시된다)
+  // 사용 스위치(잠겨도 aria-disabled 라 초점을 받는다) → 선택된 보기 탭.
   const publishRef = useRef<HTMLButtonElement | null>(null)
   const switchRef = useRef<HTMLButtonElement | null>(null)
   const tabsListRef = useRef<HTMLDivElement | null>(null)
