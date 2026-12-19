@@ -6,10 +6,10 @@
 //   공통: --context <kube context>  --namespace <기본 smart-workplace>
 //         --context 기본은 노트북이면 iacloud-prod-public, Pod 안(KUBERNETES_SERVICE_HOST 있음)이면 없음(서비스 계정 in-cluster 설정)
 //
-// deploy   릴리스 태그 지점의 차트(git archive v<버전> deploy/helm)와 매니페스트의 digest 고정 이미지로 `helm upgrade --install` 한다.
+// deploy   릴리스 태그 지점의 차트(git archive v<버전> deploy/helm)와 매니페스트의 digest 고정 이미지로 `helm upgrade --install` 한다(kubectl 로 손댄 필드도 차트 값으로 덮는다 — HELM_FORCE_APPLY).
 //          반영 전 배포 체크리스트(checklist.mjs)를 보여 주고 ⚠ 항목이 있으면 확인을 묻는다(--yes 면 생략). 반영 뒤 파드 digest·앱 버전을 확인해
 //          하나라도 어긋나면 종료 코드 1 + 롤백 안내만 한다(자동 롤백 없음 — 스키마가 되돌아가지 않아 사람이 판단한다).
-// rollback 마지막 정상(`deployed`) 리비전으로 `helm rollback` — 실패한 반영이 위에 얹혀 있으면 그 deployed 로 복구하고, 아니면 바로 앞 superseded 로 간다.
+// rollback 마지막 정상(`deployed`) 리비전으로 `helm rollback` 한다(HELM_FORCE_APPLY) — 실패한 반영이 위에 얹혀 있으면 그 deployed 로 복구하고, 아니면 바로 앞 superseded 로 간다.
 //          대상이 전환 이전 리비전(release.version 없음)이면 --force 없이는 거부, 두 릴리스 사이에 마이그레이션이 있으면 「스키마는 되돌아가지 않는다」 경고 후 확인.
 // status   운영 중인(deployed) 리비전·릴리스와 앱별 「매니페스트 digest ↔ 실행 digest」 표(stdout). 실패·진행 중 시도가 위에 있으면 ⚠.
 //
@@ -86,6 +86,12 @@ export function hasKubeconfig(env) {
 }
 const DEFAULT_NAMESPACE = 'smart-workplace';
 const HELM_TIMEOUT = '15m';
+/**
+ * upgrade·rollback 공통: kubectl 로 직접 고친 필드가 server-side apply 소유권 충돌을 내도 helm 이 실패하지 않고 차트(대상 리비전) 값으로 덮는다 — 차트가 진실의 원천(WP-2953).
+ * --server-side=true 를 함께 준다: 기본 auto 는 직전(롤백이면 대상) 리비전의 적용 방식을 따르는데, 그게 client-side 면
+ * helm 이 「forceConflicts enabled when serverSideApply disabled」로 반영 자체를 거부한다.
+ */
+const HELM_FORCE_APPLY = ['--server-side=true', '--force-conflicts'];
 const SELF = 'node deploy/release/release.mjs';
 const USAGE = `사용법: ${SELF} deploy <x.y.z> | rollback | status  [--context <ctx>] [--namespace <ns>]`;
 /** 클러스터에 미리 있어야 하는 Secret (deploy/helm/README.md 「클러스터에 미리 있어야 하는 Secret」). genia-works-tls 는 cert-manager 가 발급하므로 미리 요구하지 않는다. */
@@ -375,7 +381,7 @@ async function deploy({ positionals, values, ctx }) {
     log(`\n반영: ${current} → ${version} (${target}, namespace ${namespace})`);
     try {
       // --atomic 금지: 실패 시 자동 롤백이 Flyway 마이그레이션 뒤의 스키마와 어긋날 수 있다.
-      tools.helmLive(['upgrade', '--install', RELEASE_NAME, chartDir, '-f', join(chartDir, 'values.prod.yaml'), '-f', imagesFile, '--wait', '--timeout', HELM_TIMEOUT, '--description', `release ${version} (${manifest.commit.slice(0, 12)})`]);
+      tools.helmLive(['upgrade', '--install', RELEASE_NAME, chartDir, '-f', join(chartDir, 'values.prod.yaml'), '-f', imagesFile, ...HELM_FORCE_APPLY, '--wait', '--timeout', HELM_TIMEOUT, '--description', `release ${version} (${manifest.commit.slice(0, 12)})`]);
     } catch (err) {
       // 실패한 upgrade 가 새 리비전을 남겼는지 history 를 다시 읽어 가른다(안 남겼다면 rollback 을 권하지 않는다).
       let after = null;
@@ -479,7 +485,9 @@ async function rollback({ values, ctx }) {
 
   const confirmPrefix = range.newer ? `⚠ ${range.newer}\n` : '';
   if (!values.yes && !(await confirm(`${confirmPrefix}리비전 ${target.revision} 로 롤백할까?`))) throw new Error('사용자가 롤백을 중단했다');
-  tools.helmLive(['rollback', RELEASE_NAME, String(target.revision), '--wait', '--timeout', HELM_TIMEOUT]);
+  // 전환 이전 리비전(--force)에는 덮기 플래그를 붙이지 않는다 — helm 기본 방식 그대로 두어, 인계한 Secret 등의 필드 소유를 강제로 빼앗지 않는다.
+  const forceApply = targetRelease === null ? [] : HELM_FORCE_APPLY;
+  tools.helmLive(['rollback', RELEASE_NAME, String(target.revision), ...forceApply, '--wait', '--timeout', HELM_TIMEOUT]);
   log(`\n리비전 ${target.revision} 로 롤백했다. 확인: ${cmd('status')}`);
   return { target: target.revision };
 }

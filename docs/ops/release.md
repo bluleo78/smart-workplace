@@ -69,7 +69,8 @@ node deploy/release/release.mjs deploy 0.9.0
 
 `deploy` 가 하는 일:
 - 반영 전: 필수 Secret 존재·인계 상태 확인, 운영 릴리스 대비 체크리스트 출력 → ⚠(새 앱·Helm 에 없는 새 환경변수·마이그레이션·Helm 변경)가 있으면 확인 질문(`--yes` 로 생략).
-- 태그 지점의 차트(`git archive v0.9.0 deploy/helm`)로 `helm upgrade --install --wait --timeout 15m`. `--atomic` 은 쓰지 않는다(자동 롤백이 마이그레이션 뒤 스키마와 어긋날 수 있어 사람이 판단).
+- 태그 지점의 차트(`git archive v0.9.0 deploy/helm`)로 `helm upgrade --install --server-side=true --force-conflicts --wait --timeout 15m`(`--force-conflicts` 는 server-side apply 에서만 쓸 수 있어 `--server-side=true` 를 함께 준다). `--atomic` 은 쓰지 않는다(자동 롤백이 마이그레이션 뒤 스키마와 어긋날 수 있어 사람이 판단).
+- 운영 리소스를 kubectl 로 직접 고치지 말고 차트를 고친다. 고쳐도 다음 반영 때 차트 값으로 덮인다(`--force-conflicts` — 차트가 정한 필드는 kubectl 이 가져간 소유도 helm 이 되찾는다. `rollback` 도 같다(단 `--force` 로 전환 이전 리비전으로 갈 때는 붙이지 않는다). 차트에 없는 필드를 kubectl 로 더했으면 그대로 남으니 차트에 옮기거나 kubectl 로 지운다, WP-2953).
 - 반영 뒤: 앱 파드 이미지 digest = 매니페스트, api `/actuator/info`·web/admin `/version.json` 버전 = 원 빌드 버전. 어긋나면 종료 코드 1 + 다음 행동 안내.
 
 체크리스트에서 볼 것:

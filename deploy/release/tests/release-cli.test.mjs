@@ -218,7 +218,7 @@ function deployCli(args = ['--yes'], { release = {}, withBase = false, ...opts }
 
 // ---------------------------------------------------------------- deploy
 
-test('deploy: helm upgrade 인자(컨텍스트·네임스페이스·wait·description·values 두 개, --atomic 없음)와 임시 디렉터리 정리', async () => {
+test('deploy: helm upgrade 인자(컨텍스트·네임스페이스·차트 값으로 덮기·wait·description·values 두 개, --atomic 없음)와 임시 디렉터리 정리', async () => {
   const { exec, ...t } = deployCli(['--yes'], { withBase: true });
   await t.run();
   const [up] = exec.of('helm', 'upgrade');
@@ -232,6 +232,9 @@ test('deploy: helm upgrade 인자(컨텍스트·네임스페이스·wait·descri
   assert.equal(a[a.indexOf('--timeout') + 1], '15m');
   assert.equal(a[a.indexOf('--description') + 1], `release 0.9.0 (${SHA.slice(0, 12)})`);
   assert.ok(!a.includes('--atomic'));
+  assert.ok(a.includes('--force-conflicts'), 'kubectl 로 손댄 필드 충돌은 차트 값으로 덮는다(WP-2953)');
+  assert.ok(a.includes('--server-side=true'), '--force-conflicts 는 server-side apply 에서만 — auto 가 client-side 로 풀리면 helm 이 거부한다');
+  assert.ok(!a.includes('--force-replace'));
   // 이미지 values: repository·digest 와 release 표식만, action 같은 빌드 메타는 없다.
   const imagesJson = JSON.parse(Object.entries(exec.upgradeFiles).find(([k]) => k.endsWith('images.json'))[1]);
   assert.deepEqual(imagesJson.release, { version: '0.9.0', commit: SHA });
@@ -545,7 +548,7 @@ const VALUES_ROLLBACK = {
   12: { release: { version: '0.9.0', commit: SHA }, secrets: { dbPassword: SECRET } },
 };
 
-test('rollback: 현재 바로 앞 리비전으로 helm rollback --wait --timeout 15m, 대상·현재를 출력한다', async () => {
+test('rollback: 현재 바로 앞 리비전으로 helm rollback(차트 값으로 덮기) --wait --timeout 15m, 대상·현재를 출력한다', async () => {
   const exec = makeRelease({ history: HIST_ROLLBACK, values: VALUES_ROLLBACK });
   const t = cli(['rollback', '--yes'], { exec });
   await t.run();
@@ -553,6 +556,9 @@ test('rollback: 현재 바로 앞 리비전으로 helm rollback --wait --timeout
   assert.deepEqual(rb.args.slice(0, 3), ['rollback', 'smart-workplace', '11']);
   assert.equal(rb.args[rb.args.indexOf('--timeout') + 1], '15m');
   assert.ok(rb.args.includes('--wait'));
+  assert.ok(rb.args.includes('--force-conflicts'), 'kubectl 로 손댄 필드 충돌은 대상 리비전 값으로 덮는다(WP-2953)');
+  assert.ok(rb.args.includes('--server-side=true'), '대상 리비전이 client-side 여도 helm 이 거부하지 않게');
+  assert.ok(!rb.args.includes('--force-replace'));
   assert.match(t.logs.join('\n'), /되돌릴 대상: 리비전 11 \(0\.8\.5 b{12}\)/);
   assert.match(t.logs.join('\n'), /현재: 리비전 12 \(0\.9\.0 abcdef012345\)/);
   assert.ok(!t.logs.join('\n').includes('실패한 반영'), '정상 상태에는 실패한 반영 줄이 없다');
@@ -593,6 +599,9 @@ test('rollback: 대상이 전환 이전 리비전이면 --force 없이는 거부
   const t2 = cli(['rollback', '--yes', '--force'], { exec: exec2 });
   await t2.run();
   assert.equal(exec2.of('helm', 'rollback')[0].args[2], '10');
+  // 전환 이전 리비전은 helm 기본 적용 방식 그대로 — 강제 덮기로 인계한 Secret 소유까지 빼앗지 않는다(WP-2953).
+  assert.ok(!exec2.of('helm', 'rollback')[0].args.includes('--force-conflicts'));
+  assert.ok(!exec2.of('helm', 'rollback')[0].args.includes('--server-side=true'));
   assert.match(t2.logs.join('\n'), /⚠.*전환 이전/);
   assert.deepEqual(readdirSync(t2.tmp), []);
 });
