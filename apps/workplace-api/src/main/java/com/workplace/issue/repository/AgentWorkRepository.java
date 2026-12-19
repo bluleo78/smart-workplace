@@ -211,19 +211,22 @@ public class AgentWorkRepository {
   }
 
   /**
-   * AI 들의 마지막 하트비트 시각(WP-3034) — 끝나지 않은({@link #liveRow}) 행의 heartbeat_at 최댓값. heartbeat_at 은 AI
-   * 세션만 부르는 하트비트 API({@link #touchHeartbeat})가 적으므로 서버의 워크플로우 이동과 섞이지 않는 「세션이 살아 일한다」는 흔적이다. 실행기의
-   * 접속 감시가 이벤트 연결 말고도 이 값을 보게 한다. 하트비트가 없는 AI 는 결과에 없다. 부분 인덱스 agent_work_worker_active_idx 로 진행 중
-   * 행만 읽는다.
+   * AI 들의 마지막 하트비트 시각(WP-3034) — 끝나지 않은({@link #liveRow}) 행의 heartbeat_at 최댓값. {@code workingOnly}
+   * 면 작업 중(WORKING) 행만 센다 — runner 접속 감시용(PR #3043 리뷰 후속): 쉬는 행(WAITING·REVIEW 등)의 멈춘 하트비트로 이벤트 연결
+   * 없는 옛 이미지가 30분 뒤 다시 띄워지고 「접속 실패」로 보이지 않게. heartbeat_at 은 AI 세션만 부르는 하트비트 API({@link
+   * #touchHeartbeat})가 적으므로 서버의 워크플로우 이동과 섞이지 않는 「세션이 살아 일한다」는 흔적이다. 하트비트가 없는 AI 는 결과에 없다. 부분 인덱스
+   * agent_work_worker_active_idx 로 진행 중 행만 읽는다.
    */
-  public Map<Long, Instant> lastHeartbeatAt(Collection<Long> agentIds) {
+  public Map<Long, Instant> lastHeartbeatAt(Collection<Long> agentIds, boolean workingOnly) {
     if (agentIds.isEmpty()) return Map.of();
     Field<OffsetDateTime> last = DSL.max(AGENT_WORK.HEARTBEAT_AT);
+    Condition state = workingOnly ? AGENT_WORK.STATE.eq(AgentWorkState.WORKING) : DSL.noCondition();
     Map<Long, Instant> result = new HashMap<>();
     dsl.select(AGENT_WORK.WORKER_ID, last)
         .from(AGENT_WORK)
         .where(AGENT_WORK.WORKER_ID.in(agentIds))
         .and(liveRow())
+        .and(state)
         .and(AGENT_WORK.HEARTBEAT_AT.isNotNull())
         .groupBy(AGENT_WORK.WORKER_ID)
         .fetch()

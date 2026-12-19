@@ -586,17 +586,40 @@ public class WorkflowUnresponsiveService {
   /**
    * managed AI 가 살아 있지 않게 된 시각(WP-2753·WP-3034) — 실행 설정 요약이 없으면 null. 요약의 꺼진 시각이 기본이고, Pod 는 떠
    * 있는데(running) 살아 있지 않은 AI 는 꺼진 시각이 남지 않을 수 있으므로(Pod 가 꺼질 때만 적힌다) 견줄 시각과 더 늦은 쪽을 쓴다 — 실행기가 접속 문제로
-   * 판정했으면 그 판정 시각, 아니면(활동이 창 밖·없음) 마지막 활동 시각(없으면 꺼진 시각 그대로 — 그것도 없으면 호출 쪽이 방문에 들어간 시각을 쓴다). 그러지 않으면
-   * 시작 안 함 기준이 방문에 들어간 시각으로 돌아가, 살아 있는 동안 오래 기다린 방문이 살아 있지 않게 되자마자 멈춘다.
+   * 판정했으면 {@link #verdictSince}(접속 실패면 마지막 활동과 중 이른 쪽), 아니면(활동이 창 밖·없음) 마지막 활동 시각(없으면 꺼진 시각 그대로 —
+   * 그것도 없으면 호출 쪽이 방문에 들어간 시각을 쓴다). 그러지 않으면 시작 안 함 기준이 방문에 들어간 시각으로 돌아가, 살아 있는 동안 오래 기다린 방문이 살아 있지
+   * 않게 되자마자 멈춘다.
    */
   private static Instant notAliveSince(AgentRuntimeSummary summary, Instant activityAt) {
     if (summary == null) return null;
     Instant since = summary.notRunningSince();
     if (!summary.running()) return since;
-    Instant other = summary.connectionLost() ? summary.observedConnectionSince() : activityAt;
-    // 둘 중 늦은 것 — 하나가 없으면 다른 하나.
-    if (other == null || (since != null && since.isAfter(other))) return since;
-    return other;
+    Instant other = summary.connectionLost() ? verdictSince(summary, activityAt) : activityAt;
+    return later(since, other);
+  }
+
+  /**
+   * runner 판정이 있는 AI 를 셀 시각(PR #3043 리뷰 후속). 다시 띄우는 중(RESTARTING)은 판정 시각부터 센다 — runner 는 활동이 30분 넘게
+   * 끊겨야 다시 띄우므로 마지막 활동부터 세면 새 Pod 이 붙을 틈도 없이 바로 멈춘다. 접속 실패(CONNECT_FAILED)는 판정 시각이 RESTARTING 때보다
+   * 15분 뒤로 밀리므로 마지막 활동과 판정 시각 중 이른 쪽(먼저 안 시각)부터 센다 — 다시 띄워도 붙지 못했으니 기다림이 늘지 않게.
+   */
+  private static Instant verdictSince(AgentRuntimeSummary summary, Instant activityAt) {
+    Instant verdict = summary.observedConnectionSince();
+    return summary.connectFailed() ? earlier(verdict, activityAt) : verdict;
+  }
+
+  /** 두 시각 중 이른 것 — 하나가 없으면(null) 다른 하나. */
+  private static Instant earlier(Instant a, Instant b) {
+    if (a == null) return b;
+    if (b == null) return a;
+    return a.isBefore(b) ? a : b;
+  }
+
+  /** 두 시각 중 늦은 것 — 하나가 없으면(null) 다른 하나. */
+  private static Instant later(Instant a, Instant b) {
+    if (a == null) return b;
+    if (b == null) return a;
+    return a.isAfter(b) ? a : b;
   }
 
   /**

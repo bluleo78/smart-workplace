@@ -6,9 +6,9 @@ import java.util.Map;
 
 /**
  * AI 의 마지막 활동 시각 조회 포트(WP-3034) — 「AI 가 살아서 일하는지」의 정의를 WorkflowUnresponsive 와 runner desired 가 같은
- * 정의를 쓰게 한 곳에 둔다. 이벤트 연결(SSE)만 보지 않고 AI 세션의 하트비트도 봐, 이벤트 연결 프로세스만 죽고 Claude 세션은 MCP 로 계속 일하는 AI 를
- * 끊긴 것으로 몰지 않는다. agentruntime 이 이슈 모듈의 작업 행을 직접 import 하지 않게 뒤집은 의존이다({@link AgentLastReports} 와 같은
- * 방식). 구현은 issue 모듈이 한다.
+ * 정의를 쓰게 한 곳에 둔다(runner 는 하트비트를 작업 중 행으로 좁힌 {@link #lastWorkingActivityAt}). 이벤트 연결(SSE)만 보지 않고 AI
+ * 세션의 하트비트도 봐, 이벤트 연결 프로세스만 죽고 Claude 세션은 MCP 로 계속 일하는 AI 를 끊긴 것으로 몰지 않는다. agentruntime 이 이슈 모듈의 작업
+ * 행을 직접 import 하지 않게 뒤집은 의존이다({@link AgentLastReports} 와 같은 방식). 구현은 issue 모듈이 한다.
  */
 public interface AgentActivityLookup {
 
@@ -29,4 +29,14 @@ public interface AgentActivityLookup {
    * @param agentIds AI 사용자 id 들
    */
   Map<Long, Instant> lastActivityAt(Collection<Long> agentIds);
+
+  /**
+   * runner 접속 감시용 마지막 활동 시각(PR #3043 리뷰 후속) — {@link #lastActivityAt} 과 같되 하트비트는 작업 중(WORKING) 행의
+   * 것만 센다. 쉬는 행(WAITING·REVIEW 등)의 멈춘 하트비트가 이벤트 연결 없는 옛 이미지를 30분 뒤 다시 띄워 「접속 실패」로 보이게 하지 않으려는 것이다.
+   * 반응 없음 감시는 쉬는 동안의 하트비트도 살아 있음으로 쳐야 해(작업을 REVIEW 로 넘기자마자 살아 있지 않게 되지 않게) {@link #lastActivityAt}
+   * 을 쓴다.
+   *
+   * @param agentIds AI 사용자 id 들
+   */
+  Map<Long, Instant> lastWorkingActivityAt(Collection<Long> agentIds);
 }
