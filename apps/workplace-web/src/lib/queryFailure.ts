@@ -8,7 +8,7 @@ import { useState } from 'react'
 import { isNotFoundError } from '@/lib/api-error'
 
 /** 판정에 쓰는 쿼리 상태 — useQuery·useInfiniteQuery 결과 그대로 넘긴다. */
-type QueryFailureState = { data?: unknown; errorUpdateCount: number; isPlaceholderData?: boolean }
+export type QueryFailureState = { data?: unknown; errorUpdateCount: number; isPlaceholderData?: boolean }
 
 /**
  * 첫 조회가 실패해 아직 (이 키의) 데이터가 없다 — 다시 부르는 중(pending)에도 참. isLoadingError 대신 쓴다.

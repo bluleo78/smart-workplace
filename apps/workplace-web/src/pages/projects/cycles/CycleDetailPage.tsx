@@ -94,7 +94,8 @@ function CycleDetail({ projectKey: key, cycleId }: { projectKey: string; cycleId
   useDocumentTitle([cycle?.name ?? '사이클', project.data?.name]);
 
   // 404·403 은 접근 불가, 그 밖의 실패(5xx·연결 끊김)는 다시 시도 안내 — 다시 부르는 동안에도 안내를 지킨다(WP-3049).
-  if (showsLoadError(project)) return <ProjectUnavailableState query={project} projectKey={key} />;
+  // 이 화면의 다른 조회(유형·사이클 리뷰)도 넘겨 다시 시도가 함께 실패한 것을 다시 부르게 한다(WP-3049).
+  if (showsLoadError(project)) return <ProjectUnavailableState query={project} projectKey={key} relatedQueries={[types, review]} />;
 
   const back = () => navigate(`/projects/${key}/cycles`);
   // 같은 문구를 조건과 본문에 두 번 쓰지 않도록 한 번만 만든다.
