@@ -25,6 +25,29 @@ const facets: FacetDef[] = [
 /** shadcn Button 과 같은 3px 포커스 링을 만드는 클래스 묶음. */
 const RING_CLASSES = ['focus-visible:ring-[3px]', 'focus-visible:ring-ring/50', 'outline-none']
 
+describe('빠른 필터 칩 테두리 (WP-3110)', () => {
+  it('칩 테두리는 안쪽 outline 이라 트리거·✕ 가 32px 상자를 다 채운다 (WP-3110)', () => {
+    renderWithProviders(
+      <QuickFilterBar
+        facets={facets}
+        value={{ priority: ['high'] }}
+        onChange={vi.fn()}
+        defaultChips={['status', 'priority']}
+        storageKey="t"
+      />,
+    )
+    const idle = screen.getByTestId('quick-filter-status')
+    expect(idle).toHaveClass('h-8', 'outline-1', '-outline-offset-1', 'outline-border')
+    expect(idle).not.toHaveClass('border')
+    const active = screen.getByTestId('quick-filter-priority')
+    expect(active).toHaveClass('outline-1', 'outline-primary/40')
+    expect(active).not.toHaveClass('border')
+    expect(screen.getByTestId('quick-filter-status-trigger')).toHaveClass('h-full')
+    expect(screen.getByTestId('quick-filter-priority-trigger')).toHaveClass('h-full')
+    expect(screen.getByTestId('quick-filter-priority-remove')).toHaveClass('h-full')
+  })
+})
+
 describe('빠른 필터 단추 포커스 링', () => {
   it('값이 없는 칩 트리거와 「더 보기」는 3px 포커스 링을 가진다(트리거는 hover 배경 유지)', () => {
     renderWithProviders(

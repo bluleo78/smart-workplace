@@ -10,6 +10,15 @@ const chips = [
   { key: 'c', label: '다', on: false, count: 3, onClick: () => {} },
 ]
 
+describe('ToggleChips 높이', () => {
+  it('칩은 32px(h-8)이고 모바일 터치 영역은 위아래 6px 넓힌다 (WP-3110)', () => {
+    render(<ToggleChips chips={chips} label="필터" testIds={{ row: 'chips', chip: 'chip', count: 'count' }} />)
+    const chip = screen.getByTestId('chip-a')
+    expect(chip).toHaveClass('h-8', 'max-lg:after:-inset-y-1.5')
+    expect(chip).not.toHaveClass('h-7')
+  })
+})
+
 describe('ToggleChips 넘침 페이드', () => {
   const proto = HTMLElement.prototype
   const orig = {

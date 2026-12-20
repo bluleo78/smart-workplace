@@ -114,9 +114,11 @@ function QuickChip({
   return (
     <Popover onOpenChange={onOpenChange}>
       <div
+        // WP-3110: 테두리(border)는 안쪽 너비를 1px 씩 먹어 트리거·✕ 가 30px 였다 — outline 은 레이아웃을 먹지 않고
+        // 자식 위에 그려져 모양은 같고 트리거가 32px 를 다 채운다(-outline-offset-1 로 안쪽에 그린다).
         className={cn(
-          'inline-flex h-8 items-center rounded-md border text-sm',
-          active ? 'border-primary/40 bg-primary/10 font-medium text-primary' : 'bg-background',
+          'inline-flex h-8 items-center rounded-md text-sm outline outline-1 -outline-offset-1',
+          active ? 'outline-primary/40 bg-primary/10 font-medium text-primary' : 'bg-background outline-border',
         )}
         data-testid={`quick-filter-${facet.key}`}
         data-active={active || undefined}
