@@ -157,6 +157,8 @@ export const shellHandlers = [
   ...calendarSettingsBaseHandlers,
   http.get(`${API}/messaging/threads/inbox/unread-count`, () => HttpResponse.json({ count: 0 })),
   http.get(`${API}/notification-settings`, () => HttpResponse.json(defaultNotificationSettings())),
+  // 내 권한 코드(WP-3108) — 설정 관리 화면 가드(AdminRoute)와 사이드바가 ADMIN 이 아닌 사용자에게 부른다. 빈 목록(관리 권한 없음)이 기본이고 ADMIN 은 부르지 않는다.
+  http.get(`${API}/auth/me/permissions`, () => HttpResponse.json([])),
   // versions(WP-888): 이슈 상세·목록 필터·타임라인이 늘 부른다 — 빈 목록이면 칸·필터·레인이 숨는다(E2E setupAuthMocks 와 같음).
   // issue-templates(WP-2310): 프로젝트 설정 「이슈 템플릿」 절이 늘 부른다 — 설정 화면을 띄우는 다른 테스트가 모킹 누락으로 깨지지 않게 빈 목록을 깐다.
   ...['cycles', 'cycles/progress', 'types', 'milestones', 'labels', 'members', 'saved-views', 'components', 'versions', 'issue-templates'].map((sub) =>

@@ -26,4 +26,6 @@ export const authApi = {
   refresh: () => client.post<TokenResponse>('/auth/refresh'),
   logout: () => client.post<void>('/auth/logout'),
   me: () => client.get<UserResponse>('/auth/me'),
+  // WP-3108 내 권한 코드 목록 — 설정 관리 화면(감사 로그 등)을 ADMIN 역할이 아니라 화면 권한으로 여는 판정에 쓴다.
+  myPermissions: () => client.get<string[]>('/auth/me/permissions').then((r) => r.data),
 };
