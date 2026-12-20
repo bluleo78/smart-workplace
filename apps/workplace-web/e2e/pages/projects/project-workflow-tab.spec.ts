@@ -1601,11 +1601,12 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 1280, height: 820
     expect(zoomBoxes[0].width).toBeGreaterThanOrEqual(32)
     expect(zoomBoxes[1].width).toBeGreaterThanOrEqual(32)
 
-    // 윗선·아랫선 — 왼쪽 도구의 첫 단추 기준으로 배율 단추 셋이 모두 ±1px 이내
-    const reference = toolBoxes[0]
-    for (const box of zoomBoxes) {
-      expect(Math.abs(box.y - reference.y)).toBeLessThanOrEqual(1)
-      expect(Math.abs(box.y + box.height - (reference.y + reference.height))).toBeLessThanOrEqual(1)
+    // 윗선·아랫선 — 왼쪽 도구 단추 모두와 배율 단추 셋이 ±1px 이내(도구끼리 어긋나도 잡는다)
+    for (const reference of toolBoxes) {
+      for (const box of zoomBoxes) {
+        expect(Math.abs(box.y - reference.y)).toBeLessThanOrEqual(1)
+        expect(Math.abs(box.y + box.height - (reference.y + reference.height))).toBeLessThanOrEqual(1)
+      }
     }
   })
 }
